@@ -8,22 +8,21 @@ defmodule NovelApplication.FactInventoryService do
   提炼可行性经 live 探针实证（`scripts/vs00g_inventory_probe.exs`，2026-07-23：
   真实 LM Studio 从百章标本正文提炼主角+配角+世界规则+伏笔全带依据章）。
 
-  `provider_execution` 可注入（生产=真实 provider，测试=确定性提案）；坏 JSON 携带
-  失败片段重试一次（与 Planner/CreativeProvider.Real 同模式，解 gpt-oss 偶发格式瑕疵）。
+  运行态反馈纠错共享实际 Gateway 准入与进展政策；独立操作保持有限策略。
+  只对已校验的完整材料提案返回成功，不以重发、分批或失败回退冒充进展。
   Provider 直接返回既有 creative item canonical 字段（item_id/title/body/rationale），
   application 只按 artifact_type 分组，不修补创作字节（I1 因果绑定）。
   提案是 tentative 材料，落位走既有 seed 采纳边界（06 §4.5.2），本服务不写权威层。
   """
 
   alias NovelAgent.Provider.Execution
+  alias NovelAgent.Provider.NativeToolExchange
   alias NovelApplication.AuxTaskBuilder
-  alias NovelCommon.AuthoringSemantics
+  alias NovelApplication.FactInventoryRequest
   alias NovelCommon.Contracts.AuthoringTask
   alias NovelCommon.Contracts.ToolOutputContract
   alias NovelCommon.RequestIR
-  alias NovelCommon.RequestIR.Operation
   alias NovelDomain.TentativeArtifactSet
-  alias NovelFoundation.Enums.NarrativeRole
 
   @type material_item :: %{
           required(:seq) => non_neg_integer(),
@@ -39,7 +38,6 @@ defmodule NovelApplication.FactInventoryService do
           foreshadowings: [map()]
         }
 
-  @material_prose_clip 700
   @skeleton_fields ~w(target_length planned_volumes serial_form)
 
   # B27 CP3c：artifact_type 词表白名单单一真源（prompt / 解析分组 / 合并 / artifact_sets
@@ -111,14 +109,13 @@ defmodule NovelApplication.FactInventoryService do
   def inventory(materials, provider_execution, opts \\ []) when is_list(materials) do
     case inventory_with_meta(materials, provider_execution, opts) do
       {:ok, proposal, _meta} -> {:ok, proposal}
-      {:error, reason} -> {:error, reason}
+      {:error, reason, _meta} -> {:error, reason}
     end
   end
 
   @doc """
-  与 `inventory/3` 相同，但同时返回本次提炼真实消耗的 provider 调用数。
-
-  AgentRun 依赖此口径执行预算核算；首轮合法 JSON 为 1，坏 JSON 修正后成功为 2。
+  与 `inventory/3` 相同，同时返回局部请求统计（成功与失败均保留）。
+  资源授权和累计消费由真实 Gateway/ProviderRunLog 裁决，不采用本地统计补账。
 
   `opts[:missing_skeleton_fields]`（VS-00G CP4d）：当前作品缺位的全书规划字段
   （target_length/planned_volumes/serial_form 子集）。非空时提炼额外产出
@@ -126,7 +123,7 @@ defmodule NovelApplication.FactInventoryService do
   缺位字段，不覆盖作者已立值。
   """
   @spec inventory_with_meta([material_item()], Execution.dependency(), keyword()) ::
-          {:ok, proposal(), %{provider_call_count: pos_integer()}} | {:error, term()}
+          {:ok, proposal(), map()} | {:error, term(), map()}
   def inventory_with_meta(materials, provider_execution, opts \\ []) when is_list(materials) do
     missing_fields = normalize_missing_fields(Keyword.get(opts, :missing_skeleton_fields, []))
     known_characters = normalize_known_characters(Keyword.get(opts, :known_characters, []))
@@ -134,23 +131,36 @@ defmodule NovelApplication.FactInventoryService do
     unresolved_foreshadows =
       normalize_unresolved_foreshadows(Keyword.get(opts, :unresolved_foreshadows, []))
 
-    with {:ok, task} <- inventory_task(materials, opts) do
+    with {:ok, task} <- inventory_task(materials, opts),
+         result_fn when is_function(result_fn, 1) <- Execution.result_fn(provider_execution),
+         {:ok, limit} <- NativeToolExchange.effective_limit(provider_execution) do
       request =
-        inventory_request(
+        FactInventoryRequest.build(
           materials,
           task,
           missing_fields,
           known_characters,
-          unresolved_foreshadows
+          unresolved_foreshadows,
+          inventory_artifact_types(
+            missing_skeleton_fields: missing_fields,
+            unresolved_foreshadows: unresolved_foreshadows
+          ),
+          opts
         )
 
-      case Execution.result_fn(provider_execution) do
-        result_fn when is_function(result_fn, 1) ->
-          do_extract(request, result_fn, _retry? = true, _attempt = 1)
+      exchange = %{
+        fun: result_fn,
+        runtime_owned?: Execution.admission_bound?(provider_execution),
+        limit: limit,
+        rejected: MapSet.new(),
+        count: 0
+      }
 
-        _ ->
-          {:error, :provider_execution_missing}
-      end
+      do_extract(request, exchange)
+    else
+      nil -> extraction_error(:provider_execution_missing, 0)
+      {:error, reason} -> extraction_error(reason, 0)
+      {:error, code, message} -> extraction_error({code, message}, 0)
     end
   end
 
@@ -228,37 +238,92 @@ defmodule NovelApplication.FactInventoryService do
 
   defp normalize_missing_fields(_fields), do: []
 
-  # 携带失败片段重试一次，再失败才报错（real.ex 坏 JSON 同模式）。
-  defp do_extract(prompt, result_fn, retry?, attempt) do
-    case result_fn.(prompt) do
-      {:ok, %{content: content} = result} ->
-        case parse_proposal(content, provider_call_ref(result)) do
-          {:ok, proposal} ->
-            {:ok, proposal, %{provider_call_count: attempt}}
-
-          {:error, _} when retry? ->
-            do_extract(correction_request(prompt, content), result_fn, false, attempt + 1)
-
-          {:error, reason} ->
-            {:error, reason}
-        end
-
-      {:error, %{retryable: false} = reason} ->
-        {:error, reason}
-
-      {:error, reason} when retry? ->
-        # D4 同款瞬态族单次重试（超时/空响应原样重发）；退化 retryable:false 已排除
-        # ——同 prompt 盲重预期同败，交给 flow 层降批。
-        NovelTelemetry.LogEmit.emit(:fact_inventory, :retry, :start, %{
-          reason: inspect(reason) |> String.slice(0, 160)
+  defp do_extract(request, exchange) do
+    case RequestIR.prepare_request(request, tool_names: []) do
+      {:ok, prepared} ->
+        consume_extraction(exchange.fun.(prepared), prepared, %{
+          exchange
+          | count: exchange.count + 1
         })
 
-        do_extract(prompt, result_fn, false, attempt + 1)
-
       {:error, reason} ->
-        {:error, reason}
+        extraction_error(reason, exchange.count)
     end
   end
+
+  defp consume_extraction({:ok, %{content: content} = result}, request, exchange) do
+    parsed =
+      if Map.get(result, :tool_calls, []) == [],
+        do: parse_proposal(content, provider_call_ref(result)),
+        else: {:error, :unexpected_inventory_tool_call}
+
+    case parsed do
+      {:ok, proposal} ->
+        {:ok, proposal, %{provider_call_count: exchange.count}}
+
+      {:error, reason} ->
+        correct_extraction(request, result, reason, exchange)
+    end
+  end
+
+  defp consume_extraction(
+         {:error, %{type: :provider_execution_not_admitted} = reason},
+         _request,
+         exchange
+       ),
+       do: extraction_error(reason, exchange.count - 1)
+
+  defp consume_extraction({:error, reason}, request, exchange) do
+    if not exchange.runtime_owned? and retryable_independent_error?(reason) and
+         NativeToolExchange.capacity_possible?(exchange.limit, exchange.count) do
+      NovelTelemetry.LogEmit.emit(:fact_inventory, :retry, :start, %{
+        reason: "independent_transport_retry"
+      })
+
+      do_extract(request, exchange)
+    else
+      extraction_error(reason, exchange.count)
+    end
+  end
+
+  defp consume_extraction(_other, _request, exchange),
+    do: extraction_error(:invalid_inventory_response, exchange.count)
+
+  defp retryable_independent_error?(%{retryable: false}), do: false
+  defp retryable_independent_error?(_reason), do: true
+
+  defp correct_extraction(request, result, reason, exchange) do
+    feedback = %{
+      reason_code: "inventory_json_invalid",
+      detail: %{reason: inspect(reason) |> String.slice(0, 500)},
+      message: "你上一次的输出不是合法 JSON 提案。保持原任务、材料范围与输出契约不变，只修正 JSON 协议格式。"
+    }
+
+    signature = NativeToolExchange.rejection_signature(result, feedback)
+
+    outcome =
+      NativeToolExchange.correction_outcome(
+        exchange.runtime_owned?,
+        exchange.limit,
+        exchange.count,
+        exchange.rejected,
+        signature
+      )
+
+    case outcome do
+      :retry ->
+        request = correction_request(request, result, feedback, exchange)
+        do_extract(request, %{exchange | rejected: MapSet.put(exchange.rejected, signature)})
+
+      :no_progress ->
+        extraction_error({:inventory_no_progress, reason}, exchange.count)
+
+      :exhausted ->
+        extraction_error(reason, exchange.count)
+    end
+  end
+
+  defp extraction_error(reason, count), do: {:error, reason, %{provider_call_count: count}}
 
   @doc """
   从 provider 原文解析提案。顶层是 canonical item 数组，每项用 `artifact_type`
@@ -311,228 +376,38 @@ defmodule NovelApplication.FactInventoryService do
     end)
   end
 
-  @doc false
-  @spec build_material_text([material_item()]) :: String.t()
-  def build_material_text(materials) do
-    Enum.map_join(materials, "\n\n", fn material ->
-      %{seq: seq, title: title, prose: prose} = material
-      kind = Map.get(material, :kind) || :chapter_prose
-      version = Map.get(material, :version)
-      raw = to_string(prose)
+  defp correction_request(request, result, feedback, exchange) do
+    if is_binary(Map.get(request.run, :run_id)) and is_binary(Map.get(result, :provider_run_ref)) and
+         is_binary(Map.get(result, :provider_call_ref)) do
+      {request, result} = RequestIR.append_assistant_result(request, result)
 
-      truncated =
-        Map.get(material, :truncated) == true or String.length(raw) > @material_prose_clip
-
-      # B27 CP3c：逐章标注材料真实来源/版本/截断，不再把所有材料统称「正文摘录」。
-      "【第#{seq}章 #{title}#{material_meta(kind, version, truncated)}】\n" <>
-        String.slice(raw, 0, @material_prose_clip)
-    end)
-  end
-
-  defp material_meta(kind, version, truncated) do
-    parts =
-      [
-        material_kind_label(kind),
-        version && "版本 #{version}",
-        truncated && "摘录已截断"
-      ]
-      |> Enum.reject(&(&1 in [nil, false]))
-
-    if parts == [], do: "", else: "｜" <> Enum.join(parts, "｜")
-  end
-
-  defp material_kind_label(:chapter_summary), do: "章摘要（非正文全文）"
-  defp material_kind_label(_kind), do: "正文摘录"
-
-  # 唯一生产请求构造：固定角色/输出纪律与实际材料、当前允许类型各归其位。
-  defp inventory_request(
-         materials,
-         task,
-         missing_fields,
-         known_characters,
-         unresolved_foreshadows
-       ) do
-    role_values = NarrativeRole.values() |> Enum.join(" / ")
-
-    artifact_types =
-      inventory_artifact_types(
-        missing_skeleton_fields: missing_fields,
-        unresolved_foreshadows: unresolved_foreshadows
+      NativeToolExchange.reject_response(
+        request,
+        result,
+        feedback,
+        NativeToolExchange.feedback_receipt_context(exchange.limit, exchange.count, true)
       )
-
-    instructions = """
-    本次你承担小说设定盘点助手的角色。请从实际供应的正文摘录或章摘要中反向提炼
-    作品"事实上已经存在"的设定，整理成结构化提案供作者采纳登记。
-
-    #{AuthoringSemantics.static_block(task)}
-
-    ## 盘点映射要求
-    - 主角：找出材料中的核心视角人物/主角（可多个），narrative_role 取 #{role_values} 之一。
-    - 世界规则：材料中反复出现、支撑剧情的世界观规则或设定。
-    - 伏笔：材料中埋下但尚未回收的线索。
-    - 每项标注依据（出现的章）。
-
-    ## 输出契约
-    只返回 JSON 数组，不要附加任何额外文字。每项必须包含：
-    - "artifact_type"：只能使用材料中本轮允许的类型。
-    - "item_id"：你生成的短标识符（不含空格）
-    - "title"：角色名、规则短名或伏笔短名
-    - "body"：从材料提炼出的具体设定
-    - "rationale"：依据章节；没有则 null
-    - character_seed 另带 "narrative_role"：#{role_values} 之一
-    - character_seed 可带 "role"：一句话身份描述（用作品语境写）；材料没有依据就省略
-    - character_seed 可带 "aliases"：字符串数组，材料中实际出现过的别称/化名/旧名；
-      没有就省略，不要编造
-    - foreshadowing_seed 可带 "planned_reveal"：该伏笔的预期回收时机，仅当材料或
-      设定明确暗示时给出，形如 {"kind":"chapter","seq":12} / {"kind":"volume","seq":2} /
-      {"kind":"whole_book"}；没把握就省略——不要发明预期
-
-    示例形状：
-    [
-      {"artifact_type":"character_seed","item_id":"char_x","title":"人物名",
-       "body":"人物设定","rationale":"依据第N章","narrative_role":"PROTAGONIST",
-       "role":"身份一句话","aliases":["别称"]},
-      {"artifact_type":"world_rule_seed","item_id":"rule_x","title":"规则短名",
-       "body":"规则内容","rationale":"依据第N章"},
-      {"artifact_type":"foreshadowing_seed","item_id":"foreshadow_x","title":"伏笔短名",
-       "body":"伏笔内容","rationale":"依据第N章"}
-    ]
-    """
-
-    material = """
-    #{AuthoringSemantics.dynamic_block(task)}
-
-    本轮材料 #{length(materials)} 条，逐章来源/版本/截断见「材料清单」。
-    本轮允许的 artifact_type：#{Enum.join(artifact_types, " / ")}
-    #{material_coverage_note(materials)}#{known_characters_section(known_characters)}#{unresolved_foreshadows_section(unresolved_foreshadows)}
-    #{skeleton_prompt_section(missing_fields)}
-
-    材料清单：
-    #{build_material_text(materials)}
-    """
-
-    Operation.text_operation(%{
-      profile_ref: "fact_inventory",
-      text: String.trim(material),
-      system: [
-        run_role: "fact_inventory",
-        instructions: String.trim(instructions),
-        constitution_version: NovelApplication.AuthoringTaskPolicy.version(),
-        output_protocol_version: AuthoringSemantics.version()
-      ]
-    })
-  end
-
-  # 材料覆盖说明（B27 CP3c / I1）：只陈述真实材料范围与缺口，不虚构总章数。
-  defp material_coverage_note([]), do: ""
-
-  defp material_coverage_note(materials) do
-    seqs =
-      materials
-      |> Enum.map(&Map.get(&1, :seq))
-      |> Enum.filter(&is_integer/1)
-      |> Enum.sort()
-      |> Enum.uniq()
-
-    gaps =
-      seqs
-      |> Enum.chunk_every(2, 1, :discard)
-      |> Enum.flat_map(fn [left, right] ->
-        if right - left > 1, do: Enum.to_list((left + 1)..(right - 1)), else: []
-      end)
-
-    coverage =
-      case seqs do
-        [] ->
-          "材料清单为空。"
-
-        list ->
-          gap_text = if gaps == [], do: "", else: "；缺材料/未列出的章 seq：#{Enum.join(gaps, ", ")}"
-          "本轮材料覆盖 seq：#{Enum.join(list, ", ")}#{gap_text}。未列出的章不在本轮材料内，不得假设其内容。"
-      end
-
-    "## 材料覆盖说明\n" <> coverage <> "\n"
-  end
-
-  # 已在档角色段：盘点=补全缺口，已登记的角色不该被当成新发现重提（M4 实锤：
-  # 同一主角被反复提案采纳，档案堆出 4 行重复）。同名不同人是创作判断，仍由
-  # 采纳边界交作者裁决，此处只消除「系统自己制造的重复」。
-  # 未回收伏笔核对段（VS00F 刀④ CP3）：回收是语义判断——模型只提议、作者采纳
-  # 才落账。resolution_target 必须原样引用账面 ref，防臆造目标。
-  defp unresolved_foreshadows_section([]), do: ""
-
-  defp unresolved_foreshadows_section(items) do
-    """
-
-    ## 未回收伏笔核对（仅当正文材料里已实际回收时才提案，不要臆断）
-    #{Enum.map_join(items, "\n", fn item -> "- [#{item.ref}] #{item.label}" end)}
-
-    如判断上列某条伏笔已在正文中回收，产出 #{@foreshadowing_resolution_type} 提案：
-    {"artifact_type":"#{@foreshadowing_resolution_type}","item_id":"resolution_x","title":"伏笔短名",
-     "body":"正文如何回收它的描述","rationale":"依据第N章","resolution_target":"foreshadow_…",
-     "resolved_at_seq":N}
-    resolution_target 必须原样使用上列中括号内的引用；没有已回收的就不产出此类提案。
-    """
-  end
-
-  defp known_characters_section([]), do: ""
-
-  defp known_characters_section(names) do
-    """
-
-    ## 作品档案中已登记的角色（不要重复提案）
-    #{Enum.map_join(names, "、", & &1)}
-
-    上列角色已在档案中（含已登记的别名），**不要再作为新角色提案**。如果正文里有
-    关于他们的重要新信息，也不要重复提交同名或同别名角色——本次只提案档案中尚未
-    登记的角色。
-    """
-  end
-
-  # 全书规划建议指令段（VS-00G CP4d）：只在存在缺位字段时出现，且只列缺位字段——
-  # 作者已立的规划值不重复建议、不覆盖。
-  defp skeleton_prompt_section([]), do: ""
-
-  defp skeleton_prompt_section(missing_fields) do
-    field_lines =
-      Enum.map_join(missing_fields, "\n", fn
-        "target_length" ->
-          "  - target_length：目标总字数（正整数，skeleton_value 填数字）"
-
-        "planned_volumes" ->
-          "  - planned_volumes：预计卷数（正整数，skeleton_value 填数字）"
-
-        "serial_form" ->
-          "  - serial_form：连载形态（如 连载 / 买断 / 短篇集，skeleton_value 填文本）"
-      end)
-
-    """
-    - 全书规划：这本书还没有登记以下规划字段。请按已写正文的体量、节奏和结构推断合理值，
-      每个字段产出一条 work_skeleton_suggestion（不要建议下面列表以外的字段）：
-    #{field_lines}
-      每条另带 "skeleton_field"（字段名）与 "skeleton_value"（建议值）；title 用字段的
-      中文名（目标体量/预计卷数/连载形态），body 写建议值与推断说明。
-    """
-  end
-
-  defp correction_request(request, failed_content) do
-    RequestIR.append_scope_update(
-      request,
-      %{
-        context: %{
-          prior_result: %{
-            status: "rejected",
-            reason_code: "inventory_json_invalid",
-            output_excerpt: String.slice(failed_content, 0, 500),
-            correction: "你上一次的输出不是合法 JSON 提案。保持原任务、材料范围与输出契约不变，只修正 JSON 协议格式。"
+    else
+      # An independent injected callback may provide text without physical identity.
+      # Retain its actual feedback, never fabricate Provider references.
+      RequestIR.append_scope_update(
+        request,
+        %{
+          context: %{
+            prior_result: %{
+              status: "rejected",
+              reason_code: feedback.reason_code,
+              output_excerpt: String.slice(result.content || "", 0, 500),
+              correction: feedback.message
+            }
           }
+        },
+        %{
+          scope_revision: RequestIR.next_scope_revision(request),
+          change_reason: "inventory_correction"
         }
-      },
-      %{
-        scope_revision: RequestIR.next_scope_revision(request),
-        change_reason: "inventory_correction"
-      }
-    )
+      )
+    end
   end
 
   defp validate_and_group(decoded, provider_call_ref) do
@@ -585,14 +460,6 @@ defmodule NovelApplication.FactInventoryService do
   end
 
   defp ensure_skeleton_slots(_bucket, item), do: {:ok, item}
-
-  @proposal_buckets %{
-    "character_seed" => :characters,
-    "world_rule_seed" => :world_rules,
-    "foreshadowing_seed" => :foreshadowings,
-    "work_skeleton_suggestion" => :skeleton_suggestions,
-    "foreshadowing_resolution" => :foreshadowing_resolutions
-  }
 
   defp proposal_bucket(raw) when is_map(raw) do
     type = Map.get(raw, "artifact_type") || Map.get(raw, :artifact_type)

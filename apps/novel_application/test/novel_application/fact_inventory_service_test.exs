@@ -164,7 +164,7 @@ defmodule NovelApplication.FactInventoryServiceTest do
       {:error, %{type: :invalid_response, message: "退化", retryable: false}}
     end
 
-    assert {:error, %{retryable: false}} =
+    assert {:error, %{retryable: false}, %{provider_call_count: 1}} =
              Inventory.inventory_with_meta(materials(), provider(degenerate))
   end
 

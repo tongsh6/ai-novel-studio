@@ -91,7 +91,7 @@ defmodule NovelApplication.CP3cInventoryTaskTest do
   end
 
   test "材料清单逐章标注来源/截断/版本，升格覆盖说明，不再自称「前 N 章正文摘录」" do
-    text = Inventory.build_material_text(materials())
+    text = NovelApplication.FactInventoryRequest.build_material_text(materials())
 
     assert text =~ "第1章 底层灵气账单｜章摘要（非正文全文）"
     assert text =~ "第3章 旧服务器里的残诀｜正文摘录｜摘录已截断"

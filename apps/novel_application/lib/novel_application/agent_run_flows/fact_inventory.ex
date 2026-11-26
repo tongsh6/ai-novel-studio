@@ -203,9 +203,10 @@ defmodule NovelApplication.AgentRunFlows.FactInventory do
              inventory_with_batch_fallback(
                materials,
                inventory_provider_execution(spec, snapshot),
+               run: run,
                work_id: run.work_id,
-               author_words:
-                 TurnInteractionService.author_text(Map.get(spec, :author_input), run),
+               author_input:
+                 TurnInteractionService.author_input(Map.get(spec, :author_input), run),
                missing_skeleton_fields: missing_skeleton_fields,
                known_characters: known_characters(spec, run),
                unresolved_foreshadows: unresolved_foreshadows(spec, run)
@@ -255,6 +256,7 @@ defmodule NovelApplication.AgentRunFlows.FactInventory do
         [] -> {:error, :fact_inventory_materials_missing}
         nil -> {:error, :fact_inventory_material_reader_missing}
         {:error, {:tool_budget_exhausted, _}} = error -> error
+        {:error, reason, meta} -> {:error, {:fact_inventory_failed, reason}, meta}
         {:error, reason} -> {:error, {:fact_inventory_failed, reason}}
       end
     end
@@ -512,37 +514,52 @@ defmodule NovelApplication.AgentRunFlows.FactInventory do
     end
   end
 
-  # D5：全量盘点失败（思考型稳定退化实锤 retryable:false）→ 材料减半分批重试、
-  # 提案按 item_id 合并去重；最小批 3 章仍败则整体诚实失败。批间调用数累加如实上报。
-  @min_inventory_batch 3
-
+  # Partition only after actual response degeneration, not after denied admission,
+  # unknown transport outcomes or invalid proposal feedback. Each child reduces the
+  # material range and still shares the original Gateway owner and grant.
   defp inventory_with_batch_fallback(materials, provider_execution, opts) do
     case FactInventoryService.inventory_with_meta(materials, provider_execution, opts) do
       {:ok, proposal, meta} ->
         {:ok, proposal, Map.put(meta, :batch_fallback, false)}
 
-      {:error, reason} when length(materials) > @min_inventory_batch ->
-        half = div(length(materials) + 1, 2)
-        {left, right} = Enum.split(materials, half)
+      {:error, %{type: :invalid_response, details: %{failure_kind: :degenerate_content}}, meta}
+      when length(materials) > 1 ->
+        split_inventory(materials, provider_execution, opts, meta)
 
-        NovelTelemetry.LogEmit.emit(:fact_inventory, :batch_fallback, :start, %{
-          material_count: length(materials),
-          batch_sizes: [length(left), length(right)],
-          reason: inspect(reason) |> String.slice(0, 120)
-        })
+      {:error, reason, meta} ->
+        {:error, reason, meta}
+    end
+  end
 
-        with {:ok, p1, m1} <- inventory_with_batch_fallback(left, provider_execution, opts),
-             {:ok, p2, m2} <- inventory_with_batch_fallback(right, provider_execution, opts) do
-          {:ok, merge_proposals(p1, p2),
-           %{
-             provider_call_count: m1.provider_call_count + m2.provider_call_count,
-             batch_fallback: true
-           }}
+  defp split_inventory(materials, provider_execution, opts, parent_meta) do
+    {left, right} = Enum.split(materials, div(length(materials) + 1, 2))
+
+    NovelTelemetry.LogEmit.emit(:fact_inventory, :batch_fallback, :start, %{
+      material_count: length(materials),
+      batch_sizes: [length(left), length(right)],
+      reason: "degenerate_content"
+    })
+
+    case inventory_with_batch_fallback(left, provider_execution, opts) do
+      {:ok, p1, m1} ->
+        case inventory_with_batch_fallback(right, provider_execution, opts) do
+          {:ok, p2, m2} ->
+            {:ok, merge_proposals(p1, p2), merge_batch_meta([parent_meta, m1, m2])}
+
+          {:error, reason, m2} ->
+            {:error, reason, merge_batch_meta([parent_meta, m1, m2])}
         end
 
-      {:error, reason} ->
-        {:error, reason}
+      {:error, reason, m1} ->
+        {:error, reason, merge_batch_meta([parent_meta, m1])}
     end
+  end
+
+  defp merge_batch_meta(metas) do
+    %{
+      provider_call_count: Enum.sum(Enum.map(metas, & &1.provider_call_count)),
+      batch_fallback: true
+    }
   end
 
   defp merge_proposals(p1, p2) do

@@ -165,14 +165,15 @@ defmodule NovelAgent.Provider.SSEStream.Result do
 
       NovelAgent.Provider.degenerate_content?(content) ->
         # 缺陷十：采样退化（同一字符/极小循环刷满输出），HTTP 层是正常 200，
-        # 只能靠内容层判定拦下，归类可重试——防止低熵垃圾冒充成功结果下传。
+        # 只能靠内容层判定拦下，归类为不可原样重发的明确退化事实——防止低熵垃圾冒充成功结果下传。
         error_result(
           opts,
           :invalid_response,
           "#{opts.label} 响应内容退化（低信息熵重复）",
           status,
           usage,
-          duration
+          duration,
+          %{failure_kind: :degenerate_content}
         )
 
       true ->

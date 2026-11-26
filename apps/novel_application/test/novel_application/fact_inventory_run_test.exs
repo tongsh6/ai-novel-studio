@@ -26,7 +26,13 @@ defmodule NovelApplication.FactInventoryRunTest do
 
           cond do
             n == 1 ->
-              {:error, %{type: :invalid_response, message: "响应内容退化", retryable: false}}
+              {:error,
+               %{
+                 type: :invalid_response,
+                 message: "响应内容退化",
+                 retryable: false,
+                 details: %{failure_kind: :degenerate_content}
+               }}
 
             String.contains?(prompt_text, "第01章") ->
               {:ok,

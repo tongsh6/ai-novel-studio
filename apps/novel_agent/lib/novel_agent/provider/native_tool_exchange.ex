@@ -265,7 +265,8 @@ defmodule NovelAgent.Provider.NativeToolExchange do
     }
   end
 
-  defp reject_response(ir, result, feedback, receipt_context) do
+  @doc "Close rejected response evidence against its original physical response or tool calls."
+  def reject_response(ir, result, feedback, receipt_context) do
     case Map.get(result, :tool_calls, []) do
       [] ->
         RequestIR.append_validation_result(

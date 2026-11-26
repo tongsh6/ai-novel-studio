@@ -1,6 +1,6 @@
 # B91 · Agent 多轮多步执行、反馈纠错与统一预算
 
-**状态**：**doing（2026-11-26；CP0、CP1a、CP1b.1 已验；CP1b.2 统一资源账本、动作准入、累计消费、恢复投影及原生资源机制验收通过（§12.9）；CP1c 已迁真实 Gateway 归属的 NativeToolExchange 及四类消费者；已迁 JudgmentProtocol 判断及续行共用反馈政策；已迁 ExplorationPolicy 统一额度、可见续页资格与实际观察进展；下一执行点为盘点反馈、传输事实与原生闭环；CP2/CP3 及 B91 完整 DoD 未签收）**。按 [B87 §36](B87-model-interaction-request-projection.md#36-作者确认提前-b912026-11-26) 优先于 R17 缺证回验及 [B90](B90-application-formatting-capability.md)；唯一执行状态源为本文件，[NEXT](../NEXT.md) 只记录排期。旧失败与原 DoD 保持。
+**状态**：**doing（2026-11-26；CP0、CP1a、CP1b.1 已验；CP1b.2 统一资源账本、动作准入、累计消费、恢复投影及原生资源机制验收通过（§12.9）；CP1c 已迁真实 Gateway 归属的 NativeToolExchange 及四类消费者；已迁 JudgmentProtocol 判断及续行共用反馈政策；已迁 ExplorationPolicy 统一额度、可见续页资格与实际观察进展；已迁 FactInventory 真实反馈与明确退化分批；下一执行点为传输安全重发、逻辑步身份、plan intent 降级与原生闭环；CP2/CP3 及 B91 完整 DoD 未签收）**。按 [B87 §36](B87-model-interaction-request-projection.md#36-作者确认提前-b912026-11-26) 优先于 R17 缺证回验及 [B90](B90-application-formatting-capability.md)；唯一执行状态源为本文件，[NEXT](../NEXT.md) 只记录排期。旧失败与原 DoD 保持。
 
 ## 1. 来源与作者效果
 
@@ -287,3 +287,14 @@ CP1a 限定机制验收通过：root-native-02 原生 16/16、driver/runner/bind
 - 旧“两次即关闭/只允许分页”断言改为真实 grant 耗尽、来源/坐标与覆盖边界，保留原正文、来源、未读范围、权限、原稿和无写入断言；原生证据 reader 的 Scope 检查改为真实剩余额度与开放状态一致（91/91 JS 单测），不因末页已读强行关闭其他合法读口。第二轮全量只剩 R03 旧 scope map 形状断言，测试明确供给耗尽的 grant/consumed 投影，原稳定目录/作者历史断言保持。最终全量与原生证据另记。
 - 本 checkpoint 只签探索机制，不代签 FactInventory、实际传输重发及逻辑步/attempt、缺 intent 降级、CP1c 全部/CP2/CP3/B91/R17/R08。未调用实模。
 - 最终全量复验 `mix-check-final.log` 3917/3917，ADR33/33、I-CACHE、零警告 compile、Credo strict、模块尺寸、diff-check 通过。执行既有 b71-first-consumer 原生全章读取确定性场景（不调用实模），证据 `artifacts/slice-verify/b91-cp1c-exploration-20261126/native-01/`，实际结果以工程绑定与代码提交记录为准。
+
+- CP1c B2 提交 `47fd5c27`；原生 b71-first-consumer 20/20、独立 SQLite/16 条实际 WS 核 3 工具准入、4 Provider 派发、terminal reserved=0、工具余量3；工程绑定 `artifacts/slice-verify/task-completion-20261126T075044Z-47547/manifest.json` completed，历史 Gitleaks touched=0。
+
+### 12.13 CP1c checkpoint B3：盘点共享反馈与实际退化分批（2026-11-26）
+
+- 作者确认在已定目标/权限内连续推进，无需逐 checkpoint 征求确认。基线 `47fd5c27` clean/ahead13；修改前 scope `artifacts/slice-verify/b91-cp1c-inventory-20261126/scope.json`。真实 Gateway/Server/盘点 flow 的独立红测 `inventory-red.log` 4 tests/3 failures：不同拒收后第3次合法响应被旧局部2错误拆批；重复无效输出导致6次实际调用；未知传输结果盲重。真实 grant=2 的停等反例旧机制恰好通过。
+- 复用 NativeToolExchange 已有 effective_limit/correction_outcome/rejection_signature/feedback_receipt_context/reject_response；run-owned 盘点按真实准入与反馈事实继续，重复停止；真实 not_admitted 不重发/不计本地请求统计，普通未知传输错误保守停止，独立有界操作保留原有限策略。返回局部成功/失败请求统计只作观测，不参与累计消费，根授权仍由既有账本裁决。错误响应在下一次实际请求前关联原 assistant 与结构回执；真实作者原文通过 TurnInteractionService.author_input 显式绑定，原材料中重复作者文字退役；真实 run envelope 保持，无作者的 run 以实际应用 task scope 表达；独立无 run/物理身份的注入回调不造身份。盘点允许类型/提案解析/seed 采纳边界不放宽。旧重复 proposal_buckets 属性退役。模块 ratchet 首次失败后按职责抽出已有请求构造至 `FactInventoryRequest`（查无同责现役实体），现 Service 保留提炼、反馈与提案契约，不新增第二执行框架或表。
+- SSE decoder 对真实检测到的低信息熵退化提供结构诊断 details.failure_kind=degenerate_content，分批仅消费此明确事实，不从通用 invalid_response/任意错误/额度/超时推断材料过多。材料可实际二分才缩小范围，终止于不可再分的单条，分批仍过同一真实准入、保留每批原材料范围；成功需要全批校验通过，失败包括已成功批的 Provider 事实仍持久留存，不发布部分候选冒充完整结果。局部统计包含失败父批。未更改既有跨批提案归并及采纳策略。预算停等后的批内局部结果复用/恢复是后续生命周期 checkpoint 核定项，不声称已有部分批恢复。
+- 迁后 `inventory-green-rerun.log` 31/31；补强 `inventory-batch.log` 34/34（7项真实运行：多次纠错/重复/额度/未知传输/明确退化成功全批/后半批缺额度/通用无效响应无分批），验证同一 run、原作者原话1份、2份前置拒收及原响应闭合、单工具/执行单位、无越权写入。初次实际拒收绑定失败定位到作者 provenance 缺失，修正后通过；初次 Credo 别名顺序/模块尺寸告警均已修复。最终全量与工程证据另记。
+- 本 checkpoint 仅盘点反馈与分批策略，未代签完整 CP1c。后续 C 实际传输安全重发与逻辑模型步/physical attempt 身份、缺 intent 次数降级及原生综合验收；CP2 生命周期、CP3 实模仍待。未调用实模。
+- 最终全量 `mix-check.log` 3924/3924、ADR33/33、I-CACHE、warnings-as-errors、Credo strict、module-size、diff-check 通过。未运行本批独立原生场景，CP1c 原生综合验收后续统一执行。
