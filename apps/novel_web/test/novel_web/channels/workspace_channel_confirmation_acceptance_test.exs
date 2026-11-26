@@ -10,6 +10,7 @@ defmodule NovelWeb.WorkspaceChannelConfirmationAcceptanceTest do
   use NovelPersistence.DataCase, async: false
 
   import Phoenix.ChannelTest
+  import NovelApplication.TestProviderFactFixtures, only: [record_source_attempt!: 2]
 
   alias NovelApplication.{
     AgentRunService,
@@ -302,6 +303,9 @@ defmodule NovelWeb.WorkspaceChannelConfirmationAcceptanceTest do
         source_consumed_budget: %{"provider_calls" => 3}
       )
 
+    source_attempts = for _ <- 1..3, do: record_source_attempt!(source.run_id, source.turn_id)
+    assert %{consumed: 3, reserved: 0} = ProviderRunLog.budget_usage(source.run_id)
+
     assert {:reply, {:ok, %{received: true}}, _socket} =
              WorkspaceChannel.handle_in(
                "author_action",
@@ -321,7 +325,9 @@ defmodule NovelWeb.WorkspaceChannelConfirmationAcceptanceTest do
     assert get_in(source_after.trigger, ["handoff", "receipt_id"]) == receipt.id
 
     # 离线源不重建旧模型执行：旧 run 上没有任何新的 Provider 调用。
-    assert ProviderRunLog.list_runs(source.run_id) == []
+    assert MapSet.new(ProviderRunLog.list_runs(source.run_id), & &1.id) ==
+             MapSet.new(source_attempts, & &1.provider_run_id)
+
     assert source_after.budget == %{"max_provider_calls" => 3}
     assert source_after.consumed_budget == %{"provider_calls" => 3}
   end
@@ -411,6 +417,9 @@ defmodule NovelWeb.WorkspaceChannelConfirmationAcceptanceTest do
         source_consumed_budget: %{"provider_calls" => 1, "tool_calls" => 0, "steps" => 1}
       )
 
+    source_attempt = record_source_attempt!(source.run_id, source.turn_id)
+    assert %{consumed: 1, reserved: 0} = ProviderRunLog.budget_usage(source.run_id)
+
     socket = join_socket(ctx.work.id, ctx.session_id)
 
     assert {:reply, {:ok, %{received: true}}, _socket} =
@@ -447,6 +456,9 @@ defmodule NovelWeb.WorkspaceChannelConfirmationAcceptanceTest do
              "tool_calls" => 0,
              "steps" => 1
            }
+
+    assert [%{id: source_attempt_id}] = ProviderRunLog.list_runs(source.run_id)
+    assert source_attempt_id == source_attempt.provider_run_id
 
     # 决定 Why 本身零 Provider；真实调用属于后续创作 step，pcall/prun 成对可查。
     assert [decision_trace] = TraceRepository.list_by_turn(decision_turn_id)

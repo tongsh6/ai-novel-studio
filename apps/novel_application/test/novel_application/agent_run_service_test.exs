@@ -241,6 +241,101 @@ defmodule NovelApplication.AgentRunServiceTest do
              end)
   end
 
+  test "lost bounded closure and repeated receipt derive usage from actual durable facts" do
+    id = unique_run_id()
+    work = "work-" <> id
+    session = "session-" <> id
+    insert_run_record!(id, work, session, "bounded")
+    seed_usage!(id)
+
+    assert {:ok, [closed]} = AgentRunService.list_dead_bounded(work, session)
+    assert closed.run.status == :failed
+    assert closed.run.consumed_budget.provider_calls == 1
+    assert closed.provider_usage == %{consumed: 1, reserved: 1, available: 1}
+    assert AgentRunLog.get_run(id).consumed_budget["provider_calls"] == 1
+
+    assert {:ok, receipt} = AgentRunService.receipt_run_facts(id, work, session)
+    assert receipt.provider_usage == closed.provider_usage
+    assert receipt.runtime_live? == false
+    assert {:ok, []} = AgentRunService.list_dead_bounded(work, session)
+  end
+
+  test "offline durable recovery reads the ledger without granting execution or resetting reservations" do
+    id = unique_run_id()
+    work = "work-" <> id
+    session = "session-" <> id
+    insert_run_record!(id, work, session, "durable")
+    seed_usage!(id)
+
+    {:ok, task} =
+      NovelPersistence.LongRunTaskLog.create(%{
+        workspace_id: work,
+        task_type: "agent_run",
+        status: "PAUSED",
+        phase: "CHECKPOINT",
+        goal: "recover resource facts",
+        scope_ref: work,
+        created_by: "agent_run",
+        parent_turn_ref: "turn-" <> id,
+        checkpoint_policy_ref: "agent_run_step_checkpoint_v1",
+        checkpoint_data: %{
+          "agent_run" => %{"run_id" => id, "goal_version" => 1, "checkpoint_version" => 3}
+        }
+      })
+
+    assert {:ok, _} = AgentRunLog.upsert_run(%{id: id, long_run_task_ref: task.id})
+    assert {:ok, [recovered]} = AgentRunService.recover_durable(work, session)
+    assert recovered.runtime_live? == false
+    assert recovered.run.status == :awaiting_author
+    assert recovered.run.consumed_budget.provider_calls == 1
+    assert recovered.provider_usage == %{consumed: 1, reserved: 1, available: 1}
+    assert AgentRunLog.get_run(id).consumed_budget["provider_calls"] == 1
+    assert {:error, :not_found} = AgentRunService.state(id)
+    assert NovelPersistence.ProviderRunLog.budget_usage(id) == %{consumed: 1, reserved: 1}
+  end
+
+  test "unavailable ledger does not close a lost bounded run with invented usage" do
+    id = unique_run_id()
+    work = "work-" <> id
+    session = "session-" <> id
+    insert_run_record!(id, work, session, "bounded")
+    seed_usage!(id)
+    Repo.query!("ALTER TABLE provider_runs RENAME TO unavailable_provider_runs")
+
+    try do
+      assert {:error, _} = AgentRunService.receipt_run_facts(id, work, session)
+      assert AgentRunLog.get_run(id).status == "awaiting_author"
+      assert AgentRunLog.list_events(id) == []
+    after
+      Repo.query!("ALTER TABLE unavailable_provider_runs RENAME TO provider_runs")
+    end
+
+    assert {:ok, recovered} = AgentRunService.receipt_run_facts(id, work, session)
+    assert recovered.provider_usage == %{consumed: 1, reserved: 1, available: 1}
+  end
+
+  defp seed_usage!(id) do
+    record = AgentRunLog.get_run(id)
+    budget = Map.put(record.budget, "max_provider_calls", 3)
+    assert {:ok, _} = AgentRunLog.upsert_run(%{id: id, budget: budget})
+
+    run = %{
+      run_id: id,
+      workspace_id: record.workspace_id,
+      work_id: record.work_id,
+      session_id: record.session_id,
+      parent_turn_ref: record.parent_turn_ref,
+      current_step_ref: "physical-step-" <> id,
+      goal: %{version: 1},
+      budget: %{max_provider_calls: 3}
+    }
+
+    NovelApplication.TestProviderFactFixtures.record_dispatched_fixture!(run)
+    NovelApplication.TestProviderFactFixtures.reserve_fixture!(run)
+    assert AgentRunLog.get_run(id).consumed_budget["provider_calls"] == 0
+    assert NovelPersistence.ProviderRunLog.budget_usage(id) == %{consumed: 1, reserved: 1}
+  end
+
   defp insert_run_record!(run_id, work_id, session_id, run_mode, status \\ "awaiting_author") do
     assert {:ok, _record} =
              AgentRunLog.upsert_run(%{

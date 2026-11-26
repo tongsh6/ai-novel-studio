@@ -182,13 +182,16 @@ defmodule NovelApplication.TranscriptCompactionRuntimeTest do
     try do
       Process.exit(worker, :kill)
       assert {:error, :provider_accounting_unavailable} = Task.await(caller)
+      assert {:error, :provider_accounting_unavailable} = AgentRunService.state(run.run_id)
     after
       SQL.query!(Repo, "ALTER TABLE unavailable_provider_runs RENAME TO provider_runs")
     end
 
     assert {:ok, state} = AgentRunService.state(run.run_id)
     assert state.run.status == :failed
-    assert state.run.consumed_budget.provider_calls == 1
+    # 恢复可读后按最新事实投影，而不是重写故障发生时的旧快照。
+    assert state.run.consumed_budget.provider_calls == 2
+    assert state.provider_usage.consumed == 2
     assert AgentRunLog.get_run(run.run_id).consumed_budget["provider_calls"] == 1
     assert ProviderRunLog.get_run(ctx.provider_run_id).status in ["initialized", "running"]
     assert ProviderRunLog.get_output(ctx.provider_run_id) == nil

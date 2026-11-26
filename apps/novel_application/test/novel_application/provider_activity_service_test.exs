@@ -142,6 +142,10 @@ defmodule NovelApplication.ProviderActivityServiceTest do
     assert activity.turn_id == "turn-provider-query"
     assert activity.totals.provider_run_count == 1
     assert activity.totals.provider_call_refs == ["pcall-query"]
+    assert [%{consumed_budget: budget, provider_usage: usage}] = activity.agent_runs
+    assert budget["provider_calls"] == 1 or budget[:provider_calls] == 1
+    assert usage == %{consumed: 1, reserved: 0, available: nil}
+
     assert activity.totals.total_tokens == 21
     assert activity.totals.content_length == String.length("raw model output must not leak")
 

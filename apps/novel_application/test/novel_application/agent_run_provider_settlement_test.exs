@@ -97,6 +97,63 @@ defmodule NovelApplication.AgentRunProviderSettlementTest do
     assert_usage(run, 0, 0)
   end
 
+  test "live state projects actual admission and dispatch before task completion",
+       %{run: run, dependency: dependency} do
+    parent = self()
+    run = %{run | budget: %{run.budget | max_provider_calls: 2}}
+
+    capture(fn ctx ->
+      prepared = AdapterExecution.prepared_events(ctx)
+      AdapterExecution.emit_events(ctx, prepared, :running)
+      send(parent, {:prepared, self()})
+
+      receive do
+        :dispatch -> :ok
+      end
+
+      initial = AdapterExecution.initial_events(ctx)
+      AdapterExecution.emit_events(ctx, Enum.drop(initial, length(prepared)), :running)
+      send(parent, :dispatched)
+
+      receive do
+        :finish -> :ok
+      end
+
+      AdapterExecution.materialize_result({:ok, Result.new("one response")}, ctx,
+        initial_events: initial,
+        emit: :terminal
+      )
+    end)
+
+    start_run(run, fn active, sequence, snapshot ->
+      assert {:ok, _} = execute(active, snapshot, dependency)
+      {:complete, complete_decision(active, sequence)}
+    end)
+
+    assert_receive {:prepared, worker}, 2_000
+
+    try do
+      assert {:ok, before} = AgentRunService.state(run.run_id)
+      assert before.current_task?
+      assert before.provider_usage == %{consumed: 0, reserved: 1, available: 1}
+      assert before.run.consumed_budget.provider_calls == 0
+
+      send(worker, :dispatch)
+      assert_receive :dispatched, 2_000
+      assert {:ok, after_dispatch} = AgentRunService.state(run.run_id)
+      assert after_dispatch.current_task?
+      assert after_dispatch.provider_usage == %{consumed: 1, reserved: 0, available: 1}
+      assert after_dispatch.run.consumed_budget.provider_calls == 1
+      assert AgentRunLog.get_run(run.run_id).consumed_budget["provider_calls"] == 0
+    after
+      send(worker, :dispatch)
+      send(worker, :finish)
+    end
+
+    assert_receive {:terminal, :run_completed}, 2_000
+    assert_usage(run, 1, 0)
+  end
+
   defp start_run(run, planner) do
     parent = self()
 

@@ -104,15 +104,27 @@ defmodule NovelApplication.AgentRunBudget do
     consumed + reserved >= run.budget.max_provider_calls
   end
 
-  @doc "运行消费投影只从持久物理事实重建；未知派发保留占用而不是消费。"
-  @spec reconcile_provider_usage(AgentRun.t()) ::
-          {:ok, AgentRun.t()} | {:error, :provider_accounting_unavailable}
-  def reconcile_provider_usage(%AgentRun{} = run) do
-    %{consumed: consumed} = ProviderRunLog.budget_usage(run.run_id)
-    {:ok, %{run | consumed_budget: %{run.consumed_budget | provider_calls: consumed}}}
+  @doc "实际 Provider 资源状态；未知派发占用与消费分离，缺少根授权时可用额度保持未知。"
+  @spec provider_usage(String.t(), map()) ::
+          {:ok, map()} | {:error, :provider_accounting_unavailable}
+  def provider_usage(run_id, budget) when is_binary(run_id) do
+    %{consumed: consumed, reserved: reserved} = usage = ProviderRunLog.budget_usage(run_id)
+    limit = map_get(budget, :max_provider_calls)
+    available = if is_integer(limit) and limit >= 0, do: max(limit - consumed - reserved, 0)
+    {:ok, Map.put(usage, :available, available)}
   rescue
     _error in [DBConnection.ConnectionError, DBConnection.OwnershipError, Exqlite.Error] ->
       {:error, :provider_accounting_unavailable}
+  end
+
+  @doc "消费快照只是同一次账本读取的投影，不能作为派发授权。"
+  @spec reconcile_provider_usage(AgentRun.t()) ::
+          {:ok, AgentRun.t(), map()} | {:error, :provider_accounting_unavailable}
+  def reconcile_provider_usage(%AgentRun{} = run) do
+    with {:ok, usage} <- provider_usage(run.run_id, run.budget) do
+      {:ok, %{run | consumed_budget: %{run.consumed_budget | provider_calls: usage.consumed}},
+       usage}
+    end
   end
 
   @default_hard_caps %{

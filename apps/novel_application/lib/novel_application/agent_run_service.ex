@@ -6,6 +6,7 @@ defmodule NovelApplication.AgentRunService do
   require NovelTelemetry.LogEmit, as: LogEmit
 
   alias NovelApplication.AgentEventPublisher
+  alias NovelApplication.AgentRunBudget
   alias NovelApplication.AgentRunPersistence
   alias NovelApplication.AgentRunServer
   alias NovelApplication.AuthoringCheckpoint
@@ -207,7 +208,7 @@ defmodule NovelApplication.AgentRunService do
 
   defp attach_durable_task(run, _attrs), do: {:ok, run}
 
-  @spec recover_durable(String.t(), String.t(), keyword()) :: {:ok, [map()]}
+  @spec recover_durable(String.t(), String.t(), keyword()) :: {:ok, [map()]} | {:error, term()}
   def recover_durable(work_id, session_id, opts \\ [])
       when is_binary(work_id) and is_binary(session_id) do
     recover_opts =
@@ -223,7 +224,7 @@ defmodule NovelApplication.AgentRunService do
       |> Enum.map(&recover_record(&1, recover_opts))
       |> Enum.reject(&is_nil/1)
 
-    {:ok, recovered}
+    recovery_states(recovered)
   end
 
   @doc """
@@ -234,7 +235,7 @@ defmodule NovelApplication.AgentRunService do
   asynchronous persistence write. A stale non-terminal database record is
   never reconstructed because bounded runs have no checkpoint replay contract.
   """
-  @spec reconnect_bounded(String.t(), String.t()) :: {:ok, [map()]}
+  @spec reconnect_bounded(String.t(), String.t()) :: {:ok, [map()]} | {:error, term()}
   def reconnect_bounded(work_id, session_id)
       when is_binary(work_id) and is_binary(session_id) do
     states =
@@ -249,7 +250,14 @@ defmodule NovelApplication.AgentRunService do
       end)
       |> Enum.sort_by(fn %{run: run} -> stable_run_sort_key(run.run_id) end)
 
-    {:ok, states}
+    states
+    |> Enum.map(fn state ->
+      case project_provider_state(state) do
+        {:ok, projected} -> projected
+        {:error, _} = error -> error
+      end
+    end)
+    |> recovery_states()
   rescue
     _error -> {:ok, []}
   catch
@@ -278,6 +286,13 @@ defmodule NovelApplication.AgentRunService do
     end
   catch
     :exit, _reason -> []
+  end
+
+  defp recovery_states(states) do
+    case Enum.find(states, &match?({:error, _}, &1)) do
+      nil -> {:ok, states}
+      error -> error
+    end
   end
 
   # B31 CP1 Q04：JoinRestore/reconnect 广播顺序确定化（created_at + run_id）。
@@ -346,12 +361,14 @@ defmodule NovelApplication.AgentRunService do
   defp reap_dead_bounded(record) do
     with {:error, :not_found} <- lookup(record.id),
          {:closed, closed_record} <- close_lost_bounded(record),
-         {:ok, run} <- run_from_record(closed_record) do
+         {:ok, run} <- run_from_record(closed_record),
+         {:ok, run, usage} <- AgentRunBudget.reconcile_provider_usage(run) do
       {:ok,
        %{
          run: run,
-         remaining_steps: 0,
+         provider_usage: usage,
          current_task?: false,
+         remaining_steps: 0,
          recovered?: false,
          runtime_live?: false
        }}
@@ -594,6 +611,9 @@ defmodule NovelApplication.AgentRunService do
       {:error, :not_found} ->
         persisted_receipt_facts(run_id, work_id, session_id, false)
 
+      {:error, :provider_accounting_unavailable} ->
+        {:error, :receipt_run_unavailable}
+
       {:error, _uncertain} ->
         persisted_receipt_facts(run_id, work_id, session_id, nil)
     end
@@ -609,10 +629,12 @@ defmodule NovelApplication.AgentRunService do
     case safe_get_run(run_id) do
       {:ok, %{work_id: ^work_id, session_id: ^session_id} = record} ->
         with {:ok, record} <- maybe_close_lost_bounded(record, runtime_live),
-             {:ok, run} <- run_from_record(record) do
+             {:ok, run} <- run_from_record(record),
+             {:ok, run, usage} <- AgentRunBudget.reconcile_provider_usage(run) do
           {:ok,
            %{
              run: run,
+             provider_usage: usage,
              runtime_live?: runtime_live,
              current_task?: false,
              remaining_steps: 0
@@ -635,6 +657,7 @@ defmodule NovelApplication.AgentRunService do
   defp receipt_close_error(:runtime_lost_missing), do: :receipt_run_missing
   defp receipt_close_error(:runtime_lost_write_failed), do: :receipt_run_write_failed
   defp receipt_close_error(:runtime_lost_read_failed), do: :receipt_run_unavailable
+  defp receipt_close_error(:provider_accounting_unavailable), do: :receipt_run_unavailable
   defp receipt_close_error(_reason), do: :receipt_run_state_unavailable
 
   # 只有“Registry 已确认无进程”才允许收口；超时/未知结果不宣布已死。
@@ -783,7 +806,7 @@ defmodule NovelApplication.AgentRunService do
   def state(run_id, timeout \\ 5_000) do
     case lookup(run_id) do
       {:ok, pid} ->
-        {:ok, AgentRunServer.state(pid, timeout)}
+        project_provider_state(AgentRunServer.state(pid, timeout))
 
       error ->
         error
@@ -791,6 +814,12 @@ defmodule NovelApplication.AgentRunService do
   catch
     :exit, {:timeout, _call} -> {:error, :state_timeout}
     :exit, reason -> {:error, {:state_call_exit, reason}}
+  end
+
+  defp project_provider_state(%{run: run} = state) do
+    with {:ok, run, usage} <- AgentRunBudget.reconcile_provider_usage(run) do
+      {:ok, state |> Map.put(:run, run) |> Map.put(:provider_usage, usage)}
+    end
   end
 
   defp command(run_id, command) do
@@ -867,12 +896,15 @@ defmodule NovelApplication.AgentRunService do
   end
 
   defp recover_live_or_checkpoint(record, run, task, opts) do
-    case live_state(run.run_id) do
+    case state(run.run_id) do
       {:ok, state} ->
         recover_live_state(record, state, task, opts)
 
       {:error, :not_found} ->
         recover_checkpoint_state(record, run, task, opts)
+
+      {:error, _} = error ->
+        error
     end
   end
 
@@ -898,22 +930,25 @@ defmodule NovelApplication.AgentRunService do
   end
 
   defp recover_checkpoint_state(record, run, task, opts) do
-    stale_reason = stale_recovery_reason(record, task, Map.put(opts, :runtime_live?, false))
-    {run, task} = maybe_mark_checkpoint_recovery_stale(run, task, stale_reason)
-    event = recovery_event(run, task, stale?: is_binary(stale_reason), runtime_live?: false)
+    with {:ok, run, usage} <- AgentRunBudget.reconcile_provider_usage(run) do
+      stale_reason = stale_recovery_reason(record, task, Map.put(opts, :runtime_live?, false))
+      {run, task} = maybe_mark_checkpoint_recovery_stale(run, task, stale_reason)
+      event = recovery_event(run, task, stale?: is_binary(stale_reason), runtime_live?: false)
 
-    %{
-      run: run,
-      remaining_steps: 0,
-      current_task?: false,
-      recovered?: true,
-      runtime_live?: false,
-      long_run_task: task,
-      recovery_event: event,
-      authoring_transcript: nil,
-      authoring_history: %{status: :missing}
-    }
-    |> restore_authoring_transcript(record, task)
+      %{
+        run: run,
+        provider_usage: usage,
+        remaining_steps: 0,
+        current_task?: false,
+        recovered?: true,
+        runtime_live?: false,
+        long_run_task: task,
+        recovery_event: event,
+        authoring_transcript: nil,
+        authoring_history: %{status: :missing}
+      }
+      |> restore_authoring_transcript(record, task)
+    end
   end
 
   defp restore_authoring_transcript(recovered, record, task) do
@@ -1147,12 +1182,6 @@ defmodule NovelApplication.AgentRunService do
 
     _ = AgentRunLog.insert_event(event_attrs(event))
     event
-  end
-
-  defp live_state(run_id) do
-    with {:ok, pid} <- lookup(run_id) do
-      {:ok, AgentRunServer.state(pid)}
-    end
   end
 
   defp recovery_summary(%{checkpoint_data: %{"stale_resume" => true}}),

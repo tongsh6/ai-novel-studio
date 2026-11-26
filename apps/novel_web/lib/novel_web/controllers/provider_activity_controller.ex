@@ -12,6 +12,11 @@ defmodule NovelWeb.ProviderActivityController do
       {:ok, activity} ->
         json(conn, activity)
 
+      {:error, :provider_accounting_unavailable} ->
+        conn
+        |> put_status(:service_unavailable)
+        |> json(%{error: "provider_accounting_unavailable"})
+
       {:error, :work_not_found} ->
         conn
         |> put_status(:not_found)

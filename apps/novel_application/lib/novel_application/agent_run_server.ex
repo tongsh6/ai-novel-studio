@@ -862,7 +862,7 @@ defmodule NovelApplication.AgentRunServer do
 
   defp settle_step_provider_usage(state, finish, result \\ nil) do
     case AgentRunBudget.reconcile_provider_usage(state.run) do
-      {:ok, run} ->
+      {:ok, run, _usage} ->
         finish.(%{state | run: run})
 
       {:error, reason} ->
@@ -881,7 +881,7 @@ defmodule NovelApplication.AgentRunServer do
 
     {reply, next} =
       case AgentRunBudget.reconcile_provider_usage(received.run) do
-        {:ok, run} ->
+        {:ok, run, _usage} ->
           AgentRunMaintenance.finish(%{received | run: run}, owner, result)
 
         {:error, reason} ->

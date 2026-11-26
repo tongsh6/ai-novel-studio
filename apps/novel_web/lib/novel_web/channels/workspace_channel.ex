@@ -896,18 +896,25 @@ defmodule NovelWeb.WorkspaceChannel do
     session_id = socket.assigns[:session_id]
 
     if is_binary(work_id) and is_binary(session_id) do
-      {:ok, reconnected} = AgentRunService.reconnect_bounded(work_id, session_id)
+      case AgentRunService.reconnect_bounded(work_id, session_id) do
+        {:ok, reconnected} ->
+          Enum.each(reconnected, &push_reconnected_bounded_agent_run(socket, &1))
 
-      Enum.each(reconnected, &push_reconnected_bounded_agent_run(socket, &1))
+        {:error, reason} ->
+          log_run_recovery_error(:agent_run_reconnect, work_id, session_id, reason)
+      end
 
-      {:ok, recovered} =
-        AgentRunService.recover_durable(
-          work_id,
-          session_id,
-          work_revision: current_work_revision(work_id)
-        )
+      case AgentRunService.recover_durable(
+             work_id,
+             session_id,
+             work_revision: current_work_revision(work_id)
+           ) do
+        {:ok, recovered} ->
+          Enum.each(recovered, &push_recovered_agent_run(socket, &1))
 
-      Enum.each(recovered, &push_recovered_agent_run(socket, &1))
+        {:error, reason} ->
+          log_run_recovery_error(:agent_run_recover, work_id, session_id, reason)
+      end
 
       case AgentRunService.list_dead_bounded(work_id, session_id) do
         {:ok, dead_bounded} ->
@@ -921,6 +928,14 @@ defmodule NovelWeb.WorkspaceChannel do
           })
       end
     end
+  end
+
+  defp log_run_recovery_error(operation, work_id, session_id, reason) do
+    LogEmit.emit(:channel, operation, :error, %{
+      work_id: work_id,
+      session_id: session_id,
+      reason: inspect(reason)
+    })
   end
 
   defp push_reconnected_bounded_agent_run(socket, %{run: run} = state) do
@@ -1120,7 +1135,7 @@ defmodule NovelWeb.WorkspaceChannel do
 
   defp agent_run_state_payload(%{run: run} = state, socket) do
     run
-    |> AgentRunState.project()
+    |> AgentRunState.project(state.provider_usage)
     |> Map.merge(%{
       workspace_id: socket.assigns[:workspace_id],
       current_task: Map.get(state, :current_task?),

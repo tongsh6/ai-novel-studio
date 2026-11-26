@@ -294,28 +294,57 @@ defmodule NovelPersistence.AgentRunLog do
   B23 CP4：首次 join 的惰性收口——把仍非终态、且运行时已无进程的 bounded run
   一次性置为 `failed`（`failure_ref` 标记原因），保留历史记录可查。
 
-  条件更新在单条 SQL 内完成（status 仍在非终态才更新），因此并发 join 至多一方
-  得到 `{:ok, record}` 并负责本次失效广播；其余方得到 `:already_terminal`，不得
-  重复广播。数据库拒写/读取异常统一返回 `:write_failed`，调用方不得把旧记录当成
-  收口结果。零 migration：复用既有 status/phase/failure_ref/completed_at 列。
+  复用 immediate 事务读取真实 Provider 消费并条件更新非终态 bounded run，保留其它预算维度。
+  并发 join 至多一方得到 `{:ok, record}` 并负责失效广播。账本或写入失败不宣布收口，
+  不把旧投影冒充当前消费；零 migration，复用现有快照列。
   """
   @spec mark_runtime_lost(String.t(), String.t()) ::
           {:ok, AgentRunRecord.t()}
           | {:error, :not_found | :already_terminal | :write_failed}
   def mark_runtime_lost(run_id, failure_ref)
       when is_binary(run_id) and is_binary(failure_ref) do
+    result =
+      transaction(fn ->
+        close_runtime_lost_candidate(Repo.get(AgentRunRecord, run_id), failure_ref)
+      end)
+
+    case result do
+      {:ok, record} -> {:ok, record}
+      {:error, reason} when reason in [:already_terminal, :not_found] -> {:error, reason}
+      {:error, _} -> {:error, :write_failed}
+    end
+  end
+
+  defp close_runtime_lost_candidate(nil, _failure_ref), do: {:error, :not_found}
+
+  defp close_runtime_lost_candidate(%{status: status}, _failure_ref)
+       when status in ["completed", "cancelled", "failed"],
+       do: {:error, :already_terminal}
+
+  defp close_runtime_lost_candidate(%{run_mode: "durable"}, _failure_ref),
+    do: {:error, :already_terminal}
+
+  defp close_runtime_lost_candidate(%{run_mode: "bounded"} = record, failure_ref),
+    do: close_runtime_lost(record, failure_ref)
+
+  defp close_runtime_lost_candidate(_, _failure_ref), do: {:error, :write_failed}
+
+  defp close_runtime_lost(record, failure_ref) do
     now = DateTime.utc_now()
+    %{consumed: consumed} = NovelPersistence.ProviderRunLog.budget_usage(record.id)
+    consumed_budget = Map.put(record.consumed_budget || %{}, "provider_calls", consumed)
 
     query =
       from(r in AgentRunRecord,
         where:
-          r.id == ^run_id and r.run_mode == "bounded" and
+          r.id == ^record.id and r.run_mode == "bounded" and
             r.status not in ["completed", "cancelled", "failed"],
         update: [
           set: [
             status: "failed",
             phase: "stopped",
             failure_ref: ^failure_ref,
+            consumed_budget: ^consumed_budget,
             completed_at: ^now,
             updated_at: ^now
           ]
@@ -323,41 +352,9 @@ defmodule NovelPersistence.AgentRunLog do
       )
 
     case Repo.update_all(query, []) do
-      {1, _} ->
-        {:ok, Repo.get!(AgentRunRecord, run_id)}
-
-      {0, _} ->
-        classify_runtime_lost_miss(run_id)
+      {1, _} -> {:ok, Repo.get!(AgentRunRecord, record.id)}
+      {0, _} -> {:error, :write_failed}
     end
-  rescue
-    _error -> {:error, :write_failed}
-  catch
-    _kind, _reason -> {:error, :write_failed}
-  end
-
-  # 更新未命中时只允许“记录确实不存在”“记录已是合法终态”或“durable 不属于本
-  # 收口范围”三种情况；其余（例如并发写入后 bounded 仍非终态、读取失败）统一按
-  # 写入失败返回，调用方不得据此读取旧记录或宣布收口成功。
-  defp classify_runtime_lost_miss(run_id) do
-    case Repo.get(AgentRunRecord, run_id) do
-      nil ->
-        {:error, :not_found}
-
-      %{status: status} when status in ["completed", "cancelled", "failed"] ->
-        {:error, :already_terminal}
-
-      # durable 永远不进入 runtime-lost 收口；保留既有“未更新”返回值，调用方
-      # 不得据此读取非终态记录作为收口结果。
-      %{run_mode: "durable"} ->
-        {:error, :already_terminal}
-
-      _still_open ->
-        {:error, :write_failed}
-    end
-  rescue
-    _error -> {:error, :write_failed}
-  catch
-    _kind, _reason -> {:error, :write_failed}
   end
 
   defp insert_event_record(attrs) do

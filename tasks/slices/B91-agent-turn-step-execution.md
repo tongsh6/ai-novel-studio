@@ -1,6 +1,6 @@
 # B91 · Agent 多轮多步执行、反馈纠错与统一预算
 
-**状态**：**doing（2026-11-26；CP0、CP1a 已验；CP1b.1 原子准入限定机制已验；CP1b.2 已迁容量读取及任务终局消费投影，下一执行点为同源恢复、动作级停止判据及剩余 owner 迁移，完整 CP1b.2 未签收）**。按 [B87 §36](B87-model-interaction-request-projection.md#36-作者确认提前-b912026-11-26) 优先于 R17 缺证回验及 [B90](B90-application-formatting-capability.md)；唯一执行状态源为本文件，[NEXT](../NEXT.md) 只记录排期。旧失败与原 DoD 保持。
+**状态**：**doing（2026-11-26；CP0、CP1a 已验；CP1b.1 原子准入限定机制已验；CP1b.2 已迁容量读取、任务终局消费及恢复状态读取；下一执行点为动作级停止判据、扩额占用与剩余 owner 迁移，完整 CP1b.2 未签收）**。按 [B87 §36](B87-model-interaction-request-projection.md#36-作者确认提前-b912026-11-26) 优先于 R17 缺证回验及 [B90](B90-application-formatting-capability.md)；唯一执行状态源为本文件，[NEXT](../NEXT.md) 只记录排期。旧失败与原 DoD 保持。
 
 ## 1. 来源与作者效果
 
@@ -208,3 +208,9 @@ CP1a 限定机制验收通过：root-native-02 原生 16/16、driver/runner/bind
 - `AgentRunBudget.reconcile_provider_usage/1` 只取 `ProviderRunLog.budget_usage/1` 的 consumed，普通完成、任务 DOWN、维护任务结束统一在处理业务结果前结算；读取账本失败时不造零消费，按失败收口并保留已有事实。已确认未派发释放与未知保留占用均沿 CP1b.1，容量仍读 consumed+reserved。删除 `observed_provider_calls`、Server 结果次数合并/默认1、维护独立计数及摘要返回次数接口；摘要来源覆盖与持久校验不改。工具/replan 事实迁移及动作级 gate 不由本次 Provider 终局结算代签。
 - 应用层首轮 1762 tests / 16 failures（原件 `artifacts/slice-verify/b91-cp1b2-settlement-20261126/application-migration-01.log`），核定为合成计数及失败替身缺物理派发证据。事务/历史夹具显式经持久准入和 dispatch 事件构造证据，不从结果次数生成；失败替身无 dispatch 不再当已消费（仍核保留占用）；原业务/交付断言保持。新测试支持模块位于现 test/support，修正最初 test_helper 过规模，不增生产模块。迁移专项 117/117；清除旧摘要次数接口后，最终结算、摘要、来源与维护 runtime 专项 30/30，零警告 compile、diff-check、module-size 通过。测试摘要接口的次数断言改读持久账本前后差，终态写入失败反例先持久实际派发，再注入失败。
 - 待同一闭环：durable 恢复和运行中快照需从现账本核定累计消费/占用及故障闭合；现全局预算停止条件需改为真实动作所需资源；核 §12.2 的章摘要后台归属与同步 run-owned 辅助调用，随后用原生实际链验证。未新增实模调用，未解除局部2、未扩大授权；B91 仍 doing / CP1b.2，R17/R08 不代签。
+
+### 12.4 CP1b.2 执行 checkpoint：恢复、回执及状态投影同源（2026-11-26）
+
+- 作者确认剩余方案开工；基线 `9285c2bb`，clean，ahead 3；修改前实际封存 `artifacts/slice-verify/b91-cp1b2-recovery-20261126/scope.json`。沿 UA-01 §6.1 与 §12.3，准入仍由 Server 命令序和原子账本决定，读取投影不授予执行权。独立 red 23 tests / 5 failures（`recovery-red.log`）：任务在途的占用与消费、失活 bounded 收口、durable 离线恢复、账本不可用、Activity 读取。未新增产品实体、表或兼容计数路径。
+- `AgentRunBudget.provider_usage/2` 从现账本一次读取 consumed/reserved，并按已存在的根 grant 派生 available（grant 缺失为未知）；`reconcile_provider_usage/1` 用同次结果投影现 run consumed。`AgentRunService` 的 live/state/reconnect/receipt/durable 恢复统一读取；失活 bounded 条件更新复用 immediate 事务核真实消费，账本不可用不提交伪收口；无进程不授予执行权、不自动派发。原终态快照在结算失败时可保留最后已知数字，读恢复后从实际账本重新投影而非伪造一次历史 checkpoint。`AgentRunState` 纯投影、Channel 和 Activity 消费同一 `provider_usage`，迁现 schema 与对应生成物；无关 author-visible 格式生成差异不保留。读取非授权、actual gate 和跨时刻生命周期仍按原 owner/CP2 核。
+- 恢复及维护专项 31/31、零警告编译、module-size 通过。账本不可用的维护旧反例现在先明确读取失败，恢复后读到实际消费2、故障时持久快照仍1。持久层移除事务内重复 miss 查询/分类，未放宽规模门槛。后续同一闭环仍包括实际动作资源准入与按真实阻塞停等、显式扩额正确计入未决占用、同步辅助调用及独立后台 owner 审计；原固定2限制归 CP1c。未调用实模，未签完整 CP1b.2/R17/R08。

@@ -6,7 +6,7 @@ defmodule NovelApplication.ProviderActivityService do
   calls a provider or claims live runtime authority while building the report.
   """
 
-  alias NovelApplication.{AgentRunHistory, AgentRunState, WorkService}
+  alias NovelApplication.{AgentRunBudget, AgentRunHistory, AgentRunState, WorkService}
   alias NovelPersistence.{AgentRunLog, ProviderRunLog, WorkSessionRepo}
 
   @doc """
@@ -19,7 +19,8 @@ defmodule NovelApplication.ProviderActivityService do
   run's events or cost. Scope and author-safe filtering are unchanged.
   """
   @spec fetch_turn_activity(String.t(), String.t(), String.t()) ::
-          {:ok, map()} | {:error, :work_not_found | :session_not_found}
+          {:ok, map()}
+          | {:error, :work_not_found | :session_not_found | :provider_accounting_unavailable}
   def fetch_turn_activity(work_id, session_id, turn_id)
       when is_binary(work_id) and is_binary(session_id) and is_binary(turn_id) do
     with work when not is_nil(work) <- WorkService.get(work_id),
@@ -29,17 +30,25 @@ defmodule NovelApplication.ProviderActivityService do
       events_by_run =
         agent_runs |> Enum.map(& &1.id) |> AgentRunLog.list_author_events_by_run_ids()
 
-      provider_runs = Enum.flat_map(agent_runs, &provider_runs_for_agent_run/1)
+      summaries = Enum.map(agent_runs, &agent_run_summary(&1, events_by_run))
 
-      {:ok,
-       %{
-         work_id: work.id,
-         session_id: session.id,
-         turn_id: turn_id,
-         provider_runs: provider_runs,
-         agent_runs: Enum.map(agent_runs, &agent_run_summary(&1, events_by_run)),
-         totals: totals(provider_runs)
-       }}
+      case Enum.find(summaries, &match?({:error, _}, &1)) do
+        nil ->
+          provider_runs = Enum.flat_map(agent_runs, &provider_runs_for_agent_run/1)
+
+          {:ok,
+           %{
+             work_id: work.id,
+             session_id: session.id,
+             turn_id: turn_id,
+             provider_runs: provider_runs,
+             agent_runs: Enum.map(summaries, fn {:ok, summary} -> summary end),
+             totals: totals(provider_runs)
+           }}
+
+        error ->
+          error
+      end
     else
       nil ->
         if WorkService.get(work_id) == nil do
@@ -58,13 +67,16 @@ defmodule NovelApplication.ProviderActivityService do
   end
 
   defp agent_run_summary(run, events_by_run) do
-    run
-    |> AgentRunState.project()
-    |> Map.merge(%{
-      event_count: length(Map.get(events_by_run, run.id, [])),
-      provider_run_count: length(ProviderRunLog.list_runs(run.id)),
-      events: Enum.map(Map.get(events_by_run, run.id, []), &agent_event_summary(&1, run))
-    })
+    with {:ok, usage} <- AgentRunBudget.provider_usage(run.id, run.budget) do
+      {:ok,
+       run
+       |> AgentRunState.project(usage)
+       |> Map.merge(%{
+         event_count: length(Map.get(events_by_run, run.id, [])),
+         provider_run_count: length(ProviderRunLog.list_runs(run.id)),
+         events: Enum.map(Map.get(events_by_run, run.id, []), &agent_event_summary(&1, run))
+       })}
+    end
   end
 
   defp agent_event_summary(event, run) do

@@ -36,6 +36,17 @@
     "interrupt_state": { "type": "object", "additionalProperties": true },
     "budget": { "type": "object", "additionalProperties": true },
     "consumed_budget": { "type": "object", "additionalProperties": true },
+    "provider_usage": {
+      "type": "object",
+      "description": "同次持久账本读取的 Provider 资源投影，不授予执行权。available 为 null 表示缺少可确认的根授权。",
+      "required": ["consumed", "reserved", "available"],
+      "properties": {
+        "consumed": { "type": "integer", "minimum": 0 },
+        "reserved": { "type": "integer", "minimum": 0 },
+        "available": { "type": ["integer", "null"], "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
     "current_task": { "type": "boolean" },
     "remaining_steps": { "type": "integer" },
     "recovered": { "type": "boolean" },

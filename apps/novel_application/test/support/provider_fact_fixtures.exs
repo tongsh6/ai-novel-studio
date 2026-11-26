@@ -2,10 +2,25 @@ defmodule NovelApplication.TestProviderFactFixtures do
   @moduledoc false
   import ExUnit.Assertions
 
+  def record_source_attempt!(run_id, step_ref) do
+    record = NovelPersistence.AgentRunLog.get_run(run_id)
+
+    record_dispatched_fixture!(%{
+      run_id: record.id,
+      workspace_id: record.workspace_id,
+      work_id: record.work_id,
+      session_id: record.session_id,
+      parent_turn_ref: record.parent_turn_ref,
+      current_step_ref: step_ref,
+      goal: %{version: record.goal["version"]},
+      budget: %{max_provider_calls: record.budget["max_provider_calls"]}
+    })
+  end
+
   # Result-commit fixtures seed an explicit admitted physical attempt before returning a step.
   # No production result count is used to construct these facts; Gateway behavior has separate tests.
-  def record_dispatched_fixture!(run, purpose \\ :planner) do
-    alias NovelCommon.Contracts.{ProviderEvent, ProviderRun}
+  def reserve_fixture!(run, purpose \\ :planner) do
+    alias NovelCommon.Contracts.ProviderRun
     alias NovelPersistence.ProviderRunLog
 
     context = %{
@@ -31,6 +46,13 @@ defmodule NovelApplication.TestProviderFactFixtures do
     }
 
     assert :ok = ProviderRunLog.admit_execution(physical, context, run.budget.max_provider_calls)
+    {physical, context}
+  end
+
+  def record_dispatched_fixture!(run, purpose \\ :planner) do
+    alias NovelCommon.Contracts.ProviderEvent
+    alias NovelPersistence.ProviderRunLog
+    {physical, context} = reserve_fixture!(run, purpose)
 
     {:ok, dispatch} =
       ProviderEvent.new(%{
@@ -52,6 +74,4 @@ defmodule NovelApplication.TestProviderFactFixtures do
 
     physical
   end
-
-  # 正式流程测试除应用态断言外，还要核对唯一事实边界真实落下的 run/event/output
 end

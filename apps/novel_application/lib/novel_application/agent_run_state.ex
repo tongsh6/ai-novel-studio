@@ -15,15 +15,22 @@ defmodule NovelApplication.AgentRunState do
              budget consumed_budget)a
   @optional_maps ~w(goal interrupt_state budget consumed_budget)a
 
-  @spec project(AgentRun.t() | AgentRunRecord.t()) :: map()
-  def project(%AgentRun{run_id: id} = run), do: project_run(run, id)
-  def project(%AgentRunRecord{id: id} = run), do: project_run(run, id)
+  @spec project(AgentRun.t() | AgentRunRecord.t(), map()) :: map()
+  def project(%AgentRun{run_id: id} = run, usage),
+    do: project_run(run, id, usage, :provider_calls)
 
-  defp project_run(run, id) do
+  def project(%AgentRunRecord{id: id} = run, usage),
+    do: project_run(run, id, usage, "provider_calls")
+
+  defp project_run(run, id, usage, provider_key) do
     run
     |> Map.take(@fields)
     |> Enum.reject(fn {key, value} -> key in @optional_maps and is_nil(value) end)
     |> Map.new()
+    |> Map.update(:consumed_budget, %{provider_key => usage.consumed}, fn consumed ->
+      Map.put(consumed, provider_key, usage.consumed)
+    end)
+    |> Map.put(:provider_usage, usage)
     |> stringify_atom_values()
     |> Map.put(:run_id, id)
     |> Map.put(:current_activity, current_activity(run))
