@@ -152,6 +152,8 @@ defmodule NovelApplication.AuthorQuestionRoundtripTest do
   end
 
   defp question_result(run, context) do
+    NovelApplication.TestProviderFactFixtures.record_dispatched_fixture!(run)
+
     if context.hold do
       send(context.parent, {:question_held, self()})
 
@@ -181,7 +183,7 @@ defmodule NovelApplication.AuthorQuestionRoundtripTest do
       }
       |> AuthorQuestion.attach(judgment, run)
 
-    {:ok, %{turn_result: result, provider_call_count: 1}}
+    {:ok, %{turn_result: result}}
   end
 
   defp input(source, text, submission \\ "submission_1", option \\ nil) do

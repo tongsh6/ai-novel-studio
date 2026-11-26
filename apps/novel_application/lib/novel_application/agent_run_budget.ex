@@ -104,19 +104,15 @@ defmodule NovelApplication.AgentRunBudget do
     consumed + reserved >= run.budget.max_provider_calls
   end
 
-  # CP1b 迁移期旧结果投影只用于尚未收敛的结算消费者；不是派发授权。
-  def observed_provider_calls(events) do
-    events
-    |> Enum.filter(fn event ->
-      event.event_type == :provider_progress and
-        NovelApplication.AgentRunMaintenance.counts_provider_call?(event.payload)
-    end)
-    |> Enum.map(
-      &(Map.get(&1.payload, :provider_call_ref) || Map.get(&1.payload, "provider_call_ref"))
-    )
-    |> Enum.reject(&is_nil/1)
-    |> MapSet.new()
-    |> MapSet.size()
+  @doc "运行消费投影只从持久物理事实重建；未知派发保留占用而不是消费。"
+  @spec reconcile_provider_usage(AgentRun.t()) ::
+          {:ok, AgentRun.t()} | {:error, :provider_accounting_unavailable}
+  def reconcile_provider_usage(%AgentRun{} = run) do
+    %{consumed: consumed} = ProviderRunLog.budget_usage(run.run_id)
+    {:ok, %{run | consumed_budget: %{run.consumed_budget | provider_calls: consumed}}}
+  rescue
+    _error in [DBConnection.ConnectionError, DBConnection.OwnershipError, Exqlite.Error] ->
+      {:error, :provider_accounting_unavailable}
   end
 
   @default_hard_caps %{

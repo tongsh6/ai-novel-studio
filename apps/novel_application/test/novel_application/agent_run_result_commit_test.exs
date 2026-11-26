@@ -251,13 +251,13 @@ defmodule NovelApplication.AgentRunResultCommitTest do
     transcript = transcript_for(attrs, private_marker: true)
     parent = self()
 
-    planner = fn _run, sequence, _snapshot ->
+    planner = fn run, sequence, _snapshot ->
+      for _ <- 1..2, do: NovelApplication.TestProviderFactFixtures.record_dispatched_fixture!(run)
       send(parent, {:planner_called, sequence})
 
       {:error, :writer_failed,
        %{
          judgment_transcript: transcript,
-         provider_call_count: 2,
          tool_call_count: 1
        }}
     end
@@ -338,13 +338,13 @@ defmodule NovelApplication.AgentRunResultCommitTest do
 
     planner = fn run, sequence, _snapshot ->
       send(parent, {:planner_called, sequence})
+      for _ <- 1..2, do: NovelApplication.TestProviderFactFixtures.record_dispatched_fixture!(run)
       {question_result, trace} = AuthorQuestion.turn_result(run, judgment)
 
       result = %{
         turn_result: question_result,
         decision_trace: trace,
         stage_state: %{judgment_transcript: transcript},
-        provider_call_count: 2,
         tool_call_count: 1
       }
 
@@ -385,6 +385,7 @@ defmodule NovelApplication.AgentRunResultCommitTest do
 
     step = fn run, _sequence, _snapshot ->
       send(parent, {:step_waiting, self()})
+      for _ <- 1..2, do: NovelApplication.TestProviderFactFixtures.record_dispatched_fixture!(run)
 
       receive do
         :release ->
@@ -393,7 +394,6 @@ defmodule NovelApplication.AgentRunResultCommitTest do
              step: step_record,
              turn_result: success_turn_result(run, @success_text),
              stage_state: %{judgment_transcript: transcript},
-             provider_call_count: 2,
              tool_call_count: 1
            }}
       end
@@ -446,15 +446,19 @@ defmodule NovelApplication.AgentRunResultCommitTest do
     planner = fn run, sequence, _snapshot ->
       result =
         if sequence == 1 do
-          success_step_result(run, first_step, trace, transcript, artifact_refs: [old_ref])
+          success_step_result(run, first_step, trace, transcript,
+            artifact_refs: [old_ref],
+            dispatched: false
+          )
           |> Map.drop([:loop_status, :loop_decision])
-          |> Map.put(:provider_call_count, 0)
         else
           second_step = step_for_sequence(attrs, 2)
 
-          success_step_result(run, second_step, trace, transcript, artifact_refs: [new_ref])
+          success_step_result(run, second_step, trace, transcript,
+            artifact_refs: [new_ref],
+            dispatched: false
+          )
           |> Map.put(:turn_result, success_turn_result(run, "替换候选"))
-          |> Map.put(:provider_call_count, 0)
           |> Map.put(:supersede_artifact_refs, [old_ref])
         end
 
@@ -700,12 +704,17 @@ defmodule NovelApplication.AgentRunResultCommitTest do
   end
 
   defp success_step_result(run, step, trace, transcript, opts \\ []) do
+    if Keyword.get(opts, :dispatched, true),
+      do:
+        Enum.each(1..2, fn _ ->
+          NovelApplication.TestProviderFactFixtures.record_dispatched_fixture!(run)
+        end)
+
     result = %{
       step: step,
       turn_result: success_turn_result(run, @success_text),
       decision_trace: trace,
       stage_state: %{judgment_transcript: transcript},
-      provider_call_count: 2,
       tool_call_count: 1,
       loop_status: :completed,
       loop_decision: complete_decision(run, step.sequence)

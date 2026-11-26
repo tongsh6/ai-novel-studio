@@ -136,8 +136,9 @@ defmodule NovelApplication.AgentRunRuntimeTest do
         author_text: "先看角色阵容，再设计反派"
       )
 
-    planner = fn _run, _sequence, _snapshot ->
-      {:error, :writer_failed, %{judgment_transcript: transcript, provider_call_count: 2}}
+    planner = fn run, _sequence, _snapshot ->
+      for _ <- 1..2, do: NovelApplication.TestProviderFactFixtures.record_dispatched_fixture!(run)
+      {:error, :writer_failed, %{judgment_transcript: transcript}}
     end
 
     assert {:ok, ^run_id} =
@@ -169,12 +170,14 @@ defmodule NovelApplication.AgentRunRuntimeTest do
   test "执行失败仍合并前序规划与工具的独立调用预算" do
     run_id = unique_run_id()
 
-    step = fn _run, _sequence ->
-      {:error, :writer_failed, %{provider_call_count: 1, tool_call_count: 1}}
+    step = fn run, _sequence ->
+      NovelApplication.TestProviderFactFixtures.record_dispatched_fixture!(run, :other)
+      {:error, :writer_failed, %{tool_call_count: 1}}
     end
 
     planner = fn run, sequence, _snapshot ->
-      {:execute, step, test_execute_decision(run, sequence), %{provider_call_count: 2}}
+      for _ <- 1..2, do: NovelApplication.TestProviderFactFixtures.record_dispatched_fixture!(run)
+      {:execute, step, test_execute_decision(run, sequence), %{}}
     end
 
     assert {:ok, ^run_id} =
@@ -227,8 +230,8 @@ defmodule NovelApplication.AgentRunRuntimeTest do
     end
 
     planner = fn run, sequence, _snapshot ->
-      {:execute, step, test_execute_decision(run, sequence),
-       %{provider_call_count: 2, judgment_transcript: planned}}
+      for _ <- 1..2, do: NovelApplication.TestProviderFactFixtures.record_dispatched_fixture!(run)
+      {:execute, step, test_execute_decision(run, sequence), %{judgment_transcript: planned}}
     end
 
     assert {:ok, ^run_id} =
@@ -264,9 +267,12 @@ defmodule NovelApplication.AgentRunRuntimeTest do
           author_text: "作者目标"
         )
 
-      meta = %{provider_call_count: 2, judgment_transcript: transcript}
+      meta = %{judgment_transcript: transcript}
 
       planner = fn run, sequence, _snapshot ->
+        for _ <- 1..2,
+            do: NovelApplication.TestProviderFactFixtures.record_dispatched_fixture!(run)
+
         case mode do
           :step_failure ->
             {:execute, fn _, _, _ -> {:error, :step_rejected} end,

@@ -5,6 +5,7 @@ Ecto.Adapters.SQL.Sandbox.mode(NovelPersistence.Repo, :manual)
 Code.require_file(Path.expand("support/agent_run_cleanup_helper.exs", __DIR__))
 Code.require_file(Path.expand("support/agent_event_relay_helper.exs", __DIR__))
 Code.require_file(Path.expand("support/chapter_read_fixtures.exs", __DIR__))
+Code.require_file(Path.expand("support/provider_fact_fixtures.exs", __DIR__))
 
 defmodule NovelApplication.TestAssertions do
   @moduledoc false
@@ -495,7 +496,6 @@ defmodule NovelApplication.TestAgenticLoopFixtures do
     "#{prefix}-#{System.unique_integer([:positive, :monotonic])}"
   end
 
-  # 正式流程测试除应用态断言外，还要核对唯一事实边界真实落下的 run/event/output
   # 配对：同一次调用的 event 与 output 必须指向同一 run 和 provider_call_ref。
   def assert_provider_fact_pairs(agent_run_id) when is_binary(agent_run_id) do
     runs = NovelPersistence.ProviderRunLog.list_runs(agent_run_id)

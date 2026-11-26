@@ -19,7 +19,7 @@ defmodule NovelApplication.TranscriptCompactionSummaryTest do
     response = response_text()
     capture(response)
 
-    assert {:ok, completed, 1} = Summary.prepare(plan, snapshot, dependency)
+    assert {{:ok, completed}, 1} = prepare_with_usage(plan, snapshot, dependency)
     assert_received {:summary_dispatched, request, params, ctx}
     assert request.run.run_id == run.run_id
     assert request.tools == []
@@ -46,8 +46,8 @@ defmodule NovelApplication.TranscriptCompactionSummaryTest do
     other_request_run = %{run | run_id: "run-later", parent_turn_ref: "turn-later"}
     assert :ok = Summary.validate_history(messages ++ [checkpoint], other_request_run)
 
-    assert {:error, :provider_operation_already_owned, 0} =
-             Summary.prepare(plan, snapshot, dependency)
+    assert {{:error, :provider_operation_already_owned}, 0} =
+             prepare_with_usage(plan, snapshot, dependency)
 
     refute_received {:summary_dispatched, _, _, _}
 
@@ -86,8 +86,8 @@ defmodule NovelApplication.TranscriptCompactionSummaryTest do
 
     capture(raw)
 
-    assert {:error, :checkpoint_invalid_discussion, 1} =
-             Summary.prepare(plan, snapshot, dependency)
+    assert {{:error, :checkpoint_invalid_discussion}, 1} =
+             prepare_with_usage(plan, snapshot, dependency)
 
     assert_received {:summary_dispatched, _request, _params, ctx}
     persisted = ProviderRunLog.get_run(ctx.provider_run_id)
@@ -98,8 +98,8 @@ defmodule NovelApplication.TranscriptCompactionSummaryTest do
 
     assert persisted.operation_checkpoint["response_text"] == raw
 
-    assert {:error, :provider_operation_already_owned, 0} =
-             Summary.prepare(plan, snapshot, dependency)
+    assert {{:error, :provider_operation_already_owned}, 0} =
+             prepare_with_usage(plan, snapshot, dependency)
 
     refute_received {:summary_dispatched, _, _, _}
   end
@@ -108,13 +108,13 @@ defmodule NovelApplication.TranscriptCompactionSummaryTest do
        %{run: run, snapshot: snapshot, dependency: dependency} do
     {plan, _messages} = plan(run)
     capture("this is not the required JSON")
-    assert {:error, _reason, 1} = Summary.prepare(plan, snapshot, dependency)
+    assert {{:error, _reason}, 1} = prepare_with_usage(plan, snapshot, dependency)
     assert_received {:summary_dispatched, _ir, _params, ctx}
     refute Map.has_key?(plan, :discussion)
     assert %{status: "ok"} = ProviderRunLog.get_output(ctx.provider_run_id)
 
-    assert {:error, :provider_operation_already_owned, 0} =
-             Summary.prepare(plan, snapshot, dependency)
+    assert {{:error, :provider_operation_already_owned}, 0} =
+             prepare_with_usage(plan, snapshot, dependency)
 
     refute_received {:summary_dispatched, _, _, _}
   end
@@ -123,14 +123,14 @@ defmodule NovelApplication.TranscriptCompactionSummaryTest do
        %{run: run, snapshot: snapshot, dependency: dependency} do
     {plan, _messages} = plan(run)
     capture("invalid summary leaves an attempted source")
-    assert {:error, _reason, 1} = Summary.prepare(plan, snapshot, dependency)
+    assert {{:error, _reason}, 1} = prepare_with_usage(plan, snapshot, dependency)
     assert_received {:summary_dispatched, _, _, _}
 
     changed_covers = put_in(plan.covers.call_ids, ["unrelated-old-tool"])
     assert Summary.coverage_key(changed_covers, run) == Summary.coverage_key(plan, run)
 
-    assert {:error, :provider_operation_already_owned, 0} =
-             Summary.prepare(changed_covers, snapshot, dependency)
+    assert {{:error, :provider_operation_already_owned}, 0} =
+             prepare_with_usage(changed_covers, snapshot, dependency)
 
     [source] = plan.discussion_sources
     reindexed = %{source | source_index: 1}
@@ -150,8 +150,8 @@ defmodule NovelApplication.TranscriptCompactionSummaryTest do
     grouped = %{plan | discussion_sources: [new_source, reindexed]}
     refute Summary.coverage_key(grouped, run) == Summary.coverage_key(plan, run)
 
-    assert {:error, :discussion_summary_source_mismatch, 0} =
-             Summary.prepare(grouped, snapshot, dependency)
+    assert {{:error, :discussion_summary_source_mismatch}, 0} =
+             prepare_with_usage(grouped, snapshot, dependency)
 
     refute_received {:summary_dispatched, _, _, _}
   end
@@ -167,7 +167,7 @@ defmodule NovelApplication.TranscriptCompactionSummaryTest do
     """)
 
     try do
-      assert {:error, _reason, 0} = Summary.prepare(plan, snapshot, dependency)
+      assert {{:error, _reason}, 0} = prepare_with_usage(plan, snapshot, dependency)
       refute_received {:summary_dispatched, _, _, _}
       assert ProviderRunLog.list_runs(run.run_id) == []
     after
@@ -186,7 +186,7 @@ defmodule NovelApplication.TranscriptCompactionSummaryTest do
     """)
 
     try do
-      assert {:error, _reason, 1} = Summary.prepare(plan, snapshot, dependency)
+      assert {{:error, _reason}, 1} = prepare_with_usage(plan, snapshot, dependency)
       assert_received {:summary_dispatched, _ir, _params, ctx}
       assert ProviderRunLog.get_output(ctx.provider_run_id) == nil
 
@@ -194,8 +194,8 @@ defmodule NovelApplication.TranscriptCompactionSummaryTest do
                {:ok,
                 MapSet.new(plan.discussion_sources, &Compaction.discussion_source_key(&1, run))}
 
-      assert {:error, :provider_operation_already_owned, 0} =
-               Summary.prepare(plan, snapshot, dependency)
+      assert {{:error, :provider_operation_already_owned}, 0} =
+               prepare_with_usage(plan, snapshot, dependency)
 
       refute_received {:summary_dispatched, _, _, _}
     after
@@ -222,14 +222,14 @@ defmodule NovelApplication.TranscriptCompactionSummaryTest do
       AdapterExecution.materialize_cancelled(ctx, initial_events: initial)
     end)
 
-    task = Task.async(fn -> Summary.prepare(plan, snapshot, dependency) end)
+    task = Task.async(fn -> prepare_with_usage(plan, snapshot, dependency) end)
     assert_receive {:waiting_summary, worker}, 1000
     assert :ok = Execution.cancel(snapshot.provider_cancellation_token, :author_cancelled)
     send(worker, :finish_cancel)
-    assert {:error, %{type: :cancelled}, 1} = Task.await(task)
+    assert {{:error, %{type: :cancelled}}, 1} = Task.await(task)
     assert [%{status: "cancelled"}] = ProviderRunLog.list_runs(run.run_id)
 
-    assert {:error, :cancelled, 0} = Summary.prepare(plan, snapshot, dependency)
+    assert {{:error, :cancelled}, 0} = prepare_with_usage(plan, snapshot, dependency)
     refute_received {:waiting_summary, _}
   end
 
@@ -243,12 +243,19 @@ defmodule NovelApplication.TranscriptCompactionSummaryTest do
         [%{source | text: String.duplicate("原", 50_000)}]
       end)
 
-    assert {:error, :discussion_summary_input_budget_exceeded, 0} =
-             Summary.prepare(oversized, snapshot, dependency)
+    assert {{:error, :discussion_summary_input_budget_exceeded}, 0} =
+             prepare_with_usage(oversized, snapshot, dependency)
 
-    assert {:error, :provider_execution_missing, 0} = Summary.prepare(plan, snapshot, nil)
+    assert {{:error, :provider_execution_missing}, 0} = prepare_with_usage(plan, snapshot, nil)
     assert ProviderRunLog.list_runs(run.run_id) == []
     refute_received {:summary_dispatched, _, _, _}
+  end
+
+  defp prepare_with_usage(plan, snapshot, dependency) do
+    run_id = snapshot.run.run_id
+    before = ProviderRunLog.budget_usage(run_id).consumed
+    result = Summary.prepare(plan, snapshot, dependency)
+    {result, ProviderRunLog.budget_usage(run_id).consumed - before}
   end
 
   defp capture(response) do
@@ -265,8 +272,12 @@ defmodule NovelApplication.TranscriptCompactionSummaryTest do
 
       send(parent, {:summary_dispatched, ir, params, ctx})
 
+      initial = AdapterExecution.initial_events(ctx)
+      AdapterExecution.emit_events(ctx, initial, :running)
+
       AdapterExecution.materialize_result({:ok, Result.new(response)}, ctx,
-        initial_events: AdapterExecution.initial_events(ctx)
+        initial_events: initial,
+        emit: :terminal
       )
     end)
   end

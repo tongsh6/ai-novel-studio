@@ -181,7 +181,7 @@ defmodule NovelApplication.TranscriptCompactionRuntimeTest do
 
     try do
       Process.exit(worker, :kill)
-      assert {:error, :maintenance_accounting_unavailable} = Task.await(caller)
+      assert {:error, :provider_accounting_unavailable} = Task.await(caller)
     after
       SQL.query!(Repo, "ALTER TABLE unavailable_provider_runs RENAME TO provider_runs")
     end

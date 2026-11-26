@@ -1,6 +1,6 @@
 # B91 · Agent 多轮多步执行、反馈纠错与统一预算
 
-**状态**：**doing（2026-11-26；CP0、CP1a 已验；CP1b.1 真实派发前准入与持久占用限定机制已验，下一执行点 CP1b.2 累计结算及剩余 owner 迁移）**。按 [B87 §36](B87-model-interaction-request-projection.md#36-作者确认提前-b912026-11-26) 优先于 R17 缺证回验及 [B90](B90-application-formatting-capability.md)；唯一执行状态源为本文件，[NEXT](../NEXT.md) 只记录排期。旧失败与原 DoD 保持。
+**状态**：**doing（2026-11-26；CP0、CP1a 已验；CP1b.1 原子准入限定机制已验；CP1b.2 已迁容量读取及任务终局消费投影，下一执行点为同源恢复、动作级停止判据及剩余 owner 迁移，完整 CP1b.2 未签收）**。按 [B87 §36](B87-model-interaction-request-projection.md#36-作者确认提前-b912026-11-26) 优先于 R17 缺证回验及 [B90](B90-application-formatting-capability.md)；唯一执行状态源为本文件，[NEXT](../NEXT.md) 只记录排期。旧失败与原 DoD 保持。
 
 ## 1. 来源与作者效果
 
@@ -201,3 +201,10 @@ CP1a 限定机制验收通过：root-native-02 原生 16/16、driver/runner/bind
 - 独立反例从实际 AgentRunService 启动：根 grant=1，持久已确认未派发的终局行仍存在而 usage=0/0。旧实现不能进入 planner（修正测试 fixture 的必需 step_id 后，red 为 1 test / 1 failure）；新实现实际进入等待作者并允许同一 run 的维护摘要，最终两条物理记录、consumed=1/reserved=0、run 投影=1。维护 runtime 专项 8/8；format、diff-check、零警告 compile、xref、arch-check、module-size、NEXT 检查通过。未新增产品验收入口或实模请求。完整 CP1b.2 的原生证据仍缺，不能以本 checkpoint 的局部通过代签。
 - 剩余同一闭环：`AgentRunServer.add_consumed_budget` 仍依赖结果次数与事件去重，`AgentRun.budget_exhausted?` 仍消费旧投影；普通 task DOWN 直接终态、维护 task DOWN 有独立计数、durable 还原仍需同源核定。需迁实际消费及占用、错误/恢复及停止判据，废弃旧补账函数（测试替身的合成次数不能充当物理证据）。章摘要实际发现两类独立后台入口：`NovelApplication.chapter_summary_maintainer` 在采纳后异步启动，`maybe_schedule_summary_repair` 由读摘要惰性触发后台补做；不能只凭读操作触发便归属当前 run，下一步核实合法 owner/派发政策和所有同步 run-owned 辅助调用。B91 继续 doing / CP1b.2，R17/R08 依赖未解除。
 - 本 checkpoint 提交 `eda0b274`。`mix check` 3875/3875、ADR 33/33、I-CACHE 通过；原 CP1b 开工 scope `artifacts/slice-verify/b91-cp1b-20261126/scope.json` 的统一工程执行绑定 `artifacts/slice-verify/task-completion-20261126T030614Z-74604/manifest.json` 已验证，20 项通过、1 项失败（既有 Gitleaks 历史告警），7 条既有处置、touched=0。首次独立静态扫描因缺 scope/manifest 失败，后以实际原范围复验消除该流程失败，不追造基线。未改变检测规则。此记录为验证后文档回写，不冒充原冻结源码；未运行新的真实页面/实模，CP1b.2 未签收。
+
+### 12.3 CP1b.2 执行 checkpoint：任务终局消费投影同源（2026-11-26）
+
+- 作者确认开工；基线 `0172c8a3`，clean，本地领先远端 2；修改前实际封存 scope `artifacts/slice-verify/b91-cp1b2-settlement-20261126/scope.json`。沿 §10.4 / UA-01 §6.1，不增加 grant、表或生产测试入口。先经实际 AgentRunService→Server→Gateway 与既有受控 adapter 构造四个独立反例：结果自报 7 而持久事实 1；派发后 task DOWN；未知派发保留占用不算消费；明确未派发而自报 1。初次 red 为 4 tests / 3 failures，迁后 4/4。
+- `AgentRunBudget.reconcile_provider_usage/1` 只取 `ProviderRunLog.budget_usage/1` 的 consumed，普通完成、任务 DOWN、维护任务结束统一在处理业务结果前结算；读取账本失败时不造零消费，按失败收口并保留已有事实。已确认未派发释放与未知保留占用均沿 CP1b.1，容量仍读 consumed+reserved。删除 `observed_provider_calls`、Server 结果次数合并/默认1、维护独立计数及摘要返回次数接口；摘要来源覆盖与持久校验不改。工具/replan 事实迁移及动作级 gate 不由本次 Provider 终局结算代签。
+- 应用层首轮 1762 tests / 16 failures（原件 `artifacts/slice-verify/b91-cp1b2-settlement-20261126/application-migration-01.log`），核定为合成计数及失败替身缺物理派发证据。事务/历史夹具显式经持久准入和 dispatch 事件构造证据，不从结果次数生成；失败替身无 dispatch 不再当已消费（仍核保留占用）；原业务/交付断言保持。新测试支持模块位于现 test/support，修正最初 test_helper 过规模，不增生产模块。迁移专项 117/117；清除旧摘要次数接口后，最终结算、摘要、来源与维护 runtime 专项 30/30，零警告 compile、diff-check、module-size 通过。测试摘要接口的次数断言改读持久账本前后差，终态写入失败反例先持久实际派发，再注入失败。
+- 待同一闭环：durable 恢复和运行中快照需从现账本核定累计消费/占用及故障闭合；现全局预算停止条件需改为真实动作所需资源；核 §12.2 的章摘要后台归属与同步 run-owned 辅助调用，随后用原生实际链验证。未新增实模调用，未解除局部2、未扩大授权；B91 仍 doing / CP1b.2，R17/R08 不代签。

@@ -144,7 +144,8 @@ defmodule NovelApplication.AgentRunCharacterDesignFlowTest do
     assert {:ok, state} = AgentRunService.state(run_id)
     assert state.run.status == :failed
     assert state.run.consumed_budget.tool_calls == 2
-    assert state.run.consumed_budget.provider_calls >= 1
+    assert state.run.consumed_budget.provider_calls == 0
+    assert NovelPersistence.ProviderRunLog.budget_usage(run_id) == %{consumed: 0, reserved: 1}
     assert state.stage_state.judgment_transcript
   end
 

@@ -149,7 +149,7 @@ defmodule NovelApplication.AuthoringSessionHistoryTest do
           %{source | source: %{source.source | run_sequence: 99}},
           %{source | source_index: 1}
         ] do
-      assert {:error, :discussion_summary_source_mismatch, 0} =
+      assert {:error, :discussion_summary_source_mismatch} =
                Summary.prepare(%{plan | discussion_sources: [invalid]}, snapshot, dependency)
     end
 
@@ -159,15 +159,15 @@ defmodule NovelApplication.AuthoringSessionHistoryTest do
         discussion_sources: [%{source | source: %{source.source | run_id: "not-persisted"}}]
     }
 
-    assert {:error, :discussion_summary_source_mismatch, 0} =
+    assert {:error, :discussion_summary_source_mismatch} =
              Summary.prepare(missing, snapshot, dependency)
 
-    assert {:error, :authoring_session_scope_mismatch, 0} =
+    assert {:error, :authoring_session_scope_mismatch} =
              Summary.prepare(plan, %{snapshot | run: %{run | work_id: "other-work"}}, dependency)
 
     SQL.query!(Repo, "UPDATE agent_runs SET status = 'awaiting_author' WHERE id = ?", [source_id])
 
-    assert {:error, :discussion_summary_source_mismatch, 0} =
+    assert {:error, :discussion_summary_source_mismatch} =
              Summary.prepare(plan, snapshot, dependency)
 
     refute_received {:proof_provider_event, _}
@@ -175,7 +175,7 @@ defmodule NovelApplication.AuthoringSessionHistoryTest do
 
     # 正控制：实际已完成来源到达既有 Stub；其非摘要响应不代签模型摘要语义。
     SQL.query!(Repo, "UPDATE agent_runs SET status = 'completed' WHERE id = ?", [source_id])
-    assert {:error, _response_rejection, 1} = Summary.prepare(plan, snapshot, dependency)
+    assert {:error, _response_rejection} = Summary.prepare(plan, snapshot, dependency)
     assert [%{status: "completed"}] = ProviderRunLog.list_runs(run.run_id)
   end
 

@@ -783,7 +783,7 @@ defmodule NovelApplication.AgentRunServer do
         %{current_task_ref: ref, current_task_kind: %{type: :transcript_maintenance} = owner} =
           state
       ) do
-    finish_maintenance(state, owner, {:error, :maintenance_task_down, 0})
+    finish_maintenance(state, owner, {:error, :maintenance_task_down})
   end
 
   def handle_info(
@@ -802,7 +802,9 @@ defmodule NovelApplication.AgentRunServer do
       |> Map.put(:current_task_ref, nil)
       |> Map.put(:current_task_pid, nil)
       |> Map.put(:current_task_kind, nil)
-      |> settle_run_failed({:step_task_down, reason}, ["step_task_down"])
+      |> settle_step_provider_usage(
+        &settle_run_failed(&1, {:step_task_down, reason}, ["step_task_down"])
+      )
 
     {:noreply, state}
   end
@@ -815,7 +817,7 @@ defmodule NovelApplication.AgentRunServer do
       |> Map.put(:current_task_ref, nil)
       |> Map.put(:current_task_pid, nil)
       |> Map.put(:current_task_kind, nil)
-      |> handle_step_result(result)
+      |> settle_step_provider_usage(&handle_step_result(&1, result), result)
 
     cond do
       cancel_requested?(state) ->
@@ -858,6 +860,18 @@ defmodule NovelApplication.AgentRunServer do
 
   def handle_info(_message, state), do: {:noreply, state}
 
+  defp settle_step_provider_usage(state, finish, result \\ nil) do
+    case AgentRunBudget.reconcile_provider_usage(state.run) do
+      {:ok, run} ->
+        finish.(%{state | run: run})
+
+      {:error, reason} ->
+        state
+        |> receive_step_facts(result)
+        |> settle_run_failed(reason, ["provider_accounting_unavailable"])
+    end
+  end
+
   defp finish_maintenance(state, owner, result) do
     received =
       state
@@ -866,14 +880,12 @@ defmodule NovelApplication.AgentRunServer do
       |> Map.put(:current_task_kind, nil)
 
     {reply, next} =
-      case AgentRunMaintenance.provider_call_count(state.run, owner, result) do
-        {:ok, count} ->
-          received
-          |> add_consumed_budget(%{provider_call_count: count})
-          |> AgentRunMaintenance.finish(owner, result)
+      case AgentRunBudget.reconcile_provider_usage(received.run) do
+        {:ok, run} ->
+          AgentRunMaintenance.finish(%{received | run: run}, owner, result)
 
         {:error, reason} ->
-          failed = settle_run_failed(received, reason, ["maintenance_accounting_unavailable"])
+          failed = settle_run_failed(received, reason, ["provider_accounting_unavailable"])
           {{:error, reason}, failed}
       end
 
@@ -1130,8 +1142,8 @@ defmodule NovelApplication.AgentRunServer do
     |> add_consumed_budget(facts)
   end
 
-  # bare error 没有 step 事实，但已发生的 provider 事件仍是实际调用下界。
-  defp receive_step_facts(state, {:error, _reason}), do: add_consumed_budget(state, %{})
+  # bare error 没有 step 事实；物理调用已由统一结算处理。
+  defp receive_step_facts(state, {:error, _reason}), do: state
 
   defp receive_step_facts(state, result) when is_map(result) do
     state
@@ -1830,11 +1842,6 @@ defmodule NovelApplication.AgentRunServer do
       | consumed_budget: %{
           consumed
           | tool_calls: consumed.tool_calls + non_negative_count(result[:tool_call_count]),
-            provider_calls:
-              max(
-                consumed.provider_calls + non_negative_count(result[:provider_call_count]),
-                AgentRunBudget.observed_provider_calls(state.events)
-              ),
             replans: consumed.replans + non_negative_count(result[:replan_count])
         }
     }
@@ -2897,7 +2904,7 @@ defmodule NovelApplication.AgentRunServer do
     execute_or_complete_for_candidate_budget(
       step_fun,
       decision,
-      %{provider_call_count: 1},
+      %{},
       run,
       sequence,
       snapshot
@@ -2920,7 +2927,7 @@ defmodule NovelApplication.AgentRunServer do
          _sequence,
          _snapshot
        ) do
-    terminal_next_step_result(decision, :completed, 1)
+    terminal_next_step_result(decision, :completed)
   end
 
   defp handle_next_step_result(
@@ -2932,7 +2939,7 @@ defmodule NovelApplication.AgentRunServer do
     maybe_emit_terminal_plan_revision(snapshot, decision, meta)
 
     decision
-    |> terminal_next_step_result(:completed, provider_call_count(meta, 0))
+    |> terminal_next_step_result(:completed)
     |> attach_terminal_plan_meta(decision, meta)
   end
 
@@ -2942,7 +2949,7 @@ defmodule NovelApplication.AgentRunServer do
          _sequence,
          _snapshot
        ) do
-    terminal_next_step_result(decision, :awaiting_author, 1)
+    terminal_next_step_result(decision, :awaiting_author)
   end
 
   defp handle_next_step_result(
@@ -2954,7 +2961,7 @@ defmodule NovelApplication.AgentRunServer do
     maybe_emit_terminal_plan_revision(snapshot, decision, meta)
 
     decision
-    |> terminal_next_step_result(:awaiting_author, provider_call_count(meta, 0))
+    |> terminal_next_step_result(:awaiting_author)
     |> attach_terminal_plan_meta(decision, meta)
   end
 
@@ -2982,7 +2989,7 @@ defmodule NovelApplication.AgentRunServer do
     snapshot = AuthoringSession.execution_snapshot(snapshot, meta)
 
     if AgentRun.pending_artifact_budget_reached?(run) do
-      complete_for_pending_artifact_budget(run, sequence, decision, meta)
+      complete_for_pending_artifact_budget(run, sequence, decision)
     else
       step_fun
       |> execute_step_fun(run, sequence, snapshot)
@@ -3008,13 +3015,8 @@ defmodule NovelApplication.AgentRunServer do
     end
   end
 
-  defp terminal_next_step_result(%AgentNextStepDecision{} = decision, status, provider_call_count) do
-    {:ok,
-     %{
-       loop_decision: decision,
-       loop_status: status,
-       provider_call_count: provider_call_count
-     }}
+  defp terminal_next_step_result(%AgentNextStepDecision{} = decision, status) do
+    {:ok, %{loop_decision: decision, loop_status: status}}
   end
 
   defp maybe_emit_terminal_plan_revision(snapshot, %AgentNextStepDecision{} = decision, meta) do
@@ -3273,36 +3275,11 @@ defmodule NovelApplication.AgentRunServer do
     {:ok,
      result
      |> Map.put_new(:loop_decision, decision)
-     |> Map.update(:provider_call_count, provider_call_count(meta, 1), fn count ->
-       count + provider_call_count(meta, 1)
-     end)
      |> maybe_attach_plan_run_patch(meta)
      |> maybe_attach_replan(decision)}
   end
 
-  defp attach_loop_decision({:error, reason, step_state}, _decision, meta)
-       when is_map(step_state) do
-    state =
-      Map.update(step_state, :provider_call_count, provider_call_count(meta, 0), fn count ->
-        count + provider_call_count(meta, 0)
-      end)
-
-    {:error, reason, state}
-  end
-
-  defp attach_loop_decision({:error, reason}, decision, meta),
-    do: attach_loop_decision({:error, reason, %{}}, decision, meta)
-
   defp attach_loop_decision(other, _decision, _meta), do: other
-
-  defp provider_call_count(meta, default) when is_map(meta) do
-    case Map.get(meta, :provider_call_count) || Map.get(meta, "provider_call_count") do
-      value when is_integer(value) and value >= 0 -> value
-      _ -> default
-    end
-  end
-
-  defp provider_call_count(_meta, default), do: default
 
   defp maybe_attach_plan_run_patch(result, meta) when is_map(result) and is_map(meta) do
     case meta_value(meta, :agent_plan) do
@@ -3329,8 +3306,7 @@ defmodule NovelApplication.AgentRunServer do
   defp complete_for_pending_artifact_budget(
          %AgentRun{} = run,
          sequence,
-         %AgentNextStepDecision{} = proposed_decision,
-         meta
+         %AgentNextStepDecision{} = proposed_decision
        ) do
     {:ok, decision} =
       AgentNextStepDecision.new(%{
@@ -3357,8 +3333,7 @@ defmodule NovelApplication.AgentRunServer do
     {:ok,
      %{
        loop_decision: decision,
-       loop_status: :completed,
-       provider_call_count: provider_call_count(meta, 0)
+       loop_status: :completed
      }}
   end
 

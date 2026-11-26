@@ -36,34 +36,12 @@ defmodule NovelApplication.TranscriptCompactionSummary do
   defp source_keys(sources, run),
     do: Enum.map(sources, &Compaction.discussion_source_key(&1, run))
 
-  @doc "任务失活时只按持久实调用事实计费；读取失败保留未知，initialized 不声称已 dispatch。"
-  @spec recorded_call_count(AgentRun.t(), String.t()) ::
-          {:ok, non_neg_integer()} | {:error, :maintenance_accounting_unavailable}
-  def recorded_call_count(run, key) do
-    count =
-      run.run_id
-      |> ProviderRunLog.list_runs()
-      |> Enum.filter(fn execution ->
-        map_get(execution.owner_refs, :operation) == @operation and
-          map_get(execution.owner_refs, :coverage_key) == key
-      end)
-      |> Enum.count(fn execution ->
-        match?(%{status: "ok"}, ProviderRunLog.get_output(execution.id)) or
-          dispatched?(ProviderRunLog.list_events(execution.id))
-      end)
-
-    {:ok, count}
-  rescue
-    _error in [DBConnection.ConnectionError, DBConnection.OwnershipError, Exqlite.Error] ->
-      {:error, :maintenance_accounting_unavailable}
-  end
-
   @spec prepare(map(), map(), Execution.dependency()) ::
-          {:ok, map(), non_neg_integer()} | {:error, term(), non_neg_integer()}
+          {:ok, map()} | {:error, term()}
   def prepare(plan, %{run: %AgentRun{} = run} = snapshot, dependency) do
     case Map.get(plan, :discussion_sources, []) do
       [] ->
-        {:ok, plan, 0}
+        {:ok, plan}
 
       sources ->
         context = provider_context(run)
@@ -82,8 +60,8 @@ defmodule NovelApplication.TranscriptCompactionSummary do
           |> Execution.execute(request)
           |> finish(plan, sources, context)
         else
-          true -> {:error, :cancelled, 0}
-          {:error, reason} -> {:error, reason, 0}
+          true -> {:error, :cancelled}
+          {:error, reason} -> {:error, reason}
         end
     end
   end
@@ -346,19 +324,17 @@ defmodule NovelApplication.TranscriptCompactionSummary do
          _sources,
          _context
        ),
-       do: {:error, reason, 0}
+       do: {:error, reason}
 
   defp finish(execution, plan, sources, context) do
-    count = call_count(execution)
-
     with :ok <- ProviderRunLog.record_execution(execution, context),
          {:ok, discussion} <- discussion(execution),
          :ok <-
            Compaction.validate_discussion(discussion, sources, Compaction.discussion_version()),
          :ok <- verify_persisted(discussion) do
-      {:ok, Map.put(plan, :discussion, discussion), count}
+      {:ok, Map.put(plan, :discussion, discussion)}
     else
-      {:error, reason} -> {:error, reason, count}
+      {:error, reason} -> {:error, reason}
     end
   end
 
@@ -408,18 +384,6 @@ defmodule NovelApplication.TranscriptCompactionSummary do
       _ ->
         {:error, :discussion_summary_persistence_missing}
     end
-  end
-
-  defp call_count({:ok, _facts}), do: 1
-
-  defp call_count({:error, %{events: events}}), do: if(dispatched?(events), do: 1, else: 0)
-  defp call_count(_execution), do: 0
-
-  defp dispatched?(events) do
-    Enum.any?(events, fn event ->
-      event.event_type in [:chunk, :usage_recorded, "chunk", "usage_recorded"] or
-        map_get(event.payload, :phase) in [:request_dispatched, "request_dispatched"]
-    end)
   end
 
   defp provider_context(run) do

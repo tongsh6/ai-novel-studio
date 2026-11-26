@@ -82,15 +82,14 @@ defmodule NovelApplication.AgentRunMaintenance do
   end
 
   defp start_plan(state, from, plan) do
-    key = TranscriptCompactionSummary.coverage_key(plan, state.run)
     discussion? = Map.get(plan, :discussion_sources, []) != []
 
     if discussion? and AgentRunBudget.provider_budget_exhausted?(state.run),
       do: {:reply, {:error, :maintenance_provider_budget_exhausted}, state},
-      else: launch(state, from, plan, key)
+      else: launch(state, from, plan)
   end
 
-  defp launch(state, from, plan, key) do
+  defp launch(state, from, plan) do
     server = self()
     # 维护属于同一 run，但不是上一业务 step 的继续执行。
     snapshot = %{
@@ -119,7 +118,6 @@ defmodule NovelApplication.AgentRunMaintenance do
     owner = %{
       type: :transcript_maintenance,
       from: from,
-      coverage_key: key,
       goal_version: state.run.goal.version,
       status: state.run.status
     }
@@ -134,7 +132,7 @@ defmodule NovelApplication.AgentRunMaintenance do
   end
 
   @spec finish(map(), map(), term()) :: {{:ok, map()} | {:error, term()}, map()}
-  def finish(state, owner, {:ok, plan, _count}) do
+  def finish(state, owner, {:ok, plan}) do
     if interrupted?(state) or state.run.goal.version != owner.goal_version or
          (state.run.status in @terminal_statuses and state.run.status != owner.status) do
       {{:error, :maintenance_stale}, state}
@@ -143,7 +141,7 @@ defmodule NovelApplication.AgentRunMaintenance do
     end
   end
 
-  def finish(state, _owner, {:error, reason, _count}) do
+  def finish(state, _owner, {:error, reason}) do
     log_failure(state, reason)
     {{:error, reason}, state}
   end
@@ -151,38 +149,6 @@ defmodule NovelApplication.AgentRunMaintenance do
   def finish(state, _owner, _result) do
     log_failure(state, :invalid_maintenance_result)
     {{:error, :invalid_maintenance_result}, state}
-  end
-
-  @spec provider_call_count(AgentRun.t(), map(), term()) ::
-          {:ok, non_neg_integer()} | {:error, :maintenance_accounting_unavailable}
-  def provider_call_count(run, owner, {:error, :maintenance_task_down, _count}),
-    do: TranscriptCompactionSummary.recorded_call_count(run, owner.coverage_key)
-
-  def provider_call_count(_run, _owner, {:ok, _plan, count})
-      when is_integer(count) and count >= 0,
-      do: {:ok, count}
-
-  def provider_call_count(_run, _owner, {:error, _reason, count})
-      when is_integer(count) and count >= 0, do: {:ok, count}
-
-  def provider_call_count(_run, _owner, _result),
-    do: {:error, :maintenance_accounting_unavailable}
-
-  @doc "维护的 pre-dispatch 事件不算实调用；其他业务用途沿既有计费语义。"
-  @spec counts_provider_call?(map()) :: boolean()
-  def counts_provider_call?(payload) do
-    if map_get(payload, :operation) == TranscriptCompactionSummary.operation() do
-      map_get(payload, :provider_progress_phase) in [:request_dispatched, "request_dispatched"] or
-        map_get(payload, :provider_event_type) in [
-          :chunk,
-          :usage_recorded,
-          "chunk",
-          "usage_recorded"
-        ] or
-        map_get(payload, :status) in [:ok, "ok"]
-    else
-      true
-    end
   end
 
   defp compact_and_commit(state, plan) do
@@ -259,6 +225,4 @@ defmodule NovelApplication.AgentRunMaintenance do
       reason: inspect(reason)
     })
   end
-
-  defp map_get(map, key), do: Map.get(map, key) || Map.get(map, Atom.to_string(key))
 end
