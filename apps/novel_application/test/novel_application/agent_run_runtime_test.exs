@@ -557,6 +557,35 @@ defmodule NovelApplication.AgentRunRuntimeTest do
       text: "保留原结构，增加心理描写"
     }
 
+    assert {:ok, before} = AgentRunService.state(id)
+    persisted = AgentRunLog.get_run(id)
+    events = AgentRunLog.list_events(id)
+
+    Repo.query!("""
+    CREATE TRIGGER reject_steer_commit BEFORE UPDATE ON agent_runs
+    WHEN NEW.goal_version = 2
+    BEGIN SELECT RAISE(ABORT, 'steer event unavailable'); END
+    """)
+
+    try do
+      assert {:error, :checkpoint_persistence_failed} =
+               AgentRunService.steer_submission(submission)
+
+      assert {:ok, ^before} = AgentRunService.state(id)
+      assert AgentRunLog.get_run(id) == persisted
+      assert AgentRunLog.list_events(id) == events
+
+      assert is_nil(
+               NovelPersistence.InteractionLifecycle.submission_input(
+                 attrs.work_id,
+                 attrs.session_id,
+                 submission.turn_id
+               )
+             )
+    after
+      Repo.query!("DROP TRIGGER reject_steer_commit")
+    end
+
     tasks = for _ <- 1..3, do: Task.async(fn -> AgentRunService.steer_submission(submission) end)
 
     for task <- tasks do
@@ -1245,6 +1274,25 @@ defmodule NovelApplication.AgentRunRuntimeTest do
     assert_receive {:step_started, 1}
     assert :ok = AgentRunService.pause(run_id)
     assert_receive {:agent_event, :run_paused, "AgentRun 已暂停。"}, 500
+    assert {:ok, before} = AgentRunService.state(run_id)
+    events = AgentRunLog.list_events(run_id)
+
+    Repo.query!("""
+    CREATE TRIGGER reject_resume_commit BEFORE INSERT ON agent_events
+    WHEN NEW.event_type = 'run_resumed'
+    BEGIN SELECT RAISE(ABORT, 'resume unavailable'); END
+    """)
+
+    try do
+      assert {:error, :checkpoint_persistence_failed} = AgentRunService.resume(run_id)
+      assert {:ok, ^before} = AgentRunService.state(run_id)
+      assert AgentRunLog.get_run(run_id).status == "paused"
+      assert AgentRunLog.list_events(run_id) == events
+      refute_receive {:step_started, 2}, 30
+      refute_receive {:agent_event, :run_resumed, _}, 30
+    after
+      Repo.query!("DROP TRIGGER reject_resume_commit")
+    end
 
     assert :ok = AgentRunService.resume(run_id)
 

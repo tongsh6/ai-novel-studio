@@ -440,7 +440,7 @@ defmodule NovelApplication.AgentRunBudget do
       max_provider_calls: max(map_get(existing, :max_provider_calls) || 0, providers),
       max_replans: map_get(existing, :max_replans) || @default_hard_caps.max_replans,
       author_budget_override: true,
-      author_budget_override_mode: recovery_mode_label(mode)
+      author_budget_override_mode: NovelApplication.AgentRunRecoveryPolicy.mode_label(mode)
     }
   end
 
@@ -471,10 +471,6 @@ defmodule NovelApplication.AgentRunBudget do
       _ -> 0
     end
   end
-
-  defp recovery_mode_label({:steps, count}), do: "steps:#{count}"
-  defp recovery_mode_label({:single_step, count}), do: "single_step:#{count}"
-  defp recovery_mode_label(mode), do: Atom.to_string(mode)
 
   defp within_hard_caps?(budget) do
     budget.max_steps <= @default_hard_caps.max_steps and

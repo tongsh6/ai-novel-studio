@@ -1,6 +1,13 @@
 defmodule NovelApplication.AuthorQuestionService do
   @moduledoc "B26：明确问题的回复、作用域校验和恢复；一般自由输入由原入口处理。"
-  alias NovelApplication.{ActionValidator, AgentRunServer, AgentRunService, AuthorQuestion}
+  alias NovelApplication.{
+    ActionValidator,
+    AgentRunRecoveryPolicy,
+    AgentRunServer,
+    AgentRunService,
+    AuthorQuestion
+  }
+
   alias NovelPersistence.{AgentRunLog, AuthorQuestionRepo, WorkSessionRepo}
 
   def open_results(work, session) do
@@ -12,7 +19,7 @@ defmodule NovelApplication.AuthorQuestionService do
   def project(result, work, session) do
     q = field(result, :author_question)
     id = field(q, :run_id)
-    {run, live?} = runtime(id, work, session)
+    {run, live?, stale?} = runtime(id, work, session)
 
     read_only? =
       case WorkSessionRepo.get_by_work(work, session) do
@@ -20,7 +27,7 @@ defmodule NovelApplication.AuthorQuestionService do
         _ -> true
       end
 
-    AuthorQuestion.project(result, run, live?, read_only?)
+    AuthorQuestion.project(result, run, live?, read_only? or stale?)
   end
 
   def reply(work, session, input) do
@@ -159,7 +166,7 @@ defmodule NovelApplication.AuthorQuestionService do
 
   def current_ack(result, work, session, duplicate) do
     id = field(result, :run_id)
-    {run, live?} = runtime(id, work, session)
+    {run, live?, _stale?} = runtime(id, work, session)
 
     %{
       status: field(result, :status),
@@ -180,13 +187,13 @@ defmodule NovelApplication.AuthorQuestionService do
 
   defp runtime(id, work, session) do
     case AgentRunService.state(id) do
-      {:ok, %{run: run}} when run.work_id == work and run.session_id == session ->
-        {run, true}
+      {:ok, %{run: run, events: events}} when run.work_id == work and run.session_id == session ->
+        {run, true, AgentRunRecoveryPolicy.stale_waiting?(events)}
 
       _ ->
         case AgentRunLog.get_run(id) do
-          %{work_id: ^work, session_id: ^session} = record -> {record, false}
-          _ -> {nil, false}
+          %{work_id: ^work, session_id: ^session} = record -> {record, false, false}
+          _ -> {nil, false, false}
         end
     end
   end

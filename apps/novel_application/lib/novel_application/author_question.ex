@@ -143,11 +143,12 @@ defmodule NovelApplication.AuthorQuestion do
 
   defp goal_version(run), do: field(run, :goal_version) || field(field(run, :goal), :version)
 
-  def validate_reply(run, request, source) do
+  def validate_reply(run, request, source, reason_codes) do
     q = field(source, :author_question)
 
     with true <- run.work_id == request.workspace_id and run.session_id == request.session_id,
          true <- run.status == :awaiting_author,
+         false <- "stale_resume" in reason_codes,
          true <- run.goal.version == request.expected_goal_version,
          true <- field(q, :status) == "open" and field(q, :question_ref) == request.question_ref,
          :ok <- NovelApplication.ActionValidator.validate(request.action_input, source) do

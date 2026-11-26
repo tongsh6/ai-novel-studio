@@ -39,6 +39,7 @@ defmodule NovelApplication.AgentEventPublisher do
   """
   @spec publish(AgentEvent.t(), AgentRun.t()) :: :ok
   def publish(%AgentEvent{} = event, %AgentRun{work_id: work_id, session_id: session_id}) do
+    log_committed_grant(event)
     dispatch({work_id}, event)
 
     if is_binary(session_id) do
@@ -69,6 +70,19 @@ defmodule NovelApplication.AgentEventPublisher do
     |> Map.drop(["goal_version", "round_start_sequence"])
     |> Map.merge(%{goal_version: version, round_start_sequence: round})
   end
+
+  defp log_committed_grant(%AgentEvent{event_type: :budget_expanded, reason_codes: codes} = event) do
+    if "steer_budget_granted" in codes do
+      LogEmit.emit(
+        :agent_run,
+        :steer_budget_granted,
+        :done,
+        Map.put(event.payload, :run_id, event.run_ref)
+      )
+    end
+  end
+
+  defp log_committed_grant(_event), do: :ok
 
   defp dispatch(scope, event) do
     Registry.dispatch(@registry, scope, fn entries ->

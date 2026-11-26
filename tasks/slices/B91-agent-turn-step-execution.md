@@ -1,6 +1,6 @@
 # B91 · Agent 多轮多步执行、反馈纠错与统一预算
 
-**状态**：**doing（2026-11-26；CP0、CP1a、CP1b、CP1c 机制验收通过，见 §12.9–§12.17；CP2 进行中（目标版本、运行轮与模型交互归属、异常终止、离线恢复及 live owner 阶段性实现见 §13.1–§13.4）；CP3 真实模型及 B91 完整 DoD 未签收）**。按 [B87 §36](B87-model-interaction-request-projection.md#36-作者确认提前-b912026-11-26) 优先于 R17 缺证回验及 [B90](B90-application-formatting-capability.md)；唯一执行状态源为本文件，[NEXT](../NEXT.md) 只记录排期。旧失败与原 DoD 保持。
+**状态**：**doing（2026-11-26；CP0、CP1a、CP1b、CP1c 机制验收通过，见 §12.9–§12.17；CP2 进行中（目标版本、轮步归属、异常终止、离线/live 恢复及作者续行事务阶段性实现见 §13.1–§13.5）；CP3 真实模型及 B91 完整 DoD 未签收）**。按 [B87 §36](B87-model-interaction-request-projection.md#36-作者确认提前-b912026-11-26) 优先于 R17 缺证回验及 [B90](B90-application-formatting-capability.md)；唯一执行状态源为本文件，[NEXT](../NEXT.md) 只记录排期。旧失败与原 DoD 保持。
 
 ## 1. 来源与作者效果
 
@@ -375,3 +375,11 @@ CP1a 限定机制验收通过：root-native-02 原生 16/16、driver/runner/bind
 - `live-owner-green.log` 74/74、`active-hold.log` 9/9、`owner-confirm.log` 90/90、`owner-final.log` 16/16；真实 Server/SQLite 反例含正常重连后续轮、重复观察、恢复事务拒写、执行中发现过期、拒绝迟到准入及旧完成、合法新方向清理过期原因并续轮、旧目标与新目标阶段投影归属。compile warnings-as-errors、Credo strict、module-size、diff-check 通过；最终全量与本 scope 工程验证另核。不代签 CP2/CP3/B91 完整 DoD。
 - 全量 `mix-check-final.log` 3951/3951、ADR33/33、I-CACHE 通过；实现提交 `e6b79bdf`，scope 工程绑定 `artifacts/slice-verify/task-completion-20261126T102608Z-92808/manifest.json` completed，`task_done_check.mjs --manifest` 独立核验通过。静态扫描20 pass/1 fail/0 skip，7 项历史发现、touched=0（Gitleaks 5 误报、1 ProjectGod 历史 accepted_risk；Semgrep 1 既有误报）；保持既有处置，不修改安全规则。Hex audit 无已知漏洞；提交时仍有既有 lefthook 配置缺失提示，工程检查已独立执行。未进行本增量真实 Tauri/实模验收，未 push，不签 CP2/CP3/B91 整体。
 - 下一执行点：核现作者输入/预算继续、问题答复与适用 durable 恢复剩余消费者的授权来源和真实资源占用；从现 Provider/AgentEvent 派生每轮模型逻辑步/实际尝试/工具与执行单位统计，迁移现 UI/Why/Replay，再按原 CP2/CP3 场景验收。保持 B87 R17/R08 优先返回路径，不扩大 B77/B89/B50。
+
+### 13.5 作者续轮事务与问题答复真实状态（2026-11-26，阶段性实现）
+
+- 实际基线 `54523ab8` clean/ahead25；修改前封存 `artifacts/slice-verify/b91-cp2-authorization-20261126/scope.json`。独立故障注入：`author-transition-red.log` 三种预算续行均错误返回成功（4 tests / 3 failures）；`steer-red.log` 1/1 失败（拒绝 goal_version=2 持久更新仍生成 v2 输入回执）；`question-resume-red.log` 答复事务提交前后真实快照不一致（2 tests / 1 failure，暂停恢复故障注入通过）；`stale-question-red.log` 1/1 失败（live stale 的旧问题动作仍 enabled）。
+- 复用 TurnInteractionService、AgentRunPersistence、AgentRunLog 的实际事务边界：Server staged author transition 只在输入受理、状态、预算、轮开始、run/checkpoint/事件事务提交成功后推进 live 内存、发布回执及调度；失败保持原 run/plan/cursor/累计 grant/事件和作者输入记录，重复已受理 steer 返回原回执且不重新续轮。普通 resume、标准/单步/选步预算继续走同一提交边界；预算政策/硬帽和真实占用判定不变，未建新账本、表、流程。
+- 答复复用现 AuthorQuestionRepo.answer 原事务与幂等回执，snapshot 必须使用已 staged 的 next.run 而非改向前的停等 run，独立观察实际事务返回且尚未下一 worker 的 DB 状态/phase/checkpoint/消费。stale_waiting 共享既有最新 awaiting_author 原因，旧问题保持原身份、原文、已提交历史与 runtime_live 真值，但新答复动作不可用、未受理请求拒绝；已受理回执不因此失效。预算模式展示/回执描述与 grant label 归 AgentRunRecoveryPolicy，删除重复 label；steer grant done 诊断只在已提交事件发布时记录。
+- 专项 `author-transition-green.log` 79/79；`author-transition-confirm.log` 81/81；`author-transition-final.log` 104/104（含真实 SQLite、回执、预算、暂停恢复、问题答复、Channel）；compile warnings-as-errors、Credo strict、module-size、diff-check 通过。最终全量与本 scope 工程绑定另核。不代签完整 CP2/CP3/B91。
+- 剩余：产品预算动作与其当时可见的具体停等轮/授权来源的绑定及跨轮重传独立核定（本批仅证明事务/当前状态，不宣称历史卡片防重完整）；适用 durable 继续执行剩余消费者；逐轮模型逻辑步、实际尝试、工具与执行单位从已有 Provider/AgentEvent 事实派生，迁 UI/Why/Replay。按确证依赖优先返回 B87 R17/R08，不扩大 B77/B89/B50。

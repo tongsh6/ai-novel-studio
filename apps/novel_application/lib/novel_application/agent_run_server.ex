@@ -18,6 +18,7 @@ defmodule NovelApplication.AgentRunServer do
   alias NovelApplication.AgentRunMaintenance
   alias NovelApplication.AgentRunPersistence
   alias NovelApplication.AgentRunRecovery
+  alias NovelApplication.AgentRunRecoveryPolicy
   alias NovelApplication.AgentRunService
   alias NovelApplication.AgentRunStartup
   alias NovelApplication.AuthorActionAdmission
@@ -419,15 +420,14 @@ defmodule NovelApplication.AgentRunServer do
         {:reply, {:error, :not_resumable}, state}
 
       true ->
-        state =
-          state
+        next =
+          %{state | defer_delivery: true}
           |> clear_interrupt()
           |> put_run_status(:running)
           |> put_run_phase(:executing)
           |> emit(:run_resumed, "AgentRun 已恢复。", ["resume_requested"])
-          |> persist_run_state()
 
-        {:reply, :ok, state, {:continue, :run_next_step}}
+        commit_author_reply(state, {:reply, :ok, next, {:continue, :run_next_step}})
     end
   end
 
@@ -456,7 +456,12 @@ defmodule NovelApplication.AgentRunServer do
         {:reply, {:error, reason}, state}
 
       :new ->
-        case NovelApplication.AuthorQuestion.validate_reply(state.run, request, source) do
+        case NovelApplication.AuthorQuestion.validate_reply(
+               state.run,
+               request,
+               source,
+               AgentRunRecoveryPolicy.latest_awaiting_reason_codes(state.events)
+             ) do
           :ok -> commit_question_answer(state, request, submission_id)
           {:error, reason} -> {:reply, {:error, reason}, state}
         end
@@ -500,7 +505,7 @@ defmodule NovelApplication.AgentRunServer do
       state.run.status != :awaiting_author ->
         {:reply, {:error, :not_awaiting_author}, state}
 
-      "stale_resume" in latest_awaiting_reason_codes(state.events) ->
+      AgentRunRecoveryPolicy.stale_waiting?(state.events) ->
         {:reply, {:error, :stale_recovery_requires_direction}, state}
 
       not budget_recovery_checkpoint?(state) and not scope_checkpoint?(state) ->
@@ -527,47 +532,29 @@ defmodule NovelApplication.AgentRunServer do
         {:reply, {:error, reason}, state}
 
       {:ok, budget} ->
-        state =
-          %{state | run: %{state.run | budget: budget}, final_turn_result: nil}
-          |> clear_interrupt()
-          |> put_run_status(:running)
-          |> put_run_phase(:executing)
-          |> emit(
-            :budget_expanded,
-            budget_expanded_summary(mode),
-            ["author_budget_expanded" | recovery_mode_reason_codes(mode)],
-            [],
-            Map.merge(%{budget: budget}, recovery_mode_payload(mode))
-          )
-          |> persist_run_state()
+        next = %{state | run: %{state.run | budget: budget}}
 
-        {:reply,
-         {:ok,
-          %{
-            run_id: state.run.run_id,
-            mode: recovery_mode_label(mode),
-            step_count: recovery_step_count(mode),
-            status: "running",
-            budget: budget
-          }}, state, {:continue, :run_next_step}}
+        continue_with_budget(state, next, AgentRunRecoveryPolicy.continuation(mode))
     end
   end
 
   defp do_apply_steer(state, text, submission_id, current_version) do
     run = put_author_goal(state.run, text, current_version + 1)
+    applied = apply_author_steer(%{state | defer_delivery: true}, run)
 
-    case TurnInteractionService.record_steer(run, text, state.interaction_store, submission_id) do
-      {:ok, %{duplicate?: true} = receipt} ->
-        {:reply,
-         {:ok,
-          %{
-            run_id: run.run_id,
-            parent_turn_ref: run.parent_turn_ref,
-            goal_version: receipt.goal_version
-          }}, state}
+    commit_author_reply(state, applied, fn ->
+      TurnInteractionService.record_steer(run, text, state.interaction_store, submission_id)
+    end)
+  end
 
-      {:ok, _receipt} ->
-        apply_author_steer(state, run)
+  defp commit_author_reply(state, applied, receive_input \\ fn -> {:ok, :new} end) do
+    case TurnInteractionService.commit_author_transition(elem(applied, 2), receive_input) do
+      {:ok, :committed} ->
+        put_elem(applied, 2, publish_committed_events(state, elem(applied, 2)))
+
+      {:ok, {:duplicate, receipt}} ->
+        {:ok, reply} = elem(applied, 1)
+        {:reply, {:ok, %{reply | goal_version: receipt.goal_version}}, state}
 
       {:error, reason} ->
         {:reply, {:error, reason}, state}
@@ -597,7 +584,7 @@ defmodule NovelApplication.AgentRunServer do
       payload_digest: request.payload_digest
     }
 
-    case AgentRunPersistence.snapshot(run, next, :question_answer, before: state) do
+    case AgentRunPersistence.snapshot(next.run, next, :question_answer, before: state) do
       {:ok, snapshot} ->
         commit_question_answer(
           state,
@@ -682,7 +669,6 @@ defmodule NovelApplication.AgentRunServer do
       |> put_interrupt(:steer_requested)
       |> emit(:plan_adjusted, "已收到新的创作方向。", ["steer_requested"])
       |> maybe_resume_after_steer(resume?)
-      |> persist_run_state()
 
     reply =
       {:ok,
@@ -2244,18 +2230,10 @@ defmodule NovelApplication.AgentRunServer do
   # 验收用 app JSONL 证明「作者补充后同一 run 获得重试预算」。
   defp maybe_grant_writer_timeout_retry(%AgentRun{status: :awaiting_author} = run, events)
        when is_list(events) do
-    reason_codes = latest_awaiting_reason_codes(events)
+    reason_codes = AgentRunRecoveryPolicy.latest_awaiting_reason_codes(events)
 
     with retry_reason when is_binary(retry_reason) <- retry_grant_reason(reason_codes),
          {:ok, budget, added} <- AgentRunBudget.authorized_steer_retry(run) do
-      LogEmit.emit(:agent_run, :steer_budget_granted, :done, %{
-        run_id: run.run_id,
-        retry_reason: retry_reason,
-        reason_codes: reason_codes,
-        added: added,
-        budget: budget
-      })
-
       {%{run | budget: budget},
        %{retry_reason: retry_reason, reason_codes: reason_codes, added: added, budget: budget}}
     else
@@ -2264,13 +2242,6 @@ defmodule NovelApplication.AgentRunServer do
   end
 
   defp maybe_grant_writer_timeout_retry(run, _events), do: {run, nil}
-
-  defp latest_awaiting_reason_codes(events) when is_list(events) do
-    case Enum.reverse(events) |> Enum.find(&(&1.event_type == :awaiting_author)) do
-      nil -> []
-      event -> event.reason_codes || []
-    end
-  end
 
   defp retry_grant_reason(reason_codes) when is_list(reason_codes) do
     cond do
@@ -2862,49 +2833,50 @@ defmodule NovelApplication.AgentRunServer do
         {:reply, {:error, reason}, state}
 
       {:ok, budget} ->
-        {label, summary, reasons} = selection_mode(mode, step_count)
         run = replace_plan_steps(state.run, selected_steps)
 
-        state =
-          %{
-            state
-            | run: %{run | budget: budget},
-              stage_state:
-                state.stage_state
-                |> Map.put(:agent_plan_cursor, 0)
-                |> Map.put(:scope_checkpoint, false)
-                |> Map.put(:selection_scope, %{remaining_steps: remaining_steps}),
-              final_turn_result: nil
-          }
-          |> clear_interrupt()
-          |> put_run_status(:running)
-          |> put_run_phase(:executing)
-          |> emit(
-            :budget_expanded,
-            summary,
-            ["author_budget_expanded" | reasons],
-            [],
-            %{budget: budget, mode: label, step_count: step_count}
-          )
-          |> persist_run_state()
+        next = %{
+          state
+          | run: %{run | budget: budget},
+            stage_state:
+              state.stage_state
+              |> Map.put(:agent_plan_cursor, 0)
+              |> Map.put(:scope_checkpoint, false)
+              |> Map.put(:selection_scope, %{remaining_steps: remaining_steps})
+        }
 
-        {:reply,
-         {:ok,
-          %{
-            run_id: state.run.run_id,
-            mode: label,
-            step_count: step_count,
-            status: "running",
-            budget: budget
-          }}, state, {:continue, :run_next_step}}
+        continue_with_budget(state, next, AgentRunRecoveryPolicy.selection(mode, step_count))
     end
   end
 
-  defp selection_mode("selected_steps", count),
-    do: {"selected_steps", "已按你的授权执行选中的 #{count} 个步骤。", ["selected_steps"]}
+  defp continue_with_budget(state, next, action) do
+    budget = next.run.budget
 
-  defp selection_mode({:single_step, index}, _count),
-    do: {"single_step", "已按你的授权只执行第 #{index} 步。", ["single_step", "step_index_#{index}"]}
+    next =
+      %{next | defer_delivery: true, final_turn_result: nil}
+      |> clear_interrupt()
+      |> put_run_status(:running)
+      |> put_run_phase(:executing)
+      |> emit(
+        :budget_expanded,
+        action.summary,
+        ["author_budget_expanded" | action.reasons],
+        [],
+        Map.put(action.payload, :budget, budget)
+      )
+
+    reply =
+      {:ok,
+       %{
+         run_id: next.run.run_id,
+         mode: action.label,
+         step_count: action.step_count,
+         status: "running",
+         budget: budget
+       }}
+
+    commit_author_reply(state, {:reply, reply, next, {:continue, :run_next_step}})
+  end
 
   defp single_step_recovery(state, index) do
     remaining = remaining_plan_steps(state)
@@ -2958,35 +2930,6 @@ defmodule NovelApplication.AgentRunServer do
   defp recovery_action_names({:single_step, count}) do
     {"single_step_#{count}", "agentRunBudget.single_step"}
   end
-
-  defp recovery_step_count({:steps, count}), do: count
-  defp recovery_step_count({:single_step, _count}), do: 1
-  defp recovery_step_count(:next_step), do: 1
-  defp recovery_step_count(:remaining_plan), do: nil
-
-  defp recovery_mode_label({:steps, count}), do: "steps:#{count}"
-  defp recovery_mode_label({:single_step, count}), do: "single_step:#{count}"
-  defp recovery_mode_label(mode), do: Atom.to_string(mode)
-
-  defp recovery_mode_payload({:steps, count}), do: %{mode: "steps", step_count: count}
-  defp recovery_mode_payload({:single_step, _count}), do: %{mode: "single_step", step_count: 1}
-  defp recovery_mode_payload(mode), do: %{mode: Atom.to_string(mode)}
-
-  defp recovery_mode_reason_codes({:steps, count}), do: ["steps", "step_count_#{count}"]
-
-  defp recovery_mode_reason_codes({:single_step, count}),
-    do: ["single_step", "step_index_#{count}"]
-
-  defp recovery_mode_reason_codes(mode), do: [Atom.to_string(mode)]
-
-  defp budget_expanded_summary(:next_step), do: "已按你的授权再执行一步。"
-  defp budget_expanded_summary(:remaining_plan), do: "已按你的授权执行当前计划的剩余步骤。"
-
-  defp budget_expanded_summary({:steps, count}),
-    do: "已按你的授权执行接下来 #{count} 步。"
-
-  defp budget_expanded_summary({:single_step, count}),
-    do: "已按你的授权只执行第 #{count} 步。"
 
   defp budget_recovery_checkpoint?(state) do
     case state.final_turn_result do

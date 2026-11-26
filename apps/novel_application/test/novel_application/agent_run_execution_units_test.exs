@@ -84,6 +84,53 @@ defmodule NovelApplication.AgentRunExecutionUnitsTest do
     refute_receive {:executed, _}, 30
   end
 
+  for mode <- [:next_step, {:selected_steps, ["b"]}, {:single_step, 1}] do
+    test "author budget transition rolls back on round commit failure: #{inspect(mode)}", %{
+      run: run
+    } do
+      run = with_plan(run, ["a", "b"], 1)
+      start_run(run, navigation_planner(self()), :durable)
+      assert_receive {:executed, "a"}, 2_000
+      assert_receive {:run_event, :awaiting_author, _}, 2_000
+      assert_checkpoint(run, 1, ["b"])
+      assert {:ok, before} = AgentRunService.state(run.run_id)
+      persisted = AgentRunLog.get_run(run.run_id)
+      task = LongRunTaskLog.get(before.run.long_run_task_ref)
+      events = AgentRunLog.list_events(run.run_id)
+
+      Repo.query!("""
+      CREATE TRIGGER reject_author_round BEFORE INSERT ON agent_events
+      WHEN NEW.event_type = 'budget_expanded'
+      BEGIN SELECT RAISE(ABORT, 'author round commit unavailable'); END
+      """)
+
+      try do
+        assert {:error, :checkpoint_persistence_failed} =
+                 recover(run, unquote(Macro.escape(mode)))
+
+        assert {:ok, ^before} = AgentRunService.state(run.run_id)
+        assert AgentRunLog.get_run(run.run_id) == persisted
+        assert LongRunTaskLog.get(task.id).checkpoint_data == task.checkpoint_data
+        assert AgentRunLog.list_events(run.run_id) == events
+        refute_receive {:executed, "b"}, 30
+        refute_receive {:run_event, :budget_expanded, _}, 30
+      after
+        Repo.query!("DROP TRIGGER reject_author_round")
+      end
+
+      assert {:ok, _} = recover(run, unquote(Macro.escape(mode)))
+      assert_receive {:executed, "b"}, 2_000
+      assert_receive {:run_event, :run_completed, _}, 2_000
+      assert {:ok, final} = AgentRunService.state(run.run_id)
+      assert final.run.consumed_budget.execution_steps == 2
+
+      assert Enum.count(
+               AgentRunLog.list_events(run.run_id),
+               &(&1.payload["round_boundary"] == "started")
+             ) == 2
+    end
+  end
+
   test "last admitted unit may complete by a zero-unit terminal decision", %{run: run} do
     parent = self()
     run = with_plan(run, ["a"], 1)

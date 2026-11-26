@@ -600,6 +600,73 @@ defmodule NovelApplication.AuthorQuestionRoundtripTest do
     assert AuthorQuestionService.open_results(scope.work, scope.session) == []
   end
 
+  test "answer commit contains the actual resumed status before the next worker", scope do
+    parent = self()
+
+    store = fn
+      :question_answer, attrs ->
+        outcome = InteractionLifecycle.call(:question_answer, attrs)
+        record = AgentRunLog.get_run(attrs.run_id)
+        task = LongRunTaskLog.get(record.long_run_task_ref)
+        send(parent, {:committed_answer, record, task})
+        outcome
+
+      operation, attrs ->
+        InteractionLifecycle.call(operation, attrs)
+    end
+
+    {id, source} = start_question(scope, [], durable: true, store: store)
+
+    assert {:ok, %{goal_version: 2}} =
+             AuthorQuestionService.reply(
+               scope.work,
+               scope.session,
+               input(source, "继续", "committed_answer")
+             )
+
+    assert_receive {:committed_answer, record, task}, 2_000
+    assert record.id == id
+    assert record.goal_version == 2
+    assert record.status == "running"
+    assert record.phase == "executing"
+    assert task.status == "RUNNING"
+    assert task.checkpoint_data["agent_run"]["status"] == "running"
+    assert task.checkpoint_data["agent_run"]["goal_version"] == 2
+    assert task.checkpoint_data["agent_run"]["consumed_budget"]["provider_calls"] == 1
+    assert_receive {:question_event, :run_completed, _}, 2_000
+  end
+
+  test "a live stale checkpoint disables old question actions without accepting an answer",
+       scope do
+    {id, source} = start_question(scope, [], durable: true)
+
+    assert {:ok, [recovered]} =
+             AgentRunService.recover_durable(scope.work, scope.session, goal_version: 2)
+
+    assert recovered.runtime_live?
+    assert recovered.run.status == :awaiting_author
+
+    assert [%{author_question: %{status: "open"}, available_actions: actions}] =
+             AuthorQuestionService.open_results(scope.work, scope.session)
+
+    assert actions != []
+    assert Enum.all?(actions, &(!&1.enabled))
+
+    assert {:error, :stale_author_question} =
+             AuthorQuestionService.reply(
+               scope.work,
+               scope.session,
+               input(source, "旧答案", "stale_answer")
+             )
+
+    assert is_nil(
+             InteractionLifecycle.submission_input(scope.work, scope.session, "stale_answer")
+           )
+
+    assert AgentRunLog.get_run(id).goal_version == 1
+    refute_receive {:continued, _, _}
+  end
+
   test "durable 死 runtime 的恢复投影不冒充执行就绪，不接受问题回复", scope do
     {id, source} = start_question(scope, [], durable: true)
     stop_runtime(id)

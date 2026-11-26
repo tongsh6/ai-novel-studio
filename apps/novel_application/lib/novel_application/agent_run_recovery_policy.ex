@@ -1,8 +1,64 @@
 defmodule NovelApplication.AgentRunRecoveryPolicy do
   @moduledoc """
-  Pure checkpoint, scope and version eligibility shared by live and offline recovery.
+  Pure checkpoint, scope, version and author continuation semantics shared by recovery consumers.
   Execution ownership and persistence remain with the recovery orchestrator.
   """
+
+  @doc "The author continuation descriptor supplies the receipt and committed event, not execution authority."
+  def continuation(mode) do
+    {summary, reasons, count, payload} =
+      case mode do
+        :next_step ->
+          {"已按你的授权再执行一步。", ["next_step"], 1, %{mode: "next_step"}}
+
+        :remaining_plan ->
+          {"已按你的授权执行当前计划的剩余步骤。", ["remaining_plan"], nil, %{mode: "remaining_plan"}}
+
+        {:steps, count} ->
+          {"已按你的授权执行接下来 #{count} 步。", ["steps", "step_count_#{count}"], count,
+           %{mode: "steps", step_count: count}}
+      end
+
+    %{
+      label: mode_label(mode),
+      summary: summary,
+      reasons: reasons,
+      step_count: count,
+      payload: payload
+    }
+  end
+
+  def selection(mode, count) do
+    {label, summary, reasons} =
+      case mode do
+        "selected_steps" ->
+          {"selected_steps", "已按你的授权执行选中的 #{count} 个步骤。", ["selected_steps"]}
+
+        {:single_step, index} ->
+          {"single_step", "已按你的授权只执行第 #{index} 步。", ["single_step", "step_index_#{index}"]}
+      end
+
+    %{
+      label: label,
+      summary: summary,
+      reasons: reasons,
+      step_count: count,
+      payload: %{mode: label, step_count: count}
+    }
+  end
+
+  def mode_label({:steps, count}), do: "steps:#{count}"
+  def mode_label({:single_step, count}), do: "single_step:#{count}"
+  def mode_label(mode), do: Atom.to_string(mode)
+
+  def latest_awaiting_reason_codes(events) when is_list(events) do
+    case Enum.reverse(events) |> Enum.find(&(&1.event_type == :awaiting_author)) do
+      nil -> []
+      event -> event.reason_codes || []
+    end
+  end
+
+  def stale_waiting?(events), do: "stale_resume" in latest_awaiting_reason_codes(events)
 
   def reason(record, task, opts) do
     forced = Map.get(opts, :force_stale, false)

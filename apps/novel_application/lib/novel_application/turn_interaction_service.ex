@@ -6,15 +6,37 @@ defmodule NovelApplication.TurnInteractionService do
 
   require NovelTelemetry.LogEmit, as: LogEmit
 
+  alias NovelApplication.AgentRunPersistence
   alias NovelApplication.AuthorContentRegistration
   alias NovelApplication.DialogueGateway
   alias NovelFoundation.Enums.AdoptionStatus, as: Status
+  alias NovelPersistence.AgentRunLog
 
   @adoption_preview_limit 12
 
   def store, do: NovelApplication.persistence_interaction_lifecycle()
 
   def commit_question(operation, attrs, store), do: call(store, operation, attrs)
+
+  @doc "Commit an explicit author transition, including its input acceptance, before runtime publication."
+  def commit_author_transition(state, receive_input) do
+    AgentRunLog.transaction(fn -> commit_received_transition(state, receive_input.()) end)
+  end
+
+  defp commit_received_transition(_state, {:ok, %{duplicate?: true} = receipt}),
+    do: {:ok, {:duplicate, receipt}}
+
+  defp commit_received_transition(state, {:ok, _receipt}) do
+    with :ok <- record_status(state.run, state.interaction_store),
+         {:ok, snapshot} <- AgentRunPersistence.snapshot(state.run, state, :delivery),
+         {:ok, _record} <- AgentRunPersistence.commit(snapshot) do
+      {:ok, :committed}
+    else
+      {:error, _reason} -> {:error, :checkpoint_persistence_failed}
+    end
+  end
+
+  defp commit_received_transition(_state, {:error, _reason} = error), do: error
 
   def receive_input(run, store, input) do
     cond do
