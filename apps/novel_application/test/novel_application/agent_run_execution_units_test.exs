@@ -183,6 +183,180 @@ defmodule NovelApplication.AgentRunExecutionUnitsTest do
     end
   end
 
+  test "live reconnect owns one committed event sequence and does not start a round", %{run: run} do
+    run = with_plan(run, ["a", "b"], 1)
+    start_run(run, navigation_planner(self()), :durable)
+
+    assert_receive {:executed, "a"}, 2_000
+    assert_receive {:run_event, :awaiting_author, _}, 2_000
+    assert_checkpoint(run, 1, ["b"])
+    assert {:ok, before} = AgentRunService.state(run.run_id)
+
+    assert {:ok, [observed]} = AgentRunService.recover_durable(run.work_id, run.session_id)
+    assert observed.runtime_live?
+    assert observed.run == before.run
+    assert {:ok, owner} = AgentRunService.state(run.run_id)
+    assert observed.recovery_event == List.last(owner.events)
+    assert {:ok, [again]} = AgentRunService.recover_durable(run.work_id, run.session_id)
+    assert again.recovery_event.event_id == observed.recovery_event.event_id
+
+    assert {:ok, _} = recover(run, :next_step)
+    assert_receive {:executed, "b"}, 2_000
+    assert_receive {:run_event, :run_completed, _}, 2_000
+    assert {:ok, final} = AgentRunService.state(run.run_id)
+    persisted = AgentRunLog.list_events(run.run_id)
+
+    assert Enum.map(persisted, & &1.id) ==
+             final.events
+             |> Enum.reject(&(&1.event_type == :provider_progress))
+             |> Enum.map(& &1.event_id)
+
+    assert length(Enum.filter(persisted, &(&1.payload["round_boundary"] == "started"))) == 2
+    assert final.run.consumed_budget.execution_steps == 2
+    refute_receive {:executed, _}, 30
+  end
+
+  test "live stale recovery commits status and notification through the owner or neither", %{
+    run: run
+  } do
+    run = with_plan(run, ["a", "b"], 1)
+    start_run(run, navigation_planner(self()), :durable)
+    assert_receive {:executed, "a"}, 2_000
+    assert_receive {:run_event, :awaiting_author, _}, 2_000
+    assert_checkpoint(run, 1, ["b"])
+    assert {:ok, before} = AgentRunService.state(run.run_id)
+    events = AgentRunLog.list_events(run.run_id)
+    task = LongRunTaskLog.get(before.run.long_run_task_ref)
+
+    Repo.query!("""
+    CREATE TRIGGER reject_live_recovery BEFORE INSERT ON agent_events
+    WHEN NEW.event_type = 'run_resumed'
+    BEGIN SELECT RAISE(ABORT, 'live recovery event unavailable'); END
+    """)
+
+    try do
+      assert {:error, _} =
+               AgentRunService.recover_durable(run.work_id, run.session_id, goal_version: 2)
+
+      assert {:ok, ^before} = AgentRunService.state(run.run_id)
+      assert AgentRunLog.get_run(run.run_id).failure_ref == before.run.failure_ref
+      assert LongRunTaskLog.get(task.id).checkpoint_data == task.checkpoint_data
+      assert AgentRunLog.list_events(run.run_id) == events
+    after
+      Repo.query!("DROP TRIGGER reject_live_recovery")
+    end
+
+    assert {:ok, [observed]} =
+             AgentRunService.recover_durable(run.work_id, run.session_id, goal_version: 2)
+
+    assert {:ok, owner} = AgentRunService.state(run.run_id)
+    assert owner.run.status == :awaiting_author
+    assert owner.run.failure_ref == "goal_version_mismatch"
+    assert observed.run == owner.run
+    assert List.last(owner.events) == observed.recovery_event
+    assert AgentRunLog.get_run(run.run_id).failure_ref == owner.run.failure_ref
+    assert LongRunTaskLog.get(task.id).checkpoint_data["stale_reason"] == "goal_version_mismatch"
+    assert owner.run.consumed_budget == before.run.consumed_budget
+    assert is_nil(owner.final_turn_result)
+    assert {:error, :stale_recovery_requires_direction} = recover(run, :next_step)
+    refute_receive {:executed, "b"}, 30
+  end
+
+  test "active stale recovery holds execution until the real safe point", %{run: run} do
+    parent = self()
+    run = with_plan(run, ["a", "b"], 2)
+
+    start_run(
+      run,
+      fn
+        %{goal: %{version: 2, text: text}} = active, sequence, _ ->
+          send(parent, {:recovered_goal, text})
+          {:complete, decision(active, sequence, :goal_satisfied)}
+
+        active, sequence, _ ->
+          step = fn _current, _, snapshot ->
+            send(parent, {:recovery_worker, self()})
+
+            receive do
+              :release ->
+                result =
+                  snapshot.tool_admission.([
+                    %{ref: "after-recovery-hold", tool_name: "read_character"}
+                  ])
+
+                send(parent, {:late_admission, result})
+                {:ok, %{loop_status: :completed}}
+            end
+          end
+
+          {:execute, step, decision(active, sequence, :execute_step)}
+      end,
+      :durable
+    )
+
+    assert_receive {:recovery_worker, worker}, 2_000
+
+    try do
+      assert {:ok, [live]} = AgentRunService.recover_durable(run.work_id, run.session_id)
+      assert live.runtime_live?
+      assert live.recovered?
+      assert live.run.status == :running
+      assert live.current_task?
+
+      assert {:ok, [pending]} =
+               AgentRunService.recover_durable(run.work_id, run.session_id, goal_version: 2)
+
+      assert pending.run.status == :pausing
+      assert pending.current_task?
+      refute pending.recovered?
+      assert pending.recovery_event.event_type == :interrupt_requested
+      assert AgentRunLog.get_run(run.run_id).status == "pausing"
+
+      assert {:error, :durable_recovery_pending_safe_point} =
+               AgentRunService.steer(run.run_id, "new direction")
+    after
+      send(worker, :release)
+    end
+
+    assert_receive {:late_admission, {:error, _}}, 2_000
+    assert_receive {:run_event, :awaiting_author, _}, 2_000
+    assert {:ok, stopped} = AgentRunService.state(run.run_id)
+    assert stopped.run.status == :awaiting_author
+    refute stopped.current_task?
+    assert stopped.run.failure_ref == "goal_version_mismatch"
+    assert stopped.run.consumed_budget.execution_steps == 1
+    assert stopped.run.completed_step_refs == []
+
+    assert persisted = AgentRunLog.get_run(run.run_id)
+    assert persisted.status == "awaiting_author"
+    assert persisted.consumed_budget["execution_steps"] == 1
+
+    boundaries =
+      AgentRunLog.list_events(run.run_id)
+      |> Enum.filter(&Map.has_key?(&1.payload, "round_boundary"))
+
+    assert Enum.map(boundaries, &{&1.event_type, &1.payload["round_boundary"]}) ==
+             [{"run_started", "started"}, {"awaiting_author", "stopped"}]
+
+    refute_receive {:run_event, :run_completed, _}, 30
+    refute_receive {:recovery_worker, _}, 30
+
+    assert {:ok, %{goal_version: 2}} = AgentRunService.steer(run.run_id, "new direction")
+    assert_receive {:recovered_goal, "new direction"}, 2_000
+    assert_receive {:run_event, :run_completed, _}, 2_000
+    assert {:ok, final} = AgentRunService.state(run.run_id)
+    assert final.run.status == :completed
+    assert is_nil(final.run.failure_ref)
+    assert final.run.consumed_budget.execution_steps == 1
+
+    assert Enum.count(
+             AgentRunLog.list_events(run.run_id),
+             &(&1.payload["round_boundary"] == "started")
+           ) == 2
+
+    refute_receive {:recovery_worker, _}, 30
+  end
+
   defp with_plan(run, refs, limit) do
     plan = %{
       plan_id: "unit-plan",

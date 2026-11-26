@@ -1,6 +1,6 @@
 # B91 · Agent 多轮多步执行、反馈纠错与统一预算
 
-**状态**：**doing（2026-11-26；CP0、CP1a、CP1b、CP1c 机制验收通过，见 §12.9–§12.17；CP2 进行中（目标版本、运行轮与模型交互归属、异常终止及离线恢复阶段性实现见 §13.1–§13.3）；CP3 真实模型及 B91 完整 DoD 未签收）**。按 [B87 §36](B87-model-interaction-request-projection.md#36-作者确认提前-b912026-11-26) 优先于 R17 缺证回验及 [B90](B90-application-formatting-capability.md)；唯一执行状态源为本文件，[NEXT](../NEXT.md) 只记录排期。旧失败与原 DoD 保持。
+**状态**：**doing（2026-11-26；CP0、CP1a、CP1b、CP1c 机制验收通过，见 §12.9–§12.17；CP2 进行中（目标版本、运行轮与模型交互归属、异常终止、离线恢复及 live owner 阶段性实现见 §13.1–§13.4）；CP3 真实模型及 B91 完整 DoD 未签收）**。按 [B87 §36](B87-model-interaction-request-projection.md#36-作者确认提前-b912026-11-26) 优先于 R17 缺证回验及 [B90](B90-application-formatting-capability.md)；唯一执行状态源为本文件，[NEXT](../NEXT.md) 只记录排期。旧失败与原 DoD 保持。
 
 ## 1. 来源与作者效果
 
@@ -365,3 +365,12 @@ CP1a 限定机制验收通过：root-native-02 原生 16/16、driver/runner/bind
 - 离线恢复在原 AgentRunLog 事务内重新核实 runtime 缺失、真实 run/work/session/task 绑定、版本与资源账；原 run 和 LongRunTask 持久消费及 checkpoint 消费同源，保留 cursor、已完成 refs、reservations。开放轮先由实际 awaiting_author 结束；既有 run_resumed 仅为 checkpoint 恢复通知，不能开新轮。按已持久最大 sequence 追加（允许 stream 过滤造成的间隙），重复同事实恢复复用最近已提交通知；失败整批回滚。恢复编排从 AgentRunService 收敛至 AgentRunRecovery（查重无同责模块）；双向 run/事件投影复用 AgentRunPersistence，退役重复 stringify，runtime_live 的持久事实保持 JSON boolean。没有引入第二套运行时、历史或资源账。
 - 专项 `bounded-green.log` 19/19、`durable-restart-green.log` 25/25、`offline-green.log` 94/94；其后按职责拆分，compile warnings-as-errors、Credo strict、module-size、diff-check、next-task-check 通过。最终 `mix-check-final.log` 全量 3948/3948、ADR33/33、I-CACHE 通过；实现提交 `44ec2580`，本增量 scope 工程绑定 `artifacts/slice-verify/task-completion-20261126T100932Z-88234/manifest.json` completed，并通过 `task_done_check.mjs --manifest` 独立核验。完整静态扫描20 pass/1 fail/0 skip，7 项既有发现（0 touched）：Gitleaks 5 项历史误报、1 项 ProjectGod 历史 accepted_risk，Semgrep 1 项既有误报，保持原处置，不改安全规则。Hex audit 返回 No vulnerabilities found 且原门禁通过，但公告仓库远程更新遇 HTTP/2 framing 错误，不能证明公告库最新。提交时既有 lefthook 配置缺失提示；工程检查已独立运行。完整原生 Tauri 与实模未运行，不签 CP2/CP3/B91 整体。
 - 未闭环：live reconnect 的运行态快照与 event sequence 必须由当前 Server owner 裁决，现 live 恢复仍存在外部写状态/事件的竞争风险；下一增量优先收口此事实归属，再核迟到阶段消息、授权继续与恢复的剩余消费者、逐轮模型步统计及真实 UI/Why/Replay。保持原 DoD 和 B87 优先返回路径。
+
+### 13.4 live 恢复、过期停等与阶段消息所有权（2026-11-26，阶段性实现）
+
+- 实际基线 `c39dd702` clean/ahead23；修改前封存 `artifacts/slice-verify/b91-cp2-live-owner-20261126/scope.json`。先行独立 `live-owner-red.log` 2/2 失败：恢复事件未进入真实 Server 序列、恢复通知写入失败不具备原子性；`stale-grant-red.log` 1/1 失败：过期停等仍保留旧交付/预算选择。
+- AgentRunService 只定位真实 runtime owner；live 恢复进入 AgentRunServer 同一串行命令序列，核当前真实版本、绑定及资源账，用原 snapshot/AgentRunLog 事务提交状态、事件、checkpoint，成功后推进 owner 内存与发布。重连通知不是新执行轮；相同事实重复观察复用最近通知，不重置 grant、消费、reservations、cursor 或目标。过期且在执行中时复用 pause_requested/pausing 的真实安全点机制，暂态 recovery_hold 只表达待完成的恢复停等；取消优先、禁止新准入与未完成安全点的续行，收到旧任务结果只保留真实 canonical/消费。安全点才提交 awaiting_author 和旧轮结束事实；若事务失败保持未完成停等，不假称恢复。已有普通步骤和维护的 interrupt 收尾共用同一逻辑。
+- 过期停等由真实 awaiting_author 事件的 stale_resume 原因区分旧预算停等，清除当前旧交付，拒绝沿过期计划继续扩额；显式作者新方向通过原 steer 入口更新 goal.version、清理旧失败原因并开始合法新轮，保留累计资源。live/offline 共享原恢复资格与文案，按纯职责抽出 AgentRunRecoveryPolicy（查重无等价独立模块），未增加第二个状态机、表、资源账或执行入口。
+- 现 AgentEventPublisher 为普通步骤与维护任务创建实际 worker PID/goal.version/step/round 的阶段消息归属；Server 只接受当前执行 owner 的投影，不把迟到旧目标投影记为新目标活动；已入账 Provider、真实工具准入与 canonical 历史不改写。维护无业务 step 不借用上一业务步骤。过期安全点与取消期间的当前 owner 投影不作为作者可见新进展。
+- `live-owner-green.log` 74/74、`active-hold.log` 9/9、`owner-confirm.log` 90/90、`owner-final.log` 16/16；真实 Server/SQLite 反例含正常重连后续轮、重复观察、恢复事务拒写、执行中发现过期、拒绝迟到准入及旧完成、合法新方向清理过期原因并续轮、旧目标与新目标阶段投影归属。compile warnings-as-errors、Credo strict、module-size、diff-check 通过；最终全量与本 scope 工程验证另核。不代签 CP2/CP3/B91 完整 DoD。
+- 下一执行点：核现作者输入/预算继续、问题答复与适用 durable 恢复剩余消费者的授权来源和真实资源占用；从现 Provider/AgentEvent 派生每轮模型逻辑步/实际尝试/工具与执行单位统计，迁移现 UI/Why/Replay，再按原 CP2/CP3 场景验收。保持 B87 R17/R08 优先返回路径，不扩大 B77/B89/B50。

@@ -17,6 +17,7 @@ defmodule NovelApplication.AgentRunServer do
   alias NovelApplication.AgentRunFlows.AuthoringSession
   alias NovelApplication.AgentRunMaintenance
   alias NovelApplication.AgentRunPersistence
+  alias NovelApplication.AgentRunRecovery
   alias NovelApplication.AgentRunService
   alias NovelApplication.AgentRunStartup
   alias NovelApplication.AuthorActionAdmission
@@ -68,6 +69,7 @@ defmodule NovelApplication.AgentRunServer do
             current_task_pid: nil,
             current_task_kind: nil,
             current_task_budget_block: nil,
+            recovery_hold: nil,
             event_sequence: 0,
             events: [],
             observations: [],
@@ -178,6 +180,7 @@ defmodule NovelApplication.AgentRunServer do
 
   @spec state(GenServer.server(), timeout()) :: map()
   def state(server, timeout \\ 5_000), do: GenServer.call(server, :state, timeout)
+  def recover_live(server, opts), do: GenServer.call(server, {:recover_live, opts}, 15_000)
 
   @doc "拥有者的已提交受理回执；非作者动作 run 为 nil。"
   @spec author_action_receipt(GenServer.server(), timeout()) :: map() | nil
@@ -303,6 +306,27 @@ defmodule NovelApplication.AgentRunServer do
   @impl true
   def handle_call(:state, _from, state) do
     {:reply, snapshot(state), state}
+  end
+
+  def handle_call({:recover_live, opts}, _from, state) do
+    case AgentRunRecovery.live(state, opts) do
+      {:ok, {next, event, task, usage}} ->
+        next = publish_recovery_transitions(state, next)
+
+        reply =
+          Map.merge(snapshot(next), %{
+            recovered?: is_nil(next.recovery_hold),
+            runtime_live?: true,
+            long_run_task: task,
+            recovery_event: event,
+            provider_usage: usage
+          })
+
+        {:reply, {:ok, reply}, next}
+
+      {:error, _reason} = error ->
+        {:reply, error, state}
+    end
   end
 
   def handle_call(
@@ -454,6 +478,9 @@ defmodule NovelApplication.AgentRunServer do
       terminal?(state) ->
         {:reply, {:error, :not_steerable}, state}
 
+      state.recovery_hold ->
+        {:reply, {:error, :durable_recovery_pending_safe_point}, state}
+
       # B31 CP1 Q03：客户端声明版本与当前不符 → 可解释冲突；不推进 goal、不写 steer。
       is_integer(expected_goal_version) and expected_goal_version != current ->
         {:reply, {:error, {:goal_version_conflict, current, expected_goal_version}}, state}
@@ -472,6 +499,9 @@ defmodule NovelApplication.AgentRunServer do
 
       state.run.status != :awaiting_author ->
         {:reply, {:error, :not_awaiting_author}, state}
+
+      "stale_resume" in latest_awaiting_reason_codes(state.events) ->
+        {:reply, {:error, :stale_recovery_requires_direction}, state}
 
       not budget_recovery_checkpoint?(state) and not scope_checkpoint?(state) ->
         {:reply, {:error, :budget_not_exhausted}, state}
@@ -545,7 +575,7 @@ defmodule NovelApplication.AgentRunServer do
   end
 
   defp put_author_goal(run, text, version) do
-    run = %{run | goal: %{run.goal | text: text, version: version}}
+    run = %{run | goal: %{run.goal | text: text, version: version}, failure_ref: nil}
     %{run | goal: Map.put(run.goal, :source_ref, TurnInteractionService.input_ref(run))}
   end
 
@@ -845,14 +875,27 @@ defmodule NovelApplication.AgentRunServer do
     state |> settle_finished_step(result, &handle_step_result/2) |> after_finished_step()
   end
 
-  def handle_info({:agent_stage_event, attrs}, state) when is_map(attrs) do
+  def handle_info(
+        {:agent_stage_event, {pid, version, step_ref, round}, attrs},
+        %{current_task_pid: pid, run: %{goal: %{version: version}}} = state
+      )
+      when is_pid(pid) and is_map(attrs) do
     state =
       case normalize_stage_event(attrs) do
         {:ok, type, visibility, summary, reason_codes, refs, payload} ->
           visibility =
-            if cancel_requested?(state) or terminal?(state), do: :developer, else: visibility
+            if cancel_requested?(state) or terminal?(state) or state.recovery_hold,
+              do: :developer,
+              else: visibility
 
-          emit(state, type, visibility, summary, reason_codes, refs, payload)
+          payload = AgentEventPublisher.bind_stage_payload(payload, version, round)
+
+          event_state = %{state | run: %{state.run | current_step_ref: step_ref}}
+
+          %{
+            emit(event_state, type, visibility, summary, reason_codes, refs, payload)
+            | run: state.run
+          }
 
         :ignore ->
           state
@@ -865,11 +908,8 @@ defmodule NovelApplication.AgentRunServer do
 
   defp after_finished_step(state) do
     cond do
-      cancel_requested?(state) ->
-        {:noreply, cancel_now(state)}
-
-      pause_requested?(state) ->
-        {:noreply, pause_now(state)}
+      blocking_interrupt_requested?(state) or state.recovery_hold ->
+        {:noreply, finish_interrupt(state)}
 
       state.run.status == :awaiting_author ->
         # VS-00L §16.16 第 2 类入口：进入等待作者前是无执行中任务的安全点，
@@ -926,12 +966,7 @@ defmodule NovelApplication.AgentRunServer do
     # 成功路径的 checkpoint 事务已提交本次计费；失败仍须保存实调用预算。
     next = if match?({:ok, _}, reply), do: next, else: persist_run_state(next)
 
-    next =
-      cond do
-        cancel_requested?(next) -> cancel_now(next)
-        pause_requested?(next) -> pause_now(next)
-        true -> next
-      end
+    next = finish_interrupt(next)
 
     # 回执不能越过计费或取消/暂停的必要收尾。
     if owner.from, do: GenServer.reply(owner.from, reply)
@@ -1046,6 +1081,7 @@ defmodule NovelApplication.AgentRunServer do
       fn settled, facts ->
         cond do
           cancel_requested?(settled) -> receive_step_facts(settled, facts)
+          settled.recovery_hold -> retain_received_history(settled, facts)
           version != settled.run.goal.version -> settle_superseded_step(settled, facts, version)
           true -> finish.(settled, facts)
         end
@@ -1056,15 +1092,18 @@ defmodule NovelApplication.AgentRunServer do
 
   # 旧目标的真实消费与 canonical 历史仍归原 run，但未提交的交付不再有当前目标授权。
   defp settle_superseded_step(state, result, version) do
-    received = receive_step_facts(state, result)
-
     state
-    |> merge_stage_state(Map.take(received.stage_state, [:judgment_transcript]))
+    |> retain_received_history(result)
     |> emit(:evaluation_made, :developer, "旧目标执行已结束，按新方向继续。", ["goal_version_superseded"], [], %{
       goal_version: version,
       current_goal_version: state.run.goal.version
     })
     |> persist_run_state()
+  end
+
+  defp retain_received_history(state, result) do
+    received = receive_step_facts(state, result)
+    merge_stage_state(state, Map.take(received.stage_state, [:judgment_transcript]))
   end
 
   defp handle_step_result(
@@ -2151,7 +2190,7 @@ defmodule NovelApplication.AgentRunServer do
 
   defp cancel_now(state) do
     before =
-      %{state | defer_delivery: true}
+      %{state | defer_delivery: true, recovery_hold: nil}
       |> put_run_status(:cancelled)
       |> put_run_phase(:stopped)
 
@@ -2345,6 +2384,32 @@ defmodule NovelApplication.AgentRunServer do
     |> Enum.each(&publish_event(&1, after_state))
 
     %{after_state | defer_delivery: false}
+  end
+
+  # Reconnect notice is sent by the joining channel; actual transitions reach all subscribers.
+  defp publish_recovery_transitions(before, next) do
+    next.events
+    |> Enum.drop(length(before.events))
+    |> Enum.reject(&(&1.event_type == :run_resumed))
+    |> Enum.each(&publish_event(&1, next))
+
+    next
+  end
+
+  defp finish_interrupt(state) do
+    cond do
+      cancel_requested?(state) -> cancel_now(state)
+      state.recovery_hold -> finish_recovery_hold(state)
+      pause_requested?(state) -> pause_now(state)
+      true -> state
+    end
+  end
+
+  defp finish_recovery_hold(state) do
+    case AgentRunRecovery.live(state, %{}) do
+      {:ok, {next, _event, _task, _usage}} -> publish_committed_events(state, next)
+      {:error, _reason} -> state
+    end
   end
 
   defp persist_run_state(%{defer_delivery: true} = state), do: state
@@ -3501,10 +3566,7 @@ defmodule NovelApplication.AgentRunServer do
       plan_admission: fn decision, meta ->
         GenServer.call(server, {:record_plan_decision, run_for_step, decision, meta}, :infinity)
       end,
-      stage_sink: fn attrs ->
-        send(server, {:agent_stage_event, attrs})
-        :ok
-      end
+      stage_sink: AgentEventPublisher.stage_sink(server, run_for_step, state.events)
     }
   end
 

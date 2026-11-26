@@ -52,6 +52,24 @@ defmodule NovelApplication.AgentEventPublisher do
     _, _ -> delivery_failed(event)
   end
 
+  @doc "Bind a stage projection to the actual worker, goal, execution step and round."
+  def stage_sink(server, %AgentRun{} = run, events) do
+    owner =
+      {self(), run.goal.version, run.current_step_ref, AgentEvent.round_start_sequence(events)}
+
+    fn attrs ->
+      send(server, {:agent_stage_event, owner, attrs})
+      :ok
+    end
+  end
+
+  @doc "Project authoritative worker attribution, never a model-supplied owner."
+  def bind_stage_payload(payload, version, round) do
+    payload
+    |> Map.drop(["goal_version", "round_start_sequence"])
+    |> Map.merge(%{goal_version: version, round_start_sequence: round})
+  end
+
   defp dispatch(scope, event) do
     Registry.dispatch(@registry, scope, fn entries ->
       Enum.each(entries, fn {pid, _value} -> send(pid, {:agent_event, event}) end)

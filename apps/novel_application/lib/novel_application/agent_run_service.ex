@@ -863,17 +863,19 @@ defmodule NovelApplication.AgentRunService do
     end
   end
 
-  defp recover_live_or_checkpoint(record, run, task, opts) do
-    case state(run.run_id) do
-      {:ok, state} ->
-        AgentRunRecovery.live(record, state, task, opts)
+  defp recover_live_or_checkpoint(record, run, _task, opts) do
+    case lookup(run.run_id) do
+      {:ok, pid} ->
+        case AgentRunServer.recover_live(pid, opts) do
+          {:ok, state} -> state
+          {:error, _} = error -> error
+        end
 
       {:error, :not_found} ->
         AgentRunRecovery.offline(record, opts)
-
-      {:error, _} = error ->
-        error
     end
+  catch
+    :exit, _reason -> {:error, :durable_recovery_unavailable}
   end
 
   defp atomize_known(attrs) do

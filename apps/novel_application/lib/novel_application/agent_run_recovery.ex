@@ -5,30 +5,164 @@ defmodule NovelApplication.AgentRunRecovery do
   AgentRunService 仍负责入口作用域和 live owner 查找。
   """
 
-  alias NovelApplication.{AgentRunBudget, AgentRunPersistence, AuthoringCheckpoint}
+  alias NovelApplication.{
+    AgentRunBudget,
+    AgentRunPersistence,
+    AgentRunRecoveryPolicy,
+    AuthoringCheckpoint
+  }
+
   alias NovelCommon.Contracts.AgentEvent
   alias NovelFoundation.Enums.{Status, TaskPhase}
   alias NovelPersistence.{AgentRunLog, LongRunTaskLog}
 
   @terminal_run_statuses ["completed", "cancelled", "failed"]
 
-  def live(record, %{run: run} = state, task, opts) do
-    stale_reason = stale_recovery_reason(record, task, Map.put(opts, :runtime_live?, true))
-
-    {run, task} =
-      if is_binary(stale_reason),
-        do: mark_stale_recovery(run, task, stale_reason),
-        else: {run, task}
-
-    event = recovery_event(run, task, runtime_live?: true)
-
-    state
-    |> Map.put(:run, run)
-    |> Map.put(:recovered?, true)
-    |> Map.put(:runtime_live?, true)
-    |> Map.put(:long_run_task, task)
-    |> Map.put(:recovery_event, event)
+  @doc "Live recovery is invoked only by the current Server in its command sequence."
+  def live(state, opts) do
+    case AgentRunLog.transaction(fn -> reconcile_live(state, opts) end) do
+      {:ok, recovered} -> {:ok, recovered}
+      {:error, reason} when is_atom(reason) -> {:error, reason}
+      {:error, _reason} -> {:error, :durable_recovery_unavailable}
+    end
   end
+
+  defp reconcile_live(%{run: run} = state, opts) do
+    with true <- run.run_mode == :durable,
+         true <- run.status not in [:completed, :cancelled, :failed],
+         %{} = record <- AgentRunLog.get_run(run.run_id),
+         true <- live_binding?(run, record),
+         %{} = task <- LongRunTaskLog.get(run.long_run_task_ref),
+         {:ok, run, usage} <- AgentRunBudget.reconcile_provider_usage(run) do
+      record = %{record | goal_version: run.goal.version, plan_version: run.plan_version}
+
+      reason =
+        state.recovery_hold ||
+          AgentRunRecoveryPolicy.reason(record, task, Map.put(opts, :runtime_live?, true))
+
+      reason = reason || retained_stale_reason(state)
+      finish_live(%{state | run: run}, task, reason, usage)
+    else
+      {:error, _reason} = error -> error
+      _other -> {:error, :durable_recovery_unavailable}
+    end
+  end
+
+  defp live_binding?(run, record) do
+    record.run_mode == "durable" and
+      Map.take(record, [:work_id, :session_id, :long_run_task_ref]) ==
+        Map.take(run, [:work_id, :session_id, :long_run_task_ref])
+  end
+
+  defp retained_stale_reason(%{
+         run: %{status: :awaiting_author, failure_ref: reason},
+         events: events
+       })
+       when is_binary(reason) do
+    case Enum.find(Enum.reverse(events), &(&1.event_type == :awaiting_author)) do
+      %{reason_codes: codes} -> if "stale_resume" in codes and reason in codes, do: reason
+      _ -> nil
+    end
+  end
+
+  defp retained_stale_reason(_state), do: nil
+
+  defp finish_live(
+         %{run: %{interrupt_state: %{status: :cancel_requested}}},
+         _task,
+         _reason,
+         _usage
+       ),
+       do: {:error, :durable_recovery_pending_interrupt}
+
+  defp finish_live(state, task, reason, usage) do
+    {next, type, task_view} = prepare_live(state, task, reason)
+    {next, event} = append_live_event(next, task_view, type)
+
+    with {:ok, snapshot} <- AgentRunPersistence.snapshot(next.run, next, :delivery),
+         snapshot <- annotate_live_checkpoint(snapshot, next, reason),
+         {:ok, _} <- AgentRunPersistence.commit(snapshot),
+         %{} = task <- LongRunTaskLog.get(next.run.long_run_task_ref) do
+      {:ok, {next, event, task, usage}}
+    else
+      {:error, _reason} = error -> error
+      _other -> {:error, :durable_recovery_unavailable}
+    end
+  end
+
+  defp prepare_live(state, task, nil), do: {state, :run_resumed, task}
+
+  defp prepare_live(%{current_task_ref: ref} = state, task, reason) when not is_nil(ref) do
+    run = %{
+      state.run
+      | status: :pausing,
+        interrupt_state: %{
+          status: :pause_requested,
+          requested_at: DateTime.utc_now() |> DateTime.to_iso8601()
+        }
+    }
+
+    {%{state | run: run, recovery_hold: reason}, :interrupt_requested, task}
+  end
+
+  defp prepare_live(state, task, reason) do
+    run = %{
+      state.run
+      | status: :awaiting_author,
+        phase: :stopped,
+        failure_ref: reason,
+        interrupt_state: %{status: :none, requested_at: nil}
+    }
+
+    next = %{state | run: run, recovery_hold: nil, final_turn_result: nil}
+    task_view = %{task | checkpoint_data: stale_checkpoint(task.checkpoint_data, run, reason)}
+
+    next =
+      if state.run.status != :awaiting_author or state.run.failure_ref != reason or
+           match?({"started", _}, AgentEvent.latest_round(state.events)) do
+        {stopped, _} = append_live_event(next, task_view, :awaiting_author)
+        stopped
+      else
+        next
+      end
+
+    {next, :run_resumed, task_view}
+  end
+
+  defp append_live_event(state, task, type) do
+    event = build_recovery_event(state.run, task, type, state.events, runtime_live?: true)
+
+    event =
+      if type == :interrupt_requested do
+        %{
+          event
+          | summary: "恢复发现状态已过期，正在等待当前执行到达安全点。",
+            reason_codes: ["stale_recovery_requested", state.recovery_hold]
+        }
+      else
+        event
+      end
+
+    case List.last(state.events) do
+      %{event_type: ^type, reason_codes: reasons, payload: payload} = previous
+      when reasons == event.reason_codes and payload == event.payload ->
+        {state, previous}
+
+      _other ->
+        {%{state | events: state.events ++ [event], event_sequence: event.sequence}, event}
+    end
+  end
+
+  defp annotate_live_checkpoint(snapshot, %{run: %{status: :awaiting_author} = run}, reason)
+       when is_binary(reason) do
+    update_in(
+      snapshot,
+      [:checkpoint, :attrs, :checkpoint_data],
+      &stale_checkpoint(&1, run, reason)
+    )
+  end
+
+  defp annotate_live_checkpoint(snapshot, _state, _reason), do: snapshot
 
   def offline(record, opts) do
     case AgentRunLog.transaction(fn -> recover_offline_checkpoint(record, opts) end) do
@@ -44,7 +178,9 @@ defmodule NovelApplication.AgentRunRecovery do
          {:ok, run} <- AgentRunPersistence.restore_run(fresh),
          %{} = task <- LongRunTaskLog.get(run.long_run_task_ref),
          {:ok, run, usage} <- AgentRunBudget.reconcile_provider_usage(run) do
-      stale_reason = stale_recovery_reason(fresh, task, Map.put(opts, :runtime_live?, false))
+      stale_reason =
+        AgentRunRecoveryPolicy.reason(fresh, task, Map.put(opts, :runtime_live?, false))
+
       {run, task} = mark_stale_recovery(run, task, stale_reason)
       event = offline_recovery_event(run, task)
 
@@ -125,98 +261,6 @@ defmodule NovelApplication.AgentRunRecovery do
     end
   end
 
-  defp stale_recovery_reason(record, task, opts) do
-    forced = Map.get(opts, :force_stale, false)
-    runtime_live? = Map.get(opts, :runtime_live?, false)
-    ref_reason = stale_ref_mismatch_reason(record, opts)
-    checkpoint_reason = stale_checkpoint_version_reason(task)
-    fact_reason = stale_fact_revision_reason(task, opts)
-    version_reason = stale_version_mismatch_reason(record, task, opts)
-
-    cond do
-      forced ->
-        "forced_stale_recovery"
-
-      is_binary(ref_reason) ->
-        ref_reason
-
-      is_binary(checkpoint_reason) ->
-        checkpoint_reason
-
-      is_binary(fact_reason) ->
-        fact_reason
-
-      is_binary(version_reason) ->
-        version_reason
-
-      not runtime_live? ->
-        "durable_runtime_not_live"
-
-      true ->
-        nil
-    end
-  end
-
-  defp stale_ref_mismatch_reason(record, opts) do
-    cond do
-      ref_mismatch?(Map.get(opts, :requested_work_id), record.work_id) ->
-        "work_ref_mismatch"
-
-      ref_mismatch?(Map.get(opts, :requested_session_id), record.session_id) ->
-        "session_ref_mismatch"
-
-      true ->
-        nil
-    end
-  end
-
-  defp stale_checkpoint_version_reason(task) do
-    task_run = task.checkpoint_data && task.checkpoint_data["agent_run"]
-
-    case task_run && task_run["checkpoint_version"] do
-      version when version in [2, 3] -> nil
-      nil -> "checkpoint_version_missing"
-      _other -> "checkpoint_version_mismatch"
-    end
-  end
-
-  defp stale_fact_revision_reason(task, opts) do
-    task_run = (task.checkpoint_data && task.checkpoint_data["agent_run"]) || %{}
-
-    cond do
-      version_mismatch?(Map.get(opts, :work_revision), Map.get(task_run, "work_revision")) ->
-        "work_revision_mismatch"
-
-      version_mismatch?(Map.get(opts, :target_revision), Map.get(task_run, "target_revision")) ->
-        "target_revision_mismatch"
-
-      target_ref_missing?(Map.get(task_run, "target_revision_ref"), opts) ->
-        "target_ref_missing"
-
-      true ->
-        nil
-    end
-  end
-
-  defp stale_version_mismatch_reason(record, task, opts) do
-    record_goal_version = record_goal_version(record)
-    task_run = task.checkpoint_data && task.checkpoint_data["agent_run"]
-
-    cond do
-      version_mismatch?(Map.get(opts, :goal_version), record_goal_version) ->
-        "goal_version_mismatch"
-
-      version_mismatch?(task_run && task_run["goal_version"], record_goal_version) ->
-        "checkpoint_goal_version_mismatch"
-
-      version_mismatch?(task_run && task_run["plan_version"], record.plan_version) ->
-        "checkpoint_plan_version_mismatch"
-
-      true ->
-        nil
-    end
-  end
-
   defp mark_stale_recovery(run, task, failure_ref) do
     run = %{run | status: :awaiting_author, phase: :stopped, failure_ref: failure_ref}
     consumed_budget = AgentRunPersistence.json_safe(run.consumed_budget)
@@ -235,23 +279,28 @@ defmodule NovelApplication.AgentRunRecovery do
         status: Status.paused(),
         phase: TaskPhase.checkpoint(),
         consumed_budget: consumed_budget,
-        checkpoint_data:
-          Map.merge(task.checkpoint_data || %{}, %{
-            "stale_resume" => true,
-            "stale_reason" => failure_ref,
-            "step" => stale_step_text(failure_ref),
-            "agent_run" =>
-              Map.merge((task.checkpoint_data || %{})["agent_run"] || %{}, %{
-                "status" => "awaiting_author",
-                "phase" => "stopped",
-                "consumed_budget" => consumed_budget,
-                "stale_resume" => true,
-                "stale_reason" => failure_ref
-              })
-          })
+        checkpoint_data: stale_checkpoint(task.checkpoint_data, run, failure_ref)
       })
 
     {run, task}
+  end
+
+  defp stale_checkpoint(data, run, reason) do
+    data = data || %{}
+
+    Map.merge(data, %{
+      "stale_resume" => true,
+      "stale_reason" => reason,
+      "step" => AgentRunRecoveryPolicy.label(reason),
+      "agent_run" =>
+        Map.merge(data["agent_run"] || %{}, %{
+          "status" => "awaiting_author",
+          "phase" => "stopped",
+          "consumed_budget" => AgentRunPersistence.json_safe(run.consumed_budget),
+          "stale_resume" => true,
+          "stale_reason" => reason
+        })
+    })
   end
 
   defp offline_recovery_event(run, task) do
@@ -301,10 +350,6 @@ defmodule NovelApplication.AgentRunRecovery do
     record_recovery_event(run, task, :run_resumed, events, opts)
   end
 
-  defp recovery_event(run, task, opts) do
-    record_recovery_event(run, task, :run_resumed, AgentRunLog.list_events(run.run_id), opts)
-  end
-
   defp recovery_payload(run, opts) do
     %{
       long_run_task_ref: run.long_run_task_ref,
@@ -314,6 +359,12 @@ defmodule NovelApplication.AgentRunRecovery do
   end
 
   defp record_recovery_event(run, task, type, events, opts) do
+    event = build_recovery_event(run, task, type, events, opts)
+    {:ok, _record} = AgentRunLog.insert_event(AgentRunPersistence.event_attrs(event))
+    event
+  end
+
+  defp build_recovery_event(run, task, type, events, opts) do
     sequence =
       case List.last(events) do
         nil -> 1
@@ -347,7 +398,6 @@ defmodule NovelApplication.AgentRunRecovery do
         emitted_at: DateTime.utc_now()
       })
 
-    {:ok, _record} = AgentRunLog.insert_event(AgentRunPersistence.event_attrs(event))
     event
   end
 
@@ -360,7 +410,7 @@ defmodule NovelApplication.AgentRunRecovery do
          %{checkpoint_data: %{"stale_resume" => true, "stale_reason" => reason}},
          opts
        ) do
-    ["durable_recovered", "stale_resume", runtime_reason(opts), nonblank(reason)]
+    ["durable_recovered", "stale_resume", runtime_reason(opts), reason]
     |> Enum.reject(&is_nil/1)
   end
 
@@ -372,98 +422,4 @@ defmodule NovelApplication.AgentRunRecovery do
   defp runtime_reason(opts) do
     if Keyword.get(opts, :runtime_live?, false), do: "runtime_live", else: "runtime_not_live"
   end
-
-  defp stale_step_text("durable_runtime_not_live"),
-    do: "后端运行进程已不存在，已从检查点恢复并等待作者确认"
-
-  defp stale_step_text("goal_version_mismatch"),
-    do: "恢复目标版本已变化，等待作者确认"
-
-  defp stale_step_text("checkpoint_goal_version_mismatch"),
-    do: "检查点目标版本与运行记录不一致，等待作者确认"
-
-  defp stale_step_text("checkpoint_version_missing"),
-    do: "恢复检查点缺少版本信息，等待作者确认"
-
-  defp stale_step_text("checkpoint_version_mismatch"),
-    do: "恢复检查点版本与当前运行语义不一致，等待作者确认"
-
-  defp stale_step_text("work_revision_mismatch"),
-    do: "恢复时作品事实版本已变化，等待作者确认"
-
-  defp stale_step_text("target_revision_mismatch"),
-    do: "恢复目标版本已变化，等待作者确认"
-
-  defp stale_step_text("target_ref_missing"),
-    do: "恢复目标已不存在，等待作者确认"
-
-  defp stale_step_text("forced_stale_recovery"),
-    do: "恢复状态需要作者重新确认"
-
-  defp stale_step_text("work_ref_mismatch"),
-    do: "恢复目标作品与运行记录不一致，等待作者确认"
-
-  defp stale_step_text("session_ref_mismatch"),
-    do: "恢复目标会话与运行记录不一致，等待作者确认"
-
-  defp stale_step_text(_reason), do: "恢复状态已过期，等待作者确认"
-
-  defp record_goal_version(%{goal_version: version}) when is_integer(version), do: version
-
-  defp record_goal_version(%{goal: %{"version" => version}}) when is_integer(version),
-    do: version
-
-  defp record_goal_version(%{goal: %{version: version}}) when is_integer(version), do: version
-  defp record_goal_version(_record), do: nil
-
-  defp version_mismatch?(expected, actual) do
-    case {integer_value(expected), integer_value(actual)} do
-      {expected_int, actual_int} when is_integer(expected_int) and is_integer(actual_int) ->
-        expected_int != actual_int
-
-      _other ->
-        false
-    end
-  end
-
-  defp target_ref_missing?(target_ref, opts) do
-    target_ref = nonblank(target_ref)
-
-    cond do
-      is_nil(target_ref) ->
-        false
-
-      Map.has_key?(opts, :target_ref_exists?) ->
-        Map.get(opts, :target_ref_exists?) == false
-
-      is_list(Map.get(opts, :available_target_refs)) ->
-        target_ref not in Map.get(opts, :available_target_refs)
-
-      true ->
-        false
-    end
-  end
-
-  defp integer_value(value) when is_integer(value), do: value
-
-  defp integer_value(value) when is_binary(value) do
-    case Integer.parse(value) do
-      {parsed, ""} -> parsed
-      _other -> nil
-    end
-  end
-
-  defp integer_value(_value), do: nil
-
-  defp ref_mismatch?(expected, actual)
-       when is_binary(expected) and expected != "" and is_binary(actual) and actual != "",
-       do: expected != actual
-
-  defp ref_mismatch?(_expected, _actual), do: false
-
-  defp nonblank(value) when is_binary(value) do
-    if String.trim(value) == "", do: nil, else: value
-  end
-
-  defp nonblank(_value), do: nil
 end

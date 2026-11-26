@@ -202,24 +202,48 @@ defmodule NovelApplication.AgentRunToolAdmissionTest do
     assert [superseded] = Enum.filter(events, &("goal_version_superseded" in &1.reason_codes))
     assert superseded.payload["goal_version"] == 1
     assert superseded.payload["current_goal_version"] == 2
+    assert [before] = Enum.filter(events, &(&1.summary == "old goal current stage"))
+    assert [afterward] = Enum.filter(events, &(&1.summary == "new goal current stage"))
+    assert before.visibility == "author"
+    assert afterward.visibility == "author"
+    assert before.payload["goal_version"] == 1
+    assert afterward.payload["goal_version"] == 2
+    assert before.payload["round_start_sequence"] == 1
+    assert afterward.payload["round_start_sequence"] == 1
+    assert before.step_id != afterward.step_id
+
+    refute Enum.any?(
+             events,
+             &(&1.summary == "superseded stage must not be attributed to new goal")
+           )
+
     refute Enum.any?(events, &(&1.event_type == "run_failed"))
   end
 
   defp goal_version_step(%{goal: %{version: 1}} = active, snapshot, parent, outcome) do
     result = invoke(active, snapshot, "before-steer")
+    stage_event(snapshot, "old goal current stage")
+    assert {:ok, _} = AgentRunService.state(active.run_id)
     send(parent, {:old_goal_waiting, self(), result.status})
-    await_old_goal_result(outcome)
+    await_old_goal_result(outcome, snapshot)
   end
 
-  defp goal_version_step(%{goal: %{version: 2, text: text}}, _, parent, _) do
+  defp goal_version_step(%{goal: %{version: 2, text: text}}, snapshot, parent, _) do
+    stage_event(snapshot, "new goal current stage")
     send(parent, {:new_goal_running, text})
     {:ok, %{loop_status: :completed}}
   end
 
-  defp await_old_goal_result(outcome) do
+  defp await_old_goal_result(outcome, snapshot) do
     receive do
-      :return_old_goal -> old_goal_result(outcome)
+      :return_old_goal ->
+        stage_event(snapshot, "superseded stage must not be attributed to new goal")
+        old_goal_result(outcome)
     end
+  end
+
+  defp stage_event(snapshot, summary) do
+    snapshot.stage_sink.(%{event_type: :evaluation_made, visibility: :author, summary: summary})
   end
 
   defp old_goal_result(:completed), do: {:ok, %{loop_status: :completed}}

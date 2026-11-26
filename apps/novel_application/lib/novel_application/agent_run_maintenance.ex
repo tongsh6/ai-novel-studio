@@ -106,8 +106,7 @@ defmodule NovelApplication.AgentRunMaintenance do
       run: %{state.run | current_step_ref: nil},
       events: state.events,
       provider_cancellation_token: state.provider_cancellation_token,
-      provider_admission: NovelApplication.AgentRunBudget.admission_callback(server, state.run),
-      stage_sink: fn attrs -> send(server, {:agent_stage_event, attrs}) end
+      provider_admission: NovelApplication.AgentRunBudget.admission_callback(server, state.run)
     }
 
     dependency = state.provider_execution
@@ -123,7 +122,13 @@ defmodule NovelApplication.AgentRunMaintenance do
           run.session_id
         )
 
-        TranscriptCompactionSummary.prepare(plan, snapshot, dependency)
+        sink = NovelApplication.AgentEventPublisher.stage_sink(server, run, snapshot.events)
+
+        TranscriptCompactionSummary.prepare(
+          plan,
+          Map.put(snapshot, :stage_sink, sink),
+          dependency
+        )
       end)
 
     owner = %{
