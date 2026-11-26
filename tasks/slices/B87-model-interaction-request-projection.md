@@ -4836,3 +4836,28 @@ WR01 actual Writer 前两次 companion 缺 title 被既有 schema 正确拒收�
 ### 44.3 接续范围
 
 审查域①首轮未闭合。先补 CT03/06/09/11/14/16/19–24 的真实入口、旧证据和各读取 owner 对账（尤其独立文本操作实际材料资格、真实作者原话、当前卷/章身份、全部摘要消费者、未完成义务与上下文连续性）；完整确认相关设计义务及排除理由后进入域②意图与规划，其余四域保持原计划。审计不是以发现两个可修问题为完成条件，也不要求把整项 B01/B43/B67/B89/B90/B91 全部实施后才继续。CP2 之前不修改应用契约，现役已证缺陷必须纳入最终设计裁决。历史9/12签收记录保留，但 CT10/12/13 当前受影响义务明确未闭合，不得借历史 R05 PASS 声称现状全绿。R08 doing / NOT PASS、CP0/CP1 doing；不擅自签收。
+
+## 45. R08 交叉审计域①：材料集合、已设计未接通的盘点家族及连续性证据（2026-11-26）
+
+基线 `4a49facc660d916aef5db415d94e679dd6c8d37b`，clean/ahead43。续 §44，项目处于研发、未发布阶段；不维持无消费者旧合同，不操作作者作品。本轮仍只审计，不能据局部证据签 CP0/CP1 或开始实现。
+
+### 45.1 已证缺口与原设计义务
+
+| 义务 | 上层依据、现实现与独立证据 | 裁决 |
+|---|---|---|
+| CT12/13：材料集合应按实际来源覆盖，有限正文回退不删除其它已有摘要 | AU-14 §作者目标“读全书正文/摘要”，VS-00G §3.3 材料装配责任，原 D5 逐章混合目标；ReadingProjectionRepo.fact_inventory_materials/1 把摘要映射到 seq，但返回集合只遍历 prose_fallback_materials（前12结构章、有正文），仅在 fallback 为空时返回全摘要。隔离DB固定14章均有已采纳正文，第13章额外有 ACCEPTED 摘要；现役读口实返 seq1–12，第13章摘要不在结果。 | **已复现集合缺失**；既有有限正文回退可合法存在，但不能作为摘要全集的选择器。与 §44 来源/覆盖错绑一并进入现 owner 设计；不推导每轮必须全量投喂正文，不先改上限。 |
+| CT25：事实盘点允许提炼现已批准 seed 家族，而非要求模型每轮凑满所有类型 | Frozen VS-00G §3.3 明列 character_seed/world_rule_seed/foreshadowing_seed/style_rule_seed/constraint_seed；OQ4 三类是档案、骨架、假定，不等于档案仅三种 seed。AU-14 作者目标明确含风格。当前 FactInventoryService.inventory_artifact_types/1 仅前三种及条件骨架/回收；proposal_bucket 不识别后两种。纯函数实测五类：前三种接受，style_rule_seed/constraint_seed 均返回 unsupported_inventory_artifact_type；两种在 ToolOutputContract.creative_artifact_types 与 TentativeArtifactSet.adoptable_units 已存在。原 VS-00G CP4a 扩展采纳白名单不等于 CP4b 盘点实现了所有类型。 | **已有批准设计、部分实施**；补回原 VS-00G 任务，B87 负责共同契约。已具基础不等于已验证两类盘点采纳全链；未发现后续批准删除该义务，不新建通用实体、不为了数量强制生成、不把事实盘点改成创造新规则。 |
+| CT03：独立文本操作的身份、来源与材料 | 四个已确认 text_operation 调用：chapter_summary、fact_inventory、result_narration、discussion_compaction_summary。Operation 显式作者配对、有/无run构造已有机制；但 text_operation 把传入的 source_refs 同时用作 base_refs，而专业 prepare 已分开。其是否不当取决于每个实际调用方 refs 代表的是供给还是一般关联；旧 OperationTest 只测“实际工具结果”引用，不足以证明所有调用方都满足前提。盘点已证 CT12/13 材料错绑。 | 其余三调用的来源含义、实际引用消费及风险待核，不将函数名、普通 source_ref 或无消费者形状本身认定为已证越权。 |
+
+独立 DB 反例文件、预期与输入在 artifacts 下，未修改现役源码或既有测试。首次从 novel_persistence 子应用启动因 runtime.exs 依赖 NovelApplication.AutoMaintenanceConfig 未加载，实际未执行测试；随后从已有 novel_application 完整依赖测试入口加载同一文件，实测1项1失败、exit2、owned tree finalized。真实作者/外部模型均未调用。上述设计缺口同步 [VS-00G 任务接续](VS-00G-fact-inventory-run.md#2026-11-26-交叉审计补回原设计义务)，不是第二任务树。
+
+### 45.2 现有证据复核（CT06/09/11/16/19–24）
+
+- 既有 R03 批33 独立审阅文件及其同目录 prelocked register/canonical 两个 hash 均匹配；报告的 ten_core=substantively_delivered、successor=partial_not_qualified、旧 gate allow20=false 原样保留。实际 bridge-14322406 的适用范围是原30/33的特定应用能力、6个原来源、取消/恢复及当时定向证据，不是新模型调用、普通20成本完成或全量质量通过。当前较旧批源码已有 RequestIR/MessageCoverage/Observation 等变化，不能直接将原结果代签当前所有义务。R03 原签收边界 §14.48–52/VS-00L §16.2.1 保持：应用信息保真与真实集成是硬义务，不把充分材料之后的模型判断错误转化为无限制的新机制。
+- R05 `semantic-supply-causal-review-01/review.json` 的15个历史 artifact 输入及 request_excerpts hash 当前全部匹配；原报告只是3个归因案例、当时 r05_pass=false，不能从“本三例未确证应用供给缺陷”推导当前所有材料正确。13个 source pins 中6个已变化（DPS、ProseWordCount、ExplorationService、ReadingProjectionService、AuthoringTaskPolicy、AuthoringSemantics），7个相同；CT10/12/13 的实际反例已重新打开受影响义务。历史 R05 后续签收、原失败和归因分别保留。
+- 当前11个相关测试文件真实运行：Common 15、Application 112，**127/127**。覆盖 compaction summary/runtime/recovery、B81跨run、session_message_read 与拒收来源、planned_exploration_material、exploration_service、author_content_registration、response validation compaction、system envelope；这是现有回归对照，不是对全部独立设计义务的测试，也不代签真实模型/页面。
+- R04 原20轮/39调用的历史适用范围和原FAIL/末CP未观察、精确分组Token缺证保持 §15.6；未重新验证当前所有profile/成本；不需要为审计重新刷三轮或长会话。源桥、R05必要基线与当前卷/章材料消费者尚需针对义务检查，不以有旧证据或127/127作全局绿灯。
+
+证据根 `artifacts/slice-verify/b87-r08-cross-audit-context-02-20261126/`：scope.json d986389e95c01c8ab30d6f53e4ef18cc9f16f01f8267ed2c8259a4319173aafc；audit_inventory_coverage_test.exs 9a5bf17d6ac0fb3e019c11d7bff63fa5ffa14388b125b134fbc496e027071873；inventory-coverage-02.log 4b5d1326dcab778ebcac2c0492e47323d736a79401b98071260f60fa13d4eacf；inventory-coverage-actual.json e36623d8b55f2d8f2d4d18ce80f1b7623e74a8e2739e353dc500965e5465ecca；inventory-designed-family-probe.json 271bb23054377ace9d25fd9736095c03bfafeda8836e6b98bcb827855a79be35；context-continuity.log 084d87971281aaf19cac53a35da660ca354dd365c97d6a284e53c07fe22209fe；historical-evidence-recheck.json 42a60015a97d6b2017def2fec9dac73d77e7ada5192b83943831f43e5c5d54ed。第一次历史文件定位使用相对根路径错误，按报告同目录重核两项真实hash匹配；不将路径错误当缺失证据。
+
+**接续**：域①已路由24+1项初步义务，非总分母。CT03/06/09/11/14/16/19–24 尚有具体义务级证据对账；优先从现有材料供应和当前章卷完整身份、独立专业操作实际来源及读取资格的未闭合边界推进，复用已核历史/当前证据，不机械重复绿测试。CT25 在域④补完整接收、权限、逐项采纳与持久化审查；前述确证项统一进入 CP2，原任务状态保留，不为盘点另建工作流。R08 doing / NOT PASS，历史9/12签收；CP0/CP1未签，未改应用代码。
