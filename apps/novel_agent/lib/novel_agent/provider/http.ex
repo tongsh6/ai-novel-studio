@@ -213,6 +213,7 @@ defmodule NovelAgent.Provider.HTTP do
            json: json_body,
            headers: headers,
            retry: false,
+           redirect: false,
            receive_timeout: receive_timeout,
            connect_options: [timeout: connect_timeout],
            into: fn {:data, data}, {req, resp} ->

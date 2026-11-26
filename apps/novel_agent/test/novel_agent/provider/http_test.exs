@@ -8,6 +8,7 @@ defmodule NovelAgent.Provider.HTTPTest do
   alias NovelAgent.Provider.SSEStream.AnthropicDecoder
   alias NovelAgent.Provider.SSEStream.ChatDecoder
   alias NovelAgent.Provider.SSEStream.ResponsesDecoder
+  alias NovelCommon.Contracts.ProviderRun
   alias NovelTelemetry.LLMLog
   alias NovelTelemetry.LogContext
 
@@ -327,6 +328,23 @@ defmodule NovelAgent.Provider.HTTPTest do
     end
   end
 
+  test "actual refused local connection produces replay proof without pretending dispatch never started" do
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, ip: {127, 0, 0, 1}, active: false])
+    {:ok, {_address, port}} = :inet.sockname(listener)
+    :ok = :gen_tcp.close(listener)
+
+    assert {:error, facts} =
+             run_sse("http://127.0.0.1:#{port}/v1/chat/completions", ChatDecoder, nil, nil, nil)
+
+    assert facts.error.type == :connection_refused
+    assert facts.error.details.transport_outcome == :connection_not_established
+    assert Enum.any?(facts.events, &(&1.payload[:phase] == :request_dispatched))
+    refute Enum.any?(facts.events, &(&1.payload[:phase] == :request_not_dispatched))
+
+    assert ProviderRun.retry_evidence(facts.error, facts.events) ==
+             {"connection_not_established", "connection_refused"}
+  end
+
   test "failed transport retains observed usage while timeout diagnostics stay separate" do
     for observed? <- [true, false], reason <- [:timeout, :connection_refused] do
       owner = self()
@@ -362,6 +380,8 @@ defmodule NovelAgent.Provider.HTTPTest do
         assert attrs.usage == %{}
         refute Enum.any?(facts.events, &(&1.event_type == :usage_recorded))
       end
+
+      assert ProviderRun.retry_evidence(facts.error, facts.events) == nil
 
       if reason == :timeout do
         assert facts.error.details.timeout_kind == :connection_stall

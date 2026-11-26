@@ -219,6 +219,29 @@ defmodule NovelAgent.Provider.SSEStream.Result do
     timeout_error(opts, acc, timeout_kind(acc), duration, timeouts)
   end
 
+  defp provider_result(
+         %{state: state} = opts,
+         _decoder,
+         %{request_attempted?: true, wire_chunks: 0},
+         {:error, :connection_refused, 0, message},
+         duration,
+         _t
+       )
+       # The default HTTP transport disables redirect/retry and classifies only
+       when not is_map_key(state, :eventsource_fn) or
+              :erlang.map_get(:eventsource_fn, state) == nil do
+    # econnrefused/nxdomain here. Injected transports cannot assert this proof.
+    error_result(
+      opts,
+      :connection_refused,
+      connection_error_message(opts, :connection_refused, message),
+      0,
+      %{},
+      duration,
+      %{transport_outcome: :connection_not_established}
+    )
+  end
+
   defp provider_result(opts, _decoder, _acc, {:error, reason, _status, message}, duration, _t) do
     error_result(
       opts,

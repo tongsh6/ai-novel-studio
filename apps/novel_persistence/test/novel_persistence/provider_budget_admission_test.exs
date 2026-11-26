@@ -175,7 +175,13 @@ defmodule NovelPersistence.ProviderBudgetAdmissionTest do
       status: :initialized,
       provider_id: "deterministic",
       model: "model",
-      owner_refs: Map.merge(scope, %{goal_version: 1, runtime_admission: "agent_run"})
+      owner_refs:
+        Map.merge(scope, %{
+          goal_version: 1,
+          runtime_admission: "agent_run",
+          logical_step_ref: "pcall-b91-" <> suffix,
+          attempt_index: 1
+        })
     }
   end
 

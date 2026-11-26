@@ -298,7 +298,12 @@ defmodule NovelApplication.TranscriptCompactionRuntimeTest do
       provider_id: "compaction_summary_test",
       model: "summary-model",
       owner_refs:
-        Map.merge(context, %{goal_version: run.goal.version, runtime_admission: "agent_run"})
+        Map.merge(context, %{
+          goal_version: run.goal.version,
+          runtime_admission: "agent_run",
+          logical_step_ref: "pcall-released-" <> run.run_id,
+          attempt_index: 1
+        })
     }
 
     assert :ok = ProviderRunLog.admit_execution(first, context, 1)

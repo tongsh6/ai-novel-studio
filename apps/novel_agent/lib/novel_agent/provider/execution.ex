@@ -65,9 +65,54 @@ defmodule NovelAgent.Provider.Execution do
     params = Keyword.get(opts, :params, InferenceParams.new())
     gateway_opts = Keyword.drop(opts, [:model, :params])
 
-    Gateway.execute(prompt, model, params, gateway_opts)
+    execute_attempt(prompt, model, params, gateway_opts, MapSet.new())
   end
 
+  defp execute_attempt(prompt, model, params, opts, seen) do
+    execution = Gateway.execute(prompt, model, params, opts)
+
+    case retry_candidate(execution, opts, seen) do
+      {:retry, owner_refs, evidence} ->
+        next_opts =
+          opts
+          |> Keyword.drop([:provider_run_id, :provider_call_ref])
+          |> Keyword.put(:owner_refs, owner_refs)
+
+        execute_attempt(prompt, model, params, next_opts, MapSet.put(seen, evidence))
+
+      :stop ->
+        execution
+    end
+  end
+
+  # A retry is a new physical attempt, not a new semantic request. Source-owned
+  # maintenance operations keep their own admission policy.
+  defp retry_candidate(
+         {:error,
+          %{provider_run: %ProviderRun{status: :failed} = run, error: error, events: events}},
+         opts,
+         seen
+       ) do
+    refs = run.owner_refs
+    evidence = ProviderRun.retry_evidence(error, events)
+
+    if is_function(Keyword.get(opts, :execution_admission), 1) and
+         refs[:runtime_admission] == "agent_run" and
+         is_binary(refs[:logical_step_ref]) and is_integer(refs[:attempt_index]) and
+         not CancellationToken.cancelled?(Keyword.get(opts, :cancellation_token)) and
+         not is_nil(evidence) and not MapSet.member?(seen, evidence) do
+      next_refs =
+        refs
+        |> Map.put(:attempt_index, refs.attempt_index + 1)
+        |> Map.put(:previous_attempt_ref, run.provider_run_id)
+
+      {:retry, next_refs, evidence}
+    else
+      :stop
+    end
+  end
+
+  defp retry_candidate(_execution, _opts, _seen), do: :stop
   @spec complete(Provider.request_ir(), keyword()) :: result()
   def complete(prompt, opts \\ []) do
     case execute(prompt, opts) do

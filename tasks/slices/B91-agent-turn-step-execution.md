@@ -1,6 +1,6 @@
 # B91 · Agent 多轮多步执行、反馈纠错与统一预算
 
-**状态**：**doing（2026-11-26；CP0、CP1a、CP1b.1 已验；CP1b.2 统一资源账本、动作准入、累计消费、恢复投影及原生资源机制验收通过（§12.9）；CP1c 已迁真实 Gateway 归属的 NativeToolExchange 及四类消费者；已迁 JudgmentProtocol 判断及续行共用反馈政策；已迁 ExplorationPolicy 统一额度、可见续页资格与实际观察进展；已迁 FactInventory 真实反馈与明确退化分批；下一执行点为传输安全重发、逻辑步身份、plan intent 降级与原生闭环；CP2/CP3 及 B91 完整 DoD 未签收）**。按 [B87 §36](B87-model-interaction-request-projection.md#36-作者确认提前-b912026-11-26) 优先于 R17 缺证回验及 [B90](B90-application-formatting-capability.md)；唯一执行状态源为本文件，[NEXT](../NEXT.md) 只记录排期。旧失败与原 DoD 保持。
+**状态**：**doing（2026-11-26；CP0、CP1a、CP1b.1 已验；CP1b.2 统一资源账本、动作准入、累计消费、恢复投影及原生资源机制验收通过（§12.9）；CP1c 已迁真实 Gateway 归属的 NativeToolExchange 及四类消费者；已迁 JudgmentProtocol 判断及续行共用反馈政策；已迁 ExplorationPolicy 统一额度、可见续页资格与实际观察进展；已迁 FactInventory 真实反馈与明确退化分批；已迁安全传输重发与逻辑步/物理尝试归属；下一执行点为局部统计口径、plan intent 降级与原生闭环；CP2/CP3 及 B91 完整 DoD 未签收）**。按 [B87 §36](B87-model-interaction-request-projection.md#36-作者确认提前-b912026-11-26) 优先于 R17 缺证回验及 [B90](B90-application-formatting-capability.md)；唯一执行状态源为本文件，[NEXT](../NEXT.md) 只记录排期。旧失败与原 DoD 保持。
 
 ## 1. 来源与作者效果
 
@@ -298,3 +298,14 @@ CP1a 限定机制验收通过：root-native-02 原生 16/16、driver/runner/bind
 - 迁后 `inventory-green-rerun.log` 31/31；补强 `inventory-batch.log` 34/34（7项真实运行：多次纠错/重复/额度/未知传输/明确退化成功全批/后半批缺额度/通用无效响应无分批），验证同一 run、原作者原话1份、2份前置拒收及原响应闭合、单工具/执行单位、无越权写入。初次实际拒收绑定失败定位到作者 provenance 缺失，修正后通过；初次 Credo 别名顺序/模块尺寸告警均已修复。最终全量与工程证据另记。
 - 本 checkpoint 仅盘点反馈与分批策略，未代签完整 CP1c。后续 C 实际传输安全重发与逻辑模型步/physical attempt 身份、缺 intent 次数降级及原生综合验收；CP2 生命周期、CP3 实模仍待。未调用实模。
 - 最终全量 `mix-check.log` 3924/3924、ADR33/33、I-CACHE、warnings-as-errors、Credo strict、module-size、diff-check 通过。未运行本批独立原生场景，CP1c 原生综合验收后续统一执行。
+
+- CP1c B3 提交 `3875931f`；工程绑定 `artifacts/slice-verify/task-completion-20261126T082206Z-53435/manifest.json` completed，历史 Gitleaks touched=0。
+
+### 12.14 CP1c checkpoint C1：安全传输重发与真实物理尝试身份（2026-11-26）
+
+- 基线 `3875931f` clean/ahead14；修改前 scope `artifacts/slice-verify/b91-cp1c-transport-20261126/scope.json`。真实 Server/Gateway/SQLite 先行反例 `transport-red.log` 6 tests/6 failures：实际未派发不能重发、重复无派发无进展未建模、已派发超时缺逻辑身份、已建立安全拒连证明但实际耗尽未停等、独立新请求缺锚、真实响应证据与拒连声明冲突。
+- 在现 `Execution` 的真实 Gateway 调用边界复用物理 run/event/output；实际 ordinary run-owned 首次物理 call_ref 为 logical_step_ref，attempt_index=1；同一不可变 RequestIR 安全重发使用新 physical provider_call_ref/provider_run_id、同锚与上一实际 run ref；每次重新准入，维护 source-owned 操作仍服从其专用授权。新语义请求（含真实校验反馈后修正）不继承 transport anchor。逻辑锚与递增 attempt 由现 owner_refs 保存，未增表、框架或根 grant。未使用错误字符串作为事实。
+- `ProviderRun.retry_evidence` 统一纯判据：明确 retryable 瞬时类且真实未派发；或默认 SSE transport 确证连接未建立且已经开始本地传输（该尝试仍计实际消费）。chunk/usage/response_received/final/cancel 等真实事实优先，矛盾、未知超时、断流、拒绝准入、非瞬时错误不自动重发。Req stream 禁用 redirect/retry，不在单次物理身份内隐藏 POST 重发；默认 transport 的 econnrefused/nxdomain 在无 wire chunk 时才给结构 proof，注入传输不推断该证明。相同失败事实重复即停止，新的错误文字不构成进展。
+- `ProviderRunLog` 原有事务复核根额度、实际 scope、前一物理终态及已持久的 retry evidence、同路由/owner/逻辑身份、连续序号，拒绝分叉重发及缺失结算证明。只在 error_summary 保留必要的安全结构诊断，不持久 raw error/prompt；无迁移第二套台账。直接准入测试夹具按新事实契约补首次逻辑锚，保留原有断言。
+- 初次专项 `transport-green.log` agent21/persistence5/application24，50/50；补真实本地拒连、注入 transport 不造 proof、取消后不重发、内存证明未提交时不重发；`transport-confirm.log` 30/30（8个运行反例+22个HTTP），warnings-as-errors/Credo strict/module-size 通过；初次 Credo 复杂度/alias 修正后全绿。全量 `mix-check.log` 3933/3933，ADR33/33，I-CACHE/diff-check 通过。
+- C1 不把局部交换次数当作真实物理消费；现累计账本仍为唯一权威。局部 metadata 既有命名/统计与物理尝试口径需继续收敛，plan intent 的按次数降级仍待。未跑新原生/实模，不代签完整 CP1c、CP2、CP3 或 B91/R17/R08。

@@ -224,6 +224,15 @@ defmodule NovelAgent.Provider.Gateway do
     provider_run_id = Keyword.get(opts, :provider_run_id) || provider_run_id()
     purpose = Keyword.get(opts, :purpose, :conversation)
     owner_refs = Keyword.get(opts, :owner_refs, %{})
+
+    owner_refs =
+      if is_function(Keyword.get(opts, :execution_admission), 1),
+        do:
+          owner_refs
+          |> Map.put_new(:logical_step_ref, provider_call_ref)
+          |> Map.put_new(:attempt_index, 1),
+        else: owner_refs
+
     event_sink = Keyword.get(opts, :event_sink)
     cancellation_token = Keyword.get(opts, :cancellation_token)
     started = System.monotonic_time(:millisecond)

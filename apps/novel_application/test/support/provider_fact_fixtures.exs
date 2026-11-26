@@ -33,16 +33,23 @@ defmodule NovelApplication.TestProviderFactFixtures do
       purpose: purpose
     }
 
+    call_ref = NovelFoundation.ID.unique("pcall")
+
     physical = %ProviderRun{
       provider_run_id: NovelFoundation.ID.unique("prun"),
-      provider_call_ref: NovelFoundation.ID.unique("pcall"),
+      provider_call_ref: call_ref,
       purpose: purpose,
       execution_mode: :event_stream,
       status: :initialized,
       provider_id: "deterministic-fixture",
       model: "fixture-model",
       owner_refs:
-        Map.merge(context, %{goal_version: run.goal.version, runtime_admission: "agent_run"})
+        Map.merge(context, %{
+          goal_version: run.goal.version,
+          runtime_admission: "agent_run",
+          logical_step_ref: call_ref,
+          attempt_index: 1
+        })
     }
 
     assert :ok = ProviderRunLog.admit_execution(physical, context, run.budget.max_provider_calls)

@@ -310,8 +310,9 @@ defmodule NovelPersistence.ProviderRunLog do
   end
 
   defp ensure_operation_admission(attrs, {:admit_execution, limit}) do
-    with :ok <- ProviderFactMerge.runtime_admission_claim(attrs) do
-      ensure_capacity(attrs, limit)
+    with :ok <- ProviderFactMerge.runtime_admission_claim(attrs),
+         :ok <- ensure_capacity(attrs, limit) do
+      ensure_attempt_lineage(attrs)
     end
   end
 
@@ -336,6 +337,47 @@ defmodule NovelPersistence.ProviderRunLog do
           ensure_capacity(attrs, limit)
       end
     end
+  end
+
+  defp ensure_attempt_lineage(attrs) do
+    refs = attrs.owner_refs
+
+    case refs do
+      %{"attempt_index" => 1, "logical_step_ref" => ref}
+      when ref == attrs.provider_call_ref ->
+        if is_nil(refs["previous_attempt_ref"]),
+          do: :ok,
+          else: {:error, :provider_retry_lineage_invalid}
+
+      %{"attempt_index" => index, "logical_step_ref" => ref, "previous_attempt_ref" => prior}
+      when is_integer(index) and index > 1 and is_binary(ref) and is_binary(prior) ->
+        with %{status: "failed"} = previous <- get_run(prior),
+             %{status: "error", error_summary: error} <- get_output(prior),
+             true <- previous.owner_refs["logical_step_ref"] == ref,
+             true <- previous.owner_refs["attempt_index"] == index - 1,
+             true <-
+               Map.drop(previous.owner_refs, ["attempt_index", "previous_attempt_ref"]) ==
+                 Map.drop(refs, ["attempt_index", "previous_attempt_ref"]),
+             true <- previous.provider_id == attrs.provider_id and previous.model == attrs.model,
+             evidence when not is_nil(evidence) <-
+               ProviderRun.retry_evidence(error, list_events(prior)),
+             false <- retry_already_owned?(attrs.agent_run_id, prior) do
+          :ok
+        else
+          _ -> {:error, :provider_retry_lineage_invalid}
+        end
+
+      _ ->
+        {:error, :provider_retry_lineage_invalid}
+    end
+  end
+
+  defp retry_already_owned?(run_id, prior) do
+    from(r in ProviderRunRecord,
+      where: r.agent_run_id == ^run_id,
+      where: fragment("json_extract(?, '$.previous_attempt_ref') = ?", r.owner_refs, ^prior)
+    )
+    |> Repo.exists?()
   end
 
   # 已派发与未知占用都占同一个根 grant。事务内查重与提交，不能在查询之后再派发。

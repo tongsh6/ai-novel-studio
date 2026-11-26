@@ -96,6 +96,54 @@ defmodule NovelCommon.Contracts.ProviderRun do
     |> validate_execution_mode(run.execution_mode)
   end
 
+  @doc "Only positive transport facts can prove safe replay; response evidence always wins."
+  @spec retry_evidence(map(), [map()]) :: {String.t(), String.t()} | nil
+  def retry_evidence(error, events) when is_map(error) and is_list(events) do
+    type = retry_tag(retry_field(error, :type))
+    event_types = Enum.map(events, &retry_tag(retry_field(&1, :event_type)))
+    phases = Enum.map(events, &retry_tag(retry_field(retry_field(&1, :payload), :phase)))
+
+    if retryable_error?(error, type) and not response_evidence?(event_types, phases) do
+      transport_evidence(error, type, phases)
+    end
+  end
+
+  def retry_evidence(_error, _events), do: nil
+
+  defp retryable_error?(error, type),
+    do:
+      retry_field(error, :retryable) == true and
+        type in ["connection_refused", "timeout", "provider_internal", "rate_limit"]
+
+  defp response_evidence?(types, phases) do
+    Enum.any?(
+      types,
+      &(&1 in ["chunk", "usage_recorded", "final_output", "cancelled", "cancel_requested"])
+    ) or
+      "response_received" in phases
+  end
+
+  defp transport_evidence(error, type, phases) do
+    case {"request_dispatched" in phases, "request_not_dispatched" in phases} do
+      {false, true} ->
+        {"not_dispatched", type}
+
+      {true, false} when type == "connection_refused" ->
+        if retry_tag(retry_field(retry_field(error, :details), :transport_outcome)) ==
+             "connection_not_established",
+           do: {"connection_not_established", type}
+
+      _ ->
+        nil
+    end
+  end
+
+  defp retry_field(map, key) when is_map(map), do: Map.get(map, key, Map.get(map, to_string(key)))
+  defp retry_field(_map, _key), do: nil
+  defp retry_tag(value) when is_atom(value), do: Atom.to_string(value)
+  defp retry_tag(value) when is_binary(value), do: value
+  defp retry_tag(_value), do: nil
+
   defp normalize(attrs) when is_list(attrs), do: attrs |> Map.new() |> normalize()
 
   defp normalize(attrs) when is_map(attrs) do

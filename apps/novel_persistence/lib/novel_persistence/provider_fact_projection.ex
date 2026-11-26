@@ -251,10 +251,25 @@ defmodule NovelPersistence.ProviderFactProjection do
   defp output_tool_calls(_), do: []
 
   defp error_summary(error) when is_map(error) and map_size(error) > 0 do
-    %{
+    summary = %{
       "type" =>
         safe_value(map_get(error, :type) || map_get(error, :reason_code) || "provider_error")
     }
+
+    # Preserve only the structural facts needed to verify transport replay in the
+    # same admission transaction. No raw error text or vendor response is stored.
+    summary =
+      if map_get(error, :retryable) == true,
+        do: Map.put(summary, "retryable", true),
+        else: summary
+
+    case map_get(map_get(error, :details), :transport_outcome) do
+      value when value in [:connection_not_established, "connection_not_established"] ->
+        Map.put(summary, "details", %{"transport_outcome" => "connection_not_established"})
+
+      _ ->
+        summary
+    end
   end
 
   defp error_summary(_), do: %{}
