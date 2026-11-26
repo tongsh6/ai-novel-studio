@@ -4783,3 +4783,56 @@ WR01 actual Writer 前两次 companion 缺 title 被既有 schema 正确拒收�
 - CP2 才根据交叉结果论证现有 AuthoringTask/业务合同、schema、实际接收与采纳单位共同 owner 的最小收敛，尊重已批准和仍待裁决边界；CP3/CP4 才实施/验证。B01/B43/B67/B89/B90/B91 原任务仍承接，确证共同依赖进入当前方案而非擅自并入全部任务。R18/R19 待原前置，S2/S3 原限定结论和 S4 未运行保留；S4 隔离作品测试采纳不等于代真实作者采纳，仍须按已批准的测试范围与入口登记验证。
 
 **当前 R08 doing / NOT PASS，B87 9/12。** 本次只提交审计文档、原证据留 ignored artifacts，不改生产合同/代码、不以静态审计签验收。
+
+## 44. R08 交叉审计域①：请求与上下文（2026-11-26，第一核验窗口）
+
+**作者本轮明确纠正工程口径：项目处于研发阶段，从未发布上线，没有生产环境及历史产品兼容责任。** 与现 project-operating-profile.yaml 的 development / system_refactoring / everReleased=false 一致。§43 中“生产”指 apps/lib 与实际产品执行链相对测试替身的现役实现，不表示存在生产部署。后续统一称现役应用实现、实际工作台链路；不以保留旧运行行为为重构目标。不因未发布破坏作者作品、真实原件或必要审计证据；有真实数据迁移需求才核该具体责任，不建立无消费者兼容分支。本次仅审计与任务登记，不实施。
+
+基线 `80cc17d605c56fe735534c6757de445c4a9cfa03`，clean/ahead42。沿 AGENTS、愿景 §2.1–2.4、VS-00M §5.1–5.4/§6.4、VS-00L §14–16/§16.2.1/§19、ADR-0033/0035、VS-00C §3–5、VS-00I §4.3/§7 独立定义以下义务，再与 R02–R05/R08/R17/R19 及现有任务、代码、已有证据交叉。历史 VS-00C 原 excerpt/summary 替代、旧协议锚点须以其获批后续裁决为准；不把旧草案当实现义务。不另建审计真源。现有案例路由见 §43。
+
+### 44.1 义务级首轮对账（非完整分母）
+
+以下 ID 为本审计记录定位编号，不是新 slice/实体。状态“局部证”只说明已核局部机制、相应现测试复跑或此前限定证据；“待核”包括尚未逐项重新绑定证据，不能代签完整义务。反证保留原 R05/R08 历史签收与失败原件，当前受影响义务重新打开，不机械重开所有批次。
+
+| ID / 独立目标与判据 | 设计锚点与现有任务 | 现役责任链、实际证据及裁决 |
+|---|---|---|
+| CT01 会话 canonical 是唯一历史事实；run 不重置会话历史 | ADR-0035 决策1–3、VS-00L §16.1；B81/R03/R04 | AuthoringSessionLog → AuthoringSessionHistory → JudgmentProtocol；R03/R04 旧证据保留，待逐实际跨 run 请求/恢复核 |
+| CT02 作者当前原话以明确来源独立供应，空值或不完整配对不补造；同源异字节拒绝 | VS-00M §5.2.1；R02/R08 | RequestIR.author_input_messages、Operation.prepare/text_operation、TurnInteractionService；现 Operation 相关测试复跑，局部证；所有辅助入口仍待对账 |
+| CT03 独立专业文本任务不伪造 run/session/作者；材料与一般来源区别 | VS-00M §5.2.1、VS-00L §19.1；R02/R17 | Operation.text_operation 的 run/profile 与作者配对已见实现；四个调用家族需核各自 material/source_refs 是否为实际供给，而非关联引用。章节摘要与结果叙述、盘点及讨论摘要分别核，不用通用字符串当权威 |
+| CT04 Scope 以当前作品、真实来源与版本表达；错作品/错版本拒绝 | VS-00M §5.2.1、§5.3；R02/R04 | RequestIR.Scope.validate_bindings/validate_scope_binding；现 RequestIR 测试复跑，局部证；具体各事实生产者仍待独立核验 |
+| CT05 未读/失败/partial/stale 不冒充完整空集合；计数与覆盖可分立 | VS-00M §5.2.1、§5.2.3；R02/R05/R08 | Scope.coverage、DialoguePlanningService、ProseWordCount/ReadingProjectionRepo；章统计/摘要来源测试复跑；局部证，盘点反证 CT12/13 |
+| CT06 只有本次实际可见 Base/Observation 才能授信；累计目录、隐藏原文及 ref-only 不取得材料信用 | VS-00M §5.2.2–3、§5.3、§6；R02/R05/R07 | Scope.usable_refs、Observation.usable_refs/usable_observations、RequestIR.validate_used_refs、AuthoringReadMaterials；现 IR 测试复跑，局部证。继续核具体 material ref 绑定，CT10 已见反证 |
+| CT07 最小判断底座不预装未选择章节/角色正文、历史 preview，不重复作者原话 | VS-00M §5.2.2；R03/R05 | DialoguePlanningService.judgment_scope、JudgmentProtocol；b33_cp1_context_hygiene_test 复跑，局部证 |
+| CT08 稳定能力定义与当前允许集分离；旧目录不恢复失效资格 | VS-00M §5.2.2、VS-00I §4.3；R03/R07、B89 | AuthoringTaskPolicy/CapabilityRegistry、JudgmentProtocol、Scope；context hygiene tests 复跑，局部证；实际所有工具准入交域②⑤核 |
+| CT09 模型按需读取实际章、角色、候选、记忆及原文；版本/分页/下一页资格同源，未读不得伪装 | VS-00M §5.2.2–3；R05、B39/B91 | ExplorationService/Policy、ReadingProjectionService、MemoryManagementService、SessionMessageRead；§42 T1 实读两章限定证据；其它实际读口、隐藏页/跨版本/跨作品待逐项核 |
+| CT10 已明确唯一目标后，写前结构/读者效果/执行简述与候选必须指向同一章 | 愿景 §2.4、VS-00C I4/I8、VS-00M §5.2.3、B25 I-CH-1；R05/R08 | **独立隔离反例失败**，见 §44.2。使命和任务 scope 指第二章，Writer context_text 指第一章、execution_brief 混两章事实，材料 ref 又标第二章。受影响 R05/R08 义务重开 |
+| CT11 整章/局部修订和质量判断的完整必要基线与当前版本绑定，不因成本优化缩小，确实已供应才不重复 | VS-00M §5.2.3、§6.2；R05/R08/R18 | ChapterReadEvidence、ChapterRevisionScope、PendingArtifactWorkflow、ProseQualityEvaluator；已有 semantic-supply-causal-review-01；待逐条核实际原件和适格新基线，不以文件存在当完成 |
+| CT12 盘点区分实际摘要、已采纳正文与其他材料，真实对象/版本从读取方贯通 | VS-00M §5.3、R08 摘要范围裁决、VS-00G §3.3 与 B27 CP3c；R05/R08/VS-00G/B67 | **源码+实际请求反证**：ReadingProjectionRepo.fact_inventory_materials 的两路返回 seq/title/prose；摘要身份、kind、revision、覆盖元数据缺失，AuxTaskBuilder.inventory_material 默认 chapter_prose 并造 chapter:<seq>，实际请求将摘要标为正文摘录。见 §44.2 |
+| CT13 预算裁切与供应元数据一致；省略有事实依据，材料覆盖不能冒充 complete | VS-00C I2/I3、VS-00M §5.2.3/§5.3；R05/R08/VS-00G | **实际受控请求反证**：FactInventoryRequest 固定截取700字符，AuxTaskBuilder 只查输入 truncated 标志；706字符输入，尾部标记实际缺席，材料却 complete?=true 且无 omission_note。待回真实 owner 同源收敛；不机械放大所有材料预算 |
+| CT14 专业前序摘要按精确章身份、真实摘要对象、生成范围和版本供给，不冒充正文前缀 | VS-00M §5.2.3 的 R08 专业摘要裁决；R08/B67 | ChapterSummaryRepo.current_material 与专业前文已落接口，旧独审 §41；CT12 证明盘点读取未全走同一来源边界；继续核全部消费者 |
+| CT15 写后摘要的合法来源、正文版本与账本引用 | VS-00C §5、VS-00M §5.2.3；B67 | §41 已证 repair revision_base=null、旧引用缺实际摘要行身份，原 owner；此次不重复造维护机制 |
+| CT16 writer 实际 used_context_refs 不以自报告或 source-only 伪造材料 | VS-00M §6、VS-00C §3.6/I11；R05/R07/R08 | RequestIR/Observation/Real/EvidenceUsage；CT10 表明底层真实 ref 与材料字节可错绑，单纯引用合法不证明内容正确。现 IR 局部测试通过；待核完整消费 |
+| CT17 显式 checkpoint 只替代已选合法旧历史，无合法覆盖不得静默丢弃；跨 run 原序 | ADR-0035、VS-00L §16.2.1、VS-00M §5.4；R03/R04 | RequestIR.Compaction/TranscriptCompaction；现 Compaction tests 复跑，局部证 |
+| CT18 精确来源、坏坐标/错版本/重复/当前范围与未闭合保护、作者原文保留 | VS-00L §16.2.1；R03/R04 | Compaction tests 复跑，含零工具覆盖、同文不同身份、错误坐标；局部证，不代签持久提交/三线真运行 |
+| CT19 作者原话与未完成承诺/问题在整理后仍可用；摘要不变成 canon/授权；原文回查 | 愿景 §2.1、ADR-0035 R03修订、VS-00L §16.2.1；R03/R19 | TranscriptCompactionSummary/SessionMessageRead/AuthoringSessionLog；当前设计的中性节选与原文保留须按独立义务核，不能用有摘要/有引用代签语义承诺。相关恢复/原生证据待核 |
+| CT20 摘要来源唯一执行资格、真实调用预算、取消/迟到/事务恢复无再派发 | VS-00L §16.2.1；R03/R17/B91 | TranscriptCompactionSummary/ProviderRunLog/AgentRunServer；已定位恢复/运行测试，未在本轮复跑其完整矩阵；留待后续核验 |
+| CT21 当前 Scope 依实际消息顺序与 run 归属，不按 revision 数值最大，三 wire 保持一致 | VS-00M §5.4、VS-00L §14–16；R04/R19 | JudgmentProtocol/RequestIR.Projection/Compaction；现 IR 三 wire 结构测试复跑；真实交错历史/成本前后证据待核 |
+| CT22 静态角色规则、工具前缀和同源三 wire；不同阶段实际业务约束不能为缓存而丢失 | VS-00I I-CACHE-1/3、VS-00M §5.2；R04/R17/R19 | SystemEnvelope、RequestIR.Projection；现三 wire 测试复跑，I-CACHE 既有原件保留；未重测所有当前 profile 或外部缓存命中 |
+| CT23 成本/Token/TTFT 的有效比较与质量、实际供给独立；不因假定上线压力改小设计 | VS-00M §9、VS-00I §6；R01/R04/R05/R19 | 原测量及历史诊断独立保留；错误作品原三轮不再作为业务验收，不在本轮重跑或声称收益 |
+| CT24 来源/作者材料/工具观察信任边界与真实原文登记 | VS-00M §5.3/§6.4；R02/R08/R19/B57 | AuthorContentRegistration/TurnInteractionService/RequestIR；待逐实际受理与原文回查证据，完整注入风险另与域②⑥核 |
+
+另外，§43 B01 的已批准真实 origin_turn_ref 未实施仍是身份义务缺口，不能由上述 CT02 的当前作者消息机制替代；B43 缺失策略统一门禁属于后续执行域⑤，CT10 修复仍须尊重 hard missing 先于模型调用。本表只完成第一组24项初步路由/核定，不能替代尚未完成的设计文档相关性裁决和所有义务拆解，不能据此计算总实现率。
+
+### 44.2 本轮独立反证与证据边界
+
+**同名章的写前材料错绑（CT10/CT16）。** 复用现 `agent_run_mission_flow_test.exs` 真实 run/隔离 DB/已采纳大纲及目标章选择，独立添加 Writer 请求内容断言；不改现测试/应用源码。相同标题“潮声”的两个真实章节分别有北岸、南岸独有设计材料，作者选择第二章。首试 Umbrella 根下相对路径未发现测试（exit0、实际0项），保留 `target-identity.log`，不授信。改用 novel_application 测试入口绝对路径后实际执行1项，exit2、1 failure、owned tree finalized。原末次请求 `same-title-writer-final-scope.json`：task.scope.target_chapter_ref 为第二章 `chapter:eadb40eb-2342-4fe2-b396-edf09f617275`，context_text 标“第1章”并使用第一章 `chapter:fa250fa0-3d57-4b01-840d-1b59380a9f1c`，北岸独有材料出现3次，南岸0次；execution_brief 北岸与南岸各1次，材料元数据 target_structure 与 execution_brief 却标第二章 ref。现测试只确认使命材料与候选 ref，未检查 Writer 同一目标结构。根因：TurnExecutionService.execute 解析出精确 ref，后续 do_execute 的 target_structure_section/prose_execution_brief 仅传 resolved_chapter title，经 structured_chapter_window 首个同名 title 选择；current_volume_chapter 也走 title 选择，卷错绑仅为需核静态同类风险，本次未做跨卷复现。正确目标身份并不自动证明实际材料身份。CP2 必须以现精确目标贯通全部相关消费者和版本，未授权新增目标实体、未修实现、不得靠 Prompt 让模型解决矛盾。
+
+**事实盘点材料形态/覆盖错绑（CT12/13）。** ReadingProjectionRepo.current_summary_materials 选择摘要文本后删除 chapter_id，没有摘要 row ref/kind/version；prose_fallback_materials 也只返回 seq/title/prose（正文读取本身已按真实章 ref）。在本轮纯受控真实请求入口，以这两路实际返回字段形状传入一份摘要和706字符长正文，AuxTaskBuilder.for_fact_inventory / FactInventoryService.inventory_with_meta 构造请求并由 Execution 受控响应捕获。task.materials 两条分别被登记为 chapter:1/2、chapter_prose、complete?=true；实际正文尾部独立标记不在请求、显示“摘录已截断”，但元数据仍无省略；摘要被当正文摘录。数据由独立受控输入提供，本次不是对真实作者 DB 或实际读库的动态验证。另发现 read repo 仅从前12个结构章取正文 fallback；与摘要表的合并范围需另核实际全集覆盖和合法业务选择，不把该静态风险当已复现的全书遗漏。现 reader/metadata/render 的来源责任未统一，应用不能只补一个 truncated 标签或增加固定 packet。回既有盘点 owner 与 R08 公共契约收敛共同核定。
+
+**验证对照**：10个现有相关测试文件实际运行共141/141（common78、persistence19、application44），隔离环境正常 finalized。现有测试通过与独立反例失败同时成立；不改变原测试预期、不过度解释为整个系统失败。未调用真实模型、未操作作者作品、未执行实际采纳，不重跑原三轮、未修产品。独立反例文件的未使用 alias 警告只来自审计夹具，不是新增应用缺陷。
+
+证据根 `artifacts/slice-verify/b87-r08-cross-audit-context-20261126/`：scope.json d437d8cfe2a6047a2c5482ef597264a8f26ab02f74c81720af7721f31326467e；audit_same_title_test.exs a9c0fda9cefc529d5a90c23ac337c3e9e32e77f52f920e55834cfb5d53166ab4；target-identity-02.log a92a1296ef1805d3d0e40f9d4d8bcdbd52f8db60e185bd5c163a27eb16be1e36；same-title-writer-ir.json b759c066e9e72ff25cbde8249b72445d8949c14db833c0aec98460cafa75632a；same-title-writer-final-scope.json 55366d42de0c864114aefbff6ca4ae5b99241ab9fa34e7b3e589e144c2e7264f；inventory-context-probe.json eecd97700415b2f2436a7735899b584fe1f01dde364ac5ced8b51160d706e9f4；context-existing-tests.log 5f7935c7c4105afec785672e9d4ca1da290fd21b9890828d8bfeadbe3f960eb5。
+
+### 44.3 接续范围
+
+审查域①首轮未闭合。先补 CT03/06/09/11/14/16/19–24 的真实入口、旧证据和各读取 owner 对账（尤其独立文本操作实际材料资格、真实作者原话、当前卷/章身份、全部摘要消费者、未完成义务与上下文连续性）；完整确认相关设计义务及排除理由后进入域②意图与规划，其余四域保持原计划。审计不是以发现两个可修问题为完成条件，也不要求把整项 B01/B43/B67/B89/B90/B91 全部实施后才继续。CP2 之前不修改应用契约，现役已证缺陷必须纳入最终设计裁决。历史9/12签收记录保留，但 CT10/12/13 当前受影响义务明确未闭合，不得借历史 R05 PASS 声称现状全绿。R08 doing / NOT PASS、CP0/CP1 doing；不擅自签收。
