@@ -742,7 +742,7 @@ defmodule NovelApplication.DialoguePlanningService do
              "judgment_mechanical_prep"
            ]) do
       {:execute, judgment_context_step(input), decision,
-       %{provider_call_count: 0, suppress_plan_event: true}}
+       %{provider_call_count: 0, suppress_plan_event: true, execution_unit?: false}}
     end
   end
 
@@ -800,7 +800,7 @@ defmodule NovelApplication.DialoguePlanningService do
              "judgment_requested"
            ]) do
       {:execute, judgment_step(provider_execution, input, state), decision,
-       %{provider_call_count: 0, suppress_plan_event: true}}
+       %{provider_call_count: 0, suppress_plan_event: true, execution_unit?: false}}
     end
   end
 

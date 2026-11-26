@@ -1,6 +1,6 @@
 # B91 · Agent 多轮多步执行、反馈纠错与统一预算
 
-**状态**：**doing（2026-11-26；CP0、CP1a 已验；CP1b.1 原子准入限定机制已验；CP1b.2 已迁容量读取、任务终局消费及恢复状态读取；已迁本轮动作级 Provider/工具准入与显式扩额；下一执行点为剩余 owner 与执行单位/重规划事实闭环，完整 CP1b.2 未签收）**。按 [B87 §36](B87-model-interaction-request-projection.md#36-作者确认提前-b912026-11-26) 优先于 R17 缺证回验及 [B90](B90-application-formatting-capability.md)；唯一执行状态源为本文件，[NEXT](../NEXT.md) 只记录排期。旧失败与原 DoD 保持。
+**状态**：**doing（2026-11-26；CP0、CP1a 已验；CP1b.1 原子准入限定机制已验；CP1b.2 已迁容量读取、任务终局消费及恢复状态读取；已迁本轮动作级 Provider/工具准入与显式扩额；已迁累计执行单位准入与计划游标分离；下一执行点为工具/replan 事实及剩余辅助调用 owner 闭环，完整 CP1b.2 未签收）**。按 [B87 §36](B87-model-interaction-request-projection.md#36-作者确认提前-b912026-11-26) 优先于 R17 缺证回验及 [B90](B90-application-formatting-capability.md)；唯一执行状态源为本文件，[NEXT](../NEXT.md) 只记录排期。旧失败与原 DoD 保持。
 
 ## 1. 来源与作者效果
 
@@ -222,3 +222,11 @@ CP1a 限定机制验收通过：root-native-02 原生 16/16、driver/runner/bind
 - 作者扩额与动作预览按现账本 consumed+reserved 与现根授权核定；沿用原恢复策略及绝对硬帽50/50/100，未决不转消费、不释放。真实4项只读、grant=3 时不启动任何读取，作者 `:next_step` 授权按实际需求扩至4，再完整读取并结算4；无计划时允许实际预算 checkpoint 的下一步授权。未新增自动扩额；选择范围原执行单位重置问题仍待闭环。
 - 专项领域14/14、应用117/117（含实际 Gateway 准入、独立批量反例、G8 恢复与维护），零警告编译、Credo strict、module-size、diff-check 通过。首次全量 G8 测试直接终止 Server 时发生 Sandbox ownership 丢失（`mix-check.log`）；G8 目的为从已提交 canonical checkpoint 恢复而非在事务中杀进程，测试先同步核当前 task=false、awaiting_author 安全点，保留原恢复及无重放断言；单项复验1/1。全量复验结果单独记录，不用专项代签。
 - 范围限于本轮资源隔离与真实阻塞/扩额。工具效果及异常消费持久事实、执行单位与计划游标分离、replan 事实、选步恢复动作资源核定、局部交换 preflight 及剩余同步辅助调用与独立后台 owner 仍须核实；尤其原固定两次限制属于 CP1c，未解除。不得以本 checkpoint 签收完整 CP1b.2、CP1c、B91、R17/R08。未调用实模。
+
+### 12.6 CP1b.2 执行 checkpoint A：执行单位事实与计划导航分离（2026-11-26）
+
+- 作者确认 A→B→C，开工基线 `57cc6b66`，clean、ahead 5；修改前 scope `artifacts/slice-verify/b91-cp1b2-units-20261126/scope.json`。实际 run 的三项独立先行反例 `units-red.log` 3/3 失败：任务异常退出不计已开始单位、选步重置累计消费、最后一单位耗尽后阻断零资源终局判断。迁后 `units-green.log` 3/3 通过。
+- 现 Server 命令序核当前 task owner、run/goal/step 身份、状态与真实执行单位容量，复用现持久事务同时提交 `execution_unit_admitted` 内部 AgentEvent 与累计消费后才允许执行。不增表、独立账本或产品测试入口。任务 DOWN 保留已准入单位；提交失败不派发、不消费。撤销结果游标推算、重置和 runtime steps 的回退；计划展示、选步、剩余计划及作者扩额分别消费游标与累计执行单位。根 grant、绝对上限及现显式恢复策略不扩大；初始 context/judgment 不算执行单位，单位内模型交换不重复准入。全局停等移至实际单位准入，零单位终局仍可完成。
+- durable checkpoint 单独保存 plan_version、agent_plan_cursor 和累计消费；同版本失活恢复仅还原读取投影，不授权或重放，版本/其他 stale 不恢复导航。新增 SQLite 准入提交失败与 durable 选步恢复两反例。迁后专项领域14/14、应用12/12（含五项独立新反例）、零警告 compile、Credo strict、module-size、diff-check 通过。初始夹具错误已纠正；首次离线导航反例暴露 runtime_not_live 与真正版本失配须区分，已按原恢复安全边界修复。
+- 本 checkpoint 仅 A，完整 CP1b.2 未签收。下一步 B 核真实工具效果/异常结算、replan 准入与事实、剩余辅助调用实际归属，保留独立后台操作 owner；再 C 统一反馈与进度/无进展收束后解除局部固定两次，补原生证据。不改默认 grant，不把真实模型输出当作资源授权，未调用实模，不代签 CP1c/CP2/B91/R17/R08。
+- 全量 `mix check` 3894/3894、ADR 33/33、I-CACHE 通过（`artifacts/slice-verify/b91-cp1b2-units-20261126/mix-check.log`）。统一工程门禁 `artifacts/slice-verify/task-completion-20261126T052631Z-11576/` 前11项 PASS，停在 Hex `mix deps.audit`（raw 日志为空），执行在 240s 超时终止；未取得完成绑定，不宣称静态扫描整体通过，不改扫描规则、不跳过依赖审计。保留实际工作区，待门禁复验通过后提交本 checkpoint；阶段 B/C 尚未开工。

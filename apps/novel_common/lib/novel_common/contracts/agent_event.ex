@@ -18,6 +18,7 @@ defmodule NovelCommon.Contracts.AgentEvent do
           | :mission_derived
           | :preparation_decided
           | :gate_decided
+          | :execution_unit_admitted
           | :tool_started
           | :tool_completed
           | :artifact_created
@@ -67,6 +68,7 @@ defmodule NovelCommon.Contracts.AgentEvent do
     :mission_derived,
     :preparation_decided,
     :gate_decided,
+    :execution_unit_admitted,
     :tool_started,
     :tool_completed,
     :artifact_created,

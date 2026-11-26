@@ -1,0 +1,250 @@
+Code.require_file(Path.expand("../support/transcript_compaction_helper.exs", __DIR__))
+
+defmodule NovelApplication.AgentRunExecutionUnitsTest do
+  @moduledoc "B91: execution units are admitted facts, not plan cursor values."
+  use ExUnit.Case, async: false
+
+  alias NovelApplication.{
+    AgentRunService,
+    TestAgentEventRelay,
+    TestAgentRunCleanup,
+    TestTranscriptCompaction
+  }
+
+  alias NovelDomain.{AgentNextStepDecision, AgentStep}
+  alias NovelPersistence.{AgentRunLog, LongRunTaskLog, Repo}
+
+  setup do: TestTranscriptCompaction.setup()
+
+  test "a unit is committed before its effect and remains consumed after task death", %{run: run} do
+    parent = self()
+    run = with_plan(run, ["a"], 1)
+
+    start_run(run, fn active, sequence, _snapshot ->
+      step = fn current, _, _ ->
+        send(parent, {:entered, current.current_step_ref, self()})
+
+        receive do
+          :die -> exit(:unit_worker_lost)
+        end
+      end
+
+      {:execute, step, decision(active, sequence, :execute_step)}
+    end)
+
+    assert_receive {:entered, step_ref, worker}, 2_000
+
+    try do
+      assert AgentRunLog.get_run(run.run_id).consumed_budget["execution_steps"] == 1
+      assert [admission] = admitted_events(run.run_id)
+      assert admission.step_id == step_ref
+      assert admission.payload["execution_steps"] == 1
+    after
+      send(worker, :die)
+    end
+
+    assert_receive {:run_event, :run_failed, _}, 2_000
+    assert {:ok, state} = AgentRunService.state(run.run_id)
+    assert state.run.consumed_budget.execution_steps == 1
+    assert state.run.completed_step_refs == []
+    assert AgentRunLog.get_run(run.run_id).consumed_budget["execution_steps"] == 1
+    assert length(admitted_events(run.run_id)) == 1
+  end
+
+  test "author-selected plans retain cumulative consumption and navigate the new plan", %{
+    run: run
+  } do
+    parent = self()
+    run = with_plan(run, ["a", "b", "c", "d"], 1)
+    start_run(run, navigation_planner(parent))
+
+    assert_receive {:executed, "a"}, 2_000
+    assert_receive {:run_event, :awaiting_author, _}, 2_000
+    assert_checkpoint(run, 1, ["b", "c", "d"])
+
+    assert {:ok, %{budget: grant}} = recover(run, {:selected_steps, ["c"]})
+    assert grant.max_steps == 3
+    assert_receive {:executed, "c"}, 2_000
+    assert_receive {:run_event, :awaiting_author, _}, 2_000
+    assert_checkpoint(run, 2, ["b", "d"])
+
+    assert {:ok, %{budget: grant}} = recover(run, {:single_step, 2})
+    assert grant.max_steps == 4
+    assert_receive {:executed, "d"}, 2_000
+    assert_receive {:run_event, :awaiting_author, _}, 2_000
+    assert_checkpoint(run, 3, ["b"])
+
+    assert {:ok, _} = recover(run, :next_step)
+    assert_receive {:executed, "b"}, 2_000
+    assert_receive {:run_event, :run_completed, _}, 2_000
+    assert {:ok, state} = AgentRunService.state(run.run_id)
+    assert state.run.consumed_budget.execution_steps == 4
+    assert AgentRunLog.get_run(run.run_id).consumed_budget["execution_steps"] == 4
+    assert length(admitted_events(run.run_id)) == 4
+    refute_receive {:executed, _}, 30
+  end
+
+  test "last admitted unit may complete by a zero-unit terminal decision", %{run: run} do
+    parent = self()
+    run = with_plan(run, ["a"], 1)
+    start_run(run, navigation_planner(parent))
+    assert_receive {:executed, "a"}, 2_000
+    assert_receive {:run_event, :run_completed, _}, 2_000
+    assert {:ok, state} = AgentRunService.state(run.run_id)
+    assert state.run.consumed_budget.execution_steps == 1
+    assert length(admitted_events(run.run_id)) == 1
+  end
+
+  test "failed admission persistence does not start a unit or consume a slot", %{run: run} do
+    parent = self()
+    run = with_plan(run, ["a"], 1)
+
+    Repo.query!("""
+    CREATE TRIGGER reject_unit_admission BEFORE INSERT ON agent_events
+    WHEN NEW.event_type = 'execution_unit_admitted'
+    BEGIN SELECT RAISE(ABORT, 'unit admission unavailable'); END
+    """)
+
+    try do
+      start_run(run, navigation_planner(parent))
+      assert_receive {:run_event, :run_failed, _}, 2_000
+      refute_receive {:executed, _}, 30
+      assert {:ok, state} = AgentRunService.state(run.run_id)
+      assert state.run.consumed_budget.execution_steps == 0
+      assert AgentRunLog.get_run(run.run_id).consumed_budget["execution_steps"] == 0
+      assert admitted_events(run.run_id) == []
+    after
+      Repo.query!("DROP TRIGGER reject_unit_admission")
+    end
+  end
+
+  test "durable selection checkpoint preserves cumulative units separately from cursor", %{
+    run: run
+  } do
+    parent = self()
+    run = with_plan(run, ["a", "b", "c"], 1)
+    pid = start_run(run, navigation_planner(parent), :durable)
+
+    assert_receive {:executed, "a"}, 2_000
+    assert_receive {:run_event, :awaiting_author, _}, 2_000
+    assert_checkpoint(run, 1, ["b", "c"])
+    assert {:ok, _} = recover(run, {:selected_steps, ["c"]})
+    assert_receive {:executed, "c"}, 2_000
+    assert_receive {:run_event, :awaiting_author, _}, 2_000
+    assert_checkpoint(run, 2, ["b"])
+
+    assert {:ok, state} = AgentRunService.state(run.run_id)
+    refute state.current_task?
+    task = LongRunTaskLog.get(state.run.long_run_task_ref)
+    checkpoint = task.checkpoint_data["agent_run"]
+    assert checkpoint["plan_version"] == state.run.plan_version
+    assert checkpoint["agent_plan_cursor"] == 0
+    assert checkpoint["consumed_budget"]["execution_steps"] == 2
+
+    assert :ok = DynamicSupervisor.terminate_child(NovelApplication.AgentRunSupervisor, pid)
+    assert {:ok, [recovered]} = AgentRunService.recover_durable(run.work_id, run.session_id)
+    refute recovered.runtime_live?
+    assert recovered.stage_state.agent_plan_cursor == 0
+    assert recovered.run.consumed_budget.execution_steps == 2
+    assert length(admitted_events(run.run_id)) == 2
+    refute_receive {:executed, _}, 30
+  end
+
+  defp with_plan(run, refs, limit) do
+    plan = %{
+      plan_id: "unit-plan",
+      version: 1,
+      steps: Enum.map(refs, &%{step_id: &1, target_tool_ref: "read_character", description: &1})
+    }
+
+    %{run | plan: plan, plan_ref: plan.plan_id, budget: %{run.budget | max_steps: limit}}
+  end
+
+  defp navigation_planner(parent) do
+    fn run, sequence, snapshot ->
+      cursor = Map.get(snapshot.stage_state, :agent_plan_cursor, 0)
+
+      case Enum.at(run.plan.steps, cursor) do
+        nil ->
+          {:complete, decision(run, sequence, :goal_satisfied)}
+
+        %{step_id: ref} ->
+          step = navigation_step_fun(parent, ref, cursor)
+
+          {:execute, step, decision(run, sequence, :execute_step), %{agent_plan_cursor: cursor}}
+      end
+    end
+  end
+
+  defp navigation_step_fun(parent, ref, cursor),
+    do: fn current, seq, _ -> navigation_step(parent, current, seq, ref, cursor) end
+
+  defp navigation_step(parent, current, seq, ref, cursor) do
+    send(parent, {:executed, ref})
+
+    {:ok, step} =
+      AgentStep.new(%{
+        step_id: current.current_step_ref,
+        run_ref: current.run_id,
+        sequence: seq,
+        goal: ref,
+        status: :completed,
+        idempotency_key: current.current_step_ref
+      })
+
+    {:ok, %{step: step, stage_state: %{agent_plan_cursor: cursor + 1}}}
+  end
+
+  defp decision(run, sequence, kind) do
+    {:ok, decision} =
+      AgentNextStepDecision.new(%{
+        decision_id: "unit-#{run.run_id}-#{sequence}",
+        run_ref: run.run_id,
+        sequence: sequence,
+        decision_type: kind,
+        summary: "test unit",
+        target_tool_ref: "read_character",
+        write_intent: :none,
+        risk_hint: :low,
+        reason_codes: ["unit_test"]
+      })
+
+    decision
+  end
+
+  defp start_run(run, planner, mode \\ :bounded) do
+    parent = self()
+
+    attrs =
+      TestAgentEventRelay.observe(Map.from_struct(run), fn event ->
+        send(parent, {:run_event, event.event_type, event})
+      end)
+
+    result =
+      case mode do
+        :bounded ->
+          AgentRunService.start_bounded(attrs, next_step_planner: planner)
+
+        :durable ->
+          AgentRunService.start_durable(Map.delete(attrs, :long_run_task_ref),
+            next_step_planner: planner
+          )
+      end
+
+    assert {:ok, id} = result
+    TestAgentRunCleanup.register_run(id)
+  end
+
+  defp recover(run, mode),
+    do: AgentRunService.author_budget_action(run.run_id, run.work_id, run.session_id, mode)
+
+  defp assert_checkpoint(run, consumed, remaining) do
+    assert {:ok, state} = AgentRunService.state(run.run_id)
+    assert state.run.consumed_budget.execution_steps == consumed
+    assert AgentRunLog.get_run(run.run_id).consumed_budget["execution_steps"] == consumed
+    assert Enum.map(state.final_turn_result.plan_step_selection, & &1.step_ref) == remaining
+  end
+
+  defp admitted_events(id),
+    do: Enum.filter(AgentRunLog.list_events(id), &(&1.event_type == "execution_unit_admitted"))
+end

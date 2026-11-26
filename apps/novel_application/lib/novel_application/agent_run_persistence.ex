@@ -18,6 +18,7 @@ defmodule NovelApplication.AgentRunPersistence do
   事务内追加到会话存储；`agent_runs` 行本身不再持有 canonical 历史。
   """
 
+  alias NovelApplication.AgenticNextStepPlanner
   alias NovelApplication.AuthoringCheckpoint
   alias NovelCommon.Contracts.AgentEvent
   alias NovelDomain.{AgentObservation, AgentRun, AgentStep}
@@ -212,6 +213,8 @@ defmodule NovelApplication.AgentRunPersistence do
           "phase" => atom_string(run.phase),
           "profile_ref" => run.profile_ref,
           "goal_version" => run.goal.version,
+          "plan_version" => run.plan_version,
+          "agent_plan_cursor" => AgenticNextStepPlanner.plan_cursor(state.stage_state),
           "current_step_ref" => run.current_step_ref,
           "completed_step_refs" => run.completed_step_refs,
           "pending_artifact_refs" => run.pending_artifact_refs,

@@ -10,6 +10,45 @@ defmodule NovelApplication.AgentRunBudget do
   alias NovelDomain.AgentRun
   alias NovelPersistence.ProviderRunLog
 
+  @doc "新执行单位由当前 task 的真实入场决定，既不取计划游标，也不取步骤结果自报。"
+  def admit_execution_unit(state, caller, %AgentRun{} = expected) do
+    run = state.run
+
+    cond do
+      not current_execution_task?(state, caller) ->
+        {:error, :execution_task_not_current}
+
+      not same_execution_scope?(run, expected) ->
+        {:error, :execution_scope_stale}
+
+      not execution_run_active?(run) ->
+        {:error, :execution_run_interrupted}
+
+      Enum.any?(
+        state.events,
+        &(&1.event_type == :execution_unit_admitted and &1.step_ref == run.current_step_ref)
+      ) ->
+        {:error, :execution_unit_already_admitted}
+
+      AgentRun.execution_scope_exhausted?(run) ->
+        {:error, :execution_budget_exhausted}
+
+      true ->
+        {:ok, put_in(run.consumed_budget.execution_steps, AgentRun.execution_steps(run) + 1)}
+    end
+  end
+
+  defp current_execution_task?(state, caller),
+    do: caller == state.current_task_pid and state.current_task_kind == :step
+
+  defp same_execution_scope?(run, expected),
+    do: same_run_scope?(run, expected) and expected.current_step_ref == run.current_step_ref
+
+  defp execution_run_active?(run),
+    do:
+      run.status == :running and
+        run.interrupt_state.status not in [:pause_requested, :cancel_requested]
+
   @doc "当前 task 的真实 Provider 准入由所属 AgentRunServer 同步裁决。"
   def admission_callback(server, %AgentRun{} = expected) do
     fn initialized, context, source_check ->
@@ -90,10 +129,16 @@ defmodule NovelApplication.AgentRunBudget do
     do: {:error, :provider_task_not_current}
 
   defp same_run_goal?(run, expected, context) do
-    expected.goal.version == run.goal.version and
-      expected.run_id == run.run_id and context[:agent_run_id] == run.run_id and
+    same_run_scope?(run, expected) and context[:agent_run_id] == run.run_id and
       Enum.all?([:workspace_id, :work_id, :session_id, :parent_turn_ref], fn key ->
-        Map.get(expected, key) == Map.get(run, key) and Map.get(context, key) == Map.get(run, key)
+        Map.get(context, key) == Map.get(run, key)
+      end)
+  end
+
+  defp same_run_scope?(run, expected) do
+    expected.goal.version == run.goal.version and expected.run_id == run.run_id and
+      Enum.all?([:workspace_id, :work_id, :session_id, :parent_turn_ref], fn key ->
+        Map.get(expected, key) == Map.get(run, key)
       end)
   end
 
@@ -251,7 +296,7 @@ defmodule NovelApplication.AgentRunBudget do
              non_negative_count(actual) and non_negative_count(reserved) and
              non_negative_count(required_tools) do
     with {:ok, {step_delta, tool_delta, provider_delta}} <- recovery_delta(plan_steps, mode) do
-      steps = execution_steps_value(consumed)
+      steps = consumed_value(consumed, :execution_steps)
       tools = consumed_value(consumed, :tool_calls)
       providers = actual + reserved
 
@@ -307,13 +352,6 @@ defmodule NovelApplication.AgentRunBudget do
     case map_get(map, key) do
       value when is_integer(value) and value >= 0 -> value
       _ -> 0
-    end
-  end
-
-  defp execution_steps_value(map) do
-    case map_get(map, :execution_steps) do
-      value when is_integer(value) and value >= 0 -> value
-      _ -> consumed_value(map, :steps)
     end
   end
 

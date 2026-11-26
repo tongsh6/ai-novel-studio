@@ -945,11 +945,26 @@ defmodule NovelApplication.AgentRunService do
         long_run_task: task,
         recovery_event: event,
         authoring_transcript: nil,
-        authoring_history: %{status: :missing}
+        authoring_history: %{status: :missing},
+        stage_state: checkpoint_plan_navigation(run, task, stale_reason)
       }
       |> restore_authoring_transcript(record, task)
     end
   end
+
+  defp checkpoint_plan_navigation(run, task, stale_reason)
+       when stale_reason in [nil, "durable_runtime_not_live"] do
+    case get_in(task.checkpoint_data || %{}, ["agent_run"]) do
+      %{"plan_version" => version, "agent_plan_cursor" => cursor}
+      when version == run.plan_version and is_integer(cursor) and cursor >= 0 ->
+        %{agent_plan_cursor: cursor}
+
+      _ ->
+        %{}
+    end
+  end
+
+  defp checkpoint_plan_navigation(_run, _task, _stale_reason), do: %{}
 
   defp restore_authoring_transcript(recovered, record, task) do
     case AuthoringCheckpoint.restore(record, task.checkpoint_data || %{}) do
@@ -959,7 +974,7 @@ defmodule NovelApplication.AgentRunService do
       {:ok, transcript, source} ->
         recovered
         |> Map.put(:authoring_transcript, transcript)
-        |> Map.put(:stage_state, %{judgment_transcript: transcript})
+        |> Map.update!(:stage_state, &Map.put(&1, :judgment_transcript, transcript))
         |> Map.put(:authoring_history, %{
           status: :available,
           source: source,
@@ -1092,6 +1107,9 @@ defmodule NovelApplication.AgentRunService do
 
       version_mismatch?(task_run && task_run["goal_version"], record_goal_version) ->
         "checkpoint_goal_version_mismatch"
+
+      version_mismatch?(task_run && task_run["plan_version"], record.plan_version) ->
+        "checkpoint_plan_version_mismatch"
 
       true ->
         nil

@@ -104,7 +104,13 @@ defmodule NovelDomain.AgentRunContractTest do
           max_pending_artifacts: 1
         },
         pending_artifact_refs: ["as_character_1"],
-        consumed_budget: %{steps: 5, tool_calls: 1, provider_calls: 1, replans: 0}
+        consumed_budget: %{
+          steps: 5,
+          execution_steps: 5,
+          tool_calls: 1,
+          provider_calls: 1,
+          replans: 0
+        }
       })
 
     assert run.run_mode == :bounded
@@ -118,7 +124,7 @@ defmodule NovelDomain.AgentRunContractTest do
     assert run.authority_scope.profile_selection.matched_terms == ["角色阵容", "设计", "反派"]
   end
 
-  test "execution steps exclude planning and legacy runs fall back safely" do
+  test "runtime steps do not imply admitted execution units" do
     base = %{
       run_id: "run_execution_steps",
       workspace_id: "ws_1",
@@ -156,7 +162,7 @@ defmodule NovelDomain.AgentRunContractTest do
     assert AgentRun.remaining_steps(run) == 1
     refute AgentRun.execution_scope_exhausted?(run)
 
-    assert {:ok, legacy_run} =
+    assert {:ok, planning_run} =
              AgentRun.new(
                Map.put(base, :consumed_budget, %{
                  steps: 5,
@@ -166,9 +172,9 @@ defmodule NovelDomain.AgentRunContractTest do
                })
              )
 
-    assert AgentRun.execution_steps(legacy_run) == 5
-    assert AgentRun.remaining_steps(legacy_run) == 0
-    assert AgentRun.execution_scope_exhausted?(legacy_run)
+    assert AgentRun.execution_steps(planning_run) == 0
+    assert AgentRun.remaining_steps(planning_run) == 2
+    refute AgentRun.execution_scope_exhausted?(planning_run)
   end
 
   test "AgentRun normalizes a persisted author-action trigger without inventing fields" do

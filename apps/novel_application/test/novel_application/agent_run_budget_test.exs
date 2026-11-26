@@ -41,7 +41,7 @@ defmodule NovelApplication.AgentRunBudgetTest do
 
   test "authorized next-step recovery adds one step and marks the override" do
     existing = %{max_steps: 1, max_tool_calls: 0, max_provider_calls: 0, max_replans: 1}
-    consumed = %{steps: 3, tool_calls: 0, provider_calls: 4}
+    consumed = %{steps: 3, execution_steps: 3, tool_calls: 0, provider_calls: 4}
     plan = [step("context_assemble", "explore"), step("prose_writing", "act")]
 
     assert {:ok, budget} =
@@ -95,7 +95,7 @@ defmodule NovelApplication.AgentRunBudgetTest do
 
   test "authorized remaining-plan recovery fits the full plan after consumed planning" do
     existing = %{max_steps: 1, max_tool_calls: 0, max_provider_calls: 0, max_replans: 1}
-    consumed = %{steps: 3, tool_calls: 0, provider_calls: 4}
+    consumed = %{steps: 3, execution_steps: 3, tool_calls: 0, provider_calls: 4}
 
     plan = [
       step("context_assemble", "explore"),

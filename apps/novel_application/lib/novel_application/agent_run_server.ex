@@ -11,6 +11,7 @@ defmodule NovelApplication.AgentRunServer do
   alias NovelAgent.Provider.Execution
   alias NovelApplication.AgentEventPublisher
   alias NovelApplication.AgentFinalizer
+  alias NovelApplication.AgenticNextStepPlanner
   alias NovelApplication.AgentNarrativeSource
   alias NovelApplication.AgentRunBudget
   alias NovelApplication.AgentRunFlows.AuthoringSession
@@ -330,6 +331,19 @@ defmodule NovelApplication.AgentRunServer do
     {:reply, outcome, state}
   end
 
+  def handle_call({:admit_execution_unit, expected, decision, meta}, {caller, _}, state) do
+    case AgentRunBudget.admit_execution_unit(state, caller, expected) do
+      {:ok, run} ->
+        commit_execution_admission(state, run, decision, meta)
+
+      {:error, :execution_budget_exhausted} = error ->
+        {:reply, error, apply_plan_navigation(state, meta)}
+
+      {:error, _} = error ->
+        {:reply, error, state}
+    end
+  end
+
   def handle_call(:author_action_receipt, _from, state) do
     {:reply, state.author_action_receipt, state}
   end
@@ -458,7 +472,7 @@ defmodule NovelApplication.AgentRunServer do
   end
 
   defp expand_standard_recovery(state, mode) do
-    plan_steps = plan_steps_from_plan(state.run.plan)
+    plan_steps = remaining_plan_steps(state)
 
     required_tools =
       state.final_turn_result |> meta_value(:trace_summary) |> meta_value(:required_tool_calls) ||
@@ -940,18 +954,9 @@ defmodule NovelApplication.AgentRunServer do
   end
 
   defp continue_after_maintenance(state) do
-    cond do
-      state.current_task_ref != nil ->
-        {:noreply, state}
-
-      AgentRun.execution_scope_exhausted?(state.run) ->
-        {summary, reason_codes} = budget_exhausted_outcome(state.run)
-        state = settle_budget_shortfall(state, summary, reason_codes)
-        {:noreply, persist_run_state(state)}
-
-      true ->
-        start_dynamic_next_step(state)
-    end
+    if state.current_task_ref != nil,
+      do: {:noreply, state},
+      else: start_dynamic_next_step(state)
   end
 
   defp start_dynamic_next_step(state) do
@@ -1078,7 +1083,6 @@ defmodule NovelApplication.AgentRunServer do
 
     working =
       baseline
-      |> sync_execution_steps()
       |> apply_superseded_artifacts(result)
       |> apply_progress_signature(
         Map.get(result, :progress_signature),
@@ -1128,6 +1132,11 @@ defmodule NovelApplication.AgentRunServer do
 
   defp handle_step_result(state, other) do
     handle_step_result(state, {:error, {:unexpected_step_result, other}})
+  end
+
+  defp settle_step_error(state, :execution_budget_exhausted) do
+    {summary, reason_codes} = budget_exhausted_outcome(state)
+    settle_budget_shortfall(state, summary, reason_codes)
   end
 
   defp settle_step_error(state, reason) do
@@ -1205,7 +1214,6 @@ defmodule NovelApplication.AgentRunServer do
         |> maybe_emit_turn_result(artifact_refs, turn_result)
         |> maybe_emit_loop_decision(Map.get(result, :loop_decision))
         |> maybe_apply_loop_status(loop_status, Map.get(result, :loop_decision))
-        |> maybe_stop_budget_exhausted()
 
       {next, steps}
     end
@@ -1330,6 +1338,52 @@ defmodule NovelApplication.AgentRunServer do
          {:ok, _run} <- AgentRunPersistence.commit(snapshot) do
       {:ok, next}
     end
+  end
+
+  # Commit the admitted unit before returning execution authority to the worker.
+  # No completion, tool effect or artifact is claimed here.
+  defp commit_execution_admission(state, run, decision, meta) do
+    next = apply_plan_navigation(%{state | run: run, defer_delivery: true}, meta)
+    cursor = AgenticNextStepPlanner.plan_cursor(next.stage_state)
+    plan_step = Enum.at(plan_steps_from_plan(next.run.plan), cursor)
+
+    next =
+      emit(
+        next,
+        :execution_unit_admitted,
+        :internal,
+        "执行单位已准入。",
+        ["execution_unit_admitted"],
+        [decision.decision_id],
+        %{
+          execution_steps: AgentRun.execution_steps(next.run),
+          goal_version: next.run.goal.version,
+          plan_ref: next.run.plan_ref,
+          plan_version: next.run.plan_version,
+          plan_step_ref: plan_step_ref(plan_step),
+          agent_plan_cursor: cursor
+        }
+      )
+
+    case commit_units(next, []) do
+      {:ok, committed} ->
+        {:reply, {:ok, AgentRun.execution_steps(committed.run)},
+         publish_committed_events(state, committed)}
+
+      {:error, _reason} ->
+        {:reply, {:error, :execution_admission_persistence_failed}, state}
+    end
+  end
+
+  defp apply_plan_navigation(state, meta) do
+    cursor = meta_value(meta, :agent_plan_cursor)
+
+    stage_state =
+      if is_integer(cursor) and cursor >= 0,
+        do: Map.put(state.stage_state, :agent_plan_cursor, cursor),
+        else: state.stage_state
+
+    %{state | run: plan_event_run(state, meta), stage_state: stage_state}
   end
 
   defp commit_question_delivery(working, next, steps, trace) do
@@ -1672,7 +1726,12 @@ defmodule NovelApplication.AgentRunServer do
       decision.summary,
       ["agent_step_evaluated" | decision.reason_codes],
       [decision.decision_id],
-      reasoning_payload(state.run, decision, :evaluation_made)
+      reasoning_payload(
+        state.run,
+        decision,
+        :evaluation_made,
+        AgenticNextStepPlanner.plan_cursor(state.stage_state)
+      )
     )
   end
 
@@ -1708,20 +1767,6 @@ defmodule NovelApplication.AgentRunServer do
   end
 
   defp maybe_apply_loop_status(state, _status, _decision), do: state
-
-  defp maybe_stop_budget_exhausted(state) do
-    cond do
-      terminal?(state) or state.run.status == :awaiting_author ->
-        state
-
-      AgentRun.execution_scope_exhausted?(state.run) ->
-        {summary, reason_codes} = budget_exhausted_outcome(state.run)
-        prepare_budget_shortfall(state, summary, reason_codes)
-
-      true ->
-        state
-    end
-  end
 
   defp apply_run_patch(state, patch) when is_map(patch) do
     run =
@@ -1828,37 +1873,6 @@ defmodule NovelApplication.AgentRunServer do
   end
 
   defp maybe_mark_step_completed(state, _step), do: state
-
-  # CP2c：执行步预算只由 AgentPlan cursor 推进，不含判断/计划起草。
-  defp sync_execution_steps(state) do
-    current = AgentRun.execution_steps(state.run)
-    cursor = plan_execution_cursor(state.stage_state)
-
-    if cursor > current do
-      consumed = state.run.consumed_budget
-      %{state | run: %{state.run | consumed_budget: %{consumed | execution_steps: cursor}}}
-    else
-      state
-    end
-  end
-
-  defp plan_execution_cursor(stage_state) when is_map(stage_state) do
-    case Map.get(stage_state, :agent_plan_cursor) || Map.get(stage_state, "agent_plan_cursor") do
-      value when is_integer(value) and value >= 0 ->
-        value
-
-      value when is_binary(value) ->
-        case Integer.parse(value) do
-          {cursor, ""} when cursor >= 0 -> cursor
-          _ -> 0
-        end
-
-      _ ->
-        0
-    end
-  end
-
-  defp plan_execution_cursor(_stage_state), do: 0
 
   defp add_consumed_budget(state, result) when is_map(result) do
     consumed = state.run.consumed_budget
@@ -2362,13 +2376,14 @@ defmodule NovelApplication.AgentRunServer do
 
   defp remaining_steps(%AgentRun{} = run), do: AgentRun.remaining_steps(run)
 
-  defp budget_exhausted_outcome(run) do
+  defp budget_exhausted_outcome(state) do
+    run = state.run
     plan_steps = plan_steps_from_plan(run.plan)
 
     if plan_steps == [] do
       {"AgentRun 已达到预算上限。", ["budget_exhausted"]}
     else
-      remaining_lines = remaining_step_lines(run, plan_steps)
+      remaining_lines = remaining_step_lines(remaining_plan_steps(state))
 
       summary =
         "AgentRun 预算不足：计划 #{length(plan_steps)} 步，执行预算剩余 #{remaining_steps(run)} 步。" <>
@@ -2379,18 +2394,20 @@ defmodule NovelApplication.AgentRunServer do
     end
   end
 
+  defp remaining_plan_steps(state) do
+    state.run.plan
+    |> plan_steps_from_plan()
+    |> Enum.drop(AgenticNextStepPlanner.plan_cursor(state.stage_state))
+  end
+
   defp remaining_steps_section([]), do: ""
 
   defp remaining_steps_section(lines) do
     "\n接下来可选步骤：\n" <> Enum.join(lines, "\n") <> "\n"
   end
 
-  defp remaining_step_options(run, plan_steps) do
-    start = min(AgentRun.execution_steps(run), length(plan_steps))
-
-    plan_steps
-    |> Enum.drop(start)
-    |> Enum.map(fn step ->
+  defp remaining_step_options(plan_steps) do
+    Enum.map(plan_steps, fn step ->
       %{
         step_ref: plan_step_ref(step),
         description: map_value(step, :description) || plan_step_ref(step)
@@ -2398,11 +2415,8 @@ defmodule NovelApplication.AgentRunServer do
     end)
   end
 
-  defp remaining_step_lines(run, plan_steps) do
-    start = min(AgentRun.execution_steps(run), length(plan_steps))
-
+  defp remaining_step_lines(plan_steps) do
     plan_steps
-    |> Enum.drop(start)
     |> Enum.take(5)
     |> Enum.with_index(1)
     |> Enum.map(fn {step, index} ->
@@ -2454,42 +2468,32 @@ defmodule NovelApplication.AgentRunServer do
   defp turn_result_status(_result), do: nil
 
   defp prepare_selection_checkpoint(state, %{remaining_steps: remaining}) do
-    plan = put_plan_steps(state.run.plan, remaining)
-    consumed = %{state.run.consumed_budget | execution_steps: 0}
-
-    run = %{
-      state.run
-      | plan: plan,
-        plan_version: state.run.plan_version + 1,
-        consumed_budget: consumed
-    }
-
-    summary =
-      "已执行选中的步骤。\n" <>
-        remaining_steps_section(
-          remaining_step_lines(
-            %{run | consumed_budget: %{consumed | execution_steps: 0}},
-            remaining
-          )
-        )
-
-    turn_result = budget_shortfall_turn_result(%{run | status: :awaiting_author}, summary)
     artifact_results = Map.get(state.stage_state, :selection_artifact_results, [])
-    turn_result = merge_checkpoint_artifacts(turn_result, artifact_results, run.parent_turn_ref)
 
-    %{
+    state = %{
       state
-      | run: run,
+      | run: replace_plan_steps(state.run, remaining),
         stage_state:
           state.stage_state
           |> Map.delete(:selection_scope)
           |> Map.delete(:selection_artifact_results)
           |> Map.put(:scope_checkpoint, true)
-          |> Map.put(:agent_plan_cursor, 0),
-        final_turn_result: turn_result
+          |> Map.put(:agent_plan_cursor, 0)
     }
+
+    summary =
+      "已执行选中的步骤。\n" <>
+        remaining_steps_section(remaining_step_lines(remaining))
+
+    turn_result =
+      state
+      |> budget_shortfall_turn_result(summary)
+      |> merge_checkpoint_artifacts(artifact_results, state.run.parent_turn_ref)
+
+    state
     |> put_run_status(:awaiting_author)
     |> put_run_phase(:stopped)
+    |> maybe_store_final_turn_result(turn_result)
     |> emit(:awaiting_author, summary, ["scope_checkpoint", "plan_budget_shortfall"], [], %{
       turn_result: turn_result
     })
@@ -2536,19 +2540,9 @@ defmodule NovelApplication.AgentRunServer do
 
   # S7（ADR-0024）：预算缺口不是「run 停了但没有下文」。同一 await 事件携带
   # 作者决策面 TurnResult；动作只做显式预算授权，不自动扩预算，不绕过绝对硬上限。
-  defp prepare_budget_shortfall(state, summary, reason_codes) do
-    turn_result = budget_shortfall_turn_result(state.run, summary)
-
-    state
-    |> put_run_status(:awaiting_author)
-    |> put_run_phase(:stopped)
-    |> maybe_store_final_turn_result(turn_result)
-    |> emit(:awaiting_author, summary, reason_codes, [], %{turn_result: turn_result})
-  end
-
   defp settle_budget_shortfall(state, summary, reason_codes, required_tools \\ 0) do
     run = %{state.run | status: :awaiting_author}
-    turn_result = budget_shortfall_turn_result(run, summary, required_tools)
+    turn_result = budget_shortfall_turn_result(state, summary, required_tools)
 
     prepare = fn committed, effective, _persisted ->
       next =
@@ -2572,8 +2566,10 @@ defmodule NovelApplication.AgentRunServer do
     end
   end
 
-  defp budget_shortfall_turn_result(%AgentRun{} = run, summary, required_tools \\ 0) do
+  defp budget_shortfall_turn_result(state, summary, required_tools \\ 0) do
+    run = state.run
     plan_steps = plan_steps_from_plan(run.plan)
+    remaining = remaining_plan_steps(state)
 
     %{
       schema_version: "3.0-draft",
@@ -2583,8 +2579,8 @@ defmodule NovelApplication.AgentRunServer do
       phase: "awaiting_author",
       status: "awaiting_author",
       next_action: "author_budget_recovery",
-      plan_step_selection: remaining_step_options(run, plan_steps),
-      available_actions: budget_recovery_actions(run, plan_steps, required_tools),
+      plan_step_selection: remaining_step_options(remaining),
+      available_actions: budget_recovery_actions(run, remaining, required_tools),
       trace_summary: %{
         decision_type: :plan_budget_shortfall,
         plan_step_count: length(plan_steps),
@@ -2600,7 +2596,7 @@ defmodule NovelApplication.AgentRunServer do
   end
 
   defp budget_recovery_actions(run, plan_steps, required_tools) do
-    pending = max(length(plan_steps) - AgentRun.execution_steps(run), 0)
+    pending = length(plan_steps)
 
     selection_actions = if pending > 1, do: [budget_selection_action(run)], else: []
 
@@ -2677,9 +2673,7 @@ defmodule NovelApplication.AgentRunServer do
   end
 
   defp selected_steps_recovery(state, refs) when is_list(refs) do
-    plan_steps = plan_steps_from_plan(state.run.plan)
-    execution = AgentRun.execution_steps(state.run)
-    remaining = Enum.drop(plan_steps, execution)
+    remaining = remaining_plan_steps(state)
     wanted = MapSet.new(Enum.map(refs, &to_string/1))
     selected = Enum.filter(remaining, &MapSet.member?(wanted, plan_step_ref(&1)))
 
@@ -2715,28 +2709,18 @@ defmodule NovelApplication.AgentRunServer do
   end
 
   defp apply_selection_recovery(state, selected_steps, remaining_steps, mode, step_count) do
-    plan = put_plan_steps(state.run.plan, selected_steps)
-    consumed = %{state.run.consumed_budget | execution_steps: 0}
-
-    case AgentRunBudget.authorized_expand(
-           %{state.run | consumed_budget: consumed},
-           selected_steps,
-           :remaining_plan
-         ) do
+    case AgentRunBudget.authorized_expand(state.run, selected_steps, :remaining_plan) do
       {:error, reason} ->
         {:reply, {:error, reason}, state}
 
       {:ok, budget} ->
+        {label, summary, reasons} = selection_mode(mode, step_count)
+        run = replace_plan_steps(state.run, selected_steps)
+
         state =
           %{
             state
-            | run: %{
-                state.run
-                | plan: plan,
-                  plan_version: state.run.plan_version + 1,
-                  budget: budget,
-                  consumed_budget: consumed
-              },
+            | run: %{run | budget: budget},
               stage_state:
                 state.stage_state
                 |> Map.put(:agent_plan_cursor, 0)
@@ -2749,10 +2733,10 @@ defmodule NovelApplication.AgentRunServer do
           |> put_run_phase(:executing)
           |> emit(
             :budget_expanded,
-            "已按你的授权执行选中的 #{step_count} 个步骤。",
-            ["author_budget_expanded", mode],
+            summary,
+            ["author_budget_expanded" | reasons],
             [],
-            %{budget: budget, mode: mode, step_count: step_count}
+            %{budget: budget, mode: label, step_count: step_count}
           )
           |> persist_run_state()
 
@@ -2760,7 +2744,7 @@ defmodule NovelApplication.AgentRunServer do
          {:ok,
           %{
             run_id: state.run.run_id,
-            mode: mode,
+            mode: label,
             step_count: step_count,
             status: "running",
             budget: budget
@@ -2768,83 +2752,24 @@ defmodule NovelApplication.AgentRunServer do
     end
   end
 
+  defp selection_mode("selected_steps", count),
+    do: {"selected_steps", "已按你的授权执行选中的 #{count} 个步骤。", ["selected_steps"]}
+
+  defp selection_mode({:single_step, index}, _count),
+    do: {"single_step", "已按你的授权只执行第 #{index} 步。", ["single_step", "step_index_#{index}"]}
+
   defp single_step_recovery(state, index) do
-    plan_steps = plan_steps_from_plan(state.run.plan)
-    execution = AgentRun.execution_steps(state.run)
-    start = execution + index - 1
+    remaining = remaining_plan_steps(state)
 
-    with step when is_map(step) <- Enum.at(plan_steps, start),
-         selected <- selected_step_with_dependencies(plan_steps, step),
-         true <- selected != [] do
-      selected_ids = MapSet.new(selected, &plan_step_ref/1)
-      remaining_scope = Enum.drop(plan_steps, execution)
+    case Enum.at(remaining, index - 1) do
+      step when is_map(step) ->
+        selected = expand_selected_steps(remaining, [step])
+        rest = remaining_steps_after(remaining, selected)
+        apply_selection_recovery(state, selected, rest, {:single_step, index}, length(selected))
 
-      selected_steps =
-        Enum.filter(remaining_scope, &MapSet.member?(selected_ids, plan_step_ref(&1)))
-
-      remaining_steps = remaining_steps_after(remaining_scope, selected_steps)
-      plan = put_plan_steps(state.run.plan, selected_steps)
-
-      consumed = %{state.run.consumed_budget | execution_steps: 0}
-
-      case AgentRunBudget.authorized_expand(
-             %{state.run | consumed_budget: consumed},
-             selected_steps,
-             :remaining_plan
-           ) do
-        {:error, reason} ->
-          {:reply, {:error, reason}, state}
-
-        {:ok, budget} ->
-          state =
-            %{
-              state
-              | run: %{
-                  state.run
-                  | plan: plan,
-                    plan_version: state.run.plan_version + 1,
-                    budget: budget,
-                    consumed_budget: consumed
-                },
-                stage_state:
-                  state.stage_state
-                  |> Map.put(:agent_plan_cursor, 0)
-                  |> Map.put(:selection_scope, %{remaining_steps: remaining_steps}),
-                final_turn_result: nil
-            }
-            |> clear_interrupt()
-            |> put_run_status(:running)
-            |> put_run_phase(:executing)
-            |> emit(
-              :budget_expanded,
-              "已按你的授权只执行第 #{index} 步。",
-              ["author_budget_expanded", "single_step", "step_index_#{index}"],
-              [],
-              %{budget: budget, mode: "single_step", step_count: length(selected_steps)}
-            )
-            |> persist_run_state()
-
-          {:reply,
-           {:ok,
-            %{
-              run_id: state.run.run_id,
-              mode: "single_step",
-              step_count: length(selected_steps),
-              status: "running",
-              budget: budget
-            }}, state, {:continue, :run_next_step}}
-      end
-    else
-      _ -> {:reply, {:error, :step_index_out_of_range}, state}
+      _ ->
+        {:reply, {:error, :step_index_out_of_range}, state}
     end
-  end
-
-  defp selected_step_with_dependencies(plan_steps, step) do
-    wanted = MapSet.new([plan_step_ref(step)])
-
-    expand_dependencies(plan_steps, wanted)
-    |> Enum.map(fn ref -> Enum.find(plan_steps, &(plan_step_ref(&1) == ref)) end)
-    |> Enum.reject(&is_nil/1)
   end
 
   defp expand_dependencies(plan_steps, wanted) do
@@ -2862,7 +2787,17 @@ defmodule NovelApplication.AgentRunServer do
       else: expand_dependencies(plan_steps, expanded)
   end
 
-  defp put_plan_steps(plan, steps) when is_map(plan), do: Map.put(plan, :steps, steps)
+  defp replace_plan_steps(%AgentRun{} = run, steps) do
+    version = run.plan_version + 1
+
+    plan =
+      run.plan
+      |> Map.drop(["steps", "version"])
+      |> Map.put(:steps, steps)
+      |> Map.put(:version, version)
+
+    %{run | plan: plan, plan_version: version}
+  end
 
   defp recovery_action_names(:next_step), do: {"next_step", "agentRunBudget.next_step"}
 
@@ -3024,12 +2959,24 @@ defmodule NovelApplication.AgentRunServer do
     if AgentRun.pending_artifact_budget_reached?(run) do
       complete_for_pending_artifact_budget(run, sequence, decision)
     else
-      step_fun
-      |> execute_step_fun(run, sequence, snapshot)
-      |> attach_loop_decision(decision, meta)
-      |> attach_supersede_refs(meta)
+      with {:ok, admitted} <- admit_step_unit(run, snapshot, decision, meta) do
+        step_fun
+        |> execute_step_fun(admitted, sequence, snapshot)
+        |> attach_loop_decision(decision, meta)
+        |> attach_supersede_refs(meta)
+      end
     end
     |> AuthoringSession.inherit_result(meta)
+  end
+
+  # Initial context preparation and judgment are not admitted AgentPlan units.
+  # This metadata is set by the application entry point, never model output.
+  defp admit_step_unit(run, _snapshot, _decision, %{execution_unit?: false}), do: {:ok, run}
+
+  defp admit_step_unit(run, snapshot, decision, meta) do
+    with {:ok, consumed} <- snapshot.execution_admission.(decision, meta) do
+      {:ok, put_in(run.consumed_budget.execution_steps, consumed)}
+    end
   end
 
   defp supersede_refs(meta) when is_map(meta),
@@ -3081,7 +3028,7 @@ defmodule NovelApplication.AgentRunServer do
   end
 
   defp emit_agent_plan_drafted(snapshot, decision, meta) do
-    run = plan_event_run(snapshot, meta)
+    snapshot = apply_plan_navigation(snapshot, meta)
     summary = meta_value(meta, :summary) || decision.summary
     reason_codes = meta_value(meta, :reason_codes) || decision.reason_codes
 
@@ -3094,7 +3041,7 @@ defmodule NovelApplication.AgentRunServer do
       }
       |> maybe_put_decision_narrative_source(meta_value(meta, :author_narrative_source))
 
-    emit_agent_plan_drafted(%{snapshot | run: run}, decision)
+    emit_agent_plan_drafted(snapshot, decision)
   end
 
   defp plan_event_run(%{run: %AgentRun{} = run}, meta) do
@@ -3121,7 +3068,7 @@ defmodule NovelApplication.AgentRunServer do
     do: decision
 
   defp emit_agent_plan_drafted(
-         %{stage_sink: stage_sink, run: %AgentRun{} = run},
+         %{stage_sink: stage_sink, run: %AgentRun{} = run, stage_state: stage_state},
          %AgentNextStepDecision{} = decision
        )
        when is_function(stage_sink, 1) do
@@ -3133,7 +3080,13 @@ defmodule NovelApplication.AgentRunServer do
       summary: decision.summary,
       reason_codes: [plan_event_reason_code(event_type) | decision.reason_codes],
       refs: [decision.decision_id],
-      payload: reasoning_payload(run, decision, event_type)
+      payload:
+        reasoning_payload(
+          run,
+          decision,
+          event_type,
+          AgenticNextStepPlanner.plan_cursor(stage_state)
+        )
     })
   end
 
@@ -3146,8 +3099,8 @@ defmodule NovelApplication.AgentRunServer do
   defp plan_event_reason_code(:plan_revised), do: "agent_plan_revised"
   defp plan_event_reason_code(_event_type), do: "agent_plan_drafted"
 
-  defp reasoning_payload(%AgentRun{} = run, %AgentNextStepDecision{} = decision, stage) do
-    steps = plan_steps(run, stage)
+  defp reasoning_payload(%AgentRun{} = run, %AgentNextStepDecision{} = decision, stage, cursor) do
+    steps = plan_steps(run, stage, cursor)
 
     %{
       stage: stage,
@@ -3208,9 +3161,9 @@ defmodule NovelApplication.AgentRunServer do
   defp payload_plan_version(run, _decision),
     do: run.plan_version || plan_version(run.plan)
 
-  defp plan_steps(%AgentRun{} = run, stage) do
+  defp plan_steps(%AgentRun{} = run, stage, cursor) do
     steps = plan_steps_from_plan(run.plan)
-    active_index = active_plan_step_index(run, steps, stage)
+    active_index = active_plan_step_index(cursor, steps, stage)
 
     steps
     |> Enum.with_index()
@@ -3244,14 +3197,14 @@ defmodule NovelApplication.AgentRunServer do
 
   defp plan_steps_from_plan(_plan), do: []
 
-  defp active_plan_step_index(_run, [], _stage), do: nil
+  defp active_plan_step_index(_cursor, [], _stage), do: nil
 
-  defp active_plan_step_index(%AgentRun{} = run, plan_steps, :plan_drafted) do
-    min(AgentRun.execution_steps(run), length(plan_steps) - 1)
+  defp active_plan_step_index(cursor, plan_steps, :plan_drafted) do
+    min(cursor, length(plan_steps) - 1)
   end
 
-  defp active_plan_step_index(%AgentRun{} = run, plan_steps, _stage) do
-    min(max(AgentRun.execution_steps(run) - 1, 0), length(plan_steps) - 1)
+  defp active_plan_step_index(cursor, plan_steps, _stage) do
+    min(max(cursor - 1, 0), length(plan_steps) - 1)
   end
 
   defp step_status(index, active_index, :plan_drafted) do
@@ -3398,6 +3351,9 @@ defmodule NovelApplication.AgentRunServer do
       stage_state: state.stage_state,
       provider_cancellation_token: state.provider_cancellation_token,
       provider_admission: AgentRunBudget.admission_callback(server, run_for_step),
+      execution_admission: fn decision, meta ->
+        GenServer.call(server, {:admit_execution_unit, run_for_step, decision, meta}, :infinity)
+      end,
       stage_sink: fn attrs ->
         send(server, {:agent_stage_event, attrs})
         :ok

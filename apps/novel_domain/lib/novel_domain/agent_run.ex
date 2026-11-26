@@ -167,14 +167,10 @@ defmodule NovelDomain.AgentRun do
       run.consumed_budget.replans > run.budget.max_replans
   end
 
-  @doc "已执行的 AgentPlan 步数；规划/判断开销不计入。"
+  @doc "累计已准入执行单位；与 runtime 步数、计划导航无关。"
   @spec execution_steps(t()) :: non_neg_integer()
-  def execution_steps(%__MODULE__{consumed_budget: consumed}) do
-    case value(consumed, :execution_steps) do
-      value when is_integer(value) and value >= 0 -> value
-      _ -> non_negative_int(value(consumed, :steps), 0)
-    end
-  end
+  def execution_steps(%__MODULE__{consumed_budget: consumed}),
+    do: non_negative_int(value(consumed, :execution_steps), 0)
 
   @doc "仅按执行步计算的剩余步预算。"
   @spec remaining_steps(t()) :: non_neg_integer()
@@ -449,17 +445,9 @@ defmodule NovelDomain.AgentRun do
     }
 
   defp normalize_consumed(consumed) when is_map(consumed) do
-    steps = non_negative_int(value(consumed, :steps), 0)
-
-    execution_steps =
-      case value(consumed, :execution_steps) do
-        value when is_integer(value) and value >= 0 -> value
-        _ -> steps
-      end
-
     %{
-      steps: steps,
-      execution_steps: execution_steps,
+      steps: non_negative_int(value(consumed, :steps), 0),
+      execution_steps: non_negative_int(value(consumed, :execution_steps), 0),
       tool_calls: non_negative_int(value(consumed, :tool_calls), 0),
       provider_calls: non_negative_int(value(consumed, :provider_calls), 0),
       replans: non_negative_int(value(consumed, :replans), 0)
