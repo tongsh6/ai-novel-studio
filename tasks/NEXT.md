@@ -6,7 +6,7 @@
 
 | 任务 | 说明 | 状态来源 |
 |---|---|---|
-| B87 | **R08 doing / NOT PASS（9/12 已签）；有限实模前置暂不可用**：§41 取消/旧目标/事务回滚反例及事实维护回归已完成，原三轮仍排除；Splash localhost 8000 连接拒绝，未启动 T1/N4/B33 S2/S3/S4。恢复原模型服务后核适格历史证据、冻结必要五场有限前向实模并按原 DoD 裁决；B67 派生来源一致性按其原 owner 核，非整项前置。R18/R19 仍待原批次前置。 | [B87](slices/B87-model-interaction-request-projection.md) |
+| B87 | **R08 doing / NOT PASS（9/12 已签）；有限实模已结束，先核整章替换单位**：§42 Splash恢复，T1独立消歧PASS；N4适用机械60/60但原候选两份完整正文被同一采纳单位拼接（纯应用实际70→190），先核契约不刷样本；S2来源语义PARTIAL、S3限定讨论PASS，S4因现原生驱动登记采纳与本轮不代作者采纳边界冲突未启动。原三轮排除、B67独立、R18/R19待原前置。 | [B87](slices/B87-model-interaction-request-projection.md) |
 
 ## 后续候选
 
