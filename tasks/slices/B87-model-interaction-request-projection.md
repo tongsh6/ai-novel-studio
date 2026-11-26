@@ -5203,3 +5203,73 @@ AgentNarrativeSource.verify_tool_call/2 现由 JudgmentProtocol、AgenticPlanDra
 证据根 `artifacts/slice-verify/b87-r08-cross-audit-response-02-20261127/`：baseline-head.txt SHA256 695538d73dde93016b39937e24169512ebfa933d7db7d9e5f4265e5d75a36803；quality-contract-probe.exs 3ecd6f1f19db9ac1eade331f3408448efc5317fa1b5ff7a857ac4055f85488bd；.log 6293bef20c33b38cd9e7a7e88b095ca3804a1acac1ad32008426dfe4f658f808；quality-contract-results.json 64f54824b01a15f8c6075b2675fbd989c55a76853af0533d8d15d0abb019b680；ir-receipt-source-probe-v2.exs 124d9d933dffee5a92a5c5d3c0f6a2259eee90fc127fbd92ed738c69c2100a04；.log edc7d44ef62ecbe394a3cf4c5d52feeeb1a8565e1ffca2b23df054048b5167d0；ir-receipt-source-results-v2.json c7e31dfdd38d0f5168e59a8ec07511f0f2f47a2c4883d5ca46cbcd32e2998a77。首版 IR probe 错读归一后 id 的 string/atom 键，导致人为构造 nil 主体回执，原件保留不采信该 invalid_validation_result_block；v2 按真实字段纠正后取得有效闭合结果。两个有效 probe 用 `MIX_ENV=test mix run --no-start`，未联网、未改应用或既有测试、未运行全套工程/真实 UI 验收。
 
 **接续裁决**：域③首批 IR03/04/05/06 缺口与 IR07 局部正反证已落记录；余下实际响应出口和 replay/身份/预算消费按跨域继续。下一重点域④候选产物与采纳，以现 VS-02A/VS-04/ADR-0010/0019/0020/0029 和真实 assembler→pending→作者选择→采纳事务为纵切，复用 §43/46/49/51 已有反例、不重复设任务。优先核原稿身份/版本、候选内容与角色字段、实际审批效果、已证质量来源向修订的消费；同步逐份有效条款和反向生产入口裁决。R08 doing / NOT PASS、CP0/CP1 未签，历史9/12不变，CP2前不修实现；不把 B89/B90/B91 整体加入前置。
+
+## 52. 域④首轮：候选采纳入口等价性与质量修订选择（2026-11-27）
+
+基线 `37e3a574377e68a5861aeeb74b9015a57651f396`，研发分支初始 clean。依据 VS-02A §2–4/VS-04 §4/ADR-0010/0019、ADR-0020 与 VS-00E §7–8、P1 2026-07-24 选择身份裁决、VS-00M §6.2/6.3、B47 CP1/2、ADR-0029。以作者可观察的实际写入效果、来源与授权为独立判据，不用已有 action 名或测试成功证明正确。保留 §43/46/49/51 的现有反例与已批准 scoped/非 scoped 边界，B89/B90/B91 不整体并入 R08。
+
+### 52.1 义务与实际消费者定位（首轮，不是完整分母）
+
+| 编号 | 义务与独立判据 | 实际定位及处置 |
+|---|---|---|
+| CA01 | 候选正文、说明、类型、item/companion 适用性及原始字节一致；模型输出不等于正式事实 | CreativeProvider.Real/ToolOutputContract/ArtifactAssembler/TentativeArtifactSet；§43 N4、format、世界/角色形状反例保留，§51 质量结果不代替候选校验。后续核角色单元及 assembler→repo 的组合语义。 |
+| CA02 | 主体/伴生/逐替代项与整体正文采纳单元的身份保持；真实 pending 可回读 | AvailableActionBuilder.artifact_actions 通过 adoptable_units 生成 accept/discard/edit（format plan 不给 edit）；WorkSessionRepo 从 Interaction 的 pending/resolved 投影恢复。现有正证与 §43 多 item 合同差异并存，未核完全部角色。 |
+| CA03 | 作者选中质量 finding 的稳定身份、实际原稿及修订范围精确对应；validator 不是 finding ID | **现役动作校验、prepare/plan 反例** §52.2，归原 P1/VS-00E 与 R08 对账。 |
+| CA04 | 相同写入对象和效果，不因 accept 与 edit_then_accept 入口不同而降低覆盖确认、freshness 或权限 | **真实隔离 DB 覆盖确认旁路反例** §52.3，R08 CP2/既有 B47/VS-04 当前基础机制共同裁决；不实现 B89 新模式。 |
+| CA05 | scoped 修订基线完整、授权区间、版本/hash，原子应用/未选字节不变；格式只变合法 CR/LF | VS-00M §6.2、LocalizedRevision、AdoptionWorkflow.validate_b28_contract、AdoptionRepository Ecto.Multi、ProseFormatting；既有 B28/B36/B47/R05 正反证保留，尚未复核全实际调用者，不借 CA04 非 scoped 反例推断 scoped 事务校验也失效。 |
+| CA06 | author edit 只改合法正文；原模型/作者编辑/正式作品分别保真，原稿保留 | §52.3 确认编辑正文原字节实际落库、原正式稿保留为 SUPERSEDED；发现 original_content 在 item-only 普通候选回退成标题，现语义/消费者缺口需核。不误称原模型 item 已删。 |
+| CA07 | 采纳事务与可恢复真实回执/trace/replay 一致，失败零写入或诚实保留已提交效果，重复不二次写入 | Repository Ecto.Multi 实际写入；Channel 外部回执/Interaction/trace 保存边界源码待核，见 §52.4；不能据源码顺序直接断言已发生重复采纳。 |
+| CA08 | 质量发现只读、修订 sibling、不自动采纳，scope 内外真实文本与选择一致 | §51 来源/原句缺口与 §52.2 选择扩张；现 ADR-0020/P1 正证保留，实际 Writer/quality→pending→revision source 回查与采纳事务仍待核。 |
+
+### 52.2 CA03：质量 finding 选择不具备精确集合资格
+
+P1 2026-07-24 已冻结 quality_finding_id 是动作选择和 provenance 稳定标识，validator 只表示规则类型，不能替代 finding id。VS-00E §8 按作者所选 finding 的最高 revision_scope 确定修订范围。现 TurnExecutionService.maybe_add_revise_action 生成真实动作与 quality_finding_refs，frontend WorkspaceChat/UICards 消费；ActionValidator.validate 只核 action/source/target/其他字段/幂等/可用，不核该 payload 的 finding 选集；ProseRevisionService.selected_findings 用 finding_ref 或 validator 匹配，未知 ID 被过滤，prepare_revision 不核选集为空、重复或与原动作 offered refs 一致。
+
+probe v2 使用合成普通 pending 正文（不是 scoped 章修订），两条同 validator 的 finding-a(local) 和 finding-b(chapter)，真实 ActionValidator.validate、prepare_revision、plan_revision/Orchestrator。两者均为真实可调用入口，未执行 Writer/实际 run/DB：
+
+| 请求/事实变化 | 实际选集 | action/prepare/plan |
+|---|---|---|
+| finding-a | a(local) | 均通过，正对照 |
+| finding-a、finding-b | a(local)、b(chapter) | 均通过，正对照 |
+| 不存在 ID | [] | **均通过** |
+| a + 不存在 ID | a | **均通过，静默缩小** |
+| validator.character_agency | a(local)、b(chapter) | **均通过，类型代替身份并扩大选集** |
+| a 重复两次 | a | 均通过，重复输入静默归并 |
+| 显式 [] | a、b | 均通过；现代码约定未选择/空=全部，是否适用于显式空需对账前端实际意图，不直接判错 |
+| 两条真实发现被赋相同 finding-a ID | a(local)、a(chapter) | **均通过，作者选择不再唯一** |
+| 当前动作只提供 a，提交同回合存在但未提供的 b | b(chapter) | **均通过，offered 范围未约束** |
+
+裁决：不准确的选集真实通过动作校验/准备/裁决入口，且源码后续 revision_scope 取已选 findings 最大范围，可能扩大修订至整章；probe 未调用 Writer，不声称已生成或采纳错误修订稿。复用现 ActionValidator、现质量 finding 身份、真实动作 offered refs 和 ProseRevisionService，不新建身份表/选择服务、不恢复 validator 兼容；CP2 明确缺省“全部”与显式空语义，拒绝错误集合而非过滤后成功。与 §51.1 假证据/错误来源应按同一纵切核实际原稿、finding 与 action 的绑定；不另建 scoped quality 入口（VS-00M §6.2 明确未开放）。保留既有 UA01 quality revision action anchoring 的历史 PASS，不等同于选集语义已验。
+
+### 52.3 CA04/06：普通保存与编辑后保存对同一覆盖效果的授权不一致
+
+VS-04 §4/ADR-0010 的覆盖确认与 B47 每次采纳重新 gate 均按真实目标/效果定义，不是按按钮定义。真实 `AvailableActionBuilder.artifact_actions/1` 对普通 prose_fragment 单元提供 accept/discard/edit_then_accept；WorkspaceChannel.handle_author_action 对两入口先执行同一 ActionValidator，并传 work/session/原 source/合法动作，分别进入 AdoptionWorkflow.handle_adopt 与 handle_modify_draft。生产调用明确存在；probe 直接构造合成 pending 及 offered action 形状，不宣称已通过完整实际 assembler/UI 生成动作。
+
+隔离 probe v3 使用明确 `NOVEL_TEST_DB_DIR` 与独立 partition；在启动 Repo 前断言实际配置 DB 路径恰为本证据目录/isolated-db 内新文件。只启动 novel_persistence、执行现 migrations；建立真实 work/volume/chapter/scene、既有 ACCEPTED Draft rev1、ACTIVE session、真实持久 pending Interaction（普通 prose_fragment、authoring_intent=rewrite、确切 chapter_ref）。两动作均经 ActionValidator 且 WorkSessionService.pending_artifact_available? 为 true。真实 overwrite_reader 对同 ref 返回 true，普通 accept 使用实际 AdoptionRepository.persist、overwrite_reader 和 canon_snapshot，summary_maintainer=nil（不触发维护模型）；edit 使用实际相同 writer、相同未确认候选。无额外确认动作或 confirmation_satisfied，原稿/候选/作者编辑均为合成，非作者数据。
+
+| 实际事实 | 初始 | accept 后 | edit_then_accept 后 |
+|---|---|---|---|
+| 返回 status | — | needs_confirmation | **accepted** |
+| decision/reason | — | require_confirmation / overwrite_existing_canon, confirmation_required | adopt_tentative / candidate_adopted_as_tentative, provenance_verified |
+| work mutation 数 | 0 | 0 | **1（APPLIED/adopt_artifact）** |
+| 原 draft | ACCEPTED rev1 | 原样 ACCEPTED rev1 | **SUPERSEDED rev2**（原正文原字节保留） |
+| 新 draft | 无 | 无 | **ACCEPTED rev4** |
+| 当前阅读内容 | 原文 | 原文 | **编辑稿**（首尾空格/换行原样） |
+
+实际 source identity：work 998e41ff-1b9d-4aaa-a839-2dac7a6d85a1、session c503a106-c744-428a-b3be-a313cd199bd0、chapter 9152d168-9933-4567-b4c0-21417d8114fe；原 draft ecb8607e-3c1e-45db-9191-33f058a3a30d，新增 b61b46fe-2a6d-46af-85f0-761aeb70fbec；mutation 92eaff62-6b52-4dab-8d8f-ee19fd8d56c3。数据库实际 readback 与 probe 一致；保留已提交隔离结果，不对真实作者库做任何操作。此反例是实际写入效果，不是仅 writer stub 被调用。
+
+根因：handle_adopt 经 adoption_decision_opts 供应真实 overwrite、adopted_revision、重复角色、meta_leak、previous_behavior，再供应 validate_b28_contract 和 canon_freshness_verdict；handle_modify_draft_with_artifact 的 AdoptionBoundary.evaluate 只供应 work_context + confirmation_satisfied + meta_leak_hits，缺相同效果所需的真实事实，persist_adoption 仍复用部分契约/事务 gate，却无法补回未履行的覆盖确认。probe 证明普通正文 rewrite 的确认旁路；其他角色冲突/freshness 分支是源码定位的潜在影响，未据此报告 scoped 事务已失效。用户确实发起 edit_then_accept，但现合同仍要求独立覆盖确认，不能把编辑本身当成已满足覆盖确认。
+
+额外事实：edit 返回 resolved payload 的原 items.body 仍是“候选改写。”，content 是作者编辑原字节，original_content 回退为标题 “Audit chapter”（实际候选未提供平串 content）。edit_flat_artifact 通过 params.content/payload.content/summary 生成此字段，真实 Channel 仅传 edited_items/edited_content，未见其他现役 original_content 消费者。它没有准确表达原正文；不是证明原模型正文已丢失，原 pending 与 items 保留。CP2 核该无消费者字段应退役还是确有业务来源表达；不可再造正文镜像来修字段。
+
+**裁决：CA04 为高优先级已证实际应用及持久化反例。** 依据现有 VS-04/ADR-0010/B47/R08，后续统一相同采纳效果的事实准备、同一 AdoptionBoundary 和确认/再次 gate 路径，保持 edit 后完整正文和 scoped items 原形状、来源/版本与恢复；不引入新 authorization mode、不新增 parallel gate/新采纳服务、不为兼容旧动作放宽。不擅自启动 B89 或修改应用。后续必要负例包括同对象普通保存/编辑后保存、已确认重入、作者取消、重复角色、stale/跨版本、事务失败与恢复，使用原任务及现真实页面场景取证。
+
+### 52.4 CA07：采纳写入与交付回执的故障窗口（静态未证）
+
+现 Repository.persist_transaction 的 Ecto.Multi 将 mutation、memory、supersede、character、work_planning、reading_projection、chapter_structure、information_ledger 在同一事务内提交；§52.3 已实际观察普通正文写入效果。不能据此推断作者动作回执/Interaction/DecisionTrace 同一提交：实际 WorkspaceChannel.finish_adoption_author_action 在 workflow 返回之后调用 remember_action_result（持久 receipt 失败只记录日志）、notify_active_run、广播 action/turn_result，再 record_action_turn_result（持久失败记录日志）与 record_action_decision_trace。B47 §8.2 明确不伪称独立持久 StateTrace 已实现，§8.3 既有幂等/对象 freshness 证明范围仍保留。这里静态发现事务间窗口，需按真实 mutation、pending/resolved、receipt 与 replay 原责任核并发/断电/错误注入及已提交状态恢复，明确不可重复写入与诚实回执。不仅凭代码顺序断言实际双写或恢复丢失；不立即新增 outbox/事务协调器/第二回执账本。交叉核 F2（§48/49）及域⑤真实持久化执行责任。
+
+### 52.5 证据与接续
+
+证据根 `artifacts/slice-verify/b87-r08-cross-audit-adoption-01-20261127/`：baseline-head.txt SHA256 3542b02981a45cf3723131d1ea87d72462ca019ed4c21375923cd6186ce4a1c0；finding-selection-probe-v2.exs d0ae2f5cff0f713ac6014c2f80cedd6cae229ef738f8e7dc75b8fde64f6be47e、.log 8e50c33b2b05e01cb21defb80acbee6ac0d0b051c8dd14b5ce0ddfd0e3e9137c、finding-selection-results.json c5ec99fd58bae87a5bf033d29114d9a6393c2fe83511f06b2acfee0e424a090f；edit-adoption-gate-probe-v3.exs 52997a09190e3ea4c805ee479aec357de9a49413e6827b9860d07942e2a847fb、.log ff5a23e707bdecfa490bba5b10b9209d4af0ab8012611883e92a8c3226fad2a8、edit-adoption-gate-results.json b3696f2847a04e6db8510b0d6665316f6f7fd7206d2e7bee67210c43f9e35148。隔离库 v3 原 db/wal/shm 保留；只读 mode=ro 从 WAL 一致快照复制至 isolated-db/edit-gate-03-snapshot.sqlite3（SHA256 014d34f83d2fe16dcd666efc264e7c00d143ca6623ca067f16b5af06b9aef321），immutable 只读复核两 draft、一 APPLIED mutation。probe 首版误调 private revision_scope，v2 改为实际所选 scope 列表，日志解析定位 JSON 根；edit v1 路径断言语法错误未启动 DB，v2 隔离库用错 Mutation 查询字段（只建立夹具，未进行采纳），v3 独立分区纠正为真实 target_scope 后有效。所有原件保留，不将探针失败视为产品反例。无应用源码/既有测试修改、无外部模型、无真实 Tauri 验收/全量门禁。
+
+**接续裁决**：域④已形成 CA03/CA04 确定性反例（CA04 实际隔离持久化），CA06 字节正证及来源待裁决、CA07 故障窗口静态定位；余 CA01/02/05/08 及 CA07 按实际候选角色、逐项/整体采纳与 scope 事务继续，复用旧样本，不重复新任务。随后域⑤核真实执行与运行治理；§50.5 逐设计有效条款与 §43 反向全集仍未闭合，不把本轮首轮义务表当完整分母。R08 doing / NOT PASS、CP0/CP1 未签，历史9/12不变；本轮先不修实现，B89/B90/B91 原任务边界不变。
