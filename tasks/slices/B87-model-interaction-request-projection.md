@@ -4889,3 +4889,49 @@ B25 §开工七问及 CP0 冻结唯一 chapter_ref 寻址，VS-00J §4 消费面
 证据根 `artifacts/slice-verify/b87-r08-cross-audit-context-03-20261126/`：scope.json 19e9e904f0513f0fd51142758194222ea32f336b7a91ef4364183d868f814c6a；audit_same_title_cross_volume_test.exs 024059510c656a9066f587afaadf2e50586ef40ce5df2522f68f56b583bc8c45；expected-target-volume.json 6e3917eacd00921205161b204ea369cead1d06ae026147138171a6cb4cc46173；same-title-cross-volume-writer-final-scope.json 6ecf66ef4906dad15000e0efd182faf0069ca27b424abc44131451097fdf4ec4；same-title-cross-volume-writer-ir.json 4393040b9aa74a5bf4fc45d8630f8fe92b13a8e4a34548ea2c809205fdca8cc6；volume-identity.log 0160ba8fbac12e1805e453541894ebeb651798e058f1fc26d7493337277453c8；auxiliary-text-contract-probe.json 14eed63bed30264d67777d2cdced40ff91842d2366668ceb6c8ef5dd53d47539。首次入口索引将 chapter_mission_inputs.ex 放到错误 app 路径，纠正后续核；不将路径错误认作缺失实现。无真实模型/作者作品写入，无新增产品代码，无本轮全绿门禁声明。
 
 **接续裁决**：域①目前27个初步义务编号，不是全量义务分母；已证缺口已定位到既有责任。为避免对同一材料链无限扩面，下一轮先进行域①剩余义务的有界对账与设计相关性排除清单，再开展域②意图/规划，CT27 及其它跨域消费者的核验明确随对应域继续，不能据此签域①完整、CP0/CP1 或恢复 R08 PASS。未批准修复设计前不开始应用实现。历史9/12签收保留、当前 R08 doing / NOT PASS。
+
+## 47. R08 交叉审计域①：观察资格一致性、连续性证据边界与跨域接续（2026-11-27）
+
+基线 `4696472959026ed043b16a74f3bfb101fb51baca`（clean/ahead45）。保持 §43 四向对账和研发未发布原则：审计判据来自愿景/元原则/有效设计，应用原件及已有测试是核对对象。只读应用，不调用真实模型或作者作品数据库。
+
+### 47.1 CT06/09/11：同一观察的资格必须在所有真实消费者处保持一致
+
+VS-00M §5.2.2–3、§5.3、§6.2，VS-00L §3.3–4 与 §5：可见不等于可用；完整供应须独立核对真实对象、来源、版本及覆盖；目标段的本轮发现和完整基线是不同的观察时点，读取资格不能扩大作者授权。不能用父级不可用/过期的叶证明实际读取。这个判据不是从现有实现推出，原 R08 的作者来源拒收案例只是独立对照。
+
+以现役 RequestIR.new/message/observation_block 纯入口构造完整章正文页、部分页、版本不同页，并将同一 ok 叶置于不同状态的聚合观察父块中，所有直接/聚合样本均通过 RequestIR.validate/1。实际结果（v3 受控探针）：
+
+| 场景 | 通用可用观察 | 完整正文基线 | 本轮目标段绑定 | 精确续读 |
+|---|---:|---|---|---|
+| 单层 ok | 1 | true | ok | ok |
+| 聚合父 ok / 叶 ok | 1 | true | ok | ok |
+| 聚合父 unavailable / 叶 ok | 0 | **true（应 false）** | **ok（应拒绝）** | **ok（应拒绝）** |
+| 聚合父 stale / 叶 ok | 0 | **true（应 false）** | **ok（应拒绝）** | **ok（应拒绝）** |
+| 部分覆盖（完整基线对照） | 未在本项断言 | false | incomplete_page_coverage | 不适用 |
+| accepted 版本不匹配（完整基线对照） | 未在本项断言 | false | 未在本项断言 | 不适用 |
+
+完整与续读分别使用完整页和前12字符部分页；后二者下一页为同章精确 offset=12。两个不可用父样本在三消费者共出现6处与预期不一致；是一个共享资格责任的缺口，不计为6个独立缺陷。通用 usable_refs 同时返回空。
+
+反向核对现役调用：RequestIR.Observation.visible_observations 允许全部状态并展开聚合叶，usable_observations 保留父/叶双层状态筛选。ChapterReadEvidence.supplied_baseline? 使用前者；bind_target_segments 的 current_turn_chapter_pages 从最后作者消息之后直接展开块，只检查叶；ExplorationPolicy.request_budget 取最后可见叶计算续读。真实消费者分别是 PendingArtifactWorkflow.chapter_baseline_context（决定是否省略 fresh 正文）、ChapterRevisionScope（目标段证据）、DialoguePlanningService/JudgmentProtocol（续读预算）。AuthoringReadMaterials 已使用通用 usable_observations；session_message_read_test 原有 R08 父观察拒收用例只覆盖作者原文资格。不能据该测试推广所有读取资格。
+
+**裁决：已复现纯契约不一致；真实现役入口可达性未证。** 全仓生产 Elixir 中 planned_exploration 命中已核：DPS.execute_planned_explorations 和 AgentRunFlows.AuthoringSession 使用单次实际读叶/application scope；暂未发现生成该旧式聚合 tool_result 形状的现役生产者。不能把受控形状直接称为作者实际页面故障，也不能因为现行生产者暂未发现而断言已无消费者；需核 canonical/recovery 原件及直接构造边界。若无实际职责/历史原件消费，按研发阶段原则优先退役形状而非新增兼容分支。若存在真实消费，在既有观察资格 owner 收敛父叶判据，保留各自覆盖和观察时点，不另建三套防御或新实体。纳入 CT06/09/11 的 CP2 设计裁决，R03/R05 原签收历史保留；B91 续读预算 owner 保持，不能借此另建预算体系。
+
+### 47.2 剩余连续性与来源义务的证据归属（不代签）
+
+| 义务 | 现役/已有证据与本次核对 | 裁决和未闭合边界 |
+|---|---|---|
+| CT09 分页 | ExplorationPolicy.continuation_coordinate / validate_requests，ExplorationService.continuation_request? 对章 ref、消息 run/sequence、目录 facet/ref、候选搜索/ref、记忆 ref 与实际 next_offset 有确定性匹配；整组先验校验，不预支未来页。 §45 的现役 exploration/session_message_read 测试运行证据保留。 | 共享资格反例见 §47.1；逐类目录/详情/候选、不同版本页不能合并为完整证据仍须分别核，不把坐标匹配当版本证明。 |
+| CT11 必要正文 | ChapterReadEvidence 的实际纯控制已证部分覆盖、旧版本不能替代 fresh 完整基线；现 chapter_revision_request_test 对完整、首页缺尾、版本变更、Compaction 隐藏与应用计划读叶有明确断言。 | 新父资格反例使原有绿测试不足；本轮未重跑上述测试，未逐一验证 evaluator 及所有 revision 入口。 |
+| CT19/24 原文与权限 | §45 已实跑 session_message_read、author_content_registration；原文分页、精确来源、Unicode 坐标、错误 provenance/跨作品/不可用父块拒收均有相应测试；ADR-0027 D4.1 与 VS-00L §16.2.1 要求信息保真、真实回查，而不宣称摘要满足意图。 | 原文与作者信任边界已有局部正反证；CT27 的未完成诉求、方向变化、反复未满足升级归域②；不得另造义务表，不从能回查原文推断意图必然正确。 |
+| CT20 checkpoint 执行 | §45 的 transcript_compaction summary/runtime/recovery 当前测试运行证据；按 VS-00L §16.2.1 区分真实源唯一调用、预算、取消、失败、恢复、跨 run 及覆盖合法性。 | 不用恢复类局部回归替代 B91 当前累计轮/步预算与所有实模证据；跨域执行 owner 后续核。 |
+| CT21/22 顺序、角色、前缀及三 wire | VS-00L §6、ADR-0033 §10/11、ADR-0035、VS-00I §4.2–4.3/§7；现役 RequestIR.Compaction、SystemEnvelope、各 provider 投影；system_envelope_test/compaction_test 明确稳定规则、覆盖后可见性，request_ir_projection_test 的 Anthropic 前缀用例存在。§45 局部证据仍有效。 | 不由单 provider 测试外推三 wire 的所有运行态；按域③调用/响应及域⑥证据分别补全，保留 R04 历史失败和 R17 既有签收范围。 |
+| CT23 测量 | VS-00I §6 要求离线前缀主 proof、线上命中辅 proof；R04 原20轮/39调用历史证据和缺证见 §15.6。 | 不借旧错误作品样本补刷全量，不把 Token/TTFT 成本指标代签作品行为；域⑥核可用测量与未验证范围。 |
+
+### 47.3 设计相关性与排除边界
+
+- 域①直接依据：愿景 §2.1/2.3–2.4、VS-00C §3–5、VS-00D §2–4、VS-00I §2–7、VS-00L §3–6/§16.2.1、VS-00M §5/§6.2、ADR-0033/0035；涉及目标卷身份时取 VS-00J §2.2/§4–5，涉及盘点取 VS-00G §3.3/AU-14，涉及作者原文取 ADR-0027 D4.1。已核相关处的有效义务与原 owner 路由见 §44–47。
+- **仅排除非当前义务，不排除相关设计本身**：VS-00I §3.1 作废的默认工具集合规则不是现役义务；ADR-0027 旧 D4 字段由 D4.1/前向 R06 承接；ADR-0033 §10 的 Proposed 不能脱离 ADR-0035/VS-00L 后续正式修订单独作为现役授权；VS-00D 原分期建议不是再建重复实体的批准。旧历史诊断样本不是现役业务验收前置。
+- 这只是已阅读的相关设计片段之排除裁决，不是 §43 的254份设计逐文件语义相关性全集。域①27个初步编号仍非完整分母，不新造编号重复计数。后续转域②时保留 CT27 与上述跨域证据，继续清点尚未阅读的有效约束及反向消费者；审计记录必须逐条裁定已实现/部分/缺失/缺证/已取代/不适用，不能用领域转移代签域①。
+
+证据根 `artifacts/slice-verify/b87-r08-cross-audit-context-04-20261127/`：baseline-head.txt a5e0600d0e9c1c37285f1f69ca6d98bf245dfaaa9dc0ab4ed131792aac8f4f39；read-qualification-probe-v3.exs c4f4d2110b8aefd484d48c5ed1433a377cda29f51a63e749509164563da777bf；read-qualification-probe-v3.log d8460388fc44269a3aa021e377994720b07649dc0d8075539e04eae7552cc2c3。首次 probe 误用公开 API（usable_refs 不在 RequestIR 上）退出1；v2 缺续读 content.facts 键导致正对照不能通过，不采信 v2 续读断言；v3 修正夹具后运行退出0，其 JSON 为实际输出而非测试全通过。前两次原件保留。命令为 `MIX_ENV=test mix run --no-start <probe-v3.exs>`，无 DB/Provider、无应用源码/既有测试修改。
+
+**接续裁决**：R08 doing / NOT PASS、历史9/12签收保留，CP0/CP1均未签；已知反例统一入 CP2，不执行修复。下一重点域②意图与规划的真实判断、未完成诉求及升级（CT27），并继续 §43 全量设计和生产者/消费者反向清点、逐域消解未核项；不得以本次单一机制反例结束审计或把其它批次整项并入 R08。
