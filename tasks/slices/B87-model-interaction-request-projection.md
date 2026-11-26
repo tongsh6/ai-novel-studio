@@ -5954,3 +5954,84 @@ AU03-C4 明确历史 transcript 只读、不恢复旧 action/confirmation、不�
 证据根 `artifacts/slice-verify/b87-r08-cross-audit-surface-05-20261127/`：baseline-head.txt SHA256 303799c024e52a80ea089fc49ac2ffd5e7ee0cae2dc45b6f1ad3741ee69c0cc8；panel-decision-probe-v2.exs b06605ce5efab73a2a3d9c8dc0939e0a67ce16b3480a896075e278dd9644a183、.log d58229b1cfb1397e8f566a6e8386124ec548726d65eeef35cfed4090b6ebcb2a、isolated-db/panel-decision-results-v2.json 9b81b20fbeb2b2b67315906a8c5e88097185680f95c110fe480e6b73e707f705、panel-decision-db-readback.json f5fbeea3e123acc9449ed3851a13848563a5657a03e06ab949c3037f63ab619c、isolated-db/panel-decision-02-snapshot.sqlite3 9337f13183c67fa645de5277e94cbb6fd4610f9eafccd03a1fcd9c58d9f56ce3；panel-decision-regression.log 630f1a21f9539c0bfa3d15faabec84080d644e67bf4832f2b7a6bff6abd55b21。WAL-aware backup 与 immutable 回读核最终两个使命、实际旧/新 session 状态、假定同一行与归并三行，五个作品 scope 均0 receipt/Interaction/DecisionTrace/Mutation/ProviderRun；不是零真实业务变更。保留每次操作即时读回与 ACK 原件。
 
 **接续裁决：** PA05–08 为当前真实动作对象/重传/异语义缺口及其业务正证，PA09 为实际旧连接仍能写共享设计态及须裁决的作用域边界。原定 §43.3 全范围继续，不提前收口。下一批核剩余 confirmation/budget/普通作者动作与真实 run-owned trace/各 profile/实际回放、未核前端和原设计/任务/验证义务，按原 owner 对账。R08 doing/NOT PASS、历史9/12、CP0/CP1 未签、CP2前不实施。
+
+## 61. 采纳确认的单次授权、方向动作回执及预算续轮交叉审查（2026-11-27）
+
+基线 `6eeda13679ddf05fc18517aa5da64939bbff7dec`，clean/ahead59。继续原 §43.3 全集、§53 CA07/§55 真实作者动作受理、§56–60 作者面、trace/回放与实际效果。以 VS-00L §16.10/16.11/16.14、VS-04/ADR-0008、UA-01 F2、B71、B91 §13.5–13.7、AU09 已拍板的方向记忆治理为独立判据；区分真实作者确认、当前候选资格、确认行为的单次消费、动作交付、长期方向记忆和运行预算，不以现测试绿灯替代上位设计。
+
+### 61.1 AC01：两连接对同一采纳确认先后作相反决定，均成功
+
+使用独立新 SQLite、真实迁移、实际 WorkspaceChannel.join/push、两个不同 Channel 连接同一 work/session、现役 AdoptionWorkflow/AdoptionBoundary/AdoptionRepository/Receipt/MemoryLog。每组真实作品、章节、场景已有一条 ACCEPTED 正文，真实持久 pending prose artifact + offered accept。经正常 author_action accept 先得到现生产者生成的 needs_confirmation TurnResult（没有直接伪造确认卡），再连接第二窗口，使两个连接均持有同一真实确认来源、behavior_id 和 offered 动作。第一连接提交后，立即读取实际持久效果，再从第二连接提交原已展示的相反动作。两组不是并发碰巧失败或合成旧回执，而是明确先后次序；未使用外部 Provider 或真实作者数据。
+
+| 实际序列 | 第一次后的事实 | 第二次后的事实 |
+|---|---|---|
+| cancel-first | reject_or_cancel_confirmation → cancelled；候选仍 pending；原正文不变；0 Mutation | 另一连接使用同一已取消行为的 confirm_before_execute → accepted；pending=false；1 Mutation；新增 ACCEPTED 正文 |
+| accept-first | confirm_before_execute → accepted；pending=false；1 Mutation | 另一连接使用同一已 resolved 行为的 reject_or_cancel_confirmation → cancelled；已提交正文及 Mutation 仍在；取消消息却声称草稿仍待采纳 |
+
+WAL-aware 备份→immutable SQLite 回读证实两组均有实际 accept/confirm/reject 三条 receipt，均未绑定 receipt.behavior_ref；同一组同一 `bh_confirm_as-confirm-*` 在两个实际持久子结果中同时具有 CANCELLED 和 RESOLVED 终态（非单个状态字段漂移）。每组最终1 Mutation、2条 ACCEPTED draft，实际阅读为 Original accepted prose. 加 Replacement prose.，**不是已经证明覆盖原稿**。本夹具有 authoring_intent=rewrite，但未完整构造 B28 结构化 scope/effect；不把本轮实际追加现象直接判为正常真实 rewrite 生产者错误，按原 §52/§53 与实际 producer 再核。本轮承重反例独立于具体写入模式：已取消的确认仍授权产生持久作品效果；已成功采纳的确认仍被标为取消并产生矛盾终态。
+
+实际调用链：
+- WorkspaceChannel:3067 按当前 socket 的 current_turn_id 拒旧确认；两个连接各自缓存并不是持久行为唯一权威（§57 已证广播与作用域差异）。:1943 route_adoption_confirmation 校验缓存 source offered action，取另一个 pending draft 源；:1963 run_adoption_confirmation 直接传 confirmation_satisfied=true 给 AdoptionWorkflow.handle_adopt。
+- AdoptionWorkflow:70–106 确认后确实重走 work boundary/current pending/revision/AdoptionBoundary gate（保留正确机制），但 pending 可用不等于原 confirmation 仍有效。:391–402 reject 仅从传入源找 pending artifact，没有 :447 的当前持久 pending/ACTIVE 校验或当前行为消费校验；已取消但仍 pending 是合法业务状态，不能据此允许旧确认。
+- Channel.finish_adoption_author_action:2283–2297 先业务效果，后记 receipt、广播/结果/trace；AC01 两动作异 action_id/key 皆可各自记账。真实终态 resolution.action_id/idempotency_key 为 nil，source_turn_ref 指实际确认源，子结果 parent_turn_id 又指原 draft 源；:1943 params 仅传 artifact/work/session/source，未传完整动作或 behavior_ref。AdoptionWorkflow terminal_confirmation_behavior_state 从 draft 源和 fallback 推导 behavior id/frame/opened 等，真实生成的确认行为身份未由单次消费事实绑定。
+- :1675 新确认行为 id 取 artifact_id，:1806 confirm/reject keys 同样取 artifact_id；原作者希望取消后保留草稿并可重新请求采纳是合法业务。**重新发起同候选确认的稳定新身份/旧 receipt 重放尚未动态验证**；不能用固定 artifact id 充当每一次确认身份，更不能以删除原 pending 或只许确认一次候选掩盖授权生命周期问题。
+
+设计：VS-00L §16.11 明确快照保真不等于按 behavior_id 查询当前持久事实及原子消费，§16.10/16.14 非采纳确认已建立确认与拒绝竞争的同一受理边界。当前 AuthorActionReceiptRepo.record_strict/get_by_behavior 及 AuthorActionConfirmation/Admission 等已有 owner/持久唯一约束，保留实际正常机制。采纳仍由 AdoptionWorkflow 负责，不因复用行为消费而把采纳改成模型 run。CP2 要以现真实 behavior/source/current work/session/具体确认版本、receipt 与业务提交效果确定职责（原候选可重新发起明确新授权）；核现有 B46 合法共享 pending、两个窗口、重复提交、旧确认、故障、已终结/重开、确认时 re-gate、scope/authority 及行为快照来源；不新建行为表或第二回执账、不叠加 UI 防连点/缓存检查。两组实证为顺序旧授权，不冒称已覆盖同时竞争或全部确认类型。
+
+### 61.2 CA09：普通方向动作的新回执仍使用 payload-only，真实错身份重传返回成功
+
+AU09-work-direction-memory-recall T1–T6 的已拍板义务：WORK_DIRECTION 是独立 governed memory、只由作者明确采纳写入、可跨会话召回/废弃、不得未采纳或重复动作增加写入、真实来源可解释。现普通方向入口 WorkspaceChannel.handle_dialogue_gateway_action:2087–2123 → DialogueGateway.handle_action(:choose_candidate) → ActionValidator/AvailableActionBuilder/AdoptionBoundary → persist_direction_adoption。使用真实新库、真实持久 source TurnResult（合法 creative_direction 及实际 offered refs）、真实 Channel。同一合法 action：
+- 首次 accepted，确实产生1 WORK_DIRECTION CONFIRMED memory、1 Mutation、1 receipt、1子 TurnResult；记忆内容/pitch 与来源 mutation/decision tag 正确对应。未调用模型；保留原 AU09 写入/召回/去重正确机制。
+- 完全相同动作重传：accepted/duplicate=true，真实 memory/Mutation/receipt/结果均未增加（正证）。
+- **保持 work/session/source/action_id/type/idempotency_key 与 payload 不变，只将 candidate_ref 改为错误身份，实际仍返回 accepted/duplicate=true**，并未再写候选。这里证实错误语义的成功回执，而非第二候选被采纳。正常首次动作仍由 ActionValidator 拒 ref 不符；差异发生在通用 receipt lookup 先于 validator。
+- 实际 ActionIdempotencyService.record:385–401 本次新写 receipt 仍只存 payload_digest，未包含 admission_version/完整 action semantic digest。:133–164 以 legacy 分类重放，key 含原 action/source 等但不含 candidate/target/behavior 等独立引用，旧本地 ledger.lookup 也是 payload-only。当前已批准 action_semantic_digest v2 只在受理路径使用；不能把本次新记录当历史兼容。现有真实历史旧记录可以保留原来源局限，不回填伪造摘要；现研发未发布，新写操作要受真实语义约束。应明确 run/short action 的共同受理事实与不同效果责任，不把完整短事务改成新 AgentRun 或无必要 receipt 版本层。
+
+### 61.3 CA10 / RP09：方向持久效果成功、回执失败后的重传，产生不同裁决来源
+
+第二个独立方向作品/会话，以同形实际 source/author action，**仅在隔离测试库用 BEFORE INSERT trigger 拒绝 choose_candidate 的 receipt 写入**。真实 Gateway/AdoptionRepo 已提交记忆/Mutation 后 Channel 记 receipt 时触发 Exqlite.Error，Channel 进程实际退出（probe v2 unlink/monitor 捕获 DOWN），未收到 success ACK。无测试专用产品 hook。即时回读1 CONFIRMED WORK_DIRECTION、1 Mutation、0 receipt、0子 TurnResult、0 DecisionTrace；恢复前真实效果已存在。
+
+移除隔离库 trigger、重新 join 同 scope、完整重传原动作。实际 accepted，记忆/Mutation 仍各1条，新增1 receipt/1子 TurnResult；**记忆实际 tag decision:ad_mwxwrd00_8，恢复后子结果及 receipt 的 adoption_decision_id=ad_mwxwrd0a_c**。immutable 备份核实前后均同一 memory.id/source_id/mutation.id，来源裁决不同；没有第二次实际记忆写入。这是 CA07 同类效果-回执交付非同事务缺口在方向入口的实证，区别于正文追加重复；现方向去重保护真实生效，问题是恢复后新裁决并非原实际持久效果的来源。根因 DialogueGateway.persist_direction_adoption 返回 :ok 而非实际 effect receipt，现 direction_mutation_exists?(work,candidate) 仅返回存在性；调用者仍生成另一个 AdoptionDecision、hint/trace 与子结果。不能把“没写第二份记忆”当成同一次作者动作完整恢复。
+
+正常与故障恢复两组真实结果都没有可查询的 DecisionTrace（0行）；candidate_trace_summary:639–648 无 trace_ref，turn_result_ref 指原 source turn，实际子结果 id 不同；candidate_turn_result:547–575 的 truthfulness.production_write_performed=false、未给实际 mutation/memory ref，而真实记忆已写。**方向治理记忆是否属于 production_write 的精确语义须与 AU09/ADR-0030/VS-04 分责核定，不单凭布尔值判 canon 写入错误**；无论如何真实受理/记忆写入与可见回执要可追溯，不能靠方向标签、合成 adopted:dir 或新 decision id 替代实际已提交事实。另有 generic projection_hints.character_list（§58 同类），与方向记忆/实际刷新消费者须对照。不重复新建 trace 或 memory schema，复用现实际 mutation/source/receipt/StateTrace/Interaction，失败按真实效果恢复；不以补齐字符串 ref 冒充完整回放。
+
+后续仍需核正常方向多候选/合法高风险确认来源与处置、历史会话/工作级方向作用域、同 key 真实并发、废弃后重复动作、所有可用动作实际 producer/默认 Gateway accepted 分支及 trace/Why 实际 readback；本次未执行全部普通动作，不把默认 accepted 代码本身当真实可达错误。原 AU09 Tauri PASS、cross-work driver 残余、召回/废弃证据保持原范围。
+
+### 61.4 B91 与非采纳确认：当前已实现的正确机制及原余项
+
+前一轮记载 B91 §13.5 的待核项不能忽略后续已实施 §13.6/13.7。当前原任务明确：
+- 实际预算动作身份绑定 run_id+当前已停止轮的真实起始 event sequence+action type；AgentRunRecoveryPolicy.budget_action/validate_budget_action:12–100 校验当前停等、round anchor、动作来源/键/target/ActionValidator；AgentRunServer:470–535 检 work/session/run、已消费 receipt、awaiting_author、stale_waiting 和预算/范围缺口，再走原单步/选步/标准继续事务。
+- AgentRunService.author_budget_action:728–770 先读同 scope receipt、同语义重传回原受理及当前状态、错语义拒绝；Channel.lookup_author_action_receipt 不为预算动作回退本地旧 ledger。已实现的跨轮拒绝、receipt 与 grant/新轮起点共同提交不是新的 R08 缺陷。
+- 实际复跑 workspace_channel_steer_binding_test.exs 中预算连续零执行单位的三轮测试：真实 Channel/Server/SQLite、SQL receipt 拒写 rollback、同 key 重传/异 payload/旧未受理轮拒绝、双连接仅一次新轮授权、2条 receipt/3个轮开始；现正确机制保留。B91 §13.7 原 D5 native-04 14/14（同 bounded run、1→19、units3/provider3/tools2/steps5/replans0）是原范围历史实际证据，本轮没有重新跑 Tauri。
+- 现 B71 workspace_channel_confirmation_acceptance_test.exs 13项实际验证含双连接同一非采纳确认只一 receipt/run/Provider、confirm/reject 原子竞争、receipt/作者决定写失败回滚、离线原源关闭、零 Provider 拒绝及 Why/source/child/原作者字节与当前运行绑定。当前复验通过，不能把 §61.1 采纳确认缺口说成整个确认框架失效。
+- B91 CP2/CP3 的 durable 续行剩余消费者、逐轮实际逻辑步/物理尝试与 UI/Why/Replay、原真正页面/实模验收仍未完成。当前专项未遍历所有 live/durable 预算命令、故障和 source/terminal 状态；B91 原责任不扩大为 R08 全部依赖或重复立项。§56 steer outbox 版本丢失与本轮正确 budget anchor 是不同入口，不能互相代签。
+
+### 61.5 文件与原任务义务对账
+
+从原413源码/90 union 对照本轮14路径，全部 SHA 与原机械基线相同（8 I、6 R，已登记文件不重复计新增）。本次限定核查如下，不宣称全部函数和分支已完成：
+
+| 实际路径 | 分类 | 本轮核查与余项 |
+|---|---|---|
+| web/channels/workspace_channel.ex | I | :1943–2123/:2283/:2383/:3023+ 采纳/非采纳确认、普通动作、预算查回与缓存来源；AC01/CA09/10，其它动作/广播/读取全分支继续 |
+| application/adoption_workflow.ex | I | :70–106/:391–402/:447/:1675+ 行为开闭/pending/gate；真实相反终态，重开/其它采用/真实效果事务待核 |
+| application/dialogue_gateway.ex | I | :132–198/:216–272/:273–336/:547–648 方向、普通取消和默认动作；真实 memory/receipt 缺口、其它真实来源待核 |
+| application/action_validator.ex | R | :13–124 实际 action/source/ref/expiry/disabled/方向资格；首次正确、查回先于验证，全部合法来源与边界继续 |
+| application/action_idempotency_service.ex | R | :133–164/:385–401 legacy vs v2/current producer，原 §55/59/60；真实 fault/replay/普通效果 receipt 与运行查回继续 |
+| application/action_idempotency_ledger.ex | R | :20–60/:155–205 payload-only 与 full semantic digest/key；当前 short action 的语义差异，不能新建账 |
+| persistence/author_action_receipt_repo.ex | R | 现 record/record_strict/get_by_behavior 真实消费者，采纳 confirm/reject behavior_ref=nil；业务效果/行为消费同责设计待核 |
+| application/author_action_confirmation.ex | I | 现 source/plan/dispatch 与 child owner，原 B71 真实专项正证；不得重复实现，适用采纳非run的边界另核 |
+| application/author_action_admission.ex | I | :54–104 持久唯一 source 与原子受理计划，原 §55/B71；各短动作事实与 run 受理差异继续 |
+| application/agent_run_service.ex | R | :728–770 当前预算 receipt/scope 与真实 Server owner，B91 正证；其它 runtime/恢复仍核 |
+| application/agent_run_server.ex | I | :470–535 budget authorize 与原 txn owner，现测试正证；全模式/round/recovery 未代签 |
+| application/agent_run_recovery_policy.ex | R | :12–100 actual round/action binding；原 B91 residual 继续 |
+| application/work_session_service.ex | I | :54/:154–209/:376 实际 persisted source/pending/restore 与共享 B46；历史/行为/结果 scope 资格继续 |
+| persistence/adoption_repository.ex | I | :505–514 direction mutation exists、现真实记忆/正文持久化；CA10 正反证，原 CA07/§58/其它效果事务继续 |
+
+设计原任务：VS00L §16.10/11/14、UA01 F2、ADR0008/VS04、AU09-work-direction-memory-recall、B46/B71/B91 §13.5–13.7 与 AU07；原 R08 B87 范围按原 §43.3 保持。现已证共同机制差异，不等于要统一所有业务为一个写入事务或一个运行对象；具体义务须按现 owner 合并裁决。原254设计/270任务/90后端及反向/19前端/2Rust与验证资产仍未全量核定；仍需推进各真实 run-owned trace/回放、实际前端/协议/历史与任务验证全集。保持未核集合，不能以本批14路径或已有发现数算完成百分比。
+
+### 61.6 实际验证与证据
+
+本轮独立 regression-db，从 umbrella 根复跑9个原测试文件：domain confirmation_binding/behavior_state 41/0；application agent_run_budget/au09_work_direction 11/0；web author_action_admission/confirmation_acceptance/confirmation_handoff/steer_binding/action_idempotency 44/0，合计 **96 tests, 0 failures**（seed529977）；实际 promoted job terminal exit0。真实两组确认探针/方向探针均成功输出原始事实，不代签反例。首版 confirmation probe 的 assert_push 未按 parent/phase 匹配，第二组消费了前组迟到 cancelled 消息，修正精确匹配后新 partition 复跑，不作产品反例。首版 direction fault probe 真实 Channel 因 SQL trigger 退出，同时链接将测试进程带退出；v2 unlink/monitor 捕获真实故障、在新 partition 完整恢复/回读，原日志保留。未改应用/原测试、未调用外部模型、未执行真实 Tauri/全量工程门禁、未读取作者数据。
+
+证据根 `artifacts/slice-verify/b87-r08-cross-audit-surface-06-20261127/`：baseline-head.txt SHA256 c853117a18209ceadfd3ad8ac8d6b6acf47ea530f254301571c686082d426bed；confirmation-boundary-probe-v2.exs 80d1d5e5dcf092f7bfc20b0fd0843dbd86ceb600477cceec3effa78877458b15、.log 94711d983ec722b6ffbfe9c31d1ee83c5c4e1a6172a65bcdcda56617e32dbd24、isolated-db/confirmation-boundary-results-v2.json 22ae6af583755c2e2c27a917a0e84d7ba0ec826b47b4f5e242295813aa62e828、confirmation-boundary-db-readback.json 1a3cfd8568e9d80ceea34cc89ba20c3a22b455b46bb13b8d64ea532943123575、isolated-db/confirmation-boundary-02-snapshot.sqlite3 a847bf37d122a3e53641382b6bd8b631dc33b1f861df16edc38b1a56bad92593；direction-receipt-probe-v2.exs d0d48425204b2235c0fe620d4c61f18066feb84f65c37f868d9610208bcb1fc9、.log 181b899defc3033900525f3b9936248f8d84914c001f3f7ab4d436b86e9597de、isolated-db/direction-receipt-results-v2.json e6c2d93937706dd5ff2f84c07e67fadf5eccd2ca9acc45dbb58113a0e5c6642d、direction-receipt-db-readback.json feac0e2b9e7ef3c5653a52b3416fc3701135b47530d7bcf6140186db7922beaa、isolated-db/direction-receipt-02-snapshot.sqlite3 370cd343bce4601eab574902cf90ba2bcd5b857f1bf6cee9dfb3efe85f119af5；confirmation-budget-regression.log cf12f390d3d7ff01298971894a04f3af78a4329b6cabaf17372db1df4911177c。
+
+**接续裁决：** AC01 已证实际采纳确认相反终态与过期授权消费；CA09 真实新写 payload-only 语义错配回执；CA10/RP09 方向故障恢复裁决与真实持久效果不同源，原记忆不重复正证保留。B71 非采纳与 B91 跨轮预算的现有正确机制/原余项保留。继续 §43.3 原全集未核义务及入口，优先实际 run-owned trace/回放各 profile、剩余前端/设计/任务和验证资产，不提前收口，不将孤立反例替代逐义务对账。R08 doing/NOT PASS、历史9/12、CP0/CP1 未签、CP2前不实施。
