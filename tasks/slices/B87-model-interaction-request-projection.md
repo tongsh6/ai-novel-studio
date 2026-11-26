@@ -4994,3 +4994,74 @@ UA-01 §2.2.3a 明确要求持久 TurnResult.trace_summary 包含 operation_code
 证据根 `artifacts/slice-verify/b87-r08-cross-audit-intent-01-20261127/`：baseline-head.txt SHA256 97c136146ddbcd0c26f5084fcb91865fadec03253471a736266625b4a4fb90bb；plan-revision-prefix-probe-v2.exs ef9d4886c31a7571b2c81c95b8f2ad72b64bfed2beb4f5048996f47883f79e00；对应 .log b39116d3fcaf78adacc3c378400bb93934a17b7fa4351f5b39977958c725cb3b。v1 prose profile 探针及原始输出保留（.exs d65e2998c53be8c30a94b16f17c06b4894d84eb4d176c34db708bdf59ead8227；.log 2b92d19b8faa2ab6c5466fe738ec972800cceb1d458854b970b208b2b39fb8db），以 v2 的实际修订 profile 为主证。命令 `MIX_ENV=test mix run --no-start <probe.exs>`；退出0仅表示探针完成，不是合同测试全绿。无产品/既有测试源码变更，未执行全套测试、真实 Provider 或 Tauri 验收。
 
 **接续裁决**：R08 doing / NOT PASS，历史9/12签收不变，CP0/CP1未签；JP06 已回原 T3′ 任务，JP07/CT27 继续真实消费者与证据核对。域②下一步核合法计划形状/对象/依赖/修订消费者及既有 F2 回执，随后进入域③，继续 §43 设计全集和反向入口清点；上述编号不是全量分母，不以找到缺陷代替审计闭环，CP2 前不修应用。
+
+## 49. 域②计划合同与执行转换：步骤身份、目标坐标及 F2 历史落库交叉核对（2026-11-27）
+
+基线 `fa9b7d4a7e437a2b21504183bc65a8c99c8716ef`，研发分支初始 clean。本轮仅核验 JP03/JP05/JP07，保留 §48 JP06 及 CT27 的原裁决；未修改生产代码。判据来自 B25 冻结身份规则、VS-00E §16.8 R08 前向修订、ADR-0022/0023/0025、UA-01 §2/§2.2.3a、B91 §12.9 及真实消费者，不把候选字段字典直接当冻结设计。
+
+### 49.1 JP03：已接收的计划目标未贯通多能力执行决策
+
+用同一合法 AgentPlan（先读上下文，再续写给定章节，指定 900 字），经现 `AgenticPlanDraftPlanner.plan_from_result/2` 接收，再用两个现役 flow 的 `next_step_planner/1` 在正文步 cursor=1 取实际执行决策。专用正文 flow 对照提供已完成写前使命的受控 stage_state 前置，仅用于观察决策转换；不宣称使命已在真实 DB 执行或采纳。
+
+| 已合法接收的 PlanStep 字段 | ProseDraftingWithQuality 决策 | JudgmentPlan 决策 |
+|---|---|---|
+| target_chapter_ref | 保留 chapter:11111111-1111-4111-8111-111111111111 | nil |
+| target_chapter | Harbor | nil |
+| requested_chapter_raw | Chapter two | nil |
+| authoring_intent | continuation | nil |
+| target_word_count | 900 | nil |
+
+两个实际返回均为 execute / prose_writing。静态反向消费与结果相符：`JudgmentPlan.mechanical_execute_decision` 未贯通五字段，`plan_from_decision` 也不消费它们；该 flow 后续确实构造 MicroPlan、经过 Orchestrator，再调用 TurnExecutionService，专用正文 flow 的两次转换均保留上述字段。
+
+**裁决：实际接收后执行决策字段断链，已复现。** B25/VS-00C 写作坐标及 R08 目标身份设计义务应贯通真实计划正文消费者，不因选择多能力 profile 而失效。潜在影响为错章、续写/重写效果偏离、字数及用户目标丢失；本探针没有调用返回的 step_fun，没有执行真实 writer/工具或持久化，不把潜在影响说成实际错误写入。进入 R08 CP2 的统一转换责任裁决，复用现 AgentPlan/AgentNextStepDecision/MicroPlan；不新增坐标对象或依靠下游重新解释作者原文补洞。与 §39/40/44/46 的同类目标链义务归并，不能把专用 profile 已验收的结果外推至多能力路径。
+
+### 49.2 JP05：步骤身份及依赖消费
+
+ADR-0022 决策1明确 PlanStep 为有序列表，原 `depends_on` 是可选 UI 分组提示，不批准 runtime 强制 DAG。当前真实规划提示要求依赖在消费者之前，B91 §12.9 已按实际选步依赖扩展计算/授予预算；实际 `AgentRunServer.expand_selected_steps/2`、`expand_dependencies/2`、`remaining_steps_after/2` 以 step_id 集合展开、筛选、排除，`remaining_step_options/1`、计划进度和 admitted event 亦用步骤身份。因而旧「仅 UI 提示」不能描述当前全部消费者；正确的选择/可寻址身份需要真实可解释的依赖关系，不要求另外实现 DAG solver。候选 `model-interaction/02-field-dictionary.md` 中存在且无环规则仅为辅助设计候选，不单独据此改冻结合同。
+
+独立探针同时消费现 `draft_plan_with_meta/4` 及 `plan_from_result/2`，有效工具名、合法 ProviderOutput 及同响应叙事；只改变步骤结构：
+
+| 输入 | 共享 schema | 独立起草接收 / 回执 | 内联计划接收 |
+|---|---|---|---|
+| 唯一 read → write，write 依赖 read | valid | accepted / passed | accepted |
+| 重复 step_id（两个 read） | valid | accepted / passed | accepted |
+| 依赖未定义 missing | valid | accepted / passed | accepted |
+| 前向依赖（read 依赖后续 write） | valid | accepted / passed | accepted |
+| self dependency | valid | accepted / passed | accepted |
+| 双向 cycle | valid | accepted / passed | accepted |
+
+`AgentPlan.validate_steps/2` 只核非空标识、说明及非空列表；`validate_plan_targets/2` 核能力、作者绑定而非步骤图关系。重复标识已构成真实选步/进度身份歧义；未知依赖会被恢复的集合扩展纳入但过滤回实际步骤时没有相应对象；前向/环与有序执行无法同时兑现依赖顺序。后两类为据真实消费者推导的潜在后果，本轮未调用真实选步恢复或执行工具，不宣称已观察到多授预算/乱序/遗漏执行。
+
+**裁决：现役接收层允许上述变体，步骤身份及依赖合同与真实消费者存在缺口；明确待裁决的是依赖字段当前完整业务语义。** 复用 UA-01/AgentPlan、B91 选步恢复、B26 共用接收责任，CP2 先统一生产合同及真实授权选择语义；不为旧可选提示擅自要求新拓扑调度器、DAG 状态、额外数据库或强制每步新增依赖；不重新签 B91 已验范围或自动把独立 B91 整项变成前置。
+
+### 49.3 JP03：显式 malformed target 与省略目标不可混为同一裁决
+
+同一初始 goal/version/source_ref、trigger=user_message、真实形态作者绑定 ref 的受控 run（非真实 DB 章节授权），单独变更模型 prose step 的目标字段，两入口实际同结果：
+
+| 模型提供 target_chapter_ref | 接收结果 | 有效输出目标 |
+|---|---|---|
+| 同一绑定 ref | accepted / passed | 原绑定 |
+| null | accepted / passed | 原绑定 |
+| 不同合法形态 ref | rejected（author_draft_target_mismatch） | 无 |
+| chapter:not-a-uuid | accepted / passed | 原绑定 |
+| 非 ref 文本 Harbor | accepted / passed | 原绑定 |
+
+全部结构 schema valid；不同合法形态两次受控响应仍拒绝，未获执行资格。原因：`normalize_chapter_ref` 把显式坏形态变 nil，再由 `bind_author_draft_target` 绑定真实授权；原始调用仍留在 canonical 记录，不能称原始证据被删。
+
+B25 §2.3 早期曾批准非法/空归 nil，VS-00E §16.8 R08 前向裁决明确省略允许绑定、不同 ref 拒绝；本轮确认显式坏值与省略在当前接收层合流。现结果保持作者绑定，**未证错章或权限突破**；坏形态是否必须先拒绝、是否允许安全归一须在 CP2 按当前有效设计一致性裁定，不能把不同合法形态拒收外推成坏形态也已拒收，不擅改既有合同。自由文本无绑定的坏 ref 及下游 fallback 仍需独立核证。
+
+### 49.4 JP07：F2 持久事实的历史样本核定
+
+除 §48.3 源码核验，再用 SQLite mode=ro&immutable=1 / query_only 对两份既有隔离原生验收产物只读检查（均无 WAL；未连接当前 stage 或作者 DB）：
+
+- B91 CP1b2 `b71-authoring-pending-tauri-native-b91-cp1b2-close-01`，summary 声明 HEAD f229a48e，5 条 assistant TurnResult 与 summary.turn_ids 匹配，含登记、修订、采纳、放弃、追问。三个模型相关回合的 reply_record 有真实 source_input_ref/provider_call_ref；采纳/放弃是真实动作结果，不应硬造模型调用。
+- R08 目标授权 `b71-authoring-revision-tauri-native-r08-author-target-bound-01`，summary 声明 HEAD b0b629ff，2 条 assistant TurnResult 与 summary.turn_ids 匹配，含正文及修订；均有 truthfulness，非凭空无业务事实。
+- 合计7条已持久结果，按 UA-01 §2.2.3a 的直接字段位置，trace_summary 对 operation_code/outcome_code/source_input_ref/operation_key/effect_refs 均未提供；上述部分来源在 reply_record 下、顶层 outcome/trace/业务结果及 truthfulness 分别表达真实事实。只保留字段名、作用域、来源标志、状态和原件 digest 于证据，不复制作者/模型正文。
+
+**裁决：历史实际落库证明 §48.3 的字段/承载差异不是单纯未命中源码；但历史行并非当前 HEAD 的全矩阵，也不是证明五个字段都须原样新增。** 继续按既有 Interaction、有效结果槽、真实动作回执、ProviderRun/AgentStep 及 source binding 核等价表达；域③/④/⑤/⑥ 分别核来源、产物、事务、恢复和回放。历史通过范围保留，未执行重复提交、故障注入、当前原生场景；不以这些缺字段断言幂等已经失效。
+
+### 49.5 证据与接续
+
+证据根 `artifacts/slice-verify/b87-r08-cross-audit-intent-02-20261127/`：baseline-head.txt d477ee5a1d18c05cdbf16786b558aedc8df5d94c1078bc0a7a77dad71366f6f3；plan-contract-probe-v2.exs 59eba9a6d1f1d2c6387684ca34eec1bd70e0936450d30fe135caca52d10a3d14；plan-contract-probe-v2.log 60abbffa8f9afb0ef1e7e53cfa1bfec4177754b6921710455be2e325706d08df；plan-contract-results.json 78e17ab93c05065ce87284ca364bdbfd7e1807e562d9633c1a03f59cbb3f0c48；f2-historical-receipts.json 0ca081d6f269a854a67196bb74f485f01bc104e456f86d25fbeed128742d16ea（含原 DB、summary SHA256）。v1 对照缺已完成使命前置引发 author_input_unavailable，原失败保留；v2 Elixir 探针成功，第一次后处理误从日志中的花括号解析 JSON 失败，后续从实际 JSON 根解析成功，不重跑换取结果。历史 DB 首次 mode=ro 读取未取得完整结果，改为无 WAL 的 immutable 只读后获得有效证据。无产品/现有测试源码变化，未调用真实 Provider、未执行真实工具、全量测试或 Tauri 验收。
+
+**接续裁决**：域②先将已核 JP03/05/07 证据及 JP06 原任务归属冻结，剩余 JP02/04/08、CT27 和 F2 当前持久化/回放等跨域证明继续按实际消费者承接；下一重点进入域③模型交互与响应（请求 IR → provider 映射 → native tools/响应归一与协议/语义校验 → 有效回执），同时执行 §43 的全量设计相关性和反向生产者/消费者清点。领域转换不代签域①②或 CP0/CP1，当前 R08 doing / NOT PASS、历史9/12不变，不先局部修复。
