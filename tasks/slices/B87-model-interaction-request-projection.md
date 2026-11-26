@@ -5132,3 +5132,74 @@ VS-00M §6.1 禁止缺用量伪填实测0；VS-00L §19.3 取消/失败修订明
 证据根 `artifacts/slice-verify/b87-r08-cross-audit-response-01-20261127/`：baseline-head.txt SHA256 0435844660cb498ce0473eda812b04dd60a51149ec3525b232042800c7ad7d51；stream-response-probe-v3.exs a0cc48105d2f7e9853ce98288c9e4762494a04f3eb0a2b70f4b230deb5388b37；对应 log cb7dd31f66256ea2a37ea8da9806bea5f3ab45301688369bb4d82b96ad9bb6ed；stream-response-results.json 50b8ade4c8d9252190d04ffc7fb845ed6dc764bc8d45676297656ed7aa1a2d73（19 个独立输入的真实 adapter/判断结果）；design-source-routing.json c2d880559e11bf184c4d158ee2f762e4eb878e67f7635dd56f06bf3ffe0b9595。v1 未加载已有测试 helper，v2 未按 Gateway 的真实契约绑定执行结果导致来源失败，均保留原件且不作为产品反例；v3 使用同一 Result.with_execution 取得有效结果。v3 进程成功后后处理初次未处理终端 Unicode 转义及尾部 warning，重新从原日志根解析，不重跑更换结果。全文件路由初次未兼容 JSON inventory 缺 headings，已纠正；没有排除任何路径。受控 probe 无外部 provider、真实 HTTP/作者数据/业务执行；不冒充完整工程门禁或真实页面验收。
 
 **接续裁决**：R08 doing / NOT PASS，历史9/12签收不变，CP0/CP1未签。IR03 确定性接收缺口、IR02 终结原因表示差异、IR06 成功用量未知合同冲突进入原 owner 的 CP2 设计对账，先不修应用。下一重点 IR04/05/07（原始参数、身份、三 wire 原生回执、来源、各真实响应出口），同步逐份有效条款核定及全量反向入口；B71/B82/B83/B91 等已有任务不整体并入 R08，原错误作品三轮仍排除。
+
+## 51. 域③续审：质量评审接收、原始参数与三 wire 回执、全部响应家族路由（2026-11-27）
+
+基线 `c4ac4d3162c284e001d951a5029c46aac87cf845`，研发分支初始 clean。沿 §50 IR04/05/07 与域④ QualityFinding/修订跨域责任。判据先取 VS-00L §16.9/I-ART-5/8/11、VS-00M §6/6.3/6.4、ADR-0020 I3/I5、VS-00E §7–8、质量门 §quality_finding 冻结字段（source_ref 指向实际 source_type 对象，原句和位置供作者裁决/修订）。已批准的原生 ID 可选与 canonical 重映射不当作缺陷；不恢复旧协议，不改产品。
+
+### 51.1 质量评审：现役 schema 与真实证据来源不一致
+
+现 `ProseQualityEvaluator.quality_findings_tool/0` 声明根对象及 evidence_spans 每项 additionalProperties=false；finding 对象开放附加字段，以供现 optional domain fields。与 CreativeProvider.Real 不同，实际 `parse_native_result` 先抽取 arguments.findings，再 JSON encode→repair/extract/decode，用自己的 valid_finding?/valid_evidence_spans? 校验子集，不消费实际已供应工具 schema。真实 `ProseQualityService.decorate` 用 Map.put_new 补 source_ref/source_turn_ref/source_type，因而不会覆盖模型已有同名字段。Domain QualityFinding.new 接受该字段与未核原句的证据。实际生产 TurnExecutionService.semantic_opts_from_provider_execution 连接这两个 owner，append_quality_validation 依据 service.review_status=completed 闭合 passed；本 probe 不调用该私有完成函数，不宣称已经写入实际结果事务。
+
+独立受控 probe 固定正文“他走进房间。”、真实评审任务来源 prose:actual/turn:actual，合法原句、位置与相同 gate/validator/intent；经 OpenAI Chat 实际 SSE adapter / AdapterExecution / Result.with_execution，再进实际 evaluator 和 service（注入 eventsource 与 semantic_fn，同生产职责，未联网、未启动 AgentRun/DB）：
+
+| 变化 | 现实际 schema | evaluator / service | 事实 |
+|---|---|---|---|
+| 合法 finding | valid | ok/completed | source=prose:actual、原句/句1保持 |
+| 合法空 findings | valid | ok/completed | 无 finding、proceed |
+| 根增加 undeclared_root | invalid | **ok/completed** | 根多余字段被抽取丢弃后通过 |
+| evidence span 增 undeclared_span | invalid | **ok/completed** | 非法键进入 finding |
+| 原生 content 非空 + 同工具 | valid（只校参数） | ok/completed | content 未作为质量 finding 的正文使用；额外通道裁决需核角色实际契约 |
+| 模型附加 source_ref=prose:other/source_turn_ref=turn:other | valid | **ok/completed** | 两个伪源字段原样进入 service 输出，未绑定实际 prose:actual/turn:actual |
+| evidence_spans 改成不存在的原句及第99句 | valid | **ok/completed** | 伪证据仍成为 finding，policy=adoption_review |
+| 删除必填 evidence_spans | invalid | error/unavailable | 两次注入调用后诚实未完成，policy=quality_review_unavailable |
+
+前7案均只调用一次。独立预期分别为结构闭合、模型可判断文学问题但实际正文身份/原句位置必须由应用约束；不存在的原句与句99均不属于本次单句材料，不需模型语义评分。模型可以报告未知类别（§27.7 已有作者可见通用标签裁决），不能据此强制 quality_gate_ref 枚举或误报其为缺口。额外 content 只证现接收策略，尚不将 writer 的 nil/empty 专属约束强行推广 evaluator。
+
+**裁决**：IR04 共享 schema 接收一致性和 IR05 质量发现来源/证据资格已证缺口，同原 P1/VS-00E/ADR-0020 owner 与 B87 R08 接收职责对账；§50 IR03 是传输上游独立缺口，不能代替此处角色接收修正。CP2 优先复用现 ToolArgumentSchema、现 QualityEvaluationRequest 和 ProseQualityService/QualityFinding 原 owner，区分领域允许扩展字段与应用权威字段、精确原文定位/真实来源、文学评价和严重级别。核已存在原句/偏移量辅助能力、场级归因与修订范围消费者，不新建第二质量裁判器、字符串文学评分或 finding 表，不要求模型猜内部身份；不得以“原句语义相近”替代真实原文。局部 service 反例不等同于已执行错误修订/采纳，实际 UI/持久结果/作者动作的跨域后果后核。
+
+### 51.2 IR04/07：canonical 调用身份与原生回执独立正反证
+
+纯 probe v2 直接经 `RequestIR.append_assistant_result`、`append_validation_result`、`NativeToolExchange.reject_response` 及三个真实 `Projection.project`。第一次原生 id=original-call，第二次响应含重复 original-call 和一个无原生 id 的调用。结果：
+
+- 原调用 canonical=original-call，第二次重复=original-call:2（provider_call_id=original-call），无原生 id=call_read_character（provider_call_id 显式 nil）；保留同次响应顺序与原始参数 `{ "query": "Harbor" }`。每个 canonical id 有各自 failed validation，首回执保留 retryable=true、当时 exchange limit=3/count=1，末两条 retryable=false 且无预算快照保持 null。RequestIR.validate=:ok、pending_call_ids={:ok, []}，三 wire 均成功投影。
+- 另造已明确拒收的 malformed raw `{"query":}`：Chat/Responses 可原字节表达其失败历史，Anthropic 明确 error=unrepresentable_tool_arguments(original-call)，不以空对象伪装同一请求。与现 Frozen §6.4 无损/拒绝及既有投影用例一致。未启动实际后续 Provider 交换；不代签 runtime 准入、费用/是否真的可重试。
+- 此处为 canonical/投影局部实证，不是上一轮 IR03 缺 name/call_id 的原 wire 接收反例。现役 provider-neutral 缺 id 允许 canonical 内部寻址；具体 wire 的必填字段由 adapter 负责，§50 已证 malformed Responses function_call 被删除而非明确拒收。不能把两种身份语义混用，也不为历史 raw wire 补造原 id。
+
+### 51.3 IR05：同源参数校验与原始参数的一致性
+
+AgentNarrativeSource.verify_tool_call/2 现由 JudgmentProtocol、AgenticPlanDraftPlanner、ChapterMissionService 消费。以相同 ProviderOutput 原调用 id/name/content、原 raw `{ "query": "Harbor" }`，单独改传入调用的 raw_arguments 而不改解析后的 arguments：
+
+| 接收调用变化 | verify_tool_call |
+|---|---|
+| 原样 | :ok |
+| 仅改变 raw JSON 空白 | :ok |
+| raw 改为 Other、解析 arguments 仍 Harbor | **:ok** |
+| 解析 arguments 改为 Other | error tool_call_not_bound_to_provider_output |
+
+现函数只比较解码后的传入 arguments 与从原 ProviderOutput.raw_arguments 解析的对象，不比对传入 raw 字节或 raw 与传入 arguments 的一致性。纯校验入口确实不能证明传入 raw 未改；单纯 JSON 空白改变可在语义等价层允许，但 canonical 审计的原 raw 仍须保真，不能用语义相等冒充原件相等。**裁决：来源边界仅有结构等价验证，原始参数保真验证部分缺证；矛盾 raw 的独立反例成立，但本 probe 人工注入该矛盾，未证正常 adapter/恢复链实际制造此形态。** CP2 核原调用与 canonical 的同一权威、Codec 恢复及实际三 wire/验收证据；不另建哈希事实源或给每层重复验证。
+
+### 51.4 全部现役响应家族的反向入口路由
+
+在 §43 已核9个模型调用家族基础上，重新用生产代码调用点搜索 `NativeToolExchange.run/reject_response`、JudgmentProtocol、Execution.result_fn/execute/complete；结合已读的实际调用及 parse 函数，按真实角色职责逐家归位。不以同一 Exchange.run 入口推断内层 schema 或事实来源也统一。
+
+| 家族 | 当前接收 owner / 输出模式 | 义务/现有证据处置 |
+|---|---|---|
+| 初始判断/续行 | JudgmentProtocol、JudgmentToolContract、AgentNarrativeSource；单调用 auto/分支原生正文 | §50 IR03 与 §51.3；R06/R07 局部已验，实际多调用/错目标/回执仍需贯通 |
+| 起草/修订计划（含内联） | AgenticPlanDraftPlanner/AgentPlanToolContract；NativeToolExchange 或 Judgment 内联 | §48 T3′、§49 坐标/身份、§51.3，原任务承接 |
+| 正文/角色/演化/大纲/设定候选 | CreativeProvider.Real → shared schema/ToolOutputContract / 应用 validator；submit_tentative_artifact | §43/46 产物、来源、适用字段反例；原始 content 空、refs、item/companion 边界由现 owner 按任务核；下一域④ |
+| 质量评审 | ProseQualityEvaluator → ProseQualityService / policy；report_quality_findings | §51.1 schema、来源、原句缺口；域④实际 finding/修订消费与 ADR-0020 保持独立 |
+| 章节/规划使命 | ChapterMissionService → ChapterMission.bind；NativeToolExchange、AgentNarrativeSource | §39/40/44/46 目标与材料证据；现 source 同源/章节身份、material label failure 闭合；待核完整角色/后态，不再建使命 parser |
+| 独立章节摘要 | ChapterSummaryGenerator → Domain.ChapterSummary；四栏纯文本 | R08 四栏原设计/历史反例已迁移，§46 版本与来源缺口；现 handle_completion 只匹配 content，未显式核意外 tool_calls，源码候选待独立实证 |
+| 事实盘点 | FactInventoryService → FactInventoryRequest/parse_proposal/validate_and_group；JSON 文本，显式禁止工具 | §43/46 已证非法角色/重复 ID/外壳/未接通家族，NativeToolExchange.reject_response 复用部分；VS-00G 原责任保持 |
+| 工具结果叙述 | Planner.narrate_tool_result → TurnExecutionService；纯文本/系统降级 | §46 既证 output_contract/trim 差异；现匹配 content、不核意外工具/完整来源，真实页面触发及系统/模型区分待证 |
+| 讨论 checkpoint 摘要 | TranscriptCompactionSummary.discussion / DiscussionSummary；Execution.execute 独立持久维护 | 源码明确要求 completed ProviderRun、status ok、同 pcall/prun、原 text、无工具；§45/47/R03 连续性与真实内容缺证保留，不将结构通过当文学履约 |
+| 非模型对账 | LedgerMaintenance / ledger reconcile | 原 deterministic owner，非第10个 LLM 出口，不补模型请求 |
+
+上述为响应家族级反向定位，不是每个 adapter/调用分支的全条款验收或所有生产候选文件已核。剩余设计路由（§50.5）和 §43 AST/lexical union 逐路径裁决必须继续；保留原9个家族分母，不把多 profile 合并抹去具体差异。
+
+### 51.5 证据与接续
+
+证据根 `artifacts/slice-verify/b87-r08-cross-audit-response-02-20261127/`：baseline-head.txt SHA256 695538d73dde93016b39937e24169512ebfa933d7db7d9e5f4265e5d75a36803；quality-contract-probe.exs 3ecd6f1f19db9ac1eade331f3408448efc5317fa1b5ff7a857ac4055f85488bd；.log 6293bef20c33b38cd9e7a7e88b095ca3804a1acac1ad32008426dfe4f658f808；quality-contract-results.json 64f54824b01a15f8c6075b2675fbd989c55a76853af0533d8d15d0abb019b680；ir-receipt-source-probe-v2.exs 124d9d933dffee5a92a5c5d3c0f6a2259eee90fc127fbd92ed738c69c2100a04；.log edc7d44ef62ecbe394a3cf4c5d52feeeb1a8565e1ffca2b23df054048b5167d0；ir-receipt-source-results-v2.json c7e31dfdd38d0f5168e59a8ec07511f0f2f47a2c4883d5ca46cbcd32e2998a77。首版 IR probe 错读归一后 id 的 string/atom 键，导致人为构造 nil 主体回执，原件保留不采信该 invalid_validation_result_block；v2 按真实字段纠正后取得有效闭合结果。两个有效 probe 用 `MIX_ENV=test mix run --no-start`，未联网、未改应用或既有测试、未运行全套工程/真实 UI 验收。
+
+**接续裁决**：域③首批 IR03/04/05/06 缺口与 IR07 局部正反证已落记录；余下实际响应出口和 replay/身份/预算消费按跨域继续。下一重点域④候选产物与采纳，以现 VS-02A/VS-04/ADR-0010/0019/0020/0029 和真实 assembler→pending→作者选择→采纳事务为纵切，复用 §43/46/49/51 已有反例、不重复设任务。优先核原稿身份/版本、候选内容与角色字段、实际审批效果、已证质量来源向修订的消费；同步逐份有效条款和反向生产入口裁决。R08 doing / NOT PASS、CP0/CP1 未签，历史9/12不变，CP2前不修实现；不把 B89/B90/B91 整体加入前置。
