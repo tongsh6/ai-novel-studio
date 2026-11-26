@@ -2024,8 +2024,17 @@ defmodule NovelApplication.AgentRunServer do
     %{state | observations: state.observations ++ valid}
   end
 
-  defp merge_stage_state(state, stage_state) when is_map(stage_state),
-    do: %{state | stage_state: Map.merge(state.stage_state, stage_state)}
+  defp merge_stage_state(state, stage_state) when is_map(stage_state) do
+    delta =
+      Map.drop(stage_state, [
+        :provider_call_count,
+        "provider_call_count",
+        :tool_call_count,
+        "tool_call_count"
+      ])
+
+    %{state | stage_state: Map.merge(state.stage_state, delta)}
+  end
 
   defp merge_stage_state(state, _stage_state), do: state
 

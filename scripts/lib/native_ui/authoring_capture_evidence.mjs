@@ -674,6 +674,8 @@ export function prepare(dir) {
     slice_id: ready.slice_id,
     journey: ready.journey,
     provider: ready.provider,
+    ...(ready.journey === "revision" && process.env.B91_NATIVE_MULTI_FEEDBACK === "1"
+      ? { revision_feedback_case: "transport_then_two_rejections" } : {}),
     ...(target ? { target } : {}),
     ...(visibleTarget ? { author_visible_target: visibleTarget } : {}),
     ...(preregistration?.seed ? { seed: preregistration.seed, budget: preregistration.budget } : {}),

@@ -125,7 +125,7 @@ defmodule NovelApplication.AgentRunProseContinuationTest do
     assert {:complete, decision, meta} = spec.next_step_planner.(run, 3, snapshot)
     assert decision.decision_type == :goal_satisfied
     assert "author_adopted_candidate" in decision.reason_codes
-    assert meta.provider_call_count == 0
+    refute Map.has_key?(meta, :provider_call_count)
   end
 
   test "continuation keeps supplied facts separate from linked plan and observation evidence" do
@@ -250,7 +250,7 @@ defmodule NovelApplication.AgentRunProseContinuationTest do
 
     assert {:await_author, decision, meta} = spec.next_step_planner.(run, 2, snapshot)
     assert "judgment_continuation" in decision.reason_codes
-    assert meta.provider_call_count == 1
+    refute Map.has_key?(meta, :provider_call_count)
     assert_receive {:continuation_lineage_request, request}
     refute_receive {:continuation_lineage_request, _}, 10
 

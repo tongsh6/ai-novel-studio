@@ -158,7 +158,7 @@ test("完整修订批次通过 runner 入口", async (t) => {
   const summary = JSON.parse(fs.readFileSync(path.join(dir, "summary.json"), "utf8"));
   assert.equal(summary.all_checks_passed, true);
   assert.equal(summary.slice_id, "b71-authoring-revision");
-  assert.ok(summary.checks.revision_exchange_has_exactly_two_calls);
+  assert.ok(summary.checks.revision_exchange_has_expected_calls);
   assert.equal(summary.measured.why.before, iso(9000));
   assert.equal(summary.measured.why.after, iso(11_000));
 });

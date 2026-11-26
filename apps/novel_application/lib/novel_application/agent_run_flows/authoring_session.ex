@@ -394,13 +394,13 @@ defmodule NovelApplication.AgentRunFlows.AuthoringSession do
   把较旧判断会话并入错误结果；inner 已带更新会话时保持 inner，不反向覆盖。
 
   error3 的私有会话唯一位置是 state 顶层 `judgment_transcript`（该 state 是 stage_state
-  增量，runtime 归集时合并进 `stage_state`）。其他 `stage_state` 业务字段与顶层真实
-  计数原样保留；私有会话不写 reason、不复制整个快照。
+  增量，runtime 归集时合并进 `stage_state`）。其他业务字段与 inner 本次局部诊断保留，不从旧判断合成跨操作计数。
+  私有会话不写 reason、不复制整个快照。
   """
   @spec inherit_failure({:error, term()} | {:error, term(), map()}, map()) ::
           {:error, term(), map()}
   def inherit_failure({:error, reason}, judgment),
-    do: {:error, reason, failure_state(judgment)}
+    do: {:error, reason, transcript_state(Map.get(judgment, :transcript))}
 
   def inherit_failure({:error, reason, state}, judgment) when is_map(state) do
     metadata = failure_state(judgment)
@@ -410,7 +410,6 @@ defmodule NovelApplication.AgentRunFlows.AuthoringSession do
       |> inherit_transcript(
         Map.get(state, :judgment_transcript) || Map.get(metadata, :judgment_transcript)
       )
-      |> inherit_provider_calls(Map.get(metadata, :provider_call_count, 0))
 
     {:error, reason, state}
   end
@@ -423,13 +422,6 @@ defmodule NovelApplication.AgentRunFlows.AuthoringSession do
 
   defp inherit_transcript(state, transcript),
     do: Map.put(state, :judgment_transcript, transcript)
-
-  defp inherit_provider_calls(state, provider_calls) do
-    case Map.get(state, :provider_call_count) do
-      count when is_integer(count) and count >= provider_calls -> state
-      _ -> Map.put(state, :provider_call_count, provider_calls)
-    end
-  end
 
   @spec put_transcript({:ok, map()} | map(), AuthoringTranscript.t() | nil) ::
           {:ok, map()} | map()

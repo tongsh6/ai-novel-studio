@@ -24,6 +24,47 @@ defmodule NovelApplication.AgentRunProviderSettlementTest do
   # Reuse the existing deterministic Gateway adapter and shared sandbox fixture.
   setup do: TestTranscriptCompaction.setup()
 
+  test "planning metadata does not invent or aggregate local request counts" do
+    alias NovelApplication.AgenticNextStepPlanner
+
+    assert AgenticNextStepPlanner.with_plan_meta({:complete, :decision}, nil) ==
+             {:complete, :decision, %{}}
+
+    assert AgenticNextStepPlanner.with_plan_meta(
+             {:complete, :decision, %{provider_call_count: 9, suppress_plan_event: true}},
+             %{provider_call_count: 7, summary: "plan"}
+           ) == {:complete, :decision, %{summary: "plan", suppress_plan_event: true}}
+  end
+
+  test "failure diagnostics cannot become accumulated execution state", %{
+    run: run,
+    dependency: dependency
+  } do
+    capture(fn ctx ->
+      AdapterExecution.materialize_result({:ok, Result.new("actual response")}, ctx,
+        initial_events: AdapterExecution.initial_events(ctx)
+      )
+    end)
+
+    start_run(run, fn active, _sequence, snapshot ->
+      assert {:ok, _} = execute(active, snapshot, dependency)
+
+      {:error, :actual_step_failed,
+       %{
+         provider_call_count: 99,
+         tool_call_count: 99,
+         stage_state: %{provider_call_count: 88, actual_business_fact: "preserved"}
+       }}
+    end)
+
+    assert_receive {:terminal, :run_failed}, 2_000
+    assert_usage(run, 1, 0)
+    assert {:ok, state} = AgentRunService.state(run.run_id)
+    assert state.stage_state.actual_business_fact == "preserved"
+    refute Map.has_key?(state.stage_state, :provider_call_count)
+    refute Map.has_key?(state.stage_state, :tool_call_count)
+  end
+
   test "terminal settlement ignores a contradictory result count", %{
     run: run,
     dependency: dependency

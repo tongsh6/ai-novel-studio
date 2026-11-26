@@ -259,7 +259,7 @@ function childScopeFor(source, childRunId) {
   };
 }
 
-function collectChild(dir, wire, evidence, source, action) {
+function collectChild(dir, wire, evidence, source, action, multiFeedback) {
   const window = childWindow(source, action);
   const state = completedChildState(wire, action.childRunId, window);
   const scope = childScopeFor(source, action.childRunId);
@@ -283,6 +283,8 @@ function collectChild(dir, wire, evidence, source, action) {
     records: calls.records,
     originalBody,
     findingInstruction: getIn(source.finding, ["suggested_revision", "instruction"]),
+    expectedInvalidArguments: multiFeedback ? [{}, { items: [] }] : [{}],
+    expectedTransportErrors: multiFeedback ? 1 : 0,
   });
   return {
     state,
@@ -317,7 +319,7 @@ function collectArtifact(dir, source, action, child) {
     sourceWireOriginal: source.original,
     childTurnResult: child.result,
     lastLegalResponse: child.retry.lastLegalResponse,
-    lastLegalArguments: child.retry.secondArguments,
+    lastLegalArguments: child.retry.lastLegalArguments,
     sourceFinding: source.finding,
     actionPayload: get(action.action, "payload"),
     sourceTurnId: source.sourceTurnId,
@@ -537,7 +539,10 @@ export function verifyRevisionBatch(dir) {
     records: evidence.llmRecords,
   });
   const action = collectAction(evidence.wire, source);
-  const child = collectChild(dir, evidence.wire, evidence, source, action);
+  const multiFeedback = process.env.B91_NATIVE_MULTI_FEEDBACK === "1";
+  assert.equal(config.revision_feedback_case === "transport_then_two_rejections", multiFeedback,
+    "revision: frozen feedback scenario differs from requested verification");
+  const child = collectChild(dir, evidence.wire, evidence, source, action, multiFeedback);
   const artifact = collectArtifact(dir, source, action, child);
   const run = collectRun(dir, evidence.wire, source, action, child);
   const canon = collectCanon(dir, source);

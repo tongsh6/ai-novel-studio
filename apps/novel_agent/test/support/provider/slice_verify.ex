@@ -14,6 +14,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
   alias NovelAgent.Provider.StubChapterSummary
   alias NovelAgent.Provider.Usage
   alias NovelAgent.Test.Provider.SliceVerifyPendingRevision
+  alias NovelAgent.Test.Provider.SliceVerifyQualityRevision
   alias NovelAgent.Test.Support.PendingDialogueInput
   alias NovelAgent.Test.WireToolFacts
   alias NovelCommon.RequestIR
@@ -42,7 +43,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
   # B71 质量卡修订真实页面：仅测试替身读取 harness env，令当前 quality_finding 局部修订的
   # 首轮原生响应故意缺少 items；后续请求只有在同一 operation 历史里看到该调用已 failed
   # validation（provider_response_invalid）后才返回合法修订。默认关闭，且不识别 slice id/turn/时间。
-  @quality_revision_retry_env "SLICE_VERIFY_QUALITY_REVISION_RETRY"
+
   # R06 原生使命纠错验收：只有脚本显式启用时，当前使命先拒收、再依原生失败回执纠正。
   # 不设计数器，不读取 slice/turn 标记；默认仍是合法使命。
   @mission_correction_env "SLICE_VERIFY_MISSION_CORRECTION"
@@ -84,9 +85,15 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     prompt_text = prompt_text(prompt)
 
     result =
-      case author_behavior_result(prompt, prompt_text) do
-        nil -> complete_core(state, model, prompt, params, prompt_text)
-        {:ok, result} -> {:ok, result}
+      case SliceVerifyQualityRevision.transport_failure(prompt, ctx) do
+        nil ->
+          case author_behavior_result(prompt, prompt_text) do
+            nil -> complete_core(state, model, prompt, params, prompt_text)
+            {:ok, result} -> {:ok, result}
+          end
+
+        failure ->
+          failure
       end
 
     # 仅 test/support：所有分支统一留同次 prompt 字节与真实结果，author-behavior 的
@@ -608,64 +615,17 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     String.contains?(prompt, "无需代价") and String.contains?(prompt, "违反既有规则")
   end
 
-  # 首轮注入只看当前 operation scope、env 与该 operation 自己的历史；不设全局计数器，
-  # 也不按调用时间/turn/slice id 猜。源 writer/evaluator/其它任务没有质量修订段，不命中。
-  defp quality_revision_retry_invalid?(_scope, prompt) do
-    System.get_env(@quality_revision_retry_env) == "1" and
-      local_quality_revision_prompt?(prompt) and
-      not failed_quality_revision_validation?(prompt)
-  end
-
-  defp local_quality_revision_prompt?(prompt) do
-    operation = scope_operation(prompt)
-    revision = operation["revision"] || ""
-
-    operation["capability"] == "prose_writing" and operation["artifact_type"] == "prose_fragment" and
-      String.contains?(revision, "本次修订范围：局部修订") and String.contains?(revision, "原句：")
-  end
-
-  defp invalid_quality_revision_result(scope) do
+  defp invalid_quality_revision_result(scope, arguments) do
     Result.new("", usage_for(scope, ""),
       tool_calls: [
         %{
           id: "native-submit_tentative_artifact",
           name: "submit_tentative_artifact",
-          arguments: %{}
+          arguments: arguments
         }
       ]
     )
   end
-
-  # 只在最新 scope_update 之后找同 operation 的调用与 validation；更早阶段的失败不计数。
-  # 只有 canonical IR 有 block/validation 事实；普通 wire 文本请求没有此结构，不探测形状。
-  defp failed_quality_revision_validation?(%NovelCommon.RequestIR{} = prompt) do
-    history = TestProviderPrompt.current_operation_messages(prompt)
-
-    call_ids =
-      for message <- history,
-          block <- message.blocks,
-          block.type == "tool_call",
-          block.name == "submit_tentative_artifact",
-          is_binary(block.call_id),
-          do: block.call_id
-
-    Enum.any?(history, fn message ->
-      Enum.any?(message.blocks, fn
-        %{
-          type: "validation_result",
-          call_id: call_id,
-          status: "failed",
-          reason_code: "provider_response_invalid"
-        } ->
-          call_id in call_ids
-
-        _block ->
-          false
-      end)
-    end)
-  end
-
-  defp failed_quality_revision_validation?(_prompt), do: false
 
   defp response_result(prompt, prompt_text) do
     case current_specialized_tool(prompt) do
@@ -707,17 +667,19 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     # 计划/scope，不能被误认成本阶段请求。
     recognized = recognition_text(prompt, text)
 
-    if quality_revision_retry_invalid?(recognized, prompt) do
-      invalid_quality_revision_result(text)
-    else
-      content =
-        if local_quality_revision_prompt?(prompt) do
-          quality_revision_items(prompt)
-        else
-          creative_items_response(recognized, prompt)
-        end
+    case SliceVerifyQualityRevision.rejection(prompt) do
+      arguments when is_map(arguments) ->
+        invalid_quality_revision_result(text, arguments)
 
-      native_tool_result(text, "submit_tentative_artifact", content)
+      nil ->
+        content =
+          if SliceVerifyQualityRevision.matches?(prompt) do
+            quality_revision_items(prompt)
+          else
+            creative_items_response(recognized, prompt)
+          end
+
+        native_tool_result(text, "submit_tentative_artifact", content)
     end
   end
 
@@ -2730,7 +2692,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
   end
 
   defp creative_content_items(recognition, materials, brief, context) do
-    if local_quality_revision_prompt?(materials) do
+    if SliceVerifyQualityRevision.matches?(materials) do
       # B71 质量卡修订：只改 finding 命中的句段，范围外逐字节保留；不输出普通首稿。
       quality_revision_items(materials)
     else

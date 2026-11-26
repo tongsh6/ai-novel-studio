@@ -1,6 +1,6 @@
 # B91 · Agent 多轮多步执行、反馈纠错与统一预算
 
-**状态**：**doing（2026-11-26；CP0、CP1a、CP1b.1 已验；CP1b.2 统一资源账本、动作准入、累计消费、恢复投影及原生资源机制验收通过（§12.9）；CP1c 已迁真实 Gateway 归属的 NativeToolExchange 及四类消费者；已迁 JudgmentProtocol 判断及续行共用反馈政策；已迁 ExplorationPolicy 统一额度、可见续页资格与实际观察进展；已迁 FactInventory 真实反馈与明确退化分批；已迁安全传输重发与逻辑步/物理尝试归属；plan intent 降级已按实际同计划拒绝回执裁决；实际交付统计已迁同源物理事实与生产步骤归属；下一执行点为局部交换统计字段收口与 CP1c 原生闭环；CP2/CP3 及 B91 完整 DoD 未签收）**。按 [B87 §36](B87-model-interaction-request-projection.md#36-作者确认提前-b912026-11-26) 优先于 R17 缺证回验及 [B90](B90-application-formatting-capability.md)；唯一执行状态源为本文件，[NEXT](../NEXT.md) 只记录排期。旧失败与原 DoD 保持。
+**状态**：**doing（2026-11-26；CP0、CP1a、CP1b.1 已验；CP1b.2 统一资源账本、动作准入、累计消费、恢复投影及原生资源机制验收通过（§12.9）；CP1c 已迁真实 Gateway 归属的 NativeToolExchange 及四类消费者；已迁 JudgmentProtocol 判断及续行共用反馈政策；已迁 ExplorationPolicy 统一额度、可见续页资格与实际观察进展；已迁 FactInventory 真实反馈与明确退化分批；已迁安全传输重发与逻辑步/物理尝试归属；plan intent 降级已按实际同计划拒绝回执裁决；实际交付统计已迁同源物理事实与生产步骤归属；局部计数的计划/运行状态传播已退役；CP1c 最后原生综合场景待绑定实际证据；CP2/CP3 及 B91 完整 DoD 未签收）**。按 [B87 §36](B87-model-interaction-request-projection.md#36-作者确认提前-b912026-11-26) 优先于 R17 缺证回验及 [B90](B90-application-formatting-capability.md)；唯一执行状态源为本文件，[NEXT](../NEXT.md) 只记录排期。旧失败与原 DoD 保持。
 
 ## 1. 来源与作者效果
 
@@ -327,3 +327,12 @@ CP1a 限定机制验收通过：root-native-02 原生 16/16、driver/runner/bind
 - 专项 `stats-final.log` persistence5/5、application34/34。现大 settlement 测试按真实修订职责拆出 AgentRunRevisionAccountingTest；共享已存在 TestProviderFactFixtures 复用启动、实际 Gateway fixture、真实消费/交付断言，不增生产模块。初次尺寸失败修复后 Credo strict、module-size、warnings-as-errors、diff-check 通过。全量与原生证据另记。
 - 本 checkpoint 签真实交付统计的代码和反例，不宣称全部局部 exchange metadata 已清理，不代签 CP1c 原生多步综合验收、CP2/CP3/B91/R17/R08。仍需明确退役剩余局部统计与原生验收；未运行实模。
 - 最终全量 `mix-check.log` 3936/3936、ADR33/33、I-CACHE 通过。原生选择既有 `b71-authoring-pending` 确定性真实 Tauri 场景验证交付作用域与实际账本，结果以本次原生绑定与工程门禁为准；不调用实模。
+
+- CP1c C2b 提交 `8c9990c4`；原生 pending 89/89，独立 SQLite、3份持久 Interaction 与23条WS状态对账通过；工程绑定 `artifacts/slice-verify/task-completion-20261126T090339Z-66597/manifest.json` completed。
+
+### 12.17 CP1c checkpoint C2c：退役局部计数传播，受控原生多步反馈（2026-11-26）
+
+- 基线 `8c9990c4` clean/ahead17，修改前 scope `artifacts/slice-verify/b91-cp1c-final-20261126/scope.json`。真实运行与纯计划 meta 独立反例 `metadata-red.log` 15 tests/2 failures：无事实的 plan meta 默认1，错误局部自报99进入运行 stage_state。退役 AgenticNextStepPlanner.with_provider_call_meta（所有10个真实消费者迁 with_plan_meta），移除默认1及相加逻辑；运行 stage_state 不接收局部调用次数，失败继承仅继承实际 canonical 历史，不从旧判断合成 max count。保留确有独立操作、回执、诊断消费者的局部 exchange 请求统计；不再将其描述为 run 累计/实际物理账。未改变真实 grant、tool gate、计划或业务 delta。
+- `metadata-green.log` 40/40。首轮全量3938/3934，四项旧断言要求已退役的 plan meta 局部计数；同测试已有实际请求/零派发及根账本断言，保留原判据，迁为字段缺席检查；`multi-fixture.log` 30/30。
+- 原生综合场景复用 B71 实际质量发现→局部修订入口、旧目标/原文/采纳/Why/Replay 证据。受控 `B91_NATIVE_MULTI_FEEDBACK=1` 预设同一请求拒连、实际安全重发、两次不同无效参数（空 object / items=[]）后第三次合法响应。只在 test/support 提供刺激，原生 config 在执行前记录案例，验收期待不从观测数反推；既有单次拒收仍是独立有效测试案例。提取现质量修订 fixture 至 SliceVerifyQualityRevision（查重无同责现役模块），避免大 fixture 增长和 Credo 嵌套；真实 Gateway 负责派发、反馈、attempt 身份及根额度。通用 retryExchangeChecks 以预设错误序列核每次严格前缀、实际同调用拒收回执、无新增作者消息及最后合法候选；物理错误不造 assistant。新 fixture 与伪造/漏掉中间回执负例通过：`multi-stimulus-test.log` 5/5、`multi-evidence-final.log` 94/94；compile、Credo strict、module-size、diff-check 通过。
+- 最终全量、实际原生、独立 SQLite/WS/原请求核验与统一工程绑定待完成。完整 CP1c 只在实际 DoD 核定后签；CP2/CP3/B91/R17/R08 不代签。未调用实模。

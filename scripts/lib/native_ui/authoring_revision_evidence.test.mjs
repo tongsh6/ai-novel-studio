@@ -743,25 +743,25 @@ test("retryExchangeChecks 只从 assistant tool_call 与 tool validation_result 
     transcript: { messages: [{ role: "assistant", blocks: [{ type: "validation_result", status: "passed" }] }] },
     records: [],
   });
-  assert.equal(assistantValidation.checks.second_validation_is_closed, false);
+  assert.equal(assistantValidation.checks.last_validation_is_closed, false);
   const toolText = retryExchangeChecks({
     transcript: { messages: [{ role: "tool", blocks: [{ type: "text", status: "passed" }] }] },
     records: [],
   });
-  assert.equal(toolText.checks.second_validation_is_closed, false);
+  assert.equal(toolText.checks.last_validation_is_closed, false);
   const nullRecord = retryExchangeChecks({ transcript: { messages: [] }, records: [null] });
-  assert.equal(nullRecord.checks.revision_exchange_has_exactly_two_calls, false);
+  assert.equal(nullRecord.checks.revision_exchange_has_expected_calls, false);
   const assistantCall = { role: "assistant", provider_call_ref: "pcall-1", provider_run_ref: "prun-1", blocks: [{ type: "tool_call", name: "submit_tentative_artifact" }] };
   const noResponse = retryExchangeChecks({
     transcript: { messages: [assistantCall] },
     records: [{ provider_call_ref: "pcall-1" }],
   });
-  assert.equal(noResponse.checks.revision_exchange_has_exactly_two_calls, false);
+  assert.equal(noResponse.checks.revision_exchange_has_expected_calls, false);
   const nullBody = retryExchangeChecks({
     transcript: { messages: [assistantCall] },
     records: [{ provider_call_ref: "pcall-1", response: { body: null } }],
   });
-  assert.equal(nullBody.checks.revision_exchange_has_exactly_two_calls, false);
+  assert.equal(nullBody.checks.revision_exchange_has_expected_calls, false);
 });
 
 test("eventTypesAfter 接受正好落在 since 的广播", () => {
@@ -887,7 +887,7 @@ test("retryExchangeChecks 的 validation 读取只认 tool 角色的 validation_
     },
     records: [],
   });
-  assert.equal(twoToolText.checks.second_validation_is_closed, false);
+  assert.equal(twoToolText.checks.last_validation_is_closed, false);
   const twoAssistantValidation = retryExchangeChecks({
     transcript: {
       messages: [
@@ -897,7 +897,7 @@ test("retryExchangeChecks 的 validation 读取只认 tool 角色的 validation_
     },
     records: [],
   });
-  assert.equal(twoAssistantValidation.checks.second_validation_is_closed, false);
+  assert.equal(twoAssistantValidation.checks.last_validation_is_closed, false);
 });
 
 test("retryExchangeChecks 接受 JSON 字符串 arguments 且缺 validation 时关闭", () => {
@@ -916,9 +916,9 @@ test("retryExchangeChecks 接受 JSON 字符串 arguments 且缺 validation 时�
     response: { body: { tool_calls: [{ name: "submit_tentative_artifact", arguments: "{}" }] } },
   };
   const accepted = retryExchangeChecks({ transcript: { messages: [call, validation] }, records: [record] });
-  assert.equal(accepted.checks.first_response_rejected_as_provider_response_invalid, true);
+  assert.equal(accepted.checks.rejected_responses_have_expected_invalid_arguments_and_receipts, true);
   const withoutValidation = retryExchangeChecks({ transcript: { messages: [call] }, records: [record] });
-  assert.equal(withoutValidation.checks.first_response_rejected_as_provider_response_invalid, false);
+  assert.equal(withoutValidation.checks.rejected_responses_have_expected_invalid_arguments_and_receipts, false);
 });
 
 test("retryExchangeChecks 对重复 pcall 与缺 request_body/空 message 关闭", () => {
@@ -935,7 +935,7 @@ test("retryExchangeChecks 对重复 pcall 与缺 request_body/空 message 关闭
       { provider_call_ref: "pcall-1" },
     ],
   });
-  assert.equal(duplicate.checks.revision_exchange_has_exactly_two_calls, false);
+  assert.equal(duplicate.checks.revision_exchange_has_expected_calls, false);
   const noRequests = retryExchangeChecks({
     transcript: { messages: [call("pcall-1", "call-1"), call("pcall-2", "call-2")] },
     records: [
@@ -943,7 +943,7 @@ test("retryExchangeChecks 对重复 pcall 与缺 request_body/空 message 关闭
       { provider_call_ref: "pcall-2" },
     ],
   });
-  assert.equal(noRequests.checks.second_request_is_strict_first_prefix, false);
+  assert.equal(noRequests.checks.each_retry_request_preserves_strict_prefix, false);
   const nullMessage = retryExchangeChecks({
     transcript: { messages: [call("pcall-1", "call-1"), call("pcall-2", "call-2")] },
     records: [
@@ -1041,7 +1041,7 @@ test("retryExchangeChecks 在 firstRequest 缺失而 secondRequest 存在时关�
       { provider_call_ref: "pcall-2", request: { body: { messages: [] } } },
     ],
   });
-  assert.equal(result.checks.second_request_is_strict_first_prefix, false);
+  assert.equal(result.checks.each_retry_request_preserves_strict_prefix, false);
 });
 
 test("修订请求核验完整会话 Scope，调用计数保持当前 run", () => {
@@ -1164,12 +1164,12 @@ test("retryExchangeChecks 拒绝 null 或空 items 的第二响应", () => {
     },
   ];
   assert.equal(
-    retryExchangeChecks({ transcript, records }).checks.second_response_is_legal_local_revision,
+    retryExchangeChecks({ transcript, records }).checks.last_response_is_legal_local_revision,
     false,
   );
   records[1].response.body.tool_calls[0].arguments = { items: [] };
   assert.equal(
-    retryExchangeChecks({ transcript, records }).checks.second_response_is_legal_local_revision,
+    retryExchangeChecks({ transcript, records }).checks.last_response_is_legal_local_revision,
     false,
   );
 });
@@ -1441,7 +1441,7 @@ test("第二请求必须逐字携带第一轮 assistant tool_calls 与关联 val
         },
       ],
     });
-  assert.equal(run().checks.second_request_appends_only_native_result, true);
+  assert.equal(run().checks.each_retry_request_appends_only_native_result, true);
   assert.equal(
     run({
       responseCall: {
@@ -1449,40 +1449,40 @@ test("第二请求必须逐字携带第一轮 assistant tool_calls 与关联 val
         name: "submit_tentative_artifact",
         arguments: "{ }",
       },
-    }).checks.second_request_appends_only_native_result,
+    }).checks.each_retry_request_appends_only_native_result,
     false,
   );
   assert.equal(
     run({ appendedMessage: appended({ id: "call-other" }) }).checks
-      .second_request_appends_only_native_result,
+      .each_retry_request_appends_only_native_result,
     false,
   );
   assert.equal(
     run({ appendedMessage: appended({ function: { name: "other_tool", arguments: "{}" } }) }).checks
-      .second_request_appends_only_native_result,
+      .each_retry_request_appends_only_native_result,
     false,
   );
   assert.equal(
     run({ appendedMessage: appended({ function: { name: "submit_tentative_artifact", arguments: '{"fabricated":true}' } }) }).checks
-      .second_request_appends_only_native_result,
+      .each_retry_request_appends_only_native_result,
     false,
   );
   assert.equal(
     run({ failedMessage: failed({ call_id: "call-other" }) }).checks
-      .second_request_appends_only_native_result,
+      .each_retry_request_appends_only_native_result,
     false,
   );
   assert.equal(
     run({ failedMessage: failed({ status: "passed" }) }).checks
-      .second_request_appends_only_native_result,
+      .each_retry_request_appends_only_native_result,
     false,
   );
   const missingId = run({ responseCall: { name: "submit_tentative_artifact", arguments: {} } });
-  assert.equal(missingId.checks.second_request_appends_only_native_result, true);
+  assert.equal(missingId.checks.each_retry_request_appends_only_native_result, true);
   const twoCalls = appended();
   twoCalls.tool_calls.push(structuredClone(twoCalls.tool_calls[0]));
   assert.equal(
-    run({ appendedMessage: twoCalls }).checks.second_request_appends_only_native_result,
+    run({ appendedMessage: twoCalls }).checks.each_retry_request_appends_only_native_result,
     false,
   );
 });
@@ -1648,10 +1648,10 @@ test("canonical IR 重试请求按 blocks 证明第一轮 tool_call/validation �
       },
     ],
   });
-  assert.equal(result.checks.second_request_is_strict_first_prefix, true);
-  assert.equal(result.checks.second_request_appends_only_native_result, true);
+  assert.equal(result.checks.each_retry_request_preserves_strict_prefix, true);
+  assert.equal(result.checks.each_retry_request_appends_only_native_result, true);
   assert.equal(result.checks.revision_request_carries_source_bytes_and_findings, true);
-  assert.equal(result.checks.second_response_is_legal_local_revision, true);
+  assert.equal(result.checks.last_response_is_legal_local_revision, true);
 });
 
 test("R07 raw={} 的当前 provider_response_invalid 回执可证明两轮纠错", () => {
@@ -1669,10 +1669,10 @@ test("R07 raw={} 的当前 provider_response_invalid 回执可证明两轮纠错
   second.request_body.messages.at(-1).blocks[0].reason_code = "provider_response_invalid";
   const result = retryExchangeChecks({ transcript: childTranscript, records });
   assert.equal(result.measured.first_reason_code, "provider_response_invalid");
-  assert.equal(result.checks.revision_exchange_has_exactly_two_calls, true);
+  assert.equal(result.checks.revision_exchange_has_expected_calls, true);
   assert.deepEqual({
-    rejected: result.checks.first_response_rejected_as_provider_response_invalid,
-    appended: result.checks.second_request_appends_only_native_result,
+    rejected: result.checks.rejected_responses_have_expected_invalid_arguments_and_receipts,
+    appended: result.checks.each_retry_request_appends_only_native_result,
   }, { rejected: true, appended: true });
 });
 
@@ -1691,9 +1691,66 @@ test("R07 raw={} 不接受旧 invalid_items 代替当前接收合同拒收码", 
   second.request_body.messages.at(-1).blocks[0].reason_code = "invalid_items";
   const result = retryExchangeChecks({ transcript: childTranscript, records });
   assert.equal(result.measured.first_reason_code, "invalid_items");
-  assert.equal(result.checks.revision_exchange_has_exactly_two_calls, true);
+  assert.equal(result.checks.revision_exchange_has_expected_calls, true);
   assert.deepEqual({
-    rejected: result.checks.first_response_rejected_as_provider_response_invalid,
-    appended: result.checks.second_request_appends_only_native_result,
+    rejected: result.checks.rejected_responses_have_expected_invalid_arguments_and_receipts,
+    appended: result.checks.each_retry_request_appends_only_native_result,
   }, { rejected: false, appended: false });
+});
+
+test("three logical responses require both distinct rejection receipts and both strict request continuations", () => {
+  const { childTranscript } = revisionFixtureTranscripts();
+  const [first, legal] = revisionFixtureRecords().filter(
+    record => ["pcall-1", "pcall-2"].includes(record.provider_call_ref));
+  const index = childTranscript.messages.findIndex(message => message.provider_call_ref === "pcall-2");
+  const failed = structuredClone(childTranscript.messages[index]);
+  failed.provider_call_ref = "pcall-intermediate";
+  failed.provider_run_ref = "prun-intermediate";
+  failed.blocks[0].call_id = "call-intermediate";
+  failed.blocks[0].arguments = { items: [] };
+  const receipt = structuredClone(childTranscript.messages[index + 1]);
+  receipt.blocks[0].call_id = "call-intermediate";
+  receipt.blocks[0].status = "failed";
+  receipt.blocks[0].reason_code = "provider_response_invalid";
+  childTranscript.messages.splice(index, 0, failed, receipt);
+
+  const intermediate = structuredClone(legal);
+  intermediate.provider_call_ref = failed.provider_call_ref;
+  intermediate.provider_run_ref = failed.provider_run_ref;
+  intermediate.response.body.tool_calls[0].id = "call-intermediate";
+  intermediate.response.body.tool_calls[0].arguments = { items: [] };
+  legal.request_body.messages.push(structuredClone(failed), structuredClone(receipt));
+  const refusal = structuredClone(first);
+  refusal.provider_call_ref = "pcall-refused";
+  refusal.provider_run_ref = "prun-refused";
+  refusal.response = { status: "error", body: { error: { type: "connection_refused" } } };
+  const input = {
+    transcript: childTranscript,
+    records: [refusal, first, intermediate, legal],
+    expectedInvalidArguments: [{}, { items: [] }],
+    expectedTransportErrors: 1,
+  };
+  const result = retryExchangeChecks(input);
+  for (const key of [
+    "revision_exchange_has_expected_calls",
+    "rejected_responses_have_expected_invalid_arguments_and_receipts",
+    "each_retry_request_preserves_strict_prefix",
+    "each_retry_request_appends_only_native_result",
+    "last_response_is_legal_local_revision",
+    "last_validation_is_closed",
+  ]) assert.equal(result.checks[key], true, key);
+  assert.equal(result.measured.revision_call_count, 3);
+  assert.equal(result.measured.revision_physical_attempts, 4);
+  assert.equal(result.lastLegalResponse, legal);
+
+  const altered = structuredClone(input);
+  altered.records[3].request_body.messages.pop();
+  const rejected = retryExchangeChecks(altered);
+  assert.equal(rejected.checks.each_retry_request_preserves_strict_prefix, false);
+  assert.equal(rejected.checks.each_retry_request_appends_only_native_result, false);
+
+  const repeated = structuredClone(input);
+  repeated.records[2].response.body.tool_calls[0].arguments = {};
+  assert.equal(retryExchangeChecks(repeated).checks.rejected_responses_have_expected_invalid_arguments_and_receipts, false);
+  assert.equal(retryExchangeChecks({ ...input, records: input.records.slice(1) }).checks.revision_exchange_has_expected_calls, false);
 });

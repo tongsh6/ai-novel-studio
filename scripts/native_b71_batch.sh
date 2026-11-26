@@ -24,7 +24,9 @@ b71_route() {
       echo "journey=planning slice=b71-authoring-planning seed=scripts/seed_p1_chapter_draft_generation.exs quality_revision_retry=0"
       ;;
     b71-authoring-revision)
-      echo "journey=revision slice=b71-authoring-revision seed=scripts/seed_p1_prose_revision_candidate.exs quality_revision_retry=1"
+      local retry=1
+      if [[ "${B91_NATIVE_MULTI_FEEDBACK:-0}" == "1" ]]; then retry=2; fi
+      echo "journey=revision slice=b71-authoring-revision seed=scripts/seed_p1_prose_revision_candidate.exs quality_revision_retry=$retry"
       ;;
     b71-authoring-pending)
       echo "journey=pending slice=b71-authoring-pending seed=scripts/seed_b71_authoring_pending.exs quality_revision_retry=0"

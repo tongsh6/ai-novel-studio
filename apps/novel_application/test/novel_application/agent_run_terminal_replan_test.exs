@@ -58,7 +58,7 @@ defmodule NovelApplication.AgentRunTerminalReplanTest do
       assert_receive {:terminal_plan_result, {:await_author, decision, meta}}, 2_000
       assert decision.decision_type == :await_author
       assert %{plan_version: 2} = decision.plan_revision
-      assert meta.provider_call_count == 1
+      refute Map.has_key?(meta, :provider_call_count)
       assert meta.agent_plan.version == 2
 
       assert meta.judgment_transcript.messages |> Enum.take(length(prior.messages)) ==

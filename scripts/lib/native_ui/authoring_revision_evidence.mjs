@@ -306,27 +306,27 @@ function appendedValidation(appendedFact) {
   return appendedFact.toolResults.length === 1 ? appendedFact.toolResults[0] : null;
 }
 
-function exchangeShape(calls, validationBlocks, bound) {
+function exchangeShape(calls, validationBlocks, bound, expected, transportErrors) {
   return allTrue(
-    calls.length === 2,
-    validationBlocks.length === 2,
+    calls.length === expected,
+    validationBlocks.length === expected,
     calls.every((call) => call.name === "submit_tentative_artifact"),
-    new Set(calls.map((call) => call.pcall)).size === 2,
-    new Set(calls.map((call) => call.prun)).size === 2,
-    bound.map?.size === 2,
+    new Set(calls.map((call) => call.pcall)).size === expected,
+    new Set(calls.map((call) => call.prun)).size === expected,
+    bound.map?.size === expected + transportErrors,
+    bound.map && [...bound.map.values()].filter((record) => record?.response?.status === "error").length === transportErrors,
   );
 }
 
-function firstRejected(first, firstArguments, firstValidation) {
-  if (!isObject(first) || !isObject(firstArguments)) return false;
+function rejectedResponse(call, argumentsValue, validation, expectedArguments) {
+  if (!isObject(call) || !isObject(argumentsValue)) return false;
   return allTrue(
-    Object.keys(firstArguments).length === 0,
-    firstValidation?.status === "failed",
-    firstValidation?.reason_code === "provider_response_invalid",
-    firstValidation?.call_id === first.call_id,
+    sameJson(argumentsValue, expectedArguments),
+    validation?.status === "failed",
+    validation?.reason_code === "provider_response_invalid",
+    validation?.call_id === call.call_id,
   );
 }
-
 export function strictPrefix(firstRequest, secondRequest) {
   return allTrue(
     firstRequest !== null,
@@ -446,8 +446,8 @@ function itemHasRevisionBytes(item) {
   );
 }
 
-function secondItemsLegal(secondArguments) {
-  const items = list(get(secondArguments, "items"));
+function legalItems(argumentsValue) {
+  const items = list(get(argumentsValue, "items"));
   return allTrue(items.length > 0, items.every(itemHasRevisionBytes));
 }
 
@@ -456,86 +456,83 @@ function callRecordFor(bound, call) {
   return bound.map.get(call.pcall);
 }
 
-function appendedMessages(firstRequest, secondRequest) {
-  if (!firstRequest || !secondRequest) return [];
-  return secondRequest.slice(firstRequest.length);
-}
-
-function validationAt(blocks, index) {
-  return Array.isArray(blocks) ? blocks[index] : null;
-}
-
-function firstCallOf(record) {
-  const calls = responseCalls(record);
-  return Array.isArray(calls) ? calls[0] : null;
-}
-
-function requestLength(request) {
-  return Array.isArray(request) ? request.length : null;
-}
-
-// 两次原生调用只按 canonical assistant 顺序定位；返回结果供 artifact 字节核验消费。
-export function retryExchangeChecks({ transcript, sessionMessages, records, originalBody, findingInstruction }) {
-  const calls = assistantCalls(transcript);
-  const validationBlocks = validations(transcript);
-  const bound = recordByPcall(records);
-  const first = calls[0];
-  const second = calls[1];
-  const firstRecord = callRecordFor(bound, first);
-  const secondRecord = callRecordFor(bound, second);
-  const firstResponseCall = firstCallOf(firstRecord);
-  const secondResponseCall = firstCallOf(secondRecord);
-  const firstArguments = argumentObject(firstResponseCall);
-  const secondArguments = argumentObject(secondResponseCall);
-  const firstFacts = requestFacts(firstRecord);
-  const secondFacts = requestFacts(secondRecord);
-  const firstRequest = firstFacts ? firstFacts.messages : null;
-  const secondRequest = secondFacts ? secondFacts.messages : null;
-  const appended = appendedMessages(firstRequest, secondRequest);
-  const appendedFacts = firstFacts && secondFacts
-    ? secondFacts.messageFacts.slice(firstRequest.length)
-    : [];
-  const firstValidation = validationAt(validationBlocks, 0);
-  const secondValidation = validationAt(validationBlocks, 1);
-
+function responseStep(bound, calls, validationBlocks, index) {
+  const call = calls[index];
+  const record = callRecordFor(bound, call);
+  const responseCall = responseCalls(record)[0];
   return {
-    lastLegalResponse: secondRecord,
-    secondArguments,
-    checks: {
-      revision_exchange_has_exactly_two_calls: exchangeShape(calls, validationBlocks, bound),
-      first_response_rejected_as_provider_response_invalid:
-        firstRejected(first, firstArguments, firstValidation),
-      second_request_is_strict_first_prefix: strictPrefix(firstRequest, secondRequest),
-      second_request_appends_only_native_result:
-        appendedNativeResult(appendedFacts, first, firstResponseCall, secondFacts?.format),
-      second_response_is_legal_local_revision: allTrue(
-        isObject(second),
-        isObject(secondArguments),
-        secondItemsLegal(secondArguments),
-        get(secondResponseCall, "name") === "submit_tentative_artifact",
-        get(secondValidation, "status") === "passed",
-        get(secondValidation, "call_id") === get(second, "call_id"),
-      ),
-      second_validation_is_closed: allTrue(
-        get(secondValidation, "status") === "passed",
-        get(secondValidation, "call_id") === get(second, "call_id"),
-      ),
-      revision_request_carries_source_bytes_and_findings:
-        requestCarries(scopeForProviderCall(firstRecord, { messages: sessionMessages }), originalBody, findingInstruction),
-    },
-    measured: {
-      revision_call_count: calls.length,
-      revision_pcalls: calls.map((call) => call.pcall),
-      revision_pruns: calls.map((call) => call.prun),
-      first_reason_code: nullIfUndefined(get(firstValidation, "reason_code")),
-      second_status: nullIfUndefined(get(secondValidation, "status")),
-      revision_item_ids: list(get(secondArguments, "items")).map((item) => get(item, "item_id")),
-      first_request_messages: requestLength(firstRequest),
-      second_request_messages: requestLength(secondRequest),
-    },
+    call, record, responseCall,
+    arguments: argumentObject(responseCall),
+    facts: requestFacts(record),
+    validation: validationBlocks[index],
   };
 }
 
+function feedbackPair(prior, next) {
+  const previousRequest = prior.facts?.messages ?? null;
+  const nextRequest = next.facts?.messages ?? null;
+  const appended = prior.facts && next.facts
+    ? next.facts.messageFacts.slice(previousRequest.length)
+    : [];
+  return {
+    prefix: strictPrefix(previousRequest, nextRequest),
+    nativeResult: appendedNativeResult(appended, prior.call, prior.responseCall, next.facts?.format),
+  };
+}
+
+// Each logical response and feedback receipt is independently bound to the
+// actual call, with a fixed scenario expectation rather than the observed count.
+export function retryExchangeChecks({
+  transcript, sessionMessages, records, originalBody, findingInstruction,
+  expectedInvalidArguments = [{}], expectedTransportErrors = 0,
+}) {
+  const calls = assistantCalls(transcript);
+  const validationBlocks = validations(transcript);
+  const bound = recordByPcall(records);
+  const expected = expectedInvalidArguments.length + 1;
+  const steps = Array.from({ length: expected }, (_, index) =>
+    responseStep(bound, calls, validationBlocks, index));
+  const first = steps[0];
+  const last = steps.at(-1);
+  const rejected = steps.slice(0, -1);
+  const feedback = rejected.map((prior, index) => feedbackPair(prior, steps[index + 1]));
+  const lastClosed = allTrue(
+    last.validation?.status === "passed",
+    last.validation?.call_id === last.call?.call_id,
+  );
+
+  return {
+    lastLegalResponse: last.record,
+    lastLegalArguments: last.arguments,
+    checks: {
+      revision_exchange_has_expected_calls: exchangeShape(calls, validationBlocks, bound, expected, expectedTransportErrors),
+      rejected_responses_have_expected_invalid_arguments_and_receipts:
+        rejected.every((step, index) => rejectedResponse(step.call, step.arguments, step.validation, expectedInvalidArguments[index])),
+      each_retry_request_preserves_strict_prefix: feedback.every((pair) => pair.prefix),
+      each_retry_request_appends_only_native_result: feedback.every((pair) => pair.nativeResult),
+      last_response_is_legal_local_revision: allTrue(
+        isObject(last.call),
+        isObject(last.arguments),
+        legalItems(last.arguments),
+        get(last.responseCall, "name") === "submit_tentative_artifact",
+        lastClosed,
+      ),
+      last_validation_is_closed: lastClosed,
+      revision_request_carries_source_bytes_and_findings:
+        requestCarries(scopeForProviderCall(first.record, { messages: sessionMessages }), originalBody, findingInstruction),
+    },
+    measured: {
+      revision_call_count: calls.length,
+      revision_physical_attempts: bound.map?.size ?? null,
+      revision_pcalls: calls.map((call) => call.pcall),
+      revision_pruns: calls.map((call) => call.prun),
+      first_reason_code: nullIfUndefined(get(first.validation, "reason_code")),
+      last_status: nullIfUndefined(get(last.validation, "status")),
+      revision_item_ids: list(get(last.arguments, "items")).map((item) => get(item, "item_id")),
+      request_message_counts: steps.map((step) => step.facts?.messages?.length ?? null),
+    },
+  };
+}
 function pendingOf(turnResult) {
   return list(turnResult?.adoption_state?.pending);
 }

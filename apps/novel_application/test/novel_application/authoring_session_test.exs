@@ -440,7 +440,7 @@ defmodule NovelApplication.AgentRunFlows.AuthoringSessionTest do
                )
 
       assert inherited.judgment_transcript == older
-      assert inherited.provider_call_count == 1
+      refute Map.has_key?(inherited, :provider_call_count)
 
       assert {:error, :boom, inherited} =
                AuthoringSession.inherit_failure(
@@ -449,7 +449,7 @@ defmodule NovelApplication.AgentRunFlows.AuthoringSessionTest do
                )
 
       assert inherited.judgment_transcript == older
-      assert inherited.provider_call_count == 1
+      refute Map.has_key?(inherited, :provider_call_count)
     end
   end
 

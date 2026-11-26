@@ -62,6 +62,57 @@ defmodule NovelAgent.Provider.SliceVerifyQualityRevisionFixtureTest do
     assert hd(call.arguments["items"])["body"] =~ "他猛地侧身。"
   end
 
+  test "multi-step stimulus distinguishes replay from new logical correction" do
+    System.put_env(@retry_env, "2")
+
+    alias NovelAgent.Test.Provider.SliceVerifyQualityRevision
+
+    assert {:error, %{type: :connection_refused}} =
+             SliceVerifyQualityRevision.transport_failure(quality_prompt(), %{
+               owner_refs: %{attempt_index: 1}
+             })
+
+    assert SliceVerifyQualityRevision.transport_failure(quality_prompt(), %{
+             owner_refs: %{attempt_index: 2}
+           }) == nil
+
+    assert SliceVerifyQualityRevision.transport_failure(retry_prompt(), %{
+             owner_refs: %{attempt_index: 1}
+           }) == nil
+
+    assert SliceVerifyQualityRevision.transport_failure(source_writer_prompt(), %{
+             owner_refs: %{attempt_index: 1}
+           }) == nil
+
+    assert {:ok, first} = complete(quality_prompt())
+    assert [%{arguments: %{}}] = first.tool_calls
+
+    assert {:ok, second} = complete(retry_prompt())
+    assert [%{arguments: %{"items" => []}}] = second.tool_calls
+
+    second_call =
+      NovelTest.TestRequestIR.assistant("", [
+        NovelTest.TestRequestIR.tool_call(
+          "submit_tentative_artifact",
+          %{"items" => []},
+          "second-native-call"
+        )
+      ])
+
+    second_receipt =
+      NovelTest.TestRequestIR.validation(
+        "second-native-call",
+        "failed",
+        "provider_response_invalid"
+      )
+
+    assert {:ok, third} =
+             complete(quality_prompt(retry_history() ++ [second_call, second_receipt]))
+
+    assert [%{arguments: %{"items" => [item]}}] = third.tool_calls
+    refute item["body"] == @body
+  end
+
   defp complete(prompt) do
     SliceVerify.complete(%SliceVerify{}, nil, prompt, %InferenceParams{})
   end

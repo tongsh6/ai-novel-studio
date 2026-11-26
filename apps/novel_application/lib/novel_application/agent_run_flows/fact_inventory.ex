@@ -37,7 +37,7 @@ defmodule NovelApplication.AgentRunFlows.FactInventory do
         decision
         |> next_step_from_decision(spec)
         |> with_plan_cursor(Map.get(result_meta, :agent_plan_cursor, 0), result_meta)
-        |> AgenticNextStepPlanner.with_provider_call_meta(result_meta)
+        |> AgenticNextStepPlanner.with_plan_meta(result_meta)
       end
     end
   end
