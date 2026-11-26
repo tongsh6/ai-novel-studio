@@ -5273,3 +5273,70 @@ VS-04 §4/ADR-0010 的覆盖确认与 B47 每次采纳重新 gate 均按真实�
 证据根 `artifacts/slice-verify/b87-r08-cross-audit-adoption-01-20261127/`：baseline-head.txt SHA256 3542b02981a45cf3723131d1ea87d72462ca019ed4c21375923cd6186ce4a1c0；finding-selection-probe-v2.exs d0ae2f5cff0f713ac6014c2f80cedd6cae229ef738f8e7dc75b8fde64f6be47e、.log 8e50c33b2b05e01cb21defb80acbee6ac0d0b051c8dd14b5ce0ddfd0e3e9137c、finding-selection-results.json c5ec99fd58bae87a5bf033d29114d9a6393c2fe83511f06b2acfee0e424a090f；edit-adoption-gate-probe-v3.exs 52997a09190e3ea4c805ee479aec357de9a49413e6827b9860d07942e2a847fb、.log ff5a23e707bdecfa490bba5b10b9209d4af0ab8012611883e92a8c3226fad2a8、edit-adoption-gate-results.json b3696f2847a04e6db8510b0d6665316f6f7fd7206d2e7bee67210c43f9e35148。隔离库 v3 原 db/wal/shm 保留；只读 mode=ro 从 WAL 一致快照复制至 isolated-db/edit-gate-03-snapshot.sqlite3（SHA256 014d34f83d2fe16dcd666efc264e7c00d143ca6623ca067f16b5af06b9aef321），immutable 只读复核两 draft、一 APPLIED mutation。probe 首版误调 private revision_scope，v2 改为实际所选 scope 列表，日志解析定位 JSON 根；edit v1 路径断言语法错误未启动 DB，v2 隔离库用错 Mutation 查询字段（只建立夹具，未进行采纳），v3 独立分区纠正为真实 target_scope 后有效。所有原件保留，不将探针失败视为产品反例。无应用源码/既有测试修改、无外部模型、无真实 Tauri 验收/全量门禁。
 
 **接续裁决**：域④已形成 CA03/CA04 确定性反例（CA04 实际隔离持久化），CA06 字节正证及来源待裁决、CA07 故障窗口静态定位；余 CA01/02/05/08 及 CA07 按实际候选角色、逐项/整体采纳与 scope 事务继续，复用旧样本，不重复新任务。随后域⑤核真实执行与运行治理；§50.5 逐设计有效条款与 §43 反向全集仍未闭合，不把本轮首轮义务表当完整分母。R08 doing / NOT PASS、CP0/CP1 未签，历史9/12不变；本轮先不修实现，B89/B90/B91 原任务边界不变。
+
+## 53. 域④续审：采纳提交与回执恢复、角色单元、局部修订证据对账（2026-11-27）
+
+基线 `a5e8e3e0b249358e830d94b6fda1e5fc2ebffe13`，研发分支初始 clean。沿 §52 CA01/02/05/07/08；以 VS-02A §2–4、VS-04 §4、ADR-0010/0019/0020/0029/0032、VS-00M §6.2/6.3、B47 §8/现有幂等合同为判据。§16.10 的 run 动作原子受理不自动扩大为采纳实施规范，原文明确采纳仍归 AdoptionWorkflow；但同一作者采纳动作的真实写入效果、回执、来源和可恢复性不能互相矛盾，不能把同一效果再次执行。未开始 CP2 实施。
+
+### 53.1 CA07：已提交正文而回执与结果均缺失，重复作者动作实际再次写入
+
+§52.4 已定位现役 WorkspaceChannel 的真实顺序：author_action 首先查询 ActionIdempotencyService.lookup，若 miss 则执行现 ActionValidator 与 AdoptionWorkflow；成功返回后 finish_adoption_author_action 才持久记录 receipt、广播、记录 Interaction/trace。receipt 和 Interaction 记录失败分别记日志；持久 pending/read model 从 Interaction 的 pending/resolved 派生。AdoptionRepository.persist_transaction 的 Ecto.Multi 本身已真实原子提交 mutation/业务效果，但不含上述外层事实。
+
+独立隔离 probe：明确新 `NOVEL_TEST_DB_DIR`、独立 partition，启动 Repo 前断言实际 DB 路径及文件不存在；只启动 novel_persistence 与现 migrations。四个独立作品各建一章、已有正式正文、ACTIVE session 和同一追加候选及合法 accept action。开启该隔离进程内的真实 persistence 注入。通过 WorkSessionService.turn_result 从真实 Interaction 读取源结果，经真实 ActionValidator、AdoptionWorkflow.handle_adopt、AdoptionRepository.persist、实际 overwrite_reader/canon_snapshot，首次均完成一次正文追加。维护模型禁用。以是否执行现 ActionIdempotencyService.record 和 MemoryLog.record（真实后续结果）模拟提交后故障边界；重新读持久 source/receipt/pending，不使用原 socket 缓存或内存 ledger，使用同 action/idempotency key，仅改变本次投递 input_id，按现 lookup→validate→workflow 路径重试。
+
+| 首次真实写入后的持久事实 | 当前 receipt lookup / pending | 重试实际结果 | 最终 mutations / drafts / receipts |
+|---|---|---|---|
+| 业务写入 + receipt + resolved result | duplicate / false | duplicate_receipt，不调用 writer | 1 / 2 / 1 |
+| 业务写入；receipt、resolved result 都缺 | miss / true | **accepted；实际再次追加同一候选** | **2 / 3 / 0** |
+| 业务写入 + receipt，缺 resolved result | duplicate / true | duplicate_receipt，不再次写入；待采纳状态与已提交回执冲突 | 1 / 2 / 1 |
+| 业务写入 + resolved result，缺 receipt | miss / false | workflow 拒绝 pending 已不可用 | 1 / 2 / 0 |
+
+四案首次均只有一条 APPLIED mutation，且正文由“初始正文。”变为“初始正文。”加一次“  唯一一次追加。\n”。两事实均缺失时重试实际留下两条同 artifact/source 的 APPLIED mutation、两个新增场景/稿件与两次正文追加；原先正文未被覆盖。另用 mode=ro 对 WAL 一致备份再 immutable 独立回读，逐 work 确认 mutations/drafts/receipts 数与 probe 一致。receipt_only 仅证持久 pending 仍 true，不冒称已看到页面重复按钮或其他动作再次写入。result_only 的重试拒绝避免重复，但不能把拒绝冒充同一成功回执。该实验不是完整 Channel/native UI/进程强杀/断电试验，人工模拟提交后未执行外层持久步骤；源 offered action 是受控持久夹具，入口、真实 writer/reader、受理 lookup 和第二次物化均为现役实现，不伪装成已运行完整页面链。
+
+**裁决：CA07 从源码风险升级为已证实际重复写入缺口，不能由现已绿的 scoped freshness 或 receipt 去重测试代签。** 追加类效果没有旧覆盖版本变化作为天然重试拒绝条件，且 mutation 表现有 artifact/source 索引不提供此动作唯一提交不变量；现 `direction_mutation_exists?` 属方向采纳特定消费者，不能泛化为所有采纳安全。CP2 从真实采纳效果、现 AuthorActionReceipt、Mutation/StateTrace、现 Interaction 处置与实际事务 owner 对账；优先保证同一次授权对应唯一提交效果及可恢复的真实结果，不通过增加“已写过”猜测、前端禁按钮、第二回执账本或独立幂等服务修补。与 §52 CA04、§48/49 JP07/F2、B47/B43 当前机制及域⑤真实受理/恢复边界统一设计；不擅自吞并 B89/B91。未来必要证明包括普通/编辑/确认/放弃等真实动作、同键同语义/异语义、同对象并发、故障提交边界、重连回放、作者可见状态、跨作品及零重复写入；本轮只证明上述普通 append 四态。
+
+### 53.2 CA01/02/05/08：区分现已具备的机制、原反例与仍待证明的效果
+
+- `TentativeArtifactSet.adoptable_units` 是现采纳单元 owner；`AvailableActionBuilder.artifact_actions` 与 `TurnResultBuilder.unit_pending_entry/unit_payload` 均直接消费。角色主档案/规则/伏笔/style/constraint/缺位字段/伏笔回收类型已按独立候选拆单元；大纲及正文按组合型单元保留原 items。format plan 仅 accept/discard，非 format 支持现编辑动作。保留 §43 实模 N4 两份完整候选被拼接、world_setting 提示不同备选却整集合并、character_evolution 多项取首 subtype 的差异，不能用“所有 items 逐项拆分”误伤整章、多章大纲及合法区间。伴生 `ArtifactAssembler.assemble_all` 每类复用 assemble，companion 用空正文 provenance；Real/CreativeToolAdapter 先核主/伴生 ID 与输出合同。章修订独立 assemble 路径及 allow_companions=false 反例仍由原接收合同收敛，不把 assembler 的局部测试当作全链已签。
+- VS-02A §2 的 `context_refs` 字段：现 TentativeArtifactSet 声明默认 []，ArtifactAssembler 与 TurnResultBuilder 的现 pending 组装未供该字段；真实 CreativeToolAdapter.output.self_report.used_context_refs / TurnExecutionService.EvidenceUsage 校验存在，来源另有真实 ToolResult/ProviderOutput/Transcript。此为字段职责对账候选，不宣称所有来源已丢；CP2 查真实等价事实与消费者，不能因旧字段存在就盲接第二份引用账，也不能跳过作者可回查来源义务。
+- `LocalizedRevision` 的现 compose_content/replace_segments/replace_scope 对已真实选定的源片段进行纯应用，版本/hash/完整覆盖由调用者及持久事务复核；`ProseFormatting` 只变合法 CR/LF。沿设计独立判据重读 B36/B28 测试的明确字节、范围和事务不变量，复跑现测试见 §53.3。这里确立现有区间/事务能力的有效局部证据，而不是以 tests PASS 反推作者自然语言语义、N4 完整正文单位、覆盖确认入口一致性或全链已验。
+- CA08 原稿独立 tentative sibling、质量失败不得冒充通过、修订不自动递归、局部 scope 按实际 finding 及选集；保留 ADR-0020 与 P1/UA01 已验范围。§51.1 和 §52.2 的来源/选择反例是其现役前置缺口，尚未真实派发错误修订 Writer，不宣称已修改未授权正文。设计 §6.2 明确 scoped 章修订未开放质量动作；不为其合成新入口，不扩大 B90 排版范围。
+- ADR-0032 明确 source_revision_ref + StateTrace/Replay 为修订权威，PaperTrail 逻辑退役；现 tracked production lib 检索只见两处退役说明，mix.lock/config/依赖无该库引用，AdoptionRepository 实际提供 mutation/draft source_revision_ref。保留 versions 表与历史 migration 的既有数据授权边界，不用“未发布”主动删数据。§52/53 的真实回执缺口不靠恢复 PaperTrail 解决。
+
+### 53.3 当前基线局部回归
+
+在独立 `scope-test-db` 中从 umbrella 根执行 `MIX_ENV=test mix test` 指定以下 8 个原测试文件：
+
+| 文件组 | 实际结果 | 对照范围 |
+|---|---|---|
+| novel_domain：tentative_artifact_set / prose_formatting / adoption_status | 21 tests, 0 failures | 独立候选/组合单元、状态矩阵、换行计划 |
+| novel_persistence：b36_localized_revision / b36_replace_segments / b28_replace_scope / author_action_receipt_repo / b47_canon_freshness_read | 65 tests, 0 failures | 明确授权区间、不重叠/不丢/不补正文、Unicode/CRLF、错误 hash/version/跨作品/双正文输入回滚、格式不改非换行字节、真实版本与 receipt |
+
+共 86 tests，0 failures（seed 386495）。初次从子 app 运行 domain tests，在共享 config/runtime.exs 调用 NovelApplication.AutoMaintenanceConfig 时因子 app 依赖未加载失败，未执行用例；改在现 umbrella 根、独立 partition 运行成功，原日志保留。未修改测试、未改运行配置、未以该结果代签 CP0/CP1 或 R08。已有测试不覆盖所有已证反例。
+
+### 53.4 域④核心设计来源条款级首轮对账
+
+沿 §50.5 primary_route=candidate_and_adoption 的12份具体文件，核实际条款/字段与上述证据；文件级路由不是排除证据，以下为本域直接相关条款的已核结论，跨域其它条款仍保留：
+
+| 原 inventory_index / 来源 | 有效条款/角色 | 局部处置 |
+|---|---|---|
+| 54 ADR-0010 | 显式采纳边界、覆盖/权限/版本与 trace、失败回执 | §52 CA04、§53 CA07 反证；保留原 B47 |
+| 63 ADR-0019 | 7态转换、复活须经 TENTATIVE、当前 canon 仅两 accepted、维护另域 | 现 enum/状态 guard + 21 域测试与事务证据；撤采纳/复活真实入口及 trace 未验，不由矩阵绿代签 |
+| 64 ADR-0020 | I1–I10 质量只读、sibling、失败/独立调用/人工盲评 | §51/52 质量来源/选集缺口；当前已验局部保留，文学收益及真实页面不能替代 |
+| 73 ADR-0029 | 单计划、原文非换行字节、版本/实际变更、应用重算 | §43 schema 缺口，§53.3 纯/事务正反证；B90 保持独立 |
+| 76 ADR-0032 | 唯一修订权威、PaperTrail 退役、versions 保留 | 依赖/调用静态对账见 §53.2；实际 trace 恢复证据转域⑤⑥ |
+| 89 VS-00E | §7–8 finding 证据、稳定身份、修订范围/原稿，§9 失败降级，§16 scoped 等后继裁决 | §51/52/53；原 P1/UA01，不新建 scoped quality |
+| 100 VS-02A | §2–4 tentative 产物/工具事实、主/伴生与 format | §43/51/53.2；角色单元、引用职责待统一设计 |
+| 102 VS-04 | §4/4.1 target/provenance/freshness/confirmation/真实采纳失败、作者编辑 | §52/53 隔离真实反例；正确现有回滚证据保留 |
+| 166 artifact_adoption_entry.json | 必填 artifact_id/type/status/requires_adoption；payload/来源/版本 | Domain 单元→TurnResult→WorkSessionRepo 实际消费者，§52/53 pending/resolved 反例；schema 形状不能证明提交真实性 |
+| 167 author_action_result.json | received/action_status 与可选 receipt/run/source/turn，真实非 run ACK 语义 | CA07/F2 现回执故障窗口；域⑤⑥核当前运行受理及 replay，不能把 run 专属原子受理直接代替采纳 |
+| 169 candidate_direction.json | 灵感方向固定 not_adopted，不等于 artifact；真实 creative purpose gate | AvailableActionBuilder.creative_candidate?/ActionValidator 与原方向写入 owner 有现役职责；待域⑤核实际方向选择效果，不混入 artifact retry 反例 |
+| 171 enums/adoption_status.json | canonical 七态 | 对照 ADR-0019 与局部测试，不把领域 transition 等同于真实业务动作已完整接通 |
+
+上述12份直接来源已核本域关键条款，不是全文所有有效义务签收，更不把其他域的 242 份判为不适用；跨域 acceptance、运行、UI、上下文与 source trace 实际消费者须从原设计路由继续核。CA01–08 的初轮结论现在均有原 owner 与局部证据/明确缺口，剩余具体事实验证按现职责转域⑤⑥或进入 CP2 裁决前证明；域④不继续以无限新增局部反例延宕主线。
+
+### 53.5 证据与接续
+
+证据根 `artifacts/slice-verify/b87-r08-cross-audit-adoption-02-20261127/`：baseline-head.txt SHA256 a62d39e07dd0ffc724ce4c666ee018052eb6778b06fe28355608fd0d326703ac；adoption-recovery-probe.exs 5e85c5241f9b669d40af004993aded800c358cb90a9e887375888b05cd7abbc3，.log b9d33b2eaa63bae9eb830096bdebcb9a19c0f16c93f52d7ac27bf9d8eae788f0，adoption-recovery-results.json 9f39cd4022aa32aa01c71a8999ed74184bed2b53250b51801ab5e058d7c41394，adoption-recovery-db-readback.json fe6bb1688044835872b58c88902eef5bb26b57113557a498ff70b1d99a5fb195；隔离 DB/WAL 原件保留，独立一致快照 isolated-db/recovery-01-snapshot.sqlite3 SHA256 595b2a253f4c99b32187bd3f0295d084e50e0162246d04f4fbcdcb4ef63e52c2；scope-tests-root.log 212e3dff3da52314ff891aca03849711158e9c96147d963b80337f95bf171a53，早期启动失败 domain-scope-tests.log 33c7a8662d57c45caa5f56d7150cc5a2a6bcc8de8ce353cfa24b10e4378b51a6。未访问/修改作者库，无真实外部模型、无真实页面/全量工程验收；未修改应用和测试源码。
+
+**接续裁决**：域④首轮义务处置齐备，CA04/CA07 为实际持久化反例，CA03/IR05 为真实选择/来源缺口，CA05 局部回归86/0；继续域⑤执行与运行治理（GateOrder、真实权限及确认、执行单位/轮/步、预算与回执、恢复和取消、来源身份、F2 已提交效果），保留各原任务 B01/B43/B47/B89/B91 等，不因域④推进而整体并入或回签旧 PASS。同步核 §43 反向入口全集与 §50.5 有效条款，域⑥独立证据审查后统一 CP2，R08 仍 doing/NOT PASS，历史9/12，CP0/CP1未签；不提前改应用。
