@@ -127,6 +127,27 @@ defmodule NovelApplication.AgentRunBudget do
     end
   end
 
+  @doc "工具预算仅供实际工具动作准入；串行 run 内批量调用按实际需要的槽位数核定。"
+  def remaining_tool_calls(run) when is_map(run) do
+    budget = map_get(run, :budget) || %{}
+    consumed = map_get(run, :consumed_budget) || %{}
+    limit = map_get(budget, :max_tool_calls)
+    used = map_get(consumed, :tool_calls)
+    if is_integer(limit) and is_integer(used), do: max(limit - used, 0)
+  end
+
+  @spec require_tool_capacity(map(), non_neg_integer()) ::
+          :ok | {:error, {:tool_budget_exhausted, pos_integer()}}
+  def require_tool_capacity(_run, 0), do: :ok
+
+  def require_tool_capacity(run, demand) when is_integer(demand) and demand > 0 do
+    remaining = remaining_tool_calls(run)
+
+    if is_integer(remaining) and remaining >= demand,
+      do: :ok,
+      else: {:error, {:tool_budget_exhausted, demand}}
+  end
+
   @default_hard_caps %{
     max_steps: 50,
     max_tool_calls: 50,
@@ -187,41 +208,60 @@ defmodule NovelApplication.AgentRunBudget do
     end)
   end
 
+  @doc "扩额以现根授权及持久物理占用为事实，不把未知占用写成已消费。"
+  @spec authorized_expand(AgentRun.t(), [map()], term(), non_neg_integer()) ::
+          {:ok, map()} | {:error, term()}
+  def authorized_expand(%AgentRun{} = run, plan_steps, mode, required_tools \\ 0) do
+    with {:ok, usage} <- provider_usage(run.run_id, run.budget) do
+      authorized_expand(run.budget, run.consumed_budget, usage, plan_steps, mode, required_tools)
+    end
+  end
+
+  defguardp non_negative_count(value) when is_integer(value) and value >= 0
+
   @doc """
   Expand a run budget after an explicit author recovery action.
 
-  `:next_step` authorizes one more execution step (one tool call, at most two
-  provider calls); `:remaining_plan` authorizes enough worst-case cost for all
-  plan steps. Both are absolute-hard-cap checked and leave `max_replans`
-  unchanged. The returned budget carries an override marker so a later plan
+  Recovery modes retain the existing grant policy for execution and closure.
+  The actual blocked batch demand is the minimum tool grant. All grants are
+  absolute-hard-cap checked and leave `max_replans` unchanged. The returned budget carries an override marker so a later plan
   patch does not re-apply an older author step cap.
   """
   @spec authorized_expand(
+          map(),
           map(),
           map(),
           [map()],
           :next_step
           | :remaining_plan
           | {:steps, pos_integer()}
-          | {:single_step, pos_integer()}
+          | {:single_step, pos_integer()},
+          non_neg_integer()
         ) ::
           {:ok, map()} | {:error, :hard_cap_reached | :invalid_recovery_mode}
-  def authorized_expand(existing, consumed, plan_steps, mode)
-      when is_map(existing) and is_map(consumed) and is_list(plan_steps) do
+  def authorized_expand(
+        existing,
+        consumed,
+        %{consumed: actual, reserved: reserved},
+        plan_steps,
+        mode,
+        required_tools \\ 0
+      )
+      when is_map(existing) and is_map(consumed) and is_list(plan_steps) and
+             non_negative_count(actual) and non_negative_count(reserved) and
+             non_negative_count(required_tools) do
     with {:ok, {step_delta, tool_delta, provider_delta}} <- recovery_delta(plan_steps, mode) do
       steps = execution_steps_value(consumed)
       tools = consumed_value(consumed, :tool_calls)
-      providers = consumed_value(consumed, :provider_calls)
+      providers = actual + reserved
 
-      target = %{
-        max_steps: max(map_get(existing, :max_steps) || 0, steps + step_delta),
-        max_tool_calls: max(map_get(existing, :max_tool_calls) || 0, tools + tool_delta),
-        max_provider_calls:
-          max(map_get(existing, :max_provider_calls) || 0, providers + provider_delta),
-        max_replans: map_get(existing, :max_replans) || @default_hard_caps.max_replans,
-        author_budget_override: true,
-        author_budget_override_mode: recovery_mode_label(mode)
-      }
+      target =
+        expanded_grant(
+          existing,
+          mode,
+          {steps + step_delta, tools + max(tool_delta, required_tools),
+           providers + provider_delta}
+        )
 
       if within_hard_caps?(target) do
         {:ok, Map.merge(existing, target)}
@@ -231,9 +271,20 @@ defmodule NovelApplication.AgentRunBudget do
     end
   end
 
-  defp recovery_delta([], _mode), do: {:error, :invalid_recovery_mode}
+  defp expanded_grant(existing, mode, {steps, tools, providers}) do
+    %{
+      max_steps: max(map_get(existing, :max_steps) || 0, steps),
+      max_tool_calls: max(map_get(existing, :max_tool_calls) || 0, tools),
+      max_provider_calls: max(map_get(existing, :max_provider_calls) || 0, providers),
+      max_replans: map_get(existing, :max_replans) || @default_hard_caps.max_replans,
+      author_budget_override: true,
+      author_budget_override_mode: recovery_mode_label(mode)
+    }
+  end
+
   # step delta 额外 +1：执行完选中步骤后还要一次收束/完成判断。
   defp recovery_delta(_plan_steps, :next_step), do: {:ok, {2, 2, 3}}
+  defp recovery_delta([], _mode), do: {:error, :invalid_recovery_mode}
 
   defp recovery_delta(_plan_steps, {:steps, count})
        when is_integer(count) and count > 0 do

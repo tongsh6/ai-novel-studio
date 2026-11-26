@@ -1296,6 +1296,17 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
             snapshot
           )
 
+        decision_result.first_blocking_gate == :budget ->
+          NovelApplication.BlockedDecisionTrace.record(
+            frame,
+            plan,
+            decision_result,
+            run,
+            Map.get(spec, :trace_persister)
+          )
+
+          {:error, {:agent_step_blocked, tool_name(plan), :budget}}
+
         true ->
           {:ok,
            deviation_result(

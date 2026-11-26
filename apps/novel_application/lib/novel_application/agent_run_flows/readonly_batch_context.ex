@@ -237,30 +237,36 @@ defmodule NovelApplication.AgentRunFlows.ReadonlyBatchContext do
     fn run, sequence, snapshot ->
       items = readonly_items(spec, run.work_id)
 
-      results =
-        NovelApplication.AgentStepTaskSupervisor
-        |> Task.Supervisor.async_stream_nolink(items, &read_item/1,
-          ordered: true,
-          timeout: 5_000
-        )
-        |> Enum.map(&normalize_task_result/1)
-
-      Enum.each(results, &emit_batch_item(snapshot, &1))
-
-      observations =
-        results
-        |> Enum.with_index(1)
-        |> Enum.map(fn {result, index} -> observation(run, sequence, index, result) end)
-
-      {:ok,
-       %{
-         step: step(run, sequence, "readonly_batch_read"),
-         observations: observations,
-         stage_state: %{readonly_batch: results},
-         tool_call_count: length(results),
-         progress_signature: progress_signature(run, results)
-       }}
+      with :ok <- NovelApplication.AgentRunBudget.require_tool_capacity(run, length(items)) do
+        execute_batch_read(run, sequence, snapshot, items)
+      end
     end
+  end
+
+  defp execute_batch_read(run, sequence, snapshot, items) do
+    results =
+      NovelApplication.AgentStepTaskSupervisor
+      |> Task.Supervisor.async_stream_nolink(items, &read_item/1,
+        ordered: true,
+        timeout: 5_000
+      )
+      |> Enum.map(&normalize_task_result/1)
+
+    Enum.each(results, &emit_batch_item(snapshot, &1))
+
+    observations =
+      results
+      |> Enum.with_index(1)
+      |> Enum.map(fn {result, index} -> observation(run, sequence, index, result) end)
+
+    {:ok,
+     %{
+       step: step(run, sequence, "readonly_batch_read"),
+       observations: observations,
+       stage_state: %{readonly_batch: results},
+       tool_call_count: length(results),
+       progress_signature: progress_signature(run, results)
+     }}
   end
 
   defp finalize_step do

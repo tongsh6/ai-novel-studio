@@ -228,30 +228,36 @@ defmodule NovelApplication.AgentRunFlows.LedgerReconciliation do
   # 机械审读步：扫描全账面 vs 设计并物化报告（CP2b materialize；空偏离不落盘）。
   defp reconcile_step(spec) do
     fn run, sequence, _snapshot ->
-      outcome = reconcile_fn(spec).(run.work_id)
-      summary_map = reconcile_summary(outcome)
-
-      case AuxTaskBuilder.for_ledger_reconcile(%{
-             work_id: run.work_id,
-             trigger: :agent_run,
-             scanned_at_seq: Map.get(summary_map, :scanned_at_seq),
-             author_words: TurnInteractionService.author_text(Map.get(spec, :author_input), run)
-           }) do
-        {:ok, task} ->
-          summary_map = Map.put(summary_map, :authoring_task, AuthoringTask.to_map(task))
-
-          {:ok,
-           %{
-             step: step(run, sequence, "ledger_reconcile"),
-             observations: [observation(run, sequence, outcome)],
-             stage_state: %{ledger_reconcile: summary_map},
-             tool_call_count: 1,
-             progress_signature: "#{run.run_id}:ledger_reconciled"
-           }}
-
-        {:error, reason} ->
-          {:error, {:ledger_reconcile_task_invalid, reason}}
+      with :ok <- NovelApplication.AgentRunBudget.require_tool_capacity(run, 1) do
+        execute_reconciliation(run, sequence, spec)
       end
+    end
+  end
+
+  defp execute_reconciliation(run, sequence, spec) do
+    outcome = reconcile_fn(spec).(run.work_id)
+    summary_map = reconcile_summary(outcome)
+
+    case AuxTaskBuilder.for_ledger_reconcile(%{
+           work_id: run.work_id,
+           trigger: :agent_run,
+           scanned_at_seq: Map.get(summary_map, :scanned_at_seq),
+           author_words: TurnInteractionService.author_text(Map.get(spec, :author_input), run)
+         }) do
+      {:ok, task} ->
+        summary_map = Map.put(summary_map, :authoring_task, AuthoringTask.to_map(task))
+
+        {:ok,
+         %{
+           step: step(run, sequence, "ledger_reconcile"),
+           observations: [observation(run, sequence, outcome)],
+           stage_state: %{ledger_reconcile: summary_map},
+           tool_call_count: 1,
+           progress_signature: "#{run.run_id}:ledger_reconciled"
+         }}
+
+      {:error, reason} ->
+        {:error, {:ledger_reconcile_task_invalid, reason}}
     end
   end
 

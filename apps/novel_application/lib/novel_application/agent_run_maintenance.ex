@@ -18,7 +18,6 @@ defmodule NovelApplication.AgentRunMaintenance do
     TranscriptCompactionSummary
   }
 
-  alias NovelDomain.AgentRun
   alias NovelPersistence.ProviderRunLog
 
   @terminal_statuses [:completed, :cancelled, :failed]
@@ -182,9 +181,9 @@ defmodule NovelApplication.AgentRunMaintenance do
   end
 
   defp plan(view, :automatic, run) do
-    if AgentRun.budget_exhausted?(run) or not ContextPressure.maintenance_due?(run.run_id),
-      do: {:ok, :nothing_to_compact},
-      else: plan_sources(view, maintenance_options(), run)
+    if ContextPressure.maintenance_due?(run.run_id),
+      do: plan_sources(view, maintenance_options(), run),
+      else: {:ok, :nothing_to_compact}
   end
 
   defp plan(view, :explicit, run), do: plan_sources(view, [], run)

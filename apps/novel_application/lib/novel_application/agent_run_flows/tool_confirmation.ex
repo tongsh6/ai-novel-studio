@@ -76,7 +76,7 @@ defmodule NovelApplication.AgentRunFlows.ToolConfirmation do
            {decision, _behavior} <-
              ExecutionOrchestrator.decide(frame, plan,
                confirmation_binding: binding,
-               gate_context: gate_context(binding)
+               gate_context: gate_context(binding, run)
              ) do
         execute_decision_step(%{
           run: run,
@@ -400,11 +400,13 @@ defmodule NovelApplication.AgentRunFlows.ToolConfirmation do
     |> Enum.map_join(":", &to_string/1)
   end
 
-  defp gate_context(binding) do
-    %{
+  defp gate_context(binding, run) do
+    run
+    |> ExecutionOrchestrator.gate_context_for_run()
+    |> Map.merge(%{
       idempotency: %{key: binding.idempotency_key},
       behavior_resolution: :author_confirmed
-    }
+    })
   end
 
   defp put_binding_proof(turn_result, binding) do

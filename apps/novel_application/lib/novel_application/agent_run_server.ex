@@ -66,6 +66,7 @@ defmodule NovelApplication.AgentRunServer do
             current_task_ref: nil,
             current_task_pid: nil,
             current_task_kind: nil,
+            current_task_budget_block: nil,
             event_sequence: 0,
             events: [],
             observations: [],
@@ -310,17 +311,24 @@ defmodule NovelApplication.AgentRunServer do
         {:admit_provider, expected, initialized, context, source_check},
         {caller, _},
         state
-      ),
-      do:
-        {:reply,
-         AgentRunBudget.admit_provider(
-           state,
-           caller,
-           expected,
-           initialized,
-           context,
-           source_check
-         ), state}
+      ) do
+    outcome =
+      AgentRunBudget.admit_provider(state, caller, expected, initialized, context, source_check)
+
+    state =
+      case {state.current_task_kind, outcome} do
+        {:step, {:error, :provider_budget_exhausted}} ->
+          %{state | current_task_budget_block: :provider_budget_exhausted}
+
+        {:step, :ok} ->
+          %{state | current_task_budget_block: nil}
+
+        _ ->
+          state
+      end
+
+    {:reply, outcome, state}
+  end
 
   def handle_call(:author_action_receipt, _from, state) do
     {:reply, state.author_action_receipt, state}
@@ -433,7 +441,7 @@ defmodule NovelApplication.AgentRunServer do
       state.run.status != :awaiting_author ->
         {:reply, {:error, :not_awaiting_author}, state}
 
-      not AgentRun.budget_exhausted?(state.run) and not scope_checkpoint?(state) ->
+      not budget_recovery_checkpoint?(state) and not scope_checkpoint?(state) ->
         {:reply, {:error, :budget_not_exhausted}, state}
 
       match?({:selected_steps, _}, mode) ->
@@ -452,12 +460,11 @@ defmodule NovelApplication.AgentRunServer do
   defp expand_standard_recovery(state, mode) do
     plan_steps = plan_steps_from_plan(state.run.plan)
 
-    case AgentRunBudget.authorized_expand(
-           state.run.budget,
-           state.run.consumed_budget,
-           plan_steps,
-           mode
-         ) do
+    required_tools =
+      state.final_turn_result |> meta_value(:trace_summary) |> meta_value(:required_tool_calls) ||
+        0
+
+    case AgentRunBudget.authorized_expand(state.run, plan_steps, mode, required_tools) do
       {:error, reason} ->
         {:reply, {:error, reason}, state}
 
@@ -937,8 +944,7 @@ defmodule NovelApplication.AgentRunServer do
       state.current_task_ref != nil ->
         {:noreply, state}
 
-      AgentRun.budget_exhausted?(state.run) or
-          AgentRunBudget.provider_budget_exhausted?(state.run) ->
+      AgentRun.execution_scope_exhausted?(state.run) ->
         {summary, reason_codes} = budget_exhausted_outcome(state.run)
         state = settle_budget_shortfall(state, summary, reason_codes)
         {:noreply, persist_run_state(state)}
@@ -998,7 +1004,8 @@ defmodule NovelApplication.AgentRunServer do
           next_sequence: sequence + 1,
           current_task_ref: task.ref,
           current_task_pid: task.pid,
-          current_task_kind: :step
+          current_task_kind: :step,
+          current_task_budget_block: nil
       }
       |> put_run_status(:running)
       |> put_run_phase(:executing)
@@ -1111,20 +1118,39 @@ defmodule NovelApplication.AgentRunServer do
     end
   end
 
-  defp handle_step_result(state, {:error, reason, step_state}) when is_map(step_state) do
+  defp handle_step_result(state, {:error, reason, step_state} = result) when is_map(step_state) do
     state
-    |> merge_stage_state(step_state)
-    |> add_consumed_budget(step_state)
-    |> settle_run_failed(reason, ["step_failed" | failure_family_reason_codes(reason)])
+    |> receive_step_facts(result)
+    |> settle_step_error(reason)
   end
 
-  defp handle_step_result(state, {:error, reason}) do
-    settle_run_failed(state, reason, ["step_failed" | failure_family_reason_codes(reason)])
-  end
+  defp handle_step_result(state, {:error, reason}), do: settle_step_error(state, reason)
 
   defp handle_step_result(state, other) do
     handle_step_result(state, {:error, {:unexpected_step_result, other}})
   end
+
+  defp settle_step_error(state, reason) do
+    case action_budget_block(state, reason) do
+      nil ->
+        settle_run_failed(state, reason, ["step_failed" | failure_family_reason_codes(reason)])
+
+      {code, summary, required_tools} ->
+        settle_budget_shortfall(state, summary, ["budget_exhausted", code], required_tools)
+    end
+  end
+
+  # 真实 Provider 准入拒绝在 task owner 命令序记录；不从模型自报错误推测耗尽。
+  defp action_budget_block(%{current_task_budget_block: :provider_budget_exhausted}, _reason),
+    do: {"provider_budget_exhausted", "当前模型调用缺少可用额度（含未决占用），请选择继续授权或停止。", 0}
+
+  defp action_budget_block(_state, {:agent_step_blocked, _tool, :budget}),
+    do: {"tool_budget_exhausted", "当前工具动作缺少可用额度，请选择继续授权或停止。", 1}
+
+  defp action_budget_block(_state, {:tool_budget_exhausted, demand}),
+    do: {"tool_budget_exhausted", "当前批量工具动作需要 #{demand} 个调用额度，请选择继续授权或停止。", demand}
+
+  defp action_budget_block(_state, _reason), do: nil
 
   # 事务开始前的唯一收口：先归集本步 canonical 与实际预算，所有分支恰好计一次。
   # ok 的 canonical 在 :stage_state；error3 的直接 meta 本身就是本步事实，不能只读
@@ -1688,7 +1714,7 @@ defmodule NovelApplication.AgentRunServer do
       terminal?(state) or state.run.status == :awaiting_author ->
         state
 
-      AgentRun.budget_exhausted?(state.run) ->
+      AgentRun.execution_scope_exhausted?(state.run) ->
         {summary, reason_codes} = budget_exhausted_outcome(state.run)
         prepare_budget_shortfall(state, summary, reason_codes)
 
@@ -2520,9 +2546,9 @@ defmodule NovelApplication.AgentRunServer do
     |> emit(:awaiting_author, summary, reason_codes, [], %{turn_result: turn_result})
   end
 
-  defp settle_budget_shortfall(state, summary, reason_codes) do
+  defp settle_budget_shortfall(state, summary, reason_codes, required_tools \\ 0) do
     run = %{state.run | status: :awaiting_author}
-    turn_result = budget_shortfall_turn_result(run, summary)
+    turn_result = budget_shortfall_turn_result(run, summary, required_tools)
 
     prepare = fn committed, effective, _persisted ->
       next =
@@ -2546,7 +2572,7 @@ defmodule NovelApplication.AgentRunServer do
     end
   end
 
-  defp budget_shortfall_turn_result(%AgentRun{} = run, summary) do
+  defp budget_shortfall_turn_result(%AgentRun{} = run, summary, required_tools \\ 0) do
     plan_steps = plan_steps_from_plan(run.plan)
 
     %{
@@ -2558,10 +2584,11 @@ defmodule NovelApplication.AgentRunServer do
       status: "awaiting_author",
       next_action: "author_budget_recovery",
       plan_step_selection: remaining_step_options(run, plan_steps),
-      available_actions: budget_recovery_actions(run, plan_steps),
+      available_actions: budget_recovery_actions(run, plan_steps, required_tools),
       trace_summary: %{
         decision_type: :plan_budget_shortfall,
         plan_step_count: length(plan_steps),
+        required_tool_calls: required_tools,
         remaining_steps: remaining_steps(run)
       },
       truthfulness: %{
@@ -2572,7 +2599,7 @@ defmodule NovelApplication.AgentRunServer do
     }
   end
 
-  defp budget_recovery_actions(run, plan_steps) do
+  defp budget_recovery_actions(run, plan_steps, required_tools) do
     pending = max(length(plan_steps) - AgentRun.execution_steps(run), 0)
 
     selection_actions = if pending > 1, do: [budget_selection_action(run)], else: []
@@ -2581,7 +2608,7 @@ defmodule NovelApplication.AgentRunServer do
       pending
       |> budget_modes()
       |> Enum.uniq()
-      |> Enum.flat_map(&authorized_recovery_action(run, plan_steps, &1))
+      |> Enum.flat_map(&authorized_recovery_action(run, plan_steps, &1, required_tools))
 
     selection_actions ++ expansion_actions
   end
@@ -2611,8 +2638,8 @@ defmodule NovelApplication.AgentRunServer do
     end
   end
 
-  defp authorized_recovery_action(run, plan_steps, mode) do
-    case AgentRunBudget.authorized_expand(run.budget, run.consumed_budget, plan_steps, mode) do
+  defp authorized_recovery_action(run, plan_steps, mode, required_tools) do
+    case AgentRunBudget.authorized_expand(run, plan_steps, mode, required_tools) do
       {:ok, _budget} -> [budget_recovery_action(run, mode)]
       {:error, _reason} -> []
     end
@@ -2692,8 +2719,7 @@ defmodule NovelApplication.AgentRunServer do
     consumed = %{state.run.consumed_budget | execution_steps: 0}
 
     case AgentRunBudget.authorized_expand(
-           state.run.budget,
-           consumed,
+           %{state.run | consumed_budget: consumed},
            selected_steps,
            :remaining_plan
          ) do
@@ -2762,8 +2788,7 @@ defmodule NovelApplication.AgentRunServer do
       consumed = %{state.run.consumed_budget | execution_steps: 0}
 
       case AgentRunBudget.authorized_expand(
-             state.run.budget,
-             consumed,
+             %{state.run | consumed_budget: consumed},
              selected_steps,
              :remaining_plan
            ) do
@@ -2880,6 +2905,14 @@ defmodule NovelApplication.AgentRunServer do
 
   defp budget_expanded_summary({:single_step, count}),
     do: "已按你的授权只执行第 #{count} 步。"
+
+  defp budget_recovery_checkpoint?(state) do
+    case state.final_turn_result do
+      %{next_action: "author_budget_recovery"} -> true
+      %{"next_action" => "author_budget_recovery"} -> true
+      _ -> false
+    end
+  end
 
   defp scope_checkpoint?(state), do: Map.get(state.stage_state, :scope_checkpoint) == true
 

@@ -123,10 +123,8 @@ defmodule NovelApplication.ExecutionOrchestrator do
 
   @doc """
   从 AgentRun 运行态派生 gate_context（ADR-0005 gate 7 budget 的真实接线）。
-
-  agent run 的每个 tool step 在 `ExecutionOrchestrator.decide/3` 前调用本函数，
-  把 run 的真实剩余预算注入 gate；`AgentRun.budget_exhausted?/1` 为真时 budget
-  gate 会以 `recoverable_failure` 阻断，避免绕过 run 级预算重复执行。
+  只把资源投影交给实际 capability gate；Provider 的物理派发由其真实 owner 原子核准。
+  不用其它资源耗尽来阻断一个不消费该资源的工具动作。
   """
   @spec gate_context_for_run(map()) :: map()
   def gate_context_for_run(run) when is_map(run) do
@@ -137,10 +135,9 @@ defmodule NovelApplication.ExecutionOrchestrator do
       budget: %{
         remaining: %{
           steps: remaining_budget(budget, consumed, :max_steps, :execution_steps),
-          tool_calls: remaining_budget(budget, consumed, :max_tool_calls, :tool_calls),
+          tool_calls: NovelApplication.AgentRunBudget.remaining_tool_calls(run),
           provider_calls: remaining_budget(budget, consumed, :max_provider_calls, :provider_calls)
-        },
-        exhausted?: agent_run_budget_exhausted?(run)
+        }
       }
     }
 
@@ -168,22 +165,6 @@ defmodule NovelApplication.ExecutionOrchestrator do
   end
 
   defp budget_value(_map, _key), do: nil
-
-  defp agent_run_budget_exhausted?(%NovelDomain.AgentRun{} = run),
-    do: NovelDomain.AgentRun.budget_exhausted?(run)
-
-  defp agent_run_budget_exhausted?(run) when is_map(run) do
-    budget_value(run, :budget) != nil and consumed_exhausted?(run)
-  end
-
-  defp consumed_exhausted?(run) do
-    budget = Map.get(run, :budget) || %{}
-    consumed = Map.get(run, :consumed_budget) || %{}
-
-    remaining_budget(budget, consumed, :max_steps, :execution_steps) == 0 or
-      remaining_budget(budget, consumed, :max_tool_calls, :tool_calls) == 0 or
-      remaining_budget(budget, consumed, :max_provider_calls, :provider_calls) == 0
-  end
 
   # ── gate result handling ──────────────────────
 

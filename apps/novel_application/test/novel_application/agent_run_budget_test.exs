@@ -45,7 +45,13 @@ defmodule NovelApplication.AgentRunBudgetTest do
     plan = [step("context_assemble", "explore"), step("prose_writing", "act")]
 
     assert {:ok, budget} =
-             AgentRunBudget.authorized_expand(existing, consumed, plan, :next_step)
+             AgentRunBudget.authorized_expand(
+               existing,
+               consumed,
+               %{consumed: 4, reserved: 0},
+               plan,
+               :next_step
+             )
 
     assert budget.max_steps == 5
     assert budget.max_tool_calls == 2
@@ -73,7 +79,13 @@ defmodule NovelApplication.AgentRunBudgetTest do
     ]
 
     assert {:ok, budget} =
-             AgentRunBudget.authorized_expand(existing, consumed, plan, {:steps, 2})
+             AgentRunBudget.authorized_expand(
+               existing,
+               consumed,
+               %{consumed: 4, reserved: 0},
+               plan,
+               {:steps, 2}
+             )
 
     assert budget.max_steps == 4
     assert budget.max_tool_calls == 3
@@ -93,12 +105,44 @@ defmodule NovelApplication.AgentRunBudgetTest do
     ]
 
     assert {:ok, budget} =
-             AgentRunBudget.authorized_expand(existing, consumed, plan, :remaining_plan)
+             AgentRunBudget.authorized_expand(
+               existing,
+               consumed,
+               %{consumed: 4, reserved: 0},
+               plan,
+               :remaining_plan
+             )
 
     assert budget.max_steps == 8
     assert budget.max_tool_calls == 5
     assert budget.max_provider_calls == 13
     assert budget.author_budget_override == true
+  end
+
+  test "author expansion derives provider grant from actual occupancy, including hard-cap denial" do
+    existing = %{max_steps: 4, max_tool_calls: 4, max_provider_calls: 98, max_replans: 1}
+    stale = %{steps: 1, execution_steps: 1, tool_calls: 0, provider_calls: 0}
+    plan = [step("prose_writing", "act")]
+
+    assert {:ok, budget} =
+             AgentRunBudget.authorized_expand(
+               existing,
+               stale,
+               %{consumed: 96, reserved: 1},
+               plan,
+               :next_step
+             )
+
+    assert budget.max_provider_calls == 100
+
+    assert {:error, :hard_cap_reached} =
+             AgentRunBudget.authorized_expand(
+               existing,
+               stale,
+               %{consumed: 96, reserved: 2},
+               plan,
+               :next_step
+             )
   end
 
   test "authorized recovery rejects plans beyond absolute hard caps" do
@@ -107,9 +151,21 @@ defmodule NovelApplication.AgentRunBudgetTest do
     plan = for index <- 1..51, do: step("context_assemble", "explore", %{step_id: "s#{index}"})
 
     assert {:error, :hard_cap_reached} =
-             AgentRunBudget.authorized_expand(existing, consumed, plan, :remaining_plan)
+             AgentRunBudget.authorized_expand(
+               existing,
+               consumed,
+               %{consumed: 0, reserved: 0},
+               plan,
+               :remaining_plan
+             )
 
     assert {:error, :invalid_recovery_mode} =
-             AgentRunBudget.authorized_expand(existing, consumed, [], :next_step)
+             AgentRunBudget.authorized_expand(
+               existing,
+               consumed,
+               %{consumed: 0, reserved: 0},
+               [],
+               :remaining_plan
+             )
   end
 end

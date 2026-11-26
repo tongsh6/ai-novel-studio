@@ -108,7 +108,7 @@ defmodule NovelDomain.AgentRunContractTest do
       })
 
     assert run.run_mode == :bounded
-    assert AgentRun.budget_exhausted?(run)
+    assert AgentRun.execution_scope_exhausted?(run)
     refute AgentRun.interrupt_requested?(run)
     assert AgentRunPolicy.tool_allowed?(run.policy, "character_design")
     assert run.policy.max_pending_artifacts == 1
@@ -154,7 +154,7 @@ defmodule NovelDomain.AgentRunContractTest do
 
     assert AgentRun.execution_steps(run) == 1
     assert AgentRun.remaining_steps(run) == 1
-    refute AgentRun.budget_exhausted?(run)
+    refute AgentRun.execution_scope_exhausted?(run)
 
     assert {:ok, legacy_run} =
              AgentRun.new(
@@ -168,7 +168,7 @@ defmodule NovelDomain.AgentRunContractTest do
 
     assert AgentRun.execution_steps(legacy_run) == 5
     assert AgentRun.remaining_steps(legacy_run) == 0
-    assert AgentRun.budget_exhausted?(legacy_run)
+    assert AgentRun.execution_scope_exhausted?(legacy_run)
   end
 
   test "AgentRun normalizes a persisted author-action trigger without inventing fields" do

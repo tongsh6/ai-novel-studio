@@ -226,11 +226,42 @@ defmodule NovelApplication.GateOrderClosureTest do
   end
 
   describe "gate 7 budget" do
-    test "blocks when run budget is exhausted" do
-      context = %{frame: build_frame(), budget: %{exhausted?: true, remaining: %{tool_calls: 0}}}
+    test "provider exhaustion is not authority to block a tool-only action" do
+      plan =
+        build_plan(
+          proposed_actions: [build_action(target_ref: "character_roster", write_intent: :none)],
+          required_capabilities: ["character_roster"]
+        )
 
-      assert {:block, :budget, reason, _} = GateOrder.evaluate(build_plan(), nil, context)
-      assert reason =~ "budget is exhausted"
+      context = %{
+        frame: build_frame(),
+        budget: %{remaining: %{steps: 1, tool_calls: 1, provider_calls: 0}}
+      }
+
+      assert {:pass, results} = GateOrder.evaluate(plan, nil, context)
+      assert Enum.find(results, &(&1.gate == :budget)).outcome == :pass_with_note
+    end
+
+    test "tool exhaustion does not block a non-tool action" do
+      context = %{frame: build_frame(), budget: %{remaining: %{tool_calls: 0, provider_calls: 0}}}
+
+      assert {:pass, results} =
+               GateOrder.evaluate(
+                 build_plan(
+                   proposed_actions: [
+                     build_action(
+                       action_type: :clarification_request,
+                       target_ref: nil,
+                       write_intent: :none
+                     )
+                   ],
+                   required_capabilities: []
+                 ),
+                 nil,
+                 context
+               )
+
+      assert Enum.find(results, &(&1.gate == :budget)).outcome == :pass_with_note
     end
 
     test "blocks when tool call budget is exhausted for a tool action" do

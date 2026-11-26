@@ -192,7 +192,8 @@ defmodule NovelApplication.AgentRunFlows.FactInventory do
     fn run, sequence, snapshot ->
       missing_skeleton_fields = skeleton_reader(spec).(run.work_id)
 
-      with [_ | _] = materials <- material_reader(spec).(run.work_id),
+      with :ok <- NovelApplication.AgentRunBudget.require_tool_capacity(run, 1),
+           [_ | _] = materials <- material_reader(spec).(run.work_id),
            {:ok, proposal, proposal_meta} <-
              inventory_with_batch_fallback(
                materials,
@@ -248,6 +249,7 @@ defmodule NovelApplication.AgentRunFlows.FactInventory do
       else
         [] -> {:error, :fact_inventory_materials_missing}
         nil -> {:error, :fact_inventory_material_reader_missing}
+        {:error, {:tool_budget_exhausted, _}} = error -> error
         {:error, reason} -> {:error, {:fact_inventory_failed, reason}}
       end
     end

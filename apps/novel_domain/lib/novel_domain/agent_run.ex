@@ -160,11 +160,10 @@ defmodule NovelDomain.AgentRun do
     |> validate_bounded_long_run(run)
   end
 
-  @spec budget_exhausted?(t()) :: boolean()
-  def budget_exhausted?(%__MODULE__{} = run) do
+  @doc "现执行单位/重规划边界；Provider 与工具额度只在实际动作准入时判定。"
+  @spec execution_scope_exhausted?(t()) :: boolean()
+  def execution_scope_exhausted?(%__MODULE__{} = run) do
     execution_steps(run) >= run.budget.max_steps or
-      run.consumed_budget.tool_calls >= run.budget.max_tool_calls or
-      run.consumed_budget.provider_calls >= run.budget.max_provider_calls or
       run.consumed_budget.replans > run.budget.max_replans
   end
 

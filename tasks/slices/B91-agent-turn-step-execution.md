@@ -1,6 +1,6 @@
 # B91 · Agent 多轮多步执行、反馈纠错与统一预算
 
-**状态**：**doing（2026-11-26；CP0、CP1a 已验；CP1b.1 原子准入限定机制已验；CP1b.2 已迁容量读取、任务终局消费及恢复状态读取；下一执行点为动作级停止判据、扩额占用与剩余 owner 迁移，完整 CP1b.2 未签收）**。按 [B87 §36](B87-model-interaction-request-projection.md#36-作者确认提前-b912026-11-26) 优先于 R17 缺证回验及 [B90](B90-application-formatting-capability.md)；唯一执行状态源为本文件，[NEXT](../NEXT.md) 只记录排期。旧失败与原 DoD 保持。
+**状态**：**doing（2026-11-26；CP0、CP1a 已验；CP1b.1 原子准入限定机制已验；CP1b.2 已迁容量读取、任务终局消费及恢复状态读取；已迁本轮动作级 Provider/工具准入与显式扩额；下一执行点为剩余 owner 与执行单位/重规划事实闭环，完整 CP1b.2 未签收）**。按 [B87 §36](B87-model-interaction-request-projection.md#36-作者确认提前-b912026-11-26) 优先于 R17 缺证回验及 [B90](B90-application-formatting-capability.md)；唯一执行状态源为本文件，[NEXT](../NEXT.md) 只记录排期。旧失败与原 DoD 保持。
 
 ## 1. 来源与作者效果
 
@@ -214,3 +214,11 @@ CP1a 限定机制验收通过：root-native-02 原生 16/16、driver/runner/bind
 - 作者确认剩余方案开工；基线 `9285c2bb`，clean，ahead 3；修改前实际封存 `artifacts/slice-verify/b91-cp1b2-recovery-20261126/scope.json`。沿 UA-01 §6.1 与 §12.3，准入仍由 Server 命令序和原子账本决定，读取投影不授予执行权。独立 red 23 tests / 5 failures（`recovery-red.log`）：任务在途的占用与消费、失活 bounded 收口、durable 离线恢复、账本不可用、Activity 读取。未新增产品实体、表或兼容计数路径。
 - `AgentRunBudget.provider_usage/2` 从现账本一次读取 consumed/reserved，并按已存在的根 grant 派生 available（grant 缺失为未知）；`reconcile_provider_usage/1` 用同次结果投影现 run consumed。`AgentRunService` 的 live/state/reconnect/receipt/durable 恢复统一读取；失活 bounded 条件更新复用 immediate 事务核真实消费，账本不可用不提交伪收口；无进程不授予执行权、不自动派发。原终态快照在结算失败时可保留最后已知数字，读恢复后从实际账本重新投影而非伪造一次历史 checkpoint。`AgentRunState` 纯投影、Channel 和 Activity 消费同一 `provider_usage`，迁现 schema 与对应生成物；无关 author-visible 格式生成差异不保留。读取非授权、actual gate 和跨时刻生命周期仍按原 owner/CP2 核。
 - 恢复及维护专项 31/31、零警告编译、module-size 通过。账本不可用的维护旧反例现在先明确读取失败，恢复后读到实际消费2、故障时持久快照仍1。持久层移除事务内重复 miss 查询/分类，未放宽规模门槛。后续同一闭环仍包括实际动作资源准入与按真实阻塞停等、显式扩额正确计入未决占用、同步辅助调用及独立后台 owner 审计；原固定2限制归 CP1c。未调用实模，未签完整 CP1b.2/R17/R08。
+
+### 12.5 CP1b.2 执行 checkpoint：Provider/工具动作准入与作者扩额（2026-11-26）
+
+- 作者确认继续；开工基线 `71d367c3`、clean、ahead 4，修改前封存 `artifacts/slice-verify/b91-cp1b2-action-20261126/scope.json`。契约 UA-01 §6.1 与本任务 §10.4：一个资源耗尽不阻断不消费该资源的真实动作；明确作者授予才改变根 grant。实际 Gateway 原子准入拒绝仍按现 owner 命令序、同一账本裁决；工具 gate 只核实际 capability；串行 run 的批量读取在第一个真实读取前按全部需求核可用工具槽。未增表、生产实体或兼容路径。
+- 先证反例：作者扩额在 grant=1、consumed=0、reserved=1 时被旧消费判断拒绝（`expansion-red.log`，6 tests / 1 failure）；Provider=0 错拒只读工具（`gate-red.log`，37 tests / 1 failure）。撤销 Server 全局 Provider/工具耗尽停等及 Orchestrator 重复预算耗尽判定；保留执行单位与 replan 原上限，待其事实/游标分离。实际 Provider 准入拒绝、工具预算 gate 和真实批量需求不足走已有作者预算恢复面。普通模型纯回复、只读批量及零资源收束不受无关额度误阻断；盘点、台账核对、修订、确认、正文等实际入口先核工具额度或消费已有 gate。自动维护不再依赖无关工具/执行预算，真实摘要仍按既有 Provider 准入。
+- 作者扩额与动作预览按现账本 consumed+reserved 与现根授权核定；沿用原恢复策略及绝对硬帽50/50/100，未决不转消费、不释放。真实4项只读、grant=3 时不启动任何读取，作者 `:next_step` 授权按实际需求扩至4，再完整读取并结算4；无计划时允许实际预算 checkpoint 的下一步授权。未新增自动扩额；选择范围原执行单位重置问题仍待闭环。
+- 专项领域14/14、应用117/117（含实际 Gateway 准入、独立批量反例、G8 恢复与维护），零警告编译、Credo strict、module-size、diff-check 通过。首次全量 G8 测试直接终止 Server 时发生 Sandbox ownership 丢失（`mix-check.log`）；G8 目的为从已提交 canonical checkpoint 恢复而非在事务中杀进程，测试先同步核当前 task=false、awaiting_author 安全点，保留原恢复及无重放断言；单项复验1/1。全量复验结果单独记录，不用专项代签。
+- 范围限于本轮资源隔离与真实阻塞/扩额。工具效果及异常消费持久事实、执行单位与计划游标分离、replan 事实、选步恢复动作资源核定、局部交换 preflight 及剩余同步辅助调用与独立后台 owner 仍须核实；尤其原固定两次限制属于 CP1c，未解除。不得以本 checkpoint 签收完整 CP1b.2、CP1c、B91、R17/R08。未调用实模。

@@ -356,7 +356,8 @@ defmodule NovelApplication.AgentRunFlows.ProseRevisionFromFindings do
     fn run, sequence, snapshot ->
       state = stage_state(snapshot)
 
-      with source when is_map(source) <- Map.get(state, :revision_source_turn_result),
+      with :ok <- NovelApplication.AgentRunBudget.require_tool_capacity(run, 1),
+           source when is_map(source) <- Map.get(state, :revision_source_turn_result),
            %AuthorActionInput{} = action_input <- Map.get(state, :revision_action_input),
            prepared when is_map(prepared) <- Map.get(state, :revision_prepared),
            execution when is_map(execution) <- Map.get(state, :revision_execution) do
@@ -385,6 +386,7 @@ defmodule NovelApplication.AgentRunFlows.ProseRevisionFromFindings do
           snapshot
         )
       else
+        {:error, {:tool_budget_exhausted, _}} = error -> error
         other -> {:error, {:missing_revision_execution_stage_state, other}}
       end
     end

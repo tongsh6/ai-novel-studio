@@ -576,7 +576,7 @@ defmodule NovelApplication.GateOrder do
 
   defp needs_tool?(plan) do
     Enum.any?(plan.proposed_actions, fn action ->
-      is_map(action) and action[:action_type] in [:capability_invocation, :agent_run_start]
+      is_map(action) and action[:action_type] == :capability_invocation
     end)
   end
 
@@ -611,32 +611,18 @@ defmodule NovelApplication.GateOrder do
   defp budget_gate_result(order, plan, budget) do
     remaining = map_get(budget, :remaining) || %{}
     tool_calls = map_get(remaining, :tool_calls)
-    provider_calls = map_get(remaining, :provider_calls)
 
-    cond do
-      map_get(budget, :exhausted?) == true ->
-        budget_block(order, "run_budget_exhausted", "agent run budget is exhausted", remaining)
-
-      needs_tool?(plan) and is_integer(tool_calls) and tool_calls <= 0 ->
-        budget_block(
-          order,
-          "run_budget_tool_calls_exhausted",
-          "agent run tool budget is exhausted",
-          remaining
-        )
-
-      is_integer(provider_calls) and provider_calls <= 0 ->
-        budget_block(
-          order,
-          "run_budget_provider_calls_exhausted",
-          "agent run provider budget is exhausted",
-          remaining
-        )
-
-      true ->
-        GateResult.pass_with_note(:budget, order, "run_budget_remaining",
-          input_refs: %{remaining: remaining}
-        )
+    if needs_tool?(plan) and (not is_integer(tool_calls) or tool_calls <= 0) do
+      budget_block(
+        order,
+        "run_budget_tool_calls_exhausted",
+        "agent run tool budget is exhausted or unavailable",
+        remaining
+      )
+    else
+      GateResult.pass_with_note(:budget, order, "run_budget_remaining",
+        input_refs: %{remaining: remaining}
+      )
     end
   end
 

@@ -1668,7 +1668,12 @@ defmodule NovelApplication.AgentRunRuntimeTest do
     refute Map.has_key?(persisted_task.checkpoint_data, "authoring_transcript")
 
     [{pid, _}] = Registry.lookup(NovelApplication.AgentRunRegistry, run_id)
-    DynamicSupervisor.terminate_child(NovelApplication.AgentRunSupervisor, pid)
+
+    # 持久 checkpoint 可见不代表 Server 后续命令已退出；先同步到真正安全点。
+    assert %{current_task?: false, run: %{status: :awaiting_author}} =
+             NovelApplication.AgentRunServer.state(pid)
+
+    assert :ok = DynamicSupervisor.terminate_child(NovelApplication.AgentRunSupervisor, pid)
 
     assert {:ok, [recovered]} = AgentRunService.recover_durable("work_1", "sess_1")
     assert recovered.runtime_live? == false
