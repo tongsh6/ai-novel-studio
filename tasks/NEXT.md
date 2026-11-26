@@ -6,13 +6,13 @@
 
 | 任务 | 说明 | 状态来源 |
 |---|---|---|
-| B91 | **下一执行点 CP2**：CP1a/b/c 机制已验（B91 §12.17）；核真实轮步归属、作者后续输入/steer/取消/等待/继续、累计预算不重置及适用 durable 恢复、bounded 终态，最小迁移既有消费者；再进入 CP3 原生/实模验收。具体阻塞解除后优先返回 R17 补证，再回 R08。B91 完整 DoD 保持，不等 B89。 | [B91](slices/B91-agent-turn-step-execution.md) |
+| B87 | **下一执行点 R17 缺证回验**：按 §36.1 具体运行依赖已具备机制证据（B91 §12.17、§13.2–13.7）；核当前源、原 WR01 实模终局与实际受影响安全回归，有限补证后独立裁决 R17，再回 R08；不提前签收。 | [B87](slices/B87-model-interaction-request-projection.md) |
 
 ## 后续候选
 
 | 任务 | 承接结果 / 依赖 | 状态来源 |
 |---|---|---|
-| B87 | **R17 已验证成果冻结，WR01 终局待补证；R08 暂挂**。按 §36 等 B91 CP0 核定并闭合确证依赖后恢复 R17 缺项、独立签收；再恢复 R08 受影响语义回验，随后 R18→R19 原前置不变。B89 继续 deferred。 | [B87](slices/B87-model-interaction-request-projection.md) |
+| B91 | **CP2 doing，CP1a/b/c 已验，跨轮预算原生 D5 已验**：按 §13.7 保留适用 durable 继续执行、真实逐轮统计与 UI/Why/Replay 消费迁移、CP2/CP3 原生及实模完整验收；不阻塞 R17/R08 无直接依赖的补证，新增确证运行阻塞回本任务。 | [B91](slices/B91-agent-turn-step-execution.md) |
 | B90 | 应用侧排版能力的后续完善：CP0 复用 ADR-0029/B28 核工具易用性和交付链，完整排版产品验收独立承接；优先级低于 B91，不反向阻塞 B87。 | [B90](slices/B90-application-formatting-capability.md) |
 | B71-CP4b | 承接 B82 的 G3/G5 补证与 Responses/Anthropic 实模证据（[B82](slices/B82-b71-golden-slice-evidence.md)）；B81 CP5 的 G6 证据已于 2026-11-11 复核（[B81 §12](slices/B81-session-canonical-authoring-history.md#12-2026-11-11-完成度复核)）；**实模窗口已由 Splash 解除（2026-11-13 全局授权，预注册 `scenario-preregistration-splash-20261113.json` 已冻结）**；B71 的 CP5 最终收口含契约/索引/台账回写。 | [B71](slices/B71-provider-message-fidelity.md) |
 | B85 | 模型上下文窗口用户设置（UI 入口）：作者反馈「窗口不应写死、要开放给用户配置」；初始能力已落（`preferences.json` 的 `context_windows` + Tauri 启动注入 sidecar env，`044092df`），现设置 UI、局部验证与待验收范围见原任务；暂停其后续原生验收，优先 B87 主线，不由本排期代签完成。 | [B85](slices/B85-model-context-window-settings.md) |
