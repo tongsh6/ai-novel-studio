@@ -6,14 +6,14 @@ defmodule NovelApplication.AuthoringOperation do
   已有会话只追加阶段 scope；应用目标不会被当成新的作者消息。
   """
 
+  alias NovelAgent.Provider.NativeToolExchange
+  alias NovelApplication.AgentRunBudget
   alias NovelApplication.AgentRunFlows.AuthoringSession
   alias NovelApplication.AuthoringSessionHistory
   alias NovelApplication.AuthoringTranscript
   alias NovelApplication.ExecutionOrchestrator
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.Operation
-
-  @max_exchange_provider_calls 2
 
   @type specification :: %{
           required(:role) => String.t(),
@@ -101,26 +101,27 @@ defmodule NovelApplication.AuthoringOperation do
   def metadata(session), do: AuthoringSession.provider_metadata(session)
 
   @doc """
-  把现有 gate context 的剩余 provider 预算转成原生交换上限。
-
-  缺失或不可观察的预算保守为 0，整数剩余 clamp 到 0..2；复用
-  `ExecutionOrchestrator.gate_context_for_run/1` 的 atom/string 预算读取，不另立公式。
+  Runtime-owned exchanges defer actual capacity to Gateway admission. The native
+  exchange retains its independent per-operation limit; no stale run consumption
+  is used as dispatch authority. Detached bounded operations retain an explicit
+  local allowance derived from their supplied budget.
   """
-  @spec tool_execution_options(map()) :: keyword()
-  def tool_execution_options(run) when is_map(run) do
-    remaining =
-      run
-      |> ExecutionOrchestrator.gate_context_for_run()
-      |> get_in([:budget, :remaining, :provider_calls])
+  @spec tool_execution_options(map(), map()) :: keyword()
+  def tool_execution_options(run, snapshot \\ %{}) when is_map(run) do
+    if AgentRunBudget.provider_owner?(snapshot) do
+      []
+    else
+      remaining =
+        run
+        |> ExecutionOrchestrator.gate_context_for_run()
+        |> get_in([:budget, :remaining, :provider_calls])
 
-    [max_provider_calls: clamp_exchange_provider_calls(remaining)]
+      {:ok, limit} =
+        NativeToolExchange.validate_options(
+          max_provider_calls: if(is_integer(remaining), do: max(remaining, 0), else: 0)
+        )
+
+      [max_provider_calls: limit]
+    end
   end
-
-  defp clamp_exchange_provider_calls(remaining) when is_integer(remaining) do
-    remaining
-    |> max(0)
-    |> min(@max_exchange_provider_calls)
-  end
-
-  defp clamp_exchange_provider_calls(_remaining), do: 0
 end

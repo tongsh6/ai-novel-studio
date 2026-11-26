@@ -171,7 +171,7 @@ defmodule NovelApplication.ProseRevisionService do
       opts:
         NovelApplication.AgentRunBudget.tool_execution_options(
           snapshot,
-          AuthoringOperation.tool_execution_options(run)
+          AuthoringOperation.tool_execution_options(run, snapshot)
         )
     }
 

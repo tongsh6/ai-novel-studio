@@ -592,7 +592,7 @@ defmodule NovelApplication.PendingArtifactWorkflow do
          {:ok, source, entry} <- source_for(judgment, session),
          true <- field(judgment, :capability) in operations(entry),
          :ok <- check_authority(run, field(judgment, :capability), entry),
-         :ok <- check_budget(run, field(judgment, :capability)) do
+         :ok <- check_budget(run, field(judgment, :capability), snapshot) do
       case field(judgment, :capability) do
         "discard_pending_artifact" ->
           discard(judgment, source, entry, input, run, context)
@@ -622,7 +622,7 @@ defmodule NovelApplication.PendingArtifactWorkflow do
     with {:ok, modification_scope} <- resolve_modification_scope(judgment, opts),
          false <- field(session, :read_only),
          :ok <- check_chapter_authority(run),
-         :ok <- check_budget(run, "revise_adopted_content"),
+         :ok <- check_budget(run, "revise_adopted_content", snapshot),
          {:ok, facts} <- chapter_revision_facts(work_id, chapter_ref),
          {:ok, revision_scope} <-
            b36_revision_scope(
@@ -678,6 +678,7 @@ defmodule NovelApplication.PendingArtifactWorkflow do
             snapshot,
             chapter_execution_options(
               run,
+              snapshot,
               facts,
               modification_scope,
               previous_plan,
@@ -772,17 +773,17 @@ defmodule NovelApplication.PendingArtifactWorkflow do
 
   # 章节格式计划的应用校验作为纯回调进入同一次原生交换：只读已归一 ToolResult，
   # 复用既有 ProseFormatting 规则，不组装 artifact、不写库、不造 ID。
-  defp chapter_execution_options(run, facts, :format_only, previous_plan, _binding) do
+  defp chapter_execution_options(run, snapshot, facts, :format_only, previous_plan, _binding) do
     run
-    |> AuthoringOperation.tool_execution_options()
+    |> AuthoringOperation.tool_execution_options(snapshot)
     |> Keyword.put(:validate_result, fn %ToolResult{} = result ->
       validate_formatting_plan_result(result, facts.base_text, previous_plan)
     end)
   end
 
-  defp chapter_execution_options(run, facts, scope, _previous_plan, binding) do
+  defp chapter_execution_options(run, snapshot, facts, scope, _previous_plan, binding) do
     run
-    |> AuthoringOperation.tool_execution_options()
+    |> AuthoringOperation.tool_execution_options(snapshot)
     |> Keyword.put(:validate_result, fn %ToolResult{} = result ->
       case validated_chapter_payload(
              facts,
@@ -1409,17 +1410,22 @@ defmodule NovelApplication.PendingArtifactWorkflow do
       else: {:error, {:pending_artifact_invalid, :capability_not_authorized}}
   end
 
-  defp check_budget(_run, "discard_pending_artifact"), do: :ok
+  defp check_budget(_run, "discard_pending_artifact", _snapshot), do: :ok
 
-  defp check_budget(run, capability)
+  defp check_budget(run, capability, snapshot)
        when capability in ["revise_pending_artifact", "revise_adopted_content"] do
-    budget = field(run, :budget) || %{}
-    consumed = field(run, :consumed_budget) || %{}
+    if NovelApplication.AgentRunBudget.provider_owner?(snapshot) do
+      :ok
+    else
+      opts = AuthoringOperation.tool_execution_options(run, snapshot)
 
-    if (field(budget, :max_provider_calls) || 0) > (field(consumed, :provider_calls) || 0) and
-         (field(budget, :max_tool_calls) || 0) > (field(consumed, :tool_calls) || 0),
-       do: :ok,
-       else: {:error, {:pending_artifact_invalid, :budget_exhausted}}
+      with :ok <- NovelApplication.AgentRunBudget.require_tool_capacity(run, 1),
+           true <- Keyword.fetch!(opts, :max_provider_calls) > 0 do
+        :ok
+      else
+        _ -> {:error, {:pending_artifact_invalid, :budget_exhausted}}
+      end
+    end
   end
 
   # B27 CP4 M07/M08：候选正文是修订基线的必要材料。投影缺失时不得带着空基线调用
@@ -1660,7 +1666,7 @@ defmodule NovelApplication.PendingArtifactWorkflow do
     opts =
       NovelApplication.AgentRunBudget.tool_execution_options(
         snapshot,
-        AuthoringOperation.tool_execution_options(run)
+        AuthoringOperation.tool_execution_options(run, snapshot)
       )
 
     {result, session} = AuthorizedToolExecutor.execute_with_session(request, provider, opts)

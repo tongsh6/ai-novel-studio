@@ -1,6 +1,6 @@
 # B91 · Agent 多轮多步执行、反馈纠错与统一预算
 
-**状态**：**doing（2026-11-26；CP0、CP1a 已验；CP1b.1 原子准入限定机制已验；CP1b.2 已迁容量读取、任务终局消费及恢复状态读取；已迁本轮动作级 Provider/工具准入与显式扩额；已迁累计执行单位准入与计划游标分离；已迁重规划准入/累计事实与候选预算停等；已迁实际工具派发准入及消费事实；下一执行点为剩余选步需求/局部 preflight、辅助调用归属与 CP1b.2 原生闭环，完整 CP1b.2 未签收）**。按 [B87 §36](B87-model-interaction-request-projection.md#36-作者确认提前-b912026-11-26) 优先于 R17 缺证回验及 [B90](B90-application-formatting-capability.md)；唯一执行状态源为本文件，[NEXT](../NEXT.md) 只记录排期。旧失败与原 DoD 保持。
+**状态**：**doing（2026-11-26；CP0、CP1a 已验；CP1b.1 原子准入限定机制已验；CP1b.2 已迁容量读取、任务终局消费及恢复状态读取；已迁本轮动作级 Provider/工具准入与显式扩额；已迁累计执行单位准入与计划游标分离；已迁重规划准入/累计事实与候选预算停等；已迁实际工具派发准入及消费事实；已迁选步实际需求与运行态局部 preflight，并核辅助调用归属；CP1b.2 等待原生证据与统一工程绑定）**。按 [B87 §36](B87-model-interaction-request-projection.md#36-作者确认提前-b912026-11-26) 优先于 R17 缺证回验及 [B90](B90-application-formatting-capability.md)；唯一执行状态源为本文件，[NEXT](../NEXT.md) 只记录排期。旧失败与原 DoD 保持。
 
 ## 1. 来源与作者效果
 
@@ -249,3 +249,12 @@ CP1a 限定机制验收通过：root-native-02 原生 16/16、driver/runner/bind
 - 首轮专项 115 tests / 14 failures（`tool-migration-01.log`）：结果提交夹具缺真实准入事实、旧探索零工具口径、steer 准入拒绝续行。事务夹具显式调用当前 task 的准入命令记录独立事实，不再从结果造消费；取消夹具先提交实际准入才通知取消边界；真实探索计为工具、不增 Provider；原语义/来源/提交断言保持。次轮 115/114，steer 单项复验通过（旧目标拒收、新方向重新读取、原始 steer 文本与来源完整；实际测试耗时 587.8ms，等待由原500ms改1s并明确等待拒收事实）。首轮全量应用 1788/1785，剩三项旧探索计数；核对 B29 两次 archive_read、混合计划 memory_recall + world_building 的真实请求与持久事件后迁断言，保持原候选/来源及无新增权威写入断言；专项 12/12。全量复验另记。
 - 本 checkpoint 只签真实工具准入与累计消费，不代签 CP1b.2/CP1c/B91/R17/R08。剩余现 `AuthoringOperation`/PendingArtifactWorkflow/ProseRevisionService 局部 Provider preflight、作者选步动作的真实需求及剩余辅助调用归属与有限策略，以及完整 CP1b.2 原生验证。CP1c 才解除局部固定两次并以真实反馈/进展收束，不提前改变默认 grant、不重复调用实模。
 - 全量复验 `mix check` 3905/3905，ADR 33/33、I-CACHE 通过（`artifacts/slice-verify/b91-cp1b2-tools-20261126/mix-check-rerun.log`），零警告编译、Credo strict、module-size 通过。原生及实模未运行。
+
+- B2 提交 `f229a48e`（clean、ahead 8），统一工程绑定 `artifacts/slice-verify/task-completion-20261126T060740Z-24013/manifest.json` completed；20 PASS / 1 既有 Gitleaks FAIL、7 项既有处置、touched=0，未 push。
+
+### 12.9 CP1b.2 收尾：选步需求、实际 Provider 准入及辅助 owner（2026-11-26）
+
+- 作者确认继续，基线 `f229a48e` clean/ahead8；修改前 scope `artifacts/slice-verify/b91-cp1b2-close-20261126/scope.json`。先行独立反例 `selected-red.log` 1/1 失败：真实只读批次需要4工具，作者选中 read+finalize 却获3工具。恢复预览从同一账本读一次占用；single-step 预览与执行均按依赖扩展后的实际范围使用同一 remaining_plan grant；只有选中实际阻塞步骤才继承已知工具需求，不把同目标未选步骤的需求强塞给选择。未核定的 scope 不能获扩额，硬帽保持。迁后 `selected-green.log` 15/15。
+- 真实 PendingArtifactWorkflow + Gateway/Server fixture 两项反例 `revision-red.log` 12 tests/2 failures：错误旧消费投影导致尚有真实可用额度时拒绝，并在真实额度为零时错误 run_failed 而非作者停等。runtime-owned 交换不再用快照余额缩减局部 native 交换额度；真实工具与 Provider 分别在既有实际准入边界核定。独立有限操作仍按显式供给的预算与 NativeToolExchange 唯一局部上限校验（不增第二份局部2常量）；绑定正文修订移除额外工具预判；pending/adopted/chapter 同源，维护预判读取统一持久 usage 并区分账本不可用。实测已知 grant=1、旧投影=99 仍只发生1条真实 Writer 派发；grant=0 不派发、停等、工具准入1（确已进入 adapter）。迁后修订专项55/55；原稿缺失旧夹具的 consumed_budget 空 map 改为明确的零工具/Provider 消费，不放宽缺失预算规则，原不派发与缺原稿断言保持；单项复验1/1。
+- 核生产实际 owner：AgenticPlanDraftPlanner、判断入口、FactInventory（含批次回退）、正文使命/Writer/Reviewer、各创作和修订入口均经 ProviderActivityProjector 绑定实际 run/step，TranscriptCompactionSummary 经现维护 owner/admit_operation 绑定无 step 的同一 run；章摘要默认生成器为独立采纳后文本操作（canonical task source refs，单次调用），惰性修复在 BackgroundTaskSupervisor（cap2/次），后续 LedgerMaintenance 为确定性账面扫描而非模型调用，不伪归读摘要的当前 run。保留有限独立操作，未新增模块/表；旧快照仅为报告视图。CP1c 的固定两次交换与反馈/进展收束未修改。
+- 全量及原生/工程证据待本次实际验证完成后回写，不以局部验证代签 CP1b.2；不代签 CP1c/CP2/B91/R17/R08。原生选择既有 `b71-authoring-pending` 确定性真实 Tauri 场景，证据目录 `artifacts/slice-verify/b71-authoring-pending-tauri-native-b91-cp1b2-close-01/`，不调用实模。

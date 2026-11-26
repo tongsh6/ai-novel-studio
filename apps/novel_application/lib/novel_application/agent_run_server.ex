@@ -498,11 +498,7 @@ defmodule NovelApplication.AgentRunServer do
   defp expand_standard_recovery(state, mode) do
     plan_steps = remaining_plan_steps(state)
 
-    required_tools =
-      state.final_turn_result |> meta_value(:trace_summary) |> meta_value(:required_tool_calls) ||
-        0
-
-    case AgentRunBudget.authorized_expand(state.run, plan_steps, mode, required_tools) do
+    case AgentRunBudget.authorized_expand(state.run, plan_steps, mode, required_tool_calls(state)) do
       {:error, reason} ->
         {:reply, {:error, reason}, state}
 
@@ -2583,17 +2579,28 @@ defmodule NovelApplication.AgentRunServer do
   end
 
   defp budget_recovery_actions(run, plan_steps, required_tools) do
-    pending = length(plan_steps)
+    case AgentRunBudget.provider_usage(run.run_id, run.budget) do
+      {:ok, usage} ->
+        pending = length(plan_steps)
 
-    selection_actions = if pending > 1, do: [budget_selection_action(run)], else: []
+        selection_actions =
+          if pending > 1 and selectable_recovery?(run, usage, plan_steps, required_tools),
+            do: [budget_selection_action(run)],
+            else: []
 
-    expansion_actions =
-      pending
-      |> budget_modes()
-      |> Enum.uniq()
-      |> Enum.flat_map(&authorized_recovery_action(run, plan_steps, &1, required_tools))
+        expansion_actions =
+          pending
+          |> budget_modes()
+          |> Enum.uniq()
+          |> Enum.flat_map(
+            &authorized_recovery_action(run, usage, plan_steps, &1, required_tools)
+          )
 
-    selection_actions ++ expansion_actions
+        selection_actions ++ expansion_actions
+
+      {:error, _reason} ->
+        []
+    end
   end
 
   # 显式整数分档（不用 min/range 推导），否则 dialyzer 会把 modes 元素类型收窄成
@@ -2621,12 +2628,56 @@ defmodule NovelApplication.AgentRunServer do
     end
   end
 
-  defp authorized_recovery_action(run, plan_steps, mode, required_tools) do
-    case AgentRunBudget.authorized_expand(run, plan_steps, mode, required_tools) do
+  defp authorized_recovery_action(run, usage, plan_steps, mode, required_tools) do
+    {scope, grant_mode, demand} = recovery_grant_scope(plan_steps, mode, required_tools)
+
+    case AgentRunBudget.authorized_expand(
+           run.budget,
+           run.consumed_budget,
+           usage,
+           scope,
+           grant_mode,
+           demand
+         ) do
       {:ok, _budget} -> [budget_recovery_action(run, mode)]
       {:error, _reason} -> []
     end
   end
+
+  defp selectable_recovery?(run, usage, plan_steps, required_tools) do
+    Enum.any?(Enum.with_index(plan_steps, 1), fn {_step, index} ->
+      authorized_recovery_action(run, usage, plan_steps, {:single_step, index}, required_tools) !=
+        []
+    end)
+  end
+
+  defp recovery_grant_scope(plan_steps, {:single_step, index}, required_tools) do
+    selected = single_step_selection(plan_steps, index)
+    {selected, :remaining_plan, selected_tool_demand(plan_steps, selected, required_tools)}
+  end
+
+  defp recovery_grant_scope(plan_steps, mode, required_tools),
+    do: {plan_steps, mode, required_tools}
+
+  defp single_step_selection(plan_steps, index) do
+    case Enum.at(plan_steps, index - 1) do
+      step when is_map(step) -> expand_selected_steps(plan_steps, [step])
+      _ -> []
+    end
+  end
+
+  defp selected_tool_demand([blocked_step | _], selected, required_tools) do
+    if Enum.any?(selected, &(plan_step_ref(&1) == plan_step_ref(blocked_step))),
+      do: required_tools,
+      else: 0
+  end
+
+  defp selected_tool_demand([], _selected, _required_tools), do: 0
+
+  defp required_tool_calls(state),
+    do:
+      state.final_turn_result |> meta_value(:trace_summary) |> meta_value(:required_tool_calls) ||
+        0
 
   defp budget_selection_action(run) do
     %{
@@ -2696,7 +2747,19 @@ defmodule NovelApplication.AgentRunServer do
   end
 
   defp apply_selection_recovery(state, selected_steps, remaining_steps, mode, step_count) do
-    case AgentRunBudget.authorized_expand(state.run, selected_steps, :remaining_plan) do
+    required_tools =
+      selected_tool_demand(
+        remaining_plan_steps(state),
+        selected_steps,
+        required_tool_calls(state)
+      )
+
+    case AgentRunBudget.authorized_expand(
+           state.run,
+           selected_steps,
+           :remaining_plan,
+           required_tools
+         ) do
       {:error, reason} ->
         {:reply, {:error, reason}, state}
 
@@ -2748,9 +2811,8 @@ defmodule NovelApplication.AgentRunServer do
   defp single_step_recovery(state, index) do
     remaining = remaining_plan_steps(state)
 
-    case Enum.at(remaining, index - 1) do
-      step when is_map(step) ->
-        selected = expand_selected_steps(remaining, [step])
+    case single_step_selection(remaining, index) do
+      [_ | _] = selected ->
         rest = remaining_steps_after(remaining, selected)
         apply_selection_recovery(state, selected, rest, {:single_step, index}, length(selected))
 

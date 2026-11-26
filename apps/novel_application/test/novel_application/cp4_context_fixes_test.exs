@@ -338,7 +338,7 @@ defmodule NovelApplication.CP4ContextFixesTest do
       run_mode: :bounded,
       profile_ref: "judgment_loop_v1",
       budget: %{max_tool_calls: 3, max_provider_calls: 6},
-      consumed_budget: %{},
+      consumed_budget: %{tool_calls: 0, provider_calls: 0},
       authority_scope: %{production_write: false, allowed_tools: ["prose_writing"]},
       workspace_id: work.id,
       work_id: work.id,

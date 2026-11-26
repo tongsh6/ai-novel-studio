@@ -106,6 +106,10 @@ defmodule NovelApplication.AgentRunBudget do
     end
   end
 
+  @doc "运行时实际 Provider 准入回调；额度由当前 Server 命令序决定。"
+  def provider_owner?(snapshot) when is_map(snapshot),
+    do: is_function(Map.get(snapshot, :provider_admission), 3)
+
   @doc "重规划额度只约束真实计划修订，不阻断普通执行/终局。"
   def replan_available?(%AgentRun{} = run),
     do: run.consumed_budget.replans < run.budget.max_replans
@@ -218,13 +222,6 @@ defmodule NovelApplication.AgentRunBudget do
       Enum.all?([:workspace_id, :work_id, :session_id, :parent_turn_ref], fn key ->
         Map.get(expected, key) == Map.get(run, key)
       end)
-  end
-
-  @doc "同一根 grant 的可用容量只依据持久的已派发消费与未决占用。"
-  @spec provider_budget_exhausted?(AgentRun.t()) :: boolean()
-  def provider_budget_exhausted?(%AgentRun{} = run) do
-    %{consumed: consumed, reserved: reserved} = ProviderRunLog.budget_usage(run.run_id)
-    consumed + reserved >= run.budget.max_provider_calls
   end
 
   @doc "实际 Provider 资源状态；未知派发占用与消费分离，缺少根授权时可用额度保持未知。"

@@ -81,11 +81,22 @@ defmodule NovelApplication.AgentRunMaintenance do
   end
 
   defp start_plan(state, from, plan) do
-    discussion? = Map.get(plan, :discussion_sources, []) != []
+    case require_discussion_capacity(state.run, plan) do
+      :ok -> launch(state, from, plan)
+      {:error, reason} -> {:reply, {:error, reason}, state}
+    end
+  end
 
-    if discussion? and AgentRunBudget.provider_budget_exhausted?(state.run),
-      do: {:reply, {:error, :maintenance_provider_budget_exhausted}, state},
-      else: launch(state, from, plan)
+  defp require_discussion_capacity(run, plan) do
+    if Map.get(plan, :discussion_sources, []) == [] do
+      :ok
+    else
+      case AgentRunBudget.provider_usage(run.run_id, run.budget) do
+        {:ok, %{available: available}} when is_integer(available) and available > 0 -> :ok
+        {:ok, _} -> {:error, :maintenance_provider_budget_exhausted}
+        {:error, reason} -> {:error, reason}
+      end
+    end
   end
 
   defp launch(state, from, plan) do
