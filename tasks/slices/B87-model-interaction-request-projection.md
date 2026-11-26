@@ -5495,3 +5495,100 @@ ADR-0023 D3 的历史机械完成规则曾以 profile 产出/候选 backstop 表
 证据根 `artifacts/slice-verify/b87-r08-cross-audit-runtime-02-20261127/`：baseline-head.txt SHA256 9c7d27c4b65c8983a225a9e52f90fba3ada12027da2b306f367ef3c3fd80b0c6；f2-current-results-probe-v2.exs f1d80e79c389865795b170c962b7519d6a14c6aa0819da4c9b227af7a6d947ca；.log 3de85fd2f225ccb9835035ff57175625c36bd1a90e1ddf0ffd78eb83f73adf07；isolated-db/f2-current-results-v2.json b240e83a41bde3fd7374c13c3add57a3101a98cb10747f83a0048781f128e549；f2-db-readback.json 02100cd9956ee2fe19a87841cecfbe9cd9b554e99fae054ed47e630c29bb6a6a；一致只读备份 isolated-db/f2-current-02-snapshot.sqlite3 SHA256 a96e08f5ab2a15ca05f778da59e4f2870736421a4ce093c424e57c36782d7ed8；action-result-regression.log e8f7887f686ce4f9cdf9dfeb66aa990c59aa2d8fe8cbf5eb2900aea8f7aea54f；archive-validation.log b01785c8b033201b5b95dcc488e97b054dae145b23de874ac845f97d9df410f2。v1 capture 直接 Jason.encode!(RequestIR struct) 造成真实测试 worker 异常及 initialized 保留占用，属于探针自身错误；修为现 json_safe、全新隔离 DB v2，旧失败原件不作为产品反例、不覆盖。无产品/既有测试改动、无作者库/外部真实模型/真实 UI/全量工程门禁执行。
 
 **接续裁决**：域⑤首轮及剩余承重结果/受理责任已对账（EX01–10、当前 F2 实证与现回归67/0、CT27 原真实语义未闭合）；域⑥已开始28份核心来源职责与 N23 离线/现役反例对账。下一步将重心移向全集未归属条款、实际消费者和证据缺口的批量闭环，明确 CP0/CP1 退出表和受影响真实验收范围，保留各原任务边界。R08 doing/NOT PASS，历史9/12、CP0/CP1 未签；CP2 前不改产品。
+
+## 56. 作者界面、回执与桌面入口交叉审查（2026-11-27）
+
+基线 `e33e4ccc73921783bc5660b90f2c0b98a295f591`，clean/ahead54。作者在 §55 后再次明确：**原定 §43.3 的完整核查范围尚未完成，不得提前收口、缩减分母或以归类/定位替代实质审查。** 六域初轮仅代表已开始覆盖主要责任；254设计/270任务/90后端/19前端/2 Rust/验证资产全集均保留，必要时反向补入动态及漏检入口。以下只记录本轮实际核到的具体义务、文件片段与证据；未读分支、未证明可达性/真实页面及其他有效条款继续开放。不改变 B87 的原批次范围，不将 B89/B90/B91 全任务并入。
+
+### 56.1 UI01：运行资格降权与主输入路由不一致
+
+现役设计：UI46 §9.7.1（DS03 冻结），历史 TurnResult.agent_run 不授予实时命令；runtime_live 唯一权威，未确认应禁用实时命令。UA-01 §9.1/B31 Q01/Q02/Q05 要按真实目标、问题/输入语义选择，不凭 Map/广播序；现 B91 goal/owner admission 独立。沿设计给出正负判据：唯一明确 live 可 steer；dead/unknown/仅历史或漂移降权均不能因运行 status 看似 running 就获得旧运行的实时输入资格；不可把“禁止向未确认存活 run 发命令”误解为禁止作者输入新请求，也不丢失真实未答问题的只读展示。
+
+受控 probe 使用现役 Vite 本地模块加载（无外网、无页面挂载），依次调用 agentRunStateWire.parseAgentRunState、agentRunAnchoring.agentRunRuntimeAuthority / stateFromTurnResult、agentRunInputRouting.decideAgentRunInputRoute / buildAgentRunInputPresentation：
+
+| 输入来源 | 实际 authority | 实际 route / canSteer | 裁决 |
+|---|---|---|---|
+| 合法运行明确 true | live | steer / true | 正对照 |
+| 合法运行明确 false | dead | user_message / false | 正对照 |
+| 明确 runtime_live=null | unknown | **steer / true** | 不符合未确认运行不得授予命令 |
+| 真实 stateFromTurnResult 历史快照 | unknown | **steer / true** | 不符合历史仅只读 |
+| 缺 phase 的 wire 漂移（原 live=true） | unknown（parser 正确降权） | **steer / true** | 降权未传播到实际输入路由 |
+
+真实代码：agentRunStateWire 任何 schema issue 强制 runtime_live=null；agentRunAnchoring.agentRunRuntimeAuthority 只接受 true 为 live，但 agentRunInputRouting.isSteerableAgentRun 只拒 terminal/false，不拒 null/缺失，selectActiveAgentRun、openQuestionRunIdsForRuns、findCurrentOpenAuthorQuestion 与主输入 route 共用其结果。WorkspaceChat:2287–2333 从历史与 live state 合并，2660–2690 真实主输入 route=steer 调 submitAgentSteer，2540–2604 该函数仅查 channel/command in-flight，调用 sendSteerMessage；并没有重新消费 live 资格。probe 证明现纯函数的真实输入路由，不声称浏览器/Tauri 已点击或后端接受非法指令。需独立核 unknown 的问题展示与实时输入分责、恢复中/已过期/多运行与真实 owner 的全部消费，不用单次 if 或复制状态枚举修补。旧测试 agentRunInputRouting.test.ts:197 使用不含 runtime_live 的 run 断言 steer；agentRunStateWire.test.ts:24/35/44 则明确同类缺失/漂移为 unknown、不得授予命令。两组原绿测试之间存在跨模块语义冲突，不由旧测试改小 DS03 目标。原 B31/DS03/B91 与当前 R08 回执/作者语义接口归属对账；不另建 runtime 状态模型。
+
+### 56.2 UI02/UI03：ACK、实时广播和子结果的不同接收资格
+
+现 VS-00L §16.10：稳定 receipt/run/source/实际 child identity；source 始终原轮，ACK.turn_id 只能指已存在子结果；身份冲突不得进入当前视图、运行漂移降权、不能由 receipt 猜 live；ADR-0015/VS-05、UI46 §9.8 的真实作者动作来源。真实主动提交链：socket.sendAuthorAction → authorActionSubmission.submitAndDeliverAuthorAction → authorActionReceipt.readAuthorActionReceipt → parseAgentRunState/parseIncomingTurnResult → WorkspaceChat applyTurnResult/runtime/merge。七组独立注入真实函数：
+
+| ACK 内容 | readAuthorActionReceipt | submitAndDeliverAuthorAction / upsert |
+|---|---|---|
+| 正确 work/session/run/source 与 child | accepted | 1 child message |
+| 显式错 session | session_changed | failed / 零结果 |
+| 显式错 run | run_mismatch | failed / 零结果 |
+| 同身份 runtime 漂移 | accepted，runtime unknown | 正确不合成 live |
+| turn_results=[{}] | **accepted** | 1 条无 turn_id message |
+| child 有 source/work/session/文字但无 turn_id | **accepted** | 1 条无 turn_id message |
+| child.turn_id=源 turn，同时 ACK.turn_id=源 turn | **accepted** | 1 条以源 turn 为结果 ID 的 message |
+
+直接回执的合法形状检查与漂移容错不可等同。现 readEnvelope 核成员是 record，但 readTurnResults 后 parseIncomingTurnResult 只告警原样透传；resultIdentityIssue 仅拒可读的显式冲突，不要求最小结果身份、实际子结果与原轮不同。ACK 中部分可选引用缺失是已批准容错，不能因此给无身份对象成功交付资格；不将所有额外字段/未知 display enum 认作错误或丢弃原文本。按原 §16.10 和 B45 分层合同，核最小可交付事实、来源/作用域、真实动作关联与可读降级，不引入重复 wire schema；probe 未访问真实 DOM，未证明当前后端会产生无 id 结果。
+
+更重要的另一路径：socket.onActionResult:443–447 只转交 payload；WorkspaceChat:2046–2062 的实际广播消费者仅查 isCurrentWorkConnection（works.ts:164–169 token/workId），直接对 turn_results 调告警透传 parser，对 agent_run_state 直接 merge，无同 ACK 的完整身份检查/parseAgentRunState。使用真实 onActionResult 注册 callback，受控同 run 的 ACK 含错 session-b 及缺 phase 但 runtime_live=true：广播 callback 实收 session-b，原始 agentRunRuntimeAuthority=live；若走真实 parseAgentRunState 则为 unknown，若走 readAuthorActionReceipt 则为 session_changed 拒绝。该测试只在真实 transport subscriber 函数边界注入，不冒称已经挂载 WorkspaceChat。反向追到现 WorkspaceChannel.join:37 以 workspace:work topic 加入并单独 assign session_id；真实 finish_admitted_revision:2170–2196 等以 broadcast!(socket,"action_result",payload) 发布，author_action_run_facts:2267–2277 提供真实 runtime/results；WorkspaceChat:1901 同 work topic、session 作为 payload。现文件未见 action_result intercept/handle_out。说明同作品不同会话真实发布的隔离责任需要实际双连接核定，而不是假定 topic 自带 session 校验；**尚未实测双会话真实 Channel 广播/页面串会话，不能将受控坏广播说成已发生真实泄漏。** 后续核正常 server producer 与 subscriber 的最小公开字段、same-work 多会话/多窗口、重连延迟、ACK 与广播同源、部分结果/无结果、多条子结果和已有已提交效果，不加第二前端回执账本或单纯 UI guard 堆叠；多窗口广播没有本地 in-flight action 的合法消费者应保留，不强制使用不存在的提交上下文。原 B71/UA01/DS03/R08/VS-05 责任。
+
+### 56.3 UI04：作者方向选择的当前身份与旧单例猜配
+
+VS-05 §4.1/ADR-0015、AvailableAction 唯一来源原则及当前用途明确的 creative_direction；真实 AvailableActionBuilder.candidate_actions:27–41 对每一 direction 同时给出 candidate_ref=target_ref=direction_id、source_turn_ref 和稳定 action_id，历史 revalidate_candidate_actions 按真实用途撤销旧动作；不需 UI 从数量猜身份。WorkspaceChat:358–368 真实按钮依赖 candidateSelection.findCandidateAvailableAction，397–406 点击调用该实际 action；toAuthorActionPayload 按 action 真实 refs 发送。实际 probe 对 direction-a：
+- exact direction-a 正确选择并发送。
+- 同源轮唯一 action 显式指向 direction-b（candidate_ref 与 target_ref 都不同），**仍选择该 action 并构造 direction-b 的提交**。
+- 错源轮 action 或无 action 拒绝（正对照）。
+- candidate_ref=a 但 target_ref=b，按 OR 匹配仍选择，构造的 payload 保留互相冲突字段。
+现 findCandidateAvailableAction 先按 candidate_ref OR target_ref 匹配，未匹配且 singleton 时直接选唯一 action。既有 candidateSelection.test.ts:61 还明确断言 opaque singleton 不同 ID 可猜配。实际 UI 匹配/提交构造的合同差异成立；后端真实 ActionValidator/creative_candidate? 仍会核具体 action/candidate，未证明正常当前 producer 能生成此矛盾，未实际采纳错误方向/写入。当前未发布，CP2 依真实 producer/合法消费者核旧 singleton 分支有无必要，非显式身份不足不授信；不把用户已排除的历史兼容当成必须保留的产品功能。
+
+### 56.4 UI05：同一 steer 待投递记录在重传中丢失目标版本（原 B31 残余复证）
+
+B31 §6.2/§6.3/§6.5 与后续残余原已记录重传不带 expected_goal_version；UA-01 §9.1 初始可选字段及旧迁移兼容，当前未发布口径不得以兼容豁免真实提交过的版本。独立判据：首次明确绑定版本的作者输入，经同一 outbox identity 的待投递/重传，仍携带同一目标版本；不得以丢弃前置条件重放为新目标的有效指令。
+
+在独立内存浏览器 storage 和模拟超时的 Channel 上实际执行 sendSteerMessage→saveUserMessage→transmitUserMessage→pendingUserMessages→transmitUserMessage，原文含首尾空格/换行。两次真实前端 push 的同一 message/work/session/run/原文/created_at 完全一致；首次 payload expected_goal_version=3，持久 outbox 无该字段，第二次重传缺该字段；其他会话 outbox 0。实际 codegen UserMessageSubmissionSchema.strict 对附加 expected_goal_version 字段拒绝。真实源 socket.ts:244–268 将版本仅存于瞬时 options；WorkspaceChat.reconcilePendingMessages:2110–2155 从原 outbox 读取后直接 transmitUserMessage 无 options。后端 workspace_channel/AgentRunService.steer_submission/AgentRunServer:457–477 只有 expected 整数且不匹配才拒，nil 走缺省逻辑。首次未达服务器、旧目标后续变更时重传失去原授权条件是可达风险；本次只证传输丢失及实际后端分支，不声称已真实修改过期目标。原 B31 直接承接，不重复立项，不靠重传时读当前版本替换作者原版本。与 §54 B91 目标版本/EX06 共同核现 immutable submission、统一 author action/steer receipt、生成 schema、实际 Rust 保存及回读；不另建 outbox。
+
+### 56.5 UI06：两次 Writer 内容流拼接与原 ADR-0036 对账
+
+§53/B91 §13.8 已记录 WR01 实际两次 Writer 的初次页面正文重复、终态标签残余；本次不当成新独立缺陷重复登记。真实 agentRunTimeline.agentRunProseStream 对两个不同 provider_call_ref/provider_run_ref 的正文增量输入得到拼接 "First candidate.Second candidate."，running active=true，completed active=false 但仍保留拼接文字；单调用正例原字节保留。现源 375–393 按整个 events 列表序拼接，与 narrativeSourceKey/streamedAuthorReasoningEvents 的按 call 来源及 terminal 协议不是同一种 owner 逻辑。ADR-0036 冻结同源接管、独立调用不能文字去重、临时呈现不回写；正文两次调用如何区分临时与有效候选仍按 B91 §13.8/R08 实际证据核，不把两份不同 Writer 都判错误或一律隐藏全部过程，不重复新建流模型。probe 只核函数，不代签正文在实际页面中如何显示/撤下。
+
+### 56.6 原 19 前端与 2 Rust 路径逐文件核查记录（保持未核分支开放）
+
+从 §43 冻结 implementation-lexical-inventory.json 逐一取原19路径与 SHA256 比对，本次 19/19 源文件字节仍与原基线一致。下表是本轮实际读到的源码、相关设计/任务、有效证据与剩余；**不是宣称19个文件全语义完成**。大模块未读分支、跨源或需实际 UI/DB 的消费者明确保留。反向新增看到 turnResultWire、works.ts、env.ts、factInventoryProposal、authorVisible 等原词法19外实际消费者，纳入反向待核，不减少原分母。所有路径下文省略 frontend/src 前缀。
+
+| 原序号/文件 | 本次实际核查锚点和职责 | 已核结论与余项 |
+|---|---|---|
+| 01 components/StructurePanel.tsx | :738–786 scene/volume 只读展示，43 §5.0.5/6、VS-00J、B11A/C | 缺蓝图/场次不渲染，不新增 author_action 的对应分支成立；其余章/角色档案、使命修改/读取刷新/实际 projection 仍须核 |
+| 02 components/WorkspaceChat.tsx | :358/398 方向动作、1681 TurnResult、1901/2018–2084 WS、2086–2156 恢复/outbox、2287–2333 输入、2540–2690 steer、2880+ 动作提交、3058+ 编辑、3215+盘点 | UI01–05 反例/实际入口，尚未全面核6012行全部实际分支/动作、读取/视图/trace/运行与异步所有权，§56 后继续 |
+| 03 generated/author_visible/displayNames.ts | generated header/SOURCE_HASH 与真实 display_names.json SHA 88e1bf77bf54bddaf096a81a1f7f13ca5dabc6dcf7c133a57ea007ffe5787a62 一致，codegen-author-visible、authorVisible 消费 | 真实源单一、现回归；尚未逐域语义/所有可见文案与后端 label 对账 |
+| 04 generated/foundation/agent_run_state.ts | 当前 schema required run_id/run_mode/status/phase、runtime_live optional；agentRunStateWire/ACK/WS 实际消费 | UI01/02，不能只靠 codegen 保证运行资格；剩余各 schema 字段与所有生产状态/映射待核 |
+| 05 generated/foundation/author_action_result.ts | foundation JSON required received/action_status，run/source/child 可选，socket/readAuthorActionReceipt | UI02/03；多分支公开 ACK/broadcast 形状及生产映射未全部核 |
+| 06 generated/foundation/turn_result_v3.ts | foundation JSON required turn_id/phase/status/assistant_message，schemas.ts/turnResultWire | UI03 实证；B45 合法容错与最小交付身份分层，所有 card/action/payload/trace schema 字段及消费者待核 |
+| 07 generated/foundation/user_message_submission.ts | foundation JSON 严格字段及实际 parser，socket/Rust 入口 | UI05 实证 expected version 不在存储 schema；其余 input/choice/candidate 身份和生产消费待逐项核 |
+| 08 lib/agentRunAnchoring.ts | :137/143–198 真实 parent/ACK、198+ upsert、342–388 状态来源/合并/authority | UI01/03、terminal 不被非 terminal 复活规则；尚未复核所有 anchor/quality role/recovery dock/activity hydration 及版本/跨会话实际行为 |
+| 09 lib/agentRunInputRouting.ts | :77–87/99–160/168–272/derivations，B31/DS03/UI46 | UI01 实证，明确问题/歧义/focus 的 existing tests 正证保留；旧问题版本缺失兼容及实际身份恢复仍待核 |
+| 10 lib/agentRunStateWire.ts | 全函数 parse/validate/unknown，DS03/VS-00L | 本模块降权正证、实际跨消费者不一致 UI01/02；非对象/数组与关键字段在具体 consumer 的可交付性继续核 |
+| 11 lib/agentRunTimeline.ts | merge/source/streamed reasoning/prose :19/60–114/311–422，ADR-0036/B91 | UI06 实证与原证据同责；剩余事件序、plan projection、流式最终接管、真实 UI/Why 回放待核 |
+| 12 lib/authorActionReceipt.ts | 全部 entry/envelope/scope/run/source/turn_results 各校验 | UI02/03 正反例；与 server 真实 producer 各 action、缺引用适用性和完整 ACK/broadcast 可达性继续核 |
+| 13 lib/authorActionSubmission.ts | 全 async ownership、settle/deliver/isAuthorActionDelivered，UI46 §9.8 | 本地 scope 变化与主动回复现 tests 通过、错误 result 仍投影 UI03；不同 action_status 与真实操作完成/仅受理/失败的语义未逐项闭合 |
+| 14 lib/candidateSelection.ts | 全 findCandidateAvailableAction、服务端 AvailableActionBuilder 对照 | UI04；singleton/冲突 refs 现实现可证，实际 producer 错配可达性待核 |
+| 15 lib/copy.ts | 文件头三类文案，实际 actor prompt 不是普通展示文案；47 §2.3 | 本次仅核职责与已定位实际 copy/action/prompt consumer，未逐一审1405行实际文案及来源/权限，继续 |
+| 16 lib/sessions.ts | :206–242 snapshot/pending/question keys、:311–404 replay/activity/transcript merge | 回放 HTTP 与持久 transcript 真实入口、按 identity+text 合并；scope、同轮多版本/历史分页、缺结果/同 id 异原文及实际 UI merge 待独立核，不因函数存在签完整 |
+| 17 lib/socket.ts | :1–295 outbox/submit/retransmit，:342 state，:426–448 ACK/broadcast，:600+ 真实读接口 | UI02/05、原文与会话隔离正证；其它消息回执、读取接口、gap recovery/重连和实际 producer shape 仍须核 |
+| 18 lib/volumeBlueprintView.ts | 全模块，43 §5.0.6/VS-00J I-VOL-8 | 只读字段展示、无内容不显示、无生成/采纳权；现纯函数 tests 正证，实际 get_toc 真实版本/读取完整性与 UI view 待核 |
+| 19 lib/workbenchActions.ts | 全模块 target/filter/payload，VS-05、ADR-0007/15 | 目标引用和真实提供动作，UI04 的消费；其余 disabled/stale/缺 target、库存 proposal payload、跨版本授权仍待实际消费核 |
+
+Rust 2 原实际文件（非 build.rs）：
+- `frontend/src-tauri/src/main.rs` 6行，SHA e5dfab54c7a9843285d54ff5a783c00813cd3f28d1bb2f6982aa348697cbb1c4，已完整读：仅 Windows release subsystem 属性与调用 app_lib::run，无业务权限或模型交互，不另作产品合同。实际 desktop boot 由 lib.rs 承接。
+- `frontend/src-tauri/src/lib.rs` 1749行（含 tests），SHA a81b2c64efe697186cd58d297067de67fd182d30a0ba93b3e9235be747522639：已读 :117–164 config profile/context env；:274–459 context setting 与真实 scoped outbox ID 校验、进程内锁、原文 JSON 对比、fsync/rename、read/remove；:514–591 provider 设置；:625–658 desktop profile；:740–846 secret 文件 API；:960–1043 sidecar 启动、context env、ready/清理；:1690–1749 Tauri commands/setup/exit。当前 outbox write_submission 对除处置字段以外完整 JSON 比对，真实既有测试 pending_message_is_durable_immutable_and_scoped 验原文字节/幂等/拒异文本/路径作用域。本轮 UI05 不在 Rust 自身重新解释业务版本，TS schema/发送者已丢版本；复用原 Rust JSON 保真机制。B85 context window 启动注入、B65/B88 端口与安全、SU01/SU04 desktop/Provider 原任务，不整体纳入 R08；剩余偏好 RMW/跨进程、secret 的完整保存与授权、sidecar install/start/stop/故障/配置所有消费者与原独立任务证据仍未完成语义核，当前不判全部文件已审。未读取或修改真实 preferences/secret/outbox/作品数据。
+
+设计侧 21份 author_surface_and_replay 路由未完成全文逐条：本轮实读 ADR-0015/0016/0017/0036 核心决策、VS-05 当前动作身份、VS-06 §1–6、UI43 §5.0.5/6、UI46 §9.7.1、VS-00L §16.10、UA-01 §9.1、B31 残余；design/07、VS-00、domain33、各 UI40–47 其余条款、turn_result_v2 退役边界、UI card schema、trace 六问与真实持久源/投影、作者可见与完整调试链逐义务仍须审，不将本次标为21/21签收。
+
+### 56.7 验证、证据与后续
+
+实际 21 个指定原前端测试文件 **318 passed / 0 failed**（Vitest 4.1.5），包含 agentRunInputRouting/StateWire/authorVisible/candidateSelection/sessions/socket/turnResultWire/volumeBlueprintView/workbenchActions/authorActionReceipt/Submission/socket.authorAction、WorkspaceChat activity/anchoring/control/input/timeline/ownership/availableActions/editing 与 MarkdownText。现有绿测试与上述反例须同时保留，不能用通过数代替设计义务。Rust 本次 `cargo test --offline --locked --lib pending_message_is_durable_immutable_and_scoped` 实际 1 passed/0 failed，22 filtered out，编译49.83s；不代表全部 Rust/桌面验收。两项均只跑原测试，未改源码/测试、未联网安装依赖。
+
+证据根 `artifacts/slice-verify/b87-r08-cross-audit-surface-01-20261127/`：baseline-head.txt SHA256 9744511da117b68916f7a798d43150aae2dff2591a80b4a032c9d8a18f69a4cc；author-surface-probe.mjs 9b5c8465b2ba76d98cea3d8345386ffd7dab63751aca126ee6518305aa291052、.log fe1625fcbe034b1bbecce5b7fd011c373deff9887e38c1769a9e09f99cd6e94c、author-surface-results.json a06ae6718642475cad82d4c65730d0772aa6defc89c1a86ad639523279d7914a；steer-outbox-probe.mjs 0785834957e2e2ba0ad90a7524adffd19449aa5d87180387e374462acb12f027、.log 7eba391c087267bd3e91f781833ce7aa0f80ea7db638cece4ea1f1c42bcbaed9、steer-outbox-results.json 339176dc19f3ef24a7f93a7efe569a9ca3bcb67b2d0d9bdd56d0675f35bb0895；frontend-regression.log bef48da9db347d13c2a1c4196594d1db6903a1ab07a72dea1ab6c1af5460474d、rust-outbox-regression.log d16876f1de2d19fa24746d1f83800a62842406cdcbeed2531b3fd411f627353a。Vite SSR 本地 loader 与受控 transport，未使用真实外部网络、模型、作者 outbox 或实际 Tauri 页面。原始运行证据与任务归属保持。
+
+**接续裁决：原定完整审查尚未结束，不称收口。** 本轮19+2路径均已作逐文件范围记录，实质核查仅以上锚点；UI01/03 现函数反例、UI02/04 受控消费及真实生产路径静态差异、UI05 原 B31 复证、UI06 旧 B91 同源证据。下一阶段继续 §56.6 明列未核分支、21份作者面设计有效条款、实际后端回放/Channel 及其他90后端候选、其余原设计任务与验证资产逐义务交叉审查。既有范围内任何未核/未归属集合不得隐去；必须满足 §43.3 全部退出条件才能进入 CP2。R08 doing/NOT PASS，历史9/12，CP0/CP1 未签。
