@@ -5873,3 +5873,84 @@ AU07-I1/2/8、VS06、VS00F I-L4/B27 规则覆盖、VS00G source/evidence、UA01 
 证据根 `artifacts/slice-verify/b87-r08-cross-audit-surface-04-20261127/`：baseline-head.txt SHA256 c21b852c7d3b204af87e08920fc130e907211c0f71c33103fcc327df713fdcac；panel-action-probe-v3.exs 0e3bf793aafeac1d5a5d95fabe8d5b8898b9bfeb331a9357a2b4994628a8c919、.log 5f2f290926895967056a79e1835254b6d7475d349b0ce8e4c1db5e45cd8324dc、isolated-db/panel-action-results-v3.json cb1e9882fd6c79aa31534acfbf10bc9c22243b500412eb2863e3ec9f8e6d2cf4、panel-action-db-readback.json b3c60662bd882d2b8aa17937c5b4e9d822b2ce1015ad715b1f9465b9bb841cae、补充实际 agent_run_id 关联 panel-action-lineage-readback.json e5deee058c90d96ee12d03df636335b7253e95bc0ac227a9f594982ab9cfaa39、isolated-db/panel-action-03-snapshot.sqlite3 c0dbf8b3d969c2f19bc6609e510050415f3d11aedb36e2253cdcf562908b85eb；adjudication-effect-probe.exs d94f1f4d5054ee6a8f14528f679126d09e07897e5117a86a5abca6eb1bfbd9fb、.log 454571549e96af32298e09fdec6b7397f74d35dc3b3245d3cfc64969bbdbb2d1、isolated-db/adjudication-effect-results.json a58aa7a0d3873e35a583f83a0ceef39586cd5483484c003bc54295534bf077b0、adjudication-effect-db-readback.json 90f28a2cc53dbbdf502b648f5d8df795aa948d6a080bc766b064e36db86ac300、isolated-db/adjudication-effect-01-snapshot.sqlite3 15b9fbe88581c15463e0ab1bc3c28e33a8d0a103a19002812dfa0e0a7e191024；panel-regression.log 77b184f17f3ad2a48a02c76c86f8c59e261f5d741809c055d6dcda9aec375d3a。
 
 **接续裁决：继续原定全集逐项交叉审查。** PA01/02/03 实际受理重复/会话结果覆盖/finding 后续失败无法原动作恢复，PA04 受控端口真实半提交，RP08 两类实际 run 缺回放 trace；保留 VS00G 原批准提议重绑及正确 scoped finding、机械审读不调模型、盘点 tentative、正常账面裁决正证。继续其它 panel 作者动作（assumption/mission/merge/confirmation/budget）、其余真 run-owned trace/各 profile/真实回放与前端及原设计/任务/验证全集，不缩小 §43.3、不提前进入 CP2。R08 doing/NOT PASS、历史9/12，CP0/CP1 未签。
+
+## 60. 档案使命/假定/角色归并裁决的对象身份与回执交叉审查（2026-11-27）
+
+基线 `30265fb1d78ab61f6d40d5f02f5032e528518aff`，clean/ahead58。继续 §43.3 原全集与 §58.4/§59 剩余档案动作。以 VS-00E §16.8/16.10、ADR-0024 S8/S9、WR01b/c、VS-00G CP5d、AU12 character-identity-merge、AU03-C4、VS-00L §16.10 已批准的受理/真实效果边界为判据，区分实际作者裁决对象、一次独立操作、重传、会话作用域与共享作品档案；不把现 UI 固定键或旧绿测试当作正确性来源。不实施修复，不扩建独立回执体系。
+
+### 60.1 PA05：使命确认绑定章节/作品而非被作者看到的使命
+
+隔离新 SQLite、真实迁移、真实 WorkspaceChannel join/push、真实 chapter/planning mission decision service + repo。分别建立两个独立作品/活动会话及真实章，以现 `put_tentative` 写入 model-a，在该连接中先读取原对象（探针直接从 repo 读，非实际页面），再用合法暂定替换入口写入 model-b（模拟两次推导交错，**未真实调用模型**）；随后发送与当前 StructurePanel 完全同形的确认动作，chapter_ref/作品 scope 正确但没有 mission_id。
+
+| 独立组 | 作者最初读到 | 提交时现存 | 实际确认 |
+|---|---|---|---|
+| chapter | model-a | model-b | model-b → CONFIRMED / source=author |
+| planning | model-a | model-b | model-b → CONFIRMED / source=author |
+
+真实 ACK applied；同键重传返回 mission_not_tentative；再以 `put_tentative` 尝试新模型使命，现 repo 返回 author_version_kept，作者版未被覆盖（I-M6 正证，也说明错误归为作者版后的持续影响）。现 WR01b T4、ADR-0024 S8、VS-00E §16.8明确只带 chapter_ref；S9/§16.10 更明确 work 级 payload 无 ref。**不是声称现代码漏实现原 payload 字段**；现代码符合该旧窄形状，但交叉审查证实该形状不足以表达作者到底裁决哪一版使命，与作者主权、真实来源、同次动作效果的上位目标存在差距。先修订责任层设计而非给应用补猜测校验。后续依据现 mission_id/作者版语义/实际读投影及 action receipt 收敛；需要核真实推导替换、作者编辑窗口、冲突与可见重新裁决，不能默认另建使命版本表或全局乐观锁。模型暂定允许替换、作者版不覆盖、作废让下次重新推导的已拍板业务语义均保留。
+
+### 60.2 PA06：使命动作未区分一次操作与旧键重复使用
+
+两组均采用 StructurePanel 当前实际 action_id/idempotency_key 生成规则（:443–495，confirm/rewrite/discard + chapter.id/workId，固定 source_turn_ref=panel），在真实 Channel 取得响应后读回 repo：
+- 同一改写动作/相同内容、同 key 重传，实际生成另一 cm_author_* mission_id；原改写与第二次改写均 applied。
+- 同 key 不同 statement 的另一次提交同样 applied，再产生独立 mission_id/作者版内容。**新作者编辑应允许**；现 UI 以目标+动作类型固定 key，本就不能区分合法新编辑和旧动作重传，不能直接施加“永久同键冲突”使后续合法编辑失效。需先核一次操作的稳定身份与版本。
+- 作废作者版成功后 repo 当前为空；按原作废语义以现 put_tentative 写入新 model-c，再完整重传原作废动作，实际新 model-c 被删除，ACK applied。该反例不是重复操作返回相同状态，而是旧授权对另一使命产生新的真实效果。
+- 初次确认的合法状态/作者版保留、首次作者改写换 id、首次作废删键都符合原业务；旧任务 WR01b/c 状态机测试只覆盖这些情况，不能代签重传/对象版本。
+
+WorkspaceChannel:1694–1710 对 confirm/discard 忽略 payload 其余字段；ChapterMissionDecisionService/PlanningMissionDecisionService 的 rewrite 只规范 statement/advance/avoid；两 Repo confirm 从当前 TENTATIVE 读取并写作者版、rewrite 当前对象生成作者版、discard 删除当前存在使命。:1712–1779 成功分支直接 ACK，没有记入现 remember_action_result/ActionIdempotencyService.record。前置统一 lookup 对未曾记录的动作只能 miss。真实隔离 DB 该两组零 author_action_receipts/Interaction/DecisionTrace；业务设计态实际改变，不应因 Mutation=0 就判断未产生效果。现 §16.10 的触发新 run 原子受理契约不能机械套成使命每次裁决都启动 run，但稳定动作语义、真实结果可重放、作者主体与对象版本原则须与原 WR01b/c 一起明确适用范围。普通短事务复用现 receipt/真实 effect 与现状态 owner，不为命令另建执行状态机。还需核并发模型结果提交/作者裁决、真实持久失败、读写一致性、已完成同动作不同网络回执以及版本与后续创作注入（I-M6/I-M7）；本轮未验证真实并发竞争。
+
+### 60.3 PA07：假定确认实际成功，但重传无法恢复原结果
+
+第三作品经 AssumptionRepo.materialize_character 真实建立 TENTATIVE + AI_ASSUMPTION + provisional_active 的行；另一作品独立假定作 scope 对照。真实 Channel confirm_assumption：
+- 跨作品 character_ref → assumption_not_found，拒绝，正确隔离。
+- 本作品确认成功 → 原行 ACCEPTED，provisional_active=false（就地转正，符合 VS-00G CP5d）。
+- 完全同 action_id/key/payload 重传 → assumption_not_found，无原成功回执；另一个明确 discard 已转正对象也拒绝，此处保持不允许将正式角色通过假定否决入口回退的正确状态资格。
+- 无重复角色物化/额外 canon 行。本次不能把重传失败等同于重复写入，但已证真实状态与动作恢复反馈不一致，作者可能在 ACK 丢失后无法判断到底完成没有。
+
+AssumptionService→AssumptionRepo.confirm_character/discard_character/get_assumption (:137–172) 按 work/id/TENTATIVE/AI_ASSUMPTION 校验，保留这条正确资格；Channel :1780–1817 成功直接 ACK 无持久 receipt。当前 UI StructurePanel:372–397 以 decision-assumption-id 固定 key。后续核合法否决/复活与实际对象更新、事务失败与重传、原提案采纳/假定转正是否共享权威；不取消既有暂定→确认状态守卫，也不把业务 no-op 当成功重放。原 VS00G/AU14 原任务保持。
+
+### 60.4 PA08：角色归并同键异语义可实际改变另一角色
+
+独立第四作品，三条 ACCEPTED 角色 Source、Target、Third，另有独立作品角色作为负对照。实际 Channel merge_characters 路由 CharacterIdentityService→CharacterMergeRepo：
+- 跨作品 source 拒绝 character_not_found，自合并拒绝 cannot_merge_self（正证）。
+- 初次合法 Source→Target 保留 Target 主名，aliases 吸收 Source，Source 状态 SUPERSEDED（原 AU12 设计正确）。
+- 原 action_id/idempotency_key/payload 完整重传拒绝 source_not_mergeable，原已成功效果未再次写入；无稳定成功回执。
+- **原 key 不变，仅把 payload.source_ref 换为仍有效的 Third，实际成功把 Third 归并到 Target，Third SUPERSEDED，Target aliases=["Source","Third"]**。第二次操作是同 key 异语义控制样例，并非真实页面会故意构造该 payload；确证 Channel 当前未绑定原动作语义，不能当成正常新授权。若用户明确另一次独立归并，须新操作身份并保留合法效果，不禁止业务继续使用。
+- 本轮未设置 arc 条目，不宣称弧光账迁移/归并已完整动态覆盖；原 CharacterMergeRepo Ecto.Multi 原子更新 target/source/arc，原测试保留。实际归并后不改正文/章摘要，本 probe 未执行这些关联操作且无 Mutation/Provider，不把零 Mutation 当作零业务写入。AU12 §3 明确原面板动作幂等靠 author_action receipt，但实际 :1659–1693 成功回执直接返回 target/superseded_ref，无调用记账。现机制已有稳定 work/session/source/action/key lookup 与语义摘要，不另造角色专用 receipt/防重表。
+
+仍需核 keep_name 的合法集合（现 service normalize 任意其它值到 target 的历史边界）、真实角色对象/版本、同源/目标并发修改、弧光账归并与各历史 ref/alias 消费者；不能据本次局部身份反例否定已证业务事务。
+
+### 60.5 PA09：已退出连接仍能修改作品共享使命，scope 义务待裁决
+
+两使命组在前述操作后以真实 put_tentative 写 model-d，再使用 WorkSessionRepo.create_active 建新 session；原已 join 的旧连接对应数据库 session 实际 EXITED，仍从该旧连接发改写。两组真实 ACK applied，读回使命均变为 AUTHOR_EDITED/"From exited connection"，新活动会话和旧 EXITED 状态未互换。WorkspaceChannel.join/:120–140 取得 read_only 用于恢复日志，assign 未持久保存该资格；:367–455 通用动作 lookup/miss 分派未在此验证当前 session ACTIVE；各 mission 服务按 work/章而非会话校验。证据是**旧真实连接仍可改变作品级设计态**，不是已证历史 transcript 写入或真实作者旧页面仍显示按钮。
+
+AU03-C4 明确历史 transcript 只读、不恢复旧 action/confirmation、不能在原历史 turn 继续写入，同时当前作品侧栏仍显示最新背景；S8/S9 属作品共享档案动作，不等价于旧对话 turn 动作。不能把该反例直接升级为“所有历史查看期间共享档案编辑必须禁止”，也不能因 work-scoped 就让旧、迟到的授权自动对当前版本生效。需核档案编辑是否允许在历史查看时、新会话激活与旧连接生命周期、真实当前作用域/目标版本，以及明确合法作者动作与旧授权重传的区别。现 UI 只读/切换行为及双窗口延迟矩阵未执行；后续依据已批准的具体边界作设计裁决，不加笼统 session ACTIVE if 误伤合法跨会话 B46/共享档案能力。
+
+### 60.6 文件、设计、任务与未核义务
+
+从原413源码清单核本轮13实际后端路径字节 SHA 均与 §43 初始机械基线一致（原90候选中2 I，反向11 R，已记录路径不重复计新增）；具体已审锚点：
+| 文件 | 类别 | 本轮核查与余项 |
+|---|---|---|
+| web/channels/workspace_channel.ex | I | :367–455/:1549–1817/:2351+，四类真实动作与 scope/receipt，PA05–09；其它命令/回执/真实 producer 继续 |
+| application/assumption_service.ex | I | :23–44 委托真实 assumption repo 与 DTO；假定生命周期及来源仍核 |
+| application/chapter_mission_decision_service.ex | R | confirm/rewrite/discard 及 payload normalize，现役 S8；对象版本/重传无实际绑定 |
+| application/planning_mission_decision_service.ex | R | S9 同责现接口与规范字段；工作级合法 scope/恢复待核 |
+| application/character_identity_service.ex | R | :27–41 work/refs→merge，keep_name 默认；合法名称意图/真实 source 继续 |
+| persistence/assumption_repo.ex | R | :137–172 状态/工作身份/当前可用性，PA07 正反证；物化/复活/关联全分支继续 |
+| persistence/chapter_mission_repo.ex | R | :33–117/:128–157 真实暂定替换/作者版保留/确认改写作废，PA05/06；并发/结果提交仍核 |
+| persistence/planning_mission_repo.ex | R | :25–104 同型真实读写、作者版守卫；PA05/06，后续规划消费核 |
+| persistence/character_merge_repo.ex | R | :27–140 scoped fetch/Ecto.Multi source/target/arc，PA08；arc 及所有 ref/版本并发仍核 |
+| domain/chapter_mission.ex | R | 现 mission_id/from_author/持久 shape 及原 I-M1–7；完整 model source/实际材料约束待续 |
+| domain/character_identity.ex | R | 现 merge_plan/absorb_arc_plan 的真实 repo consumer，源/目标资格、arc 全规则仍核 |
+| application/action_idempotency_service.ex | R | :20–39 lookup 与 record owner、原 §55/57；上述短动作不记录，实际其它 action 的完整接线/历史语义继续 |
+| persistence/author_action_receipt_repo.ex | R | 现 receipt owner 与原7类查重、当前专项正证；未创建新表，短动作效果事务与 receipt 查回全部核 |
+
+前端真实 StructurePanel.tsx:372–397/443–495/799–837 显式作者动作、固定对象+动作键、源 panel、ACK 后刷新/关闭；未核全部 editor/失活/跨窗口异步与 action transport recovery。原设计 S8/S9 的窄 payload 是旧已批准合同，PA05/06 必须从作者主权/真实动作目标修订设计责任层；原 WR01b/c T1–7 与历史 Tauri PASS 保留；AU12 原归并幂等义务缺失实证，VS00G CP5d 就地转正正证与回执缺口，AU03 C4 与共享档案授权区分待核。原 §59/58 证据不重复立项。原254设计/270任务/90+反向后端/19+前端/2Rust、9响应家族与验证资产尚未全量核查，CP0/CP1 不签。
+
+### 60.7 实际回归与证据
+
+独立 regression-db 从 umbrella 根复跑8个原文件（domain character_identity 9/0；persistence assumption_repo/chapter_mission_repo/planning_mission_repo/character_merge_repo/author_action_receipt_repo 22/0；web 两个 mission channel 文件 2/0），共 **33 tests, 0 failures**（seed319848）。真实 Channel 探针 1/0 表示观察执行成功，反例 NOT PASS。首版探针误查 Character.revision（现无此 schema 字段）失败，修正探针查询字段、独立新 partition 后全矩阵成功；原失败日志留存，不作为产品缺陷。仅隔离 pool_size=24/关闭探针连接，无生产配置、应用或原测试修改。无真实外部模型调用、Tauri 页面及全量工程门禁、无作者数据。
+
+证据根 `artifacts/slice-verify/b87-r08-cross-audit-surface-05-20261127/`：baseline-head.txt SHA256 303799c024e52a80ea089fc49ac2ffd5e7ee0cae2dc45b6f1ad3741ee69c0cc8；panel-decision-probe-v2.exs b06605ce5efab73a2a3d9c8dc0939e0a67ce16b3480a896075e278dd9644a183、.log d58229b1cfb1397e8f566a6e8386124ec548726d65eeef35cfed4090b6ebcb2a、isolated-db/panel-decision-results-v2.json 9b81b20fbeb2b2b67315906a8c5e88097185680f95c110fe480e6b73e707f705、panel-decision-db-readback.json f5fbeea3e123acc9449ed3851a13848563a5657a03e06ab949c3037f63ab619c、isolated-db/panel-decision-02-snapshot.sqlite3 9337f13183c67fa645de5277e94cbb6fd4610f9eafccd03a1fcd9c58d9f56ce3；panel-decision-regression.log 630f1a21f9539c0bfa3d15faabec84080d644e67bf4832f2b7a6bff6abd55b21。WAL-aware backup 与 immutable 回读核最终两个使命、实际旧/新 session 状态、假定同一行与归并三行，五个作品 scope 均0 receipt/Interaction/DecisionTrace/Mutation/ProviderRun；不是零真实业务变更。保留每次操作即时读回与 ACK 原件。
+
+**接续裁决：** PA05–08 为当前真实动作对象/重传/异语义缺口及其业务正证，PA09 为实际旧连接仍能写共享设计态及须裁决的作用域边界。原定 §43.3 全范围继续，不提前收口。下一批核剩余 confirmation/budget/普通作者动作与真实 run-owned trace/各 profile/实际回放、未核前端和原设计/任务/验证义务，按原 owner 对账。R08 doing/NOT PASS、历史9/12、CP0/CP1 未签、CP2前不实施。
