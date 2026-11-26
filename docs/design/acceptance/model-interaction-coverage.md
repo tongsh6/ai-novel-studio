@@ -282,7 +282,7 @@ R08 §19.4 要求在执行前冻结独立调用上限。作者输入次数、每
 
 ready/state 与既有 JSONL 保留冻结上限、已准入上游请求数和预算拒绝数；准入计数表示额度消耗，不证明远端实际收到或生成。原请求和上游响应字节、已存在的观察/取消/清理证据保持。报告必须区分上游 HTTP 请求数和经真实调用身份核验的模型调用数，不能把健康探测称为模型调用。未设置该可选额度的现 C8/观测消费者明确为无此总量限制，不反向改写其原预算或结果；R08 新批次必须显式提供上限，不把缺值推定为有界。
 
-R08 三轮 Before 与 After 分别启动独立 observe 代理，复用同一已冻结代理源码/hash和相同额度，通过已有 NOVEL_SPLASH_ENDPOINT 只给各自隔离 backend 注入地址；旧 Before 产品 checkout 保持原提交字节。原 batch 输出目录由现 batch 创建，代理原件放独立新目录并绑定该臂 runtime facts、真实请求及产品执行双引用。代理控制量与实际 model/effort/max_tokens、原三条输入、完整快照、每轮等待、零 harness 重试和 owned 总截止共同冻结，不借旧批次预算，也不修改原快照或 scope 归属。
+R08 对适格独立场景的 Before 与 After 分别启动独立 observe 代理（原错误作品三轮及其循环样本仅为历史诊断，按 B87 §38 不再强制复验），复用同一已冻结代理源码/hash和相同额度，通过已有 NOVEL_SPLASH_ENDPOINT 只给各自隔离 backend 注入地址；旧 Before 产品 checkout 保持原提交字节。原 batch 输出目录由现 batch 创建，代理原件放独立新目录并绑定该臂 runtime facts、真实请求及产品执行双引用。代理控制量与实际 model/effort/max_tokens、预注册同源有效输入、完整快照、每轮等待、零 harness 重试和 owned 总截止共同冻结，不借旧批次预算，也不修改原快照或 scope 归属。
 
 七问/存在性审核：Contract=本节与B87 R08真实调用上限；Invariant=不会向上游发出超过冻结额度的请求、原字节/错误事实保留；Boundary=现外部proxy及同名测试/CLI，不动生产判断/Provider/数据库和Before产品源；Consumer=当前R08独立A/B与B33实模执行；Proof=独立本地HTTP计数、并发额度竞争、上游失败/取消不退款、非法目标不派发、客户端重试/GET探测、无额度既有gate/observe和原字节透明性；Acceptance Driver=现native_request_cost/native_b33与原owned边界；Exploration=复用现代理JSONL/原bin/只读state及持久调用关联，不新增来源或完成账本。时间与磁盘观察开销如实披露，不宣称无扰动。
 

@@ -1,11 +1,12 @@
 id: b87-r01-request-cost
-title: B87 R01：可重算请求成本与同源原生多轮测量（3/10/20）
+title: B87 R01：历史交互结构诊断与可重算请求成本测量（3/10/20）
 tier: nightly
 surface: tauri
 # draft 注册用于排除全局自动运行；本场景依赖作者本机的冻结作品副本和显式采集参数。
 # 实际执行/验收状态只在 B87 原任务维护，不能由 draft/active 注册状态反推。
 status_note: >-
-  仅显式采集：须提供作者本机冻结 manifest、完整源副本、长度与唯一 tag；
+  仅历史诊断/显式测量：须提供作者本机冻结 manifest、完整源副本、长度与唯一 tag；
+  按 B87 §38，以下旧作品和原三轮循环只保留历史结构/成本诊断资格，不是业务验收、强制复跑或签收前置。
   不进入全局 nightly 自动实模执行，不因注册或代码就绪计 PASS。
   实际批次、失败样本、独立语义审阅与工程门状态见 B87 原任务 §11，
   不在场景注册表复制执行状态。启动观察、实际请求参数和产品目标效果分别举证。
@@ -50,7 +51,7 @@ setup:
 
 user_flow:
   - open: real Tauri workbench with the seeded isolated work selected by visible title
-  - send: cycle the three frozen author utterances for the frozen length
+  - send: only when explicitly collecting this diagnostic, cycle the frozen utterances for the frozen length; not a business acceptance requirement
   - verify: each turn waits for a new author echo and a new visible terminal after it; old AX/old reply cannot advance
   - verify: model failed/waiting is recorded as Before behavior; continue next fixed input while input remains usable
   - verify: when the model asks, click visible 开始新讨论 for the next fixed input; never auto-answer or adopt
@@ -102,7 +103,7 @@ known_limits:
   - 真实 Splash 服务与 local/Q4-PLE4 由作者环境提供；本场景不修改服务默认/用户偏好。
   - 原始 SSE 帧未由 llm-calls 保存；报告明确 raw_sse=not_collected，不用它签 TTFT。
   - 三 wire 的真实 HTTP 字节未采集；只报告当前 Chat wire 与既有 I-CACHE canonical proxy，Responses/Anthropic 标 not_collected。
-  - 历史三轮只作 Before；当前 HEAD 3/10/20 必须另跑并单列。
+  - 旧错误作品原三轮及其循环 3/10/20 只作历史结构/成本诊断；不要求当前 HEAD 复跑、不计业务验收。后续需要成本/多轮 A/B 时另选有效同源场景预注册。
   - 未冻结 manifest / history-only manifest 时批处理在启动 runner 前拒绝执行。
   - 262144 是本批受控实验窗口，不是产品默认值，也不是 Splash/模型原生窗口事实；真实模型窗口单独记录。
   - runtime facts 是同一后端进程的启动观察，不是第二配置真源；wire model/effort 仍以实际请求为准。

@@ -127,7 +127,7 @@
 |---|---|---|
 | R17 WR01（CP3 mission-01，原360s回合） | 14 POST/14 GET；Writer #12/#17 缺 companion title 正确拒收，#22合法，经过两次 continuation #19/#21，再进入 Reviewer #25；#25 HTTP200 后74.6s downstream_disconnect，无完整SSE；末态目标章PLANNED、0采纳、run bounded running/executing；本次结束前已有派生摘要。 | 现两次 exchange 硬截断及外层继续是确证的多层循环责任，B91统一；360s是外部验收等待，不证明产品额度耗尽/模型失败。真实 Reviewer 终局缺证仍属 R17，改造后有限补证，不预言必成功。 |
 | WR01 计数 | 同一隔离 DB（immutable read，SHA f6186c60a37cd3d0ccaec75ddf10e0a0f512c3f4e6b2d5411314beef550cc141）：grant max_provider_calls=13，consumed provider_calls=8、execution_steps=3、steps=7、tool_calls=1；12 条 run-owned ProviderRun（11 completed,1 running），代理14 POST包含2条无工具辅助调用。 | 三种计数时点/归属不同，不能直接算超额或把2条维护全归 run；必须建立派发前统一准入、物理调用 ref 与终态结算、辅助 owner 对账。未证实际用户越权写。 |
-| R08 原三轮R3/T1、N4 | 两次接收拒收后未形成合法作者出口或候选；R3/T1另有真实语义/消歧问题，N4选择整章修订的文学判断本身不固定。 | B91 解决合法继续机会与完整反馈，原语义/对象/授权/说明仍由 R08 回验，不预设增加步数会修好歧义。 |
+| R08 历史诊断 R3、独立 T1/N4 | 两次接收拒收后未形成合法作者出口或候选；T1 另有消歧问题，N4 选择整章修订的文学判断本身不固定。R3 来自已撤销验收资格的错误作品原三轮（B87 §38），仅保留真实响应/拒收结构事实。 | B91 解决合法继续机会与完整反馈；适格独立场景的语义/对象/授权/说明仍由 R08 核定，不要求重跑 R3，不预设增加步数会修好歧义。 |
 | R08 B33 S4 | 330s内未取得父终局、已有待采纳及派生维护，未授权采纳；清理后 run running。 | 与 WR01 一样先分 observer/runtime 生命周期；不把未闭环直接归模型，不把派生维护当零副作用。 |
 
 来源：`artifacts/slice-verify/b87-r17-cp3-20261125/independent-live-review-01.json`（f66548ea7b1bc804398ee3f3b9b88c0b98b64d3ac4467ceda02c3e1351ee45fc）、其 mission-01 proxy 原始 HTTP/SSE、实际隔离 DB、`artifacts/slice-verify/b87-r08-final-20261125/final-independent-review-01.json`（c964f61b9c10c79b3a24c76b7b8576975f192f9ab85c8d7550dbc05818b855b1）。未重跑任何模型，不更改旧证据。
