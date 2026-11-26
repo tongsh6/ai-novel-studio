@@ -103,3 +103,7 @@ arc_recompute_stall(上述条目, current_seq=12, threshold=8)
 - 不以纯 StateTrace 接线代替派生值正确性，也不把本任务当作所有维护/质量门已实现；B56、Experience Engine、durable 定期对账仍按原触发条件。
 - 不直接修改真实作品旧账或恢复历史作者决定；实施前的反例数据和外部驱动只在明确的测试范围内准备。
 - 恢复时先核最新正文、摘要与账面事实链，再读 B28/B30、VS00F-TRACE 与 B47 的版本边界；本次只有任务登记和无 I/O 的函数反例，没有新产品验收结论。
+
+## 7. R08 收口观察：维护来源身份与版本（2026-11-26）
+
+沿 [B87 §41](B87-model-interaction-request-projection.md#41-r08-收口补证与剩余实模执行前置2026-11-26) 已实际复核 T1 隔离数据库与旧独审：`artifacts/slice-verify/b87-r08-closeout-20261126/independent-closeout-review-01.json`。两章已采纳正文及两条 ACCEPTED 整章 repair 摘要确实存在；后者 `revision_base=null`，两条 emotion_curve 的 `source_refs` 是 `chapter_summary:<chapter_id>` 而非实际摘要行 ID（另一个 promise 来源为 work_profile，区别处理）。当前 `ChapterSummaryRepo.chapters_missing_summary/1` 只返回正文/章身份，`NovelApplication.run_chapter_summary_repair/1` 未传正文版本，`run_ledger_maintenance_after_summary/2` 未传实际 summary_ref，`LedgerMaintenance.summary_source_ref/2` 回退为章 ID。与 `current_material/2` 的实际摘要身份/VS-00C §5.2 revision_base 契约不完整一致，属于 CP2/CP3 已有的来源/版本正确性；不以 ACCEPTED 状态代替证据。不声称所有派生维护非法或 T1 未采纳候选触发该账面来源。旧版本任务晚到覆盖、摘要 supersede/insert/accept 分段失败是需在原 CP2 复现的静态风险，不作已运行失败结论。下一次恢复 B67 时复用实际当前已采纳正文快照/摘要真实身份和既有事务/版本机制，不新建平行 source registry，先核实际消费者与真实回归。此次只登记确证观察，不改生产逻辑或历史数据，不改 B67 状态与原依赖，不反向形成 B87 的整项前置。
