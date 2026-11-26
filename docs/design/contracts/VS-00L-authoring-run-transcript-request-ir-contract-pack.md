@@ -491,6 +491,7 @@ checkpoint 的 `discussion` 只存 `response_text/response_sha256/provider_call_
 - 运行 snapshot 与当前会话持久投影分属不同数据边界：前者提供 canonical 历史/运行态，后者决定当前只读状态、候选可用性和版本。禁止用 snapshot 的同名字段覆盖新读取的持久事实，查询失败也不得回退到旧投影继续派发。内部 `stage_state`/transcript/IR 只随 flow 结果返回运行时，不写入对作者返回或广播的 TurnResult。
 - 每次模型实际消费的 scope、应用通知与 checkpoint 都是 canonical 历史的一部分，不能在 workflow 返回前过滤。JSON 数据的稳定表示由共享 producer/projection/restore 边界负责；consumer 不得先做 checkpoint 往返或预处理 fixture 掩盖恢复差异。fresh 内存会话与 JSON 恢复后的三类 Provider 投影须逐字相同，字符串正文、作者空白和已有 raw_arguments 原文保持不变。
 - 有限兼容外观只能选择上下文或投影返回形状，不得复制执行、组装、trace 和校验管线。flow 返回本步的状态增量，由运行时合并；不得把执行开始时整份旧 snapshot 再写回覆盖期间更新。Provider 调用上限与实际消耗分开记录：`provider_call_budget` 表示该操作实际允许的上限，实际 Provider/工具次数来自 session 的 `execution_counts`，不得用实际次数回填预算或以预算冒充消耗。旧调用点的预算口径在 CP5 对账中须统一，不能漏项。
+- **B91 CP1c 增量（2026-11-26）**：run-owned 的最终交付 `trace_summary.execution_counts` 不再采信 session 的请求次数。与根累计消费同一次读取 `ProviderRunLog` 物理事实，按实际生成结果的 AgentStep 投影 `provider_calls`（已消费物理尝试）、`provider_attempts`（全部有持久记录的物理尝试，含明确未派发）、`provider_reserved`（尚不能释放占用）、`model_steps`（实际已消费物理事实的不同 logical_step_ref；缺锚时保持未知）、`tool_calls`（已准入工具请求事实）。`execution_count_scope.kind=agent_step`、step_ref 明确统计范围。延后交付的工具结果按真实 tool_request_id 对应的 tool_admitted 事件归属生产步骤，不把末尾机械 finalize 的零调用覆盖真实消费；无该工具归属时按当前实际执行单位投影，不用旧 trace 预测。局部 exchange 的请求统计仅作本操作反馈/有限独立操作观察，不是 run-owned 物理消费权威；provider_call_budget 仍与实耗独立。未发布的阶段结果不能作为累计账。
 
 ### 16.8 私有历史存储、提交与回查身份（CP4b 后续实施契约）
 

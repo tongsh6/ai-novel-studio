@@ -139,13 +139,22 @@ defmodule NovelPersistence.ProviderRunLog do
 
   @doc "同一 run 的实际派发及尚不能释放的占用；按物理调用去重，不使用结果次数估算。"
   @spec budget_usage(String.t()) :: %{consumed: non_neg_integer(), reserved: non_neg_integer()}
-  def budget_usage(agent_run_id) when is_binary(agent_run_id) do
+  def budget_usage(agent_run_id) when is_binary(agent_run_id),
+    do: agent_run_id |> usage_facts() |> ProviderFactProjection.budget_usage()
+
+  @doc "Root occupancy and current execution-unit report from the same physical rows."
+  def execution_usage(agent_run_id, step_ref) when is_binary(agent_run_id),
+    do: agent_run_id |> usage_facts() |> ProviderFactProjection.execution_usage(step_ref)
+
+  defp usage_facts(agent_run_id) do
     from(r in ProviderRunRecord,
       left_join: e in ProviderEventRecord,
       on: e.provider_run_id == r.id,
       where: r.agent_run_id == ^agent_run_id,
-      group_by: [r.id, r.status],
+      group_by: [r.id, r.status, r.step_id, r.owner_refs],
       select: {
+        r.step_id,
+        r.owner_refs,
         r.status,
         fragment(
           "MAX(CASE WHEN ? IN ('chunk','usage_recorded') OR json_extract(?, '$.phase') = 'request_dispatched' THEN 1 ELSE 0 END)",
@@ -160,16 +169,6 @@ defmodule NovelPersistence.ProviderRunLog do
       }
     )
     |> Repo.all()
-    |> Enum.reduce(%{consumed: 0, reserved: 0}, fn
-      {status, dispatched, _}, acc when status == "completed" or dispatched == 1 ->
-        %{acc | consumed: acc.consumed + 1}
-
-      {status, 0, 1}, acc when status in ["failed", "cancelled"] ->
-        acc
-
-      _, acc ->
-        %{acc | reserved: acc.reserved + 1}
-    end)
   end
 
   @spec list_events(String.t()) :: [ProviderEventRecord.t()]

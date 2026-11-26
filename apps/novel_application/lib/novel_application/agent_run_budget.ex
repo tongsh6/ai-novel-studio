@@ -247,6 +247,17 @@ defmodule NovelApplication.AgentRunBudget do
     end
   end
 
+  @doc "当前执行单位交付与累计预算从同一次真实 Provider 事实读取派生。"
+  def reconcile_step_usage(%AgentRun{} = run, step_ref) do
+    %{budget: usage, step: step} =
+      ProviderRunLog.execution_usage(run.run_id, step_ref)
+
+    {:ok, put_in(run.consumed_budget.provider_calls, usage.consumed), step}
+  rescue
+    _error in [DBConnection.ConnectionError, DBConnection.OwnershipError, Exqlite.Error] ->
+      {:error, :provider_accounting_unavailable}
+  end
+
   @doc "工具预算仅供实际工具动作准入；串行 run 内批量调用按实际需要的槽位数核定。"
   def remaining_tool_calls(run) when is_map(run) do
     budget = map_get(run, :budget) || %{}

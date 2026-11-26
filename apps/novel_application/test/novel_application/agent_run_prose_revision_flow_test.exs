@@ -1,6 +1,8 @@
 defmodule NovelApplication.AgentRunProseRevisionFlowTest do
   use NovelPersistence.DataCase, async: false
 
+  import NovelApplication.TestProviderFactFixtures, only: [assert_step_execution_counts: 4]
+
   alias NovelAgent.Provider.Execution
   alias NovelAgent.Test.Provider.SliceVerify
   alias NovelApplication.AgentRunFlows.ProseRevisionFromFindings
@@ -214,7 +216,9 @@ defmodule NovelApplication.AgentRunProseRevisionFlowTest do
     assert turn_result.trace_summary.decision_type == "revise_from_findings"
     assert turn_result.trace_summary.revision_provider_call_ref == "pc-agent-revision"
     assert turn_result.trace_summary.provider_call_budget.revision_writer == 2
-    assert turn_result.trace_summary.execution_counts == %{provider_calls: 1, tool_calls: 1}
+
+    assert_step_execution_counts(turn_result, state, 1, nil)
+
     refute Map.has_key?(turn_result, :quality_review)
     refute turn_result.truthfulness.artifact_adopted
     refute turn_result.truthfulness.production_write_performed
@@ -353,7 +357,8 @@ defmodule NovelApplication.AgentRunProseRevisionFlowTest do
 
     # 两次实际调用共享同一允许上限（2）；消耗来自 session，不能回填预算。
     assert turn_result.trace_summary.provider_call_budget.revision_writer == 2
-    assert turn_result.trace_summary.execution_counts == %{provider_calls: 2, tool_calls: 1}
+
+    assert_step_execution_counts(turn_result, state, 2, nil)
 
     transcript = snapshot_transcript(%{stage_state: state.stage_state})
     assert is_map(transcript)
@@ -781,7 +786,9 @@ defmodule NovelApplication.AgentRunProseRevisionFlowTest do
       assert state.run.consumed_budget.steps == 4
       assert state.run.consumed_budget.tool_calls == 1
       assert state.run.consumed_budget.provider_calls == 1
-      assert revision.trace_summary.execution_counts == %{provider_calls: 1, tool_calls: 1}
+
+      assert_step_execution_counts(revision, state, 1, 1)
+
       assert revision.trace_summary.provider_call_budget.revision_writer == nil
 
       assert state.provider_usage == %{
@@ -1037,7 +1044,9 @@ defmodule NovelApplication.AgentRunProseRevisionFlowTest do
       assert state.run.status == :completed
       assert state.run.consumed_budget.provider_calls == 2
       assert state.run.consumed_budget.tool_calls == 1
-      assert revision.trace_summary.execution_counts == %{provider_calls: 2, tool_calls: 1}
+
+      assert_step_execution_counts(revision, state, 2, 2)
+
       assert revision.trace_summary.provider_call_budget.revision_writer == nil
 
       assert state.provider_usage == %{

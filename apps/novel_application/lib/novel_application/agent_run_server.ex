@@ -843,9 +843,9 @@ defmodule NovelApplication.AgentRunServer do
       |> Map.put(:current_task_ref, nil)
       |> Map.put(:current_task_pid, nil)
       |> Map.put(:current_task_kind, nil)
-      |> settle_step_provider_usage(
-        &settle_run_failed(&1, {:step_task_down, reason}, ["step_task_down"])
-      )
+      |> settle_step_provider_usage(fn settled, _result ->
+        settle_run_failed(settled, {:step_task_down, reason}, ["step_task_down"])
+      end)
 
     {:noreply, state}
   end
@@ -858,7 +858,7 @@ defmodule NovelApplication.AgentRunServer do
       |> Map.put(:current_task_ref, nil)
       |> Map.put(:current_task_pid, nil)
       |> Map.put(:current_task_kind, nil)
-      |> settle_step_provider_usage(&handle_step_result(&1, result), result)
+      |> settle_step_provider_usage(&handle_step_result/2, result)
 
     cond do
       cancel_requested?(state) ->
@@ -899,9 +899,19 @@ defmodule NovelApplication.AgentRunServer do
   def handle_info(_message, state), do: {:noreply, state}
 
   defp settle_step_provider_usage(state, finish, result \\ nil) do
-    case AgentRunBudget.reconcile_provider_usage(state.run) do
-      {:ok, run, _usage} ->
-        finish.(%{state | run: run})
+    step_ref = AgentFinalizer.execution_step_ref(result, state.run.current_step_ref, state.events)
+
+    case AgentRunBudget.reconcile_step_usage(state.run, step_ref) do
+      {:ok, run, step_usage} ->
+        result =
+          AgentFinalizer.attach_step_execution(
+            result,
+            step_ref,
+            step_usage,
+            state.events
+          )
+
+        finish.(%{state | run: run}, result)
 
       {:error, reason} ->
         state

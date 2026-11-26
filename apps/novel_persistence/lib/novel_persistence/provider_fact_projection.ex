@@ -98,6 +98,49 @@ defmodule NovelPersistence.ProviderFactProjection do
     }
   end
 
+  @doc "Classify each physical attempt once; both admission and reporting use this fact."
+  def budget_usage(rows) do
+    Enum.reduce(rows, %{consumed: 0, reserved: 0}, fn row, acc ->
+      case occupancy(row) do
+        :consumed -> %{acc | consumed: acc.consumed + 1}
+        :reserved -> %{acc | reserved: acc.reserved + 1}
+        :released -> acc
+      end
+    end)
+  end
+
+  def execution_usage(rows, step_ref) do
+    selected = Enum.filter(rows, &(is_binary(step_ref) and elem(&1, 0) == step_ref))
+    usage = budget_usage(selected)
+    dispatched = Enum.filter(selected, &(occupancy(&1) == :consumed))
+
+    logical_refs =
+      Enum.map(dispatched, fn {_, owners, _, _, _} -> map_get(owners, :logical_step_ref) end)
+
+    # An unbound historical fact still counts as a real physical call, but does
+    # not provide evidence for a logical model-step identity.
+    model_steps =
+      if Enum.all?(logical_refs, &(is_binary(&1) and &1 != "")),
+        do: length(Enum.uniq(logical_refs)),
+        else: nil
+
+    %{
+      budget: budget_usage(rows),
+      step: %{
+        provider_calls: usage.consumed,
+        provider_attempts: length(selected),
+        provider_reserved: usage.reserved,
+        model_steps: model_steps
+      }
+    }
+  end
+
+  defp occupancy({_, _, status, dispatched, _}) when status == "completed" or dispatched == 1,
+    do: :consumed
+
+  defp occupancy({_, _, status, 0, 1}) when status in ["failed", "cancelled"], do: :released
+  defp occupancy(_row), do: :reserved
+
   @spec usage_summary(ProviderRunRecord.t(), ProviderOutputRecord.t() | nil) :: map()
   def usage_summary(%ProviderRunRecord{} = run, output) do
     %{

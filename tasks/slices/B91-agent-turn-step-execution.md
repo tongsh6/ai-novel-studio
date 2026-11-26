@@ -1,6 +1,6 @@
 # B91 · Agent 多轮多步执行、反馈纠错与统一预算
 
-**状态**：**doing（2026-11-26；CP0、CP1a、CP1b.1 已验；CP1b.2 统一资源账本、动作准入、累计消费、恢复投影及原生资源机制验收通过（§12.9）；CP1c 已迁真实 Gateway 归属的 NativeToolExchange 及四类消费者；已迁 JudgmentProtocol 判断及续行共用反馈政策；已迁 ExplorationPolicy 统一额度、可见续页资格与实际观察进展；已迁 FactInventory 真实反馈与明确退化分批；已迁安全传输重发与逻辑步/物理尝试归属；plan intent 降级已按实际同计划拒绝回执裁决；下一执行点为局部统计口径与原生闭环；CP2/CP3 及 B91 完整 DoD 未签收）**。按 [B87 §36](B87-model-interaction-request-projection.md#36-作者确认提前-b912026-11-26) 优先于 R17 缺证回验及 [B90](B90-application-formatting-capability.md)；唯一执行状态源为本文件，[NEXT](../NEXT.md) 只记录排期。旧失败与原 DoD 保持。
+**状态**：**doing（2026-11-26；CP0、CP1a、CP1b.1 已验；CP1b.2 统一资源账本、动作准入、累计消费、恢复投影及原生资源机制验收通过（§12.9）；CP1c 已迁真实 Gateway 归属的 NativeToolExchange 及四类消费者；已迁 JudgmentProtocol 判断及续行共用反馈政策；已迁 ExplorationPolicy 统一额度、可见续页资格与实际观察进展；已迁 FactInventory 真实反馈与明确退化分批；已迁安全传输重发与逻辑步/物理尝试归属；plan intent 降级已按实际同计划拒绝回执裁决；实际交付统计已迁同源物理事实与生产步骤归属；下一执行点为局部交换统计字段收口与 CP1c 原生闭环；CP2/CP3 及 B91 完整 DoD 未签收）**。按 [B87 §36](B87-model-interaction-request-projection.md#36-作者确认提前-b912026-11-26) 优先于 R17 缺证回验及 [B90](B90-application-formatting-capability.md)；唯一执行状态源为本文件，[NEXT](../NEXT.md) 只记录排期。旧失败与原 DoD 保持。
 
 ## 1. 来源与作者效果
 
@@ -317,3 +317,13 @@ CP1a 限定机制验收通过：root-native-02 原生 16/16、driver/runner/bind
 - 基线 `7cba1122` clean/ahead15；scope `artifacts/slice-verify/b91-cp1c-close-20261126/scope.json`。原机制 `attempt == 1` 会把任意第二份缺键计划直接放行。先行独立反例 `intent-red.log` 3 tests/2 failures：不相关错误后换一份缺键计划、不同缺键计划不能因次数获得安全降级；同一缺键计划通过后无显式应用降级记录。
 - 复用 NativeToolExchange 已有实际 RequestIR 与闭合 validation_result；当前操作最新 scope 后原 tool call 的工具名、规范化参数、关联 call_id、结构化 missing_authoring_intent 拒绝证据全部一致才允许安全追加。新计划仍反馈纠正；非法显式意图优先拒绝。不以历史其他操作或调用次数代替证据。既有 inline judgment 不开启独立 plan exchange，缺失可选意图沿原安全追加，但明确标记 safe_append_inline；实际通过回执与应用 meta 记录降级依据，不修改模型正文或伪造模型原因，不扩大写入授权。
 - `intent-green.log` 计划/判断专项122/122；`intent-mix-check.log` 全量3934/3934、ADR33/33、I-CACHE；compile warnings-as-errors、Credo strict、module-size、diff-check 均通过。C2a 已解除按次数的意图降级。局部逻辑请求统计字段及其消费者的口径收敛、CP1c 原生综合验收、CP2/CP3 仍待，不签 B91 完整 DoD。未执行新的原生/实模场景。
+
+- CP1c C2a 提交 `b97ff05f`；工程绑定 `artifacts/slice-verify/task-completion-20261126T084244Z-60330/manifest.json` completed。
+
+### 12.16 CP1c checkpoint C2b：真实交付统计与生产步骤归属（2026-11-26）
+
+- 基线 `b97ff05f` clean/ahead16；修改前 scope `artifacts/slice-verify/b91-cp1c-stats-20261126/scope.json`。独立真实运行先行反例 `stats-red.log` 1/1 失败：实际同逻辑请求两次已派发物理尝试，累计真实消费2，旧交付 trace provider_calls=1。另加明确未派发后重发、真实消费1/物理尝试2反例。
+- 按 UA-01 §6.1 与 VS-00L §16.7 收口真实交付：既有 ProviderRunLog 物理行查询与同一 occupancy 纯判据移入现 ProviderFactProjection，根消费/占用与交付 step 统计同一次事实读取，不增账本。输出 provider_calls/provider_attempts/provider_reserved/model_steps/tool_calls，明确 execution_count_scope；未确证 logical_step_ref 不补造模型步。AgentFinalizer 在实际 step settlement 后、交付事务前覆盖局部计数（工具次数按同一真实 tool_admitted 事实）；保留现有 canonical/授权/trace/replay 边界。首次专项发现延后交付的真实修订由第三 AgentStep 生成，第四 finalize 只汇总；改为依实际 tool_request_id 关联已提交的 tool_admitted 来源 step，而非末步或旧报告。原4项修订验收继续保留已消费次数及语义断言，补生产步骤作用域与真实物理/逻辑统计；无 logical anchor 的注入夹具如实 nil。
+- 专项 `stats-final.log` persistence5/5、application34/34。现大 settlement 测试按真实修订职责拆出 AgentRunRevisionAccountingTest；共享已存在 TestProviderFactFixtures 复用启动、实际 Gateway fixture、真实消费/交付断言，不增生产模块。初次尺寸失败修复后 Credo strict、module-size、warnings-as-errors、diff-check 通过。全量与原生证据另记。
+- 本 checkpoint 签真实交付统计的代码和反例，不宣称全部局部 exchange metadata 已清理，不代签 CP1c 原生多步综合验收、CP2/CP3/B91/R17/R08。仍需明确退役剩余局部统计与原生验收；未运行实模。
+- 最终全量 `mix-check.log` 3936/3936、ADR33/33、I-CACHE 通过。原生选择既有 `b71-authoring-pending` 确定性真实 Tauri 场景验证交付作用域与实际账本，结果以本次原生绑定与工程门禁为准；不调用实模。

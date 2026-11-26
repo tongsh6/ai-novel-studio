@@ -81,4 +81,74 @@ defmodule NovelApplication.TestProviderFactFixtures do
 
     physical
   end
+
+  # Real Gateway fixtures share the same observed admission/settlement contract.
+  def start_run(run, planner) do
+    parent = self()
+
+    attrs =
+      NovelApplication.TestAgentEventRelay.observe(Map.from_struct(run), fn event ->
+        if event.event_type in [:run_completed, :run_failed, :awaiting_author],
+          do: send(parent, {:terminal, event.event_type})
+      end)
+
+    assert {:ok, run_id} =
+             NovelApplication.AgentRunService.start_bounded(attrs, next_step_planner: planner)
+
+    NovelApplication.TestAgentRunCleanup.register_run(run_id)
+  end
+
+  def capture(callback) do
+    Application.put_env(:novel_application, :compaction_summary_test_provider, fn _ir,
+                                                                                  _params,
+                                                                                  ctx ->
+      assert %{status: "initialized"} =
+               NovelPersistence.ProviderRunLog.get_run(ctx.provider_run_id)
+
+      callback.(ctx)
+    end)
+  end
+
+  def complete_decision(run, sequence) do
+    {:ok, decision} =
+      NovelDomain.AgentNextStepDecision.new(%{
+        decision_id: "settlement-" <> run.run_id,
+        run_ref: run.run_id,
+        sequence: sequence,
+        decision_type: :goal_satisfied,
+        summary: "test goal complete",
+        reason_codes: ["test_goal_satisfied"]
+      })
+
+    decision
+  end
+
+  def assert_usage(run, consumed, reserved) do
+    assert NovelPersistence.ProviderRunLog.budget_usage(run.run_id) == %{
+             consumed: consumed,
+             reserved: reserved
+           }
+
+    assert {:ok, state} = NovelApplication.AgentRunService.state(run.run_id)
+    assert state.run.consumed_budget.provider_calls == consumed
+
+    assert NovelPersistence.AgentRunLog.get_run(run.run_id).consumed_budget["provider_calls"] ==
+             consumed
+  end
+
+  def assert_step_execution_counts(turn_result, state, calls, model_steps) do
+    trace = turn_result.trace_summary
+
+    assert trace.execution_counts == %{
+             provider_calls: calls,
+             provider_attempts: calls,
+             provider_reserved: 0,
+             model_steps: model_steps,
+             tool_calls: 1
+           }
+
+    # The third unit generated the result; the fourth is only finalization.
+    assert trace.execution_count_scope ==
+             %{kind: "agent_step", step_ref: Enum.at(state.run.completed_step_refs, 2)}
+  end
 end
