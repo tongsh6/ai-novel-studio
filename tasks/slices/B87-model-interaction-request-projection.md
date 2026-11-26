@@ -2,7 +2,7 @@
 
 > **补充评审输入（不改变任务状态）**：[完整 JSON 协议候选包](../../docs/design/contracts/model-interaction/README.md) 已按现有 SSOT 目录归档；Schema、合成正反例、字段/状态说明和离线验证互相可达。它保持源基线 `f13ff640`，与 `04492ea3` 的增量差异见 [归档说明](../../docs/design/contracts/model-interaction/integration-notes.md)。R00/R07/R08 先对账，不将离线 PASS 当作本任务任何批次完成。
 
-**状态**：**doing / NOT PASS（2026-11-26 作者同意提前 B91）**。B87 保留 **R00–R08、R17–R19**，原 R09–R16 转 B89 并继续 deferred。R00–R07 各自原范围已签收；R08 §33 有界语义验收未通过，暂挂。R17 已验证机制及 CP3 证据已交付，WR01 完整终局缺证。按 §36 最新调度 **冻结 R17 已交付成果 → B91 CP0 实际依赖核定及必要运行改造 → R17 缺项补证及独立签收 → R08 受影响回验 → R18 → R19**。不以 B91 整项作为隐性前置，不降低各批 DoD，旧失败、缺证和撤回历史保留。B87 / Issue #4 尚未完成。
+**状态**：**doing / NOT PASS（2026-11-26，R17 原范围签收）**。B87 保留 **R00–R08、R17–R19**，原 R09–R16 转 B89 并继续 deferred。R00–R07、R17 各自原范围已签收；R08 §33 有界语义验收未通过，按 §36.4 恢复有限回验。R17 原 WR01 终局及当前安全回归缺证已闭合。最新调度 **R08 受影响回验 → R18 → R19**；B91 剩余 CP2/CP3 与本次独立 UI 投影观察由其原 owner 承接，不设整项隐性前置。不降低各批 DoD，旧失败、缺证和撤回历史保留。B87 / Issue #4 尚未完成。
 
 | 批次 | 当前核定 | 已成立的交付 / 尚缺内容 | 依据 |
 |---|---|---|---|
@@ -14,12 +14,12 @@
 | R05 最小可信 Base 与探索 | **应用范围 PASS** | 应用目标已签收；F1 原生 binding 和工程收尾原件已核终态成功，不增加实模样本 | §16.39、§21.1 |
 | R06 作者可见表达 | **原范围 PASS** | C9 实模原 DoD 通过；WR01 真实语义/来源与当前未知类别整卡显示、恢复共同闭合；最终测试源 det06 14/14、同源完整 F0-04 通过。旧实模失败不回签，最终文档身份与交付按 §27.9 收口 | §27.8–§27.9；原失败与裁决见 §17、§24–§27.7 |
 | R07 真实工具与接收闭环 | **原范围 PASS** | 同源五场、真实取消标题与连续拒收终局独审、原 scope 完整工程门禁通过；最终文档身份与交付按 §22.11 收口 | §22.11；原失败及撤回见 §18、§22.1–§22.10 |
-| R08 目标、范围与来源语义 | **doing / NOT PASS；语义验收暂停** | 计划内机制已交付；§33 九条实模仍有核心失败/超时。待 B91 确证依赖解除及 R17 缺项补证后，按原判据恢复有限回验，不重复刷样本 | §28–§34、§36；历史证据 §19.45–§19.51、§21.2–§21.3、§23 |
-| R17 旧协议与重复真源清理 | **doing / NOT SIGNED；已验成果冻结** | CP1/CP2 与 CP3 定向机制已交付，21/21 真实请求角色边界成立，WR01 完整终局仍缺证；按 §36 提前 B91，具体运行依赖解除后仅补真实缺项，不重开无关清理 | §35–§36 |
+| R08 目标、范围与来源语义 | **doing / NOT PASS；恢复有限回验** | 计划内机制已交付；§33 九条实模仍有核心失败/超时。R17 原范围补证已闭合，按原判据及 §34、§36.4 恢复实际受影响路径，不重复刷样本 | §28–§34、§36.4；历史证据 §19.45–§19.51、§21.2–§21.3、§23 |
+| R17 旧协议与重复真源清理 | **原范围 PASS** | CP1/CP2/CP3 已验成果、现役清理与三 wire/恢复/安全回归保持；WR01 本次真实终局 14/14、13/13 请求角色边界及物理资源结算、完整工程绑定通过；旧失败原件保留，不代签 R08 或 B91 UI 投影观察 | §35–§36.4 |
 | R18 长篇创作全链回归 | **未开始；前置未满足** | 等 R02–R08 与 R17 各自验收完成；负责专业创作质量回归 | §20.2、§34、§36 |
 | R19 最终 A/B 与关闭 | **未开始；前置未满足** | 等 R00–R08、R17/R18 PASS；保留原三轮及最终实模/Tauri 全部必选验收 | §20.2、§34、§36 |
 
-以上是 **8 / 12 批已有各自范围签收**的盘点，仅表示批次数量，不换算成工作量完成百分比。旧失败与缺证沿各自原件保留，不以当前签收重写历史。
+以上是 **9 / 12 批已有各自范围签收**的盘点，仅表示批次数量，不换算成工作量完成百分比。旧失败与缺证沿各自原件保留，不以当前签收重写历史。
 
 - **当前范围与排期（2026-11-26）**：B87 仅保留 **R00–R08、R17–R19**；原 R09–R16 的任务卡与后续验收转入 [B89](B89-author-controlled-execution.md)，继续遵守作者暂停指令。范围以 §20 为准，最新调度以 §36 覆盖 §4、§20.2、§34 中旧前置；下述旧排期、§1 重排背景及各历史批次记录按当时事实保留。
 
@@ -4611,3 +4611,12 @@ WR01 actual Writer 前两次 companion 缺 title 被既有 schema 正确拒收�
 - 原冻结预注册显式声明 run_wait_policy=run_progress_v1 后，360s 作为最长无真实进展窗口，scenario_seconds=900 仍由既有 owned 根执行从启动前强制限制；ready_at+900s 的同源本地兜底不延长根。实际作者发送和唯一 ACK 绑定 run/turn/work/session/topic/goal；只接受同一 run 单调新事件与真实增长 chunk，以原 emitted_at 更新静默，拒绝错作用域、重放、重复增长、停止后事件、迟到救活已超时及第二次 scope 开启。监督/CLI/核验复用同一纯事实计算，wait_end 记录原实际耗时、进展序号、最大静默、是否跨旧360s；事后从命令+真实 transport 重新计算全账。AX/WS 轮询仅对该声明切换到受原根约束的本地兜底，不再叠加绝对360s；固定类型和历史预注册不变。原终局、候选、作者主权、安全、语义判据均保留。
 - `progress-red.log` 2项独立新反例失败（未实现），`progress-green.log` 127/127，`progress-confirm.log` 173/173（含冻结策略篡改、真实等待账重算/重复 scope 和停止后事件），module-size/diff-check 通过。实施仅在外部脚本与文档，不含生产变化。
 - 后续冻结一次原 WR01 前向实模：原 §36.2 seed/作者原文/Splash local/Q4-PLE4 high/原维护 runtime/900s owned 根/360s 静默、1次作者输入/0人工重试/0采纳；唯一改变是预注册声明与现外部观察策略。不刷样本、不改旧失败。当前未运行新实模，仍 R17 doing / NOT SIGNED，8/12；完整工程、原生/实模及独立业务终局另核。
+
+### 36.4 R17 真实终局补证、原范围签收（2026-11-26）
+
+- §36.3 实现及验收源码提交 `d4eafa30`，原 scope `artifacts/slice-verify/b87-r17-progress-wait-20261126/scope.json`；`native-evidence-regression.log` 72 个文件、2444/2444。冻结原 WR01 预注册 `mission-01/preregistration.json` SHA256 `0914ecb29608788df54da54d5077f6ed4738ab4ad9afc1491ada5f6fcabb4c4d`，源指纹 `bd8e16746e1a234dba9f8fd7b8b34ae062cc556216f0e82095f7fd0f2322106a`；实际只执行一次，原作者输入/seed/Splash local/Q4-PLE4 high/runtime/900s owned 根预算均不变，360s 改为经证明的无进展预算，无人工重试或采纳。
+- 原生目录 `artifacts/slice-verify/wr01-chapter-mission-before-prose-live-r17-progress-20261126-01`：`summary.json` 14/14、runner exit0、owned 树回收成功、总耗时325.190s，`mission-01/native-binding.json` passed。独立从实际 transport 重算等待账，268.811s、14个有效进展、最大静默96.053s、最后 run_completed。**本次未实际跨过360s**，该机制的跨旧截止证明仍为 §36.3 历史原件回放与独立正负反例，不冒称此次模型耗时验证过界，不改旧 FAIL。
+- `independent-progress-live-review-01.json` SHA256 `9a9240191beeb72cdb594e5a3c7230c6bf0d4fd60d3b39b025d8e121b0098b49`：12 GET/13 POST，13/13 完整规则块唯一、无历史重复、判断专属锚点严格按角色、13/13 完整 SSE。11 个同 run ProviderRun 全部 completed、消耗11/33与父 run checkpoint 一致、reserved0，另2条辅助维护 POST 独立归属且原生辅助证据7/7；父 run completed/stopped，执行单位3、普通 steps8、tools4、replans0。一个待采纳正文候选，689字符/570 Unicode 字母数字，Writer 原响应与候选正文 SHA256 同一；采纳 receipt0，第03章仍 PLANNED，前两条 ACCEPTED draft 保持，存在2条派生 ACCEPTED 摘要，不声称零写。Why 与重开均只读、候选与来源保持。
+- `independent-author-surface-review-01.json` SHA256 `3635da6059129a8b56ee10729f7c5ef4138a93aaea6dbf0edb8b10e0f3f96ea8`：使命模型原字节=事件叙述=初次及重开页面，Why 中使命原文一致；实际 Reviewer completed/proceed_with_warning，有两条人物逻辑/选择代价警告，不签文学质量或 R08。发现另有已完成 run 的实时正文预览残留与重复显示：两个不同 Writer ProviderCall 各送同一689字符增量，初次页面正文开头出现3次（两份拼接预览+一份候选）、重开后仅1次且无“正文生成中”。当前 `agentRunTimeline.ts` 的 agentRunProseStream 无调用身份区分直接 join，WorkspaceChat 按非空文本保留预览；单份真实候选、持久状态和原请求角色均正确。本轮生产源码未变，不把观察伪装为已修或 R17 新请求清理回归；按 B91 §13.8 运行态 UI 消费职责登记，不扩大本轮。
+- 完整工程首次因 GitHub 公告库 HTTPS 连接阻塞，独立5s连接超时确认，终止本次 owned gate（exit143，`task-done-network-interruption.json`，旧 `task-completion-20261126T114450Z-35762` 不签）。仅给重跑 Git 传输配置 `GIT_HTTP_LOW_SPEED_LIMIT=1 GIT_HTTP_LOW_SPEED_TIME=20`，不改/跳过扫描、无额外实模；完整 `artifacts/slice-verify/task-completion-20261126T115037Z-37127/manifest.json` completed，同源原生 binding，`task_done_check.mjs --manifest` 通过。静态扫描20 pass/1 fail/0 skip，7项历史发现、touched0/blocking0（Gitleaks 5误报、ProjectGod历史1项 accepted_risk、Semgrep 1误报）保持原处置；Hex audit 返回 No vulnerabilities found，不额外断言公告库最新。`mix-check-final.log` 3958/3958、ADR33/33、I-CACHE10项、compile warnings-as-errors/Credo strict/module-size/diff-check/next-task-check通过；提交时既有 lefthook 配置缺失提示，检查已独立执行。
+- **原范围裁决：R17 PASS，9/12。** §35 的旧入口/重复真源清理、现役消费者、P1/盘点、三 wire/交错恢复/受影响安全与角色证据保持，§36.1–36.4 补齐唯一剩余 WR01 实模终局与当前回归。独立结果支持原 DoD，不把工程 manifest 单独当作业务签收。历史两次 WR01 FAIL 原地保留。R08 依原范围恢复有限受影响语义回验，R18/R19 等原前置；B91 CP2/CP3 及 UI 投影原 owner 保持 doing。此次只签 R17，不签 R08 或 B87 整项，不 push。
