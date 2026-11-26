@@ -5434,3 +5434,64 @@ ADR-0023 D3 的历史机械完成规则曾以 profile 产出/候选 backstop 表
 证据根 `artifacts/slice-verify/b87-r08-cross-audit-runtime-01-20261127/`：baseline-head.txt SHA256 8e1c017287bfafcb218d5171e95d839e5b51d50a2a22c1bb2fc212ca49281c94；runtime-authority-probe.exs 0ddb68071340eaa1b42035dba09e45b2ffb9cb63cfc8b3afb6630cca7f898786、.log 556e4c3ce51c39624100d666ad0e46c60ac9ecd2ff36a82c4b34132dca90e597、runtime-authority-results.json 89e69676f32ae5b98ba0344626a19d4a5204fa04e69edca6d922a4c2267259b4；runtime-regression.log 2e22164352ddbe17b43ec6e40819e706f7a3de0fe5d7dbd97e318dd44d53c398。只读源文件、隔离确定性测试，无作者数据/外部模型/真实页面执行，不改应用及既有测试。未复验正常产品完整权限/完成错误运行的可达性。
 
 **接续裁决**：域⑤首轮 EX01–10 已列责任；EX02 现合同差异、EX07 完成裁决反例、EX01/09 原已批准缺口及 B91 现证据/残余分界已登记。下轮优先实际 source-bound author action、持久运行/结果回执与 F2、CT27 真实交付来源对账，随后域⑥及全量条款/反向入口闭环；继续保留 B01/B43/B47/B89/B91 等原责任，CP0/CP1 不签，R08 doing/NOT PASS、历史9/12不变，CP2前不改产品。
+
+## 55. 域⑤续审与域⑥起步：当前 F2 持久结果、真实回放与验收责任（2026-11-27）
+
+基线 `1eb9c6a7d61926ba765f76bdb7010efda3d9b151`，研发分支初始 clean。沿 §54 EX03/06/07/08/09/10、§48–49 JP07/CT27 和 UA-01 §2.2.3a 已批准 F2，区分操作已受理、效果已提交、run 终止和作者目标完成。现有效设计 §16.10/16.14 和 B91 原子受理、§53 CA07 非 run 采纳的故障窗口，各保持其责任，不以一个回执成功代签另一入口。仍为 CP0/CP1 交叉审计，不改产品。
+
+### 55.1 当前 F2 实际运行及独立数据库证据
+
+独立 probe v2 在明确隔离 DB 目录、新 partition 与不存在的数据库文件内，复用现 TestTranscriptCompaction.CaptureProvider 的正式 Provider 行为接口；实际 DialoguePlanningService.plan_agent_run → AgentRunService.start_bounded → AgentRunServer → Gateway/AdapterExecution → JudgmentProtocol → TurnInteractionService/InteractionLifecycle/AgentRunLog 运行。每案新 work、ACTIVE session 与完整合成作者原话；受控响应固定，模拟 Provider dispatch/events 而非外部 HTTP；无生产作品/外部模型、维护禁用。实际终态持久后读取 transcript、ProviderRunLog、预算、mutation、事件并调用 TraceReplayService.fetch_turn_report，再以同 run spec 和原输入重复 start_bounded，核原 run identity 与调用数。以 WAL 一致快照再次 mode=ro/immutable 只读独立核五条 assistant Interaction 的实际 trace_summary 与原采集结果完全相同。
+
+| F2 操作 | 当前 run.status/phase | 当前 persisted outcome / TurnResult.status/phase | 实际效果 |
+|---|---|---|---|
+| 普通回复 | completed/stopped | reply / conversational/dialogue | 原回复、零候选 |
+| 能力缺口 | completed/stopped | goal_unfulfilled / conversational/dialogue | 原缺口回复、零候选、零业务写入 |
+| 创作方向 | completed/stopped | creative_directions / conversational/dialogue | 2个方向，未采纳 |
+| 作者提问 | awaiting_author/stopped | await_author / needs_clarification/awaiting_author | 1个真实 question |
+| 首次原文登记 | completed/stopped | author_content_registration / conversational/dialogue | 1个 pending，完整作者原文与 author_input 来源 |
+
+五案均一条实际受控 ProviderRun（consumed=1/reserved=0，业务 tool_calls=0）、零 Mutation，真实源 trace 回放返回 ok；重复同一输入复用原 run_id，ProviderRun 数不增。此处 ok 是回放 API 成功，不等于 replay_report 内全部证据 complete，更不是所有故障或恶意重放已验。原文登记 body 等于本次完整作者输入；未生成 Writer 正文、未采纳。实际注册与提问不同，原文登记 run 已完成，不伪造等待。scope、所有身份、事件与源内容保留在原件中。
+
+**合同差异（当前实际五案，不再只凭 §49 历史七条记录）。** UA-01 §2.2.3a 明确每个 persisted TurnResult.trace_summary 持有 operation_code/outcome_code/source_input_ref/operation_key/effect_refs；五案实际全部缺该层的五个键。每案 trace_summary.reply_record 已有真实 source_input_ref 与同次 provider_call_ref（均与实际输入及持久 ProviderRun 匹配），顶层 outcome/truthfulness、pending/directions/question 和实际执行计数已可表达部分结果与效果，不能说五个事实均完全丢失。仍未见完整 operation_key 绑定有效 provider/native call、source、run/step、goal version 和唯一效果提交的同一权威表达。实际 InteractionLifecycle.entry/identity 使用 workspace/session/turn/role/goal version，:result 对同 ID on_conflict replace content/updated_at；现 AuthorContentRegistration.resolve 有独立已登记来源复用。该 result slot 不直接等价于 F2 operation_key；但只读源码和五次同输入去重不足以证明当前真实链会接受冲突响应覆盖结果，因此只列待核唯一提交/异语义/恢复边界，不以人工重复调用内部接口造生产缺陷。
+
+两处进一步可核定的 F2 映射差异：① gap 的 persisted outcome=goal_unfulfilled、truthfulness 无业务执行/写入且已正确 terminal，但其 run_completed.reason_codes 只有 agent_loop_completed，未包含设计要求 capability_gap_reported/goal_unfulfilled；不可把该通用终态当作目标完成（也没有 goal_satisfied）。② 首次原文登记 persisted phase=dialogue，而 F2 首次登记指定 completed；有实际 pending candidate 与 source，不能用改 phase 来伪造效果。其他 F2 专属 outcome_code 如 reply_delivered/directions_proposed/candidate_created/waiting_for_author 尚未在指定位置表达；现顶层 outcome 是已存在的业务值，后续设计须先核是否同责、是否真实消费者需要独立字段，不能仅把现字符串批量替换或机械填五个新字段。
+
+**裁决：JP07/F2 的真实当前合同差异成立，同时保留已验证的原子结果提交、输入去重和真实回放正证。** 以现 TurnInteractionService、AgentRunServer.commit_result、InteractionLifecycle、AuthorContentRegistration、AuthorQuestionRepo、现 Provider/Trace/AgentRun 归属、B91 实际资源账作为 CP2 责任收敛基础；禁止新建第二结果槽/效果账/trace 服务或给历史补造权威事实。完整 F2 仍须核已有 pending/accepted 原文来源重登记、非法组合、真实持久失败、提交前后取消、重复同响应/异响应、早期已提交效果保留及恢复等原矩阵。不能用本批 5 案替代其全覆盖。与 §53 CA07 非 run 采纳事务原问题、B26/VS00F 原责任联合核定依赖，不整体并入 B91 或 B89。
+
+### 55.2 EX03/06/08：真实作者动作和结果提交责任
+
+实际 WorkspaceChannel.revise_from_findings 分支不以客户端/socket source 为授权事实，AuthorActionAdmission.source_turn_result 按 work/session/source 读实际 assistant entries，单一结果才可使用；start_revision_agent_run 绑定 source/action 与实际 run spec，再经 AgentRunService.start_author_action → AuthorActionAdmission.admit，事务内重读 source、检查 expected_source、ActionValidator、AuthorActionReceiptRepo.insert_strict 与 AgentRunPersistence 初始 snapshot/commit。完整语义 digest 绑定 payload/target/behavior/candidate，不含重传 input_id；已受理同义回执复用，冲突拒绝。真实 tool confirmation handoff 另用当前 behavior consumption 与 source handoff，B91 预算动作已绑定来源轮/真实授权原子事务。这些是现有正确机制，不能为修 CA07 在 Channel 外重新造一套受理。
+
+仍需闭合 §52.2 的 finding 精确选择语义：上述真实原子受理调用的是同一 ActionValidator，已证其未核 payload finding refs/offered 集合，后续 prepare_revision 仍按 validator 匹配；事务正确不代表授权语义正确。本轮仅确立现役受理链与该原缺口的交点，不启动错误修订子 run 或调用 Writer。§52/53 CA04/07 真实非 run 采纳缺口不因 child run 原子受理已落地而关闭。
+
+现 AgentRunServer.commit_result 在同一 AgentRunLog.transaction 内处理真实 mission write、persist_result_decision、实际交付状态/step/run/private history/events 与 checkpoint（适用），成功才 publish_committed_events；现已有故障注入和历史复用的专项。当前基线从 umbrella 根、独立 action-test-db 复跑5个现有文件：agent_run_result_commit / turn_interaction_service / author_content_registration（Application 44/0）；workspace_channel_author_action_admission / workspace_channel_action_idempotency（Web 23/0）。共 **67 tests, 0 failures**，seed 46744；结果提交失败、取消迟到、原文候选复用、来源绑定和幂等原测试保留。上述为现局部正证，不签本轮新 F2 字段/语义反例，不代替真实页面、外部模型、运行失活或全量工程门禁。
+
+### 55.3 CT27：实际交付与未完成义务的现役责任
+
+读现 UA-01 §2.2.3a 的 2026-11-18 R03 修订、model-interaction-coverage §5.9 的独立反例、AuthoringSemantics.shared_rules。共享规则已明确区分作者要求/模型承诺/待验证假设/未决定选择，已交付不重复挂账，摘要未提及不证明原文不存在，否定性历史结论前按真实来源与足够 coverage 读原文、失败只报告具体未知；后续撤回/改向保留顺序。现已有 session_message_read、真实 locator/coverage 与 canonical compaction，§45/47 的原证据和 §54.4 完成判据反例保留。真实运行本轮五案仅核结构、来源/效果/终态，不足以证明模型在重复未满足、部分交付、完成后重开、撤回/变更等真实语义中遵守该规则。原 §5.9 的 26 FAIL、旧20/10partial 保留；原三轮错误作品仍仅结构诊断，不恢复为 R08 业务验收。CP2 不新增专用履约表、完成分类器、固定词面或收费复审；以现 canonical/来源阅读/实际交付、既有目标与真实 completion 政策收敛。语义验收必须另用当前冻结原作者意图、实际已交付内容、真实模型请求/读取/答复独立判断，不能用共享规则文本命中证明完成。
+
+### 55.4 域⑥起步：验收材料层级、旧样例与真实生产反例
+
+原 design-source-routing 的28份 primary_route=acceptance_and_quality 已逐路径查看文档状态/目录及相关承重条款。暂定以下审计责任（非全部条款签收）：
+
+| 原 inventory_index / 来源 | 真实适用职责与证据处置 |
+|---|---|
+| 19 SCENARIO-BLUEPRINT | 从完整功能而非现有测试倒推场景；按缺口/blocked/driver 状态，不能旧分母自证 |
+| 20/21 作者行为语料与离线扩增 | B70 CP0–3 已交付基础设施，B72 已批准改实模扩增仍待原 scope；离线候选不是事实/语义 PASS，不为 R08 扩任务 |
+| 22–36 AU-01..15 | 依次作者聊天/探索/上下文/执行确认/采纳/行为/trace-replay/阅读/记忆/工作台/创作引导/立项/账本/假定/求证；历史覆盖状态只证明当时；AU15 已批准设计及待实际证据按 B42/B39 原责任；映射前述 CT/JP/IR/CA/EX，不重复登记场景 |
+| 38 E2E-01 | reply-only 到采纳/恢复的真实端到端链；不由后端通过代签作者面 |
+| 40 model-interaction-coverage | §1–4 明确候选归档，§5.1–5.13 当前 R03/R08 原生/实模验收；本轮读 §5.9/5.12/5.13 与 integration-notes，现原失败不补签 |
+| 42–44 SU-01..03 | 真实 Provider 配置/切换/状态，作品隔离，模型昵称真实工作台；SU01 测试替身隔离、B83 凭证缺口；后两者独立功能不作 B87 额外实现范围，受影响路径仍需核 |
+| 158/159 quality gates / approval | 质量证据与人工盲评、B58 已冻结 receipt/trace 部分；未批准死亡/结局/高潮等 policy 不新增；§51/52/53 已证与原候选授权/采纳一致性 |
+| 248/249/251 UI 冻结评审/实施清单/画板文档映射 | 界面设计证据及先后检查；画板/规范/真实 Tauri 各自证明不同层级，域⑥核当前实际作者边界与屏幕来源 |
+
+已得到一个明确的验收层级反例：归档 negative/N23 的原预期 QUALITY_EVIDENCE_NOT_IN_TEXT，离线 verify.py:194–199 仅检查合成材料中的 span.text 存在及句序；§51.1 当前真实 SSE adapter→evaluator→QualityService 的不存在原句/第99句反例却以 completed finding 通过。归档 README/integration-notes 明确 source f13ff640、仅候选 Schema/合成 fixture、codegen 排除、不接生产 adapter、不证明真实 DB/Tauri/模型质量。因此应将 N23 这项独立目标重锚至现役真实入口与已获批 VS-00E，不把 Python checker 搬入应用或从当前代码修小旧预期。此次尝试运行现归档 verify.py，环境 python3 缺 jsonschema，在 import 处失败；未修改依赖、未联网安装、未取得新的归档 PASS；其静态判据与当前 §51 反例对账仍成立。完整归档 44例路由沿 §43 原交叉表，当前运行 acceptance 必须另据有效合同和真正消费证据，禁止把旧 44+负例数字当产品覆盖率。
+
+域⑥ 后续收口：以 §43 机械全集、§50.5 254份路径/hash 职责路由、§44–55 已知有效条款与反例，按独立义务归并现合同/owner/反向生产入口/直接证据/明确处置。优先清点尚无裁决的文件和消费者，合并等价条款、明确历史/导航/技术选型的有效责任及非实施授权，不继续用每轮新增小反例延长 CP1。必须明确未归属集与受影响验收范围；全部满足 CP0/CP1 退出条件才签、进入 CP2，不以此次28份初步路由冒充全量闭合。
+
+### 55.5 证据与接续
+
+证据根 `artifacts/slice-verify/b87-r08-cross-audit-runtime-02-20261127/`：baseline-head.txt SHA256 9c7d27c4b65c8983a225a9e52f90fba3ada12027da2b306f367ef3c3fd80b0c6；f2-current-results-probe-v2.exs f1d80e79c389865795b170c962b7519d6a14c6aa0819da4c9b227af7a6d947ca；.log 3de85fd2f225ccb9835035ff57175625c36bd1a90e1ddf0ffd78eb83f73adf07；isolated-db/f2-current-results-v2.json b240e83a41bde3fd7374c13c3add57a3101a98cb10747f83a0048781f128e549；f2-db-readback.json 02100cd9956ee2fe19a87841cecfbe9cd9b554e99fae054ed47e630c29bb6a6a；一致只读备份 isolated-db/f2-current-02-snapshot.sqlite3 SHA256 a96e08f5ab2a15ca05f778da59e4f2870736421a4ce093c424e57c36782d7ed8；action-result-regression.log e8f7887f686ce4f9cdf9dfeb66aa990c59aa2d8fe8cbf5eb2900aea8f7aea54f；archive-validation.log b01785c8b033201b5b95dcc488e97b054dae145b23de874ac845f97d9df410f2。v1 capture 直接 Jason.encode!(RequestIR struct) 造成真实测试 worker 异常及 initialized 保留占用，属于探针自身错误；修为现 json_safe、全新隔离 DB v2，旧失败原件不作为产品反例、不覆盖。无产品/既有测试改动、无作者库/外部真实模型/真实 UI/全量工程门禁执行。
+
+**接续裁决**：域⑤首轮及剩余承重结果/受理责任已对账（EX01–10、当前 F2 实证与现回归67/0、CT27 原真实语义未闭合）；域⑥已开始28份核心来源职责与 N23 离线/现役反例对账。下一步将重心移向全集未归属条款、实际消费者和证据缺口的批量闭环，明确 CP0/CP1 退出表和受影响真实验收范围，保留各原任务边界。R08 doing/NOT PASS，历史9/12、CP0/CP1 未签；CP2 前不改产品。
