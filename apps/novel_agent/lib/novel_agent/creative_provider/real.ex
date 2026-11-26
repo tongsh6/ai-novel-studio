@@ -152,7 +152,7 @@ defmodule NovelAgent.CreativeProvider.Real do
       {result, session} =
         NativeToolExchange.run(
           ir,
-          result_fn,
+          provider_execution,
           "submit_tentative_artifact",
           fn result, _attempt, actual_request ->
             parse_native_result(result, request, actual_request)

@@ -197,6 +197,13 @@ defmodule NovelAgent.Provider.Execution do
 
   def with_admission(_dependency, _admission), do: {:error, :provider_admission_unavailable}
 
+  @doc "Only an actual Gateway admission dependency may defer exchange limits to its owner."
+  @spec admission_bound?(dependency() | term()) :: boolean()
+  def admission_bound?(%__MODULE__{gateway_opts: opts}) when is_list(opts),
+    do: is_function(Keyword.get(opts, :execution_admission), 1)
+
+  def admission_bound?(_dependency), do: false
+
   @spec with_event_sink(dependency(), (execution_result() -> term())) :: dependency()
   def with_event_sink(%__MODULE__{gateway_opts: opts} = dependency, event_sink)
       when is_list(opts) and is_function(event_sink, 1) do

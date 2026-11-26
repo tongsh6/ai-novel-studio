@@ -202,7 +202,7 @@ defmodule NovelApplication.ProseRevisionService do
          context
        ) do
     with {:ok, provider_execution} <- require_provider_execution(provider_execution),
-         {:ok, budget} <- exchange_budget(context.opts),
+         {:ok, budget} <- exchange_budget(provider_execution, context.opts),
          :ok <- ensure_provider_budget(budget),
          {:ok, req} <- build_request(frame, plan, decision, original, findings) do
       request = bind_request(req, context)
@@ -235,10 +235,10 @@ defmodule NovelApplication.ProseRevisionService do
     end
   end
 
-  # 交换上限只走 NativeToolExchange 既有验证边界：standalone 取默认上限，
-  # bound 取 AuthoringOperation 已按 run 剩余预算 clamp 的 opts；不另算一套。
-  defp exchange_budget(opts) do
-    case NativeToolExchange.validate_options(opts) do
+  # Report the same effective exchange policy used by the actual executor.
+  # A nil local limit means the bound Gateway owner is the only grant authority.
+  defp exchange_budget(provider_execution, opts) do
+    case NativeToolExchange.effective_limit(provider_execution, opts) do
       {:ok, budget} -> {:ok, budget}
       {:error, code, message} -> {:error, "#{code}: #{message}"}
     end
@@ -249,6 +249,7 @@ defmodule NovelApplication.ProseRevisionService do
 
   defp bind_request(request, %{mode: :standalone}), do: request
 
+  defp ensure_provider_budget(nil), do: :ok
   defp ensure_provider_budget(budget) when is_integer(budget) and budget > 0, do: :ok
 
   defp ensure_provider_budget(_budget),

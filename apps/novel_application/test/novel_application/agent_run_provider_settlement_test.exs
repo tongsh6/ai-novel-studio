@@ -348,6 +348,131 @@ defmodule NovelApplication.AgentRunProviderSettlementTest do
     assert_revision_capacity(run, dependency, 0)
   end
 
+  test "two distinct rejected responses permit a third valid Writer step under the same grant", %{
+    run: run,
+    dependency: dependency
+  } do
+    assert_revision_correction(run, dependency, 3, :different, :run_completed, 3)
+  end
+
+  test "identical rejected arguments with fresh response identities stop without consuming another slot",
+       %{run: run, dependency: dependency} do
+    assert_revision_correction(run, dependency, 5, :repeated, :run_failed, 2)
+  end
+
+  test "a third corrective request denied by the real grant stops for author without another dispatch",
+       %{run: run, dependency: dependency} do
+    assert_revision_correction(run, dependency, 2, :different, :awaiting_author, 2)
+  end
+
+  defp assert_revision_correction(run, dependency, limit, variation, terminal, expected_calls) do
+    {run, input, judgment, context} = revision_fixture(run, limit)
+    parent = self()
+    calls = :counters.new(1, [])
+
+    capture(fn ctx ->
+      :counters.add(calls, 1, 1)
+      attempt = :counters.get(calls, 1)
+      send(parent, {:revision_attempt, attempt})
+
+      args =
+        case {attempt, variation} do
+          {1, _} ->
+            %{items: []}
+
+          {2, :repeated} ->
+            %{items: []}
+
+          {2, :different} ->
+            %{items: [%{item_id: "revised", title: "", body: "林渡经营旧书铺。", rationale: nil}]}
+
+          _ ->
+            %{items: [%{item_id: "revised", title: "修订", body: "林渡经营旧书铺。", rationale: nil}]}
+        end
+
+      native_calls =
+        NovelApplication.TestAgenticLoopFixtures.native_tool_calls(
+          "submit_tentative_artifact",
+          args
+        )
+
+      native_calls = Enum.map(native_calls, &Map.put(&1, :id, "revision-attempt-#{attempt}"))
+
+      AdapterExecution.materialize_result(
+        {:ok, Result.new("", nil, tool_calls: native_calls)},
+        ctx,
+        initial_events: AdapterExecution.initial_events(ctx)
+      )
+    end)
+
+    start_run(run, fn active, sequence, _snapshot ->
+      decision = %{
+        complete_decision(active, sequence)
+        | decision_type: :execute_step,
+          target_tool_ref: "world_building",
+          write_intent: :tentative
+      }
+
+      step = revision_correction_step(parent, dependency, judgment, input, context)
+
+      {:execute, step, decision}
+    end)
+
+    assert_receive {:terminal, ^terminal}, 3_000
+    assert :counters.get(calls, 1) == expected_calls
+    assert_usage(run, expected_calls, 0)
+    assert {:ok, state} = AgentRunService.state(run.run_id)
+    assert state.run.consumed_budget.tool_calls == 1
+    assert state.run.consumed_budget.execution_steps == 1
+    assert length(ProviderRunLog.list_runs(run.run_id)) == expected_calls
+
+    transcript = state.stage_state.judgment_transcript
+
+    assistant_calls =
+      for message <- transcript.messages,
+          message.role == "assistant",
+          block <- message.blocks,
+          Map.get(block, :type) == "tool_call",
+          do: block.call_id
+
+    assert length(assistant_calls) == expected_calls
+    assert length(Enum.uniq(assistant_calls)) == expected_calls
+    assert length(Enum.filter(transcript.messages, &(&1.role == "user"))) == 1
+    assert {:ok, ir} = NovelApplication.AuthoringTranscript.to_request_ir(transcript)
+    assert {:ok, []} = RequestIR.pending_call_ids(ir)
+
+    if terminal == :run_completed do
+      assert_receive {:revision_result, result}
+      assert result.turn_result.truthfulness.production_write_performed == false
+      assert length(result.artifact_refs) == 1
+      assert length(state.run.pending_artifact_refs) == 1
+    else
+      refute_receive {:revision_result, _}, 30
+    end
+  end
+
+  defp revision_correction_step(parent, dependency, judgment, input, context) do
+    fn current, _seq, snapshot ->
+      provider = ProviderActivityProjector.with_stage_sink(dependency, snapshot, purpose: :writer)
+
+      case NovelApplication.PendingArtifactWorkflow.run(
+             judgment,
+             input,
+             current,
+             context,
+             provider,
+             snapshot
+           ) do
+        {:ok, result} ->
+          send(parent, {:revision_result, result})
+          {:ok, Map.put(result, :loop_status, :completed)}
+
+        {:error, reason, facts} ->
+          {:error, reason, facts}
+      end
+    end
+  end
+
   defp assert_revision_capacity(run, dependency, limit) do
     {run, input, judgment, context} = revision_fixture(run, limit)
     parent = self()

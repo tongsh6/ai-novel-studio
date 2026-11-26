@@ -2582,7 +2582,7 @@ defmodule NovelApplication.TurnExecutionService do
   defp provider_call_limit(provider_execution) do
     case Execution.result_fn(provider_execution) do
       result_fn when is_function(result_fn, 1) ->
-        {:ok, limit} = NativeToolExchange.validate_options([])
+        {:ok, limit} = NativeToolExchange.effective_limit(provider_execution)
         limit
 
       _ ->

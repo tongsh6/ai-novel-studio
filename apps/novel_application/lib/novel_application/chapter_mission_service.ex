@@ -70,7 +70,7 @@ defmodule NovelApplication.ChapterMissionService do
 
     case Execution.result_fn(provider_execution) do
       result_fn when is_function(result_fn, 1) ->
-        derive_from_exchange(ir, result_fn, kind)
+        derive_from_exchange(ir, provider_execution, kind)
 
       _ ->
         {:error, :provider_execution_missing,
@@ -231,11 +231,11 @@ defmodule NovelApplication.ChapterMissionService do
   end
 
   # 调用、失败回流与会话状态都由共享原生交换维护；本模块只解释使命契约。
-  defp derive_from_exchange(ir, result_fn, kind) do
+  defp derive_from_exchange(ir, provider_execution, kind) do
     {parsed, session} =
       NativeToolExchange.run(
         ir,
-        result_fn,
+        provider_execution,
         tool_name(kind),
         fn result, _attempt, actual_request -> parse_mission(result, actual_request, kind) end,
         &exchange_error(&1, &2, tool_name(kind)),

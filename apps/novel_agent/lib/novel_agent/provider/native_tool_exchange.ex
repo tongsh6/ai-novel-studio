@@ -2,13 +2,15 @@ defmodule NovelAgent.Provider.NativeToolExchange do
   @moduledoc """
   B71 原生单工具交换：保留响应事实、整体验证调用集合，再解析业务结果。
 
-  创作、评审、计划与使命共用最多两次实际调用；协议纠错和可选传输重试共享
-  同一预算。业务成功的调用保持待处理，由 application 的真实结果闭合。
+  Run-owned exchanges use actual Gateway admission and evidence of progress, not
+  an arbitrary local two-call ceiling. Detached operations retain their finite
+  allowance. Valid responses remain pending for application result closure.
   """
 
+  alias NovelAgent.Provider.Execution
   alias NovelCommon.RequestIR
 
-  @max_provider_calls 2
+  @standalone_provider_calls 2
   @invalid_validation_callback_result "invalid_validation_callback_result"
   @invalid_validation_callback_message "validate_result callback returned an unsupported result"
   @invalid_validate_result_option_message "validate_result must be nil or a function of arity 1"
@@ -24,17 +26,30 @@ defmodule NovelAgent.Provider.NativeToolExchange do
   执行，返回 :ok 或 {:error, %{reason_code: binary, detail: map, message: binary}}。
   失败按原 call_id 回流并复用同一重试循环；回调返回坏形状属于程序契约故障，保留
   真实响应、闭合原 call、以固定安全原因结束且不重试，也不把回调返回值 inspect 回
-  模型。max_provider_calls 只接受非负整数，有效上限为 min(2, 指定值)，默认 2；
-  0 直接返回预算错误且不调用 provider。on_retry.(kind, reason, attempt) 只在下一
-  请求实际发送前触发；reason 是原始传输错误或解析结果中的 error/首个 errors，
-  attempt 是刚失败的真实调用序号。
+  模型。实际 Gateway 准入绑定且无显式局部额度时，反馈继续由所属 grant 裁决；
+  独立操作仍使用原有限额度，0 不调用 provider。on_retry 只报告准备请求的意图，
+  实际派发以 Gateway 的持久事实为准。
   """
-  @spec run(RequestIR.t(), function(), String.t(), function(), function()) :: {map(), map()}
-  @spec run(RequestIR.t(), function(), String.t(), function(), function(), keyword()) ::
+  @spec run(
+          RequestIR.t(),
+          Execution.dependency() | function(),
+          String.t(),
+          function(),
+          function()
+        ) :: {map(), map()}
+  @spec run(
+          RequestIR.t(),
+          Execution.dependency() | function(),
+          String.t(),
+          function(),
+          function(),
+          keyword()
+        ) ::
           {map(), map()}
-  def run(ir, result_fn, tool_name, parse_result, error_result, opts \\ []) do
+  def run(ir, provider, tool_name, parse_result, error_result, opts \\ []) do
     operation = %{
-      provider: result_fn,
+      provider: result_fn(provider),
+      runtime_owned?: Execution.admission_bound?(provider),
       tool: tool_name,
       parse: parse_result,
       error: error_result,
@@ -45,9 +60,12 @@ defmodule NovelAgent.Provider.NativeToolExchange do
       validate_result: Keyword.get(opts, :validate_result)
     }
 
-    case validate_options(opts) do
+    case effective_limit(provider, opts) do
       {:ok, max_calls} ->
-        exchange(%{ir: ir, result: nil, count: 0, max_calls: max_calls}, operation)
+        exchange(
+          %{ir: ir, result: nil, count: 0, max_calls: max_calls, rejected: MapSet.new()},
+          operation
+        )
 
       {:error, code, message} ->
         finish(error_result.(code, message), %{ir: ir, result: nil, count: 0, max_calls: 0})
@@ -62,16 +80,28 @@ defmodule NovelAgent.Provider.NativeToolExchange do
   def validate_options(opts) when is_list(opts) do
     with :ok <- validate_validate_result(Keyword.get(opts, :validate_result)) do
       case Keyword.fetch(opts, :max_provider_calls) do
-        :error -> {:ok, @max_provider_calls}
+        :error -> {:ok, @standalone_provider_calls}
         {:ok, value} -> normalize_max_provider_calls(value)
       end
     end
   end
 
+  @doc "Actual exchange limit; nil means the real owner grant, not an unlimited local grant."
+  def effective_limit(provider, opts \\ []) do
+    with {:ok, limit} <- validate_options(opts) do
+      if Execution.admission_bound?(provider) and not Keyword.has_key?(opts, :max_provider_calls),
+        do: {:ok, nil},
+        else: {:ok, limit}
+    end
+  end
+
+  defp result_fn(fun) when is_function(fun, 1), do: fun
+  defp result_fn(provider), do: Execution.result_fn(provider)
+
   defp exchange(state, operation, retry_notice \\ nil)
 
   defp exchange(%{count: count, max_calls: max} = state, operation, _retry_notice)
-       when count >= max do
+       when is_integer(max) and count >= max do
     finish(
       operation.error.("provider_call_budget_exhausted", %{max_provider_calls: max}),
       state
@@ -99,12 +129,22 @@ defmodule NovelAgent.Provider.NativeToolExchange do
   defp consume({:ok, result}, state, operation, actual_request) when is_map(result),
     do: accept_response(result, state, operation, actual_request)
 
+  # Admission rejection has no actual dispatch/response and must never start a retry.
+  defp consume(
+         {:error, %{type: :provider_execution_not_admitted} = reason},
+         state,
+         operation,
+         _request
+       ) do
+    finish(operation.error.("provider_error", reason), %{state | count: state.count - 1})
+  end
+
   defp consume({:error, reason}, state, operation, _actual_request) do
     parsed = operation.error.("provider_error", reason)
 
     retry_or_finish(
       %{
-        retryable: operation.retry_transport == true,
+        retryable: operation.retry_transport == true and not operation.runtime_owned?,
         notice: {:provider, reason, state.count},
         final: parsed
       },
@@ -269,34 +309,73 @@ defmodule NovelAgent.Provider.NativeToolExchange do
   defp validation_detail(%{message: message}), do: %{message: message}
 
   defp reject(feedback, state, operation, decision) do
-    retryable = decision.retryable and state.count < state.max_calls
+    signature = rejection_signature(state.result, feedback)
+    repeated? = operation.runtime_owned? and MapSet.member?(state.rejected, signature)
+    retryable = decision.retryable and capacity_possible?(state) and not repeated?
 
     receipt_context = %{
       retryable: retryable,
-      budget_after: %{
-        exchange: %{provider_call_budget: state.max_calls, provider_call_count: state.count}
-      }
+      budget_after: exchange_budget_after(state)
     }
 
-    state = %{state | ir: reject_response(state.ir, state.result, feedback, receipt_context)}
+    state = %{
+      state
+      | ir: reject_response(state.ir, state.result, feedback, receipt_context),
+        rejected: MapSet.put(state.rejected, signature)
+    }
+
+    decision =
+      if repeated? and decision.retryable,
+        do: %{
+          decision
+          | final: operation.error.("no_progress", %{reason_code: feedback.reason_code})
+        },
+        else: decision
+
     retry_or_finish(%{decision | retryable: retryable}, state, operation)
   end
 
   # 唯一重试/结束决定：协议、应用校验、程序契约故障与传输失败都构造同一种
   # 拒绝记录（retryable/notice/final），由这里统一决定是否发起下一次真实调用。
-  defp retry_or_finish(
-         %{retryable: true, notice: notice},
-         %{count: count, max_calls: max_calls} = state,
-         operation
-       )
-       when count < max_calls do
-    exchange(state, operation, notice)
+  defp retry_or_finish(%{retryable: true, notice: notice, final: final}, state, operation) do
+    if capacity_possible?(state),
+      do: exchange(state, operation, notice),
+      else: finish(final, state)
   end
 
   defp retry_or_finish(%{final: final}, state, _operation), do: finish(final, state)
 
+  defp capacity_possible?(%{max_calls: nil}), do: true
+  defp capacity_possible?(%{count: count, max_calls: max}), do: count < max
+
+  defp exchange_budget_after(%{max_calls: nil}), do: nil
+
+  defp exchange_budget_after(state),
+    do: %{exchange: %{provider_call_budget: state.max_calls, provider_call_count: state.count}}
+
+  # Identity and raw wire formatting do not constitute new evidence. Compare the
+  # actual rejected call arguments and feedback facts in the same operation.
+  defp rejection_signature(result, feedback) do
+    calls = Enum.map(List.wrap(field(result, :tool_calls)), &call_signature/1)
+    detail = RequestIR.json_value(feedback.detail)
+
+    detail =
+      if is_map(detail) and Map.has_key?(detail, "received_calls"),
+        do:
+          Map.update!(detail, "received_calls", fn values ->
+            Enum.map(List.wrap(values), &call_signature/1)
+          end),
+        else: detail
+
+    {field(result, :content), calls, feedback.reason_code, detail}
+  end
+
+  defp call_signature(call) do
+    {field(call, :name), RequestIR.json_value(field(call, :arguments))}
+  end
+
   defp normalize_max_provider_calls(value) when is_integer(value) and value >= 0,
-    do: {:ok, min(@max_provider_calls, value)}
+    do: {:ok, min(@standalone_provider_calls, value)}
 
   defp normalize_max_provider_calls(value) do
     {:error, "invalid_max_provider_calls",

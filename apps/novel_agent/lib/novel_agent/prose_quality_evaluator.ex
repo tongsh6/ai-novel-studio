@@ -90,7 +90,7 @@ defmodule NovelAgent.ProseQualityEvaluator do
          result_fn when is_function(result_fn, 1) <- Execution.result_fn(provider_execution) do
       NativeToolExchange.run(
         ir,
-        result_fn,
+        provider_execution,
         "report_quality_findings",
         &parse_native_result/1,
         &exchange_error/2

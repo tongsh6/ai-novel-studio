@@ -114,12 +114,12 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
   end
 
   defp execute_plan(ir, run, provider_execution, snapshot, tool_name, meta_fun) do
-    case plan_result_fn(provider_execution, snapshot, :planner) do
-      {:ok, result_fn} ->
+    case plan_execution(provider_execution, snapshot, :planner) do
+      {:ok, execution} ->
         {parsed, session} =
           NativeToolExchange.run(
             ir,
-            result_fn,
+            execution,
             tool_name,
             fn result, attempt -> parse_plan_result(run, tool_name, result, attempt) end,
             &exchange_error/2,
@@ -155,8 +155,8 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
     end
   end
 
-  defp plan_result_fn(provider_execution, snapshot, purpose) do
-    result_fn =
+  defp plan_execution(provider_execution, snapshot, purpose) do
+    execution =
       provider_execution
       |> Execution.with_purpose(purpose)
       |> Execution.with_content_visibility(:developer)
@@ -164,10 +164,9 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
         purpose: :planner,
         content_visibility: :developer
       )
-      |> Execution.result_fn()
 
-    case result_fn do
-      result_fn when is_function(result_fn, 1) -> {:ok, result_fn}
+    case Execution.result_fn(execution) do
+      result_fn when is_function(result_fn, 1) -> {:ok, execution}
       nil -> {:error, :provider_execution_required}
       other -> {:error, {:invalid_plan_draft_provider, other}}
     end

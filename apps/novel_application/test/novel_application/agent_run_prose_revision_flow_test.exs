@@ -782,7 +782,13 @@ defmodule NovelApplication.AgentRunProseRevisionFlowTest do
       assert state.run.consumed_budget.tool_calls == 1
       assert state.run.consumed_budget.provider_calls == 1
       assert revision.trace_summary.execution_counts == %{provider_calls: 1, tool_calls: 1}
-      assert revision.trace_summary.provider_call_budget.revision_writer == 2
+      assert revision.trace_summary.provider_call_budget.revision_writer == nil
+
+      assert state.provider_usage == %{
+               consumed: 1,
+               reserved: 0,
+               available: state.run.budget.max_provider_calls - 1
+             }
 
       revision_records = revision_writer_records(dir)
       assert length(revision_records) == 1
@@ -1032,7 +1038,13 @@ defmodule NovelApplication.AgentRunProseRevisionFlowTest do
       assert state.run.consumed_budget.provider_calls == 2
       assert state.run.consumed_budget.tool_calls == 1
       assert revision.trace_summary.execution_counts == %{provider_calls: 2, tool_calls: 1}
-      assert revision.trace_summary.provider_call_budget.revision_writer == 2
+      assert revision.trace_summary.provider_call_budget.revision_writer == nil
+
+      assert state.provider_usage == %{
+               consumed: 2,
+               reserved: 0,
+               available: state.run.budget.max_provider_calls - 2
+             }
 
       transcript = snapshot_transcript(%{stage_state: state.stage_state})
       assert transcript.run.run_id == run_id
