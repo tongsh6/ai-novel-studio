@@ -5340,3 +5340,97 @@ VS-04 §4/ADR-0010 的覆盖确认与 B47 每次采纳重新 gate 均按真实�
 证据根 `artifacts/slice-verify/b87-r08-cross-audit-adoption-02-20261127/`：baseline-head.txt SHA256 a62d39e07dd0ffc724ce4c666ee018052eb6778b06fe28355608fd0d326703ac；adoption-recovery-probe.exs 5e85c5241f9b669d40af004993aded800c358cb90a9e887375888b05cd7abbc3，.log b9d33b2eaa63bae9eb830096bdebcb9a19c0f16c93f52d7ac27bf9d8eae788f0，adoption-recovery-results.json 9f39cd4022aa32aa01c71a8999ed74184bed2b53250b51801ab5e058d7c41394，adoption-recovery-db-readback.json fe6bb1688044835872b58c88902eef5bb26b57113557a498ff70b1d99a5fb195；隔离 DB/WAL 原件保留，独立一致快照 isolated-db/recovery-01-snapshot.sqlite3 SHA256 595b2a253f4c99b32187bd3f0295d084e50e0162246d04f4fbcdcb4ef63e52c2；scope-tests-root.log 212e3dff3da52314ff891aca03849711158e9c96147d963b80337f95bf171a53，早期启动失败 domain-scope-tests.log 33c7a8662d57c45caa5f56d7150cc5a2a6bcc8de8ce353cfa24b10e4378b51a6。未访问/修改作者库，无真实外部模型、无真实页面/全量工程验收；未修改应用和测试源码。
 
 **接续裁决**：域④首轮义务处置齐备，CA04/CA07 为实际持久化反例，CA03/IR05 为真实选择/来源缺口，CA05 局部回归86/0；继续域⑤执行与运行治理（GateOrder、真实权限及确认、执行单位/轮/步、预算与回执、恢复和取消、来源身份、F2 已提交效果），保留各原任务 B01/B43/B47/B89/B91 等，不因域④推进而整体并入或回签旧 PASS。同步核 §43 反向入口全集与 §50.5 有效条款，域⑥独立证据审查后统一 CP2，R08 仍 doing/NOT PASS，历史9/12，CP0/CP1未签；不提前改应用。
+
+## 54. 域⑤首轮：执行授权、目标完成资格与 B91 运行机制对账（2026-11-27）
+
+基线 `00840ba3e0544df47f3e3e29f7d42370ce3066d3`，研发分支初始 clean。依据 ADR-0003/0004/0005/0021、UA-01 §3/§6.1、Foundation 10 §4–5、VS-00L §16.10/16.14 与 B43/B91 实际批准裁决，区分模型提议、profile 能力、当前授权、实际资源准入、执行结果、目标完成及真实作者动作，不把本次资源上限误当业务权限。B89 新的授权模式、自动采纳/委托不属于现 R08；B91 CP1a/b/c 与 D5 的原专项正证保留，CP2/3 仍按原任务。以下为首轮定位及局部证据，不是完整义务分母。
+
+### 54.1 现役运行责任与独立判据
+
+| ID | 独立判据 | 现责任与对账 |
+|---|---|---|
+| EX01 | 每个实际业务动作须重新过同一执行裁决；批准、阻断和真实效果/回执分别表达 | ExecutionOrchestrator/GateOrder、AuthorizedToolExecutor、TurnExecutionService；六个常规 flow、confirmation flow、pending/revision 实际入口存在，门上下文不全；B43 已批准统一门序，见 §54.2。 |
+| EX02 | 已注册能力、profile 允许计划目标、当前 run 的真实授权、资源准入相互独立且实际执行不越界 | AgentTaskProfileRegistry、AgentRun.authority_scope/AgentRunPolicy、AgenticPlanDraftPlanner、GateOrder、AgentRunBudget；§54.3 受控边界不一致反例。 |
+| EX03 | 确认/选择/作者输入的同 work/session/真实动作语义、当前版本、有效期和重新 gate；确认不能代替实际执行结果 | ActionValidator、ConfirmationBinding、AuthorActionAdmission/ActionIdempotencyService、ToolConfirmation、AuthorQuestion；B43/B47/B91/B31 原职责，§52 CA03/04/07 已证相关缺口，不把非 run 采纳套用 child run 受理。 |
+| EX04 | 作者输入、run、round、逻辑模型步、物理 attempt、计划游标/执行单位、工具调用各自唯一身份与真实关联 | UA-01 §6.1/VS-00L、AgentRunServer、ProviderActivityProjector、ProviderRunLog、AgentRunBudget；B91 §12.1–12.17、§13.2/13.6/13.7 已有专项机制/实际 D5，剩逐轮统计消费、Why/Replay 和 durable 验收归原 B91。 |
+| EX05 | 各维度累计预算与 reservations、真正派发、失败/取消/未知结算同源；不因 route/重规划重授、不强制两次局部上限 | B91 既有统一 grant、Gateway/Execution/ProviderRunLog、AgentRunBudget；现 owner 及 §54.5 局部回归；旧两次硬顶/非 runtime standalone 限定策略必须按已批准区别，不将独立辅助任务假充受控 run。 |
+| EX06 | 同步 owner、取消/steer 版本、迟到结果、恢复的状态与实际作用域不能串线；已发生事实保留 | B91 §13.1–13.6 既有真实故障专项；AgentRunServer/AgentRunRecovery/AgentRunLog、AuthorActionAdmission；§54.3 owner 对照通过，仍核实际恢复/执行准入和作者可见投影。 |
+| EX07 | 运行完成/停止/目标完成/候选存在是独立事实；未完成义务真实延续，不由游标或任意候选冒充成功 | JudgmentPlan/AgentObservation/AgentObservationAssembler、AgentFinalizer、TurnInteractionService；§54.4 受控实际完成裁决反例，CT27 与 JP07/F2 继续；无新 obligation ledger 授权。 |
+| EX08 | 实际提交效果、动作身份、持久结果/trace/replay 真实一致；重复不二次写入 | §49 F2 历史字段对账，§52/53 CA07 真实提交窗口反例；现 AdoptionWorkflow/Repository、ActionIdempotency、AgentRunPersistence/InteractionLifecycle；不恢复 PaperTrail、不新建重复事实源。 |
+| EX09 | 当前作者真实来源、执行范围/目标版本、必要权限及待解决 behavior 在实际调用中贯通；不能补造历史来源 | B01 origin_turn_ref 已批准未实施，B43 明确 missing_policy/behavior 统一进门尚待实施；B57 注入边界按原 scope。与域①②来源反例及 §54.2 对账，不重复立项。 |
+| EX10 | 状态/动作面/运行轨迹只投影真实权威；已知不完整或未知不包装为成功 | ADR-0006/0007/0008/0024，现 schema/state/AvailableActionBuilder；B91 §13.8 的 WR01 重复流式预览/残留标签仍按原责任，域⑥核页面/回放证据，R17 原范围不回签或扩大。 |
+
+### 54.2 已批准但未完整实施：门序、行为事实与执行前材料
+
+B43 2026-11-13 作者选 A 已明确新增 missing_policy gate 并将六个常规 flow 与 TurnExecutionService 的行为/slot/MissingPolicy 接线统一，原 12 门版本不可直接当作目标。现役 GateOrder.gate_order_version=adr-0005-v1，gate_specs 仍 0..11；ExecutionOrchestrator.gate_context_for_run 仅从 run 供应预算余量、可用持久 trace，六个现普通 flow 调用该 helper（judgment_plan、prose_drafting_with_quality、character_design/evolution、plot_outline、world_building）；tool_confirmation 使用自身 gate_context(binding,run)，pending_artifact_workflow 的三个实际入口及 ProseRevisionService.plan_revision 使用 decide(frame,plan)；真实 MissingPolicy 仍在 TurnExecutionService 内。缺 open_behavior 等字段的 gate 现可能 pass_with_note，而不是已证明全业务行为合法。保留 B43 CP1 幂等 payload 与 CP2 Form R/Replay 的既有已落范围，B43 剩余仍原任务；B87 只核受影响依赖，不为本次 audit 新设第 13 门或立即改产品。历史通过 12 门测试并不等于满足作者新裁决。
+
+实际授权请求由应用创建，AuthorizedToolExecutor 只核 decision_ref/frame_ref/tool_request_id 非空再进 Toolbox；该模块不是外部不可信入口，不用人工造字符串证明真实业务绕过。需核实际 app 的合法生产者是否把已裁决请求交给该执行边界，不另造第二 Orchestrator。
+
+### 54.3 EX02：profile 目标集合、当前 run 许可与真实资源准入的区别
+
+独立 probe 使用真实 AgentRun.new，profile=judgment_plan_v1，但显式把 authority_scope.allowed_tools 与 policy.allowed_tool_refs 都收窄为仅 prose_writing，production_write=false；构造合法同源 ProviderOutput + agent_plan_draft，调用实际 AgenticPlanDraftPlanner.plan_from_result；同目标另经真实 ExecutionOrchestrator.decide(frame,plan,gate_context_for_run(run))；模拟当前 step owner，调用实际 AgentRunBudget.admit_tool_actions。未开始 runtime/真实 Provider、未执行 ToolRequest 或 DB。独立判据：业务能力在当前真实允许集内才有执行资格；预算成功只证明资源可用，不能作为授权证明。内部准备/只读步骤的合法职责与业务能力分开，不将所有 profile 内部机械目标都强行加入 allowed_tools。
+
+| 业务 target | AgentRunPolicy.tool_allowed? | actual plan admission | actual Orchestrator | resource admission |
+|---|---|---|---|---|
+| prose_writing | true | accepted | allow_tool | admitted |
+| world_building | false | **accepted** | **allow_tool** | admitted |
+| not_registered | false | rejected plan_step_target_not_allowed | fail_with_recovery / toolbox_availability | admitted |
+
+当前 AgenticPlanDraftPlanner.allowed_targets 明确优先 profile 的 plan_step_targets，而不是 authority_scope.allowed_tools（旧问题是二者职责不同，机械执行器只支持特定计划目标）；现 GateOrder authority 按 high_risk/confirmation，gate_context_for_run 不提供 run 的实际 allowed_tools，AgentRunPolicy.tool_allowed? 在现 app 仅查见 policy 构造/刷新而未见实际调用；AgentRunBudget 只负责 owner/引用唯一性/资源，最后一列未注册 target 通过资源检查本身不是授权缺陷。问题是当前实际三层没有证明真实业务权限在同一链闭合。现普通产品 run 的 allowed_tools 大多由 profile 自动建立；本探针刻意收窄业务许可，未证明当前正常 UI/实际 run 路由能构造该不一致，更未派发未授权工具。**裁决为可复现的合同边界差异、正常入口可达性待核**；不把 B89 拟新增的委托/模式或内部只读目标当成本次已证漏洞。CP2 以现 AgentTaskProfileRegistry/Run authority、Orchestrator、真实执行准入共同 owner 核允许集与合法当前操作交集，资源不重复作权限裁决；不新增许可服务，不靠模型自觉，不扩大范围。
+
+同一现资源 admission 的独立 owner 对照：current owner/goal/running 合法通过并计1；wrong_owner 拒绝 execution_task_not_current；stale_goal 拒绝 execution_scope_stale；paused 拒绝 execution_run_interrupted。保留 B91 的真实当前 owner/版本/中断准入责任；不能以 EX02 的业务权限差异否定这些正确边界。
+
+### 54.4 EX07：目标完成事实与无关候选
+
+ADR-0023 D3 的历史机械完成规则曾以 profile 产出/候选 backstop 表达终止；UA-01 §6.1 B91 已批准更精确的“禁止把 pending_artifact 数量、计划耗尽、模型回复直接改写成 goal_satisfied”，完成要有实际目标证据。现 JudgmentPlan.mechanical_decision 在 cursor 耗尽后调用 completion_ready?，仅对 observations 执行 Enum.any?(AgentObservation.artifact_created?/1)，后者只判断 observation_type；AgentObservationAssembler 真实角色产出路径按 tool_name 生成同类 observation，structured_payload 只有 artifact_refs。机械完成将 observation_refs 留空并给出 goal_satisfied，真实 AgentRunServer.maybe_apply_loop_status 消费该 decision 时会记 run_completed 和 goal_satisfied 原因。
+
+受控真实 planner probe：同一接受的 plan 只要求 prose_writing，明确当前目标 prose candidate，cursor=1/1，replan grant=0；用实际 AgentObservationAssembler.from_turn_result 处理合成的合法 pending 正文/世界设定结果（同 run），无外部模型、实际 writer、持久化或 runtime 终局。
+
+| 实际观察 | JudgmentPlan.next_step_planner |
+|---|---|
+| 无候选 | await_author / plan_exhausted_without_completion（正对照） |
+| 对应 prose_writing 的 prose_fragment | complete / goal_satisfied |
+| 仅 world_building 的 world_setting，无正文 | **complete / goal_satisfied** |
+
+独立反例证实完成裁决依赖“任意候选存在”而没有证目标对应关系。不是声称真实同一 run 已发生误终局；合成观察与 cursor 组合的完整生产可达性（例如多能力计划、已完成前缀、部分产物与 steer 旧版本）仍待实际链核定。不能从候选个数、文字相似、全局旧 observation 推定本次作者目标完成。CP2 优先以现计划、真实目标版本、可追溯产物/工具结果及已提交交付事实核对；不设计第二份目标账本、不为此添加固定关键词或隐藏付费复审。与 CT27 跨轮未满足义务、F2 真实效果、JP03/05/06 计划对应及 B91 原完成政策对账；保留 D3 历史证据，不以旧单候选 backstop 为自动通过理由。
+
+### 54.5 B91 专项边界核对与当前局部回归
+
+原 B91 §12.1–12.17 分阶段完成物理 provider 准入/消费、执行单位、选步和 N 步反馈；§13.1–13.6 已有 goal version 迟到任务、轮边界、bounded/durable owner 丢失、live 恢复、作者续行事务、预算回执实际授权的故障证据；§13.7 native-04 D5 14/14 与独立 6/6，单 run 轮锚1→19、真实执行单位3/Provider3/工具2/普通steps5/replans0，原工程 manifest 完成。R17 原 WR01 14/14、11/33 actual provider、reserved0，仅其原范围已签；B91 §13.8 初次流式正文重复/终态标签残留仍保留。B91 CP2 适用 durable 继续及逐轮统计/Why/Replay 真实消费、CP3 完整验收未完成；本轮不重跑旧原生/实模、不反向阻塞无实质依赖的 R08、不改其状态。
+
+当前基线在独立 isolated-test-db 从 umbrella 根复跑10个原测试文件：
+- domain confirmation_binding：8/0。
+- persistence provider_run_log：16/0。
+- application gate_order_closure、agent_run_budget、agent_run_tool_admission、agent_run_execution_units、agent_run_provider_settlement、agent_run_transport_attempt、agent_run_result_commit、author_question_roundtrip：124/0。
+共 **148 tests, 0 failures**，seed 916365。真实受控 task worker_lost/unit_worker_lost 等故障日志为原用例预期触发，不解释成测试失败。对照实际 owner/调用计数/失败提交/确认等现机制的有限证据；未全量工程门禁、未运行真实 UI 或真实模型，不因局部回归签所有义务。
+
+### 54.6 核心来源路由（27份执行运行 primary_route）
+
+对 §50.5 的 27 份 primary_route=execution_and_runtime 核原文状态、标题/核心字段及已读取承重条款的适用责任。此表为文件级与关键条款初步对账，不是逐条款全集通过。历史 draft/候选或被取代设计只由后续有效批准裁决授予实施资格。
+
+| 原 inventory_index / 来源 | 关键义务/状态和路由 |
+|---|---|
+| 10/11/13 Toolbox / Orchestrator / Turn Behavior 草案 | 历史设计源，实际冻结由 ADR-0004/5/6/7/8/9/11/12 和 UA-01 承接；EX01–03/10，不从草案恢复已退役接口 |
+| 48/49 ADR-0004/0005 | Accepted 裁决 envelope 与门顺序；EX01/EX09、B43 新13门已批准待实施 |
+| 50/51/52 ADR-0006/0007/0008 | Accepted TurnPhase/status、AvailableAction、durable behavior；EX03/10，B43 行为与结果/真实投影待闭合 |
+| 53 ADR-0009 | Accepted 确认 binding/re-gate；现8项测试正证，CA04 反例不能被普通确认测试代签 |
+| 55 ADR-0011 | Accepted 工具注册责任；EX02 区分已注册/实际许可，反向实际 capability producer 继续 |
+| 65 ADR-0021 | Accepted 单步 re-gate、run/turn/interrupt 区别；UA-01 §6.1 后续细化，不为 B91 新造轮表 |
+| 68 ADR-0024 | Accepted N-SURF 决策面、S7 恢复；EX03/10，真实动作源和页面证据转域⑥ |
+| 75 ADR-0031 | Superseded by ADR-0033（2026-10-31）；保留历史裁决和已承接原则，不作为独立生产协议 |
+| 83 UA-01 | 已批准 §2.2.3/§3/§6.1；EX01–09、B91/JP07/CT27，§54.3/4 与原任务核定 |
+| 98/101 VS-01/VS-03 | draft contract pack + 后续 ADR 接受与实现注记；真实已核门禁、确认/行为原责任，未批准新增形状不实施 |
+| 137 Foundation 10 | 当前权威横切契约；§4/5 真实最小许可、读/提议/写与 scope、§6 资源由 UA-01/B91 实际版本细化；EX02/05，不提前实施 B89 |
+| 165 agent_run_state.json | 当前 wire shape，真实 run/phase/goal/trigger/cursor/consumed/provider_usage/runtime_live 与 checkpoint，EX04–06/10 |
+| 168 author_choice_action.json | 原动作 wire/schema 资格，EX03；ActionValidator/真实 offered action，不把 schema 形状当授信 |
+| 172/174/189/197/199/200 enums agent_type/behavior_status/next_action/status/task_phase/turn_phase | 6 个既有职责枚举，EX03/10；现 codegen/UI/运行消费者待逐项核，不能用枚举合并 run/turn/task 状态 |
+| 206 phase_next_action_compat.json | 现 phase/next_action 合法映射，EX10 与 UI/回放实际消费；不为历史兼容保留已失效实现 |
+| 210 user_message_submission.json | 真实作者输入与传输记录、work/session/run/draft chapter/author limits；EX03/06/09，与 CT02/CT27、B31 原职责 |
+
+全部27份已有路由和主要相关条款归属；尚未逐一核完整条款和 schema 细节（特别是行为、权限具体 consumer、控制面与历史映射），不把本表宣称为 CP0 全部有效义务清点完成。域⑤剩余重点为实际 source-bound 作者动作、F2 当前提交/恢复、独立 scope 授信与完整 UI/trace 路径；用现有历史/当前证据批量闭合，不无限增设局部问题。
+
+### 54.7 证据与接续
+
+证据根 `artifacts/slice-verify/b87-r08-cross-audit-runtime-01-20261127/`：baseline-head.txt SHA256 8e1c017287bfafcb218d5171e95d839e5b51d50a2a22c1bb2fc212ca49281c94；runtime-authority-probe.exs 0ddb68071340eaa1b42035dba09e45b2ffb9cb63cfc8b3afb6630cca7f898786、.log 556e4c3ce51c39624100d666ad0e46c60ac9ecd2ff36a82c4b34132dca90e597、runtime-authority-results.json 89e69676f32ae5b98ba0344626a19d4a5204fa04e69edca6d922a4c2267259b4；runtime-regression.log 2e22164352ddbe17b43ec6e40819e706f7a3de0fe5d7dbd97e318dd44d53c398。只读源文件、隔离确定性测试，无作者数据/外部模型/真实页面执行，不改应用及既有测试。未复验正常产品完整权限/完成错误运行的可达性。
+
+**接续裁决**：域⑤首轮 EX01–10 已列责任；EX02 现合同差异、EX07 完成裁决反例、EX01/09 原已批准缺口及 B91 现证据/残余分界已登记。下轮优先实际 source-bound author action、持久运行/结果回执与 F2、CT27 真实交付来源对账，随后域⑥及全量条款/反向入口闭环；继续保留 B01/B43/B47/B89/B91 等原责任，CP0/CP1 不签，R08 doing/NOT PASS、历史9/12不变，CP2前不改产品。
