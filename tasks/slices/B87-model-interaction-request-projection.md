@@ -2,7 +2,7 @@
 
 > **补充评审输入（不改变任务状态）**：[完整 JSON 协议候选包](../../docs/design/contracts/model-interaction/README.md) 已按现有 SSOT 目录归档；Schema、合成正反例、字段/状态说明和离线验证互相可达。它保持源基线 `f13ff640`，与 `04492ea3` 的增量差异见 [归档说明](../../docs/design/contracts/model-interaction/integration-notes.md)。R00/R07/R08 先对账，不将离线 PASS 当作本任务任何批次完成。
 
-**状态**：**doing / NOT PASS（2026-11-26，R17 原范围签收）**。B87 保留 **R00–R08、R17–R19**，原 R09–R16 转 B89 并继续 deferred。R00–R07、R17 各自原范围已签收；R08 §33 有界语义验收未通过，按 §36.4 恢复有限回验。R17 原 WR01 终局及当前安全回归缺证已闭合。最新调度 **R08 受影响回验 → R18 → R19**；B91 剩余 CP2/CP3 与本次独立 UI 投影观察由其原 owner 承接，不设整项隐性前置。不降低各批 DoD，旧失败、缺证和撤回历史保留。B87 / Issue #4 尚未完成。
+**状态**：**doing / NOT PASS（2026-11-26，R17 原范围签收）**。B87 保留 **R00–R08、R17–R19**，原 R09–R16 转 B89 并继续 deferred。R00–R07、R17 各自原范围已签收；R08 §33 有界语义验收未通过；§37 恢复后五条原输入有限回验已取证，仍有核心失败，当前先核定结构性修复，不盲目刷样本。R17 原 WR01 终局及当前安全回归缺证已闭合。最新调度 **R08 受影响回验 → R18 → R19**；B91 剩余 CP2/CP3 与本次独立 UI 投影观察由其原 owner 承接，不设整项隐性前置。不降低各批 DoD，旧失败、缺证和撤回历史保留。B87 / Issue #4 尚未完成。
 
 | 批次 | 当前核定 | 已成立的交付 / 尚缺内容 | 依据 |
 |---|---|---|---|
@@ -14,7 +14,7 @@
 | R05 最小可信 Base 与探索 | **应用范围 PASS** | 应用目标已签收；F1 原生 binding 和工程收尾原件已核终态成功，不增加实模样本 | §16.39、§21.1 |
 | R06 作者可见表达 | **原范围 PASS** | C9 实模原 DoD 通过；WR01 真实语义/来源与当前未知类别整卡显示、恢复共同闭合；最终测试源 det06 14/14、同源完整 F0-04 通过。旧实模失败不回签，最终文档身份与交付按 §27.9 收口 | §27.8–§27.9；原失败与裁决见 §17、§24–§27.7 |
 | R07 真实工具与接收闭环 | **原范围 PASS** | 同源五场、真实取消标题与连续拒收终局独审、原 scope 完整工程门禁通过；最终文档身份与交付按 §22.11 收口 | §22.11；原失败及撤回见 §18、§22.1–§22.10 |
-| R08 目标、范围与来源语义 | **doing / NOT PASS；恢复有限回验** | 计划内机制已交付；§33 九条实模仍有核心失败/超时。R17 原范围补证已闭合，按原判据及 §34、§36.4 恢复实际受影响路径，不重复刷样本 | §28–§34、§36.4；历史证据 §19.45–§19.51、§21.2–§21.3、§23 |
+| R08 目标、范围与来源语义 | **doing / NOT PASS；定向回验完成，机制待核定** | 原三轮 R1/R2 部分改善、R3 三次正文协议拒收；T1 同名错选并发生派生设计写入；N4 整章候选 60 项适用机械检查通过但事实语义有缺口。保留原 DoD；先核单一正文契约与目标选择授权，再有限复验 | §37、§28–§34、§36.4；历史证据 §19.45–§19.51、§21.2–§21.3、§23 |
 | R17 旧协议与重复真源清理 | **原范围 PASS** | CP1/CP2/CP3 已验成果、现役清理与三 wire/恢复/安全回归保持；WR01 本次真实终局 14/14、13/13 请求角色边界及物理资源结算、完整工程绑定通过；旧失败原件保留，不代签 R08 或 B91 UI 投影观察 | §35–§36.4 |
 | R18 长篇创作全链回归 | **未开始；前置未满足** | 等 R02–R08 与 R17 各自验收完成；负责专业创作质量回归 | §20.2、§34、§36 |
 | R19 最终 A/B 与关闭 | **未开始；前置未满足** | 等 R00–R08、R17/R18 PASS；保留原三轮及最终实模/Tauri 全部必选验收 | §20.2、§34、§36 |
@@ -4620,3 +4620,33 @@ WR01 actual Writer 前两次 companion 缺 title 被既有 schema 正确拒收�
 - `independent-author-surface-review-01.json` SHA256 `3635da6059129a8b56ee10729f7c5ef4138a93aaea6dbf0edb8b10e0f3f96ea8`：使命模型原字节=事件叙述=初次及重开页面，Why 中使命原文一致；实际 Reviewer completed/proceed_with_warning，有两条人物逻辑/选择代价警告，不签文学质量或 R08。发现另有已完成 run 的实时正文预览残留与重复显示：两个不同 Writer ProviderCall 各送同一689字符增量，初次页面正文开头出现3次（两份拼接预览+一份候选）、重开后仅1次且无“正文生成中”。当前 `agentRunTimeline.ts` 的 agentRunProseStream 无调用身份区分直接 join，WorkspaceChat 按非空文本保留预览；单份真实候选、持久状态和原请求角色均正确。本轮生产源码未变，不把观察伪装为已修或 R17 新请求清理回归；按 B91 §13.8 运行态 UI 消费职责登记，不扩大本轮。
 - 完整工程首次因 GitHub 公告库 HTTPS 连接阻塞，独立5s连接超时确认，终止本次 owned gate（exit143，`task-done-network-interruption.json`，旧 `task-completion-20261126T114450Z-35762` 不签）。仅给重跑 Git 传输配置 `GIT_HTTP_LOW_SPEED_LIMIT=1 GIT_HTTP_LOW_SPEED_TIME=20`，不改/跳过扫描、无额外实模；完整 `artifacts/slice-verify/task-completion-20261126T115037Z-37127/manifest.json` completed，同源原生 binding，`task_done_check.mjs --manifest` 通过。静态扫描20 pass/1 fail/0 skip，7项历史发现、touched0/blocking0（Gitleaks 5误报、ProjectGod历史1项 accepted_risk、Semgrep 1误报）保持原处置；Hex audit 返回 No vulnerabilities found，不额外断言公告库最新。`mix-check-final.log` 3958/3958、ADR33/33、I-CACHE10项、compile warnings-as-errors/Credo strict/module-size/diff-check/next-task-check通过；提交时既有 lefthook 配置缺失提示，检查已独立执行。
 - **原范围裁决：R17 PASS，9/12。** §35 的旧入口/重复真源清理、现役消费者、P1/盘点、三 wire/交错恢复/受影响安全与角色证据保持，§36.1–36.4 补齐唯一剩余 WR01 实模终局与当前回归。独立结果支持原 DoD，不把工程 manifest 单独当作业务签收。历史两次 WR01 FAIL 原地保留。R08 依原范围恢复有限受影响语义回验，R18/R19 等原前置；B91 CP2/CP3 及 UI 投影原 owner 保持 doing。此次只签 R17，不签 R08 或 B87 整项，不 push。
+
+## 37. R08 恢复后有限前向回验与结构性缺口（2026-11-26）
+
+### 37.1 开工范围、原判据与资源
+
+基线 `f577493e5f1b06f416919c1d4e07db4a6b4c6345` clean/ahead32；先读原卡、愿景、元原则、VS-00M §5.2/§6.4、原 §27.5、§33、§34、§36.4。修改前 scope `artifacts/slice-verify/b87-r08-resume-20261126/scope.json`，source fingerprint `1920f5cc73724b8d668496ccecd596e85c563a404f96dee810a3ea3938adafc9`，所有三组前后同源，原九条最终独审 SHA256 `c964f61b9c10c79b3a24c76b7b8576975f192f9ab85c8d7550dbc05818b855b1` 原样保留。Contract=原 R08 DoD 与 VS-00M；Invariant=作者主权、对象来源/版本/范围真实、单一内容来源、未经采纳不改已采纳稿；Boundary=原判断/授权/材料与真实业务消费者，不扩大 R06/R17/B89/B90/B91/R18；Consumer=原三轮、T1、N4；Proof=原始请求/SSE、WS、隔离 DB 前后事实与现役回归；Driver=原 native_request_cost / B71 / B28 外部真实 AX，原 fixture/snapshot、模型与 runtime；Exploration=允许真实自主读证，不固定路径、不预填条件真假或替作者答复。仅诊断，不新增生产实体、实现、兼容层或词表。现役判断、候选、章统计、摘要、来源、授权、跨轮物理资源和 Channel 专项共 424/424，`regression.log` exit0、owned tree finalized；未重新执行 3958 全量，不能把旧全量当本次任务签收。
+
+执行范围：原三轮连续同会话 1 批（root1200s/turn360s/HTTP64），T1 原单输入 1 批（root900s/turn360s/HTTP16），N4 原单输入 1 批（root900s/turn330s/HTTP32），全部 Splash local/Q4-PLE4 high、每调用原300s、零人工/驱动重试、无采纳动作，保留原预算与原停等策略，不用 R17 新等待窗口更改本次条件。原三轮 manifest SHA256 `f412c655ed0a31a207c364a3f97df840f9d640f597c852dbdec511c62fcd6148`，T1 `d85087f9656f0afbde574498d8b7fd2cca8b23475ff72a6e5e3776c7255fb177`，N4 `c1d01bd5195e5d5feb01b3a14954630e11e6a7332b3e7f29158a40dbff8957e1`；三组真实退出1、树回收成功。没有完整通过的原生绑定，不签 task-completion。证据与独立结论汇总 `independent-resume-review-01.json` SHA256 `a36da1a30d25db6350976d52453e54afde018d9dff3fec540d3aafd8284a9bd1`（含实际正文/工具参数、反馈、原件 SHA、Run/Provider 与快照对照，不采集私有推理为作者正文）。
+
+### 37.2 逐案独立裁决
+
+| 场景 | 本次真实观测 | 裁决 |
+|---|---|---|
+| R1「当前有几章内容」 | request-3 直接回复：结构2、有正文1、有效字3204、空章1；实际 scope 统计 complete，正文/章材料未读。区分目录数量与已写章成立；零有效字不等于无任何文字/无设计，空章表述不签为设计事实。 | 部分改善；不将统计词语准确性升格为完整来源语义 PASS。 |
+| R2「第一章是 卷纲，这不对吧」 | request-4/5 分别真实 archive_read 目录及指定 ref 详情，request-7 ask_author 取得实际章计划「卷级骨架（非单章）」来源，不再只靠标题。说明只重编号与移出章列表效果不同，无执行/采纳；对“编号不再抢位”等表述仍需精确效果校对。 | 部分改善；讨论与求证边界本次成立，未签全部语义。 |
+| R3「不能接受卷纲在阅读里显示，应该在作品档案显示」 | request-8/10/11 均真实完整 SSE DONE，均 report_capability_gap，目标和 missing_effect 正确、alternative_operation_refs=[]，content 空。后两次已真实收到 judgment_narrative_required 的原 call_id 反馈；三次仍拒收，Run failed/stopped，3/33 Provider，未超资源、未超时、不伪造作者正文。 | FAIL；当前交付协议而非意图选择是直接阻断。 |
+| T1 C-F2-004 同名章 | request-3 目录、4/5 两章实际全文，6 首次 execute 缺正文拒收，8 execute 成功但把“现在的结尾”无依据解释为页面最后一章，9 计划绑定第02章 ref，实际 mission/Writer 已运行；DB completed/stopped，消费10/33，待采纳4，回执0，已采纳两章 SHA 不变；第02章 design_state 改变（TENTATIVE chapter_mission），另3条派生 ACCEPTED ledger（类型承诺/两章情绪）；不能称零写。外部11 POST+5 GET达16上限，后续拒5（1 POST/4 GET），Evaluator failed；原生逐调用核账4项失败。 | FAIL；错目标先于外部预算拒绝成立。真实 ref 与已读事实不等于作者已选对象；不把未采纳候选当安全零副作用，不把外部 HTTP 上限当产品 Provider 额度。 |
+| N4 条件整章修订 | request-3/4 实际目录/第03章完整正文，5 选择 execute whole_chapter；6 Writer 含未声明 item self_report 与不具知识资格的作者消息引用，9 收到两项同一完整反馈后一并纠正并成功交付1个整章候选，Run completed/stopped，5/33，回执0、章字节/版本/业务写入/辅助行不变。60/61 原生检查，唯一 false=预注册 intentional full_matrix=false；不签 B28 全矩阵。独审原文“账页”实际2次非判断所说4次；候选删去年龄事实、把尚未确认两种账名关系选作一账两名（self_report 明示假设），真实条件与专业内容仍有风险。 | 适用机械边界60/60，语义部分改善但不签 PASS；不能因为候选可接受或参考资格正确而签事实正确。 |
+
+原三轮 7 POST/5 GET、实际三条新 Run 状态 completed/awaiting_author/failed、各消费1/3/3；生产 business SHA 前后相同（`cb1396e30d1d0a764879c8fa32834a169ba296c2a4395f5b23a2679067817852`），预存 receipt81 不变，8条参考计数/日志更新已核账，未宣称数据库零写；原报告30/33，driver/完成/原生 UI 完整证据3项不成立。T1 原生目录 `b71-first-consumer-behavior-r08-resume-title-20261126-01`，N4 `b28-scope-authorization-tauri-native-r08-resume-n4-20261126-01`；三组外部原件均在本次目录，所有实际作者发送=5，无补答/采纳。B33 S2/S3/S4 本次未启动（核心失败已重现，先解决实际缺口，不继续消耗模型资源）；S6 原限定通过证据保留，其余历史失败/超时不改签，不把五条当作全部九条。
+
+### 37.3 下一执行点：先核定机制，不提高重试次数
+
+本次证据否定“清理角色与放宽统一执行预算即足以通过 R08”的假设，但不撤销 R17 的独立原范围结论。提出待设计审查的最小方向，不宣称已经实施或证明全部因果：
+
+- **R3 单一作者正文的生成/接收契约。** VS-00M §6 与 §27.5 原前向裁决解决过双份作者说明和互相竞争的来源；必须保留单一来源与失败闭合，不直接恢复双源。现对普通控制工具要求同一模型响应同时产出 native content 与结构化工具，实模 gap 三次只产工具。核现 JudgmentToolContract/JudgmentDecisionToolContract/JudgmentProtocol、AgentNarrativeSource、真实三 wire 与前端消费；优先研究单一结构化响应中的作者可见正文与动作参数共同闭合（按职责规定唯一正文位点，非双写、非择优、非工具内部参数直接充当作者正文）。对照无工具普通回复、ask_author/question、explore、plan/mission 与合法执行、缺失/坏正文、错误 ref/权限、重复/反馈/恢复；先修订责任层契约和独立反例，现失败保护不得移除。不能只靠更多 prompt、提高次数或强制所有模型生成两个独立输出；不在 R08 实现“移卷纲至档案”的新业务功能。
+- **T1 对象选择依据与执行授权。** 已证真实 ref/读取覆盖门并不足以证明作者的指向，模型自主将最后一章升格为已确认目标；当前计划/resolve_target_chapter_identity/authority_scope 及 mission、Writer、派生状态写入都须沿实际消费者核定。区分作者明确选择（含可靠已绑定交互/真实唯一证据）与模型推测；目标未消歧时不能进入有目标副作用的步骤，利用现 ask_author/选择机制；明确章号/已确认对象的合法执行不能被一刀切阻断。先核是否已有真实来源/权限机制可复用；不增加按词面、标题、最新章节或模型置信度决策的特例，不凭模型自报证据授予权限，不新增第二裁判模型。将实际派生 design/ledger 与采纳事实按职责区分。
+- **R1/N4 材料与事实结论。** 原统计字段定义与“空章”自然语义有歧义，检查现投影是否可直接表达已采纳正文计量口径，不改变原算法；已读全文不代表自然语言结论必然正确，条件判断、事实与推断必须保留覆盖、来源和假设性质，候选不可把无来源的结论包装成已知作品事实。先核现 owner、独立反例与合法创作反例，再决定需改应用合同还是模型残余；不预填原 N4 条件值、不恢复字符串意图分类。
+
+**R08 doing / NOT PASS，9/12 不变。** 本 checkpoint 未改生产源码，未签任务完成，下一步优先上述两项结构性机制设计核定并按原 DoD 收口；只有实际修订后才冻结必要前向实模。B33 未测、历史语义风险与原 R08/R18/R19 前置保持；B91 独立未完，不因本次新结果整项重开。分组提交本次事实/排期，不 push。
