@@ -342,6 +342,7 @@ defmodule NovelApplication.AgentRunFlows.WorldBuildingWithContext do
       TurnExecutionService.execute(%{
         frame: frame,
         agent_run: run,
+        tool_admission: Map.get(snapshot, :tool_admission),
         request_ir: AuthoringSession.request_ir(snapshot),
         plan: plan,
         decision: decision,

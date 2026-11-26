@@ -1,6 +1,6 @@
 # B91 · Agent 多轮多步执行、反馈纠错与统一预算
 
-**状态**：**doing（2026-11-26；CP0、CP1a 已验；CP1b.1 原子准入限定机制已验；CP1b.2 已迁容量读取、任务终局消费及恢复状态读取；已迁本轮动作级 Provider/工具准入与显式扩额；已迁累计执行单位准入与计划游标分离；已迁重规划准入/累计事实与候选预算停等；下一执行点为真实工具派发事实及剩余辅助调用 owner 闭环，完整 CP1b.2 未签收）**。按 [B87 §36](B87-model-interaction-request-projection.md#36-作者确认提前-b912026-11-26) 优先于 R17 缺证回验及 [B90](B90-application-formatting-capability.md)；唯一执行状态源为本文件，[NEXT](../NEXT.md) 只记录排期。旧失败与原 DoD 保持。
+**状态**：**doing（2026-11-26；CP0、CP1a 已验；CP1b.1 原子准入限定机制已验；CP1b.2 已迁容量读取、任务终局消费及恢复状态读取；已迁本轮动作级 Provider/工具准入与显式扩额；已迁累计执行单位准入与计划游标分离；已迁重规划准入/累计事实与候选预算停等；已迁实际工具派发准入及消费事实；下一执行点为剩余选步需求/局部 preflight、辅助调用归属与 CP1b.2 原生闭环，完整 CP1b.2 未签收）**。按 [B87 §36](B87-model-interaction-request-projection.md#36-作者确认提前-b912026-11-26) 优先于 R17 缺证回验及 [B90](B90-application-formatting-capability.md)；唯一执行状态源为本文件，[NEXT](../NEXT.md) 只记录排期。旧失败与原 DoD 保持。
 
 ## 1. 来源与作者效果
 
@@ -239,3 +239,13 @@ CP1a 限定机制验收通过：root-native-02 原生 16/16、driver/runner/bind
 - 复用 Server 当前任务/goal/step owner 检查与现 snapshot 事务；实际修订采用同一个同步 plan 决策边界，先核 replan 容量、同一决策 ref、提交现 `plan_revised` AgentEvent、计划版本和累计次数，再允许实际执行；终局修订同源，steer 走同一决策边界，废除异步阶段事件提权和结果 `replan_count` 补账。事务失败不派发、不消费；任务 DOWN 保留已提交修订；普通执行只核自身 execution grant。各 flow replan 预判归 AgentRunBudget。作者在真实停等点补方向的原有一次 retry 政策迁 AgentRunBudget、同根硬帽约束，只有明确停等理由才授予；profile 限制保留既有 steer budget_expanded 事件证明的授权下界，不增持久字段/实体。候选上限核实际计划写意图，允许只读/收束，拦新增候选并诚实 awaiting_author；旧测试的假完成判据由 §6.1 替代，保留禁止额外执行与不丢候选断言。历史 §6 backstop 加 superseded 提示，不改历史事实。
 - 原场景首次回归 66 tests / 1 failure（仍要求候选上限直接完成）；据上层契约修正，后续相关 71/71、74/74，最后独立资源与预算专项14/14，零警告 compile、Credo strict、module-size、diff-check 通过。未运行实模，不代签原生/CP1b.2/CP1c/B91。已核章摘要及后续账面维护属于采纳后独立后台操作，读摘要惰性补做同属独立任务（cap2/次），不伪归当前 run；仍需 B2 核实际入口的有限执行/归属。B2 聚焦 AuthorizedToolExecutor/Toolbox 共同真实派发边界、探索/批量读取和直接盘点/修订入口，删除 Server 结果 tool_call_count 补账；核剩余局部 preflight 及选步实际需求，不借本 checkpoint 签收工具消费。
 - 全量 `mix check` 3901/3901，ADR 33/33、I-CACHE 通过（`artifacts/slice-verify/b91-cp1b2-effects-20261126/mix-check.log`）。本次 UI 变更范围判定 false；完整 B2/CP1b.2 原生及实模验收未发生。
+
+- B1 提交 `63e6406e`（clean、ahead 7），统一工程绑定 `artifacts/slice-verify/task-completion-20261126T054902Z-18868/manifest.json` completed；20 PASS / 1 既有 Gitleaks FAIL，touched=0，无 push。
+
+### 12.8 CP1b.2 执行 checkpoint B2：真实工具准入及累计消费（2026-11-26）
+
+- 作者确认开工；基线 `63e6406e`、clean、ahead 7，修改前 scope `artifacts/slice-verify/b91-cp1b2-tools-20261126/scope.json`。UA-01 §6.1：同一实际工具 ref 只准入一次，拒绝或事务失败不派发；消费是已准入动作，不是结果成功数量。先行实际 AuthorizedToolExecutor/Toolbox/registry 反例 `tools-red.log` 4/4 失败：真实调用完成但持久消耗为0，重复 ref/剩余额度可被复用，前置拒收与自报99混淆，事务失败未阻断。迁后 `tools-green.log` 4/4。
+- 复用 AgentRunBudget 当前 task/goal/step owner 与 AgentRunServer 同一命令序、snapshot 事务；registry 在授权/注册/grant/选项检查后、adapter 实际进入前同步核当前额度、唯一 ref，并原子保存现累计 tool_calls 与内部 `tool_admitted` AgentEvent（refs + tool_name/decision_ref，无原始 payload）。失败不执行，任务 DOWN/取消不抹掉已准入事实。回调只在本地 snapshot/执行 options，不进入模型请求；独立无 runtime 操作保留原执行策略。已迁七个 TurnExecutionService flow、绑定正文与 pending/adopted revision、直接盘点/台账、计划与判断探索、并行批量读取；整组读取先一次准入，记录的是被批准派发的动作，不宣称每个子任务已实际完成。删除 Server 的结果 tool_call_count 增量，保留本地工具 session 计数仅作单操作 trace/报告；原 ToolRequest 幂等与写入/采纳 gate 不削弱。实际工具容量拒绝走已有预算停等；作者改向导致旧目标的准入拒绝时，保留 canonical、不推进旧游标、不发布旧结果，同一 run 继续新方向。未新增生产模块/表或双账本。
+- 首轮专项 115 tests / 14 failures（`tool-migration-01.log`）：结果提交夹具缺真实准入事实、旧探索零工具口径、steer 准入拒绝续行。事务夹具显式调用当前 task 的准入命令记录独立事实，不再从结果造消费；取消夹具先提交实际准入才通知取消边界；真实探索计为工具、不增 Provider；原语义/来源/提交断言保持。次轮 115/114，steer 单项复验通过（旧目标拒收、新方向重新读取、原始 steer 文本与来源完整；实际测试耗时 587.8ms，等待由原500ms改1s并明确等待拒收事实）。首轮全量应用 1788/1785，剩三项旧探索计数；核对 B29 两次 archive_read、混合计划 memory_recall + world_building 的真实请求与持久事件后迁断言，保持原候选/来源及无新增权威写入断言；专项 12/12。全量复验另记。
+- 本 checkpoint 只签真实工具准入与累计消费，不代签 CP1b.2/CP1c/B91/R17/R08。剩余现 `AuthoringOperation`/PendingArtifactWorkflow/ProseRevisionService 局部 Provider preflight、作者选步动作的真实需求及剩余辅助调用归属与有限策略，以及完整 CP1b.2 原生验证。CP1c 才解除局部固定两次并以真实反馈/进展收束，不提前改变默认 grant、不重复调用实模。
+- 全量复验 `mix check` 3905/3905，ADR 33/33、I-CACHE 通过（`artifacts/slice-verify/b91-cp1b2-tools-20261126/mix-check-rerun.log`），零警告编译、Credo strict、module-size 通过。原生及实模未运行。

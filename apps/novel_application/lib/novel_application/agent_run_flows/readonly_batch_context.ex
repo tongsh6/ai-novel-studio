@@ -238,7 +238,10 @@ defmodule NovelApplication.AgentRunFlows.ReadonlyBatchContext do
     fn run, sequence, snapshot ->
       items = readonly_items(spec, run.work_id)
 
-      with :ok <- NovelApplication.AgentRunBudget.require_tool_capacity(run, length(items)) do
+      actions =
+        Enum.map(items, &%{ref: "#{run.current_step_ref}:#{&1.item_ref}", tool_name: &1.item_ref})
+
+      with :ok <- AgentRunBudget.admit_tools(snapshot, actions) do
         execute_batch_read(run, sequence, snapshot, items)
       end
     end

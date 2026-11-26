@@ -52,6 +52,60 @@ defmodule NovelApplication.AgentRunBudget do
     end
   end
 
+  @doc "实际工具动作由当前 task 按真实引用原子准入，不采用结果自报。"
+  def admit_tool_actions(state, caller, %AgentRun{} = expected, actions) do
+    with :ok <- require_execution_owner(state, caller, expected),
+         {:ok, refs} <- tool_action_refs(actions),
+         :ok <- require_new_tool_refs(state.events, refs),
+         :ok <- require_tool_capacity(state.run, length(refs)) do
+      run = state.run
+      {:ok, update_in(run.consumed_budget.tool_calls, &(&1 + length(refs)))}
+    end
+  end
+
+  defp tool_action_refs(actions) when is_list(actions) and actions != [] do
+    refs = Enum.map(actions, &map_get(&1, :ref))
+
+    if Enum.all?(actions, &valid_tool_action?/1) and Enum.uniq(refs) == refs,
+      do: {:ok, refs},
+      else: {:error, :invalid_tool_admission}
+  end
+
+  defp tool_action_refs(_actions), do: {:error, :invalid_tool_admission}
+
+  defp valid_tool_action?(%{ref: ref, tool_name: name}),
+    do: is_binary(ref) and ref != "" and is_binary(name) and name != ""
+
+  defp valid_tool_action?(_action), do: false
+
+  defp require_new_tool_refs(events, refs) do
+    if Enum.any?(
+         events,
+         &(&1.event_type == :tool_admitted and Enum.any?(refs, fn ref -> ref in &1.refs end))
+       ),
+       do: {:error, :tool_already_admitted},
+       else: :ok
+  end
+
+  @doc "应用侧直接执行的读取/盘点/批量动作复用同一 runtime 准入；无 runtime 的独立操作无伪 run。"
+  def admit_tools(snapshot, actions) when is_map(snapshot) do
+    case Map.get(snapshot, :tool_admission) do
+      admit when is_function(admit, 1) -> admit.(actions)
+      nil -> :ok
+    end
+  end
+
+  def admit_tool(snapshot, ref, tool_name),
+    do: admit_tools(snapshot, [%{ref: ref, tool_name: tool_name}])
+
+  @doc "函数只进入本地执行 options，不进入 ToolRequest 或模型 IR。"
+  def tool_execution_options(snapshot, opts \\ []) do
+    case Map.get(snapshot || %{}, :tool_admission) do
+      admit when is_function(admit, 1) -> Keyword.put(opts, :tool_admission, admit)
+      nil -> opts
+    end
+  end
+
   @doc "重规划额度只约束真实计划修订，不阻断普通执行/终局。"
   def replan_available?(%AgentRun{} = run),
     do: run.consumed_budget.replans < run.budget.max_replans

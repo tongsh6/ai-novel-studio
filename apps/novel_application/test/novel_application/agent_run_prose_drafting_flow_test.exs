@@ -1732,7 +1732,7 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
 
   defp prompt_text(prompt), do: TestAgenticLoopFixtures.prompt_text(prompt)
 
-  test "B39 CP1：正文 run 开放只读探索步，观察进后续 writer prompt 且 0 provider/tool 消耗被正确计账" do
+  test "B39 CP1：正文 run 开放只读探索步，观察进后续 writer prompt 且 读取计工具而不计 Provider" do
     parent = self()
     read_ref = "archive:stats"
     read_text = "已采纳正文总字数 0；卷数 0；章节数 0；已采纳角色 0；确认记忆 0。"
@@ -1936,10 +1936,10 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
     assert {:ok, state} = AgentRunService.state(run_id)
     assert state.run.status == :completed
     # context + 只读探索 + chapter_mission + prose_writing = 4 步；
-    # 探索步 0 provider / 0 tool，工具调用仍只有 prose_writing。
+    # 探索步 0 provider / 1 tool，与 prose_writing 分别准入。
     assert length(state.run.completed_step_refs) == 4
     assert state.run.consumed_budget.steps == 4
-    assert state.run.consumed_budget.tool_calls == 1
+    assert state.run.consumed_budget.tool_calls == 2
 
     # 起草1 + 使命1 + Writer2（非法引用纠错）+ 质量复核1，读取本身仍为0调用。
     assert state.run.consumed_budget.provider_calls == 5

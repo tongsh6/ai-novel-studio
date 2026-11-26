@@ -1401,6 +1401,7 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
       TurnExecutionService.execute(%{
         frame: frame,
         agent_run: run,
+        tool_admission: Map.get(snapshot, :tool_admission),
         request_ir: authoring_request_ir(snapshot),
         plan: plan,
         decision: decision,

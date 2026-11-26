@@ -227,8 +227,13 @@ defmodule NovelApplication.AgentRunFlows.LedgerReconciliation do
 
   # 机械审读步：扫描全账面 vs 设计并物化报告（CP2b materialize；空偏离不落盘）。
   defp reconcile_step(spec) do
-    fn run, sequence, _snapshot ->
-      with :ok <- NovelApplication.AgentRunBudget.require_tool_capacity(run, 1) do
+    fn run, sequence, snapshot ->
+      with :ok <-
+             NovelApplication.AgentRunBudget.admit_tool(
+               snapshot,
+               "ledger_reconcile_request_#{run.run_id}_#{sequence}",
+               "ledger_reconcile"
+             ) do
         execute_reconciliation(run, sequence, spec)
       end
     end

@@ -91,6 +91,7 @@ defmodule NovelApplication.TurnExecutionService do
           optional(:planning_mission) => map() | nil,
           optional(:volume_scope) => map() | nil,
           optional(:agent_run) => map(),
+          optional(:tool_admission) => function() | nil,
           optional(:request_ir) => map() | nil
         }
 
@@ -2757,7 +2758,12 @@ defmodule NovelApplication.TurnExecutionService do
     do: {authoring_task_failed_result(req, reason), %{}, %{tool_calls: 0}}
 
   defp dispatch_authoring_task({:ok, _task}, req, execution, input) do
-    opts = authoring_execution_options(req, input)
+    opts =
+      NovelApplication.AgentRunBudget.tool_execution_options(
+        input,
+        authoring_execution_options(req, input)
+      )
+
     {result, session} = dispatch_tool_with_session(req, execution, opts)
 
     {result, session, %{tool_calls: Map.get(session, :tool_call_count, 0) || 0}}

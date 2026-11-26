@@ -378,7 +378,18 @@ defmodule NovelApplication.B29CharacterRoleConsumerRefreshTest do
     assert {:ok, state} = AgentRunService.state(run_id)
     assert state.run.status == :completed
     assert state.run.consumed_budget.provider_calls == 3
-    assert state.run.consumed_budget.tool_calls == 0
+    # Directory/detail retrieval are two real tool actions. Role materialization
+    # itself remains deterministic and has no additional tool/Provider call.
+    assert state.run.consumed_budget.tool_calls == 2
+
+    assert ["archive_read", "archive_read"] ==
+             for(
+               event <- AgentRunLog.list_events(run_id),
+               event.event_type == "tool_admitted",
+               action <- event.payload["actions"],
+               do: action["tool_name"]
+             )
+
     assert :counters.get(calls, 1) == 3
     assert AgentRunLog.get_run(run_id).status == "completed"
     assert state.stage_state.judgment_settled == "completed"

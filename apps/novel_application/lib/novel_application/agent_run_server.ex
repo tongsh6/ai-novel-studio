@@ -321,7 +321,7 @@ defmodule NovelApplication.AgentRunServer do
         {:step, {:error, :provider_budget_exhausted}} ->
           %{state | current_task_budget_block: :provider_budget_exhausted}
 
-        {:step, :ok} ->
+        {:step, :ok} when state.current_task_budget_block == :provider_budget_exhausted ->
           %{state | current_task_budget_block: nil}
 
         _ ->
@@ -338,6 +338,23 @@ defmodule NovelApplication.AgentRunServer do
 
       {:error, :execution_budget_exhausted} = error ->
         {:reply, error, apply_plan_navigation(state, meta)}
+
+      {:error, _} = error ->
+        {:reply, error, state}
+    end
+  end
+
+  def handle_call({:admit_tools, expected, actions}, {caller, _}, state) do
+    case AgentRunBudget.admit_tool_actions(state, caller, expected, actions) do
+      {:ok, run} ->
+        commit_tool_admission(state, run, actions)
+
+      {:error, {:tool_budget_exhausted, demand}} = error ->
+        {:reply, error, %{state | current_task_budget_block: {:tool_budget_exhausted, demand}}}
+
+      {:error, :execution_scope_stale} = error
+      when state.run.interrupt_state.status == :steer_requested ->
+        {:reply, error, %{state | current_task_budget_block: :tool_scope_stale}}
 
       {:error, _} = error ->
         {:reply, error, state}
@@ -1034,6 +1051,31 @@ defmodule NovelApplication.AgentRunServer do
     receive_step_facts(state, result)
   end
 
+  # The old task was denied a new tool after the author changed the goal.
+  # Preserve received canonical history, but never advance the old cursor or publish its result.
+  defp handle_step_result(%{current_task_budget_block: :tool_scope_stale} = state, result) do
+    received = receive_step_facts(state, result)
+
+    state
+    |> merge_stage_state(Map.take(received.stage_state, [:judgment_transcript]))
+    |> emit(:evaluation_made, :developer, "旧目标工具未获准入，按新方向继续。", ["tool_scope_stale"], [], %{})
+    |> persist_run_state()
+  end
+
+  defp handle_step_result(
+         %{current_task_budget_block: {:tool_budget_exhausted, demand}} = state,
+         result
+       ) do
+    state |> receive_step_facts(result) |> settle_step_error({:tool_budget_exhausted, demand})
+  end
+
+  defp handle_step_result(
+         %{current_task_budget_block: {:tool_admission_failed, reason}} = state,
+         result
+       ) do
+    state |> receive_step_facts(result) |> settle_step_error(reason)
+  end
+
   defp handle_step_result(state, {:ok, %{turn_result: %{author_question: _}} = result}) do
     working =
       state
@@ -1165,20 +1207,18 @@ defmodule NovelApplication.AgentRunServer do
 
   defp action_budget_block(_state, _reason), do: nil
 
-  # 事务开始前的唯一收口：先归集本步 canonical 与实际预算，所有分支恰好计一次。
+  # 事务开始前归集本步 canonical；消费已在实际准入/物理派发事实边界结算。
   # ok 的 canonical 在 :stage_state；error3 的直接 meta 本身就是本步事实，不能只读
   # :stage_state 而丢掉 judgment_transcript。取消晚到结果同样走这里，只归集不发布。
   defp receive_step_facts(state, {:ok, facts}) when is_map(facts) do
     state
     |> merge_stage_state(Map.get(facts, :stage_state))
-    |> add_consumed_budget(facts)
   end
 
   defp receive_step_facts(state, {:error, _reason, facts}) when is_map(facts) do
     state
     |> merge_stage_state(Map.get(facts, :stage_state))
     |> merge_stage_state(Map.delete(facts, :stage_state))
-    |> add_consumed_budget(facts)
   end
 
   # bare error 没有 step 事实；物理调用已由统一结算处理。
@@ -1187,7 +1227,6 @@ defmodule NovelApplication.AgentRunServer do
   defp receive_step_facts(state, result) when is_map(result) do
     state
     |> merge_stage_state(Map.get(result, :stage_state))
-    |> add_consumed_budget(result)
   end
 
   defp receive_step_facts(state, _result), do: state
@@ -1378,6 +1417,35 @@ defmodule NovelApplication.AgentRunServer do
         {:reply, {:error, :execution_admission_persistence_failed}, state}
     end
   end
+
+  defp commit_tool_admission(state, run, actions) do
+    refs = Enum.map(actions, & &1.ref)
+
+    next =
+      %{state | run: run, defer_delivery: true}
+      |> emit(:tool_admitted, :internal, "工具动作已准入。", ["tool_admitted"], refs, %{
+        actions: actions,
+        tool_calls: run.consumed_budget.tool_calls,
+        goal_version: run.goal.version
+      })
+
+    case commit_units(next, []) do
+      {:ok, committed} ->
+        committed = publish_committed_events(state, committed)
+        {:reply, :ok, clear_tool_budget_block(committed)}
+
+      {:error, _} ->
+        reason = :tool_admission_persistence_failed
+
+        {:reply, {:error, reason},
+         %{state | current_task_budget_block: {:tool_admission_failed, reason}}}
+    end
+  end
+
+  defp clear_tool_budget_block(%{current_task_budget_block: {:tool_budget_exhausted, _}} = state),
+    do: %{state | current_task_budget_block: nil}
+
+  defp clear_tool_budget_block(state), do: state
 
   defp apply_plan_navigation(state, meta) do
     cursor = meta_value(meta, :agent_plan_cursor)
@@ -1877,23 +1945,6 @@ defmodule NovelApplication.AgentRunServer do
   end
 
   defp maybe_mark_step_completed(state, _step), do: state
-
-  defp add_consumed_budget(state, result) when is_map(result) do
-    consumed = state.run.consumed_budget
-
-    run = %{
-      state.run
-      | consumed_budget: %{
-          consumed
-          | tool_calls: consumed.tool_calls + non_negative_count(result[:tool_call_count])
-        }
-    }
-
-    %{state | run: run}
-  end
-
-  defp non_negative_count(value) when is_integer(value) and value > 0, do: value
-  defp non_negative_count(_), do: 0
 
   # B28 T4 R10：no_progress 停等不能只留泛化句。作者可见 summary 由最后可用观察
   # 机械派生（缺什么/为何不能执行/可做什么）；无可用观察时退化为既有诚实兜底句。
@@ -3346,6 +3397,9 @@ defmodule NovelApplication.AgentRunServer do
       stage_state: state.stage_state,
       provider_cancellation_token: state.provider_cancellation_token,
       provider_admission: AgentRunBudget.admission_callback(server, run_for_step),
+      tool_admission: fn actions ->
+        GenServer.call(server, {:admit_tools, run_for_step, actions}, :infinity)
+      end,
       execution_admission: fn decision, meta ->
         GenServer.call(server, {:admit_execution_unit, run_for_step, decision, meta}, :infinity)
       end,

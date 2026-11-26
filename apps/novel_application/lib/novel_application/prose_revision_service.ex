@@ -168,7 +168,11 @@ defmodule NovelApplication.ProseRevisionService do
       mode: :bound,
       run: run,
       snapshot: snapshot,
-      opts: AuthoringOperation.tool_execution_options(run)
+      opts:
+        NovelApplication.AgentRunBudget.tool_execution_options(
+          snapshot,
+          AuthoringOperation.tool_execution_options(run)
+        )
     }
 
     case run_revision_pipeline(

@@ -674,12 +674,15 @@ defmodule NovelApplication.PendingArtifactWorkflow do
         AuthorizedToolExecutor.execute_with_session(
           request,
           provider,
-          chapter_execution_options(
-            run,
-            facts,
-            modification_scope,
-            previous_plan,
-            revision_scope
+          NovelApplication.AgentRunBudget.tool_execution_options(
+            snapshot,
+            chapter_execution_options(
+              run,
+              facts,
+              modification_scope,
+              previous_plan,
+              revision_scope
+            )
           )
         )
 
@@ -1654,7 +1657,11 @@ defmodule NovelApplication.PendingArtifactWorkflow do
       tool: tool
     } = ctx
 
-    opts = AuthoringOperation.tool_execution_options(run)
+    opts =
+      NovelApplication.AgentRunBudget.tool_execution_options(
+        snapshot,
+        AuthoringOperation.tool_execution_options(run)
+      )
 
     {result, session} = AuthorizedToolExecutor.execute_with_session(request, provider, opts)
 

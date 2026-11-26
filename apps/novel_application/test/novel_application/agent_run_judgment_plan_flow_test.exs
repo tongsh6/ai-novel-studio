@@ -476,10 +476,10 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
     assert state.run.status == :completed
     assert length(state.run.pending_artifact_refs) == 1
 
-    # 3 步（context + 检索 + act）；工具 1（仅 act）；调用 = 单调用起草 1 + act 1 = 2
+    # 3 步（context + 检索 + act）；工具 2（检索 + act）；调用 = 单调用起草 1 + act 1 = 2
     # ——检索步 0 提供者调用、不经 Toolbox。
     assert state.run.consumed_budget.steps == 3
-    assert state.run.consumed_budget.tool_calls == 1
+    assert state.run.consumed_budget.tool_calls == 2
     assert state.run.consumed_budget.provider_calls == 2
   end
 

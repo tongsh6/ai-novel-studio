@@ -170,9 +170,14 @@ defmodule NovelApplication.AgentRunRuntimeTest do
   test "执行失败仍合并前序规划与工具的独立调用预算" do
     run_id = unique_run_id()
 
-    step = fn run, _sequence ->
+    step = fn run, _sequence, snapshot ->
+      assert :ok =
+               snapshot.tool_admission.([
+                 %{ref: "fixture:#{run.current_step_ref}", tool_name: "fixture_action"}
+               ])
+
       NovelApplication.TestProviderFactFixtures.record_dispatched_fixture!(run, :other)
-      {:error, :writer_failed, %{tool_call_count: 1}}
+      {:error, :writer_failed}
     end
 
     planner = fn run, sequence, _snapshot ->
@@ -879,7 +884,10 @@ defmodule NovelApplication.AgentRunRuntimeTest do
     parent = self()
     run_id = unique_run_id()
 
-    step = fn _run, sequence ->
+    step = fn _run, sequence, snapshot ->
+      assert :ok =
+               snapshot.tool_admission.([%{ref: "tq_#{sequence}", tool_name: "character_roster"}])
+
       send(parent, {:step_started, sequence})
 
       {:ok,
@@ -888,7 +896,6 @@ defmodule NovelApplication.AgentRunRuntimeTest do
          observations: [observation(run_id, sequence)],
          artifact_refs: ["as_#{sequence}"],
          turn_result: %{turn_id: "turn-agent-#{sequence}"},
-         tool_call_count: 1,
          provider_call_count: 0
        }}
     end

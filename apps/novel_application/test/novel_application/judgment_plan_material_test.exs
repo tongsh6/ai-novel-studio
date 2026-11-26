@@ -380,7 +380,16 @@ defmodule NovelApplication.JudgmentPlanMaterialTest do
     assert {:ok, state} = AgentRunService.state(run_id)
     assert state.run.profile_ref == "judgment_plan_v1"
     assert state.run.consumed_budget.provider_calls == 2
-    assert state.run.consumed_budget.tool_calls == 1
+    assert state.run.consumed_budget.tool_calls == 2
+
+    assert ["memory_recall", "world_building"] ==
+             for(
+               event <- AgentRunLog.list_events(run_id),
+               event.event_type == "tool_admitted",
+               action <- event.payload["actions"],
+               do: action["tool_name"]
+             )
+
     assert length(state.run.pending_artifact_refs) == 1
     assert :ok = RequestIR.validate(writer_request)
 

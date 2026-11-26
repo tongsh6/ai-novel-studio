@@ -37,7 +37,13 @@ defmodule NovelApplication.AgentRunFlows.ExplorationStep do
     namespace = Keyword.get(opts, :namespace, "plan_explore")
     observation_suffix = Keyword.get(opts, :observation_suffix, "tool")
 
-    if tool in target_set do
+    with true <- tool in target_set,
+         :ok <-
+           NovelApplication.AgentRunBudget.admit_tool(
+             snapshot,
+             "explore:#{tool}:#{sequence}",
+             tool
+           ) do
       do_execute(
         run,
         sequence,
@@ -48,7 +54,8 @@ defmodule NovelApplication.AgentRunFlows.ExplorationStep do
         observation_suffix
       )
     else
-      {:error, {:invalid_exploration_target, tool}}
+      false -> {:error, {:invalid_exploration_target, tool}}
+      {:error, _} = error -> error
     end
   end
 

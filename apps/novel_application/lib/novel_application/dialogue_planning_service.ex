@@ -643,6 +643,11 @@ defmodule NovelApplication.DialoguePlanningService do
              exploration_budget: budget,
              explore: budget.open?,
              explore_tools: ExplorationPolicy.allowed_tools(budget)
+           ),
+         :ok <-
+           NovelApplication.AgentRunBudget.admit_tools(
+             snapshot,
+             inline_exploration_actions(steps, sequence)
            ) do
       work_id = run.work_id
       log_judgment_decided(judgment, "judgment_plan_inline_explore", 0)
@@ -702,7 +707,18 @@ defmodule NovelApplication.DialoguePlanningService do
          progress_signature:
            "#{run.run_id}:explore:plan:#{length(explorations) + length(observations)}"
        }}
+    else
+      {:error, reason} -> {:error, reason, %{judgment_transcript: judgment.transcript}}
     end
+  end
+
+  defp inline_exploration_actions(steps, sequence) do
+    steps
+    |> Enum.with_index(1)
+    |> Enum.map(fn {step, index} ->
+      tool = map_get(step, :target_tool_ref)
+      %{ref: "explore:#{tool}:plan:#{sequence}:#{index}", tool_name: tool}
+    end)
   end
 
   defp run_inline_exploration(work_id, run, tool, query) do
@@ -1424,6 +1440,17 @@ defmodule NovelApplication.DialoguePlanningService do
   # 自行换面或停等），不硬失败整个 run。
   defp judgment_explore_result(judgment, run, sequence, snapshot, explorations) do
     %{tool: tool, query: query} = judgment.explore_request
+
+    case NovelApplication.AgentRunBudget.admit_tool(snapshot, "explore:#{tool}:#{sequence}", tool) do
+      :ok ->
+        execute_judgment_exploration(judgment, run, sequence, snapshot, explorations, tool, query)
+
+      {:error, reason} ->
+        {:error, reason, %{judgment_transcript: judgment.transcript}}
+    end
+  end
+
+  defp execute_judgment_exploration(judgment, run, sequence, snapshot, explorations, tool, query) do
     work_id = run.work_id
     log_judgment_decided(judgment, "judgment_explore", 0)
 

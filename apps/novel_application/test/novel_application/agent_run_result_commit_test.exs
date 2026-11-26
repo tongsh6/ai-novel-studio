@@ -78,9 +78,9 @@ defmodule NovelApplication.AgentRunResultCommitTest do
     step = step_for(attrs)
     parent = self()
 
-    planner = fn run, sequence, _snapshot ->
+    planner = fn run, sequence, snapshot ->
       send(parent, {:planner_called, sequence})
-      result = success_step_result(run, step, trace, transcript)
+      result = success_step_result(run, snapshot, step, trace, transcript)
 
       {:execute, fn _run, _sequence, _snapshot -> {:ok, result} end,
        execute_decision(run, sequence), %{provider_call_count: 0}}
@@ -109,11 +109,11 @@ defmodule NovelApplication.AgentRunResultCommitTest do
     artifact_ref = "artifact_#{attrs.run_id}"
     parent = self()
 
-    planner = fn run, sequence, _snapshot ->
+    planner = fn run, sequence, snapshot ->
       send(parent, {:planner_called, sequence})
 
       result =
-        success_step_result(run, step, trace, transcript, artifact_refs: [artifact_ref])
+        success_step_result(run, snapshot, step, trace, transcript, artifact_refs: [artifact_ref])
 
       {:execute, fn _run, _sequence, _snapshot -> {:ok, result} end,
        execute_decision(run, sequence), %{provider_call_count: 0}}
@@ -144,9 +144,9 @@ defmodule NovelApplication.AgentRunResultCommitTest do
     step = step_for(attrs)
     parent = self()
 
-    planner = fn run, sequence, _snapshot ->
+    planner = fn run, sequence, snapshot ->
       send(parent, {:planner_called, sequence})
-      result = success_step_result(run, step, trace, transcript)
+      result = success_step_result(run, snapshot, step, trace, transcript)
 
       {:execute, fn _run, _sequence, _snapshot -> {:ok, result} end,
        execute_decision(run, sequence), %{provider_call_count: 0}}
@@ -206,9 +206,9 @@ defmodule NovelApplication.AgentRunResultCommitTest do
       operation, operation_attrs -> InteractionLifecycle.call(operation, operation_attrs)
     end
 
-    planner = fn run, sequence, _snapshot ->
+    planner = fn run, sequence, snapshot ->
       send(parent, {:planner_called, sequence})
-      result = success_step_result(run, step, trace, transcript)
+      result = success_step_result(run, snapshot, step, trace, transcript)
 
       {:execute, fn _run, _sequence, _snapshot -> {:ok, result} end,
        execute_decision(run, sequence), %{provider_call_count: 0}}
@@ -251,14 +251,14 @@ defmodule NovelApplication.AgentRunResultCommitTest do
     transcript = transcript_for(attrs, private_marker: true)
     parent = self()
 
-    planner = fn run, sequence, _snapshot ->
+    planner = fn run, sequence, snapshot ->
+      record_tool_fixture!(run, snapshot)
       for _ <- 1..2, do: NovelApplication.TestProviderFactFixtures.record_dispatched_fixture!(run)
       send(parent, {:planner_called, sequence})
 
       {:error, :writer_failed,
        %{
-         judgment_transcript: transcript,
-         tool_call_count: 1
+         judgment_transcript: transcript
        }}
     end
 
@@ -336,7 +336,8 @@ defmodule NovelApplication.AgentRunResultCommitTest do
         InteractionLifecycle.call(operation, operation_attrs)
     end
 
-    planner = fn run, sequence, _snapshot ->
+    planner = fn run, sequence, snapshot ->
+      record_tool_fixture!(run, snapshot)
       send(parent, {:planner_called, sequence})
       for _ <- 1..2, do: NovelApplication.TestProviderFactFixtures.record_dispatched_fixture!(run)
       {question_result, trace} = AuthorQuestion.turn_result(run, judgment)
@@ -344,8 +345,7 @@ defmodule NovelApplication.AgentRunResultCommitTest do
       result = %{
         turn_result: question_result,
         decision_trace: trace,
-        stage_state: %{judgment_transcript: transcript},
-        tool_call_count: 1
+        stage_state: %{judgment_transcript: transcript}
       }
 
       {:execute, fn _run, _sequence, _snapshot -> {:ok, result} end,
@@ -383,7 +383,8 @@ defmodule NovelApplication.AgentRunResultCommitTest do
     step_record = step_for(attrs)
     parent = self()
 
-    step = fn run, _sequence, _snapshot ->
+    step = fn run, _sequence, snapshot ->
+      record_tool_fixture!(run, snapshot)
       send(parent, {:step_waiting, self()})
       for _ <- 1..2, do: NovelApplication.TestProviderFactFixtures.record_dispatched_fixture!(run)
 
@@ -393,8 +394,7 @@ defmodule NovelApplication.AgentRunResultCommitTest do
            %{
              step: step_record,
              turn_result: success_turn_result(run, @success_text),
-             stage_state: %{judgment_transcript: transcript},
-             tool_call_count: 1
+             stage_state: %{judgment_transcript: transcript}
            }}
       end
     end
@@ -443,10 +443,10 @@ defmodule NovelApplication.AgentRunResultCommitTest do
         else: InteractionLifecycle.call(op, data)
     end
 
-    planner = fn run, sequence, _snapshot ->
+    planner = fn run, sequence, snapshot ->
       result =
         if sequence == 1 do
-          success_step_result(run, first_step, trace, transcript,
+          success_step_result(run, snapshot, first_step, trace, transcript,
             artifact_refs: [old_ref],
             dispatched: false
           )
@@ -454,7 +454,7 @@ defmodule NovelApplication.AgentRunResultCommitTest do
         else
           second_step = step_for_sequence(attrs, 2)
 
-          success_step_result(run, second_step, trace, transcript,
+          success_step_result(run, snapshot, second_step, trace, transcript,
             artifact_refs: [new_ref],
             dispatched: false
           )
@@ -580,10 +580,10 @@ defmodule NovelApplication.AgentRunResultCommitTest do
     trigger_name = "reject_result_commit_#{kind}_#{System.unique_integer([:positive])}"
     parent = self()
 
-    planner = fn run, sequence, _snapshot ->
+    planner = fn run, sequence, snapshot ->
       send(parent, {:planner_called, kind, sequence})
       :ok = install_trigger!(kind, trigger_name)
-      result = success_step_result(run, step, trace, transcript)
+      result = success_step_result(run, snapshot, step, trace, transcript)
 
       {:execute, fn _run, _sequence, _snapshot -> {:ok, result} end,
        execute_decision(run, sequence), %{provider_call_count: 0}}
@@ -703,7 +703,9 @@ defmodule NovelApplication.AgentRunResultCommitTest do
     Map.get(message, :text) || Map.get(message, "text")
   end
 
-  defp success_step_result(run, step, trace, transcript, opts \\ []) do
+  defp success_step_result(run, snapshot, step, trace, transcript, opts \\ []) do
+    record_tool_fixture!(run, snapshot)
+
     if Keyword.get(opts, :dispatched, true),
       do:
         Enum.each(1..2, fn _ ->
@@ -715,7 +717,6 @@ defmodule NovelApplication.AgentRunResultCommitTest do
       turn_result: success_turn_result(run, @success_text),
       decision_trace: trace,
       stage_state: %{judgment_transcript: transcript},
-      tool_call_count: 1,
       loop_status: :completed,
       loop_decision: complete_decision(run, step.sequence)
     }
@@ -724,6 +725,15 @@ defmodule NovelApplication.AgentRunResultCommitTest do
       [] -> result
       refs -> Map.put(result, :artifact_refs, refs)
     end
+  end
+
+  # The synthetic worker has performed this admitted fixture action, independent
+  # of the delivered result or the transaction that follows.
+  defp record_tool_fixture!(run, snapshot) do
+    assert :ok =
+             snapshot.tool_admission.([
+               %{ref: "fixture:#{run.current_step_ref}", tool_name: "fixture_action"}
+             ])
   end
 
   defp success_turn_result(%{run_id: run_id, parent_turn_ref: parent_turn_ref}, text) do

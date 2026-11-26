@@ -708,6 +708,7 @@ defmodule NovelApplication.AgentRunFlows.PlotOutlineWithContext do
       %{
         frame: frame,
         agent_run: run,
+        tool_admission: Map.get(snapshot, :tool_admission),
         request_ir: AuthoringSession.request_ir(snapshot),
         plan: plan,
         decision: decision,

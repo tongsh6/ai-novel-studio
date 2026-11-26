@@ -48,15 +48,45 @@ defmodule NovelAgent.ToolAdapterRegistry do
     if is_nil(adapter) do
       {failed(req, "no_handler", "no adapter registered for tool"), %{tool_call_count: 0}}
     else
-      case validate_options(adapter, opts) do
-        :ok ->
-          tool_name
-          |> execute_for(req, provider_execution, opts)
-          |> record_dispatch()
-
+      with :ok <- validate_options(adapter, opts),
+           :ok <- admit_dispatch(req, opts) do
+        tool_name
+        |> execute_for(req, provider_execution, Keyword.delete(opts, :tool_admission))
+        |> record_dispatch()
+      else
         {:error, code, message} ->
           {failed(req, code, message), %{tool_call_count: 0}}
       end
+    end
+  end
+
+  # The application supplies the current runtime owner callback. This is after
+  # all registry/grant/options validation, before actual adapter invocation.
+  defp admit_dispatch(req, opts) do
+    case Keyword.get(opts, :tool_admission) do
+      nil ->
+        :ok
+
+      admit when is_function(admit, 1) ->
+        case admit.([
+               %{
+                 ref: req.tool_request_id,
+                 tool_name: req.tool_name,
+                 decision_ref: req.decision_ref
+               }
+             ]) do
+          :ok ->
+            :ok
+
+          {:error, {:tool_budget_exhausted, _}} ->
+            {:error, "tool_budget_exhausted", "tool call budget exhausted"}
+
+          {:error, reason} ->
+            {:error, "tool_admission_rejected", "tool admission rejected: #{inspect(reason)}"}
+        end
+
+      _ ->
+        {:error, "invalid_tool_admission", "invalid runtime tool admission callback"}
     end
   end
 

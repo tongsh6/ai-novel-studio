@@ -162,6 +162,7 @@ defmodule NovelApplication.AgentRunFlows.ToolConfirmation do
         ledger_reader: NovelApplication.persistence_ledger_reader(),
         memory_reader: NovelApplication.persistence_memory_reader(),
         agent_run: run,
+        tool_admission: Map.get(snapshot, :tool_admission),
         idempotency_suffix: "_confirmed"
       })
 

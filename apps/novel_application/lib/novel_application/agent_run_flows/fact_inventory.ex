@@ -192,7 +192,12 @@ defmodule NovelApplication.AgentRunFlows.FactInventory do
     fn run, sequence, snapshot ->
       missing_skeleton_fields = skeleton_reader(spec).(run.work_id)
 
-      with :ok <- NovelApplication.AgentRunBudget.require_tool_capacity(run, 1),
+      with :ok <-
+             NovelApplication.AgentRunBudget.admit_tool(
+               snapshot,
+               "fact_inventory_request_#{run.run_id}_#{sequence}",
+               "fact_inventory"
+             ),
            [_ | _] = materials <- material_reader(spec).(run.work_id),
            {:ok, proposal, proposal_meta} <-
              inventory_with_batch_fallback(
