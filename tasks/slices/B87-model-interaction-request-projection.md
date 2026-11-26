@@ -4861,3 +4861,31 @@ WR01 actual Writer 前两次 companion 缺 title 被既有 schema 正确拒收�
 证据根 `artifacts/slice-verify/b87-r08-cross-audit-context-02-20261126/`：scope.json d986389e95c01c8ab30d6f53e4ef18cc9f16f01f8267ed2c8259a4319173aafc；audit_inventory_coverage_test.exs 9a5bf17d6ac0fb3e019c11d7bff63fa5ffa14388b125b134fbc496e027071873；inventory-coverage-02.log 4b5d1326dcab778ebcac2c0492e47323d736a79401b98071260f60fa13d4eacf；inventory-coverage-actual.json e36623d8b55f2d8f2d4d18ce80f1b7623e74a8e2739e353dc500965e5465ecca；inventory-designed-family-probe.json 271bb23054377ace9d25fd9736095c03bfafeda8836e6b98bcb827855a79be35；context-continuity.log 084d87971281aaf19cac53a35da660ca354dd365c97d6a284e53c07fe22209fe；historical-evidence-recheck.json 42a60015a97d6b2017def2fec9dac73d77e7ada5192b83943831f43e5c5d54ed。第一次历史文件定位使用相对根路径错误，按报告同目录重核两项真实hash匹配；不将路径错误当缺失证据。
 
 **接续**：域①已路由24+1项初步义务，非总分母。CT03/06/09/11/14/16/19–24 尚有具体义务级证据对账；优先从现有材料供应和当前章卷完整身份、独立专业操作实际来源及读取资格的未闭合边界推进，复用已核历史/当前证据，不机械重复绿测试。CT25 在域④补完整接收、权限、逐项采纳与持久化审查；前述确证项统一进入 CP2，原任务状态保留，不为盘点另建工作流。R08 doing / NOT PASS，历史9/12签收；CP0/CP1未签，未改应用代码。
+## 46. R08 交叉审计域①：跨卷身份、独立文本合同与来源边界（2026-11-26）
+
+基线 `a9f740d41ace84ac1fbb4cb01afc5cb01a83413d`，clean/ahead44。本轮沿 §44/45 做新的消费者反证与设计核对，不重跑已有绿色回归，不改应用实现。
+
+### 46.1 目标身份须贯穿整个材料链（CT10/16）
+
+B25 §开工七问及 CP0 冻结唯一 chapter_ref 寻址，VS-00J §4 消费面2/3 与 I-VOL-1/3、B11A 约束卷身份、卷设计态和当前卷；不能因目标章正确而假定卷级材料也正确。复用 §44 同名章独立隔离 DB 夹具，新增同名两章分属北岸卷和南岸卷，两个卷拥有不同目标冲突；选南岸第二章。没有修改原应用源码/现有测试。实际 1 test、1 failure、exit2，owned tree finalized。
+
+- 预期 target chapter_ref=`chapter:21d69c0f-4142-473e-88ed-5df16ff68561`、target volume_ref=`15cf2a26-2e0d-463f-969f-e83deb2a8670`（南岸卷）；北岸卷 ref=`5e6a72db-2c68-41cd-8f7c-b8f7106dd8b2`。
+- 捕获末次实际 Writer 请求：task.scope.target_chapter_ref 正确；current_volume_blueprint 材料 ref 仍绑定第二章；但 context 中是“当前卷：北岸卷”、其独有目标冲突及卷级收束要求，北岸卷独有目标冲突出现1次、南岸卷0次。为实际请求材料错绑，不是模型误判。
+- TurnExecutionService.current_volume_context/current_volume_chapter 仍按 title 选首个同名章；current_volume_blueprint_section、build_coordinate 等消费路径接收 resolved_chapter title。Writer 卷材料错绑已复现；写作坐标是同类代码风险，本轮未另断言实际坐标。previous_accepted_summaries 已精确接收章 ref，正文前文读口已有 ref 优先，不能将所有读取实现一概认定错误。
+- CP2 应基于既有唯一目标身份收敛全部实际消费者与来源声明，复用 B25/B11A，不新建目标实体，不改成按标题拼上下文，不借 Prompt 修复矛盾。保留 §44 同名章设计材料反例，合并为同一身份传播责任。
+
+### 46.2 独立文本请求及实际来源资格（CT03/06/14/26）
+
+| 义务 | 核定与证据 | 边界和去向 |
+|---|---|---|
+| CT03/06：关联来源和实际材料不得混为一谈 | AuxTaskBuilder.for_chapter_summary 经 ChapterSummaryGenerator/Operation.text_operation 发出受控请求：输入关联 `turn-audit-adoption`、`chapter:c-audit`，正文只有待摘要片段；请求 base_refs 同时登记触发回合关联，RequestIR.validate_used_refs 对该 trigger ref 返回 :ok。Operation.text_operation 的 source_refs/base_refs 无差别赋值是实证；不能仅凭有 ref 即授予实际材料资格。 | 未观察真实模型引用该触发回合或越权消费；本操作没有返回 used_refs 的实际消费者。受控摘要响应四栏不合法，被正常拒绝，故本证据只证明请求构造，不证明生成或持久化成功。讨论压缩摘要也使用 text_operation，但必须按其真实供给分别核，不推断所有 source_refs 都不合法；已有盘点反例仍成立。 |
+| CT26：独立结果叙述遵守实际输出类型与作者可见原文保真 | 现 AuxTaskBuilder.for_result_narration 声明 kind=json，系统内容显示“（json）”，Planner.narrate_tool_result 指令及接收按纯文本；受控输入确认作者原话在 user 中原样出现1次，响应原文为带两个前导空格和末尾换行的“已分析这段文本。”，返回结果被 trim。 | 请求合同冲突与返回字节改变已实证；TurnExecutionService 有成功无产物的叙述回退分支，但本轮未证其在真实当前 UI 中被触发或作者实际看见裁剪结果。依 VS-00M 输出类型及作者可见原文义务/R06/R07 接回 R08 统一合同裁决；不为该分支另建叙述模型。 |
+| CT14/16：摘要及章节来源读取 owner | 专业前文 WorkspaceContext、ReadingProjectionService 使用 ChapterSummaryRepo.current_material；盘点 ReadingProjectionRepo.current_summary_materials 独立读取并丢来源已见 §44/45；LedgerRepository 的 accepted_summaries/count_since 与 AdoptionRepository 的 summary_ref 是各自确定性消费者，后者按 current_accepted 查真实 row。ChapterReadEvidence.supplied_baseline? 已核同章/source hash/版本/连续范围/当前字节。 | 不将确定性消费自动视为模型材料，不把现有实现静态存在视为完整运行验证。B67 摘要/账本完整责任保留；CT12/13/14 实际供给交叉证据已够进入 CP2，仍须核其余具体范围义务及复验。 |
+
+### 46.3 跨轮义务的设计边界（CT19/27）
+
+复核 Accepted ADR-0027 D1–D5 及 Q3D：批准的是 Interaction/AgentRun/真实采纳状态和作者原文来源复用，不是独立义务账、任意跨任务目标状态机或通用语义履约判定。D4 已被 D4.1 和 R06 前向修订替代的旧协议字段不复活。现存 session_message_read、planned_exploration 真实绑定、摘要/恢复测试证据见 §45；这些不自动证明所有作者未完成意图均能被后续判断正确处理。愿景 §2.1 的未满足诉求跨轮存续、反复未满足需升级仍须查实际能力与证据。CT19 信息保真与真实回查、CT27 意图持续/升级分开路由；后者交域②，不能因为尚未找到独立实体而直接判为缺失并批准建表。Q3D 历史 PASS 保留。
+
+证据根 `artifacts/slice-verify/b87-r08-cross-audit-context-03-20261126/`：scope.json 19e9e904f0513f0fd51142758194222ea32f336b7a91ef4364183d868f814c6a；audit_same_title_cross_volume_test.exs 024059510c656a9066f587afaadf2e50586ef40ce5df2522f68f56b583bc8c45；expected-target-volume.json 6e3917eacd00921205161b204ea369cead1d06ae026147138171a6cb4cc46173；same-title-cross-volume-writer-final-scope.json 6ecf66ef4906dad15000e0efd182faf0069ca27b424abc44131451097fdf4ec4；same-title-cross-volume-writer-ir.json 4393040b9aa74a5bf4fc45d8630f8fe92b13a8e4a34548ea2c809205fdca8cc6；volume-identity.log 0160ba8fbac12e1805e453541894ebeb651798e058f1fc26d7493337277453c8；auxiliary-text-contract-probe.json 14eed63bed30264d67777d2cdced40ff91842d2366668ceb6c8ef5dd53d47539。首次入口索引将 chapter_mission_inputs.ex 放到错误 app 路径，纠正后续核；不将路径错误认作缺失实现。无真实模型/作者作品写入，无新增产品代码，无本轮全绿门禁声明。
+
+**接续裁决**：域①目前27个初步义务编号，不是全量义务分母；已证缺口已定位到既有责任。为避免对同一材料链无限扩面，下一轮先进行域①剩余义务的有界对账与设计相关性排除清单，再开展域②意图/规划，CT27 及其它跨域消费者的核验明确随对应域继续，不能据此签域①完整、CP0/CP1 或恢复 R08 PASS。未批准修复设计前不开始应用实现。历史9/12签收保留、当前 R08 doing / NOT PASS。
