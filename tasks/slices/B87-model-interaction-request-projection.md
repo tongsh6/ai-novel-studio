@@ -5065,3 +5065,70 @@ B25 §2.3 早期曾批准非法/空归 nil，VS-00E §16.8 R08 前向裁决明�
 证据根 `artifacts/slice-verify/b87-r08-cross-audit-intent-02-20261127/`：baseline-head.txt d477ee5a1d18c05cdbf16786b558aedc8df5d94c1078bc0a7a77dad71366f6f3；plan-contract-probe-v2.exs 59eba9a6d1f1d2c6387684ca34eec1bd70e0936450d30fe135caca52d10a3d14；plan-contract-probe-v2.log 60abbffa8f9afb0ef1e7e53cfa1bfec4177754b6921710455be2e325706d08df；plan-contract-results.json 78e17ab93c05065ce87284ca364bdbfd7e1807e562d9633c1a03f59cbb3f0c48；f2-historical-receipts.json 0ca081d6f269a854a67196bb74f485f01bc104e456f86d25fbeed128742d16ea（含原 DB、summary SHA256）。v1 对照缺已完成使命前置引发 author_input_unavailable，原失败保留；v2 Elixir 探针成功，第一次后处理误从日志中的花括号解析 JSON 失败，后续从实际 JSON 根解析成功，不重跑换取结果。历史 DB 首次 mode=ro 读取未取得完整结果，改为无 WAL 的 immutable 只读后获得有效证据。无产品/现有测试源码变化，未调用真实 Provider、未执行真实工具、全量测试或 Tauri 验收。
 
 **接续裁决**：域②先将已核 JP03/05/07 证据及 JP06 原任务归属冻结，剩余 JP02/04/08、CT27 和 F2 当前持久化/回放等跨域证明继续按实际消费者承接；下一重点进入域③模型交互与响应（请求 IR → provider 映射 → native tools/响应归一与协议/语义校验 → 有效回执），同时执行 §43 的全量设计相关性和反向生产者/消费者清点。领域转换不代签域①②或 CP0/CP1，当前 R08 doing / NOT PASS、历史9/12不变，不先局部修复。
+
+## 50. 域③首轮：三 wire 的原始调用完整性、终结事实、用量与全量来源路由（2026-11-27）
+
+基线 `0810545c7e2f3a7e89bf2526f2aeb232c34c2ff5`，研发分支初始 clean。依据 Frozen VS-00L §2 I-ART-5/8/11、§5/6/19.3、UA-01 §2.2.3、已批准 VS-00M R07 §6.3 及 §6.1 流式/用量要求，保留 B91 真实资源准入和 B71/B82/B83 的证据边界。上层工具整组校验的独立判据必须包含 wire 原有全部调用，不以归一化后集合证明原集合完整。
+
+### 50.1 初步义务路由
+
+| 定位 | 义务 | 本轮证据与处置 |
+|---|---|---|
+| IR01 | 唯一 RequestIR、真实当前会话/角色与工具目录，三 wire 请求无损/显式有限模式 | 部分；沿 §44–49 已核事实与现 Projection/Gateway，跨轮/私有推理/有限模式及所有实际消费者待核。 |
+| IR02 | 传输正常终结、响应完成资格、业务接受分别表达 | 三 wire 缺终结对照拒收；真实长度停止/不完整类型在 Result/Output 中未保留，见 §50.3。 |
+| IR03 | 所有原始工具调用保真进入整组校验，非法不得静默删除 | **确定性接收反例**，见 §50.2。 |
+| IR04 | 参数原字节、结构解析、真实 call_id 及纠错回执闭合 | 部分；现 raw_arguments、RequestIR/Codec、NativeToolExchange/JudgmentProtocol 与三 projector 的原链存在，需核非法参数、重复身份、不可表达形态的真实后果。IR03 必须先保证校验主体完整。 |
+| IR05 | 叙事来源同一有效 response、作者可见通道唯一，失败不混绑 | 部分；R06 已有实证及 §48 JP02；需核其他模型出口/无工具回复、provider 私有 reasoning 与 replay。 |
+| IR06 | 实际 usage 与未知、估计、预算分离 | 已证成功路径缺字段填0，§50.4；先裁决后续合同与旧默认。 |
+| IR07 | 七字段结果 envelope、retryable/预算当时事实、partial 不冒充完整 | 部分；R07 与 B91 前向预算更替、§47 observation 资格反例保留；三 wire 全 producer/consumer、恢复及失败回执仍待核。 |
+| IR08 | 取消、流终态、重发与真实物理执行身份 | 原 B91、B71 R2/VS-00L §19.3 已有专项实现/证据，本轮仅验证缺终结失败，不代签真实网络取消或运行准入。 |
+
+上述 8 个定位不是域③设计义务全集。继续按 §43 的独立生产者/消费者清点收敛；域①②未闭合项不因进入新域自动通过。
+
+### 50.2 IR03：原始多工具响应被归一化为合法单调用或纯文本
+
+独立 probe v3 经真实 OpenAI Chat/Responses 与 Anthropic adapter 的 SSE 解析和 AdapterExecution 终态物化，使用现 `Result.with_execution/2` 绑定原 ProviderRun/ProviderOutput（与 Gateway.complete / Execution 相同），再经真实 `JudgmentProtocol.request_judgment/3`。注入 eventsource 函数，原帧为人工构造；无网络/DB/工具执行/Tauri，无真实模型。有效原始工具为 report_capability_gap，附同次原生 content；坏工具分别使用有 id 但无 name 的 Chat/Anthropic tool block、具有 item id 但缺 call_id 的 Responses function_call。预期按 UA-01 整组校验、VS-00L 无损或拒收：正常单工具接受；多工具或坏工具不得删除后接受。
+
+| wire | 输入工具数/形态 | Adapter 实际结果 | Judgment 实际 |
+|---|---|---|---|
+| Chat | 1 合法 | ok，1 call | capability_gap，接受 |
+| Chat | 1 合法 + 1 无 name | ok，1 call | **capability_gap，接受** |
+| Chat | 1 无 name | ok，0 call | **reply，接受** |
+| Anthropic | 1 合法 | ok，1 call | capability_gap，接受 |
+| Anthropic | 1 合法 + 1 无 name | ok，1 call | **capability_gap，接受** |
+| Anthropic | 1 无 name | ok，0 call | **reply，接受** |
+| Responses | 1 合法 | ok，1 call | capability_gap，接受 |
+| Responses | 1 合法 + 1 无 call_id | ok，1 call | **capability_gap，接受** |
+| Responses | 1 无 call_id | ok，0 call | **reply，接受** |
+
+上述均一次实际注入交换；成功 ProviderOutput 的 tool_calls 也来自已经归一的 Result（`AdapterExecution.output_content/1`）。根因：ChatDecoder.tool_call_payload 对无 name 返回 nil 后过滤；AnthropicDecoder.tool_call_payload 对无 name 返回 []；ResponsesWire.function_call_item 对无 call_id 返回 []。三者的删除均发生在 JudgmentProtocol 的完整组合/同源验证之前。AgentNarrativeSource.verify_tool_call 看到的原 ProviderOutput 也已失去坏调用，不能逆向恢复原 wire 集合。三类协议的六个反例为同一责任类别，不当作六个独立模块重构。
+
+**裁决：已证原始调用完整性及实际判断接收合同缺口。** 不是通过追加下游 prompt/关键词或再次验证已归一合法子集来补洞。CP2 由既有三 decoder/ResponsesWire、Provider.Result/Output 和实际错误/拒收 owner 统一核定最小表示、原始 malformed facts 保留及拒收路径，复用 NativeToolExchange/RequestIR，不能为不可表示 call_id 造合法工具或伪造普通 reply；不得新增第二 response 模型/执行路径。现有 raw_arguments 字节仍保留的正确范围不退化；本 probe 未派发合法工具，更未发生实际 canon 写入。非流式抽取器、缺参数/重复 index、孤立 delta、终结后追加、实际错误回执/replay 暂未证明，后续按真实调用入口核。
+
+### 50.3 IR02：三 wire 终结类型与结果完成资格
+
+VS-00L §19.3 明确 [DONE]/message_stop/response.completed 或 incomplete 分别确认三 wire 传输终结；完整终结不是业务完成。既有 `ResponsesStreamTest` 明确 incomplete 应保留真实正文而不误判为传输失败。基础 Provider 抽象 §7.1–7.3 历史最小结果约定包含 finish_reason、PARTIAL/LENGTH/CONTENT_FILTERED 等；须依后续 VS-00L 与 R00 审核确定现役表达方式，不恢复旧整份 ProviderResult 合同。
+
+- 缺完整终结的三类受控反例：Chat 无 DONE、Anthropic 无 message_stop、Responses 无 completed/incomplete，均 adapter error 且 Judgment 拒收，证明 §19.3 这三种终结必要条件的局部接线；每案注入的非 runtime-owned 交换调用2次，不能据此证明真实 B91 根准入、重发和取消语义。
+- 分别将正常 Chat 末帧 finish_reason 改 length、Anthropic message_delta.stop_reason 改 max_tokens、Responses terminal 改 response.incomplete 且附真实 incomplete_details.reason=max_output_tokens。其他正文、完整合法工具参数与计量保持不变。三类均 adapter ok、相同归一内容/调用、Judgment capability_gap 接受，Result 字段及 Output.content 未提供实际终结类型。当前 Chat/Anthropic decoder 不消费相应原因，ResponsesDecoder 将 completed/incomplete 置同一 terminal?；SSEStream.Result 的 success_result 与 AdapterExecution.output_content 未透传该事实。
+- **裁决：已证不同原生完成原因在现役结构事实中不可区分，上层不能据此核定输出完整资格。** 不把正常终结的不完整响应等同于网络断流；不未经裁决强制所有 length/incomplete 零产出，可能有可读的部分正文/完整单项。当前探针完整工具参数与缺口说明获得接受，不证明该具体缺口说明语义有误；需要 CP2 明确何时可供部分材料、何时禁止业务接收，保留原生终结/原因而非靠内容猜截断。核当前非流式 owner、真实生成/质量/候选、UI/trace/预算消费，原 B71 传输终止局部 PASS 不撤回。
+
+### 50.4 IR06：成功路径的未知 usage 与显式零
+
+VS-00M §6.1 禁止缺用量伪填实测0；VS-00L §19.3 取消/失败修订明确 missing=nil，但原文同时保留成功路径默认0。现 Usage.from_openai_response/from_anthropic_response 与 ResponsesWire.usage 的默认0，SSEStream.Result.usage_from_stream 缺 usage map 时直接 Usage.new(0,0,... )；既有 stream_tool_calls_test 甚至明确断言缺 usage 为0。
+
+独立 probe 三 wire 正常响应：Chat 无 usage 帧 → (input=0,output=0)；Chat 明确供应商报告 (0,0) → 同结果；Anthropic 仅 message_start.input_tokens=4 且终态无 output_tokens → (4,0)；Responses completed 无 usage → (0,0)。三个缺字段场景均正常 reply，真实 usage 完整的三个正对照均 (4,3)。
+
+**裁决：成功计量表达实际丢失「未知与已报告0」区分，现有成功默认与上层新目标存在设计冲突，不能用绿测试自证。** 不擅自修改历史统计，不从用量反推是否收费或是否派发。CP2 以现 Usage/ProviderOutput/ProviderFactProjection 为原责任核合同 precedence、真实消费、聚合与 UI/日志展示，B83 include_usage 供应商矩阵仍独立，不新建计费账本。
+
+### 50.5 全设计来源清单路由（非语义验收）
+
+复核 §43 `design-inventory.json` 的254个 Git-tracked design/product 文档路径、标题/职责分组，逐个重算 SHA256 与原基线一致（无变更/缺失），生成 `design-source-routing.json`：每个原 inventory_index/path/hash 有唯一 primary_route、跨域 review_domains、路由理由、原候选附件标志、clause_review_status=routing_only_not_signed。范围涵盖架构愿景12、导航22、验收质量28、意图规划13、执行运行27、上下文来源47、模型交互17、候选采纳12、作者界面回放21、候选附件26、历史诊断17、技术选型12，总数254；原27份候选附件含作为导航索引路由的 schemas/model-interaction/README。不存在漏路由路径，不以关键词筛选命中或标题判定有效条款/排除相关性。
+
+下一层必须以这些原路径逐个查有效版本/条款、父级裁决、实际 producer/consumer、独立证据、处置结果；27份候选/历史附件不独立授权，仍核已批准父文与实际源镜像关系。所有254份目前只完成文件级职责路由及字节对账，**未完成逐份条款级语义审核，不将254当设计义务分母，也不把12类当成新增任务**。后续把实际 reviewed/partial/superseded/not_applicable 与理由写入原审计，不仅罗列局部缺陷。
+
+### 50.6 证据、限制与接续
+
+证据根 `artifacts/slice-verify/b87-r08-cross-audit-response-01-20261127/`：baseline-head.txt SHA256 0435844660cb498ce0473eda812b04dd60a51149ec3525b232042800c7ad7d51；stream-response-probe-v3.exs a0cc48105d2f7e9853ce98288c9e4762494a04f3eb0a2b70f4b230deb5388b37；对应 log cb7dd31f66256ea2a37ea8da9806bea5f3ab45301688369bb4d82b96ad9bb6ed；stream-response-results.json 50b8ade4c8d9252190d04ffc7fb845ed6dc764bc8d45676297656ed7aa1a2d73（19 个独立输入的真实 adapter/判断结果）；design-source-routing.json c2d880559e11bf184c4d158ee2f762e4eb878e67f7635dd56f06bf3ffe0b9595。v1 未加载已有测试 helper，v2 未按 Gateway 的真实契约绑定执行结果导致来源失败，均保留原件且不作为产品反例；v3 使用同一 Result.with_execution 取得有效结果。v3 进程成功后后处理初次未处理终端 Unicode 转义及尾部 warning，重新从原日志根解析，不重跑更换结果。全文件路由初次未兼容 JSON inventory 缺 headings，已纠正；没有排除任何路径。受控 probe 无外部 provider、真实 HTTP/作者数据/业务执行；不冒充完整工程门禁或真实页面验收。
+
+**接续裁决**：R08 doing / NOT PASS，历史9/12签收不变，CP0/CP1未签。IR03 确定性接收缺口、IR02 终结原因表示差异、IR06 成功用量未知合同冲突进入原 owner 的 CP2 设计对账，先不修应用。下一重点 IR04/05/07（原始参数、身份、三 wire 原生回执、来源、各真实响应出口），同步逐份有效条款核定及全量反向入口；B71/B82/B83/B91 等已有任务不整体并入 R08，原错误作品三轮仍排除。
