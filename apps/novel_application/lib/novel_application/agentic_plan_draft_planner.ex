@@ -7,7 +7,7 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
   The drafter produces an author-visible AgentPlan track. It does not approve
   execution; runtime still turns each plan step into an AgentStep/MicroPlan path.
 
-  B26：单次 auto 调用同时返回作者可见说明与计划；坏结构有界纠正一次。
+  B91：同一操作通过真实校验回执与准入预算完成反馈纠错。
   """
 
   alias NovelAgent.Provider.{Execution, NativeToolExchange}
@@ -16,6 +16,7 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
   alias NovelCommon.AuthoringSemantics
   alias NovelCommon.AuthorVisible.Text
   alias NovelCommon.Contracts.ToolArgumentSchema
+  alias NovelCommon.RequestIR
   alias NovelDomain.{AgentPlan, AgentRun}
 
   @draft_tool_name "agent_plan_draft"
@@ -121,7 +122,9 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
             ir,
             execution,
             tool_name,
-            fn result, attempt -> parse_plan_result(run, tool_name, result, attempt) end,
+            fn result, _attempt, request ->
+              parse_plan_result(run, tool_name, result, request)
+            end,
             &exchange_error/2,
             tool_choice: "auto",
             retry_transport: true,
@@ -139,7 +142,7 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
   @doc "消费判断响应中的单一模型计划调用，不发起第二次调用。"
   def plan_from_result(run, result) do
     with {:ok, parsed} <- parse_tool_call_result(result, @draft_tool_name),
-         :ok <- validate_writing_intents(parsed, %{run: run}),
+         {:ok, intent_default} <- validate_writing_intents(parsed, "safe_append_inline"),
          {:ok, plan} <- build_plan(run, parsed),
          :ok <- validate_plan_targets(run, plan),
          {:ok, text} <- resolve_narrative(result, parsed),
@@ -150,7 +153,8 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
          summary: text,
          author_narrative_source: binding,
          reason_codes: reason_codes(parsed),
-         confidence: confidence(parsed)
+         confidence: confidence(parsed),
+         authoring_intent_default: intent_default
        }}
     end
   end
@@ -172,12 +176,11 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
     end
   end
 
-  defp parse_plan_result(run, tool_name, result, attempt) do
-    ctx = %{run: run, provider_result: result, retry?: attempt == 1}
-
+  defp parse_plan_result(run, tool_name, result, request) do
     with {:ok, parsed} <- parse_tool_call_result_detailed(result, tool_name),
          {:ok, reasoning} <- resolve_narrative(result, parsed),
-         :ok <- validate_writing_intents(parsed, ctx),
+         {:ok, intent_default} <-
+           validate_writing_intents(parsed, prior_intent_rejection(parsed, tool_name, request)),
          {:ok, plan} <- build_plan(run, parsed),
          :ok <- validate_plan_targets(run, plan),
          {:ok, binding} <- narrative_source(result, reasoning, tool_name) do
@@ -188,7 +191,8 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
           summary: reasoning,
           author_narrative_source: binding,
           reason_codes: reason_codes(parsed),
-          confidence: confidence(parsed)
+          confidence: confidence(parsed),
+          authoring_intent_default: intent_default
         }
       }
     else
@@ -228,7 +232,8 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
     operation =
       AuthoringOperation.complete(session, "agent_plan_validated", %{
         plan_ref: plan.plan_id,
-        plan_version: plan.version
+        plan_version: plan.version,
+        authoring_intent_default: meta.authoring_intent_default
       })
 
     {:ok, plan, meta_fun.(plan, Map.merge(meta, operation))}
@@ -467,29 +472,13 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
   # 重试一次，仍坏诚实失败）——不猜测语义映射。
   @writing_intent_values [nil, "", "none", "continuation", "rewrite"]
 
-  # D7（2026-08-26）：值域校验之外再加**键存在性**校验。省略该键与显式填 null
-  # （写新章）在解析后都是 nil，无法区分；而「省略」恰恰是需要模型补齐的那种缺失
-  # （M6/M9 实锤：qwen 推理正确但常省略此键）。
-  #
-  # **缺键是软性要求（M10 实锤校准）**：先带原因重试一次请模型补齐；若重试后仍缺，
-  # **带痕放行**而不是让作者的 run 失败——因为 adoption_mode 已把「缺失」默认成
-  # 安全侧 append（D7 ①），缺这个键不再有破坏性后果。M10 首版把缺键做成硬失败，
-  # 实测 qwen 首稿与重试都省略 → agent_run.run_failed ×3、作者一个字都拿不到，
-  # 比修复前更糟；判据：**不可逆动作要 fail-safe，可选元数据不该 fail-hard**。
-  #
-  # 「填错」（非枚举值，如中文短语）仍是硬失败：那是语义不明，猜它等于赌作者的正文
-  # （M0 2026-07-19 判例：748→432 字数倒退）。
-  defp validate_writing_intents(parsed, ctx) do
-    steps =
-      parsed
-      |> map_get(:plan)
-      |> then(fn plan -> (is_map(plan) && map_get(plan, :steps)) || [] end)
-
-    prose_steps =
-      Enum.filter(steps, fn step ->
-        is_map(step) and map_get(step, :target_tool_ref) == "prose_writing"
-      end)
-
+  # D7/M10: explicit invalid intent always fails; omission is optional metadata
+  # with a safe append default. For a standalone plan exchange, first give the
+  # model feedback; only a matching prior rejected plan in this operation permits
+  # the fallback. Inline judgment has no independent plan exchange.
+  defp validate_writing_intents(parsed, intent_default) do
+    steps = get_in(RequestIR.json_value(parsed), ["plan", "steps"]) || []
+    prose_steps = Enum.filter(steps, &(map_get(&1, :target_tool_ref) == "prose_writing"))
     missing = Enum.reject(prose_steps, &authoring_intent_key?/1)
 
     invalid =
@@ -498,7 +487,12 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
       |> Enum.map(&map_get(&1, :authoring_intent))
 
     cond do
-      missing != [] and Map.get(ctx, :retry?, false) ->
+      invalid != [] ->
+        {:error,
+         {:invalid_authoring_intent,
+          "authoring_intent 只能取 continuation / rewrite / null（枚举，非描述文字），收到：#{inspect(Enum.uniq(invalid))}"}}
+
+      missing != [] and is_nil(intent_default) ->
         {:error,
          {:missing_authoring_intent,
           "prose_writing 步必须显式携带 authoring_intent 键（continuation / rewrite / null），本次有 #{length(missing)} 步缺该键"}}
@@ -506,19 +500,43 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
       missing != [] ->
         NovelTelemetry.LogEmit.emit(:plan_draft, :authoring_intent_degrade, :done, %{
           missing_steps: length(missing),
-          reason: "模型重试后仍未携带 authoring_intent 键，按安全侧（append）继续"
+          reason: intent_default
         })
 
-        :ok
-
-      invalid != [] ->
-        {:error,
-         {:invalid_authoring_intent,
-          "authoring_intent 只能取 continuation / rewrite / null（枚举，非描述文字），收到：#{inspect(Enum.uniq(invalid))}"}}
+        {:ok, intent_default}
 
       true ->
-        :ok
+        {:ok, nil}
     end
+  end
+
+  defp prior_intent_rejection(parsed, tool_name, request) do
+    arguments = RequestIR.json_value(parsed)
+
+    blocks =
+      request.messages
+      |> Enum.reverse()
+      |> Enum.take_while(&(&1.role != "scope_update"))
+      |> Enum.flat_map(& &1.blocks)
+
+    rejected_ids =
+      for %{
+            type: "validation_result",
+            status: "failed",
+            call_id: id,
+            detail: %{"kind" => "missing_authoring_intent"}
+          } <- blocks,
+          into: MapSet.new(),
+          do: id
+
+    if Enum.any?(blocks, fn
+         %{type: "tool_call", name: ^tool_name, arguments: ^arguments, call_id: id} ->
+           MapSet.member?(rejected_ids, id)
+
+         _ ->
+           false
+       end),
+       do: "safe_append_after_rejection"
   end
 
   defp authoring_intent_key?(step) when is_map(step),
@@ -898,7 +916,11 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
 
     %{
       reason_code: "agent_plan_protocol_violation",
-      detail: %{correction: message, reason: inspect(reason)},
+      detail: %{
+        correction: message,
+        reason: inspect(reason),
+        kind: if(match?({:missing_authoring_intent, _}, reason), do: "missing_authoring_intent")
+      },
       message: message
     }
   end

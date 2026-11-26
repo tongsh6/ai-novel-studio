@@ -641,7 +641,7 @@ defmodule NovelApplication.JudgmentProtocol do
 
   defp validate_inline_plan_call(
          transcript,
-         %{plan_result: %{plan: plan}} = judgment,
+         %{plan_result: %{plan: plan, meta: meta}} = judgment,
          receipt_context
        ) do
     call = inline_plan_call(judgment.provider_result)
@@ -655,7 +655,8 @@ defmodule NovelApplication.JudgmentProtocol do
         plan_ref: plan.plan_id,
         plan_version: plan.version,
         execution_authorized: false,
-        canon_written: false
+        canon_written: false,
+        authoring_intent_default: meta.authoring_intent_default
       },
       receipt_context
     )

@@ -478,55 +478,53 @@ defmodule NovelApplication.AgenticPlanDraftPlannerTest do
     end
   end
 
-  # D7：prose_writing 步省略 authoring_intent 键 → 结构不合法 → 携带原因重试一次。
-  # 缺陷背景：省略时采纳分流曾落 :overwrite（覆盖作者已采纳正文），M6/M9 对照实锤
-  # qwen 推理正确但常省略此键。
-  test "prose_writing 步省略 authoring_intent 键触发结构纠正重试" do
-    {:ok, counter} = Agent.start_link(fn -> 0 end)
+  test "首次遗漏写作意图时反馈，下一份有效计划可明确意图" do
+    missing = Map.drop(base_act_step(), ["authoring_intent"])
 
-    missing_step =
-      base_act_step()
-      |> Map.drop(["authoring_intent"])
+    execution =
+      sequence_execution([
+        {:ok, act_provider_result(missing)},
+        {:ok, act_provider_result(base_act_step())}
+      ])
 
-    result_fn = fn _prompt ->
-      n = Agent.get_and_update(counter, &{&1 + 1, &1 + 1})
-      step = if n == 1, do: missing_step, else: base_act_step()
-
-      {:ok, act_provider_result(step)}
-    end
-
-    assert {:ok, plan, _meta} =
-             AgenticPlanDraftPlanner.draft_plan_with_meta(
-               probe_run(),
-               %Execution{result_fn: result_fn}
-             )
+    assert {:ok, plan, meta} =
+             AgenticPlanDraftPlanner.draft_plan_with_meta(probe_run(), execution)
 
     assert [step] = plan.steps
     assert step.authoring_intent == :continuation
-    assert Agent.get(counter, & &1) == 2, "缺键首稿应触发恰一次结构纠正重试"
+    assert validation_statuses(meta.judgment_transcript) == ["failed", "passed"]
   end
 
-  # D7 M10 校准：模型重试后仍省略该键时**带痕放行**，不让作者的 run 失败——
-  # adoption_mode 已把缺失默认成安全侧 append，缺这个键不再有破坏性后果。
-  # 实锤：硬失败版让 qwen 连续三次 agent_run.run_failed、作者一个字都拿不到。
-  test "重试后仍缺 authoring_intent 键则带痕放行而非 run 失败" do
-    {:ok, counter} = Agent.start_link(fn -> 0 end)
-    missing_step = Map.drop(base_act_step(), ["authoring_intent"])
+  test "同一合法计划重复遗漏写作意图时才安全追加，并保留应用降级回执" do
+    missing = Map.drop(base_act_step(), ["authoring_intent"])
 
-    result_fn = fn _prompt ->
-      Agent.update(counter, &(&1 + 1))
-      {:ok, act_provider_result(missing_step)}
-    end
+    execution =
+      sequence_execution([
+        {:ok, act_provider_result(missing)},
+        {:ok, act_provider_result(missing)}
+      ])
 
-    assert {:ok, plan, _meta} =
-             AgenticPlanDraftPlanner.draft_plan_with_meta(
-               probe_run(),
-               %Execution{result_fn: result_fn}
-             )
+    assert {:ok, plan, meta} =
+             AgenticPlanDraftPlanner.draft_plan_with_meta(probe_run(), execution)
 
     assert [step] = plan.steps
     assert step.authoring_intent == nil
-    assert Agent.get(counter, & &1) == 2, "应恰好 nudge 一次后放行，不再无限重试"
+    assert validation_statuses(meta.judgment_transcript) == ["failed", "passed"]
+    assert meta.authoring_intent_default == "safe_append_after_rejection"
+  end
+
+  test "第二次响应不因次数而免除新计划的遗漏反馈" do
+    missing = Map.drop(base_act_step(), ["authoring_intent"])
+    changed = Map.put(missing, "description", "改为另一段草稿")
+
+    for first <- [provider_result_with_arguments("", %{}), act_provider_result(missing)] do
+      execution = sequence_execution([{:ok, first}, {:ok, act_provider_result(changed)}])
+
+      assert {:error, {:agent_plan_protocol_violation, {:missing_authoring_intent, _}}, meta} =
+               AgenticPlanDraftPlanner.draft_plan_with_meta(probe_run(), execution)
+
+      assert validation_statuses(meta.judgment_transcript) == ["failed", "failed"]
+    end
   end
 
   test "planning prompts do not list the removed generic creative capability" do

@@ -1,6 +1,6 @@
 # B91 · Agent 多轮多步执行、反馈纠错与统一预算
 
-**状态**：**doing（2026-11-26；CP0、CP1a、CP1b.1 已验；CP1b.2 统一资源账本、动作准入、累计消费、恢复投影及原生资源机制验收通过（§12.9）；CP1c 已迁真实 Gateway 归属的 NativeToolExchange 及四类消费者；已迁 JudgmentProtocol 判断及续行共用反馈政策；已迁 ExplorationPolicy 统一额度、可见续页资格与实际观察进展；已迁 FactInventory 真实反馈与明确退化分批；已迁安全传输重发与逻辑步/物理尝试归属；下一执行点为局部统计口径、plan intent 降级与原生闭环；CP2/CP3 及 B91 完整 DoD 未签收）**。按 [B87 §36](B87-model-interaction-request-projection.md#36-作者确认提前-b912026-11-26) 优先于 R17 缺证回验及 [B90](B90-application-formatting-capability.md)；唯一执行状态源为本文件，[NEXT](../NEXT.md) 只记录排期。旧失败与原 DoD 保持。
+**状态**：**doing（2026-11-26；CP0、CP1a、CP1b.1 已验；CP1b.2 统一资源账本、动作准入、累计消费、恢复投影及原生资源机制验收通过（§12.9）；CP1c 已迁真实 Gateway 归属的 NativeToolExchange 及四类消费者；已迁 JudgmentProtocol 判断及续行共用反馈政策；已迁 ExplorationPolicy 统一额度、可见续页资格与实际观察进展；已迁 FactInventory 真实反馈与明确退化分批；已迁安全传输重发与逻辑步/物理尝试归属；plan intent 降级已按实际同计划拒绝回执裁决；下一执行点为局部统计口径与原生闭环；CP2/CP3 及 B91 完整 DoD 未签收）**。按 [B87 §36](B87-model-interaction-request-projection.md#36-作者确认提前-b912026-11-26) 优先于 R17 缺证回验及 [B90](B90-application-formatting-capability.md)；唯一执行状态源为本文件，[NEXT](../NEXT.md) 只记录排期。旧失败与原 DoD 保持。
 
 ## 1. 来源与作者效果
 
@@ -309,3 +309,11 @@ CP1a 限定机制验收通过：root-native-02 原生 16/16、driver/runner/bind
 - `ProviderRunLog` 原有事务复核根额度、实际 scope、前一物理终态及已持久的 retry evidence、同路由/owner/逻辑身份、连续序号，拒绝分叉重发及缺失结算证明。只在 error_summary 保留必要的安全结构诊断，不持久 raw error/prompt；无迁移第二套台账。直接准入测试夹具按新事实契约补首次逻辑锚，保留原有断言。
 - 初次专项 `transport-green.log` agent21/persistence5/application24，50/50；补真实本地拒连、注入 transport 不造 proof、取消后不重发、内存证明未提交时不重发；`transport-confirm.log` 30/30（8个运行反例+22个HTTP），warnings-as-errors/Credo strict/module-size 通过；初次 Credo 复杂度/alias 修正后全绿。全量 `mix-check.log` 3933/3933，ADR33/33，I-CACHE/diff-check 通过。
 - C1 不把局部交换次数当作真实物理消费；现累计账本仍为唯一权威。局部 metadata 既有命名/统计与物理尝试口径需继续收敛，plan intent 的按次数降级仍待。未跑新原生/实模，不代签完整 CP1c、CP2、CP3 或 B91/R17/R08。
+
+- CP1c C1 提交 `7cba1122`；全量3933/3933，工程绑定 `artifacts/slice-verify/task-completion-20261126T083344Z-57077/manifest.json` completed，历史 Gitleaks touched=0。
+
+### 12.15 CP1c checkpoint C2a：计划意图安全降级基于真实反馈（2026-11-26）
+
+- 基线 `7cba1122` clean/ahead15；scope `artifacts/slice-verify/b91-cp1c-close-20261126/scope.json`。原机制 `attempt == 1` 会把任意第二份缺键计划直接放行。先行独立反例 `intent-red.log` 3 tests/2 failures：不相关错误后换一份缺键计划、不同缺键计划不能因次数获得安全降级；同一缺键计划通过后无显式应用降级记录。
+- 复用 NativeToolExchange 已有实际 RequestIR 与闭合 validation_result；当前操作最新 scope 后原 tool call 的工具名、规范化参数、关联 call_id、结构化 missing_authoring_intent 拒绝证据全部一致才允许安全追加。新计划仍反馈纠正；非法显式意图优先拒绝。不以历史其他操作或调用次数代替证据。既有 inline judgment 不开启独立 plan exchange，缺失可选意图沿原安全追加，但明确标记 safe_append_inline；实际通过回执与应用 meta 记录降级依据，不修改模型正文或伪造模型原因，不扩大写入授权。
+- `intent-green.log` 计划/判断专项122/122；`intent-mix-check.log` 全量3934/3934、ADR33/33、I-CACHE；compile warnings-as-errors、Credo strict、module-size、diff-check 均通过。C2a 已解除按次数的意图降级。局部逻辑请求统计字段及其消费者的口径收敛、CP1c 原生综合验收、CP2/CP3 仍待，不签 B91 完整 DoD。未执行新的原生/实模场景。
