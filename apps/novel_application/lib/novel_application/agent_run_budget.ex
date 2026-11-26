@@ -97,6 +97,13 @@ defmodule NovelApplication.AgentRunBudget do
       end)
   end
 
+  @doc "同一根 grant 的可用容量只依据持久的已派发消费与未决占用。"
+  @spec provider_budget_exhausted?(AgentRun.t()) :: boolean()
+  def provider_budget_exhausted?(%AgentRun{} = run) do
+    %{consumed: consumed, reserved: reserved} = ProviderRunLog.budget_usage(run.run_id)
+    consumed + reserved >= run.budget.max_provider_calls
+  end
+
   # CP1b 迁移期旧结果投影只用于尚未收敛的结算消费者；不是派发授权。
   def observed_provider_calls(events) do
     events

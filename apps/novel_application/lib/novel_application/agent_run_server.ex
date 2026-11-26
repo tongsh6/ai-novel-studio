@@ -926,7 +926,7 @@ defmodule NovelApplication.AgentRunServer do
         {:noreply, state}
 
       AgentRun.budget_exhausted?(state.run) or
-          AgentRunMaintenance.provider_budget_exhausted?(state.run) ->
+          AgentRunBudget.provider_budget_exhausted?(state.run) ->
         {summary, reason_codes} = budget_exhausted_outcome(state.run)
         state = settle_budget_shortfall(state, summary, reason_codes)
         {:noreply, persist_run_state(state)}

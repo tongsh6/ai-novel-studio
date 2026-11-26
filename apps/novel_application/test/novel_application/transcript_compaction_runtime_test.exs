@@ -15,6 +15,7 @@ defmodule NovelApplication.TranscriptCompactionRuntimeTest do
     TestTranscriptCompaction
   }
 
+  alias NovelCommon.Contracts.{ProviderEvent, ProviderRun}
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.{Compaction, Operation}
   alias NovelDomain.AgentNextStepDecision
@@ -268,6 +269,74 @@ defmodule NovelApplication.TranscriptCompactionRuntimeTest do
              AgentRunService.compact_transcript(run.run_id)
 
     refute_received {:runtime_summary_started, _, _}
+  end
+
+  test "confirmed non-dispatch releases the last slot for the live run and maintenance",
+       %{run: run, dependency: dependency} do
+    _prior = seed_discussions(run, 5)
+    run = %{run | budget: %{run.budget | max_provider_calls: 1}}
+
+    context = %{
+      agent_run_id: run.run_id,
+      workspace_id: run.workspace_id,
+      work_id: run.work_id,
+      session_id: run.session_id,
+      parent_turn_ref: run.parent_turn_ref,
+      step_id: "step-released-" <> run.run_id,
+      purpose: :planner
+    }
+
+    first = %ProviderRun{
+      provider_run_id: "prun-released-" <> run.run_id,
+      provider_call_ref: "pcall-released-" <> run.run_id,
+      purpose: :planner,
+      execution_mode: :event_stream,
+      status: :initialized,
+      provider_id: "compaction_summary_test",
+      model: "summary-model",
+      owner_refs:
+        Map.merge(context, %{goal_version: run.goal.version, runtime_admission: "agent_run"})
+    }
+
+    assert :ok = ProviderRunLog.admit_execution(first, context, 1)
+
+    {:ok, not_dispatched} =
+      ProviderEvent.new(%{
+        event_id: first.provider_run_id <> ":1",
+        provider_run_ref: first.provider_run_id,
+        sequence: 1,
+        event_type: :progress,
+        visibility: :developer,
+        summary: "local rejection before dispatch",
+        payload: %{phase: "request_not_dispatched"},
+        refs: [first.provider_call_ref]
+      })
+
+    assert :ok =
+             ProviderRunLog.record_execution(
+               %{provider_run: %{first | status: :failed}, events: [not_dispatched]},
+               context
+             )
+
+    assert ProviderRunLog.budget_usage(run.run_id) == %{consumed: 0, reserved: 0}
+
+    capture_material_summary(:complete)
+    start_waiting_run(run, dependency)
+    assert_receive {:summary_planner_called, 1}, 2_000
+
+    state =
+      wait_for_state(run.run_id, &(&1.run.status == :awaiting_author and not &1.current_task?))
+
+    assert state.run.consumed_budget.provider_calls == 0
+
+    assert {:ok, %{compacted: true}} = AgentRunService.compact_transcript(run.run_id)
+    assert_receive {:runtime_summary_started, _, _}
+
+    assert ProviderRunLog.budget_usage(run.run_id) == %{consumed: 1, reserved: 0}
+    assert length(ProviderRunLog.list_runs(run.run_id)) == 2
+
+    assert {:ok, %{run: %{consumed_budget: %{provider_calls: 1}}}} =
+             AgentRunService.state(run.run_id)
   end
 
   defp seed_discussions(run, count) do

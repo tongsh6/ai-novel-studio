@@ -10,6 +10,7 @@ defmodule NovelApplication.AgentRunMaintenance do
   alias NovelApplication.AgentRunFlows.AuthoringSession
 
   alias NovelApplication.{
+    AgentRunBudget,
     AuthoringSessionHistory,
     CompactionRecord,
     ContextPressure,
@@ -84,7 +85,7 @@ defmodule NovelApplication.AgentRunMaintenance do
     key = TranscriptCompactionSummary.coverage_key(plan, state.run)
     discussion? = Map.get(plan, :discussion_sources, []) != []
 
-    if discussion? and provider_budget_exhausted?(state.run),
+    if discussion? and AgentRunBudget.provider_budget_exhausted?(state.run),
       do: {:reply, {:error, :maintenance_provider_budget_exhausted}, state},
       else: launch(state, from, plan, key)
   end
@@ -166,13 +167,6 @@ defmodule NovelApplication.AgentRunMaintenance do
 
   def provider_call_count(_run, _owner, _result),
     do: {:error, :maintenance_accounting_unavailable}
-
-  @doc "initialized 占用一次待定预算，但不谎报已经发生的 Provider 调用。"
-  @spec provider_budget_exhausted?(AgentRun.t()) :: boolean()
-  def provider_budget_exhausted?(run) do
-    reservations = length(ProviderRunLog.list_runs(run.run_id))
-    max(run.consumed_budget.provider_calls, reservations) >= run.budget.max_provider_calls
-  end
 
   @doc "维护的 pre-dispatch 事件不算实调用；其他业务用途沿既有计费语义。"
   @spec counts_provider_call?(map()) :: boolean()
