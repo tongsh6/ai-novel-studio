@@ -4935,3 +4935,62 @@ VS-00M §5.2.2–3、§5.3、§6.2，VS-00L §3.3–4 与 §5：可见不等于�
 证据根 `artifacts/slice-verify/b87-r08-cross-audit-context-04-20261127/`：baseline-head.txt a5e0600d0e9c1c37285f1f69ca6d98bf245dfaaa9dc0ab4ed131792aac8f4f39；read-qualification-probe-v3.exs c4f4d2110b8aefd484d48c5ed1433a377cda29f51a63e749509164563da777bf；read-qualification-probe-v3.log d8460388fc44269a3aa021e377994720b07649dc0d8075539e04eae7552cc2c3。首次 probe 误用公开 API（usable_refs 不在 RequestIR 上）退出1；v2 缺续读 content.facts 键导致正对照不能通过，不采信 v2 续读断言；v3 修正夹具后运行退出0，其 JSON 为实际输出而非测试全通过。前两次原件保留。命令为 `MIX_ENV=test mix run --no-start <probe-v3.exs>`，无 DB/Provider、无应用源码/既有测试修改。
 
 **接续裁决**：R08 doing / NOT PASS、历史9/12签收保留，CP0/CP1均未签；已知反例统一入 CP2，不执行修复。下一重点域②意图与规划的真实判断、未完成诉求及升级（CT27），并继续 §43 全量设计和生产者/消费者反向清点、逐域消解未核项；不得以本次单一机制反例结束审计或把其它批次整项并入 R08。
+
+## 48. 域②意图、判断与计划：首轮义务交叉核对（2026-11-27）
+
+基线 `650ce15b95382e048c979d47390de02b073a312a`，同一研发分支，工作区初始 clean。以愿景 §2.1/2.3、ADR-0023/0025/0027 的现役裁决、UA-01 §2.2.2–2.2.5、VS-00M §6.2/6.4、B26/B27/B81/B91 和 UA01 T3′ 为依据；旧方案不得覆盖后来的作者裁决。本轮先做实际接收入口与反向消费者核对，不实施 CP2。
+
+### 48.1 义务分解及当前裁决
+
+以下 JP 编号仅为审计定位，不是新任务，也不是域②完整分母。
+
+| 义务 | 当前实现、证据与裁决 | 原责任 / 待核 |
+|---|---|---|
+| JP01：理解意图由模型承担，应用确定性绑定、校验而非二次猜测 | **部分**。JudgmentProtocol/AuthoringTaskBuilder 分工已建立；§43 已有否定语句仍触发 world subtype 归类的反证，不重复跑。 | B27/R08；继续查后续消费者和真实有效场景。 |
+| JP02：reply、execute、plan、explore、ask、gap 等响应分支分权；整组校验先于副作用 | **部分 / 缺证**。JudgmentProtocol.decode/validate_response、JudgmentToolContract 为现役入口；保留 B26/R06/R07 既有局部证据。不能从入口存在推断所有形状、回执及下游均符合。 | B26、R08；域③④接收与执行契约交叉核定。 |
+| JP03：作者选定目标、当前作品真实身份、操作范围与授权分别绑定 | **部分**。复用 B25/R08 §39–40 的明确目标正反例及 §44/46 的同名章/跨卷材料错绑；另见 AgenticPlanDraftPlanner.normalize_chapter_ref 将不合法形态归 nil，随后走绑定/标题候选。B25 早期允许该归一化，R08 后续有严格错误 ref 裁决；不能仅凭静态代码宣布非法形态与错误有效 ref 同义。 | B25/R08；核对现役裁决适用范围，并用两类 ref 的独立输入核验。 |
+| JP04：模型决定是否需要真实计划，不强制普通讨论出计划；明确工作流的机械准备可执行 | **部分 / 缺证**。JudgmentProtocol.plan_from_result、DPS 实际只读探索与 B26 单次 auto 路径存在。 | ADR-0025 决策2/4、B26、B91；全部生产入口尚未核完。 |
+| JP05：计划结构与反馈使用同一合同，依赖/标识约束与实际运行语义一致 | **部分**。AgentPlanToolContract.schema 与 ToolArgumentSchema.valid? 存在共享结构；schema_errors 独立遍历的支持范围与公共校验器存在潜在差异（uniqueItems、integer 边界未在当前 schema 使用，不能报告为现役反例）。AgentRunServer.expand_dependencies 已有选步恢复消费者；普通 cursor 与重复 ID、前向依赖、循环关系尚待根据有效设计核实。 | B26/UA01；不假设所有计划必须新增 DAG 机制。 |
+| JP06：完整修订计划必须保留已完成前缀并有新尾部，错误计划不得获得通过回执 | **缺失（已批准、已实现纯校验但未接通；独立现役入口反例）**，详见 §48.2。 | 原 UA01 T3′（不重复立项）；CP2 核共享接收边界及原任务先后关系。 |
+| JP07：技术完成、真实效果、作者诉求满足三者分离，交付事实可追溯 | **部分 / 设计字段合同缺口**，详见 §48.3。旧 ADR-0023 D3 的机械完成条件需结合后来 UA-01、B91 的适用范围核查，不凭单一 artifact_created 判定全体业务均有缺陷。 | B26 F2 / UA01、B91、R08；真实存储、回放及多动作场景待核。 |
+| JP08：正式提问/自由文本回答绑定来源与当前 run/goal，过期与越权不能默认接受 | **部分 / 缺证**。AuthorQuestion.attach/project/validate_reply 与 ADR-0027 D4.1/B31/B26 原证据保留；本轮未重跑。 | B31/UA01；域⑤⑥核运行、真实消费与验收。 |
+| CT27：未满足诉求跨轮存续，重复未满足应升级，完成或作者撤回才改变义务 | **部分 / 专项缺证**，详见 §48.4。 | B81、Q3D/Q1B、B27、R03/R08；无新增义务账授权。 |
+
+B91 §12.15 C2a 已批准的同计划真实拒绝反馈后 safe_append / safe_append_inline 不作为新缺陷登记；沿 D7 与 B91 原任务核证，不把既有降级合同误报为语义猜测。
+
+### 48.2 JP06：计划修订生产接收入口反例
+
+原任务 UA01 T3′（2026-11-13 作者选择 A）明确：完整计划 = 已完成前缀 + 新尾部，接入 `validate_completed_prefix/2`，不合并、不恢复 revised_tail、不改 schema；NEXT 已有对应任务。现役 `AgenticPlanDraftPlanner.validate_completed_prefix/2` 只被纯单测直接引用，`parse_plan_result` 经结构、叙述、intent、build_plan、validate_plan_targets、来源校验而未调用它。实际 JudgmentPlan / ReadonlyBatchContext 的 maybe_replan_exhausted_plan 调用 revise_plan_with_meta，接受后以已有 cursor 进入修订计划。Server record_plan_decision/commit_plan_revision 的唯一性和预算检查不能代替前缀合同。
+
+独立探针 v2 使用现役 `judgment_plan_v1` profile、已完成两步及 cursor 2，经 `AgenticPlanDraftPlanner.revise_plan_with_meta` 调用注入的 Execution.result_fn；每案单次受控 provider 调用，未使用实际模型、作者数据、数据库或页面。
+
+| 独立预期 | 修订 step IDs | 实际接收 | 纯校验对照 |
+|---|---|---|---|
+| 允许 | completed-context, old-writer, new-writer | accepted/version 2/passed | ok |
+| 拒绝改写已完成步骤 | rewritten-history, old-writer, new-writer | **accepted/version 2/passed** | error completed_prefix_changed |
+| 拒绝仅尾部 | new-writer | **accepted/version 2/passed** | error completed_prefix_changed |
+| 拒绝无新尾部 | completed-context, old-writer | **accepted/version 2/passed** | error completed_prefix_changed |
+
+裁决：3 个非法变体确实通过应用层计划接收合同；纯校验单测绿不能代替接通。旧 cursor 跳步、重复执行或历史错置是需核的潜在后果，并未在本探针执行下游实际动作，不能称为已观察到的写入或用户故障。原 UA01 T3′ 保持 todo，保留原作者裁决和 fixture 先修要求；审计不先实施。
+
+### 48.3 JP07：交付事实合同与现有事实源对账
+
+UA-01 §2.2.3a 明确要求持久 TurnResult.trace_summary 包含 operation_code、outcome_code、source_input_ref、operation_key、effect_refs，并规定 operation_key 关联 run/goal/version/step/有效 Provider 与 native call，以及有效交付槽。全 apps 现役代码检索无 operation_code/outcome_code/operation_key；effect_refs 命中为 AdoptionRepository 的不同用途。
+
+但并非没有真实事实：JudgmentProtocol.reply_record 有 provider_call_ref、author_narrative_source、source_input_ref、policy/protocol 版本及来源/覆盖/原文等；TraceWriter.record/TurnResultBuilder 持有实际 trace 与 reply_record；AuthorQuestion.turn_result/DPS 形成顶层 outcome；AgentFinalizer 投影实际运行及执行步骤；InteractionLifecycle.call(:result) 持久化 JSON 结果与 trace、更新消息处置，已有作用域和版本身份、AuthorQuestion 也有稳定问题身份。既有 turn_interaction_service_test 对保留已提交候选、goal_unfulfilled、无 goal_satisfied、实际 trace 有断言。InteractionLifecycle.result_summary / TurnInteractionService.context_payload 的跨轮近期结果投影只保留有限身份与 truthfulness，非上述完整交付合同。
+
+裁决：**确定存在现行设计字段/承载位置与现役实现差异；部分等价事实已有，完整交付语义与提交槽不变量尚不能签收。** 本次是源码与已登记证据核查，未重新执行持久化、并发或 replay 探针；不因此断言重复提交或信息丢失已发生。CP2 必须先核真实消费者、等价事实和后续设计是否取代旧字段要求，再裁决收敛现有 owner 或修订设计，不盲加五字段、重复账本或新生命周期。
+
+### 48.4 CT27：跨轮诉求的明确边界
+
+愿景 §2.1 的义务是作者未满足的显式诉求跨轮存续，并在反复未满足后升级（如实说明能力缺口，仅提供已知可行路径）；ADR-0027 D1–D5 及后续 D4.1 并未批准独立义务账或独立长期目标状态机。B81 §7.3 已将跨轮义务/D8 验证登记到 CP2/4/6/3；Q3D/Q1B 的存档、采纳、追问已有历史实际证据，Q1B 历史实模链为特定场景成功，不是重复失败升级证明，也不能把历史 DeepSeek 未验证场景代签。
+
+现 AuthoringSemantics.shared_rules 约束完成、未知、撤回与不得虚假宣称；TurnInteractionService.context_rules 区分 processed/completed/adopted，避免强迫作者重发；AuthoringTaskPolicy.capability_gap_guidance 约束可行替代路径；NoProgressClarification 处理 run 内重复观察而非通用跨 run 诉求语义。保留 §14.46–47 batch33 历史反例与 R03 中性来源片段裁决，不把历史模型自行重引义务等同于应用缺陷。
+
+裁决：跨轮承接存在、专项升级义务仍缺独立有效证据。后续证据应分离实际未完成的同一诉求跨两/三次真实作者输入、已满足、撤回/变化、候选未采纳与真实完成，以及能力存在/不存在；核对有效来源与应用执行，不增加产品关键词、固定重试次数或义务表，不复跑已排除的错误作品原三轮。
+
+### 48.5 证据与接续
+
+证据根 `artifacts/slice-verify/b87-r08-cross-audit-intent-01-20261127/`：baseline-head.txt SHA256 97c136146ddbcd0c26f5084fcb91865fadec03253471a736266625b4a4fb90bb；plan-revision-prefix-probe-v2.exs ef9d4886c31a7571b2c81c95b8f2ad72b64bfed2beb4f5048996f47883f79e00；对应 .log b39116d3fcaf78adacc3c378400bb93934a17b7fa4351f5b39977958c725cb3b。v1 prose profile 探针及原始输出保留（.exs d65e2998c53be8c30a94b16f17c06b4894d84eb4d176c34db708bdf59ead8227；.log 2b92d19b8faa2ab6c5466fe738ec972800cceb1d458854b970b208b2b39fb8db），以 v2 的实际修订 profile 为主证。命令 `MIX_ENV=test mix run --no-start <probe.exs>`；退出0仅表示探针完成，不是合同测试全绿。无产品/既有测试源码变更，未执行全套测试、真实 Provider 或 Tauri 验收。
+
+**接续裁决**：R08 doing / NOT PASS，历史9/12签收不变，CP0/CP1未签；JP06 已回原 T3′ 任务，JP07/CT27 继续真实消费者与证据核对。域②下一步核合法计划形状/对象/依赖/修订消费者及既有 F2 回执，随后进入域③，继续 §43 设计全集和反向入口清点；上述编号不是全量分母，不以找到缺陷代替审计闭环，CP2 前不修应用。

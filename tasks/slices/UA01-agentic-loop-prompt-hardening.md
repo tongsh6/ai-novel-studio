@@ -191,3 +191,5 @@ xref/arch、I1/I2/I3/N-NARR/I-CACHE、静态扫描；Acceptance Driver=既有外
 - **决策**：维持 prompt 的完整修订计划契约；把 slice_verify 修订 fixture 修正为「已完成前缀 + 尾部」；接入 `validate_completed_prefix/2`（只校验不合并）；不恢复 revised_tail、不改 schema。
 - **验收**：B23/B31 flow 测试恢复；planner 44/44；校验负例（缺前缀 / 空尾 / 仅重复前缀）保留。
 - **边界**：本项不改变 T4/T5；真实模型行为仍归 B42/I10。
+
+- **2026-11-27 B87/R08 §48.2 交叉核验（状态仍 todo）**：当前纯前缀校验无生产调用者。独立现役 judgment_plan_v1 修订接收探针：正对照通过，改写已完成前缀、仅尾部、无新尾部三非法输入均 accepted/version 2/passed，纯校验对照均拒绝。见 [B87 §48](B87-model-interaction-request-projection.md#48-域②意图判断与计划首轮义务交叉核对2026-11-27) 及 `artifacts/slice-verify/b87-r08-cross-audit-intent-01-20261127/plan-revision-prefix-probe-v2.log`。未运行下游执行，保持原作者选择 A 和原验收要求；不另建任务，不在 CP0/CP1 修实现。
