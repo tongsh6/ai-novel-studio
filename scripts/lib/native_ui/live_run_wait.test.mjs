@@ -2,6 +2,7 @@
 // 不轮询固定文本；模型行为如实分类，未触发切片进 not_signed。
 import assert from "node:assert/strict";
 import test from "node:test";
+import { WaitLedger, budgetsFor, verifyProgressWaitEvidence } from "../../native_ui_wait.mjs";
 import {
   wireTerminal,
   dbTerminal,
@@ -39,6 +40,88 @@ const state = (status = "completed", extra = {}) => received("agent_run_state", 
   run_id: RUN, workspace_id: "test", work_id: "work-test", session_id: "session-test", parent_turn_ref: TURN,
   goal: { version: 2 }, status, ...extra });
 const result = (extra = {}) => received("turn_result", completedTurn(extra));
+
+// Synthetic clock, independently fixed expected behavior. Exact ACK/source scope shapes mirror the wire contract.
+const clock = Date.parse("2026-11-03T10:00:00.000Z");
+const iso = (ms) => new Date(clock + ms).toISOString();
+const sent = { at: iso(1), direction: "sent", frame: ["5", "9", TOPIC, "user_message", {
+  turn_id: TURN, work_id: identity.workId, session_id: identity.sessionId, text: "原作者输入",
+}] };
+const ack = { at: iso(2), direction: "received", frame: ["5", "9", TOPIC, "phx_reply", {
+  status: "ok", response: { turn_id: TURN, run_id: RUN, goal_version: 1, agent_run_state: {
+    workspace_id: "test", work_id: identity.workId, session_id: identity.sessionId,
+    run_id: RUN, parent_turn_ref: TURN, goal: { version: 1 },
+  }},
+}] };
+const progressIdentity = { ...identity, since: sent.at, goalVersion: 1 };
+const milestone = (sequence, ms, patch = {}) => received("agent_event", {
+  run_ref: RUN, run_id: RUN, workspace_id: "test", work_id: identity.workId,
+  session_id: identity.sessionId, sequence, event_id: "evt-fixture-" + sequence,
+  event_type: "tool_completed", emitted_at: iso(ms), payload: { goal_version: 1 }, ...patch,
+}, iso(ms));
+
+test("scoped run wait crosses 360s only with actual progress and never beyond original root", async () => {
+  const { runProgressWindow } = await import("./live_run_wait.mjs");
+  const wire = [sent, ack, milestone(1, 120_000), milestone(2, 350_000), milestone(3, 620_000)];
+  const options = { identity: progressIdentity, startedAt: clock + 10,
+    silenceMs: 360_000, hardDeadline: clock + 900_000 };
+  const fact = runProgressWindow(wire, { ...options, now: clock + 800_000 });
+  assert.deepEqual(fact.progress.map(p => p.sequence), [1, 2, 3]);
+  assert.equal(fact.last_progress_at, clock + 620_000);
+  assert.equal(fact.max_silence_ms, 270_000);
+  assert.equal(fact.crossed_original_turn_budget, true);
+  assert.throws(() => runProgressWindow(wire, { ...options, now: clock + 900_000 }), /turn_total_timeout/);
+});
+
+test("unrelated traffic, stale replay and repeated chunk cannot rescue an expired run wait", async () => {
+  const { runProgressWindow } = await import("./live_run_wait.mjs");
+  const first = milestone(1, 10_000);
+  const chunk = { goal_version: 1, provider_event_type: "chunk", provider_call_ref: "call", provider_run_ref: "physical",
+    chunk_index: 1, accumulated_content_length: 20, chunk_content_length: 20, output_type: "text" };
+  const wire = [sent, ack, first, milestone(2, 20_000, {event_type:"provider_progress", payload:chunk}),
+    received("agent_run_state", frameBodyForTest(), iso(350_000)),
+    { ...first, at: iso(351_000) },
+    milestone(3, 352_000, {run_id:"foreign",run_ref:"foreign"}),
+    milestone(4, 353_000, {session_id:"foreign"}),
+    milestone(5, 354_000, {event_type:"provider_progress", payload:{...chunk,provider_event_type:"progress"}}),
+    milestone(6, 355_000, {event_type:"provider_progress", payload:chunk}),
+    milestone(7, 356_000, {emitted_at:iso(5)}),
+    milestone(8, 381_000)];
+  const options = {identity:progressIdentity,startedAt:clock+10,silenceMs:360_000,hardDeadline:clock+900_000};
+  const fact = runProgressWindow(wire, {...options,now:clock+370_000});
+  assert.deepEqual(fact.progress.map(p=>p.sequence),[1,2]);
+  assert.throws(()=>runProgressWindow(wire,{...options,now:clock+382_000}),/turn_silence_timeout/);
+  assert.throws(()=>runProgressWindow(wire,{...options,identity:{...progressIdentity,runId:"other"},now:clock+50}),/run_wait_identity/);
+});
+test("the same ledger replays a long completed wait, rejects tampered evidence and cannot start a second scope", () => {
+  const wire = [sent, ack, milestone(1, 120_000), milestone(2, 350_000), milestone(3, 620_000)];
+  const observation = { policy: () => ({kind:"run_progress_v1",silence_ms:360_000,total_ms:900_000}), wire: () => wire };
+  const ledger = () => new WaitLedger(clock, budgetsFor("splash"), observation);
+  const command = {op:"begin",id:"run-wait",kind:"turn",label:"actual run",at:clock+10,run_scope:progressIdentity};
+  const end = {op:"finish",id:command.id,at:clock+800_000};
+  const active = ledger();
+  active.accept(command);
+  active.check(clock+400_000);
+  active.accept(end);
+  assert.equal(active.events[1].duration_ms,799_990);
+  assert.equal(active.events[1].run_progress.progress.length,3);
+  assert.equal(verifyProgressWaitEvidence(ledger(),[command,end],active.events).crossed_original_turn_budget,true);
+  const forged = structuredClone(active.events);
+  forged[1].run_progress.progress[0].sequence = 99;
+  assert.throws(()=>verifyProgressWaitEvidence(ledger(),[command,end],forged),/progress_wait_evidence_mismatch/);
+  assert.throws(()=>active.accept({...command,id:"another",at:clock+800_001}),/run_wait_already_observed/);
+  assert.throws(()=>new WaitLedger(clock,budgetsFor("splash")).accept(command),/run_wait_policy_not_registered/);
+});
+
+test("after an actual stop, late events cannot keep the acceptance wait alive", async () => {
+  const { runProgressWindow } = await import("./live_run_wait.mjs");
+  const wire=[sent,ack,milestone(1,20_000,{event_type:"awaiting_author"}),milestone(2,350_000)];
+  const options={identity:progressIdentity,startedAt:clock+10,silenceMs:360_000,hardDeadline:clock+900_000};
+  assert.deepEqual(runProgressWindow(wire,{...options,now:clock+360_000}).progress.map(p=>p.sequence),[1]);
+  assert.throws(()=>runProgressWindow(wire,{...options,now:clock+380_000}),/turn_silence_timeout/);
+});
+
+function frameBodyForTest() { return {run_id:RUN,workspace_id:"test",work_id:identity.workId,session_id:identity.sessionId}; }
 
 test("成功必须独立具有同run业务结果与实际终态，running业务回复不能预测或阻挡完成", () => {
   const predicted = result({ agent_run: { run_id: RUN, parent_turn_ref: TURN, status: "completed" } });

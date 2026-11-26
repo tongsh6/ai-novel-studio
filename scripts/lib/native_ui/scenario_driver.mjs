@@ -197,11 +197,11 @@ export class NativeScenarioHarness {
   }
 
   // 每个分型等待只允许单层 begin/finish（B37 等待账拒绝嵌套）。
-  async runStep(kind, label, fn) {
+  async runStep(kind, label, fn, runScope = null) {
     this.checkSupervisor();
     this.phase = `${kind}:${label}`;
     this.log.push({ op: "step_begin", kind, label, at: this.nowIso() });
-    this.step.begin(kind, label);
+    this.step.begin(kind, label, runScope);
     try {
       return await fn();
     } catch (error) {

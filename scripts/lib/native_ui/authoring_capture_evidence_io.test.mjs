@@ -717,6 +717,33 @@ for (const scenario of R06_CASES) {
   });
 }
 
+test("run-progress policy is only the frozen single-run declaration and preserves the owned budget", () => {
+  const dir=tempDir("run-progress-prereg-");
+  try {
+    const scenario=R06_CASES.find(item=>item.id==="wr01-chapter-mission-before-prose");
+    splashReady(dir);
+    writeJson(dir,"native-driver-ready.json",{slice_id:scenario.slice_id,provider:"splash"});
+    const manifest=r06Preregistration(dir,scenario);
+    manifest.run_wait_policy="run_progress_v1";
+    writeJson(dir,"preregistration.json",manifest);
+    const options={dir,provider:"splash",b71Live:true,requireAuthorVisibleTarget:true};
+    const file=path.join(dir,"preregistration.json");
+    const expected={kind:"run_progress_v1",silence_ms:360_000,total_ms:900_000};
+    assert.deepEqual(validatePreregistrationFile(file,options).run_wait_policy,expected);
+    prepare(dir);
+    assert.deepEqual(readConfig(dir).run_wait_policy,expected);
+    const config=JSON.parse(fs.readFileSync(path.join(dir,"native-b71-config.json"),"utf8"));
+    config.run_wait_policy={kind:"run_progress_v1",silence_ms:1,total_ms:9_000_000};
+    writeJson(dir,"native-b71-config.json",config);
+    assert.deepEqual(readConfig(dir).run_wait_policy,expected);
+    for (const patch of [{run_wait_policy:"arbitrary"},{budget:{...manifest.budget,scenario_seconds:901}},
+      {budget:{...manifest.budget,turn_timeout_ms:361_000}}]) {
+      writeJson(dir,"preregistration.json",{...manifest,...patch});
+      assert.throws(()=>validatePreregistrationFile(file,options));
+    }
+  } finally {fs.rmSync(dir,{recursive:true,force:true});}
+});
+
 test("R06 provider stream 不接受路径猜测、注入模式、新HTTP预算或借用其它场景", () => {
   const dir = tempDir("r06-provider-stream-invalid-");
   try {

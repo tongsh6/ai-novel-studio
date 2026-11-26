@@ -27,6 +27,7 @@ import { actionLabelsFor, selectPendingAction } from "./lib/native_ui/authoring_
 import { clippedViewport, r05ReplySurface, r05ReplyEdgeVisible, renderedNarrativeNodes } from "./lib/native_ui/authoring_r05_evidence.mjs";
 import {
   classifyTurnBody,
+  runWaitIdentity,
   summarizeModelBehavior,
   wireTerminal,
 } from "./lib/native_ui/live_run_wait.mjs";
@@ -299,7 +300,8 @@ async function waitAuthorMessageVisible(message, baselineAuthorCount) {
   );
 }
 
-async function waitVisibleOutcome(message, { baselineAuthorCount, observation, candidateGrace = true, rejectedText = null }) {
+async function waitVisibleOutcome(message, { baselineAuthorCount, observation, candidateGrace = true, rejectedText = null,
+  timeoutMs = TURN_TIMEOUT_MS }) {
   const terminal = new Set(["waiting", "failed", "completed", "capability_gap"]);
   const observe = (nodes, completed = false) => {
     const outcome = axTurnOutcome(nodes, { message, baselineAuthorCount });
@@ -316,7 +318,7 @@ async function waitVisibleOutcome(message, { baselineAuthorCount, observation, c
   try {
     const polled = await harness.tryPollAx(
       (_text, nodes) => terminal.has(observe(nodes).kind),
-      TURN_TIMEOUT_MS,
+      timeoutMs,
       "b71-visible:outcome",
     );
     if (!polled) {
@@ -352,10 +354,16 @@ function readRunRow({ turnId, runId }) {
 }
 
 // 持久事实和已交付运行回包须一致；不能在页面仍 active 时凭 DB 终态推进下一输入。
-async function waitRunTerminal(identity) {
+function runWaitTimeout(config) {
+  if (!config.run_wait_policy) return TURN_TIMEOUT_MS;
+  // The supervisor owns silence; the existing owned root can end earlier than this local ceiling.
+  return Math.max(1, Date.parse(harness.ready.ready_at) + config.run_wait_policy.total_ms - Date.now());
+}
+
+async function waitRunTerminal(identity, config, scope = null) {
   return harness.runStep("turn", "live_run_terminal", () => harness.pollWire((wire) =>
     wireTerminal(wire, { ...identity, runRow: readRunRow(identity), requireWireTerminal: true }),
-  TURN_TIMEOUT_MS, "b71-live:terminal"));
+  runWaitTimeout(config), "b71-live:terminal"), scope);
 }
 
 async function collectModelBehavior({ terminal, turnBody, runStatus }) {
@@ -524,17 +532,22 @@ async function run() {
           ...(rejectedText ? { rejected_narrative_probe: rejectedText } : {}) },
       });
       // 唯一一次作者原话提交：只走可见输入/点击，等待仍由作者可见页面推进。
-      await harness.runStep("input", "author_creation_request", () =>
+      const submittedAt = await harness.runStep("input", "author_creation_request", () =>
         harness.rawSubmitAuthorText(config.message, flowLabel),
       );
       harness.capture("after-input");
       await harness.runStep("turn", "author_message_visible", () =>
         waitAuthorMessageVisible(config.message, baselineAuthorCount),
       );
+      const runScope = config.run_wait_policy ? await harness.runStep("ack", "run_wait_identity", () =>
+        harness.pollWire(wire => {
+          const sent = harness.sentUserMessageSince(wire, submittedAt, config.message);
+          return sent && runWaitIdentity(wire, sent);
+        }, 25_000, "run_wait_identity")) : null;
       const outcome = await harness.runStep("turn", "author_visible_outcome", () =>
         waitVisibleOutcome(config.message, { baselineAuthorCount, observation, rejectedText,
-          candidateGrace: visibleMode === "candidate" && !config.r05_goal }),
-      );
+          candidateGrace: visibleMode === "candidate" && !config.r05_goal, timeoutMs: runWaitTimeout(config) }),
+      runScope);
       // 先保留本次终局现场，再回阅读页核对已采纳正文未变；等待/失败也照实截证。
       const finalNodes = harness.capture("final", { allowFullScreenFallback: false });
       const finalOutcome = axTurnOutcome(finalNodes, { message: config.message, baselineAuthorCount });
@@ -580,7 +593,8 @@ async function run() {
     const runId = String(frameBody(ack)?.response?.run_id ?? "");
 
     const terminal = await waitRunTerminal({ turnId, runId, topic: frameOf(sent)[2],
-      workId: frameBody(sent).work_id, sessionId: frameBody(sent).session_id, since: sent.at });
+      workId: frameBody(sent).work_id, sessionId: frameBody(sent).session_id, since: sent.at }, config,
+      config.run_wait_policy ? runWaitIdentity(harness.transport(), sent) : null);
     if (!terminal) throw new Error("live_run_terminal_missing");
     harness.capture("final");
     const turnBody = terminal.body ?? null;

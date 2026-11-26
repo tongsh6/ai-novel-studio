@@ -137,7 +137,7 @@
 | `native_plan_evidence_check.mjs` | B26 既有多步计划场景的额外原生矩阵：同响应计划、独立起草与耗尽修订，核对来源、实际调用、编排和待采纳持久结果。 |
 | `native_question_evidence_check.mjs` | B26 原生问题回复：本次启动 nonce、原生截图、源动作日志与持久输入字节对账；不驱动产品、不接受 Chromium 证据。 |
 | `native_question_evidence_check.test.mjs` | B26 checker 真实 CLI 子进程与 loopback API 的合成证据回归：截图必需、作者回复来源与字节、同 run 当前目标完成和失败不产出 summary；仅验证核验器，不代表原生验收通过。 |
-| `native_ui_wait.mjs` | 原生外部驱动的 begin/finish/status/wait 账本，分型预算（Splash 与既有实模同 360 秒 turn）、10秒心跳、owned 进程/后端异常快速失败；进程观测复用 `process_observation.mjs`。R03 的 `requestBackendRestart` 只能请求原 runner 单次换代；`claimBackendRestart`/`observeBackendLifecycle` 的同批 run/旧 PID/活动 restore 监督握手先于回收，`completeBackendRestart` 核真实新 PID/同 DB/相同运行参数/health 200 后落一次完成记录。`readBackendRestartReceipt(dir)` 是驱动和事后验收共同的只读身份、等待窗、文件哈希核验边界，cleanup 后不把旧健康事实当当前探活；产品不读取。 |
+| `native_ui_wait.mjs` | 原生外部驱动的 begin/finish/status/wait 账本，分型预算（既有实模固定 turn 360 秒；冻结 run_progress_v1 由同 run WS 事实更新静默截止、原 owned 根总时限不变），10秒心跳不算执行进展、owned 进程/后端异常快速失败；进程观测复用 `process_observation.mjs`。R03 的 `requestBackendRestart` 只能请求原 runner 单次换代；`claimBackendRestart`/`observeBackendLifecycle` 的同批 run/旧 PID/活动 restore 监督握手先于回收，`completeBackendRestart` 核真实新 PID/同 DB/相同运行参数/health 200 后落一次完成记录。`readBackendRestartReceipt(dir)` 是驱动和事后验收共同的只读身份、等待窗、文件哈希核验边界，cleanup 后不把旧健康事实当当前探活；产品不读取。 |
 | `native_ui_wait.test.mjs` | 等待账本超时、重复身份、迟到完成、命令消费、心跳与进程丢失；R03 以真实 owned 子进程和 HTTP 验证一次换代、监督握手、错 run/PID/等待窗/数据库 inode、配置漂移、哈希/health 篡改与重复完成拒绝。测试的文件 inode 仅证明协议边界，不能代签真实 BEAM/SQLite 恢复。 |
 | `native_b31_evidence.mjs` | B31 原生五 trial 前提与证据对账；prepare 仅创建隔离作品及 T3–T5 允许的协议 seed，verify 读取真实 UI/WS/持久结果。 |
 | `native_b28_evidence.mjs` | B28 原生前提、只读快照及矩阵对账；支持受限测试库副本scoped复验并逐项注明父批证据；T2按B36目标段与完整采纳结果校验。 |

@@ -9,6 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
+import { assertProgressWaitLedger } from "./native_ui_wait.mjs";
 import { sessionShowCapture } from "./lib/native_ui/native_http_evidence.mjs";
 import { scopeForProviderCall } from "./lib/native_ui/authoring_call_evidence.mjs";
 import {
@@ -359,6 +360,7 @@ const JOURNEY_VERIFIERS = Object.freeze({
 
 export function verify(dir) {
   const config = readConfig(dir);
+  if (config.run_wait_policy) assertProgressWaitLedger(dir);
   // B71 R2 后续 checkpoint：流式预览页面证据（确定性 test-support provider 经
   // 真实 SSE 发送写作正文）。它不套用 continuation 的 writer-timeout/steer 判据，
   // 只验证「生成中正文预览来自真实正文增量」这一独立事实。

@@ -6,6 +6,9 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { nativeExecutablePath } from "./lib/native_app_ownership.mjs";
 import { ownProcesses } from "./lib/native_ui/process_observation.mjs";
+import { runProgressWindow } from "./lib/native_ui/live_run_wait.mjs";
+import { readConfig } from "./lib/native_ui/authoring_capture_evidence.mjs";
+import { transport } from "./lib/native_ui/scenario_evidence.mjs";
 
 export const budgets = Object.freeze({ input: 30_000, ack: 30_000, turn: 120_000,
   candidate: 120_000, adoption: 90_000, maintenance: 180_000, export: 60_000, restore: 30_000 });
@@ -13,8 +16,20 @@ export const budgetsFor = (provider) => ["strata", "lmstudio", "deepseek", "spla
   ? { ...budgets, input: 120_000, turn: 360_000, candidate: 300_000, adoption: 180_000, maintenance: 300_000 }
   : budgets;
 export class WaitLedger {
-  constructor(startedAt, waitBudgets = budgets) { this.budgets = waitBudgets; this.active = null; this.idleSince = startedAt; this.ids = new Set(); this.events = []; }
+  constructor(startedAt, waitBudgets = budgets, runObservation = null) {
+    this.budgets = waitBudgets; this.active = null; this.idleSince = startedAt; this.ids = new Set(); this.events = [];
+    this.startedAt = startedAt; this.runObservation = runObservation; this.progress = null; this.runWaitUsed = false;
+  }
   check(now) {
+    if (this.active?.run_scope) {
+      const policy = this.runObservation?.policy();
+      assert(policy?.kind === "run_progress_v1", "run_wait_policy_not_registered");
+      this.progress = runProgressWindow(this.runObservation.wire(), {
+        identity: this.active.run_scope, startedAt: this.active.at, now,
+        silenceMs: policy.silence_ms, hardDeadline: this.startedAt + policy.total_ms,
+      });
+      return;
+    }
     const start = this.active ? this.active.at : this.idleSince;
     const budget = this.active ? this.budgets[this.active.kind] : 120_000;
     const kind = this.active ? this.active.kind : "driver_idle";
@@ -29,18 +44,27 @@ export class WaitLedger {
   }
   begin(command) {
     if (this.active || typeof command.id !== "string" || !command.id || this.ids.has(command.id) || !Object.hasOwn(budgets, command.kind) || !command.label) throw new Error("invalid_wait_begin");
-    this.ids.add(command.id); this.active = command;
+    if (command.run_scope !== undefined) {
+      assert(command.run_scope && command.kind === "turn" &&
+        this.runObservation?.policy()?.kind === "run_progress_v1", "run_wait_policy_not_registered");
+      assert(!this.runWaitUsed, "run_wait_already_observed");
+    }
+    this.active = command;
+    try { this.check(command.at); } catch (error) { this.active = null; throw error; }
+    this.ids.add(command.id);
     this.events.push({ ...command, event: "wait_start" });
+    if (command.run_scope) this.runWaitUsed = true;
   }
   finish(command) {
     if (!this.active || this.active.id !== command.id) throw new Error("invalid_wait_finish");
-    this.events.push({ ...this.active, event: "wait_end", ended_at: command.at, duration_ms: command.at - this.active.at });
-    this.active = null; this.idleSince = command.at;
+    this.events.push({ ...this.active, event: "wait_end", ended_at: command.at, duration_ms: command.at - this.active.at,
+      ...(this.active.run_scope ? { run_progress: this.progress } : {}) });
+    this.active = null; this.progress = null; this.idleSince = command.at;
   }
   stats() {
     const completed = this.events.filter((event) => event.event === "wait_end");
     return { completed: completed.length, total_ms: completed.reduce((n, event) => n + event.duration_ms, 0),
-      active: this.active, by_kind: Object.fromEntries(Object.keys(budgets).map((kind) => [kind, completed.filter((e) => e.kind === kind).length])) };
+      active: this.active, ...(this.active?.run_scope ? { run_progress: this.progress } : {}), by_kind: Object.fromEntries(Object.keys(budgets).map((kind) => [kind, completed.filter((e) => e.kind === kind).length])) };
   }
 }
 
@@ -151,8 +175,33 @@ function backendDatabase(dir, configuredPath) {
   return { path: expected, dev: String(stat.dev), ino: String(stat.ino) };
 }
 
+function waitLedgerFor(dir, ready) {
+  let policy;
+  return new WaitLedger(Date.parse(ready.ready_at), budgetsFor(ready.provider), {
+    policy: () => (policy ??= readConfig(dir).run_wait_policy ?? null),
+    wire: () => transport(dir),
+  });
+}
+
+// Recompute the sealed ledger from commands plus independent transport, not from the claimed wait_end.
+export function verifyProgressWaitEvidence(ledger, commandRows, recordedEvents) {
+  for (const command of commandRows) ledger.accept(command);
+  assert.equal(ledger.active, null, "progress_wait_not_finished");
+  const scoped = ledger.events.filter(e => e.event === "wait_end" && e.run_scope);
+  assert.equal(scoped.length, 1, "progress_wait_not_unique");
+  assert.deepEqual(recordedEvents, ledger.events, "progress_wait_evidence_mismatch");
+  return scoped[0].run_progress;
+}
+
+export function assertProgressWaitLedger(dir) {
+  const ready = JSON.parse(fs.readFileSync(path.join(dir, "native-driver-ready.json"), "utf8"));
+  const recorded = fs.readFileSync(path.join(dir, "wait-events.jsonl"), "utf8")
+    .split("\n").filter(Boolean).map(JSON.parse);
+  return verifyProgressWaitEvidence(waitLedgerFor(dir, ready), commands(dir), recorded);
+}
+
 function currentLedger(dir, ready) {
-  const ledger = new WaitLedger(Date.parse(ready.ready_at), budgetsFor(ready.provider));
+  const ledger = waitLedgerFor(dir, ready);
   for (const command of commands(dir)) ledger.accept(command);
   ledger.check(Date.now());
   return ledger;
@@ -251,7 +300,7 @@ export function readBackendRestartReceipt(dir) {
   const evidence = backendRuntimeEvidence(dir, request.previous_backend_pid, receipt.backend_pid);
   assert.equal(receipt.initial_runtime_sha256, evidence.initial_runtime_sha256);
   assert.deepEqual(receipt.runtime_facts, evidence.runtime_facts);
-  const ledger = new WaitLedger(Date.parse(ready.ready_at), budgetsFor(ready.provider));
+  const ledger = waitLedgerFor(dir, ready);
   for (const command of commands(dir)) ledger.accept(command);
   const start = ledger.events.find((event) => event.event === "wait_start" && event.id === request.wait_id);
   const end = ledger.events.find((event) => event.event === "wait_end" && event.id === request.wait_id);
@@ -322,7 +371,7 @@ export function observeBackendLifecycle(dir, ready, ledger, pids, claim = option
 
 export async function supervise(dir, api, pids) {
   const ready = JSON.parse(fs.readFileSync(path.join(dir, "native-driver-ready.json"), "utf8"));
-  const ledger = new WaitLedger(Date.parse(ready.ready_at), budgetsFor(ready.provider));
+  const ledger = waitLedgerFor(dir, ready);
   const state = {
     commandCount: 0, eventCount: 0, heartbeatAt: 0, nativeSeen: false,
     processObservation: { method: null, fallback_reason: null }, started: Date.now(),
@@ -363,10 +412,11 @@ export async function main([action, artifact, ...args]) {
   if (action === "backend-restart-claim") return claimBackendRestart(dir, ...args.map(Number));
   if (action === "backend-restart-complete") return completeBackendRestart(dir, ...args.map(Number));
   const ready = JSON.parse(fs.readFileSync(path.join(dir, "native-driver-ready.json"), "utf8"));
-  const ledger = new WaitLedger(Date.parse(ready.ready_at), budgetsFor(ready.provider));
+  const ledger = waitLedgerFor(dir, ready);
   for (const command of commands(dir)) ledger.accept(command);
   if (action === "status") { console.log(JSON.stringify(ledger.stats())); return; }
-  const command = action === "begin" ? { op: "begin", id: randomUUID(), kind: args[0], label: args[1], at: Date.now() }
+  const command = action === "begin" ? { op: "begin", id: randomUUID(), kind: args[0], label: args[1], at: Date.now(),
+      ...(args[2] === undefined ? {} : { run_scope: JSON.parse(args[2]) }) }
     : { op: "finish", id: args[0], at: Date.now() };
   if (!["begin", "finish"].includes(action)) throw new Error("unknown_action");
   ledger.accept(command);

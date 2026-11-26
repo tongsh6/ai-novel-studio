@@ -268,7 +268,10 @@ export function waitLedger(dir, action, ...args) {
 }
 export class Step {
   constructor(dir) { this.dir = dir; this.id = null; }
-  begin(kind, label) { this.id = waitLedger(this.dir, "begin", kind, label); return this.id; }
+  begin(kind, label, scope = null) {
+    this.id = waitLedger(this.dir, "begin", kind, label, ...(scope ? [JSON.stringify(scope)] : []));
+    return this.id;
+  }
   finish() { if (this.id) waitLedger(this.dir, "finish", this.id); this.id = null; }
   async run(kind, label, fn) { this.begin(kind, label); try { return await fn(); } finally { this.finish(); } }
 }

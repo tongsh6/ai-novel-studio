@@ -2,7 +2,8 @@
 //
 // 真实模型行为不确定：可能不调用工具直接回复、调用一次或多次、ask_author 停等。
 // 驱动只等待「本 turn 的 run 终局」并如实分类，不轮询固定回复文本、不假设调用次数。
-import { frameBody, frameEvent, frameOf } from "./scenario_evidence.mjs";
+import assert from "node:assert/strict";
+import { frameBody, frameEvent, frameOf, requestIdentity, requestReplies } from "./scenario_evidence.mjs";
 
 export const LIVE_RUN_SCHEMA = "b71-live-run/v1";
 
@@ -48,6 +49,101 @@ function wireRunFact(records, identity) {
     }
   }
   return latest;
+}
+
+// Actual author send and its unique ACK are the authority for an observed run.
+export function runWaitIdentity(wire, sent) {
+  const author = frameBody(sent), request = requestIdentity(sent);
+  const replies = requestReplies(wire, request, sent.at);
+  assert(replies.length <= 1, "run_wait_identity_ambiguous_ack");
+  const reply = frameBody(replies[0]);
+  if (!reply) return null;
+  const response = reply.response, state = response?.agent_run_state;
+  const identity = { turnId: author?.turn_id, runId: response?.run_id, topic: request.topic,
+    workId: author?.work_id, sessionId: author?.session_id, since: sent.at,
+    goalVersion: response?.goal_version };
+  assert(frameEvent(sent) === "user_message" && reply.status === "ok" &&
+    [identity.turnId, identity.runId, identity.workId, identity.sessionId].every(nonBlank) &&
+    nonBlank(request.topic) && request.topic.startsWith("workspace:") &&
+    Number.isInteger(identity.goalVersion) && identity.goalVersion > 0 &&
+    response.turn_id === identity.turnId && state?.run_id === identity.runId &&
+    state.parent_turn_ref === identity.turnId && state.workspace_id === request.topic.slice("workspace:".length) &&
+    sameScope(state, identity) && state.goal?.version === identity.goalVersion,
+    "run_wait_identity_mismatch");
+  return identity;
+}
+
+const RUN_MILESTONES = new Set([
+  "goal_understood", "exploration_observed", "judgment_decided", "plan_drafted", "plan_revised",
+  "mission_derived", "preparation_decided", "tool_started", "tool_completed", "artifact_created",
+  "awaiting_author", "run_completed", "run_failed", "run_cancelled",
+]);
+
+function scopedEvent(record, identity) {
+  const event = frameBody(record);
+  return record.direction === "received" && frameOf(record)?.[2] === identity.topic &&
+    frameEvent(record) === "agent_event" && event?.run_ref === identity.runId &&
+    event.run_id === identity.runId && event.workspace_id === identity.topic.slice("workspace:".length) &&
+    sameScope(event, identity) && nonBlank(event.event_id) &&
+    Number.isSafeInteger(event.sequence) && event.sequence > 0 &&
+    (event.payload?.goal_version === undefined || event.payload.goal_version === identity.goalVersion);
+}
+
+function isExecutionProgress(event, chunks) {
+  if (RUN_MILESTONES.has(event.event_type)) return true;
+  const p = event.payload;
+  if (event.event_type !== "provider_progress" || p?.provider_event_type !== "chunk" ||
+      p.output_type !== "text" || ![p.provider_call_ref, p.provider_run_ref].every(nonBlank) ||
+      !Number.isSafeInteger(p.chunk_index) || p.chunk_index <= 0 ||
+      !Number.isSafeInteger(p.accumulated_content_length) || p.accumulated_content_length <= 0 ||
+      !Number.isSafeInteger(p.chunk_content_length) || p.chunk_content_length <= 0) return false;
+  const key = JSON.stringify([p.provider_call_ref, p.provider_run_ref]);
+  const previous = chunks.get(key);
+  if (previous && (p.chunk_index <= previous.chunk_index ||
+      p.accumulated_content_length <= previous.accumulated_content_length)) return false;
+  chunks.set(key, p);
+  return true;
+}
+
+// Progress changes only the silence deadline. A late event cannot repair a gap that already expired.
+// Use the original event time, not the time a duplicate/replay is observed.
+export function runProgressWindow(wire, { identity, startedAt, now, silenceMs, hardDeadline }) {
+  assert([startedAt, now, silenceMs, hardDeadline].every(Number.isSafeInteger) &&
+    now >= startedAt && silenceMs > 0, "invalid_run_wait_clock");
+  if (now >= hardDeadline) throw new Error("turn_total_timeout");
+  const observed = wire.filter(r => Number.isFinite(Date.parse(r.at)) && Date.parse(r.at) <= now);
+  const before = observed.filter(r => Date.parse(r.at) <= startedAt);
+  const sends = before.filter(r => r.direction === "sent" && frameEvent(r) === "user_message" &&
+    r.at === identity?.since && frameBody(r)?.turn_id === identity.turnId);
+  assert(sends.length === 1, "run_wait_identity_send_missing_or_ambiguous");
+  assert.deepEqual(runWaitIdentity(before, sends[0]), identity, "run_wait_identity_mismatch");
+  let sequence = 0, last = startedAt, maxSilence = 0, stopped = false;
+  const chunks = new Map(), progress = [], ids = new Set();
+  for (const r of observed) {
+    if (!scopedEvent(r, identity)) continue;
+    const e = frameBody(r), arrived = Date.parse(r.at), emitted = Date.parse(e.emitted_at);
+    if (e.sequence <= sequence || ids.has(e.event_id) || !Number.isFinite(emitted) ||
+        emitted > arrived || emitted < Date.parse(identity.since)) continue;
+    sequence = e.sequence;
+    ids.add(e.event_id);
+    const eligible = isExecutionProgress(e, chunks);
+    if (stopped || !eligible) continue;
+    const terminal = ["awaiting_author", "run_completed", "run_failed", "run_cancelled"].includes(e.event_type);
+    if (arrived <= startedAt || emitted <= last) {
+      if (terminal) stopped = true;
+      continue;
+    }
+    if (arrived - last >= silenceMs) throw new Error("turn_silence_timeout");
+    maxSilence = Math.max(maxSilence, arrived - last);
+    last = emitted;
+    progress.push({ sequence, event_id: e.event_id, event_type: e.event_type, at: emitted, observed_at: arrived });
+    stopped = terminal;
+  }
+  const silence = now - last;
+  if (silence >= silenceMs) throw new Error("turn_silence_timeout");
+  return { progress, last_progress_at: last, max_silence_ms: Math.max(maxSilence, silence),
+    crossed_original_turn_budget: now - startedAt >= silenceMs, hard_deadline_at: hardDeadline,
+    silence_deadline_at: last + silenceMs };
 }
 
 // 唯一完成组合：业务结果已送达 + 同 run 真实终态。TurnResult 中的状态只作原始业务材料。

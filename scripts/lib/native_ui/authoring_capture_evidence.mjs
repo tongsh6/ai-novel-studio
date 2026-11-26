@@ -409,6 +409,12 @@ export function validatePreregistrationFile(
     assert.equal(scenario.seed?.sha256, shaFile(path.join(ROOT, spec.seed_script)), "seed 字节与冻结 SHA 不符");
     assert.deepEqual(value.budget, spec.budget, `budget 必须绑定 ${spec.budget.author_sends} send/0 retry/${spec.budget.scenario_seconds}秒 owned 执行`);
   }
+  const runWait = value.run_wait_policy;
+  if (runWait !== undefined) {
+    assert(runWait === "run_progress_v1" && owned && !pending && !behavior &&
+      value.budget.author_sends === 1 && value.budget.manual_retries === 0,
+      "run_progress_v1 requires a frozen single-author run and owned budget");
+  }
   return {
     id: value.id,
     sha256: sha256(text),
@@ -418,6 +424,8 @@ export function validatePreregistrationFile(
     author_visible_target: authorVisibleTarget,
     ...(providerStream ? { provider_stream: providerStream } : {}),
     ...(owned ? { slice_id: spec.slice_id, seed: scenario.seed, budget: value.budget } : {}),
+    ...(runWait ? { run_wait_policy: { kind: runWait, silence_ms: value.budget.turn_timeout_ms,
+      total_ms: value.budget.scenario_seconds * 1000 } } : {}),
     ...(runtimeProfile ? { runtime_profile: runtimeProfile } : {}),
     ...(behavior ? { behavior_case_id: spec.case_id, steps } : {}),
     ...(spec?.goal ? { r05_goal: spec.goal } : {}),
@@ -512,6 +520,8 @@ export function readConfig(dir) {
     assert.equal(sealed.message, inputs.discussions[0].text, "作者输入与冻结原文不符");
   }
   delete sealed.scenario_id;
+  delete sealed.run_wait_policy;
+  if (record?.run_wait_policy) sealed.run_wait_policy = record.run_wait_policy;
   delete sealed.r05_goal;
   if (record?.r05_goal) sealed.r05_goal = record.r05_goal;
   if (authorVisibleScenario(record?.scenario_id)) {
