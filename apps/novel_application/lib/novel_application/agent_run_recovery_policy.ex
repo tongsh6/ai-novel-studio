@@ -4,6 +4,98 @@ defmodule NovelApplication.AgentRunRecoveryPolicy do
   Execution ownership and persistence remain with the recovery orchestrator.
   """
 
+  alias NovelApplication.ActionValidator
+  alias NovelCommon.Contracts.AgentEvent
+  alias NovelDomain.AuthorActionInput
+
+  @doc "Budget actions are offered for the actual stopped round, never a consumed counter."
+  def budget_action(run, anchor, mode) when is_integer(anchor) and anchor > 0 do
+    {type, label} = action_names(mode)
+    id = "#{type}:#{run.run_id}:#{anchor}"
+
+    %{
+      action_id: id,
+      action_type: type,
+      label_key: label,
+      source_turn_ref: run.parent_turn_ref,
+      target_ref: run.run_id,
+      enabled: true,
+      idempotency_key: "idem:#{run.parent_turn_ref}:#{id}",
+      trace_ref: "decision_trace:#{run.parent_turn_ref}"
+    }
+  end
+
+  defp action_names(:next_step), do: {"agent_run_budget_next_step", "agentRunBudget.next_step"}
+
+  defp action_names(:remaining_plan),
+    do: {"agent_run_budget_remaining_plan", "agentRunBudget.remaining_plan"}
+
+  defp action_names(:selected_steps),
+    do: {"agent_run_budget_selected_steps", "agentRunBudget.selected_steps"}
+
+  defp action_names({:selected_steps, _refs}), do: action_names(:selected_steps)
+
+  defp action_names({:steps, count}),
+    do: {"agent_run_budget_next_steps_#{count}", "agentRunBudget.next_steps"}
+
+  defp action_names({:single_step, count}),
+    do: {"agent_run_budget_single_step_#{count}", "agentRunBudget.single_step"}
+
+  def budget_action_type?("agent_run_budget_" <> _suffix), do: true
+  def budget_action_type?(_other), do: false
+
+  def budget_mode(%AuthorActionInput{action_type: "agent_run_budget_next_step"}), do: :next_step
+
+  def budget_mode(%AuthorActionInput{action_type: "agent_run_budget_remaining_plan"}),
+    do: :remaining_plan
+
+  def budget_mode(%AuthorActionInput{
+        action_type: "agent_run_budget_selected_steps",
+        payload: payload
+      })
+      when is_map(payload) do
+    case Map.get(payload, "step_refs", Map.get(payload, :step_refs)) do
+      refs when is_list(refs) and refs != [] ->
+        if Enum.all?(refs, &(is_binary(&1) and &1 != "")) and Enum.uniq(refs) == refs,
+          do: {:selected_steps, refs},
+          else: :invalid_recovery_mode
+
+      _ ->
+        :invalid_recovery_mode
+    end
+  end
+
+  def budget_mode(%AuthorActionInput{action_type: "agent_run_budget_next_steps_" <> count}),
+    do: count_mode(:steps, count)
+
+  def budget_mode(%AuthorActionInput{action_type: "agent_run_budget_single_step_" <> count}),
+    do: count_mode(:single_step, count)
+
+  def budget_mode(_input), do: :invalid_recovery_mode
+
+  defp count_mode(kind, count) do
+    case Integer.parse(count) do
+      {number, ""} when number > 0 -> {kind, number}
+      _ -> :invalid_recovery_mode
+    end
+  end
+
+  @doc "The live owner's actual offered decision surface and stopped round authorize continuation."
+  def validate_budget_action(state, input, mode) do
+    with {"stopped", anchor} <- AgentEvent.latest_round(state.events),
+         expected <- budget_action(state.run, anchor, mode),
+         true <- input.action_id == expected.action_id,
+         true <- input.idempotency_key == expected.idempotency_key,
+         true <-
+           input.source_turn_ref == expected.source_turn_ref and
+             input.target_ref == expected.target_ref,
+         :ok <- ActionValidator.validate(input, state.final_turn_result) do
+      :ok
+    else
+      _ -> {:error, :stale_budget_action}
+    end
+  end
+
   @doc "The author continuation descriptor supplies the receipt and committed event, not execution authority."
   def continuation(mode) do
     {summary, reasons, count, payload} =

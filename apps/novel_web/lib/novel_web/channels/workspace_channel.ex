@@ -1622,24 +1622,20 @@ defmodule NovelWeb.WorkspaceChannel do
     handle_dialogue_gateway_action(socket, action_input, source_turn_result)
   end
 
-  defp handle_author_budget_action(socket, action_input, source_turn_result) do
-    source_turn_result = scope_source_turn_result(socket, source_turn_result)
+  defp handle_author_budget_action(socket, action_input, _source_turn_result) do
+    case AgentRunService.author_budget_action(
+           action_input.target_ref,
+           socket.assigns[:work_id],
+           socket.assigns[:session_id],
+           action_input
+         ) do
+      {:ok, result} ->
+        broadcast!(socket, "action_result", result)
+        log_author_action_done(socket, action_input, result)
 
-    with :ok <- NovelApplication.ActionValidator.validate(action_input, source_turn_result),
-         {:ok, run_id} <- budget_recovery_run_id(action_input, source_turn_result),
-         {:ok, result} <-
-           AgentRunService.author_budget_action(
-             run_id,
-             socket.assigns[:work_id],
-             socket.assigns[:session_id],
-             budget_recovery_mode(action_input)
-           ) do
-      result = Map.put(result, :status, "running")
-      socket = remember_action_result(socket, action_input, result)
-      broadcast!(socket, "action_result", result)
-      log_author_action_done(socket, action_input, result)
-      {:reply, {:ok, %{received: true, action_status: "running", run_id: run_id}}, socket}
-    else
+        {:reply, {:ok, author_action_ack(result, duplicate: Map.get(result, :duplicate, false))},
+         socket}
+
       {:error, reason} ->
         LogEmit.emit(:channel, :author_action, :error, %{
           work_id: socket.assigns[:work_id],
@@ -1652,59 +1648,6 @@ defmodule NovelWeb.WorkspaceChannel do
         })
 
         {:reply, {:error, %{reason: error_reason(reason)}}, socket}
-    end
-  end
-
-  defp budget_recovery_run_id(
-         %AuthorActionInput{target_ref: run_id},
-         source_turn_result
-       ) do
-    if is_binary(run_id) and run_id == budget_source_run_id(source_turn_result) do
-      {:ok, run_id}
-    else
-      {:error, :run_scope_mismatch}
-    end
-  end
-
-  defp budget_source_run_id(source_turn_result) when is_map(source_turn_result) do
-    case Map.get(source_turn_result, :agent_run) || Map.get(source_turn_result, "agent_run") do
-      run when is_map(run) -> Map.get(run, :run_id) || Map.get(run, "run_id")
-      _ -> nil
-    end
-  end
-
-  defp budget_source_run_id(_source_turn_result), do: nil
-
-  defp budget_recovery_mode(%AuthorActionInput{action_type: "agent_run_budget_next_step"}),
-    do: :next_step
-
-  defp budget_recovery_mode(%AuthorActionInput{action_type: "agent_run_budget_remaining_plan"}),
-    do: :remaining_plan
-
-  defp budget_recovery_mode(%AuthorActionInput{
-         action_type: "agent_run_budget_selected_steps",
-         payload: payload
-       }) do
-    refs = payload["step_refs"] || payload[:step_refs]
-    refs = if is_list(refs), do: Enum.map(refs, &to_string/1), else: []
-    if refs == [], do: {:error, :step_selection_invalid}, else: {:selected_steps, refs}
-  end
-
-  defp budget_recovery_mode(%AuthorActionInput{
-         action_type: "agent_run_budget_next_steps_" <> count
-       }) do
-    case Integer.parse(count) do
-      {value, ""} when value > 0 -> {:steps, value}
-      _ -> :invalid_recovery_mode
-    end
-  end
-
-  defp budget_recovery_mode(%AuthorActionInput{
-         action_type: "agent_run_budget_single_step_" <> count
-       }) do
-    case Integer.parse(count) do
-      {value, ""} when value > 0 -> {:single_step, value}
-      _ -> :invalid_recovery_mode
     end
   end
 
@@ -2447,11 +2390,15 @@ defmodule NovelWeb.WorkspaceChannel do
         {:conflict, entry}
 
       :miss ->
-        NovelApplication.ActionIdempotencyLedger.lookup(
-          socket.assigns[:action_idempotency_ledger],
-          action_input,
-          scope
-        )
+        if NovelApplication.AgentRunRecoveryPolicy.budget_action_type?(action_input.action_type) do
+          :miss
+        else
+          NovelApplication.ActionIdempotencyLedger.lookup(
+            socket.assigns[:action_idempotency_ledger],
+            action_input,
+            scope
+          )
+        end
 
       {:error, _reason} = error ->
         error

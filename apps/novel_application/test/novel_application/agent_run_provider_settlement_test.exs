@@ -265,12 +265,7 @@ defmodule NovelApplication.AgentRunProviderSettlementTest do
     assert stopped.provider_usage == %{consumed: 0, reserved: 1, available: 0}
 
     assert {:ok, %{budget: budget}} =
-             AgentRunService.author_budget_action(
-               run.run_id,
-               run.work_id,
-               run.session_id,
-               :next_step
-             )
+             NovelApplication.TestAgenticLoopFixtures.continue_budget(run, :next_step)
 
     # The existing next-step grant covers three more calls, not three including the old reservation.
     assert budget.max_provider_calls == 4
@@ -334,12 +329,7 @@ defmodule NovelApplication.AgentRunProviderSettlementTest do
       assert state.run.consumed_budget.tool_calls == 0
 
       assert {:ok, %{budget: budget}} =
-               AgentRunService.author_budget_action(
-                 run.run_id,
-                 run.work_id,
-                 run.session_id,
-                 mode
-               )
+               NovelApplication.TestAgenticLoopFixtures.continue_budget(run, mode)
 
       assert budget.max_tool_calls == 4
     end

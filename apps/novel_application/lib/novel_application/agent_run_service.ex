@@ -722,44 +722,42 @@ defmodule NovelApplication.AgentRunService do
           String.t(),
           String.t(),
           String.t(),
-          :next_step | :remaining_plan | {:steps, pos_integer()}
-        ) :: {:ok, map()} | {:error, term()}
-  def author_budget_action(run_id, work_id, session_id, mode) do
-    if valid_recovery_mode?(mode) do
-      do_author_budget_action(run_id, work_id, session_id, mode)
+          NovelDomain.AuthorActionInput.t()
+        ) ::
+          {:ok, map()} | {:error, term()}
+  def author_budget_action(run_id, work_id, session_id, %NovelDomain.AuthorActionInput{} = input) do
+    scope = %{work_id: work_id, session_id: session_id}
+
+    if input.target_ref == run_id and
+         NovelApplication.AgentRunRecoveryPolicy.budget_action_type?(input.action_type) do
+      case budget_action_receipt(input, scope) do
+        :miss -> do_author_budget_action(run_id, input, scope)
+        other -> other
+      end
     else
       {:error, :invalid_recovery_mode}
     end
   end
 
-  defp do_author_budget_action(run_id, work_id, session_id, mode) do
-    case lookup(run_id) do
-      {:ok, pid} ->
-        case AgentRunServer.state(pid) do
-          %{run: %{work_id: ^work_id, session_id: ^session_id}} ->
-            AgentRunServer.author_budget_action(pid, mode)
+  defp budget_action_receipt(input, scope) do
+    case NovelApplication.ActionIdempotencyService.lookup(input, scope) do
+      {:duplicate, entry} -> {:ok, Map.put(entry.result, :duplicate, true)}
+      {:conflict, _} -> {:error, :idempotency_payload_conflict}
+      other -> other
+    end
+  end
 
-          %{run: _run} ->
-            {:error, :run_scope_mismatch}
-
-          _ ->
-            {:error, :not_found}
-        end
-
-      error ->
-        error
+  defp do_author_budget_action(run_id, input, scope) do
+    with {:ok, pid} <- lookup(run_id) do
+      case AgentRunServer.author_budget_action(pid, input, scope) do
+        {:ok, %{duplicate: true}} -> budget_action_receipt(input, scope)
+        other -> other
+      end
     end
   catch
     :exit, {:timeout, _call} -> {:error, :budget_action_timeout}
     :exit, reason -> {:error, {:budget_action_call_exit, reason}}
   end
-
-  defp valid_recovery_mode?(:next_step), do: true
-  defp valid_recovery_mode?(:remaining_plan), do: true
-  defp valid_recovery_mode?({:steps, count}), do: is_integer(count) and count > 0
-  defp valid_recovery_mode?({:single_step, count}), do: is_integer(count) and count > 0
-  defp valid_recovery_mode?({:selected_steps, refs}), do: is_list(refs) and refs != []
-  defp valid_recovery_mode?(_mode), do: false
 
   @doc """
   作者已在采纳边界处理了本 run 的某个候选（accept 采纳）——通知 run 观察该作者

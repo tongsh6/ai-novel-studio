@@ -1,6 +1,6 @@
 # B91 · Agent 多轮多步执行、反馈纠错与统一预算
 
-**状态**：**doing（2026-11-26；CP0、CP1a、CP1b、CP1c 机制验收通过，见 §12.9–§12.17；CP2 进行中（目标版本、轮步归属、异常终止、离线/live 恢复及作者续行事务阶段性实现见 §13.1–§13.5）；CP3 真实模型及 B91 完整 DoD 未签收）**。按 [B87 §36](B87-model-interaction-request-projection.md#36-作者确认提前-b912026-11-26) 优先于 R17 缺证回验及 [B90](B90-application-formatting-capability.md)；唯一执行状态源为本文件，[NEXT](../NEXT.md) 只记录排期。旧失败与原 DoD 保持。
+**状态**：**doing（2026-11-26；CP0、CP1a、CP1b、CP1c 机制验收通过，见 §12.9–§12.17；CP2 进行中（目标版本、轮步归属、异常终止、离线/live 恢复、作者续行事务及跨轮预算授权阶段性实现见 §13.1–§13.6）；CP3 真实模型及 B91 完整 DoD 未签收）**。按 [B87 §36](B87-model-interaction-request-projection.md#36-作者确认提前-b912026-11-26) 优先于 R17 缺证回验及 [B90](B90-application-formatting-capability.md)；唯一执行状态源为本文件，[NEXT](../NEXT.md) 只记录排期。旧失败与原 DoD 保持。
 
 ## 1. 来源与作者效果
 
@@ -383,3 +383,17 @@ CP1a 限定机制验收通过：root-native-02 原生 16/16、driver/runner/bind
 - 答复复用现 AuthorQuestionRepo.answer 原事务与幂等回执，snapshot 必须使用已 staged 的 next.run 而非改向前的停等 run，独立观察实际事务返回且尚未下一 worker 的 DB 状态/phase/checkpoint/消费。stale_waiting 共享既有最新 awaiting_author 原因，旧问题保持原身份、原文、已提交历史与 runtime_live 真值，但新答复动作不可用、未受理请求拒绝；已受理回执不因此失效。预算模式展示/回执描述与 grant label 归 AgentRunRecoveryPolicy，删除重复 label；steer grant done 诊断只在已提交事件发布时记录。
 - 专项 `author-transition-green.log` 79/79；`author-transition-confirm.log` 81/81；`author-transition-final.log` 104/104（含真实 SQLite、回执、预算、暂停恢复、问题答复、Channel）；compile warnings-as-errors、Credo strict、module-size、diff-check 通过。最终 `mix-check-final.log` 3956/3956、ADR33/33、I-CACHE 通过；实现提交 `527e747a`，本增量 scope 工程绑定 `artifacts/slice-verify/task-completion-20261126T104027Z-97100/manifest.json` completed，独立 `task_done_check.mjs --manifest` 核验通过。全量静态扫描20 pass/1 fail/0 skip，7 项既有发现、touched=0（Gitleaks 5 误报、1 ProjectGod 历史 accepted_risk；Semgrep 1 既有误报），沿原处置，不改安全规则。Hex audit 返回 No vulnerabilities found，但远程公告库更新 HTTP/2 framing 错误，不能证明库最新；提交时仍有既有 lefthook 配置缺失提示，工程检查已独立执行。本批未运行真实 Tauri/实模，不代签 CP2/CP3/B91 完整 DoD。
 - 剩余：产品预算动作与其当时可见的具体停等轮/授权来源的绑定及跨轮重传独立核定（本批仅证明事务/当前状态，不宣称历史卡片防重完整）；适用 durable 继续执行剩余消费者；逐轮模型逻辑步、实际尝试、工具与执行单位从已有 Provider/AgentEvent 事实派生，迁 UI/Why/Replay。按确证依赖优先返回 B87 R17/R08，不扩大 B77/B89/B50。
+
+### 13.6 跨轮预算授权与原子受理回执（2026-11-26，阶段性实现）
+
+- 实际基线 `e86484ca` clean/ahead27；修改前封存 `artifacts/slice-verify/b91-cp2-budget-binding-20261126/scope.json`。真实 Channel/Server/SQLite 独立红测 `budget-binding-red.log` 1/1 失败：实际工具容量准入拒绝导致连续两次零执行单位停等，旧动作身份完全相同，第二轮合法授权与旧重传不可区分。
+- 原预算动作身份迁移至 run_id + 已有真实 round start event sequence + action type，保留现 AuthorActionInput 契约。动作必须来自当前 Server 的已交付决策面、当前已停止轮和真实作用域，完整身份严格匹配；拒绝旧轮未受理动作与伪造身份。现标准/选步/单步模式只由合法作者动作内部派生，删除裸模式公开入口、Channel 重复解析及该动作的本地幂等回退；不引入兼容入口、新表或第二套账本。
+- 复用 ActionIdempotencyLedger 完整语义摘要、AuthorActionReceiptRepo 严格插入及 §13.5 作者续行事务。receipt、grant、实际新轮开始事件、run/checkpoint 共同提交，事件 refs 指向实际 receipt，payload 保存来源轮与作者动作引用。受理失败不发成功、不启动新轮；同身份同语义重复返回原 receipt 并投影当前实际 run 状态，不把旧授权当本轮授权；异语义拒绝，重连/两个连接并发仍仅一次。Same-run receipt 按实际 budget_expanded 绑定核验，不假设原 Run 是由此次作者动作创建的 child。
+- `budget-binding-green.log` 应用83/83、Web3/3；`budget-receipt-confirm.log` 15/15，扩充真实 Channel 反例覆盖 receipt SQL 拒写、旧未受理动作、异 payload、重连回执及双连接竞争，三轮零单位的实际资源累积与2条回执/3个轮开始一一对应。原选步事务反例迁为真实可见选项（单步选2、选步有多个剩余步骤），保留失败回滚与完成/停等断言。最终 `mix-check-final.log` 3957/3957（Application1837、Web199）、ADR33/33、I-CACHE；compile warnings-as-errors、Credo strict、module-size、diff-check、next-task-check 均通过。独立全树 `static-scan-inventory.log`（`TASK_DONE_CHECK_PURPOSE=whole-tree-inventory bash scripts/ai_static_scan.sh --top 10`）退出0，20 pass/1 fail/0 skip，7项既有发现、touched=0（Gitleaks 5误报、1 ProjectGod 历史 accepted_risk，Semgrep 1既有误报），未调整检测规则；Hex audit 本次未报漏洞。独立全树盘点不构成任务门禁完成证据。
+- 本增量任务级门禁尚未完成：`task-completion-20261126T105326Z-1386/failure.json` 保存 `execution_not_completed`，原因是 Channel 变更要求显式原生 UI slice。核定直接相关现有场景 `agentic-loop-budget-deviation-replan`，已有外部 Playwright 驱动及原生 verifier 声明，但未找到匹配的原生 AX/CGEvent driver/runner 编排；旧 2026-10-21 Tauri 证据既非本次 scope 也不可补绑定。下一步复用现 native UI driver/wait/evidence 公共组件补齐该场景真实预算选择与同 run 续行原生验收，实际执行前绑定当前源码，完成 task_done；不借无关场景或改门禁代签。本批保留12文件 WIP、HEAD `e86484ca`，未提交/推送；不标记 CP2 或 CP3 完成。
+- 后续：适用 durable 继续执行边界核定；真实 Provider/AgentEvent 逐轮统计及 UI/Why/Replay 迁移、原 CP2/CP3 原生/实模验收；按实际依赖恢复 B87 R17/R08，不扩大任务。
+
+### 13.7 D5 原生预算选择验收（§13.6 同一 scope，阶段性记录）
+
+- 沿原 `agentic-loop-budget-deviation-replan` 输入及判据，复用现 NativeScenarioHarness、transport、SQLite 与 task_done 执行绑定。未新增产品入口或测试模式。native-01 实际 AX toggle 为 AXCheckBox，修驱动定位；native-02 原输入被确定性替身单角色分支截获，先补 canonical 红测 `d5-fixture-red.log`，只调整 test/support 复用既有复合计划判定和 native plan 响应；首次回归暴露 helper 命名冲突，修正后 `d5-fixture-confirm.log` 112/112。
+- native-03 完成真实界面一步约束、选择 outline/prose 两步、授权回执、同 run 继续、下一停等与大纲采纳。独立核验 12/14：原生采纳操作绑定真实 child 卡片而聚合 checkpoint 同时展示同 artifact；核验应精确关联原始 offer、checkpoint 的同 artifact/trace、实际采纳回执和已持久效果。旧 D5 禁止授权前工具执行，不禁止授权后两项获准工具；按实际日志时序、scope、child turn、工具名核验。保留前三批失败原件。新增核验正反例，不用旧证据改判，需以新绑定实际执行复验。

@@ -731,6 +731,11 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
       plan_exhaust_plan_verdict?(prompt) ->
         plan_exhaust_judgment_result(material, ir)
 
+      explicit_compound_plan?(input, prompt) ->
+        "judgment_plan_v1"
+        |> agent_plan_draft_packet_for_fixture(prompt)
+        |> native_plan_draft_result()
+
       chapter_directory_request?(prompt) ->
         judgment_explore_decision_result(material, %{
           "tool" => "archive_read",
@@ -889,9 +894,18 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
 
   defp plan_protocol_judgment(input) do
     stage = if plan_protocol_mode(input) == "先核对再补齐计划", do: :short, else: :complete
-    packet = plan_protocol_packet(stage)
-    Result.new("", nil, tool_calls: [agent_plan_tool_call("agent_plan_draft", packet)])
+    stage |> plan_protocol_packet() |> native_plan_draft_result()
   end
+
+  # 明确复合计划使用既有多阶段裁决；不能被某个单领域的 fixture 抢占。
+  defp explicit_compound_plan?(input, prompt) do
+    String.contains?(input, "计划") and multi_stage_plan_text?(String.downcase(input)) and
+      not registration_or_candidate_handling_request?(prompt) and
+      match?({"plan", nil, false}, judgment_verdict(prompt, prompt))
+  end
+
+  defp native_plan_draft_result(packet, usage \\ nil),
+    do: Result.new("", usage, tool_calls: [agent_plan_tool_call("agent_plan_draft", packet)])
 
   defp plan_protocol_packet(stage) do
     context =
@@ -1782,9 +1796,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     packet = agent_plan_draft_packet(prompt)
     reasoning = Map.fetch!(packet, :reasoning)
 
-    Result.new("", usage_for(prompt, reasoning),
-      tool_calls: [agent_plan_tool_call("agent_plan_draft", packet)]
-    )
+    native_plan_draft_result(packet, usage_for(prompt, reasoning))
   end
 
   defp agent_plan_revision_result(prompt) do

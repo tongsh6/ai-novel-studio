@@ -84,15 +84,22 @@ defmodule NovelApplication.AgentRunExecutionUnitsTest do
     refute_receive {:executed, _}, 30
   end
 
-  for mode <- [:next_step, {:selected_steps, ["b"]}, {:single_step, 1}] do
+  for {mode, plan, expected, terminal} <- [
+        {:next_step, ["a", "b"], ["b"], :run_completed},
+        {{:selected_steps, ["b", "c"]}, ["a", "b", "c"], ["b", "c"], :run_completed},
+        {{:single_step, 2}, ["a", "b", "c"], ["c"], :awaiting_author}
+      ] do
     test "author budget transition rolls back on round commit failure: #{inspect(mode)}", %{
       run: run
     } do
-      run = with_plan(run, ["a", "b"], 1)
+      plan = unquote(plan)
+      expected = unquote(expected)
+      terminal = unquote(terminal)
+      run = with_plan(run, plan, 1)
       start_run(run, navigation_planner(self()), :durable)
       assert_receive {:executed, "a"}, 2_000
       assert_receive {:run_event, :awaiting_author, _}, 2_000
-      assert_checkpoint(run, 1, ["b"])
+      assert_checkpoint(run, 1, tl(plan))
       assert {:ok, before} = AgentRunService.state(run.run_id)
       persisted = AgentRunLog.get_run(run.run_id)
       task = LongRunTaskLog.get(before.run.long_run_task_ref)
@@ -119,10 +126,10 @@ defmodule NovelApplication.AgentRunExecutionUnitsTest do
       end
 
       assert {:ok, _} = recover(run, unquote(Macro.escape(mode)))
-      assert_receive {:executed, "b"}, 2_000
-      assert_receive {:run_event, :run_completed, _}, 2_000
+      for step <- expected, do: assert_receive({:executed, ^step}, 2_000)
+      assert_receive {:run_event, ^terminal, _}, 2_000
       assert {:ok, final} = AgentRunService.state(run.run_id)
-      assert final.run.consumed_budget.execution_steps == 2
+      assert final.run.consumed_budget.execution_steps == 1 + length(expected)
 
       assert Enum.count(
                AgentRunLog.list_events(run.run_id),
@@ -305,7 +312,13 @@ defmodule NovelApplication.AgentRunExecutionUnitsTest do
     assert LongRunTaskLog.get(task.id).checkpoint_data["stale_reason"] == "goal_version_mismatch"
     assert owner.run.consumed_budget == before.run.consumed_budget
     assert is_nil(owner.final_turn_result)
-    assert {:error, :stale_recovery_requires_direction} = recover(run, :next_step)
+
+    input =
+      NovelApplication.TestAgenticLoopFixtures.budget_input(before.final_turn_result, :next_step)
+
+    assert {:error, :stale_recovery_requires_direction} =
+             AgentRunService.author_budget_action(run.run_id, run.work_id, run.session_id, input)
+
     refute_receive {:executed, "b"}, 30
   end
 
@@ -490,7 +503,7 @@ defmodule NovelApplication.AgentRunExecutionUnitsTest do
   end
 
   defp recover(run, mode),
-    do: AgentRunService.author_budget_action(run.run_id, run.work_id, run.session_id, mode)
+    do: NovelApplication.TestAgenticLoopFixtures.continue_budget(run, mode)
 
   defp assert_checkpoint(run, consumed, remaining) do
     assert {:ok, state} = AgentRunService.state(run.run_id)

@@ -150,34 +150,15 @@ defmodule NovelApplication.AgentRunServer do
   def submit_author_question_reply(server, request, submission_id, timeout \\ 5_000),
     do: GenServer.call(server, {:author_question_reply, request, submission_id}, timeout)
 
-  @spec author_budget_action(GenServer.server(), recovery_mode(), timeout()) ::
-          {:ok, map()}
-          | {:error,
-             :not_awaiting_author
-             | :budget_not_exhausted
-             | :hard_cap_reached
-             | :invalid_recovery_mode}
-  def author_budget_action(server, mode, timeout \\ 5_000),
-    do: GenServer.call(server, {:author_budget_action, mode}, timeout)
-
-  @doc false
-  # 外部动作模式 → 内部 recovery_mode()；非法值收敛为 :invalid_recovery_mode。
-  # 公开（非 defp）是因为 dialyzer 只在 public contract 上引用 spec：handle_call 的
-  # GenServer 消息参数类型为 term()，经此归一化后才能让 tuple 分支按真实域参与分析。
-  @spec normalize_recovery_mode(term()) :: recovery_mode() | :invalid_recovery_mode
-  def normalize_recovery_mode(:next_step), do: :next_step
-  def normalize_recovery_mode(:remaining_plan), do: :remaining_plan
-
-  def normalize_recovery_mode({:steps, count}) when is_integer(count) and count > 0,
-    do: {:steps, count}
-
-  def normalize_recovery_mode({:single_step, count}) when is_integer(count) and count > 0,
-    do: {:single_step, count}
-
-  def normalize_recovery_mode({:selected_steps, refs}) when is_list(refs) and refs != [],
-    do: {:selected_steps, refs}
-
-  def normalize_recovery_mode(_mode), do: :invalid_recovery_mode
+  @spec author_budget_action(
+          GenServer.server(),
+          NovelDomain.AuthorActionInput.t(),
+          map(),
+          timeout()
+        ) ::
+          {:ok, map()} | {:error, term()}
+  def author_budget_action(server, input, scope, timeout \\ 5_000),
+    do: GenServer.call(server, {:author_budget_action, input, scope}, timeout)
 
   @spec state(GenServer.server(), timeout()) :: map()
   def state(server, timeout \\ 5_000), do: GenServer.call(server, :state, timeout)
@@ -495,8 +476,24 @@ defmodule NovelApplication.AgentRunServer do
     end
   end
 
-  def handle_call({:author_budget_action, raw_mode}, _from, state) do
-    mode = normalize_recovery_mode(raw_mode)
+  def handle_call(
+        {:author_budget_action, %NovelDomain.AuthorActionInput{target_ref: run_id} = input,
+         %{work_id: work, session_id: session} = scope},
+        _from,
+        %{run: %{run_id: run_id, work_id: work, session_id: session}} = state
+      ) do
+    case NovelApplication.ActionIdempotencyService.budget_receipt(input, scope) do
+      {:ok, receipt} -> {:reply, {:ok, %{receipt_id: receipt.id, duplicate: true}}, state}
+      {:error, _} = error -> {:reply, error, state}
+      :miss -> authorize_budget_action(state, input)
+    end
+  end
+
+  def handle_call({:author_budget_action, _input, _scope}, _from, state),
+    do: {:reply, {:error, :run_scope_mismatch}, state}
+
+  defp authorize_budget_action(state, input) do
+    mode = AgentRunRecoveryPolicy.budget_mode(input)
 
     cond do
       mode == :invalid_recovery_mode ->
@@ -511,20 +508,21 @@ defmodule NovelApplication.AgentRunServer do
       not budget_recovery_checkpoint?(state) and not scope_checkpoint?(state) ->
         {:reply, {:error, :budget_not_exhausted}, state}
 
-      match?({:selected_steps, _}, mode) ->
-        {:selected_steps, refs} = mode
-        selected_steps_recovery(state, refs)
-
-      match?({:single_step, _}, mode) ->
-        {:single_step, index} = mode
-        single_step_recovery(state, index)
-
       true ->
-        expand_standard_recovery(state, mode)
+        case AgentRunRecoveryPolicy.validate_budget_action(state, input, mode) do
+          :ok -> execute_budget_action(state, mode, input)
+          {:error, _} = error -> {:reply, error, state}
+        end
     end
   end
 
-  defp expand_standard_recovery(state, mode) do
+  defp execute_budget_action(state, {:selected_steps, refs}, input),
+    do: selected_steps_recovery(state, refs, input)
+
+  defp execute_budget_action(state, {:single_step, index}, input),
+    do: single_step_recovery(state, index, input)
+
+  defp execute_budget_action(state, mode, input) do
     plan_steps = remaining_plan_steps(state)
 
     case AgentRunBudget.authorized_expand(state.run, plan_steps, mode, required_tool_calls(state)) do
@@ -534,7 +532,7 @@ defmodule NovelApplication.AgentRunServer do
       {:ok, budget} ->
         next = %{state | run: %{state.run | budget: budget}}
 
-        continue_with_budget(state, next, AgentRunRecoveryPolicy.continuation(mode))
+        continue_with_budget(state, next, AgentRunRecoveryPolicy.continuation(mode), input)
     end
   end
 
@@ -2632,7 +2630,7 @@ defmodule NovelApplication.AgentRunServer do
       status: "awaiting_author",
       next_action: "author_budget_recovery",
       plan_step_selection: remaining_step_options(remaining),
-      available_actions: budget_recovery_actions(run, remaining, required_tools),
+      available_actions: budget_recovery_actions(state, remaining, required_tools),
       trace_summary: %{
         decision_type: :plan_budget_shortfall,
         plan_step_count: length(plan_steps),
@@ -2647,14 +2645,17 @@ defmodule NovelApplication.AgentRunServer do
     }
   end
 
-  defp budget_recovery_actions(run, plan_steps, required_tools) do
+  defp budget_recovery_actions(state, plan_steps, required_tools) do
+    run = state.run
+    anchor = AgentEvent.round_start_sequence(state.events)
+
     case AgentRunBudget.provider_usage(run.run_id, run.budget) do
       {:ok, usage} ->
         pending = length(plan_steps)
 
         selection_actions =
           if pending > 1 and selectable_recovery?(run, usage, plan_steps, required_tools),
-            do: [budget_selection_action(run)],
+            do: [:selected_steps],
             else: []
 
         expansion_actions =
@@ -2665,7 +2666,10 @@ defmodule NovelApplication.AgentRunServer do
             &authorized_recovery_action(run, usage, plan_steps, &1, required_tools)
           )
 
-        selection_actions ++ expansion_actions
+        Enum.map(
+          selection_actions ++ expansion_actions,
+          &AgentRunRecoveryPolicy.budget_action(run, anchor, &1)
+        )
 
       {:error, _reason} ->
         []
@@ -2708,7 +2712,7 @@ defmodule NovelApplication.AgentRunServer do
            grant_mode,
            demand
          ) do
-      {:ok, _budget} -> [budget_recovery_action(run, mode)]
+      {:ok, _budget} -> [mode]
       {:error, _reason} -> []
     end
   end
@@ -2748,38 +2752,7 @@ defmodule NovelApplication.AgentRunServer do
       state.final_turn_result |> meta_value(:trace_summary) |> meta_value(:required_tool_calls) ||
         0
 
-  defp budget_selection_action(run) do
-    %{
-      action_id: "agent_run_budget_selected_steps:#{run.run_id}:#{run.consumed_budget.steps}",
-      action_type: "agent_run_budget_selected_steps",
-      label_key: "agentRunBudget.selected_steps",
-      source_turn_ref: run.parent_turn_ref,
-      target_ref: run.run_id,
-      enabled: true,
-      idempotency_key:
-        "idem:#{run.parent_turn_ref}:agent_run_budget_selected_steps:#{run.run_id}:#{run.consumed_budget.steps}",
-      trace_ref: "decision_trace:#{run.parent_turn_ref}"
-    }
-  end
-
-  defp budget_recovery_action(run, mode) do
-    {suffix, label_key} = recovery_action_names(mode)
-    key = "agent_run_budget_#{suffix}"
-
-    %{
-      action_id: "#{key}:#{run.run_id}:#{run.consumed_budget.steps}",
-      action_type: key,
-      label_key: label_key,
-      source_turn_ref: run.parent_turn_ref,
-      target_ref: run.run_id,
-      enabled: true,
-      idempotency_key:
-        "idem:#{run.parent_turn_ref}:#{key}:#{run.run_id}:#{run.consumed_budget.steps}",
-      trace_ref: "decision_trace:#{run.parent_turn_ref}"
-    }
-  end
-
-  defp selected_steps_recovery(state, refs) when is_list(refs) do
+  defp selected_steps_recovery(state, refs, input) when is_list(refs) do
     remaining = remaining_plan_steps(state)
     wanted = MapSet.new(Enum.map(refs, &to_string/1))
     selected = Enum.filter(remaining, &MapSet.member?(wanted, plan_step_ref(&1)))
@@ -2797,7 +2770,8 @@ defmodule NovelApplication.AgentRunServer do
         selected,
         remaining_steps,
         "selected_steps",
-        length(selected)
+        length(selected),
+        input
       )
     end
   end
@@ -2815,7 +2789,7 @@ defmodule NovelApplication.AgentRunServer do
     Enum.reject(plan_steps, &MapSet.member?(selected, plan_step_ref(&1)))
   end
 
-  defp apply_selection_recovery(state, selected_steps, remaining_steps, mode, step_count) do
+  defp apply_selection_recovery(state, selected_steps, remaining_steps, mode, step_count, input) do
     required_tools =
       selected_tool_demand(
         remaining_plan_steps(state),
@@ -2845,12 +2819,19 @@ defmodule NovelApplication.AgentRunServer do
               |> Map.put(:selection_scope, %{remaining_steps: remaining_steps})
         }
 
-        continue_with_budget(state, next, AgentRunRecoveryPolicy.selection(mode, step_count))
+        continue_with_budget(
+          state,
+          next,
+          AgentRunRecoveryPolicy.selection(mode, step_count),
+          input
+        )
     end
   end
 
-  defp continue_with_budget(state, next, action) do
+  defp continue_with_budget(state, next, action, input) do
     budget = next.run.budget
+    receipt_id = Ecto.UUID.generate()
+    source_round = AgentEvent.round_start_sequence(state.events)
 
     next =
       %{next | defer_delivery: true, final_turn_result: nil}
@@ -2861,30 +2842,45 @@ defmodule NovelApplication.AgentRunServer do
         :budget_expanded,
         action.summary,
         ["author_budget_expanded" | action.reasons],
-        [],
-        Map.put(action.payload, :budget, budget)
+        [receipt_id],
+        Map.merge(action.payload, %{
+          budget: budget,
+          author_action_ref: input.action_id,
+          source_round_start_sequence: source_round
+        })
       )
 
-    reply =
-      {:ok,
-       %{
-         run_id: next.run.run_id,
-         mode: action.label,
-         step_count: action.step_count,
-         status: "running",
-         budget: budget
-       }}
+    result = %{
+      run_id: next.run.run_id,
+      mode: action.label,
+      step_count: action.step_count,
+      status: "running",
+      budget: budget,
+      receipt_id: receipt_id,
+      source_round_start_sequence: source_round,
+      round_start_sequence: next.event_sequence
+    }
 
-    commit_author_reply(state, {:reply, reply, next, {:continue, :run_next_step}})
+    commit_author_reply(state, {:reply, {:ok, result}, next, {:continue, :run_next_step}}, fn ->
+      NovelApplication.ActionIdempotencyService.record_budget_receipt(input, next.run, result)
+    end)
   end
 
-  defp single_step_recovery(state, index) do
+  defp single_step_recovery(state, index, input) do
     remaining = remaining_plan_steps(state)
 
     case single_step_selection(remaining, index) do
       [_ | _] = selected ->
         rest = remaining_steps_after(remaining, selected)
-        apply_selection_recovery(state, selected, rest, {:single_step, index}, length(selected))
+
+        apply_selection_recovery(
+          state,
+          selected,
+          rest,
+          {:single_step, index},
+          length(selected),
+          input
+        )
 
       _ ->
         {:reply, {:error, :step_index_out_of_range}, state}
@@ -2916,19 +2912,6 @@ defmodule NovelApplication.AgentRunServer do
       |> Map.put(:version, version)
 
     %{run | plan: plan, plan_version: version}
-  end
-
-  defp recovery_action_names(:next_step), do: {"next_step", "agentRunBudget.next_step"}
-
-  defp recovery_action_names(:remaining_plan),
-    do: {"remaining_plan", "agentRunBudget.remaining_plan"}
-
-  defp recovery_action_names({:steps, count}) do
-    {"next_steps_#{count}", "agentRunBudget.next_steps"}
-  end
-
-  defp recovery_action_names({:single_step, count}) do
-    {"single_step_#{count}", "agentRunBudget.single_step"}
   end
 
   defp budget_recovery_checkpoint?(state) do

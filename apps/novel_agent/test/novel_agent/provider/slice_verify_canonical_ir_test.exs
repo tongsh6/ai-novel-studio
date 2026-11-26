@@ -149,6 +149,22 @@ defmodule NovelAgent.Provider.SliceVerifyCanonicalFullReadTest do
     end
   end
 
+  test "明确的复合创作计划不会被单角色设计替身抢占" do
+    for input <- [
+          "设计角色、大纲和正文改写计划，测试预算余量不足",
+          "请制定逐步执行的计划：先梳理大纲，再重写正文，最后更新角色档案。"
+        ] do
+      assert {:ok, result} =
+               SliceVerify.complete(nil, nil, judgment_request(input), %InferenceParams{})
+
+      assert [%{"name" => "agent_plan_draft", "arguments" => args}] = result.tool_calls
+      args = args |> Jason.encode!() |> Jason.decode!()
+
+      assert Enum.map(args["plan"]["steps"], & &1["target_tool_ref"]) ==
+               ["context_assemble", "plot_outline", "prose_writing", "character_evolution"]
+    end
+  end
+
   @tag :r05_response_protocol
   test "判断执行、登记与能力缺口只在同响应 content 交付作者说明" do
     for {input, expected} <- [

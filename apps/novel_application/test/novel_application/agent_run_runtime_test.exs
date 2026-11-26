@@ -2962,12 +2962,7 @@ defmodule NovelApplication.AgentRunRuntimeTest do
     assert budget_run.consumed_budget.steps >= budget_run.consumed_budget.execution_steps
 
     assert {:ok, %{run_id: ^run_id, status: "running"}} =
-             AgentRunService.author_budget_action(
-               run_id,
-               "work-budget",
-               "session-budget",
-               :next_step
-             )
+             TestAgenticLoopFixtures.continue_budget(budget_run, :next_step)
 
     assert_receive {:agent_event_full, :budget_expanded, expanded}, 1_000
     assert to_string(expanded.payload.mode) == "next_step"
