@@ -117,6 +117,83 @@ defmodule NovelCommon.Contracts.AgentEvent do
     end
   end
 
+  @round_start_events [:run_started, :run_resumed, :budget_expanded]
+  @round_stop_events [:awaiting_author, :run_paused, :run_completed, :run_cancelled, :run_failed]
+  @round_start_kinds @round_start_events ++ Enum.map(@round_start_events, &Atom.to_string/1)
+  @round_stop_kinds @round_stop_events ++ Enum.map(@round_stop_events, &Atom.to_string/1)
+
+  @doc "A round is identified by the sequence of its persisted start event, not a model call."
+  def round_boundary(%{event_type: type, sequence: sequence, payload: payload})
+      when is_integer(sequence) and sequence > 0 and is_map(payload) do
+    boundary = payload[:round_boundary] || payload["round_boundary"]
+    anchor = payload[:round_start_sequence] || payload["round_start_sequence"]
+    decode_round_boundary(type, boundary, sequence, anchor)
+  end
+
+  def round_boundary(_event), do: nil
+
+  defp decode_round_boundary(type, "started", sequence, sequence)
+       when type in @round_start_kinds,
+       do: {"started", sequence}
+
+  defp decode_round_boundary(type, "stopped", sequence, anchor)
+       when type in @round_stop_kinds and is_integer(anchor) and anchor > 0 and anchor < sequence,
+       do: {"stopped", anchor}
+
+  defp decode_round_boundary(_, _, _, _), do: nil
+
+  def latest_round(events), do: events |> Enum.reverse() |> Enum.find_value(&round_boundary/1)
+
+  def round_start_sequence(events) do
+    case latest_round(events) do
+      {_, anchor} -> anchor
+      nil -> nil
+    end
+  end
+
+  @round_owned_events [:execution_unit_admitted, :tool_admitted]
+  @round_events @round_start_events ++ @round_stop_events ++ @round_owned_events
+
+  @doc "Only actual runtime transitions call this function; checkpoint/observer recovery does not start a round."
+  def round_payload(type, sequence, reasons, payload, events, version)
+      when type in @round_events do
+    current = latest_round(events)
+
+    case {type, current} do
+      {:run_started, nil} ->
+        put_round_boundary(payload, "started", sequence, version)
+
+      {:run_resumed, {"stopped", _}} ->
+        if Enum.any?(reasons, &(&1 in ["resume_requested", "resume_after_steer"])),
+          do: put_round_boundary(payload, "started", sequence, version),
+          else: payload
+
+      {:budget_expanded, {"stopped", _}} ->
+        if "author_budget_expanded" in reasons,
+          do: put_round_boundary(payload, "started", sequence, version),
+          else: payload
+
+      {type, {"started", anchor}} when type in @round_stop_events ->
+        put_round_boundary(payload, "stopped", anchor, version)
+
+      {type, {"started", anchor}} when type in @round_owned_events ->
+        Map.put(payload, :round_start_sequence, anchor)
+
+      _ ->
+        payload
+    end
+  end
+
+  def round_payload(_type, _sequence, _reasons, payload, _events, _version), do: payload
+
+  defp put_round_boundary(payload, boundary, anchor, version) do
+    Map.merge(payload, %{
+      round_boundary: boundary,
+      round_start_sequence: anchor,
+      goal_version: version
+    })
+  end
+
   @spec author_visible?(t()) :: boolean()
   def author_visible?(%__MODULE__{visibility: :author}), do: true
   def author_visible?(_event), do: false

@@ -43,7 +43,7 @@ defmodule NovelApplication.AgentRunPersistenceTest do
     assert hd(snapshot.events).payload["visible"] == "ok"
   end
 
-  test "普通状态快照只在可持久终态保存事件" do
+  test "未标记轮边界时普通状态快照只在可持久终态保存事件" do
     events = [event(:run_started, 1), event(:provider_progress, 2)]
 
     assert {:ok, %{events: []}} = snapshot(%{run() | status: :running}, events, :status_snapshot)
@@ -52,6 +52,23 @@ defmodule NovelApplication.AgentRunPersistenceTest do
              snapshot(%{run() | status: :completed}, events, :status_snapshot)
 
     assert event.event_type == "run_started"
+  end
+
+  test "普通状态快照保存截至最近轮边界的非 stream 事件前缀" do
+    events = [
+      %{event(:run_started, 1) | payload: %{round_boundary: "started", round_start_sequence: 1}},
+      event(:provider_progress, 2),
+      %{
+        event(:awaiting_author, 3)
+        | payload: %{round_boundary: "stopped", round_start_sequence: 1}
+      },
+      event(:plan_adjusted, 4),
+      %{event(:run_resumed, 5) | payload: %{round_boundary: "started", round_start_sequence: 5}},
+      event(:goal_understood, 6)
+    ]
+
+    assert {:ok, snapshot} = snapshot(run(), events, :status_snapshot)
+    assert Enum.map(snapshot.events, & &1.sequence) == [1, 3, 4, 5]
   end
 
   test "显式压缩默认不写事件，本次新增作者安全事件随 checkpoint 一起提交" do

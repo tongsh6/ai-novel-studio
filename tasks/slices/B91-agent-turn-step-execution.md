@@ -1,6 +1,6 @@
 # B91 · Agent 多轮多步执行、反馈纠错与统一预算
 
-**状态**：**doing（2026-11-26；CP0、CP1a、CP1b、CP1c 机制验收通过，见 §12.9–§12.17；下一执行点 CP2 必要轮步/生命周期机制；CP3 真实模型及 B91 完整 DoD 未签收）**。按 [B87 §36](B87-model-interaction-request-projection.md#36-作者确认提前-b912026-11-26) 优先于 R17 缺证回验及 [B90](B90-application-formatting-capability.md)；唯一执行状态源为本文件，[NEXT](../NEXT.md) 只记录排期。旧失败与原 DoD 保持。
+**状态**：**doing（2026-11-26；CP0、CP1a、CP1b、CP1c 机制验收通过，见 §12.9–§12.17；CP2 进行中（目标版本结算、运行轮身份与实际模型交互归属的阶段性实现见 §13.1–§13.2）；CP3 真实模型及 B91 完整 DoD 未签收）**。按 [B87 §36](B87-model-interaction-request-projection.md#36-作者确认提前-b912026-11-26) 优先于 R17 缺证回验及 [B90](B90-application-formatting-capability.md)；唯一执行状态源为本文件，[NEXT](../NEXT.md) 只记录排期。旧失败与原 DoD 保持。
 
 ## 1. 来源与作者效果
 
@@ -337,3 +337,22 @@ CP1a 限定机制验收通过：root-native-02 原生 16/16、driver/runner/bind
 - 原生综合场景复用 B71 实际质量发现→局部修订入口、旧目标/原文/采纳/Why/Replay 证据。受控 `B91_NATIVE_MULTI_FEEDBACK=1` 预设同一请求拒连、实际安全重发、两次不同无效参数（空 object / items=[]）后第三次合法响应。只在 test/support 提供刺激，原生 config 在执行前记录案例，验收期待不从观测数反推；既有单次拒收仍是独立有效测试案例。提取现质量修订 fixture 至 SliceVerifyQualityRevision（查重无同责现役模块），避免大 fixture 增长和 Credo 嵌套；真实 Gateway 负责派发、反馈、attempt 身份及根额度。通用 retryExchangeChecks 以预设错误序列核每次严格前缀、实际同调用拒收回执、无新增作者消息及最后合法候选；物理错误不造 assistant。新 fixture 与伪造/漏掉中间回执负例通过：`multi-stimulus-test.log` 5/5、`multi-evidence-final.log` 94/94；compile、Credo strict、module-size、diff-check 通过。
 - 最终 `mix-check-final.log` 全量3939/3939；受控真实 Tauri `b71-authoring-revision-tauri-native-b91-cp1c-multi-01/summary.json` 64/64，三次语义响应（两次不同拒收、第三次合法）、四次已派发物理尝试（首次受控拒连、同请求安全重发）、同一 writer 执行步骤、一次工具准入、一个局部修订候选。独立 SQLite/WS/原请求核验 `artifacts/slice-verify/b91-cp1c-final-20261126/native-01/independent-multi-feedback-review.json`（SHA256 `cdc37ca96b433f22befc9543fe82b47e8b8700b34b4bfafe02a08565bbf559e8`）：3 logical refs / 4 attempts / 4 consumed / 0 reserved，原 run grant=8 Provider、3工具、6步，实际4 Provider、1工具、4执行步；11条 child run 状态，持久 Interaction 与 WS 交付统计一致，原稿/范围外字节、作者输入/动作、采纳及 Why/Replay 判据通过。连接拒绝为受控 fixture 刺激，不等于真实外部网络证据；C1 已独立验证真实本地 HTTP 拒连。未调用实模。
 - CP1c C2c 提交 `5367f4c9`；工程绑定 `artifacts/slice-verify/task-completion-20261126T092536Z-72817/manifest.json` completed。CP1c 机制验收通过：CP1b 已验唯一准入/结算，CP1c 各实际消费者按有效反馈与进展继续/停止，安全重发保留逻辑步身份，局部计数不作为累计账或跨操作运行事实；实际原生多步综合证据已补齐。不改变原完整 DoD、默认 grant 或既有安全/采纳边界。下一执行点 CP2：核真实轮开始/终止及续轮归属、goal/version 与累计资源、作者后续输入/steer/取消/等待/继续、适用 durable 恢复与 bounded 终态；以既有实体和消费者最小迁移，独立反例先行。CP3 实模、完整 B91/R17/R08 均不代签。
+
+## 13. CP2 生命周期推进
+
+### 13.1 目标版本归属与迟到结果结算（2026-11-26，阶段性实现，未签收）
+
+- 本次接手实际基线 `c4238191` clean/ahead19；核 §12.17 原生独立对账及 CP1c 工程 manifest，保持既有机制验收结论。原 CP2 待办与 DoD 不缩小。
+- 独立先行反例：旧目标任务已真实调用一次只读工具，作者 steer 持久化 goal.version=2 后，旧任务直接返回 completed 而未再次准入工具。原实现错误产生 run_completed、新目标未执行（专项先行测试 1/1 失败）。旧目标失效本应由版本事实决定，不依赖下次工具拒绝。
+- 复用当前 task owner，普通执行 owner 记目标版本；真实 task 返回与 DOWN 在同一结算入口先归集实际 Provider 消耗，再按取消、目标版本、当前任务结果裁决。移除 tool_scope_stale 特例；过期任务保留已发生历史/消耗，不提交旧候选、推进旧 cursor 或终止新目标。取消后的 worker DOWN 不冒充当前目标执行失败。既有预算、授权、真实 tool gate 不放宽，不增表/框架/兼容入口。补确定性旧完成、旧 worker DOWN、取消后 worker DOWN 三个反例，原角色设计 steer 与订阅生命周期回归仍验。
+- 实测目录 `artifacts/slice-verify/b91-cp2-goal-version-20261126/`：`mix-check.log` 全量 3942/3942、ADR33/33、I-CACHE；随后仅调整新增测试的嵌套结构，`goal-final.log` 专项14/14、`credo-final.log` strict 无问题、module-size/diff-check 通过。`static-scan.log` 全量扫描19 pass/2 fail/0 skip，I1/I2/I3/N-NARR/前端/架构及安全依赖检查通过，8 findings/0 touched；历史 Gitleaks 6 项（5 false_positive、1 ProjectGod 历史 accepted_risk），Semgrep 1 项既有 false_positive，task-done-manifest 缺 scope/manifest 为 pending。依据 `artifacts/static-scan/disposition.md`，不重写历史或扩大本批范围。未运行本批真实 Tauri/实模。
+- 本次实施前漏执行机器 scope 封存，虽实际接手 HEAD、代码与回归结果可查，但依工程契约 §2.3.1 不追造开始记录、不冒充 task completion；完整扫描非全绿。暂保留未提交 WIP 与日志，不签 CP2 完成；下一实际增量先封存 scope，旧 WIP 如实列入受测环境，不将其倒签为新增量。
+- 下一执行点：先核 `run_started`/合法 resume/continue 等持久化事件的真实轮边界及零步/单步/多步与多轮计数，从原 run_id + event sequence 建立真实轮身份，迁现 Provider owner_refs 与步骤/事件消费者，不另建 Round 表；同轮纠错、steer 安全点、订阅/重连、适用 checkpoint 恢复不自动开新轮。再核等待、继续的累计预算与授权来源、过期阶段消息/交付、durable/ bounded 真实边界及既有 UI/Why/Replay。CP3 原生/实模和完整 B91/R17/R08 证据仍待；具体依赖解除后按 NEXT 优先回 R17，再回 R08。
+
+### 13.2 运行轮边界及真实模型交互归属（2026-11-26，阶段性实现）
+
+- 实际接手 `c4238191` ahead19，§13.1 五个未提交文件如实保留为 baseline WIP。本增量修改前封存 `artifacts/slice-verify/b91-cp2-round-20261126/scope.json`，不倒签上一增量。先行独立真实 Gateway/SQLite 反例 `round-red.log` 1/1 失败：等待作者再继续的两轮三次实际模型请求无轮归属。
+- 复用 AgentEvent 的 run_id + start event sequence 标识一轮；启动、作者合法恢复/预算继续才开轮，真实等待/暂停/完成/取消/失败结束当前开放轮，恢复观察事件不冒充新轮。零模型步也可闭轮。实际工具/执行单位事件绑定轮锚，ProviderActivityProjector 由当前事件前缀派生 owner_refs.round_start_sequence；真实派发准入前比对已持久轮锚与内存当前边界，不以局部计数或任意字符串推断轮。维护摘要复用同一归属入口，既有安全重发保持逻辑身份及轮归属。复用现事件事务、物理账本与活动摘要，未建 Round 表、新框架、新额度或兼容账本。
+- 状态快照保存至最近轮边界的完整非 stream 前缀，不能只写边界而让重连 cursor 跳过先前 plan_adjusted；补 1 项投影反例。初次全量发现 B31 Channel 测试仅释放旧目标 worker，旧目标已正确失效并触发新任务后夹具仍永久阻塞；修正夹具只阻塞 v1，并明确断言两次 steer 后 v3 实际重新规划及终态完成，不放宽运行时语义或清理超时。轮边界解析的 Credo 复杂度按解析职责拆开；尺寸超限改为复用既有 ProviderActivityProjector 承载轮准入归属核验。
+- 专项证据 `round-green.log` 28/28、`round-confirm.log` 39/39：同一 run 两轮逻辑步分别 2/1，累计 Provider grant/consumed=3/3；零调用轮、未持久轮禁止派发、传输重发同轮、维护摘要原有场景通过。后续新增快照前缀与修复的 Channel 测试均专项验证；最终 `mix-check-final.log` 全量 3946/3946、ADR33/33、I-CACHE；compile warnings-as-errors、Credo strict、module-size、diff-check、next-task-check 通过。完整 scope 工程执行绑定另验。此次未运行真实 Tauri 与实模，未签 CP2 整体、CP3、B91/R17/R08。
+- 下一执行点：按原契约核 bounded runtime lost 终止与 durable checkpoint 恢复的轮边界、真实授权继续/预算扩展来源与已完成效果不重复；检查迟到阶段事件的版本归属，基于真实 Provider/AgentEvent 归属派生各轮步骤数及同步现 UI/Why/Replay 消费者。保持累计预算及原验收，不扩大 B89/B77/B50。

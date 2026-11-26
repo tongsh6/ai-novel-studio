@@ -10,11 +10,30 @@ defmodule NovelApplication.ProviderActivityProjector do
   """
 
   alias NovelAgent.Provider.Execution
-  alias NovelCommon.Contracts.{ProviderEvent, ProviderOutput, ProviderRun}
+  alias NovelCommon.Contracts.{AgentEvent, ProviderEvent, ProviderOutput, ProviderRun}
   alias NovelDomain.AgentRun
-  alias NovelPersistence.ProviderRunLog
+  alias NovelPersistence.{AgentRunLog, ProviderRunLog}
 
   require Logger
+
+  @doc "Verify physical attribution against the persisted runtime round before budget admission."
+  def require_round_owner(state, initialized, context) do
+    persisted =
+      state.run.run_id |> AgentRunLog.latest_round_boundary() |> AgentEvent.round_boundary()
+
+    with {boundary, anchor} <- AgentEvent.latest_round(state.events),
+         true <- persisted == {boundary, anchor},
+         true <- context[:round_start_sequence] == anchor,
+         true <- map_get(initialized.owner_refs, :round_start_sequence) == anchor,
+         true <- boundary == "started" or state.current_task_kind.type == :transcript_maintenance do
+      :ok
+    else
+      _ -> {:error, :provider_round_uncommitted}
+    end
+  rescue
+    _error in [DBConnection.ConnectionError, DBConnection.OwnershipError, Exqlite.Error] ->
+      {:error, :provider_round_uncommitted}
+  end
 
   @spec with_stage_sink(Execution.dependency(), map() | nil, keyword()) :: Execution.dependency()
   def with_stage_sink(provider_execution, snapshot, opts \\ []) do
@@ -422,7 +441,8 @@ defmodule NovelApplication.ProviderActivityProjector do
   defp cancellation_token(%{provider_cancellation_token: token}) when is_pid(token), do: token
   defp cancellation_token(_snapshot), do: nil
 
-  defp provider_run_context(%{run: %AgentRun{} = run}, opts) do
+  @doc "Shared execution attribution for ordinary steps and run-owned maintenance."
+  def provider_run_context(%{run: %AgentRun{} = run} = snapshot, opts) do
     %{
       agent_run_id: run.run_id,
       workspace_id: run.workspace_id,
@@ -432,7 +452,15 @@ defmodule NovelApplication.ProviderActivityProjector do
       step_id: run.current_step_ref,
       purpose: Keyword.get(opts, :purpose)
     }
+    |> put_round_owner(snapshot)
   end
 
-  defp provider_run_context(_snapshot, opts), do: %{purpose: Keyword.get(opts, :purpose)}
+  def provider_run_context(_snapshot, opts), do: %{purpose: Keyword.get(opts, :purpose)}
+
+  defp put_round_owner(context, snapshot) do
+    case AgentEvent.round_start_sequence(Map.get(snapshot, :events, [])) do
+      nil -> context
+      anchor -> Map.put(context, :round_start_sequence, anchor)
+    end
+  end
 end

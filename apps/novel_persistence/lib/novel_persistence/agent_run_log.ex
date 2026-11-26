@@ -200,6 +200,17 @@ defmodule NovelPersistence.AgentRunLog do
     |> Repo.all()
   end
 
+  @doc "Latest persisted round boundary; observer recovery events without an explicit boundary are excluded."
+  def latest_round_boundary(run_id) when is_binary(run_id) do
+    from(e in AgentEventRecord,
+      where: e.run_id == ^run_id,
+      where: fragment("json_extract(?, '$.round_boundary') IS NOT NULL", e.payload),
+      order_by: [desc: e.sequence],
+      limit: 1
+    )
+    |> Repo.one()
+  end
+
   @spec list_author_events(String.t()) :: [AgentEventRecord.t()]
   def list_author_events(run_id) when is_binary(run_id) do
     from(e in AgentEventRecord,

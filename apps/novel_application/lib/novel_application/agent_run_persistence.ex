@@ -7,7 +7,7 @@ defmodule NovelApplication.AgentRunPersistence do
   snapshot，并通过 `commit/1` 交给 `AgentRunLog` 的唯一事务入口。
 
   - 普通结果与问题交付：保存本次全部非 stream 事件。
-  - 普通状态快照：沿用旧策略，只在 run 进入可持久终态时保存事件。
+  - 普通状态快照：非终态保存截至最近轮边界的非 stream 事件前缀，停等/终态保存全部非 stream 事件。
   - 显式压缩：提交 run、checkpoint 与本次新增的 author-safe 事件（如
     `checkpoint_created` 整理记录）；事件由调用方显式传入，不使用 best-effort 语义。
   - 作者问题答复：只提交本次新增事件。
@@ -101,7 +101,12 @@ defmodule NovelApplication.AgentRunPersistence do
     do: delivery_event_attrs(state.events)
 
   defp snapshot_events(:status_snapshot, run, state, _opts) do
-    if persist_events_snapshot?(run), do: delivery_event_attrs(state.events), else: []
+    events =
+      if persist_events_snapshot?(run),
+        do: state.events,
+        else: events_through_round_boundary(state.events)
+
+    delivery_event_attrs(events)
   end
 
   # 压缩只持久化本次新增的作者安全事件（例如整理记录）；调用方未传时为空，
@@ -112,6 +117,14 @@ defmodule NovelApplication.AgentRunPersistence do
   defp snapshot_events(:question_answer, _run, state, opts) do
     before = Keyword.fetch!(opts, :before)
     state.events |> Enum.drop(length(before.events)) |> delivery_event_attrs()
+  end
+
+  # Advancing the durable event cursor must not skip earlier author-safe events.
+  defp events_through_round_boundary(events) do
+    events
+    |> Enum.reverse()
+    |> Enum.drop_while(&(AgentEvent.round_boundary(&1) == nil))
+    |> Enum.reverse()
   end
 
   defp delivery_event_attrs(events) when is_list(events) do

@@ -6,6 +6,7 @@ defmodule NovelApplication.AgentRunBudget do
   既有实际入口数值见 UA-01 §6.1 / B91 §10.3。
   """
 
+  alias NovelApplication.ProviderActivityProjector
   alias NovelCommon.Contracts.ProviderRun
   alias NovelDomain.AgentRun
   alias NovelPersistence.ProviderRunLog
@@ -121,7 +122,7 @@ defmodule NovelApplication.AgentRunBudget do
   end
 
   defp current_execution_task?(state, caller),
-    do: caller == state.current_task_pid and state.current_task_kind == :step
+    do: caller == state.current_task_pid and match?(%{type: :step}, state.current_task_kind)
 
   defp same_execution_scope?(run, expected),
     do: same_run_scope?(run, expected) and expected.current_step_ref == run.current_step_ref
@@ -164,18 +165,20 @@ defmodule NovelApplication.AgentRunBudget do
         {:error, :provider_run_interrupted}
 
       true ->
-        admit_current_task(
-          state.current_task_kind,
-          run,
-          expected,
-          initialized,
-          context,
-          source_check
-        )
+        with :ok <- ProviderActivityProjector.require_round_owner(state, initialized, context) do
+          admit_current_task(
+            state.current_task_kind,
+            run,
+            expected,
+            initialized,
+            context,
+            source_check
+          )
+        end
     end
   end
 
-  defp admit_current_task(:step, run, expected, initialized, context, nil) do
+  defp admit_current_task(%{type: :step}, run, expected, initialized, context, nil) do
     if run.status == :running and run.phase == :executing and
          expected.current_step_ref == run.current_step_ref and
          context[:step_id] == run.current_step_ref do

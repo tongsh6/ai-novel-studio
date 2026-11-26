@@ -267,7 +267,10 @@ defmodule NovelApplication.AgentRunCharacterDesignFlowTest do
     raw_steer = "  改成政治操盘者，不做武力型反派 Ω R05STEERGOAL91\n  "
     assert {:ok, _} = AgentRunService.steer(run_id, raw_steer)
     assert_receive {:agent_event, :plan_adjusted, _}
-    assert_receive {:agent_event, :evaluation_made, %{reason_codes: ["tool_scope_stale"]}}, 1_000
+
+    assert_receive {:agent_event, :evaluation_made, %{reason_codes: ["goal_version_superseded"]}},
+                   1_000
+
     assert_receive {:provider_prompt, provider_prompt}, 1_000
 
     assert %{

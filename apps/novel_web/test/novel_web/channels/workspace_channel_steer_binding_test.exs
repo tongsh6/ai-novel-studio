@@ -47,10 +47,15 @@ defmodule NovelWeb.WorkspaceChannelSteerBindingTest do
     }
 
     planner = fn run, sequence, _snapshot ->
-      send(parent, {:b31_steer_running, self()})
+      if run.goal.version == 1 do
+        send(parent, {:b31_steer_running, self()})
 
-      receive do
-        :release -> complete_step(run, sequence)
+        receive do
+          :release -> complete_step(run, sequence)
+        end
+      else
+        send(parent, {:b31_steer_replanned, run.goal.version})
+        complete_step(run, sequence)
       end
     end
 
@@ -117,6 +122,14 @@ defmodule NovelWeb.WorkspaceChannelSteerBindingTest do
       )
 
     assert_reply(ref, :ok, %{goal_version: 3, resolved_run_id: ^run_id})
+
+    # The obsolete goal must not complete the new one; the latest goal gets its own decision.
+    send(step_pid, :release)
+    assert_receive {:b31_steer_replanned, 3}, 1_000
+    assert_push("agent_event", %{run_ref: ^run_id, event_type: "run_completed"}, 2_000)
+
+    assert {:ok, %{run: %{status: :completed, goal: %{version: 3}}}} =
+             AgentRunService.state(run_id)
   end
 
   test "steer work/session 域不匹配沿用既有拒绝" do

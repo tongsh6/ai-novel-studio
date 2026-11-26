@@ -16,7 +16,7 @@ defmodule NovelApplication.AgentRunTransportAttemptTest do
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.Operation
   alias NovelDomain.AgentNextStepDecision
-  alias NovelPersistence.{AgentRunLog, ProviderRunLog}
+  alias NovelPersistence.{AgentRunLog, ProviderRunLog, Repo}
 
   setup do: TestTranscriptCompaction.setup()
 
@@ -43,6 +43,8 @@ defmodule NovelApplication.AgentRunTransportAttemptTest do
     assert two.owner_refs["logical_step_ref"] == one.provider_call_ref
     assert one.provider_call_ref != two.provider_call_ref
     assert_usage(run, 1)
+    assert one.owner_refs["round_start_sequence"] == 1
+    assert two.owner_refs["round_start_sequence"] == 1
   end
 
   test "same non-dispatch evidence does not produce an unbounded free retry loop", %{
@@ -171,6 +173,113 @@ defmodule NovelApplication.AgentRunTransportAttemptTest do
     assert_receive {:terminal, :run_failed}, 2_000
     [_only] = attempts(run)
     assert_usage(run, 0)
+  end
+
+  test "real provider attempts join distinct persisted rounds without resetting the grant", %{
+    run: run,
+    dependency: dependency
+  } do
+    parent = self()
+
+    capture(fn _, ctx ->
+      row = ProviderRunLog.get_run(ctx.provider_run_id)
+      anchor = row.owner_refs["round_start_sequence"]
+      events = AgentRunLog.list_events(run.run_id)
+      start = Enum.find(events, &(&1.sequence == anchor))
+      send(parent, {:round_at_dispatch, anchor, start && start.payload["round_boundary"]})
+      success(ctx)
+    end)
+
+    run =
+      launch(run, 3, fn active, sequence, snapshot ->
+        if active.goal.version == 1 do
+          assert {:ok, _} = execute(active, snapshot, dependency, "first request")
+          assert {:ok, _} = execute(active, snapshot, dependency, "second request")
+
+          decision =
+            %{complete_decision(active, sequence) | decision_type: :await_author}
+
+          {:await_author, decision}
+        else
+          assert {:ok, _} = execute(active, snapshot, dependency, "third request")
+          {:complete, complete_decision(active, sequence)}
+        end
+      end)
+
+    assert_receive {:terminal, :awaiting_author}, 2_000
+    assert_receive {:round_at_dispatch, 1, "started"}
+    assert_receive {:round_at_dispatch, 1, "started"}
+    assert {:ok, %{goal_version: 2}} = AgentRunService.steer(run.run_id, "新的创作方向")
+    assert_receive {:round_at_dispatch, next_anchor, "started"}, 2_000
+    assert next_anchor > 1
+    assert_receive {:terminal, :run_completed}, 2_000
+
+    events = AgentRunLog.list_events(run.run_id)
+    boundaries = Enum.filter(events, &Map.has_key?(&1.payload, "round_boundary"))
+
+    assert Enum.map(
+             boundaries,
+             &{&1.event_type, &1.payload["round_boundary"], &1.payload["round_start_sequence"]}
+           ) == [
+             {"run_started", "started", 1},
+             {"awaiting_author", "stopped", 1},
+             {"run_resumed", "started", next_anchor},
+             {"run_completed", "stopped", next_anchor}
+           ]
+
+    assert Enum.frequencies_by(
+             ProviderRunLog.list_runs(run.run_id),
+             & &1.owner_refs["round_start_sequence"]
+           ) ==
+             %{1 => 2, next_anchor => 1}
+
+    assert_usage(run, 3)
+    assert AgentRunLog.get_run(run.run_id).budget["max_provider_calls"] == 3
+  end
+
+  test "a zero-provider round still has start and stop facts", %{run: run} do
+    run =
+      launch(run, 1, fn active, sequence, _ ->
+        {:complete, complete_decision(active, sequence)}
+      end)
+
+    assert_receive {:terminal, :run_completed}, 2_000
+    assert ProviderRunLog.list_runs(run.run_id) == []
+
+    boundaries = AgentRunLog.list_events(run.run_id)
+
+    assert Enum.any?(
+             boundaries,
+             &(&1.event_type == "run_started" and &1.payload["round_boundary"] == "started")
+           )
+
+    assert %{
+             event_type: "run_completed",
+             payload: %{"round_boundary" => "stopped", "round_start_sequence" => 1}
+           } =
+             AgentRunLog.latest_round_boundary(run.run_id)
+
+    assert_usage(run, 0)
+  end
+
+  test "a physical provider dispatch is refused without its persisted round boundary", %{
+    run: run,
+    dependency: dependency
+  } do
+    Repo.query!("""
+    CREATE TRIGGER reject_round_start BEFORE INSERT ON agent_events
+    WHEN NEW.event_type = 'run_started'
+    BEGIN SELECT RAISE(ABORT, 'round start unavailable'); END
+    """)
+
+    try do
+      run = start(run, dependency, 1, fn _, ctx -> success(ctx) end)
+      assert_receive {:terminal, :run_failed}, 2_000
+      refute_receive {:request, _}, 30
+      assert ProviderRunLog.list_runs(run.run_id) == []
+    after
+      Repo.query!("DROP TRIGGER reject_round_start")
+    end
   end
 
   defp start(run, dependency, grant, responder) do

@@ -132,6 +132,99 @@ defmodule NovelApplication.AgentRunToolAdmissionTest do
     end
   end
 
+  test "a goal change supersedes late completion even without another tool admission", %{run: run} do
+    assert_goal_supersedes(run, :completed)
+  end
+
+  test "a goal change supersedes a late worker failure", %{run: run} do
+    assert_goal_supersedes(run, :worker_down)
+  end
+
+  test "author cancellation takes precedence over a late worker failure", %{run: run} do
+    parent = self()
+
+    start_run(run, fn current, sequence, snapshot ->
+      step = fn active, _, _ ->
+        result = invoke(active, snapshot, "before-cancel")
+        send(parent, {:cancellable_worker, self(), result.status})
+
+        receive do
+          :die -> exit(:cancelled_worker_lost)
+        end
+      end
+
+      {:execute, step, decision(current, sequence)}
+    end)
+
+    assert_receive {:cancellable_worker, worker, :succeeded}, 2_000
+
+    try do
+      assert :ok = AgentRunService.cancel(run.run_id)
+      assert_receive {:event, :interrupt_requested}, 2_000
+    after
+      send(worker, :die)
+    end
+
+    assert_receive {:event, :run_cancelled}, 2_000
+    assert {:ok, state} = AgentRunService.state(run.run_id)
+    assert state.run.status == :cancelled
+    assert state.run.consumed_budget.tool_calls == 1
+    assert AgentRunLog.get_run(run.run_id).consumed_budget["tool_calls"] == 1
+    refute Enum.any?(AgentRunLog.list_events(run.run_id), &(&1.event_type == "run_failed"))
+  end
+
+  defp assert_goal_supersedes(run, outcome) do
+    parent = self()
+
+    start_run(run, fn current, sequence, snapshot ->
+      step = fn active, _, _ -> goal_version_step(active, snapshot, parent, outcome) end
+
+      {:execute, step, decision(current, sequence)}
+    end)
+
+    assert_receive {:old_goal_waiting, worker, :succeeded}, 2_000
+
+    try do
+      assert {:ok, %{goal_version: 2}} = AgentRunService.steer(run.run_id, "新的创作方向")
+    after
+      send(worker, :return_old_goal)
+    end
+
+    assert_receive {:new_goal_running, "新的创作方向"}, 2_000
+    assert_receive {:event, :run_completed}, 2_000
+    assert {:ok, state} = AgentRunService.state(run.run_id)
+    assert state.run.goal.version == 2
+    assert state.run.consumed_budget.tool_calls == 1
+    assert AgentRunLog.get_run(run.run_id).consumed_budget["tool_calls"] == 1
+    assert Enum.flat_map(tool_events(run), & &1.refs) == ["before-steer"]
+
+    events = AgentRunLog.list_events(run.run_id)
+    assert [superseded] = Enum.filter(events, &("goal_version_superseded" in &1.reason_codes))
+    assert superseded.payload["goal_version"] == 1
+    assert superseded.payload["current_goal_version"] == 2
+    refute Enum.any?(events, &(&1.event_type == "run_failed"))
+  end
+
+  defp goal_version_step(%{goal: %{version: 1}} = active, snapshot, parent, outcome) do
+    result = invoke(active, snapshot, "before-steer")
+    send(parent, {:old_goal_waiting, self(), result.status})
+    await_old_goal_result(outcome)
+  end
+
+  defp goal_version_step(%{goal: %{version: 2, text: text}}, _, parent, _) do
+    send(parent, {:new_goal_running, text})
+    {:ok, %{loop_status: :completed}}
+  end
+
+  defp await_old_goal_result(outcome) do
+    receive do
+      :return_old_goal -> old_goal_result(outcome)
+    end
+  end
+
+  defp old_goal_result(:completed), do: {:ok, %{loop_status: :completed}}
+  defp old_goal_result(:worker_down), do: exit(:superseded_worker_lost)
+
   defp invoke(run, snapshot, ref, opts \\ []) do
     req = %ToolRequest{
       tool_request_id: ref,

@@ -44,7 +44,7 @@ defmodule NovelApplication.TranscriptCompactionSummary do
         {:ok, plan}
 
       sources ->
-        context = provider_context(run)
+        context = ProviderActivityProjector.provider_run_context(snapshot, purpose: :other)
 
         owners =
           Map.merge(context, %{
@@ -384,18 +384,6 @@ defmodule NovelApplication.TranscriptCompactionSummary do
       _ ->
         {:error, :discussion_summary_persistence_missing}
     end
-  end
-
-  defp provider_context(run) do
-    %{
-      agent_run_id: run.run_id,
-      workspace_id: run.workspace_id,
-      work_id: run.work_id,
-      session_id: run.session_id,
-      parent_turn_ref: run.parent_turn_ref,
-      step_id: nil,
-      purpose: :other
-    }
   end
 
   defp sha256(text), do: :crypto.hash(:sha256, text) |> Base.encode16(case: :lower)

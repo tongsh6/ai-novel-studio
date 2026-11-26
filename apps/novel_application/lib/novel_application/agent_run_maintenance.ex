@@ -104,6 +104,7 @@ defmodule NovelApplication.AgentRunMaintenance do
     # 维护属于同一 run，但不是上一业务 step 的继续执行。
     snapshot = %{
       run: %{state.run | current_step_ref: nil},
+      events: state.events,
       provider_cancellation_token: state.provider_cancellation_token,
       provider_admission: NovelApplication.AgentRunBudget.admission_callback(server, state.run),
       stage_sink: fn attrs -> send(server, {:agent_stage_event, attrs}) end

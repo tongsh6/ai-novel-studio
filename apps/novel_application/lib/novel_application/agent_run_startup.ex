@@ -38,7 +38,15 @@ defmodule NovelApplication.AgentRunStartup do
         summary: "AgentRun 已启动。",
         reason_codes: ["agent_run_started", "profile_selected"],
         refs: [],
-        payload: run_started_payload(run),
+        payload:
+          AgentEvent.round_payload(
+            :run_started,
+            1,
+            [],
+            run_started_payload(run),
+            [],
+            run.goal.version
+          ),
         emitted_at: DateTime.utc_now()
       })
 

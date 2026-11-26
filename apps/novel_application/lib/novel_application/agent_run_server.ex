@@ -318,10 +318,11 @@ defmodule NovelApplication.AgentRunServer do
 
     state =
       case {state.current_task_kind, outcome} do
-        {:step, {:error, :provider_budget_exhausted}} ->
+        {%{type: :step}, {:error, :provider_budget_exhausted}} ->
           %{state | current_task_budget_block: :provider_budget_exhausted}
 
-        {:step, :ok} when state.current_task_budget_block == :provider_budget_exhausted ->
+        {%{type: :step}, :ok}
+        when state.current_task_budget_block == :provider_budget_exhausted ->
           %{state | current_task_budget_block: nil}
 
         _ ->
@@ -351,10 +352,6 @@ defmodule NovelApplication.AgentRunServer do
 
       {:error, {:tool_budget_exhausted, demand}} = error ->
         {:reply, error, %{state | current_task_budget_block: {:tool_budget_exhausted, demand}}}
-
-      {:error, :execution_scope_stale} = error
-      when state.run.interrupt_state.status == :steer_requested ->
-        {:reply, error, %{state | current_task_budget_block: :tool_scope_stale}}
 
       {:error, _} = error ->
         {:reply, error, state}
@@ -836,48 +833,19 @@ defmodule NovelApplication.AgentRunServer do
     finish_maintenance(state, owner, result)
   end
 
-  # 真实执行 Task 的 DOWN：以 current_task_ref 精确归属。
+  # 真实执行 Task 的 DOWN 和结果以同一 owner / goal.version 结算。
   def handle_info({:DOWN, ref, :process, _pid, reason}, %{current_task_ref: ref} = state) do
     state =
-      state
-      |> Map.put(:current_task_ref, nil)
-      |> Map.put(:current_task_pid, nil)
-      |> Map.put(:current_task_kind, nil)
-      |> settle_step_provider_usage(fn settled, _result ->
+      settle_finished_step(state, nil, fn settled, _result ->
         settle_run_failed(settled, {:step_task_down, reason}, ["step_task_down"])
       end)
 
-    {:noreply, state}
+    if terminal?(state), do: {:noreply, state}, else: after_finished_step(state)
   end
 
   def handle_info({ref, result}, %{current_task_ref: ref} = state) do
     Process.demonitor(ref, [:flush])
-
-    state =
-      state
-      |> Map.put(:current_task_ref, nil)
-      |> Map.put(:current_task_pid, nil)
-      |> Map.put(:current_task_kind, nil)
-      |> settle_step_provider_usage(&handle_step_result/2, result)
-
-    cond do
-      cancel_requested?(state) ->
-        {:noreply, cancel_now(state)}
-
-      pause_requested?(state) ->
-        {:noreply, pause_now(state)}
-
-      state.run.status == :awaiting_author ->
-        # VS-00L §16.16 第 2 类入口：进入等待作者前是无执行中任务的安全点，
-        # 按真实上下文压力自动维护（只整理更早工作回合；失败静默）。
-        {:noreply, AgentRunMaintenance.maybe_start(state)}
-
-      terminal?(state) ->
-        {:noreply, state}
-
-      true ->
-        {:noreply, state, {:continue, :run_next_step}}
-    end
+    state |> settle_finished_step(result, &handle_step_result/2) |> after_finished_step()
   end
 
   def handle_info({:agent_stage_event, attrs}, state) when is_map(attrs) do
@@ -898,7 +866,28 @@ defmodule NovelApplication.AgentRunServer do
 
   def handle_info(_message, state), do: {:noreply, state}
 
-  defp settle_step_provider_usage(state, finish, result \\ nil) do
+  defp after_finished_step(state) do
+    cond do
+      cancel_requested?(state) ->
+        {:noreply, cancel_now(state)}
+
+      pause_requested?(state) ->
+        {:noreply, pause_now(state)}
+
+      state.run.status == :awaiting_author ->
+        # VS-00L §16.16 第 2 类入口：进入等待作者前是无执行中任务的安全点，
+        # 按真实上下文压力自动维护（只整理更早工作回合；失败静默）。
+        {:noreply, AgentRunMaintenance.maybe_start(state)}
+
+      terminal?(state) ->
+        {:noreply, state}
+
+      true ->
+        {:noreply, state, {:continue, :run_next_step}}
+    end
+  end
+
+  defp settle_step_provider_usage(state, finish, result) do
     step_ref = AgentFinalizer.execution_step_ref(result, state.run.current_step_ref, state.events)
 
     case AgentRunBudget.reconcile_step_usage(state.run, step_ref) do
@@ -1036,7 +1025,7 @@ defmodule NovelApplication.AgentRunServer do
           next_sequence: sequence + 1,
           current_task_ref: task.ref,
           current_task_pid: task.pid,
-          current_task_kind: :step,
+          current_task_kind: %{type: :step, goal_version: run_for_step.goal.version},
           current_task_budget_block: nil
       }
       |> put_run_status(:running)
@@ -1049,22 +1038,35 @@ defmodule NovelApplication.AgentRunServer do
 
   defp step_ref(run_id, sequence), do: "step_#{run_id}_#{sequence}"
 
-  defp handle_step_result(
-         %{run: %{interrupt_state: %{status: :cancel_requested}}} = state,
-         result
-       ) do
-    # 取消已先进入 run 命令序列：迟到结果只归集真实历史/消耗，不发布候选/问题/动作。
-    receive_step_facts(state, result)
+  defp settle_finished_step(state, result, finish) do
+    %{type: :step, goal_version: version} = state.current_task_kind
+
+    state
+    |> Map.put(:current_task_ref, nil)
+    |> Map.put(:current_task_pid, nil)
+    |> Map.put(:current_task_kind, nil)
+    |> settle_step_provider_usage(
+      fn settled, facts ->
+        cond do
+          cancel_requested?(settled) -> receive_step_facts(settled, facts)
+          version != settled.run.goal.version -> settle_superseded_step(settled, facts, version)
+          true -> finish.(settled, facts)
+        end
+      end,
+      result
+    )
   end
 
-  # The old task was denied a new tool after the author changed the goal.
-  # Preserve received canonical history, but never advance the old cursor or publish its result.
-  defp handle_step_result(%{current_task_budget_block: :tool_scope_stale} = state, result) do
+  # 旧目标的真实消费与 canonical 历史仍归原 run，但未提交的交付不再有当前目标授权。
+  defp settle_superseded_step(state, result, version) do
     received = receive_step_facts(state, result)
 
     state
     |> merge_stage_state(Map.take(received.stage_state, [:judgment_transcript]))
-    |> emit(:evaluation_made, :developer, "旧目标工具未获准入，按新方向继续。", ["tool_scope_stale"], [], %{})
+    |> emit(:evaluation_made, :developer, "旧目标执行已结束，按新方向继续。", ["goal_version_superseded"], [], %{
+      goal_version: version,
+      current_goal_version: state.run.goal.version
+    })
     |> persist_run_state()
   end
 
@@ -2310,7 +2312,15 @@ defmodule NovelApplication.AgentRunServer do
         summary: summary,
         reason_codes: reason_codes,
         refs: refs,
-        payload: payload,
+        payload:
+          AgentEvent.round_payload(
+            type,
+            sequence,
+            reason_codes,
+            payload,
+            state.events,
+            state.run.goal.version
+          ),
         emitted_at: DateTime.utc_now()
       })
 
