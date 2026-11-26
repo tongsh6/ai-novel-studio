@@ -92,16 +92,13 @@ defmodule NovelApplication.AgentRunServer do
     %{
       id: {__MODULE__, run.run_id},
       start: {__MODULE__, :start_link, [opts]},
-      restart: restart_policy(run.run_mode),
+      restart: :temporary,
       type: :worker
     }
   end
 
-  # bounded 没有检查点执行恢复契约：owner 异常退出后不得用旧 init 参数自动重建，
-  # 否则重启会再次 admit 同一 receipt，最终耗尽公共 DynamicSupervisor 的重启额度。
-  # durable 的恢复策略保持既有边界，不由本次 bounded 收口代签。
-  defp restart_policy(:bounded), do: :temporary
-  defp restart_policy(_mode), do: :transient
+  # Supervisor 的原始 init 参数不是 checkpoint。两种 run 都不得在 owner
+  # 异常退出后以旧目标、预算与 cursor 重建；durable 只走既有核验恢复入口。
 
   @spec command(GenServer.server(), :pause | :cancel) :: :ok
   def command(server, command), do: GenServer.cast(server, {:command, command})

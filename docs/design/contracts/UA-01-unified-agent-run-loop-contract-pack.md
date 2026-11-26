@@ -617,6 +617,8 @@ final synthesizer
 
 **继续/停止与时间。** 有可修正错误且剩余授权与资源允许时继续当前逻辑链；复用现 progress_signatures/观察/回执，用已证目标/范围/错误细节/实际请求与结果判断新增进展，不以相同 error_code 或任意两次为停止条件，不添加收费模型/关键词路由。重复相同有效输入、同样失败、没有新信息/效果时停止或等待并说明；不同参数/新观察仍可前进。遇需作者、新授权或资源真耗尽，按原状态/动作协议停等；目标证据满足才完成，取消触达实际 Provider，迟到响应可审计而不再派发旧目标动作。单次 Provider deadline/token 上限、run 累计资源、客户端等待/测试观察期限三者独立；本次不凭 WR01 360s 为产品新设 wall-clock 上限，不把未见有效消费者的 AgentRunPolicy.max_elapsed_ms/max_retries_per_step/no_progress_threshold 静默激活成新硬顶，CP1/CP2 核 schema/调用/既有实际策略后删除无效字段或归唯一政策。客户端断开不等同取消；bounded 实际 runtime 丢失继续走 AgentRunService.close_lost_bounded 的条件终态，保留已完成副作用，不承诺跨进程自动恢复；durable 核 checkpoint、版本、资源及真实执行事实后安全续行。同轮恢复不重置预算，不以新的 process/attempt 号伪造新轮。当前协议演进不新增 B77 外部事件/Goal 总线、B89 自动采纳或 B50 多 Agent。
 
+恢复执行约束：Supervisor 原始 init 参数不是 checkpoint，bounded/durable owner 异常退出均不得用旧目标、cursor 和 grant 自动重建。已确认 runtime 丢失时，bounded 的条件终态与开放轮结束事实原子提交；durable 离线恢复先核真实 checkpoint、作用域、版本、累计消费和未结算占用，在同一事务持久化停等及开放轮结束事实，恢复通知只表示已核验的检查点读取，不授予新的执行权或制造新轮。实际能够安全恢复同轮执行的条件仍按原完整 DoD 验收；live 观察/重连与真实恢复执行分开，不能绕过当前 Server owner 改写运行状态或事件游标。
+
 实施与验收按 B91 原 CP1–CP3：先固化可独立推翻的准入/计数/纠错/预算反例并迁移真实消费者，再迁移既有打断/恢复与可见状态，最后实际原生/实模验证。原 §6 的历史 profile 数值与 CP 证据保留；本节不代签原场景或 R17/R08。
 
 ## 7. agent_run_start

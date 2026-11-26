@@ -1,6 +1,6 @@
 # B91 · Agent 多轮多步执行、反馈纠错与统一预算
 
-**状态**：**doing（2026-11-26；CP0、CP1a、CP1b、CP1c 机制验收通过，见 §12.9–§12.17；CP2 进行中（目标版本结算、运行轮身份与实际模型交互归属的阶段性实现见 §13.1–§13.2）；CP3 真实模型及 B91 完整 DoD 未签收）**。按 [B87 §36](B87-model-interaction-request-projection.md#36-作者确认提前-b912026-11-26) 优先于 R17 缺证回验及 [B90](B90-application-formatting-capability.md)；唯一执行状态源为本文件，[NEXT](../NEXT.md) 只记录排期。旧失败与原 DoD 保持。
+**状态**：**doing（2026-11-26；CP0、CP1a、CP1b、CP1c 机制验收通过，见 §12.9–§12.17；CP2 进行中（目标版本、运行轮与模型交互归属、异常终止及离线恢复阶段性实现见 §13.1–§13.3）；CP3 真实模型及 B91 完整 DoD 未签收）**。按 [B87 §36](B87-model-interaction-request-projection.md#36-作者确认提前-b912026-11-26) 优先于 R17 缺证回验及 [B90](B90-application-formatting-capability.md)；唯一执行状态源为本文件，[NEXT](../NEXT.md) 只记录排期。旧失败与原 DoD 保持。
 
 ## 1. 来源与作者效果
 
@@ -356,3 +356,12 @@ CP1a 限定机制验收通过：root-native-02 原生 16/16、driver/runner/bind
 - 状态快照保存至最近轮边界的完整非 stream 前缀，不能只写边界而让重连 cursor 跳过先前 plan_adjusted；补 1 项投影反例。初次全量发现 B31 Channel 测试仅释放旧目标 worker，旧目标已正确失效并触发新任务后夹具仍永久阻塞；修正夹具只阻塞 v1，并明确断言两次 steer 后 v3 实际重新规划及终态完成，不放宽运行时语义或清理超时。轮边界解析的 Credo 复杂度按解析职责拆开；尺寸超限改为复用既有 ProviderActivityProjector 承载轮准入归属核验。
 - 专项证据 `round-green.log` 28/28、`round-confirm.log` 39/39：同一 run 两轮逻辑步分别 2/1，累计 Provider grant/consumed=3/3；零调用轮、未持久轮禁止派发、传输重发同轮、维护摘要原有场景通过。后续新增快照前缀与修复的 Channel 测试均专项验证；最终 `mix-check-final.log` 全量 3946/3946、ADR33/33、I-CACHE；compile warnings-as-errors、Credo strict、module-size、diff-check、next-task-check 通过。实现提交 `a87eb8ab`；本增量完整工程绑定 `artifacts/slice-verify/task-completion-20261126T095210Z-83548/manifest.json` completed（14 个 scope 内变更路径；原 baseline WIP 五个文件完整记录，不倒签其 task completion）。全量静态扫描按既有处置通过：Gitleaks 5 个历史误报与 1 个 ProjectGod 已接受历史风险、Semgrep 1 个既有误报，均保留原处置；没有更改安全规则。提交时既有 lefthook 配置缺失提示不影响已独立运行的工程检查。此次未运行真实 Tauri 与实模，未签 CP2 整体、CP3、B91/R17/R08。
 - 下一执行点：按原契约核 bounded runtime lost 终止与 durable checkpoint 恢复的轮边界、真实授权继续/预算扩展来源与已完成效果不重复；检查迟到阶段事件的版本归属，基于真实 Provider/AgentEvent 归属派生各轮步骤数及同步现 UI/Why/Replay 消费者。保持累计预算及原验收，不扩大 B89/B77/B50。
+
+### 13.3 异常终止与离线恢复原子性（2026-11-26，阶段性实现）
+
+- 实际基线 `84a80d6e` clean/ahead21；修改前封存 `artifacts/slice-verify/b91-cp2-recovery-20261126/scope.json`。先行反例 `bounded-red.log`、`durable-restart-red.log`、`offline-red.log` 各 1/1 失败：bounded 终态事件写入失败不在同一事务；durable owner 异常退出后使用旧 init 参数重跑已完成执行单位 A；offline recovery event 写入失败抛异常而先前状态写入未纳入事务。
+- bounded 的条件终态、真实 Provider 累计消费与开放轮关闭事实在原 AgentRunLog immediate 事务中一并提交；应用层仅在成功后记录 JSONL 诊断。写入失败保留原状态、轮与占用，重试可一次收口。持久事件形状由现 AgentEventRecord 投影，复用 AgentEvent.round_payload。
+- bounded/durable 均禁止 Supervisor 按旧 init 参数自动重建。durable 异常失去 owner 后，复用已存在 checkpoint 恢复入口核版本和账本；本增量证明已完成步骤、累计执行单位与真实效果不被自动重做。未扩大到无核验的跨进程继续执行。
+- 离线恢复在原 AgentRunLog 事务内重新核实 runtime 缺失、真实 run/work/session/task 绑定、版本与资源账；原 run 和 LongRunTask 持久消费及 checkpoint 消费同源，保留 cursor、已完成 refs、reservations。开放轮先由实际 awaiting_author 结束；既有 run_resumed 仅为 checkpoint 恢复通知，不能开新轮。按已持久最大 sequence 追加（允许 stream 过滤造成的间隙），重复同事实恢复复用最近已提交通知；失败整批回滚。恢复编排从 AgentRunService 收敛至 AgentRunRecovery（查重无同责模块）；双向 run/事件投影复用 AgentRunPersistence，退役重复 stringify，runtime_live 的持久事实保持 JSON boolean。没有引入第二套运行时、历史或资源账。
+- 专项 `bounded-green.log` 19/19、`durable-restart-green.log` 25/25、`offline-green.log` 94/94；其后按职责拆分，compile warnings-as-errors、Credo strict、module-size、diff-check 通过，最终全量和 scope 工程验证另核。完整原生 Tauri 与实模未运行，不签 CP2/CP3/B91 整体。
+- 未闭环：live reconnect 的运行态快照与 event sequence 必须由当前 Server owner 裁决，现 live 恢复仍存在外部写状态/事件的竞争风险；下一增量优先收口此事实归属，再核迟到阶段消息、授权继续与恢复的剩余消费者、逐轮模型步统计及真实 UI/Why/Replay。保持原 DoD 和 B87 优先返回路径。

@@ -305,7 +305,7 @@ defmodule NovelPersistence.AgentRunLog do
   B23 CP4：首次 join 的惰性收口——把仍非终态、且运行时已无进程的 bounded run
   一次性置为 `failed`（`failure_ref` 标记原因），保留历史记录可查。
 
-  复用 immediate 事务读取真实 Provider 消费并条件更新非终态 bounded run，保留其它预算维度。
+  复用 immediate 事务读取真实 Provider 消费、条件更新非终态 bounded run 并提交终态事件，保留其它预算维度。
   并发 join 至多一方得到 `{:ok, record}` 并负责失效广播。账本或写入失败不宣布收口，
   不把旧投影冒充当前消费；零 migration，复用现有快照列。
   """
@@ -363,8 +363,15 @@ defmodule NovelPersistence.AgentRunLog do
       )
 
     case Repo.update_all(query, []) do
-      {1, _} -> {:ok, Repo.get!(AgentRunRecord, record.id)}
-      {0, _} -> {:error, :write_failed}
+      {1, _} ->
+        attrs = AgentEventRecord.runtime_lost_attrs(record, list_events(record.id), failure_ref)
+
+        with {:ok, _event} <- insert_event(attrs) do
+          {:ok, Repo.get!(AgentRunRecord, record.id)}
+        end
+
+      {0, _} ->
+        {:error, :write_failed}
     end
   end
 

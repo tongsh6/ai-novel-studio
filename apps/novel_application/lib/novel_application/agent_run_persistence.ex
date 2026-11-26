@@ -271,6 +271,38 @@ defmodule NovelApplication.AgentRunPersistence do
 
   # ── run/step/event 投影 ────────────────────────────────────────────────
 
+  @doc "从同一持久 run 事实恢复领域值；不授予运行时或执行权限。"
+  def restore_run(record) do
+    AgentRun.new(%{
+      run_id: record.id,
+      run_mode: record.run_mode,
+      workspace_id: record.workspace_id,
+      work_id: record.work_id,
+      session_id: record.session_id,
+      parent_turn_ref: record.parent_turn_ref,
+      origin_frame_ref: record.origin_frame_ref,
+      profile_ref: record.profile_ref,
+      trigger: record.trigger,
+      goal: record.goal,
+      status: record.status,
+      phase: record.phase,
+      plan: record.plan,
+      plan_ref: record.plan_ref,
+      plan_version: record.plan_version,
+      current_step_ref: record.current_step_ref,
+      completed_step_refs: record.completed_step_refs || [],
+      authority_scope: record.authority_scope || %{},
+      policy: record.run_policy || %{},
+      budget: record.budget || %{},
+      consumed_budget: record.consumed_budget || %{},
+      interrupt_state: record.interrupt_state || %{},
+      pending_artifact_refs: record.pending_artifact_refs || [],
+      active_behavior_ref: record.active_behavior_ref,
+      long_run_task_ref: record.long_run_task_ref,
+      failure_ref: record.failure_ref
+    })
+  end
+
   defp run_attrs(%AgentRun{} = run) do
     goal = json_safe(run.goal || %{})
 
@@ -340,7 +372,8 @@ defmodule NovelApplication.AgentRunPersistence do
     }
   end
 
-  defp event_attrs(%AgentEvent{} = event) do
+  @doc "将既有 AgentEvent 投影为作者安全的持久事件行。"
+  def event_attrs(%AgentEvent{} = event) do
     %{
       id: event.event_id,
       run_id: event.run_ref,

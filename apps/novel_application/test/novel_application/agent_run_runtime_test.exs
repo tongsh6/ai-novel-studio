@@ -1801,7 +1801,7 @@ defmodule NovelApplication.AgentRunRuntimeTest do
 
     [persisted_event] = AgentRunLog.list_events(run_id)
     assert persisted_event.payload["long_run_task_ref"] == task.id
-    assert persisted_event.payload["runtime_live"] == "false"
+    assert persisted_event.payload["runtime_live"] == false
     refute Map.has_key?(persisted_event.payload, "checkpoint_data")
     refute inspect(persisted_event.payload) =~ marker
   end

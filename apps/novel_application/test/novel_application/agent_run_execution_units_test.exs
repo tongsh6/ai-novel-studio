@@ -150,6 +150,39 @@ defmodule NovelApplication.AgentRunExecutionUnitsTest do
     refute_receive {:executed, _}, 30
   end
 
+  test "abnormal durable owner loss must not replay a previously admitted unit", %{run: run} do
+    run = with_plan(run, ["a", "b"], 1)
+    pid = start_run(run, navigation_planner(self()), :durable)
+
+    assert_receive {:executed, "a"}, 2_000
+    assert_receive {:run_event, :awaiting_author, _}, 2_000
+    assert_checkpoint(run, 1, ["b"])
+
+    monitor = Process.monitor(pid)
+    Process.exit(pid, :kill)
+    assert_receive {:DOWN, ^monitor, :process, ^pid, :killed}, 2_000
+
+    try do
+      refute_receive {:executed, _}, 250
+      assert {:error, :not_found} = AgentRunService.state(run.run_id)
+      assert {:ok, [recovered]} = AgentRunService.recover_durable(run.work_id, run.session_id)
+      refute recovered.runtime_live?
+      assert recovered.run.status == :awaiting_author
+      assert recovered.run.consumed_budget.execution_steps == 1
+      assert recovered.run.completed_step_refs == ["step_#{run.run_id}_1"]
+      assert length(admitted_events(run.run_id)) == 1
+    after
+      # If the old supervisor policy restarts this exact run, release only its replacement.
+      case Registry.lookup(NovelApplication.AgentRunRegistry, run.run_id) do
+        [{replacement, _}] when replacement != pid ->
+          TestAgentRunCleanup.release_run(replacement)
+
+        _ ->
+          :ok
+      end
+    end
+  end
+
   defp with_plan(run, refs, limit) do
     plan = %{
       plan_id: "unit-plan",

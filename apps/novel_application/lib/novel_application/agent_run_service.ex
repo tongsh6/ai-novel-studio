@@ -8,10 +8,9 @@ defmodule NovelApplication.AgentRunService do
   alias NovelApplication.AgentEventPublisher
   alias NovelApplication.AgentRunBudget
   alias NovelApplication.AgentRunPersistence
+  alias NovelApplication.AgentRunRecovery
   alias NovelApplication.AgentRunServer
-  alias NovelApplication.AuthoringCheckpoint
   alias NovelApplication.TurnInteractionService
-  alias NovelCommon.Contracts.AgentEvent
   alias NovelDomain.AgentRun
   alias NovelFoundation.Enums.{Status, TaskPhase}
   alias NovelPersistence.{AgentRunLog, InteractionLifecycle, LongRunTaskLog}
@@ -361,7 +360,7 @@ defmodule NovelApplication.AgentRunService do
   defp reap_dead_bounded(record) do
     with {:error, :not_found} <- lookup(record.id),
          {:closed, closed_record} <- close_lost_bounded(record),
-         {:ok, run} <- run_from_record(closed_record),
+         {:ok, run} <- AgentRunPersistence.restore_run(closed_record),
          {:ok, run, usage} <- AgentRunBudget.reconcile_provider_usage(run) do
       {:ok,
        %{
@@ -430,12 +429,7 @@ defmodule NovelApplication.AgentRunService do
     _kind, _reason -> {:error, :runtime_lost_read_failed}
   end
 
-  # developer 留痕走既有两条通道（二者都保留）：
-  # ① AgentEvent visibility: :developer——持久层可查、进 run 事件序列，但不进作者
-  #    活动轨迹（author_visible? == false）；
-  # ② LogEmit app JSONL `agent_run.runtime_lost.done`——外部验收/grep 可检索。
-  # payload 只放结构事实（run_id / previous_status / failure_ref / run_mode），
-  # 不含 provider 原文。
+  # AgentRunLog 已在同一事务提交失败及轮终止事实；事务成功后只记录诊断日志。
   defp emit_runtime_lost_trace(record, previous_status) do
     payload = %{
       run_id: record.id,
@@ -447,35 +441,9 @@ defmodule NovelApplication.AgentRunService do
       session_id: record.session_id
     }
 
-    sequence = next_event_sequence(record.id)
-
-    with {:ok, event} <-
-           AgentEvent.new(%{
-             event_id: "evt_#{record.id}_runtime_lost_#{sequence}",
-             run_ref: record.id,
-             step_ref: record.current_step_ref,
-             sequence: sequence,
-             event_type: :run_failed,
-             visibility: :developer,
-             summary: "后端重启后 runtime 已不存在，bounded run 已收口为 failed（历史记录保留可查）。",
-             reason_codes: ["runtime_lost_on_restart", "agent_run_runtime_lost"],
-             refs: [record.id],
-             payload: payload,
-             emitted_at: DateTime.utc_now()
-           }) do
-      _ = AgentRunLog.insert_event(event_attrs(event))
-    end
-
     LogEmit.emit(:agent_run, :runtime_lost, :done, payload)
 
     :ok
-  end
-
-  defp next_event_sequence(run_id) do
-    run_id
-    |> AgentRunLog.list_events()
-    |> Enum.reduce(0, fn event, acc -> max(acc, event.sequence || 0) end)
-    |> Kernel.+(1)
   end
 
   @doc """
@@ -629,7 +597,7 @@ defmodule NovelApplication.AgentRunService do
     case safe_get_run(run_id) do
       {:ok, %{work_id: ^work_id, session_id: ^session_id} = record} ->
         with {:ok, record} <- maybe_close_lost_bounded(record, runtime_live),
-             {:ok, run} <- run_from_record(record),
+             {:ok, run} <- AgentRunPersistence.restore_run(record),
              {:ok, run, usage} <- AgentRunBudget.reconcile_provider_usage(run) do
           {:ok,
            %{
@@ -887,7 +855,7 @@ defmodule NovelApplication.AgentRunService do
   end
 
   defp recover_record(record, opts) do
-    with {:ok, run} <- run_from_record(record),
+    with {:ok, run} <- AgentRunPersistence.restore_run(record),
          %{} = task <- LongRunTaskLog.get(run.long_run_task_ref) do
       recover_live_or_checkpoint(record, run, task, opts)
     else
@@ -898,439 +866,14 @@ defmodule NovelApplication.AgentRunService do
   defp recover_live_or_checkpoint(record, run, task, opts) do
     case state(run.run_id) do
       {:ok, state} ->
-        recover_live_state(record, state, task, opts)
+        AgentRunRecovery.live(record, state, task, opts)
 
       {:error, :not_found} ->
-        recover_checkpoint_state(record, run, task, opts)
+        AgentRunRecovery.offline(record, opts)
 
       {:error, _} = error ->
         error
     end
-  end
-
-  defp recover_live_state(record, %{run: run} = state, task, opts) do
-    stale_reason = stale_recovery_reason(record, task, Map.put(opts, :runtime_live?, true))
-
-    {run, task, stale?} =
-      if is_binary(stale_reason) do
-        {run, task} = mark_stale_recovery(run, task, stale_reason)
-        {run, task, true}
-      else
-        {run, task, false}
-      end
-
-    event = recovery_event(run, task, stale?: stale?, runtime_live?: true)
-
-    state
-    |> Map.put(:run, run)
-    |> Map.put(:recovered?, true)
-    |> Map.put(:runtime_live?, true)
-    |> Map.put(:long_run_task, task)
-    |> Map.put(:recovery_event, event)
-  end
-
-  defp recover_checkpoint_state(record, run, task, opts) do
-    with {:ok, run, usage} <- AgentRunBudget.reconcile_provider_usage(run) do
-      stale_reason = stale_recovery_reason(record, task, Map.put(opts, :runtime_live?, false))
-      {run, task} = maybe_mark_checkpoint_recovery_stale(run, task, stale_reason)
-      event = recovery_event(run, task, stale?: is_binary(stale_reason), runtime_live?: false)
-
-      %{
-        run: run,
-        provider_usage: usage,
-        remaining_steps: 0,
-        current_task?: false,
-        recovered?: true,
-        runtime_live?: false,
-        long_run_task: task,
-        recovery_event: event,
-        authoring_transcript: nil,
-        authoring_history: %{status: :missing},
-        stage_state: checkpoint_plan_navigation(run, task, stale_reason)
-      }
-      |> restore_authoring_transcript(record, task)
-    end
-  end
-
-  defp checkpoint_plan_navigation(run, task, stale_reason)
-       when stale_reason in [nil, "durable_runtime_not_live"] do
-    case get_in(task.checkpoint_data || %{}, ["agent_run"]) do
-      %{"plan_version" => version, "agent_plan_cursor" => cursor}
-      when version == run.plan_version and is_integer(cursor) and cursor >= 0 ->
-        %{agent_plan_cursor: cursor}
-
-      _ ->
-        %{}
-    end
-  end
-
-  defp checkpoint_plan_navigation(_run, _task, _stale_reason), do: %{}
-
-  defp restore_authoring_transcript(recovered, record, task) do
-    case AuthoringCheckpoint.restore(record, task.checkpoint_data || %{}) do
-      {:ok, nil, :none} ->
-        Map.put(recovered, :authoring_history, %{status: :missing})
-
-      {:ok, transcript, source} ->
-        recovered
-        |> Map.put(:authoring_transcript, transcript)
-        |> Map.update!(:stage_state, &Map.put(&1, :judgment_transcript, transcript))
-        |> Map.put(:authoring_history, %{
-          status: :available,
-          source: source,
-          format_version: AuthoringCheckpoint.format_version()
-        })
-
-      {:partial, reason} ->
-        recovered
-        |> Map.put(:authoring_transcript_error, reason)
-        |> Map.put(:authoring_history, %{status: :partial, reason: reason})
-
-      {:error, reason} ->
-        recovered
-        |> Map.put(:authoring_transcript_error, reason)
-        |> Map.put(:authoring_history, %{status: :invalid, reason: reason})
-    end
-  end
-
-  defp run_from_record(record) do
-    AgentRun.new(%{
-      run_id: record.id,
-      run_mode: record.run_mode,
-      workspace_id: record.workspace_id,
-      work_id: record.work_id,
-      session_id: record.session_id,
-      parent_turn_ref: record.parent_turn_ref,
-      origin_frame_ref: record.origin_frame_ref,
-      profile_ref: record.profile_ref,
-      trigger: record.trigger,
-      goal: record.goal,
-      status: record.status,
-      phase: record.phase,
-      plan: record.plan,
-      plan_ref: record.plan_ref,
-      plan_version: record.plan_version,
-      current_step_ref: record.current_step_ref,
-      completed_step_refs: record.completed_step_refs || [],
-      authority_scope: record.authority_scope || %{},
-      policy: record.run_policy || %{},
-      budget: record.budget || %{},
-      consumed_budget: record.consumed_budget || %{},
-      interrupt_state: record.interrupt_state || %{},
-      pending_artifact_refs: record.pending_artifact_refs || [],
-      active_behavior_ref: record.active_behavior_ref,
-      long_run_task_ref: record.long_run_task_ref,
-      failure_ref: record.failure_ref
-    })
-  end
-
-  defp stale_recovery_reason(record, task, opts) do
-    forced = Map.get(opts, :force_stale, false)
-    runtime_live? = Map.get(opts, :runtime_live?, false)
-    ref_reason = stale_ref_mismatch_reason(record, opts)
-    checkpoint_reason = stale_checkpoint_version_reason(task)
-    fact_reason = stale_fact_revision_reason(task, opts)
-    version_reason = stale_version_mismatch_reason(record, task, opts)
-
-    cond do
-      forced ->
-        "forced_stale_recovery"
-
-      is_binary(ref_reason) ->
-        ref_reason
-
-      is_binary(checkpoint_reason) ->
-        checkpoint_reason
-
-      is_binary(fact_reason) ->
-        fact_reason
-
-      is_binary(version_reason) ->
-        version_reason
-
-      not runtime_live? ->
-        "durable_runtime_not_live"
-
-      true ->
-        nil
-    end
-  end
-
-  defp stale_ref_mismatch_reason(record, opts) do
-    cond do
-      ref_mismatch?(Map.get(opts, :requested_work_id), record.work_id) ->
-        "work_ref_mismatch"
-
-      ref_mismatch?(Map.get(opts, :requested_session_id), record.session_id) ->
-        "session_ref_mismatch"
-
-      true ->
-        nil
-    end
-  end
-
-  defp stale_checkpoint_version_reason(task) do
-    task_run = task.checkpoint_data && task.checkpoint_data["agent_run"]
-
-    case task_run && task_run["checkpoint_version"] do
-      version when version in [2, 3] -> nil
-      nil -> "checkpoint_version_missing"
-      _other -> "checkpoint_version_mismatch"
-    end
-  end
-
-  defp stale_fact_revision_reason(task, opts) do
-    task_run = (task.checkpoint_data && task.checkpoint_data["agent_run"]) || %{}
-
-    cond do
-      version_mismatch?(Map.get(opts, :work_revision), Map.get(task_run, "work_revision")) ->
-        "work_revision_mismatch"
-
-      version_mismatch?(Map.get(opts, :target_revision), Map.get(task_run, "target_revision")) ->
-        "target_revision_mismatch"
-
-      target_ref_missing?(Map.get(task_run, "target_revision_ref"), opts) ->
-        "target_ref_missing"
-
-      true ->
-        nil
-    end
-  end
-
-  defp stale_version_mismatch_reason(record, task, opts) do
-    record_goal_version = record_goal_version(record)
-    task_run = task.checkpoint_data && task.checkpoint_data["agent_run"]
-
-    cond do
-      version_mismatch?(Map.get(opts, :goal_version), record_goal_version) ->
-        "goal_version_mismatch"
-
-      version_mismatch?(task_run && task_run["goal_version"], record_goal_version) ->
-        "checkpoint_goal_version_mismatch"
-
-      version_mismatch?(task_run && task_run["plan_version"], record.plan_version) ->
-        "checkpoint_plan_version_mismatch"
-
-      true ->
-        nil
-    end
-  end
-
-  defp maybe_mark_checkpoint_recovery_stale(run, task, stale_reason) when is_binary(stale_reason),
-    do: mark_stale_recovery(run, task, stale_reason)
-
-  defp maybe_mark_checkpoint_recovery_stale(run, task, _stale_reason), do: {run, task}
-
-  defp mark_stale_recovery(run, task, failure_ref) do
-    run = %{run | status: :awaiting_author, phase: :stopped}
-
-    {:ok, _record} =
-      AgentRunLog.upsert_run(%{
-        id: run.run_id,
-        workspace_id: run.workspace_id,
-        work_id: run.work_id,
-        session_id: run.session_id,
-        parent_turn_ref: run.parent_turn_ref,
-        origin_frame_ref: run.origin_frame_ref,
-        run_mode: Atom.to_string(run.run_mode),
-        profile_ref: run.profile_ref,
-        trigger: stringify(run.trigger),
-        status: Atom.to_string(run.status),
-        phase: Atom.to_string(run.phase),
-        goal: run.goal,
-        goal_version: run.goal.version,
-        plan: run.plan,
-        plan_ref: run.plan_ref,
-        plan_version: run.plan_version,
-        run_policy: stringify(run.policy),
-        authority_scope: stringify(run.authority_scope),
-        budget: stringify(run.budget),
-        consumed_budget: stringify(run.consumed_budget),
-        current_step_ref: run.current_step_ref,
-        completed_step_refs: run.completed_step_refs,
-        pending_artifact_refs: run.pending_artifact_refs,
-        active_behavior_ref: run.active_behavior_ref,
-        interrupt_state: stringify(run.interrupt_state),
-        long_run_task_ref: run.long_run_task_ref,
-        failure_ref: failure_ref
-      })
-
-    {:ok, task} =
-      LongRunTaskLog.update(task, %{
-        status: Status.paused(),
-        phase: TaskPhase.checkpoint(),
-        checkpoint_data:
-          Map.merge(task.checkpoint_data || %{}, %{
-            "stale_resume" => true,
-            "stale_reason" => failure_ref,
-            "step" => stale_step_text(failure_ref),
-            "agent_run" =>
-              Map.merge((task.checkpoint_data || %{})["agent_run"] || %{}, %{
-                "status" => "awaiting_author",
-                "phase" => "stopped",
-                "stale_resume" => true,
-                "stale_reason" => failure_ref
-              })
-          })
-      })
-
-    {run, task}
-  end
-
-  defp recovery_event(run, task, opts) do
-    sequence = AgentRunLog.list_events(run.run_id) |> length() |> Kernel.+(1)
-
-    {:ok, event} =
-      AgentEvent.new(%{
-        event_id: "evt_#{run.run_id}_recovered_#{sequence}",
-        run_ref: run.run_id,
-        step_ref: run.current_step_ref,
-        sequence: sequence,
-        event_type: :run_resumed,
-        visibility: :author,
-        summary: recovery_summary(task),
-        reason_codes: recovery_reason_codes(task, opts),
-        refs: [run.long_run_task_ref],
-        payload: %{
-          long_run_task_ref: run.long_run_task_ref,
-          runtime_live: Keyword.get(opts, :runtime_live?, false)
-        },
-        emitted_at: DateTime.utc_now()
-      })
-
-    _ = AgentRunLog.insert_event(event_attrs(event))
-    event
-  end
-
-  defp recovery_summary(%{checkpoint_data: %{"stale_resume" => true}}),
-    do: "已恢复 AgentRun 检查点，但状态已过期，等待作者确认。"
-
-  defp recovery_summary(_task), do: "已恢复 AgentRun 检查点。"
-
-  defp recovery_reason_codes(
-         %{checkpoint_data: %{"stale_resume" => true, "stale_reason" => reason}},
-         opts
-       ) do
-    ["durable_recovered", "stale_resume", runtime_reason(opts), nonblank(reason)]
-    |> Enum.reject(&is_nil/1)
-  end
-
-  defp recovery_reason_codes(_task, opts) do
-    ["durable_recovered", runtime_reason(opts)]
-    |> Enum.reject(&is_nil/1)
-  end
-
-  defp runtime_reason(opts) do
-    if Keyword.get(opts, :runtime_live?, false), do: "runtime_live", else: "runtime_not_live"
-  end
-
-  defp stale_step_text("durable_runtime_not_live"),
-    do: "后端运行进程已不存在，已从检查点恢复并等待作者确认"
-
-  defp stale_step_text("goal_version_mismatch"),
-    do: "恢复目标版本已变化，等待作者确认"
-
-  defp stale_step_text("checkpoint_goal_version_mismatch"),
-    do: "检查点目标版本与运行记录不一致，等待作者确认"
-
-  defp stale_step_text("checkpoint_version_missing"),
-    do: "恢复检查点缺少版本信息，等待作者确认"
-
-  defp stale_step_text("checkpoint_version_mismatch"),
-    do: "恢复检查点版本与当前运行语义不一致，等待作者确认"
-
-  defp stale_step_text("work_revision_mismatch"),
-    do: "恢复时作品事实版本已变化，等待作者确认"
-
-  defp stale_step_text("target_revision_mismatch"),
-    do: "恢复目标版本已变化，等待作者确认"
-
-  defp stale_step_text("target_ref_missing"),
-    do: "恢复目标已不存在，等待作者确认"
-
-  defp stale_step_text("forced_stale_recovery"),
-    do: "恢复状态需要作者重新确认"
-
-  defp stale_step_text("work_ref_mismatch"),
-    do: "恢复目标作品与运行记录不一致，等待作者确认"
-
-  defp stale_step_text("session_ref_mismatch"),
-    do: "恢复目标会话与运行记录不一致，等待作者确认"
-
-  defp stale_step_text(_reason), do: "恢复状态已过期，等待作者确认"
-
-  defp record_goal_version(%{goal_version: version}) when is_integer(version), do: version
-
-  defp record_goal_version(%{goal: %{"version" => version}}) when is_integer(version),
-    do: version
-
-  defp record_goal_version(%{goal: %{version: version}}) when is_integer(version), do: version
-  defp record_goal_version(_record), do: nil
-
-  defp version_mismatch?(expected, actual) do
-    case {integer_value(expected), integer_value(actual)} do
-      {expected_int, actual_int} when is_integer(expected_int) and is_integer(actual_int) ->
-        expected_int != actual_int
-
-      _other ->
-        false
-    end
-  end
-
-  defp target_ref_missing?(target_ref, opts) do
-    target_ref = nonblank(target_ref)
-
-    cond do
-      is_nil(target_ref) ->
-        false
-
-      Map.has_key?(opts, :target_ref_exists?) ->
-        Map.get(opts, :target_ref_exists?) == false
-
-      is_list(Map.get(opts, :available_target_refs)) ->
-        target_ref not in Map.get(opts, :available_target_refs)
-
-      true ->
-        false
-    end
-  end
-
-  defp integer_value(value) when is_integer(value), do: value
-
-  defp integer_value(value) when is_binary(value) do
-    case Integer.parse(value) do
-      {parsed, ""} -> parsed
-      _other -> nil
-    end
-  end
-
-  defp integer_value(_value), do: nil
-
-  defp ref_mismatch?(expected, actual)
-       when is_binary(expected) and expected != "" and is_binary(actual) and actual != "",
-       do: expected != actual
-
-  defp ref_mismatch?(_expected, _actual), do: false
-
-  defp nonblank(value) when is_binary(value) do
-    if String.trim(value) == "", do: nil, else: value
-  end
-
-  defp nonblank(_value), do: nil
-
-  defp event_attrs(%AgentEvent{} = event) do
-    %{
-      id: event.event_id,
-      run_id: event.run_ref,
-      step_id: event.step_ref,
-      sequence: event.sequence,
-      event_type: Atom.to_string(event.event_type),
-      visibility: Atom.to_string(event.visibility),
-      summary: event.summary,
-      reason_codes: event.reason_codes,
-      refs: event.refs,
-      payload: stringify(event.payload)
-    }
   end
 
   defp atomize_known(attrs) do
@@ -1417,19 +960,4 @@ defmodule NovelApplication.AgentRunService do
 
   defp nonblank_value(nil), do: nil
   defp nonblank_value(value), do: value
-
-  defp stringify(%_struct{} = struct) do
-    struct
-    |> Map.from_struct()
-    |> stringify()
-  end
-
-  defp stringify(value) when is_map(value) do
-    Map.new(value, fn {key, item} -> {to_string(key), stringify(item)} end)
-  end
-
-  defp stringify(value) when is_list(value), do: Enum.map(value, &stringify/1)
-  defp stringify(nil), do: nil
-  defp stringify(value) when is_atom(value), do: Atom.to_string(value)
-  defp stringify(value), do: value
 end

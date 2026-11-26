@@ -260,12 +260,80 @@ defmodule NovelApplication.AgentRunServiceTest do
     assert {:ok, []} = AgentRunService.list_dead_bounded(work, session)
   end
 
+  test "lost bounded closure commits the open round and run atomically" do
+    id = unique_run_id()
+    work = "work-" <> id
+    session = "session-" <> id
+    insert_run_record!(id, work, session, "bounded", "running")
+    seed_usage!(id)
+    seed_round_start!(id)
+
+    Repo.query!("""
+    CREATE TRIGGER reject_lost_round_end BEFORE INSERT ON agent_events
+    WHEN NEW.run_id = '#{id}' AND NEW.event_type = 'run_failed'
+    BEGIN SELECT RAISE(ABORT, 'round end unavailable'); END
+    """)
+
+    try do
+      assert {:error, :runtime_lost_write_failed} =
+               AgentRunService.list_dead_bounded(work, session)
+
+      assert %{status: "running", failure_ref: nil} = AgentRunLog.get_run(id)
+      assert [%{sequence: 1}] = AgentRunLog.list_events(id)
+    after
+      Repo.query!("DROP TRIGGER reject_lost_round_end")
+    end
+
+    assert {:ok, [closed]} = AgentRunService.list_dead_bounded(work, session)
+    assert closed.provider_usage == %{consumed: 1, reserved: 1, available: 1}
+    assert [_, stopped] = AgentRunLog.list_events(id)
+    assert stopped.event_type == "run_failed"
+    assert stopped.payload["round_boundary"] == "stopped"
+    assert stopped.payload["round_start_sequence"] == 1
+    assert stopped.payload["goal_version"] == 1
+    assert {:ok, []} = AgentRunService.list_dead_bounded(work, session)
+    assert length(AgentRunLog.list_events(id)) == 2
+  end
+
+  defp seed_round_start!(id) do
+    assert {:ok, _} =
+             AgentRunLog.insert_event(%{
+               id: "evt_#{id}_1",
+               run_id: id,
+               sequence: 1,
+               event_type: "run_started",
+               visibility: "author",
+               summary: "started",
+               reason_codes: [],
+               refs: [],
+               payload: %{
+                 "round_boundary" => "started",
+                 "round_start_sequence" => 1,
+                 "goal_version" => 1
+               }
+             })
+  end
+
   test "offline durable recovery reads the ledger without granting execution or resetting reservations" do
     id = unique_run_id()
     work = "work-" <> id
     session = "session-" <> id
-    insert_run_record!(id, work, session, "durable")
+    insert_run_record!(id, work, session, "durable", "running")
     seed_usage!(id)
+    seed_round_start!(id)
+
+    assert {:ok, _} =
+             AgentRunLog.insert_event(%{
+               id: "evt_#{id}_4",
+               run_id: id,
+               sequence: 4,
+               event_type: "plan_adjusted",
+               visibility: "author",
+               summary: "previously persisted direction",
+               reason_codes: [],
+               refs: [],
+               payload: %{}
+             })
 
     {:ok, task} =
       NovelPersistence.LongRunTaskLog.create(%{
@@ -284,6 +352,23 @@ defmodule NovelApplication.AgentRunServiceTest do
       })
 
     assert {:ok, _} = AgentRunLog.upsert_run(%{id: id, long_run_task_ref: task.id})
+
+    Repo.query!("""
+    CREATE TRIGGER reject_offline_recovery BEFORE INSERT ON agent_events
+    WHEN NEW.run_id = '#{id}' AND NEW.event_type = 'run_resumed'
+    BEGIN SELECT RAISE(ABORT, 'recovery event unavailable'); END
+    """)
+
+    try do
+      assert {:error, _} = AgentRunService.recover_durable(work, session)
+      assert %{status: "running", failure_ref: nil} = AgentRunLog.get_run(id)
+      assert AgentRunLog.get_run(id).consumed_budget["provider_calls"] == 0
+      assert NovelPersistence.LongRunTaskLog.get(task.id).checkpoint_data == task.checkpoint_data
+      assert Enum.map(AgentRunLog.list_events(id), & &1.sequence) == [1, 4]
+    after
+      Repo.query!("DROP TRIGGER reject_offline_recovery")
+    end
+
     assert {:ok, [recovered]} = AgentRunService.recover_durable(work, session)
     assert recovered.runtime_live? == false
     assert recovered.run.status == :awaiting_author
@@ -292,6 +377,26 @@ defmodule NovelApplication.AgentRunServiceTest do
     assert AgentRunLog.get_run(id).consumed_budget["provider_calls"] == 1
     assert {:error, :not_found} = AgentRunService.state(id)
     assert NovelPersistence.ProviderRunLog.budget_usage(id) == %{consumed: 1, reserved: 1}
+
+    assert [_, _, stopped, restored] = AgentRunLog.list_events(id)
+    assert stopped.event_type == "awaiting_author"
+    assert stopped.sequence == 5
+    assert stopped.payload["round_boundary"] == "stopped"
+    assert stopped.payload["round_start_sequence"] == 1
+    assert restored.event_type == "run_resumed"
+    assert restored.sequence == 6
+    refute Map.has_key?(restored.payload, "round_boundary")
+    assert recovered.run.failure_ref == "durable_runtime_not_live"
+    assert recovered.long_run_task.consumed_budget["provider_calls"] == 1
+
+    assert recovered.long_run_task.checkpoint_data["agent_run"]["consumed_budget"][
+             "provider_calls"
+           ] == 1
+
+    assert {:ok, [again]} = AgentRunService.recover_durable(work, session)
+    assert again.recovery_event.event_id == recovered.recovery_event.event_id
+    assert Enum.map(AgentRunLog.list_events(id), & &1.sequence) == [1, 4, 5, 6]
+    assert again.provider_usage == recovered.provider_usage
   end
 
   test "unavailable ledger does not close a lost bounded run with invented usage" do
