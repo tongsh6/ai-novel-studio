@@ -5681,3 +5681,101 @@ ADR-0014/VS05 §5、VS06 §2、AU07-I5/I6/I9 明确 raw trace 可保留在内部
 证据根 `artifacts/slice-verify/b87-r08-cross-audit-surface-02-20261127/`：baseline-head.txt SHA256 251597f739a8ff074675aa812164a3825ce502f770fcbb2b42433e3ed26d1d12；channel-scope-replay-probe-v2.exs a45ff6a3091cf341b872987582c18ed172159b0567fbd0e8ed3d689345d16373、.log ee916f62fb4ca49b02a628f3d521793820ca17d244c8de1bd9b057d50221dcb7、isolated-db/channel-scope-replay-results-v2.json 16cad766b26c8215555e0ea242f15db7476e160a1c3418fe215e6ee249e4f79f、channel-replay-db-readback.json d60d194afa970c7bf8229c5182358d150940f97031aac5707d8f89833baae77b、isolated-db/channel-replay-02-snapshot.sqlite3 15a5ea24c623ccfcaabbe7debfbcadb80bac25705cd65ed417bf4a616f0d4568；replay-evidence-probe.exs 49c8de4d84a15fbeff48bcd1c6b00863195aa08a7de0e6fadcd1ff5f2fb831a5、.log 1ddf5ccba31c1f251b7bb5f0eecc06b7933efb6ce9a926f7108ade89004172f7、isolated-db/replay-evidence-results.json 5bea281943dd3c1195c49df568e43c4e89c7ec9604b26b24816ce3700c1721cc；replay-view-audit.config.mjs 37236887e01a46e528b038f715dbd399df2cead00eebc79d61ac4c23e9c1cbef、replay-view-audit.test.ts 6bd80e89572727426053bf3826eec0ae2dd461532509f74945e519f7c7ae0801、replay-view-audit.log 9257740a70bad22dd8b0b7c437c8853793dc0fdab2362adbcd642bc1ecb521a1、replay-view-results.json 1912e13cb3563e52ef32aa10f628ae34f72e475be36690b95d5c7a155f621bb1；replay-regression.log 6a115dd374e0516807350e632d8c0f5640c6e223b186ccd448e39fd5677e10f0、trace-view-regression.log ed99264c6bd743da4fe21702dc71e754d73720b0f31b822603463500ffad5f8d。
 
 **接续裁决：继续原定完整交叉审查，不提前收口。** UI07 已证真实跨会话 Channel 广播、RP01 真实 discard 缺可用 trace、RP02/RP03 受控持久读口不合格 complete/作用域/author-safe summary 反例、RP04 当前 Why 消费实证；原16路径限定核查与10个反向补入文件待继续，原19+2及21作者面设计有效条款余项不关闭。优先继续剩余 actual Channel 入口、独立回放/trace producer、作者界面与实际 schema/投影消费者，再对照原任务/验证全集，维护具体义务与未核集合；不把本轮有用反例或 PASS 数量作为退出标准。B46/AU03/AU07/B31/B43/B47/B58/B71/B81/B89/B90/B91 等原职责不擅自并入或重开全任务，CP0/CP1 未签，R08 doing/NOT PASS，历史9/12，CP2前不实施。
+
+## 58. 阅读投影、实际作用域与 TraceWriter 交付回放交叉审查（2026-11-27）
+
+基线 `a6f823ea5826b69fed22f31fc69ff2e2c66444d8`，clean/ahead56。沿 §43.3 原范围、§56/57 作者面及真实 Channel/Replay 路径，核 ADR-0016/0014/0017、VS-04 §4–6、VS-06、VS-00E §9–10、VS-00L §16.10/16.14、domain27 §7.3/11–13、UI44、AU08-I4 与既有 B59/B91/B46/AU07/AU08/B80 等任务。区分真正作品源、采纳效果、刷新提示、读取版本、运行回执、作者可见回放。当前研发未发布，不保留无消费者旧接口；不扩大原任务或改应用实现。
+
+### 58.1 RP05/UI08：当前作品 TOC 入口与其它读取/提交作用域不一致
+
+独立 probe 从当前 umbrella 根、全新隔离 SQLite、实际迁移/Work/Volume/Chapter/Scene/Draft/ChapterSummary/ACTIVE Session、真实 Phoenix.ChannelTest transport 与 WorkspaceChannel join 执行。A 作品三章11/12/13；B 一章21。各章各有 ACCEPTED revision1 与 TENTATIVE revision2 的不同正文。连接实际加入 A 的 work topic 与真实 session；调用产品原入口，不直接调用伪造 socket assigns，不访问作者库、未使用外部模型。
+
+| 请求（当前 A 连接） | 实际返回 | 独立裁决 |
+|---|---|---|
+| get_toc(work_id=A) | A 目录，三章 | 正对照 |
+| get_toc(work_id=B) | **B 目录，真实 B work_id/一章21** | 与 AU08-I4 当前 work 绑定冲突 |
+| get_chapter_content(chapter=A/11) | A 的 ACCEPTED 正文，未混 tentative | 正对照 |
+| get_chapter_content(chapter=B/21) | error chapter not found | 正对照 |
+| get_work_profile(work_id=B) | A 的真实档案 | 现以 socket 为真源；不把合法以 A 为准误判为 B 泄漏 |
+| user_message(work_id=B,session=A) | error message_scope_mismatch | 正对照 |
+| plan_next_volume(work_id=B,session 从当前 A 连接) | error session_not_found | 正对照，现外部 scope 未生效/无 run |
+
+现 WorkspaceChannel.get_toc:566 优先 payload.work_id，再 socket.assigns；get_chapter_content:654 只消费 socket.work_id；get_work_profile/characters/assumptions/foreshadowing/rules/ledger_threads/review_report/writing_coordinate/work_stats 走 archive_work_id:2416，socket 优先；export_work:598 同 socket 优先（本次未实际导出，避免额外文件副作用）。普通 user_message:221/validate_submission_identity:2749 校验明确冲突；plan_next_volume:254 虽优先 payload 选 work，但 route_user_submission:2527 经 activate_author_session 拒跨 work session，实际本案没有模型或运行。由实际源、作用域、A/B 对照定位局部缺口，不声称所有读取/权限失效或作者真实页面串作品。CP2 先核现有 connection scope、确有跨作品只读需求的独立 API/明确作品选择；当前 workspace-specific TOC 与正文、实际缓存 key 必须同 work identity。不新增鉴权服务或无必要隔离机制，不以每个函数自行加不同优先级应付。合法作品切换/历史查看、显式目标和默认/缺字段的全部实际 consumer 仍须核。原 AU03/SU02/AU08/B65 责任保留。
+
+### 58.2 RP06：真实采纳后的阅读变化与刷新提示合同
+
+同一 probe 先持久两条受控合法 offered pending（当前活动 A，原文/目标/ref/版本真实；源候选不是实模生成），再从实际 Channel author_action 触发正文 continuation 和章重编号，均真实 accepted ACK、真实持久 receipt/Interaction/DecisionTrace、实际 AdoptionWorkflow/AdoptionRepository，读回同 work TOC/正文。正文按原章 append，不覆盖原稿；重编号 mapping 使用两个真实 chapter refs 与 version=1，11↔13、12保持，真实 ledger recompute 后置路径。无实际 ProviderRun、无作者数据。最终2 receipts、1 mutation（正文；重编号是现专用结构持久化路径，不因无通用 mutation 判未写入）、真实章序与正文均更新。WAL-aware mode=ro backup 后 immutable 独立回读：两条真实 action child Interaction、对应两条 DecisionTrace、正文 projection_refs 1条、重编号0条，章序 c3=11,c2=12,c1=13。
+
+| 事实 | 正文采纳 | 重编号采纳 |
+|---|---|---|
+| 现实际已提交效果 | 追加正文，新读取 accepted 原文+追加稿 | 真实 TOC 排序改变，正文未改 |
+| action_result.decision.projection_hints | 1条 generic projection_ref=character_list | 同样1条 generic character_list |
+| TurnResult.projection_refs | 1条 reading_projection_toc，projection_id=真实新 draft 引用，source_revision_refs=真实 mutation，source_state_trace_ref 与实际持久 state trace 一致 | **[]** |
+| StateTrace | 记录真实 mutation/reading draft、hint id | 记录 hint id、source_revision_ref=renumber:2，无 projection_ref |
+| 持久 event_order | 含 projection_hint_emitted | **无 projection_hint_emitted** |
+| ReplayService | complete（实际 action result/trace 均存在） | complete，但没有该结构变化对应的阅读投影来源 |
+
+判据：ADR-0016 要 hint 来自实际 adopted state，仅刷新、不写；VS-04 §5 的 source_state_trace_ref/source_decision_ref/trace_ref，domain27 §12.1 明确 draft adoption、chapter ordering、title update 等触发刷新，UI44 阅读章序一致；未批准新结构不能用文档名字强造实体。现 AdoptionBoundary.adopt_tentative_decision/build_projection_hint :350–375/:427–438 在业务效果实际提交前给出固定 character_list，缺上述三个 provenance 字段；AdoptionWorkflow.decision_payload 将其原样放进动作结果。正文现 projection_refs:2273–2305 从真实 persisted.reading_projection 投影并补 state_trace_ref，具有部分正确 lineage；同一 hint id 的 decision.projection_ref=character_list 与实际公开 reading_projection:draft... 不一致，且 source_turn vs action_turn 的角色须重新核，不直接按字段名替换。重编号 persist_renumber_adoption:1043–1078 已真实改变结构却给 reading_projection:nil；现 projection_refs 仅凭 reading_projection 非空才生成，state_trace_refs:2308–2341 不论实际阅读提示是否发出都从 decision.projection_hints 记录 hint id，event_order 又按 reading_projection 判，故同一效果链的可见提示与记录存在上述实证差异。不得将同名 hint、回执、StateTrace 非空或 Replay.complete 当作当前实际刷新合格。
+
+前端 WorkspaceChat:1707–1718 对四种 reading projection type 才 invalidate readingProjectionQueryKey(context.workId)，此为真实只读刷新消费者，ReadingMode.tsx:26–38 / readingProjectionQuery.ts 使用 query cache 四态、staleTime Infinity、refetchOnMount always、失败 retry=false。重编号 actual result 无 projection_refs，**不会触发该明确 hint 消费分支**；新打开阅读器重取可能得到正确结果，尚未真实页面观察缓存滞留/多窗口重编号后刷新，不声称每次阅读都是旧内容。现 AU08-file-level-closure §2026-10-31 已登记四态只是缓存非源版本、真实故障恢复与代理/原生批次残余；本轮新增结构采纳真实提示缺口与现任务交叉，不重复创建 projection job/独立状态机，也不要求同步读取场景必须物化第二份正文。CP2 应以实际提交效果（含结构变化）/已有 version/ref 与真正读取消费者统一投影语义；正例、失败/回滚、非阅读 artifact、跨作品/会话共享刷新、正文与顺序/标题变化、旧缓存/重取/部分读取失败实际证据均须核。§57 跨会话对话消息不等于合法共享作品刷新，不取消 B46。章结构 title/outline/formatting/撤采纳等剩余未动态证明，B67/B80/B90 原责任保留。
+
+### 58.3 RP07：现役 TraceWriter 正确记录派发资格，回放未完整恢复已有证据
+
+VS-00E §9–10 要 evaluator unavailable 诚实降级，默认 replay 从持久 brief/finding/writer/evaluator/quality policy/status 重建解释；VS-00L §16.14/B91 实际执行计数不可用 session 请求数猜测，B39 证据使用按实际来源，ADR-0017/VS06 不调模型/不造状态。实际 TurnExecutionService:441 record_with_tool 调用携 execution_counts/brief/mission/writer/evaluator refs/quality/evidence_usage；TraceWriter.record_with_tool:156–249 按实际 tool_calls>0 区分 tool_dispatched vs pre-dispatch failure，保留请求/结果摘要与实际 registry/grant/版本、作者安全投影。原 B59 的 StepTracePersistence.persist 真实5个 flow 仍消费同 owner；不另建 trace/回放服务。实际 DialogueGateway.trace_to_attrs 持久结构化 DecisionTrace，InteractionLifecycle.call(:result) 持久 TurnResult 与 trace；trace_metadata(:130–181) 只取同 work/session/turn/trace_ref 的 assistant Interaction，再白名单投影 reply_record/frame_type/dialogue_goal/context_refs/has_context/frame_origin/goal_origin/model_interpretation_status。TraceReplayService 已恢复 tool summary、mission/memory_window 与 source reply/context，不能因缺字段断言全部来源遗失。
+
+独立新隔离 DB probe：使用实际 TraceWriter.record_with_tool、真实 ToolRequest/ToolResult 类型、受控 metadata 的三态（not_dispatched tool_calls=0、dispatched_failure 1/unavailable、dispatched_quality 1/quality completed），然后实际 DialogueGateway.trace_to_attrs + InteractionLifecycle.call(:result) 同事务持久、真实 Repo 回读及 TraceReplayService.fetch_turn_report。非运行时夹具（无实际 Writer/Evaluator/Gateway/AgentRun 派发或 real run identity），三案均因缺 canonical runtime history 得到 honest partial/authoring_transcript，保留这一正证；不得把夹具的模型调用计数冒充实际 Provider 账。现 trace 判定：0为 tool_allowed、1为 tool_dispatched，真实 producer 区分正确；同 scope 的 context_refs 由 Interaction 补回。已有合成字段确实保存在实际 TurnResult JSON（逐键核），但 replay.trace_summary 未完整恢复：
+
+- 三案共有：execution_counts、prose_execution_brief_ref、request_base_refs/request_observation_refs、used_context_refs/validation/provider_call_ref 缺于回放摘要。
+- failure/unavailable：writer_provider_call_ref、quality_policy_action、quality_review_status 不在回放摘要。
+- completed：上述再加 evaluator_provider_call_ref 不在回放摘要。
+
+这不是持久原件全部丢失，也不证明真实 runtime 不能从别的权威 Provider/canonical/质量结果中取得等价证据；但当前 author replay summary 的可见合同存在受控实证差异，WorkspaceChat.openTraceDialog 成功时用 replay summary 替代初始 live summary（§57），不能仅凭 live trace 正确就签回放。CP2 先核实际 writer/evaluator/quality finding/brief/used-ref 与已提交 result/canonical/ProviderRun 同源绑定、现 B91 逐轮统计与 Why/Replay 消费者，不直接盲拷所有 live 字段或给历史伪造 provider ids、建立并行事实账。下一轮需沿真正 run-owned 输出对账、现 authoring history 与 provider activity 查询及权限/coverage，明确等价表达与缺证；保持 §51/52 质量证据、§55 F2 原反例不混同。实际 provider 未运行，未证明真实页面丢完整文学解释。读 TraceWriter 其余 actual decision/recovery/behavior/quality/mission 输出后续继续，不把一次受控 producer 代签全链。
+
+### 58.4 EX03/08：其余作者动作、命令与真实读取入口静态对账（未全动态验证）
+
+WorkspaceChannel 原完整文件仍在审，按实际入口角色而非单一 action_type 机械套同一判据。现已读 :221–280 普通输入/下一卷，:367–465 作者动作查回执/分流，:491–560 steer/普通 agent_command，:566–810 读与 export，:1004+ 真实 run scope，:1249–1640 action 分派，:1849–1918 fact inventory trigger，:2283+ 采纳及 :2527/2615+ run startup。实际 scope/预算/确认/采纳/回执既有正证与 §53/55/56/57/58 反例保留。尚待逐项查：
+
+| 分支 | 当前实际责任/设计来源 | 本次处置与后续核查 |
+|---|---|---|
+| ordinary user_message、plan_next_volume | 真实输入/激活 session、B11A/VS00J 机械 volume scope | §58.1 真实跨 scope 拒绝；下一卷合法生成、历史只读/激活语义和 scope 快照继续 |
+| agent_command、steer_submission、events_since | run work/session 绑定、B31/DS03/B91、只读补事件 | §54/56 原准入与重传版本缺口；当前 scoped tests；完整 pause/resume/cancel/旧命令和事件恢复逐项未签 |
+| accept/discard/edit_then_accept、confirmation/revision | 现 AdoptionWorkflow、确认重新 gate 与 AuthorActionAdmission | §52/53/55/57/58 实证，不重复；确认/拒绝竞争、跨会话 pending/source scope、其余实际落库/回执待核 |
+| author_budget_action 三固定及 next_steps/single_step 家族 | AgentRunService 当前授权 owner/B91 | 源版本与轮/step 授权、实际 receipt/broadcast 归现 B91，真实分支仍核 |
+| adjudicate_finding | VS00F CP4c 档案报告裁决，非 turn available_actions | 实际 LedgerViewService.adjudicate 后记回执/广播；检查报告真实身份/版本/并发/失败事务，不要求虚构 turn action |
+| start_full_review / start_fact_inventory | VS00F/VS00G 档案主动 run；fact finding 先由真实 active_finding 检 rule/proposed_disposition | **静态同源受理差异**：现两者直接 start_agent_run→start_bounded/durable，而非已批准 §16.10 的 start_author_action；ACK.turn_id 取 parent_turn_ref，未见稳定 receipt/source/child 回执，finding 路径先真实 adjudicate 再启动。须核面板作者真实来源（非伪造 offered turn）、合法原合同、同键重传/启动失败后 finding 处置/实际回执效果；未启动这些 run、未证实际重复或丢授权。现 VS00F/VS00G/UA01/B91 owner 原责任，非全部合并 R08。 |
+| confirm/discard_assumption | VS00G CP5d、既有 AdoptionStatus 与真实 work/ref | 查实际 payload、版本、持久处置/失活会话、回执与 UI，未动态执行 |
+| confirm/rewrite/discard chapter/planning_mission | WR01b/c ADR0024 S8/S9 设计态独立责任 | 真实 service/repo 与原测试对账，确认/改写/作废不能假作品采纳；本轮未执行这些动作 |
+| merge_characters | AU12 实际角色身份归并，非 name 匹配 | 核原方案、授权源/版本与关联更新/回执，未执行 |
+| 默认 DialogueGateway action | 方向选择/其它当前有效行为，旧同步工具确认已退役 | §56 单例错配，仍需全分支/旧无消费者协议与动作源 |
+| archive/export/read/projection | work-specific scope 与只读作者面 | §58.1/2 实证；其它真实读取/导出/投影版本与结构/读范围继续，export 属真实文件操作，本轮未导出 |
+
+不把从 source_turn_result 参数形状不同直接推为未授权：档案动作不是普通 turn offered action；但所有实际效果必须有独立真实作者来源与正确权威/版本/作用域，触发新 run 的操作仍须对照后来获批的原子受理义务，不能靠旧任务 done/临时兼容绕过。旧 B31/VS00F/G/B46/UA01 等实际有效裁决和原验收矩阵仍保留。
+
+### 58.5 原全集与反向生产入口本轮具体核查记录
+
+原90后端候选及先前反向发现文件不减少。对照初始413源码清单，本轮实际涉及以下12路径 SHA 均与原机械基线相同（6个原候选 I、6个从实际职责反向核 R，其中已在 §57 记录者不重复计新增）。每项为实际核查的分支而非整文件签收。
+
+| 文件 | 类别 | 本轮核查的职责/证据与剩余 |
+|---|---|---|
+| application/adoption_boundary.ex | R | :350–375/427–438 generic decision/hint；§58.2，原其它 authority/freshness/confirmation 待按全调用链继续 |
+| persistence/adoption_repository.ex | I | :99–180 transaction/persisted effect、:608–673 reading artifact/format；正文/结构实际效果；全部非阅读、scope/版本/失败回滚及重编号真实 receipt 其它路径继续 |
+| application/reading_projection_service.ex | R | :35–42/237–258/278–321/360 chapter/TOC/坐标读取与 display；实际读取 scope，预览/摘要/plan source 全分支仍核 |
+| persistence/reading_projection_repo.ex | R | :37–86/123–164/465–538 真实 accepted 章/字数/作用域，实际未采纳正文排除；其它 fact_inventory/summary/同名/版本/章节结构规则继续 |
+| application/agent_run_flows/step_trace_persistence.ex | R | 全模块 B59 持久 owner 与5个调用点；后续核当前 flow 在真实最终结果事务前后是否重复/缺证 |
+| application/blocked_decision_trace.ex | R | 真实阻断 trace 持久 owner 与实际函数路由；完整各 gate 反例尚未验证 |
+| application/trace_writer.ex | R | :90–260 decision/tool/behavior、:367–421 provider/quality/evidence、:526–658 ToolTrace 摘要及现调用点；§58.3，recovery/真实 Writer 与 evaluator/field provenance 未签 |
+| application/dialogue_gateway.ex | I | :18–99 trace persister/jsonable/attrs，实际持久接线；其余动作已退役入口与现实际消费待核 |
+| persistence/interaction_lifecycle.ex | I | :42–73 result/trace 同事务、:130–181 metadata；§58.3 真持久对照；原 §55 作用域/重复效果继续 |
+| application/trace_replay_service.ex | I | :35–78 merge 与 :150–230 report 摘要；§57/58 新证据与余项 |
+| application/turn_execution_service.ex | I | :399–465 实际 writer/evaluator/evidence/trace 生产链、原§51/52；未核全部角色/拒收/中断/成本分支 |
+| web/channels/workspace_channel.ex | I | §58.1/2/4 实际入口矩阵及 §57; 静态其余行动 producer 已定位，尚未每个动态链及上下文原文/安全/事务/源回执完整核 |
+
+前端真实反向入口 readingProjectionQuery.ts、ReadingMode.tsx、readingProjection.ts（实际已读的 query/cache/四态/normalize 函数）、WorkspaceChat handleTurnResult、traceSummaryView/Interaction/trace source 已对照，不签全部 UI/导出/阅读模式；从设计21份中继续核 ADR0016、VS04 §5、UI44（全文读，实际核心 accepted/read-only/四态/显式预览与真实 source 尚有残余）、domain27 §7.3/12–13、AU08 原任务和 VS00E §10、UI43 panel 动作；21份及254设计文件的剩余有效条款仍待。当前尚未完成 §43.3 的原270任务、实现90/19/2、反向全集、验证全部义务分母与实际验收。不得以本表作为已全量审完或收口依据。
+
+### 58.6 回归与证据
+
+当前独立 regression-db、umbrella 根复跑11个原测试文件：novel_persistence reading_projection_repo 19/0；novel_application trace_writer/reading_projection_service/adoption_boundary/adoption_workflow 68/0；novel_web plan_next_volume/renumber_recompute/work_profile/steer_binding/scoped_events/agent_events 20/0；共 **107 tests, 0 failures**（seed535105）。frontend readingProjection/readingProjectionQuery/schemas 3文件 **41/0**。实际 Channel probe 1/0 是观察链成功，不代表发现的跨 scope/刷新缺口通过。两次独立 probe 均成功，原产品/测试不改、未调用外部模型或真实页面、无作者数据/全量工程门禁。
+
+证据根 `artifacts/slice-verify/b87-r08-cross-audit-surface-03-20261127/`：baseline-head.txt SHA256 d14ec345101d92d7eb1b8ece993661fa8b3eecde804a0593781e3d00e114fbc8；projection-channel-probe.exs 176144861d1964ff7d350bc2a043db8ca69a36fc3af32653a9e964515a7b777a、.log 4f7a8fda226fdb1836ece452628534d924feff1a5317d909cd47c03b94548a3a、isolated-db/projection-channel-results.json 6ef87e10ca59a141f8fec424fd0e9468b1dd19d864ca6ddd4345511fc482b5de、projection-channel-db-readback.json 3aae507bfd37c1bc7946a80d48ba22048f165d3ebb5f68b83088b611f36f7181、isolated-db/projection-channel-01-snapshot.sqlite3 0739e713680cfd5be7831e8a2742e169d34bd39e91c9646905de2e89f723fa5c；trace-writer-replay-probe.exs 4ffbe3a109c586e33b396eb4bbc27d511fecaba09eb32cfed8b1d4d859568d5d、.log e52dce9ab8cec0469fe9d2b5367516d9ac52b0a25c8a3fbf85eb9d36fac89a04、isolated-db/trace-writer-replay-results.json cd143be3b84ac59fe2f8f53244f235ab2030ae69038f6288b4a65cc5d73d4182；projection-regression.log 0fe69e1bfa56b2cae5445477615e6a84bf2972ba732dc7ff972f48a46187e2f3、reading-view-regression.log afb2c5e76735beec6a4984ee5daa614ee67114f5ec5a92bfc644915da429b25d。
+
+**接续裁决：继续原定全集逐项交叉审查。** RP05 真实 get_toc 与 scope 差异、RP06 真实正文正证/重编号缺刷新/同 hint ID 角色差异、RP07 受控真实持久 writer/quality/evidence 回放投影缺字段、其余 panel action 原子受理的静态差异已登记。原任务 B46/AU03/AU07/AU08/B11A/B31/B43/B47/B58/B59/B67/B80/B81/B89/B90/B91/VS00F/G 等保持；剩余具体 Channel/action producer、TraceWriter 真实 run-owned 来源/实际回放、UI/卡片/读取/设计任务验证全量继续。§43.3 退出条件尚未满足，CP0/CP1 未签、R08 doing/NOT PASS、历史9/12，CP2前不实施，不提前收口。
