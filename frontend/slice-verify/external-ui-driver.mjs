@@ -28344,19 +28344,27 @@ async function driveWr01ChapterMissionAuthorDecision(page) {
 
   const message = `请根据已采纳章节计划生成${targetChapterTitle}的正文草稿，约600字，保持为待采纳草稿。`;
 
-  const runProse = async (label) => {
+  const runProse = async (label, selectChapter = false) => {
     await page.locator(chatInputSelector).waitFor({ timeout: 30_000 });
     const frameStart = frames.length;
     const logStart = readAppLogRecords().length;
-    await page.locator(chatInputSelector).fill(message);
-    await page.getByRole("button", { name: /^发送$/ }).click();
+    if (selectChapter) {
+      const archive = await openArchiveTab(page, "大纲与结构");
+      await archive.locator('[class*="cardItem"]').filter({ hasText: targetChapterTitle })
+        .getByRole("button", { name: "生成正文草稿", exact: true }).click();
+    } else {
+      await page.locator(chatInputSelector).fill(message);
+      await page.getByRole("button", { name: /^发送$/ }).click();
+    }
 
     const sentFrame = await waitForNewFrame(
       frameStart,
       (frame) =>
         frame.direction === "sent" &&
         frame.event === "user_message" &&
-        String(frame.body?.text ?? "") === message,
+        (selectChapter
+          ? typeof frame.body?.draft_chapter_ref === "string" && String(frame.body?.text ?? "").includes(targetChapterTitle)
+          : String(frame.body?.text ?? "") === message),
       `${label}: chapter mission request was not sent from the real workbench input`,
       30_000,
     );
@@ -28419,7 +28427,7 @@ async function driveWr01ChapterMissionAuthorDecision(page) {
   };
 
   // 第一次：模型推导 → 暂定落章计划
-  const first = await runProse("first run");
+  const first = await runProse("first run", true);
   assert(
     first.missionRecord.source === "model" && first.missionRecord.persisted === "stored",
     `First run did not persist a model-derived tentative mission: ${JSON.stringify(first.missionRecord)}`,
@@ -28474,6 +28482,7 @@ async function driveWr01ChapterMissionAuthorDecision(page) {
     30_000,
   );
   const chapterRef = rewriteActionFrame.body.action.payload.chapter_ref;
+  assert(first.sentFrame.body.draft_chapter_ref === `chapter:${chapterRef}`, "Bound author chapter must match the mission rewrite target");
   const rewriteReply = await waitForNewFrame(
     rewriteFrameStart,
     (frame) =>

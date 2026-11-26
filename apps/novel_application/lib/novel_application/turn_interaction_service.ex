@@ -51,6 +51,7 @@ defmodule NovelApplication.TurnInteractionService do
             turn_id: run.parent_turn_ref,
             text: input.text,
             candidate_selection: Map.get(input, :candidate_selection),
+            draft_chapter_ref: NovelDomain.AgentRun.author_draft_chapter_ref(run),
             generate_micro_plan: Map.get(input, :generate_micro_plan, false)
           })
         )

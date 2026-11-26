@@ -2647,12 +2647,16 @@ export function WorkspaceChat() {
 
   async function handleSend(
     messageText: string = inputText,
-    options: { generateMicroPlan?: boolean } = {},
+    options: { generateMicroPlan?: boolean; draftChapterRef?: string } = {},
   ) {
     const text = messageText;
     if (!text.trim() || !channelRef.current || isReadOnlySessionView) return;
     // 46 §9.7 等待即回答：回答模式下输入框提交自由文本回答（同 run 继续），不是新讨论。
-    if (inputMode.mode === "answer_question" && activeModelQuestionResult !== null) {
+    if (
+      !options.draftChapterRef &&
+      inputMode.mode === "answer_question" &&
+      activeModelQuestionResult !== null
+    ) {
       if (!answerFreeTextAction) return;
       const answered = await handleQuestionReply(
         activeModelQuestionResult,
@@ -2704,6 +2708,7 @@ export function WorkspaceChat() {
         null,
         clientMessageId,
         authorStepLimit ? { max_steps: 1 } : null,
+        options.draftChapterRef,
       );
       if (authorStepLimit) setAuthorStepLimit(false);
       setDismissedQuestionRef((current) => (current === dismissedQuestionRef ? null : current));
@@ -5979,10 +5984,14 @@ export function WorkspaceChat() {
           onCreateCharacter={() => {
             void handleSend(STRUCTURE_PANEL.createCharacterPrompt, { generateMicroPlan: true });
           }}
-          onDraftChapter={(chapterBrief) => {
-            void handleSend(`请根据已采纳章节计划生成${chapterBrief}正文草稿，保持为待采纳草稿。`, {
-              generateMicroPlan: true,
-            });
+          onDraftChapter={(chapter) => {
+            void handleSend(
+              `请根据已采纳章节计划生成${chapter.title}：${chapter.summary ?? ""}正文草稿，保持为待采纳草稿。`,
+              {
+                generateMicroPlan: true,
+                draftChapterRef: `chapter:${chapter.id}`,
+              },
+            );
           }}
           onNewForeshadowing={() => {
             void handleSend(STRUCTURE_PANEL.newForeshadowingPrompt, {

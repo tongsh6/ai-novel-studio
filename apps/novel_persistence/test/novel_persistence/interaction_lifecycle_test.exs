@@ -80,6 +80,22 @@ defmodule NovelPersistence.InteractionLifecycleTest do
     assert entry.content["message_handling"]["status"] == "created"
   end
 
+  test "同一作者提交的章节选择不可在重传时替换或省略", %{attrs: attrs} do
+    ref = "chapter:#{Ecto.UUID.generate()}"
+    bound = Map.put(attrs, :draft_chapter_ref, ref)
+    assert {:ok, %{duplicate?: false}} = InteractionLifecycle.call(:receive, bound)
+    assert {:ok, "run-1"} = InteractionLifecycle.received_user_run(bound)
+
+    assert {:error, :input_identity_conflict} =
+             InteractionLifecycle.received_user_run(
+               Map.put(bound, :draft_chapter_ref, "chapter:#{Ecto.UUID.generate()}")
+             )
+
+    assert {:error, :input_identity_conflict} = InteractionLifecycle.received_user_run(attrs)
+    assert [entry] = MemoryLog.transcript(attrs.session_id)
+    assert entry.content["draft_chapter_ref"] == ref
+  end
+
   test "结果去重与终态回填不覆盖作者原文", %{attrs: attrs} do
     assert {:ok, _} = InteractionLifecycle.call(:receive, attrs)
 

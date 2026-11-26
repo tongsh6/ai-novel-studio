@@ -257,6 +257,38 @@ defmodule NovelApplication.AgenticPlanDraftPlannerTest do
     assert act.target_chapter == "第01章：开端"
   end
 
+  test "R08 作者绑定章不可由模型改选，未声明目标时沿用真实作者绑定" do
+    ref = "chapter:44444444-4444-4444-8444-444444444444"
+    run = probe_run()
+
+    run = %{
+      run
+      | goal: Map.put(run.goal, :source_ref, run.parent_turn_ref),
+        trigger: %{kind: "user_message"},
+        authority_scope: Map.put(run.authority_scope, :draft_chapter_ref, ref)
+    }
+
+    execution = %Execution{result_fn: fn _prompt -> {:ok, provider_result("")} end}
+    assert {:ok, plan, _} = AgenticPlanDraftPlanner.draft_plan_with_meta(run, execution)
+    assert Enum.at(plan.steps, 1).target_chapter_ref == ref
+
+    arguments =
+      update_in(
+        plan_arguments(),
+        ["plan", "steps", Access.at(1)],
+        &Map.put(&1, "target_chapter_ref", "chapter:55555555-5555-4555-8555-555555555555")
+      )
+
+    wrong = %Execution{
+      result_fn: fn _prompt ->
+        {:ok, provider_result_with_arguments("", arguments)}
+      end
+    }
+
+    assert {:error, {:agent_plan_protocol_violation, :author_draft_target_mismatch}, _} =
+             AgenticPlanDraftPlanner.draft_plan_with_meta(run, wrong)
+  end
+
   test "非空 content 是第二份正文，即使与工具说明相同也必须拒绝" do
     execution = %Execution{result_fn: fn _prompt -> {:ok, provider_result(@narrative)} end}
 

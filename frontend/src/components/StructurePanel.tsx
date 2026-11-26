@@ -71,7 +71,7 @@ interface Props {
   onArtifactAction: (artifact: ArtifactEntry, actionType: StructurePanelArtifactAction) => void;
   onStartPlanning: () => void;
   onCreateCharacter: () => void;
-  onDraftChapter: (chapterBrief: string) => void;
+  onDraftChapter: (chapter: TocChapter) => void;
   onNewForeshadowing: () => void;
   onNewRule: () => void;
   onNewAction: (prompt: string) => void;
@@ -976,7 +976,7 @@ export function StructurePanel({
         <button
           className={styles.btnGhost}
           onClick={() => {
-            onDraftChapter(`${ch.title}：${ch.summary ?? ""}`);
+            onDraftChapter(ch);
             onClose();
           }}
         >

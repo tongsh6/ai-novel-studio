@@ -98,20 +98,43 @@ defmodule NovelApplication.DialoguePlanningService do
     if String.trim(text) == "" do
       {:error, :empty_text}
     else
-      {:ok,
-       run_spec_for_profile(
-         :profile_routing,
-         input
-         |> Map.put(:context_fetcher, context_fetcher)
-         |> Map.put_new(:trigger, %{kind: "user_message"}),
-         nil,
-         provider_execution
-       )}
+      with {:ok, profile} <- submission_profile(input) do
+        {:ok,
+         run_spec_for_profile(
+           profile,
+           input
+           |> Map.put(:context_fetcher, context_fetcher)
+           |> Map.put_new(:trigger, %{kind: "user_message"}),
+           nil,
+           provider_execution
+         )}
+      end
     end
   end
 
   def plan_agent_run(_input, _context_fetcher, _provider_execution),
     do: {:error, :invalid_agent_run_input}
+
+  # A chapter-card draft is an explicit author operation, not a classification of prose.
+  defp submission_profile(input) do
+    case Map.get(input, :draft_chapter_ref) do
+      nil ->
+        {:ok, :profile_routing}
+
+      "chapter:" <> _ = ref ->
+        with true <- is_nil(Map.get(input, :candidate_selection)),
+             work_id when is_binary(work_id) <- Map.get(input, :work_id),
+             {:ok, _} <-
+               NovelApplication.ReadingProjectionService.chapter_design(work_id, ref) do
+          {:ok, :prose_drafting_with_quality}
+        else
+          _ -> {:error, :invalid_author_draft_target}
+        end
+
+      _ ->
+        {:error, :invalid_author_draft_target}
+    end
+  end
 
   @typedoc "AgentRun profile；user_message 默认进入 conversation_turn，显式 flow 测试可直建特定 profile。"
   @type profile ::
@@ -369,6 +392,10 @@ defmodule NovelApplication.DialoguePlanningService do
     |> maybe_put_fact(:work_revision, map_get(input, :work_revision))
     |> maybe_put_fact(:target_revision_ref, map_get(input, :target_revision_ref))
     |> maybe_put_fact(:target_revision, map_get(input, :target_revision))
+    |> maybe_put_fact(
+      :draft_chapter_ref,
+      if(profile == :prose_drafting_with_quality, do: map_get(input, :draft_chapter_ref))
+    )
   end
 
   defp maybe_put_fact(scope, key, value) do

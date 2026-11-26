@@ -224,6 +224,7 @@ export async function sendMessage(
   candidateSelection?: CandidateSelectionPayload | null,
   turnId = newUserMessageId(),
   authorLimits: { max_steps: number } | null = null,
+  draftChapterRef?: string,
 ): Promise<SendMessageResult> {
   const message = UserMessageSubmissionSchema.parse({
     text,
@@ -234,6 +235,7 @@ export async function sendMessage(
     created_at: new Date().toISOString(),
     ...(candidateSelection ? { candidate_selection: candidateSelection } : {}),
     ...(authorLimits ? { author_limits: authorLimits } : {}),
+    ...(draftChapterRef ? { draft_chapter_ref: draftChapterRef } : {}),
   });
   await saveUserMessage(message);
   return transmitUserMessage(channel, message);

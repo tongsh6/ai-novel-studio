@@ -1098,8 +1098,19 @@ export function verifyMissionBatch(dir) {
   const events = sourceMissionEvents(evidence.wire, identity).map(frameBody);
   const beforeEntity = planning ? start.works?.[target] : start.chapters[target];
   const afterEntity = planning ? final.works?.[target] : final.chapters[target];
-  const mission = afterEntity?.mission;
+  const authorTarget = frameBody(sent)?.draft_chapter_ref;
+  const runLocal = !planning && authorTarget == null;
+  if (!planning && !runLocal) assert.equal(authorTarget, `chapter:${target}`, "作者绑定目标必须与实际章一致");
+  const trace = body.trace_summary;
+  const runMissionRef = trace?.chapter_mission_ref;
+  const mission = runLocal ? {
+    ...trace?.chapter_mission,
+    mission_id: typeof runMissionRef === "string" && runMissionRef.startsWith("mission:")
+      ? runMissionRef.slice("mission:".length) : null,
+    provider_call_ref: events.length === 1 ? events[0].payload?.author_narrative_source?.provider_call_ref : null,
+  } : afterEntity?.mission;
   const source = missionSourceChecks({
+    runLocal, runMission: runLocal ? mission : null,
     missionKind: config.mission_kind, requireDerivation: true,
     ...(planning ? { startWork: beforeEntity, beforeWork: afterEntity, targetWorkId: target,
       artifactTargetWork: config.author_visible_target.work_title } :
@@ -1152,7 +1163,8 @@ export function verifyMissionBatch(dir) {
     mission_exchange_bounded_and_corrected: exchange.ok,
     rejected_narrative_not_visible: rejectionHidden,
     mission_reaches_actual_writer: writer.ok && material.ok,
-    mission_design_only: Object.values(canon.checks).every(value => value === true),
+    mission_design_only: Object.values(canon.checks).every(value => value === true) &&
+      (!runLocal || isDeepStrictEqual(start.chapters, final.chapters)),
     no_adoption: body.truthfulness?.artifact_adopted === false && body.truthfulness?.production_write_performed === false,
     narrative_visible_and_restored: views.initial && views.restored,
     candidate_visible_and_restored: missionCandidateViews(dir, common, driver, artifacts[0], body,

@@ -422,6 +422,8 @@ function collectCanon(dir, source) {
 
 function collectMission(wire, source, canon) {
   const targetId = targetChapterId(source);
+  const authorTarget = frameBody(source.sent)?.draft_chapter_ref;
+  assert.equal(authorTarget, `chapter:${targetId}`, "revision source must carry the actual author-selected chapter");
   return missionSourceChecks({
     startChapter: canon.start.authoring_canon.chapters[targetId],
     beforeChapter: canon.before.authoring_canon.chapters[targetId],

@@ -143,6 +143,7 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
       session_id: "session-agent-prose-flow",
       turn_id: "turn-agent-prose-flow",
       trigger: %{kind: "user_message"},
+      draft_chapter_ref: "chapter:77777777-7777-4777-8777-777777777777",
       interaction_store: fn
         :receive, attrs ->
           send(parent, {:recorded_prose_input, attrs.text})
@@ -173,7 +174,7 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
         send(parent, {:prose_reader_work_id, :written_progress, work_id})
         nil
       end,
-      # WR01b：推理成功即落暂定（写端口可注入；作者版在场由端口自行拒绝覆盖）。
+      # WR01b：明确作者目标的使命由结果事务落暂定（作者版仍由端口保护）。
       chapter_mission_writer: fn work_id, chapter_id, mission_map ->
         send(parent, {:mission_persisted, work_id, chapter_id, mission_map})
         {:ok, :stored, mission_map}
@@ -1841,6 +1842,8 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
           context_override: TestAgenticLoopFixtures.prose_drafting_context(work_id),
           session_id: session.id,
           turn_id: "turn-b39-cp1",
+          trigger: %{kind: "user_message"},
+          draft_chapter_ref: "chapter:77777777-7777-4777-8777-777777777777",
           quality_provider_execution: %Execution{result_fn: evaluator},
           chapter_mission_writer: fn work_id, chapter_id, mission_map ->
             send(parent, {:mission_persisted, work_id, chapter_id, mission_map})

@@ -372,9 +372,7 @@ confidence / provider_call_ref / degraded / degraded_reason
 - **状态机** `ChapterMissionStatus`（`schemas/foundation/enums/chapter_mission_status.json`）：
   `TENTATIVE`（模型推导，作者未裁决）→ `CONFIRMED`（作者确认）；`AUTHOR_EDITED`（作者改写，
   换 mission_id、依据归作者）；作废 = 删键。`CONFIRMED / AUTHOR_EDITED` 为**作者版**。
-- **写入规则**：推理步成功即 `put_tentative`；作者版在场时**不覆盖、不推导、0 调用**（I-M6），
-  新暂定覆盖旧暂定。大纲重物化只补缺失的 E18-E22 并**带回既有使命**（`design_empty?` /
-  `carry_mission`）。
+- **写入规则（R08 作者目标授权，2026-11-26）**：自由对话中模型推定的章只形成 Run 内使命及待采纳候选，不以真实 ref 或模型解释授权作品共享设计态写入；作者由真实章节卡片发起生成正文草稿时，提交携带 `draft_chapter_ref`，应用校验当前作品中的真实章，沿同一作者输入回执绑定初始 goal 的 authority_scope。只有该绑定仍有效且实际使命属于该章，当前 Run owner 接收该步结果时才在既有结果事务内 `put_tentative`。作者版在场仍**不覆盖、不推导、0 调用**（I-M6），新暂定覆盖旧暂定。取消、被新 goal 取代、事务失败的结果不获得持久化资格。大纲重物化仍只补缺失的 E18-E22 并**带回既有使命**（`design_empty?` / `carry_mission`）。
 - **作者裁决（ADR-0024 S8）**：`author_action` 三动作 `confirm_chapter_mission` /
   `rewrite_chapter_mission`（payload `statement` + `must_advance[]` + `must_avoid[]`）/
   `discard_chapter_mission`，payload `chapter_ref`=章 id；回执 `mission_status`。渲染责任=
@@ -389,6 +387,8 @@ confidence / provider_call_ref / degraded / degraded_reason
   `production_write_performed=false`，暂定写入与 AU-14 暂定设定同款）。
 
 - **R08 目标身份收敛（B87 §39，2026-11-26）**：使命阶段与正文阶段消费同一计划 prose 步的 `target_chapter_ref`、目标标题、意图及真实作者输入，复用现目标章解析。真实 ref 优先；使命材料只从同作品当前上下文中精确匹配该 ref 的条目取得，不可因缺条目、同名、旧标题或未知 ref 回退到其他章。无 ref 的标题仅允许唯一匹配；没有确定既有章时按现 §16.6 仅作无目标章的材料/降级，不擅自选第一待写章或写入其他章。`ChapterMissionRepo.put_tentative/3` 改用与 confirm/rewrite/discard 同一个 work+chapter ID 端口，删除 seq 定位写入，不保留兼容；序号仅用于材料顺序/展示。原作者版保护、真实正文生成/采纳边界不变。本裁决只关闭已经选定目标后的确定性身份丢失，不把真实 ref 当作作者目标已消歧的证明，不强制新增确认步骤或改输出协议。
+
+作者结构化提交的 draft_chapter_ref 仅表示本章生成草稿，不是正文采纳或覆盖授权，不是模型返回的 target_chapter_ref；应用用现 UserMessageSubmission/outbox/InteractionLifecycle 保证重传同一身份，改变目标的重复提交拒收。固定明确操作直接进入现 prose profile（仍由模型起草计划），实际 Scope 提供绑定，模型可省略重复目标；若给出不同 ref，接收拒绝而非猜测/换章。模型意图仍只提出候选，未绑定自由文本保留现判断/探索/ask_author/采纳；新作者 steer 使初始绑定失效，不把旧绑定转授新目标。此纵切不把语言语义正确性变成字符串判断，不新建全局授权系统，不禁合法摘要/账本维护（只按已采纳来源的维护职责另核），不代签全部 R08。
 
 ### 16.9 规划前推理：本轮规划使命（2026-08-24 WR02）
 

@@ -15,6 +15,7 @@ defmodule NovelApplication.AgentRunServer do
   alias NovelApplication.AgentNarrativeSource
   alias NovelApplication.AgentRunBudget
   alias NovelApplication.AgentRunFlows.AuthoringSession
+  alias NovelApplication.AgentRunFlows.ProseDraftingWithQuality
   alias NovelApplication.AgentRunMaintenance
   alias NovelApplication.AgentRunPersistence
   alias NovelApplication.AgentRunRecovery
@@ -560,7 +561,15 @@ defmodule NovelApplication.AgentRunServer do
   end
 
   defp put_author_goal(run, text, version) do
-    run = %{run | goal: %{run.goal | text: text, version: version}, failure_ref: nil}
+    scope = Map.drop(run.authority_scope, [:draft_chapter_ref, "draft_chapter_ref"])
+
+    run = %{
+      run
+      | goal: %{run.goal | text: text, version: version},
+        failure_ref: nil,
+        authority_scope: scope
+    }
+
     %{run | goal: Map.put(run.goal, :source_ref, TurnInteractionService.input_ref(run))}
   end
 
@@ -1184,7 +1193,8 @@ defmodule NovelApplication.AgentRunServer do
            turn_result,
            result[:decision_trace],
            prepare,
-           baseline
+           baseline,
+           if(no_progress_stopped?, do: nil, else: result[:chapter_mission_write])
          ) do
       {:ok, committed} ->
         committed
@@ -1299,24 +1309,43 @@ defmodule NovelApplication.AgentRunServer do
   #
   # 交互登记给出实际持久化裁决 → 纯状态归并 → run/step/事件/私有历史/durable
   # checkpoint 同一事务 → 提交成功后才发布。模型/工具执行与作者等待都不进来。
-  defp commit_result(state, run, turn_result, trace, prepare, publish_from \\ nil) do
+  defp commit_result(
+         state,
+         run,
+         turn_result,
+         trace,
+         prepare,
+         publish_from \\ nil,
+         mission_write \\ nil
+       ) do
     before = %{state | run: run, defer_delivery: true}
     turn_result = AgentFinalizer.attach_run_summary(turn_result, run)
     publish_from = publish_from || before
 
     result =
       AgentRunLog.transaction(fn ->
-        with {:ok, persisted} <- persist_result_decision(run, turn_result, trace, before),
+        with {:ok, mission_outcome} <-
+               ProseDraftingWithQuality.commit_mission_write(
+                 run,
+                 mission_write
+               ),
+             {:ok, persisted} <- persist_result_decision(run, turn_result, trace, before),
              effective = persisted || turn_result,
              {next, steps} = prepare.(before, effective, persisted),
              {:ok, next} <- persist_delivery_decision(next, effective, before),
-             {:ok, next} <- sync_delivery_status(next, before) do
-          commit_units(next, steps)
+             {:ok, next} <- sync_delivery_status(next, before),
+             {:ok, committed} <- commit_units(next, steps) do
+          {:ok, {committed, mission_outcome}}
         end
       end)
 
     case result do
-      {:ok, committed} ->
+      {:ok, {committed, mission_outcome}} ->
+        ProseDraftingWithQuality.log_committed_mission(
+          mission_write,
+          mission_outcome
+        )
+
         {:ok, publish_committed_events(publish_from, committed)}
 
       {:error, reason} ->

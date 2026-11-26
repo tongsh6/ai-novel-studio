@@ -497,7 +497,7 @@ function missingChangedChecks() {
 const field = (value, key) => (value && value[key] != null ? value[key] : null);
 
 function missionMeasured(input) {
-  const mission = field(field(input, "beforeChapter"), "mission");
+  const mission = input.runLocal ? input.runMission : field(field(input, "beforeChapter"), "mission");
   return {
     mission_id: field(mission, "mission_id"),
     mission_status: field(mission, "status"),
@@ -559,12 +559,16 @@ function checksFor(input, active, changedFacts, calls) {
   return {
     [input.missionKind === "planning" ? "mission_target_work_matches_source" : "mission_target_chapter_matches_source"]: targetCheck(input),
     ...(input.requireDerivation ? { mission_was_derived: active && changedFacts.event && calls.length > 0 } : {}),
-    mission_transition_is_legal: transitionCheck(input.startChapter, input.beforeChapter, active),
+    mission_transition_is_legal: input.runLocal
+      ? isRecord(input.startChapter) && isDeepStrictEqual(input.startChapter, input.beforeChapter)
+      : transitionCheck(input.startChapter, input.beforeChapter, active),
     mission_call_is_fully_joined: proofFact(active, changedFacts, "call"),
     mission_response_content_matches: proofFact(active, changedFacts, "content"),
     mission_retained_basis_and_labels_match: proofFact(active, changedFacts, "retained"),
     mission_id_and_event_are_bound: proofFact(active, changedFacts, "event"),
-    mission_time_within_source_window: timeInputCheck(input, active),
+    mission_time_within_source_window: input.runLocal
+      ? changedFacts.event && timeInputCheck(input, false)
+      : timeInputCheck(input, active),
     author_version_not_rederived:
       authorVersionCheck(input.startChapter, calls, input.missionEvents),
   };
@@ -586,16 +590,23 @@ export function missionSourceChecks(input = {}) {
   }
   const changed = missionChanged(input.startChapter, input.beforeChapter);
   const calls = missionCalls(input.transcript, input);
-  const mission = field(input.beforeChapter, "mission");
+  const mission = input.runLocal ? input.runMission : field(input.beforeChapter, "mission");
   const call = missionCall(input.transcript, mission, input);
   const { request, response } = callFacts(input, call);
   const expected = expectedMission(response, request);
-  // 不能只看 before==after：源 run 已有 mission 调用/事件时，仍必须证明这次成功派生
-  // 落到了目标章设计态；真正的“未派生/作者版不重推”仍是 0 calls/events。
+  // 必须证明派生使命实际进入本次结果；有作者目标授权才允许落共享章设计态。
+  // runLocal 由真实作者提交决定，不能按未落库倒推；原有共享使命证据标准不变。
   const active = changed || calls.length > 0 || list(input.missionEvents).length > 0;
   const changedFacts = active
     ? changedChecks({ ...input, request }, call, mission, response, expected)
     : missingChangedChecks();
+  if (input.runLocal && mission && response && expected) {
+    // Why 只公开作者可见投影；依据 ref 与调用事实由独立事件和真实请求证明。
+    const project = items => items.map(({ text, basis_label }) => ({ text, basis_label }));
+    changedFacts.content = mission.statement === response.statement;
+    changedFacts.retained = isDeepStrictEqual(mission.must_advance, project(expected.advance)) &&
+      isDeepStrictEqual(mission.must_avoid, project(expected.avoid));
+  }
   const refs = field(request, "refs");
   return {
     checks: checksFor(input, active, changedFacts, calls),

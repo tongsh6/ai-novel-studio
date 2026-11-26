@@ -102,6 +102,27 @@ describe("sendMessage", () => {
     expect(saved.generate_micro_plan).toBe(true);
   });
 
+  it("章节卡片的作者目标随原文入 outbox，重传不丢失", async () => {
+    const ch = mockChannel();
+    const ref = "chapter:44444444-4444-4444-8444-444444444444";
+    void sendMessage(
+      ch,
+      "生成正文草稿",
+      "work-123",
+      "session-123",
+      true,
+      null,
+      "draft-1",
+      null,
+      ref,
+    );
+    await vi.waitFor(() => expect(ch.push).toHaveBeenCalledTimes(1));
+    const [saved] = await pendingUserMessages("work-123", "session-123");
+    expect(saved.draft_chapter_ref).toBe(ref);
+    void transmitUserMessage(ch, saved);
+    expect(ch.push).toHaveBeenLastCalledWith("user_message", saved, LLM_TURN_TIMEOUT_MS);
+  });
+
   it("候选继续的引用原样保存，刷新/重传复用身份，作者新发送另建身份", async () => {
     const ch = mockChannel();
     const candidate = {

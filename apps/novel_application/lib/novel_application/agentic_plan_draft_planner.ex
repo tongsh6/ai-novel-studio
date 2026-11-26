@@ -312,6 +312,7 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
       |> plan_steps()
       |> Enum.with_index(1)
       |> Enum.map(fn {step, index} -> normalize_plan_step(step, index) end)
+      |> Enum.map(&bind_author_draft_target(run, &1))
 
     AgentPlan.new(%{
       plan_id: run.plan_ref || "ap_#{run.run_id}",
@@ -544,6 +545,18 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
 
   defp authoring_intent_key?(_step), do: false
 
+  defp bind_author_draft_target(
+         run,
+         %{target_tool_ref: "prose_writing", target_chapter_ref: nil} = step
+       ) do
+    case AgentRun.author_draft_chapter_ref(run) do
+      nil -> step
+      ref -> %{step | target_chapter_ref: ref}
+    end
+  end
+
+  defp bind_author_draft_target(_run, step), do: step
+
   defp validate_plan_targets(%AgentRun{} = run, %AgentPlan{steps: steps}) do
     allowed = MapSet.new(allowed_targets(run))
 
@@ -552,9 +565,21 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
       |> Enum.map(& &1.target_tool_ref)
       |> Enum.filter(&(is_nil(&1) or not MapSet.member?(allowed, &1)))
 
-    case invalid do
-      [] -> :ok
-      _ -> {:error, {:plan_step_target_not_allowed, Enum.uniq(invalid)}}
+    bound = AgentRun.author_draft_chapter_ref(run)
+
+    cond do
+      invalid != [] ->
+        {:error, {:plan_step_target_not_allowed, Enum.uniq(invalid)}}
+
+      bound &&
+          Enum.any?(
+            steps,
+            &(&1.target_tool_ref == "prose_writing" and &1.target_chapter_ref != bound)
+          ) ->
+        {:error, :author_draft_target_mismatch}
+
+      true ->
+        :ok
     end
   end
 
@@ -637,6 +662,7 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
       operation: %{
         profile_ref: run.profile_ref,
         plan_step_targets: allowed_targets(run),
+        draft_chapter_ref: AgentRun.author_draft_chapter_ref(run),
         internal_observation_steps: internal_observation_steps(run.profile_ref),
         current_plan_version: run.plan_version,
         next_plan_version: next_plan_version(run),
@@ -741,6 +767,7 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
     - 每个 PlanStep 必须有 target_tool_ref，且只能来自本轮 plan_step_targets；不在该列表中的能力不能作为独立步骤。
     - 能力目录中的「依赖」声明是硬约束：依赖步骤必须在使用它的步骤之前，不可省略。
     - prose_writing 步必须携带 authoring_intent / target_chapter / requested_chapter_raw / target_chapter_ref；作者点名章按 facts.chapters 精确复制 title，并逐字复制该条索引里的 ref。无法确定时填 null。
+    - operation.draft_chapter_ref 非空时，该章由作者选定，prose_writing 不得改选；target_chapter_ref 可留空由应用绑定或复制同一 ref。
     - authoring_intent 只能取 continuation / rewrite / null（枚举，非描述文字）；作者要求接着写、继续写、往下写时必须填 continuation。
     - 作者明确篇幅诉求时 prose_writing 步携带 target_word_count 整数估计；没有诉求填 null。
     - 不执行步骤，不声称产物已经生成或采纳，不输出工具结果。

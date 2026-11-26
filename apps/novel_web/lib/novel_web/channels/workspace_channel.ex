@@ -238,6 +238,7 @@ defmodule NovelWeb.WorkspaceChannel do
           generate_micro_plan: generate_plan,
           turn_id: turn_id,
           candidate_selection: Map.get(msg, "candidate_selection"),
+          draft_chapter_ref: Map.get(msg, "draft_chapter_ref"),
           author_limits: author_limits
         })
 
@@ -2557,6 +2558,7 @@ defmodule NovelWeb.WorkspaceChannel do
       turn_id: params.turn_id,
       generate_micro_plan: params.generate_plan,
       candidate_selection: params.candidate_selection,
+      draft_chapter_ref: Map.get(params, :draft_chapter_ref),
       author_limits: Map.get(params, :author_limits),
       # B11A CP3：开新卷动作的机械规划范围（普通 user_message 无此键 → nil）。
       volume_scope: Map.get(params, :volume_scope)

@@ -369,6 +369,21 @@ defmodule NovelDomain.AgentRun do
 
   defp normalize_refs(_), do: []
 
+  @doc "The chapter explicitly selected by the author for the initial draft submission; not a model proposal."
+  def author_draft_chapter_ref(%__MODULE__{
+        parent_turn_ref: ref,
+        goal: %{version: 1, source_ref: ref},
+        trigger: %{kind: "user_message"},
+        authority_scope: scope
+      }) do
+    case value(scope, :draft_chapter_ref) do
+      "chapter:" <> _ = target -> target
+      _ -> nil
+    end
+  end
+
+  def author_draft_chapter_ref(_run), do: nil
+
   defp normalize_authority(scope) when is_map(scope) do
     authority = %{
       production_write: value(scope, :production_write) == true,
@@ -382,6 +397,7 @@ defmodule NovelDomain.AgentRun do
     |> maybe_put_authority_fact(:work_revision, value(scope, :work_revision))
     |> maybe_put_authority_fact(:target_revision_ref, value(scope, :target_revision_ref))
     |> maybe_put_authority_fact(:target_revision, value(scope, :target_revision))
+    |> maybe_put_authority_fact(:draft_chapter_ref, value(scope, :draft_chapter_ref))
   end
 
   defp normalize_authority(_), do: %{production_write: false, allowed_tools: []}

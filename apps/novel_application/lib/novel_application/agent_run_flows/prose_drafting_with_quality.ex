@@ -847,7 +847,7 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
     chapter = mission_target_chapter(run, spec, context, decision)
 
     # WR01b（I-M6 作者裁决优先）：目标章已有作者确认/改写的使命 → 直接采用，0 调用，
-    # 不推导、不覆盖。没有作者版才推导，并把结果落暂定（零新表，作者随时可裁决）。
+    # 不推导、不覆盖。没有作者版才推导；有实际作者目标绑定才提交共享暂定。
     case author_mission(chapter) do
       %ChapterMission{} = mission ->
         mission_author_success(run, sequence, turn_id, chapter, mission)
@@ -870,9 +870,9 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
                source_input_ref: author_input && author_input.turn_id
              ) do
           {:ok, mission, meta} ->
-            persisted = persist_tentative_mission(spec, run, chapter, mission)
+            write = tentative_mission_write(spec, run, chapter, mission)
 
-            mission_success(run, sequence, turn_id, inputs, mission, meta, snapshot, persisted)
+            mission_success(run, sequence, turn_id, inputs, mission, meta, snapshot, write)
             |> AuthoringSession.inherit_result(meta)
 
           {:error, reason, meta} ->
@@ -889,28 +889,50 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
 
   defp author_mission(_chapter), do: nil
 
-  defp persist_tentative_mission(spec, run, %{id: chapter_id}, %ChapterMission{} = mission)
+  defp tentative_mission_write(spec, run, %{id: chapter_id}, %ChapterMission{} = mission)
        when is_binary(chapter_id) and chapter_id != "" do
-    writer =
-      reader_dep(
-        spec,
-        :chapter_mission_writer,
-        &NovelApplication.persistence_chapter_mission_writer/0
-      )
+    if NovelDomain.AgentRun.author_draft_chapter_ref(run) == "chapter:#{chapter_id}" do
+      writer =
+        reader_dep(
+          spec,
+          :chapter_mission_writer,
+          &NovelApplication.persistence_chapter_mission_writer/0
+        )
 
-    if is_function(writer, 3) do
-      case writer.(run.work_id, chapter_id, ChapterMission.persisted_map(mission)) do
-        {:ok, outcome, _mission} -> to_string(outcome)
-        {:error, reason} -> "failed:#{inspect(reason)}"
+      if is_function(writer, 3) do
+        %{chapter_id: chapter_id, mission: ChapterMission.persisted_map(mission), writer: writer}
       end
-    else
-      "skipped"
     end
-  rescue
-    error -> "failed:#{inspect(error)}"
   end
 
-  defp persist_tentative_mission(_spec, _run, _chapter, _mission), do: "skipped"
+  defp tentative_mission_write(_spec, _run, _chapter, _mission), do: nil
+
+  @doc false
+  def commit_mission_write(_run, nil), do: {:ok, nil}
+
+  def commit_mission_write(run, %{chapter_id: id, mission: mission, writer: writer}) do
+    if NovelDomain.AgentRun.author_draft_chapter_ref(run) == "chapter:#{id}" do
+      case writer.(run.work_id, id, mission) do
+        {:ok, outcome, _mission} -> {:ok, outcome}
+        {:error, reason} -> {:error, reason}
+        _ -> {:error, :invalid_mission_write_result}
+      end
+    else
+      {:error, :author_draft_target_mismatch}
+    end
+  end
+
+  @doc false
+  def log_committed_mission(nil, nil), do: :ok
+
+  def log_committed_mission(%{log_attrs: attrs}, outcome) do
+    LogEmit.emit(
+      :chapter_mission,
+      :derived,
+      :done,
+      Map.put(attrs, :persisted, to_string(outcome))
+    )
+  end
 
   defp mission_author_success(run, sequence, turn_id, chapter, mission) do
     mission_ref = ChapterMission.ref(mission) || "mission:#{turn_id}"
@@ -1004,7 +1026,9 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
 
     action = %{
       target_chapter: map_get(prose_step, :target_chapter) || decision.target_chapter,
-      target_chapter_ref: map_get(prose_step, :target_chapter_ref) || decision.target_chapter_ref,
+      target_chapter_ref:
+        NovelDomain.AgentRun.author_draft_chapter_ref(run) ||
+          map_get(prose_step, :target_chapter_ref) || decision.target_chapter_ref,
       authoring_intent:
         normalize_mission_intent(
           map_get(prose_step, :authoring_intent) || decision.authoring_intent
@@ -1097,14 +1121,11 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
 
   defp safe_read(_reader, _work_id, default), do: default
 
-  defp mission_success(run, sequence, turn_id, inputs, mission, meta, snapshot, persisted) do
+  defp mission_success(run, sequence, turn_id, inputs, mission, meta, snapshot, write) do
     mission_ref = ChapterMission.ref(mission) || "mission:#{turn_id}"
     counts = mission_counts(mission, inputs)
 
-    LogEmit.emit(
-      :chapter_mission,
-      :derived,
-      :done,
+    attrs =
       Map.merge(counts, %{
         turn_id: turn_id,
         run_id: run.run_id,
@@ -1112,10 +1133,16 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
         source: "model",
         provider_call_ref: meta.provider_call_ref,
         provider_call_count: meta.provider_call_count,
-        narrative_bound: true,
-        persisted: persisted
+        narrative_bound: true
       })
-    )
+
+    write =
+      if write do
+        Map.put(write, :log_attrs, attrs)
+      else
+        LogEmit.emit(:chapter_mission, :derived, :done, Map.put(attrs, :persisted, "run_local"))
+        nil
+      end
 
     emit_stage(
       snapshot,
@@ -1136,6 +1163,7 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
        step: mission_step(run, sequence, "写前推理：推导本章使命"),
        observations: [mission_observation(run, sequence, turn_id, mission_ref, counts)],
        stage_state: %{chapter_mission: ChapterMission.to_map(mission)},
+       chapter_mission_write: write,
        provider_call_count: meta.provider_call_count,
        progress_signature: "#{run.run_id}:chapter_mission:#{turn_id}"
      }}

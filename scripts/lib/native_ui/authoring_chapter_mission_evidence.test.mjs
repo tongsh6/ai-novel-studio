@@ -473,6 +473,20 @@ test("R06 计数口径：同ref重复来源不增加供应引用数", () => {
   assert.deepEqual(result.measured.retained_basis_refs, [READ_CHAPTER]);
 });
 
+test("R08 自由对话使命以真实 Why 投影和事件核验，共享章设计态必须不变", () => {
+  const source = missionMap();
+  const value = input({ beforeMission: null, beforeUpdated: START });
+  const project = items => items.map(({ text, basis_label }) => ({ text, basis_label }));
+  const runMission = { mission_id: source.mission_id, provider_call_ref: source.provider_call_ref,
+    statement: source.statement, must_advance: project(source.must_advance), must_avoid: project(source.must_avoid) };
+  const result = missionSourceChecks({ ...value, runLocal: true, runMission, requireDerivation: true });
+  assert.ok(Object.values(result.checks).every(Boolean), JSON.stringify(result.checks));
+  assert.equal(result.measured.mission_changed, false);
+  assert.equal(missionSourceChecks({ ...input(), runLocal: true, runMission }).checks.mission_transition_is_legal, false);
+  assert.equal(missionSourceChecks({ ...value, runLocal: true,
+    runMission: { ...runMission, statement: "错误使命" } }).checks.mission_response_content_matches, false);
+});
+
 test("R06 计数口径：仅初始材料时两种计数相同", () => {
   const result = missionSourceChecks(input());
   assert.ok(Object.values(result.checks).every(Boolean), JSON.stringify(result.checks));
