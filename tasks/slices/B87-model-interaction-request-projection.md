@@ -5779,3 +5779,97 @@ WorkspaceChannel 原完整文件仍在审，按实际入口角色而非单一 ac
 证据根 `artifacts/slice-verify/b87-r08-cross-audit-surface-03-20261127/`：baseline-head.txt SHA256 d14ec345101d92d7eb1b8ece993661fa8b3eecde804a0593781e3d00e114fbc8；projection-channel-probe.exs 176144861d1964ff7d350bc2a043db8ca69a36fc3af32653a9e964515a7b777a、.log 4f7a8fda226fdb1836ece452628534d924feff1a5317d909cd47c03b94548a3a、isolated-db/projection-channel-results.json 6ef87e10ca59a141f8fec424fd0e9468b1dd19d864ca6ddd4345511fc482b5de、projection-channel-db-readback.json 3aae507bfd37c1bc7946a80d48ba22048f165d3ebb5f68b83088b611f36f7181、isolated-db/projection-channel-01-snapshot.sqlite3 0739e713680cfd5be7831e8a2742e169d34bd39e91c9646905de2e89f723fa5c；trace-writer-replay-probe.exs 4ffbe3a109c586e33b396eb4bbc27d511fecaba09eb32cfed8b1d4d859568d5d、.log e52dce9ab8cec0469fe9d2b5367516d9ac52b0a25c8a3fbf85eb9d36fac89a04、isolated-db/trace-writer-replay-results.json cd143be3b84ac59fe2f8f53244f235ab2030ae69038f6288b4a65cc5d73d4182；projection-regression.log 0fe69e1bfa56b2cae5445477615e6a84bf2972ba732dc7ff972f48a46187e2f3、reading-view-regression.log afb2c5e76735beec6a4984ee5daa614ee67114f5ec5a92bfc644915da429b25d。
 
 **接续裁决：继续原定全集逐项交叉审查。** RP05 真实 get_toc 与 scope 差异、RP06 真实正文正证/重编号缺刷新/同 hint ID 角色差异、RP07 受控真实持久 writer/quality/evidence 回放投影缺字段、其余 panel action 原子受理的静态差异已登记。原任务 B46/AU03/AU07/AU08/B11A/B31/B43/B47/B58/B59/B67/B80/B81/B89/B90/B91/VS00F/G 等保持；剩余具体 Channel/action producer、TraceWriter 真实 run-owned 来源/实际回放、UI/卡片/读取/设计任务验证全量继续。§43.3 退出条件尚未满足，CP0/CP1 未签、R08 doing/NOT PASS、历史9/12，CP2前不实施，不提前收口。
+
+## 59. 档案作者动作、真实运行身份与审读裁决效果交叉审查（2026-11-27）
+
+基线 `6fdd729e4e2ec95cd010331b2f3bd91946e20e13`，clean/ahead57。继续 §43.3 原全集、§58.4 档案动作分支与 §55/57/58 运行受理/trace/replay。先依据 VS-00L §16.10、UA-01 F2、ADR-0027/0035、VS-00F §3.2/3.3 I-L2/I-L4、VS-00G §3.3/CP4/触发C、AU13/14 和既有 B81/B91 核真实作者意图、运行、效果及恢复；档案面发起动作的合法来源不是虚构普通 turn available_actions。只审计，不改产品，不重复立项。
+
+### 59.1 PA01：同一档案作者动作真实重复启动
+
+独立 probe v3 从当前 umbrella 根启动真实 Phoenix.ChannelTest transport、WorkspaceChannel、AgentRunService/Server、Gateway、实际 SQLite 迁移及持久化。两组独立作品/活动 session 均有一个真实 ACCEPTED 正文章/摘要；盘点复用现测试 CaptureProvider 注册到真实 provider 执行入口，返回一条受控 world_rule_seed JSON，无外部 HTTP/付费模型、无真实作者数据。全书审读按现机械计划正常执行（0 Provider）；该组实际扫描无 findings，按现 materialize_from_scan 合法返回 no_findings、不产生报告，不将其当成重复报告写入证据。设定盘点实际调用同一受控 Provider（每次1），候选均 tentative，未采纳。每组第一次提交并等待真实持久终态后读取该运行结果；原 action_id/idempotency_key/source/payload 重传，再以新 action_id/新 key 提交同类新动作；每次独立等待真实终态。所有输入经真实 Channel.push author_action，不伪造 socket assigns。
+
+| 同一组真实作者动作 | start_full_review | start_fact_inventory |
+|---|---|---|
+| 首次提交 | run A，completed | run A，completed |
+| 完全相同动作/幂等键重传 | **run B，completed** | **run B，completed** |
+| 不同 action_id/key 的新操作 | run C，completed | run C，completed |
+| 实际持久 AgentRun 数 | 3 | 3 |
+| 持久 author_action_receipt / user Interaction | 0 / 0 | 0 / 0 |
+| ProviderRun 数 | 0（机械执行） | 3（每次1） |
+| 作品 Mutation | 0 | 0 |
+
+真实 ACK 6次均 `received=true,action_status=running,run_id=<各自运行>,turn_id=panel`，无 receipt/source/真实子结果绑定。合法新操作应能建立新 run，重传原操作必须回原 receipt/current run/results、不得再次消耗 Provider/重复物化。不同动作不应该因相同 panel 身份被合并。真实根因：StructurePanel.tsx:1038–1064/1844–1887 传 source_turn_ref="panel"、真实 action_id 与客户端幂等键；WorkspaceChannel:1434–1549 创建 run_spec_for_profile 并直接 start_agent_run→start_bounded/durable，不消费已批准的 AuthorActionAdmission。DialoguePlanningService:160–194/354–383 取 input.turn_id 作为 run.parent_turn_ref/goal.source_ref，trigger nil；AgentRun.normalize_trigger(nil)→nil；TurnInteractionService.receive_input:49–71 仅 user_message trigger 才持久接收，非此分支直接返回 duplicate? false。AgentRunService:137–174 的 global lock 只能串行启动，并不提供幂等受理；此次同键重传实际执行两次，非仅静态疑虑。现 B71/§55 的统一作者动作受理路径具有原正确机制，须复用真实 source surface/action/receipt/run 归属，不能伪造 author_input 或新增 panel receipt 表、不能仅靠按钮防连点。VS00F/G 原面板输入保留，非所有旧代码或完整能力建设并入 B87。
+
+### 59.2 PA02：合法独立 run 仍共用结果身份，实际历史覆盖
+
+§59.1 中三次独立 run 每次结束后立即用 InteractionLifecycle.receipt_results(work,session,run_id) 读取当时已持久真实结果。独立 WAL-aware backup→immutable SQLite 查询验证最终：
+- 全书审读每次真实结果 turn_id=`panel:agent:ledger_reconcile`，最终同 work/session 仅1条 assistant Interaction，归第三次 run。
+- 盘点每次真实结果 turn_id=`panel:agent:inventory:1`，三次各自一条不同 artifact id（as_inventory_mwxw7lfh_h / as_inventory_mwxw7lgh_s / as_inventory_mwxw7li7_13），最终仅1条 assistant Interaction，归第三次 run/最后一批候选。
+- 每组3个 AgentRun 仍存在，盘点3个 ProviderRun 均有真实独立 agent_run_id；结论仅为**持久会话结果槽实际覆盖**，不声称全库早期 provider/run/event/候选相关事实均已被删除。对照前次采集与最后 readback 的 exact result/run refs 已保留。
+
+实际 AgentRunFlows.FactInventory.inventory_turn_id:651 及 LedgerReconciliation 的 TurnBinding.bind(run,"ledger_reconcile") 使用同 parent 派生固定结果 id，所有面板运行 parent="panel"，goal_version=1。InteractionLifecycle.identity:301 使用 work/session/turn/role/version，不含 run；:42–73 结果 on_conflict replace content/updated_at 实际覆盖同槽。该设计本来服务真实稳定输入/同一结果更新，不能直接修改全局 identity 把所有 result 变 run 私有并破坏 canonical 主线。首因是将发起表面/动作/来源/运行/结果身份混同；优先复用 UA01/B01/VS00L §16.10 真正 source_surface_ref、稳定 action admission 和已有 run/step/turn 绑定 owner。不得把每次重传生成新 turn id 当解决；同语义重传要复用、不同已授权动作结果必须不冲突、历史读/候选可见/Why/run replay 同源。修复前需核其它面板/结构化动作、独立会话/多窗口、真实新动作、失败结果、绑定与恢复全入口，不回写历史证据或清理作者数据。与 §55 F2 identity、§56 UI03、§57 会话边界及 B81 canonical 交叉对账；CP2 前不实施。
+
+### 59.3 PA03：finding 触发的盘点失败，原动作无可恢复回执
+
+独立第三作品/活动 session，实际无可用已采纳材料，持久真实 TENTATIVE R5 report，唯一未处置 finding=protagonist_undermaterialized/proposed_disposition=revise_design。经真实 Channel：
+1. 同 report/index 但 client rule=arc_stalled → error finding_rule_mismatch，实际 report 仍 TENTATIVE、未处置（正确拒绝）。
+2. 正确 finding payload/稳定 idempotency_key → accepted transport ACK running，真实报告 finding 先记 revise_design、report 转 ACCEPTED；真实 inventory run failed（材料缺失、0 Provider、0候选、0 Mutation），最终 failure TurnResult.turn_id=panel。
+3. 原动作完整重传 → error report_not_active/ACCEPTED，无第二 run，仍0 receipt。实际 report ACCEPTED 是全部条目作者裁决完成，并不等价盘点已成功；原 disposition 是作者合法表达，不应仅因运行后续失败抹去。问题在真实处置、受理 run、失败/已提交结果之间无可恢复稳定绑定；不能以拒绝所有重传证明幂等成功，不能迫使作者重新裁决另一份报告或伪造报告/材料。后续作者显式重试新操作是否允许/如何引用原失败运行依现恢复合同裁决；本次没有模拟进程丢失、启动提交失败或实模故障，不冒称已测。
+
+源 WorkspaceChannel.prepare_fact_inventory_trigger:1849–1910 先 active_finding 校验真实规则与 proposed disposition，再 LedgerViewService.adjudicate 记 report，返回 trigger 后另起 run；旧 VS00G CP4c 明确先记 revise_design 再启动，是合法业务先后，但后续获批 §16.10 必须原子记录真实作者动作与初始 run 启动资格，且受理后的失败结果可复查/幂等恢复。须明确哪部分同事务承诺、哪部分运行后续可失败，不能用大事务包外部 Provider 或加第二张 obligation 表。复用现 AuthorActionReceipt/报告真实 disposition/原 run facts，非替换 VS00F 四枚举。
+
+特别保留触发C 既有批准：FactInventoryProposal.rebind_author_payload:175–198 针对带 proposal_ref 的同作品 R5 提议重绑最新未处置报告，原 VS00G 2026-11-01 §触发C CP1 已有 native business-replay-08 13/13（重复审读不重提、原提议保留关闭、服务端重绑最新 report、关闭后不重提）。不得将所有合法重绑误判为 source mismatch。需进一步核真实 proposal 持久源/动作资格、同 work+rule 语义、不同 report/index/已处置提议与错误 ref，以及与统一受理绑定的一致性。本轮正例 panel finding 不带 proposal_ref，未动态验触发C 重绑；原证据保持，§43–45 盘点材料/种类/覆盖旧缺口不回签。
+
+### 59.4 PA04：账面裁决与报告处置实际半提交
+
+独立判据：VS00F §3.3/I-L2，accept_drift 对明确存在的有效 arc STALLED 条目表达真实作者知情接受，既有 LedgerEntry.adjudicate 产生合法 DRIFTED/revision+1，报告处置与实际效果须一致；并非所有 finding 都有 entry 或可转移目标（原允许仅记录处置的情形保留），不能以业务允许 no-op 掩盖真实存储失败。真实 LedgerAdjudicationService.adjudicate:58–83 顺序 apply_disposition→record_disposition；:130–159 accept_drift 分支对已存在可转换条目调用 persist(adjudicated,deps.ledger_repo) 后**忽略返回值**，继续 {:ok,:applied}；随后另行 ReconciliationReportRepo.update_findings，未见统一外事务。实际 LedgerRepository.upsert 有自己 revision 校验/事务，ReconciliationReportRepo.update_findings 有 schema 状态保护，正确局部机制必须保留。
+
+隔离库 probe 使用实际 Work/LedgerRepository.upsert/ReportRepo.insert_superseding，三组独立真实 STALLED/rev1/ACCEPTED ledger 与 TENTATIVE report，真实 service 及现 persistence_deps；仅在两负例一个已存在的端口注入明确返回错误（ledger upsert 返回真实可能的 stale_ledger_revision；report update 返回 audit_report_write_failed），其它端口实际 Repo，不改原源码或测试。实际回读与 immutable 快照：
+
+| 受控情况 | service 返回 | 持久 ledger | report/finding |
+|---|---|---|---|
+| 正常 | ok | DRIFTED rev2 | ACCEPTED / accept_drift |
+| ledger 返回失败 | **ok** | STALLED rev1 | **ACCEPTED / accept_drift** |
+| report 返回失败 | error | **DRIFTED rev2** | TENTATIVE / 未处置 |
+
+证实当前实际业务编排不能在既有端口失败时保持作者裁决效果一致，不是已模拟真实磁盘故障/竞争时序/Channel 前端。与 CA07/F2 共性是实际效果/作者受理/结果，业务 owner 仍 VS00F、LedgerAdjudicationService、LedgerRepository、ReportRepo。后续以现权威写入事务、版本冲突、持久 receipt/effect refs 和明确错误语义收敛；不是给每个分支独立防重/吞错误或强行建表。全部四枚举、entry 不存在合法处置、stale report、同 finding 不同动作、并发改账/报告、dismiss Experience Engine 和 revise_* 后续候选源、ApprovalRecord 与已存在实际维护原边界仍需继续逐条核，不能凭现旧四枚举 tests 或回执证明完整作者效果。
+
+### 59.5 RP08：两类真实 run 的持久结果没有可用的 DecisionTrace
+
+§59.1/3 每次真实终态先读当时已提交 TurnResult 并以实际 TraceReplayService.fetch_turn_report(work,session,turn) 查询，7个运行结果均无对应 scoped DecisionTrace，返回 trace_not_found。最终独立 DB 亦零 decision_traces（该3组 scope）。现 FactInventory.build_turn_result:311–357 构造 ToolResult 和极小 trace_summary（tool_result_id、writer_provider_call_ref、context_refs）；实际 trace_summary 保留 B91 execution_count_scope/execution_counts 正证、truthfulness 明确零 production_write；但没有真实 DecisionTrace/registry snapshot/trace_ref 的 replay 入口。LedgerReconciliation 的 result:366–406 构造事实叙述及 tool_result 状态，再 attach proposal，实际仅 execution counts 的 trace_summary；机械审读真实 0 provider，明确2项规则因缺数据/端口未执行，不把 no_findings 说成全书无问题，这一正证保留。失败 inventory 的 generic recovery result 仅 decision_type/no_write_reason，无可用 trace。真实 scope/结果尚有 §59.2 覆盖，不能把后来查回的最后一次结果当早期 run 的证明。
+
+AU07-I1/2/8、VS06、VS00F I-L4/B27 规则覆盖、VS00G source/evidence、UA01 F2 与 B59 step trace persistence 须继续核实际已提交 trace/canonical/provider/observation 的等价事实与作者读取路径；工具输出中 trace_refs 字符串不等于真实 trace 已持久。机械审读是否有独立必要 DecisionTrace 或明确缺失原因、coverage 真实可见性、report source/ref 与同 scope 回放，不由内部完整日志代替作者解释，不为所有机械步骤增加模型调用。当前有实际历史缺口，不宣称所有真实 writer/evaluator 回放已审核完。上一轮 RP07（受控 trace writer 字段）与本轮两个实际特殊 profile producer 的不同问题关联，仍需逐一核其他 run-owned TraceWriter 真实链、B91 真实 usage/Why/回放与原9类角色。
+
+### 59.6 文件/设计/任务/验证继续对账
+
+从 §43 原413源码及90候选 union 核本轮实际相关15条路径，全部 SHA 与原机械基线一致（8 I + 7 R，其中先前已记录路径不重复计新增）。本次实质核到的限定锚点/余项如下，非整文件审计完成：
+
+| 实际路径 | 分类 | 本轮核查及剩余 |
+|---|---|---|
+| application/agent_run_flows/fact_inventory.ex | I | :191–267/:311–357/:651 真材料/执行/结果身份/trace，§59.1–3/5；已证原材料覆盖/种类与假定分支仍核 |
+| application/agent_run_flows/ledger_reconciliation.ex | I | 机械计划、:366–406 实际结果和 proposal，真实三次运行与 zero Provider；report 非空/失败/覆盖记录完整链继续 |
+| application/agent_run_service.ex | R | :25–125/:137–174 两种受理 owner 与启动，PA01；其它 lifecycle/recovery/commands/receipt 仍核 |
+| application/dialogue_planning_service.ex | I | :160–206/:354–383 profile run/trigger/source，PA01–02；其它真实 profile/source/goal/authority 不关闭 |
+| application/fact_inventory_proposal.ex | R | :1–198 proposal/dedup/rebind、:200–242 target/available action，原批准重绑保留；真实 author source/最新绑定与处置后恢复继续 |
+| application/ledger_adjudication_service.ex | R | :58–159/:181–228 active_finding/disposition/effect/record/deps，PA03/04；其余枚举与 approval/experience/source/竞争 |
+| application/ledger_reconciliation_service.ex | I | :1–72 scan、:140–186 no_findings/report 物化，真实 review 正证；所有规则与 coverage/故障/持久报告证据继续 |
+| application/ledger_view_service.ex | R | :16–45 读模型/真实处置入口复用，PA03/04；档案 DTO/权限、作者身份、来源其余分支 |
+| application/turn_interaction_service.ex | I | :49–71/:337–346 receive_input/trigger/source scope；PA01，原§55/58事务正证及其它结果调用/恢复 |
+| domain/agent_run.ex | R | :201–232/350–365 trigger normalize/source/goal；原§54 权限/运行合同仍待完整 |
+| domain/ledger_reconciliation.ex | R | 原规则 owner 与 mechanical scan consumer，未逐条核全部规则算法 |
+| persistence/interaction_lifecycle.ex | I | :42–73/:185–270/:301–313 result identity/receipt；PA02，原其它合法重传/多版本/实际 canonical |
+| persistence/ledger_repository.ex | I | :1–132 work/revision/upsert、PA04 正负；其它排序/并发/维护/版本/证据分支 |
+| persistence/reconciliation_report_repo.ex | R | :29–55/:72–156 superseding/active/read/update，PA03/04；真实 report revision/原子处置/冲突及 no_findings |
+| web/channels/workspace_channel.ex | I | :1385–1549/:1819–1918/:2615–2656 panel/trigger/start/ACK，§58.4 两处静态差异升级为真实反例；其它作者动作、scope/confirmation/commands/实际 UI 仍逐项审 |
+
+前端实际 StructurePanel.tsx:1038–1064/:1844–1887 面板真实动作身份/ACK 后关闭与 finding 处置状态；factInventoryProposal.ts/workbenchActions.ts/authorActionSubmission.ts/WorkspaceChat 的面板与对话提议不同消费责任未全部核，不把用户未见或重复错误归给 UI 测试。
+
+已核设计：VS-00L §16.10 真受理、UA01 F2、ADR0027/0035、VS00F §3.2/3.3/I-L2/I-L4、VS00G §3.3/CP4/触发C、UI43 panel、AU07/13/14 原任务。VS00F 原 revise_prose 复用 VS00E scoped sibling/re-gate、accept_drift、dismiss→Experience/ApprovalRecord、决定面真实来源义务继续核真实实现及 B68；不因原草案提对象直接新建、不将原 B89/B91/VS00F/G 额外所有能力并入 B87。未完成原254设计/270任务/90+实际反向后端/19+前端/2 Rust/验证全集、9模型响应家族全分支和域⑥真实验收。不能按这15路径或发现个数计算完工比。
+
+### 59.7 实际回归与证据
+
+当前独立 regression-db，从 umbrella 根复跑原9测试文件：novel_persistence reconciliation_report_repo/ledger_repository 14/0；novel_application fact_inventory_execution/proposal/run/service、ledger_reconciliation_run、ledger_adjudication_service 40/0；novel_web workspace_channel_v3 46/0，合计 **100 tests, 0 failures**（seed496982）。本轮真实 Channel/Run probe 与故障注入 probe 成功输出实证，反例判据仍 NOT PASS；原正证/原测试不能代签 §59。第一版探针把 AgentRunRecord.id 错当 run_id 查询失败，第二版独立池资源不足导致后续 Channel join 失败；第三版修正仅隔离测试环境的 pool_size=32、释放 test Channel、独立新 partition，原错误日志保留，**不作为产品反例**。Provider 使用本地 CaptureProvider，未真实外部模型/原生 UI/全量工程门禁/作者数据。无应用源码或原测试修改。
+
+证据根 `artifacts/slice-verify/b87-r08-cross-audit-surface-04-20261127/`：baseline-head.txt SHA256 c21b852c7d3b204af87e08920fc130e907211c0f71c33103fcc327df713fdcac；panel-action-probe-v3.exs 0e3bf793aafeac1d5a5d95fabe8d5b8898b9bfeb331a9357a2b4994628a8c919、.log 5f2f290926895967056a79e1835254b6d7475d349b0ce8e4c1db5e45cd8324dc、isolated-db/panel-action-results-v3.json cb1e9882fd6c79aa31534acfbf10bc9c22243b500412eb2863e3ec9f8e6d2cf4、panel-action-db-readback.json b3c60662bd882d2b8aa17937c5b4e9d822b2ce1015ad715b1f9465b9bb841cae、补充实际 agent_run_id 关联 panel-action-lineage-readback.json e5deee058c90d96ee12d03df636335b7253e95bc0ac227a9f594982ab9cfaa39、isolated-db/panel-action-03-snapshot.sqlite3 c0dbf8b3d969c2f19bc6609e510050415f3d11aedb36e2253cdcf562908b85eb；adjudication-effect-probe.exs d94f1f4d5054ee6a8f14528f679126d09e07897e5117a86a5abca6eb1bfbd9fb、.log 454571549e96af32298e09fdec6b7397f74d35dc3b3245d3cfc64969bbdbb2d1、isolated-db/adjudication-effect-results.json a58aa7a0d3873e35a583f83a0ceef39586cd5483484c003bc54295534bf077b0、adjudication-effect-db-readback.json 90f28a2cc53dbbdf502b648f5d8df795aa948d6a080bc766b064e36db86ac300、isolated-db/adjudication-effect-01-snapshot.sqlite3 15b9fbe88581c15463e0ab1bc3c28e33a8d0a103a19002812dfa0e0a7e191024；panel-regression.log 77b184f17f3ad2a48a02c76c86f8c59e261f5d741809c055d6dcda9aec375d3a。
+
+**接续裁决：继续原定全集逐项交叉审查。** PA01/02/03 实际受理重复/会话结果覆盖/finding 后续失败无法原动作恢复，PA04 受控端口真实半提交，RP08 两类实际 run 缺回放 trace；保留 VS00G 原批准提议重绑及正确 scoped finding、机械审读不调模型、盘点 tentative、正常账面裁决正证。继续其它 panel 作者动作（assumption/mission/merge/confirmation/budget）、其余真 run-owned trace/各 profile/真实回放与前端及原设计/任务/验证全集，不缩小 §43.3、不提前进入 CP2。R08 doing/NOT PASS、历史9/12，CP0/CP1 未签。
