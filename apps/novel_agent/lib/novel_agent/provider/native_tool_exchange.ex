@@ -310,13 +310,18 @@ defmodule NovelAgent.Provider.NativeToolExchange do
 
   defp reject(feedback, state, operation, decision) do
     signature = rejection_signature(state.result, feedback)
-    repeated? = operation.runtime_owned? and MapSet.member?(state.rejected, signature)
-    retryable = decision.retryable and capacity_possible?(state) and not repeated?
 
-    receipt_context = %{
-      retryable: retryable,
-      budget_after: exchange_budget_after(state)
-    }
+    outcome =
+      correction_outcome(
+        operation.runtime_owned?,
+        state.max_calls,
+        state.count,
+        state.rejected,
+        signature
+      )
+
+    retryable = decision.retryable and outcome == :retry
+    receipt_context = feedback_receipt_context(state.max_calls, state.count, retryable)
 
     state = %{
       state
@@ -325,7 +330,7 @@ defmodule NovelAgent.Provider.NativeToolExchange do
     }
 
     decision =
-      if repeated? and decision.retryable,
+      if outcome == :no_progress and decision.retryable,
         do: %{
           decision
           | final: operation.error.("no_progress", %{reason_code: feedback.reason_code})
@@ -345,17 +350,35 @@ defmodule NovelAgent.Provider.NativeToolExchange do
 
   defp retry_or_finish(%{final: final}, state, _operation), do: finish(final, state)
 
-  defp capacity_possible?(%{max_calls: nil}), do: true
-  defp capacity_possible?(%{count: count, max_calls: max}), do: count < max
+  defp capacity_possible?(state), do: capacity_possible?(state.max_calls, state.count)
 
-  defp exchange_budget_after(%{max_calls: nil}), do: nil
+  @doc "Capacity for a further logical request; runtime nil delegates to actual Gateway admission."
+  def capacity_possible?(nil, _count), do: true
+  def capacity_possible?(max, count), do: count < max
 
-  defp exchange_budget_after(state),
-    do: %{exchange: %{provider_call_budget: state.max_calls, provider_call_count: state.count}}
+  @doc "One correction policy for native single-tool and multi-operation judgment exchanges."
+  def correction_outcome(runtime_owned?, limit, count, rejected, signature) do
+    cond do
+      runtime_owned? and MapSet.member?(rejected, signature) -> :no_progress
+      capacity_possible?(limit, count) -> :retry
+      true -> :exhausted
+    end
+  end
+
+  @doc "Preserve finite exchange limits; never substitute a local number for the run grant."
+  def feedback_receipt_context(limit, count, retryable) do
+    budget_after =
+      if is_integer(limit),
+        do: %{exchange: %{provider_call_budget: limit, provider_call_count: count}},
+        else: nil
+
+    %{retryable: retryable, budget_after: budget_after}
+  end
 
   # Identity and raw wire formatting do not constitute new evidence. Compare the
   # actual rejected call arguments and feedback facts in the same operation.
-  defp rejection_signature(result, feedback) do
+  @doc "Comparable rejection evidence excludes physical response identity."
+  def rejection_signature(result, feedback) do
     calls = Enum.map(List.wrap(field(result, :tool_calls)), &call_signature/1)
     detail = RequestIR.json_value(feedback.detail)
 

@@ -334,6 +334,102 @@ defmodule NovelApplication.AgentRunProviderSettlementTest do
     assert_usage(run, 1, 0)
   end
 
+  test "judgment repairs two distinct invalid responses then replies within the same root grant",
+       %{run: run, dependency: dependency} do
+    assert_judgment_feedback(run, dependency, 3, :different, :run_completed, 3)
+  end
+
+  test "judgment uses actual admission when the next corrective response has no capacity", %{
+    run: run,
+    dependency: dependency
+  } do
+    assert_judgment_feedback(run, dependency, 2, :different, :awaiting_author, 2)
+  end
+
+  test "judgment repeated invalid response identities are not new progress", %{
+    run: run,
+    dependency: dependency
+  } do
+    assert_judgment_feedback(run, dependency, 5, :repeated, :run_failed, 2)
+  end
+
+  defp assert_judgment_feedback(run, dependency, limit, variation, terminal, expected) do
+    parent = self()
+    run = %{run | budget: %{run.budget | max_provider_calls: limit, max_tool_calls: 0}}
+    calls = :counters.new(1, [])
+
+    capture(fn ctx ->
+      :counters.add(calls, 1, 1)
+
+      text =
+        case {:counters.get(calls, 1), variation} do
+          {1, _} -> ""
+          {2, :different} -> "内部字段 narrative_role 不得成为作者说明。"
+          {2, :repeated} -> ""
+          _ -> "我建议先讨论人物动机，不生成候选。"
+        end
+
+      AdapterExecution.materialize_result({:ok, Result.new(text)}, ctx,
+        initial_events: AdapterExecution.initial_events(ctx)
+      )
+    end)
+
+    start_run(run, fn active, sequence, snapshot ->
+      input = NovelApplication.TestAgenticLoopFixtures.judgment_input(plan_run: active)
+
+      input = %{
+        input
+        | author_text: active.goal.text,
+          source_input_ref: active.parent_turn_ref,
+          scope: %{input.scope | work_id: active.work_id, facts: %{}},
+          supplied_context_refs: []
+      }
+
+      case NovelApplication.JudgmentProtocol.request_judgment(dependency, snapshot, input) do
+        {:ok, judgment} ->
+          send(parent, {:accepted_judgment, judgment})
+
+          {:complete, complete_decision(active, sequence),
+           %{judgment_transcript: judgment.transcript}}
+
+        {:error, reason, facts} ->
+          send(parent, {:rejected_judgment, reason, facts})
+          {:error, reason, facts}
+      end
+    end)
+
+    assert_receive {:terminal, ^terminal}, 3_000
+    assert :counters.get(calls, 1) == expected
+    assert_usage(run, expected, 0)
+    assert {:ok, state} = AgentRunService.state(run.run_id)
+    assert state.run.consumed_budget.tool_calls == 0
+    assert state.run.consumed_budget.execution_steps == 0
+
+    transcript =
+      if terminal == :run_completed do
+        assert_receive {:accepted_judgment, judgment}
+        assert judgment.narrative == "我建议先讨论人物动机，不生成候选。"
+        assert judgment.provider_call_count == expected
+        judgment.transcript
+      else
+        assert_receive {:rejected_judgment, _reason, facts}
+        assert facts.provider_call_count == expected
+        facts.judgment_transcript
+      end
+
+    assert length(Enum.filter(transcript.messages, &(&1.role == "assistant"))) == expected
+    assert length(Enum.filter(transcript.messages, &(&1.role == "user"))) == 1
+
+    if variation == :repeated do
+      last_receipt = transcript.messages |> List.last() |> Map.fetch!(:blocks) |> List.last()
+      assert last_receipt.retryable == false
+      assert last_receipt.detail["stop_reason"] == "no_progress"
+    end
+
+    assert {:ok, ir} = NovelApplication.AuthoringTranscript.to_request_ir(transcript)
+    assert {:ok, []} = RequestIR.pending_call_ids(ir)
+  end
+
   test "run-owned revision consults actual Gateway grant, not a stale exhausted projection", %{
     run: run,
     dependency: dependency

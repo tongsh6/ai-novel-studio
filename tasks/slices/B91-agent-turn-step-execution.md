@@ -1,6 +1,6 @@
 # B91 · Agent 多轮多步执行、反馈纠错与统一预算
 
-**状态**：**doing（2026-11-26；CP0、CP1a、CP1b.1 已验；CP1b.2 统一资源账本、动作准入、累计消费、恢复投影及原生资源机制验收通过（§12.9）；CP1c 已迁真实 Gateway 归属的 NativeToolExchange 及四类消费者；下一执行点为 JudgmentProtocol/ExplorationPolicy/盘点反馈、传输事实与原生闭环；CP2/CP3 及 B91 完整 DoD 未签收）**。按 [B87 §36](B87-model-interaction-request-projection.md#36-作者确认提前-b912026-11-26) 优先于 R17 缺证回验及 [B90](B90-application-formatting-capability.md)；唯一执行状态源为本文件，[NEXT](../NEXT.md) 只记录排期。旧失败与原 DoD 保持。
+**状态**：**doing（2026-11-26；CP0、CP1a、CP1b.1 已验；CP1b.2 统一资源账本、动作准入、累计消费、恢复投影及原生资源机制验收通过（§12.9）；CP1c 已迁真实 Gateway 归属的 NativeToolExchange 及四类消费者；已迁 JudgmentProtocol 判断及续行共用反馈政策；下一执行点为 ExplorationPolicy/盘点反馈、传输事实与原生闭环；CP2/CP3 及 B91 完整 DoD 未签收）**。按 [B87 §36](B87-model-interaction-request-projection.md#36-作者确认提前-b912026-11-26) 优先于 R17 缺证回验及 [B90](B90-application-formatting-capability.md)；唯一执行状态源为本文件，[NEXT](../NEXT.md) 只记录排期。旧失败与原 DoD 保持。
 
 ## 1. 来源与作者效果
 
@@ -266,3 +266,13 @@ CP1a 限定机制验收通过：root-native-02 原生 16/16、driver/runner/bind
 - 专项 `exchange-green.log` agent30/30、应用15/15。补强真实执行单位回归 `exchange-runtime-rerun.log` 15/15：三次真实响应、单 execution_unit_admitted、单 tool_admitted、单作者原话、成功仅1份候选、拒收 call_ids 唯一且全部闭合；真实额度不足在实际 Gateway 拒绝（不新增物理行），重复相同参数的新调用身份不继续收费。补强夹具先错读 canonical block.id（实际 call_id）后修正；不改生产契约。初次全量3911/3909，仅两项真实 Gateway revision 旧 trace 固定2断言冲突；按实际根 grant 验证 consumed/reserved/available，并核原修订范围、原稿、回执、原生ID断言不变。静态初次测试 helper 嵌套超深，提取局部测试 helper 后零警告 compile、Credo strict、module-size、diff-check 通过；最终全量另记。
 - 本 checkpoint 仅共享 NativeToolExchange 纵切。JudgmentProtocol 的局部2、ExplorationPolicy 2/8、FactInventory 的重发/分批、计划缺 intent 的按次数降级、实际安全传输重发与逻辑步/attempt、原生新增多步场景仍待同一 CP1c 后续；不宣称全部运行停止策略或模型步身份完成，不代签 CP1c/CP2/CP3/B91/R17/R08。未调用实模。
 - 最终全量复验 `mix-check-rerun.log` 3911/3911，ADR 33/33、I-CACHE 通过。此 checkpoint 未做新增原生场景或实模验收，后续 CP1c 原生验证保持独立。
+
+- CP1c A 提交 `76d1548f`，统一工程绑定 `artifacts/slice-verify/task-completion-20261126T065229Z-35572/manifest.json` completed，20 PASS / 1 既有 Gitleaks FAIL，touched=0。
+
+### 12.11 CP1c checkpoint B1：判断及续行共享 N 步反馈政策（2026-11-26）
+
+- 作者确认继续；基线 `76d1548f` clean/ahead11，修改前 scope `artifacts/slice-verify/b91-cp1c-judgment-20261126/scope.json`。独立真实 Gateway + AgentRunServer 反例 `judgment-red.log` 18 tests/2 failures：两次不同拒收后第三次合法纯回复无法到达；grant=2 的下一次准入拒绝未发生而旧局部2直接失败；重复响应反例原先碰巧因2通过。迁后 `judgment-green.log` agent30/30、application117/117；重复无效响应停止、不同反馈继续、实际准入拒绝不计调用，零工具 grant 的纯回复仍可完成；单作者原话、实际响应数、全部 call/response 回执闭合、零新增工具/执行单位。
+- 复用 NativeToolExchange 的真实 Execution 归属/有效局部限额、correction_outcome、rejection_signature、feedback_receipt_context；移除 JudgmentProtocol 自己的 @max_attempts，judgment/continuation 共用该路径，保留纯回复、多操作协议与真实探索观察回执，不强塞单工具协议、不新建模块/表/账本。独立有限操作仍取既有有限策略；run-owned 无局部固定2；每次纠错必须先追加真实拒收证据，重复签名停止。Gateway not_admitted 不重发/不计实际调用；未知传输结果暂保守停止，确证安全重发及逻辑步/attempt 身份仍待后续。
+- 首轮全量仅1项真实非法 pending ref 的旧业务失败类型回归（`mix-check.log`）：通用 no_progress 错盖具体候选错误。修正为保留 rejection_reason 的原业务类型、末次失败回执 detail.stop_reason 记录 no_progress、retryable=false，日志记录实际停止原因；原测试不改，新增反例明确验停止证据。最终专项 `judgment-terminal-rerun.log` 41/41、零警告 compile、Credo strict、模块尺寸、diff-check 通过。全量复验另记。
+- 下一执行点 ExplorationPolicy：移除普通2+续页8这套平行配额，采用同一真实工具授权/消费，保持读取资格、真实页范围/版本与下一页证据，不预授未来页，不以次数或计划长度冒充进展。该项仅核了现生产入口与受影响验收，未修改。FactInventory、传输安全重发、计划缺 intent 按次数降级、CP1c 原生多步验收仍待，不代签 CP1c/CP2/CP3/B91/R17/R08，无实模调用。
+- 最终全量复验 `mix-check-rerun.log` 3914/3914，ADR33/33、I-CACHE、零警告 compile、Credo strict、模块尺寸、diff-check 通过。原生及实模未运行。

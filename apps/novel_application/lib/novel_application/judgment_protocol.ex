@@ -2,6 +2,7 @@ defmodule NovelApplication.JudgmentProtocol do
   @moduledoc "B26/B27/B71：canonical transcript 原生多轮判断；先校验整个响应，再交业务边界派发。"
   alias NovelAgent.Provider.Execution
   alias NovelAgent.Provider.InferenceParams
+  alias NovelAgent.Provider.NativeToolExchange
   alias NovelApplication.AgentRunFlows.AuthoringSession
   alias NovelCommon.AuthoringSemantics
   alias NovelCommon.AuthorVisible.Text
@@ -27,7 +28,6 @@ defmodule NovelApplication.JudgmentProtocol do
 
   require NovelTelemetry.LogEmit, as: LogEmit
 
-  @max_attempts 2
   @error_excerpt_chars 400
   @type judgment :: map()
   def tool_name, do: "judgment_decision"
@@ -41,7 +41,7 @@ defmodule NovelApplication.JudgmentProtocol do
     do: request(provider, snapshot, input, :continuation)
 
   defp request(provider, snapshot, input, profile) do
-    result_fn =
+    execution =
       provider
       |> Execution.with_purpose(:planner)
       |> Execution.with_content_visibility(:developer)
@@ -50,12 +50,19 @@ defmodule NovelApplication.JudgmentProtocol do
         purpose: :planner,
         content_visibility: :developer
       )
-      |> Execution.result_fn()
 
-    if is_function(result_fn, 1) do
+    if is_function(Execution.result_fn(execution), 1) do
       with {:ok, request_transcript, strip_history?} <-
-             request_transcript(input, profile, snapshot) do
-        result_fn
+             request_transcript(input, profile, snapshot),
+           {:ok, limit} <- NativeToolExchange.effective_limit(execution) do
+        exchange = %{
+          fun: Execution.result_fn(execution),
+          runtime_owned?: Execution.admission_bound?(execution),
+          limit: limit,
+          rejected: MapSet.new()
+        }
+
+        exchange
         |> invoke(request_transcript, input, profile, 1)
         |> strip_session_history(strip_history?)
       end
@@ -281,7 +288,7 @@ defmodule NovelApplication.JudgmentProtocol do
     ]
   end
 
-  defp invoke(fun, transcript, input, profile, attempt) do
+  defp invoke(exchange, transcript, input, profile, attempt) do
     case prepare_request(transcript, profile) do
       {:ok, request} ->
         supplied_refs =
@@ -291,21 +298,21 @@ defmodule NovelApplication.JudgmentProtocol do
           |> Enum.uniq()
 
         input = Map.put(input, :supplied_observation_refs, supplied_refs)
-        invoke_prompt(fun, request, transcript, input, profile, attempt)
+        invoke_prompt(exchange, request, transcript, input, profile, attempt)
 
       {:error, reason} ->
         prompt_failure(reason, transcript, attempt)
     end
   end
 
-  defp invoke_prompt(fun, request, transcript, input, profile, attempt) do
-    case fun.(request) do
+  defp invoke_prompt(exchange, request, transcript, input, profile, attempt) do
+    case exchange.fun.(request) do
       {:ok, provider_result} ->
         provider_result = ensure_provider_call_ids(transcript, provider_result)
         transcript = AuthoringTranscript.append_provider_result(transcript, provider_result)
 
         validate_response(
-          fun,
+          exchange,
           transcript,
           input,
           profile,
@@ -314,16 +321,25 @@ defmodule NovelApplication.JudgmentProtocol do
           request
         )
 
-      {:error, _reason} when attempt < @max_attempts ->
-        LogEmit.emit(:judgment, :provider_retry, :start, %{
-          attempt: attempt,
-          reason_code: "provider_request_failed"
-        })
-
-        invoke(fun, transcript, input, profile, attempt + 1)
+      {:error, %{type: :provider_execution_not_admitted} = reason} ->
+        failure(reason, transcript, attempt - 1)
 
       {:error, reason} ->
-        failure(reason, transcript, attempt)
+        handle_provider_error(exchange, transcript, input, profile, attempt, reason)
+    end
+  end
+
+  defp handle_provider_error(exchange, transcript, input, profile, attempt, reason) do
+    if not exchange.runtime_owned? and
+         NativeToolExchange.capacity_possible?(exchange.limit, attempt) do
+      LogEmit.emit(:judgment, :provider_retry, :start, %{
+        attempt: attempt,
+        reason_code: "provider_request_failed"
+      })
+
+      invoke(exchange, transcript, input, profile, attempt + 1)
+    else
+      failure(reason, transcript, attempt)
     end
   end
 
@@ -335,7 +351,7 @@ defmodule NovelApplication.JudgmentProtocol do
     do: RequestIR.normalize_provider_result(RequestIR.call_ids(transcript.messages), result)
 
   defp validate_response(
-         fun,
+         exchange,
          transcript,
          input,
          profile,
@@ -359,18 +375,22 @@ defmodule NovelApplication.JudgmentProtocol do
        |> Map.put(:provider_call_count, attempt)
        |> Map.put(
          :transcript,
-         validated_transcript(transcript, judgment, receipt_context(attempt, false))
+         validated_transcript(transcript, judgment, receipt_context(exchange, attempt, false))
        )}
     else
       {:error, reason} ->
-        log_output_validation(attempt, reason)
-
         input =
           if reason == {:character_profile_invalid, :display_identity_ambiguous},
             do: Map.put(input, :unresolved_character_display, true),
             else: input
 
-        correct_or_reject(fun, transcript, input, profile, attempt, reason)
+        signature =
+          NativeToolExchange.rejection_signature(provider_result, %{
+            reason_code: validation_reason_code(reason),
+            detail: %{reason: inspect(reason)}
+          })
+
+        correct_or_reject(exchange, transcript, input, profile, attempt, reason, signature)
     end
   end
 
@@ -388,9 +408,10 @@ defmodule NovelApplication.JudgmentProtocol do
 
   defp validate_pending_clarification(_judgment, _input), do: :ok
 
-  defp log_output_validation(attempt, reason) do
+  defp log_output_validation(attempt, reason, outcome) do
     LogEmit.emit(:judgment, :output_validation, :done, %{
-      outcome: if(attempt < @max_attempts, do: "retry", else: "rejected"),
+      outcome: if(outcome == :retry, do: "retry", else: "rejected"),
+      stop_reason: if(outcome == :retry, do: nil, else: Atom.to_string(outcome)),
       reason_code: validation_reason_code(reason),
       reason: inspect(reason),
       attempt: attempt
@@ -502,40 +523,53 @@ defmodule NovelApplication.JudgmentProtocol do
       "保留同一作者输入、来源、目标、范围与权限，只纠正不合法结构；不要扩大操作或复述失败响应。"
   end
 
-  # 所有结构纠错共用同一实际调用窗口，不按错误类别追加次数。
-  defp correct_or_reject(fun, transcript, input, profile, attempt, reason)
-       when attempt < @max_attempts do
-    invoke(
-      fun,
-      correction_transcript(transcript, reason, receipt_context(attempt, true)),
-      input,
-      profile,
-      attempt + 1
-    )
-  end
-
-  defp correct_or_reject(_, transcript, _, _, attempt, {family, _} = reason)
-       when family in [:author_content_registration_invalid, :pending_artifact_invalid],
-       do: reject(reason, reason, transcript, attempt)
-
-  defp correct_or_reject(_, transcript, _, _, attempt, {:invalid_tool_arguments, detail}),
-    do:
-      reject(
-        {:judgment_protocol_violation, :invalid_tool_arguments},
-        {:invalid_tool_arguments, detail},
-        transcript,
-        attempt
+  # Same feedback decision as NativeToolExchange. Judgment retains its own response
+  # and observation closure because it supports pure replies and multiple tools.
+  defp correct_or_reject(exchange, transcript, input, profile, attempt, reason, signature) do
+    outcome =
+      NativeToolExchange.correction_outcome(
+        exchange.runtime_owned?,
+        exchange.limit,
+        attempt,
+        exchange.rejected,
+        signature
       )
 
-  defp correct_or_reject(_, transcript, _, _, attempt, reason),
-    do: reject({:judgment_protocol_violation, reason}, reason, transcript, attempt)
+    log_output_validation(attempt, reason, outcome)
 
-  # 终局拒绝也走同一个失败出口：先按既有 correction_transcript 闭合末次真实调用，
-  # 再把最新会话与本次调用数放进 error3；reason 只保留结构类别。
-  defp reject(return_reason, close_reason, transcript, attempt) do
+    case outcome do
+      :retry ->
+        exchange = %{exchange | rejected: MapSet.put(exchange.rejected, signature)}
+
+        invoke(
+          exchange,
+          correction_transcript(transcript, reason, receipt_context(exchange, attempt, true)),
+          input,
+          profile,
+          attempt + 1
+        )
+
+      stop when stop in [:no_progress, :exhausted] ->
+        reject(rejection_reason(reason), reason, transcript, exchange, attempt, stop)
+    end
+  end
+
+  defp rejection_reason({family, _} = reason)
+       when family in [:author_content_registration_invalid, :pending_artifact_invalid],
+       do: reason
+
+  defp rejection_reason({:invalid_tool_arguments, _detail}),
+    do: {:judgment_protocol_violation, :invalid_tool_arguments}
+
+  defp rejection_reason(reason), do: {:judgment_protocol_violation, reason}
+
+  # Preserve the actual last response and failure receipt even when the exchange stops.
+  defp reject(return_reason, close_reason, transcript, exchange, attempt, stop) do
+    receipt = Map.put(receipt_context(exchange, attempt, false), :stop_reason, stop)
+
     failure(
       return_reason,
-      correction_transcript(transcript, close_reason, receipt_context(attempt, false)),
+      correction_transcript(transcript, close_reason, receipt),
       attempt
     )
   end
@@ -550,6 +584,12 @@ defmodule NovelApplication.JudgmentProtocol do
 
   defp correction_transcript(transcript, reason, receipt_context) do
     detail = %{message: correction_content(reason), reason: inspect(reason)}
+
+    detail =
+      case Map.get(receipt_context, :stop_reason) do
+        nil -> detail
+        stop -> Map.put(detail, :stop_reason, Atom.to_string(stop))
+      end
 
     case pending_call_ids(transcript) do
       [] ->
@@ -635,14 +675,8 @@ defmodule NovelApplication.JudgmentProtocol do
     end)
   end
 
-  defp receipt_context(actual_calls, retryable) do
-    %{
-      retryable: retryable,
-      budget_after: %{
-        exchange: %{provider_call_budget: @max_attempts, provider_call_count: actual_calls}
-      }
-    }
-  end
+  defp receipt_context(exchange, actual_calls, retryable),
+    do: NativeToolExchange.feedback_receipt_context(exchange.limit, actual_calls, retryable)
 
   defp validation_reason_code({:invalid_alternative_operation_refs, _detail}),
     do: "invalid_alternative_operation_refs"
