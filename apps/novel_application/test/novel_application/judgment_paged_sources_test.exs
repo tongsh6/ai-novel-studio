@@ -43,15 +43,17 @@ defmodule NovelApplication.JudgmentPagedSourcesTest do
 
             if length(pages) == 5 do
               assert page.next_offset == nil
-              assert exploration["allowed"] == false
+              assert exploration["allowed"] == true
+              assert exploration["budget"]["remaining_tool_calls"] == 1
+              assert exploration["budget"]["continuation_open?"] == false
               {:reply, "已按实际目录核对15个候选，正文尚未读取。"}
             else
               assert is_integer(page.next_offset)
 
               if length(pages) >= 2 do
-                assert exploration["budget"]["normal_open?"] == false
-                assert exploration["budget"]["continuation_only?"] == true
-                assert exploration["tools"] == ["session_adoptions"]
+                assert exploration["budget"]["remaining_tool_calls"] == 6 - length(pages)
+                assert exploration["budget"]["continuation_open?"] == true
+                assert "session_adoptions" in exploration["tools"]
               end
 
               {:explore, "session_adoptions",
@@ -107,9 +109,9 @@ defmodule NovelApplication.JudgmentPagedSourcesTest do
           [_directory, first] ->
             assert first.next_offset == 6_000
             assert first.versions == expected_versions
-            assert exploration["budget"]["normal_open?"] == false
-            assert exploration["budget"]["continuation_only?"] == true
-            assert exploration["tools"] == [tool]
+            assert exploration["budget"]["remaining_tool_calls"] == 4
+            assert exploration["budget"]["continuation_open?"] == true
+            assert tool in exploration["tools"]
             assert first.coverage["continuation_hint"] =~ tool
             refute first.coverage["continuation_hint"] =~ "已覆盖全章"
 
@@ -122,7 +124,9 @@ defmodule NovelApplication.JudgmentPagedSourcesTest do
           [_directory, _first, last] ->
             assert last.next_offset == nil
             assert last.versions == expected_versions
-            assert exploration["allowed"] == false
+            assert exploration["allowed"] == true
+            assert exploration["budget"]["remaining_tool_calls"] == 3
+            assert exploration["budget"]["continuation_open?"] == false
             assert last.content["summary"] =~ "末页证据"
             {:reply, "已取回同一来源的两页，末页证据可核。"}
         end
@@ -169,17 +173,12 @@ defmodule NovelApplication.JudgmentPagedSourcesTest do
              )
 
     {:ok, run} = AgentRun.new(spec.run_attrs)
-    empty = %{stage_state: %{}, observations: [], events: []}
-    assert {:execute, prepare, _decision, _meta} = spec.next_step_planner.(run, 1, empty)
-    assert {:ok, prepared} = prepare.(run, 1, empty)
-    snapshot = %{empty | stage_state: prepared.stage_state}
 
-    Enum.reduce(2..(rounds + 1), {snapshot, []}, fn sequence, {current, results} ->
-      assert {:execute, step, _decision, _meta} = spec.next_step_planner.(run, sequence, current)
-      assert {:ok, result} = step.(run, sequence, current)
-      next = %{current | stage_state: Map.merge(current.stage_state, result.stage_state)}
-      {next, results ++ [result]}
-    end)
+    {snapshot, result} =
+      NovelApplication.TestAgenticLoopFixtures.run_until_turn_result(spec, run, rounds + 1)
+
+    assert result.turn_result
+    {snapshot, tl(snapshot.step_results)}
   end
 
   defp scripted_execution(script) do

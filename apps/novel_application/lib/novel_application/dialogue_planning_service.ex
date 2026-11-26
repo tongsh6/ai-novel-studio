@@ -537,7 +537,7 @@ defmodule NovelApplication.DialoguePlanningService do
   # 不冒充全文；是否继续取证仍由模型判断）。
   defp continue_hint(
          _explorations,
-         %{continuation: %{tool: "session_message_read"} = continuation} = budget
+         %{continuation: %{tool: "session_message_read"} = continuation}
        ) do
     query =
       Jason.encode!(%{
@@ -546,19 +546,14 @@ defmodule NovelApplication.DialoguePlanningService do
         offset: continuation.next_offset
       })
 
-    stage =
-      if budget.continuation_only?,
-        do: "本轮剩余探索额度只用于这条消息的后续页；停止读取时须明确尚未覆盖的范围。",
-        else: ""
-
     "\n\n（这条会话消息仍有未读原文；下一轮用 session_message_read，query=#{query}。" <>
       "offset 单位为 Unicode grapheme；保持同一 run_id/run_sequence，不要重复同一页。" <>
-      "未读取的范围见 omissions，未取回全文不得声称已阅读全文。#{stage}）"
+      "未读取的范围见 omissions，未取回全文不得声称已阅读全文。）"
   end
 
   defp continue_hint(
          _explorations,
-         %{continuation: %{tool: "archive_read"} = continuation} = budget
+         %{continuation: %{tool: "archive_read"} = continuation}
        ) do
     query =
       %{facet: continuation.facet, offset: continuation.next_offset}
@@ -567,19 +562,14 @@ defmodule NovelApplication.DialoguePlanningService do
       end)
       |> Jason.encode!()
 
-    stage =
-      if budget.continuation_only?,
-        do: "本轮剩余探索额度只用于此档案来源的后续页，不能换对象或档案面。",
-        else: ""
-
     "\n\n（此档案页尚有后续材料；下一轮用 archive_read，query=#{query}。" <>
       "offset 单位为 #{continuation.offset_unit}；本页终点 #{continuation.read_end}/#{continuation.total}。" <>
-      "不要重复或跳过下一页；也可基于已有必要证据推进，并如实保留未读范围。#{stage}）"
+      "不要重复或跳过下一页；也可基于已有必要证据推进，并如实保留未读范围。）"
   end
 
   defp continue_hint(
          _explorations,
-         %{continuation: %{tool: tool} = continuation} = budget
+         %{continuation: %{tool: tool} = continuation}
        )
        when tool in ["session_adoptions", "memory_recall"] do
     query =
@@ -588,15 +578,10 @@ defmodule NovelApplication.DialoguePlanningService do
       |> Map.put(:offset, continuation.next_offset)
       |> Jason.encode!()
 
-    stage =
-      if budget.continuation_only?,
-        do: "本轮剩余探索额度只用于此来源的精确下一页，不能换目录查询或对象。",
-        else: ""
-
     "\n\n（此来源仍有未读页；继续读取可用 #{tool}，query=#{query}。" <>
       "本页供应范围 [#{continuation.read_start}, #{continuation.read_end}) / #{continuation.total}，" <>
       "offset 单位为 #{continuation.offset_unit}；此范围只表示本页供应，不代表此前各页已完整读取。" <>
-      "按各页真实来源与版本判断覆盖，不把不同版本的页面合称同一完整材料。#{stage}）"
+      "按各页真实来源与版本判断覆盖，不把不同版本的页面合称同一完整材料。）"
   end
 
   defp continue_hint(explorations, budget) do
@@ -607,7 +592,7 @@ defmodule NovelApplication.DialoguePlanningService do
          is_integer(Map.get(continuation, :next_offset)) do
       "\n\n（本章还有未读正文：#{continuation_coverage(continuation)}#{continuation_unread(continuation)}；" <>
         "下一轮用 chapter_read，按上一页观察的 coverage.chapter_ref 与 next_offset 继续读取；不要换章、跳页或重复读取同一页。" <>
-        "未覆盖末页时不得声称已读全章，需继续读取或以明确缺口收束。#{continuation_stage(budget)}）"
+        "未覆盖末页时不得声称已读全章，需继续读取或以明确缺口收束。）"
     else
       ""
     end
@@ -625,25 +610,26 @@ defmodule NovelApplication.DialoguePlanningService do
 
   defp continuation_unread(_continuation), do: ""
 
-  defp continuation_stage(budget) do
-    if Map.get(budget, :continuation_only?, false),
-      do: "本轮剩余探索额度只用于该章的精确下一页；也可基于已有证据收束，但必须说明尚未读取的范围。",
-      else: ""
-  end
-
   # ── 计划内联执行：接受前与执行边界复用同一当前 Scope 读取资格 ──
   # M17：内联执行纯只读计划的探索步，观察写入 stage_state 后回到判断循环收束
   # （下一轮判断给最终作者可见结论/必要提问）。不切 profile、不产生 turn_result。
   defp execute_planned_explorations(judgment, steps, run, sequence, snapshot) do
     explorations = judgment_explorations(judgment_stage_state(snapshot))
-    budget = ExplorationPolicy.budget(explorations)
+    budget = ExplorationPolicy.budget(run, explorations)
 
-    with :ok <-
-           ExplorationPolicy.validate_inline_plan(judgment.plan_result.plan,
-             exploration_budget: budget,
-             explore: budget.open?,
-             explore_tools: ExplorationPolicy.allowed_tools(budget)
+    with {:ok, request} <- NovelApplication.AuthoringTranscript.to_request_ir(judgment.transcript),
+         options = [
+           exploration_budget: budget,
+           explore: budget.open?,
+           explore_tools: ExplorationPolicy.allowed_tools(budget)
+         ],
+         options =
+           Keyword.put(
+             options,
+             :exploration_budget,
+             ExplorationPolicy.request_budget(options, request)
            ),
+         :ok <- ExplorationPolicy.validate_inline_plan(judgment.plan_result.plan, options),
          :ok <-
            NovelApplication.AgentRunBudget.admit_tools(
              snapshot,
@@ -705,7 +691,7 @@ defmodule NovelApplication.DialoguePlanningService do
          },
          provider_call_count: judgment.provider_call_count,
          progress_signature:
-           "#{run.run_id}:explore:plan:#{length(explorations) + length(observations)}"
+           Enum.map(observations, &ExplorationPolicy.progress_signature(run, &1))
        }}
     else
       {:error, reason} -> {:error, reason, %{judgment_transcript: judgment.transcript}}
@@ -965,7 +951,7 @@ defmodule NovelApplication.DialoguePlanningService do
   end
 
   defp judgment_protocol_input(input, run, context, explorations, opts \\ []) do
-    budget = ExplorationPolicy.budget(explorations)
+    budget = ExplorationPolicy.budget(run, explorations)
     author_input = TurnInteractionService.author_input(input, run)
     author_text = author_input.text
     write_judgment? = write_judgment_profile?(run)
@@ -1474,7 +1460,7 @@ defmodule NovelApplication.DialoguePlanningService do
     # 单次成功页、原生观察续读提示与 stage_state 共用同一份追加后列表：预算
     # 必须包含刚发生的 observation，否则本页 next_offset 不会进入续读提示。
     explorations = explorations ++ [observation]
-    budget_after = ExplorationPolicy.budget(explorations)
+    budget_after = ExplorationPolicy.budget(run, explorations, 1)
 
     request_observation =
       request_observation
@@ -1495,9 +1481,7 @@ defmodule NovelApplication.DialoguePlanningService do
          judgment_transcript: transcript
        },
        provider_call_count: judgment.provider_call_count,
-       # B24 CP2（I-EXPLORE-READ-5）：signature 去掉 sequence——同 tool+同 query
-       # （含 offset）才命中 no-progress；不同 offset 的合法续读不误停。
-       progress_signature: "#{run.run_id}:explore:#{tool}:#{query}"
+       progress_signature: ExplorationPolicy.progress_signature(run, observation)
      }}
   end
 

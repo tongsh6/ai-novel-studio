@@ -1,6 +1,6 @@
 # B91 · Agent 多轮多步执行、反馈纠错与统一预算
 
-**状态**：**doing（2026-11-26；CP0、CP1a、CP1b.1 已验；CP1b.2 统一资源账本、动作准入、累计消费、恢复投影及原生资源机制验收通过（§12.9）；CP1c 已迁真实 Gateway 归属的 NativeToolExchange 及四类消费者；已迁 JudgmentProtocol 判断及续行共用反馈政策；下一执行点为 ExplorationPolicy/盘点反馈、传输事实与原生闭环；CP2/CP3 及 B91 完整 DoD 未签收）**。按 [B87 §36](B87-model-interaction-request-projection.md#36-作者确认提前-b912026-11-26) 优先于 R17 缺证回验及 [B90](B90-application-formatting-capability.md)；唯一执行状态源为本文件，[NEXT](../NEXT.md) 只记录排期。旧失败与原 DoD 保持。
+**状态**：**doing（2026-11-26；CP0、CP1a、CP1b.1 已验；CP1b.2 统一资源账本、动作准入、累计消费、恢复投影及原生资源机制验收通过（§12.9）；CP1c 已迁真实 Gateway 归属的 NativeToolExchange 及四类消费者；已迁 JudgmentProtocol 判断及续行共用反馈政策；已迁 ExplorationPolicy 统一额度、可见续页资格与实际观察进展；下一执行点为盘点反馈、传输事实与原生闭环；CP2/CP3 及 B91 完整 DoD 未签收）**。按 [B87 §36](B87-model-interaction-request-projection.md#36-作者确认提前-b912026-11-26) 优先于 R17 缺证回验及 [B90](B90-application-formatting-capability.md)；唯一执行状态源为本文件，[NEXT](../NEXT.md) 只记录排期。旧失败与原 DoD 保持。
 
 ## 1. 来源与作者效果
 
@@ -276,3 +276,14 @@ CP1a 限定机制验收通过：root-native-02 原生 16/16、driver/runner/bind
 - 首轮全量仅1项真实非法 pending ref 的旧业务失败类型回归（`mix-check.log`）：通用 no_progress 错盖具体候选错误。修正为保留 rejection_reason 的原业务类型、末次失败回执 detail.stop_reason 记录 no_progress、retryable=false，日志记录实际停止原因；原测试不改，新增反例明确验停止证据。最终专项 `judgment-terminal-rerun.log` 41/41、零警告 compile、Credo strict、模块尺寸、diff-check 通过。全量复验另记。
 - 下一执行点 ExplorationPolicy：移除普通2+续页8这套平行配额，采用同一真实工具授权/消费，保持读取资格、真实页范围/版本与下一页证据，不预授未来页，不以次数或计划长度冒充进展。该项仅核了现生产入口与受影响验收，未修改。FactInventory、传输安全重发、计划缺 intent 按次数降级、CP1c 原生多步验收仍待，不代签 CP1c/CP2/CP3/B91/R17/R08，无实模调用。
 - 最终全量复验 `mix-check-rerun.log` 3914/3914，ADR33/33、I-CACHE、零警告 compile、Credo strict、模块尺寸、diff-check 通过。原生及实模未运行。
+
+- CP1c B1 提交 `beb5b2de`，工程绑定 `artifacts/slice-verify/task-completion-20261126T071036Z-39893/manifest.json` completed；20 PASS / 1 历史 Gitleaks FAIL，touched=0。
+
+### 12.12 CP1c checkpoint B2：统一探索读取授权与实际观察进展（2026-11-26）
+
+- 作者确认持续推进。基线 `beb5b2de` clean/ahead12，修改前 scope `artifacts/slice-verify/b91-cp1c-exploration-20261126/scope.json`；上一轮仅新增红测。本次按 UA-01 §6.1 更新 VS-00M 续读额度目标，独立真实 Server 反例 `exploration-red.log` 1/1 失败：grant=3 却在实际2次后关闭。迁后真实 run 3项不同材料/3条准入、零工具余额仍普通回复完成。删除 ExplorationPolicy 普通2+额外8与无消费者 max_steps；Scope 和实际读取共用根 grant 的 remaining_tool_calls 投影，整组实际工具准入仍由原 Server 判定，不改变默认 grant、硬帽或既有采纳权限；机械准备不计真实工具。不以观测数量派生授权；单读返回 receipt 仅按本 task 已成功准入的动作扣减本次投影，不另立账。
+- 续页资格与资源独立：有真实额度可新读其他来源，正 offset 仍须与上一实际可见 canonical observation 同工具、同源、精确 next_offset 一致，未来页不能在同批预支；沿原 parser 与覆盖版本纪律。首轮全量5项 B28 失败暴露仅用 raw stage_state 会误拒真实 canonical 历史。修为 raw 观察沿既有 request_observation 投影，Scope 和 Judgment 接收/inline 执行都从 RequestIR.visible_observations 同一叶派生资格；不以仅声明的 scope target 或隐藏历史授信；原 B28 测试不改。专项 `visible-pages-rerun.log` 53/53，新增伪声明无真实页拒绝。保留既有单一上一页资格，不新增跨来源分页调度。
+- 真实读取进展：共享 ExplorationPolicy.progress_signature 使用实际观察摘要/事实/来源/版本/覆盖，排除 request/observation/step ID 和 raw query 表达；直接/内联/计划读取共用。复用 Server 原 progress_signatures，对批量所有签名已见时停等，不因换序/新计划 ID 或累计数量增长伪称新进展。不同实际页证据可前进；不把任何新证据自动判作价值或目标达成。新增11页实际读取（明确 grant12）、重排同一只读计划真实 Server 停等反例，`exploration-extra.log` 17/17。真实 Server 3读反例与分页/候选/会话来源专项51/51；手动协议夹具按实际注入准入动作记录消费，不用观察数推账，现 TestAgenticLoopFixtures 原模块迁出至 support 单文件，防 test_helper 超尺寸。没有新增生产模块/表。
+- 旧“两次即关闭/只允许分页”断言改为真实 grant 耗尽、来源/坐标与覆盖边界，保留原正文、来源、未读范围、权限、原稿和无写入断言；原生证据 reader 的 Scope 检查改为真实剩余额度与开放状态一致（91/91 JS 单测），不因末页已读强行关闭其他合法读口。第二轮全量只剩 R03 旧 scope map 形状断言，测试明确供给耗尽的 grant/consumed 投影，原稳定目录/作者历史断言保持。最终全量与原生证据另记。
+- 本 checkpoint 只签探索机制，不代签 FactInventory、实际传输重发及逻辑步/attempt、缺 intent 降级、CP1c 全部/CP2/CP3/B91/R17/R08。未调用实模。
+- 最终全量复验 `mix-check-final.log` 3917/3917，ADR33/33、I-CACHE、零警告 compile、Credo strict、模块尺寸、diff-check 通过。执行既有 b71-first-consumer 原生全章读取确定性场景（不调用实模），证据 `artifacts/slice-verify/b91-cp1c-exploration-20261126/native-01/`，实际结果以工程绑定与代码提交记录为准。

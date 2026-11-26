@@ -185,9 +185,8 @@ defmodule NovelApplication.JudgmentPlanProtocolTest do
         exploration_budget: %{
           total: unquote(total),
           open?: unquote(open?),
-          normal_open?: unquote(open?),
+          remaining_tool_calls: if(unquote(open?), do: max(2 - unquote(total), 0), else: 0),
           continuation_open?: false,
-          continuation_only?: false,
           continuation: nil
         }
       ]
@@ -234,12 +233,50 @@ defmodule NovelApplication.JudgmentPlanProtocolTest do
       exploration_budget: %{
         total: 2,
         open?: true,
-        normal_open?: false,
+        remaining_tool_calls: 2,
         continuation_open?: true,
-        continuation_only?: true,
         continuation: %{tool: "chapter_read", chapter_ref: chapter_ref, next_offset: 6000}
       }
     ]
+
+    # Scope declarations cannot by themselves grant a continuation. Supply a
+    # canonical prior observation, with the exact page bounds, to this pure protocol fixture.
+    assert {:error, {:judgment_protocol_violation, :exploration_continuation_mismatch}, _} =
+             JudgmentProtocol.request_judgment(
+               execution([response("", [call("agent_plan_draft", good_args)], "unbacked-page")]),
+               %{},
+               input(options)
+             )
+
+    protocol_input = input(options)
+    {:ok, transcript} = JudgmentProtocol.transcript_for_production(protocol_input)
+
+    prior = %{
+      tool: "chapter_read",
+      query: chapter_ref,
+      refs: [chapter_ref],
+      summary: "first supplied page",
+      outcome: :partial,
+      facts: %{},
+      chapter_ref: chapter_ref,
+      prose_total_chars: 18_000,
+      prose_range: %{start: 1, end: 6000},
+      next_offset: 6000
+    }
+
+    transcript =
+      transcript
+      |> AuthoringTranscript.append_assistant("", [
+        RequestIR.tool_call_block(
+          "judgment_decision",
+          %{
+            action: "explore",
+            explore_request: %{tool: "chapter_read", query: chapter_ref}
+          },
+          "prior-page"
+        )
+      ])
+      |> JudgmentProtocol.observation_transcript(%{tool_call_id: "prior-page"}, prior)
 
     assert {:ok, judgment} =
              JudgmentProtocol.request_judgment(
@@ -248,7 +285,7 @@ defmodule NovelApplication.JudgmentPlanProtocolTest do
                  response("", [call("agent_plan_draft", good_args)], "observed-page")
                ]),
                %{},
-               input(options)
+               Map.put(protocol_input, :transcript, transcript)
              )
 
     assert judgment.provider_call_count == 2
@@ -285,7 +322,7 @@ defmodule NovelApplication.JudgmentPlanProtocolTest do
                input(
                  explore: true,
                  explore_tools: ["chapter_read", "archive_read"],
-                 exploration_budget: %{total: 0, open?: true, continuation_only?: false}
+                 exploration_budget: %{total: 0, open?: true, remaining_tool_calls: 2}
                )
              )
 

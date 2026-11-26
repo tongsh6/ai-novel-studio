@@ -32,9 +32,9 @@ import { irBodyFromWire, scopeWireMessage, toolResultContent } from "./fixtures/
 import { fullReadScenarioFacts } from "./fixtures/authoring_run_scenarios.mjs";
 import { requestFactsFromBody } from "./authoring_request_facts.mjs";
 
-const explorationScope = ({ allowed = false, tools = [] } = {}) => scopeWireMessage(
-  { operation: { exploration: { allowed, tools } } },
-  { versions: { scope_revision: 1, change_reason: "exploration_budget_exhausted" } },
+const explorationScope = ({ allowed = false, tools = [], remaining = 0 } = {}) => scopeWireMessage(
+  { operation: { exploration: { allowed, tools, budget: { "open?": remaining > 0, remaining_tool_calls: remaining } } } },
+  { versions: { scope_revision: 1, change_reason: remaining > 0 ? "run_scope_refreshed" : "exploration_budget_exhausted" } },
 );
 
 const ANCHOR = "井底浮现第七枚手印";
@@ -76,8 +76,8 @@ const continuationScope = (chapterRef = "chapter-1", total = 18000) => scopeWire
       allowed: true,
       tools: ["chapter_read"],
       budget: {
-        "open?": true, "normal_open?": false, "continuation_open?": true,
-        "continuation_only?": true, total: 2,
+        "open?": true, remaining_tool_calls: 4, "continuation_open?": true,
+        total: 2,
         continuation: {
           tool: "chapter_read", chapter_ref: chapterRef, next_offset: 6000,
           read_end: 6000, total,
@@ -129,7 +129,7 @@ test("全章核对的请求、观察续读与 scope 事实全部成立时才通�
     continuation_query_is_verbatim: true,
     observation_has_real_chapter_ref: true,
     request_messages_keep_strict_prefix: true,
-    latest_scope_closes_exploration: true,
+    latest_scope_reflects_exploration_grant: true,
     application_base_does_not_duplicate_observation: true,
   });
   assert.deepEqual(measured, {
@@ -194,10 +194,13 @@ test("续读查询、章节来源、严格前缀、scope 与 application_base �
 
   const openScope = nativeBodies();
   openScope[2].messages[openScope[2].messages.length - 1] = explorationScope({ allowed: true });
-  assert.equal(nativeRequestChecks(openScope).checks.latest_scope_closes_exploration, false);
+  assert.equal(nativeRequestChecks(openScope).checks.latest_scope_reflects_exploration_grant, false);
+  const grantRemains = nativeBodies();
+  grantRemains[2].messages[grantRemains[2].messages.length - 1] = explorationScope({ allowed: true, tools: ["chapter_read"], remaining: 3 });
+  assert.equal(nativeRequestChecks(grantRemains).checks.latest_scope_reflects_exploration_grant, true);
   const noScope = nativeBodies();
   noScope[2].messages.pop();
-  assert.equal(nativeRequestChecks(noScope).checks.latest_scope_closes_exploration, false);
+  assert.equal(nativeRequestChecks(noScope).checks.latest_scope_reflects_exploration_grant, false);
 
   const noBase = nativeBodies().map((body) => ({
     ...body,
@@ -1238,11 +1241,11 @@ test("scope 缺结构字段、单个 base、多个 scope 时仍按最后一条�
     { operation: { exploration: { allowed: false } } },
     { versions: { change_reason: "exploration_budget_exhausted" } },
   );
-  assert.equal(nativeRequestChecks(halfScope).checks.latest_scope_closes_exploration, false);
+  assert.equal(nativeRequestChecks(halfScope).checks.latest_scope_reflects_exploration_grant, false);
 
   const twoScopes = nativeBodies();
   twoScopes[2].messages.splice(-1, 0, explorationScope({ allowed: true }));
-  assert.equal(nativeRequestChecks(twoScopes).checks.latest_scope_closes_exploration, true);
+  assert.equal(nativeRequestChecks(twoScopes).checks.latest_scope_reflects_exploration_grant, true);
 
   const oneBase = [{
     messages: [
@@ -1573,9 +1576,9 @@ test("canonical IR 的 scope/provenance 不靠应用数据 marker 推断", () =>
   const scope = ir.at(-1).messages.findLast((message) => message.role === "scope_update");
   assert.equal(scope.blocks[0].type, "scope");
   assert.equal(Object.hasOwn(scope.blocks[0], "text"), false);
-  assert.equal(nativeRequestChecks(ir).checks.latest_scope_closes_exploration, true);
+  assert.equal(nativeRequestChecks(ir).checks.latest_scope_reflects_exploration_grant, true);
   scope.provenance = "author";
-  assert.equal(nativeRequestChecks(ir).checks.latest_scope_closes_exploration, false);
+  assert.equal(nativeRequestChecks(ir).checks.latest_scope_reflects_exploration_grant, false);
 });test("canonical IR 续航/角色阶段按 blocks 读取工具调用与结果", () => {
   const { records, durable } = continuationFixture();
   const irRecords = records.map((record) => ({

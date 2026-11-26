@@ -1946,8 +1946,15 @@ defmodule NovelApplication.AgentRunServer do
   # 机械派生（缺什么/为何不能执行/可做什么）；无可用观察时退化为既有诚实兜底句。
   # 只替换终止文案，不改变 no_progress 语义（状态/零写入/零候选均不变）。
   defp apply_progress_signature(state, signature, observations)
-       when is_binary(signature) and signature != "" do
-    if MapSet.member?(state.progress_signatures, signature) do
+       when is_binary(signature) and signature != "",
+       do: apply_progress_signature(state, [signature], observations)
+
+  # A batch advances only if at least one actual observation supplies new evidence.
+  defp apply_progress_signature(state, signatures, observations)
+       when is_list(signatures) and signatures != [] do
+    signatures = MapSet.new(signatures)
+
+    if MapSet.subset?(signatures, state.progress_signatures) do
       clarification =
         NovelApplication.NoProgressClarification.derive(observations, state.events)
 
@@ -1963,7 +1970,7 @@ defmodule NovelApplication.AgentRunServer do
       )
       |> persist_run_state()
     else
-      %{state | progress_signatures: MapSet.put(state.progress_signatures, signature)}
+      %{state | progress_signatures: MapSet.union(state.progress_signatures, signatures)}
     end
   end
 

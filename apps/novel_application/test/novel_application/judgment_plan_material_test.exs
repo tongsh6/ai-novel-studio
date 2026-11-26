@@ -29,6 +29,80 @@ defmodule NovelApplication.JudgmentPlanMaterialTest do
 
   @first_page_anchor "开篇锚点：陈九斤在这个雨夜第一次数错了灯。"
   @long_tail_anchor "长章末页独有锚点：第七枚手印在灯焰里落定。"
+  test "reordered read-only plans with the same actual observations stop for no progress" do
+    {:ok, work} = WorkService.create(%{title: "repeated read plan"})
+    {:ok, session} = WorkSessionRepo.ensure_active_for_work(work.id)
+    parent = self()
+
+    provider =
+      scripted_judgment_execution(fn prompt ->
+        prior = RequestIR.visible_observations(prompt)
+        send(parent, {:batch_decision, length(prior)})
+        queries = if prior == [], do: ["profile", "characters"], else: ["characters", "profile"]
+
+        steps =
+          Enum.map(Enum.with_index(queries, 1), fn {query, index} ->
+            %{
+              "step_id" => "read-#{length(prior)}-#{index}",
+              "kind" => "explore",
+              "description" => "核对档案",
+              "success_criteria" => ["read"],
+              "target_tool_ref" => "archive_read",
+              "exploration_query" => query
+            }
+          end)
+
+        {:plan,
+         %{
+           "plan" => %{"steps" => steps},
+           "author_reasoning" => "核对已有档案。",
+           "reason_codes" => ["agent_plan_drafted"],
+           "confidence" => 0.9
+         }}
+      end)
+
+    assert {:ok, spec} =
+             DialoguePlanningService.plan_agent_run(
+               %{
+                 text: "核对已有档案，不写入",
+                 workspace_id: work.id,
+                 work_id: work.id,
+                 session_id: session.id,
+                 turn_id: "repeat-read-plan"
+               },
+               nil,
+               provider
+             )
+
+    attrs =
+      NovelApplication.TestAgentEventRelay.observe(spec.run_attrs, fn event ->
+        send(parent, {:batch_event, event.event_type, event})
+      end)
+
+    assert {:ok, run_id} =
+             AgentRunService.start_bounded(attrs,
+               next_step_planner: spec.next_step_planner,
+               interaction_input: spec.interaction_input
+             )
+
+    NovelApplication.TestAgentRunCleanup.register_run(run_id)
+    assert_receive {:batch_event, :awaiting_author, event}, 4_000
+    assert "no_progress" in event.reason_codes
+    assert {:ok, state} = AgentRunService.state(run_id)
+
+    assert Enum.map(state.stage_state.judgment_explorations, & &1.query) == [
+             "profile",
+             "characters",
+             "characters",
+             "profile"
+           ]
+
+    assert state.run.consumed_budget.tool_calls == 4
+    assert state.run.pending_artifact_refs == []
+    assert_receive {:batch_decision, 0}
+    assert_receive {:batch_decision, 2}
+    refute_receive {:batch_decision, _}, 30
+  end
 
   # ── M17：纯只读计划在判断循环内联执行后收束 ─────────────────
 
@@ -99,7 +173,8 @@ defmodule NovelApplication.JudgmentPlanMaterialTest do
         "budget"
       ])
 
-    assert continuation_budget["continuation_only?"] == true
+    assert continuation_budget["remaining_tool_calls"] == 4
+    assert continuation_budget["continuation_open?"] == true
 
     assert continuation_budget["continuation"] == %{
              "tool" => "chapter_read",

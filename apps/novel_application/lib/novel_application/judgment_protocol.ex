@@ -217,7 +217,7 @@ defmodule NovelApplication.JudgmentProtocol do
   defp profile_scope(input, :judgment, transcript) do
     with {:ok, request} <- AuthoringTranscript.to_request_ir(transcript),
          {:ok, author_sources} <- AuthorContentRegistration.author_sources(request),
-         do: {:ok, judgment_scope(input, author_sources)}
+         do: {:ok, judgment_scope(input, author_sources, request)}
   end
 
   defp profile_scope(input, :continuation, _transcript),
@@ -297,7 +297,20 @@ defmodule NovelApplication.JudgmentProtocol do
           |> Enum.flat_map(& &1.source_refs)
           |> Enum.uniq()
 
-        input = Map.put(input, :supplied_observation_refs, supplied_refs)
+        options = Map.get(input, :options, [])
+
+        options =
+          Keyword.put(
+            options,
+            :exploration_budget,
+            ExplorationPolicy.request_budget(options, request)
+          )
+
+        input =
+          input
+          |> Map.put(:options, options)
+          |> Map.put(:supplied_observation_refs, supplied_refs)
+
         invoke_prompt(exchange, request, transcript, input, profile, attempt)
 
       {:error, reason} ->
@@ -771,7 +784,7 @@ defmodule NovelApplication.JudgmentProtocol do
     """
   end
 
-  defp judgment_scope(input, author_sources) do
+  defp judgment_scope(input, author_sources, request) do
     options = Map.get(input, :options, [])
     run = Keyword.get(options, :plan_run, %{})
     goal = Map.get(run, :goal, %{})
@@ -793,7 +806,7 @@ defmodule NovelApplication.JudgmentProtocol do
       exploration: %{
         allowed: Keyword.get(options, :explore, false),
         tools: Keyword.get(options, :explore_tools, []),
-        budget: Keyword.get(options, :exploration_budget, %{})
+        budget: ExplorationPolicy.request_budget(options, request)
       }
     })
     |> AuthoringOperation.runtime_scope(run)

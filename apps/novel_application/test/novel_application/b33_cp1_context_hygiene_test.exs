@@ -261,7 +261,11 @@ defmodule NovelApplication.B33CP1ContextHygieneTest do
         |> Keyword.put(:capabilities, ["character_design"])
         |> Keyword.put(:explore, false)
         |> Keyword.put(:explore_tools, [])
-        |> Keyword.put(:exploration_budget, %{open?: false, total: 2})
+        |> Keyword.put(
+          :plan_run,
+          put_in(run.consumed_budget.tool_calls, run.budget.max_tool_calls)
+        )
+        |> Keyword.put(:exploration_budget, %{open?: false, total: 2, remaining_tool_calls: 0})
       end)
 
     assert {:ok, after_change} = JudgmentProtocol.transcript_for_production(changed)
@@ -279,7 +283,14 @@ defmodule NovelApplication.B33CP1ContextHygieneTest do
     assert scope["operation"]["available_operations"] == ["character_design"]
     assert scope["operation"]["exploration"]["allowed"] == false
     assert scope["operation"]["exploration"]["tools"] == []
-    assert scope["operation"]["exploration"]["budget"] == %{"open?" => false, "total" => 2}
+
+    assert scope["operation"]["exploration"]["budget"] == %{
+             "open?" => false,
+             "total" => 2,
+             "remaining_tool_calls" => 0,
+             "continuation" => nil,
+             "continuation_open?" => false
+           }
 
     for message <- Enum.filter(after_change.messages, &(&1.role == "scope_update")) do
       refute Projection.content_of(message.blocks) =~ definition

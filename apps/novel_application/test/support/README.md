@@ -2,6 +2,8 @@
 
 本目录存放可被 `novel_application` 与 `novel_web` 测试共同复用的测试生命周期 helper。
 
+- [agentic_loop_fixtures.exs](agentic_loop_fixtures.exs)：原 TestAgenticLoopFixtures 模块从 test_helper 原样迁出；显式注入测试工具准入事实供手动驱动协议测试投影，不替代真实 Server/Gateway 运行测试。
+
 ## 文件
 
 - [provider_fact_fixtures.exs](provider_fact_fixtures.exs)：`TestProviderFactFixtures` 为结果交付/恢复测试构造明确已准入及派发的持久事实，不从结果次数反推，不替代 Gateway 行为测试。由 test_helper 加载。

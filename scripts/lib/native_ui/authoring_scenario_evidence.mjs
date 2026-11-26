@@ -224,11 +224,15 @@ function chapterRefObserved(continuation, query) {
   return Array.isArray(continuation.source_refs) && continuation.source_refs.includes(query.chapter_ref);
 }
 
-function scopeClosesExploration(finalScope) {
+function scopeReflectsExplorationGrant(finalScope) {
   const exploration = finalScope?.scopeContent?.operation?.exploration;
-  return exploration?.allowed === false &&
-    Array.isArray(exploration.tools) && exploration.tools.length === 0 &&
-    finalScope.versions.change_reason === "exploration_budget_exhausted";
+  const budget = exploration?.budget;
+  const remaining = budget?.remaining_tool_calls;
+  if (!Number.isInteger(remaining) || remaining < 0 || !Array.isArray(exploration.tools)) return false;
+  const open = remaining > 0;
+  return budget["open?"] === open && exploration.allowed === open &&
+    (open ? exploration.tools.includes("chapter_read") : exploration.tools.length === 0) &&
+    finalScope.versions.change_reason === (open ? "run_scope_refreshed" : "exploration_budget_exhausted");
 }
 
 function applicationBaseIsClean(bases) {
@@ -281,7 +285,7 @@ export function nativeRequestChecks(input) {
       continuation_query_is_verbatim: continuationQueryIsVerbatim(exchanges, previous, continuation, query),
       observation_has_real_chapter_ref: chapterRefObserved(continuation, query),
       request_messages_keep_strict_prefix: strictRequestPrefix(factsList),
-      latest_scope_closes_exploration: scopeClosesExploration(finalScope),
+      latest_scope_reflects_exploration_grant: scopeReflectsExplorationGrant(finalScope),
       application_base_does_not_duplicate_observation: applicationBaseIsClean(bases),
     },
     measured: nativeRequestMeasurement(factsList, observations, previous, continuation, query),

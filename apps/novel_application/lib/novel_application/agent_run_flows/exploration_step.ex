@@ -126,7 +126,8 @@ defmodule NovelApplication.AgentRunFlows.ExplorationStep do
        step: step,
        observations: [observation],
        provider_call_count: 0,
-       progress_signature: "#{run.run_id}:#{namespace}:#{tool}:#{query}"
+       progress_signature:
+         NovelApplication.ExplorationPolicy.progress_signature(run, observation_data)
      }}
   end
 

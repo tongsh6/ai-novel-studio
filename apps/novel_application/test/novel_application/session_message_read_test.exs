@@ -456,8 +456,8 @@ defmodule NovelApplication.SessionMessageReadTest do
         "budget"
       ])
 
-    assert budget["normal_open?"] == false
-    assert budget["continuation_only?"] == true
+    assert budget["remaining_tool_calls"] == 4
+    assert budget["continuation_open?"] == true
 
     assert budget["continuation"] == %{
              "tool" => "session_message_read",
@@ -492,7 +492,8 @@ defmodule NovelApplication.SessionMessageReadTest do
     final_exploration =
       TestProviderPrompt.scope_content(final_request)["operation"]["exploration"]
 
-    assert final_exploration["allowed"] == false
+    assert final_exploration["allowed"] == true
+    assert final_exploration["budget"]["remaining_tool_calls"] == 3
     assert final_exploration["budget"]["continuation_open?"] == false
   end
 

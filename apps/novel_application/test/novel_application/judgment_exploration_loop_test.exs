@@ -155,7 +155,77 @@ defmodule NovelApplication.JudgmentExplorationLoopTest do
     assert meta.provider_call_count == 0
   end
 
-  test "探索回合硬上限：真实两次检索后当前 Scope 关闭工具，观察仍可用于收束" do
+  test "three distinct actual reads share the run tool grant and permit a zero-tool final reply" do
+    :ok = Sandbox.mode(Repo, {:shared, self()})
+    work_id = seed_work_with_prose()
+    parent = self()
+    queries = ["灵气账单", "宗门", "矿区"]
+
+    execution =
+      scripted_judgment_execution(fn prompt, _text ->
+        observations = observation_blocks(prompt)
+        exploration = TestProviderPrompt.scope_content(prompt)["operation"]["exploration"]
+        send(parent, {:exploration_projection, length(observations), exploration})
+
+        if exploration["allowed"] and length(observations) < length(queries) do
+          {:decision,
+           %{
+             "action" => "explore",
+             "explore_request" => %{
+               "tool" => "prose_search",
+               "query" => Enum.at(queries, length(observations))
+             }
+           }}
+        else
+          {:narrative, "本次材料核对完成，暂不修改作品。"}
+        end
+      end)
+
+    assert {:ok, spec} =
+             DialoguePlanningService.plan_agent_run(
+               %{
+                 text: "核对账单、宗门和矿区三项材料，不修改作品。",
+                 workspace_id: work_id,
+                 work_id: work_id,
+                 session_id: "session-three-reads",
+                 turn_id: "turn-three-reads"
+               },
+               nil,
+               execution
+             )
+
+    attrs = put_in(spec.run_attrs, [:budget, :max_tool_calls], 3)
+
+    attrs =
+      NovelApplication.TestAgentEventRelay.observe(attrs, fn event ->
+        send(parent, {:three_reads_event, event.event_type})
+      end)
+
+    assert {:ok, run_id} =
+             AgentRunService.start_bounded(attrs,
+               next_step_planner: spec.next_step_planner,
+               interaction_input: spec.interaction_input
+             )
+
+    NovelApplication.TestAgentRunCleanup.register_run(run_id)
+    assert_receive {:three_reads_event, :run_completed}, 4_000
+    assert {:ok, state} = AgentRunService.state(run_id)
+    assert Enum.map(state.stage_state.judgment_explorations, & &1.query) == queries
+    assert state.run.consumed_budget.tool_calls == 3
+    assert state.run.pending_artifact_refs == []
+
+    actual = NovelPersistence.AgentRunLog.list_events(run_id)
+    admissions = Enum.filter(actual, &(&1.event_type == "tool_admitted"))
+    assert length(admissions) == 3
+
+    for count <- 0..2 do
+      assert_receive {:exploration_projection, ^count, %{"allowed" => true}}
+    end
+
+    assert_receive {:exploration_projection, 3, %{"allowed" => false}}
+  end
+
+  test "显式两工具 grant 实际耗尽后 Scope 关闭读取，已供应观察仍可用于收束" do
     work_id = seed_work_with_prose()
     test_pid = self()
 
@@ -167,7 +237,10 @@ defmodule NovelApplication.JudgmentExplorationLoopTest do
           {:decision,
            %{
              "action" => "explore",
-             "explore_request" => %{"tool" => "prose_search", "query" => "灵气账单"}
+             "explore_request" => %{
+               "tool" => "prose_search",
+               "query" => Enum.at(["灵气账单", "宗门"], length(observation_blocks(prompt)))
+             }
            }}
         else
           {:narrative, "依据已读正文：\n" <> native_cited_observation(prompt)}
@@ -187,19 +260,10 @@ defmodule NovelApplication.JudgmentExplorationLoopTest do
                execution
              )
 
-    {:ok, run} = AgentRun.new(spec.run_attrs)
-    empty = %{stage_state: %{}, observations: [], events: [], stage_sink: fn _ -> :ok end}
-    assert {:execute, context_step, _, _} = spec.next_step_planner.(run, 1, empty)
-    assert {:ok, context_result} = context_step.(run, 1, empty)
+    {:ok, run} = AgentRun.new(put_in(spec.run_attrs, [:budget, :max_tool_calls], 2))
 
-    {result, _snapshot} =
-      Enum.reduce(2..4, {nil, %{empty | stage_state: context_result.stage_state}}, fn sequence,
-                                                                                      {_prior,
-                                                                                       snapshot} ->
-        assert {:execute, step, _, _} = spec.next_step_planner.(run, sequence, snapshot)
-        assert {:ok, result} = step.(run, sequence, snapshot)
-        {result, %{snapshot | stage_state: Map.merge(snapshot.stage_state, result.stage_state)}}
-      end)
+    {_snapshot, result} =
+      NovelApplication.TestAgenticLoopFixtures.run_until_turn_result(spec, run, 4)
 
     [_, _, prompt] = drain_prompt_maps([])
     exploration = TestProviderPrompt.scope_content(prompt)["operation"]["exploration"]
@@ -207,6 +271,7 @@ defmodule NovelApplication.JudgmentExplorationLoopTest do
     assert exploration["tools"] == []
     refute Map.has_key?(exploration, "catalog")
     assert exploration["budget"]["total"] == 2
+    assert exploration["budget"]["remaining_tool_calls"] == 0
     assert length(observation_blocks(prompt)) == 2
     assert native_cited_observation(prompt) =~ "灵气账单"
     assert result.stage_state.judgment_settled == "completed"
@@ -320,16 +385,8 @@ defmodule NovelApplication.JudgmentExplorationLoopTest do
     assert event1.payload.next_offset == 6000
     refute_received {:stage_event, %{event_type: :judgment_decided}}
 
-    # signature 不含 sequence：同 query 才可能重复，续读页不会误停（I-READ-5）。
-    # 首次直接读取作者明确给出的章名；真实观察提供唯一 ref 和下一页位置。
-    first_query =
-      String.replace_prefix(
-        explore1.progress_signature,
-        "#{run.run_id}:explore:chapter_read:",
-        ""
-      )
-
-    assert first_query == @full_read_title
+    # Query provenance is an actual observation field, not a progress-signature encoding.
+    assert page1.query == @full_read_title
 
     snapshot2 = %{empty | stage_state: Map.merge(snapshot1.stage_state, explore1.stage_state)}
 
@@ -352,16 +409,8 @@ defmodule NovelApplication.JudgmentExplorationLoopTest do
     assert page2.refs == [chapter_ref]
     refute page1_observation_ref == page2_observation_ref
 
-    continuation_query =
-      Jason.decode!(
-        String.replace_prefix(
-          explore2.progress_signature,
-          "#{run.run_id}:explore:chapter_read:",
-          ""
-        )
-      )
-
-    assert continuation_query == %{"chapter_ref" => chapter_ref, "offset" => 6000}
+    assert Jason.decode!(page2.query) == %{"chapter_ref" => chapter_ref, "offset" => 6000}
+    refute explore1.progress_signature == explore2.progress_signature
 
     assert_received {:stage_event, %{event_type: :exploration_observed} = event2}
     assert event2.summary =~ "第 6001–7000 字符"
@@ -447,11 +496,12 @@ defmodule NovelApplication.JudgmentExplorationLoopTest do
 
     latest_content = TestProviderPrompt.scope_content(third_prompt_map)
     exploration = latest_content["operation"]["exploration"]
-    assert exploration["allowed"] == false
-    assert exploration["tools"] == []
+    assert exploration["allowed"] == true
+    assert "chapter_read" in exploration["tools"]
     refute Map.has_key?(exploration, "catalog")
     assert exploration["budget"]["total"] == 2
-    assert exploration["budget"]["normal_open?"] == false
+    assert exploration["budget"]["remaining_tool_calls"] > 0
+    assert exploration["budget"]["continuation"] == nil
     assert exploration["budget"]["continuation_open?"] == false
     assert Enum.all?(third_observations, &(&1.content["tool"] == "chapter_read"))
 
@@ -472,77 +522,39 @@ defmodule NovelApplication.JudgmentExplorationLoopTest do
     assert {:complete, _decision, _meta} = spec.next_step_planner.(run, 5, snapshot4)
   end
 
-  test "探索 progress signature：同页重复同签名（命中 no-progress），不同 offset 签名不同" do
+  test "actual page progress ignores request identity and encoding, but distinguishes newly supplied page evidence" do
     {work_id, chapter_ref, _versions} = seed_work_with_full_chapter()
-    fixed_run_id = "run_b24_signature"
-    empty = %{stage_state: %{}, observations: [], events: [], stage_sink: fn _ -> :ok end}
+    alias NovelApplication.{ExplorationPolicy, ExplorationService}
 
-    assert {:ok, spec_a} =
-             DialoguePlanningService.plan_agent_run(
-               %{
-                 text: "查一下正文里「灵气账单」是怎么写的",
-                 workspace_id: work_id,
-                 work_id: work_id,
-                 session_id: "session-signature-a",
-                 turn_id: "turn-signature-a"
-               },
-               nil,
-               repeat_explore_execution("prose_search", "灵气账单")
+    run = %{run_id: "progress-evidence", goal: %{version: 1}}
+
+    assert {:ok, first} = ExplorationService.run(work_id, "chapter_read", @full_read_title)
+
+    assert {:ok, same} =
+             ExplorationService.run(
+               work_id,
+               "chapter_read",
+               Jason.encode!(%{chapter_ref: chapter_ref, offset: 0})
              )
 
-    assert {:ok, spec_b} =
-             DialoguePlanningService.plan_agent_run(
-               %{
-                 text: "查一下正文里「灵气账单」是怎么写的",
-                 workspace_id: work_id,
-                 work_id: work_id,
-                 session_id: "session-signature-b",
-                 turn_id: "turn-signature-b"
-               },
-               nil,
-               repeat_explore_execution(
-                 "chapter_read",
-                 Jason.encode!(%{chapter_ref: chapter_ref, offset: 6000})
-               )
+    assert {:ok, next} =
+             ExplorationService.run(
+               work_id,
+               "chapter_read",
+               Jason.encode!(%{chapter_ref: chapter_ref, offset: first.next_offset})
              )
 
-    # 同一 run 语义（签名含 run_id）：用固定 run_id 排除 plan_agent_run 生成的新 id。
-    {:ok, run_a} = AgentRun.new(Map.put(spec_a.run_attrs, :run_id, fixed_run_id))
-    {:ok, run_b} = AgentRun.new(Map.put(spec_b.run_attrs, :run_id, fixed_run_id))
+    assert first.refs == same.refs
+    assert first.prose_range == same.prose_range
+    assert first.versions == same.versions
 
-    assert {:execute, context_step, _dc, _mc} = spec_a.next_step_planner.(run_a, 1, empty)
-    assert {:ok, context_result} = context_step.(run_a, 1, empty)
-    snapshot1 = %{empty | stage_state: context_result.stage_state}
+    assert ExplorationPolicy.progress_signature(run, Map.put(first, :observation_ref, "obs-one")) ==
+             ExplorationPolicy.progress_signature(run, Map.put(same, :observation_ref, "obs-two"))
 
-    assert {:execute, step1, _d1, _m1} = spec_a.next_step_planner.(run_a, 2, snapshot1)
-    assert {:ok, result1} = step1.(run_a, 2, snapshot1)
+    assert next.prose_range == %{start: 6001, end: 7000}
 
-    snapshot2 = %{empty | stage_state: Map.merge(snapshot1.stage_state, result1.stage_state)}
-    assert {:execute, step2, _d2, _m2} = spec_a.next_step_planner.(run_a, 3, snapshot2)
-    assert {:ok, result2} = step2.(run_a, 3, snapshot2)
-
-    # 同一页重复读取 → 签名逐字相同 → runtime 既有 no-progress 停等会命中。
-    assert result1.progress_signature == "#{fixed_run_id}:explore:prose_search:灵气账单"
-    assert result2.progress_signature == result1.progress_signature
-    refute result1.progress_signature =~ ":explore:2:"
-    assert length(result2.stage_state.judgment_explorations) == 2
-
-    # 不同 offset 的合法续读 → 签名不同 → 不误触发 no-progress。
-    assert {:execute, step_b, _db, _mb} = spec_b.next_step_planner.(run_b, 3, snapshot2)
-    assert {:ok, result_b} = step_b.(run_b, 3, snapshot2)
-
-    refute result_b.progress_signature == result1.progress_signature
-
-    assert String.replace_prefix(
-             result_b.progress_signature,
-             "#{fixed_run_id}:explore:chapter_read:",
-             ""
-           )
-           |> Jason.decode!() == %{"chapter_ref" => chapter_ref, "offset" => 6000}
-
-    # 续读页读到的正文是第二页（不是同一页重复）。
-    assert List.last(result_b.stage_state.judgment_explorations).prose_range ==
-             %{start: 6001, end: 7000}
+    refute ExplorationPolicy.progress_signature(run, first) ==
+             ExplorationPolicy.progress_signature(run, next)
   end
 
   # B28 T4 R10 全链路回归：空作品缺目标 → 判断两次重复同 query 的 chapter_read →

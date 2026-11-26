@@ -43,6 +43,78 @@ defmodule NovelApplication.CP4ContextFixesTest do
 
   @first_page_anchor "开篇锚点：陈九斤在这个雨夜第一次数错了灯。"
   @long_tail_anchor "长章末页独有锚点：第七枚手印在灯焰里落定。"
+  test "eleven actual chapter pages are readable with an explicit twelve-tool grant" do
+    total = 64_357
+
+    {work_id, chapter_ref} =
+      seed_chapter_with_prose(long_prose(total, @first_page_anchor, @long_tail_anchor))
+
+    {:ok, session} = WorkSessionRepo.ensure_active_for_work(work_id)
+    parent = self()
+
+    provider =
+      scripted_judgment_execution(fn prompt ->
+        send(parent, {:prompt_map, prompt})
+        pages = observation_blocks(prompt)
+
+        case List.last(pages) do
+          nil ->
+            {:decision,
+             %{
+               "action" => "explore",
+               "explore_request" => %{
+                 "tool" => "chapter_read",
+                 "query" => Jason.encode!(%{chapter_ref: chapter_ref, offset: 0})
+               }
+             }}
+
+          %{next_offset: nil} ->
+            {:narrative, "末页已核对：" <> @long_tail_anchor}
+
+          page ->
+            {:decision,
+             %{
+               "action" => "explore",
+               "explore_request" => %{
+                 "tool" => "chapter_read",
+                 "query" => Jason.encode!(%{chapter_ref: chapter_ref, offset: page.next_offset})
+               }
+             }}
+        end
+      end)
+
+    {:ok, spec} =
+      DialoguePlanningService.plan_agent_run(
+        %{
+          text: "核对完整章节",
+          workspace_id: work_id,
+          work_id: work_id,
+          session_id: session.id,
+          turn_id: "long-read-11"
+        },
+        NovelPersistence.WorkspaceContext.context_fetcher_with_query(),
+        provider
+      )
+
+    {:ok, run} = AgentRun.new(put_in(spec.run_attrs, [:budget, :max_tool_calls], 12))
+    {snapshot, result} = run_until_turn_result(spec, run, 15)
+    pages = snapshot.stage_state.judgment_explorations
+    assert length(pages) == 11
+    assert Enum.map(pages, & &1.prose_range.start) == Enum.map(0..10, &(&1 * 6000 + 1))
+    assert Enum.all?(pages, &(&1.chapter_ref == chapter_ref))
+    assert length(Enum.uniq(Enum.map(pages, & &1.versions))) == 1
+    assert List.last(pages).prose_range.end == total
+    assert List.last(pages).next_offset == nil
+    assert result.turn_result.assistant_message.text =~ @long_tail_anchor
+
+    prompts = drain_prompt_maps([])
+    assert length(prompts) == 12
+
+    for {prompt, index} <- Enum.with_index(prompts) do
+      budget = TestProviderPrompt.scope_content(prompt)["operation"]["exploration"]["budget"]
+      assert budget["remaining_tool_calls"] == 12 - index
+    end
+  end
 
   # ── M03：长章续读覆盖 ───────────────────────────────────────
 
@@ -75,7 +147,7 @@ defmodule NovelApplication.CP4ContextFixesTest do
     prompts = drain_prompt_maps([])
     assert length(Enum.filter(prompts, &has_observation?/1)) >= 6
 
-    # 普通两轮额度耗尽后，仅开放同章未读页；来源、范围与下一页位置均来自真实观察。
+    # 每页实际消耗同一 grant；续页资格、来源、范围与位置来自真实观察。
     assert Enum.any?(prompts, fn prompt ->
              budget =
                get_in(TestProviderPrompt.scope_content(prompt), [
@@ -84,7 +156,7 @@ defmodule NovelApplication.CP4ContextFixesTest do
                  "budget"
                ])
 
-             budget["continuation_only?"] == true and
+             budget["remaining_tool_calls"] == 4 and budget["continuation_open?"] == true and
                budget["continuation"] == %{
                  "tool" => "chapter_read",
                  "chapter_ref" => chapter_ref,
@@ -120,7 +192,12 @@ defmodule NovelApplication.CP4ContextFixesTest do
 
     final_scope = TestProviderPrompt.scope_content(final_prompt)
 
-    assert %{"allowed" => false, "tools" => []} = final_scope["operation"]["exploration"]
+    assert %{
+             "allowed" => false,
+             "tools" => [],
+             "budget" => %{"remaining_tool_calls" => 0, "continuation_open?" => false}
+           } = final_scope["operation"]["exploration"]
+
     refute Map.has_key?(final_scope["operation"]["exploration"], "catalog")
 
     final_message =
@@ -130,7 +207,7 @@ defmodule NovelApplication.CP4ContextFixesTest do
   end
 
   @tag :scope_continuation
-  test "续读专用额度只允许上一真实章页的精确下一位置，不能换对象或跳页" do
+  test "精确续页资格独立于当前工具额度，不能借用其它来源或跳页" do
     {work_id, chapter_ref} =
       seed_chapter_with_prose(long_prose(13_000, @first_page_anchor, @long_tail_anchor))
 
@@ -156,7 +233,7 @@ defmodule NovelApplication.CP4ContextFixesTest do
       "total" => 13_000
     }
 
-    assert input.options[:exploration_budget].continuation_only?
+    assert input.options[:exploration_budget].continuation_open?
 
     assert {:ok, %{action: "explore"}} =
              JudgmentProtocol.request_judgment(
@@ -169,11 +246,22 @@ defmodule NovelApplication.CP4ContextFixesTest do
                input
              )
 
+    # A new zero-offset read is independent of the previous page, and is legal.
+    assert {:ok, %{action: "explore"}} =
+             JudgmentProtocol.request_judgment(
+               continuation_execution(
+                 "archive_read",
+                 %{facet: "characters", offset: 0},
+                 continuation
+               ),
+               %{},
+               input
+             )
+
     for {tool, selector} <- [
           {"chapter_read", %{chapter_ref: "chapter:#{Ecto.UUID.generate()}", offset: 12_000}},
           {"chapter_read", %{chapter_ref: chapter_ref, offset: 6000}},
           {"chapter_read", %{chapter_ref: chapter_ref, offset: 13_000}},
-          {"archive_read", %{facet: "characters", offset: 0}},
           {"session_message_read", %{run_id: "other-run", run_sequence: 3, offset: 12_000}}
         ] do
       assert {:error, {:judgment_protocol_violation, :exploration_continuation_mismatch}, _state} =
@@ -186,7 +274,7 @@ defmodule NovelApplication.CP4ContextFixesTest do
   end
 
   @tag :scope_continuation
-  test "真实角色详情后页复用同一续读额度，目录或其它角色不能借用该页坐标" do
+  test "真实角色详情续页复用同一工具额度，不能借用其它来源的正偏移" do
     {:ok, work} = WorkService.create(%{title: "角色分页作品"})
 
     character =
@@ -222,7 +310,7 @@ defmodule NovelApplication.CP4ContextFixesTest do
       "offset_unit" => "unicode_grapheme"
     }
 
-    assert input.options[:exploration_budget].continuation_only?
+    assert input.options[:exploration_budget].continuation_open?
 
     assert {:ok, %{action: "explore"}} =
              JudgmentProtocol.request_judgment(
@@ -235,11 +323,21 @@ defmodule NovelApplication.CP4ContextFixesTest do
                input
              )
 
+    assert {:ok, %{action: "explore"}} =
+             JudgmentProtocol.request_judgment(
+               continuation_execution(
+                 "archive_read",
+                 %{facet: "characters", ref: ref, offset: 0},
+                 continuation
+               ),
+               %{},
+               input
+             )
+
     for selector <- [
           %{facet: "characters", ref: "character:#{Ecto.UUID.generate()}", offset: 6000},
           %{facet: "characters", offset: 6000},
           %{facet: "chapters", offset: 6000},
-          %{facet: "characters", ref: ref, offset: 0},
           %{facet: "characters", ref: ref, offset: 12_000}
         ] do
       assert {:error, {:judgment_protocol_violation, :exploration_continuation_mismatch}, _state} =
@@ -463,14 +561,13 @@ defmodule NovelApplication.CP4ContextFixesTest do
     scripted_judgment_execution(fn request ->
       exploration = TestProviderPrompt.scope_content(request)["operation"]["exploration"]
       assert exploration["allowed"] == true
-      assert exploration["tools"] == [continuation["tool"]]
+      assert exploration["tools"] == ExplorationService.tool_names()
 
       assert exploration["budget"] == %{
                "total" => 2,
                "open?" => true,
-               "normal_open?" => false,
+               "remaining_tool_calls" => 2,
                "continuation_open?" => true,
-               "continuation_only?" => true,
                "continuation" => continuation
              }
 
@@ -532,6 +629,9 @@ defmodule NovelApplication.CP4ContextFixesTest do
         ])
         |> JudgmentProtocol.observation_transcript(%{tool_call_id: call_id}, observation)
       end)
+
+    # Both supplied pages were actually read above, under this explicit finite fixture grant.
+    run = put_in(run.consumed_budget.tool_calls, 2)
 
     %{text: text}
     |> DialoguePlanningService.judgment_protocol_input_for_test(run, context, observations)

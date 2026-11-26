@@ -135,6 +135,31 @@ defmodule NovelApplication.ExplorationService do
   def tool_names, do: Enum.map(@catalog, & &1.tool)
 
   @doc "只认上一真实页的同源下一坐标；复用各读口解析规则，不执行读取或推断目标。"
+  @spec continuation_offset?(String.t(), String.t()) :: boolean()
+  def continuation_offset?("chapter_read", query) do
+    case chapter_query(query) do
+      {:ok, _target, offset} -> offset > 0
+      _ -> false
+    end
+  end
+
+  def continuation_offset?("session_message_read", query),
+    do: positive_offset?(SessionMessageRead.parse_query(query))
+
+  def continuation_offset?("archive_read", query),
+    do: positive_offset?(WorkArchiveService.selector(String.trim(query)))
+
+  def continuation_offset?("session_adoptions", query),
+    do: positive_offset?(adoption_query(query))
+
+  def continuation_offset?("memory_recall", query),
+    do: positive_offset?(MemoryManagementService.recall_selector(query))
+
+  def continuation_offset?(_tool, _query), do: false
+
+  defp positive_offset?({:ok, %{offset: offset}}), do: offset > 0
+  defp positive_offset?(_selector), do: false
+
   @spec continuation_request?(String.t(), String.t(), map() | nil) :: boolean()
   def continuation_request?(
         "chapter_read",
