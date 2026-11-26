@@ -746,12 +746,13 @@ defmodule NovelApplication.TestAgenticLoopFixtures do
   end
 
   @doc "正文运行回归共享的完整章节与计划材料。"
-  def prose_drafting_context(work_id) do
+  def prose_drafting_context(work_id, chapter_id \\ "77777777-7777-4777-8777-777777777777") do
     %NovelDomain.DialogueContext{
       work_id: work_id,
       current_chapters: ["第01章：开端"],
       structured_chapters: [
         %{
+          id: chapter_id,
           title: "第01章：开端",
           seq: 1,
           summary: "主角第一次进入封闭空间。",

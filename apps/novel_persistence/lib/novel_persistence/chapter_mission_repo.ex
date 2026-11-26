@@ -31,18 +31,18 @@ defmodule NovelPersistence.ChapterMissionRepo do
           mission_status: String.t() | nil
         }
 
-  @doc "按章 seq 落暂定。返回 `{:ok, :stored | :author_version_kept, mission_map}`。"
-  @spec put_tentative(String.t(), pos_integer(), map()) ::
+  @doc "按当前作品的真实 chapter ID 落暂定。返回 `{:ok, :stored | :author_version_kept, mission_map}`。"
+  @spec put_tentative(String.t(), String.t(), map()) ::
           {:ok, :stored | :author_version_kept, map()} | {:error, term()}
-  def put_tentative(work_id, chapter_seq, mission_map)
-      when is_integer(chapter_seq) and is_map(mission_map) do
-    case chapter_by_seq(work_id, chapter_seq) do
+  def put_tentative(work_id, chapter_id, mission_map)
+      when is_binary(chapter_id) and is_map(mission_map) do
+    case chapter_by_id(work_id, chapter_id) do
       nil -> {:error, :chapter_not_found}
       %Chapter{} = chapter -> store_tentative(chapter, current_mission(chapter), mission_map)
     end
   end
 
-  def put_tentative(_work_id, _chapter_seq, _mission_map), do: {:error, :invalid_arguments}
+  def put_tentative(_work_id, _chapter_id, _mission_map), do: {:error, :invalid_arguments}
 
   # 作者版在场不覆盖（I-M6）；无使命或旧暂定 → 写新暂定。
   defp store_tentative(chapter, existing, mission_map) do
@@ -174,19 +174,6 @@ defmodule NovelPersistence.ChapterMissionRepo do
       mission: mission,
       mission_status: mission && Map.get(mission, "status")
     }
-  end
-
-  defp chapter_by_seq(work_id, seq) do
-    case Ecto.UUID.cast(to_string(work_id)) do
-      {:ok, work_uuid} ->
-        Chapter
-        |> where([c], c.work_id == ^work_uuid and c.seq == ^seq)
-        |> limit(1)
-        |> Repo.one()
-
-      :error ->
-        nil
-    end
   end
 
   defp chapter_by_id(work_id, chapter_id) do

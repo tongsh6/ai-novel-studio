@@ -2023,6 +2023,7 @@ defmodule NovelApplication.DialoguePlanningService do
       trace_persister: map_get(input, :trace_persister),
       memory_recorder: map_get(input, :memory_recorder),
       chapter_prose_reader: map_get(input, :chapter_prose_reader),
+      chapter_index_reader: map_get(input, :chapter_index_reader),
       chapter_summary_reader: map_get(input, :chapter_summary_reader),
       character_reader: map_get(input, :character_reader),
       assumption_reader: map_get(input, :assumption_reader),

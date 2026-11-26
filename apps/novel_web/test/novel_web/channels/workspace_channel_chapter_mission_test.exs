@@ -33,7 +33,7 @@ defmodule NovelWeb.WorkspaceChannelChapterMissionTest do
     chapter = Chapter |> Repo.all() |> Enum.find(&(&1.work_id == work.id))
 
     {:ok, :stored, _} =
-      ChapterMissionRepo.put_tentative(work.id, 1, %{
+      ChapterMissionRepo.put_tentative(work.id, chapter.id, %{
         "mission_id" => "cm_model",
         "statement" => "本章核对账单并埋下账牌线索。",
         "must_advance" => [%{"text" => "核对账单"}],

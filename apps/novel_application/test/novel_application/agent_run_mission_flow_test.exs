@@ -7,9 +7,165 @@ defmodule NovelApplication.AgentRunMissionFlowTest do
   alias NovelApplication.DialoguePlanningService
   alias NovelApplication.TestAgenticLoopFixtures
   alias NovelCommon.RequestIR
+  alias NovelPersistence.Schemas.Chapter
 
   @prose_work "work-agent-prose-flow"
   @planning_work "work-agent-outline-flow"
+
+  test "同名章节已明确选择第二章：使命材料、暂定写入与正文候选只归同一实际章 ID" do
+    parent = self()
+    {:ok, work} = NovelApplication.WorkService.create(%{title: "两个独立的同名章节"})
+    {:ok, session} = NovelPersistence.WorkSessionRepo.ensure_active_for_work(work.id)
+
+    {:ok, _} =
+      NovelPersistence.AdoptionRepository.persist(%{
+        actor_ref: "author",
+        work_id: work.id,
+        source_turn_ref: "turn-r08-identity-seed",
+        artifact_id: "as-r08-identity-seed",
+        artifact_type: :outline_draft,
+        base_revision: 1,
+        content: "第01章：北岸: 从北岸出发。\n第02章：南岸: 从南岸出发。",
+        summary: "两个独立章节"
+      })
+
+    [first, target] =
+      Chapter
+      |> Repo.all()
+      |> Enum.filter(&(&1.work_id == work.id))
+      |> Enum.sort_by(& &1.seq)
+
+    [first, target] =
+      Enum.map([{first, "北岸独有的设计材料"}, {target, "南岸独有的设计材料"}], fn {chapter, fact} ->
+        chapter
+        |> Chapter.changeset(%{
+          title: "潮声",
+          summary: fact,
+          plan_direction: %{"plot_progress" => fact}
+        })
+        |> Repo.update!()
+      end)
+
+    target_ref = "chapter:#{target.id}"
+    text = "为第02章《潮声》写首稿，只写第二章。"
+
+    {:ok, context} =
+      NovelPersistence.WorkspaceContext.context_fetcher_with_query().(work.id, text, session.id)
+
+    writer = fn prompt ->
+      cond do
+        Enum.any?(RequestIR.Tools.tool_specs(prompt), &(&1.name == "agent_plan_draft")) ->
+          {:ok,
+           Map.put(
+             TestAgenticLoopFixtures.prose_plan_draft(prompt,
+               target_chapter: "潮声",
+               target_chapter_ref: target_ref,
+               requested_chapter_raw: "第02章",
+               authoring_intent: "none"
+             ),
+             :provider_call_id,
+             "pc-r08-target-plan"
+           )}
+
+        Enum.any?(RequestIR.Tools.tool_specs(prompt), &(&1.name == "chapter_mission")) ->
+          send(parent, {:identity_mission_prompt, prompt})
+
+          {:ok,
+           Map.put(
+             TestAgenticLoopFixtures.mission_tool_call_result(
+               "先推进南岸的行动。",
+               "完成南岸的行动。",
+               must_advance: [%{"text" => "推进南岸", "basis_ref" => "plan:2:plot_progress"}]
+             ),
+             :provider_call_id,
+             "pc-r08-target-mission"
+           )}
+
+        TestAgenticLoopFixtures.prompt_text(prompt) =~ "AgentRun 下一步规划器" ->
+          {:ok,
+           %{
+             content:
+               TestAgenticLoopFixtures.reasoning_tail(
+                 TestAgenticLoopFixtures.prose_next_step_decision(prompt)
+               )
+           }}
+
+        true ->
+          send(parent, {:identity_writer_prompt, prompt})
+
+          {:ok,
+           TestAgenticLoopFixtures.native_artifact_result(
+             [
+               %{
+                 item_id: "identity-target-draft",
+                 title: "潮声",
+                 body: "她沿着南岸的石阶走下去。",
+                 rationale: nil
+               }
+             ],
+             provider_call_id: "pc-r08-target-writer"
+           )}
+      end
+    end
+
+    evaluator = fn _prompt ->
+      {:ok,
+       %{
+         provider_call_ref: "pc-r08-target-review",
+         content: "",
+         tool_calls:
+           TestAgenticLoopFixtures.native_tool_calls("report_quality_findings", %{findings: []})
+       }}
+    end
+
+    input =
+      TestAgenticLoopFixtures.prose_drafting_input(work.id, %{
+        text: text,
+        session_id: session.id,
+        turn_id: "turn-r08-target-identity",
+        chapter_index_reader: NovelPersistence.WorkspaceContext.chapter_index_reader(),
+        chapter_mission_writer: &NovelPersistence.ChapterMissionRepo.put_tentative/3,
+        quality_provider_execution: %Execution{result_fn: evaluator}
+      })
+
+    planned =
+      DialoguePlanningService.run_spec_for_profile(
+        :prose_drafting_with_quality,
+        input,
+        context,
+        %Execution{result_fn: writer}
+      )
+
+    assert {:ok, run_id} =
+             AgentRunService.start_bounded(
+               NovelApplication.TestAgentEventRelay.observe(planned.run_attrs, fn event ->
+                 send(parent, {:agent_event, event.event_type, event})
+               end),
+               interaction_input: planned.interaction_input,
+               interaction_store: planned.interaction_store,
+               next_step_planner: planned.next_step_planner
+             )
+
+    _run_pid = NovelApplication.TestAgentRunCleanup.register_run(run_id)
+
+    _events =
+      NovelApplication.TestAgentEventRelay.collect_agent_events_until(:run_completed, 5_000)
+
+    assert_receive {:identity_mission_prompt, mission_prompt}
+    mission_text = TestAgenticLoopFixtures.prompt_text(mission_prompt)
+    assert mission_text =~ "南岸独有的设计材料"
+    refute mission_text =~ "北岸独有的设计材料"
+    assert_receive {:identity_writer_prompt, _}
+    assert {:ok, state} = AgentRunService.state(run_id)
+    assert state.run.status == :completed
+    assert [pending] = state.final_turn_result.adoption_state.pending
+    assert pending.target_chapter_ref == target_ref
+
+    assert {:ok, %{mission: nil}} = NovelPersistence.ChapterMissionRepo.get(work.id, first.id)
+
+    assert {:ok, %{mission: %{"statement" => "完成南岸的行动。"}}} =
+             NovelPersistence.ChapterMissionRepo.get(work.id, target.id)
+  end
 
   for {correction, response_sequence, expected_statuses, expected_missions, expected_degraded?} <-
         [

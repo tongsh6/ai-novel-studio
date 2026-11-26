@@ -388,6 +388,8 @@ confidence / provider_call_ref / degraded / degraded_reason
 - 不变量：I-M6 作者版不被覆盖；I-M7 使命仍是设计态（只进 plan_direction，
   `production_write_performed=false`，暂定写入与 AU-14 暂定设定同款）。
 
+- **R08 目标身份收敛（B87 §39，2026-11-26）**：使命阶段与正文阶段消费同一计划 prose 步的 `target_chapter_ref`、目标标题、意图及真实作者输入，复用现目标章解析。真实 ref 优先；使命材料只从同作品当前上下文中精确匹配该 ref 的条目取得，不可因缺条目、同名、旧标题或未知 ref 回退到其他章。无 ref 的标题仅允许唯一匹配；没有确定既有章时按现 §16.6 仅作无目标章的材料/降级，不擅自选第一待写章或写入其他章。`ChapterMissionRepo.put_tentative/3` 改用与 confirm/rewrite/discard 同一个 work+chapter ID 端口，删除 seq 定位写入，不保留兼容；序号仅用于材料顺序/展示。原作者版保护、真实正文生成/采纳边界不变。本裁决只关闭已经选定目标后的确定性身份丢失，不把真实 ref 当作作者目标已消歧的证明，不强制新增确认步骤或改输出协议。
+
 ### 16.9 规划前推理：本轮规划使命（2026-08-24 WR02）
 
 写前推理层的第三刀：把「先想一步」接到规划路径。复用 `ChapterMissionV1` 值对象与

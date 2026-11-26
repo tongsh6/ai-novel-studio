@@ -174,8 +174,8 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
         nil
       end,
       # WR01b：推理成功即落暂定（写端口可注入；作者版在场由端口自行拒绝覆盖）。
-      chapter_mission_writer: fn work_id, seq, mission_map ->
-        send(parent, {:mission_persisted, work_id, seq, mission_map})
+      chapter_mission_writer: fn work_id, chapter_id, mission_map ->
+        send(parent, {:mission_persisted, work_id, chapter_id, mission_map})
         {:ok, :stored, mission_map}
       end
     }
@@ -239,7 +239,11 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
     assert mission_event.payload.must_advance_count == 1
     assert mission_event.payload.must_avoid_count == 1
     assert mission_event.payload.dropped_unbound_count == 1
-    assert_receive {:mission_persisted, @work, 1, persisted_mission}, 500
+
+    assert_receive {:mission_persisted, @work, "77777777-7777-4777-8777-777777777777",
+                    persisted_mission},
+                   500
+
     assert persisted_mission["statement"] == "本章必须让主角从被动观察转向主动寻找出口。"
     refute Map.has_key?(persisted_mission, "dropped")
 
@@ -1454,6 +1458,11 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
           text: "写第01章正文草稿，刻意制造一个需要确认的规则冲突。",
           session_id: "session-agent-prose-d2",
           turn_id: "turn-agent-prose-d2",
+          context_override:
+            TestAgenticLoopFixtures.prose_drafting_context(
+              @work,
+              "88888888-8888-4888-8888-888888888888"
+            ),
           quality_provider_execution: %Execution{result_fn: evaluator}
         },
         writer,
@@ -1833,8 +1842,8 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
           session_id: session.id,
           turn_id: "turn-b39-cp1",
           quality_provider_execution: %Execution{result_fn: evaluator},
-          chapter_mission_writer: fn work_id, seq, mission_map ->
-            send(parent, {:mission_persisted, work_id, seq, mission_map})
+          chapter_mission_writer: fn work_id, chapter_id, mission_map ->
+            send(parent, {:mission_persisted, work_id, chapter_id, mission_map})
             {:ok, :stored, mission_map}
           end
         },
@@ -1929,7 +1938,10 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
 
     refute read_ref in writer_task["source_refs"]
 
-    assert_receive {:mission_persisted, ^work_id, 1, persisted_mission}, 1_000
+    assert_receive {:mission_persisted, ^work_id, "77777777-7777-4777-8777-777777777777",
+                    persisted_mission},
+                   1_000
+
     persisted_advance = persisted_mission["must_advance"] || persisted_mission[:must_advance]
     assert [%{"basis_ref" => ^read_ref}] = persisted_advance
 

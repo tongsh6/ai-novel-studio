@@ -291,7 +291,7 @@ defmodule NovelApplication do
   end
 
   @doc """
-  本章使命暂定写入端口（WR01b）：推理步把模型推导的使命落 `chapters.plan_direction`
+  本章使命暂定写入端口（WR01b）：按 work_id + chapter_id 把模型推导的使命落 `chapters.plan_direction`
   （作者版在场不覆盖）。未启用真实持久化时返回 nil（使命只活在本次 run）。
   """
   def persistence_chapter_mission_writer do

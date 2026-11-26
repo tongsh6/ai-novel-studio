@@ -47,7 +47,7 @@ defmodule NovelPersistence.ChapterMissionRepoTest do
     {work, [ch1 | _]} = seed_work()
 
     assert {:ok, :stored, stored} =
-             ChapterMissionRepo.put_tentative(work.id, 1, mission_map("第一版"))
+             ChapterMissionRepo.put_tentative(work.id, ch1.id, mission_map("第一版"))
 
     assert stored["status"] == "TENTATIVE"
     assert stored["source"] == "model"
@@ -55,7 +55,7 @@ defmodule NovelPersistence.ChapterMissionRepoTest do
     assert is_binary(stored["derived_at"])
 
     assert {:ok, :stored, second} =
-             ChapterMissionRepo.put_tentative(work.id, 1, mission_map("第二版"))
+             ChapterMissionRepo.put_tentative(work.id, ch1.id, mission_map("第二版"))
 
     assert second["statement"] == "第二版"
 
@@ -64,19 +64,45 @@ defmodule NovelPersistence.ChapterMissionRepoTest do
     assert decision.mission["source"] == "author"
 
     assert {:ok, :author_version_kept, kept} =
-             ChapterMissionRepo.put_tentative(work.id, 1, mission_map("第三版"))
+             ChapterMissionRepo.put_tentative(work.id, ch1.id, mission_map("第三版"))
 
     assert kept["statement"] == "第二版"
 
     assert {:error, :chapter_not_found} =
-             ChapterMissionRepo.put_tentative(work.id, 99, mission_map("x"))
+             ChapterMissionRepo.put_tentative(work.id, Ecto.UUID.generate(), mission_map("x"))
+  end
+
+  test "使命写入按原章 ID 而非快照序号；改名、重排与同名不重定向" do
+    {work, [first, target]} = seed_work()
+    {other_work, _} = seed_work()
+
+    # 模拟推导时取得 ID/旧序号，模型返回前作者重排并改名。
+    target_id = target.id
+    old_seq = target.seq
+    target |> Chapter.changeset(%{seq: 3, title: "潮声"}) |> Repo.update!()
+    first |> Chapter.changeset(%{seq: old_seq, title: "潮声"}) |> Repo.update!()
+    Repo.get!(Chapter, target_id) |> Chapter.changeset(%{seq: 1}) |> Repo.update!()
+
+    assert {:error, :chapter_not_found} =
+             ChapterMissionRepo.put_tentative(other_work.id, target_id, mission_map("越界"))
+
+    assert {:error, :invalid_arguments} =
+             ChapterMissionRepo.put_tentative(work.id, old_seq, mission_map("旧序号"))
+
+    assert {:ok, :stored, _} =
+             ChapterMissionRepo.put_tentative(work.id, target_id, mission_map("仅目标章"))
+
+    assert {:ok, %{mission: nil}} = ChapterMissionRepo.get(work.id, first.id)
+
+    assert {:ok, %{chapter_seq: 1, mission: %{"statement" => "仅目标章"}}} =
+             ChapterMissionRepo.get(work.id, target_id)
   end
 
   test "confirm 只接受暂定；rewrite 换 id 标 AUTHOR_EDITED；discard 删键后可重新落暂定" do
     {work, [ch1 | _]} = seed_work()
     assert {:error, :mission_not_found} = ChapterMissionRepo.confirm(work.id, ch1.id)
 
-    {:ok, :stored, _} = ChapterMissionRepo.put_tentative(work.id, 1, mission_map("模型版"))
+    {:ok, :stored, _} = ChapterMissionRepo.put_tentative(work.id, ch1.id, mission_map("模型版"))
 
     assert {:ok, rewritten} =
              ChapterMissionRepo.rewrite(work.id, ch1.id, %{
@@ -96,12 +122,14 @@ defmodule NovelPersistence.ChapterMissionRepoTest do
     assert {:ok, cleared} = ChapterMissionRepo.discard(work.id, ch1.id)
     assert cleared.mission == nil
     assert {:error, :mission_not_found} = ChapterMissionRepo.discard(work.id, ch1.id)
-    assert {:ok, :stored, _} = ChapterMissionRepo.put_tentative(work.id, 1, mission_map("再推"))
+
+    assert {:ok, :stored, _} =
+             ChapterMissionRepo.put_tentative(work.id, ch1.id, mission_map("再推"))
   end
 
   test "只落了使命的章在大纲重物化时补进九字段并带回使命（design_empty?/carry_mission）" do
     {work, [_ch1, ch2]} = seed_work()
-    {:ok, :stored, _} = ChapterMissionRepo.put_tentative(work.id, 2, mission_map("保留我"))
+    {:ok, :stored, _} = ChapterMissionRepo.put_tentative(work.id, ch2.id, mission_map("保留我"))
     {:ok, _} = ChapterMissionRepo.confirm(work.id, ch2.id)
 
     {:ok, _} =

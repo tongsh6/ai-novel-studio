@@ -889,8 +889,8 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
 
   defp author_mission(_chapter), do: nil
 
-  defp persist_tentative_mission(spec, run, %{seq: seq}, %ChapterMission{} = mission)
-       when is_integer(seq) do
+  defp persist_tentative_mission(spec, run, %{id: chapter_id}, %ChapterMission{} = mission)
+       when is_binary(chapter_id) and chapter_id != "" do
     writer =
       reader_dep(
         spec,
@@ -899,7 +899,7 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
       )
 
     if is_function(writer, 3) do
-      case writer.(run.work_id, seq, ChapterMission.persisted_map(mission)) do
+      case writer.(run.work_id, chapter_id, ChapterMission.persisted_map(mission)) do
         {:ok, outcome, _mission} -> to_string(outcome)
         {:error, reason} -> "failed:#{inspect(reason)}"
       end
@@ -998,14 +998,13 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
     })
   end
 
-  # 使命与正文对同一章：复用 TurnExecutionService 的目标章解析（计划 prose 步的
-  # target_chapter/authoring_intent + 作者原话点名 + 续写回退最新已写章）；
-  # 解析不到时取下一待写章（结构列表里首个无正文章）；都没有则只带进度态。
+  # 使命消费正文步骤的同一身份与作者原话；未定位到既有章时不得借其他章材料。
   defp mission_target_chapter(run, spec, %DialogueContext{} = context, decision) do
     prose_step = prose_plan_step(run.plan)
 
     action = %{
       target_chapter: map_get(prose_step, :target_chapter) || decision.target_chapter,
+      target_chapter_ref: map_get(prose_step, :target_chapter_ref) || decision.target_chapter_ref,
       authoring_intent:
         normalize_mission_intent(
           map_get(prose_step, :authoring_intent) || decision.authoring_intent
@@ -1028,6 +1027,8 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
         &NovelApplication.persistence_chapter_index_reader/0
       )
 
+    author_input = TurnInteractionService.author_input(Map.get(spec, :author_input), run)
+
     identity =
       TurnExecutionService.resolve_target_chapter_identity(
         action,
@@ -1035,7 +1036,7 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
         reader,
         index_reader,
         work_id,
-        run.goal.text
+        author_input && author_input.text
       )
 
     context.structured_chapters
@@ -1045,31 +1046,19 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
 
   defp mission_target_chapter(_run, _spec, _context, _decision), do: nil
 
-  defp pick_mission_chapter(chapters, %{ref: ref, title: title} = _identity) do
-    cond do
-      # ref 来自 resolve_target_chapter_identity/6：nil 或 "chapter:<uuid>" 形式，
-      # 非空；`ref != ""` 恒真（B60 exact_compare 清理）。
-      is_binary(ref) ->
-        Enum.find(chapters, &(mission_chapter_ref(&1) == ref)) ||
-          find_mission_by_title(chapters, title)
+  defp pick_mission_chapter(chapters, %{ref: ref, title: title}) do
+    matches =
+      cond do
+        is_binary(ref) -> Enum.filter(chapters, &(mission_chapter_ref(&1) == ref))
+        title != "" -> Enum.filter(chapters, &(Map.get(&1, :title) == title))
+        true -> []
+      end
 
-      title != "" ->
-        find_mission_by_title(chapters, title)
-
-      true ->
-        Enum.find(chapters, &(Map.get(&1, :has_prose) == false))
+    case matches do
+      [chapter] -> chapter
+      _ -> nil
     end
   end
-
-  defp find_mission_by_title(chapters, title) when is_binary(title) and title != "" do
-    Enum.find(chapters, &(Map.get(&1, :title) == title)) ||
-      case Enum.filter(chapters, &NovelApplication.ChapterDisplay.text_matches?(&1, title)) do
-        [chapter] -> chapter
-        _ -> nil
-      end
-  end
-
-  defp find_mission_by_title(_chapters, _title), do: nil
 
   defp mission_chapter_ref(%{id: id}) when is_binary(id) and id != "", do: "chapter:#{id}"
   defp mission_chapter_ref(_chapter), do: nil
@@ -1423,6 +1412,12 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
             spec,
             :chapter_prose_reader,
             &NovelApplication.persistence_chapter_prose_reader/0
+          ),
+        chapter_index_reader:
+          reader_dep(
+            spec,
+            :chapter_index_reader,
+            &NovelApplication.persistence_chapter_index_reader/0
           ),
         chapter_summary_reader:
           reader_dep(
