@@ -4723,3 +4723,63 @@ WR01 actual Writer 前两次 companion 缺 title 被既有 schema 正确拒收�
 **新确证的采纳单位冲突（下一步先核设计，不继续刷样本）。** VS-00M §6.2 已规定同一正文候选多 items 是一个原子采纳单元，whole_chapter 按原顺序以双 LF 合成，不是多个独立备选。N4 原响应给出两份自称不同版本、实际相同的完整正文；当前接收结构允许多项，真实 `ChapterRevisionScope.revalidate_payload` → `LocalizedRevision.replace_scope/2` 纯应用对原字节输入成功，`n4-pure-replacement.log` 证明原70→190字符=94+2+94，**没有实际采纳**。模型把备选版本误当组合项与应用可表达单位不一致，不能仅因合法 ref/schema/无自动采纳宣布通过。下一步优先论证 whole_chapter 一个完整替换正文对应一个 item 的结构合同，保留 target_segments 的合法多区间 items、其他已有候选类型；若确有多完整备选真实消费者，须走既有独立候选单位而非拼接。此为待核设计方向，不是已授权新增结构/已实施结论；不做相同文本黑名单、不靠专项 prompt、不改原字节、不新增裁判模型。S2 的来源推断与 S3 限定风险按独立语义裁决，不为单卷样例添规则。
 
 **R08 doing / NOT PASS，B87 9/12**。模型服务阻塞已解除；目标授权机制及 T1 真实消歧已取得限定证据，不再重复扩建。N4 实际整章候选表达冲突是剩余可证契约问题，S2 来源推断残余与 S4 执行/采纳登记边界、完整适格矩阵继续按原 DoD 核。R18/R19 仍待原前置，B67/B89/B90/B91 独立，不重跑原三轮、不擅自签收。
+
+## 43. R08 设计义务—任务—实现—验证交叉审计 CP0/CP1（2026-11-26）
+
+作者确认不能只按现有代码反向检查，还须独立从设计发现未实现/未入任务/未验证的义务，四方交叉核对后才允许确定修复范围。承接 [全量对账 §14/§16/§17](../2026-10-27-design-to-execution-reconciliation.md) 的既有方法和任务唯一归属；不另建产品框架、任务树或把本轮审计当实施授权。审计基线 c612b118a4dd3d45a2c09b4d131f5c25dd32a28b，起始 clean、ahead41。AGENTS、project profile、愿景/元原则、VS-00M、VS-00L、相关 ADR/VS、既有任务与证据分别取源；当前批准的设计义务高于历史草案和现有测试。B89 承接 R09–R16、B67/B90/B91 各自保留，但实际同源缺口须跨任务对账，不能用任务编号豁免；不存在的设计方案也不因审计而自动授权实现。
+
+### 43.1 独立发现清单及双向路由结果（CP0 初始机械证据）
+
+原件根目录 `artifacts/slice-verify/b87-r08-cross-audit-20261126/`；scope.json 冻结基线。以下是机械扫描分母和已路由的设计案例，不是设计义务总数，也不是产品通过率。
+
+| 独立集合 | 实际发现 | 证据 |
+|---|---|---|
+| 设计/产品源 | 254 个 Markdown/JSON（排除生成的图形导出），202 个词法候选，27 个历史设计/Schema 附件 | design-inventory.json |
+| 任务 | 270 个任务 Markdown，路径、标题、设计引用和状态原样提取 | task-inventory.json |
+| 生产实现 | 413 个后端生产 Elixir 文件、102 个非测试前端 TS/TSX 文件；词法候选74+19；Elixir AST 实际解析413/413，候选60；后端交集44、并集90，AST 独有16、词法独有30；另确认2个 Tauri Rust 文件存在，未签其语义审计 | implementation-lexical-inventory.json / implementation-ast-inventory.json |
+| 验证 | 461 个测试文件、235 个场景定义、188 个模型交互 JSON fixture、269 个指定目录下 driver | verification-inventory.json |
+| 现役注册 | 11个 capability 条目、9 active、5个 LLM creative adapter、2个确定性 agent adapter、2个 application-side 操作；12个 creative artifact type、14个 authoring task kind。注册不证明已实现及可达 | runtime-registry-inventory.json |
+
+从现有 model-interaction-coverage.md 独立提取44个归档案例并逐例关联任务与现行代码锚点/待核原因；crosswalk-01.json 保留每个案例的原编号、来源、任务、生产路径、证据引用及 disposition，所有引用路径经存在性检查。**44/44 只是案例路由，未签全量语义或当前运行验收**。
+
+| 处置 | 数量 | 案例编号 |
+|---|---:|---|
+| 已定位、待实义务/证据复核 | 22 | 03,05,06,07,09,11,14,15,20,23,24,25,26,33,35,37,38,39,40,41,42,44 |
+| 已有部分/限定证据 | 8 | 01,02,04,16,22,28,32,43 |
+| 已有实际反例 | 4 | 08,12,13,17 |
+| 静态合同冲突 | 1 | 10 |
+| 后续获批契约修订，按现行版本核 | 3 | 18,19,34 |
+| 旧形态已被替代 | 1 | 21 |
+| 目标设计/独立承接，不能按旧样例直接实施 | 5 | 27,29,30,31,36 |
+
+代码侧独立查到9个模型调用家族（Judgment/continuation、计划起草/修订、创作候选、质量 findings、章节/规划使命、独立章摘要、事实盘点、结果叙述、discussion checkpoint 摘要）与1个确定性 ledger reconciliation 家族。最后一项按 VS-00F I-L4 不要求模型裁决；旧案例18不能成为新增 LLM 调用理由。case21 的双计划工具已被 §6 单 agent_plan_draft 替代；case34 须对照后来获批的 VS-00L §16.2.1，而非旧 target-design-only 标签判缺实现。plot_direction、scene_draft 等注册项的全部生产入口/消费者仍待证；AST 与词法扫描互补但不是动态可达性证明。
+
+### 43.2 已核设计义务与反证（CP1 初始，未实施）
+
+| 设计/作者义务 | 现有任务、实现与证据交叉结果 | 裁决/承接 |
+|---|---|---|
+| VS-00M §6.2 整章替换为一个完整内容采纳单位；合法局部多区间仍可多项 | §42 N4 实模两份94字符完整正文被拼成190字符；ChapterRevisionScope/LocalizedRevision 纯应用成功，未发生实际采纳 | 实际反例；R08 首个拟收敛业务单位，先论证合同，不做相同正文黑名单 |
+| AuthoringTask 的 allow_companions=false 必须与可生成、接收、交付一致 | ToolOutputContract schema/validate_artifact_shape 对禁止任务仍接受伴生；Real/adapter 部分判断按工具名，不能代替 task 合同；章修订 primary assemble 路径还须追踪意外 companion 的交付。VS-02A §3.2 常规正文显式空数组义务与当前可选字段须复核最新授权 | 部分投影/接受缺口，R08；禁用与允许但空须分开，禁止扩大合法 companion 限制 |
+| ADR-0029 与 VS-02A §3.1 单排版方案且必有 line_break_changes，应用确定性应用 | Real role 已知，ToolOutputContract 发送结构仍允许缺字段和两项；接收 shape/PWF 另有限制。纯 schema 探针确证。当前 ToolArgumentSchema 支持的 §6.3 子集未包括 maxItems，独立探针显示只加 maxItems 不会形成完整验证 | 已设计但未完整投影，R08 同源契约；B90 其余专项仍独立。不宣称排版已越权写入 |
+| VS-02A 独立候选与组合项的语义不得混淆 | world_setting role 提示1–2个不同备选，adoptable_units 未按项拆分此类，AdoptionWorkflow 拼合；须核多独立设定的真实授权及最新设计 | 静态冲突；R08 核业务单位，不全类型一刀切 |
+| 角色演化一个事件的输出与采纳含义一致 | Real role 指令单事件而数组可多项，AdoptionWorkflow 取首个 memory_subtype；现有冻结设计/多事件真实场景仍须查，不能仅凭 prompt 定全局基数 | 静态冲突；R08 核设计与消费者后定 |
+| 愿景 §2.3、VS-00M §6.4 不允许 APP 用作者词面再次裁决模型已判断的业务意图 | TurnExecutionService:829 附近调用 for_creative_tool 传作者原文/goal/action，没有显式细分类型；AuthoringTaskBuilder.classify_world_type:579–592 仍按词面分类。实际 builder 受控输入“先不要设计伏笔，只设计一个港口的地理环境。”得到 foreshadowing_seed | 确证旧意图二次解释仍存；R08 结构化归属，不加否定词特判；world_setting 采纳时的旧 subtype 分类另核 |
+| 事实盘点当前允许集、独立项 ID、唯一输出正文/JSON 形态须贯通实际接收 | FactInventoryService.inventory_with_meta 构造当前仅允许 character_seed/world_rule_seed/foreshadowing_seed 的真实请求；注入未开放 skeleton、未开放 foreshadowing_resolution、同ID不同角色、JSON外附文字，四组皆成功。duplicate 产生2个采纳单位但仅1个 distinct ID。consume_extraction/parse_proposal 只消费全局 bucket，逐项单独验证，正则截取 JSON；flow 后置 skeleton filter、batch merge 须继续核，不能把后置过滤称为接收合同已完成 | 4/4 独立非法反例被接受（替身响应，非真实模型/DB）。R08 同根因缺口；既有 VS-00G 任务 owner 同步核对，不重复立项；不宣称已有越权采纳/作品写入 |
+| VS-00G 冻结的提案/缺位/工作假定三类义务 | 已发现 materialize_protagonist_assumption 实现，不能判为全部未实现；当前 base inventory 三类与其他冻结 seed 类型、全部 scope/来源/假定消费仍待核 | 已定位设计与实现，待独立义务核验 |
+| 2026-11-13 已选 A：B43 缺失策略门禁统一，12→13门 | 原任务 B43-gate-order-residual.md 已明确设计/选择；GateOrder 仍 adr-0005-v1、0..11门，无统一第13门；TurnExecutionService:130–137 MissingPolicy 仍独立判断 | **已批准、已规划、未完整实施**；原 B43 承接，不重复立项；判真实依赖再确定是否阻断当前 R08 |
+| 2026-11-13 已选 A：B01 真实运行来源身份 origin_turn_ref，origin_frame_ref 可空 | 全量对账文档原 B01 已记决策；AgentRun 仍要求 origin_frame_ref，schema/迁移未出现 origin_turn_ref，20260628000001_create_agent_run_records.exs:11 origin_frame_ref null:false | **已批准、已规划、未实施**；原 B01 承接，迁移设计先行，不擅改 DB；历史 R02 已签不自动作废 |
+| 已采纳正文派生摘要的来源、版本及 ledger 可追踪 | B87 §41/B67 §7 原证据 summary repair revision_base=null，旧引用退回 chapter id 而不是具体摘要行；新章节摘要生成器已有四栏纯文本接收，ledger 有确定性路径 | 已有部分能力、已登记来源缺口；B67 owner；不重报为整套未实现 |
+| 当前 Scope/计划/质量评估/回执/压缩等其他模型出口的设计义务 | 已完成案例与入口路由，尚未逐项核验独立计划 schema_errors 与共有 validator 的语义、实际 quality findings 对账、未满足义务跨轮保留和独立摘要、动态派发及生产验证覆盖 | 继续 CP0/CP1；不因有测试文件或旧 DONE 判实现完整 |
+
+本轮未新发现可确认“未入任何任务”的完整义务集合；两项已批准未落地已有明确任务归属；事实盘点/世界类型等新确证反例已进入本节，不从当前检索未命中推断全仓没有既有任务。设计尚无明确授权的提案、合法存在性/动态路由未知、独立验证未完成须分别登记。
+
+原始证据：scope.json 471cc9dc8cf7f4f50043d98b09b7cd68f5ae8efe547525f8e929d1be78a7f177；design-inventory.json 4fe9c0ea54430c446d3d23a0017b0487cadaa98cb085392073b1252fcb2ece2b；task-inventory.json a6e913c4fcbc23e0a1cf80b7b91be8a27de31e330a697caeb62115bf6706e477；implementation-lexical-inventory.json 0a6f15aa4031a9d3566b6e4d6cc11d4216575d7621ff11bf62fbce5c8c994e87；implementation-ast-inventory.json 3bb7464d0a35cebe36aa27db418bbd7898274ba59e25c537f7752d1ad3846c34；verification-inventory.json 2e3806c3cb962cca14cc4b33cff78ab8e4e610853c16055d50e0a8d20207c717；runtime-registry-inventory.json f34f71711a82f33530f91a22f1263282812f43fc95731e64b1b470a35fee2180；crosswalk-01.json bb0868bb2908141e57aa7b9b1f3ce969941cedf5117dbdc324df88e6712efe65；contract-probes.json f8252674edcebe26de4caee0e02fedc2207e1bba6c75aa674ba71be53fe8d8aa；fact-inventory-consumer-probes.json fb62891e97bd0876f5f10db5a800d10a877fb7aa2b5d824048a4532b2db87559；world-type-probe.json 47493ad04ff70ede78bcf6f17284e371cefef66dff7e8b63c1db3de5268f2ab7。第一次 Elixir 探针语法错误未执行，probe.stderr 保留，修正后有效结果另存；不删除失败输出。所有探针仅真实现役函数/受控 provider 输入，未调用外部模型、未连接/修改作品 DB、未执行作者采纳，不重跑旧实模三轮。
+
+### 43.3 完整性闸门与下一步
+
+- CP0 初始机械全集已提取、44个归档案例已路由；**语义全集尚未闭合，CP0未签，CP1仅有初始反例**。下一步以现行获批设计的每条可验义务（原文锚点、授权状态、适用范围、预期、任务、生产入口/消费与存储、证据和裁决）为最小单位，逐项映射；254设计文档的词法命中202/未命中52均须作纳入/排除依据，不能凭词命中或未命中代替语义归属。旧草案44案例不是义务分母。
+- 实现侧审完90后端候选、19前端候选、2个 Rust 文件的适用性，反向追踪注册与间接/动态调用，补全此前未发现入口；每个实际生产合同及消费者反查现行设计，另列无依据实现、无消费者注册和未实现设计。验证侧至少先消化22 route_only 与8 partial 案例的适格义务和证据，同时追查案例外的设计义务；不以旧 PASS 或当前文件存在代签。
+- 只有冻结边界内确认适用的设计义务均有任务归属/明确未实现处置、实际入口和消费者均有设计依据或处置、每项验证状态可追溯，未归属集合为0（排除需明示依据），才签 CP0/CP1。已设计待实现可以是审计结论，不要求实施完毕才能结束审计。没有可靠分母，不报百分比；不以补测试或修改 expected 来代替产品义务，不要求无限扩面到无关独立专项。
+- CP2 才根据交叉结果论证现有 AuthoringTask/业务合同、schema、实际接收与采纳单位共同 owner 的最小收敛，尊重已批准和仍待裁决边界；CP3/CP4 才实施/验证。B01/B43/B67/B89/B90/B91 原任务仍承接，确证共同依赖进入当前方案而非擅自并入全部任务。R18/R19 待原前置，S2/S3 原限定结论和 S4 未运行保留；S4 隔离作品测试采纳不等于代真实作者采纳，仍须按已批准的测试范围与入口登记验证。
+
+**当前 R08 doing / NOT PASS，B87 9/12。** 本次只提交审计文档、原证据留 ignored artifacts，不改生产合同/代码、不以静态审计签验收。
