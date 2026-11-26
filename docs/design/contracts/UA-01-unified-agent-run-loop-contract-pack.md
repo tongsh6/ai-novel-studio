@@ -575,6 +575,8 @@ allowed_tool_refs: [character_roster, character_design]
 durable_promotion_policy: disabled
 ```
 
+**历史 backstop（已由 §6.1 的 B91 增量契约取代，不再作为当前目标判据）。**
+
 `max_pending_artifacts` 是候选预算 backstop。正常路径仍由模型返回
 `goal_satisfied` 完成；若 `pending_artifact_refs` 已达到预算，而下一步
 planner 仍提议 `execute_step`，runtime 必须记录该模型提议，然后不执行新的

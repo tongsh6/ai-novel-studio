@@ -10,20 +10,34 @@ defmodule NovelApplication.AgentRunBudget do
   alias NovelDomain.AgentRun
   alias NovelPersistence.ProviderRunLog
 
-  @doc "新执行单位由当前 task 的真实入场决定，既不取计划游标，也不取步骤结果自报。"
-  def admit_execution_unit(state, caller, %AgentRun{} = expected) do
-    run = state.run
-
+  @doc "执行动作共享当前 step owner，不把旧快照变成新授权。"
+  def require_execution_owner(state, caller, %AgentRun{} = expected) do
     cond do
       not current_execution_task?(state, caller) ->
         {:error, :execution_task_not_current}
 
-      not same_execution_scope?(run, expected) ->
+      not same_execution_scope?(state.run, expected) ->
         {:error, :execution_scope_stale}
 
-      not execution_run_active?(run) ->
+      not execution_run_active?(state.run) ->
         {:error, :execution_run_interrupted}
 
+      true ->
+        :ok
+    end
+  end
+
+  @doc "新执行单位只由当前 task 的真实入场决定。"
+  def admit_execution_unit(state, caller, %AgentRun{} = expected) do
+    with :ok <- require_execution_owner(state, caller, expected) do
+      admit_unit(state)
+    end
+  end
+
+  defp admit_unit(state) do
+    run = state.run
+
+    cond do
       Enum.any?(
         state.events,
         &(&1.event_type == :execution_unit_admitted and &1.step_ref == run.current_step_ref)
@@ -36,6 +50,16 @@ defmodule NovelApplication.AgentRunBudget do
       true ->
         {:ok, put_in(run.consumed_budget.execution_steps, AgentRun.execution_steps(run) + 1)}
     end
+  end
+
+  @doc "重规划额度只约束真实计划修订，不阻断普通执行/终局。"
+  def replan_available?(%AgentRun{} = run),
+    do: run.consumed_budget.replans < run.budget.max_replans
+
+  def consume_replan(%AgentRun{} = run) do
+    if replan_available?(run),
+      do: {:ok, update_in(run.consumed_budget.replans, &(&1 + 1))},
+      else: {:error, :replan_budget_exhausted}
   end
 
   defp current_execution_task?(state, caller),
@@ -243,14 +267,42 @@ defmodule NovelApplication.AgentRunBudget do
   end
 
   @doc "角色选择只收紧当前业务限制，不覆盖根资源或已生效的作者扩额。"
-  @spec restrict_for_profile(map(), atom()) :: map()
-  def restrict_for_profile(grant, profile) when is_map(grant) do
+  @spec restrict_for_profile(map(), atom(), [map()]) :: map()
+  def restrict_for_profile(grant, profile, events \\ []) when is_map(grant) do
     limits = entry(profile)
+    replan_floor = author_replan_floor(events)
 
-    Enum.reduce([:max_pending_artifacts, :max_replans], grant, fn key, current ->
-      limit = Map.fetch!(limits, key)
-      Map.update(current, key, limit, &min(&1, limit))
-    end)
+    grant
+    |> Map.update(
+      :max_pending_artifacts,
+      limits.max_pending_artifacts,
+      &min(&1, limits.max_pending_artifacts)
+    )
+    |> Map.update(
+      :max_replans,
+      limits.max_replans,
+      &max(min(&1, limits.max_replans), replan_floor)
+    )
+  end
+
+  # The already committed author grant event is the authorization evidence, not another counter.
+  defp author_replan_floor(events) do
+    events
+    |> Enum.filter(
+      &(&1.event_type == :budget_expanded and "steer_budget_granted" in &1.reason_codes)
+    )
+    |> Enum.map(&(&1.payload |> map_get(:budget) |> consumed_value(:max_replans)))
+    |> Enum.max(fn -> 0 end)
+  end
+
+  @doc "作者在真实停等点补充方向的既有一次 retry 授权，不越根硬帽。"
+  def authorized_steer_retry(%AgentRun{} = run) do
+    added = %{max_replans: 1, max_provider_calls: 3, max_tool_calls: 1}
+    target = Map.merge(run.budget, added, fn _key, current, delta -> current + delta end)
+
+    if within_hard_caps?(target),
+      do: {:ok, target, added},
+      else: {:error, :hard_cap_reached}
   end
 
   @doc "扩额以现根授权及持久物理占用为事实，不把未知占用写成已消费。"

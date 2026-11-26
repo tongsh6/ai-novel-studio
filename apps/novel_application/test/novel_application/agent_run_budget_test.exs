@@ -28,6 +28,22 @@ defmodule NovelApplication.AgentRunBudgetTest do
     assert AgentRunBudget.restrict_for_profile(explicit, :prose_drafting_with_quality) == explicit
   end
 
+  test "a role restriction cannot erase an already granted author replan allowance" do
+    grant = AgentRunBudget.entry(:profile_routing)
+    grant = %{grant | max_replans: 3}
+
+    grant_event = %{
+      event_type: :budget_expanded,
+      reason_codes: ["steer_budget_granted"],
+      payload: %{budget: grant}
+    }
+
+    assert AgentRunBudget.restrict_for_profile(grant, :judgment_plan, [grant_event]).max_replans ==
+             3
+
+    assert AgentRunBudget.restrict_for_profile(grant, :judgment_plan).max_replans < 3
+  end
+
   test "real confirmation action has its own existing grant, not generic planning overhead" do
     assert AgentRunBudget.entry(:tool_confirmation_action) ==
              %{

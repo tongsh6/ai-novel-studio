@@ -1,6 +1,6 @@
 # B91 · Agent 多轮多步执行、反馈纠错与统一预算
 
-**状态**：**doing（2026-11-26；CP0、CP1a 已验；CP1b.1 原子准入限定机制已验；CP1b.2 已迁容量读取、任务终局消费及恢复状态读取；已迁本轮动作级 Provider/工具准入与显式扩额；已迁累计执行单位准入与计划游标分离；下一执行点为工具/replan 事实及剩余辅助调用 owner 闭环，完整 CP1b.2 未签收）**。按 [B87 §36](B87-model-interaction-request-projection.md#36-作者确认提前-b912026-11-26) 优先于 R17 缺证回验及 [B90](B90-application-formatting-capability.md)；唯一执行状态源为本文件，[NEXT](../NEXT.md) 只记录排期。旧失败与原 DoD 保持。
+**状态**：**doing（2026-11-26；CP0、CP1a 已验；CP1b.1 原子准入限定机制已验；CP1b.2 已迁容量读取、任务终局消费及恢复状态读取；已迁本轮动作级 Provider/工具准入与显式扩额；已迁累计执行单位准入与计划游标分离；已迁重规划准入/累计事实与候选预算停等；下一执行点为真实工具派发事实及剩余辅助调用 owner 闭环，完整 CP1b.2 未签收）**。按 [B87 §36](B87-model-interaction-request-projection.md#36-作者确认提前-b912026-11-26) 优先于 R17 缺证回验及 [B90](B90-application-formatting-capability.md)；唯一执行状态源为本文件，[NEXT](../NEXT.md) 只记录排期。旧失败与原 DoD 保持。
 
 ## 1. 来源与作者效果
 
@@ -230,3 +230,12 @@ CP1a 限定机制验收通过：root-native-02 原生 16/16、driver/runner/bind
 - durable checkpoint 单独保存 plan_version、agent_plan_cursor 和累计消费；同版本失活恢复仅还原读取投影，不授权或重放，版本/其他 stale 不恢复导航。新增 SQLite 准入提交失败与 durable 选步恢复两反例。迁后专项领域14/14、应用12/12（含五项独立新反例）、零警告 compile、Credo strict、module-size、diff-check 通过。初始夹具错误已纠正；首次离线导航反例暴露 runtime_not_live 与真正版本失配须区分，已按原恢复安全边界修复。
 - 本 checkpoint 仅 A，完整 CP1b.2 未签收。下一步 B 核真实工具效果/异常结算、replan 准入与事实、剩余辅助调用实际归属，保留独立后台操作 owner；再 C 统一反馈与进度/无进展收束后解除局部固定两次，补原生证据。不改默认 grant，不把真实模型输出当作资源授权，未调用实模，不代签 CP1c/CP2/B91/R17/R08。
 - 全量 `mix check` 3894/3894、ADR 33/33、I-CACHE 通过（`artifacts/slice-verify/b91-cp1b2-units-20261126/mix-check.log`）。统一工程门禁 `artifacts/slice-verify/task-completion-20261126T052631Z-11576/` 前11项 PASS，停在 Hex `mix deps.audit`（raw 日志为空），执行在 240s 超时终止；未取得完成绑定，不宣称静态扫描整体通过，不改扫描规则、不跳过依赖审计。保留实际工作区，待门禁复验通过后提交本 checkpoint；阶段 B/C 尚未开工。
+
+- A 复验：Mac 系统代理已启用但 WebCodex Shell 没继承代理环境，直接访问 GitHub advisory repo 超时；仅本次门禁进程注入现代理并核远端 HEAD 与本地 advisory checkout 一致（`794f960159d7afe2f8049e36e941472d99c0bc65`），Hex audit 无已知漏洞。统一工程门禁 `artifacts/slice-verify/task-completion-20261126T053520Z-14590/manifest.json` completed，20 项 PASS、1 项历史 Gitleaks FAIL，既有 7 项处置、touched=0。A 提交 `d989ec56`（clean、ahead 6），无 push。
+
+### 12.7 CP1b.2 执行 checkpoint B1：真实重规划事实与候选预算停等（2026-11-26）
+
+- 作者确认开工 B；基线 `d989ec56`、clean、ahead 6，修改前 scope `artifacts/slice-verify/b91-cp1b2-effects-20261126/scope.json`。契约 UA-01 §6.1：重规划是被接受的计划修订事实，不是 step 结果报数；候选上限只约束追加候选，不是目标完成证明。独立先行 `revision-candidate-red.log` 5 tests / 5 failures：修订后实际工作已开始但持久 replan=0；grant=0 仍执行修订；结果自报99被累计；满候选阻断只读；额外候选被伪报 goal_satisfied。迁后五项均通过，追加事务失败及作者再授权、profile 限制不抹去已记录作者授权的反例。
+- 复用 Server 当前任务/goal/step owner 检查与现 snapshot 事务；实际修订采用同一个同步 plan 决策边界，先核 replan 容量、同一决策 ref、提交现 `plan_revised` AgentEvent、计划版本和累计次数，再允许实际执行；终局修订同源，steer 走同一决策边界，废除异步阶段事件提权和结果 `replan_count` 补账。事务失败不派发、不消费；任务 DOWN 保留已提交修订；普通执行只核自身 execution grant。各 flow replan 预判归 AgentRunBudget。作者在真实停等点补方向的原有一次 retry 政策迁 AgentRunBudget、同根硬帽约束，只有明确停等理由才授予；profile 限制保留既有 steer budget_expanded 事件证明的授权下界，不增持久字段/实体。候选上限核实际计划写意图，允许只读/收束，拦新增候选并诚实 awaiting_author；旧测试的假完成判据由 §6.1 替代，保留禁止额外执行与不丢候选断言。历史 §6 backstop 加 superseded 提示，不改历史事实。
+- 原场景首次回归 66 tests / 1 failure（仍要求候选上限直接完成）；据上层契约修正，后续相关 71/71、74/74，最后独立资源与预算专项14/14，零警告 compile、Credo strict、module-size、diff-check 通过。未运行实模，不代签原生/CP1b.2/CP1c/B91。已核章摘要及后续账面维护属于采纳后独立后台操作，读摘要惰性补做同属独立任务（cap2/次），不伪归当前 run；仍需 B2 核实际入口的有限执行/归属。B2 聚焦 AuthorizedToolExecutor/Toolbox 共同真实派发边界、探索/批量读取和直接盘点/修订入口，删除 Server 结果 tool_call_count 补账；核剩余局部 preflight 及选步实际需求，不借本 checkpoint 签收工具消费。
+- 全量 `mix check` 3901/3901，ADR 33/33、I-CACHE 通过（`artifacts/slice-verify/b91-cp1b2-effects-20261126/mix-check.log`）。本次 UI 变更范围判定 false；完整 B2/CP1b.2 原生及实模验收未发生。

@@ -10,6 +10,7 @@ defmodule NovelApplication.AgentRunFlows.ReadonlyBatchContext do
   alias NovelApplication.AgentFinalizer
   alias NovelApplication.AgenticNextStepPlanner
   alias NovelApplication.AgenticPlanDraftPlanner
+  alias NovelApplication.AgentRunBudget
   alias NovelApplication.AgentRunFlows.TurnBinding
   alias NovelApplication.TurnInteractionService
   alias NovelApplication.WorkArchiveService
@@ -92,7 +93,7 @@ defmodule NovelApplication.AgentRunFlows.ReadonlyBatchContext do
   end
 
   defp maybe_replan_exhausted_plan(run, sequence, snapshot, spec) do
-    if replan_available?(run) do
+    if AgentRunBudget.replan_available?(run) do
       author_input = TurnInteractionService.author_input(Map.get(spec, :author_input), run)
 
       with {:ok, revised_plan, revision_meta} <-
@@ -316,22 +317,6 @@ defmodule NovelApplication.AgentRunFlows.ReadonlyBatchContext do
 
     decision
   end
-
-  defp replan_available?(run) do
-    consumed = budget_value(run.consumed_budget, :replans, 0)
-    max = budget_value(run.budget, :max_replans, 0)
-
-    consumed < max
-  end
-
-  defp budget_value(map, key, default) when is_map(map) do
-    case map_get(map, key) do
-      value when is_integer(value) and value >= 0 -> value
-      _ -> default
-    end
-  end
-
-  defp budget_value(_map, _key, default), do: default
 
   defp meta_reason_codes(meta), do: meta |> map_get(:reason_codes) |> string_list()
 

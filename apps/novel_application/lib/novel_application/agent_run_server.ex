@@ -344,6 +344,13 @@ defmodule NovelApplication.AgentRunServer do
     end
   end
 
+  def handle_call({:record_plan_decision, expected, decision, meta}, {caller, _}, state) do
+    case AgentRunBudget.require_execution_owner(state, caller, expected) do
+      :ok -> record_plan_decision(state, decision, meta)
+      {:error, _} = error -> {:reply, error, state}
+    end
+  end
+
   def handle_call(:author_action_receipt, _from, state) do
     {:reply, state.author_action_receipt, state}
   end
@@ -864,9 +871,6 @@ defmodule NovelApplication.AgentRunServer do
     state =
       case normalize_stage_event(attrs) do
         {:ok, type, visibility, summary, reason_codes, refs, payload} ->
-          {state, type, reason_codes, payload} =
-            maybe_promote_steer_plan_revision(state, type, summary, reason_codes, payload)
-
           visibility =
             if cancel_requested?(state) or terminal?(state), do: :developer, else: visibility
 
@@ -1774,7 +1778,7 @@ defmodule NovelApplication.AgentRunServer do
       |> patch_profile_ref(patch)
       |> patch_authority_scope(patch)
       |> patch_plan(patch)
-      |> patch_budget(patch)
+      |> patch_budget(patch, state.events)
       |> refresh_policy()
 
     %{state | run: run}
@@ -1826,10 +1830,10 @@ defmodule NovelApplication.AgentRunServer do
     positive_int(Map.get(patch, :plan_version) || Map.get(patch, "plan_version"))
   end
 
-  defp patch_budget(%AgentRun{} = run, patch) do
+  defp patch_budget(%AgentRun{} = run, patch, events) do
     case Map.get(patch, :budget_profile) do
       nil -> run
-      profile -> %{run | budget: AgentRunBudget.restrict_for_profile(run.budget, profile)}
+      profile -> %{run | budget: AgentRunBudget.restrict_for_profile(run.budget, profile, events)}
     end
   end
 
@@ -1881,8 +1885,7 @@ defmodule NovelApplication.AgentRunServer do
       state.run
       | consumed_budget: %{
           consumed
-          | tool_calls: consumed.tool_calls + non_negative_count(result[:tool_call_count]),
-            replans: consumed.replans + non_negative_count(result[:replan_count])
+          | tool_calls: consumed.tool_calls + non_negative_count(result[:tool_call_count])
         }
     }
 
@@ -1936,70 +1939,21 @@ defmodule NovelApplication.AgentRunServer do
     state.run.status == :awaiting_author and state.run.phase == :stopped
   end
 
-  defp maybe_promote_steer_plan_revision(
-         %{run: %AgentRun{interrupt_state: %{status: :steer_requested}} = run} = state,
-         :plan_drafted,
-         summary,
-         reason_codes,
-         payload
-       ) do
-    if provider_output_payload?(payload) do
-      plan_version = next_replan_version(run, payload)
-      consumed = run.consumed_budget
-
-      state = %{
-        state
-        | run: %{
-            run
-            | plan_version: plan_version,
-              consumed_budget: %{consumed | replans: consumed.replans + 1},
-              interrupt_state: %{status: :none, requested_at: nil}
-          }
+  defp steer_revision(%{run: %{interrupt_state: %{status: :steer_requested}} = run}, decision) do
+    if not plan_revised?(decision) and
+         AgentNarrativeSource.provider_output_source?(decision.narrative_source) do
+      %{
+        decision
+        | reason_codes: Enum.uniq(["steer_replan" | decision.reason_codes]),
+          evaluation_of_last: %{advanced: false, plan_holds: false, new_constraint: run.goal.text},
+          plan_revision: %{revision_reason: decision.summary}
       }
-
-      reason_codes =
-        reason_codes
-        |> Enum.reject(&(&1 == "agent_plan_drafted"))
-        |> Kernel.++(["agent_plan_revised", "steer_replan"])
-        |> Enum.uniq()
-
-      payload =
-        payload
-        |> Map.put(:stage, :plan_revised)
-        |> Map.put(:plan_version, plan_version)
-        |> Map.put(:evaluation_of_last, steer_evaluation(run))
-        |> Map.put(:plan_revision, %{plan_version: plan_version, revision_reason: summary})
-        |> Map.put(:revision_reason, summary)
-
-      {state, :plan_revised, reason_codes, payload}
     else
-      {state, :plan_drafted, reason_codes, payload}
+      decision
     end
   end
 
-  defp maybe_promote_steer_plan_revision(state, type, _summary, reason_codes, payload),
-    do: {state, type, reason_codes, payload}
-
-  defp provider_output_payload?(payload) when is_map(payload) do
-    payload
-    |> map_value(:author_narrative_source)
-    |> AgentNarrativeSource.provider_output_source?()
-  end
-
-  defp next_replan_version(%AgentRun{} = run, payload) do
-    payload_version =
-      positive_int(Map.get(payload, :plan_version) || Map.get(payload, "plan_version"))
-
-    max(payload_version || 0, (run.plan_version || 1) + 1)
-  end
-
-  defp steer_evaluation(%AgentRun{} = run) do
-    %{
-      advanced: false,
-      plan_holds: false,
-      new_constraint: run.goal.text
-    }
-  end
+  defp steer_revision(_state, decision), do: decision
 
   defp add_observations(state, observations) when is_list(observations) do
     valid = Enum.filter(observations, &match?(%AgentObservation{}, &1))
@@ -2177,34 +2131,24 @@ defmodule NovelApplication.AgentRunServer do
   # run 内追加一次有界 replan/provider/tool 预算（同 writer_timeout 做法），使补充
   # 后能真正重试一次；仍不自动重试、不新建 run。grant 留结构化业务日志，供外部
   # 验收用 app JSONL 证明「作者补充后同一 run 获得重试预算」。
-  defp maybe_grant_writer_timeout_retry(%AgentRun{} = run, events) when is_list(events) do
+  defp maybe_grant_writer_timeout_retry(%AgentRun{status: :awaiting_author} = run, events)
+       when is_list(events) do
     reason_codes = latest_awaiting_reason_codes(events)
 
-    case retry_grant_reason(reason_codes) do
-      nil ->
-        {run, nil}
+    with retry_reason when is_binary(retry_reason) <- retry_grant_reason(reason_codes),
+         {:ok, budget, added} <- AgentRunBudget.authorized_steer_retry(run) do
+      LogEmit.emit(:agent_run, :steer_budget_granted, :done, %{
+        run_id: run.run_id,
+        retry_reason: retry_reason,
+        reason_codes: reason_codes,
+        added: added,
+        budget: budget
+      })
 
-      retry_reason ->
-        # 一次 scoped retry 的真实开销：重新判断/修订 + 1 次 writer + 1 次质量复核 +
-        # 1 次工具槽；按实测消耗留出一次判断/复核余量，避免重试成功前再次撞预算。
-        added = %{max_replans: 1, max_provider_calls: 3, max_tool_calls: 1}
-
-        budget =
-          run.budget
-          |> bump_budget(:max_replans, added.max_replans)
-          |> bump_budget(:max_provider_calls, added.max_provider_calls)
-          |> bump_budget(:max_tool_calls, added.max_tool_calls)
-
-        LogEmit.emit(:agent_run, :steer_budget_granted, :done, %{
-          run_id: run.run_id,
-          retry_reason: retry_reason,
-          reason_codes: reason_codes,
-          added: added,
-          budget: budget
-        })
-
-        {%{run | budget: budget},
-         %{retry_reason: retry_reason, reason_codes: reason_codes, added: added, budget: budget}}
+      {%{run | budget: budget},
+       %{retry_reason: retry_reason, reason_codes: reason_codes, added: added, budget: budget}}
+    else
+      _ -> {run, nil}
     end
   end
 
@@ -2221,20 +2165,12 @@ defmodule NovelApplication.AgentRunServer do
     cond do
       "writer_timeout" in reason_codes -> "writer_timeout"
       "plan_exhausted_without_completion" in reason_codes -> "plan_exhausted_without_completion"
+      "replan_budget_exhausted" in reason_codes -> "replan_budget_exhausted"
       true -> nil
     end
   end
 
   defp retry_grant_reason(_reason_codes), do: nil
-
-  defp bump_budget(budget, key, delta) when is_map(budget) do
-    Map.update(budget, key, delta, fn
-      value when is_integer(value) and value >= 0 -> value + delta
-      _ -> delta
-    end)
-  end
-
-  defp bump_budget(budget, _key, _delta), do: budget
 
   defp maybe_prepare_awaiting_author_steer(state, true) do
     stage_state =
@@ -2891,47 +2827,35 @@ defmodule NovelApplication.AgentRunServer do
 
   defp handle_next_step_result(
          {:complete, %AgentNextStepDecision{} = decision},
-         _run,
-         _sequence,
-         _snapshot
-       ) do
-    terminal_next_step_result(decision, :completed)
-  end
+         run,
+         sequence,
+         snapshot
+       ),
+       do: handle_next_step_result({:complete, decision, %{}}, run, sequence, snapshot)
 
   defp handle_next_step_result(
          {:complete, %AgentNextStepDecision{} = decision, meta},
          _run,
          _sequence,
          snapshot
-       ) do
-    maybe_emit_terminal_plan_revision(snapshot, decision, meta)
-
-    decision
-    |> terminal_next_step_result(:completed)
-    |> attach_terminal_plan_meta(decision, meta)
-  end
+       ),
+       do: record_terminal_decision(snapshot, decision, meta, :completed)
 
   defp handle_next_step_result(
          {:await_author, %AgentNextStepDecision{} = decision},
-         _run,
-         _sequence,
-         _snapshot
-       ) do
-    terminal_next_step_result(decision, :awaiting_author)
-  end
+         run,
+         sequence,
+         snapshot
+       ),
+       do: handle_next_step_result({:await_author, decision, %{}}, run, sequence, snapshot)
 
   defp handle_next_step_result(
          {:await_author, %AgentNextStepDecision{} = decision, meta},
          _run,
          _sequence,
          snapshot
-       ) do
-    maybe_emit_terminal_plan_revision(snapshot, decision, meta)
-
-    decision
-    |> terminal_next_step_result(:awaiting_author)
-    |> attach_terminal_plan_meta(decision, meta)
-  end
+       ),
+       do: record_terminal_decision(snapshot, decision, meta, :awaiting_author)
 
   defp handle_next_step_result({:error, reason, step_state}, _run, _sequence, _snapshot),
     do: {:error, reason, step_state}
@@ -2943,21 +2867,23 @@ defmodule NovelApplication.AgentRunServer do
 
   defp execute_or_complete_for_candidate_budget(
          step_fun,
-         %AgentNextStepDecision{} = decision,
+         decision,
          meta,
-         %AgentRun{} = run,
+         _run,
          sequence,
          snapshot
        ) do
-    maybe_emit_agent_plan_drafted(snapshot, decision, meta)
+    with_recorded_plan(snapshot, decision, meta, fn accepted, accepted_meta, live_run ->
+      execute_admitted_plan(step_fun, accepted, accepted_meta, live_run, sequence, snapshot)
+    end)
+  end
 
-    # CP3b（判断②改进闭环）：续行重产出前，中间稿按 meta 声明被替代——快照上先移出
-    # 待采纳集合放行 pending 预算；state 落地与 artifact_superseded 事件随步结果收口。
+  defp execute_admitted_plan(step_fun, decision, meta, run, sequence, snapshot) do
     run = apply_supersede_refs(run, supersede_refs(meta))
-    snapshot = AuthoringSession.execution_snapshot(snapshot, meta)
+    snapshot = AuthoringSession.execution_snapshot(%{snapshot | run: run}, meta)
 
-    if AgentRun.pending_artifact_budget_reached?(run) do
-      complete_for_pending_artifact_budget(run, sequence, decision)
+    if decision.write_intent == :tentative and AgentRun.pending_artifact_budget_reached?(run) do
+      stop_for_pending_artifact_budget(run, sequence, decision)
     else
       with {:ok, admitted} <- admit_step_unit(run, snapshot, decision, meta) do
         step_fun
@@ -2966,6 +2892,48 @@ defmodule NovelApplication.AgentRunServer do
         |> attach_supersede_refs(meta)
       end
     end
+    |> AuthoringSession.inherit_result(meta)
+  end
+
+  defp record_terminal_decision(snapshot, decision, meta, status) do
+    if plan_revised?(decision) do
+      with_recorded_plan(snapshot, decision, meta, fn accepted, accepted_meta, _run ->
+        terminal_decision_result(accepted, accepted_meta, status)
+      end)
+    else
+      terminal_decision_result(decision, meta, status)
+    end
+  end
+
+  defp terminal_decision_result(decision, meta, status) do
+    decision
+    |> terminal_next_step_result(status)
+    |> attach_terminal_plan_meta(decision, meta)
+  end
+
+  defp with_recorded_plan(snapshot, decision, meta, proceed) do
+    result =
+      if meta_value(meta, :suppress_plan_event) == true and not plan_revised?(decision),
+        do: {:ok, decision, meta, snapshot.run},
+        else: snapshot.plan_admission.(decision, meta)
+
+    case result do
+      {:ok, accepted, accepted_meta, live_run} -> proceed.(accepted, accepted_meta, live_run)
+      {:error, :replan_budget_exhausted} -> replan_budget_stop(decision, meta)
+      {:error, reason} -> AuthoringSession.inherit_result({:error, reason}, meta)
+    end
+  end
+
+  defp replan_budget_stop(decision, meta) do
+    %{
+      decision
+      | decision_type: :await_author,
+        plan_revision: nil,
+        summary: "当前重规划额度已用完，请确认下一方向。",
+        reason_codes: ["replan_budget_exhausted"],
+        narrative_source: %{}
+    }
+    |> terminal_next_step_result(:awaiting_author)
     |> AuthoringSession.inherit_result(meta)
   end
 
@@ -2999,49 +2967,103 @@ defmodule NovelApplication.AgentRunServer do
     {:ok, %{loop_decision: decision, loop_status: status}}
   end
 
-  defp maybe_emit_terminal_plan_revision(snapshot, %AgentNextStepDecision{} = decision, meta) do
-    if plan_revised?(decision) do
-      maybe_emit_agent_plan_drafted(snapshot, decision, meta)
-    else
-      :ok
-    end
-  end
-
-  defp attach_terminal_plan_meta({:ok, result}, %AgentNextStepDecision{} = decision, meta)
+  defp attach_terminal_plan_meta({:ok, result}, %AgentNextStepDecision{}, meta)
        when is_map(meta) do
     {:ok,
      result
      |> maybe_attach_plan_run_patch(meta)
-     |> maybe_attach_replan(decision)
      |> Map.merge(Map.take(meta, [:turn_result, :decision_trace, :stage_state]))
      |> AuthoringSession.inherit_result(meta)}
   end
 
   defp attach_terminal_plan_meta(result, _decision, _meta), do: result
 
-  defp maybe_emit_agent_plan_drafted(snapshot, decision, meta) do
-    if meta_value(meta, :suppress_plan_event) == true do
-      :ok
+  # Only the current owner commits an accepted revision, before any revised action.
+  defp record_plan_decision(state, decision, meta) do
+    event_decision = decision |> decorate_plan_decision(meta) |> then(&steer_revision(state, &1))
+
+    if plan_revised?(event_decision) do
+      commit_plan_revision(state, decision, event_decision, meta)
     else
-      emit_agent_plan_drafted(snapshot, decision, meta)
+      proposed = apply_plan_navigation(state, meta)
+      next = emit_plan_event(state, proposed, event_decision)
+      {:reply, {:ok, decision, meta, proposed.run}, next}
     end
   end
 
-  defp emit_agent_plan_drafted(snapshot, decision, meta) do
-    snapshot = apply_plan_navigation(snapshot, meta)
-    summary = meta_value(meta, :summary) || decision.summary
-    reason_codes = meta_value(meta, :reason_codes) || decision.reason_codes
+  defp decorate_plan_decision(decision, meta) do
+    %{
+      decision
+      | summary: meta_value(meta, :summary) || decision.summary,
+        reason_codes: meta_value(meta, :reason_codes) || decision.reason_codes,
+        confidence: meta_value(meta, :confidence) || decision.confidence
+    }
+    |> maybe_put_decision_narrative_source(meta_value(meta, :author_narrative_source))
+  end
 
-    decision =
+  defp commit_plan_revision(state, decision, event_decision, meta) do
+    with false <- revision_committed?(state, decision),
+         {:ok, run} <- AgentRunBudget.consume_replan(state.run) do
+      persist_plan_revision(state, run, decision, event_decision, meta)
+    else
+      true -> {:reply, {:error, :replan_already_committed}, state}
+      {:error, _} = error -> {:reply, error, state}
+    end
+  end
+
+  defp revision_committed?(state, decision) do
+    Enum.any?(
+      state.events,
+      &(&1.event_type == :plan_revised and
+          &1.step_ref == state.run.current_step_ref and decision.decision_id in &1.refs)
+    )
+  end
+
+  defp persist_plan_revision(state, run, decision, event_decision, meta) do
+    version = run.plan_version + 1
+
+    event_decision = %{
+      event_decision
+      | plan_revision: Map.put(event_decision.plan_revision, :plan_version, version)
+    }
+
+    meta = versioned_plan_meta(state, meta, version)
+
+    next =
       %{
-        decision
-        | summary: summary,
-          reason_codes: reason_codes,
-          confidence: meta_value(meta, :confidence) || decision.confidence
+        state
+        | run: %{
+            run
+            | plan_version: version,
+              interrupt_state: %{status: :none, requested_at: nil}
+          },
+          defer_delivery: true
       }
-      |> maybe_put_decision_narrative_source(meta_value(meta, :author_narrative_source))
+      |> apply_plan_navigation(meta)
+      |> AuthoringSession.execution_snapshot(meta)
+      |> then(&emit_plan_event(&1, &1, event_decision))
 
-    emit_agent_plan_drafted(snapshot, decision)
+    case commit_units(next, []) do
+      {:ok, committed} ->
+        accepted = %{
+          decision
+          | plan_revision: event_decision.plan_revision,
+            evaluation_of_last: event_decision.evaluation_of_last
+        }
+
+        {:reply, {:ok, accepted, meta, committed.run}, publish_committed_events(state, committed)}
+
+      {:error, _} ->
+        {:reply, {:error, :replan_admission_persistence_failed}, state}
+    end
+  end
+
+  defp versioned_plan_meta(state, meta, version) do
+    plan = plan_event_run(state, meta).plan
+
+    if is_map(plan),
+      do: Map.put(meta, :agent_plan, plan |> Map.delete("version") |> Map.put(:version, version)),
+      else: meta
   end
 
   defp plan_event_run(%{run: %AgentRun{} = run}, meta) do
@@ -3067,30 +3089,24 @@ defmodule NovelApplication.AgentRunServer do
   defp maybe_put_decision_narrative_source(%AgentNextStepDecision{} = decision, _source),
     do: decision
 
-  defp emit_agent_plan_drafted(
-         %{stage_sink: stage_sink, run: %AgentRun{} = run, stage_state: stage_state},
-         %AgentNextStepDecision{} = decision
-       )
-       when is_function(stage_sink, 1) do
+  defp emit_plan_event(state, %{run: run, stage_state: stage_state}, decision) do
     event_type = plan_event_type(decision)
 
-    stage_sink.(%{
-      event_type: event_type,
-      visibility: reasoning_visibility(decision),
-      summary: decision.summary,
-      reason_codes: [plan_event_reason_code(event_type) | decision.reason_codes],
-      refs: [decision.decision_id],
-      payload:
-        reasoning_payload(
-          run,
-          decision,
-          event_type,
-          AgenticNextStepPlanner.plan_cursor(stage_state)
-        )
-    })
+    emit(
+      state,
+      event_type,
+      reasoning_visibility(decision),
+      decision.summary,
+      [plan_event_reason_code(event_type) | decision.reason_codes],
+      [decision.decision_id],
+      reasoning_payload(
+        run,
+        decision,
+        event_type,
+        AgenticNextStepPlanner.plan_cursor(stage_state)
+      )
+    )
   end
-
-  defp emit_agent_plan_drafted(_snapshot, _decision), do: :ok
 
   defp plan_event_type(%AgentNextStepDecision{} = decision) do
     if plan_revised?(decision), do: :plan_revised, else: :plan_drafted
@@ -3261,8 +3277,7 @@ defmodule NovelApplication.AgentRunServer do
     {:ok,
      result
      |> Map.put_new(:loop_decision, decision)
-     |> maybe_attach_plan_run_patch(meta)
-     |> maybe_attach_replan(decision)}
+     |> maybe_attach_plan_run_patch(meta)}
   end
 
   defp attach_loop_decision(other, _decision, _meta), do: other
@@ -3289,18 +3304,18 @@ defmodule NovelApplication.AgentRunServer do
     }
   end
 
-  defp complete_for_pending_artifact_budget(
+  defp stop_for_pending_artifact_budget(
          %AgentRun{} = run,
          sequence,
          %AgentNextStepDecision{} = proposed_decision
        ) do
     {:ok, decision} =
       AgentNextStepDecision.new(%{
-        decision_id: "and_#{run.run_id}_#{sequence}_candidate_budget_goal_satisfied",
+        decision_id: "and_#{run.run_id}_#{sequence}_candidate_budget_await_author",
         run_ref: run.run_id,
         sequence: sequence,
-        decision_type: :goal_satisfied,
-        summary: "已生成待采纳候选，候选预算已达上限，停止追加候选。",
+        decision_type: :await_author,
+        summary: "待采纳候选已达上限，请先处理已有候选，再决定是否继续。",
         target_tool_ref: proposed_decision.target_tool_ref,
         write_intent: :none,
         risk_hint: proposed_decision.risk_hint,
@@ -3319,29 +3334,9 @@ defmodule NovelApplication.AgentRunServer do
     {:ok,
      %{
        loop_decision: decision,
-       loop_status: :completed
+       loop_status: :awaiting_author
      }}
   end
-
-  defp maybe_attach_replan(result, %AgentNextStepDecision{} = decision) do
-    if plan_revised?(decision) do
-      result
-      |> Map.update(:replan_count, 1, &(&1 + 1))
-      |> Map.update(:run_patch, replan_run_patch(decision), fn patch ->
-        Map.merge(patch || %{}, replan_run_patch(decision))
-      end)
-    else
-      result
-    end
-  end
-
-  defp replan_run_patch(%AgentNextStepDecision{
-         plan_revision: %{plan_version: version}
-       })
-       when is_integer(version) and version > 0,
-       do: %{plan_version: version}
-
-  defp replan_run_patch(_decision), do: %{}
 
   defp step_snapshot(state, server, run_for_step) do
     %{
@@ -3354,6 +3349,9 @@ defmodule NovelApplication.AgentRunServer do
       execution_admission: fn decision, meta ->
         GenServer.call(server, {:admit_execution_unit, run_for_step, decision, meta}, :infinity)
       end,
+      plan_admission: fn decision, meta ->
+        GenServer.call(server, {:record_plan_decision, run_for_step, decision, meta}, :infinity)
+      end,
       stage_sink: fn attrs ->
         send(server, {:agent_stage_event, attrs})
         :ok
@@ -3364,8 +3362,6 @@ defmodule NovelApplication.AgentRunServer do
   @stage_event_types [
     :goal_understood,
     :judgment_decided,
-    :plan_drafted,
-    :plan_revised,
     :exploration_observed,
     :evaluation_made,
     :mission_derived,

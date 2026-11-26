@@ -16,6 +16,7 @@ defmodule NovelApplication.AgentRunFlows.JudgmentPlan do
   alias NovelApplication.AgenticPlanDraftPlanner
   alias NovelApplication.AgentObservationAssembler
 
+  alias NovelApplication.AgentRunBudget
   alias NovelApplication.AgentRunFlows.{AuthoringSession, StepTracePersistence}
   alias NovelApplication.AgentRunFlows.ExplorationStep
   alias NovelApplication.AgentRunFlows.TurnBinding
@@ -154,7 +155,7 @@ defmodule NovelApplication.AgentRunFlows.JudgmentPlan do
   # 自己的计划（D 系机制以真计划形态复活，plan_revised 照发、replans 计数）；
   # 修订预算耗尽则停等作者。
   defp maybe_replan_exhausted_plan(run, sequence, snapshot, spec) do
-    if replan_available?(run) do
+    if AgentRunBudget.replan_available?(run) do
       author_input = TurnInteractionService.author_input(Map.get(spec, :author_input), run)
 
       with {:ok, revised_plan, revision_meta} <-
@@ -197,19 +198,6 @@ defmodule NovelApplication.AgentRunFlows.JudgmentPlan do
       mechanical_await_author_decision(run, sequence, snapshot, meta)
     end
   end
-
-  defp replan_available?(run) do
-    budget_value(run.consumed_budget, :replans, 0) < budget_value(run.budget, :max_replans, 0)
-  end
-
-  defp budget_value(map, key, default) when is_map(map) do
-    case map_get(map, key) do
-      value when is_integer(value) and value >= 0 -> value
-      _ -> default
-    end
-  end
-
-  defp budget_value(_map, _key, default), do: default
 
   defp plan_cursor(snapshot) when is_map(snapshot) do
     snapshot

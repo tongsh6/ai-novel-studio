@@ -11,6 +11,7 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
   alias NovelApplication.AgenticNextStepPlanner
   alias NovelApplication.AgenticPlanDraftPlanner
   alias NovelApplication.AgentObservationAssembler
+  alias NovelApplication.AgentRunBudget
   alias NovelApplication.AgentRunFlows.{AuthoringSession, ExplorationStep, TurnBinding}
   alias NovelApplication.AuthorVisible.Presenter
   alias NovelApplication.ChapterMissionService
@@ -240,7 +241,7 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
   # 只是同两步重排、坐标不变——纯伪修订）；改为判断②独立短调用（探针裁决形态）：
   # 观察 + 续行——continue（按 guidance 重试当前步）｜ await_author（停等作者）。
   defp maybe_replan_deviation(run, sequence, snapshot, spec, deviation) do
-    if replan_available?(run) do
+    if AgentRunBudget.replan_available?(run) do
       continuation_judgment(run, sequence, snapshot, spec, deviation, :retry_current)
     else
       mechanical_await_author_decision(run, sequence, snapshot)
@@ -250,7 +251,7 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
   # 计划耗尽而正文未产出（D6 语义判断②形态）：continue = 机械追加 prose 步
   # （耗尽未产出时缺的必然是产出步——机械判据成立），await = 停等作者。
   defp maybe_replan_exhausted_plan(run, sequence, snapshot, spec) do
-    if replan_available?(run) do
+    if AgentRunBudget.replan_available?(run) do
       deviation = %{
         signal: "plan_exhausted",
         ref: "plan_exhausted_v#{run.plan_version}",
@@ -720,20 +721,6 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
     do: Enum.map(observations, & &1.observation_id)
 
   defp observation_refs(_observations), do: []
-
-  defp replan_available?(run) do
-    consumed = budget_value(run.consumed_budget, :replans, 0)
-    max = budget_value(run.budget, :max_replans, 0)
-
-    consumed < max
-  end
-
-  defp budget_value(map, key, default) when is_map(map) do
-    case map_get(map, key) do
-      value when is_integer(value) and value >= 0 -> value
-      _ -> default
-    end
-  end
 
   defp meta_reason_codes(meta), do: meta |> map_get(:reason_codes) |> string_list()
 

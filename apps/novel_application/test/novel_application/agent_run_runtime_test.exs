@@ -1441,7 +1441,7 @@ defmodule NovelApplication.AgentRunRuntimeTest do
     assert run.status == :awaiting_author
   end
 
-  test "pending artifact budget completes run before executing an extra candidate step" do
+  test "pending artifact budget waits for author before executing an extra candidate step" do
     parent = self()
     run_id = unique_run_id()
 
@@ -1464,7 +1464,13 @@ defmodule NovelApplication.AgentRunRuntimeTest do
     planner = fn run, sequence, _snapshot ->
       step_fun = if sequence == 1, do: first_step, else: second_step
 
-      {:execute, step_fun, test_execute_decision(run, sequence), %{provider_call_count: 0}}
+      decision = %{
+        test_execute_decision(run, sequence)
+        | target_tool_ref: "character_design",
+          write_intent: :tentative
+      }
+
+      {:execute, step_fun, decision, %{provider_call_count: 0}}
     end
 
     attrs =
@@ -1497,14 +1503,15 @@ defmodule NovelApplication.AgentRunRuntimeTest do
     assert_receive {:agent_event_full, :evaluation_made, backstop_event}, 500
     assert "candidate_budget_exhausted" in backstop_event.reason_codes
     assert "model_requested_extra_candidate" in backstop_event.reason_codes
-    assert backstop_event.payload.loop_decision_type == :goal_satisfied
+    assert backstop_event.payload.loop_decision_type == :await_author
 
-    assert_receive {:agent_event_full, :run_completed, completed_event}, 500
-    assert "goal_satisfied" in completed_event.reason_codes
+    assert_receive {:agent_event_full, :awaiting_author, waiting_event}, 500
+    assert "candidate_budget_exhausted" in waiting_event.reason_codes
+    refute_receive {:agent_event_full, :run_completed, _}, 30
     refute_receive {:step_started, 2}, 80
 
     assert {:ok, %{run: run}} = AgentRunService.state(run_id)
-    assert run.status == :completed
+    assert run.status == :awaiting_author
     assert run.phase == :stopped
     assert run.completed_step_refs == ["step_1"]
     assert run.pending_artifact_refs == ["as_first_candidate"]
