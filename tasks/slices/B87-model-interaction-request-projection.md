@@ -7088,3 +7088,95 @@ MIX_ENV=test mix run --no-start 实际读取 Gateway.registered_providers、Appl
 证据根 artifacts/slice-verify/b87-r08-cross-audit-coverage-10-20261127/：baseline-head.txt SHA256 b6f5141da37dc3a752f070f9658b9dc0dd34779a65a54394367e51ca1e0f257a；role-value-binding-readback.json 3c73608f73113afac88c3a2487c56f8045cf983a9386b5ed16651277824caa11、.log e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855；backend-reverse-regression.log 38aa1d41f2162cbe1b06d96c2d9b1f0bf2ea456d92d07fcec0ecfa8203276527；backend-path-readback.json b1a99334fa66958aea5a1aa70ab53f0752b3e8829c0a68fb29b71af6f10315eb（52原路径、31反向、原SHA/public defs/静态引用、前批索引hash、原剩余路径为空，非语义裁决全集）。实际探针命令保留在本轮执行记录，fixture纯值与结果原样保留。原B87/原任务为唯一裁决入口。
 
 **接续裁决：** 原90 backend主要路径逐项责任处置90/90（§73 1–38、§74 39–90），累计57反向主要责任/引用索引（非反向全集）。下一批直接原19 frontend/2 Rust逐路径确认现役生产/消费/状态/权限，补真正其它反向入口，继续原270任务、235 manifest、461 test definitions/188 fixtures/269 drivers的实际义务与证据身份。原254来源级不代每有效条款；未归属尚非0，未确定完整义务分母，不报CP0/CP1百分比、不提前收口。CT31与world subtype共根因归原B29/R08，不为个例新增规则；R08 doing/NOT PASS、历史9/12、CP0/CP1未签、CP2前不实施，R18/19待原前置。
+
+## 75. 原前端/Rust路径责任对账与消息身份反向实证（2026-11-27）
+
+基线 156b9997ad9ca0698dd36ed38c1b7e8f700eaee1，clean/ahead73。承§74，按原19 frontend与2 Rust逐路径复核主要生产/消费、权限、状态、恢复及原设计责任，复用§56–61/68–74的实证；追加24个真实反向入口的主要责任及引用候选。原102 frontend生产源SHA全部与初始清单一致，原Rust两文件SHA与§56记录一致。不把原候选主路径责任对账称为所有具体义务/实际分支/动态调用闭合。原§43.3退出条件不变。无应用/原测试/作者数据修改。
+
+### 75.1 UI09：持久消息身份在恢复、合并及渲染之间丢失
+
+独立判据来自ADR0027 D1/D2、ADR0035会话真源、AU03/AU10及UI46现作者视图：同一真实持久记录的更新不形成第二条消息；不同真实记录不因文字相同合并；同一个turn的多个合法版本不能用turn_id或文字猜测为同一记录。UI临时消息与实际已提交记录的接管须有真实source/submission关系，不能仅按文字去重，也不能重新制造独立消息身份账。
+
+实际producer：
+- InteractionLifecycle.entry :272–299、identity :301–310 使用work/session/turn/role/result_version生成稳定Interaction.id；assistant result_version为goal_version（默认1），user为submission_id或turn_ref；call(:result) :42–73通过id on_conflict replace content/updated_at。即同id允许更新内容、同turn不同版本可有不同id。不是声称每次实际运行都产生这种组合。
+- WorkSessionService.interaction_dto :328–347真实返回id、session_id、turn_id、role、text、submission_id、agent_run_id、turn_result及inserted_at；frontend sessions.ts:18–30类型已声明id/session_id，transcriptToMessages :328+却不保留两字段，ChatMessageFromTranscript:101–109也无持久Interaction.id。
+- sessions.ts.mergeResumedTranscript :348+对assistant按turn_id和text共同匹配；对user优先真实clientMessageId（保留原B31正证）。WorkspaceChat :2095–2096重连恢复实际消费；:3560+更早页使用role:turn/client id:text的key。现messageRenderKey.ts仅role:clientId/turnId/result.turn_id/index，不使用真实持久消息身份，WorkspaceChat:5067实际渲染消费；agentRunAnchoring.upsertAssistantTurnResultMessage :198–237按turn_result.turn_id查最后一条替换。
+- 原sessions.test.ts:359–370明确保护同turn等待消息和最后回复同时存在的合法场景；原WorkspaceChat.renderStability.test.ts保护late binding不改变render key。两项独立正确目的都应保留，不能简单按turn_id全局去重，也不应为了保留文字差异把同id复制成两条。
+
+本次Vite SSR本地module loader，真实transcriptToMessages、mergeResumedTranscript、messageRenderKey与upsertAssistantTurnResultMessage，使用合成的、符合当前DTO形状的持久identity；无外部网络、真实DB、React页面挂载或实模。实际结果：
+
+| 输入（同work/session） | 独立预期 | 实际消息数 / unique render keys | 裁决 |
+|---|---|---|---|
+| exact_replay 同持久id同文本 | 1 | 1 / 1 | 正控制 |
+| same_persisted_identity_updated 同id内容替换 | 1 | 2 / 1 | 同真实身份被当成两条，渲染key碰撞 |
+| distinct_persisted_versions_same_text 两个不同持久id同turn同文本 | 2 | 1 / 1 | 不同记录被文字等同吞掉 |
+| distinct_persisted_versions_different_text 两个不同持久id同turn异文本 | 2 | 2 / 1 | 保留两条正确，渲染身份冲突 |
+| distinct_turns_same_text 不同turn同文本 | 2 | 2 / 2 | 正控制 |
+
+live upsert另外保留两个不同文本的同turn记录后，用同turn的合成新result替换最后一条；此为当前函数选择依据的实证，不证明该合成result在真实生产一定应更新哪个持久版本。**已证实际函数丢失DTO真实身份及受控恢复、渲染key差异；尚未动态证明真实Tauri出现重复/丢失/错误重绘。** 原§56.6关于同id异文本的疑点由本节细化，既不是“按turn_id去重”也不是“文字去重”。归ADR0027/ADR0035、B81会话读侧、AU03/AU10、B31/DS03与R08现接口，CP2在已有Interaction/result/submission来源上核合法乐观显示、真实ACK与broadcast、版本更新/重连/分页/回放；不另造前端消息ID体系或为本个例新增业务任务。保留§59持久panel result碰撞是另一producer问题，不能靠UI去重修正已丢失的持久事实。
+
+另两处限定静态风险（不列为真实页面事故）：WorkspaceChat.restoreActiveSessionView :3529–3555在await resumeWorkspace后没有核当前work connection token或visible session（相邻openHistoryTurn :3472+和reconcileTranscript :2086+已有部分正确guard），迟到结果可能覆盖后来作者选择；openHistoryTurn仅查work token与目标响应，连续选择不同历史来源的请求顺序仍需核。归AU03/AU10/DS03/B81现视图owner，动态双work/连续历史选择未本轮实测，不另立加载机制。
+
+### 75.2 原19前端候选逐路径责任
+
+原序号与初始implementation-lexical-inventory.json一致，以下省略frontend/src。§56.6已经明确逐文件锚点，本轮以实际producer/consumer及后续原证据补其主要职责、有效/未实施/部分/反例，非6012行等大文件全部分支验收。
+
+| 原序号/文件 | 现真实入口/消费、原权威 | 证据处置及剩余 |
+|---|---|---|
+| 1 components/StructurePanel.tsx | :443–496使命、:738–786场/卷只读、:809/1042/1074/1847+档案动作，真实sendAuthorAction→Channel；UI43/ADR0024 S8–9/AU08/12–14/WR01b/c | §58–60、§65/67真实面板receipt、使命旧授权、读刷新；保留缺材料不渲染/合法机械操作，不以局部then回调当效果已提交，实际跨版本/刷新/故障与UI继续 |
+| 2 components/WorkspaceChat.tsx | :1645–1719结果更新、:1854/1901/2023–2084连接、:2095/2110恢复/outbox、:2540–2690输入、:2880+动作、:3472–3610历史、:5067渲染；ADR0024/27/35/36、UI46/B71/B81/B91 | §56–61真实UI函数/Channel反例、§71源对账、§75.1新身份及静态迟到风险；实际多窗口/真实Tauri、全部回执/接管/状态分支未全验，不能以text或缓存授权 |
+| 3 generated/author_visible/displayNames.ts | 真实display_names.json→双端codegen→authorVisible/copy，author_visible SSOT/ADR0014/UI47 | §64/69生成一致性，保留静态字典与模型原字节分责，所有实际fallback/作者安全消费继续 |
+| 4 generated/foundation/agent_run_state.ts | 现JSON required run_id/run_mode/status/phase，runtime_live optional→agentRunStateWire、ACK、WS；DS03 | §56 UI01/02受控降权及实际consumer差异；生产state合法性/真实授权分证，不能靠schema通过取得live |
+| 5 generated/foundation/author_action_result.ts | required received/action_status、真实refs/child/runtime可选→socket/readAuthorActionReceipt；VS00L§16.10/B71 | §56/59/61实际受理、无run合法动作与回执反例；缺必要身份不授结果资格，未知额外字段不机械拒绝 |
+| 6 generated/foundation/turn_result_v3.ts | actual JSON→schemas.ts/turnResultWire→历史/实时result/候选；ADR0015后继、B45 | §56/57/59/61/70/75.1，告警透传合法开放形状不代最小可交付事实，嵌套/action/trace及同源身份继续 |
+| 7 generated/foundation/user_message_submission.ts | closed实际schema→socket/Rust保存/回传；ADR0027/B31/B91 | §56 UI05 expected_goal_version丢失正反例，保留真实作者原文及会话隔离，真实首次未达+目标变化后的重传/完整问题回复仍验 |
+| 8 lib/agentRunAnchoring.ts | :137+真实parent/ACK绑定、:198+upsert、:342–407合并及live authority；UI46/DS03/AU10 | §56 UI01/03、§75.1 actual upsert source选择，保留terminal不被non-terminal复活；实际版本/不同run/交付接管与恢复坞继续 |
+| 9 lib/agentRunInputRouting.ts | :77–272 isSteerable及input presentation、明确问题/作者focus；WorkspaceChat；B31/DS03/UI46 | §56真实历史/unknown仍steer反例，保留明确选择/正常live正证，真实后端版本及授权复验 |
+| 10 lib/agentRunStateWire.ts | parse/validate/降权；socket/ACK，DS03/B45 | §56/70本模块正确部分及broadcast绕过路径，不能仅在接收某一路核权限，真实state/恢复继续 |
+| 11 lib/agentRunTimeline.ts | :19/60–114 event merge/source、:311–422 reasoning/prose，WorkspaceChat真实活动；ADR0036/B91 | §56 UI06及原B91实际页面重复，两个调用不按文本合并，完整event顺序/同源交付/取消和真实页面继续 |
+| 12 lib/authorActionReceipt.ts | envelope/scope/run/source/result实际校验；authorActionSubmission/socket；VS00L§16.10 | §56 UI02/03合法/错误identity，§61实际receipt正证；广播/ACK需同源资格但合法无本地inflight消费者保留 |
+| 13 lib/authorActionSubmission.ts | 实际异步owner/current scope、settle/deliver；WorkspaceChat；UI46§9.8 | §56/61真实局部正反例，受理/完成/失败不可互代，迟到与普通无run动作继续 |
+| 14 lib/candidateSelection.ts | findCandidateAvailableAction→WorkspaceChat:358/398及toAuthorActionPayload；ADR0024/VS05 | §56 UI04 OR/singleton错配，正常真实producer kind/refs正证保留，待确认旧猜配分支实际合法consumer；不增加猜测规则 |
+| 15 lib/copy.ts | 展示/动作/系统文案分层，实际WorkspaceChat/StructurePanel/Reading/角色prompt；UI47/AuthorVisible | §56/69/71职责，原B87输出必须模型字节同源，系统文案可由app真实状态生成，不以字典代语义；未逐1405行所有实际文案裁决 |
+| 16 lib/sessions.ts | actual HTTP resume/show/transcript/replay/activity、:328+历史转换及:348+合并；WorkSessionService→WorkspaceChat；AU03/B81 | §56及§75.1身份实证，保留合法同turn多版本、顺序和原client submission，实际分页/迟到/对齐与UI继续 |
+| 17 lib/socket.ts | :1–295 outbox/submit/retransmit、:342 state/:426–448 ACK/broadcast/:600+读端口；Rust或browser、Channel | §56/57–61原始传输/跨session/目标版本证据，保留immutable submission，真实全部事件、重连及状态继续 |
+| 18 lib/volumeBlueprintView.ts | 实际TOC/蓝图只读展示→StructurePanel；UI43/VS00J I-VOL-8/B11A | §56/58/65/68保留无内容不伪造、无采纳权限的view；真实TOC作用域、版本/场计划与UI仍核 |
+| 19 lib/workbenchActions.ts | find/filter真实目标与当前pending/behavior、toAuthorActionPayload携带真实refs、factInventoryAuthorPayload；WorkspaceChat/StructurePanel；VS05/ADR0024 | §52/56/60/61/70，真实动作范围与UI可见≠服务端授权；缺target明确拒绝正证、各disabled/stale/proposal/跨版本仍核 |
+
+### 75.3 原2 Rust文件与真实桌面边界
+
+main.rs全6行Windows release subsystem及app_lib::run，SHA e5dfab54c7a9843285d54ff5a783c00813cd3f28d1bb2f6982aa348697cbb1c4不变，无独立作者/模型业务合同。lib.rs 1749行SHA a81b2c64efe697186cd58d297067de67fd182d30a0ba93b3e9235be747522639不变；§56已核scope/outbox/配置/secret/sidecar部分，本轮实际复核以下职责并跑全部原lib测试（23/23）。
+
+| 真实入口 | 当前机制及原义务/结论 |
+|---|---|
+| :117–164/:164–254/:274–344 preferences/config profile与context window | B85/desktop §6.1，单进程PREFERENCES_LOCK保护RMW、保留未知嵌套字段、拒symlink/非法根/readonly、独占临时文件+sync_all+rename，真实23测试含并发writer/profile隔离/失败保旧字节/权限/冲突temp正证。源明确不是跨进程锁或与provider-secrets.json的事务，不声称全局原子；B85 doing/真实release外验待，不变R08前置 |
+| :345–459 outbox | work/session/turn目录、进程内OUTBOX_LOCK、同id JSON除delivery_status/rejection_reason逐字段相等、fsync/rename、list/remove；B31/ADR0027。原字节/幂等/拒改文本/作用域真实原test，§56 UI05版本先被TS投影丢失非Rust重解释，复用当前保真owner；跨进程/实际重启/原版本和真实Tauri未验，不加第二outbox |
+| :460–591/:625–846 偏好/昵称/provider secret | 真实Tauri commands与TS works/assistantDisplayName/modelProvider，SU01/SU03/B85。local_file按既有作者批准，auth method隔离/Unix 0600测试通过。实际set_model_provider_settings :521+先写/删secret后写preferences；secret read/modify/write :761–800无与preferences同锁/事务且直接write后chmod，属于静态失败/竞争窗口；TS saveAndApply先持久再HTTP configure。未注入文件故障、并发或读取真实密钥，不称实际丢密钥/暴露。归原SU01/桌面安全配置owner，核当前产品要求与实际消费者，非B87扩建凭据系统前置 |
+| :862–1106/:1690–1749 sidecar | profile数据目录、version install marker/staging、release spawn、固定4658、TCP ready/15s、Unix组TERM→2s→KILL/wait，debug由dev.sh启动；14真实invoke注册，setup/exit。SU04/B65/B66/B88/B85；marker/port readiness原tests正证（TCP可连不证明监听者身份/迁移完成，非真实release），B65 release Origin采集blocked、B88 configurable port todo，原启动/退出、跨平台/真实release独立，不据静态推断真实错连或孤儿进程；不更改实际资源/配置/作者数据 |
+
+### 75.4 额外24前端反向路径的主要责任
+
+本轮反向完整路径、原SHA/export和静态引用候选见surface-path-readback.json；与原19不重复，全部位于原102生产源内。实际主要入口与既有证据归属如下，未逐所有动态消费者，非最终反向分母：
+
+| 路径（省略frontend/src） | 真实主要消费/原权威及处置 |
+|---|---|
+| lib/messageRenderKey.ts | WorkspaceChat:5067，AU10真实稳定key；§75.1实际identity碰撞，原late binding正证保持 |
+| lib/workspaceRuntimeState.ts | deriveWorkspaceRuntimeState:131把connection/work/session/adoption/reading/task派生展示；WorkspaceChat/ReadingMode，UI46/DS03；不是服务端权威，不另造状态账，§56–61具体授权与刷新 |
+| lib/candidateActionGroups.ts、lib/factInventoryProposal.ts、components/UICards.tsx | 真实candidate group/original vs revision、proposal action payload与失效撤回、卡只展示；WorkspaceChat/StructurePanel/WorkSessionService，ADR0024/VS05/VS00G；§52/53/56/59–61实际候选、source与receipt，合法分组保留，完整proposal身份/真实UI待 |
+| lib/traceSummaryView.ts、lib/transcriptCompactionView.ts | 真实Why显示及checkpoint事件（author-visible、sequence/id去重、source与history target），WorkspaceChat，VS06/ADR0035/UI46；§57/58/62/66/71，真实回放部分/脱敏/旧来源可达性继续，不从事件数量猜历史事实 |
+| lib/turnResultWire.ts、lib/schemas.ts、lib/authorVisible.ts | parseIncomingTurnResult告警透传、v3组合schema、字典投影；实际socket/sessions/ACK/UI，B45/ADR0014/15；§56/69/70/75.1，保留开放字段和原话，不用透传授身份 |
+| lib/readingProjectionQuery.ts、components/ReadingMode.tsx | 实际queryFn :11+按work key getToc→所有chapter content、AbortSignal检查、accepted scene过滤；UI44/ADR0016/AU08/B80，§58/65/67，真实读/导出/刷新与scope仍核，非另建权威read model |
+| lib/archiveDetail.ts、lib/ledgerThreadsWire.ts、lib/scenePlanView.ts | 档案展示行/实际DTO parse失败抛错/场计划只读投影，StructurePanel，UI43/VS00F/B11C；§60/65/67/71，真实空/失败/同源资格及面板权限继续 |
+| lib/works.ts、lib/env.ts | 实际work HTTP、最后打开work、连接token+work guard、Tauri/browser环境和API/WS基址；SU02/B65/B88；§57–60/75.1，现scope正证与restore静态缺口；不把固定端口当已支持配置 |
+| lib/modelProvider.ts、lib/modelContextWindow.ts、lib/assistantDisplayName.ts、lib/desktopSidecar.ts、lib/providerHealth.ts、components/ModelContextWindowSettings.tsx | 实际invoke/HTTP configure/save/load、context窗口重启语义、昵称work scope、启动状态/health投影；SU01/03/04/B65/B85/B88；§56/69/71/75.3，真实配置读写/凭据/启动/真实release独立，未从局部单测扩大结论 |
+| components/MarkdownText.tsx | 真实Streamdown static/streaming、safeUrl、skipHtml及link/img安全显示，WorkspaceChat，ADR0036；§71源对账及本轮原tests，真实原字节/独立调用同源接管和Tauri视觉继续 |
+
+共24（1+1+3+2+3+2+3+2+6+1）。其它真实反向入口与具体字段/动态消费者继续，不以102源hash核验代其所有义务。原90后端主要处置与57后端反向保持§73–74。
+
+### 75.5 原验证资产与本轮可复核证据
+
+在当前干净基线运行原 frontend pnpm test：**58 files / 615 tests passed，0 failed**（Vitest 4.1.5）；Rust cargo test --offline --locked --lib：**23 passed，0 failed，0 filtered**（全部原lib测试）。不安装依赖、不修改原expected；§75.1新受控probe和原测试绿灯同时保留，不能以原测试覆盖率代缺失的独立判据。本轮未执行真实外部模型、真实Tauri窗口、所有验收driver或全量工程门禁。
+
+证据根 artifacts/slice-verify/b87-r08-cross-audit-coverage-11-20261127/：baseline-head.txt SHA256 bf2e3881da8c3273ee81c55a174780ec2d883548a1478023c6fdff0283640382；frontend-regression.log 1359b56540dec2652da809a5ab6ee80e1e1a6fb6bb1a48cf474b8101a0db0234；rust-regression.log d73cd88504120e9a0105f442ae537c2cfaa8929d0c2bcc522d4af90d84f3c972；transcript-identity-probe.mjs 147da03f29077da762b95480a9912bd0b241ac7d996ace6caf0a40de7b1d0604、.log cf89e7786487cd19c4544bc74cf4338f4b8021e93d92edfea6a5fcd5ab08e951、transcript-identity-results.json 748a3c5a2facc3a11e7d2a13280b145968dddfbb35d9caa00b714be535c072c4；surface-path-readback.json f31896a79b8923a13866c0d6e729882ae7ab106844af25f2650fd36fc35e6af6（原102源hash一致、原19+24反向与2 Rust原hash/commands，静态引用候选，非语义裁决全集）。原B87/原任务为唯一裁决入口。
+
+**接续裁决：** 原90后端、19前端、2Rust均已有主要路径逐项责任处置（§73–75），反向57后端/24前端仅已登记主要责任/引用候选，不代表完整动态集合。UI09真实持久身份投影丢失及合并/渲染反例，其他异步恢复/secret风险仅静态。下一批不再重读一轮主要来源或原候选路径，直接以原270任务/395CP、235 manifest声明、461 test definitions/188 fixtures/269 drivers的原始清单进入逐义务/实际证据资格对账，并补真正未归属的反向入口；已有明确反例和未实施原owner可形成审计裁决，不要求此阶段修完或全部产品场景重跑。原254来源级不代全部具体义务，原§43.3未归属尚未达到0，未冻结完整义务分母，不报CP0/1百分比、不提前收口。R08 doing/NOT PASS，历史9/12，CP0/CP1未签，CP2前不实施，R18/19待原前置。
