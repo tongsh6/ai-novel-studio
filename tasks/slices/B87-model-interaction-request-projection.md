@@ -6035,3 +6035,59 @@ AU09-work-direction-memory-recall T1–T6 的已拍板义务：WORK_DIRECTION �
 证据根 `artifacts/slice-verify/b87-r08-cross-audit-surface-06-20261127/`：baseline-head.txt SHA256 c853117a18209ceadfd3ad8ac8d6b6acf47ea530f254301571c686082d426bed；confirmation-boundary-probe-v2.exs 80d1d5e5dcf092f7bfc20b0fd0843dbd86ceb600477cceec3effa78877458b15、.log 94711d983ec722b6ffbfe9c31d1ee83c5c4e1a6172a65bcdcda56617e32dbd24、isolated-db/confirmation-boundary-results-v2.json 22ae6af583755c2e2c27a917a0e84d7ba0ec826b47b4f5e242295813aa62e828、confirmation-boundary-db-readback.json 1a3cfd8568e9d80ceea34cc89ba20c3a22b455b46bb13b8d64ea532943123575、isolated-db/confirmation-boundary-02-snapshot.sqlite3 a847bf37d122a3e53641382b6bd8b631dc33b1f861df16edc38b1a56bad92593；direction-receipt-probe-v2.exs d0d48425204b2235c0fe620d4c61f18066feb84f65c37f868d9610208bcb1fc9、.log 181b899defc3033900525f3b9936248f8d84914c001f3f7ab4d436b86e9597de、isolated-db/direction-receipt-results-v2.json e6c2d93937706dd5ff2f84c07e67fadf5eccd2ca9acc45dbb58113a0e5c6642d、direction-receipt-db-readback.json feac0e2b9e7ef3c5653a52b3416fc3701135b47530d7bcf6140186db7922beaa、isolated-db/direction-receipt-02-snapshot.sqlite3 370cd343bce4601eab574902cf90ba2bcd5b857f1bf6cee9dfb3efe85f119af5；confirmation-budget-regression.log cf12f390d3d7ff01298971894a04f3af78a4329b6cabaf17372db1df4911177c。
 
 **接续裁决：** AC01 已证实际采纳确认相反终态与过期授权消费；CA09 真实新写 payload-only 语义错配回执；CA10/RP09 方向故障恢复裁决与真实持久效果不同源，原记忆不重复正证保留。B71 非采纳与 B91 跨轮预算的现有正确机制/原余项保留。继续 §43.3 原全集未核义务及入口，优先实际 run-owned trace/回放各 profile、剩余前端/设计/任务和验证资产，不提前收口，不将孤立反例替代逐义务对账。R08 doing/NOT PASS、历史9/12、CP0/CP1 未签、CP2前不实施。
+
+## 62. AgentRun profile 结果与追踪提交边界交叉审查（2026-11-27）
+
+基线 `745dd3c19cc0dd7a091c5782f56676f4884e301c`，clean/ahead60。继续 §43.3 原全范围及 §55/57/58/59/61。独立预期依据 VS-00L §16.8（B81 后续结果 Interaction/DecisionTrace 与本步运行事实同次提交，发布在提交后）、§16.12、UA-01、ADR-0014/0017、VS-06、AU07、B59 CP1/CP2。B59 历史接线要求 trace 落库、故障不阻塞 run 的业务容忍须与后来批准的结果事实事务区别核定：不能为保证作者创作体验而谎称 trace 完整，也不能因结果失败删除已经真实发生的 Provider/tool 执行事实。以下为原 12 profile registry 的结果/追踪职责对账及真实一条执行链的正反例，不以 registry 盘点或本轮测试代签全 profile。
+
+### 62.1 RP10：真实角色设计运行中，step trace 和实际结果提交分离
+
+新隔离 SQLite（独立 path、实际迁移、真实 Work/ACTIVE Session/ACCEPTED Character），运行实际 DialoguePlanningService.run_spec_for_profile(:character_design_with_context) → AgentRunService.start_bounded → Server → CharacterDesignWithContext → TurnExecutionService → 真实 roster reader/CreativeProvider/Gateway/AdapterExecution → TraceWriter/StepTracePersistence → 真实 InteractionLifecycle/AgentRunLog/ProviderRunLog。Provider 使用现有 CaptureProvider 注册，按真实接口返回一个合法 native submit_tentative_artifact 候选，非外部模型、无网络；未注入 fake planner 或 fake business step。三组独立 work/session/run 同语义，一次真实机械读取角色阵容、一次实际受控创作调用。正常端口用 WorkspaceContext.trace_persister/InteractionLifecycle.call，两个负例分别仅在**现有真实端口**拒绝 writer step trace 写入或 candidate result 登记，原应用和测试不改。捕获实际端口调用顺序，逐 turn 读取现 TraceReplayService.fetch_turn_report，并核 ProviderRunLog 物理事实与实际持久事件。
+
+| 隔离用例 | roster step | writer step | 实际运行结局 |
+|---|---|---|---|
+| normal | Interaction1/Trace1，replay complete | Interaction1（1 pending candidate）/Trace1，replay complete | completed，真实 artifact_created、goal_satisfied |
+| trace_error | 同正常 | trace port 返回 error；仍 Interaction1（1 pending）且引用不存在的 trace_ref，trace0，replay trace_not_found | completed，真实 artifact_created、goal_satisfied |
+| result_error | 同正常 | trace port 已 :ok；candidate result port 返回 error；**Interaction0/Trace1，replay complete/missing=[]** | failed（interaction_persistence_failed），无 artifact_created；另真实失败 TurnResult，phase failed/status failed_recoverable，trace0 |
+
+三组实际 provider count=1、consumed=1/reserved=0、作品 Mutation=0。失败结果正常保留物理执行/预算，实际成功候选未发布/未写入这一正证不能被本轮回放反例抹去。没有声称外部实模创作质量通过或模拟实际磁盘损坏；这是明确既有端口返回错误的受控实际运行链。WAL-aware mode=ro backup → immutable 独立回读核每组实际 run/ProviderRun、每个 scope 的结果/追踪数量/具体引用。result_error 的 `source-profile-result_error:agent:2` 实际无任何 assistant result row，但 ReplayReport 六问的 turn_result_surface=answered，原文 “TurnResult ref source-profile-result_error:agent:2 was emitted with the trace summary.”（真实结果缺席），missing_trace_refs=[]。这是 §57 RP02 受控缺证回放的**实际生产者可达路径**，不是重复构造假 DecisionTrace；同时 trace_error 的真实持久成功候选有 trace_ref 但无 trace，Why 查询缺证。其余真实早期已提交 roster 仍完整，不应回滚已完成前缀。
+
+实际责任：
+- CharacterDesignWithContext.do_execute_tool_step :309–355 先取得 TurnExecutionService 的 turn_result/trace/transcript，调用 StepTracePersistence.persist，再返回 step result（未携带 decision_trace）。
+- StepTracePersistence.persist :30–43 → DialogueGateway.persist_turn_trace :18–58 → WorkspaceContext.trace_persister :92–100 单独 TraceRepository.insert。Gateway 将返回 error 记录开发者日志后仍返回 :ok；B59 CP1 历史明确“失败不阻塞 run”，不是本轮新发现该函数字面设计。它已落地 step 持久读取，正常正例明确通过；后续获批 VS-00L 结果同次提交未迁全，故责任冲突必须先在 CP2 设计裁决。现 trace_to_attrs :78–98 持久结构化字段，不能将完整真实执行记录等同成功交付。
+- 当前 AgentRunServer.handle_step_result :1180–1203 只从 result[:decision_trace] 交给 commit_result；:1312–1368 在 AgentRunLog.transaction 内持久 result/trace、状态归并、派生交付、step/events/private/durable checkpoint；InteractionLifecycle.call(:result) :42–73 已有同事务 persist_decision_trace。正常 result 没有 trace 参数时不会替早写 trace 建立交付绑定，受控 result_error 则调用 settle_commit_failed :1563+ 留真实失败。已存在事务边界，**不能因 RP10 新建第二个 result coordinator 或把所有 Provider/tool 调用放进事务**。
+- ReplayService 按引用存在及事件形状裁决 complete（§57 RP02），TraceReplayService 读取 persisted trace 与历史而未核实际 result 交付，因此真实 early trace 中的 planned/assembled result 被当已交付。不能简单删除未交付 trace（真实执行证据仍有价值）、不能把所有 trace 写失败都当作者创作失败（先核已批准降级与实际消费者）；应区分发生的执行事实与成功交付的记录资格，现 owner 按真实结果/版本/ref 确定完整性，缺证/失败明确，不发布虚假成功。此处与 CA07/PA04/CA10 同为效果与交付身份/事务边界问题，但不同业务事务不能盲合并。CP2 复用现 ProviderRun/AgentEvent/DecisionTrace/Interaction 与统一 commit_result，明确实际持久提交职责和保留真实失败事实，避免重复事实账。
+
+### 62.2 现役 12 profile 的结果/追踪责任矩阵（实质限定核查，不代签余项）
+
+从 AgentTaskProfileRegistry 的 12 个实际 get clauses 反查 DialoguePlanningService.profile_ref/agent_next_step_planner、各 flow 真实出口与调用者。按现 registry/实际生产调用区分模型协议角色（原9响应家族是另一维度），不把旧 conversation_turn_v1 文档/测试 fixture 误当现 profile 新注册。已确认 scope 的 trace producer 和现证据如下；所有未动态覆盖分支仍为待核，禁止只以5个同形调用推断相同运行失败结果。
+
+| 现役 profile | 设计/任务义务与现实际出口 | 现证据裁决/待核 |
+|---|---|---|
+| judgment_loop_v1 | UA01/ADR0025、B87 F2/R06、VS00M；DialoguePlanningService.profile_routing :2064+ 真实 judgment 或已路由 profile，Server 处理 meta.turn_result/decision_trace（:3141） | §55 真实5个直接结果及字段差异；本轮 registry/dispatch 对照；剩余 continuation、复杂路由及实际 terminal/recovery/trace producers |
+| character_design_with_context_v1 | UA01/ADR0025 CP2b、VS02/AU07、B59；机械 roster+design，StepTracePersistence :333，result :355 无 decision_trace | §62.1 真实 normal/trace error/result error，完整该三案；其它实际 context/拒收/取消/恢复与模型输出分支仍核 |
+| judgment_plan_v1 | UA01 plan/ADR0023/25、B91；JudgmentPlan :571–639 TurnExecutionService+StepTracePersistence :600 后独立 result | 同类时序静态成立；原 §48/49/54 plan/完成条件反例保留，当前94测试中的 flow 正证，具体真实追踪故障/多 step 混合/实际 plan/trace 全分支待核 |
+| prose_drafting_with_quality_v1 | VS00E/WR01/UA01、B87 R06/R17、B59/B91；ProseDraftingWithQuality :417 可带 decision_trace 的判断结果；:1470–1619 writer 完成单独 persist_completed_turn，失败/确定性 gap 改 deviation 路由 | 现实际提前 trace 路径静态证实；保留 R17 WR01 真终局原证据、§51 quality contract、§58 RP07；真实本 profile 正/负完整 writer/evaluator/mission/step trace/回放差异仍待；不把 §62.1 角色反例代签正文 |
+| plot_outline_with_context_v1 | UA01-plot-outline-agent-profile、WR02、VS00J/VS00E；:731–772 StepTracePersistence 在 result 前 | 同类时序静态成立、原 flow 回归正证；实际规划使命、结构范围、writer/failure/persistence/回放逐分支未核 |
+| character_evolution_with_context_v1 | UA01-character-evolution-agent-profile、AU09/VS02；:350–417 真实执行、StepTracePersistence :378 后 result | 静态同责，原 §43/53 角色演化多 item 与 subtype 证据；实际多材料/坐标/失败/trace/采纳关系待核 |
+| world_building_with_context_v1 | UA01/VS02/VS00M、AU09；:342–409 真实执行、StepTracePersistence :370 后 result | 静态同责，原世界 subtype/材料/候选缺口；真实多个能力结果与失败/回放仍待 |
+| prose_revision_from_findings_v1 | VS00E §8/B71、UA01-quality-revision-action-run-anchoring；:399–438 finalization 要求同一次 DecisionTrace 随 final_turn_result 返回、:852 持久 stage 只保存必要结果/trace | 正确同事务路径已在实际源码核定，既有 result_commit tests；§52 finding selection 反例及 §55 真实受理正证保留，实际真实 writer/revision whole/局部/故障/trace 生命周期未全签 |
+| tool_confirmation_v1 | VS00L §16.14、B71；tool_confirmation.ex :251/307 TraceWriter 与 decision_trace 随实际受理；tool_confirmation_run 对应真实执行 owner | §61.4 真实测试13项正证，子运行所有能力/拒绝/失败回放与父子 source/effect 继续；不把采纳确认反例并为非采纳缺陷 |
+| readonly_batch_context_v1 | UA01-CP6-stream-cancel-readonly-batch §27–28、ADR0023 CP3；readonly_batch_context.ex :242–307 read results→observations→final result、:585–613 仅 trace_summary readonly_batch/item_refs/replay_policy，无实际 decision_trace 返回 | 静态记录/回放缺证候选，不能把未运行的 profile 说成 trace_not_found 已实证；真实全成功/部分失败/全部失败、read item scope/coverage/机械与模型计划/实际 Why/Replay 验证待核 |
+| ledger_reconciliation_v1 | VS00F/B27/AU13；机械 read/report→汇总，不调模型，现 :366–406 result | §59.1/5 真实3 run zero Provider、缺 trace、固定 panel 结果覆盖；合法 no_findings/明确 skipped 保留，实际非空报告/失败/coverage 与 trace 继续 |
+| fact_inventory_v1 | VS00G/AU14；:191–267/:311–357 现 tentative 结果和 minimal trace_summary | §59.1/3/5 真实3次盘点/失败缺 trace、panel 受理和版本；§43–45 原 source/允许集反例，真实假定/多批/实际失败/追踪仍核 |
+
+注意：registry 中 profile allowed_tools/completion_conditions 只是声明，§54 已证 policy consumer 差异；本轮没有重签权限或完成条件。以上只核当期 scope 的结果/trace 主要 producer 与现证据/未核状态。剩余逐 profile 的模型 response/plan/读取/工具、运行与终态、取消/恢复/事务/实际页面等有效义务继续。反向调用包含 dynamic dispatch/profiles，需再追实际缺消费者注册、原 docs254/270 tasks 和全部原 90/19/2/verification，而不是仅反复扩大局部 probe。优先补足已有义务映射与剩余集合，以现 §43.3 判断完整性。
+
+### 62.3 本轮实际路径/原设计和验证
+
+原413源码中本轮相关22路径，SHA 全部与初始机械基线相同。原90候选16个 I，反向6个 R（其中已有文件不重复计新增）。逐项限定核查：
+- I: 9个 profile flow（character_design/evolution、fact_inventory、judgment_plan、ledger_reconciliation、plot_outline、prose_drafting、prose_revision、readonly_batch）与 world_building 共10个，详 §62.2；AgentRunServer :1180/1312–1396/1563+ 结果/trace commit、DialogueGateway :18–100 早期 trace 持久路径、DialoguePlanningService :2064–2372 actual dispatch、TraceReplayService :35–78、InteractionLifecycle :42–73、WorkspaceContext :92–100。
+- R: AgentTaskProfileRegistry 全12 get clauses，StepTracePersistence 全模块，ToolConfirmation/ToolConfirmationRun 的真实确认 trace/结果出口（现 §61.4 证据，余分支不签），ReplayService missing/result_status/六问（§57、§62 实证），domain LedgerReconciliation 现机械 profile 的调用 owner（仅与 §59 对账，不宣称规则算法已全审）。
+- 原 B59 CP1/CP2 要 trace 非空/真实回查/失败不阻塞，现正常证据不回写历史失败；后获批 VS-00L §16.8 result transaction 与缺证诚实须共同裁决，AU07/B81/B91 原责任保留。既有实际 flow tests 多为注入 trace_persister 通道断言，与同事务故障预期是不同验证层；原 AgentRunResultCommitTest 用受控 step result 带 decision_trace 的实际事务验证，正证保留但不能代签真实未迁 profile。当前 registry 12类并非原设计义务分母；未完的设计/任务/实现/验证逐义务追踪仍继续。
+
+独立 regression-db 从 umbrella 根复跑12个原测试文件（7个创作/计划/revision flow、step_trace_persistence、result_commit、trace_replay_service、agent_run_history_binding、replay_service），**94 tests, 0 failures**（seed492972）。新真实 profile probe 单次成功输出三个对照、独立 SQLite 回读；非外部实模、非真实 Tauri、非全量工程门禁，无作者数据，不改应用/原测试。
+
+证据根 `artifacts/slice-verify/b87-r08-cross-audit-profile-01-20261127/`：baseline-head.txt SHA256 9d34356cb5c616fe8f2ccf234455b5ed83d32a8c283ffe44c7e613c9aebc8f2f；profile-trace-probe.exs 3a93d2d5976d0f1ed1ee49cc4097ba1986017482fa1c108ae832532f9ac738bd、.log 5e658f05188938c5e13a942ce91f15c3e80cf7ce82675edfa45744de5dbcdf6c、isolated-db/profile-trace-results.json 41d95b6d48e8a7dd1b0b2cb80d084b39eb07390ee6f12a3548d2a07ef1923ea2、profile-trace-db-readback.json 798ab1feda0cc719c73a0eed7eca2ed732aeedb0e2c43412fa21a6600b69ea94、isolated-db/profile-trace-01-snapshot.sqlite3 e7e3487aaa4dd18331caa5ab4eb13360dd7b060072bd303334dc63d8c9f7959e、profile-trace-regression.log 65e66a5e3c38a412f709f72c570a646922f933264f5d9cad0b7444c289be2b14。保留实际 request JSON、原始端口顺序/结果/trace、物理 provider 与 run events 证据。
+
+**接续裁决：继续原定完整审计，不提前收口。** RP10 将 §57 缺证 complete 的合成读口反例推进为实际 profile 产生路径；现12 profile 结果/追踪责任矩阵与6类提前持久化、统一事务、特殊 profile 的正反证及待核边界已登记。下一批优先 readonly_batch 与其它真实 run-owned result/trace/Why 的未核义务，并将审计重心移向原254设计/270任务、原实现及反向入口、22 route_only+8 partial/其余验证的实际逐项覆盖与未归属集合；已有同根因不机械为每个 profile 另立缺陷或重复运行无新增证据的实验。严格 §43.3 退出条件，R08 doing/NOT PASS、历史9/12、CP0/CP1 未签、CP2前不实施。
