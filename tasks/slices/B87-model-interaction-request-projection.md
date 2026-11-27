@@ -6202,3 +6202,95 @@ AU09-work-direction-memory-recall T1–T6 的已拍板义务：WORK_DIRECTION �
 证据根 `artifacts/slice-verify/b87-r08-cross-audit-coverage-01-20261127/`：baseline-head.txt SHA256 e2a0b3f80f91fcf966beb454fd181b0f322356b290c57eca038d531499f301db；readonly-profile-probe.exs 4f717734826ef600000fd073fbb857230ef5f748a2829588a905760fec9fcd8a、.log 0ee68d9859cedbd5725a92912d9c24290f9e3a9d269c33fafd10dc9345b6e4a9、isolated-db/readonly-profile-results.json 27cdeb77d3150fb9654b956401808d1f643f70499faa844bbe0324d74c553d97、readonly-profile-db-readback.json bc2ad2997bb61c02d83445f0419593f9b0a6faef8d47037c661c65c9c074c967、isolated-db/readonly-profile-01-snapshot.sqlite3 1207d37977d0bb073b4e8b8a5e362a9b18c84b14fb481d87cced9cf28cf52f53；readonly-regression.log fff2cec5ab279036a30f3fe2a5a3263db6cf5b515c8789c3eafa81f7da24a935；archive-30-source-readback.json 9b6263a667cfc60ac12602755ff727ce39c4cffb0726e9d1c0b17ed4b83c6d4a（原件抽取并核 SHA，非产品执行）。本节义务/证据处置唯一审计入口仍本原 B87 文档，不另建任务账/第二判定源。
 
 **接续裁决：继续原 §43.3 全范围，CP0/CP1 未签。** 已实际完成本批源1/3全文审读与源4三节、23原架构不变量逐项核对、原30归档案例逐项来源/证据/未核义务登记；不将原254文档、270任务、90+反向后端/19+前端/2Rust、验证资产全量审完。下一批优先继续原架构源4剩余、#5/6/7/8等有效条款和22导航的实质纳入/排除，逐文件核 task owner/真实消费与验证义务，继续原已有反例的必要真实证据，避免机械扩充同根因探针。R08 doing/NOT PASS、历史9/12，R18/19待前置；CP2前不实施，不提前收口。
+
+## 64. 架构来源与导航授权对账、验收索引的真实口径（2026-11-27）
+
+基线 `ea57c34c1cb193c0a85b3045994df94bec625188`，clean/ahead62。继续 §43.3/§63；本轮不扩大局部故障探针，优先识别来源权威、原任务归属、实际入口和证据等级。原 design-source-routing.json 中 #4/5/6/7 与22份 navigation_index 共26份 SHA 均与原清单一致；读取各来源的实质规则、授权状态、消费入口及必要章节，不将文档标题/索引计为整份规范的语义验收。原30任务 owner 的当期状态行和 SHA 已回读；不是270任务的全量审计。
+
+### 64.1 #4 Contract Atlas 剩余责任与 #5 Runtime Architecture
+
+承 §63 的23条不变量，不另建对象或不变量 SSOT。#4 `00c-state-and-contract-atlas.md` §1–3/C0–C4、§4/5/6、§8、§9.1–14、§12–16 核原对象/状态/合同/切面索引及门槛；§7/10/11 前批已有对账。#5 `00d-runtime-architecture.md` 核前言/§1–2 外部边界、§3/4/5/6 控制面/数据面/横切/回放、§7–9 组件职责及禁止方向、§10/ADR0034补充。二者均为架构责任与草案索引，不从旧图推导新增持久对象、模块命名或权威状态。现行适用语义仍以后来批准 ADR、contract、原任务为准。关键 obligations 如下：
+
+| 原来源锚点 | 实质义务与当前实际 consumer | 裁决与余项 |
+|---|---|---|
+| 00c §1–3/12–16、00d 前言/§10 | C0/C1 不授权实现，C2 仅规划，C3 与真实承重 slice 才作为实施依据；C4 需证据。AGENTS、ADR、NEXT/原 slice、门禁是实际工程消费者 | 保持 §43.3、先 CP2 裁决再实施；早期 docs-ready、阶段与旧候选命名非当前产品状态。原件不改，不以索引另开任务 |
+| 00c §4/5.1/6.1/6.4；00d §3 | 作者来源、认知帧、当前状态/动作；Model judgement 与执行权分离，运行不等同作者 turn | DPS/JudgmentProtocol/BehaviorState/TurnResult/Interaction/WorkspaceChat；§48/49/55/56/59–61 已有正反例。现角色/字段以 VS00L/M、UA01 和 ADR0025/35 为准；不恢复 slot-updater 顶层流程 |
+| 00c §5.2/6.4；00d §3/5 | 跨 turn durable behavior、确认绑定与消费、取消/恢复、状态和真实效果一致 | AuthorActionAdmission/Receipt、AdoptionWorkflow、AuthorQuestion、Server；§61 AC01、§60/59、B71/B91 已有正反证；采纳/工具确认分责及实际全部来源待核 |
+| 00c §5.3/6.2–3；00d §3/5/7 | registry 能力可发现/禁用/版本化，ToolRequest provenance/idempotency、write scope、预算、gate order、拒绝理由与交付 | CapabilityRegistry/AgentTaskProfileRegistry/GateOrder/AuthorizedToolExecutor/TurnExecutionService/AgentRunBudget；§54 EX01/02/B43 未完整迁移、§62/63 实际 trace/完成资格，剩实际工具/机械操作全量 |
+| 00c §4/5.4/6.5/6.7；00d §4/6 | 初始 Base 与真实 Observation 进入后续请求，Memory/账面/canon 不混用；记录来源/版本/覆盖/used refs | RequestIR/Scope/Observation/Exploration/MemoryRecall/ChapterSummaryRepo、LedgerRepo；§44–47/51/59/63 已证相应缺口，原 B39/B64/B67/VS00F/G，实际消费矩阵继续 |
+| 00d §4/5/6/7；00c §5.4/6.5 | Trace 与 provider logs 分责；失败可发现、不必将所有真实执行失败抹去，成功交付与结果证据同源 | TraceWriter/StepTracePersistence/InteractionLifecycle/ReplayService；§57/58/62/63 实证。00d §5 的“失败不应阻塞主流程但必须可发现”与后获批 VS00L §16.8 同事务要求须共同裁决，不能凭旧规则忽略虚假 complete，也不要求删除已发生 provider 事实；B59/B81/AU07 原 owner |
+| 00c §6.6；00d §3/4/6/7 | 唯一可信作者读模型、信息卡与动作分责、author-safe、ProjectionHint 仅刷新 | WorkspaceChannel/WorkSessionService/WorkspaceChat/StructurePanel/ReadingProjection/traceSummaryView；§56–61 已证来源/回执/刷新缺口，S8/S9 后续入册、S4降级与 S7实际预算语义保留 |
+| 00c §6.7/9.11–12；00d §3 | 模型制定/维护计划、每步重新 gate、N-NARR 真实模型字节、通用求证 | §48–51/54/56/62 的真实 producer/consumer；ADR0022→0031→0033，VS00K→VS00L；历史 reason/evaluation 字段不强制恢复；当前原生判断/逐轮计划/三 wire/真实文学质量仍核 |
+| 00d §2/8/9/ADR0034补充 | Provider Gateway 外部模型唯一抽象；UI/Domain 不直接碰 provider 或 Repo；common 纯契约/telemetry 独立 I/O | 当前实际 app 路径、novel_common RequestIR 与三 wire、novel_agent Gateway、novel_telemetry、application 编排、persistence、web、frontend。ADR0034/0033/0035/B71 已批准后续责任；旧早期“Frame schema 放 foundation”等候选位置不作硬要求；全 app 依赖/xref/telemetry redaction 与实际全部路径仍待核，不以这次 ADR path pass 代签 |
+
+00c §8/9 是 ADR/切面索引：历史 VS-00/00A/00B/00D/01/02/02A/03/04/05/06、UA01A/B39 的 Consumer/Proof 逐条关联 §63 G1–23、§44–62 现实际链；其历史示例、文件名和旧 status 不创建新的实现义务。00c §9.13–14 连接旧总账 `tasks/2026-10-27-design-to-execution-reconciliation.md`（其正文及原270任务的逐条义务仍待续），本轮核现原任务状态行与明确前置：
+- B40 当前 doing，历史 CP0–4 done 不能代当前 C06 退役/替代；B41 done 仅证据基建；B42 doing，真实模型窗口仍按原预注册；B39 doing，AU15 scoped证据非全签；B59 done 历史 browser 三场景与当前 §62/63 反例可同时成立。
+- B43 todo（已批 missing_policy/门序，§54）；B44/B45 done（各原 scope，不代全部状态/协议）；B46/B47 doing，保留 inbox/canon freshness 原正确机制，§53/57/61 不另建同责任务；B48 doing 角色 no-op/歧义，不沿旧 blocked 状态判断。
+- B49/B50/B51 done 分别仅评审裁决/多 Agent 延期边界/技术栈退役，不是新架构落地；B52/53/54/55/56 deferred（批量、P2里程碑、时点、风格、维护质量按各自触发，不擅自实施）；B57 todo（原攻击矩阵 A/E/F 已通过、B/C/D 待证）；B58 done 原审批 replay 证据保留，不等于 §61 采纳确认已原子化。
+- B64 todo 原坐标记忆真实模型复验；B65 blocked release origin；B66 doing 本地备份，非当前交互主链全部纳入；B67 blocked 版本账面依赖原 VS00F-TRACE；B68 deferred 真实经验治理；B77 deferred；B79 独立导入分析 todo；B81 done 原 canonical 交付与本轮新增具体生产者反例分证。已回读30份原任务的状态/路径/SHA，后续逐 checkpoint/义务核而非仅状态列认定完成；未改其状态或扩大 B87 前置。
+
+### 64.2 #6 Goal-centric 研究范围：明确排除未批准目标，不排除既有原则
+
+`00e-goal-centric-runtime-architecture-review.md` 前言、§0、§18–21 明确 C1/Deferred、R1–R7 暂停裁决；实际 `tasks/slices/B77-goal-centric-runtime-architecture.md` §1–7 核 CP0 只完成初稿、CP1/CP2 deferred，2026-11-25 明确 B91 在现有 Session/AgentRun 内，不引入 Goal/EventEnvelope/WorkItem/Router–Worker/Watchdog/跨设备。**该文件目标对象和迁移建议整体不属于当前 B87 实施授权**，不要求将其余 C1 目标字段、lease、事件订阅、24×7、WorkbenchProjection、跨 attempt 或新调度器逐个做实现测试；仅作为研究材料，接受后方可另行迁移。作者主权、实际证据、预算、单一事实源等重合原则仍按现行 00/UA01/VS00L/M/ADR 原义务审。00c §4.1 及 00d 前言同样明确该边界。不将现目标完成资格/回执/trace 缺口借机升级为 B77 方向已批准，也不以 Deferred 排除当前已批准 AgentRun 的真实恢复职责。
+
+### 64.3 #7 实现态能力图谱的16域反向入口
+
+`00f-capability-atlas.md` §1–6 是2026-11-08实现态盘点，M0/M1/M2/M3 不是设计冻结或当前验收状态。实际读取 App.tsx :1–19 的 WorkspaceChat/ReadingMode/MemoryListPage、WorkspaceChannel :221–780 的现入口（含 agent_events_since、steer 及 budget/action 分派原已核）、router.ex :11–73 的实际 API（replay/provider-runs/agent-run-activity 均绑定 work/session/turn），旧 adopt/discard/modify_draft 独立 handler 不存在、ChannelDemo.tsx/adoptionDecision.ts 文件实际已不存在；保留原退役，不把历史资产复活。逐域对照现消费与原任务：
+
+| 00f §3 行 | 当前实际入口/消费与原义务 | 证据/未核 |
+|---|---|---|
+| 1 对话轮次 | user_message/turn_result → DPS/Server → WorkspaceChat/Interaction | §55 F2、§56/57/59；其它真实 F2/主链分支继续 |
+| 2 运行控制 | agent_command/agent_events_since/agent_run_state → Server/RecoveryPolicy/Timeline | §54/56/61 正反证，B31/B91 原剩余 |
+| 3 判断/计划 | JudgmentProtocol/AgenticPlanDraftPlanner → 实际 plan/cursor/事件 | §48/49/54/62，结构化全角色与消费者未完 |
+| 4 创作/质量 | prose/creative flows、QualityEvaluator → UICards/修订/采纳 | §43/51–53/62，原 R18 文学语义与实模 |
+| 5 采纳/确认 | author_action → AdoptionWorkflow/AuthorActionAdmission/Receipt | §52–53/57–61，原合法 B71 与业务事务正证 |
+| 6 档案结构阅读 | get_toc/get_chapter_content→ReadingProjection/ReadingMode | §58，B80/AU08 与共享刷新/读范围 |
+| 7 小说要素 | get_characters/assumptions/foreshadowing/rules/ledger_threads/work_profile/review_report/writing_coordinate/work_stats → StructurePanel | §59–60/63，VS00F/G、AU09/12/13/14；各未读端口与账面规则继续 |
+| 8 记忆 | HTTP memories 管理、recall、references → MemoryListPage/RecallRepo | §44–47/61 部分链，B64、AU09 状态/坐标/来源/HTTP mutation 管理未全核 |
+| 9 上下文/压缩 | TranscriptCompaction/AutoMaintenance/checkpoint → Notice/后续 request | §44–47，B81 原正证、B71/G6 原范围，真实多轮与长期义务 |
+| 10 会话 | HTTP sessions/resume/search_hits/transcript/show → WorkSessionService/sessions.ts | §56/57/59/60；历史/实时 action 来源、分页与真正 UI |
+| 11 Provider/设置 | /api/provider/* → Gateway/RuntimeConfig/三 wire、设置 UI | §50/51/56，B83/SU01/SU03/B65；实模/凭证与独立设置验证 |
+| 12 追踪/回放 | scoped replay/activity endpoints → TraceReplayService/ProviderActivityController、Why/Timeline | §57–59/61–63，B59/B81/AU07；实际 activity 逐条与 author-safe 数据未完 |
+| 13 导出 | export_work/task_state → export.ts 与实际持久读模型 | §58 静态 scope，真实导出未执行；原 P1/E2E/AU08 no-write/目标隔离仍需核 |
+| 14 桌面 | Tauri/sidecar、App mode 与 Rust setup/outbox | §56 limited，原 SU/B65/B66/B85/B88 独立；与 B87 仅按真实交互/恢复关联，不扩大到全发布签名 |
+| 15 恢复 | durable checkpoint/AgentRunStartup、Provider、会话恢复 | §54/56/61–62，B71/B91/UA01-CP5 原义务；未全量故障证明 |
+| 16 工程 | ADR trace、quality manifest、test_env、native drivers | 本轮两结构门禁通过，§55/63 反例；B40/41/42/原真实场景，机制/页面/实模独立 |
+
+00f 历史233场景计数与当前真实 manifest 不同，详 §64.4。M3 必须有当前源码对应真实页面（必要时实模）证据，不以旧历史批次或本轮静态路由升级。本轮未更新能力状态（没有实现/验收交付改变功能），不以历史图谱另设任务状态真源。
+
+### 64.4 原22份 navigation_index：逐份有效性/纳入与排除
+
+全部22份原 navigation_index 已定位读取相应治理规则、权威指向、必要现状与风险；短索引的全文/长索引的实质段落区别保留。以下为**来源级适用性处置**，不是每个被链接文档的语义已审；导航无独立运行时义务时明确归原主源，不为每条链接增一项实现。源 SHA/heading 全部在 readback，长文余未逐项历史清单按其原任务/验收源继续，不以导航计数缩小原设计全集。
+
+| inventory # / 文档 | 纳入当前的有效约束与真实 consumer；不纳入的内容及后续 |
+|---|---|
+| 2 00a-reading-map | §3–6/8 阅读前置、UI 不反向定 contract、C1 不实施，归00/00c/AGENTS/原设计与任务；旧阅读时间、早期阶段/Accepted 标签、旧术语不构成产品义务。明确 00e Deferred |
+| 17 design/README | 顶部2026-11-24范围裁决、11-13 clean、11-12状态单源；§v3原则12语义对账、13缺口诚实、14求证是有效上位约束。JP01/02/07、CT27、§50/51/54/55/63 实际消费者；形式 schema 不能替代语义真实性，旧 author_reasoning 形状由最新协议替代；版本化目录/v2并行权威禁止 |
+| 18 acceptance/README | 顶部已明确旧 AU/SU覆盖率非产品验收，2026-10-27 blocked 注记；历史15/15（100%）矩阵与00c现23条不变量不同。保留旧场景历史，当前以源条款/真实 scenario/verdict 为准；原 B40/41/42，§55/63。各 AU/SU 文件本体继续 |
+| 37 acceptance/author/README | AU01–15 真实场景导航；AU09记忆/AU12立项/AU13账面/AU14提案假定互斥职责；AU15 2026-10-29未运行是历史时点，不覆盖 B39/B42后续 scoped 证据。原任务保持，实际每验收条款继续 |
+| 39 acceptance/e2e/README | 仅 E2E01 指针，非独立义务；原 E2E01 的 no-write/真实页面/trace 路由，§55/B40 |
+| 41 acceptance/system/README | SU01 provider、SU02作品切换、SU03昵称的导航；实际 HTTP/设置/App/rust scope §56/58，原 SU 任务，其余逐条验收 |
+| 81 adr/README | §1/5/6/10/11 与 B13B：Accepted 正文决定、enforced_by真实路径+gap诚实，不能从 path 通过证明语义；11-08/更晚 ADR0033/35/36 覆盖旧状态。历史 ADR0031 当日 Accepted 后 Superseded 是真实时间序，不是要求恢复。B13B 原 gap→owner 核对，不重复造账 |
+| 82 contracts/README | 当前唯一 pack、VS00M Proposed 增量、B87/B89 分界、旧 reviewed-v1 退役，VS00K→VS00L 与三投影归 common；合同细节以各原 pack/ADR/任务继续，不把索引 Frozen/历史 CP 当验收 |
+| 133 domain/README | 20–34领域层服从08/v3、B68条件承接；领域术语/对象不是“旧版所以全部删除”；各真实领域消费者待逐条 |
+| 139 foundation/README | 00e/08/09/10/30基础层路由，归 provider/trace/security/common 原义务；不因文件名旧冻结架构 |
+| 157 notes/README | 非 ADR、非 schema、无实现授权；D8/Q1B、会话结构 B81、时间B54、能力/调用/语料历史输入。实际有效决策已进入相应主源才纳入，原17历史分析源逐份继续核，不从 notes 新建功能 |
+| 160 quality/README | 设计/运行 quality/单次 artifacts/跨次 reports 责任分离；原31/32/B58/B56 及真正 gate/finding/作者裁决，§51/52/61；不以 reports PASS 替代设计 |
+| 161 schemas/README | JSON Schema/enum 单源、前端生成类型；author-visible SSOT与真实生成物/使用点。现 runtime_live/receipt/turn 等证据§56，剩逐 schema 字段、生成物、真实 consumer |
+| 162 schemas/author_visible/README | display_names.json 两端单源、enum覆盖/未知安全兜底；模型叙事扫描与固定产品文案 scanner 不同分类，不能扩大词禁误伤自然语句。实际 TS/Elixir hash匹配（见下），§57 outer summary 负例、N-NARR；完整真实显示消费待核 |
+| 164 schemas/foundation/README | 当前 agent_run_state.runtime_live 真权限、缺失 unknown，author_action_result受理与真实 run/turn，user_message_submission不可变；§56/61正反证，旧 turn_result_v2 非现 wire 义务 |
+| 170 schemas/foundation/enums/README | 编译枚举单源索引，author-visible codegen enum_sources 相关；实际每 enum状态/映射及消费者仍审，不把枚举存在当状态机成立 |
+| 211 schemas/model-interaction/README | Proposed/offline schema 非生产 RequestIR SSOT，现 codegen-schemas.mjs:48 明确排除 model-interaction/、author_visible/，真实正证。§43/50/51/63 原 fixture 与现役接收验证分证，正式接入须 B87 裁决 |
+| 235 tech-stack/README | 工程落地层非新合同，旧 v2选型/Phase0/库名不覆盖后获批 ADR；B51重锚、B65/66/SU/实际依赖，剩12技术源独立核 |
+| 236 tech-stack/verification/README | 历史 spike PaperTrail/Ecto、structured-output library；B51/ADR0032 已批准 PaperTrail 逻辑退役，旧“通过”不要求恢复依赖；现 Provider native contracts 以 B71/VS00L，实际 spike余用途待核。不是产品验收 |
+| 247 ui/README | §1/3/5/6 文档/原型/追溯只投影合同，不新增 intent/state/action；原型与导出非运行真相，check_design_trace 与真实 UI 另证。UI40–47、freeze-review、screen-to-doc-map 仍按 §56/58/60 逐条 |
+| 250 ui/traceability/README | 最小8 screen/ADR/文档/card/next_action 追溯、静态 PNG 非实际页面证据，PDF延期不属于当前运行义务；原追溯/原生验收继续 |
+| 252 product/README | 产品里程碑/用户旅程导航，不独立定义实现；#253/#254 尚须按真实阶段目标、当前业务与 R18/R19证据逐条审 |
+
+当前真实结构证据：`elixir scripts/adr_trace.exs` exit0，**33/33 Accepted ADR，350 refs，1 pending**，跳过 Superseded ADR0022/30/31。其脚本只验证引用，不裁决有效行为。以标准 PyYAML 6.0.3 读取 `quality/acceptance/scenarios.yml`（不是正则），实际 **232 scenarios + 3 drafts =235 manifests**；222项无显式status、7 explicit active、3 blocked，blocked ids=author-behavior-real-llm-subset、b27-request-source-native、au15-evidence-seeking-native，和当前 known-gaps 三条原记录一致（含已取 scoped 证据/资源窗口/复核限定）。`bash scripts/quality_manifest_check.sh` exit0（独立 test_env owned scratch），不是235场景运行 PASS。早期 acceptance/README 的15/15与历史“known-gaps为空”、00f的233场景/B40历史 done、00c早期任务状态均已辨明时点，不当作当前完成依据；没有把已登记的历史注记一律升级为产品缺陷。author-visible 原文件 SHA256 `88e1bf77bf54bddaf096a81a1f7f13ca5dabc6dcf7c133a57ea007ffe5787a62` 与当前前端 generated/后端 display_names_gen.ex 的 SOURCE_HASH 一致，**只证来源 hash**，未执行全部生成器或全作者显示负例；现前端 codegen 排除候选 schema 的实际正证保留。
+
+### 64.5 本轮证据、范围和接续
+
+仅执行上述 ADR/manifest 结构验证及原件静态读取/索引对账，无产品运行/外部模型/Tauri/全量工程门禁，不复跑无新增证据的局部实验。不改应用/原测试/作者数据；初次 readback Python 未使用与 manifest 相同的本地环境，未产出文件，改用 Homebrew PATH 后完整成功，无依赖安装。证据根 `artifacts/slice-verify/b87-r08-cross-audit-coverage-02-20261127/`：baseline-head.txt SHA256 4a547c49216aebd9413641415d76c9afd3d5fe6d6b83266e0e66d0f035b47d24、adr-trace.log bf8e6e4052f1214441ede24358dfef3a642793b314211cc11ee88cc44eff2461、quality-manifest-check.log 71f17aa5906687f583d68a3b7afe75554065ce66315c30e3646b6652cffbabbf、navigation-source-readback.json b88a5754f1c4e89b7b622dc7b4d622546aaac3b446a05a2c8b18d68f64a5d726（26源哈希/标题、30原任务状态行/哈希、真实 scenario registry 计数和 blocked；非语义裁决副本）。各原任务/ADR/设计保持唯一权威，不复制全量实现状态账。
+
+**接续裁决：** 已核 #4/5/6/7 关键责任与原22导航来源的适用性，30原任务状态回查。原12架构主路由中 #1/3 前批、#4/5/6/7 本批有效责任/排除边界已记录；#8/16/134/138/253/254 六份仍须继续核实际交互模型、小说要素、基础架构、术语、里程碑及旅程。长索引历史清单与各链接主源尚不代签；原254设计/270任务/90+反向后端/19+前端/2Rust、验证资产未核集合继续。优先沿原实际义务及现 task owner 缩小未归属集合，不扩张 B77/B89/B90/B91 等独立范围，不提前收口。R08 doing/NOT PASS、历史9/12，CP0/CP1 未签；R18/19 原前置保留，CP2前不实施。

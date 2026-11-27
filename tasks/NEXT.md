@@ -6,7 +6,7 @@
 
 | 任务 | 说明 | 状态来源 |
 |---|---|---|
-| B87 | **R08 doing / NOT PASS（历史9/12签收；原§43.3完整范围未核完）；§43–63 交叉审计 CP0/CP1**：研发未发布。前述反例保留；真实readonly四组（错误tuple误判成功/全部失败goal_satisfied/缺trace）；源1/3全文及源4三节、23原架构不变量与22 route_only+8 partial归档逐项对账，非全量验收；17/0（55 excluded）。继续原254设计/270任务/实际入口/验证未核义务与反向集合，不提前收口；CP2前不改实现；原三轮排除，B01/B31/B43/B46/B47/B58/B59/B67/B68/B71/B80/B81/B82/B83/B89/B90/B91/AU08/AU09/AU12/WR01b/c/VS00F/G等原责任保留，R18/R19待前置。 | [B87](slices/B87-model-interaction-request-projection.md) |
+| B87 | **R08 doing / NOT PASS（历史9/12签收；原§43.3完整范围未核完）；§43–64 交叉审计 CP0/CP1**：研发未发布。前述反例保留；23不变量/30归档已对账；#4/5/6/7架构责任、22导航适用性、30原任务状态回查，B77明确Deferred；ADR33/33、232场景+3草案manifest结构PASS、3 blocked，非产品验收。继续#8/16/134/138/253/254及原254设计/270任务/实际入口/验证未核义务与反向集合，不提前收口；CP2前不改实现；原三轮排除，B01/B31/B43/B46/B47/B58/B59/B67/B68/B71/B77/B80/B81/B82/B83/B89/B90/B91/AU08/AU09/AU12/WR01b/c/VS00F/G等原责任保留，R18/R19待前置。 | [B87](slices/B87-model-interaction-request-projection.md) |
 
 ## 后续候选
 
