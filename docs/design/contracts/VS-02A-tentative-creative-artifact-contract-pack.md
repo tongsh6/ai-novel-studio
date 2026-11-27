@@ -84,7 +84,9 @@ TentativeArtifactSet 表示 AI 生成的待采纳创作材料。
 - `ToolAdapter` 负责具体工具到 artifact_type 的 contract 映射：`character_design -> character_seed`、`plot_outline -> outline_draft`、`prose_writing -> prose_fragment`；`world_building` 保持工具能力名，但按作者意图输出 `world_setting` / `foreshadowing_seed` / `world_rule_seed` / `style_rule_seed` / `constraint_seed`，其中 `world_setting` 仅表示普通世界观/背景设定草稿，不承载伏笔或规则默认语义。
 - provider failure / invalid output 必须返回 failed `ToolResult`；不得生成 `TentativeArtifactSet`、candidate_set card 或采纳类 action。
 
-### 3.1.1 仅分段计划（ADR-0029）
+### 3.1.0 2026-11-27 R08 CP2 作者裁决：实际产物与采纳单位
+
+按 [VS-00M §6.5.3](VS-00M-model-interaction-request-response-contract-pack.md#653-候选输出与采纳单位d1d3-已获作者裁决) 的 D1–D3，`whole_chapter` 整章修订一个完整正文 item（可含任意自然段/场次），`world_setting` 每个 item 分别成为真实独立待采纳单位（复合设定在一个 item 表达），`character_evolution_seed` 单次只表达一个事件、一个 item（多个事件走现多步执行）。整章多 item 和多事件单次输出属于契约拒收，不拼接、不择首项、不自动裁决其它候选；当前合法 target_segments 多区间、组合大纲、新写/续写、独立角色/规则/伏笔及伴生产物语义保持。发出 schema 与接收、ArtifactAssembler 实际物化、作者可见动作和采纳消费同一单位，保持现有 item/source/版本与真实 author action。此为前向设计裁决，旧运行报告保持，实施及验收状态只在 B87。\n\n### 3.1.1 仅分段计划（ADR-0029）
 
 章级 `format_only` 由 application 选择 `prose_writing -> prose_formatting_plan`，输出契约为
 `prose_formatting_plan_v1`。只能有一个 item，保留模型的 `item_id/title/body/rationale` 字节，

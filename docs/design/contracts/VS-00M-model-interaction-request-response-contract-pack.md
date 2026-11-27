@@ -359,7 +359,7 @@ ask_author 保留 question 为唯一正文；直接 explore 仅有结构化读�
 
 纯正文入口经查重后在同一 `LocalizedRevision` 中提供：新增 `compose_content/1(items)` 校验非空列表与各 body 的 binary/非空白形状，返回原 body 按既定分隔符组成的正文；新增 `replace_scope/2(base_segments, items)` 返回 `{:ok, 完整正文, 回执}`，复用同一组合及旧 slot/no-op 规则。现 `chapter_prose_text/1` 消费 accepted Draft.content 并剔空，不能用它冒充候选正文验证。原 `validate/3` 的消费者迁完后删除旧入口。局部与整章 scoped 的外部采纳 attrs 仅以 `items` 提供正文，不能同时提供 `content`（即使文字相同）；Repository 在进入现 MemoryItem/事务步骤前由 `compose_content/1` 一次派生内部 content，后续记忆与展示消费这份派生值，局部正文的真实应用仍只消费原 items 的映射。该聚合是候选正文，不冒充应用后的整章正文；不新增持久镜像、范围真源或兼容双入口，非 scoped 的现有真实 content 消费保持其职责。
 
-**正文与确定性组合。** 所有正文路径验证非空可以检查空白，但成功值必须返回原 binary；退役正文 `String.trim`、`to_string`、丢空 item 和用标题补正文等隐式修复。非正文标题/说明的独立规则不借此扩大修改。局部替换以绑定区间的 `body` 原字节替换区间正文，只保留区间外原字节与该区间最后一个原尾分隔符一次；区间内原分隔符可随作者授权的合并/拆分消失，不能又按旧逐片段规则加回。整体 whole 候选按原 items 顺序，以固定 `"\n\n"` 连接每个原 body 得到整章替换正文；这是现整体 prose 组装语义的明确分隔符，不是目标映射或完整性推断，不 trim 各 body，不另附旧章尾分隔符。该正文组装和适用性在现纯 owner 中共用，不能在编辑、预检、采纳各复制一份。
+**正文与确定性组合。** 所有正文路径验证非空可以检查空白，但成功值必须返回原 binary；退役正文 `String.trim`、`to_string`、丢空 item 和用标题补正文等隐式修复。非正文标题/说明的独立规则不借此扩大修改。局部替换以绑定区间的 `body` 原字节替换区间正文，只保留区间外原字节与该区间最后一个原尾分隔符一次；区间内原分隔符可随作者授权的合并/拆分消失，不能又按旧逐片段规则加回。**2026-11-27 作者 D1 前向裁决**：`whole_chapter` 只允许一个完整正文 item，其原 `body` 即整章替换正文；不 trim、不另附旧章尾分隔符。原 whole 多 item 双 LF 组合约束退役，原合法局部多区间、新写/续写等其它组合不受此变更影响。多 item 整章响应在接收边界按原 call_id 拒收并回流，不合并或任选。该正文组装和适用性在现纯 owner 中共用，不能在编辑、预检、采纳各复制一份。
 
 whole 允许合法压缩重复和改变自然段结构，取消源/候选重分段后等数量、以及新正文不得少于旧正文一半的判据。范围完整性由真实章身份、完整 accepted 覆盖、版本、作者授权及当前整体替换表达证明；原“短的局部候选不得冒充整章”的保护改由这些真实契约承接，不能通过删除保护让任何短片段无条件覆盖整章。
 
@@ -503,9 +503,9 @@ B71 checkpoint 的全会话 pending 权威沿现只读 GET /api/works/:work_id/s
 
 
 
-### 6.5 R08 CP2 · 共同责任的源头收敛方案（Proposed，2026-11-27）
+### 6.5 R08 CP2 · 共同责任的源头收敛方案（2026-11-27 作者确认）
 
-**性质与边界。** B87 §84 的CP0/CP1已签收，§85为本方案唯一实施规划/决策状态入口；这里定义待评审的增量设计，而非实施记录。沿愿景§2.3/2.4、00c G1–23、ADR0033/0035、VS00L、§6.2/6.4与已批准的原任务，保持模型理解意图、应用提供真实事实和确定性执行、作者拥有最终采纳权的边界。不得为§84 K01–15创建15个实体或第二主链。涉及原已批准业务语义的改变，须在CP2明确裁决后才能替换相应条款；本节Proposed不自动覆盖Frozen/Accepted。R09–16/B89、B90独立排版产品、B91独立轮步统计/durable完整交付保持各自任务；实际影响本批的共用缺陷不能转移后销账。
+**性质与边界。** B87 §84 的CP0/CP1已签收，§85为本方案唯一实施规划/决策状态入口；这里定义作者已确认的增量设计，而非实施记录。沿愿景§2.3/2.4、00c G1–23、ADR0033/0035、VS00L、§6.2/6.4与已批准的原任务，保持模型理解意图、应用提供真实事实和确定性执行、作者拥有最终采纳权的边界。不得为§84 K01–15创建15个实体或第二主链。D1–D3 已由作者明确裁决，前向替代 §6.2 与 VS-02A 对应产物单位；其它 Frozen/Accepted 义务不变，不自动批准未确认的新业务语义。R09–16/B89、B90独立排版产品、B91独立轮步统计/durable完整交付保持各自任务；实际影响本批的共用缺陷不能转移后销账。
 
 #### 6.5.1 目标主链与唯一事实所有权
 
@@ -534,16 +534,16 @@ B71 checkpoint 的全会话 pending 权威沿现只读 GET /api/works/:work_id/s
 - **来源与材料分离。** 依原B01已批准的真实origin_turn_ref及可空origin_frame_ref变更，真实作者输入/作者动作/独立维护来源各自保留，不伪造frame。复用B81唯一会话日志；只按当前作品/会话/目标版本可用材料绑定。已有Scope/Observation、ChapterReadEvidence、AuthoringReadMaterials、EvidenceUsage与原页/hash算法负责材料；版本、成功空、partial、unavailable、stale分别表达，父观察不合格不授叶材料完整信用。CarryRegistry与实际预选生产必须同门，按需Observation不回到固定packet。CapabilityFactManifest只表达已确定机械承重事实与缺位，不能用增加固定注入替代求证；B43已批准missing_policy gate消费真实机械资格，不重复加gate。记忆/账面/摘要/使命沿原owner返回真实scope、来源、版本与material_scope，维护不得成为作者当轮采纳或文学事实的替代证据。
 - **真实运行。** 在原B43批准的13门及B91真实轮步/物理调用政策中收敛当前实际依赖，保留已正确运行/预留预算/合法第三次反馈。缺少必要权限、无真实成功读取或无关artifact不得完成目标；实际未达到的语义与失败由现结果/作者出口处理，不建立第二Goal或任务状态机。三wire正常终止与业务成功分开；按现Result/Usage归一化真实观察量，原成功/失败/取消及未知字段区分；不为缺证vendor擅加全局参数。
 
-#### 6.5.3 候选输出与采纳单位（需作者裁决的最小语义差异）
+#### 6.5.3 候选输出与采纳单位（D1–D3 已获作者裁决）
 
 独立判据：作者只能采纳自己实际看到且被明确授权的单位；组合项是一个作品效果的组成部分，独立候选不得被自动拼成另一份内容。**不能靠正文相同、长度、关键词、模型自称版本或rationale猜采纳单位。** 当前ToolOutputContract.creative_output_schema仅minItems=1，validate_artifact_shape除目标段映射与排版形状外不区分多数单位；现maxItems非ToolArgumentSchema已支持的约束，单改发出schema不形成接收保证。TentativeArtifactSet.adoptable_units现按artifact_type列表分解，AvailableActionBuilder/TurnResultBuilder消费；LocalizedRevision.compose_content按原items双LF组合。现N4真实2份94字符完整版本被拼190字符，未采纳，原证据保留。
 
-| 本次业务产物 | 推荐的合法单位 | 处置与保留 |
+| 本次业务产物 | 已确认的合法单位 | 处置与保留 |
 |---|---|---|
-| whole_chapter整章修订 | **一个完整正文item、一个候选、一个采纳单位**；其body可含任意多个自然段/场次，实际材料仍须完整fresh | D1（待裁决）：前向替代§6.2原允许多个无区间映射items的整章组合表达。schema与实际接收同一基数约束；不将此改变扩到所有新写、续写或大纲，不恢复长度/段数门；合法短整章仍可交付。模型在单一body内写两版仍是独立语义问题，不能宣称结构规则解决所有文学错误。 |
+| whole_chapter整章修订 | **一个完整正文item、一个候选、一个采纳单位**；其body可含任意多个自然段/场次，实际材料仍须完整fresh | D1（作者确认）：前向替代§6.2原允许多个无区间映射items的整章组合表达。schema与实际接收同一基数约束；不将此改变扩到所有新写、续写或大纲，不恢复长度/段数门；合法短整章仍可交付。模型在单一body内写两版仍是独立语义问题，不能宣称结构规则解决所有文学错误。 |
 | target_segments局部修订 | 一个采纳单位可含多个item，各自绑定当前已授权的连续源区间；全选集恰好一次覆盖，段外原字节不变 | 保持§6.2现合法多item/原item_id/edited_items/纯LocalizedRevision及事务freshness。不得因D1把多个非连续选区强行变为整章或单片段。 |
-| world_setting独立方向/设定候选 | **每个item是独立待采纳单位**；一个复合设定在一个body表达，多个相互兼容/互斥备选分别展示和作者裁决 | D2（待裁决）：现world_setting在Real中允许独立方案而adoptable_units按set合并，推荐以作者可见单位前向纠正；既有角色/规则/伏笔逐项同责。单项采用不自动批准或删除其它项，若真实冲突沿现B47/canon边界处置，不建新选择状态机。不能把作者原文登记的单item拆成多个。 |
-| character_evolution_seed | 原角色真实一个演化事件及其明确subtype，单个事件的结果不混多个事件/首item替全组决定 | D3（待裁决）：推荐与现单事件role合同一致，单次输出一个item；真实多事件意图沿已有多step分别表达，不禁止作者提出多事件，不为此增加固定调用或新工具。若未来批准一次多个独立事件，必须每项完整身份与subtype且单独采纳，不允许首项覆盖全组。 |
+| world_setting独立方向/设定候选 | **每个item是独立待采纳单位**；一个复合设定在一个body表达，多个相互兼容/互斥备选分别展示和作者裁决 | D2（作者确认）：world_setting 多项按各原 item 分别物化独立采纳单位，不按 set 合并；既有角色/规则/伏笔逐项同责。单项采用不自动批准或删除其它项，若真实冲突沿现B47/canon边界处置，不建新选择状态机。不能把作者原文登记的单item拆成多个。 |
+| character_evolution_seed | 原角色真实一个演化事件及其明确subtype，单个事件的结果不混多个事件/首item替全组决定 | D3（作者确认）：与现单事件role合同一致，单次输出一个item；真实多事件意图沿已有多step分别表达，不禁止作者提出多事件，不为此增加固定调用或新工具。若未来批准一次多个独立事件，必须每项完整身份与subtype且单独采纳，不允许首项覆盖全组。 |
 | outline、合法组合新写/续写、原逐项seed与companion | 保留各已有业务组合/独立语义；排版已冻结一个item且须line_break_changes，普通对象修订按现完整对象合同 | 不把所有items一律maxItems=1；按真实task允许的primary/companion类型、是否允许及必填/禁止字段派生 schema+接收。禁止把拒绝的伴生悄悄删除。真实独立companion保turn/tool/call和实际source关系，不机械继承不适用的章级版本。 |
 
 实现方向：ToolOutputContract中唯一一次定义本次artifact type/task的基数、shape、companion与分组语义；复用现CreativeItemAttributes、ToolArgumentSchema（仅补实际缺的schema子集或等价同owner形状规则，不另建验证器）及NativeToolExchange.validate_result。ArtifactAssembler作为现唯一生产边界，将已确定分组物化为既有独立采纳单元。优先利用现有artifact_set_id/item_id、items和source_tool_result_ref表达单元与共同来源，避免让Domain再次按类型决定分组；如实际现pending/恢复/多个消费者不能由现字段表达，先以真实例子说明必要性并另行裁决最小结构调整，不在本提案添加group_id/union实体。AvailableActionBuilder/TurnResultBuilder/AdoptionWorkflow/UI迁移消费同一个已物化的单位，不重复推断。真实既存pending身份与作者数据在迁移前核明，不能为清理旧协议丢弃；不长期双轨、不对旧历史证据重写。
@@ -554,9 +554,9 @@ B71 checkpoint 的全会话 pending 权威沿现只读 GET /api/works/:work_id/s
 - 现AuthorActionAdmission的strict非采纳路径真实正证为复用先例，普通采纳/方向/面板动作需按相同身份与幂等不变量迁移，保留各自实际业务效果；不把所有动作伪造AgentRun或模型调用。既有receipt/动作摘要必须覆盖实际work/session/source/target/action/版本等语义，完全相同重传只返回原结果，同key异义拒绝。事务内重新读真实行为与对象版本，业务效果、正式受理/交付所需记录与trace按现owner同次提交，事务外真实Provider和后台维护独立归因，失败不广播未提交的成功、不自动重发模型。不得一刀切把整个AgentRun或网络/异步摘要放进DB锁；合法派生维护仍按原来源和真实终态记录。原CA07/AC01/CA09/CA10/PA04/RP10分别验证同一机制在具体消费边界的真实后果。
 - 正式Interaction/DecisionTrace与实际运行事实按VS00L16.8保留现原子提交，迁移仍提前写trace或吞失败的consumer，真实已发生调用/取消/失败不得随交付回滚消失。只读回放按真实work/session/turn/run和持久对象存在性核定partial/invalid，作者安全摘要不泄漏内部事实；不建第二Trace存储。UI从真实持久消息身份、source与live run/goal version消费同一结果，实际作者动作以唯一受理回执定位，刷新/重载/迟到响应不能从文字或首末候选猜；ProjectionHint只刷新真实accepted数据。源与消费有冲突先纠正producer，而非叠加前端过滤器。
 
-#### 6.5.5 CP2待确认边界与后续验收
+#### 6.5.5 CP2确认边界与后续验收
 
-技术收敛不改变现已获批目标和安全义务；D1涉及§6.2整章表达明确改动，D2/D3涉及产物单位的业务语义，须由作者确认推荐或给出替代合法单位，随后在原VS00M/VS02A等责任契约原位置前向裁决（保留原历史证据），再定可执行实现批次。B87 §85给出比较、存在性审查、必要依赖、负例和实施顺序；不在本设计复制执行进度。真实机制、原适格语义矩阵、有限实模A/B、真实Tauri及受影响全部工程门禁仍按R08/README验收。不得以本提案提前标CP2/CP3或R08 PASS。
+技术收敛不改变已获批目标和安全义务。2026-11-27 作者明确确认 D1 单个完整正文 item、D2 逐 item 独立采纳、D3 单事件单 item，按此冻结设计并继续推进。§6.2 与 VS-02A 对应条款已前向修订，旧证据按原范围保留。B87 §85–86 给出比较、存在性审查、必要依赖、负例及 S1–5 实施顺序；不在本设计复制执行进度。真实机制、原适格语义矩阵、有限实模 A/B、真实 Tauri 及受影响全部工程门禁仍按 R08/README 验收；设计确认不等于产品或 CP3/CP4 通过。
 
 ## 7. 授权、风险与采纳：完整安全模型（替代旧 R10 巨型任务）
 

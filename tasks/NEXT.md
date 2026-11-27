@@ -6,7 +6,7 @@
 
 | 任务 | 说明 | 状态来源 |
 |---|---|---|
-| B87 | **R08 doing / NOT PASS（历史9/12签收）；CP0/CP1审计PASS，CP2方案已提出/待D1–3业务单位裁决**：§85共同根因RC01–06、三案比较/存在性/依赖及S1–5纵向规划，VS00M §6.5 Proposed。建议现有契约源头收敛；D1整章一个完整item、D2 world_setting逐item独立采纳、D3单事件演化单item待作者确认，之后前向冻结责任契约再进入CP3。K01–15全部既有义务/反例保留，不新增第二主链或重启全仓审计；B89/B90/B91独立余项不倒挂，CP3/4未开始，R18/R19待前置，原三轮排除。 | [B87](slices/B87-model-interaction-request-projection.md) |
+| B87 | **R08 doing / NOT PASS（历史9/12签收）；CP0/CP1审计PASS，CP2设计签收，CP3 S1开始**：作者确认D1整章单完整item、D2 world_setting逐item独立采纳、D3单事件单item，§86冻结VS00M §6.2/6.5与VS02A。按§85 S1–5纵向实施，先真实来源/结构化目标与专业Task；实际窗口七问、存在性、scope和负例封存，D1–3实现归S4，未验不签产品PASS。原共同义务与失败保留，B89/B90/B91独立余项不倒挂，CP4及R18/R19待前置。 | [B87](slices/B87-model-interaction-request-projection.md) |
 
 ## 后续候选
 
