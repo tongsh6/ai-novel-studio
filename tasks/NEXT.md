@@ -6,7 +6,7 @@
 
 | 任务 | 说明 | 状态来源 |
 |---|---|---|
-| B87 | **R08 doing / NOT PASS（历史9/12签收；原§43.3完整范围未核完）；§43–71 交叉审计 CP0/CP1**：研发未发布。前述反例保留；12架构+22导航+47context+17response+13intent+27execution+12candidate+21author_surface+28acceptance源级责任处置（199/254非义务验收率）；235验收注册项原声明逐项回读（137有本批路径/章节引用，非PASS），frontend 27/0含Tauri build、设计追溯30/0、manifest结构PASS。按§68.1继续55历史/技术来源的有效约束与原270任务/实际入口/验证未归属全集；CP2前不改实现，不提前收口；原三轮排除，各原任务责任保留，R18/R19待前置。 | [B87](slices/B87-model-interaction-request-projection.md) |
+| B87 | **R08 doing / NOT PASS（历史9/12签收；原§43.3完整范围未核完）；§43–72 交叉审计 CP0/CP1**：研发未发布。前述反例保留；原254/254来源级主要责任处置（非义务验收率），270/270任务成员/声明与395CP行、235验收声明索引；10原任务checkpoint及B01真实隔离10run来源回读，候选105/1089非生产。继续原90后端/19前端/2Rust及反向入口、具体有效义务/原任务与验证未归属集合，不再重复来源综述；CP2前不改实现、不提前收口；原三轮排除，各原任务责任保留，R18/R19待前置。 | [B87](slices/B87-model-interaction-request-projection.md) |
 
 ## 后续候选
 

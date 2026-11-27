@@ -6789,3 +6789,109 @@ B64 原任务 §1.1–1.4/§2/4.1：明确目标章优先最大已采纳章，�
 证据根 `artifacts/slice-verify/b87-r08-cross-audit-coverage-07-20261127/`：baseline-head.txt SHA256 7be172633f6cfcd7ea44d9c68cb7ed182b4c6b67341dff6ed9e71db94770748d；frontend-audit.log dfc23bf54bce1360f9bd8a6b53220548c5b9a96dc03be2bae6ee1cb868cc3d85；design-trace-check.log 57b353932f7fa8b2938f7954017044fc8c1b4df121cf3aad2c3911052b3d7f21；quality-manifest-check.log 9aad544d89a910f460b082a472e728bfd919c9492bee2f29d8a8e3952a67aa48；surface-acceptance-source-readback.json 3f105ce2dd4210ab37f3d4823572750775ee3fe063ad8c47eef235c7702e17c0（49源身份及235原声明、字面path/section索引；非已执行/已签裁决）。原B87审计文档和原任务继续为唯一裁决入口。
 
 按§68.1同一来源级主要责任对账口径：12架构+22导航+47context+17response+13intent+27execution+12candidate+21 author_surface+28 acceptance=**199/254**。剩余3组55源（historical_candidate26、historical_analysis_notes17、technology_selection12）；199源内部具体义务/consumer/验证余项仍保留，不是CP0/CP1完成百分比或55份从未读取。**接续裁决：** 下一批优先集中处置55历史/技术源的实际授权、替代/退役、已批准语义和证据边界，同时利用本轮235声明索引，进入原270任务、实际生产入口/反向消费者及验证资产的真正未归属集合，按§43.3逐条收敛，不只生成更多来源表、不机械重复同根因实验。R08 doing/NOT PASS、历史9/12、CP0/CP1未签；CP2前不实施、不提前收口，R18/19待原前置。
+
+## 72. 历史候选/技术来源处置与原任务反向核对首批（2026-11-27）
+
+基线 `30283902d76d5a90379a33a1465a8e5a0a2b326c`，clean/ahead70。承§71/§68.1，核原剩余26 historical_candidate_material、17 historical_analysis_notes、12 technology_selection 来源，实际读取权威段落/主要有效条款、归档数据及后继任务/消费者；55源SHA均与原254清单一致。完成**来源级主要责任对账**，不将候选字段、未批准提案、历史PASS或技术选型变成现役实施义务。进一步实际读回原270任务的当前文件、395条CP表行、直接来源链接；核对十项原责任的具体checkpoint/现实际入口，B01合成来源用既有真实隔离数据库独立回读，避免重复实验。原§43.3逐有效义务、实际消费者、验证状态及未归属为0的闸门不变。
+
+### 72.1 原26历史候选来源：非现役协议，不丢失有效语义
+
+原目录README/integration-notes明确固定源基线 `f13ff6406a002eff54397b906872255048c31763`、归档前基线 `04492ea3b7a08cd4ce363110c099c6b4446a7488`，不另建RequestIR/registry/采纳事实源、不将候选schema加入生产codegen。当前真实引用检索（tracked app/lib、frontend/src和frontend/scripts）未见该候选schema/三份快照的直接生产引用，实际codegen-schemas.mjs排除分支见§64/69；不是动态无消费者的最终证明。原B87 R00–08/17–19与B89 A01–08分别承担，B89不作反向前置。
+
+| 原inventory | 具体材料与有效责任/排除 |
+|---|---|
+| #105 00-sources.md / #121 sources.json | 23固定来源，12 existing_code、4 external_primary_documentation、2 source_design、其余5各为confirmed product goal、proposed design、prior contract review、existing task、confirmed requirement/proposed implementation。只保留原来源及分类，不把旧代码/外部文档变成当前接口事实；后继00/08/ADR0033/35/VS00L/M与原任务是真实实施权威。未重新联网查外部文档，不以其历史URL签当前供应商能力。 |
+| #106 01-protocol-spec §3–11 | Request审查壳、standalone独立身份、Task/Source/Coverage/History、原生调用、权限、质量与结果状态主要语义沿现RequestIR/AuthoringTask/Operation/Scope/Observation/ProviderRun/Outcome真实owner，§44–71已有大量正反证。派生current_author_insert_at非第二历史；对象目标非material/observation身份；实际未知非0，部分/失效非complete；模型无自行授权。旧outer字段/角色、14任务快照、7判断工具及3输出工具不自动复制，后继R02/R03/R05/R07/R08优先；模式/委托归B89，素材资产Issue#3与B55独立。 |
+| #107 02-field-dictionary.md / #117 reference/field-dictionary.json | 机读实数1089条唯一field_path、覆盖104个definition；1011 proposed_shape、78 source_mirror_with_descriptive_annotations。字段owner application843/model120/provider_adapter84/author18/provider_execution12/tool_executor12。逐条机械核definition存在于原105 $defs；不是逐1089字段的现役生产消费者证明。MD为生成审查说明，JSON为归档快照，绝非新增字段清单。实际现役字段与各源义务按§44–71核，未批准载体明确排除；78 source-mirror的历史工具形状须按实际接收合同迁移，不能据镜像允许额外字段即授权。 |
+| #108 03-state-and-invariants §1–5 | P01–16原不变量：来源、字节、真实观察/used、覆盖版本、合法性先于风险、模型无采纳权、重gate、已写有回执、未知先对账、真实预算、可见来源、事件因果、文学分证、低信任材料、历史连续。分别归§44–47/50–53/54–63/65–71真实证据与原owner；7个状态机是审查分层，不新增状态或表，Delegation明确B89提案。样例跨字段一致不能代DB/真实身份/TOCTOU/文学盲评。 |
+| #109 04-provider-mapping §1–7 | Chat/Responses/Anthropic参考投影，原生call/result配对、作者原话单次、材料不升system、有限能力诚实；生产仍现RequestIR.Projection/Gateway/三wire、R04/R07/B71/B83。参考重组JSON不是原始SSE，不能恢复参考Python adapter为生产；§50/51/69实际终态/usage缺口保持，实模凭据/模型未验。 |
+| #110 05-existence-audit-and-gaps §1–4 | 逐现有概念映射，105定义不等于105实体；8个待裁决含纯讨论/Scope覆盖、委托/模式、专业payload、字段归位、独立操作、质量状态、真实数据。会话/覆盖/原字节承R02/03/05/07/08、§44–51；授权转B89；质量/实模R18/19，不能从候选新增存储。旧“未裁决”以真实后继裁决而非原状态覆盖现状，剩各实际字段/使用仍核。 |
+| #111 07-implementation-and-review.md | 明确原B87任务是唯一实施队列；源R09–16映射已转B89；开工查实体/实际消费者/独立证明、无历史双轨。原§43.3/68.1和现任务归属，不以其复用表宣称全闭环。 |
+| #112 README / #114 integration-notes / #115 reference/README | 归档层次、原件/样例/脚本/单次artifacts分责，入口不自授权；正文工具content、七字段结果、真实SSE与R07/R08语义差异明确未代签，保留本轮已核原来源和§43/50/63历史案例。 |
+| #113 integration-manifest.json | 原218文件迁移记录、source/repository hash、别名和导航为归档出处，不是产品状态。逐218当前文件回读，216与归档时repository_sha256相同；2处变化追Git：01-protocol-spec.md仅 `ee6025d9` 将RequestIR.text_operation引用改成实际RequestIR.Operation.text_operation；model-interaction-coverage.md后续提交新增/修订现役§5（最新257e4731等，§71.2已核），均非据hash差异就认定原合成fixture篡改。实际checker的source-integrity策略另查，未运行完整校验，不宣称归档检查通过，不改历史manifest/hash。 |
+| #116 completeness-checklist.json | 10维design_delivered=true但production_verified全部false，4未决条款原出处，非产品状态账。将现后继已授权语义按原R02/03/05/07/08核，委托/风险/B89仍延期；不以旧离线报告替代产品。 |
+| #118 novel-elements.json | E01–37名称/四层三态来自08，payload字段提案非37对象实施或全部载入。§65/66/67真实领域职责；各实际消费者按08/VS00C/E/F/G/J及原任务，未冻结字段排除为当前必建项。 |
+| #119 task-profiles.json | 14 native_kinds+6 additional_design_labels，后者仅场景标签（judgment/plan_draft等），不新增运行枚举；§62现12 AgentTaskProfileRegistry是另一真实运行层次，不混为相同分母；原各任务职责及现实际consumer继续。 |
+| #120 tool-contracts.json | 原10工具review_mirror_not_new_registry，不能覆盖当前唯一native tool contract及后继b26-tools版本，实际creative/quality嵌套校验与授权独立；§50/51/54/69/70。 |
+| #212–214 / #216–220 八wrapper + #215 model-interaction.schema.json | 实读八wrapper $ref均解析到原中心105 $defs（8 root oneOf），候选非生产codegen；八个分别为ApplicationOutcome/AuthorAction/Exchange/ModelResponse/ProviderEvent/Request/ToolResult/Validation审查入口，职责对应真实TurnResult/Admission/离线容器/ProviderOutput/Event/RequestIR/Observation/Validation。已批准语义通过现役源与消费者核，不能因JSON能表达就新建双协议/模式/实体，未批准shape明确排除为当前实施强制项；真实运行证据仍沿原权威。 |
+
+源26份均已主要责任/明确归档边界处置；原105定义与1089字段机械回读不是逐生产字段验收，未运行原离线全校验（本机Homebrew python3缺jsonschema；§51同阻塞，无依赖安装、不伪造运行PASS）。已取实际源/manifest/结构证据足够判其归档性质，未将原离线9/44/56/244/150等旧计数代签。后续按实际生产消费和有效授权核剩具体义务，而非把1011 proposed_shape逐个实施。
+
+### 72.2 原17历史notes逐源处置
+
+全部为历史诊断、探索或后续需求，不因原作者确认讨论方向即另行授权实现。只将后来获批并仍适用的义务归现源，历史原件/失败/被推翻判断保留。
+
+| 原inventory / 来源 | 实质内容、承接与边界 |
+|---|---|
+| #140 2026-05-01 llm-call-logging §目标/调用链/禁止记录 | 真请求响应/turn归属、JSONL与不记key；旧Gateway.complete/Process.put、早期intent step非现入口。归ADR0018/0034、LLMLog/LogContext/ProviderRun，§69日志真实证据；作者可见安全、SSE原件与实际usage独立，历史“PII风险不存在”不作当前安全判据。 |
+| #141 2026-05-02 claude-code-runtime-lessons | 外部成熟范式借鉴，工具/permission/hook/session与主权、门禁、checkpoint同构；实际03–06/ADR0011/0033/0035接收，§54/64/69/70。外部工具能力/未来plugin/MCP/subagent建议非本项目已批准功能，B50/B77/B89边界保持，不重做行业研究。 |
+| #142 2026-07-01 reasoning-stream-ui §2/6/7 | 叙事措辞归模型、结构骨架归app、禁止私有推理/原prompt、真实来源，后继ADR0022→31→33及UI46/ADR0036。§51/56/69/71真实来源反例；旧计划面板/固定槽/JSON tail及evaluate方案已替代，不恢复。 |
+| #143 2026-07-04 plan-driven-execution §2–4/9–11 | 历史7次/轮与僵尸run，动态计划/机械推进/偏离才重规划；后继ADR0023/25、UA01/B91。§48/49/54/63/70已证目标/计划问题；历史精确调用数/固定多步不是现目标、不以模型过往不守约增加通用硬顶。 |
+| #144 2026-07-05 verification-system §2/4–6 | 五层基础扩展MBC/回放语料/断言层级/真实负例与盲评，原B40/41/42/70/72、AU15/R18/19。§55/63/64/71现证据分轨；未裁决频率/固定阈值/新tier或自动大规模狗粮不作本轮前置，不自建验证体系。 |
+| #145 2026-07-15 decision-surface-review §3–5 | 旧7决策时刻与卡片失联，ADR0024选C并增S8/9；当前实际WorkspaceChat/StructurePanel/ActionAdmission，§56–61/70/71。历史7/10卡、常驻计划、S4/S7缺口以后继DS03/B13b和真实ask为准；未批准前端性能建议不纳入。 |
+| #146 2026-07-15 judgment-driven-interactive-loop §1/5a/6–8 | 判断分布全程、计划按需、探索必需且按需。现ADR0025、VS00L/UA01、B26/B39/B91；两段式方案/每步自评/固定探索上限已后继替代。外部SearchProvider独立触发型，不是R08强制，§44–55/69/70真实证据与原模型语义余项。 |
+| #147 2026-07-22 prompt-as-function-of-state §2–4 | 状态→模型输入、承重事实、缺席诚实、工作假定/盘点ABC，VS00C/G/H/I与后继VS00L/M、B39。§43–47/59/60/66/67；原“假定注册表”被VS00G I-G7既有对象承载收敛，不新建表；六段拼串/全量强注入不是现原生协议，保留实际资格。 |
+| #148 2026-07-29 container-utilization-survey §1/4–6 | 三库历史结构空转/退化，设立/携带/维护与消费分组，原B11/B67/VS00F/G/WR01等。§65–67现实际字段、摘要覆盖与账面反例，不把历史库空表计数当当前无消费者或全部结构必须新建；原调查未证事项保留，本轮不读历史作者库。 |
+| #149 2026-08-11 establish-carry-process-write-pipeline §1–4 | 设立带对象预期→按坐标选相关→按需探索/推理→写作方向，预期归对象不猜全局阈值。VS00F信息账/VS00C/E与B39/WR01/02，§44–47/49/65/67/70；旧固定carry五通道与历史“无写前推理”非现事实，模型实际自主求证/I10仍独立。 |
+| #150 2026-08-25 M5狗粮 §1–4 | 16章/19339字、历史20/20使命，盘点失败/角色真空/维护回执延迟与伴生未甄别；D6按purpose、D1/2/3/4/5是历史观察，不把临时词表候选、定死模型/900s阈值当现授权。VS00G/B39/B71/B91及R18/19，§43/50/53/65/67；历史失败不可抹，未重跑真实正文。 |
+| #151 2026-08-26 M6对照 §4d–g | **明确后继推翻初始模型归因**：D7真实缺失authoring_intent走overwrite破坏性默认；修复后同qwen配置12/12章、仍15次省略，主链可完成。历史速度差仅当期运行参考；不能把历史弱模型、定版或早期安全默认/词法兜底作为当前实施标准。B25/B28/R08/B47与§44/49/52/69，真实当前结构化目标和合法授权仍要核，不重演M6。 |
+| #152 2026-08-30 stage-session-archive-loop §2/5–8 | D8真实写入意图被只读能力误承接、假完成/重复未满足；语义对账与待满足义务承愿景§2.1、UA01/F2/ADR0027、B26/B27/B81/R08。历史Q3a reason关键词兜底是早期实施记录，后继VS00M §6.4明确语义归模型、撤旧词表，不恢复词面拦截或新长期Goal账。§48/55/63/66/69，实际多轮诉求、原文登记/候选仍核。 |
+| #153 2026-10-08 agentic-business-scenario-audit §2–6/追记6–11 | BIZ01–06原场景/失败/修复记录，原Q1B/Q3D/B31等；已有对话修改、放弃、原字节/候选身份、10轮+4轮历史闭环，不代当前§52–61/66–70反例。未实际提交的“保留或替代”建议非已证误写；Q1C既有事实修订与R08原真实权限/接收继续，避免重复新任务。 |
+| #154 2026-10-26 story-timeline-management §1–4 | 需求确认故事时间推进实际进入后续创作、来源/未知/倒叙；B54条件触发deferred，时间对象schema未冻结、不现在新增时间线功能；当前真实章节观察/连续性§44/47/67仍有效，AU15不同要素求证不需等待整个时间线模块。 |
+| #155 2026-10-31 native-tauri-ax-driver-spike | 历史技术可行性PASS：真实WebView要dumpall非dump、截图，不能以windows空列表判无窗；原B40/41/42、native driver现owner，§71构建与真实界面分证。非当前真实运行/全部可见性/作者行为验证；本轮不重启外部窗口。 |
+| #156 2026-11-08 session-level-product-deviation §1/2.5/4–8 | 压缩G6是症状，run与session错位根因；作者纠正对话是工作面、素材才最小供给，后获批ADR0035/B81已真实交付部分/原done。§44–47/55/57/62/66/68/69、B81/71/R03/R08各实际剩余；不能把历史“无session canonical”当现状、也不以历史done否定新的真实反例。 |
+
+### 72.3 原12技术来源逐源处置（现依赖/产品阶段优先）
+
+实际B51 CP0–3与ADR0032、B50 C05=B已核原决策；本轮再读真实mix.exs/release、Repo adapter/config、app依赖、CI/前端/Tauri文件，当前依赖/配置无langchain/instructor/OTel/PaperTrail/GenStage/Horde；现Repo为SQLite3。不是重新做技术选型/发布或验证未来B/S。项目研发未发布、无历史兼容负担与不授权删除作者数据分别成立。
+
+| 原inventory | 实质约束 / 当前处置 |
+|---|---|
+| #221 00-overview §1与顶部B51校准 | Tauri/Elixir/OTP单机，当前Req/Gateway/SQLite/telemetry、真实修订链；旧锁死依赖与旧分期图不恢复，B50延期明确覆盖旧day-1独立MultiAgent。实际sidecar 8 app release、§64/69/71工程证据；不以总纲证明全部机制。 |
+| #222 01-decision-rationale §2–5 / #223 02-alternatives §7–8 | 历史18候选/决策理由，OTP、桌面部署、未来B/S；day-1 process-isolated旧约束已由B50修订。当前既有Elixir架构和正式批准语义保留；历史confidence/候选淘汰理由非当前功能/外部生态结论，未重新选型，不因历史陈述实施全量多Agent。 |
+| #224 03-backend 顶部B51校准/§1/依赖和边界 | 现Phoenix/API、Req、Ecto SQLite、OTP、JSONL，当前mix.exs/arch_check；历史third-party/OTel/GenStage/PaperTrail退出，保留真实Provider/运行/事务责任。未来PG/跨节点未验证，不增架构。 |
+| #225 04-frontend §1及state/schema/通信职责 | React/TS/Zod、Query与Zustand、Radix/Tauri等当前工程依赖；§71 frontend_audit、design_trace、ADR0036新增Markdown只读，实际业务语义以07/46/VS00L、v3 wire；不把框架选型/旧store形状当状态真实性，真实所有UI消费者仍核。 |
+| #226 05-desktop 顶部as-built/§3/6/7–8 | SU04/B51后继：内嵌静态、sidecar tar/marker/staging、4658、TCP 15s、进程组TERM→2s→KILL/wait、profile data/secret。§56/64/71实际Rust限定、Tauri build；旧4000/externalBin/Keychain方案退役；原B65/B66/B85/B88/SU04的真实安装、进程、跨平台、数据保护独立，不把发布前全部升级/签名加入R08。 |
+| #227 06-database §3/4/5/6/8 | 持久身份、scope、真实事务/版本、migration及数据保护；实际Repo adapter SQLite3，当前旧paper_trail章节明确ADR0032退役。历史所有表固定workspace/author/revision_id/PG双适配/dual-write deprecation等以现项目未发布策略、具体领域/迁移和原B51/B47/B67/B66为准；不因clean许可删作者库，不新增source_revision_refs物理表/泛化canon store。§53/58/61/67/70已有真实持久反例与正证。 |
+| #229 08-multi-agent 顶部2026-10-30裁决 | B50 C05=B首期deferred；独立常驻、父子委派、GenStage/Horde、24×7/跨节点不是B87实施前置，当前统一AgentRun权限/预算/恢复仍有效，B77/89/91独立。 |
+| #232 11-deployment §1/2/5–7 | 原本地桌面与未来B/S部署方案，旧4000/Keychain按05/SU04后继，B65/B66发布与备份原任务；未来PG集群/容量/监控/灾备阈值不属于当前已获批实现，不把设计表当真实生产SLA。 |
+| #233 12-development §4–8 | 真实开发/构建/门禁，现root mix check含全量force编译、enum/display、xref、test、arch/ADR/I-CACHE；现CI/release/test_env/前端audit。历史目录、工具版本、PG CI与阶段2模板不自动恢复；Python experiments与离线脚本不为生产依赖，现§71门禁只证对应范围；实际原任务和全量工程验收继续。 |
+| #234 13-risks §1/12–13 | 11类历史风险与回退原则，R05旧LangChain、R08/R09未来多节点/多Agent已被后继裁决改变；schema漂移/桌面启动与实际依赖保留原责任。不是当前故障或新功能清单，不重新评估外部库生态；实际风险取当前证据和原任务。 |
+| #237 paper-trail-ecto-compatibility §6 | 2026-04-26 SQLite/PG各8/8的历史spike（含Multi rollback），ADR0032已正式逻辑退役、当前依赖无，唯一source_revision_ref+StateTrace。保留历史记录/migration，物理删除另需授权；不重跑第三方spike或从旧版本表证明现采纳审计。 |
+
+### 72.4 原270任务的反向核对：不再只列来源
+
+实际读取初始 `task-inventory.json` 每份当前Git tracked markdown，**270/270文件成员一致，无增减**。逐份核hash与当前原文直接markdown设计链接（保留原路径、anchor、行号）、395条CP表行原文。4份hash变化：B87、NEXT为持续审计；`UA01-agentic-loop-prompt-hardening.md` 的fa9b7d4a补原计划前缀无生产调用者（§48.2），`VS-00G-fact-inventory-run.md` 的a9f740d4补原盘点家族、材料和接收义务（§43–45）；git diff原始2+9行已核，均为已登记审计原owner，不是未知的并行应用修改。没有将这些任务重新标done。
+
+原270中53份含可解析到原254源的直接Markdown链接，215/254源被直接引用。217任务无这种直接链接、39源未直接匹配（其中24为历史候选快照），**不是217任务无依据或39源无人承接**：引用可能经父任务/ADR/contract或非Markdown字面，待继续语义判定，绝不可为凑数新增链接/重复任务。原395 CP表行不等于全部checkpoint或独立义务。机械反向入口与§71原235声明索引协同，下一批逐任务/实际consumer填原义务证据和明确排除。以下本轮已实际复核十项高价值原责任的checkpoint及现证据（不是仅原状态行）：
+
+| 原任务锚点 | 当前原目标/CP及真实消费者对账 | 裁决/未核 |
+|---|---|---|
+| B01（原2026-10-27对账§B01/CP0） | judgment/frame/plan真实来源、CP1生成存储trace/replay、CP2原反例、CP3真实页面；2026-11-13批准origin_turn_ref/nullable frame | §72.5真实持久来源反证；原CP0已批准、CP1未实施，B01既有owner；不新建空frame/回填旧来源。原旧兼容表述与当前clean/作者数据保护在CP2按已批准边界裁决 |
+| B43 §3/§9–10及2026-11-13 | CP0/1与Form R/Replay部分已做，六flow/TES统一进门、13门/真实blocked证据；GateOrder/Orchestrator/Receipt | §54/61/70原12门、missing_policy与普通动作身份正反证；原CP2剩余、CP3/4未完成，不因复跑机制绿标done |
+| B47 §3/6–10.5 | O1正文/O2角色整体fingerprint、事务内条件更新、no-op≠replay；实际AdoptionWorkflow/Repo/CAS | CP0–2既有证据与§70专项保留；C07 CP3历史browser scoped不代native/独立replay；§52/53/61旧授权/半提交不否定合法基线校验，范围按原owner |
+| B71 §checkpoint/2026-11-12复核 | CP2/3a/3c/4a机制迁移、真实G1/G2/G4/G6与G7/G8原证据，3b/4b/5余项；实际canonical/IR/Gateway/NativeToolExchange/Admission/Server | §50–63/69–71证据按真实生产者；G3/G5、Responses/Anthropic实模、writer真实流式预览、观察身份/计划内读取实证、I10与最终收口仍未完成；不以B81全项done代B71，不擅自扩大B87前置 |
+| B81 §7/§12 CP1–6 | 会话级事实源/原序/压缩与恢复，旧run列/材料退役；真实SessionLog/Checkpoint/Replay/RequestIR | 原历史done、C9已由B87 R06承接，不重开全部；§44–48/57/62/66真实当前材料资格/跨轮义务与交付差异仍核，不以B81原证据自动签后续源码 |
+| B82 G2/G3/G5独立预注册 | G2真实分页→下一请求→待采纳候选冻结Strata PASS（旧失败保留）；G3同call/reason、G5真实处置进入新run；G6归B81 | 原doing，Splash Chat补G3/G5未完成，Responses/Anthropic凭据条件按任务，§47/50/51/61/63反例不自动等价正式G3/G5或抹G2历史通过 |
+| B83 §范围/2026-11-13裁决 | vendor include_usage接受/忽略/拒绝、真实usage/终止；实际Gateway/adapter | Strata/LMStudio历史探测、Splash冒烟非正式矩阵，官方凭据条件未核新状态；§50当前usage缺失0与原vendor兼容分责，不新增供应商产品特例 |
+| B89 §1/原A01–08 | 原R09–16迁移，授权模式/撤销/风险/委托/自动采纳/Smart | deferred，作者重新排期后才恢复，非B87反向前置；现真实合法性/旧确认/回执/版本仍必须守，不能借延期放宽。 |
+| B90 CP0–3 / B91 §2/7/12/13 | B90现排版算法/输出/预览/采纳原责任独立；B91运行轮/逻辑步/attempt/实际tool、目标版本/恢复/累积预算，CP1机制与CP2阶段性、CP3实模待 | §43/53/54/56/58/61–63/70保留现实际回归；B90未实施、B91 doing，二者新产品目标不为B87前置；B91的目标完成机制不因本轮反例重复立项，确证共同依赖CP2裁决。 |
+
+上表实际涉及B01/B43/B47/B71/B81/B82/B83/B89/B90/B91十个编号（B90/B91合并一行）。只核所述checkpoint/主要消费者，不宣称十份原任务全部细项或270全语义已签。其他原任务按既有§43–71逐证据归属并继续本轮反向查找，避免单纯增加综述。
+
+### 72.5 B01 真正的反向入口：持久化来源与真实step frame不一致
+
+复核当前实际DPS.run_spec_for_profile :173 拼 `"frame_#{turn_id}"`，:374写origin_frame_ref并已有parent_turn_ref；AuthorActionConfirmation :83 拼action后缀；WorkspaceChannel :1446/1501/2136 审读/盘点/修订另拼。AgentRun.required含origin_frame_ref、AgentRunRecord.required_fields及字段保留；AgentRunPersistence :283/:315读写、AgentRunState.@fields投影到WS/HTTP，现schema仅origin_frame_ref无origin_turn_ref。六实际creative/judgment_plan flows在构造MicroPlan时用run.origin_frame_ref，进入真实gate前又覆盖为step frame（character_design :267/480，evolution :294/689，judgment_plan :515/936，outline :652/1054，prose :1266/1963，world :294/678）。这是原B01已批准但未实施的身份义务；不能把临时frame_ref覆盖当持久入口已正确，也不将六flow直接称伪造step授权已证。
+
+复用§62 RP10 与§59 PA01/03的**已有隔离运行原始数据库快照**（immutable=1/query_only），不执行新模型或产品场景：
+- profile-trace-01-snapshot.sqlite3 SHA256 e7e3487aaa4dd18331caa5ab4eb13360dd7b060072bd303334dc63d8c9f7959e，3实际run（normal/trace_error/result_error），真实parent_turn_ref与合成frame_source-profile-*持久化，匹配同work/session的真实持久trace.frame_ref均0。
+- panel-action-03-snapshot.sqlite3 SHA256 c0dbf8b3d969c2f19bc6609e510050415f3d11aedb36e2253cdcf562908b85eb，7实际run（3 ledger review、4 inventory含1失败），parent_turn_ref=panel、origin_frame_ref=frame_panel_ledger_review或frame_panel_fact_inventory（§59既有panel结果身份碰撞）。同scope匹配持久trace.frame_ref均0；该路径本来亦有缺trace反例，不能仅从无trace证明任何瞬态frame绝不曾存在，**真实合成producer源码**才证明其不承担实际frame来源。两个快照agent_runs均无origin_turn_ref列。
+- 3+7运行的实际存储及当前消费者已对账，B01原设计必须明确真实入口而非伪frame字段；原已批准CP0、待CP1不重立任务。对外实际使用origin_frame_ref、真实source action与run绑定、完整B01语义权限/页面仍按原任务核；不在CP0/1添加列/删旧数据或把所有B01实施设为R08前置。保留§59面板实际run/result身份是另一关联职责，不把所有parent_turn_ref统一改名便宣称解决。
+
+### 72.6 本轮交付、覆盖与下一批真正收敛目标
+
+证据根 `artifacts/slice-verify/b87-r08-cross-audit-coverage-08-20261127/`：baseline-head.txt SHA256 e154e4b9e1aff8b3743ad53f3e9bb840b71548454d4e2abb7ab4c086d0ca1e59；historical-tech-source-readback.json 002053af6ad2c9e5c6e972fffdc125e7e03931d34b3ece6f9ce49b745a2a212c（55源、archive105/1089、218hash与wrapper）；task-declaration-readback.json 6a05b3ae56cb2948215d7c8d16f0a1f5c9c2e7c8f9c188d78ab88ab046fa2a40（270真实任务成员/当前哈希、原声明及395CP行、直接引用索引）；origin-lineage-readback.json 51fc6bb2fd439773cd19ee728c0df20ca14582ef6044d47d956bd41a5812a98a（上述两真实隔离快照10run及持久trace回读）。全部为证据索引/原件读取，唯一审计裁决仍本B87/原owner。不重复同根因探针、不执行外部模型/真实Tauri/新产品场景或全量门禁；候选完整离线校验缺jsonschema，未声称通过、不擅装依赖。未改应用、原测试或作者数据。
+
+按§68.1同一**来源级主要责任处置**：199+55=254/254，原12主route均有主要有效义务/权威/明确历史或未批准边界登记。此数字**只证明所有来源分组的初步权威与主要职责对账，不代表每条有效条款/实际消费者/验证均已处置，不是CP0/1完成百分比**。原202词法命中/52未命中仍需在逐义务/反向核时明确实际纳入/排除；不得将来源级表代替此条。270任务成员/声明反向索引和235 manifest声明均已实际读回；原90后端/19前端/2Rust及反向入口、461 test definitions/188 fixture/269 drivers仍需逐实际consumer/有效义务与验证身份核，原未归属集合尚未达到0。
+
+**接续裁决：** 下一批不再生成另一个全源综述，优先建立原90/19/2逐路径实际producer/consumer/存储/设计与原任务归属的逐项裁决，补真实动态registry/反向入口；以本轮270任务/395CP与235 manifest原声明索引定位具体剩余条款/driver证据，区分正证、反证、明确未实现、无消费者/无设计依据候选及缺证，落实原§43.3零未归属退出门槛。已有充分反例只做实际影响/owner回连，不重复探针；不将全部独立任务交付或远期能力变成R08前置。R08 doing/NOT PASS、历史9/12、CP0/CP1未签，CP2前不实施；R18/19待原前置，不提前收口。
