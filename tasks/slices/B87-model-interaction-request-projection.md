@@ -6895,3 +6895,87 @@ B64 原任务 §1.1–1.4/§2/4.1：明确目标章优先最大已采纳章，�
 按§68.1同一**来源级主要责任处置**：199+55=254/254，原12主route均有主要有效义务/权威/明确历史或未批准边界登记。此数字**只证明所有来源分组的初步权威与主要职责对账，不代表每条有效条款/实际消费者/验证均已处置，不是CP0/1完成百分比**。原202词法命中/52未命中仍需在逐义务/反向核时明确实际纳入/排除；不得将来源级表代替此条。270任务成员/声明反向索引和235 manifest声明均已实际读回；原90后端/19前端/2Rust及反向入口、461 test definitions/188 fixture/269 drivers仍需逐实际consumer/有效义务与验证身份核，原未归属集合尚未达到0。
 
 **接续裁决：** 下一批不再生成另一个全源综述，优先建立原90/19/2逐路径实际producer/consumer/存储/设计与原任务归属的逐项裁决，补真实动态registry/反向入口；以本轮270任务/395CP与235 manifest原声明索引定位具体剩余条款/driver证据，区分正证、反证、明确未实现、无消费者/无设计依据候选及缺证，落实原§43.3零未归属退出门槛。已有充分反例只做实际影响/owner回连，不重复探针；不将全部独立任务交付或远期能力变成R08前置。R08 doing/NOT PASS、历史9/12、CP0/CP1未签，CP2前不实施；R18/19待原前置，不提前收口。
+
+## 73. 实际后端入口与反向注册审查第一批（2026-11-27）
+
+基线 2280faa74f65c12ccbaf6f46c025cfdf3cbea77d，clean/ahead71。承§72，不再重复全源综述。原90后端union按完整路径字典序建立稳定索引，本轮复核1–38主要生产/调用/消费责任，复用前批正反证；补26个不在原90内的反向路径（非26个新缺陷）。原90源码SHA全部与§43初始清单相同，剩39–90共52个原候选须继续逐路径裁决。以下为主要路径责任处置，不宣称全部分支语义验收。原19前端/2Rust、其它反向/动态入口、任务具体义务及验证资产尚未闭合。
+
+### 73.1 真实编译后注册与派发
+
+MIX_ENV=test mix run --no-start 实际读取 Gateway.registered_providers、Application/Common CapabilityRegistry.list/get/dispatchable?、ToolAdapterRegistry.adapter_for、AgentTaskProfileRegistry.get；只在本次独立无应用启动VM移除test extra_providers，不动配置/真实运行时。12 builtin provider、12现profile、11能力（9 active、1 disabled、1 deprecated）。7个agent dispatchable能力均有真实可加载adapter。两application机械能力 revise_character_profile/maintain_chapter_structure 经 PendingArtifactWorkflow:126/130/201/204，不经agent toolbox，B30/B47真实机械候选/采纳职责，§58/60/61；不把缺adapter判未实现。disabled/deprecated为原ADR0011 fixture，实际不可dispatch/无adapter，保留原拒绝正证，适用性按B45/R17裁决。7工具为character_roster/text_analysis及五专业creative。Profile与工具不是同一分母。
+
+真实入口：DPS/flows → Orchestrator/GateOrder → TES:2750/2754、PendingArtifactWorkflow:674/1672、ProseRevisionService:220 → AuthorizedToolExecutor:19 → Toolbox:37–72 → ToolAdapterRegistry:39–63 → adapter。executor只检查非空refs，§54实际Gate资格仍核；registry/grants/options/runtime admission后才派发，ToolResult形状验证不等于真实业务验证或采纳。非creative明确拒绝不支持的validator/局部provider limit；预算由实际owner。DPS:2064–2309真实profile分派。ToolConfirmationRun:18–26允许集与profile registry现相同，职责/单源化按B43/B91实际consumer核，不能仅以重复声明判已发生越权。
+
+### 73.2 原90候选1–38逐路径主要责任与证据处置
+
+序号对应本批backend-path-readback.json.initial_rows完整路径；1–22 novel_agent、23–38 novel_application。沿实际入口/消费者与原合同登记，不重复此前实证。所有缺证继续按§43.3。
+
+| 原路径序号/文件 | 实际责任及现行依据 | 证据与未核处置 |
+|---|---|---|
+| 1 authorized_tool_executor.ex | execute_with_session:17–22、TES/PWF/ProseRevisionService→Toolbox；ADR0004/5/0012/B43 | §54非空refs仅结构资格，未证明绕真实Gate可达；真实授权/事务继续，不另建executor |
+| 2 creative_provider.ex | behaviour，Real由五adapter传入CreativeToolAdapter；VS02A/ADR0012 | 实际分层合法，非独立工具；角色输出归3/19，替身与现役分证 |
+| 3 creative_provider/real.ex | generate/request_ir→原生submit_tentative_artifact→NativeToolExchange→items/companion/self_report；VS00M§6.2/3、VS02A | §43 N4、伴生/排版，§51/62；真实各领域payload、采纳单位/字节余项，保留统一owner |
+| 4 prose_quality_evaluator.ex | request_ir:36–78、evaluate_with_session:88–117、parse:208–222/finding:236–265；ProseQualityService/Writer独立评审，ADR0020/VS00E | §51实证额外字段、伪source/quote/位置；独立文学与实际修订仍核 |
+| 5 provider/adapter_execution.ex | initialized_run:54/materialize_result:222/success_events:349+；ProviderRun/Event/Output及真实dispatch/取消/usage；ADR0033/34/36 | §50/51/62/69/71，保留实际物理调用；未知/失败出口、实际流消费继续 |
+| 6 provider/deep_seek.ex | execute:65–94/request_body:108+、private state → Chat projection/SSE，Gateway route；VS00L/B71/B83 | §73.4实际request缺include_usage；§50响应归零分证；私有state/真实vendor/故障待 |
+| 7 provider/execution.ex | execute_attempt:71–115，logical step/attempt ref、admission:237/247、cancel/event sink，UA01/B91 | §54/61/62原预算正证；重试/取消/真实归属/独立作业仍核，不嵌套绕限 |
+| 8 provider/gateway.ex | :42+12 builtin、:215 IR route/identity、:482 admission、:525 actual CapabilityProfile、:540动态module.execute、:628 extra；ADR0033/34/VS00L | §73.1编译读取，唯一直接Gateway调用=Execution:72；合法独立作业无admission与agent grant分开；实际凭据/finite route/切换继续 |
+| 9 provider/http.ex | post_event_stream:68、owned stream:85–169、Req:201；真实传输/取消/timeout，VS00L§19/B22/B91 | §50/69受控SSE，不代真实网络取消/终态；禁止清场EOF冒充完成 |
+| 10 provider/lm_studio.ex | execute:50/request_body:74+具名choice降级→Chat SSE；VS00L/B71/B83 | §73.4实际缺include_usage；发送受限不放宽接收恰一合法工具；真实vendor待 |
+| 11 provider/native_tool_exchange.ex | run、parse/allowed_response、reject_response、correction_outcome；原call反馈与owner预算，VS00M§6.3/B91 | §50/51/61/62合法及非法接收；nested schema/真实目标/完整receipt余项，不恢复全run两次限制 |
+| 12 provider/sse_stream.ex | execute:70、wire:168–218、buffer:238–324、delta:356–435→decoder/Result；ADR0036/VS00L | §50/56原反例；真实切分/乱序/预览/接管与安全仍核 |
+| 13 provider/sse_stream/result.ex | terminal/result/usage/private state，三个decoder消费；VS00L§19/VS00M§6.1 | §50真实缺失0/incomplete，§73.4补实际发送差异；缺终态拒绝正证，统一unknown而非vendor散修 |
+| 14 provider/strata.ex | use OpenAICompatible:45；:57–68工具none/prefix degraded，super同wire；VS00I/VS00L/SU01 | B71/B82/B83原实模分证；当前真实usage/终态与route，不由产品管理引擎 |
+| 15 tool_adapter_registry.ex | adapter_for:26–33、execute:39–63/admit/options/dispatch，7实际派发；ADR0011/B43 | §73.1实际编译读取，§54/61正反证；两本地操作非缺adapter，各实际准入/失败回执继续 |
+| 16 toolbox.ex | :37–72 registry/grants→dispatch、:86 ToolResult.validate；ADR0011/12/B45 | 形状不代真实业务合同；§73.3只读refs，保留真实dispatch count不因坏结果抹掉 |
+| 17 tools/character_design_adapter.ex | 固定character_seed→CreativeToolAdapter/Real，角色flow/TES；VS02A/AU09 | §62真实profile、§53逐项采纳，主档非演化，实际字段/版本待 |
+| 18 tools/character_evolution_adapter.ex | 固定character_evolution_seed，演化flow→候选→角色记忆；06§4.5/AU09 | §43/53首subtype、多候选，§62同类trace静态；实际多事件/身份待 |
+| 19 tools/creative_tool_adapter.ex | :23–84会话/回调、:161–225必需AuthoringTask、:275–306共同输出/伴生/id、:309+ToolResult；VS02A/R07/R08 | §43/51–53，已存在唯一ID校验；伴生仅按tool与task允许集冲突、真实采纳粒度/错误反馈同owner |
+| 20 tools/plot_outline_adapter.ex | 固定outline_draft→PlotOutlineWithContext/TES→卷章候选；VS00J/ADR0028/B11A | §49/58/65/68卷章目标正反；§62 trace同类静态，实际跨卷及版本继续 |
+| 21 tools/prose_writing_adapter.ex | :10–15按req.input.artifact_type分formatting/prose，统一CreativeToolAdapter；ADR0029/VS00E | §43/52/53、§62；task与分型资格同源，B90独立产品目标 |
+| 22 tools/world_building_adapter.ex | :28–48读task.output_contract.artifact_type，异常fallback但后续task校验；B27/VS02A/G | §43上游词面再判、多设定、§53；保留本adapter无第二词表，真实allow set/实际采纳继续 |
+| 23 novel_application.ex | :122 adoption writer、:200–244摘要/账面、:255/281 ledger ports、:469重算及provider facade；ADR0010/19/26/32/B44/B67 | §53/59/65/67实际效果/覆盖；维护/失败及全部入口继续 |
+| 24 adoption_workflow.ex | :70–106 re-gate、:391–402 reject、:2283+effect与receipt、:2308+hint；ADR0010/19/32/VS04 | §52/53/58/61旧确认、半提交、编辑和刷新；B46/B47/B71正证保留，全部类型/事务仍核 |
+| 25 agent_plan_tool_contract.ex | tool schema/schema_errors、JudgmentToolContract:32消费；UA01/ADR0023/25/B27 | §48/49实际计划前缀/字段/语义；结构校验不代目标与依赖，B91原职责 |
+| 26 agent_run_flows/authoring_session.ex | with_request_view:35–66 compose/strip、record_exploration_result:83–137、record_author_input:156+；各flow/判断；ADR0035/B81 | §44–48/55/66，planned read、scope/usable与source分责；真实完整多轮仍核，不复制第二canonical |
+| 27 agent_run_flows/character_design_with_context.ex | DPS:2097→roster/writer→TES/Gateway/StepTracePersistence/Interaction，VS02A/UA01/B59 | §62 RP10三真实run正常/trace失败/result失败，§72 B01持久origin；不重复探针，剩实际角色/恢复 |
+| 28 agent_run_flows/character_evolution_with_context.ex | DPS:2185、frame:294/finalize:567、早trace；06/AU09/VS02A | §53 subtype；§62同类静态，实际本profile trace/故障未动态证，不能借RP10代签 |
+| 29 agent_run_flows/fact_inventory.ex | DPS:2300→material/skeleton/assumption→FactInventoryService/Proposal；VS00G/AU14 | §43/45/59/60/67；原owner已回写，真实全部五seed、触发C/假定继续 |
+| 30 agent_run_flows/judgment_plan.ex | DPS:2127、draft/revise:105/162、frame:515、completion_ready/finalize:805；UA01/B91/B27 | §48/49/54真实计划/目标完成反例、§62早trace静态；B01/B43真实权限及完整目标分支继续 |
+| 31 agent_run_flows/ledger_reconciliation.ex | DPS:2284→机械reconcile_fn/finalize:335，VS00F I-L4/AU13 | §59真实零provider/无finding正证及panel/trace缺口，§67重算另B67；不引入LLM规则判定 |
+| 32 agent_run_flows/plot_outline_with_context.ex | DPS:2152→规划使命/卷章→TES→finalize:921；VS00J/WR02/B11A | §44/49/58/65/68；§62早trace静态，实际卷/材料/结果继续 |
+| 33 agent_run_flows/prose_drafting_with_quality.ex | DPS:2042、draft:152、frame:1266、writer/eval、完成:1540–1619/persist:1587；VS00E/WR01 | §43/44/49/51–53/58/62；文学R18独立、真实trace故障/续写和全部结果事务继续 |
+| 34 agent_run_flows/prose_revision_from_findings.ex | DPS:2231、source action→ProseRevisionService、finalize:771，现result txn；ADR0020/B71 | §52/55/58/61/62真实finding及受理，保留同事务正证；原稿/完整局部范围和裁决继续 |
+| 35 agent_run_flows/readonly_batch_context.ex | DPS:2268、plan:52/100、reader:477–500/emit:515–535/observation:537–558/finalize:276/585–613；UA01/B39 | §63真实4/4、3/4、0/4及error tuple误报，原完成/trace职责，不重复探针 |
+| 36 agent_run_flows/world_building_with_context.ex | DPS:2208、frame:294、finalize:559；VS02A/G/B27 | §43/53 subtype与多候选、§62早trace静态；本profile实际材料/回执/恢复待 |
+| 37 agent_run_server.ex | :339/352 admission、:549/576作者回复事务、:920 usage、:1066/1087 settle、:1312–1396 commit_result/trace、:1563失败；UA01/VS00L/B71/B91 | §55/59/61–63真实正反证；已有result txn，不造第二coordinator，普通动作/恢复/各profile提前写出继续 |
+| 38 agentic_plan_draft_planner.ex | :29/44 draft/revise→:121 exchange→:179 parse/:395 normalize/:560 targets；三实际flow调用；UA01/B27/B91 | §48/49真实前缀/目标；:334 validate_completed_prefix当前git grep仅定义及test，原UA01已回写；其它实际计划/恢复继续 |
+
+### 73.3 26反向路径主要责任
+
+完整路径与原SHA、public defs、静态symbol引用候选均在readback；短名有歧义，不是精确全call graph。实际动态注册与已核源码：
+- 9个原90外provider：anthropic.ex(:49/65原生Anthropic projection)、splash.ex、gemini.ex、kimi.ex、minimax.ex、minimax_cn.ex、openai.ex、openai_subscription.ex、zhipu.ex。后8个use OpenAICompatible，macro:62–122生成execute/5、:214–289选择实际wire_api。Gateway动态module.execute，不能因原扫描未命中判无消费者；OpenAI订阅id独立不证明OAuth。SU01/B71/B82/B83，实际每vendor/凭据/失败仍核。
+- 7共享wire：openai_compatible.ex、openai_compatible_stream.ex、anthropic_stream.ex、responses_stream.ex、sse_stream/chat_decoder.ex、anthropic_decoder.ex、responses_decoder.ex。三个SSEStream.execute及实际terminal/finalize/usage，§50/51/69/73.4；原usage缺失0及Responses incomplete反例保留、缺终态拒绝正证。ResponsesWire、author_prose_stream、CancellationToken、RuntimeConfig/Result/Usage、三投影等其它反向入口仍待，不以本7覆盖全部。
+- 2只读adapter：character_roster_adapter.ex:8+真实req.input.characters投影、TES:889提供，实际§62角色profile已证。其投影不含稳定角色id、非法项normalize后可empty，当前真实identity/覆盖需求按CT01/05/AU09/B39继续；不能把显示阵容当完整权威材料。text_analysis_adapter.ex:9–35实际whitespace分词、genre字面匹配及length>100语调；已注册且tool_confirmation允许，TES:664缺目标fallback。未证明当前合法作者目标使用这些指标或fallback实际可达；不能当文学质量/已采纳有效字数（后者已有ProseWordCount）。原B45/B43核合法consumer，若无才考虑退役，不新造算法或把静态候选称真实误写。
+- 3 registry：agent_task_profile_registry.ex、application/capability_registry.ex、common/capability_registry.ex；§73.1编译读取与DPS/Orchestrator/GateOrder/TES/PWF/TraceWriter实际消费。分层合法非三个同义目录，B43/B89/B91按真实授权和调用裁决。
+- 3应用辅助：agent_observation_assembler.ex（真实result→compact observation，§62）、agent_run_flows/tool_confirmation.ex:51/275（DPS:2249，实际非采纳重gate及result trace同事务）、tool_confirmation_run.ex:18/43–68（原受理source→attrs）。§61真实13个合法事务，§72 B01 origin问题；UA01/VS00L§16.14/B71/B01，保留现有正确受理，不增第二子run。
+- 2 ToolResult：novel_common/contracts/tool_result.ex:49–95为现Toolbox消费、output仅map/nil；text_analysis_output_v1、character_roster_result_v1在现app lib仅Common registry引用，原ADR0012 B13b/ADR0031 R6/B45明确内部opaque与必要校验责任，B45历史CP3通用验证不代两个实际输出业务资格。先核合法consumer及ref语义，不为字符串造两个空schema。另novel_domain/tool_result.ex独立同形struct无validate，git grep完整NovelDomain.ToolResult仅自身定义，列重复定义/零明确全名引用候选；还需查grouped alias、动态/test/迁移，原B45/R17核定，无证不直接删。
+
+### 73.4 新实证 IR09：Chat请求usage声明不一致
+
+§50已证响应归一缺usage变0，本次独立验证发送层。相同合成RequestIR/InferenceParams经实际OpenAI、DeepSeek、LMStudio.execute；注入eventsource_fn捕获真实传输body，返回相同成功SSE文本OK、stop、[DONE]、无usage。无外部HTTP、实模、DB或UI。
+| adapter | stream | 实际stream_options | 无usage实际Result |
+|---|---|---|---|
+| OpenAI共享宏 | true | include_usage=true | input/output=0，cached_tokens=nil |
+| DeepSeek | true | 缺失 | 同上 |
+| LMStudio | true | 缺失 | 同上 |
+
+实际OpenAICompatible:239–269统一put_stream_usage_options，DeepSeek:65–128/LMStudio:50–114另body路径无此字段；全novel_agent/lib/common/lib仅共享宏声明。VS00L §19/B83原Chat usage回收策略当前实际发送范围不一致。仅证真实request差异及受控无usage结果，不证明真实服务接受/拒绝或永不回usage；真实vendor矩阵归B83，发送与unknown语义归B71/R07/R08既有owner，CP2核共用事实/发送策略，不散落vendor特例或造第二计量体系。保留现有实际usage正证。
+
+### 73.5 证据、验证和接续
+
+独立regression-db复跑8原测试文件：DeepSeek、LMStudio、Gateway、GatewayExecutionRefs、NativeToolExchange及response_validation、OpenAICompatible、ToolboxSession，**134 tests, 0 failures**（seed766286）。90原候选及26反向源hash与初始413一致；readback原90完整路径、1–38主要处置、26反向及52剩余精确列表。编译注册读取初次Elixir profiles=~w语法错误，第二次stdout Unicode locale转义无法JSON解析，改File.write!直接保存UTF8成功，保留前两次错误；均非产品失败。未执行外部模型、真实Tauri、全量工程门禁，无作者数据，不改应用/原测试。
+
+证据根 artifacts/slice-verify/b87-r08-cross-audit-coverage-09-20261127/：baseline-head.txt SHA256 e235479d4703739bb4a434f0c18b5c9d49d1775626de11eaadc9c0d4d0866fd2；backend-path-readback.json fac4deebc6129b552c5bcdfafbdaea2e4ff07b6a5721457eeb130094f46d2a94；registry-runtime-readback-v3.json 37b6e84515765f6b2847fa948c19a2c537fa5192f771be03cbb68534f13c8f58；adapter-usage-request-probe.exs 57d8daf8d1484d8b11be6dac8aea63d2c38ddf14ebfd869d04f43d61f8640fcb、.log e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855、adapter-usage-request-results.json 9c16f22ae80e2cc61aac041f3a1353566cca9eb912f1627403c630db243d7bc6；backend-reverse-regression.log 275c88036c3f45b6e6185aa05c2f395523382c31dab60cc85144f2f593bbd2ea。原B87及原任务唯一审计裁决入口，readback非第二状态账。
+
+**接续裁决：** 原90的1–38主要路径处置，剩39–90共52；26反向路径已建立主要责任和引用候选，不宣称64路径全分支已验证；其它反向/provider/RequestIR/存储端口、原19前端/2Rust、原任务具体义务及验证全集仍须按§43.3收敛。下一批直接原39–71 application、72–90 common/domain/persistence/web与反向，优先实际consumer、明确正证/反证/未实现/退役候选/缺证，不重复同根因实验或扩大独立任务实施前置。IR09及只读/重复定义候选登记，未实施。R08 doing/NOT PASS、历史9/12、CP0/CP1未签，CP2前不实施，R18/19待原前置，不提前收口。
