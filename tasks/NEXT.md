@@ -6,7 +6,7 @@
 
 | 任务 | 说明 | 状态来源 |
 |---|---|---|
-| B87 | **R08 doing / NOT PASS（历史9/12签收；原§43.3完整范围未核完）；§43–65 交叉审计 CP0/CP1**：研发未发布。前述反例保留；原12架构/22导航来源级对账（不代签义务）；六剩余架构源、37要素/8 NEM-GAP/术语/十旅程责任、126源表行，P1旧summary引用现不同批次、导出读错降空静态候选；121/0。继续原254设计/270任务/实际入口/验证未核义务，优先具体context/response/execution等contract/ADR/schema与真实consumer，不提前收口；CP2前不改实现；原三轮排除，B01/B31/B43/B46/B47/B58/B59/B67/B68/B71/B77/B80/B81/B82/B83/B89/B90/B91/AU08/AU09/AU12/WR01b/c/VS00F/G等原责任保留，R18/R19待前置。 | [B87](slices/B87-model-interaction-request-projection.md) |
+| B87 | **R08 doing / NOT PASS（历史9/12签收；原§43.3完整范围未核完）；§43–66 交叉审计 CP0/CP1**：研发未发布。前述反例保留；06/VS00B/C/domain26/ADR0035限定有效义务对账，真实SESSION/CHAPTER记忆范围未绑定/未参与召回、B64有效窗与work/锁定正证、窗口修改同version后续授信待核；110/0、12后端限定路径。继续原254设计/270任务/实际入口/验证未核全集，优先context剩余领域/ledger/maintenance/ADR/schema与实际consumer，不提前收口；CP2前不改实现；原三轮排除，B01/B31/B43/B46/B47/B58/B59/B64/B67/B68/B71/B77/B80/B81/B82/B83/B89/B90/B91/AU08/AU09/AU12/WR01b/c/VS00F/G等原责任保留，R18/R19待前置。 | [B87](slices/B87-model-interaction-request-projection.md) |
 
 ## 后续候选
 

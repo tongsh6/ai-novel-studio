@@ -6392,3 +6392,60 @@ AU09-work-direction-memory-recall T1–T6 的已拍板义务：WORK_DIRECTION �
 证据根 `artifacts/slice-verify/b87-r08-cross-audit-coverage-03-20261127/`：baseline-head.txt SHA256 d6a00eec070ad2274eaebed51e414969b56cc8efd5177e0d35a74d672a1563a9、domain-product-regression.log 8579fbd4a8f466e372040b455594516a89ce58b4406b3bd0b70cae9017c9cd03、product-source-readback.json ae24f8322f0bd137003fed99397cb65b5c9656c37a593654fa6bff79789ccca2（6源原件、126源表行/重复标签、P1当前summary元数据、7机械source hash回查，不是第二审计裁决账）。原B87本文为唯一审计对账入口。
 
 **接续裁决：** 原12架构主路由与22导航均已有来源级处置（§63–65），包括23原全局不变量、8项NEM-GAP、现行术语/产品规模、十旅程目标及实际入口。保留所有未核具体义务与验证资产，不等于全部文档签收。EV01历史证据路径当前不同批次，保留原作者裁决/明确原件缺口；导出读失败降空仅静态候选，未证实际可达。下一批转向原47 context_and_sources、17 interaction_response、27 execution 等实际 contract/ADR/领域/现役schema逐条（优先尚未语义审的有效高价值源与原270任务owner、未核入口/反向集合），复用§44–65已有正反证，明确每条适用/不适用/未实施/局部/反证及必要真实验证；不只继续生成导航表，不提前收口、不以产品远期目标改大R08实施范围。R08 doing/NOT PASS、历史9/12、CP0/CP1未签；CP2前不实施。
+
+## 66. 记忆作用域、有效窗与上下文证据责任交叉审查（2026-11-27）
+
+基线 `e0e22407ccdb538f5e10acc3436dda4342db820f`，clean/ahead64。承 §43.3/§65 继续实际 context_and_sources 域（原47主路由）。本轮围绕 #14、#86、#87、#128、#79 的有效材料资格、组装和记忆治理条款及现实际 reader，复用 §44–65 已有实证；不宣称五份长源的所有章节或原47来源已完整审完。独立预期先取 06 §4.5/5/10/14/18、VS00B §2–5、VS00C §3.6/4/5、domain26 §3/14/16/17/27、AU09-I1–6、B64 当前已批语义与 ADR0035 原职责。**作用范围、有效窗、会话归属、版本、权威状态、相关性、读取覆盖是不同事实；实际可见不等于适用或已使用。**
+
+### 66.1 CT28：实际记忆创建和召回没有形成作用范围绑定
+
+当前设计源 06 §4.3 scope 含 session 等；现役 `schemas/foundation/enums/memory_scope.json` 有 GLOBAL/WORK/VOLUME/ARC/CHAPTER/SESSION，author-visible SSOT 分别显示全局、整部作品、当前卷、故事线、当前章、当前会话。实际 MemoryCreateDialog.tsx 的 `MEMORY_SCOPES=displayCodes("memory_scope")`、:25/:42/:90+，向作者提供“作用范围”，创建请求仅传 workId+scope 等字段，无章/卷/会话对象。当前 AU09-I5 明确普通召回按当前Work隔离，I6明确有效窗，C4历史已证章级窗口；不能由这两项正证推导 scope 的具体限制全部已实现，也不能把作用范围等同有效期。
+
+新独立 SQLite、实际 Work/Volume/Chapter/ACTIVE WorkSession、实际 MemoryManagementService.create/confirm、MemoryManagementRepo、MemoryRecallRepo、WorkArchiveRepo.creative_facts 和 ExplorationService.run/4（不伪造读结果、不调用模型）。当前作品两个明确章节A/B，另一独立作品作负控制。先在会话A调用与真实表单同形的 author memory create（WORLD_RULE、AUTHOR_CREATED、scope、content），确认后建立五条当前作品记忆；有明确章身份组额外提供真实 chapter_id；有效窗组明确仅章A有效。切换同作品新会话，原会话在真实 DB 变为 EXITED，再执行同一真实探索召回；对章A/B分别提供明确 at_chapter_id，独立比较普通 recall 与 creative_facts。结果：
+
+| 条件 | 实际结果 | 裁决 |
+|---|---|---|
+| scope=WORK，无窗口 | 章A/B均可见 | 合法整部作品规则 |
+| scope=SESSION，原会话A创建，切到B | A/B两次普通探索召回均返回；B可按原memory_ref读取全文 | 真实“当前会话”范围未绑定会话；合法历史查阅的权限/语义需另分，非跨作品泄漏 |
+| scope=CHAPTER，无chapter_id | create/confirm成功、A/B均返回 | 真实表单可提交的范围无目标身份；不是实际页面操作证据 |
+| scope=CHAPTER，显式chapter_id=A | 普通recall与creative_facts在目标A及B均返回 | 明确章作用域不参与现读资格；与窗口不同，不能宣称已绑定当前章 |
+| scope=WORK，valid_from/until=A | 目标A两实际reader均返回，B两reader均排除 | B64有效窗正证，保留共享MemoryValidity |
+| other work memory | 普通当前作品查询不返回；真实ref detail返回 memory_not_found | 当前work隔离正证 |
+| 对章A专属项锁定后废弃 | 被拒；解锁后正常废弃，DEPRECATED/recallable=false，后续creative_facts排除 | AU09锁定/生命周期正证 |
+
+数据库 immutable 回读：原session EXITED/新ACTIVE，五条当前work行，另作品1条；SESSION项真实 schema/table 无 session_id 列，章范围无章标识项 chapter_id=null，显式章范围项真实chapter_id=A。实际 MemoryRecallRepo.recall/3、base_query/1 :30–136 按work、confirmed状态、recallable、有效窗、显式memory_id及检索/limit处理；select保留scope标签但无scope身份筛选。WorkArchiveRepo.creative_facts/2、memory_items/filter_by_target_chapter :128–222 按work/status/recallable/type和实际有效窗；scope同样只是投影。ExplorationService.run/4 :258–280 对 session_adoptions/session_message_read 使用可信session，memory_recall走通用run/3；:1008–1087 查询及详情依旧普通召回资格，保留memory_id/cross-work保护，未绑定session/目标章。MemoryManagementService.create :65–95 接收章/卷等可选字段，MemoryManagementRepo.create :56–68 与Schemas.MemoryItem.changeset 必填未要求scope对应身份，无SESSION定位。本次证实真实标签/写入/读取行为之间的不一致；当前用户界面没有绑定对象的真实可见含义不能由系统默认猜测。
+
+**责任裁决而非预设新表**：先沿 AU09、06、MemoryItem/Scope、B64 原owner确定六种范围的当前实际产品语义（特别GLOBAL是否允许跨work、SESSION是否只限会话、VOLUME/ARC/CHAPTER的对应身份，历史/规划/主动探索是否允许查询范围外事实且需标明适用性）。若仅分类标签，明确真实标签/约束，不能宣称过滤；若适用范围必须生效，沿现权威对象与可信坐标/会话绑定、当前普通召回和 writer/evaluator事实消费共用资格，不以文本关键字、名称匹配、追加固定packet或额外scope表掩盖身份缺失。保留跨work硬隔离；不因GLOBAL名称擅自授权跨作品；锁定与窗口已有保护不重建；未知位置按B64原批准“不约束、不伪装确定”而不是自行改成拒绝所有读取。测试证明实际reader，不证明某次模型已引用不适用记忆/真实前端可见泄漏；完整请求、source refs、trace/Why与当前/历史/规划/多卷多章正反例仍核。scope非现阶段已冻结的权限扩张，B87 R08仅收敛真实来源/适用性职责，不把整个记忆管理独立产品深化并入其实施前置；CP2核原任务承接。
+
+### 66.2 CT29：适用性变更与证据版本当前未区分
+
+同一真实章窗项，调用 MemoryManagementService.update_validity 改 valid_until=A→B；独立读取前后确认实际数据库窗口更新，B创作材料由原排除变为包含，`MemoryItem.version` 前后均1。该项通过既有正常服务路径，不直接编辑数据库。上述章专属项确认/锁定/解锁/废弃也保持version1。MemoryManagementService.update :130–146/:230+ → MemoryManagementRepo.update :70–81 → MemoryItem.update_changeset :120–155 允许权威字段变化但未见自动version推进；现 memory_recall detail/preview 返回当前版本，Observation.source_hash 为实际正文页字节，未证明包括可用状态/适用性全部事实。B64 原窗口修改即时影响下一次读正证保留；版本是否仅表示内容修订、哪些治理变化需要版本化或单独资格事实须按现契约先核定。**不能据版本1不变直接判定全部版本语义失败**；风险是跨轮已观察引用/后续请求可能仍取得旧适用性授信，原CT04/06/09/16需要真实消费反例（目前未执行旧观察+窗口变更+后续模型授信，不声称已发生）。不能盲加所有字段通用版本递增，不把旧不可变观察强改成当前内容，须区分历史来源与当前操作资格。原R05/B64/B47/VS00L/M现owner。
+
+另静态 MemoryManagementService.lifecycle_update :237–291 先写真实状态、write_reference_trace忽略MemoryReferenceLog.write返回；06 §10/14/18 要状态变化可追溯及关键失败不静默。本轮仅正常/锁定拒绝路径，未注入reference log持久故障、未证明真实关键审计丢失；归原AU09-I1/AU07与CA07共同边界，不另立修复或重跑同根因无新增证据实验。
+
+### 66.3 上下文来源的有效条款级对账第一批（非整文件签收）
+
+| 来源及锚点 | 有效独立判据 / 实际owner | 当前证据/剩余 |
+|---|---|---|
+| #14 06 §4.3–4.5 | MemoryItem有来源、scope/status/权威/版本/有效窗，观察与候选不自动成为canon；角色主体、角色演化与记忆类别分责；普通召回confirmed/stabilized/recallable/work/有效窗，锁定保护。MemoryManagement/RecallRepo、MemoryValidity、AdoptionRepo、WorkArchive | §53、§59/60/61、§66.1–2实际正反证；旧抽象Observed/Candidate/Canonical等状态不得覆盖现MemoryStatus；WORK_DIRECTION按AU09后批已获批，旧列表不是禁用。角色/世界各类型/locked supersede、source_ref、实际消费与trace仍逐项核 |
+| #14 06 §5.0–5.6 | 最小可信Base、消费者分型、缺失/省略/过期/冲突/越权区别，初始快照与观察分账、逐请求source/coverage/used。现RequestIR/Scope/Observation/AuthoringReadMaterials/ContextAssembler/WorkspaceContext | CT01–26（§44–47）、§63/66。旧ContextPacket字段信封不机械恢复为第二事实源；真实后续模型消费、端口scope/权限及预算遗漏仍核 |
+| #14 06 §6.1–2/§10/§14/§18–19 | trace事实与log分责；上下文、每turn、tool、behavior、production effect、memory lifecycle、回放无Provider、失败降级诚实，关键trace缺失不得伪成功 | 原15不变量逐责任：1–4对应CT/Memory，5–10对应真实TraceWriter/Interaction/State/Behavior/MemoryReferenceLog（§57–63/66），11–15对应ReplayService/TraceRedactor、§57/62/RP10，真实作者面及全部producer/consumer仍核；旧trace各表草案不授权新表。§7–9/11–13/15–17其余具体字段/状态义务继续核 |
+| #86 VS00B §2–5 | 当前作品、会话、记忆、open behavior可空但不伪造；进入请求材料必须有真实可追溯来源、当前scope；Planner不直读Repo、无上下文诚实、回放不补调模型 | §44/46/47/55/57/63/66；原VS00B早期最小stub证据保持，当前canonical/IR按后续契约。ContextAssembler/WorkspaceContext旧fetch_memory_summary/references实际仍有代码，不因函数存在即证明现所有模型请求消费；需核现调用链、是否有真实消费者及完整Grounding正反例 |
+| #87 VS00C §3.0–3.5/3.6、§4 I1–I11、§5/9 | I1最小非全书，I2真实省略、I3预算策略，I4结构>摘要>原文不丢目标，I5独立摘要来源/采纳/版本，I6 I1/I2/I3场景与原锚点，I7三provider共同语义，I8先坐标，I9硬缺失/风险/预算，I10读者效果写前，I11自报告非权威。CarryRegistry既有预携带与按需求证不同 | I1–4/7/8：§44–47/49/50；I5：§44–46 B67真实摘要版本/材料kind/范围；I6：实际当前RequestIR替代旧字符串三锚点，语义不因模板调整消失；I9：§54 B43门序、§63错误状态；I10：§44.2实际简述错章、§65结构化正证；I11：§47/51/58实际授信/引用与回放。仍逐§3.5携带登记各行、AssemblyPolicy/各writer/evaluator/plan事实、CP0–5实际证据核，不把局部11条对账当整份534行签收。§9风格/embedding/精确token等独立延期、B64有效窗现已落地范围不回退；§5摘要低风险维护以B44/B67现权威 |
+| #128 domain26 §1/3/14/16/17/27/28 | 领域层当前权威服从06/VS00C与ADR0035；11硬骨：消费者分型、结构优先、最小判断、checkpoint恢复、reader不带pending/debug/quality、失效排除、风格derived、已采纳经验、strategy非canon、quality仅合法相关摘要；预算不可挤掉当前target/必要worldrules/brief/阻塞行为 | §44–47/54/56/58/63/65/66已有具体正反证；旧Router命名非独立组件、固定携带不覆盖最小Base+实际观察、非模型消费者不强制agent化。B54/55/56/68及未冻结token额度/aggregate summary/切片参数按原条件。各消费者§4/8–13、来源§5/6/15、brief/experience/quality§18–26细节和实际调用仍待续，不宣称全文核完 |
+| #79 ADR0035 决策1–10及R03 2026-11-15修订 | session是唯一canonical上下文，run是执行/预算单元；正常完整历史、显式checkpoint仅合法更早交换/纯讨论/旧Scope、保留作者原话/当前scope/未闭合与未完成义务；观察来源按需；Why/Replay从真实session+run派生；无历史兼容/隐式裁剪 | §44–49 CT01/17–21/27、§55/57/59/62的实际反例及原B81证据。R03修订优先旧tool-only、B87 §14原责任，当前真实多轮请求/投影/压缩回查/失败与恢复完整矩阵待核；不因本轮scope缺口恢复旧run私有历史。当前作者原三轮仅诊断 |
+
+B64 原任务 §1.1–1.4/§2/4.1：明确目标章优先最大已采纳章，未知目标/边界“不约束、不fail-hard、不伪装确定”；普通无目标回退、规划无章不套窗、档案历史可读，独立修订路径按实际材料职责，不新增无消费者事实包。CP1/2历史真实源码与确定性原生CP3 partial正证保留；原真实模型复验未关闭。CT28作用范围不能用B64有效窗替代，CT29当前值更新不否定原测试。06/VS00C/domain26旧source refs/role名称由当前VS00L/M与具体权威决定，不把初步治理义务变成全域当前实施要求。
+
+### 66.4 实际路径、回归、证据及剩余全集
+
+原413源码中12路径 SHA 与原清单一致（3 I /9 R，已有不重复计新增）。本轮限定职责：
+- I：DialoguePlanningService（当前实际请求路由与记忆工具接线仍需完整回查）、WorkspaceContext:651+（旧摘要/引用入口及实际消费待核）、WorkArchiveRepo:128–222（真实creative_facts/有效窗/分类）。
+- R：ContextAssembler（现source_ref/summary入口与实际caller仍待全核）、ExplorationService:236–280/1008–1087（真实query/detail/source/coverage）、ExplorationPolicy:277（续读资格，当前旧观察+治理变更未动态验）、MemoryManagementService:65–189/230–291（真实create/status/validity/recall/trace）、domain MemoryItem/MemoryValidity（状态保护/共享窗口）、persistence MemoryManagementRepo/MemoryRecallRepo/Schemas.MemoryItem（真实scope/版本/过滤/持久）。前端 MemoryCreateDialog与author_visible SSOT实际表单shape/范围显示已核；不称所有前端渲染及恢复通过。
+- 原47 context_and_sources 尚余其它具体ADR/pack/领域文档/23枚举及4 ledger schema的逐条真实语义（原已经局部核的继续归并，不重复计未核全集）；#14/#87/#128等剩余章节、其它模型交互/执行/候选/作者面源、所有原270任务与实际入口/验证资产按 §43.3 继续。**本轮只有五份主要源的上述条款级对账，不是47或5/47语义验收比例**。B64/AU09/原B39/B43/B46/B47/B67/B68/B81/B87/B91保持真实责任，后续根据具体影响判原任务前置，不擅自扩大。
+
+独立 regression-db 复跑原9文件：domain memory_item/memory_validity 29/0；persistence memory_management_repo/memory_recall_repo/schemas.memory_item/work_archive_repo_creative_facts 36/0；application memory_management_service/exploration_service/authoring_session_history 45/0，合计 **110 tests, 0 failures**（seed382139）。实际scope probe单次成功、WAL-aware SQLite backup/immutable独立回读确认持久事实。无外部模型、真实Tauri、全量工程门禁，无作者数据，不改应用/原测试。
+
+证据根 `artifacts/slice-verify/b87-r08-cross-audit-context-01-20261127/`：baseline-head.txt SHA256 4bcab0fd9eaa4d68188b815890cb9b69355710c0f3a215425115d2d7f01afbf3；memory-scope-probe.exs 17954f6c6650a09b79851f20bdbd0fa902b7e6b0920f4fda889849182e91239b、.log aceb46eac126cf3de6bba1635ed87c2ecc6a56df0cb7520f1c235250f4b8235c、isolated-db/memory-scope-results.json 563a2a712492c26ca50bf5df085966d76362a3bad9026b8e1de6f220ba5509da、memory-scope-db-readback.json 5a0bfa40e7faf42e0f6be99fb0616f4142a01505e4944eb84b0d279e7477db0d、isolated-db/memory-scope-01-snapshot.sqlite3 e8be84f04cb2aeb0fefb7f2f8f7e1bcd37e26e80f438782cd29d8f92321db676；memory-context-regression.log a1b5bf7684ce20c976b93a4772f10835d526dac60172f22c4d35f7025b99407a。
+
+**接续裁决：** CT28实际作用范围未绑定/未参与普通召回与明确章创作事实资格，保留work隔离、真实有效窗和锁定/终态正证；CT29真实窗口变化同版本，后续授信影响未动态证实；记忆审计端口静态候选。已按06/VS00B/C/domain26/ADR0035有效责任回连CT01–27等已有证据，非整文件/全域签收。下一批继续其余context_and_sources的实际领域/ledger/maintenance/现役schema/ADR与已有证据逐条，随后其它具体response/execution源，核任务owner、真实消费者及验证全集。不得以同一根因反复扩探针或把其它原owner的全功能实施变成R08前置，严格§43.3原退出条件；R08 doing/NOT PASS、历史9/12、CP0/CP1未签、CP2前不实施。
