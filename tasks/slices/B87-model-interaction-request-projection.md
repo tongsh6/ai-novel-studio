@@ -7568,3 +7568,76 @@ B29原T1–5确定性页面/真实模型分证：现§74.1角色目标值缺失�
 - U4 独立退出核：按原§43.3最终逐有效义务核原文锚点/授权/适用性/预期/实际入口与消费存储/证据/原任务；明确排除依据与真实未实现处置。以上U1–U3是待收敛的审计集合入口而非新增产品任务或已经冻结的完整义务分母，完成后才能独立证明未归属=0。
 
 **接续裁决：** 30/30原route_only+partial案例逐项已提取义务与owner裁决，原14其它状态保留；下一批优先U2明确反向漏项与U1/U3实际未归属义务，构造最小可复核退出对账，而非重写案例综述或补完所有原独立任务。CP0/CP1仍未签，CP2前不实施；R08 doing/NOT PASS，历史9/12，R18/19待原前置，原三轮排除。
+
+## 80. U2 实际反向消费者：编译事实、动态派发与质量义务缺口（2026-11-27）
+
+基线 dab2d436cadfc399a5d9d718794ca58a2ab70b34，clean/ahead78。作者批准§80–83差额对账方案，本轮聚焦U2。先从独立预期出发：同一实际契约的生产者、消费者、持久归属与真实效果须能反向找到现行设计；模块引用存在不等于职责正确，编译器没有留下运行时引用也不等于无消费者；同一正文质量义务不能因不同合法执行profile而消失。复用§44–79既有反例，不重跑已知问题，不改应用/原测试/作者数据。新增受控证据仅针对§79 A15未确定的真实消费者是否可在缺语义评审时标PASS。
+
+### 80.1 有限反向集合与真实编译事实
+
+实际MIX_ENV=test mix run --no-start（独立VM，不启动应用）读取当前_build/test/lib/novel_*/ebin/*.beam的compile_info、imports、exports、behaviour及raw_abstract_v1。全部原413后端源文件SHA与§43清单一致；实际434个带仓库源路径的模块中，419个属于原413文件（6个额外模块来自同文件），413/413均有编译产物与abstract code，无原路径缺失。读入完整模块引用、实际导入函数/arity和动态remote/apply点，非按短名grep推断。抽取规则是对编译abstract term遍历项目模块原子与variable module remote call、:erlang.apply；可能包含类型/编译生成引用，闭包、运行时字符串、配置、编译期常量、外部框架入口仍须源码补证。**不是全运行时call graph或全分支验收。**
+
+原90+反向57共147已登记主要路径保留；从原266补集中按§79.3明确目标选择129条新反向路径（六个无重复分组27+18+24+28+23+9），其完整路径、hash、实际imports/referrers及函数在readback中。另137条补集已实际读回编译引用来源，未因未被选入这六组自动判无关或无消费者。不是新增129任务/缺陷，也不是129文件每个分支已签；以下对承重合同和直接消费者做具体裁决，剩余137的精确路径已冻结为可检查的候选补集，后续只按实际义务差额核其未归属，不重新抽样生成新分母。
+
+### 80.2 动态派发的20文件/83调用点分责
+
+| 实际编译点 | 原设计与实际目标来源/裁决 |
+|---|---|
+| Gateway 8、CapabilityProfile 3 | Gateway从真实builtin注册/额外配置决定module/from_config/health/models/execute，CapabilityProfile由实际module.projection_target/capabilities/name派生；§73.1已实际编译核12 builtin，测试extra与真实配置区分。SU01/VS00L §6/B71/B83；不另造provider registry，不把模型名或配置ID等同实际能力。 |
+| SSEStream 1、SSEStream.Result 4 | 实际三个wire的decoder.init/finalize/usage，现adapter state明确选择；§50/73 IR01–09已证真实终态与unknown计量缺口，不以动态decoder视为未知模块来源，B71/B83。 |
+| CreativeToolAdapter 2 | provider_module.generate/generate_with_session由五实际创作adapter指定（§73），共同ToolOutputContract/Real；VS02A/B71/R07。生产分派与注入替身分开，实际allowed companions/采纳单位已有反例，不增加第二个执行器。 |
+| RequestIR.Projection 1 | :34从现@targets三固定module map派发，先MessageCoverage.validate_execution_history；ADR0033/35、VS00L/R04。三wire真实事实边界已有正反证，未表示协议不恢复旧拼串。 |
+| AdoptionRepository 42、CharacterMergeRepo 5、ReconciliationReportRepo 2、Repo 2 | 前三者为实际事务repo端口/机械更新、Repo为Ecto.Repo生成调用；AdoptionRepository.persist_transaction→Repo.transaction，现B47/B67/VS04。不是42个不同授权入口或动态业务插件；合法CAS及真实PA04/CA07/10等效果-回执-处置半提交按§53/59/61/77，repo事务不代外层权限。 |
+| ProviderRunLog 2 | 实际schema.changeset由run/event/output owner选择，ProviderFactMerge校验同次identity/attribution、终态不换绑、operation归属；现B71/B91持久事实边界，§54/61/62/77正证，usage与实际执行完成缺口保持。 |
+| SchemaDrift 3 | 实际@mirrors两schema的schema_source/required_fields/optional_fields反射（§69），编译/工程codegen消费非新生产协议；B45/B51。只证top-level镜像字段，不宣称所有nested schema一致。 |
+| 8个Phoenix Controller各1 | 实际Health/Memories/ProviderActivity/Provider/System/TraceReplay/WorkSessions/Works的use Phoenix.Controller生成action派发，真实router与endpoint配置入口。归SU01/02、AU09/AU07/AU10、B71/81/VS06；并非无界业务apply。现页面/HTTP身份及错误响应沿§57–61/75实际证据。 |
+
+上表覆盖本次捕获的20文件83点（19+56+8），**只封闭这次抽取的动态调用点的主要目标来源和设计责任**，不是断言项目没有其它反射、运行时配置或闭包路径。各合法/非法动作的动态证据仍按原义务，不重跑已证同根因。
+
+### 80.3 六组129路径的承重合同/消费裁决
+
+| 实际目标组（完整路径见reverse-consumer-readback.selected_families） | 实际生产/消费者/存储、现行义务与裁决 |
+|---|---|
+| IR/材料/历史27路径 | Scope/Observation/SystemEnvelope/SystemIdentity为RequestIR纯值；MessageCoverage.annotate/resolve/eligible由AuthoringSessionHistory、TranscriptCompaction、AuthoringTranscript、Compaction及Projection消费；DiscussionSummary.validate/projection为合法覆盖派生，Codec.decode_transcript/normalize_segment由Transcript/Checkpoint/Replay/SessionMessageRead/History消费，真实AuthoringSessionLog/AuthoringSessionIntegrity存储。AuthorContentRegistration application与persistence分别承担资格/实际材料端口，非同名双真源；ContextAssembler/DialogueContext/CarryRegistry/AssemblyPolicy/AbsenceDirective/MissingPolicyResult/OmissionNote/WritingCoordinate/ContextSourceRef及chapter budget/read evidence、AuthoringReadMaterials是现真实组装和资格。VS00C、ADR0035、VS00L/M、B39/B81/R02–05。§44–48/66/67/69/74/79现source/partial/stale/used/原字节/跨轮反例直接回连；实际AuthoringReadMaterials的basis_label若缺note会显示“本次读取完整”，必须沿其真实usable/coverage消费者验证，不因字符串即新增已证误读。原CT26/27等证据分责，不新增摘要历史或source表。 |
+| Provider运行事实18路径 | Provider.Result.with_execution附真实ProviderRun/Output/Event，Usage统一可含nil，ResponsesWire由ResponsesDecoder消费、缺usage默认0；AdapterExecution/Gateway/Execution和ProviderFactMerge→ProviderRunLog/三个schema→ProviderActivityService/Controller。RuntimeConfig为NovelAgent.Application监督child，Gateway真实读取/更新，不是无人使用的配置结构；InferenceParams/TimeoutPolicy与CancellationToken实际归执行，AuthorProseStream为实际preview。VS00L §6/19、ADR0033/34/36、B22/B71/B83/B91；§50/73真实incomplete/unknown/发送差异、§56/75实际流/身份反例、§77真实预算和原计量正证保留。未把Result视为第二执行事实源，不给每adapter加独立修补。 |
+| 产物/评审/采纳24路径 | Common CreativeRequest/CreativeProviderResult/CreativeItemAttributes/ToolRequest/QualityEvaluationRequest/Result为实际生产合同，五adapter/Real/Toolbox/TES消费；ArtifactAssembler.assemble/assemble_all从ToolResult及真实provenance生成TentativeArtifactSet，伴生assemble_companion用空provenance（§53已证），实际AdoptionBoundary/AdoptionDecision/CandidateSet/CanonFreshness/AdoptionRepository与LocalizedRevision/ChapterPlanParser/WorkSkeleton/ChapterPlanDirection支撑授权及物化。ProseExecutionBriefBuilder/ChapterMissionInputs/PlotOutlineChapterRef等按原WR01/02真实写作目标；ProseQualityValidators/FormCandidateAnalyzer/Policy/QualityFinding是实际确定性与语义评审分工。§43/49/51–53/58/61/62/74/76/79既有证据及下节A15新反例，VS02A/VS00E/VS04/B28/B29/B47/B71/R07/R08/R18。旧Domain.ToolRequest与现Common重复，见§80.5，不为已存在结构化field/value新增并行协议。 |
+| Memory/Reading/账面28路径 | WorkspaceContext.fetch_memory_summary→MemoryRecallRepo.recall/summary（真实当前work/target章窗口）与MemoryReferenceLog.batch_write，MemoryManagementService/Repo→lifecycle/reference查询；该reference记录产生于召回/供应，并不证明模型实际use，治理trace写后不查返回原静态缺口保持。MemoryLog为Interaction作者历史/分页，非第二canonical模型history。ReadingProjectionService/Repo、WorkArchiveService/Directory/ProseSearchRepo真实scope与当前采纳文本，ChapterSummaryMaintenance/Repo/domain/schema真实版本/范围；LedgerMaintenance/Adjudication/View/Repository、LedgerEntry/Reconciliation/Report、AssumptionRepo/WorkingAssumption、FactInventoryProposal现派生/处置。06/VS00C/VS00F/G、B39/B64/B67/AU08/09/12/13/14；§44–47/59/60/65–67/74/77/79真实材料/统计/CT28/30/处置反例保持，B67 source/coverage资格及原StateTrace依赖，不重建知识库/第二账面。 |
+| StateTrace/受理/恢复23路径 | ActionIdempotencyLedger→ActionIdempotencyService/Admission/Channel；AgentRunStartup/Recovery/Policy/Maintenance/History/EventPublisher/EventQuery/Finalizer与AgentRunLog、ProviderRunLog、各run/step/event schema及Interaction/AuthorActionReceipt持久事实，真实Server与WorkSessionService/Channel消费。AgentNarrativeSource/BlockedDecisionTrace/TraceRedactor/TraceSummaryRef、DecisionTrace/ReplayReport及DecisionTraceRecord/TraceReplayController为真实来源/Why。AdoptionWorkflow.state_trace_refs:2304–2342在persisted=true后生成summary_level，真实mutation/source_revision/adopted ref进入现DecisionTraceRecord.state_trace_refs数组；ReplayService:431–445只过滤符合事件/写入/ref条件，不能从非空ref证明存在；原VS00F-TRACE待实现，**不存在已获证的独立StateTrace表可当全维护事实源**。ADR0017/19/27/35、VS00L、B01/B43/B47/B59/B67/B71/B81/B91；§53/55/57–63/72/75/77真实普通/strict受理、早trace、panel碰撞、dangling/回放与实际结果事务差异，保留已证的正确统一事务，不新建receipt/replay账。 |
+| 历史/诊断9路径 | AutoMaintenanceConfig实际runtime.exs:23配置消费者，AuthorVisible.Registry为明确只读诊断和presenter_test消费（不承担业务权限），五slot枚举为原B45 future-reserved/legacy，PhaseNextActionCompat/TurnResultValidator为旧校验/测试；不是全9无consumer。§80.5实际编译、配置、测试与原裁决，R17/B45按真实触及范围处置。 |
+
+另137补集的实际引用已从同一413图回读：agent behavior/OTP与telemetry、application的其它flow helper/作者question/使命/结构/角色/导出/WorkService、common显示与agent event/registry类型、domain实体与纯值/状态/坐标/格式、foundation枚举/ID、persistence真实schema/mission/longrun/Repo/状态迁移、web router/endpoint/Controller及telemetry。此范围不整体追加为B87产品需求；其承重义务已有§44–79的按需证据，U1/U3核尚未归属的具体条款时从readback实际反向引用取差集，不再做第二轮文件概述。137是未逐路径新写主要责任表的补集，**不是已确认137个无归属义务**；独立退出前仍须核适用/排除及真正未归属consumer。
+
+### 80.4 A15 / QV01 实际计划内正文产物缺语义评审却报告通过
+
+独立判据来自VS00E CP2/I3、ADR0020及B71 CP4a：正文生成的独立语义评审与writer分责；真实完成、未执行、失败三者不能互代，文学结论不是空findings；只做机械检查可诚实报告其范围。§79.1 A15原只知nil evaluator→completed，尚未证现役正文调用可达，故本轮唯一新增运行探针核该点。
+
+实际源码：AgentTaskProfileRegistry:21–35 judgment_plan_v1允许prose_writing；DPS :2127+构造JudgmentPlan.next_step_planner不传quality_provider_execution；JudgmentPlan.do_execute_tool_step :571–596调用TES，只有provider_execution（purpose writer），未传独立evaluator。TES :2224仅Map.get该依赖，:2327 Execution.result_fn(nil)→nil，semantic_opts返回[]；ProseQualityService.run_semantic(nil):200返回{[], :completed,nil,nil}，Policy空findings→proceed；TES :2488–2504实际quality_review.status=passed/review_status=completed，trace_summary同状态、无evaluator ref。对照ProseDraftingWithQuality :1437/:1694–1699实际提供独立Execution.dependency(purpose: :evaluator)，ToolConfirmation :137–157传已有provider_execution，两者非简单“所有profile都未评审”。
+
+受控实际运行：复制现有agent_run_judgment_plan_flow_test.exs原第241行测试到ignored artifact，唯一新增观察是实际state.final_turn_result/trace_summary及provider fact records的JSON读回，原测试期望未修改，保留真实plan→context_assemble→plot_outline→prose_writing和AgentRunService/Server/ProviderRunLog。现测试用受控provider函数与合成work/session、DataCase隔离库、注入step trace persister，不是真实外部模型或作者work/原生页面；不宣称真实持久DecisionTrace全链。首次从子app启动未跑完整migration，隔离库缺authoring_run_segments，test 1 failure、run_failed provider_accounting_unavailable保留，非产品反例。用原umbrella ecto.create/ecto.migrate初始化另一全新隔离目录/partition后重新执行同一观察（不是反复刷模型），1 test/0 failures/8 excluded，seed697224。
+
+| 实际观测 | 值 |
+|---|---|
+| run.status / pending refs / tool_calls | completed / 2 / 2 |
+| 实际provider_calls / 持久ProviderRunRecord.purpose | 3 / planner,writer,writer |
+| 实际 evaluator_provider_call_ref | nil，无evaluator物理调用 |
+| 最终quality_review | status=passed, findings=[], review_status=completed, policy_action=proceed |
+| trace_summary.quality_review_status | completed（writer_provider_call_ref=pc-jp-tool-15） |
+
+**反例成立**：真实允许的计划内正文执行到候选交付时未执行独立语义评审，却输出评审完成/通过；不再仅是纯函数静态疑点。保留纯确定性检查正确行为、实际evaluator失败→unavailable正证（§79.1）。不把旧测试3次provider_calls期望当质量充分的标准，也不据此要求所有非正文/排版/讨论强制执行模型；按真实正文产物/任务语义核哪些评审是必要，归VS00E/B71 CP4a/R08共用产物交付义务及R18实际质量验收，CP2决定现有quality evaluator/统一交付责任，预算与真实调用必须一致（B91）。不为此profile增加一套独立评审流程/提示词，未实施修复。原R18文学盲评、真实Tauri作者采纳保护仍独立缺证。
+
+### 80.5 无运行时字面引用不是无消费者；现役重复SSOT具体裁决
+
+原413中37个路径无其它原生产模块的compiled literal reference。逐类核真实源码/配置/测试及原历史，不能批量删除：
+- 5包根（novel_agent/common/domain/persistence/web.ex）、4 OTP Application及ErrorJSON，真实mix.exs mod与config/config.exs render_errors等框架/config入口；3 Mix codegen任务（author_visible/enums/schemas）为实际工程命令而非运行时业务消费者；AutoMaintenanceConfig实际runtime.exs、AuthorVisible.Registry明确测试诊断。无引用≠无owner。
+- 旧NovelDomain.ToolRequest与ToolResult（2）实际与Common.Contracts同形，Common ToolRequest已在16原生产引用中消费，Common.ToolResult有真实validate/Toolbox。Git历史10f465522收敛创作工具运行时契约，225d5b870 B45 CP3加边界验证；全tracked源码完整名/相关alias检索仅Domain自身定义，编译图和上述动态派发无该旧类型。列已确认无已知现役生产/测试直接消费者的重复定义候选，原B45/R17 clean范围待CP2裁决，不删除历史数据或擅自引入兼容。
+- Domain Chapter/Draft/Scene/Volume/Work五纯值和Persistence.Schemas.Workspace为旧早期实体，现检索只有自身/旧test、实际权威为Schemas及对应repo/现Work/Session，列原B78/R17范围核定候选，不据此删物理表、迁移或整个domain；无当前B87必要消费的历史工程清理非强制前置。
+- 旧TurnResultValidator（1）只有测试直接消费，PhaseNextActionCompat/旧NextAction/TurnPhase由它使用，不是当前业务wire门禁；Status/TaskPhase仍实际被AgentRunPersistence/Recovery/TaskRunner消费，不能把所有旧枚举一律退役。原B45 §8.7 legacy-frozen/future-reserved、§68/70现役证据，未修改原冻结或旧测试。
+- 13个无compiled literal ref枚举（agent_type、arc_ledger_status、conflict_ledger_status、defaultability、emotion_curve_status、inferability、information_ledger_status、ledger、projection_refresh_status、promise_ledger_status、requiredness、scope_dependency、slot_type）：其中ArcLedgerStatus在TES:50/53–58以模块属性实际**编译期**消费，已证不能从编译图判退役；五slot枚举Defaultability/Inferability/Requiredness/ScopeDependency/SlotType的后端/TS直接检索只有生成定义，B45明确future-reserved/legacy，不接回运行时或替Gate missing_policy。其余真实schema/codegen、UI/领域值/历史责任按B45/VS00F/AU08，不能凭后端无引用宣称schema无consumer或恢复整个旧形态。
+
+**LV01 单一真源静态反证**：B45 §8.7首批计划明确ledger_entry.ledger与enums/ledger.json同源，取消领域硬编码漂移。实际NovelDomain.LedgerEntry :21–36仍硬编码@ledgers及五类@arc_statuses/@conflict_statuses/@information_statuses/@emotion_statuses/@promise_statuses，ledgers/arc_statuses等由现domain/实际validate及账面消费；generated Ledger等并非该领域模块消费。逐读六个JSON enum并与实际六个列表比对，6/6值与顺序当前一致。故**没有发现当前值不一致，也不宣称已发生错误账面状态**；但相同值是两个事实来源而非同源机制，原B45批准目标未完全落实，B45/B06/VS00F原owner；CP2只在现真实受影响契约确定是否/如何收敛，非把所有生成枚举、领域合法状态转移或B67整个账本重写纳入B87。保留领域机械/裁决状态机独立规则，不把纯枚举等同transition policy。
+
+### 80.6 证据与有限接续
+
+证据根 artifacts/slice-verify/b87-r08-cross-audit-coverage-16-20261127/：baseline-head.txt SHA256 859f84af1f4a8371c48d63abe79e9459b3ceb0ce9f2bb4eeeb01f68362746a20；compiled-dependencies.json a5fff648d42fee3631b2d5e3ac4daa056eed642c875bbe29a1fca049cf795e93；compiled-module-references.json 8b1eda1837107944797d81d0c7ddab46a12174d6a0f80a657d1efd87c088981c；reverse-consumer-readback.json 07edeef24863f3b5ec267f80d03649161c4c54fa2c81b52c7b93a918abb0129b。两编译读取日志为空（成功）；原419模块/413源、20文件83动态点、129具体选择/137补集、37无运行时literal ref完整可回查。QV01：plan-quality-readback-probe_test.exs 4c9736980501d86952a254b2c9a9e934c46c8eff2aca9d1ceef1b645dc3932f5，原source test SHA256 7360706bfb6fb24745139388cfa6c35653731dd9888627d51ae7a406963cc8fd未变；首失败.log 89035f5f24897a3cc4b4c8475ab215be7e928347bedd39477479d3a494070327，.migrate.log实际文件plan-quality-migrate.log a3fc1a89d77c07d4b629df94e3337256d5a3f61e88041be8c913652eeffb3311，v2.log 68222840955dc8cc5f7b282c54c903e5c3505f4bc10652a7bd32eb0886d686ea，v2.json 812c0e08476fb50805c0dc2abb895774e6d2cb8fa2881546985c671acbd2bbf6。仅测试隔离库、受控替身和真实运行路径，没有实模/真实Tauri/全量工程门禁；原B87/原任务唯一裁决入口，未修改应用或原expected。
+
+**接续裁决：** U2原413编译引用全集已具备可检查的有限分母，129条明确剩余反向目标已按上述承重合同与现役证据回连，20文件83动态点主要归属、37无运行时引用的误判与退役候选已分责，137补集原路径/实际引用已冻结，不当作137新问题。QV01确证计划内语义评审缺口，LV01确证枚举重复真源（现值一致），归原owner，不扩新任务。**U2的完整有效消费者义务退出尚未独立证明**：137补集及129内具体未归属consumer、其它编译期/配置/闭包/前端真实入口按U1/U3逐条差额核，已归属反例/独立缺证不重审。下一批直接进入§81 U1现役义务与§80编译索引差额，先建立明确最小原文锚点与现消费者/证据裁决，再核U3/U4，不重做413或129的文件级综述。原§43.3闸门不变，CP0/CP1未签、CP2前不实施；R08 doing/NOT PASS，历史9/12，R18/19待前置，原三轮排除。
