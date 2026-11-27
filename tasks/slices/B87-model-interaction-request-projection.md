@@ -6294,3 +6294,101 @@ AU09-work-direction-memory-recall T1–T6 的已拍板义务：WORK_DIRECTION �
 仅执行上述 ADR/manifest 结构验证及原件静态读取/索引对账，无产品运行/外部模型/Tauri/全量工程门禁，不复跑无新增证据的局部实验。不改应用/原测试/作者数据；初次 readback Python 未使用与 manifest 相同的本地环境，未产出文件，改用 Homebrew PATH 后完整成功，无依赖安装。证据根 `artifacts/slice-verify/b87-r08-cross-audit-coverage-02-20261127/`：baseline-head.txt SHA256 4a547c49216aebd9413641415d76c9afd3d5fe6d6b83266e0e66d0f035b47d24、adr-trace.log bf8e6e4052f1214441ede24358dfef3a642793b314211cc11ee88cc44eff2461、quality-manifest-check.log 71f17aa5906687f583d68a3b7afe75554065ce66315c30e3646b6652cffbabbf、navigation-source-readback.json b88a5754f1c4e89b7b622dc7b4d622546aaac3b446a05a2c8b18d68f64a5d726（26源哈希/标题、30原任务状态行/哈希、真实 scenario registry 计数和 blocked；非语义裁决副本）。各原任务/ADR/设计保持唯一权威，不复制全量实现状态账。
 
 **接续裁决：** 已核 #4/5/6/7 关键责任与原22导航来源的适用性，30原任务状态回查。原12架构主路由中 #1/3 前批、#4/5/6/7 本批有效责任/排除边界已记录；#8/16/134/138/253/254 六份仍须继续核实际交互模型、小说要素、基础架构、术语、里程碑及旅程。长索引历史清单与各链接主源尚不代签；原254设计/270任务/90+反向后端/19+前端/2Rust、验证资产未核集合继续。优先沿原实际义务及现 task owner 缩小未归属集合，不扩张 B77/B89/B90/B91 等独立范围，不提前收口。R08 doing/NOT PASS、历史9/12，CP0/CP1 未签；R18/19 原前置保留，CP2前不实施。
+
+## 65. 创作领域、横切术语与产品旅程来源对账（2026-11-27）
+
+基线 `676c20253d5bfcaa8ee4b1f4f3eb8b24f7d99e91`，clean/ahead63。承 §63/64 继续 §43.3 原完整范围，本批核剩余6份 cross_domain_architecture 原源的关键有效条款、现行权威/历史替代、实际消费者与原任务；不以文档数、测试绿或历史 closed 代签所有条款。不扩大 B87 至全部未来小说生产能力。重新读取具体原件并核 SHA，原12架构主路由均已有来源级处置（不是所有有效义务已完成深审）。
+
+### 65.1 #8 交互模型：自然创作、系统约束、执行权和真实语义
+
+`01-user-llm-workbench-interaction-model.md` §1–3/4–5/6–11/12。原文草案（2026-05-02），方向为 C：Agent-native DialogueFrame/MicroPlan，明确不延续 Router-first A 或仅后台工具换皮 B；字段与流程细节由后续 Accepted ADR/UA01/VS00L/M 承接，不强行恢复原建议的 slot/intent_hypothesis、旧 Planner 调用次数、独立 AIMessageEnvelope 实体或早期三轮示例。现有效义务：
+
+| 原锚点 | 独立预期与现职责 | 现证据及待核 |
+|---|---|---|
+| §1–3.1/4/5/8 | 作者面对创作伙伴；自然语义先于系统动作，工作台提供工具和权威边界，不由关键词/旧Router决定作者意图。JudgmentProtocol、DialoguePlanningService、AuthoringTaskPolicy，WorkspaceChat | §43 world subtype 否定词反例，§48/49 结构化判断/坐标，§55 普通 reply/gap/directions 等实际运行；R08原任务已退役旧词表/guard_scope_text 等，不反向恢复。真实否定/条件/引用/讨论与执行矩阵和模型A/B仍未签 |
+| §3.2 | 探索/结构/执行/质量引导分别服务作者目标，缺事实先求证、真正歧义才问作者，Base足够不强制查。VS00D/K→L/M、B27/B39、R05/R08/R18 | §44–47材料/范围、§51质量证据、§55真实 ask、§63只读失败；具体情绪、人物动机、读者效果与真正模型自主求证仍须原AU11/15/R18，确定性替身不代签 |
+| §3.3–3.4/§6 | 会话是Agent内核，生命周期/作品和坐标/三态材料/缺口/实际输出及权限可解释；prompt只是结构化请求投影。RequestIR/Scope、AuthoringSessionHistory/Canonical、WritingCoordinate/实际tool input | §44–51，B81 canonical事实源保留，§59/62 运行与结果身份反例；所有实际请求角色/历史合法覆盖/版本和实际叙事仍待逐条 |
+| §3.5–3.7/§7/§9–10 | Planner提出建议，执行层批准单步，确认与探索区别、禁止模型自行授权，tentative-first。GateOrder/AuthorizedToolExecutor/AgentRun/AuthorActionAdmission/AdoptionWorkflow | §52–54、§59–61。旧 slot 缺失并不自动问作者，已知目标不猜同名；B43/B71/B91与既有合法业务事务正证保留，未来 B89独立 |
+| §11 | 自然性、契约、安全、实际 trace、canonical交付分层证明，不只跑 demo。TraceWriter/InteractionLifecycle/Replay与实际UI | §55/57/58/62/63 实证，历史 golden examples 仅语义输入；原R08适格完整负例库、真实模型与Tauri作者效果未达退出条件 |
+| §12 | 当前唯一设计体系和已批准的承重 slice，旧v2不作为兼容约束 | AGENTS/00c/ADR/原B87，历史阶段/分支/文档建议不当额外产品功能 |
+
+本次重新核 R08 卡原唯一目标及2026-11-25/26裁决：事实询问、结构异议、明确效果、质量求证、作者授权，不能将讨论当执行；B90/B91不自动成为完整交付前置，原三轮仅历史结构诊断，禁止新造关键词规则。交叉审查的全量范围与实际 R08 实施责任不同；**审计发现属于其它原 owner 的义务必须登记并说明实际依赖，不能将整个项目的远期产品成熟度改成R08 DoD**。
+
+### 65.2 #16 小说要素模型：四消费者同一语义、三态分权与八项原缺口
+
+`08-novel-element-model.md` §1–11，全文实质条款：要素37项×全书/卷弧/章/场×设计态/实现态/进度态；§9八条硬骨、§10未冻结边界。规划schema/maintenance/档案/求证式上下文共用该上游，不按当前模型窗口改变领域语义，不从37项直接生成37张表。实现态由已采纳正文及真实提炼组成，进度账不是canon；偏离由作者裁决。已批准的VS00F低风险机械维护例外须按现政策、实际来源/版本/处置核定，不能概括为所有派生写入都人工逐项采纳。
+
+| 原要素或缺口 | 当前承载、任务与实际消费者 | 裁决、未核义务 |
+|---|---|---|
+| E01–04/E08，GAP01 | Work premise/theme/main_goal/genre/target_reader/core_selling_point 等字段，实际 persistence/schemas/work.ex；CA01/B27/VS00C/VS00G，WorkArchive/立项修订/规划和writer | 现字段存在非消费完整证明。§44/45/51/63材料及25-profile-revision待证；各真实字段提案/物化/下一请求继续，不先新增立项对象 |
+| E05/E07/E31/E32 | Character/WorldRule/Continuity/Foreshadowing；AU09/AU12/AU14/B64/B67；WorkArchiveRepo、MemoryRecall、Assumption/Adoption | §43/44–47/53/59–61角色/世界/假定/方向正反例；实际关系、位置、时点与伏笔各生产和读端继续。B54时点状态条件触发，不先建时间轴表 |
+| E06/E09/E12，GAP02 | 核心设定引擎/成长/命名尚未独立冻结；现 worldbuilding/worldrule 及通用探索；08 §8 随真实创作动作确定 | 保留未建模具体字段的原设计缺口；不得因低模型能力删除领域位置，也不将未批准具体对象 schema 纳入B87。已出现的 world subtype/候选及材料身份问题 §43/53仍审 |
+| E10/E11/E13 | style_sample/writing_preferences/brief/feedback_patch、母题意象；domain23/B55/VS00C/D、B27 | 区分作者反馈与长期偏好、现有 style/constraint材料供给，§44/45/47 部分；B55 deferred 真实编辑/版本消费者触发；母题实际来源/引用需核，不新增固定prompt包 |
+| E14–17，GAP07 | VS00J/ADR0028/B11A；VolumeBlueprint、ChapterPlanParser/plot_outline、TOC、plan_next_volume、WritingCoordinate.volume_ref | 原CP0–5与真实页面三轮历史正证保留；§49目标转换/§58 TOC scope与重编号刷新；本轮复跑volume/plan parser/context正证。R10/R11后续历史触发证据见旅程J32；design_ref及剩实际跨卷消费须核，不用旧“已关闭”代完整回归 |
+| E18–22，GAP03 | ChapterPlanDirection 九字段、plot_outline/ChapterPlanParser → ProseExecutionBriefBuilder/ReadingProjectionRepo → reader/evaluator；VS00C CP4/5、WR01/B25 | 现章结构不是自由文本，原正证保留；§44/46同名章/写作坐标错绑、§49目标丢失；本轮实际源码 WritingCoordinate.derive 仅归一，不在该值对象内猜意图。其具体 matched/requested title 与精确ref由当前消费者共同表达，不能凭该struct存在证明身份闭环。chapter_summary四栏来源/覆盖承§44–47/B67 |
+| E23–30，GAP04 | B11C 规划场级 goal/agenda/emotion 与 causal_spine/information_delta/dialogue_intent/sensory_anchor 已有字段，ProseExecutionBriefBuilder；B11D/B21/B28/VS00E，writer/quality/档案 | 原正证保留、本轮brief测试局部通过；§51证据/位置、§52 finding选择、§44 scope/简述错绑。E24议程结构及E26剩余/E28–30字段按原真实动作/授权，不把完整 craft schema或多场正式写入机械并进本批 |
+| E33–37，GAP05/06 | VS00F/ADR0026五本账+三态；LedgerRepository/ReportRepo/LedgerAdjudicationService/maintenance/ArchiveRead/StructurePanel；B67、B68 | §59真实机械审读、处置/效果半提交与回放；原版本维护blocked及dismiss→Experience治理deferred，长期防漂移需独立真实长篇。账面不是事实本体；不因未实施所有长跑/定期化增加B87前置 |
+| 全书骨架与事实补全，GAP08 | VS00G CP4/5，FactInventory/AssumptionRepo/WorkProfileRevision/真实盘点提议；AU14 | §43/45盘点允许类型/来源/裁切、§59触发与receipt、§60转正正证与恢复缺口；原触发C合法提议重绑保留、works级假定/寿命/材料消费继续 |
+
+§7/7.1 写作坐标是范围与要素选择入口，不是材料已完整证明；模型选择焦点、发现缺口、真实观察回流，来源区分框架与真实作品事实；§8 Exploration第七问须同步证明真实可达和后续消费，不是固定packet含词即通过。承 CT04–16/JP03、B25/B39、原 R05/R08/R18。#16八硬骨均归上述义务；#16 §10 未冻结具体对象字段、五账/卷蓝图已在后续权威合同冻结，实际字段覆盖继续按源 contract，不重复定义。E13等未冻结字段/strategy_artifact 的实际consumer仍须逐 domain source核；不能把本表当37×层级×三态的所有字段已验证。
+
+### 65.3 #134 基础架构、#138 术语真源与后续替代
+
+`foundation/00e-architecture.md` 明确 partial superseded（前言、§0对照、§8/9）：Router作为turn站和旧父子Router拓扑已退役，当前00d/04/01权威；旧组件图/部署建议不授权重建。§1外部Provider边界、§3/4读写矩阵、§5横切、§6父子权限收缩原则、§7/10硬约束的现行有效部分分别对账：
+- Provider Gateway隔离 Domain/UI、common纯契约和telemetry后续ADR0034，§50/51/56/64的实际消费者；未运行全xref/架构门禁。不得恢复旧Foundation对象/Provider接口。
+- 读取、执行、提炼、质量评审、adoption、projection分别有副作用范围。§54/52/53/59/61/62/63已证实际权威/事务/结果缺口。Validator只提finding、阅读与导出只读作品；后获批维护类事务(B44/B67/VS00F)、面板作者动作及实际projection生成/刷新 owner按具体合同，不把旧“只有两个production_write容器”扩为否定合法已批准维护。真实query cache读模型不要求恢复旧ProjectionRefresher/EventBus独立持久层，§58保留。
+- Trace与LLM logs不等同，Authority/Budget不能藏入各工具，失败诚实；§62 RP10 等实际证据，B43/B59/B81/B91仍分责。§6未获批准的独立父子Agent/24×7/跨机拓扑按B50/B77 deferred，子任务权限预算收缩等现行原则在当前实际run范围继续核。旧 §2图及§3历史ADR编号只是责任参考，无当前独立运行对象授权。
+
+`foundation/30-contract-glossary.md` 为当前横切术语权威但其§0明示定义以源ADR/contract为准，§1–10共23条硬骨依如下分组对账：
+| 术语锚点 | 现行语义、实际owner和裁决 |
+|---|---|
+| §1/§7、硬骨5/7/16/18 | canonical名称、enum族、intent/hook/capability/quality_gate/approval_policy/experience_rule/strategy_artifact各自namespace。CapabilityRegistry、AuthoringTaskPolicy、实际schema/enums、RequestIR/工具输出；§43/50/51/54/56。旧intent/slot细节须按ADR0025/B26/VS00M当前语义，不恢复机械slot前置或未获批字段；各当前真实namespace映射/跨角色消费者仍核 |
+| §2、硬骨2/3/17/19 | mutation base_revision、artifact revision_base、派生集合 source_revision_refs；ADR0032当前唯一修订链 source_revision_ref+StateTrace（单一业务效果ref与集合投影不同层，不要求全局替换成复数，也不恢复PaperTrail）。实际AdoptionWorkflow:2292将真实source_revision_ref投影为列表，§53/58已有正反证；B47/B67版本冲突、摘要、阅读refresh四态的真实权威仍核，禁止UI猜版本 |
+| §3、硬骨1/9/15 | requires_adoption、adoption七态与MemoryItem独立；TENTATIVE才入canon，合法no-op、复活重新采纳，不把归档永久终态；ADR0019/VS04/B44/Q1CB/B46/B47。实际AdoptionBoundary/Repo/WorkSession/Receipt、§52/53/60/61；原复活/unarchive条件触发不扩 scope；真实每类型持久转换/旧授权/错误恢复继续 |
+| §4/5、硬骨4/11 | 预算估算、真实消耗、checkpoint同源；authority_scope结构化、write_scope分别；B43/B91/UA01/B89。现AgentRun budget/consumed_budget 与旧 long-run task contract estimated_budget 不同层，按现役ADR0021/VS00L和原B91，不把命名差异直接判为缺陷；§54/61/62/63的物理预算正证与目标/授权问题 |
+| §6/9、硬骨6/10/13/14 | durable/instant behavior、下一步语义与UI action分别。现 schemas/foundation/enums/next_action.json 实际仍8值（无 EXECUTE_DIRECTLY），但现wire/codegen映射与ADR0024入册面/VS05/VS00L实际动作消费为准。§56–61正反例；旧卡片是信息，不恢复 card.actions；所有状态/映射需逐schema/consumer |
+| §8.1–3、硬骨8/12/23 | organization vs faction领域语义、volume/arc/章/场、样式反馈、阅读投影、字段优先级；#16及domain21/23/27/34、VS00J/B11A/B55/AU08。当前实现或未实现对象以真实owner/源设计为准，volume canonical父级、arc不跨卷；不因术语表列名而新增表；actual UI渐进披露和同一语义仍核 |
+| §8.4–6、硬骨20/21/22 | quality_gate是规则、finding是结果；approval_policy与actual approval receipt分离；Experience证据/候选/已采纳规则，strategy非canon。现QualityFinding/ProseQualityEvaluator/ApprovalAudit/Receipt、B58/B68/B56；§51/52/59/61局部证，未采纳经验不进常驻prompt，后续实际experience消费者/安全和质量门仍核，不按表名新建approval_record或经验库 |
+
+术语中旧ADR0002/0003等编号的历史映射以现源为准（例如 next_action schema x-source指ADR0006）。现同源聚合字段/真实引用与语义差异优先，不对旧命名做机械兼容；全23硬骨已确定原责任分组，不表示所有对象集合/字段已逐消费者签收。
+
+### 65.4 #253 产品里程碑：历史闭环与现验收证据身份
+
+`docs/product/novel-output-milestones.md` §1–8：字数仅外显，正式正文来源、确定性计数、逐章下限、重复/缺章/泄漏、连续性、真实页面→采纳→阅读→导出→重开、文学质量各自证明。P1 100k/章≥1000，P2 500k/章≥2000，P3 1M/章3000–5000，P4 5M/章5000–8000；P2–4非本轮完成前置（B53原deferred、批量B52等独立）。P1历史作者2026-07-21裁决101421字/75章/67章达下限、5.28h、导出✓、豁免8短章及Q1–Q5，原产品台账 :873/:1137与里程碑§5一致。保持原裁决，不重新要求R08写十万字，不以历史P1关闭证明当前文学质量或所有验收资产有效。
+
+**EV01 证据原件同路径不同批次（不是已证明代码缺陷）**：读取上述历史文档所指 `artifacts/novel-output/p1-100k-dogfood/summary.json` 的当前字节，仅读取summary元数据，不读作者正文、狗粮库或导出内容。实际 SHA256 `2a3d424d61edc0c9fb3e7ff96d666a44de23c61c7a169b9202d852edfd2daa49`，generated_at=2026-07-22T14:02:57.819Z，provider=lmstudio/surface=tauri，141934字/100章/99章达下限、1短章、88章本次推进、34条failures（仅数量，不推断其最终结果）。该文件为Git ignored且无tracked版本，当前原件不能直接支持7月21日的101421/75/67批次结论。仅证路径当前指向不同数据；未找回原7月21日不可变summary、未证明谁/何时覆盖、未重新验证7月22日运行/文学内容；原台账和作者裁决保留，后续若必须复核历史承重证据需找到真实批次/源码/摘要原件，不能用现文件数值倒写历史。归B41/B42/原P1/dogfood证据管理及§43.3验证资产，不另立产品功能或引入第二证据账。
+
+当前真实计量/导出路径静态与既有测试对账：
+- ProseWordCount.count/sum 按 Unicode L/N 确定性计数，不负责选择正文，ReadingProjectionRepo:123–145/:494–509 消费当前已采纳draft每场/章计数，toc :36–83 合并 ProseAudit.summarize/duplicate_analysis/missing_analysis；ProseAudit独立识别重复/缺章，不因原计数剔除标点就自动证明无注水。实际P1 Word Count Audit原任务仍blocked（A闭环；B/C实现与artifact writer完成、stale banner页面阻断），既有完整P1里程碑带豁免与该当前专项仍blocked不矛盾。§58已登记刷新/版本缺口；现 `@audit_stage :p1` 按B53原条件后再扩，不为远期泛化无当前消费者。
+- accepted_chapter_prose :164–177 精确ref/唯一title或空返回原既有边界，空/不可用在调用方仍须区分，承CT05/10；不同读取口不能只凭局部字数相等证明同源。§44–47及58证据继续。
+- ExportService.export/do_export/scenes_by_chapter :23–90 复用ReadingProjectionService.toc/chapter_content、ExportDocument及确定性字数，输出文件不是作品Mutation；导出前meta leak审计日志不拦已采纳事实（作者导出权），**静态**发现单章读取返回 {:error,_} 被转空scenes，仍可返回成功导出。真实并发变更/读失败的触发可达性与作者告知未证明，不能当已发生丢章；按原AU08/P1 export/E2E实际完整性和诚实部分结果核，不加本批新导出功能、不给已有作者正式稿静默改写。
+- P1章草稿与采纳阅读原任务的done/checkpoint closed、P1 quality原done均限定旧范围；§51/52/53/58/61实际反例不抹去旧成功，也不能以旧成功回签当前。
+
+### 65.5 #254 用户旅程：十域有效用户目标与原证据/断点
+
+`docs/product/user-journeys.md` 前言、§0/1/6/13–15明确产品视角覆盖，不是完整acceptance、执行队列或事实台账；closed必须真实前端/Tauri且仅已证范围。机械抽取源表126行（A6/B13/C15/D15/E7/F10/G4/H15/I5/J36，含F9重复标签两种不同节点，按原行号/语义区分，不合并为一项或制造新的产品缺陷）。各旅程实质目标/关键断点、原任务/实际消费者及已有反例如下。仅源行读取和主题交叉核对，**126个节点的独立语义与原运行证据尚未逐条签收**。
+
+| Journey/原节点范围 | 有效义务与现消费入口 | 现证据/待核 |
+|---|---|---|
+| A1–6 | Tauri启动、实际 provider/model状态与切换、日志/进程所有权、失败降级；SU01/VS10/11/B65/85/88、App/RuntimeConfig/Gateway | §50/51/56/64，三wire终态/usage与原桌面独立风险；live凭证/真实设置/生产sidecar未全证，不把A阶段历史队首指示当现计划 |
+| B1–13 | 当前作品与active/historical/archived session、source分层、压缩、档案修订/快照。AU03/09/12、B81/B46/B64/WorkspaceChat/WorkSessionService/StructurePanel | §44–47/56–60，历史B11摘要表达已由canonical/checkpoint新合同约束；B6历史动作只读与B46合法共享待办分开；B12实际立项字段修订待核、B13并发快照未重跑 |
+| C1–15 | 普通讨论、自然探索、选择与采纳、真实目标、故障、三层消息、原文登记、按需全章、no-progress、问题/一般输入归属；B26/B27/B31/Q1B/Q3D/B24/B39/R08 | §48/49/55/56/61/63。C8原producer退役与B40/B27原承接保留；C12历史两页读证不能代签§47当前资格，C14真实模型语义独立，C15 outbox版本缺口；不恢复call2旧硬顶 |
+| D1–15 | 立项→创作→采纳阅读→修订、质量、规划/摘要、连续长篇；P1/B28/29/30/B25/B11D/VS00C/E/F/G | §43–47/51–53/58/59/62；D12–15历史scoped证据与较早breakpoint描述有时间差，原任务为准。I10文学盲评、真实R18/19仍独立，不借P1数量代语义 |
+| E1–7 | 执行权、确认/re-gate、过期/重复/伪造动作、取消/澄清/真实任务状态；AU04/06/B43/B71/B91 | §54/61实际采纳确认反例与非采纳原正证；完整行为来源/重开、实际异步任务与原授权范围继续 |
+| F1–8及两个F9（状态一致/可回放） | 候选生成、accept/discard/edit、高风险/freshness/work/canon conflict、实际效果/回执；AU05/B46/B47/AdoptionWorkflow/Repo/Receipt | §52/53/57–61，当前真实部分故障与历史scoped正证共存；不将候选、方向、正式写入及回执混成一个状态 |
+| G1–4 | 只读accepted TOC/正文、未采纳不入阅读、hint刷新状态、真实卷章结构；AU08/B80/B25/ReadingProjectionRepo/ReadingMode | §58真实正反证、§65.4静态导出缺口；真实刷新/故障/离线/版本/完整导出未重签 |
+| H1–15 | 档案/记忆管理、confirmed/locked/terminal/validity/source、跨作品、角色叙事角色/逐项采纳/演化、真实方向记忆；AU09/B64/VS00F/G/MemoryManagement/Recall/StructurePanel | §43/44–47/53/59–61。H12主角缺失不猜，H13逐角色与整体候选区分，H14主档案与角色演化记忆分责；完整HTTP生命周期/坐标/召回/页面尚需逐项 |
+| I1–5 | Why、脱敏、真实旧turn回放、工具/状态/行为引用、跨scope；AU07/VS06/B59/B81 | §57–59/61–63，实际缺trace/假complete；原I5 gap旧描述非“当前没有API”，已实际有scoped接口；实际完整性/安全/作者可见仍待 |
+| J1–10/11–17/18–36 | 唯一真实WorkspaceChat、状态/动作/反馈、导出、恢复、前缀稳定、craft与卷级；后半多为历史队列/ADR裁决/真实批次/条件观察。AU10/B23/B25/B11/B13B/B26/B31/B91/SU03/VS00D | §50/54/56/58/61–64；J29门序历史12门不替代B43后续13门目标，J30行为历史证据与当前AC01共存，J31复活deferred，J32原R10/R11页面、J33当前卷、J34质量场归因限定、J35裁决非实现；J18/19/21/23/24/28/36等排期与观察不新增产品义务。其真实运行/消费与原任务逐条审，J旧闭环/队首不代当前状态 |
+
+§14跨域依赖与本轮真实反例对账：B scope/history→H/I/F，E确认→F采纳/D修订，F权威效果→G阅读/H记忆，G刷新→D/J，H坐标/隔离→B/I，I可信回放→E/F/H，J唯一入口→全链。优先复用共用owner与不变量，保留各场景独立判据；不能因J页面局部成功签所有产品旅程。实际 §13 Health Summary与旧行历史状态不一致时，以最新原任务/现证据并记录历史，不重新制定用户旅程队列。
+
+### 65.6 本轮验证、范围与接续
+
+6份来源 SHA与原254清单全部一致（#8 190ec688d7ef77a4f16b3be44434d6dc2e5dd6a04f88a628bc81b98855cfc0fc；#16 309ee9e6afe3e05c6459673dcb6a6f411e9ffa82219a784a1c93ed2e5999ea76；#134 8b24d9bae698e9da48ba88f274b36cb5befca1566a395e841d49128224656ec2；#138 0248edd8c09876a822569d0e778b93a47a9040e51faae548769f4111b9e51b97；#253 d02fce48b9350ded4f09359a64677eba0b4ccc6785e0d64ef36c35e07aa728c0；#254 9c0a27bcec9ac154db077aa8b50f31954b70d5f8208758c84eec3fd87b6e3b35）。#134旧图以其明确 supersession与有效横切段落核，不宣称逐旧图所有节点均审；#254长表以各实际节点、原状态/证据与用户目标核，逐126原运行原件未全部审。实际本轮读到的六后端路径（export_service、prose_audit、prose_word_count、writing_coordinate、reading_projection_repo、schemas/work）与原413清单SHA一致，均不在初始90 union，属于反向入口（其中reading_projection_repo先前已核，不重复计数）；另domain/work.ex仅同名机械hash回查不计语义审查。
+
+独立 regression-db 原10测试文件：novel_domain（prose_word_count/prose_audit/export_document/writing_coordinate/volume_blueprint）59/0；novel_persistence（chapter_plan_parser/chapter_summary_repo）34/0；novel_application（export_service/prose_execution_brief_builder/b11a_cp4_volume_blueprint_context）28/0，合计 **121 tests, 0 failures**（seed670696）。未新建产品探针、不触碰真实作者库/历史狗粮库/正文，未执行真实Tauri/外部模型/全量工程门禁；本轮只核历史summary元数据，不重新认定历史文学质量。
+
+证据根 `artifacts/slice-verify/b87-r08-cross-audit-coverage-03-20261127/`：baseline-head.txt SHA256 d6a00eec070ad2274eaebed51e414969b56cc8efd5177e0d35a74d672a1563a9、domain-product-regression.log 8579fbd4a8f466e372040b455594516a89ce58b4406b3bd0b70cae9017c9cd03、product-source-readback.json ae24f8322f0bd137003fed99397cb65b5c9656c37a593654fa6bff79789ccca2（6源原件、126源表行/重复标签、P1当前summary元数据、7机械source hash回查，不是第二审计裁决账）。原B87本文为唯一审计对账入口。
+
+**接续裁决：** 原12架构主路由与22导航均已有来源级处置（§63–65），包括23原全局不变量、8项NEM-GAP、现行术语/产品规模、十旅程目标及实际入口。保留所有未核具体义务与验证资产，不等于全部文档签收。EV01历史证据路径当前不同批次，保留原作者裁决/明确原件缺口；导出读失败降空仅静态候选，未证实际可达。下一批转向原47 context_and_sources、17 interaction_response、27 execution 等实际 contract/ADR/领域/现役schema逐条（优先尚未语义审的有效高价值源与原270任务owner、未核入口/反向集合），复用§44–65已有正反证，明确每条适用/不适用/未实施/局部/反证及必要真实验证；不只继续生成导航表，不提前收口、不以产品远期目标改大R08实施范围。R08 doing/NOT PASS、历史9/12、CP0/CP1未签；CP2前不实施。
