@@ -7776,3 +7776,88 @@ B29原T1–5确定性页面/真实模型分证：现§74.1角色目标值缺失�
 本次具体回连§80编译补集中的实际共同消费者：ChapterMissionDecisionService/PlanningMissionDecisionService/ChapterMissionRepo/PlanningMissionRepo/AuthorQuestionService/AuthorQuestion对应W05–14/M41–43；AgentPlan/AgentStep/MicroPlan/AgentRunPolicy/BehaviorState/ConfirmationBinding/OrchestratorDecision/AgentObservation/ExplorationStep/TurnBinding及实际run helper对应M13/19/23/31/40–42/B03；CapabilityFactManifest/ReaderEffectBrief/CreativeDecisionPacketBuilder/ProseAudit/ProseWordCount/VolumeBlueprint/VolumeScope对应C01–14/G01–15/M16–27；各schema/Repo的实际持久映射仍由§73–80原编译索引与现owner对账。不能仅凭名字或本段提到即判整个137补集所有consumer已闭合；本轮对上述实际共同义务已有裁决，未逐全部补集确认适用/排除，不用再做新一轮全源综述。
 
 **有限接续：** 本节104条选定义务组有锚点/现责任/证据裁决，旧CP0/CP1不因表计数签收。进入§82 U3，直接处理本表M24/M45/M47/M48等具体外部验收条款（当前真实driver/请求绑定/独立断言），以及U1未被本表覆盖的既有契约条款与实际consumer证据差额：原§43.3的其余设计（包括VS00L、ADR、AU07/10等）仍需独立退出时以已有§43–80逐条回查真实适用/排除，137补集未完整逐consumer裁决。不能把这批已归属的F/D、未实施独立任务或原测试未跑再次变成未知；U3只核真实断言资格，U4负责反向检查实际未归属集合。**完整全局义务分母尚未冻结，未归属=0尚未证明**。不再重新做原254/270/413主责任概述；R08 doing/NOT PASS、历史9/12、CP0/CP1未签、CP2前不实施、R18/19待前置、原三轮排除。
+
+## 82. U3 验证资格差额：实际判据、历史源身份与因果证据（2026-11-27）
+
+基线 9f5c644929f3850ef737b4c4c78d5847b1bf7de0，clean/ahead80。续§81 M24/M45/M47/M48，按现VS00M:196–200/455–466/476–501实际授权和原§43.3，对照外部driver、现请求/Canon/维护/HTTP owner与独立断言。原1153资产身份见§76，原真实语义矩阵、B71/B82历史协议差异见§76/77/79，不为补旧PASS再调模型。分开技术事实、证据资格、真实作者效果、当前源码身份与独立语义。仅在有不同证据资格差额时做受控纯验证；无应用/原测试/作者数据修改。
+
+### 82.1 R05现验收职责与四个历史原生批次
+
+独立判据：真实充分必要材料、版本/范围/原字节、同次实际供应、真实目标、候选待采纳与作者页面；语义/文学/成本分别核。实际capture唯一场景登记在authoring_capture_evidence.mjs:143–238；六类场景共享已存在read/drive入口，四个新增目标count/quality/whole/style由authoring_r05_evidence，另role与G2原owner分别处理。实际readR05Inputs:298+从已绑定run、frozen work/章、真实completed、pending/writerArtifactMatch、原请求及source narrative，按provider starts排序，cost每call单独计；auditR05Batch:1331–1385消费真实输入、Canon与实际AX。该入口只读并输出JSON，不能用会改写summary/checks的verify重算旧正式结论。
+
+上轮对原四个2026-11-23目录 b71-first-consumer-tauri-native-r08-complete-{count,quality,whole,style}-20261123-01 实际执行 node scripts/native_b71_evidence.mjs audit-r05 <dir>。旧summary均为tauri / ax-native-system-ui / splash / 6/6机制PASS，model_semantics=pending_independent_review。实际只读重算均exit1，五项true、唯一false=production_source_unchanged：
+
+| 原场景 | 当前重算的历史材料/范围事实 | 本次裁决 |
+|---|---|---|
+| count | 同次供应2/1/1、未默认供应正文、零候选、真实作者回复源绑定 | 原历史技术/AX正证保留；不自动签数字回答自然语义，不由固定seed数字推全作品统计 |
+| quality | 实际观察中同一章/版本全文检查true、零候选、原叙事绑定 | 历史受现判据支持；但§82.2证实此项判据存在漏判，不能由其单独代签完整source hash/byte range资格；须按实际历史原件具体核，无证不倒改原结论 |
+| whole | writer完整baseline一次、whole_scope、同次used refs | 原限定正证；§43 N4的真实候选单位缺口与本项机械范围不同，不以全章基线正证签全部候选合法 |
+| style | 当前正文、真实风格材料、tentative revision、used refs | 原限定正证；不代独立风格文学评价或完整未来资料功能 |
+
+四批one_author_send/native_calls/author_visible/target_materials_and_scope/cost_bytes_classified=true。四份原summary在每次audit前后sha一致。当前fingerprintUnchanged实际读取production-sources-before.json与productionFingerprint()；本次另读真实路径差集，历史同一冻结文件集590、当前594，每批112生产路径新增/删除/字节变化（精确路径见validation-identity-readback.json），不同于按git diff整个apps/frontend/scripts/config计算的329条宽口径路径。**失败是当前源码不能冒充当期运行源码，不证明当期运行发生源码变化或当前产品失败**；保留原6/6，不能重签现版。现原7对构造字节增加事实与0实模配对见§16.39，cost分类通过不等于Token/时延/缓存收益。原G2旧9键和当前7键的历史适用性见§77.1，不为证据兼容而恢复旧协议。
+
+### 82.2 VE01：实际质量材料判定器接受不合格证据
+
+原VS00M:196–198规定现request-facts/live-refs只从真实同次请求抽取、partial与实际来源保持，复用G2页/版本/used-ref；现VS00M §5.2.3/§6.2及§81 M13/18/24/35要求独立真实正文、hash、版本、覆盖的证据资格。当前authoring_r05_evidence.mjs.fullProse:76–86检查scope已绑定、叶status=ok、章ref/版本、prose_range=1..size、total、next_offset=null与summary.includes(source.prose)，不检查已声明source_hash、prose_byte_range、实际正文区。pageMaterials:127–145现已有chapter_read、同章/版本、完整source_hash、真实UTF8 byte range与proseObservationBodyReason等更强判据；baselineFacts/usageFor进一步核完整供应及同次使用。现style分支也有baseline.supplied || prose!==null的真实消费路径（静态关联，未另跑style反例）。不能因工具的名称不同便否定合法等价材料，但必须证明它确实供应了该章当前正文，不把文本包含关系升为真实body。
+
+在原r05测试fixture的独立合成source上调用真实requestFactsFromBody→r05GoalEvidence（不启动产品、DB、UI、模型；无原测试修改）。复制必要fixture构造到ignored probe，在各次新建相同正确章/版本/字节的输入上独立改一项，保留实际结果：
+
+| 受控条件 | 独立预期 | 实际 goal.ok | 裁决 |
+|---|---|---|---|
+| valid_full_source | true | true | 正控制 |
+| wrong_source_hash（显式错误hash） | false | true | 错误授信 |
+| wrong_utf8_byte_range（显式1..2） | false | true | 错误授信 |
+| not_a_prose_read（仅tool改archive_read） | probe预置false | true | 未核操作/来源的事实；工具名本身不足证明材料不适格，单列边界疑点 |
+| prose_text_only_in_nonbody_summary（正文仅作计划材料文本） | false | true | 非正文carrier被授全文资格 |
+| wrong_revision | false | false | 负控制，保留原版本保护 |
+
+6输入、4个与probe预置期望不同；其中3个具有独立明确的来源/范围/正文carrier反证，工具名一项不单独判新缺陷。本轮最终裁决较上轮“四个漏判”的表述精确化。VE01是**实际纯验收判定器的证据资格反例**，未动态证明生产产生这些错误leaf或原quality实模批次确实错误；上节历史重算也不能用存在VE01推断所有旧正证失效。归原R05/B39/B71/B42与R08现验证owner；CP2/3审查现共享request-facts、G2页及实际专业材料资格的单一职责，避免quality/style/whole各维护一套覆盖校验；保留合法来源多种投影、必要全文供应与原文学独审。未修oracle、未改expected、未建立第二harness。原真实scope/body/version义务如§44–47/67/79/81仍由产品owner承接，不把修verifier冒充修产品。
+
+### 82.3 B33/B28/B71 作者动作、终局和独立判据核定
+
+按M45/M47逐义务，沿现入口实际原文及前批证据作以下差额裁决，不把已有正证或已归属失败重新计成未知：
+
+| U3义务/原文 | 现实际验收入口及事实 | 裁决/原owner |
+|---|---|---|
+| V01 单一场景/预注册与原生运行身份（M24/M45） | authoring_capture_evidence AUTHOR_VISIBLE_SCENARIOS、validatePreregistrationFile/prepare/readConfig；B33/B28实际prepare、runtime recipe、真实URL/provider/model/effort/max_tokens及两身份canonical绑定；§76三原件身份核验 | P/D；B42/B71/R05/R08，原独立批次有限预注册有效；历史非同源码不能新签，未观察不能补值；不新增白名单/供应商生命周期控制 |
+| V02 同次请求、实际回流/used refs（M24/M45） | authoring_call_evidence、authoring_request_facts、authoring_live_refs；native_b71 readBatchAuthoringHistory/bindNativeCalls；§77 G2、§82.1/2 | P/F；原现役真实call绑定与版本负例保留，VE01须按原owner修正共享证据资格；实际业务材料缺口与oracle缺口分开 |
+| V03 原话与可见真实来源（M24/M45） | R05 r05GoalEvidence/judgmentNarrativeSourceBound、r05VisibleEvidence、r05CapturedViews及现AX原件；§76/79/75/80 | P/F/D；R06/R08/B81，保留同run原字节、hash、原生窗口可见性；前端UI09及不同流交付仍实际产品反例，不能用截图有文本代当前身份 |
+| V04 受控失败/停等和真实作者裁决（M45） | native_b33_drive、native_b28_scope_drive scenario_stopped、native_b71_behavior_drive与verifyBehaviorBatch:496+；真实新输入/ACK/run/terminal，合法待答只可末步；原§76 S2/S3/T1、N4、原Q3停等后未发送 | P/D；B33/B28/B71/B31/R08，禁止代答/补话/强行续行；未发送不记模型FAIL或PASS，后续Q1/Q2/Q4独立新seed已登记条件保留；不得把失败后缺少业务效果补写成完成 |
+| V05 真实局部卡片与采纳（M45/M47） | native_b33_drive:152+ actionLabelsFor/revealItem/locateScopedButton，native_b28_scope_drive:88–113真实actionFrame/ACK/result；native_b33_evidence.persistedAdoptionChecks/adoptionEvidenceChecks、native_b28_scope_evidence:candidateScopeChecks/adoptionEvidenceChecks | P/F/D；B28/B33/B47/B71。实际原oracle范围/零写/不造候选等正证见§76；N4 whole_items_unmapped仅机械形状、真实多互斥item反例仍属产品合同；实际S4当前cohort未执行，不能由read-only替代；局部动作真实身份和receipt与效果必须同源 |
+| V06 非终局观察/终局豁免（M45） | authoring_live_evidence b71LiveModelBehavior、authoring_behavior_evidence:596 required_mechanism由实际true/false/null聚合；B28/B33实际Provider/Scope验证 | P/D；没有非终局观察时不触发、不声明观察回流已通过；终局须实际闭合，不能仅凭末请求。§50/63真实虚终局反例保持，所有受影响真实链待验证；不强制新增模型调用 |
+| V07 原生全会话pending与采集时序（M48） | captureBehaviorCheckpoint:605–633 经同回环transport GET，实际bytes SHA、JSON对象与唯一新HTTP记录；native_http_evidence.sessionShowCapture:145–177校验active scope、完整响应、pending/resolved身份互斥；checkpoint:430–453重新绑定原wire，step:496+核前后时序、连续Canon/状态；pendingIdentitySet/HO1真正new IDs和发布证据 | P/D；B71/B81/AU03/AU10/R08；§82.4实际12快照回读成立，不把本轮pending并集当全会话、不用resume产生副作用、不从最终DB回填；已知UI09/旧授权仍原产品owner，未证明所有真实窗口/失败复位 |
+| V08 语义与机制独立（M24/M45） | r05GoalEvidence.semantic_review/not_signed、B33 discussionEvidenceChecks、B71 evaluateBehavior/allowedResultVerdict、B28 scope独立审读 | P/D；§76 T1/S3/S6限定、S2 PARTIAL、N4 NOT PASS与B27原34/40 FAIL；当前旧错误作品原三轮排除，真实未跑条件场景按原R08/R18/R19，不让关键词/统计或当前技术复核签文学 |
+
+### 82.4 实际session GET采集身份再核
+
+本轮直接读两份原生批次的native-transport.jsonl、native-b71-config.json、start/final/step before/after原checkpoint，调用现sessionShowCapture并独立核同request_id在真实transport中唯一、原记录深等、capture window body_sha256相等、成员列表及count一致、各checkpoint request_id不复用。未重新发GET、未读取或修改真实作者数据；核的是历史外部记录与其绑定，不是重新取得原始HTTP bytes或完整重新执行verifyBehaviorBatch。
+
+| 原批次 | 实际检查点 | 成员事实 | 结论 |
+|---|---:|---|---|
+| b71-first-consumer-behavior-r08-closeout-t1-20261126-01 | 4/4 | start/step0 before/after/final均0 | 原T1限定消歧证据身份保持；不签全G1–6/I10 |
+| b71-first-consumer-behavior-r08-c03-cond-20261123-01 | 8/8 | start0，三个step 0→1、1→2、2→3，final3 | 原捕获机制正证，原protocol=fail/author_behavior=violation保持，不能以集合准确证明语义正确 |
+
+12/12真实捕获绑定通过；完整结果在validation-identity-readback.json，含原summary和transport SHA、原checkpoint SHA、request_id/成员集合。T1 summary fadf70642e5928c7cd1c402502717c96e2406c3627daf04a507a893a616b1837；条件分支summary 18765d87dead838ba9420d00158f0a63a5283de4e5fbf86afbc7147f75c29496。保留原失败、合法条件分支须新建独立真实输入/候选，不从本次核账为旧运行添加动作或补答。
+
+### 82.5 辅助维护、使命及只读恢复（M47/M48）
+
+| U3义务/原文 | 现实际证据与判据 | 裁决/原owner |
+|---|---|---|
+| V09 区分真实作者/辅助调用 | chapter_summary_maintenance_evidence.providerCallPairs/observedProviderResponses/summaryAuxiliaryFact，native_b33_evidence:627+、native_b28_scope_evidence:230+及missionRepairEvidence；§36.4实际WR01 11 author calls+2 summary，原B33 20+2 | P/D；B67/B71/B83/R06/R08，全部实际请求/失败/物理消耗进入相应分母，辅助不伪造AgentRun；未知call拒收，不能只按purpose或净计数归因 |
+| V10 采纳触发的真实摘要因果 | native_b33_evidence.prosePersistenceChecks:455+、adoptionMaintenanceOutcome及driver waitAdoptionMaintenance；source TurnResult、actual accept/receipt、reading projection revision与真实items body顺序 | P/F/D；B28/B33/B67/B71，原可区分已存在summary_repair与采纳维护；原§59/67/77真实派生来源与事务反例仍产品owner；保留真实终态等候，不把ACK当维护成功 |
+| V11 ledger严格作用域 | ledgerChangesBound:367+及authoring_canon_evidence真实行与hash；旧id/work/ledger/subject/inserted_at不变、外作品不变、合法来源与列，禁止未证差异授信 | P/F；B67/VS00F，原CT30错误覆盖与PA04半提交仍须修，外部核账不复制账面算法或文学规则 |
+| V12 旧章summary_repair与当前候选分责 | acceptedSummarySource:207+、chapterSummaryMaterial、summaryStoredResult、missionRepairEvidence/missionRepairForBatch；旧实际revision_base=null与source_ref缺@rev保留，证据以源accepted真实版本/字节闭合 | P/F/D；WR01/02/B67/R06。外部证据可以限定当期维护归因，不能用外部核账弥补产品缺失版本；本轮候选tentative、零采纳、真实正文不变不等于零派生写入 |
+| V13 真实原始流预注册 | VS00M M48、capture.validatePreregistrationFile/checkPreregistration/readConfig、provider_stream dir/mode/endpoint/cap=null，真实ready/runtime及原始响应绑定 | P/D；R06/R19/B71。现owner单一，旧批缺原始流或新版采集字段则缺证，不回填、不借兄弟目录，确定性替身无外部请求不强制字段 |
+| V14 真实WR01章使命设计态权限 | missionRepairEvidence按targetChapterId及同work/source hash核账，Canon owner章目标TENTATIVE合法转换，非目标及作者版保护 | P/F；WR01b/B47/B71/R08。§39–41/60/76/79真实合法绑定/取消与旧使命动作反例分别保留；不得把chapter误判planning或由整体Canon结论循环为维护授信 |
+| V15 WR02只读恢复因果 | scenario_evidence.readProviderReadOnlySnapshot同次counts/identities、native_b71_live_drive:120–144原first attempt，summaryCompletionReadOnlyEvidence:521–570重读历史target、实际日志/DB集合、全窗口无新start/POST，prestartedSummaryCompletions:485+唯一原HTTP与完整维护证据 | P/D；WR02/R06/B71/B81。旧§26.6/§27明确只WR02允许证实在途完成，不放宽WR01/C9等默认strict providerFreeInterval；当前helper原正反例通过，不代表旧live正式失败转绿 |
+| V16 使命输入ref计数 | suppliedMissionMaterials/missionWriterMaterial/requestMeasured，原initial与实际可见并集区分，retained_basis_refs另计 | P/D；WR01/02/R06。§26.6原隔离DB诊断4 initial/7 supplied/新增叶实际选用0，不能由并集当选用；旧FAIL与未选保持，不增加prompt强制引用 |
+
+实际原件重新读取：WR02 live-r06-binding-wr02-live-03 summary SHA256 3595b0e1bb50aa732db34ba7d415765aa9cf13387f5bb257b100a1823e359b8f，13/14 FAIL，唯一why_and_restore_read_only=false，原maintenance七项true，新read_only字段不存在；不重算或写回旧summary。WR02 causality-wr02-det-01 summary bd676d5b2a163ee6ad992d800e5ab16dbc7f8880439a2f1fa4cff02610f896ac，真实原生确定性14/14、read_only四检查true、4→4 completion/4→4 ProviderRun，零增量；只证明现采集与strict机制，不代真实后台在途完成实模。WR01 live-r17-progress-20261126-01 summary 37e221274c9979e3baefaa49850c8de8287f4239f2d2248806a4f35d0b67633a，14/14、read_only.ok=true、真实维护七检查true；原R17 scoped PASS，保留§36.4实际作者预览重复和文学未签，非WR02特殊豁免。以上为原报告及具体字段只读回核，未重跑全部原始流或真实模型。原WR02独立因果正反例（含起点与first attempt夹缝、身份重排/换PID、多新增完成、缺真实请求等）与本轮实际318测试正证保留。
+
+### 82.6 证据、范围与U4接续
+
+上轮实际启动的同一Job在本轮回收终态 exit0；原6文件 authoring_r05_evidence、authoring_behavior_evidence、authoring_behavior_verifier、native_http_evidence、authoring_capture_evidence_io、authoring_live_evidence：**318 tests, 0 failures, 0 skipped**。不重复启动原Job。原tests绿与VE01独立反例并存，禁止以改旧expected或放宽规则消除问题。无新真实模型/原生Tauri/全量工程门禁，无应用、原测试或作者内容修改。原4 summary前后hash相同，本轮未逐文件前后封存所有旧artifact（只证明已核原件），不宣称重采旧原始HTTP或全历史资产无任何变化。
+
+证据根 artifacts/slice-verify/b87-r08-cross-audit-coverage-18-20261127/：baseline-head.txt SHA256 008d5b99c941b0004a9c34d2627656e395c632a325a71b91b1ad8200dbfc1700；r05-count-oracle.json a06c45a9477c91624c69ecb9636e3ea44bfa153227a7ccafea3c7f0f448fa535；r05-quality-oracle.json d6a14d66655b5b46afd6f019e2ca6d29236018a9dc4e6487c7bbf99056e9c0ec；r05-whole-oracle.json 6161084de5cd0b6a43ebe5d99be4a335b2402886597e5d3ee85da06b664451f1；r05-style-oracle.json fa25579b00afb5bcdb444dbc85ccd1c5e1d8a960caf453d2ed6c0c7dee1dd0b5（四组.exit=1、.stderr SQLite experimental warning、原summary SHA留存）。r05-quality-oracle-probe.mjs b29d2e3602b00406d9bfe8f39f42e3c6f8b0e439fa78387f0bd28e5ed4b6c50c，results.json实际文件r05-quality-oracle-results.json c4637f5ef4f929d50a308d461c7baa0760a0782245a363c996a701c915381dd4，.log 7d43c7c0f4148bfb2c99978da725e3d557f9359843e1362033cb4afbea02301a；validation-oracle-regression.log 730cae0326d53a596436eda39941138ad6d7233901aff6957c5cd736493557d2；validation-identity-readback.json d8beceae887d75b7c7123900dca4e23906ffcb0f144bb2d85e1f480a55287106。原B87/原任务唯一裁决入口。
+
+**接续裁决：** M24/M45/M47/M48的16组具体验证义务、VE01与现有证据边界已明确归属，非所有235 manifest/1153资产的每条有效断言已签。四历史批次当前指纹失败不倒改原PASS，12原session capture正证不代语义，VE01须由原验收owner处理。下一步按已批准§83 U4独立退出审查：不重复全源/任务/路径综述，不重跑已裁决缺陷，反向检查原§43.3能否证明完整性，尤其§81明确尚未落逐义务的其余VS00L/ADR/AU条款、§80的137后端补集实际consumer及验证适用性；缺失归属需列具体原文/路径/断言与处置，而非再次只给泛化四组。若无法证明零未归属，则只提交明确剩余，不提前签CP0/CP1；已归属F/D与独立任务未完不再作审计阻塞。R08 doing/NOT PASS、历史9/12，CP2前不实施，R18/19待前置，原三轮排除。
