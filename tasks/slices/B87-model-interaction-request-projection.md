@@ -6643,3 +6643,68 @@ B64 原任务 §1.1–1.4/§2/4.1：明确目标章优先最大已采纳章，�
 按§68.1同一**来源级主要责任对账**口径：架构12+导航22+context47+response17+intent13=111/254；剩余7组143源（execution27、candidate12、author_surface21、acceptance28、historical_candidate26、historical_notes17、technology12）需继续逐源归属，其中前五组已有大量实际证据；不是143份从未读过。111源内部具体义务/实际消费者/验证资产未完成的部分继续，不把111/254称为CP0/CP1验收百分比。原270任务、90后端候选及反向、19前端/2Rust和验证资产仍需逐项对账；已有明确定责的反例与未实施义务不是本轮实施完成前置，也不再机械重复同类实验。
 
 **接续裁决：** 下一批优先集中处置原27 execution_and_runtime 与12 candidate_and_adoption 主源的剩余义务，复用§52–54/59–63的实际证据，明确现有正确授权、预算、结果事务、候选与采纳边界及原B43/B47/B71/B89/B91责任；然后作者面/验收/历史技术其余组与真正未归属入口、原任务和验证全集。保持原§43.3完整范围，R08 doing/NOT PASS、历史9/12、CP0/CP1未签；CP2前不实施，R18/19待原前置。
+
+## 70. 运行执行与候选采纳契约的责任对账（2026-11-27）
+
+基线 `0c5bea8d6803535002908d4df319fac52838c606`，clean/ahead68。按§68.1继续原§43.3，集中原27 execution_and_runtime、12 candidate_and_adoption 来源的主要有效条款、授权/替代关系、现役消费者、原任务和正反证。39源SHA全部与初始清单一致；复用§43/48–63/65–69实际证据，不重复同根因探针。以下每源保留未核具体义务/消费/验证范围，**不是39份整文档或所有业务分支的语义验收**。不改变已批准的B89/B90/B91独立实施范围，不以补齐独立任务全部功能为审计退出条件。
+
+### 70.1 执行与运行17份文本源的有效义务
+
+独立判据：模型建议、系统执行权、作者采纳权、持久化实际效果分别成立；运行轮、计划、实际step、逻辑推理、物理调用及结果不能互相冒充。依据后来批准的ADR0033/0035、VS00L/M、UA01/B91，不以草案或早期样例强制恢复旧对象。
+
+| 原inventory / 权威 | 有效约束、实际owner | 既有证据、原责任与未核处置 |
+|---|---|---|
+| #10 03 Capability Toolbox 草案，§3–6/8–11；#55 ADR0011 Accepted，核心规则1–5 | registry定义实际工具/版本/输入输出/读写grant/风险；禁用或弃用不可获新执行资格；ToolRequest受decision、ToolResult独立、执行trace包含版本与来源。NovelCommon.CapabilityRegistry、Application.CapabilityRegistry、ToolAdapterRegistry、AuthorizedToolExecutor | §43/50/51/54/62，当前Application wrapper合并common和2个本地机械能力，未另建目录；§54现profile/政策消费差异仍在，原11 registry条目/12 profile实际建议集、动态/间接入口与权限、输出验证逐项继续。B43现有授权、B89 A01/A02后续治理分责；旧泛化creative_generation不恢复 |
+| #11 04 Orchestrator 草案，§6/9–14/18；#48 ADR0004 Accepted，最终决策及后继 | 对外结果须能关联真实系统裁决；获批动作非建议全集；不执行也有真实原因；decided不等于已派发/采纳。ExecutionOrchestrator/GateOrder、TurnExecutionService、TurnResultBuilder、TraceWriter/InteractionLifecycle | §54/55/57/59–63；B43 Form R已建立部分正确路径，实际其他出口/真实trace与结果事务缺口保留。旧0–11图、decision生命周期/类型全集按后继ADR0031→33与B43，不机械补齐旧emitted/dispatching等阶段。§61 B71真实原子受理正证不代采纳或档案直达入口 |
+| #49 ADR0005 Accepted，最终决策1–18；#98 VS01 草案，被ADR0002–5接受的subset | 先相关/幂等/envelope、behavior与范围、contract/authority/policy、预算/toolbox/write/trace/输出；确认重新gate，硬门禁失败有真实首阻断与原因。GateOrder现 :20+ 12门，Orchestrator.gate_context_for_run | §54 EX01/02、§61及本轮原B43任务回查：2026-11-13作者已选A，目标13门含missing_policy，CP2六flow/TES统一输入及CP3/4未实施；不因12门既有绿灯取消该决定，不另建GateOrder。VS01原subset并未覆盖全tool dispatch，不以旧场景签全部安全。具体各动作scope、真实first_blocking_gate与页面/失败/恢复仍核 |
+| #13 05 状态草案，§9–13/18；#50 ADR0006 Accepted，VS03最小phase/status | turn结果、run生命周期、durable行为和UI动作分责；完成不掩盖仍等待；真实cancellation/recovery/阻塞。AgentRunServer/WorkSessionService/TurnResultBuilder/BehaviorState | §55/56/57/60/61/63，普通回复/ask/gap、运行结束与目标满足分开。旧phase枚举和现run.status不能互代，实际F2/已发布问题/全部运行终止与作者消费按UA01/ADR0024/VS00L及B91继续 |
+| #51 ADR0007 Accepted，最小NextAction/AvailableAction；#68 ADR0024 Accepted，S1–9/N-SURF与DS03 | 动作来自真实合法source，ui_cards只通告；合法档案使命动作可在入册对象面，不以所有动作必须来自卡片为新约束；历史TurnResult不授live权限，runtime_live缺失unknown。ActionValidator/AvailableActionBuilder、WorkspaceChannel/WorkspaceChat/StructurePanel、agentRunStateWire | §52/56–61，S1选择身份、S2/S3采纳确认、S5 finding、S6/7控制与回执、S8/9使命旧版本反例。S4旧require_clarification路径按B13b触发型保留；当前ask_author实际问题另由UA01 §2.2.2 A，不能恢复已退役卡。S7预算原生正证与非预算等待/历史权限未核分支分证；S8/9原载荷仅chapter/work，§60已证授权缺口不通过增加UI临时标志解决 |
+| #52 ADR0008 Accepted / #53 ADR0009 Accepted / #101 VS03 draft（2026-10-23仍不整包冻结） | 同workstream一个primary author-blocking，明确open/close/supersede/resolution，确认绑定当前真实behavior/target/作者input且重新gate，旧确认不能再消费。BehaviorState/ConfirmationBinding、AuthorActionAdmission/Confirmation/Receipt、AdoptionWorkflow | §53/56/57/61，B71非采纳当前事务正证与AC01采纳确认过期反例分责；原ADR0008/9记录关闭权文档化偏差，不能凭历史“未需翻案”掩盖本轮实证，亦不将所有VS03草案字段当Frozen。复用现持久行为/receipt owner，合法取消后重新授权需新身份；实际重开/竞争、各行为来源继续 |
+| #65 ADR0021 Accepted，最终决策与边界；#83 UA01现行语义，§1/2/3–10/13 A1–25及B91后继 | run不是作者turn，plan非runtime step，逐step gate；受控pause/resume/cancel/steer，物理调用与逻辑步/轮分账；bounded不强制LongRunTask，durable关联；真实来源/结果、独立writer/evaluator、只读replay、未采纳候选保真。AgentRunService/Server/AgentRunBudget/RecoveryPolicy/AgentRunLog、AgentTaskProfileRegistry/ProviderExecution | §48–51/54–63、B91§12–13原正反证，UA01 A1–25由已有义务各自承接，不要求恢复旧conversation profile/旧provider通道；§6旧候选上限→goal_satisfied已被§6.1替代，真实只读0成功、无关候选等反例仍登记。B91 CP1机制、跨轮预算原生D5、持久recovery/真实逐轮UI/Why及CP2/3余项保持；独立B52长跑非本批整体前置，完整UA01具体字段/状态/运行分支仍核 |
+| #75 ADR0031 Superseded→ADR0033/VS00L，决策1–5 | 承接统一裁决、Form R与Form E逐步授权、真实来源、读/写/候选分层、N-NARR/N-PLAN。原“一个primary frame最多一个primary MicroPlan”及旧调用载体退役；四类输出验证（creative强contract、内部typed opaque、inline observation、wire）。实际Orchestrator/ToolOutputContract、ExplorationService、TurnResultWire | §48–54/56/57/62/69。B01真实origin lineage、B43统一裁决、B45契约分类仍各有责任；旧turn_result_v2、phase_next_action_compat/NextAction/TurnResultValidator不再为现役SSOT（详§70.3实际消费）；旧历史回看不伪造新事实，不将Proposed内容当实施授权 |
+| #137 foundation10 当前横切，§4–13/15–23/27 | 最小权限、预算层级、确认真实高风险、guard由实际事实裁决；低信任材料不提升权限；取消、安全阻断和rollback分责；子任务权限收缩，安全事件可追溯。GateOrder/AuthorityScope/AgentRunBudget/ActionAdmission/Provider/RequestIR/Trace | §44/46/50/54/61–63/66、B57攻击矩阵、B43/B47/B71/B91。旧多Agent层级及未冻结阈值/override/注入算法不新增前置；新模式/动态风险/委托由B89 deferred，现有合法性/隔离/确认不得放宽；实际全部guard/低信任/模型与网络边界继续 |
+
+上表17个文本源（#10/11/13/48/49/50/51/52/53/55/65/68/75/83/98/101/137）以真实职责分组，不因多处重复描述同一gate另计缺陷。剩余具体条款/实际所有消费者及原验收须在§43.3继续；原任务文档的历史12门、历史普通回复与未来13门批准不能互相覆盖。
+
+### 70.2 候选采纳8份文本源及原责任
+
+| 原inventory / 权威 | 有效义务、实际owner | 既有证据、明确处置与余项 |
+|---|---|---|
+| #54 ADR0010 Accepted，核心规则1–4 / #102 VS04 §2–6、BIZ06/排版增补 | 候选选择非采纳，ToolResult.state_delta非canon；实际目标、来源、权限、确认、freshness、冲突、trace门禁；失败有真实回执；projection_hint只刷新。AdoptionBoundary/Workflow/Repo、CanonFreshness/ApprovalAudit/Receipt/Projection | §52/53/57–61/67，真实覆盖确认、编辑绕门、事务间隙、回执/效果不一致及刷新正反证；B46共享待办与历史只读分层，B47原O1正文/O2角色fingerprint及CAS等正证，现实际全部候选类型/新鲜度/后续投影继续。对话revise/discard沿ADR0027 D5真实source；不扩大B89模式 |
+| #63 ADR0019 Accepted，合法七态及INV1–4 | 当前canon仅ACCEPTED/EDITED_ACCEPTED，合法进入来自TENTATIVE，复活回TENTATIVE，不可直接复原canon，合法同态no-op。NovelDomain.AdoptionStatus、Foundation enum、Schemas/Draft/Character/ChapterSummary/StatusTransition、MaintenanceArtifactStatus | 本轮实际domain矩阵逐行与ADR一致；原状态测试、持久changeset与B44先例，§53/60/61/67真实效果。状态转换纯函数同态分支接受任意binary相等（静态），其语义前提为合法枚举；现主要schema已有inclusion检查，尚未证明非法同态可达权威写入，不单列已证缺陷。复活/撤采纳完整作者业务入口仍按Q1C/原条件，七态不是每种对象都立即开放全部UI动作；真实状态与效果不得相互冒充 |
+| #64 ADR0020 Accepted，I1–10 / #89 VS00E §7–12/16.6–11（含R08 2026-11-26获批身份） | brief为设计态，writer/evaluator独立来源、评审失败非passed，finding非canon，原稿保真、独立sibling候选、一次作者revision最多一个、局部scope/真实依据；文学finding非默认强阻断、I10盲评独立。ProseExecutionBriefBuilder/QualityService/Policy/Evaluator/ProseRevisionService/LocalizedRevision/Adoption | §43 N4、§44/47材料、§49计划坐标、§51 evidence/§52 finding选择/§53局部保护/§55受理/§58/62回放；完整R18质量、原R19终验、真实质量候选/评审失败与各状态仍核。§16.8真实draft_chapter_ref绑定才准共享章使命暂定、自由文本不写共享设计态；作者版0调用、不覆盖；§60旧使命确认/作废实际反例与§44/49/65坐标分责。WR01b/c独立原owner，不新增使命对象或绕原权限 |
+| #73 ADR0029 Accepted，决策1–7 | prose_formatting_plan、模型选择合法位置、app确定性CR/LF变换、完整源hash/版本、preview独立、唯一item无companion、无实际变化拒绝、事务重算与真实刷新。ProseFormatting/CreativeProvider.Real/ToolOutputContract/AdoptionRepository | §43/52/53/58/65，原B28已有保真/事务正证与本轮候选/状态责任；B90明确独立应用侧排版产品交付，不为B87加预设新工具/框架，不把段落变化当文学核心指标。旧全文format_only历史记录保留而不恢复兼容执行；真实合法预览及采纳仍归原owner，现通用授权/来源不可豁免 |
+| #76 ADR0032 Accepted | source_revision_ref+StateTrace为唯一修订链；PaperTrail逻辑退役；历史versions/migration保留、物理清理需独立授权。AdoptionRepository/Mutation/StateTrace/ReadingProjection/Replay | §53/58/59/61/65/67，B51实际依赖清理及既有真实修订证据保持；不能以versions表存在要求恢复双审计源；全部变更真实来源/当前与历史版本、VS00F-TRACE/B67原余项继续，不动作者数据 |
+| #100 VS02A draft，§2–4及2026-05-25 runtime correction/伴生契约 | 唯一ToolResult→ArtifactAssembler，具体tool→合法artifact type，失败不造空/demo候选；正文与允许四类companion同源、全体item id唯一、明确空数组、分别成set、真实内容不改写，作者采纳前不进canon。ToolOutputContract/CreativeProvider.Real/CreativeItemAttributes/ArtifactAssembler/TentativeArtifactSet | §43/51–53/59/62，N4多整稿合并、world subtype、逐项与整体、伴生来源/允许集反例保留；B87 R07/R08、VS00E/WR01、VS00G，后继现character_evolution/结构维护等按真实获批能力目录，旧4 creative tools不是当前上限。实际每个artifact type的source/target/适用字段与采纳单位、真实全部消费者未全核 |
+
+8文本源=#54/63/64/73/76/89/100/102；原B47继续基于真实版本保护，B71既有原子受理不自动证明普通采纳动作全部纳入；B89 deferred、B90 todo、B91 doing保持，不修改原任务执行状态或预判CP2具体方案。VS00E 17不变量、使命I-M1–7和VS02A/VS04全部细节仍须按现实际入口、独立判据和原验证资产核定；本节只记录主要责任。
+
+### 70.3 两组14份现役或历史schema/枚举的具体消费对账
+
+原27 execution来源有10 schema/enum，原12 candidate有4 schema/enum；合计14。读取原JSON字段/required/conditional/additionalProperties、生成物及实际消费，明确生成一致性不等于正确运行。以下按14原源逐项/组对账：
+
+| 原inventory / schema | 实际消费与判据 / 证据处置 |
+|---|---|
+| #165 agent_run_state | required run_id/run_mode/status/phase，runtime_live bool/null可缺，开放附加字段；现AgentRunServer/Service/Channel、agentRunStateWire/WorkspaceChat/agentRunInputRouting，真实命令需runtime_live=true与真实scope。§56/57前端未知/历史和broadcast错绑反例，§61合法恢复正证；完整wire与WS/HTTP、各status/round预算、实际命令后端待核，非字段合法即获得权限 |
+| #168 author_choice_action | anyOf两种closed choice/free_text，问题、实际动作/source、expected_goal_version、target及idempotency必需；现AuthorQuestion/ActionValidator/Admission、WorkspaceChat/authorActionSubmission。§55实际ask空选项与历史原正证、§56重传/版本差异，原B26/B31/B71。实际问答/重开/重复/跨run完整链继续，不从选项文字猜作者授权 |
+| #172 agent_type | 当前6值，原tech-stack/08 multi-agent来源；本轮非generated符号候选0，不是动态使用不存在的最终证明。B50多Agent延期，不能因此增加新Agent类型/调度；查动态/生成引用与原B78/R17适用边界后决定退役，不擅删 |
+| #174 behavior_status | 5个UPPER_SNAKE视图值，现Domain.BehaviorState.lifecycle_status与status_enum/TurnResultBuilder为真实映射，superseded/failed等语义不能凭旧enum合并。§57/61过期授权/相反终态与现B71正确路径；实际read_snapshot/历史有效性、状态与回执/业务效果全分支继续 |
+| #189 next_action / #200 turn_phase / #206 phase_next_action_compat | ADR0031明确旧三者连同TurnResultValidator非现役SSOT。当前Git实际应用lib中NextAction/TurnPhase仅TurnResultValidator显式module消费者，phase兼容模块由其调用；外部应用测试仍直接使用validator核behavior，未见真实业务引用（本轮静态证）。保留B45/R17原清理边界，待核动态、schema/driver及生成消费，不能因生成值一致继续以旧大写矩阵校验现代wire，也不在审计阶段删除。旧状态语义由UA01/ADR0024/TurnResult实际承接 |
+| #197 status / #199 task_phase | 与上述三旧SSOT区分：当前AgentRunPersistence/Recovery/Service、TaskRunner、LongRunTask schema等有实际消费者，不能一刀切废弃。原04a/ADR0021、B91；运行与跨单元任务、checkpoint与paused分离，原§54/61与§69实际正证/未实现长跑，全部恢复/计数继续 |
+| #210 user_message_submission | closed；真实作者turn/work/session/text、created_at、candidate_selection、command/run、draft_chapter_ref/author_limits/delivery_status等现Socket/Tauri outbox/InteractionLifecycle。§56实际expected_goal_version重传丢失及历史隔离、§60旧会话与合法档案区分；schema支持/不支持哪个字段不等于真实恢复同源。R08章卡授权/B31/B91与ADR0027；原输入完整身份、原生outbox跨进程/失活拒绝/实际持久回执仍核 |
+| #166 artifact_adoption_entry | required artifact_id/type/adoption_status/requires_adoption，payload/来源/revision/supersedes，开放附加字段；现ArtifactAssembler/TentativeArtifactSet/AdoptionWorkflow/WorkSessionRepo/前端candidate_set。§43/52/53/59/61，源ref与目标版本必须实际绑定，schema顶层必填不能证明逐项、有效候选/已处置及版本。原2 mirror gate仅顶层与required，不代签实际七态/采纳业务 |
+| #167 author_action_result | 公开wire基本required received/action_status，run/receipt/source/target/turn_results及runtime可选，合法无run动作不强制run_id。现AuthorActionAdmission/WorkspaceChannel、authorActionReceipt/Submission真实消费。§56错scope/缺child/重复、§59/60面板无receipt、§61普通采纳/方向语义；保留B71现正确run/action事务，不凭宽松wire认定任意回执成功，真实普通非run动作与来源资格按原任务 |
+| #169 candidate_direction | required direction_id/title/pitch/tone_tags/adoption_status=not_adopted，kind当前新生产必须creative_direction，历史缺kind只读。现JudgmentProtocol/AvailableActionBuilder/DialogueGateway、candidateSelection；§55方向零写、§56实际UI单例fallback与OR错配、§61明确采纳方向写记忆与错语义receipt。schema可读旧缺kind不授操作；不可把普通方向选项当作品事实。当前实际代码先检查kind但身份fallback仍在；原AU09/B87 |
+| #171 adoption_status | 七值前后端生成一致，实际domain转换矩阵、持久StatusTransition及各业务schema，§70.2合法转换和现反例。MemoryStatus/账面status/使命status各自独立，不新增auto_adopted状态；真实无效、复活、版本、回执/交易和全部消费继续 |
+
+本轮按原7枚举(#171/172/174/189/197/199/200)实际JSON与当前TS z.enum/z.literal值序列逐一匹配；`MIX_ENV=test mix codegen.enums --check` 后端生成精确一致。原tracked文件内容符号检索去掉生成文件，记录实际引用候选（例如agent_type 0，NextAction/TurnPhase各仅TurnResultValidator，TaskPhase/Status有运行及持久消费者），不将静态无匹配当动态不可达的证明。其余7 schema/矩阵阅读为主要字段及消费对账，不声称已逐字段验证全部wire。
+
+### 70.4 验证、进度与接续
+
+独立 regression-db 复跑9原测试文件：domain adoption_status/behavior_state/confirmation_binding/canon_freshness 64/0，persistence b47_canon_freshness_read 4/0，application gate_order_closure/agent_run_budget/b47_canon_freshness_adoption 60/0，web workspace_channel_author_action_admission 18/0，合计 **146 tests, 0 failures**（seed452680）。后端enum codegen --check PASS、7份TS枚举值一致。保留已有机制正证，未重复构造同根因故障，不据测试绿灯抹去§52–63真实反例。未运行外部模型、真实Tauri、全量工程门禁或前端全生成器，不修改应用/原测试/作者数据。
+
+证据根 `artifacts/slice-verify/b87-r08-cross-audit-coverage-06-20261127/`：baseline-head.txt SHA256 907a45f5ceaa81580f0d1f482eddc18bdc74ca87314aa6183c9b93162de8d7d8；enum-codegen-check.log 49a608b4c6824156d3ca30e37d9bf71ec25a34491deff63a619c314cbbf8e45c；authority-adoption-regression.log 134400e7fd92324821fbf6bac401cd1ab46bf79a71ad22fd5b6d09602f2495b9；authority-adoption-source-readback.json f38dd4b913969c38512b4f9349c9c9c76eb66bcadeffc01ae515451a5bffb2e5（39源身份/7枚举值及引用候选，不是第二审计状态账）。
+
+按§68.1/69.4同一来源级主要责任对账口径：架构12+导航22+context47+response17+intent13+execution27+candidate12=**150/254**；剩余5组104源（author_surface21、acceptance28、historical_candidate26、historical_notes17、technology12），其中已有大量具体实证；**不表示150份内部所有具体义务已签收或104份从未读取，更不是CP0/CP1完成百分比**。原270任务、90后端+反向入口、19前端+2Rust及验证资产仍需逐项核，既有反例/明确未实现与待验证按原责任形成审计处置，不要求本阶段全修全跑。不能用分组数量代替§43.3未归属为0的退出条件。
+
+**接续裁决：** 下一批集中原21 author_surface_and_replay 与28 acceptance_and_quality 来源，复用§55–63真实UI/Channel/Replay/质量/归档30及现235manifest证据，逐条核验原责任、待核义务、验证资产资格；随后历史/技术剩余组及原270任务、实际入口和验证全集的真正未归属。当前B43/B47/B71/B89/B90/B91等原任务边界不变；R08 doing/NOT PASS、历史9/12、CP0/CP1未签；CP2前不实施、不提前收口，R18/19待原前置。

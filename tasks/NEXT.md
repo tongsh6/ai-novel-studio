@@ -6,7 +6,7 @@
 
 | 任务 | 说明 | 状态来源 |
 |---|---|---|
-| B87 | **R08 doing / NOT PASS（历史9/12签收；原§43.3完整范围未核完）；§43–69 交叉审计 CP0/CP1**：研发未发布。前述反例保留；12架构+22导航+47context+17response+13intent源级责任处置（111/254非义务验收率）；现协议/旧选型/长跑占位与B89边界核定；架构/日志噪声/字典/2镜像门禁PASS、telemetry38/0。按§68.1收敛具体义务，优先27 execution/12 candidate及其它剩余7组、原270任务/实际入口/验证未核集合；CP2前不改实现，不提前收口；原三轮排除，各原任务责任保留，R18/R19待前置。 | [B87](slices/B87-model-interaction-request-projection.md) |
+| B87 | **R08 doing / NOT PASS（历史9/12签收；原§43.3完整范围未核完）；§43–70 交叉审计 CP0/CP1**：研发未发布。前述反例保留；12架构+22导航+47context+17response+13intent+27execution+12candidate源级责任处置（150/254非义务验收率）；B43十三门目标/当前12门、B47/B71/B89/B90/B91边界与14schema/枚举消费对账，146/0、enum一致。按§68.1收敛具体义务，优先21 author_surface/28 acceptance及剩余5组、原270任务/实际入口/验证未核集合；CP2前不改实现，不提前收口；原三轮排除，各原任务责任保留，R18/R19待前置。 | [B87](slices/B87-model-interaction-request-projection.md) |
 
 ## 后续候选
 
