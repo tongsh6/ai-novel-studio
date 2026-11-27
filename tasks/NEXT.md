@@ -6,7 +6,7 @@
 
 | 任务 | 说明 | 状态来源 |
 |---|---|---|
-| B87 | **R08 doing / NOT PASS（历史9/12签收；原定§43.3完整范围未核完）；§43–62 交叉审计 CP0/CP1**：研发未发布。前述反例保留；真实角色设计 profile 正常/trace失败仍交付/result失败留trace且回放虚报complete，物理消耗真实；12现役profile结果/trace职责矩阵与6类提前持久化静态路径、原事务正证；94/0、22路径限定核查。继续所有未核设计/任务/实现/验证与反向入口，重心逐义务与未归属全集，不提前收口；CP2前不改实现；原三轮排除，各原任务B01/B31/B43/B46/B47/B58/B59/B67/B68/B71/B80/B81/B82/B83/B89/B90/B91/AU08/AU09/AU12/WR01b/c/VS00F/G等责任保留，R18/R19待前置。 | [B87](slices/B87-model-interaction-request-projection.md) |
+| B87 | **R08 doing / NOT PASS（历史9/12签收；原§43.3完整范围未核完）；§43–63 交叉审计 CP0/CP1**：研发未发布。前述反例保留；真实readonly四组（错误tuple误判成功/全部失败goal_satisfied/缺trace）；源1/3全文及源4三节、23原架构不变量与22 route_only+8 partial归档逐项对账，非全量验收；17/0（55 excluded）。继续原254设计/270任务/实际入口/验证未核义务与反向集合，不提前收口；CP2前不改实现；原三轮排除，B01/B31/B43/B46/B47/B58/B59/B67/B68/B71/B80/B81/B82/B83/B89/B90/B91/AU08/AU09/AU12/WR01b/c/VS00F/G等原责任保留，R18/R19待前置。 | [B87](slices/B87-model-interaction-request-projection.md) |
 
 ## 后续候选
 
