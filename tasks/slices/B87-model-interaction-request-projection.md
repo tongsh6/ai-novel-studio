@@ -6511,3 +6511,71 @@ B64 原任务 §1.1–1.4/§2/4.1：明确目标章优先最大已采纳章，�
 证据根 `artifacts/slice-verify/b87-r08-cross-audit-context-02-20261127/`：baseline-head.txt SHA256 bbff42d539cbd6ce327303462d299773680ae0f057fda7b9339eaa36265a3943；ledger-coverage-probe-v2.exs 2adfac5d3883d999bc52428eaadd85324061d9b99feb148fc889dbf6d3731621、.log bb609fa125d0d01757a88b471cfb31aad03b6c5aea53249b2e2885840b051fe2、isolated-db/ledger-coverage-results-v2.json 5f2d194c651e5dfb1c08360f03f63a35ae3365df6edb0c659fabb04f8602a67b、ledger-coverage-db-readback.json cb0b58c94c355edce4b2a42538a7f65b9313dc566a32cf46fd5788e362b1b700、isolated-db/ledger-coverage-02-snapshot.sqlite3 c75938472f9db0f548ac17321b8e8d18fded019f2b5af86edd94d799221200c3；ledger-coverage-regression.log a5debdeeda6d05f3790d74f5db48601a494e24f27f64eaa8e389ab450d6790af。
 
 **接续裁决：** CT30 真实B67重算缺证/片段与完整否定不分，合法完整正负控制及重复幂等保留。ADR0026/VS00F/G、domain21/22/25 与四账schema/状态集合限定条款回连实际证据，非整源/全域签收。继续原47 context_and_sources 未核具体条款、其余实际response/execution等原254设计/270任务/真实入口与验证资产；优先逐义务收敛未归属集合、复用现正反证，不重复同根因实验，不将B67及其它独立任务的整体交付擅自设为R08前置。严格§43.3原退出条件；R08 doing/NOT PASS、历史9/12，CP0/CP1未签，CP2前不实施。
+
+## 68. 审计进度核定、上下文来源余项与枚举消费者（2026-11-27）
+
+基线 `29e7ffaf05c66bc611f8b56f2b22a1dd9c7f93a2`，clean/ahead66。作者问“继续吧 进度如何”，先按当前 Git 与原 §43.3 独立退出条件核实：B87 **9/12 原范围签收**（R00–07、R17），R08 doing/NOT PASS，R18/19未开始；不是工作量75%。从首个交叉审计commit `80cc17d6` 至本基线，原B87文档路径有25个审计提交（其中24个以docs(B87)为前缀，另 `fa9b7d4a`）。CP0机械全集已完成、语义全集未闭合；CP1已有多域实证但未完成逐义务对账；CP2–4未实施。不能用提交数/章节数/探针数或历史绿灯推导工作量完成百分比。
+
+### 68.1 进度口径与收敛方式
+
+原 §43.3 的完整性判据不变：冻结范围内每条有效义务的来源/授权/独立预期/任务归属/实际入口与消费者/验证状态可追溯；无依据实现、无消费者注册、已设计未实现、明确排除均须如实处置。**已设计待实现、确认有反例、缺必要证据并明确责任，可作为审计结论；不是要求现在实现或逐条重新跑产品场景。** 原254设计/270任务、90后端候选（74词法+60AST−44交集）及反向入口、19前端、2 Rust、461 test definitions/235 manifests/188 design fixtures/269 drivers 保持机械分母，验证资产互有重叠，不相加为独立义务数。22 route_only+8 partial 归档已按 §63 逐项建立来源/现证据/未核关联，非30场景全部PASS。原始44归档不是总义务分母。
+
+| 原 primary route | 文件数 | 已登记的具体进展与仍需核定的工作 |
+|---|---:|---|
+| cross_domain_architecture | 12 | §63–65 已逐源权威/有效责任/替代边界、23原全局不变量；具体各源字段、实现和验收的剩余义务沿各主合同 |
+| navigation_index | 22 | §64 已逐源判断是否提供独立约束、链接原权威；不是链接的文档全部通过 |
+| context_and_sources | 47 | §44–47/65–68；19文本源的主要有效条款/原owner、24枚举、4 ledger schema 的来源级处置已登记；24枚举前后端值对照本次完成。文本源其它章节及具体consumer/验证未全量签收 |
+| intent_and_plan | 13 | §48–49/54/55/63/68已有义务、实际正反例；原13逐源剩余条款、规则/消费者与证据对账待完成 |
+| interaction_response | 17 | §50–51/55/58/62已有三wire/9响应家族实际证据；按原合同/实际接收字段、来源、终结/计量逐条收敛 |
+| execution_and_runtime | 27 | §54/55/59/61–63，12profile与真实授权/预算/结果正反证；原27逐源及实际注册/动态分派/状态/恢复剩余义务 |
+| candidate_and_adoption | 12 | §43/52–53/58–61/67，真实效果/回执与各候选单元；原12逐源、已实现类型与风险/消费/证据继续 |
+| author_surface_and_replay | 21 | §56–62、原19前端2Rust及反向入口限定审查；实际UI/各wire/历史/Why/Replay/体验等源条款继续 |
+| acceptance_and_quality | 28 | §55、§63/64/65及各实际反例；原28有效判据与verification全集、真实页面/外部模型的必要验证归属待核 |
+| historical_candidate_material | 26 | §43/50/63 原档案路由与30逐项对账；非权威候选的适用/已替代/未冻结逐源，不能要求恢复旧字段 |
+| historical_analysis_notes | 17 | §64明确非实现授权；实际获批原则/原owner与历史证据的逐源归属继续 |
+| technology_selection | 12 | §64/65已有原则与历史退役处置，具体当前技术约束与B51等原责任逐源继续 |
+
+按原primary route唯一分类，12+22+47=81份已建立上述来源级处置；其余173份所在九个route中已有大量具体证据，但尚未全部逐源对账。**81/254只统计已形成这一级来源处置的三个完整分组，不是81份整文档语义验收、不是173份从未读过、更不是CP0/1完成率。** 可靠的最小义务分母尚未冻结。累计文件路径反复出现不得相加；原任务状态回查30份、验证manifest结构/原测试绿灯均不代签各自义务。
+
+本轮采用更直接的收敛方式（原审计职责内执行策略调整，不改目标/范围/退出闸门）：
+1. 以原各route及inventory_index为工作入口，逐原源**提取尚未对账的有效条款**；明确排除/后继替代/仅文档导航/未冻结边界。已有源、原任务、实际consumer与 §44–67 正反证直接关联，不再重复写长篇根因综述。
+2. 同一有效义务在多个文档出现时保留全部原锚点，归已有唯一责任，不重复计义务或新开任务；按真实影响区分“已证正例/反例”“已设计未实现”“现有机制部分/缺证”“明确无关/已退役”“待设计裁决”。一条义务若证据不足须列具体缺项及原owner，不靠标记或存在性认定正确。
+3. 仅当新增实验能改变责任裁决、识别不同根因/影响范围或填必要的无证据入口时运行探针；同根因且已有真实负证的其它消费者核调用/责任后列待验证，不为每个模块重复实验。**审计阶段不要求把所有反例修掉或执行所有未来产品验收**，未实现处置允许完成CP0/1的审计任务，CP2按原责任收敛再决定本批实施。
+4. 每轮用原清单核对未归属集合、已完成的具体义务/边界、仍缺证据及实际阻塞，不再以审计章节数作为进度。机械readback只作查找/校验，唯一审计判定仍本B87及原owner，非新状态账。
+5. 下批优先原17 interaction_response 和13 intent_and_plan 中尚未逐条核定的主契约/现役schema/producer/consumer与原任务；同时继续上下文文本源剩余具体条款，随后27 execution等、原实现/任务/验证反向集合。原§43.3完整性闸门不变；不让九组来源再次成为孤立清单。不要求每一份文件同时在本次修改、每一独立任务整体交付，也不重跑旧不适格三轮。
+
+### 68.2 context_and_sources 余下八份文本源的主要有效义务
+
+本次将原清单剩余文本源的主要责任逐一回连，已核原件SHA一致。#71/72/74/94/95/122/129/132 共8份本轮主要条款，其中#72/#94先前§65已有部分。#14/70/79/86/87/90/91/123/124/127/128 共11份前批已限定审查，本轮合计19源均有责任/证据指向，不代表全文字段/条款闭合。
+
+| 原源与授权 | 有效约束/现实际入口 | 原证据与余项 |
+|---|---|---|
+| #71 ADR0027 Accepted，D1–D5及2026-11-25 D4.1 | D1 不可变原话/work-session-turn输入及submission receipt、拒绝重投/版本；D2真实result先存后发；D3完整pending/resolved独立窗口、实际状态与历史只读；D4作者来源与动作turn分离、实际原字节；D4.1 register/directions/gap用现UA01单调用原生content、ask绑定真实问题；D5 revise/discard原对象、真实权限/完整原稿/不自动采纳、registration_source lineage。TurnInteractionService/AgentRunService/Server/InteractionLifecycle/WorkSessionRepo/ExplorationService/PendingArtifactWorkflow/Socket/Tauri outbox | §48/55–62/66 CT27等；原B26/B27/B31/Q3C/Q3D/Q1B与B81。现待办12上限+总数、分页、source/实际原文与重复/过期receipt、跨会话真实正反例按前文；原D8跨任务第六账未授权，D4历史两段式条件已被D4.1取代。不恢复旧reply/capability_gap入口。其它真正原文/候选修订和作者回复机制仍须逐义务、现有证据不代签 |
+| #72 ADR0028 Accepted / #94 VS00J Frozen | 章唯一归卷与全局seq、卷(work,seq)身份、无blueprint诚实降级、outline_draft采纳写入、意图卷数与事实分离、全书收束守则优先、blueprint设计态；next_seq=max+1，只规划下一卷。VolumeScope.from_toc/normalize、plot_outline flow、ChapterPlanParser、AdoptionRepo、ReadingProjection、StructurePanel、章使命与探索/ledger | §44/46/49/56/58/60/65，B11A/AU08/B25/WR01c。原R10/R11实际正触发、当前卷原生历史正证保留；本轮实际VolumeScope纯函数max+1及不让模型猜原则正确。旧标题兼容路径不当新需求；author_edited留位/独立卷管理/arc表/卷内seq、**memory_items.volume_id召回接线**是明确非目标，修正§66 CT28 的责任边界：章/session作者可见作用范围缺口仍须裁决，卷召回未接不据ADR0028认定B11A违约。design_ref形状而非本包接线；其它实际新版scope/消费与真实交付继续 |
+| #74 ADR0030 / #95 VS00K Superseded（ADR0033/VS00L） | 保留最小Base、真实只读观察、证据范围、按需准备/有界循环、used refs非权威、历史与当前版本、无重调回放、CarryRegistry逐块迁移；现RequestIR/Scope/Observation/AgentRun/ExplorationService/Trace/真实consumer。早期巨型prompt/旧单run私有历史不恢复 | §44–51/54/55/57/62/63/66/67；B39、AU15、B71、B87。原00c #20–23 原有效原则继续，AU15两个要素、Base足够负控制、真实模型自主求证、三wire及实际证据链未全签；字段/预算/专用schema未冻结非独立实施。旧载体被替代不等于原则失效，不要求恢复旧执行计划写法 |
+| #122 domain20 §18/19 | 小说域特化层，生命周期/连续性/风格三维，结构→正文→维护→阅读、显式建模；只通过现基础开放边界，不改写基础机制。实际Domain/Agent/Application/Persistence/Web；#16/21/22/25/26/27与各原合同 | §63–67/54/62等，原12业务职责各有owner，具体领域对象/策略不从总纲自动扩成新实现任务；最终字段/外键/intent全集/validator算法/experience schema等未冻结，依现源。全架构xref与真实域消费者未全验 |
+| #129 domain27 §7.3/11–13/23 | accepted阅读、root/toc/chapter/recap与source_revision_refs（正文、章卷顺序、标题真实版本）；刷新由系统管理，FRESH/STALE/REBUILDING/FAILED诚实，UI不猜；recap非chapter_summary；默认排除tentative，预览另义。ReadingProjectionRepo/Service/AdoptionWorkflow/WorkspaceChat/ReadingMode/ExportService | §58真实正文/重编号刷新证据、§65导出静态风险、§67实际读取。AU08/B80/B47与ADR0016/0032、原状态字段/具体投影生命周期继续核，不从旧建议对象/旧ADR编号新建第二投影持久源；recap策略、预览交互等未冻结。真实所有刷新源与失败/新鲜度/源版本及页面仍核 |
+| #132 domain34 §2.1–4/7/8/11/12 | 字段三层优先级（结构/半结构/文档），不是巨型录入表；长期/当前/摘要/正文/经验分层，授权和版本约束；UI L1–4不自造schema；最小可信材料、权威与策略/经验分离。Work/Character/Memory/ChapterPlan/ProseBrief/StructurePanel、R05/R08、B54/55/68等原owner | §65/66/67及§44–53，结构化不意味着必须现在新建所有对象；旧additive-first不当未发布兼容约束，具体字段按后获批08/VS00J/F/G等。原§4各字段表、半结构/文档类实际可探索、真实质量/经验消费者尚未逐项核定 |
+
+上述为19文本源的**来源与主要有效职责已路由到具体条款和已有证据**（#14/70/79/86/87/90/91/123/124/127/128见§66–67；本表8份）。其余具体字段、实施与验收义务仍按 §43.3 完整保留。不得把旧研究/草案或无当前消费者作为阻塞当前R08实现的全部前置。
+
+### 68.3 原24枚举的实际生成一致性与无消费者候选
+
+从原47来源逐份核SHA，19文本/24枚举/4 ledger schema。执行现有 `MIX_ENV=test mix codegen.enums --check`，全部后端enum生成精确一致。逐24份原JSON enum值与当前TS生成物z.enum/z.literal值序列逐一相等。不是完整前端codegen运行、不是动态业务状态机验收。通过原Git tracked app/lib与frontend/src的文件内容检索真实symbol及字段/导入名候选（排除generated本身），并查其余schema的JSON引用；区分schema值一致、真实生产者、真实消费者。
+
+| 原inventory | 枚举与实际owner/处置 |
+|---|---|
+| 173/176/178/180/181/190 | 五账分类/状态集合：实际Domain.LedgerEntry含同值机械/裁决分组，实际LedgerRepository/TurnExecutionService/LedgerViewService与generated DTO；§67真实覆盖反例。多个值在业务中以字面量/域规则消费，未引用生成类型不等于无消费者；逐状态合法迁移、duplicate constants的实际唯一性与producer/validator继续 |
+| 175/201 | chapter_mission_status / volume_blueprint_status，真实ChapterMission/Repo、PlanningMissionRepo、ReadingProjectionService、VolumeBlueprint/AdoptionRepository；§60使命授权身份实证、§65/68卷蓝图。AUTHOR_EDITED卷手编明确留位，不因此立刻补页面；现真实使命与卷版本/状态保护分别核 |
+| 182/193/196 | memory_class、retention_tier、source_type 实际Interaction schema/AdoptionRepository；会话日志/记忆分类与现Governed MemoryType不同，ADR0035 canonical迁移后实际历史/recall consumer继续，不新增平行记忆分类账 |
+| 183–186 | memory_scope/source_type/status/type，真实MemoryItem/schema/Management/RecallRepo/WorkArchive/AdoptionRepo；§66 CT28/29及§61方向记忆。work隔离与有效窗、locked独立字段、SUPERSEDED终态、类型来源保护正证；作用域真实绑定未闭合。GLOBAL/SESSION等不能仅因值存在宣称作用已实现 |
+| 187/188/191/198 | mutation_status、narrative_role、provisional_source、structure_status；真实Mutation/AdoptionWorkflow/Character/WorkingAssumption/AssumptionRepo/Chapter/Volume/ReadingProjection；§52/53/58/60/65/67。现protagonist允许多个、无标识诚实；provisional非权威，结构状态非正文质量；原实际生命周期/来源/读写scope继续 |
+| 177/179/192/194/195 | defaultability/inferability/requiredness/scope_dependency/slot_type：当前仍有源JSON/Elixir/TS生成；检索Git tracked app/lib/frontend/src非generated中对应module名和字段/导入名均0候选，其余JSON schema未发现对应ref。旧slot语义/Router已有后续替代。**这五个是具体零消费者核定候选，不是已证明可直接删除**：还需查动态registry/外部driver/生成依赖、历史引入与退出授权，若确实无现消费者且责任属B87触及的旧协议才按原R17/CP2裁决；若无关原存量归其owner，不能据此否定R17原范围签收或擅自清库。当前硬缺失/真实权限和source不因slot旧载体退役而删除 |
+
+注：实际前端生成单值provisional_source使用z.literal而非z.enum。首轮审计脚本按z.enum读取失败，修正识别两种形态后完整24/24值核查通过；前次按Git pathspec检索得到全0属于审计查询错误，已改为读取实际tracked文件内容并保留真实引用候选，不把前次0当产品缺口。当前5旧enum为修正后真实静态候选，非动态可达性结论。R17原卡只清理B87触及旧入口，明确不扩大到无关B78；不新增无消费者清理任务或擅自改源码。
+
+### 68.4 本轮证据、状态与后续
+
+原254来源的机械literal anchor索引（仅对§43–67确切文件名/全路径出现做检索，26/254有字面匹配；大量章节使用简称或inventory_index，因此**严禁用作已审/未审分母**），用作回找原锚点候选；本轮源级语义处置仍本段与§63–67原文，不另建审计真源。证据根 `artifacts/slice-verify/b87-r08-cross-audit-coverage-04-20261127/`：baseline-head.txt SHA256 f74abad7c4d9007856bba29bd628f763c8ea1713f6031c3d20028d0893655a9d；enum-codegen-check.log 49a608b4c6824156d3ca30e37d9bf71ec25a34491deff63a619c314cbbf8e45c；source-anchor-readback.json 739eecef3e4354f931d613b6af031f85194119a1c82a643abf4dbb3fbd777e3e（47源SHA/24enum/254字面锚点与实际检索候选，不是语义验收）。本轮不重复同类运行探针、未跑产品场景/实模/Tauri/全量门禁、不触碰作者数据、不改应用或原测试。不以此处5枚举候选扩大其它独立任务。
+
+**接续裁决：** 当前已到§68，原12架构/22导航/47context源已有来源级责任处置；24枚举生成一致性、5旧slot枚举零静态消费候选，明确卷记忆召回原ADR0028非目标；其余九组173源仍需逐源和已有证据收敛，三个已处置组的细项亦继续，原270任务、实施入口与验证资产的逐项未归属集合仍未闭合。后续按§68.1提高审计收敛效率，优先逐实际合同/consumer与已证或未实施的明确处置；不机械重复同根因实验、不提前签收、不擅自扩大或缩小原§43.3。R08 doing/NOT PASS，历史9/12，CP0/CP1未签，CP2前不实施；R18/19仍待前置。
