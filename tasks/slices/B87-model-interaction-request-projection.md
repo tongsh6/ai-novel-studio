@@ -6979,3 +6979,112 @@ MIX_ENV=test mix run --no-start 实际读取 Gateway.registered_providers、Appl
 证据根 artifacts/slice-verify/b87-r08-cross-audit-coverage-09-20261127/：baseline-head.txt SHA256 e235479d4703739bb4a434f0c18b5c9d49d1775626de11eaadc9c0d4d0866fd2；backend-path-readback.json fac4deebc6129b552c5bcdfafbdaea2e4ff07b6a5721457eeb130094f46d2a94；registry-runtime-readback-v3.json 37b6e84515765f6b2847fa948c19a2c537fa5192f771be03cbb68534f13c8f58；adapter-usage-request-probe.exs 57d8daf8d1484d8b11be6dac8aea63d2c38ddf14ebfd869d04f43d61f8640fcb、.log e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855、adapter-usage-request-results.json 9c16f22ae80e2cc61aac041f3a1353566cca9eb912f1627403c630db243d7bc6；backend-reverse-regression.log 275c88036c3f45b6e6185aa05c2f395523382c31dab60cc85144f2f593bbd2ea。原B87及原任务唯一审计裁决入口，readback非第二状态账。
 
 **接续裁决：** 原90的1–38主要路径处置，剩39–90共52；26反向路径已建立主要责任和引用候选，不宣称64路径全分支已验证；其它反向/provider/RequestIR/存储端口、原19前端/2Rust、原任务具体义务及验证全集仍须按§43.3收敛。下一批直接原39–71 application、72–90 common/domain/persistence/web与反向，优先实际consumer、明确正证/反证/未实现/退役候选/缺证，不重复同根因实验或扩大独立任务实施前置。IR09及只读/重复定义候选登记，未实施。R08 doing/NOT PASS、历史9/12、CP0/CP1未签，CP2前不实施，R18/19待原前置，不提前收口。
+
+## 74. 原后端候选剩余52路径与共用责任反向对账（2026-11-27）
+
+基线 0ae0805677734bf27b7f7dd6d187c0e679c981d3，clean/ahead72。承§73，按原90完整路径字典序复核39–90主要生产/消费/存储责任，回连既有正反证与原合同/任务。原90源SHA与初始413清单一致；原38既有处置保留，本轮52。额外31反向路径与§73的26去重，累计57。该数字是已登记主要责任/引用候选路径，非全部动态消费者全集或147路径全分支验收。原§43.3每条有效义务、真实入口、任务与验证未归属为0方退出，不提前签收。
+
+### 74.1 CT31：角色叙事身份的模型提议值未进入结构化执行合同
+
+原B29 §3及§6.2 Q02/Q03/Q04明确模型提出合法修改值，应用绑定真实角色及当前版本、校验白名单、建立可审阅旧→新候选，作者采纳才更新主档案；允许多主角，不默认修改其他角色。VS00M §6.4及愿景§2.3语义归模型、机械资格归应用。原B29 scoped实模/确定性验收与B47整体fingerprint、事务内CAS正证保留，不以旧done抹去现缺口。
+
+实际 JudgmentDecisionToolContract.schema_for_action("execute") 编译返回仅8字段 action/character_ref/pending_artifact_ref/adopted_content_ref/capability/dialogue_goal/modification_scope/target_segment_ids，closed，无结构化目标narrative_role；JudgmentProtocol.normalized :1140+同样只传character_ref。实际接收 :377 CharacterProfile.bind_judgment 先从judgment.author_input执行 narrative_role_from_text :175–189，成功后核真实观察/当前角色/完整fingerprint及候选展示；PendingArtifactWorkflow.revise_character_profile :424 又从run.goal.text或dialogue_goal调用同helper，:436 build_candidate。先regex、再固定词表，exclusive_protagonist_intent?也为词表（只形成其他角色建议、不自动应用）。现对象身份/版本资格存在真实约束，但模型理解的目标字段值没有独立结构化传递，作者原话被应用再次解释。与§43 world subtype共根因、不同业务对象。
+
+本次mix run --no-start真实CharacterProfile.narrative_role_from_text/1与build_candidate/4，合成当前ENSEMBLE_POV、fixture ref/fingerprint，纯函数，无作者库、模型调用、实际Judgment→PWF或采纳。
+
+| 独立输入 | 实际解析与候选 | 裁决 |
+|---|---|---|
+| 把审计角色改为主角 | PROTAGONIST，old→new | 正控制 |
+| 把审计角色改为反派 | ANTAGONIST，old→new | 正控制 |
+| 不要把审计角色改为主角，让他承担对立面的功能 | PROTAGONIST，old→new | 确证纯候选与明确禁止改为主角相反；不必假定“对立面”必为某枚举即可判错 |
+| 审计角色应当成为阻挠主线目标的对立人物 | nil，invalid_character_role | 真实自然改述无词面命中；ANTAGONIST为本探针预注册意图，真实模型可能需澄清，不证明作者意图永远唯一或完整链必拒 |
+
+保留B29/B47身份、no-op、版本及零默认多角色写入正证；后两仅证明现合同及实际helper/候选反例，未动态执行完整bind_judgment→PWF→持久候选，更无真实作者采纳或canon写入。归B29原字段修订与R08结构化语义责任，CP2共同收敛目标值/对象/原话/权限/基线，不增角色实体、不加正则/否定词/同义词、不扩大其他字段/多角色批量修订。真实模型改述/否定/讨论/澄清、实际候选/采纳分轨验证按原任务。
+
+### 74.2 原39–71 Application逐路径主要责任
+
+索引沿§73同一完整路径排序。以下为 apps/novel_application/lib/novel_application/，具体分支/字段及动态证据仍按§43.3。已证反例只回连，不重复同根因实验。
+
+| 序号/文件 | 实际入口、原权威与owner | 已证/未核 |
+|---|---|---|
+| 39 approval_audit.ex | enrich由ActionIdempotencyService:389/Admission:387消费，project_receipt:39→TraceReplayService:59；quality32/B58/VS04 | §61/70/71真实receipt与effect分层；固定HIGH及target_ref fallback action_id仅静态，按实际批准依据核，未来动态risk归B89 |
+| 40 assumption_service.ex | list/confirm/discard→AssumptionRepo/DTO，Channel:698/1781/1784；VS00G I-G7/AU14 | §60真实转正/否决、跨work正证；真实scope、回执、寿命、材料消费继续，不另建假定实体 |
+| 41 author_action_admission.ex | prepare:76/admit:108 receipt+snapshot事务，admit_handoff:163与:421子decision同写；VS00L§16.14/B71 | §61真实13项正证；普通采纳/面板绕此边界不等于该事务失败；全部动作、恢复、source仍核 |
+| 42 author_action_confirmation.ex | build_plan:73真实source作者原话→ToolConfirmationRun；:83合成origin；Channel/Service；B71/B01/ADR0024 | §61合法非采纳确认、§72持久origin反证；保留正确事务，不以合成frame当真实 |
+| 43 author_action_decision.ex | build:20/decision_trace:152；Admission:421真实确认/拒绝→child TurnResult/DecisionTrace；VS00L§16.14 | §61真实同事务正证，确认决定不冒充工具已执行；其余出口与回放待核 |
+| 44 authoring_transcript.ex | new:53/append_assistant:109/scope:145/author_turn:166/observation:256/validation:276/provider:301/compaction:352；ADR0035/B81 | §44–48/50/55/66真实来源/跨轮证据，全部实际顺序、压缩与持久失败继续，不建第二历史 |
+| 45 aux_task_builder.ex | chapter_summary/fact_inventory/ledger_reconcile/result_narration由Maintenance/盘点/审读/TES消费；VS00C/B27/B67 | §44–47/51/59/67；正确fragment不冒充整章，实际source/version/ref及覆盖仍核 |
+| 46 available_action_builder.ex | build:12/candidate_actions:27/creative_candidate?及artifact_actions:92+按adoptable_units；ADR0024/B46/AU02/05 | §52/56/57/61身份与receipt；历史kind不明拒绝方向操作正证，全部action/trace实际资格继续 |
+| 47 candidate_adoption_effect.ex | merge_payload:32→TurnResultBuilder:382→WorkspaceChat:2966真实展示；VS04/B28/B70 | 非无消费验收模块；echo非写入，revision未知保留，nil/continuation等实际展示与AdoptionWorkflow效果同源继续，不新效果账 |
+| 48 chapter_mission_service.ex | derive:56/derive_from_exchange:234由ProseDraftingWithQuality/PlotOutlineWithContext调用；WR01b/c/WR02/VS00E | §44/49/60/65实际坐标/授权/旧身份；合法模型任务与作者版分责，全部basis、写入与消费待核 |
+| 49 chapter_revision_scope.ex | revalidate_payload:30+真实base/segments/hash、validate_judgment_scope:133+；JudgmentProtocol/PWF/AdoptionWorkflow；B28/B47/VS00M§6.2 | §43 N4/§47/52/53/58/61局部保护与整章合并反例，真实范围不由读取覆盖扩大 |
+| 50 chapter_summary_generator.ex | generate:25–48，summary_request:57 Operation.text_operation→Execution.complete→parse_sections；Maintenance/B67/VS00C | §44–46/51/67 fragment/coverage/revision与四栏；独立operation非finite，真实失败/原字节/版本与ledger继续 |
+| 51 character_profile.ex | bind_judgment:146/observed_target→AdoptionRepository/validate_presentation，build_candidate:208；PWF/WorkArchiveService；B29/B47/AU09 | §74.1 CT31；保留实际identity/fingerprint/单字段/不默认改其它角色，模型目标值合同未闭合 |
+| 52 dialogue_gateway.ex | persist_turn_trace:18/trace_to_attrs:78/handle_action:115+方向、采纳与非采纳；ADR0013/24/27/B59/B71 | §57/61 CA09/10与trace缺失，ordinary与strict受理分层；真实effect/trace/receipt原子闭合待核 |
+| 53 dialogue_planning_service.ex | plan_agent_run:90/run_spec_for_profile:160/judgment_scope:1708/planner dispatch:2064–2309；ADR0035/UA01/VS00M/B26/27 | §44–49/54/55/62/63/72/73 origin/scope/plan目标及普通判断，完整实际consumer继续 |
+| 54 fact_inventory_request.ex | build_material_text:17/build:49→FactInventoryService:138；真实材料/允许提案/Operation；VS00G/B27/B67 | §43–45材料身份/截断/类型/允许集；供给非使用，真实材料与候选继续 |
+| 55 fact_inventory_service.ex | inventory_with_meta:127→request/consume/parse_proposal:337/artifact_sets:356；FactInventory flow；VS00G/AU14 | §43/45/53/59/60/67真实允许集/重复ID/假定/receipt；原VS00G已回写，五seed及触发继续 |
+| 56 judgment_decision_tool_contract.ex | tool:16/validate_execute_target_fields:38/schema_for_action:67 closed分支；JudgmentToolContract/Protocol；VS00M§6.4 | §48/51/74.1目标字段/目标值未表达；保留互斥机械保护，全部实际execute效果/接收继续 |
+| 57 judgment_protocol.ex | request_judgment/continuation:37/40→NativeToolExchange、validate_response:377/normalized:1140；DPS；ADR0025/VS00M/UA01 | §44–51/55/63/74.1 单调用/native/source正反证；二次语义、F2、跨轮及后续使用继续 |
+| 58 judgment_tool_contract.ex | tools:28/40/legal_combination/narrative_location/validate:241整组；JudgmentProtocol/Plan tool；VS00M§6.3/4/B26 | §50/51/55/74.1既有整组门保留，raw malformed/嵌套字段和真实业务来源继续 |
+| 59 ledger_reconciliation_service.ex | scan:39 entries/summaries/roster→机械rule；materialize_from_scan:150；VS00F/G/AU13/B67 | §59零provider/处置半提交、§67 CT30；缺证非无finding，真实各rule/覆盖/处置继续 |
+| 60 pending_artifact_workflow.ex | execution_tool:118/validate:151/run:189/current session:222；结构/角色/章/候选分派、:424词面；VS00M/VS04/B28/29/30 | §43/47/52/53/58/60/61/74.1实际授权/材料/编辑/原稿保真；同入口不同业务资格 |
+| 61 planner.ex | narrate_tool_result:31由TES:3034调用，provider_failure_fallback_message:179由Server:1844调用；独立Operation；VS00L/B27/R06 | §51叙述/trim/fallback局部证；fallback_candidates:232固定三方向，现役lib显式引用只见DPS注释，列待核退役候选，查alias/dynamic/test/history，不删整个模块 |
+| 62 prose_quality_service.ex | evaluate:37与policy/normalize/decorate；writer/evaluator；VS00E/ADR0020/R18 | §51 source/quote/位置、§52选择，独立评审非权威，真实候选/文学盲评待 |
+| 63 prose_revision_service.ex | prepare_revision:69/plan_revision:85/execute_revision:121/158/run_revision_pipeline:190+ AuthorizedToolExecutor:220；B28/VS00E | §52/53/55/61/62真实source/授权/统一执行及原稿保真继续，不另造修订runtime |
+| 64 provider_activity_projector.ex | require_round_owner:20/with_stage_sink:39/provider_run_context:445；各role/maintenance/Budget:168；B71/B91/ADR0036 | §50/54/56/61/62实际round/admission正证与流接管/取消/恢复余项，不能以显示计数估预算 |
+| 65 task_runner.ex | start:18/resume:34/track:69/checkpoint:89，真实Channel导出；ADR0021/04a/B52 | §69真实长期跨单元占位明确未实施、归独立长跑非R08前置；export失败/状态待 |
+| 66 trace_replay_service.ex | fetch_turn_report:35 scoped→ReplayService/ApprovalAudit、trace_summary:151+ history/mission；ADR0017/VS06/B59 | §57–59/62/63假complete/缺项/脱敏，真实全部引用与作者面继续，不补调模型 |
+| 67 transcript_compaction_summary.ex | coverage_key:25/prepare:41/pending_plan:113/validate_history:194；Maintenance/Checkpoint/ContextPressure/ProviderRunLog；ADR0035/B81/R03 | §47/48/51/66实际纯讨论与持久资格，完整请求、取消/续行/历史覆盖待 |
+| 68 turn_execution_service.ex | execute:100、req:664+、target identity:971、执行:2750/54、narration:3034；ADR0004/5/12/VS00C/B43 | §43–49/53/54/58/62/67/73材料/坐标/计数/权限共同owner，不为每工具建第二任务链 |
+| 69 turn_interaction_service.ex | receive_input:41/record_steer:64/result_attrs:88/persist_result:108/input_ref:239+；Server/Admission→InteractionLifecycle；ADR0027/B71/B81 | §55/59/61/62真实input/result事务及identity反例；必须消费实际persisted，旧goal不替代原话 |
+| 70 turn_result_builder.ex | build:25/build_artifact_sets:102/unit_pending_entry:360+/CandidateAdoptionEffect:382/AvailableActionBuilder；ADR0015/24/VS05 | §43/52/53/55/56/59/61实际单位/动作/状态/trace各自权威，全部字段与UI消费继续 |
+| 71 work_session_service.ex | show:61/transcript_page:116/restore_channel_turn_results:156/pending_artifact_available?:194/activate:254/archive:269；Channel/Controller/PWF/AdoptionWorkflow | §56–61/66/72，B46合法work inbox vs历史只读；实际迟到/分页/目标/恢复/全部scope继续 |
+
+### 74.3 原72–90 Common/Domain/Persistence/Web
+
+| 序号/文件 | 真实入口及现权威 | 已证/未核 |
+|---|---|---|
+| 72 common/contracts/authoring_task.ex | kinds/effects/scope:137+、author_source_ref:161/material_refs:172/to_request_map:205/from_map:219；Builder/Semantics/各role；B27/VS00M | §43–49/51/66/67/74.1 author/goal/材料/输出语义；结构不证来源存在，实际各task资格待 |
+| 73 common/contracts/tool_output_contract.ex | creative_output_schema:32/shape:137/segment mapping:161/companion:203/unique:243/self_report refs:287；Real/CreativeToolAdapter；VS02A/VS00M§6.3 | §43/51/53/73基数/伴生/接收反例，保留已有unique及segment保护；真实业务单位与refs授信继续 |
+| 74 common/request_ir/compaction.ex | validate/project:31/42/require_selection:75/discussion_sources:107/exchange_eligible:247/evidence:290；三投影/Checkpoint/Summary；ADR0035/VS00L | §47/48/51/66及原R03 G6，单canonical/旧交换与纯讨论来源，恢复/覆盖继续 |
+| 75 common/request_ir/operation.ex | text_operation:39/prepare:80+；独立摘要/叙述/盘点/压缩与run各专业调用；VS00L/ADR0035 | §44–51/66/69，原R02现owner，独立作业不伪run；跨角色更新及actual refs待 |
+| 76 common/request_ir/projection/anthropic_messages.ex | project:15/system_blocks/parse_arguments:58/prepare_block；Anthropic.execute真实消费；VS00L/B71 | §50/69/73，保留不能表示坏原参数不得换空对象、system/顺序；官方凭据/实际输出仍核 |
+| 77 common/request_ir/tools.ex | select:20/name:35/specs:41/choice:45/active:59；Gateway/Projection/NativeToolExchange/adapter；VS00L/I | §50/69/73真实允许集/稳定前缀与choice分责，每角色发送接收继续 |
+| 78 domain/agent_next_step_decision.ex | new:78/validate:88/author_safe_summary:103；profile/Server/Orchestrator；UA01/B91/ADR0023 | §48/49/54/63目标/字段/完成资格，结构合法不授执行权 |
+| 79 domain/tentative_artifact_set.ex | tentative:82/revision:87/adoptable_units:111–143；ArtifactAssembler/ResultBuilder/AvailableActionBuilder/AdoptionWorkflow；VS02A/VS04/AU09/14 | §43/52/53/59/61实际单位/subtype/整章；保留独立seed/合法整体纲，所有消费者继续 |
+| 80 persistence/adoption_repository.ex | persist:53/direction_mutation_exists?:505/character_profile_context:1622/角色修订:1664/renumber:1888/canon_snapshot:2290；ADR0010/19/32/B47/B29/30 | §53/58/61/67/72真实效果/版本/事务间隙，CAS不代外层receipt/behavior，真实各类型与读取继续 |
+| 81 persistence/agent_run_log.ex | transaction:70/commit_snapshot:106先validate+consume operation、upsert/append/events/checkpoint同事务；round:204/durable/bounded；UA01/B81/B91 | §61/62/69/72运行、receipt/trace/origin及预算；真实恢复/event/跨scope继续 |
+| 82 persistence/authoring_session_log.ex | append_run:92真实run/header/message/prefix/追加；fetch_run_segment:123/fetch_session:140同快照；ADR0035/B81 | §44–48/62/66/69历史正证与当前材料/跨轮义务；唯一会话源，坏段/并发/压缩继续 |
+| 83 persistence/interaction_lifecycle.ex | call(:receive/:result/:status):38/42/74、trace_metadata:136/identity:301；TurnInteractionService/Admission；ADR0027/VS00L§16.8 | §59真实panel result碰撞、§61/62 trace/result事务；统一现事务与提前写出分责 |
+| 84 persistence/ledger_repository.ex | list/upsert:23/61/accepted_summaries_by_seq:196/chapter_index:236；Maintenance/Reconcile/View；VS00F/B67 | §59/67 CT30覆盖，保留CAS/幂等，当前摘要身份/其它账继续 |
+| 85 persistence/provider_run_log.ex | record_execution:24/admit_execution:36/admit_operation:47/operation_source_keys:76/consume_outputs:104/budget:142/146；ActivityProjector/Budget/Maintenance/Server | §50/61/62/66/69/73物理计数/终态/unknown，真实grant/覆盖/取消/usage持久与回放继续 |
+| 86 persistence/work_archive_repo.ex | profile:30/characters:57/creative_facts:128/stats:144；WorkspaceContext/ArchiveService实际memory/validity；06/VS00C/AU09/B64 | §44–47/60/63/66实际材料和scope反例，work隔离/窗正证，全部领域/版本/页面继续 |
+| 87 persistence/workspace_context.ex | context_fetcher_with_query:40/trace_persister:92/interaction_recorder:108/chapter readers:267/283/299等；DPS/TES/flow；ADR0035/VS00C | §44–47/58/62/66/67材料/early trace/result事务；旧reader实际消费者、失败诚实继续 |
+| 88 telemetry/log_context.ex | with_provider_call/restore/snapshot/private IR refs；Gateway/LogEmit/LLMLog；ADR0034/B84 | §69原38正证，日志与业务trace分责，所有异常跨进程/读端安全继续 |
+| 89 web/channels/workspace_channel.ex | join/restore:119/handle_in:221+/panel:1434–1779/confirm:1943/1963/finish:2283/broadcast:2870；SU02/AU02–10/ADR0024/B71 | §57–61真实scope/panel/receipt/旧授权/迟到，现正确跨work拒绝分证，不以缓存授持久权限；全事件/重连/前端继续 |
+| 90 web/controllers/work_sessions_controller.ex | show:82→WorkSessionService.show/transcript:120 scoped分页；实际router API；SU02/AU03/B81 | §56–58/60/71/本轮入口，HTTP/WS/历史/inbox分责；实际各失败/游标/序列化/UI未全动态核 |
+
+### 74.4 31额外反向路径主要职责与剩余
+
+31完整路径、原SHA、public defs及短名引用候选见readback（短名可能同名、非精确完整call graph）；与§73的26去重。部分已经前文详细核过，不重复计算为新增缺陷或宣称全动态调用均验。
+
+| 反向路径组 | 主要真实作用、原责任及证据 |
+|---|---|
+| action_idempotency_service / action_validator / author_action_input / author_action_receipt_repo / author_question_repo | lookup/record/digest、实际source/action/behavior/目标与事务；Admission/InteractionLifecycle/Channel/Server，§52/56/59–61、B71/ADR0027/24；ordinary/strict真实回执与版本继续，不以同key判语义相同 |
+| agent_run_budget / agent_run_persistence / agent_run_service / agent_run_state / provider_fact_projection | 实际预算/round/启动恢复/snapshot/project、ProviderRunLog/AgentRunLog/Server/Channel；§54/56/61/62/72/73、B91/B01/B71，实际准入/持久恢复/late event/live权限继续 |
+| authoring_checkpoint / authoring_session_history / authoring_operation | encode/restore/compose/strip/Operation，AuthoringSessionLog/RequestIR；§44–48/51/62/66、B81/R03/ADR0035，实际坏段/coverage/来源继续 |
+| authoring_task_builder / authoring_task_policy / authoring_semantics / tool_argument_schema | task组装/允许操作/role规则/参数验证；DPS/各role；§43–51/54/66/73/74.1、B27/VS00M，保留共同owner，不建第二validator/词表 |
+| request_ir / projection / chat_completions / responses_api / evidence_usage | canonical/三wire/used refs；Gateway/adapter/专业flow；§44–51/69/73、ADR0033/35/VS00L/M，实际raw/terminal/usage/coverage/used继续 |
+| execution_orchestrator / gate_order / exploration_policy / exploration_service | 现12门/原批准13、actual scope/authority/policy、只读查询资格；§44–47/54/61/63/66/70、B43/B39/UA01，实际全部入口与负例继续 |
+| step_trace_persistence / trace_writer / replay_service / trace_repository / work_session_repo | early trace vs结果事务、真实存储/回放/历史待办；§53/55/57–63/66/72、B59/B46/B71/B81，保留正常正证，dangling/假complete/迟到/重复及各字段继续 |
+
+上表5+5+3+4+5+4+5=31。57非反向全量分母；Provider Result/Usage/RuntimeConfig/ResponsesWire/CancellationToken、RequestIR.Scope/Observation/Codec、ArtifactAssembler/Memory/Reading/StateTrace等已有前文部分实证但未统一纳入两批索引，须继续实际路径对账。无消费者候选仅明确符号（§73旧Domain.ToolResult、本轮Planner.fallback_candidates），查alias/dynamic/test/history及R17/B45边界，未经证实不删。CT31归原B29/R08，不新立重复任务。
+
+### 74.5 验证、证据及接续
+
+独立regression-db原11测试文件：persistence authoring_session_log/interaction_lifecycle/provider_run_log 49/0；application approval_audit/authoring_transcript/b29_character_profile/candidate_adoption_effect/chapter_revision_scope/judgment_tool_contract/trace_replay_service/work_session_service 111/0，**160 tests, 0 failures**（seed596484）。CT31实际helper/纯候选及编译contract字段，未运行下游持久/采纳、外部模型、真实Tauri或全量门禁；无作者数据，不改应用/原测试/expected。B29原关键词映射测试通过不代语义独立判据。
+
+证据根 artifacts/slice-verify/b87-r08-cross-audit-coverage-10-20261127/：baseline-head.txt SHA256 b6f5141da37dc3a752f070f9658b9dc0dd34779a65a54394367e51ca1e0f257a；role-value-binding-readback.json 3c73608f73113afac88c3a2487c56f8045cf983a9386b5ed16651277824caa11、.log e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855；backend-reverse-regression.log 38aa1d41f2162cbe1b06d96c2d9b1f0bf2ea456d92d07fcec0ecfa8203276527；backend-path-readback.json b1a99334fa66958aea5a1aa70ab53f0752b3e8829c0a68fb29b71af6f10315eb（52原路径、31反向、原SHA/public defs/静态引用、前批索引hash、原剩余路径为空，非语义裁决全集）。实际探针命令保留在本轮执行记录，fixture纯值与结果原样保留。原B87/原任务为唯一裁决入口。
+
+**接续裁决：** 原90 backend主要路径逐项责任处置90/90（§73 1–38、§74 39–90），累计57反向主要责任/引用索引（非反向全集）。下一批直接原19 frontend/2 Rust逐路径确认现役生产/消费/状态/权限，补真正其它反向入口，继续原270任务、235 manifest、461 test definitions/188 fixtures/269 drivers的实际义务与证据身份。原254来源级不代每有效条款；未归属尚非0，未确定完整义务分母，不报CP0/CP1百分比、不提前收口。CT31与world subtype共根因归原B29/R08，不为个例新增规则；R08 doing/NOT PASS、历史9/12、CP0/CP1未签、CP2前不实施，R18/19待原前置。
