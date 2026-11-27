@@ -6449,3 +6449,65 @@ B64 原任务 §1.1–1.4/§2/4.1：明确目标章优先最大已采纳章，�
 证据根 `artifacts/slice-verify/b87-r08-cross-audit-context-01-20261127/`：baseline-head.txt SHA256 4bcab0fd9eaa4d68188b815890cb9b69355710c0f3a215425115d2d7f01afbf3；memory-scope-probe.exs 17954f6c6650a09b79851f20bdbd0fa902b7e6b0920f4fda889849182e91239b、.log aceb46eac126cf3de6bba1635ed87c2ecc6a56df0cb7520f1c235250f4b8235c、isolated-db/memory-scope-results.json 563a2a712492c26ca50bf5df085966d76362a3bad9026b8e1de6f220ba5509da、memory-scope-db-readback.json 5a0bfa40e7faf42e0f6be99fb0616f4142a01505e4944eb84b0d279e7477db0d、isolated-db/memory-scope-01-snapshot.sqlite3 e8be84f04cb2aeb0fefb7f2f8f7e1bcd37e26e80f438782cd29d8f92321db676；memory-context-regression.log a1b5bf7684ce20c976b93a4772f10835d526dac60172f22c4d35f7025b99407a。
 
 **接续裁决：** CT28实际作用范围未绑定/未参与普通召回与明确章创作事实资格，保留work隔离、真实有效窗和锁定/终态正证；CT29真实窗口变化同版本，后续授信影响未动态证实；记忆审计端口静态候选。已按06/VS00B/C/domain26/ADR0035有效责任回连CT01–27等已有证据，非整文件/全域签收。下一批继续其余context_and_sources的实际领域/ledger/maintenance/现役schema/ADR与已有证据逐条，随后其它具体response/execution源，核任务owner、真实消费者及验证全集。不得以同一根因反复扩探针或把其它原owner的全功能实施变成R08前置，严格§43.3原退出条件；R08 doing/NOT PASS、历史9/12、CP0/CP1未签、CP2前不实施。
+
+## 67. 连续性派生证据资格与五账/维护契约交叉审查（2026-11-27）
+
+基线 `08953dcbff52356fd2a1c18c68d531a684aa1466`，clean/ahead65。继续 §43.3 / §66 原完整审计。以 ADR-0026、VS-00F §2–5、VS-00G §2–5、domain21 §18/24、domain22 §22/25、domain25 §6–10/14/24、B67 CP0–3 原独立判据为依据：**当前有效正文、派生摘要的真实版本/覆盖、账面断言、作者裁决和实际使用资格不能互相冒充**。保留已有 B67 单调进度、CAS、合法完整事实重算、自动维护失败不回滚已采纳正文的正证；不重建账面、摘要或维护框架。
+
+### 67.1 CT30 / B67：真实重算把片段或缺席摘要当成完整否定证据
+
+独立隔离 SQLite、实际迁移。四个独立作品各有角色林烬、真实卷、章3/章10、accepted draft、由 ChapterSummaryRepo 正常 TENTATIVE→ACCEPTED 建立的摘要、真实 LedgerRepository.upsert 的 arc 条目（last_seen_seq=10、source_refs 指向真实章3与旧章10摘要）。变体以已获批的 supersede 状态变更和新 accepted draft/summary 构造当前事实；未执行真实作者采纳入口/外部模型。通过现生产 `NovelApplication.recompute_ledgers_after_structure_change/1`→`LedgerMaintenance.recompute_work/2`→真实 `LedgerRepository.accepted_summaries_by_seq/1`、chapter_index、upsert/CAS 重算，连续两次读取结果：
+
+| 隔离组 | 当前真实章10正文 / 当前摘要 | 账面最近出场 / revision | 裁决 |
+|---|---|---|---|
+| complete_positive | 角色仍出现 / 完整章摘要含角色 | 10→10 / 1→1 | 正确 |
+| fragment_missing_character | 角色仍出现 / fragment仅含谢无衡离开港口 | 10→3 / 1→2 | 反证：部分覆盖不能证明角色已不出现 |
+| summary_missing | 角色仍出现 / 旧摘要已 superseded、当前无摘要 | 10→3 / 1→2 | 反证：未取得当前材料不等于否定；current_seq 同时降为3 |
+| complete_negative | 当前正文已删除角色 / 完整章摘要仅另一角色 | 10→3 / 1→2 | 正确 |
+
+四组 result 均 ok，arc 状态均 ON_TRACK；第二次重算无进一步版本增长（幂等正证，不能代替结果正确性）。没有实际生成 STALLED finding、作者/模型依据错误账面改稿或真实结构重编号页面，所述漂移与后续创作仅为影响推演。独立 WAL-aware backup→immutable SQLite 回读证实每组正式正文、旧/新摘要状态与 coverage/revision_base、最终 accepted ledger row / source_refs / revision 一致，两个负例真实持久错误派生值；不是依赖假 repo 或人工拼接结果。B67 原 CP0/1 的旧章处理倒退、删除贡献及空全集保护已有正证不重开，新增反证明确区分 **不完整事实集** 与完整有效事实重算。
+
+实际根因：
+- `LedgerRepository.accepted_summaries_by_seq/1 :193–212` 只按 work/accepted、章seq连接，返回 {seq,summary_text}，丢弃摘要id、revision_base、material_scope、章ref；没有当前已采纳正文版本/覆盖的资格证明。相比现 `ChapterSummaryRepo.current_material/2` 已返回真实摘要ref、chapter_ref、content_source_ref、revision_base、material_scope。后续在既有 owner 收敛真实材料读取，不能再造一套摘要事实表。
+- `LedgerMaintenance.recompute_arc_entries/4 :301–341` 将输入集合当作重算当前出场全集，`entry_occurrences/2 :359–363` 用摘要人物栏/回退文本命中，`persist_recomputed_arc/5` 更新权威进度；`recompute_work_with_summaries/3 :631–642` 用摘要最大seq作为current_seq。已有空列表跳过正证，但“存在一些摘要”不证明目标章全部覆盖；完整摘要仍是压缩材料，不能机械宣称所有否定结论已证明。当前 fixture 的完整负控制正文与摘要明确一致，非文学语义普遍证明。
+- `LedgerReconciliationService.scan/2 :41+` 同端口供genre、design debt；:234+ 以摘要列表长度作为已写章数。冲突重算 :511–572 同样读取 {seq,text}；本轮未动态证明这些其它规则产生错误，明确受影响消费者/待核判据，不把弧光反例复制为每条规则的已证缺陷。
+- `NovelApplication.run_ledger_maintenance_after_summary/2 :227+` 串行摘要→账面，但只传 summary_text、prose_text、input.revision_base，未带 persisted summary.id 与 material_scope（§44–46已有证据）；`ChapterSummaryMaintenance.do_run/5 :62–85` 先supersede旧摘要再独立insert/accept。实际失败/晚到竞争、当前摘要失效、完整章材料恢复仍属 B67/B44/VS00C 与原 trace owner，不能将本轮持久化夹具称为完整作者采纳/故障链。章摘要失败不回滚原作者正式正文，但不得假装完整覆盖或静默更新错误账面。
+- 采纳七态/CAS 保护解决提交竞争，不能替代源资格：两组反例均被真实持久化为 ACCEPTED revision2。先在 CP2 按原B67核合法当前证据和缺证/冲突的处理（历史可回查、明确当前未知、需要补全或重算），不简单禁止合法 fragment、丢弃历史来源、提高停滞阈值或硬编码人物姓名。B67 原 blocked 与 VS00F-TRACE 的依赖仍保留；不借本轮新建独立维护任务或将其所有长期实施义务变成R08前置。
+
+### 67.2 原五账、事实完备及领域约束逐项对账
+
+本批读取 #70 ADR-0026、#90 VS-00F 主要冻结条款、#91 VS-00G §2.3/3/4/5、#123 domain21 §18/24、#124 domain22 §22/25、#127 domain25 §6–10/14/24 的实际内容；以下为限定条款对账，未签全文件：
+
+| 来源锚点 | 有效义务 / 现 owner | 已证与未核 |
+|---|---|---|
+| ADR0026 决策/6不变量、VS00F §2/5 I-L1 | 一种 LedgerEntry 信封五种payload；账面非事实本体；source_refs真实存在或真实缺位查询，revision真实，采纳态与分账状态正交 | LedgerEntry/Repository、ChapterSummaryRepo、LedgerReconciliationService。§59真实审读/处置、§67.1真实覆盖反例；非空ref只是结构资格，不证明真实出处。原维护来源/读版本与缺位R2/R5–11逐条继续，不引入第六账 |
+| VS00F §2.2/3 弧光/冲突 | 机械ON_TRACK/STALLED与ACTIVE/DORMANT不等于作者裁决DRIFTED/RESUMED等；处理顺序≠当前贡献 | LedgerMaintenance/B67现正反例；完整/片段/缺席反例CT30，冲突消费静态，真实多源/作者裁决保护/重编号和并发仍核 |
+| VS00F §2.4 信息账 | planned_reveal由该伏笔自身给出，无则不发明；机械计划释放与真实文学信息释放不同；reader_knows等留位无判定源不编造 | VS00F-information-ledger、LedgerMaintenance.reveal_plan_info/record_future_ref_leaks、AdoptionRepository。§43/45/53部分来源/候选证据；原回收模型提议/作者采纳、变更/重编号/失效、预期条件shape的实际消费者待核 |
+| VS00F §2.5–6 情绪/承诺 | intended/realized记录区别文学质量判定；genre与显式承诺来源，作者才裁决异常/放弃 | LedgerEntry/LedgerMaintenance/对账规则，原M2/M3历史证据有限；§51质量门独立与§67.1覆盖影响。**不**将情绪曲线账作为文学评分模型，不把章摘要省略或计划目标当已实现情绪，真实字段/来源/规则及使用仍核 |
+| VS00F §2.7/3.1–2 I-L2 | 增量维护可LOW风险系统采纳、TENTATIVE→ACCEPTED真实效果/StateTrace；全量对账只读权威、tentative报告，真实失败诚实 | LedgerRepository现CAS/两步事务，§59实际零provider机械审读、PA04半提交、§67.1当前错误依据；B67 CP2及VS00F-TRACE未关闭，保留原定期LongRunTask的条件触发与当前合法bounded，不能将所有机械记账强制人工或另造审批 |
+| VS00F §3.3/§6.2 I-L4 | 四处置；revise_design/prose复用候选修订；accept_drift作者裁决；dismiss只供后续经验政策，不直接改阈值；逐项即时质量与周期对账不同 | LedgerAdjudicationService/AdoptionWorkflow/FactInventory/B68。§59–61真实action/receipt/失败；原VS00F/G处置规则保留，剩全部四处置、来源资格、真实Experience和re-gate待核 |
+| VS00F §4 I-L3 | 维护、探索、writer/规划、脉络面板同一账源；缺席不得伪造，按真实坐标和最小Base/观察 | persistence_ledger_reader/list_all、LedgerViewService、archive_read(ledgers)、writer/plot flow、StructurePanel。§44–47/58/59/62，§67.1同源并不等于正确覆盖；B39/VS00L/M替代固定携带习惯，剩真实模型观察使用、面板读失败/跨章与覆盖验证 |
+| VS00G §2.3/3.4 I-G2/3/7 | 工作假定非新实体、暂用非canon，标注与依据、作者就地转正/否决、寿命；required/recommended放行分级 | AssumptionRepo/WorkArchive/FactInventory/StructurePanel；§43/45/59/60正反证，works级假定、记忆类暂用及寿命的原余项未全核；不新增第三套状态或假定表 |
+| VS00G §3.1–2 I-G1/4 | manifest/absence机械；真实缺位查询与不存在/不可用分开；R2/R5–8规则确定、阈值按政策；骨架缺位与提前收官不重复 | FactManifest/AbsenceDirective与LedgerReconciliationService原实际调用；§44–47/54/59/63/67，真实所有规则及缺位coverage/阈值、R5–8与后续R9–11继续，不能从无摘要推断无已写章 |
+| VS00G §3.3/4 I-G5/6 | 同一盘点run三个触发A/B/C，既有seed/逐项采纳、骨架回写、可探索与标注；一个tentative提案集而非直接canon | FactInventory/Proposal/ArtifactAssembler/AdoptionWorkflow；§43/45/53/59/60已证类型/来源/触发/回执；A真实finding先裁决再运行正证保留、C合法重绑与关闭须分证；剩全部实际提案/假定物化和真实页面 |
+| domain21 §18/24 | 四组对象、work根、稳定ref关系、连续性与风格分离、anchor及accepted阅读；对象模型不等于表 | Work/Volume/Chapter/Scene/Draft/Character、Memory/ReadingProjection。§44–47/52/53/58/65/67；domain21完整字段/资产/关系消费仍逐条；旧ADR编号以现ADR0028等为准，不恢复早期对象命名 |
+| domain22 §22/25 | snapshot非主档、event非summary、伏笔非备注、worldrule非全文、chapter_summary独立，真实来源/作者/版本、维护和检索/一致性 | §43/44–47/53/59/66/67。B54时间/状态对象触发deferred，E31/E32现memory同伴账，不能据旧硬骨要求立即建timeline_event；章摘要、角色/规则真实承载和reader_recap独立，缺失/失效/后续消费具体条款继续 |
+| domain25 §6–10/14/24 | 维护后处理、触发与显式intent并存、真实源/目标/版本、tentative与LOW例外、validator职责、scene→chapter聚合/失败/冲突诚实，不改source | ChapterSummaryMaintenance/LedgerMaintenance/AdoptionRepo，§44–46/51/53/59/67.1。原hook家族的全部未来具体实现不从目录自动授权，B44/B67/B56/VS00F/G原owner；剩真实触发/并发/validator/聚合/自动采纳与审批trace |
+
+#91 VS00G §2.1/2.2/2.4、§6–10 与 domain21/22/25 全文其他具体对象/字段/生命周期，以及原 context_and_sources 其余有效条款仍待核，不能以此限定矩阵签CP0/1。B67 原第5–6节CP0/1及CP2部分记录、ADR0026 enforcement_gaps（B13b已裁决，定期durable触发/dismiss Experience deferred）保留。
+
+### 67.3 现役 Ledger Schema 和实际读投影
+
+读取原 #202–205 四份具体 schema：
+- ledger_entry（entry_id/work_ref/subject_ref/ledger/status/payload/source_refs等）closed schema；真实persistence to_map为 id/work_id/adoption_status/revision 等领域/存储投影，需依实际 consumer区分合法映射，不能把物理名不同当缺陷。schema只要求非空字符串ref、domain/持久实际可追溯资格仍由I-L1约束，§67.1证实实际非空真实历史ref不代表当前事实。
+- ledger_information_payload 当前fact/两类预期/章序与leaked_at_seq，planned_reveal.kind及seq的描述要求 chapter/volume必填、whole_book无seq，但该schema本身未用条件结构强制；仅静态合同与形状差异，实际提案validator/写端/消费尚未核定，不能声称非法值已落库。reader_knows/character_knowledge刻意留空非当前实现遗漏。
+- ledger_thread_entry/ledger_threads 是五组只读DTO非权威信封，合法空账五空数组，失败不伪造。实际LedgerViewService.threads/list_all/thread_entry 与 frontend ledgerThreadsWire.parseLedgerThreads/Generated LedgerThreadsSchema 已核主要接线，parse失败抛错正证，返回原payload的额外字段容忍、wire生成是否closed及真实UI failure/empty区分仍核，不凭源码静态分支代签页面。
+- 原 #173/176/179/180/181/190 五账状态/分类枚举值与 NovelDomain.LedgerEntry 当前列出的集合一致（arc/conflict/information/emotion_curve/promise及五状态族），不等同状态转换/真实事实资格通过；#187/188/191 mutation_status/narrative_role/provisional_source枚举原值已读取，须分别与真实写入/假定生命周期逐条核，不计为全量schema验收。其余context枚举继续。
+
+### 67.4 证据与接续
+
+原413源码机械基线12路径SHA一致，3 I（novel_application.ex、ledger_reconciliation_service、ledger_repository）/9 R（chapter_summary_maintenance、ledger_maintenance、ledger_view_service、domain chapter_summary/ledger_entry、chapter_summary_repo、reading_projection_repo、schemas chapter_summary/ledger_entry）；实际限定审查范围见上，已登记文件不重复计新增。独立 regression-db 原9测试文件：domain ledger_entry/ledger_reconciliation 33/0；persistence ledger_repository/chapter_summary_repo 18/0；application ledger_maintenance/ledger_reconciliation_run/chapter_summary_maintenance/fact_inventory_service/fact_inventory_proposal 48/0，合计 **99 tests, 0 failures**（seed67862）。首版探针完成实际调用但tuple JSON编码失败；修正审计输出序列化后新隔离 partition 复跑四组，保留首版日志，不当作产品失败。未执行外部模型、真实Tauri、全量工程门禁，无作者数据，不改应用及原测试。
+
+证据根 `artifacts/slice-verify/b87-r08-cross-audit-context-02-20261127/`：baseline-head.txt SHA256 bbff42d539cbd6ce327303462d299773680ae0f057fda7b9339eaa36265a3943；ledger-coverage-probe-v2.exs 2adfac5d3883d999bc52428eaadd85324061d9b99feb148fc889dbf6d3731621、.log bb609fa125d0d01757a88b471cfb31aad03b6c5aea53249b2e2885840b051fe2、isolated-db/ledger-coverage-results-v2.json 5f2d194c651e5dfb1c08360f03f63a35ae3365df6edb0c659fabb04f8602a67b、ledger-coverage-db-readback.json cb0b58c94c355edce4b2a42538a7f65b9313dc566a32cf46fd5788e362b1b700、isolated-db/ledger-coverage-02-snapshot.sqlite3 c75938472f9db0f548ac17321b8e8d18fded019f2b5af86edd94d799221200c3；ledger-coverage-regression.log a5debdeeda6d05f3790d74f5db48601a494e24f27f64eaa8e389ab450d6790af。
+
+**接续裁决：** CT30 真实B67重算缺证/片段与完整否定不分，合法完整正负控制及重复幂等保留。ADR0026/VS00F/G、domain21/22/25 与四账schema/状态集合限定条款回连实际证据，非整源/全域签收。继续原47 context_and_sources 未核具体条款、其余实际response/execution等原254设计/270任务/真实入口与验证资产；优先逐义务收敛未归属集合、复用现正反证，不重复同根因实验，不将B67及其它独立任务的整体交付擅自设为R08前置。严格§43.3原退出条件；R08 doing/NOT PASS、历史9/12，CP0/CP1未签，CP2前不实施。
