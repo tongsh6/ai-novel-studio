@@ -7861,3 +7861,158 @@ B29原T1–5确定性页面/真实模型分证：现§74.1角色目标值缺失�
 证据根 artifacts/slice-verify/b87-r08-cross-audit-coverage-18-20261127/：baseline-head.txt SHA256 008d5b99c941b0004a9c34d2627656e395c632a325a71b91b1ad8200dbfc1700；r05-count-oracle.json a06c45a9477c91624c69ecb9636e3ea44bfa153227a7ccafea3c7f0f448fa535；r05-quality-oracle.json d6a14d66655b5b46afd6f019e2ca6d29236018a9dc4e6487c7bbf99056e9c0ec；r05-whole-oracle.json 6161084de5cd0b6a43ebe5d99be4a335b2402886597e5d3ee85da06b664451f1；r05-style-oracle.json fa25579b00afb5bcdb444dbc85ccd1c5e1d8a960caf453d2ed6c0c7dee1dd0b5（四组.exit=1、.stderr SQLite experimental warning、原summary SHA留存）。r05-quality-oracle-probe.mjs b29d2e3602b00406d9bfe8f39f42e3c6f8b0e439fa78387f0bd28e5ed4b6c50c，results.json实际文件r05-quality-oracle-results.json c4637f5ef4f929d50a308d461c7baa0760a0782245a363c996a701c915381dd4，.log 7d43c7c0f4148bfb2c99978da725e3d557f9359843e1362033cb4afbea02301a；validation-oracle-regression.log 730cae0326d53a596436eda39941138ad6d7233901aff6957c5cd736493557d2；validation-identity-readback.json d8beceae887d75b7c7123900dca4e23906ffcb0f144bb2d85e1f480a55287106。原B87/原任务唯一裁决入口。
 
 **接续裁决：** M24/M45/M47/M48的16组具体验证义务、VE01与现有证据边界已明确归属，非所有235 manifest/1153资产的每条有效断言已签。四历史批次当前指纹失败不倒改原PASS，12原session capture正证不代语义，VE01须由原验收owner处理。下一步按已批准§83 U4独立退出审查：不重复全源/任务/路径综述，不重跑已裁决缺陷，反向检查原§43.3能否证明完整性，尤其§81明确尚未落逐义务的其余VS00L/ADR/AU条款、§80的137后端补集实际consumer及验证适用性；缺失归属需列具体原文/路径/断言与处置，而非再次只给泛化四组。若无法证明零未归属，则只提交明确剩余，不提前签CP0/CP1；已归属F/D与独立任务未完不再作审计阻塞。R08 doing/NOT PASS、历史9/12，CP2前不实施，R18/19待前置，原三轮排除。
+
+## 83. U4 退出反方审查：原集合逐项回连、结论与审计证明缺口（2026-11-27）
+
+基线 ba95bfb10f777559667c5182ed5a48c8ebb24953，clean/ahead81。按作者批准§80–83，独立从原§43.3的退出条件审阅既有§43–82结果（本次为同一审计者采用独立判据的反方复核，不冒称另一审计人员签字）。判据仍为：每个适用获批义务及现役实际合同/消费者有依据和处置，验证状态可追溯，未归属=0；已经确认的F/D/未实施及明确独立任务不阻塞。不能以254文件、270任务、413编译路径、104义务组或历史PASS作为完整语义证明。**本轮退出结论：NOT READY，未证明原闸门闭合。** 不是新发现40轮工作无效，也不需要再次全面审计、全部修复或全部执行场景。以下完成具体原集合差额回连并指出剩余审计证明问题；不作CP2设计冻结。
+
+### 83.1 独立提取的201条具名不变量锚点：原义务回连
+
+从原254 inventory中实际Markdown（非reference/notes）提取表格/列表行首的具名I-ART、AU/SU、VS00C、I-*、INV-*锚点，28份源201条（同名在不同来源/不同语义处保留独立source+line，如VS00C-I10/11、I-CACHE历史条款）。在§43–82仅按文字查找ID有162条未直接出现；**文字未出现不是无责任或未实现**，反之文字出现也不证明覆盖。对照实际条款与已有裁决，以下按原文件及完整行范围回连全部201锚点的有效语义。实际原文见named-invariant-anchors.json；此表是具名不变量的责任及证据回连，不是未命名条款/全部设计义务的穷举。
+
+| 原inventory/行号（实际条数） | 现行义务及后继替代 | 已有实际证据、责任和缺证 |
+|---|---|---|
+| #22 AU01:40–45 (6) | I1真实作者轮来源，旧每轮必须DialogueFrame以后继B26/ADR0033/35、B01真实origin为准；I2真实TurnResult；I3普通回复不自动执行；I4事实诚实；I5只读回放；I6真实失败可恢复、作者安全 | §55 F2、§57/62/63/69/72/75/77，AU01/B01/B27/B71/B81/B59；具体origin未实施、正式结果/错误完成/恢复身份反例已归属，实际全部失败UI仍缺证 |
+| #23 AU02:36–41 (6) | I1真实探索归属（旧固定frame替代）；I2不表单化；I3候选真实；I4/5 selection非采纳、明确作者合法采用；I6不默认执行（非禁止真实按需读） | §55/56/61/78/79，AU02/B27/B39/B71；C06固定兜底退役；实际来源/动作反例已归属，真实候选语义另证 |
+| #24 AU03:37–43 (7) | I1真实来源，I2不足诚实，I3安全引用，I4最新work/历史session分责，I5历史只读，I6归档不自动召回，I7显式新active/branch | §44–48/56–61/66/72/75/77，AU03/AU09/B46/B81/B01/B64；当前跨scope、记忆与旧动作反例；合法work inbox不等旧session live |
+| #25 AU04:60–68 (9) | I1 plan建议，I2统一gate，I3逐真实下一step（非全轮仅一步），I4既有高风险确认，I5服务端action，I6真实当前确认+re-gate，I7幂等/过期，I8实际执行事实，I9 tentative | §52–55/61/70/77 B43/B47/B71/B91；13门未实施、普通动作/回执反例与strict正证；B89新增授权模式独立 |
+| #26 AU05:39–47 (9) | I1/2 pending与效果分离，I3 selection非adopt，I4–6系统合法采纳/确认/真实写入，I7 accepted投影，I8 stale/conflict/cross-work，I9如实状态 | §43/52/53/58/61/70/77/79，AU05/B28/B46/B47/B71；现CAS正证不代回执原子性与实际scope，普通编辑/旧确认反例保留 |
+| #27 AU06:37–45 (9) | I1真实durable生命周期、I2实际停等问题/行为、I3普通探索非强制确认、I4/5合法动作/重gate、I6具体关闭零写、I7单一有效开放行为、I8旧/重复拒绝、I9回放只读 | §55/57/60/61/70/77，AU06/B31/B43/B71/B91；真实非采纳strict正确，普通采纳旧授权相反终态已证；历史/未知不得恢复live |
+| #28 AU07:37–45 (9) | I1真实trace或缺失，I2工具，I3行为，I4状态/采纳/刷新，I5/6脱敏与权限，I7只读，I8 partial，I9作者面仅安全摘要 | §57–63/71/75/77/80及§83.4，AU07/B59/B61/B71/VS00F-TRACE；B2 developer双视图完整权限仍未实现，现author-safe唯一输出不是双视图通过 |
+| #29 AU08:37–44 (8) | I1/2仅accepted正文，I3阅读零写，I4当前work/session，I5 hint只刷新，I6真实四态，I7空/失败区分，I8不展示mock | §58/65/67/75/79，AU08/B80/B30/B67/SU02；真实章/重编号保护、scope/hint缺口、ExportService静态失败吞空；REBUILDING/FAILED和真实导出独立余证归原owner |
+| #30 AU09:38–43 (6) | I1引用/状态trace，I2采纳分责，I3仅confirmed/stabilized且recallable，I4 locked，I5 work/session分层，I6真实有效窗 | §61/66/67/74/77，AU09/B64；真实锁/有效窗/跨work正证，SESSION/CHAPTER缺绑定、引用日志非实际use、同revision资格变化反例；未授权假定记忆不持久 |
+| #31 AU10:32–38 (7) | I1真实输出与消息身份，I2授权动作，I3讨论非采纳，I4真实task状态，I5安全Why，I6刷新分责，I7失败/重连不写 | §56–63/75/77/80及§83.4，AU10/B31/B46/B71/B81/B91；UI09/迟到/旧动作/stream实际反例，完整卡片视觉、长任务和已批准场景独立 |
+| #32 AU11:27–32 (6) | I1旧AIMessageEnvelope载体已退役，现可重建原生RequestIR；I2/3框架不代事实，缺失/过期/省略真实；I4结构化判断和trace非必造旧frame，I5建议非批准，I6作者安全 | §44–51/55/69/72/76/78，AU11/B26/B27/B39/B71/B57；不复活旧Envelopes，真实来源/错误终态反例归现责任 |
+| #33 AU12:46–53 (8) | I1真实works同源且字节，I2档案只读（已批准作者命令走真实边界），I3无内部ID泄漏，I4 work隔离，I5真实状态，I6空/错误，I7修订沿对话/合法专属命令，I8作者归并+同源账面/正文记忆保护 | §55/58–60/66/67/74/75/79 A25，AU12/CA01/B71/B67/B29；结构化field/value正证，PA08身份/幂等与cross-work边界，完整角色归并账面效果/真实UI缺证有原owner |
+| #34 AU13:23–28 (6) | I1真实来源/后继缺位查询，I2合法LOW系统/作者采纳、只读审读，I3真实探索，I4机械规则/批准阈值，I5缺席诚实，I6处置不静默改写 | §59/63/67/77/81 F01–08，VS00F/G/B67/AU13；CT30与PA03/04、StateTrace待实现，原非模型机械维护保留 |
+| #35 AU14:32–37 (6) | I1既有seed，I2非canon，I3真实暂定标签/依据，I4作者转正，I5临时记忆不落库，I6不新实体 | §43/45/53/60/66/74/81 G01–15，VS00G/AU14；原盘点五类遗漏/实际假定正证与过期动作反例，works/记忆类/寿命及C触发未实施归原CP，不另造实体 |
+| #43 SU02:35–41 (7) | I1真实Work，I2真实切换，I3跨work全事实隔离，I4可降级重开，I5未命名合法，I6真实层间mutation，I7删除后真实新work | §56–60/66/75/78，SU02/B46/B81；跨work、迟到与历史只读反例；未命名、删除和重开产品完整独立矩阵有原SU02任务，不以作者数据测试或擅删作品 |
+| #44 SU03:27–30 (4) | I1显示名不改provider/规则/TurnResult，I2 canonical assistant不变，I3作品隔离，I4空/异常稳定AI | §69/71/75/78，SU03及现Work/UI owner；已核结构、真实请求/多作品全场景缺证明确，独立显示功能非新B87前置 |
+| #63 ADR0019:76–79 (4) | INV1从tentative进入canon，INV2只有accepted/edited，INV3 archived可复活但须回tentative，INV4合法持久转换 | §52/53/58/60/66/70/77，AdoptionStatus/StatusTransition/各repo；历史正确矩阵保留，具体无授权/绕确认/缺回执反例归B47/B71，不为新自动模式放宽 |
+| #70 ADR0026:34–37 (4) | I-L1–4真实来源、LOW采纳、探索可达、机械对账 | 与#90同一义务不重复立项，§67/77/81 F05–08；B67/VS00F |
+| #71 ADR0027:148–152 (5) | I-M1真实持久接收、I-M2同输入一次执行/原字节、I-M3先存后发、I-M4隔离/登记来源、I-M5实际pending与历史恢复 | §48/55/56/59/61/62/72/75/77/82，B31/B71/B81/R08；真实来源/业务事务/旧重传反例及strict正证。此ID与使命I-M1–5非同一语义 |
+| #83 UA01:412–418 (7) | I-SC1同响应叙事动作，I-SC2实际ask及free text/goal version，I-SC3单auto协议，I-SC4真实调用计数，I-SC5稳定前缀，I-SC6普通回复零效果，I-SC7探索单源/组校验 | §48–51/54–56/61/69/73/77/79/80，UA01/B26/B31/B39/B71/B91；旧协议退役、词面/前缀/预算/状态反例；真实profile/文学分别验 |
+| #87 VS00C:339–343,367–377 (14) | 两组同名I10/I11必须分责，前者携带唯一门/登记/拍板，后者读者效果/自报；I1–9实际材料/省略/预算/版本/坐标/统一缺失，旧三锚点替代 | §81 C01–14逐原锚点，CR01/FM01与已有材料资格反例；CA03/B39/B43/R05，不复活固定packet |
+| #89 VS00E:351–356,396,452 (7) | 使命I-M1–5及规划/求证后继：实际依据、设计态、原字节、真实降级、预期归对象；旧一期不持久由16.8/R08替代；真实硬缺失不以技术降级掩盖 | §81 W01–14/§79/80 QV01，WR01/02/B39/B71/R06/R08/R18 |
+| #90 VS00F:159–164 (4) | I-L1–4同#70，现G真实缺位查询修订 | §81 F05–08，§67/77，B67/VS00F-TRACE |
+| #91 VS00G:175,178,236–247 (9) | I-L1/L4后继真实查询/策略；I-G1–7机械、非权威、标注、真实缺席、零新写、探索、零新实体 | §81 G01–15及FM01/02；§43/60/67，VS00G/B67/B43/B39/AU14 |
+| #92 VS00H:152–155 (4) | I-SYS1唯一system身份以后继三wire原生字段（非Anthropic/Responses强制messages首条），I2单源，I3不泄漏，I4身份不混输出规则（实际角色规则由后继system instructions承接） | §69/73/77/80/81 M01/M32，R04/R06/R17/B71；实际作者安全/stream原反例与已证稳定前缀分层 |
+| #93 VS00I:234–239,293,339 (6) | I-CACHE1实际同profile前缀，I2旧call1/call2断言已废、现同调用点schema稳定，I3语义不降级；历史重复I2条款不恢复，CI守卫现役 | §69/76/77/81 M01/30、§16.39真实7对字节增加/0实模对照，R04/B26/B27/B71；缓存收益缺证不代语义 |
+| #94 VS00J:132–139 (8) | I-VOL1真实归卷、I2全局seq、I3卷身份、I4无蓝图诚实等价、I5合法采纳、I6意图事实分离、I7全书收束优先、I8设计态不写正文/记忆账面 | §58/65/68/74/79 A11/81 M17，B11A/B25/B30/B67/AU08；真实renumber正证与旧目标/hint反例，独立设计负债/卷蓝图全场景缺证明确，不新增卷记忆全功能 |
+| #96 VS00L:35–46,330–333 (16) | I-ART1 run执行事实+ADR35会话历史；2/3作者/Base角色原字节；4/5真实观察/失败结果；6无模型采纳；7显式合法压缩；8真实能力/有限模式；9实际used；10优化不改事实；11私有推理隔离；12旧历史证据保留而旧生产兼容退役；13/14初始Base稳定、scope真实追加；15恢复；16重gate/只读 | §44–51/54–63/66/69/72–77/80–82；B71/B81/B01/B43/B59/B91/R02–08/R17。实际source/coverage/授权/交付/回放/流终结反例均有归属，合法机制正证保留；§83.2补其余具体合同，不以冻结标记签实现 |
+
+201原锚点按source+line分组全部计一次，重复语义共享已有裁决；原非具名条款不因此被排除。原AU07/AU10场景见§83.4，其他AU原场景任务归属见§78；本轮不重新执行旧历史样例。
+
+### 83.2 VS00L 现役细化合同与ADR承接
+
+原VS00L §3–5/6/7/14–19、ADR0033/35与后继VS00M的具体责任，不用§2旧run历史载体否定已批准会话权威。以下对补集真实消费者/证据作进一步义务裁决（P限定正证/F反例/D缺证或未实施/H后继替代）：
+
+| 原锚点 | 有效独立预期、现实际入口/持久与证据 | 裁决/原owner |
+|---|---|---|
+| L§3.2–3.6:63–107、§4–5:108–150 | 原生消息分类/真实call/result、Base/Observation/used、候选作者出口、合法checkpoint；RequestIR/Scope/Observation/Codec/Tools/SessionLog；§47/48/50/51/53/55/77/80及M01–44 | P/F；B71/B81/R02–08；原ask后的旧run绝对只读须与真实B31/B91同run答复后继相容，不恢复旧工具/Envelope |
+| L§6.1–6.4:153–202 | 真实三wire及实际route能力、finite_mode显式、持久ProviderRun.metadata/finite_mode_name、作者UI不暴露；CapabilityProfile/Gateway/ProviderRunLog/authoring_call_evidence，§50/69/73/80实际运行与注册正反证 | P/F/D；B71/B83/SU01，原finite mode完整验收是否必需另行裁决，不从模型名猜能力或未验模式 |
+| L§6.5–7:203–230 | 缓存只优化不改变语义，G1–6实际原文/工具结果/待采纳/新授权/压缩 | P/F/D；§77.1/2现G2资格/G3/G5及G6历史证据，§16.39无整体成本下降证据；B71/B82/B81/R04/R19 |
+| L§8–13:232–303 | 历史转换、CP分层、真实页面、显式未验项、未发布退役与保留作者资料 | H/P/D；§64/69/72/76–78/80；原B71 CP2–5和B01/B43/B45/B39归属，旧兼容不恢复，未知实模不签 |
+| L§14–15:304–369 | 动态Scope/恢复同义、role tool_names选择而历史目录不变、writer/evaluator/continuation同一run与真实结果/预算；§49/50/62/74/77/80 QV01 | P/F；B71/B81/R07/R08/R18，G7/G8真实跨轮缺证、实际计划内未评审却passed已经确证 |
+| L§16.1–2:372–389 | 唯一session canonical，六专业flow不丢历史/计数，显式压缩先提交且原序；§47/48/62/66/74/77 | P/F；B81/B71/R03/R08，保留合法旧v1证据读而不生成v1 |
+| L§16.2.1:390–451 | 真实讨论覆盖/保留义务非一律欠账、source+byte/version/同次ProviderRun私有capsule、唯一执行资格、预算预留/实际、恢复核源/接收run与原执行run、invalid响应不抢恢复、原文回查不升canon；§14原R03证据、§47/48 CT27、§54/61/66/74/77 | P/F/D；R03/B81/B91，原历史摘要/批30/33语义失败保留，未知/取消/重试不补0；本轮仅回连已有机制/反例，不重测全部capsule故障分支 |
+| L§16.3–7:452–495 | author-safe replay、旧JSON退役、一次native exchange、实际scope/原始参数/预算、独立plan/mission与作者action；B91后继n轮n步及实际计数 | P/F/H；§48–55/61/62/69/73/77/80；B71/B81/R06/R07/B91，不恢复两次全run限制或旧叙事fallback |
+| L§16.8:496–508 | session_messages/run_segments唯一存储；step/result Interaction/DecisionTrace同事务、先存后发、实际消耗保留；按真实work/session/turn/run绑定，不强等workspace/work；bounded不恢复执行 | F/P；§57–63/72/75/77/80，B01/B59/B71/B81/B91；普通早trace/假complete/合成origin/回放缺证与合法strict事务分开 |
+| L§16.9:509–521 | pcall/prun双引用、request.refs同次可见材料、三类id与raw_arguments、原生缺id保真实nil、无响应传输失败不造assistant、slice_verify仅测试；历史只读来源 | P/F；§50/51/69/73/77/80/82，B71/B81/R07/R08/B83；同次旧G2不授现协议，真实全vendor/异常scope缺证；原生ID缺失不能被任意宽容为非法wire |
+| L§16.10–11:522–542 | 一次真实动作受理与幂等回执、失败/失活不伪成功，精确行为快照及compat状态一致、旧字段缺证不可复活权限 | F/P；§54/56/61/70/77，B31/B43/B71/B91，真实普通采纳与strict非采纳事务不同；保留合法历史读取不建第二state |
+| L§16.12–14:543–570 | ProviderRunLog run/event/output同事务且有序，当前behavior取最后明确快照（缺字段≠active:nil）；非采纳真实源/子交接同事务，旧动作回放不重执行、拒绝0provider | P/F；§54/57/61/62/77/80，B71/B81/B91，strict13项正证；普通路径反例不证明所有非采纳链失败 |
+| L§16.15–18:571–732 | 真实route声明、作者显式/安全点压缩先持久、预算/压力不造缺省、展示与验收分层；旧提案保历史，当前§16.2.1优先 | P/D/H；§47/48/69/73/76/77，B71/B81/R03/R17；独立全自动维护、真实G6/缓存余证按原owner，不因历史章节出现便恢复旧压缩阈值 |
+| L§19:733–787、18.8:788+ | 未发布清理；三wire统一流生命周期，取消首header/静默/EOF边界、真实transport attempt与取消/失败已观察usage；三wire同一源，初始Base/Scope/author顺序，ADR35当前回合保护 | P/F/D；§50/69/73/77/79 A32/37/80，B22/B71/B81/B83/R03/R07/R17；实际受控终结/unknown usage反例，不声称真实静默取消或所有竞态当前已复验；R03历史同源证据保留 |
+
+ADR全36个原源的authority/后继已在§64/68–72、§77、§81及本节落具体owner；本次按实际I-ART/AU/INV条款回连，不再逐ADR写一份同义设计。**仍不得以本表15组锚点覆盖推导L所有子句/分支已逐条证明**；上表明确P/F/D的原任务不是审计未归属。退出差额的实际来源是未能穷举其余有效无编号条款，而非这些已经明确归属的失败。
+
+### 83.3 137后端补集与52非命中来源的明确处置
+
+沿§80 reverse-consumer-readback.unselected_complement_paths原排序001–137，实际回读每个文件源码定义/编译模块/函数导入/literal referrers，原SHA 137/137一致。以下逐原路径编号给出主要实际职责与有效依据，允许多个文件承担同一义务；不是137个新缺陷。已知余项按前述实际条款裁决，不从编译关系自动断言所有运行分支可达。R=现役共同/必要事实；H=历史/退役候选；E=工程/配置/纯schema；X=独立产品交付。混合路径保留实际共享义务。
+
+| 补集索引 | 实际consumer、设计依据/证据及处置 |
+|---|---|
+| 001–004,010 | E/R：agent根、Application、Provider behavior、Telemetry；真实OTP/Gateway/adapter/quality接口、ADR0033/34、§73/80；包root无调用不等无职责 |
+| 005–009 | R：ExplorationStep/JudgmentPlan/prose、MechanicalPlan/fact_inventory/reconciliation、TurnBinding各flow、DeviationSignal及NextStepPlanner；VS00L/UA01/B39/B91，§48/49/54/59/63/77/79；机械维护0模型计划保留，goal/完成/来源反例归原owner |
+| 011–012,021–022 | R：AuthorQuestion/Service→Channel/WorkSession，NoProgressClarification→Server，PlannerBoundary→Orchestrator；AU04/06/B31/B43，§54–56/61/77；实际自由文本/重复探索/真实问答/plan与frame不授执行权 |
+| 013–014,018,027–029 | R：Presenter/Display/generated names/Text、ChapterDisplay、RosterNarration真实作者标签、原字段引用和叙事；ADR0036/R06/B25/B29，§51/56/69/73/75/80；实际编号显示与身份、原字节不被格式代替 |
+| 015,023,043,100,103 | R：章/规划使命DecisionService/ChapterMission及Repo，Channel/flow/brief实际消费者，VS00E §16/WR01b/c，§39–41/60/76/79/81 W05–14；旧动作身份与作者版保护正反证 |
+| 016,057,064 | R：ChapterStructureMaintenance/PWF、ProseFormatting、VolumeScope→TES/AdoptionWorkflow/ReadEvidence/Exploration/Channel；B30/B69/ADR0029/B11A，§19原3733行已记词面title/seq与goal.text再解释、§43/47/58/76/81；当前真实编号保真正证，不重复同根因或新建排版产品；B90独立功能X |
+| 017,045,101 | R：CharacterIdentityService→CharacterMergeRepo/CharacterIdentity，AU12/B67/B71，§60 PA08、§74/79；作者裁决、真实work/source/target、账面归一与无正文/记忆写入，实际完整归并余证归原AU12 |
+| 019,041,059,063 | R：CreativeDecisionPacketBuilder/CapabilityFactManifest/ReaderEffectBrief/VolumeBlueprint→TES/ContextAssembler/Read/Mission/ledger；VS00C/E/G/J，§65/67/68/81 CR01/FM01/FM02及W组，旧固定packet后继最小Base不恢复 |
+| 020,049 | R/X：ExportService/ExportDocument→Channel/WorkService/ReadingProjection，AU08/P1；§58/65静态错误吞空与读取scope；真实导出另原任务，非R08整项前置，不把导出测试当章质量 |
+| 024,116,120,133 | R/X：WorkService/WorkRepo/Work schema/WorksController；实际work id/list/create/open/rename/discard、立项field/version，SU02/AU12/B71；§58–60/75/79 A25/83.1；独立删除/备份完整功能不前置、不测试真实作者删除 |
+| 025–026,032,066–067,097–099,104–105,124–125,128,134,137 | E：codegen/root/OTP/Repo/SchemaDrift/ErrorJSON/Endpoint/Router及编译期基础；真实mix mod/config/router/生成消费者，§69/80；不称无人引用或新增业务gate，生成schema两镜像限定，不以codegen代语义 |
+| 030,034–039,046–047,050,052,055 | R：AgentEvent/Observation/Plan/Run/Policy/Step/BehaviorState/ConfirmationBinding/DialogueFrame/GateResult/MicroPlan/OrchestratorDecision实际flow/Server/Gate/Adapter；ADR0021–25/0033/35/VS00L，§48–55/61/69/70/72/74/77/80；旧frame来源、scope、结果等反例，非新并行状态机 |
+| 031,040 | R：CapabilityRegistryEntry/CandidateDirection→registry/Planner/DPS/AvailableActionBuilder/TurnResult；VS02/02A/ADR0011，§55/69/73/78；合法方向未采纳，当前类型/原声与动作身份归原B27/B71 |
+| 033,051,068,082,087,091,094,119 | R/E：AdoptionStatus/MaintenanceArtifactStatus/生成adoption/mutation/provisional/structure/volume blueprint状态、StatusTransition；真实adoption/summary/ledger/mission/repo变化；ADR0019/VS00F/G/J，§52/53/58–61/67/70/81；合法转换不授作者动作，来源/CAS与真实effects分别核 |
+| 042,048,060–062,065,118 | H：Domain Chapter/Draft/Scene/Types/Volume/Work与旧Workspace schema，实际前五值无已知现生产读取端口（Types仍为旧值依赖），当前物化由真实Schemas/Repo；§80.5，B78/R17已批准退役候选，历史数据/表迁移不擅删；不因未使用纯值而要求新增消费 |
+| 044 | R：Domain.Character真实CharacterRosterNarration消费；与持久schema分责，AU09/AU12/B29，§43/45/53/74；真实角色ID/状态不靠名称，区别上述无引用纯值 |
+| 053–054,056,058 | R：NarrativePosition/MemoryItem、NovelMilestone/ProseAudit/WordCount→ReadingProjectionRepo/DPS/Archive；VS00C/E、B64/B30/P1，§65/66/79 A01/81 M25；零有效字非无accepted、窗口真实scope；完整里程碑长跑独立 |
+| 069–070,073–076,085–086 | E/H：agent_type/arc/conflict/emotion/information/ledger/projection refresh/promise枚举；ArcLedgerStatus编译期TES、其它领域字面/生成DTO；§68/70/80 LV01现值一致双源，B45/VS00F，agent_type等实际未来/无运行直接引用按原B50/B78，不删除合法schema |
+| 071–072,077–081,083,088–090,092 | R/E：behavior/mission/memory class/scope/source/status/type/narrative role/retention/source/status/task_phase枚举；真实BehaviorState、MissionRepo、Memory/Interaction/Adoption、AgentRunService/Recovery/TaskRunner；§66/68/70/77/80；同源值正证不代状态语义，scope/旧动作/字段角色反例 |
+| 084,093 | H：NextAction/TurnPhase仅旧TurnResultValidator测试链，ADR0031后继已退役运行时语义，§70/80；不与仍在役Status/TaskPhase混删 |
+| 095–096 | R/E：Foundation.ID/UpstreamError→Gateway/Execution/Adapter/AuthorizedToolExecutor；真实ID非生成替代源，真实error非成功，§50/54/69/72/73/80；B01/B22/B71/B83，UUID/执行引用分别保真 |
+| 102,113 | R/X：LongRunTaskLog/LongRunTask schema→AgentRunRecovery/Service/Replay/TaskRunner；ADR0021/B91/UA01 CP5，§54/61/69/77；bounded不虚造durable，现独立长任务完整功能不前置，状态事实真实 |
+| 106–107,117 | R：AuthoringRunSegment/AuthoringSessionMessage→AuthoringSessionLog；WorkSession schema→Service/Interaction/Question/Repo；ADR0035/VS00L16.8，§47/48/62/72/75/77/82；保留唯一会话历史和真实run段，当前来源与正式结果反例 |
+| 108–110,114–115 | R：Chapter/Character/Draft/Scene/Volume schema→Adoption/Reading/Summary/Memory/Assumption/Merge/Ledger/Archive；VS00C/F/G/J/ADR0019，§44–47/52/53/58–60/66/67/74/77/81；实际状态/版本/真实source不由字段存在代证 |
+| 111–112 | E/R：foundation ArtifactAdoptionEntry/TurnResult嵌入schema、SchemaDrift及真实采纳载体；B45/VS04/05，§69/70/80；两镜像top fields不代嵌套类型及实际UI，原schema职责保留 |
+| 121–123 | R/E：LLMLog/LogEmit/LogFileDate→adapter/Gateway/Toolbox/真实同步日志，ADR0018/0034/B84，§69/73/78/80/82；实际pcall/prun、refs/时间不混，未知计量不0，日志非恢复真源 |
+| 126–127,135–136 | R/E：UserSocket→Endpoint、WorkspaceChannelCommandAck.build→Channel:548/552、OriginPolicy→CORS→Endpoint；实际单回环/作品权限/B65/DS03/VS00L，§56–58/75；ACK只是收到/解析绑定不是执行成功，原release安全与未授权外部网络部署独立，不凭UserSocket旧Phase1注释增加账户系统 |
+| 129–132 | R/X：Health/Memories/Provider/System controllers实际Router，SU01/AU09/SU04、现真实scope/endpoint/健康/记忆管理/运行恢复；§56/66/73/75/77/80，原vendor/发布/跨平台独立；当前真实读写与secret仍守，不扩全产品设置 |
+
+上述原编号的分组实际机械核查覆盖137/137，重复0、遗漏0；201具名锚点按28原文件计数与原提取一致，已把§80未选补集从“仅编译图”推进到明确原职责/有效证据/退役或独立边界。并不声称所有137实际分支的完整性、也不以主要路径裁决证明整个413每个消费者已按独立义务核完；任何新发现实际无依据生产边界仍需按原§43.3处置。
+
+原52非命中源实际为原inventory.candidate_lines空的52项，SHA全部相符。以下按原inventory #编号明确纳入/排除，不把未命中当无语义：
+- #39/133/160/170/236/250：真实E2E/domain/quality/enums/tech verification/UI traceability导航与引用；§64/71/72已有原责任，导航非独立业务合同，链接目标仍有效。
+- #52/#101：ADR0008与VS03真实behavior生命周期，§57/61/70/77与本节AU06/I-ART，纳入现役；#76 ADR0032只退役PaperTrail逻辑，不删真实作者/历史数据，§70/72/80。
+- #86 VS00B现context grounding，§44–47/66/68/81；旧draft未冻结部分不强制，真实work/session/coverage有效。
+- #118/#212/213/214/216/218/219/220：原novel-elements及七wrapper审查附件，§72实际源基线/105定义/1089字段及零生产引用；明确非现役生产schema，后继已获批语义仍纳入§43–81。
+- #155 native AX driver spike：历史技术验证/研究非业务义务，后继真实B61/native harness为权威，§71/72/77/82；旧screen/capability无真实成功不代原生。
+- #167/168/210：author_action_result/choice_action/user_message_submission，现受理/身份/goal_version与前端，§56/61/70/75；原可选运行字段合法，不补造child/receipt。
+- #172/174/197/200：agent_type、behavior、status、turn_phase，§70/80/83.3分别实际/退役/未来，禁止一律删除旧枚举或恢复旧状态机。
+- #173/176/178/180/181/190：账面六枚举实际值与双源，§68/80 LV01，B45/VS00F。
+- #177/179/192/194/195：五slot enum无已知现役直接消费者，§68/80 B45/R17退役候选；非所有动态/生成责任已证，不接回运行。
+- #182/183/184/185/186/187/188/193/196/198/201：记忆分类/作用域/来源/状态/类型、mutation/role/retention/source/structure/volume blueprint实际domain/Repo/Interaction，§66/68/70/74/80/81；值一致非语义。
+- #203/204/205：ledger information payload/thread entry/threads，§67/68/81，真实来源与维护/读取，状态与显示分责。
+- #227 database技术选型与真实repo/SQLite约束，§72/75/77/80，保留事务/作者保护，旧ORM/部署建议非全部实施目标。
+
+### 83.4 AU07/AU10具体场景与验收资产裁决
+
+实际回读原AU07 §4/5、AU10 §3及原16条在册 AU07/AU10/E2E manifest（原声明的invariants/assertions/evidence/entrypoint/driver）和本地30份对应历史summary。不能因目录名含tauri判真实原生；早期summary部分缺明确driver/surface/status等字段，保持原字段缺证，需按原driver/底层真实记录单独取证。原3场景B61 native各29/29已在§77.3确证，不重开旧驱动。
+
+| 场景 | 现行独立预期、已有事实及缺证/原owner |
+|---|---|
+| AU07 A1/A2 | 普通回复no-tool/no-write与真实first blocking gate说明，§55 F2/§54 EX01/§57/70。原why entry browser限定；现B43缺13门、trace缺operation/outcome与真实入口分别归原B43/B59/AU07，不以内部码充作者说明 |
+| AU07 A3/D1 | 真实tool版本/调用/原结果/待采纳及回放，§58 RP07/§62/§77三native历史正证；当前早trace/缺refs/部分执行结果反例，B59/B71，不新建ToolTrace账或代全部profile |
+| AU07 A4 | 真实source/work/session/引用与可见说明；§44–47/66/67/77/82，来源非内容/实际use，原context refs占位及实际覆盖归AU03/B39/R05/R06；完整作者UI来源列表缺证不倒签 |
+| AU07 B1/B2/B3 | author-safe与developer权限及中文解释；§57 RP03受控泄露、§69/71/75/80。B2原结构字段存在但ReplayService固定author_safe，完整双视图权限明确未实现，归AU07/VS06；不是新增开发者UI的B87强制前置，但当前真实安全必须成立 |
+| AU07 C1/C2/C3 | 回放0provider、真实partial/invalid、六问；§57 RP02 dangling/空/错scope，§58/62真实缺结果，§77原native只读正证，§82恢复因果；B59/B71/AU07，缺证不可报complete |
+| AU07 D2/D3 | 真实behavior打开/关闭、adoption/StateTrace/projection，§57/59–62/67/80，原普通/strict动作差异，VS00F-TRACE/B47/B71/B59；真实原有历史正常场景不签当前其它出口 |
+| AU07 E1/E2/E3 | Why实际入口、持久work/session/turn查询及隔离，§57–58/62/75/77/82；真实后端/前端读取identity反例与原正证，B81/AU07/SU02，历史report缺driver不签现native |
+| AU10 A1/A2/A3 | 真实首屏、provider health及离线输入/重连；§56/69/73/75，SU01/AU10/SU02；原layout早期报告、reconnect browser限定；真实当前设置/vendor完整功能独立，不以首屏截图签真实连接/运行身份 |
+| AU10 B1/B2 | 实际发送/加载/失败、新旧作者消息身份及普通对话非默认执行；§55/56/59/75 UI09，AU01/B31/B81；旧generate_micro_plan=false已后继，现禁止虚执行仍有效 |
+| AU10 C1/C2 | 实际候选显示和继续讨论，不强制采纳，§55/56/61/78 C06；AU02/AU10/B27，合法采用明确区分，原方向固定兜底不复活 |
+| AU10 C3/C4/D1 | 真实available_actions与disabled/stale/重复、确认/拒绝、实际采纳/编辑/放弃，§52/53/56/57/61/70/77；AU04/05/06/B46/B47/B71，实际旧动作、错候选、回执间隙反例与strict正证 |
+| AU10 C5 | 现card contract（历史“10种”非强制恢复旧卡），未知fallback无授权、真实UI可达；§56/69/71/75，AU10/DS01/03；完整视觉矩阵原P1缺证明确，不作为新增B87卡片产品前置 |
+| AU10 D2/D3 | 真实task_state四态及timeout/cancel/reconnect，§54/56/61/62/75/77/80；AU10/B22/B31/B91。实际FAILED仅局部历史证据，cancel-waiting的该命名目录本轮没有summary（不等无历史证据）；B71/B91真实正反例不代全部原生UI/长任务 |
+| AU10 E1/E2 | 真实accepted阅读及hint/Why刷新、author-safe、同turn；§57/58/75/82，AU08/AU07/B59/B80；重编号缺hint与UI09等实际反例归原owner |
+| AU10 F1/F2 | 外部真实driver、真实入口/无hook、desktop-first/copy/design trace；§71/75原静态门禁+真实原生限定证据；AU10/原工程owner。不同viewport/全card视觉独立，不能由browser/替身通过代实模与release |
+
+16在册原manifest和30历史summary具体身份/字段在exit-review-readback；本次未重跑新实模、Tauri或全门禁。**区分具体验收证据资格缺失（已归owner）与审计尚未穷举有效断言（退出证明缺口）**。原AU07 gate-reason-why历史命令不在本次16的同前缀现册结果，不能由旧文档声称当前注册；相应原A2义务仍归现B43/AU07而非失效体验。
+
+### 83.5 退出检查：能够证明什么、仍无法证明什么
+
+| 原§43.3硬门 | 独立反方审查结果 |
+|---|---|
+| 原集合及历史授权边界 | 254/270/413/102/2与1153原资产身份及主要责任已有证据；本节52非命中明确纳入/排除，137补集主要职责回连，原30案例已具体裁决。旧草案/独立任务/历史证据不会被当现必建功能。 |
+| 适用获批义务穷尽及责任归属 | §81的104组、§82的16组、本节201具名原锚点和L细化合同有责任/证据裁决；但这些选定集合不是全部可验义务分母。原文档存在未命名规则、同一ID不同语义与后继修订；既有§64–72明确只完成主要责任来源级对账，未能由当前记录推出其余有效条款已全部处置。 |
+| 实际消费者与设计依据 | §73–80、§83.3已能为413原后端主要路径/模块、原前端19/2Rust及实际反向入口指出现职责；实际运行反例及无已知直接消费者候选有原owner。不能从编译关系、source级group或没有发现新增无owner问题推出动态/前端全部实际消费义务已穷尽。 |
+| 验证义务与实际证据资格 | §76/77/79/82/83.4已对具体场景/反例作出裁决，1153/1153原资产hash匹配。身份核查不是所有有效断言的适用性/证据裁决；§71的235原声明也不能自动填补这一证明。 |
+| 未归属集合=0 | **未证明，不签CP0/CP1。** 当前不足在审计覆盖证明自身，不是因为已归属的QV01/VE01/旧授权/来源等尚未修复，也不要求独立B01/B43/B67/B89/B90/B91全部交付。 |
+
+**本轮精确差额证据（不是新的产品任务、也不是凭数量重新扩大审计）：** 之前§76/77和本节三份selected_manifest readback覆盖40个唯一场景；对原235取精确补集195个，逐ID/原manifest/declared_contract/invariants/assertions/evidence/driver保存在manifest-outside-selected-readbacks.json。195不是195个未归属义务；已有其它§43–82实证覆盖的场景（例如B57、P1、AU12、Q3D等）直接关联，独立/历史场景明确处置，无证则原owner记录。原201具名锚点也是从实际源提取的候选而非完整全集；本节已具体回连，不再把它们作为新工作。**剩余审计问题必须先从现有文档中冻结确切义务身份与现有裁决的差集，而不是继续以“下一批继续全源/全路径”作排期。** 当前无法诚实给出完全准确的剩余语义义务数；195只证明selected readback的差额，不能冒充全局未归属数。
+
+原件证据根 artifacts/slice-verify/b87-r08-cross-audit-coverage-19-20261127/：baseline-head.txt SHA256 08f84687234a95126f8b539848ef4b81025e9bef43311b499c7257c07de0ec8a；exit-review-readback.json b628c802d8fcf272b1b5016af04edb668666bd7ba636fa221aec7745abd1dc46（137原路径+编译ref/定义、52原非命中、16manifest/30历史summary、1153资产身份）；named-invariant-anchors.json e6fa8636051b7abe71ae102fc18173ea8170b80bd06666a511613cfd07046a1a（201原具名候选及原文）；manifest-outside-selected-readbacks.json 4619e29722a6a3ff4ae37e6414685445256697cd17212a5cf64ec6bdfb9f4372。初次readback对JSON记录强取headings失败（KeyError），已按真实键读取，原清单未改。无新产品实验/实模/原生Tauri/全门禁，不重复跑已证同根因；本节与原任务是唯一审计裁决位置，ignored readback仅为原件索引。
+
+**接续裁决（不得无边界循环）：** U4独立退出审查已完成，结论NOT READY；§43.3原全局义务级完整性不能用本轮201/137/52/16的机械覆盖代签。下一次接续先对本轮精确证据差额作封闭式对账：固定原来源与有效授权，现有裁决直接复用；只登记具体未归属源条款/实际consumer/验证义务（以source+anchor为身份），已有归属及明确缺证/独立范围不进入该集合。若原“每条有效义务”在实际工程中无法得到有限、可复核分母，应显式向作者提出审计退出口径的决策，而非擅自降低目标、发明百分比或无限重复§43–83。当前R08 doing/NOT PASS、历史9/12、CP0/CP1未签；CP2前不改应用，R18/R19待原前置，原三轮排除。
