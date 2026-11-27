@@ -8159,3 +8159,80 @@ K编号仅用于本节交接及§84.3的责任引用，不是新业务实体、�
 CP2接续必须先读取本节K01–15与各自实际反例原件、原R08/VS00M及README，按七问和存在性审计，**提出可比较的现有职责收敛方案（含强反例、二三阶影响）**；明确共同根因、应保留机制、拟重构/退役边界、原任务之间的确证依赖、独立适格验收与回滚/恢复点。先修订/冻结责任层设计和任务规划，再允许CP3实现。不得因K表新增15个模块/表/工具、制造新Task/Goal/Receipt/Trace主模型，不实施B89/B90/B91独立未来功能，不强求所有已归属独立任务先done。已确证当前R08受影响机制及验证缺陷必须在原DoD内关闭，最后真实有效独立场景、有限实模A/B、真实工作台、完整适用工程门禁按原卡验。
 
 本轮证据根 artifacts/slice-verify/b87-r08-cross-audit-coverage-20-20261127/：baseline-head.txt SHA256 5020285a0a5838f9139825b4776e4b058613f3dc60500c4aa479cf1b7e40bba8；frontend-closure-readback.json SHA256 35233a30e38f956dbde5339999efe016b9d2a7e4ee5a7143edd8bdc1df1e61a9，原102源/实际静态引用；manifest-responsibility-closure-readback.json SHA256 44f74c791fe0c778fbdc1368f53452b40f95c3e309b6e22898cacbaae6851c07（原235声明+本节责任/证据处置引用，非第二状态账）；实际检查K01–15存在、235原场景及102前端索引各恰好一次，均遗漏0/重复0，原232 scenarios+3 drafts保持。未运行新的实模/Tauri/产品回归或全量工程门禁（本轮只收口审计设计/验证责任，无生产源码变化），不替代CP3/4或R08 DoD；原§82 318/0等真实证据保留。仅写回B87/NEXT、未修改应用/原测试/作者内容、不push。
+
+## 85. CP2 共同责任源头收敛方案与实施规划（2026-11-27，方案待裁决）
+
+基线 deb3d7ef227e0f7be84ccc91c9614eb54feb6c38，clean/ahead83。作者“开始”CP2；承§84有限审计收口PASS，不重开CP0/CP1。实际核AGENTS/项目画像（研发未发布、保留作者内容）、R08/README、VS00M §6.2/6.4/12、K01–15和原实证；回读AuthoringTask、JudgmentDecisionToolContract、AgentPlan、AuthoringTaskBuilder、TES、ToolOutputContract、ArtifactAssembler、TentativeArtifactSet、GateOrder、AuthorActionAdmission、PWF及原B01/B43/B47/B67/B71/B81/B83/B91边界与Git历史。设计增量已写回唯一现役[VS00M §6.5（Proposed）](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#65-r08-cp2--共同责任的源头收敛方案proposed2026-11-27)，此节只记CP2论证、存在性、实施规划及决策状态；不新建方案孤岛或状态真源。**当前CP2 doing / Proposed，CP3/4未开始。**
+
+### 85.1 从共同根因决定改动，而不是按15组文件拆修
+
+最小根因是**契约责任未贯通实际边界**，并非没有Agent框架。K01–15可汇入六条互相独立的保证；完整原义务/反例仍见§84，不用归并删范围：
+
+| 共同根因 | 实际反例与影响 | CP2机制目标 |
+|---|---|---|
+| RC01 语义决定与目标事实跨层失真（K01/02/15） | §43 world词面、§49 plan丢目标/字数/intent、§74 CT31、旧合成frame、§60旧使命；PWF确实调用CharacterProfile.narrative_role_from_text；TES:804–861构造Task但调用方字段不足 | 现Judgment/AgentPlan明确能力参数，真实作者/对象/版本绑定后由现AuthoringTask传递；应用只机械核资格，不重复语义解释 |
+| RC02 可用、供应、已读、实际使用及版本未统一资格（K03/04/11/12） | CT01–31、CR01/FM01/FM02/LV01、真实片段账面误判、会话旧权限、VE01；现CarryRegistry只有部分真实生产门 | 现事实/观察owner保真、同次RequestIR真实可见、统一页/字节/覆盖判据，预选和按需分责；不固定全量供给 |
+| RC03 外部工具形状与真实产物单位不同源（K05/08/09） | IR01–09、N4、世界组合/首subtype、伴生、伪finding及QV01；schema与Domain分组各定义不同责任 | 现ToolOutputContract派生发出/接收/实际单位与必要评审，原生事实不修剪，作者只看到合法真实结果 |
+| RC04 准入、目标完成、动作消费事实非同源（K06/07） | EX01/02/07、RP11、AC01/CA09/CA10、CA07；已有B91预算及strict确认正证 | 现13门批准目标、真实当前权限/版本/目标/预算，现作者动作受理与真实效果；无关产物或错误读取不算完成 |
+| RC05 正式提交、回放与作者投影各自推断（K10/11/13/15） | RP10/PA04/PA05–09、F2 trace、UI01–09、重编号无正确hint、实际旧动作 | 现结果/receipt/trace事务与真实持久身份同源，UI/Why/reading只读；真实后台维护独立归因 |
+| RC06 证据判据偏离被验证义务（K14及所有K） | VE01、N4机械item通过、历史source指纹、真实surface/模型与替身混淆 | 原独立判据→现driver/实际证据，保留历史FAIL；不以产品适配测试/重跑刷成功或仅schema通过签语义 |
+
+### 85.2 三方案与强反方审查
+
+| 候选 | 近期收益 | 二阶/三阶代价与裁决 |
+|---|---|---|
+| A 按每个已证缺陷就地修 | 小patch、单测容易快速变绿 | 模型/Task/shape/采纳各加规则，短期遮蔽真实责任断点；每新增profile、材料/类型都须复制，长期易出现同事实不同作用域与作者授权；否决为主方案。只允许已证明独立机械错误由现owner最小修。 |
+| B 新统一模型交互/执行聚合及中央dispatcher | 表面上可把全链字段放入同一对象，容易画统一架构图 | 现RequestIR、AgentRun、AuthoringTask、Gate、Receipt、History已在役；迁移巨大、双写/状态同步/依赖循环、作者数据风险，重造会改变已有正确事务与恢复。违反无重复实体/SoC/YAGNI，否决。 |
+| C（推荐）保持现有主链，按真实业务不变量迁责任、统一生产与消费 | 在原owner修复源头，保留正确机制，清理重复解释/分组/受理 | 需要跨多个现有owner共同改变协议/数据形状、旧pending安全迁移与完整回归；短期测试增红、部分实际调用成本可能增加。长期新增能力按既有共同合同落地，不让Flow各自猜事实。采用分阶段纵向闭环，禁止中间状态新增产品兼容轨。 |
+
+最强反方：
+1. **统一所有产物可能反而错误。** 整章一个item不代表所有多item非法；target_segments真实非连续区间、大纲及合法逐项seed是反例。方案C按现Task/type决定形状，保持合法分组，而非全局maxItems；一个body仍可能有两套版本，需真实语义独审。
+2. **统一作者动作可能把每个点击变成模型Run或大事务。** 现非采纳strict事务的可复用的是身份/权限/原子受理不变量，不是所有操作必须子run或同一种效果。只读、面板机械决策、后台派生按各自真实边界，不把Provider、外部IO或等待作者放进DB事务。历史实际正证仍守。
+3. **共享资格可能变成一套新的万能上下文。** 按需读取与专业必要全文有不同范围，真实成功空与未知不同，复用Scope/Observation及各端口，不让registry收集所有作品事实；对实际没有材料的独立任务合法降级。
+4. **统一评审会增加模型调用。** 仅已获批需要独立语义评审的实际正文产物适用；不对讨论/格式/机械维护强制评审。原QV01的缺调用不等成本优势，预算不足诚实处理；保留真实计量，用R01/R19测量验证成本，不能提前宣称降低Token。
+5. **现有契约未必能表达全部真实语义。** 若确有新字段必要，先用原错误路径和反例证明既有scope/output_contract/receipt/identity不能表达；按项目存在性门禁裁决最小增量，而不是为了“零新增”把信息塞回自然文本。禁止因新抽象名称好看越过依赖方向。
+
+### 85.3 实体存在性与关键历史核定（方案级）
+
+本轮不引入任何新module/struct/table/tool/route/event/config/状态机。拟调整现有合同位置，具体字段与触及文件在各实施子窗口按实际caller再做存在性审查/七问，不能以本表跳过红线。已批准B01原字段/迁移由原owner，不重复新增同义列；未批准的产物基数差异先裁决。
+
+| 现有对象/实际首消费者 | 推荐处置（reuse/refactor-and-retire/reject） |
+|---|---|
+| Common.AuthoringTask scope/output_contract/operation_effect/source，JudgmentDecisionToolContract.execute，AgentPlan.plan_step，TES/AuthoringTaskBuilder→现professional adapter | reuse+refactor：已具业务目标/作用域/输出合同；直接/plan同能力参数适用规则同源，补真实缺字段传递；不新建Task/Goal/ActionRequest。实际world_building已有output_contract.artifact_type，Builder.classify_world_type:579–592词面规则退出；PWF:424角色词面、B30 ChapterStructureMaintenance对title/seq再猜退役到显式结构化事实。角色narrative_role为已有领域字段与合法枚举，作品field/value为现先例，不造任意字段操作。 |
+| RequestIR.Scope/Observation/MessageCoverage/Codec/ChapterReadEvidence/EvidenceUsage/CarryRegistry/MissingPolicyResult/CapabilityFactManifest→DPS/TES/三投影 | reuse+refactor：绑定真实来源/覆盖、单一供应选择、正确缺失与实际gate；拒绝新Material Registry/ContextBlock、全量packet/历史双模型。§80/81原13门缺及单源差额是原owner。 |
+| Gateway/HTTP/SSEStream/Result/Usage/NativeToolExchange/ProviderRunLog→三wire/真实记录 | reuse+refactor：同次原始响应、实际终态/unknown用量、实际纠错保真；禁止每vendor单独定义业务语义/恢复已退役legacy adapter。B83独立官方vendor验证，不硬开未知参数。 |
+| ToolOutputContract/CreativeItemAttributes/ToolArgumentSchema→CreativeProvider.Real；ArtifactAssembler→TentativeArtifactSet→AvailableActionBuilder/TurnResultBuilder→AdoptionWorkflow | refactor-and-retire：同一业务单位产生schema/接收/分组，保留已有items/IDs/来源/实际采纳结构；不新工具/产物组主模型。Common不能依赖Domain，Domain不能依赖Common，已物化单元经application边界传递，不能为共享规则破坏架构。D1–3待作者裁决。 |
+| ProseQualityEvaluator/ProseQualityService/Policy/QualityFinding/TES/PWF→真实正文/修订 | reuse+refactor：评审义务由现正文交付合同而非profile偶然注入决定，复用现evaluator执行依赖；保持真正只做机械检查的合法用途，不建第二评审器/凭空模型调用。 |
+| GateOrder/ExecutionOrchestrator/BehaviorState/AgentRunPolicy/Budget/Server→真实step | reuse+refactor：原B43批准13门，实际12门；原B91已正确反馈/预算保留，补实际run授权与goal完成，不新建Gate/Goal/Watchdog。 |
+| AuthorActionAdmission/Receipt/IdempotencyLedger/AdoptionWorkflow/Repo→Channel/真实作者动作 | reuse+refactor：strict原有AgentRunLog.transaction成功先例，普通采纳/方向/面板沿现owner实际原子结果及完整语义，非法旧动作不能靠socket缓存授权；不新建幂等表或第二Workflow。 |
+| AgentRunLog/StepTracePersistence/InteractionLifecycle/DecisionTrace/ReplayService、实际Memory/Reading/summary/ledger repo→WorkSessionService/WorkspaceChat | reuse+refactor：先存正式结果、真实同次调用、失败保真、回放partial、真实消息身份；将早提交/重复投影责任迁入现owner，不新建Trace/状态事实源。原B67/VS00F-TRACE只实施确证现影响，不独立造维护账。 |
+| 旧Domain.ToolRequest/ToolResult、旧Phase/NextAction兼容、固定fallback、旧slot/前端v2 re-export与相关测试 | reject作为现生产真源；原B45/B40/R17已批准或候选退役见§68/70/78/80/84。实际调用迁完且真实历史/作者资料安全后才删除相应冗余入口；不借R08全仓顺手删除独立旧纯值/数据表。 |
+
+Git演进已核：4fa6e5e7退役原discussion_only?及历史原文词面判定；6b74643b退役普通候选词法guard/同义字段；10f465522既有创作合同收敛；76d1548f/beb5b2de/47fd5c27/b97ff05f为近期B91真实反馈/预算/探索/意图安全方向；a4a8dd6c分离角色与历史、f90ce151统一摘要源、71329bde与2a04403c已有真实叙事/使命材料，不能重写成“此前没有统一机制”。实际JudgmentPlan.do_execute_tool_step:571–596缺quality_provider_execution、TES:2224/2327现nil分支、ProseDraftingWithQuality实际evaluator接线，QV01真实3provider/0evaluator反例可直接复用，不重复同根实验。
+
+### 85.4 必须明确的业务语义裁决（推荐集中一次选择）
+
+- D1 整章候选：推荐whole_chapter严格一个完整正文item、一个采纳单位（改§6.2目前多item双LF规则）。允许任意自然段/场次结构，局部多区间、合法大纲、新写/续写不被此规则一刀切限制。备选方案为保留whole多items且新增/明确组合结构与每组成项身份，复杂且需真实消费者证明必要；仅禁止重复文本/看rationale猜测不是机制方案。
+- D2 world_setting：推荐每item独立可采纳，复合设定写一个item；保持原角色/规则/伏笔独立单元。作者采用一项不自动批准/删除其它候选，真实互斥沿现冲突门。备选为保持整个set一个采纳单位且明文只允许同一复合设定，不能同时让writer产独立备选；当前“写多备选却合成一项”不可保持。
+- D3 角色演化：推荐现单事件合同明确单次输出一项，真实多事件目标经已有多step执行；备选为一次返回多个独立事件、每项同等真实角色/事件/subtype及采纳权限，需完整多事件产品语义。不能首item决定全组。当前建议不为未确认多事件批量需求增加实体。
+
+D1为已批准旧whole表达的实质改变，D2/D3为原产物合同的独立单位裁决，须作者明确选择。其余为已有不变量的技术实现收敛，不以“开始CP2”冒充作者已批准这三处具体语义。**推荐一次确认D1/D2/D3组合；不要求逐模块批准。** 确认后前向修订现VS00M/VS02A相应原条款，冻结CP2责任层设计与下述实施顺序；不写入未批准产品代码。
+
+### 85.5 七问与建议实施顺序（现任务内纵向闭环，非新增R批次/状态账）
+
+Contract：VS00M §6.5 Proposed及已有Accepted/Frozen原义务，D1–3先裁决；Invariant：RC01–06与K01–15全部已确认义务保真；Boundary：仅实际R08/共同受影响消费者及原已批准责任、独立产品排除；Consumer：真实WorkspaceChat→Channel→AgentRun/Task/Provider/结果/作者动作→真实持久与阅读；Proof：§43–83原反例独立expected及真实source，先红后绿、原合法正证保持；Acceptance Driver：现B27/B33/B28/B71/AU及外部Tauri，原pre-registration/Canon/request-facts、有限实模A/B、原门禁；Exploration：按实际缺证真实只读，完整材料不强制多次探索；纯机械测试不伪造作品事实。所有实际改动窗口要重新核文件/数据迁移范围、独立负例与真实消费后再实施。
+
+| 建议窗口（CP3内，须CP2冻结后） | 纵向闭合与前置 | 必要反例/退出（不代最终R08） |
+|---|---|---|
+| S1 真实来源与语义贯通 | 先按原B01真实来源迁移必要部分及K01/02/15；直接判断、plan step、Task、真实目标/原话、既有判断/角色/世界/重编号结构化链同源，保持现gate和作者权限、不新增可执行能力 | 同名/参考对象/明确目标/条件否定/未知ref/plan丢字段、合法自由无章输入/作者登记/0效果；CT31/旧world词面与JP字段丢失原反例、真实Task到实际请求/候选/工作台。同scope/version负例，不让模型目标文本代原话。 |
+| S2 材料资格与来源消费 | K03/04/11/12/15，基于S1真实scope；现carry/实际读/覆盖/版本/hash/used/ref与现记忆/摘要/账面端口，按真实影响迁移共同消费者。原B39/B64/B67/VS00F/G已有owner，真实缺位机械门与S3联接，不重做领域产品 | parent stale/partial、错页/错源/错hash/跨work/session、当前章窗、真空与未知、完整必要正文、真实统计与已采纳区别；CT28/29/30、CR01/FM01/02；共享实际接收与外部VE01证据资格按原独立预期修，真实阅读/请求/零副作用。 |
+| S3 执行准入、原生协议及真实运行终态 | K05/06/07；沿B43已批准13门与真实run allowed_tools、现B91目标/额度/反馈、三wire实际终态与unknown usage、现NativeToolExchange，保持R17实际正确机制。S1/S2变更不得在此闭合前扩大可执行/写入许可 | EX01/02/07、RP11、IR01–09；合法第三次反馈/非终局真实观察/取消/失败计量、同次原生工具拒收，错误/无关artifact不goal_satisfied；真实当前Tauri状态及实际门/调用，不能靠缩timeout或多跑一次。 |
+| S4 候选单位、评审、实际交付 | K08/09/10，S1–3合同/材料/准入成立后；D1–3已冻结。schema+接收+实际物化+真实UI+作者动作的合法单元同批迁；必要evaluator在所有现合法正文Flow中执行；真实失败与纯机械检查区分。普通采纳/动作提交缺口若影响S4验收，与S5相应共同事务同窗口先闭合，不允许新单位通过旧错误授权写canon | N4两整章、合法单item/局部多区间、互斥/独立世界seed、角色演化真实type/companion、伪finding/无evaluator、真实错误hash、正确失败回流、采纳前零canon、作者合法选择/编辑逐字效果。S4外部oracle按同义务验证不共享被测实现产生expected。 |
+| S5 受理、正式结果与作者恢复闭环 | K01/07/10/11/12/13/15；迁普通/面板作者动作到已存在的完整受理/事务原则，按真实副作用归属、先存后发、回放/消息身份/刷新；B47 CAS、strict确认、Provider事实独立保留。实际B67/VS00F-TRACE依赖仅闭合当前受影响结果，不把整个账本改造塞入R08 | CA07/AC01/CA09/CA10/PA04/RP10/UI01–09、旧使命动作/重编号hint、正确CAS/strict路径、真实DB故障注入及重传/竞争/cancel、partial/只读恢复、工作台真实动作及实际持久效果；修复不是仅阻止旧按钮。 |
+| CP4 适格整体回归与有限实模 | 每个S窗口自身必要机制与真实页面已成立；统一用原R08/README全门禁与预注册独立场景/真实三wire影响、相同模型A/B及独立语义，修复实际验收消费者缺陷，非全1153历史重跑 | 原B27 20case、B34机制五组、B33 S1–6、B28原scope及T1/N4/S2/S3/S6现证据与必要负例按原资格保持，实际未运行S1/S4/S5不得补签；原三轮排除、R18文学与R19最终整合待前置。模型残余FAIL需独立归因/影响/裁决，核心系统义务不豁免。 |
+
+依赖裁决：B01已批准真实origin（原2026-10-27整合台账§B01）为S1共用源头，不建第二来源；B43已批准missing_policy/13门为S2/S3必要依赖；B47当前CAS保持，普通动作身份/回执共用实际缺陷在S4/S5；B71为原生执行/正式结果共用owner，B81已签历史范围不重开全部CP；B83仅真实计量义务，不等待所有vendor官方凭据；B67/VS00F-TRACE与B64只当前实际来源/覆盖/事务依赖，B91已交付CP1a–c不重做，独立CP2/CP3统计/durable等按原owner。实施过程中如发现真实依赖阻塞，修原责任或明确按原队列调整，不把所有独立任务作为先决或在B87复制实现。
+
+每个S窗口先封存原基线、scope与独立expected/失败证据，源头合同与其真实消费者同批迁移，验证后按可review粒度中文commit；真实数据迁移先以隔离副本、实际pending/author数据完整性和明确恢复方案证明，不擅自reset作者数据库。已提交应用的回滚基于可审查Git提交/合法数据迁移恢复，不长期保留旧协议fallback、双写或试验flag；若某纵向窗口不能在完整闭环交付，调整窗口边界，不以横向半成品当PASS。不得未经明确授权push（本次仅设计）。
+
+**本轮交付及接续：** 方案已写入VS00M §6.5 Proposed；§85作为CP2规划/裁决记录，NEXT更新为CP2待D1–3选择。未修改应用、原测试、作者数据；未运行新实模/Tauri/全工程门禁，本轮只做设计、存在性核对、Git与原证据回连。等待一次明确业务单位裁决，随后前向冻结原责任契约和实际实施scope，不再开展新一轮全仓审计。R08 doing/NOT PASS，B87历史9/12；CP0/CP1仍PASS，CP2尚未签，CP3/4未开始，R18/R19待前置，原三轮排除。
