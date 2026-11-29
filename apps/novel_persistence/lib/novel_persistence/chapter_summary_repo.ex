@@ -9,6 +9,7 @@ defmodule NovelPersistence.ChapterSummaryRepo do
 
   import Ecto.Query
 
+  alias NovelDomain.AdoptionStatus, as: AdoptionLifecycle
   alias NovelFoundation.Enums.AdoptionStatus
   alias NovelPersistence.Repo
   alias NovelPersistence.Schemas.ChapterSummary
@@ -89,7 +90,7 @@ defmodule NovelPersistence.ChapterSummaryRepo do
   end
 
   @doc """
-  D3 断供扫描：有 ACCEPTED 正文但无当前 ACCEPTED 摘要的章（按 seq 升序），
+  D3 断供扫描：有当前 canon 正文但无当前 ACCEPTED 摘要的章（按 seq 升序），
   返回 `[%{chapter_id, chapter_title, prose_text}]`（正文按场序拼接）。
   """
   def chapters_missing_summary(work_id) when is_binary(work_id) do
@@ -107,13 +108,14 @@ defmodule NovelPersistence.ChapterSummaryRepo do
           join: sc in NovelPersistence.Schemas.Scene,
           on: sc.chapter_id == c.id,
           join: d in NovelPersistence.Schemas.Draft,
-          on: d.scene_id == sc.id and d.status == ^AdoptionStatus.accepted(),
-          where: c.work_id == ^work_uuid,
-          order_by: [asc: c.seq, asc: sc.seq],
-          select: {c.id, c.title, d.content}
+          on: d.scene_id == sc.id and d.status in ^AdoptionLifecycle.canon_statuses(),
+          where: c.work_id == ^work_uuid and d.work_id == ^work_uuid and sc.work_id == ^work_uuid,
+          order_by: [asc: c.seq, asc: sc.seq, desc: d.revision, desc: d.updated_at, desc: d.id],
+          select: {c.id, c.title, sc.id, d.content}
         )
         |> Repo.all()
-        |> Enum.group_by(fn {id, title, _} -> {to_string(id), title} end, fn {_, _, content} ->
+        |> Enum.uniq_by(fn {_id, _title, scene_id, _content} -> scene_id end)
+        |> Enum.group_by(fn {id, title, _, _} -> {to_string(id), title} end, fn {_, _, _, content} ->
           content
         end)
         |> Enum.reject(fn {{id, _title}, _} -> MapSet.member?(summarized, id) end)

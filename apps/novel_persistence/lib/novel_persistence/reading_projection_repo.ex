@@ -9,6 +9,7 @@ defmodule NovelPersistence.ReadingProjectionRepo do
 
   import Ecto.Query
 
+  alias NovelDomain.AdoptionStatus, as: AdoptionLifecycle
   alias NovelDomain.ProseAudit
   alias NovelDomain.ProseWordCount
   alias NovelFoundation.Enums.AdoptionStatus
@@ -281,7 +282,7 @@ defmodule NovelPersistence.ReadingProjectionRepo do
   @doc """
   判断上下文「作品事实」投影（B27 CP4 M01/M16/M20）：按章返回当前采纳草稿事实。
 
-  只读；只取当前 canon（Draft.status=ACCEPTED）与历史 SUPERSEDED 计数：
+  只读；只取领域定义的当前 canon 与历史 SUPERSEDED 计数：
   - `word_count`：当前采纳正文有效字数（与阅读投影同源，去标点/空白口径）
   - `char_count`：当前采纳正文原始字符数（`length(content)`，含标点/空白），与有效字数区分
   - `accepted_draft_count` / `scene_count`：当前有采纳稿的场景数 / 场景总数
@@ -315,14 +316,16 @@ defmodule NovelPersistence.ReadingProjectionRepo do
             Map.update(acc, scene.chapter_id, 1, &(&1 + 1))
           end)
 
+        canon_statuses = AdoptionLifecycle.canon_statuses()
+
         drafts =
           Draft
           |> where(
             [d],
             d.work_id == ^uuid and
-              d.status in ^[AdoptionStatus.accepted(), AdoptionStatus.superseded()]
+              d.status in ^(canon_statuses ++ [AdoptionStatus.superseded()])
           )
-          |> order_by([d], asc: d.scene_id, desc: d.revision)
+          |> order_by([d], asc: d.scene_id, desc: d.revision, desc: d.updated_at, desc: d.id)
           |> select([d], %{
             id: d.id,
             scene_id: d.scene_id,
@@ -332,13 +335,11 @@ defmodule NovelPersistence.ReadingProjectionRepo do
           })
           |> Repo.all()
 
-        accepted_status = AdoptionStatus.accepted()
         superseded_status = AdoptionStatus.superseded()
-        canon_summaries = [AdoptionStatus.accepted(), AdoptionStatus.edited_accepted()]
 
         summaries =
           ChapterSummary
-          |> where([s], s.work_id == ^uuid and s.status in ^canon_summaries)
+          |> where([s], s.work_id == ^uuid and s.status in ^canon_statuses)
           |> order_by([s], desc: s.inserted_at)
           |> select([s], %{
             chapter_id: s.chapter_id,
@@ -353,7 +354,11 @@ defmodule NovelPersistence.ReadingProjectionRepo do
           chapter_drafts =
             Enum.filter(drafts, &(Map.get(chapter_by_scene, &1.scene_id) == chapter.id))
 
-          accepted = Enum.filter(chapter_drafts, &(&1.status == accepted_status))
+          accepted =
+            chapter_drafts
+            |> Enum.filter(&(&1.status in canon_statuses))
+            |> Enum.uniq_by(& &1.scene_id)
+
           superseded = Enum.filter(chapter_drafts, &(&1.status == superseded_status))
           summary = Map.get(summaries, chapter.id)
 
@@ -501,10 +506,13 @@ defmodule NovelPersistence.ReadingProjectionRepo do
   defp accepted_drafts_by_scene([], _work_id), do: %{}
 
   defp accepted_drafts_by_scene(scene_ids, work_id) do
-    accepted = AdoptionStatus.accepted()
+    canon_statuses = AdoptionLifecycle.canon_statuses()
 
     Draft
-    |> where([d], d.work_id == ^work_id and d.scene_id in ^scene_ids and d.status == ^accepted)
+    |> where(
+      [d],
+      d.work_id == ^work_id and d.scene_id in ^scene_ids and d.status in ^canon_statuses
+    )
     |> order_by([d], asc: d.scene_id, desc: d.revision, desc: d.updated_at, desc: d.id)
     |> Repo.all()
     |> Enum.reduce(%{}, fn draft, acc -> Map.put_new(acc, draft.scene_id, draft) end)

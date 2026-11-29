@@ -3,7 +3,11 @@ defmodule NovelPersistence.ReadingProjectionRepoTest do
 
   alias NovelFoundation.Enums.AdoptionStatus
   alias NovelFoundation.Enums.StructureStatus
+  alias NovelPersistence.AdoptionRepository
+  alias NovelPersistence.ChapterSummaryRepo
   alias NovelPersistence.FactInventoryMaterialRepo
+  alias NovelPersistence.MemoryRecallRepo
+  alias NovelPersistence.ProseSearchRepo
   alias NovelPersistence.ReadingProjectionRepo
   alias NovelPersistence.Schemas.Chapter
   alias NovelPersistence.Schemas.ChapterSummary
@@ -298,6 +302,62 @@ defmodule NovelPersistence.ReadingProjectionRepoTest do
              chapter.id,
              empty.id
            ]
+  end
+
+  test "edited accepted is current canon across reading, search, facts and revision qualification" do
+    work_id = Ecto.UUID.generate()
+
+    %{chapter: chapter, scene: scene, draft: old} =
+      insert_reading_chain(work_id, "卷", "章", "旧版线索", :accepted)
+
+    old = old |> Draft.supersede_changeset() |> Repo.update!()
+    body = "新版灯焰"
+
+    current =
+      insert_draft(work_id, scene.id, body, AdoptionStatus.edited_accepted(), old.revision + 1)
+
+    insert_draft(work_id, scene.id, "未采纳线索", AdoptionStatus.tentative(), current.revision + 1)
+    ref = "chapter:#{chapter.id}"
+    draft_ref = "draft:#{current.id}"
+    version_ref = "#{draft_ref}:#{current.revision}"
+
+    assert ReadingProjectionRepo.accepted_chapter_prose(work_id, ref) == body
+
+    assert {:ok, %{text: ^body, spans: [{0, 12, {^draft_ref, revision}}]}} =
+             ReadingProjectionRepo.accepted_chapter_material(work_id, ref)
+
+    assert revision == current.revision
+    assert ReadingProjectionRepo.toc(work_id).total_word_count == 4
+
+    assert %{
+             word_count: 4,
+             char_count: 4,
+             accepted_draft_count: 1,
+             current_draft_refs: [^version_ref],
+             superseded_draft_count: 1
+           } =
+             ReadingProjectionRepo.chapter_facts(work_id)[chapter.id]
+
+    assert {:ok, [%{chapter_id: id}]} = ProseSearchRepo.search(work_id, "新版灯焰")
+    assert id == chapter.id
+    assert {:ok, []} = ProseSearchRepo.search(work_id, "旧版线索")
+    assert {:ok, []} = ProseSearchRepo.search(work_id, "未采纳线索")
+
+    assert AdoptionRepository.has_accepted_chapter_identity?(work_id, ref)
+
+    assert {:ok, %{scopes: [%{draft_ref: ^version_ref, content: ^body}]}} =
+             AdoptionRepository.accepted_chapter_scopes(work_id, ref)
+
+    assert {:ok, %{versions: %{^draft_ref => revision}}} =
+             AdoptionRepository.canon_snapshot(work_id, {:chapter_prose, ref})
+
+    assert revision == current.revision
+    assert MemoryRecallRepo.current_chapter_position(work_id) == chapter.seq
+
+    assert [%{chapter_id: id, prose_text: ^body}] =
+             ChapterSummaryRepo.chapters_missing_summary(work_id)
+
+    assert id == chapter.id
   end
 
   describe "accepted_chapter_prose/2" do

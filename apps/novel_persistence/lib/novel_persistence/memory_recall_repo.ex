@@ -8,8 +8,8 @@ defmodule NovelPersistence.MemoryRecallRepo do
 
   import Ecto.Query
 
+  alias NovelDomain.AdoptionStatus
   alias NovelDomain.MemoryValidity
-  alias NovelFoundation.Enums.AdoptionStatus
   alias NovelFoundation.Enums.MemoryStatus
   alias NovelPersistence.Repo
   alias NovelPersistence.Schemas.Chapter
@@ -68,12 +68,12 @@ defmodule NovelPersistence.MemoryRecallRepo do
   @doc "当前叙事位置：作品已采纳正文的最大章节序号；无已采纳章节时返回 nil。"
   @spec current_chapter_position(Ecto.UUID.t()) :: integer() | nil
   def current_chapter_position(work_id) do
-    accepted = AdoptionStatus.accepted()
+    canon_statuses = AdoptionStatus.canon_statuses()
 
     Chapter
     |> join(:inner, [c], s in Scene, on: s.chapter_id == c.id and s.work_id == ^work_id)
     |> join(:inner, [_c, s], d in Draft,
-      on: d.scene_id == s.id and d.work_id == ^work_id and d.status == ^accepted
+      on: d.scene_id == s.id and d.work_id == ^work_id and d.status in ^canon_statuses
     )
     |> where([c], c.work_id == ^work_id)
     |> select([c], max(c.seq))

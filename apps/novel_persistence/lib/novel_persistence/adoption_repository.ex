@@ -15,6 +15,7 @@ defmodule NovelPersistence.AdoptionRepository do
   import Ecto.Query
 
   alias NovelCommon.Contracts.CreativeItemAttributes
+  alias NovelDomain.AdoptionStatus, as: AdoptionLifecycle
   alias NovelDomain.ChapterPlanDirection
   alias NovelDomain.VolumeBlueprint
   alias NovelFoundation.Enums.AdoptionStatus
@@ -863,7 +864,7 @@ defmodule NovelPersistence.AdoptionRepository do
         |> where(
           [d],
           d.scene_id == ^scene.id and d.work_id == ^work_id and
-            d.status in ^[AdoptionStatus.accepted(), AdoptionStatus.edited_accepted()]
+            d.status in ^AdoptionLifecycle.canon_statuses()
         )
         |> repo.all()
       end)
@@ -1117,12 +1118,12 @@ defmodule NovelPersistence.AdoptionRepository do
   def overwrite_reader, do: &has_accepted_chapter_identity?/2
 
   defp chapter_has_accepted_prose?(work_uuid, chapter_id) do
-    accepted = AdoptionStatus.accepted()
+    canon_statuses = AdoptionLifecycle.canon_statuses()
 
     Chapter
     |> join(:inner, [c], s in Scene, on: s.chapter_id == c.id and s.work_id == ^work_uuid)
     |> join(:inner, [_c, s], d in Draft,
-      on: d.scene_id == s.id and d.work_id == ^work_uuid and d.status == ^accepted
+      on: d.scene_id == s.id and d.work_id == ^work_uuid and d.status in ^canon_statuses
     )
     |> where([c], c.id == ^chapter_id and c.work_id == ^work_uuid)
     |> Repo.exists?()
@@ -2011,29 +2012,17 @@ defmodule NovelPersistence.AdoptionRepository do
   end
 
   defp chapter_accepted_prose_for(work_uuid, chapter) do
-    Scene
-    |> where([s], s.chapter_id == ^chapter.id and s.work_id == ^work_uuid)
-    |> order_by([s], asc: s.seq)
-    |> Repo.all()
-    |> Enum.map(fn scene ->
-      Draft
-      |> where(
-        [d],
-        d.work_id == ^work_uuid and d.scene_id == ^scene.id and
-          d.status == ^AdoptionStatus.accepted()
-      )
-      |> order_by([d], desc: d.revision, desc: d.updated_at)
-      |> limit(1)
-      |> Repo.one()
-    end)
-    |> ReadingProjectionRepo.chapter_prose_text()
+    ReadingProjectionRepo.accepted_chapter_prose(work_uuid, "chapter:#{chapter.id}")
   end
 
   defp accepted_draft_refs(work_uuid, chapter_id) do
     Scene
     |> join(:inner, [s], d in Draft, on: d.scene_id == s.id and d.work_id == ^work_uuid)
-    |> where([s, d], s.chapter_id == ^chapter_id and d.status == ^AdoptionStatus.accepted())
-    |> order_by([s, d], asc: s.seq, desc: d.revision)
+    |> where(
+      [s, d],
+      s.chapter_id == ^chapter_id and d.status in ^AdoptionLifecycle.canon_statuses()
+    )
+    |> order_by([s, d], asc: s.seq, desc: d.revision, desc: d.updated_at, desc: d.id)
     |> select([s, d], %{id: d.id, revision: d.revision, scene_id: s.id})
     |> Repo.all()
     |> Enum.uniq_by(& &1.scene_id)
@@ -2412,15 +2401,15 @@ defmodule NovelPersistence.AdoptionRepository do
   end
 
   defp scene_accepted_scope(work_uuid, scene) do
-    accepted = AdoptionStatus.accepted()
+    canon_statuses = AdoptionLifecycle.canon_statuses()
 
     draft =
       Draft
       |> where(
         [d],
-        d.work_id == ^work_uuid and d.scene_id == ^scene.id and d.status == ^accepted
+        d.work_id == ^work_uuid and d.scene_id == ^scene.id and d.status in ^canon_statuses
       )
-      |> order_by([d], desc: d.revision, desc: d.updated_at)
+      |> order_by([d], desc: d.revision, desc: d.updated_at, desc: d.id)
       |> limit(1)
       |> Repo.one()
 
@@ -2544,7 +2533,7 @@ defmodule NovelPersistence.AdoptionRepository do
          true <- draft.work_id == work_id,
          %Scene{} = scene <- repo.get(Scene, draft.scene_id),
          true <- scene.chapter_id == chapter_id,
-         true <- draft.status in [AdoptionStatus.accepted(), AdoptionStatus.edited_accepted()],
+         true <- draft.status in AdoptionLifecycle.canon_statuses(),
          true <- revision == nil or to_string(draft.revision) == to_string(revision) do
       {:ok, Map.merge(draft, %{scene_id: draft.scene_id})}
     else
@@ -2810,7 +2799,7 @@ defmodule NovelPersistence.AdoptionRepository do
   # ADR-0019 INV-4（Q1Cb）：supersede 也必须经持久化边界矩阵校验，不再用
   # update_all 绕过 changeset（update_all 不触发 validate_adoption_transition）。
   defp supersede_accepted_drafts(repo, work_id, scene_id) do
-    accepted_statuses = [AdoptionStatus.accepted(), AdoptionStatus.edited_accepted()]
+    accepted_statuses = AdoptionLifecycle.canon_statuses()
 
     Draft
     |> where(

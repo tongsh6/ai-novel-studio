@@ -12,7 +12,7 @@ defmodule NovelPersistence.ProseSearchRepo do
 
   import Ecto.Query
 
-  alias NovelFoundation.Enums.AdoptionStatus
+  alias NovelDomain.AdoptionStatus
   alias NovelPersistence.Repo
   alias NovelPersistence.Schemas.{Chapter, Draft, Scene}
 
@@ -123,12 +123,12 @@ defmodule NovelPersistence.ProseSearchRepo do
   # 与 ReadingProjectionRepo 同一选取语义：每 scene 最高 revision 的 accepted
   # draft；按章聚合（chapter seq / scene seq 顺序拼接）。
   defp chapter_rows(work_uuid) do
-    accepted = AdoptionStatus.accepted()
+    canon_statuses = AdoptionStatus.canon_statuses()
 
     Draft
     |> join(:inner, [d], s in Scene, on: s.id == d.scene_id and s.work_id == d.work_id)
     |> join(:inner, [d, s], c in Chapter, on: c.id == s.chapter_id and c.work_id == d.work_id)
-    |> where([d], d.work_id == ^work_uuid and d.status == ^accepted)
+    |> where([d], d.work_id == ^work_uuid and d.status in ^canon_statuses)
     |> order_by([d, s, c],
       asc: c.seq,
       asc: s.seq,
