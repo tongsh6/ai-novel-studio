@@ -16,6 +16,7 @@ defmodule NovelApplication.CandidateAdoptionEffect do
   """
 
   alias NovelDomain.TentativeArtifactSet
+  alias NovelFoundation.Enums.{AdoptionStatus, MemoryStatus}
 
   @append_memory_types ~w(character_seed character_evolution_seed plot_direction
                           world_setting foreshadowing_seed world_rule_seed
@@ -23,6 +24,9 @@ defmodule NovelApplication.CandidateAdoptionEffect do
 
   @memory_revision_types ~w(world_setting world_rule_seed style_rule_seed constraint_seed)a
   @prose_types ~w(prose_fragment scene_draft)a
+
+  # guard 内不能调用枚举函数，编译期展开为字面量后仍由 lint 守护来源。
+  @resolved_adoption_statuses [AdoptionStatus.accepted(), AdoptionStatus.edited_accepted()]
 
   @doc """
   把本候选的 adoption_effect 合并进 pending payload；无可证明 effect 时原样返回。
@@ -46,8 +50,8 @@ defmodule NovelApplication.CandidateAdoptionEffect do
     target = field(payload, :supersedes_ref)
     status = field(payload, :revision_target_status)
 
-    if memory_revision_type?(type) and (status == "ACCEPTED" or not is_nil(target)) do
-      with true <- status == "ACCEPTED",
+    if memory_revision_type?(type) and (status == AdoptionStatus.accepted() or not is_nil(target)) do
+      with true <- status == AdoptionStatus.accepted(),
            true <- is_binary(revision) and is_binary(target),
            true <- field(artifact, :revision_of) in [nil, revision],
            true <- field(artifact, :supersedes_ref) in [nil, target],
@@ -74,7 +78,7 @@ defmodule NovelApplication.CandidateAdoptionEffect do
         "adoption_status" => status,
         "artifact_type" => source_type
       }
-      when status in ["ACCEPTED", "EDITED_ACCEPTED"] ->
+      when status in @resolved_adoption_statuses ->
         if source_type == to_string(type),
           do: {:ok, source},
           else: {:error, :invalid_adoption_effect}
@@ -89,7 +93,9 @@ defmodule NovelApplication.CandidateAdoptionEffect do
 
     case NovelPersistence.MemoryManagementRepo.get(work_id, target) do
       %{source_id: ^mutation_ref, status: status} when is_binary(mutation_ref) ->
-        if status in ["CONFIRMED", "STABILIZED"], do: :ok, else: {:error, :stale_base_version}
+        if status in [MemoryStatus.confirmed(), MemoryStatus.stabilized()],
+          do: :ok,
+          else: {:error, :stale_base_version}
 
       _ ->
         {:error, :target_missing}

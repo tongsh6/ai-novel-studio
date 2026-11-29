@@ -76,7 +76,11 @@ defmodule LintEnumLiterals do
     # 伏笔账（promise）状态 OPEN，非 behavior_status 枚举值。
     {"apps/novel_application/lib/novel_application/ledger_adjudication_service.ex", "OPEN"},
     {"apps/novel_application/lib/novel_application/ledger_maintenance.ex", "OPEN"},
-    {"apps/novel_domain/lib/novel_domain/ledger_entry.ex", "OPEN"}
+    {"apps/novel_domain/lib/novel_domain/ledger_entry.ex", "OPEN"},
+    # work_direction_adoption 中 "turn" 是运行 ID 前缀、"WORK" 是方向作用域标签，
+    # 非 source_type/memory_scope 枚举字段写入。
+    {"apps/novel_application/lib/novel_application/work_direction_adoption.ex", "turn"},
+    {"apps/novel_application/lib/novel_application/work_direction_adoption.ex", "WORK"}
   ]
 
   def run do

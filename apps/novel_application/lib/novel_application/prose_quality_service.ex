@@ -22,6 +22,7 @@ defmodule NovelApplication.ProseQualityService do
   alias NovelCommon.ProseEvidence
   alias NovelCommon.RequestIR
   alias NovelDomain.QualityFinding
+  alias NovelFoundation.Enums.AdoptionStatus
 
   @doc "Resolve the existing independent evaluator dependency and bind it to the actual runtime step."
   def evaluator_execution(spec, snapshot) do
@@ -90,7 +91,7 @@ defmodule NovelApplication.ProseQualityService do
     payload = field(entry, :payload)
 
     field(entry, :artifact_type) in [:prose_fragment, "prose_fragment"] and
-      field(entry, :adoption_status) == "TENTATIVE" and is_map(payload) and
+      field(entry, :adoption_status) == AdoptionStatus.tentative() and is_map(payload) and
       not ChapterRevisionScope.declares_revision_scope?(payload) and
       is_nil(field(payload, :revision_target_status)) and
       is_nil(field(payload, :supersedes_ref)) and

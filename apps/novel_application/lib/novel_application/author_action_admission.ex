@@ -25,6 +25,7 @@ defmodule NovelApplication.AuthorActionAdmission do
   alias NovelDomain.AgentRun
   alias NovelDomain.AuthorActionInput
   alias NovelDomain.BehaviorState
+  alias NovelFoundation.Enums.AdoptionStatus
   alias NovelPersistence.{AgentRunLog, AuthorActionReceiptRepo, WorkSessionRepo}
 
   @type context :: %{
@@ -589,7 +590,7 @@ defmodule NovelApplication.AuthorActionAdmission do
       [entry] ->
         if field(entry, :source_session_id) == run.session_id and
              field(entry, :source_turn_ref) == input.source_turn_ref and
-             field(entry, :adoption_status) == "TENTATIVE" and
+             field(entry, :adoption_status) == AdoptionStatus.tentative() and
              ProseQualityService.reviewed_source_matches?(source, entry),
            do: :ok,
            else: {:error, :quality_revision_target_not_current}

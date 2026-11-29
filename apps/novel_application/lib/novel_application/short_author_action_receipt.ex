@@ -2,6 +2,7 @@ defmodule NovelApplication.ShortAuthorActionReceipt do
   @moduledoc "Record and qualify the formal receipt of a committed deterministic author action. Reuses the existing semantic key and receipt repository."
 
   alias NovelApplication.ActionIdempotencyLedger
+  alias NovelFoundation.Enums.AdoptionStatus
   alias NovelPersistence.AuthorActionReceiptRepo
 
   @doc "Deterministic artifact actions use the same strict semantic receipt without inventing a run."
@@ -186,7 +187,8 @@ defmodule NovelApplication.ShortAuthorActionReceipt do
     mutation = get_in(stored, ["persistence", "mutation_id"])
 
     Enum.any?(get_in(turn, ["adoption_state", "resolved"]) || [], fn item ->
-      item["artifact_id"] == ref and item["adoption_status"] in ["ACCEPTED", "EDITED_ACCEPTED"] and
+      item["artifact_id"] == ref and
+        item["adoption_status"] in [AdoptionStatus.accepted(), AdoptionStatus.edited_accepted()] and
         item["mutation_ref"] == mutation and is_binary(mutation)
     end)
   end
@@ -194,7 +196,7 @@ defmodule NovelApplication.ShortAuthorActionReceipt do
   defp committed_effect_matches?(%{"status" => "discarded"}, turn, ref) do
     Enum.any?(
       get_in(turn, ["adoption_state", "resolved"]) || [],
-      &(&1["artifact_id"] == ref and &1["adoption_status"] == "DISCARDED")
+      &(&1["artifact_id"] == ref and &1["adoption_status"] == AdoptionStatus.discarded())
     )
   end
 
