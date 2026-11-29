@@ -5,7 +5,13 @@ defmodule NovelApplication.ExplorationServiceTest do
 
   import NovelApplication.TestChapterReadFixtures
 
-  alias NovelApplication.{AdoptionWorkflow, ExplorationService, WorkService}
+  alias NovelApplication.{
+    AdoptionWorkflow,
+    ExplorationService,
+    ObservationQualification,
+    WorkService
+  }
+
   alias NovelDomain.ProseFormatting
   alias NovelFoundation.Enums.AdoptionStatus
   alias NovelFoundation.Enums.MemorySourceType
@@ -68,7 +74,7 @@ defmodule NovelApplication.ExplorationServiceTest do
     assert miss.source_refs == []
     assert miss.content["facts"]["hit_count"] == 0
 
-    assert ExplorationService.observation_coverage(work_id, [search, miss]) == %{
+    assert ObservationQualification.coverage(work_id, [search, miss]) == %{
              "observation:search-old" => %{"status" => "partial"},
              "observation:search-empty" => %{"status" => "partial"}
            }
@@ -76,7 +82,7 @@ defmodule NovelApplication.ExplorationServiceTest do
     draft = Repo.get_by!(Draft, work_id: work_id)
     Repo.query!("UPDATE drafts SET content = ? WHERE id = ?", ["他拿出一张通行证。", draft.id])
 
-    assert ExplorationService.observation_coverage(work_id, [search, miss]) == %{
+    assert ObservationQualification.coverage(work_id, [search, miss]) == %{
              "observation:search-old" => %{"status" => "stale"},
              "observation:search-empty" => %{"status" => "stale"}
            }
@@ -88,19 +94,19 @@ defmodule NovelApplication.ExplorationServiceTest do
     assert empty.source_refs == []
     memory = insert_memory(work_id, MemoryType.world_rule(), "潮汐门槛只在雨夜开启")
 
-    assert ExplorationService.observation_coverage(work_id, [empty]) ==
+    assert ObservationQualification.coverage(work_id, [empty]) ==
              %{"observation:memory-empty" => %{"status" => "stale"}}
 
     selected = read.("memory_recall", "潮汐门槛", "memory-old")
 
-    assert ExplorationService.observation_coverage(work_id, [selected]) ==
+    assert ObservationQualification.coverage(work_id, [selected]) ==
              %{"observation:memory-old" => %{"status" => "partial"}}
 
     memory
     |> Ecto.Changeset.change(content: "潮汐门槛只在雪夜开启", version: memory.version + 1)
     |> Repo.update!()
 
-    assert ExplorationService.observation_coverage(work_id, [selected]) ==
+    assert ObservationQualification.coverage(work_id, [selected]) ==
              %{"observation:memory-old" => %{"status" => "stale"}}
   end
 

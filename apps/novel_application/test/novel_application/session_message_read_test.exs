@@ -18,6 +18,7 @@ defmodule NovelApplication.SessionMessageReadTest do
     DialoguePlanningService,
     ExplorationService,
     JudgmentProtocol,
+    ObservationQualification,
     TestAgenticLoopFixtures,
     WorkService
   }
@@ -81,17 +82,17 @@ defmodule NovelApplication.SessionMessageReadTest do
         )
       )
 
-    assert ExplorationService.observation_coverage(context.work.id, [leaf], context.session.id) ==
+    assert ObservationQualification.coverage(context.work.id, [leaf], context.session.id) ==
              %{"observation:original" => %{"status" => "complete"}}
 
     {:ok, other} = WorkSessionRepo.create(%{work_id: context.work.id, title: "另一个会话"})
 
-    assert ExplorationService.observation_coverage(context.work.id, [leaf], other.id) ==
+    assert ObservationQualification.coverage(context.work.id, [leaf], other.id) ==
              %{"observation:original" => %{"status" => "stale"}}
 
     wrong_page = put_in(leaf, [:content, "summary"], "新钟在退潮时鸣响。")
 
-    assert ExplorationService.observation_coverage(
+    assert ObservationQualification.coverage(
              context.work.id,
              [wrong_page],
              context.session.id

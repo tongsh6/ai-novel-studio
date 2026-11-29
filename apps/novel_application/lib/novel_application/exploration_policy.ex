@@ -272,9 +272,107 @@ defmodule NovelApplication.ExplorationPolicy do
     end
   end
 
+  @doc "只认上一真实页的同源下一坐标；复用各读口解析规则，不执行读取或推断目标。"
+  @spec continuation_offset?(String.t(), String.t()) :: boolean()
+  def continuation_offset?("chapter_read", query) do
+    case ExplorationService.selector("chapter_read", query) do
+      {:ok, {_target, offset}} -> offset > 0
+      _ -> false
+    end
+  end
+
+  def continuation_offset?("session_message_read", query),
+    do: positive_offset?(ExplorationService.selector("session_message_read", query))
+
+  def continuation_offset?("archive_read", query),
+    do: positive_offset?(ExplorationService.selector("archive_read", String.trim(query)))
+
+  def continuation_offset?("session_adoptions", query),
+    do: positive_offset?(ExplorationService.selector("session_adoptions", query))
+
+  def continuation_offset?("memory_recall", query),
+    do: positive_offset?(ExplorationService.selector("memory_recall", query))
+
+  def continuation_offset?(_tool, _query), do: false
+
+  defp positive_offset?({:ok, %{offset: offset}}), do: offset > 0
+  defp positive_offset?(_selector), do: false
+
+  @spec continuation_request?(String.t(), String.t(), map() | nil) :: boolean()
+  def continuation_request?(
+        "chapter_read",
+        query,
+        %{tool: "chapter_read", chapter_ref: ref, next_offset: offset}
+      )
+      when is_binary(query) and is_integer(offset) and offset > 0 do
+    case ExplorationService.selector("chapter_read", query) do
+      {:ok, {{:ref, uuid}, ^offset}} -> ExplorationService.chapter_ref_id(ref) == uuid
+      _ -> false
+    end
+  end
+
+  def continuation_request?(
+        "session_message_read",
+        query,
+        %{
+          tool: "session_message_read",
+          run_id: run_id,
+          run_sequence: sequence,
+          next_offset: offset
+        }
+      )
+      when is_integer(offset) and offset > 0 do
+    ExplorationService.selector("session_message_read", query) ==
+      {:ok, %{run_id: run_id, run_sequence: sequence, offset: offset}}
+  end
+
+  def continuation_request?(
+        "archive_read",
+        query,
+        %{tool: "archive_read", facet: facet, ref: ref, next_offset: offset}
+      )
+      when is_binary(query) and is_integer(offset) and offset > 0 do
+    ExplorationService.selector("archive_read", String.trim(query)) ==
+      {:ok, %{facet: facet, ref: ref, offset: offset}}
+  end
+
+  def continuation_request?("session_adoptions", query, %{
+        tool: "session_adoptions",
+        kind: "directory",
+        query: search,
+        next_offset: offset
+      })
+      when is_integer(offset) and offset > 0 do
+    ExplorationService.selector("session_adoptions", query) ==
+      {:ok, %{kind: "directory", query: search, offset: offset}}
+  end
+
+  def continuation_request?("session_adoptions", query, %{
+        tool: "session_adoptions",
+        kind: "detail",
+        artifact_ref: ref,
+        next_offset: offset
+      })
+      when is_integer(offset) and offset > 0 do
+    ExplorationService.selector("session_adoptions", query) ==
+      {:ok, %{kind: "detail", artifact_ref: ref, offset: offset}}
+  end
+
+  def continuation_request?("memory_recall", query, %{
+        tool: "memory_recall",
+        memory_ref: ref,
+        next_offset: offset
+      })
+      when is_integer(offset) and offset > 0 do
+    ExplorationService.selector("memory_recall", query) ==
+      {:ok, %{kind: "detail", memory_ref: ref, offset: offset}}
+  end
+
+  def continuation_request?(_tool, _query, _continuation), do: false
+
   defp unqualified_continuation?(%{tool: tool, query: query}, budget) do
-    ExplorationService.continuation_offset?(tool, query) and
-      not ExplorationService.continuation_request?(tool, query, Map.get(budget, :continuation))
+    continuation_offset?(tool, query) and
+      not continuation_request?(tool, query, Map.get(budget, :continuation))
   end
 
   @doc "Progress identifies actual observation evidence, not request/step IDs or count."

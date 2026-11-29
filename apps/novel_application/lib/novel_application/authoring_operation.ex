@@ -12,7 +12,7 @@ defmodule NovelApplication.AuthoringOperation do
   alias NovelApplication.AuthoringSessionHistory
   alias NovelApplication.AuthoringTranscript
   alias NovelApplication.ExecutionOrchestrator
-  alias NovelApplication.ExplorationService
+  alias NovelApplication.ObservationQualification
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.Operation
 
@@ -52,7 +52,7 @@ defmodule NovelApplication.AuthoringOperation do
 
   def qualify_observations(%RequestIR{} = ir) do
     coverage =
-      ExplorationService.observation_coverage(
+      ObservationQualification.coverage(
         ir.run[:work_id],
         RequestIR.visible_observations(ir),
         ir.run[:session_id]

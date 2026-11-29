@@ -2,7 +2,14 @@ defmodule NovelApplication.SessionAdoptionsReadTest do
   use ExUnit.Case, async: false
 
   alias Ecto.Adapters.SQL.Sandbox
-  alias NovelApplication.{ExplorationService, WorkService}
+
+  alias NovelApplication.{
+    ExplorationPolicy,
+    ExplorationService,
+    ObservationQualification,
+    WorkService
+  }
+
   alias NovelPersistence.Repo
 
   setup do
@@ -225,12 +232,12 @@ defmodule NovelApplication.SessionAdoptionsReadTest do
     detail_query = ~s({"artifact_ref":"qualification-candidate","offset":0})
     detail = read.(detail_query, "detail")
 
-    assert ExplorationService.observation_coverage(work.id, [directory, detail], session.id) == %{
+    assert ObservationQualification.coverage(work.id, [directory, detail], session.id) == %{
              "observation:directory" => %{"status" => "complete"},
              "observation:detail" => %{"status" => "complete"}
            }
 
-    assert ExplorationService.observation_coverage(
+    assert ObservationQualification.coverage(
              work.id,
              [directory, detail],
              Ecto.UUID.generate()
@@ -250,7 +257,7 @@ defmodule NovelApplication.SessionAdoptionsReadTest do
     fresh = read.(detail_query, "detail-new")
     assert fresh.content["facts"]["artifact"]["status"] == "ACCEPTED"
 
-    assert ExplorationService.observation_coverage(
+    assert ObservationQualification.coverage(
              work.id,
              [directory, detail, fresh],
              session.id
@@ -328,13 +335,13 @@ defmodule NovelApplication.SessionAdoptionsReadTest do
       next_offset: 6_000
     }
 
-    assert ExplorationService.continuation_request?(
+    assert ExplorationPolicy.continuation_request?(
              "session_adoptions",
              ~s({"query":"雨夜","offset":3}),
              directory
            )
 
-    assert ExplorationService.continuation_request?(
+    assert ExplorationPolicy.continuation_request?(
              "session_adoptions",
              ~s({"artifact_ref":"candidate-a","offset":6000}),
              detail
@@ -345,7 +352,7 @@ defmodule NovelApplication.SessionAdoptionsReadTest do
           ~s({"query":"雨夜","offset":6}),
           ~s({"artifact_ref":"candidate-a","offset":3})
         ] do
-      refute ExplorationService.continuation_request?("session_adoptions", query, directory)
+      refute ExplorationPolicy.continuation_request?("session_adoptions", query, directory)
     end
 
     for query <- [
@@ -353,16 +360,16 @@ defmodule NovelApplication.SessionAdoptionsReadTest do
           ~s({"artifact_ref":"candidate-a","offset":6001}),
           ~s({"query":"candidate-a","offset":6000})
         ] do
-      refute ExplorationService.continuation_request?("session_adoptions", query, detail)
+      refute ExplorationPolicy.continuation_request?("session_adoptions", query, detail)
     end
 
-    refute ExplorationService.continuation_request?(
+    refute ExplorationPolicy.continuation_request?(
              "archive_read",
              ~s({"artifact_ref":"candidate-a","offset":6000}),
              detail
            )
 
-    refute ExplorationService.continuation_request?(
+    refute ExplorationPolicy.continuation_request?(
              "session_adoptions",
              ~s({"artifact_ref":"candidate-a","offset":6000}),
              %{detail | next_offset: nil}

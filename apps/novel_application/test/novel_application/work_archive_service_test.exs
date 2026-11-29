@@ -2,7 +2,15 @@ defmodule NovelApplication.WorkArchiveServiceTest do
   use ExUnit.Case, async: false
 
   alias Ecto.Adapters.SQL.Sandbox
-  alias NovelApplication.{CharacterProfile, ExplorationService, WorkArchiveService, WorkService}
+
+  alias NovelApplication.{
+    CharacterProfile,
+    ExplorationService,
+    ObservationQualification,
+    WorkArchiveService,
+    WorkService
+  }
+
   alias NovelFoundation.Enums.AdoptionStatus
   alias NovelFoundation.Enums.MemorySourceType
   alias NovelFoundation.Enums.MemoryStatus
@@ -266,19 +274,19 @@ defmodule NovelApplication.WorkArchiveServiceTest do
     detail = read.(detail_query, "observation:detail-old")
     observations = [directory, detail]
 
-    assert ExplorationService.observation_coverage(work.id, observations) == %{
+    assert ObservationQualification.coverage(work.id, observations) == %{
              "observation:directory-old" => %{"status" => "complete"},
              "observation:detail-old" => %{"status" => "complete"}
            }
 
-    assert ExplorationService.observation_coverage(other.id, observations) == %{
+    assert ObservationQualification.coverage(other.id, observations) == %{
              "observation:directory-old" => %{"status" => "stale"},
              "observation:detail-old" => %{"status" => "stale"}
            }
 
     character |> Ecto.Changeset.change(narrative_role: "PROTAGONIST") |> Repo.update!()
 
-    assert ExplorationService.observation_coverage(work.id, observations) == %{
+    assert ObservationQualification.coverage(work.id, observations) == %{
              "observation:directory-old" => %{"status" => "stale"},
              "observation:detail-old" => %{"status" => "stale"}
            }
@@ -290,7 +298,7 @@ defmodule NovelApplication.WorkArchiveServiceTest do
 
     assert fresh.content["facts"]["character"]["narrative_role"] == "PROTAGONIST"
 
-    assert ExplorationService.observation_coverage(work.id, [detail, fresh]) == %{
+    assert ObservationQualification.coverage(work.id, [detail, fresh]) == %{
              "observation:detail-old" => %{"status" => "stale"},
              "observation:detail-new" => %{"status" => "complete"}
            }
@@ -302,12 +310,12 @@ defmodule NovelApplication.WorkArchiveServiceTest do
     {:ok, raw} = ExplorationService.run(work.id, "archive_read", "characters")
     empty = canonical_observation(Map.put(raw, :observation_ref, "observation:empty-directory"))
 
-    assert ExplorationService.observation_coverage(work.id, [empty]) ==
+    assert ObservationQualification.coverage(work.id, [empty]) ==
              %{"observation:empty-directory" => %{"status" => "complete"}}
 
     profile_character(work.id, "新增角色", "真实事实")
 
-    assert ExplorationService.observation_coverage(work.id, [empty]) ==
+    assert ObservationQualification.coverage(work.id, [empty]) ==
              %{"observation:empty-directory" => %{"status" => "stale"}}
   end
 
@@ -334,13 +342,13 @@ defmodule NovelApplication.WorkArchiveServiceTest do
     assert page.content["summary"] =~ "东门会合"
     assert design.versions == %{}
 
-    assert ExplorationService.observation_coverage(work.id, observations) ==
+    assert ObservationQualification.coverage(work.id, observations) ==
              Map.new(
                ["design", "prose", "directory"],
                &{"observation:" <> &1, %{"status" => "complete"}}
              )
 
-    assert Enum.all?(ExplorationService.observation_coverage(foreign.id, observations), fn {_, v} ->
+    assert Enum.all?(ObservationQualification.coverage(foreign.id, observations), fn {_, v} ->
              v["status"] == "stale"
            end)
 
@@ -351,7 +359,7 @@ defmodule NovelApplication.WorkArchiveServiceTest do
     assert fresh.content["facts"] == design.content["facts"]
     assert fresh.content["summary"] =~ "西门会合"
 
-    assert ExplorationService.observation_coverage(work.id, observations ++ [fresh]) == %{
+    assert ObservationQualification.coverage(work.id, observations ++ [fresh]) == %{
              "observation:design" => %{"status" => "stale"},
              "observation:prose" => %{"status" => "stale"},
              "observation:directory" => %{"status" => "complete"},

@@ -134,102 +134,6 @@ defmodule NovelApplication.ExplorationService do
   @spec tool_names() :: [String.t()]
   def tool_names, do: Enum.map(@catalog, & &1.tool)
 
-  @doc "只认上一真实页的同源下一坐标；复用各读口解析规则，不执行读取或推断目标。"
-  @spec continuation_offset?(String.t(), String.t()) :: boolean()
-  def continuation_offset?("chapter_read", query) do
-    case chapter_query(query) do
-      {:ok, _target, offset} -> offset > 0
-      _ -> false
-    end
-  end
-
-  def continuation_offset?("session_message_read", query),
-    do: positive_offset?(SessionMessageRead.parse_query(query))
-
-  def continuation_offset?("archive_read", query),
-    do: positive_offset?(WorkArchiveService.selector(String.trim(query)))
-
-  def continuation_offset?("session_adoptions", query),
-    do: positive_offset?(adoption_query(query))
-
-  def continuation_offset?("memory_recall", query),
-    do: positive_offset?(MemoryManagementService.recall_selector(query))
-
-  def continuation_offset?(_tool, _query), do: false
-
-  defp positive_offset?({:ok, %{offset: offset}}), do: offset > 0
-  defp positive_offset?(_selector), do: false
-
-  @spec continuation_request?(String.t(), String.t(), map() | nil) :: boolean()
-  def continuation_request?(
-        "chapter_read",
-        query,
-        %{tool: "chapter_read", chapter_ref: ref, next_offset: offset}
-      )
-      when is_binary(query) and is_integer(offset) and offset > 0 do
-    case chapter_query(query) do
-      {:ok, {:ref, uuid}, ^offset} -> bare_chapter_ref(ref) == uuid
-      _ -> false
-    end
-  end
-
-  def continuation_request?(
-        "session_message_read",
-        query,
-        %{
-          tool: "session_message_read",
-          run_id: run_id,
-          run_sequence: sequence,
-          next_offset: offset
-        }
-      )
-      when is_integer(offset) and offset > 0 do
-    SessionMessageRead.parse_query(query) ==
-      {:ok, %{run_id: run_id, run_sequence: sequence, offset: offset}}
-  end
-
-  def continuation_request?(
-        "archive_read",
-        query,
-        %{tool: "archive_read", facet: facet, ref: ref, next_offset: offset}
-      )
-      when is_binary(query) and is_integer(offset) and offset > 0 do
-    WorkArchiveService.selector(String.trim(query)) ==
-      {:ok, %{facet: facet, ref: ref, offset: offset}}
-  end
-
-  def continuation_request?("session_adoptions", query, %{
-        tool: "session_adoptions",
-        kind: "directory",
-        query: search,
-        next_offset: offset
-      })
-      when is_integer(offset) and offset > 0 do
-    adoption_query(query) == {:ok, %{kind: "directory", query: search, offset: offset}}
-  end
-
-  def continuation_request?("session_adoptions", query, %{
-        tool: "session_adoptions",
-        kind: "detail",
-        artifact_ref: ref,
-        next_offset: offset
-      })
-      when is_integer(offset) and offset > 0 do
-    adoption_query(query) == {:ok, %{kind: "detail", artifact_ref: ref, offset: offset}}
-  end
-
-  def continuation_request?("memory_recall", query, %{
-        tool: "memory_recall",
-        memory_ref: ref,
-        next_offset: offset
-      })
-      when is_integer(offset) and offset > 0 do
-    MemoryManagementService.recall_selector(query) ==
-      {:ok, %{kind: "detail", memory_ref: ref, offset: offset}}
-  end
-
-  def continuation_request?(_tool, _query, _continuation), do: false
-
   @doc "判断 prompt 的探索目录段（与能力目录同段机械渲染，真源单点）。"
   @spec catalog_section() :: String.t()
   def catalog_section do
@@ -241,115 +145,40 @@ defmodule NovelApplication.ExplorationService do
     "## 探索目录（explore 时 explore_request.tool 从此列表选择）\n" <> lines
   end
 
-  @doc """
-  Requalify only previously supplied, identified read pages against their existing
-  read owner. Return qualification, never the freshly read materials. The same
-  normalized selector shares a read within this check.
-  """
-  def observation_coverage(work_id, observations, session_id \\ nil)
-
-  def observation_coverage(work_id, observations, session_id) when is_binary(work_id) do
-    {coverage, _cache} =
-      Enum.reduce(observations, {%{}, %{}}, fn
-        %{
-          status: observed_status,
-          content: %{
-            "observation_ref" => "observation:" <> id = ref,
-            "tool" => tool,
-            "query" => query
-          }
-        } = observation,
-        {entries, cache}
-        when id != "" and is_binary(query) and observed_status in ["ok", "partial", "truncated"] ->
-          case qualification_selector(tool, query, observation) do
-            :unsupported ->
-              {entries, cache}
-
-            {:ok, selector} ->
-              {status, cache} =
-                qualify_read(work_id, session_id, tool, query, selector, observation, cache)
-
-              {Map.put(entries, ref, %{"status" => status}), cache}
-
-            :error ->
-              {Map.put(entries, ref, %{"status" => "stale"}), cache}
-          end
-
-        _, acc ->
-          acc
-      end)
-
-    coverage
-  end
-
-  def observation_coverage(_work_id, _observations, _session_id), do: %{}
-
-  defp qualification_selector("archive_read", query, _observation) do
+  @doc "Normalize a read coordinate using the actual read owner; no work read is performed."
+  def selector("archive_read", query) do
     case WorkArchiveService.selector(query) do
       {:ok, selector} -> {:ok, selector}
       _ -> :error
     end
   end
 
-  defp qualification_selector("chapter_read", query, _observation) do
+  def selector("chapter_read", query) do
     case chapter_query(query) do
       {:ok, spec, offset} -> {:ok, {spec, offset}}
       _ -> :error
     end
   end
 
-  defp qualification_selector("memory_recall", query, _observation),
+  def selector("memory_recall", query),
     do: normalize_selector(MemoryManagementService.recall_selector(query))
 
-  defp qualification_selector("prose_search", query, _observation),
+  def selector("prose_search", query),
     do: {:ok, String.trim(query)}
 
-  defp qualification_selector("session_adoptions", query, _observation),
+  def selector("session_adoptions", query),
     do: normalize_selector(adoption_query(query))
 
-  defp qualification_selector("session_message_read", query, _observation),
+  def selector("session_message_read", query),
     do: normalize_selector(SessionMessageRead.parse_query(query))
 
-  defp qualification_selector(_tool, _query, _observation), do: :unsupported
+  def selector(_tool, _query), do: :unsupported
 
   defp normalize_selector({:ok, selector}), do: {:ok, selector}
   defp normalize_selector(_), do: :error
 
-  defp current_read_scope?("session_message_read", observation, work_id, session_id) do
-    is_binary(session_id) and
-      get_in(observation, [:content, "facts", "work_id"]) == work_id and
-      get_in(observation, [:content, "facts", "session_id"]) == session_id
-  end
-
-  defp current_read_scope?("session_adoptions", observation, work_id, session_id) do
-    is_binary(session_id) and get_in(observation, [:coverage, "work_id"]) == work_id and
-      get_in(observation, [:coverage, "session_id"]) == session_id
-  end
-
-  defp current_read_scope?(_tool, observation, work_id, _session_id),
-    do: get_in(observation, [:coverage, "work_id"]) == work_id
-
-  defp qualify_read(work_id, session_id, tool, query, selector, observation, cache) do
-    if current_read_scope?(tool, observation, work_id, session_id) do
-      key = {tool, selector}
-
-      {result, cache} =
-        case Map.fetch(cache, key) do
-          {:ok, result} ->
-            {result, cache}
-
-          :error ->
-            result = qualification_read(work_id, session_id, tool, query)
-            {result, Map.put(cache, key, result)}
-        end
-
-      {qualification_status(observation, result), cache}
-    else
-      {"stale", cache}
-    end
-  end
-
-  defp qualification_read(work_id, session_id, tool, query) do
+  @doc "Re-read the actual page for qualification without refreshing a derived search index."
+  def read_for_qualification(work_id, session_id, tool, query) do
     read =
       if tool == "prose_search",
         do: prose_search(work_id, String.trim(query), qualification: true),
@@ -361,61 +190,6 @@ defmodule NovelApplication.ExplorationService do
   rescue
     _ -> {:error, :read_unavailable}
   end
-
-  # Compare actual page bytes and source coordinates, not just length/version.
-  # The original query/observation identity remain the historical receipt.
-  defp qualification_status(observation, {:ok, current}) do
-    observed = NovelCommon.RequestIR.json_value(observation)
-    fields = ~w(source_refs versions omissions next_offset)
-    content = fn item -> Map.drop(item["content"] || %{}, ["query", "observation_ref"]) end
-    # These two annotations are derived from the live loop's budget, not the page.
-    page_coverage = fn item ->
-      Map.drop(item["coverage"] || %{}, ["coverage_note", "continuation_hint"])
-    end
-
-    unchanged? =
-      Enum.all?(fields, &(Map.get(observed, &1) == Map.get(current, &1))) and
-        page_coverage.(observed) == page_coverage.(current) and
-        content.(observed) == content.(current)
-
-    cond do
-      current["status"] in ["stale", "unavailable"] ->
-        "unavailable"
-
-      not unchanged? ->
-        "stale"
-
-      observed["status"] in ["partial", "truncated"] or
-        current["status"] in ["partial", "truncated"] or not is_nil(current["next_offset"]) or
-          get_in(current, ["coverage", "exhaustive"]) == false ->
-        "partial"
-
-      true ->
-        "complete"
-    end
-  end
-
-  defp qualification_status(_observation, {:error, reason})
-       when reason in [
-              :target_missing,
-              :not_found,
-              :archive_offset_out_of_range,
-              :memory_not_found,
-              :memory_offset_out_of_range,
-              :work_not_found,
-              :stale_search_index,
-              :adoption_not_found,
-              :adoption_offset_out_of_range,
-              :active_session_not_found,
-              :session_message_not_found,
-              :session_message_session_not_found,
-              :session_message_scope_mismatch,
-              :session_message_not_readable,
-              :session_message_offset_out_of_range
-            ],
-       do: "stale"
-
-  defp qualification_status(_observation, {:error, _reason}), do: "unavailable"
 
   @spec run(String.t(), String.t(), String.t()) :: {:ok, observation()} | {:error, term()}
   def run(work_id, tool, query) when is_binary(work_id) and is_binary(tool) do
@@ -693,7 +467,7 @@ defmodule NovelApplication.ExplorationService do
   end
 
   defp chapter_query_from_text(text) do
-    case bare_chapter_ref(text) do
+    case chapter_ref_id(text) do
       nil -> {:ok, {:title, text}, 0}
       uuid -> {:ok, {:ref, uuid}, 0}
     end
@@ -726,7 +500,7 @@ defmodule NovelApplication.ExplorationService do
   end
 
   defp chapter_ref_query_spec(payload) do
-    case bare_chapter_ref(Map.get(payload, "chapter_ref")) do
+    case chapter_ref_id(Map.get(payload, "chapter_ref")) do
       nil -> :error
       uuid -> {:ok, {:ref, uuid}}
     end
@@ -756,7 +530,7 @@ defmodule NovelApplication.ExplorationService do
   # 不引入 Ecto 依赖（application 层不直接依赖持久化库），用 UUID 形态校验。
   @uuid_pattern ~r/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
 
-  defp bare_chapter_ref(value) when is_binary(value) do
+  def chapter_ref_id(value) when is_binary(value) do
     candidate =
       case String.trim(value) do
         "chapter:" <> uuid -> String.trim(uuid)
@@ -766,7 +540,7 @@ defmodule NovelApplication.ExplorationService do
     if Regex.match?(@uuid_pattern, candidate), do: String.downcase(candidate), else: nil
   end
 
-  defp bare_chapter_ref(_value), do: nil
+  def chapter_ref_id(_value), do: nil
 
   # 解析顺序固定（I-EXPLORE-READ-7）：ref（唯一）→ seq（work 内唯一）→ 标题
   # （精确优先、唯一子串；任何多候选都返回歧义，禁止按 TOC 顺序 first-match）。

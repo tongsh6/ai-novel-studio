@@ -2,7 +2,14 @@ defmodule NovelApplication.MemoryManagementServiceTest do
   use ExUnit.Case, async: false
 
   alias Ecto.Adapters.SQL.Sandbox
-  alias NovelApplication.{ExplorationService, MemoryManagementService, WorkService}
+
+  alias NovelApplication.{
+    ExplorationPolicy,
+    ExplorationService,
+    MemoryManagementService,
+    WorkService
+  }
+
   alias NovelFoundation.Enums.MemorySourceType
   alias NovelFoundation.Enums.MemoryStatus
   alias NovelFoundation.Enums.MemoryType
@@ -216,19 +223,19 @@ defmodule NovelApplication.MemoryManagementServiceTest do
 
     continuation = %{tool: "memory_recall", kind: "detail", memory_ref: ref, next_offset: 6_000}
 
-    assert ExplorationService.continuation_request?(
+    assert ExplorationPolicy.continuation_request?(
              "memory_recall",
              Jason.encode!(%{memory_ref: ref, offset: 6_000}),
              continuation
            )
 
-    refute ExplorationService.continuation_request?(
+    refute ExplorationPolicy.continuation_request?(
              "memory_recall",
              Jason.encode!(%{memory_ref: ref, offset: 6_001}),
              continuation
            )
 
-    refute ExplorationService.continuation_request?(
+    refute ExplorationPolicy.continuation_request?(
              "memory_recall",
              Jason.encode!(%{memory_ref: "memory:#{Ecto.UUID.generate()}", offset: 6_000}),
              continuation
