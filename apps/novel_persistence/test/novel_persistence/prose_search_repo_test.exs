@@ -62,6 +62,71 @@ defmodule NovelPersistence.ProseSearchRepoTest do
       assert hit.chapter_title == "第02章"
     end
 
+    test "资格检查只读；改名、相同正文新版本及旧稿变化均不能借最大更新时间授信" do
+      work_id = Ecto.UUID.generate()
+      %{chapter: chapter, draft: draft, scene: scene} = seed_chapter(work_id, "旧章名", @prose_01, 1)
+      seed_chapter(work_id, "第二章", @prose_02, 2)
+
+      assert {:ok, [old]} = ProseSearchRepo.search(work_id, "灵气账单")
+      assert old.chapter_title == "旧章名"
+      assert {:ok, [^old]} = ProseSearchRepo.search(work_id, "灵气账单", qualification: true)
+
+      watermark = fn ->
+        Repo.query!(
+          "SELECT indexed_at, source_fingerprint FROM prose_search_watermarks WHERE work_id = ?",
+          [work_id]
+        ).rows
+      end
+
+      original = watermark.()
+
+      chapter |> Ecto.Changeset.change(title: "新章名") |> Repo.update!()
+
+      assert {:error, :stale_search_index} =
+               ProseSearchRepo.search(work_id, "灵气账单", qualification: true)
+
+      assert watermark.() == original
+
+      assert [["旧章名"]] =
+               Repo.query!("SELECT chapter_title FROM prose_search_index WHERE chapter_id = ?", [
+                 chapter.id
+               ]).rows
+
+      assert {:ok, [renamed]} = ProseSearchRepo.search(work_id, "灵气账单")
+      assert renamed.chapter_title == "新章名"
+      refute renamed.version == old.version
+      assert {:ok, [^renamed]} = ProseSearchRepo.search(work_id, "灵气账单", qualification: true)
+
+      current = insert_draft(work_id, scene.id, @prose_01, AdoptionStatus.accepted(), 2)
+      assert current.revision > draft.revision
+
+      assert {:error, :stale_search_index} =
+               ProseSearchRepo.search(work_id, "灵气账单", qualification: true)
+
+      assert {:ok, [versioned]} = ProseSearchRepo.search(work_id, "灵气账单")
+      assert versioned.snippet == renamed.snippet
+      refute versioned.version == renamed.version
+
+      # Simulate an old selected draft changing while max(updated_at) stays fixed.
+      assert {1, _} =
+               Repo.update_all(from(d in Draft, where: d.id == ^current.id),
+                 set: [content: "同场改文：账单变成一张通行证。"]
+               )
+
+      changed = Repo.get!(Draft, current.id)
+      assert changed.content == "同场改文：账单变成一张通行证。"
+      assert changed.updated_at == current.updated_at
+      original = watermark.()
+
+      assert {:error, :stale_search_index} =
+               ProseSearchRepo.search(work_id, "灵气账单", qualification: true)
+
+      assert watermark.() == original
+      assert {:ok, []} = ProseSearchRepo.search(work_id, "灵气账单")
+      assert {:ok, [fresh]} = ProseSearchRepo.search(work_id, "通行证")
+      assert fresh.chapter_id == chapter.id
+    end
+
     test "同 scene 多 revision 只索引最高 accepted revision" do
       work_id = Ecto.UUID.generate()
       %{scene: scene} = seed_chapter(work_id, "第01章", @prose_01, 1)

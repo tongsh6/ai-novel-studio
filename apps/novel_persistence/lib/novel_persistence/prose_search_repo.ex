@@ -2,7 +2,7 @@ defmodule NovelPersistence.ProseSearchRepo do
   @moduledoc """
   CP5 探索内部翼 `prose_search` 读模型：已采纳正文的 FTS5 trigram 全文索引。
 
-  - 索引是机械导出物：按 accepted drafts 水位（`max(updated_at)`）惰性重建，
+  - 索引是机械导出物：按实际已采纳来源的确定性指纹惰性重建；资格复核只读，
     采纳写路径零耦合；删索引不失任何真源数据。
   - 正文选取语义与阅读投影一致（每 scene 取最高 revision 的 accepted draft，
     tentative 候选绝不进索引），按章聚合为一行。
@@ -20,7 +20,12 @@ defmodule NovelPersistence.ProseSearchRepo do
   @snippet_tokens 24
   @like_excerpt_chars 36
 
-  @type hit :: %{chapter_id: String.t(), chapter_title: String.t(), snippet: String.t()}
+  @type hit :: %{
+          chapter_id: String.t(),
+          chapter_title: String.t(),
+          snippet: String.t(),
+          version: String.t()
+        }
 
   @spec search(String.t(), String.t(), keyword()) :: {:ok, [hit()]} | {:error, term()}
   def search(work_id, query, opts \\ []) do
@@ -28,13 +33,27 @@ defmodule NovelPersistence.ProseSearchRepo do
     query = String.trim(query || "")
 
     with {:ok, work_uuid} <- cast_work_id(work_id),
-         :ok <- validate_query(query),
-         :ok <- ensure_fresh(work_uuid) do
-      if String.length(query) >= 3 do
-        match_search(work_uuid, query, limit)
-      else
-        like_search(work_uuid, query, limit)
-      end
+         :ok <- validate_query(query) do
+      # One database snapshot for the source, derived index and result. The
+      # qualification mode must not write even the rebuildable search index.
+      Repo.transaction(fn ->
+        rows = chapter_rows(work_uuid)
+        fingerprint = fingerprint(rows)
+
+        with :ok <-
+               ensure_fresh(
+                 work_uuid,
+                 rows,
+                 fingerprint,
+                 Keyword.get(opts, :qualification, false)
+               ),
+             {:ok, hits} <- indexed_search(work_uuid, query, limit) do
+          versions = Map.new(rows, fn {id, _title, _body, version} -> {id, version} end)
+          Enum.map(hits, &Map.put(&1, :version, Map.fetch!(versions, &1.chapter_id)))
+        else
+          {:error, reason} -> Repo.rollback(reason)
+        end
+      end)
     end
   end
 
@@ -50,70 +69,56 @@ defmodule NovelPersistence.ProseSearchRepo do
   defp validate_query(""), do: {:error, :empty_query}
   defp validate_query(_query), do: :ok
 
-  # ── 惰性重建（watermark）──
+  # ── 派生索引来源指纹 ──
 
-  defp ensure_fresh(work_uuid) do
-    current = draft_watermark(work_uuid)
-
-    if current == indexed_watermark(work_uuid) do
-      :ok
-    else
-      rebuild(work_uuid, current)
+  defp ensure_fresh(work_uuid, rows, fingerprint, qualification?) do
+    case indexed_fingerprint(work_uuid) do
+      ^fingerprint -> :ok
+      _ when qualification? -> {:error, :stale_search_index}
+      _ -> rebuild(work_uuid, rows, fingerprint)
     end
   end
 
-  defp draft_watermark(work_uuid) do
-    accepted = AdoptionStatus.accepted()
-
-    Draft
-    |> where([d], d.work_id == ^work_uuid and d.status == ^accepted)
-    |> select([d], max(d.updated_at))
-    |> Repo.one()
-  end
-
-  defp indexed_watermark(work_uuid) do
+  defp indexed_fingerprint(work_uuid) do
     case Repo.query!(
-           "SELECT draft_watermark FROM prose_search_watermarks WHERE work_id = ?",
+           "SELECT source_fingerprint FROM prose_search_watermarks WHERE work_id = ?",
            [work_uuid]
          ) do
-      %{rows: [[value]]} -> parse_watermark(value)
+      %{rows: [[value]]} -> value
       _ -> :missing
     end
   end
 
-  defp parse_watermark(nil), do: nil
+  defp fingerprint(value),
+    do:
+      :crypto.hash(:sha256, :erlang.term_to_binary(value, [:deterministic]))
+      |> Base.encode16(case: :lower)
 
-  defp parse_watermark(value) when is_binary(value) do
-    case DateTime.from_iso8601(String.replace(value, " ", "T")) do
-      {:ok, dt, _offset} -> dt
-      _ -> :unparseable
-    end
-  end
+  # Caller owns the source/index transaction. Only explicit search refreshes it.
+  defp rebuild(work_uuid, rows, fingerprint) do
+    Repo.query!("DELETE FROM prose_search_index WHERE work_id = ?", [work_uuid])
 
-  defp parse_watermark(_value), do: :unparseable
-
-  defp rebuild(work_uuid, watermark) do
-    rows = chapter_rows(work_uuid)
-
-    Repo.transaction(fn ->
-      Repo.query!("DELETE FROM prose_search_index WHERE work_id = ?", [work_uuid])
-
-      Enum.each(rows, fn {chapter_id, chapter_title, content} ->
-        Repo.query!(
-          "INSERT INTO prose_search_index(work_id, chapter_id, chapter_title, content) VALUES (?, ?, ?, ?)",
-          [work_uuid, chapter_id, chapter_title || "", content]
-        )
-      end)
-
+    Enum.each(rows, fn {chapter_id, chapter_title, content, _version} ->
       Repo.query!(
-        "INSERT INTO prose_search_watermarks(work_id, indexed_at, draft_watermark) VALUES (?, ?, ?) " <>
-          "ON CONFLICT(work_id) DO UPDATE SET indexed_at = excluded.indexed_at, draft_watermark = excluded.draft_watermark",
-        [work_uuid, DateTime.utc_now(), watermark]
+        "INSERT INTO prose_search_index(work_id, chapter_id, chapter_title, content) VALUES (?, ?, ?, ?)",
+        [work_uuid, chapter_id, chapter_title || "", content]
       )
     end)
-    |> case do
-      {:ok, _} -> :ok
-      {:error, reason} -> {:error, reason}
+
+    Repo.query!(
+      "INSERT INTO prose_search_watermarks(work_id, indexed_at, source_fingerprint) VALUES (?, ?, ?) " <>
+        "ON CONFLICT(work_id) DO UPDATE SET indexed_at = excluded.indexed_at, source_fingerprint = excluded.source_fingerprint",
+      [work_uuid, DateTime.utc_now(), fingerprint]
+    )
+
+    :ok
+  end
+
+  defp indexed_search(work_uuid, query, limit) do
+    if String.length(query) >= 3 do
+      match_search(work_uuid, query, limit)
+    else
+      like_search(work_uuid, query, limit)
     end
   end
 
@@ -126,19 +131,30 @@ defmodule NovelPersistence.ProseSearchRepo do
     |> join(:inner, [d], s in Scene, on: s.id == d.scene_id and s.work_id == d.work_id)
     |> join(:inner, [d, s], c in Chapter, on: c.id == s.chapter_id and c.work_id == d.work_id)
     |> where([d], d.work_id == ^work_uuid and d.status == ^accepted)
-    |> order_by([d, s, c], asc: c.seq, asc: s.seq, desc: d.revision, desc: d.updated_at)
+    |> order_by([d, s, c],
+      asc: c.seq,
+      asc: s.seq,
+      desc: d.revision,
+      desc: d.updated_at,
+      desc: d.id
+    )
     |> select([d, s, c], %{
       chapter_id: c.id,
       chapter_title: c.title,
       scene_id: s.id,
+      draft_id: d.id,
+      revision: d.revision,
       content: d.content
     })
     |> Repo.all()
     |> Enum.uniq_by(& &1.scene_id)
     |> Enum.group_by(&{&1.chapter_id, &1.chapter_title})
     |> Enum.map(fn {{chapter_id, chapter_title}, scene_rows} ->
-      {chapter_id, chapter_title, Enum.map_join(scene_rows, "\n", & &1.content)}
+      body = Enum.map_join(scene_rows, "\n", & &1.content)
+      version = fingerprint({chapter_id, chapter_title, scene_rows})
+      {chapter_id, chapter_title, body, version}
     end)
+    |> Enum.sort_by(&elem(&1, 0))
   end
 
   # ── 查询整形 ──
@@ -147,7 +163,7 @@ defmodule NovelPersistence.ProseSearchRepo do
     %{rows: rows} =
       Repo.query!(
         "SELECT chapter_id, chapter_title, snippet(prose_search_index, 3, '「', '」', '…', ?) " <>
-          "FROM prose_search_index WHERE work_id = ? AND prose_search_index MATCH ? ORDER BY rank LIMIT ?",
+          "FROM prose_search_index WHERE work_id = ? AND prose_search_index MATCH ? ORDER BY rank, chapter_id LIMIT ?",
         [@snippet_tokens, work_uuid, fts_phrase(query), limit]
       )
 
@@ -160,7 +176,7 @@ defmodule NovelPersistence.ProseSearchRepo do
     %{rows: rows} =
       Repo.query!(
         "SELECT chapter_id, chapter_title, content FROM prose_search_index " <>
-          "WHERE work_id = ? AND content LIKE ? ESCAPE '\\' LIMIT ?",
+          "WHERE work_id = ? AND content LIKE ? ESCAPE '\\' ORDER BY chapter_id LIMIT ?",
         [work_uuid, pattern, limit]
       )
 
