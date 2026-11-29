@@ -162,7 +162,12 @@ defmodule NovelApplication.WorkSessionService do
 
       turn_results =
         transcript
-        |> Enum.map(&turn_result_from_content(&1.content))
+        |> Enum.map(
+          &NovelPersistence.InteractionLifecycle.project_result(
+            &1,
+            turn_result_from_content(&1.content)
+          )
+        )
         |> Enum.map(&strip_agent_run_activity/1)
         |> Enum.map(&attach_agent_run_summary(&1, summaries_by_turn))
         |> Enum.map(&NovelApplication.FactInventoryProposal.revalidate(&1, work_id))
@@ -333,6 +338,7 @@ defmodule NovelApplication.WorkSessionService do
       |> attach_agent_run_summary(summaries_by_turn)
       |> NovelApplication.FactInventoryProposal.revalidate(interaction.workspace_id)
       |> project_author_question(interaction.workspace_id, interaction.session_id)
+      |> then(&NovelPersistence.InteractionLifecycle.project_result(interaction, &1))
 
     %{
       id: interaction.id,

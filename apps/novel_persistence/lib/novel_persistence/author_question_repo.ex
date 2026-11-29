@@ -15,7 +15,7 @@ defmodule NovelPersistence.AuthorQuestionRepo do
       order_by: [asc: i.inserted_at, asc: i.id]
     )
     |> Repo.all()
-    |> Enum.map(& &1.content["turn_result"])
+    |> Enum.map(&InteractionLifecycle.project_result/1)
   end
 
   def source(work, session, turn) do
@@ -54,7 +54,7 @@ defmodule NovelPersistence.AuthorQuestionRepo do
             %{turn_result: result, duplicate: false}
 
           existing ->
-            %{turn_result: existing.content["turn_result"], duplicate: true}
+            %{turn_result: InteractionLifecycle.project_result(existing), duplicate: true}
         end
       end,
       mode: :immediate

@@ -446,15 +446,11 @@ defmodule NovelApplication.AuthorActionAdmission do
         author_text: author.text
       })
 
-    attrs =
-      TurnInteractionService.result_attrs(
-        child_run,
-        decision.turn_result,
-        decision.decision_trace
-      )
+    turn_result = TurnInteractionService.delivery_result(decision.turn_result, child_run)
+    attrs = TurnInteractionService.result_attrs(child_run, turn_result, decision.decision_trace)
 
-    case TurnInteractionService.persist_result(attrs, store, decision.turn_result) do
-      :ok -> {:ok, decision.turn_result}
+    case TurnInteractionService.persist_result(attrs, store, turn_result) do
+      :ok -> {:ok, turn_result}
       {:ok, persisted} -> {:ok, persisted}
       {:error, reason} -> {:error, reason}
     end

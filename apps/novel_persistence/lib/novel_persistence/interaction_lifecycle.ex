@@ -48,6 +48,7 @@ defmodule NovelPersistence.InteractionLifecycle do
         })
 
       turn_ref = value(result, :turn_id)
+      result = bind_result_identity(result, attrs)
 
       content = %{
         text: value(value(result, :assistant_message) || %{}, :text) || "",
@@ -197,7 +198,7 @@ defmodule NovelPersistence.InteractionLifecycle do
   def receipt_results(work_id, session_id, run_id) do
     receipt_rows(work_id, session_id, run_id, "assistant")
     |> Enum.map(&NovelPersistence.MemoryLog.canonical_interaction/1)
-    |> Enum.map(& &1.content["turn_result"])
+    |> Enum.map(&project_result/1)
     |> Enum.reject(&is_nil/1)
     |> Enum.reverse()
     |> Enum.uniq_by(& &1["turn_id"])
@@ -279,12 +280,16 @@ defmodule NovelPersistence.InteractionLifecycle do
   defp entry(attrs, turn_ref, role, content) do
     %{
       id:
-        identity(
-          attrs.workspace_id,
-          attrs.session_id,
-          if(role == "user", do: Map.get(attrs, :submission_id) || turn_ref, else: turn_ref),
-          role,
-          result_version(role, attrs)
+        if(role == "assistant",
+          do: result_identity(attrs, turn_ref),
+          else:
+            identity(
+              attrs.workspace_id,
+              attrs.session_id,
+              Map.get(attrs, :submission_id) || turn_ref,
+              role,
+              nil
+            )
         ),
       workspace_id: attrs.workspace_id,
       session_id: attrs.session_id,
@@ -303,8 +308,29 @@ defmodule NovelPersistence.InteractionLifecycle do
   defp changeset(attrs),
     do: Interaction.changeset(%Interaction{id: attrs.id}, Map.delete(attrs, :id))
 
-  defp result_version("assistant", attrs), do: Map.get(attrs, :goal_version, 1)
-  defp result_version(_role, _attrs), do: nil
+  # A formal result's identity is the actual Interaction primary key, allocated
+  # by the same deterministic rule used by the committing row.
+  defp result_identity(attrs, turn_ref) do
+    identity(
+      attrs.workspace_id,
+      attrs.session_id,
+      turn_ref,
+      "assistant",
+      Map.get(attrs, :goal_version, 1)
+    )
+  end
+
+  @doc "Bind a result prepared inside the delivery transaction to its exact Interaction identity."
+  def bind_result_identity(nil, _attrs), do: nil
+
+  def bind_result_identity(result, attrs) when is_map(result) do
+    put_result_identity(
+      result,
+      result_identity(attrs, value(result, :turn_id)),
+      attrs.workspace_id,
+      attrs.session_id
+    )
+  end
 
   @doc "Project the actual persisted row identity; never reconstruct historical identity from its text, turn or current run."
   def project_result(%Interaction{} = row), do: project_result(row, row.content["turn_result"])

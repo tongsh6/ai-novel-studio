@@ -2868,12 +2868,21 @@ defmodule NovelWeb.WorkspaceChannel do
   defp scope_source_turn_result(_socket, source_turn_result), do: source_turn_result
 
   defp scope_turn_result(socket, turn_result) do
-    work_id = socket.assigns[:work_id]
+    # A committed result already owns its persisted work/session. Do not stamp
+    # the subscriber's scope over a string-keyed receipt or create duplicate JSON keys.
+    scoped =
+      if is_binary(map_field(turn_result, :interaction_id)) do
+        turn_result
+      else
+        turn_result
+        |> Map.put_new(:workspace_id, socket.assigns[:workspace_id])
+        |> Map.put_new(:work_id, socket.assigns[:work_id])
+        |> Map.put_new(:session_id, socket.assigns[:session_id])
+      end
 
-    turn_result
-    |> Map.put_new(:workspace_id, socket.assigns[:workspace_id])
-    |> Map.put_new(:work_id, work_id)
-    |> Map.put_new(:session_id, socket.assigns[:session_id])
+    work_id = map_field(scoped, :work_id)
+
+    scoped
     |> NovelApplication.FactInventoryProposal.revalidate(work_id)
     |> NovelApplication.FactInventoryProposal.attach_if_adopted(work_id)
   end

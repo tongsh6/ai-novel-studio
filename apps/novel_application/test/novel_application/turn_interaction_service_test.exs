@@ -188,7 +188,10 @@ defmodule NovelApplication.TurnInteractionServiceTest do
 
     event_forward = fn event ->
       if event.event_type == :turn_result_ready do
-        send(parent, {:published, MemoryLog.transcript(attrs.session_id)})
+        send(
+          parent,
+          {:published, event.payload.turn_result, MemoryLog.transcript(attrs.session_id)}
+        )
       end
     end
 
@@ -203,7 +206,19 @@ defmodule NovelApplication.TurnInteractionServiceTest do
              )
 
     assert_receive {:executed, ^run_id}, 2000
-    assert_receive {:published, [user, assistant]}, 2000
+    assert_receive {:published, published, [user, assistant]}, 2000
+    assert published.interaction_id == assistant.id
+    assert published.work_id == attrs.work_id
+    assert published.session_id == attrs.session_id
+    assert assistant.content["turn_result"]["interaction_id"] == assistant.id
+
+    assert [receipt] =
+             InteractionLifecycle.receipt_results(attrs.work_id, attrs.session_id, run_id)
+
+    assert receipt["interaction_id"] == assistant.id
+    assert receipt["work_id"] == attrs.work_id
+    assert receipt["session_id"] == attrs.session_id
+
     assert user.content["text"] == input.text
     assert user.content["candidate_selection"] == %{"candidate_ref" => "direction-1"}
     assert assistant.content["text"] == "读取完成，没有写入。"

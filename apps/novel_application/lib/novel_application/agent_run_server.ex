@@ -1319,7 +1319,7 @@ defmodule NovelApplication.AgentRunServer do
          mission_write \\ nil
        ) do
     before = %{state | run: run, defer_delivery: true}
-    turn_result = AgentFinalizer.attach_run_summary(turn_result, run)
+    turn_result = TurnInteractionService.delivery_result(turn_result, run)
     publish_from = publish_from || before
 
     result =
@@ -1403,7 +1403,7 @@ defmodule NovelApplication.AgentRunServer do
                 Map.put(
                   payload,
                   :turn_result,
-                  AgentFinalizer.attach_run_summary(result, next.run)
+                  TurnInteractionService.delivery_result(result, next.run)
                 )
           }
 
@@ -1414,7 +1414,7 @@ defmodule NovelApplication.AgentRunServer do
     delivery =
       if next.final_turn_result == before.final_turn_result,
         do: next.final_turn_result,
-        else: AgentFinalizer.attach_run_summary(next.final_turn_result, next.run)
+        else: TurnInteractionService.delivery_result(next.final_turn_result, next.run)
 
     %{next | events: historical ++ fresh, final_turn_result: delivery}
   end

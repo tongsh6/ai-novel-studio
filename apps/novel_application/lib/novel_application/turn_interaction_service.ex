@@ -82,6 +82,13 @@ defmodule NovelApplication.TurnInteractionService do
     persist_result(attrs, store, result)
   end
 
+  @doc "Prepare the exact identity and run projection for a new formal delivery, before its commit."
+  def delivery_result(result, run) do
+    result
+    |> NovelApplication.AgentFinalizer.attach_run_summary(run)
+    |> NovelPersistence.InteractionLifecycle.bind_result_identity(scope(run))
+  end
+
   @doc """
   构造结果登记 attrs；供统一事务编排在持久化裁决前复用，不自行打开事务。
   """

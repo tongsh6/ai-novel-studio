@@ -321,7 +321,13 @@ defmodule NovelApplication.ActionIdempotencyService do
           {:cont,
            {:ok,
             [
-              %{turn_id: turn_id, turn_result: author_safe_turn_result(turn_result)}
+              %{
+                turn_id: turn_id,
+                turn_result:
+                  entry
+                  |> NovelPersistence.InteractionLifecycle.project_result(turn_result)
+                  |> author_safe_turn_result()
+              }
               | rows
             ]}}
       end

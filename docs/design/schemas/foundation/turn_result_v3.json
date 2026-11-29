@@ -67,6 +67,11 @@
       "type": "string",
       "minLength": 1
     },
+    "interaction_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "实际已提交 Interaction.id；正式交付、回执、历史投影同源。内部未交付结果不具有持久身份。"
+    },
     "parent_turn_id": {
       "type": [
         "string",

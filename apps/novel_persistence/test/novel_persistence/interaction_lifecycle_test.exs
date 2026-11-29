@@ -114,6 +114,22 @@ defmodule NovelPersistence.InteractionLifecycleTest do
     assert user.content["message_handling"]["result_turn_refs"] == ["result-1"]
     assert is_binary(user.content["message_handling"]["processed_at"])
     assert assistant.content["turn_result"]["truthfulness"]["production_write_performed"] == false
+    assert assistant.content["turn_result"]["interaction_id"] == assistant.id
+
+    assert InteractionLifecycle.bind_result_identity(result, result_attrs).interaction_id ==
+             assistant.id
+
+    assert [receipt] =
+             InteractionLifecycle.receipt_results(
+               attrs.workspace_id,
+               attrs.session_id,
+               attrs.run_id
+             )
+
+    assert receipt["interaction_id"] == assistant.id
+    assert receipt["work_id"] == attrs.workspace_id
+    assert receipt["session_id"] == attrs.session_id
+
     context = InteractionLifecycle.context(attrs.workspace_id, attrs.session_id)
     assert [%{text: "读取完成，没有写入。"}] = context.recent_results
   end
