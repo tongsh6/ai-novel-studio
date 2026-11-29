@@ -113,6 +113,9 @@ import {
   type WorkSessionDto,
 } from "../lib/sessions";
 import {
+  adoptionEffectNotice,
+  isMemoryReplacement,
+  memoryReplacementMaterials,
   filterVisibleAvailableActions,
   findAvailableActionForTarget,
   toAuthorActionPayload,
@@ -131,6 +134,7 @@ import {
 import type { AuthorActionCurrentScope } from "../lib/authorActionReceipt";
 import {
   isAuthorActionDelivered,
+  isEditedAdoptionDelivered,
   submitAndDeliverAuthorAction,
   type AuthorActionSubmissionResult,
 } from "../lib/authorActionSubmission";
@@ -183,6 +187,10 @@ import {
 import { installDetailsDismiss } from "../lib/popoverDismiss";
 import {
   artifactIdsRenderedInCards,
+  cardReferencesArtifact,
+  itemArtifactForCard,
+  type CandidateActionLike,
+  type CandidateCardLike,
   describeCandidateActionGroups,
   pendingArtifactForCard,
 } from "../lib/candidateActionGroups";
@@ -356,12 +364,10 @@ export function WorkspaceCandidatePanel({
     <>
       <div className={styles.candidateHeader}>{WORKBENCH.candidatePanelTitle}</div>
       <div className={styles.candidateList}>
-        {candidates.map((candidate, candidateIndex) => {
+        {candidates.map((candidate) => {
           const candidateAction = findCandidateAvailableAction({
             availableActions: turnResult.available_actions ?? [],
             candidate,
-            candidateIndex,
-            candidateCount: candidates.length,
             sourceTurnRef: turnResult.turn_id,
           });
           const unavailableReason = candidateAction?.disabled_reason ?? WORKBENCH.actionUnavailable;
@@ -3082,6 +3088,7 @@ export function WorkspaceChat() {
         (!local && !whole) ||
         !Array.isArray(rawItems) ||
         items.length === 0 ||
+        (whole && items.length !== 1) ||
         items.length !== rawItems.length ||
         new Set(items.map((item) => item.item_id)).size !== items.length
       ) {
@@ -3135,7 +3142,7 @@ export function WorkspaceChat() {
     setEditDialog((current) =>
       current !== submittedSnapshot
         ? current
-        : isAuthorActionDelivered(result)
+        : isEditedAdoptionDelivered(result)
           ? null
           : { ...current, submitting: false, failed: true },
     );
@@ -3150,7 +3157,7 @@ export function WorkspaceChat() {
 
   const artifactForAction = (
     turnResult: TurnResult,
-    action: AvailableActionLike,
+    action: Pick<CandidateActionLike, "target_ref">,
   ): ArtifactEntry | null =>
     (turnResult.adoption_state?.pending ?? []).find(
       (entry) => entry.artifact_id === action.target_ref,
@@ -3245,9 +3252,38 @@ export function WorkspaceChat() {
     return styles.btnSecondary;
   };
 
+  const renderAdoptionEffectNotices = (turnResult: TurnResult, actions: CandidateActionLike[]) => {
+    const targets = new Set(
+      actions
+        .filter(
+          (action) =>
+            action.action_type === "accept" ||
+            action.action_type === "edit_then_accept" ||
+            (action.action_type === "discard" &&
+              isMemoryReplacement(artifactForAction(turnResult, action))),
+        )
+        .map((action) => action.target_ref),
+    );
+    return Array.from(targets).flatMap((target) => {
+      if (!target) return [];
+      const artifact = (turnResult.adoption_state?.pending ?? []).find(
+        (entry) => entry.artifact_id === target,
+      );
+      const notice = adoptionEffectNotice(artifact, runtimeState.adoption.resolvedArtifactsById);
+      return notice
+        ? [
+            <span key={"effect:" + target} className={styles.adoptionEffectNotice}>
+              {notice}
+            </span>,
+          ]
+        : [];
+    });
+  };
+
   // B74：候选动作统一渲染（内容卡内与底栏共用），主操作优先由 visibleActionClassName 决定。
   const renderTurnActionButtons = (turnResult: TurnResult, actions: AvailableAction[]) => (
     <>
+      {renderAdoptionEffectNotices(turnResult, actions)}
       {actions.map((action) => (
         <button
           key={action.action_id}
@@ -3298,56 +3334,71 @@ export function WorkspaceChat() {
     void handleAvailableAction(turnResult, action);
   };
 
-  // 逐候选独立采纳（AU-09）：候选单元 artifact_id 约定为 `${set_id}::${item_id}`。
-  // 命中该约定的采纳动作渲染进对应候选卡片内部（归属清晰），并从底部动作行排除，
-  // 避免多候选时底部平铺出成组的重复按钮。整组单元（无 `::`）保持底部行为不变。
+  // Independent adoption actions bind to the materialized pending identity carried
+  // by this card. A repeated item_id in another tool result is not the same unit.
   const ADOPTION_ACTION_TYPES = ["accept", "discard", "edit_then_accept"];
 
-  const perItemAdoptionActions = (
-    turnResult: TurnResult,
-    card: { candidate_set_ref?: string },
-    item: Record<string, unknown>,
-  ): AvailableAction[] => {
-    const itemId = typeof item.item_id === "string" ? item.item_id : null;
-    if (!itemId || !card.candidate_set_ref) return [];
-    const unitArtifactId = `${card.candidate_set_ref}::${itemId}`;
-    const messagePending = new Set(
-      (turnResult.adoption_state?.pending ?? []).map((entry) => entry.artifact_id),
-    );
-    // 消息内单元存在 + 运行时仍 pending（采纳/弃用后按钮随之消失）。
-    const livePending = new Set(runtimeState.adoption.pendingArtifactIds);
-    if (!messagePending.has(unitArtifactId) || !livePending.has(unitArtifactId)) return [];
-    return (turnResult.available_actions ?? []).filter(
-      (action) =>
-        ADOPTION_ACTION_TYPES.includes(action.action_type) && action.target_ref === unitArtifactId,
+  const isCurrentPendingOffer = (turnResult: TurnResult, action: AvailableActionLike): boolean => {
+    if (!ADOPTION_ACTION_TYPES.includes(action.action_type) || !action.target_ref) return true;
+    if (activeAdoptionConfirmation) return false;
+    const current = allPendingAdoptions.find((entry) => entry.artifact_id === action.target_ref);
+    if (
+      action.action_type !== "discard" &&
+      isMemoryReplacement(current) &&
+      !memoryReplacementMaterials(current, runtimeState.adoption.resolvedArtifactsById)
+    )
+      return false;
+
+    return Boolean(
+      current &&
+      (!current.source_turn_ref ||
+        current.source_turn_ref === (action.source_turn_ref ?? turnResult.turn_id)),
     );
   };
 
-  const isPerItemAdoptionAction = (action: AvailableActionLike): boolean =>
+  const perItemAdoptionActions = (
+    turnResult: TurnResult,
+    card: CandidateCardLike,
+    item: Record<string, unknown>,
+  ): AvailableAction[] => {
+    const itemId = typeof item.item_id === "string" ? item.item_id : null;
+    if (!itemId) return [];
+    const unit = itemArtifactForCard(turnResult.adoption_state?.pending ?? [], card, itemId);
+    if (!unit || !runtimeState.adoption.pendingArtifactIds.includes(unit.artifact_id)) return [];
+    return (turnResult.available_actions ?? []).filter(
+      (action) =>
+        ADOPTION_ACTION_TYPES.includes(action.action_type) &&
+        action.target_ref === unit.artifact_id &&
+        isCurrentPendingOffer(turnResult, action),
+    );
+  };
+
+  const isPerItemAdoptionAction = (turnResult: TurnResult, action: AvailableActionLike): boolean =>
     ADOPTION_ACTION_TYPES.includes(action.action_type) &&
     typeof action.target_ref === "string" &&
-    action.target_ref.includes("::");
+    (turnResult.ui_cards ?? []).some(
+      (card) =>
+        card.card_type === "candidate_set" &&
+        card.candidate_set_ref !== action.target_ref &&
+        cardReferencesArtifact(card, action.target_ref!),
+    );
 
   const hasMultiplePerItemAdoptionUnits = (
     turnResult: TurnResult,
-    card: { candidate_set_ref?: string; items?: Array<Record<string, unknown>> },
+    card: CandidateCardLike,
   ): boolean => {
-    if (!card.candidate_set_ref || !Array.isArray(card.items)) return false;
-    const itemIds = new Set(
-      card.items
-        .map((item) => (typeof item.item_id === "string" ? item.item_id : null))
-        .filter((itemId): itemId is string => itemId !== null),
+    const refs = new Set(
+      (turnResult.available_actions ?? [])
+        .filter(
+          (action) =>
+            ADOPTION_ACTION_TYPES.includes(action.action_type) &&
+            typeof action.target_ref === "string" &&
+            action.target_ref !== card.candidate_set_ref &&
+            cardReferencesArtifact(card, action.target_ref),
+        )
+        .map((action) => action.target_ref),
     );
-    const targetedItems = new Set<string>();
-    for (const action of turnResult.available_actions ?? []) {
-      if (!ADOPTION_ACTION_TYPES.includes(action.action_type)) continue;
-      for (const itemId of itemIds) {
-        if (action.target_ref === `${card.candidate_set_ref}::${itemId}`) {
-          targetedItems.add(itemId);
-        }
-      }
-    }
-    return targetedItems.size > 1;
+    return refs.size > 1;
   };
 
   const selectedCandidateActionLabel = (
@@ -3375,16 +3426,22 @@ export function WorkspaceChat() {
 
   // 当前活跃行为 id：取最近一个携带 behavior_state 的 turn_result 的 active 行为。
   // 确认后采纳/取消会把 active 置空，确认按钮随之隐藏。
-  const activeBehaviorId: string | null = (() => {
+  const activeBehavior = (() => {
     for (let i = messages.length - 1; i >= 0; i -= 1) {
       const behaviorState = messages[i].turnResult?.behavior_state;
-      if (behaviorState !== undefined) {
-        const behaviorId: unknown = behaviorState.active?.behavior_id;
-        return typeof behaviorId === "string" ? behaviorId : null;
-      }
+      if (behaviorState !== undefined) return behaviorState.active ?? null;
     }
     return null;
   })();
+  const activeBehaviorId =
+    typeof activeBehavior?.behavior_id === "string" ? activeBehavior.behavior_id : null;
+  const activeConstraints: unknown = activeBehavior?.constraints;
+  const activeAdoptionConfirmation =
+    activeBehavior?.behavior_type === "confirmation" &&
+    activeConstraints != null &&
+    typeof activeConstraints === "object" &&
+    "adoption_action_type" in activeConstraints &&
+    typeof activeConstraints.adoption_action_type === "string";
 
   // 采纳类动作一旦目标 artifact 已被采纳/放弃就不再显示；确认类动作只在行为活跃时显示。
   const visibleAvailableActions = (turnResult: TurnResult): AvailableAction[] =>
@@ -3394,7 +3451,8 @@ export function WorkspaceChat() {
       activeBehaviorId,
       // 逐候选采纳动作已渲染进候选卡片内部，不再进底部动作行。
     )
-      .filter((action) => !isPerItemAdoptionAction(action))
+      .filter((action) => isCurrentPendingOffer(turnResult, action))
+      .filter((action) => !isPerItemAdoptionAction(turnResult, action))
       .filter(
         (action) =>
           action.action_type !== "agent_run_budget_selected_steps" &&
@@ -3450,7 +3508,7 @@ export function WorkspaceChat() {
         target_ref: artifact.artifact_id,
       });
 
-      if (action) return { turnResult, action };
+      if (action && isCurrentPendingOffer(turnResult, action)) return { turnResult, action };
     }
 
     return null;
@@ -3460,15 +3518,25 @@ export function WorkspaceChat() {
     artifact: ArtifactEntry,
     actionType: StructurePanelArtifactAction,
   ): StructurePanelActionState => {
+    const materials = memoryReplacementMaterials(
+      artifact,
+      runtimeState.adoption.resolvedArtifactsById,
+    );
+    const presentation = {
+      effectNotice: adoptionEffectNotice(artifact, runtimeState.adoption.resolvedArtifactsById),
+      candidateText: materials?.after,
+    };
     const match = findArtifactAvailableAction(artifact, actionType);
-    if (!match) return { enabled: false, disabledReason: WORKBENCH.actionUnavailable };
+    if (!match)
+      return { ...presentation, enabled: false, disabledReason: WORKBENCH.actionUnavailable };
     if (match.action.enabled === false) {
       return {
+        ...presentation,
         enabled: false,
         disabledReason: match.action.disabled_reason ?? WORKBENCH.actionUnavailable,
       };
     }
-    return { enabled: true, disabledReason: match.action.disabled_reason };
+    return { ...presentation, enabled: true, disabledReason: match.action.disabled_reason };
   };
 
   const submitArtifactAvailableAction = (
@@ -5281,32 +5349,43 @@ export function WorkspaceChat() {
                                         item,
                                       );
                                       if (itemActions.length === 0) return null;
-                                      return itemActions.map((action) => (
-                                        <button
-                                          key={action.action_id}
-                                          type="button"
-                                          className={
-                                            selectionMode && action.action_type === "accept"
-                                              ? styles.btnPrimary
-                                              : styles.btnSecondary
-                                          }
-                                          disabled={action.enabled === false || loading}
-                                          title={actionTitle(msg.turnResult!, action)}
-                                          onClick={() => {
-                                            if (msg.turnResult) {
-                                              handleVisibleAvailableAction(msg.turnResult, action);
-                                            }
-                                          }}
-                                        >
-                                          {selectionMode
-                                            ? selectedCandidateActionLabel(
-                                                action,
-                                                index,
-                                                card.artifact_type,
-                                              )
-                                            : actionLabel(msg.turnResult!, action)}
-                                        </button>
-                                      ));
+                                      return (
+                                        <>
+                                          {renderAdoptionEffectNotices(
+                                            msg.turnResult!,
+                                            itemActions,
+                                          )}
+                                          {itemActions.map((action) => (
+                                            <button
+                                              key={action.action_id}
+                                              type="button"
+                                              className={
+                                                selectionMode && action.action_type === "accept"
+                                                  ? styles.btnPrimary
+                                                  : styles.btnSecondary
+                                              }
+                                              disabled={action.enabled === false || loading}
+                                              title={actionTitle(msg.turnResult!, action)}
+                                              onClick={() => {
+                                                if (msg.turnResult) {
+                                                  handleVisibleAvailableAction(
+                                                    msg.turnResult,
+                                                    action,
+                                                  );
+                                                }
+                                              }}
+                                            >
+                                              {selectionMode
+                                                ? selectedCandidateActionLabel(
+                                                    action,
+                                                    index,
+                                                    card.artifact_type,
+                                                  )
+                                                : actionLabel(msg.turnResult!, action)}
+                                            </button>
+                                          ))}
+                                        </>
+                                      );
                                     }
                               }
                             />
@@ -5505,6 +5584,7 @@ export function WorkspaceChat() {
                                   )}
                                 </div>
                                 <div className={styles.candidateActionCardActions}>
+                                  {renderAdoptionEffectNotices(msg.turnResult!, group.actions)}
                                   {group.actions.map((action) =>
                                     renderActionButton(action as (typeof actions)[number]),
                                   )}
@@ -5513,6 +5593,7 @@ export function WorkspaceChat() {
                             ))}
                             {ungrouped.length > 0 && (
                               <div className={styles.candidateActionUngrouped}>
+                                {renderAdoptionEffectNotices(msg.turnResult, ungrouped)}
                                 {ungrouped.map((action) =>
                                   renderActionButton(action as (typeof actions)[number], true),
                                 )}
@@ -5714,6 +5795,16 @@ export function WorkspaceChat() {
                       ? CARD.tentativeArtifact.editWholeItemsDescription
                       : CARD.tentativeArtifact.editItemsDescription
                     : CARD.tentativeArtifact.editDialogDescription}
+                  {editDialog?.mode === "text" &&
+                    (() => {
+                      const notice = adoptionEffectNotice(
+                        artifactForAction(editDialog.turnResult, editDialog.action),
+                        runtimeState.adoption.resolvedArtifactsById,
+                      );
+                      return notice ? (
+                        <span className={styles.adoptionEffectNotice}>{notice}</span>
+                      ) : null;
+                    })()}
                 </Dialog.Description>
                 <div className={styles.editFields}>
                   {editDialog?.mode === "items" ? (

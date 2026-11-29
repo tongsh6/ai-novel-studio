@@ -1,5 +1,114 @@
 import type { AuthorActionPayload } from "./socket";
+import { CARD } from "./copy";
+import type { PendingArtifactLike } from "./candidateActionGroups";
+import type { WorkspaceAdoptionArtifact } from "./workspaceRuntimeState";
 import { factInventoryAuthorPayload } from "./factInventoryProposal";
+
+type EffectArtifact = Pick<PendingArtifactLike, "artifact_type" | "payload">;
+type ResolvedArtifacts = Record<string, WorkspaceAdoptionArtifact>;
+
+export function isMemoryReplacement(artifact: EffectArtifact | null | undefined): boolean {
+  const payload = artifact?.payload;
+  return Boolean(
+    artifact &&
+    payload &&
+    ["world_setting", "world_rule_seed", "style_rule_seed", "constraint_seed"].includes(
+      artifact.artifact_type,
+    ) &&
+    payload.revision_target_status === "ACCEPTED" &&
+    typeof payload.revision_of === "string" &&
+    payload.revision_of.trim() !== "" &&
+    typeof payload.supersedes_ref === "string" &&
+    payload.supersedes_ref.trim() !== "",
+  );
+}
+
+function materialText(payload: Record<string, unknown> | undefined): string | undefined {
+  if (!payload) return undefined;
+  if (typeof payload.content === "string" && payload.content.trim() !== "") return payload.content;
+  if (!Array.isArray(payload.items)) return undefined;
+  const text = payload.items
+    .map((item: unknown) => {
+      if (
+        item == null ||
+        typeof item !== "object" ||
+        !("body" in item) ||
+        typeof item.body !== "string"
+      )
+        return "";
+      const title = "title" in item && typeof item.title === "string" ? item.title : "";
+      return title ? title + "：" + item.body : item.body;
+    })
+    .filter(Boolean)
+    .join("\n\n");
+  return text.trim() ? text : undefined;
+}
+
+export function memoryReplacementMaterials(
+  artifact: EffectArtifact | null | undefined,
+  resolved: ResolvedArtifacts,
+) {
+  if (!artifact || !isMemoryReplacement(artifact)) return undefined;
+  const payload = artifact.payload!;
+  if (typeof payload.revision_of !== "string") return undefined;
+  const source = resolved[payload.revision_of];
+  if (
+    !source ||
+    source.artifact_id !== payload.revision_of ||
+    source.adopted_state_ref !== payload.supersedes_ref ||
+    source.artifact_type !== artifact.artifact_type ||
+    !["ACCEPTED", "EDITED_ACCEPTED"].includes(source.adoption_status ?? "")
+  )
+    return undefined;
+  const before = materialText(source.payload);
+  const after = materialText(payload);
+  return before && after ? { before, after } : undefined;
+}
+
+/** Disclose only the actual effect bound to this candidate, never infer it from copy or a title. */
+export function adoptionEffectNotice(
+  artifact: EffectArtifact | null | undefined,
+  resolved?: ResolvedArtifacts,
+): string | undefined {
+  const payload = artifact?.payload;
+  if (!artifact || !payload) return undefined;
+  const effect = payload.adoption_effect;
+  const mode = effect && typeof effect === "object" && "mode" in effect ? effect.mode : undefined;
+  const scope = payload.scope;
+  const kind = scope && typeof scope === "object" && "kind" in scope ? scope.kind : undefined;
+  const copy = CARD.tentativeArtifact;
+  if (artifact.artifact_type === "prose_fragment" || artifact.artifact_type === "scene_draft") {
+    if (
+      payload.modification_scope === "target_segments" &&
+      kind === "target_segments" &&
+      mode === "replace_segments"
+    ) {
+      return copy.editItemsDescription;
+    }
+    if (
+      payload.modification_scope === "whole_chapter" &&
+      kind === "whole_chapter" &&
+      mode === "replace_scope"
+    ) {
+      return copy.editWholeItemsDescription;
+    }
+    if (mode === "append" && payload.modification_scope == null && kind == null) {
+      return copy.appendProseEffect;
+    }
+  }
+  if (artifact.artifact_type === "prose_formatting_plan" && mode === "format_paragraphs") {
+    return copy.applyFormattingHint;
+  }
+  if (isMemoryReplacement(artifact)) {
+    const materials = resolved && memoryReplacementMaterials(artifact, resolved);
+    return materials
+      ? copy.supersedeSettingEffect + "\n" + copy.supersedeSettingPrevious(materials.before)
+      : resolved
+        ? copy.supersedeSettingTargetUnavailable
+        : copy.supersedeSettingEffect;
+  }
+  return undefined;
+}
 
 export interface AvailableActionLike {
   action_id: string;

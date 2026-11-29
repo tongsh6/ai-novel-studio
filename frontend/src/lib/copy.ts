@@ -201,8 +201,12 @@ export const CARD = {
     editDialogTitle: "修改后保存",
     editDialogDescription: "编辑这段正文后再保存；保存的是你修改后的版本。",
     editItemsDescription:
-      "以下修改内容属于同一份正文候选，保存时会一起采纳；未列出的正文保持原样。",
+      "以下修改内容属于同一份正文候选，保存时会一起替换指定片段；未列出的正文保持原样。",
     editWholeItemsDescription: "以下修改内容组成完整的章节候选，保存时会一起替换本章正文。",
+    appendProseEffect: "保存时追加到本章正文，不替换已保存内容。",
+    supersedeSettingEffect: "保存时以这份修订替代原已采纳设定，旧版本保留为历史版本。",
+    supersedeSettingPrevious: (body: string) => `原已采纳设定：\n${body}`,
+    supersedeSettingTargetUnavailable: "原设定暂不可读取，核对原设定后才能保存修订。",
     editItemLabel: (number: number) => `修改内容 ${number}`,
     editPlaceholder: "在此修改正文…",
     editConfirmLabel: "保存修改后的版本",

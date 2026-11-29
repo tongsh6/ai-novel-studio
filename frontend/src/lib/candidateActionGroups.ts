@@ -106,47 +106,78 @@ export function describeCandidateActionGroups(
 export type CandidateCardLike = {
   artifact_type?: string;
   title?: string;
+  candidate_set_ref?: string;
+  artifact_refs?: string[];
   items?: Array<Record<string, unknown>>;
 };
 
-function cardItemIds(card: CandidateCardLike): Set<string> {
-  return new Set(
-    (card.items ?? [])
-      .map((item) => (typeof item.item_id === "string" ? item.item_id : ""))
-      .filter((id) => id !== ""),
+// Existing stored groups declare the set reference and contain persisted set::item
+// identities. New cards declare the actual unit references. Neither path binds by
+// type, item text, or an item_id shared by two different sets.
+export function cardReferencesArtifact(card: CandidateCardLike, artifactId: string): boolean {
+  const refs = card.artifact_refs ?? (card.candidate_set_ref ? [card.candidate_set_ref] : []);
+  return (
+    refs.includes(artifactId) ||
+    Boolean(
+      card.candidate_set_ref &&
+      refs.includes(card.candidate_set_ref) &&
+      artifactId.startsWith(card.candidate_set_ref + "::"),
+    )
   );
 }
 
-/** 把 ui_cards 里的 candidate_set 卡片对应回 pending artifact：类型一致 + item_id 交集。 */
+export function pendingArtifactsForCard(
+  pending: PendingArtifactLike[],
+  card: CandidateCardLike,
+): PendingArtifactLike[] {
+  return pending.filter(
+    (artifact) =>
+      cardReferencesArtifact(card, artifact.artifact_id) &&
+      (!card.artifact_type || artifact.artifact_type === card.artifact_type),
+  );
+}
+
+/** A combined unit has one set-level target. Independent units use their own item actions. */
 export function pendingArtifactForCard(
   pending: PendingArtifactLike[],
   card: CandidateCardLike,
 ): PendingArtifactLike | null {
-  const cardIds = cardItemIds(card);
-  const sameType = pending.filter(
-    (artifact) => !card.artifact_type || artifact.artifact_type === card.artifact_type,
-  );
-  if (cardIds.size > 0) {
-    const matched = sameType.find((artifact) => {
-      const ids = ((artifact.payload?.items as Array<Record<string, unknown>> | undefined) ?? [])
-        .map((item) => (typeof item.item_id === "string" ? item.item_id : ""))
-        .filter((id) => id !== "");
-      return ids.some((id) => cardIds.has(id));
-    });
-    if (matched) return matched;
-  }
-  return sameType.length === 1 ? sameType[0] : null;
+  const matches = pendingArtifactsForCard(pending, card);
+  if (matches.length !== 1) return null;
+  const [match] = matches;
+  return !card.candidate_set_ref || match.artifact_id === card.candidate_set_ref ? match : null;
 }
 
-/** 已经被候选内容卡片承载（动作应贴在内容下方）的 artifact_id 集合。 */
+export function itemArtifactForCard(
+  pending: PendingArtifactLike[],
+  card: CandidateCardLike,
+  itemId: string,
+): PendingArtifactLike | null {
+  const matches = pendingArtifactsForCard(pending, card).filter((artifact) => {
+    const items = artifact.payload?.items;
+    if (
+      artifact.artifact_id === card.candidate_set_ref ||
+      !Array.isArray(items) ||
+      items.length !== 1
+    ) {
+      return false;
+    }
+    const item: unknown = items[0];
+    return (
+      item !== null && typeof item === "object" && "item_id" in item && item.item_id === itemId
+    );
+  });
+  return matches.length === 1 ? matches[0] : null;
+}
+
+/** Actual pending identities rendered in cards, not the set's display identity. */
 export function artifactIdsRenderedInCards(
   pending: PendingArtifactLike[],
   cards: CandidateCardLike[],
 ): Set<string> {
-  const ids = new Set<string>();
-  for (const card of cards) {
-    const artifact = pendingArtifactForCard(pending, card);
-    if (artifact) ids.add(artifact.artifact_id);
-  }
-  return ids;
+  return new Set(
+    cards.flatMap((card) =>
+      pendingArtifactsForCard(pending, card).map((artifact) => artifact.artifact_id),
+    ),
+  );
 }

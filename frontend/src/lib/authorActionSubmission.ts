@@ -31,7 +31,7 @@ export interface AuthorActionSubmission {
 
 export type AuthorActionSubmissionResult =
   | { status: "accepted"; response: AuthorActionResult }
-  | { status: "duplicate" }
+  | { status: "duplicate"; response: AuthorActionResult }
   | { status: "failed" };
 
 /**
@@ -76,11 +76,22 @@ export async function submitAndDeliverAuthorAction(
 
   const duplicate = response.duplicate === true;
   deliverReceipt(read.receipt, submission.effects, duplicate);
-  return duplicate ? { status: "duplicate" } : { status: "accepted", response };
+  return duplicate ? { status: "duplicate", response } : { status: "accepted", response };
 }
 
 export function isAuthorActionDelivered(result: AuthorActionSubmissionResult | null): boolean {
   return result?.status === "accepted" || result?.status === "duplicate";
+}
+
+/** An edit can leave the Dialog only if saved or durably carried into a real confirmation. */
+export function isEditedAdoptionDelivered(result: AuthorActionSubmissionResult | null): boolean {
+  if (!result || result.status === "failed") return false;
+  const { response } = result;
+  return (
+    response.action_status === "accepted" ||
+    (response.action_status === "needs_confirmation" &&
+      Boolean(response.receipt_id && response.turn_id))
+  );
 }
 
 function isUnverifiableIssue(issue: AuthorActionReceiptIssue): boolean {

@@ -15,6 +15,7 @@ import {
 import type { ArchiveDetailItem } from "../lib/archiveDetail";
 import { displayName } from "../lib/authorVisible";
 import { STRUCTURE_PANEL } from "../lib/copy";
+import { adoptionEffectNotice } from "../lib/workbenchActions";
 import {
   isFindingFactInventoryAction,
   reviewFindingDispositionLabel,
@@ -58,6 +59,8 @@ export type StructurePanelArtifactAction = "accept" | "edit_then_accept" | "disc
 export interface StructurePanelActionState {
   enabled: boolean;
   disabledReason?: string;
+  effectNotice?: string;
+  candidateText?: string;
 }
 
 interface Props {
@@ -1917,8 +1920,14 @@ function renderPendingSection(
           <div key={artifact.artifact_id} className={styles.cardAccent}>
             <div className={styles.cardLabel}>{STRUCTURE_PANEL.pendingBadges[tab]}</div>
             <div className={styles.cardTitle}>{pendingArtifactTitle(artifact, tab)}</div>
-            <div className={styles.cardDesc}>{pendingArtifactDescription(artifact, tab)}</div>
-            <div className={styles.cardDesc}>{STRUCTURE_PANEL.pendingDestinations[tab]}</div>
+            <div className={styles.cardDesc}>
+              {acceptAction.candidateText ?? pendingArtifactDescription(artifact, tab)}
+            </div>
+            <div className={styles.cardDesc}>
+              {acceptAction.effectNotice ??
+                adoptionEffectNotice(artifact) ??
+                STRUCTURE_PANEL.pendingDestinations[tab]}
+            </div>
             <div className={styles.cardActions}>
               <button
                 className={styles.btnPrimary}

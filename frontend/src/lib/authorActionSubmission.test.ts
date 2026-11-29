@@ -517,7 +517,9 @@ describe("submitAndDeliverAuthorAction", () => {
 
   it("treats accepted and duplicate outcomes as delivered action facts, never failed or stale", () => {
     expect(isAuthorActionDelivered({ status: "accepted", response: ack() })).toBe(true);
-    expect(isAuthorActionDelivered({ status: "duplicate" })).toBe(true);
+    expect(
+      isAuthorActionDelivered({ status: "duplicate", response: ack({ duplicate: true }) }),
+    ).toBe(true);
     expect(isAuthorActionDelivered({ status: "failed" })).toBe(false);
     expect(isAuthorActionDelivered(null)).toBe(false);
   });

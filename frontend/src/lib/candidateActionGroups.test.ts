@@ -71,11 +71,21 @@ describe("候选动作按对象分组", () => {
 
 describe("候选内容卡片与 pending artifact 对应", () => {
   const cards = [
-    { artifact_type: "prose_fragment", items: [{ item_id: "prose-1" }] },
-    { artifact_type: "character_seed", items: [{ item_id: "char-1" }] },
+    {
+      artifact_type: "prose_fragment",
+      candidate_set_ref: "prose-1",
+      artifact_refs: ["prose-1"],
+      items: [{ item_id: "prose-1" }],
+    },
+    {
+      artifact_type: "character_seed",
+      candidate_set_ref: "char-1",
+      artifact_refs: ["char-1"],
+      items: [{ item_id: "char-1" }],
+    },
   ];
 
-  it("按类型+item_id 对应到具体候选（含同类型多候选）", async () => {
+  it("按真实 artifact 引用对应到具体候选（含同类型多候选）", async () => {
     const { pendingArtifactForCard } = await import("./candidateActionGroups");
     expect(pendingArtifactForCard(pending, cards[0])?.artifact_id).toBe("prose-1");
     expect(pendingArtifactForCard(pending, cards[1])?.artifact_id).toBe("char-1");
@@ -94,9 +104,57 @@ describe("候选内容卡片与 pending artifact 对应", () => {
     expect(
       pendingArtifactForCard(twoCharacters, {
         artifact_type: "character_seed",
+        candidate_set_ref: "char-b",
+        artifact_refs: ["char-b"],
         items: [{ item_id: "b" }],
       })?.artifact_id,
     ).toBe("char-b");
+  });
+
+  it("D2 binds only the actual card references, even when another tool result reuses the item id", async () => {
+    const { pendingArtifactForCard, artifactIdsRenderedInCards } =
+      await import("./candidateActionGroups");
+    const entries = [
+      {
+        artifact_id: "other-set::same",
+        artifact_type: "world_setting",
+        payload: { items: [{ item_id: "same" }] },
+      },
+      {
+        artifact_id: "actual-set::same",
+        artifact_type: "world_setting",
+        payload: { items: [{ item_id: "same" }] },
+      },
+      {
+        artifact_id: "actual-set::different",
+        artifact_type: "world_setting",
+        payload: { items: [{ item_id: "different" }] },
+      },
+    ];
+    const card = {
+      artifact_type: "world_setting",
+      candidate_set_ref: "actual-set",
+      artifact_refs: ["actual-set::same", "actual-set::different"],
+      items: [{ item_id: "same" }, { item_id: "different" }],
+    };
+    expect(pendingArtifactForCard(entries, card)).toBeNull();
+    expect([...artifactIdsRenderedInCards(entries, [card])]).toEqual(card.artifact_refs);
+    const { itemArtifactForCard } = await import("./candidateActionGroups");
+    expect(itemArtifactForCard(entries, card, "same")?.artifact_id).toBe("actual-set::same");
+    expect(itemArtifactForCard(entries, card, "different")?.artifact_id).toBe(
+      "actual-set::different",
+    );
+    expect(itemArtifactForCard(entries, card, "not-supplied")).toBeNull();
+    // Persisted historical group refs remain bound to their actual item identities.
+    const stored = { ...card, artifact_refs: ["actual-set"] };
+    expect(itemArtifactForCard(entries, stored, "same")?.artifact_id).toBe("actual-set::same");
+    const missing = {
+      ...card,
+      candidate_set_ref: "missing-set",
+      artifact_refs: ["missing-set::same"],
+    };
+    expect(pendingArtifactForCard(entries, missing)).toBeNull();
+    expect([...artifactIdsRenderedInCards(entries, [missing])]).toEqual([]);
   });
 
   it("已由内容卡片承载的 artifact 动作不再进底栏；未匹配的保持底栏", async () => {

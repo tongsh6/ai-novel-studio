@@ -1154,6 +1154,16 @@
   font-size: 12px;
 }
 
+.adoptionEffectNotice {
+  flex: 0 0 100%;
+  display: block;
+  white-space: pre-wrap;
+  color: var(--foreground-secondary);
+  font-family: var(--sans);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 .candidateActionCardActions {
   display: flex;
   align-items: center;

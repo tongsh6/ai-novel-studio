@@ -445,7 +445,7 @@ describe("WorkspaceChat candidate controls", () => {
           action_id: "server-action-1",
           action_type: "choose_candidate",
           source_turn_ref: "server-turn-1",
-          target_ref: "server-target-1",
+          target_ref: "dir-1",
           candidate_set_ref: "server-candidate-set-1",
           candidate_ref: "dir-1",
           enabled: true,
@@ -501,7 +501,7 @@ describe("WorkspaceChat candidate controls", () => {
           action_id: "server-action-1",
           action_type: "choose_candidate",
           source_turn_ref: "server-turn-1",
-          target_ref: "server-target-1",
+          target_ref: "dir-1",
           candidate_set_ref: "server-candidate-set-1",
           candidate_ref: "dir-1",
           enabled: true,
@@ -532,7 +532,7 @@ describe("WorkspaceChat candidate controls", () => {
         source_turn_ref: "server-turn-1",
         action_id: "server-action-1",
         action_type: "choose_candidate",
-        target_ref: "server-target-1",
+        target_ref: "dir-1",
         candidate_set_ref: "server-candidate-set-1",
         candidate_ref: "dir-1",
         idempotency_key: "server-idem-1",
@@ -560,7 +560,7 @@ describe("WorkspaceChat candidate controls", () => {
     expect(onCandidateContinue).toHaveBeenCalledOnce();
   });
 
-  it("uses server-provided target and candidate refs for adoption instead of candidate.direction_id", () => {
+  it("keeps discussion but does not submit an unrelated singleton direction action", () => {
     const result = turnResult({
       turn_id: "server-turn-y",
       candidate_directions: [candidate("local_candidate_x")],
@@ -589,15 +589,9 @@ describe("WorkspaceChat candidate controls", () => {
       },
     });
 
-    findButtonsByText(tree, WORKBENCH.candidateAdoptLabel)[0].props.onClick?.();
-
-    expect(submitted[0]).toMatchObject({
-      action_id: "server-action-y",
-      target_ref: "server_target_y",
-      candidate_set_ref: "server_candidate_set_y",
-      candidate_ref: "server_candidate_y",
-    });
-    expect(JSON.stringify(submitted[0])).not.toContain("local_candidate_x");
+    expect(findButtonsByText(tree, WORKBENCH.candidateAdoptLabel)).toEqual([]);
+    expect(submitted).toEqual([]);
+    expect(findButtonsByText(tree, WORKBENCH.candidateContinueLabel)[0].props.disabled).toBe(false);
   });
 
   it("does not derive an adoption action from card_type=candidate_set", () => {
