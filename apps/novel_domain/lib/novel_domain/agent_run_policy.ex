@@ -42,6 +42,29 @@ defmodule NovelDomain.AgentRunPolicy do
     end
   end
 
+  @doc "Construct the initial policy from normalized run attributes; runtime authority remains on AgentRun."
+  def from_run_attributes(%{policy: %__MODULE__{} = policy}), do: {:ok, policy}
+  def from_run_attributes(%{policy: policy}), do: new(policy)
+
+  def from_run_attributes(%{authority_scope: %{allowed_tools: tools}} = attrs),
+    do: new(policy_attrs(tools, attrs))
+
+  def from_run_attributes(attrs), do: new(policy_attrs([], attrs))
+
+  defp policy_attrs(tools, attrs) do
+    budget = value(attrs, :budget) || %{}
+
+    [
+      allowed_tool_refs: tools,
+      max_pending_artifacts: non_negative_int(value(budget, :max_pending_artifacts), 3)
+    ]
+  end
+
+  defp value(map, key), do: Map.get(map, key) || Map.get(map, Atom.to_string(key))
+
+  defp non_negative_int(value, _fallback) when is_integer(value) and value >= 0, do: value
+  defp non_negative_int(_value, fallback), do: fallback
+
   @spec validate(t()) :: [String.t()]
   def validate(%__MODULE__{} = policy) do
     []

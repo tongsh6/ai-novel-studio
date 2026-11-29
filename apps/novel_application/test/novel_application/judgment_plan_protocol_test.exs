@@ -164,6 +164,8 @@ defmodule NovelApplication.JudgmentPlanProtocolTest do
 
   test "当前 direct 判断的真实通过回执绑定动态计划，拒绝重新选择目标或字数" do
     alias NovelApplication.AgenticPlanDraftPlanner
+    alias NovelApplication.AgentPlanSourceBinding
+
     ref = "chapter:11111111-1111-4111-8111-111111111111"
 
     parameters = %{
@@ -218,21 +220,21 @@ defmodule NovelApplication.JudgmentPlanProtocolTest do
                target_word_count: 900
              }
            } =
-             AgenticPlanDraftPlanner.direct_prose_binding(routed, snapshot)
+             AgentPlanSourceBinding.direct_prose_binding(routed, snapshot)
 
     assert call_ref == receipt.call_id
 
-    refute AgenticPlanDraftPlanner.direct_prose_binding(
+    refute AgentPlanSourceBinding.direct_prose_binding(
              %{routed | run_id: "foreign-run"},
              snapshot
            )
 
-    refute AgenticPlanDraftPlanner.direct_prose_binding(
+    refute AgentPlanSourceBinding.direct_prose_binding(
              %{routed | parent_turn_ref: "different-input"},
              snapshot
            )
 
-    refute AgenticPlanDraftPlanner.direct_prose_binding(
+    refute AgentPlanSourceBinding.direct_prose_binding(
              %{routed | goal: %{routed.goal | version: 2}},
              snapshot
            )

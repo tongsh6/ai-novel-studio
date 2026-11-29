@@ -243,6 +243,85 @@ defmodule NovelDomain.MicroPlan do
     :agent_run_start
   ]
 
+  @doc "Validate proposed action and state-change shapes; does not grant execution authority."
+  def contract_errors(%__MODULE__{} = plan) do
+    invalid_actions =
+      plan.proposed_actions
+      |> Enum.with_index()
+      |> Enum.flat_map(fn {action, index} -> action_contract_errors(action, index) end)
+
+    invalid_state_changes =
+      plan.state_changes_requested
+      |> Enum.with_index()
+      |> Enum.flat_map(fn {change, index} -> state_change_contract_errors(change, index) end)
+
+    invalid_actions ++ invalid_state_changes
+  end
+
+  defp action_contract_errors(action, index) when is_map(action) do
+    errors =
+      []
+      |> require_contract(not blank?(action[:action_id]), "action[#{index}].action_id missing")
+      |> require_contract(
+        action[:action_type] in @action_types,
+        "action[#{index}].action_type invalid: #{inspect(action[:action_type])}"
+      )
+      |> require_contract(
+        is_binary(action[:summary]) and action[:summary] != "",
+        "action[#{index}].summary missing"
+      )
+      |> require_contract(
+        action[:write_intent] in [:none, :tentative, :production_candidate],
+        "action[#{index}].write_intent invalid: #{inspect(action[:write_intent])}"
+      )
+
+    require_invocation_target(errors, action, index)
+  end
+
+  defp action_contract_errors(_action, index), do: ["action[#{index}] is not a map"]
+
+  defp require_invocation_target(errors, %{action_type: :capability_invocation} = action, index) do
+    target = action[:target_ref] || action[:capability_name]
+
+    require_contract(
+      errors,
+      is_binary(target) and String.trim(target) != "",
+      "action[#{index}].target_ref missing"
+    )
+  end
+
+  defp require_invocation_target(errors, _action, _index), do: errors
+
+  defp require_contract(errors, true, _message), do: errors
+  defp require_contract(errors, false, message), do: [message | errors]
+
+  defp state_change_contract_errors(change, index) when is_map(change) do
+    errors = []
+
+    errors =
+      if blank?(change[:target]),
+        do: ["state_change[#{index}].target missing" | errors],
+        else: errors
+
+    errors =
+      if blank?(change[:change]),
+        do: ["state_change[#{index}].change missing" | errors],
+        else: errors
+
+    if change[:write_intent] in [:none, :tentative, :production_candidate],
+      do: errors,
+      else: [
+        "state_change[#{index}].write_intent invalid: #{inspect(change[:write_intent])}" | errors
+      ]
+  end
+
+  defp state_change_contract_errors(_change, index), do: ["state_change[#{index}] is not a map"]
+
+  defp blank?(nil), do: true
+  defp blank?(""), do: true
+  defp blank?(value) when is_binary(value), do: String.trim(value) == ""
+  defp blank?(_value), do: false
+
   defp to_action_type(value) when value in @action_types, do: value
 
   defp to_action_type(value) when is_binary(value) do

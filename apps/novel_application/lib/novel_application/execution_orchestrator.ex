@@ -154,20 +154,27 @@ defmodule NovelApplication.ExecutionOrchestrator do
       }
     }
 
-    context =
-      case {NovelApplication.persistence_behavior_snapshot_reader(), Map.get(run, :work_id),
-            Map.get(run, :session_id)} do
-        {reader, work_id, session_id}
-        when is_function(reader, 2) and is_binary(work_id) and work_id != "" and
-               is_binary(session_id) and session_id != "" ->
-          Map.put(context, :read_behavior_snapshot, fn -> reader.(work_id, session_id) end)
+    context
+    |> attach_behavior_reader(run)
+    |> attach_trace_readiness()
+  end
 
-        _ ->
-          context
-      end
+  defp attach_behavior_reader(context, run) do
+    case {NovelApplication.persistence_behavior_snapshot_reader(), Map.get(run, :work_id),
+          Map.get(run, :session_id)} do
+      {reader, work_id, session_id}
+      when is_function(reader, 2) and is_binary(work_id) and work_id != "" and
+             is_binary(session_id) and session_id != "" ->
+        Map.put(context, :read_behavior_snapshot, fn -> reader.(work_id, session_id) end)
 
-    # gate 11 trace readiness 的真实接线：持久化 tracer 存在 = 本轮 trace 可落库回放；
-    # 内存 trace 路径（测试/无持久化注入）缺席时不伪造可写事实，gate 走未接线语义。
+      _ ->
+        context
+    end
+  end
+
+  # gate 11 trace readiness 的真实接线：持久化 tracer 存在 = 本轮 trace 可落库回放；
+  # 内存 trace 路径（测试/无持久化注入）缺席时不伪造可写事实，gate 走未接线语义。
+  defp attach_trace_readiness(context) do
     if NovelApplication.persistence_tracer() do
       Map.put(context, :trace_ready?, true)
     else

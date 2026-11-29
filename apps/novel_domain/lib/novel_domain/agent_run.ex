@@ -141,7 +141,7 @@ defmodule NovelDomain.AgentRun do
   def new(attrs) do
     attrs = normalize(attrs)
 
-    with {:ok, policy} <- policy(attrs) do
+    with {:ok, policy} <- AgentRunPolicy.from_run_attributes(attrs) do
       run = struct(__MODULE__, Map.put(attrs, :policy, policy))
 
       case validate(run) do
@@ -233,23 +233,6 @@ defmodule NovelDomain.AgentRun do
       &normalize_consumed/1
     )
     |> Map.update(:interrupt_state, %{status: :none, requested_at: nil}, &normalize_interrupt/1)
-  end
-
-  defp policy(%{policy: %AgentRunPolicy{} = policy}), do: {:ok, policy}
-  defp policy(%{policy: policy}), do: AgentRunPolicy.new(policy)
-
-  defp policy(%{authority_scope: %{allowed_tools: tools}} = attrs),
-    do: AgentRunPolicy.new(policy_attrs(tools, attrs))
-
-  defp policy(attrs), do: AgentRunPolicy.new(policy_attrs([], attrs))
-
-  defp policy_attrs(tools, attrs) do
-    budget = value(attrs, :budget) || %{}
-
-    [
-      allowed_tool_refs: tools,
-      max_pending_artifacts: non_negative_int(value(budget, :max_pending_artifacts), 3)
-    ]
   end
 
   defp atomize_known(attrs) do

@@ -59,16 +59,6 @@ defmodule NovelApplication.GateOrder do
     {12, :turn_result_compat}
   ]
 
-  @action_types [
-    :candidate_generation,
-    :tentative_artifact,
-    :state_change_request,
-    :clarification_request,
-    :confirmation_request,
-    :capability_invocation,
-    :agent_run_start
-  ]
-
   @doc "Gate order version recorded on DecisionTrace / TurnResult trace summary."
   @spec gate_order_version() :: String.t()
   def gate_order_version, do: @gate_order_version
@@ -297,17 +287,7 @@ defmodule NovelApplication.GateOrder do
   # ── gate 4: slot / contract validation ──────────
 
   defp evaluate_gate(:slot_contract_validation, order, plan, _binding, _context) do
-    invalid_actions =
-      plan.proposed_actions
-      |> Enum.with_index()
-      |> Enum.flat_map(fn {action, index} -> action_contract_errors(action, index) end)
-
-    invalid_state_changes =
-      plan.state_changes_requested
-      |> Enum.with_index()
-      |> Enum.flat_map(fn {change, index} -> state_change_contract_errors(change, index) end)
-
-    errors = invalid_actions ++ invalid_state_changes
+    errors = MicroPlan.contract_errors(plan)
 
     if errors == [] do
       GateResult.pass(:slot_contract_validation, order,
@@ -336,43 +316,18 @@ defmodule NovelApplication.GateOrder do
     refs = %{capabilities: capabilities, risk_hint: plan.risk_hint}
     refs = if attached?, do: Map.put(refs, :allowed_tools, grants), else: refs
 
-    cond do
-      denied != [] ->
-        GateResult.block(
-          :authority,
-          order,
-          :hard_block,
-          "run_tool_not_allowed",
-          "当前运行未获得工具授权：#{Enum.join(denied, ", ")}",
-          input_refs: Map.put(refs, :denied_tools, denied),
-          author_visible: true
-        )
-
-      not MicroPlan.high_risk?(plan) and attached? ->
-        GateResult.pass(:authority, order, input_refs: refs)
-
-      not MicroPlan.high_risk?(plan) ->
-        GateResult.pass_with_note(:authority, order, "run_authority_not_attached",
-          input_refs: refs
-        )
-
-      confirmed?(binding) ->
-        GateResult.pass_with_note(:authority, order, "high_risk_resolved_by_confirmation_binding",
-          input_refs: refs
-        )
-
-      true ->
-        action_summaries = Enum.map_join(plan.proposed_actions, "；", & &1.summary)
-
-        GateResult.block(
-          :authority,
-          order,
-          :soft_block,
-          "high_risk_requires_author_confirmation",
-          "检测到高风险行动，需作者确认：#{action_summaries}",
-          input_refs: refs,
-          author_visible: true
-        )
+    if denied != [] do
+      GateResult.block(
+        :authority,
+        order,
+        :hard_block,
+        "run_tool_not_allowed",
+        "当前运行未获得工具授权：#{Enum.join(denied, ", ")}",
+        input_refs: Map.put(refs, :denied_tools, denied),
+        author_visible: true
+      )
+    else
+      evaluate_risk_authority(order, plan, binding, attached?, refs)
     end
   end
 
@@ -594,72 +549,35 @@ defmodule NovelApplication.GateOrder do
     end
   end
 
-  defp action_contract_errors(action, index) when is_map(action) do
-    errors = []
+  defp evaluate_risk_authority(order, plan, binding, attached?, refs) do
+    cond do
+      not MicroPlan.high_risk?(plan) and attached? ->
+        GateResult.pass(:authority, order, input_refs: refs)
 
-    errors =
-      if blank?(action[:action_id]),
-        do: ["action[#{index}].action_id missing" | errors],
-        else: errors
+      not MicroPlan.high_risk?(plan) ->
+        GateResult.pass_with_note(:authority, order, "run_authority_not_attached",
+          input_refs: refs
+        )
 
-    errors =
-      if action[:action_type] in @action_types,
-        do: errors,
-        else: ["action[#{index}].action_type invalid: #{inspect(action[:action_type])}" | errors]
+      confirmed?(binding) ->
+        GateResult.pass_with_note(:authority, order, "high_risk_resolved_by_confirmation_binding",
+          input_refs: refs
+        )
 
-    errors =
-      if is_binary(action[:summary]) and action[:summary] != "",
-        do: errors,
-        else: ["action[#{index}].summary missing" | errors]
+      true ->
+        action_summaries = Enum.map_join(plan.proposed_actions, "；", & &1.summary)
 
-    errors =
-      if action[:write_intent] in [:none, :tentative, :production_candidate],
-        do: errors,
-        else: [
-          "action[#{index}].write_intent invalid: #{inspect(action[:write_intent])}" | errors
-        ]
-
-    errors =
-      if action[:action_type] == :capability_invocation do
-        case action[:target_ref] || action[:capability_name] do
-          target when is_binary(target) ->
-            if String.trim(target) == "",
-              do: ["action[#{index}].target_ref missing" | errors],
-              else: errors
-
-          _ ->
-            ["action[#{index}].target_ref missing" | errors]
-        end
-      else
-        errors
-      end
-
-    errors
+        GateResult.block(
+          :authority,
+          order,
+          :soft_block,
+          "high_risk_requires_author_confirmation",
+          "检测到高风险行动，需作者确认：#{action_summaries}",
+          input_refs: refs,
+          author_visible: true
+        )
+    end
   end
-
-  defp action_contract_errors(_action, index), do: ["action[#{index}] is not a map"]
-
-  defp state_change_contract_errors(change, index) when is_map(change) do
-    errors = []
-
-    errors =
-      if blank?(change[:target]),
-        do: ["state_change[#{index}].target missing" | errors],
-        else: errors
-
-    errors =
-      if blank?(change[:change]),
-        do: ["state_change[#{index}].change missing" | errors],
-        else: errors
-
-    if change[:write_intent] in [:none, :tentative, :production_candidate],
-      do: errors,
-      else: [
-        "state_change[#{index}].write_intent invalid: #{inspect(change[:write_intent])}" | errors
-      ]
-  end
-
-  defp state_change_contract_errors(_change, index), do: ["state_change[#{index}] is not a map"]
 
   defp capability_names(plan) do
     plan.proposed_actions

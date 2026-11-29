@@ -234,6 +234,23 @@ defmodule NovelApplication.GateOrderClosureTest do
       assert reason =~ "summary missing"
     end
 
+    test "reports all malformed action fields in contract order before authority" do
+      action =
+        build_action(action_id: "", summary: "", target_ref: nil, write_intent: :unknown_intent)
+
+      plan = build_plan(proposed_actions: [action])
+
+      assert {:block, :slot_contract_validation, _, results} =
+               GateOrder.evaluate(plan, nil, %{run_allowed_tools: []})
+
+      assert List.last(results).input_refs.errors == [
+               "action[0].target_ref missing",
+               "action[0].write_intent invalid: :unknown_intent",
+               "action[0].summary missing",
+               "action[0].action_id missing"
+             ]
+    end
+
     test "missing executable target from a persisted plan is a slot failure" do
       source = build_plan(proposed_actions: [build_action(target_ref: nil)])
       plan = source |> Map.from_struct() |> MicroPlan.from_map()
