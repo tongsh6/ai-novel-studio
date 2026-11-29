@@ -237,7 +237,15 @@ defmodule NovelPersistence.InteractionLifecycle do
     existing = Repo.get(Interaction, entry.id)
 
     if is_nil(existing) do
-      entry |> changeset() |> Repo.insert(on_conflict: :nothing) |> unwrap!()
+      # The receipt owns the actual work/session relation; a caller-provided pair
+      # cannot create a new author input in a different work's session.
+      with {:ok, _} <- Ecto.UUID.cast(attrs.workspace_id),
+           {:ok, _} <- Ecto.UUID.cast(attrs.session_id),
+           %WorkSession{} <- WorkSessionRepo.get_by_work(attrs.workspace_id, attrs.session_id) do
+        entry |> changeset() |> Repo.insert(on_conflict: :nothing) |> unwrap!()
+      else
+        _ -> Repo.rollback(:author_input_scope_mismatch)
+      end
     end
 
     stored = Repo.get!(Interaction, entry.id)

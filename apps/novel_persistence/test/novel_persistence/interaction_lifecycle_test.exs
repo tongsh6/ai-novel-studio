@@ -228,6 +228,41 @@ defmodule NovelPersistence.InteractionLifecycleTest do
              context.resolved_adoptions
   end
 
+  test "新受理输入必须属于真实作品会话，不生成跨域receipt", %{attrs: attrs} do
+    {:ok, other_work} = WorkRepo.create(%{title: "另一作品"})
+    {:ok, other_session} = WorkSessionRepo.create(%{work_id: other_work.id})
+
+    for wrong <- [
+          %{attrs | session_id: other_session.id},
+          %{attrs | session_id: Ecto.UUID.generate()},
+          %{attrs | session_id: "not-a-session"},
+          %{attrs | workspace_id: other_work.id}
+        ] do
+      assert {:error, :author_input_scope_mismatch} = InteractionLifecycle.call(:receive, wrong)
+
+      assert {:error, :received_input_not_found} =
+               InteractionLifecycle.receipt_input(
+                 wrong.workspace_id,
+                 wrong.session_id,
+                 wrong.run_id
+               )
+    end
+
+    assert {:ok, %{source_turn_ref: ref, duplicate?: false}} =
+             InteractionLifecycle.call(:receive, attrs)
+
+    assert ref == attrs.turn_id
+
+    assert {:ok, %{turn_id: ^ref, content: %{"text" => text}}} =
+             InteractionLifecycle.receipt_input(
+               attrs.workspace_id,
+               attrs.session_id,
+               attrs.run_id
+             )
+
+    assert text == attrs.text
+  end
+
   test "相同 turn 编号按作品和会话隔离", %{attrs: attrs} do
     assert {:ok, _} = InteractionLifecycle.call(:receive, attrs)
     {:ok, other_work} = WorkRepo.create(%{title: "另一作品"})
