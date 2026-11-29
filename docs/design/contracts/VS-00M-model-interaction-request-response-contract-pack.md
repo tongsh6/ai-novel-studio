@@ -421,6 +421,8 @@ data 保留原 typed 结果，排除外层已有 call_id 和以下快照字段�
 
 **一次语义判断与规则归属。** 作者的否定、条件、引用、讨论、明确动作和来源选择由现 Judgment 根据真实原话、会话状态与实际材料判断。AuthoringTaskPolicy 承担判断/计划业务语义，AuthoringSemantics 承担现专业调用共同约束，AuthorContentRegistration 承担登记来源与保真规则；JudgmentProtocol 的输出说明仅承担原生工具、正文通道、字段和组合合同。重复业务指令从错误责任位置退役，不在渲染末端去重。删除 discussion_only? 中文正/反词表、依赖该标志的校验/纠错，以及从指代词推导“必须先探索”的机械拒绝；APP 不增加第二意图分类器、文本过滤器或新模型审查回合。结构事实充分不等于文学完成，结构异议不自动成为修改请求，明确效果只能对应实际能力或诚实缺口；资料接收与有内容的讨论保持不同作者效果。
 
+**事实结论与证据适用域（2026-11-29 严格结案实施判据）。** 现共享材料完整性、来源与完成声明规则适用于所有角色：目录、结构状态、检索结果或完整页面仅证明实际涵盖的对象、来源、版本、查询条件和范围；未命中只证明该查询条件的结果，不能自动升级为更广语义的不存在。作者设计动机、未读事实与合理推断必须分开；解释、讨论、目标、执行计划及最终交付各阶段均不把假设、目录/预览或局部材料冒充全文或既定约束。证据充分直接推进，缺承重事实按需求证或诚实限定，不强制全量扫描。保持现AuthoringSemantics/AuthoringTaskPolicy唯一责任位置，先核供给和共同规则差额，再通用改进；不新增场景词法分类、内容后处理或默认模型审查回合。语义须独立定向实模判定，确定性只证明机械事实。本判据细化原合同，不新增schema/工具、权限或动作。
+
 **纠错尝试不是作者问答事实。** 被拒绝的 ask_author 工具响应尚未向作者发布，不能由 previous_attempt_tools 将其推断为“已提问未获回答”，也不能因此否决同一有界协议窗口中的合法纠正。退役该推断和没有真实生产者的 action_intent_correction_info 例外。真正已发布的问题及作者选择继续由现 TurnInteraction/BehaviorState、来源与动作绑定消费；不得把重试、沉默或模型自述当作作者回答。原调用身份、两次实际 Provider 上限、失败留证和预算不改变。
 
 **无工具响应的拒收事实（R08 2026-11-23，实施前扩展）。** 真实纯文本首稿被现接收门拒绝后仍留在canonical，不能只追加无状态纠错文字，使后继请求或摘要把它当成已经交付的讨论。复用现 validation_result 与 application_notice：RequestIR.append_validation_result/6、AuthoringTranscript.append_validation/6 的string主体仍是原生工具call_id；新增由真实响应provider_call_ref/provider_run_ref组成的map主体，只允许产生无call_id、status=failed的application_notice回执。沿原status/reason_code/detail/retryable/budget_after，不新增published布尔、block type、表、来源账本或判断循环。这是现协议的有限前向扩展，不把它称为零契约变化。
