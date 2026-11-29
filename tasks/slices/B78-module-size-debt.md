@@ -2,22 +2,22 @@
 
 - 状态：**todo（2026-11-03 立项；治理机制已落地，存量拆分未开始）**
 - 来源：作者 2026-11-03 指出「一个代码文件三千多行是不是太多了」，并要求优化编码规范；同时强调模型规模治理必须遵循「先追源头，再决定校验」原则（[04-error-handling](../coding-standards/04-error-handling.md)）。
-- 机制真源：[03 — 模块边界 §3.2](../coding-standards/03-module-boundaries.md)（源头判据 + ratchet 门禁 + 例外）；运行基线 `quality/module-size-baseline.json`；门禁脚本 `scripts/check_module_size.mjs`。
-- 本任务只承接**存量拆分**。机制与门禁已由同批交付落地，不在本任务内重复。
+- 机制真源：[03 — 模块边界 §3.2](../coding-standards/03-module-boundaries.md)（源头判据 + 规模观察 + 职责审查）；历史比较基线 `quality/module-size-baseline.json`；观察脚本 `scripts/check_module_size.mjs`。
+- 本任务只承接**存量职责债务治理**。2026-11-29 作者批准规模规则纠偏：不以行数裁决架构合格；既有真实职责问题仍需治理。R08 已纳入的文件仍由 R08 处理，不转 B78。
 
 ## 1. 问题与判断
 
 - 项目规范曾写「单模块 300 行」，但从未机器强制：实测 371 个 `apps/*/lib` 文件中，9 个 >2000 行、17 个 >1000 行、55 个 >500 行；最大 `frontend/src/components/WorkspaceChat.tsx` 5760 行。
 - 近 30 天增长：`agent_run_server.ex` +1453、`WorkspaceChat.tsx` +1002、`workspace_channel.ex` +855——不是「一次写大」，而是**每个任务都往既有大文件里加**。
-- 判断：本质问题是**职责边界**（模块混合 actor 状态机 / 用例编排 / 持久化 / 渲染），行数只是信号。因此门禁不做美学判定，只保证趋势不恶化；存量拆分按「变更频率 × 规模」排期。
+- 判断：本质问题是**职责边界**（模块混合 actor 状态机 / 用例编排 / 持久化 / 渲染），行数只是信号。因此规模及增长只产生审查信号；存量治理按变更频率、规模与实际职责问题证据排期。
 
 ## 2. 已落地治理机制（同批交付，勿在本任务重复实现）
 
 | 层 | 内容 |
 |---|---|
-| 规范 | `docs/coding-standards/03-module-boundaries.md` §3.2：源头判据、ratchet 规则、例外机制、拆分模式库 |
-| 门禁 | `scripts/check_module_size.mjs`：R1 已登记文件只减不增；R2 新增超关注门槛文件必须拆分或登记豁免。`outlier_floor`（生产 500 / 测试 800）只是观察入口，不是行数红线 |
-| 基线 | `quality/module-size-baseline.json`：83 个观察文件登记上限 + 2 个聚合型豁免 |
+| 规范 | `docs/coding-standards/03-module-boundaries.md` §3.2：源头判据、规模观察、职责审查、拆分模式库 |
+| 观察 | `scripts/check_module_size.mjs`：R1 明显增长、R2 新关注文件产生 REVIEW 信号，报告与真实缺陷分离；工具失败仍失败。门槛保留（生产 500 / 测试 800 / harness 1500） |
+| 基线 | `quality/module-size-baseline.json`：历史规模比较记录与已有聚合说明，不以刷新记录代替审查 |
 | 接入 | `scripts/ai_static_scan.sh` 的 `module-size` check；CI `static-scan` job 显式 step；[CI gates](../quality/gates/ci.md) |
 
 ## 3. 存量债务清单（按 规模 × 90 天 churn 排序）
@@ -47,7 +47,7 @@
 ## 4. 开工七问（首批拆分前必须填写）
 
 1. **Contract**：拆分不改变任何对外契约（HTTP/Channel/wire、Run/TurnResult、持久 schema、IR）；以现有测试作为行为冻结基线。
-2. **Invariant**：现有测试全绿（行为不变）+ 拆分后文件行数进入观察门槛以下或显著下降 + 新增模块有唯一职责与 `@moduledoc` + 跨模块调用方向不引入新循环依赖。
+2. **Invariant**：真实契约与不变量不变，已核实的职责冲突、重复 owner 或依赖缺陷实际消除；新增模块有唯一职责与 `@moduledoc`，跨模块调用方向不引入新循环依赖。规模变化仅作为审查证据。
 3. **Boundary**：只改目标 app 内部结构；不顺手改协议、不迁移无关逻辑、不引入新依赖。
 4. **Consumer**：现有生产调用点与测试；不允许为了拆分新增旁路入口或双轨实现。
 5. **Proof**：拆分前后目标 app 全量测试、`mix compile --warnings-as-errors`、xref/arch、I1/I2/I3、`scripts/check_module_size.mjs --check`；对高 churn 文件补充「拆分后仍由同一真实入口消费」的集成证据。
@@ -57,15 +57,15 @@
 ## 5. 拆分方法与验收标准
 
 - 遵循 `docs/coding-standards/03-module-boundaries.md` §3.2.4 模式库；先写「职责清单」再动手（ub-mode：先 Make it Right 的结构，再搬代码）。
-- 一次只拆一个文件，串行交付；每拆完一个跑该 app 全量测试并更新 baseline（`--write-baseline` 会自动降低 `max_lines`）。
+- 一次治理一组真实职责，串行交付；逐组验证该 app 与真实消费者。保留历史比较基线，不为使观察信号消失而刷新基线。
 - 禁止：把代码搬到 `_impl.ex` 继续单文件膨胀、按行数机械切分导致逻辑碎片化、同时改行为与结构。
-- 完成定义：债务清单 P1/P2 文件全部降至观察门槛以下或被证明「本质聚合」并登记豁免；门禁长期绿；测试无放宽。
+- 完成定义：债务清单 P1/P2 逐项职责审查并记录依据与处理结果，真实缺陷治理完成；合理聚合或内聚模块可保留，无需新增行数豁免；实际门禁通过、测试无放宽。
 
 ## 6. 排期建议
 
 - 不与功能 slice 混做；每次选一个文件，独立 commit（`refactor:` 前缀）。
 - 优先 P1 中「下一个功能任务即将再改」的文件：拆分收益是防止 B71 之后继续往同一文件加。
-- 本轮 B71 期间的硬约束：`quality/module-size-baseline.json` 中任何文件不得净增长（由门禁强制）；确需增长时先在 B71 内拆分对冲，或把该文件排进 B78 先行处理。
+- 历史 B71 净增长限制由 2026-11-29 最新规模治理裁决替代；不机械拆分对冲。真实职责问题按任务归属处理，保留增长观察及审查证据。
 
 ## 7. 明确不做
 
