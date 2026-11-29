@@ -284,12 +284,6 @@ defmodule NovelApplication.AgentRunPlotOutlineFlowTest do
         plan_draft_prompt?(prompt) ->
           {:ok, Map.put(plot_outline_plan_draft(), :provider_call_id, "pc-agent-outline-planner")}
 
-        prompt_contains?(prompt, "AgentRun 下一步规划器") ->
-          {:ok,
-           %{
-             content: TestAgenticLoopFixtures.reasoning_tail(next_step_decision(prompt))
-           }}
-
         true ->
           send(parent, {:provider_prompt, prompt})
 
@@ -498,12 +492,6 @@ defmodule NovelApplication.AgentRunPlotOutlineFlowTest do
           {:ok,
            Map.put(plot_outline_plan_draft(), :provider_call_id, "pc-author-outline-planner")}
 
-        prompt_contains?(prompt, "AgentRun 下一步规划器") ->
-          {:ok,
-           %{
-             content: TestAgenticLoopFixtures.reasoning_tail(next_step_decision(prompt))
-           }}
-
         true ->
           send(parent, {:provider_prompt, prompt})
 
@@ -636,31 +624,6 @@ defmodule NovelApplication.AgentRunPlotOutlineFlowTest do
     )
   end
 
-  defp next_step_decision(prompt) do
-    prompt = prompt_text(prompt)
-
-    cond do
-      String.contains?(prompt, "/ artifact_created:") ->
-        TestAgenticLoopFixtures.done_next("已生成待采纳大纲候选，本轮目标已经满足。")
-
-      String.contains?(prompt, "outline_context /") ->
-        TestAgenticLoopFixtures.continue_next(
-          "基于已读取的章节上下文生成章节大纲草稿。",
-          "plot_outline",
-          write_intent: "tentative",
-          reason_codes: ["agentic_next_step", "outline_context_consumed"]
-        )
-
-      true ->
-        TestAgenticLoopFixtures.continue_next(
-          "先读取章节大纲规划上下文。",
-          "context_assemble",
-          reason_codes: ["agentic_next_step", "missing_outline_context"]
-        )
-    end
-  end
-
-  defp prompt_contains?(prompt, pattern), do: prompt_text(prompt) =~ pattern
   defp prompt_text(prompt), do: TestAgenticLoopFixtures.prompt_text(prompt)
 
   # B11A CP3（VS-00J §3.2 形态 A）：run 级 volume_scope 经 DialoguePlanningService →
@@ -691,12 +654,6 @@ defmodule NovelApplication.AgentRunPlotOutlineFlowTest do
 
         plan_draft_prompt?(prompt) ->
           {:ok, Map.put(plot_outline_plan_draft(), :provider_call_id, "pc-scope-planner")}
-
-        prompt_contains?(prompt, "AgentRun 下一步规划器") ->
-          {:ok,
-           %{
-             content: TestAgenticLoopFixtures.reasoning_tail(next_step_decision(prompt))
-           }}
 
         true ->
           send(parent, {:scope_writer_prompt, prompt})

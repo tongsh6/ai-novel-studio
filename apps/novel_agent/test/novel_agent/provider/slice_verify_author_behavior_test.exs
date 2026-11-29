@@ -63,31 +63,6 @@ defmodule NovelAgent.Provider.SliceVerifyAuthorBehaviorTest do
     assert (arguments[:dialogue_goal] || arguments["dialogue_goal"]) == expression
   end
 
-  test "B73 world execute 在 profile router 保持世界设定能力", %{corpus: corpus} do
-    expression = "这个设定捋一下，能落成一条规则就存下来。"
-
-    File.write!(
-      corpus,
-      Jason.encode!(%{
-        "fixtures" => [
-          %{
-            "case_id" => "C-F3-002",
-            "expression" => expression,
-            "action" => "execute",
-            "capability" => "world_building",
-            "note" => "world execute stimulus"
-          }
-        ]
-      })
-    )
-
-    prompt =
-      "AgentRun profile router\n## 作者输入\n#{expression}\n{\"profile_ref\":\"conversation_turn_v1\"}"
-
-    assert {:ok, result} = SliceVerify.complete(%SliceVerify{}, nil, prompt, %InferenceParams{})
-    assert Jason.decode!(result.content)["profile_ref"] == "world_building_with_context_v1"
-  end
-
   test "B73 fixture 只匹配当前作者输入，不抢历史消息能力", %{corpus: corpus} do
     prose_expression = "把第02章补完，接上现在的结尾。"
     world_expression = "这个设定捋一下，能落成一条规则就存下来。"

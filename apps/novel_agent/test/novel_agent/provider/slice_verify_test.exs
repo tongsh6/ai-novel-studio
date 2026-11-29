@@ -4,63 +4,6 @@ defmodule NovelAgent.Provider.SliceVerifyTest do
   alias NovelAgent.Provider.InferenceParams
   alias NovelAgent.Test.Provider.SliceVerify
 
-  test "ordinary slice verify frame response is not delayed" do
-    prompt = [%{role: "user", content: "请回一句收到"}]
-
-    start = System.monotonic_time(:millisecond)
-    assert {:ok, result} = SliceVerify.complete(%SliceVerify{}, nil, prompt, %InferenceParams{})
-    duration = System.monotonic_time(:millisecond) - start
-
-    assert duration < 1_000
-    assert Jason.decode!(result.content)["assistant_message"] == "可以，我们先围绕小说创作方向聊下去。"
-  end
-
-  test "profile routing treats prose draft intent as stronger than chapter-plan context words" do
-    prompt = """
-    你是小说创作系统的 AgentRun profile router。你只决定本轮应该进入哪个 AgentRun profile。
-
-    ## 作者输入
-    请根据已采纳章节计划生成第02章：矿区追击战：主角在废弃矿区遭遇巡检傀儡。正文草稿，保持为待采纳草稿。
-
-    ## 可选 profile
-    - prose_drafting_with_quality_v1: 写正文、续写章节、生成正文草稿，并需要质量复核。
-    - plot_outline_with_context_v1: 规划章节大纲、卷纲、分章结构。
-
-    ## 输出格式
-    {"profile_ref": "conversation_turn_v1"}
-    """
-
-    assert {:ok, result} = SliceVerify.complete(%SliceVerify{}, nil, prompt, %InferenceParams{})
-
-    body = Jason.decode!(result.content)
-    assert body["profile_ref"] == "prose_drafting_with_quality_v1"
-    assert body["reason_codes"] == ["model_profile_selected", "prose_drafting_text_match"]
-  end
-
-  test "SC-AU14-B1 设定盘点 prompt 返回现有三类 seed canonical items" do
-    prompt = """
-    你是小说设定盘点助手。下面是一部作品前 2 章的正文摘录。
-    只返回 JSON 数组，每项必须包含 "artifact_type" / "item_id" / "title" / "body"。
-
-    正文摘录：
-    【第1章 第01章：底层灵气账单】
-    沈砚发现灵气按频段计费。
-    """
-
-    assert {:ok, result} = SliceVerify.complete(%SliceVerify{}, nil, prompt, %InferenceParams{})
-
-    items = Jason.decode!(result.content)
-
-    assert Enum.map(items, & &1["artifact_type"]) == [
-             "character_seed",
-             "character_seed",
-             "world_rule_seed",
-             "foreshadowing_seed"
-           ]
-
-    assert Enum.all?(items, &(is_binary(&1["item_id"]) and is_binary(&1["body"])))
-  end
-
   test "SC-AU14-B1 fact_inventory profile 只起草一个允许的盘点步骤" do
     prompt =
       NovelTest.TestRequestIR.ir(
@@ -82,123 +25,7 @@ defmodule NovelAgent.Provider.SliceVerifyTest do
     assert [%{target_tool_ref: "fact_inventory"}] = get_in(arguments, [:plan, :steps])
   end
 
-  test "AU11 missing work state quality diagnosis asks for target chapter material" do
-    # B40 CP1 重锚：缺材料判定只读当前判断 prompt 的真实作品事实
-    # （judgment_work_facts_section/1 渲染「正文统计：N 章中已写 M 章」），
-    # 旧 AIMessageEnvelope/缺章节摘要标记已随帧纪元退役。
-    prompt = [
-      %{
-        role: "system",
-        content: "## 当前作品上下文\n标题：灵源纪元\n正文统计：2 章中已写 0 章\n## 章节列表\n- 第01章：灵源账单"
-      },
-      %{role: "user", content: "帮我看看这一章哪里不成立。"}
-    ]
-
-    assert {:ok, result} = SliceVerify.complete(%SliceVerify{}, nil, prompt, %InferenceParams{})
-
-    body = Jason.decode!(result.content)
-    assert body["frame_type"] == "casual_reply"
-    assert body["assistant_message"] =~ "缺少当前章节摘要或正文"
-    assert body["assistant_message"] =~ "不会改写正文或写入作品事实"
-  end
-
-  test "GAP-WT-04 meta discussion returns an author-facing non-execution frame" do
-    prompt = [
-      %{
-        role: "user",
-        content: "以后采用这种协作方式：先讨论方案，再由我确认是否进入创作，可以吗？"
-      }
-    ]
-
-    assert {:ok, result} = SliceVerify.complete(%SliceVerify{}, nil, prompt, %InferenceParams{})
-
-    body = Jason.decode!(result.content)
-    # B26 收窄后 meta_discussion 无生产者，协作方式讨论是普通回复。
-    assert body["frame_type"] == "casual_reply"
-    assert body["dialogue_goal_summary"] == "约定创作协作流程"
-    assert body["needs_tool"] == false
-    assert body["candidate_directions"] == []
-    assert body["assistant_message"] =~ "只有你明确要求生成时"
-  end
-
-  test "AU02BADCANDIDATES marker returns malformed candidate payload for fallback verification" do
-    prompt = [
-      %{role: "user", content: "AU02BADCANDIDATES 我想写赛博修仙方向，请给几个候选。"}
-    ]
-
-    assert {:ok, result} = SliceVerify.complete(%SliceVerify{}, nil, prompt, %InferenceParams{})
-
-    body = Jason.decode!(result.content)
-    assert body["frame_type"] == "creative_exploration"
-    assert body["candidate_directions"] == %{"pitch" => "", "title" => ""}
-  end
-
-  test "AU02CTX nonce is carried from candidate context into a later follow-up response" do
-    nonce = "AU02CTX123456"
-
-    source_prompt = [
-      %{role: "user", content: "#{nonce} 我想写赛博修仙方向，请给几个候选。"}
-    ]
-
-    assert {:ok, source_result} =
-             SliceVerify.complete(%SliceVerify{}, nil, source_prompt, %InferenceParams{})
-
-    source_body = Jason.decode!(source_result.content)
-    assert source_body["frame_type"] == "creative_exploration"
-    assert [first_candidate | _] = source_body["candidate_directions"]
-    assert first_candidate["title"] =~ nonce
-
-    followup_prompt = [
-      %{role: "system", content: "## 会话摘要\nassistant: #{first_candidate["title"]}"},
-      %{role: "user", content: "这个方向的开场冲突应该怎么设计？不要写正文，只继续聊。"}
-    ]
-
-    assert {:ok, followup_result} =
-             SliceVerify.complete(%SliceVerify{}, nil, followup_prompt, %InferenceParams{})
-
-    followup_body = Jason.decode!(followup_result.content)
-    assert followup_body["frame_type"] == "casual_reply"
-    assert followup_body["assistant_message"] =~ nonce
-    assert followup_body["candidate_directions"] == []
-  end
-
   describe "AU09 角色类型/主角语义路由" do
-    test "问'主角是谁'是只读查询：frame 需要工具，plan 路由到 character_roster" do
-      frame_prompt = [%{role: "user", content: "现在这部作品的主角是谁，叫什么名字？"}]
-
-      assert {:ok, frame_result} =
-               SliceVerify.complete(%SliceVerify{}, nil, frame_prompt, %InferenceParams{})
-
-      frame_body = Jason.decode!(frame_result.content)
-      assert frame_body["needs_tool"] == true
-      assert frame_body["frame_type"] == "execution_candidate"
-
-      plan_prompt = "proposed_actions\n## 用户输入\n现在这部作品的主角是谁？\n## 输出格式"
-
-      assert {:ok, plan_result} =
-               SliceVerify.complete(%SliceVerify{}, nil, plan_prompt, %InferenceParams{})
-
-      assert [action] = Jason.decode!(plan_result.content)["proposed_actions"]
-      assert action["target_ref"] == "character_roster"
-    end
-
-    test "'设计一个主角'是创建意图：frame 需要工具，plan 路由到 character_design" do
-      frame_prompt = [%{role: "user", content: "帮我设计一个主角，名字就叫林烬，是灵气稽查官。"}]
-
-      assert {:ok, frame_result} =
-               SliceVerify.complete(%SliceVerify{}, nil, frame_prompt, %InferenceParams{})
-
-      assert Jason.decode!(frame_result.content)["needs_tool"] == true
-
-      plan_prompt = "proposed_actions\n## 用户输入\n帮我设计一个主角，名字就叫林烬。\n## 输出格式"
-
-      assert {:ok, plan_result} =
-               SliceVerify.complete(%SliceVerify{}, nil, plan_prompt, %InferenceParams{})
-
-      assert [action] = Jason.decode!(plan_result.content)["proposed_actions"]
-      assert action["target_ref"] == "character_design"
-    end
-
     test "设计主角的 character_seed 携带结构化 narrative_role=PROTAGONIST" do
       creative_prompt = creative_prompt("character_seed", "帮我设计一个主角，名字就叫林烬，是灵气稽查官。", "当前作品背景。")
 
@@ -240,23 +67,6 @@ defmodule NovelAgent.Provider.SliceVerifyTest do
       assert [%{arguments: %{items: [a, b]}}] = result.tool_calls
       assert a["item_id"] != b["item_id"]
       assert a["title"] != b["title"]
-    end
-
-    test "'更新角色当前状态/关系'是演化意图：frame 需要工具，plan 路由到 character_evolution" do
-      frame_prompt = [%{role: "user", content: "更新一下林烬的当前状态，他在这一章右臂重伤了。"}]
-
-      assert {:ok, frame_result} =
-               SliceVerify.complete(%SliceVerify{}, nil, frame_prompt, %InferenceParams{})
-
-      assert Jason.decode!(frame_result.content)["needs_tool"] == true
-
-      plan_prompt = "proposed_actions\n## 用户输入\n更新林烬的当前状态，他右臂重伤了。\n## 输出格式"
-
-      assert {:ok, plan_result} =
-               SliceVerify.complete(%SliceVerify{}, nil, plan_prompt, %InferenceParams{})
-
-      assert [action] = Jason.decode!(plan_result.content)["proposed_actions"]
-      assert action["target_ref"] == "character_evolution"
     end
 
     test "角色演化 character_evolution_seed 携带 memory_subtype（关系→RELATIONSHIP）" do
@@ -380,17 +190,27 @@ defmodule NovelAgent.Provider.SliceVerifyTest do
   end
 
   test "AU04FAILTOOL marker fails only at creative tool provider stage" do
-    plan_prompt = """
-    proposed_actions
-    当前作者输入：AU04FAILTOOL 请推翻重写第01章正文草稿。
-    """
+    plan_prompt =
+      NovelTest.TestRequestIR.ir(
+        [
+          NovelTest.TestRequestIR.base("你是小说创作系统的 AgentRun 计划起草器。"),
+          NovelTest.TestRequestIR.scope(%{
+            goal: %{text: "AU04FAILTOOL 请推翻重写第01章正文草稿。", version: 1},
+            operation: %{
+              profile_ref: "prose_drafting_with_quality_v1",
+              plan_step_targets: ["context_assemble", "prose_writing"]
+            },
+            facts: %{chapters: [%{ref: "chapter:test-01", seq: 1, title: "第01章：开端"}]}
+          })
+        ],
+        tools: [NovelTest.TestRequestIR.tool("agent_plan_draft")],
+        projection: %{tool_choice: "agent_plan_draft"}
+      )
 
     assert {:ok, plan_result} =
              SliceVerify.complete(%SliceVerify{}, nil, plan_prompt, %InferenceParams{})
 
-    plan_body = Jason.decode!(plan_result.content)
-    assert [action] = plan_body["proposed_actions"]
-    assert action["summary"] =~ "AU04FAILTOOL"
+    assert [%{"name" => "agent_plan_draft"}] = plan_result.tool_calls
 
     creative_prompt = creative_prompt("prose_fragment", "AU04FAILTOOL 生成一段正文草稿", "")
 

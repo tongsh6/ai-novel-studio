@@ -57,12 +57,6 @@ defmodule NovelApplication.AgentRunProseRevisionFlowTest do
         agent_plan_draft_prompt?(prompt) ->
           {:ok, revision_plan_draft()}
 
-        agent_next_step_prompt?(prompt) ->
-          {:ok,
-           %{
-             content: TestAgenticLoopFixtures.reasoning_tail(revision_next_step_decision(prompt))
-           }}
-
         true ->
           send(parent, {:revision_prompt, prompt})
 
@@ -250,12 +244,6 @@ defmodule NovelApplication.AgentRunProseRevisionFlowTest do
       cond do
         agent_plan_draft_prompt?(prompt) ->
           {:ok, revision_plan_draft()}
-
-        agent_next_step_prompt?(prompt) ->
-          {:ok,
-           %{
-             content: TestAgenticLoopFixtures.reasoning_tail(revision_next_step_decision(prompt))
-           }}
 
         true ->
           attempt = :counters.get(attempts, 1) + 1
@@ -451,9 +439,6 @@ defmodule NovelApplication.AgentRunProseRevisionFlowTest do
     Enum.find(turn_result.available_actions, &(&1.action_type == "revise_from_findings"))
   end
 
-  defp agent_next_step_prompt?(prompt),
-    do: prompt_contains?(prompt, "AgentRun 下一步规划器")
-
   defp agent_plan_draft_prompt?(prompt),
     do:
       Enum.any?(
@@ -495,56 +480,6 @@ defmodule NovelApplication.AgentRunProseRevisionFlowTest do
       reason_codes: ["agent_plan_drafted", "prose_revision_plan_drafted"]
     )
   end
-
-  defp revision_next_step_decision(prompt) do
-    observations = existing_observation_section(prompt)
-
-    cond do
-      String.contains?(observations, "/ artifact_created:") ->
-        TestAgenticLoopFixtures.done_next("已生成待采纳修订草稿，本轮目标已经满足。",
-          reason_codes: ["goal_satisfied", "tentative_revision_fragment_created"]
-        )
-
-      String.contains?(observations, "已生成新的修订候选") ->
-        TestAgenticLoopFixtures.continue_next(
-          "汇总修订候选给作者确认。",
-          "revision_finalize",
-          reason_codes: ["agentic_next_step", "revision_candidate_ready"]
-        )
-
-      String.contains?(observations, "重新经过 Orchestrator") ->
-        TestAgenticLoopFixtures.continue_next(
-          "基于修订计划生成正文修订候选。",
-          "prose_writing",
-          write_intent: "tentative",
-          reason_codes: ["agentic_next_step", "revision_plan_consumed"]
-        )
-
-      String.contains?(observations, "已读取待修订草稿") ->
-        TestAgenticLoopFixtures.continue_next(
-          "制定修订执行策略并重新经过系统裁决。",
-          "revision_plan",
-          reason_codes: ["agentic_next_step", "revision_source_consumed"]
-        )
-
-      true ->
-        TestAgenticLoopFixtures.continue_next(
-          "读取待修订草稿和质量发现。",
-          "revision_prepare",
-          reason_codes: ["agentic_next_step", "missing_revision_source"]
-        )
-    end
-  end
-
-  defp existing_observation_section(prompt) do
-    prompt
-    |> prompt_text()
-    |> String.split("## 决策规则", parts: 2)
-    |> hd()
-  end
-
-  defp prompt_contains?(prompt, pattern), do: prompt_text(prompt) =~ pattern
-  defp prompt_text(prompt), do: TestAgenticLoopFixtures.prompt_text(prompt)
 
   defp run_prose_turn do
     complete = fn _prompt ->

@@ -16,7 +16,6 @@ novel_domain -> novel_foundation
 - `novel_domain` 依赖 `novel_agent` / `novel_application` / `novel_persistence` / `novel_web`。
 - `novel_agent` 依赖 `novel_domain` / `novel_application`。
 - `novel_web` 直接依赖 `novel_persistence` / `novel_agent`。
-- `novel_e2e` 直接引用 downstream app 内部模块。
 
 ## Guard
 

@@ -73,7 +73,7 @@ novel_telemetry → novel_foundation
 # novel_web 只消费 novel_common 纯契约与 domain/foundation 纯值类型（AgentEvent、
 # AuthorActionInput/BehaviorState/VolumeScope、ID）；不引用 persistence/agent 内部。
 # 测试支撑（仅 :test 环境，不进生产 release）
-novel_agent / novel_application / novel_web / novel_e2e ──(only: :test)──> novel_test → novel_common
+novel_agent / novel_application / novel_web ──(only: :test)──> novel_test → novel_common
 ```
 
 - novel_foundation 不能依赖任何其他 umbrella app
@@ -99,16 +99,6 @@ novel_agent / novel_application / novel_web / novel_e2e ──(only: :test)─�
 | novel_common | 跨 app 纯契约/纯规则/纯函数：DTO、校验、canonical Request IR 契约族（`NovelCommon.RequestIR`，含三类 Provider wire 投影与能力事实派生）、身份事实、规则文本、作者可见文本形状 | GenServer/Supervisor/Registry/Ecto/Phoenix/HTTP/文件 I/O、运行状态、引用其他生产 app（日志运行时在 novel_telemetry） |
 | novel_telemetry | 可观测性运行时：业务日志 JSONL 写出/脱敏、LLM 调用日志、Logger metadata 关联、日志文件日滚动（ADR-0034） | 引用任何业务 app、Ecto/Repo/Phoenix、GenServer/Supervisor/Registry、业务概念 |
 | novel_test | 跨 app 测试 helper（请求材料读取、canonical IR 夹具），只依赖 novel_common，仅 test 环境 | 被生产 lib 引用、依赖生产运行时 app、注册运行时 provider |
-| novel_e2e | 端到端集成测试，只依赖 novel_web | 直接引用 NovelPersistence / NovelAgent / NovelApplication 内部模块 |
-
-### E2E 边界规则（novel_e2e）
-
-novel_e2e 只依赖 novel_web（顶层入口）。测试从 Channel 或 DialogueGateway 入口进入，不直接引用 downstream app 的内部模块。
-
-- **允许**：`NovelApplication.DialogueGateway`、`NovelApplication.ReplayService`（公开入口）
-- **禁止**：`NovelPersistence.*`、`NovelAgent.*`、`NovelApplication.Planner/ExecutionOrchestrator/ContextAssembler/...`（内部模块）
-
-检查机制：`mix run scripts/arch_check.exs` 自动扫描 novel_e2e 源码。
 
 ---
 

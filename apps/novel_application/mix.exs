@@ -11,6 +11,7 @@ defmodule NovelApplication.MixProject do
       lockfile: "../../mix.lock",
       elixir: "~> 1.19",
       test_coverage: [tool: ExCoveralls],
+      test_ignore_filters: [~r{^test/support/}],
       start_permanent: Mix.env() == :prod,
       deps: deps()
     ]

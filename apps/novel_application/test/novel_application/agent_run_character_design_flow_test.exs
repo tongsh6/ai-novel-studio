@@ -343,23 +343,11 @@ defmodule NovelApplication.AgentRunCharacterDesignFlowTest do
         String.contains?(prompt_text, "AgentRun 计划起草器") ->
           {:ok, character_design_plan_draft()}
 
-        String.contains?(prompt_text, "AgentRun 下一步规划器") ->
-          {:ok,
-           %{
-             content: TestAgenticLoopFixtures.reasoning_tail(next_step_decision(prompt))
-           }}
-
         Enum.any?(
           RequestIR.Tools.tool_specs(prompt),
           &(&1.name == "submit_tentative_artifact")
         ) ->
           complete_character_design_prompt(parent, prompts, prompt)
-
-        true ->
-          {:ok,
-           %{
-             content: TestAgenticLoopFixtures.reasoning_tail(next_step_decision(prompt))
-           }}
       end
     end
   end
@@ -392,30 +380,6 @@ defmodule NovelApplication.AgentRunCharacterDesignFlowTest do
     send(parent, {:provider_prompt, prompt})
 
     {:ok, TestAgenticLoopFixtures.native_artifact_result([character_seed_item()])}
-  end
-
-  defp next_step_decision(prompt) do
-    prompt = prompt_text(prompt)
-
-    cond do
-      String.contains?(prompt, "/ artifact_created:") ->
-        TestAgenticLoopFixtures.done_next("已生成待采纳角色候选，本轮目标已经满足。")
-
-      String.contains?(prompt, "/ character_roster:") ->
-        TestAgenticLoopFixtures.continue_next(
-          "基于已读取的角色阵容设计新的主要反派。",
-          "character_design",
-          write_intent: "tentative",
-          reason_codes: ["roster_observation_consumed"]
-        )
-
-      true ->
-        TestAgenticLoopFixtures.continue_next(
-          "先读取当前作品已确认角色阵容。",
-          "character_roster",
-          reason_codes: ["missing_roster_observation"]
-        )
-    end
   end
 
   defp prompt_text(prompt), do: TestAgenticLoopFixtures.prompt_text(prompt)

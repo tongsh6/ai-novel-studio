@@ -315,19 +315,6 @@ defmodule NovelApplication.TestAgenticLoopFixtures do
     transcript
   end
 
-  def reasoning_tail(packet) when is_map(packet) do
-    tail = %{
-      "evaluation_of_last" => Map.get(packet, :evaluation_of_last, evaluation_holds()),
-      "decision" => Map.fetch!(packet, :decision),
-      "next_action" => Map.fetch!(packet, :next_action),
-      "plan_revision" => Map.get(packet, :plan_revision),
-      "reason_codes" => Map.get(packet, :reason_codes, []),
-      "confidence" => Map.get(packet, :confidence, 1.0)
-    }
-
-    Map.fetch!(packet, :reasoning) <> "\n" <> Jason.encode!(tail)
-  end
-
   def plan_tool_call_result(reasoning, steps, opts \\ []) when is_list(steps) do
     tool_name = Keyword.get(opts, :tool_name, "agent_plan_draft")
 
@@ -640,30 +627,6 @@ defmodule NovelApplication.TestAgenticLoopFixtures do
       reason_codes: Keyword.get(opts, :reason_codes, ["agent_plan_drafted"]),
       tool_name: Keyword.get(opts, :tool_name, "agent_plan_draft")
     )
-  end
-
-  def prose_next_step_decision(prompt) do
-    prompt = prompt_text(prompt)
-
-    cond do
-      String.contains?(prompt, "/ artifact_created:") ->
-        done_next("已生成待采纳正文草稿并完成质量复核，本轮目标已经满足。")
-
-      String.contains?(prompt, "prose_context /") ->
-        continue_next(
-          "基于已读取的正文上下文生成正文草稿并完成质量复核。",
-          "prose_writing",
-          write_intent: "tentative",
-          reason_codes: ["agentic_next_step", "prose_context_consumed"]
-        )
-
-      true ->
-        continue_next(
-          "先读取正文写作上下文。",
-          "context_assemble",
-          reason_codes: ["agentic_next_step", "missing_prose_context"]
-        )
-    end
   end
 
   def plot_outline_context(work_id) do

@@ -7,7 +7,7 @@ release（`mix release sidecar`）不包含本 app。
 
 - 只依赖 `novel_common`（canonical 纯契约），不得依赖任何生产运行时 app
   （`novel_agent` / `novel_application` / `novel_domain` / `novel_persistence` /
-  `novel_web` / `novel_e2e`）。`scripts/arch_check.exs` 有对应机器门禁。
+  `novel_web`）。`scripts/arch_check.exs` 有对应机器门禁。
 - 不含生产逻辑、不注册运行时 provider、不发起网络/DB I/O；只做真实请求材料的
   只读解析与 canonical Request IR 测试夹具构造。
 - **依赖 agent 运行时实现的测试替身**（`Stub` / `SliceVerify` 等）仍留在

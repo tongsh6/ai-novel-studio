@@ -122,15 +122,6 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
              "pc-agent-prose-planner"
            )}
 
-        prompt_contains?(prompt, "AgentRun 下一步规划器") ->
-          {:ok,
-           %{
-             content:
-               TestAgenticLoopFixtures.reasoning_tail(
-                 TestAgenticLoopFixtures.prose_next_step_decision(prompt)
-               )
-           }}
-
         true ->
           send(parent, {:writer_prompt, prompt})
 
@@ -554,15 +545,6 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
              "pc-author-mission-planner"
            )}
 
-        prompt_contains?(prompt, "AgentRun 下一步规划器") ->
-          {:ok,
-           %{
-             content:
-               TestAgenticLoopFixtures.reasoning_tail(
-                 TestAgenticLoopFixtures.prose_next_step_decision(prompt)
-               )
-           }}
-
         true ->
           send(parent, {:writer_prompt, prompt})
 
@@ -702,13 +684,6 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
              "pc-agent-prose-cont-planner"
            )}
 
-        prompt_contains?(prompt, "AgentRun 下一步规划器") ->
-          {:ok,
-           %{
-             content:
-               TestAgenticLoopFixtures.reasoning_tail(continuation_next_step_decision(prompt))
-           }}
-
         true ->
           send(parent, {:writer_prompt, prompt})
 
@@ -818,30 +793,6 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
     parent = self()
     prior_prose = "他在第一夜数清了灵气账单上的每一笔亏空。"
 
-    intentless_next = fn prompt ->
-      p = prompt_text(prompt)
-
-      cond do
-        String.contains?(p, "/ artifact_created:") ->
-          TestAgenticLoopFixtures.done_next("候选已生成，本轮目标满足。")
-
-        String.contains?(p, "prose_context /") ->
-          TestAgenticLoopFixtures.continue_next(
-            "接着第01章往下写。",
-            "prose_writing",
-            write_intent: "tentative",
-            next_action_extra: %{"target_chapter" => "第01章：开端"}
-          )
-
-        true ->
-          TestAgenticLoopFixtures.continue_next(
-            "读取写作上下文。",
-            "prose_context",
-            write_intent: "none"
-          )
-      end
-    end
-
     writer = fn prompt ->
       cond do
         mission_prompt?(prompt) ->
@@ -855,12 +806,6 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
              TestAgenticLoopFixtures.prose_plan_draft(prompt, authoring_intent: nil),
              "pc-agent-prose-noint-planner"
            )}
-
-        prompt_contains?(prompt, "AgentRun 下一步规划器") ->
-          {:ok,
-           %{
-             content: TestAgenticLoopFixtures.reasoning_tail(intentless_next.(prompt))
-           }}
 
         true ->
           send(parent, {:writer_prompt, prompt})
@@ -975,15 +920,6 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
                "pc-agent-prose-retry-planner"
              )}
           end
-
-        prompt_contains?(prompt, "AgentRun 下一步规划器") ->
-          {:ok,
-           %{
-             content:
-               TestAgenticLoopFixtures.reasoning_tail(
-                 TestAgenticLoopFixtures.prose_next_step_decision(prompt)
-               )
-           }}
 
         true ->
           send(parent, {:writer_prompt, prompt})
@@ -2174,33 +2110,6 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
     _run_pid = NovelApplication.TestAgentRunCleanup.register_run(run_id)
 
     run_id
-  end
-
-  defp continuation_next_step_decision(prompt) do
-    prompt = prompt_text(prompt)
-
-    cond do
-      String.contains?(prompt, "/ artifact_created:") ->
-        TestAgenticLoopFixtures.done_next("续写候选已生成并复核，本轮目标已经满足。")
-
-      String.contains?(prompt, "prose_context /") ->
-        TestAgenticLoopFixtures.continue_next(
-          "作者要求接着第01章继续写，按续写生成正文并复核。",
-          "prose_writing",
-          write_intent: "tentative",
-          next_action_extra: %{
-            "authoring_intent" => "continuation",
-            "target_chapter" => "第01章：开端",
-            "requested_chapter_raw" => "第01章"
-          }
-        )
-
-      true ->
-        TestAgenticLoopFixtures.continue_next(
-          "先读取正文写作上下文。",
-          "context_assemble"
-        )
-    end
   end
 
   defp context, do: TestAgenticLoopFixtures.prose_drafting_context(@work)

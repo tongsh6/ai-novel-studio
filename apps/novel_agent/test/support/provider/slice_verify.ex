@@ -31,9 +31,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
   @agent_cancel_slow_delay_ms 3_000
   @agent_cancel_slow_marker "UA01CP6SLOW"
   @author_reasoning_chunk_delay_ms 25
-  @garbage_json_marker "AU01GARBAGE"
   @invalid_frame_marker "AU01BADFRAME"
-  @malformed_candidates_marker "AU02BADCANDIDATES"
   @candidate_context_marker "AU02CTX"
   @tool_failure_marker "AU04FAILTOOL"
   @provider_failure_marker "UA01PROVIDERFAIL"
@@ -131,8 +129,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
   # 刺激源与判据独立（external acceptance design §196）：只读 fixtures.yml 导出的
   # “表达→最小动作”映射，不读 case expected/oracle；判卷由 author_behavior oracle 独立完成。
   defp author_behavior_result(prompt, prompt_text) do
-    material = PendingDialogueInput.material_text(prompt, prompt_text)
-
     match_text =
       if judgment_prompt?(prompt, prompt_text),
         do: judgment_author_input(prompt),
@@ -141,17 +137,9 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     with path when is_binary(path) and path != "" <- System.get_env(@author_behavior_env),
          fixtures when is_list(fixtures) and fixtures != [] <- author_behavior_fixtures(path),
          %{"action" => _action} = fixture <-
-           Enum.find(fixtures, fn entry -> String.contains?(match_text, entry["expression"]) end) do
-      cond do
-        judgment_prompt?(prompt, prompt_text) ->
-          author_behavior_stimulus(fixture, prompt)
-
-        profile_routing_prompt?(prompt_text) ->
-          author_behavior_profile_stimulus(fixture, material)
-
-        true ->
-          nil
-      end
+           Enum.find(fixtures, fn entry -> String.contains?(match_text, entry["expression"]) end),
+         true <- judgment_prompt?(prompt, prompt_text) do
+      author_behavior_stimulus(fixture, prompt)
     else
       _ -> nil
     end
@@ -246,32 +234,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
 
   defp author_behavior_pending_arguments(arguments, _fixture, _prompt_text, _capability),
     do: arguments
-
-  defp author_behavior_profile_stimulus(
-         %{"action" => "execute", "capability" => capability},
-         prompt_text
-       ) do
-    profile_ref =
-      case capability do
-        "prose_writing" -> "prose_drafting_with_quality_v1"
-        "world_building" -> "world_building_with_context_v1"
-        _ -> nil
-      end
-
-    if profile_ref do
-      response =
-        profile_route_response(
-          profile_ref,
-          "按本轮确定性 execute 刺激保持能力与后续工作流一致。",
-          ["author_behavior_fixture_capability"],
-          prompt_text
-        )
-
-      {:ok, Result.new(Jason.encode!(response))}
-    end
-  end
-
-  defp author_behavior_profile_stimulus(_fixture, _prompt_text), do: nil
 
   defp author_behavior_fixtures(path) do
     case File.read(path) do
@@ -368,29 +330,12 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     end
   end
 
-  defp plan_prompt?(prompt) do
-    String.contains?(prompt, "plan_goal_summary") or String.contains?(prompt, "proposed_actions")
-  end
-
-  defp agent_next_step_decision_prompt?(prompt) do
-    String.contains?(prompt, "AgentRun 下一步规划器")
-  end
-
   defp agent_plan_draft_prompt?(prompt) do
     String.contains?(prompt, "AgentRun 计划起草器")
   end
 
   defp agent_plan_revision_prompt?(prompt) do
     String.contains?(prompt, "AgentRun 计划修订器")
-  end
-
-  defp profile_routing_prompt?(prompt) do
-    String.contains?(prompt, "AgentRun profile router") and
-      String.contains?(prompt, "\"profile_ref\"")
-  end
-
-  defp creative_items_prompt?(prompt) do
-    String.contains?(prompt, "JSON 数组") and String.contains?(prompt, "artifact_type：")
   end
 
   defp fact_inventory_prompt?(prompt) do
@@ -448,8 +393,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
 
   defp maybe_fail_provider_execution_prompt(prompt_text) do
     if String.contains?(prompt_text, @provider_failure_marker) and
-         not profile_routing_prompt?(prompt_text) and
-         not agent_next_step_decision_prompt?(prompt_text) and
          not agent_plan_draft_prompt?(prompt_text) and
          not agent_plan_revision_prompt?(prompt_text) do
       {:error,
@@ -1624,48 +1567,17 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
 
   defp response_content(prompt, prompt_text) do
     cond do
-      # VS-00E：独立质量 evaluator 的 prompt（含「质量评审」+「findings」，无正文三锚点）。
-      # 默认返回空 findings；局部形式候选需由本 evaluator 明确确认后才能进入 finding。
-      # 带 fail-marker 时返回非法 JSON 以复现 evaluator 降级。仅 test-support，不进生产 runtime。
       quality_evaluator_prompt?(prompt_text) ->
         quality_evaluator_response(prompt_text)
 
-      garbage_json_prompt?(prompt) ->
-        "not valid json {{{ AU01GARBAGE raw provider payload"
-
-      invalid_frame_prompt?(prompt) ->
-        invalid_frame_response() |> Jason.encode!()
-
-      malformed_candidates_prompt?(prompt) ->
-        malformed_candidates_response() |> Jason.encode!()
-
-      true ->
-        structured_response_content(prompt, prompt_text)
-    end
-  end
-
-  defp structured_response_content(prompt, prompt_text) do
-    cond do
       fact_inventory_prompt?(prompt_text) ->
         fact_inventory_response(prompt_text) |> Jason.encode!()
-
-      creative_items_prompt?(prompt_text) ->
-        creative_items_response(prompt_text) |> Jason.encode!()
-
-      profile_routing_prompt?(prompt_text) ->
-        profile_routing_response(prompt_text) |> Jason.encode!()
-
-      agent_next_step_decision_prompt?(prompt_text) ->
-        agent_next_step_decision_response(prompt_text)
-
-      plan_prompt?(prompt_text) ->
-        plan_response(prompt_text) |> Jason.encode!()
 
       tool_narration_prompt?(prompt_text) ->
         tool_narration_response(prompt_text)
 
       true ->
-        frame_response(prompt) |> Jason.encode!()
+        "已收到：" <> author_input_text(prompt)
     end
   end
 
@@ -2372,85 +2284,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     ])
   end
 
-  defp frame_response(prompt) do
-    flags = frame_flags(prompt)
-
-    %{
-      frame_type: frame_type(flags),
-      dialogue_goal_summary: dialogue_goal_summary(flags),
-      needs_tool:
-        flags.readonly_character_query or flags.character_design_request or
-          flags.character_evolution_request,
-      no_tool_reason: no_tool_reason(flags),
-      execution_readiness: execution_readiness(flags),
-      assistant_message:
-        frame_message(
-          flags.slow_work_switch,
-          flags.quality_diagnosis,
-          flags.meta_discussion,
-          flags.exploratory,
-          prompt
-        ),
-      candidate_directions:
-        candidate_directions(
-          flags.exploratory and not flags.candidate_context_followup and
-            not flags.readonly_character_query,
-          prompt
-        ),
-      context_used: context_provided?(prompt),
-      uncertainty: []
-    }
-  end
-
-  defp frame_flags(prompt) do
-    quality_diagnosis = quality_diagnosis_prompt?(prompt)
-    meta_discussion = meta_discussion_prompt?(prompt)
-
-    %{
-      quality_diagnosis: quality_diagnosis,
-      meta_discussion: meta_discussion,
-      exploratory: exploratory_prompt?(prompt) and not quality_diagnosis and not meta_discussion,
-      slow_work_switch: slow_work_switch_prompt?(prompt),
-      candidate_context_followup: candidate_context_followup_prompt?(prompt),
-      readonly_character_query: readonly_character_query_prompt?(prompt),
-      character_design_request: character_design_request_prompt?(prompt),
-      character_evolution_request: character_evolution_request_prompt?(prompt)
-    }
-  end
-
-  defp frame_type(%{readonly_character_query: true}), do: "execution_candidate"
-  defp frame_type(%{character_design_request: true}), do: "execution_candidate"
-  defp frame_type(%{character_evolution_request: true}), do: "execution_candidate"
-  defp frame_type(%{slow_work_switch: true}), do: "casual_reply"
-  defp frame_type(%{candidate_context_followup: true}), do: "casual_reply"
-  # B40 CP3（2026-10-27）：B26 收窄后判断协议只产 creative_exploration/capability_gap/
-  # casual_reply；质量诊断与协作方式讨论在真实主链均为普通回复（casual_reply）。
-  # 确定性替身同步当前语义，不再输出已无生产者的 question_answer/meta_discussion。
-  defp frame_type(%{quality_diagnosis: true}), do: "casual_reply"
-  defp frame_type(%{meta_discussion: true}), do: "casual_reply"
-  defp frame_type(%{exploratory: true}), do: "creative_exploration"
-  defp frame_type(_flags), do: "casual_reply"
-
-  defp dialogue_goal_summary(%{readonly_character_query: true}), do: "查看当前作品角色列表"
-  defp dialogue_goal_summary(%{character_design_request: true}), do: "按作者意图设计新角色"
-  defp dialogue_goal_summary(%{character_evolution_request: true}), do: "记录已有角色的演化事件"
-  defp dialogue_goal_summary(%{slow_work_switch: true}), do: "验证慢回复跨作品归属"
-  defp dialogue_goal_summary(%{candidate_context_followup: true}), do: "围绕已选候选方向继续探索"
-  defp dialogue_goal_summary(%{quality_diagnosis: true}), do: "诊断章节爽感不足和胜利过轻"
-  defp dialogue_goal_summary(%{meta_discussion: true}), do: "约定创作协作流程"
-  defp dialogue_goal_summary(_flags), do: "验证工作台对话主链"
-
-  defp no_tool_reason(%{readonly_character_query: true}), do: "tool_needed"
-  defp no_tool_reason(%{character_design_request: true}), do: "tool_needed"
-  defp no_tool_reason(%{character_evolution_request: true}), do: "tool_needed"
-  defp no_tool_reason(%{exploratory: true}), do: "exploratory_only"
-  defp no_tool_reason(_flags), do: "no_tool_needed"
-
-  defp execution_readiness(%{readonly_character_query: true}), do: "ready"
-  defp execution_readiness(%{character_design_request: true}), do: "ready"
-  defp execution_readiness(%{character_evolution_request: true}), do: "ready"
-  defp execution_readiness(_flags), do: "not_applicable"
-
   defp maybe_delay_su02_slow_work_switch(prompt_text) do
     if String.contains?(prompt_text, @slow_work_switch_marker) do
       Process.sleep(@slow_work_switch_delay_ms)
@@ -2473,48 +2306,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     prompt |> author_input_text() |> String.contains?(@slow_work_switch_marker)
   end
 
-  defp garbage_json_prompt?(prompt) do
-    prompt |> author_input_text() |> String.contains?(@garbage_json_marker)
-  end
-
-  defp invalid_frame_prompt?(prompt) do
-    prompt |> author_input_text() |> String.contains?(@invalid_frame_marker)
-  end
-
-  defp malformed_candidates_prompt?(prompt) do
-    prompt |> author_input_text() |> String.contains?(@malformed_candidates_marker)
-  end
-
   defp tool_failure_prompt?(prompt), do: String.contains?(prompt, @tool_failure_marker)
-
-  defp invalid_frame_response do
-    %{
-      frame_type: "casual_reply",
-      dialogue_goal_summary: "验证 frame validation 禁止语义边界",
-      needs_tool: false,
-      no_tool_reason: "no_tool_needed",
-      execution_readiness: "not_applicable",
-      assistant_message:
-        "slice_verify raw provider payload: approved and ready_to_execute should be blocked.",
-      candidate_directions: [],
-      context_used: false,
-      uncertainty: []
-    }
-  end
-
-  defp malformed_candidates_response do
-    %{
-      frame_type: "creative_exploration",
-      dialogue_goal_summary: "验证候选方向坏格式 fallback",
-      needs_tool: false,
-      no_tool_reason: "exploratory_only",
-      execution_readiness: "not_applicable",
-      assistant_message: "上游候选结构不可用时，也应该继续给作者可选方向。",
-      candidate_directions: %{title: "", pitch: ""},
-      context_used: false,
-      uncertainty: []
-    }
-  end
 
   defp quality_diagnosis_prompt?(prompt) do
     text = author_input_text(prompt)
@@ -2533,16 +2325,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     ])
   end
 
-  defp readonly_character_query_prompt?(prompt) do
-    text = author_input_text(prompt)
-
-    roster_query =
-      contains_any?(text, ["查看", "列出", "查询", "看看", "展示"]) and
-        contains_any?(text, ["当前角色列表", "角色列表", "已有角色", "人物表", "角色清单"])
-
-    roster_query or protagonist_query?(text)
-  end
-
   # "主角是谁/谁是主角/主角叫啥/有没有主角" 是只读查询；"设计/设定主角" 是创建，不在此命中。
   defp protagonist_query?(text) do
     String.contains?(text, "主角") and
@@ -2558,11 +2340,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
       contains_any?(text, ["主角", "反派", "配角", "角色", "人物"]) and
       not protagonist_query?(text) and
       not character_evolution_request?(text)
-  end
-
-  # "更新/演化/推进已有角色的成长/当前状态/关系变化" 是演化意图，需要 character_evolution 工具。
-  defp character_evolution_request_prompt?(prompt) do
-    prompt |> author_input_text() |> character_evolution_request?()
   end
 
   defp character_evolution_request?(text) do
@@ -2590,11 +2367,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
       candidate_context_nonce(prompt) != nil
   end
 
-  defp exploratory_prompt?(prompt) do
-    text = author_input_text(prompt)
-    Enum.any?(["生成", "角色", "方向", "怎么切入", "小说创作"], &String.contains?(text, &1))
-  end
-
   defp frame_message(true, _quality_diagnosis, _meta_discussion, _exploratory, prompt) do
     nonce =
       prompt
@@ -2617,16 +2389,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     "可以。之后我会先和你讨论方案、取舍与风险；只有你明确要求生成时，才进入创作执行。"
   end
 
-  defp frame_message(false, false, false, true, prompt) do
-    case candidate_context_nonce(prompt) do
-      nil ->
-        "可以先从人物动机、核心冲突和世界规则三个方向拆开看。"
-
-      nonce ->
-        "可以先从人物动机 #{nonce}、核心冲突和世界规则三个方向拆开看。"
-    end
-  end
-
   defp frame_message(false, false, false, false, prompt) do
     if candidate_context_followup_prompt?(prompt) do
       nonce = candidate_context_nonce(prompt)
@@ -2647,13 +2409,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     String.contains?(text, "## 当前作品上下文") and
       (String.contains?(text, "正文统计：0 章中已写 0 章") or
          (String.contains?(text, "正文统计：") and String.contains?(text, "已写 0 章")))
-  end
-
-  defp context_provided?(prompt) do
-    text = prompt_text(prompt)
-
-    String.contains?(text, "当前作品上下文") and
-      not String.contains?(text, "（无——这是新对话或尚未创建作品）")
   end
 
   defp candidate_directions(true, prompt) do
@@ -2692,8 +2447,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
       }
     ]
   end
-
-  defp candidate_directions(false, _prompt), do: []
 
   defp candidate_context_nonce(prompt) do
     prompt
@@ -2759,8 +2512,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
 
   # 2026-11-06 裁决 A：识别谓词（修订标题/输出契约等）读完整请求文本（system 规则 +
   # 材料），brief/context 与生成仍以当前操作材料为准，避免历史材料污染本阶段。
-  defp creative_items_response(recognition, materials \\ nil) do
-    materials = materials || recognition
+  defp creative_items_response(recognition, materials) do
     {brief, context} = creative_prompt_parts(materials)
 
     if scope_operation(materials)["artifact_type"] == "prose_formatting_plan",
@@ -3732,34 +3484,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     end
   end
 
-  defp plan_response(prompt) do
-    author_text = author_input_text(prompt)
-
-    if multi_step_downgrade_prompt?(author_text) do
-      multi_step_plan_response()
-    else
-      single_action_plan_response(prompt, author_text)
-    end
-  end
-
-  defp profile_routing_response(prompt) do
-    author_text = author_input_text_from_profile_route_prompt(prompt)
-    normalized = String.downcase(author_text)
-
-    # B23 CP5 fixture：profile routing 步骤若存在，env 开启且作者请求带标记时直接
-    # 选跨能力计划工作流（judgment_plan_v1）；否则走既有规则表。仅依据 env + prompt
-    # 文本，不识别 slice id。
-    {profile_ref, summary, reason_codes} =
-      if plan_exhaust_fixture?() and String.contains?(prompt, @plan_exhaust_marker) do
-        {"judgment_plan_v1", "模型选择跨能力计划工作流。",
-         ["model_profile_selected", "judgment_plan_text_match"]}
-      else
-        profile_route_match(normalized)
-      end
-
-    profile_route_response(profile_ref, summary, reason_codes, author_text)
-  end
-
   # ── 判断①（ADR-0025 CP1 方案 B）：复用路由规则表判形态，复用帧机器产内联回复/候选 ──
 
   defp judgment_prompt?(%RequestIR{} = prompt, _text),
@@ -4060,7 +3784,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
         true ->
           source = ir || prompt
           {action, _capability, exploratory} = judgment_verdict(prompt, source)
-          exploratory = exploratory or String.contains?(prompt, @malformed_candidates_marker)
           judgment_narrative_text(action, exploratory, prompt, source)
       end
 
@@ -4325,16 +4048,10 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
   # payload（无合法 tool call）；bad-frame = 结构完整但 action 非法（模型仍说帧
   # 语言）。两者都应触发协议携带片段重试一次 → 仍坏 → S7 安全失败终局。
   defp judgment_decision_result(prompt, ir, observation) do
-    cond do
-      String.contains?(prompt, @garbage_json_marker) ->
-        garbage = "not valid json {{{ AU01GARBAGE raw provider payload"
-        Result.new(garbage, usage_for(prompt, garbage))
-
-      String.contains?(prompt, @invalid_frame_marker) ->
-        judgment_invalid_action_result(prompt)
-
-      true ->
-        judgment_decision_result_for(prompt, ir, observation)
+    if String.contains?(prompt, @invalid_frame_marker) do
+      judgment_invalid_action_result(prompt)
+    else
+      judgment_decision_result_for(prompt, ir, observation)
     end
   end
 
@@ -4991,17 +4708,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
 
   # 判定候选构造（从 verdict_result 抽出降圈复杂度；语义原样）。
   defp judgment_verdict_directions(exploratory, prompt) do
-    cond do
-      String.contains?(prompt, @malformed_candidates_marker) ->
-        # 坏候选结构（与旧帧路径同款诱导）：对象而非数组——消费层应降级兜底候选。
-        %{"title" => "", "pitch" => ""}
-
-      exploratory ->
-        candidate_directions(true, prompt)
-
-      true ->
-        []
-    end
+    if exploratory, do: candidate_directions(true, prompt), else: []
   end
 
   defp judgment_narrative_text("reply", exploratory, prompt, source) do
@@ -5877,420 +5584,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
      ["model_profile_selected", "default_conversation_turn"]}
   end
 
-  defp profile_route_response(profile_ref, summary, reason_codes, author_text) do
-    %{
-      profile_ref: profile_ref,
-      summary: summary,
-      reason_codes: reason_codes,
-      matched_terms: profile_route_matched_terms(author_text),
-      confidence: 1.0
-    }
-  end
-
-  defp agent_next_step_decision_response(prompt) do
-    profile_decision = profile_next_step_decision(prompt)
-
-    decision =
-      cond do
-        observation_present?(prompt, "artifact_created") ->
-          agent_done_packet(prompt)
-
-        not is_nil(profile_decision) ->
-          profile_decision
-
-        observation_present?(prompt, "character_roster") and
-            String.contains?(prompt, "重复读取角色阵容") ->
-          continue_next("再次读取当前角色阵容，检查是否有新增信息。", "character_roster", "none", [
-            "agentic_next_step",
-            "repeat_roster_probe"
-          ])
-
-        observation_present?(prompt, "character_roster") ->
-          continue_next("基于已读取的角色阵容设计新的主要反派。", "character_design", "tentative", [
-            "agentic_next_step",
-            "roster_observation_consumed"
-          ])
-
-        true ->
-          continue_next("先读取当前作品已确认角色阵容。", "character_roster", "none", [
-            "agentic_next_step",
-            "missing_roster_observation"
-          ])
-      end
-
-    structured_next_step_decision(decision, prompt)
-  end
-
-  defp structured_next_step_decision(packet, prompt) when is_map(packet) do
-    {advanced, plan_holds, new_constraint} = next_step_evaluation(packet, prompt)
-
-    tail = %{
-      evaluation_of_last: %{
-        advanced: advanced,
-        plan_holds: plan_holds,
-        new_constraint: new_constraint
-      },
-      decision: decision_for_plan_holds(packet, plan_holds),
-      next_action: Map.fetch!(packet, :next_action),
-      plan_revision: plan_revision_for(plan_holds, new_constraint, prompt),
-      reason_codes: Map.get(packet, :reason_codes, []),
-      confidence: Map.get(packet, :confidence, 1.0)
-    }
-
-    Map.fetch!(packet, :reasoning) <> "\n" <> Jason.encode!(tail)
-  end
-
-  defp next_step_evaluation(packet, prompt) do
-    plan_holds = not String.contains?(prompt, "NNARR_REPLAN_PLAN_HOLDS_FALSE")
-    advanced = Map.get(Map.fetch!(packet, :decision), :type) != "no_progress"
-    new_constraint = if plan_holds, do: nil, else: "现有计划前提不成立，需要重排下一步。"
-
-    {advanced, plan_holds, new_constraint}
-  end
-
-  defp decision_for_plan_holds(packet, false) do
-    case Map.fetch!(packet, :decision) do
-      %{type: "continue"} -> %{type: "replan"}
-      %{"type" => "continue"} -> %{type: "replan"}
-      decision -> decision
-    end
-  end
-
-  defp decision_for_plan_holds(packet, _plan_holds), do: Map.fetch!(packet, :decision)
-
-  defp continue_next(reasoning, target_tool_ref, write_intent, reason_codes) do
-    %{
-      reasoning: reasoning,
-      decision: %{type: "continue"},
-      next_action: %{
-        target_tool_ref: target_tool_ref,
-        write_intent: write_intent,
-        risk_hint: "low"
-      },
-      plan_revision: nil,
-      reason_codes: reason_codes,
-      confidence: 1.0
-    }
-  end
-
-  defp done_next(reasoning, reason_codes) do
-    %{
-      reasoning: reasoning,
-      decision: %{type: "done"},
-      next_action: %{target_tool_ref: nil, write_intent: "none", risk_hint: "low"},
-      plan_revision: nil,
-      reason_codes: reason_codes,
-      confidence: 1.0
-    }
-  end
-
-  defp plan_revision_for(false, revision_reason, prompt) do
-    %{
-      plan_version: prompt_plan_version(prompt) + 1,
-      revision_reason: revision_reason
-    }
-  end
-
-  defp plan_revision_for(_plan_holds, _revision_reason, _prompt), do: nil
-
-  defp prompt_plan_version(prompt) do
-    case Regex.run(~r/plan_version:\s*(\d+)/, prompt) do
-      [_, value] -> String.to_integer(value)
-      _ -> 1
-    end
-  end
-
-  defp profile_next_step_decision(prompt) do
-    cond do
-      String.contains?(prompt, "profile_ref: plot_outline_with_context_v1") ->
-        plot_outline_next_step_decision(prompt)
-
-      String.contains?(prompt, "profile_ref: prose_drafting_with_quality_v1") ->
-        prose_drafting_next_step_decision(prompt)
-
-      String.contains?(prompt, "profile_ref: character_evolution_with_context_v1") ->
-        character_evolution_next_step_decision(prompt)
-
-      String.contains?(prompt, "profile_ref: world_building_with_context_v1") ->
-        world_building_next_step_decision(prompt)
-
-      String.contains?(prompt, "profile_ref: prose_revision_from_findings_v1") ->
-        prose_revision_next_step_decision(prompt)
-
-      true ->
-        nil
-    end
-  end
-
-  defp agent_done_packet(prompt) do
-    {summary, reason_code} =
-      cond do
-        String.contains?(prompt, "profile_ref: plot_outline_with_context_v1") ->
-          {"已生成待采纳大纲候选，本轮目标已经满足。", "tentative_outline_draft_created"}
-
-        String.contains?(prompt, "profile_ref: character_evolution_with_context_v1") ->
-          {"已生成待采纳角色演化候选，本轮目标已经满足。", "tentative_character_evolution_seed_created"}
-
-        String.contains?(prompt, "profile_ref: world_building_with_context_v1") ->
-          {"已生成待采纳世界设定候选，本轮目标已经满足。", "tentative_world_building_seed_created"}
-
-        String.contains?(prompt, "profile_ref: prose_drafting_with_quality_v1") ->
-          {"已生成待采纳正文草稿并完成质量复核，本轮目标已经满足。", "tentative_prose_fragment_created"}
-
-        String.contains?(prompt, "profile_ref: prose_revision_from_findings_v1") ->
-          {"已生成待采纳修订草稿，本轮目标已经满足。", "tentative_revision_fragment_created"}
-
-        true ->
-          {"已生成待采纳角色候选，本轮目标已经满足。", "tentative_character_seed_created"}
-      end
-
-    done_next(summary, ["goal_satisfied", reason_code])
-  end
-
-  defp plot_outline_next_step_decision(prompt) do
-    if observation_present?(prompt, "outline_context") do
-      continue_next("基于已读取的章节上下文生成章节大纲草稿。", "plot_outline", "tentative", [
-        "agentic_next_step",
-        "outline_context_consumed"
-      ])
-    else
-      context_assemble_decision("先读取章节大纲规划上下文。", "missing_outline_context")
-    end
-  end
-
-  defp prose_drafting_next_step_decision(prompt) do
-    if observation_present?(prompt, "prose_context") do
-      continue_next("基于已读取的正文上下文生成正文草稿并完成质量复核。", "prose_writing", "tentative", [
-        "agentic_next_step",
-        "prose_context_consumed"
-      ])
-    else
-      context_assemble_decision("先读取正文写作上下文。", "missing_prose_context")
-    end
-  end
-
-  defp character_evolution_next_step_decision(prompt) do
-    if observation_present?(prompt, "character_evolution_context") do
-      continue_next("基于已读取的角色上下文生成角色演化草稿。", "character_evolution", "tentative", [
-        "agentic_next_step",
-        "character_evolution_context_consumed"
-      ])
-    else
-      context_assemble_decision("先读取角色演化上下文。", "missing_character_evolution_context")
-    end
-  end
-
-  defp world_building_next_step_decision(prompt) do
-    if observation_present?(prompt, "custom") and String.contains?(prompt, "世界设定上下文") do
-      continue_next("基于已读取的作品设定上下文生成世界设定草稿。", "world_building", "tentative", [
-        "agentic_next_step",
-        "world_building_context_consumed"
-      ])
-    else
-      context_assemble_decision("先读取作品设定上下文。", "missing_world_building_context")
-    end
-  end
-
-  defp prose_revision_next_step_decision(prompt) do
-    observations = existing_observation_section(prompt)
-
-    cond do
-      String.contains?(observations, "已生成新的修订候选") ->
-        continue_next("汇总修订候选给作者确认。", "revision_finalize", "none", [
-          "agentic_next_step",
-          "revision_candidate_ready"
-        ])
-
-      String.contains?(observations, "重新经过 Orchestrator") ->
-        continue_next("基于修订计划生成正文修订候选。", "prose_writing", "tentative", [
-          "agentic_next_step",
-          "revision_plan_consumed"
-        ])
-
-      String.contains?(observations, "已读取待修订草稿") ->
-        continue_next("制定修订执行策略并重新经过系统裁决。", "revision_plan", "none", [
-          "agentic_next_step",
-          "revision_source_consumed"
-        ])
-
-      true ->
-        continue_next("读取待修订草稿和质量发现。", "revision_prepare", "none", [
-          "agentic_next_step",
-          "missing_revision_source"
-        ])
-    end
-  end
-
-  defp existing_observation_section(prompt) do
-    prompt
-    |> String.split("## 决策规则", parts: 2)
-    |> hd()
-  end
-
-  defp context_assemble_decision(summary, reason_code) do
-    continue_next(summary, "context_assemble", "none", ["agentic_next_step", reason_code])
-  end
-
-  defp observation_present?(prompt, type) do
-    String.contains?(prompt, "/ #{type}:") or String.contains?(prompt, "#{type} /")
-  end
-
-  defp single_action_plan_response(prompt, author_text) do
-    tool_name = tool_name_for_prompt(author_text)
-
-    {authoring_intent, target_chapter, requested_chapter_raw} =
-      authoring_intent_for(prompt, author_text)
-
-    target_word_count = target_word_count_from_text(author_text)
-    rewrite? = authoring_intent == "rewrite"
-
-    action =
-      %{
-        action_id: "act-slice-verify",
-        action_type: "capability_invocation",
-        summary: action_summary(tool_name, author_text),
-        target_ref: tool_name,
-        write_intent: if(rewrite?, do: "production_candidate", else: "tentative"),
-        risk_hint: if(rewrite?, do: "high", else: "low")
-      }
-      |> maybe_put_authoring(authoring_intent, target_chapter)
-      |> maybe_put_requested_chapter_raw(requested_chapter_raw)
-      |> maybe_put_target_word_count(target_word_count)
-
-    %{
-      plan_goal_summary: "验证工作台 micro plan 入口",
-      risk_hint: if(rewrite?, do: "high", else: "low"),
-      requires_confirmation_hint: false,
-      proposed_actions: [action],
-      state_changes_requested: [],
-      required_capabilities: [tool_name],
-      fallback_message: "如果暂时不能生成，就先继续用对话收束方向。"
-    }
-  end
-
-  defp multi_step_downgrade_prompt?(text) do
-    contains_any?(text, ["同时重写", "多个操作", "多步推进"]) and
-      contains_any?(text, ["主角动机", "角色动机"]) and
-      String.contains?(text, "伏笔")
-  end
-
-  defp multi_step_plan_response do
-    %{
-      plan_goal_summary: "拆解作者提出的多项创作操作",
-      risk_hint: "medium",
-      requires_confirmation_hint: false,
-      proposed_actions: [
-        %{
-          action_id: "act-slice-downgrade-prose",
-          action_type: "capability_invocation",
-          summary: "重写第一章正文草稿",
-          target_ref: "prose_writing",
-          write_intent: "tentative",
-          risk_hint: "medium",
-          authoring_intent: "rewrite",
-          target_chapter: nil,
-          requested_chapter_raw: "第一章",
-          target_word_count: nil
-        },
-        %{
-          action_id: "act-slice-downgrade-character",
-          action_type: "capability_invocation",
-          summary: "更新主角动机设定",
-          target_ref: "character_design",
-          write_intent: "tentative",
-          risk_hint: "medium",
-          authoring_intent: "none",
-          target_chapter: nil,
-          requested_chapter_raw: nil,
-          target_word_count: nil
-        },
-        %{
-          action_id: "act-slice-downgrade-foreshadowing",
-          action_type: "capability_invocation",
-          summary: "整理伏笔清单",
-          target_ref: "world_building",
-          write_intent: "tentative",
-          risk_hint: "medium",
-          authoring_intent: "none",
-          target_chapter: nil,
-          requested_chapter_raw: nil,
-          target_word_count: nil
-        }
-      ],
-      state_changes_requested: [],
-      required_capabilities: ["prose_writing", "character_design", "world_building"],
-      fallback_message: "这个请求包含多项独立创作操作，建议先拆成单个步骤逐步推进。"
-    }
-  end
-
-  defp maybe_put_authoring(action, nil, _chapter), do: action
-
-  defp maybe_put_authoring(action, intent, chapter) do
-    action
-    |> Map.put(:authoring_intent, intent)
-    |> Map.put(:target_chapter, chapter)
-  end
-
-  defp maybe_put_requested_chapter_raw(action, nil), do: action
-
-  defp maybe_put_requested_chapter_raw(action, raw),
-    do: Map.put(action, :requested_chapter_raw, raw)
-
-  defp maybe_put_target_word_count(action, nil), do: action
-  defp maybe_put_target_word_count(action, n), do: Map.put(action, :target_word_count, n)
-
-  # 目标字数识别（确定性）：作者文本里的"约 N 字 / N 字"。与真实 LLM 的篇幅识别对称。
-  defp target_word_count_from_text(text) do
-    case Regex.run(~r/(\d+)\s*字/u, text) do
-      [_, n] -> String.to_integer(n)
-      _ -> nil
-    end
-  end
-
-  # 续写/重写意图识别（确定性）：仅当 plan prompt 已带「作品章节」列表时才可能续写/重写。
-  # 作者「接着/继续/续写/往下写」→ continuation；「推翻/重写/改写」→ rewrite。
-  # target_chapter 精确取自 prompt 的作品章节列表（与真实 LLM「精确复制」规则一致）。
-  defp authoring_intent_for(prompt, author_text) do
-    case accepted_chapters_in_prompt(prompt) do
-      [] ->
-        {nil, nil, nil}
-
-      chapters ->
-        intent =
-          cond do
-            contains_any?(author_text, ["推翻", "重写", "改写", "重新写"]) ->
-              "rewrite"
-
-            contains_any?(author_text, ["接着", "继续", "续写", "往下写", "再写", "补一段", "补写"]) ->
-              "continuation"
-
-            true ->
-              nil
-          end
-
-        resolve_chapter_refs(intent, author_text, chapters)
-    end
-  end
-
-  # 返回 {intent, target_chapter（planner 匹配到列表的全名，未匹配为 nil）, requested_chapter_raw（作者点名原文）}。
-  # 与真实 LLM「精确匹配列表标题或置空」对称：按章号把作者点名的章对到列表全名。
-  defp resolve_chapter_refs(nil, _author_text, _chapters), do: {nil, nil, nil}
-
-  defp resolve_chapter_refs(intent, author_text, chapters) do
-    case named_chapter_token(author_text) do
-      nil ->
-        # 未点名具体章（如"接着往下写"）：维持既有"默认归首章"行为，不报缺失。
-        {intent, target_chapter_for(chapters), nil}
-
-      token ->
-        num = chapter_num(token)
-        matched = num && chapter_title_for_num(chapters, num)
-
-        # 点名但匹配不到列表 → target_chapter=nil（block 信号）；匹配到 → 列表全名。
-        {intent, matched, token}
-    end
-  end
-
   # 章条目（新格式）按 seq 匹配作者点名章号；旧兼容条目按 title 内嵌章号匹配。
   # 返回列表里该章的**真实 title**（target_chapter 必须精确复制 title，不是整行）。
   defp chapter_title_for_num(chapters, num) do
@@ -6376,52 +5669,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     end)
   end
 
-  # checkpoint 1 单章续写：默认归第一章（与 driver 续写第 1 章一致）。
-  # 兼容产物：条目 map 取 title；纯标题字符串直接返回。
-  defp target_chapter_for([%{title: title} | _]), do: title
-  defp target_chapter_for([title | _]) when is_binary(title), do: title
-  defp target_chapter_for(_chapters), do: nil
-
-  defp tool_name_for_prompt(prompt) do
-    cond do
-      readonly_character_query_prompt?(prompt) ->
-        "character_roster"
-
-      character_evolution_request_prompt?(prompt) ->
-        "character_evolution"
-
-      contains_any?(prompt, ["正文", "片段", "开场"]) ->
-        "prose_writing"
-
-      contains_any?(prompt, ["角色", "人物", "主角"]) ->
-        "character_design"
-
-      contains_any?(prompt, ["大纲", "章节"]) ->
-        "plot_outline"
-
-      true ->
-        "world_building"
-    end
-  end
-
-  defp action_summary(tool_name, author_text) do
-    summary =
-      case tool_name do
-        "character_roster" -> "查看当前作品已确认角色列表"
-        "prose_writing" -> "生成一段正文草稿"
-        "character_design" -> "生成一个角色设定草案"
-        "plot_outline" -> "生成一份大纲草案"
-        "world_building" -> "生成一组世界设定草案"
-        _ -> "生成一组可供作者继续选择的创作方向"
-      end
-
-    if String.contains?(author_text, @tool_failure_marker) do
-      "#{@tool_failure_marker} #{summary}"
-    else
-      summary
-    end
-  end
-
   defp contains_any?(text, terms) do
     Enum.any?(terms, &String.contains?(text, &1))
   end
@@ -6469,13 +5716,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     end)
   end
 
-  defp author_input_text_from_profile_route_prompt(prompt) do
-    case Regex.run(~r/## 作者输入\s*(.*?)\s*## 可选 profile/su, prompt) do
-      [_, text] -> String.trim(text)
-      _ -> author_input_text_from_prompt(prompt)
-    end
-  end
-
   defp explicit_no_candidate_text?(normalized) do
     contains_any?(normalized, ["不生成候选", "不生成草稿", "只交流观点", "先只聊"])
   end
@@ -6490,32 +5730,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
         "只聊方向",
         "讨论方向"
       ])
-  end
-
-  defp profile_route_matched_terms(text) do
-    [
-      "角色阵容",
-      "现有角色",
-      "反派",
-      "正文草稿",
-      "写下一章",
-      "续写",
-      "正文",
-      "章节大纲",
-      "章节计划",
-      "角色演化",
-      "当前状态",
-      "受伤",
-      "世界设定",
-      "伏笔",
-      "线索",
-      "写作规则",
-      "风格规则",
-      "provider 进度",
-      "流式进度",
-      "只读批量"
-    ]
-    |> Enum.filter(&String.contains?(text, &1))
   end
 
   # B27 CP3d：creative prompt 以稳定段标记（SharedRules）识别；anchor 文本仍用于

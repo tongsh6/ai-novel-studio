@@ -186,15 +186,6 @@ defmodule NovelApplication.AgentRunMissionFlowTest do
              "pc-r08-target-mission"
            )}
 
-        TestAgenticLoopFixtures.prompt_text(prompt) =~ "AgentRun 下一步规划器" ->
-          {:ok,
-           %{
-             content:
-               TestAgenticLoopFixtures.reasoning_tail(
-                 TestAgenticLoopFixtures.prose_next_step_decision(prompt)
-               )
-           }}
-
         true ->
           send(parent, {:identity_writer_prompt, prompt})
 
@@ -323,15 +314,6 @@ defmodule NovelApplication.AgentRunMissionFlowTest do
                :provider_call_id,
                "pc-r06-prose-plan"
              )}
-
-          TestAgenticLoopFixtures.prompt_text(prompt) =~ "AgentRun 下一步规划器" ->
-            {:ok,
-             %{
-               content:
-                 TestAgenticLoopFixtures.reasoning_tail(
-                   TestAgenticLoopFixtures.prose_next_step_decision(prompt)
-                 )
-             }}
 
           true ->
             send(parent, {:r06_writer_prompt, prompt})

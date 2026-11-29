@@ -21,12 +21,6 @@ defmodule NovelApplication.AgentRunWorldBuildingFlowTest do
         plan_draft_prompt?(prompt) ->
           {:ok, Map.put(world_building_plan_draft(), :provider_call_id, "pc-agent-world-planner")}
 
-        prompt_contains?(prompt, "AgentRun 下一步规划器") ->
-          {:ok,
-           %{
-             content: TestAgenticLoopFixtures.reasoning_tail(next_step_decision(prompt))
-           }}
-
         true ->
           send(parent, {:provider_prompt, prompt})
 
@@ -156,12 +150,6 @@ defmodule NovelApplication.AgentRunWorldBuildingFlowTest do
              "pc-agent-world-style-rule-planner"
            )}
 
-        prompt_contains?(prompt, "AgentRun 下一步规划器") ->
-          {:ok,
-           %{
-             content: TestAgenticLoopFixtures.reasoning_tail(next_step_decision(prompt))
-           }}
-
         true ->
           send(parent, {:provider_prompt, prompt})
 
@@ -279,34 +267,6 @@ defmodule NovelApplication.AgentRunWorldBuildingFlowTest do
       reason_codes: ["agent_plan_drafted", "world_building_plan_drafted"]
     )
   end
-
-  defp next_step_decision(prompt) do
-    prompt = prompt_text(prompt)
-
-    cond do
-      String.contains?(prompt, "/ artifact_created:") ->
-        TestAgenticLoopFixtures.done_next("已生成待采纳世界设定候选，本轮目标已经满足。")
-
-      String.contains?(prompt, "已组装世界设定上下文") or
-          String.contains?(prompt, "stage_state_keys: context") ->
-        TestAgenticLoopFixtures.continue_next(
-          "基于已读取的作品设定上下文生成世界设定草稿。",
-          "world_building",
-          write_intent: "tentative",
-          reason_codes: ["agentic_next_step", "world_building_context_consumed"]
-        )
-
-      true ->
-        TestAgenticLoopFixtures.continue_next(
-          "先读取作品设定上下文。",
-          "context_assemble",
-          reason_codes: ["agentic_next_step", "missing_world_building_context"]
-        )
-    end
-  end
-
-  defp prompt_contains?(prompt, pattern), do: prompt_text(prompt) =~ pattern
-  defp prompt_text(prompt), do: TestAgenticLoopFixtures.prompt_text(prompt)
 
   defp context do
     %DialogueContext{

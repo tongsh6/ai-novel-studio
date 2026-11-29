@@ -24,12 +24,6 @@ defmodule NovelApplication.AgentRunCharacterEvolutionFlowTest do
              "pc-agent-character-evolution-planner"
            )}
 
-        prompt_contains?(prompt, "AgentRun 下一步规划器") ->
-          {:ok,
-           %{
-             content: TestAgenticLoopFixtures.reasoning_tail(next_step_decision(prompt))
-           }}
-
         true ->
           send(parent, {:provider_prompt, prompt})
 
@@ -153,7 +147,8 @@ defmodule NovelApplication.AgentRunCharacterEvolutionFlowTest do
     assert turn_result.trace_summary.provider_call_budget.evaluator == 0
   end
 
-  defp plan_draft_prompt?(prompt), do: prompt_contains?(prompt, "AgentRun 计划起草器")
+  defp plan_draft_prompt?(prompt),
+    do: TestAgenticLoopFixtures.prompt_text(prompt) =~ "AgentRun 计划起草器"
 
   defp character_evolution_plan_draft do
     TestAgenticLoopFixtures.plan_tool_call_result(
@@ -177,33 +172,6 @@ defmodule NovelApplication.AgentRunCharacterEvolutionFlowTest do
       reason_codes: ["agent_plan_drafted", "character_evolution_plan_drafted"]
     )
   end
-
-  defp next_step_decision(prompt) do
-    prompt = prompt_text(prompt)
-
-    cond do
-      String.contains?(prompt, "/ artifact_created:") ->
-        TestAgenticLoopFixtures.done_next("已生成待采纳角色演化候选，本轮目标已经满足。")
-
-      String.contains?(prompt, "character_evolution_context /") ->
-        TestAgenticLoopFixtures.continue_next(
-          "基于已读取的角色上下文生成角色演化草稿。",
-          "character_evolution",
-          write_intent: "tentative",
-          reason_codes: ["agentic_next_step", "character_evolution_context_consumed"]
-        )
-
-      true ->
-        TestAgenticLoopFixtures.continue_next(
-          "先读取角色演化上下文。",
-          "context_assemble",
-          reason_codes: ["agentic_next_step", "missing_character_evolution_context"]
-        )
-    end
-  end
-
-  defp prompt_contains?(prompt, pattern), do: prompt_text(prompt) =~ pattern
-  defp prompt_text(prompt), do: TestAgenticLoopFixtures.prompt_text(prompt)
 
   defp context do
     %DialogueContext{

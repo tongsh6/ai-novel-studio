@@ -3000,16 +3000,12 @@ defmodule NovelApplication.AgentRunRuntimeTest do
   test "character design runs mechanical plan without draft calls or plan events" do
     parent = self()
 
-    # CP2b（ADR-0025）：单候选 flow 步序机械恒定——起草/旧 next-step 调用都不该发生。
+    # CP2b（ADR-0025）：单候选 flow 步序机械恒定——不发起计划起草调用。
     result_fn = fn prompt ->
       cond do
         agent_plan_draft_prompt?(prompt) ->
           send(parent, :plan_draft_called)
           {:ok, character_design_plan_draft()}
-
-        agent_next_step_prompt?(prompt) ->
-          send(parent, :old_next_step_planner_called)
-          {:ok, %{content: next_step_decision(prompt)}}
 
         true ->
           send(parent, :provider_called)
@@ -3057,7 +3053,6 @@ defmodule NovelApplication.AgentRunRuntimeTest do
     assert_receive {:agent_event, :run_completed, "AgentRun 已完成。"}, 500
 
     refute_receive :plan_draft_called, 80
-    refute_receive :old_next_step_planner_called, 10
     refute_receive {:agent_event, :plan_drafted, _}, 10
 
     assert {:ok, %{run: run}} = AgentRunService.state(run_id)
@@ -3587,19 +3582,14 @@ defmodule NovelApplication.AgentRunRuntimeTest do
     %Execution{
       result_fn: fn prompt ->
         result =
-          cond do
-            agent_plan_draft_prompt?(prompt) -> character_design_plan_draft()
-            agent_next_step_prompt?(prompt) -> next_step_decision(prompt)
-            true -> TestAgenticLoopFixtures.native_artifact_result(items)
-          end
+          if agent_plan_draft_prompt?(prompt),
+            do: character_design_plan_draft(),
+            else: TestAgenticLoopFixtures.native_artifact_result(items)
 
         provider_result(result)
       end
     }
   end
-
-  defp agent_next_step_prompt?(prompt),
-    do: prompt_contains?(prompt, "AgentRun 下一步规划器")
 
   defp agent_plan_draft_prompt?(prompt),
     do:
@@ -3607,97 +3597,6 @@ defmodule NovelApplication.AgentRunRuntimeTest do
         RequestIR.Tools.tool_specs(prompt),
         &(&1.name == "agent_plan_draft")
       )
-
-  defp prompt_contains?(prompt, pattern), do: prompt_text(prompt) =~ pattern
-
-  defp next_step_decision(prompt) do
-    prompt = prompt_text(prompt)
-
-    decision =
-      cond do
-        String.contains?(prompt, "/ artifact_created:") ->
-          done_next("已生成待采纳角色候选，本轮目标已经满足。", ["goal_satisfied"])
-
-        String.contains?(prompt, "/ character_roster:") and
-            String.contains?(prompt, "重复读取角色阵容") ->
-          continue_next("再次读取当前角色阵容，检查是否有新增信息。", "character_roster", "none", [
-            "repeat_roster_probe"
-          ])
-
-        String.contains?(prompt, "/ character_roster:") ->
-          continue_next("基于已读取的角色阵容设计新的主要反派。", "character_design", "tentative", [
-            "roster_observation_consumed"
-          ])
-
-        true ->
-          continue_next("先读取当前作品已确认角色阵容。", "character_roster", "none", [
-            "missing_roster_observation"
-          ])
-      end
-
-    structured_next_step_decision(decision, prompt)
-  end
-
-  defp structured_next_step_decision(packet, prompt) do
-    prompt = prompt_text(prompt)
-    plan_holds = not String.contains?(prompt, "NNARR_REPLAN_PLAN_HOLDS_FALSE")
-    new_constraint = if plan_holds, do: nil, else: "测试前提不成立。"
-
-    tail = %{
-      "evaluation_of_last" => %{
-        "advanced" => Map.get(Map.fetch!(packet, :decision), "type") != "no_progress",
-        "plan_holds" => plan_holds,
-        "new_constraint" => new_constraint
-      },
-      "decision" => decision_for_plan_holds(packet, plan_holds),
-      "next_action" => Map.fetch!(packet, :next_action),
-      "plan_revision" => plan_revision_for(plan_holds, new_constraint),
-      "reason_codes" => Map.get(packet, :reason_codes, []),
-      "confidence" => Map.get(packet, :confidence, 1.0)
-    }
-
-    Map.fetch!(packet, :reasoning) <> "\n" <> Jason.encode!(tail)
-  end
-
-  defp decision_for_plan_holds(packet, false) do
-    case Map.fetch!(packet, :decision) do
-      %{"type" => "continue"} -> %{"type" => "replan"}
-      decision -> decision
-    end
-  end
-
-  defp decision_for_plan_holds(packet, _plan_holds), do: Map.fetch!(packet, :decision)
-
-  defp continue_next(reasoning, target_tool_ref, write_intent, reason_codes) do
-    %{
-      reasoning: reasoning,
-      decision: %{"type" => "continue"},
-      next_action: %{
-        "target_tool_ref" => target_tool_ref,
-        "write_intent" => write_intent,
-        "risk_hint" => "low"
-      },
-      plan_revision: nil,
-      reason_codes: reason_codes,
-      confidence: 1.0
-    }
-  end
-
-  defp done_next(reasoning, reason_codes) do
-    %{
-      reasoning: reasoning,
-      decision: %{"type" => "done"},
-      next_action: %{"target_tool_ref" => nil, "write_intent" => "none", "risk_hint" => "low"},
-      plan_revision: nil,
-      reason_codes: reason_codes,
-      confidence: 1.0
-    }
-  end
-
-  defp plan_revision_for(false, revision_reason),
-    do: %{"plan_version" => 2, "revision_reason" => revision_reason}
-
-  defp plan_revision_for(_plan_holds, _revision_reason), do: nil
 
   defp single_item(id) do
     %{
@@ -3712,11 +3611,9 @@ defmodule NovelApplication.AgentRunRuntimeTest do
     %Execution{
       result_fn: fn prompt ->
         result =
-          cond do
-            agent_plan_draft_prompt?(prompt) -> readonly_batch_plan_draft()
-            agent_next_step_prompt?(prompt) -> next_step_decision(prompt)
-            true -> reply_only_frame_json()
-          end
+          if agent_plan_draft_prompt?(prompt),
+            do: readonly_batch_plan_draft(),
+            else: reply_only_frame_json()
 
         provider_result(result)
       end
@@ -3783,8 +3680,6 @@ defmodule NovelApplication.AgentRunRuntimeTest do
 
   defp provider_result(%{content: _content, tool_calls: _tool_calls} = result), do: {:ok, result}
   defp provider_result(content), do: {:ok, %{content: content}}
-
-  defp prompt_text(prompt), do: TestAgenticLoopFixtures.prompt_text(prompt)
 
   defp sequential_steps(steps) when is_list(steps) do
     fn run, sequence, _snapshot ->

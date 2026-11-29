@@ -126,12 +126,7 @@ defmodule NovelAgent.Provider.ExecutionTest do
 
     complete = Execution.result_fn(updated)
 
-    assert {:ok, result} =
-             complete.(
-               ir(
-                 "AgentRun 下一步规划器\nprofile_ref: conversation_turn_v1\n## 已有观察\n- none\n## 决策规则\n"
-               )
-             )
+    assert {:ok, result} = complete.(ir("请说明当前创作推进状态"))
 
     chunk_event = Enum.find(result.provider_events, &(&1.event_type == :chunk))
     assert is_binary(chunk_event.payload[:author_narrative_delta])

@@ -1,4 +1,4 @@
-ExUnit.start(exclude: [:integration, :real_llm])
+ExUnit.start()
 
 Ecto.Adapters.SQL.Sandbox.mode(NovelPersistence.Repo, :manual)
 

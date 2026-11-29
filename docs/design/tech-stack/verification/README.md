@@ -29,7 +29,7 @@
 | [`paper-trail-ecto-compatibility.md`](./paper-trail-ecto-compatibility.md) | `paper_trail` + Ecto 3.13 + SQLite/PostgreSQL | revision audit / adoption boundary | Phase 0 第 2 周前 | ✅ 通过（2026-04-26） |
 | [`structured-output-library-choice.md`](./structured-output-library-choice.md) | `langchain_elixir` structured output vs `instructor_ex` / `instructor_lite` | intent slot / artifact / card payload 结构化输出 | Phase 0 第 3 周前 | ✅ 通过（2026-04-26 二跑，含 `instructor_lite` 1.2 补评，决策：D 主 + A 副 + C fallback） |
 
-实测脚手架在仓库 `spikes/v2_verification/`（独立 mix 工程，自带 README）。一键复跑命令请见各任务文档的"实测脚手架"小节。
+早期实测脚手架 `spikes/v2_verification/` 已于 2026-11-29 随未采用选型清理；实测结论与记录保留在各任务文档中。
 
 ---
 
