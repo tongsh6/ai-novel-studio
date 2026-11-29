@@ -288,46 +288,48 @@ defmodule NovelApplication.AgentRunFlows.CharacterEvolutionWithContext do
     frame = frame(run, sequence, decision.summary)
 
     with {:ok, plan} <- AgenticNextStepPlanner.micro_plan(run, sequence, decision, frame) do
-      emit_micro_plan(snapshot, plan)
+      dispatch_planned_tool_step(run, sequence, spec, frame, plan, snapshot)
+    end
+  end
 
-      case TurnExecutionService.execute(
-             frame,
-             plan,
-             fn -> execution_input(run, spec, frame, plan, snapshot) end,
-             gate_context: ExecutionOrchestrator.gate_context_for_run(run),
-             on_decision: &emit_gate_decision(snapshot, &1),
-             on_admitted: fn decision ->
-               emit_stage(
-                 snapshot,
-                 :tool_started,
-                 "正在调用角色演化能力。",
-                 ["character_evolution_started"],
-                 [plan.plan_id, Map.get(decision, :decision_id)],
-                 %{
-                   stage: :character_evolution_started,
-                   tool_name: tool_name(plan),
-                   plan_ref: plan.plan_id,
-                   decision_ref: Map.get(decision, :decision_id)
-                 }
-               )
-             end
-           ) do
-        {:result, execution_context, result} ->
-          finish_tool_step(run, sequence, spec, frame, plan, snapshot, execution_context, result)
+  defp dispatch_planned_tool_step(run, sequence, spec, frame, plan, snapshot) do
+    case TurnExecutionService.execute(
+           frame,
+           plan,
+           fn -> execution_input(run, spec, frame, plan, snapshot) end,
+           gate_context: ExecutionOrchestrator.gate_context_for_run(run),
+           on_decision: &emit_gate_decision(snapshot, &1),
+           on_admitted: fn decision ->
+             emit_stage(
+               snapshot,
+               :tool_started,
+               "正在调用角色演化能力。",
+               ["character_evolution_started"],
+               [plan.plan_id, Map.get(decision, :decision_id)],
+               %{
+                 stage: :character_evolution_started,
+                 tool_name: tool_name(plan),
+                 plan_ref: plan.plan_id,
+                 decision_ref: Map.get(decision, :decision_id)
+               }
+             )
+           end
+         ) do
+      {:result, execution_context, result} ->
+        finish_tool_step(run, sequence, spec, frame, plan, snapshot, execution_context, result)
 
-        {:blocked, decision_result, _behavior} ->
-          # GATE-ORDER-CLOSURE：阻断决策同样必须写 DecisionTrace（ADR-0005 逐门可解释），
-          # 再保持既有 agent_step_blocked 失败语义不变。
-          NovelApplication.BlockedDecisionTrace.record(
-            frame,
-            plan,
-            decision_result,
-            run,
-            Map.get(spec, :trace_persister)
-          )
+      {:blocked, decision_result, _behavior} ->
+        # GATE-ORDER-CLOSURE：阻断决策同样必须写 DecisionTrace（ADR-0005 逐门可解释），
+        # 再保持既有 agent_step_blocked 失败语义不变。
+        NovelApplication.BlockedDecisionTrace.record(
+          frame,
+          plan,
+          decision_result,
+          run,
+          Map.get(spec, :trace_persister)
+        )
 
-          {:error, {:agent_step_blocked, tool_name(plan), decision_result.first_blocking_gate}}
-      end
+        {:error, {:agent_step_blocked, tool_name(plan), decision_result.first_blocking_gate}}
     end
   end
 
@@ -663,8 +665,6 @@ defmodule NovelApplication.AgentRunFlows.CharacterEvolutionWithContext do
   end
 
   defp maybe_put_plan_run_patch(result, _meta), do: result
-
-  defp emit_micro_plan(_snapshot, _plan), do: :ok
 
   defp emit_gate_decision(snapshot, decision) do
     emit_stage(

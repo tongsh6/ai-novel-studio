@@ -297,8 +297,6 @@ defmodule NovelApplication.AgentRunFlows.WorldBuildingWithContext do
     frame = frame(run, sequence, decision.summary)
 
     with {:ok, plan} <- AgenticNextStepPlanner.micro_plan(run, sequence, decision, frame) do
-      emit_micro_plan(snapshot, plan)
-
       dispatch_planned_tool_step(run, sequence, spec, frame, plan, snapshot)
     end
   end
@@ -673,8 +671,6 @@ defmodule NovelApplication.AgentRunFlows.WorldBuildingWithContext do
   end
 
   defp maybe_put_plan_run_patch(result, _meta), do: result
-
-  defp emit_micro_plan(_snapshot, _plan), do: :ok
 
   defp emit_gate_decision(snapshot, decision) do
     emit_stage(

@@ -12,6 +12,7 @@ defmodule NovelApplication.AgentRunToolAdmissionTest do
     TestTranscriptCompaction
   }
 
+  alias NovelApplication.AgentRunFlows.TurnBinding
   alias NovelCommon.Contracts.ToolRequest
   alias NovelDomain.AgentNextStepDecision
   alias NovelPersistence.{AgentRunLog, Repo}
@@ -254,7 +255,7 @@ defmodule NovelApplication.AgentRunToolAdmissionTest do
       schema_version: "3.0-draft",
       frame_id: "frame-#{run.run_id}-#{run.current_step_ref || run.goal.version}",
       turn_id:
-        NovelApplication.AgentRunFlows.TurnBinding.turn_id(
+        TurnBinding.turn_id(
           run,
           length(run.completed_step_refs) + 1
         ),

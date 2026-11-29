@@ -15,6 +15,7 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
   alias NovelApplication.DialoguePlanningService
   alias NovelApplication.TestAgenticLoopFixtures
   alias NovelCommon.Contracts.ProviderOutput
+  alias NovelFoundation.Enums.AdoptionStatus
 
   test "旧任务的计划耗尽标记不能改写当前问题回复的单产物目标" do
     previous = System.get_env("SLICE_VERIFY_PLAN_EXHAUST")
@@ -411,8 +412,8 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
   end
 
   test "shared execution conversion preserves risk, exact parameters and permission across restoration" do
-    alias NovelDomain.{AgentNextStepDecision, MicroPlan}
     alias NovelApplication.AgenticNextStepPlanner
+    alias NovelDomain.{AgentNextStepDecision, MicroPlan}
 
     ref = "chapter:11111111-1111-4111-8111-111111111111"
 
@@ -481,13 +482,13 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
     alias NovelApplication.TurnExecutionService
 
     alias NovelDomain.{
-      DialogueFrame,
-      DialogueContext,
       AssemblyPolicy,
+      DialogueContext,
+      DialogueFrame,
       MicroPlan
     }
 
-    alias NovelPersistence.{Repo, ReadingProjectionRepo, WorkspaceContext}
+    alias NovelPersistence.{ReadingProjectionRepo, Repo, WorkspaceContext}
     alias NovelPersistence.Schemas.{Chapter, Draft, Scene}
 
     target = seed_prose_target("正文版本资格")
@@ -691,7 +692,7 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
   test "JP03 mixed plan preserves the chosen chapter, continuation and length into actual Writer and candidate" do
     parent = self()
     alias NovelPersistence.Repo
-    alias NovelPersistence.Schemas.{Work, Volume, Chapter, Scene, Draft}
+    alias NovelPersistence.Schemas.{Chapter, Draft, Scene, Volume, Work}
 
     work = Repo.insert!(%Work{title: "JP03 同源"})
 
@@ -747,7 +748,7 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
         work_id: work.id,
         scene_id: scene.id,
         content: prose,
-        status: NovelFoundation.Enums.AdoptionStatus.accepted(),
+        status: AdoptionStatus.accepted(),
         revision: 1
       })
     end
@@ -1388,7 +1389,7 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
 
   defp seed_prose_target(title) do
     alias NovelPersistence.Repo
-    alias NovelPersistence.Schemas.{Work, Volume, Chapter, Scene, Draft}
+    alias NovelPersistence.Schemas.{Chapter, Draft, Scene, Volume, Work}
 
     work = Repo.insert!(%Work{title: title})
     volume = Repo.insert!(%Volume{work_id: work.id, title: "卷一", seq: 1})
@@ -1403,7 +1404,7 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
       scene_id: scene.id,
       content: "原已采纳正文：潮水拍打码头。",
       revision: 1,
-      status: NovelFoundation.Enums.AdoptionStatus.accepted()
+      status: AdoptionStatus.accepted()
     })
 
     {:ok, session} = NovelPersistence.WorkSessionRepo.ensure_active_for_work(work.id)

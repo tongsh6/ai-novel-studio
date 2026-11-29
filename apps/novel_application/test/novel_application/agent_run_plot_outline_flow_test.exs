@@ -14,7 +14,7 @@ defmodule NovelApplication.AgentRunPlotOutlineFlowTest do
 
   test "规划使命生成后真实待写章材料变化，大纲同样在实际 Writer 前等待作者" do
     alias NovelPersistence.Repo
-    alias NovelPersistence.Schemas.{Work, Volume, Chapter}
+    alias NovelPersistence.Schemas.{Chapter, Volume, Work}
     parent = self()
     work = Repo.insert!(%Work{title: "规划使命当前资格"})
     volume = Repo.insert!(%Volume{work_id: work.id, seq: 1, title: "第一卷"})

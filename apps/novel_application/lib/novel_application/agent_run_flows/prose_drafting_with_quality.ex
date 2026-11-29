@@ -1236,38 +1236,40 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
     frame = frame(run, sequence, decision.summary)
 
     with {:ok, plan} <- AgenticNextStepPlanner.micro_plan(run, sequence, decision, frame) do
-      emit_micro_plan(snapshot, plan)
+      dispatch_planned_tool_step(run, sequence, spec, frame, plan, snapshot, decision)
+    end
+  end
 
-      case TurnExecutionService.execute(
-             frame,
-             plan,
-             fn ->
-               execution_input(run, spec, frame, plan, snapshot, continuation_guidance(decision))
-             end,
-             gate_context: ExecutionOrchestrator.gate_context_for_run(run),
-             on_decision: &emit_gate_decision(snapshot, &1),
-             on_admitted: fn decision ->
-               emit_stage(
-                 snapshot,
-                 :tool_started,
-                 "正在核对正文写作能力所需的当前材料，准备生成正文并进行质量复核。",
-                 ["prose_writing_started"],
-                 [plan.plan_id, Map.get(decision, :decision_id)],
-                 %{
-                   stage: :prose_writing_started,
-                   tool_name: tool_name(plan),
-                   plan_ref: plan.plan_id,
-                   decision_ref: Map.get(decision, :decision_id)
-                 }
-               )
-             end
-           ) do
-        {:result, _execution_context, result} ->
-          finish_tool_step(run, sequence, spec, frame, plan, snapshot, result)
+  defp dispatch_planned_tool_step(run, sequence, spec, frame, plan, snapshot, decision) do
+    case TurnExecutionService.execute(
+           frame,
+           plan,
+           fn ->
+             execution_input(run, spec, frame, plan, snapshot, continuation_guidance(decision))
+           end,
+           gate_context: ExecutionOrchestrator.gate_context_for_run(run),
+           on_decision: &emit_gate_decision(snapshot, &1),
+           on_admitted: fn decision ->
+             emit_stage(
+               snapshot,
+               :tool_started,
+               "正在核对正文写作能力所需的当前材料，准备生成正文并进行质量复核。",
+               ["prose_writing_started"],
+               [plan.plan_id, Map.get(decision, :decision_id)],
+               %{
+                 stage: :prose_writing_started,
+                 tool_name: tool_name(plan),
+                 plan_ref: plan.plan_id,
+                 decision_ref: Map.get(decision, :decision_id)
+               }
+             )
+           end
+         ) do
+      {:result, _execution_context, result} ->
+        finish_tool_step(run, sequence, spec, frame, plan, snapshot, result)
 
-        {:blocked, decision_result, behavior} ->
-          blocked_tool_step(run, sequence, spec, frame, plan, decision_result, behavior, snapshot)
-      end
+      {:blocked, decision_result, behavior} ->
+        blocked_tool_step(run, sequence, spec, frame, plan, decision_result, behavior, snapshot)
     end
   end
 
@@ -1946,8 +1948,6 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
          _spec
        ),
        do: {:await_author, decision}
-
-  defp emit_micro_plan(_snapshot, _plan), do: :ok
 
   defp emit_gate_decision(snapshot, decision) do
     emit_stage(

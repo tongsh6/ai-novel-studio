@@ -8,6 +8,8 @@ defmodule NovelCommon.RequestIR.Scope do
 
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.Compaction
+  alias NovelCommon.RequestIR.MessageCoverage
+  alias NovelCommon.RequestIR.Observation
   alias NovelCommon.RequestIR.Projection
 
   @doc "当前应用范围的纯结构值；事实来源校验仍由读取它们的应用 owner 负责。"
@@ -234,7 +236,7 @@ defmodule NovelCommon.RequestIR.Scope do
       messages
       |> Enum.reverse()
       |> Enum.filter(fn message ->
-        case NovelCommon.RequestIR.MessageCoverage.identity(message) do
+        case MessageCoverage.identity(message) do
           nil -> true
           %{run_id: owner} -> owner == run_id
         end
@@ -274,9 +276,9 @@ defmodule NovelCommon.RequestIR.Scope do
          } = message,
          qualifications
        ) do
-    observation = NovelCommon.RequestIR.Observation.planned_read(message, qualifications)
+    observation = Observation.planned_read(message, qualifications)
 
-    if NovelCommon.RequestIR.Observation.usable?(observation) do
+    if Observation.usable?(observation) do
       sources = MapSet.new(observation.source_refs, &ref_key/1)
       Enum.filter(Map.get(message, :base_refs, []), &MapSet.member?(sources, ref_key(&1)))
     else

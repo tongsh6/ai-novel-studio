@@ -15,7 +15,7 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
 
   test "使命生成后作者修改真实章设计，正文等待作者而不消费旧使命" do
     alias NovelPersistence.Repo
-    alias NovelPersistence.Schemas.{Work, Volume, Chapter}
+    alias NovelPersistence.Schemas.{Chapter, Volume, Work}
 
     parent = self()
     work = Repo.insert!(%Work{title: "使命当前资格"})

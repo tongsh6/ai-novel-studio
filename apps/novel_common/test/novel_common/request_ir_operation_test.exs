@@ -2,6 +2,7 @@ defmodule NovelCommon.RequestIR.OperationTest do
   use ExUnit.Case, async: true
 
   alias NovelCommon.RequestIR
+  alias NovelCommon.RequestIR.MessageCoverage
   alias NovelCommon.RequestIR.Operation
   alias NovelCommon.RequestIR.Projection
 
@@ -236,7 +237,7 @@ defmodule NovelCommon.RequestIR.OperationTest do
       |> Map.merge(%{source_refs: [material], base_refs: [material]})
 
     assert {:ok, previous} = Operation.prepare(nil, %{@run | run_id: "previous-run"}, spec)
-    foreign = NovelCommon.RequestIR.MessageCoverage.annotate(previous.messages, previous.run)
+    foreign = MessageCoverage.annotate(previous.messages, previous.run)
 
     current_base =
       RequestIR.message(:application_base, :application, [RequestIR.text_block("当前范围尚未供应")])
