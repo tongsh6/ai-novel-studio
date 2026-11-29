@@ -172,8 +172,8 @@ defmodule NovelApplication.CP4ContextFixesTest do
     assert partial_page.coverage["prose_range"] == %{"start" => 24_001, "end" => 30_000}
     assert partial_page.coverage["prose_total_chars"] == total
     assert partial_page.next_offset == 30_000
-    assert partial_page.coverage["coverage_note"] =~ "未读 30001–34357 字符"
-    assert partial_page.coverage["coverage_note"] =~ "不得声称已读全章"
+    assert partial_page.coverage["coverage_note"] =~ "本页供应 24001–30000/34357 字符"
+    assert partial_page.coverage["coverage_note"] =~ "不得仅凭本页声称已读全章"
 
     assert get_in(TestProviderPrompt.scope_content(partial_prompt), [
              "operation",
@@ -187,7 +187,22 @@ defmodule NovelApplication.CP4ContextFixesTest do
     assert final_page.content["summary"] =~ @long_tail_anchor
     assert final_page.coverage["prose_range"] == %{"start" => 30_001, "end" => total}
     assert final_page.coverage["prose_total_chars"] == total
-    assert final_page.coverage["coverage_note"] =~ "已覆盖全章"
+    assert final_page.coverage["coverage_note"] =~ "本页供应 30001–34357/34357 字符"
+    refute final_page.coverage["coverage_note"] =~ "已覆盖全章"
+
+    # Full chapter evidence is the actual contiguous same-source pages, not the last-page label.
+    pages = observation_blocks(final_prompt)
+
+    assert Enum.map(pages, & &1.coverage["prose_range"]) ==
+             for(
+               offset <- 0..5,
+               do: %{"start" => offset * 6000 + 1, "end" => min((offset + 1) * 6000, total)}
+             )
+
+    assert length(Enum.uniq(Enum.map(pages, & &1.content["source_hash"]))) == 1
+    assert length(Enum.uniq(Enum.map(pages, & &1.versions))) == 1
+    assert Enum.all?(pages, &(&1.coverage["chapter_ref"] == chapter_ref))
+    assert Enum.all?(RequestIR.visible_observations(final_prompt), &(&1.status == "ok"))
     assert final_page.next_offset == nil
 
     final_scope = TestProviderPrompt.scope_content(final_prompt)
@@ -210,6 +225,92 @@ defmodule NovelApplication.CP4ContextFixesTest do
 
     assert get_in(hd(budget_message.blocks).content, ["operation", "exploration", "allowed"]) ==
              false
+  end
+
+  test "同章前页在模型读取后变更，末页不能证明新版本全章已经供应" do
+    {work_id, chapter_ref} =
+      seed_chapter_with_prose(long_prose(7000, @first_page_anchor, @long_tail_anchor))
+
+    {:ok, session} = WorkSessionRepo.ensure_active_for_work(work_id)
+    draft = Repo.get_by!(Draft, work_id: work_id)
+    parent = self()
+
+    provider =
+      scripted_judgment_execution(fn prompt ->
+        send(parent, {:prompt_map, prompt})
+
+        case observation_blocks(prompt) do
+          [] ->
+            {:decision,
+             %{
+               "action" => "explore",
+               "explore_request" => %{
+                 "tool" => "chapter_read",
+                 "query" => Jason.encode!(%{chapter_ref: chapter_ref, offset: 0})
+               }
+             }}
+
+          [%{next_offset: offset}] when is_integer(offset) ->
+            # 原模型已取得第一页；在其续页决定与实际读取之间，真实正文发生同长度变更。
+            new_prose =
+              String.replace(
+                draft.content,
+                @first_page_anchor,
+                String.duplicate("改", String.length(@first_page_anchor))
+              )
+
+            assert String.length(new_prose) == String.length(draft.content)
+
+            draft
+            |> Ecto.Changeset.change(content: new_prose, revision: draft.revision + 1)
+            |> Repo.update!()
+
+            {:decision,
+             %{
+               "action" => "explore",
+               "explore_request" => %{
+                 "tool" => "chapter_read",
+                 "query" => Jason.encode!(%{chapter_ref: chapter_ref, offset: offset})
+               }
+             }}
+
+          _ ->
+            {:narrative, "仅核对本次供应的材料，不声称新版本全文已读。"}
+        end
+      end)
+
+    {:ok, spec} =
+      DialoguePlanningService.plan_agent_run(
+        %{
+          text: "核对本章材料，只解释。",
+          workspace_id: work_id,
+          work_id: work_id,
+          session_id: session.id,
+          turn_id: "changed-chapter-page"
+        },
+        NovelPersistence.WorkspaceContext.context_fetcher_with_query(),
+        provider
+      )
+
+    {:ok, run} = AgentRun.new(spec.run_attrs)
+    {_snapshot, _result} = run_until_turn_result(spec, run, 12)
+    prompts = drain_prompt_maps([])
+    assert final = Enum.find(prompts, &(length(observation_blocks(&1)) == 2))
+    [first, last] = observation_blocks(final)
+    assert first.content["source_hash"] != last.content["source_hash"]
+    assert last.coverage["prose_range"] == %{"start" => 6001, "end" => 7000}
+    assert last.next_offset == nil
+    assert last.coverage["coverage_note"] =~ "本页供应 6001–7000/7000 字符"
+    refute last.coverage["coverage_note"] =~ "已覆盖全章"
+    refute last.coverage["coverage_note"] =~ "已读 1–7000"
+    assert Enum.any?(RequestIR.visible_observations(final), &(&1.status == "stale"))
+
+    for target <- ["chat_completions", "anthropic_messages", "responses_api"] do
+      assert {:ok, body} = RequestIR.Projection.project(final, target)
+      wire = Jason.encode!(body)
+      assert wire =~ "本页供应 6001–7000/7000 字符"
+      refute wire =~ "本章正文已读 1–7000/7000 字符"
+    end
   end
 
   @tag :scope_continuation

@@ -430,7 +430,9 @@ defmodule NovelApplication.JudgmentExplorationLoopTest do
     tool_message = Enum.find(second_prompt_map.messages, &(&1.role == "tool"))
     observation = Enum.find(tool_message.blocks, &(&1.type == "observation"))
     assert observation.next_offset == 6000
-    assert observation.coverage["continuation_hint"] =~ "未读 6001–7000 字符"
+    assert observation.coverage["continuation_hint"] =~ "本页之后未供应 6001–7000 字符"
+    assert observation.coverage["continuation_hint"] =~ "本页终点 6000/7000 字符"
+    refute observation.coverage["continuation_hint"] =~ "已读约"
     hint = observation.coverage["continuation_hint"]
     assert hint =~ "chapter_read"
     assert hint =~ "coverage.chapter_ref"

@@ -51,6 +51,16 @@ defmodule NovelApplication.ExplorationServiceTest do
     assert {:ok, miss} = ExplorationService.run(work_id, "prose_search", "剑冢秘藏")
     assert miss.summary =~ "未检索到"
     assert miss.refs == []
+
+    miss_payload = projected_observation(work_id, miss)
+    assert miss_payload["content"]["query"] == "剑冢秘藏"
+    assert miss_payload["content"]["facts"] == %{"hit_count" => 0}
+    assert miss_payload["coverage"]["exhaustive"] == false
+    assert miss_payload["coverage"]["coverage_note"] =~ "未命中不证明对象或情节不存在"
+
+    hit_payload = projected_observation(work_id, observation)
+    assert hit_payload["coverage"]["coverage_note"] =~ "命中片段不是全文"
+    assert hit_payload["content"]["summary"] == observation.summary
   end
 
   test "有界正文搜索/记忆列表当前资格：真实空、未变、新事实和失效版本" do
@@ -388,6 +398,9 @@ defmodule NovelApplication.ExplorationServiceTest do
     assert second_payload["coverage"]["prose_range"] == %{"start" => 6001, "end" => 7000}
     assert second_payload["next_offset"] == nil
     assert second_payload["content"]["summary"] == page2.summary
+    assert first_payload["coverage"]["coverage_note"] =~ "本页供应 1–6000/7000 字符"
+    assert second_payload["coverage"]["coverage_note"] =~ "本页供应 6001–7000/7000 字符"
+    refute second_payload["coverage"]["coverage_note"] =~ "已覆盖全章"
   end
 
   test "chapter_read v2：短章一页返回完整正文，无续读 footer" do

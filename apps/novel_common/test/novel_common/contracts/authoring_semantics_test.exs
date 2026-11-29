@@ -110,7 +110,9 @@ defmodule NovelCommon.AuthoringSemanticsTest do
 
   test "dynamic block only carries real business facts; missing fields stay absent" do
     dynamic = AuthoringSemantics.dynamic_block(task())
-    assert dynamic =~ "本轮作者目标"
+    assert dynamic =~ "本轮任务目标与作者输入"
+    assert dynamic =~ "任务执行说明，不等于作者原话或已核实作品事实"
+    refute dynamic =~ "应用据作者输入与已验证上下文归纳"
     assert dynamic =~ "接着把第一章写出来"
     assert dynamic =~ "chapter:one"
 
@@ -125,7 +127,7 @@ defmodule NovelCommon.AuthoringSemanticsTest do
         })
       )
 
-    refute empty =~ "本轮作者目标"
+    refute empty =~ "本轮任务目标与作者输入"
     refute empty =~ "对象与范围"
   end
 

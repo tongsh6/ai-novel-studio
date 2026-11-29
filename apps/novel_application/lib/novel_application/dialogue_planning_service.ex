@@ -501,47 +501,6 @@ defmodule NovelApplication.DialoguePlanningService do
     end
   end
 
-  # B27 CP4 retest2（task-22）：每轮给出机械覆盖事实（已读字符/总长/未读范围）。
-  # 未覆盖末页时明确「不得声称已读全章」；已覆盖全章时明确「已覆盖全章」。
-  defp coverage_note(explorations) do
-    case List.last(explorations) do
-      %{tool: "chapter_read"} = observation -> coverage_text_for(observation)
-      %{tool: "session_message_read"} = observation -> session_message_coverage(observation)
-      _ -> ""
-    end
-  end
-
-  defp session_message_coverage(%{
-         coverage: %{range: %{start: start, end_exclusive: stop}, total_graphemes: total}
-       }) do
-    completeness =
-      if start == 0 and stop == total,
-        do: "本页覆盖这条消息的完整可见原文。",
-        else: "本页未覆盖全文；未读前后范围见 omissions，不得把本页当作全文。"
-
-    "\n\n（覆盖事实：本页读取会话原文 Unicode grapheme [#{start}, #{stop}) / #{total}；" <>
-      completeness <> "）"
-  end
-
-  defp coverage_text_for(observation) do
-    total = Map.get(observation, :prose_total_chars)
-    read_end = get_in(observation, [:prose_range, :end]) || Map.get(observation, :next_offset)
-    coverage_text(total, read_end)
-  end
-
-  defp coverage_text(total, read_end)
-       when is_integer(total) and is_integer(read_end) and read_end >= total,
-       do: "\n\n（覆盖事实：本章正文已读 1–#{total}/#{total} 字符，已覆盖全章。）"
-
-  defp coverage_text(total, read_end) when is_integer(total) and is_integer(read_end) do
-    "\n\n（覆盖事实：本章正文已读 1–#{read_end}/#{total} 字符；" <>
-      "未读 #{read_end + 1}–#{total} 字符，未覆盖末页——" <>
-      "回答全章结论前必须继续读取，或在结论中明确已覆盖范围与未读缺口，" <>
-      "不得声称已读全章。）"
-  end
-
-  defp coverage_text(_total, _read_end), do: ""
-
   # B27 CP4 M03：给模型显式「已读覆盖/总长/下一页」事实与续读阶段约束（事实段，
   # 不冒充全文；是否继续取证仍由模型判断）。
   defp continue_hint(
@@ -599,9 +558,9 @@ defmodule NovelApplication.DialoguePlanningService do
 
     if is_map(observation) and is_map(continuation) and
          is_integer(Map.get(continuation, :next_offset)) do
-      "\n\n（本章还有未读正文：#{continuation_coverage(continuation)}#{continuation_unread(continuation)}；" <>
-        "下一轮用 chapter_read，按上一页观察的 coverage.chapter_ref 与 next_offset 继续读取；不要换章、跳页或重复读取同一页。" <>
-        "未覆盖末页时不得声称已读全章，需继续读取或以明确缺口收束。）"
+      "\n\n（本页之后仍有正文：#{continuation_coverage(continuation)}#{continuation_unread(continuation)}；" <>
+        "如需续读，使用 chapter_read，按本页观察的 coverage.chapter_ref 与 next_offset 读取下一页；不要跳页或重复同一页。" <>
+        "本页终点不代表此前页面已供应；以真实同源同版本的覆盖为准，证据充分可直接收束。）"
     else
       ""
     end
@@ -609,13 +568,13 @@ defmodule NovelApplication.DialoguePlanningService do
 
   defp continuation_coverage(%{total: total, read_end: read_end})
        when is_integer(total) and is_integer(read_end),
-       do: "已读约 #{read_end}/#{total} 字符"
+       do: "本页终点 #{read_end}/#{total} 字符"
 
-  defp continuation_coverage(_continuation), do: "本章尚未读完"
+  defp continuation_coverage(_continuation), do: "本页范围未确认"
 
   defp continuation_unread(%{total: total, read_end: read_end})
        when is_integer(total) and is_integer(read_end) and read_end < total,
-       do: "；未读 #{read_end + 1}–#{total} 字符"
+       do: "；本页之后未供应 #{read_end + 1}–#{total} 字符"
 
   defp continuation_unread(_continuation), do: ""
 
@@ -1481,7 +1440,6 @@ defmodule NovelApplication.DialoguePlanningService do
 
     request_observation =
       request_observation
-      |> Map.put(:coverage_note, coverage_note(explorations))
       |> Map.put(:continue_hint, continue_hint(explorations, budget_after))
       |> Map.put(:retryable, false)
       |> Map.put(:budget_after, %{exploration: budget_after})

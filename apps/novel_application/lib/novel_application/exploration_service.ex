@@ -1160,14 +1160,7 @@ defmodule NovelApplication.ExplorationService do
         Map.get(@observation_statuses, to_string(observation_field(observation, :outcome)), "ok"),
       source_refs: observation_field(observation, :refs) || [],
       versions: observation_field(observation, :versions) || %{},
-      coverage:
-        observation
-        |> Map.take([:prose_range, :prose_byte_range, :prose_total_chars, :chapter_ref])
-        |> Map.merge(observation_field(observation, :coverage) || %{})
-        |> Map.merge(%{
-          coverage_note: observation_field(observation, :coverage_note),
-          continuation_hint: observation_field(observation, :continue_hint)
-        }),
+      coverage: request_coverage(observation),
       omissions: observation_field(observation, :omissions) || [],
       next_offset: observation_field(observation, :next_offset),
       retryable: observation_field(observation, :retryable),
@@ -1184,6 +1177,82 @@ defmodule NovelApplication.ExplorationService do
         |> put_present(:target_segments, observation_field(observation, :target_segments))
     }
   end
+
+  # Coverage of this actual page, not of a sequence inferred from its final offset.
+  # Keep the annotation with the shared observation projection, including planned reads.
+  defp request_coverage(observation) do
+    coverage =
+      observation
+      |> Map.take([:prose_range, :prose_byte_range, :prose_total_chars, :chapter_ref])
+      |> Map.merge(observation_field(observation, :coverage) || %{})
+
+    Map.merge(coverage, %{
+      coverage_note:
+        observation_coverage_note(
+          observation_field(observation, :tool),
+          NovelCommon.RequestIR.json_value(coverage),
+          observation_field(observation, :coverage_note)
+        ),
+      continuation_hint: observation_field(observation, :continue_hint)
+    })
+  end
+
+  defp observation_coverage_note(
+         "chapter_read",
+         %{"prose_range" => %{"start" => first, "end" => last}, "prose_total_chars" => total},
+         _note
+       )
+       when is_integer(first) and is_integer(last) and is_integer(total) and
+              first >= 1 and last >= first and last <= total do
+    boundary =
+      if first == 1 and last == total,
+        do: "本页覆盖该版本的全章正文，不代表计划或其它材料完整。",
+        else: "本页不覆盖全章；须按实际可见同源同版本的各页核定，不得仅凭本页声称已读全章。"
+
+    "覆盖事实：本页供应 #{first}–#{last}/#{total} 字符；" <> boundary
+  end
+
+  defp observation_coverage_note(
+         "session_message_read",
+         %{"range" => %{"start" => first, "end_exclusive" => last}, "total_graphemes" => total},
+         _note
+       )
+       when is_integer(first) and is_integer(last) and is_integer(total) and
+              first >= 0 and last >= first and last <= total do
+    boundary =
+      if first == 0 and last == total,
+        do: "本页覆盖这条消息的完整可见原文。",
+        else: "本页未覆盖全文；其它范围以实际同源同版本供应页为准。"
+
+    "覆盖事实：本页读取会话原文 Unicode grapheme [#{first}, #{last}) / #{total}；" <>
+      boundary
+  end
+
+  defp observation_coverage_note(tool, _coverage, _note)
+       when tool in ["chapter_read", "session_message_read"],
+       do: nil
+
+  defp observation_coverage_note(
+         "prose_search",
+         %{"kind" => "search", "exhaustive" => false},
+         _note
+       ),
+       do: "本次只证明该查询在已采纳正文索引中的返回结果；未命中不证明对象或情节不存在，命中片段不是全文。"
+
+  defp observation_coverage_note(
+         "memory_recall",
+         %{"kind" => "recall", "exhaustive" => false},
+         _note
+       ),
+       do: "本次只供应该查询的有界召回结果；未召回不证明相关记忆或约束不存在。"
+
+  defp observation_coverage_note("archive_read", %{"kind" => "directory"}, _note),
+    do: "本次只供应目录所列对象、字段与范围，不代表对象详情、正文或其它档案面已读。"
+
+  defp observation_coverage_note("archive_read", %{"kind" => "facet"}, _note),
+    do: "本次只供应所列档案面及其范围；未返回条目不证明其它资料或约束不存在。"
+
+  defp observation_coverage_note(_tool, _coverage, note), do: note
 
   defp put_present(map, _key, nil), do: map
   defp put_present(map, key, value), do: Map.put(map, key, value)

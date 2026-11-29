@@ -115,6 +115,8 @@ defmodule NovelAgent.CreativeProvider.RealTaskPromptTest do
       assert prompt =~ "完成声明必须对应作者实际要求与已交付内容"
       assert prompt =~ "节选中未提及不证明原文不存在"
       assert prompt =~ "不能将未知改记为未交付"
+      assert prompt =~ "检索未命中或字段为空不证明更广范围不存在"
+      assert prompt =~ "事实主张不因应用转交而成为已读证明或作品事实"
       assert scope["authoring_task"]["semantic_version"] == "b27-semantics-v7"
       assert TestProviderPrompt.author_text(ir) == task.author_words
 
