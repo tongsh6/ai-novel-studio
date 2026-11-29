@@ -12,6 +12,7 @@ import { readConfig } from "./authoring_capture_evidence.mjs";
 import { liveRefsCheck } from "./authoring_live_refs.mjs";
 import { readBatchAuthoringHistory, readRunRefFacts } from "./authoring_history_evidence.mjs";
 import { recordResponseToolCalls, wireTerminal } from "./live_run_wait.mjs";
+import { isB27TargetedCase, checkB27TargetedState, checkB27TargetedOutcome } from "../quality/b27_cp4_targeted_cases.mjs";
 import { sessionShowCapture } from "./native_http_evidence.mjs";
 
 export const BEHAVIOR_VERDICT_SCHEMA = "author-behavior-live-verdict/v1";
@@ -98,7 +99,7 @@ export function observedActionsFromCalls(toolCalls) {
 }
 
 // B1：effect 只从产品真实事实（应用侧候选 payload 的 adoption_effect.mode / scope echo）读取。
-export function effectsFromTurnResults(turnResults) {
+export function effectsFromTurnResults(turnResults, beforePendingIds = new Set()) {
   const effects = new Set();
   for (const turn of list(turnResults)) {
     const candidates = [
@@ -115,7 +116,8 @@ export function effectsFromTurnResults(turnResults) {
           "",
       );
       if (mode === "") {
-        effects.add("unknown");
+        effects.add(typeof payload.revision_of === "string" && beforePendingIds.has(payload.revision_of)
+          ? "revise_pending" : "unknown");
       } else {
         effects.add(EFFECT_MODE_MAP[mode] ?? "unknown");
       }
@@ -337,7 +339,7 @@ export function evaluateBehavior({ caseRecord, evidence = {} } = {}) {
   const observedEffects = effectsFromTurnResults(turns.map((turn) => ({
     ...turn, adoption_state: { ...turn.adoption_state,
       pending: list(turn.adoption_state?.pending).filter((artifact) => !beforeIds.has(artifactId(artifact))) },
-  })));
+  })), beforeIds);
   const dbFacts = isObject(evidence.dbFacts) ? evidence.dbFacts : {};
   const newIds = beforeIdentity && afterIdentity ? [...afterIdentity].filter((id) => !beforeIdentity.has(id)) : null;
   const newPendingCount = newIds?.length ?? null;
@@ -543,9 +545,11 @@ export function verifyBehaviorBatch(dir) {
     if (nextSent) assert(after.session_capture_window.completed_at <= nextSent.at,
       `step ${index} 后态采集跨越下一作者输入`);
     checkpointContinuity(previous ?? start, before, `step-${index} 前态`);
-    const stateChecks = index === 0 ? stateFactsCheck({
-      dbFacts: before.state_facts, stateSeed: caseRecord.state.seed, stateDimensions: caseRecord.state.dimensions,
-    }) : { ok: true, skipped: true, reason: "initial_seed_checked_at_step_0",
+    const targeted = isB27TargetedCase(caseRecord.case_id);
+    const stateChecks = index === 0 ? (targeted
+      ? checkB27TargetedState(caseRecord, before.state_facts, before.session_capture.body)
+      : stateFactsCheck({ dbFacts: before.state_facts, stateSeed: caseRecord.state.seed,
+        stateDimensions: caseRecord.state.dimensions })) : { ok: true, skipped: true, reason: "initial_seed_checked_at_step_0",
       mismatches: [], facts: before.state_facts };
     const calls = reconcileNativeCalls(dir, config, history, evidence.llmRecords);
     assert(calls, "behavior 需要真实逐调用对账");
@@ -578,6 +582,15 @@ export function verifyBehaviorBatch(dir) {
       appLog: evidence.appRecords.filter((record) => record.run_id === history.record.id ||
         record.turn_id === sentBody.turn_id),
     } });
+    if (targeted) {
+      const outcome = checkB27TargetedOutcome(caseRecord, before.session_capture.body,
+        after.session_capture.body, verdict.observed, stateChecks.facts);
+      verdict.targeted_mechanical = outcome;
+      if (!outcome.ok) {
+        verdict.mechanism_pass = false;
+        verdict.violations.push(...outcome.errors.map((code) => ({ code, oracle: "B27-targeted" })));
+      }
+    }
     steps.push({ case_id: caseRecord.case_id, sequence: caseRecord.sequence ?? index,
       turn: logged.turn, calls: { checks: calls.checks, measured: calls.measured },
       state_checks: stateChecks, protocol, verdict });

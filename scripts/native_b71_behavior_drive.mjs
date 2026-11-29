@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { NativeScenarioHarness, ROOT, ensureWorkSelected, frameBody, runEvidenceMode } from "./lib/native_ui/scenario_driver.mjs";
-import { all, frameOf, frameEvent, logs, withDb } from "./lib/native_ui/scenario_evidence.mjs";
+import { all, frameOf, frameEvent, logs, withDb, read } from "./lib/native_ui/scenario_evidence.mjs";
+import { isB27TargetedCase, checkB27TargetedState } from "./lib/quality/b27_cp4_targeted_cases.mjs";
 import { readConfig } from "./lib/native_ui/authoring_capture_evidence.mjs";
 import { summarizeModelBehavior, wireTerminal } from "./lib/native_ui/live_run_wait.mjs";
 import { publishedAuthorQuestion } from "./lib/native_ui/authoring_live_evidence.mjs";
@@ -202,7 +203,15 @@ async function run(dir) {
       provider_runs: withDb(dir, (db) => Number(all(db, "SELECT COUNT(*) AS c FROM provider_runs")[0].c)),
     });
     await driveBehavior(harness, config, {
-      capture: (name) => runEvidenceMode(evidence, "capture", dir, [name]),
+      capture: (name) => {
+        runEvidenceMode(evidence, "capture", dir, [name]);
+        const step = config.steps[0];
+        if (isB27TargetedCase(step.case_id) && ["start", "step-0-before"].includes(name)) {
+          const checkpoint = read(dir, `b71-${name}.json`);
+          const initial = checkB27TargetedState(step, checkpoint.state_facts, checkpoint.session_capture.body);
+          assert(initial.ok, `B27 initial fixture invalid before author send: ${initial.mismatches.join(",")}`);
+        }
+      },
       readRunRow: ({ turnId, runId }) => withDb(dir, (db) => all(db,
         "SELECT id, status, parent_turn_ref, run_mode, workspace_id, work_id, session_id, goal_version " +
         "FROM agent_runs WHERE id = ? AND parent_turn_ref = ?", [runId, turnId])[0] ?? null),

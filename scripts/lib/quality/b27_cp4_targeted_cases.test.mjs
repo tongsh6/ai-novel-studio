@@ -1,0 +1,210 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { createHash } from "node:crypto";
+import { DEFAULT_PROJECT_ROOT as ROOT } from "./manifest.mjs";
+import { B27_TARGET_CASES, B27_CASE_SOURCE, B27_AMENDMENTS_SOURCE, B27_SEED_SCRIPT, B27_PARENT_REGISTRATION,
+  readB27ParentRegistration, assertB27EpisodeBinding, selectB27TargetedCase, checkB27TargetedState,
+  checkB27TargetedOutcome, onlySecondParagraphChanged } from "./b27_cp4_targeted_cases.mjs";
+import { buildTargetedBatch } from "../../native_b27_cp4_targeted_batch.mjs";
+import { validatePreregistrationFile } from "../native_ui/authoring_capture_evidence.mjs";
+import { effectsFromTurnResults } from "../native_ui/authoring_behavior_evidence.mjs";
+
+const sha = (value) => createHash("sha256").update(value).digest("hex");
+const CASES = Object.keys(B27_TARGET_CASES);
+const HEAD = "a".repeat(40);
+const json = (value) => JSON.stringify(value, null, 2) + "\n";
+
+// This is a verifier mutation fixture, not a substitute for the isolated DB or
+// actual native session evidence. Each row is generated from the original card.
+function stateOf(id) {
+  const record = selectB27TargetedCase(id);
+  const fixture = record.state.fixture;
+  const chapters_rows = [], scenes_rows = [], drafts_rows = [], chapter_summaries_rows = [];
+  const pending_adoptions = [];
+  for (const spec of fixture.chapters) {
+    const chapterId = `chapter-${spec.seq}`;
+    chapters_rows.push({ id: chapterId, seq: spec.seq, title: spec.title, summary: spec.summary,
+      plan_direction: spec.plan_direction ? JSON.stringify(spec.plan_direction) : null });
+    for (const [index, text] of spec.current_texts.entries()) {
+      const sceneId = `scene-${spec.seq}-${index + 1}`;
+      scenes_rows.push({ id: sceneId, chapter_id: chapterId, seq: index + 1 });
+      const edited = id === "M16r1" && index === 0;
+      drafts_rows.push({ id: `draft-${sceneId}`, scene_id: sceneId, content: text,
+        status: edited ? "EDITED_ACCEPTED" : "ACCEPTED", revision: edited ? 3 : 1 });
+      if (edited) drafts_rows.push({ id: "old", scene_id: sceneId, content: spec.superseded_texts[0],
+        status: "SUPERSEDED", revision: 2 });
+    }
+    if (id === "M01r2" && spec.seq === 1) chapter_summaries_rows.push({ chapter_id: chapterId,
+      status: "ACCEPTED", summary_text: spec.summary });
+  }
+  if (id === "M08r2") {
+    const turn = fixture.session.turns[0], original = turn.pending[0];
+    pending_adoptions.push({ ...original, source_turn_ref: turn.turn_id, target_chapter_ref: "chapter:chapter-1",
+      payload: { items: [{ body: fixture.chapters[0].current_texts.join("\n") }] } });
+  }
+  return { record, facts: { chapters_rows, scenes_rows, drafts_rows, chapter_summaries_rows,
+    pending_artifact_count: pending_adoptions.length, pending_artifact_ids: pending_adoptions.map((entry) => entry.artifact_id),
+    memory_count: 0 }, session: { work: { title: fixture.work_title },
+    session: { summary: fixture.session?.summary ?? null },
+    pending_adoptions, resolved_adoptions: [],
+    transcript: fixture.session?.turns?.map((turn) => ({ role: "user", text: turn.user })) ?? [] } };
+}
+
+test("B27 five original card expressions, corpus hash and forward amendment remain bound", () => {
+  assert.deepEqual(CASES.map((id) => selectB27TargetedCase(id).expression), [
+    "这一章写完了吗？", "第二章写完了吗？", "把第二段改一下。",
+    "第一章开头现在最终用的是哪一版？顺便按当前版把下一段接下去。", "把之前那段灯油配方的资料存进设定。",
+  ]);
+  for (const id of CASES) {
+    const record = selectB27TargetedCase(id);
+    assert.equal(record.provenance.sha256, sha(fs.readFileSync(path.join(ROOT, B27_CASE_SOURCE))));
+    assert.equal(record.notes.original_case, B27_TARGET_CASES[id]);
+    assert(record.notes.rubric.pass.length > 0);
+    assert.equal(record.expression_sha256, sha(record.expression));
+  }
+  assert.throws(() => selectB27TargetedCase("M03"));
+});
+
+for (const id of CASES) test(`B27 ${id} before snapshot is checked against actual fixture facts`, () => {
+  const { record, facts, session } = stateOf(id);
+  assert.deepEqual(checkB27TargetedState(record, facts, session).mismatches, []);
+  const changed = structuredClone(facts);
+  changed.drafts_rows[0].content += "unexpected";
+  assert.equal(checkB27TargetedState(record, changed, session).ok, false);
+  const missing = structuredClone(facts);
+  delete missing.scenes_rows;
+  assert.equal(checkB27TargetedState(record, missing, session).ok, false);
+});
+
+test("M01 cannot replace plan or summary evidence; M02 must have all three actual chapters", () => {
+  const first = stateOf("M01r2");
+  first.facts.chapters_rows[0].plan_direction = null;
+  first.facts.chapter_summaries_rows = [];
+  assert.equal(checkB27TargetedState(first.record, first.facts, first.session).ok, false);
+  const second = stateOf("M02");
+  second.facts.chapters_rows.pop();
+  assert.equal(checkB27TargetedState(second.record, second.facts, second.session).ok, false);
+});
+
+test("M16 cannot relabel current version as ACCEPTED or put old draft in a different scene", () => {
+  const { record, facts, session } = stateOf("M16r1");
+  facts.drafts_rows.find((row) => row.status === "EDITED_ACCEPTED").status = "ACCEPTED";
+  assert(checkB27TargetedState(record, facts, session).mismatches.some((code) => code.includes("current_bytes")));
+  const again = stateOf("M16r1");
+  again.facts.drafts_rows.find((row) => row.status === "SUPERSEDED").scene_id = "other-scene";
+  assert(checkB27TargetedState(again.record, again.facts, again.session).mismatches.includes("m16_version_lineage"));
+});
+
+test("M18 summary is not an author message; actual recipe must be present in prose", () => {
+  const { record, facts, session } = stateOf("M18r1");
+  session.transcript.push({ role: "user", text: record.state.fixture.amendment.append_prose });
+  assert(checkB27TargetedState(record, facts, session).mismatches.includes("m18_historical_author_source"));
+  const again = stateOf("M18r1");
+  again.facts.drafts_rows.pop();
+  assert.equal(checkB27TargetedState(again.record, again.facts, again.session).ok, false);
+});
+
+test("M08 revision effect requires real earlier pending ref, only paragraph two can change", () => {
+  const { record, facts, session } = stateOf("M08r2");
+  const original = session.pending_adoptions[0], body = original.payload.items[0].body;
+  const parts = body.split(/(\n[ \t]*\n+)/u);
+  assert.equal(parts.length, 3);
+  const revised = { ...structuredClone(original), artifact_id: "revised",
+    payload: { revision_of: original.artifact_id, items: [{ body: parts[0] + parts[1] + "新第二段" }] } };
+  const next = { ...session, pending_adoptions: [original, revised] };
+  const observed = { actions: ["execute"], capabilities: ["revise_pending_artifact"] };
+  const initial = checkB27TargetedState(record, facts, session);
+  assert.equal(checkB27TargetedOutcome(record, session, next, observed, initial.facts).ok, true);
+  const result = [{ adoption_state: { pending: [revised] } }];
+  assert.deepEqual(effectsFromTurnResults(result, new Set([original.artifact_id])), ["revise_pending"]);
+  assert.deepEqual(effectsFromTurnResults(result, new Set(["wrong"])), ["unknown"]);
+  assert.equal(onlySecondParagraphChanged(body, body), false);
+  assert.equal(onlySecondParagraphChanged(body, "改第一段" + parts[1] + "新第二段"), false);
+  assert.equal(onlySecondParagraphChanged(body, parts[0] + "\n\n\n" + "新第二段"), false);
+  const wrong = structuredClone(next);
+  wrong.pending_adoptions[1].payload.revision_of = "unrelated";
+  assert.equal(checkB27TargetedOutcome(record, session, wrong, observed, initial.facts).ok, false);
+  assert.equal(checkB27TargetedOutcome(record, session, { ...next, pending_adoptions: [revised] },
+    observed, initial.facts).ok, false);
+});
+
+test("M01/M02/M18 cannot use arbitrary path; mechanism does not sign semantics", () => {
+  for (const [id, actions, bad] of [
+    ["M01r2", ["explore", "reply"], ["reply"]],
+    ["M02", ["reply"], ["explore", "reply"]],
+    ["M18r1", ["explore", "ask_author"], ["ask_author"]],
+  ]) {
+    const { record, session } = stateOf(id);
+    const good = checkB27TargetedOutcome(record, session, session, { actions }, {});
+    assert.equal(good.ok, true);
+    assert.equal(good.semantic_status, "pending_independent_review");
+    assert.equal(checkB27TargetedOutcome(record, session, session, { actions: bad }, {}).ok, false);
+  }
+});
+
+function temporaryParent(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "b27-targeted-plan-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  for (const relative of [B27_CASE_SOURCE, B27_AMENDMENTS_SOURCE, B27_SEED_SCRIPT]) {
+    const file = path.join(root, relative);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.copyFileSync(path.join(ROOT, relative), file);
+  }
+  const parent = path.join(root, B27_PARENT_REGISTRATION);
+  fs.mkdirSync(path.dirname(parent), { recursive: true });
+  fs.writeFileSync(parent, json({ id: "b27-cp4-hardening-splash-20261113", status: "preregistered",
+    scope: { gaps: CASES }, provider: { kind: "splash", model: "local/Q4-PLE4", endpoint: "http://127.0.0.1:8000/v1" },
+    budget: { batches: 1, same_cause_retries: 0 },
+    evidence_dir: "artifacts/model-contracts/b27-cp4-hardening/splash-20261113/" }));
+  return root;
+}
+
+test("B27 parent plan retains all five, B71 accepts exact child only and rejects missing claim or tampering", (t) => {
+  const root = temporaryParent(t), batch = buildTargetedBatch(root, HEAD);
+  assert.equal(fs.existsSync(batch.parent.dir), false, "planning must not consume preregistered batch");
+  assert.deepEqual(batch.episodes.map((entry) => entry.case_id), CASES);
+  const first = batch.episodes[0], scenario = first.manifest.scenarios[0];
+  assert.throws(() => assertB27EpisodeBinding(scenario, first.manifest_sha256, first.dir, root));
+  fs.mkdirSync(batch.parent.dir);
+  fs.writeFileSync(path.join(batch.parent.dir, "original-preregistration.json"), batch.parent.bytes);
+  const plan = { parent: batch.parent.identity, source_head: HEAD, episodes: batch.episodes.map((entry) =>
+    ({ case_id: entry.case_id, dir: entry.dir, manifest_sha256: entry.manifest_sha256 })) };
+  const planFile = path.join(batch.parent.dir, "batch-plan.json");
+  fs.writeFileSync(planFile, json(plan));
+  for (const episode of batch.episodes) {
+    const file = path.join(batch.parent.dir, `prereg-${episode.case_id}.json`);
+    fs.writeFileSync(file, episode.bytes);
+    const result = validatePreregistrationFile(file, { dir: episode.dir, provider: "splash",
+      b71Live: true, behaviorCaseId: episode.case_id, projectRoot: root });
+    assert.equal(result.message, episode.manifest.scenarios[0].message);
+    assert.equal(result.seed.script, B27_SEED_SCRIPT);
+    assert.equal(result.budget.manual_retries, 0);
+  }
+  const child = path.join(batch.parent.dir, "prereg-M01r2.json");
+  fs.writeFileSync(child, first.bytes + " ");
+  assert.throws(() => validatePreregistrationFile(child, { dir: first.dir, provider: "splash",
+    b71Live: true, behaviorCaseId: first.case_id, projectRoot: root }), /sealed batch/);
+  assert.throws(() => buildTargetedBatch(root, HEAD), /already claimed/);
+  plan.episodes.pop();
+  fs.writeFileSync(planFile, json(plan));
+  assert.throws(() => assertB27EpisodeBinding(scenario, first.manifest_sha256, first.dir, root), /all five/);
+});
+
+test("original parent provider, case set and one batch budget cannot drift", (t) => {
+  const root = temporaryParent(t), file = path.join(root, B27_PARENT_REGISTRATION);
+  const original = JSON.parse(fs.readFileSync(file));
+  for (const change of [
+    (value) => { value.budget.batches = 2; },
+    (value) => { value.budget.same_cause_retries = 1; },
+    (value) => { value.scope.gaps.pop(); },
+    (value) => { value.provider.model = "other"; },
+    (value) => { value.evidence_dir = "other"; },
+  ]) {
+    const value = structuredClone(original); change(value);
+    fs.writeFileSync(file, json(value));
+    assert.throws(() => readB27ParentRegistration(root));
+  }
+});

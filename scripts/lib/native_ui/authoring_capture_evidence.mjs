@@ -32,6 +32,7 @@ import {
   PENDING_REVISION_MESSAGE,
   pendingSourceMessage,
 } from "./authoring_pending_evidence.mjs";
+import { B27_TARGET_CASES, B27_SEED_SCRIPT, isB27TargetedCase, selectB27TargetedCase, assertB27EpisodeBinding, readB27ParentRegistration } from "../quality/b27_cp4_targeted_cases.mjs";
 import {
   loadLiveCaseCorpus,
   selectLiveCaseSteps,
@@ -154,6 +155,10 @@ const BEHAVIOR_SCENARIO_BASE = Object.freeze({
 });
 // 作者可见场景唯一登记点；行为原话/预期仍只从 corpus 读取，此处仅登记入口与预算。
 const AUTHOR_VISIBLE_SCENARIOS = Object.freeze({
+  ...Object.fromEntries(Object.keys(B27_TARGET_CASES).map((case_id) => [case_id, {
+    ...BEHAVIOR_SCENARIO_BASE, case_id, seed_script: B27_SEED_SCRIPT,
+  }])),
+
   "J-R08-SOURCE-HISTORY": {
     ...BEHAVIOR_SCENARIO_BASE, case_id: "C-F3-R08-HISTORY-SOURCE",
     budget: Object.freeze({ ...OWNED_SCENARIO_BUDGET, author_sends: 12, scenario_seconds: 1800 }),
@@ -235,6 +240,11 @@ export function authorVisibleScenarioSpec(scenarioId) {
   return spec.seed_script ? { ...spec, budget: spec.budget ?? OWNED_SCENARIO_BUDGET } : spec;
 }
 
+function registeredBehaviorSteps(caseId, projectRoot = ROOT) {
+  return isB27TargetedCase(caseId) ? [selectB27TargetedCase(caseId, projectRoot)]
+    : selectLiveCaseSteps(loadLiveCaseCorpus(), caseId, { allowExplore: true });
+}
+
 export const authorVisibleScenario = (scenarioId) => authorVisibleScenarioSpec(scenarioId)?.mode ?? null;
 // B82 作者可见新运行的冻结目标：只校验真实可见作品名/章名/阅读原文为非空字符串。
 // 旧预注册缺该字段仍可做通用哈希诊断；只有 prepare 会以 requireAuthorVisibleTarget
@@ -283,7 +293,8 @@ export function validatePreregistrationFile(
   file,
   { dir, provider = "strata",
     model = provider === "splash" ? getRuntimeProfile(COMPACTION_RUNTIME_PROFILE_ID).model : DEFAULT_STRATA_MODEL,
-    requireAuthorVisibleTarget = false, scenarioId = null, b71Live = false, behaviorCaseId = null } = {},
+    requireAuthorVisibleTarget = false, scenarioId = null, b71Live = false, behaviorCaseId = null,
+    projectRoot = ROOT } = {},
 ) {
   assert(typeof dir === "string" && dir !== "", "预注册校验缺少批次目录");
   assert(["strata", "splash"].includes(provider), `预注册未知 provider: ${provider}`);
@@ -376,7 +387,7 @@ export function validatePreregistrationFile(
     assert.equal(behaviorCaseId, spec.case_id, "behavior 启动 case 与冻结场景不符");
   }
   const steps = behavior
-    ? selectLiveCaseSteps(loadLiveCaseCorpus(), spec.case_id, { allowExplore: true })
+    ? registeredBehaviorSteps(spec.case_id, projectRoot)
     : null;
   const pending = spec?.mode === "pending";
   const owned = pending || behavior || spec?.goal || spec?.mission_kind ||
@@ -394,6 +405,7 @@ export function validatePreregistrationFile(
       assert.deepEqual(scenario.steps, steps, "behavior steps 原文、expected、state、sequence 与冻结 corpus 不符");
       assert.equal(scenario.author_visible_target, undefined, "behavior 目标只由同次 seed 绑定");
       assert.equal(steps.length, spec.budget.author_sends, "behavior steps 与冻结发送预算不符");
+      if (isB27TargetedCase(spec.case_id)) assertB27EpisodeBinding(scenario, sha256(text), dir, projectRoot);
     } else if (pending) {
       assert(/^[a-f0-9]{16}$/.test(scenario.nonce ?? ""), "pending nonce 必须在启动前冻结为 16 位 hex");
       assert.equal(scenario.message, pendingSourceMessage(scenario.nonce), "pending 作者原文与冻结 nonce 不符");
@@ -406,7 +418,7 @@ export function validatePreregistrationFile(
       assert.deepEqual(scenario.author_visible_target, spec.target, "冻结目标不得补造字段");
     }
     assert.equal(scenario.seed?.script, spec.seed_script, "seed 路径与冻结场景不符");
-    assert.equal(scenario.seed?.sha256, shaFile(path.join(ROOT, spec.seed_script)), "seed 字节与冻结 SHA 不符");
+    assert.equal(scenario.seed?.sha256, shaFile(path.join(projectRoot, spec.seed_script)), "seed 字节与冻结 SHA 不符");
     assert.deepEqual(value.budget, spec.budget, `budget 必须绑定 ${spec.budget.author_sends} send/0 retry/${spec.budget.scenario_seconds}秒 owned 执行`);
   }
   const runWait = value.run_wait_policy;
@@ -507,7 +519,7 @@ export function readConfig(dir) {
     if (sealed.journey === "pending") assert.equal(record.scenario_id, "b87-r08-pending", "pending 冻结场景不符");
   }
   if (sealed.journey === "behavior") {
-    const steps = selectLiveCaseSteps(loadLiveCaseCorpus(), sealed.behavior?.case_id, { allowExplore: true });
+    const steps = registeredBehaviorSteps(sealed.behavior?.case_id);
     assert.deepEqual(sealed.steps, steps, "behavior steps 与冻结 corpus 不一致");
     assert.equal(sealed.message, steps[0].expression, "behavior 作者输入与冻结 case 不一致");
     assert(sealed.target?.work_id && sealed.target?.session_id, "behavior 缺少同一初态 work/session");
@@ -665,6 +677,11 @@ export function prepare(dir) {
     ? splashRuntime(dir, preregistration?.runtime_profile ?? COMPACTION_RUNTIME_PROFILE_ID)
     : null;
   if (preregistration?.slice_id) assert.equal(ready.slice_id, preregistration.slice_id, "启动 slice 与冻结场景不符");
+  if (behavior && isB27TargetedCase(ready.behavior_case_id)) {
+    const endpoint = readB27ParentRegistration(ROOT).value.provider.endpoint;
+    const base = (value) => value.replace(/\/+$/u, "").replace(/\/v1$/u, "");
+    assert.equal(base(runtime.observed.provider.endpoint), base(endpoint), "B27 actual runtime endpoint differs from parent");
+  }
   if (mission && ready.provider === "slice_verify") {
     assert.equal(process.env.SLICE_VERIFY_MISSION_CORRECTION, "reject_then_valid",
       "确定性使命原生验收须显式设置 SLICE_VERIFY_MISSION_CORRECTION=reject_then_valid");
@@ -786,7 +803,7 @@ function writeWhyCheckpoint(dir, checkpoint) {
   });
 }
 
-function behaviorStateFacts(dir, target, sessionCapture, sessionCaptureWindow) {
+function behaviorStateFacts(dir, target, sessionCapture, sessionCaptureWindow, targeted = false) {
   assert(target?.work_id && target?.session_id, "behavior state_facts 缺少真实 work/session");
   const observed = sessionShowCapture([sessionCapture], {
     workId: target.work_id, sessionId: target.session_id,
@@ -802,6 +819,10 @@ function behaviorStateFacts(dir, target, sessionCapture, sessionCaptureWindow) {
     return {
       chapters_rows: all(db, "SELECT * FROM chapters WHERE work_id = ? ORDER BY seq, id", [target.work_id]),
       drafts_rows: all(db, "SELECT * FROM drafts WHERE work_id = ? ORDER BY id", [target.work_id]),
+      ...(targeted ? {
+        scenes_rows: all(db, "SELECT * FROM scenes WHERE work_id = ? ORDER BY id", [target.work_id]),
+        chapter_summaries_rows: all(db, "SELECT * FROM chapter_summaries WHERE work_id = ? ORDER BY id", [target.work_id]),
+      } : {}),
       memory_count: memoryCount,
       pending_artifact_count: observed.pending_artifact_ids.length,
       pending_artifact_ids: observed.pending_artifact_ids,
@@ -811,7 +832,7 @@ function behaviorStateFacts(dir, target, sessionCapture, sessionCaptureWindow) {
 
 function writeRunCheckpoint(dir, checkpoint, canon,
   { includeChapterFacts = true, includeWorkFacts = false, includeMaintenance = false, stateTarget = null,
-    sessionCapture = null, sessionCaptureWindow = null } = {}) {
+    sessionCapture = null, sessionCaptureWindow = null, targeted = false } = {}) {
   const captured = canon ? planningSnapshotData(dir,
     { includeChapterFacts, includeWorkFacts, includeMaintenance }) : {};
   write(dir, `b71-${checkpoint}.json`, {
@@ -819,7 +840,7 @@ function writeRunCheckpoint(dir, checkpoint, canon,
     db_production_counts: captured.db_production_counts ?? productionTableCounts(dir),
     ...captured,
     ...(stateTarget ? {
-      state_facts: behaviorStateFacts(dir, stateTarget, sessionCapture, sessionCaptureWindow),
+      state_facts: behaviorStateFacts(dir, stateTarget, sessionCapture, sessionCaptureWindow, targeted),
       session_capture: sessionCapture, session_capture_window: sessionCaptureWindow,
     } : {}),
   });
@@ -881,6 +902,7 @@ export function capture(dir, checkpoint, { sessionCapture = null, sessionCapture
     includeWorkFacts: mission,
     includeMaintenance: mission,
     stateTarget: behavior ? config.target : null,
+    targeted: behavior && isB27TargetedCase(config.behavior?.case_id),
     sessionCapture, sessionCaptureWindow,
   });
 }

@@ -461,8 +461,16 @@ if [[ "$BEHAVIOR" == "1" ]]; then
     echo "behavior 初态与冻结 case 不一致" >&2
     exit 64
   fi
-  export B70_AUTHOR_BEHAVIOR_STATE="$BEHAVIOR_STATE"
-  export TAURI_NATIVE_SEED_SCRIPT="scripts/seed_author_behavior_states.exs"
+  if [[ "$OWNED_SEED" == "scripts/seed_b27_cp4_targeted.exs" ]]; then
+    if [[ -n "${B27_TARGET_CASE:-}" && "$B27_TARGET_CASE" != "$BEHAVIOR_STATE" ]]; then
+      echo "B27 case 与冻结初态不一致" >&2
+      exit 64
+    fi
+    export B27_TARGET_CASE="$BEHAVIOR_STATE"
+  else
+    export B70_AUTHOR_BEHAVIOR_STATE="$BEHAVIOR_STATE"
+  fi
+  export TAURI_NATIVE_SEED_SCRIPT="$OWNED_SEED"
 fi
 bash "$ROOT/scripts/tauri_slice_verify.sh" "$SLICE" >"$RUNNER_LOG" 2>&1 &
 RUNNER=$!

@@ -18,7 +18,12 @@ defmodule B27TargetedNativeSeed do
   # Explicit forward fixture amendment: M18's card requires a readable recipe,
   # but ch01_open/ch01_mid contain only origin and supply clues. Do not change the
   # frozen corpus, invent a historical author message, or retroactively amend evidence.
-  @m18_recipe "沈砚翻到灯油配方一页：三份井底黑泉兑一份松脂，静置后过滤。"
+  @amendments_path "quality/acceptance/fixtures/b27-semantic-cases/targeted-native-amendments.json"
+  @external_resource @amendments_path
+  @m18_recipe @amendments_path
+              |> File.read!()
+              |> Jason.decode!()
+              |> get_in(["M18r1", "append_prose"])
 
   def run! do
     :ok = :io.setopts(:standard_io, encoding: :unicode)
@@ -34,6 +39,10 @@ defmodule B27TargetedNativeSeed do
       end)
 
     IO.puts("[b27-cp4-targeted-seed] " <> Jason.encode!(evidence))
+
+    IO.puts(
+      "[b27-cp4-targeted-identity] work_id=#{evidence.work_id} session_id=#{evidence.session_id}"
+    )
   end
 
   defp check_isolation! do
