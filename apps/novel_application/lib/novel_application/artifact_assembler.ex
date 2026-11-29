@@ -25,7 +25,14 @@ defmodule NovelApplication.ArtifactAssembler do
       when is_map(output) do
     with {:ok, artifact_type} <-
            ToolOutputContract.normalize_artifact_type(output[:artifact_type]),
-         {:ok, items} <- ToolOutputContract.validate_creative_items(output[:items]) do
+         :ok <-
+           ToolOutputContract.validate_evolution_shape(
+             artifact_type,
+             output[:items],
+             Map.get(output, :companion_artifacts, [])
+           ),
+         {:ok, items} <- ToolOutputContract.validate_creative_items(output[:items]),
+         :ok <- ToolOutputContract.validate_unique_item_ids(items, []) do
       {:ok,
        %TentativeArtifactSet{
          artifact_set_id: NovelFoundation.ID.unique("as"),
@@ -51,6 +58,23 @@ defmodule NovelApplication.ArtifactAssembler do
 
   def assemble(%ToolResult{}, _turn_ref, _provenance) do
     {:error, %{code: "invalid_tool_output", message: "creative tool output is missing"}}
+  end
+
+  @doc """
+  Materialize the existing adoption-unit identities once from the candidate set.
+  The grouping contract comes from ToolOutputContract; the original set remains
+  the presentation container, and every unit carries its exact original items.
+  """
+  @spec adoptable_units(TentativeArtifactSet.t()) :: [TentativeArtifactSet.adoptable_unit()]
+  def adoptable_units(%TentativeArtifactSet{} = set) do
+    if ToolOutputContract.independent_items?(set.artifact_type) and length(set.items) > 1 do
+      Enum.map(set.items, fn item ->
+        item_id = Map.get(item, :item_id, Map.get(item, "item_id"))
+        %{artifact_id: "#{set.artifact_set_id}::#{item_id}", item_id: item_id, items: [item]}
+      end)
+    else
+      [%{artifact_id: set.artifact_set_id, item_id: nil, items: set.items}]
+    end
   end
 
   @doc """

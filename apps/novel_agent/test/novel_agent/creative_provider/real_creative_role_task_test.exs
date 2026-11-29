@@ -61,6 +61,64 @@ defmodule NovelAgent.CreativeProvider.RealCreativeRoleTaskTest do
     refute Map.has_key?(TestProviderPrompt.scope_content(ir)["authoring_task"], "author_words")
   end
 
+  @tag :s4_d1
+  test "D1 N4 whole chapter rejects two complete versions and corrects the original native call" do
+    task = AuthoringTaskFixtures.task(:revision)
+
+    task = %{
+      task
+      | scope: Map.merge(task.scope, %{modification_scope: :whole_chapter, coverage: :complete})
+    }
+
+    body = "  新章开头。\r\n\r\n新章结尾。\t "
+    item = %{item_id: "complete-one", title: "整章", body: body, rationale: "整章替换"}
+    other = %{item | item_id: "complete-two", title: "备选"}
+    {:ok, calls} = Agent.start_link(fn -> [] end)
+
+    execution = %Execution{
+      result_fn: fn ir ->
+        previous = Agent.get_and_update(calls, &{&1, &1 ++ [ir]})
+        items = if previous == [], do: [item, other], else: [item]
+
+        {:ok,
+         %{
+           content: "",
+           tool_calls: [
+             %{
+               id: "whole-call-#{length(previous) + 1}",
+               name: "submit_tentative_artifact",
+               arguments: %{items: items}
+             }
+           ]
+         }}
+      end
+    }
+
+    assert {%{status: :ok, items: [accepted]}, session} =
+             Real.generate_with_session(
+               request("prose_writing", :prose_fragment, task),
+               execution
+             )
+
+    assert session.provider_call_count == 2
+    assert accepted.body == body
+    [first, correction] = Agent.get(calls, & &1)
+    [native] = RequestIR.Tools.tool_specs(first)
+    assert native.input_schema["properties"]["items"]["maxItems"] == 1
+    assert Enum.take(correction.messages, length(first.messages)) == first.messages
+    blocks = Enum.flat_map(correction.messages, & &1.blocks)
+    rejected = Enum.find(blocks, &(&1.type == "tool_call" and &1.call_id == "whole-call-1"))
+
+    assert Enum.map(RequestIR.json_value(rejected.arguments)["items"], & &1["item_id"]) ==
+             ["complete-one", "complete-two"]
+
+    assert Enum.any?(
+             blocks,
+             &(&1.type == "validation_result" and &1.call_id == "whole-call-1" and
+                 &1.status == "failed")
+           )
+  end
+
   @tag :source_interval_mapping
   test "目标修订缺映射时闭合原调用并纠错，成功 item 保留映射及正文原字节" do
     task = AuthoringTaskFixtures.task(:revision)
@@ -324,6 +382,78 @@ defmodule NovelAgent.CreativeProvider.RealCreativeRoleTaskTest do
     assert_task_prompt(ir, task, "本轮为修订")
     assert prompt =~ "narrative_role"
     assert prompt =~ "本次你承担小说角色设定修订助手的角色"
+  end
+
+  @tag :s4_d3
+  test "D3 invalid event groups and subtypes are rejected on the original native call" do
+    task = AuthoringTaskFixtures.task(:character_evolution)
+    body = "  右臂重伤，暂不能持剑。\r\n\t "
+    event = %{item_id: "injury", title: "林烬：伤势", body: body, memory_subtype: "CURRENT_STATE"}
+
+    relationship = %{
+      item_id: "relation",
+      title: "关系",
+      body: "林烬与苏晚反目。",
+      memory_subtype: "RELATIONSHIP"
+    }
+
+    companion = %{item_id: "new", title: "新角色", body: "新档案", artifact_type: "character_seed"}
+
+    for invalid <- [
+          %{items: [event, relationship]},
+          %{items: [Map.delete(event, :memory_subtype)]},
+          %{items: [%{event | memory_subtype: nil}]},
+          %{items: [%{event | memory_subtype: "关系"}]},
+          %{items: [event], companion_artifacts: [companion]}
+        ] do
+      {:ok, calls} = Agent.start_link(fn -> [] end)
+
+      execution = %Execution{
+        result_fn: fn ir ->
+          previous = Agent.get_and_update(calls, &{&1, &1 ++ [ir]})
+          args = if previous == [], do: invalid, else: %{items: [event]}
+
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 id: "evolution-#{length(previous) + 1}",
+                 name: "submit_tentative_artifact",
+                 arguments: args
+               }
+             ]
+           }}
+        end
+      }
+
+      assert {%{
+                status: :ok,
+                items: [%{body: ^body, memory_subtype: "CURRENT_STATE"}],
+                companion_artifacts: []
+              }, session} =
+               Real.generate_with_session(
+                 request("character_evolution", :character_evolution_seed, task),
+                 execution
+               )
+
+      assert session.provider_call_count == 2
+      [first, corrected] = Agent.get(calls, & &1)
+      [native] = RequestIR.Tools.tool_specs(first)
+      items_schema = native.input_schema["properties"]["items"]
+      assert items_schema["maxItems"] == 1
+      assert "memory_subtype" in items_schema["items"]["required"]
+      assert Enum.take(corrected.messages, length(first.messages)) == first.messages
+      blocks = Enum.flat_map(corrected.messages, & &1.blocks)
+      original = Enum.find(blocks, &(&1.type == "tool_call" and &1.call_id == "evolution-1"))
+      assert RequestIR.json_value(original.arguments) == RequestIR.json_value(invalid)
+
+      assert Enum.any?(
+               blocks,
+               &(&1.type == "validation_result" and &1.call_id == "evolution-1" and
+                   &1.status == "failed")
+             )
+    end
   end
 
   test "character_evolution prompt keeps memory_subtype schema" do

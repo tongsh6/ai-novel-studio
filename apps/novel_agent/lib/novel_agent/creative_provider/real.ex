@@ -286,13 +286,27 @@ defmodule NovelAgent.CreativeProvider.Real do
       }
     else
       false ->
+        invalid_native_schema(arguments, request)
+
+      {:error, %{code: code, message: message}} ->
+        provider_error(code, message)
+    end
+  end
+
+  defp invalid_native_schema(arguments, request) do
+    case ToolOutputContract.validate_task_primary_item_count(
+           request.artifact_type,
+           map_get(arguments, :items),
+           request.task
+         ) do
+      {:error, %{code: "invalid_primary_item_count" = code, message: message}} ->
+        provider_error(code, message)
+
+      _ ->
         provider_error(
           "provider_response_invalid",
           "原始候选参数不符合本次工具 schema；只提交已声明字段，并遵守字段类型、必填项和嵌套形状。" <> @candidate_response_guidance
         )
-
-      {:error, %{code: code, message: message}} ->
-        provider_error(code, message)
     end
   end
 
@@ -378,7 +392,7 @@ defmodule NovelAgent.CreativeProvider.Real do
   defp prose_revision_guidance(request) do
     case chapter_modification_scope(request) do
       :format_only -> format_only_guidance()
-      :whole_chapter -> chapter_content_guidance("整章")
+      scope when scope in [:whole_chapter, "whole_chapter"] -> chapter_content_guidance("整章")
       :target_segments -> target_segments_guidance()
       "target_segments" -> target_segments_guidance()
       _ -> ""
@@ -422,6 +436,7 @@ defmodule NovelAgent.CreativeProvider.Real do
     """
     ## #{coverage_label}内容修订
     - 按任务给出的覆盖顺序输出#{coverage_label}的完整替换稿；不得只返回修改片段、摘要或旧稿对照。
+    - items 恰好一个条目，其 body 是完整替换正文，可包含任意多个自然段；不要拆成多个 item 或提交多个版本。
     - 只改作者明确指定范围内的内容；其余段落/片段逐字保留，不得合并、删除或重排未要求的片段。
     - 不得写成续写或“继续往后写”；这是对已有正文的修订，不是新增正文。
     - body 是覆盖范围内完整候选，修改依据放 rationale。
@@ -527,7 +542,7 @@ defmodule NovelAgent.CreativeProvider.Real do
     - "item_id"：你生成的短标识符（不含空格）
     - "title"：一句话标题，点明是哪个角色的什么演化（如“林烬：黑化转向”“林烬与苏晚：结盟转敌对”）
     - "body"：具体演化事实。说明发生了什么变化、触发原因、对后续的影响；只写这次演化，不要重写整份角色档案
-    - "memory_subtype"：从下列三选一——CHARACTER_PROFILE（长期设定/弧光演化）、CURRENT_STATE（当前处境/伤势/所知/所在）、RELATIONSHIP（角色间关系变化）。无法判断时省略或给 null
+    - "memory_subtype"：必填，从下列三选一——CHARACTER_PROFILE（长期设定/弧光演化）、CURRENT_STATE（当前处境/伤势/所知/所在）、RELATIONSHIP（角色间关系变化）。不得省略或为 null；无法判断时不要臆造类型，应先澄清事件。
     - "rationale"：一句话说明该演化如何贴合剧情（或 null）
 
     必须基于上下文中的现有角色与剧情，不要脱离本作凭空生成；只记录演化事件，不重建主档案。
@@ -549,7 +564,7 @@ defmodule NovelAgent.CreativeProvider.Real do
     """
     本次草稿类型：#{artifact_type}
 
-    数组包含 1 个（必要时至多 2 个取向明显不同的）草稿候选，每个条目是 JSON 对象，必须包含以下键：
+    数组中的候选数量服从作者实际目标；每个条目是 JSON 对象，必须包含以下键：
     - "item_id"：你生成的短标识符（不含空格）
     - "title"：#{guidance.title}
     - "body"：供作者采纳的设定正文。正文形式与范围服从作者明确要求，

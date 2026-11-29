@@ -325,6 +325,73 @@ defmodule NovelApplication.CreativeArtifactTest do
     end
   end
 
+  @tag :s4_d2
+  test "D2 world alternatives reach distinct pending units, card refs and author actions" do
+    items = [
+      %{
+        "item_id" => "blood",
+        "title" => "血脉体系",
+        "body" => "  只有血脉继承者可施法。\r\n",
+        "rationale" => "方向一"
+      },
+      %{
+        "item_id" => "contract",
+        "title" => "契约体系",
+        "body" => "不依赖血统；人人可签订契约。\t ",
+        "rationale" => "方向二"
+      },
+      %{"item_id" => "calendar", "title" => "历法", "body" => "一年有十三个月。", "rationale" => "可独立采用"}
+    ]
+
+    result = Toolbox.execute(request("world_building"), native_artifact_provider(items))
+    assert result.status == :succeeded
+    assert {:ok, set} = ArtifactAssembler.assemble(result, "turn-world-options")
+    turn = TurnResultBuilder.build(frame("turn-world-options"), %{}, [], nil, result, set)
+    pending = turn.adoption_state.pending
+    assert length(pending) == 3
+    assert Enum.map(pending, & &1.payload.items) == Enum.map(result.output.items, &[&1])
+    refs = Enum.map(pending, & &1.artifact_id)
+    assert length(Enum.uniq(refs)) == 3
+    refute set.artifact_set_id in refs
+    assert Enum.all?(pending, &(&1.source_tool_result_ref == result.tool_result_id))
+    assert [card] = turn.ui_cards
+    assert card.candidate_set_ref == set.artifact_set_id
+    assert card.artifact_refs == refs
+    assert card.items == result.output.items
+
+    for ref <- refs do
+      assert Enum.sort(
+               for action <- turn.available_actions,
+                   action.target_ref == ref,
+                   do: action.action_type
+             ) ==
+               ["accept", "discard", "edit_then_accept"]
+    end
+
+    assert length(turn.available_actions) == 9
+    refute turn.truthfulness.production_write_performed
+  end
+
+  @tag :s4_d2
+  test "D2 author-registered compound setting stays a single unmodified unit" do
+    body = "  第一条设定。\r\n\r\n第二条设定。\t "
+
+    assert {:ok, set} =
+             ArtifactAssembler.assemble_author_content("turn-current", body, "turn-author")
+
+    turn =
+      TurnResultBuilder.attach_author_artifact(
+        %{turn_id: "turn-current", ui_cards: [], available_actions: []},
+        set
+      )
+
+    assert [pending] = turn.adoption_state.pending
+    assert [%{body: ^body}] = pending.payload.items
+    assert pending.source_tool_result_ref == "author_input:turn-author"
+    assert [card] = turn.ui_cards
+    assert card.artifact_refs == [pending.artifact_id]
+  end
+
   test "已有章引用贯穿原生 Real Adapter Assembler，正文与章身份不重建" do
     provider =
       native_artifact_provider([

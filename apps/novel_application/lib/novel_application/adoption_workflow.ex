@@ -756,6 +756,16 @@ defmodule NovelApplication.AdoptionWorkflow do
   def validate_b28_contract(artifact) do
     payload = artifact_field(artifact, :payload) || %{}
 
+    with :ok <-
+           ToolOutputContract.validate_adoption_unit(
+             artifact_field(artifact, :artifact_type),
+             b28_value(payload, :items)
+           ) do
+      validate_adoption_plan(artifact, payload)
+    end
+  end
+
+  defp validate_adoption_plan(artifact, payload) do
     case character_revision_plan(payload) do
       nil ->
         case renumber_change_plan(payload) do
@@ -809,7 +819,10 @@ defmodule NovelApplication.AdoptionWorkflow do
            ],
          false <- Map.has_key?(payload, :content) or Map.has_key?(payload, "content"),
          {:ok, _body} <-
-           NovelPersistence.LocalizedRevision.compose_content(b28_value(payload, :items)) do
+           NovelPersistence.LocalizedRevision.compose_revision_content(
+             b28_value(payload, :items),
+             modification
+           ) do
       :ok
     else
       _ -> {:error, :incomplete_scope}
@@ -2684,22 +2697,16 @@ defmodule NovelApplication.AdoptionWorkflow do
     end
   end
 
-  # 角色演化记忆子类（CHARACTER_PROFILE/CURRENT_STATE/RELATIONSHIP）来自 artifact item。
+  # D3: only the actual single evolution event can declare the memory subtype.
   defp artifact_memory_subtype(artifact) do
-    payload = artifact_field(artifact, :payload) || %{}
-    items = payload[:items] || payload["items"]
+    case {artifact_field(artifact, :artifact_type), artifact_payload_field(artifact, :items)} do
+      {type, [%{} = item]} when type in [:character_evolution_seed, "character_evolution_seed"] ->
+        map_field(item, :memory_subtype)
 
-    if is_list(items) do
-      items
-      |> Enum.map(&item_memory_subtype/1)
-      |> Enum.find(&is_binary/1)
+      _ ->
+        nil
     end
   end
-
-  defp item_memory_subtype(item) when is_map(item),
-    do: Map.get(item, :memory_subtype) || Map.get(item, "memory_subtype")
-
-  defp item_memory_subtype(_), do: nil
 
   defp meaningful_title?(title, artifact) when is_binary(title) do
     trimmed = String.trim(title)
@@ -2743,7 +2750,10 @@ defmodule NovelApplication.AdoptionWorkflow do
   # "第N章：标题: …"重复开头（曾在阅读视图里看到）。其余类型保留 "title: body" 拼接。
   defp items_to_content(items, artifact) do
     if reading_projection_artifact_type?(artifact_field(artifact, :artifact_type)) do
-      case NovelPersistence.LocalizedRevision.compose_content(items) do
+      case NovelPersistence.LocalizedRevision.compose_revision_content(
+             items,
+             artifact_payload_field(artifact, :modification_scope)
+           ) do
         {:ok, body} -> body
         {:error, _reason} -> ""
       end
@@ -2774,9 +2784,13 @@ defmodule NovelApplication.AdoptionWorkflow do
     originals = artifact_payload_field(artifact, :items)
     edits = Map.get(params, "edited_items")
 
+    modification = artifact_payload_field(artifact, :modification_scope)
+
     with false <- Map.has_key?(params, "edited_content"),
-         {:ok, _original_body} <- NovelPersistence.LocalizedRevision.compose_content(originals),
-         {:ok, _edited_body} <- NovelPersistence.LocalizedRevision.compose_content(edits),
+         {:ok, _original_body} <-
+           NovelPersistence.LocalizedRevision.compose_revision_content(originals, modification),
+         {:ok, _edited_body} <-
+           NovelPersistence.LocalizedRevision.compose_revision_content(edits, modification),
          true <- Enum.all?(edits, &valid_body_edit?/1),
          :ok <- ToolOutputContract.validate_unique_item_ids(originals, []),
          :ok <- ToolOutputContract.validate_unique_item_ids(edits, []),
@@ -2809,16 +2823,16 @@ defmodule NovelApplication.AdoptionWorkflow do
 
   defp edit_flat_artifact(artifact, params) do
     payload = artifact_field(artifact, :payload) || %{}
-
-    original_content =
-      Map.get(params, "content") || payload[:content] || payload["content"] ||
-        artifact_summary(artifact)
+    original_content = Map.get(params, "content") || artifact_content(artifact)
 
     edited_payload =
       payload
       |> Map.put(:content, normalize_edit(Map.get(params, "edited_content")))
+      |> Map.delete("content")
       |> Map.put(:original_content, original_content)
+      |> Map.delete("original_content")
       |> Map.put(:edit_instruction, nil)
+      |> Map.delete("edit_instruction")
 
     put_artifact_field(artifact, :payload, edited_payload)
   end

@@ -7,7 +7,7 @@ defmodule NovelPersistence.LocalizedRevision do
     单个超长 grapheme 独占一块；存储片段不是自然段或句子的修改边界；
   - item 显式绑定一个连续源区间，外层 items 顺序不决定应用顺序；
     授权外字节原样，区间内正文可以合并或拆成任意自然段；
-  - whole 以原 items 顺序组合正文，不以新旧段数或长度比例猜完整性；
+  - whole 只接受一个完整正文 item，原 body 即新正文，不按多 item 拼接；
   - 作品、版本、hash 与覆盖资格由调用方在同一真实基线上复核。
   """
 
@@ -115,6 +115,14 @@ defmodule NovelPersistence.LocalizedRevision do
 
   def compose_content(_items), do: {:error, :incomplete_scope}
 
+  @doc "按实际修订范围验证正文单位；整章 body 原字节即替换稿。"
+  def compose_revision_content(items, scope) do
+    case ToolOutputContract.validate_primary_item_count(:prose_fragment, items, scope) do
+      :ok -> compose_content(items)
+      {:error, _} -> {:error, :incomplete_scope}
+    end
+  end
+
   @doc """
   按 item 的显式连续源区间应用正文；区间外字节不变，末尾源分隔符保留一次。
   版本/hash 由调用方用同一真实基线核验；原始授权和映射先校验，再构造查找表。
@@ -144,7 +152,7 @@ defmodule NovelPersistence.LocalizedRevision do
   @spec replace_scope([segment()], [map()]) ::
           {:ok, binary(), map()} | {:error, :incomplete_scope}
   def replace_scope(base_segments, items) when is_list(base_segments) and base_segments != [] do
-    with {:ok, content} <- compose_content(items),
+    with {:ok, content} <- compose_revision_content(items, :whole_chapter),
          false <- Enum.any?(items, &mapped_item?/1),
          :ok <- ToolOutputContract.validate_unique_item_ids(items, []) do
       pairs = replacement_pairs(base_segments, content)

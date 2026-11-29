@@ -336,13 +336,24 @@ defmodule NovelPersistence.B36LocalizedRevisionTest do
     assert Enum.map(info.segment_changes, & &1.segment_id) == Enum.map(segments, & &1.segment_id)
   end
 
-  test "whole 组合多 items 允许自然段数增加且不附旧尾分隔符" do
+  @tag :s4_d1
+  test "D1 two complete whole items cannot become a replacement, regardless of content equality" do
+    segments = LocalizedRevision.segment("旧章。\r\n\r\n")
+    first = %{item_id: "version-a", body: "  完整替换稿。\n\n新尾。\t "}
+
+    for second <- [%{first | item_id: "version-b"}, %{item_id: "version-c", body: "另一个完整稿。"}] do
+      assert {:error, :incomplete_scope} =
+               LocalizedRevision.replace_scope(segments, [first, second])
+    end
+
+    assert {:ok, body, _} = LocalizedRevision.replace_scope(segments, [first])
+    assert body == first.body
+  end
+
+  test "whole 单 item 允许自然段数增加且不附旧尾分隔符" do
     segments = LocalizedRevision.segment("旧章。\r\n\r\n")
 
-    items = [
-      %{item_id: "opening", body: "  新开头。\n\n第二自然段。"},
-      %{item_id: "ending", body: "新结尾。\t "}
-    ]
+    items = [%{item_id: "whole", body: "  新开头。\n\n第二自然段。\n\n新结尾。\t "}]
 
     assert {:ok, "  新开头。\n\n第二自然段。\n\n新结尾。\t ", info} =
              LocalizedRevision.replace_scope(segments, items)

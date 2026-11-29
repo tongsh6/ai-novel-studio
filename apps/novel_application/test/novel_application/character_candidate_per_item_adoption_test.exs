@@ -6,6 +6,7 @@ defmodule NovelApplication.CharacterCandidatePerItemAdoptionTest do
   use ExUnit.Case, async: true
 
   alias NovelApplication.AdoptionWorkflow
+  alias NovelApplication.ArtifactAssembler
   alias NovelApplication.AvailableActionBuilder
   alias NovelDomain.TentativeArtifactSet
 
@@ -24,7 +25,10 @@ defmodule NovelApplication.CharacterCandidatePerItemAdoptionTest do
 
   describe "AvailableActionBuilder.artifact_actions 逐候选动作" do
     test "两个角色候选各有独立的 accept/discard/edit 动作，target_ref 互不相同" do
-      actions = AvailableActionBuilder.artifact_actions(two_candidate_set())
+      set = two_candidate_set()
+
+      actions =
+        AvailableActionBuilder.artifact_actions(set, ArtifactAssembler.adoptable_units(set))
 
       accepts = Enum.filter(actions, &(&1.action_type == "accept"))
       assert length(accepts) == 2
@@ -46,7 +50,7 @@ defmodule NovelApplication.CharacterCandidatePerItemAdoptionTest do
       single = %{two_candidate_set() | items: [%{item_id: "only", title: "沈砚", body: "档案"}]}
 
       accepts =
-        AvailableActionBuilder.artifact_actions(single)
+        AvailableActionBuilder.artifact_actions(single, ArtifactAssembler.adoptable_units(single))
         |> Enum.filter(&(&1.action_type == "accept"))
 
       assert [%{target_ref: "as_chars"}] = accepts

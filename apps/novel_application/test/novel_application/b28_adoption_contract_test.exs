@@ -420,10 +420,7 @@ defmodule NovelApplication.B28AdoptionContractTest do
     source = scoped_source()
     [candidate] = source.adoption_state.pending
 
-    items = [
-      %{item_id: "whole-1", title: "第一部分", body: "  开篇。\r\n"},
-      %{item_id: "whole-2", title: "第二部分", body: "\t结尾。 \n"}
-    ]
+    items = [%{item_id: "whole-1", title: "整章", body: "  开篇。\r\n\n\n\t结尾。 \n"}]
 
     payload = %{candidate.payload | items: items, modification_scope: "whole_chapter"}
     payload = put_in(payload, [:scope, "kind"], "whole_chapter")
@@ -439,6 +436,30 @@ defmodule NovelApplication.B28AdoptionContractTest do
       refute Map.has_key?(attrs, :content)
       {:ok, %{mutation_id: "whole-byte-mutation", persisted: true}}
     end
+
+    # An invalid pending whole candidate is preserved, never joined or sent to the writer.
+    multi = items ++ [%{hd(items) | item_id: "whole-2"}]
+    invalid = put_in(source, [:adoption_state, :pending, Access.at(0), :payload, :items], multi)
+    reject_writer = fn _ -> flunk("invalid whole candidate must not reach persistence") end
+
+    assert {:ok, %{status: "failed", persistence: %{persisted: false}}, failure} =
+             AdoptionWorkflow.handle_adopt(
+               invalid,
+               %{"artifact_id" => "scoped-proposal", "work_id" => source.work_id},
+               reject_writer
+             )
+
+    refute failure.truthfulness.production_write_performed
+
+    assert {:error, _} =
+             AdoptionWorkflow.handle_modify_draft(
+               invalid,
+               %{
+                 "artifact_id" => "scoped-proposal",
+                 "edited_items" => Enum.map(multi, &Map.take(&1, [:item_id, :body]))
+               },
+               reject_writer
+             )
 
     assert {:ok, %{status: "accepted"}, _} =
              AdoptionWorkflow.handle_adopt(

@@ -323,7 +323,49 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
       assert memory.recallable == true
     end
 
-    test "character_evolution_seed 无 memory_subtype 时按内容兜底分类（默认 CHARACTER_PROFILE）" do
+    @tag :s4_d3
+    test "D3 persistence requires explicit subtype and cannot infer it from content" do
+      work_id = Ecto.UUID.generate()
+
+      attrs = %{
+        actor_ref: "author",
+        work_id: work_id,
+        source_turn_ref: "d3-evolution",
+        artifact_id: "d3-invalid",
+        artifact_type: :character_evolution_seed,
+        base_revision: 1,
+        content: "当前状态、关系、成长都出现在正文中。",
+        summary: "关系"
+      }
+
+      scope = "work:#{work_id}"
+
+      for invalid <- [
+            attrs,
+            Map.put(attrs, :memory_subtype, nil),
+            Map.put(attrs, :memory_subtype, "关系"),
+            Map.put(attrs, :memory_subtype, "WORLD_RULE")
+          ] do
+        assert {:error, _} = AdoptionRepository.persist(invalid)
+        assert Repo.aggregate(from(m in MemoryItem, where: m.work_id == ^work_id), :count) == 0
+        assert Repo.aggregate(from(m in Mutation, where: m.target_scope == ^scope), :count) == 0
+      end
+
+      for subtype <- ["CURRENT_STATE", "RELATIONSHIP", "CHARACTER_PROFILE"] do
+        assert {:ok, persisted} =
+                 AdoptionRepository.persist(
+                   Map.merge(attrs, %{artifact_id: "d3-#{subtype}", memory_subtype: subtype})
+                 )
+
+        assert Repo.get!(MemoryItem, persisted.memory_item_id).type == subtype
+      end
+
+      assert Repo.aggregate(from(m in MemoryItem, where: m.work_id == ^work_id), :count) == 3
+      assert Repo.aggregate(from(m in Mutation, where: m.target_scope == ^scope), :count) == 3
+      assert NovelPersistence.WorkArchiveRepo.characters(work_id) == []
+    end
+
+    test "character_evolution_seed 以明确 memory_subtype 写入当前状态与长期演化" do
       work_id = Ecto.UUID.generate()
 
       assert {:ok, current} =
@@ -335,7 +377,8 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
                  artifact_type: :character_evolution_seed,
                  base_revision: 1,
                  content: "林烬当前状态：右臂重伤，暂时无法动用灵气。",
-                 summary: "林烬：当前状态"
+                 summary: "林烬：当前状态",
+                 memory_subtype: "CURRENT_STATE"
                })
 
       assert Repo.get!(MemoryItem, current.memory_item_id).type == MemoryType.current_state()
@@ -349,7 +392,8 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
                  artifact_type: :character_evolution_seed,
                  base_revision: 1,
                  content: "林烬完成一次性格蜕变，从被动忍耐转为主动追查。",
-                 summary: "林烬：成长转变"
+                 summary: "林烬：成长转变",
+                 memory_subtype: "CHARACTER_PROFILE"
                })
 
       assert Repo.get!(MemoryItem, profile.memory_item_id).type == MemoryType.character_profile()

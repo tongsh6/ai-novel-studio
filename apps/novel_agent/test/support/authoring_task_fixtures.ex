@@ -124,7 +124,7 @@ defmodule NovelAgent.TestSupport.AuthoringTaskFixtures do
       kind: :json,
       schema_ref: ToolOutputContract.creative_output_contract_ref(),
       artifact_type: :character_evolution_seed,
-      required_keys: ["items", "item_id", "title", "body"],
+      required_keys: ["items", "item_id", "title", "body", "memory_subtype"],
       allow_companions: false
     },
     world_building: %{

@@ -13,7 +13,6 @@ defmodule NovelApplication.AvailableActionBuilder do
     []
     |> Kernel.++(behavior_actions(opts[:behavior]))
     |> Kernel.++(candidate_actions(opts[:frame], opts[:candidates] || []))
-    |> Kernel.++(artifact_actions(opts[:artifact_set]))
   end
 
   @spec behavior_actions(BehaviorState.t() | nil) :: [map()]
@@ -84,13 +83,12 @@ defmodule NovelApplication.AvailableActionBuilder do
   defp field(map, key) when is_map(map), do: Map.get(map, key, Map.get(map, Atom.to_string(key)))
   defp field(_, _), do: nil
 
-  @spec artifact_actions(TentativeArtifactSet.t() | nil) :: [map()]
-  def artifact_actions(nil), do: []
-
-  def artifact_actions(%TentativeArtifactSet{} = set) do
-    set
-    |> TentativeArtifactSet.adoptable_units()
-    |> Enum.flat_map(fn unit ->
+  @doc "Create actions only for already materialized adoption units."
+  @spec artifact_actions(TentativeArtifactSet.t(), [TentativeArtifactSet.adoptable_unit()]) :: [
+          map()
+        ]
+  def artifact_actions(%TentativeArtifactSet{} = set, units) do
+    Enum.flat_map(units, fn unit ->
       actions_for(
         set.artifact_type,
         set.source_turn_ref,

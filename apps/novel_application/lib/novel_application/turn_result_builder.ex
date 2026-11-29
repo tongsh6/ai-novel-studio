@@ -3,6 +3,7 @@ defmodule NovelApplication.TurnResultBuilder do
   从 DialogueFrame 构建 v3 TurnResult。覆盖 reply_only、exploration、tool、artifact、behavior 全场景。
   """
 
+  alias NovelApplication.ArtifactAssembler
   alias NovelApplication.AuthorVisible.Presenter
   alias NovelApplication.AvailableActionBuilder
   alias NovelApplication.CandidateAdoptionEffect
@@ -53,7 +54,6 @@ defmodule NovelApplication.TurnResultBuilder do
         AvailableActionBuilder.build(
           frame: frame,
           candidates: candidates,
-          artifact_set: artifact_set,
           behavior: behavior
         ),
       truthfulness: build_truthfulness(frame, decision, tool_result)
@@ -101,12 +101,7 @@ defmodule NovelApplication.TurnResultBuilder do
         ) :: map()
   def build_artifact_sets(frame, trace_summary, decision, tool_result, artifact_sets)
       when is_list(artifact_sets) do
-    result =
-      build(frame, trace_summary, [], decision, tool_result, nil, nil)
-      |> Map.put(
-        :available_actions,
-        Enum.flat_map(artifact_sets, &AvailableActionBuilder.artifact_actions/1)
-      )
+    result = build(frame, trace_summary, [], decision, tool_result, nil, nil)
 
     Enum.reduce(artifact_sets, result, fn artifact_set, acc ->
       maybe_add_artifacts(acc, artifact_set)
@@ -250,23 +245,18 @@ defmodule NovelApplication.TurnResultBuilder do
   AU-09 逐项采纳组装——采纳契约零改动。
   """
   @spec attach_author_artifact(map(), TentativeArtifactSet.t()) :: map()
-  def attach_author_artifact(turn_result, %TentativeArtifactSet{} = artifact_set) do
-    actions = AvailableActionBuilder.artifact_actions(artifact_set)
-
-    turn_result
-    |> maybe_add_artifacts(artifact_set)
-    |> Map.update(:available_actions, actions, fn existing -> existing ++ actions end)
-  end
+  def attach_author_artifact(turn_result, %TentativeArtifactSet{} = artifact_set),
+    do: maybe_add_artifacts(turn_result, artifact_set)
 
   defp maybe_add_artifacts(r, artifact_set, extra_payload \\ %{}, candidate_title \\ nil)
 
   defp maybe_add_artifacts(r, nil, _extra_payload, _candidate_title), do: r
 
   defp maybe_add_artifacts(r, as, extra_payload, candidate_title) do
-    # AU-09：逐候选独立采纳——多候选 character_seed 每条候选成为独立 pending 条目，
-    # 拥有自己的 artifact_id（与 available_actions 的 target_ref 一致），作者逐项授权；
-    # 采纳一个只物化该条目对应的 item，其它候选保持 pending、不进入作品事实。
-    units = TentativeArtifactSet.adoptable_units(as)
+    # Materialize once; pending, card references and available_actions consume
+    # exactly these units, including for independent world settings.
+    units = ArtifactAssembler.adoptable_units(as)
+    actions = AvailableActionBuilder.artifact_actions(as, units)
 
     current_adoption_state = Map.get(r, :adoption_state, %{pending: [], resolved: []})
 
@@ -284,7 +274,7 @@ defmodule NovelApplication.TurnResultBuilder do
         visibility: "always",
         title: candidate_title || artifact_card_title(as),
         body: artifact_card_body(as),
-        artifact_refs: [as.artifact_set_id],
+        artifact_refs: Enum.map(units, & &1.artifact_id),
         candidate_set_ref: as.artifact_set_id,
         artifact_type: as.artifact_type,
         items: as.items,
@@ -295,6 +285,7 @@ defmodule NovelApplication.TurnResultBuilder do
 
     r
     |> Map.put(:adoption_state, adoption_state)
+    |> Map.update(:available_actions, actions, &(&1 ++ actions))
     |> Map.update(:ui_cards, [candidate_set_card], fn cards -> cards ++ [candidate_set_card] end)
   end
 
@@ -324,7 +315,7 @@ defmodule NovelApplication.TurnResultBuilder do
       trace_summary: opts[:trace_summary] || %{},
       phase: "completed",
       status: "conversational",
-      available_actions: AvailableActionBuilder.artifact_actions(artifact_set),
+      available_actions: [],
       truthfulness: %{
         tool_called: true,
         tool_status: :succeeded,

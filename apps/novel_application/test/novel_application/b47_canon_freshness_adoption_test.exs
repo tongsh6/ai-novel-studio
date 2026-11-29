@@ -5,9 +5,22 @@ defmodule NovelApplication.B47CanonFreshnessAdoptionTest do
 
   alias Ecto.Adapters.SQL.Sandbox
   alias NovelApplication.AdoptionWorkflow
+  alias NovelApplication.ArtifactAssembler
+  alias NovelApplication.TurnResultBuilder
+  alias NovelCommon.Contracts.ToolResult
   alias NovelFoundation.Enums.AdoptionStatus
-  alias NovelPersistence.{AdoptionRepository, Repo}
-  alias NovelPersistence.Schemas.{Chapter, Character, Draft, Scene, Volume, Work}
+  alias NovelPersistence.{AdoptionRepository, MemoryLog, Repo, WorkSessionRepo}
+
+  alias NovelPersistence.Schemas.{
+    Chapter,
+    Character,
+    Draft,
+    MemoryItem,
+    Mutation,
+    Scene,
+    Volume,
+    Work
+  }
 
   @chapter_text "第一段：灯影里的人在等。\n\n第二段：旧钱摊在桌上。"
 
@@ -17,6 +30,242 @@ defmodule NovelApplication.B47CanonFreshnessAdoptionTest do
   setup do
     :ok = Sandbox.checkout(Repo)
     :ok
+  end
+
+  @tag :s4_d3
+  test "D3 invalid evolution groups never acquire a candidate or write canon; valid event keeps its subtype" do
+    work = Repo.insert!(%Work{title: "D3 角色演化"})
+    scope = "work:#{work.id}"
+    item = %{item_id: "e1", title: "林烬伤势", body: "右臂重伤。", memory_subtype: "CURRENT_STATE"}
+    relation = %{item_id: "e2", title: "关系", body: "背叛盟友。", memory_subtype: "RELATIONSHIP"}
+
+    tool = %ToolResult{
+      tool_result_id: "tr-d3",
+      tool_request_ref: "req-d3",
+      tool_name: "character_evolution",
+      status: :succeeded,
+      output: %{artifact_type: :character_evolution_seed, items: [item]}
+    }
+
+    for items <- [
+          [item, relation],
+          [Map.delete(item, :memory_subtype)],
+          [%{item | memory_subtype: "关系"}]
+        ] do
+      assert {:error, _} = ArtifactAssembler.assemble(put_in(tool.output.items, items), "turn-d3")
+    end
+
+    assert {:ok, set} = ArtifactAssembler.assemble(tool, "turn-d3")
+
+    source =
+      TurnResultBuilder.attach_author_artifact(
+        %{turn_id: "turn-d3", work_id: work.id, ui_cards: [], available_actions: []},
+        set
+      )
+
+    assert [pending] = source.adoption_state.pending
+    assert [%{memory_subtype: "CURRENT_STATE", body: "右臂重伤。"}] = pending.payload.items
+    assert [card] = source.ui_cards
+    assert card.artifact_refs == [pending.artifact_id]
+    assert length(source.available_actions) == 3
+    params = %{"artifact_id" => pending.artifact_id, "work_id" => work.id}
+
+    for invalid <- [[item, relation], [%{item | memory_subtype: nil}]] do
+      bad = put_in(source, [:adoption_state, :pending, Access.at(0), :payload, :items], invalid)
+
+      assert {:ok, %{status: "failed"}, failure} =
+               AdoptionWorkflow.handle_adopt(bad, params, &AdoptionRepository.persist/1)
+
+      refute failure.truthfulness.production_write_performed
+
+      assert {:ok, %{status: "failed"}, edited_failure} =
+               AdoptionWorkflow.handle_modify_draft(
+                 bad,
+                 Map.put(params, "edited_content", "不应写入"),
+                 &AdoptionRepository.persist/1
+               )
+
+      refute edited_failure.truthfulness.production_write_performed
+      assert edited_failure.status == "failed_recoverable"
+
+      assert Repo.aggregate(from(m in MemoryItem, where: m.work_id == ^work.id), :count) == 0
+      assert Repo.aggregate(from(m in Mutation, where: m.target_scope == ^scope), :count) == 0
+    end
+
+    assert {:ok, %{status: "accepted"}, accepted} =
+             AdoptionWorkflow.handle_modify_draft(
+               source,
+               Map.put(params, "edited_content", "  右臂伤势影响结盟计划。\r\n\t "),
+               &AdoptionRepository.persist/1
+             )
+
+    assert [%{artifact_id: id}] = accepted.adoption_state.resolved
+    assert id == pending.artifact_id
+    assert [memory] = Repo.all(from(m in MemoryItem, where: m.work_id == ^work.id))
+    assert memory.type == "CURRENT_STATE"
+    assert memory.content == "  右臂伤势影响结盟计划。\r\n\t "
+    assert Repo.aggregate(from(m in Mutation, where: m.target_scope == ^scope), :count) == 1
+    assert Repo.aggregate(from(c in Character, where: c.work_id == ^work.id), :count) == 0
+  end
+
+  @tag :s4_d2
+  test "D2 independent world units commit only the selected content and resolve only its identity" do
+    work = Repo.insert!(%Work{title: "D2 独立设定"})
+    {:ok, session} = WorkSessionRepo.ensure_active_for_work(work.id)
+    target_scope = "work:#{work.id}"
+
+    items = [
+      %{item_id: "blood", title: "血脉", body: "施法依赖血统。"},
+      %{item_id: "contract", title: "契约", body: "人人可以学习契约。"},
+      %{item_id: "calendar", title: "历法", body: "  一年十三个月。\r\n\t "}
+    ]
+
+    tool = %ToolResult{
+      tool_result_id: "tr-d2-world",
+      tool_request_ref: "req-d2-world",
+      tool_name: "world_building",
+      status: :succeeded,
+      output: %{artifact_type: :world_setting, items: items}
+    }
+
+    assert {:ok, set} = ArtifactAssembler.assemble(tool, "turn-d2")
+
+    source =
+      TurnResultBuilder.attach_author_artifact(
+        %{
+          turn_id: "turn-d2",
+          work_id: work.id,
+          session_id: session.id,
+          ui_cards: [],
+          available_actions: []
+        },
+        set
+      )
+
+    assert [a, b, c] = source.adoption_state.pending
+    assert Enum.map([a, b, c], &hd(&1.payload.items).item_id) == ["blood", "contract", "calendar"]
+    assert Repo.aggregate(from(m in MemoryItem, where: m.work_id == ^work.id), :count) == 0
+
+    assert Repo.aggregate(from(m in Mutation, where: m.target_scope == ^target_scope), :count) ==
+             0
+
+    record_world_turn(work.id, session.id, source)
+
+    # A previously aggregated invalid candidate cannot become a combined canon
+    # fact through either the plain or edited author action.
+    invalid = %{a | payload: %{a.payload | items: items, item_count: 3}}
+    invalid_source = put_in(source, [:adoption_state, :pending], [invalid])
+    params = %{"artifact_id" => a.artifact_id, "work_id" => work.id, "session_id" => session.id}
+
+    assert {:ok, %{status: "failed"}, invalid_result} =
+             AdoptionWorkflow.handle_adopt(invalid_source, params, &AdoptionRepository.persist/1)
+
+    refute invalid_result.truthfulness.production_write_performed
+
+    assert {:ok, %{status: "failed"}, edited_failure} =
+             AdoptionWorkflow.handle_modify_draft(
+               invalid_source,
+               Map.put(params, "edited_content", "不应写入"),
+               &AdoptionRepository.persist/1
+             )
+
+    refute edited_failure.truthfulness.production_write_performed
+    assert edited_failure.status == "failed_recoverable"
+
+    assert Repo.aggregate(from(m in Mutation, where: m.target_scope == ^target_scope), :count) ==
+             0
+
+    assert {:ok, receipt, accepted} =
+             AdoptionWorkflow.handle_adopt(
+               source,
+               %{
+                 "artifact_id" => b.artifact_id,
+                 "work_id" => work.id,
+                 "session_id" => session.id
+               },
+               &AdoptionRepository.persist/1
+             )
+
+    assert receipt.status == "accepted"
+    assert [%{artifact_id: accepted_ref}] = accepted.adoption_state.resolved
+    assert accepted_ref == b.artifact_id
+    assert [memory] = Repo.all(from(m in MemoryItem, where: m.work_id == ^work.id))
+    assert memory.summary == "契约"
+    assert memory.content == "契约: 人人可以学习契约。"
+    refute memory.content =~ "血统"
+
+    assert Repo.aggregate(from(m in Mutation, where: m.target_scope == ^target_scope), :count) ==
+             1
+
+    record_world_turn(work.id, session.id, accepted)
+    assert world_pending_refs(work.id, session.id) == Enum.sort([a.artifact_id, c.artifact_id])
+
+    assert {:ok, _, discarded} =
+             AdoptionWorkflow.handle_discard(source, %{
+               "artifact_id" => a.artifact_id,
+               "work_id" => work.id,
+               "session_id" => session.id
+             })
+
+    assert [%{artifact_id: discarded_ref}] = discarded.adoption_state.resolved
+    assert discarded_ref == a.artifact_id
+    record_world_turn(work.id, session.id, discarded)
+    assert world_pending_refs(work.id, session.id) == [c.artifact_id]
+    assert Repo.aggregate(from(m in MemoryItem, where: m.work_id == ^work.id), :count) == 1
+
+    assert {:ok, edited_receipt, edited} =
+             AdoptionWorkflow.handle_modify_draft(
+               source,
+               %{
+                 "artifact_id" => c.artifact_id,
+                 "work_id" => work.id,
+                 "session_id" => session.id,
+                 "edited_content" => "  作者确定一年十四个月。\r\n\t "
+               },
+               &AdoptionRepository.persist/1
+             )
+
+    assert edited_receipt.status == "accepted"
+    assert [%{artifact_id: edited_ref}] = edited.adoption_state.resolved
+    assert edited_ref == c.artifact_id
+    assert Repo.aggregate(from(m in MemoryItem, where: m.work_id == ^work.id), :count) == 2
+
+    assert Enum.any?(
+             Repo.all(from(m in MemoryItem, where: m.work_id == ^work.id)),
+             &(&1.content == "  作者确定一年十四个月。\r\n\t ")
+           )
+
+    assert Repo.aggregate(from(m in Mutation, where: m.target_scope == ^target_scope), :count) ==
+             2
+
+    record_world_turn(work.id, session.id, edited)
+    assert world_pending_refs(work.id, session.id) == []
+
+    assert Enum.sort(
+             Repo.all(
+               from(m in Mutation,
+                 where: m.target_scope == ^target_scope,
+                 select: m.target_object_ref
+               )
+             )
+           ) == Enum.sort([b.artifact_id, c.artifact_id])
+  end
+
+  defp record_world_turn(work_id, session_id, turn) do
+    assert {:ok, _} =
+             MemoryLog.record(%{
+               workspace_id: work_id,
+               session_id: session_id,
+               role: "assistant",
+               turn_id: turn.turn_id,
+               content: %{text: "候选处理", turn_result: turn}
+             })
+  end
+
+  defp world_pending_refs(work_id, session_id) do
+    WorkSessionRepo.adoption_state(work_id, session_id).pending_adoptions
+    |> Enum.map(& &1["artifact_id"])
+    |> Enum.sort()
   end
 
   # ── O1 章正文修订候选 ──────────────────────────────────────────

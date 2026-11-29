@@ -1,6 +1,7 @@
 defmodule NovelApplication.TurnResultArtifactSetsTest do
   use ExUnit.Case, async: true
 
+  alias NovelApplication.ArtifactAssembler
   alias NovelApplication.TurnResultBuilder
   alias NovelCommon.Contracts.ToolResult
   alias NovelDomain.DialogueFrame
@@ -62,6 +63,53 @@ defmodule NovelApplication.TurnResultArtifactSetsTest do
     assert Enum.all?(result.adoption_state.pending, &(&1.adoption_status == "TENTATIVE"))
     refute result.truthfulness.production_write_performed
     refute result.truthfulness.artifact_adopted
+  end
+
+  describe "adoptable_units materialization at the application boundary" do
+    test "multi-item independent families retain each original item and stable identity" do
+      for type <- [
+            :character_seed,
+            :world_setting,
+            :world_rule_seed,
+            :foreshadowing_seed,
+            :style_rule_seed,
+            :constraint_seed,
+            :work_skeleton_suggestion,
+            :foreshadowing_resolution
+          ] do
+        first = item("i1", "甲")
+        second = item("i2", "乙")
+        group = set(type, [first, second])
+
+        assert [
+                 %{artifact_id: a, item_id: "i1", items: [^first]},
+                 %{artifact_id: b, item_id: "i2", items: [^second]}
+               ] = ArtifactAssembler.adoptable_units(group)
+
+        assert a == group.artifact_set_id <> "::i1"
+        assert b == group.artifact_set_id <> "::i2"
+      end
+    end
+
+    test "single items and lawful composite outlines or prose retain a single unit" do
+      first = item("i1", "甲")
+      second = item("i2", "乙")
+
+      for {type, items} <- [
+            {:character_seed, [first]},
+            {:world_setting, [first]},
+            {:outline_draft, [first, second]},
+            {:prose_fragment, [first, second]},
+            {:scene_draft, [first, second]}
+          ] do
+        group = set(type, items)
+
+        assert [%{artifact_id: id, item_id: nil, items: ^items}] =
+                 ArtifactAssembler.adoptable_units(group)
+
+        assert id == group.artifact_set_id
+      end
+    end
   end
 
   defp set(type, items) do

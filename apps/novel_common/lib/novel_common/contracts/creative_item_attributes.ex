@@ -43,10 +43,23 @@ defmodule NovelCommon.Contracts.CreativeItemAttributes do
       type: "object",
       properties: properties,
       required:
-        ["item_id", "title", "body"] ++ if(target_segments?, do: ["target_segment_ids"], else: []),
+        ["item_id", "title", "body"] ++
+          required_type_fields(type) ++ if(target_segments?, do: ["target_segment_ids"], else: []),
       additionalProperties: false
     }
   end
+
+  @doc "Canonical memory types for one character evolution event."
+  def evolution_memory_subtypes,
+    do: [MemoryType.character_profile(), MemoryType.current_state(), MemoryType.relationship()]
+
+  def valid_evolution_subtype?(value), do: value in evolution_memory_subtypes()
+
+  defp required_type_fields(type)
+       when type in [:character_evolution_seed, "character_evolution_seed"],
+       do: ["memory_subtype"]
+
+  defp required_type_fields(_type), do: []
 
   defp type_properties(type) when type in [:character_seed, "character_seed"] do
     %{
@@ -58,21 +71,7 @@ defmodule NovelCommon.Contracts.CreativeItemAttributes do
 
   defp type_properties(type)
        when type in [:character_evolution_seed, "character_evolution_seed"] do
-    %{
-      memory_subtype: %{
-        anyOf: [
-          %{
-            type: "string",
-            enum: [
-              MemoryType.character_profile(),
-              MemoryType.current_state(),
-              MemoryType.relationship()
-            ]
-          },
-          %{type: "null"}
-        ]
-      }
-    }
+    %{memory_subtype: %{type: "string", enum: evolution_memory_subtypes()}}
   end
 
   defp type_properties(type) when type in [:outline_draft, "outline_draft"] do
@@ -341,45 +340,10 @@ defmodule NovelCommon.Contracts.CreativeItemAttributes do
 
   defp normalize_narrative_role(_value), do: nil
 
-  # 把 provider 输出的角色演化 memory_subtype 规范化到角色 MemoryType 子集
-  # （CHARACTER_PROFILE/CURRENT_STATE/RELATIONSHIP）。接受 canonical 值与中文同义词；
-  # 无法识别返回 nil（采纳层再按内容兜底分类）。
-  @spec normalize_memory_subtype(term()) :: String.t() | nil
-  defp normalize_memory_subtype(value) when is_binary(value) do
-    trimmed = String.trim(value)
-    upcased = String.upcase(trimmed)
-
-    cond do
-      upcased in [
-        MemoryType.character_profile(),
-        MemoryType.current_state(),
-        MemoryType.relationship()
-      ] ->
-        upcased
-
-      relationship_label?(trimmed) ->
-        MemoryType.relationship()
-
-      current_state_label?(trimmed) ->
-        MemoryType.current_state()
-
-      character_profile_label?(trimmed) ->
-        MemoryType.character_profile()
-
-      true ->
-        nil
-    end
+  # D3: keep the declared canonical subtype; do not classify creative text or labels.
+  defp normalize_memory_subtype(value) do
+    if valid_evolution_subtype?(value), do: value
   end
-
-  defp normalize_memory_subtype(_value), do: nil
-
-  defp relationship_label?(text), do: contains_any?(text, ["关系", "结盟", "敌对", "背叛", "决裂", "联手"])
-
-  defp current_state_label?(text),
-    do: contains_any?(text, ["当前状态", "现状", "此刻", "目前", "伤势", "处境", "所在"])
-
-  defp character_profile_label?(text),
-    do: contains_any?(text, ["演化", "成长", "转变", "弧光", "黑化", "觉醒", "蜕变"])
 
   defp protagonist_label?(text), do: contains_any?(text, ["主角", "主人公", "男主", "女主", "第一主角"])
   defp antagonist_label?(text), do: contains_any?(text, ["反派", "反一", "反角", "大反派", "对手"])

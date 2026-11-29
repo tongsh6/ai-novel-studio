@@ -227,12 +227,8 @@ defmodule NovelPersistence.B35ReplaceScopeIntegrityTest do
   end
 
   test "整章允许远少于半长且自然段数改变：所有旧稿被覆盖，正文原字节和章身份保留", ctx do
-    items = [
-      %{item_id: "opening", body: "  灯影留下旧钱的线索。"},
-      %{item_id: "ending", body: "闸门合拢，买主留名。\t "}
-    ]
-
     expected = "  灯影留下旧钱的线索。\n\n闸门合拢，买主留名。\t "
+    items = [%{item_id: "whole", body: expected}]
     assert String.length(expected) < div(String.length(@base_text), 2)
     assert {:ok, persisted} = persist(ctx, items, "whole_chapter")
     draft = Repo.get!(Draft, persisted.reading_projection.draft_id)
@@ -265,10 +261,7 @@ defmodule NovelPersistence.B35ReplaceScopeIntegrityTest do
   test "整章允许单源片段拆多自然段，候选不继承旧章尾分隔符", ctx do
     Repo.update!(Ecto.Changeset.change(ctx.draft, content: "旧的一句。\r\n\r\n"))
 
-    items = [
-      %{item_id: "opening", body: "  新的开头。\n\n中间新段。"},
-      %{item_id: "ending", body: "新结尾。\t "}
-    ]
+    items = [%{item_id: "whole", body: "  新的开头。\n\n中间新段。\n\n新结尾。\t "}]
 
     assert {:ok, persisted} = persist(ctx, items, "whole_chapter")
     draft = Repo.get!(Draft, persisted.reading_projection.draft_id)
@@ -287,6 +280,25 @@ defmodule NovelPersistence.B35ReplaceScopeIntegrityTest do
     assert persisted.reading_projection.diff_stats.changed_old_chars == 0
     assert persisted.reading_projection.diff_stats.changed_new_chars == 0
     assert persisted.reading_projection.old_chars == persisted.reading_projection.new_chars
+  end
+
+  @tag :s4_d1
+  test "D1 two full replacements are rejected before any canonical mutation", ctx do
+    before =
+      Repo.all(Draft) |> Enum.map(&{&1.id, &1.status, &1.content, &1.revision}) |> Enum.sort()
+
+    first = %{item_id: "whole-a", body: "第一份完整替换稿。"}
+
+    for second <- [%{first | item_id: "whole-b"}, %{item_id: "whole-c", body: "另一份完整替换稿。"}] do
+      assert {:error, _} = persist(ctx, [first, second], "whole_chapter")
+
+      assert Repo.all(Draft)
+             |> Enum.map(&{&1.id, &1.status, &1.content, &1.revision})
+             |> Enum.sort() == before
+
+      assert Repo.aggregate(MemoryItem, :count) == 0
+      assert Repo.aggregate(Mutation, :count) == 0
+    end
   end
 
   test "whole 拒绝 partial/缺覆盖/跨 work/双正文和错误 item 形状，全部事务零写入", ctx do

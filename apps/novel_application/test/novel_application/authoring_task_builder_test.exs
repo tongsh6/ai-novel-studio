@@ -312,6 +312,8 @@ defmodule NovelApplication.AuthoringTaskBuilderCreativeRolesTest do
     assert evolution.kind == :character_evolution
     assert evolution.operation_effect == :create_candidate
     assert evolution.output_contract.artifact_type == :character_evolution_seed
+    assert "memory_subtype" in evolution.output_contract.required_keys
+    refute evolution.output_contract.allow_companions
     assert evolution.scope.object_kind == :character_memory
   end
 

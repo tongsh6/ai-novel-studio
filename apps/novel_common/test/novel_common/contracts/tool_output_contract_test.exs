@@ -2,6 +2,7 @@ defmodule NovelCommon.Contracts.ToolOutputContractTest do
   use ExUnit.Case, async: true
 
   alias NovelCommon.Contracts.CreativeItemAttributes
+  alias NovelCommon.Contracts.ToolArgumentSchema
   alias NovelCommon.Contracts.ToolOutputContract
 
   test "FactInventory 已有内部 skeleton 槽保留，不因此授权普通创作 schema" do
@@ -403,25 +404,16 @@ defmodule NovelCommon.Contracts.ToolOutputContractTest do
       refute Map.has_key?(bad, :resolution_target)
     end
 
-    test "memory_subtype 归一化到角色 MemoryType 子集并保留到 item（AU-09 §4.5）" do
-      assert CreativeItemAttributes.normalize(%{memory_subtype: "relationship"}) == %{
-               memory_subtype: "RELATIONSHIP"
-             }
+    test "memory_subtype 仅保留 canonical 角色 MemoryType 子集（D3）" do
+      for subtype <- ["RELATIONSHIP", "CURRENT_STATE", "CHARACTER_PROFILE"] do
+        assert CreativeItemAttributes.normalize(%{memory_subtype: subtype}) == %{
+                 memory_subtype: subtype
+               }
+      end
 
-      assert CreativeItemAttributes.normalize(%{memory_subtype: "结盟反目"}) == %{
-               memory_subtype: "RELATIONSHIP"
-             }
-
-      assert CreativeItemAttributes.normalize(%{memory_subtype: "当前状态"}) == %{
-               memory_subtype: "CURRENT_STATE"
-             }
-
-      assert CreativeItemAttributes.normalize(%{memory_subtype: "黑化"}) == %{
-               memory_subtype: "CHARACTER_PROFILE"
-             }
-
-      assert CreativeItemAttributes.normalize(%{memory_subtype: "不知道"}) == %{}
-      assert CreativeItemAttributes.normalize(%{memory_subtype: nil}) == %{}
+      for invalid <- ["relationship", "结盟反目", "当前状态", "黑化", "不知道", nil] do
+        assert CreativeItemAttributes.normalize(%{memory_subtype: invalid}) == %{}
+      end
 
       assert {:ok, [item]} =
                ToolOutputContract.validate_creative_items([
@@ -452,6 +444,106 @@ defmodule NovelCommon.Contracts.ToolOutputContractTest do
       assert item.body == "并列视角主角"
       assert item.rationale == "群像结构"
       refute Map.has_key?(item, :narrative_role)
+    end
+  end
+
+  @tag :s4_d3
+  test "D3 one explicit canonical evolution event is the whole adoption unit" do
+    type = :character_evolution_seed
+
+    item = %{
+      item_id: "e1",
+      title: "林烬的变化",
+      body: "  原因与结果。\r\n\t ",
+      memory_subtype: "CURRENT_STATE"
+    }
+
+    other = %{item | item_id: "e2", memory_subtype: "RELATIONSHIP"}
+    companion = %{item_id: "new-role", title: "新角色", body: "新档案", artifact_type: :character_seed}
+    schema = ToolOutputContract.creative_output_schema(type, nil)
+
+    for valid <- ["CURRENT_STATE", "RELATIONSHIP", "CHARACTER_PROFILE"] do
+      event = %{item | memory_subtype: valid}
+      assert ToolArgumentSchema.valid?(%{items: [event]}, schema)
+      assert :ok = ToolOutputContract.validate_artifact_shape(type, [event], [], nil)
+      assert :ok = ToolOutputContract.validate_adoption_unit(type, [event])
+    end
+
+    for invalid <- [
+          [],
+          [item, other],
+          [item, %{item | item_id: "same-type"}],
+          [Map.delete(item, :memory_subtype)],
+          [%{item | memory_subtype: nil}],
+          [%{item | memory_subtype: "relationship"}],
+          [%{item | memory_subtype: "世界规则"}]
+        ] do
+      refute ToolArgumentSchema.valid?(%{items: invalid}, schema)
+      assert {:error, _} = ToolOutputContract.validate_artifact_shape(type, invalid, [], nil)
+      assert {:error, _} = ToolOutputContract.validate_adoption_unit(type, invalid)
+    end
+
+    refute ToolArgumentSchema.valid?(%{items: [item], companion_artifacts: [companion]}, schema)
+
+    assert {:error, _} =
+             ToolOutputContract.validate_artifact_shape(type, [item], [companion], nil)
+
+    assert ToolArgumentSchema.valid?(%{items: [item], companion_artifacts: []}, schema)
+  end
+
+  @tag :s4_d1
+  test "D1 whole chapter schema and receiving shape require exactly one complete item" do
+    task = %{
+      kind: :revision,
+      operation_effect: :revise_candidate,
+      scope: %{modification_scope: :whole_chapter}
+    }
+
+    body = "  甲。\r\n\r\n乙😀。\t "
+    first = %{item_id: "whole-a", title: "完整稿", body: body}
+    distinct = %{item_id: "whole-b", title: "另一稿", body: "另一个完整替换稿。"}
+    identical = %{first | item_id: "whole-copy"}
+
+    schema = ToolOutputContract.creative_output_schema(:prose_fragment, task)
+    assert schema.properties.items.minItems == 1
+    assert schema.properties.items.maxItems == 1
+
+    for items <- [[], [first, distinct], [first, identical]] do
+      refute ToolArgumentSchema.valid?(%{items: items}, schema)
+
+      assert {:error, _} =
+               ToolOutputContract.validate_artifact_shape(:prose_fragment, items, [], task)
+    end
+
+    assert ToolArgumentSchema.valid?(%{items: [first]}, schema)
+    assert :ok = ToolOutputContract.validate_artifact_shape(:prose_fragment, [first], [], task)
+    assert {:ok, [%{body: ^body}]} = ToolOutputContract.validate_creative_items([first])
+  end
+
+  @tag :s4_d1
+  test "D1 leaves lawful local intervals and non-whole creative units plural" do
+    first = %{item_id: "one", title: "第一项", body: "第一项正文。"}
+    second = %{item_id: "two", title: "第二项", body: "第二项正文。"}
+
+    local = %{
+      kind: :revision,
+      operation_effect: :revise_candidate,
+      scope: %{modification_scope: :target_segments}
+    }
+
+    mapped = [
+      Map.put(first, :target_segment_ids, ["s1"]),
+      Map.put(second, :target_segment_ids, ["s3"])
+    ]
+
+    schema = ToolOutputContract.creative_output_schema(:prose_fragment, local)
+    assert ToolArgumentSchema.valid?(%{items: mapped}, schema)
+    assert :ok = ToolOutputContract.validate_artifact_shape(:prose_fragment, mapped, [], local)
+
+    for type <- [:prose_fragment, :outline_draft] do
+      schema = ToolOutputContract.creative_output_schema(type, nil)
+      assert ToolArgumentSchema.valid?(%{items: [first, second]}, schema)
+      assert :ok = ToolOutputContract.validate_artifact_shape(type, [first, second], [], nil)
     end
   end
 

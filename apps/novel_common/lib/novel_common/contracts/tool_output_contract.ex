@@ -5,15 +5,9 @@ defmodule NovelCommon.Contracts.ToolOutputContract do
 
   alias NovelCommon.AuthorVisible.Text
   alias NovelCommon.Contracts.CreativeItemAttributes
+  alias NovelCommon.Contracts.ToolArgumentSchema
 
-  @creative_artifact_types [
-    :character_seed,
-    :character_evolution_seed,
-    :plot_direction,
-    :outline_draft,
-    :scene_draft,
-    :prose_fragment,
-    :prose_formatting_plan,
+  @world_artifact_types [
     :world_setting,
     :foreshadowing_seed,
     :world_rule_seed,
@@ -21,12 +15,60 @@ defmodule NovelCommon.Contracts.ToolOutputContract do
     :constraint_seed
   ]
 
+  @creative_artifact_types [
+                             :character_seed,
+                             :character_evolution_seed,
+                             :plot_direction,
+                             :outline_draft,
+                             :scene_draft,
+                             :prose_fragment,
+                             :prose_formatting_plan
+                           ] ++ @world_artifact_types
+
   @prose_companion_artifact_types [
     :character_seed,
     :foreshadowing_seed,
     :world_rule_seed,
     :constraint_seed
   ]
+
+  # AU-09 / VS-00M 6.5.3: independent creative and inventory items.
+  # This is the business-unit policy, not a display or persistence heuristic.
+  @independent_item_types @world_artifact_types ++
+                            [
+                              :character_seed,
+                              :work_skeleton_suggestion,
+                              :foreshadowing_resolution
+                            ]
+  @independent_item_type_names Enum.map(@independent_item_types, &Atom.to_string/1)
+
+  defp describe_item_units(schema, type) do
+    if independent_items?(type) do
+      Map.put(schema, :description, "每个 item 是独立可供作者采纳的完整候选；需要共同成立的复合内容写在同一 item 的 body 中。")
+    else
+      schema
+    end
+  end
+
+  @doc "Whether each item represents an independent author adoption unit."
+  def independent_items?(type) when is_atom(type), do: type in @independent_item_types
+  def independent_items?(type) when is_binary(type), do: type in @independent_item_type_names
+  def independent_items?(_type), do: false
+
+  @doc "An already materialized independent candidate cannot contain multiple items."
+  def validate_adoption_unit(type, items)
+      when type in [:character_evolution_seed, "character_evolution_seed"] do
+    case validate_evolution_shape(type, items, []) do
+      :ok -> :ok
+      {:error, _} -> {:error, :invalid_adoption_unit}
+    end
+  end
+
+  def validate_adoption_unit(type, items) do
+    if independent_items?(type) and is_list(items) and length(items) != 1,
+      do: {:error, :invalid_adoption_unit},
+      else: :ok
+  end
 
   @doc "Closed native candidate arguments; the receiver validates this same schema."
   def creative_output_schema(type, task) do
@@ -47,12 +89,15 @@ defmodule NovelCommon.Contracts.ToolOutputContract do
       required: ["items"],
       additionalProperties: false,
       properties: %{
-        items: %{
-          type: "array",
-          minItems: 1,
-          items: CreativeItemAttributes.schema(type, target_segment_mapping_required?(type, task))
-        },
-        companion_artifacts: %{type: "array", items: %{anyOf: companions}},
+        items:
+          type
+          |> primary_item_cardinality(revision_modification_scope(task))
+          |> describe_item_units(type)
+          |> Map.put(
+            :items,
+            CreativeItemAttributes.schema(type, target_segment_mapping_required?(type, task))
+          ),
+        companion_artifacts: companion_schema(type, companions),
         self_report: %{
           type: "object",
           additionalProperties: false,
@@ -70,6 +115,14 @@ defmodule NovelCommon.Contracts.ToolOutputContract do
         }
       }
     }
+  end
+
+  defp companion_schema(type, companions) do
+    schema = %{type: "array", items: %{anyOf: companions}}
+
+    if type in [:character_evolution_seed, "character_evolution_seed"],
+      do: Map.put(schema, :maxItems, 0),
+      else: schema
   end
 
   @spec creative_output_contract_ref() :: String.t()
@@ -133,8 +186,75 @@ defmodule NovelCommon.Contracts.ToolOutputContract do
      %{code: "invalid_items", message: "creative tool output items must be a non-empty list"}}
   end
 
+  # The business unit, not the number of paragraphs or the shape of a
+  # particular model response, determines the item cardinality.
+  defp primary_item_cardinality(type, modification_scope)
+       when type in [:prose_fragment, "prose_fragment"] and
+              modification_scope in [:whole_chapter, "whole_chapter"],
+       do: %{type: "array", minItems: 1, maxItems: 1}
+
+  defp primary_item_cardinality(type, _scope)
+       when type in [:character_evolution_seed, "character_evolution_seed"],
+       do: %{type: "array", minItems: 1, maxItems: 1}
+
+  defp primary_item_cardinality(_type, _modification_scope),
+    do: %{type: "array", minItems: 1}
+
+  @doc "Validate the primary item count using the actual task supplied to the native tool."
+  def validate_task_primary_item_count(type, items, task),
+    do: validate_primary_item_count(type, items, revision_modification_scope(task))
+
+  @doc "Validate the same primary item count used by the native output schema."
+  def validate_primary_item_count(type, items, modification_scope) do
+    schema = primary_item_cardinality(type, modification_scope)
+
+    if ToolArgumentSchema.valid?(items, schema) do
+      :ok
+    else
+      {:error,
+       %{code: primary_item_count_code(schema), message: primary_item_count_message(schema)}}
+    end
+  end
+
+  defp primary_item_count_code(%{maxItems: 1}), do: "invalid_primary_item_count"
+  defp primary_item_count_code(_), do: "provider_response_invalid"
+
+  defp primary_item_count_message(%{maxItems: 1}),
+    do: "本次产物必须恰好包含一个完整主 item，不能将多份候选拼成一个采纳单位。"
+
+  defp primary_item_count_message(_), do: "主产物必须包含非空 items 列表。"
+
   @doc "Validate the item fields allowed by the actual task and artifact type."
   def validate_artifact_shape(type, items, companions, task) do
+    with :ok <- validate_task_primary_item_count(type, items, task),
+         :ok <- validate_segment_mapping(type, items, companions, task),
+         :ok <- validate_evolution_shape(type, items, companions) do
+      validate_formatting_shape(type, items, companions)
+    end
+  end
+
+  @doc "A character evolution event must have one item, its own canonical subtype and no companions."
+  def validate_evolution_shape(type, items, companions)
+      when type in [:character_evolution_seed, "character_evolution_seed"] do
+    case {items, companions} do
+      {[%{} = item], []} ->
+        if CreativeItemAttributes.valid_evolution_subtype?(map_get(item, :memory_subtype)),
+          do: :ok,
+          else: invalid_evolution_event()
+
+      _ ->
+        invalid_evolution_event()
+    end
+  end
+
+  def validate_evolution_shape(_type, _items, _companions), do: :ok
+
+  defp invalid_evolution_event do
+    {:error,
+     %{code: "invalid_evolution_event", message: "角色演化须恰好一个事件 item，明确合法 memory_subtype，且无伴生产物。"}}
+  end
+
+  defp validate_segment_mapping(type, items, companions, task) do
     mapping_required? = target_segment_mapping_required?(type, task)
 
     cond do
@@ -152,26 +272,31 @@ defmodule NovelCommon.Contracts.ToolOutputContract do
         unexpected_target_segment_ids()
 
       true ->
-        validate_formatting_shape(type, items, companions)
+        :ok
     end
   end
 
   @doc "Whether the actual task requires explicit source intervals on its prose items."
   @spec target_segment_mapping_required?(atom() | String.t(), map() | nil) :: boolean()
   def target_segment_mapping_required?(type, task)
-      when type in [:prose_fragment, "prose_fragment"] and is_map(task) do
+      when type in [:prose_fragment, "prose_fragment"],
+      do: revision_modification_scope(task) in [:target_segments, "target_segments"]
+
+  def target_segment_mapping_required?(_type, _task), do: false
+
+  defp revision_modification_scope(task) when is_map(task) do
     case {map_get(task, :kind), map_get(task, :operation_effect), map_get(task, :scope)} do
       {kind, effect, scope}
       when kind in [:revision, "revision"] and effect in [:revise_candidate, "revise_candidate"] and
              is_map(scope) ->
-        map_get(scope, :modification_scope) in [:target_segments, "target_segments"]
+        map_get(scope, :modification_scope)
 
       _ ->
-        false
+        nil
     end
   end
 
-  def target_segment_mapping_required?(_type, _task), do: false
+  defp revision_modification_scope(_task), do: nil
 
   defp unexpected_target_segment_ids do
     {:error,

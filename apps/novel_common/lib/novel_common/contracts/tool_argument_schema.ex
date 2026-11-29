@@ -19,6 +19,7 @@ defmodule NovelCommon.Contracts.ToolArgumentSchema do
   def valid?(value, %{type: "array"} = schema) when is_list(value),
     do:
       length(value) >= (schema[:minItems] || 0) and
+        (is_nil(schema[:maxItems]) or length(value) <= schema.maxItems) and
         (schema[:uniqueItems] != true or length(value) == length(Enum.uniq(value))) and
         Enum.all?(value, &valid?(&1, schema[:items] || %{}))
 
