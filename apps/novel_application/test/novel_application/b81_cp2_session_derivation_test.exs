@@ -27,7 +27,7 @@ defmodule NovelApplication.B81Cp2SessionDerivationTest do
   alias NovelApplication.AuthoringTranscript
   alias NovelApplication.ChapterMissionService
   alias NovelApplication.JudgmentProtocol
-  alias NovelApplication.TestAgenticLoopFixtures
+  alias NovelApplication.TestAuthoringSessionFixtures
   alias NovelCommon.RequestIR
   alias NovelDomain.{AgentRun, ChapterMissionInputs}
   alias NovelPersistence.Repo
@@ -74,7 +74,7 @@ defmodule NovelApplication.B81Cp2SessionDerivationTest do
 
   defp seed_first_round! do
     transcript = first_round_transcript()
-    TestAgenticLoopFixtures.append_segment!(transcript, status: "completed")
+    TestAuthoringSessionFixtures.append_segment!(transcript, status: "completed")
     transcript
   end
 

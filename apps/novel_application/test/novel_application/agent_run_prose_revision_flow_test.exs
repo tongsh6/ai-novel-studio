@@ -12,6 +12,7 @@ defmodule NovelApplication.AgentRunProseRevisionFlowTest do
   alias NovelApplication.AuthoringTranscript
   alias NovelApplication.DialoguePlanningService
   alias NovelApplication.TestAgenticLoopFixtures
+  alias NovelApplication.TestAuthoringSessionFixtures
   alias NovelApplication.TraceReplayService
   alias NovelApplication.TurnExecutionService
   alias NovelCommon.RequestIR
@@ -940,7 +941,7 @@ defmodule NovelApplication.AgentRunProseRevisionFlowTest do
       assert observed.run.id == run_id
       assert observed.run.status == "completed"
       assert observed.run.completed_step_refs != []
-      assert TestAgenticLoopFixtures.persisted_transcript(observed.run).run.run_id == run_id
+      assert TestAuthoringSessionFixtures.persisted_transcript(observed.run).run.run_id == run_id
 
       assert Enum.any?(observed.transcript, fn entry ->
                entry.role == "assistant" and entry.turn_id == revision.turn_id and
@@ -1032,7 +1033,7 @@ defmodule NovelApplication.AgentRunProseRevisionFlowTest do
         assert run.consumed_budget["provider_calls"] == 3
         assert run.consumed_budget["tool_calls"] == 1
 
-        restored = TestAgenticLoopFixtures.persisted_transcript(run)
+        restored = TestAuthoringSessionFixtures.persisted_transcript(run)
         assert restored
         assert length(restored.call_ids) == 3
         assert length(tool_call_blocks(restored)) == 3

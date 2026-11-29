@@ -20,6 +20,7 @@ defmodule NovelApplication.SessionMessageReadTest do
     JudgmentProtocol,
     ObservationQualification,
     TestAgenticLoopFixtures,
+    TestAuthoringSessionFixtures,
     WorkService
   }
 
@@ -39,7 +40,7 @@ defmodule NovelApplication.SessionMessageReadTest do
   test "作者原话逐字节保留，来源指向真实消息而非采纳作品", context do
     original = "  未答问题：她为什么还没离开？\r\n不要替我决定。 e\u0301 👩‍💻  "
     transcript = transcript(context, "author-source", original)
-    :ok = TestAgenticLoopFixtures.append_segment!(transcript, status: "awaiting_author")
+    :ok = TestAuthoringSessionFixtures.append_segment!(transcript, status: "awaiting_author")
 
     assert {:ok, observed} = read(context, "author-source", 2)
     assert observed.summary == original
@@ -71,7 +72,7 @@ defmodule NovelApplication.SessionMessageReadTest do
   test "会话原文资格绑定真实 work/session 和精确页，不能借相同作品的其他会话授信", context do
     original = "旧钟在退潮时鸣响。"
     source = transcript(context, "qualification-author", original)
-    :ok = TestAgenticLoopFixtures.append_segment!(source, status: "completed")
+    :ok = TestAuthoringSessionFixtures.append_segment!(source, status: "completed")
     assert {:ok, raw} = read(context, "qualification-author", 2)
 
     leaf =
@@ -112,7 +113,7 @@ defmodule NovelApplication.SessionMessageReadTest do
       |> transcript("r08-multiple-authors", first)
       |> AuthoringTranscript.append_author_turn(second, "input:r08-second-author")
 
-    assert :ok = TestAgenticLoopFixtures.append_segment!(source, status: "awaiting_author")
+    assert :ok = TestAuthoringSessionFixtures.append_segment!(source, status: "awaiting_author")
     assert {:ok, first_read} = read(context, "r08-multiple-authors", 2)
     assert {:ok, second_read} = read(context, "r08-multiple-authors", 3)
 
@@ -145,7 +146,7 @@ defmodule NovelApplication.SessionMessageReadTest do
         "opaque" => "private-provider-state"
       })
 
-    :ok = TestAgenticLoopFixtures.append_segment!(source, status: "completed")
+    :ok = TestAuthoringSessionFixtures.append_segment!(source, status: "completed")
 
     assert {:ok, first} = read(context, "long-answer", 3)
     assert first.summary == first_text
@@ -206,7 +207,7 @@ defmodule NovelApplication.SessionMessageReadTest do
         content: %{summary: "tool-private-source"}
       })
 
-    :ok = TestAgenticLoopFixtures.append_segment!(source, status: "completed")
+    :ok = TestAuthoringSessionFixtures.append_segment!(source, status: "completed")
     assert {:ok, %{summary: "前段\r\n  后段"}} = read(context, "role-source", 3)
 
     for sequence <- [1, 4, 5] do
@@ -251,7 +252,7 @@ defmodule NovelApplication.SessionMessageReadTest do
     :ok =
       context
       |> transcript("scoped-source", "不能被其他会话读到")
-      |> TestAgenticLoopFixtures.append_segment!(status: "completed")
+      |> TestAuthoringSessionFixtures.append_segment!(status: "completed")
 
     {:ok, other_work} = WorkService.create(%{title: "另一作品"})
 
@@ -277,16 +278,16 @@ defmodule NovelApplication.SessionMessageReadTest do
 
   test "交错提交仍按 run_sequence 定位，取消和失败原文保留真实状态", context do
     a = transcript(context, "interleave-a", "A 的未答问题")
-    :ok = TestAgenticLoopFixtures.append_segment!(a, status: "running")
+    :ok = TestAuthoringSessionFixtures.append_segment!(a, status: "running")
 
     b =
       context
       |> transcript("interleave-b", "B 的问题")
       |> AuthoringTranscript.append_assistant("B 的答复", [])
 
-    :ok = TestAgenticLoopFixtures.append_segment!(b, status: "completed")
+    :ok = TestAuthoringSessionFixtures.append_segment!(b, status: "completed")
     a = AuthoringTranscript.append_assistant(a, "A 取消前的答复和未完成承诺", [])
-    :ok = TestAgenticLoopFixtures.append_segment!(a, status: "cancelled")
+    :ok = TestAuthoringSessionFixtures.append_segment!(a, status: "cancelled")
 
     assert {:ok, observed} = read(context, "interleave-a", 3)
     assert observed.summary == "A 取消前的答复和未完成承诺"
@@ -300,7 +301,7 @@ defmodule NovelApplication.SessionMessageReadTest do
       |> transcript("failed-source", "失败前作者的原问题")
       |> AuthoringTranscript.append_assistant("失败前已可见的答复", [])
 
-    :ok = TestAgenticLoopFixtures.append_segment!(failed, status: "failed")
+    :ok = TestAuthoringSessionFixtures.append_segment!(failed, status: "failed")
     assert {:ok, failed_page} = read(context, "failed-source", 3)
     assert failed_page.summary == "失败前已可见的答复"
     assert failed_page.facts.run_status == "failed"
@@ -310,7 +311,7 @@ defmodule NovelApplication.SessionMessageReadTest do
     :ok =
       context
       |> transcript("bad-version", "损坏版本不得返回这句原文")
-      |> TestAgenticLoopFixtures.append_segment!(status: "completed")
+      |> TestAuthoringSessionFixtures.append_segment!(status: "completed")
 
     SQL.query!(
       Repo,
@@ -326,7 +327,7 @@ defmodule NovelApplication.SessionMessageReadTest do
     :ok =
       context
       |> transcript("bad-role", "不能靠被篡改的 role 读取")
-      |> TestAgenticLoopFixtures.append_segment!(status: "completed")
+      |> TestAuthoringSessionFixtures.append_segment!(status: "completed")
 
     SQL.query!(
       Repo,
@@ -340,7 +341,7 @@ defmodule NovelApplication.SessionMessageReadTest do
   test "真实观察携原文/coverage/hash进入下一请求，来源可用于 used_refs 和三类投影", context do
     original = "  请回查这句完整答复。\r\n我尚未履行的承诺仍在这里。  "
     source = transcript(context, "wire-source", original)
-    :ok = TestAgenticLoopFixtures.append_segment!(source, status: "completed")
+    :ok = TestAuthoringSessionFixtures.append_segment!(source, status: "completed")
     {:ok, observed} = read(context, "wire-source", 2)
     source_ref = "session_message:wire-source:2"
 
@@ -414,7 +415,7 @@ defmodule NovelApplication.SessionMessageReadTest do
       )
       |> AuthoringTranscript.append_assistant(original, [])
 
-    :ok = TestAgenticLoopFixtures.append_segment!(source, status: "completed")
+    :ok = TestAuthoringSessionFixtures.append_segment!(source, status: "completed")
     test_pid = self()
 
     execution =
@@ -536,7 +537,7 @@ defmodule NovelApplication.SessionMessageReadTest do
     original = String.duplicate("e\u0301👩‍💻", 6000) <> "  尾声\r\n"
     source_ref = "input:r08-page-source"
     source = transcript(context, "r08-page-source", original)
-    assert :ok = TestAgenticLoopFixtures.append_segment!(source, status: "completed")
+    assert :ok = TestAuthoringSessionFixtures.append_segment!(source, status: "completed")
 
     assert {:ok, first} = read(context, "r08-page-source", 2, 0)
     assert {:ok, second} = read(context, "r08-page-source", 2, 6000)
@@ -587,7 +588,7 @@ defmodule NovelApplication.SessionMessageReadTest do
       |> transcript("r08-invalid-read", original)
       |> AuthoringTranscript.append_assistant("助手的同名答复，不能冒充作者原文。", [])
 
-    assert :ok = TestAgenticLoopFixtures.append_segment!(source, status: "completed")
+    assert :ok = TestAuthoringSessionFixtures.append_segment!(source, status: "completed")
     assert {:ok, observed} = read(context, "r08-invalid-read", 2)
     assert {:ok, assistant} = read(context, "r08-invalid-read", 3)
     ref = "input:r08-invalid-read"
@@ -624,7 +625,7 @@ defmodule NovelApplication.SessionMessageReadTest do
   test "R08 父观察不可用时，完整 ok 作者原文叶也不能授予来源资格", context do
     source_ref = "input:r08-parent-observation"
     source = transcript(context, "r08-parent-observation", "  作者原文仍需真实可用的观察。\r\n")
-    assert :ok = TestAgenticLoopFixtures.append_segment!(source, status: "completed")
+    assert :ok = TestAuthoringSessionFixtures.append_segment!(source, status: "completed")
     assert {:ok, observed} = read(context, "r08-parent-observation", 2)
     request = observed_request(context, [observed])
 
@@ -667,7 +668,7 @@ defmodule NovelApplication.SessionMessageReadTest do
     source_run = "r08-registration-source"
     source_ref = "input:" <> source_run
     source = transcript(context, source_run, original)
-    assert :ok = TestAgenticLoopFixtures.append_segment!(source, status: "completed")
+    assert :ok = TestAuthoringSessionFixtures.append_segment!(source, status: "completed")
 
     for index <- 0..12 do
       assert {:ok, _} =

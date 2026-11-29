@@ -12,7 +12,7 @@ defmodule NovelApplication.SessionMessageReadResponseValidationTest do
     AuthoringTranscript,
     ExplorationService,
     JudgmentProtocol,
-    TestAgenticLoopFixtures,
+    TestAuthoringSessionFixtures,
     WorkService
   }
 
@@ -33,7 +33,7 @@ defmodule NovelApplication.SessionMessageReadResponseValidationTest do
     tail = "  原始末行。\r\n"
     original = first_text <> tail
     {source, receipt} = rejected_session_source(context, "r08-rejected-pages", original)
-    :ok = TestAgenticLoopFixtures.append_segment!(source, status: "completed")
+    :ok = TestAuthoringSessionFixtures.append_segment!(source, status: "completed")
 
     assert {:ok, first} = read(context, "r08-rejected-pages", 3)
     assert {:ok, last} = read(context, "r08-rejected-pages", 3, 6000)
@@ -142,7 +142,7 @@ defmodule NovelApplication.SessionMessageReadResponseValidationTest do
           }
         )
 
-      :ok = TestAgenticLoopFixtures.append_segment!(source, status: status)
+      :ok = TestAuthoringSessionFixtures.append_segment!(source, status: status)
 
       for sequence <- [2, 3, 5] do
         assert {:ok, observed} = read(context, run_id, sequence)
@@ -161,7 +161,7 @@ defmodule NovelApplication.SessionMessageReadResponseValidationTest do
       })
 
     source = %{source | messages: source.messages ++ [reply]}
-    :ok = TestAgenticLoopFixtures.append_segment!(source, status: "completed")
+    :ok = TestAuthoringSessionFixtures.append_segment!(source, status: "completed")
     assert {:ok, observed} = read(context, "r08-corrected-reply", 5)
     assert observed.summary == "实际纠正后的回复。"
     refute Map.has_key?(observed.facts, :validation_result)
@@ -171,7 +171,7 @@ defmodule NovelApplication.SessionMessageReadResponseValidationTest do
   @tag :r08_response_rejection
   test "R08 持久拒收回执的响应绑定损坏时回查失败关闭，不伪装无回执或猜正文", context do
     {source, _} = rejected_session_source(context, "r08-broken-receipt", "必须保持真实失败身份。")
-    :ok = TestAgenticLoopFixtures.append_segment!(source, status: "completed")
+    :ok = TestAuthoringSessionFixtures.append_segment!(source, status: "completed")
     notice = List.last(source.messages) |> Map.put(:provider_run_ref, "different-real-response")
 
     SQL.query!(

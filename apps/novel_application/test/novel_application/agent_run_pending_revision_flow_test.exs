@@ -15,6 +15,7 @@ defmodule NovelApplication.AgentRunPendingRevisionFlowTest do
     ArtifactAssembler,
     DialoguePlanningService,
     TestAgenticLoopFixtures,
+    TestAuthoringSessionFixtures,
     TurnResultBuilder,
     WorkService
   }
@@ -500,7 +501,7 @@ defmodule NovelApplication.AgentRunPendingRevisionFlowTest do
       # 真实 DB 私有列不是 null；canonical 与 ProviderRun/同次日志引用同一批调用。
       run = AgentRunLog.get_run(run_id)
       assert run.status == "failed"
-      transcript = TestAgenticLoopFixtures.persisted_transcript(run)
+      transcript = TestAuthoringSessionFixtures.persisted_transcript(run)
       assert transcript.run.run_id == run_id
 
       assistants =

@@ -12,7 +12,7 @@ defmodule NovelApplication.TranscriptCompactionRecoveryTest do
     TranscriptCompactionSummary
   }
 
-  alias NovelApplication.{AgentRunMaintenance, AuthoringTranscript, TestAgenticLoopFixtures}
+  alias NovelApplication.{AgentRunMaintenance, AuthoringTranscript, TestAuthoringSessionFixtures}
   alias NovelCommon.Contracts.{ProviderOutput, ProviderRun}
   alias NovelDomain.{AgentNextStepDecision, AgentRun}
   alias NovelPersistence.{AgentRunLog, ProviderRunLog, Repo}
@@ -36,7 +36,7 @@ defmodule NovelApplication.TranscriptCompactionRecoveryTest do
     end)
 
     prior = transcript("history", @author) |> AuthoringTranscript.append_assistant(@discussion)
-    :ok = TestAgenticLoopFixtures.append_segment!(prior, status: "completed")
+    :ok = TestAuthoringSessionFixtures.append_segment!(prior, status: "completed")
     state = state("owner")
 
     {execution, context} =
@@ -60,7 +60,7 @@ defmodule NovelApplication.TranscriptCompactionRecoveryTest do
     assert {:reply, {:ok, %{compacted: true}}, recovered} =
              AgentRunMaintenance.start(facts.state, nil, :automatic)
 
-    restored = TestAgenticLoopFixtures.persisted_transcript("owner")
+    restored = TestAuthoringSessionFixtures.persisted_transcript("owner")
     checkpoint = Enum.find(restored.messages, &(&1.role == "checkpoint"))
 
     assert hd(checkpoint.blocks).discussion.response_text ==
@@ -104,13 +104,13 @@ defmodule NovelApplication.TranscriptCompactionRecoveryTest do
     assert {:ok, nil} = TranscriptCompactionSummary.pending_plan(facts.state.run)
     assert ProviderRunLog.get_run("prun-recovery") == original
 
-    assert TestAgenticLoopFixtures.persisted_transcript("history").messages ==
+    assert TestAuthoringSessionFixtures.persisted_transcript("history").messages ==
              facts.prior.messages
 
     later_history =
       transcript("history-later", @author) |> AuthoringTranscript.append_assistant(@discussion)
 
-    :ok = TestAgenticLoopFixtures.append_segment!(later_history, status: "completed")
+    :ok = TestAuthoringSessionFixtures.append_segment!(later_history, status: "completed")
     target = state("later-owner")
     received_response(target.run, history: "history-later", suffix: "-later")
     assert {:ok, _} = AgentRunLog.upsert_run(%{id: "owner", status: "failed", phase: "stopped"})
@@ -143,7 +143,7 @@ defmodule NovelApplication.TranscriptCompactionRecoveryTest do
     assert length(ProviderRunLog.list_runs("owner")) == 1
     assert length(ProviderRunLog.list_runs("later-owner")) == 1
 
-    assert TestAgenticLoopFixtures.persisted_transcript("history").messages ==
+    assert TestAuthoringSessionFixtures.persisted_transcript("history").messages ==
              facts.prior.messages
   end
 
@@ -205,12 +205,12 @@ defmodule NovelApplication.TranscriptCompactionRecoveryTest do
     assert [event] = checkpoints(facts.state.run.run_id)
     assert event.payload["covered_counts"]["discussion_messages"] == 1
     refute inspect(event) =~ @response
-    restored = TestAgenticLoopFixtures.persisted_transcript(facts.state.run.run_id)
+    restored = TestAuthoringSessionFixtures.persisted_transcript(facts.state.run.run_id)
     checkpoint = Enum.find(restored.messages, &(&1.role == "checkpoint"))
     assert hd(checkpoint.blocks).discussion.response_text == @response
     assert ProviderRunLog.get_run("prun-recovery").operation_checkpoint == nil
 
-    assert TestAgenticLoopFixtures.persisted_transcript("history").messages ==
+    assert TestAuthoringSessionFixtures.persisted_transcript("history").messages ==
              facts.prior.messages
 
     assert :ok = ProviderRunLog.record_execution(facts.execution, facts.context)
@@ -243,12 +243,12 @@ defmodule NovelApplication.TranscriptCompactionRecoveryTest do
     assert [_] = checkpoints("later")
     assert recovered.run.consumed_budget == target.run.consumed_budget
     assert ProviderRunLog.list_runs("later") == []
-    restored = TestAgenticLoopFixtures.persisted_transcript("later")
+    restored = TestAuthoringSessionFixtures.persisted_transcript("later")
     checkpoint = Enum.find(restored.messages, &(&1.role == "checkpoint"))
     assert hd(checkpoint.blocks).discussion.provider_run_ref == "prun-recovery"
     assert hd(checkpoint.blocks).discussion.response_text == @response
 
-    assert TestAgenticLoopFixtures.persisted_transcript("history").messages ==
+    assert TestAuthoringSessionFixtures.persisted_transcript("history").messages ==
              facts.prior.messages
   end
 
@@ -288,7 +288,7 @@ defmodule NovelApplication.TranscriptCompactionRecoveryTest do
       assert checkpoints("owner") == []
 
       refute Enum.any?(
-               TestAgenticLoopFixtures.persisted_transcript("owner").messages,
+               TestAuthoringSessionFixtures.persisted_transcript("owner").messages,
                &(&1.role == "checkpoint")
              )
 
@@ -581,7 +581,7 @@ defmodule NovelApplication.TranscriptCompactionRecoveryTest do
 
   defp state(id) do
     transcript = transcript(id, "保持之前的待办，继续讨论。")
-    :ok = TestAgenticLoopFixtures.append_segment!(transcript, status: "awaiting_author")
+    :ok = TestAuthoringSessionFixtures.append_segment!(transcript, status: "awaiting_author")
 
     {:ok, run} =
       AgentRun.new(

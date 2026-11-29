@@ -18,6 +18,7 @@ defmodule NovelApplication.AgentRunFlows.AuthoringSessionToolHistoryTest do
   alias NovelApplication.AuthoringTranscript
   alias NovelApplication.DialoguePlanningService
   alias NovelApplication.TestAgenticLoopFixtures
+  alias NovelApplication.TestAuthoringSessionFixtures
   alias NovelApplication.TraceReplayService
   alias NovelCommon.Contracts.AuthoringTask
   alias NovelCommon.Contracts.ToolRequest
@@ -129,8 +130,8 @@ defmodule NovelApplication.AgentRunFlows.AuthoringSessionToolHistoryTest do
          %{dir: dir, work: work, session: session} do
       System.put_env(@quality_revision_retry_env, "1")
       {parent_run_id, source, author_text} = run_persisted_slice_verify_source(work, session)
-      parent_segment = TestAgenticLoopFixtures.persisted_segment(parent_run_id)
-      parent_transcript = TestAgenticLoopFixtures.persisted_transcript(parent_run_id)
+      parent_segment = TestAuthoringSessionFixtures.persisted_segment(parent_run_id)
+      parent_transcript = TestAuthoringSessionFixtures.persisted_transcript(parent_run_id)
       [source_pending] = source.adoption_state.pending
       original_body = prose_body(source_pending)
       parent = self()
@@ -193,7 +194,7 @@ defmodule NovelApplication.AgentRunFlows.AuthoringSessionToolHistoryTest do
       assert {:ok, state} = AgentRunService.state(run_id)
       assert state.run.consumed_budget.provider_calls == 3
       assert state.run.consumed_budget.tool_calls == 1
-      child_transcript = TestAgenticLoopFixtures.persisted_transcript(run_id)
+      child_transcript = TestAuthoringSessionFixtures.persisted_transcript(run_id)
       child_calls = tool_call_blocks(child_transcript)
       assert [first, second, evaluator] = child_calls
 
@@ -213,7 +214,7 @@ defmodule NovelApplication.AgentRunFlows.AuthoringSessionToolHistoryTest do
                validation_blocks(child_transcript)
 
       refute Enum.any?(child_transcript.messages, &(&1.role == "user"))
-      assert TestAgenticLoopFixtures.persisted_segment(parent_run_id) == parent_segment
+      assert TestAuthoringSessionFixtures.persisted_segment(parent_run_id) == parent_segment
 
       assert_receive {:parented_revision_artifact,
                       %{run_ref: ^run_id, payload: %{turn_result: revision}}},
@@ -246,7 +247,7 @@ defmodule NovelApplication.AgentRunFlows.AuthoringSessionToolHistoryTest do
     test "新 child 段真正复用父 canonical call_id 时原提交事务仍拒绝",
          %{dir: dir, work: work, session: session} do
       {parent_run_id, source, _author_text} = run_persisted_slice_verify_source(work, session)
-      parent_transcript = TestAgenticLoopFixtures.persisted_transcript(parent_run_id)
+      parent_transcript = TestAuthoringSessionFixtures.persisted_transcript(parent_run_id)
 
       [parent_call] =
         Enum.filter(

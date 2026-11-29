@@ -73,5 +73,6 @@ defmodule NovelApplication.TestAssertions do
   end
 end
 
+Code.require_file(Path.expand("support/authoring_session_fixtures.exs", __DIR__))
 Code.require_file(Path.expand("support/agentic_loop_fixtures.exs", __DIR__))
 Code.require_file(Path.expand("support/prose_revision_evidence_fixtures.exs", __DIR__))

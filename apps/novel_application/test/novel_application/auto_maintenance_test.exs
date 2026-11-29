@@ -15,7 +15,7 @@ defmodule NovelApplication.AutoMaintenanceTest do
   alias NovelApplication.AgentRunFlows.AuthoringSession
   alias NovelApplication.AgentRunService
   alias NovelApplication.AuthoringTranscript
-  alias NovelApplication.TestAgenticLoopFixtures
+  alias NovelApplication.TestAuthoringSessionFixtures
   alias NovelApplication.WorkSessionService
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.Projection
@@ -69,7 +69,7 @@ defmodule NovelApplication.AutoMaintenanceTest do
     refute Enum.any?(Map.values(record.payload), &(is_binary(&1) and &1 =~ "%"))
 
     run = AgentRunLog.get_run(run_id)
-    restored = TestAgenticLoopFixtures.persisted_transcript(run)
+    restored = TestAuthoringSessionFixtures.persisted_transcript(run)
     assert Enum.any?(restored.messages, &(&1.role == "checkpoint"))
     # 原文保留：被整理 exchange 的 observation 仍在 canonical 记录中。
     assert inspect(restored.messages) =~ "call-1"
@@ -80,7 +80,7 @@ defmodule NovelApplication.AutoMaintenanceTest do
     # 更早 run 的 canonical 历史直接播种到会话存储（不启动执行）。
     prior_id = unique_run_id()
     prior = multi_turn_transcript(prior_id, earlier: 5, current: 0, second_turn: false)
-    assert :ok = TestAgenticLoopFixtures.append_segment!(prior, status: "completed")
+    assert :ok = TestAuthoringSessionFixtures.append_segment!(prior, status: "completed")
 
     run_id = unique_run_id()
 
@@ -114,7 +114,7 @@ defmodule NovelApplication.AutoMaintenanceTest do
     # 会话视图：prior 5 个已完成交换在更早回合，keep=4 → 只整理最早 1 个。
     assert record.payload["covered_counts"]["tool_exchanges"] == 1
 
-    persisted = TestAgenticLoopFixtures.persisted_transcript(run_id)
+    persisted = TestAuthoringSessionFixtures.persisted_transcript(run_id)
     checkpoint = Enum.find(persisted.messages, &(&1.role == "checkpoint"))
     assert checkpoint
     assert checkpoint.blocks |> hd() |> Map.get(:covers) |> Map.get(:call_ids) == ["call-1"]
@@ -187,7 +187,7 @@ defmodule NovelApplication.AutoMaintenanceTest do
     assert record.payload["covered_counts"]["tool_exchanges"] == 2
 
     run = AgentRunLog.get_run(run_id)
-    restored = TestAgenticLoopFixtures.persisted_transcript(run)
+    restored = TestAuthoringSessionFixtures.persisted_transcript(run)
 
     assert Enum.any?(restored.messages, fn message ->
              Enum.any?(message.blocks, &(Map.get(&1, :call_id) == "call-pending"))
@@ -220,7 +220,7 @@ defmodule NovelApplication.AutoMaintenanceTest do
     assert [record] = checkpoint_events(run_id)
     assert record.payload["covered_counts"]["tool_exchanges"] == 2
     run = AgentRunLog.get_run(run_id)
-    restored = TestAgenticLoopFixtures.persisted_transcript(run)
+    restored = TestAuthoringSessionFixtures.persisted_transcript(run)
     assert Enum.count(restored.messages, &(&1.role == "checkpoint")) == 1
   end
 
@@ -317,7 +317,7 @@ defmodule NovelApplication.AutoMaintenanceTest do
         )
         |> AuthoringTranscript.append_assistant("早期建议。稍后我会确认动机。", [])
 
-      :ok = TestAgenticLoopFixtures.append_segment!(prior, status: "completed")
+      :ok = TestAuthoringSessionFixtures.append_segment!(prior, status: "completed")
 
       observe = fn event ->
         send(
@@ -378,7 +378,7 @@ defmodule NovelApplication.AutoMaintenanceTest do
         restored = Enum.find(page.transcript, &(&1.role == "assistant"))
         assert restored.turn_result.agent_run.status == Atom.to_string(expected)
 
-        assert TestAgenticLoopFixtures.persisted_transcript(prior.run.run_id).messages ==
+        assert TestAuthoringSessionFixtures.persisted_transcript(prior.run.run_id).messages ==
                  prior.messages
       after
         send(worker, :release_summary)
@@ -519,7 +519,7 @@ defmodule NovelApplication.AutoMaintenanceTest do
 
   defp assert_no_checkpoint(run_id) do
     run = AgentRunLog.get_run(run_id)
-    restored = TestAgenticLoopFixtures.persisted_transcript(run)
+    restored = TestAuthoringSessionFixtures.persisted_transcript(run)
     refute Enum.any?(restored.messages, &(&1.role == "checkpoint"))
   end
 

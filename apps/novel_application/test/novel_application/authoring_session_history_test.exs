@@ -15,7 +15,7 @@ defmodule NovelApplication.AuthoringSessionHistoryTest do
 
   alias NovelApplication.AuthoringSessionHistory
   alias NovelApplication.AuthoringTranscript
-  alias NovelApplication.TestAgenticLoopFixtures
+  alias NovelApplication.TestAuthoringSessionFixtures
   alias NovelApplication.TranscriptCompactionSummary, as: Summary
   alias NovelCommon.RequestIR
   alias NovelDomain.AgentRun
@@ -52,7 +52,7 @@ defmodule NovelApplication.AuthoringSessionHistoryTest do
   # 本 helper 只播种已完成的历史；活动 run 由各测试显式构造。
   defp seed_transcript!(transcript, run_id) do
     assert transcript.run.run_id == run_id
-    :ok = TestAgenticLoopFixtures.append_segment!(transcript, status: "completed")
+    :ok = TestAuthoringSessionFixtures.append_segment!(transcript, status: "completed")
     transcript
   end
 

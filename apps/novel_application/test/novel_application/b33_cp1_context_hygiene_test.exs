@@ -11,6 +11,7 @@ defmodule NovelApplication.B33CP1ContextHygieneTest do
   alias NovelApplication.JudgmentProtocol
   alias NovelApplication.JudgmentToolContract
   alias NovelApplication.TestAgenticLoopFixtures
+  alias NovelApplication.TestAuthoringSessionFixtures
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.Compaction
   alias NovelCommon.RequestIR.Projection
@@ -602,7 +603,7 @@ defmodule NovelApplication.B33CP1ContextHygieneTest do
         history
       end
 
-    :ok = TestAgenticLoopFixtures.append_segment!(history, status: "completed")
+    :ok = TestAuthoringSessionFixtures.append_segment!(history, status: "completed")
     {:ok, committed} = AuthoringSessionHistory.fetch(run)
 
     input =

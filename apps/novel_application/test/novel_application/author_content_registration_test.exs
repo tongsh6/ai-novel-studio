@@ -12,6 +12,7 @@ defmodule NovelApplication.AuthorContentRegistrationTest do
   alias NovelApplication.DialoguePlanningService
   alias NovelApplication.JudgmentProtocol
   alias NovelApplication.TestAgenticLoopFixtures
+  alias NovelApplication.TestAuthoringSessionFixtures
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.MessageCoverage
   alias NovelDomain.AgentRun
@@ -409,7 +410,7 @@ defmodule NovelApplication.AuthorContentRegistrationTest do
         )
 
       assert :ok =
-               TestAgenticLoopFixtures.append_segment!(
+               TestAuthoringSessionFixtures.append_segment!(
                  transcript,
                  status: "completed"
                )

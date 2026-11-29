@@ -19,7 +19,7 @@ defmodule NovelApplication.B81Cp4SessionReplayTest do
   alias NovelApplication.AuthoringReplay
   alias NovelApplication.AuthoringSessionHistory
   alias NovelApplication.AuthoringTranscript
-  alias NovelApplication.TestAgenticLoopFixtures
+  alias NovelApplication.TestAuthoringSessionFixtures
   alias NovelApplication.TranscriptCompaction
   alias NovelApplication.WorkService
   alias NovelCommon.RequestIR
@@ -68,7 +68,7 @@ defmodule NovelApplication.B81Cp4SessionReplayTest do
 
   defp next_run_view!(work, session, run_id) do
     current = base_transcript(work, session, run_id, "后续作者输入：继续讨论。")
-    :ok = TestAgenticLoopFixtures.append_segment!(current, status: "running")
+    :ok = TestAuthoringSessionFixtures.append_segment!(current, status: "running")
     {:ok, history} = AuthoringSessionHistory.fetch(current.run)
     AuthoringSessionHistory.compose(current, history)
   end
@@ -119,7 +119,7 @@ defmodule NovelApplication.B81Cp4SessionReplayTest do
         checkpoint_plan([covered_call_id], "较新 run 整理更早交换")
       )
 
-    :ok = TestAgenticLoopFixtures.append_segment!(compacted, status: "completed")
+    :ok = TestAuthoringSessionFixtures.append_segment!(compacted, status: "completed")
     compacted
   end
 
@@ -161,7 +161,7 @@ defmodule NovelApplication.B81Cp4SessionReplayTest do
 
   defp seed_checkpointed!(work, session, run_id, summary) do
     transcript = checkpointed_transcript(work, session, run_id, summary)
-    :ok = TestAgenticLoopFixtures.append_segment!(transcript, status: "completed")
+    :ok = TestAuthoringSessionFixtures.append_segment!(transcript, status: "completed")
     transcript
   end
 
@@ -257,7 +257,7 @@ defmodule NovelApplication.B81Cp4SessionReplayTest do
       base_transcript(work, session, "run-cp4-6", "作者原话六")
       |> append_exchange("call-run-cp4-6")
 
-    :ok = TestAgenticLoopFixtures.append_segment!(segment, status: "running")
+    :ok = TestAuthoringSessionFixtures.append_segment!(segment, status: "running")
 
     assert {:ok, restored, :session_segment} =
              AuthoringCheckpoint.restore(run_record(work, session, "run-cp4-6"), nil)
@@ -291,7 +291,7 @@ defmodule NovelApplication.B81Cp4SessionReplayTest do
       base_transcript(work, session, "run-b81-a", a_author)
       |> append_exchange(a_call)
 
-    :ok = TestAgenticLoopFixtures.append_segment!(a_transcript, status: "completed")
+    :ok = TestAuthoringSessionFixtures.append_segment!(a_transcript, status: "completed")
 
     # B：较新 run 的作者消息 + 真实覆盖 A call ID 的 canonical checkpoint。
     seed_checkpoint_covering!(work, session, "run-b81-b", b_author, a_call)
@@ -376,16 +376,16 @@ defmodule NovelApplication.B81Cp4SessionReplayTest do
     a_author_only =
       base_transcript(work, session, a_run, a_author, author_turn_ref: "turn-#{a_run}")
 
-    :ok = TestAgenticLoopFixtures.append_segment!(a_author_only, status: "running")
+    :ok = TestAuthoringSessionFixtures.append_segment!(a_author_only, status: "running")
 
     :ok =
-      TestAgenticLoopFixtures.append_segment!(
+      TestAuthoringSessionFixtures.append_segment!(
         base_transcript(work, session, b_run, b_author, author_turn_ref: "turn-#{b_run}"),
         status: "running"
       )
 
     a_full = append_exchange(a_author_only, a_call)
-    :ok = TestAgenticLoopFixtures.append_segment!(a_full, status: "completed")
+    :ok = TestAuthoringSessionFixtures.append_segment!(a_full, status: "completed")
 
     assert {:ok, history} =
              AuthoringSessionHistory.fetch(identity(work, session, a_run))
@@ -449,10 +449,10 @@ defmodule NovelApplication.B81Cp4SessionReplayTest do
       base_transcript(work, session, a_run, a_author, author_turn_ref: "turn-#{a_run}")
       |> append_exchange(a_call)
 
-    :ok = TestAgenticLoopFixtures.append_segment!(a, status: "running")
+    :ok = TestAuthoringSessionFixtures.append_segment!(a, status: "running")
 
     :ok =
-      TestAgenticLoopFixtures.append_segment!(
+      TestAuthoringSessionFixtures.append_segment!(
         base_transcript(work, session, "run-b81-current-b", b_author),
         status: "running"
       )
@@ -492,12 +492,12 @@ defmodule NovelApplication.B81Cp4SessionReplayTest do
     b_author_only =
       base_transcript(work, session, b_run, b_author, author_turn_ref: "turn-#{b_run}")
 
-    :ok = TestAgenticLoopFixtures.append_segment!(a_author_only, status: "running")
-    :ok = TestAgenticLoopFixtures.append_segment!(b_author_only, status: "running")
+    :ok = TestAuthoringSessionFixtures.append_segment!(a_author_only, status: "running")
+    :ok = TestAuthoringSessionFixtures.append_segment!(b_author_only, status: "running")
     b_full = append_exchange(b_author_only, b_call)
-    :ok = TestAgenticLoopFixtures.append_segment!(b_full, status: "completed")
+    :ok = TestAuthoringSessionFixtures.append_segment!(b_full, status: "completed")
     a_full = append_exchange(a_author_only, a_call)
-    :ok = TestAgenticLoopFixtures.append_segment!(a_full, status: "completed")
+    :ok = TestAuthoringSessionFixtures.append_segment!(a_full, status: "completed")
 
     assert {:ok, history} =
              AuthoringSessionHistory.fetch(identity(work, session, a_run))
@@ -532,7 +532,7 @@ defmodule NovelApplication.B81Cp4SessionReplayTest do
       }
 
       assert {:ok, a} = NovelApplication.JudgmentProtocol.transcript_for_production(input)
-      :ok = TestAgenticLoopFixtures.append_segment!(a, status: "running")
+      :ok = TestAuthoringSessionFixtures.append_segment!(a, status: "running")
 
       b_input = %{
         input
@@ -556,7 +556,7 @@ defmodule NovelApplication.B81Cp4SessionReplayTest do
           },
           else: b
 
-      :ok = TestAgenticLoopFixtures.append_segment!(b, status: "running")
+      :ok = TestAuthoringSessionFixtures.append_segment!(b, status: "running")
       assert {:ok, history} = AuthoringSessionHistory.fetch(a.run)
       before = AuthoringSessionHistory.compose(a, history)
       expected_prior = if @same_scope, do: "closed", else: "open"
@@ -593,7 +593,7 @@ defmodule NovelApplication.B81Cp4SessionReplayTest do
 
       assert {:ok, view} = AuthoringTranscript.from_request_ir(request)
       segment = AuthoringSessionHistory.strip_request_history(view)
-      :ok = TestAgenticLoopFixtures.append_segment!(segment, status: "running")
+      :ok = TestAuthoringSessionFixtures.append_segment!(segment, status: "running")
 
       assert {:ok, restored, :session_segment} =
                AuthoringCheckpoint.restore(run_record(work, session, a_run.run_id), nil)

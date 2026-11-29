@@ -10,8 +10,8 @@ defmodule NovelApplication.TranscriptCompactionRuntimeTest do
   alias NovelApplication.{
     AgentRunService,
     AuthoringTranscript,
-    TestAgenticLoopFixtures,
     TestAgentRunCleanup,
+    TestAuthoringSessionFixtures,
     TestTranscriptCompaction
   }
 
@@ -61,11 +61,11 @@ defmodule NovelApplication.TranscriptCompactionRuntimeTest do
              "turn_id" => prior.run.parent_turn_ref
            }
 
-    restored = TestAgenticLoopFixtures.persisted_transcript(run.run_id)
+    restored = TestAuthoringSessionFixtures.persisted_transcript(run.run_id)
     checkpoint = Enum.find(restored.messages, &(&1.role == "checkpoint"))
     assert hd(checkpoint.blocks).discussion.provider_run_ref == ctx.provider_run_id
 
-    assert TestAgenticLoopFixtures.persisted_transcript(prior.run.run_id).messages ==
+    assert TestAuthoringSessionFixtures.persisted_transcript(prior.run.run_id).messages ==
              prior.messages
 
     assert Enum.any?(restored.messages, fn message ->
@@ -106,7 +106,7 @@ defmodule NovelApplication.TranscriptCompactionRuntimeTest do
     assert checkpoint_events(run.run_id) == []
     assert ProviderRunLog.get_output(ctx.provider_run_id).status == "ok"
 
-    assert TestAgenticLoopFixtures.persisted_transcript(prior.run.run_id).messages ==
+    assert TestAuthoringSessionFixtures.persisted_transcript(prior.run.run_id).messages ==
              prior.messages
   end
 
@@ -163,7 +163,7 @@ defmodule NovelApplication.TranscriptCompactionRuntimeTest do
     refute_received {:runtime_summary_started, _, _}
     assert checkpoint_events(run.run_id) == []
 
-    assert TestAgenticLoopFixtures.persisted_transcript(prior.run.run_id).messages ==
+    assert TestAuthoringSessionFixtures.persisted_transcript(prior.run.run_id).messages ==
              prior.messages
   end
 
@@ -237,10 +237,10 @@ defmodule NovelApplication.TranscriptCompactionRuntimeTest do
     assert [event] = checkpoint_events(run.run_id)
     assert event.payload["covered_counts"]["discussion_messages"] == 1
 
-    assert TestAgenticLoopFixtures.persisted_transcript(prior.run.run_id).messages ==
+    assert TestAuthoringSessionFixtures.persisted_transcript(prior.run.run_id).messages ==
              prior.messages
 
-    restored = TestAgenticLoopFixtures.persisted_transcript(run.run_id)
+    restored = TestAuthoringSessionFixtures.persisted_transcript(run.run_id)
     checkpoint = Enum.find(restored.messages, &(&1.role == "checkpoint"))
     [covered] = hd(checkpoint.blocks).covers.message_refs
     assert covered.run_sequence == 5
@@ -366,7 +366,7 @@ defmodule NovelApplication.TranscriptCompactionRuntimeTest do
         |> AuthoringTranscript.append_assistant("第 #{index} 项建议仅供讨论。稍后我会确认动机。", [])
       end)
 
-    :ok = TestAgenticLoopFixtures.append_segment!(prior, status: "completed")
+    :ok = TestAuthoringSessionFixtures.append_segment!(prior, status: "completed")
     prior
   end
 

@@ -11,6 +11,7 @@ defmodule NovelApplication.AgentRunRuntimeTest do
   alias NovelApplication.AuthoringTranscript
   alias NovelApplication.DialoguePlanningService
   alias NovelApplication.TestAgenticLoopFixtures
+  alias NovelApplication.TestAuthoringSessionFixtures
   alias NovelCommon.Contracts.ProviderEvent
   alias NovelCommon.Contracts.ProviderOutput
   alias NovelCommon.Contracts.ProviderRun
@@ -160,7 +161,8 @@ defmodule NovelApplication.AgentRunRuntimeTest do
 
     task = LongRunTaskLog.get(state.run.long_run_task_ref)
 
-    assert TestAgenticLoopFixtures.persisted_transcript(run_id).messages == transcript.messages
+    assert TestAuthoringSessionFixtures.persisted_transcript(run_id).messages ==
+             transcript.messages
 
     assert task.checkpoint_data["agent_run"]["checkpoint_version"] == 3
     assert task.checkpoint_data["agent_run"]["authoring_segment_ref"]["run_id"] == run_id
@@ -256,7 +258,7 @@ defmodule NovelApplication.AgentRunRuntimeTest do
     assert state.stage_state.judgment_transcript == latest
     assert state.run.consumed_budget.provider_calls == 2
 
-    restored = TestAgenticLoopFixtures.persisted_transcript(run_id)
+    restored = TestAuthoringSessionFixtures.persisted_transcript(run_id)
     assert restored.messages == latest.messages
   end
 
@@ -305,7 +307,7 @@ defmodule NovelApplication.AgentRunRuntimeTest do
       assert state.stage_state[:judgment_transcript] == transcript
       assert state.run.consumed_budget.provider_calls == 2
 
-      assert TestAgenticLoopFixtures.persisted_transcript(run_id).messages != []
+      assert TestAuthoringSessionFixtures.persisted_transcript(run_id).messages != []
 
       task = LongRunTaskLog.get(state.run.long_run_task_ref)
       assert task.checkpoint_data["agent_run"]["checkpoint_version"] == 3
@@ -368,7 +370,7 @@ defmodule NovelApplication.AgentRunRuntimeTest do
 
     assert {:ok, state} = AgentRunService.state(run_id)
     task = LongRunTaskLog.get(state.run.long_run_task_ref)
-    restored = TestAgenticLoopFixtures.persisted_transcript(run_id)
+    restored = TestAuthoringSessionFixtures.persisted_transcript(run_id)
     assert task.checkpoint_data["agent_run"]["authoring_segment_ref"]["run_id"] == run_id
     refute Map.has_key?(task.checkpoint_data, "authoring_transcript")
 
@@ -443,7 +445,7 @@ defmodule NovelApplication.AgentRunRuntimeTest do
           """)
       end
 
-      before_segment = TestAgenticLoopFixtures.persisted_segment(run_id)
+      before_segment = TestAuthoringSessionFixtures.persisted_segment(run_id)
 
       try do
         assert {:error, :checkpoint_persistence_failed} =
@@ -452,7 +454,7 @@ defmodule NovelApplication.AgentRunRuntimeTest do
         assert {:ok, after_state} = AgentRunService.state(run_id)
         assert after_state.stage_state == before_state.stage_state
 
-        assert TestAgenticLoopFixtures.persisted_segment(run_id) == before_segment
+        assert TestAuthoringSessionFixtures.persisted_segment(run_id) == before_segment
 
         if failure == :rejected_checkpoint do
           assert LongRunTaskLog.get(task.id).checkpoint_data == task.checkpoint_data
@@ -1854,7 +1856,7 @@ defmodule NovelApplication.AgentRunRuntimeTest do
     persisted = LongRunTaskLog.get(task.id)
     assert persisted.checkpoint_data["private_reasoning"] == marker
     refute Map.has_key?(persisted.checkpoint_data, "authoring_transcript")
-    assert inspect(TestAgenticLoopFixtures.persisted_transcript(run_id)) =~ marker
+    assert inspect(TestAuthoringSessionFixtures.persisted_transcript(run_id)) =~ marker
 
     event = recovered.recovery_event
     assert event.event_type == :run_resumed
@@ -3175,7 +3177,7 @@ defmodule NovelApplication.AgentRunRuntimeTest do
       assert {:ok, after_failure_state} = AgentRunService.state(run_id)
       assert after_failure_state.stage_state == before_state.stage_state
 
-      assert TestAgenticLoopFixtures.persisted_segment(run_id) == before_segment
+      assert TestAuthoringSessionFixtures.persisted_segment(run_id) == before_segment
     after
       SQL.query!(Repo, "DROP TRIGGER reject_bounded_private_history")
     end
@@ -3189,10 +3191,10 @@ defmodule NovelApplication.AgentRunRuntimeTest do
 
     assert receipt.summary =~ "1 项已完成操作"
 
-    after_segment = TestAgenticLoopFixtures.persisted_segment(run_id)
+    after_segment = TestAuthoringSessionFixtures.persisted_segment(run_id)
     assert length(after_segment.messages) > length(before_segment.messages)
 
-    restored = TestAgenticLoopFixtures.persisted_transcript(run_id)
+    restored = TestAuthoringSessionFixtures.persisted_transcript(run_id)
     assert Enum.any?(restored.messages, &(&1.role == "checkpoint"))
     assert AgentRunLog.get_run(run_id).long_run_task_ref == nil
   end
@@ -3959,7 +3961,9 @@ defmodule NovelApplication.AgentRunRuntimeTest do
 
     assert {:ok, _record} = AgentRunLog.upsert_run(run_attrs)
 
-    if canonical_transcript, do: TestAgenticLoopFixtures.append_segment!(canonical_transcript)
+    if canonical_transcript,
+      do: TestAuthoringSessionFixtures.append_segment!(canonical_transcript)
+
     :ok
   end
 

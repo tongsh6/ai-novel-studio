@@ -21,6 +21,7 @@ defmodule NovelApplication.B81Cp3SessionCompactionTest do
   alias NovelApplication.AuthoringSessionHistory
   alias NovelApplication.AuthoringTranscript
   alias NovelApplication.JudgmentProtocol
+  alias NovelApplication.TestAuthoringSessionFixtures
   alias NovelApplication.TranscriptCompaction
   alias NovelCommon.Contracts.{AgentEvent, ProviderOutput}
   alias NovelCommon.RequestIR
@@ -81,7 +82,7 @@ defmodule NovelApplication.B81Cp3SessionCompactionTest do
   end
 
   defp seed_run!(transcript, status) do
-    NovelApplication.TestAgenticLoopFixtures.append_segment!(transcript, status: status)
+    TestAuthoringSessionFixtures.append_segment!(transcript, status: status)
   end
 
   defp first_round_transcript do
@@ -161,7 +162,7 @@ defmodule NovelApplication.B81Cp3SessionCompactionTest do
       version = unquote(version)
 
       for n <- 1..(rounds - 1) do
-        NovelApplication.TestAgenticLoopFixtures.append_segment!(
+        TestAuthoringSessionFixtures.append_segment!(
           discussion_segment(n),
           status: "completed"
         )
@@ -274,7 +275,7 @@ defmodule NovelApplication.B81Cp3SessionCompactionTest do
   for current_owner <- [true, false] do
     test "最近 K 计数包含受保护的完整讨论，当前 run=#{current_owner}" do
       for n <- 1..5 do
-        NovelApplication.TestAgenticLoopFixtures.append_segment!(discussion_segment(n),
+        TestAuthoringSessionFixtures.append_segment!(discussion_segment(n),
           status: "completed"
         )
       end
@@ -283,7 +284,7 @@ defmodule NovelApplication.B81Cp3SessionCompactionTest do
         if unquote(current_owner) do
           discussion_segment(6)
         else
-          NovelApplication.TestAgenticLoopFixtures.append_segment!(discussion_segment(6),
+          TestAuthoringSessionFixtures.append_segment!(discussion_segment(6),
             status: "awaiting_author"
           )
 
@@ -310,7 +311,7 @@ defmodule NovelApplication.B81Cp3SessionCompactionTest do
     for n <- 1..9 do
       text = if n == 1, do: String.duplicate("x", 150_000), else: String.duplicate("y", 40_000)
       transcript = discussion_segment(n, false) |> AuthoringTranscript.append_assistant(text)
-      NovelApplication.TestAgenticLoopFixtures.append_segment!(transcript, status: "completed")
+      TestAuthoringSessionFixtures.append_segment!(transcript, status: "completed")
     end
 
     current = discussion_segment(10, false)

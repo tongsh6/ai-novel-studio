@@ -5,7 +5,13 @@ defmodule NovelApplication.TranscriptCompactionSummaryTest do
 
   alias Ecto.Adapters.SQL
   alias NovelAgent.Provider.{AdapterExecution, Execution, Result}
-  alias NovelApplication.{AuthoringTranscript, TestAgenticLoopFixtures, TestTranscriptCompaction}
+
+  alias NovelApplication.{
+    AuthoringTranscript,
+    TestAuthoringSessionFixtures,
+    TestTranscriptCompaction
+  }
+
   alias NovelApplication.TranscriptCompactionSummary, as: Summary
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.{Compaction, MessageCoverage}
@@ -294,7 +300,7 @@ defmodule NovelApplication.TranscriptCompactionSummaryTest do
       )
       |> AuthoringTranscript.append_assistant("我建议先对照资料。稍后我会确认动机。")
 
-    TestAgenticLoopFixtures.append_segment!(transcript, status: "completed")
+    TestAuthoringSessionFixtures.append_segment!(transcript, status: "completed")
 
     messages =
       transcript.messages

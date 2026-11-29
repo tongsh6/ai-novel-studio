@@ -6,7 +6,7 @@ defmodule NovelApplication.AuthoringExecutionRefsTest do
   alias NovelAgent.Provider.Result
   alias NovelApplication.AuthoringCheckpoint
   alias NovelApplication.AuthoringTranscript
-  alias NovelApplication.TestAgenticLoopFixtures
+  alias NovelApplication.TestAuthoringSessionFixtures
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.Projection
   alias NovelPersistence.Repo
@@ -127,7 +127,7 @@ defmodule NovelApplication.AuthoringExecutionRefsTest do
     assert {:ok, segment} = AuthoringCheckpoint.encode_segment_for_write(original)
     assert segment.header["version"] == AuthoringCheckpoint.format_version()
 
-    :ok = TestAgenticLoopFixtures.append_segment!(original, status: "completed")
+    :ok = TestAuthoringSessionFixtures.append_segment!(original, status: "completed")
 
     assert {:ok, restored, :session_segment} = AuthoringCheckpoint.restore(record, nil)
 

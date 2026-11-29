@@ -30,7 +30,7 @@ defmodule NovelApplication.AgentRunResultCommitTest do
   alias NovelApplication.AuthoringCheckpoint
   alias NovelApplication.AuthoringTranscript
   alias NovelApplication.AuthorQuestion
-  alias NovelApplication.TestAgenticLoopFixtures
+  alias NovelApplication.TestAuthoringSessionFixtures
   alias NovelApplication.TurnResultBuilder
 
   alias NovelDomain.{AgentNextStepDecision, AgentStep, DecisionTrace}
@@ -288,7 +288,7 @@ defmodule NovelApplication.AgentRunResultCommitTest do
     assert run.consumed_budget["tool_calls"] == 1
     assert run.consumed_budget["provider_calls"] == 2
 
-    canonical = TestAgenticLoopFixtures.persisted_transcript(run)
+    canonical = TestAuthoringSessionFixtures.persisted_transcript(run)
     assert canonical
     assert inspect(canonical) =~ @private_marker
 
@@ -868,7 +868,7 @@ defmodule NovelApplication.AgentRunResultCommitTest do
     assert run.consumed_budget["provider_calls"] == 2
     assert run.completed_step_refs == [step.step_id]
 
-    canonical = TestAgenticLoopFixtures.persisted_transcript(run)
+    canonical = TestAuthoringSessionFixtures.persisted_transcript(run)
     assert canonical
     run_identity = canonical.run
     assert run_identity
