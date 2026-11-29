@@ -39,7 +39,7 @@ defmodule NovelApplication.TurnResultBuilder do
       schema_version: "3.0-draft",
       turn_id: frame.turn_id,
       frame_ref: frame.frame_id,
-      assistant_message: %{text: frame.author_visible_draft.message},
+      assistant_message: %{text: frame.author_visible_draft.message || ""},
       ui_cards: [],
       frame_summary: %{
         frame_type: frame.frame_type,

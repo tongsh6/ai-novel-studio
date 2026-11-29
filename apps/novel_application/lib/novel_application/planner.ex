@@ -33,6 +33,9 @@ defmodule NovelApplication.Planner do
     request = narration_request(tool_result, task)
 
     case LogContext.with_step("narrate_tool_result", fn -> result_fn.(request) end) do
+      {:ok, %{tool_calls: [_ | _]}} ->
+        deterministic_narration(tool_result)
+
       {:ok, %{content: content}} when is_binary(content) ->
         case String.trim(content) do
           "" -> deterministic_narration(tool_result)

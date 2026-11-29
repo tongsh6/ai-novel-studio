@@ -34,6 +34,21 @@ defmodule NovelDomain.DialogueFrameTest do
       assert DialogueFrame.validate(frame) == :ok
     end
 
+    test "execution candidate can omit process narrative without relaxing reply frames" do
+      frame = %DialogueFrame{
+        @valid_frame
+        | frame_type: :execution_candidate,
+          tool_need: %{needs_tool: true, reason_code: :tool_needed},
+          execution_readiness: :ready,
+          author_visible_draft: %{message: nil}
+      }
+
+      assert DialogueFrame.validate(frame) == :ok
+
+      assert {:error, _} =
+               DialogueFrame.validate(%{@valid_frame | author_visible_draft: %{message: nil}})
+    end
+
     test "returns error if required fields are missing" do
       frame = %DialogueFrame{@valid_frame | frame_id: nil, turn_id: ""}
       assert {:error, errors} = DialogueFrame.validate(frame)

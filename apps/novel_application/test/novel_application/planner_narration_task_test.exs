@@ -174,6 +174,22 @@ defmodule NovelApplication.PlannerNarrationTaskTest do
     refute_receive {:narration_prompt, _}, 20
   end
 
+  test "text narration does not publish a native tool response" do
+    provider = %Execution{
+      result_fn: fn _ ->
+        {:ok,
+         %{
+           content: "错误响应不能发布",
+           tool_calls: [%{id: "bad", name: "read_character", arguments: nil, raw_arguments: "{"}]
+         }}
+      end
+    }
+
+    text = Planner.narrate_tool_result(tool_result(), narration_task(), provider)
+    assert text =~ "本次操作已执行"
+    refute text =~ "错误响应不能发布"
+  end
+
   test "provider 失败或空内容 → 确定性叙述（不虚报完成）" do
     failing = %Execution{result_fn: fn _ -> {:error, %{type: :timeout}} end}
     empty = capture_provider(self(), "   ")

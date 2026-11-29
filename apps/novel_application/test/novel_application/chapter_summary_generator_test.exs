@@ -147,6 +147,23 @@ defmodule NovelApplication.ChapterSummaryGeneratorTest do
              )
   end
 
+  test "text summary does not accept a native tool call alongside valid four-column text" do
+    provider = %Execution{
+      result_fn: fn _ ->
+        {:ok,
+         %{
+           content: @four_column,
+           tool_calls: [
+             %{id: "bad", name: "read_character", arguments: nil, raw_arguments: "{\"query\":"}
+           ]
+         }}
+      end
+    }
+
+    assert {:error, :unexpected_summary_tool_call} =
+             ChapterSummaryGenerator.generate(%{task: task(), prose_text: "沈砚在巷口收好账单。"}, provider)
+  end
+
   test "空正文 → empty_prose（不发起模型调用）" do
     provider = capture_provider(self(), @four_column)
 

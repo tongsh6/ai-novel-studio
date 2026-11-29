@@ -80,6 +80,9 @@ defmodule NovelApplication.ChapterSummaryGenerator do
 
   # Provider execution 的完成形态只有 `{:ok, %Result{}}` / `{:error, map()}`
   # （Execution.complete/2 契约）。
+  defp handle_completion({:ok, %{tool_calls: [_ | _]}}),
+    do: {:error, :unexpected_summary_tool_call}
+
   defp handle_completion({:ok, %{content: text}}) when is_binary(text),
     do: parse_sections(text)
 

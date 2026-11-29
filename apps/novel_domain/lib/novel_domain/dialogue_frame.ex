@@ -34,7 +34,7 @@ defmodule NovelDomain.DialogueFrame do
           dialogue_goal: %{summary: String.t()},
           tool_need: %{needs_tool: boolean(), reason_code: reason_code()},
           execution_readiness: execution_readiness(),
-          author_visible_draft: %{message: String.t()},
+          author_visible_draft: %{message: String.t() | nil},
           evidence_summary: map(),
           uncertainty: [map()]
         }
@@ -93,6 +93,18 @@ defmodule NovelDomain.DialogueFrame do
     end
   end
 
+  @doc "执行候选的过程正文可缺失；其他会话帧保留实际正文义务。"
+  def valid_author_visible_draft?(%__MODULE__{author_visible_draft: draft} = frame)
+      when is_map(draft) do
+    case Map.fetch(draft, :message) do
+      {:ok, nil} -> frame.frame_type == :execution_candidate
+      {:ok, message} -> is_binary(message) and message != ""
+      :error -> false
+    end
+  end
+
+  def valid_author_visible_draft?(%__MODULE__{}), do: false
+
   defp check_required(errors, frame) do
     required = [
       {:frame_id, frame.frame_id},
@@ -119,7 +131,7 @@ defmodule NovelDomain.DialogueFrame do
       not is_map(draft) ->
         ["author_visible_draft must be a map" | errors]
 
-      is_nil(draft[:message]) || draft[:message] == "" ->
+      not valid_author_visible_draft?(frame) ->
         ["author_visible_draft.message is required" | errors]
 
       true ->
