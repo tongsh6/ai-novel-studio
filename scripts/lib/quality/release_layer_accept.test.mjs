@@ -31,14 +31,14 @@ function write(root, rel, content, mode) {
   if (mode) fs.chmodSync(target, mode);
 }
 
-function scenarioEntry(id, { status = "active", blockedReason, tier = "release", surface = "browser" } = {}) {
+function scenarioEntry(id, { status = "active", blockedReason, tier = "release", surface = "tauri" } = {}) {
   const lines = [
     `  - id: ${id}`,
     `    title: "fixture ${id}"`,
     `    tier: ${tier}`,
     `    surface: ${surface}`,
     `    manifest: quality/acceptance/scenarios/${id}.yml`,
-    `    driver: frontend/slice-verify/fixture-driver.mjs`,
+    `    driver: scripts/native_fixture_driver.mjs`,
     `    entrypoint: bash scripts/quality_accept.sh ${id} --surface ${surface}`,
   ];
   if (status === "blocked") {
@@ -63,21 +63,31 @@ function buildFixture(scenarios) {
     "scripts/lib/native_ui/authoring_capture_evidence.mjs",
     "export const authorVisibleScenarioSpec = () => null;\n",
   );
-  write(root, "frontend/slice-verify/fixture-driver.mjs", "// fixture driver\n");
-  // 假 runner：pass 造 summary；fail 退出 1；missing 退出 0 但不留证据。
+  write(root, "scripts/native_fixture_driver.mjs", "// fixture driver\n");
+  // 假 tauri runner：pass 造 summary；fail 退出 1；missing 退出 0 但不留证据。
   write(
     root,
-    "scripts/slice_verify.sh",
+    "scripts/tauri_slice_verify.sh",
     `#!/usr/bin/env bash
 set -euo pipefail
+provider="slice_verify"
+if [[ "\${1:-}" == "--provider" ]]; then
+  provider="$2"
+  shift 2
+fi
 id="$1"
 root="$(cd "$(dirname "$0")/.." && pwd)"
+suffix="-tauri"
+if [[ "$provider" != "slice_verify" ]]; then
+  suffix="-tauri-$provider"
+fi
+dir="$root/artifacts/slice-verify/\${id}\${suffix}"
 case "$id" in
   *-fail) echo "[fixture-runner] forced failure for $id" >&2; exit 1 ;;
   *-missing) echo "[fixture-runner] success without evidence for $id"; exit 0 ;;
   *)
-    mkdir -p "$root/artifacts/slice-verify/$id"
-    printf '{"slice_id":"%s","status":"passed"}\\n' "$id" > "$root/artifacts/slice-verify/$id/summary.json"
+    mkdir -p "$dir"
+    printf '{"slice_id":"%s","status":"passed","surface":"tauri","driver":"ax-native-system-ui"}\\n' "$id" > "$dir/summary.json"
     echo "[fixture-runner] pass $id"
     ;;
 esac

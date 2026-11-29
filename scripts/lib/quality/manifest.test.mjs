@@ -1,4 +1,4 @@
-// B41 CP1：manifest 纯语义规则的负例与回归测试。
+// B41 CP1：manifest 纯语义规则的负例与回归测试（桌面优先，仅支持 tauri）。
 // 运行：node --test scripts/lib/quality/manifest.test.mjs
 //
 // 职责边界（B84 A1/A2）：
@@ -12,7 +12,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { idsByTier, validateProject } from "./manifest.mjs";
 import {
-  DRIVER_PATH,
   SCENARIO_IDS,
   draftEntry,
   memoryFixtureProject,
@@ -200,60 +199,15 @@ test("纯语义：draft manifest 缺 status_note 必须失败", () => {
   );
 });
 
-test("纯语义：runner/surface/entrypoint 规则矩阵全部硬失败", () => {
+test("纯语义：桌面优先 runner/surface/entrypoint 规则矩阵全部硬失败", () => {
   const cases = [
+    [{ surface: "browser" }, /未知 surface browser/u],
+    [{ runner: "slice_verify" }, /不支持的 runner slice_verify/u],
+    [{ runner: "dogfood_run" }, /不支持的 runner dogfood_run/u],
+    [{ runner: "e2e_aggregate" }, /不支持的 runner e2e_aggregate/u],
     [
-      { runner: "slice_verify", surface: "tauri" },
-      /runner slice_verify 要求 surface=browser/u,
-    ],
-    [{ runner: "tauri_slice_verify" }, /runner tauri_slice_verify 要求 surface=tauri/u],
-    [
-      {
-        runner: "dogfood_run",
-        default_provider: "other",
-        entrypoint: "bash scripts/quality_accept.sh x --surface browser",
-        driver: "other.mjs",
-      },
-      /dogfood_run 必须 default_provider=lmstudio/u,
-    ],
-    [
-      {
-        runner: "dogfood_run",
-        entrypoint: "bash scripts/quality_accept.sh x --surface browser",
-      },
-      /dogfood_run entrypoint 必须指向 scripts\/dogfood_run\.sh/u,
-    ],
-    [
-      {
-        runner: "dogfood_run",
-        entrypoint: "bash scripts/dogfood_run.sh x --surface browser",
-        driver: "other.mjs",
-      },
-      /dogfood_run driver 必须是 dogfood-runner\.mjs/u,
-    ],
-    [
-      {
-        runner: "e2e_aggregate",
-        default_provider: "other",
-        entrypoint: "bash scripts/quality_accept.sh x --surface browser",
-        driver: "other.mjs",
-      },
-      /e2e_aggregate 必须 default_provider=lmstudio/u,
-    ],
-    [
-      {
-        runner: "e2e_aggregate",
-        entrypoint: "bash scripts/quality_accept.sh x --surface browser",
-      },
-      /e2e_aggregate entrypoint 必须指向 scripts\/e2e_01_full_chain_check\.sh/u,
-    ],
-    [
-      {
-        runner: "e2e_aggregate",
-        entrypoint: "bash scripts/e2e_01_full_chain_check.sh x --surface browser",
-        driver: "other.mjs",
-      },
-      /e2e_aggregate driver 必须是 scripts\/e2e_01_full_chain_check\.sh/u,
+      { runner: "tauri_slice_verify", surface: "browser" },
+      /runner tauri_slice_verify 要求 surface=tauri/u,
     ],
     [{ runner: "bogus" }, /不支持的 runner bogus/u],
     [
@@ -262,18 +216,11 @@ test("纯语义：runner/surface/entrypoint 规则矩阵全部硬失败", () => 
         surface: "tauri",
         entrypoint: "bash scripts/slice_verify.sh x --surface tauri",
       },
-      /tauri 场景不能路由到 browser slice_verify\.sh/u,
-    ],
-    [
-      {
-        runner: "slice_verify",
-        entrypoint: "bash scripts/tauri_slice_verify.sh x --surface browser",
-      },
-      /browser 场景不能路由到 tauri_slice_verify\.sh/u,
+      /tauri 场景不能路由到已退役的 browser slice_verify\.sh/u,
     ],
     [
       { entrypoint: "bash scripts/quality_accept.sh x" },
-      /entrypoint 未包含 --surface browser/u,
+      /entrypoint 未包含 --surface tauri/u,
     ],
     [{ tier: "nope" }, /未知 tier nope/u],
     [{ surface: "nope" }, /未知 surface nope/u],
@@ -288,60 +235,6 @@ test("纯语义：runner/surface/entrypoint 规则矩阵全部硬失败", () => 
       `${JSON.stringify(override)} 缺少 ${message}: ${errors.join("\n")}`,
     );
   }
-});
-
-test("纯语义：合法 dogfood/e2e runner driver 正例（裸名与仓库路径）", () => {
-  const dogfoodEntrypoint = "bash scripts/dogfood_run.sh --surface browser";
-  const e2eEntrypoint = "bash scripts/e2e_01_full_chain_check.sh --surface browser";
-  const dogfoodPath = scenarioManifestPath("alpha-dogfood");
-  const barePath = scenarioManifestPath("alpha-dogfood-bare");
-  const e2ePath = scenarioManifestPath("alpha-e2e");
-  const project = memoryFixtureProject({
-    extraScenarios: [
-      scenarioEntry("alpha-dogfood", {
-        runner: "dogfood_run",
-        default_provider: "lmstudio",
-        driver: "frontend/slice-verify/dogfood-runner.mjs",
-        entrypoint: dogfoodEntrypoint,
-      }),
-      scenarioEntry("alpha-dogfood-bare", {
-        runner: "dogfood_run",
-        default_provider: "lmstudio",
-        driver: "dogfood-runner.mjs",
-        entrypoint: dogfoodEntrypoint,
-      }),
-      scenarioEntry("alpha-e2e", {
-        runner: "e2e_aggregate",
-        default_provider: "lmstudio",
-        driver: "scripts/e2e_01_full_chain_check.sh",
-        entrypoint: e2eEntrypoint,
-      }),
-    ],
-    extraManifests: {
-      [dogfoodPath]: minimalManifest("alpha-dogfood", {
-        runner: "dogfood_run",
-        default_provider: "lmstudio",
-        entrypoint: dogfoodEntrypoint,
-      }),
-      [barePath]: minimalManifest("alpha-dogfood-bare", {
-        runner: "dogfood_run",
-        default_provider: "lmstudio",
-        entrypoint: dogfoodEntrypoint,
-      }),
-      [e2ePath]: minimalManifest("alpha-e2e", {
-        runner: "e2e_aggregate",
-        default_provider: "lmstudio",
-        entrypoint: e2eEntrypoint,
-      }),
-    },
-    existingDrivers: [
-      DRIVER_PATH,
-      "frontend/slice-verify/dogfood-runner.mjs",
-      "dogfood-runner.mjs",
-      "scripts/e2e_01_full_chain_check.sh",
-    ],
-  });
-  assert.deepEqual(validateProject(project).errors, []);
 });
 
 test("纯语义：非法 scenario 项、缺少字段与非法 manifest 数据 fail-closed", () => {

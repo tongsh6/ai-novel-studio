@@ -110,6 +110,7 @@ export REQUEST_COST_LENGTH="$LENGTH"
 # 已由上面的 runtime recipe 统一注入；不修改 Splash 服务默认或作者保存的偏好。
 export COREPACK_ENABLE_NETWORK=0
 
+export TAURI_NATIVE_EXTERNAL_DRIVER=1
 bash "$ROOT/scripts/tauri_slice_verify.sh" b87-r01-request-cost >"$RUNNER_LOG" 2>&1 &
 RUNNER=$!
 

@@ -6,7 +6,7 @@ export const PR_SUBSET_SCHEMA = "author-behavior-pr-subset/v1";
 
 const RULE_TABLE = Object.freeze([
   { id: "corpus-assets", match: /^quality\/acceptance\/author-behavior\//u, targets: null, reason: "corpus/oracle/fixture 变更 → 全量语义子集" },
-  { id: "harness", match: /^(scripts\/(author_behavior|slice_verify|lib\/quality\/author_behavior)|frontend\/slice-verify\/author-behavior)/u, targets: null, reason: "author-behavior harness/驱动变更 → 全量语义子集" },
+  { id: "harness", match: /^scripts\/(author_behavior|native_b71_behavior|lib\/quality\/author_behavior)/u, targets: null, reason: "author-behavior harness/驱动变更 → 全量语义子集" },
   { id: "judgment-core", match: /^apps\/novel_application\/lib\/novel_application\/(dialogue_planning_service|judgment_protocol|context_assembler)/u, targets: null, reason: "判断/上下文核心变更 → 全量语义子集" },
   { id: "agent-runtime", match: /^apps\/novel_agent\//u, targets: null, reason: "agent/provider 变更 → 全量语义子集" },
   { id: "domain-rules", match: /^apps\/novel_domain\//u, targets: null, reason: "领域规则变更 → 全量语义子集" },

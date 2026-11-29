@@ -37,10 +37,8 @@
 | `chapter_identity_audit.exs` | **B25 CP0 章节身份历史数据审计（只读）**：扫 chapters 的重复 `(work_id,title)` / 重复 `(work_id,seq)` / 空 title，输出 `artifacts/chapter-identity/audit.{md,json}`；不修复、不静默合并，修复动作由 B25 CP3 显式执行。 |
 | `chapter_identity_repair.exs` | **B25 CP3 章节身份历史数据显式修复**：默认只读报告重复 `(work_id,title)` / `(work_id,seq)` / 空 title；`--fix-dup-seq` 显式重排重复 seq（每 work 1..n、保持相对顺序、事务、永不合并/删除/改 title）。修复后再执行唯一索引迁移；回滚 `mix ecto.rollback`。 |
 | `dev.sh` | 本地开发启动入口。 |
-| `dogfood_run.sh` | 狗粮运行入口。 |
-| `dogfood_run_detached.sh` | B37 独立 session 监督入口；默认 dogfood，`--runner native-slice` 监督原生 slice，保留 pid/心跳/退出记录。 |
+| `dogfood_run_detached.sh` | B37 独立 session 监督入口；仅支持 `--runner native-slice` 监督原生 Tauri slice，保留 pid/心跳/退出记录。 |
 | `probe_run.sh` | 模型契约探针统一入口（端口/构建隔离、原始日志 tee、并发预警——历史事故的机械化）；B84 起经统一 run scope 运行，作者模型服务仅借用、原始日志保留在 `artifacts/model-contracts/logs/`。 |
-| `e2e_01_full_chain_check.sh` | E2E-01 聚合检查脚本。 |
 | `frontend_audit.sh` | 前端依赖、Tauri 配置和桌面约束审计。 |
 | `grep_turn.sh` | 按 turn 检索日志/证据辅助。 |
 | `grep_workspace.sh` | 按 workspace 检索日志/证据辅助。 |
@@ -56,77 +54,41 @@
 | `lib/quality/au15_evidence.mjs` | B39 CP1d AU-15 证据 sidecar：解析 llm-calls 请求字节，对照 trace base/observation/used refs，产出机制/模型行为分层与 observed_in_calls；CLI `au15_evidence.mjs verify <dir> --scenario A0|A1|A2`。 |
 | `quality_manifest_check.sh` | quality manifest 门禁：PyYAML 标准解析 + `scripts/lib/quality/manifest.mjs` 语义校验（非法 YAML/重复键/词表/未注册/draft 硬失败；B41 CP1）；经统一 Node 运行作用域执行，owned scratch 自回收且不建库。CI 的 `scripts/lib/quality/*.test.mjs` parser 测试也经 `novel_node_test_scope` 覆盖整次调用；作用域自测单独直接运行。 |
 | `author_behavior_check.mjs` | B70 CP0 author-behavior 冻结语料/状态/oracle/覆盖报告格式校验（PyYAML 标准解析；schema/引用/provenance/split/holdout 泄漏/覆盖报告一致性；exit 66 格式错误）。 |
-| `author_behavior_offline_generate.mjs` | B72 离线生成唯一 CLI：仅显式 `--offline` 运行确定性执行器，真实模型校准未接线；生成 manifest/candidates/coverage 且旧文件不可覆盖，不自动改正式 corpus。 |
-| `lib/quality/author_behavior_offline_generator.mjs` / `.test.mjs` | B72 离线生成器与 12 条正反例：manifest/persona/semantic cell 校验、expected seed 派生、去重/holdout 泄漏、失败留痕、multi_turn 候选、审核与原子落盘；mutation 未闭环见 B72。 |
 | `lib/quality/author_behavior_oracle.mjs` | B70 CP1 author-behavior 确定性 oracle 评估器：allowed action/effect、硬违规（错对象/未授权写/重复副作用/虚假完成/讨论强制写）、unknown 不判 PASS、覆盖报告生成（`author-behavior-coverage-report/v1`）。 |
 | `lib/quality/author_behavior_pr_subset.mjs` | B70 CP3 PR 受影响子集：变更路径→应跑 case/场景映射（docs-only 空集、未知路径保守全选）；CLI `author_behavior_pr_subset.mjs`。 |
 | `author_behavior_real_llm_plan.mjs` | B70 CP3 真实模型 holdout-only 预注册生成器（不加载模型；单槽/卸载/预算/判据/I10 不代签）；对应 scenario release-real-llm blocked。 |
 | `author_behavior_live_case.mjs` / `lib/quality/author_behavior_live_cases.mjs` | B71 实模作者行为输入选择器与 CLI：只从 B70 冻结 cases 取 `expression` 原文（`expression_frozen=true`；`generated_frozen` 必须带 generator/generated_at），按已批准 pilot 组/目标族/状态/split 选 case，persona 仅记录表达风格（不评分）；`--case/--field state_env` 供批次入口读取；拒绝现场造输入/未批准 case，explore split 默认拒绝。 |
 | `native_b71_behavior_drive.mjs` | B71 作者行为覆盖外部驱动（journey=behavior）：只消费已登记 Splash 预注册的完整 `config.steps`，单 case 与连续 journey 共用发送/ACK/真实终态和逐步 canon 采集；入口必须同时提供 `B71_PROVIDER=splash`、`B71_SLICE=b71-first-consumer`、`B71_BEHAVIOR_CASE`、`B71_LIVE_PREREGISTRATION` 与对应 `B71_BEHAVIOR_ARTIFACT_DIR`，再运行 `bash scripts/native_b71_batch.sh <tag>`。原话与 expected 来自冻结 corpus，seed/runtime/发送与等待预算由同一登记核对；中途等作者即停止后继，不补答、不重发、不控制外部模型服务。输出现 behavior-verdict/summary 的机械结果与待独立语义审读；旧无预注册 Strata pilot 裸入口已退役，历史语料/证据只读保留。 |
 | `native_b71_confirmation_drive.mjs` / `lib/native_ui/authoring_confirmation_evidence.mjs` | B71 §16.14 非采纳工具确认/拒绝原生场景：真实作者高风险请求 → needs_confirmation（awaiting_author behavior + confirm_before_execute/reject_or_cancel_confirmation）→ 按用户可见语义与所属消息块定位「确认执行」/「拒绝」→ 确认子执行/拒绝零 Provider → Why 前后 Provider delta → 重复点击幂等 → 重启恢复不可再触发；C1–C11 判据（source 持久、受理身份、run 绑定、行为唯一消费、重复幂等、拒绝零副作用、确认子执行真实、作者字节、Why/replay、恢复、cleanup）。批次入口 `B71_SLICE=b71-first-consumer B71_PROVIDER=slice_verify B71_CONFIRMATION_ACTION=confirm|reject bash scripts/native_b71_batch.sh <tag>`，seed=`seed_p1_chapter_draft_generation.exs`，输出 `b71-authoring-confirmation-tauri-native-<tag>`；不手造 needs_confirmation 帧、不改产品代码。 |
-| `author_behavior_nightly.sh` | B70 CP3 夜间/后台多 seed 探索 runner：必须带预注册 JSON，逐 seed 预算/心跳/pidfile/termination，失败只读保留。 |
 | `lib/quality/author_behavior_promote.mjs` | B70 CP3 失败→regression 候选：只接受 G1–G6 硬违规、指纹去重、写 regressions.json 台账；fixture 不兼容/驱动失败拒转。 |
 | `lib/quality/author_behavior_real_llm.mjs` | B70 CP3 实模预注册构造（holdout-only/单槽/卸载/语义与 I10 边界）；CLI 为 `author_behavior_real_llm_plan.mjs`。 |
 | `lib/quality/author_behavior_explorer.mjs` | B70 CP2 seeded 状态探索器：确定性 PRNG/探索计划、逐步状态转移与覆盖汇总、失败缩化（保同一类别最小序列）、去重指纹；正反例见同目录测试。 |
 | `lib/quality/author_behavior_generator.mjs` | B70 CP1 离线确定性语料生成器：模板生成候选 + generated_frozen provenance（source_refs/generator/时间），只产候选、不自动冻结/不标 holdout；正反例见同目录测试。 |
 | `seed_vs00g_trigger_c.exs` / `native_vs00g_trigger_c_{drive,evidence}.mjs` / `native_vs00g_trigger_c_batch.sh` | VS00G 触发 C：两作品 R5 提议、未关闭/关闭后去重、原生恢复、活跃 finding 重绑与显式盘点；detached 批次 + 只读证据。 |
-| `native_vs00g_trigger_c_startup_{drive,evidence}.mjs` / `native_vs00g_trigger_c_startup_batch.sh` | VS00G scoped 前置诊断：仅窗口激活与作品选择，不签业务 CP。 |
-| `native_vs00g_trigger_c_observe_{drive,evidence}.mjs` / `native_vs00g_trigger_c_observe_batch.sh` | VS00G 菜单根因观察：记录 safeClick、frontmost、AX 菜单角色与点击后传输，不重启、不执行业务动作。 |
-| `native_vs00g_trigger_c_input_{drive,evidence}.mjs` / `native_vs00g_trigger_c_input_batch.sh` | VS00G AXShowMenu/CGEvent 输入对照：各一次菜单输入，验证目标 Radix 菜单项，不签业务。 |
-| `native_vs00g_trigger_c_click_batch.sh` | VS00G 新窗口普通 CGEvent 单点批次：禁用其它输入，证明目标菜单输入路径。 |
-| `seed_au03_context_source_ui.exs` | AU-03 context source UI 验收 seed。 |
 | `seed_b27_request_source.exs` | B27 §9 CP3 原生实模 seed：合成作品 + 已确认 memory + 1 章 accepted 正文。 |
 | `seed_b27_cp4_targeted.exs` | B87 R08/V2：原五案现役原生验收隔离种子，`B27_TARGET_CASE` 选择冻结案例，实际读口核对章节/候选/版本与来源；仅夹具前态，不运行模型、不复活旧 runner。 |
 | `native_b27_cp4_targeted_batch.mjs` | B87 R08/V2：`--plan` 只读核定原五案与原预注册；`--run` 须最终源码 clean，独占原批次目录，按原 Splash 模型、一次批次/零同因重试串行调用现役 B71 原生入口。保留每案与未执行分母、原始证据和清理结果；不自动签语义。 |
 | `native_b27_request_source_drive.mjs` | B27 §9 CP3 外部原生 Tauri 驱动：M1/M2 自然输入、Why 面板、问题预算、strata 单槽生命周期。 |
 | `native_b27_request_source_evidence.mjs` | B27 §9 CP3 证据核验：请求字节/供给声明/memory 观察回流/Why/trace/zero-write/卸载；含正反例测试。 |
 | `native_b27_request_source_batch.sh` | B27 §9 CP3 批次编排：预注册校验、detached 运行、结束 unload 核验。 |
-| `seed_author_behavior_states.exs` | B70 CP1 author-behavior 状态夹具 seed（S1 部分多章/S2 空骨架/S3 待采纳候选），仅浏览器隔离 DB 使用。 |
-| `seed_au03_current_work_context_ssot.exs` | AU-03 当前作品上下文 SSOT seed。 |
-| `seed_au03_long_session_compression.exs` | AU-03 长会话压缩 seed。 |
-| `seed_au03_session_history_readonly.exs` | AU-03 历史会话只读 seed。 |
-| `seed_au04_confirmation_ttl_ui.exs` | AU-04 confirmation TTL UI seed。 |
-| `seed_au04_cross_work_confirmation_guard.exs` | AU-04 跨作品 confirmation guard seed。 |
-| `seed_au04_disabled_confirmation_action_ui.exs` | AU-04 disabled confirmation action seed。 |
-| `seed_au04_history_confirmation_readonly.exs` | AU-04 历史 confirmation 只读 seed。 |
-| `seed_au04_latest_context_rebase_confirmation.exs` | AU-04 latest context rebase confirmation seed。 |
-| `seed_au05_canon_conflict_recovery.exs` | AU-05 canon conflict recovery seed。 |
-| `seed_au05_conflict_cross_work_recovery.exs` | AU-05 跨作品 conflict recovery seed。 |
-| `seed_au05_stale_conflict_cross_work_freshness.exs` | AU-05 stale conflict freshness seed。 |
+| `seed_author_behavior_states.exs` | B70/B71 author-behavior 状态夹具 seed（S1 部分多章/S2 空骨架/S3 待采纳候选），隔离测试库使用。 |
+| `seed_au03_context_status.exs` / `seed_au03_long_session_compression.exs` | AU-03 原生场景夹具 seed。 |
 | `au15_preregistration_check.mjs` | B42-PREP AU-15 准备检查：`--root` 指定项目根（默认本 repo）；reader 只读预注册 JSON、场景 YAML（经 `manifest.mjs` 标准解析桥）与 harness 存在性，纯判定区分 ready/blocked/unknown，unknown 与 blocked 都阻止 overall ready；身份只核对已声明项（`default_provider`、存在的 `setup.provider` 与 model 均须非空且一致），资源窗口条件文本只证明要求存在、状态恒为 unknown，预算标签只声称声明值与 v1 约定一致；报告原样转录输入 `status` 只作声明，不当作完成/授权证据。读取校验全部通过后才写 `artifacts/b42-prep/readiness.{json,md}`。不加载模型、不调 provider、不写产品数据，不授予运行资格。 |
-| `b45_schema_inventory.mjs` | B45 CP0 schema 盘点：38 份 JSON schema 的 $ref 解析、生成物 z.any、前端/后端消费者与 legacy/active 分类；输出 artifacts/b45-schema-inventory。只读，不改 codegen/schema。 |
 | `verify_b65_origin_boundary.sh` / `b65_origin_probe_server.exs` | B65 隔离来源探针：test env 独立端口启动真实 Phoenix Endpoint，外部 curl 构造允许/拒绝 Origin 的 HTTP 与 WebSocket 握手；输出 WS 101/403、HTTP CORS 头证据。 |
-| `seed_b47_c07_character_freshness.exs` | B47-C07 CP3 角色 stale/fresh 页面种子：两隔离作品的 pending character_profile_revision 候选；stale 候选 base fingerprint 取 summary 更新前，fresh 与当前一致；供 `b47-c07-character-freshness` 真实页面矩阵使用。 |
-| `seed_b47_canon_freshness.exs` | B47 CP3 场景种子：三个真实持久 canon 作品（stale/conflict/fresh），构造产品同形 pending 正文修订候选（TurnResult.adoption_state.pending + available_actions + candidate_set），seed.log 输出每作品基线/版本/DB 快照字段供外部 driver/verifier 消费；`--check` 复验。 |
-| `seed_au08_volume_planning.exs` | AU-08 分卷规划 seed（只立 planned_volumes=2 骨架，卷/章由真实链路产出）。 |
-| `seed_au09_archive_real_data.exs` | AU-09 档案真实数据 seed。 |
-| `seed_au09_archive_stats_current.exs` | AU-09 当前档案统计 seed。 |
-| `seed_au09_au03_session_memory_layering.exs` | AU-09/AU-03 session memory layering seed。 |
-| `seed_au09_cross_work_memory_isolation.exs` | AU-09 跨作品记忆隔离 seed。 |
-| `seed_au09_memory_recall_context.exs` | AU-09 记忆召回上下文 seed。 |
-| `seed_au09_validity_window.exs` | AU-09 validity window seed。 |
-| `seed_au11_quality_diagnosis_message_envelope.exs` | AU-11 质量诊断消息 envelope seed。 |
-| `seed_au12_work_profile_status_isolation.exs` | AU-12 作品档案状态隔离 seed。 |
-| `seed_e2e_01_readonly_tool_trace.exs` | E2E-01 只读工具 trace seed。 |
-| `seed_p1_chapter_draft_generation.exs` | P1 章节正文草稿生成 seed。 |
-| `seed_b25_chapter_identity_unification.exs` | **B25 CP4 章节身份统一 seed**：一个作品/两章完全同名（seq 1/2，第二章预置已采纳旧正文）+ 恢复一条 `target_chapter_ref` 指向第二章的续写候选；真实 Tauri 场景据此验证「同名章不合并、采纳只落 ref 目标章」。 |
-| `seed_p1_prose_execution_brief.exs` | P1 prose execution brief seed。 |
-| `seed_p1_prose_quality_evaluator_degrade.exs` | P1 prose quality evaluator degrade seed。 |
-| `seed_p1_prose_revision_candidate.exs` | P1 prose revision candidate seed。 |
-| `seed_quality_revision_action_run_anchoring.exs` | 质量修订动作回执、同 run 暂停/刷新/继续验收 seed。 |
-| `seed_stage_startup_context.exs` | stage startup context seed。 |
+| `seed_au11_quality_diagnosis_message_envelope.exs` / `seed_au14_fact_inventory.exs` / `seed_au15_evidence_seeking.exs` | AU-11 / AU-14 / AU-15 原生验收与测试夹具 seed。 |
+| `seed_e2e_01_readonly_tool_trace.exs` | E2E-01 只读工具 trace 原生验收 seed。 |
+| `seed_p1_chapter_draft_generation.exs` / `seed_p1_prose_revision_candidate.exs` | P1 章节正文草稿生成与修订候选原生验收 seed。 |
+| `seed_b28_whole_chapter_revision.exs` / `seed_b28_scope_authorization.exs` / `seed_b29_character_role_revision.exs` / `seed_b30_chapter_structure.exs` / `seed_b33_authoring_intent.exs` / `seed_b71_authoring_pending.exs` / `seed_ca04_carry_gaps.exs` / `seed_judgment_explore_chapter_full_read.exs` / `seed_wr01_chapter_mission.exs` | 各原生桌面验收场景专属隔离测试库 seed。 |
 | `seed_request_cost_work.exs` | B87 R01 完整副本的声明准备：通过现役 WorkService/WorkSessionService 为目标作品改可见名并建立新会话；独立 setup 对账由成本采集入口完成，不裁剪源数据。 |
-| `slice_verify.sh` | legacy/browser slice verify 入口。 |
-| `slice_verify_server.exs` | slice verify server 辅助入口；R01 可在同一进程写白名单 runtime facts（`SLICE_VERIFY_RUNTIME_FACTS_PATH`，不改产品/provider 行为）。 |
+| `slice_verify_server.exs` | 原生桌面验收后端服务辅助入口；R01 可在同一进程写白名单 runtime facts（`SLICE_VERIFY_RUNTIME_FACTS_PATH`，不改产品/provider 行为）。 |
 | `request_cost_runtime_facts.exs` | B87 R01 白名单 runtime facts 观察模块：只读 Gateway 现有 `provider_metadata/0` 与 `provider_options/0` 及 Application 配置，输出实际 provider/model、脱敏 endpoint、ContextPressure.window、自动维护/摘要策略、pid/mix env；thinking/effort/max_tokens/timeout 在配置层标记为未观察（`settings_observed=false`），请求层事实由 `llm-calls` 的 `request.body` 单独记录，不冒充 raw HTTP/SSE 或模型内部思考；不读密钥、不 dump 全 env。 |
 | `request_cost_splash_body_check.exs` | R01 无模型请求体核对：现役 Splash adapter 从 Application 配置构造流式 body，经 test-only eventsource 边界输出 model/reasoning_effort/has_thinking。 |
 | `native_request_cost_drive.test.mjs` | R01 外部驱动测试：当前可见输入模式、原始 AX 节点点击、作者归属与完成/等待/能力缺口终态；只用合成或保存的观察，不启动模型或原生窗口。 |
-| `smoke_test.sh` | smoke test 入口。 |
 | `stage.sh` | stage 桌面启动入口。 |
 | `task_done.sh` | 任务完成统一门禁入口。B84：资源初始化前接入同一 run scope；`task_done → ai_static_scan` 嵌套共用父 run，不重复创建/不结束父 scope。 |
 | `task_done_check.mjs` | 任务范围与执行证据身份检查；前置 `--begin <scope.json> --task <tasks路径>`、完成时显式 `--scope`，包含期间提交及并行变化。完整源码/产物绑定和实际检查结果不替代任务 DoD；设计见 quality-gates §2.3.1。 |
-| `tauri_slice_verify.sh` | 启动 Tauri 的验收入口；默认交互为 Chromium，summary 如实标 browser；B26 的 `TAURI_NATIVE_SYSTEM_DRIVER=1` 使用外部系统 UI 驱动原生窗口。 |
-| `native_question_transport_proxy.mjs` | B26/AU08/B71 原生验收外部 WebSocket/HTTP 代理；复用已安装 ws，按证据目录 control 文件丢 ack/断线、改绑负例，或对 `get_toc`/`get_chapter_content` 注入一次性 error/有界 delay；HTTP 只对真实 session resume / turn replay 额外记录 method/完整 path/status/request_id/scope 与有界 response JSON 完成状态（非候选路径保持旧日志字段），对外原样透传压缩字节、仅对证据副本解压（gzip/x-gzip/deflate/br）后判定完整 JSON，未知编码标 unsupported、超限/截断/非法 JSON 不冒充完整；不改请求头、不记录密钥，生产代码无感知。 |
+| `tauri_slice_verify.sh` | **唯一桌面原生场景验收入口**：构建并启动真实 Tauri macOS 应用，统一使用外部系统级 UI 驱动（AX / CGEvent）操作真实窗口并采集原生证据；浏览器/Headless Chromium 模式已退役禁用。 |
+| `native_question_transport_proxy.mjs` | B26/AU08/B71 原生验收外部 WebSocket/HTTP 代理；基于 `lib/native_ui/ws_minimal.mjs`（零 Playwright/外部 npm 依赖），按证据目录 control 文件丢 ack/断线、改绑负例，或对 `get_toc`/`get_chapter_content` 注入一次性 error/有界 delay；HTTP 只对真实 session resume / turn replay 额外记录 method/完整 path/status/request_id/scope 与有界 response JSON 完成状态（非候选路径保持旧日志字段），对外原样透传压缩字节、仅对证据副本解压（gzip/x-gzip/deflate/br）后判定完整 JSON，未知编码标 unsupported、超限/截断/非法 JSON 不冒充完整；不改请求头、不记录密钥，生产代码无感知。 |
 | `native_question_transport_proxy.test.mjs` | AU08 channel 故障契约与真实 WS/HTTP 代理自检：error 零上游、ref/topic 绑定、耗次恢复、delay 上限与真实转发；HTTP chunked resume/replay 完整 capture、scope/request id、gzip/br 解压后完整、非法 JSON/坏压缩/未知编码/超限拒绝。 |
 | `native_au08_projection_drive.mjs` / `native_au08_projection_evidence.mjs` | AU08 原生 ReadingMode 故障恢复：真实生成/采纳→STALE→一次章节读取 error→FAILED→重试恢复；核验同 ref、AX、恢复帧与只读 DB 快照。 |
 | `native_au08_projection_batch.sh` | AU08 原生批次 detached/状态编排；预注册 `artifacts/model-contracts/au08-channel-fault/preregistration.json`，失败目录只读。 |
@@ -168,7 +130,6 @@
 | `StreamingSliceVerify`（test-support）+ `native_b71_drive.mjs` streaming preview journey | B71 R2 后续 checkpoint 真实页面流式正文预览：`B71_PROVIDER=streaming_slice_verify B71_SLICE=b71-authoring-transcript bash scripts/native_b71_batch.sh <tag>`；`novel_agent/test/support/provider/streaming_slice_verify.ex` 仅由 `slice_verify_server.exs` 显式注册（不入生产 registry），把确定性写作 fixture 经真实 OpenAI-compatible SSE 发送（`submit_tentative_artifact` arguments 分片 + 逐片延迟），由统一 SSEStream/decoder 产出 author_content_delta；driver 在生成中从真实窗口 AX 采样「正文生成中」与真实正文片段，`native_b71_evidence.mjs` 的 `verifyStreamPreview` 校验预览不泄漏协议字节（submit_tentative_artifact/item_id）、最终 turn_result 完成；输出 `b71-authoring-transcript-tauri-native-<tag>`（02-prose-preview.*、03-final.*、summary.json）。 |
 | `native_b71_evidence.test.mjs` | B71 原生历史核验的正反例：按实际请求逐项比较调用 ID 与顺序，拒绝丢失、错序和伪造，不固定续行次数；计划场景覆盖错序/改写前缀/漏或重复结果/错误工具与预算，以及Why观察窗新增Provider调用的反例。 |
 | `verify_stage_process_ownership.sh` | stage/Tauri 进程 ownership 验收脚本。 |
-| `walkthrough_template.ts` | 产品体验走查脚本模板。 |
 
 - `task_done_check.mjs`：以实施前机器封存的基线计算任务增量，校验完整 Git 可见源码及同源真实 Tauri 证据。`task_done.sh --begin artifacts/slice-verify/<scope>/scope.json --task tasks/<task>.md` 只记录开始身份，不表示授权或完成；后续 `--scope` 沿用该身份。复用 UI 需显式 `--ui-summary` 与已在执行时形成的 `--ui-binding`，不能完成时补签旧报告。`--manifest` 或 `TASK_DONE_MANIFEST` 指向同 scope 清单；running 仅用于同源嵌套预检，普通完成消费者拒绝。历史证据不改写，不新增 `artifacts/task-done/` 目录。
 
@@ -189,16 +150,6 @@ B26 业务回环命令：`TAURI_NATIVE_SYSTEM_DRIVER=1 TAURI_NATIVE_TRANSPORT_PR
 ## B41 质量证据 verdict（CP4）
 
 - 契约：`quality/acceptance/verdict-schema.json`（quality-verdict/v2，draft 2020-12，additionalProperties=false）。
-- `scripts/lib/quality/verdict.mjs`：verdict 生成/读取/校验唯一实现（无外部依赖），被 runner 与聚合器共用；缺 verdict/缺 status 一律 evidence_missing，绝不默认 PASS。
+- `scripts/lib/quality/verdict.mjs`：verdict 生成/读取/校验唯一实现（无外部依赖），被 runner 共用；缺 verdict/缺 status 一律 evidence_missing，绝不默认 PASS。
 - `scripts/lib/quality/verdict_cli.mjs`：bash runner 调用入口。`read <artifact_dir>` 输出 JSON 并按 status 映射退出码：0 pass / 1 fail / 65 skipped（批次内 blocked）/ 67 evidence_missing（缺 verdict.json、缺 status、结构无效）/ 69 not_run；`write <artifact_dir> <verdict.json>` 与 `validate <verdict.json>` 无效输入 exit 1，用法错误 exit 64。
 - `scripts/lib/quality/verdict.test.mjs`：负例矩阵与 schema/实现同源回归；运行 `node --test scripts/lib/quality/verdict.test.mjs`。
-
-## B41 CP3 E2E 聚合器语义（blocked/freshness/来源）
-
-`scripts/e2e_01_full_chain_check.sh` 不再把「旧 summary.json 存在」或硬编码「已验收/已测试」当作通过：E1–E13 状态全部由 `scripts/lib/quality/e2e_status.mjs` 按真实证据计算（CP1 `manifest_cli.mjs registry-status` + CP4 `verdict_cli.mjs read` 及 legacy summary 回落 + `git_head`/`current` freshness + provider/surface/断言来源匹配），旧字段保留但不得与内嵌 verdict 矛盾。
-
-- 场景状态词表：`pass|fail|blocked|stale|evidence_missing|not_run`；`blocked` 只来自 registry（E4 `e2e-01-downgrade-real-page` 在 B40 重锚/退役前恒为 blocked，旧 summary 存在也不写已验收）。
-- 聚合 summary 内嵌 `verdict` 使用聚合专有 `schema_version: "quality-aggregate/v1"`（不是 CP4 `quality-verdict/v2`；blocked 批内记 skipped），并显式列出 `blocked_scenarios`/`stale_scenarios`/`evidence_missing_scenarios`/`not_run_scenarios` 与 reason。
-- freshness：证据记录 `git_head` 与当前 HEAD 一致或显式 `current` 标记才可 pass；旧证据无 `git_head` → stale，存在不等于 PASS。
-- 退出码（批量语义）：0 pass / 1 fail（命令失败或内容断言、provider 错配，优先）/ 67 evidence_missing（stale/缺失）/ 65 整批场景全 blocked、无任何验收执行 / 69 全 skipped/not_run / 66 registry/verdict CLI 缺失或查询失败。
-- 测试：`node --test scripts/lib/quality/e2e_status.test.mjs`（纯 fixture，不依赖真实 artifacts、不跑 Tauri/模型）。

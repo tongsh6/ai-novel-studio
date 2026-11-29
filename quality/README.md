@@ -33,7 +33,7 @@ L5 Evidence / Report
 | L1 Spec / Design | 明确 slice 消费的设计、ADR、schema、状态字段 | `docs/design/`, `docs/engineering/`, `tasks/slices/` |
 | L2 Architecture Guard | 保证 umbrella 依赖方向、frontend 技术栈、设计追溯，并报告模块规模审查信号 | `mix check`, `scripts/arch_check.exs`, `scripts/frontend_audit.sh`, `scripts/check_design_trace.sh`, `scripts/check_module_size.mjs` |
 | L3 Runtime Invariant | 证明运行时 user-facing 创作内容来源真实 | `scripts/scenario_invariants/run_i*.exs` |
-| L4 Scenario Acceptance | 由外部自动化驱动真实 browser/Tauri 页面完成用户场景 | `scripts/quality_accept.sh`, `scripts/slice_verify.sh`, `scripts/tauri_slice_verify.sh` |
+| L4 Scenario Acceptance | 由外部系统级自动化驱动真实 Tauri 桌面窗口完成用户场景（禁止浏览器/Chromium 验收） | `scripts/quality_accept.sh`, `scripts/tauri_slice_verify.sh` |
 | L5 Evidence / Report | 归档截图、WebSocket 帧、JSONL、summary 和长期处置记录 | `artifacts/`, `quality/reports/`, `reports/static-scan/dispositions.json` |
 
 ## 模块规模观察与职责审查

@@ -324,6 +324,24 @@ test("source 缺 generate_micro_plan 时必须失败", async (t) => {
   await assert.rejects(() => main(["verify", dir]), /revision_source_message/);
 });
 
+test("source 缺 draft_chapter_ref 或错绑其他章节必须失败", async (t) => {
+  for (const draftChapterRef of [undefined, "chapter:chapter-1"]) {
+    const dir = writableBatch(t);
+    mutateTransport(dir, (rows) => {
+      for (const row of rows) {
+        if (row.direction === "sent" && row.frame?.[3] === "user_message") {
+          if (draftChapterRef === undefined) delete row.frame[4].draft_chapter_ref;
+          else row.frame[4].draft_chapter_ref = draftChapterRef;
+        }
+      }
+    });
+    await assert.rejects(
+      () => main(["verify", dir]),
+      /revision source must carry the actual author-selected chapter/,
+    );
+  }
+});
+
 test("跨 topic 的 action_result 必须失败", async (t) => {
   const dir = writableBatch(t);
   mutateTransport(dir, (rows) => {

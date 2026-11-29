@@ -3,18 +3,13 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
 import {
   MAX_HTTP_CAPTURE_BYTES,
   httpCaptureTarget,
 } from "./lib/native_ui/native_http_evidence.mjs";
-
-// 复用已安装 Playwright 的公开 utilsBundle 导出，不下载 WebSocket 依赖。
-const frontendRequire = createRequire(new URL("../frontend/package.json", import.meta.url));
-const playwrightRequire = createRequire(frontendRequire.resolve("playwright/package.json"));
-const { ws: WebSocket, wsServer: WebSocketServer } = playwrightRequire("playwright-core/lib/utilsBundle");
+import { WebSocket, WebSocketServer } from "./lib/native_ui/ws_minimal.mjs";
 
 export const CHANNEL_FAULT_EVENTS = Object.freeze(["get_toc", "get_chapter_content"]);
 export const MAX_CHANNEL_DELAY_MS = 30_000;

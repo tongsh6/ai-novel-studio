@@ -8,12 +8,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import { openTestRunScope } from "./test_env.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const HELPER = path.join(ROOT, "scripts/lib/test_env.sh");
-const TEST_ENV_MJS = path.join(ROOT, "scripts/lib/test_env.mjs");
-const TEST_ENV_URL = pathToFileURL(TEST_ENV_MJS).href;
 const STATIC_SCAN = path.join(ROOT, "scripts/ai_static_scan.sh");
 const TASK_DONE = path.join(ROOT, "scripts/task_done.sh");
 
@@ -109,23 +108,12 @@ function runEntry(t, script, args, extraEnv = {}) {
 }
 
 function createParentScope(t, base) {
-  const result = spawnSync(
-    process.execPath,
-    [
-      "--input-type=module",
-      "-e",
-      `import { openTestRunScope } from ${JSON.stringify(TEST_ENV_URL)};
-const scope = openTestRunScope({ baseDir: process.env.PARENT_BASE });
-console.log(JSON.stringify({ dir: scope.dir, tmp: scope.tmpDir }));`,
-    ],
-    {
-      encoding: "utf8",
-      env: { ...process.env, PARENT_BASE: base },
-    },
-  );
-  assert.equal(result.status, 0, result.stderr);
-  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
-  return JSON.parse(result.stdout);
+  const scope = openTestRunScope({ baseDir: base, env: {} });
+  t.after(() => {
+    scope.close();
+    fs.rmSync(base, { recursive: true, force: true });
+  });
+  return { dir: scope.dir, tmp: scope.tmpDir };
 }
 
 function recordEvidence(name, payload) {
@@ -364,9 +352,7 @@ test("novel_node_test_scope 嵌套复用父 run 且不删父 scope", (t) => {
 test("验收/测试入口统一 source 前置 helper，不再各自实现建库三连", () => {
   const entrypoints = [
     "scripts/ai_static_scan.sh",
-    "scripts/slice_verify.sh",
     "scripts/tauri_slice_verify.sh",
-    "scripts/dogfood_run.sh",
   ];
   for (const entry of entrypoints) {
     const source = fs.readFileSync(path.join(ROOT, entry), "utf8");

@@ -499,6 +499,7 @@ export function wireRecords() {
       work_id: WORK,
       session_id: SESSION,
       generate_micro_plan: true,
+      draft_chapter_ref: "chapter:chapter-2",
     }]),
     wireFrame("received", iso(2000), ["join-1", "req-user", topic, "phx_reply", {
       status: "ok",

@@ -95,6 +95,7 @@ write_state "starting"
 export TAURI_NATIVE_SYSTEM_DRIVER=1
 export TAURI_NATIVE_TRANSPORT_PROXY=1
 export TAURI_NATIVE_ARTIFACT_TAG="$TAG"
+export TAURI_NATIVE_EXTERNAL_DRIVER=1
 bash "$ROOT/scripts/tauri_slice_verify.sh" "$SLICE" > "$RUNNER_LOG" 2>&1 &
 RUNNER=$!
 echo "$RUNNER" > "$STATE_DIR/batch-$TAG.runner.pid"

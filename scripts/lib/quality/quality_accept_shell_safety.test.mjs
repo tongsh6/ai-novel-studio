@@ -82,11 +82,11 @@ test("quality_accept.sh 无「双引号内 $var 紧跟非 ASCII」写法（K4 �
   );
 });
 
-test("K4 四处已知修复保持为 ${var} 花括号（防回退）", () => {
+test("K4 关键非 ASCII 拼接保持为 ${var} 花括号（防回退）", () => {
   const source = fs.readFileSync(path.join(REPO_ROOT, SCRIPT_PATH), "utf8");
   for (const expected of [
-    "${scenario_id}（aggregate exit=",
-    "${e2e_rc}）",
+    "${scenario_surface}（桌面应用仅支持 surface=tauri）",
+    "${scenario_id}（artifact_dir ${artifact_dir} 不存在或为空）",
     "${verdict_rc}）",
     // K5 之后真实 provider 分支以 evidence_missing 退出，消息尾部仍用 ${scenario_id}。
     "evidence_missing（真实 provider pass 缺 B42 模型行为证据",
@@ -95,7 +95,7 @@ test("K4 四处已知修复保持为 ${var} 花括号（防回退）", () => {
   }
   // 旧写法（无花括号 + 全角）必须绝迹。
   assert.equal(/\$scenario_id（/u.test(source), false);
-  assert.equal(/\$e2e_rc）/u.test(source), false);
+  assert.equal(/\$scenario_surface（/u.test(source), false);
   assert.equal(/\$scenario_id：/u.test(source), false);
   assert.equal(/\$verdict_rc）/u.test(source), false);
 });

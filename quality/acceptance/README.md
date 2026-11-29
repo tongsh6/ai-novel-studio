@@ -4,34 +4,31 @@
 
 [fixtures 总索引](fixtures/README.md) 收录已有 B27/正文质量固定输入与 [VS-00M 合成模型交互](fixtures/model-interaction/README.md)。后者有独立离线 checker，不进入正式 scenarios.yml 的 active/PASS 口径，不改变现有质量门。
 
-本目录保存场景化验收 manifest。Manifest 说明验收标准和证据要求，不替代 driver。当前产品是桌面应用（见 AGENTS.md Desktop-First）：正式作者界面/桌面生命周期验收以真实 Tauri 窗口/WebView、实际桌面 bridge 与真实后端为主，按实际 surface/driver/运行事实取证。启动了 Tauri 但由独立 Chromium 操作 Vite 页面只算辅助前后端回归；`--surface tauri` 标签本身不证明原生。组件/离线/浏览器仅保留有独立职责的快速机制验证，不重复建设完整浏览器产品验收；过时入口及断言随主线同步退役。现有原生模式支持的场景使用 `TAURI_NATIVE_SYSTEM_DRIVER=1` 的既有入口并核实际原生证据；不支持或无法执行时保留真实缺证，不降级代签。
+本目录保存桌面原生场景化验收 manifest。Manifest 说明验收标准和证据要求，不替代外部原生 driver。本项目是 **Tauri 2 桌面应用**（见 AGENTS.md Desktop-First）：正式作者界面与桌面生命周期验收**仅以真实 Tauri 窗口/WebView、实际桌面 bridge 与真实后端为准**，由外部系统级驱动（macOS AX / CGEvent）操作真实窗口并采集原生证据；浏览器/Headless Chromium 场景验收体系（`--surface browser`、`slice_verify.sh`、`frontend/slice-verify/*`）已彻底退役移除。原生执行受阻或缺外部模型凭据时保留真实 `blocked` / `evidence_missing`，绝不静默降级。
 
 ## Entrypoints
 
 ```bash
+bash scripts/quality_manifest_check.sh
 bash scripts/quality_accept.sh --list
-bash scripts/quality_accept.sh <scenario-id>
-bash scripts/quality_accept.sh <scenario-id> --surface browser
 bash scripts/quality_accept.sh <scenario-id> --surface tauri
-bash scripts/quality_accept.sh e2e-01-full-chain --provider lmstudio
-bash scripts/quality_accept.sh --tier pr-smoke
+bash scripts/quality_accept.sh --tier pr-smoke --surface tauri
 bash scripts/quality_accept.sh --tier nightly --surface tauri
 ```
 
 ## Files
 
-- `scenarios.yml` 是总表。
+- `scenarios.yml` 是桌面原生场景唯一总表（当前 43 个 `surface: tauri` 场景 + 1 个 `draft`）。
 - `scenarios/README.md` 是单场景 manifest 索引；`scenarios/*.yml` 是单场景 manifest。
 - `evidence-schema.json` 描述证据字段。
 - `tiers.md` 描述 PR / nightly / release 分层。
-- `known-gaps.md` 登记当前不可作为 gate 执行的 blocked 场景，并用 `implementation_missing / driver_stale / evidence_missing / retired / reanchor_pending / credential_blocked` 区分根因类型（B41 CP5）；类型不等于修复，重锚/退役由 B40 承接。
-- `fixtures/prose-quality/` 是 VS-00E 质量基线坏样本（CP0 建立），供 CP2 validator / acceptance 对照固定输入衡量质量；见该目录 `README.md`。
-- `fixtures/b27-semantic-cases/` 是 B27 §6.1 真实模型语义验收的 20 例案例卡、原始输入快照与旧规则臂 hash（CP0 建立）；不执行 40 episode 门槛、不调模型、不改提示词。见该目录 `README.md`。
-- `author-behavior/` 是 B70 冻结的作者行为语料/状态/oracle/覆盖报告格式
+- `known-gaps.md` 登记当前不可作为 gate 执行的 blocked 场景，并用 `implementation_missing / driver_stale / evidence_missing / retired / reanchor_pending / credential_blocked` 区分根因类型（B41 CP5）。
+- `fixtures/prose-quality/` 是 VS-00E 质量基线坏样本（CP0 建立），供 validator / acceptance 对照固定输入衡量质量；见该目录 `README.md`。
+- `fixtures/b27-semantic-cases/` 是 B27 §6.1 真实模型语义验收的 20 例案例卡、原始输入快照与旧规则臂 hash（CP0 建立）；见该目录 `README.md`。
+- `author-behavior/` 是 B70 冻结的作者行为语料/状态/oracle/覆盖报告格式（`author-behavior-*/v1`）：少量人工目标族 + 合成状态矩阵 + 冻结表达（dev/regression/holdout）+ 可机器判卷硬 oracle；设计语义见 `docs/design/acceptance/author-behavior-corpus-and-state-exploration.md`。校验：`node scripts/author_behavior_check.mjs [--report artifacts/author-behavior/<report>.json]`。
 - B39 AU-15 入口：`au15-evidence-seeking-native`（tauri/release-real-llm/blocked，证据批 au15cp1a）——外部原生 Tauri 驱动 A0/A1/A2，机制/模型行为分层；正式 A1/A2 待 D6-A 真实 setup 与评审，不因 scoped 证据代签。
-- B27 §9 CP3 入口：`b27-request-source-native`（tauri/release-real-llm/blocked，真实模型 scoped 证据批次 cp3c）——外部原生 Tauri M1/M2，供给声明/memory 观察回流/Why-trace/zero-write；复跑需预注册+Strata 单槽资源窗口。
-- B70 场景入口：`author-behavior-corpus`（固定回放，pr-smoke/browser）、`author-behavior-explore`（seeded 状态探索，nightly/browser）、`author-behavior-real-llm-subset`（release-real-llm，blocked 预注册入口）；B73 增补 `author-behavior-negative`（真实负控）、`author-behavior-actions`（动作生命周期与 seeded 探索）、`author-behavior-read-failure`（真实读取失败/HO6），均为 nightly/browser。运行 `bash scripts/quality_accept.sh <id> --surface browser`，证据落 `artifacts/slice-verify/<id>/`；覆盖报告/失败缩化/预注册/PR 子集工具见 `scripts/README.md`。
-（`author-behavior-*/v1`）：少量人工目标族 + 合成状态矩阵 + 冻结表达（dev/regression/holdout）+ 可机器判卷硬 oracle；不含产品 runtime，不另立 verdict。见该目录 `README.md`；设计语义与实施边界见 `docs/design/acceptance/author-behavior-corpus-and-state-exploration.md`。校验：`node scripts/author_behavior_check.mjs [--report artifacts/author-behavior/<report>.json]`。
+- B27 §9 CP3 入口：`b27-request-source-native`（tauri/release-real-llm/blocked，真实模型 scoped 证据批次 cp3c）——外部原生 Tauri M1/M2，供给声明/memory 观察回流/Why-trace/zero-write；复跑需预注册+单槽资源窗口。
+- B70/B71 实模语料入口：`author-behavior-real-llm-subset`（tauri/release-real-llm/blocked，驱动 `scripts/native_b71_behavior_drive.mjs`）——消费冻结 corpus 经真实 Tauri 窗口执行。
 
 ## Anti Hooks
 
@@ -57,23 +54,14 @@ anti_hooks:
 ## 批次执行与退出码（B41 CP2）
 
 ```bash
-bash scripts/quality_accept.sh --tier <tier> [--surface browser|tauri] [--provider <p>]
+bash scripts/quality_accept.sh --tier <tier> [--surface tauri] [--provider <p>]
 ```
 
-- **active-only**：`--tier` 只执行 registry `status: active` 的场景；`blocked` 场景记 `skipped` + `reason`（不执行、不计 PASS、不中止整批）。
+- **active-only**：`--tier` 只执行 registry `status: active` 的桌面原生场景；`blocked` 场景记 `skipped` + `reason`（不执行、不计 PASS、不中止整批）。
 - **结果分层**：`pass | fail | skipped | not_run | evidence_missing`；runner 成功但无任何证据产物 → `evidence_missing`（exit 67），不得记 PASS。
 - **批次汇总**：写出 `artifacts/quality-accept/batches/<tier>[-<surface>]-<UTC>/batch.json`（counts + 每场景 status/reason/artifact_dir）与 `logs/<scenario>.log`（完整输出）。
 - **退出码**：`0` pass（批量：无 fail/evidence_missing 且至少 1 个 pass）；`1` fail；`64` usage；`65` blocked（单场景）或空 tier / 整批无执行；`66` manifest/gate 配置错误（执行前校验失败）；`67` evidence_missing；`69` not_run（批量中未执行任何场景）。整批不得因 skipped 变 PASS。
-- **单场景**：`bash scripts/quality_accept.sh <id> [--surface ...] [--provider ...]`，退出码同上；blocked 场景返回 65 + reason。
-
-## B41 CP3：E2E 聚合器可信状态
-
-- `scripts/e2e_01_full_chain_check.sh` 的 E1–E13 状态由 `scripts/lib/quality/e2e_status.mjs` 按真实证据计算（CP1 registry + CP4 verdict / legacy summary 回落 + `git_head`/`current` freshness + provider/surface/断言来源匹配），不再硬编码「已验收/已测试」。
-- 旧 `summary.json` 存在不等于 PASS：无 `git_head`/`current` 标记的旧证据一律 `stale`。
-- E4 `e2e-01-downgrade-real-page` 在 registry 为 blocked：即使旧 summary 存在，聚合也只写 `blocked` + `blocked_reason`，不写已验收；B40 重锚/退役前 aggregate 不会 PASS。
-- 聚合 summary 内嵌 `verdict` 使用聚合专有 `schema_version=quality-aggregate/v1`（不是 CP4 `quality-verdict/v2`；blocked 批内记 `skipped`），显式列 `blocked_scenarios/stale_scenarios/evidence_missing_scenarios/not_run_scenarios`。
-- 退出码：`0` pass / `1` fail（优先）/ `67` evidence_missing / `65` 整批全 blocked 且无执行 / `69` 全 skipped/not_run / `66` config。
-- E10 持久化闭环无独立真实页面 artifact，按 `evidence_missing` 处理（AU-07 cross-reference）；补 artifact 前 aggregate 不会 PASS。
+- **单场景**：`bash scripts/quality_accept.sh <id> [--surface tauri] [--provider ...]`，退出码同上；blocked 场景返回 65 + reason。
 
 ## 证据 verdict v2（B41 CP4）
 

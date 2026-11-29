@@ -56,8 +56,8 @@ jobs:
       - name: Model contract parser tests
         run: bash scripts/node_test.sh scripts/model_contracts/*.test.mjs
 
-      - name: Root scripts tests
-        run: bash scripts/node_test.sh scripts/*_test.mjs
+      - name: Root and shared helper scripts tests
+        run: bash scripts/node_test.sh scripts/*.test.mjs scripts/*_test.mjs scripts/lib/author_visible/*.test.mjs scripts/lib/native_app_ownership.test.mjs scripts/lib/process_tree.test.mjs scripts/lib/tauri_toolchain.test.mjs
 
   backend:
     name: Elixir (mix test)

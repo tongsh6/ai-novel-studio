@@ -18,19 +18,19 @@ export const SCENARIO_IDS = Object.freeze([
   "alpha-five",
 ]);
 
-export const DRIVER_PATH = "frontend/slice-verify/fixture-driver.mjs";
+export const DRIVER_PATH = "scripts/native_fixture_driver.mjs";
 
 // B41 CP0 修复过、必须能被标准解析器读取的真实仓库回归样本。
 export const REPAIRED_YAML = Object.freeze([
   "quality/acceptance/scenarios/agentic-loop-budget-deviation-replan.yml",
-  "quality/acceptance/scenarios/au13-review-adjudication-roundtrip.yml",
-  "quality/acceptance/scenarios/b27-prompt-lifecycle-consistency.yml",
+  "quality/acceptance/scenarios/au15-evidence-seeking-native.yml",
+  "quality/acceptance/scenarios/b27-request-source-native.yml",
 ]);
 
 export const MINIMAL_MANIFEST = Object.freeze({
   title: "fixture manifest",
   tier: "nightly",
-  surface: "browser",
+  surface: "tauri",
   contract: ["docs/design/00-vision-and-engineering-roadmap.md"],
   invariants: ["fixture-invariant"],
   setup: { provider: "slice_verify" },
@@ -59,7 +59,7 @@ export function minimalManifest(id, overrides = {}) {
     ...MINIMAL_MANIFEST,
     id,
     title: `fixture ${id}`,
-    entrypoint: `bash scripts/quality_accept.sh ${id} --surface browser`,
+    entrypoint: `bash scripts/quality_accept.sh ${id} --surface tauri`,
     ...overrides,
   });
 }
@@ -69,10 +69,10 @@ export function scenarioEntry(id, overrides = {}) {
     id,
     title: `fixture ${id}`,
     tier: "nightly",
-    surface: "browser",
+    surface: "tauri",
     manifest: `quality/acceptance/scenarios/${id}.yml`,
     driver: DRIVER_PATH,
-    entrypoint: `bash scripts/quality_accept.sh ${id} --surface browser`,
+    entrypoint: `bash scripts/quality_accept.sh ${id} --surface tauri`,
     ...overrides,
   });
 }

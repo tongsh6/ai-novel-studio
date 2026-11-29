@@ -30,6 +30,7 @@ echo "{\"status\":\"running\",\"tag\":\"$TAG\",\"dir\":\"$DIR\",\"preflight\":$B
 export TAURI_NATIVE_SYSTEM_DRIVER=1 TAURI_NATIVE_TRANSPORT_PROXY=1 SLICE_VERIFY_PROVIDER=strata
 export TAURI_NATIVE_ARTIFACT_TAG="$TAG"
 export NOVEL_STRATA_ENDPOINT="${STRATA%/}/v1"
+export TAURI_NATIVE_EXTERNAL_DRIVER=1
 bash "$ROOT/scripts/tauri_slice_verify.sh" b27-request-source-native > "$RUNNER_LOG" 2>&1 &
 RUNNER=$!
 echo "$RUNNER" > "$STATE_DIR/batch-$TAG.runner.pid"

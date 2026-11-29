@@ -1,13 +1,13 @@
 id: author-behavior-real-llm-subset
 title: "B70 author-behavior 真实模型 holdout 语义子集（预注册入口，blocked 未运行）"
 tier: release-real-llm
-surface: browser
+surface: tauri
 default_provider: strata
 status: blocked
 blocked_reason: >-
   需要作者授权资源窗口 + B42 前置（预注册、单槽/unload、model_behavior 证据链）。本入口只冻结
   范围/预算/判据/清理要求；未预注册不运行真实模型，不用 stub 代签语义，不做 I10 文学质量判定。
-entrypoint: scripts/quality_accept.sh author-behavior-real-llm-subset --surface browser
+entrypoint: scripts/quality_accept.sh author-behavior-real-llm-subset --surface tauri
 contract:
   - tasks/slices/B70-author-behavior-corpus-and-state-exploration.md §5–§6.5
   - docs/design/acceptance/author-behavior-corpus-and-state-exploration.md §12（真实模型语义子集）

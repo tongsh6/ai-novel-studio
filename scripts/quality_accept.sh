@@ -18,16 +18,12 @@ usage() {
 Usage:
   bash scripts/quality_accept.sh --list
   bash scripts/quality_accept.sh <scenario-id>
-  bash scripts/quality_accept.sh <scenario-id> --surface browser
   bash scripts/quality_accept.sh <scenario-id> --surface tauri
   bash scripts/quality_accept.sh <scenario-id> --provider slice_verify
   bash scripts/quality_accept.sh <scenario-id> --provider lmstudio
   bash scripts/quality_accept.sh <scenario-id> --provider deepseek
   bash scripts/quality_accept.sh <scenario-id> --provider strata
   bash scripts/quality_accept.sh <scenario-id> --provider splash
-  bash scripts/quality_accept.sh su01-provider-strata-local --surface tauri
-  bash scripts/quality_accept.sh su01-provider-splash-local --surface tauri
-  bash scripts/quality_accept.sh e2e-01-full-chain --provider lmstudio
   bash scripts/quality_accept.sh --tier pr-smoke
   bash scripts/quality_accept.sh --tier nightly --surface tauri
 
@@ -151,20 +147,14 @@ run_scenario() {
     scenario_surface="$(query_scenarios field "$scenario_id" surface)"
   fi
 
+  if [[ "$scenario_surface" != "tauri" ]]; then
+    echo "[quality-accept] Unsupported surface: ${scenario_surface}（桌面应用仅支持 surface=tauri）" >&2
+    exit 64
+  fi
+
   scenario_runner="$(query_scenarios field "$scenario_id" runner)"
   if [[ -z "$scenario_runner" ]]; then
-    case "$scenario_surface" in
-      browser)
-        scenario_runner="slice_verify"
-        ;;
-      tauri)
-        scenario_runner="tauri_slice_verify"
-        ;;
-      *)
-        echo "[quality-accept] Unsupported surface: $scenario_surface" >&2
-        exit 64
-        ;;
-    esac
+    scenario_runner="tauri_slice_verify"
   fi
 
   scenario_default_provider="$(query_scenarios field "$scenario_id" default_provider)"
@@ -232,9 +222,6 @@ NODE
       # 实际目录由原生批次回执提供（含实模预登记指定的目录），不能推算旧固定路径。
       artifact_dir=""
       ;;
-    slice_verify)
-      artifact_dir="$PROJECT_ROOT/artifacts/slice-verify/$scenario_id"
-      ;;
     tauri_slice_verify)
       if [[ -n "$native_desktop_tag" ]]; then
         artifact_dir="$PROJECT_ROOT/artifacts/slice-verify/${scenario_id}-tauri-native-${native_desktop_tag}"
@@ -243,12 +230,6 @@ NODE
       else
         artifact_dir="$PROJECT_ROOT/artifacts/slice-verify/${scenario_id}-tauri-${scenario_provider}"
       fi
-      ;;
-    dogfood_run)
-      artifact_dir="$PROJECT_ROOT/artifacts/novel-output/p1-100k-dogfood"
-      ;;
-    e2e_aggregate)
-      artifact_dir="$PROJECT_ROOT/artifacts/slice-verify/$scenario_id"
       ;;
     *)
       echo "[quality-accept] Unsupported runner: $scenario_runner" >&2
@@ -294,18 +275,6 @@ EOF
         exit 67
       fi
       ;;
-    slice_verify)
-      if [[ "$scenario_surface" != "browser" ]]; then
-        echo "[quality-accept] runner slice_verify requires surface=browser, got $scenario_surface" >&2
-        exit 64
-      fi
-      if ! SLICE_VERIFY_PROVIDER="$scenario_provider" bash "$PROJECT_ROOT/scripts/slice_verify.sh" "$scenario_id"; then
-        echo "[quality-accept] failed: $scenario_id" >&2
-        record_verdict fail "runner_failed" quality_accept_runner_failed || true
-        echo "[quality-accept] inspect artifacts: $artifact_dir" >&2
-        exit 1
-      fi
-      ;;
     tauri_slice_verify)
       if [[ "$scenario_surface" != "tauri" ]]; then
         echo "[quality-accept] runner tauri_slice_verify requires surface=tauri, got $scenario_surface" >&2
@@ -325,57 +294,6 @@ EOF
         record_verdict fail "runner_failed" quality_accept_runner_failed || true
         echo "[quality-accept] inspect artifacts: $artifact_dir" >&2
         exit 1
-      fi
-      ;;
-    dogfood_run)
-      if [[ "$scenario_provider" != "lmstudio" && "$scenario_provider" != "slice_verify" ]]; then
-        echo "[quality-accept] dogfood_run supports provider lmstudio|slice_verify, got $scenario_provider" >&2
-        exit 64
-      fi
-
-      local dogfood_args=(--provider "$scenario_provider")
-      if [[ -n "${DOGFOOD_QUALITY_CHAPTERS:-}" ]]; then
-        dogfood_args+=(--chapters "$DOGFOOD_QUALITY_CHAPTERS")
-      fi
-      if [[ -n "${DOGFOOD_QUALITY_MIN_WORDS:-}" ]]; then
-        dogfood_args+=(--min-words "$DOGFOOD_QUALITY_MIN_WORDS")
-      fi
-      if [[ -n "${DOGFOOD_QUALITY_TARGET_WORDS:-}" ]]; then
-        dogfood_args+=(--target-words "$DOGFOOD_QUALITY_TARGET_WORDS")
-      fi
-      if [[ "${DOGFOOD_QUALITY_RESUME:-false}" == "true" ]]; then
-        dogfood_args+=(--resume)
-      fi
-
-      if ! bash "$PROJECT_ROOT/scripts/dogfood_run.sh" "${dogfood_args[@]}"; then
-        echo "[quality-accept] failed: $scenario_id" >&2
-        record_verdict fail "runner_failed" quality_accept_runner_failed || true
-        echo "[quality-accept] inspect artifacts: $artifact_dir" >&2
-        exit 1
-      fi
-      ;;
-    e2e_aggregate)
-      if [[ "$scenario_surface" != "browser" ]]; then
-        echo "[quality-accept] runner e2e_aggregate requires surface=browser, got $scenario_surface" >&2
-        exit 64
-      fi
-      if [[ "$scenario_provider" != "lmstudio" && "$scenario_provider" != "slice_verify" ]]; then
-        echo "[quality-accept] e2e_aggregate supports provider lmstudio|slice_verify, got $scenario_provider" >&2
-        exit 64
-      fi
-      local e2e_rc=0
-      bash "$PROJECT_ROOT/scripts/e2e_01_full_chain_check.sh" --provider "$scenario_provider" || e2e_rc=$?
-      if [[ "$e2e_rc" -ne 0 ]]; then
-        echo "[quality-accept] failed: ${scenario_id}（aggregate exit=${e2e_rc}）" >&2
-        # B41 CP3/CP4：聚合器的 blocked/evidence_missing/not_run 不得压成 fail，透传退出码。
-        case "$e2e_rc" in
-          65) record_verdict skipped "aggregate_all_blocked" quality_accept_aggregate_blocked || true ;;
-          67) record_verdict evidence_missing "aggregate_evidence_missing" quality_accept_aggregate_evidence_missing || true ;;
-          69) record_verdict not_run "aggregate_not_run" quality_accept_aggregate_not_run || true ;;
-          *) record_verdict fail "aggregate_failed" quality_accept_aggregate_failed || true ;;
-        esac
-        echo "[quality-accept] inspect artifacts: $artifact_dir" >&2
-        exit "$e2e_rc"
       fi
       ;;
   esac

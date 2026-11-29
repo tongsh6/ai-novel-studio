@@ -33,10 +33,10 @@ MIX_ENV=test mix run scripts/scenario_invariants/run_i2_variation.exs
 
 ```bash
 bash scripts/quality_accept.sh --list
-bash scripts/quality_accept.sh --tier pr-smoke
-# 批次语义（B41 CP2）：active-only；blocked 记 skipped+reason 不中止；汇总在
+bash scripts/quality_accept.sh --tier pr-smoke --surface tauri
+# 批次语义（B41 CP2）：仅桌面原生（surface=tauri），active-only；blocked 记 skipped+reason 不中止；汇总在
 # artifacts/quality-accept/batches/<...>/batch.json；退出码 0/1/65/66/67/69。
-bash scripts/quality_accept.sh au03-context-source-ui --surface tauri
+bash scripts/quality_accept.sh pr-smoke-core-reply --surface tauri
 ```
 
 ## Quality Manifests

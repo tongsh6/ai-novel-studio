@@ -64,6 +64,6 @@ bash scripts/quality_accept.sh --tier release --surface tauri --provider slice_v
 bash scripts/quality_accept.sh --tier release-real-llm --surface tauri --provider lmstudio
 ```
 
-Current status: no `release` or `release-real-llm` scenarios are registered. Release Candidate gates are planned targets, not current gates.
+Current status: no active `release` scenarios are registered (`release-real-llm` currently only contains blocked pre-registration scenarios). Release Candidate gates are planned targets, not current gates.
 
 Release Candidate 必须上传 `artifacts/slice-verify/**`、`artifacts/scenario-invariants/**` 和 `artifacts/static-scan/**` 作为 workflow artifacts，并保留失败诊断。

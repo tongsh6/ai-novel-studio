@@ -19,8 +19,8 @@ const YAML_BRIDGE = path.join(HERE, "yaml_bridge.py");
 export const INDEX_PATH = "quality/acceptance/scenarios.yml";
 export const SCENARIOS_DIR = "quality/acceptance/scenarios";
 export const TIERS = Object.freeze(["pr-smoke", "nightly", "known-gap", "release", "release-real-llm"]);
-export const SURFACES = Object.freeze(["browser", "tauri"]);
-export const RUNNERS = Object.freeze(["slice_verify", "tauri_slice_verify", "dogfood_run", "e2e_aggregate"]);
+export const SURFACES = Object.freeze(["tauri"]);
+export const RUNNERS = Object.freeze(["tauri_slice_verify"]);
 export const MANIFEST_STATUSES = Object.freeze(["active", "blocked"]);
 export const RESULT_STATUSES = Object.freeze(["pass", "fail", "skipped", "not_run", "evidence_missing"]);
 
@@ -86,9 +86,6 @@ const ANTI_HOOK_KEYS = Object.freeze([
   "product_autorun_required",
 ]);
 
-const DOGFOOD_DRIVER = "dogfood-runner.mjs";
-const E2E_DRIVER = "scripts/e2e_01_full_chain_check.sh";
-
 const SCENARIO_REQUIRED_FIELDS = Object.freeze([
   "id",
   "title",
@@ -99,47 +96,18 @@ const SCENARIO_REQUIRED_FIELDS = Object.freeze([
   "entrypoint",
 ]);
 
-// runner → 必须的 surface 与对应报错措辞（保持既有可读报错不变）。
+// runner → 必须的 surface 与对应报错措辞（桌面优先，仅允许 tauri）。
 const RUNNER_SURFACE_RULES = Object.freeze({
-  slice_verify: { surface: "browser", message: "runner slice_verify 要求 surface=browser" },
   tauri_slice_verify: { surface: "tauri", message: "runner tauri_slice_verify 要求 surface=tauri" },
-  dogfood_run: { surface: "browser", message: "dogfood_run 必须 surface=browser" },
-  e2e_aggregate: { surface: "browser", message: "e2e_aggregate 必须 surface=browser" },
-});
-
-const RUNNER_DRIVER_ENTRYPOINTS = Object.freeze({
-  dogfood_run: {
-    pattern: /scripts\/dogfood_run\.sh\b/u,
-    label: "scripts/dogfood_run.sh",
-    driver: DOGFOOD_DRIVER,
-  },
-  e2e_aggregate: {
-    pattern: /scripts\/e2e_01_full_chain_check\.sh\b/u,
-    label: "scripts/e2e_01_full_chain_check.sh",
-    driver: E2E_DRIVER,
-  },
 });
 
 const REQUIRED_TAURI_IDS = Object.freeze([
-  "p1-chapter-plan-minimum",
+  "pr-smoke-core-reply",
   "p1-chapter-draft-generation",
   "au02-candidate-adoption-bridge",
-  "au03-context-source-ui",
-  "au13-review-adjudication-roundtrip",
+  "b26-author-question-roundtrip",
+  "q3d-message-delivery-recovery",
 ]);
-
-const IGNORED_BROWSER_DRIVERS = Object.freeze(
-  new Set([
-    "external-ui-driver.mjs",
-    "native-tauri-verifier.mjs",
-    "native-tauri-verifier.test.mjs",
-    "TEMPLATE.external-ui-driver.mjs",
-    "q1c-adopted-content-revision-audit.mjs",
-    "au10-workbench-render-stability.mjs",
-    // slice-verify 自测的 Vitest 配置，不是场景 driver（B84 A4）。
-    "vitest.config.mjs",
-  ]),
-);
 
 // 质量 manifest 错误类型由本 owner 保留为标准 Error 子类；名称/消息/instanceof 契约稳定。
 export class ManifestLoadError extends Error {
@@ -303,7 +271,6 @@ export function loadProject(projectRoot = DEFAULT_PROJECT_ROOT) {
 export function scenarioRunner(scenario) {
   if (nonEmptyString(scenario.runner)) return scenario.runner;
   if (scenario.surface === "tauri") return "tauri_slice_verify";
-  if (scenario.surface === "browser") return "slice_verify";
   return null;
 }
 
@@ -529,23 +496,6 @@ function checkManifestConsistency(manifestFile, manifest, scenario, runner, erro
     errors.push(`${manifestFile}: status ${manifest.status} 与 scenarios.yml 的 ${scenario.status} 不一致`);
   }
 
-  if (runner === "dogfood_run") {
-    if (manifest.runner !== "dogfood_run") {
-      errors.push(`${manifestFile}: dogfood 场景必须声明 runner: dogfood_run`);
-    }
-    if (manifest.default_provider !== "lmstudio") {
-      errors.push(`${manifestFile}: dogfood 场景必须声明 default_provider: lmstudio`);
-    }
-  }
-  if (runner === "e2e_aggregate") {
-    if (manifest.runner !== "e2e_aggregate") {
-      errors.push(`${manifestFile}: e2e aggregate 场景必须声明 runner: e2e_aggregate`);
-    }
-    if (manifest.default_provider !== "lmstudio") {
-      errors.push(`${manifestFile}: e2e aggregate 场景必须声明 default_provider: lmstudio`);
-    }
-  }
-
   checkEvidence(manifestFile, manifest.evidence, errors);
 }
 
@@ -676,75 +626,10 @@ function checkRunnerSurface(runner, scenario, id, errors) {
   }
 }
 
-function checkRunnerProvider(runner, scenario, id, errors) {
-  if (!["dogfood_run", "e2e_aggregate"].includes(runner)) return;
-  if (scenario.default_provider !== "lmstudio") {
-    errors.push(`${INDEX_PATH}: ${id} ${runner} 必须 default_provider=lmstudio`);
-  }
-}
-
-function entrypointOf(scenario) {
-  return scenario.entrypoint ?? "";
-}
-
-function checkRequiredScript(entrypoint, pattern, message, errors) {
-  if (!pattern.test(entrypoint)) errors.push(message);
-}
-
-function checkForbiddenScript(entrypoint, pattern, message, errors) {
-  if (pattern.test(entrypoint)) errors.push(message);
-}
-
-function driverMatches(driver, expected) {
-  return [driver === expected, String(driver).endsWith(`/${expected}`)].some(Boolean);
-}
-
-function checkDriverValue(driver, expected, message, errors) {
-  if (driver && !driverMatches(driver, expected)) errors.push(message);
-}
-
-function checkScenarioScripts(scenario, id, runner, expectedScript, errors) {
-  const entrypoint = entrypointOf(scenario);
-  checkRequiredScript(
-    entrypoint,
-    expectedScript.pattern,
-    `${INDEX_PATH}: ${id} ${runner} entrypoint 必须指向 ${expectedScript.label}`,
-    errors,
-  );
-  checkForbiddenScript(
-    entrypoint,
-    /scripts\/quality_accept\.sh\b/u,
-    `${INDEX_PATH}: ${id} ${runner} entrypoint 不得经 quality_accept.sh`,
-    errors,
-  );
-}
-
-function checkDriverEntrypoint(scenario, id, rule, errors) {
-  checkScenarioScripts(scenario, id, rule.runner, rule, errors);
-  checkDriverValue(
-    scenario.driver,
-    rule.driver,
-    `${INDEX_PATH}: ${id} ${rule.runner} driver 必须是 ${rule.driver}`,
-    errors,
-  );
-}
-
-function runnerDriverRule(runner) {
-  return RUNNER_DRIVER_ENTRYPOINTS[runner]
-    ? { ...RUNNER_DRIVER_ENTRYPOINTS[runner], runner }
-    : null;
-}
-
 function checkSliceEntrypoint(runner, scenario, id, errors) {
   const entrypoint = scenario.entrypoint ?? "";
-  const wrongScript =
-    runner === "tauri_slice_verify"
-      ? /scripts\/slice_verify\.sh\b/u
-      : /scripts\/tauri_slice_verify\.sh\b/u;
-  if (wrongScript.test(entrypoint)) {
-    errors.push(
-      `${INDEX_PATH}: ${id} ${runner === "tauri_slice_verify" ? "tauri 场景不能路由到 browser slice_verify.sh" : "browser 场景不能路由到 tauri_slice_verify.sh"}`,
-    );
+  if (/scripts\/slice_verify\.sh\b/u.test(entrypoint)) {
+    errors.push(`${INDEX_PATH}: ${id} tauri 场景不能路由到已退役的 browser slice_verify.sh`);
   }
   if (
     nonEmptyString(scenario.surface) &&
@@ -756,9 +641,7 @@ function checkSliceEntrypoint(runner, scenario, id, errors) {
 }
 
 function checkRunnerEntrypoint(runner, scenario, id, errors) {
-  const driverRule = runnerDriverRule(runner);
-  if (driverRule) return checkDriverEntrypoint(scenario, id, driverRule, errors);
-  if (runner === "tauri_slice_verify" || runner === "slice_verify") {
+  if (runner === "tauri_slice_verify") {
     return checkSliceEntrypoint(runner, scenario, id, errors);
   }
   return undefined;
@@ -770,7 +653,6 @@ function checkRunnerRules(scenario, id, errors) {
     errors.push(`${INDEX_PATH}: ${id} 不支持的 runner ${runner}`);
   }
   checkRunnerSurface(runner, scenario, id, errors);
-  checkRunnerProvider(runner, scenario, id, errors);
   checkRunnerEntrypoint(runner, scenario, id, errors);
   return runner;
 }
@@ -874,25 +756,6 @@ function indexScenariosById(scenarios) {
   return scenariosById;
 }
 
-function checkBrowserDrivers(projectRoot, scenariosById, errors) {
-  const verifyDir = path.join(projectRoot, "frontend/slice-verify");
-  if (!fs.existsSync(verifyDir)) return;
-  const ids = new Set(scenariosById.keys());
-  for (const fileName of fs.readdirSync(verifyDir)) {
-    if (
-      !fileName.endsWith(".mjs") ||
-      fileName.endsWith(".test.mjs") ||
-      IGNORED_BROWSER_DRIVERS.has(fileName)
-    ) {
-      continue;
-    }
-    const scenarioId = fileName.replace(/\.mjs$/u, "");
-    if (!ids.has(scenarioId)) {
-      errors.push(`frontend/slice-verify/${fileName}: 真实 browser driver 未注册到 ${INDEX_PATH}`);
-    }
-  }
-}
-
 function parseTauriImplementedIds(output) {
   const tauriIds = new Set();
   let inImplementedBlock = false;
@@ -938,7 +801,14 @@ function checkRequiredTauriIds(tauriIds, scenariosById, errors) {
 
 function checkExtraTauriIds(tauriIds, scenariosById, errors, warnings) {
   for (const id of tauriIds) {
-    if (id === "desktop-stage-process-ownership") continue;
+    if (
+      id === "desktop-stage-process-ownership" ||
+      id === "r17-auxiliary-inventory" ||
+      id === "r17-auxiliary-summary" ||
+      id === "b87-r01-request-cost"
+    ) {
+      continue;
+    }
     const scenario = scenariosById.get(id);
     if (!scenario) {
       warnings.push(`scripts/tauri_slice_verify.sh --list: ${id} 没有质量验收 manifest`);
@@ -993,7 +863,6 @@ function checkReleaseTiers(ciDoc, scenariosById, errors) {
 
 function validateExternalChecks(projectRoot, scenarios, errors, warnings) {
   const scenariosById = indexScenariosById(scenarios);
-  checkBrowserDrivers(projectRoot, scenariosById, errors);
   checkTauriDrivers(projectRoot, scenariosById, errors, warnings);
   checkReleaseTiers(readCiDoc(projectRoot, errors), scenariosById, errors);
 }

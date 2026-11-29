@@ -49,7 +49,7 @@ function deterministicResult(overrides = {}) {
     status: "pass",
     provider: "slice_verify",
     surface: "tauri",
-    driver: "frontend/slice-verify/external-ui-driver.mjs",
+    driver: "scripts/native_b40_family_drive.mjs",
     model: "deterministic",
     actual_model: null,
     attempt: 1,

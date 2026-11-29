@@ -22,9 +22,9 @@
 → 外部脚本收集截图、日志、网络帧、持久化证据
 ```
 
-“真实页面”指用户实际进入的产品入口，例如 Tauri 工作台和 `App.tsx -> WorkspaceChat`。旁路 demo、Storybook、孤立组件、脚本专用页面不算真实页面。
+“真实页面”指用户实际进入的桌面产品入口（真实 Tauri 2 应用窗口/WebView 与桌面 bridge，例如 `App.tsx -> WorkspaceChat`）。旁路 demo、Storybook、孤立组件、脚本专用页面，或用独立浏览器/Chromium 操作 Vite 页面都不算正式产品验收。
 
-“外部脚本”指 Playwright、Tauri 自动化、系统 UI 自动化或同等 harness。脚本可以启动服务、打开页面、操作 UI、观察 WebSocket 帧、截图、读取日志和检查持久化结果，但不得要求产品代码识别验收场景。
+“外部脚本”指在产品进程外通过系统级可访问性与事件（macOS AX / CGEvent 等外部原生 harness）驱动真实 Tauri 窗口的自动化脚本。脚本可以启动桌面包与后端服务、操作原生窗口 UI、观察 WebSocket 帧、截图、读取日志和检查持久化结果，但不得要求产品代码识别验收场景。
 
 场景的操作、目标与通过条件均使用作者能感知的语义。作者输入取自然语言，脚本按可见章名、章序、角色名、正文与控件选择目标，按页面可见反馈判断结果。内部编号、引用、草稿版本和运行标识留在应用内部。网络帧、日志与库表可单独用于诊断和技术对账，不能用来替作者选目标、推动步骤或签页面验收。菜单或页面走不通时记录实际失败。
 
@@ -70,30 +70,31 @@
 
 `Acceptance Driver` 必须回答：
 
-- 外部脚本入口是什么？例如 `bash scripts/slice_verify.sh <slice-id>` 或 `bash scripts/tauri_slice_verify.sh <slice-id>`。
-- 脚本打开哪个真实页面？
+- 外部脚本入口是什么？例如 `bash scripts/quality_accept.sh <slice-id> --surface tauri` 或 `bash scripts/tauri_slice_verify.sh <slice-id>`。
+- 脚本打开哪个真实桌面入口（真实 Tauri 窗口）？
 - 脚本使用哪些用户可见操作？
-- 脚本收集哪些外部证据？例如截图、WebSocket 帧、日志、数据库状态。
+- 脚本收集哪些外部证据？例如原生窗口截图、AX 快照、WebSocket 帧、日志、数据库状态。
 - 产品代码是否新增验收感知逻辑？默认必须为 no；如果不是 no，必须证明它是真实产品能力。
 
 ## 5. Driver 写法
 
 优先策略：
 
-- 使用 `getByRole`、`getByLabel`、`getByPlaceholder`、可见按钮文案和页面可见文本。
-- 通过真实页面的控件、可见文本和截图证明作者场景结果。需要对账技术机制时，另行读取网络帧、日志和持久化结果。
-- 把产物写入 `artifacts/slice-verify/<slice-id>/`。
-- 失败时也保存截图和已捕获帧，方便复盘。
+- 通过外部系统级可访问性树（AX role、标题、可见按钮文案、页面可见文本）定位与操作真实 Tauri 窗口控件。
+- 通过真实窗口的控件、可见文本和截图证明作者场景结果。需要对账技术机制时，另行读取网络帧、日志和持久化结果。
+- 把产物写入 `artifacts/slice-verify/<slice-id>-tauri*/`。
+- 失败时也保存截图、原始 AX 与已捕获帧，方便复盘。
 
 避免策略：
 
+- 不使用浏览器/Headless Chromium 操作独立 Vite 页面代签桌面产品验收。
 - 不依赖 `data-testid`、slice 专用 `data-*` 或隐藏 DOM metadata。
 - 不从脚本直接 push Channel payload 来替代用户操作。
 - 不按内部 ID 选择目标或改库促成操作。例如作品菜单不可达时不得修改“最近打开”时间再重启来代替选择。
 - 不让产品代码上报“验收完成”状态。
 - 不给产品页面加只服务脚本的按钮、状态文本或快捷入口。
 
-可从 `frontend/slice-verify/TEMPLATE.external-ui-driver.mjs` 复制外部 driver 骨架。
+共享原生驱动骨架见 `scripts/lib/native_ui/scenario_driver.mjs`（`NativeScenarioHarness`）。
 
 ### 5.1 观察与输入的责任边界
 

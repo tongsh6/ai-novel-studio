@@ -8,7 +8,7 @@ ACTION="${1:-}"
 shift || true
 
 ARTIFACT_ARG=""
-RUNNER="${ACCEPTANCE_RUNNER:-dogfood}"
+RUNNER="${ACCEPTANCE_RUNNER:-native-slice}"
 PASS_ARGS=()
 while (($#)); do
   case "$1" in
@@ -31,8 +31,8 @@ while (($#)); do
   esac
 done
 set -- "${PASS_ARGS[@]}"
-if [[ "$RUNNER" != "dogfood" && "$RUNNER" != "native-slice" ]]; then
-  echo "[detached] runner must be dogfood or native-slice" >&2
+if [[ "$RUNNER" != "native-slice" ]]; then
+  echo "[detached] runner must be native-slice (browser dogfood_run is retired)" >&2
   exit 2
 fi
 export ACCEPTANCE_RUNNER="$RUNNER"
@@ -136,13 +136,10 @@ PY
   trap 'write_termination INT 130; kill "$heartbeat_pid" "$runner_pid" 2>/dev/null || true; exit 130' INT
   trap 'if [[ "${TERMINATION_WRITTEN:-0}" -eq 0 ]]; then write_termination EXIT "$?"; fi; kill "$heartbeat_pid" 2>/dev/null || true' EXIT
 
-  if [[ "$RUNNER" == "native-slice" ]]; then
-    TAURI_NATIVE_SYSTEM_DRIVER=1 TAURI_NATIVE_TRANSPORT_PROXY=1 \
-      TAURI_NATIVE_ARTIFACT_DIR="$ARTIFACT_DIR/run" \
-      bash "$ROOT/scripts/tauri_slice_verify.sh" "$@" &
-  else
-    bash "$ROOT/scripts/dogfood_run.sh" "$@" &
-  fi
+  TAURI_NATIVE_SYSTEM_DRIVER=1 TAURI_NATIVE_TRANSPORT_PROXY=1 \
+    TAURI_NATIVE_EXTERNAL_DRIVER=1 \
+    TAURI_NATIVE_ARTIFACT_DIR="$ARTIFACT_DIR/run" \
+    bash "$ROOT/scripts/tauri_slice_verify.sh" "$@" &
   runner_pid=$!
   wait "$runner_pid"
   local code=$?
@@ -153,12 +150,7 @@ PY
 }
 
 preflight() {
-  local check_ports=("${PHOENIX_PORT:-4657}")
-  if [[ "$RUNNER" == "native-slice" ]]; then
-    check_ports+=("${TAURI_NATIVE_PROXY_PORT:-4661}")
-  else
-    check_ports+=("${VITE_DEV_PORT:-5769}")
-  fi
+  local check_ports=("${PHOENIX_PORT:-4657}" "${TAURI_NATIVE_PROXY_PORT:-4661}")
   for port in "${check_ports[@]}"; do
     if lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; then
       echo "[detached] port $port already in use" >&2
@@ -211,7 +203,7 @@ case "$ACTION" in
 import json, os, subprocess, sys, datetime, pathlib, hashlib
 root, artifact, pidfile, logpath, meta, *args = sys.argv[1:]
 head = subprocess.run(["git", "-C", root, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-source_files = ["scripts/dogfood_run_detached.sh", "scripts/tauri_slice_verify.sh", "scripts/native_ui_wait.mjs", "scripts/lib/native_app_ownership.mjs", "scripts/native_b31_evidence.mjs", "scripts/native_b28_evidence.mjs", "scripts/lib/b28-chapter-fixture.mjs", "frontend/slice-verify/external-ui-driver.mjs", "frontend/slice-verify/dogfood-runner.mjs", "apps/novel_agent/test/support/provider/slice_verify.ex", "apps/novel_application/lib/novel_application/character_profile.ex", "apps/novel_application/lib/novel_application/pending_artifact_workflow.ex", "apps/novel_application/lib/novel_application/authoring_task_policy.ex"]
+source_files = ["scripts/dogfood_run_detached.sh", "scripts/tauri_slice_verify.sh", "scripts/native_ui_wait.mjs", "scripts/lib/native_app_ownership.mjs", "scripts/native_b31_evidence.mjs", "scripts/native_b28_evidence.mjs", "scripts/lib/b28-chapter-fixture.mjs", "apps/novel_agent/test/support/provider/slice_verify.ex", "apps/novel_application/lib/novel_application/character_profile.ex", "apps/novel_application/lib/novel_application/pending_artifact_workflow.ex", "apps/novel_application/lib/novel_application/authoring_task_policy.ex"]
 source_hashes = {}
 for source in source_files:
     file = pathlib.Path(root, source)

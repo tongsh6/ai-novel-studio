@@ -472,6 +472,7 @@ if [[ "$BEHAVIOR" == "1" ]]; then
   fi
   export TAURI_NATIVE_SEED_SCRIPT="$OWNED_SEED"
 fi
+export TAURI_NATIVE_EXTERNAL_DRIVER=1
 bash "$ROOT/scripts/tauri_slice_verify.sh" "$SLICE" >"$RUNNER_LOG" 2>&1 &
 RUNNER=$!
 

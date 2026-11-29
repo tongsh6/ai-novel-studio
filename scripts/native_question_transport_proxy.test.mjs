@@ -5,7 +5,6 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
-import { createRequire } from "node:module";
 import {
   CHANNEL_FAULT_EVENTS,
   MAX_CHANNEL_DELAY_MS,
@@ -14,10 +13,7 @@ import {
   createQuestionTransportProxy,
 } from "./native_question_transport_proxy.mjs";
 import { MAX_HTTP_CAPTURE_BYTES } from "./lib/native_ui/native_http_evidence.mjs";
-
-const frontendRequire = createRequire(new URL("../frontend/package.json", import.meta.url));
-const playwrightRequire = createRequire(frontendRequire.resolve("playwright/package.json"));
-const { ws: WebSocket, wsServer: WebSocketServer } = playwrightRequire("playwright-core/lib/utilsBundle");
+import { WebSocket, WebSocketServer } from "./lib/native_ui/ws_minimal.mjs";
 
 const frame = (ref, event = "get_toc") => [null, ref, "workspace:test", event, { work_id: "work-1" }];
 

@@ -2,17 +2,17 @@
 
 | Tier | Surface | 用途 |
 |---|---|---|
-| `pr-smoke` | browser 或 tauri | 小范围、高价值、可快速诊断的场景 |
-| `nightly` | tauri | 重型真实桌面用户路径 |
-| `known-gap` | browser 或 tauri | 已登记但当前不可作为 gate 执行的场景 |
+| `pr-smoke` | tauri | 桌面原生最小核心高价值路径快速回归 |
+| `nightly` | tauri | 真实 Tauri 窗口外部系统级驱动的用户路径 |
+| `known-gap` | tauri | 已登记但当前不可作为 gate 执行的桌面场景 |
 | `release` | tauri | deterministic provider release candidate 结果层（机制证据） |
 | `release-real-llm` | tauri | 真实模型 provider 结果层（模型行为证据 + 机制证据） |
 
 ## PR Smoke
 
-PR smoke 不应把所有 Tauri 场景塞进 blocking job。它只用于防止 manifest 漏登记和最核心路径回归。
+PR smoke 不把所有 Tauri 场景塞进 blocking job，只用于防止 manifest 漏登记并保护最小真实桌面核心路径（`pr-smoke-core-reply`）。浏览器/Chromium 场景已全部退役。
 
-Tauri PR smoke scenario gate 是否 blocking 由当前 CI 配置决定；已知失败场景不得保留在 `pr-smoke` 中。2026-06-22 复核：`p1-chapter-plan-minimum` 已由真实 Tauri 12 章证据恢复为 `nightly`，不再是 known gap 示例。
+Tauri PR smoke scenario gate 是否 blocking 由当前 CI 配置决定；已知失败场景不得保留在 `pr-smoke` 中。
 
 ## Nightly
 

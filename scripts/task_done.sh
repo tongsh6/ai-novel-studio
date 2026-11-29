@@ -89,8 +89,7 @@ if [[ "$UI_REQUIRED" == true ]]; then
     [[ -z "$UI_BINDING" ]] || { echo "--ui-binding requires --ui-summary" >&2; exit 2; }
     NATIVE_START="$ARTIFACT_DIR/native-start.json"
     UI_BINDING="$ARTIFACT_DIR/native-binding.json"
-    if [[ "${TAURI_NATIVE_SYSTEM_DRIVER:-0}" == 1 ]]; then
-      [[ "$SLICE" == au12-correction-intent-roundtrip ]] || { echo "Native owner not wired for this slice; supply existing bound evidence" >&2; exit 2; }
+    if [[ "$SLICE" == au12-correction-intent-roundtrip ]]; then
       TAG="${TAURI_NATIVE_ARTIFACT_TAG:-td-$(date -u +%Y%m%dt%H%M%Sz)}"
       [[ "$TAG" =~ ^[a-z0-9-]+$ && ${#TAG} -le 32 ]] || exit 2
       export TAURI_NATIVE_ARTIFACT_TAG="$TAG"

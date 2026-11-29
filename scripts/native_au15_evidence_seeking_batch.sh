@@ -167,6 +167,7 @@ export NOVEL_STRATA_ENDPOINT="${STRATA%/}/v1"
 # 可选的 run 子集（仅调试/smoke；正式批次不设置，driver 默认 A0+A1x2+A2x2）。
 export AU15_SCENARIO_RUN_IDS="${AU15_SCENARIO_RUN_IDS:-}"
 # 证据目录必须由 runner 新建；这里只记录目标路径。
+export TAURI_NATIVE_EXTERNAL_DRIVER=1
 bash "$ROOT/scripts/tauri_slice_verify.sh" au15-evidence-seeking-native >"$RUNNER_LOG" 2>&1 &
 RUNNER=$!
 echo "$RUNNER" > "$STATE_DIR/batch-$TAG.runner.pid"

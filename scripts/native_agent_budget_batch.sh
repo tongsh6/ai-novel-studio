@@ -12,6 +12,7 @@ LOG="$ROOT/artifacts/slice-verify/$SLICE-native-$TAG.runner.log"
 [[ ! -e "$DIR" && ! -e "$LOG" ]] || { echo "prior evidence is immutable" >&2; exit 64; }
 export TAURI_NATIVE_SYSTEM_DRIVER=1 TAURI_NATIVE_TRANSPORT_PROXY=1 TAURI_NATIVE_ARTIFACT_TAG="$TAG"
 export SLICE_VERIFY_PROVIDER=slice_verify
+export TAURI_NATIVE_EXTERNAL_DRIVER=1
 bash "$ROOT/scripts/tauri_slice_verify.sh" "$SLICE" >"$LOG" 2>&1 &
 RUNNER=$!
 cleanup() {

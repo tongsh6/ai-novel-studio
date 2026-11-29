@@ -38,7 +38,7 @@ function copyTree(root, rel) {
 
 function scenarioEntry(
   id,
-  { status = "active", blockedReason, tier = "nightly", surface = "browser", entrypoint } = {},
+  { status = "active", blockedReason, tier = "nightly", surface = "tauri", entrypoint } = {},
 ) {
   const lines = [
     `  - id: ${id}`,
@@ -46,7 +46,7 @@ function scenarioEntry(
     `    tier: ${tier}`,
     `    surface: ${surface}`,
     `    manifest: quality/acceptance/scenarios/${id}.yml`,
-    `    driver: frontend/slice-verify/fixture-driver.mjs`,
+    `    driver: scripts/native_fixture_driver.mjs`,
     `    entrypoint: ${entrypoint ?? `bash scripts/quality_accept.sh ${id} --surface ${surface}`}`,
   ];
   if (status === "blocked") {
@@ -93,33 +93,7 @@ function buildFixture(scenarios, { skipped = false, nativeBatch = false } = {}) 
   fs.cpSync(path.join(REPO_ROOT, "scripts/lib/quality"), path.join(root, "scripts/lib/quality"), {
     recursive: true,
   });
-  write(root, "frontend/slice-verify/fixture-driver.mjs", "// fixture driver\n");
-
-  // 假 runner：pass 造 summary；fail 退出 1；missing 退出 0 但不留证据。
-  write(
-    root,
-    "scripts/slice_verify.sh",
-    `#!/usr/bin/env bash
-set -euo pipefail
-id="$1"
-root="$(cd "$(dirname "$0")/.." && pwd)"
-case "$id" in
-  *-fail) echo "[fixture-runner] forced failure for $id" >&2; exit 1 ;;
-  *-missing) echo "[fixture-runner] success without evidence for $id"; exit 0 ;;
-  *-native)
-    mkdir -p "$root/artifacts/slice-verify/$id"
-    printf '{"slice_id":"%s","status":"passed","surface":"tauri","driver":"ax-native-system-ui"}\\n' "$id" > "$root/artifacts/slice-verify/$id/summary.json"
-    echo "[fixture-runner] pass $id"
-    ;;
-  *)
-    mkdir -p "$root/artifacts/slice-verify/$id"
-    printf '{"slice_id":"%s","status":"passed"}\\n' "$id" > "$root/artifacts/slice-verify/$id/summary.json"
-    echo "[fixture-runner] pass $id"
-    ;;
-esac
-`,
-    0o755,
-  );
+  write(root, "scripts/native_fixture_driver.mjs", "// fixture driver\n");
 
   // 只替换外部执行端；quality_accept 的路由、owned scope、预算和 verdict 均走真实入口。
   write(
@@ -167,21 +141,31 @@ const [root, ...argv] = process.argv.slice(2);
 const id = argv.at(-1);
 const native = process.env.TAURI_NATIVE_SYSTEM_DRIVER === "1";
 const provider = argv[0] === "--provider" ? argv[1] : process.env.SLICE_VERIFY_PROVIDER;
-fs.writeFileSync(path.join(root, "tauri-invocation.json"), JSON.stringify(argv), { flag: "wx" });
-const dir = native ? process.env.TAURI_NATIVE_ARTIFACT_DIR :
-  path.join(root, "artifacts/slice-verify", id + "-tauri");
+fs.writeFileSync(path.join(root, "tauri-invocation.json"), JSON.stringify(argv));
+if (id.endsWith("-fail")) {
+  console.error("[fixture-runner] forced failure for " + id);
+  process.exit(1);
+}
+if (id.endsWith("-missing")) {
+  console.log("[fixture-runner] success without evidence for " + id);
+  process.exit(0);
+}
+const suffix = provider && provider !== "slice_verify" ? "-tauri-" + provider : "-tauri";
+const dir = native && process.env.TAURI_NATIVE_ARTIFACT_DIR
+  ? process.env.TAURI_NATIVE_ARTIFACT_DIR
+  : path.join(root, "artifacts/slice-verify", id + suffix);
 fs.writeFileSync(path.join(root, "tauri-environment.json"), JSON.stringify({
   native, provider, dir, seed: process.env.TAURI_NATIVE_SEED_SCRIPT,
   input_timeout_ms: process.env.B71_LIVE_INPUT_TIMEOUT_MS,
   turn_timeout_ms: process.env.B71_LIVE_TURN_TIMEOUT_MS,
   correction: process.env.SLICE_VERIFY_MISSION_CORRECTION,
   run_dir: process.env.NOVEL_TEST_RUN_DIR,
-}), { flag: "wx" });
+}));
 fs.mkdirSync(dir, { recursive: true });
 fs.writeFileSync(path.join(dir, "summary.json"), JSON.stringify({
   slice_id: id, status: "passed", surface: "tauri", driver: "ax-native-system-ui",
 }));
-if (native) {
+if (native && process.env.TAURI_NATIVE_EXTERNAL_DRIVER === "1") {
   fs.writeFileSync(path.join(dir, "native-driver-ready.json"), JSON.stringify({ slice_id: id, provider }));
   const deadline = Date.now() + 10_000;
   while (!fs.existsSync(path.join(dir, "fixture-driver-finished.json"))) {
@@ -305,15 +289,13 @@ test("单场景：blocked 返回专用退出码 65 且给出 reason", () => {
   assert.match(result.stderr, /because blocked/);
 });
 
-test("单场景：verdict.surface/driver 取证据 summary 的实际驱动面（native 不写回 browser）", () => {
+test("单场景：verdict.surface/driver 取证据 summary 的实际原生桌面驱动面", () => {
   const root = buildFixture([{ id: "alpha-native" }]);
   const result = runBatch(root, ["alpha-native"]);
   assert.equal(result.status, 0, result.stderr);
-  const verdictPath = path.join(root, "artifacts/slice-verify/alpha-native/verdict.json");
+  const verdictPath = path.join(root, "artifacts/slice-verify/alpha-native-tauri/verdict.json");
   assert.ok(fs.existsSync(verdictPath), "verdict.json missing");
   const verdict = JSON.parse(fs.readFileSync(verdictPath, "utf8"));
-  // fixture scenario 的 registry surface=browser，但本次证据 summary 声明 tauri + 原生驱动：
-  // verdict 必须如实记录证据驱动面，而不是照抄 registry 字段。
   assert.equal(verdict.surface, "tauri");
   assert.equal(verdict.driver, "ax-native-system-ui");
 });

@@ -39,5 +39,12 @@ jobs:
 
       - run: mix deps.get
 
+      - name: Prepare test database (mix test)
+        run: source scripts/lib/test_env.sh && novel_test_db_prepare --quiet
+        env:
+          NOVEL_TEST_DB_DIR: ${{ github.workspace }}/tmp/nightly-test-db
+
       - name: Test (full suite, includes @tag :slow)
         run: mix test
+        env:
+          NOVEL_TEST_DB_DIR: ${{ github.workspace }}/tmp/nightly-test-db

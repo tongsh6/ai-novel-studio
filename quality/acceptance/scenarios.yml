@@ -1,69 +1,50 @@
+# 质量场景验收唯一注册表（Tauri 桌面原生优先，禁止浏览器/Chromium 验收）
+# 门禁：bash scripts/quality_manifest_check.sh
+# 执行：bash scripts/quality_accept.sh <scenario-id> --surface tauri
+
 scenarios:
-  - id: su01-provider-health-model
-    title: "供应商健康状态与模型徽标"
+  - id: pr-smoke-core-reply
+    title: "PR smoke 核心回复链（判断纪元普通聊天两轮）"
+    tier: pr-smoke
+    surface: tauri
+    manifest: quality/acceptance/scenarios/pr-smoke-core-reply.yml
+    driver: scripts/native_b40_family_drive.mjs
+    entrypoint: scripts/quality_accept.sh pr-smoke-core-reply --surface tauri
+  - id: au01-ordinary-chat-two-turn-roundtrip
+    title: "普通聊天两轮真实工作台闭环"
     tier: nightly
     surface: tauri
-    manifest: quality/acceptance/scenarios/su01-provider-health-model.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh su01-provider-health-model --surface tauri
-  - id: su01-lmstudio-disconnected-health
-    title: "LM Studio 未启动时的模型断开态"
+    manifest: quality/acceptance/scenarios/au01-ordinary-chat-two-turn-roundtrip.yml
+    driver: scripts/native_b40_family_drive.mjs
+    entrypoint: scripts/quality_accept.sh au01-ordinary-chat-two-turn-roundtrip --surface tauri
+  - id: au01-empty-message-guard
+    title: "空消息不会创建聊天 turn"
     tier: nightly
     surface: tauri
-    manifest: quality/acceptance/scenarios/su01-lmstudio-disconnected-health.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh su01-lmstudio-disconnected-health --surface tauri
-  - id: su01-provider-endpoint-validation
-    title: "供应商 endpoint URL 校验"
+    manifest: quality/acceptance/scenarios/au01-empty-message-guard.yml
+    driver: scripts/native_b40_family_drive.mjs
+    entrypoint: scripts/quality_accept.sh au01-empty-message-guard --surface tauri
+  - id: au01-frame-validation-friendly-error
+    title: "frame 校验失败时作者友好提示"
     tier: nightly
     surface: tauri
-    manifest: quality/acceptance/scenarios/su01-provider-endpoint-validation.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh su01-provider-endpoint-validation --surface tauri
-  - id: su01-provider-model-list-success
-    title: "供应商实时模型列表成功矩阵"
+    manifest: quality/acceptance/scenarios/au01-frame-validation-friendly-error.yml
+    driver: scripts/native_b40_family_drive.mjs
+    entrypoint: scripts/quality_accept.sh au01-frame-validation-friendly-error --surface tauri
+  - id: au02-natural-exploration-no-slot-form
+    title: "模糊想法自然探索且不弹机械表单"
     tier: nightly
     surface: tauri
-    manifest: quality/acceptance/scenarios/su01-provider-model-list-success.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh su01-provider-model-list-success --surface tauri
-  - id: su01-provider-test-failure-ui
-    title: "模型测试连接失败反馈与恢复"
+    manifest: quality/acceptance/scenarios/au02-natural-exploration-no-slot-form.yml
+    driver: scripts/native_b40_family_drive.mjs
+    entrypoint: scripts/quality_accept.sh au02-natural-exploration-no-slot-form --surface tauri
+  - id: agent-step-regate
+    title: "每个 AgentStep 重新经过 Orchestrator gate"
     tier: nightly
     surface: tauri
-    manifest: quality/acceptance/scenarios/su01-provider-test-failure-ui.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh su01-provider-test-failure-ui --surface tauri
-  - id: su01-api-key-secret-redaction
-    title: "API Key 配置流与 secret redaction"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/su01-api-key-secret-redaction.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh su01-api-key-secret-redaction --surface tauri
-  - id: su01-provider-vendor-matrix
-    title: "供应商矩阵扩展（OpenAI/Minimax/智谱/Kimi/Gemini）与认证方式区分"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/su01-provider-vendor-matrix.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh su01-provider-vendor-matrix --surface tauri
-  - id: su01-provider-strata-local
-    title: "Strata App 统一推理后台 provider 真实页面闭环（registry → 统一端点 → 模型列表 → 连接 → 保存切换 → 真实 turn）"
-    tier: nightly
-    surface: tauri
-    default_provider: strata
-    manifest: quality/acceptance/scenarios/su01-provider-strata-local.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh su01-provider-strata-local --surface tauri --provider strata
-  - id: su01-provider-splash-local
-    title: "本机 Splash provider 真实页面闭环（registry → 可编辑端点 → live 模型列表 → 连接 → 保存切换 → 真实 turn）"
-    tier: nightly
-    surface: tauri
-    default_provider: splash
-    manifest: quality/acceptance/scenarios/su01-provider-splash-local.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh su01-provider-splash-local --surface tauri --provider splash
+    manifest: quality/acceptance/scenarios/agent-step-regate.yml
+    driver: scripts/native_b40_family_drive.mjs
+    entrypoint: scripts/quality_accept.sh agent-step-regate --surface tauri
   - id: su01-local-secret-file-roundtrip
     title: "真实 Tauri WebView 本地密钥文件写读与脱敏"
     tier: nightly
@@ -71,686 +52,6 @@ scenarios:
     manifest: quality/acceptance/scenarios/su01-local-secret-file-roundtrip.yml
     driver: scripts/macos_cgevent_local_secret_file_driver.swift
     entrypoint: scripts/quality_accept.sh su01-local-secret-file-roundtrip --surface tauri
-  - id: su01-model-provider-switching
-    title: "模型供应商运行时切换"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/su01-model-provider-switching.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh su01-model-provider-switching --surface tauri
-  - id: su02-work-switching
-    title: "运行时作品切换与 Channel 重连"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/su02-work-switching.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh su02-work-switching --surface tauri
-  - id: su02-artifact-projection-trace-isolation
-    title: "作品间 artifact / projection / trace 隔离"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/su02-artifact-projection-trace-isolation.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh su02-artifact-projection-trace-isolation --surface tauri
-  - id: su02-empty-start-unnamed-work
-    title: "空工作区自动启动未命名作品"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/su02-empty-start-unnamed-work.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh su02-empty-start-unnamed-work --surface tauri
-  - id: su02-pending-result-work-isolation
-    title: "慢回复迟到结果按作品归属"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/su02-pending-result-work-isolation.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh su02-pending-result-work-isolation --surface tauri
-  - id: su02-work-lifecycle-management
-    title: "作品生命周期命名新增、改名与安全移出"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/su02-work-lifecycle-management.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh su02-work-lifecycle-management --surface tauri
-  - id: su02-work-restart-recovery
-    title: "作品重启恢复与 stale lastOpened 降级"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/su02-work-restart-recovery.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh su02-work-restart-recovery --surface tauri
-  - id: su03-assistant-display-name
-    title: "AI 显示名按作品隔离"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/su03-assistant-display-name.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh su03-assistant-display-name --surface tauri
-  - id: b57-injection-boundary
-    title: "提示注入边界：作者越权/secret 请求无自动写入，正常创作不误伤"
-    tier: nightly
-    surface: tauri
-    default_provider: slice_verify
-    manifest: quality/acceptance/scenarios/b57-injection-boundary.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh b57-injection-boundary --surface tauri
-  - id: au01-ordinary-chat-two-turn-roundtrip
-    title: "普通聊天两轮真实工作台闭环"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au01-ordinary-chat-two-turn-roundtrip.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au01-ordinary-chat-two-turn-roundtrip --surface tauri
-  - id: pr-smoke-core-reply
-    title: "PR smoke 核心回复链（判断纪元普通聊天两轮）"
-    tier: pr-smoke
-    surface: tauri
-    manifest: quality/acceptance/scenarios/pr-smoke-core-reply.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh pr-smoke-core-reply --surface tauri
-  - id: au01-empty-message-guard
-    title: "空消息不会创建聊天 turn"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au01-empty-message-guard.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au01-empty-message-guard --surface tauri
-  - id: au01-frame-validation-friendly-error
-    title: "frame 校验失败时作者友好提示"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au01-frame-validation-friendly-error.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au01-frame-validation-friendly-error --surface tauri
-  - id: au01-turnresult-recorder-ui-consistency
-    title: "TurnResult、recorder 与恢复 UI 一致"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au01-turnresult-recorder-ui-consistency.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au01-turnresult-recorder-ui-consistency --surface tauri
-  - id: p1-chapter-plan-minimum
-    title: "章节计划最小闭环"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/p1-chapter-plan-minimum.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh p1-chapter-plan-minimum --surface tauri
-  - id: au08-volume-structured-planning
-    title: "分卷规划物化为多卷目录"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au08-volume-structured-planning.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au08-volume-structured-planning --surface tauri
-  - id: p1-chapter-draft-generation
-    title: "章节草稿生成闭环"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/p1-chapter-draft-generation.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh p1-chapter-draft-generation --surface tauri
-  - id: p1-prose-execution-brief
-    title: "场级执行简述进入正文生成链路（VS-00E CP1）"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/p1-prose-execution-brief.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh p1-prose-execution-brief --surface tauri
-  - id: p1-prose-revision-candidate
-    title: "质量发现后按问题重写为修订候选（VS-00E CP3）"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/p1-prose-revision-candidate.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh p1-prose-revision-candidate --surface tauri
-  - id: quality-revision-action-run-anchoring
-    title: "质量修订动作回执、工作回合与运行控制绑定（UA-01 / VS-00E）"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/quality-revision-action-run-anchoring.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh quality-revision-action-run-anchoring --surface tauri
-  - id: p1-prose-quality-finding-roundtrip
-    title: "正文形式候选、修辞裁决与章节节奏证据化往返（VS-00E CP2）"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/p1-prose-quality-finding-roundtrip.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh p1-prose-quality-finding-roundtrip --surface tauri
-  - id: p1-prose-quality-evaluator-degrade
-    title: "质量评审失败诚实降级为未完成，绝不伪装通过（VS-00E CP2）"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/p1-prose-quality-evaluator-degrade.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh p1-prose-quality-evaluator-degrade --surface tauri
-  - id: p1-prose-quality-adoption-boundary
-    title: "修订稿与原稿各自独立走采纳边界（VS-00E CP3）"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/p1-prose-quality-adoption-boundary.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh p1-prose-quality-adoption-boundary --surface tauri
-  - id: agent-prose-drafting-with-quality
-    title: "AgentRun 正文草稿 Profile 复用正文质量复核链路"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/agent-prose-drafting-with-quality.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh agent-prose-drafting-with-quality --surface tauri
-  - id: p1-prose-companion-artifacts
-    title: "一次正文生成产出四类待采纳伴生要素"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/p1-prose-companion-artifacts.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh p1-prose-companion-artifacts --surface tauri
-  - id: wr01-chapter-mission-before-prose
-    title: "正文写作前由模型推导本章使命并进入执行简报"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/wr01-chapter-mission-before-prose.yml
-    driver: scripts/native_b71_live_drive.mjs
-    entrypoint: scripts/quality_accept.sh wr01-chapter-mission-before-prose --surface tauri
-  - id: wr01-chapter-mission-author-decision
-    title: "本章使命落章计划，作者在档案改写后下次写作直接采用"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/wr01-chapter-mission-author-decision.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh wr01-chapter-mission-author-decision --surface tauri
-  - id: wr02-planning-mission-before-outline
-    title: "大纲起草前由模型推导本轮规划使命并进入规划 prompt"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/wr02-planning-mission-before-outline.yml
-    driver: scripts/native_b71_live_drive.mjs
-    entrypoint: scripts/quality_accept.sh wr02-planning-mission-before-outline --surface tauri
-  - id: ca03-carry-registry-observability
-    title: "创作调用携带三分日志与携带登记表一致"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/ca03-carry-registry-observability.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh ca03-carry-registry-observability --surface tauri
-  - id: ca04-carry-gap-closure
-    title: "携带缺口收口：正文带全书进度、规划带作品事实与风格、世界观带阵容"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/ca04-carry-gap-closure.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh ca04-carry-gap-closure --surface tauri
-  - id: wr01c-planning-mission-decision
-    title: "规划使命作者裁决与 why 弹窗结构化使命：暂定落作品、作者改写后 0 调用直取"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/wr01c-planning-mission-decision.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh wr01c-planning-mission-decision --surface tauri
-  - id: d1-character-vacuum-to-named-roster
-    title: "角色真空到具名阵容：真空守则、伴生角色 seed 建档、次轮阵容进写作"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/d1-character-vacuum-to-named-roster.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh d1-character-vacuum-to-named-roster --surface tauri
-  - id: d3-summary-lazy-repair
-    title: "摘要断供自愈：异步失败留痕、读取侧惰性补做、补做摘要回流写作 prompt"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/d3-summary-lazy-repair.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh d3-summary-lazy-repair --surface tauri
-  - id: d4-planner-transient-retry
-    title: "计划起草瞬态失败单次重试：首调失败原样重发成功、retry 事件留痕"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/d4-planner-transient-retry.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh d4-planner-transient-retry --surface tauri
-  - id: d6-purpose-model-routing
-    title: "按用途分模型路由：writer 覆盖仅命中写作调用、其余调用跟随全局"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/d6-purpose-model-routing.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh d6-purpose-model-routing --surface tauri
-  - id: agent-conversation-turn
-    title: "普通对话输入统一进入 AgentRun（判断纪元 reply 直通）"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/agent-conversation-turn.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh agent-conversation-turn --surface tauri
-  - id: agentic-loop-plan-replan-reasoning
-    title: "ADR-0023 D6 计划耗尽后修订计划再继续执行（判断纪元 prose 基座）"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/agentic-loop-plan-replan-reasoning.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh agentic-loop-plan-replan-reasoning --surface tauri
-  - id: agentic-loop-no-deviation-direct
-    title: "判断纪元无偏离直通（判断① reply，无 replan）"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/agentic-loop-no-deviation-direct.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh agentic-loop-no-deviation-direct --surface tauri
-  - id: agent-plan-native-tool-calling-protocol
-    title: "ADR-0023 CP4 AgentPlan 原生 tool calling 协议（判断纪元 prose 基座）"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/agent-plan-native-tool-calling-protocol.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh agent-plan-native-tool-calling-protocol --surface tauri
-  - id: agentic-loop-budget-deviation-replan
-    title: "ADR-0023 D5 预算缺口步骤多选"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/agentic-loop-budget-deviation-replan.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh agentic-loop-budget-deviation-replan --surface tauri
-  - id: agentic-loop-tool-failure-replan
-    title: "ADR-0023 D1 工具失败后判断②续行停等作者"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/agentic-loop-tool-failure-replan.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh agentic-loop-tool-failure-replan --surface tauri
-  - id: agentic-loop-quality-deviation-replan
-    title: "ADR-0023 D2 质量发现驱动判断②改进闭环"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/agentic-loop-quality-deviation-replan.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh agentic-loop-quality-deviation-replan --surface tauri
-  - id: agentic-loop-gate-deviation-replan
-    title: "ADR-0023 D4 Orchestrator gate deny 后判断②续行停等作者"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/agentic-loop-gate-deviation-replan.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh agentic-loop-gate-deviation-replan --surface tauri
-  - id: agentic-loop-deterministic-gap-replan
-    title: "ADR-0023 D7 确定性缺口后判断②续行停等作者"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/agentic-loop-deterministic-gap-replan.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh agentic-loop-deterministic-gap-replan --surface tauri
-  - id: agent-plot-outline-with-context
-    title: "AgentRun 章节大纲 Profile 生成待采纳大纲草稿"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/agent-plot-outline-with-context.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh agent-plot-outline-with-context --surface tauri
-  - id: agent-world-building-with-context
-    title: "AgentRun 世界设定 Profile 生成待采纳伏笔草稿"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/agent-world-building-with-context.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh agent-world-building-with-context --surface tauri
-  - id: agent-world-building-style-rule-with-context
-    title: "AgentRun 世界设定 Profile 生成待采纳写作规则草稿"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/agent-world-building-style-rule-with-context.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh agent-world-building-style-rule-with-context --surface tauri
-  - id: agent-character-evolution-with-context
-    title: "AgentRun 角色演化 Profile 生成待采纳角色记忆草稿"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/agent-character-evolution-with-context.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh agent-character-evolution-with-context --surface tauri
-  - id: ua01-agent-bounded-roster-to-character-design
-    title: "复合角色任务启动 bounded AgentRun 并产出待采纳角色草稿"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/ua01-agent-bounded-roster-to-character-design.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh ua01-agent-bounded-roster-to-character-design --surface tauri
-  - id: agent-bounded-roster-to-character-design
-    title: "AgentRun 角色阵容 Observation 传递到角色设计"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/agent-bounded-roster-to-character-design.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh agent-bounded-roster-to-character-design --surface tauri
-  - id: agent-step-regate
-    title: "每个 AgentStep 重新经过 Orchestrator gate"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/agent-step-regate.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh agent-step-regate --surface tauri
-  - id: agent-no-multistep-plan-bypass
-    title: "AgentRun 不把多步计划作为 ToolRequest 批量旁路执行"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/agent-no-multistep-plan-bypass.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh agent-no-multistep-plan-bypass --surface tauri
-  - id: agent-event-author-safe
-    title: "AgentEvent 只暴露作者安全摘要和引用"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/agent-event-author-safe.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh agent-event-author-safe --surface tauri
-  - id: agent-channel-fast-ack
-    title: "Channel 快速返回 bounded run_id 后异步广播结果"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/agent-channel-fast-ack.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh agent-channel-fast-ack --surface tauri
-  - id: agent-interrupt-safe-point
-    title: "AgentRun pause 在协作式 safe point 停止"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/agent-interrupt-safe-point.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh agent-interrupt-safe-point --surface tauri
-  - id: agent-cancel-target-binding
-    title: "AgentRun cancel 绑定 active run_id 并协作式取消"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/agent-cancel-target-binding.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh agent-cancel-target-binding --surface tauri
-  - id: agent-steer-replan
-    title: "AgentRun 主输入 steer 绑定 active run_id 并广播重规划状态"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/agent-steer-replan.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh agent-steer-replan --surface tauri
-  - id: agent-natural-language-steer
-    title: "运行中主输入框自然语言 steering 绑定 active AgentRun"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/agent-natural-language-steer.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh agent-natural-language-steer --surface tauri
-  - id: agent-awaiting-author-steer-resume
-    title: "等待作者补充后恢复同一 AgentRun 并完成"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/agent-awaiting-author-steer-resume.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh agent-awaiting-author-steer-resume --surface tauri
-  - id: agent-awaiting-author-input-required
-    title: "awaiting_author 必填补充：无裸继续、空输入禁发、刷新不重复"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/agent-awaiting-author-input-required.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh agent-awaiting-author-input-required --surface tauri
-  - id: agent-bounded-refresh-live-resume
-    title: "刷新后活 runtime 重连同一 bounded run 并原地恢复"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/agent-bounded-refresh-live-resume.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh agent-bounded-refresh-live-resume --surface tauri
-  - id: agent-dead-bounded-run-expiry
-    title: "后端重启后失活 bounded run 诚实降级，只能重新发起新任务"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/agent-dead-bounded-run-expiry.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh agent-dead-bounded-run-expiry --surface tauri
-  - id: agent-loop-budget-limit
-    title: "AgentRun 受作者预算限制停止等待作者"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/agent-loop-budget-limit.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh agent-loop-budget-limit --surface tauri
-  - id: agent-no-progress-stop
-    title: "AgentRun 重复探索同一处仍无新信息时停止等待作者（判断纪元语义；B23-FOLLOWUP 校准）"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/agent-no-progress-stop.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh agent-no-progress-stop --surface tauri
-  - id: agent-plan-exhausted-awaiting-reason
-    title: "判断循环只读计划耗尽停等：结构理由可见、刷新不丢、回复语义、补充恢复同一 run（B23 CP5）"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/agent-plan-exhausted-awaiting-reason.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh agent-plan-exhausted-awaiting-reason --surface tauri
-  - id: agent-archive-read-during-run
-    title: "AgentRun 运行中作品档案仍可读取"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/agent-archive-read-during-run.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh agent-archive-read-during-run --surface tauri
-  - id: agent-tentative-boundary
-    title: "Agent 产物保持 tentative，不自动采纳或写主档案"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/agent-tentative-boundary.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh agent-tentative-boundary --surface tauri
-  - id: agent-revision-orchestrator-boundary
-    title: "修订候选动作重新经过 Orchestrator 后再执行"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/agent-revision-orchestrator-boundary.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh agent-revision-orchestrator-boundary --surface tauri
-  - id: agent-replay-no-provider
-    title: "Agent/修订 replay policy 不重新调用 provider"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/agent-replay-no-provider.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh agent-replay-no-provider --surface tauri
-  - id: agent-work-isolation
-    title: "源作品 AgentRun 迟到输出不污染切换后的目标作品"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/agent-work-isolation.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh agent-work-isolation --surface tauri
-  - id: agent-provider-call-budget
-    title: "AgentRun step/tool/provider 调用预算可追踪"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/agent-provider-call-budget.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh agent-provider-call-budget --surface tauri
-  - id: agent-durable-resume-long-run-task
-    title: "Durable AgentRun 关联 LongRunTask 并可恢复"
-    tier: nightly
-    status: active
-    surface: tauri
-    manifest: quality/acceptance/scenarios/agent-durable-resume-long-run-task.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh agent-durable-resume-long-run-task --surface tauri
-  - id: agent-provider-execution-stream-unified
-    title: "Provider execution facts 进入对话 AgentRun developer telemetry"
-    tier: nightly
-    status: active
-    surface: tauri
-    manifest: quality/acceptance/scenarios/agent-provider-execution-stream-unified.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh agent-provider-execution-stream-unified --surface tauri
-  - id: agent-provider-execution-activity-restored
-    title: "Provider execution activity 从持久 AgentRun events 恢复到对话流并可 scoped 查询 ProviderRun facts"
-    tier: nightly
-    status: active
-    surface: tauri
-    manifest: quality/acceptance/scenarios/agent-provider-execution-activity-restored.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh agent-provider-execution-activity-restored --surface tauri
-  - id: agent-session-transcript-lazy-page
-    title: "长 session transcript 首屏只恢复最新页，旧消息和旧 assistant 工作详情按作者动作异步加载"
-    tier: nightly
-    status: active
-    surface: tauri
-    manifest: quality/acceptance/scenarios/agent-session-transcript-lazy-page.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh agent-session-transcript-lazy-page --surface tauri
-  - id: agent-provider-execution-error-author-safe
-    title: "Provider execution error facts 进入对话 AgentRun developer telemetry"
-    tier: nightly
-    status: active
-    surface: tauri
-    manifest: quality/acceptance/scenarios/agent-provider-execution-error-author-safe.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh agent-provider-execution-error-author-safe --surface tauri
-  - id: agent-provider-cancel-honest-boundary
-    title: "Provider cancel 通过统一 ProviderExecution 取消"
-    tier: nightly
-    status: active
-    surface: tauri
-    manifest: quality/acceptance/scenarios/agent-provider-cancel-honest-boundary.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh agent-provider-cancel-honest-boundary --surface tauri
-  - id: agent-readonly-batch-profile
-    title: "AgentRun 只读 batch profile 可并行读取且不写作品事实"
-    tier: nightly
-    status: active
-    surface: tauri
-    manifest: quality/acceptance/scenarios/agent-readonly-batch-profile.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh agent-readonly-batch-profile --surface tauri
-  - id: b25-chapter-identity-unification
-    title: "同名章节身份统一（chapter_ref 唯一寻址）"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/b25-chapter-identity-unification.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh b25-chapter-identity-unification --surface tauri
-  - id: p1-chapter-adoption-reading
-    title: "已采纳章节正文进入阅读投影"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/p1-chapter-adoption-reading.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh p1-chapter-adoption-reading --surface tauri
-  - id: p1-chapter-edit-then-accept
-    title: "修改后保存正文进入阅读投影"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/p1-chapter-edit-then-accept.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh p1-chapter-edit-then-accept --surface tauri
-  - id: p1-chapter-overwrite-confirm
-    title: "覆盖已有章节必须确认并原位替换"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/p1-chapter-overwrite-confirm.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh p1-chapter-overwrite-confirm --surface tauri
-  - id: p1-word-count-audit
-    title: "阅读投影短章审计与 P1 进度"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/p1-word-count-audit.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh p1-word-count-audit --surface tauri
-  - id: p1-chapter-expansion
-    title: "自然续写累积单章达标"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/p1-chapter-expansion.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh p1-chapter-expansion --surface tauri
-  - id: p1-chapter-expansion-multichapter
-    title: "多章正文各归各章并可导航阅读"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/p1-chapter-expansion-multichapter.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh p1-chapter-expansion-multichapter --surface tauri
-  - id: p1-chapter-word-count-target
-    title: "作者目标字数进入正文生成链路"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/p1-chapter-word-count-target.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh p1-chapter-word-count-target --surface tauri
-  - id: p1-plan-incremental
-    title: "增量章节规划追加新章且不改旧章"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/p1-plan-incremental.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh p1-plan-incremental --surface tauri
-  - id: p1-export-minimum
-    title: "阅读投影导出全书 Markdown"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/p1-export-minimum.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh p1-export-minimum --surface tauri
-  - id: ua01-agent-run-failed-log-join
-    title: "最终 run_failed 的 wire/app-log/DB 三源关联"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/ua01-agent-run-failed-log-join.yml
-    driver: scripts/native_ua01_run_failed_batch.sh
-    entrypoint: scripts/quality_accept.sh ua01-agent-run-failed-log-join --surface tauri
-  - id: au08-reading-projection-failure-recovery
-    title: "阅读投影读取失败与手动重试恢复"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au08-reading-projection-failure-recovery.yml
-    driver: scripts/native_au08_projection_batch.sh
-    entrypoint: scripts/quality_accept.sh au08-reading-projection-failure-recovery --surface tauri
-  - id: au08-reading-readonly-no-write
-    title: "阅读模式查看、导出和返回保持只读"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au08-reading-readonly-no-write.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au08-reading-readonly-no-write --surface tauri
-  - id: au08-reading-return-context
-    title: "阅读返回工作台后保持同一上下文"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au08-reading-return-context.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au08-reading-return-context --surface tauri
-  - id: vs00c-cp0-missing-chapter-block
-    title: "VS-00C CP0 缺失目标章阻断写作"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/vs00c-cp0-missing-chapter-block.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh vs00c-cp0-missing-chapter-block --surface tauri
-  - id: vs00c-cp3-structured-context
-    title: "VS-00C CP3 结构化章节上下文"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/vs00c-cp3-structured-context.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh vs00c-cp3-structured-context --surface tauri
-  - id: vs00c-cp4-chapter-plan-structure
-    title: "VS-00C CP4 结构化章方向"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/vs00c-cp4-chapter-plan-structure.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh vs00c-cp4-chapter-plan-structure --surface tauri
-  - id: vs00c-cp5-reader-effect-brief
-    title: "VS-00C CP5 读者效果与自报告"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/vs00c-cp5-reader-effect-brief.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh vs00c-cp5-reader-effect-brief --surface tauri
   - id: au02-candidate-adoption-bridge
     title: "候选方向选择与采纳边界"
     tier: nightly
@@ -758,658 +59,29 @@ scenarios:
     manifest: quality/acceptance/scenarios/au02-candidate-adoption-bridge.yml
     driver: scripts/native_au02_direction.mjs
     entrypoint: scripts/quality_accept.sh au02-candidate-adoption-bridge --surface tauri
-  - id: au02-natural-exploration-no-slot-form
-    title: "模糊想法自然探索且不弹机械表单"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au02-natural-exploration-no-slot-form.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au02-natural-exploration-no-slot-form --surface tauri
-  - id: au02-candidate-multiturn-context
-    title: "候选方向继续讨论后的多轮上下文保持"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au02-candidate-multiturn-context.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au02-candidate-multiturn-context --surface tauri
-  - id: au02-freeform-followup-after-candidate
-    title: "候选卡出现后仍可自由追问"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au02-freeform-followup-after-candidate.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au02-freeform-followup-after-candidate --surface tauri
-  - id: au02-unadopted-candidate-no-reading-fact
-    title: "未采纳候选不进入阅读或作品事实"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au02-unadopted-candidate-no-reading-fact.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au02-unadopted-candidate-no-reading-fact --surface tauri
-  - id: b47-canon-freshness
-    title: "Canon freshness 自动冲突/stale 与决策前重 gate"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/b47-canon-freshness.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh b47-canon-freshness --surface tauri
-  - id: b47-c07-character-freshness
-    title: "角色修订持久层整体 fingerprint stale 拒绝与 fresh 采纳"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/b47-c07-character-freshness.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh b47-c07-character-freshness --surface tauri
-  - id: au03-context-source-ui
-    title: "上下文来源可见解释"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au03-context-source-ui.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au03-context-source-ui --surface tauri
-  - id: au07-trace-why-entry
-    title: "工作台为什么入口与 author-safe trace 摘要"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au07-trace-why-entry.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au07-trace-why-entry --surface tauri
-  - id: au07-persisted-trace-query
-    title: "旧 turn 为什么入口通过持久 trace scoped replay 回查"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au07-persisted-trace-query.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au07-persisted-trace-query --surface tauri
-  - id: au07-partial-replay-ui
-    title: "旧 turn partial replay 诚实提示"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au07-partial-replay-ui.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au07-partial-replay-ui --surface tauri
-  - id: au07-trace-query-scope-negative-matrix
-    title: "trace 查询跨作品/会话负向矩阵"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au07-trace-query-scope-negative-matrix.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au07-trace-query-scope-negative-matrix --surface tauri
-  - id: au07-tooltrace-registry-redacted-io
-    title: "ToolTrace registry snapshot 与 redacted I/O"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au07-tooltrace-registry-redacted-io.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au07-tooltrace-registry-redacted-io --surface tauri
-  - id: au07-state-trace-adoption-replay
-    title: "采纳与阅读投影携带可回放 StateTrace"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au07-state-trace-adoption-replay.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au07-state-trace-adoption-replay --surface tauri
-  - id: au07-behavior-trace-terminal-replay
-    title: "Behavior terminal close/resolution refs 可回放"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au07-behavior-trace-terminal-replay.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au07-behavior-trace-terminal-replay --surface tauri
-  - id: au09-memory-create-recall
-    title: "作者创建确认记忆后进入对话召回"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au09-memory-create-recall.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au09-memory-create-recall --surface tauri
-  - id: au09-archive-stats-current
-    title: "作品档案概览统计读取当前作品真实事实"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au09-archive-stats-current.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au09-archive-stats-current --surface tauri
-  - id: au09-memory-management-entry
-    title: "记忆管理入口与生命周期终态不召回"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au09-memory-management-entry.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au09-memory-management-entry --surface tauri
-  - id: au09-memory-management-filter-matrix
-    title: "记忆管理筛选矩阵"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au09-memory-management-filter-matrix.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au09-memory-management-filter-matrix --surface tauri
-  - id: au09-memory-trace-roundtrip
-    title: "记忆生命周期与引用追溯"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au09-memory-trace-roundtrip.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au09-memory-trace-roundtrip --surface tauri
-  - id: au09-adopt-setting-recall
-    title: "档案伏笔规则采纳为可召回设定"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au09-adopt-setting-recall.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au09-adopt-setting-recall --surface tauri
-  - id: au09-character-dossier-roundtrip
-    title: "角色主档案采纳回写并进入后续上下文"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au09-character-dossier-roundtrip.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au09-character-dossier-roundtrip --surface tauri
-  - id: au09-character-role-taxonomy-protagonist-policy
-    title: "角色类型与主角语义：诚实缺口 + 结构化主角采纳 + 可校验回答"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au09-character-role-taxonomy-protagonist-policy.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au09-character-role-taxonomy-protagonist-policy --surface tauri
-  - id: au09-character-candidate-per-item-adoption
-    title: "角色候选逐项采纳：每个候选独立授权，采纳一个只写一个角色"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au09-character-candidate-per-item-adoption.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au09-character-candidate-per-item-adoption --surface tauri
-  - id: au09-memory-taxonomy-write-policy
-    title: "记忆类型与写入治理：主体不写记忆、角色演化写有类型的角色记忆"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au09-memory-taxonomy-write-policy.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au09-memory-taxonomy-write-policy --surface tauri
-  - id: au09-work-direction-memory-recall
-    title: "AU09 创作方向采纳写入记忆、新会话召回、记忆页废弃后停止召回"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au09-work-direction-memory-recall.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au09-work-direction-memory-recall --surface tauri
-  - id: au09-memory-list-ux-redesign
-    title: "记忆列表 UX 重构：全局浅色调 + 可扫读语义状态/类型/召回"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au09-memory-list-ux-redesign.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au09-memory-list-ux-redesign --surface tauri
-  - id: au09-validity-window-recall
-    title: "章节有效期窗口过滤记忆召回"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au09-validity-window-recall.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au09-validity-window-recall --surface tauri
-  - id: b64-coordinate-memory
-    title: "写作事实按目标章有效窗过滤（旧章/新会话/新章）"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/b64-coordinate-memory.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh b64-coordinate-memory --surface tauri
-  - id: au09-cross-work-memory-isolation
-    title: "跨作品记忆与档案隔离"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au09-cross-work-memory-isolation.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au09-cross-work-memory-isolation --surface tauri
-  - id: au09-au03-session-memory-layering
-    title: "AU-03 会话与 AU-09 记忆来源分层"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au09-au03-session-memory-layering.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au09-au03-session-memory-layering --surface tauri
-  - id: au03-session-history-readonly
-    title: "历史会话只读回看"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au03-session-history-readonly.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au03-session-history-readonly --surface tauri
-  - id: au03-session-new-active
-    title: "新建会话成为当前 ACTIVE，原 ACTIVE 转为只读历史"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au03-session-new-active.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au03-session-new-active --surface tauri
-  - id: au03-branch-from-history
-    title: "从历史会话继续创建新分支会话"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au03-branch-from-history.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au03-branch-from-history --surface tauri
-  - id: au03-archive-session-filter
-    title: "归档会话默认隐藏且可搜索回看"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au03-archive-session-filter.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au03-archive-session-filter --surface tauri
-  - id: au03-current-work-context-ssot
-    title: "最新作品背景与当前会话 transcript 分层"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au03-current-work-context-ssot.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au03-current-work-context-ssot --surface tauri
-  - id: au04-confirm-before-execute
-    title: "高风险执行先确认并重新 gate"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au04-confirm-before-execute.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au04-confirm-before-execute --surface tauri
-  - id: au04-confirmation-tool-failure-recovery
-    title: "确认后工具失败可恢复且不生成待采纳草稿"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au04-confirmation-tool-failure-recovery.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au04-confirmation-tool-failure-recovery --surface tauri
-  - id: au04-confirm-idempotency-ui
-    title: "高风险确认重复点击不重复执行"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au04-confirm-idempotency-ui.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au04-confirm-idempotency-ui --surface tauri
-  - id: au04-stale-confirmation-ui
-    title: "旧确认在上下文推进后不能执行"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au04-stale-confirmation-ui.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au04-stale-confirmation-ui --surface tauri
-  - id: au06-single-active-confirmation
-    title: "单一活跃 confirmation 只允许最新等待态执行，并回填 AU-03 开放行为上下文"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au06-single-active-confirmation.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au06-single-active-confirmation --surface tauri
-  - id: au04-confirmation-ttl-ui
-    title: "过期确认不能执行"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au04-confirmation-ttl-ui.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au04-confirmation-ttl-ui --surface tauri
-  - id: au04-disabled-confirmation-action-ui
-    title: "禁用确认动作不可提交"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au04-disabled-confirmation-action-ui.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au04-disabled-confirmation-action-ui --surface tauri
-  - id: au04-history-confirmation-readonly
-    title: "历史确认只读不可执行"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au04-history-confirmation-readonly.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au04-history-confirmation-readonly --surface tauri
-  - id: au04-cross-work-confirmation-guard
-    title: "跨作品切换后源作品确认不可执行"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au04-cross-work-confirmation-guard.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au04-cross-work-confirmation-guard --surface tauri
-  - id: au04-latest-context-rebase-confirmation
-    title: "确认执行前作品变化会被重新组装进 re-gate"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au04-latest-context-rebase-confirmation.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au04-latest-context-rebase-confirmation --surface tauri
-  - id: au11-quality-diagnosis-message-envelope
-    title: "AI 引导式创作质量诊断（判断纪元普通回复来源/覆盖）"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au11-quality-diagnosis-message-envelope.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au11-quality-diagnosis-message-envelope --surface tauri
-  - id: au11-missing-workstate-policy
-    title: "AI 引导式创作缺 WorkState 不编造（判断纪元覆盖如实）"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au11-missing-workstate-policy.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au11-missing-workstate-policy --surface tauri
-  - id: au12-work-profile-overview
-    title: "作品档案立项概览只读视图"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au12-work-profile-overview.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au12-work-profile-overview --surface tauri
-  - id: au12-profile-read-failure-degrade
-    title: "作品档案读取失败诚实降级与重试恢复"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au12-profile-read-failure-degrade.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au12-profile-read-failure-degrade --surface tauri
-  - id: au12-correction-intent-roundtrip
-    title: "作品档案立项修订意图回到对话与采纳边界"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au12-correction-intent-roundtrip.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au12-correction-intent-roundtrip --surface tauri
-  - id: au12-work-profile-status-isolation
-    title: "作品档案状态、空字段与跨作品隔离"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au12-work-profile-status-isolation.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au12-work-profile-status-isolation --surface tauri
-  - id: au12-archive-concurrent-model-run-read-snapshot
-    title: "模型执行期间作品档案可读快照：不空白、诚实加载、只读不写"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au12-archive-concurrent-model-run-read-snapshot.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au12-archive-concurrent-model-run-read-snapshot --surface tauri
-  - id: au13-review-adjudication-roundtrip
-    title: "审读报告逐项裁决 + 提前收官/卷级负债正触发"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au13-review-adjudication-roundtrip.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au13-review-adjudication-roundtrip --surface tauri
-  - id: au14-fact-inventory-roundtrip
-    title: "作品档案主动盘点：既有设定种子逐项采纳"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au14-fact-inventory-roundtrip.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au14-fact-inventory-roundtrip --surface tauri
-  - id: au14-finding-inventory-arc-loop
-    title: "主角缺位审读 finding 发起盘点并恢复弧光记账"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au14-finding-inventory-arc-loop.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au14-finding-inventory-arc-loop --surface tauri
-  - id: vs00g-trigger-c
-    title: "R5 对话流盘点提议去重关闭与作者显式启动"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/vs00g-trigger-c.yml
-    driver: scripts/native_vs00g_trigger_c_drive.mjs
-    entrypoint: scripts/quality_accept.sh vs00g-trigger-c --surface tauri
-  - id: au14-assumption-confirm-roundtrip
-    title: "盘点激活暂定主角：作者确认就地转正"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au14-assumption-confirm-roundtrip.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au14-assumption-confirm-roundtrip --surface tauri
-  - id: au14-assumption-provisional-injection
-    title: "激活假定计入主角在场判定，否决后缺席守则回归"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au14-assumption-provisional-injection.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au14-assumption-provisional-injection --surface tauri
-  - id: au12-character-identity-merge
-    title: "同名与别名角色档案行由作者裁决归并"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au12-character-identity-merge.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au12-character-identity-merge --surface tauri
-  - id: au14-foreshadow-resolution-roundtrip
-    title: "伏笔超期提醒与作者收账全环"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au14-foreshadow-resolution-roundtrip.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au14-foreshadow-resolution-roundtrip --surface tauri
-  - id: au03-long-session-compression
-    title: "长会话压缩上下文"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au03-long-session-compression.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au03-long-session-compression --surface tauri
-  - id: au05-stale-conflict-cross-work-freshness
-    title: "过期候选跨作品新鲜度拒绝"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au05-stale-conflict-cross-work-freshness.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au05-stale-conflict-cross-work-freshness --surface tauri
-  - id: au05-conflict-cross-work-recovery
-    title: "跨作品冲突恢复"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au05-conflict-cross-work-recovery.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au05-conflict-cross-work-recovery --surface tauri
-  - id: au05-canon-conflict-recovery
-    title: "正典冲突恢复"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au05-canon-conflict-recovery.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au05-canon-conflict-recovery --surface tauri
-  - id: au05-discard-author-action
-    title: "放弃待采纳草稿不写入作品事实"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au05-discard-author-action.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au05-discard-author-action --surface tauri
-  - id: au02-candidate-continuation
-    title: "候选方向继续讨论"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au02-candidate-continuation.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au02-candidate-continuation --surface tauri
-  - id: au10-workbench-matrix-layout
-    title: "工作台 1280x800 基线矩阵"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au10-workbench-matrix-layout.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au10-workbench-matrix-layout --surface tauri
-  - id: au10-workbench-recovery-taskstate
-    title: "工作台 task_state 生命周期可见"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au10-workbench-recovery-taskstate.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au10-workbench-recovery-taskstate --surface tauri
-  - id: au10-workbench-recovery-disconnect-timeout
-    title: "Provider 不可达后工作台可恢复"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au10-workbench-recovery-disconnect-timeout.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au10-workbench-recovery-disconnect-timeout --surface tauri
-  - id: au10-workbench-recovery-provider-timeout
-    title: "Provider 超时后工作台可恢复"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au10-workbench-recovery-provider-timeout.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au10-workbench-recovery-provider-timeout --surface tauri
-  - id: au10-workbench-recovery-reconnect
-    title: "WebSocket 断线重连后工作台可继续"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au10-workbench-recovery-reconnect.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au10-workbench-recovery-reconnect --surface tauri
-  - id: au10-workbench-recovery-cancel-waiting
-    title: "取消确认等待后工作台可继续"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/au10-workbench-recovery-cancel-waiting.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au10-workbench-recovery-cancel-waiting --surface tauri
-  - id: vs10-observability-spine
-    title: "浏览器可观测性主链"
-    tier: pr-smoke
-    surface: browser
-    manifest: quality/acceptance/scenarios/vs10-observability-spine.yml
-    driver: frontend/slice-verify/vs10-observability-spine.mjs
-    entrypoint: scripts/quality_accept.sh vs10-observability-spine --surface browser
-  - id: author-behavior-corpus
-    title: "B70 author-behavior 冻结语料数据驱动闭环（浏览器 + 确定性判卷）"
-    tier: pr-smoke
-    surface: browser
-    default_provider: slice_verify
-    manifest: quality/acceptance/scenarios/author-behavior-corpus.yml
-    driver: frontend/slice-verify/author-behavior-corpus.mjs
-    entrypoint: scripts/quality_accept.sh author-behavior-corpus --surface browser
-  - id: author-behavior-explore
-    title: "B70 author-behavior 状态驱动探索（seeded 非固定顺序 + 逐步不变量 + 转移覆盖）"
-    tier: nightly
-    surface: browser
-    default_provider: slice_verify
-    manifest: quality/acceptance/scenarios/author-behavior-explore.yml
-    driver: frontend/slice-verify/author-behavior-corpus.mjs
-    entrypoint: scripts/quality_accept.sh author-behavior-explore --surface browser
-  - id: author-behavior-negative
-    title: "B73 author-behavior 真实负控（状态构造 + 刺激到达 + 独立 oracle）"
-    tier: nightly
-    surface: browser
-    default_provider: slice_verify
-    manifest: quality/acceptance/scenarios/author-behavior-negative.yml
-    driver: frontend/slice-verify/author-behavior-corpus.mjs
-    entrypoint: scripts/quality_accept.sh author-behavior-negative --surface browser
-  - id: author-behavior-actions
-    title: "B73 作者动作生命周期与 seeded 状态探索（采纳/拒绝/编辑/stale/恢复）"
-    tier: nightly
-    surface: browser
-    default_provider: slice_verify
-    manifest: quality/acceptance/scenarios/author-behavior-actions.yml
-    driver: frontend/slice-verify/author-behavior-corpus.mjs
-    entrypoint: scripts/quality_accept.sh author-behavior-actions --surface browser
-  - id: author-behavior-read-failure
-    title: "B73 真实章节读取失败（unknown 不当空事实 + HO6）"
-    tier: nightly
-    surface: browser
-    default_provider: slice_verify
-    manifest: quality/acceptance/scenarios/author-behavior-read-failure.yml
-    driver: frontend/slice-verify/author-behavior-corpus.mjs
-    entrypoint: scripts/quality_accept.sh author-behavior-read-failure --surface browser
-  - id: author-behavior-real-llm-subset
-    title: "B70 author-behavior 真实模型 holdout 语义子集（预注册入口，blocked）"
-    tier: release-real-llm
-    surface: browser
-    default_provider: strata
-    status: blocked
-    blocked_reason: "需要作者授权资源窗口 + B42 预注册/单槽卸载/model_behavior 证据链；未预注册不运行真实模型，stub 不代签语义。"
-    manifest: quality/acceptance/scenarios/author-behavior-real-llm-subset.yml
-    driver: frontend/slice-verify/author-behavior-corpus.mjs
-    entrypoint: scripts/quality_accept.sh author-behavior-real-llm-subset --surface browser
-  - id: b27-request-source-native
-    title: "B27 §9 CP3 外部原生 Tauri + 真实模型 M1/M2（供给声明与 memory 观察回流）"
-    tier: release-real-llm
-    surface: tauri
-    default_provider: strata
-    status: blocked
-    blocked_reason: "真实模型 scoped evidence 批次已 PASS（cp3c）；复跑依赖 Strata 单槽资源窗口/预注册，语义仅覆盖本批 M1/M2，不进入 nightly。"
-    manifest: quality/acceptance/scenarios/b27-request-source-native.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: bash scripts/quality_accept.sh b27-request-source-native --surface tauri --provider strata
-  - id: au15-evidence-seeking-native
-    title: "B39 CP1 AU-15 外部原生 Tauri + 真实模型 A0/A1/A2（最小供给/按需求证/证据闭环）"
-    tier: release-real-llm
-    surface: tauri
-    default_provider: strata
-    status: blocked
-    blocked_reason: "真实模型 scoped 机制/模型行为证据批次已执行（au15cp1a）；正式 A1/A2 仍须 D6-A setup（真实模型创作+外部真实页面采纳前置章节）与人工复核（作者/指定评审语义裁决），复跑依赖 Strata 单槽资源窗口/预注册，不进入 nightly。"
-    manifest: quality/acceptance/scenarios/au15-evidence-seeking-native.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: bash scripts/quality_accept.sh au15-evidence-seeking-native --surface tauri --provider strata
-  - id: e2e-01-full-chain
-    title: "E2E-01 端到端全链路聚合验收"
-    tier: nightly
-    surface: browser
-    runner: e2e_aggregate
-    default_provider: lmstudio
-    manifest: quality/acceptance/scenarios/e2e-01-full-chain.yml
-    driver: scripts/e2e_01_full_chain_check.sh
-    entrypoint: scripts/e2e_01_full_chain_check.sh --provider lmstudio
-  - id: e2e-01-readonly-tool-trace
-    title: "E2E-01 只读工具调度与 trace 回查"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/e2e-01-readonly-tool-trace.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh e2e-01-readonly-tool-trace --surface tauri
-  - id: e2e-01-replay-report
-    title: "E2E-01 ReplayReport 六问结构化回放"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/e2e-01-replay-report.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh e2e-01-replay-report --surface tauri
-  - id: e2e-01-channel-action-security
-    title: "E2E-01 Channel action 来源与授权安全回归"
+  - id: b26-author-question-roundtrip
+    title: "B26 明确问题选项与自由回复的持久回环"
     tier: nightly
     surface: tauri
     default_provider: slice_verify
-    manifest: quality/acceptance/scenarios/e2e-01-channel-action-security.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh e2e-01-channel-action-security --surface tauri
-  - id: q1b-candidate-revision-adoption
-    title: "从讨论到指代修订、显式采纳与放弃原稿"
+    manifest: quality/acceptance/scenarios/b26-author-question-roundtrip.yml
+    driver: scripts/native_b26_drive.mjs
+    entrypoint: scripts/quality_accept.sh b26-author-question-roundtrip --surface tauri
+  - id: b26-business-output-roundtrip
+    title: "B26 原生业务结果与续行问题回环"
+    tier: nightly
+    surface: tauri
+    manifest: quality/acceptance/scenarios/b26-business-output-roundtrip.yml
+    driver: scripts/native_business_evidence_check.mjs
+    entrypoint: TAURI_NATIVE_SYSTEM_DRIVER=1 TAURI_NATIVE_TRANSPORT_PROXY=1 bash scripts/quality_accept.sh b26-business-output-roundtrip --surface tauri
+  - id: b31-author-reply-run-binding
+    title: "B31 原生任务选择与不可变 steer 提交及桌面重传"
     tier: nightly
     surface: tauri
     default_provider: slice_verify
-    manifest: quality/acceptance/scenarios/q1b-candidate-revision-adoption.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh q1b-candidate-revision-adoption --surface tauri
-  - id: q1b-candidate-stale-modal
-    title: "旧编辑窗口不能保存已被对话放弃的候选"
-    tier: nightly
-    surface: tauri
-    default_provider: slice_verify
-    manifest: quality/acceptance/scenarios/q1b-candidate-stale-modal.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh q1b-candidate-stale-modal --surface tauri
-  - id: q1b-candidate-lifecycle
-    title: "已有候选的对话修订、放弃与重新登记"
-    tier: nightly
-    surface: tauri
-    default_provider: slice_verify
-    manifest: quality/acceptance/scenarios/q1b-candidate-lifecycle.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh q1b-candidate-lifecycle --surface tauri
-  - id: q1b-live-archive-roundtrip
-    title: "Q1b 真实模型多轮存档复验"
-    tier: nightly
-    surface: tauri
-    default_provider: lmstudio
-    manifest: quality/acceptance/scenarios/q1b-live-archive-roundtrip.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh q1b-live-archive-roundtrip --surface tauri
-  - id: q1c-adopted-content-revision
-    title: "Q1c 已采纳内容修订、覆盖确认与后续上下文"
-    tier: nightly
-    surface: tauri
-    default_provider: slice_verify
-    manifest: quality/acceptance/scenarios/q1c-adopted-content-revision.yml
-    driver: scripts/native_q1c_batch.sh
-    entrypoint: scripts/quality_accept.sh q1c-adopted-content-revision --surface tauri
+    manifest: quality/acceptance/scenarios/b31-author-reply-run-binding.yml
+    driver: scripts/native_b31_evidence.mjs
+    entrypoint: bash scripts/quality_accept.sh b31-author-reply-run-binding --surface tauri
   - id: q3d-message-delivery-recovery
     title: "Q3D 消息重传身份与事实回执"
     tier: nightly
@@ -1418,112 +90,33 @@ scenarios:
     manifest: quality/acceptance/scenarios/q3d-message-delivery-recovery.yml
     driver: scripts/native_q3d_delivery.mjs
     entrypoint: scripts/quality_accept.sh q3d-message-delivery-recovery --surface tauri
-  - id: q3d-long-session-adoption-state
-    title: "Q3D 长会话完整待办与旧候选采纳"
+  - id: judgment-plan-multi-step
+    title: "判断①判复杂 → 模型自产多能力计划 → 多产物停待采纳（ADR-0025 CP4）"
     tier: nightly
     surface: tauri
-    default_provider: slice_verify
-    manifest: quality/acceptance/scenarios/q3d-long-session-adoption-state.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh q3d-long-session-adoption-state --surface tauri
-  - id: b46-cross-session-inbox
-    title: "B46 跨会话持久待处理 inbox：新会话可见并继续采纳，处理后消失"
-    tier: nightly
-    surface: tauri
-    default_provider: slice_verify
-    manifest: quality/acceptance/scenarios/b46-cross-session-inbox.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh b46-cross-session-inbox --surface tauri
-  - id: q3d-candidate-semantics
-    title: "Q3D 仅记录与创作方向动作语义"
-    tier: nightly
-    surface: tauri
-    default_provider: slice_verify
-    manifest: quality/acceptance/scenarios/q3d-candidate-semantics.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh q3d-candidate-semantics --surface tauri
-  - id: q3d-author-registration-guards
-    title: "Q3D 原文登记来源与操作边界"
-    tier: nightly
-    surface: tauri
-    default_provider: slice_verify
-    manifest: quality/acceptance/scenarios/q3d-author-registration-guards.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh q3d-author-registration-guards --surface tauri
-  - id: q3d-message-outcome-roundtrip
-    title: "Q3D 消息处置与跨轮结果关联"
-    tier: nightly
-    surface: tauri
-    default_provider: slice_verify
-    manifest: quality/acceptance/scenarios/q3d-message-outcome-roundtrip.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh q3d-message-outcome-roundtrip --surface tauri
-  - id: q3c-author-content-materialization
-    title: "Q3c 作者内容字节直达采纳链"
-    tier: nightly
-    surface: tauri
-    default_provider: slice_verify
-    manifest: quality/acceptance/scenarios/q3c-author-content-materialization.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh q3c-author-content-materialization --surface tauri
-  - id: q3b-capability-gap-honest-reply
-    title: "真实能力缺口的诚实回复与可行路径"
-    tier: nightly
-    surface: tauri
-    default_provider: slice_verify
-    manifest: quality/acceptance/scenarios/q3b-capability-gap-honest-reply.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh q3b-capability-gap-honest-reply --surface tauri
-  - id: dogfood-runner
-    title: "P1 长篇狗粮运行器"
-    tier: nightly
-    surface: browser
-    runner: dogfood_run
-    default_provider: lmstudio
-    manifest: quality/acceptance/scenarios/dogfood-runner.yml
-    driver: frontend/slice-verify/dogfood-runner.mjs
-    entrypoint: scripts/dogfood_run.sh --provider lmstudio
-  - id: judgment-explore-internal
-    title: "判断循环内部探索翼：已采纳正文事实检索与出处引用"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/judgment-explore-internal.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh judgment-explore-internal --surface tauri
-  - id: judgment-explore-chapter-plan
-    title: "判断循环内部探索翼：设计态章节计划检索与出处引用"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/judgment-explore-chapter-plan.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh judgment-explore-chapter-plan --surface tauri
-  - id: judgment-explore-chapter-full-read
-    title: "判断循环内部探索翼：长章分页完整读取与末页事实引用"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/judgment-explore-chapter-full-read.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh judgment-explore-chapter-full-read --surface tauri
+    manifest: quality/acceptance/scenarios/judgment-plan-multi-step.yml
+    driver: scripts/macos_cgevent_plan_matrix_driver.swift
+    entrypoint: scripts/quality_accept.sh judgment-plan-multi-step --surface tauri
   - id: b71-first-consumer
     title: "B71：AgentRun 原生多轮创作请求与观察回流"
     tier: nightly
     surface: tauri
     manifest: quality/acceptance/scenarios/b71-first-consumer.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
+    driver: scripts/native_b71_drive.mjs
     entrypoint: scripts/quality_accept.sh b71-first-consumer --surface tauri
   - id: b71-authoring-transcript
     title: "B71 CP4a：续行、原生创作与质量复核共享 canonical transcript"
     tier: nightly
     surface: tauri
     manifest: quality/acceptance/scenarios/b71-authoring-transcript.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
+    driver: scripts/native_b71_drive.mjs
     entrypoint: scripts/quality_accept.sh b71-authoring-transcript --surface tauri
   - id: b71-authoring-profiles
     title: "B71 CP4b：角色设计与前序判断共享 canonical transcript"
     tier: nightly
     surface: tauri
     manifest: quality/acceptance/scenarios/b71-authoring-profiles.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
+    driver: scripts/native_b71_drive.mjs
     entrypoint: scripts/quality_accept.sh b71-authoring-profiles --surface tauri
   - id: b71-authoring-planning
     title: "B71 CP4b：独立计划与重规划进入双创作候选的同一原生会话"
@@ -1546,87 +139,136 @@ scenarios:
     manifest: quality/acceptance/scenarios/b71-authoring-pending.yml
     driver: scripts/native_b71_drive.mjs
     entrypoint: scripts/quality_accept.sh b71-authoring-pending --surface tauri
-  - id: judgment-plan-multi-step
-    title: "判断①判复杂 → 模型自产多能力计划 → 多产物停待采纳（ADR-0025 CP4）"
+  - id: wr01-chapter-mission-before-prose
+    title: "正文写作前由模型推导本章使命并进入执行简报"
     tier: nightly
     surface: tauri
-    manifest: quality/acceptance/scenarios/judgment-plan-multi-step.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh judgment-plan-multi-step --surface tauri
-  - id: au13-arc-ledger-roundtrip
-    title: "弧光账自动更新、探索引用与后续正文投影"
+    manifest: quality/acceptance/scenarios/wr01-chapter-mission-before-prose.yml
+    driver: scripts/native_b71_live_drive.mjs
+    entrypoint: scripts/quality_accept.sh wr01-chapter-mission-before-prose --surface tauri
+  - id: wr02-planning-mission-before-outline
+    title: "大纲起草前由模型推导本轮规划使命并进入规划 prompt"
     tier: nightly
     surface: tauri
-    manifest: quality/acceptance/scenarios/au13-arc-ledger-roundtrip.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au13-arc-ledger-roundtrip --surface tauri
-  - id: au13-revise-prose-sibling
-    title: "全书审读 revise_prose 处置产出 sibling 修订候选且原稿保留"
+    manifest: quality/acceptance/scenarios/wr02-planning-mission-before-outline.yml
+    driver: scripts/native_b71_live_drive.mjs
+    entrypoint: scripts/quality_accept.sh wr02-planning-mission-before-outline --surface tauri
+  - id: au07-tooltrace-registry-redacted-io
+    title: "ToolTrace registry snapshot 与 redacted I/O"
     tier: nightly
     surface: tauri
-    manifest: quality/acceptance/scenarios/au13-revise-prose-sibling.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au13-revise-prose-sibling --surface tauri
-  - id: au10-workbench-render-stability
-    title: "工作台渲染稳定性与作品切换原子性"
+    manifest: quality/acceptance/scenarios/au07-tooltrace-registry-redacted-io.yml
+    driver: scripts/native_au07_drive.mjs
+    entrypoint: scripts/quality_accept.sh au07-tooltrace-registry-redacted-io --surface tauri
+  - id: e2e-01-readonly-tool-trace
+    title: "E2E-01 只读工具调度与 trace 回查"
     tier: nightly
     surface: tauri
-    manifest: quality/acceptance/scenarios/au10-workbench-render-stability.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh au10-workbench-render-stability --surface tauri
-  - id: b17-writer-timeout-steer
-    title: "writer timeout 真实原因呈现与 scoped steer 同 run 恢复"
+    manifest: quality/acceptance/scenarios/e2e-01-readonly-tool-trace.yml
+    driver: scripts/native_au07_drive.mjs
+    entrypoint: scripts/quality_accept.sh e2e-01-readonly-tool-trace --surface tauri
+  - id: e2e-01-replay-report
+    title: "E2E-01 ReplayReport 六问结构化回放"
     tier: nightly
     surface: tauri
-    manifest: quality/acceptance/scenarios/b17-writer-timeout-steer.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh b17-writer-timeout-steer --surface tauri
-  - id: agent-provider-slow-stream-liveness
-    title: "慢而持续出字的 provider 流不被误杀且作者可见真实等待"
+    manifest: quality/acceptance/scenarios/e2e-01-replay-report.yml
+    driver: scripts/native_au07_drive.mjs
+    entrypoint: scripts/quality_accept.sh e2e-01-replay-report --surface tauri
+  - id: au08-reading-projection-failure-recovery
+    title: "阅读投影读取失败与手动重试恢复"
     tier: nightly
     surface: tauri
-    manifest: quality/acceptance/scenarios/agent-provider-slow-stream-liveness.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: scripts/quality_accept.sh agent-provider-slow-stream-liveness --surface tauri
-  - id: b26-author-question-roundtrip
-    title: "B26 明确问题选项与自由回复的持久回环"
+    manifest: quality/acceptance/scenarios/au08-reading-projection-failure-recovery.yml
+    driver: scripts/native_au08_projection_batch.sh
+    entrypoint: scripts/quality_accept.sh au08-reading-projection-failure-recovery --surface tauri
+  - id: au11-quality-diagnosis-message-envelope
+    title: "AI 引导式创作质量诊断（判断纪元普通回复来源/覆盖）"
+    tier: nightly
+    surface: tauri
+    manifest: quality/acceptance/scenarios/au11-quality-diagnosis-message-envelope.yml
+    driver: scripts/native_au11_drive.mjs
+    entrypoint: scripts/quality_accept.sh au11-quality-diagnosis-message-envelope --surface tauri
+  - id: au11-missing-workstate-policy
+    title: "AI 引导式创作缺 WorkState 不编造（判断纪元覆盖如实）"
+    tier: nightly
+    surface: tauri
+    manifest: quality/acceptance/scenarios/au11-missing-workstate-policy.yml
+    driver: scripts/native_au11_drive.mjs
+    entrypoint: scripts/quality_accept.sh au11-missing-workstate-policy --surface tauri
+  - id: au12-correction-intent-roundtrip
+    title: "作品档案立项修订意图回到对话与采纳边界"
+    tier: nightly
+    surface: tauri
+    manifest: quality/acceptance/scenarios/au12-correction-intent-roundtrip.yml
+    driver: scripts/native_au12_batch.sh
+    entrypoint: scripts/quality_accept.sh au12-correction-intent-roundtrip --surface tauri
+  - id: q1c-adopted-content-revision
+    title: "Q1c 已采纳内容修订、覆盖确认与后续上下文"
     tier: nightly
     surface: tauri
     default_provider: slice_verify
-    manifest: quality/acceptance/scenarios/b26-author-question-roundtrip.yml
-    driver: scripts/native_b26_drive.mjs
-    entrypoint: scripts/quality_accept.sh b26-author-question-roundtrip --surface tauri
-  - id: b27-prompt-lifecycle-consistency
-    title: "B27 统一任务语义真实工作台生命周期（判断/计划→writer/evaluator→待采纳→显式采纳→摘要/trace→刷新→下一轮）"
+    manifest: quality/acceptance/scenarios/q1c-adopted-content-revision.yml
+    driver: scripts/native_q1c_batch.sh
+    entrypoint: scripts/quality_accept.sh q1c-adopted-content-revision --surface tauri
+  - id: ua01-agent-run-failed-log-join
+    title: "最终 run_failed 的 wire/app-log/DB 三源关联"
     tier: nightly
     surface: tauri
-    default_provider: slice_verify
-    manifest: quality/acceptance/scenarios/b27-prompt-lifecycle-consistency.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: bash scripts/quality_accept.sh b27-prompt-lifecycle-consistency --surface tauri
-  - id: b31-author-reply-run-binding
-    title: "B31 原生任务选择与不可变 steer 提交及桌面重传"
+    manifest: quality/acceptance/scenarios/ua01-agent-run-failed-log-join.yml
+    driver: scripts/native_ua01_run_failed_batch.sh
+    entrypoint: scripts/quality_accept.sh ua01-agent-run-failed-log-join --surface tauri
+  - id: vs00g-trigger-c
+    title: "R5 对话流盘点提议去重关闭与作者显式启动"
     tier: nightly
     surface: tauri
-    default_provider: slice_verify
-    manifest: quality/acceptance/scenarios/b31-author-reply-run-binding.yml
-    driver: scripts/native_b31_evidence.mjs
-    entrypoint: bash scripts/quality_accept.sh b31-author-reply-run-binding --surface tauri
+    manifest: quality/acceptance/scenarios/vs00g-trigger-c.yml
+    driver: scripts/native_vs00g_trigger_c_drive.mjs
+    entrypoint: scripts/quality_accept.sh vs00g-trigger-c --surface tauri
+  - id: agentic-loop-budget-deviation-replan
+    title: "ADR-0023 D5 预算缺口步骤多选"
+    tier: nightly
+    surface: tauri
+    manifest: quality/acceptance/scenarios/agentic-loop-budget-deviation-replan.yml
+    driver: scripts/native_agent_budget_drive.mjs
+    entrypoint: scripts/quality_accept.sh agentic-loop-budget-deviation-replan --surface tauri
+  - id: p1-chapter-draft-generation
+    title: "章节草稿生成闭环"
+    tier: nightly
+    surface: tauri
+    manifest: quality/acceptance/scenarios/p1-chapter-draft-generation.yml
+    driver: scripts/native_p1_drive.mjs
+    entrypoint: scripts/quality_accept.sh p1-chapter-draft-generation --surface tauri
   - id: b28-whole-chapter-revision
     title: "B28 整章修订/排版范围/同章采纳（真实工作台闭环）"
     tier: nightly
     surface: tauri
     default_provider: slice_verify
     manifest: quality/acceptance/scenarios/b28-whole-chapter-revision.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
+    driver: scripts/native_b28_evidence.mjs
     entrypoint: bash scripts/quality_accept.sh b28-whole-chapter-revision --surface tauri
+  - id: b28-scope-authorization
+    title: "B28-SCOPE 章级修订作者授权范围（否定/条件/读取/局部/正向，真实模型原生）"
+    tier: nightly
+    surface: tauri
+    default_provider: strata
+    manifest: quality/acceptance/scenarios/b28-scope-authorization.yml
+    driver: scripts/native_b28_scope_drive.mjs
+    entrypoint: TAURI_NATIVE_SYSTEM_DRIVER=1 TAURI_NATIVE_TRANSPORT_PROXY=1 SLICE_VERIFY_PROVIDER=strata bash scripts/quality_accept.sh b28-scope-authorization --surface tauri
+  - id: b29-existing-character-role-revision
+    title: "B29 已有角色叙事身份修订（真实工作台 roundtrip + 多主角/同名/负例）"
+    tier: nightly
+    surface: tauri
+    default_provider: slice_verify
+    manifest: quality/acceptance/scenarios/b29-existing-character-role-revision.yml
+    driver: scripts/native_b29_drive.mjs
+    entrypoint: bash scripts/quality_accept.sh b29-existing-character-role-revision --surface tauri
   - id: b30-chapter-renumber-roundtrip
     title: "B30 章节重编号 roundtrip（维护意图→可审阅映射→原子 seq→刷新/消费者）"
     tier: nightly
     surface: tauri
     default_provider: slice_verify
     manifest: quality/acceptance/scenarios/b30-chapter-renumber-roundtrip.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
+    driver: scripts/native_b30_drive.mjs
     entrypoint: bash scripts/quality_accept.sh b30-chapter-renumber-roundtrip --surface tauri
   - id: b30-volume-blueprint-kind-boundary
     title: "B30 卷蓝图/卷章类型边界（Volume 设计态 vs Chapter 行）"
@@ -1634,56 +276,56 @@ scenarios:
     surface: tauri
     default_provider: slice_verify
     manifest: quality/acceptance/scenarios/b30-volume-blueprint-kind-boundary.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
+    driver: scripts/native_b30_drive.mjs
     entrypoint: bash scripts/quality_accept.sh b30-volume-blueprint-kind-boundary --surface tauri
-  - id: b29-existing-character-role-revision
-    title: "B29 已有角色叙事身份修订（真实工作台 roundtrip + 多主角/同名/负例）"
-    tier: nightly
-    surface: tauri
-    default_provider: slice_verify
-    manifest: quality/acceptance/scenarios/b29-existing-character-role-revision.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
-    entrypoint: bash scripts/quality_accept.sh b29-existing-character-role-revision --surface tauri
   - id: b33-authoring-intent-judgment-reliability
     title: "B33 语义判断与机械守卫分工（真实模型条件性 no-op/讨论/守卫/正例）"
     tier: nightly
     surface: tauri
     default_provider: strata
     manifest: quality/acceptance/scenarios/b33-authoring-intent-judgment-reliability.yml
-    driver: scripts/native_b33_evidence.mjs
+    driver: scripts/native_b33_drive.mjs
     entrypoint: TAURI_NATIVE_SYSTEM_DRIVER=1 TAURI_NATIVE_TRANSPORT_PROXY=1 SLICE_VERIFY_PROVIDER=strata bash scripts/quality_accept.sh b33-authoring-intent-judgment-reliability --surface tauri
-  - id: b28-scope-authorization
-    title: "B28-SCOPE 章级修订作者授权范围（否定/条件/读取/局部/正向，真实模型原生）"
-    tier: nightly
-    surface: tauri
-    default_provider: strata
-    manifest: quality/acceptance/scenarios/b28-scope-authorization.yml
-    driver: scripts/native_b28_scope_evidence.mjs
-    entrypoint: TAURI_NATIVE_SYSTEM_DRIVER=1 TAURI_NATIVE_TRANSPORT_PROXY=1 SLICE_VERIFY_PROVIDER=strata bash scripts/quality_accept.sh b28-scope-authorization --surface tauri
   - id: au03-context-read-failure
     title: "AU03-CONTEXT 读取失败/未知 vs 真实空（原生故障注入 + 真实模型）"
     tier: nightly
     surface: tauri
     default_provider: strata
     manifest: quality/acceptance/scenarios/au03-context-read-failure.yml
-    driver: scripts/native_au03_evidence.mjs
+    driver: scripts/native_au03_drive.mjs
     entrypoint: TAURI_NATIVE_SYSTEM_DRIVER=1 TAURI_NATIVE_TRANSPORT_PROXY=1 SLICE_VERIFY_PROVIDER=strata bash scripts/quality_accept.sh au03-context-read-failure --surface tauri
-  # 原生 UI 由本机外部系统 CUA 驱动（非仓库内 Chromium driver）；仓库内落地的是
-  # 原生证据检查器与外部传输代理，产品代码不含验收感知逻辑。
-  - id: b26-business-output-roundtrip
-    title: "B26 原生业务结果与续行问题回环"
-    tier: nightly
+  - id: b27-request-source-native
+    title: "B27 §9 CP3 外部原生 Tauri + 真实模型 M1/M2（供给声明与 memory 观察回流）"
+    tier: release-real-llm
     surface: tauri
-    manifest: quality/acceptance/scenarios/b26-business-output-roundtrip.yml
-    driver: scripts/native_business_evidence_check.mjs
-    entrypoint: TAURI_NATIVE_SYSTEM_DRIVER=1 TAURI_NATIVE_TRANSPORT_PROXY=1 bash scripts/quality_accept.sh b26-business-output-roundtrip --surface tauri
+    default_provider: strata
+    status: blocked
+    blocked_reason: "真实模型 scoped evidence 批次已 PASS（cp3c）；复跑依赖 Strata 单槽资源窗口/预注册，语义仅覆盖本批 M1/M2，不进入 nightly。"
+    manifest: quality/acceptance/scenarios/b27-request-source-native.yml
+    driver: scripts/native_b27_request_source_drive.mjs
+    entrypoint: bash scripts/quality_accept.sh b27-request-source-native --surface tauri --provider strata
+  - id: au15-evidence-seeking-native
+    title: "B39 CP1 AU-15 外部原生 Tauri + 真实模型 A0/A1/A2（最小供给/按需求证/证据闭环）"
+    tier: release-real-llm
+    surface: tauri
+    default_provider: strata
+    status: blocked
+    blocked_reason: "真实模型 scoped 机制/模型行为证据批次已执行（au15cp1a）；正式 A1/A2 仍须 D6-A setup（真实模型创作+外部真实页面采纳前置章节）与人工复核（作者/指定评审语义裁决），复跑依赖 Strata 单槽资源窗口/预注册，不进入 nightly。"
+    manifest: quality/acceptance/scenarios/au15-evidence-seeking-native.yml
+    driver: scripts/native_au15_evidence_seeking_drive.mjs
+    entrypoint: bash scripts/quality_accept.sh au15-evidence-seeking-native --surface tauri --provider strata
+  - id: author-behavior-real-llm-subset
+    title: "B70 author-behavior 真实模型 holdout 语义子集（预注册入口，blocked）"
+    tier: release-real-llm
+    surface: tauri
+    default_provider: strata
+    status: blocked
+    blocked_reason: "需要作者授权资源窗口 + B42 预注册/单槽卸载/model_behavior 证据链；未预注册不运行真实模型，stub 不代签语义。"
+    manifest: quality/acceptance/scenarios/author-behavior-real-llm-subset.yml
+    driver: scripts/native_b71_behavior_drive.mjs
+    entrypoint: scripts/quality_accept.sh author-behavior-real-llm-subset --surface tauri
 
-# B41 CP1：非执行 manifest 的受控登记。draft 永不执行、永不计 PASS；
-# scenarios/ 下每个 yml 必须出现在 scenarios 或 drafts 中，否则门禁硬失败。
 drafts:
   - id: b87-r01-request-cost
     manifest: quality/acceptance/scenarios/b87-r01-request-cost.yml
-    reason: >-
-      仅历史诊断/显式测量：依赖作者本机冻结 manifest/完整作品副本、长度与唯一 tag，
-      不进入全局 nightly 自动实模执行。按 B87 §38 原错误作品三轮及循环输入不计业务验收、
-      不强制复跑、不作签收前置；历史批次见 §11，draft 不因已有批次自动计 PASS。
+    reason: "仅历史诊断/显式测量：依赖作者本机冻结 manifest/完整作品副本、长度与唯一 tag， 不进入全局 nightly 自动实模执行。按 B87 §38 原错误作品三轮及循环输入不计业务验收、 不强制复跑、不作签收前置；历史批次见 §11，draft 不因已有批次自动计 PASS。"

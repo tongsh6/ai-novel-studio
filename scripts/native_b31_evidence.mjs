@@ -2,9 +2,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 import { randomUUID } from "node:crypto";
 import { nativeOutboxPath } from "./lib/native_ui/workbench.mjs";
+import { WebSocket } from "./lib/native_ui/ws_minimal.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { NativeScenarioHarness, frameBody, frameEvent, isVisibleNode } from "./lib/native_ui/scenario_driver.mjs";
 import { sleep, textOf } from "./lib/native_ui/driver.mjs";
@@ -21,9 +21,6 @@ const request = async (url, body) => {
 };
 
 async function seed(trial, ordered) {
-  const front = createRequire(new URL("../frontend/package.json", import.meta.url));
-  const pw = createRequire(front.resolve("playwright/package.json"));
-  const { ws: WebSocket } = pw("playwright-core/lib/utilsBundle");
   const url = base.replace("http:", "ws:") + "/socket/websocket?vsn=2.0.0";
   const ws = new WebSocket(url), received = [];
   ws.on("message", (data) => {
