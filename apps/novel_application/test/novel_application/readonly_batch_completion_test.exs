@@ -7,6 +7,7 @@ defmodule NovelApplication.ReadonlyBatchCompletionTest do
   alias NovelApplication.{TestAgentEventRelay, TestAgentRunCleanup}
   alias NovelApplication.TestAgenticLoopFixtures, as: Fixtures
   alias NovelPersistence.{Repo, WorkSessionRepo}
+
   setup do
     :ok = Sandbox.checkout(Repo)
     Sandbox.mode(Repo, {:shared, self()})

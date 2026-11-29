@@ -240,7 +240,9 @@ defmodule NovelPersistence.B30RenumberTest do
              AdoptionRepository.renumber_chapters(
                ctx.work.id,
                mapping,
-               [%{hd(expected) | version: 2}], volume_ref: "volume:#{ctx.volume.id}")
+               [%{hd(expected) | version: 2}],
+               volume_ref: "volume:#{ctx.volume.id}"
+             )
 
     assert Repo.get!(Chapter, c1.id).seq == c1.seq
   end
