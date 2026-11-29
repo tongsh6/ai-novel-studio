@@ -500,7 +500,7 @@ defmodule NovelPersistence.AdoptionRepository do
       else: MemoryScope.work()
   end
 
-  @doc "AU09 T2：同一 work + candidate 已有方向采纳 mutation 时幂等跳过写入。"
+  @doc "Detect an already applied direction candidate; existence is not a success receipt."
   @spec direction_mutation_exists?(String.t(), String.t()) :: boolean()
   def direction_mutation_exists?(work_id, candidate_ref)
       when is_binary(work_id) and is_binary(candidate_ref) do
@@ -511,6 +511,39 @@ defmodule NovelPersistence.AdoptionRepository do
         m.mutation_type == "adopt_artifact"
     )
     |> Repo.exists?()
+  end
+
+  @doc "Direction effects may only be written within the caller's formal action transaction."
+  def in_transaction?, do: Repo.in_transaction?()
+
+  @doc "Read back the real governed-memory effect of a committed direction receipt."
+  def direction_effect_matches?(work_id, source_ref, candidate_ref, decision_ref, %{
+        "mutation_id" => mutation_id,
+        "memory_item_id" => memory_id
+      }) do
+    with {:ok, _} <- Ecto.UUID.cast(mutation_id),
+         {:ok, _} <- Ecto.UUID.cast(memory_id),
+         %Mutation{} = mutation <- Repo.get(Mutation, mutation_id),
+         %MemoryItem{} = memory <- Repo.get(MemoryItem, memory_id) do
+      direction_mutation_matches?(mutation, work_id, source_ref, candidate_ref) and
+        direction_memory_matches?(memory, mutation_id, work_id, candidate_ref, decision_ref)
+    else
+      _ -> false
+    end
+  end
+
+  def direction_effect_matches?(_, _, _, _, _), do: false
+
+  defp direction_mutation_matches?(mutation, work_id, source_ref, candidate_ref) do
+    mutation.target_scope == "work:#{work_id}" and mutation.source_turn_ref == source_ref and
+      mutation.target_object_ref == candidate_ref and mutation.status == "APPLIED" and
+      mutation.mutation_type == "adopt_artifact"
+  end
+
+  defp direction_memory_matches?(memory, mutation_id, work_id, candidate_ref, decision_ref) do
+    memory.work_id == work_id and memory.type == MemoryType.work_direction() and
+      memory.source_id == mutation_id and "candidate:#{candidate_ref}" in memory.tags and
+      "decision:#{decision_ref}" in memory.tags
   end
 
   # character_evolution_seed → 角色记忆（CHARACTER_PROFILE/CURRENT_STATE/RELATIONSHIP）。

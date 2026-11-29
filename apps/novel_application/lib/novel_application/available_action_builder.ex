@@ -87,35 +87,50 @@ defmodule NovelApplication.AvailableActionBuilder do
   @spec artifact_actions(TentativeArtifactSet.t() | nil) :: [map()]
   def artifact_actions(nil), do: []
 
-  def artifact_actions(%TentativeArtifactSet{} = artifact_set) do
-    # AU-09：逐候选独立采纳——多候选 character_seed 拆成每条候选各自的
-    # accept/discard/edit，target_ref 指向该候选单元的稳定 artifact_id，作者逐项授权。
-    artifact_set
+  def artifact_actions(%TentativeArtifactSet{} = set) do
+    set
     |> TentativeArtifactSet.adoptable_units()
     |> Enum.flat_map(fn unit ->
-      actions = [
-        artifact_action(artifact_set, unit, "accept", "artifact.accept"),
-        artifact_action(artifact_set, unit, "discard", "artifact.discard")
-      ]
-
-      if to_string(artifact_set.artifact_type) == "prose_formatting_plan",
-        do: actions,
-        else:
-          actions ++
-            [artifact_action(artifact_set, unit, "edit_then_accept", "artifact.edit_then_accept")]
+      actions_for(
+        set.artifact_type,
+        set.source_turn_ref,
+        unit.artifact_id,
+        set.source_tool_result_ref
+      )
     end)
   end
 
-  defp artifact_action(%TentativeArtifactSet{} = artifact_set, unit, action_type, label_key) do
+  @doc "Reopen existing pending material at a newly committed author decision, not a new artifact."
+  def reoffer_artifact_actions(artifact, source_turn_ref) do
+    actions_for(
+      field(artifact, :artifact_type),
+      source_turn_ref,
+      field(artifact, :artifact_id),
+      field(artifact, :source_tool_result_ref)
+    )
+  end
+
+  defp actions_for(artifact_type, source, target, trace) do
+    types =
+      ["accept", "discard"] ++
+        if(to_string(artifact_type) == "prose_formatting_plan",
+          do: [],
+          else: ["edit_then_accept"]
+        )
+
+    Enum.map(types, &artifact_action(source, target, trace, &1))
+  end
+
+  defp artifact_action(source, target, trace, type) do
     %{
-      action_id: "#{action_type}:#{unit.artifact_id}",
-      action_type: action_type,
-      label_key: label_key,
-      source_turn_ref: artifact_set.source_turn_ref,
-      target_ref: unit.artifact_id,
+      action_id: "#{type}:#{target}",
+      action_type: type,
+      label_key: "artifact.#{type}",
+      source_turn_ref: source,
+      target_ref: target,
       enabled: true,
-      idempotency_key: "idem:#{artifact_set.source_turn_ref}:#{action_type}:#{unit.artifact_id}",
-      trace_ref: artifact_set.source_tool_result_ref
+      idempotency_key: "idem:#{source}:#{type}:#{target}",
+      trace_ref: trace
     }
   end
 end

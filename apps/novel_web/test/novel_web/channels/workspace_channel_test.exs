@@ -250,25 +250,37 @@ defmodule NovelWeb.WorkspaceChannelTest do
     assert_agent_run_stopped(run_id)
   end
 
-  test "author_action without server source turn_result returns error" do
+  test "author confirmation without a persisted source returns error" do
+    {:ok, work} = NovelApplication.WorkService.create(%{title: "无持久确认来源"})
+
+    {:ok, %{active_session: %{id: session_id}}} =
+      NovelApplication.WorkSessionService.resume(work.id)
+
     {:ok, _, socket} =
       UserSocket
       |> socket("user_id", %{})
-      |> subscribe_and_join(WorkspaceChannel, "workspace:lobby")
+      |> subscribe_and_join(WorkspaceChannel, "workspace:#{work.id}", %{
+        "work_id" => work.id,
+        "session_id" => session_id
+      })
 
     NovelApplication.TestAgentRunCleanup.register_task_caller(socket.channel_pid)
 
     ref =
       push(socket, "author_action", %{
         "action" => %{
-          "source_turn_ref" => "turn-1",
-          "action_id" => "act-fake",
-          "action_type" => "nonexistent_action"
+          "source_turn_ref" => "missing-persisted-turn",
+          "action_id" => "act-confirm",
+          "action_type" => "confirm_before_execute",
+          "behavior_ref" => "bh-missing",
+          "target_ref" => "character_design",
+          "idempotency_key" => "missing-source-confirm"
         }
       })
 
-    assert_reply(ref, :error, %{reason: reason})
-    assert String.contains?(reason, "source_turn_result not available")
+    assert_reply(ref, :error, %{reason: "source_turn_result_missing"})
+    refute_broadcast("action_result", %{}, 50)
+    refute_broadcast("turn_result", %{}, 50)
   end
 
   test "join 恢复使用最后一处明确 behavior_state，并与模型 Base 摘要一致" do

@@ -23,8 +23,7 @@ defmodule NovelWeb.WorkspaceChannel do
 
   @current_turn_author_action_types [
     "confirm_before_execute",
-    "reject_or_cancel_confirmation",
-    "cancel_pending_behavior"
+    "reject_or_cancel_confirmation"
   ]
   @agent_run_budget_action_types [
     "agent_run_budget_next_step",
@@ -434,22 +433,7 @@ defmodule NovelWeb.WorkspaceChannel do
         {:reply, {:error, %{reason: reason_text(reason)}}, socket}
 
       {:duplicate, entry} ->
-        result = Map.put(entry.result, :duplicate, true)
-        facts = author_action_run_facts(entry, socket)
-        payload = Map.merge(result, facts)
-
-        LogEmit.emit(:channel, :author_action, :done, %{
-          work_id: socket.assigns[:work_id],
-          session_id: socket.assigns[:session_id],
-          turn_id: action_input.source_turn_ref,
-          action_id: action_input.action_id,
-          action_type: action_input.action_type,
-          action_status: result.status,
-          duplicate: true
-        })
-
-        broadcast!(socket, "action_result", payload)
-        {:reply, {:ok, author_action_ack(result, duplicate: true, facts: facts)}, socket}
+        replay_author_action(socket, action_input, entry)
 
       :miss ->
         handle_author_action(socket, action_input, source_turn_result)
@@ -1252,71 +1236,51 @@ defmodule NovelWeb.WorkspaceChannel do
          source_turn_result
        )
        when type in ["accept", "discard", "edit_then_accept"] do
-    # 采纳/放弃/编辑后采纳 tentative artifact：ADR-0010 §87 要求 adoption 在 application
-    # 执行，web 只路由。先用 ActionValidator 守住 stale/invented action（AU-05/06 不变量），
-    # 再走既有 AdoptionWorkflow 持久化路径，并以 TurnResult 形式回传全部决定。
-    source_turn_result = scope_source_turn_result(socket, source_turn_result)
+    scope = action_idempotency_scope(socket)
 
-    case NovelApplication.ActionValidator.validate(action_input, source_turn_result) do
-      {:error, reason} ->
-        {:reply, {:error, %{reason: reason}}, socket}
+    if NovelApplication.persistence_adoption_writer() do
+      commit_short_author_action(socket, action_input, scope)
+    else
+      # Non-persistent application facade for isolated tests. Real work/session
+      # actions always use the durable commit boundary above.
+      result =
+        NovelApplication.AdoptionWorkflow.author_action(
+          action_input,
+          scope_source_turn_result(socket, source_turn_result),
+          scope,
+          previous_active_behavior(socket),
+          nil
+        )
 
-      :ok ->
-        params = %{
-          "artifact_id" => action_input.target_ref,
-          "work_id" => socket.assigns[:work_id],
-          "session_id" => socket.assigns[:session_id],
-          "source_turn_ref" => action_input.source_turn_ref,
-          "action_id" => action_input.action_id,
-          "action_type" => action_input.action_type,
-          "behavior_ref" => action_input.behavior_ref,
-          "idempotency_key" => action_input.idempotency_key,
-          # 8-2：真实页面「保存为章节正文」走 author_action accept；上一 active
-          # author-blocking behavior 交 application 在新 confirmation 打开时显式 supersede。
-          "previous_behavior" => previous_active_behavior(socket)
-        }
-
-        result =
-          case type do
-            "accept" ->
-              NovelApplication.AdoptionWorkflow.handle_adopt(source_turn_result, params)
-
-            "discard" ->
-              NovelApplication.AdoptionWorkflow.handle_discard(source_turn_result, params)
-
-            "edit_then_accept" ->
-              # 保留字段是否出现：结构化正文不能被补入的 nil 平串制造第二正文来源。
-              edit_params =
-                Map.merge(
-                  params,
-                  Map.take(action_input.payload || %{}, ["edited_items", "edited_content"])
-                )
-
-              NovelApplication.AdoptionWorkflow.handle_modify_draft(
-                source_turn_result,
-                edit_params
-              )
-          end
-
-        finish_adoption_author_action(socket, action_input, result)
+      finish_adoption_author_action(socket, action_input, result)
     end
   end
 
   # 采纳确认的 confirm/reject：当 target 是某个 pending artifact（采纳确认）时，
   # confirm → 重新 gate 采纳（confirmation_satisfied），reject → 关闭确认不写库。
-  # 否则（工具派发确认等）走既有 DialogueGateway 路径。
+  # 否则由 AuthorActionConfirmation 的持久受理事务处理工具确认。
   defp handle_author_action(
          socket,
          %AuthorActionInput{action_type: type} = action_input,
          source_turn_result
        )
        when type in ["confirm_before_execute", "reject_or_cancel_confirmation"] do
-    case adoption_confirmation_source(socket, action_input) do
-      {:adoption, draft_turn} ->
-        route_adoption_confirmation(socket, action_input, source_turn_result, draft_turn)
+    scope = action_idempotency_scope(socket)
 
-      :not_adoption ->
+    if real_persistence_enabled?() do
+      if NovelApplication.AuthorActionCommit.adoption_confirmation?(action_input, scope) do
+        commit_short_author_action(socket, action_input, scope)
+      else
         handle_confirmation_author_action(socket, action_input)
+      end
+    else
+      case adoption_confirmation_source(socket, action_input) do
+        {:adoption, draft_turn} ->
+          route_adoption_confirmation(socket, action_input, source_turn_result, draft_turn)
+
+        :not_adoption ->
+          handle_confirmation_author_action(socket, action_input)
+      end
     end
   end
 
@@ -1619,8 +1583,31 @@ defmodule NovelWeb.WorkspaceChannel do
     |> reply_character_merge(socket, action_input, work_id, source_ref, target_ref)
   end
 
-  defp handle_author_action(socket, action_input, source_turn_result) do
-    handle_dialogue_gateway_action(socket, action_input, source_turn_result)
+  defp handle_author_action(
+         socket,
+         %AuthorActionInput{action_type: "choose_candidate"} = input,
+         source
+       ) do
+    if NovelApplication.persistence_adoption_writer() do
+      commit_short_author_action(socket, input, action_idempotency_scope(socket))
+    else
+      result =
+        NovelApplication.WorkDirectionAdoption.apply(
+          input,
+          scope_source_turn_result(socket, source)
+        )
+
+      finish_adoption_author_action(socket, input, result)
+    end
+  end
+
+  defp handle_author_action(socket, action_input, _source_turn_result) do
+    LogEmit.emit(:channel, :author_action, :error, %{
+      action_type: action_input.action_type,
+      reason_code: :unsupported_author_action
+    })
+
+    {:reply, {:error, %{reason: "unsupported_author_action"}}, socket}
   end
 
   defp handle_author_budget_action(socket, action_input, _source_turn_result) do
@@ -2084,43 +2071,6 @@ defmodule NovelWeb.WorkspaceChannel do
     end)
   end
 
-  defp handle_dialogue_gateway_action(socket, action_input, source_turn_result) do
-    source_turn_result = scope_source_turn_result(socket, source_turn_result)
-
-    case NovelApplication.DialogueGateway.handle_action(action_input, source_turn_result) do
-      {:ok, result} ->
-        socket = remember_action_result(socket, action_input, result)
-        broadcast!(socket, "action_result", result)
-        log_author_action_done(socket, action_input, result)
-        {:reply, {:ok, %{received: true, action_status: result.status}}, socket}
-
-      {:ok, result, turn_result} ->
-        # Confirmation re-gate dispatched a tool — broadcast both ack + new turn
-        turn_result = scope_turn_result(socket, turn_result)
-        socket = remember_action_result(socket, action_input, result)
-        broadcast!(socket, "action_result", result)
-        broadcast!(socket, "turn_result", turn_result)
-        socket = remember_turn_result(socket, turn_result)
-        record_action_turn_result(socket, turn_result)
-        record_action_decision_trace(socket, turn_result)
-        log_author_action_done(socket, action_input, result)
-        {:reply, {:ok, %{received: true, action_status: result.status}}, socket}
-
-      {:error, reason} ->
-        LogEmit.emit(:channel, :author_action, :error, %{
-          work_id: socket.assigns[:work_id],
-          session_id: socket.assigns[:session_id],
-          turn_id: action_input.source_turn_ref,
-          action_id: action_input.action_id,
-          action_type: action_input.action_type,
-          reason_code: :dialogue_gateway_rejected,
-          outcome_detail: reason
-        })
-
-        {:reply, {:error, %{reason: reason}}, socket}
-    end
-  end
-
   defp start_revision_agent_run(socket, action_input, source_turn_result) do
     trigger = revision_agent_run_trigger(action_input)
     work_id = socket.assigns[:work_id]
@@ -2241,6 +2191,32 @@ defmodule NovelWeb.WorkspaceChannel do
     }
   end
 
+  defp replay_author_action(socket, action_input, entry) do
+    result = Map.put(entry.result, :duplicate, true)
+    facts = author_action_run_facts(entry, socket)
+    log_author_action_done(socket, action_input, result)
+    broadcast!(socket, "action_result", Map.merge(result, facts))
+    {:reply, {:ok, author_action_ack(result, duplicate: true, facts: facts)}, socket}
+  end
+
+  defp commit_short_author_action(socket, input, scope) do
+    case NovelApplication.AuthorActionCommit.execute(input, scope) do
+      {:ok, result, turn_result} -> publish_committed_action(socket, input, result, turn_result)
+      {:duplicate, entry} -> replay_author_action(socket, input, entry)
+      {:error, reason} -> finish_adoption_author_action(socket, input, {:error, reason})
+    end
+  end
+
+  defp publish_committed_action(socket, action_input, result, turn_result) do
+    notify_active_run_of_adoption(socket, action_input, result)
+    broadcast!(socket, "action_result", result)
+    broadcast!(socket, "turn_result", turn_result)
+    socket = remember_scoped_turn_result(socket, turn_result)
+    maybe_recompute_ledgers_after_renumber(result, socket)
+    log_author_action_done(socket, action_input, result)
+    {:reply, {:ok, author_action_ack(result, facts: %{turn_results: [turn_result]})}, socket}
+  end
+
   defp author_action_ack(result, opts) do
     result
     |> Map.take([
@@ -2254,7 +2230,9 @@ defmodule NovelWeb.WorkspaceChannel do
       :target_artifact_ref,
       :profile_ref,
       :goal,
-      :trigger
+      :trigger,
+      :report_status,
+      :follow_up
     ])
     |> Map.put(:received, true)
     |> Map.put(:action_status, result.status)
@@ -2273,7 +2251,7 @@ defmodule NovelWeb.WorkspaceChannel do
         }
 
       _missing ->
-        %{}
+        Map.take(entry, [:turn_results])
     end
   end
 
@@ -2287,8 +2265,6 @@ defmodule NovelWeb.WorkspaceChannel do
     broadcast!(socket, "action_result", action_result)
     broadcast!(socket, "turn_result", turn_result)
     socket = remember_turn_result(socket, turn_result)
-    record_action_turn_result(socket, turn_result)
-    record_action_decision_trace(socket, turn_result)
 
     # 旧协议退役（B80 CP2）：章节重编号采纳后的机械账面重算原先只在旧 adopt
     # 入口触发；行为按入口收敛迁移到唯一采纳入口 author_action，保持等价。
@@ -2381,6 +2357,21 @@ defmodule NovelWeb.WorkspaceChannel do
   end
 
   defp lookup_author_action_receipt(socket, action_input) do
+    type = action_input.action_type
+
+    # A receipt can replay an action owned by a current execution boundary,
+    # not turn an unknown or retired action into an executable operation.
+    if NovelApplication.ShortAuthorActionReceipt.supported?(type) or
+         NovelApplication.AdoptionConfirmation.action_type?(type) or
+         NovelApplication.AgentRunRecoveryPolicy.budget_action_type?(type) or
+         type in ["revise_from_findings", "adjudicate_finding"] do
+      lookup_current_action_receipt(socket, action_input)
+    else
+      :miss
+    end
+  end
+
+  defp lookup_current_action_receipt(socket, action_input) do
     scope = action_idempotency_scope(socket)
 
     case NovelApplication.ActionIdempotencyService.lookup(action_input, scope) do
@@ -2391,7 +2382,10 @@ defmodule NovelWeb.WorkspaceChannel do
         {:conflict, entry}
 
       :miss ->
-        if NovelApplication.AgentRunRecoveryPolicy.budget_action_type?(action_input.action_type) do
+        if action_input.action_type == "adjudicate_finding" or
+             NovelApplication.AgentRunRecoveryPolicy.budget_action_type?(action_input.action_type) or
+             (NovelApplication.ShortAuthorActionReceipt.supported?(action_input.action_type) and
+                is_function(NovelApplication.persistence_adoption_writer(), 1)) do
           :miss
         else
           NovelApplication.ActionIdempotencyLedger.lookup(
@@ -2828,9 +2822,14 @@ defmodule NovelWeb.WorkspaceChannel do
   end
 
   defp remember_turn_result(socket, turn_result) when is_map(turn_result) do
+    remember_scoped_turn_result(socket, scope_turn_result(socket, turn_result))
+  end
+
+  defp remember_turn_result(socket, _turn_result), do: socket
+
+  defp remember_scoped_turn_result(socket, turn_result) do
     case turn_result[:turn_id] || turn_result["turn_id"] do
       turn_id when is_binary(turn_id) ->
-        turn_result = scope_turn_result(socket, turn_result)
         list = [turn_result | socket.assigns[:turn_results_list] || []]
         turn_results = Map.put(socket.assigns[:turn_results_by_id] || %{}, turn_id, turn_result)
 
@@ -2844,8 +2843,6 @@ defmodule NovelWeb.WorkspaceChannel do
         socket
     end
   end
-
-  defp remember_turn_result(socket, _turn_result), do: socket
 
   defp remember_active_behavior(socket, turn_result) do
     case BehaviorState.read_snapshot(turn_result) do
@@ -2885,148 +2882,6 @@ defmodule NovelWeb.WorkspaceChannel do
     scoped
     |> NovelApplication.FactInventoryProposal.revalidate(work_id)
     |> NovelApplication.FactInventoryProposal.attach_if_adopted(work_id)
-  end
-
-  defp record_action_turn_result(socket, %{turn_id: turn_id} = turn_result)
-       when is_binary(turn_id) do
-    recorder = NovelApplication.persistence_interaction_recorder()
-    session_id = socket.assigns[:session_id]
-
-    if is_function(recorder, 2) and is_binary(session_id) do
-      workspace_id = socket.assigns[:work_id] || socket.assigns[:workspace_id] || "lobby"
-      text = get_in(turn_result, [:assistant_message, :text]) || ""
-
-      entry = %{
-        session_id: session_id,
-        turn_id: turn_id,
-        role: "assistant",
-        content: %{text: text, turn_result: turn_result},
-        source_ref: turn_id,
-        scope_ref: workspace_id,
-        freshness_score: 1.0,
-        importance_score: 0.5,
-        replayable: true,
-        retrievable: true
-      }
-
-      case recorder.(workspace_id, [entry]) do
-        :ok ->
-          :ok
-
-        {:error, reason} ->
-          LogEmit.emit(:channel, :persist_interaction, :error, %{
-            reason_code: :persistence_failed,
-            outcome_detail: inspect(reason)
-          })
-      end
-    end
-  end
-
-  defp record_action_turn_result(_socket, _turn_result), do: :ok
-
-  defp record_action_decision_trace(socket, %{turn_id: turn_id} = turn_result)
-       when is_binary(turn_id) do
-    if application_persisted_tool_trace?(turn_result) do
-      :ok
-    else
-      persist_action_decision_trace(socket, turn_result)
-    end
-  end
-
-  defp record_action_decision_trace(_socket, _turn_result), do: :ok
-
-  defp persist_action_decision_trace(socket, turn_result) do
-    tracer = NovelApplication.persistence_tracer()
-
-    with true <- is_function(tracer, 2),
-         {:ok, attrs} <- action_trace_attrs(socket, turn_result) do
-      workspace_id = socket.assigns[:work_id] || socket.assigns[:workspace_id] || "lobby"
-      persist_action_decision_trace(tracer, workspace_id, attrs)
-    else
-      _ -> :ok
-    end
-  end
-
-  defp persist_action_decision_trace(tracer, workspace_id, attrs) do
-    case tracer.(workspace_id, attrs) do
-      :ok ->
-        :ok
-
-      {:error, reason} ->
-        LogEmit.emit(:channel, :persist_trace, :error, %{
-          reason_code: :persistence_failed,
-          outcome_detail: inspect(reason)
-        })
-    end
-  end
-
-  defp application_persisted_tool_trace?(turn_result) do
-    trace_summary = map_field(turn_result, :trace_summary)
-    string_field(trace_summary, :decision_type, "") == "tool_dispatched"
-  end
-
-  defp action_trace_attrs(socket, turn_result) do
-    trace_summary = map_field(turn_result, :trace_summary)
-    trace_ref = map_field(trace_summary, :trace_ref)
-
-    if is_binary(trace_ref) and trace_ref != "" do
-      turn_id = map_field(turn_result, :turn_id)
-
-      {:ok,
-       %{
-         workspace_id: socket.assigns[:work_id] || socket.assigns[:workspace_id] || "lobby",
-         session_id: socket.assigns[:session_id],
-         trace_id: trace_ref,
-         turn_id: turn_id,
-         frame_ref:
-           map_field(turn_result, :frame_ref) ||
-             map_field(trace_summary, :frame_ref) ||
-             "author_action:#{turn_id}",
-         plan_ref:
-           map_field(turn_result, :plan_ref) ||
-             map_field(trace_summary, :plan_ref),
-         decision_type: string_field(trace_summary, :decision_type, "author_action"),
-         no_tool_reason:
-           string_field(trace_summary, :no_tool_reason, "author_action_does_not_call_tool"),
-         no_behavior_reason:
-           string_field(trace_summary, :no_behavior_reason, "author_action_resolved"),
-         no_write_reason: string_field(trace_summary, :no_write_reason, "no production write"),
-         turn_result_ref: turn_id,
-         replay_policy:
-           map_field(trace_summary, :replay_policy) ||
-             %{use_recorded_frame: true, recall_provider: false},
-         redaction_level: "author_safe",
-         tool_trace_refs: trace_ref_list(trace_summary, :tool_trace_refs),
-         behavior_trace_refs: trace_ref_list(trace_summary, :behavior_trace_refs),
-         state_trace_refs: trace_ref_list(trace_summary, :state_trace_refs),
-         event_order: trace_event_order(trace_summary)
-       }}
-    else
-      :skip
-    end
-  end
-
-  defp trace_ref_list(trace_summary, key) do
-    trace_summary
-    |> map_field(key)
-    |> List.wrap()
-    |> Enum.filter(&is_map/1)
-  end
-
-  defp trace_event_order(trace_summary) do
-    case map_field(trace_summary, :event_order) do
-      [_ | _] = events -> Enum.map(events, &to_string/1)
-      _ -> ["author_action_received", "turn_result_emitted"]
-    end
-  end
-
-  defp string_field(map, key, default) do
-    case map_field(map, key) do
-      value when is_binary(value) and value != "" -> value
-      value when is_atom(value) -> Atom.to_string(value)
-      value when not is_nil(value) -> to_string(value)
-      _ -> default
-    end
   end
 
   defp source_turn_result(socket, source_turn_ref, target_ref) do

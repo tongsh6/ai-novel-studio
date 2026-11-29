@@ -10,6 +10,7 @@ defmodule NovelApplication.ActionIdempotencyService do
   alias NovelApplication.ActionIdempotencyLedger
   alias NovelApplication.AgentRunRecoveryPolicy
   alias NovelApplication.AgentRunService
+  alias NovelApplication.ShortAuthorActionReceipt
   alias NovelDomain.AuthorActionInput
   alias NovelPersistence.{AgentRunLog, AuthorActionReceiptRepo}
 
@@ -25,7 +26,8 @@ defmodule NovelApplication.ActionIdempotencyService do
 
   defp lookup_other(input, scope) do
     with true <- inject_persistence?(),
-         {:ok, attrs} <- ActionIdempotencyLedger.key_attrs(input, scope) do
+         {:ok, attrs} <- ActionIdempotencyLedger.key_attrs(input, scope),
+         true <- is_binary(attrs.work_id) do
       case NovelPersistence.AuthorActionReceiptRepo.get(attrs) do
         nil -> :miss
         receipt -> classify_receipt(receipt, input, scope)
@@ -146,6 +148,9 @@ defmodule NovelApplication.ActionIdempotencyService do
   end
 
   # 旧记录只有 payload-only 摘要：保留历史回放边界，不投影/补造运行事实。
+  defp legacy_receipt(_receipt, %{action_type: "choose_candidate"}),
+    do: {:error, :legacy_direction_receipt_missing_semantic_evidence}
+
   defp legacy_receipt(receipt, input) do
     result = receipt.result || %{}
 
@@ -166,7 +171,9 @@ defmodule NovelApplication.ActionIdempotencyService do
     digest = stored["semantic_digest"]
 
     if digest == ActionIdempotencyLedger.action_semantic_digest(input) do
-      project_current_run(receipt, input, scope)
+      if ShortAuthorActionReceipt.supported_receipt?(receipt, input),
+        do: project_short_action(receipt, input, scope),
+        else: project_current_run(receipt, input, scope)
     else
       entry =
         receipt
@@ -174,6 +181,13 @@ defmodule NovelApplication.ActionIdempotencyService do
         |> sanitize_entry()
 
       {:conflict, entry}
+    end
+  end
+
+  defp project_short_action(receipt, input, scope) do
+    case ShortAuthorActionReceipt.project(receipt, input, scope) do
+      {:duplicate, entry} -> {:duplicate, sanitize_entry(entry)}
+      error -> error
     end
   end
 

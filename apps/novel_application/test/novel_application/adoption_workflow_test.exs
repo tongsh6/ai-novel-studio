@@ -309,8 +309,7 @@ defmodule NovelApplication.AdoptionWorkflowTest do
       assert turn_result.behavior_state.active.target_ref == "as-1"
       assert turn_result.behavior_state.active.status == "WAITING_USER"
 
-      # 高风险确认没有专属原因语义，回落泛化文案（按 reason_codes 分派不得挤掉它）。
-      assert turn_result.assistant_message.text == generic_confirmation_message()
+      assert turn_result.assistant_message.text =~ "高风险"
 
       # contract：采纳路径 emit 的 behavior_state 合 schema（{active,history}+status 枚举）
       assert :ok =
@@ -343,29 +342,34 @@ defmodule NovelApplication.AdoptionWorkflowTest do
                })
 
       active = turn_result.behavior_state.active
-      assert active.behavior_id == "bh_confirm_as-1"
+      assert active.opened_at_turn_ref == turn_result.turn_id
       assert active.status == "WAITING_USER"
+      assert is_binary(active.behavior_id)
+      refute active.behavior_id == "bh_old"
+      resolution_ref = "behavior_superseded:bh_old:#{active.behavior_id}"
+      replacement_ref = "behavior:#{active.behavior_id}"
 
       assert [superseded] = turn_result.behavior_state.history
       assert superseded.behavior_id == "bh_old"
       assert superseded.status == "CANCELLED"
-      assert superseded.resolution_ref == "behavior_superseded:bh_old:bh_confirm_as-1"
-
-      assert turn_result.trace_summary.behavior_supersede_ref ==
-               "behavior_superseded:bh_old:bh_confirm_as-1"
+      assert superseded.resolution_ref == resolution_ref
+      assert turn_result.trace_summary.behavior_supersede_ref == resolution_ref
 
       assert [
                %{
                  behavior_ref: "bh_old",
                  event_type: :supersede,
                  next_status: :superseded,
-                 resolution_ref: "behavior_superseded:bh_old:bh_confirm_as-1",
-                 superseded_by_ref: "behavior:bh_confirm_as-1"
-               }
+                 resolution_ref: ^resolution_ref,
+                 superseded_by_ref: ^replacement_ref
+               },
+               %{behavior_ref: opened_ref, event_type: :open, event_turn_ref: opened_turn}
              ] = turn_result.trace_summary.behavior_trace_refs
 
-      assert turn_result.truthfulness.superseded_behavior_ref ==
-               "behavior_superseded:bh_old:bh_confirm_as-1"
+      assert opened_ref == active.behavior_id
+      assert opened_turn == turn_result.turn_id
+
+      assert turn_result.truthfulness.superseded_behavior_ref == resolution_ref
 
       assert :ok =
                NovelFoundation.TurnResultValidator.validate_behavior_state(
@@ -416,9 +420,11 @@ defmodule NovelApplication.AdoptionWorkflowTest do
                "说明" => "原字节保留"
              }
 
-      assert superseded.resolution[:ref] == "behavior_superseded:bh_old:bh_confirm_as-1"
+      current = turn_result.behavior_state.active
+      assert current.opened_at_turn_ref == turn_result.turn_id
+      assert superseded.resolution[:ref] == "behavior_superseded:bh_old:#{current.behavior_id}"
       assert superseded.resolution[:type] == "superseded"
-      assert superseded.resolution[:superseded_by] == "bh_confirm_as-1"
+      assert superseded.resolution[:superseded_by] == current.behavior_id
       assert superseded.resolution[:reason_code] == "new_author_blocking_behavior_opened"
     end
 

@@ -125,6 +125,12 @@ AdoptionDecision subset:
 4. confirmation satisfied 后仍要重新 gate。
 5. adoption failure 必须产生 TurnResult，不允许静默丢弃。
 
+### AC01 采纳授权生命周期（2026-11-28 作者确认）
+
+普通保存与编辑保存使用同一采纳 gate；编辑后的完整实际内容先形成候选材料再判断，不能绕过同名/别名、元泄漏、契约/基线/冲突。明确披露的实际 scope/effect 不仅因重复点击获得授权；已知必要裁决必须说明所有当前实际风险。确认打开时持久化当前候选的真实待采纳快照（含本次作者编辑的完整值）与独立 Behavior 身份，原生成记录保留；该快照不是 canon。确认只消费真实当前开放行为及其 offered action，重 gate 对同一份材料与已披露风险核对；风险或依据变化不扩大授权。取消保留该待采纳材料，由取消结果重新开放现有 accept/edit/discard 的新来源与幂等身份（同一 artifact，非新候选实体），旧卡片不再授予动作。新作者请求与旧请求重传不同。必要确认的决定、真实效果、正式结果/trace/receipt 在现 AuthorActionCommit 短事务提交，复用已有唯一 behavior 消费约束；不创建模型 run 或多窗口协调机制。已闭行为的历史回执不复活 active。确认或取消未提交时，不宣称成功；保留已核实的作者编辑内容。旧草稿的历史内容、来源与真实作者数据不得覆盖或删除。非采纳确认仍由原受理机制负责。实际产品场景验收以单窗口真实入口为准。
+
+**AC01 / Q1c 一次充分授权**：仅对已存在的 memory-backed 修订（world_setting / world_rule_seed / style_rule_seed / constraint_seed），作者在现保存入口看到真实被替代设定、当前候选及旧版保留效果后明确保存，已完成该替代授权，无需因替代动作本身再确认。服务端从持久 resolved entry 核对 revision_of、supersedes_ref、artifact 类型和实际 memory/mutation 来源；目标须仍是同作品有效记忆（CONFIRMED/STABILIZED），过期或错绑走现失败裁决、零写入，不把二次确认当作纠错授权。现短事务中旧记忆退为 SUPERSEDED、新记忆生效，与结果/回执/trace 一起提交；保留同名、元泄漏、高风险等独立实际裁决。无真实源绑定的旧覆盖不自动降级为一次授权；不新增记忆版本机制或新动作类型。
+
 ### 4.1 BIZ-06 已有候选操作补充（2026-10-18）
 
 对话中明确修改/放弃的请求按 ADR-0027 D5 绑定实际 pending_artifact_ref。

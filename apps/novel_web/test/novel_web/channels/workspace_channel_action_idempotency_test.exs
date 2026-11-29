@@ -178,6 +178,7 @@ defmodule NovelWeb.WorkspaceChannelActionIdempotencyTest do
           action_id: "accept:as-au07-state-1",
           action_type: "accept",
           target_ref: "as-au07-state-1",
+          idempotency_key: "idem:turn-au07-state-source:accept:as-au07-state-1",
           enabled: true
         }
       ],
@@ -226,7 +227,8 @@ defmodule NovelWeb.WorkspaceChannelActionIdempotencyTest do
                    "action_id" => "accept:as-au07-state-1",
                    "action_type" => "accept",
                    "target_ref" => "as-au07-state-1",
-                   "source_turn_ref" => "turn-au07-state-source"
+                   "source_turn_ref" => "turn-au07-state-source",
+                   "idempotency_key" => "idem:turn-au07-state-source:accept:as-au07-state-1"
                  }
                },
                socket

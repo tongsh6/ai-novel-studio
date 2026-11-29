@@ -156,7 +156,7 @@ R5=B 已分项确认，作者选择与边界见 [B49 R5](../../../tasks/slices/B
 
 | action_type | 生产者 | 消费证据 |
 |---|---|---|
-| `answer_clarification` / `confirm_before_execute` / `reject_or_cancel_confirmation` / `cancel_pending_behavior` | `execution_orchestrator.ex:57-66,262-312` | `frontend/src/lib/workbenchActions.ts:42-68`；`WorkspaceChat.tsx` 行为动作消费 |
+| `confirm_before_execute` / `reject_or_cancel_confirmation` | `ExecutionOrchestrator` 当前确认模板；`AdoptionWorkflow` 采纳确认 | `workbenchActions.ts`、`WorkspaceChat.tsx` 当前确认行为消费；持久受理见 `AuthorActionConfirmation` / `AuthorActionCommit` |
 | `accept` / `discard` / `edit_then_accept` | `available_action_builder.ex:97-111`；`adoption_workflow.ex:1307` | `workbenchActions.ts:42-44,47-68`；`WorkspaceChat.tsx:2914-2935` |
 | `choose_candidate` | `available_action_builder.ex:33` | `WorkspaceChat.tsx` 候选面板（`workbenchActions.ts:60` 排除通用区） |
 | `author_choice` | `author_question.ex:90-110` | `AuthorQuestionReply.tsx:38`；`schemas.ts:49-62` 收紧校验 |
@@ -164,6 +164,8 @@ R5=B 已分项确认，作者选择与边界见 [B49 R5](../../../tasks/slices/B
 | `agent_run_budget_next_step` / `agent_run_budget_next_steps_<n>` / `agent_run_budget_single_step_<n>` / `agent_run_budget_remaining_plan` / `agent_run_budget_selected_steps` | `agent_run_server.ex:2309-2324` | `WorkspaceChat.tsx:2895-2904,3079,4989` |
 
 **3.2 退役**（当前无生产者或无消费者，B49 证据矩阵逐项给证）：
+
+- 2026-11-29 B87 R08 UI09 现役复核：`answer_clarification` / `cancel_pending_behavior` 不再有动作生产者；澄清用 `author_choice`，确认拒绝用 `reject_or_cancel_confirmation`，运行取消用 AgentRun 控制入口。退役旧同步构造结果与动作消费；旧记录可读但不重新授权动作。
 
 - `continue_dialogue`：唯一"生产者"是 `ExecutionOrchestrator.@default_behavior_next_action`（`execution_orchestrator.ex:53`）→ `BehaviorState.required_next_action` 默认值；但 `behavior_type` 只可能是 `:clarification` / `:confirmation`（`execution_orchestrator.ex:262-312`），默认分支不可达；`required_next_action` 无前端/Replay 消费者（前端只读 `behavior_state.active.behavior_type` / `behavior_id`：`WorkspaceChat.tsx:1625-1627,3057-3073`）。
 - `no_further_action`：只存在于 `novel_foundation/lib/novel_foundation/enums/next_action.ex`（由 `docs/design/schemas/foundation/enums/next_action.json` 生成）与 `turn_result_validator_test.exs`；`TurnResultValidator` 全仓无生产消费者（仅测试调用）。退役。

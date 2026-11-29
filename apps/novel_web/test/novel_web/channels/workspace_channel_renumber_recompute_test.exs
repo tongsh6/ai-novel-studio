@@ -155,6 +155,8 @@ defmodule NovelWeb.WorkspaceChannelRenumberRecomputeTest do
       object_kind: "chapter_structure_change_plan",
       change_plan: %{
         operation: "renumber_chapters",
+        volume_ref: "volume:#{c1.volume_id}",
+        base_revision: work.revision,
         object_count: 2,
         effects: ["display_number_only"],
         mapping: [
@@ -210,25 +212,30 @@ defmodule NovelWeb.WorkspaceChannelRenumberRecomputeTest do
   end
 
   defp join_socket(work, turn) do
+    {:ok, session} =
+      NovelPersistence.WorkSessionRepo.create_active(%{work_id: work.id, title: "采纳"})
+
+    {:ok, _} =
+      NovelPersistence.MemoryLog.record(%{
+        workspace_id: work.id,
+        session_id: session.id,
+        turn_id: turn.turn_id,
+        role: "assistant",
+        content: %{text: "待采纳", turn_result: turn},
+        source_ref: turn.turn_id,
+        scope_ref: work.id
+      })
+
     {:ok, _reply, socket} =
       UserSocket
       |> socket("user_id", %{})
-      |> subscribe_and_join(WorkspaceChannel, "workspace:lobby")
+      |> subscribe_and_join(WorkspaceChannel, "workspace:#{work.id}", %{
+        "work_id" => work.id,
+        "session_id" => session.id
+      })
 
-    # 不注入 session_id：AdoptionWorkflow 的持久 pending 校验只在 work+session
-    # 均为可信 binary 时要求真实 Interaction；本测试聚焦 Channel 后置重算触发链，
-    # 来源 turn 由内存 turn_results_by_id 提供（与既有 channel 合同测试同边界）。
-    # 来源 turn 由内存 turn_results_by_id 提供（与既有 channel 合同测试同边界）；
-    # session_id 置 nil，避免 AdoptionWorkflow 的持久 pending 校验把内存来源
-    # 误判为「已不可用」——本测试聚焦 Channel 后置重算触发链，不测持久来源恢复。
     NovelApplication.TestAgentRunCleanup.register_task_caller(socket.channel_pid)
-
     socket
-    |> Phoenix.Socket.assign(:workspace_id, "lobby")
-    |> Phoenix.Socket.assign(:work_id, work.id)
-    |> Phoenix.Socket.assign(:session_id, nil)
-    |> Phoenix.Socket.assign(:current_turn_id, turn.turn_id)
-    |> Phoenix.Socket.assign(:turn_results_by_id, %{turn.turn_id => turn})
   end
 
   defp prior_persistence({:ok, value}), do: value

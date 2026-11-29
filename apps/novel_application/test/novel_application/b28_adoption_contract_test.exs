@@ -398,12 +398,20 @@ defmodule NovelApplication.B28AdoptionContractTest do
             %{"edited_content" => "不得脱离原范围。"},
             %{"edited_items" => Enum.map(payload.items, &Map.take(&1, [:item_id, :body]))}
           ] do
-        assert {:error, _} =
-                 AdoptionWorkflow.handle_modify_draft(
-                   changed,
-                   Map.put(fields, "artifact_id", original.artifact_id),
-                   writer
-                 )
+        case AdoptionWorkflow.handle_modify_draft(
+               changed,
+               Map.put(fields, "artifact_id", original.artifact_id),
+               writer
+             ) do
+          {:error, reason} ->
+            refute is_nil(reason)
+
+          {:ok, %{status: "failed", persistence: %{persisted: false}}, failure} ->
+            assert failure.status == "failed_recoverable"
+            assert "incomplete_scope" in failure.truthfulness.reason_codes
+            refute failure.truthfulness.production_write_performed
+            refute failure.truthfulness.artifact_adopted
+        end
       end
     end
   end

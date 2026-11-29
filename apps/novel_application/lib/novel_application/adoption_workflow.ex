@@ -23,6 +23,65 @@ defmodule NovelApplication.AdoptionWorkflow do
 
   require NovelTelemetry.LogEmit, as: LogEmit
 
+  @doc "Apply an offered artifact action with its actual source and server-owned scope."
+  def author_action(input, source, scope, previous_behavior, maintainer) do
+    params = %{
+      "artifact_id" => input.target_ref,
+      "work_id" => scope.work_id,
+      "session_id" => scope.session_id,
+      "source_turn_ref" => input.source_turn_ref,
+      "action_id" => input.action_id,
+      "action_type" => input.action_type,
+      "behavior_ref" => input.behavior_ref,
+      "idempotency_key" => input.idempotency_key,
+      "previous_behavior" => previous_behavior
+    }
+
+    with :ok <- NovelApplication.ActionValidator.validate(input, source) do
+      case input.action_type do
+        "accept" ->
+          handle_adopt(
+            source,
+            params,
+            NovelApplication.persistence_adoption_writer(),
+            NovelApplication.persistence_overwrite_reader(),
+            maintainer
+          )
+
+        "discard" ->
+          handle_discard(source, params)
+
+        "edit_then_accept" ->
+          handle_modify_draft(
+            source,
+            Map.merge(params, Map.take(input.payload, ["edited_items", "edited_content"]))
+          )
+      end
+    end
+  end
+
+  @doc "Schedule the existing derived maintenance only after the actual acceptance is committed."
+  def maintain_committed_accept(source, input, scope, %{
+        status: "accepted",
+        persistence: persisted
+      }) do
+    with true <- input.action_type in ["accept", "confirm_before_execute"],
+         true <- persisted[:persisted] == true,
+         {:ok, artifact} <- find_pending_artifact(source, input.target_ref) do
+      maybe_maintain_chapter_summary(
+        NovelApplication.chapter_summary_maintainer(),
+        source,
+        artifact,
+        %{"work_id" => scope.work_id},
+        persisted
+      )
+    end
+
+    :ok
+  end
+
+  def maintain_committed_accept(_source, _input, _scope, _result), do: :ok
+
   @spec handle_adopt(
           map() | nil,
           map(),
@@ -72,30 +131,13 @@ defmodule NovelApplication.AdoptionWorkflow do
          {:ok, work_context} <- validate_work_boundary(source_turn_result, artifact, params),
          :ok <- check_current_pending(params, artifact_id),
          :ok <- check_revision_base(artifact, params) do
-      candidate_set = candidate_set_from_artifact(source_turn_result, artifact)
-
-      opts =
-        work_context
-        |> adoption_decision_opts(
+      {decision, opts} =
+        evaluate_adoption(
+          source_turn_result,
           artifact,
           params,
-          overwrite_reader,
-          duplicate_name_checker
-        )
-        # B47 CP1/CP2：决策前先做系统计算的契约/freshness 判定（持久 canon 版本）。
-        # 持久化事务内 B28/B36/B29 现有重校验保留为最终 re-gate 防线。
-        |> Map.put(:adoption_contract, validate_b28_contract(artifact))
-        |> Map.put(
-          :canon_freshness,
-          canon_freshness_verdict(artifact, work_context.work_id, canon_reader)
-        )
-
-      decision =
-        AdoptionBoundary.evaluate(
-          candidate_set,
-          %{"candidate_id" => artifact_id, "work_id" => work_context.work_id},
-          nil,
-          opts
+          work_context,
+          {overwrite_reader, duplicate_name_checker, canon_reader}
         )
 
       finalize_adoption(
@@ -121,32 +163,109 @@ defmodule NovelApplication.AdoptionWorkflow do
       ),
       do: {:error, "artifact_id is required"}
 
+  defp evaluate_adoption(
+         source,
+         artifact,
+         params,
+         work_context,
+         {overwrite_reader, name_checker, canon_reader}
+       ) do
+    replacement =
+      if is_function(canon_reader, 2) and is_binary(Map.get(params, "session_id")) do
+        NovelApplication.CandidateAdoptionEffect.qualify_memory_replacement(
+          work_context.work_id,
+          artifact
+        )
+      else
+        :unverified
+      end
+
+    contract = with :ok <- validate_b28_contract(artifact), do: replacement_contract(replacement)
+
+    opts =
+      work_context
+      |> adoption_decision_opts(artifact, params, overwrite_reader, name_checker, replacement)
+      |> Map.put(:adoption_contract, contract)
+      |> Map.put(
+        :canon_freshness,
+        canon_freshness_verdict(artifact, work_context.work_id, canon_reader)
+      )
+
+    decision =
+      AdoptionBoundary.evaluate(
+        candidate_set_from_artifact(source, artifact),
+        %{
+          "candidate_id" => artifact_field(artifact, :artifact_id),
+          "work_id" => work_context.work_id
+        },
+        nil,
+        opts
+      )
+
+    {decision, opts}
+  end
+
+  defp replacement_contract({:error, _} = error), do: error
+  defp replacement_contract(_), do: :ok
+
   # 把 work boundary、覆盖判定、确认状态合成采纳边界 opts。
   # 覆盖已有正文（同 title 章节已有已采纳内容）= 高风险 production write → 需确认。
-  defp adoption_decision_opts(work_context, artifact, params, overwrite_reader, name_checker) do
+  defp adoption_decision_opts(
+         work_context,
+         artifact,
+         params,
+         overwrite_reader,
+         name_checker,
+         replacement
+       ) do
     duplicate_match = duplicate_character_match(work_context, artifact, name_checker)
 
-    work_context
-    |> Map.put(:confirmation_satisfied, truthy?(Map.get(params, "confirmation_satisfied")))
-    |> Map.put(
-      :overwrite,
-      overwrite_existing?(overwrite_reader, work_context.work_id, artifact) or
-        adopted_revision?(artifact)
-    )
-    |> Map.put(:meta_leak_hits, artifact_meta_leak_hits(artifact))
-    |> Map.put(:duplicate_character_name, duplicate_match && duplicate_match.proposed)
-    |> Map.put(:duplicate_character_canonical, duplicate_match && duplicate_match.canonical)
-    |> Map.put(
-      :duplicate_character_alias_hit,
-      (duplicate_match && duplicate_match.alias_hit) == true
-    )
-    # ADR-0008 8-2：同 workstream 上一个 active author-blocking behavior（由 Channel
-    # 从本 socket 的 turn_results 快照读出）。新 confirmation 打开时显式 supersede，
-    # 而不是依赖 Channel current-turn guard 隐式失效。
-    |> Map.put(
-      :previous_behavior,
-      Map.get(params, "previous_behavior") || Map.get(params, :previous_behavior)
-    )
+    opts =
+      work_context
+      |> Map.put(
+        :overwrite,
+        overwrite_existing?(overwrite_reader, work_context.work_id, artifact) or
+          (adopted_revision?(artifact) and replacement != :qualified)
+      )
+      |> Map.put(:meta_leak_hits, artifact_meta_leak_hits(artifact))
+      |> Map.put(:duplicate_character_name, duplicate_match && duplicate_match.proposed)
+      |> Map.put(:duplicate_character_canonical, duplicate_match && duplicate_match.canonical)
+      |> Map.put(
+        :duplicate_character_alias_hit,
+        (duplicate_match && duplicate_match.alias_hit) == true
+      )
+      |> Map.put(
+        :previous_behavior,
+        Map.get(params, "previous_behavior") || Map.get(params, :previous_behavior)
+      )
+      |> Map.put(
+        :adoption_action_type,
+        Map.get(params, "adoption_action_type") || Map.get(params, "action_type") || "accept"
+      )
+
+    bind_confirmation_risks(opts, artifact, params)
+  end
+
+  defp bind_confirmation_risks(opts, artifact, params) do
+    risks =
+      NovelCommon.RequestIR.json_value(
+        Map.take(opts, [
+          :overwrite,
+          :meta_leak_hits,
+          :duplicate_character_name,
+          :duplicate_character_canonical,
+          :duplicate_character_alias_hit
+        ])
+        |> Map.put(:risk_hint, to_string(artifact_risk_hint(artifact)))
+      )
+
+    satisfied =
+      case Map.fetch(params, "confirmed_risks") do
+        {:ok, confirmed} -> confirmed == risks
+        :error -> truthy?(Map.get(params, "confirmation_satisfied"))
+      end
+
+    opts |> Map.put(:confirmation_satisfied, satisfied) |> Map.put(:confirmation_risks, risks)
   end
 
   # 同名/别名角色（M4 实锤 + AU12 CP2 别名后门）：档案已有同名已确认角色、或提案
@@ -245,15 +364,7 @@ defmodule NovelApplication.AdoptionWorkflow do
             persisted
           )
 
-          {:ok, build_action_result(decision, artifact, persisted, decision_opts),
-           build_turn_result(
-             source_turn_result,
-             decision,
-             artifact,
-             persisted,
-             params,
-             decision_opts
-           )}
+          adopted_result(source_turn_result, decision, artifact, persisted, params, decision_opts)
 
         {:error, reason} ->
           # BB-7（VS-04 规则 5 / ADR-0010 #1，2026-10-23 作者拍板方案 A）：采纳
@@ -283,6 +394,18 @@ defmodule NovelApplication.AdoptionWorkflow do
     else
       {:ok, build_decision_action_result(decision, artifact, decision_opts),
        build_decision_turn_result(source_turn_result, decision, artifact, decision_opts)}
+    end
+  end
+
+  defp adopted_result(source, decision, artifact, persisted, params, opts) do
+    if opts.adoption_action_type == "edit_then_accept" do
+      {:ok,
+       build_edit_action_result(decision, artifact, persisted)
+       |> put_canon_freshness_receipt(opts),
+       build_edited_turn_result(source, decision, artifact, persisted)}
+    else
+      {:ok, build_action_result(decision, artifact, persisted, opts),
+       build_turn_result(source, decision, artifact, persisted, params, opts)}
     end
   end
 
@@ -473,34 +596,29 @@ defmodule NovelApplication.AdoptionWorkflow do
          {:ok, work_context} <- validate_work_boundary(source_turn_result, artifact, params),
          :ok <- check_current_pending(params, artifact_id),
          :ok <- check_revision_base(artifact, params),
-         {:ok, edited_artifact} <- edited_artifact(artifact, params),
-         candidate_set <- candidate_set_from_artifact(source_turn_result, edited_artifact),
-         decision <-
-           AdoptionBoundary.evaluate(
-             candidate_set,
-             %{"candidate_id" => artifact_id, "work_id" => work_context.work_id},
-             nil,
-             work_context
-             |> Map.put(
-               :confirmation_satisfied,
-               truthy?(Map.get(params, "confirmation_satisfied"))
-             )
-             |> Map.put(:meta_leak_hits, artifact_meta_leak_hits(edited_artifact))
-           ),
-         true <- AdoptionDecision.adopted?(decision),
-         {:ok, persisted} <-
-           persist_adoption(
-             adoption_writer,
-             source_turn_result,
-             decision,
-             edited_artifact,
-             params
-           ) do
-      {:ok, build_edit_action_result(decision, edited_artifact, persisted),
-       build_edited_turn_result(source_turn_result, decision, edited_artifact, persisted)}
-    else
-      {:error, reason} -> {:error, reason}
-      false -> {:error, "adoption boundary did not accept edited artifact"}
+         {:ok, edited_artifact} <- edited_artifact(artifact, params) do
+      params = Map.put(params, "adoption_action_type", "edit_then_accept")
+
+      {decision, opts} =
+        evaluate_adoption(
+          source_turn_result,
+          edited_artifact,
+          params,
+          work_context,
+          {NovelApplication.persistence_overwrite_reader(),
+           NovelApplication.persistence_accepted_character_name_checker(),
+           NovelApplication.persistence_canon_reader()}
+        )
+
+      finalize_adoption(
+        decision,
+        source_turn_result,
+        edited_artifact,
+        params,
+        adoption_writer,
+        nil,
+        opts
+      )
     end
   end
 
@@ -1672,8 +1790,8 @@ defmodule NovelApplication.AdoptionWorkflow do
     source_turn_id = turn_id(source_turn_result)
     artifact_id = artifact_field(artifact, :artifact_id)
     confirmation? = decision.decision_type == :require_confirmation
-    behavior_id = "bh_confirm_#{artifact_id}"
     decision_turn_id = NovelFoundation.ID.unique("turn_adopt")
+    behavior_id = "bh_confirm_#{decision_turn_id}"
 
     {behavior_state, supersede_ref} =
       decision_behavior_state(
@@ -1721,6 +1839,13 @@ defmodule NovelApplication.AdoptionWorkflow do
         reason_codes: decision.reason_codes
       }
     }
+    |> maybe_attach_confirmation_material(confirmation?, artifact)
+  end
+
+  defp maybe_attach_confirmation_material(turn, false, _artifact), do: turn
+
+  defp maybe_attach_confirmation_material(turn, true, artifact) do
+    NovelApplication.AdoptionConfirmation.attach_pending(turn, artifact)
   end
 
   # 8-2 显式 supersede：新 author-blocking confirmation 打开时，把同 workstream 上一个
@@ -1746,7 +1871,14 @@ defmodule NovelApplication.AdoptionWorkflow do
          decision,
          opts
        ) do
-    new_behavior = confirmation_behavior(behavior_id, artifact_id, source_turn_id, decision)
+    new_behavior =
+      confirmation_behavior(behavior_id, artifact_id, decision_turn_id, decision)
+      |> Map.put(:frame_ref, source_turn_id)
+      |> Map.put(:constraints, %{
+        adoption_action_type: opts.adoption_action_type,
+        confirmation_risks: opts.confirmation_risks
+      })
+
     previous = BehaviorState.from_map(Map.get(opts, :previous_behavior))
 
     cond do
@@ -1806,19 +1938,19 @@ defmodule NovelApplication.AdoptionWorkflow do
   defp confirmation_available_actions(artifact_id, behavior_id) do
     [
       %{
-        action_id: "confirm:#{artifact_id}",
+        action_id: "confirm:#{behavior_id}",
         action_type: "confirm_before_execute",
         target_ref: artifact_id,
         behavior_ref: behavior_id,
-        idempotency_key: "idem:confirm:#{artifact_id}",
+        idempotency_key: "idem:confirm:#{behavior_id}",
         enabled: true
       },
       %{
-        action_id: "reject:#{artifact_id}",
+        action_id: "reject:#{behavior_id}",
         action_type: "reject_or_cancel_confirmation",
         target_ref: artifact_id,
         behavior_ref: behavior_id,
-        idempotency_key: "idem:reject:#{artifact_id}",
+        idempotency_key: "idem:reject:#{behavior_id}",
         enabled: true
       }
     ]
@@ -1839,7 +1971,7 @@ defmodule NovelApplication.AdoptionWorkflow do
       required_next_action: "confirm_before_execute",
       available_actions: confirmation_available_actions(artifact_id, behavior_id),
       prompt_contract: %{
-        summary: "采纳会覆盖该章节已有的已采纳正文，确认后才写入作品事实。",
+        summary: "作者需裁决当前候选的实际风险；确认并通过重新校验后才写入作品事实。",
         reason_codes: decision.reason_codes
       },
       trace_ref: decision.decision_trace_ref
@@ -1872,20 +2004,17 @@ defmodule NovelApplication.AdoptionWorkflow do
          artifact,
          decision_opts
        ) do
-    reason_codes = decision.reason_codes
-
-    cond do
-      "duplicate_character_name" in reason_codes ->
-        duplicate_name_confirmation_message(artifact, decision_opts)
-
-      "meta_leak_detected" in reason_codes ->
-        meta_leak_confirmation_message(artifact)
-
-      "overwrite_existing_canon" in reason_codes ->
-        adopted_revision_confirmation_message(artifact)
-
-      true ->
-        "这段草稿需要你进一步确认对象和影响后才能采纳；当前未写入正文或作品事实。"
+    decision.reason_codes
+    |> Enum.flat_map(fn
+      "duplicate_character_name" -> [duplicate_name_confirmation_message(artifact, decision_opts)]
+      "meta_leak_detected" -> [meta_leak_confirmation_message(artifact)]
+      "overwrite_existing_canon" -> [adopted_revision_confirmation_message(artifact)]
+      "high_risk_candidate" -> ["这份候选被标记为高风险，请核对对象和影响后裁决。"]
+      _ -> []
+    end)
+    |> case do
+      [] -> "这段草稿需要你进一步确认对象和影响后才能采纳；当前未写入正文或作品事实。"
+      messages -> Enum.join(messages, "\n")
     end
   end
 

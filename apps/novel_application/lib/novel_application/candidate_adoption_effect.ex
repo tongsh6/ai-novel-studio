@@ -1,11 +1,11 @@
 defmodule NovelApplication.CandidateAdoptionEffect do
   @moduledoc """
-  B70 行为覆盖：作者可见候选 payload 的采纳效果 echo（additive，档位 A append-only）。
+  B70 / AC01：作者可见候选采纳效果及真实设定替代的来源资格。
 
   单一职责：把创建 `TentativeArtifactSet` 时已确定的应用侧语义（artifact_type +
   authoring_intent + 目标章 ref）翻译成作者可见 pending payload 的 `adoption_effect`，
   供行为判据读取真实采纳效果；与 `AdoptionWorkflow.b28_effect_attrs/1` 同契约
-  （`payload.adoption_effect.mode`），本模块不改变任何采纳分支。
+  （`payload.adoption_effect.mode`）。AC01 另外核对 Q1c 已采纳来源与持久记忆，只有真实且当前有效的替代才具备一次保存资格；实际写入仍由采纳工作流与仓储事务负责。
 
   档位 A 只 echo 可证明且不改变既有采纳行为的 `append`：
   - 记忆/档案类候选（world_setting / character_seed / ...）：采纳=向作品档案追加事实；
@@ -21,6 +21,7 @@ defmodule NovelApplication.CandidateAdoptionEffect do
                           world_setting foreshadowing_seed world_rule_seed
                           style_rule_seed constraint_seed)a
 
+  @memory_revision_types ~w(world_setting world_rule_seed style_rule_seed constraint_seed)a
   @prose_types ~w(prose_fragment scene_draft)a
 
   @doc """
@@ -33,6 +34,70 @@ defmodule NovelApplication.CandidateAdoptionEffect do
       effect -> Map.put(payload, :adoption_effect, effect)
     end
   end
+
+  @doc "Q1c's existing memory-backed revision types."
+  def memory_revision_type?(type), do: type_in?(type, @memory_revision_types)
+
+  @doc "Qualify the actual disclosed Q1c replacement against the current durable source and memory."
+  def qualify_memory_replacement(work_id, artifact) do
+    payload = field(artifact, :payload) || %{}
+    type = field(artifact, :artifact_type)
+    revision = field(payload, :revision_of)
+    target = field(payload, :supersedes_ref)
+    status = field(payload, :revision_target_status)
+
+    if memory_revision_type?(type) and (status == "ACCEPTED" or not is_nil(target)) do
+      with true <- status == "ACCEPTED",
+           true <- is_binary(revision) and is_binary(target),
+           true <- field(artifact, :revision_of) in [nil, revision],
+           true <- field(artifact, :supersedes_ref) in [nil, target],
+           {:ok, source} <- resolved_revision_source(work_id, revision, target, type),
+           :ok <- current_revision_memory(work_id, target, source) do
+        :qualified
+      else
+        {:error, _} = error -> error
+        _ -> {:error, :invalid_adoption_effect}
+      end
+    else
+      :not_replacement
+    end
+  end
+
+  defp resolved_revision_source(work_id, revision, target, type) do
+    source =
+      NovelPersistence.WorkSessionRepo.adoption_inbox(work_id).resolved_adoptions
+      |> Enum.find(&(&1["artifact_id"] == revision))
+
+    case source do
+      %{
+        "adopted_state_ref" => ^target,
+        "adoption_status" => status,
+        "artifact_type" => source_type
+      }
+      when status in ["ACCEPTED", "EDITED_ACCEPTED"] ->
+        if source_type == to_string(type),
+          do: {:ok, source},
+          else: {:error, :invalid_adoption_effect}
+
+      _ ->
+        {:error, :target_missing}
+    end
+  end
+
+  defp current_revision_memory(work_id, target, source) do
+    mutation_ref = source["mutation_ref"]
+
+    case NovelPersistence.MemoryManagementRepo.get(work_id, target) do
+      %{source_id: ^mutation_ref, status: status} when is_binary(mutation_ref) ->
+        if status in ["CONFIRMED", "STABILIZED"], do: :ok, else: {:error, :stale_base_version}
+
+      _ ->
+        {:error, :target_missing}
+    end
+  end
+
+  defp field(map, key) when is_map(map), do: Map.get(map, key, Map.get(map, Atom.to_string(key)))
+  defp field(_, _), do: nil
 
   defp adoption_effect(%TentativeArtifactSet{} = artifact_set) do
     cond do

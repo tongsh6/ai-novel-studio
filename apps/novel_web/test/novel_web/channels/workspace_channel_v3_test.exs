@@ -375,57 +375,52 @@ defmodule NovelWeb.WorkspaceChannelContractTest do
   # ── VS-07 Proof: author_action roundtrip ──
 
   describe "author_action roundtrip" do
-    test "valid action is checked against server-held turn_result" do
-      {:ok, _, socket} =
-        UserSocket
-        |> socket("user_id", %{})
-        |> subscribe_and_join(WorkspaceChannel, "workspace:lobby")
-
-      NovelApplication.TestAgentRunCleanup.register_task_caller(socket.channel_pid)
-
+    test "retired waiting cancellation is not authorized by an old server-held offer" do
+      enable_real_persistence()
+      {work, session, socket} = create_work_and_socket("UI09 retired waiting action")
       socket = assign_server_turn(socket, @server_turn_result)
+      before = WorkSessionService.show(work.id, session)
+      receipts = Repo.aggregate(AuthorActionReceipt, :count)
 
-      assert {:reply, {:ok, %{received: true, action_status: "cancelled"}}, _socket} =
-               WorkspaceChannel.handle_in(
-                 "author_action",
-                 %{
-                   "action" => %{
-                     "source_turn_ref" => "turn-action-1",
-                     "action_id" => "act-cancel",
-                     "action_type" => "cancel_pending_behavior",
-                     "target_ref" => "text_analysis",
-                     "behavior_ref" => "bh-chan-1",
-                     "idempotency_key" => "ik-cancel"
-                   }
-                 },
-                 socket
-               )
+      action = %{
+        "source_turn_ref" => "turn-action-1",
+        "action_id" => "act-cancel",
+        "action_type" => "cancel_pending_behavior",
+        "target_ref" => "text_analysis",
+        "behavior_ref" => "bh-chan-1",
+        "idempotency_key" => "ik-cancel"
+      }
 
-      assert_broadcast("action_result", %{
-        action_id: "act-cancel",
-        action_type: "cancel_pending_behavior",
-        status: "cancelled"
-      })
+      assert {:reply, {:error, _}, _} =
+               WorkspaceChannel.handle_in("author_action", %{"action" => action}, socket)
 
-      assert_broadcast("turn_result", %{
-        phase: "cancelled",
-        status: "cancelled",
-        behavior_state: %{
-          active: nil,
-          history: [
-            %{
-              behavior_id: "bh-chan-1",
-              status: "CANCELLED",
-              closed_at_turn_ref: closed_turn_ref,
-              resolution_ref: resolution_ref
-            }
-          ]
-        },
-        truthfulness: %{tool_called: false, production_write_performed: false}
-      })
+      assert WorkSessionService.show(work.id, session) == before
+      assert Repo.aggregate(AuthorActionReceipt, :count) == receipts
+      refute_broadcast("action_result", %{}, 50)
+      refute_broadcast("turn_result", %{}, 50)
 
-      assert closed_turn_ref != nil
-      assert resolution_ref == "behavior_resolution:#{closed_turn_ref}"
+      # An old durable receipt is historical evidence, not authority to execute
+      # or publish a retired action through the current message stream.
+      key = %{
+        work_id: work.id,
+        session_id: session,
+        source_turn_ref: action["source_turn_ref"],
+        action_id: action["action_id"],
+        action_type: action["action_type"],
+        idempotency_key: action["idempotency_key"]
+      }
+
+      assert {:ok, historical} =
+               NovelPersistence.AuthorActionReceiptRepo.record(key, %{status: "cancelled"})
+
+      assert {:reply, {:error, %{reason: "unsupported_author_action"}}, _} =
+               WorkspaceChannel.handle_in("author_action", %{"action" => action}, socket)
+
+      assert NovelPersistence.AuthorActionReceiptRepo.get(key) == historical
+      assert Repo.aggregate(AuthorActionReceipt, :count) == receipts + 1
+      assert WorkSessionService.show(work.id, session) == before
+      refute_broadcast("action_result", %{}, 50)
+      refute_broadcast("turn_result", %{}, 50)
     end
 
     test "client-provided source_turn_result cannot authorize invented action" do
@@ -461,62 +456,42 @@ defmodule NovelWeb.WorkspaceChannelContractTest do
     end
 
     test "author_action missing behavior_ref cannot close a server-scoped behavior" do
-      {:ok, _, socket} =
-        UserSocket
-        |> socket("user_id", %{})
-        |> subscribe_and_join(WorkspaceChannel, "workspace:lobby")
+      enable_real_persistence()
+      {work, session, socket} = create_work_and_socket("UI09 missing behavior binding")
+      source = seed_confirmation_source(work.id, session)
 
-      NovelApplication.TestAgentRunCleanup.register_task_caller(socket.channel_pid)
+      action =
+        source.reject |> Map.put("source_turn_ref", source.turn_id) |> Map.delete("behavior_ref")
 
-      socket = assign_server_turn(socket, @server_turn_result)
+      before = WorkSessionService.show(work.id, session)
 
-      assert {:reply, {:error, %{reason: reason}}, _socket} =
-               WorkspaceChannel.handle_in(
-                 "author_action",
-                 %{
-                   "action" => %{
-                     "source_turn_ref" => "turn-action-1",
-                     "action_id" => "act-cancel",
-                     "action_type" => "cancel_pending_behavior",
-                     "target_ref" => "text_analysis",
-                     "idempotency_key" => "ik-cancel"
-                   }
-                 },
-                 socket
-               )
+      assert {:reply, {:error, %{reason: _reason}}, _} =
+               WorkspaceChannel.handle_in("author_action", %{"action" => action}, socket)
 
-      assert String.contains?(reason, "behavior_ref")
-      refute_broadcast("action_result", %{}, 20)
+      assert WorkSessionService.show(work.id, session) == before
+      refute_broadcast("action_result", %{}, 50)
+      refute_broadcast("turn_result", %{}, 50)
     end
 
     test "author_action idempotency key must match the server-scoped action" do
-      {:ok, _, socket} =
-        UserSocket
-        |> socket("user_id", %{})
-        |> subscribe_and_join(WorkspaceChannel, "workspace:lobby")
+      enable_real_persistence()
+      {work, session, socket} = create_work_and_socket("UI09 wrong confirmation key")
+      source = seed_confirmation_source(work.id, session)
 
-      NovelApplication.TestAgentRunCleanup.register_task_caller(socket.channel_pid)
+      action =
+        source.reject
+        |> Map.put("source_turn_ref", source.turn_id)
+        |> Map.put("idempotency_key", "other-key")
 
-      socket = assign_server_turn(socket, @server_turn_result)
+      before = WorkSessionService.show(work.id, session)
 
-      assert {:reply, {:error, %{reason: reason}}, _socket} =
-               WorkspaceChannel.handle_in(
-                 "author_action",
-                 %{
-                   "action" => %{
-                     "source_turn_ref" => "turn-action-1",
-                     "action_id" => "act-cancel",
-                     "action_type" => "cancel_pending_behavior",
-                     "target_ref" => "text_analysis",
-                     "behavior_ref" => "bh-chan-1",
-                     "idempotency_key" => "other-key"
-                   }
-                 },
-                 socket
-               )
+      assert {:reply, {:error, %{reason: reason}}, _} =
+               WorkspaceChannel.handle_in("author_action", %{"action" => action}, socket)
 
       assert String.contains?(reason, "idempotency_key")
-      refute_broadcast("action_result", %{}, 20)
+      assert WorkSessionService.show(work.id, session) == before
+      refute_broadcast("action_result", %{}, 50)
+      refute_broadcast("turn_result", %{}, 50)
     end
 
     test "invented action returns error" do
@@ -537,7 +512,7 @@ defmodule NovelWeb.WorkspaceChannelContractTest do
         })
 
       assert_reply(ref, :error, %{reason: reason})
-      assert String.contains?(reason, "source_turn_result not available")
+      assert reason == "unsupported_author_action"
     end
 
     test "action with required fields is processed (not silently dropped)" do
@@ -1138,7 +1113,12 @@ defmodule NovelWeb.WorkspaceChannelContractTest do
         @pending_adoption_turn_result
         |> Map.put(:available_actions, [action])
         |> update_in([:adoption_state, :pending], fn [entry] ->
-          [entry |> Map.put(:artifact_type, :prose_fragment) |> Map.put(:payload, payload)]
+          [
+            entry
+            |> Map.put(:artifact_type, :prose_fragment)
+            |> Map.put(:target_chapter_ref, payload.target_chapter_ref)
+            |> Map.put(:payload, payload)
+          ]
         end)
 
       socket = assign_server_turn(socket, source)

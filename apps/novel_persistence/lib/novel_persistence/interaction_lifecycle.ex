@@ -58,12 +58,7 @@ defmodule NovelPersistence.InteractionLifecycle do
 
       entry = entry(attrs, turn_ref, "assistant", content)
 
-      entry
-      |> changeset()
-      |> Repo.insert(
-        on_conflict: {:replace, [:content, :updated_at]},
-        conflict_target: [:id]
-      )
+      persist_result_entry(entry, attrs.run_id)
       |> unwrap!()
 
       update_inputs(attrs, turn_ref)
@@ -77,6 +72,16 @@ defmodule NovelPersistence.InteractionLifecycle do
       update_inputs(attrs, nil)
       :recorded
     end)
+  end
+
+  # Short author actions have a unique child result; unlike a live run update,
+  # their committed Interaction may never be overwritten by a later delivery.
+  defp persist_result_entry(entry, nil), do: Repo.insert(changeset(entry))
+
+  defp persist_result_entry(entry, _run_id) do
+    entry
+    |> changeset()
+    |> Repo.insert(on_conflict: {:replace, [:content, :updated_at]}, conflict_target: [:id])
   end
 
   defp persist_decision_trace(nil), do: :ok
@@ -365,6 +370,8 @@ defmodule NovelPersistence.InteractionLifecycle do
     {:ok, id} = Ecto.UUID.load(binary_part(bytes, 0, 16))
     id
   end
+
+  defp update_inputs(%{run_id: nil}, _result_ref), do: :ok
 
   defp update_inputs(attrs, result_ref) do
     Interaction

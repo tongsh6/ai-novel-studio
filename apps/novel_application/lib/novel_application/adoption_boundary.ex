@@ -73,16 +73,33 @@ defmodule NovelApplication.AdoptionBoundary do
       # 依据来自持久 canon 版本（application 注入），不是候选或模型文案。
       &adoption_contract_decision/1,
       &canon_freshness_decision/1,
-      &canon_conflict_decision/1,
-      &overwrite_decision/1,
-      &high_risk_decision/1,
-      &meta_leak_decision/1,
-      &duplicate_character_decision/1
+      &canon_conflict_decision/1
     ]
     |> Enum.find_value(fn decision_fn -> decision_fn.(context) end)
     |> case do
-      nil -> adopt_tentative_decision(context)
+      nil -> confirmation_decision(context) || adopt_tentative_decision(context)
       decision -> decision
+    end
+  end
+
+  # All current author-decision reasons must be disclosed, not just the first.
+  defp confirmation_decision(context) do
+    decisions =
+      [
+        &overwrite_decision/1,
+        &high_risk_decision/1,
+        &meta_leak_decision/1,
+        &duplicate_character_decision/1
+      ]
+      |> Enum.map(& &1.(context))
+      |> Enum.reject(&is_nil/1)
+
+    case decisions do
+      [] ->
+        nil
+
+      [first | _] ->
+        %{first | reason_codes: decisions |> Enum.flat_map(& &1.reason_codes) |> Enum.uniq()}
     end
   end
 
