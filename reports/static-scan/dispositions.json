@@ -121,6 +121,27 @@
     "handling": "gitleaks generic-api-key 命中测试 fixture 的假 idempotency 标识（真实批次形状样本 confirm_decision_<随机后缀>），非真实凭证/密钥；工作树已改为明显非凭证占位（act_confirm_decision_placeholder 等，低熵不触发）。gitleaks 仍报告该 fingerprint 是因为历史 commit 0524502b 内含旧 fixture 字节；v3 开发分支不重写历史（与既有 gitleaks 处置同族），故登记 false_positive。",
     "recommendation": "保持 gitleaks 扫描。若未来历史清理需要清零该项，由仓库维护者按 dev-branch-scope 约束评估 filter-repo 重写；本分支不重写历史。后续测试 fixture 一律用低熵占位（如 *_placeholder），避免再次命中。"
   },
+  "gitleaks|generic-api-key|apps/novel_application/test/novel_application/au09_work_direction_test.exs|125|generic-api-key": {
+    "status": "false_positive",
+    "owner": "codex",
+    "updated_at": "2026-11-29",
+    "handling": "R08 CP4 最终核定：核对历史提交 cef6f3762553 中的原命中行、所属测试和当前 HEAD 同一行，均为测试的 idempotency_key 字面量。direct production gateway 拒绝绕过正式动作提交的隔离库测试，构造 AuthorActionInput 的幂等标识；用于动作重传/边界断言，不进入 Provider 或外部认证配置。仅登记本精确指纹；未读取或输出真实凭据值。",
+    "recommendation": "保留原扫描规则及历史扫描记录；后续位置、字段或语义变化重新核定，不扩大忽略范围；新测试采用明显非凭证的占位标识。"
+  },
+  "gitleaks|generic-api-key|apps/novel_application/test/novel_application/au09_work_direction_test.exs|153|generic-api-key": {
+    "status": "false_positive",
+    "owner": "codex",
+    "updated_at": "2026-11-29",
+    "handling": "R08 CP4 最终核定：核对历史提交 cef6f3762553 中的原命中行、所属测试和当前 HEAD 同一行，均为测试的 idempotency_key 字面量。同一拒绝绕过正式动作提交测试中另一独立动作的幂等标识；用于区分业务动作、验证数据库无越权写入，不是外部服务认证凭证。仅登记本精确指纹；未读取或输出真实凭据值。",
+    "recommendation": "保留原扫描规则及历史扫描记录；后续位置、字段或语义变化重新核定，不扩大忽略范围；新测试采用明显非凭证的占位标识。"
+  },
+  "gitleaks|generic-api-key|apps/novel_web/test/novel_web/channels/workspace_channel_direction_commit_test.exs|290|generic-api-key": {
+    "status": "false_positive",
+    "owner": "codex",
+    "updated_at": "2026-11-29",
+    "handling": "R08 CP4 最终核定：核对历史提交 cef6f3762553 中的原命中行、所属测试和当前 HEAD 同一行，均为测试的 idempotency_key 字面量。持久源身份/相同 payload 歧义拒绝测试中的 choose_candidate 消息幂等字段；供测试 Channel 受理和回执关联，不是外部认证凭证。仅登记本精确指纹；未读取或输出真实凭据值。",
+    "recommendation": "保留原扫描规则及历史扫描记录；后续位置、字段或语义变化重新核定，不扩大忽略范围；新测试采用明显非凭证的占位标识。"
+  },
   "semgrep|javascript.lang.security.insecure-object-assign.insecure-object-assign|scripts/model_contracts/request_cost_capture.test.mjs|850|javascript.lang.security.insecure-object-assign.insecure-object-assign": {
     "status": "false_positive",
     "owner": "codex",
