@@ -6,9 +6,9 @@ defmodule NovelApplication.TraceReplayService do
   work and session ownership before building an author-safe ReplayReport.
   """
 
-  alias NovelApplication.{AuthoringReplay, ReplayService, WorkService}
+  alias NovelApplication.{AgentRunHistory, AuthoringReplay, ReplayService, WorkService}
   alias NovelDomain.DecisionTrace
-  alias NovelPersistence.{AuthorActionReceiptRepo, TraceRepository}
+  alias NovelPersistence.{AgentRunLog, AuthorActionReceiptRepo, TraceRepository}
   alias NovelPersistence.InteractionLifecycle
   alias NovelPersistence.WorkSessionRepo
 
@@ -22,7 +22,7 @@ defmodule NovelApplication.TraceReplayService do
     author_input_received frame_formed micro_plan_recorded orchestrator_decision_recorded
     reply_only_decision_recorded turn_result_emitted tool_dispatched tool_result_received
     behavior_trace_recorded behavior_resolution_recorded state_trace_recorded
-    projection_hint_emitted author_action_received
+    projection_hint_emitted author_action_received profile_step_executed run_failed
   )a
 
   @blocking_gates ~w(action_scope planner_boundary authority_budget confirmation_required)
@@ -40,7 +40,19 @@ defmodule NovelApplication.TraceReplayService do
       trace = trace_from_record(record)
       history = AuthoringReplay.fetch(work_id, session_id, turn_id)
       session_history = AuthoringReplay.fetch_session(work_id, session.id)
-      report = trace |> ReplayService.build_report() |> apply_history_integrity(history)
+
+      metadata =
+        InteractionLifecycle.trace_metadata(work_id, session_id, turn_id, record.trace_id)
+
+      verified_trace =
+        if is_map(metadata) and record.turn_result_ref == turn_id,
+          do: trace,
+          else: %{trace | turn_result_ref: nil}
+
+      verified_trace = verify_profile_execution(verified_trace, work_id, session_id)
+      record = %{record | tool_trace_refs: verified_trace.tool_trace_refs}
+
+      report = verified_trace |> ReplayService.build_report() |> apply_history_integrity(history)
 
       {:ok,
        %{
@@ -50,7 +62,7 @@ defmodule NovelApplication.TraceReplayService do
          trace_summary:
            Map.merge(
              trace_summary(record, report),
-             InteractionLifecycle.trace_metadata(work_id, session_id, turn_id, record.trace_id)
+             metadata || %{}
            )
            |> Map.put(
              :approvals,
@@ -74,6 +86,61 @@ defmodule NovelApplication.TraceReplayService do
       [] ->
         {:error, :trace_not_found}
     end
+  end
+
+  # Profile evidence is not an ordinary ToolRequest. Resolve the actual run
+  # through its delivered turn, then verify its persisted step and admission.
+  defp verify_profile_execution(trace, work_id, session_id) do
+    if :profile_step_executed in trace.event_order do
+      refs =
+        with turn_id when is_binary(turn_id) <- trace.turn_result_ref,
+             {:ok, run, _source} <- AgentRunHistory.resolve(work_id, session_id, turn_id),
+             true <- run.plan_ref == trace.plan_ref do
+          steps = AgentRunLog.list_steps(run.id)
+          events = AgentRunLog.list_events(run.id)
+          Enum.filter(trace.tool_trace_refs, &valid_profile_ref?(&1, run, steps, events))
+        else
+          _ -> []
+        end
+
+      %{trace | tool_trace_refs: refs}
+    else
+      trace
+    end
+  end
+
+  defp valid_profile_ref?(
+         %{
+           "trace_status" => "profile_execution",
+           "run_ref" => run_id,
+           "profile_snapshot" => %{"profile_id" => profile, "allowed_tools" => allowed},
+           "tool_name" => tool,
+           "tool_request_ref" => request
+         } = ref,
+         run,
+         steps,
+         events
+       )
+       when is_list(allowed) and is_binary(request) and is_binary(tool) do
+    run.id == run_id and run.profile_ref == profile and tool in allowed and
+      Enum.any?(steps, &matches_profile_step?(&1, ref)) and
+      Enum.any?(events, &matches_profile_admission?(&1, request, tool))
+  end
+
+  defp valid_profile_ref?(_, _, _, _), do: false
+
+  defp matches_profile_step?(step, ref) do
+    step.id == ref["step_ref"] and step.decision_ref == ref["decision_ref"] and
+      step.tool_request_ref == ref["tool_request_ref"] and
+      step.tool_result_ref == ref["tool_result_ref"] and
+      ref["observation_ref"] in (step.observation_refs || [])
+  end
+
+  defp matches_profile_admission?(event, request, tool) do
+    event.event_type == "tool_admitted" and
+      Enum.any?(event.payload["actions"] || [], fn action ->
+        action["ref"] == request and action["tool_name"] == tool
+      end)
   end
 
   defp put_authoring_history(summary, {:ok, history}),

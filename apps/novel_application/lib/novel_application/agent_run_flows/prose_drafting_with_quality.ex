@@ -4,7 +4,6 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
   and quality-review chain.
   """
 
-  alias NovelAgent.AgentTaskProfileRegistry
   alias NovelAgent.Provider.Execution
   alias NovelApplication.AgentFinalizer
   alias NovelApplication.AgenticDeviationSignal
@@ -14,11 +13,12 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
   alias NovelApplication.AgentRunBudget
   alias NovelApplication.AgentRunFlows.{AuthoringSession, ExplorationStep, TurnBinding}
   alias NovelApplication.AuthorVisible.Presenter
+  alias NovelApplication.BlockedDecisionTrace
   alias NovelApplication.ChapterMissionService
   alias NovelApplication.ContextAssembler
-  alias NovelApplication.DialogueGateway
   alias NovelApplication.ExecutionOrchestrator
   alias NovelApplication.JudgmentProtocol
+  alias NovelApplication.ProseQualityService
   alias NovelApplication.ProviderActivityProjector
   alias NovelApplication.TurnExecutionService
   alias NovelApplication.TurnInteractionService
@@ -30,8 +30,6 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
   alias NovelDomain.ChapterMissionInputs
   alias NovelDomain.DialogueContext
   alias NovelDomain.DialogueFrame
-  alias NovelDomain.MicroPlan
-  alias NovelTelemetry.LogContext
 
   require NovelTelemetry.LogEmit, as: LogEmit
 
@@ -473,7 +471,7 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
              "prose_writing" | @exploration_step_targets
            ],
          {:ok, decision} <-
-           AgentNextStepDecision.new(%{
+           AgentNextStepDecision.from_plan_step(step, %{
              decision_id:
                "and_#{run.run_id}_#{sequence}_plan_#{map_get(step, :step_id) || sequence}",
              run_ref: run.run_id,
@@ -482,13 +480,6 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
              summary: map_get(step, :description) || "执行计划步骤。",
              target_tool_ref: target,
              write_intent: write_intent_for(step, target),
-             risk_hint: risk_hint_for(step),
-             authoring_intent: map_get(step, :authoring_intent),
-             target_chapter: map_get(step, :target_chapter),
-             target_chapter_ref: map_get(step, :target_chapter_ref),
-             requested_chapter_raw: map_get(step, :requested_chapter_raw),
-             target_word_count: map_get(step, :target_word_count),
-             exploration_query: map_get(step, :exploration_query),
              reason_codes: plan_step_reason_codes(step, target, meta),
              observation_refs: observation_refs(Map.get(snapshot, :observations, [])),
              evaluation_of_last: meta_evaluation(meta, sequence),
@@ -702,15 +693,6 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
   defp write_intent_for(_step, "prose_writing"), do: :tentative
   defp write_intent_for(step, _target), do: map_get(step, :write_intent) || :none
 
-  defp risk_hint_for(step) do
-    case map_get(step, :risk_hint) do
-      value when value in [:low, :medium, :high] -> value
-      "medium" -> :medium
-      "high" -> :high
-      _ -> :low
-    end
-  end
-
   defp completion_ready?(snapshot) do
     snapshot
     |> Map.get(:observations, [])
@@ -785,14 +767,19 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
   defp advance_plan_cursor({:ok, result}, cursor, meta) when is_map(result) do
     stage_patch = map_get(meta, :stage_state_patch) || %{}
 
+    next_cursor =
+      if TurnExecutionService.material_blocked?(Map.get(result, :turn_result, %{})),
+        do: cursor,
+        else: cursor + 1
+
     {:ok,
      result
-     |> Map.update(:stage_state, Map.merge(stage_patch, %{agent_plan_cursor: cursor + 1}), fn
+     |> Map.update(:stage_state, Map.merge(stage_patch, %{agent_plan_cursor: next_cursor}), fn
        stage_state ->
          stage_state
          |> Kernel.||(%{})
          |> Map.merge(stage_patch)
-         |> Map.merge(%{agent_plan_cursor: cursor + 1})
+         |> Map.merge(%{agent_plan_cursor: next_cursor})
      end)
      |> maybe_put_plan_run_patch(meta)}
   end
@@ -843,7 +830,7 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
   # 正文按既有简报生成，失败原因留痕。本步不写任何权威层（I-M2）。
   defp execute_mission_decision_step(run, sequence, spec, decision, snapshot) do
     turn_id = "#{run.parent_turn_ref}:agent:#{sequence}"
-    context = Map.get(stage_state(snapshot), :context) || context_for_run(spec, run, turn_id)
+    context = context_for_run(spec, run, turn_id)
     chapter = mission_target_chapter(run, spec, context, decision)
 
     # WR01b（I-M6 作者裁决优先）：目标章已有作者确认/改写的使命 → 直接采用，0 调用，
@@ -988,19 +975,26 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
       Execution.dependency(purpose: :planner)
   end
 
-  defp mission_inputs(run, spec, context, chapter) do
+  defp mission_inputs(run, spec, context, chapter, sources \\ nil) do
     work_id = run.work_id
+
+    read_progress =
+      if is_nil(sources), do: &safe_read/3, else: &ChapterMissionService.read_current/3
+
+    sources =
+      sources ||
+        ContextAssembler.creative_list_sources(work_id, "prose_writing", %{
+          character_reader:
+            reader_dep(spec, :character_reader, &NovelApplication.persistence_character_reader/0),
+          ledger_reader:
+            reader_dep(spec, :ledger_reader, &NovelApplication.persistence_ledger_reader/0)
+        })
 
     ChapterMissionInputs.build(%{
       chapter: chapter,
-      entries:
-        safe_read(
-          reader_dep(spec, :ledger_reader, &NovelApplication.persistence_ledger_reader/0),
-          work_id,
-          []
-        ),
+      entries: ContextAssembler.list_source_rows(sources[:progress_state]),
       written_progress:
-        safe_read(
+        read_progress.(
           reader_dep(
             spec,
             :written_progress_reader,
@@ -1011,12 +1005,8 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
         ),
       work_snapshot: context_work_snapshot(context),
       written_chapters: written_chapter_count(context),
-      roster:
-        safe_read(
-          reader_dep(spec, :character_reader, &NovelApplication.persistence_character_reader/0),
-          work_id,
-          []
-        )
+      roster: ContextAssembler.list_source_rows(sources[:character_roster]),
+      source_coverage: ContextAssembler.list_source_coverage(sources)
     })
   end
 
@@ -1029,18 +1019,12 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
       target_chapter_ref:
         NovelDomain.AgentRun.author_draft_chapter_ref(run) ||
           map_get(prose_step, :target_chapter_ref) || decision.target_chapter_ref,
+      requested_chapter_raw: map_get(prose_step, :requested_chapter_raw),
       authoring_intent:
         normalize_mission_intent(
           map_get(prose_step, :authoring_intent) || decision.authoring_intent
         )
     }
-
-    reader =
-      reader_dep(
-        spec,
-        :chapter_prose_reader,
-        &NovelApplication.persistence_chapter_prose_reader/0
-      )
 
     work_id = run.work_id
 
@@ -1051,17 +1035,8 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
         &NovelApplication.persistence_chapter_index_reader/0
       )
 
-    author_input = TurnInteractionService.author_input(Map.get(spec, :author_input), run)
-
     identity =
-      TurnExecutionService.resolve_target_chapter_identity(
-        action,
-        context,
-        reader,
-        index_reader,
-        work_id,
-        author_input && author_input.text
-      )
+      TurnExecutionService.resolve_target_chapter_identity(action, context, index_reader, work_id)
 
     context.structured_chapters
     |> List.wrap()
@@ -1070,19 +1045,16 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
 
   defp mission_target_chapter(_run, _spec, _context, _decision), do: nil
 
-  defp pick_mission_chapter(chapters, %{ref: ref, title: title}) do
-    matches =
-      cond do
-        is_binary(ref) -> Enum.filter(chapters, &(mission_chapter_ref(&1) == ref))
-        title != "" -> Enum.filter(chapters, &(Map.get(&1, :title) == title))
-        true -> []
-      end
+  defp pick_mission_chapter(chapters, %{status: :bound, ref: ref}) do
+    matches = Enum.filter(chapters, &(mission_chapter_ref(&1) == ref))
 
     case matches do
       [chapter] -> chapter
       _ -> nil
     end
   end
+
+  defp pick_mission_chapter(_chapters, _identity), do: nil
 
   defp mission_chapter_ref(%{id: id}) when is_binary(id) and id != "", do: "chapter:#{id}"
   defp mission_chapter_ref(_chapter), do: nil
@@ -1261,72 +1233,87 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
   defp execute_tool_decision_step(run, sequence, spec, decision, snapshot) do
     emit_preparation_decision(snapshot, decision)
 
-    with {:ok, plan} <- plan_from_decision(run, sequence, decision) do
-      frame = frame(run, sequence, plan.plan_goal.summary)
-      plan = %{plan | turn_id: frame.turn_id, frame_ref: frame.frame_id}
+    frame = frame(run, sequence, decision.summary)
+
+    with {:ok, plan} <- AgenticNextStepPlanner.micro_plan(run, sequence, decision, frame) do
       emit_micro_plan(snapshot, plan)
 
-      {decision_result, behavior} =
-        ExecutionOrchestrator.decide(frame, plan,
-          gate_context: ExecutionOrchestrator.gate_context_for_run(run)
+      case TurnExecutionService.execute(
+             frame,
+             plan,
+             fn ->
+               execution_input(run, spec, frame, plan, snapshot, continuation_guidance(decision))
+             end,
+             gate_context: ExecutionOrchestrator.gate_context_for_run(run),
+             on_decision: &emit_gate_decision(snapshot, &1),
+             on_admitted: fn decision ->
+               emit_stage(
+                 snapshot,
+                 :tool_started,
+                 "正在核对正文写作能力所需的当前材料，准备生成正文并进行质量复核。",
+                 ["prose_writing_started"],
+                 [plan.plan_id, Map.get(decision, :decision_id)],
+                 %{
+                   stage: :prose_writing_started,
+                   tool_name: tool_name(plan),
+                   plan_ref: plan.plan_id,
+                   decision_ref: Map.get(decision, :decision_id)
+                 }
+               )
+             end
+           ) do
+        {:result, _execution_context, result} ->
+          finish_tool_step(run, sequence, spec, frame, plan, snapshot, result)
+
+        {:blocked, decision_result, behavior} ->
+          blocked_tool_step(run, sequence, spec, frame, plan, decision_result, behavior, snapshot)
+      end
+    end
+  end
+
+  defp blocked_tool_step(run, sequence, spec, frame, plan, decision_result, behavior, snapshot) do
+    cond do
+      decision_result.decision_type == :require_confirmation and
+          match?(%NovelDomain.BehaviorState{}, behavior) ->
+        # AU-04 确认卡回归修复：require_confirmation 已经打开 behavior，必须返回
+        # confirmation TurnResult（confirmation_card/confirm actions），不能让通用
+        # D4 续行把它降成 author_question，否则作者看不到确认动作。
+        confirmation_gate_result(
+          run,
+          sequence,
+          plan,
+          frame,
+          decision_result,
+          behavior,
+          snapshot
         )
 
-      emit_gate_decision(snapshot, decision_result)
+      decision_result.first_blocking_gate == "budget" ->
+        BlockedDecisionTrace.record(
+          frame,
+          plan,
+          decision_result,
+          run,
+          Map.get(spec, :trace_persister)
+        )
 
-      cond do
-        decision_result.decision_type == :allow_tool ->
-          do_execute_tool_step(
-            run,
-            sequence,
-            spec,
-            plan,
-            decision_result,
-            snapshot,
-            continuation_guidance(decision)
-          )
+        {:error, {:agent_step_blocked, tool_name(plan), :budget}}
 
-        decision_result.decision_type == :require_confirmation and
-            match?(%NovelDomain.BehaviorState{}, behavior) ->
-          # AU-04 确认卡回归修复：require_confirmation 已经打开 behavior，必须返回
-          # confirmation TurnResult（confirmation_card/confirm actions），不能让通用
-          # D4 续行把它降成 author_question，否则作者看不到确认动作。
-          confirmation_gate_result(
-            run,
-            sequence,
-            plan,
-            frame,
-            decision_result,
-            behavior,
-            snapshot
-          )
-
-        decision_result.first_blocking_gate == :budget ->
-          NovelApplication.BlockedDecisionTrace.record(
-            frame,
-            plan,
-            decision_result,
-            run,
-            Map.get(spec, :trace_persister)
-          )
-
-          {:error, {:agent_step_blocked, tool_name(plan), :budget}}
-
-        true ->
-          {:ok,
-           deviation_result(
-             run,
-             sequence,
-             "D4",
-             Presenter.blocked_summary(tool_name(plan), decision_result.decision_type),
-             "gate:#{decision_result.decision_id}",
-             %{
-               decision_type: decision_result.decision_type,
-               first_blocking_gate: decision_result.first_blocking_gate,
-               tool_name: tool_name(plan)
-             },
-             step: blocked_step(run, sequence, plan, decision_result)
-           )}
-      end
+      true ->
+        {:ok,
+         deviation_result(
+           run,
+           sequence,
+           "D4",
+           Presenter.blocked_summary(tool_name(plan), decision_result.decision_type),
+           "gate:#{decision_result.decision_id}",
+           %{
+             decision_type: decision_result.decision_type,
+             first_blocking_gate: decision_result.first_blocking_gate,
+             tool_name: tool_name(plan)
+           },
+           step: blocked_step(run, sequence, plan, decision_result)
+         )}
     end
   end
 
@@ -1386,95 +1373,125 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
 
   defp reader_dep(spec, key, fallback), do: Map.get(spec, key) || fallback.()
 
-  defp do_execute_tool_step(
-         run,
-         sequence,
-         spec,
-         plan,
-         decision,
-         snapshot,
-         guidance
-       ) do
-    frame = frame(run, sequence, plan.plan_goal.summary)
-    execution_context = Map.get(stage_state(snapshot), :context) || Map.get(spec, :context)
-
-    emit_stage(
-      snapshot,
-      :tool_started,
-      "正在调用正文写作能力，随后进行质量复核。",
-      ["prose_writing_started"],
-      [plan.plan_id, Map.get(decision, :decision_id)],
-      %{
-        stage: :prose_writing_started,
-        tool_name: tool_name(plan),
-        plan_ref: plan.plan_id,
-        decision_ref: Map.get(decision, :decision_id)
-      }
-    )
+  defp execution_input(run, spec, frame, plan, snapshot, guidance) do
+    execution_context =
+      ContextAssembler.current_for_execution(spec, run, frame.turn_id, tool_name(plan))
 
     author_input = TurnInteractionService.author_input(Map.get(spec, :author_input), run)
 
-    {turn_result, trace, transcript} =
-      TurnExecutionService.execute(%{
-        frame: frame,
-        agent_run: run,
-        tool_admission: Map.get(snapshot, :tool_admission),
-        request_ir: authoring_request_ir(snapshot),
-        plan: plan,
-        decision: decision,
-        candidates: [],
-        context: execution_context,
-        chapter_mission: Map.get(stage_state(snapshot), :chapter_mission),
-        author_input: %{
-          text: author_input && author_input.text,
-          turn_id: author_input && author_input.turn_id,
-          author_goal_text: run.goal.text,
-          author_goal_source_ref: Map.get(run.goal, :source_ref)
-        },
-        creative_brief: creative_brief_text(plan, guidance),
-        source_turn_ref: run.parent_turn_ref,
-        provider_execution: provider_execution(spec, snapshot, :writer),
-        quality_provider_execution: quality_provider_execution(spec, snapshot),
-        chapter_prose_reader:
-          reader_dep(
-            spec,
-            :chapter_prose_reader,
-            &NovelApplication.persistence_chapter_prose_reader/0
-          ),
-        chapter_index_reader:
-          reader_dep(
-            spec,
-            :chapter_index_reader,
-            &NovelApplication.persistence_chapter_index_reader/0
-          ),
-        chapter_summary_reader:
-          reader_dep(
-            spec,
-            :chapter_summary_reader,
-            &NovelApplication.persistence_chapter_summary_reader/0
-          ),
-        character_reader:
-          reader_dep(spec, :character_reader, &NovelApplication.persistence_character_reader/0),
-        assumption_reader:
-          reader_dep(
-            spec,
-            :assumption_reader,
-            &NovelApplication.persistence_assumption_character_reader/0
-          ),
-        ledger_reader:
-          reader_dep(spec, :ledger_reader, &NovelApplication.persistence_ledger_reader/0),
-        memory_reader:
-          reader_dep(spec, :memory_reader, &NovelApplication.persistence_memory_reader/0)
-      })
+    %{
+      frame: frame,
+      agent_run: run,
+      tool_admission: Map.get(snapshot, :tool_admission),
+      request_ir: authoring_request_ir(snapshot),
+      plan: plan,
+      candidates: [],
+      context: execution_context,
+      chapter_mission: Map.get(stage_state(snapshot), :chapter_mission),
+      mission_inputs_reader: fn identity, sources ->
+        chapter =
+          pick_mission_chapter(List.wrap(execution_context.structured_chapters), identity)
 
+        {author_mission(chapter),
+         fn ->
+           ChapterMissionService.require_current_context!(execution_context)
+
+           if identity.status == :bound and is_nil(chapter),
+             do: raise(ArgumentError, "mission chapter unavailable")
+
+           mission_inputs(
+             run,
+             spec,
+             execution_context,
+             chapter,
+             ChapterMissionService.require_current_sources!(sources)
+           )
+         end}
+      end,
+      author_input: %{
+        text: author_input && author_input.text,
+        turn_id: author_input && author_input.turn_id,
+        author_goal_text: run.goal.text,
+        author_goal_source_ref: Map.get(run.goal, :source_ref)
+      },
+      creative_brief: creative_brief_text(plan, guidance),
+      source_turn_ref: run.parent_turn_ref,
+      provider_execution: provider_execution(spec, snapshot, :writer),
+      quality_provider_execution: quality_provider_execution(spec, snapshot),
+      chapter_prose_reader:
+        reader_dep(
+          spec,
+          :chapter_prose_reader,
+          &NovelApplication.persistence_chapter_prose_reader/0
+        ),
+      chapter_index_reader:
+        reader_dep(
+          spec,
+          :chapter_index_reader,
+          &NovelApplication.persistence_chapter_index_reader/0
+        ),
+      chapter_summary_reader:
+        reader_dep(
+          spec,
+          :chapter_summary_reader,
+          &NovelApplication.persistence_chapter_summary_reader/0
+        ),
+      character_reader:
+        reader_dep(spec, :character_reader, &NovelApplication.persistence_character_reader/0),
+      assumption_reader:
+        reader_dep(
+          spec,
+          :assumption_reader,
+          &NovelApplication.persistence_assumption_character_reader/0
+        ),
+      ledger_reader:
+        reader_dep(spec, :ledger_reader, &NovelApplication.persistence_ledger_reader/0),
+      memory_reader:
+        reader_dep(spec, :memory_reader, &NovelApplication.persistence_memory_reader/0)
+    }
+  end
+
+  defp finish_tool_step(
+         run,
+         sequence,
+         spec,
+         frame,
+         plan,
+         snapshot,
+         {turn_result, trace, transcript}
+       ) do
     tool_result = Map.get(turn_result, :tool_result) || %{}
 
     case tool_step_outcome(turn_result, tool_result) do
+      :material_gap ->
+        {:ok, wait, meta} = mechanical_await_author_decision(run, sequence, snapshot)
+
+        wait = %{
+          wait
+          | summary: turn_result.assistant_message.text,
+            reason_codes: [turn_result.trace_summary.no_tool_reason]
+        }
+
+        {:ok,
+         Map.merge(meta, %{
+           step: skipped_execution_step(run, sequence, plan, turn_result),
+           observations: [],
+           turn_result: turn_result,
+           decision_trace: trace,
+           tool_call_count: 0,
+           provider_call_count: 0,
+           loop_status: :awaiting_author,
+           loop_decision: wait
+         })}
+        |> AuthoringSession.put_transcript(transcript)
+
       :tool_failed ->
         {:ok, tool_failure_deviation(run, sequence, plan, turn_result, tool_result)}
         |> AuthoringSession.put_transcript(transcript)
 
       :deterministic_gap ->
+        BlockedDecisionTrace.persist_undelivered(trace, run, Map.get(spec, :trace_persister))
+
         {:ok, deterministic_gap_deviation(run, sequence, plan, turn_result)}
         |> AuthoringSession.put_transcript(transcript)
 
@@ -1490,8 +1507,6 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
              tool_result: tool_result,
              trace: trace,
              transcript: transcript,
-             context: execution_context,
-             spec: spec,
              snapshot: snapshot
            }
          )}
@@ -1500,6 +1515,7 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
 
   defp tool_step_outcome(turn_result, tool_result) do
     cond do
+      TurnExecutionService.material_blocked?(turn_result) -> :material_gap
       Map.get(tool_result, :status) == :failed -> :tool_failed
       deterministic_gap_turn_result?(turn_result) -> :deterministic_gap
       true -> :completed
@@ -1544,15 +1560,22 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
          tool_result: tool_result,
          trace: trace,
          transcript: transcript,
-         context: context,
-         spec: spec,
          snapshot: snapshot
        }) do
     emit_stage(
       snapshot,
       :tool_completed,
-      "正文草稿已生成，质量复核已完成。",
-      ["prose_writing_completed", "quality_review_completed"],
+      if(quality_review_status(turn_result) == "completed",
+        do: "正文草稿已生成，质量复核已完成。",
+        else: "正文草稿已生成，本次质量复核未完成。"
+      ),
+      [
+        "prose_writing_completed",
+        if(quality_review_status(turn_result) == "completed",
+          do: "quality_review_completed",
+          else: "quality_review_unavailable"
+        )
+      ],
       tool_and_quality_refs(turn_result),
       %{
         stage: :prose_quality_completed,
@@ -1564,7 +1587,6 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
     )
 
     turn_result = AgentFinalizer.attach_run_summary(turn_result, run)
-    persist_completed_turn(run, turn_result, trace, context, spec)
     step_id = current_step_ref(run, sequence)
 
     %{
@@ -1578,26 +1600,16 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
       artifact_refs: artifact_refs(turn_result),
       stage_state: AuthoringSession.transcript_state(transcript),
       turn_result: turn_result,
+      decision_trace: trace,
       tool_call_count: 1,
       provider_call_count: AuthoringSession.provider_call_count(turn_result),
       progress_signature: progress_signature(turn_result)
     }
   end
 
-  defp persist_completed_turn(run, turn_result, trace, context, spec) do
-    DialogueGateway.persist_turn_trace(
-      {:ok, turn_result, trace, [], context},
-      run.workspace_id,
-      run.session_id,
-      Map.get(spec, :trace_persister)
-    )
-  end
-
   defp deterministic_gap_turn_result?(turn_result) when is_map(turn_result) do
-    text = get_in(turn_result, [:assistant_message, :text])
-    tool_called = get_in(turn_result, [:truthfulness, :tool_called])
-
-    is_binary(text) and String.contains?(text, "没有找到") and tool_called != true
+    TurnExecutionService.missing_blocked?(turn_result) and
+      not TurnExecutionService.material_blocked?(turn_result)
   end
 
   defp deviation_result(run, sequence, signal, summary, source_ref, payload, opts) do
@@ -1691,12 +1703,8 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
 
   defp author_content_visibility(execution, _purpose), do: execution
 
-  defp quality_provider_execution(spec, snapshot) do
-    (Map.get(spec, :quality_provider_execution) ||
-       Execution.dependency(purpose: :evaluator))
-    |> Execution.with_purpose(:evaluator)
-    |> ProviderActivityProjector.with_stage_sink(snapshot, purpose: :evaluator)
-  end
+  defp quality_provider_execution(spec, snapshot),
+    do: ProseQualityService.evaluator_execution(spec, snapshot)
 
   defp planner_provider_execution(spec) do
     Map.get(spec, :planner_provider_execution) ||
@@ -1704,21 +1712,8 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
       Execution.dependency(purpose: :planner)
   end
 
-  defp context_for_run(%{context: %DialogueContext{} = context}, _run, _turn_id), do: context
-
-  defp context_for_run(spec, run, turn_id) do
-    fetcher = Map.get(spec, :context_fetcher)
-
-    LogContext.put_turn(run.workspace_id, run.work_id, turn_id, run.session_id)
-
-    ContextAssembler.assemble_for_input(
-      run.work_id,
-      run.goal.text,
-      fetcher,
-      session_id: run.session_id,
-      assembly_policy: NovelApplication.current_assembly_policy()
-    )
-  end
+  defp context_for_run(spec, run, turn_id),
+    do: ContextAssembler.current_for_run(spec, run, turn_id)
 
   defp creative_brief_text(plan, guidance) do
     ["当前 AgentStep：#{plan.plan_goal.summary}", guidance_section(guidance)]
@@ -1951,41 +1946,6 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
          _spec
        ),
        do: {:await_author, decision}
-
-  defp plan_from_decision(run, sequence, %AgentNextStepDecision{} = decision) do
-    tool_name = decision.target_tool_ref
-
-    if AgentTaskProfileRegistry.allowed_tool?(run.profile_ref, tool_name) do
-      {:ok,
-       %MicroPlan{
-         plan_id: "mp_#{run.run_id}_#{sequence}",
-         turn_id: run.parent_turn_ref,
-         frame_ref: run.origin_frame_ref,
-         plan_goal: %{summary: decision.summary},
-         risk_hint: decision.risk_hint,
-         proposed_actions: [
-           %{
-             action_id: "act_#{run.run_id}_#{sequence}_#{tool_name}",
-             action_type: :capability_invocation,
-             summary: decision.summary,
-             target_ref: tool_name,
-             write_intent: decision.write_intent,
-             risk_hint: decision.risk_hint,
-             # 写作坐标（VS-00C）：意图由 step planner AI 判定，随 action 进入
-             # TurnExecutionService 的续写前文注入、missing policy 与采纳 append 分流。
-             authoring_intent: decision.authoring_intent,
-             target_chapter: decision.target_chapter,
-             target_chapter_ref: decision.target_chapter_ref,
-             requested_chapter_raw: decision.requested_chapter_raw,
-             target_word_count: decision.target_word_count
-           }
-         ],
-         required_capabilities: [tool_name]
-       }}
-    else
-      {:error, {:tool_not_allowed_by_profile, tool_name}}
-    end
-  end
 
   defp emit_micro_plan(_snapshot, _plan), do: :ok
 

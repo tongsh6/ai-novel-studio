@@ -66,7 +66,8 @@ defmodule NovelDomain.AgentRun do
           work_id: String.t(),
           session_id: String.t(),
           parent_turn_ref: String.t(),
-          origin_frame_ref: String.t(),
+          origin_turn_ref: String.t() | nil,
+          origin_frame_ref: String.t() | nil,
           profile_ref: String.t(),
           trigger: trigger() | nil,
           goal: goal(),
@@ -88,7 +89,7 @@ defmodule NovelDomain.AgentRun do
           failure_ref: String.t() | nil
         }
 
-  @required ~w(run_id workspace_id work_id session_id parent_turn_ref origin_frame_ref profile_ref)a
+  @required ~w(run_id workspace_id work_id session_id parent_turn_ref profile_ref)a
 
   defstruct [
     :run_id,
@@ -96,6 +97,7 @@ defmodule NovelDomain.AgentRun do
     :work_id,
     :session_id,
     :parent_turn_ref,
+    :origin_turn_ref,
     :origin_frame_ref,
     :profile_ref,
     :trigger,
@@ -153,6 +155,7 @@ defmodule NovelDomain.AgentRun do
   def validate(%__MODULE__{} = run) do
     []
     |> validate_required(run)
+    |> validate_origin(run)
     |> validate_goal(run.goal)
     |> validate_mode(run.run_mode)
     |> validate_status(run.status)
@@ -262,6 +265,7 @@ defmodule NovelDomain.AgentRun do
   defp known_key("work_id"), do: :work_id
   defp known_key("session_id"), do: :session_id
   defp known_key("parent_turn_ref"), do: :parent_turn_ref
+  defp known_key("origin_turn_ref"), do: :origin_turn_ref
   defp known_key("origin_frame_ref"), do: :origin_frame_ref
   defp known_key("author_turn"), do: :author_turn
   defp known_key("profile_ref"), do: :profile_ref
@@ -368,6 +372,21 @@ defmodule NovelDomain.AgentRun do
     do: refs |> Enum.map(&to_string/1) |> Enum.reject(&(&1 == ""))
 
   defp normalize_refs(_), do: []
+
+  @doc "Current run authority, not profile capability or a cached policy projection."
+  @spec allowed_tools(map()) :: [String.t()]
+  def allowed_tools(run) when is_map(run) do
+    case value(run, :authority_scope) do
+      scope when is_map(scope) ->
+        case value(scope, :allowed_tools) do
+          tools when is_list(tools) -> Enum.filter(tools, &present?/1)
+          _ -> []
+        end
+
+      _ ->
+        []
+    end
+  end
 
   @doc "The chapter explicitly selected by the author for the initial draft submission; not a model proposal."
   def author_draft_chapter_ref(%__MODULE__{
@@ -491,6 +510,13 @@ defmodule NovelDomain.AgentRun do
   defp validate_required(errors, run) do
     Enum.reduce(@required, errors, fn key, acc ->
       if present?(Map.get(run, key)), do: acc, else: ["#{key} is required" | acc]
+    end)
+  end
+
+  defp validate_origin(errors, run) do
+    Enum.reduce([:origin_turn_ref, :origin_frame_ref], errors, fn key, acc ->
+      value = Map.get(run, key)
+      if is_nil(value) or present?(value), do: acc, else: ["#{key} is invalid" | acc]
     end)
   end
 

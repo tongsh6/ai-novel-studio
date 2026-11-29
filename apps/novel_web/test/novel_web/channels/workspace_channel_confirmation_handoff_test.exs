@@ -75,6 +75,9 @@ defmodule NovelWeb.WorkspaceChannelConfirmationHandoffTest do
     state = await_terminal(child_run_id)
     assert state.run.profile_ref == "tool_confirmation_v1"
     assert state.run.status == :completed
+    assert state.run.origin_turn_ref == source.turn_id
+    assert state.run.origin_frame_ref == nil
+    assert AgentRunLog.get_run(child_run_id).origin_turn_ref == source.turn_id
 
     decision = WorkSessionRepo.turn_result(ctx.work.id, receipt.result["turn_id"])
     assert decision["turn_id"] != source.turn_id

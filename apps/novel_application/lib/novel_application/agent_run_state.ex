@@ -10,7 +10,7 @@ defmodule NovelApplication.AgentRunState do
   alias NovelPersistence.Schemas.AgentRunRecord
 
   @fields ~w(run_mode status phase long_run_task_ref workspace_id work_id session_id
-             parent_turn_ref origin_frame_ref profile_ref trigger goal plan_ref plan_version
+             parent_turn_ref origin_turn_ref origin_frame_ref profile_ref trigger goal plan_ref plan_version
              current_step_ref completed_step_refs pending_artifact_refs interrupt_state
              budget consumed_budget)a
   @optional_maps ~w(goal interrupt_state budget consumed_budget)a

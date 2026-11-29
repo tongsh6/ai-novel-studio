@@ -13,7 +13,6 @@ defmodule NovelApplication.CP4ChapterPlanDirectionTest do
   alias NovelDomain.DialogueContext
   alias NovelDomain.DialogueFrame
   alias NovelDomain.MicroPlan
-  alias NovelDomain.OrchestratorDecision
 
   @work "work-cp4"
 
@@ -26,12 +25,14 @@ defmodule NovelApplication.CP4ChapterPlanDirectionTest do
           current_chapters: ["第01章：底层灵气账单", "第02章：旧服务器里的残诀"],
           structured_chapters: [
             %{
+              id: "11111111-1111-4111-8111-000000000001",
               title: "第01章：底层灵气账单",
               seq: 1,
               summary: "主角发现灵气账单异常。",
               has_prose: true
             },
             %{
+              id: "11111111-1111-4111-8111-000000000002",
               title: "第02章：旧服务器里的残诀",
               seq: 2,
               summary: "主角进入旧服务器。",
@@ -90,7 +91,6 @@ defmodule NovelApplication.CP4ChapterPlanDirectionTest do
       TurnExecutionService.execute(%{
         frame: frame(),
         plan: plan(opts[:action]),
-        decision: allow_decision(),
         context: opts[:context],
         author_input: %{text: "写第二章首稿"},
         provider_execution: %Execution{result_fn: complete}
@@ -144,17 +144,6 @@ defmodule NovelApplication.CP4ChapterPlanDirectionTest do
       plan_goal: %{summary: "写作"},
       risk_hint: :low,
       proposed_actions: [action]
-    }
-  end
-
-  defp allow_decision do
-    %OrchestratorDecision{
-      decision_id: "decision-cp4",
-      turn_id: "turn-cp4",
-      frame_ref: "frame-cp4",
-      decision_type: :allow_tool,
-      decision_status: :decided,
-      reason_codes: ["gates_passed", "tool:prose_writing"]
     }
   end
 end

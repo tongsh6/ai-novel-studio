@@ -220,6 +220,31 @@ defmodule NovelPersistence.B30RenumberTest do
     assert after_rows == before
   end
 
+  test "候选卷必须真实归属；旧版本及缺失旧编号不得修改当前章", ctx do
+    [c1 | _] = ctx.chapters
+    wrong_volume = Repo.insert!(%Volume{work_id: ctx.work.id, title: "卷一", seq: 1})
+    mapping = [%{chapter_ref: "chapter:#{c1.id}", new_seq: 20}]
+    expected = [%{chapter_ref: "chapter:#{c1.id}", expected_seq: c1.seq, version: 1}]
+
+    assert {:error, :cross_work_scope} =
+             AdoptionRepository.renumber_chapters(ctx.work.id, mapping, expected,
+               volume_ref: "volume:#{wrong_volume.id}"
+             )
+
+    assert {:error, :stale_base_version} =
+             AdoptionRepository.renumber_chapters(ctx.work.id, mapping, [],
+               volume_ref: "volume:#{ctx.volume.id}"
+             )
+
+    assert {:error, :stale_base_version} =
+             AdoptionRepository.renumber_chapters(
+               ctx.work.id,
+               mapping,
+               [%{hd(expected) | version: 2}], volume_ref: "volume:#{ctx.volume.id}")
+
+    assert Repo.get!(Chapter, c1.id).seq == c1.seq
+  end
+
   test "蓝图行 object_kind/title 防护：type_mismatch 拒绝且不建章/不占 seq", ctx do
     before = chapter_count(ctx.work.id)
 

@@ -280,6 +280,7 @@ defmodule NovelApplication.AgentRunPersistence do
       work_id: record.work_id,
       session_id: record.session_id,
       parent_turn_ref: record.parent_turn_ref,
+      origin_turn_ref: record.origin_turn_ref,
       origin_frame_ref: record.origin_frame_ref,
       profile_ref: record.profile_ref,
       trigger: record.trigger,
@@ -312,6 +313,7 @@ defmodule NovelApplication.AgentRunPersistence do
       work_id: run.work_id,
       session_id: run.session_id,
       parent_turn_ref: run.parent_turn_ref,
+      origin_turn_ref: run.origin_turn_ref,
       origin_frame_ref: run.origin_frame_ref,
       run_mode: atom_string(run.run_mode),
       profile_ref: run.profile_ref,
@@ -392,13 +394,24 @@ defmodule NovelApplication.AgentRunPersistence do
     author_safe =
       observations
       |> Enum.filter(&match?(%AgentObservation{}, &1))
-      |> Enum.map(&AgentObservation.author_safe_summary/1)
+      |> Enum.map(&persisted_observation/1)
 
     %{
       "count" => length(author_safe),
       "items" => json_safe(author_safe),
       "summaries" => Enum.map(author_safe, &Map.fetch!(&1, :summary))
     }
+  end
+
+  # Only compact, already committed delivery identity is retained in the existing
+  # step observation record; no creative text or second execution ledger.
+  defp persisted_observation(%AgentObservation{} = observation) do
+    summary = AgentObservation.author_safe_summary(observation)
+
+    case observation.structured_payload do
+      %{plan_delivery: delivery} -> Map.put(summary, :plan_delivery, delivery)
+      _ -> summary
+    end
   end
 
   defp terminal_completed_at(status) when status in [:completed, :cancelled, :failed],

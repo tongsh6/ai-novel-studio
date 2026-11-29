@@ -10,28 +10,29 @@ defmodule NovelApplication.TurnExecutionService do
   require NovelTelemetry.LogEmit, as: LogEmit
 
   alias NovelAgent.AuthorizedToolExecutor
-  alias NovelAgent.ProseQualityEvaluator
   alias NovelAgent.Provider.Execution
   alias NovelAgent.Provider.NativeToolExchange
   alias NovelApplication.AgentRunFlows.AuthoringSession
   alias NovelApplication.ArtifactAssembler
+  alias NovelApplication.AuthoringOperation
   alias NovelApplication.AuthoringTaskBuilder
   alias NovelApplication.AuthoringTranscript
   alias NovelApplication.AuxTaskBuilder
   alias NovelApplication.CapabilityRegistry
   alias NovelApplication.CarryRegistry
   alias NovelApplication.ChapterDisplay
+  alias NovelApplication.ChapterMissionService
   alias NovelApplication.CharacterRosterNarration
+  alias NovelApplication.ContextAssembler
   alias NovelApplication.CreativeDecisionPacketBuilder
   alias NovelApplication.Planner
   alias NovelApplication.PlotOutlineChapterRef
   alias NovelApplication.ProseExecutionBriefBuilder
+  alias NovelApplication.ProseQualityDelivery
   alias NovelApplication.ProseQualityService
   alias NovelApplication.TraceWriter
   alias NovelApplication.TurnResultBuilder
   alias NovelCommon.Contracts.AuthoringTask
-  alias NovelCommon.Contracts.QualityEvaluationRequest
-  alias NovelCommon.Contracts.QualityEvaluationResult
   alias NovelCommon.Contracts.ToolRequest
   alias NovelCommon.Contracts.ToolResult
   alias NovelCommon.RequestIR
@@ -42,9 +43,7 @@ defmodule NovelApplication.TurnExecutionService do
   alias NovelDomain.MicroPlan
   alias NovelDomain.MissingPolicyResult
   alias NovelDomain.OmissionNote
-  alias NovelDomain.OrchestratorDecision
   alias NovelDomain.ProseExecutionBrief
-  alias NovelDomain.QualityFinding
   alias NovelDomain.ReaderEffectBrief
   alias NovelDomain.WritingCoordinate
   alias NovelFoundation.Enums.ArcLedgerStatus
@@ -57,20 +56,9 @@ defmodule NovelApplication.TurnExecutionService do
   @arc_completed ArcLedgerStatus.completed()
   @arc_retired ArcLedgerStatus.retired()
 
-  # 质量策略动作 → TurnResult 质量状态标签（全部 evaluator 动作枚举；未知值保守 passed）。
-  @quality_status_labels %{
-    proceed: "passed",
-    proceed_with_warning: "warnings",
-    adoption_review: "adoption_review",
-    confirm: "adoption_review",
-    block: "blocked",
-    quality_review_unavailable: "unavailable"
-  }
-
   @type execution_input :: %{
           required(:frame) => DialogueFrame.t(),
           required(:plan) => MicroPlan.t(),
-          required(:decision) => OrchestratorDecision.t(),
           optional(:candidates) => list(),
           optional(:context) => term(),
           optional(:author_input) => map(),
@@ -97,57 +85,213 @@ defmodule NovelApplication.TurnExecutionService do
 
   @spec execute(execution_input()) ::
           {map(), NovelDomain.DecisionTrace.t(), AuthoringTranscript.t() | nil}
-  def execute(%{frame: frame, plan: plan, decision: decision} = input) do
+  def execute(%{frame: frame, plan: plan} = input) do
+    gate_context =
+      case input[:agent_run] do
+        nil -> %{}
+        run -> NovelApplication.ExecutionOrchestrator.gate_context_for_run(run)
+      end
+
+    case execute(frame, plan, fn -> input end, gate_context: gate_context) do
+      {:result, _context, result} ->
+        result
+
+      {:blocked, decision, behavior} ->
+        {trace, summary} =
+          TraceWriter.record_with_decision(
+            frame,
+            plan,
+            decision,
+            %{turn_id: frame.turn_id},
+            input[:context]
+          )
+
+        {TurnResultBuilder.build(frame, summary, [], decision, nil, nil, behavior), trace,
+         canonical_transcript(input)}
+    end
+  end
+
+  @doc "Prepare and execute through one Orchestrator decision; no pre-approved input can bypass it."
+  def execute(%DialogueFrame{} = frame, %MicroPlan{} = plan, build_input, opts)
+      when is_function(build_input, 0) do
+    prepare = fn ->
+      build_input.()
+      |> Map.merge(%{frame: frame, plan: plan})
+      |> prepare_execution()
+    end
+
+    gate_context =
+      opts
+      |> Keyword.get(:gate_context, %{})
+      |> Map.put(:prepare_execution, prepare)
+
+    {decision, behavior, facts} =
+      NovelApplication.ExecutionOrchestrator.decide_with_context(
+        frame,
+        plan,
+        Keyword.put(opts, :gate_context, gate_context)
+      )
+
+    notify(opts, :on_decision, decision)
+
+    case {decision.decision_type, decision.first_blocking_gate, facts[:prepared_execution]} do
+      {:allow_tool, _, %{input: input} = prepared} ->
+        notify(opts, :on_admitted, decision)
+        {:result, input[:context], execute_prepared(prepared, decision)}
+
+      {_, "missing_policy", %{input: input, coordinate: coordinate, missing: missing}} ->
+        {:result, input[:context],
+         blocked_result(frame, plan, decision, input, coordinate, missing)}
+
+      _ ->
+        {:blocked, decision, behavior}
+    end
+  end
+
+  defp notify(opts, key, decision) do
+    if callback = Keyword.get(opts, key), do: callback.(decision)
+  end
+
+  defp prepare_execution(%{frame: frame, plan: plan} = input) do
     input = bind_author_input(input, frame)
     action = hd(plan.proposed_actions)
 
-    # AI 只识别意图与候选目标章；目标章由应用层用作品现有章节列表确定性解析（LLM 对结构化
-    # target_chapter 不可靠），并把解析结果同时用于"读前文"和"采纳归章"，二者保持一致。
-    # B25（I-CH-1）：模型给出的 chapter_ref 优先（同名章唯一可区分）；无 ref 才按 title 唯一映射。
+    # 只按已确定的结构化目标从当前作品索引绑定真实身份。
     index_reader =
       input[:chapter_index_reader] || NovelApplication.persistence_chapter_index_reader()
 
     identity =
-      resolve_target_chapter_identity(
-        action,
-        input[:context],
-        input[:chapter_prose_reader],
-        index_reader,
-        frame.workspace_id,
-        author_input_text(frame, input[:author_input])
-      )
-
-    resolved_chapter = identity.title
-    resolved_chapter_ref = identity.ref
-
-    # CP0：固化写作坐标并评估缺失策略。hard missing（作者点名但 planner 匹配不到的章）→ 不调 provider。
-    # B11A CP4：坐标同批带当前卷 ref（卷蓝图消费面 6 的坐标侧）。
-    coordinate = build_coordinate(frame, action, input, resolved_chapter)
-
-    # B28 CP0/Q01：同名章 + planner 未给 ref 时标题回退不安全 → 阻断并澄清，不生成标题回退候选。
-    missing =
-      if ambiguous_chapter_identity?(identity, index_reader, frame.workspace_id) do
-        MissingPolicyResult.ambiguous_chapter(identity.title)
+      if prose_writing_action?(action) do
+        resolve_target_chapter_identity(action, input[:context], index_reader, frame.workspace_id)
       else
-        MissingPolicyResult.evaluate(coordinate)
+        %{title: "", ref: nil, status: :unbound}
+      end
+
+    coordinate = build_coordinate(frame, action, input, identity)
+
+    missing =
+      case identity.status do
+        status when status in [:bound, :unbound] ->
+          MissingPolicyResult.evaluate(coordinate)
+
+        reason ->
+          MissingPolicyResult.target_chapter_missing(
+            reason,
+            action[:target_chapter_ref] || action[:requested_chapter_raw] ||
+              action[:target_chapter]
+          )
+      end
+
+    {input, missing} =
+      if MissingPolicyResult.block?(missing) do
+        {input, missing}
+      else
+        sources =
+          ContextAssembler.creative_list_sources(
+            frame.workspace_id,
+            capability_name(action),
+            input
+          )
+
+        input
+        |> Map.put(:creative_list_sources, sources)
+        |> qualify_mission(action, identity, missing)
+        |> qualify_prior_prose(frame, action, identity)
       end
 
     emit_coordinate(frame, coordinate, missing)
 
-    if MissingPolicyResult.block?(missing) do
-      blocked_result(frame, input, coordinate, missing)
-    else
-      do_execute(
-        frame,
-        plan,
-        decision,
-        input,
-        action,
-        resolved_chapter,
-        resolved_chapter_ref,
-        coordinate
-      )
+    %{input: input, action: action, identity: identity, coordinate: coordinate, missing: missing}
+  end
+
+  defp execute_prepared(
+         %{input: input, action: action, identity: identity, coordinate: coordinate},
+         decision
+       ) do
+    do_execute(
+      input.frame,
+      input.plan,
+      decision,
+      input,
+      action,
+      identity.title,
+      identity.ref,
+      coordinate
+    )
+  end
+
+  defp qualify_mission(input, action, identity, missing) do
+    {key, kind} =
+      cond do
+        prose_writing_action?(action) -> {:chapter_mission, :prose}
+        plot_outline_action?(action) -> {:planning_mission, :planning}
+        true -> {nil, nil}
+      end
+
+    case Map.get(input, key) do
+      nil ->
+        {input, missing}
+
+      mission ->
+        read = input[:mission_inputs_reader]
+
+        reader =
+          if is_function(read, 2), do: fn -> read.(identity, input[:creative_list_sources]) end
+
+        case ChapterMissionService.current_for_execution(
+               mission,
+               reader,
+               input[:request_ir],
+               kind
+             ) do
+          {:ok, current} ->
+            {Map.put(input, key, ChapterMission.to_map(current)), missing}
+
+          {:error, reason} ->
+            {input, MissingPolicyResult.mission_missing(reason, ChapterMission.ref(mission))}
+        end
     end
+  end
+
+  defp qualify_prior_prose({input, missing}, frame, action, identity) do
+    if MissingPolicyResult.block?(missing) or not prose_writing_action?(action) do
+      {input, missing}
+    else
+      read = continuation_prior_prose(frame, action, identity.ref, input[:chapter_prose_reader])
+
+      required? =
+        Map.get(identity, :has_prose) == true or
+          action[:authoring_intent] in [:continuation, :rewrite, "continuation", "rewrite"]
+
+      reason =
+        case read do
+          :unavailable -> :unavailable
+          :not_read when required? -> :not_read
+          {:ok, %{text: ""}} -> if Map.get(identity, :has_prose) == true, do: :stale
+          _ -> nil
+        end
+
+      {Map.put(input, :prior_prose_read, read),
+       if(reason,
+         do: MissingPolicyResult.prior_prose_missing(reason, identity.ref),
+         else: missing
+       )}
+    end
+  end
+
+  @doc "Whether actual execution stopped at the missing material gate."
+  def missing_blocked?(turn_result),
+    do: get_in(turn_result, [:trace_summary, :first_blocking_gate]) == "missing_policy"
+
+  @doc "Structured material gaps use the existing author-wait outcome; no text classification."
+  def material_blocked?(turn_result) do
+    get_in(turn_result, [:trace_summary, :no_tool_reason]) in [
+      "mission_basis_stale",
+      "mission_basis_unavailable",
+      "prior_prose_unavailable",
+      "prior_prose_not_read",
+      "prior_prose_stale"
+    ]
   end
 
   defp bind_author_input(input, frame) do
@@ -156,7 +300,12 @@ defmodule NovelApplication.TurnExecutionService do
 
     origin = Map.get(input[:agent_run] || %{}, :author_turn)
 
-    case AuthoringSession.record_author_input(input[:request_ir], author_input, origin) do
+    result =
+      with {:ok, ir} <-
+             AuthoringSession.record_author_input(input[:request_ir], author_input, origin),
+           do: AuthoringOperation.qualify_observations(ir)
+
+    case result do
       {:ok, ir} ->
         input
         |> Map.put(:request_ir, ir)
@@ -194,14 +343,14 @@ defmodule NovelApplication.TurnExecutionService do
        ) do
     summary_reader = input[:chapter_summary_reader]
 
-    # 读前文优先按 ref（改名/同名都稳定）；无 ref 才回退 title（唯一命中语义由读端口保证）。
+    # 前文与候选同一真实 ref；无绑定不按标题读别章。
+    prior_prose_read = Map.get(input, :prior_prose_read, :not_read)
+
     prior_prose_full =
-      continuation_prior_prose(
-        frame,
-        action,
-        resolved_chapter_ref || resolved_chapter,
-        input[:chapter_prose_reader]
-      )
+      case prior_prose_read do
+        {:ok, material} -> material.text
+        _ -> ""
+      end
 
     # 正文裁剪仅声明实际省略范围；章摘要另作派生参考，不混入已采纳正文。
     {prior_prose, omission_notes} =
@@ -214,9 +363,10 @@ defmodule NovelApplication.TurnExecutionService do
 
     current_summary =
       if omission_notes != [],
-        do: read_chapter_summary(summary_reader, frame.workspace_id, resolved_chapter_ref)
+        do: read_chapter_summary(summary_reader, frame.workspace_id, resolved_chapter_ref),
+        else: :not_read
 
-    prior_summaries =
+    {prior_summaries, summary_coverage} =
       prior_chapter_summaries_section(
         frame,
         action,
@@ -228,16 +378,25 @@ defmodule NovelApplication.TurnExecutionService do
 
     # I-c（AU09 角色主档案）：从 Character 主档案注入"现有角色"，让 AI 写作保持一致、
     # 设计新角色时看得见现有阵容（停角色 memory 后不回退角色感知）。
+    sources = input[:creative_list_sources]
+    roster = Map.get(sources, :character_roster, :not_read)
+    ledger = Map.get(sources, :progress_state, :not_read)
+    material_coverage = ContextAssembler.list_source_coverage(sources)
+
     character_roster =
-      existing_characters_section(frame, action, input[:character_reader])
+      existing_characters_section(frame, action, ContextAssembler.list_source_rows(roster))
 
     characters =
-      read_character_roster(frame, action, input[:character_reader])
+      read_character_roster(frame, action, ContextAssembler.list_source_rows(roster))
 
     # VS-00F CP1（ADR-0026）：progress_state_packet 账面投影（VS-00C §3.0 既有槽）。
     # 仅 prose_writing 注入弧光账相关条目；无账面数据时诚实缺席（06 §5.0，不伪造）。
-    progress_state =
-      progress_state_section(frame, action, input[:ledger_reader])
+    {progress_state, progress_coverage} = progress_state_section(frame, action, ledger)
+
+    material_coverage =
+      if Map.has_key?(material_coverage, "progress_state") and is_map(progress_coverage),
+        do: Map.put(material_coverage, "progress_state", progress_coverage),
+        else: material_coverage
 
     # CA02（VS-00C §3.1 L3b/L4 最小形态）：确认记忆机械分组注入写作——事实段
     # （伏笔/规则/状态/关系）+ 风格段（STYLE_RULE/AUTHOR_PREFERENCE）。与关键词
@@ -246,7 +405,8 @@ defmodule NovelApplication.TurnExecutionService do
       facts: creative_facts,
       style: style_guide,
       facts_truncated?: facts_truncated?,
-      style_truncated?: style_truncated?
+      style_truncated?: style_truncated?,
+      coverage: memory_coverage
     } =
       creative_memory_sections(
         frame,
@@ -255,6 +415,21 @@ defmodule NovelApplication.TurnExecutionService do
         input[:context],
         input[:memory_reader]
       )
+
+    material_coverage =
+      material_coverage
+      |> Map.merge(memory_coverage)
+      |> Map.merge(summary_coverage)
+      |> then(fn coverage ->
+        if prose_writing_action?(action),
+          do:
+            Map.put(
+              coverage,
+              "prior_prose",
+              prior_prose_coverage(prior_prose_read, DialogueContext.policy(input[:context]))
+            ),
+          else: coverage
+      end)
 
     # VS-00G CP1：承重事实完备性判定（机械准备，0 调用，ADR-0025）。按能力 manifest
     # 对现状快照逐项查缺，required 缺席且有守则→注入缺席守则（防主角真空被模型想象填补，
@@ -265,7 +440,7 @@ defmodule NovelApplication.TurnExecutionService do
       absence_directives_section(
         frame,
         action,
-        input[:character_reader],
+        roster,
         input[:assumption_reader]
       )
 
@@ -281,7 +456,7 @@ defmodule NovelApplication.TurnExecutionService do
     # B11A CP4（VS-00J §4 消费面 2）：当前卷蓝图设计态段（prose/plot 共用，carry 登记门控）。
     # 无卷/无蓝图 → ""（I-VOL-4 字节等价）；紧随全书骨架之后注入，决策点邻近。
     current_volume_blueprint =
-      current_volume_blueprint_section(action, input[:context], resolved_chapter)
+      current_volume_blueprint_section(action, input[:context], resolved_chapter_ref)
 
     maybe_emit_target_word_count(frame, action)
 
@@ -295,7 +470,7 @@ defmodule NovelApplication.TurnExecutionService do
         frame,
         action,
         input[:context],
-        resolved_chapter,
+        resolved_chapter_ref,
         input[:chapter_mission]
       )
 
@@ -303,7 +478,7 @@ defmodule NovelApplication.TurnExecutionService do
 
     # 目标章结构由应用材料装配；作者原文与对话历史只由 RequestIR 消息承载。
     target_structure =
-      target_structure_section(frame, action, input[:context], resolved_chapter)
+      target_structure_section(frame, action, input[:context], resolved_chapter_ref)
 
     planning_mission_text = render_planning_mission(action, input[:planning_mission])
     execution_brief_text = render_execution_brief(brief_result)
@@ -311,23 +486,28 @@ defmodule NovelApplication.TurnExecutionService do
 
     # CA03（VS-00C §3.5）：携带三分日志——carried / gated（登记表挡的）/ empty（源空，
     # 诚实缺席）。排查「谁带了什么」从翻代码变成看这一条。
-    emit_carry(frame, capability_name(action), [
-      {:target_structure, target_structure},
-      {:character_roster, character_roster},
-      {:roster_payload, characters},
-      {:prior_summaries, prior_summaries},
-      {:prior_prose, prior_prose},
-      {:creative_facts, creative_facts},
-      {:style_guide, style_guide},
-      {:work_skeleton, work_skeleton},
-      {:planning_scope, volume_scope_section},
-      {:current_volume_blueprint, current_volume_blueprint},
-      {:absence_directives, absence_directives},
-      {:progress_state, progress_state},
-      {:execution_brief, execution_brief_text},
-      {:decision_packet, decision_packet_data},
-      {:planning_mission, planning_mission_text}
-    ])
+    emit_carry(
+      frame,
+      capability_name(action),
+      [
+        {:target_structure, target_structure},
+        {:character_roster, character_roster},
+        {:roster_payload, characters},
+        {:prior_summaries, prior_summaries},
+        {:prior_prose, prior_prose},
+        {:creative_facts, creative_facts},
+        {:style_guide, style_guide},
+        {:work_skeleton, work_skeleton},
+        {:planning_scope, volume_scope_section},
+        {:current_volume_blueprint, current_volume_blueprint},
+        {:absence_directives, absence_directives},
+        {:progress_state, progress_state},
+        {:execution_brief, execution_brief_text},
+        {:decision_packet, decision_packet_data},
+        {:planning_mission, planning_mission_text}
+      ],
+      material_coverage
+    )
 
     sections = %{
       resolved_chapter: resolved_chapter,
@@ -345,7 +525,8 @@ defmodule NovelApplication.TurnExecutionService do
       work_skeleton: work_skeleton,
       volume_scope: volume_scope_section,
       current_volume_blueprint: current_volume_blueprint,
-      planning_mission: planning_mission_text
+      planning_mission: planning_mission_text,
+      material_coverage: material_coverage
     }
 
     # B27 CP3d：所有 creative tool 先组装任务语义（共享规则/对象范围/材料/出站契约），
@@ -387,7 +568,6 @@ defmodule NovelApplication.TurnExecutionService do
       )
 
     provider_execution = provider_execution(input)
-    quality_provider_execution = quality_provider_execution(input)
 
     {tool_result, writer_session, execution_counts} =
       dispatch_authoring_task(authoring_task_result, req, provider_execution, input)
@@ -404,22 +584,20 @@ defmodule NovelApplication.TurnExecutionService do
       )
 
     artifact_set = List.first(artifact_sets)
+
+    quality_provider_execution =
+      if ProseQualityService.semantic_review_required?(artifact_set),
+        do: quality_provider_execution(input)
+
     writer_session = append_writer_result(writer_session, tool_result, artifact_set)
 
-    # VS-00E CP2：正文生成后运行独立质量评估（与 writer 逻辑分离），产出 QualityFinding +
-    # 策略。只读，不改 artifact / 作品事实；evaluator 失败诚实降级为 quality_review_unavailable。
-    quality =
-      frame
-      |> run_prose_quality(
-        action,
-        tool_result,
-        quality_provider_execution,
-        brief_result,
-        facts_context_text(creative_facts, style_guide),
-        quality_pacing_context(brief_result),
-        writer_session[:request_ir]
-      )
-      |> append_quality_validation()
+    {quality, delivered_session} =
+      ProseQualityDelivery.review(artifact_set, writer_session, quality_provider_execution, %{
+        execution_brief: render_execution_brief(brief_result),
+        facts_context: facts_context_text(creative_facts, style_guide),
+        scene_units: quality_scene_units(brief_result),
+        pacing_context: quality_pacing_context(brief_result)
+      })
 
     evidence_usage =
       evidence_usage(
@@ -433,8 +611,7 @@ defmodule NovelApplication.TurnExecutionService do
       Map.put(
         execution_counts,
         :provider_calls,
-        session_provider_calls(writer_session) +
-          session_provider_calls(is_map(quality) && Map.get(quality, :provider_session))
+        ProseQualityDelivery.provider_calls(delivered_session)
       )
 
     {trace, trace_summary} =
@@ -457,11 +634,7 @@ defmodule NovelApplication.TurnExecutionService do
           planning_mission_payload: mission_payload(input[:planning_mission]),
           decision_packet_ref: decision_packet_ref(brief_result),
           writer_provider_call_ref: writer_provider_call_ref(tool_result),
-          evaluator_provider_call_ref: evaluator_provider_call_ref(quality),
-          provider_call_budget:
-            provider_call_budget(provider_execution, quality_provider_execution),
-          quality_policy_action: quality_policy_action(quality),
-          quality_review_status: quality_review_status(quality),
+          provider_call_budget: provider_call_budget(provider_execution, quality),
           memory_window:
             memory_window_meta(
               action,
@@ -470,7 +643,8 @@ defmodule NovelApplication.TurnExecutionService do
               resolved_chapter
             ),
           evidence_usage: evidence_usage
-        },
+        }
+        |> Map.merge(ProseQualityDelivery.trace_meta(quality)),
         input[:context]
       )
 
@@ -494,30 +668,30 @@ defmodule NovelApplication.TurnExecutionService do
       )
       |> Map.put(:assistant_message, %{text: assistant_message})
       |> Map.update!(:truthfulness, &Map.put(&1, :tool_called, execution_counts.tool_calls > 0))
-      |> maybe_put_quality_review(quality)
+      |> ProseQualityDelivery.attach(quality)
       # B13b §4.1 #11（WORKBENCH-CURRENT-VOLUME）：把本轮写作坐标（volume_ref/
       # authoring_mode/matched_chapter）aditively 装进 TurnResult，供真实工作台
       # 头部显示当前卷（get_toc 回退在 Channel/application 侧完成；JSONL 同一坐标）。
       |> Map.put(:writing_coordinate, coordinate_payload(coordinate))
 
-    transcript = canonical_transcript(quality[:provider_session] || writer_session)
+    transcript = canonical_transcript(delivered_session)
     {turn_result, trace, transcript}
   end
 
   # ── CP0: WritingCoordinate + MissingPolicyResult ──
 
-  # requested_chapter = 作者点名原文（planner requested_chapter_raw）；
-  # matched_chapter = planner 精确匹配到列表的章（planner target_chapter，回退前）。
-  # 二者据此判定"点名了找不到的章"，不受 resolve_target_chapter 的回退掩盖。
-  defp build_coordinate(frame, action, input, resolved_chapter) do
+  # The coordinate describes the resolved current target, not a proposed title.
+  defp build_coordinate(frame, action, input, identity) do
     WritingCoordinate.derive(%{
       capability: action[:target_ref] || action[:capability_name],
       authoring_intent: action[:authoring_intent],
-      requested_chapter: action[:requested_chapter_raw],
-      matched_chapter: action[:target_chapter],
+      requested_chapter: action[:requested_chapter_raw] || action[:target_chapter],
+      matched_chapter: identity.title,
       work_ref: frame.workspace_id,
-      # B11A CP4：当前卷 id（与「当前卷蓝图」段同源解析；无卷信息 → nil）。
-      volume_ref: current_volume_ref(input[:context], resolved_chapter),
+      volume_ref:
+        if(identity.status in [:bound, :unbound],
+          do: current_volume_ref(input[:context], identity.ref)
+        ),
       source_turn_ref: input[:source_turn_ref]
     })
   end
@@ -582,29 +756,11 @@ defmodule NovelApplication.TurnExecutionService do
     )
   end
 
-  defp append_quality_validation(%{provider_session: session} = quality) when is_map(session) do
-    completed? = quality.review_status == :completed
-
-    session =
-      AuthoringSession.validate_provider_result(
-        session,
-        if(completed?, do: "passed", else: "failed"),
-        if(completed?, do: "quality_findings_validated", else: "quality_review_unavailable"),
-        %{
-          finding_count: length(quality.findings),
-          review_status: quality_review_status(quality),
-          policy_action: quality_policy_action(quality)
-        }
-      )
-
-    %{quality | provider_session: session}
-  end
-
-  defp append_quality_validation(quality), do: quality
-
-  # hard missing 短路：不调用 provider，产出可解释 conversational TurnResult；trace 记 reply-only。
+  # 缺失门裁决与无工具结果共用同一 DecisionTrace。
   defp blocked_result(
          frame,
+         plan,
+         decision,
          input,
          %WritingCoordinate{} = coordinate,
          %MissingPolicyResult{} = missing
@@ -615,10 +771,17 @@ defmodule NovelApplication.TurnExecutionService do
       missing: inspect(missing.missing)
     })
 
-    {trace, trace_summary} = TraceWriter.record(frame, %{turn_id: frame.turn_id}, input[:context])
+    {trace, trace_summary} =
+      TraceWriter.record_with_decision(
+        frame,
+        plan,
+        decision,
+        %{turn_id: frame.turn_id},
+        input[:context]
+      )
 
     turn_result =
-      TurnResultBuilder.build(frame, trace_summary, input[:candidates] || [], nil, nil, nil)
+      TurnResultBuilder.build(frame, trace_summary, input[:candidates] || [], decision, nil, nil)
       |> Map.put(:assistant_message, %{text: blocked_message(coordinate, missing)})
       |> Map.put(:writing_coordinate, coordinate_payload(coordinate))
 
@@ -629,20 +792,31 @@ defmodule NovelApplication.TurnExecutionService do
          %WritingCoordinate{requested_chapter: chapter},
          %MissingPolicyResult{} = missing
        ) do
-    if ambiguous_missing?(missing) do
-      # WritingCoordinate.requested_chapter 恒为 String.t()（未点名时为 ""）；
-      # `chapter || "…"` 的 nil 分支不可达（B60）。
-      "作品中有多个标题为《#{chapter}》的章节，无法安全判断要续写或修订哪一章——" <>
-        "请用章节卡片或章序号确认目标章后再试。"
-    else
-      missing_chapter_message(chapter)
-    end
-  end
+    case List.first(missing.missing) do
+      nil ->
+        "当前无法确认本次执行所需材料的资格，没有生成候选。请核实材料后继续。"
 
-  defp ambiguous_missing?(%MissingPolicyResult{missing: missing}) do
-    Enum.any?(List.wrap(missing), fn item ->
-      Map.get(item, :what) == :target_chapter and Map.get(item, :reason) == :ambiguous
-    end)
+      %{what: :mission_basis, reason: :stale} ->
+        "此前推导的使命依据已经变化。本次没有生成候选，请重新确认或推导使命后继续。"
+
+      %{what: :mission_basis, reason: :unavailable} ->
+        "当前无法核实此前使命的依据。本次没有生成候选，请重新读取材料或确认使命后继续。"
+
+      %{what: :prior_prose} ->
+        "当前无法核实目标章的已采纳正文基线。本次没有生成候选，请重新读取本章正文后继续。"
+
+      %{reason: :ambiguous} ->
+        "作品中有多个标题为《#{chapter}》的章节，无法安全判断目标章，请确认具体章节。"
+
+      %{reason: :unavailable} ->
+        "当前章节目录暂不可用，无法核实目标。没有生成正文候选，请重新读取目录后继续。"
+
+      %{reason: :invalid_ref} ->
+        "目标章节引用无效，无法核实目标。没有生成正文候选，请确认实际章节。"
+
+      _ ->
+        missing_chapter_message(chapter)
+    end
   end
 
   defp missing_chapter_message(chapter) when is_binary(chapter) and chapter != "" do
@@ -725,6 +899,7 @@ defmodule NovelApplication.TurnExecutionService do
       "source_input_ref" => input[:source_input_ref]
     }
     |> maybe_put_characters(action, sections.characters)
+    |> Map.put("material_coverage", sections.material_coverage)
     |> maybe_put_execution_brief(sections)
     |> maybe_put_decision_packet(sections)
     |> maybe_put_progress_state(sections)
@@ -827,6 +1002,7 @@ defmodule NovelApplication.TurnExecutionService do
         end
 
       AuthoringTaskBuilder.for_creative_tool(tool, %{
+        artifact_type: action[:artifact_type],
         action: action,
         turn_id: frame.turn_id,
         workspace_id: frame.workspace_id,
@@ -917,175 +1093,98 @@ defmodule NovelApplication.TurnExecutionService do
     end
   end
 
-  # 解析本次正文归属的章（确定性，不依赖 LLM 结构化输出可靠性）：
-  # - target_chapter 精确命中作品现有章（计划章或已写章）→ 归到该章
-  #   （写第X章首稿 / 续写 / 重写都走这里，章身份由作品结构定，不由模型自创标题定）。
-  # - planner 漏给 target_chapter，但真实作者输入点名了现有章标题/章号 → 归到该章
-  #   （外部 UI 的"生成正文草稿"会把可见章名写进作者输入，应用层不能只依赖 LLM 补字段）。
-  # - 续写/重写但漏给或没命中目标章 → 回退到"最近一个已写正文的章"（"接着往下写"默认续最新已写章）。
-  #   注意：current_chapters 现含计划待写章，不能简单取 List.last（会落到末尾的计划空章）。
-  # - 其它（写全新章、不针对具体章）→ ""（不归章，由创作内容自身标题命名）。
-  # AI 只识别意图与候选目标章；安全解析在应用层用 DialogueContext.current_chapters 完成。
-  # WR01：写前推理步与正文步共用同一目标章解析（使命与正文对同一章）。
-  @doc false
-  def resolve_target_chapter(action, context, reader, work_id, author_text) do
-    chapters = accepted_chapter_titles(context)
-    target = normalize_target_chapter(action[:target_chapter])
-    intent = action[:authoring_intent]
-    mentioned = mentioned_chapter_title(author_text, chapters, context)
+  @doc """
+  Resolve the model's structured chapter target against the current work's actual index.
+  The author text is not an addressing input. An explicit ref never falls back to title.
+  A selected title without a ref can bind only a unique exact structured entry.
+  """
+  def resolve_target_chapter_identity(action, context, index_reader, work_id) do
+    ref = action[:target_chapter_ref]
+    title = normalize_target_chapter(action[:target_chapter])
+    requested = normalize_target_chapter(action[:requested_chapter_raw])
 
     cond do
-      target != "" and target in chapters ->
-        target
-
-      mentioned != "" ->
-        mentioned
-
-      intent in [:continuation, :rewrite] ->
-        latest_written_chapter(chapters, reader, work_id, context) || target
-
-      true ->
-        ""
-    end
-  end
-
-  @doc """
-  B25（I-CH-1）：解析本轮归章的 `%{title, ref}` 身份。
-
-  - `action.target_chapter_ref` 合法 → 以 ref 为准；索引里能查到该 ref 时用索引 title
-    （章节改名后模型复制的旧标题不影响归章），查不到也保留 ref 交给持久层做
-    work scope 校验与诚实失败（不回退 title 静默写错章）。
-  - 无 ref → 已解析 title 经章节索引唯一命中映射 ref；同名多章 → nil（不猜）。
-
-  `@doc false` 公开供复用/单测（同 resolve_target_chapter 先例），不属于稳定对外契约。
-  """
-  @spec resolve_target_chapter_identity(
-          map(),
-          term(),
-          function() | nil,
-          function() | nil,
-          String.t(),
-          String.t()
-        ) ::
-          %{title: String.t(), ref: String.t() | nil}
-  def resolve_target_chapter_identity(action, context, reader, index_reader, work_id, author_text) do
-    title = resolve_target_chapter(action, context, reader, work_id, author_text)
-
-    case action_chapter_ref(index_reader, work_id, action[:target_chapter_ref]) do
-      {:ok, ref, entry_title} ->
-        %{title: entry_title || title, ref: ref}
-
-      :none ->
-        %{title: title, ref: resolve_chapter_ref(index_reader, work_id, title)}
-    end
-  end
-
-  defp action_chapter_ref(index_reader, work_id, ref) when is_binary(ref) do
-    case normalize_chapter_ref(ref) do
-      nil ->
-        :none
-
-      valid_ref ->
-        entry =
-          index_reader
-          |> read_chapter_entries(work_id)
-          |> Enum.find(fn entry -> "chapter:#{map_value(entry, :id)}" == valid_ref end)
-
-        {:ok, valid_ref, entry && map_value(entry, :title)}
-    end
-  end
-
-  defp action_chapter_ref(_index_reader, _work_id, _ref), do: :none
-
-  defp normalize_chapter_ref(value) when is_binary(value) do
-    case String.trim(value) do
-      "chapter:" <> uuid = ref ->
-        case Ecto.UUID.cast(uuid) do
-          {:ok, _} -> ref
-          :error -> nil
+      is_nil(ref) and title == "" ->
+        if requested != "" or
+             action[:authoring_intent] in [:continuation, :rewrite, "continuation", "rewrite"] do
+          %{title: "", ref: nil, status: :not_found}
+        else
+          %{title: "", ref: nil, status: :unbound}
         end
 
-      _ ->
-        nil
+      not is_nil(ref) and not valid_chapter_ref?(ref) ->
+        %{title: "", ref: nil, status: :invalid_ref}
+
+      true ->
+        case chapter_entries(index_reader, context, work_id) do
+          {:ok, entries} ->
+            matches =
+              Enum.filter(entries, fn entry ->
+                owned? = map_value(entry, :work_id) in [nil, work_id]
+
+                selected? =
+                  if is_nil(ref),
+                    do: map_value(entry, :title) == title,
+                    else: chapter_ref_from_id(map_value(entry, :id)) == ref
+
+                owned? and selected?
+              end)
+
+            case matches do
+              [entry] ->
+                case chapter_ref_from_id(map_value(entry, :id)) do
+                  nil ->
+                    %{title: "", ref: nil, status: :not_found}
+
+                  bound_ref ->
+                    %{
+                      title: normalize_target_chapter(map_value(entry, :title)),
+                      ref: bound_ref,
+                      status: :bound,
+                      has_prose: map_value(entry, :has_prose)
+                    }
+                end
+
+              [] ->
+                %{title: "", ref: nil, status: :not_found}
+
+              _ ->
+                %{title: "", ref: nil, status: :ambiguous}
+            end
+
+          {:error, reason} ->
+            %{title: "", ref: nil, status: reason}
+        end
     end
   end
 
-  # 按计划顺序从后往前找第一个已有已采纳正文的章（无 reader 或都没正文 → nil）。
-  # B30 CP3-P：结构化章条目优先用 has_prose 判定，读取仍用展示/storage title。
-  defp latest_written_chapter(chapters, reader, work_id, context) do
-    structured = structured_chapters(context)
+  defp valid_chapter_ref?("chapter:" <> uuid), do: match?({:ok, _}, Ecto.UUID.cast(uuid))
+  defp valid_chapter_ref?(_ref), do: false
 
-    structured
-    |> Enum.reverse()
-    |> Enum.find(fn chapter ->
-      Map.get(chapter, :has_prose, false) or
-        ((reader && is_function(reader, 2)) and is_binary(work_id) and
-           safe_read_prose(reader, work_id, Map.get(chapter, :title, "")) != "")
-    end)
-    |> case do
-      %{title: title} when is_binary(title) -> title
-      _ -> latest_written_chapter(chapters, reader, work_id)
+  # The repository port is the current owner when configured. A failed read must
+  # not restore eligibility from a previous context snapshot.
+  defp chapter_entries(reader, _context, work_id) when is_function(reader, 1) do
+    case reader.(work_id) do
+      entries when is_list(entries) -> {:ok, entries}
+      _ -> {:error, :unavailable}
     end
+  rescue
+    _ -> {:error, :unavailable}
   end
 
-  defp latest_written_chapter(chapters, reader, work_id)
-       when is_function(reader, 2) and is_binary(work_id) do
-    chapters
-    |> Enum.reverse()
-    |> Enum.find(fn title -> safe_read_prose(reader, work_id, title) != "" end)
-  end
+  # Explicitly supplied, scoped structured snapshots support non-persistent execution.
+  # A title-only list is not an object directory.
+  defp chapter_entries(
+         nil,
+         %DialogueContext{work_id: work_id, structured_chapters: entries},
+         work_id
+       )
+       when is_list(entries), do: {:ok, entries}
 
-  defp latest_written_chapter(_chapters, _reader, _work_id), do: nil
-
-  defp structured_chapters(%NovelDomain.DialogueContext{structured_chapters: chapters})
-       when is_list(chapters),
-       do: chapters
-
-  defp structured_chapters(_context), do: []
+  defp chapter_entries(_reader, _context, _work_id), do: {:error, :unavailable}
 
   defp normalize_target_chapter(target) when is_binary(target), do: String.trim(target)
   defp normalize_target_chapter(_target), do: ""
-
-  # B25：标题 → chapter_ref 的确定性解析（只按唯一命中；0/多命中 → nil，不猜）。
-  # reader 形态与 B24 章节索引读端口一致：work_id -> [%{id, seq, title, ...}]。
-  defp resolve_chapter_ref(reader, work_id, title)
-       when is_function(reader, 1) and is_binary(work_id) and is_binary(title) and title != "" do
-    reader
-    |> read_chapter_entries(work_id)
-    |> Enum.filter(fn entry -> map_value(entry, :title) == title end)
-    |> case do
-      [entry] -> chapter_ref_from_entry(entry)
-      _ -> nil
-    end
-  end
-
-  defp resolve_chapter_ref(_reader, _work_id, _title), do: nil
-
-  defp ambiguous_chapter_identity?(%{ref: nil, title: title}, reader, work_id)
-       when is_binary(title) and title != "" do
-    reader
-    |> read_chapter_entries(work_id)
-    |> Enum.count(fn entry -> map_value(entry, :title) == title end)
-    |> Kernel.>(1)
-  end
-
-  defp ambiguous_chapter_identity?(_identity, _reader, _work_id), do: false
-
-  # 章节索引读端口失败按「无索引」诚实降级（ref 缺席 → 调用方走 title 唯一语义）。
-  defp read_chapter_entries(reader, work_id) when is_function(reader, 1) do
-    reader.(work_id)
-  rescue
-    _ -> []
-  end
-
-  defp read_chapter_entries(_reader, _work_id), do: []
-
-  defp chapter_ref_from_entry(entry) do
-    case map_value(entry, :id) do
-      id when is_binary(id) and id != "" -> "chapter:#{id}"
-      _ -> nil
-    end
-  end
 
   defp chapter_ref_from_id(id) when is_binary(id) and id != "", do: "chapter:#{id}"
   defp chapter_ref_from_id(_id), do: nil
@@ -1106,42 +1205,6 @@ defmodule NovelApplication.TurnExecutionService do
     end
   end
 
-  # B30 CP3-P（Q06/Q07）：点名章只按当前 seq / 展示标题匹配（历史 title 前缀不参与身份）。
-  # 结构化条目不唯一 → 不猜（返回 ""，后续由 ref 唯一语义兜底/澄清）。
-  defp mentioned_chapter_title(text, chapters, context)
-       when is_binary(text) and is_list(chapters) do
-    case mentioned_structured_chapter(text, structured_chapters(context)) do
-      %{title: title} when is_binary(title) ->
-        title
-
-      nil ->
-        mentioned_chapter_title(text, chapters)
-    end
-  end
-
-  defp mentioned_chapter_title(text, chapters) when is_binary(text) and is_list(chapters) do
-    Enum.find(chapters, &(is_binary(&1) and String.contains?(text, &1))) || ""
-  end
-
-  defp mentioned_chapter_title(_text, _chapters), do: ""
-
-  defp mentioned_structured_chapter(_text, []), do: nil
-
-  defp mentioned_structured_chapter(text, structured) do
-    matches = Enum.filter(structured, &ChapterDisplay.text_matches?(&1, text))
-
-    case matches do
-      [chapter] -> chapter
-      _ -> nil
-    end
-  end
-
-  defp accepted_chapter_titles(%NovelDomain.DialogueContext{current_chapters: chapters})
-       when is_list(chapters),
-       do: chapters
-
-  defp accepted_chapter_titles(_context), do: []
-
   # Q1a（2026-08-30，D7 连带修正）：喂前文的判别从「模型报的 intent ∈ {continuation,
   # rewrite}」改为**产品事实**——目标章已有已采纳正文就喂。原判别依赖模型自述字段，
   # 而 qwen 族常省略该字段（M9/M10c 实锤：省略时不喂前文 → 续写盲写，时间线倒流、
@@ -1151,30 +1214,83 @@ defmodule NovelApplication.TurnExecutionService do
   # 记录（含缺失态），供对账。
   defp continuation_prior_prose(frame, action, resolved_chapter, reader)
        when is_function(reader, 2) and is_binary(resolved_chapter) and resolved_chapter != "" do
-    prose = safe_read_prose(reader, frame.workspace_id, resolved_chapter)
+    work_id = frame.workspace_id
 
-    if prose != "" do
-      LogEmit.emit(:turn_execution, :continuation_context, :done, %{
-        turn_id: frame.turn_id,
-        authoring_intent: to_string(action[:authoring_intent] || "unspecified"),
-        target_chapter: resolved_chapter,
-        prior_prose_chars: String.length(prose)
-      })
+    case reader.(work_id, resolved_chapter) do
+      {:ok,
+       %{work_id: ^work_id, chapter_ref: ^resolved_chapter, text: prose, spans: spans} = material}
+      when is_binary(prose) and is_list(spans) ->
+        if valid_prose_spans?(prose, spans) do
+          if prose != "" do
+            LogEmit.emit(:turn_execution, :continuation_context, :done, %{
+              turn_id: frame.turn_id,
+              authoring_intent: to_string(action[:authoring_intent] || "unspecified"),
+              target_chapter: resolved_chapter,
+              prior_prose_chars: String.length(prose)
+            })
+          end
+
+          {:ok, material}
+        else
+          :unavailable
+        end
+
+      _ ->
+        :unavailable
     end
-
-    prose
+  rescue
+    _ -> :unavailable
+  catch
+    _, _ -> :unavailable
   end
 
-  defp continuation_prior_prose(_frame, _action, _resolved_chapter, _reader), do: ""
+  defp continuation_prior_prose(_frame, _action, _resolved_chapter, _reader), do: :not_read
 
-  defp safe_read_prose(reader, work_id, chapter) when is_binary(work_id) do
-    case reader.(work_id, chapter) do
-      prose when is_binary(prose) -> prose
-      _ -> ""
-    end
+  defp valid_prose_spans?("", []), do: true
+
+  defp valid_prose_spans?(text, spans) do
+    result =
+      Enum.reduce_while(spans, 0, fn
+        {start, finish, version}, cursor
+        when is_integer(start) and is_integer(finish) and start == cursor and finish > start and
+               finish <= byte_size(text) ->
+          if is_nil(version) or match?({"draft:" <> _, n} when is_integer(n) and n > 0, version),
+            do: {:cont, finish + 2},
+            else: {:halt, :invalid}
+
+        _, _ ->
+          {:halt, :invalid}
+      end)
+
+    result == byte_size(text) + 2
   end
 
-  defp safe_read_prose(_reader, _work_id, _chapter), do: ""
+  defp prior_prose_coverage({:ok, material}, policy) do
+    total = String.length(material.text)
+    returned = min(total, policy.excerpt_budget_chars)
+    offset = total - returned
+    start_byte = byte_size(String.slice(material.text, 0, offset))
+
+    supplied =
+      Enum.filter(material.spans, fn {_start, finish, _version} -> finish > start_byte end)
+
+    versions = for {_, _, {ref, version}} <- supplied, into: %{}, do: {ref, version}
+
+    %{
+      "status" => if(offset == 0, do: "complete", else: "partial"),
+      "returned" => returned,
+      "total" => total,
+      "offset" => offset,
+      "offset_unit" => "unicode_grapheme",
+      "chapter_ref" => material.chapter_ref,
+      "source_hash" => NovelDomain.ProseFormatting.source_hash(material.text),
+      "versions" => versions,
+      "version_status" =>
+        if(Enum.any?(supplied, &(elem(&1, 2) == nil)), do: "unavailable", else: "known")
+    }
+  end
+
+  defp prior_prose_coverage(status, _policy), do: %{"status" => to_string(status)}
 
   # CP1：按组装策略给的 excerpt 预算裁剪前文（续写「衔接」只需最近文脉；不裁剪则章越写
   # 越长后，prompt 会超出小上下文窗口模型的 n_ctx——实测 LM Studio n_ctx=4096 时 ~1000 字章
@@ -1220,10 +1336,28 @@ defmodule NovelApplication.TurnExecutionService do
   # 仅真实章 ref 定点读取；摘要类型/来源由共享材料投影提供。
   defp read_chapter_summary(%{by_ref: by_ref}, work_id, "chapter:" <> _ = ref)
        when is_function(by_ref, 2) and is_binary(work_id) do
-    by_ref.(work_id, ref)
+    case by_ref.(work_id, ref) do
+      nil ->
+        {:ok, nil}
+
+      %{chapter_ref: ^ref} = summary ->
+        if valid_summary?(summary), do: {:ok, summary}, else: :unavailable
+
+      _ ->
+        :unavailable
+    end
+  rescue
+    _ -> :unavailable
+  catch
+    _, _ -> :unavailable
   end
 
-  defp read_chapter_summary(_reader, _work_id, _ref), do: nil
+  defp read_chapter_summary(_reader, _work_id, _ref), do: :not_read
+
+  defp valid_summary?(%{chapter_ref: ref, summary_text: text}),
+    do: is_binary(ref) and is_binary(text) and text != ""
+
+  defp valid_summary?(_), do: false
 
   # G3/G5：当前章派生摘要只在正文有省略时供应；前序窗口按真实身份定位。
   defp prior_chapter_summaries_section(frame, action, resolved_ref, context, reader, current) do
@@ -1234,22 +1368,87 @@ defmodule NovelApplication.TurnExecutionService do
         %{previous: previous} when is_function(previous, 3) ->
           cond do
             prose_writing_action?(action) and is_binary(resolved_ref) ->
-              previous.(frame.workspace_id, resolved_ref, policy.summary_window)
-              |> Enum.reject(&(&1.chapter_ref == resolved_ref))
+              read_previous_summaries(
+                previous,
+                frame.workspace_id,
+                resolved_ref,
+                policy.summary_window
+              )
 
             plot_outline_action?(action) ->
-              previous.(frame.workspace_id, :latest, policy.summary_window)
+              read_previous_summaries(
+                previous,
+                frame.workspace_id,
+                :latest,
+                policy.summary_window
+              )
 
             true ->
-              []
+              :not_read
           end
 
         _ ->
-          []
+          :not_read
       end
 
-    build_summaries_section(previous, current, frame, policy)
+    prior =
+      case previous do
+        {:ok, rows} -> rows
+        _ -> []
+      end
+
+    current_row =
+      case current do
+        {:ok, row} -> row
+        _ -> nil
+      end
+
+    section = build_summaries_section(prior, current_row, frame, policy)
+
+    coverage =
+      if CarryRegistry.carries?(:prior_summaries, capability_name(action)) do
+        status =
+          cond do
+            section != "" -> "partial"
+            :unavailable in [previous, current] -> "unavailable"
+            previous == :not_read and current == :not_read -> "not_read"
+            true -> "partial"
+          end
+
+        %{
+          "prior_summaries" => %{
+            "status" => status,
+            "current" => summary_read_status(current),
+            "previous" => summary_read_status(previous)
+          }
+        }
+      else
+        %{}
+      end
+
+    {section, coverage}
   end
+
+  defp read_previous_summaries(reader, work_id, target, n) do
+    case reader.(work_id, target, n) do
+      rows when is_list(rows) ->
+        if Enum.all?(rows, &valid_summary?/1),
+          do: {:ok, Enum.reject(rows, &(&1.chapter_ref == target)) |> Enum.take(-n)},
+          else: :unavailable
+
+      _ ->
+        :unavailable
+    end
+  rescue
+    _ -> :unavailable
+  catch
+    _, _ -> :unavailable
+  end
+
+  defp summary_read_status({:ok, nil}), do: "empty"
+  defp summary_read_status({:ok, []}), do: "empty"
+  defp summary_read_status({:ok, _}), do: "partial"
+  defp summary_read_status(status), do: to_string(status)
 
   defp build_summaries_section([], nil, _frame, _policy), do: ""
 
@@ -1286,15 +1485,17 @@ defmodule NovelApplication.TurnExecutionService do
   defp capability_name(action),
     do: to_string(action[:target_ref] || action[:capability_name] || "")
 
-  defp emit_carry(frame, capability, entries) do
-    report = CarryRegistry.carry_report(capability, entries)
+  defp emit_carry(frame, capability, entries, coverage) do
+    report = CarryRegistry.carry_report(capability, entries, coverage)
 
     LogEmit.emit(:context, :carry, :done, %{
       turn_id: frame.turn_id,
       capability: capability,
       carried: report.carried,
       gated: report.gated,
-      empty: report.empty
+      empty: report.empty,
+      unavailable: report.unavailable,
+      not_read: report.not_read
     })
   end
 
@@ -1305,17 +1506,17 @@ defmodule NovelApplication.TurnExecutionService do
   # VS-00F 账面投影（progress_state_packet 传输载体）：文案按 action 在此渲染
   # 完成，provider 侧只做原样嵌入。prose=出场角色弧光+反泄漏约束（Q2/Q3 修向）；
   # plot_outline=五账规划摘要+延续性要求（CP4a：治增量规划与前文脱节的根）。
-  defp progress_state_section(frame, action, reader) when is_function(reader, 1) do
-    section =
+  defp progress_state_section(frame, action, {:ok, entries}) when is_list(entries) do
+    {section, direct, aggregate} =
       cond do
         prose_writing_action?(action) ->
-          frame.workspace_id |> reader.() |> prose_progress_text()
+          prose_progress_projection(entries)
 
         plot_outline_action?(action) ->
-          frame.workspace_id |> reader.() |> planning_ledger_digest()
+          planning_ledger_projection(entries)
 
         true ->
-          ""
+          {"", [], []}
       end
 
     # ADR-0018 观测性：账面投影进入创作请求的事实（外部验收与运维据此归因；
@@ -1327,10 +1528,42 @@ defmodule NovelApplication.TurnExecutionService do
       })
     end
 
-    section
+    coverage =
+      if entries == [], do: nil, else: ledger_projection_coverage(entries, direct, aggregate)
+
+    {section, coverage}
   end
 
-  defp progress_state_section(_frame, _action, _reader), do: ""
+  defp progress_state_section(_frame, _action, _reader), do: {"", nil}
+
+  # These versions are the basis of the rendered projection, not separately
+  # supplied ledger objects and not all rows that happened to be read.
+  defp ledger_projection_coverage(entries, direct, aggregate) do
+    versions = ledger_versions(direct)
+    aggregate_versions = ledger_versions(aggregate)
+
+    %{
+      "status" => "partial",
+      "returned" => length(direct) + length(aggregate),
+      "total" => length(entries),
+      "versions" => versions,
+      "aggregate_versions" => aggregate_versions,
+      "version_status" =>
+        if(
+          map_size(versions) == length(direct) and
+            map_size(aggregate_versions) == length(aggregate),
+          do: "known",
+          else: "unavailable"
+        )
+    }
+  end
+
+  defp ledger_versions(rows) do
+    for %{ledger: ledger, subject_ref: subject_ref, revision: revision} <- rows,
+        is_binary(ledger) and is_binary(subject_ref) and is_integer(revision) and revision > 0,
+        into: %{},
+        do: {"ledger:#{ledger}:#{subject_ref}", revision}
+  end
 
   # B64：Why/trace 同源留痕——本轮是否按明确目标章过滤事实、目标章身份。
   # 不记录事实正文（trace 只做来源与适用性留痕，正文仍在请求/候选材料里）。
@@ -1376,18 +1609,55 @@ defmodule NovelApplication.TurnExecutionService do
   # memory_reader 未注入或无确认记忆时诚实缺席（06 §5.0）。每组按策略
   # facts_group_limit 截断（组内已按更新时间倒序），标题字串避开 stub/slice_verify
   # 内容级锚点（现有角色/作品章节/已采纳章节/目标情绪/已采纳正文）。
+  @fact_content_clip 200
+  @creative_fact_groups [
+    {:foreshadowing, "伏笔与情节事实"},
+    {:world_rules, "世界规则与约束"},
+    {:current_states, "人物当前状态"},
+    {:character_profiles, "人物档案演化"},
+    {:relationships, "人物关系"}
+  ]
+
   defp creative_memory_sections(frame, action, resolved_chapter_ref, context, memory_reader) do
     if CarryRegistry.carries?(:creative_facts, capability_name(action)) and
          (is_function(memory_reader, 1) or is_function(memory_reader, 2)) do
-      facts = read_creative_facts(memory_reader, frame.workspace_id, resolved_chapter_ref)
+      result = current_memory_facts(memory_reader, frame.workspace_id, resolved_chapter_ref)
       limit = DialogueContext.policy(context).facts_group_limit
 
-      sections = %{
-        facts: render_creative_facts(facts, limit),
-        style: render_style_guide(Map.get(facts, :style, []), limit),
-        facts_truncated?: facts_truncated?(facts, limit),
-        style_truncated?: length(Map.get(facts, :style, [])) > limit
-      }
+      sections =
+        case result do
+          {:ok, facts} ->
+            fact_items =
+              Enum.flat_map(@creative_fact_groups, fn {key, _} -> Map.get(facts, key, []) end)
+
+            style_items = Map.get(facts, :style, [])
+            facts_truncated? = facts_truncated?(facts, limit)
+
+            style_truncated? =
+              length(style_items) > limit or Enum.any?(style_items, &fact_clipped?/1)
+
+            %{
+              facts: render_creative_facts(facts, limit),
+              style: render_style_guide(style_items, limit),
+              facts_truncated?: facts_truncated?,
+              style_truncated?: style_truncated?,
+              coverage: %{
+                "creative_facts" =>
+                  memory_coverage(
+                    fact_items,
+                    Enum.flat_map(@creative_fact_groups, fn {key, _} ->
+                      Enum.take(Map.get(facts, key, []), limit)
+                    end),
+                    facts_truncated?
+                  ),
+                "style_guide" =>
+                  memory_coverage(style_items, Enum.take(style_items, limit), style_truncated?)
+              }
+            }
+
+          :unavailable ->
+            empty_memory_sections("unavailable")
+        end
 
       # ADR-0018 观测性：事实/风格段进入创作请求的事实；空段不发（诚实缺席不制造噪声）。
       if sections.facts != "" or sections.style != "" do
@@ -1400,23 +1670,85 @@ defmodule NovelApplication.TurnExecutionService do
 
       sections
     else
-      %{facts: "", style: "", facts_truncated?: false, style_truncated?: false}
+      if CarryRegistry.carries?(:creative_facts, capability_name(action)),
+        do: empty_memory_sections("not_read"),
+        else: %{
+          facts: "",
+          style: "",
+          facts_truncated?: false,
+          style_truncated?: false,
+          coverage: %{}
+        }
     end
   end
 
-  @creative_fact_groups [
-    {:foreshadowing, "伏笔与情节事实"},
-    {:world_rules, "世界规则与约束"},
-    {:current_states, "人物当前状态"},
-    {:character_profiles, "人物档案演化"},
-    {:relationships, "人物关系"}
-  ]
-
   defp facts_truncated?(facts, limit) do
     Enum.any?(@creative_fact_groups, fn {key, _label} ->
-      length(Map.get(facts, key, [])) > limit
+      items = Map.get(facts, key, [])
+      length(items) > limit or Enum.any?(items, &fact_clipped?/1)
     end)
   end
+
+  defp current_memory_facts(reader, work_id, ref) do
+    keys = Enum.map(@creative_fact_groups, &elem(&1, 0)) ++ [:style]
+
+    case read_creative_facts(reader, work_id, ref) do
+      facts when is_map(facts) ->
+        if Enum.all?(keys, fn key ->
+             items = Map.get(facts, key, [])
+
+             is_list(items) and
+               Enum.all?(items, fn
+                 item when is_map(item) ->
+                   Map.get(item, :work_id) in [nil, work_id] and
+                     Enum.all?([:summary, :content], &(is_nil(item[&1]) or is_binary(item[&1])))
+
+                 _ ->
+                   false
+               end)
+           end), do: {:ok, facts}, else: :unavailable
+
+      _ ->
+        :unavailable
+    end
+  rescue
+    _ -> :unavailable
+  catch
+    _, _ -> :unavailable
+  end
+
+  defp empty_memory_sections(status) do
+    %{
+      facts: "",
+      style: "",
+      facts_truncated?: false,
+      style_truncated?: false,
+      coverage: %{
+        "creative_facts" => %{"status" => status},
+        "style_guide" => %{"status" => status}
+      }
+    }
+  end
+
+  defp memory_coverage(all, supplied, truncated?) do
+    versions =
+      for %{id: id, version: version} <- supplied,
+          is_binary(id) and is_integer(version) and version > 0,
+          into: %{},
+          do: {"memory:#{id}", version}
+
+    %{
+      "status" => if(truncated?, do: "partial", else: "complete"),
+      "returned" => length(supplied),
+      "total" => length(all),
+      "versions" => versions,
+      "version_status" =>
+        if(map_size(versions) == length(supplied), do: "known", else: "unavailable")
+    }
+  end
+
+  defp fact_clipped?(item),
+    do: String.length(trimmed(Map.get(item, :content))) > @fact_content_clip
 
   defp render_creative_facts(facts, limit) do
     blocks =
@@ -1446,7 +1778,6 @@ defmodule NovelApplication.TurnExecutionService do
 
   # 条目行：summary 为压缩主句，content 兜底并裁剪（记忆正文可能很长，事实段是
   # 提示不是档案，细节经探索面按需取）。
-  @fact_content_clip 200
 
   defp fact_line(item) do
     summary = trimmed(Map.get(item, :summary))
@@ -1565,6 +1896,9 @@ defmodule NovelApplication.TurnExecutionService do
 
   def current_volume_context(_context, _resolved_chapter), do: nil
 
+  defp current_volume_chapter(chapters, "chapter:" <> id) when is_list(chapters),
+    do: Enum.find(chapters, &(map_value(&1, :id) == id))
+
   defp current_volume_chapter(chapters, resolved_chapter)
        when is_list(chapters) and is_binary(resolved_chapter) and resolved_chapter != "" do
     case Enum.find(chapters, &(Map.get(&1, :title) == resolved_chapter)) do
@@ -1667,30 +2001,38 @@ defmodule NovelApplication.TurnExecutionService do
   end
 
   @doc false
-  def prose_progress_text(entries) do
-    arc_lines =
+  def prose_progress_text(entries), do: elem(prose_progress_projection(entries), 0)
+
+  defp prose_progress_projection(entries) do
+    arc =
       entries
       |> Enum.filter(&(&1.ledger == "arc"))
       |> Enum.sort_by(&progress_entry_rank/1)
       |> Enum.take(@progress_state_max_entries)
-      |> Enum.map_join("\n", &progress_entry_line/1)
+
+    arc_lines = Enum.map_join(arc, "\n", &progress_entry_line/1)
+    {foreshadow_text, dated, undated} = prose_foreshadow_block(entries)
+    {secrecy_text, secrets} = prose_secrecy_block(entries)
 
     blocks =
       [
         if(arc_lines != "",
           do: "作品脉络（相关角色近期弧光，供保持人物连续性参考）：\n#{arc_lines}"
         ),
-        prose_foreshadow_block(entries),
-        prose_secrecy_block(entries)
+        foreshadow_text,
+        secrecy_text
       ]
       |> Enum.reject(&is_nil/1)
 
-    if blocks == [] do
-      ""
-    else
-      Enum.join(blocks, "\n") <>
-        "\n注意：本段仅为背景参照。不得在正文中引用本段的状态词、编号或章号；角色是否出场由情节需要决定。"
-    end
+    text =
+      if blocks == [] do
+        ""
+      else
+        Enum.join(blocks, "\n") <>
+          "\n注意：本段仅为背景参照。不得在正文中引用本段的状态词、编号或章号；角色是否出场由情节需要决定。"
+      end
+
+    {text, arc ++ dated ++ secrets, undated}
   end
 
   # VS00F 刀④（携带按预期相关性）：有到期预期（chapter/volume 型）的未回收伏笔
@@ -1705,11 +2047,13 @@ defmodule NovelApplication.TurnExecutionService do
 
     {dated, undated} = Enum.split_with(hidden, &foreshadow_expectation(&1))
 
-    dated_lines =
+    dated =
       dated
       |> Enum.sort_by(fn entry -> elem(foreshadow_expectation(entry), 1) end)
       |> Enum.take(3)
-      |> Enum.map(fn entry ->
+
+    dated_lines =
+      Enum.map(dated, fn entry ->
         {kind, seq} = foreshadow_expectation(entry)
         expectation = if kind == "chapter", do: "预期第#{seq}章回收", else: "预期第#{seq}卷内回收"
         "- #{entry.subject_label}（#{expectation}）"
@@ -1720,7 +2064,8 @@ defmodule NovelApplication.TurnExecutionService do
 
     lines = dated_lines ++ List.wrap(count_line)
 
-    if lines == [], do: nil, else: "未回收伏笔（按预期临近排序，随情节自然推进）：\n" <> Enum.join(lines, "\n")
+    text = if lines == [], do: nil, else: "未回收伏笔（按预期临近排序，随情节自然推进）：\n" <> Enum.join(lines, "\n")
+    {text, dated, undated}
   end
 
   defp foreshadow_expectation(entry) do
@@ -1736,7 +2081,7 @@ defmodule NovelApplication.TurnExecutionService do
   # VS00F 刀④（R4 泄露的事前预防）：HIDDEN 的章计划信息条目=尚未写作的章的
   # 计划信息，正文不得提前揭示（机械构造禁写清单，与事后 R4 检测成对）。
   defp prose_secrecy_block(entries) do
-    lines =
+    selected =
       entries
       |> Enum.filter(
         &(&1.ledger == "information" and &1.status == "HIDDEN" and
@@ -1744,79 +2089,88 @@ defmodule NovelApplication.TurnExecutionService do
       )
       |> Enum.sort_by(&((&1.payload || %{})["planned_reveal_seq"] || 0))
       |> Enum.take(3)
-      |> Enum.map(fn entry ->
+
+    lines =
+      Enum.map(selected, fn entry ->
         seq = (entry.payload || %{})["planned_reveal_seq"]
         fact = (entry.payload || %{})["fact"]
         "- 第#{seq}章前保密：#{fact}"
       end)
 
-    if lines == [], do: nil, else: "后续章节计划信息（正文不得提前揭示）：\n" <> Enum.join(lines, "\n")
+    text = if lines == [], do: nil, else: "后续章节计划信息（正文不得提前揭示）：\n" <> Enum.join(lines, "\n")
+    {text, selected}
   end
 
   # CP4a：规划消费账面——弧光/主线/承诺/情绪的机械摘要 + 延续性要求。
   @doc false
-  def planning_ledger_digest([]), do: ""
+  def planning_ledger_digest(entries), do: elem(planning_ledger_projection(entries), 0)
 
-  @doc false
-  def planning_ledger_digest(entries) do
-    lines =
-      arc_digest_lines(entries) ++
-        conflict_digest_lines(entries) ++
-        promise_digest_lines(entries) ++
-        emotion_digest_lines(entries) ++ information_digest_lines(entries)
+  defp planning_ledger_projection(entries) do
+    {arc_lines, arc} = arc_digest_lines(entries)
+    {conflict_lines, conflicts} = conflict_digest_lines(entries)
+    {promise_lines, promises} = promise_digest_lines(entries)
+    {emotion_lines, emotions} = emotion_digest_lines(entries)
+    {information_lines, information} = information_digest_lines(entries)
+    lines = arc_lines ++ conflict_lines ++ promise_lines ++ emotion_lines ++ information_lines
 
-    if lines == [] do
-      ""
-    else
-      "作品脉络摘要（规划参照）：\n#{Enum.join(lines, "\n")}\n" <>
-        "规划要求：延续上述未完成弧光与主线，停滞角色需给出回归或明确退场安排；" <>
-        "除非作者明示转向，不引入取代现有主角团的新主导角色，保持类型承诺的题材元素在场。"
-    end
+    text =
+      if lines == [] do
+        ""
+      else
+        "作品脉络摘要（规划参照）：\n#{Enum.join(lines, "\n")}\n" <>
+          "规划要求：延续上述未完成弧光与主线，停滞角色需给出回归或明确退场安排；" <>
+          "除非作者明示转向，不引入取代现有主角团的新主导角色，保持类型承诺的题材元素在场。"
+      end
+
+    {text, arc ++ conflicts ++ promises, emotions ++ information}
   end
 
   defp arc_digest_lines(entries) do
     arc = Enum.filter(entries, &(&1.ledger == "arc"))
-    stalled = arc |> Enum.filter(&(&1.status == "STALLED")) |> Enum.map(& &1.subject_label)
-    on_track = arc |> Enum.filter(&(&1.status == "ON_TRACK")) |> Enum.map(& &1.subject_label)
+    stalled = Enum.filter(arc, &(&1.status == "STALLED"))
+    on_track = Enum.filter(arc, &(&1.status == "ON_TRACK"))
 
-    Enum.reject(
-      [
-        if(stalled != [], do: "- 弧光停滞待处理：#{Enum.join(stalled, "、")}"),
-        if(on_track != [], do: "- 弧光推进中：#{Enum.join(on_track, "、")}")
-      ],
-      &is_nil/1
-    )
+    lines =
+      Enum.reject(
+        [
+          if(stalled != [], do: "- 弧光停滞待处理：#{Enum.map_join(stalled, "、", & &1.subject_label)}"),
+          if(on_track != [], do: "- 弧光推进中：#{Enum.map_join(on_track, "、", & &1.subject_label)}")
+        ],
+        &is_nil/1
+      )
+
+    {lines, stalled ++ on_track}
   end
 
   defp conflict_digest_lines(entries) do
     case Enum.find(entries, &(&1.ledger == "conflict" and &1.subject_ref == "main")) do
       nil ->
-        []
+        {[], []}
 
       main ->
         seq = Map.get(main.payload || %{}, "last_advanced_seq") || "?"
-        ["- 主线：#{main.status}，最近推进第#{seq}章"]
+        {["- 主线：#{main.status}，最近推进第#{seq}章"], [main]}
     end
   end
 
   defp promise_digest_lines(entries) do
     case Enum.find(entries, &(&1.ledger == "promise" and &1.subject_ref == "genre")) do
-      nil -> []
-      promise -> ["- #{promise.subject_label}：#{promise.status}"]
+      nil -> {[], []}
+      promise -> {["- #{promise.subject_label}：#{promise.status}"], [promise]}
     end
   end
 
   defp emotion_digest_lines(entries) do
     case Enum.filter(entries, &(&1.ledger == "emotion_curve")) do
       [] ->
-        []
+        {[], []}
 
       emotion ->
         counts = Enum.frequencies_by(emotion, & &1.status)
 
-        [
-          "- 情绪曲线：符合#{counts["MATCHED"] || 0}/偏差#{counts["DEVIATED"] || 0}/无设计#{counts["UNPLANNED"] || 0}"
-        ]
+        {[
+           "- 情绪曲线：符合#{counts["MATCHED"] || 0}/偏差#{counts["DEVIATED"] || 0}/无设计#{counts["UNPLANNED"] || 0}"
+         ], emotion}
     end
   end
 
@@ -1830,7 +2184,7 @@ defmodule NovelApplication.TurnExecutionService do
       )
 
     if hidden == [] do
-      []
+      {[], []}
     else
       nearest =
         hidden
@@ -1846,7 +2200,7 @@ defmodule NovelApplication.TurnExecutionService do
           nil -> ""
         end
 
-      ["- 未回收伏笔 #{length(hidden)} 条#{nearest_part}"]
+      {["- 未回收伏笔 #{length(hidden)} 条#{nearest_part}"], hidden}
     end
   end
 
@@ -1872,22 +2226,16 @@ defmodule NovelApplication.TurnExecutionService do
 
   # I-c（AU09 角色主档案）：从 Character 主档案读现有角色，注入创作/角色设计上下文。
   # 仅对会用到角色的能力注入：character_design（设计新角色看现有阵容）、prose_writing（写作保持一致）。
-  defp existing_characters_section(frame, action, reader) when is_function(reader, 1) do
-    if CarryRegistry.carries?(:character_roster, capability_name(action)) do
-      frame.workspace_id
-      |> reader.()
-      |> build_characters_section(frame)
-    else
-      ""
-    end
+  defp existing_characters_section(frame, action, characters) do
+    if CarryRegistry.carries?(:character_roster, capability_name(action)),
+      do: build_characters_section(characters, frame),
+      else: ""
   end
-
-  defp existing_characters_section(_frame, _action, _reader), do: ""
 
   # VS-00G CP1：承重事实完备性判定 + 缺席守则注入（机械准备）。按能力 manifest 对
   # 现状快照逐项查缺；required 缺席且有守则 → 注入缺席守则文本。design_missing 留痕
   # 供负债规则消费（CP2）。仅对 manifest 登记的能力生效（未登记能力空段）。
-  defp absence_directives_section(frame, action, reader, assumption_reader) do
+  defp absence_directives_section(frame, action, roster_read, assumption_reader) do
     capability = to_string(action[:target_ref] || action[:capability_name] || "")
 
     case NovelDomain.CapabilityFactManifest.facts(capability) do
@@ -1896,15 +2244,14 @@ defmodule NovelApplication.TurnExecutionService do
 
       _facts ->
         assumptions = active_assumption_characters(frame, assumption_reader)
-        roster = fact_completeness_roster(frame, reader) ++ assumptions
+        roster = ContextAssembler.list_source_rows(roster_read) ++ assumptions
 
-        # D1：无 reader 且无激活假定 = 无法确认角色现状——快照不带 roster 键，
-        # manifest 维持原主角缺席守则；显式空 roster 才判档案真空（换取名守则）。
+        # Only a successful empty dossier can authorize the vacuum directive.
         snapshot =
-          if is_function(reader, 1) or assumptions != [] do
-            %{roster: roster}
-          else
-            %{}
+          case roster_read do
+            {:ok, _} -> %{roster: roster}
+            :not_read -> %{roster: assumptions, roster_status: :not_read}
+            :unavailable -> %{roster: assumptions, roster_status: :unavailable}
           end
 
         missing = NovelDomain.CapabilityFactManifest.evaluate_presence(capability, snapshot)
@@ -1962,12 +2309,6 @@ defmodule NovelApplication.TurnExecutionService do
     "\n\n暂定设定（作者尚未确认，按此暂用，不得当作已定案设定展开重大转折）：\n" <> lines
   end
 
-  defp fact_completeness_roster(frame, reader) when is_function(reader, 1) do
-    frame.workspace_id |> reader.() |> normalize_character_list()
-  end
-
-  defp fact_completeness_roster(_frame, _reader), do: []
-
   defp emit_fact_completeness(_frame, _capability, [], 0), do: :ok
 
   defp emit_fact_completeness(frame, capability, missing, assumption_count) do
@@ -1980,10 +2321,8 @@ defmodule NovelApplication.TurnExecutionService do
     })
   end
 
-  defp read_character_roster(frame, action, reader) when is_function(reader, 1) do
+  defp read_character_roster(frame, action, characters) do
     if CarryRegistry.carries?(:roster_payload, capability_name(action)) do
-      characters = frame.workspace_id |> reader.() |> normalize_character_list()
-
       LogEmit.emit(:context, :characters, :done, %{
         turn_id: frame.turn_id,
         source_type: "character_dossier",
@@ -1995,11 +2334,6 @@ defmodule NovelApplication.TurnExecutionService do
       []
     end
   end
-
-  defp read_character_roster(_frame, _action, _reader), do: []
-
-  defp normalize_character_list(characters) when is_list(characters), do: characters
-  defp normalize_character_list(_characters), do: []
 
   # CA01（Order 7 刀二·ⓐ）：plot_outline 纳入角色阵容注入——M2 扩章批凭空发明
   # 接管主角团新角色的机制原因就是规划工具看不见现有 cast。
@@ -2056,10 +2390,8 @@ defmodule NovelApplication.TurnExecutionService do
   # prose_writing 额外拿到目标章计划摘要、顺序和前后章位置。
   defp target_structure_section(frame, action, %DialogueContext{} = context, resolved_chapter) do
     if CarryRegistry.carries?(:target_structure, capability_name(action)) do
-      target = structure_target_title(action, resolved_chapter)
-
       context.structured_chapters
-      |> structured_chapter_window(target)
+      |> structured_chapter_window(resolved_chapter)
       |> render_target_structure_section(frame, DialogueContext.policy(context))
     else
       ""
@@ -2078,8 +2410,7 @@ defmodule NovelApplication.TurnExecutionService do
          chapter_mission
        ) do
     if prose_writing_action?(action) do
-      target = structure_target_title(action, resolved_chapter)
-      window = structured_chapter_window(context.structured_chapters, target)
+      window = structured_chapter_window(context.structured_chapters, resolved_chapter)
       current = window && Map.get(window, :current)
 
       direction =
@@ -2223,80 +2554,7 @@ defmodule NovelApplication.TurnExecutionService do
 
   defp quality_provider_execution(input), do: Map.get(input, :quality_provider_execution)
 
-  # ── VS-00E CP2：独立质量评估 ──────────────────────
-
-  # 仅 prose_writing 成功路径评估。确定性 validator 与局部形式候选总是运行；当独立质量
-  # provider execution 可用时，同轮调用语义 evaluator 完成候选裁决与章节节奏评审。
-  defp run_prose_quality(
-         frame,
-         action,
-         %ToolResult{status: :succeeded} = tool_result,
-         quality_provider_execution,
-         brief_result,
-         facts_context,
-         pacing_context,
-         request_ir
-       ) do
-    if prose_writing_action?(action) do
-      brief_text = render_execution_brief(brief_result)
-      scene_units = quality_scene_units(brief_result)
-
-      ctx = %{
-        source_ref: List.first(tool_result.artifact_refs),
-        source_turn_ref: frame.turn_id,
-        source_type: :prose_fragment,
-        scene_units: scene_units
-      }
-
-      authoring_task_result =
-        AuthoringTaskBuilder.for_quality_evaluation(%{
-          source_ref: List.first(tool_result.artifact_refs),
-          turn_id: frame.turn_id,
-          coverage: :single,
-          target_chapter_ref: action[:target_chapter_ref],
-          execution_brief: brief_text,
-          facts_context: facts_context,
-          author_goal: "评审本轮生成的正文候选是否实现执行简述目标",
-          source_refs: [frame.turn_id]
-        })
-
-      authoring_task =
-        case authoring_task_result do
-          {:ok, task} -> task
-          {:error, _reason} -> nil
-        end
-
-      opts =
-        semantic_opts(
-          quality_provider_execution,
-          frame,
-          brief_text,
-          scene_units,
-          facts_context,
-          pacing_context,
-          authoring_task,
-          request_ir
-        )
-
-      {prose_text, scenes} = prose_quality_input(tool_result)
-      ctx = Map.put(ctx, :scenes, scenes)
-      result = ProseQualityService.evaluate(prose_text, ctx, opts)
-      emit_quality(frame, result)
-      result
-    end
-  end
-
-  defp run_prose_quality(
-         _frame,
-         _action,
-         _result,
-         _quality_execution,
-         _brief,
-         _facts,
-         _pacing,
-         _request_ir
-       ),
-       do: nil
+  # Brief-specific projection; common quality delivery lives in ProseQualityDelivery.
 
   # B11D：把 brief 的场次清单（unit_id/scene_title）交给质量评估做合法场归因来源。
   defp quality_scene_units({%ProseExecutionBrief{} = brief, _meta}) do
@@ -2311,77 +2569,6 @@ defmodule NovelApplication.TurnExecutionService do
   end
 
   defp quality_scene_units(_brief_result), do: []
-
-  # 独立 evaluator 通过单独的 quality provider execution 调用，在同一 canonical
-  # transcript 上追加只读质量 scope；未注入时为确定性评估。
-  defp semantic_opts(
-         quality_provider_execution,
-         frame,
-         brief_text,
-         scene_units,
-         facts_context,
-         pacing_context,
-         authoring_task,
-         request_ir
-       ) do
-    case Execution.result_fn(quality_provider_execution) do
-      result_fn when is_function(result_fn, 1) ->
-        semantic_opts_from_provider_execution(
-          quality_provider_execution,
-          frame,
-          brief_text,
-          scene_units,
-          facts_context,
-          pacing_context,
-          authoring_task,
-          request_ir
-        )
-
-      _ ->
-        []
-    end
-  end
-
-  defp semantic_opts_from_provider_execution(
-         provider_execution,
-         frame,
-         brief_text,
-         scene_units,
-         facts_context,
-         pacing_context,
-         authoring_task,
-         request_ir
-       ) do
-    semantic_fn = fn text, ctx ->
-      request = %QualityEvaluationRequest{
-        request_id: "qer_#{frame.turn_id}",
-        source_turn_ref: frame.turn_id,
-        source_ref: Map.get(ctx, :source_ref),
-        source_type: :prose_fragment,
-        prose_text: text,
-        execution_brief: brief_text,
-        facts_context: facts_context,
-        form_candidates: Map.get(ctx, :form_candidates, []),
-        pacing_context: pacing_context,
-        scene_units: scene_units,
-        task: authoring_task,
-        request_ir: request_ir
-      }
-
-      {evaluation, session} =
-        ProseQualityEvaluator.evaluate_with_session(request, provider_execution)
-
-      case evaluation do
-        %QualityEvaluationResult{status: :ok, findings: findings, provider_call_ref: ref} ->
-          {:ok, findings, ref, session}
-
-        %QualityEvaluationResult{status: :error, error: error} ->
-          {:error, error, session}
-      end
-    end
-
-    [semantic_fn: semantic_fn]
-  end
 
   defp quality_pacing_context({_, %{decision_packet: packet}}) when is_map(packet) do
     direction =
@@ -2409,168 +2596,18 @@ defmodule NovelApplication.TurnExecutionService do
 
   defp quality_pacing_context(_brief_result), do: nil
 
-  # B11D：质量评估对**全部** items 正文（多场章）执行；单 item 与旧行为逐字节一致。
-  # 返回 {joined_text, scenes}：scenes 的字节区间与采纳层 items_to_content 的
-  # "\n\n" 拼接一致（第 1 场 offset=0），供 finding 证据偏移归因。
-  defp prose_quality_input(%ToolResult{output: %{items: items}}) when is_list(items) do
-    bodies =
-      items
-      |> Enum.map(fn item -> item |> item_body_text() |> clean_text() end)
-      |> Enum.reject(&(&1 == ""))
-
-    text = Enum.join(bodies, "\n\n")
-    scenes = scene_ranges(items, bodies)
-    {text, scenes}
-  end
-
-  defp prose_quality_input(_tool_result), do: {"", []}
-
-  defp item_body_text(item) when is_map(item),
-    do: Map.get(item, :body) || Map.get(item, "body") || ""
-
-  defp item_body_text(_item), do: ""
-
-  defp scene_ranges(items, bodies) do
-    if length(bodies) < 2 do
-      []
-    else
-      {scenes, _offset} =
-        items
-        |> Enum.zip(bodies)
-        |> Enum.with_index(1)
-        |> Enum.reduce({[], 0}, fn {{item, body}, index}, {acc, offset} ->
-          scene = %{
-            index: index,
-            title: item_title(item),
-            start_offset: offset,
-            end_offset: offset + byte_size(body)
-          }
-
-          {[scene | acc], offset + byte_size(body) + 2}
-        end)
-
-      Enum.reverse(scenes)
-    end
-  end
-
-  defp item_title(item) when is_map(item) do
-    case Map.get(item, :title) || Map.get(item, "title") do
-      title when is_binary(title) and title != "" -> title
-      _ -> "场景 #{0}"
-    end
-  end
-
-  defp item_title(_item), do: nil
-
-  defp clean_text(value) when is_binary(value), do: value
-  defp clean_text(_value), do: ""
-
-  defp emit_quality(frame, %{
-         findings: findings,
-         form_candidates: form_candidates,
-         review_status: status,
-         policy: policy
-       }) do
-    LogEmit.emit(:prose_quality, :evaluated, :done, %{
-      turn_id: frame.turn_id,
-      finding_count: length(findings),
-      form_candidate_count: length(form_candidates),
-      review_status: status
-    })
-
-    LogEmit.emit(:quality_policy, :decided, :done, %{
-      turn_id: frame.turn_id,
-      policy_action: policy.action,
-      review_status: status
-    })
-  end
-
-  defp maybe_put_quality_review(turn_result, nil), do: turn_result
-
-  defp maybe_put_quality_review(turn_result, %{
-         findings: findings,
-         review_status: status,
-         policy: policy
-       }) do
-    turn_result
-    |> Map.put(:quality_review, %{
-      status: quality_status(policy.action),
-      policy_action: Atom.to_string(policy.action),
-      review_status: Atom.to_string(status),
-      findings: Enum.map(findings, &QualityFinding.author_safe_summary/1)
-    })
-    |> maybe_add_revise_action(findings)
-  end
-
-  # VS-00E CP3：本轮有质量发现且存在待采纳正文草稿时，暴露 revise_from_findings 可用动作。
-  # ActionValidator 反“凭空发明动作”，故修订入口必须在 source TurnResult 的 available_actions
-  # 中先登记，作者才能据此触发按范围修订。无发现或无正文草稿时不暴露。
-  defp maybe_add_revise_action(turn_result, []), do: turn_result
-
-  defp maybe_add_revise_action(turn_result, findings) do
-    case prose_pending_artifact_id(turn_result) do
-      nil ->
-        turn_result
-
-      artifact_id ->
-        action = %{
-          action_id: "revise_from_findings:#{artifact_id}",
-          action_type: "revise_from_findings",
-          label_key: "quality.revise_from_findings",
-          source_turn_ref: turn_result.turn_id,
-          target_ref: artifact_id,
-          enabled: true,
-          idempotency_key: "idem:#{turn_result.turn_id}:revise_from_findings:#{artifact_id}",
-          quality_finding_refs:
-            findings
-            |> Enum.map(&(&1.quality_finding_id || &1.validator_ref))
-            |> Enum.reject(&is_nil/1)
-            |> Enum.uniq()
-        }
-
-        Map.update(turn_result, :available_actions, [action], fn actions ->
-          actions ++ [action]
-        end)
-    end
-  end
-
-  defp prose_pending_artifact_id(turn_result) do
-    turn_result
-    |> Map.get(:adoption_state, %{})
-    |> Map.get(:pending, [])
-    |> Enum.find(fn p -> Map.get(p, :artifact_type) in [:prose_fragment, "prose_fragment"] end)
-    |> case do
-      nil -> nil
-      entry -> Map.get(entry, :artifact_id)
-    end
-  end
-
-  defp quality_status(action), do: Map.get(@quality_status_labels, action, "passed")
-
-  defp quality_policy_action(%{policy: %{action: action}}), do: Atom.to_string(action)
-  defp quality_policy_action(_quality), do: nil
-
-  defp quality_review_status(%{review_status: status}), do: Atom.to_string(status)
-  defp quality_review_status(_quality), do: nil
-
-  defp evaluator_provider_call_ref(%{evaluator_provider_call_ref: ref})
-       when is_binary(ref) and ref != "",
-       do: ref
-
-  defp evaluator_provider_call_ref(_quality), do: nil
-
   defp writer_provider_call_ref(%ToolResult{output: %{items: items}}) when is_list(items) do
     Enum.find_value(items, fn item -> map_value(item, :provider_call_ref) end)
   end
 
   defp writer_provider_call_ref(_tool_result), do: nil
 
-  defp provider_call_budget(writer_execution, evaluator_execution) do
+  defp provider_call_budget(writer_execution, quality) do
     %{
       frame_planning: 0,
       micro_planning: 0,
       writer: provider_call_limit(writer_execution),
-      evaluator: provider_call_limit(evaluator_execution),
+      evaluator: ProseQualityDelivery.evaluator_budget(quality),
       revision_writer: 0,
       step_planning: 0,
       final_synthesizer: 0
@@ -2590,30 +2627,14 @@ defmodule NovelApplication.TurnExecutionService do
     end
   end
 
-  defp session_provider_calls(session) when is_map(session) do
-    Map.get(session, :provider_call_count, 0) || 0
-  end
-
-  defp session_provider_calls(_session), do: 0
-
   defp map_value(map, key) when is_map(map) do
     Map.get(map, key) || Map.get(map, Atom.to_string(key))
   end
 
   defp map_value(_map, _key), do: nil
 
-  defp structure_target_title(_action, resolved_chapter)
-       when is_binary(resolved_chapter) and resolved_chapter != "",
-       do: resolved_chapter
-
-  defp structure_target_title(action, _resolved_chapter),
-    do: normalize_target_chapter(action[:target_chapter])
-
-  defp structured_chapter_window(chapters, target)
-       when is_list(chapters) and is_binary(target) and target != "" do
-    index =
-      Enum.find_index(chapters, &(Map.get(&1, :title) == target)) ||
-        unique_display_index(chapters, target)
+  defp structured_chapter_window(chapters, "chapter:" <> id) when is_list(chapters) do
+    index = Enum.find_index(chapters, &(map_value(&1, :id) == id))
 
     if is_integer(index) do
       %{
@@ -2625,13 +2646,6 @@ defmodule NovelApplication.TurnExecutionService do
   end
 
   defp structured_chapter_window(_chapters, _target), do: nil
-
-  defp unique_display_index(chapters, target) do
-    case Enum.filter(chapters, &ChapterDisplay.text_matches?(&1, target)) do
-      [chapter] -> Enum.find_index(chapters, &(&1 == chapter))
-      _ -> nil
-    end
-  end
 
   defp render_target_structure_section(nil, _frame, _policy), do: ""
 

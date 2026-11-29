@@ -274,7 +274,7 @@ defmodule NovelApplication.FactInventoryService do
        do: extraction_error(reason, exchange.count - 1)
 
   defp consume_extraction({:error, reason}, request, exchange) do
-    if not exchange.runtime_owned? and retryable_independent_error?(reason) and
+    if not exchange.runtime_owned? and NativeToolExchange.transport_retryable?(reason) and
          NativeToolExchange.capacity_possible?(exchange.limit, exchange.count) do
       NovelTelemetry.LogEmit.emit(:fact_inventory, :retry, :start, %{
         reason: "independent_transport_retry"
@@ -288,9 +288,6 @@ defmodule NovelApplication.FactInventoryService do
 
   defp consume_extraction(_other, _request, exchange),
     do: extraction_error(:invalid_inventory_response, exchange.count)
-
-  defp retryable_independent_error?(%{retryable: false}), do: false
-  defp retryable_independent_error?(_reason), do: true
 
   defp correct_extraction(request, result, reason, exchange) do
     feedback = %{

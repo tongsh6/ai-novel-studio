@@ -21,6 +21,65 @@ defmodule NovelApplication.ProseQualityServiceTest do
     assert result.policy.action == :proceed
   end
 
+  @tag :s4_k09
+  test "required semantic review is unavailable without actual evaluation evidence" do
+    for opts <- [
+          [],
+          [semantic_fn: fn _, _ -> {:ok, []} end],
+          [semantic_fn: fn _, _ -> {:ok, [], "pc-no-session"} end]
+        ] do
+      result =
+        ProseQualityService.evaluate(@clean, %{}, Keyword.put(opts, :semantic_required, true))
+
+      assert result.review_status == :unavailable
+      assert result.policy.action == :quality_review_unavailable
+      assert result.evaluator_provider_call_ref == nil
+    end
+  end
+
+  @tag :s4_k09_evidence
+  test "service binds source to the actual context and refuses false or misplaced evidence" do
+    ctx = %{source_ref: "as:actual", source_turn_ref: "turn:actual", source_type: :prose_fragment}
+    span = %{"text" => "夜色落下。", "sentence_start" => 2, "sentence_end" => 2}
+    text = "灯火未灭。\r\n夜色落下。"
+
+    finding = %{
+      "quality_finding_id" => "qf-source",
+      "quality_gate_ref" => "quality_gate.character_logic",
+      "validator_ref" => "validator.character_agency",
+      "summary" => "人物选择",
+      "reasoning" => "待作者审阅",
+      "source_ref" => "as:forged",
+      "source_turn_ref" => "turn:forged",
+      "source_type" => "chapter_draft",
+      "evidence_spans" => [span]
+    }
+
+    result = ProseQualityService.evaluate(text, ctx, semantic_fn: fn _, _ -> {:ok, [finding]} end)
+    assert [accepted] = result.findings
+    assert accepted.source_ref == "as:actual"
+    assert accepted.source_turn_ref == "turn:actual"
+    assert accepted.source_type == :prose_fragment
+    assert [evidence] = accepted.evidence_spans
+    assert evidence["start_offset"] == byte_size("灯火未灭。\r\n")
+    assert evidence["end_offset"] == byte_size(text)
+
+    for invalid <- [
+          Map.put(span, "text", "不存在"),
+          Map.put(span, "sentence_start", 1),
+          Map.merge(span, %{"start_offset" => 0, "end_offset" => byte_size(span["text"])})
+        ] do
+      bad = Map.put(finding, "evidence_spans", [invalid])
+
+      rejected =
+        ProseQualityService.evaluate(text, ctx, semantic_fn: fn _, _ -> {:ok, [finding, bad]} end)
+
+      assert rejected.review_status == :unavailable
+      assert rejected.policy.action == :quality_review_unavailable
+      assert rejected.findings == []
+    end
+  end
+
   test "failing semantic evaluator → review unavailable, never faked as pass" do
     failing = fn _text, _ctx -> {:error, :timeout} end
     result = ProseQualityService.evaluate(@clean, %{}, semantic_fn: failing)
@@ -86,7 +145,7 @@ defmodule NovelApplication.ProseQualityServiceTest do
            "impact_scope" => "paragraph",
            "revision_scope" => "paragraph",
            "evidence_spans" => [
-             %{"text" => "他只是站在那里。", "sentence_start" => 1, "sentence_end" => 1}
+             %{"text" => "林越把木匣推到桌角，没有看师父的眼睛。", "sentence_start" => 1, "sentence_end" => 1}
            ]
          }
        ], "pc-quality-evaluator"}
@@ -123,7 +182,11 @@ defmodule NovelApplication.ProseQualityServiceTest do
              "reasoning" => "相同骨架没有形成递进。",
              "confidence" => 0.8,
              "evidence_spans" => [
-               %{"text" => "他猛地侧身。他一刀劈下。", "sentence_start" => 1, "sentence_end" => 2}
+               %{
+                 "text" => "他走进房间，看了看四周，坐了下来。\n他拿起书本，翻了翻几页，放了下来。",
+                 "sentence_start" => 1,
+                 "sentence_end" => 2
+               }
              ],
              "impact_scope" => "local",
              "revision_scope" => "local",
@@ -156,7 +219,7 @@ defmodule NovelApplication.ProseQualityServiceTest do
              "reasoning" => "evaluator 自报场字段。",
              "confidence" => 0.8,
              "evidence_spans" => [
-               %{"text" => "他猛地侧身。", "sentence_start" => 1, "sentence_end" => 1}
+               %{"text" => "他走进房间，看了看四周，坐了下来。", "sentence_start" => 1, "sentence_end" => 1}
              ],
              "impact_scope" => "local",
              "revision_scope" => "local",
@@ -190,7 +253,7 @@ defmodule NovelApplication.ProseQualityServiceTest do
              "reasoning" => "场 id 不在 brief 白名单。",
              "confidence" => 0.7,
              "evidence_spans" => [
-               %{"text" => "他猛地侧身。", "sentence_start" => 1, "sentence_end" => 1}
+               %{"text" => "他走进房间，看了看四周，坐了下来。", "sentence_start" => 1, "sentence_end" => 1}
              ],
              "impact_scope" => "local",
              "revision_scope" => "local",

@@ -1,7 +1,92 @@
 defmodule NovelApplication.AgentPlanToolContract do
   @moduledoc "B26：计划工具输入单一真源，判断选择计划与独立起草/修订共用。"
 
+  alias NovelCommon.Contracts.{ToolArgumentSchema, ToolOutputContract}
+
   @draft_tool_name "agent_plan_draft"
+  @prose_keys ~w(authoring_intent target_chapter target_chapter_ref requested_chapter_raw target_word_count)a
+
+  @doc "正文判断与计划共用的原生字段合同；其它能力不携带此字段族。"
+  def prose_parameter_properties do
+    nullable_text = %{anyOf: [%{type: "string", minLength: 1}, %{type: "null"}]}
+
+    %{
+      authoring_intent: %{
+        anyOf: [%{type: "string", enum: ["none", "continuation", "rewrite"]}, %{type: "null"}],
+        description: "仅 prose_writing；明确提供 intent（continuation、rewrite 或 null），不要用描述文字。"
+      },
+      target_chapter:
+        Map.put(nullable_text, :description, "仅 prose_writing；真实目标章的展示标题，未确定填 null。"),
+      target_chapter_ref:
+        Map.put(
+          nullable_text,
+          :description,
+          "仅 prose_writing；从当前真实章目录复制 chapter_ref，不从标题造引用。未确定填 null。"
+        ),
+      requested_chapter_raw:
+        Map.put(nullable_text, :description, "仅 prose_writing；作者点名的章原文，未点名填 null。"),
+      target_word_count: %{
+        anyOf: [%{type: "integer", minimum: 1}, %{type: "null"}],
+        description: "仅 prose_writing；作者明确要求的正整数篇幅估计，未要求填 null。"
+      }
+    }
+  end
+
+  @doc "校验原始参数适用性与形状；真实引用资格由业务读口核验。"
+  def validate_prose_parameters(target, args, opts \\ []) do
+    supplied = Enum.filter(@prose_keys, &has_field?(args, &1))
+
+    cond do
+      target != "prose_writing" and supplied != [] ->
+        {:error, {:prose_parameter_field_conflict, %{capability: target, fields: supplied}}}
+
+      target != "prose_writing" ->
+        :ok
+
+      :authoring_intent not in supplied and not Keyword.get(opts, :allow_missing_intent, false) ->
+        {:error, :missing_authoring_intent}
+
+      Enum.any?(supplied, fn key ->
+        not ToolArgumentSchema.valid?(
+          field(args, key),
+          Map.fetch!(prose_parameter_properties(), key)
+        )
+      end) ->
+        {:error, :invalid_prose_parameters}
+
+      not valid_chapter_ref?(field(args, :target_chapter_ref)) ->
+        {:error, :invalid_target_chapter_ref}
+
+      true ->
+        :ok
+    end
+  end
+
+  @doc "同源归一化已验正文参数，未确定的值保持 nil；保留原篇幅估计上界。"
+  def prose_parameters(args) do
+    Map.new(@prose_keys, fn key -> {key, normalize_prose_parameter(key, field(args, key))} end)
+  end
+
+  defp normalize_prose_parameter(:authoring_intent, nil), do: nil
+
+  defp normalize_prose_parameter(:authoring_intent, value) when is_atom(value),
+    do: Atom.to_string(value)
+
+  defp normalize_prose_parameter(:target_word_count, n) when is_integer(n) and n > 0,
+    do: min(n, 20_000)
+
+  defp normalize_prose_parameter(_key, value) when is_binary(value), do: String.trim(value)
+  defp normalize_prose_parameter(_key, value), do: value
+
+  defp valid_chapter_ref?(nil), do: true
+  defp valid_chapter_ref?("chapter:" <> uuid), do: match?({:ok, _}, Ecto.UUID.cast(uuid))
+  defp valid_chapter_ref?(_), do: false
+
+  defp has_field?(args, key),
+    do: Map.has_key?(args, key) or Map.has_key?(args, Atom.to_string(key))
+
+  defp field(args, key), do: Map.get(args, key, Map.get(args, Atom.to_string(key)))
+
   def tool(tool_name \\ @draft_tool_name) do
     %{
       name: tool_name,
@@ -154,27 +239,22 @@ defmodule NovelApplication.AgentPlanToolContract do
                   "target_tool_ref"
                 ],
                 additionalProperties: false,
-                properties: %{
-                  step_id: %{type: "string", minLength: 1},
-                  kind: %{type: "string", enum: ["explore", "act"]},
-                  description: %{type: "string", minLength: 1},
-                  success_criteria: %{type: "array", items: %{type: "string"}},
-                  depends_on: %{type: "array", items: %{type: "string"}},
-                  target_tool_ref: %{type: "string", minLength: 1},
-                  write_intent: %{type: "string", enum: ["none", "tentative"]},
-                  risk_hint: %{type: "string", enum: ["low", "medium", "high"]},
-                  authoring_intent: %{
-                    anyOf: [
-                      %{type: "string", enum: ["none", "continuation", "rewrite"]},
-                      %{type: "null"}
-                    ]
-                  },
-                  target_chapter: %{anyOf: [%{type: "string"}, %{type: "null"}]},
-                  target_chapter_ref: %{anyOf: [%{type: "string"}, %{type: "null"}]},
-                  requested_chapter_raw: %{anyOf: [%{type: "string"}, %{type: "null"}]},
-                  target_word_count: %{anyOf: [%{type: "integer"}, %{type: "null"}]},
-                  exploration_query: %{anyOf: [%{type: "string"}, %{type: "null"}]}
-                }
+                properties:
+                  Map.merge(
+                    %{
+                      step_id: %{type: "string", minLength: 1},
+                      kind: %{type: "string", enum: ["explore", "act"]},
+                      description: %{type: "string", minLength: 1},
+                      success_criteria: %{type: "array", items: %{type: "string"}},
+                      depends_on: %{type: "array", items: %{type: "string"}},
+                      target_tool_ref: %{type: "string", minLength: 1},
+                      artifact_type: ToolOutputContract.world_artifact_field_schema(),
+                      write_intent: %{type: "string", enum: ["none", "tentative"]},
+                      risk_hint: %{type: "string", enum: ["low", "medium", "high"]},
+                      exploration_query: %{anyOf: [%{type: "string"}, %{type: "null"}]}
+                    },
+                    prose_parameter_properties()
+                  )
               }
             }
           }

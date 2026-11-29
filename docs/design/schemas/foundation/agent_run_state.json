@@ -14,6 +14,7 @@
     "work_id": { "type": ["string", "null"] },
     "session_id": { "type": ["string", "null"] },
     "parent_turn_ref": { "type": ["string", "null"] },
+    "origin_turn_ref": { "type": ["string", "null"], "description": "已提供的真实入口 turn 引用；仅分配的父执行段标识不自动取得来源资格。" },
     "origin_frame_ref": { "type": ["string", "null"] },
     "profile_ref": { "type": ["string", "null"] },
     "trigger": { "type": ["object", "null"], "additionalProperties": true },

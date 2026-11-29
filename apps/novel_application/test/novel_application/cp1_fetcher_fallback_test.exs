@@ -30,6 +30,50 @@ defmodule NovelApplication.CP1FetcherFallbackTest do
     refute DialogueContext.has_context?(ctx)
   end
 
+  test "execution uses the current configured source, never an earlier stage or explicit old snapshot" do
+    run = %{workspace_id: "w1", work_id: "w1", session_id: "s1", goal: %{text: "当前目标"}}
+    old = %DialogueContext{work_id: "w1", current_work_snapshot: %{"title" => "旧作品"}}
+    parent = self()
+
+    reader = fn "w1", "当前目标", "s1" ->
+      send(parent, :source_read)
+
+      {:ok,
+       %DialogueContext{
+         work_id: "w1",
+         current_work_snapshot: %{"title" => "当前作品"},
+         source_status: %{work: :ok}
+       }}
+    end
+
+    spec = %{context: old, context_fetcher: reader}
+
+    assert %{current_work_snapshot: %{"title" => "当前作品"}} =
+             ContextAssembler.current_for_execution(spec, run, "turn-1", "prose_writing")
+
+    assert_received :source_read
+    refute_received :source_read
+
+    assert %{current_work_snapshot: nil} =
+             ContextAssembler.current_for_execution(spec, run, "turn-2", "character_design")
+
+    refute_received :source_read
+
+    failed = %{spec | context_fetcher: fn _, _, _ -> raise "read failed" end}
+
+    assert %{
+             current_work_snapshot: nil,
+             structured_chapters: [],
+             source_status: %{work: :unavailable}
+           } =
+             ContextAssembler.current_for_execution(failed, run, "turn-3", "prose_writing")
+
+    foreign = %{spec | context_fetcher: fn _, _, _ -> {:ok, %{old | work_id: "foreign"}} end}
+
+    assert %{current_work_snapshot: nil, source_status: %{work: :unavailable}} =
+             ContextAssembler.current_for_execution(foreign, run, "turn-4", "plot_outline")
+  end
+
   test "正常 fetcher 不受影响" do
     ok = fn workspace_id, _text, _session_id ->
       {:ok,

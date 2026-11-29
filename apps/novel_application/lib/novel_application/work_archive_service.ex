@@ -115,6 +115,8 @@ defmodule NovelApplication.WorkArchiveService do
             seq: chapter.seq,
             title: chapter.title,
             volume: volume.title,
+            volume_ref: "volume:#{volume.id}",
+            volume_seq: volume.seq,
             has_prose: chapter.word_count > 0
           }
         end)

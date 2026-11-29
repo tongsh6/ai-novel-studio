@@ -21,6 +21,18 @@ defmodule NovelApplication.ProseFormCandidateAnalyzerTest do
     assert candidate["signals"]["punctuation_skeleton"] == "，。"
   end
 
+  @tag :s4_k09_evidence
+  test "form candidate quote is the exact original interval including CRLF and indentation" do
+    text = "他要活着。\r\n  他要回去。\n\t他要雪耻。"
+    assert [candidate] = ProseFormCandidateAnalyzer.detect(text)
+    assert [span] = candidate["evidence_spans"]
+    assert span["text"] == text
+    assert span["sentence_start"] == 1
+    assert span["sentence_end"] == 3
+    assert span["start_offset"] == 0
+    assert span["end_offset"] == byte_size(text)
+  end
+
   test "does not recall non-consecutive or materially different structures" do
     text =
       "他推开门。雨水从檐角砸下来，院中无人应声。她隔着窗纸问了一句是谁。灯芯忽然爆响，照亮桌边那封信。"

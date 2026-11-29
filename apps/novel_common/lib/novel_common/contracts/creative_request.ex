@@ -14,6 +14,7 @@ defmodule NovelCommon.Contracts.CreativeRequest do
           artifact_type: atom(),
           creative_brief: String.t(),
           context_text: String.t(),
+          material_coverage: map(),
           source_turn_ref: String.t(),
           source_input_ref: String.t() | nil,
           decision_packet: map() | nil,
@@ -36,6 +37,7 @@ defmodule NovelCommon.Contracts.CreativeRequest do
     :source_turn_ref,
     source_input_ref: nil,
     context_text: "",
+    material_coverage: %{},
     # VS-00E：execution_brief 为已渲染的场级执行简述文本（进 provider message），
     # decision_packet 为决策包摘要（trace 用）；动态材料由原生 Scope 字段承载。
     decision_packet: nil,

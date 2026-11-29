@@ -138,7 +138,7 @@ defmodule NovelPersistence.InteractionLifecycle do
     end
   end
 
-  @doc "仅从同作用域、同 trace 的已提交结果恢复作者可见来源元数据，不生成模型认知。"
+  @doc "仅从同作用域、同 turn、同 trace 的已提交结果恢复来源元数据；无匹配结果返回 nil。"
   def trace_metadata(work, session, turn, trace) do
     row =
       from(i in Interaction,
@@ -148,13 +148,14 @@ defmodule NovelPersistence.InteractionLifecycle do
         where:
           fragment("json_extract(?, '$.turn_result.trace_summary.trace_ref')", i.content) ==
             ^trace,
+        where: fragment("json_extract(?, '$.turn_result.turn_id')", i.content) == ^turn,
         order_by: [desc: i.updated_at],
         limit: 1
       )
       |> Repo.one()
 
     case row do
-      nil -> %{}
+      nil -> nil
       row -> author_trace_metadata(row.content["turn_result"])
     end
   end

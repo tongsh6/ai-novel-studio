@@ -13,8 +13,101 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
 
   @work "work-agent-prose-flow"
 
+  test "使命生成后作者修改真实章设计，正文等待作者而不消费旧使命" do
+    alias NovelPersistence.Repo
+    alias NovelPersistence.Schemas.{Work, Volume, Chapter}
+
+    parent = self()
+    work = Repo.insert!(%Work{title: "使命当前资格"})
+    volume = Repo.insert!(%Volume{work_id: work.id, seq: 1, title: "第一卷"})
+    direction = %{"plot_progress" => "主角前往东门", "information_release" => "旧公司实验暂不揭示"}
+
+    chapter =
+      Repo.insert!(%Chapter{
+        work_id: work.id,
+        volume_id: volume.id,
+        seq: 1,
+        title: "第01章：开端",
+        summary: "寻找出口",
+        plan_direction: direction
+      })
+
+    chapter_ref = "chapter:#{chapter.id}"
+    {:ok, session} = NovelPersistence.WorkSessionRepo.ensure_active_for_work(work.id)
+    fetcher = NovelPersistence.WorkspaceContext.context_fetcher_with_query()
+
+    writer = fn prompt ->
+      cond do
+        plan_draft_prompt?(prompt) ->
+          {:ok,
+           with_provider_call(
+             TestAgenticLoopFixtures.prose_plan_draft(prompt, target_chapter_ref: chapter_ref),
+             "pc-mission-stale-plan"
+           )}
+
+        mission_prompt?(prompt) ->
+          send(parent, {:old_mission_request, prompt})
+
+          Repo.get!(Chapter, chapter.id)
+          |> Ecto.Changeset.change(plan_direction: Map.put(direction, "plot_progress", "主角前往西门"))
+          |> Repo.update!()
+
+          {:ok, with_provider_call(mission_result(), "pc-mission-stale-derived")}
+
+        true ->
+          send(parent, {:unexpected_writer, prompt})
+          {:error, %{type: :provider_error, message: "must not dispatch writer"}}
+      end
+    end
+
+    run_id =
+      start_prose_run!(
+        %{
+          work_id: work.id,
+          workspace_id: work.id,
+          session_id: session.id,
+          turn_id: "turn-mission-stale",
+          context_fetcher: fetcher,
+          context_override: TestAgenticLoopFixtures.prose_drafting_context(work.id, chapter.id),
+          chapter_index_reader: NovelPersistence.WorkspaceContext.chapter_index_reader(),
+          ledger_reader: fn _ -> [] end,
+          written_progress_reader: fn _ -> nil end,
+          quality_provider_execution: %Execution{
+            result_fn: fn _ -> flunk("stale mission must not dispatch evaluator") end
+          }
+        },
+        writer,
+        parent
+      )
+
+    events =
+      NovelApplication.TestAgentEventRelay.collect_agent_events_until(:awaiting_author, 3_000)
+
+    assert_receive {:old_mission_request, old_request}
+    assert prompt_text(old_request) =~ "主角前往东门"
+    refute prompt_text(old_request) =~ "主角前往西门"
+    awaiting = NovelApplication.TestAssertions.find_event!(events, :awaiting_author)
+    assert "mission_basis_stale" in awaiting.reason_codes
+    gate = NovelApplication.TestAssertions.find_event!(events, :gate_decided)
+    assert gate.payload.first_blocking_gate == "missing_policy"
+    assert gate.payload.decision_type == :require_clarification
+    assert gate.payload.gate_order_version == "adr-0005-v2"
+
+    assert awaiting.summary =~ "没有生成候选"
+    refute Enum.any?(events, fn {type, _event} -> type == :artifact_created end)
+    refute_received {:unexpected_writer, _}
+    assert {:ok, state} = AgentRunService.state(run_id)
+    assert state.run.status == :awaiting_author
+    assert state.run.pending_artifact_refs == []
+    assert state.run.consumed_budget.provider_calls == 2
+    assert state.run.consumed_budget.tool_calls == 0
+    assert state.stage_state.agent_plan_cursor == 2
+    assert Repo.get!(Chapter, chapter.id).plan_direction["plot_progress"] == "主角前往西门"
+  end
+
   test "bounded prose run uses run work identity for reads, persistence, quality and finalization" do
     parent = self()
+    read_counts = :atomics.new(2, [])
 
     writer = fn prompt ->
       cond do
@@ -150,25 +243,47 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
           {:ok, %{run_id: attrs.run_id, duplicate?: false}}
 
         :result, attrs ->
-          send(parent, {:recorded_prose_turn, attrs.workspace_id, attrs.turn_result})
+          send(
+            parent,
+            {:recorded_prose_turn, attrs.workspace_id, attrs.turn_result, attrs[:decision_trace]}
+          )
+
           {:ok, :recorded}
 
         _operation, _attrs ->
           {:ok, :recorded}
       end,
       quality_provider_execution: %Execution{result_fn: evaluator},
-      chapter_prose_reader: fn work_id, _chapter ->
-        send(parent, {:prose_reader_work_id, :chapter_prose, work_id})
-        ""
-      end,
+      chapter_prose_reader:
+        NovelApplication.TestAgenticLoopFixtures.prose_reader(fn work_id, _chapter ->
+          send(parent, {:prose_reader_work_id, :chapter_prose, work_id})
+          ""
+        end),
       chapter_summary_reader: %{},
       character_reader: fn work_id ->
         send(parent, {:prose_reader_work_id, :character, work_id})
-        []
+        n = :atomics.add_get(read_counts, 1, 1)
+
+        if n <= 2,
+          do: [%{name: "同源主角", narrative_role: "PROTAGONIST", summary: "当前档案", work_id: work_id}],
+          else: [%{name: "后读冲突角色", narrative_role: "MINOR"}]
       end,
       ledger_reader: fn work_id ->
         send(parent, {:prose_reader_work_id, :ledger, work_id})
-        []
+        n = :atomics.add_get(read_counts, 2, 1)
+
+        [
+          %{
+            id: "ledger-shared",
+            work_id: work_id,
+            ledger: "arc",
+            subject_ref: "character:shared",
+            subject_label: if(n <= 2, do: "同源弧光", else: "后读冲突弧光"),
+            status: "STALLED",
+            revision: 3,
+            payload: %{"last_seen_seq" => 1}
+          }
+        ]
       end,
       written_progress_reader: fn work_id ->
         send(parent, {:prose_reader_work_id, :written_progress, work_id})
@@ -277,6 +392,13 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
     assert is_binary(writer_scope["operation"]["creative_brief"])
     assert writer_scope["operation"]["creative_brief"] != ""
     assert writer_scope["operation"]["execution_brief"] =~ "场级执行简述"
+    assert writer_scope["operation"]["context_text"] =~ "同源主角"
+    assert writer_scope["operation"]["progress_state"] =~ "同源弧光"
+    refute writer_scope["operation"]["context_text"] =~ "后读冲突角色"
+    refute writer_scope["operation"]["context_text"] =~ "承重事实缺席提示"
+    refute writer_scope["operation"]["progress_state"] =~ "后读冲突弧光"
+    assert writer_scope["coverage"]["character_roster"]["status"] == "partial"
+    assert writer_scope["coverage"]["progress_state"]["status"] == "partial"
 
     # B27/R02：共享规则保持静态，任务与覆盖从原生 Scope 读取；作者原文独立保留。
     assert NovelApplication.TestAgenticLoopFixtures.prompt_text(writer_prompt) =~ "## 创作协作共同规则"
@@ -353,9 +475,12 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
     assert_receive {:agent_event, :artifact_created, artifact_event}, 500
     assert_receive {:recorded_prose_input, recorded_text}, 500
     assert recorded_text == input.text
-    assert_receive {:recorded_prose_turn, @work, recorded_result}, 500
+    assert_receive {:recorded_prose_turn, @work, recorded_result, trace}, 500
     assert recorded_result.turn_id == artifact_event.payload.turn_result.turn_id
-
+    assert trace.trace_id == recorded_result.trace_summary.trace_ref
+    assert trace.turn_result_ref == recorded_result.turn_id
+    assert trace.workspace_id == @work
+    assert trace.session_id == input.session_id
     assert_receive {:agent_event, :evaluation_made, prose_decision}, 500
     assert prose_decision.payload.loop_decision_type == :goal_satisfied
     assert_receive {:agent_event, :run_completed, _}, 500
@@ -367,6 +492,10 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
     assert_receive {:prose_reader_work_id, :character, @work}
     assert_receive {:prose_reader_work_id, :ledger, @work}
     assert_receive {:prose_reader_work_id, :written_progress, @work}
+    # One physical read in the mission step, one in actual execution shared
+    # by qualification, Writer and its presence check. No third read.
+    assert :atomics.get(read_counts, 1) == 2
+    assert :atomics.get(read_counts, 2) == 2
     refute_receive {:prose_reader_work_id, _, "work-stale-prose-input"}, 10
     refute_receive {:prose_reader_work_id, _, "workspace-agent-prose-flow"}, 10
     # WR01：context + chapter_mission + prose_writing 三步；写前推理 +1 调用。
@@ -567,7 +696,10 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
         plan_draft_prompt?(prompt) ->
           {:ok,
            with_provider_call(
-             TestAgenticLoopFixtures.prose_plan_draft(prompt, target_chapter_ref: chapter_ref),
+             TestAgenticLoopFixtures.prose_plan_draft(prompt,
+               target_chapter_ref: chapter_ref,
+               target_word_count: 900
+             ),
              "pc-agent-prose-cont-planner"
            )}
 
@@ -623,16 +755,17 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
     end
 
     input = %{
-      text: "接着第01章：开端往下写一段正文，自然衔接前文。",
+      text: "接着第01章：开端往下写约900字正文，自然衔接前文。",
       workspace_id: @work,
       work_id: @work,
       session_id: "session-agent-prose-cont",
       turn_id: "turn-agent-prose-cont",
       quality_provider_execution: %Execution{result_fn: evaluator},
       # B25 CP2b：有 ref 时前文按 ref 精确读（生产读端口同语义：ref 优先、title 兼容）。
-      chapter_prose_reader: fn _work_id, chapter ->
-        if chapter in ["第01章：开端", chapter_ref], do: prior_prose, else: ""
-      end,
+      chapter_prose_reader:
+        NovelApplication.TestAgenticLoopFixtures.prose_reader(fn _work_id, chapter ->
+          if chapter == chapter_ref, do: prior_prose, else: ""
+        end),
       chapter_summary_reader: %{},
       character_reader: fn _work_id -> [] end
     }
@@ -660,6 +793,10 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
     assert NovelApplication.TestAgenticLoopFixtures.prompt_text(writer_prompt) =~ prior_prose
 
     assert_receive {:agent_event, :artifact_created, artifact_event}, 2_000
+    task = TestProviderPrompt.scope_content(writer_prompt)["authoring_task"]
+    assert task["kind"] == "continuation"
+    assert task["scope"]["target_chapter_ref"] == chapter_ref
+    assert task["output_contract"]["target_word_count"] == 900
     assert_receive {:agent_event, :run_completed, _}, 2_000
 
     turn_result = artifact_event.payload.turn_result
@@ -777,9 +914,10 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
       session_id: "session-agent-prose-noint",
       turn_id: "turn-agent-prose-noint",
       quality_provider_execution: %Execution{result_fn: evaluator},
-      chapter_prose_reader: fn _work_id, chapter ->
-        if chapter == "第01章：开端", do: prior_prose, else: ""
-      end,
+      chapter_prose_reader:
+        NovelApplication.TestAgenticLoopFixtures.prose_reader(fn _work_id, chapter ->
+          if chapter == "chapter:77777777-7777-4777-8777-777777777777", do: prior_prose, else: ""
+        end),
       chapter_summary_reader: %{},
       character_reader: fn _work_id -> [] end
     }
@@ -899,7 +1037,8 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
       session_id: "session-agent-prose-retry",
       turn_id: "turn-agent-prose-retry",
       quality_provider_execution: %Execution{result_fn: evaluator},
-      chapter_prose_reader: fn _work_id, _chapter -> "" end,
+      chapter_prose_reader:
+        NovelApplication.TestAgenticLoopFixtures.prose_reader(fn _work_id, _chapter -> "" end),
       chapter_summary_reader: %{},
       character_reader: fn _work_id -> [] end
     }
@@ -1112,7 +1251,8 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
           work_id: @work,
           session_id: "session-b23-prose-cp3",
           turn_id: "turn-b23-prose-cp3",
-          chapter_prose_reader: fn _work_id, _chapter -> "" end,
+          chapter_prose_reader:
+            NovelApplication.TestAgenticLoopFixtures.prose_reader(fn _work_id, _chapter -> "" end),
           chapter_summary_reader: %{},
           character_reader: fn _work_id -> [] end
         },
@@ -1349,6 +1489,31 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
     refute author_result.assistant_message.text =~ "writer-scoped-call"
     refute author_result.assistant_message.text =~ "continuation_decision"
     refute author_result.assistant_message.text =~ "prose_writing"
+
+    assert [entry] =
+             NovelPersistence.MemoryLog.transcript(session.id)
+             |> Enum.filter(&(&1.role == "assistant" and &1.turn_id == author_result.turn_id))
+
+    assert [trace] =
+             NovelPersistence.TraceRepository.list_by_scope(
+               work.id,
+               session.id,
+               author_result.turn_id
+             )
+
+    assert trace.trace_id == author_result.trace_summary.trace_ref
+    assert trace.trace_id == get_in(entry.content, ["turn_result", "trace_summary", "trace_ref"])
+    assert trace.turn_result_ref == author_result.turn_id
+
+    assert {:ok, report} =
+             NovelApplication.TraceReplayService.fetch_turn_report(
+               work.id,
+               session.id,
+               author_result.turn_id
+             )
+
+    refute "turn_result_ref" in report.replay_report.missing_trace_refs
+    refute report.replay_report.provider_called
   end
 
   test "D2 actionable quality finding revises plan before waiting for author" do

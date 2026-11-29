@@ -1905,11 +1905,25 @@ defmodule NovelPersistence.AdoptionRepository do
   @spec renumber_chapters(String.t(), [map()], [map()], keyword()) ::
           {:ok, map()} | {:error, atom() | tuple()}
   def renumber_chapters(work_id, mapping, expected_base_versions, opts \\ []) do
-    with {:ok, work_uuid} <- Ecto.UUID.cast(work_id),
-         {:ok, targets} <- normalize_renumber_mapping(work_uuid, mapping),
-         :ok <- validate_renumber_same_volume(work_uuid, Keyword.get(opts, :volume_ref)) do
-      dispatch_renumber(work_uuid, targets, expected_base_versions, opts)
+    with {:ok, work_uuid} <- Ecto.UUID.cast(work_id) do
+      Repo.transaction(fn ->
+        result =
+          with {:ok, targets} <- normalize_renumber_mapping(work_uuid, mapping),
+               :ok <-
+                 validate_renumber_same_volume(work_uuid, targets, Keyword.get(opts, :volume_ref)) do
+            dispatch_renumber(work_uuid, targets, expected_base_versions, opts)
+          end
+
+        case result do
+          {:ok, receipt} -> receipt
+          {:error, reason} -> Repo.rollback(reason)
+        end
+      end)
     end
+  rescue
+    _error in Ecto.ConstraintError -> {:error, :duplicate_seq}
+    _error in Ecto.StaleEntryError -> {:error, :partial_failure}
+    _ -> {:error, :partial_failure}
   end
 
   # 幂等重放：目标章已全部位于 new_seq → 已提交回执（duplicate），不再报 stale。
@@ -2093,28 +2107,29 @@ defmodule NovelPersistence.AdoptionRepository do
   defp duplicate_refs?(targets),
     do: length(Enum.uniq_by(targets, & &1.chapter_ref)) != length(targets)
 
-  defp validate_renumber_expected(_work_uuid, targets, expected) do
+  defp validate_renumber_expected(work_uuid, targets, expected) do
     expected_map =
-      expected
-      |> List.wrap()
-      |> Enum.reduce(%{}, fn item, acc ->
+      Map.new(List.wrap(expected), fn item ->
         ref = Map.get(item, "chapter_ref") || Map.get(item, :chapter_ref)
         seq = Map.get(item, "expected_seq") || Map.get(item, :expected_seq)
-        Map.put(acc, ref, seq)
+        version = Map.get(item, "version", Map.get(item, :version))
+        {ref, {seq, version}}
       end)
 
     Enum.reduce_while(targets, :ok, fn target, :ok ->
-      expected_seq =
-        Map.get(
-          expected_map,
-          target.chapter_ref,
-          Map.get(expected_map, :default, target.chapter.seq)
-        )
+      {expected_seq, expected_version} = Map.get(expected_map, target.chapter_ref, {nil, nil})
 
       cond do
-        not is_integer(expected_seq) -> {:halt, {:error, :stale_base_version}}
-        target.chapter.seq != expected_seq -> {:halt, {:error, :stale_base_version}}
-        true -> {:cont, :ok}
+        target.chapter.seq != expected_seq ->
+          {:halt, {:error, :stale_base_version}}
+
+        not is_nil(expected_version) and
+            chapter_version_from_drafts(accepted_draft_refs(work_uuid, target.chapter.id)) !=
+              expected_version ->
+          {:halt, {:error, :stale_base_version}}
+
+        true ->
+          {:cont, :ok}
       end
     end)
   end
@@ -2149,45 +2164,28 @@ defmodule NovelPersistence.AdoptionRepository do
     end
   end
 
-  defp validate_renumber_same_volume(_work_uuid, nil), do: :ok
+  defp validate_renumber_same_volume(_work_uuid, _targets, nil), do: :ok
 
-  defp validate_renumber_same_volume(_work_uuid, "volume:" <> uuid) do
-    case Ecto.UUID.cast(uuid) do
-      {:ok, _} -> :ok
-      :error -> {:error, :cross_work_scope}
+  defp validate_renumber_same_volume(work_uuid, targets, volume_ref) do
+    with {:ok, %Volume{id: volume_id}} <- fetch_scope_volume(work_uuid, volume_ref),
+         true <- Enum.all?(targets, &(&1.chapter.volume_id == volume_id)) do
+      :ok
+    else
+      _ -> {:error, :cross_work_scope}
     end
   end
-
-  defp validate_renumber_same_volume(_work_uuid, _ref), do: {:error, :out_of_range}
 
   defp renumber_already_applied?(targets) do
     Enum.all?(targets, fn target -> target.chapter.seq == target.new_seq end)
   end
 
+  # 已在 renumber_chapters 的事务内完成当前事实读取与校验。
   defp execute_renumber(work_uuid, targets) do
     temp_offset = 1_000_000
-    ts = System.os_time(:microsecond)
-
-    mapping_result =
-      Repo.transaction(fn ->
-        apply_renumber_temp!(targets, temp_offset)
-        apply_renumber_final!(targets)
-        verify_renumber_applied!(targets)
-
-        %{mapping: targets, work_id: work_uuid, at: ts}
-      end)
-
-    case mapping_result do
-      {:ok, %{mapping: applied}} ->
-        {:ok, renumber_receipt(applied, work_uuid, duplicate: false)}
-
-      {:error, reason} ->
-        {:error, renumber_conflict_reason(reason)}
-    end
-  rescue
-    _error in Ecto.ConstraintError -> {:error, :duplicate_seq}
-    _error in Ecto.StaleEntryError -> {:error, :partial_failure}
-    _ -> {:error, :partial_failure}
+    apply_renumber_temp!(targets, temp_offset)
+    apply_renumber_final!(targets)
+    verify_renumber_applied!(targets)
+    {:ok, renumber_receipt(targets, work_uuid, duplicate: false)}
   end
 
   # B69：两阶段重编号必须写「数据库当前事实」。from_seq == to_seq 时对 phase1 之前
@@ -2223,14 +2221,6 @@ defmodule NovelPersistence.AdoptionRepository do
 
     if updated != 1, do: raise("renumber_update_count_mismatch")
   end
-
-  defp renumber_conflict_reason(%Ecto.Changeset{} = changeset) do
-    if Enum.any?(changeset.errors, fn {_field, {msg, _}} -> msg =~ "unique" end),
-      do: :duplicate_seq,
-      else: :partial_failure
-  end
-
-  defp renumber_conflict_reason(_), do: :partial_failure
 
   defp renumber_receipt(targets, work_uuid, opts) do
     mapping =

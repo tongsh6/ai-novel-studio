@@ -21,7 +21,7 @@ defmodule NovelApplication.TraceReplayServiceTest do
   } do
     turn_id = "turn-replay-#{System.unique_integer([:positive, :monotonic])}"
 
-    {:ok, _} =
+    {:ok, record} =
       TraceRepository.insert(%{
         workspace_id: work.id,
         session_id: session.id,
@@ -50,7 +50,32 @@ defmodule NovelApplication.TraceReplayServiceTest do
     assert report.trace_summary.decision_type == "reply_only"
     assert report.trace_summary.replay_provider_called == false
     assert report.replay_report.provider_called == false
+    # A recorded trace is not proof that its claimed result was committed.
+    assert report.replay_report.result_status == "partial"
+    assert "turn_result_ref" in report.replay_report.missing_trace_refs
+
+    assert %{status: :missing} =
+             Enum.find(report.replay_report.required_questions, &(&1.id == :turn_result_surface))
+
+    refute Enum.any?(
+             report.replay_report.chain_summary,
+             &(&1.step == "turn_result" and &1.note == "TurnResult emitted")
+           )
+
+    # Neither another session's result nor a different trace establishes this delivery.
+    {:ok, other_session} = WorkSessionRepo.create(%{work_id: work.id, title: "其他会话"})
+    persist_result_fixture(work.id, other_session.id, turn_id, record.trace_id)
+    persist_result_fixture(work.id, session.id, turn_id, "unrelated-trace")
+    assert {:ok, unmatched} = TraceReplayService.fetch_turn_report(work.id, session.id, turn_id)
+    assert unmatched.replay_report.result_status == "partial"
+
+    persist_result_fixture(work.id, session.id, turn_id, record.trace_id)
+    assert {:ok, report} = TraceReplayService.fetch_turn_report(work.id, session.id, turn_id)
     assert report.replay_report.result_status == "complete"
+    assert report.replay_report.missing_trace_refs == []
+
+    assert %{status: :answered} =
+             Enum.find(report.replay_report.required_questions, &(&1.id == :turn_result_surface))
 
     # B81 CP4：会话级 canonical 回查作为报告的补充证据（空会话是合法空历史）。
     assert report.trace_summary.session_authoring_history.status == :ok
@@ -442,6 +467,13 @@ defmodule NovelApplication.TraceReplayServiceTest do
           event_order: ["turn_result_emitted"]
         })
 
+      persist_result_fixture(
+        context.work.id,
+        context.session.id,
+        turn_id,
+        "trace-bounded-history-#{id}"
+      )
+
       assert {:ok, report} =
                TraceReplayService.fetch_turn_report(context.work.id, context.session.id, turn_id)
 
@@ -662,7 +694,27 @@ defmodule NovelApplication.TraceReplayServiceTest do
         event_order: ["turn_result_emitted"]
       })
 
+    persist_result_fixture(context.work.id, context.session.id, turn_id, trace_id)
+
     %{turn_id: turn_id, trace_id: trace_id}
+  end
+
+  # History and replay tests that assume successful delivery must persist its evidence separately.
+  defp persist_result_fixture(work_id, session_id, turn_id, trace_id) do
+    Repo.insert!(%NovelPersistence.Schemas.Interaction{
+      workspace_id: work_id,
+      session_id: session_id,
+      turn_id: turn_id,
+      role: "assistant",
+      content: %{
+        "text" => "已交付的回复",
+        "turn_result" => %{
+          "turn_id" => turn_id,
+          "assistant_message" => %{"text" => "已交付的回复"},
+          "trace_summary" => %{"trace_ref" => trace_id}
+        }
+      }
+    })
   end
 
   test "does not return same-turn trace from a different session", %{work: work, session: session} do

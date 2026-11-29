@@ -482,8 +482,7 @@ defmodule NovelWeb.WorkspaceChannel do
     session = socket.assigns[:session_id]
     expected_goal_version = Map.get(payload, "expected_goal_version")
 
-    with :ok <- validate_expected_goal_version(expected_goal_version),
-         :ok <- validate_submission_identity(payload, work, session, id),
+    with :ok <- validate_submission_identity(payload, work, session, id),
          {:ok, receipt} <-
            AgentRunService.steer_submission(%{
              work_id: work,
@@ -526,8 +525,8 @@ defmodule NovelWeb.WorkspaceChannel do
     end
   end
 
-  def handle_in("agent_command", %{"run_id" => run_id, "command" => command} = payload, socket) do
-    case dispatch_agent_command(socket, run_id, command, payload) do
+  def handle_in("agent_command", %{"run_id" => run_id, "command" => command}, socket) do
+    case dispatch_agent_command(socket, run_id, command) do
       :ok ->
         {:reply, {:ok, WorkspaceChannelCommandAck.build(run_id, command)}, socket}
 
@@ -548,7 +547,7 @@ defmodule NovelWeb.WorkspaceChannel do
   # --- Structure Panel / Reading Mode data handlers ---
 
   def handle_in("get_toc", payload, socket) do
-    work_id = Map.get(payload, "work_id") || socket.assigns[:work_id] || "lobby"
+    work_id = archive_work_id(payload, socket)
     data = NovelApplication.ReadingProjectionService.toc_for_display(work_id)
 
     LogEmit.emit(:channel, :get_toc, :done, %{
@@ -985,7 +984,7 @@ defmodule NovelWeb.WorkspaceChannel do
     _kind, _reason -> nil
   end
 
-  defp dispatch_agent_command(socket, run_id, command, payload) when is_binary(run_id) do
+  defp dispatch_agent_command(socket, run_id, command) when is_binary(run_id) do
     with :ok <- ensure_run_belongs_to_socket(socket, run_id) do
       case command do
         "pause" ->
@@ -997,14 +996,6 @@ defmodule NovelWeb.WorkspaceChannel do
         "cancel" ->
           AgentRunService.cancel(run_id)
 
-        "steer" ->
-          dispatch_steer(
-            socket,
-            run_id,
-            Map.get(payload, "text", ""),
-            Map.get(payload, "expected_goal_version")
-          )
-
         # A 方案（作者零操作）下不暴露手动整理命令：compact_transcript 是应用层
         # internal 能力（自动维护共用实现），见 VS-00L §16.16 二次修订。
         _ ->
@@ -1013,17 +1004,7 @@ defmodule NovelWeb.WorkspaceChannel do
     end
   end
 
-  defp dispatch_agent_command(_socket, _run_id, _command, _payload),
-    do: {:error, :unknown_command}
-
-  # DS03：steer 被接受后把作者补充持久化为 session Interaction——作者输入不得
-  # 只存在于 React state / AgentRun goal，刷新后必须能从 transcript 恢复。
-  defp dispatch_steer(_socket, run_id, text, expected_goal_version) do
-    with :ok <- validate_expected_goal_version(expected_goal_version),
-         {:ok, _steer_info} <- AgentRunService.steer(run_id, text, expected_goal_version) do
-      :ok
-    end
-  end
+  defp dispatch_agent_command(_socket, _run_id, _command), do: {:error, :unknown_command}
 
   defp ensure_run_belongs_to_socket(socket, run_id) do
     case AgentRunService.state(run_id) do
@@ -1210,11 +1191,6 @@ defmodule NovelWeb.WorkspaceChannel do
   defp timestamp_iso(%DateTime{} = timestamp), do: DateTime.to_iso8601(timestamp)
   defp timestamp_iso(_), do: nil
 
-  # B31 CP1 Q03/Q05：expected_goal_version 只接受正整数（nil 兼容旧 payload）。
-  defp validate_expected_goal_version(nil), do: :ok
-  defp validate_expected_goal_version(value) when is_integer(value) and value > 0, do: :ok
-  defp validate_expected_goal_version(_value), do: {:error, :invalid_expected_goal_version}
-
   defp agent_command_error_payload({:goal_version_conflict, current, expected}) do
     %{
       reason: "goal_version_conflict",
@@ -1393,8 +1369,7 @@ defmodule NovelWeb.WorkspaceChannel do
       work_id: socket.assigns[:work_id] || socket.assigns[:workspace_id] || "lobby",
       work_revision: current_work_revision(socket.assigns[:work_id]),
       session_id: socket.assigns[:session_id],
-      turn_id: action_input.source_turn_ref,
-      origin_frame_ref: "frame_#{action_input.source_turn_ref}_ledger_review"
+      turn_id: action_input.source_turn_ref
     }
 
     spec =
@@ -1448,8 +1423,7 @@ defmodule NovelWeb.WorkspaceChannel do
           work_id: socket.assigns[:work_id] || socket.assigns[:workspace_id] || "lobby",
           work_revision: current_work_revision(socket.assigns[:work_id]),
           session_id: socket.assigns[:session_id],
-          turn_id: action_input.source_turn_ref,
-          origin_frame_ref: "frame_#{action_input.source_turn_ref}_fact_inventory"
+          turn_id: action_input.source_turn_ref
         }
 
         spec =
@@ -2058,7 +2032,6 @@ defmodule NovelWeb.WorkspaceChannel do
       work_revision: current_work_revision(work_id),
       session_id: session_id,
       turn_id: action_input.source_turn_ref,
-      origin_frame_ref: "frame_#{action_input.source_turn_ref}_revision",
       source_turn_result: source_turn_result,
       action_input: action_input,
       memory_recorder: NovelApplication.persistence_interaction_recorder(),

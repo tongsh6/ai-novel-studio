@@ -21,6 +21,7 @@ defmodule NovelApplication.ChapterMissionService do
   alias NovelCommon.AuthoringSemantics
   alias NovelCommon.AuthorVisible.Text
   alias NovelCommon.Contracts.ToolArgumentSchema
+  alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.Compaction
   alias NovelDomain.ChapterMission
   alias NovelDomain.ChapterMissionInputs
@@ -56,13 +57,21 @@ defmodule NovelApplication.ChapterMissionService do
   def derive(%ChapterMissionInputs{} = inputs, provider_execution, opts \\ []) do
     kind = if Keyword.get(opts, :kind) == :planning, do: :planning, else: :prose
 
-    case request_ir(inputs, kind, opts) do
+    case prepare_mission_request(inputs, kind, opts) do
       {:ok, ir} ->
         derive_with_execution(ir, provider_execution, kind)
 
       {:error, reason} ->
         {:error, reason, %{provider_call_count: 0}}
     end
+  end
+
+  defp prepare_mission_request(inputs, kind, opts) do
+    if Enum.any?(inputs.source_coverage, fn {_key, coverage} ->
+         coverage["status"] == "unavailable"
+       end),
+       do: {:error, :mission_material_unavailable},
+       else: request_ir(inputs, kind, opts)
   end
 
   defp derive_with_execution(ir, provider_execution, kind) do
@@ -117,20 +126,192 @@ defmodule NovelApplication.ChapterMissionService do
   defp mission_scope(inputs, goal) do
     %{
       goal: goal || %{},
-      operation: %{
-        mission_inputs: %{
-          mode: Atom.to_string(inputs.mode),
-          chapter: mission_chapter(inputs.chapter),
-          items:
-            Enum.map(
-              inputs.items,
-              &Map.update!(&1, :group, fn group -> Atom.to_string(group) end)
-            ),
-          undated_foreshadow_count: inputs.undated_foreshadow_count,
-          written_progress: inputs.written_progress
-        }
-      }
+      operation: %{mission_inputs: mission_inputs_payload(inputs)}
     }
+  end
+
+  defp mission_inputs_payload(inputs) do
+    %{
+      mode: Atom.to_string(inputs.mode),
+      chapter: mission_chapter(inputs.chapter),
+      items:
+        Enum.map(inputs.items, &Map.update!(&1, :group, fn group -> Atom.to_string(group) end)),
+      undated_foreshadow_count: inputs.undated_foreshadow_count,
+      written_progress: inputs.written_progress,
+      source_coverage: inputs.source_coverage
+    }
+  end
+
+  @doc """
+  Requalify an already derived mission at the execution boundary. The original
+  successful receipt is the proof, not a reconstructed historical snapshot.
+  Author decisions take priority; their old rationale is historical evidence.
+  """
+  def current_for_execution(nil, _read, _request, _kind), do: {:ok, nil}
+
+  def current_for_execution(staged, read, request, kind) when is_function(read, 0) do
+    mission = ChapterMission.from_map(staged)
+
+    case read.() do
+      {%ChapterMission{} = author, _inputs} ->
+        if ChapterMission.author_version?(author),
+          do: {:ok, author_execution_projection(author)},
+          else: {:error, :unavailable}
+
+      {nil, _inputs} when mission.degraded ->
+        {:ok, mission}
+
+      {nil, inputs} when is_function(inputs, 0) ->
+        if ChapterMission.author_version?(mission) do
+          # The author-approved version was removed or can no longer be read.
+          {:error, :unavailable}
+        else
+          with {:ok, proof} <- mission_proof(request, mission, kind),
+               %ChapterMissionInputs{} = current <- inputs.() do
+            qualify_proof(proof, current, request, mission)
+          else
+            _ -> {:error, :unavailable}
+          end
+        end
+
+      _ ->
+        {:error, :unavailable}
+    end
+  rescue
+    _ -> {:error, :unavailable}
+  end
+
+  def current_for_execution(_staged, _read, _request, _kind), do: {:error, :unavailable}
+
+  defp author_execution_projection(mission) do
+    annotate = fn items ->
+      Enum.map(items, fn item ->
+        case item["basis_label"] do
+          text when is_binary(text) and text != "" ->
+            Map.put(item, "basis_label", "作者确认时依据（历史，不代表当前事实）： " <> text)
+
+          _ ->
+            item
+        end
+      end)
+    end
+
+    %{
+      mission
+      | must_advance: annotate.(mission.must_advance),
+        must_avoid: annotate.(mission.must_avoid)
+    }
+  end
+
+  defp mission_proof(%RequestIR{} = request, mission, kind) do
+    ref = ChapterMission.ref(mission)
+    owner = request.run[:run_id]
+    reason = "#{tool_name(kind)}_validated"
+
+    proofs =
+      for message <- request.messages,
+          get_in(message, [:canonical_ref, :run_id]) in [nil, owner],
+          is_nil(Map.get(message, :session_history_run_id)),
+          %{type: "validation_result", status: "passed", reason_code: ^reason, detail: detail} <-
+            message.blocks,
+          detail["mission_ref"] == ref,
+          is_binary(ref),
+          is_map(detail["mission_basis"]),
+          do: detail["mission_basis"]
+
+    case proofs do
+      [proof] -> {:ok, proof}
+      _ -> {:error, :unavailable}
+    end
+  end
+
+  defp mission_proof(_request, _mission, _kind), do: {:error, :unavailable}
+
+  defp qualify_proof(proof, inputs, request, mission) do
+    current_observations = observation_fingerprints(request) |> MapSet.new()
+    original_observations = MapSet.new(proof["observations"] || [])
+    current_fingerprint = fingerprint(mission_inputs_payload(inputs))
+
+    if proof["inputs"] == current_fingerprint and
+         proof["goal_version"] == map_get(request.run[:goal], :version) and
+         MapSet.subset?(original_observations, current_observations) do
+      {:ok, mission}
+    else
+      {:error, :stale}
+    end
+  end
+
+  defp mission_basis(request) do
+    %{
+      inputs: fingerprint(mission_input_scope(request)),
+      goal_version: map_get(request.run[:goal], :version),
+      observations: observation_fingerprints(request)
+    }
+  end
+
+  defp mission_input_scope(request) do
+    request.messages
+    |> Compaction.project()
+    |> Enum.reverse()
+    |> Enum.find_value(fn
+      %{
+        role: "scope_update",
+        provenance: "application",
+        blocks: [%{type: "scope", content: content}]
+      } ->
+        get_in(content, ["operation", "mission_inputs"])
+
+      _ ->
+        nil
+    end)
+  end
+
+  defp observation_fingerprints(request) do
+    request
+    |> RequestIR.usable_observations()
+    |> Enum.map(&fingerprint/1)
+    |> Enum.uniq()
+    |> Enum.sort()
+  end
+
+  defp fingerprint(value) do
+    :crypto.hash(:sha256, :erlang.term_to_binary(RequestIR.json_value(value), [:deterministic]))
+    |> Base.encode16(case: :lower)
+  end
+
+  @doc "Current requalification must not turn a failed configured reader into true empty."
+  def read_current(reader, work_id, default) when is_function(reader, 1) do
+    case reader.(work_id) do
+      nil when is_nil(default) -> nil
+      value when is_list(default) and is_list(value) -> value
+      value when is_nil(default) and is_map(value) -> value
+      _ -> raise ArgumentError, "mission material unavailable"
+    end
+  end
+
+  def read_current(_reader, _work_id, default), do: default
+
+  @doc "Use the already-read lists from this execution, not the reader ports again."
+  def require_current_sources!(sources) do
+    if Enum.any?(sources, fn {_key, result} -> result == :unavailable end),
+      do: raise(ArgumentError, "mission material unavailable")
+
+    sources
+  end
+
+  @doc "A current work/chapter read failure cannot qualify an earlier mission."
+  def require_current_context!(context) do
+    status = context && Map.get(context, :source_status, %{})
+
+    if is_nil(context) or
+         Enum.any?(
+           [:work, :chapters],
+           &(map_get(status, &1) in [:unavailable, :stale, "unavailable", "stale"])
+         ) do
+      raise ArgumentError, "mission context unavailable"
+    end
+
+    context
   end
 
   defp mission_chapter(nil), do: nil
@@ -258,6 +439,7 @@ defmodule NovelApplication.ChapterMissionService do
         meta =
           AuthoringOperation.complete(session, "#{tool_name(kind)}_validated", %{
             mission_ref: ChapterMission.ref(mission),
+            mission_basis: mission_basis(parsed.actual_request),
             dropped_basis_count: length(mission.dropped),
             production_write_performed: false
           })

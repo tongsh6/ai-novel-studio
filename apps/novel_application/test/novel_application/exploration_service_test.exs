@@ -47,6 +47,63 @@ defmodule NovelApplication.ExplorationServiceTest do
     assert miss.refs == []
   end
 
+  test "有界正文搜索/记忆列表当前资格：真实空、未变、新事实和失效版本" do
+    work_id = seed_work_with_prose()
+
+    read = fn tool, query, id ->
+      assert {:ok, raw} = ExplorationService.run(work_id, tool, query)
+
+      NovelCommon.RequestIR.observation_block(
+        "actual-read",
+        ExplorationService.request_observation(
+          Map.put(raw, :observation_ref, "observation:" <> id)
+        )
+      )
+    end
+
+    search = read.("prose_search", "灵气账单", "search-old")
+    miss = read.("prose_search", "通行证", "search-empty")
+    assert search.coverage["exhaustive"] == false
+    assert map_size(search.versions) == 1
+    assert miss.source_refs == []
+    assert miss.content["facts"]["hit_count"] == 0
+
+    assert ExplorationService.observation_coverage(work_id, [search, miss]) == %{
+             "observation:search-old" => %{"status" => "partial"},
+             "observation:search-empty" => %{"status" => "partial"}
+           }
+
+    draft = Repo.get_by!(Draft, work_id: work_id)
+    Repo.query!("UPDATE drafts SET content = ? WHERE id = ?", ["他拿出一张通行证。", draft.id])
+
+    assert ExplorationService.observation_coverage(work_id, [search, miss]) == %{
+             "observation:search-old" => %{"status" => "stale"},
+             "observation:search-empty" => %{"status" => "stale"}
+           }
+
+    assert [fresh_ref] = read.("prose_search", "通行证", "search-new").source_refs
+    assert fresh_ref in search.source_refs
+
+    empty = read.("memory_recall", "潮汐门槛", "memory-empty")
+    assert empty.source_refs == []
+    memory = insert_memory(work_id, MemoryType.world_rule(), "潮汐门槛只在雨夜开启")
+
+    assert ExplorationService.observation_coverage(work_id, [empty]) ==
+             %{"observation:memory-empty" => %{"status" => "stale"}}
+
+    selected = read.("memory_recall", "潮汐门槛", "memory-old")
+
+    assert ExplorationService.observation_coverage(work_id, [selected]) ==
+             %{"observation:memory-old" => %{"status" => "partial"}}
+
+    memory
+    |> Ecto.Changeset.change(content: "潮汐门槛只在雪夜开启", version: memory.version + 1)
+    |> Repo.update!()
+
+    assert ExplorationService.observation_coverage(work_id, [selected]) ==
+             %{"observation:memory-old" => %{"status" => "stale"}}
+  end
+
   test "chapter_read：三态渲染（设计计划/章摘要/已采纳正文）；找不到时列出现有章节" do
     work_id = seed_work_with_prose()
 
@@ -757,8 +814,19 @@ defmodule NovelApplication.ExplorationServiceTest do
              query: "灵气账单",
              outcome: "observed",
              facts: %{hit_count: length(hit.refs)},
-             source_refs: hit.refs
+             source_refs: hit.refs,
+             versions: hit.versions,
+             coverage: %{
+               kind: "search",
+               work_id: work_id,
+               returned_items: length(hit.refs),
+               exhaustive: false
+             },
+             omissions: hit.omissions
            }
+
+    assert Map.keys(hit.versions) == hit.refs
+    assert hit.omissions != []
 
     assert {:ok, chapter} = ExplorationService.run(work_id, "chapter_read", "第01章")
     assert chapter.outcome == :observed

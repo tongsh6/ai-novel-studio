@@ -13,7 +13,6 @@ defmodule NovelApplication.AbsenceDirectiveInjectionTest do
   alias NovelDomain.DialogueContext
   alias NovelDomain.DialogueFrame
   alias NovelDomain.MicroPlan
-  alias NovelDomain.OrchestratorDecision
 
   @work "work-absence"
 
@@ -58,17 +57,6 @@ defmodule NovelApplication.AbsenceDirectiveInjectionTest do
     }
   end
 
-  defp allow_decision do
-    %OrchestratorDecision{
-      decision_id: "d-allow",
-      turn_id: "turn-absence",
-      frame_ref: "frame-absence",
-      decision_type: :allow_tool,
-      decision_status: :decided,
-      reason_codes: ["gates_passed"]
-    }
-  end
-
   defp run(target_ref, character_reader) do
     {:ok, agent} = Agent.start_link(fn -> [] end)
 
@@ -90,7 +78,6 @@ defmodule NovelApplication.AbsenceDirectiveInjectionTest do
     input = %{
       frame: frame(),
       plan: plan(target_ref),
-      decision: allow_decision(),
       context: %DialogueContext{
         work_id: @work,
         assembly_policy: AssemblyPolicy.for_tier(:floor)
@@ -159,9 +146,11 @@ defmodule NovelApplication.AbsenceDirectiveInjectionTest do
     assert prompts =~ "尚未确立主角档案"
   end
 
-  test "未注入 character_reader → 诚实缺席仍注入守则（不假定主角在场）" do
+  test "未注入 character_reader → 未读而非确知角色缺席" do
     prompts = run("prose_writing", nil)
-    assert prompts =~ "尚未确立主角档案"
+    assert prompts =~ "当前无法核实作品角色档案"
+    refute prompts =~ "尚无任何角色档案"
+    refute prompts =~ "尚未确立主角档案"
   end
 
   test "未登记能力（world_building）→ 无缺席守则段" do

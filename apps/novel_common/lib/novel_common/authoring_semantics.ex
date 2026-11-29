@@ -10,7 +10,7 @@ defmodule NovelCommon.AuthoringSemantics do
     防止修订/排版任务缺基线、作者来源缺失或操作效果与任务类型不一致。
   """
 
-  alias NovelCommon.Contracts.AuthoringTask
+  alias NovelCommon.Contracts.{AuthoringTask, ToolOutputContract}
 
   @version AuthoringTask.__struct__().semantic_version
 
@@ -681,14 +681,29 @@ defmodule NovelCommon.AuthoringSemantics do
     end
   end
 
-  defp validate_output_contract(%AuthoringTask{output_contract: contract}) do
+  defp validate_output_contract(%AuthoringTask{output_contract: contract, kind: task_kind}) do
     contract = contract || %{}
     kind = Map.get(contract, :kind) || Map.get(contract, "kind")
+    type = Map.get(contract, :artifact_type) || Map.get(contract, "artifact_type")
+    word_count = Map.get(contract, :target_word_count, Map.get(contract, "target_word_count"))
 
-    if kind in [nil, ""] do
-      {:error, {:authoring_task_invalid, :output_contract_kind_required}}
-    else
-      :ok
+    cond do
+      kind in [nil, ""] ->
+        {:error, {:authoring_task_invalid, :output_contract_kind_required}}
+
+      not is_nil(word_count) and
+          (task_kind not in [:first_draft, :continuation, :rewrite] or not is_integer(word_count) or
+             word_count <= 0) ->
+        {:error, {:authoring_task_invalid, :target_word_count_invalid}}
+
+      task_kind == :world_building ->
+        case ToolOutputContract.normalize_world_artifact_type(type) do
+          {:ok, _} -> :ok
+          {:error, reason} -> {:error, {:authoring_task_invalid, reason}}
+        end
+
+      true ->
+        :ok
     end
   end
 

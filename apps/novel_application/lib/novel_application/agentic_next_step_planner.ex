@@ -7,6 +7,49 @@ defmodule NovelApplication.AgenticNextStepPlanner do
   本模块持有计划导航读取及各 flow next_step_planner 出口的共用元数据挂载。
   """
 
+  alias NovelAgent.AgentTaskProfileRegistry
+  alias NovelDomain.{AgentNextStepDecision, MicroPlan}
+
+  @doc "把已验证的执行建议和真实步骤 Frame 转为现役 MicroPlan；仍须经过后续执行门。"
+  def micro_plan(
+        run,
+        sequence,
+        %AgentNextStepDecision{decision_type: :execute_step} = decision,
+        frame
+      ) do
+    tool = decision.target_tool_ref
+
+    if AgentTaskProfileRegistry.allowed_tool?(run.profile_ref, tool) do
+      action =
+        Map.merge(
+          %{
+            action_id: "act_#{run.run_id}_#{sequence}_#{tool}",
+            action_type: :capability_invocation,
+            summary: decision.summary,
+            target_ref: tool,
+            write_intent: decision.write_intent,
+            risk_hint: decision.risk_hint
+          },
+          AgentNextStepDecision.execution_parameters(decision)
+        )
+
+      {:ok,
+       %MicroPlan{
+         plan_id: "mp_#{run.run_id}_#{sequence}",
+         turn_id: frame.turn_id,
+         frame_ref: frame.frame_id,
+         plan_goal: %{summary: decision.summary},
+         risk_hint: decision.risk_hint,
+         proposed_actions: [action],
+         required_capabilities: [tool]
+       }}
+    else
+      {:error, {:tool_not_allowed_by_profile, tool}}
+    end
+  end
+
+  def micro_plan(_run, _sequence, _decision, _frame), do: {:error, :execution_decision_required}
+
   @doc "当前计划导航位置。独立于 run 的累计资源消费。"
   @spec plan_cursor(map() | nil) :: non_neg_integer()
   def plan_cursor(stage_state) when is_map(stage_state) do

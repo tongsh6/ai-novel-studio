@@ -4,25 +4,24 @@ defmodule NovelApplication.AgentRunFlows.WorldBuildingWithContext do
   the existing world_building execution chain.
   """
 
-  alias NovelAgent.AgentTaskProfileRegistry
   alias NovelAgent.Provider.Execution
   alias NovelApplication.AgentFinalizer
   alias NovelApplication.AgenticNextStepPlanner
   alias NovelApplication.AgentObservationAssembler
-  alias NovelApplication.AgentRunFlows.{AuthoringSession, StepTracePersistence}
+  alias NovelApplication.AgentRunFlows.AuthoringSession
   alias NovelApplication.AgentRunFlows.TurnBinding
   alias NovelApplication.ContextAssembler
   alias NovelApplication.ExecutionOrchestrator
   alias NovelApplication.ProviderActivityProjector
   alias NovelApplication.TurnExecutionService
   alias NovelApplication.TurnInteractionService
+  alias NovelCommon.Contracts.ToolOutputContract
   alias NovelDomain.AgentNextStepDecision
   alias NovelDomain.AgentObservation
+  alias NovelDomain.AgentPlan
   alias NovelDomain.AgentStep
   alias NovelDomain.DialogueContext
   alias NovelDomain.DialogueFrame
-  alias NovelDomain.MicroPlan
-  alias NovelTelemetry.LogContext
 
   @profile_ref "world_building_with_context_v1"
   @context_step_target "context_assemble"
@@ -57,32 +56,39 @@ defmodule NovelApplication.AgentRunFlows.WorldBuildingWithContext do
     if mechanical_plan_ready?(run.plan) do
       {:ok, run.plan, %{provider_call_count: 0, suppress_plan_event: true}}
     else
-      plan = mechanical_plan(run)
-      {:ok, plan, %{provider_call_count: 0, suppress_plan_event: true, agent_plan: plan}}
+      {:error, :world_artifact_type_required}
     end
   end
 
-  defp mechanical_plan(run) do
-    %{
-      plan_id: "ap_#{run.run_id}",
-      run_ref: run.run_id,
-      version: 1,
-      goal_version: 1,
-      steps: [
-        %{
-          step_id: "mech_context",
-          target_tool_ref: @context_step_target,
-          description: "先读取世界设定上下文。",
-          write_intent: :none
-        },
-        %{
-          step_id: "mech_world",
-          target_tool_ref: "world_building",
-          description: "基于已读取的世界设定上下文生成世界设定、伏笔或规则草稿。",
-          write_intent: :tentative
-        }
-      ]
-    }
+  @doc "直接判断的已选类型进入真实机械步序，不从目标文本重新分类。"
+  def plan_for_artifact(run_id, artifact_type) do
+    with {:ok, type} <- ToolOutputContract.normalize_world_artifact_type(artifact_type) do
+      AgentPlan.new(%{
+        plan_id: "ap_#{run_id}",
+        run_ref: run_id,
+        version: 1,
+        goal_version: 1,
+        steps: [
+          %{
+            step_id: "mech_context",
+            kind: :explore,
+            target_tool_ref: @context_step_target,
+            description: "先读取世界设定上下文。",
+            success_criteria: ["dialogue_context_attached"],
+            write_intent: :none
+          },
+          %{
+            step_id: "mech_world",
+            kind: :act,
+            target_tool_ref: "world_building",
+            artifact_type: Atom.to_string(type),
+            description: "基于已读取的世界设定上下文生成已选类型的候选。",
+            success_criteria: ["world_building_candidate_created"],
+            write_intent: :tentative
+          }
+        ]
+      })
+    end
   end
 
   defp mechanical_plan_ready?(plan) when is_map(plan) do
@@ -147,7 +153,7 @@ defmodule NovelApplication.AgentRunFlows.WorldBuildingWithContext do
 
     with true <- target in [@context_step_target, "world_building"],
          {:ok, decision} <-
-           AgentNextStepDecision.new(%{
+           AgentNextStepDecision.from_plan_step(step, %{
              decision_id:
                "and_#{run.run_id}_#{sequence}_plan_#{map_get(step, :step_id) || sequence}",
              run_ref: run.run_id,
@@ -156,7 +162,6 @@ defmodule NovelApplication.AgentRunFlows.WorldBuildingWithContext do
              summary: map_get(step, :description) || "执行计划步骤。",
              target_tool_ref: target,
              write_intent: write_intent_for(step, target),
-             risk_hint: :low,
              reason_codes: plan_step_reason_codes(step, target, meta),
              observation_refs: observation_refs(Map.get(snapshot, :observations, [])),
              evaluation_of_last: meta_evaluation(meta, sequence),
@@ -289,86 +294,96 @@ defmodule NovelApplication.AgentRunFlows.WorldBuildingWithContext do
   end
 
   defp execute_tool_step(run, sequence, spec, decision, snapshot) do
-    with {:ok, plan} <- plan_from_decision(run, sequence, decision) do
-      frame = frame(run, sequence, plan.plan_goal.summary)
-      plan = %{plan | turn_id: frame.turn_id, frame_ref: frame.frame_id}
+    frame = frame(run, sequence, decision.summary)
+
+    with {:ok, plan} <- AgenticNextStepPlanner.micro_plan(run, sequence, decision, frame) do
       emit_micro_plan(snapshot, plan)
 
-      {decision_result, _behavior} =
-        ExecutionOrchestrator.decide(frame, plan,
-          gate_context: ExecutionOrchestrator.gate_context_for_run(run)
-        )
+      case TurnExecutionService.execute(
+             frame,
+             plan,
+             fn -> execution_input(run, spec, frame, plan, snapshot) end,
+             gate_context: ExecutionOrchestrator.gate_context_for_run(run),
+             on_decision: &emit_gate_decision(snapshot, &1),
+             on_admitted: fn decision ->
+               emit_stage(
+                 snapshot,
+                 :tool_started,
+                 "正在调用世界设定能力。",
+                 ["world_building_started"],
+                 [plan.plan_id, Map.get(decision, :decision_id)],
+                 %{
+                   stage: :world_building_started,
+                   tool_name: tool_name(plan),
+                   plan_ref: plan.plan_id,
+                   decision_ref: Map.get(decision, :decision_id)
+                 }
+               )
+             end
+           ) do
+        {:result, execution_context, result} ->
+          finish_tool_step(run, sequence, spec, frame, plan, snapshot, execution_context, result)
 
-      emit_gate_decision(snapshot, decision_result)
+        {:blocked, decision_result, _behavior} ->
+          # GATE-ORDER-CLOSURE：阻断决策同样必须写 DecisionTrace（ADR-0005 逐门可解释），
+          # 再保持既有 agent_step_blocked 失败语义不变。
+          NovelApplication.BlockedDecisionTrace.record(
+            frame,
+            plan,
+            decision_result,
+            run,
+            Map.get(spec, :trace_persister)
+          )
 
-      if decision_result.decision_type == :allow_tool do
-        run_tool(run, sequence, spec, frame, plan, decision_result, snapshot)
-      else
-        # GATE-ORDER-CLOSURE：阻断决策同样必须写 DecisionTrace（ADR-0005 逐门可解释），
-        # 再保持既有 agent_step_blocked 失败语义不变。
-        NovelApplication.BlockedDecisionTrace.record(
-          frame,
-          plan,
-          decision_result,
-          run,
-          Map.get(spec, :trace_persister)
-        )
-
-        {:error, {:agent_step_blocked, tool_name(plan), decision_result.first_blocking_gate}}
+          {:error, {:agent_step_blocked, tool_name(plan), decision_result.first_blocking_gate}}
       end
     end
   end
 
-  defp run_tool(run, sequence, spec, frame, plan, decision, snapshot) do
-    execution_context = Map.get(stage_state(snapshot), :context) || Map.get(spec, :context)
-
-    emit_stage(
-      snapshot,
-      :tool_started,
-      "正在调用世界设定能力。",
-      ["world_building_started"],
-      [plan.plan_id, Map.get(decision, :decision_id)],
-      %{
-        stage: :world_building_started,
-        tool_name: tool_name(plan),
-        plan_ref: plan.plan_id,
-        decision_ref: Map.get(decision, :decision_id)
-      }
-    )
+  defp execution_input(run, spec, frame, plan, snapshot) do
+    execution_context =
+      ContextAssembler.current_for_execution(spec, run, frame.turn_id, tool_name(plan))
 
     author_input = TurnInteractionService.author_input(Map.get(spec, :author_input), run)
 
-    {turn_result, trace, transcript} =
-      TurnExecutionService.execute(%{
-        frame: frame,
-        agent_run: run,
-        tool_admission: Map.get(snapshot, :tool_admission),
-        request_ir: AuthoringSession.request_ir(snapshot),
-        plan: plan,
-        decision: decision,
-        candidates: [],
-        context: execution_context,
-        author_input: %{
-          text: author_input && author_input.text,
-          turn_id: author_input && author_input.turn_id,
-          author_goal_text: run.goal.text,
-          author_goal_source_ref: Map.get(run.goal, :source_ref)
-        },
-        creative_brief: creative_brief_text(plan),
-        source_turn_ref: run.parent_turn_ref,
-        provider_execution: provider_execution(spec, snapshot),
-        chapter_prose_reader:
-          Map.get(spec, :chapter_prose_reader) ||
-            NovelApplication.persistence_chapter_prose_reader(),
-        chapter_summary_reader:
-          Map.get(spec, :chapter_summary_reader) ||
-            NovelApplication.persistence_chapter_summary_reader(),
-        character_reader:
-          Map.get(spec, :character_reader) || NovelApplication.persistence_character_reader()
-      })
+    %{
+      frame: frame,
+      agent_run: run,
+      tool_admission: Map.get(snapshot, :tool_admission),
+      request_ir: AuthoringSession.request_ir(snapshot),
+      plan: plan,
+      candidates: [],
+      context: execution_context,
+      author_input: %{
+        text: author_input && author_input.text,
+        turn_id: author_input && author_input.turn_id,
+        author_goal_text: run.goal.text,
+        author_goal_source_ref: Map.get(run.goal, :source_ref)
+      },
+      creative_brief: creative_brief_text(plan),
+      source_turn_ref: run.parent_turn_ref,
+      provider_execution: provider_execution(spec, snapshot),
+      chapter_prose_reader:
+        Map.get(spec, :chapter_prose_reader) ||
+          NovelApplication.persistence_chapter_prose_reader(),
+      chapter_summary_reader:
+        Map.get(spec, :chapter_summary_reader) ||
+          NovelApplication.persistence_chapter_summary_reader(),
+      character_reader:
+        Map.get(spec, :character_reader) || NovelApplication.persistence_character_reader()
+    }
+  end
 
-    StepTracePersistence.persist(run, turn_result, trace, execution_context, spec)
-
+  defp finish_tool_step(
+         run,
+         sequence,
+         _spec,
+         frame,
+         plan,
+         snapshot,
+         _execution_context,
+         {turn_result, trace, transcript}
+       ) do
     tool_result = Map.get(turn_result, :tool_result) || %{}
 
     if Map.get(tool_result, :status) == :failed do
@@ -407,6 +422,7 @@ defmodule NovelApplication.AgentRunFlows.WorldBuildingWithContext do
              }),
          artifact_refs: refs,
          turn_result: turn_result,
+         decision_trace: trace,
          tool_call_count: 1,
          provider_call_count: AuthoringSession.provider_call_count(turn_result),
          progress_signature: progress_signature(turn_result)
@@ -421,21 +437,8 @@ defmodule NovelApplication.AgentRunFlows.WorldBuildingWithContext do
     |> ProviderActivityProjector.with_stage_sink(snapshot, purpose: :writer)
   end
 
-  defp context_for_run(%{context: %DialogueContext{} = context}, _run, _turn_id), do: context
-
-  defp context_for_run(spec, run, turn_id) do
-    fetcher = Map.get(spec, :context_fetcher)
-
-    LogContext.put_turn(run.workspace_id, run.work_id, turn_id, run.session_id)
-
-    ContextAssembler.assemble_for_input(
-      run.work_id,
-      run.goal.text,
-      fetcher,
-      session_id: run.session_id,
-      assembly_policy: NovelApplication.current_assembly_policy()
-    )
-  end
+  defp context_for_run(spec, run, turn_id),
+    do: ContextAssembler.current_for_run(spec, run, turn_id)
 
   defp creative_brief_text(plan), do: "当前 AgentStep：#{plan.plan_goal.summary}"
 
@@ -667,34 +670,6 @@ defmodule NovelApplication.AgentRunFlows.WorldBuildingWithContext do
 
   defp maybe_put_plan_run_patch(result, _meta), do: result
 
-  defp plan_from_decision(run, sequence, %AgentNextStepDecision{} = decision) do
-    tool_name = decision.target_tool_ref
-
-    if AgentTaskProfileRegistry.allowed_tool?(run.profile_ref, tool_name) do
-      {:ok,
-       %MicroPlan{
-         plan_id: "mp_#{run.run_id}_#{sequence}",
-         turn_id: run.parent_turn_ref,
-         frame_ref: run.origin_frame_ref,
-         plan_goal: %{summary: decision.summary},
-         risk_hint: decision.risk_hint,
-         proposed_actions: [
-           %{
-             action_id: "act_#{run.run_id}_#{sequence}_#{tool_name}",
-             action_type: :capability_invocation,
-             summary: decision.summary,
-             target_ref: tool_name,
-             write_intent: decision.write_intent,
-             risk_hint: decision.risk_hint
-           }
-         ],
-         required_capabilities: [tool_name]
-       }}
-    else
-      {:error, {:tool_not_allowed_by_profile, tool_name}}
-    end
-  end
-
   defp emit_micro_plan(_snapshot, _plan), do: :ok
 
   defp emit_gate_decision(snapshot, decision) do
@@ -746,8 +721,6 @@ defmodule NovelApplication.AgentRunFlows.WorldBuildingWithContext do
     ]
     |> Enum.reject(&blank?/1)
   end
-
-  defp stage_state(snapshot), do: Map.get(snapshot, :stage_state, %{})
 
   defp map_get(map, key) when is_map(map),
     do: Map.get(map, key) || Map.get(map, Atom.to_string(key))

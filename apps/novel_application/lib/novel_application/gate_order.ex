@@ -1,8 +1,8 @@
 defmodule NovelApplication.GateOrder do
   @moduledoc """
-  Execution Gate Order — 按 ADR-0005 的 0–11 顺序评估 MicroPlan。
+  Execution Gate Order — 按 ADR-0005 的 0–12 顺序评估 MicroPlan。
 
-  GATE-ORDER-CLOSURE（B13b §4.1 #2）：补齐 ADR-0005 冻结的 12 门，每门产出结构化
+  GATE-ORDER-CLOSURE（B13b §4.1 #2）：补齐 ADR-0005 冻结的 13 门，每门产出结构化
   `NovelDomain.GateResult`（identity / order / outcome / reason code / input refs），
   并由 `ExecutionOrchestrator` 记录 gate order version 与逐门 lineage。
 
@@ -17,9 +17,10 @@ defmodule NovelApplication.GateOrder do
      6 policy_safety          内容策略与禁止操作
      7 budget                 run 预算余量（真实 run budget）
      8 toolbox_availability   capability 是否已注册可用
-     9 write_boundary         tentative / production / adoption 边界
-    10 trace_readiness        本轮决策是否可被记录回放
-    11 turn_result_compat     输出事实与决策兼容
+     9 missing_policy         实际执行材料资格
+    10 write_boundary         tentative / production / adoption 边界
+    11 trace_readiness        本轮决策是否可被记录回放
+    12 turn_result_compat     输出事实与决策兼容
 
   Gate 输入分两类：`MicroPlan` / `ConfirmationBinding` 是必选输入；其余运行期事实
   （frame、open behavior、run budget、trace 可用性、幂等 lineage）经 `context` map
@@ -38,8 +39,9 @@ defmodule NovelApplication.GateOrder do
   alias NovelDomain.DialogueFrame
   alias NovelDomain.GateResult
   alias NovelDomain.MicroPlan
+  alias NovelDomain.MissingPolicyResult
 
-  @gate_order_version "adr-0005-v1"
+  @gate_order_version "adr-0005-v2"
 
   @gates [
     {0, :correlation},
@@ -51,9 +53,10 @@ defmodule NovelApplication.GateOrder do
     {6, :policy_safety},
     {7, :budget},
     {8, :toolbox_availability},
-    {9, :write_boundary},
-    {10, :trace_readiness},
-    {11, :turn_result_compat}
+    {9, :missing_policy},
+    {10, :write_boundary},
+    {11, :trace_readiness},
+    {12, :turn_result_compat}
   ]
 
   @action_types [
@@ -81,7 +84,7 @@ defmodule NovelApplication.GateOrder do
   def gate_names, do: Enum.map(@gates, fn {_order, gate} -> gate end)
 
   @doc """
-  Run gates 0–11 in order.
+  Run gates 0–12 in order.
 
   Returns:
 
@@ -92,9 +95,12 @@ defmodule NovelApplication.GateOrder do
   `context` 支持的可选键：
 
   - `:frame` — 当前 DialogueFrame（correlation / turn_result_compat 交叉校验）；
-  - `:open_behavior` — 当前未闭合 BehaviorState（behavior_compatibility）；
-  - `:behavior_resolution` — 本轮输入对 open behavior 的解析（`:author_confirmed` 等）；
+  - `:read_behavior_snapshot` — 在行为门到达时读取当前 work/session 的明确行为快照；
+  - `:behavior_snapshot` — 已读取的 `BehaviorState.snapshot_read()`；
+  - `:run_allowed_tools` — 当前运行实际工具许可；接线时缺失/空许可不授权任何业务工具；
   - `:budget` — `%{remaining: %{tool_calls:, provider_calls:}, exhausted?: bool}`（budget）；
+  - `:prepare_execution` — TES 单次延迟准备；仅在缺失门实际到达时调用，结果随裁决返回；
+  - `:missing_policy` — 已准备的 MissingPolicyResult（非 TES 入口可显式提供）；
   - `:trace_ready?` — trace 写入通道是否可用（trace_readiness）；
   - `:idempotency` — `%{key: String.t(), replay_decision_ref: String.t() | nil}`（correlation）。
   """
@@ -105,35 +111,54 @@ defmodule NovelApplication.GateOrder do
           | {:replay_existing, atom(), String.t(), gate_results()}
   @spec evaluate(MicroPlan.t(), ConfirmationBinding.t() | nil, map()) :: eval_result()
   def evaluate(%MicroPlan{} = plan, binding \\ nil, context \\ %{}) do
-    context = normalize_context(context)
-
-    @gates
-    |> Enum.map(fn {order, gate} -> {order, gate} end)
-    |> run_gates(plan, binding, context, [])
+    {result, _context} = evaluate_with_context(plan, binding, context)
+    result
   end
 
-  # ── gate runner ─────────────────────────────────
+  @doc "Evaluate one gate chain and return the actual execution facts prepared inside it."
+  def evaluate_with_context(%MicroPlan{} = plan, binding, context) do
+    run_gates(@gates, plan, binding, normalize_context(context), [])
+  end
 
-  defp run_gates([], _plan, _binding, _context, results),
-    do: {:pass, Enum.reverse(results)}
+  defp run_gates([], _plan, _binding, context, results),
+    do: {{:pass, Enum.reverse(results)}, context}
 
   defp run_gates([{order, gate} | rest], plan, binding, context, results) do
+    context = prepare_gate_context(gate, context)
     result = evaluate_gate(gate, order, plan, binding, context)
 
     cond do
       GateResult.replay?(result) ->
-        {:replay_existing, gate, result.reason, Enum.reverse([result | results])}
+        {{:replay_existing, gate, result.reason, Enum.reverse([result | results])}, context}
 
       GateResult.blocking?(result) ->
-        {:block, gate, result.reason, Enum.reverse([result | results])}
+        {{:block, gate, result.reason, Enum.reverse([result | results])}, context}
 
       true ->
         run_gates(rest, plan, binding, context, [result | results])
     end
   end
 
-  # ── gate 0: correlation / idempotency ───────────
+  defp prepare_gate_context(:behavior_compatibility, %{read_behavior_snapshot: read} = context)
+       when is_function(read, 0) do
+    context
+    |> Map.delete(:read_behavior_snapshot)
+    |> Map.put(:behavior_snapshot, read.())
+  end
 
+  defp prepare_gate_context(:missing_policy, %{prepare_execution: prepare} = context)
+       when is_function(prepare, 0) do
+    %{missing: %MissingPolicyResult{} = missing} = prepared = prepare.()
+
+    context
+    |> Map.delete(:prepare_execution)
+    |> Map.put(:missing_policy, missing)
+    |> Map.put(:prepared_execution, prepared)
+  end
+
+  defp prepare_gate_context(_gate, context), do: context
+
+  # ── gate 0: correlation / idempotency ───────────
   defp evaluate_gate(:correlation, order, plan, binding, context) do
     input_refs = %{
       turn_id: plan.turn_id,
@@ -231,18 +256,24 @@ defmodule NovelApplication.GateOrder do
   # ── gate 2: behavior compatibility ──────────────
 
   defp evaluate_gate(:behavior_compatibility, order, _plan, binding, context) do
-    case Map.get(context, :open_behavior) do
-      nil ->
+    case Map.fetch(context, :behavior_snapshot) do
+      {:ok, {:ok, %BehaviorState{} = behavior}} ->
+        if BehaviorState.open?(behavior),
+          do: behavior_compatibility_resolution(order, behavior, binding),
+          else: GateResult.pass(:behavior_compatibility, order)
+
+      {:ok, {:ok, nil}} ->
         GateResult.pass(:behavior_compatibility, order)
 
-      %BehaviorState{lifecycle_status: status} when status not in [:open, :awaiting_author] ->
-        GateResult.pass(:behavior_compatibility, order)
+      {:ok, :absent} ->
+        GateResult.pass_with_note(:behavior_compatibility, order, "no_explicit_behavior_snapshot")
 
-      %{} = behavior ->
-        behavior_compatibility_resolution(order, behavior, binding, context)
-
-      _other ->
-        GateResult.pass(:behavior_compatibility, order)
+      :error ->
+        GateResult.pass_with_note(
+          :behavior_compatibility,
+          order,
+          "behavior_snapshot_not_attached"
+        )
     end
   end
 
@@ -296,13 +327,39 @@ defmodule NovelApplication.GateOrder do
 
   # ── gate 5: authority ───────────────────────────
 
-  defp evaluate_gate(:authority, order, plan, binding, _context) do
+  defp evaluate_gate(:authority, order, plan, binding, context) do
+    capabilities = capability_names(plan)
+    allowed = Map.get(context, :run_allowed_tools)
+    attached? = Map.has_key?(context, :run_allowed_tools)
+    grants = if is_list(allowed), do: allowed, else: []
+    denied = if attached?, do: capabilities -- grants, else: []
+    refs = %{capabilities: capabilities, risk_hint: plan.risk_hint}
+    refs = if attached?, do: Map.put(refs, :allowed_tools, grants), else: refs
+
     cond do
+      denied != [] ->
+        GateResult.block(
+          :authority,
+          order,
+          :hard_block,
+          "run_tool_not_allowed",
+          "当前运行未获得工具授权：#{Enum.join(denied, ", ")}",
+          input_refs: Map.put(refs, :denied_tools, denied),
+          author_visible: true
+        )
+
+      not MicroPlan.high_risk?(plan) and attached? ->
+        GateResult.pass(:authority, order, input_refs: refs)
+
       not MicroPlan.high_risk?(plan) ->
-        GateResult.pass(:authority, order)
+        GateResult.pass_with_note(:authority, order, "run_authority_not_attached",
+          input_refs: refs
+        )
 
       confirmed?(binding) ->
-        GateResult.pass_with_note(:authority, order, "high_risk_resolved_by_confirmation_binding")
+        GateResult.pass_with_note(:authority, order, "high_risk_resolved_by_confirmation_binding",
+          input_refs: refs
+        )
 
       true ->
         action_summaries = Enum.map_join(plan.proposed_actions, "；", & &1.summary)
@@ -313,7 +370,7 @@ defmodule NovelApplication.GateOrder do
           :soft_block,
           "high_risk_requires_author_confirmation",
           "检测到高风险行动，需作者确认：#{action_summaries}",
-          input_refs: %{risk_hint: plan.risk_hint},
+          input_refs: refs,
           author_visible: true
         )
     end
@@ -360,15 +417,7 @@ defmodule NovelApplication.GateOrder do
   defp evaluate_gate(:toolbox_availability, order, plan, _binding, context) do
     resolver = Map.get(context, :capability_resolver) || (&CapabilityRegistry.dispatchable?/1)
 
-    capability_names =
-      plan.proposed_actions
-      |> Enum.filter(fn action ->
-        is_map(action) and action[:action_type] == :capability_invocation
-      end)
-      |> Enum.map(fn action -> action[:target_ref] end)
-      |> Enum.reject(&blank?/1)
-      |> Enum.uniq()
-
+    capability_names = capability_names(plan)
     unknown = Enum.reject(capability_names, fn name -> resolver.(name) end)
 
     if unknown == [] do
@@ -385,7 +434,42 @@ defmodule NovelApplication.GateOrder do
     end
   end
 
-  # ── gate 9: write / adoption boundary ───────────
+  # ── gate 9: actual missing material ────────────
+
+  defp evaluate_gate(:missing_policy, order, _plan, _binding, context) do
+    case Map.get(context, :missing_policy) do
+      %MissingPolicyResult{severity: :block, missing: [%{what: what, reason: reason} | _]} =
+          missing ->
+        code = "#{what}_#{reason}"
+
+        GateResult.block(:missing_policy, order, :soft_block, code, code,
+          input_refs: %{missing: missing.missing},
+          author_visible: true
+        )
+
+      %MissingPolicyResult{severity: :block} = missing ->
+        GateResult.block(
+          :missing_policy,
+          order,
+          :soft_block,
+          "material_policy_blocked",
+          "material_policy_blocked",
+          input_refs: %{missing: missing.missing},
+          author_visible: true
+        )
+
+      %MissingPolicyResult{severity: :ok} ->
+        GateResult.pass(:missing_policy, order)
+
+      %MissingPolicyResult{severity: severity} ->
+        GateResult.pass_with_note(:missing_policy, order, "material_policy:#{severity}")
+
+      nil ->
+        GateResult.pass_with_note(:missing_policy, order, "missing_policy_not_attached")
+    end
+  end
+
+  # ── gate 10: write / adoption boundary ───────────
 
   defp evaluate_gate(:write_boundary, order, plan, binding, _context) do
     cond do
@@ -488,37 +572,25 @@ defmodule NovelApplication.GateOrder do
 
   defp correlation_mismatch(_plan, _frame, _binding), do: nil
 
-  defp behavior_compatibility_resolution(order, behavior, binding, context) do
-    behavior_ref = map_get(behavior, :behavior_id) || map_get(behavior, :behavior_ref)
-    resolution = Map.get(context, :behavior_resolution)
+  defp behavior_compatibility_resolution(order, behavior, binding) do
+    behavior_ref = behavior.behavior_id
 
-    cond do
-      resolution != nil ->
-        GateResult.pass_with_note(
-          :behavior_compatibility,
-          order,
-          "behavior_resolved:#{resolution}",
-          input_refs: %{behavior_ref: behavior_ref}
-        )
-
-      match?(%ConfirmationBinding{}, binding) and
-        is_binary(behavior_ref) and binding.behavior_ref == behavior_ref ->
-        GateResult.pass_with_note(
-          :behavior_compatibility,
-          order,
-          "behavior_resolved_by_confirmation_binding",
-          input_refs: %{behavior_ref: behavior_ref}
-        )
-
-      true ->
-        GateResult.block(
-          :behavior_compatibility,
-          order,
-          :soft_block,
-          "open_behavior_requires_resolution",
-          "an open author-blocking behavior must be resolved before a new action scope",
-          input_refs: %{behavior_ref: behavior_ref}
-        )
+    if confirmed?(binding) and binding.behavior_ref == behavior_ref do
+      GateResult.pass_with_note(
+        :behavior_compatibility,
+        order,
+        "behavior_resolved_by_confirmation_binding",
+        input_refs: %{behavior_ref: behavior_ref}
+      )
+    else
+      GateResult.block(
+        :behavior_compatibility,
+        order,
+        :soft_block,
+        "open_behavior_requires_resolution",
+        "an open author-blocking behavior must be resolved before a new action scope",
+        input_refs: %{behavior_ref: behavior_ref}
+      )
     end
   end
 
@@ -547,6 +619,21 @@ defmodule NovelApplication.GateOrder do
           "action[#{index}].write_intent invalid: #{inspect(action[:write_intent])}" | errors
         ]
 
+    errors =
+      if action[:action_type] == :capability_invocation do
+        case action[:target_ref] || action[:capability_name] do
+          target when is_binary(target) ->
+            if String.trim(target) == "",
+              do: ["action[#{index}].target_ref missing" | errors],
+              else: errors
+
+          _ ->
+            ["action[#{index}].target_ref missing" | errors]
+        end
+      else
+        errors
+      end
+
     errors
   end
 
@@ -573,6 +660,16 @@ defmodule NovelApplication.GateOrder do
   end
 
   defp state_change_contract_errors(_change, index), do: ["state_change[#{index}] is not a map"]
+
+  defp capability_names(plan) do
+    plan.proposed_actions
+    |> Enum.filter(fn action ->
+      is_map(action) and action[:action_type] == :capability_invocation
+    end)
+    |> Enum.map(fn action -> action[:target_ref] || action[:capability_name] end)
+    |> Enum.reject(&blank?/1)
+    |> Enum.uniq()
+  end
 
   defp needs_tool?(plan) do
     Enum.any?(plan.proposed_actions, fn action ->
@@ -603,9 +700,7 @@ defmodule NovelApplication.GateOrder do
   defp turn_result_shape_valid?(%DialogueFrame{} = frame) do
     is_binary(frame.frame_id) and frame.frame_id != "" and
       is_binary(frame.turn_id) and frame.turn_id != "" and
-      is_map(frame.author_visible_draft) and
-      is_binary(map_get(frame.author_visible_draft, :message)) and
-      map_get(frame.author_visible_draft, :message) != ""
+      DialogueFrame.valid_author_visible_draft?(frame)
   end
 
   defp budget_gate_result(order, plan, budget) do

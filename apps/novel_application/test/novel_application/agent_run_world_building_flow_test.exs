@@ -47,15 +47,13 @@ defmodule NovelApplication.AgentRunWorldBuildingFlowTest do
 
     input = %{
       text: "请设计一个跨三卷回收的伏笔线索。",
+      artifact_type: "foreshadowing_seed",
       workspace_id: @work,
       work_id: @work,
       session_id: "11111111-1111-4111-8111-111111111113",
       turn_id: "turn-agent-world-flow",
-      # B59 CP1：注入同形 trace persister，证明内部工具步 trace 落既有持久化通道。
-      trace_persister: fn work, attrs ->
-        send(parent, {:step_trace, work, attrs})
-        :ok
-      end
+      # RP10: observe trace in the same result registration, not an early write.
+      interaction_store: TestAgenticLoopFixtures.observe_result_trace(parent)
     }
 
     planned =
@@ -74,6 +72,7 @@ defmodule NovelApplication.AgentRunWorldBuildingFlowTest do
                  send(parent, {:agent_event, event.event_type, event})
                end),
                interaction_input: planned.interaction_input,
+               interaction_store: planned.interaction_store,
                next_step_planner: planned.next_step_planner
              )
 
@@ -190,6 +189,7 @@ defmodule NovelApplication.AgentRunWorldBuildingFlowTest do
 
     input = %{
       text: "请制定一条后续创作必须遵守的写作规则和文风约束。",
+      artifact_type: "style_rule_seed",
       workspace_id: @work,
       work_id: @work,
       session_id: "11111111-1111-4111-8111-111111111114",

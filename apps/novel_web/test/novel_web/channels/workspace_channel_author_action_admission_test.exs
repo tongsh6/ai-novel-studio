@@ -1,56 +1,9 @@
-defmodule NovelWeb.AuthorActionAdmissionTestProvider do
-  @moduledoc false
-  @behaviour NovelAgent.Provider
-
-  alias NovelAgent.Provider.Stub
-  alias NovelCommon.RequestIR
-
-  defstruct []
-
-  @impl true
-  def name, do: "admission_test"
-
-  @impl true
-  def health_check(_state), do: :ok
-
-  # 测试 provider 自己声明能力事实，委托 Stub 的确定性输出；不要求生产 registry
-  # 为 fake 注册兜底，也不把测试替身伪装成「未声明能力」而被 Gateway 门槛拒绝。
-  @impl true
-  def capabilities(_state),
-    do: Map.new(RequestIR.required_capabilities(), &{&1, true})
-
-  @impl true
-  def projection_target(_state), do: "chat_completions"
-
-  @impl true
-  def execute(_state, _model, prompt, params, ctx) do
-    if pid = Application.get_env(:novel_agent, :author_action_admission_test_pid) do
-      send(pid, :provider_executed)
-
-      if Application.get_env(:novel_agent, :author_action_admission_block_provider, false) do
-        send(pid, {:provider_waiting, self()})
-
-        receive do
-          :provider_release -> :ok
-        after
-          10_000 -> :ok
-        end
-      end
-    end
-
-    if Application.get_env(:novel_agent, :author_action_admission_fail_provider, false) do
-      {:error, :injected_provider_failure}
-    else
-      Stub.execute(%Stub{}, nil, prompt, params, ctx)
-    end
-  end
-end
-
 defmodule NovelWeb.WorkspaceChannelAuthorActionAdmissionTest do
   use NovelPersistence.DataCase, async: false
 
   import Ecto.Query
   import Phoenix.ChannelTest
+  import NovelWeb.AuthorActionAdmissionTestFixture, only: [await_terminal!: 1]
 
   alias NovelAgent.Provider.RuntimeConfig
   alias NovelApplication.AgentRunService
@@ -217,7 +170,7 @@ defmodule NovelWeb.WorkspaceChannelAuthorActionAdmissionTest do
 
     changed =
       revision_params("turn-admission-conflict", %{
-        "payload" => %{"quality_finding_refs" => ["validator.other_finding"]}
+        "payload" => %{"quality_finding_refs" => ["qf-other-finding"]}
       })
 
     assert {:reply, {:error, %{reason: :idempotency_payload_conflict}}, _socket} =
@@ -228,6 +181,48 @@ defmodule NovelWeb.WorkspaceChannelAuthorActionAdmissionTest do
     assert {:ok, %{run: %{run_id: ^run_id}}} = AgentRunService.state(run_id)
 
     await_terminal!(run_id)
+  end
+
+  @tag :s4_k09_selection
+  test "resolved historical draft cannot admit a fresh quality revision run" do
+    {work, session} = create_scope()
+    source = persist_source!(work, session, "turn-admission-resolved")
+    [pending] = source.adoption_state.pending
+
+    {:ok, _} =
+      MemoryLog.record(%{
+        workspace_id: work.id,
+        session_id: session.id,
+        turn_id: "turn-resolved",
+        role: "assistant",
+        content: %{
+          text: "作者已弃用",
+          turn_result: %{
+            turn_id: "turn-resolved",
+            adoption_state: %{
+              pending: [],
+              resolved: [
+                %{
+                  artifact_id: pending.artifact_id,
+                  adoption_status: "DISCARDED"
+                }
+              ]
+            }
+          }
+        },
+        source_ref: "turn-resolved",
+        scope_ref: work.id
+      })
+
+    socket = join!(work, session)
+
+    assert {:reply, {:error, _}, _} =
+             WorkspaceChannel.handle_in("author_action", revision_params(source.turn_id), socket)
+
+    assert_no_admission_persisted(work, session)
+    refute_receive :provider_executed, 100
+    refute_receive :evaluator_executed, 100
+    refute_broadcast("agent_event", %{event_type: "run_started"}, 100)
   end
 
   test "a rejected receipt insert executes nothing and publishes no start" do
@@ -251,6 +246,7 @@ defmodule NovelWeb.WorkspaceChannelAuthorActionAdmissionTest do
       assert_no_admission_persisted(work, session)
       assert event_count() == events_before
       refute_receive :provider_executed, 500
+      refute_receive :evaluator_executed, 500
 
       # 不只是 action_result：真实 topic 上不能出现启动事件/状态快照。
       refute_broadcast("action_result", _, 200)
@@ -282,6 +278,7 @@ defmodule NovelWeb.WorkspaceChannelAuthorActionAdmissionTest do
       assert_no_admission_persisted(work, session)
       assert event_count() == events_before
       refute_receive :provider_executed, 500
+      refute_receive :evaluator_executed, 500
 
       refute_broadcast("action_result", _, 200)
       refute_push("agent_event", %{event_type: "run_started"}, 200)
@@ -345,6 +342,7 @@ defmodule NovelWeb.WorkspaceChannelAuthorActionAdmissionTest do
     assert run_count(work) == 1
     assert receipt_count(work) == 1
     refute_receive :provider_executed, 500
+    refute_receive :evaluator_executed, 500
   end
 
   test "a receipt whose run is missing or mis-bound fails closed" do
@@ -464,6 +462,7 @@ defmodule NovelWeb.WorkspaceChannelAuthorActionAdmissionTest do
     assert_no_admission_persisted(target_work, target_session)
     assert event_count() == events_before
     refute_receive :provider_executed, 500
+    refute_receive :evaluator_executed, 500
   end
 
   test "the source run authority does not expand the new revision run" do
@@ -565,6 +564,7 @@ defmodule NovelWeb.WorkspaceChannelAuthorActionAdmissionTest do
 
     assert source_candidate_preserved?(preserved_source)
     refute_receive :provider_executed, 100
+    refute_receive :evaluator_executed, 100
   end
 
   test "正式：已受理 bounded owner 异常退出不重启旧 Provider，也不拖垮其他运行" do
@@ -609,6 +609,7 @@ defmodule NovelWeb.WorkspaceChannelAuthorActionAdmissionTest do
       assert_receive {:DOWN, ^owner_monitor, :process, ^server, :killed}, 2_000
       refute_receive {:DOWN, ^supervisor_monitor, :process, ^supervisor, _}, 1_000
       refute_receive :provider_executed, 200
+      refute_receive :evaluator_executed, 200
 
       assert Process.whereis(NovelApplication.AgentRunSupervisor) == supervisor
       assert Registry.lookup(NovelApplication.AgentRunRegistry, run_id) == []
@@ -708,6 +709,7 @@ defmodule NovelWeb.WorkspaceChannelAuthorActionAdmissionTest do
     assert receipt_count(ctx.work) == 1
     assert AgentRunLog.get_run(ctx.run_id).session_id == ctx.session.id
     refute_receive :provider_executed, 100
+    refute_receive :evaluator_executed, 100
   end
 
   test "缺少 admission_version 的旧 receipt 仍按历史边界回放" do
@@ -732,6 +734,7 @@ defmodule NovelWeb.WorkspaceChannelAuthorActionAdmissionTest do
     assert run_count(ctx.work) == 1
     assert receipt_count(ctx.work) == 1
     refute_receive :provider_executed, 100
+    refute_receive :evaluator_executed, 100
   end
 
   test "正式：子结果内部 run 归属冲突必须失败" do
@@ -765,6 +768,7 @@ defmodule NovelWeb.WorkspaceChannelAuthorActionAdmissionTest do
 
     assert reason =~ "receipt_child_binding_conflict"
     refute_receive :provider_executed, 100
+    refute_receive :evaluator_executed, 100
   end
 
   test "正式：合法 JSON 的未知 goal 扩展键不能使回执崩溃" do
@@ -781,6 +785,7 @@ defmodule NovelWeb.WorkspaceChannelAuthorActionAdmissionTest do
     assert ack.action_status in ["completed", "failed"]
     assert run_count(ctx.work) == 1
     refute_receive :provider_executed, 100
+    refute_receive :evaluator_executed, 100
   end
 
   test "完成回执携带真实 agent_run_state、已提交 turn_results 与来源/子结果分离" do
@@ -843,6 +848,7 @@ defmodule NovelWeb.WorkspaceChannelAuthorActionAdmissionTest do
     assert run_count(ctx.work) == 1
     assert receipt_count(ctx.work) == 1
     refute_receive :provider_executed, 100
+    refute_receive :evaluator_executed, 100
   end
 
   test "跨作用域迟到 receipt 不进入当前视图" do
@@ -876,6 +882,7 @@ defmodule NovelWeb.WorkspaceChannelAuthorActionAdmissionTest do
     assert receipt_count(ctx.work) == 1
     refute_broadcast("action_result", _, 200)
     refute_receive :provider_executed, 100
+    refute_receive :evaluator_executed, 100
   end
 
   defp admit_idle_author_action!(work, session, source) do
@@ -893,7 +900,7 @@ defmodule NovelWeb.WorkspaceChannelAuthorActionAdmissionTest do
       action_type: "revise_from_findings",
       target_ref: @artifact,
       idempotency_key: @idempotency_key,
-      payload: %{"quality_finding_refs" => ["validator.prose_pattern_repetition"]}
+      payload: %{"quality_finding_refs" => ["qf-admission-repetition"]}
     }
 
     trigger = %{
@@ -903,7 +910,7 @@ defmodule NovelWeb.WorkspaceChannelAuthorActionAdmissionTest do
       source_turn_ref: source,
       source_surface_ref: "quality_review:#{source}",
       target_artifact_ref: @artifact,
-      quality_finding_refs: ["validator.prose_pattern_repetition"]
+      quality_finding_refs: ["qf-admission-repetition"]
     }
 
     input = %{
@@ -1064,7 +1071,7 @@ defmodule NovelWeb.WorkspaceChannelAuthorActionAdmissionTest do
           enabled: true,
           idempotency_key: @idempotency_key,
           expires_at: opts[:expires_at],
-          quality_finding_refs: ["validator.prose_pattern_repetition"]
+          quality_finding_refs: ["qf-admission-repetition"]
         }
       ],
       adoption_state: %{
@@ -1072,6 +1079,8 @@ defmodule NovelWeb.WorkspaceChannelAuthorActionAdmissionTest do
           %{
             artifact_id: opts[:target_ref] || @artifact,
             artifact_type: :prose_fragment,
+            source_tool_result_ref: "tr-#{turn_id}",
+            target_chapter_ref: nil,
             adoption_status: "TENTATIVE",
             requires_adoption: true,
             payload: %{
@@ -1083,12 +1092,24 @@ defmodule NovelWeb.WorkspaceChannelAuthorActionAdmissionTest do
         ],
         resolved: []
       },
+      trace_summary: %{
+        quality_review_source: %{
+          artifact_ref: opts[:target_ref] || @artifact,
+          source_tool_result_ref: "tr-#{turn_id}",
+          target_chapter_ref: nil,
+          prose_sha256: :crypto.hash(:sha256, "他向前跑。他回头看。") |> Base.encode16(case: :lower)
+        }
+      },
       quality_review: %{
         status: "warnings",
         policy_action: "proceed_with_warning",
         review_status: "completed",
         findings: [
           %{
+            quality_finding_id: "qf-admission-repetition",
+            evidence_spans: [%{"text" => "他向前跑。", "sentence_start" => 1, "sentence_end" => 1}],
+            impact_scope: "local",
+            revision_scope: "local",
             validator: "validator.prose_pattern_repetition",
             quality_gate: "quality_gate.style_fit",
             severity: "warn",
@@ -1145,7 +1166,7 @@ defmodule NovelWeb.WorkspaceChannelAuthorActionAdmissionTest do
           "source_turn_ref" => source_turn_ref,
           "idempotency_key" => @idempotency_key,
           "payload" => %{
-            "quality_finding_refs" => ["validator.prose_pattern_repetition"]
+            "quality_finding_refs" => ["qf-admission-repetition"]
           }
         }
         |> Map.merge(overrides)
@@ -1180,11 +1201,6 @@ defmodule NovelWeb.WorkspaceChannelAuthorActionAdmissionTest do
   defp restore_env(module, key, :error), do: Application.delete_env(module, key)
   defp restore_env(module, key, {:ok, value}), do: Application.put_env(module, key, value)
 
-  defp await_terminal!(run_id) do
-    deadline = System.monotonic_time(:millisecond) + 10_000
-    do_await_terminal!(run_id, deadline)
-  end
-
   defp terminate_run_server!(run_id) do
     case Registry.lookup(NovelApplication.AgentRunRegistry, run_id) do
       [{pid, _}] ->
@@ -1200,21 +1216,6 @@ defmodule NovelWeb.WorkspaceChannelAuthorActionAdmissionTest do
       {:DOWN, ^monitor, :process, ^pid, _reason} -> :ok
     after
       timeout -> :ok
-    end
-  end
-
-  defp do_await_terminal!(run_id, deadline) do
-    case AgentRunLog.get_run(run_id) do
-      %{status: status} when status in ["completed", "failed", "cancelled"] ->
-        status
-
-      _ ->
-        if System.monotonic_time(:millisecond) >= deadline do
-          flunk("run #{run_id} did not reach a terminal status")
-        else
-          Process.sleep(50)
-          do_await_terminal!(run_id, deadline)
-        end
     end
   end
 end

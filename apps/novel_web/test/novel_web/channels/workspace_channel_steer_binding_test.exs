@@ -113,12 +113,30 @@ defmodule NovelWeb.WorkspaceChannelSteerBindingTest do
 
     assert {:ok, %{run: %{goal: %{version: 2}}}} = AgentRunService.state(run_id)
 
-    # 旧 payload（无 expected）兼容：goal 2→3
+    ref = push(socket, "agent_command", Map.put(base, "turn_id", "turn-b31-steer-2"))
+    assert_reply(ref, :error, %{reason: "invalid_expected_goal_version"})
+
     ref =
       push(
         socket,
         "agent_command",
-        Map.delete(base, "expected_goal_version") |> Map.put("turn_id", "turn-b31-steer-2")
+        Map.delete(base, "turn_id") |> Map.put("expected_goal_version", 2)
+      )
+
+    assert_reply(ref, :error, %{reason: "unknown_command"})
+    assert {:ok, %{run: %{goal: %{version: 2}}}} = AgentRunService.state(run_id)
+
+    ref = push(socket, "agent_command", Map.put(base, "expected_goal_version", 1))
+    assert_reply(ref, :ok, %{goal_version: 2, resolved_run_id: ^run_id})
+
+    ref = push(socket, "agent_command", Map.put(base, "expected_goal_version", 2))
+    assert_reply(ref, :error, %{reason: "input_identity_conflict"})
+
+    ref =
+      push(
+        socket,
+        "agent_command",
+        Map.merge(base, %{"turn_id" => "turn-b31-steer-2", "expected_goal_version" => 2})
       )
 
     assert_reply(ref, :ok, %{goal_version: 3, resolved_run_id: ^run_id})
@@ -153,7 +171,8 @@ defmodule NovelWeb.WorkspaceChannelSteerBindingTest do
         "run_id" => "run_missing",
         "turn_id" => "turn-b31-domain",
         "text" => "补充方向",
-        "work_id" => other_work.id
+        "work_id" => other_work.id,
+        "expected_goal_version" => 1
       })
 
     assert_reply(ref, :error, %{reason: "message_scope_mismatch"})

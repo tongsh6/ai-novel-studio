@@ -183,6 +183,42 @@ defmodule NovelApplication.AuthoringTaskBuilderProseTest do
              AuthoringTaskBuilder.for_prose_writing(no_ref)
   end
 
+  test "same chapter material identity changes with actual supplied bytes and coverage" do
+    old =
+      writer_attrs(%{
+        sections: sections(%{target_structure: "海港东门", current_volume_blueprint: "雨夜规则"})
+      })
+
+    fresh =
+      writer_attrs(%{
+        sections: sections(%{target_structure: "海港西门", current_volume_blueprint: "雨夜规则"})
+      })
+
+    assert {:ok, before} = AuthoringTaskBuilder.for_prose_writing(old)
+    assert {:ok, after_task} = AuthoringTaskBuilder.for_prose_writing(fresh)
+    assert {:ok, repeated} = AuthoringTaskBuilder.for_prose_writing(old)
+
+    find = fn task, kind -> Enum.find(task.materials, &(&1.kind == kind)) end
+    old_target = find.(before, :target_structure)
+    new_target = find.(after_task, :target_structure)
+    assert old_target == find.(repeated, :target_structure)
+    refute old_target.ref == new_target.ref
+    refute old_target.version == new_target.version
+
+    assert find.(before, :current_volume_blueprint) ==
+             find.(after_task, :current_volume_blueprint)
+
+    assert before.scope == after_task.scope
+
+    prior = writer_attrs(%{prior_prose: "前文原字节"})
+    assert {:ok, complete} = AuthoringTaskBuilder.for_prose_writing(prior)
+
+    assert {:ok, partial} =
+             AuthoringTaskBuilder.for_prose_writing(Map.put(prior, :omission_notes, ["未供应后文"]))
+
+    refute find.(complete, :prior_prose).ref == find.(partial, :prior_prose).ref
+  end
+
   test "materials carry completeness/omission notes only when sourced" do
     {:ok, task} =
       AuthoringTaskBuilder.for_prose_writing(
@@ -317,29 +353,44 @@ defmodule NovelApplication.AuthoringTaskBuilderCreativeRolesTest do
     assert evolution.scope.object_kind == :character_memory
   end
 
-  test "world building artifact_type comes from author intent deterministically" do
-    cases = [
-      {"设计一个跨三卷回收的伏笔线索", :foreshadowing_seed},
-      {"制定一条后续写作规则，约束战斗段落文风", :style_rule_seed},
-      {"制定一个会持续制造选择压力的世界规则", :world_rule_seed},
-      {"禁止提前揭示矿区旧账谜底", :constraint_seed},
-      {"写一个关于灯楼九层天气的世界设定", :world_setting}
+  test "world building uses only explicit model artifact type, never author words" do
+    words = "不要增加伏笔，也不是写作规则。"
+
+    types = [
+      :world_setting,
+      :foreshadowing_seed,
+      :world_rule_seed,
+      :style_rule_seed,
+      :constraint_seed
     ]
 
-    for {words, artifact_type} <- cases do
-      {:ok, task} =
-        AuthoringTaskBuilder.for_world_building(
-          attrs(%{author_words: words, author_goal: "生成世界设定草稿"})
-        )
+    for type <- types do
+      assert {:ok, task} =
+               AuthoringTaskBuilder.for_world_building(
+                 attrs(%{
+                   artifact_type: Atom.to_string(type),
+                   author_words: words,
+                   author_goal: "生成候选"
+                 })
+               )
 
-      assert task.output_contract.artifact_type == artifact_type
+      assert task.output_contract.artifact_type == type
     end
 
-    # 显式 artifact_type 优先于分类
-    {:ok, explicit} =
-      AuthoringTaskBuilder.for_world_building(attrs(%{artifact_type: :constraint_seed}))
+    for invalid <- [nil, "unknown_type", "character_seed", ""] do
+      assert {:error, {:invalid_world_artifact_type, ^invalid}} =
+               AuthoringTaskBuilder.for_world_building(
+                 attrs(%{artifact_type: invalid, author_words: words})
+               )
+    end
 
-    assert explicit.output_contract.artifact_type == :constraint_seed
+    assert {:error, {:authoring_task_invalid, :world_output_contract_conflict}} =
+             AuthoringTaskBuilder.for_world_building(
+               attrs(%{
+                 artifact_type: :world_setting,
+                 output_contract: %{artifact_type: :constraint_seed}
+               })
+             )
   end
 
   test "role revisions carry artifact_type, base_ref/hash and preserve" do

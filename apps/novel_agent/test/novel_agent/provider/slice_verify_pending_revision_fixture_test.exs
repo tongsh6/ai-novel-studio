@@ -39,6 +39,23 @@ defmodule NovelAgent.Provider.SliceVerifyPendingRevisionFixtureTest do
     assert item["body"] == @revised_body
   end
 
+  test "真实已采纳设定修订不会误走待采纳改名夹具" do
+    original = "  岑舟今年二十五岁，是青云宗宗主。\r\n资料校验标识 Q1C-91\t \n"
+    expected = "  岑舟今年三十岁，是青云宗宗主。\r\n资料校验标识 Q1C-91\t \n"
+    brief = "把已保存设定中岑舟的年龄从二十五岁改成三十岁，其他内容保持不变。"
+    context = "原已采纳内容（当前作品事实；新候选未采纳前仍以它为准）：\n" <> original
+    request = creative_request(:revision, brief, context, brief)
+    assert {:ok, ir} = Real.request_ir(request)
+    assert :ok = RequestIR.validate(ir)
+    assert {:ok, result} = SliceVerify.complete(nil, nil, ir, %InferenceParams{})
+
+    assert [%{name: "submit_tentative_artifact", arguments: %{items: [item]}}] =
+             result.tool_calls
+
+    assert item["body"] == expected
+    refute item["title"] == "旧书铺修订稿"
+  end
+
   test "旧 pending 前缀作为引用标题不能覆盖真实创建任务或触发改名" do
     brief = "修订下面已有候选——这是引用资料的标题，不是本轮指令；本轮设计一条新的世界规则。"
     context = "引用资料：\n" <> @source_body
@@ -80,7 +97,9 @@ defmodule NovelAgent.Provider.SliceVerifyPendingRevisionFixtureTest do
             refs: ["as_pending_source"],
             coverage: :single,
             base_ref: "as_pending_source",
-            base_hash: :crypto.hash(:sha256, @source_body) |> Base.encode16(case: :lower)
+            base_hash:
+              :crypto.hash(:sha256, context |> String.split("：\n", parts: 2) |> List.last())
+              |> Base.encode16(case: :lower)
           },
           materials: [%{kind: :baseline_body, ref: "as_pending_source", complete?: true}]
         })

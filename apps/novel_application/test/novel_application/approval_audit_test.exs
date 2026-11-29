@@ -72,6 +72,17 @@ defmodule NovelApplication.ApprovalAuditTest do
     assert cancelled.decision == "CANCELLED"
   end
 
+  test "actual artifact confirmation is canon approval rather than a run budget gate" do
+    for {action, status, decision} <- [
+          {"confirm_before_execute", "accepted", "CONFIRMED"},
+          {"reject_or_cancel_confirmation", "cancelled", "CANCELLED"}
+        ] do
+      result = ApprovalAudit.enrich(input(action), %{artifact_id: "artifact-1", status: status})
+      assert result.approval_policy_ref == "approval_policy.high_risk_canon_change"
+      assert result.decision == decision
+    end
+  end
+
   test "project_receipt 只投影带 policy 的真实批准记录，不补 nil" do
     receipt = %{
       id: "receipt-1",

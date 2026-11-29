@@ -64,6 +64,31 @@ defmodule NovelWeb.WorkspaceChannelChapterMissionTest do
     })
   end
 
+  test "TOC 与当前作品连接同源，不由客户端传入的其他作品改换读取目标" do
+    {work, chapter, socket} = join_work()
+    {:ok, other} = WorkService.create(%{"title" => "独立空作品"})
+    {:ok, %{active_session: %{id: other_session_id}}} = WorkSessionService.resume(other.id)
+    work_id = work.id
+    chapter_id = chapter.id
+    other_id = other.id
+
+    for payload <- [%{}, %{"work_id" => work_id}, %{"work_id" => other_id}] do
+      ref = push(socket, "get_toc", payload)
+      assert_reply(ref, :ok, %{work_id: ^work_id, volumes: [%{chapters: [%{id: ^chapter_id}]}]})
+    end
+
+    {:ok, _, other_socket} =
+      UserSocket
+      |> socket("other_user_id", %{})
+      |> subscribe_and_join(WorkspaceChannel, "workspace:#{other_id}", %{
+        "work_id" => other_id,
+        "session_id" => other_session_id
+      })
+
+    ref = push(other_socket, "get_toc", %{"work_id" => other_id})
+    assert_reply(ref, :ok, %{work_id: ^other_id, volumes: []})
+  end
+
   test "TOC 带暂定使命；确认→CONFIRMED；改写→AUTHOR_EDITED；作废→删键" do
     {work, chapter, socket} = join_work()
 

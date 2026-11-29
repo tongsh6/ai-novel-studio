@@ -32,7 +32,8 @@ defmodule NovelDomain.ChapterMissionInputs do
           chapter: map() | nil,
           items: [item()],
           undated_foreshadow_count: non_neg_integer(),
-          written_progress: map() | nil
+          written_progress: map() | nil,
+          source_coverage: map()
         }
 
   # mode（WR02）：:prose = 写某一章前（目标章设计态在场）；:planning = 规划下一批章前
@@ -41,7 +42,8 @@ defmodule NovelDomain.ChapterMissionInputs do
             chapter: nil,
             items: [],
             undated_foreshadow_count: 0,
-            written_progress: nil
+            written_progress: nil,
+            source_coverage: %{}
 
   @max_foreshadows 5
   @max_secrecy 3
@@ -99,7 +101,8 @@ defmodule NovelDomain.ChapterMissionInputs do
       chapter: chapter,
       items: items,
       undated_foreshadow_count: undated,
-      written_progress: progress
+      written_progress: progress,
+      source_coverage: Map.get(attrs, :source_coverage, %{})
     }
   end
 
@@ -597,11 +600,16 @@ defmodule NovelDomain.ChapterMissionInputs do
   defp normalize_chapter(nil), do: nil
 
   defp normalize_chapter(%{} = chapter) do
+    # A mission's own previously persisted output is not its source design.
     direction =
-      case map_value(chapter, :plan_direction) do
-        %ChapterPlanDirection{} = d -> d
-        other -> ChapterPlanDirection.from_storage(other)
-      end
+      chapter
+      |> map_value(:plan_direction)
+      |> ChapterPlanDirection.to_storage()
+      |> then(fn
+        nil -> nil
+        value -> Map.delete(value, "chapter_mission")
+      end)
+      |> ChapterPlanDirection.from_storage()
 
     %{
       seq: map_value(chapter, :seq),

@@ -13,14 +13,6 @@ defmodule NovelApplication.CharacterProfile do
   alias NovelFoundation.Enums.{AdoptionStatus, NarrativeRole}
   alias NovelPersistence.AdoptionRepository
 
-  @role_keywords %{
-    "主角" => "PROTAGONIST",
-    "反派" => "ANTAGONIST",
-    "配角" => "SUPPORTING",
-    "次要" => "MINOR",
-    "群像" => "ENSEMBLE_POV"
-  }
-
   @allowed_fields ["narrative_role"]
   @effects ["character_field_update"]
 
@@ -147,21 +139,14 @@ defmodule NovelApplication.CharacterProfile do
         work_id,
         visible_payloads
       ) do
-    desired_role = narrative_role_from_text(judgment.author_input)
+    desired_role = Map.get(judgment, :narrative_role)
+    exclusive = Map.get(judgment, :exclusive_protagonist)
 
-    if is_nil(desired_role) do
-      {:error, :invalid_character_role}
-    else
+    with :ok <- validate_role_intent(desired_role, exclusive) do
       with {:ok, target, observation} <-
              observed_target(work_id, judgment.character_ref, visible_payloads),
            {:ok, roster} <- targets(work_id),
-           :ok <-
-             validate_presentation(
-               target,
-               desired_role,
-               judgment.author_input,
-               roster
-             ) do
+           :ok <- validate_presentation(target, desired_role, exclusive, roster) do
         {:ok, Map.put(judgment, :character_observation, observation)}
       else
         {:error, reason} -> {:error, {:character_profile_invalid, reason}}
@@ -171,46 +156,24 @@ defmodule NovelApplication.CharacterProfile do
 
   def bind_judgment(judgment, _work_id, _visible_payloads), do: {:ok, judgment}
 
-  @doc "作者原话里要改成的叙事角色（白名单值）；识别不了返回 nil。"
-  def narrative_role_from_text(text) when is_binary(text) do
-    # 优先「从配角改为主角」这类目标语序：目标角色在“改为/设为/指定/确立…”之后。
-    case Regex.run(
-           ~r/(?:改为|改判为|改判|设为|定为|设成|改成|确立为|确立|指定为|指定|作为|当作)(主角|反派|配角|次要|群像)/u,
-           text
-         ) do
-      [_, keyword] ->
-        Map.get(@role_keywords, keyword)
-
-      _ ->
-        first_role_keyword(text)
-    end
+  @doc "只校验模型明确提出的叙事身份与排他意图，不重新解释原话。"
+  def validate_role_intent(role, exclusive) do
+    if role in NarrativeRole.values() and is_boolean(exclusive) and
+         (not exclusive or role == "PROTAGONIST"),
+       do: :ok,
+       else: {:error, :invalid_character_role}
   end
-
-  def narrative_role_from_text(_text), do: nil
-
-  defp first_role_keyword(text) do
-    Enum.find_value(@role_keywords, fn {keyword, value} ->
-      if String.contains?(text, keyword), do: value
-    end)
-  end
-
-  @doc "是否「唯一主角/替换原主角/只保留一个主角」——需要把其它角色变化列给作者裁决。"
-  def exclusive_protagonist_intent?(text) when is_binary(text) do
-    String.contains?(text, ["唯一", "替换原", "替换当前", "只保留", "只能有一个", "唯一主角"])
-  end
-
-  def exclusive_protagonist_intent?(_text), do: false
 
   @doc """
   组装候选 payload（纯函数）。target 来自读端口；desired_role 必须来自 NarrativeRole。
   返回 {:ok, payload} | {:error, reason}。
   """
-  def build_candidate(target, desired_role, author_text, roster) do
+  def build_candidate(target, desired_role, exclusive, roster) do
     cond do
       not is_map(target) ->
         {:error, :target_missing}
 
-      desired_role not in NarrativeRole.values() ->
+      validate_role_intent(desired_role, exclusive) != :ok ->
         {:error, :invalid_character_role}
 
       # B48 CP1（C04=A）：old==new 是合法无变化出口，不生成候选/修订；
@@ -221,7 +184,9 @@ defmodule NovelApplication.CharacterProfile do
            character_ref: Map.get(target, :character_ref),
            character_name: Map.get(target, :name),
            old_role: desired_role,
-           desired_role: desired_role
+           desired_role: desired_role,
+           suggested_other_character_changes:
+             other_character_changes(target, desired_role, exclusive, roster)
          }}
 
       true ->
@@ -240,7 +205,7 @@ defmodule NovelApplication.CharacterProfile do
            # 不塞进同一采纳 payload（aux 采纳侧要求 other_character_changes=[]）。
            other_character_changes: [],
            suggested_other_character_changes:
-             other_character_changes(target, desired_role, author_text, roster),
+             other_character_changes(target, desired_role, exclusive, roster),
            adoption_effect: %{
              mode: "character_field_update",
              character_ref: Map.get(target, :character_ref)
@@ -263,10 +228,10 @@ defmodule NovelApplication.CharacterProfile do
   def validate_changes(_payload), do: {:error, :unsupported_field}
 
   @doc "用实际投影验证本次目标及建议对象可辨认；判断接收与派发共用，不持久化展示身份。"
-  @spec validate_presentation(map(), String.t(), String.t(), [map()]) :: :ok | {:error, term()}
-  def validate_presentation(target, desired_role, author_text, roster) do
+  @spec validate_presentation(map(), String.t(), boolean(), [map()]) :: :ok | {:error, term()}
+  def validate_presentation(target, desired_role, exclusive, roster) do
     result =
-      case build_candidate(target, desired_role, author_text, roster) do
+      case build_candidate(target, desired_role, exclusive, roster) do
         {:ok, payload} ->
           Presenter.character_profile_candidate(payload, target, roster)
 
@@ -302,18 +267,14 @@ defmodule NovelApplication.CharacterProfile do
 
   defp normalize_target(_character), do: nil
 
-  defp other_character_changes(target, "PROTAGONIST", author_text, roster) do
-    if exclusive_protagonist_intent?(author_text) do
-      roster
-      |> List.wrap()
-      |> Enum.filter(&other_protagonist?(&1, target))
-      |> Enum.map(&other_protagonist_suggestion/1)
-    else
-      []
-    end
+  defp other_character_changes(target, "PROTAGONIST", true, roster) do
+    roster
+    |> List.wrap()
+    |> Enum.filter(&other_protagonist?(&1, target))
+    |> Enum.map(&other_protagonist_suggestion/1)
   end
 
-  defp other_character_changes(_target, _desired_role, _author_text, _roster), do: []
+  defp other_character_changes(_target, _desired_role, _exclusive, _roster), do: []
 
   defp other_protagonist?(character, target) do
     character.character_ref != target.character_ref and

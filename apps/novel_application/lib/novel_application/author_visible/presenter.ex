@@ -194,14 +194,20 @@ defmodule NovelApplication.AuthorVisible.Presenter do
   @spec character_profile_no_change(map(), map(), [map()]) ::
           {:ok, String.t()} | {:error, atom()}
   def character_profile_no_change(
-        %{character_ref: ref, character_name: name, old_role: role, desired_role: role},
+        %{character_ref: ref, character_name: name, old_role: role, desired_role: role} = facts,
         %{character_ref: ref, name: name, narrative_role: role} = target,
         roster
       )
       when is_list(roster) do
     with {:ok, label} <- character_label(target, roster),
-         {:ok, role_label} <- narrative_role_label(role) do
-      {:ok, "#{label} 当前已是#{role_label}，本次无需修改；角色档案未发生变更。"}
+         {:ok, role_label} <- narrative_role_label(role),
+         {:ok, others} <-
+           other_character_labels(Map.get(facts, :suggested_other_character_changes, []), roster) do
+      message = "#{label} 当前已是#{role_label}，本次无需修改；角色档案未发生变更。"
+
+      if others == [],
+        do: {:ok, message},
+        else: {:ok, message <> "\n\n其它角色（需作者逐项裁决，未默认应用）：\n" <> Enum.join(others, "\n")}
     end
   end
 

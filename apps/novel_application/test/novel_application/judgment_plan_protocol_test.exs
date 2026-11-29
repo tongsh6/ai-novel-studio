@@ -123,6 +123,196 @@ defmodule NovelApplication.JudgmentPlanProtocolTest do
 
   defp validation_blocks(transcript), do: blocks(transcript, "validation_result")
 
+  test "正文 direct 与计划共享字段合同，拒绝缺失、跨能力和非法引用" do
+    alias NovelApplication.{AgentPlanToolContract, JudgmentDecisionToolContract}
+    fields = AgentPlanToolContract.prose_parameter_properties()
+    execute = JudgmentDecisionToolContract.schema_for_action("execute").properties
+    step = AgentPlanToolContract.schema().properties.plan.properties.steps.items.properties
+
+    assert Map.take(execute, Map.keys(fields)) == fields
+    assert Map.take(step, Map.keys(fields)) == fields
+
+    assert {:error, :missing_authoring_intent} =
+             JudgmentDecisionToolContract.validate_execute_target_fields(%{
+               capability: "prose_writing"
+             })
+
+    assert :ok =
+             JudgmentDecisionToolContract.validate_execute_target_fields(%{
+               capability: "prose_writing",
+               authoring_intent: nil
+             })
+
+    assert {:error, {:prose_parameter_field_conflict, %{fields: [:target_chapter_ref]}}} =
+             JudgmentDecisionToolContract.validate_execute_target_fields(%{
+               capability: "plot_outline",
+               target_chapter_ref: nil
+             })
+
+    assert {:error, :invalid_target_chapter_ref} =
+             AgentPlanToolContract.validate_prose_parameters("prose_writing", %{
+               authoring_intent: "continuation",
+               target_chapter_ref: "chapter:invalid"
+             })
+
+    assert {:error, :invalid_prose_parameters} =
+             AgentPlanToolContract.validate_prose_parameters("prose_writing", %{
+               authoring_intent: "continuation",
+               target_word_count: 0
+             })
+  end
+
+  test "当前 direct 判断的真实通过回执绑定动态计划，拒绝重新选择目标或字数" do
+    alias NovelApplication.AgenticPlanDraftPlanner
+    ref = "chapter:11111111-1111-4111-8111-111111111111"
+
+    parameters = %{
+      "authoring_intent" => "continuation",
+      "target_chapter" => "海港",
+      "target_chapter_ref" => ref,
+      "requested_chapter_raw" => "第二章",
+      "target_word_count" => 900
+    }
+
+    source = input(capabilities: ["prose_writing"])
+    run = source.options[:plan_run]
+
+    args =
+      Map.merge(parameters, %{
+        "action" => "execute",
+        "capability" => "prose_writing",
+        "dialogue_goal" => "续写第二章约900字"
+      })
+
+    assert {:ok, judgment} =
+             JudgmentProtocol.request_judgment(
+               execution([response("续写第二章。", [call("judgment_decision", args)], "direct-jp03")]),
+               %{},
+               source
+             )
+
+    assert_receive {:provider_request, _}
+
+    routed = %{
+      run
+      | profile_ref: "prose_drafting_with_quality_v1",
+        authority_scope:
+          Map.put(run.authority_scope, :profile_selection, %{
+            source: "judgment_loop",
+            profile_ref: "prose_drafting_with_quality_v1"
+          })
+    }
+
+    snapshot = %{stage_state: %{judgment_transcript: judgment.transcript}}
+
+    assert [receipt] = validation_blocks(judgment.transcript)
+    assert receipt.status == "passed"
+    assert receipt.detail["direct_prose_source_input_ref"] == run.parent_turn_ref
+    assert receipt.detail["direct_prose_goal_version"] == run.goal.version
+
+    assert %{
+             call_ref: call_ref,
+             parameters: %{
+               target_chapter_ref: ^ref,
+               authoring_intent: "continuation",
+               target_word_count: 900
+             }
+           } =
+             AgenticPlanDraftPlanner.direct_prose_binding(routed, snapshot)
+
+    assert call_ref == receipt.call_id
+
+    refute AgenticPlanDraftPlanner.direct_prose_binding(
+             %{routed | run_id: "foreign-run"},
+             snapshot
+           )
+
+    refute AgenticPlanDraftPlanner.direct_prose_binding(
+             %{routed | parent_turn_ref: "different-input"},
+             snapshot
+           )
+
+    refute AgenticPlanDraftPlanner.direct_prose_binding(
+             %{routed | goal: %{routed.goal | version: 2}},
+             snapshot
+           )
+
+    assert {:error, :direct_prose_binding_required, %{provider_call_count: 0}} =
+             AgenticPlanDraftPlanner.draft_plan_with_meta(routed, %Execution{
+               result_fn: fn _ -> flunk("缺真实判断回执不得调用模型") end
+             })
+
+    [step] = plan_args()["plan"]["steps"]
+    good_step = Map.merge(step, parameters)
+    bad_step = Map.put(good_step, "target_word_count", 300)
+    good = put_in(plan_args(), ["plan", "steps"], [good_step])
+    bad = put_in(plan_args(), ["plan", "steps"], [bad_step])
+
+    assert {:ok, plan, meta} =
+             AgenticPlanDraftPlanner.draft_plan_with_meta(
+               routed,
+               execution([
+                 response(
+                   "",
+                   [Map.put(call("agent_plan_draft", bad), :id, "bad-plan")],
+                   "bad-plan"
+                 ),
+                 response(
+                   "",
+                   [Map.put(call("agent_plan_draft", good), :id, "good-plan")],
+                   "good-plan"
+                 )
+               ]),
+               snapshot
+             )
+
+    assert meta.provider_call_count == 2
+
+    assert [%{target_chapter_ref: ^ref, authoring_intent: :continuation, target_word_count: 900}] =
+             plan.steps
+
+    assert_receive {:provider_request, first}
+
+    binding =
+      NovelTest.TestProviderPrompt.scope_content(first)["operation"]["direct_prose_binding"]
+
+    assert binding["call_ref"] == call_ref
+    assert binding["parameters"]["target_word_count"] == 900
+    assert_receive {:provider_request, corrected}
+
+    assert Enum.any?(
+             validation_blocks(corrected),
+             &(&1.status == "failed" and inspect(&1.detail) =~ "direct_prose_parameters_changed")
+           )
+
+    # 原计划修订输入必须提供相同的完整结构字段，而不是仅标题/摘要。
+    revised_run = %{routed | plan: plan, plan_ref: plan.plan_id, plan_version: plan.version}
+
+    assert {:ok, _, _} =
+             AgenticPlanDraftPlanner.revise_plan_with_meta(
+               revised_run,
+               execution([
+                 response(
+                   "",
+                   [Map.put(call("agent_plan_revision", good), :id, "revision-plan")],
+                   "revision-plan"
+                 )
+               ]),
+               snapshot
+             )
+
+    assert_receive {:provider_request, revision}
+    current = NovelTest.TestProviderPrompt.scope_content(revision)["operation"]["current_plan"]
+
+    assert [
+             %{
+               "target_chapter_ref" => ^ref,
+               "target_word_count" => 900,
+               "authoring_intent" => "continuation"
+             }
+           ] = current["steps"]
+  end
+
   test "单个完整计划通过校验即闭合，但不授予执行或采纳权限" do
     result = response("", [call("agent_plan_draft", plan_args())])
 
@@ -211,7 +401,7 @@ defmodule NovelApplication.JudgmentPlanProtocolTest do
 
   test "只读计划不能预支未来观察的续页，纠正后只接受当前真实下一页" do
     chapter_ref = "chapter:00000000-0000-0000-0000-000000000042"
-    base_step = hd(plan_args()["plan"]["steps"])
+    base_step = hd(plan_args()["plan"]["steps"]) |> Map.delete("authoring_intent")
 
     steps =
       for offset <- [6000, 12_000] do
@@ -304,7 +494,7 @@ defmodule NovelApplication.JudgmentPlanProtocolTest do
   test "已准备的上下文和阵容不占用只读计划的实际读取额度" do
     steps =
       for target <- ["context_assemble", "character_roster", "chapter_read", "archive_read"] do
-        Map.merge(hd(plan_args()["plan"]["steps"]), %{
+        Map.merge(Map.delete(hd(plan_args()["plan"]["steps"]), "authoring_intent"), %{
           "step_id" => target,
           "kind" => "explore",
           "description" => "按已有材料核对当前范围。",
@@ -336,7 +526,7 @@ defmodule NovelApplication.JudgmentPlanProtocolTest do
 
   test "关闭探索后反复提交同一只读计划必须有界拒绝" do
     step =
-      Map.merge(hd(plan_args()["plan"]["steps"]), %{
+      Map.merge(Map.delete(hd(plan_args()["plan"]["steps"]), "authoring_intent"), %{
         "kind" => "explore",
         "target_tool_ref" => "chapter_read",
         "exploration_query" => "第一章"
@@ -460,6 +650,7 @@ defmodule NovelApplication.JudgmentPlanProtocolTest do
                    call("judgment_decision", %{
                      "action" => "execute",
                      "capability" => "prose_writing",
+                     "authoring_intent" => nil,
                      "dialogue_goal" => "写章"
                    })
                  ])

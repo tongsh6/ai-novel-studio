@@ -190,6 +190,171 @@ defmodule NovelAgent.ProseQualityEvaluatorTest do
     )
   end
 
+  @tag :s4_k09_evidence
+  test "K09 rejects raw undeclared parameters and false evidence on the original call" do
+    text = "  他走进房间。\r\n\r\n她推开门。\n他走进房间。"
+
+    valid =
+      valid_finding(%{
+        "evidence_spans" => [%{"text" => "他走进房间。", "sentence_start" => 3, "sentence_end" => 3}]
+      })
+
+    invalids = [
+      %{"findings" => [valid], "undeclared_root" => true},
+      %{"findings" => [Map.put(valid, "source_ref", "prose:forged")]},
+      %{"findings" => [Map.put(valid, "source_turn_ref", "turn:forged")]},
+      %{"findings" => [Map.put(valid, "can_override", false)]},
+      %{"findings" => [Map.put(valid, "severity", "fatal")]},
+      %{
+        "findings" => [
+          Map.put(valid, "evidence_spans", [
+            %{
+              "text" => "她推开门。",
+              "sentence_start" => 2,
+              "sentence_end" => 2,
+              "undeclared_span" => 7
+            }
+          ])
+        ]
+      },
+      %{
+        "findings" => [
+          Map.put(valid, "evidence_spans", [
+            %{"text" => "不存在的原句。", "sentence_start" => 2, "sentence_end" => 2}
+          ])
+        ]
+      },
+      %{
+        "findings" => [
+          Map.put(valid, "evidence_spans", [
+            %{"text" => "她推开门。", "sentence_start" => 99, "sentence_end" => 99}
+          ])
+        ]
+      },
+      %{
+        "findings" => [
+          Map.put(valid, "evidence_spans", [
+            %{"text" => "她推开门。", "sentence_start" => 1, "sentence_end" => 1}
+          ])
+        ]
+      },
+      %{
+        "findings" => [
+          Map.put(valid, "evidence_spans", [
+            %{"text" => "他走进房间。她推开门。", "sentence_start" => 1, "sentence_end" => 2}
+          ])
+        ]
+      },
+      %{"findings" => [valid, valid]}
+    ]
+
+    for invalid <- invalids do
+      {:ok, calls} = Agent.start_link(fn -> [] end)
+
+      execution = %Execution{
+        result_fn: fn ir ->
+          before = Agent.get_and_update(calls, &{&1, &1 ++ [ir]})
+          arguments = if before == [], do: invalid, else: %{"findings" => [valid]}
+
+          {:ok,
+           %{
+             content: "",
+             provider_call_ref: "pc-quality-#{length(before) + 1}",
+             tool_calls: [
+               %{
+                 id: "finding-#{length(before) + 1}",
+                 name: "report_quality_findings",
+                 arguments: arguments
+               }
+             ]
+           }}
+        end
+      }
+
+      assert {%QualityEvaluationResult{status: :ok, findings: [finding]}, session} =
+               ProseQualityEvaluator.evaluate_with_session(request(text), execution)
+
+      assert session.provider_call_count == 2, inspect(invalid)
+      [first, second] = Agent.get(calls, & &1)
+      assert Enum.take(second.messages, length(first.messages)) == first.messages
+      blocks = Enum.flat_map(second.messages, & &1.blocks)
+      original = Enum.find(blocks, &(&1.type == "tool_call" and &1.call_id == "finding-1"))
+      assert RequestIR.json_value(original.arguments) == invalid
+
+      assert Enum.any?(
+               blocks,
+               &(&1.type == "validation_result" and &1.call_id == "finding-1" and
+                   &1.status == "failed")
+             )
+
+      assert [span] = finding["evidence_spans"]
+      start = byte_size("  他走进房间。\r\n\r\n她推开门。\n")
+      assert span["start_offset"] == start
+      assert span["end_offset"] == byte_size(text)
+      assert binary_part(text, start, span["end_offset"] - start) == span["text"]
+    end
+  end
+
+  @tag :s4_k09_evidence
+  test "K09 repeated invalid quotes cannot produce an empty successful review" do
+    invalid =
+      valid_finding(%{
+        "evidence_spans" => [%{"text" => "虚构证据。", "sentence_start" => 1, "sentence_end" => 1}]
+      })
+
+    execution = provider_execution(fn _ -> {:ok, %{content: findings_json([invalid])}} end)
+
+    assert {%QualityEvaluationResult{status: :error}, session} =
+             ProseQualityEvaluator.evaluate_with_session(request(), execution)
+
+    assert session.provider_call_count >= 2
+  end
+
+  @tag :s4_k09_evidence
+  test "K09 form candidate references permit a narrower real interval but cannot borrow identity" do
+    text = "他推门。\n他举刀。\n他格挡。\n灯火灭了。"
+
+    candidate = %{
+      "candidate_id" => "fc-real",
+      "evidence_spans" => [
+        %{"text" => "他推门。\n他举刀。\n他格挡。", "sentence_start" => 1, "sentence_end" => 3}
+      ]
+    }
+
+    request = %{request(text) | form_candidates: [candidate]}
+
+    valid =
+      valid_finding(%{
+        "candidate_id" => "fc-real",
+        "evidence_spans" => [
+          %{"text" => "他举刀。", "sentence_start" => 2, "sentence_end" => 2}
+        ]
+      })
+
+    result =
+      ProseQualityEvaluator.evaluate(
+        request,
+        provider_execution(fn _ -> {:ok, %{content: findings_json([valid])}} end)
+      )
+
+    assert %QualityEvaluationResult{status: :ok, findings: [finding]} = result
+    assert [span] = finding["evidence_spans"]
+    assert span["start_offset"] == byte_size("他推门。\n")
+
+    for bad <- [
+          Map.put(valid, "candidate_id", "fc-unknown"),
+          Map.put(valid, "evidence_spans", [
+            %{"text" => "灯火灭了。", "sentence_start" => 4, "sentence_end" => 4}
+          ])
+        ] do
+      assert %QualityEvaluationResult{status: :error} =
+               ProseQualityEvaluator.evaluate(
+                 request,
+                 provider_execution(fn _ -> {:ok, %{content: findings_json([bad])}} end)
+               )
+    end
+  end
+
   test "G4 evaluator uses native finding tool and preserves the preceding session" do
     assert {:ok, initial_ir} = ProseQualityEvaluator.request_ir(request())
     assert [%{name: "report_quality_findings"}] = initial_ir.tools

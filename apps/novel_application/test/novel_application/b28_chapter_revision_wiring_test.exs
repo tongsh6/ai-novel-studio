@@ -2,7 +2,7 @@ defmodule NovelApplication.B28ChapterRevisionWiringTest do
   use ExUnit.Case, async: false
 
   alias Ecto.Adapters.SQL.Sandbox
-  alias NovelAgent.Provider.Execution
+  alias NovelAgent.Provider.{Execution, Result}
   alias NovelAgent.Test.Provider.SliceVerify
 
   alias NovelApplication.{
@@ -12,6 +12,9 @@ defmodule NovelApplication.B28ChapterRevisionWiringTest do
     TestAgenticLoopFixtures,
     WorkService
   }
+
+  alias NovelCommon.Contracts.ProviderOutput
+  alias NovelCommon.RequestIR.Tools
 
   alias NovelDomain.AgentRun
   alias NovelDomain.DialogueContext
@@ -178,14 +181,22 @@ defmodule NovelApplication.B28ChapterRevisionWiringTest do
     changes = [%{boundary_id: hd(view.boundaries).boundary_id, lines: 1}]
     explanation = "  让两段紧密衔接。\n"
 
+    input =
+      Map.put(c.author_input, :quality_provider_execution, %Execution{
+        result_fn: fn _ -> flunk("format_only must not call an evaluator") end
+      })
+
     assert {:ok, result} =
              PendingArtifactWorkflow.run(
                judgment(c.chapter_ref),
-               c.author_input,
+               input,
                c.run,
                c.context,
                provider(explanation, self(), line_break_changes: changes)
              )
+
+    refute Map.has_key?(result.turn_result, :quality_review)
+    assert result.provider_call_count == 1
 
     assert_received {:chapter_writer_prompt, request}
     scope = TestProviderPrompt.scope_content(request)
@@ -624,8 +635,44 @@ defmodule NovelApplication.B28ChapterRevisionWiringTest do
     end
   end
 
+  @tag :s4_k09_delivery
   test "whole_chapter 固定提议不因 goal 文本再次裁剪成单段", c do
     input = %{c.author_input | text: "请通读整章并修订第一章正文。"}
+    parent = self()
+
+    evaluator = %Execution{
+      result_fn: fn ir ->
+        send(parent, {:chapter_evaluator_ir, ir})
+
+        {:ok,
+         %{
+           content: "",
+           provider_call_ref: "pc-k09-chapter-evaluator",
+           tool_calls:
+             TestAgenticLoopFixtures.native_tool_calls("report_quality_findings", %{
+               "findings" => [
+                 %{
+                   "quality_finding_id" => "qf-k09-scoped",
+                   "quality_gate_ref" => "quality_gate.character_logic",
+                   "validator_ref" => "validator.character_agency",
+                   "severity" => "warn",
+                   "action" => "warn",
+                   "summary" => "人物动机",
+                   "reasoning" => "供作者判断",
+                   "evidence_spans" => [
+                     %{"text" => "第七盏灯不点自亮。", "sentence_start" => 1, "sentence_end" => 1}
+                   ],
+                   "impact_scope" => "local",
+                   "revision_scope" => "local",
+                   "confidence" => 0.8
+                 }
+               ]
+             })
+         }}
+      end
+    }
+
+    input = Map.put(input, :quality_provider_execution, evaluator)
     run = %{c.run | goal: %{text: input.text, version: 1}}
 
     assert {:ok, result} =
@@ -644,6 +691,109 @@ defmodule NovelApplication.B28ChapterRevisionWiringTest do
     assert pending.payload.modification_scope == "whole_chapter"
     assert pending.payload.adoption_effect["mode"] == "replace_scope"
     assert pending.payload.adoption_effect["coverage"] == "complete"
+    assert_received {:chapter_evaluator_ir, ir}
+    assert TestProviderPrompt.scope_content(ir)["operation"]["prose_text"] == c.base_text
+    assert result.provider_call_count == 2
+    assert result.turn_result.quality_review.status == "warnings"
+
+    assert Enum.any?(
+             result.turn_result.quality_review.findings,
+             &(&1["quality_finding_id"] == "qf-k09-scoped")
+           )
+
+    assert result.turn_result.trace_summary.quality_review_source.artifact_ref ==
+             pending.artifact_id
+
+    assert result.turn_result.trace_summary.execution_counts == %{
+             provider_calls: 2,
+             tool_calls: 1
+           }
+
+    refute Enum.any?(
+             result.turn_result.available_actions,
+             &(&1.action_type == "revise_from_findings")
+           )
+  end
+
+  @tag :s4_d1
+  test "D1 actual chapter workflow corrects a two-version response then adopts precisely one body",
+       c do
+    input = %{c.author_input | text: "请通读并重写第一章，保留情节。"}
+    run = %{c.run | goal: %{text: input.text, version: 1}}
+    body = "  第七盏灯亮起。\r\n\r\n他数到第九层。\t "
+    first = %{item_id: "whole-one", title: "整章", body: body, rationale: "保留情节。"}
+    second = %{first | item_id: "whole-two", title: "另一版"}
+    {:ok, attempts} = Agent.start_link(fn -> [] end)
+
+    execution = %Execution{
+      result_fn: fn ir ->
+        previous = Agent.get_and_update(attempts, &{&1, &1 ++ [ir]})
+        attempt = length(previous) + 1
+        items = if attempt == 1, do: [first, second], else: [first]
+        call_id = "whole-native-#{attempt}"
+        provider_ref = "pcall-d1-#{attempt}"
+        calls = [%{id: call_id, name: "submit_tentative_artifact", arguments: %{items: items}}]
+
+        {:ok,
+         %Result{
+           content: "",
+           tool_calls: calls,
+           provider_call_ref: provider_ref,
+           provider_output: %ProviderOutput{
+             provider_run_ref: "prun-d1-#{attempt}",
+             provider_call_ref: provider_ref,
+             status: :ok,
+             content: %{text: "", tool_calls: calls}
+           }
+         }}
+      end
+    }
+
+    assert {:ok, result} =
+             PendingArtifactWorkflow.run(
+               judgment(c.chapter_ref, %{
+                 dialogue_goal: input.text,
+                 modification_scope: "whole_chapter"
+               }),
+               input,
+               run,
+               c.context,
+               execution
+             )
+
+    assert result.provider_call_count == 2
+    [pending] = result.turn_result.adoption_state.pending
+    assert [%{item_id: "whole-one", body: ^body}] = pending.payload.items
+    assert ReadingProjectionRepo.accepted_chapter_prose(c.work.id, c.chapter_ref) == c.base_text
+    assert [card] = Enum.filter(result.turn_result.ui_cards, &(&1.card_type == "candidate_set"))
+    assert [%{item_id: "whole-one", body: ^body}] = card.items
+
+    assert Enum.any?(
+             result.turn_result.available_actions,
+             &(&1.target_ref == pending.artifact_id and &1.action_type == "accept")
+           )
+
+    [initial, corrected] = Agent.get(attempts, & &1)
+    [tool] = Tools.tool_specs(initial)
+    assert tool.input_schema["properties"]["items"]["maxItems"] == 1
+    blocks = Enum.flat_map(corrected.messages, & &1.blocks)
+
+    assert Enum.any?(
+             blocks,
+             &(&1.type == "validation_result" and &1.call_id == "whole-native-1" and
+                 &1.status == "failed")
+           )
+
+    assert {:ok, %{status: "accepted"}, _} =
+             AdoptionWorkflow.handle_adopt(
+               result.turn_result,
+               %{"artifact_id" => pending.artifact_id, "work_id" => c.work.id},
+               &AdoptionRepository.persist/1,
+               nil,
+               fn _ -> :ok end
+             )
+
+    assert ReadingProjectionRepo.accepted_chapter_prose(c.work.id, c.chapter_ref) == body
   end
 
   test "B35 target_segments：prompt 要求目标段替换，候选声明 scope/covered/preserve", c do

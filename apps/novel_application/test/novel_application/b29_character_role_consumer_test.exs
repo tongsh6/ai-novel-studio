@@ -160,6 +160,8 @@ defmodule NovelApplication.B29CharacterRoleConsumerRefreshTest do
       capability: "revise_character_profile",
       character_ref: "character:#{shen.id}",
       dialogue_goal: goal_text,
+      narrative_role: "PROTAGONIST",
+      exclusive_protagonist: false,
       narrative: "我会生成角色主档案叙事身份的修订候选。"
     }
 
@@ -327,7 +329,9 @@ defmodule NovelApplication.B29CharacterRoleConsumerRefreshTest do
                  action: "execute",
                  capability: "revise_character_profile",
                  character_ref: ref,
-                 dialogue_goal: "按作者要求处理老沈的叙事身份"
+                 dialogue_goal: "按作者要求处理老沈的叙事身份",
+                 narrative_role: "PROTAGONIST",
+                 exclusive_protagonist: false
                }}
 
             count ->

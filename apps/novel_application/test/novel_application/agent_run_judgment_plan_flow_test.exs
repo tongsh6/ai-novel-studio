@@ -99,7 +99,8 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
                  work_id: work_id,
                  session_id: "session-b31-plan-#{suffix}",
                  turn_id: "turn-b31-plan-#{suffix}",
-                 chapter_prose_reader: fn _, _ -> "" end,
+                 chapter_prose_reader:
+                   NovelApplication.TestAgenticLoopFixtures.prose_reader(fn _, _ -> "" end),
                  chapter_summary_reader: %{},
                  character_reader: fn _ -> [] end
                },
@@ -186,7 +187,8 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
                    work_id: "work-plan-#{suffix}",
                    session_id: "session-plan-#{suffix}",
                    turn_id: "turn-plan-#{suffix}",
-                   chapter_prose_reader: fn _, _ -> "" end,
+                   chapter_prose_reader:
+                     NovelApplication.TestAgenticLoopFixtures.prose_reader(fn _, _ -> "" end),
                    chapter_summary_reader: %{},
                    character_reader: fn _ -> [] end
                  },
@@ -238,8 +240,10 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
     end
   end
 
+  @tag :s4_k09
   test "judgment plan run drafts a model plan and executes capability steps into pending artifacts" do
     parent = self()
+    target = seed_prose_target("混合计划")
 
     result_fn = fn prompt ->
       text = prompt_text(prompt)
@@ -261,6 +265,7 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
                      plan_step("s1", "context_assemble", "explore", "读取当前作品上下文。"),
                      plan_step("s2", "plot_outline", "act", "调整章节大纲。"),
                      plan_step("s3", "prose_writing", "act", "重写目标章节正文。")
+                     |> Map.merge(prose_target_parameters(target, "rewrite"))
                    ]
                  },
                  "reason_codes" => ["agent_plan_drafted", "judgment_plan_drafted"],
@@ -299,18 +304,31 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
         :judgment_plan,
         %{
           text: "把前两章的伏笔梳理一遍，按结果调整大纲并重写第02章结尾。",
-          workspace_id: "ws-jp",
-          work_id: "work-jp",
-          session_id: "session-jp",
+          workspace_id: target.work_id,
+          work_id: target.work_id,
+          session_id: target.session_id,
           turn_id: "turn-jp",
-          chapter_prose_reader: fn _work_id, _chapter -> "" end,
+          chapter_index_reader: NovelPersistence.WorkspaceContext.chapter_index_reader(),
+          chapter_prose_reader: target.reader,
           chapter_summary_reader: %{},
           character_reader: fn _work_id -> [] end,
-          # B59 CP1：注入同形 trace persister，证明 judgment_plan 工具步 trace 落库。
-          trace_persister: fn work, attrs ->
-            send(parent, {:step_trace, work, attrs})
-            :ok
-          end
+          quality_provider_execution: %Execution{
+            result_fn: fn ir ->
+              send(parent, {:actual_evaluator_request, ir})
+
+              {:ok,
+               %{
+                 provider_call_ref: "pc-jp-quality",
+                 content: "",
+                 tool_calls:
+                   TestAgenticLoopFixtures.native_tool_calls("report_quality_findings", %{
+                     "findings" => []
+                   })
+               }}
+            end
+          },
+          # RP10: observe trace in the same result registration, not an early write.
+          interaction_store: TestAgenticLoopFixtures.observe_result_trace(parent)
         },
         nil,
         %Execution{result_fn: result_fn}
@@ -324,6 +342,7 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
                  send(parent, {:agent_event, event.event_type, event})
                end),
                interaction_input: spec.interaction_input,
+               interaction_store: spec.interaction_store,
                next_step_planner: spec.next_step_planner
              )
 
@@ -340,15 +359,17 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
              %{target_tool_ref: "prose_writing"}
            ] = plan_event.payload.plan_steps
 
-    assert_receive {:agent_event, :run_completed, _}, 3_000
+    assert_receive {:agent_event, :run_completed, terminal}, 3_000
+    assert "goal_satisfied" in terminal.reason_codes
 
     # B59 CP1：两个 act 步的 trace 各落库（step turn_id + tool_trace_refs）。
-    assert_receive {:step_trace, "ws-jp", first_trace}, 1_000
+    work_id = target.work_id
+    assert_receive {:step_trace, ^work_id, first_trace}, 1_000
     assert first_trace.turn_id =~ ":agent:"
-    assert first_trace.workspace_id == "ws-jp"
-    assert first_trace.session_id == "session-jp"
+    assert first_trace.workspace_id == work_id
+    assert first_trace.session_id == target.session_id
     assert is_list(first_trace.tool_trace_refs) and first_trace.tool_trace_refs != []
-    assert_receive {:step_trace, "ws-jp", _second_trace}, 1_000
+    assert_receive {:step_trace, ^work_id, _second_trace}, 1_000
 
     assert {:ok, state} = AgentRunService.state(run_id)
     assert state.run.status == :completed
@@ -357,15 +378,641 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
     assert state.run.consumed_budget.steps == 3
     assert state.run.consumed_budget.tool_calls == 2
 
-    # 单调用起草 1 + 两个 act 步各 1 = 3（runtime 直连，无判断①入场）。
-    assert state.run.consumed_budget.provider_calls == 3
+    # One planner, two writers, one independent evaluator. Only the prose step reviews.
+    assert state.run.consumed_budget.provider_calls == 4
+    assert_receive {:actual_evaluator_request, evaluator_ir}, 500
+    refute_receive {:actual_evaluator_request, _}, 30
+    assert state.final_turn_result.quality_review.review_status == "completed"
+    assert state.final_turn_result.quality_review.status == "passed"
+    assert state.final_turn_result.trace_summary.evaluator_provider_call_ref == "pc-jp-quality"
+    [pending] = state.final_turn_result.adoption_state.pending
+    [item] = pending.payload.items
+    evaluation_scope = NovelTest.TestProviderPrompt.scope_content(evaluator_ir)
+    assert evaluation_scope["operation"]["prose_text"] == item.body
+    assert pending.artifact_id in evaluation_scope["authoring_task"]["scope"]["refs"]
+
+    assert state.final_turn_result.trace_summary.quality_review_source.artifact_ref ==
+             pending.artifact_id
+
+    assert state.final_turn_result.trace_summary.quality_review_source.prose_sha256 ==
+             :crypto.hash(:sha256, item.body) |> Base.encode16(case: :lower)
+
+    assert Enum.count(
+             TestAgenticLoopFixtures.assert_provider_fact_pairs(run_id),
+             &(&1.purpose == "evaluator")
+           ) == 1
+
+    # EX07: the actual committed step records, delivery observations and terminal
+    # decision must join on their identities, not just candidate count.
+    assert_plan_delivery_evidence(state, run_id, terminal)
 
     # 每次实际调用必须有独立身份，并真实落成 run/event/output 配对事实。
     assert TestAgenticLoopFixtures.assert_provider_fact_pairs(run_id) != []
   end
 
+  test "shared execution conversion preserves risk, exact parameters and permission across restoration" do
+    alias NovelDomain.{AgentNextStepDecision, MicroPlan}
+    alias NovelApplication.AgenticNextStepPlanner
+
+    ref = "chapter:11111111-1111-4111-8111-111111111111"
+
+    step = %{
+      "authoring_intent" => "rewrite",
+      "target_chapter" => "海港",
+      "target_chapter_ref" => ref,
+      "requested_chapter_raw" => "第二章",
+      "target_word_count" => 900,
+      "risk_hint" => "high"
+    }
+
+    assert {:ok, decision} =
+             AgentNextStepDecision.from_plan_step(step, %{
+               decision_id: "decision-jp03",
+               run_ref: "run-jp03",
+               sequence: 2,
+               decision_type: :execute_step,
+               summary: "改写第二章",
+               target_tool_ref: "prose_writing",
+               write_intent: :tentative
+             })
+
+    expected = %{
+      authoring_intent: :rewrite,
+      target_chapter: "海港",
+      target_chapter_ref: ref,
+      requested_chapter_raw: "第二章",
+      target_word_count: 900
+    }
+
+    assert AgentNextStepDecision.execution_parameters(decision) == expected
+    assert decision.risk_hint == :high
+
+    frame = %{turn_id: "actual-step-turn", frame_id: "actual-step-frame"}
+    run = %{run_id: "run-jp03", profile_ref: "judgment_plan_v1"}
+    assert {:ok, plan} = AgenticNextStepPlanner.micro_plan(run, 2, decision, frame)
+    assert plan.turn_id == frame.turn_id
+    assert plan.frame_ref == frame.frame_id
+    assert MicroPlan.high_risk?(plan)
+    assert plan.required_capabilities == ["prose_writing"]
+
+    restored = MicroPlan.from_map(Jason.decode!(Jason.encode!(Map.from_struct(plan))))
+    assert [action] = restored.proposed_actions
+    assert action.risk_hint == :high
+    assert AgentNextStepDecision.execution_parameters(action) == expected
+
+    assert {:error, {:tool_not_allowed_by_profile, "prose_writing"}} =
+             AgenticNextStepPlanner.micro_plan(
+               %{run | profile_ref: "character_design_with_context_v1"},
+               2,
+               decision,
+               frame
+             )
+
+    assert {:error, :execution_decision_required} =
+             AgenticNextStepPlanner.micro_plan(
+               run,
+               2,
+               %{decision | decision_type: :goal_satisfied},
+               frame
+             )
+  end
+
+  test "S2 actual Writer distinguishes accepted draft revisions, exact tail coverage and missing baseline" do
+    alias NovelApplication.TurnExecutionService
+
+    alias NovelDomain.{
+      DialogueFrame,
+      DialogueContext,
+      AssemblyPolicy,
+      MicroPlan
+    }
+
+    alias NovelPersistence.{Repo, ReadingProjectionRepo, WorkspaceContext}
+    alias NovelPersistence.Schemas.{Chapter, Draft, Scene}
+
+    target = seed_prose_target("正文版本资格")
+    first = Repo.get_by!(Draft, work_id: target.work_id)
+    early = String.duplicate("早", 2100)
+    first |> Ecto.Changeset.change(content: early) |> Repo.update!()
+    chapter_id = String.replace_prefix(target.ref, "chapter:", "")
+    chapter = Repo.get!(Chapter, chapter_id)
+
+    scene =
+      Repo.insert!(%Scene{work_id: target.work_id, chapter_id: chapter_id, title: "末场", seq: 2})
+
+    tail = String.duplicate("后", 2000)
+
+    late =
+      Repo.insert!(%Draft{
+        work_id: target.work_id,
+        scene_id: scene.id,
+        content: tail,
+        revision: 1,
+        status: "ACCEPTED"
+      })
+
+    ledger_attrs = %{
+      work_id: target.work_id,
+      ledger: "arc",
+      subject_kind: "character",
+      subject_ref: "character:ledger-fixture",
+      subject_label: "实际账面角色",
+      status: "STALLED",
+      payload: %{"last_seen_seq" => 1},
+      source_refs: ["draft:#{first.id}"]
+    }
+
+    assert {:ok, ledger} = NovelPersistence.LedgerRepository.upsert(ledger_attrs)
+
+    parent = self()
+
+    execute = fn reader ->
+      turn_id = TestAgenticLoopFixtures.unique_provider_call_id("s2-prose-material")
+
+      frame = %DialogueFrame{
+        schema_version: "3.0-draft",
+        frame_id: "frame-#{turn_id}",
+        turn_id: turn_id,
+        workspace_id: target.work_id,
+        primary: true,
+        frame_type: :execution_candidate,
+        source_refs: %{},
+        dialogue_goal: %{summary: "接着本章写"},
+        tool_need: %{needs_tool: true, reason_code: :tool_needed},
+        execution_readiness: :ready,
+        author_visible_draft: %{message: "继续正文"},
+        evidence_summary: %{},
+        uncertainty: []
+      }
+
+      plan = %MicroPlan{
+        plan_id: "plan-#{turn_id}",
+        turn_id: turn_id,
+        frame_ref: frame.frame_id,
+        plan_goal: %{summary: "续写"},
+        risk_hint: :low,
+        proposed_actions: [
+          %{
+            action_id: "act-#{turn_id}",
+            action_type: :capability_invocation,
+            summary: "续写目标章",
+            target_ref: "prose_writing",
+            target_chapter_ref: target.ref,
+            authoring_intent: :continuation,
+            target_word_count: 900,
+            write_intent: :tentative,
+            risk_hint: :low
+          }
+        ]
+      }
+
+      context = %DialogueContext{
+        work_id: target.work_id,
+        assembly_policy: AssemblyPolicy.for_tier(:floor),
+        structured_chapters: [
+          %{id: chapter.id, title: chapter.title, seq: chapter.seq, has_prose: true}
+        ]
+      }
+
+      provider = %Execution{
+        result_fn: fn request ->
+          send(parent, {:actual_versioned_writer, request})
+
+          {:ok,
+           TestAgenticLoopFixtures.native_artifact_result(
+             [%{item_id: "s2-actual", title: "续写", body: "新段落。", rationale: nil}],
+             provider_call_id: TestAgenticLoopFixtures.unique_provider_call_id("pc-s2-versioned"),
+             call_id: "call-#{turn_id}"
+           )}
+        end
+      }
+
+      TurnExecutionService.execute(%{
+        frame: frame,
+        plan: plan,
+        context: context,
+        author_input: %{text: "接着本章写", turn_id: turn_id},
+        provider_execution: provider,
+        chapter_index_reader: WorkspaceContext.chapter_index_reader(),
+        chapter_prose_reader: reader,
+        ledger_reader: &NovelPersistence.LedgerRepository.list_all/1
+      })
+    end
+
+    {result, _, _} = execute.(&ReadingProjectionRepo.accepted_chapter_material/2)
+    assert result.tool_result.status == :succeeded
+    assert_receive {:actual_versioned_writer, old}
+    scope = NovelTest.TestProviderPrompt.scope_content(old)
+    coverage = scope["coverage"]["prior_prose"]
+    assert coverage["status"] == "partial"
+    assert coverage["total"] == 4102
+    assert coverage["returned"] == 2000
+    assert coverage["offset"] == 2102
+    assert coverage["versions"] == %{"draft:#{late.id}" => 1}
+
+    assert coverage["source_hash"] ==
+             NovelDomain.ProseFormatting.source_hash(early <> "\n\n" <> tail)
+
+    assert scope["operation"]["context_text"] =~ tail
+    refute scope["operation"]["context_text"] =~ String.duplicate("早", 5)
+
+    [old_material] =
+      Enum.filter(scope["authoring_task"]["materials"], &(&1["kind"] == "prior_prose"))
+
+    assert old_material["complete?"] == false
+
+    [old_progress] =
+      Enum.filter(scope["authoring_task"]["materials"], &(&1["kind"] == "progress_state"))
+
+    assert scope["coverage"]["progress_state"]["versions"] == %{
+             "ledger:arc:character:ledger-fixture" => ledger.revision
+           }
+
+    assert scope["operation"]["progress_state"] =~ "实际账面角色"
+    assert {:ok, updated_ledger} = NovelPersistence.LedgerRepository.upsert(ledger_attrs)
+    assert updated_ledger.id == ledger.id
+    assert updated_ledger.revision == ledger.revision + 1
+
+    new =
+      Repo.insert!(%Draft{
+        work_id: target.work_id,
+        scene_id: scene.id,
+        content: tail,
+        revision: 2,
+        status: "ACCEPTED"
+      })
+
+    {result, _, _} = execute.(&ReadingProjectionRepo.accepted_chapter_material/2)
+    assert result.tool_result.status == :succeeded
+    assert_receive {:actual_versioned_writer, fresh}
+    fresh_scope = NovelTest.TestProviderPrompt.scope_content(fresh)
+    assert fresh_scope["coverage"]["prior_prose"]["versions"] == %{"draft:#{new.id}" => 2}
+    assert fresh_scope["coverage"]["prior_prose"]["source_hash"] == coverage["source_hash"]
+
+    [fresh_material] =
+      Enum.filter(fresh_scope["authoring_task"]["materials"], &(&1["kind"] == "prior_prose"))
+
+    refute old_material["ref"] == fresh_material["ref"]
+
+    [fresh_progress] =
+      Enum.filter(fresh_scope["authoring_task"]["materials"], &(&1["kind"] == "progress_state"))
+
+    assert fresh_scope["coverage"]["progress_state"]["versions"] == %{
+             "ledger:arc:character:ledger-fixture" => updated_ledger.revision
+           }
+
+    assert fresh_scope["operation"]["progress_state"] == scope["operation"]["progress_state"]
+    refute old_progress["ref"] == fresh_progress["ref"]
+
+    for wire <- ~w(chat_completions responses_api anthropic_messages) do
+      assert {:ok, body} = RequestIR.Projection.project(fresh, wire)
+      assert Jason.encode!(body) =~ "draft:#{new.id}"
+      refute Jason.encode!(body) =~ "draft:#{late.id}"
+    end
+
+    for {reader, code} <- [
+          {fn _, _ -> {:error, :not_found} end, "prior_prose_unavailable"},
+          {fn _, _ -> raise "read failed" end, "prior_prose_unavailable"},
+          {fn _, ref -> TestAgenticLoopFixtures.prose_material("foreign-work", ref, tail) end,
+           "prior_prose_unavailable"},
+          {fn work, ref -> TestAgenticLoopFixtures.prose_material(work, ref, "") end,
+           "prior_prose_stale"},
+          {nil, "prior_prose_not_read"}
+        ] do
+      {blocked, trace, _} = execute.(reader)
+      assert blocked.trace_summary.no_tool_reason == code
+      assert trace.no_tool_reason == code
+      assert blocked.assistant_message.text =~ "没有生成候选"
+      refute Map.has_key?(blocked, :adoption_state)
+      refute_received {:actual_versioned_writer, _}
+    end
+  end
+
+  test "JP03 mixed plan preserves the chosen chapter, continuation and length into actual Writer and candidate" do
+    parent = self()
+    alias NovelPersistence.Repo
+    alias NovelPersistence.Schemas.{Work, Volume, Chapter, Scene, Draft}
+
+    work = Repo.insert!(%Work{title: "JP03 同源"})
+
+    volume =
+      Repo.insert!(%Volume{
+        work_id: work.id,
+        title: "卷一",
+        seq: 1,
+        blueprint: %{
+          "goal_conflict" => "第一卷专属蓝图",
+          "status" => "CONFIRMED",
+          "source_ref" => "artifact:volume-one"
+        }
+      })
+
+    target_volume =
+      Repo.insert!(%Volume{
+        work_id: work.id,
+        title: "卷二",
+        seq: 2,
+        blueprint: %{
+          "goal_conflict" => "第二卷专属蓝图",
+          "status" => "CONFIRMED",
+          "source_ref" => "artifact:volume-two"
+        }
+      })
+
+    other =
+      Repo.insert!(%Chapter{
+        work_id: work.id,
+        volume_id: volume.id,
+        title: "海港",
+        seq: 1,
+        summary: "第一章专属结构材料"
+      })
+
+    chapter =
+      Repo.insert!(%Chapter{
+        work_id: work.id,
+        volume_id: target_volume.id,
+        title: "海港",
+        seq: 2,
+        summary: "第二章专属结构材料"
+      })
+
+    chapter_ref = "chapter:#{chapter.id}"
+    prior_prose = "海港的第二盏灯亮起，守夜人把钥匙放回原处。"
+
+    for {target, prose} <- [{other, "第一章独有内容，不是续写目标。"}, {chapter, prior_prose}] do
+      scene = Repo.insert!(%Scene{work_id: work.id, chapter_id: target.id, title: "场景", seq: 1})
+
+      Repo.insert!(%Draft{
+        work_id: work.id,
+        scene_id: scene.id,
+        content: prose,
+        status: NovelFoundation.Enums.AdoptionStatus.accepted(),
+        revision: 1
+      })
+    end
+
+    author = "调整大纲，再接着第二章写约900字，第一章只作参考。"
+
+    parameters = %{
+      "authoring_intent" => "continuation",
+      "target_chapter" => "海港",
+      "target_chapter_ref" => chapter_ref,
+      "requested_chapter_raw" => "第二章",
+      "target_word_count" => 900
+    }
+
+    {:ok, session} = NovelPersistence.WorkSessionRepo.ensure_active_for_work(work.id)
+    index_reader = NovelPersistence.WorkspaceContext.chapter_index_reader()
+
+    result_fn = fn prompt ->
+      if plan_draft_prompt?(prompt) do
+        step = plan_step("s3", "prose_writing", "act", "续写选定正文。") |> Map.merge(parameters)
+
+        {:ok,
+         %{
+           content: "",
+           provider_call_id: "pc-jp03-plan",
+           tool_calls: [
+             %{
+               "name" => "agent_plan_draft",
+               "arguments" => %{
+                 "author_reasoning" => "先整理大纲，再续写第二章。",
+                 "plan" => %{
+                   "steps" => [
+                     plan_step("s1", "context_assemble", "explore", "读取上下文。"),
+                     plan_step("s2", "plot_outline", "act", "调整大纲。"),
+                     step
+                   ]
+                 },
+                 "reason_codes" => ["agent_plan_drafted"],
+                 "confidence" => 1.0
+               }
+             }
+           ]
+         }}
+      else
+        task = NovelTest.TestProviderPrompt.scope_content(prompt)["authoring_task"]
+        send(parent, {:jp03_writer, task["kind"], prompt})
+
+        if task["kind"] != "continuation" do
+          # Simulate a real author edit between the first actual writer and
+          # the next planned step, not a manufactured alternate context.
+          target_volume
+          |> Ecto.Changeset.change(
+            blueprint: Map.put(target_volume.blueprint, "goal_conflict", "第二卷作者更新蓝图")
+          )
+          |> Repo.update!()
+
+          chapter |> Ecto.Changeset.change(summary: "第二章作者更新结构") |> Repo.update!()
+        end
+
+        {:ok,
+         %{
+           content: "",
+           provider_call_id: TestAgenticLoopFixtures.unique_provider_call_id("pc-jp03-writer"),
+           tool_calls:
+             TestAgenticLoopFixtures.native_tool_calls("submit_tentative_artifact", %{
+               items: [
+                 %{item_id: "jp03-item", title: "海港", body: "守夜人沿堤岸继续巡查。", rationale: "待采纳候选。"}
+               ]
+             })
+         }}
+      end
+    end
+
+    spec =
+      DialoguePlanningService.run_spec_for_profile(
+        :judgment_plan,
+        %{
+          text: author,
+          workspace_id: work.id,
+          work_id: work.id,
+          session_id: session.id,
+          turn_id: "turn-jp03",
+          chapter_index_reader: index_reader,
+          context_fetcher: NovelPersistence.WorkspaceContext.context_fetcher_with_query(),
+          chapter_prose_reader:
+            NovelApplication.TestAgenticLoopFixtures.prose_reader(fn _work_id, ref ->
+              send(parent, {:jp03_prose_read, ref})
+              if ref == chapter_ref, do: prior_prose, else: ""
+            end),
+          chapter_summary_reader: %{},
+          character_reader: fn _ -> [] end
+        },
+        nil,
+        %Execution{result_fn: result_fn}
+      )
+
+    assert {:ok, run_id} =
+             AgentRunService.start_bounded(
+               NovelApplication.TestAgentEventRelay.observe(spec.run_attrs, fn event ->
+                 send(parent, {:jp03_event, event.event_type, event})
+               end),
+               interaction_input: spec.interaction_input,
+               next_step_planner: spec.next_step_planner
+             )
+
+    NovelApplication.TestAgentRunCleanup.register_run(run_id)
+
+    assert_receive {:jp03_writer, first_kind, earlier_prompt}, 3_000
+    refute first_kind == "continuation"
+    earlier_scope = NovelTest.TestProviderPrompt.scope_content(earlier_prompt)
+    assert earlier_scope["operation"]["context_text"] =~ "第二卷专属蓝图"
+    refute earlier_scope["operation"]["context_text"] =~ "第二卷作者更新蓝图"
+
+    assert_receive {:jp03_writer, "continuation", prompt}, 3_000
+    scope = NovelTest.TestProviderPrompt.scope_content(prompt)
+    assert scope["authoring_task"]["scope"]["target_chapter_ref"] == chapter_ref
+    assert scope["authoring_task"]["output_contract"]["target_word_count"] == 900
+    assert NovelTest.TestProviderPrompt.author_text(prompt) == author
+    assert scope["operation"]["creative_brief"] =~ "900"
+    material = scope["operation"]["context_text"]
+    assert material =~ "第二章作者更新结构"
+    refute material =~ "第二章专属结构材料"
+    refute material =~ "第一章专属结构材料"
+    assert material =~ "第二卷作者更新蓝图"
+    refute material =~ "第二卷专属蓝图"
+    refute material =~ "第一卷专属蓝图"
+
+    [old_blueprint] =
+      Enum.filter(
+        earlier_scope["authoring_task"]["materials"],
+        &(&1["kind"] == "current_volume_blueprint")
+      )
+
+    [new_blueprint] =
+      Enum.filter(
+        scope["authoring_task"]["materials"],
+        &(&1["kind"] == "current_volume_blueprint")
+      )
+
+    refute old_blueprint["ref"] == new_blueprint["ref"]
+
+    assert %{ref: old_blueprint["ref"], version: old_blueprint["version"]} in prompt.refs.base_refs
+
+    assert %{ref: new_blueprint["ref"], version: new_blueprint["version"]} in NovelCommon.RequestIR.usable_base_refs(
+             prompt
+           )
+
+    assert {:error, _} = NovelCommon.RequestIR.validate_used_refs(prompt, [old_blueprint["ref"]])
+    assert :ok = NovelCommon.RequestIR.validate_used_refs(prompt, [new_blueprint["ref"]])
+    assert prompt_text(prompt) =~ prior_prose
+    refute prompt_text(prompt) =~ "第一章独有内容"
+    assert_receive {:jp03_prose_read, ^chapter_ref}, 1_000
+
+    assert_receive {:jp03_event, :artifact_created,
+                    %{
+                      payload: %{
+                        turn_result: %{tool_result: %{tool_name: "prose_writing"}} = result
+                      }
+                    }},
+                   3_000
+
+    assert [pending] = result.adoption_state.pending
+    assert pending.target_chapter_ref == chapter_ref
+    assert pending.authoring_intent == :continuation
+    assert result.writing_coordinate.volume_ref == target_volume.id
+
+    assert_receive {:jp03_event, :run_completed, _}, 3_000
+    assert {:ok, state} = AgentRunService.state(run_id)
+    assert state.run.status == :completed
+    assert length(state.run.pending_artifact_refs) == 2
+    assert state.run.consumed_budget.provider_calls == 4
+    assert result.quality_review.review_status == "completed"
+    assert Repo.aggregate(Draft, :count) == 2
+  end
+
+  test "world_building in a real model plan preserves explicit artifact type into the pending result" do
+    parent = self()
+
+    result_fn = fn prompt ->
+      if plan_draft_prompt?(prompt) do
+        step =
+          plan_step("s2", "world_building", "act", "生成世界观候选。")
+          |> Map.put("artifact_type", "style_rule_seed")
+
+        {:ok,
+         %{
+           content: "",
+           provider_call_id: "pc-jp-world-plan",
+           tool_calls: [
+             %{
+               "name" => "agent_plan_draft",
+               "arguments" => %{
+                 "author_reasoning" => "先读取上下文，再生成设定候选。",
+                 "plan" => %{
+                   "steps" => [plan_step("s1", "context_assemble", "explore", "读取上下文。"), step]
+                 },
+                 "reason_codes" => ["agent_plan_drafted"],
+                 "confidence" => 1.0
+               }
+             }
+           ]
+         }}
+      else
+        send(parent, :world_writer_called)
+
+        {:ok,
+         %{
+           content: "",
+           provider_call_id: TestAgenticLoopFixtures.unique_provider_call_id("pc-jp-world-write"),
+           tool_calls:
+             TestAgenticLoopFixtures.native_tool_calls("submit_tentative_artifact", %{
+               items: [
+                 %{
+                   item_id: "jp-world-item",
+                   title: "叙述风格",
+                   body: "以克制的叙述表达世界观。",
+                   rationale: "作者需要风格候选。"
+                 }
+               ]
+             })
+         }}
+      end
+    end
+
+    spec =
+      DialoguePlanningService.run_spec_for_profile(
+        :judgment_plan,
+        %{
+          text: "设计一个世界设定。",
+          workspace_id: "ws-jp-world",
+          work_id: "work-jp-world",
+          session_id: "session-jp-world",
+          turn_id: "turn-jp-world"
+        },
+        nil,
+        %Execution{result_fn: result_fn}
+      )
+
+    assert {:ok, run_id} =
+             AgentRunService.start_bounded(
+               NovelApplication.TestAgentEventRelay.observe(spec.run_attrs, fn event ->
+                 send(parent, {:agent_event, event.event_type, event})
+               end),
+               interaction_input: spec.interaction_input,
+               next_step_planner: spec.next_step_planner
+             )
+
+    _run_pid = NovelApplication.TestAgentRunCleanup.register_run(run_id)
+    assert_receive {:agent_event, :plan_drafted, event}, 1_000
+
+    assert [_, %{target_tool_ref: "world_building", artifact_type: "style_rule_seed"}] =
+             event.payload.plan_steps
+
+    assert_receive :world_writer_called, 1_000
+    assert_receive {:agent_event, :artifact_created, artifact_event}, 1_000
+    assert artifact_event.payload.turn_result.tool_result.output.artifact_type == :style_rule_seed
+    assert_receive {:agent_event, :run_completed, _}, 3_000
+    assert {:ok, state} = AgentRunService.state(run_id)
+    assert length(state.run.pending_artifact_refs) == 1
+    assert state.run.consumed_budget.provider_calls == 2
+  end
+
   test "judgment plan executes an in-plan retrieval step inline with zero provider calls (CP5b)" do
     parent = self()
+    target = seed_prose_target("检索后补写")
 
     result_fn = fn prompt ->
       if plan_draft_prompt?(prompt) do
@@ -390,6 +1037,7 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
                        "exploration_query" => "stats"
                      },
                      plan_step("s3", "prose_writing", "act", "补写目标章节正文。")
+                     |> Map.merge(prose_target_parameters(target, "continuation"))
                    ]
                  },
                  "reason_codes" => ["agent_plan_drafted", "judgment_plan_drafted"],
@@ -426,11 +1074,12 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
         :judgment_plan,
         %{
           text: "先确认写作现状，然后补写第02章结尾。",
-          workspace_id: "ws-jp-explore",
-          work_id: "work-jp-explore",
-          session_id: "session-jp-explore",
+          workspace_id: target.work_id,
+          work_id: target.work_id,
+          session_id: target.session_id,
           turn_id: "turn-jp-explore",
-          chapter_prose_reader: fn _work_id, _chapter -> "" end,
+          chapter_index_reader: NovelPersistence.WorkspaceContext.chapter_index_reader(),
+          chapter_prose_reader: target.reader,
           chapter_summary_reader: %{},
           character_reader: fn _work_id -> [] end
         },
@@ -459,7 +1108,7 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
            ] = plan_event.payload.plan_steps
 
     # 检索步内联执行：author 侧 exploration_observed 阶段事件带 tool/query/观察摘要
-    # （stats 面确定性可读，非法 work_id 由档案层按空作品兜底——观察仍是诚实渲染）。
+    # stats 读取隔离库真实作品，仍保持零提供者调用。
     # 注：runtime 另有 developer 侧同名观察事实回显（agent_observation_fact），按载荷区分。
     explore_event = await_exploration_stage_event()
     assert explore_event.payload.tool == "archive_read"
@@ -476,15 +1125,16 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
     assert state.run.status == :completed
     assert length(state.run.pending_artifact_refs) == 1
 
-    # 3 步（context + 检索 + act）；工具 2（检索 + act）；调用 = 单调用起草 1 + act 1 = 2
-    # ——检索步 0 提供者调用、不经 Toolbox。
+    # 3 steps: context + retrieval + prose. Provider calls: planner + writer + evaluator.
+    # Retrieval itself still consumes zero provider calls.
     assert state.run.consumed_budget.steps == 3
     assert state.run.consumed_budget.tool_calls == 2
-    assert state.run.consumed_budget.provider_calls == 2
+    assert state.run.consumed_budget.provider_calls == 3
   end
 
   test "judgment plan revises its own plan when exhausted before the goal is met" do
     parent = self()
+    target = seed_prose_target("计划修订")
 
     result_fn = fn prompt ->
       cond do
@@ -503,7 +1153,8 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
                    "plan" => %{
                      "steps" => [
                        plan_step("s1", "context_assemble", "explore", "读取当前作品上下文。"),
-                       plan_step("s2", "prose_writing", "act", "补写目标章节正文。")
+                       plan_step("s2", "prose_writing", "act", "重写目标章节正文。")
+                       |> Map.merge(prose_target_parameters(target, "rewrite"))
                      ]
                    },
                    "reason_codes" => ["agent_plan_revised"],
@@ -564,11 +1215,12 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
         :judgment_plan,
         %{
           text: "把伏笔梳理后重写第02章结尾。",
-          workspace_id: "ws-jp2",
-          work_id: "work-jp2",
-          session_id: "session-jp2",
+          workspace_id: target.work_id,
+          work_id: target.work_id,
+          session_id: target.session_id,
           turn_id: "turn-jp2",
-          chapter_prose_reader: fn _work_id, _chapter -> "" end,
+          chapter_index_reader: NovelPersistence.WorkspaceContext.chapter_index_reader(),
+          chapter_prose_reader: target.reader,
           chapter_summary_reader: %{},
           character_reader: fn _work_id -> [] end
         },
@@ -677,7 +1329,8 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
           work_id: "work-jp-cp3",
           session_id: "session-jp-cp3",
           turn_id: "turn-jp-cp3",
-          chapter_prose_reader: fn _work_id, _chapter -> "" end,
+          chapter_prose_reader:
+            NovelApplication.TestAgenticLoopFixtures.prose_reader(fn _work_id, _chapter -> "" end),
           chapter_summary_reader: %{},
           character_reader: fn _work_id -> [] end
         },
@@ -733,6 +1386,84 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
     end
   end
 
+  defp seed_prose_target(title) do
+    alias NovelPersistence.Repo
+    alias NovelPersistence.Schemas.{Work, Volume, Chapter, Scene, Draft}
+
+    work = Repo.insert!(%Work{title: title})
+    volume = Repo.insert!(%Volume{work_id: work.id, title: "卷一", seq: 1})
+
+    chapter =
+      Repo.insert!(%Chapter{work_id: work.id, volume_id: volume.id, title: "第02章：海港", seq: 2})
+
+    scene = Repo.insert!(%Scene{work_id: work.id, chapter_id: chapter.id, title: "场景", seq: 1})
+
+    Repo.insert!(%Draft{
+      work_id: work.id,
+      scene_id: scene.id,
+      content: "原已采纳正文：潮水拍打码头。",
+      revision: 1,
+      status: NovelFoundation.Enums.AdoptionStatus.accepted()
+    })
+
+    {:ok, session} = NovelPersistence.WorkSessionRepo.ensure_active_for_work(work.id)
+    ref = "chapter:#{chapter.id}"
+
+    %{
+      work_id: work.id,
+      session_id: session.id,
+      ref: ref,
+      title: chapter.title,
+      reader: fn w, r ->
+        NovelPersistence.ReadingProjectionRepo.accepted_chapter_material(w, r)
+      end
+    }
+  end
+
+  defp prose_target_parameters(target, intent) do
+    %{
+      "authoring_intent" => intent,
+      "target_chapter_ref" => target.ref,
+      "target_chapter" => target.title,
+      "requested_chapter_raw" => "第02章"
+    }
+  end
+
+  defp assert_plan_delivery_evidence(state, run_id, terminal) do
+    deliveries =
+      for %{structured_payload: %{plan_delivery: delivery}} = observation <- state.observations,
+          do: {observation, delivery}
+
+    assert Enum.sort(Enum.map(deliveries, fn {_, delivery} -> delivery.tool_name end)) ==
+             ["plot_outline", "prose_writing"]
+
+    refs = Enum.map(deliveries, fn {observation, _} -> observation.observation_id end)
+    [decision_ref] = terminal.refs
+
+    evaluation =
+      Enum.find(state.events, &(&1.event_type == :evaluation_made and decision_ref in &1.refs))
+
+    assert MapSet.new(evaluation.payload.observation_refs) == MapSet.new(refs)
+
+    steps = NovelPersistence.AgentRunLog.list_steps(run_id)
+
+    Enum.each(deliveries, fn {observation, delivery} ->
+      step = Enum.find(steps, &(&1.id == observation.step_ref))
+      assert step.tool_result_ref == delivery.tool_result_ref
+      assert observation.observation_id in step.observation_refs
+
+      record =
+        Enum.find(
+          step.observation["items"],
+          &(&1["observation_id"] == observation.observation_id)
+        )
+
+      assert record["plan_delivery"]["plan_step_ref"] == delivery.plan_step_ref
+      assert record["plan_delivery"]["goal_version"] == state.run.goal.version
+      assert record["plan_delivery"]["tool_result_ref"] == step.tool_result_ref
+    end)
+  end
+
   defp plan_step(id, target, kind, description) do
     step = %{
       "step_id" => id,
@@ -745,12 +1476,8 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
       "risk_hint" => "low"
     }
 
-    # D7（2026-08-26）：prose_writing 步必须显式携带 authoring_intent 键（值可为
-    # null=写新章）——省略即结构不合法。本 fixture 的写作步语义是「重写/补写目标章」，
-    # 按 describe 中的措辞取 rewrite；键存在性才是契约要求的重点。
-    if target == "prose_writing",
-      do: Map.put(step, "authoring_intent", "rewrite"),
-      else: step
+    # 写作步由各场景明确提供 intent/目标字段，不能在通用 fixture 默认 rewrite。
+    step
   end
 
   defp plan_draft_prompt?(prompt),

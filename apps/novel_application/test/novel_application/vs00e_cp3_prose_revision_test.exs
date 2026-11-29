@@ -21,12 +21,93 @@ defmodule NovelApplication.VS00ECP3ProseRevisionTest do
   alias NovelDomain.DialogueContext
   alias NovelDomain.DialogueFrame
   alias NovelDomain.MicroPlan
-  alias NovelDomain.OrchestratorDecision
   alias NovelTest.TestProviderPrompt
 
   @work "work-vs00e-cp3"
   @bad_prose "他走进房间，看了看四周，坐了下来。他拿起书本，翻了翻几页，放了下来。他望向窗外，看了看天色，叹了口气。他端起茶杯，喝了一小口，搁了回去。"
   @revised_body "雨水顺着旧窗棂淌下，他攥紧那页残诀，呼吸忽然急促——这一次，他决定不再退。"
+
+  @tag :s4_k09_selection
+  test "quality action accepts only exact offered finding IDs with a real reviewed target" do
+    source = run_prose_turn()
+    [finding] = source.quality_review.findings
+    a = finding["quality_finding_id"]
+    b = "qf_other_same_validator"
+    second = Map.merge(finding, %{"quality_finding_id" => b, "revision_scope" => "chapter"})
+    source = put_in(source.quality_review.findings, [finding, second])
+    action = revise_action(source)
+
+    input = %AuthorActionInput{
+      input_id: "k09-selection",
+      source_turn_ref: source.turn_id,
+      action_id: action.action_id,
+      action_type: action.action_type,
+      target_ref: action.target_ref,
+      idempotency_key: action.idempotency_key
+    }
+
+    select = fn refs -> %{input | payload: %{"quality_finding_refs" => refs}} end
+    alias NovelApplication.ActionValidator
+    assert :ok = ActionValidator.validate(select.([a]), source)
+
+    assert {:ok, %{findings: [^finding]}} =
+             ProseRevisionService.prepare_revision(source, select.([a]))
+
+    assert {:ok, %{findings: [^finding]}} = ProseRevisionService.prepare_revision(source, input)
+
+    for refs <- [[], [b], ["missing"], [a, "missing"], [a, a], [finding["validator"]], [nil], a] do
+      assert {:error, _} = ActionValidator.validate(select.(refs), source)
+      assert {:error, _} = ProseRevisionService.prepare_revision(source, select.(refs))
+    end
+
+    duplicate = put_in(source.quality_review.findings, [finding, finding])
+    assert {:error, _} = ActionValidator.validate(select.([a]), duplicate)
+  end
+
+  @tag :s4_k09_selection
+  test "a finding cannot authorize revision of changed bytes, another source or a resolved target" do
+    source = run_prose_turn()
+    action = revise_action(source)
+    [pending] = source.adoption_state.pending
+
+    input = %AuthorActionInput{
+      input_id: "k09-source",
+      source_turn_ref: source.turn_id,
+      action_id: action.action_id,
+      action_type: action.action_type,
+      target_ref: action.target_ref,
+      idempotency_key: action.idempotency_key,
+      payload: %{"quality_finding_refs" => action.quality_finding_refs}
+    }
+
+    alias NovelApplication.ActionValidator
+    assert :ok = ActionValidator.validate(input, source)
+    assert {:ok, _} = ProseRevisionService.prepare_revision(source, input)
+
+    variants = [
+      put_in(source.adoption_state.pending, [
+        put_in(pending.payload.items, [%{hd(pending.payload.items) | body: @bad_prose <> "。"}])
+      ]),
+      put_in(source.adoption_state.pending, [%{pending | source_tool_result_ref: "tr-different"}]),
+      put_in(source.adoption_state.pending, [%{pending | target_chapter_ref: "chapter:different"}]),
+      put_in(source.adoption_state.pending, [%{pending | adoption_status: "ACCEPTED"}]),
+      put_in(source.adoption_state.pending, [pending, pending]),
+      update_in(source.trace_summary, &Map.delete(&1, :quality_review_source)),
+      put_in(source.trace_summary.quality_review_source.artifact_ref, "as-different"),
+      update_in(source.quality_review.findings, fn [finding] ->
+        [
+          Map.put(finding, "evidence_spans", [
+            %{"text" => "虚构证据", "sentence_start" => 1, "sentence_end" => 1}
+          ])
+        ]
+      end)
+    ]
+
+    for invalid <- variants do
+      assert {:error, _} = ActionValidator.validate(input, invalid)
+      assert {:error, _} = ProseRevisionService.prepare_revision(invalid, input)
+    end
+  end
 
   test "finding-bearing prose turn exposes a revise_from_findings action targeting the prose draft" do
     turn_result = run_prose_turn()
@@ -43,6 +124,7 @@ defmodule NovelApplication.VS00ECP3ProseRevisionTest do
     assert "qf_cp3_uniform" in revise.quality_finding_refs
   end
 
+  @tag :s4_k09_delivery
   test "revise_from_findings produces a new tentative revision draft; original retained; not auto-adopted" do
     source = run_prose_turn()
     [original_pending] = source.adoption_state.pending
@@ -87,8 +169,13 @@ defmodule NovelApplication.VS00ECP3ProseRevisionTest do
     refute revision_turn.truthfulness.artifact_adopted
     refute revision_turn.truthfulness.production_write_performed
 
-    # 5. 不自我递归：修订轮自身不再触发质量评估
-    refute Map.has_key?(revision_turn, :quality_review)
+    # Missing independent evaluator is not a completed review or a recursive revision.
+    assert revision_turn.quality_review.review_status == "unavailable"
+
+    assert revision_turn.trace_summary.quality_review_failure_reason ==
+             "evaluator_dependency_missing"
+
+    refute "revise_from_findings" in action_types
 
     # 6. 修订动作必须有真实 OrchestratorDecision / ToolRequest trace，replay 不重调 provider
     assert revision_turn.trace_summary.decision_type == "revise_from_findings"
@@ -150,6 +237,76 @@ defmodule NovelApplication.VS00ECP3ProseRevisionTest do
 
     assert {:error, reason} = DialogueGateway.handle_action(input, source, nil)
     assert reason =~ "provider"
+  end
+
+  @tag :s4_k09_delivery
+  test "a revised delivery receives an independent review within the remaining actual run budget" do
+    parent = self()
+    source = run_prose_turn()
+    action = revision_action_input(source, "k09-review")
+    {:ok, prepared} = ProseRevisionService.prepare_revision(source, action)
+    {:ok, planned} = ProseRevisionService.plan_revision(source, action)
+
+    evaluator = %Execution{
+      result_fn: fn ir ->
+        send(parent, {:revision_evaluator_ir, ir})
+
+        {:ok,
+         %{
+           provider_call_ref: "pc-k09-revision-evaluator",
+           content: "",
+           tool_calls:
+             TestAgenticLoopFixtures.native_tool_calls("report_quality_findings", %{
+               "findings" => []
+             })
+         }}
+      end
+    }
+
+    for {budget, review_status, count} <- [{2, "completed", 2}, {1, "unavailable", 1}] do
+      run = revision_run(max_provider_calls: budget)
+      snapshot = prior_snapshot(run)
+
+      assert {:ok, result} =
+               ProseRevisionService.execute_revision(
+                 source,
+                 action,
+                 prepared,
+                 planned,
+                 revise_complete(),
+                 %{run: run, snapshot: snapshot, quality_provider_execution: evaluator}
+               )
+
+      turn = result.turn_result
+      assert turn.quality_review.review_status == review_status
+      assert result.provider_call_count == count
+      assert result.tool_call_count == 1
+      assert turn.trace_summary.execution_counts == %{provider_calls: count, tool_calls: 1}
+      assert [pending] = turn.adoption_state.pending
+      assert [%{body: @revised_body}] = pending.payload.items
+      assert turn.trace_summary.quality_review_source.artifact_ref == pending.artifact_id
+
+      assert turn.trace_summary.quality_review_source.prose_sha256 ==
+               :crypto.hash(:sha256, @revised_body) |> Base.encode16(case: :lower)
+
+      if budget == 2 do
+        assert_receive {:revision_evaluator_ir, ir}
+        assert TestProviderPrompt.scope_content(ir)["operation"]["prose_text"] == @revised_body
+        assert turn.trace_summary.evaluator_provider_call_ref == "pc-k09-revision-evaluator"
+        assert turn.quality_review.status == "passed"
+      else
+        refute_receive {:revision_evaluator_ir, _}, 20
+
+        assert turn.trace_summary.quality_review_failure_reason ==
+                 "provider_call_budget_exhausted"
+      end
+
+      assert {:ok, canonical} =
+               AuthoringTranscript.to_request_ir(result.stage_state.judgment_transcript)
+
+      assert {:ok, []} = RequestIR.pending_call_ids(canonical)
+      refute turn.truthfulness.production_write_performed
+    end
   end
 
   test "execute_revision/6 preserves the prior transcript prefix, original bytes, and real counts" do
@@ -529,7 +686,6 @@ defmodule NovelApplication.VS00ECP3ProseRevisionTest do
       TurnExecutionService.execute(%{
         frame: frame(),
         plan: plan(),
-        decision: allow_decision(),
         context: context(),
         author_input: %{text: "写第一章正文首稿"},
         provider_execution: %Execution{result_fn: complete},
@@ -544,6 +700,7 @@ defmodule NovelApplication.VS00ECP3ProseRevisionTest do
       result_fn: fn _prompt ->
         {:ok,
          %{
+           provider_call_ref: "pc-cp3-source-evaluator",
            content: "",
            tool_calls:
              TestAgenticLoopFixtures.native_tool_calls("report_quality_findings", %{
@@ -579,7 +736,15 @@ defmodule NovelApplication.VS00ECP3ProseRevisionTest do
     %DialogueContext{
       work_id: @work,
       current_chapters: ["第01章：开端"],
-      structured_chapters: [%{title: "第01章：开端", seq: 1, summary: "主角登场。", has_prose: false}],
+      structured_chapters: [
+        %{
+          id: "11111111-1111-4111-8111-000000000001",
+          title: "第01章：开端",
+          seq: 1,
+          summary: "主角登场。",
+          has_prose: false
+        }
+      ],
       assembly_policy: AssemblyPolicy.for_tier(:floor)
     }
   end
@@ -622,17 +787,6 @@ defmodule NovelApplication.VS00ECP3ProseRevisionTest do
           target_chapter: "第01章：开端"
         }
       ]
-    }
-  end
-
-  defp allow_decision do
-    %OrchestratorDecision{
-      decision_id: "decision-cp3",
-      turn_id: "turn-cp3",
-      frame_ref: "frame-cp3",
-      decision_type: :allow_tool,
-      decision_status: :decided,
-      reason_codes: ["gates_passed", "tool:prose_writing"]
     }
   end
 

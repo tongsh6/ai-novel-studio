@@ -9,7 +9,6 @@ defmodule NovelApplication.AgentRunFlows.JudgmentPlan do
   逐个进待采纳区停 S1/S2。计划耗尽而目标未达先停等作者（真计划修订是 CP4b）。
   """
 
-  alias NovelAgent.AgentTaskProfileRegistry
   alias NovelAgent.Provider.Execution
   alias NovelApplication.AgentFinalizer
   alias NovelApplication.AgenticNextStepPlanner
@@ -17,12 +16,13 @@ defmodule NovelApplication.AgentRunFlows.JudgmentPlan do
   alias NovelApplication.AgentObservationAssembler
 
   alias NovelApplication.AgentRunBudget
-  alias NovelApplication.AgentRunFlows.{AuthoringSession, StepTracePersistence}
+  alias NovelApplication.AgentRunFlows.AuthoringSession
   alias NovelApplication.AgentRunFlows.ExplorationStep
   alias NovelApplication.AgentRunFlows.TurnBinding
   alias NovelApplication.AuthorVisible.Presenter
   alias NovelApplication.ContextAssembler
   alias NovelApplication.ExecutionOrchestrator
+  alias NovelApplication.ProseQualityService
   alias NovelApplication.ProviderActivityProjector
   alias NovelApplication.TurnExecutionService
   alias NovelApplication.TurnInteractionService
@@ -31,8 +31,6 @@ defmodule NovelApplication.AgentRunFlows.JudgmentPlan do
   alias NovelDomain.AgentStep
   alias NovelDomain.DialogueContext
   alias NovelDomain.DialogueFrame
-  alias NovelDomain.MicroPlan
-  alias NovelTelemetry.LogContext
 
   @profile_ref "judgment_plan_v1"
   @context_step_target "context_assemble"
@@ -137,17 +135,15 @@ defmodule NovelApplication.AgentRunFlows.JudgmentPlan do
     index = plan_cursor(snapshot)
     meta = Map.put(meta, :agent_plan_cursor, index)
 
-    cond do
-      index < length(steps) ->
-        steps
-        |> Enum.at(index)
-        |> mechanical_execute_decision(run, sequence, snapshot, meta)
-
-      completion_ready?(snapshot) ->
-        mechanical_complete_decision(run, sequence)
-
-      true ->
-        maybe_replan_exhausted_plan(run, sequence, snapshot, spec)
+    if index < length(steps) do
+      steps
+      |> Enum.at(index)
+      |> mechanical_execute_decision(run, sequence, snapshot, meta)
+    else
+      case completion_evidence(run, snapshot) do
+        [] -> maybe_replan_exhausted_plan(run, sequence, snapshot, spec)
+        refs -> mechanical_complete_decision(run, sequence, refs)
+      end
     end
   end
 
@@ -227,17 +223,15 @@ defmodule NovelApplication.AgentRunFlows.JudgmentPlan do
            target == @context_step_target or target in @capability_step_targets or
              target in @exploration_step_targets,
          {:ok, decision} <-
-           AgentNextStepDecision.new(%{
+           AgentNextStepDecision.from_plan_step(step, %{
              decision_id:
                "and_#{run.run_id}_#{sequence}_plan_#{map_get(step, :step_id) || sequence}",
              run_ref: run.run_id,
              sequence: sequence,
              decision_type: :execute_step,
              summary: map_get(step, :description) || "执行计划步骤。",
-             exploration_query: map_get(step, :exploration_query),
              target_tool_ref: target,
              write_intent: write_intent_for(step, target),
-             risk_hint: :low,
              reason_codes: plan_step_reason_codes(step, target, meta),
              observation_refs: observation_refs(Map.get(snapshot, :observations, [])),
              evaluation_of_last: meta_evaluation(meta, sequence),
@@ -250,7 +244,7 @@ defmodule NovelApplication.AgentRunFlows.JudgmentPlan do
     end
   end
 
-  defp mechanical_complete_decision(run, sequence) do
+  defp mechanical_complete_decision(run, sequence, refs) do
     AgentNextStepDecision.new(%{
       decision_id: "and_#{run.run_id}_#{sequence}_plan_goal_satisfied",
       run_ref: run.run_id,
@@ -261,7 +255,7 @@ defmodule NovelApplication.AgentRunFlows.JudgmentPlan do
       write_intent: :none,
       risk_hint: :low,
       reason_codes: ["goal_satisfied", "agent_plan_mechanical_completion"],
-      observation_refs: [],
+      observation_refs: refs,
       evaluation_of_last: %{advanced: true, plan_holds: true, new_constraint: nil},
       confidence: 1.0
     })
@@ -315,7 +309,7 @@ defmodule NovelApplication.AgentRunFlows.JudgmentPlan do
 
     [
       "计划共 #{total} 步，已完成 #{completed} 步",
-      "目标产出尚未完成（#{completion_gap(steps, completed)}）",
+      "目标产出尚未完成（#{completion_gap(run, snapshot, completed)}）",
       checked_steps_section(checked_steps),
       "下一步：#{next_step_suggestion(steps, completed)}"
     ]
@@ -364,11 +358,19 @@ defmodule NovelApplication.AgentRunFlows.JudgmentPlan do
     end
   end
 
-  defp completion_gap(steps, completed) do
-    planned_outputs = capability_outputs(steps)
+  defp completion_gap(run, snapshot, completed) do
+    steps = plan_steps(run.plan)
+    planned_outputs = capability_outputs(required_delivery_steps(steps))
 
     unexecuted_outputs =
-      steps |> Enum.with_index() |> Enum.drop(completed) |> capability_outputs()
+      steps |> Enum.drop(completed) |> required_delivery_steps() |> capability_outputs()
+
+    missing_outputs =
+      run
+      |> delivery_matches(snapshot)
+      |> Enum.filter(fn {_, observation} -> is_nil(observation) end)
+      |> Enum.map(&elem(&1, 0))
+      |> capability_outputs()
 
     cond do
       planned_outputs == [] ->
@@ -377,8 +379,11 @@ defmodule NovelApplication.AgentRunFlows.JudgmentPlan do
       unexecuted_outputs != [] ->
         "计划中的#{Enum.join(unexecuted_outputs, "、")}步骤尚未执行"
 
+      missing_outputs != [] ->
+        "缺少#{Enum.join(missing_outputs, "、")}对应当前目标的实际交付证据"
+
       true ->
-        "已执行的#{Enum.join(planned_outputs, "、")}步骤尚未生成可采纳候选"
+        "仍需核定当前目标的完成资格"
     end
   end
 
@@ -424,11 +429,88 @@ defmodule NovelApplication.AgentRunFlows.JudgmentPlan do
 
   defp write_intent_for(step, _target), do: map_get(step, :write_intent) || :none
 
-  defp completion_ready?(snapshot) do
-    snapshot
-    |> Map.get(:observations, [])
-    |> Enum.any?(&AgentObservation.artifact_created?/1)
+  # Cursor is navigation only. A current goal needs a delivered primary result for
+  # every creative step; a revised plan can retain a matching completed prefix.
+  defp completion_evidence(run, snapshot) do
+    observations = run |> delivery_matches(snapshot) |> Enum.map(&elem(&1, 1))
+
+    if Enum.all?(observations, &match?(%AgentObservation{}, &1)),
+      do: Enum.map(observations, & &1.observation_id),
+      else: []
   end
+
+  defp delivery_matches(run, snapshot) do
+    observations =
+      if map_get(run.plan, :goal_version) == run.goal.version and
+           map_get(run.plan, :run_ref) == run.run_id,
+         do: Map.get(snapshot, :observations, []),
+         else: []
+
+    run.plan
+    |> plan_steps()
+    |> required_delivery_steps()
+    |> Enum.map(fn step ->
+      {step, Enum.find(observations, &delivered_step?(&1, run, step))}
+    end)
+  end
+
+  defp required_delivery_steps(steps) do
+    Enum.filter(steps, &(write_intent_for(&1, map_get(&1, :target_tool_ref)) == :tentative))
+  end
+
+  defp delivered_step?(
+         %AgentObservation{observation_type: :artifact_created} = observation,
+         run,
+         step
+       ) do
+    delivery = map_get(observation.structured_payload, :plan_delivery)
+
+    observation.run_ref == run.run_id and
+      observation.step_ref in run.completed_step_refs and
+      delivery_matches_step?(delivery, observation, run, step)
+  end
+
+  defp delivered_step?(_, _, _), do: false
+
+  defp delivery_matches_step?(delivery, observation, run, step) when is_map(delivery) do
+    target = map_get(step, :target_tool_ref)
+
+    expected_type =
+      NovelApplication.AuthoringTaskBuilder.plan_output_artifact_type(
+        target,
+        map_get(step, :artifact_type)
+      )
+
+    delivery.plan_ref == map_get(run.plan, :plan_id) and
+      delivery.plan_step_ref == map_get(step, :step_id) and
+      delivery.goal_version == run.goal.version and
+      delivery.tool_name == target and
+      not is_nil(expected_type) and delivery.artifact_type == expected_type and
+      delivery.tool_result_ref == observation.source_ref and
+      delivery.artifacts != [] and
+      Enum.all?(delivery.artifacts, &matches_target?(&1, step))
+  end
+
+  defp delivery_matches_step?(_, _, _, _), do: false
+
+  defp matches_target?(artifact, step) do
+    chapter_ref = map_get(step, :target_chapter_ref)
+    chapter = map_get(step, :target_chapter)
+    intent = map_get(step, :authoring_intent)
+
+    chapter_matches =
+      cond do
+        not blank?(chapter_ref) -> artifact.target_chapter_ref == chapter_ref
+        not blank?(chapter) -> artifact.target_chapter == chapter
+        true -> true
+      end
+
+    chapter_matches and
+      (is_nil(intent) or normalize_intent(intent) == normalize_intent(artifact.authoring_intent))
+  end
+
+  defp normalize_intent(intent) when intent in [nil, :none, "none"], do: nil
+  defp normalize_intent(intent), do: to_string(intent)
 
   defp observation_refs(observations) when is_list(observations),
     do: Enum.map(observations, & &1.observation_id)
@@ -510,138 +592,180 @@ defmodule NovelApplication.AgentRunFlows.JudgmentPlan do
   end
 
   defp execute_tool_decision_step(run, sequence, spec, decision, snapshot) do
-    with {:ok, plan} <- plan_from_decision(run, sequence, decision) do
-      frame = frame(run, sequence, plan.plan_goal.summary)
-      plan = %{plan | turn_id: frame.turn_id, frame_ref: frame.frame_id}
+    frame = frame(run, sequence, decision.summary)
+
+    with {:ok, plan} <- AgenticNextStepPlanner.micro_plan(run, sequence, decision, frame) do
       emit_micro_plan(snapshot, plan)
 
-      {decision_result, _behavior} =
-        ExecutionOrchestrator.decide(frame, plan,
-          gate_context: ExecutionOrchestrator.gate_context_for_run(run)
-        )
+      case TurnExecutionService.execute(
+             frame,
+             plan,
+             fn -> execution_input(run, spec, frame, plan, snapshot) end,
+             gate_context: ExecutionOrchestrator.gate_context_for_run(run),
+             on_decision: &emit_gate_decision(snapshot, &1),
+             on_admitted: fn decision ->
+               emit_stage(
+                 snapshot,
+                 :tool_started,
+                 Presenter.plan_step_summary(tool_name(plan)),
+                 ["judgment_plan_step_started"],
+                 [plan.plan_id, Map.get(decision, :decision_id)],
+                 %{
+                   stage: :judgment_plan_step_started,
+                   tool_name: tool_name(plan),
+                   plan_ref: plan.plan_id,
+                   decision_ref: Map.get(decision, :decision_id)
+                 }
+               )
+             end
+           ) do
+        {:result, execution_context, result} ->
+          finish_tool_step(run, sequence, spec, frame, plan, snapshot, execution_context, result)
 
-      emit_gate_decision(snapshot, decision_result)
+        {:blocked, decision_result, _behavior} ->
+          # GATE-ORDER-CLOSURE：阻断决策同样必须写 DecisionTrace（ADR-0005 逐门可解释），
+          # 再保持既有 agent_step_blocked 失败语义不变。
+          NovelApplication.BlockedDecisionTrace.record(
+            frame,
+            plan,
+            decision_result,
+            run,
+            Map.get(spec, :trace_persister)
+          )
 
-      if decision_result.decision_type == :allow_tool do
-        do_execute_tool_step(
-          run,
-          sequence,
-          spec,
-          frame,
-          plan,
-          decision_result,
-          snapshot
-        )
-      else
-        # GATE-ORDER-CLOSURE：阻断决策同样必须写 DecisionTrace（ADR-0005 逐门可解释），
-        # 再保持既有 agent_step_blocked 失败语义不变。
-        NovelApplication.BlockedDecisionTrace.record(
-          frame,
-          plan,
-          decision_result,
-          run,
-          Map.get(spec, :trace_persister)
-        )
-
-        {:error, {:agent_step_blocked, tool_name(plan), decision_result.first_blocking_gate}}
+          {:error, {:agent_step_blocked, tool_name(plan), decision_result.first_blocking_gate}}
       end
     end
   end
 
-  defp do_execute_tool_step(run, sequence, spec, frame, plan, decision, snapshot) do
-    execution_context = Map.get(stage_state(snapshot), :context) || Map.get(spec, :context)
-
-    emit_stage(
-      snapshot,
-      :tool_started,
-      Presenter.plan_step_summary(tool_name(plan)),
-      ["judgment_plan_step_started"],
-      [plan.plan_id, Map.get(decision, :decision_id)],
-      %{
-        stage: :judgment_plan_step_started,
-        tool_name: tool_name(plan),
-        plan_ref: plan.plan_id,
-        decision_ref: Map.get(decision, :decision_id)
-      }
-    )
+  defp execution_input(run, spec, frame, plan, snapshot) do
+    execution_context =
+      ContextAssembler.current_for_execution(spec, run, frame.turn_id, tool_name(plan))
 
     author_input = TurnInteractionService.author_input(Map.get(spec, :author_input), run)
 
-    {turn_result, trace, transcript} =
-      TurnExecutionService.execute(%{
-        frame: frame,
-        agent_run: run,
-        tool_admission: Map.get(snapshot, :tool_admission),
-        request_ir: AuthoringSession.request_ir(snapshot),
-        plan: plan,
-        decision: decision,
-        candidates: [],
-        context: execution_context,
-        author_input: execution_author_input(author_input, run.goal),
-        creative_brief: creative_brief_text(plan),
-        source_turn_ref: run.parent_turn_ref,
-        provider_execution: provider_execution(spec, snapshot),
-        chapter_prose_reader:
-          Map.get(spec, :chapter_prose_reader) ||
-            NovelApplication.persistence_chapter_prose_reader(),
-        chapter_summary_reader:
-          Map.get(spec, :chapter_summary_reader) ||
-            NovelApplication.persistence_chapter_summary_reader(),
-        character_reader:
-          Map.get(spec, :character_reader) || NovelApplication.persistence_character_reader(),
-        ledger_reader:
-          Map.get(spec, :ledger_reader) || NovelApplication.persistence_ledger_reader(),
-        memory_reader:
-          Map.get(spec, :memory_reader) || NovelApplication.persistence_memory_reader(),
-        # B11A CP3：开新卷动作的机械规划范围（无 scope 时 nil，prompt 逐字节不变）。
-        volume_scope: Map.get(spec, :volume_scope)
-      })
+    %{
+      frame: frame,
+      agent_run: run,
+      tool_admission: Map.get(snapshot, :tool_admission),
+      request_ir: AuthoringSession.request_ir(snapshot),
+      plan: plan,
+      candidates: [],
+      context: execution_context,
+      author_input: execution_author_input(author_input, run.goal),
+      creative_brief: creative_brief_text(plan),
+      source_turn_ref: run.parent_turn_ref,
+      provider_execution: provider_execution(spec, snapshot),
+      quality_provider_execution: ProseQualityService.evaluator_execution(spec, snapshot),
+      chapter_prose_reader:
+        Map.get(spec, :chapter_prose_reader) ||
+          NovelApplication.persistence_chapter_prose_reader(),
+      chapter_index_reader:
+        Map.get(spec, :chapter_index_reader) ||
+          NovelApplication.persistence_chapter_index_reader(),
+      chapter_summary_reader:
+        Map.get(spec, :chapter_summary_reader) ||
+          NovelApplication.persistence_chapter_summary_reader(),
+      character_reader:
+        Map.get(spec, :character_reader) || NovelApplication.persistence_character_reader(),
+      ledger_reader:
+        Map.get(spec, :ledger_reader) || NovelApplication.persistence_ledger_reader(),
+      memory_reader:
+        Map.get(spec, :memory_reader) || NovelApplication.persistence_memory_reader(),
+      # B11A CP3：开新卷动作的机械规划范围（无 scope 时 nil，prompt 逐字节不变）。
+      volume_scope: Map.get(spec, :volume_scope)
+    }
+  end
 
-    StepTracePersistence.persist(run, turn_result, trace, execution_context, spec)
-
+  defp finish_tool_step(
+         run,
+         sequence,
+         _spec,
+         frame,
+         plan,
+         snapshot,
+         _execution_context,
+         {turn_result, trace, transcript}
+       ) do
     tool_result = Map.get(turn_result, :tool_result) || %{}
 
-    if Map.get(tool_result, :status) == :failed do
-      AuthoringSession.failure_result(
-        {:tool_failed, tool_name(plan), Map.get(tool_result, :errors, [])},
-        turn_result,
-        transcript
-      )
-    else
-      emit_stage(
-        snapshot,
-        :tool_completed,
-        "计划步骤产出已生成。",
-        ["judgment_plan_step_completed"],
-        tool_refs(turn_result),
-        %{
-          stage: :judgment_plan_step_completed,
-          tool_name: Map.get(tool_result, :tool_name),
-          tool_result_ref: Map.get(tool_result, :tool_result_id),
-          artifact_refs: artifact_refs(turn_result)
+    cond do
+      TurnExecutionService.missing_blocked?(turn_result) ->
+        {:ok, wait, meta} = mechanical_await_author_decision(run, sequence, snapshot)
+
+        wait = %{
+          wait
+          | summary: turn_result.assistant_message.text,
+            reason_codes: [turn_result.trace_summary.no_tool_reason]
         }
-      )
 
-      turn_result = finalize(turn_result, run)
-      step_id = current_step_ref(run, sequence)
-      refs = artifact_refs(turn_result)
+        step = %{
+          execution_step(run, sequence, plan, turn_result)
+          | status: :skipped,
+            failure_ref: turn_result.trace_summary.no_tool_reason,
+            observation_refs: []
+        }
 
-      {:ok,
-       %{
-         step: execution_step(run, sequence, plan, turn_result),
-         observations:
-           [tool_observation(run, sequence, frame, turn_result)] ++
-             AgentObservationAssembler.from_turn_result(turn_result, %{
-               run_id: run.run_id,
-               step_id: step_id
-             }),
-         artifact_refs: refs,
-         turn_result: turn_result,
-         tool_call_count: 1,
-         provider_call_count: AuthoringSession.provider_call_count(turn_result),
-         progress_signature: progress_signature(turn_result)
-       }}
-      |> AuthoringSession.put_transcript(transcript)
+        {:ok,
+         Map.merge(meta, %{
+           step: step,
+           observations: [],
+           turn_result: turn_result,
+           decision_trace: trace,
+           tool_call_count: 0,
+           provider_call_count: 0,
+           loop_status: :awaiting_author,
+           loop_decision: wait
+         })}
+        |> AuthoringSession.put_transcript(transcript)
+
+      Map.get(tool_result, :status) == :failed ->
+        AuthoringSession.failure_result(
+          {:tool_failed, tool_name(plan), Map.get(tool_result, :errors, [])},
+          turn_result,
+          transcript
+        )
+
+      true ->
+        emit_stage(
+          snapshot,
+          :tool_completed,
+          "计划步骤产出已生成。",
+          ["judgment_plan_step_completed"],
+          tool_refs(turn_result),
+          %{
+            stage: :judgment_plan_step_completed,
+            tool_name: Map.get(tool_result, :tool_name),
+            tool_result_ref: Map.get(tool_result, :tool_result_id),
+            artifact_refs: artifact_refs(turn_result)
+          }
+        )
+
+        turn_result = finalize(turn_result, run)
+        step_id = current_step_ref(run, sequence)
+        refs = artifact_refs(turn_result)
+
+        {:ok,
+         %{
+           step: execution_step(run, sequence, plan, turn_result),
+           observations:
+             [tool_observation(run, sequence, frame, turn_result)] ++
+               AgentObservationAssembler.from_turn_result(turn_result, %{
+                 run_id: run.run_id,
+                 step_id: step_id,
+                 goal_version: run.goal.version,
+                 plan_ref: map_get(run.plan, :plan_id),
+                 plan_step_ref:
+                   map_get(Enum.at(plan_steps(run.plan), plan_cursor(snapshot)), :step_id)
+               }),
+           artifact_refs: refs,
+           turn_result: turn_result,
+           decision_trace: trace,
+           tool_call_count: 1,
+           provider_call_count: AuthoringSession.provider_call_count(turn_result),
+           progress_signature: progress_signature(turn_result)
+         }}
+        |> AuthoringSession.put_transcript(transcript)
     end
   end
 
@@ -651,21 +775,8 @@ defmodule NovelApplication.AgentRunFlows.JudgmentPlan do
     |> ProviderActivityProjector.with_stage_sink(snapshot, purpose: :writer)
   end
 
-  defp context_for_run(%{context: %DialogueContext{} = context}, _run, _turn_id), do: context
-
-  defp context_for_run(spec, run, turn_id) do
-    fetcher = Map.get(spec, :context_fetcher)
-
-    LogContext.put_turn(run.workspace_id, run.work_id, turn_id, run.session_id)
-
-    ContextAssembler.assemble_for_input(
-      run.work_id,
-      run.goal.text,
-      fetcher,
-      session_id: run.session_id,
-      assembly_policy: NovelApplication.current_assembly_policy()
-    )
-  end
+  defp context_for_run(spec, run, turn_id),
+    do: ContextAssembler.current_for_run(spec, run, turn_id)
 
   defp execution_author_input(nil, goal),
     do: %{
@@ -905,10 +1016,15 @@ defmodule NovelApplication.AgentRunFlows.JudgmentPlan do
   defp maybe_put_agent_plan(run, _meta), do: run
 
   defp advance_plan_cursor({:ok, result}, cursor, meta) when is_map(result) do
+    next_cursor =
+      if TurnExecutionService.missing_blocked?(Map.get(result, :turn_result, %{})),
+        do: cursor,
+        else: cursor + 1
+
     {:ok,
      result
-     |> Map.update(:stage_state, %{agent_plan_cursor: cursor + 1}, fn stage_state ->
-       Map.merge(stage_state || %{}, %{agent_plan_cursor: cursor + 1})
+     |> Map.update(:stage_state, %{agent_plan_cursor: next_cursor}, fn stage_state ->
+       Map.merge(stage_state || %{}, %{agent_plan_cursor: next_cursor})
      end)
      |> maybe_put_plan_run_patch(meta)}
   end
@@ -924,34 +1040,6 @@ defmodule NovelApplication.AgentRunFlows.JudgmentPlan do
   end
 
   defp maybe_put_plan_run_patch(result, _meta), do: result
-
-  defp plan_from_decision(run, sequence, %AgentNextStepDecision{} = decision) do
-    tool_name = decision.target_tool_ref
-
-    if AgentTaskProfileRegistry.allowed_tool?(run.profile_ref, tool_name) do
-      {:ok,
-       %MicroPlan{
-         plan_id: "mp_#{run.run_id}_#{sequence}",
-         turn_id: run.parent_turn_ref,
-         frame_ref: run.origin_frame_ref,
-         plan_goal: %{summary: decision.summary},
-         risk_hint: decision.risk_hint,
-         proposed_actions: [
-           %{
-             action_id: "act_#{run.run_id}_#{sequence}_#{tool_name}",
-             action_type: :capability_invocation,
-             summary: decision.summary,
-             target_ref: tool_name,
-             write_intent: decision.write_intent,
-             risk_hint: decision.risk_hint
-           }
-         ],
-         required_capabilities: [tool_name]
-       }}
-    else
-      {:error, {:tool_not_allowed_by_profile, tool_name}}
-    end
-  end
 
   defp emit_micro_plan(_snapshot, _plan), do: :ok
 
@@ -1004,8 +1092,6 @@ defmodule NovelApplication.AgentRunFlows.JudgmentPlan do
     ]
     |> Enum.reject(&blank?/1)
   end
-
-  defp stage_state(snapshot), do: Map.get(snapshot, :stage_state, %{})
 
   defp map_get(map, key) when is_map(map),
     do: Map.get(map, key) || Map.get(map, Atom.to_string(key))

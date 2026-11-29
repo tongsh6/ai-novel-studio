@@ -1,6 +1,6 @@
 defmodule NovelApplication.GateOrderClosureTest do
   @moduledoc """
-  GATE-ORDER-CLOSURE（B13b §4.1 #2）验收：ADR-0005 冻结的 12 门、GateResult
+  GATE-ORDER-CLOSURE（B13b §4.1 #2）验收：ADR-0005 冻结的 13 门、GateResult
   结构化 lineage、gate order version、DecisionTrace/Replay 记录，以及各门真实阻断判定。
 
   真实页面验收见 `quality/acceptance/scenarios/agent-step-regate.yml`（app JSONL
@@ -72,11 +72,11 @@ defmodule NovelApplication.GateOrderClosureTest do
     struct!(MicroPlan, Keyword.merge(defaults, attrs))
   end
 
-  # ── 契约：12 门与 version ────────────────────────
+  # ── 契约：13 门与 version ────────────────────────
 
   describe "gate order contract" do
-    test "exposes ADR-0005 12-gate order and version" do
-      assert GateOrder.gate_order_version() == "adr-0005-v1"
+    test "exposes ADR-0005 13-gate order and version" do
+      assert GateOrder.gate_order_version() == "adr-0005-v2"
 
       assert GateOrder.gate_names() == [
                :correlation,
@@ -88,20 +88,21 @@ defmodule NovelApplication.GateOrderClosureTest do
                :policy_safety,
                :budget,
                :toolbox_availability,
+               :missing_policy,
                :write_boundary,
                :trace_readiness,
                :turn_result_compat
              ]
 
-      assert Enum.map(GateOrder.gate_specs(), & &1.order) == Enum.to_list(0..11)
+      assert Enum.map(GateOrder.gate_specs(), & &1.order) == Enum.to_list(0..12)
     end
 
     test "passing plan produces one ordered GateResult per gate" do
       plan = build_plan()
       assert {:pass, results} = GateOrder.evaluate(plan)
-      assert length(results) == 12
+      assert length(results) == 13
       assert Enum.map(results, & &1.gate) == GateOrder.gate_names()
-      assert Enum.map(results, & &1.order) == Enum.to_list(0..11)
+      assert Enum.map(results, & &1.order) == Enum.to_list(0..12)
       assert Enum.all?(results, &match?(%GateResult{}, &1))
       assert Enum.all?(results, &(&1.outcome in [:pass, :pass_with_note]))
     end
@@ -174,10 +175,7 @@ defmodule NovelApplication.GateOrderClosureTest do
 
   describe "gate 2 behavior compatibility" do
     test "blocks a new action scope while an author-blocking behavior is open" do
-      context = %{
-        frame: build_frame(),
-        open_behavior: %{behavior_id: "bh-1", lifecycle_status: :awaiting_author}
-      }
+      context = %{frame: build_frame(), behavior_snapshot: {:ok, open_behavior()}}
 
       assert {:block, :behavior_compatibility, reason, _} =
                GateOrder.evaluate(build_plan(), nil, context)
@@ -185,18 +183,48 @@ defmodule NovelApplication.GateOrderClosureTest do
       assert reason =~ "open author-blocking behavior"
     end
 
-    test "passes when the author action resolved the behavior" do
-      context = %{
-        frame: build_frame(),
-        open_behavior: %{behavior_id: "bh-1", lifecycle_status: :awaiting_author},
-        behavior_resolution: :author_confirmed
-      }
-
+    test "uses the explicitly closed snapshot instead of an older confirmation" do
+      context = %{frame: build_frame(), behavior_snapshot: {:ok, nil}}
       assert {:pass, results} = GateOrder.evaluate(build_plan(), nil, context)
       behavior = Enum.find(results, &(&1.gate == :behavior_compatibility))
-      assert behavior.outcome == :pass_with_note
-      assert behavior.notes == ["behavior_resolved:author_confirmed"]
+      assert behavior.outcome == :pass
     end
+
+    test "only a confirmation bound to the active behavior satisfies the behavior gate" do
+      context = %{frame: build_frame(), behavior_snapshot: {:ok, open_behavior()}}
+
+      {:ok, binding} =
+        ConfirmationBinding.build(%{
+          behavior_ref: "bh-1",
+          target_ref: "prose_writing",
+          author_input_ref: "in-1",
+          answer_type: :confirm,
+          idempotency_key: "ik-bh-1",
+          rebased_state_snapshot_ref: "state_snapshot:bh-1",
+          gate_result_refs: ["gate_result:bh-1"],
+          trace_ref: "decision_trace:bh-1"
+        })
+
+      assert {:pass, results} = GateOrder.evaluate(build_plan(), binding, context)
+      behavior = Enum.find(results, &(&1.gate == :behavior_compatibility))
+      assert behavior.notes == ["behavior_resolved_by_confirmation_binding"]
+
+      assert {:block, :behavior_compatibility, _, _} =
+               GateOrder.evaluate(build_plan(), %{binding | behavior_ref: "other"}, context)
+    end
+  end
+
+  defp open_behavior do
+    %NovelDomain.BehaviorState{
+      behavior_id: "bh-1",
+      behavior_type: :confirmation,
+      lifecycle_status: :awaiting_author,
+      opened_at_turn_ref: "t-old",
+      opened_by_decision_ref: "d-old",
+      frame_ref: "f-old",
+      required_next_action: "confirm_before_execute",
+      target_ref: "prose_writing"
+    }
   end
 
   describe "gate 4 slot contract validation" do
@@ -204,6 +232,16 @@ defmodule NovelApplication.GateOrderClosureTest do
       plan = build_plan(proposed_actions: [build_action(action_id: "a1", summary: "")])
       assert {:block, :slot_contract_validation, reason, _} = GateOrder.evaluate(plan)
       assert reason =~ "summary missing"
+    end
+
+    test "missing executable target from a persisted plan is a slot failure" do
+      source = build_plan(proposed_actions: [build_action(target_ref: nil)])
+      plan = source |> Map.from_struct() |> MicroPlan.from_map()
+
+      assert {:block, :slot_contract_validation, _, results} =
+               GateOrder.evaluate(plan, nil, %{run_allowed_tools: ["prose_writing"]})
+
+      assert List.last(results).reason_code == "proposed_action_contract_invalid"
     end
 
     test "blocks proposed action with invalid write intent" do
@@ -314,7 +352,71 @@ defmodule NovelApplication.GateOrderClosureTest do
     end
   end
 
-  describe "gate 10 trace readiness" do
+  describe "missing material preparation" do
+    test "a denied action never prepares materials" do
+      context = %{
+        run_allowed_tools: [],
+        prepare_execution: fn -> flunk("denied action must not prepare execution") end
+      }
+
+      assert {{:block, :authority, _, _}, facts} =
+               GateOrder.evaluate_with_context(build_plan(), nil, context)
+
+      refute Map.has_key?(facts, :prepared_execution)
+    end
+
+    test "a blocking material result cannot pass merely because its reason list is empty" do
+      missing = %NovelDomain.MissingPolicyResult{severity: :block, missing: []}
+
+      assert {:block, :missing_policy, _, results} =
+               GateOrder.evaluate(build_plan(), nil, %{missing_policy: missing})
+
+      assert %GateResult{gate: :missing_policy, outcome: :soft_block} = List.last(results)
+    end
+
+    test "actual material gap blocks at gate 9 and retains the single prepared value" do
+      missing = NovelDomain.MissingPolicyResult.prior_prose_missing(:unavailable, "chapter:c")
+      prepared = %{missing: missing, input: %{marker: make_ref()}}
+
+      context = %{
+        run_allowed_tools: ["prose_writing"],
+        prepare_execution: fn ->
+          send(self(), :material_prepared)
+          prepared
+        end
+      }
+
+      assert {{:block, :missing_policy, _, results}, facts} =
+               GateOrder.evaluate_with_context(build_plan(), nil, context)
+
+      assert facts.prepared_execution == prepared
+
+      assert %GateResult{
+               gate: :missing_policy,
+               order: 9,
+               outcome: :soft_block,
+               reason_code: "prior_prose_unavailable"
+             } = List.last(results)
+
+      assert length(results) == 10
+      assert_received :material_prepared
+      refute_received :material_prepared
+    end
+
+    test "material success proceeds with the same prepared value" do
+      prepared = %{missing: NovelDomain.MissingPolicyResult.ok(), input: %{marker: make_ref()}}
+      context = %{prepare_execution: fn -> prepared end}
+
+      assert {{:pass, results}, facts} =
+               GateOrder.evaluate_with_context(build_plan(), nil, context)
+
+      assert facts.prepared_execution == prepared
+      assert %GateResult{gate: :missing_policy, outcome: :pass} = Enum.at(results, 9)
+      assert length(results) == 13
+    end
+  end
+
+  describe "gate 11 trace readiness" do
     test "blocks when trace channel is not writable" do
       context = %{frame: build_frame(), trace_ready?: false}
 
@@ -332,7 +434,7 @@ defmodule NovelApplication.GateOrderClosureTest do
     end
   end
 
-  describe "gate 11 turn result compatibility" do
+  describe "gate 12 turn result compatibility" do
     test "blocks a frame without author-visible message" do
       frame = build_frame(author_visible_draft: %{message: ""})
 
@@ -354,7 +456,7 @@ defmodule NovelApplication.GateOrderClosureTest do
 
       assert decision.decision_type == :allow_tool
       assert decision.gate_order_version == GateOrder.gate_order_version()
-      assert length(decision.gate_results) == 12
+      assert length(decision.gate_results) == 13
       assert Enum.map(decision.gate_results, & &1.gate) == GateOrder.gate_names()
     end
 
@@ -409,7 +511,90 @@ defmodule NovelApplication.GateOrderClosureTest do
       authority = Enum.find(decision.gate_results, &(&1.gate == :authority))
       assert authority.outcome == :pass_with_note
       correlation = Enum.find(decision.gate_results, &(&1.gate == :correlation))
+      restricted = %NovelDomain.AgentRun{authority_scope: %{allowed_tools: ["world_building"]}}
+
+      {denied, nil} =
+        ExecutionOrchestrator.decide(frame, plan,
+          confirmation_binding: binding,
+          gate_context: ExecutionOrchestrator.gate_context_for_run(restricted)
+        )
+
+      assert denied.decision_type == :reject
+      assert denied.first_blocking_gate == "authority"
+      assert denied.approved_actions == []
+
       assert correlation.input_refs[:idempotency_key] == "ik-gate"
+    end
+  end
+
+  describe "current run authority (B87 R08 EX02)" do
+    test "registered business tool outside current run is rejected before budget and toolbox" do
+      run = %NovelDomain.AgentRun{
+        run_id: "run-gate",
+        authority_scope: %{production_write: false, allowed_tools: ["prose_writing"]},
+        budget: %{max_tool_calls: 0},
+        policy: %NovelDomain.AgentRunPolicy{
+          allowed_tool_refs: ["prose_writing", "world_building"]
+        }
+      }
+
+      plan =
+        build_plan(
+          proposed_actions: [build_action(target_ref: "world_building")],
+          required_capabilities: ["world_building"]
+        )
+
+      {decision, behavior} =
+        ExecutionOrchestrator.decide(build_frame(), plan,
+          gate_context: ExecutionOrchestrator.gate_context_for_run(run)
+        )
+
+      assert decision.decision_type == :reject
+      assert behavior == nil
+      assert decision.first_blocking_gate == "authority"
+      assert decision.approved_actions == []
+
+      assert %GateResult{
+               gate: :authority,
+               outcome: :hard_block,
+               reason_code: "run_tool_not_allowed"
+             } = List.last(decision.gate_results)
+    end
+
+    test "current allowance and registry are independent; absent or empty run grants deny" do
+      plan = build_plan()
+
+      for scope <- [%{}, %{allowed_tools: []}, %{"allowed_tools" => []}] do
+        run = %NovelDomain.AgentRun{authority_scope: scope}
+
+        {decision, nil} =
+          ExecutionOrchestrator.decide(build_frame(), plan,
+            gate_context: ExecutionOrchestrator.gate_context_for_run(run)
+          )
+
+        assert decision.decision_type == :reject
+        assert decision.first_blocking_gate == "authority"
+      end
+
+      run = %NovelDomain.AgentRun{authority_scope: %{"allowed_tools" => ["prose_writing"]}}
+      context = ExecutionOrchestrator.gate_context_for_run(run)
+      {allowed, nil} = ExecutionOrchestrator.decide(build_frame(), plan, gate_context: context)
+      assert allowed.decision_type == :allow_tool
+
+      unknown =
+        build_plan(
+          proposed_actions: [build_action(target_ref: "not_registered")],
+          required_capabilities: ["not_registered"]
+        )
+
+      unknown_run = %{run | authority_scope: %{allowed_tools: ["not_registered"]}}
+
+      {blocked, nil} =
+        ExecutionOrchestrator.decide(build_frame(), unknown,
+          gate_context: ExecutionOrchestrator.gate_context_for_run(unknown_run)
+        )
+
+      assert blocked.first_blocking_gate == "toolbox_availability"
     end
   end
 
@@ -429,7 +614,7 @@ defmodule NovelApplication.GateOrderClosureTest do
       assert decision.decision_type == :downgrade_to_dialogue
       assert decision.first_blocking_gate == nil
       assert "no_dispatchable_action" in decision.reason_codes
-      assert length(decision.gate_results) == 12
+      assert length(decision.gate_results) == 13
       assert Enum.all?(decision.gate_results, &(&1.outcome in [:pass, :pass_with_note]))
     end
   end
@@ -495,10 +680,10 @@ defmodule NovelApplication.GateOrderClosureTest do
         )
 
       assert trace.gate_order_version == GateOrder.gate_order_version()
-      assert length(trace.gate_result_refs) == 12
+      assert length(trace.gate_result_refs) == 13
       assert Enum.all?(trace.gate_result_refs, &is_map/1)
       assert summary.gate_order_version == GateOrder.gate_order_version()
-      assert length(summary.gate_results) == 12
+      assert length(summary.gate_results) == 13
     end
 
     test "blocked decision trace carries gate version, blocking gate and lineage" do

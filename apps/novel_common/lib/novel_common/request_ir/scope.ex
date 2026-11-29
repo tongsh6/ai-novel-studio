@@ -172,24 +172,119 @@ defmodule NovelCommon.RequestIR.Scope do
 
   defp valid_scope_count_range?(_coverage), do: true
 
+  @doc "Canonical observation qualification. Revocation is final for the exact read identity."
+  @spec observation_coverage([map()]) :: map()
+  def observation_coverage(messages), do: observation_coverage(messages, :effective)
+
+  @doc "Last displayed declaration is only used to compare the wire view against canonical qualification."
+  def observation_coverage(messages, mode, initial \\ %{}) when mode in [:effective, :declared] do
+    Enum.reduce(messages, initial, fn
+      %{
+        role: "scope_update",
+        provenance: "application",
+        blocks: [%{type: "scope", content: %{"coverage" => coverage}}]
+      },
+      acc ->
+        Enum.reduce(coverage, acc, fn
+          {"observation:" <> id = ref, %{"status" => status}}, entries
+          when id != "" and status in ["complete", "partial", "not_read", "unavailable", "stale"] ->
+            Map.update(entries, ref, status, fn previous ->
+              if mode == :effective and previous in ["stale", "unavailable", "not_read"] and
+                   status in ["complete", "partial"],
+                 do: previous,
+                 else: status
+            end)
+
+          _, entries ->
+            entries
+        end)
+
+      _, acc ->
+        acc
+    end)
+  end
+
   @doc "本次可见材料消息的显式 Base 绑定；累计目录只用于核对登记，不恢复隐藏材料。"
   @spec usable_refs(RequestIR.t()) :: [map() | String.t()]
-  def usable_refs(%{messages: messages, refs: refs}) do
+  def usable_refs(%{messages: messages, refs: refs, run: run}) do
     registered = refs |> Map.get(:base_refs, []) |> MapSet.new(&ref_key/1)
 
-    messages
-    |> Compaction.project()
-    |> Enum.flat_map(fn
-      %{role: role, provenance: "application"} = message
-      when role in ["application_base", "scope_update"] ->
-        Map.get(message, :base_refs, [])
+    projected = Compaction.project(messages)
+    qualifications = observation_coverage(messages)
 
-      _ ->
-        []
+    # Active Base is a complete supply for the current operation, not the union
+    # of every preceding operation. Planned reads retain independent qualification.
+    active = current_base_supply(messages, field(run, :run_id))
+
+    projected
+    |> Enum.flat_map(fn message ->
+      cond do
+        message == active -> Map.get(message, :base_refs, [])
+        planned_read_scope?(message) -> usable_message_base_refs(message, qualifications)
+        true -> []
+      end
     end)
     |> Enum.filter(&MapSet.member?(registered, ref_key(&1)))
     |> Enum.uniq()
   end
+
+  @doc false
+  def current_base_supply(messages, run_id) do
+    current =
+      messages
+      |> Enum.reverse()
+      |> Enum.filter(fn message ->
+        case NovelCommon.RequestIR.MessageCoverage.identity(message) do
+          nil -> true
+          %{run_id: owner} -> owner == run_id
+        end
+      end)
+
+    Enum.find(current, &active_scope?/1) ||
+      Enum.find(current, &match?(%{role: "application_base", provenance: "application"}, &1))
+  end
+
+  defp active_scope?(
+         %{role: "scope_update", provenance: "application", blocks: [%{type: "scope"}]} = message
+       ) do
+    not planned_read_scope?(message) and
+      get_in(message, [:versions, "change_reason"]) != "observation_qualification_changed"
+  end
+
+  defp active_scope?(_message), do: false
+
+  defp planned_read_scope?(%{
+         role: "scope_update",
+         provenance: "application",
+         blocks: [
+           %{type: "scope", content: %{"operation" => %{"role" => "planned_exploration"}}}
+         ]
+       }),
+       do: true
+
+  defp planned_read_scope?(_message), do: false
+
+  # A planned read is application provenance, but its base binding is no more
+  # authoritative than the effective read that supplied it.
+  defp usable_message_base_refs(
+         %{
+           blocks: [
+             %{type: "scope", content: %{"operation" => %{"role" => "planned_exploration"}}}
+           ]
+         } = message,
+         qualifications
+       ) do
+    observation = NovelCommon.RequestIR.Observation.planned_read(message, qualifications)
+
+    if NovelCommon.RequestIR.Observation.usable?(observation) do
+      sources = MapSet.new(observation.source_refs, &ref_key/1)
+      Enum.filter(Map.get(message, :base_refs, []), &MapSet.member?(sources, ref_key(&1)))
+    else
+      []
+    end
+  end
+
+  defp usable_message_base_refs(message, _qualifications), do: Map.get(message, :base_refs, [])
 
   def validate_bindings(%{refs: refs} = ir) when is_map(refs) do
     with :ok <- validate_base_bindings(ir) do

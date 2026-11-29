@@ -495,8 +495,58 @@ defmodule NovelApplication.JudgmentProtocolTest do
     end
   end
 
+  test "合法执行不以可选过程说明为准入条件，保留原始调用与执行依据" do
+    args = %{action: "execute", capability: "character_design", dialogue_goal: "设计人物"}
+    call = judgment_call("judgment_decision", args)
+    input = judgment_input(capabilities: ["character_design"])
+
+    for content <- [nil, ""] do
+      response = judgment_response(content, [call], "execute-no-narrative")
+
+      assert {:ok, judgment} =
+               JudgmentProtocol.request_judgment(execution([response]), %{}, input)
+
+      assert judgment.action == "execute"
+      assert judgment.capability == "character_design"
+      assert judgment.dialogue_goal == args.dialogue_goal
+      assert judgment.provider_call_count == 1
+      assert judgment.narrative == nil
+      assert judgment.narrative_source == nil
+      assert judgment.reply_record.provider_call_ref == "execute-no-narrative"
+      assert judgment.reply_record.model_interpretation == args
+      assert judgment.reply_record.raw_content == nil
+      assert judgment.reply_record.author_narrative_source == nil
+    end
+  end
+
+  test "无过程说明不放宽 capability 准入或必需回复" do
+    call =
+      judgment_call("judgment_decision", %{
+        action: "execute",
+        capability: "character_design",
+        dialogue_goal: "设计人物"
+      })
+
+    assert {:error, {:judgment_protocol_violation, :capability_not_available}, _} =
+             JudgmentProtocol.request_judgment(
+               execution([judgment_response(nil, [call])]),
+               %{},
+               judgment_input(capabilities: ["work_archive_read"])
+             )
+
+    assert {:error, {:judgment_protocol_violation, :judgment_narrative_required}, _} =
+             JudgmentProtocol.request_judgment(
+               execution([
+                 response_with_execution_refs(judgment_response(nil, []), "empty-reply-first"),
+                 response_with_execution_refs(judgment_response(nil, []), "empty-reply-last")
+               ]),
+               %{},
+               judgment_input()
+             )
+  end
+
   @tag :r06_content
-  test "控制正文缺失或夹有推理占位时整份拒收，只接受同窗口纠正后的完整原文" do
+  test "已提供的非法控制正文整份拒收，只接受同窗口纠正后的完整原文" do
     call =
       judgment_call("judgment_decision", %{
         action: "execute",
@@ -507,7 +557,7 @@ defmodule NovelApplication.JudgmentProtocolTest do
     text = "  让调查员从一张旧账单发现矛盾。\n"
     good = judgment_response(text, [call], "control-content-good")
 
-    for content <- [nil, "", " \r\n", "[assistant reasoning omitted]\n" <> text] do
+    for content <- [" \r\n", "[assistant reasoning omitted]\n" <> text] do
       bad = judgment_response(content, [call], "control-content-bad")
 
       assert {:ok, judgment} =
@@ -1588,6 +1638,7 @@ defmodule NovelApplication.JudgmentProtocolTest do
       judgment_call("judgment_decision", %{
         "action" => "execute",
         "capability" => "prose_writing",
+        "authoring_intent" => nil,
         "dialogue_goal" => "写章",
         "explore_request" => %{"tool" => "chapter_read", "query" => "第01章"}
       })
@@ -1596,6 +1647,7 @@ defmodule NovelApplication.JudgmentProtocolTest do
       judgment_call("judgment_decision", %{
         "action" => "execute",
         "capability" => "prose_writing",
+        "authoring_intent" => nil,
         "dialogue_goal" => "写章"
       })
 
@@ -1963,7 +2015,12 @@ defmodule NovelApplication.JudgmentProtocolTest do
     judgment_call("judgment_decision", %{
       "action" => "execute",
       "capability" => "maintain_chapter_structure",
-      "dialogue_goal" => "把第2卷章节编号理顺，内容不要动"
+      "dialogue_goal" => "把第2卷章节编号理顺，内容不要动",
+      "change_plan" => %{
+        "operation" => "renumber_chapters",
+        "volume_ref" => "volume:22222222-2222-2222-2222-222222222222",
+        "mode" => "dense"
+      }
     })
   end
 
@@ -2029,7 +2086,20 @@ defmodule NovelApplication.JudgmentProtocolTest do
 
   test "B29 守卫允许无身份变更的跨能力计划，不把主角状态误当叙事身份" do
     author = "先读完第01章正文，再调整章节大纲，最后更新主角当前状态"
-    prompt_input = judgment_input() |> Map.put(:author_text, author)
+    input = judgment_input()
+    run = Keyword.fetch!(input.options, :plan_run)
+
+    {:ok, run} =
+      run
+      |> Map.from_struct()
+      |> Map.delete(:policy)
+      |> Map.put(:authority_scope, %{
+        production_write: false,
+        allowed_tools: ~w(plot_outline character_evolution)
+      })
+      |> AgentRun.new()
+
+    prompt_input = judgment_input(plan_run: run) |> Map.put(:author_text, author)
 
     assert {:ok, judgment} =
              JudgmentProtocol.request_judgment(
@@ -2076,73 +2146,6 @@ defmodule NovelApplication.JudgmentProtocolTest do
     assert judgment.provider_call_count == 1
     assert_receive {:provider_request, _}
     refute_receive {:provider_request, _}, 10
-  end
-
-  test "B29 CP1：同名歧义不猜 → 纠错为 ask_author；设计新主角仍走 character_design" do
-    author = "有两个沈砚，一个是查账人老沈，一个是学徒小沈。把沈砚指定为主角。"
-
-    prompt_input =
-      judgment_input(capabilities: ["revise_character_profile", "character_design"])
-      |> Map.put(:author_text, author)
-
-    assert {:ok, judgment} =
-             JudgmentProtocol.request_judgment(
-               execution([
-                 judgment_response("绑定", [
-                   judgment_call("judgment_decision", %{
-                     "action" => "execute",
-                     "capability" => "revise_character_profile",
-                     "character_ref" => nil,
-                     "dialogue_goal" => author
-                   })
-                 ]),
-                 judgment_response("", [
-                   judgment_call("ask_author", %{
-                     "question" => "你指的是哪个沈砚？",
-                     "options" => [
-                       %{
-                         "label" => "老沈（查账人）",
-                         "value" => "老沈（查账人）"
-                       },
-                       %{
-                         "label" => "小沈（学徒）",
-                         "value" => "小沈（学徒）"
-                       }
-                     ]
-                   })
-                 ])
-               ]),
-               %{},
-               prompt_input
-             )
-
-    assert judgment.action == "await_author"
-    assert judgment.question == "你指的是哪个沈砚？"
-
-    # 设计新主角：不是已有角色修订意图，仍走 character_design
-    design_author = "帮我设计一个新主角"
-
-    design_input =
-      judgment_input(capabilities: ["revise_character_profile", "character_design"])
-      |> Map.put(:author_text, design_author)
-
-    assert {:ok, design} =
-             JudgmentProtocol.request_judgment(
-               execution([
-                 judgment_response("设计新角色", [
-                   judgment_call("judgment_decision", %{
-                     "action" => "execute",
-                     "capability" => "character_design",
-                     "dialogue_goal" => design_author
-                   })
-                 ])
-               ]),
-               %{},
-               design_input
-             )
-
-    assert design.action == "execute"
-    assert design.capability == "character_design"
   end
 
   test "B33 §CP1：明确写章请求由模型判断；APP 不再用词法改写模型 reply" do
@@ -2451,6 +2454,8 @@ defmodule NovelApplication.JudgmentProtocolTest do
                    judgment_call("judgment_decision", %{
                      "action" => "execute",
                      "capability" => "prose_writing",
+                     "authoring_intent" => nil,
+                     "requested_chapter_raw" => "第02章",
                      "dialogue_goal" => "写第02章首稿"
                    })
                  ])

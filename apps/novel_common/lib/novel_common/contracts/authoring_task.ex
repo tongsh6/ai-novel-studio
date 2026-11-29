@@ -85,6 +85,7 @@ defmodule NovelCommon.Contracts.AuthoringTask do
           optional(:kind) => atom() | String.t(),
           optional(:schema_ref) => String.t() | nil,
           optional(:artifact_type) => atom() | String.t() | nil,
+          optional(:target_word_count) => pos_integer() | nil,
           optional(:required_keys) => [String.t()],
           optional(:allow_companions) => boolean()
         }
@@ -343,6 +344,7 @@ defmodule NovelCommon.Contracts.AuthoringTask do
     }
     |> maybe_put(:schema_ref, optional_string(fetch(contract, :schema_ref)))
     |> maybe_put(:artifact_type, field_or_string(contract, :artifact_type))
+    |> maybe_put(:target_word_count, fetch(contract, :target_word_count))
   end
 
   defp normalize_output_contract(_contract),

@@ -8,6 +8,7 @@ defmodule NovelApplication.JudgmentToolContractTest do
   alias NovelCommon.Contracts.ToolArgumentSchema
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.Projection
+  alias NovelFoundation.Enums.NarrativeRole
 
   @moduletag :r05_explore_contract
 
@@ -335,7 +336,7 @@ defmodule NovelApplication.JudgmentToolContractTest do
   end
 
   test "原文登记参数显式选择真实来源 ref，固定合同不嵌入动态来源枚举" do
-    assert JudgmentToolContract.version() == "b26-tools-v9"
+    assert JudgmentToolContract.version() == "b26-tools-v10"
 
     tool =
       Enum.find(JudgmentToolContract.tools(:judgment), &(&1.name == "register_author_content"))
@@ -470,6 +471,84 @@ defmodule NovelApplication.JudgmentToolContractTest do
     end
   end
 
+  test "角色目标枚举和排他布尔值由现判断分支供应，禁止跨能力" do
+    contract = NovelApplication.JudgmentDecisionToolContract
+    schema = contract.schema_for_action("execute")
+    tool = contract.tool()
+
+    for shape <- [schema, tool.input_schema] do
+      assert shape.properties.narrative_role.enum == NarrativeRole.values()
+      assert shape.properties.exclusive_protagonist.type == "boolean"
+    end
+
+    base = %{
+      action: "execute",
+      capability: "revise_character_profile",
+      dialogue_goal: "修订已有角色",
+      character_ref: "character:actual",
+      narrative_role: "SUPPORTING",
+      exclusive_protagonist: false
+    }
+
+    assert :ok = validate(base)
+    assert :ok = contract.validate_execute_target_fields(base)
+    assert {:error, :invalid_tool_arguments} = validate(%{base | narrative_role: "VILLAIN"})
+    assert {:error, :invalid_tool_arguments} = validate(%{base | exclusive_protagonist: "false"})
+
+    for field <- [:narrative_role, :exclusive_protagonist] do
+      args = Map.put(%{capability: "prose_writing"}, field, Map.fetch!(base, field))
+      assert {:error, :target_ref_field_conflict} = contract.validate_execute_target_fields(args)
+
+      assert {:error, :invalid_tool_arguments} =
+               validate(
+                 Map.put(
+                   %{
+                     action: "explore",
+                     explore_request: %{tool: "archive_read", query: "characters"}
+                   },
+                   field,
+                   Map.fetch!(base, field)
+                 )
+               )
+    end
+  end
+
+  test "世界产物类型仅属于世界执行，判断与计划共用同一枚举" do
+    contract = NovelApplication.JudgmentDecisionToolContract
+    base = %{action: "execute", capability: "world_building", dialogue_goal: "创作目标"}
+
+    types = ~w(world_setting foreshadowing_seed world_rule_seed style_rule_seed constraint_seed)
+
+    assert Enum.sort(contract.schema_for_action("execute").properties.artifact_type.enum) ==
+             Enum.sort(types)
+
+    assert {:error, :world_artifact_type_required} = contract.validate_execute_target_fields(base)
+
+    for type <- types do
+      args = Map.put(base, :artifact_type, type)
+      assert :ok = validate(args)
+      assert :ok = contract.validate_execute_target_fields(args)
+    end
+
+    for invalid <- [nil, "character_seed", "unknown"] do
+      assert {:error, :invalid_tool_arguments} = validate(Map.put(base, :artifact_type, invalid))
+    end
+
+    for value <- [nil, "world_setting"] do
+      args = %{base | capability: "prose_writing"} |> Map.put(:artifact_type, value)
+
+      assert {:error, :world_artifact_type_field_conflict} =
+               contract.validate_execute_target_fields(args)
+    end
+
+    assert {:error, :invalid_tool_arguments} =
+             validate(%{
+               action: "explore",
+               explore_request: %{tool: "archive_read", query: "rules"},
+               artifact_type: "world_setting"
+             })
+  end
+
   test "执行目标字段按 capability 归属校验，非所属字段即使 null 也非法" do
     cases = [
       {"revise_pending_artifact", :pending_artifact_ref},
@@ -505,7 +584,8 @@ defmodule NovelApplication.JudgmentToolContractTest do
 
     assert :ok =
              NovelApplication.JudgmentDecisionToolContract.validate_execute_target_fields(%{
-               capability: "prose_writing"
+               capability: "prose_writing",
+               authoring_intent: nil
              })
   end
 

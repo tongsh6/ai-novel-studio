@@ -14,6 +14,8 @@ defmodule NovelAgent.ProseQualityEvaluator do
   alias NovelCommon.Contracts.AuthoringTask
   alias NovelCommon.Contracts.QualityEvaluationRequest
   alias NovelCommon.Contracts.QualityEvaluationResult
+  alias NovelCommon.Contracts.ToolArgumentSchema
+  alias NovelCommon.ProseEvidence
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.Operation
 
@@ -80,20 +82,23 @@ defmodule NovelAgent.ProseQualityEvaluator do
   @doc "执行原生质量评审，返回 findings 与追加后的内部会话。"
   @spec evaluate_with_session(QualityEvaluationRequest.t(), Execution.dependency()) ::
           {QualityEvaluationResult.t(), map()}
-  def evaluate_with_session(%QualityEvaluationRequest{task: nil}, _provider_execution) do
+  def evaluate_with_session(request, provider_execution, opts \\ [])
+
+  def evaluate_with_session(%QualityEvaluationRequest{task: nil}, _provider_execution, _opts) do
     {QualityEvaluationResult.error(%{code: "authoring_task_required", message: "task required"}),
      %{}}
   end
 
-  def evaluate_with_session(%QualityEvaluationRequest{} = request, provider_execution) do
+  def evaluate_with_session(%QualityEvaluationRequest{} = request, provider_execution, opts) do
     with {:ok, ir} <- request_ir(request),
          result_fn when is_function(result_fn, 1) <- Execution.result_fn(provider_execution) do
       NativeToolExchange.run(
         ir,
         provider_execution,
         "report_quality_findings",
-        &parse_native_result/1,
-        &exchange_error/2
+        &parse_native_result(&1, request),
+        &exchange_error/2,
+        opts
       )
     else
       {:error, reason} ->
@@ -175,9 +180,24 @@ defmodule NovelAgent.ProseQualityEvaluator do
                 },
                 impact_scope: %{type: "string", enum: ["local", "paragraph", "chapter"]},
                 revision_scope: %{type: "string", enum: ["local", "paragraph", "chapter"]},
-                confidence: %{type: "number", minimum: 0, maximum: 1}
+                confidence: %{type: "number", minimum: 0, maximum: 1},
+                severity: %{type: "string", enum: ["info", "warn", "high"]},
+                action: %{type: "string", enum: ["warn", "adoption_review", "block", "confirm"]},
+                candidate_id: %{type: "string", minLength: 1},
+                brief_field_refs: %{type: "array", items: %{type: "string", minLength: 1}},
+                suggested_revision: %{
+                  anyOf: [
+                    %{
+                      type: "object",
+                      properties: %{instruction: %{type: "string", minLength: 1}},
+                      required: ["instruction"],
+                      additionalProperties: false
+                    },
+                    %{type: "null"}
+                  ]
+                }
               },
-              additionalProperties: true
+              additionalProperties: false
             }
           }
         },
@@ -185,6 +205,13 @@ defmodule NovelAgent.ProseQualityEvaluator do
       }
     }
   end
+
+  defp exchange_error("provider_error", %{type: :provider_execution_not_admitted}),
+    do:
+      QualityEvaluationResult.error(%{
+        code: "evaluator_not_admitted",
+        message: "quality evaluation was not admitted"
+      })
 
   defp exchange_error("provider_error", reason),
     do:
@@ -203,95 +230,56 @@ defmodule NovelAgent.ProseQualityEvaluator do
   defp exchange_error(code, reason),
     do: QualityEvaluationResult.error(%{code: code, message: inspect(reason)})
 
-  # 单工具交换由 NativeToolExchange 的允许响应门保证（恰好一个具名 tool call）；
-  # 这里不再保留「无 tool call → 解析纯文本 JSON」的退役 fallback。
-  defp parse_native_result(%{tool_calls: [call]} = result) do
-    arguments = map_get(call, :arguments) || %{}
+  # Validate the original native arguments against the same closed schema we send.
+  # Only application-derived byte offsets may be added after the original tool call.
+  defp parse_native_result(%{tool_calls: [call]} = result, request) do
+    arguments = map_get(call, :arguments)
+    schema = quality_findings_tool().input_schema
 
-    case parse_findings(Jason.encode!(%{findings: map_get(arguments, :findings)})) do
-      {:ok, findings} ->
-        QualityEvaluationResult.ok(findings, provider_call_ref(result))
-
-      :error ->
+    with true <- ToolArgumentSchema.valid?(arguments, schema),
+         findings <- RequestIR.json_value(map_get(arguments, :findings)),
+         {:ok, bound} <- bind_findings(findings, request) do
+      QualityEvaluationResult.ok(bound, provider_call_ref(result))
+    else
+      false ->
         QualityEvaluationResult.error(%{
           code: "evaluator_invalid_json",
-          message: "invalid findings"
+          message: "原始评审参数不符合本次工具 schema。"
         })
+
+      {:error, _} ->
+        QualityEvaluationResult.error(%{
+          code: "invalid_quality_evidence",
+          message: "质量发现必须引用实际正文的准确原句和句段位置；重复标识或不属于本次材料的证据不可采用。"
+        })
+    end
+  end
+
+  defp bind_findings(findings, request) do
+    ids = Enum.map(findings, &String.trim(&1["quality_finding_id"]))
+
+    if length(ids) == length(Enum.uniq(ids)),
+      do: bind_source_findings(findings, request),
+      else: {:error, :duplicate_quality_finding_id}
+  end
+
+  defp bind_source_findings(findings, request) do
+    index = ProseEvidence.index(request.prose_text)
+
+    Enum.reduce_while(findings, {:ok, []}, fn finding, {:ok, acc} ->
+      case ProseEvidence.bind_finding(finding, request.prose_text, index, request.form_candidates) do
+        {:ok, bound} -> {:cont, {:ok, [bound | acc]}}
+        error -> {:halt, error}
+      end
+    end)
+    |> case do
+      {:ok, reversed} -> {:ok, Enum.reverse(reversed)}
+      error -> error
     end
   end
 
   defp map_get(map, key) when is_map(map), do: Map.get(map, key) || Map.get(map, to_string(key))
   defp map_get(_, _), do: nil
-
-  defp parse_findings(content) do
-    with {:ok, decoded} <- decode(content),
-         findings when is_list(findings) <- extract_findings(decoded),
-         true <- Enum.all?(findings, &valid_finding?/1) do
-      {:ok, findings}
-    else
-      _ -> :error
-    end
-  end
-
-  defp valid_finding?(finding) when is_map(finding) do
-    non_empty_string?(finding["quality_finding_id"]) and
-      non_empty_string?(finding["quality_gate_ref"]) and
-      non_empty_string?(finding["validator_ref"]) and
-      non_empty_string?(finding["summary"]) and
-      non_empty_string?(finding["reasoning"]) and
-      valid_evidence_spans?(finding["evidence_spans"]) and
-      finding["impact_scope"] in ["local", "paragraph", "chapter"] and
-      finding["revision_scope"] in ["local", "paragraph", "chapter"] and
-      valid_confidence?(finding["confidence"])
-  end
-
-  defp valid_finding?(_finding), do: false
-
-  defp valid_evidence_spans?(spans) when is_list(spans) and spans != [] do
-    Enum.all?(spans, fn span ->
-      is_map(span) and
-        non_empty_string?(span["text"]) and
-        positive_integer?(span["sentence_start"]) and
-        positive_integer?(span["sentence_end"]) and
-        span["sentence_end"] >= span["sentence_start"]
-    end)
-  end
-
-  defp valid_evidence_spans?(_spans), do: false
-
-  defp valid_confidence?(confidence) when is_number(confidence),
-    do: confidence >= 0 and confidence <= 1
-
-  defp valid_confidence?(_confidence), do: false
-
-  defp non_empty_string?(value) when is_binary(value), do: String.trim(value) != ""
-  defp non_empty_string?(_value), do: false
-
-  defp positive_integer?(value), do: is_integer(value) and value > 0
-
-  defp decode(content) do
-    # 与 creative_provider/real.ex 同款收口（M2 长跑实测：10/12 次正文起草 JSON
-    # 解析失败因模型漏转义字符串内换行）——本 evaluator 同样要求模型产出含长文本
-    # 字段（summary/evidence_spans）的 JSON，同一风险面。
-    repaired = NovelAgent.Provider.repair_unescaped_control_chars(content)
-
-    case Jason.decode(repaired) do
-      {:ok, value} -> {:ok, value}
-      {:error, _} -> extract_json(repaired)
-    end
-  end
-
-  # 真实 LLM 偶发包裹多余文字：截取第一个 JSON 对象/数组再试一次。
-  defp extract_json(content) do
-    case Regex.run(~r/(\{.*\}|\[.*\])/su, content) do
-      [json | _] -> Jason.decode(json)
-      _ -> {:error, :no_json}
-    end
-  end
-
-  defp extract_findings(%{"findings" => findings}), do: findings
-  defp extract_findings(findings) when is_list(findings), do: findings
-  defp extract_findings(_decoded), do: :error
 
   defp provider_call_ref(result) when is_map(result) do
     Map.get(result, :provider_call_ref) || Map.get(result, "provider_call_ref")
@@ -327,7 +315,7 @@ defmodule NovelAgent.ProseQualityEvaluator do
     |> String.trim()
   end
 
-  # 输出契约唯一文本：首次请求与纠错共用；字段要求与 valid_finding?/1 校验同源。
+  # 输出契约与实际闭合 schema 同源；机械证据不代替文学判断。
   defp findings_contract do
     """
     输出契约（调用 report_quality_findings，不直接回复 JSON 文本）：
@@ -338,6 +326,7 @@ defmodule NovelAgent.ProseQualityEvaluator do
     - "summary"：一句话说明问题
     - "reasoning"：说明为什么这些原句构成问题，不得只复述统计信号
     - "evidence_spans"：非空数组；每项含 {"text": 正文原句, "sentence_start": 正整数, "sentence_end": 正整数}
+      原句必须逐字复制实际 prose_text（保留内部换行、空格）；位置从1开始，按非空句段编号，中文句末标点。！？、ASCII !/? 与换行分隔，空行不计。重复原句须用正确句号位置及足够长的原文消歧。应用计算字节偏移和来源，不提交 source_ref/source_turn_ref/source_type 或偏移量。
     - "impact_scope"：local | paragraph | chapter
     - "revision_scope"：local | paragraph | chapter；默认 local，只有问题确实覆盖段落或整章才能扩大
     - "confidence"：0~1 之间的小数

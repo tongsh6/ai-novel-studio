@@ -566,7 +566,11 @@ defmodule NovelAgent.Provider.SliceVerifyOperationScopeTest do
           sentence_start: 6,
           sentence_end: 16,
           evidence_spans: [
-            %{text: Enum.join(@wr01_repeated_sentences), sentence_start: 6, sentence_end: 16}
+            %{
+              text: Enum.join(@wr01_repeated_sentences, "\n"),
+              sentence_start: 6,
+              sentence_end: 16
+            }
           ]
         }
       ]
@@ -597,7 +601,7 @@ defmodule NovelAgent.Provider.SliceVerifyOperationScopeTest do
     assert [%{"text" => evidence, "sentence_start" => 6, "sentence_end" => 16}] =
              finding["evidence_spans"]
 
-    assert evidence == Enum.join(@wr01_repeated_sentences)
+    assert evidence == Enum.join(@wr01_repeated_sentences, "\n")
     assert finding["summary"] == "连续十一句只改变阵纹编号，动作和感受没有递进。"
     assert finding["reasoning"] == "第 6–16 句反复停步、描摹刻痕、记住岔路，未增加新的阻力、发现或行动后果。"
   end
@@ -914,18 +918,49 @@ defmodule NovelAgent.Provider.SliceVerifyChapterStructureMaintenanceTest do
   alias NovelAgent.Provider.InferenceParams
   alias NovelAgent.Test.Provider.SliceVerify
 
+  defp chapter_directory(planned) do
+    first_volume = if planned, do: "volume:11111111-1111-1111-1111-111111111111"
+
+    later_volume =
+      cond do
+        planned in [nil, false] -> nil
+        planned == 1 -> first_volume
+        true -> "volume:22222222-2222-2222-2222-222222222222"
+      end
+
+    first_seq = if planned, do: 1
+    later_seq = if planned, do: min(planned, 2)
+
+    [
+      %{
+        ref: "chapter:11111111-1111-1111-1111-111111111111",
+        seq: 1,
+        title: "潮声之前",
+        volume_ref: first_volume,
+        volume_seq: first_seq
+      },
+      %{
+        ref: "chapter:22222222-2222-2222-2222-222222222222",
+        seq: 3,
+        title: "第11章：外门名册上的空白",
+        volume_ref: later_volume,
+        volume_seq: later_seq
+      },
+      %{
+        ref: "chapter:33333333-3333-3333-3333-333333333333",
+        seq: 4,
+        title: "第12章：旧钱与旧名",
+        volume_ref: later_volume,
+        volume_seq: later_seq
+      }
+    ]
+  end
+
   defp judgment_prompt(author_text, opts) do
     alias NovelTest.TestRequestIR, as: IR
     planned = Keyword.get(opts, :planned_volumes)
 
-    chapters =
-      if Keyword.get(opts, :directory, true),
-        do: [
-          %{ref: "chapter:11111111-1111-1111-1111-111111111111", seq: 1, title: "潮声之前"},
-          %{ref: "chapter:22222222-2222-2222-2222-222222222222", seq: 3, title: "外门名册上的空白"},
-          %{ref: "chapter:33333333-3333-3333-3333-333333333333", seq: 4, title: "旧钱与旧名"}
-        ],
-        else: []
+    chapters = if Keyword.get(opts, :directory, true), do: chapter_directory(planned), else: []
 
     directory =
       {"chapters",
@@ -945,8 +980,10 @@ defmodule NovelAgent.Provider.SliceVerifyChapterStructureMaintenanceTest do
         ],
         else: []
 
+    directories = if Keyword.get(opts, :unread_directory, false), do: [], else: [directory]
+
     observations =
-      Enum.flat_map([directory] ++ profile, fn {query, coverage, summary, refs} ->
+      Enum.flat_map(directories ++ profile, fn {query, coverage, summary, refs} ->
         facts =
           if query == "chapters",
             do: %{
@@ -1001,16 +1038,16 @@ defmodule NovelAgent.Provider.SliceVerifyChapterStructureMaintenanceTest do
     args
   end
 
-  test "未读 profile 先探索；实际 profile 缺卷数时保留未知，不猜多卷" do
+  test "未读真实章节目录先探索；目录缺实际卷身份时保留未知" do
     author = "把第2卷章节编号理顺，内容不要动"
-    unread = judgment_prompt(author, planned_volumes: 2, profile: false)
+    unread = judgment_prompt(author, planned_volumes: 2, unread_directory: true)
 
-    assert %{mode: :explore, explore_request: %{"tool" => "archive_read", "query" => "profile"}} =
+    assert %{mode: :explore, explore_request: %{"tool" => "archive_read", "query" => "chapters"}} =
              SliceVerify.chapter_structure_arguments(unread)
 
     assert {:ok, result} = SliceVerify.complete(nil, nil, unread, %InferenceParams{})
     assert arguments_of(result)["action"] == "explore"
-    assert arguments_of(result)["explore_request"]["query"] == "profile"
+    assert arguments_of(result)["explore_request"]["query"] == "chapters"
 
     unknown = judgment_prompt("把章节编号理顺，内容不要动", planned_volumes: nil)
 
@@ -1037,6 +1074,13 @@ defmodule NovelAgent.Provider.SliceVerifyChapterStructureMaintenanceTest do
     assert args["action"] == "execute"
     assert args["capability"] == "maintain_chapter_structure"
     assert args["dialogue_goal"] == author
+
+    assert args["change_plan"] == %{
+             "operation" => "renumber_chapters",
+             "volume_ref" => "volume:22222222-2222-2222-2222-222222222222",
+             "mode" => "dense"
+           }
+
     refute Map.has_key?(args, "pending_artifact_ref")
     refute Map.has_key?(args, "adopted_content_ref")
     refute args["capability"] in ["plot_outline", "prose_writing"]
@@ -1560,6 +1604,8 @@ defmodule NovelAgent.Provider.SliceVerifyCharacterProfileRevisionTest do
     assert alias_args["action"] == "execute"
     assert alias_args["capability"] == "revise_character_profile"
     assert alias_args["character_ref"] == @shen
+    assert alias_args["narrative_role"] == "PROTAGONIST"
+    assert alias_args["exclusive_protagonist"] == false
     assert alias_args["dialogue_goal"] == "指定老沈为主角"
     refute Map.has_key?(alias_args, "changes")
     refute Map.has_key?(alias_args, "old")
@@ -1569,6 +1615,28 @@ defmodule NovelAgent.Provider.SliceVerifyCharacterProfileRevisionTest do
     name_args = args(prompt("把顾青改判为反派", index(), [@gu]))
     assert name_args["capability"] == "revise_character_profile"
     assert name_args["character_ref"] == @gu
+    assert name_args["narrative_role"] == "ANTAGONIST"
+    assert name_args["exclusive_protagonist"] == false
+  end
+
+  test "已有主角重复请求的替身叙事依据当前详情，不承诺虚构候选" do
+    assert {:ok, result} =
+             SliceVerify.complete(nil, nil, prompt("指定顾青为主角", index(), [@gu]), %InferenceParams{})
+
+    assert result.content =~ "叙事身份与请求一致"
+    refute result.content =~ "修订候选"
+
+    assert [
+             %{
+               "name" => "judgment_decision",
+               "arguments" => %{
+                 "action" => "execute",
+                 "capability" => "revise_character_profile",
+                 "character_ref" => @gu,
+                 "narrative_role" => "PROTAGONIST"
+               }
+             }
+           ] = result.tool_calls
   end
 
   test "跨分句的调整大纲与更新主角状态不合并成角色身份改判" do
@@ -1611,11 +1679,8 @@ defmodule NovelAgent.Provider.SliceVerifyCharacterProfileRevisionTest do
 
     assert {:ok, result} = SliceVerify.complete(nil, nil, discussion, %InferenceParams{})
 
-    refute Enum.any?(
-             result.tool_calls,
-             &(&1["name"] == "judgment_decision" and
-                 get_in(&1, ["arguments", "capability"]) == "revise_character_profile")
-           )
+    assert result.tool_calls == []
+    assert result.content =~ "以角色主档案为准"
 
     design = prompt("帮我设计一个新主角", index())
     assert SliceVerify.character_profile_arguments(design) == nil

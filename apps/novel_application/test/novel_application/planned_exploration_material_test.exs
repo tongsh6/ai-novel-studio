@@ -62,6 +62,45 @@ defmodule NovelApplication.PlannedExplorationMaterialTest do
     end
   end
 
+  test "旧计划读被撤销时累计 Base 登记与历史保留，但不可再作为本轮实际材料" do
+    assert {:ok, result} =
+             AuthoringSession.record_exploration_result(read_result(), run(), %{
+               run: run(),
+               stage_state: %{}
+             })
+
+    request = AuthoringSession.request_ir(result)
+    assert [old] = RequestIR.visible_observations(request)
+    assert RequestIR.usable_base_refs(request) == ["draft:actual"]
+
+    after_request =
+      RequestIR.append_scope_update(
+        request,
+        %{
+          work_id: request.run.work_id,
+          coverage: %{"observation:obs_actual_execution" => %{status: "stale"}}
+        },
+        %{"scope_revision" => RequestIR.next_scope_revision(request)},
+        []
+      )
+
+    assert :ok = RequestIR.validate(after_request)
+    assert Enum.take(after_request.messages, length(request.messages)) == request.messages
+    assert after_request.refs == request.refs
+    assert RequestIR.visible_observations(after_request) == [%{old | status: "stale"}]
+    assert RequestIR.usable_base_refs(after_request) == []
+    assert RequestIR.usable_observations(after_request) == []
+    assert {:error, _} = RequestIR.validate_used_refs(after_request, ["draft:actual"])
+    assert NovelApplication.AuthoringReadMaterials.from_request(after_request) == []
+
+    for target <- ~w(chat_completions responses_api anthropic_messages) do
+      assert {:ok, wire} = Projection.project(after_request, target)
+      bytes = Jason.encode!(wire)
+      assert bytes =~ "stale"
+      assert length(String.split(bytes, "R05READONCE73")) == 2
+    end
+  end
+
   @tag :r05_base_bindings
   test "真实 failed 读取映射为 unavailable，保留来源记录但不能登记 Base" do
     assert_unbound_application_read("failed", "本次未能取得正文。", "unavailable")

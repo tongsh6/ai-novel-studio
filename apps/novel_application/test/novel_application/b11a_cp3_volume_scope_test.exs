@@ -20,7 +20,6 @@ defmodule NovelApplication.B11ACp3VolumeScopeTest do
   alias NovelDomain.DialogueContext
   alias NovelDomain.DialogueFrame
   alias NovelDomain.MicroPlan
-  alias NovelDomain.OrchestratorDecision
   alias NovelPersistence.ChapterPlanParser
   alias NovelTest.TestProviderPrompt
 
@@ -234,7 +233,6 @@ defmodule NovelApplication.B11ACp3VolumeScopeTest do
       %{
         frame: frame(),
         plan: plan(target_ref),
-        decision: allow_decision(),
         context: context(),
         author_input: %{turn_id: "turn-b11a-cp3", text: "创作"},
         provider_execution: %Execution{result_fn: complete}
@@ -296,17 +294,6 @@ defmodule NovelApplication.B11ACp3VolumeScopeTest do
           target_chapter: nil
         }
       ]
-    }
-  end
-
-  defp allow_decision do
-    %OrchestratorDecision{
-      decision_id: "decision-b11a-cp3",
-      turn_id: "turn-b11a-cp3",
-      frame_ref: "frame-b11a-cp3",
-      decision_type: :allow_tool,
-      decision_status: :decided,
-      reason_codes: ["gates_passed"]
     }
   end
 end

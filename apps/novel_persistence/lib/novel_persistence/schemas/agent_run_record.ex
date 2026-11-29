@@ -25,6 +25,7 @@ defmodule NovelPersistence.Schemas.AgentRunRecord do
     field(:work_id, :string)
     field(:session_id, :string)
     field(:parent_turn_ref, :string)
+    field(:origin_turn_ref, :string)
     field(:origin_frame_ref, :string)
     field(:run_mode, :string)
     field(:profile_ref, :string)
@@ -60,7 +61,6 @@ defmodule NovelPersistence.Schemas.AgentRunRecord do
     :work_id,
     :session_id,
     :parent_turn_ref,
-    :origin_frame_ref,
     :run_mode,
     :profile_ref,
     :status,
@@ -68,6 +68,8 @@ defmodule NovelPersistence.Schemas.AgentRunRecord do
   ]
 
   @optional_fields [
+    :origin_turn_ref,
+    :origin_frame_ref,
     :goal,
     :trigger,
     :goal_version,

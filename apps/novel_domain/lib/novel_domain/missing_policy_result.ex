@@ -70,10 +70,25 @@ defmodule NovelDomain.MissingPolicyResult do
   """
   @spec ambiguous_chapter(String.t() | nil) :: t()
   def ambiguous_chapter(title) do
+    target_chapter_missing(:ambiguous, title)
+  end
+
+  @doc "目标章未获真实身份资格，统一由既有缺失策略表达，不开新执行门。"
+  def target_chapter_missing(reason, ref) do
     %__MODULE__{
       severity: :block,
-      missing: [%{what: :target_chapter, reason: :ambiguous, ref: title}]
+      missing: [%{what: :target_chapter, reason: reason, ref: ref}]
     }
+  end
+
+  @doc "An existing derived mission no longer has current evidence; not a technical degradation."
+  def mission_missing(reason, ref) when reason in [:stale, :unavailable] do
+    %__MODULE__{severity: :block, missing: [%{what: :mission_basis, reason: reason, ref: ref}]}
+  end
+
+  @doc "The bound chapter's required accepted prose could not be obtained."
+  def prior_prose_missing(reason, ref) when reason in [:unavailable, :not_read, :stale] do
+    %__MODULE__{severity: :block, missing: [%{what: :prior_prose, reason: reason, ref: ref}]}
   end
 
   @spec block?(t()) :: boolean()

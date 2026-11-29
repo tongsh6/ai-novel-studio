@@ -22,6 +22,17 @@ defmodule NovelApplication.B30ChapterStructureMaintenanceTest do
   @v1 "volume:11111111-1111-1111-1111-111111111111"
   @v2 "volume:22222222-2222-2222-2222-222222222222"
 
+  defp dense(volume_ref),
+    do: %{operation: "renumber_chapters", volume_ref: volume_ref, mode: "dense"}
+
+  defp explicit(volume_ref, mapping),
+    do: %{
+      operation: "renumber_chapters",
+      volume_ref: volume_ref,
+      mode: "explicit",
+      mapping: mapping
+    }
+
   defp facts do
     %{
       work_id: "work-1",
@@ -78,7 +89,7 @@ defmodule NovelApplication.B30ChapterStructureMaintenanceTest do
   end
 
   test "第2卷编号理顺：按卷内阅读顺序生成连续 seq（3/4/5 → 2/3/4）" do
-    assert {:ok, plan} = ChapterStructureMaintenance.change_plan("把第2卷章节编号理顺，内容不要动", facts())
+    assert {:ok, plan} = ChapterStructureMaintenance.change_plan(dense(@v2), facts())
 
     assert plan.operation == "renumber_chapters"
     assert plan.effects == ["display_number_only"]
@@ -122,7 +133,10 @@ defmodule NovelApplication.B30ChapterStructureMaintenanceTest do
   test "点名两章对调：只交换指定章的 seq，不重排其它章" do
     assert {:ok, plan} =
              ChapterStructureMaintenance.change_plan(
-               "把第二卷的第11章和第12章编号对调，内容不要动",
+               explicit(@v2, [
+                 %{chapter_ref: "chapter:bbbb2222-2222-2222-2222-222222222222", to_seq: 4},
+                 %{chapter_ref: "chapter:cccc3333-3333-3333-3333-333333333333", to_seq: 3}
+               ]),
                facts()
              )
 
@@ -148,20 +162,101 @@ defmodule NovelApplication.B30ChapterStructureMaintenanceTest do
 
   test "越界卷/无目标给出可解释错误（不猜、不生成大纲）" do
     assert {:error, :out_of_range} =
-             ChapterStructureMaintenance.change_plan("把不存在的第九卷章节编号理顺，内容不要动", facts())
+             ChapterStructureMaintenance.change_plan(dense("volume:missing"), facts())
 
     assert {:error, :no_target} =
              ChapterStructureMaintenance.change_plan(
-               "把第二卷章节编号理顺，内容不要动",
+               dense(@v2),
                %{facts() | chapters: []}
              )
   end
 
+  test "结构化映射不解释标题；缺失、冲突、越卷及未观察的当前事实均拒绝" do
+    [foreign, first, second, third] = facts().chapters
+    assert {:ok, plan} = ChapterStructureMaintenance.change_plan(dense(@v2), facts())
+    assert plan.volume_ref == @v2
+    assert plan.base_revision == 7
+
+    assert {:ok, whole} = ChapterStructureMaintenance.change_plan(dense(nil), facts())
+    assert Enum.map(whole.mapping, & &1.to_seq) == [1, 2, 3, 4]
+
+    assert {:error, :invalid_change_plan} =
+             ChapterStructureMaintenance.change_plan("把第2卷编号理顺", facts())
+
+    assert {:error, :invalid_change_plan} =
+             ChapterStructureMaintenance.change_plan(Map.put(dense(@v2), :mapping, []), facts())
+
+    assert {:error, :invalid_change_plan} =
+             ChapterStructureMaintenance.change_plan(
+               Map.put(dense(@v2), :expected_version, 2),
+               facts()
+             )
+
+    assert {:error, :no_target} =
+             ChapterStructureMaintenance.change_plan(
+               explicit(@v2, [%{chapter_ref: foreign.chapter_ref, to_seq: 2}]),
+               facts()
+             )
+
+    assert {:error, :duplicate_seq} =
+             ChapterStructureMaintenance.change_plan(
+               explicit(@v2, [%{chapter_ref: first.chapter_ref, to_seq: second.seq}]),
+               facts()
+             )
+
+    assert {:error, :target_ambiguous} =
+             ChapterStructureMaintenance.change_plan(
+               explicit(@v2, [
+                 %{chapter_ref: first.chapter_ref, to_seq: 2},
+                 %{chapter_ref: first.chapter_ref, to_seq: 6}
+               ]),
+               facts()
+             )
+
+    observed =
+      Map.new(
+        [first, second, third],
+        &{&1.chapter_ref, %{seq: &1.seq, volume_ref: &1.volume_ref}}
+      )
+
+    assert :ok = ChapterStructureMaintenance.validate_observed(plan, facts(), observed)
+
+    assert {:error, :not_observed} =
+             ChapterStructureMaintenance.validate_observed(
+               plan,
+               facts(),
+               Map.delete(observed, third.chapter_ref)
+             )
+
+    stale = Map.update!(observed, first.chapter_ref, &Map.put(&1, :seq, 11))
+
+    assert {:error, :stale_base_version} =
+             ChapterStructureMaintenance.validate_observed(plan, facts(), stale)
+  end
+
   test "未确认零写入：维护判断产出可审阅 change plan 候选（无 provider/无写入）" do
+    :ok = Sandbox.checkout(Repo)
+    {:ok, work} = WorkService.create(%{title: "独立维护候选"})
+    {:ok, session} = WorkSessionRepo.ensure_active_for_work(work.id)
+    v1 = Repo.insert!(%Volume{work_id: work.id, title: "卷一", seq: 1})
+    v2 = Repo.insert!(%Volume{work_id: work.id, title: "卷二", seq: 2})
+
+    Repo.insert!(%Chapter{work_id: work.id, volume_id: v1.id, title: "第01章", seq: 1})
+
+    for {title, seq} <- [{"第11章：甲", 3}, {"第12章：乙", 4}, {"第13章：丙", 5}] do
+      Repo.insert!(%Chapter{work_id: work.id, volume_id: v2.id, title: title, seq: seq})
+    end
+
+    {:ok, material} = NovelApplication.WorkArchiveService.read(work.id, "chapters")
+    observed = Map.new(material.facts.chapters, &{&1.ref, &1})
+    before = chapter_rows(work.id)
+
     judgment = %{
       action: "execute",
       capability: "maintain_chapter_structure",
       narrative: "我会先给出第2卷的旧→新编号变更计划，待你确认后再改。",
+      change_plan: dense("volume:#{v2.id}"),
+      chapter_structure_observations: observed,
       dialogue_goal: "把第2卷章节编号理顺，内容不要动",
       reason: "章节结构维护",
       frame_type: "execution_candidate",
@@ -181,24 +276,25 @@ defmodule NovelApplication.B30ChapterStructureMaintenanceTest do
     }
 
     run =
-      run("work-1", "session-1", %{
+      run(work.id, session.id, %{
         turn_id: "turn-b30",
         text: "把第2卷章节编号理顺，内容不要动"
       })
 
-    context = %DialogueContext{work_id: "work-1", interaction_state: %{}}
+    context = %DialogueContext{work_id: work.id, interaction_state: %{}}
     provider = %Execution{result_fn: fn _ -> flunk("结构维护不得调用 provider") end}
 
     assert {:ok, result} =
              PendingArtifactWorkflow.run(
                judgment,
-               %{"chapter_structure_context" => facts()},
+               %{},
                run,
                context,
                provider
              )
 
     assert result.provider_call_count == 0
+    assert chapter_rows(work.id) == before
     [pending] = result.turn_result.adoption_state.pending
 
     assert pending.artifact_type == :chapter_structure_change_plan
@@ -263,6 +359,7 @@ defmodule NovelApplication.B30ChapterStructureMaintenanceTest do
       judgment = %{
         action: "execute",
         capability: "maintain_chapter_structure",
+        change_plan: dense("volume:#{volume.id}"),
         dialogue_goal: goal_text,
         narrative: narrative,
         narrative_source: source,
@@ -274,20 +371,39 @@ defmodule NovelApplication.B30ChapterStructureMaintenanceTest do
       parent = self()
 
       provider = %Execution{
-        result_fn: fn _request ->
-          args = Map.take(judgment, [:action, :capability, :dialogue_goal])
+        result_fn: fn request ->
+          observations = NovelCommon.RequestIR.visible_observations(request)
 
-          {:ok,
-           %NovelAgent.Provider.Result{
-             content: narrative,
-             tool_calls:
-               NovelApplication.TestAgenticLoopFixtures.native_tool_calls(
-                 "judgment_decision",
-                 args
-               ),
-             provider_call_ref: source.provider_call_ref,
-             provider_run_ref: source.provider_run_ref
-           }}
+          if Enum.any?(observations, &(&1.coverage["facet"] == "chapters")) do
+            args = Map.take(judgment, [:action, :capability, :dialogue_goal, :change_plan])
+
+            {:ok,
+             %NovelAgent.Provider.Result{
+               content: narrative,
+               tool_calls:
+                 NovelApplication.TestAgenticLoopFixtures.native_tool_calls(
+                   "judgment_decision",
+                   args
+                 ),
+               provider_call_ref: source.provider_call_ref,
+               provider_run_ref: source.provider_run_ref
+             }}
+          else
+            {:ok,
+             %NovelAgent.Provider.Result{
+               content: "",
+               tool_calls:
+                 NovelApplication.TestAgenticLoopFixtures.native_tool_calls(
+                   "judgment_decision",
+                   %{
+                     action: "explore",
+                     explore_request: %{tool: "archive_read", query: "chapters"}
+                   }
+                 ),
+               provider_call_ref: "pcall-structure-directory",
+               provider_run_ref: "prun-structure-directory"
+             }}
+          end
         end
       }
 
@@ -328,8 +444,9 @@ defmodule NovelApplication.B30ChapterStructureMaintenanceTest do
                       %{event_type: :artifact_created, payload: %{turn_result: broadcast}}}
 
       assert broadcast == result
-      assert state.run.consumed_budget.provider_calls == 1
-      assert state.run.consumed_budget.tool_calls == 0
+      assert state.run.consumed_budget.provider_calls == 2
+      # 唯一工具调用是实际章节目录读取，维护候选仍不调用生成工具。
+      assert state.run.consumed_budget.tool_calls == 1
 
       [pending] = result.adoption_state.pending
       assert pending.payload.object_kind == "chapter_structure_change_plan"
@@ -381,6 +498,7 @@ defmodule NovelApplication.B30ChapterStructureMaintenanceTest do
       judgment = %{
         action: "execute",
         capability: "maintain_chapter_structure",
+        change_plan: dense("volume:#{Ecto.UUID.generate()}"),
         dialogue_goal: goal_text,
         narrative: narrative,
         narrative_source: source,
@@ -393,7 +511,7 @@ defmodule NovelApplication.B30ChapterStructureMaintenanceTest do
 
       provider = %Execution{
         result_fn: fn _request ->
-          args = Map.take(judgment, [:action, :capability, :dialogue_goal])
+          args = Map.take(judgment, [:action, :capability, :dialogue_goal, :change_plan])
 
           {:ok,
            %NovelAgent.Provider.Result{
@@ -469,7 +587,8 @@ defmodule NovelApplication.B30ChapterStructureMaintenanceTest do
         action: "execute",
         capability: "maintain_chapter_structure",
         dialogue_goal: goal_text,
-        narrative: "当前作品没有可维护的卷章结构。"
+        narrative: "当前作品没有可维护的卷章结构。",
+        change_plan: dense(nil)
       }
 
       assert {:ok, result} =

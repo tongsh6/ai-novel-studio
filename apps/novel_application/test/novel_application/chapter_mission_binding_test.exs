@@ -13,7 +13,6 @@ defmodule NovelApplication.ChapterMissionBindingTest do
   alias NovelDomain.DialogueContext
   alias NovelDomain.DialogueFrame
   alias NovelDomain.MicroPlan
-  alias NovelDomain.OrchestratorDecision
 
   @author_text "请按已有三章往后规划接下来三章的章节大纲，保持为待采纳草稿。"
   @run %{
@@ -22,7 +21,10 @@ defmodule NovelApplication.ChapterMissionBindingTest do
     workspace_id: "workspace-binding",
     session_id: "session-binding",
     parent_turn_ref: "turn-binding",
-    goal: %{text: @author_text, version: 1}
+    goal: %{text: @author_text, version: 1},
+    authority_scope: %{production_write: false, allowed_tools: ["plot_outline"]},
+    budget: %{max_tool_calls: 1, max_provider_calls: 3, max_steps: 1},
+    consumed_budget: %{tool_calls: 0, provider_calls: 0, execution_steps: 0}
   }
   @first "chapter:d2430d8b-8168-44ac-ab00-24bd99373f37"
   @second "chapter:664e24d4-c538-45a7-b4fc-43f68ef4a030"
@@ -30,6 +32,128 @@ defmodule NovelApplication.ChapterMissionBindingTest do
   @directory_omission "目录只含所列身份字段，未读取对象正文或完整角色修订基线。"
   @preview_omission "本页计划与摘要仅为预览；完整设计材料需另行查阅，预览不证明全文已读。"
   @body "WR02BODY91：" <> String.duplicate("雨", 67)
+
+  test "使命按实际输入和当时观察资格复核，不能借同 ref 的新内容或旧回执执行" do
+    inputs =
+      ChapterMissionInputs.build(%{
+        mode: :planning,
+        planned_chapters: [%{seq: 1, title: "海港", summary: "东门会合"}]
+      })
+
+    observation =
+      put_in(directory(), [:content, :observation_ref], "observation:mission-directory")
+
+    {result, _request} =
+      derive(arguments(["plan:1:summary", @first]), transcript([observation]), inputs)
+
+    assert {:ok, mission, meta} = result
+    assert {:ok, ir} = AuthoringTranscript.to_request_ir(meta.judgment_transcript)
+
+    read = fn current -> fn -> {nil, fn -> current end} end end
+
+    assert {:ok, ^mission} =
+             ChapterMissionService.current_for_execution(mission, read.(inputs), ir, :planning)
+
+    changed =
+      ChapterMissionInputs.build(%{
+        mode: :planning,
+        planned_chapters: [%{seq: 1, title: "海港", summary: "西门会合"}]
+      })
+
+    assert ChapterMissionInputs.refs(inputs) == ChapterMissionInputs.refs(changed)
+
+    assert {:error, :stale} =
+             ChapterMissionService.current_for_execution(mission, read.(changed), ir, :planning)
+
+    stale =
+      RequestIR.append_scope_update(
+        ir,
+        %{
+          work_id: @run.work_id,
+          coverage: %{"observation:mission-directory" => %{status: "stale"}}
+        },
+        %{
+          "scope_revision" => RequestIR.next_scope_revision(ir),
+          "change_reason" => "observation_qualification_changed"
+        }
+      )
+
+    assert {:error, :stale} =
+             ChapterMissionService.current_for_execution(mission, read.(inputs), stale, :planning)
+
+    assert RequestIR.usable_observations(stale) == []
+    assert Enum.take(stale.messages, length(ir.messages)) == ir.messages
+
+    assert {:error, :unavailable} =
+             ChapterMissionService.current_for_execution(
+               mission,
+               fn ->
+                 {nil,
+                  fn ->
+                    ChapterMissionService.read_current(
+                      fn _ -> raise "reader failed" end,
+                      @run.work_id,
+                      []
+                    )
+                  end}
+               end,
+               ir,
+               :planning
+             )
+
+    assert {:error, :unavailable} =
+             ChapterMissionService.current_for_execution(mission, read.(inputs), nil, :planning)
+
+    changed_goal = put_in(ir.run.goal["version"], 2)
+
+    assert {:error, :stale} =
+             ChapterMissionService.current_for_execution(
+               mission,
+               read.(inputs),
+               changed_goal,
+               :planning
+             )
+
+    assert {:ok, author} = ChapterMission.from_author(%{statement: "按作者现在的明确安排推进"})
+    author = %{author | must_advance: [%{"text" => "保留作者的约束", "basis_label" => "此前确认依据"}]}
+
+    assert {:ok, chosen} =
+             ChapterMissionService.current_for_execution(
+               mission,
+               fn ->
+                 {author, fn -> flunk("作者明确裁决不重推导") end}
+               end,
+               stale,
+               :planning
+             )
+
+    assert chosen.statement == author.statement
+    assert hd(chosen.must_advance)["text"] == "保留作者的约束"
+    assert hd(chosen.must_advance)["basis_label"] =~ "历史，不代表当前事实"
+    assert hd(author.must_advance)["basis_label"] == "此前确认依据"
+
+    assert {:error, :unavailable} =
+             ChapterMissionService.current_for_execution(author, read.(inputs), ir, :planning)
+  end
+
+  test "本章自己产生的暂定使命不改变用于推导的章设计材料" do
+    chapter = %{id: "chapter-self", seq: 1, title: "海港", summary: "东门会合"}
+    before = ChapterMissionInputs.build(%{chapter: chapter})
+
+    mission = %{
+      "mission_id" => "cm-self",
+      "statement" => "推进会合",
+      "status" => "TENTATIVE",
+      "source" => "model"
+    }
+
+    after_inputs =
+      ChapterMissionInputs.build(%{
+        chapter: Map.put(chapter, :plan_direction, %{"chapter_mission" => mission})
+      })
+
+    assert before == after_inputs
+  end
 
   test "WR02 三个真实读取 ref 同源绑定具体依据，正文不再复制成材料标签" do
     args = arguments([@first, @second, @third])
@@ -462,7 +586,7 @@ defmodule NovelApplication.ChapterMissionBindingTest do
     }
   end
 
-  defp derive(args, transcript) do
+  defp derive(args, transcript, inputs \\ ChapterMissionInputs.build(%{mode: :planning})) do
     parent = self()
 
     provider =
@@ -485,7 +609,7 @@ defmodule NovelApplication.ChapterMissionBindingTest do
       )
 
     result =
-      ChapterMissionService.derive(ChapterMissionInputs.build(%{mode: :planning}), provider,
+      ChapterMissionService.derive(inputs, provider,
         kind: :planning,
         run: @run,
         snapshot: %{stage_state: %{judgment_transcript: transcript}},
@@ -691,15 +815,6 @@ defmodule NovelApplication.ChapterMissionBindingTest do
       ]
     }
 
-    decision = %OrchestratorDecision{
-      decision_id: "decision-binding",
-      turn_id: frame.turn_id,
-      frame_ref: frame.frame_id,
-      decision_type: :allow_tool,
-      decision_status: :decided,
-      reason_codes: ["gates_passed", "tool:plot_outline"]
-    }
-
     provider = %Execution{
       result_fn: fn request ->
         send(parent, {:binding_writer_request, request})
@@ -717,7 +832,6 @@ defmodule NovelApplication.ChapterMissionBindingTest do
       TurnExecutionService.execute(%{
         frame: frame,
         plan: plan,
-        decision: decision,
         candidates: [],
         context: %DialogueContext{
           work_id: @run.work_id,
@@ -734,7 +848,10 @@ defmodule NovelApplication.ChapterMissionBindingTest do
         provider_execution: provider,
         agent_run: @run,
         request_ir: ir,
-        planning_mission: ChapterMission.to_map(mission)
+        planning_mission: ChapterMission.to_map(mission),
+        mission_inputs_reader: fn _, _ ->
+          {nil, fn -> ChapterMissionInputs.build(%{mode: :planning}) end}
+        end
       })
 
     assert result.tool_result.status == :succeeded, inspect(result.tool_result, pretty: true)

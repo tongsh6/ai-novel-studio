@@ -130,7 +130,14 @@ defmodule NovelApplication.B30ExplorationSeqTest do
 
     assert {:ok, directory} = ExplorationService.run(work_id, "archive_read", "chapters")
     directory_payload = projected_observation(work_id, directory)
-    expected_directory = Enum.map(expected, &Map.put(&1, :volume, "卷一"))
+    volume_id = Repo.get!(Chapter, first_id).volume_id
+
+    expected_directory =
+      Enum.map(
+        expected,
+        &Map.merge(&1, %{volume: "卷一", volume_ref: "volume:#{volume_id}", volume_seq: 1})
+      )
+
     assert directory_payload["source_refs"] == Enum.map(expected, & &1.ref)
     assert directory_payload["coverage"]["kind"] == "directory"
 

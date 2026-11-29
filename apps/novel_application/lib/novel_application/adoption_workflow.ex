@@ -886,7 +886,10 @@ defmodule NovelApplication.AdoptionWorkflow do
 
   defp validate_renumber_change_plan(plan) do
     mapping = List.wrap(b28_value(plan, :mapping))
-    effects = List.wrap(b28_value(plan, :effects) || ["display_number_only"])
+    effects = List.wrap(b28_value(plan, :effects))
+    versions = List.wrap(b28_value(plan, :base_versions))
+    refs = Enum.map(mapping, &b28_value(&1, :chapter_ref))
+    version_refs = Enum.map(versions, &b28_value(&1, :chapter_ref))
 
     cond do
       effects != ["display_number_only"] ->
@@ -899,6 +902,14 @@ defmodule NovelApplication.AdoptionWorkflow do
         is_nil(b28_value(item, :chapter_ref)) or not is_integer(b28_value(item, :to_seq))
       end) ->
         {:error, :no_target}
+
+      not is_integer(b28_value(plan, :base_revision)) or
+        not (Map.has_key?(plan, :volume_ref) or Map.has_key?(plan, "volume_ref")) or
+        Enum.sort(refs) != Enum.sort(version_refs) or
+        length(Enum.uniq(refs)) != length(refs) or
+        Enum.any?(mapping, &(not is_integer(b28_value(&1, :from_seq)))) or
+          Enum.any?(versions, &(not is_integer(b28_value(&1, :version)))) ->
+        {:error, :stale_base_version}
 
       true ->
         :ok
@@ -1182,11 +1193,8 @@ defmodule NovelApplication.AdoptionWorkflow do
              work_id,
              mapping,
              expected,
-             [
-               base_revision: Map.get(params, "base_revision") || Map.get(params, :base_revision),
-               volume_ref: Map.get(params, "volume_ref") || Map.get(params, :volume_ref)
-             ]
-             |> Enum.reject(fn {_key, value} -> is_nil(value) end)
+             base_revision: b28_value(plan, :base_revision),
+             volume_ref: b28_value(plan, :volume_ref)
            ) do
       {:ok,
        %{

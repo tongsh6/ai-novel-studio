@@ -30,7 +30,10 @@ defmodule NovelApplication.B30ChapterStructureContextIntegrationTest do
     assert Enum.all?(facts.chapters, &(&1.version == 0 and is_nil(&1.content_hash)))
 
     assert {:ok, plan} =
-             ChapterStructureMaintenance.change_plan("把第2卷章节编号理顺，内容不要动", facts)
+             ChapterStructureMaintenance.change_plan(
+               %{operation: "renumber_chapters", volume_ref: "volume:#{v2.id}", mode: "dense"},
+               facts
+             )
 
     assert plan.object_count == 3
 

@@ -14,7 +14,6 @@ defmodule NovelApplication.CharacterRosterContextTest do
   alias NovelDomain.DialogueContext
   alias NovelDomain.DialogueFrame
   alias NovelDomain.MicroPlan
-  alias NovelDomain.OrchestratorDecision
 
   @work "work-roster"
 
@@ -49,6 +48,7 @@ defmodule NovelApplication.CharacterRosterContextTest do
           action_type: :capability_invocation,
           summary: "创作",
           target_ref: target_ref,
+          artifact_type: if(target_ref == "world_building", do: "world_setting", else: nil),
           write_intent: :tentative,
           risk_hint: :low,
           authoring_intent: nil,
@@ -56,17 +56,6 @@ defmodule NovelApplication.CharacterRosterContextTest do
           target_chapter: nil
         }
       ]
-    }
-  end
-
-  defp allow_decision do
-    %OrchestratorDecision{
-      decision_id: "d-allow",
-      turn_id: "turn-roster",
-      frame_ref: "frame-roster",
-      decision_type: :allow_tool,
-      decision_status: :decided,
-      reason_codes: ["gates_passed"]
     }
   end
 
@@ -91,7 +80,6 @@ defmodule NovelApplication.CharacterRosterContextTest do
     input = %{
       frame: frame(),
       plan: plan(target_ref),
-      decision: allow_decision(),
       context: %DialogueContext{
         work_id: @work,
         assembly_policy: AssemblyPolicy.for_tier(:floor)

@@ -426,6 +426,30 @@ defmodule NovelApplication.DialoguePlanningServiceTest do
     assert routed_run.authority_scope.allowed_tools == ["character_roster", "character_design"]
   end
 
+  test "无过程说明的合法判断进入角色执行路由，不生成虚假模型叙事" do
+    input = %{
+      text: "设计一个调查员角色。",
+      workspace_id: "ws-character-no-narrative",
+      work_id: "work-character-no-narrative",
+      session_id: "session-character-no-narrative",
+      turn_id: "turn-character-no-narrative"
+    }
+
+    provider = judgment_execution("execute", "character_design", narrative: nil)
+    assert {:ok, spec} = DialoguePlanningService.plan_agent_run(input, nil, provider)
+    {:ok, run} = AgentRun.new(spec.run_attrs)
+    {_context, result} = drive_judgment(spec, run, fn event -> send(self(), {:stage, event}) end)
+    assert result.provider_call_count == 1
+    assert result.run_patch.profile_ref == "character_design_with_context_v1"
+    assert [%{summary: "已形成执行判断。"}] = result.observations
+
+    assert_received {:stage,
+                     %{event_type: :judgment_decided, visibility: :developer, payload: payload}}
+
+    assert payload.author_narrative == nil
+    assert payload.author_narrative_source == nil
+  end
+
   test "user_message 判断不接受客户端 profile_ref 覆盖" do
     narrative = "你想随便聊聊；不需要动用创作能力。\n\n今天可以放松节奏，先聊聊你想推进的段落。"
 
@@ -634,9 +658,8 @@ defmodule NovelApplication.DialoguePlanningServiceTest do
     assert routed_run.budget.max_pending_artifacts == 1
 
     assert [
-             %{step_id: "assemble_world_building_context", kind: :explore},
-             %{step_id: "plan_gate_and_generate_world_building", kind: :act},
-             %{step_id: "confirm_world_building_goal", kind: :explore}
+             %{step_id: "mech_context", kind: :explore, artifact_type: nil},
+             %{step_id: "mech_world", kind: :act, artifact_type: "foreshadowing_seed"}
            ] = routed_run.plan.steps
   end
 
@@ -694,8 +717,9 @@ defmodule NovelApplication.DialoguePlanningServiceTest do
   # 判断循环（ADR-0025 CP1）：机械准备（0 调用）→ 判断①单调用（1 调用）→
   # execute/plan 切换到能力 profile（等价旧路由语义）。
   defp assert_user_message_routes_to(input, expected_profile_ref) do
-    provider_execution =
-      judgment_execution("execute", capability_for_profile_ref(expected_profile_ref))
+    capability = capability_for_profile_ref(expected_profile_ref)
+    opts = if capability == "world_building", do: [artifact_type: "foreshadowing_seed"], else: []
+    provider_execution = judgment_execution("execute", capability, opts)
 
     assert {:ok, spec} = DialoguePlanningService.plan_agent_run(input, nil, provider_execution)
     assert spec.run_attrs.profile_ref == "judgment_loop_v1"
@@ -727,7 +751,7 @@ defmodule NovelApplication.DialoguePlanningServiceTest do
   defp capability_for_profile_ref("world_building_with_context_v1"), do: "world_building"
 
   # 判断①替身：正文按实际来源绑定；ask_author 仅在 question 中提供原文。
-  defp judgment_execution(action, capability, opts \\ []) do
+  defp judgment_execution(action, capability, opts) do
     narrative = Keyword.get(opts, :narrative, "这是一个明确的创作动作，准备生成待采纳候选。")
     on_prompt = Keyword.get(opts, :on_prompt, fn _ -> :ok end)
     goal = Keyword.get(opts, :dialogue_goal, "推进作者本轮创作目标")
@@ -768,11 +792,18 @@ defmodule NovelApplication.DialoguePlanningServiceTest do
            [
              %{
                name: "judgment_decision",
-               arguments: %{
-                 action: action,
-                 capability: capability,
-                 dialogue_goal: goal
-               }
+               arguments:
+                 %{
+                   action: action,
+                   capability: capability,
+                   dialogue_goal: goal
+                 }
+                 |> Map.merge(Map.new(Keyword.take(opts, [:artifact_type])))
+                 |> then(fn args ->
+                   if capability == "prose_writing" and action == "execute",
+                     do: Map.put(args, :authoring_intent, Keyword.get(opts, :authoring_intent)),
+                     else: args
+                 end)
              }
            ]}
       end

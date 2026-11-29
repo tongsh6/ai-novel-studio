@@ -11,7 +11,6 @@ defmodule NovelApplication.CP5ReaderEffectBriefTest do
   alias NovelDomain.DialogueContext
   alias NovelDomain.DialogueFrame
   alias NovelDomain.MicroPlan
-  alias NovelDomain.OrchestratorDecision
   alias NovelTest.TestProviderPrompt
 
   @work "work-cp5"
@@ -23,12 +22,14 @@ defmodule NovelApplication.CP5ReaderEffectBriefTest do
         current_chapters: ["第01章：底层灵气账单", "第02章：旧服务器里的残诀"],
         structured_chapters: [
           %{
+            id: "11111111-1111-4111-8111-000000000001",
             title: "第01章：底层灵气账单",
             seq: 1,
             summary: "主角发现灵气账单异常。",
             has_prose: true
           },
           %{
+            id: "11111111-1111-4111-8111-000000000002",
             title: "第02章：旧服务器里的残诀",
             seq: 2,
             summary: "主角进入旧服务器。",
@@ -103,7 +104,6 @@ defmodule NovelApplication.CP5ReaderEffectBriefTest do
       TurnExecutionService.execute(%{
         frame: frame(),
         plan: plan(),
-        decision: allow_decision(),
         context: context,
         author_input: %{text: "写第二章首稿"},
         provider_execution: %Execution{result_fn: complete}
@@ -153,17 +153,6 @@ defmodule NovelApplication.CP5ReaderEffectBriefTest do
           target_chapter: "第02章：旧服务器里的残诀"
         }
       ]
-    }
-  end
-
-  defp allow_decision do
-    %OrchestratorDecision{
-      decision_id: "decision-cp5",
-      turn_id: "turn-cp5",
-      frame_ref: "frame-cp5",
-      decision_type: :allow_tool,
-      decision_status: :decided,
-      reason_codes: ["gates_passed", "tool:prose_writing"]
     }
   end
 end

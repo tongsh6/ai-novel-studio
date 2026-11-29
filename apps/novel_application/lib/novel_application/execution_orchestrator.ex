@@ -30,6 +30,7 @@ defmodule NovelApplication.ExecutionOrchestrator do
     policy_safety: :downgrade_to_dialogue,
     budget: :fail_with_recovery,
     toolbox_availability: :fail_with_recovery,
+    missing_policy: :require_clarification,
     write_boundary: :require_confirmation,
     trace_readiness: :fail_with_recovery,
     turn_result_compat: :fail_with_recovery
@@ -68,7 +69,7 @@ defmodule NovelApplication.ExecutionOrchestrator do
     ConfirmationBinding，authority / write_boundary gate 视确认已满足；其余 gate 照常
     评估，确认不等于裁决一定放行（VS-03 §6）。
   - `:gate_context`（ADR-0005 GATE-ORDER-CLOSURE）：可选运行期事实——`:frame`、
-    `:open_behavior`、`:behavior_resolution`、`:budget`、`:trace_ready?`、`:idempotency`。
+    `:behavior_snapshot`、`:read_behavior_snapshot`、`:budget`、`:trace_ready?`、`:idempotency`。
     真实调用点按需接线；缺席的 gate 走「未接线」保守语义，不伪造已检查事实。
   """
   @spec decide(DialogueFrame.t(), MicroPlan.t(), keyword()) ::
@@ -76,21 +77,32 @@ defmodule NovelApplication.ExecutionOrchestrator do
   def decide(frame, plan, opts \\ [])
 
   def decide(%DialogueFrame{} = frame, %MicroPlan{} = plan, opts) do
+    {decision, behavior, _facts} = decide_with_context(frame, plan, opts)
+    {decision, behavior}
+  end
+
+  @doc "Same single decision with the execution facts prepared within the gate chain."
+  def decide_with_context(%DialogueFrame{} = frame, %MicroPlan{} = plan, opts) do
     binding = Keyword.get(opts, :confirmation_binding)
     gate_context = build_gate_context(frame, opts)
     decision_id = NovelFoundation.ID.unique("decision")
     t0 = System.monotonic_time(:millisecond)
     LogEmit.emit(:orchestrator, :decide, :start, %{})
 
-    {decision, behavior} =
+    {decision, behavior, facts} =
       case PlannerBoundary.validate(frame, plan) do
         {:error, reason} ->
-          {build_planner_boundary_decision(decision_id, frame, plan, reason), nil}
+          {build_planner_boundary_decision(decision_id, frame, plan, reason), nil, gate_context}
 
         :ok ->
-          GateOrder.evaluate(plan, binding, gate_context)
-          |> decision_from_gate_result(decision_id, frame, plan, binding)
-          |> mark_confirmed_by(binding)
+          {result, facts} = GateOrder.evaluate_with_context(plan, binding, gate_context)
+
+          {decision, behavior} =
+            result
+            |> decision_from_gate_result(decision_id, frame, plan, binding)
+            |> mark_confirmed_by(binding)
+
+          {decision, behavior, facts}
       end
 
     LogContext.put_decision(decision_id)
@@ -110,7 +122,7 @@ defmodule NovelApplication.ExecutionOrchestrator do
       duration_ms: duration
     })
 
-    {decision, behavior}
+    {decision, behavior, facts}
   end
 
   # 运行期 gate 事实：frame 恒注入；其余由真实调用点显式提供（见各 flow）。
@@ -122,9 +134,9 @@ defmodule NovelApplication.ExecutionOrchestrator do
   end
 
   @doc """
-  从 AgentRun 运行态派生 gate_context（ADR-0005 gate 7 budget 的真实接线）。
-  只把资源投影交给实际 capability gate；Provider 的物理派发由其真实 owner 原子核准。
-  不用其它资源耗尽来阻断一个不消费该资源的工具动作。
+  从 AgentRun 运行态派生当前工具权限和预算事实（ADR-0005）。
+  Provider 的物理派发仍由其真实 owner 原子核准；不用其它资源耗尽来阻断
+  一个不消费该资源的工具动作。
   """
   @spec gate_context_for_run(map()) :: map()
   def gate_context_for_run(run) when is_map(run) do
@@ -132,6 +144,7 @@ defmodule NovelApplication.ExecutionOrchestrator do
     consumed = Map.get(run, :consumed_budget) || %{}
 
     context = %{
+      run_allowed_tools: NovelDomain.AgentRun.allowed_tools(run),
       budget: %{
         remaining: %{
           steps: remaining_budget(budget, consumed, :max_steps, :execution_steps),
@@ -141,7 +154,19 @@ defmodule NovelApplication.ExecutionOrchestrator do
       }
     }
 
-    # gate 10 trace readiness 的真实接线：持久化 tracer 存在 = 本轮 trace 可落库回放；
+    context =
+      case {NovelApplication.persistence_behavior_snapshot_reader(), Map.get(run, :work_id),
+            Map.get(run, :session_id)} do
+        {reader, work_id, session_id}
+        when is_function(reader, 2) and is_binary(work_id) and work_id != "" and
+               is_binary(session_id) and session_id != "" ->
+          Map.put(context, :read_behavior_snapshot, fn -> reader.(work_id, session_id) end)
+
+        _ ->
+          context
+      end
+
+    # gate 11 trace readiness 的真实接线：持久化 tracer 存在 = 本轮 trace 可落库回放；
     # 内存 trace 路径（测试/无持久化注入）缺席时不伪造可写事实，gate 走未接线语义。
     if NovelApplication.persistence_tracer() do
       Map.put(context, :trace_ready?, true)
@@ -210,7 +235,12 @@ defmodule NovelApplication.ExecutionOrchestrator do
          plan,
          _binding
        ) do
-    decision_type = gate_to_decision_type(gate_name)
+    decision_type =
+      case List.last(results) do
+        %{gate: :authority, outcome: :hard_block} -> :reject
+        _ -> gate_to_decision_type(gate_name)
+      end
+
     decision = build_decision(decision_type, decision_id, frame, plan, reason, gate_name, results)
 
     behavior =

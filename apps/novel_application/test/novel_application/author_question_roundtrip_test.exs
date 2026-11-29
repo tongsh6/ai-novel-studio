@@ -384,6 +384,36 @@ defmodule NovelApplication.AuthorQuestionRoundtripTest do
              AuthorQuestionService.reply(scope.work, scope.session, input(source, "继续"))
   end
 
+  test "切换到同一作品新会话后不能借用旧问题，原始记录仍可只读定位", scope do
+    {id, source} = start_question(scope)
+    request = input(source, "旧问题的回复")
+    original = AuthorQuestionRepo.source(scope.work, scope.session, source["turn_id"])
+    assert {:ok, next} = WorkSessionRepo.create_active(%{work_id: scope.work, title: "新会话"})
+    assert next.id != scope.session
+
+    assert {:error, :author_question_source_unavailable} =
+             AuthorQuestionService.reply(scope.work, next.id, request)
+
+    assert {:error, :author_question_source_unavailable} =
+             AuthorQuestionService.reply(scope.work, scope.session, request)
+
+    assert AuthorQuestionService.open_results(scope.work, next.id) == []
+
+    assert AuthorQuestionRepo.source(scope.work, scope.session, source["turn_id"]).content ==
+             original.content
+
+    assert InteractionLifecycle.submission_input(scope.work, next.id, "submission_1") == nil
+    assert InteractionLifecycle.submission_input(scope.work, scope.session, "submission_1") == nil
+    assert {:ok, %{run: %{goal: %{version: 1}}}} = AgentRunService.state(id)
+    refute_receive {:continued, _, _}, 50
+    assert {:ok, history} = WorkSessionService.show(scope.work, scope.session)
+    assert history.read_only
+    assert [] == history.open_author_question_turn_results
+    assert [old_question] = Enum.filter(history.transcript, &(&1.turn_id == source["turn_id"]))
+    assert old_question.id == original.id
+    assert old_question.turn_result["interaction_id"] == original.id
+  end
+
   test "源动作的绑定键必须逐字匹配，不能用首尾空白制造另一回执", scope do
     {_id, source} = start_question(scope)
     request = input(source, "继续")

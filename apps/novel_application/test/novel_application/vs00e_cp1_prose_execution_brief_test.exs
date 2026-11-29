@@ -12,7 +12,6 @@ defmodule NovelApplication.VS00ECP1ProseExecutionBriefTest do
   alias NovelDomain.DialogueContext
   alias NovelDomain.DialogueFrame
   alias NovelDomain.MicroPlan
-  alias NovelDomain.OrchestratorDecision
   alias NovelTest.TestProviderPrompt
 
   @work "work-vs00e-cp1"
@@ -25,6 +24,7 @@ defmodule NovelApplication.VS00ECP1ProseExecutionBriefTest do
           current_chapters: ["第02章：旧服务器里的残诀"],
           structured_chapters: [
             %{
+              id: "11111111-1111-4111-8111-000000000002",
               title: "第02章：旧服务器里的残诀",
               seq: 2,
               summary: "主角进入旧服务器。",
@@ -79,7 +79,13 @@ defmodule NovelApplication.VS00ECP1ProseExecutionBriefTest do
           work_id: @work,
           current_chapters: ["第05章"],
           structured_chapters: [
-            %{title: "第05章", seq: 5, summary: "主角与师父对峙。", has_prose: false}
+            %{
+              id: "11111111-1111-4111-8111-000000000005",
+              title: "第05章",
+              seq: 5,
+              summary: "主角与师父对峙。",
+              has_prose: false
+            }
           ],
           assembly_policy: AssemblyPolicy.for_tier(:floor)
         },
@@ -126,7 +132,6 @@ defmodule NovelApplication.VS00ECP1ProseExecutionBriefTest do
       TurnExecutionService.execute(%{
         frame: frame(),
         plan: plan(target_chapter),
-        decision: allow_decision(),
         context: context,
         author_input: %{text: "写正文首稿"},
         provider_execution: %Execution{result_fn: complete}
@@ -173,17 +178,6 @@ defmodule NovelApplication.VS00ECP1ProseExecutionBriefTest do
           target_chapter: target_chapter
         }
       ]
-    }
-  end
-
-  defp allow_decision do
-    %OrchestratorDecision{
-      decision_id: "decision-cp1",
-      turn_id: "turn-cp1",
-      frame_ref: "frame-cp1",
-      decision_type: :allow_tool,
-      decision_status: :decided,
-      reason_codes: ["gates_passed", "tool:prose_writing"]
     }
   end
 end

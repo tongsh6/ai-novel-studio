@@ -456,7 +456,7 @@ defmodule NovelApplication.TurnInteractionServiceTest do
              attrs.session_id,
              run.parent_turn_ref,
              "unrelated-trace"
-           ) == %{}
+           ) == nil
   end
 
   test "结果保存失败发布诚实失败而非成功产物", %{attrs: attrs, store: store} do

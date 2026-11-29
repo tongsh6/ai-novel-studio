@@ -12,6 +12,7 @@ defmodule NovelApplication.AuthoringOperation do
   alias NovelApplication.AuthoringSessionHistory
   alias NovelApplication.AuthoringTranscript
   alias NovelApplication.ExecutionOrchestrator
+  alias NovelApplication.ExplorationService
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.Operation
 
@@ -38,12 +39,72 @@ defmodule NovelApplication.AuthoringOperation do
              Map.get(run || %{}, :author_turn)
            ),
          {:ok, ir} <-
-           Operation.prepare(previous, run, %{spec | scope: runtime_scope(scope, run)}) do
-      include_initial_history(ir, snapshot)
+           Operation.prepare(previous, run, %{spec | scope: runtime_scope(scope, run)}),
+         {:ok, ir} <- include_initial_history(ir, snapshot) do
+      qualify_observations(ir)
     end
   end
 
   def prepare(_run, _snapshot, _spec), do: {:error, :invalid_authoring_operation}
+
+  @doc "Append current read qualification without altering the original read or author messages."
+  def qualify_observations(nil), do: {:ok, nil}
+
+  def qualify_observations(%RequestIR{} = ir) do
+    coverage =
+      ExplorationService.observation_coverage(
+        ir.run[:work_id],
+        RequestIR.visible_observations(ir),
+        ir.run[:session_id]
+      )
+
+    known = RequestIR.Scope.observation_coverage(ir.messages)
+
+    changes = Map.reject(coverage, fn {ref, entry} -> known[ref] == entry["status"] end)
+
+    if map_size(changes) == 0 do
+      {:ok, ir}
+    else
+      with {:ok, transcript} <- AuthoringTranscript.from_request_ir(ir) do
+        scope = AuthoringTranscript.current_scope(transcript)
+        {content, versions, sources, bases} = qualification_scope(scope, ir.run[:work_id])
+
+        updated =
+          RequestIR.append_scope_update(
+            ir,
+            Map.update(content, "coverage", changes, &Map.merge(&1, changes)),
+            Map.merge(versions, %{
+              "scope_revision" => RequestIR.next_scope_revision(ir),
+              "change_reason" => "observation_qualification_changed"
+            }),
+            sources,
+            bases
+          )
+
+        updated = %{
+          updated
+          | messages: RequestIR.MessageCoverage.annotate(updated.messages, updated.run)
+        }
+
+        with :ok <- RequestIR.validate(updated), do: {:ok, updated}
+      end
+    end
+  end
+
+  # Do not duplicate the original planned read leaf by copying its operation Scope.
+  defp qualification_scope(
+         %{content: %{"operation" => %{"role" => "planned_exploration"}}},
+         work_id
+       ),
+       do: {%{"work_id" => work_id}, %{}, [], []}
+
+  defp qualification_scope(
+         %{content: %{} = content, versions: versions, source_refs: sources, base_refs: bases},
+         _work_id
+       ),
+       do: {content, versions, sources, bases}
+
+  defp qualification_scope(_scope, work_id), do: {%{"work_id" => work_id}, %{}, [], []}
 
   defp explicit_author_input(%{author_text: text, source_input_ref: ref})
        when is_binary(text) and text != "" and is_binary(ref) and ref != "",

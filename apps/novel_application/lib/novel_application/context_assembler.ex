@@ -65,6 +65,121 @@ defmodule NovelApplication.ContextAssembler do
     context
   end
 
+  @doc """
+  Bind a fresh context to an actual run operation. An injected live source always
+  wins; a failed source is not permission to restore an earlier stage snapshot.
+  Explicit same-work context without a live port is a non-persistent source.
+  """
+  def current_for_run(spec, run, turn_id) do
+    NovelTelemetry.LogContext.put_turn(run.workspace_id, run.work_id, turn_id, run.session_id)
+    fetcher = Map.get(spec, :context_fetcher) || NovelApplication.persistence_fetcher()
+
+    case {fetcher, Map.get(spec, :context)} do
+      {nil, %DialogueContext{work_id: work_id} = context} when work_id == run.work_id ->
+        context
+
+      {nil, %DialogueContext{}} ->
+        unavailable_context(run.work_id, "invalid_context_source")
+
+      {source, _} ->
+        assemble_for_input(run.work_id, run.goal.text, source,
+          session_id: run.session_id,
+          assembly_policy: NovelApplication.current_assembly_policy()
+        )
+    end
+  end
+
+  @doc """
+  Execute with current context only where the existing carrier selection consumes
+  work/chapter structure. Other creative readers already fetch their facts at
+  execution; avoid reassembling unrelated conversation/memory snapshots.
+  """
+  def current_for_execution(spec, run, turn_id, capability) do
+    if NovelApplication.CarryRegistry.context_required?(capability) do
+      current_for_run(spec, run, turn_id)
+    else
+      %DialogueContext{
+        work_id: run.work_id,
+        assembly_policy: NovelApplication.current_assembly_policy()
+      }
+    end
+  end
+
+  @doc """
+  Bind the existing work-level lists once for this operation. The values are
+  shared by the mission selector and actual execution, never retained between steps.
+  """
+  def creative_list_sources(work_id, capability, readers) do
+    registry = NovelApplication.CarryRegistry
+
+    specs = [
+      {:character_roster, [:character_roster, :roster_payload, :absence_directives],
+       :character_reader},
+      {:progress_state, [:progress_state], :ledger_reader}
+    ]
+
+    for {key, carriers, port} <- specs,
+        Enum.any?(carriers, &registry.carries?(&1, capability)),
+        into: %{} do
+      {key, read_list_source(Map.get(readers, port), work_id, key)}
+    end
+  end
+
+  defp read_list_source(nil, _work_id, _key), do: :not_read
+
+  defp read_list_source(reader, work_id, key)
+       when is_function(reader, 1) and is_binary(work_id) do
+    case reader.(work_id) do
+      rows when is_list(rows) ->
+        if Enum.all?(rows, fn
+             row when is_map(row) ->
+               (Map.get(row, :work_id) || Map.get(row, "work_id")) in [nil, work_id] and
+                 valid_list_row?(key, row)
+
+             _ ->
+               false
+           end), do: {:ok, rows}, else: :unavailable
+
+      _ ->
+        :unavailable
+    end
+  rescue
+    _ -> :unavailable
+  catch
+    _, _ -> :unavailable
+  end
+
+  defp read_list_source(_reader, _work_id, _key), do: :unavailable
+
+  # Check only the fields actually consumed by the existing list renderers.
+  defp valid_list_row?(:character_roster, row), do: nonempty_text?(row[:name])
+
+  defp valid_list_row?(:progress_state, row) do
+    Enum.all?([:ledger, :subject_ref, :subject_label, :status], &nonempty_text?(row[&1])) and
+      Map.has_key?(row, :payload) and (is_nil(row[:payload]) or is_map(row[:payload]))
+  end
+
+  defp nonempty_text?(value), do: is_binary(value) and String.trim(value) != ""
+
+  @doc "Actual rows only; unavailable/not-read have no material to render."
+  def list_source_rows({:ok, rows}), do: rows
+  def list_source_rows(_), do: []
+
+  @doc "Reuse canonical coverage vocabulary; nonempty lists are bounded projections, not full objects."
+  def list_source_coverage(sources) do
+    Map.new(sources, fn {key, result} ->
+      coverage =
+        case result do
+          {:ok, []} -> %{"status" => "complete", "count" => 0}
+          {:ok, _rows} -> %{"status" => "partial"}
+          :not_read -> %{"status" => "not_read"}
+          :unavailable -> %{"status" => "unavailable"}
+        end
+
+      {to_string(key), coverage}
+    end)
+  end
+
   @source_keys [:work, :conversation, :memory, :behavior, :chapters, :interaction]
   @known_statuses [:ok, :empty, :unknown, :unavailable, :partial, :stale]
 

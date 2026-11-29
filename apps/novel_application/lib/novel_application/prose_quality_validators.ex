@@ -9,6 +9,7 @@ defmodule NovelApplication.ProseQualityValidators do
   纯函数，无 I/O。
   """
 
+  alias NovelCommon.ProseEvidence
   alias NovelDomain.QualityFinding
 
   @style_gate "quality_gate.style_fit"
@@ -180,27 +181,15 @@ defmodule NovelApplication.ProseQualityValidators do
   end
 
   defp evidence_spans(source_text, hits) do
+    sentences = ProseEvidence.sentences(source_text)
+
     hits
     |> Enum.uniq()
     |> Enum.take(5)
     |> Enum.map(fn text ->
       {start_offset, byte_length} = :binary.match(source_text, text)
-      sentence_index = sentence_index_at(source_text, start_offset)
-
-      %{
-        "text" => text,
-        "location" => "正文第 #{sentence_index} 句",
-        "sentence_start" => sentence_index,
-        "sentence_end" => sentence_index,
-        "start_offset" => start_offset,
-        "end_offset" => start_offset + byte_length
-      }
+      ProseEvidence.span_at(source_text, sentences, start_offset, byte_length)
     end)
-  end
-
-  defp sentence_index_at(source_text, start_offset) do
-    source_text
-    |> binary_part(0, start_offset)
-    |> then(&(length(Regex.scan(~r/[。！？!?]/u, &1)) + 1))
+    |> Enum.reject(&is_nil/1)
   end
 end

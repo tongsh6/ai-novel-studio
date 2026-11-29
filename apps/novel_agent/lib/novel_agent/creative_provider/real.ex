@@ -109,7 +109,11 @@ defmodule NovelAgent.CreativeProvider.Real do
     }
 
     # AuthoringTask 的 enum 是 atom；在纯值边界转成实际 JSON 标量，材料字符串字节不变。
-    scope = scope |> Jason.encode!() |> Jason.decode!()
+    scope =
+      scope
+      |> Map.put(:coverage, request.material_coverage)
+      |> Jason.encode!()
+      |> Jason.decode!()
 
     {run, projection} = operation_context(request)
     material_refs = AuthoringTask.material_refs(request.task)

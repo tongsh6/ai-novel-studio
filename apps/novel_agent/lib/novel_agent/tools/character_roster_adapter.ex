@@ -8,6 +8,8 @@ defmodule NovelAgent.Tools.CharacterRosterAdapter do
   def execute(%ToolRequest{} = req, _provider_execution) do
     result_id = NovelFoundation.ID.unique("tr")
     characters = req.input |> Map.get("characters", []) |> normalize_characters()
+    coverage = get_in(req.input, ["material_coverage", "character_roster", "status"])
+    unavailable? = coverage in ["unavailable", "not_read"]
 
     output = %{
       character_count: length(characters),
@@ -19,8 +21,13 @@ defmodule NovelAgent.Tools.CharacterRosterAdapter do
       tool_result_id: result_id,
       tool_request_ref: req.tool_request_id,
       tool_name: req.tool_name,
-      status: :succeeded,
-      output: output,
+      status: if(unavailable?, do: :failed, else: :succeeded),
+      output: if(unavailable?, do: nil, else: output),
+      errors:
+        if(unavailable?,
+          do: [%{code: "character_roster_unavailable", message: "当前无法核实角色档案。"}],
+          else: []
+        ),
       state_delta: [],
       artifact_refs: [],
       usage: %{duration_ms: 0, tool: req.tool_name, version: req.tool_version},

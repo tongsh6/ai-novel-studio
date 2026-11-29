@@ -15,7 +15,6 @@ defmodule NovelApplication.CreativeFactsContextTest do
   alias NovelDomain.DialogueContext
   alias NovelDomain.DialogueFrame
   alias NovelDomain.MicroPlan
-  alias NovelDomain.OrchestratorDecision
   alias NovelTest.TestProviderPrompt
 
   @work "work-facts"
@@ -61,17 +60,6 @@ defmodule NovelApplication.CreativeFactsContextTest do
     }
   end
 
-  defp allow_decision do
-    %OrchestratorDecision{
-      decision_id: "d-allow",
-      turn_id: "turn-facts",
-      frame_ref: "frame-facts",
-      decision_type: :allow_tool,
-      decision_status: :decided,
-      reason_codes: ["gates_passed"]
-    }
-  end
-
   defp run(target_ref, memory_reader) do
     {:ok, agent} = Agent.start_link(fn -> [] end)
 
@@ -90,7 +78,6 @@ defmodule NovelApplication.CreativeFactsContextTest do
     input = %{
       frame: frame(),
       plan: plan(target_ref),
-      decision: allow_decision(),
       context: %DialogueContext{
         work_id: @work,
         assembly_policy: AssemblyPolicy.for_tier(:floor)
@@ -152,7 +139,6 @@ defmodule NovelApplication.CreativeFactsContextTest do
         risk_hint: :low,
         proposed_actions: [action]
       },
-      decision: allow_decision(),
       context: %DialogueContext{
         work_id: @work,
         assembly_policy: AssemblyPolicy.for_tier(:floor),
@@ -323,7 +309,6 @@ defmodule NovelApplication.CreativeFactsContextTest do
     input = %{
       frame: frame(),
       plan: plan("prose_writing"),
-      decision: allow_decision(),
       context: %DialogueContext{
         work_id: @work,
         assembly_policy: AssemblyPolicy.for_tier(:floor)

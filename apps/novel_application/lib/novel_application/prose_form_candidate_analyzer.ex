@@ -9,9 +9,10 @@ defmodule NovelApplication.ProseFormCandidateAnalyzer do
   纯函数，无 I/O。
   """
 
+  alias NovelCommon.ProseEvidence
+
   @minimum_run 3
   @maximum_length_spread_ratio 0.35
-  @sentence_pattern ~r/[^。！？!?\n]+[。！？!?]?/u
   @punctuation_pattern ~r/[，,；;：:。！？!?、—…]+/u
 
   @type candidate :: map()
@@ -19,53 +20,41 @@ defmodule NovelApplication.ProseFormCandidateAnalyzer do
   @spec detect(String.t() | nil) :: [candidate()]
   def detect(text) when is_binary(text) and text != "" do
     text
-    |> sentences()
+    |> ProseEvidence.sentences()
+    |> Enum.map(&decorate_sentence/1)
     |> Enum.chunk_by(&signature/1)
-    |> Enum.flat_map(&candidates_from_run/1)
+    |> Enum.flat_map(&candidates_from_run(&1, text))
   end
 
   def detect(_text), do: []
 
-  defp sentences(text) do
-    @sentence_pattern
-    |> Regex.scan(text, return: :index)
-    |> Enum.with_index(1)
-    |> Enum.map(fn {[{offset, length}], sentence_index} ->
-      raw = binary_part(text, offset, length)
-      trimmed = String.trim(raw)
-      leading_bytes = byte_size(raw) - byte_size(String.trim_leading(raw))
-      start_offset = offset + leading_bytes
+  defp decorate_sentence(sentence) do
+    text = sentence.text
 
-      %{
-        text: trimmed,
-        sentence_index: sentence_index,
-        start_offset: start_offset,
-        end_offset: start_offset + byte_size(trimmed),
-        opening: opening_signature(trimmed),
-        punctuation_skeleton: punctuation_skeleton(trimmed),
-        grapheme_length: grapheme_length(trimmed)
-      }
-    end)
-    |> Enum.reject(&(&1.text == ""))
+    Map.merge(sentence, %{
+      opening: opening_signature(text),
+      punctuation_skeleton: punctuation_skeleton(text),
+      grapheme_length: grapheme_length(text)
+    })
   end
 
   defp signature(sentence), do: {sentence.opening, sentence.punctuation_skeleton}
 
-  defp candidates_from_run(run) when length(run) < @minimum_run, do: []
+  defp candidates_from_run(run, _text) when length(run) < @minimum_run, do: []
 
-  defp candidates_from_run(run) do
+  defp candidates_from_run(run, text) do
     if similar_lengths?(run) do
-      [candidate(run)]
+      [candidate(run, text)]
     else
       run
       |> Enum.chunk_every(@minimum_run, 1, :discard)
       |> Enum.filter(&similar_lengths?/1)
-      |> Enum.reduce([], &append_non_overlapping_candidate/2)
+      |> Enum.reduce([], &append_non_overlapping_candidate(&1, &2, text))
     end
   end
 
-  defp append_non_overlapping_candidate(window, acc) do
-    if overlaps_previous?(window, acc), do: acc, else: acc ++ [candidate(window)]
+  defp append_non_overlapping_candidate(window, acc, text) do
+    if overlaps_previous?(window, acc), do: acc, else: acc ++ [candidate(window, text)]
   end
 
   defp similar_lengths?(sentences) do
@@ -85,14 +74,17 @@ defmodule NovelApplication.ProseFormCandidateAnalyzer do
     first_index <= last["sentence_end"]
   end
 
-  defp candidate(sentences) do
+  defp candidate(sentences, text) do
     first = List.first(sentences)
     last = List.last(sentences)
-    evidence_text = Enum.map_join(sentences, "", & &1.text)
+    evidence_text = binary_part(text, first.start_offset, last.end_offset - first.start_offset)
 
     candidate_id =
       "fc_" <>
-        (:crypto.hash(:sha256, evidence_text)
+        (:crypto.hash(
+           :sha256,
+           :erlang.term_to_binary({first.start_offset, last.end_offset, evidence_text})
+         )
          |> Base.encode16(case: :lower)
          |> String.slice(0, 12))
 

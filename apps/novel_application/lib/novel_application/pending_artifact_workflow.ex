@@ -19,9 +19,11 @@ defmodule NovelApplication.PendingArtifactWorkflow do
     CapabilityRegistry,
     ChapterReadEvidence,
     ChapterRevisionScope,
+    ChapterStructureMaintenance,
     CharacterProfile,
     DialogueGateway,
     ExecutionOrchestrator,
+    ProseQualityDelivery,
     TraceWriter,
     TurnInteractionService,
     TurnResultBuilder,
@@ -230,19 +232,18 @@ defmodule NovelApplication.PendingArtifactWorkflow do
 
   # B30 CP1：结构维护只产出可审阅变更计划候选（零写入、零 provider 调用）。
   defp maintain_chapter_structure(judgment, input, run, context) do
-    author_text = to_string(run.goal.text || "")
-
     outcome =
-      with {:ok, facts} <- chapter_structure_facts(input, run),
+      with {:ok, facts} <-
+             ChapterStructureMaintenance.load_context(run.work_id || run.workspace_id),
            {:ok, plan} <-
-             NovelApplication.ChapterStructureMaintenance.change_plan(author_text, facts),
-           {:ok, result} <- build_structure_change_candidate(judgment, plan, facts, run, context) do
-        {:ok, result}
-      else
-        # change_plan/2 的错误面是 atom code（:no_target/:target_ambiguous/
-        # :out_of_range/:target_missing），没有 {:chapter_structure_invalid, _}
-        # 包装；原嵌套分支不可达（B60）。
-        {:error, reason} -> {:error, reason}
+             ChapterStructureMaintenance.change_plan(field(judgment, :change_plan), facts),
+           :ok <-
+             ChapterStructureMaintenance.validate_observed(
+               plan,
+               facts,
+               field(judgment, :chapter_structure_observations)
+             ) do
+        build_structure_change_candidate(judgment, plan, run, context)
       end
 
     case outcome do
@@ -316,22 +317,24 @@ defmodule NovelApplication.PendingArtifactWorkflow do
     "目标卷或章节范围超出当前作品结构。我没有改动任何章节——请确认目标卷/章后再试。"
   end
 
+  defp maintain_refusal_message(:not_observed) do
+    "本次未取得全部受影响章节的当前目录信息，尚不能生成可靠的重编号计划。没有改动任何章节。"
+  end
+
+  defp maintain_refusal_message(:stale_base_version) do
+    "章节编号或归卷已经变化，请重新核对当前章节目录。没有改动任何章节。"
+  end
+
+  defp maintain_refusal_message(:duplicate_seq) do
+    "目标编号与其他章节冲突，无法安全生成重编号计划。没有改动任何章节。"
+  end
+
   defp maintain_refusal_message(reason) do
     "本轮章节结构维护未能安全执行（原因：#{reason}）。我没有改动任何章节。"
   end
 
-  defp chapter_structure_facts(input, run) do
-    case Map.get(input, "chapter_structure_context") || Map.get(input, :chapter_structure_context) do
-      %{} = facts ->
-        {:ok, facts}
-
-      nil ->
-        NovelApplication.ChapterStructureMaintenance.load_context(run.work_id || run.workspace_id)
-    end
-  end
-
-  defp build_structure_change_candidate(judgment, plan, facts, run, context) do
-    frame = frame(judgment, %{}, run, :execution_candidate, plan_scope_ref(facts, plan))
+  defp build_structure_change_candidate(judgment, plan, run, context) do
+    frame = frame(judgment, %{}, run, :execution_candidate, plan_scope_ref(plan))
     title = "章节重编号变更计划（#{plan.object_count} 章）"
 
     item = %{
@@ -401,9 +404,8 @@ defmodule NovelApplication.PendingArtifactWorkflow do
      }}
   end
 
-  defp plan_scope_ref(facts, plan) do
-    Map.get(facts, :volume_ref) || Map.get(facts, "volume_ref") ||
-      plan.mapping |> List.first() |> then(&(&1 && &1.chapter_ref))
+  defp plan_scope_ref(plan) do
+    plan.volume_ref || plan.mapping |> List.first() |> then(&(&1 && &1.chapter_ref))
   end
 
   defp render_change_plan_body(plan) do
@@ -420,8 +422,8 @@ defmodule NovelApplication.PendingArtifactWorkflow do
 
   # B29：绑定已观察的角色身份后，展示与真实候选共同使用同一份当前角色事实。
   defp revise_character_profile(judgment, input, run, context) do
-    author_text = to_string(run.goal.text || judgment.dialogue_goal || "")
-    desired_role = CharacterProfile.narrative_role_from_text(author_text)
+    desired_role = field(judgment, :narrative_role)
+    exclusive = field(judgment, :exclusive_protagonist)
 
     outcome =
       with {:ok, target, _source} <-
@@ -432,8 +434,8 @@ defmodule NovelApplication.PendingArtifactWorkflow do
              ),
            {:ok, roster} <- CharacterProfile.targets(run.work_id),
            :ok <-
-             CharacterProfile.validate_presentation(target, desired_role, author_text, roster) do
-        case CharacterProfile.build_candidate(target, desired_role, author_text, roster) do
+             CharacterProfile.validate_presentation(target, desired_role, exclusive, roster) do
+        case CharacterProfile.build_candidate(target, desired_role, exclusive, roster) do
           {:ok, payload} ->
             build_character_profile_candidate(
               judgment,
@@ -687,51 +689,37 @@ defmodule NovelApplication.PendingArtifactWorkflow do
           )
         )
 
-      counts = normalize_counts(session)
-
-      {trace, summary} =
-        TraceWriter.record_with_tool(
-          frame,
-          plan,
-          decision,
-          request,
-          result,
-          %{
-            turn_id: frame.turn_id,
-            execution_counts: %{
-              tool_calls: counts.tool_call_count,
-              provider_calls: counts.provider_call_count
-            }
-          },
-          context
-        )
-
-      decision = %{decision | decision_trace_ref: trace.trace_id}
+      delivery = %{
+        frame: frame,
+        plan: plan,
+        decision: decision,
+        request: request,
+        context: context
+      }
 
       case result do
         %ToolResult{status: :succeeded} ->
-          finish_chapter_revision(%{
-            frame: frame,
-            result: result,
-            session: session,
-            summary: summary,
-            decision: decision,
-            behavior: behavior,
-            trace: trace,
-            context: context,
-            input: input,
-            run: run,
-            snapshot: snapshot,
-            tool: tool,
-            chapter_ref: chapter_ref,
-            chapter_title: chapter_title,
-            facts: facts,
-            modification_scope: modification_scope,
-            revision_scope: revision_scope,
-            previous_plan: previous_plan
-          })
+          finish_chapter_revision(
+            Map.merge(delivery, %{
+              result: result,
+              session: session,
+              behavior: behavior,
+              input: input,
+              run: run,
+              snapshot: snapshot,
+              tool: tool,
+              chapter_ref: chapter_ref,
+              chapter_title: chapter_title,
+              facts: facts,
+              modification_scope: modification_scope,
+              revision_scope: revision_scope,
+              previous_plan: previous_plan
+            })
+          )
 
         _failed ->
+          {trace, _summary, _decision} = revision_trace(delivery, result, session, nil)
+
           chapter_execution_failure(
             trace,
             context,
@@ -825,25 +813,24 @@ defmodule NovelApplication.PendingArtifactWorkflow do
     end
   end
 
-  defp finish_chapter_revision(%{
-         frame: frame,
-         result: result,
-         session: session,
-         summary: summary,
-         decision: decision,
-         behavior: behavior,
-         trace: trace,
-         context: context,
-         input: input,
-         run: run,
-         snapshot: snapshot,
-         chapter_ref: chapter_ref,
-         chapter_title: chapter_title,
-         facts: facts,
-         modification_scope: modification_scope,
-         revision_scope: revision_scope,
-         previous_plan: previous_plan
-       }) do
+  defp finish_chapter_revision(
+         %{
+           frame: frame,
+           result: result,
+           session: session,
+           behavior: behavior,
+           context: context,
+           input: input,
+           run: run,
+           snapshot: snapshot,
+           chapter_ref: chapter_ref,
+           chapter_title: chapter_title,
+           facts: facts,
+           modification_scope: modification_scope,
+           revision_scope: revision_scope,
+           previous_plan: previous_plan
+         } = delivery
+       ) do
     with {:ok, artifact} <-
            ArtifactAssembler.assemble(result, frame.turn_id, %{
              revision_base:
@@ -864,6 +851,21 @@ defmodule NovelApplication.PendingArtifactWorkflow do
          :ok <- ensure_formatting_adjusted(payload, previous_plan) do
       visible_title = chapter_candidate_title(chapter_title, modification_scope)
 
+      session = close_tentative_session(session)
+      coverage = if modification_scope == :whole_chapter, do: :chapter, else: :single
+
+      {quality, session} =
+        ProseQualityDelivery.review_revision(
+          artifact,
+          session,
+          field(input, :quality_provider_execution),
+          delivery.request,
+          run,
+          coverage
+        )
+
+      {trace, summary, decision} = revision_trace(delivery, result, session, quality)
+
       turn_result =
         TurnResultBuilder.build(
           frame,
@@ -878,8 +880,7 @@ defmodule NovelApplication.PendingArtifactWorkflow do
             pending_payload: payload
           }
         )
-
-      session = close_tentative_session(session)
+        |> ProseQualityDelivery.attach(quality)
 
       finish(
         turn_result,
@@ -906,6 +907,7 @@ defmodule NovelApplication.PendingArtifactWorkflow do
             message: "修订结果未能组装为可审阅候选。"
           })
 
+        {trace, _summary, _decision} = revision_trace(delivery, result, session, nil)
         failed_revision(trace, context, input, run, "prose_writing", session, snapshot)
     end
   end
@@ -1158,7 +1160,7 @@ defmodule NovelApplication.PendingArtifactWorkflow do
 
   defp chapter_revision_instruction(_scope) do
     "本轮为整章正文修订：输出整章完整替换稿；只改作者指定内容，其余正文逐字保留；" <>
-      "不得只输出片段、摘要或续写。"
+      "唯一 item 的 body 是完整替换稿，可含多个自然段；不得只输出片段、摘要或续写。"
   end
 
   defp modification_scope_label(:format_only), do: "仅排版"
@@ -1653,9 +1655,6 @@ defmodule NovelApplication.PendingArtifactWorkflow do
   # provenance 差异只由 mode 决定，不在两处复制执行协议。
   defp execute_single_artifact_revision(%{request: request} = ctx) do
     %{
-      frame: frame,
-      plan: plan,
-      decision: decision,
       run: run,
       context: context,
       provider: provider,
@@ -1671,34 +1670,14 @@ defmodule NovelApplication.PendingArtifactWorkflow do
 
     {result, session} = AuthorizedToolExecutor.execute_with_session(request, provider, opts)
 
-    counts = normalize_counts(session)
-
-    {trace, summary} =
-      TraceWriter.record_with_tool(
-        frame,
-        plan,
-        decision,
-        request,
-        result,
-        %{
-          turn_id: frame.turn_id,
-          execution_counts: %{
-            tool_calls: counts.tool_call_count,
-            provider_calls: counts.provider_call_count
-          }
-        },
-        context
-      )
-
-    decision = %{decision | decision_trace_ref: trace.trace_id}
-
     case result do
       %ToolResult{status: :succeeded} ->
-        finish_single_artifact_revision(ctx, result, session, summary, decision, trace)
+        finish_single_artifact_revision(ctx, result, session)
 
       _failed ->
         case validation_failure_reason(result) do
           nil ->
+            {trace, _summary, _decision} = revision_trace(ctx, result, session, nil)
             failed_revision(trace, context, ctx.input, run, tool, session, snapshot)
 
           reason ->
@@ -1707,7 +1686,7 @@ defmodule NovelApplication.PendingArtifactWorkflow do
     end
   end
 
-  defp finish_single_artifact_revision(ctx, result, session, summary, decision, trace) do
+  defp finish_single_artifact_revision(ctx, result, session) do
     %{
       frame: frame,
       entry: entry,
@@ -1726,11 +1705,23 @@ defmodule NovelApplication.PendingArtifactWorkflow do
            single_assembly_attrs(mode, entry, run)
          ) do
       {:ok, artifact} ->
+        session = close_tentative_session(session)
+
+        {quality, session} =
+          ProseQualityDelivery.review_revision(
+            artifact,
+            session,
+            field(input, :quality_provider_execution),
+            ctx.request,
+            run
+          )
+
+        {trace, summary, decision} = revision_trace(ctx, result, session, quality)
+
         turn_result =
           TurnResultBuilder.build(frame, summary, [], decision, result, artifact, ctx.behavior)
           |> link_single_revision(mode, entry)
-
-        session = close_tentative_session(session)
+          |> ProseQualityDelivery.attach(quality)
 
         finish(
           turn_result,
@@ -1749,8 +1740,46 @@ defmodule NovelApplication.PendingArtifactWorkflow do
             message: "修订结果未能组装为可审阅候选。"
           })
 
+        {trace, _summary, _decision} = revision_trace(ctx, result, session, nil)
         failed_revision(trace, context, input, run, tool, session, snapshot)
     end
+  end
+
+  # One trace for the actual completed delivery, including its review, or the actual writer failure.
+  defp revision_trace(ctx, result, session, quality) do
+    counts = normalize_counts(session)
+
+    meta = %{
+      turn_id: ctx.frame.turn_id,
+      execution_counts: %{
+        tool_calls: counts.tool_call_count,
+        provider_calls: counts.provider_call_count
+      }
+    }
+
+    meta =
+      if quality do
+        Map.merge(meta, ProseQualityDelivery.trace_meta(quality))
+        |> Map.put(:provider_call_budget, %{
+          revision_writer: Map.get(session, :provider_call_budget),
+          evaluator: ProseQualityDelivery.evaluator_budget(quality)
+        })
+      else
+        meta
+      end
+
+    {trace, summary} =
+      TraceWriter.record_with_tool(
+        ctx.frame,
+        ctx.plan,
+        ctx.decision,
+        ctx.request,
+        result,
+        meta,
+        ctx.context
+      )
+
+    {trace, summary, %{ctx.decision | decision_trace_ref: trace.trace_id}}
   end
 
   defp single_assembly_attrs(:pending, entry, run) do
@@ -1875,7 +1904,7 @@ defmodule NovelApplication.PendingArtifactWorkflow do
   end
 
   defp memory_backed_revision_type?(entry) do
-    to_string(field(entry, :artifact_type)) in ~w(world_setting world_rule_seed style_rule_seed constraint_seed)
+    NovelApplication.CandidateAdoptionEffect.memory_revision_type?(field(entry, :artifact_type))
   end
 
   defp request_adopted(frame, plan, decision, entry, tool, author_input) do

@@ -72,6 +72,10 @@ defmodule NovelDomain.CapabilityFactManifest do
   # 「角色档案显式为空」换真空守则（原守则的「不得另立新主角」在真空下是死锁令，
   # 会把守指令的模型逼到用「主角」当人称写正文）。仅当快照显式 roster: [] 才判真空；
   # 快照缺 roster 数据源维持原守则（无法确认≠确认为空）。
+  defp vacuum_variant(%{element: :protagonist} = missing, %{roster_status: status})
+       when status in [:not_read, :unavailable],
+       do: %{missing | absence_directive: :protagonist_unknown}
+
   defp vacuum_variant(%{element: :protagonist} = missing, %{roster: []}),
     do: %{missing | absence_directive: :protagonist_missing_vacuum}
 

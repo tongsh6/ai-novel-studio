@@ -249,6 +249,118 @@ defmodule NovelApplication.WorkArchiveServiceTest do
              CharacterProfile.observed_target(work.id, ref, [canonical_observation(directory)])
   end
 
+  @tag :scope_archive
+  test "角色档案资格按真实目录和详情版本核定，保留旧观察原值" do
+    {:ok, work} = WorkService.create(%{"title" => "角色材料资格"})
+    {:ok, other} = WorkService.create(%{"title" => "其它作品"})
+    character = profile_character(work.id, "林澈", "身份基线")
+    ref = "character:#{character.id}"
+
+    read = fn query, identity ->
+      {:ok, raw} = ExplorationService.run(work.id, "archive_read", query)
+      canonical_observation(Map.put(raw, :observation_ref, identity))
+    end
+
+    directory = read.("characters", "observation:directory-old")
+    detail_query = Jason.encode!(%{facet: "characters", ref: ref, offset: 0})
+    detail = read.(detail_query, "observation:detail-old")
+    observations = [directory, detail]
+
+    assert ExplorationService.observation_coverage(work.id, observations) == %{
+             "observation:directory-old" => %{"status" => "complete"},
+             "observation:detail-old" => %{"status" => "complete"}
+           }
+
+    assert ExplorationService.observation_coverage(other.id, observations) == %{
+             "observation:directory-old" => %{"status" => "stale"},
+             "observation:detail-old" => %{"status" => "stale"}
+           }
+
+    character |> Ecto.Changeset.change(narrative_role: "PROTAGONIST") |> Repo.update!()
+
+    assert ExplorationService.observation_coverage(work.id, observations) == %{
+             "observation:directory-old" => %{"status" => "stale"},
+             "observation:detail-old" => %{"status" => "stale"}
+           }
+
+    assert detail.content["facts"]["character"]["narrative_role"] == "ENSEMBLE_POV"
+    assert detail.status == "ok"
+
+    fresh = read.(detail_query, "observation:detail-new")
+
+    assert fresh.content["facts"]["character"]["narrative_role"] == "PROTAGONIST"
+
+    assert ExplorationService.observation_coverage(work.id, [detail, fresh]) == %{
+             "observation:detail-old" => %{"status" => "stale"},
+             "observation:detail-new" => %{"status" => "complete"}
+           }
+  end
+
+  @tag :scope_archive
+  test "原真实空角色目录在新增首个角色后也失效" do
+    {:ok, work} = WorkService.create(%{"title" => "空目录资格"})
+    {:ok, raw} = ExplorationService.run(work.id, "archive_read", "characters")
+    empty = canonical_observation(Map.put(raw, :observation_ref, "observation:empty-directory"))
+
+    assert ExplorationService.observation_coverage(work.id, [empty]) ==
+             %{"observation:empty-directory" => %{"status" => "complete"}}
+
+    profile_character(work.id, "新增角色", "真实事实")
+
+    assert ExplorationService.observation_coverage(work.id, [empty]) ==
+             %{"observation:empty-directory" => %{"status" => "stale"}}
+  end
+
+  test "章设计与正文首页的同长度计划改文撤销资格，目录未变仍可复用" do
+    {:ok, work} = WorkService.create(%{title: "同长度材料更新"})
+    {:ok, foreign} = WorkService.create(%{title: "另一作品"})
+    %{chapter: chapter, scene: scene} = insert_structure(work.id)
+    chapter = chapter |> Ecto.Changeset.change(summary: "东门会合") |> Repo.update!()
+    insert_draft(work.id, scene.id, "已采纳正文未改变", AdoptionStatus.accepted())
+    ref = "chapter:#{chapter.id}"
+
+    read = fn tool, query, id ->
+      {:ok, raw} = ExplorationService.run(work.id, tool, query)
+      canonical_observation(Map.put(raw, :observation_ref, id))
+    end
+
+    design_query = Jason.encode!(%{facet: "chapters", ref: ref, offset: 0})
+    design = read.("archive_read", design_query, "observation:design")
+    page = read.("chapter_read", ref, "observation:prose")
+    directory = read.("archive_read", "chapters", "observation:directory")
+    observations = [design, page, directory]
+
+    assert design.content["summary"] =~ "东门会合"
+    assert page.content["summary"] =~ "东门会合"
+    assert design.versions == %{}
+
+    assert ExplorationService.observation_coverage(work.id, observations) ==
+             Map.new(
+               ["design", "prose", "directory"],
+               &{"observation:" <> &1, %{"status" => "complete"}}
+             )
+
+    assert Enum.all?(ExplorationService.observation_coverage(foreign.id, observations), fn {_, v} ->
+             v["status"] == "stale"
+           end)
+
+    chapter |> Ecto.Changeset.change(summary: "西门会合") |> Repo.update!()
+    fresh = read.("archive_read", design_query, "observation:fresh")
+    assert fresh.versions == design.versions
+    assert fresh.coverage == design.coverage
+    assert fresh.content["facts"] == design.content["facts"]
+    assert fresh.content["summary"] =~ "西门会合"
+
+    assert ExplorationService.observation_coverage(work.id, observations ++ [fresh]) == %{
+             "observation:design" => %{"status" => "stale"},
+             "observation:prose" => %{"status" => "stale"},
+             "observation:directory" => %{"status" => "complete"},
+             "observation:fresh" => %{"status" => "complete"}
+           }
+
+    assert design.content["summary"] =~ "东门会合"
+  end
+
   @tag :scope_archive_chapter
   test "同名计划章与正文已有章由真实 has_prose 区分，目录不能把待采纳稿算正文" do
     {:ok, work} = WorkService.create(%{"title" => "同名章可发现"})
@@ -266,8 +378,24 @@ defmodule NovelApplication.WorkArchiveServiceTest do
     by_ref = Map.new(rows, &{&1.ref, &1})
 
     assert rows == [
-             %{ref: planned_ref, seq: 1, title: "同名章", volume: volume.title, has_prose: false},
-             %{ref: written_ref, seq: 2, title: "同名章", volume: volume.title, has_prose: true}
+             %{
+               ref: planned_ref,
+               seq: 1,
+               title: "同名章",
+               volume: volume.title,
+               volume_ref: "volume:#{volume.id}",
+               volume_seq: volume.seq,
+               has_prose: false
+             },
+             %{
+               ref: written_ref,
+               seq: 2,
+               title: "同名章",
+               volume: volume.title,
+               volume_ref: "volume:#{volume.id}",
+               volume_seq: volume.seq,
+               has_prose: true
+             }
            ]
 
     assert by_ref[planned_ref].has_prose == false
@@ -308,7 +436,15 @@ defmodule NovelApplication.WorkArchiveServiceTest do
     assert directory.refs == [ref]
 
     assert directory.facts.chapters == [
-             %{ref: ref, seq: 1, title: chapter.title, volume: volume.title, has_prose: true}
+             %{
+               ref: ref,
+               seq: 1,
+               title: chapter.title,
+               volume: volume.title,
+               volume_ref: "volume:#{volume.id}",
+               volume_seq: volume.seq,
+               has_prose: true
+             }
            ]
 
     refute directory.summary =~ ref

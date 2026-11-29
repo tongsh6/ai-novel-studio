@@ -492,7 +492,13 @@ defmodule NovelApplication.JudgmentExplorationLoopTest do
 
     assert latest_scope
 
-    assert latest_scope.versions["scope_revision"] == 3
+    revisions =
+      for %{role: "scope_update", versions: versions} <- third_prompt_map.messages,
+          do: versions["scope_revision"]
+
+    assert revisions == Enum.to_list(1..length(revisions))
+    assert latest_scope.versions["scope_revision"] == List.last(revisions)
+    assert latest_scope.versions["scope_revision"] >= 3
 
     latest_content = TestProviderPrompt.scope_content(third_prompt_map)
     exploration = latest_content["operation"]["exploration"]

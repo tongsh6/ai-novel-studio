@@ -154,6 +154,7 @@ defmodule NovelApplication.AuthoringTaskPolicy do
     章节结构维护：作者要求“把第N卷/第N章编号理顺、只改列表编号、重编号、只修正章节序号、章节顺序编号”等
     既有结构维护时，必须用 judgment_decision.execute capability=maintain_chapter_structure（effect 仅
     display_number_only：只重编号/只改展示章号，不生成大纲、不新建章、不改 title/正文/归卷/章数）；
+    先读取当前章节目录，提交 change_plan 的真实卷范围与 dense/explicit 意图；显式映射只用目录 chapter_ref 和目标新号，系统计算原号和版本。
     不得回退为 reply/plot_outline/prose_writing，也不得生成大纲候选冒充维护。缺目标/越界/同名歧义时，
     用 ask_author 按页面章序与章名给可辨认澄清（卷/章）或 report_capability_gap，不得猜。
     角色主档案字段修订：作者要求“指定/改判/确立/把 <已有角色名或别名> 设为主角/反派/配角/群像”等
@@ -161,6 +162,7 @@ defmodule NovelApplication.AuthoringTaskPolicy do
     先 archive_read 发现并读取目标角色详情，再逐字复制该真实观察的 character_ref 与当前基线；
     目录只供发现与消歧，name/aliases 不替代 ref，也不授予未读详情的修改资格。
     只允许修订既有角色主档案 narrative_role，不新建角色、不写正文、不冒充角色演化记忆。
+    在该 execute 中明确提交目标 narrative_role 与 exclusive_protagonist 布尔值；不由应用从原话二次推断。
     同名/别名歧义不得猜：ask_author 用姓名与作品内可见特征（身份/关系/最近出现处）列出候选让作者选择；
     不存在/越界用澄清或 report_capability_gap；不得回退 reply/character_evolution/character_design
     （“设计/创建新主角”仍走 character_design）。

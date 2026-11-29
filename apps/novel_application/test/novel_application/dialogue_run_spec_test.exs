@@ -4,9 +4,16 @@ defmodule NovelApplication.DialogueRunSpecTest do
   alias Ecto.Adapters.SQL.Sandbox
   alias NovelAgent.Provider.Execution
   alias NovelApplication.AgentRunFlows.ToolConfirmationRun
-  alias NovelApplication.DialoguePlanningService
+
+  alias NovelApplication.{
+    AgentRunPersistence,
+    AgentRunState,
+    DialoguePlanningService,
+    TurnInteractionService
+  }
+
   alias NovelDomain.AgentRun
-  alias NovelPersistence.Repo
+  alias NovelPersistence.{AgentRunLog, InteractionLifecycle, Repo, WorkRepo, WorkSessionRepo}
 
   setup do
     :ok = Sandbox.checkout(Repo)
@@ -29,6 +36,8 @@ defmodule NovelApplication.DialogueRunSpecTest do
     assert spec.run_attrs.goal.text == input.text
     assert spec.run_attrs.goal.version == 1
     assert Map.get(spec.run_attrs.goal, :source_ref) == "goal-source-author-turn"
+    assert spec.run_attrs.origin_turn_ref == input.turn_id
+    assert spec.run_attrs.origin_frame_ref == nil
   end
 
   @tag :r05_goal_source
@@ -48,10 +57,12 @@ defmodule NovelApplication.DialogueRunSpecTest do
       )
 
     assert Map.get(spec.run_attrs.goal, :source_ref) == "goal-confirm-profile-turn"
+    assert spec.run_attrs.origin_turn_ref == "goal-confirm-profile-turn"
+    assert spec.run_attrs.origin_frame_ref == nil
   end
 
   @tag :r05_goal_source
-  test "确认子run生产创建口保留已受理输入的真实来源" do
+  test "确认子run生产创建口保留待核验turn，不接受未证frame" do
     attrs =
       ToolConfirmationRun.run_attrs(%{
         text: "作者确认执行本次动作。",
@@ -63,7 +74,147 @@ defmodule NovelApplication.DialogueRunSpecTest do
       })
 
     assert Map.get(attrs.goal, :source_ref) == "goal-confirm-child-turn"
+    assert attrs.origin_turn_ref == "goal-confirm-child-turn"
+    assert attrs.origin_frame_ref == nil
     assert attrs.budget.max_provider_calls == 14
+  end
+
+  test "B01 只分配父执行段不伪造真实入口来源" do
+    input = %{
+      text: "内部独立任务",
+      workspace_id: "origin-work",
+      work_id: "origin-work",
+      session_id: "origin-session"
+    }
+
+    execution = %Execution{result_fn: fn _ -> flunk("构造spec不得调用模型") end}
+
+    spec =
+      DialoguePlanningService.run_spec_for_profile(
+        :character_design_with_context,
+        input,
+        nil,
+        execution
+      )
+
+    assert is_binary(spec.run_attrs.parent_turn_ref)
+    assert spec.run_attrs.origin_turn_ref == nil
+    assert spec.run_attrs.origin_frame_ref == nil
+    assert {:ok, _run} = AgentRun.new(spec.run_attrs)
+
+    attrs = ToolConfirmationRun.run_attrs(input)
+    assert is_binary(attrs.parent_turn_ref)
+    assert attrs.origin_turn_ref == nil
+    assert attrs.origin_frame_ref == nil
+  end
+
+  test "B01 真实入口来源贯穿持久化及恢复，旧来源不回填" do
+    {:ok, work} = WorkRepo.create(%{title: "真实入口"})
+    {:ok, session} = WorkSessionRepo.create(%{work_id: work.id})
+
+    input = %{
+      text: "核对真实角色档案",
+      workspace_id: work.id,
+      work_id: work.id,
+      session_id: session.id,
+      turn_id: "author-source-turn",
+      trigger: %{kind: "user_message"}
+    }
+
+    execution = %Execution{result_fn: fn _ -> flunk("构造spec不得调用模型") end}
+
+    spec =
+      DialoguePlanningService.run_spec_for_profile(
+        :character_design_with_context,
+        input,
+        nil,
+        execution
+      )
+
+    {:ok, proposed} = AgentRun.new(spec.run_attrs)
+    proposed = %{proposed | origin_frame_ref: "unproved-frame"}
+    store = &InteractionLifecycle.call/2
+
+    assert {:ok, receipt} =
+             TurnInteractionService.receive_input(proposed, store, spec.interaction_input)
+
+    assert receipt.source_turn_ref == input.turn_id
+    assert receipt.duplicate? == false
+    assert {:ok, run} = TurnInteractionService.bind_received_origin(proposed, receipt)
+    assert run.origin_frame_ref == nil
+
+    assert {:ok, %{duplicate?: true, run_id: original_run}} =
+             TurnInteractionService.receive_input(
+               %{proposed | run_id: "retransmit-run"},
+               store,
+               spec.interaction_input
+             )
+
+    assert original_run == run.run_id
+
+    assert {:error, :origin_turn_mismatch} =
+             TurnInteractionService.receive_input(
+               %{proposed | origin_turn_ref: "another-turn"},
+               store,
+               spec.interaction_input
+             )
+
+    assert {:error, :origin_receipt_mismatch} =
+             TurnInteractionService.bind_received_origin(proposed, %{
+               receipt
+               | source_turn_ref: "another-turn"
+             })
+
+    assert {:error, :origin_receipt_mismatch} =
+             TurnInteractionService.bind_received_origin(proposed, %{
+               receipt
+               | run_id: "another-run"
+             })
+
+    assert {:ok, %{origin_turn_ref: nil, origin_frame_ref: nil}} =
+             TurnInteractionService.bind_received_origin(
+               proposed,
+               Map.delete(receipt, :source_turn_ref)
+             )
+
+    assert {:ok, %{origin_turn_ref: nil, origin_frame_ref: nil}} =
+             TurnInteractionService.bind_received_origin(%{proposed | trigger: nil}, receipt)
+
+    state = %{events: [], event_sequence: 0, stage_state: %{}}
+    {:ok, snapshot} = AgentRunPersistence.snapshot(run, state, :status_snapshot)
+    assert {:ok, _} = AgentRunPersistence.commit(snapshot)
+
+    record = AgentRunLog.get_run(run.run_id)
+    assert record.origin_turn_ref == input.turn_id
+    assert record.origin_frame_ref == nil
+    assert {:ok, restored} = AgentRunPersistence.restore_run(record)
+    assert restored.origin_turn_ref == input.turn_id
+    assert restored.origin_frame_ref == nil
+
+    usage = %{consumed: 0, reserved: 0, available: 3}
+
+    for source <- [run, record, restored] do
+      assert %{
+               parent_turn_ref: "author-source-turn",
+               origin_turn_ref: "author-source-turn",
+               origin_frame_ref: nil
+             } =
+               AgentRunState.project(source, usage)
+    end
+
+    legacy = %{
+      run
+      | run_id: "old-origin-row",
+        origin_turn_ref: nil,
+        origin_frame_ref: "frame_legacy"
+    }
+
+    {:ok, snapshot} = AgentRunPersistence.snapshot(legacy, state, :status_snapshot)
+    assert {:ok, _} = AgentRunPersistence.commit(snapshot)
+    old = AgentRunLog.get_run(legacy.run_id)
+    assert {:ok, restored_old} = AgentRunPersistence.restore_run(old)
+    assert restored_old.origin_frame_ref == "frame_legacy"
+    assert restored_old.origin_turn_ref == nil
   end
 
   test "legacy 最多一步 text no longer caps budget without structured author_limits" do

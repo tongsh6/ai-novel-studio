@@ -43,6 +43,9 @@ defmodule NovelApplication.TurnInteractionService do
       not user_message?(run) ->
         {:ok, %{run_id: run.run_id, duplicate?: false}}
 
+      not is_nil(run.origin_turn_ref) and run.origin_turn_ref != run.parent_turn_ref ->
+        {:error, :origin_turn_mismatch}
+
       is_map(input) and is_binary(Map.get(input, :text)) and String.trim(input.text) != "" ->
         call(
           store,
@@ -58,6 +61,34 @@ defmodule NovelApplication.TurnInteractionService do
 
       true ->
         {:error, :author_input_unavailable}
+    end
+  end
+
+  @doc """
+  Bind a new run to the actual accepted author input, not to the caller's
+  proposed lineage. An independent operation has no author-message receipt.
+  No current entry producer owns a pre-existing DialogueFrame.
+  """
+  def bind_received_origin(run, receipt) do
+    accepted = value(receipt, :source_turn_ref)
+    receipt_run = value(receipt, :run_id)
+    claimed = run.origin_turn_ref
+
+    cond do
+      not user_message?(run) ->
+        {:ok, %{run | origin_turn_ref: nil, origin_frame_ref: nil}}
+
+      receipt_run != run.run_id ->
+        {:error, :origin_receipt_mismatch}
+
+      not is_nil(accepted) and accepted != run.parent_turn_ref ->
+        {:error, :origin_receipt_mismatch}
+
+      is_binary(claimed) and claimed == accepted ->
+        {:ok, %{run | origin_turn_ref: accepted, origin_frame_ref: nil}}
+
+      true ->
+        {:ok, %{run | origin_turn_ref: nil, origin_frame_ref: nil}}
     end
   end
 
@@ -353,7 +384,9 @@ defmodule NovelApplication.TurnInteractionService do
     }
   end
 
-  defp call(nil, :receive, attrs), do: {:ok, %{run_id: attrs.run_id, duplicate?: false}}
+  defp call(nil, :receive, attrs),
+    do: {:ok, %{run_id: attrs.run_id, source_turn_ref: attrs.turn_id, duplicate?: false}}
+
   defp call(nil, _operation, _attrs), do: {:ok, :not_configured}
 
   defp call(store, operation, attrs) when is_function(store, 2) do

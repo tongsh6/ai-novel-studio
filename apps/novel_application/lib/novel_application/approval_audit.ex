@@ -19,7 +19,7 @@ defmodule NovelApplication.ApprovalAudit do
 
   @spec enrich(AuthorActionInput.t(), map()) :: map()
   def enrich(%AuthorActionInput{} = input, result) when is_map(result) do
-    case policy_for(input.action_type) do
+    case policy_for(input.action_type, result) do
       nil ->
         result
 
@@ -73,13 +73,18 @@ defmodule NovelApplication.ApprovalAudit do
 
   defp reject_nil_values(map), do: Map.reject(map, fn {_key, value} -> is_nil(value) end)
 
-  defp policy_for(action_type) when action_type in @canon_actions,
+  defp policy_for(action_type, _result) when action_type in @canon_actions,
     do: %{ref: @canon_policy, risk_class: "HIGH"}
 
-  defp policy_for(action_type) when action_type in @confirmation_actions,
-    do: %{ref: @confirmation_policy, risk_class: "HIGH"}
+  defp policy_for(action_type, result) when action_type in @confirmation_actions do
+    if is_binary(map_value(result, :artifact_id)) do
+      %{ref: @canon_policy, risk_class: "HIGH"}
+    else
+      %{ref: @confirmation_policy, risk_class: "HIGH"}
+    end
+  end
 
-  defp policy_for(_), do: nil
+  defp policy_for(_, _result), do: nil
 
   defp put_target_type(acc, result) do
     case map_value(result, :artifact_type) || map_value(result, :target_type) do

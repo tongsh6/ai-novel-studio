@@ -22,11 +22,8 @@ defmodule NovelApplication.AgentRunCharacterDesignFlowTest do
       work_id: "work-agent-flow",
       session_id: "11111111-1111-4111-8111-111111111118",
       turn_id: "turn-agent-flow",
-      # B59 CP1：注入同形 trace persister，证明 AgentRun 内部步 trace 走既有持久化通道。
-      trace_persister: fn work, attrs ->
-        send(parent, {:step_trace, work, attrs})
-        :ok
-      end
+      # RP10: observe trace in the same result registration, not an early write.
+      interaction_store: TestAgenticLoopFixtures.observe_result_trace(parent)
     }
 
     planned =
@@ -51,6 +48,7 @@ defmodule NovelApplication.AgentRunCharacterDesignFlowTest do
                  send(parent, {:agent_event, event.event_type, event})
                end),
                interaction_input: planned.interaction_input,
+               interaction_store: planned.interaction_store,
                next_step_planner: next_step_planner
              )
 
@@ -302,10 +300,13 @@ defmodule NovelApplication.AgentRunCharacterDesignFlowTest do
 
     refute scope["operation"]["creative_brief"] =~ "R05ROSTERFACT91"
     refute Jason.encode!(scope) =~ author_nonce
-    material_ref = "character_roster:work:" <> work_id
 
-    assert [%{"ref" => ^material_ref}] =
+    assert [%{"ref" => material_ref, "version" => version}] =
              Enum.filter(task["materials"], &(&1["kind"] == "character_roster"))
+
+    assert material_ref == "character_roster:work:#{work_id}:sha256:#{version}"
+    assert byte_size(version) == 64
+    assert %{ref: material_ref, version: version} in RequestIR.usable_base_refs(request)
 
     assert Enum.any?(request.refs.base_refs, &(&1.ref == material_ref))
     refute Enum.any?(request.refs.observation_refs, &(&1.ref == material_ref))

@@ -14,6 +14,7 @@ defmodule NovelApplication.AgentRunFlows.LedgerReconciliation do
   alias NovelApplication.AgentRunFlows.TurnBinding
   alias NovelApplication.AuxTaskBuilder
   alias NovelApplication.LedgerReconciliationService
+  alias NovelApplication.TraceWriter
   alias NovelApplication.TurnInteractionService
   alias NovelCommon.Contracts.AuthoringTask
   alias NovelDomain.{AgentNextStepDecision, AgentObservation, AgentStep}
@@ -169,9 +170,9 @@ defmodule NovelApplication.AgentRunFlows.LedgerReconciliation do
     {:execute,
      fn run, sequence, snapshot ->
        if reconciled?(snapshot) do
-         finalize_step().(run, sequence, snapshot)
+         finalize_step(decision).(run, sequence, snapshot)
        else
-         reconcile_step(spec).(run, sequence, snapshot)
+         reconcile_step(spec, decision).(run, sequence, snapshot)
        end
      end, decision}
   end
@@ -226,7 +227,7 @@ defmodule NovelApplication.AgentRunFlows.LedgerReconciliation do
   defp maybe_put_plan_run_patch(result, _meta), do: result
 
   # 机械审读步：扫描全账面 vs 设计并物化报告（CP2b materialize；空偏离不落盘）。
-  defp reconcile_step(spec) do
+  defp reconcile_step(spec, decision) do
     fn run, sequence, snapshot ->
       with :ok <-
              NovelApplication.AgentRunBudget.admit_tool(
@@ -234,12 +235,12 @@ defmodule NovelApplication.AgentRunFlows.LedgerReconciliation do
                "ledger_reconcile_request_#{run.run_id}_#{sequence}",
                "ledger_reconcile"
              ) do
-        execute_reconciliation(run, sequence, spec)
+        execute_reconciliation(run, sequence, spec, decision)
       end
     end
   end
 
-  defp execute_reconciliation(run, sequence, spec) do
+  defp execute_reconciliation(run, sequence, spec, decision) do
     outcome = reconcile_fn(spec).(run.work_id)
     summary_map = reconcile_summary(outcome)
 
@@ -252,11 +253,34 @@ defmodule NovelApplication.AgentRunFlows.LedgerReconciliation do
       {:ok, task} ->
         summary_map = Map.put(summary_map, :authoring_task, AuthoringTask.to_map(task))
 
+        step = step(run, sequence, "ledger_reconcile", decision)
+        observation = observation(run, sequence, outcome, step)
+        status = if summary_map.status == :error, do: :failed, else: :succeeded
+
+        execution =
+          TraceWriter.profile_execution_ref(
+            run,
+            step,
+            observation,
+            @reconcile_step_target,
+            status,
+            summary_map
+            |> Map.take([
+              :status,
+              :finding_count,
+              :report_id,
+              :rules_evaluated,
+              :rules_skipped,
+              :scope
+            ])
+            |> Map.put(:provider_call_count, 0)
+          )
+
         {:ok,
          %{
-           step: step(run, sequence, "ledger_reconcile"),
-           observations: [observation(run, sequence, outcome)],
-           stage_state: %{ledger_reconcile: summary_map},
+           step: step,
+           observations: [observation],
+           stage_state: %{ledger_reconcile: summary_map, ledger_reconcile_execution: execution},
            tool_call_count: 1,
            progress_signature: "#{run.run_id}:ledger_reconciled"
          }}
@@ -300,7 +324,7 @@ defmodule NovelApplication.AgentRunFlows.LedgerReconciliation do
 
   defp reconcile_summary({:error, reason}), do: %{status: :error, reason: inspect(reason)}
 
-  defp observation(run, sequence, outcome) do
+  defp observation(run, sequence, outcome, step) do
     summary_map = reconcile_summary(outcome)
 
     skipped_note = coverage_skipped_note(summary_map)
@@ -323,36 +347,43 @@ defmodule NovelApplication.AgentRunFlows.LedgerReconciliation do
         run_ref: run.run_id,
         step_ref: current_step_ref(run, sequence),
         observation_type: :tool_fact,
-        source_ref: "ledger_reconcile:#{run.work_id}",
+        source_ref: step.tool_result_ref,
         summary: text,
         structured_payload: summary_map,
-        evidence_refs: ["agent_event:ledger_reconcile", "ledger_report:#{run.work_id}"]
+        evidence_refs:
+          [step.tool_result_ref] ++
+            if(summary_map[:report_id], do: ["ledger_report:#{summary_map.report_id}"], else: [])
       })
 
     observation
   end
 
-  defp finalize_step do
+  defp finalize_step(decision) do
     fn run, sequence, snapshot ->
-      summary_map =
-        snapshot
-        |> Map.get(:stage_state, %{})
-        |> Map.get(:ledger_reconcile, %{status: :no_findings, finding_count: 0})
+      stage = Map.get(snapshot, :stage_state, %{})
 
-      turn_result =
-        run
-        |> turn_result(summary_map)
-        |> AgentFinalizer.attach_run_summary(run)
+      with %{status: _} = summary_map <- Map.get(stage, :ledger_reconcile),
+           %{step_ref: _} = execution <- Map.get(stage, :ledger_reconcile_execution) do
+        turn_result =
+          run
+          |> turn_result(summary_map)
+          |> AgentFinalizer.attach_run_summary(run)
 
-      {:ok,
-       %{
-         step: step(run, sequence, "ledger_reconcile_finalize"),
-         observations: [],
-         turn_result: turn_result,
-         loop_status: :completed,
-         loop_decision: final_decision(run, sequence, summary_map, observation_refs(snapshot)),
-         progress_signature: "#{run.run_id}:ledger_reconcile_finalized"
-       }}
+        {turn_result, trace} = TraceWriter.record_profile_result(run, turn_result, execution)
+
+        {:ok,
+         %{
+           step: step(run, sequence, "ledger_reconcile_finalize", decision),
+           observations: [],
+           turn_result: turn_result,
+           decision_trace: trace,
+           loop_status: :completed,
+           loop_decision: final_decision(run, sequence, summary_map, observation_refs(snapshot)),
+           progress_signature: "#{run.run_id}:ledger_reconcile_finalized"
+         }}
+      else
+        _ -> {:error, :ledger_reconcile_execution_missing}
+      end
     end
   end
 
@@ -415,7 +446,9 @@ defmodule NovelApplication.AgentRunFlows.LedgerReconciliation do
     |> Enum.map(& &1.observation_id)
   end
 
-  defp step(run, sequence, suffix) do
+  defp step(run, sequence, suffix, decision) do
+    reconcile? = suffix == "ledger_reconcile"
+
     {:ok, step} =
       AgentStep.new(%{
         step_id: current_step_ref(run, sequence),
@@ -423,11 +456,12 @@ defmodule NovelApplication.AgentRunFlows.LedgerReconciliation do
         sequence: sequence,
         status: :completed,
         goal: step_goal(suffix),
-        micro_plan_ref: "mp_#{run.run_id}_#{suffix}_#{sequence}",
-        decision_ref: "decision_#{run.run_id}_ledger_reconcile_#{sequence}",
-        tool_request_ref: "ledger_reconcile_request_#{run.run_id}_#{sequence}",
-        tool_result_ref: "ledger_reconcile_result_#{run.run_id}_#{sequence}",
-        observation_refs: [],
+        decision_ref: decision.decision_id,
+        tool_request_ref:
+          if(reconcile?, do: "ledger_reconcile_request_#{run.run_id}_#{sequence}"),
+        tool_result_ref: if(reconcile?, do: "ledger_reconcile_result_#{run.run_id}_#{sequence}"),
+        observation_refs:
+          if(reconcile?, do: ["obs_#{run.run_id}_#{sequence}_ledger_reconcile"], else: []),
         state_snapshot_ref: "agent_snapshot:#{run.work_id}:#{run.run_id}:#{suffix}",
         idempotency_key: "#{run.run_id}:#{sequence}:#{suffix}:goal_v#{run.goal.version}"
       })

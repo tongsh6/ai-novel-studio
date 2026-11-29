@@ -10,7 +10,6 @@ defmodule NovelApplication.WorkSkeletonInjectionTest do
   alias NovelDomain.DialogueContext
   alias NovelDomain.DialogueFrame
   alias NovelDomain.MicroPlan
-  alias NovelDomain.OrchestratorDecision
 
   @work "work-skeleton"
 
@@ -55,17 +54,6 @@ defmodule NovelApplication.WorkSkeletonInjectionTest do
     }
   end
 
-  defp allow_decision do
-    %OrchestratorDecision{
-      decision_id: "d-allow",
-      turn_id: "turn-skeleton",
-      frame_ref: "frame-skeleton",
-      decision_type: :allow_tool,
-      decision_status: :decided,
-      reason_codes: ["gates_passed"]
-    }
-  end
-
   defp run(target_ref, snapshot, chapters) do
     structured = Enum.map(chapters, &%{title: &1, has_prose: true})
     run(target_ref, snapshot, chapters, structured)
@@ -100,7 +88,6 @@ defmodule NovelApplication.WorkSkeletonInjectionTest do
     input = %{
       frame: frame(),
       plan: plan(target_ref),
-      decision: allow_decision(),
       context: context,
       author_input: %{text: "继续规划后续章节"},
       provider_execution: %Execution{result_fn: complete}

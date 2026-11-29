@@ -3,10 +3,11 @@ defmodule NovelApplication.AgentObservationAssembler do
   Builds compact sourced AgentObservation values from step TurnResult data.
   """
 
+  alias NovelCommon.Contracts.ToolOutputContract
   alias NovelDomain.AgentObservation
 
   @spec from_turn_result(map(), map()) :: [AgentObservation.t()]
-  def from_turn_result(turn_result, %{run_id: run_id, step_id: step_id})
+  def from_turn_result(turn_result, %{run_id: run_id, step_id: step_id} = binding)
       when is_map(turn_result) do
     case tool_name(turn_result) do
       "character_roster" ->
@@ -31,7 +32,121 @@ defmodule NovelApplication.AgentObservationAssembler do
         []
     end
     |> Enum.reject(&is_nil/1)
+    |> Enum.map(&attach_plan_delivery(&1, turn_result, binding))
   end
+
+  # 只在真实交付事务接受同一结果时保留本次计划产出的证据。
+  # 原观察仍供其它消费者使用；不将未提交或复用的不同结果归给本步。
+  def confirm_plan_delivery(observations, turn_result) do
+    Enum.map(observations, fn
+      %AgentObservation{structured_payload: %{plan_delivery: delivery} = payload} = observation ->
+        if plan_delivery(turn_result, delivery) == delivery do
+          observation
+        else
+          %{observation | structured_payload: Map.delete(payload, :plan_delivery)}
+        end
+
+      observation ->
+        observation
+    end)
+  end
+
+  defp attach_plan_delivery(
+         %AgentObservation{observation_type: :artifact_created} = observation,
+         result,
+         binding
+       ) do
+    case plan_delivery(result, binding) do
+      nil ->
+        observation
+
+      delivery ->
+        %{
+          observation
+          | structured_payload: Map.put(observation.structured_payload, :plan_delivery, delivery)
+        }
+    end
+  end
+
+  defp attach_plan_delivery(observation, _result, _binding), do: observation
+
+  defp plan_delivery(result, %{
+         plan_ref: plan_ref,
+         plan_step_ref: plan_step_ref,
+         goal_version: goal_version
+       })
+       when is_map(result) and is_binary(plan_ref) and is_binary(plan_step_ref) and
+              is_integer(goal_version) do
+    tool = field(result, :tool_result)
+    output = field(tool, :output)
+    result_ref = field(tool, :tool_result_id)
+
+    with status when status in [:succeeded, "succeeded"] <- field(tool, :status),
+         true <- present_ref?(result_ref),
+         {:ok, type} <- ToolOutputContract.normalize_artifact_type(field(output, :artifact_type)),
+         [_ | _] = item_refs <- item_refs(field(output, :items)),
+         artifacts <- primary_artifacts(result, result_ref, type),
+         true <- delivered_items?(item_refs, artifacts) do
+      %{
+        plan_ref: plan_ref,
+        plan_step_ref: plan_step_ref,
+        goal_version: goal_version,
+        tool_name: field(tool, :tool_name),
+        tool_result_ref: result_ref,
+        artifact_type: type,
+        artifacts: artifacts
+      }
+    else
+      _ -> nil
+    end
+  end
+
+  defp plan_delivery(_result, _binding), do: nil
+
+  defp primary_artifacts(result, result_ref, type) do
+    result
+    |> field(:adoption_state)
+    |> field(:pending)
+    |> List.wrap()
+    |> Enum.flat_map(&primary_artifact(&1, result_ref, type))
+  end
+
+  defp primary_artifact(entry, result_ref, type) do
+    ref = field(entry, :artifact_id)
+    items = item_refs(field(field(entry, :payload), :items))
+
+    with ^result_ref <- field(entry, :source_tool_result_ref),
+         {:ok, ^type} <- ToolOutputContract.normalize_artifact_type(field(entry, :artifact_type)),
+         true <- present_ref?(ref),
+         [_ | _] <- items do
+      [
+        %{
+          artifact_ref: ref,
+          item_refs: items,
+          target_chapter_ref: field(entry, :target_chapter_ref),
+          target_chapter: field(entry, :target_chapter),
+          authoring_intent: field(entry, :authoring_intent)
+        }
+      ]
+    else
+      _ -> []
+    end
+  end
+
+  defp delivered_items?(expected, artifacts) do
+    actual = Enum.flat_map(artifacts, & &1.item_refs)
+    Enum.sort(expected) == Enum.sort(actual)
+  end
+
+  defp item_refs(items) when is_list(items) do
+    refs = Enum.map(items, &field(&1, :item_id))
+    if Enum.all?(refs, &present_ref?/1), do: refs, else: []
+  end
+
+  defp item_refs(_), do: []
+  defp present_ref?(ref), do: is_binary(ref) and byte_size(ref) > 0
+  defp field(map, key) when is_map(map), do: Map.get(map, key, Map.get(map, Atom.to_string(key)))
+  defp field(_, _), do: nil
 
   defp character_roster_observation(turn_result, run_id, step_id) do
     output = tool_output(turn_result)

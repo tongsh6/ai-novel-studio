@@ -14,6 +14,14 @@ defmodule NovelAgent.Test.Provider.SliceVerifyPendingRevision do
     task["kind"] == "revision" and task["operation_effect"] == "revise_candidate"
   end
 
+  def adopted_matches?(prompt) do
+    context =
+      get_in(TestProviderPrompt.scope_content(prompt) || %{}, ["operation", "context_text"])
+
+    matches?(prompt) and is_binary(context) and
+      String.starts_with?(context, "原已采纳内容（当前作品事实；新候选未采纳前仍以它为准）：\n")
+  end
+
   def items(materials, context) do
     original = context |> String.split("：\n", parts: 2) |> List.last()
     body = String.replace(original, "沈砚", "林渡")

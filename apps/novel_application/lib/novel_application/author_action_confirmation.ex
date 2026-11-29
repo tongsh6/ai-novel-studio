@@ -76,7 +76,6 @@ defmodule NovelApplication.AuthorActionConfirmation do
         work_id: work_id,
         session_id: session_id,
         turn_id: action_input.source_turn_ref,
-        origin_frame_ref: "frame_#{action_input.source_turn_ref}_author_action",
         source_turn_result: source_ctx.source,
         action_input: action_input,
         author_message: author,

@@ -197,6 +197,72 @@ defmodule NovelApplication.SessionAdoptionsReadTest do
              )
   end
 
+  test "候选资格按真实会话与状态核定，处置后旧目录和详情不再有效" do
+    {:ok, work} = WorkService.create(%{title: "候选资格"})
+    {:ok, session} = NovelPersistence.WorkSessionRepo.ensure_active_for_work(work.id)
+
+    pending = %{
+      artifact_id: "qualification-candidate",
+      artifact_type: "world_setting",
+      adoption_status: "TENTATIVE",
+      payload: %{content: "真实待采纳内容"}
+    }
+
+    record_candidate(work.id, session.id, "qualification-turn", pending, :pending)
+
+    read = fn query, id ->
+      assert {:ok, raw} = ExplorationService.run(work.id, "session_adoptions", query, session.id)
+
+      NovelCommon.RequestIR.observation_block(
+        "actual-read",
+        ExplorationService.request_observation(
+          Map.put(raw, :observation_ref, "observation:" <> id)
+        )
+      )
+    end
+
+    directory = read.("", "directory")
+    detail_query = ~s({"artifact_ref":"qualification-candidate","offset":0})
+    detail = read.(detail_query, "detail")
+
+    assert ExplorationService.observation_coverage(work.id, [directory, detail], session.id) == %{
+             "observation:directory" => %{"status" => "complete"},
+             "observation:detail" => %{"status" => "complete"}
+           }
+
+    assert ExplorationService.observation_coverage(
+             work.id,
+             [directory, detail],
+             Ecto.UUID.generate()
+           ) == %{
+             "observation:directory" => %{"status" => "stale"},
+             "observation:detail" => %{"status" => "stale"}
+           }
+
+    record_candidate(
+      work.id,
+      session.id,
+      "qualification-resolved",
+      %{pending | adoption_status: "ACCEPTED"},
+      :resolved
+    )
+
+    fresh = read.(detail_query, "detail-new")
+    assert fresh.content["facts"]["artifact"]["status"] == "ACCEPTED"
+
+    assert ExplorationService.observation_coverage(
+             work.id,
+             [directory, detail, fresh],
+             session.id
+           ) == %{
+             "observation:directory" => %{"status" => "stale"},
+             "observation:detail" => %{"status" => "stale"},
+             "observation:detail-new" => %{"status" => "complete"}
+           }
+
+    assert detail.content["facts"]["artifact"]["status"] == "TENTATIVE"
+  end
+
   @tag :r05_exploration
   test "候选已处置内容保持真实状态，陌生坐标和混合查询不能取得正文" do
     {:ok, work} = WorkService.create(%{title: "候选状态"})

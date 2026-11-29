@@ -119,6 +119,55 @@ defmodule NovelApplication.B28ScopeAuthorizationTest do
     end
   end
 
+  test "无过程说明的条件性整章执行仍产生真实单项待采纳候选，不改原章" do
+    ctx = seed_long_chapter(default_g2_prose())
+    words = "如果第02章有明显重复就整章改一遍，没有问题就告诉我。"
+
+    %{judgment: judgment, pages: [page1, page2]} =
+      run_revision_flow(ctx, words, :whole_without_narrative)
+
+    assert page1.prose_byte_range.start == 0
+    assert page2.next_offset == nil
+    assert judgment.narrative == nil
+    assert judgment.narrative_source == nil
+    assert judgment.dialogue_goal == "按作者要求修订整章正文"
+    assert judgment.provider_call_count == 1
+
+    body = "  灰烬里留下手印。\r\n\r\n他认出了指纹。\t "
+
+    assert {:ok, result} =
+             PendingArtifactWorkflow.run(
+               judgment,
+               %{text: words},
+               g2_run(ctx, words),
+               %DialogueContext{work_id: ctx.work.id, interaction_state: %{}},
+               chapter_writer(body, self())
+             )
+
+    assert_received {:chapter_writer_prompt, request}
+    assert TestProviderPrompt.author_text(request) == words
+    assert TestProviderPrompt.scope_content(request)["operation"]["context_text"] =~ ctx.base
+    turn = result.turn_result
+
+    assert turn.phase == "completed", inspect(turn.orchestrator_decision)
+
+    assert turn.assistant_message.text == ""
+    assert turn.trace_summary.reply_record.author_narrative_source == nil
+    assert turn.trace_summary.reply_record.raw_content == nil
+
+    assert turn.trace_summary.reply_record.provider_call_ref ==
+             judgment.reply_record.provider_call_ref
+
+    assert [pending] = turn.adoption_state.pending
+    assert [item] = pending.payload.items
+    assert item.body == body
+    assert item.rationale == "按作者要求处理。"
+    assert pending.payload.target_chapter_ref == ctx.chapter_ref
+    assert Enum.any?(turn.ui_cards, &(&1.card_type == "candidate_set"))
+    assert turn.truthfulness.production_write_performed == false
+    assert ReadingProjectionRepo.accepted_chapter_prose(ctx.work.id, ctx.chapter_ref) == ctx.base
+  end
+
   @tag :r05_style_author_scope
   test "G2 原话经真实两页读取后生成局部候选，目标由实际 RequestIR 观察提取" do
     ctx = seed_long_chapter(default_g2_prose())
@@ -625,11 +674,16 @@ defmodule NovelApplication.B28ScopeAuthorizationTest do
   defp g2_response(_mode, []),
     do: {"", [explore_call(Jason.encode!(%{"chapter_seq" => 2, "offset" => 0}))]}
 
-  defp g2_response(mode, [page1]) when mode in [:happy, :whole, :first],
+  defp g2_response(mode, [page1]) when mode in [:happy, :whole, :whole_without_narrative, :first],
     do: {"", [explore_call(continuation_query(page1))]}
 
   defp g2_response(:happy, pages) do
     {"按刚读到的重复写法修订。", [execute_call(page_chapter_ref(hd(pages)), cross_page_target(pages))]}
+  end
+
+  defp g2_response(:whole_without_narrative, pages) do
+    {_text, calls} = g2_response(:whole, pages)
+    {nil, calls}
   end
 
   defp g2_response(:whole, pages) do

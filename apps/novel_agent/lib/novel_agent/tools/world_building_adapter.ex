@@ -27,19 +27,19 @@ defmodule NovelAgent.Tools.WorldBuildingAdapter do
 
   # B27 CP3d：设定草稿类型是任务语义的一部分，由 application 组装进
   # AuthoringTask.output_contract.artifact_type；adapter 不再持有第二份关键词表。
-  # 缺失/非法时返回 :world_setting，CreativeToolAdapter 会因 task 缺失/非法返回 failed。
+  # 缺失/非法不选择产物类型；共享任务校验直接拒绝。
   defp artifact_type(%ToolRequest{input: input}) when is_map(input) do
     with %{} = map <- Map.get(input, "authoring_task") || Map.get(input, :authoring_task),
          %AuthoringTask{} = task <- AuthoringTask.from_map(map),
          type when not is_nil(type) <- artifact_type_from_task(task),
-         {:ok, artifact_type} <- ToolOutputContract.normalize_artifact_type(type) do
+         {:ok, artifact_type} <- ToolOutputContract.normalize_world_artifact_type(type) do
       artifact_type
     else
-      _ -> :world_setting
+      _ -> nil
     end
   end
 
-  defp artifact_type(_req), do: :world_setting
+  defp artifact_type(_req), do: nil
 
   # 只由 artifact_type/1 的 `%AuthoringTask{} = task` 匹配后调用；`_task -> nil`
   # 分支被 dialyzer 证明不可达（B60）。output_contract 恒为 map（AuthoringTask.t）。

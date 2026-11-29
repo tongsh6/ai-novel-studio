@@ -16,7 +16,6 @@ defmodule NovelApplication.AgentRunFlows.AuthoringSessionTest do
   alias NovelDomain.DialogueContext
   alias NovelDomain.DialogueFrame
   alias NovelDomain.MicroPlan
-  alias NovelDomain.OrchestratorDecision
 
   @run %{
     run_id: "run-session",
@@ -153,17 +152,6 @@ defmodule NovelApplication.AgentRunFlows.AuthoringSessionTest do
       plan_goal: %{summary: "正文"},
       risk_hint: :low,
       proposed_actions: [action]
-    }
-  end
-
-  defp execution_decision do
-    %OrchestratorDecision{
-      decision_id: "decision-session",
-      turn_id: "turn-session",
-      frame_ref: "frame-session",
-      decision_type: :allow_tool,
-      decision_status: :decided,
-      reason_codes: ["gates_passed", "tool:prose_writing"]
     }
   end
 
@@ -743,7 +731,6 @@ defmodule NovelApplication.AgentRunFlows.AuthoringSessionTest do
         TurnExecutionService.execute(%{
           frame: execution_frame(),
           plan: execution_plan(),
-          decision: execution_decision(),
           context: %DialogueContext{
             work_id: "workspace-session",
             current_chapters: ["第一章"]

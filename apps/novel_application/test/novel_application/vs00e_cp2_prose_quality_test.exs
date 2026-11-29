@@ -11,7 +11,6 @@ defmodule NovelApplication.VS00ECP2ProseQualityTest do
   alias NovelDomain.DialogueContext
   alias NovelDomain.DialogueFrame
   alias NovelDomain.MicroPlan
-  alias NovelDomain.OrchestratorDecision
 
   @work "work-vs00e-cp2"
   # 行结构过度均匀的坏正文（形式分析召回后，由独立 evaluator 确认为机械重复）
@@ -101,6 +100,61 @@ defmodule NovelApplication.VS00ECP2ProseQualityTest do
     assert review.status == "unavailable"
   end
 
+  @tag :s4_k09
+  test "required prose review with no evaluator preserves the original draft but is unavailable" do
+    {result, _} = run(:missing)
+    assert result.quality_review.review_status == "unavailable"
+    assert result.quality_review.status == "unavailable"
+    assert result.trace_summary.quality_review_status == "unavailable"
+    assert result.trace_summary.quality_review_failure_reason == "evaluator_dependency_missing"
+    refute Map.has_key?(result.trace_summary, :evaluator_provider_call_ref)
+    assert result.trace_summary.execution_counts.provider_calls == 1
+    assert [pending] = result.adoption_state.pending
+    assert [%{body: @bad_prose}] = pending.payload.items
+
+    assert Enum.any?(
+             result.available_actions,
+             &(&1.action_type == "accept" and &1.target_ref == pending.artifact_id)
+           )
+
+    refute result.truthfulness.production_write_performed
+  end
+
+  @tag :s4_k09
+  test "not admitted review does not invent provider consumption or a completed review" do
+    {result, _} = run(fn _ -> {:error, %{type: :provider_execution_not_admitted}} end)
+    assert result.quality_review.status == "unavailable"
+    assert result.trace_summary.quality_review_failure_reason == "evaluator_not_admitted"
+    assert result.trace_summary.execution_counts.provider_calls == 1
+    refute Map.has_key?(result.trace_summary, :evaluator_provider_call_ref)
+    assert [pending] = result.adoption_state.pending
+    assert result.trace_summary.quality_review_source.artifact_ref == pending.artifact_id
+
+    assert result.trace_summary.quality_review_source.prose_sha256 ==
+             :crypto.hash(:sha256, @bad_prose) |> Base.encode16(case: :lower)
+  end
+
+  @tag :s4_k09
+  test "writer identity cannot stand in for independent evaluator completion" do
+    {result, _} =
+      run(fn _ ->
+        {:ok,
+         %{
+           provider_call_ref: "pc-cp2-writer",
+           content: "",
+           tool_calls:
+             TestAgenticLoopFixtures.native_tool_calls("report_quality_findings", %{
+               "findings" => []
+             })
+         }}
+      end)
+
+    assert result.quality_review.status == "unavailable"
+    assert result.trace_summary.quality_review_failure_reason == "evaluator_evidence_mismatch"
+    assert result.trace_summary.execution_counts.provider_calls == 2
+    refute Map.has_key?(result.trace_summary, :evaluator_provider_call_ref)
+  end
+
   defp run(quality_result_fn \\ nil) do
     quality_result_fn = quality_result_fn || quality_complete()
 
@@ -126,11 +180,14 @@ defmodule NovelApplication.VS00ECP2ProseQualityTest do
       TurnExecutionService.execute(%{
         frame: frame(),
         plan: plan(),
-        decision: allow_decision(),
         context: context(),
         author_input: %{text: "写第一章正文首稿"},
         provider_execution: %Execution{result_fn: complete},
-        quality_provider_execution: %Execution{result_fn: quality_result_fn}
+        quality_provider_execution:
+          if(quality_result_fn == :missing,
+            do: nil,
+            else: %Execution{result_fn: quality_result_fn}
+          )
       })
 
     {turn_result, nil}
@@ -177,7 +234,15 @@ defmodule NovelApplication.VS00ECP2ProseQualityTest do
     %DialogueContext{
       work_id: @work,
       current_chapters: ["第01章：开端"],
-      structured_chapters: [%{title: "第01章：开端", seq: 1, summary: "主角登场。", has_prose: false}],
+      structured_chapters: [
+        %{
+          id: "11111111-1111-4111-8111-000000000001",
+          title: "第01章：开端",
+          seq: 1,
+          summary: "主角登场。",
+          has_prose: false
+        }
+      ],
       assembly_policy: AssemblyPolicy.for_tier(:floor)
     }
   end
@@ -220,17 +285,6 @@ defmodule NovelApplication.VS00ECP2ProseQualityTest do
           target_chapter: "第01章：开端"
         }
       ]
-    }
-  end
-
-  defp allow_decision do
-    %OrchestratorDecision{
-      decision_id: "decision-cp2",
-      turn_id: "turn-cp2",
-      frame_ref: "frame-cp2",
-      decision_type: :allow_tool,
-      decision_status: :decided,
-      reason_codes: ["gates_passed", "tool:prose_writing"]
     }
   end
 end

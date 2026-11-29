@@ -347,10 +347,7 @@ defmodule NovelPersistence.WorkspaceContext do
   defp summary_for_entry(_work_id, _entry), do: nil
 
   defp chapter_entries(workspace_id) when is_binary(workspace_id) do
-    workspace_id
-    |> ReadingProjectionRepo.toc()
-    |> Map.get(:volumes, [])
-    |> Enum.flat_map(&Map.get(&1, :chapters, []))
+    ReadingProjectionRepo.chapter_directory(workspace_id)
   end
 
   defp fetch_conversation_summary(workspace_id) do

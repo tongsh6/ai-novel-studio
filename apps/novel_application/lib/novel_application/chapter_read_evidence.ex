@@ -122,23 +122,11 @@ defmodule NovelApplication.ChapterReadEvidence do
     |> Enum.filter(&(&1.chapter_ref == chapter_ref))
   end
 
-  defp current_turn_chapter_pages(%RequestIR{messages: messages}) do
-    messages
-    |> Enum.reverse()
-    |> Enum.take_while(&(&1.role != "user"))
-    |> Enum.reverse()
-    |> Enum.flat_map(&observation_leaves/1)
+  defp current_turn_chapter_pages(%RequestIR{} = request) do
+    request
+    |> RequestIR.Observation.current_turn_observations()
     |> Enum.flat_map(&chapter_page/1)
   end
-
-  defp observation_leaves(%{blocks: blocks}) when is_list(blocks) do
-    Enum.flat_map(blocks, fn
-      %{type: "observation"} = block -> RequestIR.observation_payloads(block)
-      _block -> []
-    end)
-  end
-
-  defp observation_leaves(_message), do: []
 
   # canonical 观察：顶层原子键、content/coverage 为 JSON 字符串键；producer 已给真实段坐标。
   defp chapter_page(

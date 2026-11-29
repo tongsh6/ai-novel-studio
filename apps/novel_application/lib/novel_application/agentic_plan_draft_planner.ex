@@ -11,13 +11,21 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
   """
 
   alias NovelAgent.Provider.{Execution, NativeToolExchange}
-  alias NovelApplication.{AgentNarrativeSource, AuthoringOperation}
+
+  alias NovelApplication.{
+    AgentNarrativeSource,
+    AgentPlanToolContract,
+    AuthoringOperation,
+    AuthoringSessionHistory
+  }
+
+  alias NovelApplication.AgentRunFlows.AuthoringSession
   alias NovelApplication.ProviderActivityProjector
   alias NovelCommon.AuthoringSemantics
   alias NovelCommon.AuthorVisible.Text
-  alias NovelCommon.Contracts.ToolArgumentSchema
+  alias NovelCommon.Contracts.{ToolArgumentSchema, ToolOutputContract}
   alias NovelCommon.RequestIR
-  alias NovelDomain.{AgentPlan, AgentRun}
+  alias NovelDomain.{AgentNextStepDecision, AgentPlan, AgentRun}
 
   @draft_tool_name "agent_plan_draft"
   @revision_tool_name "agent_plan_revision"
@@ -101,9 +109,11 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
   defp normalize_chapter_entry(_entry), do: nil
 
   defp request_plan_with_meta(run, provider_execution, snapshot, spec, tool_name, meta_fun) do
-    case AuthoringOperation.prepare(run, snapshot, spec) do
+    binding = get_in(spec, [:scope, :operation, :direct_prose_binding])
+
+    case prepare_bound_plan(run, snapshot, spec, binding) do
       {:ok, ir} ->
-        execute_plan(ir, run, provider_execution, snapshot, tool_name, meta_fun)
+        execute_plan(ir, run, provider_execution, snapshot, tool_name, meta_fun, binding)
 
       {:error, reason} ->
         {:error, reason,
@@ -114,7 +124,18 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
     end
   end
 
-  defp execute_plan(ir, run, provider_execution, snapshot, tool_name, meta_fun) do
+  defp prepare_bound_plan(run, snapshot, spec, binding) do
+    # 已由判断进入专业正文 profile 的初始目标必须有同源通过回执；不能在恢复失败后重新猜意图。
+    required? =
+      run.profile_ref == "prose_drafting_with_quality_v1" and run.goal.version == 1 and
+        map_get(map_get(run.authority_scope, :profile_selection), :source) == "judgment_loop"
+
+    if required? and is_nil(binding),
+      do: {:error, :direct_prose_binding_required},
+      else: AuthoringOperation.prepare(run, snapshot, spec)
+  end
+
+  defp execute_plan(ir, run, provider_execution, snapshot, tool_name, meta_fun, binding) do
     case plan_execution(provider_execution, snapshot, :planner) do
       {:ok, execution} ->
         {parsed, session} =
@@ -123,7 +144,7 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
             execution,
             tool_name,
             fn result, _attempt, request ->
-              parse_plan_result(run, tool_name, result, request)
+              parse_plan_result(run, tool_name, result, request, binding)
             end,
             &exchange_error/2,
             tool_choice: "auto",
@@ -139,12 +160,18 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
     end
   end
 
-  @doc "消费判断响应中的单一模型计划调用，不发起第二次调用。"
-  def plan_from_result(run, result) do
+  @doc "消费单一模型计划调用；初始路由提议可校验目标 profile，绝不替换当前 run 授权。"
+  def plan_from_result(run, result, opts \\ []) do
+    {profile_ref, tools} =
+      Keyword.get(opts, :proposal) || {run.profile_ref, AgentRun.allowed_tools(run)}
+
+    targets = allowed_targets(profile_ref, tools)
+
     with {:ok, parsed} <- parse_tool_call_result(result, @draft_tool_name),
          {:ok, intent_default} <- validate_writing_intents(parsed, "safe_append_inline"),
          {:ok, plan} <- build_plan(run, parsed),
-         :ok <- validate_plan_targets(run, plan),
+         :ok <-
+           validate_plan_targets(run, plan, targets ++ inline_prepared_targets(plan, profile_ref)),
          {:ok, text} <- resolve_narrative(result, parsed),
          {:ok, binding} <- narrative_source(result, text, @draft_tool_name) do
       {:ok, plan,
@@ -176,13 +203,14 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
     end
   end
 
-  defp parse_plan_result(run, tool_name, result, request) do
+  defp parse_plan_result(run, tool_name, result, request, binding) do
     with {:ok, parsed} <- parse_tool_call_result_detailed(result, tool_name),
          {:ok, reasoning} <- resolve_narrative(result, parsed),
          {:ok, intent_default} <-
            validate_writing_intents(parsed, prior_intent_rejection(parsed, tool_name, request)),
          {:ok, plan} <- build_plan(run, parsed),
          :ok <- validate_plan_targets(run, plan),
+         :ok <- validate_direct_prose_plan(plan, binding),
          {:ok, binding} <- narrative_source(result, reasoning, tool_name) do
       %{
         status: :ok,
@@ -307,20 +335,41 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
   end
 
   defp build_plan(%AgentRun{} = run, parsed) when is_map(parsed) do
-    steps =
-      parsed
-      |> plan_steps()
-      |> Enum.with_index(1)
-      |> Enum.map(fn {step, index} -> normalize_plan_step(step, index) end)
-      |> Enum.map(&bind_author_draft_target(run, &1))
+    raw_steps = plan_steps(parsed)
 
-    AgentPlan.new(%{
-      plan_id: run.plan_ref || "ap_#{run.run_id}",
-      run_ref: run.run_id,
-      version: run.plan_version,
-      goal_version: run.goal.version,
-      steps: steps
-    })
+    with :ok <- validate_plan_fields(raw_steps) do
+      steps =
+        raw_steps
+        |> Enum.with_index(1)
+        |> Enum.map(fn {step, index} -> normalize_plan_step(step, index) end)
+        |> Enum.map(&bind_author_draft_target(run, &1))
+
+      AgentPlan.new(%{
+        plan_id: run.plan_ref || "ap_#{run.run_id}",
+        run_ref: run.run_id,
+        version: run.plan_version,
+        goal_version: run.goal.version,
+        steps: steps
+      })
+    end
+  end
+
+  defp validate_plan_fields(steps) do
+    Enum.reduce_while(steps, :ok, fn step, :ok ->
+      target = map_get(step, :target_tool_ref)
+
+      result =
+        with :ok <- ToolOutputContract.validate_world_artifact_field(target, step),
+             do:
+               AgentPlanToolContract.validate_prose_parameters(target, step,
+                 allow_missing_intent: true
+               )
+
+      case result do
+        :ok -> {:cont, :ok}
+        {:error, _} = error -> {:halt, error}
+      end
+    end)
   end
 
   # T3（UA01）T3′：修订计划的已完成前缀确定性校验（不合并、不恢复 revised_tail）。
@@ -372,8 +421,10 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
       Map.get(step, :step_id),
       Map.get(step, :kind),
       Map.get(step, :target_tool_ref),
-      Map.get(step, :target_chapter_ref),
-      Map.get(step, :target_word_count)
+      AgentNextStepDecision.execution_parameters(step),
+      Map.get(step, :write_intent),
+      Map.get(step, :risk_hint),
+      Map.get(step, :exploration_query)
     }
   end
 
@@ -403,16 +454,12 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
       success_criteria: string_list(map_get(step, :success_criteria)),
       depends_on: string_list(map_get(step, :depends_on)),
       target_tool_ref: nonblank(target),
+      artifact_type: map_get(step, :artifact_type),
       write_intent: write_intent(step, target),
       risk_hint: risk_hint(step),
-      authoring_intent: nonblank(map_get(step, :authoring_intent)),
-      target_chapter: nonblank(map_get(step, :target_chapter)),
-      # B25 CP2b：模型从「作品章节」索引逐字复制的 chapter_ref；同名章场景据此确定性归章。
-      target_chapter_ref: normalize_chapter_ref(map_get(step, :target_chapter_ref)),
-      requested_chapter_raw: nonblank(map_get(step, :requested_chapter_raw)),
-      target_word_count: normalize_target_word_count(map_get(step, :target_word_count)),
       exploration_query: nonblank(map_get(step, :exploration_query))
     }
+    |> Map.merge(AgentPlanToolContract.prose_parameters(step))
   end
 
   defp normalize_plan_step(_step, index) do
@@ -424,6 +471,7 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
       success_criteria: [],
       depends_on: [],
       target_tool_ref: nil,
+      artifact_type: nil,
       write_intent: :none,
       risk_hint: :low,
       authoring_intent: nil,
@@ -434,20 +482,6 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
       exploration_query: nil
     }
   end
-
-  # 作者篇幅诉求（CP0 写作坐标族；帧纪元 form_micro_plan 同语义迁入）：
-  # 正整数上界 20_000，字符串容错解析，其余归 nil（无诉求不硬编）。
-  defp normalize_target_word_count(value) when is_integer(value) and value > 0,
-    do: min(value, 20_000)
-
-  defp normalize_target_word_count(value) when is_binary(value) do
-    case Integer.parse(String.trim(value)) do
-      {n, _} when n > 0 -> min(n, 20_000)
-      _ -> nil
-    end
-  end
-
-  defp normalize_target_word_count(_), do: nil
 
   defp kind_for_target("prose_writing"), do: :act
   defp kind_for_target(_target), do: :explore
@@ -557,8 +591,22 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
 
   defp bind_author_draft_target(_run, step), do: step
 
-  defp validate_plan_targets(%AgentRun{} = run, %AgentPlan{steps: steps}) do
-    allowed = MapSet.new(allowed_targets(run))
+  # Only the existing inline-read branch can omit already prepared steps.
+  # A mixed plan, or a plan without any actual reads, executes via the profile.
+  defp inline_prepared_targets(plan, profile_ref) do
+    case NovelApplication.ExplorationPolicy.inline_plan_steps(plan) do
+      [_ | _] = reads ->
+        (plan.steps -- reads)
+        |> Enum.map(& &1.target_tool_ref)
+        |> Enum.filter(&(&1 in (plan_step_targets(profile_ref) || [])))
+
+      _ ->
+        []
+    end
+  end
+
+  defp validate_plan_targets(%AgentRun{} = run, %AgentPlan{steps: steps}, targets \\ nil) do
+    allowed = MapSet.new(targets || allowed_targets(run))
 
     invalid =
       steps
@@ -583,23 +631,21 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
     end
   end
 
-  # 起草校验的合法目标集必须与各 flow 机械执行器实际接受的 PlanStep 目标一致
-  # （见各 flow 的 mechanical_execute_decision），而不是 authority_scope.allowed_tools：
-  # 对话等 profile 的创作工具由 strategy_gate 裁决后在回应管线内调用，不是独立计划步。
-  # 二者不一致会让模型起草出「校验合法、执行被拒」的计划（stage 实锤：
-  # conversation 计划带独立 world_building 步 → {:invalid_plan_step_target, ...} 硬失败）。
-  defp allowed_targets(%AgentRun{} = run) do
-    case plan_step_targets(run.profile_ref) do
+  # Profile 的机械执行目标与当前 run 的业务权限相互独立。
+  # 内部准备及只读探索由各自边界授权，不因此获得业务工具的执行资格。
+  defp allowed_targets(%AgentRun{} = run),
+    do: allowed_targets(run.profile_ref, AgentRun.allowed_tools(run))
+
+  defp allowed_targets(profile_ref, tools) do
+    internal = internal_observation_steps(profile_ref)
+
+    case plan_step_targets(profile_ref) do
       targets when is_list(targets) ->
-        targets
+        exploration = NovelApplication.ExplorationService.tool_names()
+        Enum.filter(targets, &(&1 in tools or &1 in internal or &1 in exploration))
 
       nil ->
-        tools =
-          run.authority_scope
-          |> map_get(:allowed_tools)
-          |> string_list()
-
-        Enum.uniq(tools ++ internal_observation_steps(run.profile_ref))
+        Enum.uniq(tools ++ internal)
     end
   end
 
@@ -653,21 +699,109 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
 
   defp plan_step_targets(_profile_ref), do: nil
 
+  # 原生调用参数是语义真源；只接受本 run、本输入、本目标版本的真实 passed 回执。
+  # 不把外 run 历史、失败反馈或旧作者目标的决定变成当前约束。
+  def direct_prose_binding(run, snapshot) do
+    run_id = run.run_id
+    work_id = run.work_id
+    session_id = run.session_id
+
+    case AuthoringSession.transcript(snapshot) do
+      %{run: %{run_id: ^run_id, work_id: ^work_id, session_id: ^session_id}, messages: messages} ->
+        blocks =
+          messages
+          |> Enum.reject(&AuthoringSessionHistory.session_history_run_id/1)
+          |> Enum.flat_map(& &1.blocks)
+
+        input_ref = run.parent_turn_ref
+        version = run.goal.version
+
+        ids =
+          for %{
+                type: "validation_result",
+                call_id: id,
+                status: "passed",
+                reason_code: "judgment_validated",
+                detail: %{
+                  "direct_prose_source_input_ref" => ^input_ref,
+                  "direct_prose_goal_version" => ^version
+                }
+              } <- blocks,
+              into: MapSet.new(),
+              do: id
+
+        blocks
+        |> Enum.reverse()
+        |> Enum.find_value(fn
+          %{
+            type: "tool_call",
+            call_id: id,
+            name: "judgment_decision",
+            arguments: %{"action" => "execute", "capability" => "prose_writing"} = args
+          } ->
+            if MapSet.member?(ids, id),
+              do: %{call_ref: id, parameters: AgentPlanToolContract.prose_parameters(args)}
+
+          _ ->
+            nil
+        end)
+
+      _ ->
+        nil
+    end
+  end
+
+  defp validate_direct_prose_plan(_plan, nil), do: :ok
+
+  defp validate_direct_prose_plan(%AgentPlan{steps: steps}, %{parameters: selected}) do
+    prose = Enum.filter(steps, &(&1.target_tool_ref == "prose_writing"))
+
+    matches? =
+      prose != [] and
+        Enum.all?(prose, fn step ->
+          planned = AgentPlanToolContract.prose_parameters(step)
+
+          Enum.all?(selected, fn
+            {:authoring_intent, intent} ->
+              normalize_empty_intent(intent) == normalize_empty_intent(planned.authoring_intent)
+
+            {:target_word_count, count} ->
+              planned.target_word_count == count
+
+            {_key, nil} ->
+              true
+
+            {key, value} ->
+              Map.get(planned, key) == value
+          end)
+        end)
+
+    if matches?, do: :ok, else: {:error, :direct_prose_parameters_changed}
+  end
+
+  defp normalize_empty_intent(value) when value in [nil, "none", :none], do: nil
+  defp normalize_empty_intent(value), do: value
+
   defp planner_scope(run, snapshot, chapters) do
     {facts, coverage, omissions} = chapter_scope(chapters, run)
+    binding = direct_prose_binding(run, snapshot)
 
     %{
       goal: run.goal,
       facts: facts,
-      operation: %{
-        profile_ref: run.profile_ref,
-        plan_step_targets: allowed_targets(run),
-        draft_chapter_ref: AgentRun.author_draft_chapter_ref(run),
-        internal_observation_steps: internal_observation_steps(run.profile_ref),
-        current_plan_version: run.plan_version,
-        next_plan_version: next_plan_version(run),
-        stage_state_keys: stage_state_keys(snapshot)
-      },
+      operation:
+        %{
+          profile_ref: run.profile_ref,
+          plan_step_targets: allowed_targets(run),
+          draft_chapter_ref: AgentRun.author_draft_chapter_ref(run),
+          internal_observation_steps: internal_observation_steps(run.profile_ref),
+          current_plan_version: run.plan_version,
+          next_plan_version: next_plan_version(run),
+          stage_state_keys: stage_state_keys(snapshot)
+        }
+        |> then(fn operation ->
+          if binding, do: Map.put(operation, :direct_prose_binding, binding), else: operation
+        end),
       coverage: coverage,
       omissions: omissions
     }
@@ -770,6 +904,7 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
     - operation.draft_chapter_ref 非空时，该章由作者选定，prose_writing 不得改选；target_chapter_ref 可留空由应用绑定或复制同一 ref。
     - authoring_intent 只能取 continuation / rewrite / null（枚举，非描述文字）；作者要求接着写、继续写、往下写时必须填 continuation。
     - 作者明确篇幅诉求时 prose_writing 步携带 target_word_count 整数估计；没有诉求填 null。
+    - operation.direct_prose_binding 存在时，其 intent、字数及已确定的目标参数来自当前真实判断；计划仅安排必要探索、使命及执行步骤，不能改选这些参数。非 prose_writing 步不提供正文参数字段（包括 null）。
     - 不执行步骤，不声称产物已经生成或采纳，不输出工具结果。
 
     ## 输出契约
@@ -876,7 +1011,7 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
     do: ["context_assemble", "chapter_mission"]
 
   defp internal_observation_steps("judgment_plan_v1"),
-    do: ["context_assemble", "character_roster"]
+    do: ["context_assemble"]
 
   defp internal_observation_steps("prose_revision_from_findings_v1"),
     do: ["revision_prepare", "revision_plan", "revision_finalize"]
@@ -903,6 +1038,7 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
     必须返回一个 JSON object，顶层同时包含 plan / author_reasoning / reason_codes / confidence：
     - plan 必须是 arguments 的一个顶层字段；只返回 {"plan":{...}} 会因缺少 author_reasoning / reason_codes / confidence 被校验拒绝。
     - plan.steps 每步必须含 step_id / kind / description / success_criteria / target_tool_ref；kind 只能是 explore 或 act。
+    - artifact_type：#{ToolOutputContract.world_artifact_field_schema().description}
     - prose_writing 步必须在 step 对象里显式写 "authoring_intent" 键：continuation / rewrite / null（写新章也要有该键，不能省略）；同时带 target_chapter / requested_chapter_raw / target_chapter_ref，无值填 null。
     - author_reasoning 是作者可见计划说明原文；reason_codes 是字符串数组；confidence 是 0..1 数字。
     - 不要加额外顶层字段，不要服务端补字段（系统不会替你补）。
@@ -933,6 +1069,7 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
       - arguments 是 JSON object，顶层只能是四个字段：plan / author_reasoning / reason_codes / confidence。
       - plan 只是其中一个顶层字段，不能只返回 {"plan":{...}}；四个顶层字段缺一不可，不要添加 status、title、body 等额外字段。
       - plan 只能是 {"steps": [PlanStep, ...]}；plan.steps 每步必须有 step_id / kind / description / success_criteria / target_tool_ref；kind 只能取 "explore" 或 "act"。
+      - artifact_type：#{ToolOutputContract.world_artifact_field_schema().description}
       - prose_writing 步必须显式携带 authoring_intent（continuation / rewrite / null）；target_chapter / requested_chapter_raw / target_chapter_ref 无值填 null。
       - 检索步（prose_search/chapter_read/archive_read/memory_recall）可带 exploration_query 字符串；非检索步填 null 或省略。
       - 合法最小骨架（按当前任务填写，不照抄占位）：
@@ -1129,10 +1266,10 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
       target_tool_ref: map_get(step, :target_tool_ref),
       write_intent: step |> map_get(:write_intent) |> atom_string(),
       risk_hint: step |> map_get(:risk_hint) |> atom_string(),
-      authoring_intent: step |> map_get(:authoring_intent) |> atom_string(),
-      target_chapter: map_get(step, :target_chapter),
-      requested_chapter_raw: map_get(step, :requested_chapter_raw)
+      exploration_query: map_get(step, :exploration_query)
     }
+    |> Map.merge(AgentNextStepDecision.execution_parameters(step))
+    |> Map.update(:authoring_intent, nil, &atom_string/1)
     |> Enum.reject(fn {_key, value} -> is_nil(value) end)
     |> Map.new()
   end
@@ -1243,21 +1380,6 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
   defp string_list(_values), do: []
 
   # B25 CP2b：只接受 `chapter:<uuid>`；模型复制错/留空 → nil（回退 title 唯一语义）。
-  defp normalize_chapter_ref(value) when is_binary(value) do
-    case String.trim(value) do
-      "chapter:" <> uuid = ref ->
-        case Ecto.UUID.cast(uuid) do
-          {:ok, _} -> ref
-          :error -> nil
-        end
-
-      _ ->
-        nil
-    end
-  end
-
-  defp normalize_chapter_ref(_value), do: nil
-
   defp nonblank(nil), do: nil
 
   defp nonblank(value) do

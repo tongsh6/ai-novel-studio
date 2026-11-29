@@ -13,7 +13,6 @@ defmodule NovelApplication.CP1AssemblyPolicyTest do
   alias NovelDomain.DialogueContext
   alias NovelDomain.DialogueFrame
   alias NovelDomain.MicroPlan
-  alias NovelDomain.OrchestratorDecision
 
   defp frame do
     %DialogueFrame{
@@ -57,28 +56,20 @@ defmodule NovelApplication.CP1AssemblyPolicyTest do
     }
   end
 
-  defp allow_decision do
-    %OrchestratorDecision{
-      decision_id: "d-allow",
-      turn_id: "turn-cp1",
-      frame_ref: "frame-cp1",
-      decision_type: :allow_tool,
-      decision_status: :decided,
-      reason_codes: ["gates_passed", "tool:prose_writing"]
-    }
-  end
-
   defp context(policy) do
     %DialogueContext{
       work_id: "work-cp1",
       current_chapters: ["第一章"],
+      structured_chapters: [
+        %{id: "11111111-1111-4111-8111-000000000001", title: "第一章", seq: 1, has_prose: true}
+      ],
       assembly_policy: policy
     }
   end
 
   defp run(policy, prose) do
     {:ok, agent} = Agent.start_link(fn -> [] end)
-    reader = fn _w, "第一章" -> prose end
+    reader = fn _w, "chapter:11111111-1111-4111-8111-000000000001" -> prose end
 
     complete = fn prompt ->
       call_index =
@@ -99,11 +90,10 @@ defmodule NovelApplication.CP1AssemblyPolicyTest do
       TurnExecutionService.execute(%{
         frame: frame(),
         plan: plan(),
-        decision: allow_decision(),
         context: context(policy),
         author_input: %{text: "接着第一章往下写正文"},
         provider_execution: %Execution{result_fn: complete},
-        chapter_prose_reader: reader
+        chapter_prose_reader: NovelApplication.TestAgenticLoopFixtures.prose_reader(reader)
       })
 
     prompt =
@@ -158,11 +148,14 @@ defmodule NovelApplication.CP1AssemblyPolicyTest do
     ctx = %DialogueContext{
       work_id: "work-cp1",
       current_chapters: ["第一章"],
+      structured_chapters: [
+        %{id: "11111111-1111-4111-8111-000000000001", title: "第一章", seq: 1, has_prose: true}
+      ],
       assembly_policy: nil
     }
 
     {:ok, agent} = Agent.start_link(fn -> [] end)
-    reader = fn _w, "第一章" -> long end
+    reader = fn _w, "chapter:11111111-1111-4111-8111-000000000001" -> long end
 
     complete = fn prompt ->
       call_index =
@@ -182,11 +175,10 @@ defmodule NovelApplication.CP1AssemblyPolicyTest do
     TurnExecutionService.execute(%{
       frame: frame(),
       plan: plan(),
-      decision: allow_decision(),
       context: ctx,
       author_input: %{text: "接着第一章往下写正文"},
       provider_execution: %Execution{result_fn: complete},
-      chapter_prose_reader: reader
+      chapter_prose_reader: NovelApplication.TestAgenticLoopFixtures.prose_reader(reader)
     })
 
     prompt =

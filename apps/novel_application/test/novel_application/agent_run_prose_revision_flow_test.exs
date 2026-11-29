@@ -2,6 +2,7 @@ defmodule NovelApplication.AgentRunProseRevisionFlowTest do
   use NovelPersistence.DataCase, async: false
 
   import NovelApplication.TestProviderFactFixtures, only: [assert_step_execution_counts: 4]
+  import NovelApplication.TestProseRevisionEvidenceFixtures
 
   alias NovelAgent.Provider.Execution
   alias NovelAgent.Test.Provider.SliceVerify
@@ -20,7 +21,6 @@ defmodule NovelApplication.AgentRunProseRevisionFlowTest do
   alias NovelDomain.DialogueContext
   alias NovelDomain.DialogueFrame
   alias NovelDomain.MicroPlan
-  alias NovelDomain.OrchestratorDecision
 
   alias NovelPersistence.{
     AgentRunLog,
@@ -92,6 +92,7 @@ defmodule NovelApplication.AgentRunProseRevisionFlowTest do
       session_id: "session-agent-prose-revision-flow",
       turn_id: source.turn_id,
       source_turn_result: source,
+      quality_provider_execution: revision_evaluator_execution(),
       action_input: action_input,
       interaction_store: fn
         :result, attrs ->
@@ -201,8 +202,8 @@ defmodule NovelApplication.AgentRunProseRevisionFlowTest do
     assert length(state.run.completed_step_refs) == 4
     assert state.run.consumed_budget.steps == 4
     assert state.run.consumed_budget.tool_calls == 1
-    # CP3b 尾批：机械计划 0 调用，仅修订 writer 1 调用。
-    assert state.run.consumed_budget.provider_calls == 1
+    # Mechanical planning is free: one revision writer and one independent evaluator.
+    assert state.run.consumed_budget.provider_calls == 2
 
     # runtime 负责合并：delta 未携带的旧状态仍在，canonical/revision_result 也在。
     assert state.stage_state.unrelated_runtime_state == "preserved"
@@ -217,9 +218,9 @@ defmodule NovelApplication.AgentRunProseRevisionFlowTest do
     assert turn_result.trace_summary.revision_provider_call_ref == "pc-agent-revision"
     assert turn_result.trace_summary.provider_call_budget.revision_writer == 2
 
-    assert_step_execution_counts(turn_result, state, 1, nil)
-
-    refute Map.has_key?(turn_result, :quality_review)
+    assert_step_execution_counts(turn_result, state, 2, nil)
+    assert turn_result.quality_review.review_status == "completed"
+    assert turn_result.trace_summary.evaluator_provider_call_ref == "pc-agent-revision-evaluator"
     refute turn_result.truthfulness.artifact_adopted
     refute turn_result.truthfulness.production_write_performed
 
@@ -303,6 +304,7 @@ defmodule NovelApplication.AgentRunProseRevisionFlowTest do
       session_id: "session-agent-prose-revision-protocol-retry",
       turn_id: source.turn_id,
       source_turn_result: source,
+      quality_provider_execution: revision_evaluator_execution(),
       action_input: action_input,
       interaction_store: fn _operation, _attrs -> {:ok, :recorded} end
     }
@@ -352,13 +354,13 @@ defmodule NovelApplication.AgentRunProseRevisionFlowTest do
     assert state.run.status == :completed
     assert length(state.run.completed_step_refs) == 4
     assert state.run.consumed_budget.steps == 4
-    assert state.run.consumed_budget.provider_calls == 2
+    assert state.run.consumed_budget.provider_calls == 3
     assert state.run.consumed_budget.tool_calls == 1
 
     # 两次实际调用共享同一允许上限（2）；消耗来自 session，不能回填预算。
     assert turn_result.trace_summary.provider_call_budget.revision_writer == 2
 
-    assert_step_execution_counts(turn_result, state, 2, nil)
+    assert_step_execution_counts(turn_result, state, 3, nil)
 
     transcript = snapshot_transcript(%{stage_state: state.stage_state})
     assert is_map(transcript)
@@ -371,17 +373,26 @@ defmodule NovelApplication.AgentRunProseRevisionFlowTest do
     assert Enum.any?(transcript.messages, &(&1.role == "application_base"))
 
     calls = tool_call_blocks(transcript)
-    assert length(calls) == 2
-    assert Enum.all?(calls, &(&1.name == "submit_tentative_artifact"))
+
+    assert [
+             %{name: "submit_tentative_artifact"},
+             %{name: "submit_tentative_artifact"},
+             %{name: "report_quality_findings"}
+           ] = calls
+
     assert Enum.at(calls, 0).arguments == %{}
     assert is_list(Enum.at(calls, 1).arguments["items"])
 
-    assert [first_validation, second_validation] = validation_blocks(transcript)
+    assert [first_validation, second_validation, review_validation] =
+             validation_blocks(transcript)
+
     assert first_validation.call_id == Enum.at(calls, 0).call_id
     assert first_validation.status == "failed"
     assert first_validation.reason_code == "provider_response_invalid"
     assert second_validation.call_id == Enum.at(calls, 1).call_id
     assert second_validation.status == "passed"
+    assert review_validation.call_id == Enum.at(calls, 2).call_id
+    assert review_validation.status == "passed"
 
     assert {:ok, ir} = AuthoringTranscript.to_request_ir(transcript)
     assert {:ok, []} = RequestIR.pending_call_ids(ir)
@@ -555,6 +566,7 @@ defmodule NovelApplication.AgentRunProseRevisionFlowTest do
     evaluate = fn _prompt ->
       {:ok,
        %{
+         provider_call_ref: "pc-agent-revision-source-evaluator",
          content: "",
          tool_calls:
            TestAgenticLoopFixtures.native_tool_calls("report_quality_findings", %{
@@ -587,7 +599,6 @@ defmodule NovelApplication.AgentRunProseRevisionFlowTest do
       TurnExecutionService.execute(%{
         frame: frame(),
         plan: plan(),
-        decision: allow_decision(),
         context: context(),
         author_input: %{text: "写第一章正文首稿"},
         provider_execution: %Execution{result_fn: complete},
@@ -601,7 +612,15 @@ defmodule NovelApplication.AgentRunProseRevisionFlowTest do
     %DialogueContext{
       work_id: @work,
       current_chapters: ["第01章：开端"],
-      structured_chapters: [%{title: "第01章：开端", seq: 1, summary: "主角登场。", has_prose: false}],
+      structured_chapters: [
+        %{
+          id: "11111111-1111-4111-8111-000000000001",
+          title: "第01章：开端",
+          seq: 1,
+          summary: "主角登场。",
+          has_prose: false
+        }
+      ],
       assembly_policy: AssemblyPolicy.for_tier(:floor)
     }
   end
@@ -642,21 +661,6 @@ defmodule NovelApplication.AgentRunProseRevisionFlowTest do
         }
       ],
       stop_after_next_action: true
-    }
-  end
-
-  defp allow_decision do
-    %OrchestratorDecision{
-      decision_id: "decision-agent-revision-source",
-      turn_id: "turn-agent-revision-source",
-      frame_ref: "frame-agent-revision-source",
-      plan_ref: "plan-agent-revision-source",
-      decision_type: :allow_tool,
-      decision_status: :decided,
-      reason_codes: ["all_gates_passed"],
-      approved_actions: [],
-      rejected_actions: [],
-      downgraded_actions: []
     }
   end
 
@@ -785,16 +789,16 @@ defmodule NovelApplication.AgentRunProseRevisionFlowTest do
       assert state.run.status == :completed
       assert state.run.consumed_budget.steps == 4
       assert state.run.consumed_budget.tool_calls == 1
-      assert state.run.consumed_budget.provider_calls == 1
+      assert state.run.consumed_budget.provider_calls == 2
 
-      assert_step_execution_counts(revision, state, 1, 1)
+      assert_step_execution_counts(revision, state, 2, 2)
 
       assert revision.trace_summary.provider_call_budget.revision_writer == nil
 
       assert state.provider_usage == %{
-               consumed: 1,
+               consumed: 2,
                reserved: 0,
-               available: state.run.budget.max_provider_calls - 1
+               available: state.run.budget.max_provider_calls - 2
              }
 
       revision_records = revision_writer_records(dir)
@@ -807,16 +811,22 @@ defmodule NovelApplication.AgentRunProseRevisionFlowTest do
       transcript = snapshot_transcript(%{stage_state: state.stage_state})
       assert transcript.run.run_id == run_id
 
-      assert [assistant] = Enum.filter(transcript.messages, &(&1.role == "assistant"))
+      assert [assistant, evaluator_assistant] =
+               Enum.filter(transcript.messages, &(&1.role == "assistant"))
+
       assert assistant.provider_call_ref == record["provider_call_ref"]
       assert assistant.provider_run_ref == record["provider_run_ref"]
 
-      assert [call] = tool_call_blocks(transcript)
+      assert [call, review_call] = tool_call_blocks(transcript)
       assert call.name == "submit_tentative_artifact"
       assert is_list(call.arguments["items"])
-      assert [validation] = validation_blocks(transcript)
+      assert review_call.name == "report_quality_findings"
+      assert [validation, review_validation] = validation_blocks(transcript)
       assert validation.call_id == call.call_id
       assert validation.status == "passed"
+      assert review_validation.call_id == review_call.call_id
+      assert review_validation.status == "passed"
+      assert_real_revision_review(revision, run_id, evaluator_assistant, dir)
 
       # 源 writer/evaluator 也来自真实 Gateway，而非测试手补引用。
       records = llm_records(dir)
@@ -832,6 +842,30 @@ defmodule NovelApplication.AgentRunProseRevisionFlowTest do
                records,
                &(&1["provider_call_ref"] == source.trace_summary.evaluator_provider_call_ref)
              )
+    end
+
+    @tag :s4_k09_delivery
+    test "real owner budget exhausted after revision writer retains unreviewed draft and no extra dispatch",
+         %{dir: dir} do
+      source = run_slice_verify_source()
+      {run_id, revision, state} = run_slice_verify_revision(source, provider_budget: 1)
+      assert state.run.budget.max_provider_calls == 1
+      assert state.run.consumed_budget.provider_calls == 1
+      assert state.run.consumed_budget.tool_calls == 1
+      assert revision.quality_review.review_status == "unavailable"
+      assert revision.trace_summary.quality_review_failure_reason == "evaluator_not_admitted"
+      assert [pending] = revision.adoption_state.pending
+      assert pending.adoption_status == "TENTATIVE"
+      refute Map.has_key?(revision.trace_summary, :evaluator_provider_call_ref)
+      assert revision_evaluator_records(dir, run_id) == []
+      assert length(revision_writer_records(dir)) == 1
+      assert [record] = NovelPersistence.ProviderRunLog.list_runs(run_id)
+      refute record.purpose == "evaluator"
+
+      assert [%{name: "submit_tentative_artifact"}] =
+               tool_call_blocks(snapshot_transcript(%{stage_state: state.stage_state}))
+
+      refute revision.truthfulness.production_write_performed
     end
 
     test "bounded revision persists exactly one real child trace and public replay reads it",
@@ -969,15 +1003,24 @@ defmodule NovelApplication.AgentRunProseRevisionFlowTest do
 
         assert {:ok, live} = AgentRunService.state(run_id)
         assert live.run.status == :failed
-        assert live.run.consumed_budget.provider_calls == 2
+        assert live.run.consumed_budget.provider_calls == 3
         assert live.run.consumed_budget.tool_calls == 1
 
         transcript = snapshot_transcript(%{stage_state: live.stage_state})
         assert transcript.run.run_id == run_id
-        assert length(tool_call_blocks(transcript)) == 2
-        assert [failed_validation, passed_validation] = validation_blocks(transcript)
+
+        assert [
+                 %{name: "submit_tentative_artifact"},
+                 %{name: "submit_tentative_artifact"},
+                 %{name: "report_quality_findings"}
+               ] = tool_call_blocks(transcript)
+
+        assert [failed_validation, passed_validation, review_validation] =
+                 validation_blocks(transcript)
+
         assert failed_validation.status == "failed"
         assert passed_validation.status == "passed"
+        assert review_validation.status == "passed"
 
         # 失败事实已提交：run 失败、canonical/真实消耗仍在，没有成功 Interaction 或 trace。
         run = AgentRunLog.get_run(run_id)
@@ -986,18 +1029,19 @@ defmodule NovelApplication.AgentRunProseRevisionFlowTest do
 
         # 已完成的 prepare/plan/execute 三步事实保留；失败的 finalize 步不写入完成引用。
         refute Enum.any?(run.completed_step_refs, &String.ends_with?(&1, "_4"))
-        assert run.consumed_budget["provider_calls"] == 2
+        assert run.consumed_budget["provider_calls"] == 3
         assert run.consumed_budget["tool_calls"] == 1
 
         restored = TestAgenticLoopFixtures.persisted_transcript(run)
         assert restored
-        assert length(restored.call_ids) == 2
-        assert length(tool_call_blocks(restored)) == 2
+        assert length(restored.call_ids) == 3
+        assert length(tool_call_blocks(restored)) == 3
 
-        assert [stored_failed, stored_passed] = validation_blocks(restored)
+        assert [stored_failed, stored_passed, stored_review] = validation_blocks(restored)
         assert stored_failed.status == "failed"
         assert stored_failed.reason_code == "provider_response_invalid"
         assert stored_passed.status == "passed"
+        assert stored_review.status == "passed"
 
         assert TraceRepository.list_by_workspace(work.id) == []
 
@@ -1015,10 +1059,12 @@ defmodule NovelApplication.AgentRunProseRevisionFlowTest do
                       ])
                end)
 
-        # 两次真实原生调用已经发生；拒绝写入后不再调用 Provider。
+        # Two writer attempts and one evaluator actually occurred; no dispatch after failed commit.
         assert length(revision_writer_records(dir)) == 2
+        assert length(revision_evaluator_records(dir, run_id)) == 1
+        before_replay = length(llm_records(dir))
         Process.sleep(100)
-        assert length(revision_writer_records(dir)) == 2
+        assert length(llm_records(dir)) == before_replay
         refute_received {:agent_event, :run_completed, _}
       after
         drop_decision_trace_trigger!(trigger_name)
@@ -1042,24 +1088,29 @@ defmodule NovelApplication.AgentRunProseRevisionFlowTest do
       revised_body = prose_body(revision_pending)
 
       assert state.run.status == :completed
-      assert state.run.consumed_budget.provider_calls == 2
+      assert state.run.consumed_budget.provider_calls == 3
       assert state.run.consumed_budget.tool_calls == 1
 
-      assert_step_execution_counts(revision, state, 2, 2)
+      assert_step_execution_counts(revision, state, 3, 3)
 
       assert revision.trace_summary.provider_call_budget.revision_writer == nil
 
       assert state.provider_usage == %{
-               consumed: 2,
+               consumed: 3,
                reserved: 0,
-               available: state.run.budget.max_provider_calls - 2
+               available: state.run.budget.max_provider_calls - 3
              }
 
       transcript = snapshot_transcript(%{stage_state: state.stage_state})
       assert transcript.run.run_id == run_id
       calls = tool_call_blocks(transcript)
-      assert length(calls) == 2
-      assert Enum.all?(calls, &(&1.name == "submit_tentative_artifact"))
+
+      assert [
+               %{name: "submit_tentative_artifact"},
+               %{name: "submit_tentative_artifact"},
+               %{name: "report_quality_findings"}
+             ] = calls
+
       assert Enum.at(calls, 0).arguments == %{}
       assert is_list(Enum.at(calls, 1).arguments["items"])
       # 同一原生 id 复用时，canonical 分配唯一 id，但保留原 id 来源映射。
@@ -1067,12 +1118,16 @@ defmodule NovelApplication.AgentRunProseRevisionFlowTest do
       assert Enum.at(calls, 1).provider_call_id == "native-submit_tentative_artifact"
       assert Enum.at(calls, 1).call_id != Enum.at(calls, 0).call_id
 
-      assert [first_validation, second_validation] = validation_blocks(transcript)
+      assert [first_validation, second_validation, review_validation] =
+               validation_blocks(transcript)
+
       assert first_validation.call_id == Enum.at(calls, 0).call_id
       assert first_validation.status == "failed"
       assert first_validation.reason_code == "provider_response_invalid"
       assert second_validation.call_id == Enum.at(calls, 1).call_id
       assert second_validation.status == "passed"
+      assert review_validation.call_id == Enum.at(calls, 2).call_id
+      assert review_validation.status == "passed"
 
       revision_records = revision_writer_records(dir)
       assert length(revision_records) == 2
@@ -1085,12 +1140,13 @@ defmodule NovelApplication.AgentRunProseRevisionFlowTest do
       assert revision.trace_summary.revision_provider_call_ref ==
                second_record["provider_call_ref"]
 
-      [first_assistant, second_assistant] =
+      [first_assistant, second_assistant, evaluator_assistant] =
         Enum.filter(transcript.messages, &(&1.role == "assistant"))
 
       assert first_assistant.provider_call_ref == first_record["provider_call_ref"]
       assert second_assistant.provider_call_ref == second_record["provider_call_ref"]
       assert first_assistant.provider_run_ref != second_assistant.provider_run_ref
+      assert_real_revision_review(revision, run_id, evaluator_assistant, dir)
 
       outside = original_body |> String.split("\n") |> Enum.drop(3) |> Enum.join("\n")
       assert String.ends_with?(revised_body, "\n" <> outside)
@@ -1107,7 +1163,6 @@ defmodule NovelApplication.AgentRunProseRevisionFlowTest do
       TurnExecutionService.execute(%{
         frame: slice_verify_frame(work_id, id),
         plan: slice_verify_plan(id),
-        decision: slice_verify_decision(id),
         context: slice_verify_context(work_id),
         author_input: %{text: "写第02章：矿区追击战正文草稿，短促动作追击"},
         provider_execution: slice_verify_execution(:writer),
@@ -1161,6 +1216,8 @@ defmodule NovelApplication.AgentRunProseRevisionFlowTest do
         store -> Map.put(input, :interaction_store, store)
       end
 
+    input = Map.put(input, :quality_provider_execution, slice_verify_execution(:evaluator))
+
     planned =
       DialoguePlanningService.run_spec_for_profile(
         :prose_revision_from_findings,
@@ -1182,9 +1239,18 @@ defmodule NovelApplication.AgentRunProseRevisionFlowTest do
         send(parent, {:agent_event, event.event_type, event})
       end)
 
+    run_attrs =
+      case Keyword.fetch(opts, :provider_budget) do
+        {:ok, limit} ->
+          update_in(planned.run_attrs, [:budget], &Map.put(&1, :max_provider_calls, limit))
+
+        :error ->
+          planned.run_attrs
+      end
+
     assert {:ok, run_id} =
              AgentRunService.start_bounded(
-               NovelApplication.TestAgentEventRelay.observe(planned.run_attrs, event_forward),
+               NovelApplication.TestAgentEventRelay.observe(run_attrs, event_forward),
                interaction_input: planned.interaction_input,
                next_step_planner: planner,
                interaction_store: planned.interaction_store
@@ -1220,52 +1286,13 @@ defmodule NovelApplication.AgentRunProseRevisionFlowTest do
     )
   end
 
-  defp prose_body(pending) do
-    pending.payload.items |> hd() |> Map.get(:body)
-  end
-
-  defp revision_writer_records(dir) do
-    dir
-    |> llm_records()
-    |> Enum.filter(&String.contains?(request_text(&1), "[质量修订要求]"))
-  end
-
-  # canonical IR 请求记录的 `prompt` 字段为 nil：正文材料在 `request_body` 的
-  # canonical messages/blocks 中。只读实际落盘的请求字节，不重建旧 prompt。
-  defp request_text(record) do
-    case Map.get(record, "prompt") do
-      text when is_binary(text) -> text
-      _ -> record |> Map.get("request_body", %{}) |> Map.get("messages", []) |> Jason.encode!()
-    end
-  end
-
-  defp llm_records(dir) do
-    path = Path.join(dir, "#{NovelTelemetry.LogFileDate.today_iso8601()}.jsonl")
-
-    path
-    |> File.read!()
-    |> String.split("\n", trim: true)
-    |> Enum.map(fn
-      "[" <> _ = line ->
-        [_prefix, json] = String.split(line, "] ", parts: 2)
-        Jason.decode!(json)
-
-      line ->
-        Jason.decode!(line)
-    end)
-  end
-
-  defp real_execution_refs?(record) do
-    is_binary(record["provider_call_ref"]) and record["provider_call_ref"] != "" and
-      is_binary(record["provider_run_ref"]) and record["provider_run_ref"] != ""
-  end
-
   defp slice_verify_context(work_id) do
     %DialogueContext{
       work_id: work_id,
       current_chapters: ["第02章：矿区追击战"],
       structured_chapters: [
         %{
+          id: "11111111-1111-4111-8111-000000000002",
           title: "第02章：矿区追击战",
           seq: 2,
           summary: "主角在废弃矿区遭遇巡检傀儡，短促的动作追击中且战且退。",
@@ -1316,21 +1343,6 @@ defmodule NovelApplication.AgentRunProseRevisionFlowTest do
         }
       ],
       stop_after_next_action: true
-    }
-  end
-
-  defp slice_verify_decision(id) do
-    %OrchestratorDecision{
-      decision_id: "decision-#{id}",
-      turn_id: "turn-#{id}",
-      frame_ref: "frame-#{id}",
-      plan_ref: "plan-#{id}",
-      decision_type: :allow_tool,
-      decision_status: :decided,
-      reason_codes: ["all_gates_passed"],
-      approved_actions: [],
-      rejected_actions: [],
-      downgraded_actions: []
     }
   end
 

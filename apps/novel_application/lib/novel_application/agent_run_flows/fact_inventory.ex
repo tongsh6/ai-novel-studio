@@ -15,6 +15,7 @@ defmodule NovelApplication.AgentRunFlows.FactInventory do
   alias NovelApplication.AgentRunFlows.MechanicalPlan
   alias NovelApplication.FactInventoryService
   alias NovelApplication.ProviderActivityProjector
+  alias NovelApplication.TraceWriter
   alias NovelApplication.TurnInteractionService
   alias NovelApplication.TurnResultBuilder
   alias NovelCommon.Contracts.ToolOutputContract
@@ -137,7 +138,7 @@ defmodule NovelApplication.AgentRunFlows.FactInventory do
          } = decision,
          spec
        ) do
-    {:execute, inventory_step(spec), decision}
+    {:execute, inventory_step(spec, decision), decision}
   end
 
   defp next_step_from_decision(
@@ -188,7 +189,7 @@ defmodule NovelApplication.AgentRunFlows.FactInventory do
 
   defp maybe_put_plan_run_patch(result, _meta), do: result
 
-  defp inventory_step(spec) do
+  defp inventory_step(spec, decision) do
     fn run, sequence, snapshot ->
       missing_skeleton_fields = skeleton_reader(spec).(run.work_id)
 
@@ -240,13 +241,31 @@ defmodule NovelApplication.AgentRunFlows.FactInventory do
           |> inventory_summary(refs)
           |> Map.put(:assumption, assumption_result)
           |> Map.put(:material_batch_fallback, batch_fallback?)
+          |> Map.put(:material_count, length(materials))
+          |> Map.put(:provider_call_count, proposal_meta.provider_call_count)
+
+        step = step(run, sequence, decision)
+        observation = artifact_observation(run, sequence, summary, refs)
+
+        execution =
+          TraceWriter.profile_execution_ref(
+            run,
+            step,
+            observation,
+            @inventory_step_target,
+            :succeeded,
+            summary
+          )
+
+        {turn_result, trace} = TraceWriter.record_profile_result(run, turn_result, execution)
 
         {:ok,
          %{
-           step: step(run, sequence),
-           observations: [artifact_observation(run, sequence, summary, refs)],
+           step: step,
+           observations: [observation],
            artifact_refs: refs,
            turn_result: turn_result,
+           decision_trace: trace,
            stage_state: %{fact_inventory: summary},
            tool_call_count: 1,
            provider_call_count: proposal_meta.provider_call_count,
@@ -404,7 +423,7 @@ defmodule NovelApplication.AgentRunFlows.FactInventory do
     observation
   end
 
-  defp step(run, sequence) do
+  defp step(run, sequence, decision) do
     {:ok, step} =
       AgentStep.new(%{
         step_id: current_step_ref(run, sequence),
@@ -412,8 +431,7 @@ defmodule NovelApplication.AgentRunFlows.FactInventory do
         sequence: sequence,
         status: :completed,
         goal: "读取作品材料并整理待采纳设定提案",
-        micro_plan_ref: "mp_#{run.run_id}_fact_inventory_#{sequence}",
-        decision_ref: "decision_#{run.run_id}_fact_inventory_#{sequence}",
+        decision_ref: decision.decision_id,
         tool_request_ref: "fact_inventory_request_#{run.run_id}_#{sequence}",
         tool_result_ref: tool_result_id(run, sequence),
         observation_refs: ["obs_#{run.run_id}_#{sequence}_fact_inventory"],

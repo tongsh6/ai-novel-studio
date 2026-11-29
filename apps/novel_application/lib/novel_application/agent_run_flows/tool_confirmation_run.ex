@@ -39,7 +39,8 @@ defmodule NovelApplication.AgentRunFlows.ToolConfirmationRun do
   @spec run_attrs(map()) :: map()
   def run_attrs(input) when is_map(input) do
     run_id = NovelFoundation.ID.unique("run")
-    turn_id = Map.get(input, :turn_id) || NovelFoundation.ID.unique("turn")
+    origin_turn_ref = Map.get(input, :turn_id)
+    turn_id = origin_turn_ref || NovelFoundation.ID.unique("turn")
 
     %{
       run_id: run_id,
@@ -48,7 +49,8 @@ defmodule NovelApplication.AgentRunFlows.ToolConfirmationRun do
       work_id: Map.fetch!(input, :work_id),
       session_id: Map.fetch!(input, :session_id),
       parent_turn_ref: turn_id,
-      origin_frame_ref: Map.fetch!(input, :origin_frame_ref),
+      origin_turn_ref: origin_turn_ref,
+      origin_frame_ref: nil,
       profile_ref: @profile_ref,
       trigger: Map.get(input, :trigger),
       plan: pending_plan(run_id),

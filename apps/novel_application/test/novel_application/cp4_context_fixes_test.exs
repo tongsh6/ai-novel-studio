@@ -200,10 +200,16 @@ defmodule NovelApplication.CP4ContextFixesTest do
 
     refute Map.has_key?(final_scope["operation"]["exploration"], "catalog")
 
-    final_message =
-      final_prompt.messages |> Enum.filter(&(&1.role == "scope_update")) |> List.last()
+    budget_message =
+      Enum.find(final_prompt.messages, fn message ->
+        message.role == "scope_update" and
+          message.versions["change_reason"] == "exploration_budget_exhausted"
+      end)
 
-    assert final_message.versions["change_reason"] == "exploration_budget_exhausted"
+    assert budget_message
+
+    assert get_in(hd(budget_message.blocks).content, ["operation", "exploration", "allowed"]) ==
+             false
   end
 
   @tag :scope_continuation

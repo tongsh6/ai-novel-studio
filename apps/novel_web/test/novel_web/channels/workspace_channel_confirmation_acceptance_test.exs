@@ -66,6 +66,77 @@ defmodule NovelWeb.WorkspaceChannelConfirmationAcceptanceTest do
     %{work: work, session_id: session_id}
   end
 
+  test "a persisted open behavior blocks a new execution before material preparation", ctx do
+    source = seed_source(ctx.work.id, ctx.session_id, "gate-current-behavior")
+    assert {:ok, current} = WorkSessionRepo.latest_behavior_snapshot(ctx.work.id, ctx.session_id)
+    assert current.behavior_id == source.behavior_id
+
+    run = %{
+      work_id: ctx.work.id,
+      session_id: ctx.session_id,
+      authority_scope: %{allowed_tools: ["character_design"]},
+      budget: %{max_steps: 1, max_tool_calls: 1, max_provider_calls: 1},
+      consumed_budget: %{execution_steps: 0, tool_calls: 0, provider_calls: 0}
+    }
+
+    plan = %{NovelDomain.MicroPlan.from_map(source.plan) | risk_hint: :low}
+    context = NovelApplication.ExecutionOrchestrator.gate_context_for_run(run)
+
+    context =
+      Map.put(context, :prepare_execution, fn ->
+        flunk("open behavior must stop before preparation")
+      end)
+
+    assert {:block, :behavior_compatibility, _, results} =
+             NovelApplication.GateOrder.evaluate(plan, nil, context)
+
+    assert %NovelDomain.GateResult{
+             gate: :behavior_compatibility,
+             input_refs: %{behavior_ref: ref}
+           } =
+             List.last(results)
+
+    assert ref == source.behavior_id
+
+    # An ordinary later reply must not erase the explicit open snapshot.
+    {:ok, _} =
+      InteractionLifecycle.call(:result, %{
+        workspace_id: ctx.work.id,
+        session_id: ctx.session_id,
+        run_id: source.run_id,
+        turn_result: %{turn_id: source.turn_id <> ":reply", assistant_message: %{text: "普通回复"}}
+      })
+
+    assert {:block, :behavior_compatibility, _, _} =
+             NovelApplication.GateOrder.evaluate(plan, nil, context)
+
+    {:ok, old_binding} =
+      NovelDomain.ConfirmationBinding.build(%{
+        behavior_ref: "different-consumed-behavior",
+        target_ref: "character_design",
+        author_input_ref: "old-author-input",
+        answer_type: :confirm,
+        idempotency_key: "old-confirm",
+        rebased_state_snapshot_ref: "state_snapshot:old",
+        gate_result_refs: ["gate_result:old"],
+        trace_ref: "decision_trace:old"
+      })
+
+    assert {:block, :behavior_compatibility, _, _} =
+             NovelApplication.GateOrder.evaluate(plan, old_binding, context)
+
+    # A new session in the same work cannot inherit the old session's behavior.
+    {:ok, other} = WorkSessionService.create(ctx.work.id, %{title: "另一会话"})
+
+    other_context =
+      NovelApplication.ExecutionOrchestrator.gate_context_for_run(%{run | session_id: other.id})
+
+    assert {:pass, other_results} = NovelApplication.GateOrder.evaluate(plan, nil, other_context)
+
+    assert %NovelDomain.GateResult{notes: ["no_explicit_behavior_snapshot"]} =
+             Enum.at(other_results, 2)
+  end
+
   # B 线红测：channel 级 receipt 预查 miss 时，第二次请求真实走到
   # `AuthorActionAdmission.admit_handoff/3` 的 duplicate 分类；该分支不得把首次
   # 已提交的作者决定结果再次广播到 topic（重传只回查同一 receipt/run，回放走 ack/join）。
@@ -513,6 +584,8 @@ defmodule NovelWeb.WorkspaceChannelConfirmationAcceptanceTest do
 
     child_run = AgentRunLog.get_run(child_run_id)
     assert child_run.parent_turn_ref == source.turn_id
+    assert child_run.origin_turn_ref == source.turn_id
+    assert child_run.origin_frame_ref == nil
     assert child_run.trigger["source_turn_ref"] == source.turn_id
 
     source_run = AgentRunLog.get_run(source.run_id)
@@ -534,6 +607,8 @@ defmodule NovelWeb.WorkspaceChannelConfirmationAcceptanceTest do
     duplicate_replay = replay_ack(ctx.work.id, ctx.session_id, source, receipt)
     assert duplicate_replay.turn_id == decision_turn_id
     assert duplicate_replay.source_turn_ref == source.turn_id
+    assert duplicate_replay.run_state.run.origin_turn_ref == source.turn_id
+    assert duplicate_replay.run_state.run.origin_frame_ref == nil
     assert Enum.all?(duplicate_replay.turn_results, &(payload_turn_id(&1) in committed_ids))
 
     assert ack.turn_id == decision_turn_id
@@ -949,6 +1024,7 @@ defmodule NovelWeb.WorkspaceChannelConfirmationAcceptanceTest do
     %{
       turn_id: entry.result.turn_id,
       source_turn_ref: entry.result.source_turn_ref,
+      run_state: entry.run_state,
       turn_results: entry.turn_results
     }
   end

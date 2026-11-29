@@ -31,42 +31,30 @@ defmodule NovelApplication.B30ChapterConsumerMigrationTest do
     assert ChapterDisplay.title_number("第十十章：旧钱") == nil
   end
 
-  test "TEC 目标章：作者按当前 seq 点名 → 命中同章 ref/title（旧 title 编号不误导）" do
+  test "TEC 目标章仅消费模型结构化选择，旧标题编号不参与身份猜测" do
     context = %DialogueContext{
       work_id: "work-1",
-      current_chapters: ["第01章：初夜", "第11章：外门名册上的空白", "第12章：旧钱与旧名"],
+      current_chapters: [@ch1.title, @ch2.title, @ch3.title],
       structured_chapters: [@ch1, @ch2, @ch3]
     }
 
-    action = %{target_chapter: nil, authoring_intent: nil, target_chapter_ref: nil}
+    ref = "chapter:#{@ch2.id}"
 
-    # 作者说“第2章”：命中真实 seq=2 的章（title 里历史编号是 11）
-    assert TurnExecutionService.resolve_target_chapter(
-             action,
-             context,
-             nil,
-             "work-1",
-             "把第2章再润色一下"
-           ) == "第11章：外门名册上的空白"
+    assert %{status: :not_found, ref: nil} =
+             TurnExecutionService.resolve_target_chapter_identity(
+               %{requested_chapter_raw: "第11章"},
+               context,
+               nil,
+               "work-1"
+             )
 
-    # 作者复制历史标题编号“第11章”：不再被 title 前缀当成身份 → 不归章
-    assert TurnExecutionService.resolve_target_chapter(
-             action,
-             context,
-             nil,
-             "work-1",
-             "把第11章再润色一下"
-           ) == ""
-
-    # 明确 ref 优先
-    assert TurnExecutionService.resolve_target_chapter_identity(
-             %{action | target_chapter_ref: "chapter:#{@ch2.id}"},
-             context,
-             nil,
-             fn _work_id -> [@ch1, @ch2, @ch3] end,
-             "work-1",
-             "续写这一章"
-           ) == %{title: "第11章：外门名册上的空白", ref: "chapter:#{@ch2.id}"}
+    assert %{status: :bound, ref: ^ref, title: "第11章：外门名册上的空白"} =
+             TurnExecutionService.resolve_target_chapter_identity(
+               %{target_chapter_ref: ref, target_chapter: "旧称"},
+               context,
+               nil,
+               "work-1"
+             )
   end
 
   test "结构章索引保留真实身份、当前序号与原始标题，展示仍由ChapterDisplay负责" do

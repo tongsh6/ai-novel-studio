@@ -8,6 +8,7 @@ defmodule NovelCommon.RequestIR.Observation do
 
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.Compaction
+  alias NovelCommon.RequestIR.Scope
 
   @doc "只读观察块（I-ART-4：status 必须如实）。"
   def block(call_id, payload) do
@@ -71,22 +72,88 @@ defmodule NovelCommon.RequestIR.Observation do
     |> Enum.filter(&MapSet.member?(available, ref_key(&1)))
   end
 
-  defp project_observations(%{messages: messages}, statuses) do
-    messages
-    |> Compaction.project()
-    |> Enum.flat_map(&visible_message_observations(&1, statuses))
+  @doc "Current author turn only; keep the full projected qualification history."
+  def current_turn_observations(%{messages: messages}) do
+    projected = Compaction.project(messages)
+
+    current =
+      messages |> Enum.reverse() |> Enum.take_while(&(&1.role != "user")) |> MapSet.new()
+
+    # Intersect with the actual projection so hidden raw blocks cannot grant evidence.
+    project_visible(
+      Enum.filter(projected, &MapSet.member?(current, &1)),
+      Scope.observation_coverage(messages),
+      :all
+    )
   end
+
+  defp project_observations(%{messages: messages}, statuses) do
+    projected = Compaction.project(messages)
+    project_visible(projected, Scope.observation_coverage(messages), statuses)
+  end
+
+  @doc false
+  def supplied_identities(messages) do
+    # Include the aggregate parent as well as its actual leaves. This pure
+    # selector consumes a projected message list; it never projects again.
+    Enum.flat_map(messages, fn message ->
+      leaves = visible_message_observations(message, :all, %{})
+
+      parents =
+        case message do
+          %{role: "tool", provenance: "tool_result", blocks: blocks} ->
+            Enum.filter(blocks, &(&1.type == "observation"))
+
+          _ ->
+            []
+        end
+
+      for %{content: %{"observation_ref" => "observation:" <> id = ref}} <- leaves ++ parents,
+          id != "",
+          do: ref
+    end)
+    |> MapSet.new()
+  end
+
+  defp project_visible(messages, qualifications, statuses) do
+    messages
+    |> Enum.flat_map(&visible_message_observations(&1, statuses, qualifications))
+    |> Enum.map(&qualify(&1, qualifications))
+    |> Enum.filter(&status_allowed?(&1, statuses))
+  end
+
+  defp qualify(
+         %{content: %{"observation_ref" => ref}, status: status} = observation,
+         qualifications
+       )
+       when status in ["ok", "partial", "truncated"] do
+    case Map.get(qualifications, ref) do
+      "stale" ->
+        %{observation | status: "stale"}
+
+      qualification when qualification in ["unavailable", "not_read"] ->
+        %{observation | status: "unavailable"}
+
+      _ ->
+        observation
+    end
+  end
+
+  defp qualify(observation, _qualifications), do: observation
 
   defp visible_message_observations(
          %{role: "tool", provenance: "tool_result", blocks: blocks},
-         statuses
+         statuses,
+         qualifications
        ) do
     for block <- blocks,
         block.type == "observation",
-        status_allowed?(block, statuses),
+        parent = qualified_parent_status(block, qualifications),
+        status_allowed?(%{block | status: parent}, statuses),
         payload <- observation_payloads(block),
-        status_allowed?(payload, statuses),
-        do: payload
+        effective = inherit_parent_status(payload, parent),
+        status_allowed?(effective, statuses),
+        do: effective
   end
 
   defp visible_message_observations(
@@ -103,7 +170,8 @@ defmodule NovelCommon.RequestIR.Observation do
              }
            ]
          },
-         statuses
+         statuses,
+         _qualifications
        )
        when is_map(payload) do
     observation =
@@ -112,7 +180,39 @@ defmodule NovelCommon.RequestIR.Observation do
     if status_allowed?(observation, statuses), do: [observation], else: []
   end
 
-  defp visible_message_observations(_message, _statuses), do: []
+  defp visible_message_observations(_message, _statuses, _qualifications), do: []
+
+  # Aggregate qualification bounds every child, even if its own read was successful.
+  defp qualified_parent_status(
+         %{content: %{"tool" => "planned_exploration", "observation_ref" => ref}} = block,
+         qualifications
+       ) do
+    case {qualify(block, qualifications).status, Map.get(qualifications, ref)} do
+      {"ok", "partial"} -> "partial"
+      {status, _} -> status
+    end
+  end
+
+  defp qualified_parent_status(block, _qualifications), do: block.status
+
+  defp inherit_parent_status(%{status: status} = leaf, parent)
+       when status in ["ok", "partial", "truncated"] do
+    cond do
+      parent in ["stale", "unavailable"] -> %{leaf | status: parent}
+      parent in ["partial", "truncated"] and status == "ok" -> %{leaf | status: parent}
+      true -> leaf
+    end
+  end
+
+  defp inherit_parent_status(leaf, _parent), do: leaf
+
+  @doc "Effective planned read leaf of this exact scope message, if any."
+  def planned_read(message, qualifications) do
+    case visible_message_observations(message, :all, qualifications) do
+      [%{provenance: "application"} = observation] -> qualify(observation, qualifications)
+      _ -> nil
+    end
+  end
 
   defp status_allowed?(_observation, :all), do: true
   defp status_allowed?(observation, statuses), do: Map.get(observation, :status) in statuses

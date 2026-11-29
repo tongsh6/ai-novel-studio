@@ -15,7 +15,6 @@ defmodule NovelApplication.CP3StructuredContextTest do
   alias NovelDomain.DialogueContext
   alias NovelDomain.DialogueFrame
   alias NovelDomain.MicroPlan
-  alias NovelDomain.OrchestratorDecision
   alias NovelTest.TestProviderPrompt
 
   @work "work-cp3"
@@ -37,18 +36,21 @@ defmodule NovelApplication.CP3StructuredContextTest do
           ],
           structured_chapters: [
             %{
+              id: "11111111-1111-4111-8111-000000000001",
               title: "第一章：底层灵气账单",
               seq: 1,
               summary: "主角发现灵气账单异常。",
               has_prose: true
             },
             %{
+              id: "11111111-1111-4111-8111-000000000002",
               title: "第二章：旧服务器里的残诀",
               seq: 2,
               summary: "主角进入旧服务器，找到残缺功法，并第一次尝试突破。",
               has_prose: false
             },
             %{
+              id: "11111111-1111-4111-8111-000000000003",
               title: "第三章：地下链路",
               seq: 3,
               summary: "主角顺着功法线索进入地下管网。",
@@ -81,6 +83,9 @@ defmodule NovelApplication.CP3StructuredContextTest do
           target_chapter: "第二章"
         },
         author_text: words,
+        chapter_index_reader: fn @work ->
+          [%{id: "11111111-1111-4111-8111-000000000002", title: "第二章", seq: 2}]
+        end,
         context: %DialogueContext{
           work_id: @work,
           current_chapters: ["第一章 R05UNREADINDEX91", "第二章"],
@@ -94,7 +99,7 @@ defmodule NovelApplication.CP3StructuredContextTest do
     scope = TestProviderPrompt.scope_content(request)
     task = scope["authoring_task"]
     assert task["kind"] == "first_draft"
-    assert task["scope"]["refs"] == ["chapter_title:第二章"]
+    assert task["scope"]["refs"] == ["chapter:11111111-1111-4111-8111-000000000002"]
 
     refute Enum.any?(task["materials"], fn material ->
              material["kind"] in ["target_structure", "dialogue_context", "prior_prose"]
@@ -111,13 +116,14 @@ defmodule NovelApplication.CP3StructuredContextTest do
     end
   end
 
-  test "planner 漏给 target_chapter 时从作者输入命中现有章并注入结构段" do
+  test "作者点名章时由模型明确选择真实 ref 后注入结构段" do
     {turn_result, request} =
       run(
         action: %{
           authoring_intent: nil,
           requested_chapter_raw: nil,
-          target_chapter: nil
+          target_chapter: nil,
+          target_chapter_ref: "chapter:11111111-1111-4111-8111-000000000002"
         },
         author_text: "请根据已采纳章节计划生成第02章：旧服务器里的残诀正文草稿",
         context: %DialogueContext{
@@ -129,18 +135,21 @@ defmodule NovelApplication.CP3StructuredContextTest do
           ],
           structured_chapters: [
             %{
+              id: "11111111-1111-4111-8111-000000000001",
               title: "第01章：底层灵气账单",
               seq: 1,
               summary: "主角发现灵气账单异常。",
               has_prose: true
             },
             %{
+              id: "11111111-1111-4111-8111-000000000002",
               title: "第02章：旧服务器里的残诀",
               seq: 2,
               summary: "主角进入旧服务器，找到残缺功法，并第一次尝试突破。",
               has_prose: false
             },
             %{
+              id: "11111111-1111-4111-8111-000000000003",
               title: "第03章：地下链路",
               seq: 3,
               summary: "主角顺着功法线索进入地下管网。",
@@ -178,8 +187,8 @@ defmodule NovelApplication.CP3StructuredContextTest do
       TurnExecutionService.execute(%{
         frame: frame(),
         plan: plan(opts[:action]),
-        decision: allow_decision(),
         context: opts[:context],
+        chapter_index_reader: opts[:chapter_index_reader],
         author_input: %{text: author_text},
         provider_execution: %Execution{result_fn: complete}
       })
@@ -230,17 +239,6 @@ defmodule NovelApplication.CP3StructuredContextTest do
       plan_goal: %{summary: "写作"},
       risk_hint: :low,
       proposed_actions: [action]
-    }
-  end
-
-  defp allow_decision do
-    %OrchestratorDecision{
-      decision_id: "decision-cp3",
-      turn_id: "turn-cp3",
-      frame_ref: "frame-cp3",
-      decision_type: :allow_tool,
-      decision_status: :decided,
-      reason_codes: ["gates_passed", "tool:prose_writing"]
     }
   end
 end

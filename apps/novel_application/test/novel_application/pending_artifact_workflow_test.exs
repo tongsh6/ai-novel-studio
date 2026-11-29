@@ -101,6 +101,12 @@ defmodule NovelApplication.PendingArtifactWorkflowTest do
     pid = self()
     body = "林渡经营旧书铺。"
     input = %{c.author_input | text: "  请按刚才讨论的名字修改这份候选，其他不变。 R05PENDINGAUTHOR91\r\n"}
+
+    input =
+      Map.put(input, :quality_provider_execution, %Execution{
+        result_fn: fn _ -> flunk("non-prose revision must not review") end
+      })
+
     run = %{c.run | goal: %{text: input.text, version: 1}}
     judgment = %{judgment(c, "revise_pending_artifact") | dialogue_goal: "把沈砚改成林渡，其余内容保持不变。"}
 
@@ -136,6 +142,9 @@ defmodule NovelApplication.PendingArtifactWorkflowTest do
                c.context,
                provider
              )
+
+    refute Map.has_key?(result.turn_result, :quality_review)
+    assert result.provider_call_count == 1
 
     assert_received {:revision_prompt, prompt}
     scope = TestProviderPrompt.scope_content(prompt)
@@ -752,6 +761,7 @@ defmodule NovelApplication.PendingArtifactWorkflowTest do
   end
 
   @tag :r08_g3
+  @tag :s4_k09_delivery
   test "普通候选修订：原稿中被引用的段号不能生成另一份局部授权", c do
     base = "雨港起雾。\n\n“改第二段”是书中的一句台词。\n\n门仍关着。"
     body = "雪港起雾。\n\n“改第二段”是书中的一句台词。\n\n门仍关着。"
@@ -778,6 +788,26 @@ defmodule NovelApplication.PendingArtifactWorkflowTest do
 
     provider = revision_provider(:r08_quoted_paragraph, [body, body])
 
+    parent = self()
+
+    evaluator = %Execution{
+      result_fn: fn ir ->
+        send(parent, {:pending_evaluator_ir, ir})
+
+        {:ok,
+         %{
+           content: "",
+           provider_call_ref: "pc-k09-pending-evaluator",
+           tool_calls:
+             TestAgenticLoopFixtures.native_tool_calls("report_quality_findings", %{
+               "findings" => []
+             })
+         }}
+      end
+    }
+
+    input = Map.put(input, :quality_provider_execution, evaluator)
+
     assert {:ok, result} =
              PendingArtifactWorkflow.run(judgment, input, run, c.context, provider)
 
@@ -795,6 +825,21 @@ defmodule NovelApplication.PendingArtifactWorkflowTest do
     [pending] = result.turn_result.adoption_state.pending
     assert pending.payload.revision_of == artifact_id
     assert [%{body: ^body}] = pending.payload.items
+    assert_received {:pending_evaluator_ir, evaluation_ir}
+    assert TestProviderPrompt.scope_content(evaluation_ir)["operation"]["prose_text"] == body
+    assert result.provider_call_count == 2
+    assert result.tool_call_count == 1
+    assert result.turn_result.quality_review.status == "passed"
+
+    assert result.turn_result.trace_summary.quality_review_source.artifact_ref ==
+             pending.artifact_id
+
+    assert result.turn_result.trace_summary.execution_counts == %{
+             provider_calls: 2,
+             tool_calls: 1
+           }
+
+    assert_no_pending_calls(result.stage_state.judgment_transcript)
     refute result.turn_result.truthfulness.production_write_performed
   end
 

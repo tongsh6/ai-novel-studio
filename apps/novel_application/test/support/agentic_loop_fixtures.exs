@@ -5,6 +5,23 @@ defmodule NovelApplication.TestAgenticLoopFixtures do
 
   alias NovelApplication.AgentRunFlows.AuthoringSession
 
+  @doc "Observe the result registration port in nonpersistent flow tests."
+  def observe_result_trace(parent) do
+    fn
+      :receive, attrs ->
+        {:ok, %{run_id: attrs.run_id, source_turn_ref: attrs.turn_id, duplicate?: false}}
+
+      :result, %{decision_trace: trace, turn_result: result} ->
+        assert trace.turn_id == result.turn_id
+        assert trace.trace_id == result.trace_summary.trace_ref
+        send(parent, {:step_trace, trace.workspace_id, trace})
+        {:ok, :recorded}
+
+      _operation, _attrs ->
+        {:ok, :recorded}
+    end
+  end
+
   @doc "Submit an actual offered author action, not a naked runtime mode."
   def budget_input(result, mode) do
     {type, payload} =
@@ -522,12 +539,21 @@ defmodule NovelApplication.TestAgenticLoopFixtures do
       "depends_on" => Keyword.get(opts, :depends_on, []),
       "target_tool_ref" => target_tool_ref,
       "write_intent" => Keyword.get(opts, :write_intent, "none"),
-      "risk_hint" => Keyword.get(opts, :risk_hint, "low"),
-      "authoring_intent" => Keyword.get(opts, :authoring_intent),
-      "target_chapter" => Keyword.get(opts, :target_chapter),
-      "target_chapter_ref" => Keyword.get(opts, :target_chapter_ref),
-      "requested_chapter_raw" => Keyword.get(opts, :requested_chapter_raw)
+      "risk_hint" => Keyword.get(opts, :risk_hint, "low")
     }
+    |> then(fn step ->
+      if target_tool_ref == "prose_writing" do
+        Map.merge(step, %{
+          "authoring_intent" => Keyword.get(opts, :authoring_intent),
+          "target_chapter" => Keyword.get(opts, :target_chapter),
+          "target_chapter_ref" => Keyword.get(opts, :target_chapter_ref),
+          "requested_chapter_raw" => Keyword.get(opts, :requested_chapter_raw),
+          "target_word_count" => Keyword.get(opts, :target_word_count)
+        })
+      else
+        step
+      end
+    end)
   end
 
   def continue_next(reasoning, target_tool_ref, opts \\ []) do
@@ -617,6 +643,21 @@ defmodule NovelApplication.TestAgenticLoopFixtures do
     "他走进房间，看了看四周，坐了下来。他拿起书本，翻了翻几页，放了下来。他望向窗外，看了看天色，叹了口气。他端起茶杯，喝了一小口，搁了回去。"
   end
 
+  @doc "Explicit detached test source; version absence is recorded, never invent a draft."
+  def prose_reader(reader) when is_function(reader, 2) do
+    fn work_id, ref ->
+      case reader.(work_id, ref) do
+        text when is_binary(text) -> prose_material(work_id, ref, text)
+        error -> error
+      end
+    end
+  end
+
+  def prose_material(work_id, ref, text) when is_binary(text) do
+    spans = if text == "", do: [], else: [{0, byte_size(text), nil}]
+    {:ok, %{work_id: work_id, chapter_ref: ref, text: text, spans: spans}}
+  end
+
   def prose_drafting_input(work_id, input_overrides \\ %{}) do
     %{
       text: "先写第01章正文草稿，再做质量复核。",
@@ -624,7 +665,7 @@ defmodule NovelApplication.TestAgenticLoopFixtures do
       work_id: work_id,
       session_id: "session-agent-prose-deviation",
       turn_id: "turn-agent-prose-deviation",
-      chapter_prose_reader: fn _work_id, _chapter -> "" end,
+      chapter_prose_reader: prose_reader(fn _work_id, _chapter -> "" end),
       chapter_summary_reader: %{},
       character_reader: fn _work_id -> [] end
     }
@@ -697,6 +738,7 @@ defmodule NovelApplication.TestAgenticLoopFixtures do
             target_chapter: target_chapter,
             target_chapter_ref: target_chapter_ref,
             requested_chapter_raw: requested_chapter_raw,
+            target_word_count: Keyword.get(opts, :target_word_count),
             success_criteria: ["prose_fragment_created", "quality_review_completed"]
           )
         ],

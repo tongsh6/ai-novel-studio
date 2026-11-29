@@ -148,7 +148,9 @@ defmodule NovelApplication.AuthoringTaskBuilder do
       materials: prose_materials(attrs) ++ task_read_materials(attrs),
       preserve: prose_preserve(kind, attrs),
       operation_effect: prose_effect(kind),
-      output_contract: attrs[:output_contract] || output_contract(:json, @prose_contract_opts),
+      output_contract:
+        (attrs[:output_contract] || output_contract(:json, @prose_contract_opts))
+        |> put_opt(:target_word_count, action[:target_word_count]),
       source_refs: string_list(attrs[:source_refs])
     })
   end
@@ -409,6 +411,25 @@ defmodule NovelApplication.AuthoringTaskBuilder do
     allow_companions: false
   ]
 
+  @doc "计划交付所需主产物类型，与当前专业任务输出合同共用定义。"
+  def plan_output_artifact_type("prose_writing", _), do: @prose_contract_opts[:artifact_type]
+  def plan_output_artifact_type("plot_outline", _), do: @outline_contract_opts[:artifact_type]
+
+  def plan_output_artifact_type("character_design", _),
+    do: @character_design_contract_opts[:artifact_type]
+
+  def plan_output_artifact_type("character_evolution", _),
+    do: @character_evolution_contract_opts[:artifact_type]
+
+  def plan_output_artifact_type("world_building", type) do
+    case ToolOutputContract.normalize_world_artifact_type(type) do
+      {:ok, type} -> type
+      _ -> nil
+    end
+  end
+
+  def plan_output_artifact_type(_, _), do: nil
+
   @doc "按 tool 分派 creative 新建任务组装；未知 creative tool 返回错误（不静默）。"
   @spec for_creative_tool(String.t(), map()) ::
           {:ok, AuthoringTask.t()} | {:error, {atom(), term()}}
@@ -475,25 +496,34 @@ defmodule NovelApplication.AuthoringTaskBuilder do
   @doc """
   世界设定/伏笔/规则/约束/风格草稿新建任务。
 
-  artifact_type 由已解析任务给出；应用侧未显式给出时按作者意图文本做确定性归类
-  （与旧 adapter 一致的唯一实现，agent adapter 不再持有另一份关键词表）。
+  artifact_type 由已解析判断或计划显式给出；应用只校验并组装任务，
+  缺失、非法或输出合同冲突均拒绝，不再根据作者文本分类。
   """
   @spec for_world_building(map()) :: {:ok, AuthoringTask.t()} | {:error, {atom(), term()}}
   def for_world_building(attrs) when is_map(attrs) do
-    artifact_type = normalize_artifact_type(attrs[:artifact_type]) || classify_world_type(attrs)
+    with {:ok, artifact_type} <-
+           ToolOutputContract.normalize_world_artifact_type(attrs[:artifact_type]),
+         :ok <- validate_world_output_contract(attrs[:output_contract], artifact_type) do
+      new(:world_building, %{
+        author_goal: blank_to_nil(text(attrs[:author_goal])),
+        goal_source_ref: attrs[:goal_source_ref],
+        author_words: author_words(attrs),
+        scope: creative_scope(attrs, :world_setting, :single),
+        materials: creative_materials(attrs),
+        preserve: [],
+        operation_effect: :create_candidate,
+        output_contract: role_output_contract(:world_building, artifact_type),
+        source_refs: string_list(attrs[:source_refs])
+      })
+    end
+  end
 
-    new(:world_building, %{
-      author_goal: blank_to_nil(text(attrs[:author_goal])),
-      goal_source_ref: attrs[:goal_source_ref],
-      author_words: author_words(attrs),
-      scope: creative_scope(attrs, :world_setting, :single),
-      materials: creative_materials(attrs),
-      preserve: [],
-      operation_effect: :create_candidate,
-      output_contract:
-        attrs[:output_contract] || role_output_contract(:world_building, artifact_type),
-      source_refs: string_list(attrs[:source_refs])
-    })
+  defp validate_world_output_contract(nil, _type), do: :ok
+
+  defp validate_world_output_contract(contract, type) do
+    if contract == role_output_contract(:world_building, type),
+      do: :ok,
+      else: {:error, {:authoring_task_invalid, :world_output_contract_conflict}}
   end
 
   # 角色专属输出契约（修订路径与 world artifact_type 共用）。
@@ -576,22 +606,6 @@ defmodule NovelApplication.AuthoringTaskBuilder do
     end
   end
 
-  defp classify_world_type(attrs) do
-    # 优先用作者原话判断类型；只有原话缺失（按钮动作/系统触发）才退回应用归纳的目标。
-    # 不把 action summary 的枚举词（如"伏笔或规则草稿"）混进作者意图。
-    text = text(blank_to_nil(text(author_words(attrs))) || text(attrs[:author_goal]))
-
-    cond do
-      contains_any?(text, ["伏笔", "悬念", "线索", "回收"]) -> :foreshadowing_seed
-      contains_any?(text, ["风格规则", "写作规则", "文风", "语气", "推荐写法"]) -> :style_rule_seed
-      contains_any?(text, ["约束", "限制", "禁止", "不得", "禁忌"]) -> :constraint_seed
-      contains_any?(text, ["规则", "规则体系", "世界规则"]) -> :world_rule_seed
-      true -> :world_setting
-    end
-  end
-
-  defp contains_any?(text, terms), do: Enum.any?(terms, &String.contains?(text, &1))
-
   defp normalize_artifact_type(nil), do: nil
 
   defp normalize_artifact_type(type) when is_atom(type) do
@@ -617,9 +631,15 @@ defmodule NovelApplication.AuthoringTaskBuilder do
         complete?: false,
         omission_note: "仅目标章与前后邻章结构窗口"
       ),
-      prior_prose_material(text(attrs[:prior_prose]), key, omission_text(attrs[:omission_notes])),
+      prior_prose_material(
+        text(attrs[:prior_prose]),
+        key,
+        omission_text(attrs[:omission_notes]),
+        sections
+      ),
       optional_material(:prior_summaries, text(sections[:prior_summaries]),
         ref: "prior_summaries:#{key}",
+        source_coverage: get_in(sections, [:material_coverage, "prior_summaries"]),
         complete?: false,
         omission_note: "仅供给所列派生摘要，不证明未读正文或当前版本完整"
       ),
@@ -628,13 +648,15 @@ defmodule NovelApplication.AuthoringTaskBuilder do
       ),
       optional_material(:creative_facts, text(sections[:creative_facts]),
         ref: "creative_facts:#{key}",
+        source_coverage: get_in(sections, [:material_coverage, "creative_facts"]),
         complete?: not (attrs[:facts_truncated?] == true),
-        omission_note: truncation_note(attrs[:facts_truncated?] == true, "已确认事实按分组上限截断")
+        omission_note: truncation_note(attrs[:facts_truncated?] == true, "已确认事实按分组上限或单条正文预算截断")
       ),
       optional_material(:style_guide, text(sections[:style_guide]),
         ref: "style_guide:#{key}",
+        source_coverage: get_in(sections, [:material_coverage, "style_guide"]),
         complete?: not (attrs[:style_truncated?] == true),
-        omission_note: truncation_note(attrs[:style_truncated?] == true, "风格条目录入按上限截断")
+        omission_note: truncation_note(attrs[:style_truncated?] == true, "风格条目按上限或单条正文预算截断")
       ),
       optional_material(:work_skeleton, text(sections[:work_skeleton]),
         ref: "work_skeleton:#{key}"
@@ -648,8 +670,9 @@ defmodule NovelApplication.AuthoringTaskBuilder do
       ),
       optional_material(:progress_state, text(sections[:progress_state]),
         ref: "progress_state:#{key}",
+        source_coverage: get_in(sections, [:material_coverage, "progress_state"]),
         complete?: false,
-        omission_note: "账面投影最多 6 条相关弧光/伏笔"
+        omission_note: "仅实际相关条目与聚合账面投影，不证明全部账目或逐条完整详情"
       ),
       optional_material(:absence_directives, text(sections[:absence_directives]),
         ref: "absence_directives:#{key}"
@@ -743,9 +766,10 @@ defmodule NovelApplication.AuthoringTaskBuilder do
         complete?: false,
         omission_note: "仅目标章与前后邻章结构窗口"
       ),
-      prior_prose_material(text(attrs[:prior_prose]), key, omissions),
+      prior_prose_material(text(attrs[:prior_prose]), key, omissions, sections),
       optional_material(:prior_summaries, text(sections[:prior_summaries]),
         ref: "prior_summaries:#{key}",
+        source_coverage: get_in(sections, [:material_coverage, "prior_summaries"]),
         complete?: false,
         omission_note: "仅供给所列派生摘要，不证明未读正文或当前版本完整"
       ),
@@ -754,13 +778,15 @@ defmodule NovelApplication.AuthoringTaskBuilder do
       ),
       optional_material(:creative_facts, text(sections[:creative_facts]),
         ref: "creative_facts:#{key}",
+        source_coverage: get_in(sections, [:material_coverage, "creative_facts"]),
         complete?: not facts_truncated?,
-        omission_note: truncation_note(facts_truncated?, "已确认事实按分组上限截断")
+        omission_note: truncation_note(facts_truncated?, "已确认事实按分组上限或单条正文预算截断")
       ),
       optional_material(:style_guide, text(sections[:style_guide]),
         ref: "style_guide:#{key}",
+        source_coverage: get_in(sections, [:material_coverage, "style_guide"]),
         complete?: not style_truncated?,
-        omission_note: truncation_note(style_truncated?, "风格条目录入按上限截断")
+        omission_note: truncation_note(style_truncated?, "风格条目按上限或单条正文预算截断")
       ),
       optional_material(:execution_brief, text(attrs[:execution_brief]),
         ref: "execution_brief:#{key}",
@@ -769,8 +795,9 @@ defmodule NovelApplication.AuthoringTaskBuilder do
       ),
       optional_material(:progress_state, text(sections[:progress_state]),
         ref: "progress_state:#{key}",
+        source_coverage: get_in(sections, [:material_coverage, "progress_state"]),
         complete?: false,
-        omission_note: "账面投影最多 6 条相关弧光/伏笔"
+        omission_note: "仅实际相关条目与聚合账面投影，不证明全部账目或逐条完整详情"
       ),
       optional_material(:work_skeleton, text(sections[:work_skeleton]),
         ref: "work_skeleton:#{key}"
@@ -786,14 +813,15 @@ defmodule NovelApplication.AuthoringTaskBuilder do
     |> Enum.reject(&is_nil/1)
   end
 
-  defp prior_prose_material(prose, _key, _omissions) when prose == "", do: nil
+  defp prior_prose_material(prose, _key, _omissions, _sections) when prose == "", do: nil
 
-  defp prior_prose_material(_prose, key, omissions) do
+  defp prior_prose_material(prose, key, omissions, sections) do
     complete? = is_nil(omissions)
 
-    material(:prior_prose, "prior_prose:#{key}",
+    projected_material(:prior_prose, "prior_prose:#{key}", prose,
       complete?: complete?,
-      omission_note: if(complete?, do: nil, else: omissions)
+      omission_note: if(complete?, do: nil, else: omissions),
+      source_coverage: get_in(sections, [:material_coverage, "prior_prose"])
     )
   end
 
@@ -868,11 +896,23 @@ defmodule NovelApplication.AuthoringTaskBuilder do
           ref -> ref
         end
 
-      material(kind, ref,
+      projected_material(kind, ref, text_content,
         complete?: Keyword.get(opts, :complete?),
-        omission_note: Keyword.get(opts, :omission_note)
+        omission_note: Keyword.get(opts, :omission_note),
+        source_coverage: Keyword.get(opts, :source_coverage)
       )
     end
+  end
+
+  # A material projection is identified by the actual supplied bytes and
+  # coverage, not merely the chapter/work used to select it. This is a version
+  # of the view, not a fabricated revision of the underlying domain object.
+  defp projected_material(kind, ref, text, opts) do
+    version =
+      :crypto.hash(:sha256, :erlang.term_to_binary({kind, ref, text, opts}, [:deterministic]))
+      |> Base.encode16(case: :lower)
+
+    material(kind, "#{ref}:sha256:#{version}", Keyword.put(opts, :version, version))
   end
 
   defp kind_ref(kind, content), do: "#{kind}:" <> short_hash(content)

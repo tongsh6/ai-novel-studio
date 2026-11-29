@@ -20,6 +20,7 @@ defmodule NovelApplication.AuthorActionAdmission do
   alias NovelApplication.AgentRunStartup
   alias NovelApplication.ApprovalAudit
   alias NovelApplication.AuthorActionDecision
+  alias NovelApplication.ProseQualityService
   alias NovelApplication.TurnInteractionService
   alias NovelDomain.AgentRun
   alias NovelDomain.AuthorActionInput
@@ -88,6 +89,9 @@ defmodule NovelApplication.AuthorActionAdmission do
          {:ok, key_attrs} <- key_attrs(run, input) do
       receipt_id = Ecto.UUID.generate()
       digest = ActionIdempotencyLedger.action_semantic_digest(input)
+      # The transaction below proves this exact source before the run is
+      # persisted or published. Caller-supplied lineage is not a source.
+      run = %{run | origin_turn_ref: input.source_turn_ref, origin_frame_ref: nil}
       run = put_receipt_identity(run, receipt_id)
 
       {:ok,
@@ -123,6 +127,7 @@ defmodule NovelApplication.AuthorActionAdmission do
              :ok <- ActionValidator.validate(plan.action_input, source),
              {:ok, receipt} <-
                AuthorActionReceiptRepo.insert_strict(plan.key_attrs, plan.result),
+             :ok <- ensure_current_quality_target(plan.run, plan.action_input, source),
              {:ok, snapshot} <- AgentRunPersistence.snapshot(plan.run, state, :delivery),
              {:ok, _run} <- AgentRunPersistence.commit(snapshot) do
           {:ok, receipt}
@@ -573,6 +578,28 @@ defmodule NovelApplication.AuthorActionAdmission do
       digest -> digest == ActionIdempotencyLedger.payload_digest(input)
     end
   end
+
+  # First admission only: the original historical card cannot revive a resolved draft.
+  # The strict insert above is rolled back on failure; duplicate receipts keep their replay semantics.
+  defp ensure_current_quality_target(run, %{action_type: "revise_from_findings"} = input, source) do
+    pending = WorkSessionRepo.adoption_inbox(run.work_id).pending_adoptions
+    matches = Enum.filter(pending, &(field(&1, :artifact_id) == input.target_ref))
+
+    case matches do
+      [entry] ->
+        if field(entry, :source_session_id) == run.session_id and
+             field(entry, :source_turn_ref) == input.source_turn_ref and
+             field(entry, :adoption_status) == "TENTATIVE" and
+             ProseQualityService.reviewed_source_matches?(source, entry),
+           do: :ok,
+           else: {:error, :quality_revision_target_not_current}
+
+      _ ->
+        {:error, :quality_revision_target_not_current}
+    end
+  end
+
+  defp ensure_current_quality_target(_run, _input, _source), do: :ok
 
   defp load_source(run, input) do
     case source_turn_result(run.work_id, run.session_id, input.source_turn_ref) do

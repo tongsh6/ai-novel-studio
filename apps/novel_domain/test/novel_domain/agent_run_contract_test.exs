@@ -44,6 +44,32 @@ defmodule NovelDomain.AgentRunContractTest do
     assert plain.author_turn == nil
   end
 
+  test "B01 父执行段与入口引用分别保留，空值不是伪造 frame" do
+    attrs = %{
+      run_id: "run-origin",
+      workspace_id: "ws",
+      work_id: "work",
+      session_id: "session",
+      parent_turn_ref: "execution-parent",
+      origin_turn_ref: "author-origin",
+      profile_ref: "character_design_with_context_v1",
+      authority_scope: %{production_write: false, allowed_tools: ["read_character"]},
+      goal: %{text: "真实来源", version: 1}
+    }
+
+    assert {:ok, run} = AgentRun.new(attrs)
+    assert run.parent_turn_ref == "execution-parent"
+    assert run.origin_turn_ref == "author-origin"
+    assert run.origin_frame_ref == nil
+    assert {:ok, restored} = AgentRun.new(Jason.decode!(Jason.encode!(attrs)))
+    assert restored.origin_turn_ref == "author-origin"
+    assert restored.origin_frame_ref == nil
+    assert {:error, errors} = AgentRun.new(Map.put(attrs, :origin_turn_ref, ""))
+    assert "origin_turn_ref is invalid" in errors
+    assert {:error, errors} = AgentRun.new(Map.put(attrs, :origin_frame_ref, 42))
+    assert "origin_frame_ref is invalid" in errors
+  end
+
   test "目标规范化和恢复保留真实作者输入来源，内部目标文本不冒充原文字节" do
     attrs = %{
       run_id: "run_goal_source",

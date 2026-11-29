@@ -14,7 +14,6 @@ defmodule NovelApplication.CP2ContinuityContextTest do
   alias NovelDomain.DialogueContext
   alias NovelDomain.DialogueFrame
   alias NovelDomain.MicroPlan
-  alias NovelDomain.OrchestratorDecision
 
   @work "work-cp2"
   @titles ["第一章", "第二章", "第三章", "第四章", "第五章"]
@@ -85,17 +84,6 @@ defmodule NovelApplication.CP2ContinuityContextTest do
     }
   end
 
-  defp allow_decision do
-    %OrchestratorDecision{
-      decision_id: "d-allow",
-      turn_id: "turn-cp2",
-      frame_ref: "frame-cp2",
-      decision_type: :allow_tool,
-      decision_status: :decided,
-      reason_codes: ["gates_passed", "tool:prose_writing"]
-    }
-  end
-
   defp run(opts) do
     {:ok, agent} = Agent.start_link(fn -> [] end)
 
@@ -120,7 +108,6 @@ defmodule NovelApplication.CP2ContinuityContextTest do
     base = %{
       frame: frame(),
       plan: plan(opts[:action] || %{}),
-      decision: allow_decision(),
       context: %DialogueContext{
         work_id: @work,
         current_chapters: chapters,
@@ -150,7 +137,9 @@ defmodule NovelApplication.CP2ContinuityContextTest do
   defp maybe_put(map, key, value), do: Map.put(map, key, value)
 
   defp reader_for(prose_by_ref) do
-    fn _work, chapter -> Map.get(prose_by_ref, chapter, "") end
+    NovelApplication.TestAgenticLoopFixtures.prose_reader(fn _work, chapter ->
+      Map.get(prose_by_ref, chapter, "")
+    end)
   end
 
   defp summary_reader(by_ref_map, previous_list) do

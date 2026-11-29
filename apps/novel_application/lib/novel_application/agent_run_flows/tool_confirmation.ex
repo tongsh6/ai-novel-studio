@@ -15,6 +15,7 @@ defmodule NovelApplication.AgentRunFlows.ToolConfirmation do
   alias NovelApplication.AgentRunFlows.AuthoringSession
   alias NovelApplication.ContextAssembler
   alias NovelApplication.ExecutionOrchestrator
+  alias NovelApplication.ProseQualityService
   alias NovelApplication.ProviderActivityProjector
   alias NovelApplication.TraceWriter
   alias NovelApplication.TurnExecutionService
@@ -72,12 +73,7 @@ defmodule NovelApplication.AgentRunFlows.ToolConfirmation do
            {:ok, context} <- assemble_context(run, author.text, spec),
            {:ok, frame} <- build_frame(run, turn_id, source, author),
            plan = %{plan | turn_id: frame.turn_id},
-           {:ok, binding} <- build_binding(action_input, source, context, behavior_ref, turn_id),
-           {decision, _behavior} <-
-             ExecutionOrchestrator.decide(frame, plan,
-               confirmation_binding: binding,
-               gate_context: gate_context(binding, run)
-             ) do
+           {:ok, binding} <- build_binding(action_input, source, context, behavior_ref, turn_id) do
         execute_decision_step(%{
           run: run,
           sequence: sequence,
@@ -86,7 +82,6 @@ defmodule NovelApplication.AgentRunFlows.ToolConfirmation do
           frame: frame,
           plan: plan,
           context: context,
-          decision: decision,
           behavior_ref: behavior_ref,
           binding: binding
         })
@@ -96,76 +91,87 @@ defmodule NovelApplication.AgentRunFlows.ToolConfirmation do
     end
   end
 
-  # 决策执行上下文（run/sequence/snapshot/spec/frame/plan/context/decision/behavior_ref/binding）
-  # 合并为单一 map，避免 10 元函数签名；执行体在函数开头解构，语义不变。
-  defp execute_decision_step(ctx) do
-    if ctx.decision.decision_type == :allow_tool do
-      execute_allowed(ctx)
-    else
-      execute_blocked(ctx)
+  defp execute_decision_step(
+         %{frame: frame, plan: plan, binding: binding, run: run, snapshot: snapshot, spec: spec} =
+           ctx
+       ) do
+    case TurnExecutionService.execute(
+           frame,
+           plan,
+           fn -> execution_input(ctx) end,
+           confirmation_binding: binding,
+           gate_context: gate_context(binding, run),
+           on_admitted: fn decision ->
+             emit_stage(
+               snapshot,
+               :tool_started,
+               "已确认动作通过重新裁决，开始执行。",
+               ["author_confirmed_action_allowed"],
+               [plan.plan_id, decision.decision_id],
+               %{
+                 stage: :author_action_execution_started,
+                 tool_name: action_target(spec),
+                 plan_ref: plan.plan_id,
+                 decision_ref: decision.decision_id
+               }
+             )
+           end
+         ) do
+      {:result, _context, result} -> finish_tool_step(ctx, result)
+      {:blocked, decision, _behavior} -> execute_blocked(Map.put(ctx, :decision, decision))
     end
   end
 
-  defp execute_allowed(ctx) do
-    %{
-      run: run,
-      sequence: sequence,
-      snapshot: snapshot,
-      spec: spec,
-      frame: frame,
-      plan: plan,
-      context: context,
-      decision: decision,
-      behavior_ref: behavior_ref,
-      binding: binding
-    } = ctx
-
-    emit_stage(
-      snapshot,
-      :tool_started,
-      "已确认动作通过重新裁决，开始执行。",
-      ["author_confirmed_action_allowed"],
-      [plan.plan_id, decision.decision_id],
-      %{
-        stage: :author_action_execution_started,
-        tool_name: action_target(spec),
-        plan_ref: plan.plan_id,
-        decision_ref: decision.decision_id
-      }
-    )
-
+  defp execution_input(%{
+         run: run,
+         snapshot: snapshot,
+         spec: spec,
+         frame: frame,
+         plan: plan,
+         context: context
+       }) do
     provider_execution =
       spec
       |> Map.get(:provider_execution)
       |> ProviderActivityProjector.with_stage_sink(snapshot, purpose: :tool)
 
-    {turn_result, trace, transcript} =
-      TurnExecutionService.execute(%{
-        frame: frame,
-        plan: plan,
-        decision: decision,
-        candidates: [],
-        context: context,
-        author_input: %{
-          text: spec.author_message.text,
-          turn_id: spec.author_message.turn_ref,
-          author_goal_text: spec.author_message.text,
-          author_goal_source_ref: spec.author_message.turn_ref
-        },
-        source_turn_ref: spec.action_input.source_turn_ref,
-        provider_execution: provider_execution,
-        quality_provider_execution: provider_execution,
-        chapter_prose_reader: NovelApplication.persistence_chapter_prose_reader(),
-        chapter_summary_reader: NovelApplication.persistence_chapter_summary_reader(),
-        character_reader: NovelApplication.persistence_character_reader(),
-        assumption_reader: NovelApplication.persistence_assumption_character_reader(),
-        ledger_reader: NovelApplication.persistence_ledger_reader(),
-        memory_reader: NovelApplication.persistence_memory_reader(),
-        agent_run: run,
-        tool_admission: Map.get(snapshot, :tool_admission),
-        idempotency_suffix: "_confirmed"
-      })
+    %{
+      frame: frame,
+      plan: plan,
+      candidates: [],
+      context: context,
+      author_input: %{
+        text: spec.author_message.text,
+        turn_id: spec.author_message.turn_ref,
+        author_goal_text: spec.author_message.text,
+        author_goal_source_ref: spec.author_message.turn_ref
+      },
+      source_turn_ref: spec.action_input.source_turn_ref,
+      provider_execution: provider_execution,
+      quality_provider_execution: ProseQualityService.evaluator_execution(spec, snapshot),
+      chapter_prose_reader: NovelApplication.persistence_chapter_prose_reader(),
+      chapter_summary_reader: NovelApplication.persistence_chapter_summary_reader(),
+      character_reader: NovelApplication.persistence_character_reader(),
+      assumption_reader: NovelApplication.persistence_assumption_character_reader(),
+      ledger_reader: NovelApplication.persistence_ledger_reader(),
+      memory_reader: NovelApplication.persistence_memory_reader(),
+      agent_run: run,
+      tool_admission: Map.get(snapshot, :tool_admission),
+      idempotency_suffix: "_confirmed"
+    }
+  end
 
+  defp finish_tool_step(
+         %{
+           run: run,
+           sequence: sequence,
+           snapshot: snapshot,
+           spec: spec,
+           behavior_ref: behavior_ref,
+           binding: binding
+         },
+         {turn_result, trace, transcript}
+       ) do
     turn_result =
       turn_result
       |> Map.put(:parent_turn_id, spec.action_input.source_turn_ref)
@@ -175,29 +181,51 @@ defmodule NovelApplication.AgentRunFlows.ToolConfirmation do
       |> put_trace_source(spec, behavior_ref)
       |> put_binding_proof(binding)
 
-    emit_stage(
-      snapshot,
-      :tool_completed,
-      "作者确认的动作已处理，结果作为新的待处理候选返回。",
-      ["author_confirmed_action_processed"],
-      artifact_refs(turn_result),
-      %{
-        stage: :author_action_execution_completed,
-        tool_name: action_target(spec),
-        turn_ref: turn_result.turn_id
-      }
-    )
+    if TurnExecutionService.missing_blocked?(turn_result) do
+      emit_stage(
+        snapshot,
+        :gate_decided,
+        turn_result.assistant_message.text,
+        [turn_result.trace_summary.no_tool_reason],
+        [turn_result.orchestrator_decision.decision_id],
+        %{stage: :author_action_execution_blocked, first_blocking_gate: "missing_policy"}
+      )
+    else
+      emit_stage(
+        snapshot,
+        :tool_completed,
+        "作者确认的动作已处理，结果作为新的待处理候选返回。",
+        ["author_confirmed_action_processed"],
+        artifact_refs(turn_result),
+        %{
+          stage: :author_action_execution_completed,
+          tool_name: action_target(spec),
+          turn_ref: turn_result.turn_id
+        }
+      )
+    end
 
-    {:ok,
-     result_map(
-       run,
-       sequence,
-       turn_result,
-       trace,
-       transcript,
-       snapshot,
-       spec
-     )}
+    result = result_map(run, sequence, turn_result, trace, transcript, snapshot, spec)
+
+    if TurnExecutionService.missing_blocked?(turn_result) do
+      wait = %{
+        result.loop_decision
+        | decision_type: :await_author,
+          summary: turn_result.assistant_message.text,
+          reason_codes: [turn_result.trace_summary.no_tool_reason],
+          evaluation_of_last: %{advanced: false, plan_holds: true, new_constraint: nil}
+      }
+
+      {:ok,
+       %{
+         result
+         | loop_status: :awaiting_author,
+           loop_decision: wait,
+           step: %{result.step | status: :skipped}
+       }}
+    else
+      {:ok, result}
+    end
   end
 
   defp execute_blocked(ctx) do
@@ -404,10 +432,7 @@ defmodule NovelApplication.AgentRunFlows.ToolConfirmation do
   defp gate_context(binding, run) do
     run
     |> ExecutionOrchestrator.gate_context_for_run()
-    |> Map.merge(%{
-      idempotency: %{key: binding.idempotency_key},
-      behavior_resolution: :author_confirmed
-    })
+    |> Map.put(:idempotency, %{key: binding.idempotency_key})
   end
 
   defp put_binding_proof(turn_result, binding) do

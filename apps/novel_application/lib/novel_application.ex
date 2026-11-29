@@ -97,6 +97,11 @@ defmodule NovelApplication do
     if inject_persistence?(), do: NovelPersistence.WorkspaceContext.context_fetcher_with_query()
   end
 
+  @doc "当前作品/会话的明确行为快照，与作者动作受理共用现有持久读取契约。"
+  def persistence_behavior_snapshot_reader do
+    if inject_persistence?(), do: &NovelPersistence.WorkSessionRepo.latest_behavior_snapshot/2
+  end
+
   @doc """
   返回 trace_persister 用于注入 DialogueGateway。启用真实持久化时返回 DB persister。
   """
@@ -142,11 +147,12 @@ defmodule NovelApplication do
   end
 
   @doc """
-  返回章节正文读端口：(work_id, chapter_title) -> 该章已采纳正文（续写/重写衔接用）。
-  未启用真实持久化时返回 nil（视为无前文，prose_writing 不带本章已采纳正文）。
+  返回章节正文读端口：(work_id, chapter_ref) -> {:ok, current accepted material} | {:error, reason}。
+  正文与稿件版本来自同一 canonical 读取；未启用持久化时 nil 表示未读，而非真实空正文。
   """
   def persistence_chapter_prose_reader do
-    if inject_persistence?(), do: &NovelPersistence.ReadingProjectionRepo.accepted_chapter_prose/2
+    if inject_persistence?(),
+      do: &NovelPersistence.ReadingProjectionRepo.accepted_chapter_material/2
   end
 
   @doc """

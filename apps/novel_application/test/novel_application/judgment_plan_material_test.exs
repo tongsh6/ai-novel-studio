@@ -431,7 +431,8 @@ defmodule NovelApplication.JudgmentPlanMaterialTest do
                  work_id: work.id,
                  session_id: session.id,
                  turn_id: "mixed-plan-author",
-                 chapter_prose_reader: fn _, _ -> "" end,
+                 chapter_prose_reader:
+                   NovelApplication.TestAgenticLoopFixtures.prose_reader(fn _, _ -> "" end),
                  chapter_summary_reader: %{},
                  character_reader: fn _ -> [] end
                },
@@ -538,7 +539,111 @@ defmodule NovelApplication.JudgmentPlanMaterialTest do
     refute_receive {:mixed_plan_request, _, _}, 100
   end
 
-  defp mixed_plan_execution(parent, memory_ref) do
+  test "计划实读后记忆更新，下一实际 Writer 撤销旧观察与 Base，不重读注入新正文" do
+    parent = self()
+    {:ok, work} = WorkService.create(%{title: "计划材料版本变更"})
+    {:ok, session} = WorkSessionRepo.ensure_active_for_work(work.id)
+
+    memory =
+      %MemoryItem{}
+      |> MemoryItem.changeset(%{
+        id: Ecto.UUID.generate(),
+        work_id: work.id,
+        content: "旧规则独有内容",
+        summary: "规则",
+        type: MemoryType.style_rule(),
+        scope: "WORK",
+        status: MemoryStatus.confirmed(),
+        source_type: MemorySourceType.author_confirmed(),
+        recallable: true,
+        version: 7,
+        tags: []
+      })
+      |> Repo.insert!()
+
+    ref = "memory:#{memory.id}"
+    execution = mixed_plan_execution(parent, ref, [])
+
+    assert {:ok, spec} =
+             DialoguePlanningService.plan_agent_run(
+               %{
+                 text: "先核对指定资料，再给出一个待采纳世界设定。",
+                 workspace_id: work.id,
+                 work_id: work.id,
+                 session_id: session.id,
+                 turn_id: "stale-plan-author",
+                 chapter_prose_reader:
+                   NovelApplication.TestAgenticLoopFixtures.prose_reader(fn _, _ -> "" end),
+                 chapter_summary_reader: %{},
+                 character_reader: fn _ -> [] end
+               },
+               nil,
+               execution
+             )
+
+    assert {:ok, run} = AgentRun.new(spec.run_attrs)
+
+    initial = %{stage_state: %{}, observations: [], events: [], stage_sink: fn _ -> :ok end}
+    # Execute the real planned steps individually so the author update is
+    # deterministically between the completed read and the next writer.
+    {run, snapshot, sequence} =
+      Enum.reduce_while(1..6, {run, initial, 1}, fn sequence, {run, snapshot, _} ->
+        assert {:execute, step, _, _} = spec.next_step_planner.(run, sequence, snapshot)
+        assert {:ok, result} = step.(run, sequence, snapshot)
+
+        snapshot = %{
+          snapshot
+          | stage_state: Map.merge(snapshot.stage_state, Map.get(result, :stage_state, %{})),
+            observations: snapshot.observations ++ Map.get(result, :observations, [])
+        }
+
+        # The server handles budget_profile separately from AgentRun fields.
+        run = struct(run, Map.get(result, :run_patch, %{}))
+
+        reads =
+          Enum.filter(
+            Map.get(result, :observations, []),
+            &(&1.structured_payload[:tool] == "memory_recall")
+          )
+
+        if reads == [],
+          do: {:cont, {run, snapshot, sequence + 1}},
+          else: {:halt, {run, snapshot, sequence + 1}}
+      end)
+
+    assert {:ok, before} =
+             AuthoringTranscript.to_request_ir(snapshot.stage_state.judgment_transcript)
+
+    assert [old] = RequestIR.visible_observations(before)
+    assert old.content["summary"] == "旧规则独有内容"
+    assert old.versions == %{ref => 7}
+    assert ref in RequestIR.usable_base_refs(before)
+
+    memory |> Ecto.Changeset.change(content: "新规则独有内容", version: 8) |> Repo.update!()
+    assert {:execute, step, _, _} = spec.next_step_planner.(run, sequence, snapshot)
+    assert {:ok, _result} = step.(run, sequence, snapshot)
+    assert_receive {:mixed_plan_request, :writer, request}, 1_000
+    assert [effective] = RequestIR.visible_observations(request)
+    assert effective == %{old | status: "stale"}
+    refute ref in RequestIR.usable_base_refs(request)
+    assert RequestIR.usable_observations(request) == []
+    assert {:error, _} = RequestIR.validate_used_refs(request, [ref])
+    task = TestProviderPrompt.scope_content(request)["authoring_task"]
+    refute Enum.any?(task["materials"], &(&1["ref"] == ref))
+    assert Enum.any?(request.messages, &(&1 in before.messages and &1.role == "scope_update"))
+
+    for target <- ~w(chat_completions responses_api anthropic_messages) do
+      assert {:ok, wire} = Projection.project(request, target)
+      encoded = Jason.encode!(wire)
+      assert encoded =~ "stale"
+      assert encoded =~ "旧规则独有内容"
+      refute encoded =~ "新规则独有内容"
+    end
+
+    assert Repo.get!(MemoryItem, memory.id).version == 8
+  end
+
+  defp mixed_plan_execution(parent, memory_ref, used_refs \\ nil) do
     %Execution{
       result_fn: fn request ->
         names = Enum.map(request.tools, & &1.name)
@@ -564,6 +669,7 @@ defmodule NovelApplication.JudgmentPlanMaterialTest do
                           Jason.encode!(%{memory_ref: memory_ref, offset: 0})
                         ),
                         plan_step("write", "world_building", "act", "生成一个世界设定候选。")
+                        |> Map.put(:artifact_type, "world_setting")
                       ]
                     },
                     reason_codes: ["agent_plan_drafted"],
@@ -595,7 +701,7 @@ defmodule NovelApplication.JudgmentPlanMaterialTest do
                     self_report: %{
                       assumptions: [],
                       intended_reader_effect: "规则清晰",
-                      used_context_refs: [memory_ref],
+                      used_context_refs: used_refs || [memory_ref],
                       risk_flags: []
                     }
                   }

@@ -83,6 +83,84 @@ defmodule NovelApplication.AgenticPlanDraftPlannerTest do
     %{content: content, tool_calls: tool_calls, provider_output: output}
   end
 
+  test "世界产物类型在真实模型计划、序列化及已完成前缀校验中保持一致" do
+    run = %{probe_run() | profile_ref: "judgment_plan_v1"}
+    [context, prose] = plan_arguments()["plan"]["steps"]
+
+    world =
+      prose
+      |> Map.drop(["authoring_intent", "target_chapter", "requested_chapter_raw"])
+      |> Map.merge(%{
+        "target_tool_ref" => "world_building",
+        "description" => "生成世界观候选",
+        "success_criteria" => ["待采纳世界观候选"],
+        "artifact_type" => "world_rule_seed"
+      })
+
+    final = %{prose | "step_id" => "s3"}
+    arguments = put_in(plan_arguments(), ["plan", "steps"], [context, world, final])
+
+    # EX02: the profile supports this plan, but the current run does not grant the world tool.
+    assert {:error, {:plan_step_target_not_allowed, ["world_building"]}} =
+             AgenticPlanDraftPlanner.plan_from_result(
+               run,
+               provider_result_with_arguments("", arguments)
+             )
+
+    tools = ["prose_writing", "world_building"]
+
+    run = %{
+      run
+      | authority_scope: Map.put(run.authority_scope, :allowed_tools, tools),
+        policy: %{run.policy | allowed_tool_refs: tools}
+    }
+
+    assert {:ok, plan, _} =
+             AgenticPlanDraftPlanner.plan_from_result(
+               run,
+               provider_result_with_arguments("", arguments)
+             )
+
+    assert [_, %{artifact_type: "world_rule_seed"}, _] = plan.steps
+
+    assert {:ok, restored} =
+             NovelDomain.AgentPlan.new(Jason.decode!(Jason.encode!(Map.from_struct(plan))))
+
+    assert restored.steps == plan.steps
+    completed = %{run | plan: restored, completed_step_refs: ["s1", "s2"]}
+    assert :ok = AgenticPlanDraftPlanner.validate_completed_prefix(completed, plan)
+
+    changed = %{
+      plan
+      | steps: List.update_at(plan.steps, 1, &Map.put(&1, :artifact_type, "style_rule_seed"))
+    }
+
+    assert {:error, :completed_prefix_changed} =
+             AgenticPlanDraftPlanner.validate_completed_prefix(completed, changed)
+
+    missing =
+      put_in(arguments, ["plan", "steps"], [context, Map.delete(world, "artifact_type"), final])
+
+    assert {:error, :world_artifact_type_required} =
+             AgenticPlanDraftPlanner.plan_from_result(
+               run,
+               provider_result_with_arguments("", missing)
+             )
+
+    cross =
+      put_in(arguments, ["plan", "steps"], [
+        Map.put(context, "artifact_type", "world_setting"),
+        world,
+        final
+      ])
+
+    assert {:error, _} =
+             AgenticPlanDraftPlanner.plan_from_result(
+               run,
+               provider_result_with_arguments("", cross)
+             )
+  end
+
   @tag :b71_canonical
   test "B71 独立起草纠错与计划修订沿同一 canonical 历史，作者原话保持独立" do
     run = probe_run()
@@ -359,7 +437,8 @@ defmodule NovelApplication.AgenticPlanDraftPlannerTest do
             "kind" => "act",
             "description" => "调用 world_building 推演设定",
             "success_criteria" => [],
-            "target_tool_ref" => "world_building"
+            "target_tool_ref" => "world_building",
+            "artifact_type" => "world_setting"
           }
         ]
       },
@@ -475,19 +554,28 @@ defmodule NovelApplication.AgenticPlanDraftPlannerTest do
       assert step.target_word_count == 20_000
     end
 
-    test "target_chapter_ref 随步骤解析：合法 ref 保留，标题/坏 uuid 归 nil（B25 CP2b）" do
+    test "target_chapter_ref 合法保留；错误引用拒绝，不回退标题（B87 S1）" do
       ref = "chapter:44444444-4444-4444-8444-444444444444"
 
       step = drafted_act_step(Map.put(base_act_step(), "target_chapter_ref", ref))
       assert step.target_chapter_ref == ref
       assert step.target_chapter == "第01章：开端"
 
-      for invalid <- ["灰烬中的手印", "chapter:not-a-uuid", "", nil] do
-        invalid_step = drafted_act_step(Map.put(base_act_step(), "target_chapter_ref", invalid))
-        assert invalid_step.target_chapter_ref == nil
-        # title 坐标不受坏 ref 影响（旧路径兼容）。
-        assert invalid_step.target_chapter == "第01章：开端"
+      for invalid <- ["灰烬中的手印", "chapter:not-a-uuid", ""] do
+        execution = %Execution{
+          result_fn: fn _ ->
+            {:ok, act_provider_result(Map.put(base_act_step(), "target_chapter_ref", invalid))}
+          end
+        }
+
+        assert {:error, {:agent_plan_protocol_violation, reason}, _} =
+                 AgenticPlanDraftPlanner.draft_plan_with_meta(probe_run(), execution)
+
+        assert reason in [:invalid_target_chapter_ref, :invalid_plan_tool_arguments]
       end
+
+      assert drafted_act_step(Map.put(base_act_step(), "target_chapter_ref", nil)).target_chapter_ref ==
+               nil
     end
 
     test "rewrite authoring_intent 随步骤解析" do

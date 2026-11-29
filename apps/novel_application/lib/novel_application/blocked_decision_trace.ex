@@ -37,8 +37,19 @@ defmodule NovelApplication.BlockedDecisionTrace do
 
     {trace, _summary} = TraceWriter.record_with_decision(frame, plan, decision, turn_result, nil)
 
+    persist_undelivered(trace, run, trace_persister)
+  end
+
+  @doc "Record a real blocked decision without claiming a delivered TurnResult."
+  def persist_undelivered(%NovelDomain.DecisionTrace{} = trace, run, trace_persister) do
+    diagnostic = %{
+      trace
+      | turn_result_ref: nil,
+        event_order: Enum.reject(trace.event_order, &(&1 == :turn_result_emitted))
+    }
+
     DialogueGateway.persist_turn_trace(
-      {:ok, turn_result, trace, [], nil},
+      {:ok, nil, diagnostic, [], nil},
       workspace_id(run),
       session_id(run),
       trace_persister

@@ -124,6 +124,64 @@ defmodule NovelWeb.WorkspaceChannelTest do
     assert_reply(ref, :error, %{reason: "input_identity_conflict"})
   end
 
+  test "B01 已受理的真实作者输入拥有可重放来源，frame hint 不成为入口" do
+    prior = Application.fetch_env(:novel_web, :persistence)
+
+    Application.put_env(
+      :novel_web,
+      :persistence,
+      Keyword.put(prior_persistence(prior), :inject_real_persistence, true)
+    )
+
+    on_exit(fn -> restore_persistence(prior) end)
+
+    {:ok, work} = NovelApplication.WorkService.create(%{title: "真实来源验证"})
+    {:ok, session} = NovelApplication.WorkSessionService.create(work.id)
+
+    {:ok, _, socket} =
+      UserSocket
+      |> socket("user_id", %{})
+      |> subscribe_and_join(WorkspaceChannel, "workspace:#{work.id}", %{
+        work_id: work.id,
+        session_id: session.id
+      })
+
+    NovelApplication.TestAgentRunCleanup.register_task_caller(socket.channel_pid)
+    turn_id = "actual-origin-turn"
+    raw = "  聊聊创作方向。\n保持原话  "
+
+    payload = %{
+      text: raw,
+      turn_id: turn_id,
+      work_id: work.id,
+      session_id: session.id,
+      origin_frame_ref: "frame-not-created"
+    }
+
+    ref = push(socket, "user_message", payload)
+    assert_reply(ref, :ok, %{received: true, run_id: run_id})
+    NovelApplication.TestAgentRunCleanup.register_run(run_id)
+
+    assert_push(
+      "agent_run_state",
+      %{run_id: ^run_id, origin_turn_ref: ^turn_id, origin_frame_ref: nil},
+      @agent_run_timeout
+    )
+
+    assert_agent_run_stopped(run_id)
+
+    record = NovelPersistence.AgentRunLog.get_run(run_id)
+    assert record.origin_turn_ref == turn_id
+    assert record.origin_frame_ref == nil
+
+    assert {:ok, %{turn_id: ^turn_id, content: %{"text" => ^raw}}} =
+             NovelPersistence.InteractionLifecycle.receipt_input(work.id, session.id, run_id)
+
+    ref = push(socket, "user_message", payload)
+    assert_reply(ref, :ok, %{received: true, run_id: ^run_id})
+    assert NovelPersistence.AgentRunLog.get_run(run_id).origin_turn_ref == turn_id
+  end
+
   # UA-01 收口：user_message 主链统一先启动 AgentRun。问答 / 工具 / 写作分流都在
   # conversation_turn_v1 run 内继续推进，不再由 channel 保留同步 TurnResult fallback。
   test "user_message 返回 bounded AgentRun ack" do
@@ -175,7 +233,17 @@ defmodule NovelWeb.WorkspaceChannelTest do
       @agent_run_timeout
     )
 
-    assert_push("agent_run_state", %{run_id: ^run_id, status: _status}, @agent_run_timeout)
+    assert_push(
+      "agent_run_state",
+      %{
+        run_id: ^run_id,
+        status: _status,
+        parent_turn_ref: ^turn_id,
+        origin_turn_ref: ^turn_id,
+        origin_frame_ref: nil
+      },
+      @agent_run_timeout
+    )
 
     assert_push(
       "turn_result",
@@ -191,10 +259,26 @@ defmodule NovelWeb.WorkspaceChannelTest do
   end
 
   test "复合创作请求同样返回 AgentRun ack，不回落同步对话" do
+    prior = Application.fetch_env(:novel_web, :persistence)
+
+    Application.put_env(
+      :novel_web,
+      :persistence,
+      Keyword.put(prior_persistence(prior), :inject_real_persistence, true)
+    )
+
+    on_exit(fn -> restore_persistence(prior) end)
+
+    {:ok, work} = NovelApplication.WorkService.create(%{title: "复合创作回执"})
+    {:ok, session} = NovelApplication.WorkSessionService.create(work.id)
+
     {:ok, _, socket} =
       UserSocket
       |> socket("user_id", %{})
-      |> subscribe_and_join(WorkspaceChannel, "workspace:basic-agent-character")
+      |> subscribe_and_join(WorkspaceChannel, "workspace:#{work.id}", %{
+        work_id: work.id,
+        session_id: session.id
+      })
 
     NovelApplication.TestAgentRunCleanup.register_task_caller(socket.channel_pid)
 

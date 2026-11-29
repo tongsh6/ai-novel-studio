@@ -178,7 +178,7 @@ defmodule NovelApplication.JudgmentProtocol do
   @spec request_for_production(map(), atom()) :: RequestIR.t()
   def request_for_production(input, profile \\ :judgment) do
     with {:ok, transcript, _strip_history?} <- request_transcript(input, profile, %{}),
-         {:ok, request} <- prepare_request(transcript, profile) do
+         {:ok, request, _transcript} <- prepare_request(transcript, profile) do
       request
     else
       {:error, reason} -> raise ArgumentError, "invalid authoring transcript: #{inspect(reason)}"
@@ -276,8 +276,16 @@ defmodule NovelApplication.JudgmentProtocol do
   end
 
   defp prepare_request(transcript, profile) do
-    with {:ok, ir} <- AuthoringTranscript.to_request_ir(transcript) do
-      RequestIR.prepare_request(ir, profile_tool_options(profile))
+    with {:ok, ir} <- AuthoringTranscript.to_request_ir(transcript),
+         {:ok, qualified} <- AuthoringOperation.qualify_observations(ir),
+         {:ok, transcript} <-
+           if(qualified == ir,
+             do: {:ok, transcript},
+             else: AuthoringTranscript.from_request_ir(qualified)
+           ),
+         ir = qualified,
+         {:ok, request} <- RequestIR.prepare_request(ir, profile_tool_options(profile)) do
+      {:ok, request, transcript}
     end
   end
 
@@ -290,7 +298,7 @@ defmodule NovelApplication.JudgmentProtocol do
 
   defp invoke(exchange, transcript, input, profile, attempt) do
     case prepare_request(transcript, profile) do
-      {:ok, request} ->
+      {:ok, request, transcript} ->
         supplied_refs =
           request
           |> RequestIR.visible_observations()
@@ -381,6 +389,12 @@ defmodule NovelApplication.JudgmentProtocol do
              RequestIR.visible_observations(request)
            ),
          {:ok, judgment} <-
+           NovelApplication.ChapterStructureMaintenance.bind_judgment(
+             judgment,
+             field(request.run, :work_id),
+             RequestIR.visible_observations(request)
+           ),
+         {:ok, judgment} <-
            ChapterRevisionScope.bind_observed_targets(judgment, request),
          {:ok, judgment} <- AuthorContentRegistration.bind_judgment(judgment, request),
          :ok <- validate_pending_clarification(judgment, input) do
@@ -455,7 +469,7 @@ defmodule NovelApplication.JudgmentProtocol do
 
   defp correction_content(:invalid_character_role) do
     "本次响应未通过契约校验：invalid_character_role（无法确定要改成的叙事角色）。" <>
-      "narrative_role 只能取 PROTAGONIST/ANTAGONIST/SUPPORTING/MINOR/ENSEMBLE_POV；请用 ask_author 澄清或按作者原话选择合法值。"
+      JudgmentDecisionToolContract.target_fields_guidance()
   end
 
   defp correction_content(:exploration_continuation_mismatch) do
@@ -522,6 +536,29 @@ defmodule NovelApplication.JudgmentProtocol do
 
   defp correction_content({:invalid_tool_arguments, detail}),
     do: JudgmentToolContract.invalid_arguments_guidance(detail)
+
+  defp correction_content(
+         {:prose_parameter_field_conflict, %{capability: capability, fields: fields}}
+       ) do
+    "本次响应未通过契约校验：prose_parameter_field_conflict。当前能力未允许字段：#{Enum.join(fields, "、")}。" <>
+      JudgmentDecisionToolContract.specific_guidance(%{
+        tool: "judgment_decision",
+        action: "execute",
+        capability: capability
+      }) <>
+      "保留同一作者输入、来源、目标、范围与权限，只纠正不适用字段。"
+  end
+
+  defp correction_content(reason)
+       when reason in [
+              :missing_authoring_intent,
+              :invalid_prose_parameters,
+              :invalid_target_chapter_ref
+            ] do
+    "本次响应未通过契约校验：#{reason}。" <>
+      JudgmentDecisionToolContract.target_fields_guidance() <>
+      "保留同一作者输入、来源、目标、范围与权限；不要猜测未知对象或扩大操作。"
+  end
 
   # 范围字段纠错直接消费工具契约，不在协议层复制字段说明。
   defp correction_content({scope_field, reason})
@@ -640,6 +677,29 @@ defmodule NovelApplication.JudgmentProtocol do
   defp validated_transcript(transcript, %{action: "plan"} = judgment, receipt_context),
     do: validate_inline_plan_call(transcript, judgment, receipt_context)
 
+  defp validated_transcript(
+         transcript,
+         %{action: "execute", capability: "prose_writing"} = judgment,
+         receipt_context
+       ) do
+    scope = AuthoringTranscript.current_scope(transcript) || %{}
+
+    # 保留原生调用参数为唯一语义源；回执只标记真实输入、目标版本及已验身份。
+    close_calls(
+      transcript,
+      pending_call_ids(transcript),
+      "passed",
+      "judgment_validated",
+      %{
+        execution_authorized: false,
+        canon_written: false,
+        direct_prose_source_input_ref: judgment.reply_record.source_input_ref,
+        direct_prose_goal_version: get_in(scope, [:content, "goal", "version"])
+      },
+      receipt_context
+    )
+  end
+
   defp validated_transcript(transcript, _judgment, receipt_context),
     do: complete_validation(transcript, receipt_context)
 
@@ -703,6 +763,10 @@ defmodule NovelApplication.JudgmentProtocol do
     do: "invalid_native_tool_arguments"
 
   defp validation_reason_code({:invalid_tool_arguments, _detail}), do: "invalid_tool_arguments"
+
+  defp validation_reason_code({:prose_parameter_field_conflict, _detail}),
+    do: "prose_parameter_field_conflict"
+
   defp validation_reason_code({_, reason}) when is_atom(reason), do: Atom.to_string(reason)
   defp validation_reason_code(reason) when is_atom(reason), do: Atom.to_string(reason)
   defp validation_reason_code(_), do: "invalid_response"
@@ -926,7 +990,9 @@ defmodule NovelApplication.JudgmentProtocol do
         result = Map.put(judgment.provider_result, :tool_calls, [call])
 
         with {:ok, plan, meta} <-
-               NovelApplication.AgenticPlanDraftPlanner.plan_from_result(run, result),
+               NovelApplication.AgenticPlanDraftPlanner.plan_from_result(run, result,
+                 proposal: get_in(input, [:options, :plan_proposal])
+               ),
              :ok <- ExplorationPolicy.validate_inline_plan(plan, Map.get(input, :options, [])),
              do: {:ok, %{judgment | plan_result: %{plan: plan, meta: meta}}}
     end
@@ -1027,13 +1093,15 @@ defmodule NovelApplication.JudgmentProtocol do
          :ok <- AgentNarrativeSource.verify_tool_call(result, call) do
       case location do
         :content -> control_content_narrative(result, field(result, :content))
+        :optional_content -> optional_content_narrative(result, field(result, :content))
         :none -> {:ok, nil, nil}
         {:tool_field, key} -> tool_narrative(result, call, args, key)
       end
     end
   end
 
-  defp validate_content_location(_result, _call, :content), do: :ok
+  defp validate_content_location(_result, _call, location)
+       when location in [:content, :optional_content], do: :ok
 
   defp validate_content_location(_result, _call, :invalid),
     do: {:error, :invalid_tool_combination}
@@ -1050,6 +1118,11 @@ defmodule NovelApplication.JudgmentProtocol do
       {:error, reason}
     end
   end
+
+  defp optional_content_narrative(_result, text) when text in [nil, ""],
+    do: {:ok, nil, nil}
+
+  defp optional_content_narrative(result, text), do: control_content_narrative(result, text)
 
   defp control_content_narrative(result, text) do
     valid? =
@@ -1153,12 +1226,16 @@ defmodule NovelApplication.JudgmentProtocol do
     judgment = %{
       action: operation,
       capability: field(args, :capability),
+      artifact_type: field(args, :artifact_type),
+      change_plan: field(args, :change_plan),
       frame_type: frame_type(operation),
       pending_artifact_ref: field(args, :pending_artifact_ref),
       adopted_content_ref: field(args, :adopted_content_ref),
       modification_scope: field(args, :modification_scope),
       target_segment_ids: field(args, :target_segment_ids),
       character_ref: field(args, :character_ref),
+      narrative_role: field(args, :narrative_role),
+      exclusive_protagonist: field(args, :exclusive_protagonist),
       explore_request: explore_request(field(args, :explore_request)),
       candidate_directions: field(args, :candidate_directions) || [],
       profile_revision: profile_revision_args(args),
@@ -1184,16 +1261,16 @@ defmodule NovelApplication.JudgmentProtocol do
           dialogue_goal: field(args, :dialogue_goal),
           narrative: text,
           narrative_source: source,
-          reply_record: reply_record(operation, args, text, source, input)
+          reply_record: reply_record(operation, args, result, text, source, input)
         })
     end
   end
 
-  defp reply_record(operation, args, text, source, input) do
+  defp reply_record(operation, args, result, text, source, input) do
     observations = input[:observations] || []
 
     %{
-      provider_call_ref: source.provider_call_ref,
+      provider_call_ref: field(field(result, :provider_output), :provider_call_ref),
       author_narrative_source: source,
       task_policy_version: AuthoringTaskPolicy.version(),
       protocol_version: JudgmentToolContract.version(),

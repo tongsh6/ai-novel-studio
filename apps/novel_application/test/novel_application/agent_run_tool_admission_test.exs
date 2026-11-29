@@ -250,10 +250,30 @@ defmodule NovelApplication.AgentRunToolAdmissionTest do
   defp old_goal_result(:worker_down), do: exit(:superseded_worker_lost)
 
   defp invoke(run, snapshot, ref, opts \\ []) do
+    frame = %NovelDomain.DialogueFrame{
+      schema_version: "3.0-draft",
+      frame_id: "frame-#{run.run_id}-#{run.current_step_ref || run.goal.version}",
+      turn_id:
+        NovelApplication.AgentRunFlows.TurnBinding.turn_id(
+          run,
+          length(run.completed_step_refs) + 1
+        ),
+      workspace_id: run.workspace_id,
+      primary: true,
+      frame_type: :execution_candidate,
+      source_refs: %{},
+      dialogue_goal: %{summary: "actual adapter"},
+      tool_need: %{needs_tool: true, reason_code: :tool_needed},
+      execution_readiness: :ready,
+      author_visible_draft: %{message: "测试步骤"},
+      evidence_summary: %{},
+      uncertainty: []
+    }
+
     req = %ToolRequest{
       tool_request_id: ref,
-      turn_id: run.parent_turn_ref,
-      frame_ref: run.origin_frame_ref,
+      turn_id: frame.turn_id,
+      frame_ref: frame.frame_id,
       decision_ref:
         if(Keyword.get(opts, :invalid_authorization), do: nil, else: "decision:" <> ref),
       tool_name: "text_analysis",

@@ -1597,6 +1597,9 @@ defmodule NovelWeb.WorkspaceChannelContractTest do
       assert_reply(ref, :ok, %{action_status: "running", run_id: run_id})
       NovelApplication.TestAgentRunCleanup.register_run(run_id)
       assert is_binary(run_id)
+
+      assert {:ok, %{run: %{origin_turn_ref: nil, origin_frame_ref: nil}}} =
+               NovelApplication.AgentRunService.state(run_id)
     end
 
     test "VS-00G CP4b-2 显式发起设定盘点：启动 fact_inventory_v1 run 异步于 turn 主链" do
@@ -1620,6 +1623,9 @@ defmodule NovelWeb.WorkspaceChannelContractTest do
       assert_reply(ref, :ok, %{action_status: "running", run_id: run_id})
       NovelApplication.TestAgentRunCleanup.register_run(run_id)
       assert is_binary(run_id)
+
+      assert {:ok, %{run: %{origin_turn_ref: nil, origin_frame_ref: nil}}} =
+               NovelApplication.AgentRunService.state(run_id)
     end
 
     test "VS-00G CP4c finding 触发盘点：报告绑定不存在时拒绝启动 run" do

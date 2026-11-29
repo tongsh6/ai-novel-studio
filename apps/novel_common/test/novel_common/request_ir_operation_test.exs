@@ -222,8 +222,30 @@ defmodule NovelCommon.RequestIR.OperationTest do
     assert ir.refs.observation_refs == previous.refs.observation_refs
     assert List.last(ir.messages).source_refs == next.source_refs
     assert List.last(ir.messages).base_refs == next.base_refs
-    assert RequestIR.usable_base_refs(ir) == ir.refs.base_refs
+    assert RequestIR.usable_base_refs(ir) == next.base_refs
+    assert {:error, _} = RequestIR.validate_used_refs(ir, ["base:one"])
+    assert :ok = RequestIR.validate_used_refs(ir, ["source:two"])
     assert Enum.map(ir.tools, & &1.name) == ["agent_plan_draft", "submit_tentative_artifact"]
+  end
+
+  test "外 run 的普通 Base 不成为当前 run 的默认范围，即使没有当前 Scope" do
+    material = %{ref: "base:foreign", version: 1}
+
+    spec =
+      specification("planner", "计划规则", %{operation: %{material: "旧范围"}}, "agent_plan_draft")
+      |> Map.merge(%{source_refs: [material], base_refs: [material]})
+
+    assert {:ok, previous} = Operation.prepare(nil, %{@run | run_id: "previous-run"}, spec)
+    foreign = NovelCommon.RequestIR.MessageCoverage.annotate(previous.messages, previous.run)
+
+    current_base =
+      RequestIR.message(:application_base, :application, [RequestIR.text_block("当前范围尚未供应")])
+
+    current = %{previous | run: RequestIR.run_envelope(@run), messages: [current_base | foreign]}
+
+    assert RequestIR.usable_base_refs(previous) == [material]
+    assert RequestIR.usable_base_refs(current) == []
+    assert current.refs.base_refs == [material]
   end
 
   test "没有 run envelope 的首操作拒绝，不从目标或作者文字猜身份" do

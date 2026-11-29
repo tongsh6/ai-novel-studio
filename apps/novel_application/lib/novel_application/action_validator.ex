@@ -4,6 +4,9 @@ defmodule NovelApplication.ActionValidator do
   UI 只能提交 TurnResult 中给出的 AvailableAction。
   """
 
+  alias NovelApplication.ProseQualityService
+  alias NovelCommon.ProseEvidence
+  alias NovelCommon.RequestIR
   alias NovelDomain.AuthorActionInput
 
   @doc """
@@ -16,9 +19,101 @@ defmodule NovelApplication.ActionValidator do
          {:ok, action} <- available_action(input, source_turn_result),
          :ok <- check_scoped_refs(input, action),
          :ok <- check_candidate_purpose(input, source_turn_result),
-         :ok <- check_not_expired(action, opts) do
-      check_not_disabled(action)
+         :ok <- check_not_expired(action, opts),
+         :ok <- check_not_disabled(action) do
+      check_quality_selection(input, source_turn_result, action)
     end
+  end
+
+  @doc "Resolve the actual offered selection; reused by admission and revision preparation."
+  def select_quality_findings(
+        %AuthorActionInput{action_type: "revise_from_findings"} = input,
+        source
+      ) do
+    with :ok <- check_not_stale(input, source),
+         {:ok, action} <- available_action(input, source),
+         :ok <- check_not_disabled(action),
+         true <- input.target_ref == action_field(action, :target_ref) do
+      select_quality_findings(input, source, action)
+    else
+      false -> {:error, "quality revision target does not match offered action"}
+      error -> error
+    end
+  end
+
+  defp check_quality_selection(%{action_type: "revise_from_findings"} = input, source, action) do
+    case select_quality_findings(input, source, action) do
+      {:ok, _selection} -> :ok
+      error -> error
+    end
+  end
+
+  defp check_quality_selection(_input, _source, _action), do: :ok
+
+  defp select_quality_findings(input, source, action) do
+    offered = action_field(action, :quality_finding_refs)
+    all = source |> source_field(:quality_review) |> source_field(:findings)
+
+    with {:ok, entry} <- reviewed_pending(source, input.target_ref),
+         true <- ProseQualityService.reviewed_source_matches?(source, entry),
+         {:ok, selected} <- exact_findings(all, offered, input.payload),
+         {body, _scenes} <- ProseQualityService.prose_input(source_field(entry, :payload)),
+         true <- bound_evidence?(selected, body) do
+      {:ok, %{entry: entry, body: body, findings: selected}}
+    else
+      _ ->
+        {:error,
+         "quality revision requires the actual reviewed pending draft and exact offered findings"}
+    end
+  end
+
+  defp reviewed_pending(source, target) when is_binary(target) and target != "" do
+    pending = source |> source_field(:adoption_state) |> source_field(:pending) |> List.wrap()
+
+    case Enum.filter(pending, &(source_field(&1, :artifact_id) == target)) do
+      [entry] ->
+        if ProseQualityService.revisable_review_target?(entry),
+          do: {:ok, entry},
+          else: :error
+
+      _ ->
+        :error
+    end
+  end
+
+  defp reviewed_pending(_source, _target), do: :error
+
+  defp exact_findings(all, offered, payload) when is_list(all) and is_map(payload) do
+    ids = Enum.map(all, &source_field(&1, :quality_finding_id))
+
+    refs =
+      Map.get(payload, :quality_finding_refs, Map.get(payload, "quality_finding_refs", offered))
+
+    with true <- valid_ids?(ids) and valid_ids?(offered) and valid_ids?(refs),
+         true <- Enum.all?(offered, &(&1 in ids)),
+         true <- Enum.all?(refs, &(&1 in offered)) do
+      by_id = Map.new(Enum.zip(ids, all))
+      {:ok, Enum.map(refs, &Map.fetch!(by_id, &1))}
+    else
+      _ -> :error
+    end
+  end
+
+  defp exact_findings(_all, _offered, _payload), do: :error
+
+  defp valid_ids?([_ | _] = refs) do
+    Enum.all?(refs, &(is_binary(&1) and String.trim(&1) != "" and String.trim(&1) == &1)) and
+      length(refs) == length(Enum.uniq(refs))
+  end
+
+  defp valid_ids?(_refs), do: false
+
+  defp bound_evidence?(findings, body) do
+    index = ProseEvidence.index(body)
+
+    Enum.all?(findings, fn finding ->
+      match?({:ok, _}, ProseEvidence.bind_finding(RequestIR.json_value(finding), body, index, []))
+    end)
   end
 
   defp check_candidate_purpose(%{action_type: "choose_candidate"} = input, source) do

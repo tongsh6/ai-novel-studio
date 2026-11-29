@@ -70,6 +70,14 @@ defmodule NovelApplication.CarryRegistry do
   @spec ids() :: [atom()]
   def ids, do: Enum.map(@carriers, & &1.id)
 
+  @doc "Only the carriers that consume assembled work/chapter structure require a fresh context."
+  def context_required?(capability) do
+    Enum.any?(
+      [:target_structure, :prior_summaries, :work_skeleton, :current_volume_blueprint],
+      &carries?(&1, capability)
+    )
+  end
+
   @doc "该携带条目是否服务此调用点（唯一的门面判定，I-C2）。"
   @spec carries?(atom(), String.t()) :: boolean()
   def carries?(id, capability) when is_atom(id) and is_binary(capability) do
@@ -90,16 +98,33 @@ defmodule NovelApplication.CarryRegistry do
   @spec carry_report(String.t(), [{atom(), term()}]) :: %{
           carried: [String.t()],
           gated: [String.t()],
-          empty: [String.t()]
+          empty: [String.t()],
+          unavailable: [String.t()],
+          not_read: [String.t()]
         }
-  def carry_report(capability, entries) when is_binary(capability) and is_list(entries) do
-    Enum.reduce(entries, %{carried: [], gated: [], empty: []}, fn {id, value}, acc ->
-      cond do
-        not carries?(id, capability) -> %{acc | gated: acc.gated ++ [to_string(id)]}
-        blank_value?(value) -> %{acc | empty: acc.empty ++ [to_string(id)]}
-        true -> %{acc | carried: acc.carried ++ [to_string(id)]}
+  def carry_report(capability, entries), do: carry_report(capability, entries, %{})
+
+  def carry_report(capability, entries, coverage)
+      when is_binary(capability) and is_list(entries) do
+    Enum.reduce(
+      entries,
+      %{carried: [], gated: [], empty: [], unavailable: [], not_read: []},
+      fn {id, value}, acc ->
+        source = if id == :roster_payload, do: "character_roster", else: to_string(id)
+        status = get_in(coverage, [source, "status"])
+
+        bucket =
+          cond do
+            not carries?(id, capability) -> :gated
+            status == "unavailable" -> :unavailable
+            status == "not_read" -> :not_read
+            blank_value?(value) -> :empty
+            true -> :carried
+          end
+
+        Map.update!(acc, bucket, &(&1 ++ [to_string(id)]))
       end
-    end)
+    )
   end
 
   defp blank_value?(nil), do: true

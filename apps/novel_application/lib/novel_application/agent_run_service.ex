@@ -165,7 +165,9 @@ defmodule NovelApplication.AgentRunService do
       if receipt.duplicate? do
         reuse_received_run(receipt)
       else
-        start_received_run(run, attrs, planner, Keyword.put(opts, :interaction_store, store))
+        with {:ok, run} <- TurnInteractionService.bind_received_origin(run, receipt) do
+          start_received_run(run, attrs, planner, Keyword.put(opts, :interaction_store, store))
+        end
       end
     end
   end
@@ -515,7 +517,8 @@ defmodule NovelApplication.AgentRunService do
        ) do
     expected = Map.get(attrs, :expected_goal_version)
 
-    with true <- is_binary(text) and String.trim(text) != "",
+    with :ok <- validate_steer_version(expected),
+         true <- is_binary(text) and String.trim(text) != "",
          :ok <- accept_steer_submission(work, session, run_id, id, text, expected),
          {:ok, receipt} <- message_receipt(run_id, work, session),
          input when not is_nil(input) <- InteractionLifecycle.submission_input(work, session, id) do
@@ -527,11 +530,27 @@ defmodule NovelApplication.AgentRunService do
     end
   end
 
+  defp validate_steer_version(version) when is_integer(version) and version > 0, do: :ok
+  defp validate_steer_version(_version), do: {:error, :invalid_expected_goal_version}
+
   defp accept_steer_submission(work, session, run_id, id, text, expected) do
     case InteractionLifecycle.submission_input(work, session, id) do
-      %{content: %{"agent_run_id" => ^run_id, "text" => ^text, "message_kind" => "steer"}} -> :ok
-      nil -> dispatch_new_steer_submission(work, session, run_id, id, text, expected)
-      _ -> {:error, :input_identity_conflict}
+      %{
+        content: %{
+          "agent_run_id" => ^run_id,
+          "text" => ^text,
+          "message_kind" => "steer",
+          "goal_version" => committed
+        }
+      }
+      when committed == expected + 1 ->
+        :ok
+
+      nil ->
+        dispatch_new_steer_submission(work, session, run_id, id, text, expected)
+
+      _ ->
+        {:error, :input_identity_conflict}
     end
   end
 
@@ -888,6 +907,7 @@ defmodule NovelApplication.AgentRunService do
   defp known_key("work_id"), do: :work_id
   defp known_key("session_id"), do: :session_id
   defp known_key("parent_turn_ref"), do: :parent_turn_ref
+  defp known_key("origin_turn_ref"), do: :origin_turn_ref
   defp known_key("origin_frame_ref"), do: :origin_frame_ref
   defp known_key("profile_ref"), do: :profile_ref
   defp known_key("goal"), do: :goal

@@ -58,6 +58,36 @@ defmodule NovelAgent.Provider.StubTest do
     refute item["body"] =~ "application_base"
   end
 
+  test "原生创作替身按绑定作者原文区分相同执行简述", %{stub: stub} do
+    items =
+      for nonce <- ["BOUNDWORD7", "BOUNDWORD8"] do
+        prompt =
+          TestRequestIR.ir(
+            [
+              TestRequestIR.author("生成正文，必须保留标识符 #{nonce}。", "author_turn:bound"),
+              TestRequestIR.author("无关后续标识 OTHERWORD9", "author_turn:other"),
+              TestRequestIR.scope(%{
+                authoring_task: %{author_goal: %{source_input_ref: "author_turn:bound"}},
+                operation: %{
+                  artifact_type: "prose_fragment",
+                  creative_brief: "按已确认上下文生成正文草稿。",
+                  context_text: ""
+                }
+              })
+            ],
+            tools: [TestRequestIR.tool("submit_tentative_artifact")]
+          )
+
+        assert {:ok, result} = Stub.complete(stub, nil, prompt, %InferenceParams{})
+        assert [%{arguments: %{items: [item]}}] = result.tool_calls
+        assert item["body"] =~ nonce
+        refute item["body"] =~ "OTHERWORD9"
+        item["item_id"]
+      end
+
+    assert length(Enum.uniq(items)) == 2
+  end
+
   test "判断阶段由当前工具目录识别，历史或描述中的续行名称不能改写路由", %{stub: stub} do
     prompt =
       TestRequestIR.ir(

@@ -455,7 +455,12 @@ defmodule NovelApplication.AgentRunFlows.ProseRevisionFromFindings do
            prepared,
            execution,
            provider_execution(spec, snapshot),
-           %{run: run, snapshot: snapshot}
+           %{
+             run: run,
+             snapshot: snapshot,
+             quality_provider_execution:
+               NovelApplication.ProseQualityService.evaluator_execution(spec, snapshot)
+           }
          ) do
       {:ok, result} ->
         emit_stage(
@@ -808,7 +813,7 @@ defmodule NovelApplication.AgentRunFlows.ProseRevisionFromFindings do
   defp finding_ref_list(prepared) do
     prepared
     |> Map.get(:findings, [])
-    |> Enum.map(&(map_get(&1, :validator) |> to_text()))
+    |> Enum.map(&(map_get(&1, :quality_finding_id) |> to_text()))
     |> Enum.reject(&blank?/1)
     |> Enum.uniq()
   end

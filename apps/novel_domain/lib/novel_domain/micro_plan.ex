@@ -27,6 +27,7 @@ defmodule NovelDomain.MicroPlan do
           required(:target_ref) => String.t() | nil,
           required(:write_intent) => write_intent(),
           required(:risk_hint) => risk_hint(),
+          optional(:artifact_type) => String.t() | nil,
           optional(:authoring_intent) => authoring_intent(),
           optional(:target_chapter) => String.t() | nil,
           optional(:target_chapter_ref) => String.t() | nil,
@@ -189,6 +190,7 @@ defmodule NovelDomain.MicroPlan do
       write_intent: to_write_intent(field(action, :write_intent)),
       risk_hint: to_risk_hint(field(action, :risk_hint))
     }
+    |> put_optional(:artifact_type, field(action, :artifact_type))
     |> put_optional(:authoring_intent, to_authoring_intent(field(action, :authoring_intent)))
     |> put_optional(:target_chapter, field(action, :target_chapter))
     |> put_optional(:target_chapter_ref, field(action, :target_chapter_ref))

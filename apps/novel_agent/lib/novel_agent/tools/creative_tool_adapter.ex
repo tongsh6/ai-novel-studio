@@ -31,8 +31,9 @@ defmodule NovelAgent.Tools.CreativeToolAdapter do
     now = DateTime.utc_now()
 
     with {:ok, _max_provider_calls} <- NativeToolExchange.validate_options(opts),
-         {:ok, normalized_type} <- ToolOutputContract.normalize_artifact_type(artifact_type),
-         {:ok, request} <- creative_request(req, normalized_type) do
+         {:ok, task} <- authoring_task(req.input),
+         {:ok, normalized_type} <- ToolOutputContract.normalize_artifact_type(artifact_type) do
+      request = build_request(req, normalized_type, task)
       exchange_opts = provider_exchange_opts(opts, req, result_id, now, normalized_type)
 
       {result, session} =
@@ -147,20 +148,15 @@ defmodule NovelAgent.Tools.CreativeToolAdapter do
     result_id = NovelFoundation.ID.unique("tr")
     now = DateTime.utc_now()
 
-    with {:ok, normalized_type} <- ToolOutputContract.normalize_artifact_type(artifact_type),
-         {:ok, request} <- creative_request(req, normalized_type) do
-      request
+    with {:ok, task} <- authoring_task(req.input),
+         {:ok, normalized_type} <- ToolOutputContract.normalize_artifact_type(artifact_type) do
+      req
+      |> build_request(normalized_type, task)
       |> provider_module.generate(provider_execution)
       |> provider_result_to_tool_result(req, result_id, now, normalized_type)
     else
       {:error, %{code: code, message: message}} ->
         failed_tool_result(req, result_id, now, [%{code: code, message: message}])
-    end
-  end
-
-  defp creative_request(%ToolRequest{} = req, artifact_type) do
-    with {:ok, task} <- authoring_task(req.input) do
-      {:ok, build_request(req, artifact_type, task)}
     end
   end
 
@@ -171,6 +167,7 @@ defmodule NovelAgent.Tools.CreativeToolAdapter do
       artifact_type: artifact_type,
       creative_brief: Map.get(req.input, "creative_brief") || Map.get(req.input, "text", ""),
       context_text: Map.get(req.input, "context_text", ""),
+      material_coverage: Map.get(req.input, "material_coverage", %{}),
       source_turn_ref: req.turn_id,
       source_input_ref: Map.get(req.input, "source_input_ref"),
       # VS-00E：application 把已渲染的场级执行简述文本放入 input["execution_brief"]，

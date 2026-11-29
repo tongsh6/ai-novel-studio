@@ -12,6 +12,107 @@ defmodule NovelApplication.AgentRunPlotOutlineFlowTest do
 
   @work "work-agent-outline-flow"
 
+  test "规划使命生成后真实待写章材料变化，大纲同样在实际 Writer 前等待作者" do
+    alias NovelPersistence.Repo
+    alias NovelPersistence.Schemas.{Work, Volume, Chapter}
+    parent = self()
+    work = Repo.insert!(%Work{title: "规划使命当前资格"})
+    volume = Repo.insert!(%Volume{work_id: work.id, seq: 1, title: "第一卷"})
+
+    chapter =
+      Repo.insert!(%Chapter{
+        work_id: work.id,
+        volume_id: volume.id,
+        seq: 1,
+        title: "海港",
+        summary: "东门会合"
+      })
+
+    {:ok, session} = NovelPersistence.WorkSessionRepo.ensure_active_for_work(work.id)
+
+    provider = %Execution{
+      result_fn: fn prompt ->
+        cond do
+          plan_draft_prompt?(prompt) ->
+            {:ok, Map.put(plot_outline_plan_draft(), :provider_call_id, "pc-stale-outline-plan")}
+
+          planning_mission_prompt?(prompt) ->
+            send(parent, {:old_planning_mission, prompt})
+
+            Repo.get!(Chapter, chapter.id)
+            |> Ecto.Changeset.change(summary: "西门会合")
+            |> Repo.update!()
+
+            {:ok,
+             %{
+               content: "",
+               provider_call_id:
+                 TestAgenticLoopFixtures.unique_provider_call_id("pc-stale-outline-mission"),
+               tool_calls:
+                 TestAgenticLoopFixtures.native_tool_calls("planning_mission", %{
+                   author_reasoning: "我已核对当前待写章节。",
+                   statement: "下一批保留东门会合的铺垫。",
+                   must_advance: [%{"text" => "承接东门会合", "basis_ref" => "plan:1:summary"}],
+                   must_avoid: [],
+                   confidence: 0.9
+                 })
+             }}
+
+          true ->
+            send(parent, {:unexpected_outline_writer, prompt})
+            {:error, %{type: :provider_error, message: "must not dispatch outline"}}
+        end
+      end
+    }
+
+    planned =
+      DialoguePlanningService.run_spec_for_profile(
+        :plot_outline_with_context,
+        %{
+          text: "继续规划后续章节大纲。",
+          work_id: work.id,
+          workspace_id: work.id,
+          session_id: session.id,
+          turn_id: "turn-outline-mission-stale",
+          context_fetcher: NovelPersistence.WorkspaceContext.context_fetcher_with_query(),
+          ledger_reader: fn _ -> [] end,
+          written_progress_reader: fn _ -> nil end,
+          character_reader: fn _ -> [] end,
+          planning_mission_reader: fn _ -> nil end,
+          planning_mission_writer: fn _, mission -> {:ok, :stored, mission} end
+        },
+        nil,
+        provider
+      )
+
+    assert {:ok, run_id} =
+             AgentRunService.start_bounded(
+               NovelApplication.TestAgentEventRelay.observe(planned.run_attrs, fn event ->
+                 send(parent, {:agent_event, event.event_type, event})
+               end),
+               interaction_input: planned.interaction_input,
+               next_step_planner: planned.next_step_planner
+             )
+
+    NovelApplication.TestAgentRunCleanup.register_run(run_id)
+
+    events =
+      NovelApplication.TestAgentEventRelay.collect_agent_events_until(:awaiting_author, 3_000)
+
+    assert_receive {:old_planning_mission, request}
+    assert prompt_text(request) =~ "东门会合"
+    awaiting = NovelApplication.TestAssertions.find_event!(events, :awaiting_author)
+    assert "mission_basis_stale" in awaiting.reason_codes
+    refute Enum.any?(events, fn {type, _event} -> type == :artifact_created end)
+    refute_received {:unexpected_outline_writer, _}
+    assert {:ok, state} = AgentRunService.state(run_id)
+    assert state.run.status == :awaiting_author
+    assert state.run.pending_artifact_refs == []
+    assert state.run.consumed_budget.tool_calls == 0
+    assert state.stage_state.agent_plan_cursor == 2
+    assert Repo.get!(Chapter, chapter.id).summary == "西门会合"
+  end
+
   test "R05: 卷级目标经使命与writer保持，卷蓝图沿既有采纳链落卷且零章" do
     parent = self()
     goal = "  只规划第一卷的目标冲突与人物弧光，不创建任何章节。R05VOLUMEGOAL91\r\n\n"
@@ -149,6 +250,7 @@ defmodule NovelApplication.AgentRunPlotOutlineFlowTest do
 
   test "bounded plot outline run uses a model-drafted plan before context and outline execution" do
     parent = self()
+    read_counts = :atomics.new(2, [])
 
     result_fn = fn prompt ->
       cond do
@@ -213,6 +315,8 @@ defmodule NovelApplication.AgentRunPlotOutlineFlowTest do
       session_id: "11111111-1111-4111-8111-111111111115",
       turn_id: "turn-agent-outline-flow",
       ledger_reader: fn _work_id ->
+        :atomics.add_get(read_counts, 1, 1)
+
         [
           %{
             id: "le_a",
@@ -225,18 +329,18 @@ defmodule NovelApplication.AgentRunPlotOutlineFlowTest do
         ]
       end,
       written_progress_reader: fn _work_id -> %{chapter_seq: 2, volume_seq: 1} end,
-      character_reader: fn _work_id -> [] end,
+      character_reader: fn _work_id ->
+        :atomics.add_get(read_counts, 2, 1)
+        []
+      end,
       # WR01c：暂定落库写端口（捕获替身，作者版读端口缺席 → 走模型推导）。
       planning_mission_reader: fn _work_id -> nil end,
       planning_mission_writer: fn work_id, mission_map ->
         send(parent, {:planning_mission_persisted, work_id, mission_map})
         {:ok, :stored, mission_map}
       end,
-      # B59 CP1：注入同形 trace persister，证明内部工具步 trace 落既有持久化通道。
-      trace_persister: fn work, attrs ->
-        send(parent, {:step_trace, work, attrs})
-        :ok
-      end
+      # RP10: observe trace in the same result registration, not an early write.
+      interaction_store: TestAgenticLoopFixtures.observe_result_trace(parent)
     }
 
     planned =
@@ -255,6 +359,7 @@ defmodule NovelApplication.AgentRunPlotOutlineFlowTest do
                  send(parent, {:agent_event, event.event_type, event})
                end),
                interaction_input: planned.interaction_input,
+               interaction_store: planned.interaction_store,
                next_step_planner: planned.next_step_planner
              )
 
@@ -343,6 +448,8 @@ defmodule NovelApplication.AgentRunPlotOutlineFlowTest do
     assert state.run.consumed_budget.steps == 3
     assert state.run.consumed_budget.tool_calls == 1
     assert state.run.consumed_budget.provider_calls == 2
+    assert :atomics.get(read_counts, 1) == 2
+    assert :atomics.get(read_counts, 2) == 2
     assert Enum.any?(state.observations, &(&1.observation_type == :artifact_created))
 
     turn_result = artifact_event.payload.turn_result

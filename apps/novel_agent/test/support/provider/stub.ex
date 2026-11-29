@@ -415,6 +415,19 @@ defmodule NovelAgent.Provider.Stub do
               args
             end
 
+          args =
+            if action == "execute" and capability == "world_building",
+              do: Map.put(args, :artifact_type, "world_setting"),
+              else: args
+
+          args =
+            if action == "execute" and capability == "prose_writing" do
+              {intent, raw} = prose_authoring_coordinate(stub_dialogue_goal(text))
+              Map.merge(args, %{authoring_intent: intent, requested_chapter_raw: raw})
+            else
+              args
+            end
+
           {judgment_narrative_content(action, text),
            [%{name: "judgment_decision", arguments: args}]}
       end
@@ -831,9 +844,10 @@ defmodule NovelAgent.Provider.Stub do
         plan_step("context_assemble", "explore", "先读取世界设定上下文。", [
           "world_building_context_observation_created"
         ]),
-        plan_step("world_building", "act", "基于已读取的世界设定上下文生成世界设定、伏笔或规则草稿。", [
+        plan_step("world_building", "act", "基于已读取的世界设定上下文生成世界设定草稿。", [
           "tentative_world_building_seed_created"
         ])
+        |> Map.put("artifact_type", "world_setting")
       ],
       reason_codes: ["agent_plan_drafted", "world_building_plan_drafted"]
     }
@@ -921,11 +935,13 @@ defmodule NovelAgent.Provider.Stub do
       "depends_on" => [],
       "target_tool_ref" => target_tool_ref,
       "write_intent" => if(kind == "act", do: "tentative", else: "none"),
-      "risk_hint" => "low",
-      "authoring_intent" => nil,
-      "target_chapter" => nil,
-      "requested_chapter_raw" => nil
+      "risk_hint" => "low"
     }
+    |> then(fn step ->
+      if target_tool_ref == "prose_writing",
+        do: Map.put(step, "authoring_intent", nil),
+        else: step
+    end)
   end
 
   defp prose_writing_plan_step(prompt_text) do
@@ -945,6 +961,20 @@ defmodule NovelAgent.Provider.Stub do
       "target_chapter" => listed_chapter_title(prompt_text, requested_chapter_raw),
       "requested_chapter_raw" => requested_chapter_raw
     })
+    |> then(fn step ->
+      params =
+        get_in(TestProviderPrompt.scope_content(prompt_text) || %{}, [
+          "operation",
+          "direct_prose_binding",
+          "parameters"
+        ]) || %{}
+
+      Enum.reduce(params, step, fn {key, value}, acc ->
+        if key in ["authoring_intent", "target_word_count"] or not is_nil(value),
+          do: Map.put(acc, key, value),
+          else: acc
+      end)
+    end)
   end
 
   # target_chapter 契约（与生产 prompt 同语义）：作者点名的章按「作品章节」列表
@@ -1275,10 +1305,27 @@ defmodule NovelAgent.Provider.Stub do
   end
 
   defp extract_creative_parts(prompt) do
-    operation = get_in(TestProviderPrompt.scope_content(prompt) || %{}, ["operation"]) || %{}
+    scope = TestProviderPrompt.scope_content(prompt) || %{}
+    operation = Map.get(scope, "operation") || %{}
 
-    {Map.get(operation, "creative_brief", TestProviderPrompt.author_text(prompt)),
-     Map.get(operation, "context_text", "")}
+    goal_ref =
+      case get_in(scope, ["authoring_task", "author_goal"]) do
+        %{"source_input_ref" => ref} -> ref
+        _ -> get_in(scope, ["goal", "source_input_ref"])
+      end
+
+    author =
+      if is_binary(goal_ref) and goal_ref != "",
+        do: TestProviderPrompt.author_text(prompt, goal_ref),
+        else: TestProviderPrompt.author_text(prompt)
+
+    brief =
+      [author, Map.get(operation, "creative_brief", "")]
+      |> Enum.reject(&(&1 in [nil, ""]))
+      |> Enum.uniq()
+      |> Enum.join("\n")
+
+    {brief, Map.get(operation, "context_text", "")}
   end
 
   defp character_seed_prompt?(prompt),
@@ -1307,7 +1354,8 @@ defmodule NovelAgent.Provider.Stub do
 
   defp stub_prose_body(brief, context) do
     nonce_text =
-      context
+      [brief, context]
+      |> Enum.join("\n")
       |> random_identifier_tokens()
       |> Enum.take(3)
       |> Enum.join("、")

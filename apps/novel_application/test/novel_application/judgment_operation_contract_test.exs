@@ -254,7 +254,7 @@ defmodule NovelApplication.JudgmentOperationContractTest do
       assert judgment.pending_artifact_ref == args["pending_artifact_ref"]
       assert [failed, _passed] = blocks(judgment.transcript, "validation_result")
       refute failed.detail["message"] =~ "必须用 adopted_content_ref"
-      assert_target_correction(judgment, invalid, corrected, "invalid_tool_arguments")
+      assert_target_correction(judgment, invalid, corrected, "prose_parameter_field_conflict")
     end
   end
 

@@ -4,12 +4,11 @@ defmodule NovelApplication.AgentRunFlows.PlotOutlineWithContext do
   plot_outline execution chain.
   """
 
-  alias NovelAgent.AgentTaskProfileRegistry
   alias NovelAgent.Provider.Execution
   alias NovelApplication.AgentFinalizer
   alias NovelApplication.AgenticNextStepPlanner
   alias NovelApplication.AgentObservationAssembler
-  alias NovelApplication.AgentRunFlows.{AuthoringSession, StepTracePersistence}
+  alias NovelApplication.AgentRunFlows.AuthoringSession
   alias NovelApplication.AgentRunFlows.TurnBinding
   alias NovelApplication.ChapterMissionService
   alias NovelApplication.ContextAssembler
@@ -24,8 +23,6 @@ defmodule NovelApplication.AgentRunFlows.PlotOutlineWithContext do
   alias NovelDomain.ChapterMissionInputs
   alias NovelDomain.DialogueContext
   alias NovelDomain.DialogueFrame
-  alias NovelDomain.MicroPlan
-  alias NovelTelemetry.LogContext
 
   require NovelTelemetry.LogEmit, as: LogEmit
 
@@ -160,7 +157,7 @@ defmodule NovelApplication.AgentRunFlows.PlotOutlineWithContext do
 
     with true <- target in [@context_step_target, @mission_step_target, "plot_outline"],
          {:ok, decision} <-
-           AgentNextStepDecision.new(%{
+           AgentNextStepDecision.from_plan_step(step, %{
              decision_id:
                "and_#{run.run_id}_#{sequence}_plan_#{map_get(step, :step_id) || sequence}",
              run_ref: run.run_id,
@@ -169,7 +166,6 @@ defmodule NovelApplication.AgentRunFlows.PlotOutlineWithContext do
              summary: map_get(step, :description) || "执行计划步骤。",
              target_tool_ref: target,
              write_intent: write_intent_for(step, target),
-             risk_hint: :low,
              reason_codes: plan_step_reason_codes(step, target, meta),
              observation_refs: observation_refs(Map.get(snapshot, :observations, [])),
              evaluation_of_last: meta_evaluation(meta, sequence),
@@ -320,7 +316,7 @@ defmodule NovelApplication.AgentRunFlows.PlotOutlineWithContext do
   end
 
   defp derive_planning_mission(run, sequence, spec, snapshot, turn_id) do
-    context = Map.get(stage_state(snapshot), :context) || context_for_run(spec, run, turn_id)
+    context = context_for_run(spec, run, turn_id)
     inputs = planning_mission_inputs(run, spec, context)
 
     provider_execution =
@@ -360,17 +356,13 @@ defmodule NovelApplication.AgentRunFlows.PlotOutlineWithContext do
   end
 
   # WR01c：作者版读端口（works.planning_direction["planning_mission"]，测试可注入）。
-  defp author_planning_mission(spec, run) do
+  defp author_planning_mission(spec, run, read \\ &safe_read/3) do
     reader =
       Map.get(spec, :planning_mission_reader) ||
         NovelApplication.persistence_planning_mission_reader()
 
-    if is_function(reader, 1) do
-      mission = (run.work_id || run.workspace_id) |> reader.() |> ChapterMission.from_map()
-      if ChapterMission.author_version?(mission), do: mission
-    end
-  rescue
-    _error -> nil
+    mission = read.(reader, run.work_id || run.workspace_id, nil) |> ChapterMission.from_map()
+    if ChapterMission.author_version?(mission), do: mission
   end
 
   # WR01c：推理成功即落暂定（作者版在场时 repo 端保持不覆盖，I-M6）。
@@ -437,21 +429,23 @@ defmodule NovelApplication.AgentRunFlows.PlotOutlineWithContext do
      }}
   end
 
-  defp planning_mission_inputs(run, spec, context) do
+  defp planning_mission_inputs(run, spec, context, sources \\ nil) do
     work_id = run.work_id || run.workspace_id
+
+    read_progress =
+      if is_nil(sources), do: &safe_read/3, else: &ChapterMissionService.read_current/3
+
+    sources =
+      sources ||
+        ContextAssembler.creative_list_sources(work_id, "plot_outline", reader_deps(spec))
 
     ChapterMissionInputs.build(%{
       mode: :planning,
       chapter: nil,
       planned_chapters: planned_unwritten_chapters(context),
-      entries:
-        safe_read(
-          Map.get(spec, :ledger_reader) || NovelApplication.persistence_ledger_reader(),
-          work_id,
-          []
-        ),
+      entries: ContextAssembler.list_source_rows(sources[:progress_state]),
       written_progress:
-        safe_read(
+        read_progress.(
           Map.get(spec, :written_progress_reader) ||
             NovelApplication.persistence_written_progress_reader(),
           work_id,
@@ -459,12 +453,8 @@ defmodule NovelApplication.AgentRunFlows.PlotOutlineWithContext do
         ),
       work_snapshot: context_work_snapshot(context),
       written_chapters: written_chapter_count(context),
-      roster:
-        safe_read(
-          Map.get(spec, :character_reader) || NovelApplication.persistence_character_reader(),
-          work_id,
-          []
-        )
+      roster: ContextAssembler.list_source_rows(sources[:character_roster]),
+      source_coverage: ContextAssembler.list_source_coverage(sources)
     })
   end
 
@@ -647,134 +637,179 @@ defmodule NovelApplication.AgentRunFlows.PlotOutlineWithContext do
     do: "obs_#{run.run_id}_#{sequence}_planning_mission"
 
   defp execute_tool_decision_step(run, sequence, spec, decision, snapshot) do
-    with {:ok, plan} <- plan_from_decision(run, sequence, decision) do
-      frame = frame(run, sequence, plan.plan_goal.summary)
-      plan = %{plan | turn_id: frame.turn_id, frame_ref: frame.frame_id}
+    frame = frame(run, sequence, decision.summary)
+
+    with {:ok, plan} <- AgenticNextStepPlanner.micro_plan(run, sequence, decision, frame) do
       emit_micro_plan(snapshot, plan)
 
-      {decision_result, _behavior} =
-        ExecutionOrchestrator.decide(frame, plan,
-          gate_context: ExecutionOrchestrator.gate_context_for_run(run)
-        )
+      case TurnExecutionService.execute(
+             frame,
+             plan,
+             fn -> execution_input(run, spec, frame, plan, snapshot) end,
+             gate_context: ExecutionOrchestrator.gate_context_for_run(run),
+             on_decision: &emit_gate_decision(snapshot, &1),
+             on_admitted: fn decision ->
+               emit_stage(
+                 snapshot,
+                 :tool_started,
+                 "正在核对大纲规划能力所需的当前材料，准备生成大纲。",
+                 ["plot_outline_started"],
+                 [plan.plan_id, Map.get(decision, :decision_id)],
+                 %{
+                   stage: :plot_outline_started,
+                   tool_name: tool_name(plan),
+                   plan_ref: plan.plan_id,
+                   decision_ref: Map.get(decision, :decision_id)
+                 }
+               )
+             end
+           ) do
+        {:result, execution_context, result} ->
+          finish_tool_step(run, sequence, spec, frame, plan, snapshot, execution_context, result)
 
-      emit_gate_decision(snapshot, decision_result)
+        {:blocked, decision_result, _behavior} ->
+          # GATE-ORDER-CLOSURE：阻断决策同样必须写 DecisionTrace（ADR-0005 逐门可解释），
+          # 再保持既有 agent_step_blocked 失败语义不变。
+          NovelApplication.BlockedDecisionTrace.record(
+            frame,
+            plan,
+            decision_result,
+            run,
+            Map.get(spec, :trace_persister)
+          )
 
-      if decision_result.decision_type == :allow_tool do
-        do_execute_tool_step(
-          run,
-          sequence,
-          spec,
-          frame,
-          plan,
-          decision_result,
-          snapshot
-        )
-      else
-        # GATE-ORDER-CLOSURE：阻断决策同样必须写 DecisionTrace（ADR-0005 逐门可解释），
-        # 再保持既有 agent_step_blocked 失败语义不变。
-        NovelApplication.BlockedDecisionTrace.record(
-          frame,
-          plan,
-          decision_result,
-          run,
-          Map.get(spec, :trace_persister)
-        )
-
-        {:error, {:agent_step_blocked, tool_name(plan), decision_result.first_blocking_gate}}
+          {:error, {:agent_step_blocked, tool_name(plan), decision_result.first_blocking_gate}}
       end
     end
   end
 
-  defp do_execute_tool_step(run, sequence, spec, frame, plan, decision, snapshot) do
-    execution_context = Map.get(stage_state(snapshot), :context) || Map.get(spec, :context)
-
-    emit_stage(
-      snapshot,
-      :tool_started,
-      "正在调用大纲规划能力。",
-      ["plot_outline_started"],
-      [plan.plan_id, Map.get(decision, :decision_id)],
-      %{
-        stage: :plot_outline_started,
-        tool_name: tool_name(plan),
-        plan_ref: plan.plan_id,
-        decision_ref: Map.get(decision, :decision_id)
-      }
-    )
+  defp execution_input(run, spec, frame, plan, snapshot) do
+    execution_context =
+      ContextAssembler.current_for_execution(spec, run, frame.turn_id, tool_name(plan))
 
     author_input = TurnInteractionService.author_input(Map.get(spec, :author_input), run)
 
-    {turn_result, trace, transcript} =
-      %{
-        frame: frame,
-        agent_run: run,
-        tool_admission: Map.get(snapshot, :tool_admission),
-        request_ir: AuthoringSession.request_ir(snapshot),
-        plan: plan,
-        decision: decision,
-        candidates: [],
-        context: execution_context,
-        author_input: %{
-          text: author_input && author_input.text,
-          turn_id: author_input && author_input.turn_id,
-          author_goal_text: run.goal.text,
-          author_goal_source_ref: Map.get(run.goal, :source_ref)
-        },
-        creative_brief: creative_brief_text(plan),
-        source_turn_ref: run.parent_turn_ref,
-        provider_execution: provider_execution(spec, snapshot),
-        planning_mission: Map.get(stage_state(snapshot), :planning_mission),
-        # B11A CP3：开新卷动作的机械规划范围（无 scope 时 nil，prompt 逐字节不变）。
-        volume_scope: Map.get(spec, :volume_scope)
-      }
-      |> Map.merge(reader_deps(spec))
-      |> TurnExecutionService.execute()
+    %{
+      frame: frame,
+      agent_run: run,
+      tool_admission: Map.get(snapshot, :tool_admission),
+      request_ir: AuthoringSession.request_ir(snapshot),
+      plan: plan,
+      candidates: [],
+      context: execution_context,
+      author_input: %{
+        text: author_input && author_input.text,
+        turn_id: author_input && author_input.turn_id,
+        author_goal_text: run.goal.text,
+        author_goal_source_ref: Map.get(run.goal, :source_ref)
+      },
+      creative_brief: creative_brief_text(plan),
+      source_turn_ref: run.parent_turn_ref,
+      provider_execution: provider_execution(spec, snapshot),
+      planning_mission: Map.get(stage_state(snapshot), :planning_mission),
+      mission_inputs_reader: fn _identity, sources ->
+        {author_planning_mission(spec, run, &ChapterMissionService.read_current/3),
+         fn ->
+           ChapterMissionService.require_current_context!(execution_context)
 
-    StepTracePersistence.persist(run, turn_result, trace, execution_context, spec)
+           planning_mission_inputs(
+             run,
+             spec,
+             execution_context,
+             ChapterMissionService.require_current_sources!(sources)
+           )
+         end}
+      end,
+      # B11A CP3：开新卷动作的机械规划范围（无 scope 时 nil，prompt 逐字节不变）。
+      volume_scope: Map.get(spec, :volume_scope)
+    }
+    |> Map.merge(reader_deps(spec))
+  end
 
+  defp finish_tool_step(
+         run,
+         sequence,
+         _spec,
+         frame,
+         plan,
+         snapshot,
+         _execution_context,
+         {turn_result, trace, transcript}
+       ) do
     tool_result = Map.get(turn_result, :tool_result) || %{}
 
-    if Map.get(tool_result, :status) == :failed do
-      AuthoringSession.failure_result(
-        {:tool_failed, tool_name(plan), Map.get(tool_result, :errors, [])},
-        turn_result,
-        transcript
-      )
-    else
-      emit_stage(
-        snapshot,
-        :tool_completed,
-        "大纲草稿已生成。",
-        ["plot_outline_completed"],
-        tool_refs(turn_result),
-        %{
-          stage: :plot_outline_completed,
-          tool_name: Map.get(tool_result, :tool_name),
-          tool_result_ref: Map.get(tool_result, :tool_result_id),
-          artifact_refs: artifact_refs(turn_result)
+    cond do
+      TurnExecutionService.missing_blocked?(turn_result) ->
+        {:ok, wait, meta} = mechanical_await_author_decision(run, sequence)
+
+        wait = %{
+          wait
+          | summary: turn_result.assistant_message.text,
+            reason_codes: [turn_result.trace_summary.no_tool_reason]
         }
-      )
 
-      turn_result = finalize(turn_result, run)
-      step_id = current_step_ref(run, sequence)
-      refs = artifact_refs(turn_result)
+        step = %{
+          execution_step(run, sequence, plan, turn_result)
+          | status: :skipped,
+            failure_ref: turn_result.trace_summary.no_tool_reason
+        }
 
-      {:ok,
-       %{
-         step: execution_step(run, sequence, plan, turn_result),
-         observations:
-           [tool_observation(run, sequence, frame, turn_result)] ++
-             AgentObservationAssembler.from_turn_result(turn_result, %{
-               run_id: run.run_id,
-               step_id: step_id
-             }),
-         artifact_refs: refs,
-         turn_result: turn_result,
-         tool_call_count: 1,
-         provider_call_count: AuthoringSession.provider_call_count(turn_result),
-         progress_signature: progress_signature(turn_result)
-       }}
-      |> AuthoringSession.put_transcript(transcript)
+        {:ok,
+         Map.merge(meta, %{
+           step: step,
+           observations: [],
+           turn_result: turn_result,
+           decision_trace: trace,
+           tool_call_count: 0,
+           provider_call_count: 0,
+           loop_status: :awaiting_author,
+           loop_decision: wait
+         })}
+        |> AuthoringSession.put_transcript(transcript)
+
+      Map.get(tool_result, :status) == :failed ->
+        AuthoringSession.failure_result(
+          {:tool_failed, tool_name(plan), Map.get(tool_result, :errors, [])},
+          turn_result,
+          transcript
+        )
+
+      true ->
+        emit_stage(
+          snapshot,
+          :tool_completed,
+          "大纲草稿已生成。",
+          ["plot_outline_completed"],
+          tool_refs(turn_result),
+          %{
+            stage: :plot_outline_completed,
+            tool_name: Map.get(tool_result, :tool_name),
+            tool_result_ref: Map.get(tool_result, :tool_result_id),
+            artifact_refs: artifact_refs(turn_result)
+          }
+        )
+
+        turn_result = finalize(turn_result, run)
+        step_id = current_step_ref(run, sequence)
+        refs = artifact_refs(turn_result)
+
+        {:ok,
+         %{
+           step: execution_step(run, sequence, plan, turn_result),
+           observations:
+             [tool_observation(run, sequence, frame, turn_result)] ++
+               AgentObservationAssembler.from_turn_result(turn_result, %{
+                 run_id: run.run_id,
+                 step_id: step_id
+               }),
+           artifact_refs: refs,
+           turn_result: turn_result,
+           decision_trace: trace,
+           tool_call_count: 1,
+           provider_call_count: AuthoringSession.provider_call_count(turn_result),
+           progress_signature: progress_signature(turn_result)
+         }}
+        |> AuthoringSession.put_transcript(transcript)
     end
   end
 
@@ -784,21 +819,8 @@ defmodule NovelApplication.AgentRunFlows.PlotOutlineWithContext do
     |> ProviderActivityProjector.with_stage_sink(snapshot, purpose: :writer)
   end
 
-  defp context_for_run(%{context: %DialogueContext{} = context}, _run, _turn_id), do: context
-
-  defp context_for_run(spec, run, turn_id) do
-    fetcher = Map.get(spec, :context_fetcher)
-
-    LogContext.put_turn(run.workspace_id, run.work_id, turn_id, run.session_id)
-
-    ContextAssembler.assemble_for_input(
-      run.work_id,
-      run.goal.text,
-      fetcher,
-      session_id: run.session_id,
-      assembly_policy: NovelApplication.current_assembly_policy()
-    )
-  end
+  defp context_for_run(spec, run, turn_id),
+    do: ContextAssembler.current_for_run(spec, run, turn_id)
 
   defp creative_brief_text(plan), do: "当前 AgentStep：#{plan.plan_goal.summary}"
 
@@ -1023,10 +1045,15 @@ defmodule NovelApplication.AgentRunFlows.PlotOutlineWithContext do
   defp maybe_put_agent_plan(run, _meta), do: run
 
   defp advance_plan_cursor({:ok, result}, cursor, meta) when is_map(result) do
+    next_cursor =
+      if TurnExecutionService.missing_blocked?(Map.get(result, :turn_result, %{})),
+        do: cursor,
+        else: cursor + 1
+
     {:ok,
      result
-     |> Map.update(:stage_state, %{agent_plan_cursor: cursor + 1}, fn stage_state ->
-       Map.merge(stage_state || %{}, %{agent_plan_cursor: cursor + 1})
+     |> Map.update(:stage_state, %{agent_plan_cursor: next_cursor}, fn stage_state ->
+       Map.merge(stage_state || %{}, %{agent_plan_cursor: next_cursor})
      end)
      |> maybe_put_plan_run_patch(meta)}
   end
@@ -1042,34 +1069,6 @@ defmodule NovelApplication.AgentRunFlows.PlotOutlineWithContext do
   end
 
   defp maybe_put_plan_run_patch(result, _meta), do: result
-
-  defp plan_from_decision(run, sequence, %AgentNextStepDecision{} = decision) do
-    tool_name = decision.target_tool_ref
-
-    if AgentTaskProfileRegistry.allowed_tool?(run.profile_ref, tool_name) do
-      {:ok,
-       %MicroPlan{
-         plan_id: "mp_#{run.run_id}_#{sequence}",
-         turn_id: run.parent_turn_ref,
-         frame_ref: run.origin_frame_ref,
-         plan_goal: %{summary: decision.summary},
-         risk_hint: decision.risk_hint,
-         proposed_actions: [
-           %{
-             action_id: "act_#{run.run_id}_#{sequence}_#{tool_name}",
-             action_type: :capability_invocation,
-             summary: decision.summary,
-             target_ref: tool_name,
-             write_intent: decision.write_intent,
-             risk_hint: decision.risk_hint
-           }
-         ],
-         required_capabilities: [tool_name]
-       }}
-    else
-      {:error, {:tool_not_allowed_by_profile, tool_name}}
-    end
-  end
 
   defp emit_micro_plan(_snapshot, _plan), do: :ok
 

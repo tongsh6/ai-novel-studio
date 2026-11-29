@@ -3,6 +3,7 @@ defmodule NovelApplication.TraceWriter do
   v3 trace 写入。覆盖 reply_only、decision、tool、recovery 全部 trace 类型。
   """
 
+  alias NovelAgent.AgentTaskProfileRegistry
   alias NovelApplication.CapabilityRegistry
   alias NovelApplication.TraceRedactor
   alias NovelCommon.Contracts.ToolRequest
@@ -102,7 +103,7 @@ defmodule NovelApplication.TraceWriter do
       frame_ref: frame.frame_id,
       plan_ref: plan.plan_id,
       decision_type: decision_type_for(decision.decision_type),
-      no_tool_reason: "micro_plan_evaluated_by_orchestrator",
+      no_tool_reason: blocked_reason(decision),
       no_behavior_reason: no_behavior_reason(frame.frame_type),
       no_write_reason: "orchestrator blocked execution: #{decision.first_blocking_gate}",
       turn_result_ref: turn_result[:turn_id] || frame.turn_id,
@@ -133,6 +134,8 @@ defmodule NovelApplication.TraceWriter do
         plan_actions: length(plan.proposed_actions),
         orchestrator_decision: decision.decision_type,
         first_blocking_gate: decision.first_blocking_gate,
+        decision_ref: decision.decision_id,
+        no_tool_reason: trace.no_tool_reason,
         reason_codes: decision.reason_codes,
         gate_order_version: decision.gate_order_version,
         gate_results: NovelDomain.GateResult.lineage(decision.gate_results),
@@ -142,6 +145,15 @@ defmodule NovelApplication.TraceWriter do
 
     {trace, TraceRedactor.author_safe(summary)}
   end
+
+  defp blocked_reason(%OrchestratorDecision{
+         first_blocking_gate: "missing_policy",
+         gate_results: results
+       }) do
+    List.last(results).reason_code
+  end
+
+  defp blocked_reason(_decision), do: "micro_plan_evaluated_by_orchestrator"
 
   @doc "Record a tool request/result with the executor's actual dispatch counts (VS-02 / R07)."
   @spec record_with_tool(
@@ -247,6 +259,114 @@ defmodule NovelApplication.TraceWriter do
       |> maybe_put_reply_record(frame)
 
     {trace, TraceRedactor.author_safe(summary)}
+  end
+
+  @doc "Capture an executed profile step from its actual decision, admitted action and observation."
+  def profile_execution_ref(run, step, observation, tool_name, tool_status, result_summary) do
+    profile = AgentTaskProfileRegistry.get(run.profile_ref)
+
+    %{
+      trace_status: :profile_execution,
+      profile_snapshot: Map.take(profile, [:profile_id, :allowed_tools, :run_policy_ref]),
+      run_ref: run.run_id,
+      step_ref: step.step_id,
+      decision_ref: step.decision_ref,
+      observation_ref: observation.observation_id,
+      tool_request_ref: step.tool_request_ref,
+      tool_result_ref: step.tool_result_ref,
+      tool_name: tool_name,
+      tool_status: tool_status,
+      result_summary: result_summary
+    }
+    |> TraceRedactor.author_safe()
+  end
+
+  @doc "Bind the executed profile step to its formal result; caller commits both with the run."
+  def record_profile_result(run, result, execution) do
+    result = application_frame(result, "agent_profile_result")
+
+    trace = %DecisionTrace{
+      trace_id: allocate_trace_id(),
+      turn_id: result.turn_id,
+      frame_ref: result.frame_ref,
+      plan_ref: run.plan_ref,
+      decision_type: :tool_dispatched,
+      no_tool_reason: "profile_tool_admitted_and_executed",
+      no_behavior_reason: "profile result did not open a durable behavior",
+      no_write_reason: "profile result requires separate adoption of production facts",
+      turn_result_ref: result.turn_id,
+      replay_policy: %{use_recorded_frame: true, recall_provider: false},
+      redaction_level: :author_safe,
+      tool_trace_refs: [execution],
+      event_order: [
+        :profile_step_executed,
+        :tool_dispatched,
+        :tool_result_received,
+        :turn_result_emitted
+      ]
+    }
+
+    summary = %{
+      tool_name: execution.tool_name,
+      tool_status: execution.tool_status,
+      tool_trace_refs: trace.tool_trace_refs
+    }
+
+    attach_result_trace(result, trace, summary)
+  end
+
+  @doc "Record a real run failure notification, not a fictional failed ToolResult or gate decision."
+  def record_run_failure(_run, %{trace_summary: %{trace_ref: ref}} = result)
+      when is_binary(ref) and ref != "",
+      do: {result, nil}
+
+  def record_run_failure(run, result) do
+    result = application_frame(result, "agent_run_failure")
+
+    trace = %DecisionTrace{
+      trace_id: allocate_trace_id(),
+      turn_id: result.turn_id,
+      frame_ref: result.frame_ref,
+      plan_ref: run.plan_ref,
+      decision_type: :fail_with_recovery,
+      no_tool_reason:
+        "no formal tool result delivered; actual execution facts retained separately",
+      no_behavior_reason: "failure notification did not open a durable behavior",
+      no_write_reason: "failure notification does not itself adopt production facts",
+      turn_result_ref: result.turn_id,
+      replay_policy: %{use_recorded_frame: true, recall_provider: false},
+      redaction_level: :author_safe,
+      event_order: [:run_failed, :turn_result_emitted]
+    }
+
+    attach_result_trace(result, trace, %{})
+  end
+
+  defp application_frame(%{frame_ref: ref} = result, _type) when is_binary(ref), do: result
+
+  defp application_frame(result, type) do
+    result
+    |> Map.put(:frame_ref, "frame_#{result.turn_id}")
+    |> Map.put(:frame_summary, %{
+      frame_type: type,
+      frame_origin: "application_display_default",
+      model_interpretation_status: "not_provided"
+    })
+  end
+
+  defp attach_result_trace(result, trace, extra) do
+    summary =
+      Map.merge(extra, %{
+        trace_ref: trace.trace_id,
+        plan_ref: trace.plan_ref,
+        decision_type: trace.decision_type,
+        no_tool_reason: trace.no_tool_reason,
+        no_behavior_reason: trace.no_behavior_reason,
+        no_write_reason: trace.no_write_reason
+      })
+      |> TraceRedactor.author_safe()
+
+    {Map.update(result, :trace_summary, summary, &Map.merge(&1 || %{}, summary)), trace}
   end
 
   @doc "Attach a behavior lifecycle ref to an already allocated DecisionTrace."
@@ -382,6 +502,8 @@ defmodule NovelApplication.TraceWriter do
     summary
     |> Map.put(:quality_policy_action, action)
     |> Map.put(:quality_review_status, Map.get(meta, :quality_review_status))
+    |> maybe_put(:quality_review_failure_reason, Map.get(meta, :quality_review_failure_reason))
+    |> maybe_put(:quality_review_source, Map.get(meta, :quality_review_source))
   end
 
   defp maybe_put_quality(summary, _turn_result), do: summary

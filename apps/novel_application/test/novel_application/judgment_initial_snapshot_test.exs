@@ -270,7 +270,8 @@ defmodule NovelApplication.JudgmentInitialSnapshotTest do
     assert Enum.count(body.messages, &(&1.role == "user" and &1.content == @author_a)) == 1
 
     assert_narrative_contract(request, body, [
-      {"judgment_decision", "execute 的唯一作者说明使用同次原生 content"},
+      {"judgment_decision", "execute 的过程说明可选；如提供，只使用同次原生 content"},
+      {"judgment_decision", "缺少过程说明不影响合法执行"},
       {"agent_plan_draft", "说明计划的目标、安排和依据，不把计划说成已执行"},
       {"register_author_content", "不声称已被采纳"},
       {"propose_creative_directions", "说明方向的依据与区别，保留作者选择"},

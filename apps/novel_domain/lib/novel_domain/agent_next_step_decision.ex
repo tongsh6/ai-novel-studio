@@ -29,6 +29,7 @@ defmodule NovelDomain.AgentNextStepDecision do
           decision_type: decision_type(),
           summary: String.t(),
           target_tool_ref: String.t() | nil,
+          artifact_type: String.t() | nil,
           write_intent: write_intent(),
           risk_hint: risk_hint(),
           authoring_intent: authoring_intent() | nil,
@@ -53,6 +54,7 @@ defmodule NovelDomain.AgentNextStepDecision do
     :decision_type,
     :summary,
     :target_tool_ref,
+    :artifact_type,
     :authoring_intent,
     :target_chapter,
     :target_chapter_ref,
@@ -73,6 +75,32 @@ defmodule NovelDomain.AgentNextStepDecision do
   @write_intents [:none, :tentative]
   @risk_hints [:low, :medium, :high]
   @authoring_intents [:none, :continuation, :rewrite]
+
+  # 同一字段族由已接收的 PlanStep 保真投影到 Decision，再进入 MicroPlan action。
+  # 不在这里解析作者文本、校验材料资格或增加任何执行权限。
+  @execution_parameter_keys ~w(artifact_type authoring_intent target_chapter target_chapter_ref requested_chapter_raw target_word_count)a
+
+  @doc "已验证业务参数的同源投影；缺席字段不会制造值。"
+  @spec execution_parameters(map()) :: map()
+  def execution_parameters(source) when is_map(source) do
+    Map.new(@execution_parameter_keys, fn key ->
+      {key, Map.get(source, key, Map.get(source, Atom.to_string(key)))}
+    end)
+    |> Map.reject(fn {_key, value} -> is_nil(value) end)
+  end
+
+  @doc "机械消费已接收计划步，保留其业务参数、探索参数和风险，不重新解释目标。"
+  @spec from_plan_step(map(), map()) :: {:ok, t()} | {:error, [String.t()]}
+  def from_plan_step(step, attrs) do
+    attrs
+    |> Map.merge(execution_parameters(step))
+    |> Map.put(
+      :exploration_query,
+      Map.get(step, :exploration_query, Map.get(step, "exploration_query"))
+    )
+    |> Map.put(:risk_hint, Map.get(step, :risk_hint, Map.get(step, "risk_hint")) || :low)
+    |> new()
+  end
 
   @spec new(map() | keyword()) :: {:ok, t()} | {:error, [String.t()]}
   def new(attrs) do
@@ -106,6 +134,7 @@ defmodule NovelDomain.AgentNextStepDecision do
       decision_type: decision.decision_type,
       summary: decision.summary,
       target_tool_ref: decision.target_tool_ref,
+      artifact_type: decision.artifact_type,
       write_intent: decision.write_intent,
       risk_hint: decision.risk_hint,
       authoring_intent: decision.authoring_intent,
@@ -138,6 +167,7 @@ defmodule NovelDomain.AgentNextStepDecision do
     |> Map.update(:narrative_source, %{}, &normalize_map/1)
     |> Map.update(:confidence, 1.0, &normalize_confidence/1)
     |> Map.update(:target_tool_ref, nil, &normalize_optional_string/1)
+    |> Map.update(:artifact_type, nil, &normalize_optional_string/1)
     |> Map.update(:authoring_intent, nil, &normalize_authoring_intent/1)
     |> Map.update(:target_chapter, nil, &normalize_optional_string/1)
     |> Map.update(:target_chapter_ref, nil, &normalize_chapter_ref/1)
@@ -158,6 +188,7 @@ defmodule NovelDomain.AgentNextStepDecision do
   defp known_key("target_tool_ref"), do: :target_tool_ref
   defp known_key("write_intent"), do: :write_intent
   defp known_key("risk_hint"), do: :risk_hint
+  defp known_key("artifact_type"), do: :artifact_type
   defp known_key("authoring_intent"), do: :authoring_intent
   defp known_key("target_chapter"), do: :target_chapter
   defp known_key("target_chapter_ref"), do: :target_chapter_ref

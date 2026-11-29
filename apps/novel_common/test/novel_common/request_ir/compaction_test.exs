@@ -514,6 +514,263 @@ defmodule NovelCommon.RequestIR.CompactionTest do
              Compaction.validate(prefix ++ [turn_checkpoint(["call-2"], [], 7)])
   end
 
+  test "合法压缩只覆盖撤销 Scope，不让仍可见的原生观察或计划 Base 恢复资格" do
+    native = %{ref: "memory:native", version: 3}
+    planned = %{ref: "memory:planned", version: 4}
+
+    original =
+      RequestIR.observation_block("call-old-read", %{
+        status: "ok",
+        source_refs: [native],
+        content: %{observation_ref: "observation:native", summary: "原始读到的旧事实"}
+      })
+
+    calls =
+      RequestIR.message(
+        :assistant,
+        :model,
+        [
+          RequestIR.tool_call_block("memory_recall", %{}, "call-old-read")
+        ],
+        %{canonical_ref: coordinate("current", 2, "running")}
+      )
+
+    result =
+      RequestIR.message(:tool, :tool_result, [original], %{
+        canonical_ref: coordinate("current", 3, "running")
+      })
+
+    plan_read =
+      RequestIR.message(
+        :scope_update,
+        :application,
+        [
+          RequestIR.scope_block(%{
+            work_id: "work",
+            operation: %{role: "planned_exploration"},
+            facts: %{
+              exploration_result: %{
+                status: "ok",
+                source_refs: [planned],
+                content: %{observation_ref: "observation:planned", summary: "计划读取的旧事实"}
+              }
+            }
+          })
+        ],
+        %{
+          source_refs: [planned],
+          base_refs: [planned],
+          versions: %{"scope_revision" => 1},
+          canonical_ref: coordinate("current", 4, "running")
+        }
+      )
+
+    revoke =
+      RequestIR.message(
+        :scope_update,
+        :application,
+        [
+          RequestIR.scope_block(%{
+            work_id: "work",
+            coverage: %{
+              "observation:native" => %{status: "stale"},
+              "observation:planned" => %{status: "unavailable"},
+              "observation:not-supplied" => %{status: "stale"}
+            }
+          })
+        ],
+        %{
+          versions: %{
+            "scope_revision" => 2,
+            "change_reason" => "observation_qualification_changed"
+          },
+          canonical_ref: coordinate("current", 5, "running")
+        }
+      )
+
+    replacement = scope("current", 7, "running", 3, "新创作范围")
+
+    prefix = [
+      turn_author(1, "turn-1"),
+      calls,
+      result,
+      plan_read,
+      revoke,
+      turn_author(6, "turn-2"),
+      replacement
+    ]
+
+    selector = %{
+      run_id: "current",
+      run_sequence: 5,
+      role: "scope_update",
+      source_refs: [],
+      versions: revoke.versions
+    }
+
+    compacted = prefix ++ [turn_checkpoint([], [selector], 8)]
+
+    make_ir = fn messages ->
+      %{ir(messages) | refs: %{base_refs: [planned], observation_refs: [native], used_refs: []}}
+    end
+
+    before = make_ir.(Enum.take(prefix, 4))
+    assert RequestIR.usable_base_refs(before) == [planned]
+    assert RequestIR.usable_observation_refs(before) == [native]
+    assert :ok = RequestIR.validate(make_ir.(prefix))
+    assert :ok = RequestIR.validate(make_ir.(compacted))
+    assert :ok = Compaction.validate(compacted)
+    refute revoke in Compaction.project(compacted)
+
+    for messages <- [prefix, compacted] do
+      request = make_ir.(messages)
+
+      assert Enum.map(RequestIR.visible_observations(request), & &1.status) == [
+               "stale",
+               "unavailable"
+             ]
+
+      assert RequestIR.usable_observations(request) == []
+      assert RequestIR.usable_base_refs(request) == []
+      assert RequestIR.usable_observation_refs(request) == []
+      assert {:error, _} = RequestIR.validate_used_refs(request, ["memory:native"])
+      assert {:error, _} = RequestIR.validate_used_refs(request, ["memory:planned"])
+      assert Enum.at(request.messages, 2).blocks == [original]
+    end
+
+    for target <- @targets do
+      assert {:ok, body} = Projection.project(make_ir.(compacted), target)
+      wire = Jason.encode!(body)
+      assert wire =~ "原始读到的旧事实"
+      assert wire =~ "计划读取的旧事实"
+      assert wire =~ "observation:native"
+      assert wire =~ "stale"
+      assert wire =~ "observation:planned"
+      assert wire =~ "unavailable"
+      assert wire =~ "当前材料资格"
+      refute wire =~ "observation:not-supplied"
+    end
+
+    # Even an accidental positive update of the same observation cannot grant it.
+    positive =
+      RequestIR.message(
+        :scope_update,
+        :application,
+        [
+          RequestIR.scope_block(%{
+            work_id: "work",
+            coverage: %{
+              "observation:native" => %{status: "complete"},
+              "observation:planned" => %{status: "complete"}
+            }
+          })
+        ],
+        %{versions: %{"scope_revision" => 4}, canonical_ref: coordinate("current", 9, "running")}
+      )
+
+    assert RequestIR.usable_observations(make_ir.(compacted ++ [positive])) == []
+
+    fresh =
+      RequestIR.observation_block("call-fresh", %{
+        status: "ok",
+        source_refs: [native],
+        content: %{observation_ref: "observation:fresh", summary: "实际新读"}
+      })
+
+    fresh_messages = [
+      RequestIR.message(
+        :assistant,
+        :model,
+        [RequestIR.tool_call_block("memory_recall", %{}, "call-fresh")],
+        %{canonical_ref: coordinate("current", 10, "running")}
+      ),
+      RequestIR.message(:tool, :tool_result, [fresh], %{
+        canonical_ref: coordinate("current", 11, "running")
+      })
+    ]
+
+    fresh_ir = make_ir.(compacted ++ [positive] ++ fresh_messages)
+    assert :ok = RequestIR.validate(fresh_ir)
+
+    assert [%{content: %{"observation_ref" => "observation:fresh"}}] =
+             RequestIR.usable_observations(fresh_ir)
+
+    assert RequestIR.usable_observation_refs(fresh_ir) == [native]
+
+    # G7: appending ordinary feedback/reads must not move the qualification
+    # material already emitted at a completed checkpoint or scope.
+    for target <- @targets do
+      {:ok, before} = Projection.project(make_ir.(compacted), target)
+      {:ok, after_positive} = Projection.project(make_ir.(compacted ++ [positive]), target)
+      {:ok, after_fresh} = Projection.project(fresh_ir, target)
+      key = if target == "responses_api", do: :input, else: :messages
+      initial = Map.fetch!(before, key)
+      intermediate = Map.fetch!(after_positive, key)
+      final = Map.fetch!(after_fresh, key)
+      assert Enum.take(intermediate, length(initial)) == initial
+      assert Enum.take(final, length(intermediate)) == intermediate
+    end
+  end
+
+  test "压缩最新主动供给后不回落到仍可见的较早 Base" do
+    old_ref = %{ref: "scope:old-active", version: 1}
+    latest_ref = %{ref: "scope:new-active", version: 2}
+    old = %{scope("current", 2, "running", 1, "较早主动范围") | base_refs: [old_ref]}
+    latest = %{scope("current", 3, "running", 2, "实际最近供给") | base_refs: [latest_ref]}
+
+    qualifier =
+      RequestIR.message(
+        :scope_update,
+        :application,
+        [
+          RequestIR.scope_block(%{
+            work_id: "work",
+            coverage: %{"observation:other" => %{status: "stale"}}
+          })
+        ],
+        %{
+          versions: %{
+            "scope_revision" => 3,
+            "change_reason" => "observation_qualification_changed"
+          },
+          canonical_ref: coordinate("current", 5, "running")
+        }
+      )
+
+    prefix = [turn_author(1, "turn-1"), old, latest, turn_author(4, "turn-2"), qualifier]
+
+    selector = %{
+      run_id: "current",
+      run_sequence: 3,
+      role: "scope_update",
+      source_refs: latest.source_refs,
+      versions: latest.versions
+    }
+
+    make_ir = fn messages ->
+      %{
+        ir(messages)
+        | refs: %{base_refs: [old_ref, latest_ref], observation_refs: [], used_refs: []}
+      }
+    end
+
+    assert RequestIR.usable_base_refs(make_ir.(prefix)) == [latest_ref]
+    compacted = prefix ++ [turn_checkpoint([], [selector], 6)]
+    assert :ok = RequestIR.validate(make_ir.(compacted))
+    assert old in Compaction.project(compacted)
+    refute latest in Compaction.project(compacted)
+    assert RequestIR.usable_base_refs(make_ir.(compacted)) == []
+    assert {:error, _} = RequestIR.validate_used_refs(make_ir.(compacted), ["scope:old-active"])
+
+    for target <- @targets do
+      assert {:ok, body} = Projection.project(make_ir.(compacted), target)
+      wire = Jason.encode!(body)
+      assert wire =~ "active_base_omitted_run_ids"
+      assert wire =~ "旧 Base 不得恢复资格"
+      refute wire =~ "实际最近供给"
+    end
+  end
+
   test "初始 Scope 属于首个作者回合；没有完整项或只有待完成调用也不能覆盖" do
     refs = [
       %{

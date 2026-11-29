@@ -38,15 +38,25 @@ defmodule NovelApplication.ReplayService do
 
   defp build_chain_summary(trace) do
     base = [
-      %{step: "frame", ref: trace.frame_ref, note: "DialogueFrame formed"},
+      %{step: "frame", ref: trace.frame_ref, note: frame_note(trace)},
       plan_chain_step(trace),
       gate_chain_step(trace),
-      %{step: "decision", type: trace.decision_type, note: "Orchestrator decision recorded"}
+      %{step: "decision", type: trace.decision_type, note: decision_note(trace)}
     ]
 
-    tail = [
-      %{step: "turn_result", ref: trace.turn_result_ref, note: "TurnResult emitted"}
-    ]
+    tail =
+      if is_binary(trace.turn_result_ref) and trace.turn_result_ref != "" do
+        [%{step: "turn_result", ref: trace.turn_result_ref, note: "TurnResult emitted"}]
+      else
+        [
+          %{
+            step: "turn_result",
+            ref: nil,
+            status: :partial,
+            note: "TurnResult delivery is unverified"
+          }
+        ]
+      end
 
     base ++
       tool_chain_steps(trace) ++
@@ -54,6 +64,21 @@ defmodule NovelApplication.ReplayService do
       state_chain_steps(trace) ++
       tail
   end
+
+  defp frame_note(trace) do
+    if agent_result_trace?(trace), do: "Application result frame", else: "DialogueFrame formed"
+  end
+
+  defp decision_note(trace) do
+    cond do
+      event?(trace, :profile_step_executed) -> "Profile step execution recorded"
+      event?(trace, :run_failed) -> "Run failure recorded"
+      true -> "Orchestrator decision recorded"
+    end
+  end
+
+  defp agent_result_trace?(trace),
+    do: event?(trace, :profile_step_executed) or event?(trace, :run_failed)
 
   defp build_decision_explanations(trace) do
     entry = %{
@@ -69,6 +94,9 @@ defmodule NovelApplication.ReplayService do
           entry
           |> Map.put(:tool_chain_step, tool_decision_note(trace))
           |> Map.put(:tool_trace_count, length(trace.tool_trace_refs))
+
+        event?(trace, :run_failed) ->
+          Map.put(entry, :failure_notification, true)
 
         behavior_decision?(trace) ->
           entry
@@ -203,7 +231,18 @@ defmodule NovelApplication.ReplayService do
     }
   end
 
-  defp gate_chain_step(%DecisionTrace{}), do: %{step: "gate_order", ref: nil, status: :partial}
+  defp gate_chain_step(%DecisionTrace{} = trace) do
+    if agent_result_trace?(trace) do
+      %{
+        step: "gate_order",
+        ref: nil,
+        status: :not_applicable,
+        note: "This result does not assert an Orchestrator gate lineage"
+      }
+    else
+      %{step: "gate_order", ref: nil, status: :partial}
+    end
+  end
 
   defp decision_reason_answer(%DecisionTrace{} = trace) do
     {:answered,
@@ -246,13 +285,14 @@ defmodule NovelApplication.ReplayService do
   end
 
   defp tool_approval_answer(%DecisionTrace{tool_trace_refs: [ref | _]}) do
-    registry = ref_value(ref, :registry_snapshot) || %{}
-    contracts = ref_value(ref, :contract_refs) || %{}
-    grants = ref_value(ref, :grant_summary) || %{}
-    result = ref_value(ref, :result_summary) || %{}
+    if profile_execution_ref?(ref) do
+      profile = ref_value(ref, :profile_snapshot) || %{}
 
-    {:answered,
-     "tool=#{ref_value(ref, :tool_name)}; version=#{ref_value(ref, :tool_version)}; status=#{ref_value(ref, :tool_status)}; registry_status=#{ref_value(registry, :status)}; input_contract=#{ref_value(contracts, :input_contract_ref)}; output_contract=#{ref_value(contracts, :output_contract_ref)}; grants_within_registry=#{ref_value(grants, :grants_within_registry)}; output_keys=#{join_keys(ref_value(result, :keys))}; raw_io_stored=false"}
+      {:answered,
+       "profile=#{ref_value(profile, :profile_id)}; tool=#{ref_value(ref, :tool_name)}; status=#{ref_value(ref, :tool_status)}; admitted_step=#{ref_value(ref, :step_ref)}; ordinary ToolRequest approval not asserted"}
+    else
+      ordinary_tool_approval_answer(ref)
+    end
   end
 
   defp tool_approval_answer(%DecisionTrace{} = trace) do
@@ -261,6 +301,16 @@ defmodule NovelApplication.ReplayService do
     else
       {:not_applicable, "No tool was approved for this trace."}
     end
+  end
+
+  defp ordinary_tool_approval_answer(ref) do
+    registry = ref_value(ref, :registry_snapshot) || %{}
+    contracts = ref_value(ref, :contract_refs) || %{}
+    grants = ref_value(ref, :grant_summary) || %{}
+    result = ref_value(ref, :result_summary) || %{}
+
+    {:answered,
+     "tool=#{ref_value(ref, :tool_name)}; version=#{ref_value(ref, :tool_version)}; status=#{ref_value(ref, :tool_status)}; registry_status=#{ref_value(registry, :status)}; input_contract=#{ref_value(contracts, :input_contract_ref)}; output_contract=#{ref_value(contracts, :output_contract_ref)}; grants_within_registry=#{ref_value(grants, :grants_within_registry)}; output_keys=#{join_keys(ref_value(result, :keys))}; raw_io_stored=false"}
   end
 
   defp adoption_boundary_answer(%DecisionTrace{} = trace) do
@@ -302,11 +352,12 @@ defmodule NovelApplication.ReplayService do
   end
 
   defp turn_result_surface_answer(_trace) do
-    {:missing, "turn_result_ref is missing, so the UI surface cannot be fully replayed."}
+    {:missing, "No verified TurnResult reference, so the UI surface cannot be fully replayed."}
   end
 
-  defp plan_chain_step(%DecisionTrace{plan_ref: ref}) when is_binary(ref) and ref != "" do
-    %{step: "plan", ref: ref, note: "MicroPlan recorded"}
+  defp plan_chain_step(%DecisionTrace{plan_ref: ref} = trace) when is_binary(ref) and ref != "" do
+    note = if agent_result_trace?(trace), do: "AgentPlan recorded", else: "MicroPlan recorded"
+    %{step: "plan", ref: ref, note: note}
   end
 
   defp plan_chain_step(%DecisionTrace{} = trace) do
@@ -319,29 +370,55 @@ defmodule NovelApplication.ReplayService do
 
   defp tool_chain_steps(%DecisionTrace{} = trace) do
     Enum.map(trace.tool_trace_refs, fn ref ->
-      registry = ref_value(ref, :registry_snapshot) || %{}
-      contracts = ref_value(ref, :contract_refs) || %{}
-      grants = ref_value(ref, :grant_summary) || %{}
-      request = ref_value(ref, :request_summary) || %{}
-      result = ref_value(ref, :result_summary) || %{}
-      redaction = ref_value(ref, :io_redaction) || %{}
-
-      %{
-        step: "tool_trace",
-        ref: ref_value(ref, :tool_result_ref),
-        request_ref: ref_value(ref, :tool_request_ref),
-        tool_name: ref_value(ref, :tool_name),
-        tool_version: ref_value(ref, :tool_version),
-        status: ref_value(ref, :tool_status),
-        registry_snapshot: registry,
-        contract_refs: contracts,
-        grant_summary: grants,
-        request_summary: request,
-        result_summary: result,
-        io_redaction: redaction,
-        note: "Tool request/result summary is available for replay"
-      }
+      if profile_execution_ref?(ref),
+        do: profile_chain_step(ref),
+        else: ordinary_tool_chain_step(ref)
     end)
+  end
+
+  defp profile_execution_ref?(ref),
+    do: ref_value(ref, :trace_status) in [:profile_execution, "profile_execution"]
+
+  defp profile_chain_step(ref) do
+    %{
+      step: "tool_trace",
+      ref: ref_value(ref, :tool_result_ref),
+      request_ref: ref_value(ref, :tool_request_ref),
+      tool_name: ref_value(ref, :tool_name),
+      status: ref_value(ref, :tool_status),
+      profile_snapshot: ref_value(ref, :profile_snapshot),
+      run_ref: ref_value(ref, :run_ref),
+      step_ref: ref_value(ref, :step_ref),
+      decision_ref: ref_value(ref, :decision_ref),
+      observation_ref: ref_value(ref, :observation_ref),
+      result_summary: ref_value(ref, :result_summary),
+      note: "Admitted profile action and observed result are available for replay"
+    }
+  end
+
+  defp ordinary_tool_chain_step(ref) do
+    registry = ref_value(ref, :registry_snapshot) || %{}
+    contracts = ref_value(ref, :contract_refs) || %{}
+    grants = ref_value(ref, :grant_summary) || %{}
+    request = ref_value(ref, :request_summary) || %{}
+    result = ref_value(ref, :result_summary) || %{}
+    redaction = ref_value(ref, :io_redaction) || %{}
+
+    %{
+      step: "tool_trace",
+      ref: ref_value(ref, :tool_result_ref),
+      request_ref: ref_value(ref, :tool_request_ref),
+      tool_name: ref_value(ref, :tool_name),
+      tool_version: ref_value(ref, :tool_version),
+      status: ref_value(ref, :tool_status),
+      registry_snapshot: registry,
+      contract_refs: contracts,
+      grant_summary: grants,
+      request_summary: request,
+      result_summary: result,
+      io_redaction: redaction,
+      note: "Tool request/result summary is available for replay"
+    }
   end
 
   defp behavior_chain_steps(%DecisionTrace{} = trace) do

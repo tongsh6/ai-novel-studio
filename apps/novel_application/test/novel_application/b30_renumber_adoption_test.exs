@@ -68,6 +68,8 @@ defmodule NovelApplication.B30RenumberAdoptionTest do
       object_kind: "chapter_structure_change_plan",
       change_plan: %{
         operation: "renumber_chapters",
+        volume_ref: "volume:#{c1.volume_id}",
+        base_revision: work.revision,
         object_count: 2,
         effects: ["display_number_only"],
         mapping: [
@@ -82,10 +84,20 @@ defmodule NovelApplication.B30RenumberAdoptionTest do
       }
     }
 
+    assert {:error, :stale_base_version} =
+             AdoptionWorkflow.validate_b28_contract(%{
+               payload: put_in(payload, [:change_plan, :base_versions], [])
+             })
+
+    # 请求中的卷/版本字段不是候选事实，不允许覆盖已经审阅的范围。
     assert {:ok, action_result, _turn_result} =
              AdoptionWorkflow.handle_adopt(
                source_turn(work.id, artifact_id, payload),
-               %{"artifact_id" => artifact_id, "work_id" => work.id},
+               %{
+                 "artifact_id" => artifact_id,
+                 "work_id" => work.id,
+                 "volume_ref" => "volume:#{Ecto.UUID.generate()}"
+               },
                fn _attrs -> flunk("renumber 不应调用 artifact writer") end
              )
 

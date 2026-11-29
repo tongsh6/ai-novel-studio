@@ -202,6 +202,52 @@ defmodule NovelPersistence.ReadingProjectionRepo do
     {scenes, accepted_drafts_by_scene(Enum.map(scenes, & &1.id), work_id)}
   end
 
+  @doc """
+  Execution baseline for a bound chapter, using the same accepted-scene projection
+  and canonical byte spans as the reading and chapter_read surfaces. Missing is
+  distinct from an existing empty chapter. The transaction ends before execution.
+  """
+  def accepted_chapter_material(work_id, "chapter:" <> chapter_id = ref) do
+    with {:ok, work_id} <- Ecto.UUID.cast(work_id),
+         {:ok, chapter_id} <- Ecto.UUID.cast(chapter_id),
+         {:ok, result} <-
+           Repo.transaction(fn ->
+             case chapter_content(chapter_id, work_id) do
+               {:ok, content} ->
+                 {text, spans} = assemble_chapter_prose(content.scenes)
+                 {:ok, %{work_id: work_id, chapter_ref: ref, text: text, spans: spans}}
+
+               error ->
+                 error
+             end
+           end) do
+      result
+    else
+      _ -> {:error, :unavailable}
+    end
+  end
+
+  def accepted_chapter_material(_work_id, _ref), do: {:error, :not_found}
+
+  @doc "Current reading directory without loading or auditing accepted prose."
+  def chapter_directory(work_id) do
+    case Ecto.UUID.cast(work_id) do
+      {:ok, work_id} ->
+        chapters = structure_chapters(work_id)
+        ids = Enum.map(chapters, & &1.volume_id) |> Enum.uniq()
+
+        volumes_by_id(work_id, ids)
+        |> Enum.flat_map(fn volume ->
+          chapters
+          |> Enum.filter(&(&1.volume_id == volume.id))
+          |> Enum.sort_by(& &1.seq)
+        end)
+
+      :error ->
+        []
+    end
+  end
+
   @doc "只读正文消费者用的 canonical 文本；空/未写段剔除，段间双 LF。"
   @spec chapter_prose_text([map() | nil]) :: String.t()
   def chapter_prose_text(segments) when is_list(segments),
@@ -530,7 +576,7 @@ defmodule NovelPersistence.ReadingProjectionRepo do
 
     Draft
     |> where([d], d.work_id == ^work_id and d.scene_id in ^scene_ids and d.status == ^accepted)
-    |> order_by([d], asc: d.scene_id, desc: d.revision, desc: d.updated_at)
+    |> order_by([d], asc: d.scene_id, desc: d.revision, desc: d.updated_at, desc: d.id)
     |> Repo.all()
     |> Enum.reduce(%{}, fn draft, acc -> Map.put_new(acc, draft.scene_id, draft) end)
   end

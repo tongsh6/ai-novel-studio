@@ -1,15 +1,18 @@
 defmodule NovelApplication.JudgmentDecisionToolContract do
   @moduledoc "判断动作的完整分支、wire schema 与专属纠错。"
 
-  alias NovelApplication.AuthoringTaskPolicy
-  alias NovelCommon.Contracts.AuthoringTask
+  alias NovelApplication.{AgentPlanToolContract, AuthoringTaskPolicy, ChapterStructureMaintenance}
+  alias NovelCommon.Contracts.{AuthoringTask, ToolOutputContract}
+  alias NovelFoundation.Enums.NarrativeRole
 
   @text %{type: "string", minLength: 1}
 
   @execute_target_fields [
     pending_artifact_ref: AuthoringTaskPolicy.artifact_capabilities(:pending),
     adopted_content_ref: AuthoringTaskPolicy.artifact_capabilities(:adopted),
-    character_ref: AuthoringTaskPolicy.artifact_capabilities(:character_profile)
+    character_ref: AuthoringTaskPolicy.artifact_capabilities(:character_profile),
+    narrative_role: AuthoringTaskPolicy.artifact_capabilities(:character_profile),
+    exclusive_protagonist: AuthoringTaskPolicy.artifact_capabilities(:character_profile)
   ]
 
   @doc "从完整动作分支派生判断工具的公开说明与平面 wire schema。"
@@ -28,7 +31,7 @@ defmodule NovelApplication.JudgmentDecisionToolContract do
       name: "judgment_decision",
       description:
         "建议创作执行或只读探索；不批准执行。对象/版本操作只引用上下文中真实存在的 ref；多候选未消歧先 explore/ask_author，不得猜；改权威版本前先取得当前版本事实。execute 的目标字段按 capability 归属提交，具体适用范围见各字段说明；不适用字段不提供，包括 null。章级 revise_adopted_content 必须给出 modification_scope；局部修订按本轮 chapter_read 观察填 target_segment_ids。" <>
-          "\nexecute 的唯一作者说明使用同次原生 content，围绕作品、创作目的与实际材料说明判断，不把尚未执行的动作说成已完成。\n" <>
+          "\nexecute 的过程说明可选；如提供，只使用同次原生 content，围绕作品、创作目的与实际材料，不把尚未执行的动作说成已完成。缺少过程说明不影响合法执行，执行目标、范围和依据仍完整写入 dialogue_goal 等操作字段。\n" <>
           decision_fields_guidance(),
       input_schema: object(properties, required)
     }
@@ -44,15 +47,36 @@ defmodule NovelApplication.JudgmentDecisionToolContract do
           capability in capabilities
       end)
 
-    if valid?, do: :ok, else: {:error, :target_ref_field_conflict}
+    if valid? do
+      with :ok <- ToolOutputContract.validate_world_artifact_field(capability, arguments),
+           :ok <- AgentPlanToolContract.validate_prose_parameters(capability, arguments),
+           do: ChapterStructureMaintenance.validate_judgment(arguments)
+    else
+      {:error, :target_ref_field_conflict}
+    end
   end
 
   @doc "目标字段纠错与公开字段描述共用同一能力归属。"
   def target_fields_guidance do
     Enum.map_join(@execute_target_fields, "", fn {key, _capabilities} ->
       "#{key}：#{target_field_description(key)}"
-    end)
+    end) <>
+      "artifact_type：" <>
+      ToolOutputContract.world_artifact_field_schema().description <>
+      "change_plan：" <>
+      ChapterStructureMaintenance.request_schema().description <>
+      Enum.map_join(AgentPlanToolContract.prose_parameter_properties(), "", fn {key, schema} ->
+        "\n#{key}：#{schema.description}"
+      end)
   end
+
+  defp target_field_description(:narrative_role),
+    do:
+      "仅 execute + revise_character_profile 必填；选择作者实际要求的目标叙事身份，不能确定时先澄清。其它能力及 explore 不提供此字段，包括 null。"
+
+  defp target_field_description(:exclusive_protagonist),
+    do:
+      "仅 execute + revise_character_profile 必填布尔值；只有目标为 PROTAGONIST 且作者明确要求唯一或替换原主角时为 true，其余为 false。其它角色仍须独立裁决，不自动改写。其它能力及 explore 不提供此字段，包括 null。"
 
   defp target_field_description(key) do
     capabilities = Keyword.fetch!(@execute_target_fields, key)
@@ -117,41 +141,55 @@ defmodule NovelApplication.JudgmentDecisionToolContract do
   defp decision_contracts do
     [
       object(
-        %{
-          action: %{type: "string", enum: ["execute"]},
-          dialogue_goal:
-            Map.put(
-              @text,
-              :description,
-              "仅 execute 时必填：依据作者原话与上下文确定本次创作目标和范围；explore 不提供。"
-            ),
-          capability: Map.put(@text, :description, "仅 execute 时必填；explore 不提供。"),
-          pending_artifact_ref:
-            Map.put(@text, :description, target_field_description(:pending_artifact_ref)),
-          adopted_content_ref:
-            Map.put(@text, :description, target_field_description(:adopted_content_ref)),
-          modification_scope: %{
-            type: "string",
-            enum: Enum.map(AuthoringTask.modification_scopes(), &Atom.to_string/1),
-            description:
-              "仅 execute + revise_adopted_content + 章级 chapter_ref 时必填：根据本轮作者原话与上下文提出 format_only、target_segments 或 whole_chapter。format_only 只改全章换行，所有非换行字节不变；target_segments 修改已定位片段；whole_chapter 修订整章。范围有实质歧义先 ask_author；读取或完整覆盖不扩大修改范围。"
+        Map.merge(
+          %{
+            action: %{type: "string", enum: ["execute"]},
+            dialogue_goal:
+              Map.put(
+                @text,
+                :description,
+                "仅 execute 时必填：依据作者原话与上下文确定本次创作目标和范围；explore 不提供。"
+              ),
+            capability: Map.put(@text, :description, "仅 execute 时必填；explore 不提供。"),
+            pending_artifact_ref:
+              Map.put(@text, :description, target_field_description(:pending_artifact_ref)),
+            adopted_content_ref:
+              Map.put(@text, :description, target_field_description(:adopted_content_ref)),
+            modification_scope: %{
+              type: "string",
+              enum: Enum.map(AuthoringTask.modification_scopes(), &Atom.to_string/1),
+              description:
+                "仅 execute + revise_adopted_content + 章级 chapter_ref 时必填：根据本轮作者原话与上下文提出 format_only、target_segments 或 whole_chapter。format_only 只改全章换行，所有非换行字节不变；target_segments 修改已定位片段；whole_chapter 修订整章。范围有实质歧义先 ask_author；读取或完整覆盖不扩大修改范围。"
+            },
+            target_segment_ids: %{
+              type: "array",
+              minItems: 1,
+              uniqueItems: true,
+              items: @text,
+              description:
+                "仅章级 revise_adopted_content 且 modification_scope=target_segments 时必填；其他动作、whole_chapter 和 format_only 均不提供。段号、原文字词与阅读发现都由判断结合本轮 chapter_read 定位，只原样复制观察中的非空唯一 segment_id；目标不存在或有歧义不得改选其他对象。所选片段须同章、同源 hash、相容版本，并由连续页完整覆盖。存储片段不等于自然段或首句；片段内需保留的锚句必须在替换正文中保留，未选片段全部字节保持不变。不要向作者索要内部编号。"
+            },
+            character_ref:
+              Map.put(
+                @text,
+                :description,
+                target_field_description(:character_ref) <>
+                  "先用 archive_read 的 characters 目录发现对象，再读取该 ref 详情；从已取得必要完整字段及当前指纹的详情原样复制 character_ref。目录或猜中 ref 不算已读基线。"
+              ),
+            narrative_role: %{
+              type: "string",
+              enum: NarrativeRole.values(),
+              description: target_field_description(:narrative_role)
+            },
+            artifact_type: ToolOutputContract.world_artifact_field_schema(),
+            change_plan: ChapterStructureMaintenance.request_schema(),
+            exclusive_protagonist: %{
+              type: "boolean",
+              description: target_field_description(:exclusive_protagonist)
+            }
           },
-          target_segment_ids: %{
-            type: "array",
-            minItems: 1,
-            uniqueItems: true,
-            items: @text,
-            description:
-              "仅章级 revise_adopted_content 且 modification_scope=target_segments 时必填；其他动作、whole_chapter 和 format_only 均不提供。段号、原文字词与阅读发现都由判断结合本轮 chapter_read 定位，只原样复制观察中的非空唯一 segment_id；目标不存在或有歧义不得改选其他对象。所选片段须同章、同源 hash、相容版本，并由连续页完整覆盖。存储片段不等于自然段或首句；片段内需保留的锚句必须在替换正文中保留，未选片段全部字节保持不变。不要向作者索要内部编号。"
-          },
-          character_ref:
-            Map.put(
-              @text,
-              :description,
-              target_field_description(:character_ref) <>
-                "先用 archive_read 的 characters 目录发现对象，再读取该 ref 详情；从已取得必要完整字段及当前指纹的详情原样复制 character_ref。目录或猜中 ref 不算已读基线。"
-            )
-        },
+          AgentPlanToolContract.prose_parameter_properties()
+        ),
         ~w(action dialogue_goal capability)
       )
       |> Map.put(:examples, [

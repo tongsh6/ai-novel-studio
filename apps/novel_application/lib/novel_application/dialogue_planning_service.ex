@@ -165,17 +165,25 @@ defmodule NovelApplication.DialoguePlanningService do
       ) do
     ws_id = Map.get(input, :workspace_id, "default")
     work_id = Map.get(input, :work_id)
-    turn_id = Map.get(input, :turn_id) || Map.get(input, "turn_id") || allocate_turn_id()
+    origin_turn_ref = map_get(input, :turn_id)
+    turn_id = origin_turn_ref || allocate_turn_id()
 
     session_id =
       Map.get(input, :session_id) || Map.get(input, "session_id") || "session_#{turn_id}"
 
-    origin_frame_ref = Map.get(input, :origin_frame_ref) || "frame_#{turn_id}"
     text = Map.fetch!(input, :text)
     run_mode = run_mode_for_input(input)
 
     run_id = NovelFoundation.ID.unique("run")
-    {:ok, agent_plan} = agent_run_agent_plan(run_id, profile)
+
+    {:ok, agent_plan} =
+      case {profile, map_get(input, :artifact_type)} do
+        {:world_building_with_context, type} when not is_nil(type) ->
+          WorldBuildingWithContext.plan_for_artifact(run_id, type)
+
+        _ ->
+          agent_run_agent_plan(run_id, profile)
+      end
 
     attrs =
       run_attrs(%{
@@ -184,7 +192,7 @@ defmodule NovelApplication.DialoguePlanningService do
         work_id: work_id,
         session_id: session_id,
         turn_id: turn_id,
-        origin_frame_ref: origin_frame_ref,
+        origin_turn_ref: origin_turn_ref,
         agent_plan: agent_plan,
         text: text,
         profile: profile,
@@ -277,36 +285,8 @@ defmodule NovelApplication.DialoguePlanningService do
     })
   end
 
-  defp agent_run_agent_plan(run_id, :world_building_with_context) do
-    AgentPlan.new(%{
-      plan_id: "ap_#{run_id}",
-      run_ref: run_id,
-      version: 1,
-      goal_version: 1,
-      steps: [
-        plan_step(
-          "assemble_world_building_context",
-          :explore,
-          "planner 可按观察读取世界设定上下文",
-          ["dialogue_context_attached"]
-        ),
-        plan_step(
-          "plan_gate_and_generate_world_building",
-          :act,
-          "planner 可选择 world_building，并重新经过 Orchestrator 后生成草稿",
-          ["world_building_micro_plan_exists", "allow_tool_decision_exists"]
-        ),
-        plan_step(
-          "confirm_world_building_goal",
-          :explore,
-          "由 goal_satisfied 或 awaiting_author 裁决收束",
-          [
-            "turn_result_emitted"
-          ]
-        )
-      ]
-    })
-  end
+  defp agent_run_agent_plan(run_id, :world_building_with_context),
+    do: {:ok, pending_model_plan(run_id)}
 
   defp agent_run_agent_plan(run_id, :prose_revision_from_findings),
     do: {:ok, pending_model_plan(run_id)}
@@ -357,7 +337,7 @@ defmodule NovelApplication.DialoguePlanningService do
          work_id: work_id,
          session_id: session_id,
          turn_id: turn_id,
-         origin_frame_ref: origin_frame_ref,
+         origin_turn_ref: origin_turn_ref,
          agent_plan: agent_plan,
          text: text,
          profile: profile,
@@ -371,7 +351,8 @@ defmodule NovelApplication.DialoguePlanningService do
       work_id: work_id,
       session_id: session_id,
       parent_turn_ref: turn_id,
-      origin_frame_ref: origin_frame_ref,
+      origin_turn_ref: origin_turn_ref,
+      origin_frame_ref: nil,
       profile_ref: profile_ref(profile),
       trigger: map_get(input, :trigger),
       plan: agent_plan,
@@ -1003,7 +984,11 @@ defmodule NovelApplication.DialoguePlanningService do
       observations: explorations,
       scope_change_reason: scope_change_reason(budget, explorations),
       options: [
-        plan_run: %{run | profile_ref: "judgment_plan_v1"},
+        plan_run: run,
+        plan_proposal:
+          if(run.profile_ref == @profile_routing_profile_ref,
+            do: {@judgment_plan_profile_ref, allowed_tools(:judgment_plan)}
+          ),
         capabilities: AuthoringTaskPolicy.judgment_capabilities(),
         pending_artifact_targets: NovelApplication.PendingArtifactWorkflow.targets(context),
         adopted_content_targets:
@@ -1151,7 +1136,7 @@ defmodule NovelApplication.DialoguePlanningService do
            judgment_observation(
              run,
              sequence,
-             judgment.narrative,
+             judgment_summary(judgment),
              "judgment:#{run.parent_turn_ref}",
              %{stage: :judgment_decided}
            )
@@ -1199,7 +1184,11 @@ defmodule NovelApplication.DialoguePlanningService do
       with {:ok, result} <-
              NovelApplication.PendingArtifactWorkflow.run(
                state.pending_artifact_request,
-               input,
+               Map.put(
+                 input,
+                 :quality_provider_execution,
+                 NovelApplication.ProseQualityService.evaluator_execution(input, snapshot)
+               ),
                run,
                judgment_context(state),
                execution,
@@ -1565,7 +1554,7 @@ defmodule NovelApplication.DialoguePlanningService do
          judgment_observation(
            run,
            sequence,
-           judgment.narrative,
+           judgment_summary(judgment),
            "profile:#{selection.profile_ref}",
            %{
              stage: :judgment_decided,
@@ -1599,6 +1588,12 @@ defmodule NovelApplication.DialoguePlanningService do
   defp selected_judgment_plan(_run, :judgment_plan, _judgment),
     do: {:error, :validated_plan_required}
 
+  defp selected_judgment_plan(run, :world_building_with_context, judgment) do
+    with {:ok, plan} <-
+           WorldBuildingWithContext.plan_for_artifact(run.run_id, judgment.artifact_type),
+         do: {:ok, plan, nil}
+  end
+
   defp selected_judgment_plan(run, profile, _judgment) do
     with {:ok, plan} <- agent_run_agent_plan(run.run_id, profile), do: {:ok, plan, nil}
   end
@@ -1609,7 +1604,7 @@ defmodule NovelApplication.DialoguePlanningService do
       source: "judgment_loop",
       reason_codes: ["model_profile_selected", "judgment_" <> judgment.action],
       matched_terms: [],
-      summary: judgment.narrative,
+      summary: judgment_summary(judgment),
       confidence: 1.0
     }
   end
@@ -1827,7 +1822,7 @@ defmodule NovelApplication.DialoguePlanningService do
     emit_judgment_stage(
       snapshot,
       :judgment_decided,
-      judgment.narrative,
+      judgment_summary(judgment),
       ["judgment_decided", "judgment_" <> judgment.action],
       %{
         stage: :judgment_decided,
@@ -1841,6 +1836,10 @@ defmodule NovelApplication.DialoguePlanningService do
       judgment_event_visibility(judgment)
     )
   end
+
+  # 机械摘要只记录真实判定事件，不替模型补写作者说明或伪造来源。
+  defp judgment_summary(%{action: "execute", narrative: nil}), do: "已形成执行判断。"
+  defp judgment_summary(%{narrative: narrative}), do: narrative
 
   defp judgment_event_visibility(%{narrative_source: source}) do
     if AgentNarrativeSource.provider_output_source?(source), do: :author, else: :developer
@@ -2132,7 +2131,9 @@ defmodule NovelApplication.DialoguePlanningService do
         context_fetcher_or_default(map_get(input, :context_fetcher) || context_fetcher),
       provider_execution: provider_execution,
       planner_provider_execution: map_get(input, :planner_provider_execution),
+      quality_provider_execution: map_get(input, :quality_provider_execution),
       chapter_prose_reader: map_get(input, :chapter_prose_reader),
+      chapter_index_reader: map_get(input, :chapter_index_reader),
       chapter_summary_reader: map_get(input, :chapter_summary_reader),
       character_reader: map_get(input, :character_reader),
       assumption_reader: map_get(input, :assumption_reader),
@@ -2232,6 +2233,7 @@ defmodule NovelApplication.DialoguePlanningService do
       source_turn_result: map_get(input, :source_turn_result),
       action_input: map_get(input, :action_input),
       provider_execution: provider_execution,
+      quality_provider_execution: map_get(input, :quality_provider_execution),
       planner_provider_execution: map_get(input, :planner_provider_execution),
       memory_recorder: map_get(input, :memory_recorder),
       author_text: text

@@ -18,7 +18,6 @@ defmodule NovelApplication.B11ACp4VolumeBlueprintContextTest do
   alias NovelDomain.DialogueContext
   alias NovelDomain.DialogueFrame
   alias NovelDomain.MicroPlan
-  alias NovelDomain.OrchestratorDecision
 
   @work "work-b11a-cp4"
 
@@ -82,7 +81,16 @@ defmodule NovelApplication.B11ACp4VolumeBlueprintContextTest do
       work_id: @work,
       current_work_snapshot: snapshot,
       current_chapters: Enum.map(structured_chapters, & &1.title),
-      structured_chapters: structured_chapters,
+      structured_chapters:
+        Enum.map(structured_chapters, fn chapter ->
+          # Fixture supplies a stable identity for each actual test chapter.
+          Map.put_new(
+            chapter,
+            :id,
+            "11111111-1111-4111-8111-" <>
+              String.pad_leading(Integer.to_string(chapter.seq), 12, "0")
+          )
+        end),
       assembly_policy: AssemblyPolicy.for_tier(:floor)
     }
   end
@@ -414,7 +422,7 @@ defmodule NovelApplication.B11ACp4VolumeBlueprintContextTest do
     test "本卷写入比例 >= 80% → 接近收束守则（优先回收本卷支线/小高潮）" do
       prompt =
         run("prose_writing", context(near_closure_structure(), %{target_length: 28_000}), %{
-          target_chapter: "第07章：合"
+          target_chapter: "第07章：卷二中"
         })
 
       assert prompt =~ "本卷接近收束：接下来优先回收本卷支线与小高潮"
@@ -491,9 +499,16 @@ defmodule NovelApplication.B11ACp4VolumeBlueprintContextTest do
       TurnExecutionService.execute(%{
         frame: frame(),
         plan: plan(target_ref, action_overrides),
-        decision: allow_decision(),
         context: context,
         author_input: %{text: "创作"},
+        chapter_prose_reader:
+          NovelApplication.TestAgenticLoopFixtures.prose_reader(fn @work, "chapter:" <> id ->
+            case Enum.find(context.structured_chapters || [], &(&1.id == id)) do
+              %{has_prose: true} -> "测试章已采纳正文。"
+              %{} -> ""
+              nil -> {:error, :not_found}
+            end
+          end),
         provider_execution: %Execution{result_fn: complete}
       })
 
@@ -599,17 +614,6 @@ defmodule NovelApplication.B11ACp4VolumeBlueprintContextTest do
       plan_goal: %{summary: "创作"},
       risk_hint: :low,
       proposed_actions: [action]
-    }
-  end
-
-  defp allow_decision do
-    %OrchestratorDecision{
-      decision_id: "decision-b11a-cp4",
-      turn_id: "turn-b11a-cp4",
-      frame_ref: "frame-b11a-cp4",
-      decision_type: :allow_tool,
-      decision_status: :decided,
-      reason_codes: ["gates_passed"]
     }
   end
 end

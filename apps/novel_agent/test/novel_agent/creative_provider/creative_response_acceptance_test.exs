@@ -231,7 +231,7 @@ defmodule NovelAgent.CreativeProvider.CreativeResponseAcceptanceTest do
   end
 
   @tag :r05_application_base_visibility
-  test "旧应用读取隐藏时同 ref 的可见专业材料仍能使用，不依赖业务 payload 形状" do
+  test "旧专业主动材料在新操作未重供时仅作历史，明确重供才恢复当前资格" do
     source = "memory:historical-professional"
     professional = professional_material_message(source)
     previous = hidden_application_base(source, [professional])
@@ -241,13 +241,27 @@ defmodule NovelAgent.CreativeProvider.CreativeResponseAcceptanceTest do
     assert RequestIR.usable_base_refs(previous) == [%{ref: source, version: 7}]
     refute Enum.any?(request().task.materials, &(&1.ref == source))
 
-    {provider, calls} = provider([response("history-supplied", "candidate", [source])])
+    assert_rejected_declaration(%{request() | request_ir: previous}, source)
+
+    current = request()
+    material = %{kind: :facts, ref: source, version: 8}
+
+    current = %{
+      current
+      | request_ir: previous,
+        task: %{current.task | materials: current.task.materials ++ [material]},
+        context_text: "实际重新供应的当前材料：雨夜来访之后沈砚决定留下。"
+    }
+
+    {provider, calls} = provider([response("current-supplied", "candidate", [source])])
 
     assert {%{status: :ok, self_report: %{used_context_refs: [^source]}}, _} =
-             Real.generate_with_session(%{request() | request_ir: previous}, provider)
+             Real.generate_with_session(current, provider)
 
     assert [actual] = calls.()
-    assert %{ref: source, version: 7} in RequestIR.usable_base_refs(actual)
+    assert %{ref: source, version: 8} in RequestIR.usable_base_refs(actual)
+    refute %{ref: source, version: 7} in RequestIR.usable_base_refs(actual)
+    assert %{ref: source, version: 7} in actual.refs.base_refs
   end
 
   @tag :r05_application_base_visibility
@@ -343,7 +357,7 @@ defmodule NovelAgent.CreativeProvider.CreativeResponseAcceptanceTest do
 
       previous = previous_ir(observation_history(ref, status, content), [ref])
       assert :ok = RequestIR.validate(previous)
-      assert [%{status: "ok"}] = RequestIR.visible_observations(previous)
+      assert [%{status: ^status}] = RequestIR.visible_observations(previous)
       assert_rejected_declaration(%{request() | request_ir: previous}, ref)
     end
   end

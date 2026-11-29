@@ -21,6 +21,7 @@ defmodule NovelApplication.AgentRunPendingRevisionFlowTest do
 
   alias NovelApplication.AgentRunService
 
+  alias NovelCommon.RequestIR.Tools, as: RequestTools
   alias NovelDomain.DialogueFrame
   alias NovelPersistence.{AgentRunLog, MemoryLog, ProviderRunLog, WorkSessionRepo}
 
@@ -31,7 +32,7 @@ defmodule NovelApplication.AgentRunPendingRevisionFlowTest do
     %{work: work, session: session}
   end
 
-  test "真实 run 将 snapshot 传入修订 step，保留判断历史与真实 3 次预算", c do
+  test "真实 run 保留判断历史、修订重试与独立评审的 4 次预算", c do
     base = "第一段文字。\n第二段文字。\n\n第三段文字。"
     valid = "第一段文字！\n第二段文字。\n\n第三段文字。"
     goal = "把候选开头的句号改成感叹号，其余保留。"
@@ -102,6 +103,23 @@ defmodule NovelApplication.AgentRunPendingRevisionFlowTest do
       end
     }
 
+    evaluator = %Execution{
+      result_fn: fn prompt ->
+        assert RequestTools.tool_choice(prompt) == "report_quality_findings"
+        send(parent, {:provider_call, :evaluator})
+
+        {:ok,
+         %NovelAgent.Provider.Result{
+           content: "",
+           tool_calls:
+             TestAgenticLoopFixtures.native_tool_calls("report_quality_findings", %{
+               "findings" => []
+             }),
+           provider_call_ref: "pcall-run-evaluator"
+         }}
+      end
+    }
+
     context_fetcher = fn workspace_id, _author_text, _session_id ->
       {:ok, shown} = NovelApplication.WorkSessionService.show(c.work.id, c.session.id)
 
@@ -133,7 +151,8 @@ defmodule NovelApplication.AgentRunPendingRevisionFlowTest do
       workspace_id: c.work.id,
       work_id: c.work.id,
       session_id: c.session.id,
-      turn_id: "turn-agent-run-pending-revision"
+      turn_id: "turn-agent-run-pending-revision",
+      quality_provider_execution: evaluator
     }
 
     assert {:ok, spec} = DialoguePlanningService.plan_agent_run(input, context_fetcher, execution)
@@ -152,12 +171,12 @@ defmodule NovelApplication.AgentRunPendingRevisionFlowTest do
     assert_receive {:provider_call, :judgment}, 3_000
     assert_receive {:provider_call, {:revision, 1, _tools}}, 3_000
     assert_receive {:provider_call, {:revision, 2, _tools}}, 3_000
+    assert_receive {:provider_call, :evaluator}, 3_000
     assert_receive {:agent_event, :run_completed, _event}, 5_000
 
     assert {:ok, state} = AgentRunService.state(run_id)
     assert state.run.status == :completed
-    assert state.run.consumed_budget.provider_calls == 3
-
+    assert state.run.consumed_budget.provider_calls == 4
     transcript = state.stage_state.judgment_transcript
 
     tool_names =
@@ -168,6 +187,7 @@ defmodule NovelApplication.AgentRunPendingRevisionFlowTest do
 
     assert "judgment_decision" in tool_names
     assert Enum.count(tool_names, &(&1 == "submit_tentative_artifact")) == 2
+    assert Enum.count(tool_names, &(&1 == "report_quality_findings")) == 1
 
     revision_scope =
       for %{
@@ -222,7 +242,14 @@ defmodule NovelApplication.AgentRunPendingRevisionFlowTest do
              []
 
     refute_private_keys(state.final_turn_result)
-    assert state.run.consumed_budget.provider_calls == 3
+    assert state.run.consumed_budget.provider_calls == 4
+    assert state.final_turn_result.quality_review.review_status == "completed"
+
+    assert state.final_turn_result.trace_summary.evaluator_provider_call_ref ==
+             "pcall-run-evaluator"
+
+    assert state.final_turn_result.trace_summary.quality_review_source.artifact_ref == pending
+    refute_receive {:provider_call, :evaluator}, 50
   end
 
   test "判断成功后的候选执行失败保留最新修订会话，预算不重算历史", c do

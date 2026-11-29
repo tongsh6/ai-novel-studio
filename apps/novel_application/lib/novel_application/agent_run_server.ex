@@ -24,6 +24,7 @@ defmodule NovelApplication.AgentRunServer do
   alias NovelApplication.AgentRunStartup
   alias NovelApplication.AuthorActionAdmission
   alias NovelApplication.AuthorContentRegistration
+  alias NovelApplication.TraceWriter
   alias NovelApplication.TurnInteractionService
   alias NovelCommon.Contracts.AgentEvent
   alias NovelDomain.AgentNextStepDecision
@@ -1272,7 +1273,11 @@ defmodule NovelApplication.AgentRunServer do
   # 纯状态归并：不写库、不广播。实际持久化裁决（persisted）作为唯一起点。
   defp prepare_recorded_result(state, result, artifact_refs, turn_result, loop_status) do
     step = Map.get(result, :step)
-    observations = Map.get(result, :observations, [])
+
+    observations =
+      result
+      |> Map.get(:observations, [])
+      |> NovelApplication.AgentObservationAssembler.confirm_plan_delivery(turn_result)
 
     common =
       state
@@ -1663,6 +1668,8 @@ defmodule NovelApplication.AgentRunServer do
     turn_result =
       state.run |> safe_failure_turn_result(reason) |> preserve_committed_results(state)
 
+    {turn_result, trace} = TraceWriter.record_run_failure(state.run, turn_result)
+
     prepare = fn committed, effective, _persisted ->
       next =
         committed
@@ -1676,7 +1683,7 @@ defmodule NovelApplication.AgentRunServer do
       {next, []}
     end
 
-    case commit_result(state, %{state.run | status: :failed}, turn_result, nil, prepare) do
+    case commit_result(state, %{state.run | status: :failed}, turn_result, trace, prepare) do
       {:ok, committed} -> committed
       {:error, _commit_reason} -> settle_commit_failed(state, reason, reason_codes, false)
     end
@@ -3360,11 +3367,10 @@ defmodule NovelApplication.AgentRunServer do
         depends_on: string_list(map_value(step, :depends_on)),
         write_intent: step |> map_value(:write_intent) |> AgentRunPersistence.atom_string(),
         risk_hint: step |> map_value(:risk_hint) |> AgentRunPersistence.atom_string(),
-        authoring_intent: optional_atom_string(map_value(step, :authoring_intent)),
-        target_chapter: map_value(step, :target_chapter),
-        target_chapter_ref: map_value(step, :target_chapter_ref),
-        requested_chapter_raw: map_value(step, :requested_chapter_raw)
+        exploration_query: map_value(step, :exploration_query)
       }
+      |> Map.merge(AgentNextStepDecision.execution_parameters(step))
+      |> Map.update(:authoring_intent, nil, &optional_atom_string/1)
       |> Enum.reject(fn {_key, value} -> is_nil(value) end)
       |> Map.new()
     end)

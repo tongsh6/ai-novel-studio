@@ -5,7 +5,7 @@ defmodule NovelApplication.ProseRevisionService do
   作者在某个待采纳正文草稿的质量复核里选择按范围修订后，本服务：
 
   1. 从 source TurnResult 取出被修订的原草稿（标题 + 正文）与其归章 provenance；
-  2. 取出作者所选的质量发现（缺省取全部可见发现）；
+  2. 取出作者精确选中的已开放质量发现（缺省取该动作开放的全部发现）；
   3. 构造一次**独立的 prose_writing 调用**：原正文作为上下文、所选发现作为修订要求，
      要求模型仅针对这些问题改写、保留情节与作品事实；
   4. 把结果组装成一个**新的 tentative 修订草稿**，记录 `revision_base` / `revision_reason`
@@ -16,7 +16,7 @@ defmodule NovelApplication.ProseRevisionService do
   - 修订草稿**不自动采纳**，仍走既有 accept/discard/edit 采纳链；
   - 每次动作只产出**一个**修订候选；
   - 修订路径**不再自动触发质量评估**（不自我递归），避免 evaluator 无限重写。
-
+  - 修订稿复用共同独立质量评审；评审不自动触发再次修订或采纳。
   本服务只做编排：修订动作先构造 revision MicroPlan 并重新经过 ExecutionOrchestrator，
   再把带真实 decision_ref 的 ToolRequest 交给 agent 侧执行边界；组装走
   `ArtifactAssembler`，不直接写作品事实、不调用 Repo。
@@ -27,12 +27,14 @@ defmodule NovelApplication.ProseRevisionService do
   alias NovelAgent.AuthorizedToolExecutor
   alias NovelAgent.Provider.Execution
   alias NovelAgent.Provider.NativeToolExchange
+  alias NovelApplication.ActionValidator
   alias NovelApplication.AgentRunFlows.AuthoringSession
   alias NovelApplication.ArtifactAssembler
   alias NovelApplication.AuthoringOperation
   alias NovelApplication.AuthoringTaskBuilder
   alias NovelApplication.CapabilityRegistry
   alias NovelApplication.ExecutionOrchestrator
+  alias NovelApplication.ProseQualityDelivery
   alias NovelApplication.TraceWriter
   alias NovelApplication.TurnResultBuilder
   alias NovelCommon.Contracts.ToolRequest
@@ -67,14 +69,9 @@ defmodule NovelApplication.ProseRevisionService do
   """
   @spec prepare_revision(map(), AuthorActionInput.t()) :: {:ok, map()} | {:error, String.t()}
   def prepare_revision(source_turn_result, %AuthorActionInput{} = action_input) do
-    with {:ok, original} <- original_prose(source_turn_result, action_input.target_ref) do
-      findings = selected_findings(source_turn_result, action_input)
-
-      {:ok,
-       %{
-         original: original,
-         findings: findings
-       }}
+    with {:ok, %{entry: entry, body: body, findings: findings}} <-
+           ActionValidator.select_quality_findings(action_input, source_turn_result) do
+      {:ok, %{original: original_prose(entry, body), findings: findings}}
     end
   end
 
@@ -161,13 +158,14 @@ defmodule NovelApplication.ProseRevisionService do
         prepared,
         planned,
         provider_execution,
-        %{run: run, snapshot: snapshot}
+        %{run: run, snapshot: snapshot} = binding
       )
       when is_map(run) and is_map(snapshot) do
     context = %{
       mode: :bound,
       run: run,
       snapshot: snapshot,
+      quality_provider_execution: Map.get(binding, :quality_provider_execution),
       opts:
         NovelApplication.AgentRunBudget.tool_execution_options(
           snapshot,
@@ -196,12 +194,13 @@ defmodule NovelApplication.ProseRevisionService do
   defp run_revision_pipeline(
          source_turn_result,
          %AuthorActionInput{} = action_input,
-         %{original: original, findings: findings},
+         %{original: original, findings: findings} = prepared,
          %{frame: frame, plan: plan, decision: decision} = planned,
          provider_execution,
          context
        ) do
     with {:ok, provider_execution} <- require_provider_execution(provider_execution),
+         :ok <- revalidate_prepared(source_turn_result, action_input, prepared),
          {:ok, budget} <- exchange_budget(provider_execution, context.opts),
          :ok <- ensure_provider_budget(budget),
          {:ok, req} <- build_request(frame, plan, decision, original, findings) do
@@ -232,6 +231,13 @@ defmodule NovelApplication.ProseRevisionService do
       complete_revision(result, session, pipeline)
     else
       {:error, reason} -> {:error, reason, nil, context.snapshot}
+    end
+  end
+
+  defp revalidate_prepared(source, input, prepared) do
+    case prepare_revision(source, input) do
+      {:ok, ^prepared} -> :ok
+      _ -> {:error, "quality revision preparation no longer matches the reviewed source"}
     end
   end
 
@@ -286,6 +292,16 @@ defmodule NovelApplication.ProseRevisionService do
 
         execution = Map.put(pipeline.execution, :artifact_set, artifact_set)
         emit_revised(pipeline.source, pipeline.action, artifact_set, pipeline.findings)
+
+        {quality, session} =
+          ProseQualityDelivery.review_revision(
+            artifact_set,
+            session,
+            Map.get(pipeline.context, :quality_provider_execution),
+            execution.req,
+            pipeline.context.run
+          )
+
         metadata = AuthoringSession.provider_metadata(session)
 
         {decision_trace, trace_summary} =
@@ -294,7 +310,8 @@ defmodule NovelApplication.ProseRevisionService do
             pipeline.action,
             execution,
             pipeline.budget,
-            metadata
+            metadata,
+            quality
           )
 
         turn_result =
@@ -305,6 +322,7 @@ defmodule NovelApplication.ProseRevisionService do
             orchestrator_decision:
               revision_orchestrator_decision(execution.decision, trace_summary)
           )
+          |> ProseQualityDelivery.attach(quality)
 
         {:ok,
          %{
@@ -391,99 +409,19 @@ defmodule NovelApplication.ProseRevisionService do
   end
 
   # ── 原草稿抽取 ──────────────────────────────────────────────
+  # The original and its exact selection come from the shared admission rule.
+  defp original_prose(entry, body) do
+    first_item = entry |> field(:payload) |> field(:items) |> List.first()
 
-  # 修订对象 = 作者动作的 target_ref（指向待采纳正文草稿的 artifact_id）。从 source
-  # TurnResult 的 adoption_state.pending 取该草稿的正文 item 与归章 provenance。
-  defp original_prose(source_turn_result, target_ref)
-       when is_binary(target_ref) and target_ref != "" do
-    pending =
-      source_turn_result
-      |> field(:adoption_state)
-      |> field(:pending)
-      |> List.wrap()
-
-    entry = Enum.find(pending, fn p -> field(p, :artifact_id) == target_ref end)
-
-    cond do
-      is_nil(entry) ->
-        {:error, "revise target #{target_ref} not found in source turn pending drafts"}
-
-      not prose_entry?(entry) ->
-        {:error, "revise target #{target_ref} is not a prose draft"}
-
-      true ->
-        items = entry |> field(:payload) |> field(:items) |> List.wrap()
-        first_item = List.first(items)
-
-        # B11D：多 item 正文不得静默丢弃其余场——修订 prompt 携带全部场正文。
-        bodies =
-          items
-          |> Enum.map(fn item -> item |> field(:body) |> to_text() end)
-          |> Enum.reject(&(&1 == ""))
-
-        body = Enum.join(bodies, "\n\n")
-
-        if body == "" do
-          {:error, "revise target #{target_ref} has no prose body to revise"}
-        else
-          {:ok,
-           %{
-             title: first_item |> field(:title) |> to_text(),
-             body: body,
-             revision_base: target_ref,
-             target_chapter: field(entry, :target_chapter),
-             target_chapter_ref: field(entry, :target_chapter_ref),
-             authoring_intent: field(entry, :authoring_intent)
-           }}
-        end
-    end
+    %{
+      title: first_item |> field(:title) |> to_text(),
+      body: body,
+      revision_base: field(entry, :artifact_id),
+      target_chapter: field(entry, :target_chapter),
+      target_chapter_ref: field(entry, :target_chapter_ref),
+      authoring_intent: field(entry, :authoring_intent)
+    }
   end
-
-  defp original_prose(_source_turn_result, _target_ref),
-    do: {:error, "revise_from_findings missing target_ref"}
-
-  defp prose_entry?(entry) do
-    case field(entry, :artifact_type) do
-      :prose_fragment -> true
-      "prose_fragment" -> true
-      _ -> false
-    end
-  end
-
-  # ── 所选发现 ───────────────────────────────────────────────
-
-  # 作者可在 payload.quality_finding_refs 指定要处理的发现（优先用 quality_finding_id）；
-  # 缺省时处理本次质量复核里全部可见发现。findings 来自 source TurnResult 的
-  # quality_review（作者可见摘要，非作品事实）。
-  defp selected_findings(source_turn_result, %AuthorActionInput{} = action_input) do
-    all =
-      source_turn_result
-      |> field(:quality_review)
-      |> field(:findings)
-      |> List.wrap()
-
-    refs = requested_refs(action_input)
-
-    case refs do
-      [] ->
-        all
-
-      _ ->
-        Enum.filter(all, fn finding ->
-          finding_ref(finding) in refs or field(finding, :validator) in refs
-        end)
-    end
-  end
-
-  defp requested_refs(%AuthorActionInput{payload: payload}) when is_map(payload) do
-    payload
-    |> field(:quality_finding_refs)
-    |> List.wrap()
-    |> Enum.map(&to_text/1)
-    |> Enum.reject(&(&1 == ""))
-  end
-
-  defp requested_refs(_action_input), do: []
 
   # ── 修订生成 ───────────────────────────────────────────────
 
@@ -663,15 +601,7 @@ defmodule NovelApplication.ProseRevisionService do
 
   defp finding_summary(finding), do: finding |> field(:summary) |> to_text()
 
-  defp finding_ref(finding) do
-    finding
-    |> field(:quality_finding_id)
-    |> to_text()
-    |> case do
-      "" -> finding |> field(:validator) |> to_text()
-      ref -> ref
-    end
-  end
+  defp finding_ref(finding), do: finding |> field(:quality_finding_id) |> to_text()
 
   defp finding_instruction(finding) do
     summary = finding_summary(finding)
@@ -818,7 +748,8 @@ defmodule NovelApplication.ProseRevisionService do
          %AuthorActionInput{} = action_input,
          execution,
          provider_call_budget,
-         metadata
+         metadata,
+         quality
        ) do
     artifact_set = execution.artifact_set
 
@@ -835,7 +766,8 @@ defmodule NovelApplication.ProseRevisionService do
             provider_calls: metadata.provider_call_count,
             tool_calls: metadata.tool_call_count
           }
-        },
+        }
+        |> Map.merge(ProseQualityDelivery.trace_meta(quality)),
         nil
       )
 
@@ -851,7 +783,10 @@ defmodule NovelApplication.ProseRevisionService do
         revision_provider_call_ref: provider_call_ref(artifact_set),
         no_write_reason: "revision draft is tentative and not auto-adopted",
         replay_policy: %{use_recorded_frame: true, recall_provider: false},
-        provider_call_budget: %{revision_writer: provider_call_budget}
+        provider_call_budget: %{
+          revision_writer: provider_call_budget,
+          evaluator: ProseQualityDelivery.evaluator_budget(quality)
+        }
       })
 
     # trace 与 author-safe summary 来自同一次 TraceWriter 调用：summary.trace_ref

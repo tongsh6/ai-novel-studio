@@ -67,6 +67,40 @@ defmodule NovelApplication.SessionMessageReadTest do
            }
   end
 
+  test "会话原文资格绑定真实 work/session 和精确页，不能借相同作品的其他会话授信", context do
+    original = "旧钟在退潮时鸣响。"
+    source = transcript(context, "qualification-author", original)
+    :ok = TestAgenticLoopFixtures.append_segment!(source, status: "completed")
+    assert {:ok, raw} = read(context, "qualification-author", 2)
+
+    leaf =
+      RequestIR.observation_block(
+        "message-read",
+        ExplorationService.request_observation(
+          Map.put(raw, :observation_ref, "observation:original")
+        )
+      )
+
+    assert ExplorationService.observation_coverage(context.work.id, [leaf], context.session.id) ==
+             %{"observation:original" => %{"status" => "complete"}}
+
+    {:ok, other} = WorkSessionRepo.create(%{work_id: context.work.id, title: "另一个会话"})
+
+    assert ExplorationService.observation_coverage(context.work.id, [leaf], other.id) ==
+             %{"observation:original" => %{"status" => "stale"}}
+
+    wrong_page = put_in(leaf, [:content, "summary"], "新钟在退潮时鸣响。")
+
+    assert ExplorationService.observation_coverage(
+             context.work.id,
+             [wrong_page],
+             context.session.id
+           ) ==
+             %{"observation:original" => %{"status" => "stale"}}
+
+    assert leaf.content["summary"] == original
+  end
+
   @tag :r08_author_sources
   test "R08 同 run 多条作者原话各自保留真实来源，不能借 parent_turn_ref 代签", context do
     first = "  旧钟在退潮时鸣响。\r\n"

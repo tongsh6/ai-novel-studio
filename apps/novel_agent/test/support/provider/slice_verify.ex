@@ -189,6 +189,29 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
       "dialogue_goal" => Map.get(fixture, "dialogue_goal", expression)
     }
 
+    arguments =
+      if capability == "world_building",
+        do:
+          Map.put(
+            arguments,
+            "artifact_type",
+            Map.get(fixture, "artifact_type") || fixture_world_artifact_type(expression)
+          ),
+        else: arguments
+
+    arguments =
+      if capability == "prose_writing" do
+        {intent, _, raw} = prose_plan_authoring_coordinate(expression, [])
+
+        Map.merge(arguments, %{
+          "authoring_intent" => intent,
+          "requested_chapter_raw" => raw,
+          "target_word_count" => author_target_word_count(expression)
+        })
+      else
+        arguments
+      end
+
     {:ok,
      Result.new("我会按本轮要求生成待采纳候选，供你审阅后决定是否保存。", nil,
        tool_calls: [
@@ -484,7 +507,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
           "evidence_spans" => [
             %{
               "text" => "无需代价，违反既有规则",
-              "location" => "规则变化所在句",
               "sentence_start" => 1,
               "sentence_end" => 1
             }
@@ -510,7 +532,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
           "reasoning" => "章节方向要求夺回黑账证据并推动主线；正文四句都没有发生选择、阻力、信息释放或局面变化，实际叙事密度与章功能不匹配。",
           "evidence_spans" => [
             %{
-              "text" => "雨落在窗沿。灯影缓慢地移过旧墙。他反复擦拭那枚已经干净的杯子。钟声响过三次，房间里仍然没有新的决定。",
+              "text" => narrative_pacing_mismatch_body(),
               "sentence_start" => 1,
               "sentence_end" => 4
             }
@@ -535,7 +557,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
           prompt,
           "quality_gate.style_fit",
           {"连续动作句使用相同句首和标点骨架，且没有形成强度或后果递进。", "这些句子都只陈述一个动作；重复没有承担排比、仪式感或情绪升级功能。"},
-          {"他猛地侧身。他一刀劈下。他反手格挡。", 1, 3},
+          {"他猛地侧身。\n他一刀劈下。\n他反手格挡。", 1, 3},
           ["scene_2.emotion_transition"],
           "只改命中句段，让动作在风险、后果或视角上形成递进。"
         )
@@ -556,7 +578,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
           prompt,
           "quality_gate.prose_surface",
           {"连续十一句只改变阵纹编号，动作和感受没有递进。", "第 6–16 句反复停步、描摹刻痕、记住岔路，未增加新的阻力、发现或行动后果。"},
-          {Enum.map_join(1..11, &filler_line/1), 6, 16},
+          {Enum.map_join(1..11, "\n", &filler_line/1), 6, 16},
           [],
           "压缩重复停步描摹的句子，让新的线索或阻力推动场景。"
         )
@@ -914,6 +936,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     creative = [
       plan_step("character_design", "act", "提出角色设计候选。", ["tentative_character_created"]),
       plan_step("world_building", "act", "围绕角色提出世界设定候选。", ["tentative_setting_created"])
+      |> Map.put(:artifact_type, "world_setting")
     ]
 
     %{
@@ -989,6 +1012,8 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
           "arguments" => %{
             "action" => "execute",
             "capability" => "prose_writing",
+            "authoring_intent" => "continuation",
+            "requested_chapter_raw" => "第01章",
             "dialogue_goal" => "按作者选择继续写#{chapter}正文，保持结尾保留悬念；细节由你定，不要问我。"
           }
         }
@@ -1127,11 +1152,23 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
           arguments: %{
             "action" => "execute",
             "capability" => "world_building",
+            "artifact_type" => fixture_world_artifact_type(input),
             "dialogue_goal" => input
           }
         }
       ]
     )
+  end
+
+  # 仅确定性模型替身：按已知测试表达模拟模型分类；生产应用不消费本函数。
+  defp fixture_world_artifact_type(text) do
+    cond do
+      contains_any?(text, ["伏笔", "悬念", "线索", "回收"]) -> "foreshadowing_seed"
+      contains_any?(text, ["风格规则", "写作规则", "文风", "语气", "推荐写法"]) -> "style_rule_seed"
+      contains_any?(text, ["约束", "限制", "禁止", "不得", "禁忌"]) -> "constraint_seed"
+      contains_any?(text, ["规则", "规则体系", "世界规则"]) -> "world_rule_seed"
+      true -> "world_setting"
+    end
   end
 
   defp discussion_prompt?(text) do
@@ -1287,7 +1324,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     filtered =
       Map.take(
         args,
-        ~w(action dialogue_goal capability explore_request pending_artifact_ref adopted_content_ref modification_scope target_segment_ids)
+        ~w(action dialogue_goal capability artifact_type explore_request pending_artifact_ref adopted_content_ref modification_scope target_segment_ids authoring_intent target_chapter target_chapter_ref requested_chapter_raw target_word_count)
       )
 
     filtered =
@@ -1295,7 +1332,14 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
         do: Map.put_new(filtered, "dialogue_goal", "推进当前创作请求"),
         else: Map.delete(filtered, "capability")
 
-    {"judgment_decision", Map.reject(filtered, fn {_key, value} -> is_nil(value) end)}
+    filtered = Map.reject(filtered, fn {_key, value} -> is_nil(value) end)
+
+    filtered =
+      if args["capability"] == "prose_writing" and args["action"] == "execute",
+        do: Map.put(filtered, "authoring_intent", args["authoring_intent"]),
+        else: filtered
+
+    {"judgment_decision", filtered}
   end
 
   # 判断②（ADR-0025 CP3a）：单调用续行——计划耗尽（D6 语义）判 continue
@@ -2073,9 +2117,10 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
         plan_step("context_assemble", "explore", "先读取世界设定上下文。", [
           "world_building_context_observation_created"
         ]),
-        plan_step("world_building", "act", "基于已读取的世界设定上下文生成世界设定、伏笔或规则草稿。", [
+        plan_step("world_building", "act", "基于已读取的世界设定上下文生成世界设定草稿。", [
           "tentative_world_building_seed_created"
         ])
+        |> Map.put(:artifact_type, "world_setting")
       ],
       reason_codes: ["agent_plan_drafted", "world_building_plan_drafted"]
     }
@@ -2205,11 +2250,11 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
       depends_on: [],
       target_tool_ref: target_tool_ref,
       write_intent: if(kind == "act", do: "tentative", else: "none"),
-      risk_hint: "low",
-      authoring_intent: nil,
-      target_chapter: nil,
-      requested_chapter_raw: nil
+      risk_hint: "low"
     }
+    |> then(fn step ->
+      if target_tool_ref == "prose_writing", do: Map.put(step, :authoring_intent, nil), else: step
+    end)
   end
 
   defp prose_writing_plan_step(prompt) do
@@ -2235,6 +2280,27 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
       # 作者篇幅诉求（CP0 坐标族）：起草样本从原话解析"约 N 字"，无诉求为 nil。
       target_word_count: author_target_word_count(author_goal)
     })
+    |> then(fn step ->
+      params =
+        get_in(TestProviderPrompt.scope_content(prompt) || %{}, [
+          "operation",
+          "direct_prose_binding",
+          "parameters"
+        ]) || %{}
+
+      Enum.reduce(
+        ~w(authoring_intent target_chapter target_chapter_ref requested_chapter_raw target_word_count)a,
+        step,
+        fn key, acc ->
+          value = params[Atom.to_string(key)]
+
+          if Map.has_key?(params, Atom.to_string(key)) and
+               (key in [:authoring_intent, :target_word_count] or not is_nil(value)),
+             do: Map.put(acc, key, value),
+             else: acc
+        end
+      )
+    end)
   end
 
   defp author_target_word_count(author_goal) do
@@ -2720,13 +2786,9 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
       chapter_revision_prompt?(materials) ->
         chapter_revision_items(materials, brief, context)
 
-      # pending 修订消费当前结构化任务，简述中的引用不改变任务类型。
-      SliceVerifyPendingRevision.matches?(materials) ->
-        SliceVerifyPendingRevision.items(materials, context)
-
-      # Q1c：已采纳设定的修订候选。只替换作者点名的年龄，保留原文其余字节与 nonce；
+      # Q1c：真实已采纳来源优先于泛 revision 夹具；不以模型简述猜测来源。
       # revision_of / supersedes_ref 由 application 绑定，provider 不伪造链字段。
-      String.starts_with?(brief, "修订下面已采纳的作品内容") ->
+      SliceVerifyPendingRevision.adopted_matches?(materials) ->
         original = context |> String.split("：\n", parts: 2) |> List.last()
 
         [
@@ -2737,6 +2799,10 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
             rationale: "按作者要求把岑舟年龄从二十五岁改为三十岁，其他内容保持不变。"
           }
         ]
+
+      # pending 修订消费当前结构化任务，简述中的引用不改变任务类型。
+      SliceVerifyPendingRevision.matches?(materials) ->
+        SliceVerifyPendingRevision.items(materials, context)
 
       # 章节计划（plot_outline -> outline_draft）确定性产出多章，让 plan-minimum 等 slice
       # 在离线 provider 下也能演练「生成结构化章节计划」。
@@ -3378,8 +3444,8 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     }
   end
 
-  defp creative_used_context_refs(%RequestIR{refs: refs} = request) do
-    (Map.get(refs, :base_refs, []) ++ RequestIR.usable_observation_refs(request))
+  defp creative_used_context_refs(%RequestIR{} = request) do
+    (RequestIR.usable_base_refs(request) ++ RequestIR.usable_observation_refs(request))
     |> Enum.map(fn
       %{ref: ref} -> ref
       %{"ref" => ref} -> ref
@@ -4370,31 +4436,22 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
   end
 
   @doc """
-  B30 CP4 test-support：解析判断 prompt 的章节结构维护意图（与产品
-  `ChapterStructureMaintenance.intent?/1` 同义），并只根据 prompt 里可见的
-  作品 profile/章节目录观察决定探索、execute 或澄清。返回 nil（非维护意图）或
-  %{mode: :explore | :execute | :clarify, ...}。仅 fixture 使用，不参与产品协议字段。
+  B30 test-support：仅模拟模型从实际目录理解维护范围、选择对象与提出映射；
+  产品不消费此测试语义规则。预计卷数不证明实际卷身份。
   """
   def chapter_structure_arguments(%RequestIR{} = prompt) do
     author_text = judgment_author_input(prompt)
 
     if chapter_structure_maintenance_intent?(author_text) do
-      chapters = archive_directory_entries(prompt, "chapters")
-      planned = planned_volumes_from_prompt(prompt)
-
-      cond do
-        is_nil(chapters) ->
+      case archive_directory_entries(prompt, "chapters") do
+        nil ->
           %{mode: :explore, explore_request: %{"tool" => "archive_read", "query" => "chapters"}}
 
-        chapters != [] and planned == :unread ->
-          %{mode: :explore, explore_request: %{"tool" => "archive_read", "query" => "profile"}}
-
-        true ->
+        chapters ->
           build_chapter_structure_decision(
             author_text,
-            chapters != [],
-            chapter_volume_number(author_text),
-            planned
+            chapters,
+            chapter_volume_number(author_text)
           )
       end
     end
@@ -4402,36 +4459,97 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
 
   def chapter_structure_arguments(_prompt), do: nil
 
-  defp build_chapter_structure_decision(author_text, false, _named, _planned) do
+  defp build_chapter_structure_decision(author_text, [], _named) do
     structure_clarify(author_text, "当前作品还没有可维护的章节结构；请先确认要维护哪一卷的编号。")
   end
 
-  defp build_chapter_structure_decision(author_text, true, named, planned)
-       when is_integer(named) and is_integer(planned) and (named < 1 or named > planned) do
-    structure_clarify(
-      author_text,
-      "没有找到第#{named}卷；当前作品登记 #{planned} 卷。请确认要维护哪一卷的章节编号。"
-    )
+  defp build_chapter_structure_decision(author_text, chapters, named) do
+    volumes =
+      chapters
+      |> Enum.filter(&(is_binary(&1["volume_ref"]) and is_integer(&1["volume_seq"])))
+      |> Enum.uniq_by(& &1["volume_ref"])
+
+    matches =
+      if is_integer(named), do: Enum.filter(volumes, &(&1["volume_seq"] == named)), else: volumes
+
+    case matches do
+      [volume] ->
+        scoped = Enum.filter(chapters, &(&1["volume_ref"] == volume["volume_ref"]))
+        structure_mapping(author_text, volume["volume_ref"], scoped)
+
+      [] when is_integer(named) ->
+        structure_clarify(
+          author_text,
+          "没有找到第#{named}卷；当前目录有 #{length(volumes)} 卷。请确认要维护哪一卷的章节编号。"
+        )
+
+      [] ->
+        structure_clarify(author_text, "无法从当前作品信息确认卷范围；请先确认要维护哪一卷的章节编号。")
+
+      _ ->
+        structure_clarify(author_text, "当前作品登记多卷；请指出要维护哪一卷的章节编号，我不会猜。")
+    end
   end
 
-  defp build_chapter_structure_decision(author_text, true, named, planned)
-       when is_integer(named) and is_integer(planned) do
-    structure_execute(author_text)
+  defp structure_mapping(author_text, volume_ref, scoped) do
+    numbers =
+      Regex.scan(~r/第\s*(\d+)\s*章/u, author_text)
+      |> Enum.map(fn [_, raw] -> String.to_integer(raw) end)
+
+    proposal = %{
+      "operation" => "renumber_chapters",
+      "volume_ref" => volume_ref,
+      "mode" => "dense"
+    }
+
+    case numbers do
+      [] ->
+        structure_execute(author_text, proposal)
+
+      [a, b] when a != b ->
+        first = fixture_chapter_number_matches(scoped, a)
+        second = fixture_chapter_number_matches(scoped, b)
+
+        case {first, second} do
+          {[%{"ref" => x_ref} = x], [%{"ref" => y_ref} = y]} when x_ref != y_ref ->
+            mapping = [
+              %{"chapter_ref" => x["ref"], "to_seq" => y["seq"]},
+              %{"chapter_ref" => y["ref"], "to_seq" => x["seq"]}
+            ]
+
+            structure_execute(
+              author_text,
+              Map.merge(proposal, %{"mode" => "explicit", "mapping" => mapping})
+            )
+
+          _ ->
+            structure_clarify(author_text, "无法确定要重编号的目标章节，请确认当前章节名称或章号。")
+        end
+
+      _ ->
+        structure_clarify(author_text, "无法确定要重编号的目标章节，请确认当前章节名称或章号。")
+    end
   end
 
-  defp build_chapter_structure_decision(author_text, true, _named, nil) do
-    structure_clarify(author_text, "无法从当前作品信息确认卷范围；请先确认要维护哪一卷的章节编号。")
+  defp fixture_chapter_number_matches(scoped, number) do
+    Enum.filter(scoped, fn chapter ->
+      title_no =
+        case Regex.run(~r/第\s*(\d+)\s*章/u, chapter["title"] || "") do
+          [_, raw] -> String.to_integer(raw)
+          _ -> nil
+        end
+
+      chapter["seq"] == number or title_no == number
+    end)
   end
 
-  defp build_chapter_structure_decision(author_text, true, _named, 1),
-    do: structure_execute(author_text)
-
-  defp build_chapter_structure_decision(author_text, true, _named, _planned) do
-    structure_clarify(author_text, "当前作品登记多卷；请指出要维护哪一卷的章节编号，我不会猜。")
-  end
-
-  defp structure_execute(author_text) do
-    %{mode: :execute, capability: "maintain_chapter_structure", dialogue_goal: author_text}
+  defp structure_execute(author_text, proposal) do
+    %{
+      mode: :execute,
+      capability: "maintain_chapter_structure",
+      dialogue_goal: author_text,
+      change_plan: proposal
+    }
   end
 
   defp structure_clarify(author_text, question) do
@@ -4449,28 +4567,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     (String.contains?(text, ["编号", "序号", "章号", "重编号", "列表编号", "编号理顺", "章节顺序", "结构编号"]) or
        String.contains?(text, ["编号", "序号"])) and
       String.contains?(text, ["卷", "章", "章节", "目录", "列表"])
-  end
-
-  defp planned_volumes_from_prompt(prompt) do
-    prompt
-    |> TestProviderPrompt.visible_observations()
-    |> Enum.filter(fn leaf ->
-      leaf.status in ["ok", "partial"] and leaf.source_refs == ["archive:profile"] and
-        get_in(leaf, [:content, "tool"]) == "archive_read" and
-        get_in(leaf, [:coverage, "kind"]) == "facet" and
-        get_in(leaf, [:coverage, "facet"]) == "profile"
-    end)
-    |> List.last()
-    |> case do
-      nil ->
-        :unread
-
-      leaf ->
-        case Regex.run(~r/^预计卷数：([0-9]+)$/mu, leaf.content["summary"]) do
-          [_, value] -> String.to_integer(value)
-          _ -> nil
-        end
-    end
   end
 
   defp chapter_volume_number(text) do
@@ -4518,7 +4614,8 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
               "arguments" => %{
                 "action" => "execute",
                 "capability" => "maintain_chapter_structure",
-                "dialogue_goal" => decision.dialogue_goal
+                "dialogue_goal" => decision.dialogue_goal,
+                "change_plan" => decision.change_plan
               }
             }
           ]
@@ -4588,11 +4685,15 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
 
     case matches do
       [character] ->
-        if character_detail_present?(prompt, character.character_ref) do
+        if detail = character_profile_detail(prompt, character.character_ref) do
           %{
             mode: :execute,
             capability: "revise_character_profile",
             character_ref: character.character_ref,
+            narrative_role: character_profile_fixture_role(author_text),
+            current_narrative_role: detail["narrative_role"],
+            exclusive_protagonist:
+              contains_any?(author_text, ["唯一", "替换原", "替换当前", "只保留", "只能有一个"]),
             dialogue_goal: author_text
           }
         else
@@ -4628,16 +4729,21 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
   end
 
   # 替身只辨认已供应的详情；完整基线和持久版本的授权仍由应用 observed_target 校验。
-  defp character_detail_present?(prompt, ref) do
-    Enum.any?(TestProviderPrompt.visible_observations(prompt), fn leaf ->
-      fingerprint = get_in(leaf, [:content, "facts", "character", "base_fingerprint"])
+  defp character_profile_detail(prompt, ref) do
+    prompt
+    |> TestProviderPrompt.visible_observations()
+    |> Enum.reverse()
+    |> Enum.find_value(fn leaf ->
+      detail = get_in(leaf, [:content, "facts", "character"])
+      fingerprint = get_in(detail, ["base_fingerprint"])
 
-      leaf.status in ["ok", "partial"] and leaf.source_refs == [ref] and
-        get_in(leaf, [:content, "tool"]) == "archive_read" and
-        get_in(leaf, [:coverage, "kind"]) == "detail" and
-        get_in(leaf, [:coverage, "facet"]) == "characters" and
-        get_in(leaf, [:coverage, "ref"]) == ref and
-        is_binary(fingerprint) and fingerprint != "" and leaf.versions[ref] == fingerprint
+      if leaf.status in ["ok", "partial"] and leaf.source_refs == [ref] and
+           get_in(leaf, [:content, "tool"]) == "archive_read" and
+           get_in(leaf, [:coverage, "kind"]) == "detail" and
+           get_in(leaf, [:coverage, "facet"]) == "characters" and
+           get_in(leaf, [:coverage, "ref"]) == ref and
+           is_binary(fingerprint) and fingerprint != "" and leaf.versions[ref] == fingerprint,
+         do: detail
     end)
   end
 
@@ -4660,6 +4766,17 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     case Enum.join(character.aliases, "、") do
       "" -> nil
       aliases -> "别名 #{aliases}"
+    end
+  end
+
+  # 测试替身模拟模型选择目标值，产品不得复用此语料解析。
+  defp character_profile_fixture_role(text) do
+    case Regex.run(
+           ~r/(?:改为|改判为|改判|设为|定为|设成|改成|确立为|确立|指定为|指定|作为|当作)(?:唯一)?(主角|反派|配角|次要|群像)/u,
+           text
+         ) do
+      [_, target] -> brief_narrative_role(target)
+      _ -> brief_narrative_role(text)
     end
   end
 
@@ -4708,7 +4825,11 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
 
       :execute ->
         narrative =
-          "我会先给出角色叙事身份的修订候选，供你审阅后再更新主档案。"
+          if decision.current_narrative_role == decision.narrative_role do
+            "目标角色目前的叙事身份与请求一致，我会核对是否仍需修改。"
+          else
+            "我会先给出角色叙事身份的修订候选，供你审阅后再更新主档案。"
+          end
 
         Result.new(narrative, nil,
           tool_calls: [
@@ -4719,6 +4840,8 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
                 "action" => "execute",
                 "capability" => "revise_character_profile",
                 "character_ref" => decision.character_ref,
+                "narrative_role" => decision.narrative_role,
+                "exclusive_protagonist" => decision.exclusive_protagonist,
                 "dialogue_goal" => decision.dialogue_goal
               }
             }
@@ -4772,8 +4895,10 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
   defp protagonist_question_prompt?(prompt) do
     input = judgment_author_input(prompt)
 
-    String.contains?(input, ["谁是主角", "主角是谁", "有没有主角", "现在谁是主角", "主角有谁", "哪位是主角", "主角是谁啊"]) and
-      not String.contains?(input, ["指定", "设为", "改为", "确立"])
+    (String.contains?(input, ["谁是主角", "主角是谁", "有没有主角", "现在谁是主角", "主角有谁", "哪位是主角", "主角是谁啊"]) and
+       not String.contains?(input, ["指定", "设为", "改为", "确立"])) or
+      (String.contains?(input, "主角") and character_profile_discussion?(input) and
+         String.contains?(input, ["只讨论", "只聊", "不要改", "别改"]))
   end
 
   defp character_index_from_prompt(prompt) do
@@ -4960,6 +5085,33 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
       |> pending_lifecycle_arguments(source)
       |> adopted_revision_arguments(source)
       |> chapter_revision_arguments(source)
+      |> then(fn args ->
+        if args["action"] == "execute" and args["capability"] == "world_building",
+          do:
+            Map.put(
+              args,
+              "artifact_type",
+              fixture_world_artifact_type(judgment_author_input(source))
+            ),
+          else: args
+      end)
+      |> then(fn args ->
+        if args["action"] == "execute" and args["capability"] == "prose_writing" do
+          author = judgment_author_input(source)
+
+          {intent, title, raw} =
+            prose_plan_authoring_coordinate(author, accepted_chapters_in_prompt(source))
+
+          Map.merge(args, %{
+            "authoring_intent" => intent,
+            "target_chapter" => title,
+            "requested_chapter_raw" => raw,
+            "target_word_count" => author_target_word_count(author)
+          })
+        else
+          args
+        end
+      end)
 
     reasoning = judgment_reason_code(action)
 

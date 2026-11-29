@@ -242,6 +242,36 @@ defmodule NovelApplication.ToolProvenanceTest do
                result.output.characters
 
       refute inspect(result.output) =~ "internal-id-not-output"
+
+      for status <- ["unavailable", "not_read"] do
+        failed = %{
+          req
+          | input: %{
+              "characters" => [],
+              "material_coverage" => %{"character_roster" => %{"status" => status}}
+            }
+        }
+
+        result = Toolbox.execute(failed)
+        assert result.status == :failed
+        assert result.output == nil
+        assert [%{code: "character_roster_unavailable"}] = result.errors
+        assert result.state_delta == []
+        assert result.artifact_refs == []
+      end
+
+      empty = %{
+        req
+        | input: %{
+            "characters" => [],
+            "material_coverage" => %{
+              "character_roster" => %{"status" => "complete", "count" => 0}
+            }
+          }
+      }
+
+      assert %{status: :succeeded, output: %{empty: true, character_count: 0}} =
+               Toolbox.execute(empty)
     end
   end
 
@@ -373,11 +403,10 @@ defmodule NovelApplication.ToolProvenanceTest do
       refute tool_prompt =~ "早早"
     end
 
-    test "continuation falls back to latest accepted chapter when target_chapter missing" do
-      # 真实 LLM 常识别出 continuation 意图但漏掉 target_chapter；应用层用 current_chapters 回退到最新章。
+    test "continuation without a selected target must not guess the latest accepted chapter" do
+      # 已有正文不是目标授权；未选定章节不读、不生成候选。
       {:ok, prompts} = Agent.start_link(fn -> [] end)
-      # reader 只对最新章（第02章）返回前文
-      reader = fn _w, "第02章：宗门试炼" -> @prior end
+      reader = fn _w, _ref -> flunk("目标未确定不得读最新章") end
 
       result_fn = fn prompt ->
         Agent.update(prompts, &[prompt | &1])
@@ -396,32 +425,37 @@ defmodule NovelApplication.ToolProvenanceTest do
 
       context = %NovelDomain.DialogueContext{
         work_id: "work-cont",
-        current_chapters: ["第01章：底层灵气账单", "第02章：宗门试炼"]
+        current_chapters: ["第01章：底层灵气账单", "第02章：宗门试炼"],
+        structured_chapters: [
+          %{
+            id: "11111111-1111-4111-8111-000000000001",
+            title: "第01章：底层灵气账单",
+            seq: 1,
+            has_prose: true
+          },
+          %{
+            id: "11111111-1111-4111-8111-000000000002",
+            title: "第02章：宗门试炼",
+            seq: 2,
+            has_prose: true
+          }
+        ]
       }
 
       {turn_result, _trace, _transcript} =
         TurnExecutionService.execute(%{
           frame: continuity_frame(),
           plan: continuity_plan(:continuation, nil),
-          decision: allow_decision(),
           context: context,
           author_input: %{text: "接着往下写"},
           provider_execution: %Execution{result_fn: result_fn},
-          chapter_prose_reader: reader
+          chapter_prose_reader: NovelApplication.TestAgenticLoopFixtures.prose_reader(reader)
         })
 
-      tool_prompt =
-        prompts
-        |> Agent.get(&Enum.reverse/1)
-        |> List.first()
-        |> NovelApplication.TestAgenticLoopFixtures.prompt_text()
-
-      assert tool_prompt =~ "本章已采纳正文"
-      assert tool_prompt =~ @prior
-
-      # 采纳归章也用回退后的最新章，保证读前文的章与采纳归入的章一致
-      [pending] = turn_result.adoption_state.pending
-      assert pending.target_chapter == "第02章：宗门试炼"
+      assert Agent.get(prompts, & &1) == []
+      refute Map.has_key?(turn_result, :adoption_state)
+      assert turn_result.truthfulness.tool_called == false
+      assert turn_result.assistant_message.text =~ "没有找到"
     end
 
     test "prose_writing prompt carries author target word count into creative brief" do
@@ -476,7 +510,6 @@ defmodule NovelApplication.ToolProvenanceTest do
       TurnExecutionService.execute(%{
         frame: continuity_frame(),
         plan: plan,
-        decision: allow_decision(),
         author_input: %{text: "写约800字的开篇"},
         provider_execution: %Execution{result_fn: result_fn}
       })
@@ -508,10 +541,12 @@ defmodule NovelApplication.ToolProvenanceTest do
       TurnExecutionService.execute(%{
         frame: continuity_frame(),
         plan: continuity_plan(intent, chapter),
-        decision: allow_decision(),
+        chapter_index_reader: fn "work-cont" ->
+          [%{id: "11111111-1111-4111-8111-000000000001", title: "第01章：底层灵气账单", seq: 1}]
+        end,
         author_input: %{text: author_text},
         provider_execution: %Execution{result_fn: result_fn},
-        chapter_prose_reader: reader
+        chapter_prose_reader: NovelApplication.TestAgenticLoopFixtures.prose_reader(reader)
       })
 
       prompts
@@ -545,7 +580,6 @@ defmodule NovelApplication.ToolProvenanceTest do
         TurnExecutionService.execute(%{
           frame: continuity_frame(),
           plan: continuity_plan(:rewrite, nil),
-          decision: allow_decision(),
           context: %NovelDomain.DialogueContext{
             work_id: "work-cont",
             current_chapters: [],
@@ -563,16 +597,14 @@ defmodule NovelApplication.ToolProvenanceTest do
         })
 
       refute_received :invalid_rewrite_provider_called
-      assert turn_result.phase == "failed"
-      assert turn_result.tool_result.status == :failed
-      assert [%{code: "authoring_task_invalid"}] = turn_result.tool_result.errors
-      assert turn_result.tool_result.output == nil
-      assert turn_result.tool_result.state_delta == []
-      assert turn_result.trace_summary.execution_counts == %{tool_calls: 0, provider_calls: 0}
+      assert turn_result.phase == "dialogue"
+      refute Map.has_key?(turn_result, :tool_result)
+      refute Map.has_key?(turn_result, :adoption_state)
+      assert turn_result.assistant_message.text =~ "没有找到"
       assert turn_result.truthfulness.tool_called == false
       assert turn_result.truthfulness.artifact_adopted == false
       assert turn_result.truthfulness.production_write_performed == false
-      assert [%{tool_status: :failed}] = trace.tool_trace_refs
+      assert trace.tool_trace_refs == []
       refute trace.decision_type == :tool_dispatched
       refute :tool_dispatched in trace.event_order
       refute :tool_result_received in trace.event_order
@@ -618,7 +650,6 @@ defmodule NovelApplication.ToolProvenanceTest do
         TurnExecutionService.execute(%{
           frame: continuity_frame(),
           plan: %{plan | proposed_actions: [action]},
-          decision: allow_decision(),
           context: %NovelDomain.DialogueContext{
             work_id: "work-cont",
             current_chapters: [],
@@ -666,7 +697,6 @@ defmodule NovelApplication.ToolProvenanceTest do
         TurnExecutionService.execute(%{
           frame: continuity_frame(),
           plan: plan,
-          decision: allow_decision(),
           author_input: %{text: "这是一段用于统计真实工具调用的文本。"},
           provider_execution: %Execution{
             result_fn: fn _prompt ->
@@ -705,16 +735,5 @@ defmodule NovelApplication.ToolProvenanceTest do
 
     defp maybe_put(map, _key, nil), do: map
     defp maybe_put(map, key, value), do: Map.put(map, key, value)
-
-    defp allow_decision do
-      %OrchestratorDecision{
-        decision_id: "d-allow",
-        turn_id: "turn-cont",
-        frame_ref: "frame-cont",
-        decision_type: :allow_tool,
-        decision_status: :decided,
-        reason_codes: ["gates_passed", "tool:prose_writing"]
-      }
-    end
   end
 end

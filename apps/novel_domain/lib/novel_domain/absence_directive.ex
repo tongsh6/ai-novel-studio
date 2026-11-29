@@ -20,6 +20,7 @@ defmodule NovelDomain.AbsenceDirective do
   # 真空态（roster 显式为空）换 protagonist_missing_vacuum：翻转为取名指令+事后收账。
   @directives %{
     protagonist_missing: "本作品尚未确立主角档案：延续既有视角人物写作，不得另立新主角、不得让新角色接管主线。",
+    protagonist_unknown: "当前无法核实作品角色档案，不得把未读或读取失败当作角色真空，不得擅自另立主角。",
     protagonist_missing_vacuum:
       "本作品尚无任何角色档案：请为出场人物取用稳定的具体名字并全文保持一致，" <>
         "不得用「主角」「反派」这类叙事标签指称人物；人物档案将在写作后提请作者确认。"

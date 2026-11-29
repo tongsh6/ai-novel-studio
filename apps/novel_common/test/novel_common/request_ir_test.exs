@@ -348,6 +348,80 @@ defmodule NovelCommon.RequestIRTest do
              }
     end
 
+    test "聚合父失效不向叶授信，部分父不提升叶的完整度" do
+      for {parent, qualification, expected} <- [
+            {"stale", nil, "stale"},
+            {"unavailable", nil, "unavailable"},
+            {"partial", nil, "partial"},
+            {"ok", "stale", "stale"},
+            {"ok", "unavailable", "unavailable"},
+            {"ok", "partial", "partial"}
+          ] do
+        request =
+          ir(
+            g2_messages() ++
+              [
+                message(:assistant, :model, [
+                  RequestIR.tool_call_block("agent_plan_draft", %{}, "call-parent")
+                ]),
+                message(:tool, :tool_result, [
+                  RequestIR.observation_block("call-parent", %{
+                    status: parent,
+                    source_refs: ["memory:actual"],
+                    content: %{
+                      tool: "planned_exploration",
+                      observation_ref: "observation:parent",
+                      observations: [
+                        %{
+                          status: "ok",
+                          source_refs: ["memory:actual"],
+                          versions: %{"memory:actual" => 4},
+                          coverage: %{complete?: true},
+                          content: %{summary: "实际叶正文", observation_ref: "observation:leaf"}
+                        }
+                      ]
+                    }
+                  })
+                ])
+              ],
+            refs: %{
+              base_refs: base_refs(),
+              observation_refs: [%{ref: "memory:actual"}],
+              used_refs: []
+            }
+          )
+
+        request =
+          if qualification do
+            RequestIR.append_scope_update(
+              request,
+              %{
+                work_id: "work-1",
+                coverage: %{"observation:parent" => %{status: qualification}}
+              },
+              %{"scope_revision" => RequestIR.next_scope_revision(request)}
+            )
+          else
+            request
+          end
+
+        assert :ok = RequestIR.validate(request)
+        assert [_, leaf] = RequestIR.visible_observations(request)
+        assert leaf.status == expected
+
+        if expected != "partial" do
+          refute Enum.any?(
+                   RequestIR.usable_observations(request),
+                   &(&1.content["observation_ref"] == "observation:leaf")
+                 )
+
+          assert RequestIR.usable_observation_refs(request) == []
+        else
+          assert RequestIR.usable_observation_refs(request) == [%{ref: "memory:actual"}]
+        end
+      end
+    end
+
     test "canonical projection 只承载调用政策，prepare_request 不查询 Gateway" do
       ir = ir(g1_messages())
       assert ir.projection == %{usage_streaming: false}

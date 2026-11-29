@@ -12,7 +12,6 @@ defmodule NovelApplication.ProseExecutionBriefTraceTest do
   alias NovelDomain.DialogueContext
   alias NovelDomain.DialogueFrame
   alias NovelDomain.MicroPlan
-  alias NovelDomain.OrchestratorDecision
 
   @work "work-b11c-cp1-trace"
   @turn_id "turn-b11c-cp1-trace"
@@ -120,7 +119,6 @@ defmodule NovelApplication.ProseExecutionBriefTraceTest do
       TurnExecutionService.execute(%{
         frame: frame(),
         plan: plan(target_chapter),
-        decision: allow_decision(),
         context: context(target_chapter, scene_plans, chapter_emotion),
         author_input: %{text: "写正文首稿"},
         provider_execution: %Execution{result_fn: complete}
@@ -135,6 +133,7 @@ defmodule NovelApplication.ProseExecutionBriefTraceTest do
       current_chapters: [target_chapter],
       structured_chapters: [
         %{
+          id: "11111111-1111-4111-8111-000000000002",
           title: target_chapter,
           seq: 2,
           summary: "沈洛潜入黑市核对暗扣。",
@@ -193,17 +192,6 @@ defmodule NovelApplication.ProseExecutionBriefTraceTest do
           target_chapter: target_chapter
         }
       ]
-    }
-  end
-
-  defp allow_decision do
-    %OrchestratorDecision{
-      decision_id: "decision-b11c-cp1-trace",
-      turn_id: @turn_id,
-      frame_ref: "frame-b11c-cp1-trace",
-      decision_type: :allow_tool,
-      decision_status: :decided,
-      reason_codes: ["gates_passed", "tool:prose_writing"]
     }
   end
 

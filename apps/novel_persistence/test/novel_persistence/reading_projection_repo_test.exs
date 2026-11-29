@@ -258,6 +258,47 @@ defmodule NovelPersistence.ReadingProjectionRepoTest do
     end
   end
 
+  test "execution material shares canonical accepted bytes and revisions; true empty differs from missing" do
+    work_id = Ecto.UUID.generate()
+    %{chapter: chapter, draft: first} = insert_reading_chain(work_id, "卷", "章", "甲。", :accepted)
+    scene = insert_scene(work_id, chapter.id, "第二场", 2)
+    second = insert_draft(work_id, scene.id, "乙。", AdoptionStatus.accepted(), 1)
+    empty = insert_chapter(work_id, chapter.volume_id, "空章", 2)
+    ref = "chapter:#{chapter.id}"
+    assert {:ok, material} = ReadingProjectionRepo.accepted_chapter_material(work_id, ref)
+    assert material.text == "甲。\n\n乙。"
+    assert material.work_id == work_id
+    assert material.chapter_ref == ref
+
+    assert material.spans == [
+             {0, 6, {"draft:#{first.id}", first.revision}},
+             {8, 14, {"draft:#{second.id}", second.revision}}
+           ]
+
+    next = insert_draft(work_id, scene.id, "乙。", AdoptionStatus.accepted(), 2)
+    assert {:ok, changed} = ReadingProjectionRepo.accepted_chapter_material(work_id, ref)
+    assert changed.text == material.text
+    assert next.revision > second.revision
+    assert List.last(changed.spans) == {8, 14, {"draft:#{next.id}", next.revision}}
+
+    assert {:ok, %{text: "", spans: []}} =
+             ReadingProjectionRepo.accepted_chapter_material(work_id, "chapter:#{empty.id}")
+
+    assert {:error, :not_found} =
+             ReadingProjectionRepo.accepted_chapter_material(Ecto.UUID.generate(), ref)
+
+    assert {:error, _} =
+             ReadingProjectionRepo.accepted_chapter_material(
+               work_id,
+               "chapter:#{Ecto.UUID.generate()}"
+             )
+
+    assert Enum.map(ReadingProjectionRepo.chapter_directory(work_id), & &1.id) == [
+             chapter.id,
+             empty.id
+           ]
+  end
+
   describe "accepted_chapter_prose/2" do
     test "concatenates accepted prose of all scenes for the matching chapter title" do
       work_id = Ecto.UUID.generate()

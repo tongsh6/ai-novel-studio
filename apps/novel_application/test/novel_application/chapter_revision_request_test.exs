@@ -325,6 +325,8 @@ defmodule NovelApplication.ChapterRevisionRequestTest do
     pages = RequestIR.visible_observations(request)
     assert length(pages) == 2
     assert Enum.all?(pages, &(&1.versions == %{state.source.draft_ref => 4}))
+    assert Enum.all?(pages, &(&1.status == "stale"))
+    assert RequestIR.usable_observation_refs(request) == []
     assert Enum.all?(pages, &(&1.content["source_hash"] == source.hash))
     assert_fresh_baseline(request, state.source)
     assert_whole_candidate(result, state.source)

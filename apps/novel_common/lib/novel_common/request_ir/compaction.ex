@@ -8,7 +8,9 @@ defmodule NovelCommon.RequestIR.Compaction do
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.DiscussionSummary
   alias NovelCommon.RequestIR.MessageCoverage
+  alias NovelCommon.RequestIR.Observation
   alias NovelCommon.RequestIR.Projection
+  alias NovelCommon.RequestIR.Scope
 
   @result_types ~w(observation validation_result)
 
@@ -40,6 +42,29 @@ defmodule NovelCommon.RequestIR.Compaction do
   @doc "对已校验的历史生成 Provider 视图；没有合法 checkpoint 就没有过滤。"
   @spec project([map()]) :: [map()]
   def project(messages) do
+    selection = selection(messages)
+
+    {groups, _history} =
+      Enum.map_reduce(messages, {[], %{}}, fn message, {previous, qualifications} ->
+        effective = Scope.observation_coverage([message], :effective, qualifications)
+
+        # Qualification comes from the canonical record, including messages
+        # excluded from the view. Render each event at its own historical
+        # position so a later ordinary append cannot move its wire prefix.
+        group =
+          if visible?(message, selection) do
+            render_message(message, previous, effective)
+          else
+            []
+          end
+
+        {group, {[message | previous], effective}}
+      end)
+
+    Enum.concat(groups)
+  end
+
+  defp selection(messages) do
     blocks = Enum.flat_map(messages, &checkpoint_blocks/1)
     calls = MapSet.new(Enum.flat_map(blocks, &Map.get(&1.covers, :call_ids, [])))
 
@@ -48,26 +73,89 @@ defmodule NovelCommon.RequestIR.Compaction do
       |> Enum.flat_map(&Map.get(&1.covers, :message_refs, []))
       |> MapSet.new(&MessageCoverage.key/1)
 
-    {projected, _history} =
-      Enum.map_reduce(messages, [], fn message, previous ->
-        rendered =
-          Enum.map(message.blocks, fn
-            %{type: "checkpoint"} = block ->
-              {:ok, sources} = discussion_sources(Enum.reverse(previous), block.covers)
-              %{type: "text", text: Projection.checkpoint_text([block], sources)}
+    {calls, references}
+  end
 
-            block ->
-              block
-          end)
+  defp visible?(message, {calls, references}) do
+    ids = exchange_ids(message)
 
-        {%{message | blocks: rendered}, [message | previous]}
+    not (MapSet.member?(references, MessageCoverage.key(MessageCoverage.identity(message))) or
+           (ids != [] and Enum.all?(ids, &MapSet.member?(calls, &1))))
+  end
+
+  defp render_message(message, previous, effective) do
+    blocks =
+      Enum.map(message.blocks, fn
+        %{type: "checkpoint"} = block ->
+          history = Enum.reverse(previous)
+          {:ok, sources} = discussion_sources(history, block.covers)
+          text = Projection.checkpoint_text([block], sources)
+          # This checkpoint's qualification is derived strictly as of its own
+          # prefix, not from future scopes or future tool responses.
+          qualification = checkpoint_qualification(history ++ [message], effective)
+          %{type: "text", text: text <> qualification}
+
+        block ->
+          block
       end)
 
-    Enum.reject(projected, fn message ->
-      ids = exchange_ids(message)
+    rendered = %{message | blocks: blocks}
+    declared = Scope.observation_coverage([message], :declared)
 
-      MapSet.member?(references, MessageCoverage.key(MessageCoverage.identity(message))) or
-        (ids != [] and Enum.all?(ids, &MapSet.member?(calls, &1)))
+    correction =
+      effective
+      |> Map.take(Map.keys(declared))
+      |> Map.reject(fn {ref, status} -> declared[ref] == status end)
+
+    case qualification_text(correction, []) do
+      "" ->
+        [rendered]
+
+      text ->
+        [
+          rendered,
+          RequestIR.message(:application_notice, :application, [RequestIR.text_block(text)])
+        ]
+    end
+  end
+
+  defp checkpoint_qualification(history, effective) do
+    {_calls, references} = selection = selection(history)
+    visible = Enum.filter(history, &visible?(&1, selection))
+    declared = Scope.observation_coverage(visible, :declared)
+    supplied = Observation.supplied_identities(visible)
+
+    delta =
+      Map.reject(effective, fn {ref, status} ->
+        declared[ref] == status or not MapSet.member?(supplied, ref)
+      end)
+
+    omitted_base = omitted_active_base_runs(history, visible, references)
+    qualification_text(delta, omitted_base)
+  end
+
+  defp qualification_text(delta, []) when map_size(delta) == 0, do: ""
+
+  defp qualification_text(delta, omitted_base) do
+    "\n当前材料资格（截至本事件的 canonical 记录；旧材料不因压缩或后续正向声明恢复资格；不是新读取。active_base_omitted_run_ids 表示当时最近主动供给已省略，旧 Base 不得恢复资格，后续实际供给仍可用）：\n" <>
+      Jason.encode!(%{observation_coverage: delta, active_base_omitted_run_ids: omitted_base})
+  end
+
+  defp omitted_active_base_runs(messages, visible, references) do
+    # Only runs with an actually compacted scope can lose a current supply.
+    owners =
+      for %{role: "scope_update"} = message <- messages,
+          identity = MessageCoverage.identity(message),
+          is_map(identity),
+          MapSet.member?(references, MessageCoverage.key(identity)),
+          do: identity.run_id
+
+    Enum.filter(Enum.uniq(owners), fn owner ->
+      active = Scope.current_base_supply(messages, owner)
+      earlier = Scope.current_base_supply(visible, owner)
+
+      not is_nil(active) and active not in visible and
+        not is_nil(earlier) and Map.get(earlier, :base_refs, []) != []
     end)
   end
 

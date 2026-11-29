@@ -465,12 +465,50 @@ defmodule NovelApplication.B33CP1ContextHygieneTest do
     assert reply.reply_record.supplied_observation_refs == []
   end
 
+  @tag :scope_history
+  test "角色已更新后原历史观察字节保持，真实新判断撤销旧材料资格" do
+    :ok = Sandbox.checkout(Repo)
+
+    %{input: input, request: before, character: character, work: work, ref: ref} =
+      character_history(false, true)
+
+    assert [old] = RequestIR.visible_observations(before)
+    identity = old.content["observation_ref"]
+    assert identity == "observation:history-character-read"
+    assert old.status == "ok"
+    assert ref in Enum.map(RequestIR.usable_observation_refs(before), & &1.ref)
+
+    character |> Ecto.Changeset.change(narrative_role: "PROTAGONIST") |> Repo.update!()
+    after_request = JudgmentProtocol.request_for_production(input)
+
+    assert [historical] = visible_observations(after_request)
+    assert historical == old
+    assert [effective] = RequestIR.visible_observations(after_request)
+    assert effective == %{old | status: "stale"}
+    assert RequestIR.usable_observation_refs(after_request) == []
+
+    assert NovelTest.TestProviderPrompt.scope_content(after_request)["coverage"][identity] ==
+             %{"status" => "stale"}
+
+    assert {:error, _reason} =
+             CharacterProfile.observed_target(work.id, ref, [effective])
+
+    for target <- ["chat_completions", "anthropic_messages", "responses_api"] do
+      assert {:ok, wire} = Projection.project(after_request, target)
+      encoded = Jason.encode!(wire)
+      assert encoded =~ identity
+      assert encoded =~ "stale"
+    end
+  end
+
   defp character_execution(ref) do
     TestAgenticLoopFixtures.scripted_judgment_execution(fn _request ->
       {:decision, "修改作者指定角色的叙事身份",
        %{
          "action" => "execute",
          "capability" => "revise_character_profile",
+         "narrative_role" => "PROTAGONIST",
+         "exclusive_protagonist" => false,
          "character_ref" => ref,
          "dialogue_goal" => "把历史观察人物设为主角"
        }}
@@ -485,7 +523,7 @@ defmodule NovelApplication.B33CP1ContextHygieneTest do
     |> Enum.flat_map(&RequestIR.observation_payloads/1)
   end
 
-  defp character_history(hidden?) do
+  defp character_history(hidden?, identified? \\ false) do
     work = Repo.insert!(%Work{title: "真实历史观察作品"})
 
     character =
@@ -503,6 +541,12 @@ defmodule NovelApplication.B33CP1ContextHygieneTest do
     ref = "character:#{character.id}"
     query = Jason.encode!(%{facet: "characters", ref: ref, offset: 0})
     {:ok, observation} = ExplorationService.run(work.id, "archive_read", query)
+
+    observation =
+      if identified?,
+        do: Map.put(observation, :observation_ref, "observation:history-character-read"),
+        else: observation
+
     suffix = if hidden?, do: "hidden", else: "visible"
     author_text = "把历史观察人物设为主角。"
 

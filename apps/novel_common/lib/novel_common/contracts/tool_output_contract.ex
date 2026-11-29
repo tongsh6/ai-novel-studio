@@ -131,6 +131,47 @@ defmodule NovelCommon.Contracts.ToolOutputContract do
   @spec creative_artifact_types() :: [atom()]
   def creative_artifact_types, do: @creative_artifact_types
 
+  @doc "世界设定能力的合法产物类型，判断、计划和实际任务共用。"
+  def world_artifact_types, do: @world_artifact_types
+
+  def world_artifact_field_schema do
+    %{
+      type: "string",
+      enum: Enum.map(@world_artifact_types, &Atom.to_string/1),
+      description: "仅 world_building 执行或计划步必填；依据作者实际目标选择产物类型，其它能力不提供（包括 null）。"
+    }
+  end
+
+  def normalize_world_artifact_type(type) do
+    case normalize_artifact_type(type) do
+      {:ok, type} when type in @world_artifact_types -> {:ok, type}
+      _ -> {:error, {:invalid_world_artifact_type, type}}
+    end
+  end
+
+  @doc "原始结构字段资格：非世界能力不允许 artifact_type，包括 null。"
+  def validate_world_artifact_field(target, attrs) when is_map(attrs) do
+    present? = Map.has_key?(attrs, :artifact_type) or Map.has_key?(attrs, "artifact_type")
+    value = Map.get(attrs, :artifact_type, Map.get(attrs, "artifact_type"))
+
+    cond do
+      target == "world_building" and not present? ->
+        {:error, :world_artifact_type_required}
+
+      target == "world_building" ->
+        case normalize_world_artifact_type(value) do
+          {:ok, _} -> :ok
+          {:error, _} = error -> error
+        end
+
+      present? ->
+        {:error, :world_artifact_type_field_conflict}
+
+      true ->
+        :ok
+    end
+  end
+
   @spec known_creative_artifact_type?(atom() | String.t()) :: boolean()
   def known_creative_artifact_type?(type) do
     case normalize_artifact_type(type) do

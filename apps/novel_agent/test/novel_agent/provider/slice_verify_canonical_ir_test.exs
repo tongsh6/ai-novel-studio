@@ -210,15 +210,20 @@ defmodule NovelAgent.Provider.SliceVerifyCanonicalFullReadTest do
     prompt =
       NovelTest.TestRequestIR.ir(
         [
-          NovelTest.TestRequestIR.base("本章计划：主角在雨夜进门。"),
+          NovelTest.TestRequestIR.base("创作操作"),
           NovelTest.TestRequestIR.author("写出进门时的迟疑。", "turn:writer-author"),
-          NovelTest.TestRequestIR.scope(%{
-            operation: %{
-              artifact_type: "prose_fragment",
-              creative_brief: "写出进门时的迟疑。",
-              context_text: "目标情绪：紧张。"
-            }
-          }),
+          NovelTest.TestRequestIR.scope(
+            %{
+              operation: %{
+                artifact_type: "prose_fragment",
+                creative_brief: "写出进门时的迟疑。",
+                context_text: "本章计划：主角在雨夜进门。目标情绪：紧张。"
+              }
+            },
+            %{},
+            [%{ref: "plan:current", version: 1}]
+          )
+          |> Map.put(:base_refs, [%{ref: "plan:current", version: 1}]),
           NovelTest.TestRequestIR.assistant("", [
             NovelTest.TestRequestIR.tool_call("chapter_read", %{}, "read-actual")
           ]),
@@ -230,7 +235,7 @@ defmodule NovelAgent.Provider.SliceVerifyCanonicalFullReadTest do
         ],
         tools: [NovelTest.TestRequestIR.tool("submit_tentative_artifact")],
         refs: %{
-          base_refs: [%{ref: "plan:current", version: 1}],
+          base_refs: [%{ref: "plan:current", version: 1}, %{ref: "plan:metadata-only"}],
           observation_refs: [%{ref: "chapter:actual"}, "memory:metadata-only"],
           used_refs: []
         }

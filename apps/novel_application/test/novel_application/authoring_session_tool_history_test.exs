@@ -191,18 +191,27 @@ defmodule NovelApplication.AgentRunFlows.AuthoringSessionToolHistoryTest do
 
       assert terminal.event_type == :run_completed
       assert {:ok, state} = AgentRunService.state(run_id)
-      assert state.run.consumed_budget.provider_calls == 2
+      assert state.run.consumed_budget.provider_calls == 3
       assert state.run.consumed_budget.tool_calls == 1
       child_transcript = TestAgenticLoopFixtures.persisted_transcript(run_id)
       child_calls = tool_call_blocks(child_transcript)
-      assert length(child_calls) == 2
-      assert Enum.all?(child_calls, &(&1.provider_call_id == "native-submit_tentative_artifact"))
+      assert [first, second, evaluator] = child_calls
+
+      assert Enum.all?(
+               [first, second],
+               &(&1.provider_call_id == "native-submit_tentative_artifact")
+             )
+
+      assert evaluator.name == "report_quality_findings"
 
       all_ids = Enum.map(tool_call_blocks(parent_transcript) ++ child_calls, & &1.call_id)
       assert length(all_ids) == length(Enum.uniq(all_ids))
       assert Enum.at(child_calls, 0).arguments == %{}
       assert is_list(Enum.at(child_calls, 1).arguments["items"])
-      assert [%{status: "failed"}, %{status: "passed"}] = validation_blocks(child_transcript)
+
+      assert [%{status: "failed"}, %{status: "passed"}, %{status: "passed"}] =
+               validation_blocks(child_transcript)
+
       refute Enum.any?(child_transcript.messages, &(&1.role == "user"))
       assert TestAgenticLoopFixtures.persisted_segment(parent_run_id) == parent_segment
 
@@ -476,6 +485,7 @@ defmodule NovelApplication.AgentRunFlows.AuthoringSessionToolHistoryTest do
       session_id: session_id,
       turn_id: source.turn_id,
       source_turn_result: source,
+      quality_provider_execution: slice_verify_execution(:evaluator),
       action_input: action_input
     }
 
@@ -534,7 +544,10 @@ defmodule NovelApplication.AgentRunFlows.AuthoringSessionToolHistoryTest do
   defp revision_writer_records(dir) do
     dir
     |> llm_records()
-    |> Enum.filter(&String.contains?(request_text(&1), "[质量修订要求]"))
+    |> Enum.filter(
+      &(&1["tool_choice"] == "submit_tentative_artifact" and
+          String.contains?(request_text(&1), "[质量修订要求]"))
+    )
   end
 
   # canonical IR 请求记录的 `prompt` 字段为 nil：正文材料在 `request_body` 的

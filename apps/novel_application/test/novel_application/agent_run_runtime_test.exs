@@ -554,7 +554,8 @@ defmodule NovelApplication.AgentRunRuntimeTest do
       session_id: attrs.session_id,
       run_id: id,
       turn_id: "steer-submission-1",
-      text: "保留原结构，增加心理描写"
+      text: "保留原结构，增加心理描写",
+      expected_goal_version: 1
     }
 
     assert {:ok, before} = AgentRunService.state(id)
@@ -600,6 +601,9 @@ defmodule NovelApplication.AgentRunRuntimeTest do
     assert {:error, :input_identity_conflict} =
              AgentRunService.steer_submission(%{submission | text: "另一要求"})
 
+    assert {:error, :input_identity_conflict} =
+             AgentRunService.steer_submission(%{submission | expected_goal_version: 2})
+
     [{pid, _}] = Registry.lookup(NovelApplication.AgentRunRegistry, id)
     DynamicSupervisor.terminate_child(NovelApplication.AgentRunSupervisor, pid)
     assert {:ok, receipt} = AgentRunService.steer_submission(submission)
@@ -608,7 +612,7 @@ defmodule NovelApplication.AgentRunRuntimeTest do
   end
 
   # B31 CP1 Q03：expected_goal_version 冲突 → 可解释错误，不推进 goal、不写 steer。
-  test "steer expected_goal_version 冲突不推进 goal，缺省/匹配保持旧行为" do
+  test "steer 必须绑定目标版本，版本冲突不推进，合法重传只读原回执" do
     enable_delivery_persistence()
     attrs = delivery_run_attrs()
     parent = self()
@@ -662,11 +666,24 @@ defmodule NovelApplication.AgentRunRuntimeTest do
 
     assert {:ok, %{run: %{goal: %{version: 2}}}} = AgentRunService.state(id)
 
-    # 旧 payload（无 expected_goal_version）保持旧行为
-    assert {:ok, receipt2} =
-             AgentRunService.steer_submission(Map.merge(base, %{turn_id: "steer-legacy"}))
+    assert {:error, :invalid_expected_goal_version} =
+             AgentRunService.steer_submission(
+               Map.merge(base, %{turn_id: "steer-missing-version"})
+             )
 
-    assert receipt2.input.content["goal_version"] == 3
+    assert {:ok, repeated} =
+             AgentRunService.steer_submission(
+               Map.merge(base, %{turn_id: "steer-conflict-1", expected_goal_version: 1})
+             )
+
+    assert repeated.input.content["goal_version"] == 2
+
+    assert {:error, :input_identity_conflict} =
+             AgentRunService.steer_submission(
+               Map.merge(base, %{turn_id: "steer-conflict-1", expected_goal_version: 2})
+             )
+
+    assert {:ok, %{run: %{goal: %{version: 2}}}} = AgentRunService.state(id)
     [{pid, _}] = Registry.lookup(NovelApplication.AgentRunRegistry, id)
     DynamicSupervisor.terminate_child(NovelApplication.AgentRunSupervisor, pid)
   end
@@ -2752,7 +2769,8 @@ defmodule NovelApplication.AgentRunRuntimeTest do
           workspace_id: "ws-flow",
           work_id: "work-flow",
           session_id: "session-flow",
-          turn_id: "turn-flow"
+          turn_id: "turn-flow",
+          character_reader: fn "work-flow" -> [] end
         },
         nil,
         native_artifact_provider([single_item("agent-antagonist")])
@@ -2885,7 +2903,8 @@ defmodule NovelApplication.AgentRunRuntimeTest do
           workspace_id: "ws-budget",
           work_id: "work-budget",
           session_id: "session-budget",
-          turn_id: "turn-budget"
+          turn_id: "turn-budget",
+          character_reader: fn "work-budget" -> [] end
         },
         nil,
         native_artifact_provider([single_item("budget-antagonist")])
@@ -2927,7 +2946,8 @@ defmodule NovelApplication.AgentRunRuntimeTest do
           workspace_id: "ws-budget",
           work_id: "work-budget",
           session_id: "session-budget",
-          turn_id: "turn-budget-recovery"
+          turn_id: "turn-budget-recovery",
+          character_reader: fn "work-budget" -> [] end
         },
         nil,
         native_artifact_provider([single_item("budget-recovery-antagonist")])
@@ -3012,7 +3032,8 @@ defmodule NovelApplication.AgentRunRuntimeTest do
           workspace_id: "ws-progress",
           work_id: "work-progress",
           session_id: "session-progress",
-          turn_id: "turn-progress"
+          turn_id: "turn-progress",
+          character_reader: fn "work-progress" -> [] end
         },
         nil,
         %Execution{result_fn: result_fn}
