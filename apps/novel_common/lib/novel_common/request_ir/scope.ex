@@ -180,31 +180,35 @@ defmodule NovelCommon.RequestIR.Scope do
 
   @doc "Last displayed declaration is only used to compare the wire view against canonical qualification."
   def observation_coverage(messages, mode, initial \\ %{}) when mode in [:effective, :declared] do
-    Enum.reduce(messages, initial, fn
-      %{
-        role: "scope_update",
-        provenance: "application",
-        blocks: [%{type: "scope", content: %{"coverage" => coverage}}]
-      },
-      acc ->
-        Enum.reduce(coverage, acc, fn
-          {"observation:" <> id = ref, %{"status" => status}}, entries
-          when id != "" and status in ["complete", "partial", "not_read", "unavailable", "stale"] ->
-            Map.update(entries, ref, status, fn previous ->
-              if mode == :effective and previous in ["stale", "unavailable", "not_read"] and
-                   status in ["complete", "partial"],
-                 do: previous,
-                 else: status
-            end)
+    Enum.reduce(messages, initial, &merge_scope_coverage(&1, &2, mode))
+  end
 
-          _, entries ->
-            entries
-        end)
+  defp merge_scope_coverage(
+         %{
+           role: "scope_update",
+           provenance: "application",
+           blocks: [%{type: "scope", content: %{"coverage" => coverage}}]
+         },
+         acc,
+         mode
+       ) do
+    Enum.reduce(coverage, acc, fn
+      {"observation:" <> id = ref, %{"status" => status}}, entries
+      when id != "" and status in ["complete", "partial", "not_read", "unavailable", "stale"] ->
+        Map.update(entries, ref, status, &merge_qualification(&1, status, mode))
 
-      _, acc ->
-        acc
+      _, entries ->
+        entries
     end)
   end
+
+  defp merge_scope_coverage(_message, acc, _mode), do: acc
+
+  defp merge_qualification(previous, status, :effective)
+       when previous in ["stale", "unavailable", "not_read"] and status in ["complete", "partial"],
+       do: previous
+
+  defp merge_qualification(_previous, status, _mode), do: status
 
   @doc "本次可见材料消息的显式 Base 绑定；累计目录只用于核对登记，不恢复隐藏材料。"
   @spec usable_refs(RequestIR.t()) :: [map() | String.t()]

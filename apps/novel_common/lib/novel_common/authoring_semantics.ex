@@ -687,25 +687,34 @@ defmodule NovelCommon.AuthoringSemantics do
     type = Map.get(contract, :artifact_type) || Map.get(contract, "artifact_type")
     word_count = Map.get(contract, :target_word_count, Map.get(contract, "target_word_count"))
 
-    cond do
-      kind in [nil, ""] ->
-        {:error, {:authoring_task_invalid, :output_contract_kind_required}}
-
-      not is_nil(word_count) and
-          (task_kind not in [:first_draft, :continuation, :rewrite] or not is_integer(word_count) or
-             word_count <= 0) ->
-        {:error, {:authoring_task_invalid, :target_word_count_invalid}}
-
-      task_kind == :world_building ->
-        case ToolOutputContract.normalize_world_artifact_type(type) do
-          {:ok, _} -> :ok
-          {:error, reason} -> {:error, {:authoring_task_invalid, reason}}
-        end
-
-      true ->
-        :ok
+    with :ok <- validate_output_kind(kind),
+         :ok <- validate_target_word_count(word_count, task_kind) do
+      validate_output_artifact_type(task_kind, type)
     end
   end
+
+  defp validate_output_kind(kind) when kind in [nil, ""],
+    do: {:error, {:authoring_task_invalid, :output_contract_kind_required}}
+
+  defp validate_output_kind(_kind), do: :ok
+
+  defp validate_target_word_count(nil, _kind), do: :ok
+
+  defp validate_target_word_count(count, kind)
+       when kind in [:first_draft, :continuation, :rewrite] and is_integer(count) and count > 0,
+       do: :ok
+
+  defp validate_target_word_count(_count, _kind),
+    do: {:error, {:authoring_task_invalid, :target_word_count_invalid}}
+
+  defp validate_output_artifact_type(:world_building, type) do
+    case ToolOutputContract.normalize_world_artifact_type(type) do
+      {:ok, _} -> :ok
+      {:error, reason} -> {:error, {:authoring_task_invalid, reason}}
+    end
+  end
+
+  defp validate_output_artifact_type(_kind, _type), do: :ok
 
   defp get_any(map, keys) do
     Enum.reduce_while(keys, nil, fn key, _acc ->

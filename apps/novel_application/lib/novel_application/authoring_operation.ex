@@ -59,35 +59,36 @@ defmodule NovelApplication.AuthoringOperation do
       )
 
     known = RequestIR.Scope.observation_coverage(ir.messages)
-
     changes = Map.reject(coverage, fn {ref, entry} -> known[ref] == entry["status"] end)
 
-    if map_size(changes) == 0 do
-      {:ok, ir}
-    else
-      with {:ok, transcript} <- AuthoringTranscript.from_request_ir(ir) do
-        scope = AuthoringTranscript.current_scope(transcript)
-        {content, versions, sources, bases} = qualification_scope(scope, ir.run[:work_id])
+    apply_qualification_changes(ir, changes)
+  end
 
-        updated =
-          RequestIR.append_scope_update(
-            ir,
-            Map.update(content, "coverage", changes, &Map.merge(&1, changes)),
-            Map.merge(versions, %{
-              "scope_revision" => RequestIR.next_scope_revision(ir),
-              "change_reason" => "observation_qualification_changed"
-            }),
-            sources,
-            bases
-          )
+  defp apply_qualification_changes(ir, changes) when map_size(changes) == 0, do: {:ok, ir}
 
-        updated = %{
-          updated
-          | messages: RequestIR.MessageCoverage.annotate(updated.messages, updated.run)
-        }
+  defp apply_qualification_changes(ir, changes) do
+    with {:ok, transcript} <- AuthoringTranscript.from_request_ir(ir) do
+      scope = AuthoringTranscript.current_scope(transcript)
+      {content, versions, sources, bases} = qualification_scope(scope, ir.run[:work_id])
 
-        with :ok <- RequestIR.validate(updated), do: {:ok, updated}
-      end
+      updated =
+        RequestIR.append_scope_update(
+          ir,
+          Map.update(content, "coverage", changes, &Map.merge(&1, changes)),
+          Map.merge(versions, %{
+            "scope_revision" => RequestIR.next_scope_revision(ir),
+            "change_reason" => "observation_qualification_changed"
+          }),
+          sources,
+          bases
+        )
+
+      updated = %{
+        updated
+        | messages: RequestIR.MessageCoverage.annotate(updated.messages, updated.run)
+      }
+
+      with :ok <- RequestIR.validate(updated), do: {:ok, updated}
     end
   end
 

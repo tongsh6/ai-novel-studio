@@ -386,6 +386,7 @@ defmodule NovelAgent.Provider.RequestIRNativeIdProvenanceTest do
   alias NovelAgent.Provider.Result
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.Projection
+  alias NovelCommon.RequestIR.ToolCalls
 
   @tool "read_character"
   @author_text "作者原话：核对角色后再给候选。"
@@ -467,8 +468,8 @@ defmodule NovelAgent.Provider.RequestIRNativeIdProvenanceTest do
     original =
       result([call(@tool), call(@tool, %{id: "native-dup"}), call(@tool, %{id: "native-dup"})])
 
-    once = RequestIR.normalize_provider_result([], original)
-    twice = RequestIR.normalize_provider_result([], once)
+    once = ToolCalls.normalize_provider_result([], original)
+    twice = ToolCalls.normalize_provider_result([], once)
 
     assert twice.tool_calls == once.tool_calls
 
@@ -503,7 +504,7 @@ defmodule NovelAgent.Provider.RequestIRNativeIdProvenanceTest do
   test "空白、非字符串与非法 UTF8 的原 id 明确拒绝，不能伪装成未提供" do
     for invalid <- ["", "   ", 123, :native, <<0xFF>>] do
       assert_raise ArgumentError, fn ->
-        RequestIR.normalize_provider_result([], result([call(@tool, %{id: invalid})]))
+        ToolCalls.normalize_provider_result([], result([call(@tool, %{id: invalid})]))
       end
     end
   end
@@ -607,7 +608,7 @@ defmodule NovelAgent.Provider.RequestIRNativeIdProvenanceTest do
       "arguments" => %{"character_ref" => "character:1"}
     }
 
-    normalized = RequestIR.normalize_provider_result([], result([raw, raw]))
+    normalized = ToolCalls.normalize_provider_result([], result([raw, raw]))
 
     assert Enum.map(normalized.tool_calls, & &1.id) == ["local-id", "local-id:2"]
     assert Enum.map(normalized.tool_calls, &Map.fetch!(&1, :provider_call_id)) == [nil, nil]
@@ -622,8 +623,8 @@ defmodule NovelAgent.Provider.RequestIRNativeIdProvenanceTest do
       "arguments" => %{"character_ref" => "character:1"}
     }
 
-    once = RequestIR.normalize_provider_result(["local-id", "local-id:2"], result([raw]))
-    twice = RequestIR.normalize_provider_result(["local-id", "local-id:2"], once)
+    once = ToolCalls.normalize_provider_result(["local-id", "local-id:2"], result([raw]))
+    twice = ToolCalls.normalize_provider_result(["local-id", "local-id:2"], once)
 
     assert twice.tool_calls == once.tool_calls
     assert [%{id: "local-id:3", provider_call_id: nil}] = once.tool_calls
@@ -638,7 +639,7 @@ defmodule NovelAgent.Provider.RequestIRNativeIdProvenanceTest do
         "arguments" => %{"character_ref" => "character:1"}
       }
 
-      normalized = RequestIR.normalize_provider_result([], result([raw]))
+      normalized = ToolCalls.normalize_provider_result([], result([raw]))
       [call] = normalized.tool_calls
 
       assert call.id == "local-id"
@@ -663,14 +664,14 @@ defmodule NovelAgent.Provider.RequestIRNativeIdProvenanceTest do
   test "空白与非法 UTF8 的 canonical id/来源在写入与校验边界都拒绝" do
     for invalid <- ["   ", <<0xFF>>] do
       assert_raise ArgumentError, fn ->
-        RequestIR.normalize_provider_result(
+        ToolCalls.normalize_provider_result(
           [],
           result([call(@tool, %{id: invalid, provider_call_id: "raw-id"})])
         )
       end
 
       assert_raise ArgumentError, fn ->
-        RequestIR.normalize_provider_result(
+        ToolCalls.normalize_provider_result(
           [],
           result([call(@tool, %{id: "local-id", provider_call_id: invalid})])
         )

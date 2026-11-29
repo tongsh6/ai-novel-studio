@@ -16,6 +16,7 @@ defmodule NovelAgent.CreativeProvider.Real do
   alias NovelCommon.Contracts.CreativeItemAttributes
   alias NovelCommon.Contracts.CreativeProviderResult
   alias NovelCommon.Contracts.CreativeRequest
+  alias NovelCommon.Contracts.CreativeSelfReport
   alias NovelCommon.Contracts.ToolArgumentSchema
   alias NovelCommon.Contracts.ToolOutputContract
   alias NovelCommon.RequestIR
@@ -228,7 +229,7 @@ defmodule NovelAgent.CreativeProvider.Real do
   # 不让条目失败隐藏合法形状的引用问题，也不让坏形状进入资格推断。
   defp parse_native_result(%{tool_calls: [call]} = result, request, actual_request) do
     report = call |> map_get(:arguments) |> map_get(:self_report)
-    refs_shape = ToolOutputContract.validate_creative_self_report_refs(report)
+    refs_shape = CreativeSelfReport.validate_creative_self_report_refs(report)
 
     parsed =
       result
@@ -278,7 +279,7 @@ defmodule NovelAgent.CreativeProvider.Real do
            ),
          :ok <- ToolOutputContract.validate_unique_item_ids(items, companions),
          {:ok, self_report} <-
-           ToolOutputContract.normalize_creative_self_report(map_get(arguments, :self_report)) do
+           CreativeSelfReport.normalize_creative_self_report(map_get(arguments, :self_report)) do
       call_ref = provider_call_ref(result)
 
       %CreativeProviderResult{

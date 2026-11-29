@@ -7,6 +7,7 @@ defmodule NovelApplication.JudgmentProtocol do
   alias NovelCommon.AuthoringSemantics
   alias NovelCommon.AuthorVisible.Text
   alias NovelCommon.RequestIR
+  alias NovelCommon.RequestIR.ToolCalls
 
   alias NovelApplication.{
     AgentNarrativeSource,
@@ -370,7 +371,7 @@ defmodule NovelApplication.JudgmentProtocol do
     do: failure(reason, transcript, max(attempt - 1, 0))
 
   defp ensure_provider_call_ids(transcript, result),
-    do: RequestIR.normalize_provider_result(RequestIR.call_ids(transcript.messages), result)
+    do: ToolCalls.normalize_provider_result(RequestIR.call_ids(transcript.messages), result)
 
   defp validate_response(
          exchange,

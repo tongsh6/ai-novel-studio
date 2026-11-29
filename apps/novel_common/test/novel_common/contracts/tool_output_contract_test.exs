@@ -2,6 +2,7 @@ defmodule NovelCommon.Contracts.ToolOutputContractTest do
   use ExUnit.Case, async: true
 
   alias NovelCommon.Contracts.CreativeItemAttributes
+  alias NovelCommon.Contracts.CreativeSelfReport
   alias NovelCommon.Contracts.ToolArgumentSchema
   alias NovelCommon.Contracts.ToolOutputContract
 
@@ -197,7 +198,7 @@ defmodule NovelCommon.Contracts.ToolOutputContractTest do
               risk_flags: ["章尾钩子需作者确认"],
               quality_action: :confirm
             }} =
-             ToolOutputContract.normalize_creative_self_report(%{
+             CreativeSelfReport.normalize_creative_self_report(%{
                "assumptions" => ["按章计划处理", ""],
                "intended_reader_effect" => " 紧张、期待 ",
                "used_context_refs" => ["reader_effect_brief", "target_structure"],
@@ -206,8 +207,8 @@ defmodule NovelCommon.Contracts.ToolOutputContractTest do
   end
 
   test "drops empty or invalid self report" do
-    assert {:ok, nil} = ToolOutputContract.normalize_creative_self_report(%{})
-    assert {:ok, nil} = ToolOutputContract.normalize_creative_self_report("not-a-map")
+    assert {:ok, nil} = CreativeSelfReport.normalize_creative_self_report(%{})
+    assert {:ok, nil} = CreativeSelfReport.normalize_creative_self_report("not-a-map")
   end
 
   test "引用声明的坏形状整体拒绝，合法引用不裁剪或丢项" do
@@ -223,16 +224,16 @@ defmodule NovelCommon.Contracts.ToolOutputContractTest do
           ["chapter:one", "  "]
         ] do
       assert {:error, %{code: "invalid_used_context_refs"}} =
-               ToolOutputContract.normalize_creative_self_report(%{"used_context_refs" => refs})
+               CreativeSelfReport.normalize_creative_self_report(%{"used_context_refs" => refs})
     end
 
     assert {:ok, %{used_context_refs: [" chapter:one ", "chapter:one"]}} =
-             ToolOutputContract.normalize_creative_self_report(%{
+             CreativeSelfReport.normalize_creative_self_report(%{
                used_context_refs: [" chapter:one ", "chapter:one"]
              })
 
     assert {:ok, nil} =
-             ToolOutputContract.normalize_creative_self_report(%{used_context_refs: []})
+             CreativeSelfReport.normalize_creative_self_report(%{used_context_refs: []})
   end
 
   test "候选说明使用作者语言契约；正文不套用说明校验且逐字保留" do
@@ -263,10 +264,10 @@ defmodule NovelCommon.Contracts.ToolOutputContractTest do
   end
 
   test "maps risk flags to quality actions" do
-    assert ToolOutputContract.self_report_quality_action([]) == :proceed
-    assert ToolOutputContract.self_report_quality_action(["节奏偏弱"]) == :warn
-    assert ToolOutputContract.self_report_quality_action(["需要作者确认主线承诺"]) == :confirm
-    assert ToolOutputContract.self_report_quality_action(["严重冲突，禁止采纳"]) == :block
+    assert CreativeSelfReport.self_report_quality_action([]) == :proceed
+    assert CreativeSelfReport.self_report_quality_action(["节奏偏弱"]) == :warn
+    assert CreativeSelfReport.self_report_quality_action(["需要作者确认主线承诺"]) == :confirm
+    assert CreativeSelfReport.self_report_quality_action(["严重冲突，禁止采纳"]) == :block
   end
 
   describe "narrative_role 流转（AU-09 角色类型/主角语义）" do
