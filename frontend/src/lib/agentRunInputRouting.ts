@@ -1,4 +1,5 @@
 import type { AgentRunStateData } from "./socket";
+import { agentRunRuntimeAuthority } from "./agentRunStateWire.ts";
 
 const TERMINAL_AGENT_RUN_STATUSES = new Set(["completed", "cancelled", "failed"]);
 const STEERABLE_AGENT_RUN_STATUSES = new Set(["running", "pausing", "paused", "awaiting_author"]);
@@ -47,6 +48,7 @@ export type AgentRunInputRouteReason =
   | "pending_answer"
   | "ambiguous_live_runs"
   | "no_active_run"
+  | "runtime_unconfirmed"
   | "active_has_model_question"
   | "other_run_has_model_question"
   | "active_run_not_steerable";
@@ -58,7 +60,7 @@ export interface AgentRunInputDecision {
   selection: AgentRunSelection;
 }
 
-export type AgentRunInputNoticeKind = "ambiguous" | "question" | null;
+export type AgentRunInputNoticeKind = "ambiguous" | "question" | "unconfirmed" | null;
 
 export interface AgentRunInputPresentation {
   canSteer: boolean;
@@ -74,13 +76,22 @@ export function isTerminalAgentRun(status: string | null | undefined): boolean {
   return TERMINAL_AGENT_RUN_STATUSES.has(String(status ?? ""));
 }
 
-export function isSteerableAgentRun(run: AgentRunStateData | null | undefined): boolean {
-  if (!run) return false;
-  if (TERMINAL_AGENT_RUN_STATUSES.has(run.status)) return false;
-  // DS03：runtime 已失活的任务不能再被 steer——输入应作为新请求。
-  if (run.runtime_live === false) return false;
+// Submission eligibility and its exact version are one fact, not two decisions.
+export function steerGoalVersion(run: AgentRunStateData | null | undefined): number | null {
+  if (
+    !run ||
+    agentRunRuntimeAuthority(run) !== "live" ||
+    !STEERABLE_AGENT_RUN_STATUSES.has(run.status)
+  )
+    return null;
+  const version = run.goal?.version;
+  return typeof version === "number" && Number.isSafeInteger(version) && version > 0
+    ? version
+    : null;
+}
 
-  return STEERABLE_AGENT_RUN_STATUSES.has(run.status);
+export function isSteerableAgentRun(run: AgentRunStateData | null | undefined): boolean {
+  return steerGoalVersion(run) !== null;
 }
 
 export function steerableAgentRuns(runs: readonly AgentRunStateData[]): AgentRunStateData[] {
@@ -92,22 +103,21 @@ function uniqueRunIds(runIds: readonly (string | null | undefined)[]): string[] 
 }
 
 // 共享的当前绑定判断：status=open、问题属于该 run、run 仍可继续且 goal version 匹配。
-function isCurrentOpenAuthorQuestion(
+export function isCurrentOpenAuthorQuestion(
   question: OpenAuthorQuestionBinding | null | undefined,
   run: AgentRunStateData | null | undefined,
 ): boolean {
-  if (!run || !isSteerableAgentRun(run)) return false;
-  if (question?.status !== "open" || !question.run_id) return false;
-  if (String(question.run_id) !== run.run_id) return false;
-  const runVersion = run.goal?.version ?? null;
-  const questionVersion = question.goal_version ?? null;
-  return questionVersion === null || runVersion === null || questionVersion === runVersion;
+  const version = steerGoalVersion(run);
+  return (
+    version !== null &&
+    run?.status === "awaiting_author" &&
+    question?.status === "open" &&
+    question.run_id === run.run_id &&
+    question.goal_version === version
+  );
 }
 
-/**
- * B31 §6.2 Q01：B26 显式问题只在 status=open 且 goal version 与 run 当前版本匹配时
- * 才算「未答问题」。版本缺失（旧持久记录/尚未投影）按匹配处理，避免漏掉真实 open 问题。
- */
+/** Only a current, live and version-bound question participates in input routing. */
 export function openQuestionRunIdsForRuns(
   runs: readonly AgentRunStateData[],
   questions: readonly OpenAuthorQuestionBinding[],
@@ -127,12 +137,7 @@ export function openQuestionRunIdsForRuns(
   );
 }
 
-/**
- * B81 CP5：从 turn_result 来源（消息历史与 open-question snapshot，按调用方给定
- * 顺序）中找出该具体 run 的未答问题，与 openQuestionRunIdsForRuns 共享同一
- * run/status/goal_version 绑定判断。run 版本已知时精确版本优先，缺失版本的记录
- * 只作兼容回退，不能遮蔽精确匹配的当前题。
- */
+/** Use the same eligibility rule for selection and the visible answer prompt. */
 export function findCurrentOpenAuthorQuestion<
   T extends { author_question?: OpenAuthorQuestionBinding | null },
 >(
@@ -141,17 +146,13 @@ export function findCurrentOpenAuthorQuestion<
 ): T | null {
   if (!run || !isSteerableAgentRun(run)) return null;
 
-  const candidates = sources
-    .flat()
-    .filter((result): result is T => Boolean(result))
-    .filter((result) => isCurrentOpenAuthorQuestion(result.author_question, run));
-
-  const runVersion = run.goal?.version ?? null;
-  if (runVersion === null) return candidates[0] ?? null;
   return (
-    candidates.find((result) => result.author_question?.goal_version === runVersion) ??
-    candidates.find((result) => (result.author_question?.goal_version ?? null) === null) ??
-    null
+    sources
+      .flat()
+      .find(
+        (result): result is T =>
+          Boolean(result) && isCurrentOpenAuthorQuestion(result?.author_question, run),
+      ) ?? null
   );
 }
 
@@ -179,6 +180,13 @@ export function selectActiveAgentRun({
   const questionRuns = candidates.filter((run) => openRunIds.includes(run.run_id));
   if (questionRuns.length === 1) {
     return { ...base, run: questionRuns[0], source: "open_question" };
+  }
+  // A reply must not be inferred from event recency when several questions are open.
+  if (questionRuns.length > 1) {
+    const focused = questionRuns.find((run) => run.run_id === focusedRunId);
+    return focused
+      ? { ...base, run: focused, source: "focused" }
+      : { ...base, run: null, source: "ambiguous" };
   }
 
   if (focusedRunId) {
@@ -237,7 +245,17 @@ export function decideAgentRunInputRoute({
   if (!selection.run) {
     return {
       route: "user_message",
-      reason: selection.source === "ambiguous" ? "ambiguous_live_runs" : "no_active_run",
+      reason:
+        selection.source === "ambiguous"
+          ? "ambiguous_live_runs"
+          : runs.some(
+                (run) =>
+                  STEERABLE_AGENT_RUN_STATUSES.has(run.status) &&
+                  agentRunRuntimeAuthority(run) !== "dead" &&
+                  steerGoalVersion(run) === null,
+              )
+            ? "runtime_unconfirmed"
+            : "no_active_run",
       run: null,
       selection,
     };
@@ -292,7 +310,11 @@ export function buildAgentRunInputPresentation(
 ): AgentRunInputPresentation {
   const candidates = steerableAgentRuns(runs);
   const candidateById = new Map(candidates.map((run) => [run.run_id, run]));
-  const selectorRuns = decision.selection.candidateRunIds
+  const selectorRunIds =
+    decision.selection.openQuestionRunIds.length > 1
+      ? decision.selection.openQuestionRunIds
+      : decision.selection.candidateRunIds;
+  const selectorRuns = selectorRunIds
     .map((runId) => candidateById.get(runId))
     .filter((run): run is AgentRunStateData => Boolean(run))
     .map((run) => ({ run_id: run.run_id, goal_text: agentRunGoalSummary(run) }));
@@ -307,6 +329,8 @@ export function buildAgentRunInputPresentation(
       noticeKind = "question";
     } else if (decision.reason === "ambiguous_live_runs") {
       noticeKind = "ambiguous";
+    } else if (decision.reason === "runtime_unconfirmed") {
+      noticeKind = "unconfirmed";
     }
   }
 
@@ -314,7 +338,9 @@ export function buildAgentRunInputPresentation(
     canSteer,
     activeRunId: decision.run?.run_id ?? null,
     noticeKind,
-    showRunSelector: noticeKind === "ambiguous" && selectorRuns.length > 1,
+    showRunSelector:
+      selectorRuns.length > 1 &&
+      (noticeKind === "ambiguous" || decision.selection.openQuestionRunIds.length > 1),
     selectorRuns,
     steerTargetGoalText: canSteer ? agentRunGoalSummary(decision.run) : null,
     liveRunCount: candidates.length,

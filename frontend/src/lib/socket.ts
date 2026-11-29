@@ -165,7 +165,6 @@ export function submissionIsSettled(response: SendMessageResult): boolean {
 export function transmitUserMessage(
   channel: Channel,
   message: UserMessageSubmission,
-  options: { steerExpectedGoalVersion?: number | null } = {},
 ): Promise<SendMessageResult> {
   if (message.delivery_status === "rejected") {
     return Promise.reject(
@@ -180,11 +179,7 @@ export function transmitUserMessage(
           : message.command === "steer"
             ? "agent_command"
             : "user_message",
-        message.command === "author_choice"
-          ? { action: message.author_action }
-          : message.command === "steer" && options.steerExpectedGoalVersion != null
-            ? { ...message, expected_goal_version: options.steerExpectedGoalVersion }
-            : message,
+        message.command === "author_choice" ? { action: message.author_action } : message,
         message.command === "steer" ? undefined : LLM_TURN_TIMEOUT_MS,
       )
       .receive("ok", (response: SendMessageResult) => {
@@ -248,7 +243,7 @@ export async function sendSteerMessage(
   workId: string,
   sessionId: string,
   turnId: string,
-  expectedGoalVersion: number | null = null,
+  expectedGoalVersion: number,
 ): Promise<SendMessageResult> {
   const message = UserMessageSubmissionSchema.parse({
     text,
@@ -257,15 +252,12 @@ export async function sendSteerMessage(
     turn_id: turnId,
     command: "steer",
     run_id: runId,
+    expected_goal_version: expectedGoalVersion,
     generate_micro_plan: false,
     created_at: new Date().toISOString(),
   });
   await saveUserMessage(message);
-  // B31 §6.2 Q03 additive：plain steer 携带把输入绑定的 goal_version，由服务端
-  // （task-42）校验并在冲突时拒绝；schema/codegen 不变，仅 wire payload 增量。
-  return transmitUserMessage(channel, message, {
-    steerExpectedGoalVersion: expectedGoalVersion,
-  });
+  return transmitUserMessage(channel, message);
 }
 
 export interface AgentEventData {
@@ -315,7 +307,7 @@ export type AgentRunStateData = AgentRunState & {
   } | null;
 };
 
-export type AgentCommand = "pause" | "resume" | "cancel" | "steer";
+export type AgentCommand = "pause" | "resume" | "cancel";
 
 export function onAgentEvent(channel: Channel, callback: (event: AgentEventData) => void): void {
   channel.on("agent_event", (payload: AgentEventData) => callback(payload));
@@ -387,11 +379,10 @@ export function sendAgentCommand(
   channel: Channel,
   runId: string,
   command: AgentCommand,
-  text?: string,
 ): Promise<{ received: boolean; run_id: string; command: string }> {
   return new Promise((resolve, reject) => {
     channel
-      .push("agent_command", { run_id: runId, command, ...(text ? { text } : {}) })
+      .push("agent_command", { run_id: runId, command })
       .receive("ok", (response) =>
         resolve(response as { received: boolean; run_id: string; command: string }),
       )

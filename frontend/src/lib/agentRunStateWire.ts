@@ -5,9 +5,20 @@
 // 绝不能让漂移字段或历史快照被当作 live 授予实时命令。历史快照缺 runtime_live
 // 是合法 optional，仍按 unknown 处理（由 agentRunRuntimeAuthority 决定）。
 
-import { AgentRunStateSchema, type AgentRunState } from "../generated/foundation/agent_run_state";
+import { AgentRunStateSchema, type AgentRunState } from "../generated/foundation/agent_run_state.ts";
 
 export type AgentRunStateData = AgentRunState;
+
+export type AgentRunRuntimeAuthority = "live" | "dead" | "unknown";
+
+// A history snapshot never authorizes a live command.
+export function agentRunRuntimeAuthority(
+  run: { runtime_live?: boolean | null } | null | undefined,
+): AgentRunRuntimeAuthority {
+  if (run?.runtime_live === true) return "live";
+  if (run?.runtime_live === false) return "dead";
+  return "unknown";
+}
 
 const warnedRunIds = new Set<string>();
 

@@ -22,6 +22,7 @@ function run(
     run_mode: "bounded",
     status,
     phase: "executing",
+    runtime_live: true,
     goal: { text: `目标 ${runId}`, version: 1 },
     ...overrides,
   };
@@ -50,7 +51,7 @@ describe("WorkspaceChat 主输入归属提示（B31 CP1）", () => {
     const html = renderAids([run("run-only", "awaiting_author")]);
 
     expect(html).toContain("调整当前任务");
-    expect(html).toContain("将应用到当前创作");
+    expect(html).toContain("将发给：「目标 run-only」");
     expect(html).not.toContain("下方输入会作为新请求发送");
   });
 
@@ -65,6 +66,24 @@ describe("WorkspaceChat 主输入归属提示（B31 CP1）", () => {
     expect(html).toContain("目标 run-a");
     expect(html).toContain("目标 run-b");
     expect(html).not.toContain("将应用到当前创作");
+  });
+
+  it("选择一个未答问题后仍能切换到另一个真实问题，不恢复卡片回复入口", () => {
+    const html = renderAids([run("run-a", "awaiting_author"), run("run-b", "awaiting_author")], {
+      openQuestionRunIds: ["run-a", "run-b"],
+      focusedRunId: "run-a",
+    });
+    expect(html).toContain("选择要继续的任务");
+    expect(html).toContain("目标 run-a");
+    expect(html).toContain("目标 run-b");
+    expect(html).not.toContain("回复此问题");
+  });
+
+  it("未知运行只提示状态确认，不授予调整入口", () => {
+    const html = renderAids([run("run-unknown", "awaiting_author", { runtime_live: null })]);
+    expect(html).toContain("正在确认任务状态");
+    expect(html).toContain("开启新讨论");
+    expect(html).not.toContain("调整当前任务");
   });
 
   it("没有 live run 时不渲染提示（普通 composer 不被打扰）", () => {

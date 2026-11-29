@@ -153,11 +153,14 @@ describe("sendMessage", () => {
       "work-a",
       "session-a",
       "steer-message-1",
+      3,
     );
     await vi.waitFor(() => expect(ch.push).toHaveBeenCalledTimes(1));
     const [saved] = await pendingUserMessages("work-a", "session-a");
     expect(saved.command).toBe("steer");
     expect(saved.run_id).toBe("run-existing");
+    expect(saved.expected_goal_version).toBe(3);
+    expect(ch.push).toHaveBeenNthCalledWith(1, "agent_command", saved, undefined);
     void transmitUserMessage(ch, saved);
     expect(ch.push).toHaveBeenLastCalledWith("agent_command", saved, undefined);
   });
@@ -391,18 +394,6 @@ describe("agent run socket helpers", () => {
     expect(ch.push).toHaveBeenCalledWith("agent_command", {
       run_id: "run-1",
       command: "pause",
-    });
-  });
-
-  it("pushes steer text when provided", () => {
-    const ch = mockChannel();
-
-    sendAgentCommand(ch, "run-1", "steer", "改成更冷静的反派");
-
-    expect(ch.push).toHaveBeenCalledWith("agent_command", {
-      run_id: "run-1",
-      command: "steer",
-      text: "改成更冷静的反派",
     });
   });
 });

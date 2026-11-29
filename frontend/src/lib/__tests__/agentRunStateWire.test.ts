@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { agentRunRuntimeAuthority } from "../agentRunAnchoring";
-import { parseAgentRunState, validateAgentRunStatePayload } from "../agentRunStateWire";
+import {
+  agentRunRuntimeAuthority,
+  parseAgentRunState,
+  validateAgentRunStatePayload,
+} from "../agentRunStateWire";
 
 const validPayload = {
   run_id: "run_1",

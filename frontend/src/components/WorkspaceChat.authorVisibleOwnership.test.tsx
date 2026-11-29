@@ -12,6 +12,7 @@ import { useAppStore } from "../lib/store";
 const state = vi.hoisted(() => ({
   messages: [] as ChatMessage[],
   events: [] as AgentEventData[],
+  runs: {},
   openQuestions: [] as TurnResult[],
   calls: 0,
   history: false,
@@ -29,9 +30,11 @@ vi.mock("react", async (importOriginal) => {
           ? state.messages
           : index === 25 && state.history
             ? { session_id: "history", title: "历史问题", status: "ARCHIVED" }
-            : index === 53
-              ? state.events
-              : initial;
+            : index === 50
+              ? state.runs
+              : index === 53
+                ? state.events
+                : initial;
       return actual.useState(value);
     },
   };
@@ -93,6 +96,7 @@ beforeEach(() => {
   state.calls = 0;
   state.messages = [];
   state.events = [];
+  state.runs = {};
   state.openQuestions = [];
   state.history = false;
 });
@@ -201,6 +205,16 @@ describe("WorkspaceChat author-visible semantic ownership", () => {
       };
       const original = JSON.stringify(value);
       state.openQuestions = [value];
+      state.runs = {
+        "run-pending": {
+          run_id: "run-pending",
+          run_mode: "bounded",
+          status: "awaiting_author",
+          phase: "waiting",
+          runtime_live: true,
+          goal: { text: "确认职位命名", version: 1 },
+        },
+      };
       const html = render(loaded ? [value] : [runContext]);
 
       expect(html).toContain("<strong>请确认故事里的职位命名</strong>");
@@ -468,6 +482,16 @@ describe("WorkspaceChat author-visible semantic ownership", () => {
         expected_goal_version: 1,
       },
     ] as TurnResult["available_actions"];
+    state.runs = {
+      "run-q1": {
+        run_id: "run-q1",
+        run_mode: "bounded",
+        status: "awaiting_author",
+        phase: "waiting",
+        runtime_live: true,
+        goal: { text: "选择叙事方向", version: 1 },
+      },
+    };
     const html = render([value]);
     expect(html.split(text).length - 1).toBe(1);
     expect(html).toContain("需要你决定");
@@ -475,6 +499,21 @@ describe("WorkspaceChat author-visible semantic ownership", () => {
     expect(html).toContain("开始新讨论");
     expect(html.split("保留秘密").length - 1).toBe(1);
     expect(html).toContain("为什么");
+  });
+  it("keeps a historical question visible without authorizing a live answer", () => {
+    const text = "只读的问题内容。";
+    const value = result(text);
+    value.agent_run = {
+      run_id: "run-q1",
+      run_mode: "bounded",
+      status: "awaiting_author",
+      phase: "waiting",
+    };
+    const html = render([value]);
+    expect(html.split(text).length - 1).toBe(1);
+    expect(html).toContain("正在确认任务状态");
+    expect(html).not.toContain('aria-label="回答当前问题"');
+    expect(html).not.toContain("在下方输入框补充方向后发送，任务才会继续");
   });
   it("renders one complete short question in the actual message composition", () => {
     const text = "请决定保留秘密还是公开真相？";

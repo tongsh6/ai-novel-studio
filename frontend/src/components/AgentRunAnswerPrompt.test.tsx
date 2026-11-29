@@ -64,7 +64,7 @@ describe("AgentRunAnswerPrompt（回答上下文提示条）", () => {
     expect(html).toContain("放弃此问题");
   });
 
-  it("任务已结束：显示不可回答原因与「重新发起此问题」入口", () => {
+  it("不可回答时仅显示真实原因，不复活旧问题的操作入口", () => {
     const html = renderToStaticMarkup(
       <AgentRunAnswerPrompt
         result={questionResult()}
@@ -73,11 +73,10 @@ describe("AgentRunAnswerPrompt（回答上下文提示条）", () => {
         onAnswer={() => {}}
         onStartNewDiscussion={() => {}}
         onAbandon={() => {}}
-        onRestartQuestion={() => {}}
       />,
     );
     expect(html).toContain("此问题暂不可回复");
-    expect(html).toContain("重新发起此问题");
+    expect(html).not.toContain("重新发起此问题");
   });
 
   it("等待时长：显示已等待分钟数", () => {

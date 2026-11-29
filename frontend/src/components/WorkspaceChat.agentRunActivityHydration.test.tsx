@@ -5,14 +5,13 @@ import { describe, expect, it } from "vitest";
 
 import {
   agentRunActivityQueryTurn,
-  agentRunRuntimeAuthority,
   mergeAgentRunRuntimeState,
   stateFromTurnResult,
   upsertAssistantTurnResultMessage,
   type AgentRunAnchorMessage,
 } from "../lib/agentRunAnchoring";
 import { agentRunEventsFor, isAgentEventData, mergeAgentRunEvents } from "../lib/agentRunTimeline";
-import { parseAgentRunState } from "../lib/agentRunStateWire";
+import { agentRunRuntimeAuthority, parseAgentRunState } from "../lib/agentRunStateWire";
 import type { AgentEventData } from "../lib/socket";
 import { AgentRunDialogueFlow, type TurnResult } from "./WorkspaceChat";
 import { MarkdownText } from "./MarkdownText";

@@ -418,6 +418,8 @@ active AgentRun 的暂停、继续、终止和自然语言调整入口不得跟�
 | durable checkpoint（runtime dead） | 有持久检查点 | 显示“已从检查点恢复，实时控制不可用”；不复用 bounded resume 假象 |
 | liveness 未确认（仅历史快照） | 状态确认中 | 全部命令按钮禁用，显示“正在确认任务状态…” |
 
+**R08 2026-11-29 纵向收敛（作者确认）**：主输入、停等坞及问题答复共用现运行资格，实时调整/回答须已确认 live 且有确切正整数目标版本，问题须属于当前版本并保持原问题身份；未知/历史不获得实时权限。普通新讨论仍可显式发起，不把作者待输入内容自动发给未知任务。界面显示的输入模式即实际提交路由（显式结构面板新请求除外）；提交/重传使用同一绑定，缺版本不回填当前值，不保留无提交身份的旧 steer 按钮/路径。控制坞继续使用已存在的暂停/继续/终止/恢复语义，不新增平行状态模型。
+
 命令失败（`not_found` / `awaiting_author_requires_input` / `steer_requires_text` /
 `run_scope_mismatch` / `timeout` …）在控制坞内显示**单一**内联 system status（按
 run/command/reason 去重，成功后清除），不得追加为 assistant 气泡；`not_found` 同时把

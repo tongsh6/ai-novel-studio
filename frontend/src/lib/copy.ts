@@ -298,12 +298,7 @@ export const CARD = {
 // ============================================================
 
 export const WORKBENCH = {
-  authorQuestionReply: "回复此问题",
   authorQuestionUseSourceHint: "输入会作为新讨论。",
-  authorQuestionReplyLabel: "对此问题的补充",
-  authorQuestionSend: "发送回复",
-  authorQuestionCancel: "收起回复",
-  authorQuestionEmpty: "请输入具体补充。",
   authorQuestionPending: "仍待回复的问题",
   authorQuestionAnswered: "已收到回复",
   authorQuestionClosed: "此问题已结束",
@@ -314,8 +309,6 @@ export const WORKBENCH = {
   authorQuestionAnswerModeHint: "也可以直接在下方输入回复。",
   authorQuestionAnswerModeNewDiscussion: "开始新讨论",
   authorQuestionAbandon: "放弃此问题",
-  authorQuestionRestart: "重新发起此问题",
-  authorQuestionRestartHint: "任务已结束，此问题无法再回答；可带着原问题重新发起。",
   // 正文流式预览（B71：正文 token 流开放显示；生成中未保存）
   agentRunProseStreamLabel: "正文生成中",
   agentRunProseStreaming: "正在生成正文…",
@@ -480,7 +473,6 @@ export const WORKBENCH = {
   agentRunMainInputUnavailablePlaceholder: "当前任务处理中...",
   agentRunWorkspaceInputLabel: "调整当前任务",
   agentRunWorkspaceInputHint: "将应用到当前创作",
-  agentRunWorkspaceInputUnavailableHint: "任务状态更新后可继续输入",
   agentRunSteerSend: "发送调整",
   // B31 §6.2 Q05：多 live run 时作者可见「输入将发给哪个任务」，歧义时提示选择；
   // 主输入在不能确定性 steer 时按新请求处理（B31 §6.2 Q02）。
@@ -489,6 +481,8 @@ export const WORKBENCH = {
   // 46 §9.7（2026-11-04 修订）：当前任务的模型问题由底部回答区直接接管；
   // 该提示只用于「其它任务持有未答问题」时，提示作者切换任务后再回答。
   agentRunWorkspaceInputQuestionNotice: "当前任务在等待你的回答。",
+  agentRunWorkspaceInputUnconfirmedNotice:
+    "正在确认任务状态；下方发送将开启新讨论，不会调整原任务。",
   agentRunWorkspaceInputAmbiguousNotice:
     "当前有多个任务在进行；请选择要继续的任务，下方输入会作为新请求发送。",
   agentRunWorkspaceInputRunSelectorLabel: "选择要继续的任务",

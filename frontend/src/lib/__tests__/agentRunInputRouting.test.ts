@@ -20,6 +20,7 @@ function run(
     run_mode: "bounded",
     status,
     phase: "executing",
+    runtime_live: true,
     goal: { text: `目标 ${runId}`, version: 1 },
     ...overrides,
   };
@@ -54,6 +55,21 @@ describe("selectActiveAgentRun (B31 §6.2 Q01)", () => {
 
     expect(selection.run).toBeNull();
     expect(selection.source).toBe("ambiguous");
+  });
+
+  it("多个真实未答问题只能显式选择目标，最近事件不能代替作者选择", () => {
+    const runs = [run("run-a", "awaiting_author"), run("run-b", "awaiting_author")];
+    const inputs = { runs, openQuestionRunIds: ["run-a", "run-b"], lastEventAt: { "run-b": 200 } };
+    expect(selectActiveAgentRun(inputs).run).toBeNull();
+    const decision = decideAgentRunInputRoute({ ...inputs, focusedRunId: "run-a" });
+    expect(decision.run?.run_id).toBe("run-a");
+    const presentation = buildAgentRunInputPresentation(decision, runs);
+    expect(presentation.showRunSelector).toBe(true);
+    expect(presentation.selectorRuns.map((item) => item.run_id)).toEqual(["run-a", "run-b"]);
+    expect(deriveAgentRunInputMode(decision, presentation)).toEqual({
+      mode: "answer_question",
+      questionRunId: "run-a",
+    });
   });
 
   it("focusedRunId 优先于最近活动与唯一 steerable", () => {
@@ -103,6 +119,18 @@ describe("selectActiveAgentRun (B31 §6.2 Q01)", () => {
     expect(selection.candidateRunIds).toEqual(["run-a", "run-b"]);
   });
 
+  it("未确认存活或目标版本缺失的运行不授予实时输入资格", () => {
+    for (const current of [
+      run("unknown", "running", { runtime_live: null }),
+      run("missing", "running", { runtime_live: undefined }),
+      run("missing-version", "running", { goal: undefined }),
+    ]) {
+      const decision = decideAgentRunInputRoute({ runs: [current] });
+      expect(decision.route).not.toBe("steer");
+      expect(buildAgentRunInputPresentation(decision, [current]).canSteer).toBe(false);
+    }
+  });
+
   it("忽略 terminal 与 runtime 失活 run", () => {
     const selection = selectActiveAgentRun({
       runs: [
@@ -135,13 +163,13 @@ describe("openQuestionRunIdsForRuns", () => {
     expect(openIds).toEqual(["run-v1"]);
   });
 
-  it("版本缺失时按匹配处理，避免漏掉真实 open 问题", () => {
+  it("版本缺失的问题不授予回答资格", () => {
     const openIds = openQuestionRunIdsForRuns(
       [run("run-a", "awaiting_author", { goal: { text: "目标", version: 3 } })],
       [{ run_id: "run-a", status: "open", goal_version: null }],
     );
 
-    expect(openIds).toEqual(["run-a"]);
+    expect(openIds).toEqual([]);
   });
 });
 
@@ -186,10 +214,9 @@ describe("findCurrentOpenAuthorQuestion", () => {
     expect(findCurrentOpenAuthorQuestion(currentRun, [[answered]])).toBeNull();
   });
 
-  it("题版本缺失时仍按现有兼容规则匹配", () => {
+  it("缺版本的历史问题不可作为当前回复目标", () => {
     const legacy = questionResult("run-same", "open", null, "turn-legacy");
-
-    expect(findCurrentOpenAuthorQuestion(currentRun, [[legacy]])?.turn_id).toBe("turn-legacy");
+    expect(findCurrentOpenAuthorQuestion(currentRun, [[legacy]])).toBeNull();
   });
 });
 

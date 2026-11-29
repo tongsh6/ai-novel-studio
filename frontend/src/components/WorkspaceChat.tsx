@@ -200,6 +200,8 @@ import {
   deriveAgentRunInputMode,
   decideAgentRunInputRoute,
   findCurrentOpenAuthorQuestion,
+  isCurrentOpenAuthorQuestion,
+  steerGoalVersion,
   openQuestionRunIdsForRuns,
   type AgentRunInputMode,
   type AgentRunInputPresentation,
@@ -208,11 +210,9 @@ import { messageRenderKey, sameMessageIdentity } from "../lib/messageRenderKey";
 import {
   agentRunActivityQueryTurn,
   agentRunDockRenderMode,
-  agentRunRuntimeAuthority,
   bindAgentRunAckToUserMessage,
   mergeAgentRunRuntimeState,
   messageAnchorsAgentRun,
-  type AgentRunRuntimeAuthority,
   qualityRevisionArtifactRole,
   selectAgentRunActivitySummary,
   shouldHydrateStandaloneAgentRun,
@@ -224,7 +224,11 @@ import {
   upsertAssistantTurnResultMessage,
 } from "../lib/agentRunAnchoring";
 import type { CandidateDirection as CandidateDirectionContract } from "../lib/schemas";
-import { parseAgentRunState } from "../lib/agentRunStateWire";
+import {
+  agentRunRuntimeAuthority,
+  parseAgentRunState,
+  type AgentRunRuntimeAuthority,
+} from "../lib/agentRunStateWire";
 import { parseIncomingTurnResult, type WireTurnResult } from "../lib/turnResultWire";
 import { toAuthorTraceSummary, type TraceSummaryView } from "../lib/traceSummaryView";
 import { framePresentationForSummary } from "../lib/framePresentation";
@@ -1263,7 +1267,7 @@ export function AgentRunInputRoutingAids({
           {WORKBENCH.agentRunWorkspaceInputLabel}
         </span>
         <span className={styles.agentRunComposerHint}>
-          {presentation.liveRunCount > 1 && presentation.steerTargetGoalText !== null
+          {presentation.steerTargetGoalText !== null
             ? WORKBENCH.agentRunWorkspaceInputTarget(presentation.steerTargetGoalText)
             : WORKBENCH.agentRunWorkspaceInputHint}
         </span>
@@ -1274,7 +1278,9 @@ export function AgentRunInputRoutingAids({
   const noticeText =
     presentation.noticeKind === "question"
       ? WORKBENCH.agentRunWorkspaceInputQuestionNotice
-      : WORKBENCH.agentRunWorkspaceInputAmbiguousNotice;
+      : presentation.noticeKind === "unconfirmed"
+        ? WORKBENCH.agentRunWorkspaceInputUnconfirmedNotice
+        : WORKBENCH.agentRunWorkspaceInputAmbiguousNotice;
   return (
     <div className={styles.agentRunInputRoutingNotice} role="status">
       <span>{noticeText}</span>
@@ -2377,7 +2383,11 @@ export function WorkspaceChat() {
   // 问题提示条、composer 和任务控制消费同一个路由决定；列表末尾可能是已完成的 B。
   const answeringRun =
     agentRunInputDecision.reason === "active_has_model_question" ? agentRunInputDecision.run : null;
-  const latestAgentRun = answeringRun ?? visibleAgentRuns.at(-1) ?? null;
+  const latestAgentRun =
+    agentRunInputDecision.run ??
+    (agentRunInputDecision.selection.source === "ambiguous"
+      ? null
+      : (visibleAgentRuns.at(-1) ?? null));
   const latestMessage = messages.at(-1);
   const deliveredResults = messages.flatMap((message) =>
     message.turnResult ? [message.turnResult] : [],
@@ -2448,7 +2458,7 @@ export function WorkspaceChat() {
   const canPauseAgentRun = latestAgentRun?.status === "running" && latestAgentRunIsLive;
   const canResumeAgentRun = latestAgentRun?.status === "paused" && latestAgentRunIsLive;
   const awaitingAuthorInputRequired =
-    latestAgentRun?.status === "awaiting_author" && !latestAgentRunIsDead;
+    latestAgentRun?.status === "awaiting_author" && steerGoalVersion(latestAgentRun) !== null;
   const budgetShortfallAwaiting =
     awaitingAuthorInputRequired && awaitingAuthorBudgetShortfall(latestAgentRunEvents);
   const canCancelAgentRun = canCancelRun(latestAgentRun);
@@ -2506,13 +2516,16 @@ export function WorkspaceChat() {
   // 回答模式下输入框承担自由文本回答：必须存在该问题的 free_text 授权动作（否则只能点选项）。
   const answerFreeTextAction = useMemo(() => {
     if (!activeModelQuestionResult) return null;
-    const questionRef = activeModelQuestionResult.author_question?.question_ref;
+    const question = activeModelQuestionResult.author_question;
     return (
       (activeModelQuestionResult.available_actions ?? []).find(
         (action) =>
           action.action_type === "author_choice" &&
           action.response_kind === "free_text" &&
-          action.question_ref === questionRef,
+          action.enabled !== false &&
+          action.question_ref === question?.question_ref &&
+          action.target_ref === question?.run_id &&
+          action.expected_goal_version === question?.goal_version,
       ) ?? null
     );
   }, [activeModelQuestionResult]);
@@ -2605,15 +2618,22 @@ export function WorkspaceChat() {
     [demoteAgentRunToDead],
   );
 
-  // B31 §6.2 Q02：显式 steer（停等坞/恢复动作或已裁决为 steer 的主输入）绑定传入的
-  // run；提交时记录 focused run（Q01 ②），并携带 goal version（Q03 additive）让服务端
-  // （task-42）校验目标版本。主输入是否走这里只由 decideAgentRunInputRoute 决定。
+  // The visible target and its version form the immutable submission binding.
   async function submitAgentSteer(
     run: AgentRunStateData,
     text: string,
     options: { optimistic?: boolean; clearInput?: boolean } = {},
   ) {
-    if (!channelRef.current || agentCommandInFlight) return;
+    const expectedGoalVersion = steerGoalVersion(run);
+    if (
+      !channelRef.current ||
+      !context.workId ||
+      !activeSessionId ||
+      isReadOnlySessionView ||
+      agentCommandInFlight ||
+      expectedGoalVersion === null
+    )
+      return;
     const clientMessageId = nextLocalMessageId();
     if (options.optimistic !== false) {
       setMessages((prev) => [
@@ -2637,10 +2657,10 @@ export function WorkspaceChat() {
         channelRef.current,
         run.run_id,
         text,
-        context.workId!,
-        activeSessionId!,
+        context.workId,
+        activeSessionId,
         clientMessageId,
-        run.goal?.version ?? null,
+        expectedGoalVersion,
       );
       rememberAgentRunAck(response, text, clientMessageId);
       setAgentCommandNotice(null);
@@ -2662,19 +2682,18 @@ export function WorkspaceChat() {
     }
   }
 
-  async function handleAgentCommand(command: AgentCommand, text?: string, run = latestAgentRun) {
-    if (!channelRef.current || !run) return;
-    if (agentCommandInFlight) return;
-
-    if (command === "steer" && text) {
-      // 停等坞/显式控制动作：显式绑定坞所属 run，不受主输入歧义规则影响
-      // （B31 §6.2 Q02「停等坞发送调整显式绑定该 run 不变」）。
-      await submitAgentSteer(run, text);
+  async function handleAgentCommand(command: AgentCommand, run = latestAgentRun) {
+    if (
+      !channelRef.current ||
+      !run ||
+      isReadOnlySessionView ||
+      agentRunRuntimeAuthority(run) !== "live" ||
+      agentCommandInFlight
+    )
       return;
-    }
     setAgentCommandInFlight(true);
     try {
-      await sendAgentCommand(channelRef.current, run.run_id, command, text);
+      await sendAgentCommand(channelRef.current, run.run_id, command);
       setAgentCommandNotice(null);
     } catch (error) {
       noteAgentCommandFailure(run, command, error);
@@ -2704,13 +2723,10 @@ export function WorkspaceChat() {
   ) {
     const text = messageText;
     if (!text.trim() || !channelRef.current || isReadOnlySessionView) return;
-    // 46 §9.7 等待即回答：回答模式下输入框提交自由文本回答（同 run 继续），不是新讨论。
-    if (
-      !options.draftChapterRef &&
-      inputMode.mode === "answer_question" &&
-      activeModelQuestionResult !== null
-    ) {
-      if (!answerFreeTextAction) return;
+    const explicitNewRequest = Boolean(options.generateMicroPlan || options.draftChapterRef);
+    if (!explicitNewRequest && !canSubmitMainInput) return;
+    if (!explicitNewRequest && inputMode.mode === "answer_question") {
+      if (!activeModelQuestionResult || !answerFreeTextAction) return;
       const answered = await handleQuestionReply(
         activeModelQuestionResult,
         answerFreeTextAction,
@@ -2720,20 +2736,8 @@ export function WorkspaceChat() {
       return;
     }
 
-    const behaviorId = pendingAnswerBid;
-    // B31 §6.2 Q01/Q02：当前 run 由确定性选择函数给出；只有「唯一 active run +
-    // 会话无其它未答 open question + 无 pending answer/显式计划请求」才 plain steer，
-    // 否则按新请求（user_message 新 run）处理，输入区显示可见提示/任务选择。
-    const routingDecision = decideAgentRunInputRoute({
-      runs: visibleAgentRuns,
-      openQuestionRunIds: openAuthorQuestionRunIds,
-      focusedRunId: focusedAgentRunId,
-      lastEventAt: agentRunLastEventAt,
-      pendingAnswerBehaviorId: behaviorId,
-      generateMicroPlan: options.generateMicroPlan ?? false,
-    });
-    if (routingDecision.route === "steer" && routingDecision.run) {
-      await submitAgentSteer(routingDecision.run, text, {
+    if (!explicitNewRequest && inputMode.mode === "steer" && agentRunInputDecision.run) {
+      await submitAgentSteer(agentRunInputDecision.run, text, {
         optimistic: true,
         clearInput: messageText === inputText,
       });
@@ -2851,15 +2855,12 @@ export function WorkspaceChat() {
 
   const questionReplyDisabled = (result: WireTurnResult) => {
     const question = result.author_question;
-    const run = question ? agentRunStates[question.run_id] : null;
+    const run = question ? visibleAgentRunMap.get(question.run_id) : null;
     return (
       !socketConnected ||
-      Boolean(
-        run &&
-        (run.status !== "awaiting_author" ||
-          run.runtime_live === false ||
-          (run.goal?.version != null && run.goal.version !== question?.goal_version)),
-      )
+      isReadOnlySessionView ||
+      agentCommandInFlight ||
+      !isCurrentOpenAuthorQuestion(question, run)
     );
   };
 
@@ -2868,7 +2869,16 @@ export function WorkspaceChat() {
     action: NonNullable<WireTurnResult["available_actions"]>[number],
     text: string,
   ) => {
-    if (!channelRef.current || !context.workId || !activeSessionId || action.enabled === false)
+    if (
+      !channelRef.current ||
+      !context.workId ||
+      !activeSessionId ||
+      action.enabled === false ||
+      questionReplyDisabled(turnResult) ||
+      action.target_ref !== turnResult.author_question?.run_id ||
+      action.question_ref !== turnResult.author_question?.question_ref ||
+      action.expected_goal_version !== turnResult.author_question?.goal_version
+    )
       return false;
     let saved = false;
     try {
@@ -2878,7 +2888,8 @@ export function WorkspaceChat() {
           entry.text === text &&
           entry.delivery_status !== "rejected" &&
           entry.author_action?.action_id === action.action_id &&
-          entry.author_action.payload.question_ref === action.question_ref,
+          entry.author_action.payload.question_ref === action.question_ref &&
+          entry.author_action.payload.expected_goal_version === action.expected_goal_version,
       );
       const submissionId = prior?.turn_id ?? newUserMessageId();
       const message =
@@ -4374,8 +4385,7 @@ export function WorkspaceChat() {
         onRequestCancel={() => setTerminationTargetId(latestAgentRun.run_id)}
         onRestartTask={() => handleRestartDeadAgentRunTask(latestAgentRun)}
         onWriterTimeoutRetry={() => {
-          if (!latestAgentRunIsLive) return;
-          void handleAgentCommand("steer", WORKBENCH.agentRunWriterTimeoutRetryPrompt);
+          void submitAgentSteer(latestAgentRun, WORKBENCH.agentRunWriterTimeoutRetryPrompt);
         }}
         onInteract={() => setFocusedAgentRunId(latestAgentRun.run_id)}
       />
@@ -5957,7 +5967,7 @@ export function WorkspaceChat() {
                     disabled={!canCancelRun(terminationTarget)}
                     onClick={() => {
                       setTerminationTargetId(null);
-                      void handleAgentCommand("cancel", undefined, terminationTarget);
+                      void handleAgentCommand("cancel", terminationTarget);
                     }}
                   >
                     {WORKBENCH.agentRunTerminateConfirm}
@@ -5978,10 +5988,15 @@ export function WorkspaceChat() {
               )}
               {!isReadOnlySessionView &&
                 !usesTaskComposer &&
-                agentRunInputPresentation.noticeKind !== null && (
+                agentRunInputPresentation.noticeKind !== null &&
+                (inputMode.mode !== "answer_question" ||
+                  agentRunInputPresentation.showRunSelector) && (
                   <AgentRunInputRoutingAids
                     presentation={agentRunInputPresentation}
-                    onSelectRun={(runId) => setFocusedAgentRunId(runId)}
+                    onSelectRun={(runId) => {
+                      setFocusedAgentRunId(runId);
+                      setDismissedQuestionRef(null);
+                    }}
                   />
                 )}
               {!isReadOnlySessionView &&
@@ -6001,16 +6016,6 @@ export function WorkspaceChat() {
                     }}
                     onStartNewDiscussion={() => setDismissedQuestionRef(answeringQuestionRef)}
                     onAbandon={() => setTerminationTargetId(answeringRun?.run_id ?? null)}
-                    onRestartQuestion={
-                      questionReplyDisabled(activeModelQuestionResult)
-                        ? () => {
-                            // C 二阶段：任务已结束（runtime dead）——预填原问题到主输入框，
-                            // 切回普通输入模式后由作者确认发送（新 run），不代发。
-                            setDismissedQuestionRef(answeringQuestionRef);
-                            setInputText(activeModelQuestionResult.author_question?.question ?? "");
-                          }
-                        : null
-                    }
                   />
                 )}
               <div
@@ -6089,7 +6094,9 @@ export function WorkspaceChat() {
                       ? WORKBENCH.authorQuestionAnswerSend
                       : inputMode.mode === "steer"
                         ? WORKBENCH.agentRunSteerSend
-                        : WORKBENCH.send}
+                        : agentRunInputPresentation.noticeKind === "unconfirmed"
+                          ? WORKBENCH.authorQuestionAnswerModeNewDiscussion
+                          : WORKBENCH.send}
                   </button>
                 </div>
               </div>

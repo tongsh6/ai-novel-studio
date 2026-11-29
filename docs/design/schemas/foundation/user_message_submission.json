@@ -73,6 +73,11 @@
       "type": "string",
       "minLength": 1
     },
+    "expected_goal_version": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Immutable goal version observed when the author submitted steer."
+    },
     "delivery_status": {
       "enum": [
         "rejected"
@@ -155,5 +160,20 @@
         }
       }
     }
-  }
+  },
+  "anyOf": [
+    {
+      "type": "object",
+      "properties": { "command": { "const": "author_choice" } }
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": { "const": "steer" },
+        "run_id": { "type": "string", "minLength": 1 },
+        "expected_goal_version": { "type": "integer", "minimum": 1 }
+      },
+      "required": ["command", "run_id", "expected_goal_version"]
+    }
+  ]
 }

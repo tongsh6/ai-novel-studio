@@ -17,7 +17,6 @@ export function AgentRunAnswerPrompt({
   onAnswer,
   onStartNewDiscussion,
   onAbandon,
-  onRestartQuestion = null,
 }: {
   result: WireTurnResult;
   disabled: boolean;
@@ -29,8 +28,6 @@ export function AgentRunAnswerPrompt({
   onStartNewDiscussion: () => void;
   /** 显式放弃当前问题（MCP decline / AG-UI abandoned 语义）：确认后终止当前任务。 */
   onAbandon: () => void;
-  /** 任务已结束无法回答时：带着原问题重新发起（预填主输入框，走新请求）。 */
-  onRestartQuestion?: (() => void) | null;
 }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -52,10 +49,20 @@ export function AgentRunAnswerPrompt({
 
   const actions = (result.available_actions ?? []).filter(
     (action) =>
-      action.action_type === "author_choice" && action.question_ref === question.question_ref,
+      action.action_type === "author_choice" &&
+      action.question_ref === question.question_ref &&
+      action.target_ref === question.run_id &&
+      action.expected_goal_version === question.goal_version,
   );
-  const choices = actions.filter((action) => action.response_kind !== "free_text");
-  const hasFreeText = actions.some((action) => action.response_kind === "free_text");
+  const choices = actions.filter(
+    (action): action is Action & { label: string } =>
+      action.response_kind === "choice" &&
+      typeof action.label === "string" &&
+      action.label.trim() !== "",
+  );
+  const hasFreeText = actions.some(
+    (action) => action.response_kind === "free_text" && action.enabled !== false,
+  );
 
   return (
     <div
@@ -89,9 +96,9 @@ export function AgentRunAnswerPrompt({
               type="button"
               className={styles.answerPromptChoice}
               disabled={disabled || action.enabled === false}
-              onClick={() => onAnswer(action, action.label ?? "")}
+              onClick={() => onAnswer(action, action.label)}
             >
-              {action.label ?? WORKBENCH.authorQuestionReply}
+              {action.label}
             </button>
           ))}
         </div>
@@ -104,15 +111,6 @@ export function AgentRunAnswerPrompt({
               ? WORKBENCH.authorQuestionAnswerModeHint
               : WORKBENCH.authorQuestionAnswerModeOnlyChoices}
         </span>
-        {disabledReason !== null && onRestartQuestion !== null && (
-          <button
-            type="button"
-            className={styles.answerPromptNewDiscussion}
-            onClick={onRestartQuestion}
-          >
-            {WORKBENCH.authorQuestionRestart}
-          </button>
-        )}
       </div>
     </div>
   );

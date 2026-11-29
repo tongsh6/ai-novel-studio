@@ -77,6 +77,8 @@ B26 独立负责所有由 ask_author 产生的明确问题：持久 author_quest
 - **Q06 边界**：不新增问题表；显式问题 schema 不变（B26 已有 question_ref/expected_goal_version/author_choice）；plain steer 字段为 additive 可选；不改 provider/创作工具/采纳语义。
 - **CP1 影响面**：frontend（WorkspaceChat/agentRunInputRouting/agentRunAnchoring + 单测）、web（WorkspaceChannel steer 校验/恢复广播序）、application（AgentRunService steer 版本校验）、persistence 仅必要读取；场景 `b31-author-reply-run-binding` 在 CP2 注册。
 
+**2026-11-29 B87 R08 作者确认纵切面**：原 Q03/Q06 的版本可选/迁移兼容及 Q01 缺版本回退退役；现役 UI 输入资格消费真实 runtime_live 与确切目标版本、问题来源。按 UA-01 §9.1 当前契约实施不可变提交、版本感知重复受理与旧无身份 Channel steer 移除，现界面/测试/driver 随之收敛。原 CP1 记录只为历史，不作为本窗要求兼容的依据；R08 真实消费者及范围见其原任务。
+
 ### 6.3 CP1 实施记录（2026-10-25，`1a1fe079`）
 
 - **前端**：`agentRunInputRouting.ts` 新增 `selectActiveAgentRun`（priority：唯一 open question（goal version 匹配）> `focusedRunId` > 唯一语义活动时间 > 唯一 steerable > null/ambiguous；忽略 terminal/dead）、`decideAgentRunInputRoute`、`openQuestionRunIdsForRuns`、`buildAgentRunInputPresentation`；`WorkspaceChat` 接入选择/决策（移除 visibleAgentRunMap 末位语义）、`focusedAgentRunId`+语义活动时间（仅 agent_event/TurnResult 更新，不用恢复广播序）、`submitAgentSteer` 携带 additive `expected_goal_version`、`AgentRunInputRoutingAids`（目标提示/歧义提示/任务选择）、copy/CSS；`socket.ts` ack 类型 additive `resolved_run_id/binding_source`（无 codegen）。双 live run 歧义时主输入为新请求+可见提示；有未答 open question 时不 steer 并提示走问题回复；停等坞「发送调整」显式绑定。
