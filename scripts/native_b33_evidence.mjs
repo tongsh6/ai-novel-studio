@@ -57,9 +57,14 @@ import { DEFAULT_STRATA_ENDPOINT } from "./lib/native_ui/strata_lifecycle.mjs";
 import { referenceLogRows } from "./lib/native_ui/reference_log_evidence.mjs";
 import { CANON_TABLES, buildAuthoringCanonSnapshot, compareAuthoringCanonSnapshots, uuidFromHex } from "./lib/native_ui/authoring_canon_evidence.mjs";
 import { wireTerminal } from "./lib/native_ui/live_run_wait.mjs";
+import { assertProgressWaitLedger } from "./native_ui_wait.mjs";
 import {
   actionAck, actionFrame, actionResult, actionTurnResult, adoptionMaintenanceOutcome, canonTableSignature, selectPendingAction,
 } from "./lib/native_ui/authoring_pending_evidence.mjs";
+import { actionResultBindsArtifact, persistedAdoptionReceiptMatchesWire } from "./lib/native_ui/adoption_contract.mjs";
+import { readBatchAuthoringHistory } from "./lib/native_ui/authoring_history_evidence.mjs";
+import { bindNativeCalls } from "./lib/native_ui/authoring_run_evidence.mjs";
+import { scopeJudgmentEvidence } from "./lib/native_ui/authoring_revision_evidence.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const SLICE_ID = "b33-authoring-intent-judgment-reliability";
@@ -399,9 +404,7 @@ function persistedAdoptionChecks({ before, after, identity, turnResult, actionRe
       stored.session_id === identity.sessionId && stored.source_turn_ref === action.source_turn_ref &&
       stored.action_id === action.action_id && stored.action_type === action.action_type &&
       stored.idempotency_key === action.idempotency_key && stored.status === "accepted"),
-    persisted_receipt_result_matches_wire: Boolean(stored?.result?.decision === "ACCEPTED" &&
-      stored.result.decided_by === "author" && Object.entries(receipt).filter(([key]) => key !== "decision")
-        .every(([key, value]) => Object.hasOwn(stored.result, key) && isDeepStrictEqual(stored.result[key], value))),
+    persisted_receipt_result_matches_wire: persistedAdoptionReceiptMatchesWire(stored, receipt),
     existing_receipts_preserved: receipts.newRows.length === receipts.oldRows.length + 1 &&
       rowsPreserved(receipts.oldRows, receipts.newRows),
     source_candidates_persisted: sourceMatches(beforeSource) && sourceMatches(afterSource),
@@ -534,8 +537,9 @@ export function adoptionEvidenceChecks({
     sameCounts(driverEntry.adoption?.ack, frameBody(ack.reply)) &&
     sameCounts(driverEntry.adoption?.receipt, receipt);
   checks.only_selected_author_action = actions.length === 1 && actions[0] === sent;
-  checks.receipt_targets_selected = receipt.artifact_type === artifact.artifact_type &&
-    receipt.decision?.candidate_ref === artifactId;
+  checks.receipt_targets_selected = actionResultBindsArtifact(receipt, action) &&
+    receipt.artifact_type === artifact.artifact_type && receipt.target_artifact_ref === artifactId &&
+    receipt.decision === "ACCEPTED" && receipt.decided_by === "author";
   checks.adoption_delta_only_selected = adopted?.phase === "completed" && adopted.status !== "failed" &&
     adopted.workspace_id === identity.workspaceId &&
     adopted?.work_id === identity.workId && adopted?.session_id === identity.sessionId &&
@@ -704,6 +708,7 @@ export function verify(dir, sliceIdArg) {
   const ready = read(dir, "native-driver-ready.json");
   const driverLog = read(dir, "b33-native-driver-log.json");
   const providerStream = readB33ProviderObservation(dir, config);
+  if (config.preregistration.run_wait_policy) assertProgressWaitLedger(dir);
 
   const common = assertCommonEvidence(dir, {
     sliceId: SLICE_ID,
@@ -776,6 +781,7 @@ export function verify(dir, sliceIdArg) {
     let identity = null;
     let terminal = null;
     let judgment = null;
+    let silentExecute = false;
     scenarioChecks.author_ack_accepted = false;
     scenarioChecks.user_message_scope_matches = false;
     if (messages.length === 1) {
@@ -805,14 +811,28 @@ export function verify(dir, sliceIdArg) {
         const judgmentEvents = broadcastFrames(wire, {
           topic: identity.topic, at: identity.since, runRef: identity.runId, event: "agent_event",
         }).filter((entry) => frameBody(entry)?.event_type === "judgment_decided");
-        judgment = frameBody(judgmentEvents.at(-1))?.payload ?? null;
+        if (scenario.expect_action === "execute" && turnResult) {
+          const history = readBatchAuthoringHistory(dir, { wire, messageText: scenario.input, workId: config.target.work_id });
+          const calls = bindNativeCalls(dir, history.transcript.run, history, wireCommon.llmRecords);
+          const events = withDb(dir, db => all(db,
+            "SELECT run_id, visibility, payload FROM agent_events WHERE run_id = ? AND event_type = 'judgment_decided'",
+            [identity.runId])).map(row => ({ ...row, payload: JSON.parse(row.payload) }));
+          const broadcasts = judgmentEvents.map(entry => frameBody(entry).payload);
+          scenarioChecks.native_judgment_calls_bound = Object.values(calls.checks).every(value => value === true);
+          judgment = scopeJudgmentEvidence({ events, broadcasts, history, records: calls.records, result: turnResult });
+          silentExecute = scenarioChecks.native_judgment_calls_bound && judgment?.action === "execute" &&
+            broadcasts.length === 0 && events.length === 1 && events[0].visibility === "developer";
+        } else {
+          judgment = frameBody(judgmentEvents.at(-1))?.payload ?? null;
+        }
       }
     }
     scenarioChecks.run_completed = terminal?.kind === "completed";
     scenarioChecks.turn_result_present = finalKind === "turn_result" && Boolean(turnResult);
     scenarioChecks.turn_id_matches_driver = Boolean(turnId && driverEntry.turn_id === turnId);
     scenarioChecks.run_id_matches_driver = Boolean(identity && driverEntry.run_id === identity.runId);
-    scenarioChecks.assistant_text_nonempty = nonEmpty(turnResult?.assistant_message?.text);
+    scenarioChecks.assistant_output_obligation_met = nonEmpty(turnResult?.assistant_message?.text) ||
+      (scenario.expect_action === "execute" && silentExecute);
     scenarioChecks.no_failed_or_question_result = Boolean(turnResult) &&
       turnResult.status !== "failed" && turnResult.author_question == null;
     scenarioChecks.judgment_event_present = Boolean(judgment);
@@ -880,6 +900,7 @@ export function verify(dir, sliceIdArg) {
         kind: scenario.kind,
         judgment_action: action,
         judgment_capability: capability,
+        silent_execute_evidenced: silentExecute,
         pending_count: pending.length,
         pending_kinds: pending.map((entry) => entry?.artifact_type ?? entry?.payload?.object_kind ?? null),
         selected_artifact_id: selection.artifact?.artifact_id ?? null,

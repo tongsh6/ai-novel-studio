@@ -495,5 +495,4 @@ artifacts/model-contracts/b27-cp0/freeze-report.md
    本目录只提供案例/快照/rubric/分母口径。
 3. **SP02/SP03 调用面快照**：CP3 专业调用迁移后补冻。
 4. **M14 能力缺口基线**：B29 实现后按 §6.1 更换真实缺失效果并保留本场景支持路径回归。
-5. **页面/生命周期验收**：语义门槛之外仍需 B27 CP4 的真实 Tauri 联合生命周期验收
-   （`b27-natural-author-intent`、`b27-prompt-lifecycle-consistency`），与本目录分开报告。
+5. **页面/生命周期验收**：语义门槛之外仍需当前真实工作台生命周期证据（`b27-prompt-lifecycle-consistency` 与现役 B33/B28/B29/B71/Q1C 等对应消费者），与本目录分开报告。2026-11-29 旧 `b27-natural-author-intent` 草案已退役，不再恢复该 driver；未满足的业务语义义务仍按当前架构重锚，原历史分母、测量与失败保留。

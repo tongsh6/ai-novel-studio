@@ -12,7 +12,7 @@
 //   au01-empty-message-guard                                     空输入发送不可用 → 恢复轮完成
 //   au01-frame-validation-friendly-error                         协议损坏安全失败 → 恢复轮完成
 //   au02-natural-exploration-no-slot-form                        creative_exploration 候选卡、无 slot 表单
-//   agent-step-regate                                            AgentRun 多步 12 门 allow + author-safe why
+//   agent-step-regate                                            AgentRun 多步 13 门 allow + author-safe why
 //
 // 模式：
 //   prepare <dir>  读 seed / 建空白作品、标最近打开、落生产指纹与 DB 基线
@@ -166,6 +166,7 @@ const GATE_ORDER = [
   "policy_safety",
   "budget",
   "toolbox_availability",
+  "missing_policy",
   "write_boundary",
   "trace_readiness",
   "turn_result_compat",
@@ -1044,7 +1045,7 @@ function verifyNaturalExploration({ dir, slice, config }) {
   return { checks, measured, common, turnIds: [facts.turnId] };
 }
 
-// ── 场景 6：agent-step-regate（AgentRun 多步 12 门 allow + author-safe why）─────────
+// ── 场景 6：agent-step-regate（AgentRun 多步 13 门 allow + author-safe why）─────────
 function verifyAgentStepRegate({ dir, slice, config }) {
   const ready = read(dir, "native-driver-ready.json");
   const common = assertCommonEvidence(dir, {
@@ -1120,7 +1121,7 @@ function verifyAgentStepRegate({ dir, slice, config }) {
   const completedState = findAgentRunState(wire, runId, "completed");
   const consumedBudget = completedState?.frame?.[4]?.consumed_budget ?? {};
 
-  // ── app JSONL：父消息 + 两个内部步的 12 门 allow lineage ──────────────────────
+  // ── app JSONL：父消息 + 两个内部步的 13 门 allow lineage ──────────────────────
   const parentUserDone = appRecords.find(
     (record) =>
       record.event === "channel.user_message.done" &&
@@ -1157,7 +1158,7 @@ function verifyAgentStepRegate({ dir, slice, config }) {
     const lineage = Array.isArray(decision?.gate_outcomes) ? decision.gate_outcomes : [];
     return (
       decision != null &&
-      String(decision.gate_order_version ?? "") === "adr-0005-v1" &&
+      String(decision.gate_order_version ?? "") === "adr-0005-v2" &&
       Number(decision.gate_count ?? -1) === GATE_ORDER.length &&
       lineage.length === GATE_ORDER.length &&
       lineage.every(
@@ -1178,14 +1179,14 @@ function verifyAgentStepRegate({ dir, slice, config }) {
       const payload = event.payload ?? {};
       const results = Array.isArray(payload.gate_results) ? payload.gate_results : [];
       return (
-        String(payload.gate_order_version ?? "") === "adr-0005-v1" &&
+        String(payload.gate_order_version ?? "") === "adr-0005-v2" &&
         results.length === GATE_ORDER.length &&
         payload.first_blocking_gate == null
       );
     });
   const stepTraceChecks = [rosterTrace, finalTrace].every(
     (trace) =>
-      String(trace.gate_order_version ?? "") === "adr-0005-v1" &&
+      String(trace.gate_order_version ?? "") === "adr-0005-v2" &&
       Array.isArray(trace.gate_results) &&
       trace.gate_results.length === GATE_ORDER.length,
   );
@@ -1212,7 +1213,7 @@ function verifyAgentStepRegate({ dir, slice, config }) {
     message_sent_from_real_workbench: sent.length === 1,
     sent_to_target_work: String(sentBody?.work_id ?? "") === config.target.work_id,
     micro_plan_not_requested: sentBody?.generate_micro_plan === false,
-    // ── manifest data：bounded run ack + 两步 allow_tool + 12 门 lineage ──────────
+    // ── manifest data：bounded run ack + 两步 allow_tool + 13 门 lineage ──────────
     parent_user_message_returned_bounded_run_id_without_sync_turn_fallback:
       Boolean(runId) && String(ackBody?.response?.run_mode ?? "") === "bounded",
     bounded_run_started_and_completed_events_broadcast:
@@ -1230,7 +1231,7 @@ function verifyAgentStepRegate({ dir, slice, config }) {
     each_internal_step_recorded_ordered_twelve_gate_results:
       gateDecisions.length === 2 && gateDecisions.every(lineageChecks),
     gate_order_version_recorded_per_step:
-      gateDecisions.every((decision) => String(decision.gate_order_version ?? "") === "adr-0005-v1"),
+      gateDecisions.every((decision) => String(decision.gate_order_version ?? "") === "adr-0005-v2"),
     no_allow_step_contains_blocking_gate_outcome:
       stepGateLineages.every((lineage) =>
         lineage.every((entry) => ["pass", "pass_with_note"].includes(entry.outcome)),

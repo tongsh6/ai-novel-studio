@@ -26,19 +26,20 @@ test.after(() => {
 });
 
 function fixtureData() {
-  const roundtrips = ["choice", "free_text"].map((kind) => ({
-    reply_kind: kind,
-    run_id: "run-" + kind,
-    question_ref: "question-" + kind,
-    action_id: "action-" + kind,
-    submission_id: "submission-" + kind,
-    answer_text: kind === "choice" ? "追查信件的来源" : " 保留原始空白。\n另补一条线索。 ",
+  const roundtrips = ["choice", "free_text", "free_text_options"].map((id) => ({
+    reply_kind: id === "choice" ? "choice" : "free_text",
+    run_id: "run-" + id,
+    question_ref: "question-" + id,
+    action_id: "action-" + id,
+    submission_id: "submission-" + id,
+    option_count: id === "free_text" ? 0 : 1,
+    answer_text: id === "choice" ? "追查信件的来源" : " 保留原始空白。\n另补一条线索。 ",
   }));
   const transcript = [];
   const wire = [];
   const records = [];
   for (const [index, round] of roundtrips.entries()) {
-    const sourceTurn = "turn-" + round.reply_kind;
+    const sourceTurn = "turn-" + round.run_id;
     const at = (offset) => new Date(Date.parse(READY_AT) + index * 10_000 + offset).toISOString();
     const sourceAction = {
       action_id: round.action_id,
@@ -54,23 +55,25 @@ function fixtureData() {
       expected_goal_version: 1,
     };
     transcript.push({
-      id: "question-row-" + round.reply_kind,
+      id: "question-row-" + round.run_id,
       role: "assistant",
       agent_run_id: round.run_id,
       turn_result: {
         status: round.reply_kind === "choice" ? "needs_selection" : "needs_clarification",
+        turn_id: sourceTurn,
         author_question: {
           question_ref: round.question_ref,
           source_turn_ref: sourceTurn,
           run_id: round.run_id,
           goal_version: 1,
           status: "answered",
+          options: round.option_count > 0 ? [{label:"追查信件的来源",value:"choice-1"}] : [],
           submission_id: round.submission_id,
         },
         available_actions: [sourceAction],
       },
     }, {
-      id: "reply-row-" + round.reply_kind,
+      id: "reply-row-" + round.run_id,
       role: "user",
       submission_id: round.submission_id,
       agent_run_id: round.run_id,
@@ -102,7 +105,7 @@ function fixtureData() {
         frame: ["1", requestRef, TOPIC, "phx_reply", {
           status: "ok",
           response: {
-            received: true, duplicate: false, action_id: round.action_id,
+            received: true, status: "accepted", duplicate: false, action_id: round.action_id,
             submission_id: round.submission_id, run_id: round.run_id, goal_version: 2,
           },
         }],
@@ -124,20 +127,83 @@ function fixtureData() {
       action_status: "accepted",
     });
   }
+  const outbox = (round, action, turnId=round.submission_id) => ({
+    work_id:WORK, session_id:SESSION, turn_id:turnId, command:"author_choice",
+    run_id:round.run_id, text:round.answer_text, author_action:structuredClone(action),
+  });
+  const replayRound=roundtrips[2], first=wire[6], lostReply=wire[7];
+  lostReply.dropped=true;
+  wire[8].dropped=true;
+  const resend=structuredClone(first);
+  resend.at="2026-11-02T02:00:30.000Z";
+  resend.frame[0]="new-join";
+  resend.frame[1]="replay-request";
+  const reply=structuredClone(lostReply);
+  reply.at="2026-11-02T02:00:30.001Z";
+  reply.dropped=false;
+  reply.frame[0]=resend.frame[0];
+  reply.frame[1]=resend.frame[1];
+  reply.frame[4].response.duplicate=true;
+  reply.frame[4].response.agent_run_state={status:"completed"};
+  wire.push({at:lostReply.at,fault:"author_ack_lost_until_close",submission_id:replayRound.submission_id,response:structuredClone(lostReply.frame[4])},resend,reply);
+  const transportReplay={submission_id:replayRound.submission_id,
+    outbox_before:outbox(replayRound,first.frame[4].action),previous_pid:100,current_pid:200};
+  const negative=structuredClone(wire[0]);
+  negative.at="2026-11-02T02:00:00.100Z";
+  negative.frame[1]="rejected-request";
+  negative.frame[4].action.payload.submission_id="submission-rejected";
+  negative.forwarded=false;
+  const upstream=structuredClone(negative.frame);
+  upstream[4].action.target_ref=roundtrips[1].run_id;
+  const rejectedOutbox={...outbox(roundtrips[0],negative.frame[4].action,"submission-rejected"),
+    delivery_status:"rejected",rejection_reason:"source_binding_mismatch"};
+  wire.push(negative,
+    {at:negative.at,fault:"tampered_source_binding",submission_id:"submission-rejected",upstream_frame:upstream},
+    {at:"2026-11-02T02:00:00.101Z",direction:"received",frame:["1","rejected-request",TOPIC,"phx_reply",
+      {status:"error",response:{submission_id:"submission-rejected",reason:"source_binding_mismatch"}}]});
+  const crossRunRejection={submission_id:"submission-rejected",source_run_id:roundtrips[0].run_id,
+    question_ref:roundtrips[0].question_ref,target_run_id:roundtrips[1].run_id,other_question_ref:roundtrips[1].question_ref,
+    rejected_outbox:structuredClone(rejectedOutbox)};
+  wire.push({ at:"2026-11-02T02:00:35.000Z", direction:"received",
+    frame:[null,null,TOPIC,"turn_result",{truthfulness:{production_write_performed:false}}] });
+  const open = transcript.filter(row => row.turn_result?.author_question).slice(0,2).map(row => {
+    const result = structuredClone(row.turn_result);
+    result.author_question.status = "open";
+    delete result.author_question.submission_id;
+    return result;
+  });
+  const paged = { transcript: [], open_author_question_turn_results: open };
+  for (let i=1;i<=16;i++) transcript.push(
+    {id:"page-user-"+i, role:"user",agent_run_id:"page-run-"+i,text:"分页讨论 "+i},
+    {id:"page-assistant-"+i,role:"assistant",agent_run_id:"page-run-"+i,turn_result:{status:"completed",available_actions:[]}},
+  );
+  const blank = { start_at:"2026-11-02T02:00:40.000Z",end_at:"2026-11-02T02:00:41.000Z",whitespace:"   ",
+    empty_ax:"blank-empty.ax.json",whitespace_ax:"blank-whitespace.ax.json" };
+  const blankNodes = value => [
+    {role:"AXButton",title:"回答并继续",enabled:false,frame:[1,1,100,30]},
+    {role:"AXTextField",desc:"回答当前问题",value,enabled:true,frame:[1,1,100,30]},
+  ];
   return {
     ready: {
       driver: "external-system-ui", browser_driver_started: false,
       run_ref: "synthetic-question-batch", ready_at: READY_AT,
+      bundle_identifier:"com.ai-novel-studio.app", desktop_profile:"b26-native-900001",
     },
     evidence: {
       harness_run_ref: "synthetic-question-batch",
       driver: "ax-native-system-ui", app_bundle: "com.ai-novel-studio.app",
       work_id: WORK, session_id: SESSION, roundtrips, screenshots: ["shot.png"],
+      blank_reply: true, paged_question_refs: roundtrips.slice(0,2).map(r => r.question_ref),
+      transport_replay:transportReplay,cross_run_rejection:crossRunRejection,
     },
     snapshot: {
       transcript, transcript_page: { has_more_before: false },
       open_author_question_turn_results: [],
     },
+    paged, afterOlder:{open_author_question_turn_results:[open[1]]}, blank,
+    beforeRejected:structuredClone(paged),rejected:structuredClone(paged),rejectedOutbox,
+    replayNodes:[{role:"AXStaticText",value:replayRound.answer_text,frame:[1,1,100,30]}],
+    emptyNodes:blankNodes(""), whitespaceNodes:blankNodes("   "),
     wire,
     records,
   };
@@ -173,7 +239,25 @@ async function runFixture(t, mutate = () => {}) {
   });
   data.ready.api_url = "http://127.0.0.1:" + server.address().port;
   writeJson(path.join(dir, "native-driver-ready.json"), data.ready);
-  writeJson(path.join(dir, "native-ui-complete.json"), data.evidence);
+  writeJson(path.join(dir, "b26-native-driver-log.json"), data.evidence);
+  writeJson(path.join(dir,"native-paged-session.json"),data.paged);
+  writeJson(path.join(dir,"b26-other-question-after-answer.json"),data.afterOlder);
+  writeJson(path.join(dir,"blank-reply-window.json"),data.blank);
+  writeJson(path.join(dir,"blank-empty.ax.json"),data.emptyNodes);
+  writeJson(path.join(dir,"blank-whitespace.ax.json"),data.whitespaceNodes);
+  writeJson(path.join(dir,"native-before-rejected-session.json"),data.beforeRejected);
+  writeJson(path.join(dir,"native-rejected-session.json"),data.rejected);
+  writeJson(path.join(dir,"replay-visible-once.ax.json"),data.replayNodes);
+  const profile=path.join(dir,"Library","Application Support",data.ready.bundle_identifier,
+    "profiles",data.ready.desktop_profile,"message-outbox",WORK,SESSION);
+  fs.mkdirSync(profile,{recursive:true});
+  writeJson(path.join(profile,"submission-rejected.json"),data.rejectedOutbox);
+
+  writeJson(path.join(dir, "native-ui-complete.json"), {
+    harness_run_ref: data.evidence.harness_run_ref, driver: data.evidence.driver,
+    app_bundle: data.evidence.app_bundle, screenshots: data.evidence.screenshots,
+    scope: "b26-author-question-roundtrip",
+  });
   // 合成图片仅服务文件/魔数判据，不能充当真实窗口截图。
   fs.writeFileSync(path.join(dir, "shot.png"), Buffer.from("89504e470d0a1a0a", "hex"));
   fs.writeFileSync(path.join(dir, "native-transport.jsonl"),
@@ -183,7 +267,7 @@ async function runFixture(t, mutate = () => {}) {
   fs.writeFileSync(path.join(logsDir, "question.jsonl"),
     data.records.map(row => JSON.stringify(row)).join("\n") + "\n");
   const result = await runInScope(runScope, process.execPath, [CHECKER, dir, logsDir], {
-    cwd: ROOT, timeoutMs: 15_000, stdio: ["ignore", "pipe", "pipe"],
+    cwd: ROOT, timeoutMs: 15_000, stdio: ["ignore", "pipe", "pipe"], env: { HOME: dir },
   });
   return { dir, data, requests, result };
 }
@@ -219,35 +303,33 @@ test("普通回复按实际 source goal 递增，不把 completed 固定到 vers
 });
 
 test("同 submission 的真实 ACK 丢失重传复用首次有效回复和一次持久输入", async (t) => {
-  const { dir, result } = await runFixture(t, (data) => {
-    const submission = data.evidence.roundtrips[0].submission_id;
-    data.evidence.transport_replay = { submission_id: submission };
-    const lost = data.wire[1];
-    lost.dropped = true;
-    lost.fault = "ack_lost_and_disconnected";
-    lost.submission_id = submission;
-    lost.response = structuredClone(lost.frame[4]);
-    const resend = structuredClone(data.wire[0]);
-    resend.at = "2026-11-02T02:00:30.000Z";
-    resend.frame[0] = "new-join";
-    resend.frame[1] = "replay-request";
-    const reply = structuredClone(lost);
-    reply.at = "2026-11-02T02:00:30.001Z";
-    reply.dropped = false;
-    delete reply.fault;
-    delete reply.response;
-    reply.frame[0] = resend.frame[0];
-    reply.frame[1] = resend.frame[1];
-    reply.frame[4].response.duplicate = true;
-    data.wire.push(resend, reply);
-  });
+  const { dir, result } = await runFixture(t);
   assert.equal(result.exitCode, 0, result.stderr);
   const summary = JSON.parse(fs.readFileSync(path.join(dir, "summary.json"), "utf8"));
   assert(summary.assertions.includes("native_ack_loss_same_submission_replayed_once"));
-  assert(summary.assertions.includes("native_reply_no_duplicate_provider_or_business_calls"));
+  assert(summary.assertions.includes("native_older_answer_preserves_other_open_question"));
+  assert(summary.assertions.includes("native_cross_run_rejection_preserves_source_question"));
 });
 
 const invalidCases = [
+  ["缺回执重传", data=>{delete data.evidence.transport_replay;}],
+  ["缺错绑反例", data=>{delete data.evidence.cross_run_rejection;}],
+  ["重传修改源动作", data=>{data.wire.find(r=>r.frame?.[1]==="replay-request" && r.direction==="sent").frame[4].action.payload.text="changed";}],
+  ["重传不是 duplicate", data=>{data.wire.find(r=>r.frame?.[1]==="replay-request" && r.direction==="received").frame[4].response.duplicate=false;}],
+  ["重传推进了第二次版本", data=>{data.wire.find(r=>r.frame?.[1]==="replay-request" && r.direction==="received").frame[4].response.goal_version=3;}],
+  ["重传后未真正重开", data=>{data.evidence.transport_replay.current_pid=data.evidence.transport_replay.previous_pid;}],
+  ["Outbox 原始动作不同", data=>{data.evidence.transport_replay.outbox_before.author_action.payload.text="changed";}],
+  ["重开后回复未进入视口", data=>{ data.replayNodes[0].frame[1]=-173; }],
+  ["重开后显示重复", data=>{data.replayNodes.push(structuredClone(data.replayNodes[0]));}],
+  ["错绑改变另一问题版本", data=>{data.rejected.open_author_question_turn_results[1].author_question.goal_version++;}],
+  ["错绑实际未篡改 run", data=>{data.wire.find(r=>r.fault==="tampered_source_binding").upstream_frame[4].action.target_ref=data.evidence.cross_run_rejection.source_run_id;}],
+  ["拒绝回复未原样留存", data=>{data.rejectedOutbox.text="changed";}],
+
+  ["问题回答触发正式写入", data => { data.wire.at(-1).frame[4].truthfulness.production_write_performed = true; }],
+  ["缺第三种回答", data => { data.evidence.roundtrips.pop(); }],
+  ["空白发送按钮仍可用", data => { data.whitespaceNodes[0].enabled = true; }],
+  ["较新问题版本被推进", data => { data.afterOlder.open_author_question_turn_results = structuredClone(data.afterOlder.open_author_question_turn_results); data.afterOlder.open_author_question_turn_results[0].author_question.goal_version = 2; }],
+  ["分页恢复仍包含原问题正文", data => { data.paged.transcript.push(data.snapshot.transcript[0]); }],
   ["无截图", data => { data.evidence.screenshots = []; }],
   ["仍 awaiting_author", data => { data.wire[2].frame[4].status = "awaiting_author"; }],
   ["只有回复前旧 completed", data => {

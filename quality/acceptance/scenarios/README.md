@@ -12,10 +12,8 @@
 | `b71-authoring-planning.yml` | B71 CP4b 独立计划→重规划→角色与世界设定双候选的原生 durable 验收；校验请求前缀、原生结果、版本/预算、Why与零canon写入；确定性接线不代签实模 |
 | `b71-authoring-profiles.yml` | B71 CP4b 角色设计与前序判断共享 canonical transcript（真实 Tauri durable run；原生调用/应用校验/严格前缀/作者安全文案；确定性 provider 不代签实模） |
 | `vs00g-trigger-c.yml` | VS00G 触发 C（**active/nightly**：真实 R5 提议；未关闭与关闭后跨扫描去重；原生恢复；活跃 finding 重绑；第二作品显式盘点；零新卡片/状态表/验收 hook） |
-| `b27-natural-author-intent.yml` | B27 自然语言意图→创作效果映射（**草案**：manifest+driver 方案就绪，未注册 driver） |
 | `b27-prompt-lifecycle-consistency.yml` | B27 统一任务语义真实工作台生命周期一致性（**active/nightly**：slice_verify 机制批次已 PASS，含 writer/evaluator 候选、待采纳、显式采纳、章摘要/trace、刷新恢复与下一轮持久事实；真实模型语义归 CP4 §6.1 矩阵） |
-| `b34-author-intent-corpus-fixtures.yml` | B34 真实作者意图确定性 fixture（**draft**：progress_query/work_setup/discussion/world_foreshadow 边界/delegation-noise；slice_verify + application/agent tests；不注册真实模型 nightly） |
-| `b31-author-reply-run-binding.yml` | B31 作者补充输入与待回复任务稳定绑定（**active/nightly**：slice_verify 确定性 provider 下的多 awaiting run 归属/显式问题 author_choice/目标可见/JoinRestore 稳定序；真实模型语义不在本场景） |
+| `b31-author-reply-run-binding.yml` | 原生任务选择及真实桌面 steer Outbox 重传（active/nightly，标准 quality_accept 原生 PASS）；不再维护 Chromium 产品验收。显式问题归 B26，Q3D 其他故障独立。 |
 | `b28-whole-chapter-revision.yml` | B28 整章修订/排版范围/同章采纳（**active/nightly**：slice_verify 确定性 provider 下的章级目标+全章覆盖账、format_only 归一等价、content 只改指定处、replace_scope 同章替代/旧稿 superseded/刷新幂等、同名章澄清阻断、缺 ref 零写入；真实模型语义归 CP4） |
 | `b47-c07-character-freshness.yml` | B47-C07 角色修订持久层整体 fingerprint（**active/nightly**）：真实页面 stale 作品「保存到作品」→ stale_base 拒绝且 characters 零写；fresh 作品成功仅改 narrative_role→PROTAGONIST；证据含 action_result/turn_result/seed.log/只读 DB 前后快照。 |
 | `b47-canon-freshness.yml` | B47 持久 canon freshness（**active/nightly**）：stale/conflict/fresh 三作品真实页面矩阵——候选基线来自持久 canon 版本，stale（基线过期）与 conflict（未覆盖片段）在决策前 fail_with_recovery 零写入，fresh 对照正常采纳（旧稿 SUPERSEDED、新稿 ACCEPTED、mutation+1、阅读投影更新）；证据含 action_result/turn_result 回执、seed.log、只读 DB 前后快照。 |
@@ -172,7 +170,7 @@
 | `p1-word-count-audit.yml` | 阅读投影短章审计与 P1 进度 |
 | `q3b-capability-gap-honest-reply.yml` | 存档意图无承接时诚实缺口回复与登记路径 |
 | `q1b-live-archive-roundtrip.yml` | 真实模型多轮原文存档、采纳前后事实与刷新追问；禁止确定性替身 |
-| `q3d-message-delivery-recovery.yml` | 外部丢回执、断线/刷新/重启后稳定身份与完成/失败/失活回执 |
+| `q3d-message-delivery-recovery.yml` | active/nightly，标准真实Tauri原生PASS：普通消息完整身份/实际Rust Outbox、终态/失败/断连/owned后端换代/拒绝留存、相同文本新发；B31共享steer，不再维护重复Chromium场景。 |
 | `q3d-long-session-adoption-state.yml` | 15 份候选跨 20 轮及 80 条窗口恢复、预算外查询、旧候选采纳与终态恢复 |
 | `q3d-author-registration-guards.yml` | 原文来源缺失/越界/执行矛盾安全拒绝、刷新失败恢复、纠正后作者采纳 |
 | `q3d-candidate-semantics.yml` | 仅记录与流程建议矛盾校验、旧方向权限撤销、正常创作讨论与产物三类操作 |
@@ -217,7 +215,7 @@
 | `au10-workbench-render-stability.yml` | 工作台渲染稳定性与作品切换原子性 |
 | `b17-writer-timeout-steer.yml` | writer timeout 真实原因呈现与 scoped steer 同 run 恢复 |
 
-- [b26-author-question-roundtrip.yml](b26-author-question-roundtrip.yml)：B26 真实 Tauri 有选项/空选项/自由回复与刷新、原话和运行绑定回归。
+- [b26-author-question-roundtrip.yml](b26-author-question-roundtrip.yml)：active/nightly，标准原生 `quality_accept` 实际 PASS；当前主输入三种回答、两次重开、16轮分页、明确选择较早问题且另一问题保持不变、空白禁止提交与持久原话。原浏览器流程及核验分支退役，扩展故障/作用域义务见 [known-gaps](../known-gaps.md)。
 
 - [b26-business-output-roundtrip.yml](b26-business-output-roundtrip.yml)：B26 原生方向、原文登记/去重/放弃/采纳、能力缺口与续行问题，外部系统 UI + wire/持久化对账。
 
@@ -226,13 +224,13 @@
 ## B27 CP4 页面场景
 
 - [b27-prompt-lifecycle-consistency.yml](b27-prompt-lifecycle-consistency.yml)（**已注册 active/nightly**）：B27 统一任务语义在真实工作台的生命周期一致性——判断.execute(prose)→计划→writer 草稿+独立 evaluator→待采纳（零自动采纳/零写入）→刷新恢复→作者显式采纳→trace/章摘要持久化→再刷新→下一轮按持久事实回答→判断/取证引用。外部 driver 为 `frontend/slice-verify/external-ui-driver.mjs`（`driveB27PromptLifecycleConsistency`），verifier 在 `frontend/slice-verify/native-tauri-verifier.mjs` 用真实 app JSONL 对账；入口 `bash scripts/quality_accept.sh b27-prompt-lifecycle-consistency --surface tauri`，机制 PASS 证据 `artifacts/slice-verify/b27-prompt-lifecycle-consistency-tauri/summary.json`。**声明边界**：机制/生命周期证据使用 slice_verify 确定性 provider；真实模型自然语言语义（含 M01/M05/M19/M20 顺序）归 B27 §6.1 20 例双臂矩阵，不由本场景替代。
-- [b27-natural-author-intent.yml](b27-natural-author-intent.yml)：自然语言意图→创作效果（仅排版/方向/只聊/能力缺口/支持修订/版本）页面表达草案；未注册、无 PASS 证据。
+- 2026-11-29：旧 `b27-natural-author-intent` 与 `b34-author-intent-corpus-fixtures` 草案已退役并删除 manifest/registry。自然语言业务目标沿当前 B33/B28/B29/B71/Q1C 真实消费者和 B27 案例判据复核，B34 确定性覆盖由现有 ExUnit 测试直接承担；不复活旧 driver，不把草案退役等同语义通过。见 [known-gaps](../known-gaps.md) 与 [R08](../../../tasks/slices/B87-model-interaction-request-projection/R08.md)。
 
 ## B31 页面场景
 
-**B31 / Q3D 边界（2026-10-25 CP3 文档同步）**：显式问题/选项回复由 `agent-awaiting-author-*` 与 `b26-author-question-roundtrip` 场景承担；`q3d-message-delivery-recovery` 只验证 **steer 投递恢复**（丢回执/断线/刷新/重启后的稳定身份、目标版本只推进一次、完成/失败/失活回执），不验证显式问题回复语义。按 B31 §6.2 Q02，存在其他 run 的未答 open question 时普通主输入不 plain steer（按新请求 + 可见提示）；因此 Q3D 恢复步骤使用**无 open author_question 的 awaiting 形状**（plan-exhaust awaiting）驱动 steer。`q3d-message-delivery-recovery.yml` 本体由 B31 CP3 场景任务同步（task-44），本 README 仅登记口径。
+**B26 / B31 / Q3D 当前原生责任（2026-11-29 R08）**：B26 当前主输入三种回答、空白、明确新讨论与多问题分页；B31 当前任务选择及实际Rust Outbox steer版本绑定与丢回执重传；Q3D 普通消息身份、完成/失败回执、运行中断连、真实owned后端换代、拒绝留存与相同文字新发。三者均标准原生PASS，已替代重复浏览器驱动及旧plan-exhaust/来源缺失刺激；B26扩展回执/作用域与UI09持久消息/正式结果独立义务见当前R08和known-gaps，不以局部PASS代签。
 
-- [b31-author-reply-run-binding.yml](b31-author-reply-run-binding.yml)（**已注册 active/nightly**）：B31 作者补充输入与待回复任务的稳定绑定——同会话两个 live awaiting_author run（B26 问题 run Q + 结构调整 plan-exhaust run S）下：Q open 时普通主输入按新请求（user_message 新 run）+ 可见提示，不 plain steer 到错误 run；两个 live-only run 歧义时可见提示 + 真实任务选择，点选后 steer 该 run 且 wire 带 `expected_goal_version`、ack 返回 `resolved_run_id`/`binding_source`；显式「回复此问题」仍 author_choice 绑定 Q；刷新/重连（JoinRestore 稳定序）后普通输入仍不串 run。driver `driveB31AuthorReplyRunBinding`，证据 `artifacts/slice-verify/b31-author-reply-run-binding-tauri/`。**边界**：确定性 provider 绑定/生命周期证据；真实模型自然语言语义质量归 B27 §6.1 矩阵。
+- [b31-author-reply-run-binding.yml](b31-author-reply-run-binding.yml)：active/nightly，原生 `scripts/native_b31_evidence.mjs drive|verify` 现由标准 `quality_accept` 自动调度，独立真实 Tauri 选择、Outbox、已受理ACK丢失、重开/重传、持久输入与版本均PASS；旧五trial及浏览器driver/helper已退役。B26当前问题闭环也已标准原生通过；Q3D其余恢复义务未代签。详见 [R08](../../../tasks/slices/B87-model-interaction-request-projection/R08.md)。
 
 ## B28 页面场景
 

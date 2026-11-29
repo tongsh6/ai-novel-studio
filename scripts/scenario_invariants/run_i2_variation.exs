@@ -80,7 +80,8 @@ defmodule I2VariationDriver do
         text: text,
         workspace_id: "i2-driver-#{c.name}",
         work_id: work.id,
-        session_id: session.id
+        session_id: session.id,
+        character_reader: &NovelPersistence.WorkArchiveRepo.characters/1
       }
 
       case run_main_chain(input, Execution.dependency(purpose: :conversation)) do

@@ -9,6 +9,7 @@ import {
   adoptionEvidenceChecks, discussionEvidenceChecks, prepare, providerEvidenceChecks,
 } from "../../native_b33_evidence.mjs";
 import { observeExternalModelService } from "../../native_b33_drive.mjs";
+import { assertProgressWaitLedger } from "../../native_ui_wait.mjs";
 import { buildAuthoringCanonSnapshot } from "./authoring_canon_evidence.mjs";
 import { chapterSummaryMaterial } from "./chapter_summary_maintenance_evidence.mjs";
 import { canonTables } from "./fixtures/native_b71_revision_facts.mjs";
@@ -172,6 +173,82 @@ test("B33 prepares current Splash from observed runtime before any author input"
   ]);
   assert.equal(config.budget.max_harness_retries, 0);
   assert.equal(config.budget.max_author_inputs, 6);
+});
+
+test("B33 binds progress waiting to one frozen input and the original owned root budget", async (t) => {
+  const fixture = providerFixture(t);
+  const frozen = JSON.parse(fs.readFileSync(fixture.env.B33_NATIVE_PREREGISTRATION));
+  frozen.scenarios = frozen.scenarios.filter(s => s.id === "S4");
+  frozen.budget.root_timeout_ms = 2_400_000;
+  frozen.run_wait_policy = "run_progress_v1";
+  fixture.write("preregistration.json", frozen);
+  await prepare(fixture.dir, { env: { ...fixture.env, B33_SCENARIOS: "S4" } });
+  assert.deepEqual(fixture.config().preregistration.run_wait_policy, {
+    kind: "run_progress_v1", silence_ms: 330_000, total_ms: 2_400_000,
+  });
+});
+
+test("B33 supervisor and verifier read the sealed single-run policy and independently recompute the wait", async (t) => {
+  const fixture = providerFixture(t);
+  const frozen = JSON.parse(fs.readFileSync(fixture.env.B33_NATIVE_PREREGISTRATION));
+  frozen.scenarios = frozen.scenarios.filter(s => s.id === "S4");
+  frozen.budget.root_timeout_ms = 2_400_000;
+  frozen.run_wait_policy = "run_progress_v1";
+  fixture.write("preregistration.json", frozen);
+  await prepare(fixture.dir, { env: { ...fixture.env, B33_SCENARIOS: "S4" } });
+  const config = fixture.config(), clock = Date.parse(config.ready_at);
+  const iso = ms => new Date(clock + ms).toISOString();
+  const scope = { topic: "workspace:work-b33", runId: "run-1", turnId: "turn-1",
+    workId: "work-b33", sessionId: "session-b33", since: iso(1), goalVersion: 1 };
+  const base = { workspace_id: "work-b33", work_id: scope.workId, session_id: scope.sessionId };
+  const wire = [
+    { at: iso(1), direction: "sent", frame: ["1", "2", scope.topic, "user_message",
+      { turn_id: scope.turnId, work_id: scope.workId, session_id: scope.sessionId, text: config.scenarios[0].input }] },
+    { at: iso(2), direction: "received", frame: ["1", "2", scope.topic, "phx_reply",
+      { status: "ok", response: { turn_id: scope.turnId, run_id: scope.runId, goal_version: 1,
+        agent_run_state: { ...base, run_id: scope.runId, parent_turn_ref: scope.turnId, goal: { version: 1 } } } }] },
+    { at: iso(300_000), direction: "received", frame: [null, null, scope.topic, "agent_event",
+      { ...base, run_ref: scope.runId, run_id: scope.runId, sequence: 1, event_id: "evt-1",
+        event_type: "tool_completed", emitted_at: iso(300_000), payload: { goal_version: 1 } }] },
+  ];
+  const begin = { op: "begin", id: "wait-1", kind: "turn", label: "turn_result:S4", at: clock + 10, run_scope: scope };
+  const finish = { op: "finish", id: begin.id, at: clock + 400_000 };
+  const fact = { progress: [{ sequence: 1, event_id: "evt-1", event_type: "tool_completed",
+    at: clock + 300_000, observed_at: clock + 300_000 }], last_progress_at: clock + 300_000,
+    max_silence_ms: 299_990, crossed_original_turn_budget: true,
+    hard_deadline_at: clock + 2_400_000, silence_deadline_at: clock + 630_000 };
+  const records = [{ ...begin, event: "wait_start" }, { ...begin, event: "wait_end",
+    ended_at: finish.at, duration_ms: 399_990, run_progress: fact }];
+  const jsonl = (name, rows) => fs.writeFileSync(path.join(fixture.dir, name), rows.map(r => JSON.stringify(r)).join("\n") + "\n");
+  jsonl("native-transport.jsonl", wire);
+  jsonl("native-driver-commands.jsonl", [begin, finish]);
+  jsonl("wait-events.jsonl", records);
+  assert.deepEqual(assertProgressWaitLedger(fixture.dir), fact);
+  jsonl("wait-events.jsonl", [{ ...records[0] }, { ...records[1], run_progress: { ...fact, max_silence_ms: 1 } }]);
+  assert.throws(() => assertProgressWaitLedger(fixture.dir), /progress_wait_evidence_mismatch/);
+  jsonl("wait-events.jsonl", records);
+  fixture.write("native-b33-config.json", { ...config, preregistration: { ...config.preregistration,
+    run_wait_policy: { ...config.preregistration.run_wait_policy, total_ms: 9_000_000 } } });
+  assert.throws(() => assertProgressWaitLedger(fixture.dir), /preregistration or observation changed/);
+  fixture.write("native-b33-config.json", config);
+  jsonl("native-transport.jsonl", wire.slice(0, 2));
+  assert.throws(() => assertProgressWaitLedger(fixture.dir), /turn_silence_timeout/);
+});
+
+for (const [label, change, selected] of [
+  ["multiple inputs", r => {}, ""],
+  ["unknown policy", r => { r.run_wait_policy = "arbitrary"; }, "S4"],
+  ["missing root budget", r => { delete r.budget.root_timeout_ms; }, "S4"],
+  ["root shorter than silence", r => { r.budget.root_timeout_ms = 100; }, "S4"],
+]) test("B33 rejects progress waiting with " + label, async (t) => {
+  const fixture = providerFixture(t);
+  const frozen = JSON.parse(fs.readFileSync(fixture.env.B33_NATIVE_PREREGISTRATION));
+  if (selected) frozen.scenarios = frozen.scenarios.filter(s => s.id === selected);
+  frozen.budget.root_timeout_ms = 2_400_000;
+  frozen.run_wait_policy = "run_progress_v1";
+  change(frozen);
+  fixture.write("preregistration.json", frozen);
+  await assert.rejects(prepare(fixture.dir, { env: { ...fixture.env, B33_SCENARIOS: selected } }), /run_progress_v1/);
 });
 
 test("B33 rejects a Splash runtime that actually selected another provider", async (t) => {
@@ -668,9 +745,10 @@ function adoptionSummaryProviderProof({ auxiliaryBeforeAck = false } = {}) {
   const projection = { chapter_id: SUMMARY_CHAPTER, scene_id: "scene-s4", draft_id: "draft-s4",
     source_revision_ref: S4_REVISION, mutation_id: mutationId };
   const receipt = {
+    receipt_id: "receipt-s4",
     action_id: "adopt:as-s4-prose", action_type: "adopt", artifact_id: "as-s4-prose",
     artifact_type: "prose_fragment", status: "accepted", adoption_effect: { mode: "append" },
-    decision: { candidate_ref: "as-s4-prose", decision_type: "adopt_tentative" },
+    decision: "ACCEPTED", decided_by: "author", target_artifact_ref: "as-s4-prose",
     persistence: { persisted: true, mutation_id: mutationId, mutation_status: "APPLIED",
       source_revision_ref: "mutation:" + mutationId, memory_item_id: memoryId, memory_status: "CONFIRMED",
       adoption_effect: { mode: "append" }, reading_projection: projection },
@@ -725,6 +803,7 @@ function adoptionSummaryProviderProof({ auxiliaryBeforeAck = false } = {}) {
     source_turn_ref: S4_SOURCE_TURN, action_id: action.action_id, action_type: "accept",
     idempotency_key: action.idempotency_key, status: "accepted",
     result: { ...structuredClone(receipt), decision: "ACCEPTED", decided_by: "author" } };
+  delete storedReceipt.result.receipt_id;
   const mutation = { id: mutationId, actor_ref: "author", source_turn_ref: S4_SOURCE_TURN,
     target_scope: "work:" + scope.workId, target_object_ref: artifact.artifact_id,
     proposed_change_ref: artifact.artifact_id, mutation_type: "adopt_artifact", status: "APPLIED",

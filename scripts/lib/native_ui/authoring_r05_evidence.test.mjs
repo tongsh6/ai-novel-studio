@@ -72,11 +72,14 @@ function nativePagedRequest(content, {
     facts, scope: facts.scopeMessages.at(-1) };
 }
 function proseLeaf(source = SOURCE) {
+  const graphemeCount = [...new Intl.Segmenter("und", { granularity: "grapheme" }).segment(source.prose)].length;
   return { status: "ok", source_refs: [source.chapter_ref],
     versions: { [source.draft_ref]: source.revision },
-    coverage: { chapter_ref: source.chapter_ref, prose_range: { start: 1, end: [...source.prose].length },
-      prose_total_chars: [...source.prose].length }, omissions: [], next_offset: null,
+    coverage: { chapter_ref: source.chapter_ref, prose_range: { start: 1, end: graphemeCount },
+      prose_total_chars: graphemeCount,
+      prose_byte_range: { start: 0, end: Buffer.byteLength(source.prose, "utf8") } }, omissions: [], next_offset: null,
     content: { tool: "chapter_read", observation_ref: "observation:body",
+      source_hash: createHash("sha256").update(source.prose, "utf8").digest("hex"),
       summary: `第02章\n【正文】\n${source.prose}` } };
 }
 function styleLeaf() {
@@ -218,6 +221,65 @@ test("R05 质量判断由实际请求中的同版本全文成立，文学评价�
   assert.equal(report.ok, true, JSON.stringify(report));
   assert.equal(report.checks.full_prose_supplied, true);
   assert(report.not_signed.includes("literary_quality"));
+});
+test("VE01 quality/style share full prose qualification: exact source, UTF8 byte range and body carrier", () => {
+  // Deliberately include CRLF, ASCII, astral Unicode and a combining mark.
+  const body = "A\r\n林野🦊以e\u0301为记。";
+  const invalid = [
+    ["wrong hash", leaf => { leaf.content.source_hash = "0".repeat(64); }],
+    ["wrong UTF8 span", leaf => { leaf.coverage.prose_byte_range = { start: 1, end: 2 }; }],
+    ["nonbody carrier", leaf => { leaf.content.summary = "计划材料：" + body; }],
+    ["missing hash", leaf => { delete leaf.content.source_hash; }],
+    ["missing byte span", leaf => { delete leaf.coverage.prose_byte_range; }],
+    ["wrong source", leaf => { leaf.source_refs = ["chapter:other"]; }],
+    ["wrong version", leaf => { leaf.versions[DRAFT] = 6; }],
+    ["ambiguous versions", leaf => { leaf.versions["draft:other"] = 7; }],
+    ["nonbody prefix", leaf => { leaf.content.summary = "计划材料：" + body + "\n【正文】\n其他正文"; }],
+  ];
+  for (const goal of ["quality", "style", "whole"]) {
+    const input = goal === "quality" ? qualityInput() : goalInput(goal);
+    input.source.prose = body;
+    const scope = goal === "quality" ? { operation: { available_operations: [] } } : writerScope();
+    if (goal !== "quality") scope.operation.context_text = "原文由当前读取结果提供。";
+    const update = (leaf) => {
+      input.requests[1] = request(scope, {
+        call: input.consumer_call_ref, leaves: [leaf, ...(goal === "style" ? [styleLeaf()] : [])],
+      });
+      return r05GoalEvidence(input);
+    };
+    const positive = update(proseLeaf(input.source));
+    assert.equal(positive.ok, true, goal + ": " + JSON.stringify(positive));
+    assert.equal(positive.semantic_review.status, "pending_independent_review");
+    // Tool naming alone is not an independent provenance counterexample (B87 §82.2).
+    const equivalent = proseLeaf(input.source);
+    equivalent.content.tool = "archive_read";
+    assert.equal(update(equivalent).ok, true, goal + ": exact equivalent carrier");
+    for (const [name, change] of invalid) {
+      const leaf = proseLeaf(input.source); change(leaf);
+      const report = update(leaf);
+      assert.equal(report.checks.full_prose_supplied, false, goal + ": " + name);
+      assert.equal(report.ok, false, goal + ": " + name);
+    }
+  }
+});
+
+test("VE01 quality answer can consume complete real pages, not an incomplete or cross-version assembly", () => {
+  const input = qualityInput();
+  input.source.prose = SOURCE.prose;
+  input.consumer_call_ref = "pcall:writer";
+  input.reply_source = replySource(input.reply, "pcall:writer");
+  const scope = { operation: { available_operations: [] } };
+  input.requests[1] = nativePagedRequest(scope);
+  const positive = r05GoalEvidence(input);
+  assert.equal(positive.ok, true, JSON.stringify(positive));
+  for (const changePage of [
+    (page, index) => { if (index === 1) page.content.source_hash = "a".repeat(64); },
+    (page, index) => { if (index === 1) page.versions[DRAFT] = 8; },
+    (page, index) => { if (index === 1) page.coverage.prose_byte_range.start += 1; },
+  ]) {
+    input.requests[1] = nativePagedRequest(scope, { changePage });
+    assert.equal(r05GoalEvidence(input).checks.full_prose_supplied, false);
+  }
 });
 test("R05 质量目录只有 ref/摘要，或已隐藏的旧 canonical 读取，均不能算全文供应", () => {
   for (const change of [

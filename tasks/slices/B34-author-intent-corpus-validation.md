@@ -137,6 +137,7 @@
 - 测试：`SliceVerifyB34AuthorIntentFixtureTest` 5 组 + application `b34_author_intent_fixture_test` 5 组真实链路；agent 290/0、application 950/0、全后端 2225/0；compile -Werror/format/credo/enum 绿。
 - 场景清单：`quality/acceptance/scenarios/b34-author-intent-corpus-fixtures.yml`（deterministic draft，未注册 nightly；README 已索引）。
 - 覆盖前后矩阵：progress_query/work_setup/discussion/world_foreshadow 边界/delegation-noise 均从缺口→确定性覆盖；other_unclassified 按 CP0 建议不新增（短指代依赖上下文）；prose_write 等既有保持。
+- **2026-11-29 现役验收收敛**：上述非执行 `b34-author-intent-corpus-fixtures.yml` 草案已删除并移出 registry；五类确定性义务直接由现有 agent/application ExUnit 测试承担，不重复维护无独立执行入口的 manifest。原 CP3 5 PASS / 1 INCONCLUSIVE 与 B38 世界规则剩余义务保留，确定性替身不代真实模型。
 - 2026-10 窗口频次（aux）：64 turn→39 条去重；meta_acceptance 7/plan_outline 6/world_foreshadow 5/prose_write 4/work_setup 3/chapter_rewrite 3/chapter_revision 2/progress_query 2；unknown 0（旧协议噪声消失）。
 
 ## 8. CP3 记录（2026-10-25，模型级 scoped，8 calls）

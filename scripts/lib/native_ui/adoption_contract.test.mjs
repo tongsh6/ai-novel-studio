@@ -4,11 +4,30 @@ import {
   actionMatchesArtifact,
   actionResultBindsArtifact,
   actionResultIdentityFor,
+  persistedAdoptionReceiptMatchesWire,
   isOverwriteConfirmation,
   pendingText,
   revisionOf,
   turnMatchesMessage,
 } from "./adoption_contract.mjs";
+
+test("短事务正式回执的 wire receipt_id 绑定数据库行身份，其他业务字段原样", () => {
+  const wire = { receipt_id: "receipt-1", decision: "ACCEPTED", decided_by: "author",
+    action_id: "adopt:a", persistence: { persisted: true, mutation_id: "m" } };
+  const row = { id: "receipt-1", result: { decision: "ACCEPTED", decided_by: "author",
+    action_id: "adopt:a", persistence: { persisted: true, mutation_id: "m" },
+    admission_version: 1, semantic_digest: "digest" } };
+  assert.equal(persistedAdoptionReceiptMatchesWire(row, wire), true);
+  for (const [r, w] of [
+    [{ ...row, id: "other" }, wire],
+    [row, { ...wire, receipt_id: undefined }],
+    [row, { ...wire, receipt_id: "" }],
+    [{ ...row, result: { ...row.result, receipt_id: "other" } }, wire],
+    [{ ...row, result: { ...row.result, decision: "REJECTED" } }, wire],
+    [{ ...row, result: { ...row.result, persistence: { persisted: true, mutation_id: "wrong" } } }, wire],
+    [null, wire],
+  ]) assert.equal(persistedAdoptionReceiptMatchesWire(r, w), false);
+});
 
 test("pendingText 合并 payload/top-level items 与正文，忽略空值", () => {
   assert.equal(

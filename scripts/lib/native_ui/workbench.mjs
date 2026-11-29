@@ -1,6 +1,18 @@
 // 原生工作台证据边界：AX 文本投影与本批完成文件的唯一生产入口。
 import path from "node:path";
+import os from "node:os";
+import assert from "node:assert/strict";
 import { jsonWrite, textOf } from "./driver.mjs";
+
+// Only the owned isolated desktop profile, never the author's default outbox.
+export function nativeOutboxPath(ready, { work_id, session_id, turn_id }) {
+  assert.equal(ready.bundle_identifier, "com.ai-novel-studio.app");
+  assert(/^b26-native-\d+$/.test(ready.desktop_profile));
+  for (const value of [work_id, session_id, turn_id])
+    assert(typeof value === "string" && /^[a-zA-Z0-9_-]+$/.test(value), "invalid outbox identity");
+  return path.join(os.homedir(), "Library", "Application Support", ready.bundle_identifier,
+    "profiles", ready.desktop_profile, "message-outbox", work_id, session_id, turn_id + ".json");
+}
 
 export function flatText(nodes) {
   return nodes.map(textOf).filter(Boolean).join("\n");

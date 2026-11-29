@@ -142,6 +142,8 @@ run_scenario() {
   local scenario_provider="$PROVIDER"
   local entrypoint
   local mission_timeout_ms
+  local native_desktop_tag=""
+
   local RUN_STARTED_AT
   RUN_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
@@ -186,6 +188,17 @@ run_scenario() {
     exit 66
   fi
 
+  # The current desktop composer scenarios have native-only drivers.
+  case "$scenario_id" in
+    au02-candidate-adoption-bridge|b26-author-question-roundtrip|b31-author-reply-run-binding|q3d-message-delivery-recovery)
+      if [[ "$scenario_surface" != "tauri" || "$scenario_provider" != "slice_verify" ]]; then
+        echo "[quality-accept] $scenario_id requires tauri/slice_verify" >&2
+        exit 64
+      fi
+      native_desktop_tag="quality-$(date -u +%Y%m%d%H%M%S)-$$"
+      ;;
+  esac
+
   # 使命场景由原生采集 owner 唯一登记；这里只读路由与冻结预算，不执行 YAML entrypoint。
   if ! mission_timeout_ms="$(node --input-type=module - "$PROJECT_ROOT" "$scenario_id" <<'NODE'
 import { pathToFileURL } from "node:url";
@@ -223,7 +236,9 @@ NODE
       artifact_dir="$PROJECT_ROOT/artifacts/slice-verify/$scenario_id"
       ;;
     tauri_slice_verify)
-      if [[ "$scenario_provider" == "slice_verify" ]]; then
+      if [[ -n "$native_desktop_tag" ]]; then
+        artifact_dir="$PROJECT_ROOT/artifacts/slice-verify/${scenario_id}-tauri-native-${native_desktop_tag}"
+      elif [[ "$scenario_provider" == "slice_verify" ]]; then
         artifact_dir="$PROJECT_ROOT/artifacts/slice-verify/${scenario_id}-tauri"
       else
         artifact_dir="$PROJECT_ROOT/artifacts/slice-verify/${scenario_id}-tauri-${scenario_provider}"
@@ -296,7 +311,16 @@ EOF
         echo "[quality-accept] runner tauri_slice_verify requires surface=tauri, got $scenario_surface" >&2
         exit 64
       fi
-      if ! bash "$PROJECT_ROOT/scripts/tauri_slice_verify.sh" --provider "$scenario_provider" "$scenario_id"; then
+      local desktop_rc=0
+      if [[ -n "$native_desktop_tag" ]]; then
+        echo "[quality-accept] native artifacts: $artifact_dir"
+        TAURI_NATIVE_SYSTEM_DRIVER=1 TAURI_NATIVE_TRANSPORT_PROXY=1 \
+          TAURI_NATIVE_ARTIFACT_TAG="$native_desktop_tag" TAURI_NATIVE_ARTIFACT_DIR="$artifact_dir" \
+          bash "$PROJECT_ROOT/scripts/tauri_slice_verify.sh" --provider "$scenario_provider" "$scenario_id" || desktop_rc=$?
+      else
+        bash "$PROJECT_ROOT/scripts/tauri_slice_verify.sh" --provider "$scenario_provider" "$scenario_id" || desktop_rc=$?
+      fi
+      if (( desktop_rc != 0 )); then
         echo "[quality-accept] failed: $scenario_id" >&2
         record_verdict fail "runner_failed" quality_accept_runner_failed || true
         echo "[quality-accept] inspect artifacts: $artifact_dir" >&2

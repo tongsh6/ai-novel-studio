@@ -179,6 +179,142 @@ test("真实 WS 代理：error 不到上游，下一同事件请求恢复真实�
   assert.deepEqual(JSON.parse(fs.readFileSync(fixture.controlPath, "utf8")), {});
 });
 
+test("steer ACK fault only consumes the selected scope; original reaches upstream and new socket gets real ACK", async (t) => {
+  const fixture = await proxyFixture(t);
+  const scope = { work_id: "work-1", session_id: "session-1", run_id: "run-1" };
+  const payload = { ...scope, command: "steer", turn_id: "message-1", text: "原话", expected_goal_version: 1 };
+  const frameFor = (ref, body) => ["join", ref, "workspace:work-1", "agent_command", body];
+  fixture.writeControl({ drop_next_steer_ack: scope });
+  const unrelated = frameFor("other", { ...payload, run_id: "another-run" });
+  assert.equal((await request(fixture.proxyPort, unrelated))[4].status, "ok");
+  assert.deepEqual(JSON.parse(fs.readFileSync(fixture.controlPath, "utf8")), { drop_next_steer_ack: scope });
+  const original = frameFor("first", payload);
+  const client = new WebSocket(`ws://127.0.0.1:${fixture.proxyPort}/socket/websocket`);
+  let messages = 0;
+  client.on("message", () => { messages++; });
+  try {
+    await new Promise((resolve, reject) => {
+      client.once("open", resolve);
+      client.once("error", reject);
+    });
+    client.send(JSON.stringify(original));
+    const deadline = Date.now() + 2000;
+    let lost;
+    while (Date.now() < deadline) {
+      lost = fs.readFileSync(fixture.logPath, "utf8").trim().split("\n").map(JSON.parse)
+        .find(row => row.fault === "steer_ack_lost_until_close");
+      if (lost) break;
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert(lost, "fault did not observe real upstream ACK");
+    assert.equal(lost.submission_id, payload.turn_id);
+    assert.equal(lost.response.status, "ok");
+    assert.equal(messages, 0);
+    assert.equal(client.readyState, WebSocket.OPEN);
+    assert.deepEqual(fixture.seen[1], original);
+    assert.deepEqual(JSON.parse(fs.readFileSync(fixture.controlPath, "utf8")), {});
+  } finally { client.close(); }
+  const replay = frameFor("replay", payload);
+  assert.equal((await request(fixture.proxyPort, replay))[4].status, "ok");
+  assert.deepEqual(fixture.seen[2], replay);
+});
+
+test("author_choice ACK hold matches the question and preserves the original on reopen", async (t) => {
+  const fixture = await proxyFixture(t);
+  const scope = { work_id: "work-1", run_id: "run-1", question_ref: "question-1" };
+  const action = { action_type: "author_choice", target_ref: scope.run_id, payload: { question_ref: scope.question_ref, submission_id: "reply-1" } };
+  const frameFor = (ref, body) => ["join", ref, "workspace:work-1", "author_action", { action: body }];
+  fixture.writeControl({ drop_next_author_ack: scope });
+  const other = frameFor("other", { ...action, payload: { ...action.payload, question_ref: "question-2" } });
+  assert.equal((await request(fixture.proxyPort, other))[4].status, "ok");
+  assert.deepEqual(JSON.parse(fs.readFileSync(fixture.controlPath, "utf8")), { drop_next_author_ack: scope });
+  const original = frameFor("first", action);
+  const client = new WebSocket(`ws://127.0.0.1:${fixture.proxyPort}/socket/websocket`);
+  let messages = 0;
+  client.on("message", () => { messages++; });
+  try {
+    await new Promise((resolve, reject) => { client.once("open", resolve); client.once("error", reject); });
+    client.send(JSON.stringify(original));
+    const deadline = Date.now() + 2000;
+    let lost;
+    while (Date.now() < deadline) {
+      lost = fs.readFileSync(fixture.logPath, "utf8").trim().split("\n").map(JSON.parse)
+        .find(row => row.fault === "author_ack_lost_until_close");
+      if (lost) break;
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert(lost);
+    assert.equal(lost.submission_id, "reply-1");
+    assert.equal(lost.response.status, "ok");
+    assert.equal(messages, 0);
+    assert.equal(client.readyState, WebSocket.OPEN);
+    assert.deepEqual(fixture.seen[1], original);
+    assert.deepEqual(JSON.parse(fs.readFileSync(fixture.controlPath, "utf8")), {});
+  } finally { client.close(); }
+  const replay = frameFor("replay", action);
+  assert.equal((await request(fixture.proxyPort, replay))[4].status, "ok");
+  assert.deepEqual(fixture.seen[2], replay);
+});
+
+test("author_choice tamper preserves original evidence and forwards only the changed run", async (t) => {
+  const fixture = await proxyFixture(t);
+  const scope = { work_id: "work-1", run_id: "run-1", question_ref: "question-1" };
+  const action = { action_type: "author_choice", target_ref: scope.run_id, payload: { question_ref: scope.question_ref, submission_id: "reply-1" } };
+  fixture.writeControl({ tamper_next_author_action: { ...scope, target_ref: "run-2" } });
+  const original = ["join", "first", "workspace:work-1", "author_action", { action }];
+  await request(fixture.proxyPort, original);
+  const wire = fs.readFileSync(fixture.logPath, "utf8").trim().split("\n").map(JSON.parse);
+  assert.deepEqual(wire.find(row => row.direction === "sent").frame, original);
+  assert.equal(wire.find(row => row.direction === "sent").forwarded, false);
+  const expected = structuredClone(original);
+  expected[4].action.target_ref = "run-2";
+  assert.deepEqual(fixture.seen[0], expected);
+  assert.deepEqual(wire.find(row => row.fault === "tampered_source_binding").upstream_frame, expected);
+  assert.deepEqual(JSON.parse(fs.readFileSync(fixture.controlPath, "utf8")), {});
+});
+
+test("ordinary delivery fault is scoped, drops a real ACK, and reconnect can receive the original request", async (t) => {
+  const fixture = await proxyFixture(t);
+  const scope = { work_id: "work-1", session_id: "session-1" };
+  const payload = { ...scope, turn_id: "message-1", text: "原话" };
+  const frameFor = (ref, body) => ["join", ref, "workspace:work-1", "user_message", body];
+  fixture.writeControl({ drop_next_message_ack: { ...scope, mode: "disconnect" } });
+  await request(fixture.proxyPort, frameFor("other", { ...payload, session_id:"other" }));
+  assert.equal(JSON.parse(fs.readFileSync(fixture.controlPath, "utf8")).drop_next_message_ack.session_id,scope.session_id);
+  const original = frameFor("first", payload);
+  const client = new WebSocket(`ws://127.0.0.1:${fixture.proxyPort}/socket/websocket`);
+  let messages = 0;
+  client.on("message", () => { messages++; });
+  await new Promise((resolve,reject) => {
+    const timeout=setTimeout(()=>{client.terminate();reject(new Error("disconnect fault timeout"));},3000);
+    client.once("open",()=>client.send(JSON.stringify(original)));
+    client.once("close",()=>{clearTimeout(timeout);resolve();});
+    client.once("error",error=>{clearTimeout(timeout);reject(error);});
+  });
+  assert.equal(messages,0);
+  assert.deepEqual(fixture.seen[1],original);
+  assert.deepEqual(JSON.parse(fs.readFileSync(fixture.controlPath,"utf8")),{});
+  assert.equal((await request(fixture.proxyPort,frameFor("replay",payload)))[4].status,"ok");
+  const lost=fs.readFileSync(fixture.logPath,"utf8").trim().split("\n").map(JSON.parse)
+    .find(row=>row.fault==="ack_lost_and_disconnected" && row.message_fault===true);
+  assert.equal(lost.submission_id,payload.turn_id);
+  assert.equal(lost.response.status,"ok");
+});
+
+test("ordinary scope rejection sends the invalid scope to the actual upstream and retains original wire evidence", async (t) => {
+  const fixture=await proxyFixture(t);
+  const scope={work_id:"work-1",session_id:"session-1"};
+  const payload={...scope,turn_id:"message-1",text:"原话"};
+  fixture.writeControl({reject_next_message_scope:scope});
+  const original=["join","first","workspace:work-1","user_message",payload];
+  await request(fixture.proxyPort,original);
+  const wire=fs.readFileSync(fixture.logPath,"utf8").trim().split("\n").map(JSON.parse);
+  assert.deepEqual(wire.find(row=>row.direction==="sent").frame,original);
+  assert.deepEqual(fixture.seen[0][4],{...payload,work_id:"external-wrong-work"});
+  assert.deepEqual(wire.find(row=>row.fault==="tampered_message_scope").upstream_frame,fixture.seen[0]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(fixture.controlPath,"utf8")),{});
+});
+
 test("真实 WS 代理：delay 有界延迟真实上游调用，耗次后恢复", async (t) => {
   const fixture = await proxyFixture(t);
   fixture.writeControl({

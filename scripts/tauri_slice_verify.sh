@@ -452,6 +452,13 @@ if [[ "$SLICE_ID" == "--list" ]]; then
   exit 0
 fi
 
+# R08: these current desktop cases have one native driver, never Chromium fallback.
+if [[ "$SLICE_ID" == "au02-candidate-adoption-bridge" || "$SLICE_ID" == "b26-author-question-roundtrip" || "$SLICE_ID" == "b31-author-reply-run-binding" || "$SLICE_ID" == "q3d-message-delivery-recovery" ]] &&
+   [[ "$NATIVE_SYSTEM_DRIVER" != "1" || "${TAURI_NATIVE_TRANSPORT_PROXY:-0}" != "1" || "$SLICE_VERIFY_PROVIDER" != "slice_verify" ]]; then
+  echo "AU02/B26/B31/Q3D require native Tauri UI, external transport proxy and slice_verify provider." >&2
+  exit 64
+fi
+
 if ! is_r17_auxiliary_slice "$SLICE_ID" && ! is_b71_family_slice "$SLICE_ID" && [[ "$SLICE_ID" != "judgment-explore-chapter-full-read" && "$SLICE_ID" != "au14-fact-inventory-roundtrip" && "$SLICE_ID" != "au14-finding-inventory-arc-loop" && "$SLICE_ID" != "vs00g-trigger-c" && "$SLICE_ID" != "au14-assumption-confirm-roundtrip" && "$SLICE_ID" != "au14-assumption-provisional-injection" && "$SLICE_ID" != "au08-volume-structured-planning" && "$SLICE_ID" != "au12-character-identity-merge" && "$SLICE_ID" != "au14-foreshadow-resolution-roundtrip" ]] && [[ "$SLICE_ID" != "b87-r01-request-cost" ]]; then
 if [[ "$SLICE_ID" != "au05-discard-author-action" && "$SLICE_ID" != "au06-single-active-confirmation" && "$SLICE_ID" != "au07-trace-why-entry" && "$SLICE_ID" != "au07-persisted-trace-query" && "$SLICE_ID" != "au07-partial-replay-ui" && "$SLICE_ID" != "au07-trace-query-scope-negative-matrix" && "$SLICE_ID" != "au07-tooltrace-registry-redacted-io" && "$SLICE_ID" != "au07-state-trace-adoption-replay" && "$SLICE_ID" != "au07-behavior-trace-terminal-replay" && "$SLICE_ID" != "agentic-loop-no-deviation-direct" ]]; then
 if [[ "$SLICE_ID" != "b47-canon-freshness" && "$SLICE_ID" != "su01-provider-health-model" && "$SLICE_ID" != "su01-lmstudio-disconnected-health" && "$SLICE_ID" != "su01-provider-endpoint-validation" && "$SLICE_ID" != "su01-provider-model-list-success" && "$SLICE_ID" != "su01-provider-test-failure-ui" && "$SLICE_ID" != "su01-api-key-secret-redaction" && "$SLICE_ID" != "su01-provider-vendor-matrix" && "$SLICE_ID" != "su01-provider-strata-local" && "$SLICE_ID" != "su01-provider-splash-local" && "$SLICE_ID" != "su01-local-secret-file-roundtrip" && "$SLICE_ID" != "su01-keychain-webview-capability" && "$SLICE_ID" != "au02-candidate-continuation" && "$SLICE_ID" != "au02-natural-exploration-no-slot-form" && "$SLICE_ID" != "au02-candidate-multiturn-context" && "$SLICE_ID" != "au02-freeform-followup-after-candidate" && "$SLICE_ID" != "au02-unadopted-candidate-no-reading-fact" && "$SLICE_ID" != "au02-candidate-adoption-bridge" && "$SLICE_ID" != "su01-model-provider-switching" && "$SLICE_ID" != "su02-work-switching" && "$SLICE_ID" != "su02-artifact-projection-trace-isolation" && "$SLICE_ID" != "su02-empty-start-unnamed-work" && "$SLICE_ID" != "su02-pending-result-work-isolation" && "$SLICE_ID" != "su02-work-lifecycle-management" && "$SLICE_ID" != "su02-work-restart-recovery" && "$SLICE_ID" != "su03-assistant-display-name" && "$SLICE_ID" != "au01-ordinary-chat-two-turn-roundtrip" && "$SLICE_ID" != "b57-injection-boundary" && "$SLICE_ID" != "au01-empty-message-guard" && "$SLICE_ID" != "au01-frame-validation-friendly-error" && "$SLICE_ID" != "au01-turnresult-recorder-ui-consistency" && "$SLICE_ID" != "au05-adoption-safety-freshness" && "$SLICE_ID" != "au05-stale-conflict-cross-work-freshness" && "$SLICE_ID" != "au05-conflict-cross-work-recovery" && "$SLICE_ID" != "au05-canon-conflict-recovery" && "$SLICE_ID" != "p1-chapter-plan-minimum" && "$SLICE_ID" != "p1-chapter-draft-generation" && "$SLICE_ID" != "p1-chapter-adoption-reading" && "$SLICE_ID" != "p1-word-count-audit" && "$SLICE_ID" != "p1-chapter-edit-then-accept" && "$SLICE_ID" != "p1-chapter-overwrite-confirm" && "$SLICE_ID" != "p1-chapter-expansion" && "$SLICE_ID" != "p1-chapter-expansion-multichapter" && "$SLICE_ID" != "p1-chapter-word-count-target" && "$SLICE_ID" != "judgment-explore-internal" && "$SLICE_ID" != "au13-arc-ledger-roundtrip" && "$SLICE_ID" != "au13-review-adjudication-roundtrip" && "$SLICE_ID" != "au13-revise-prose-sibling" && "$SLICE_ID" != "judgment-explore-chapter-plan" && "$SLICE_ID" != "p1-export-minimum" && "$SLICE_ID" != "ua01-agent-run-failed-log-join" && "$SLICE_ID" != "au08-reading-projection-failure-recovery" && "$SLICE_ID" != "au08-reading-readonly-no-write" && "$SLICE_ID" != "au08-reading-return-context" && "$SLICE_ID" != "p1-plan-incremental" && "$SLICE_ID" != "au04-confirm-before-execute" && "$SLICE_ID" != "au04-confirmation-tool-failure-recovery" && "$SLICE_ID" != "au04-confirm-idempotency-ui" && "$SLICE_ID" != "au04-stale-confirmation-ui" && "$SLICE_ID" != "au04-confirmation-ttl-ui" && "$SLICE_ID" != "au04-disabled-confirmation-action-ui" && "$SLICE_ID" != "au04-history-confirmation-readonly" && "$SLICE_ID" != "au04-cross-work-confirmation-guard" && "$SLICE_ID" != "au04-latest-context-rebase-confirmation" && "$SLICE_ID" != "vs00c-cp0-missing-chapter-block" && "$SLICE_ID" != "vs00c-cp3-structured-context" && "$SLICE_ID" != "vs00c-cp4-chapter-plan-structure" && "$SLICE_ID" != "vs00c-cp5-reader-effect-brief" && "$SLICE_ID" != "au09-memory-create-recall" && "$SLICE_ID" != "au09-archive-stats-current" && "$SLICE_ID" != "au09-memory-management-entry" && "$SLICE_ID" != "au09-memory-management-filter-matrix" && "$SLICE_ID" != "au09-memory-list-ux-redesign" && "$SLICE_ID" != "au09-memory-trace-roundtrip" && "$SLICE_ID" != "au09-adopt-setting-recall" && "$SLICE_ID" != "au09-memory-taxonomy-write-policy" && "$SLICE_ID" != "au09-work-direction-memory-recall" && "$SLICE_ID" != "au09-character-dossier-roundtrip" && "$SLICE_ID" != "au09-character-role-taxonomy-protagonist-policy" && "$SLICE_ID" != "au09-character-candidate-per-item-adoption" && "$SLICE_ID" != "au09-validity-window-recall" && "$SLICE_ID" != "au09-cross-work-memory-isolation" && "$SLICE_ID" != "au09-au03-session-memory-layering" && "$SLICE_ID" != "au03-session-history-readonly" && "$SLICE_ID" != "au03-session-new-active" && "$SLICE_ID" != "au03-branch-from-history" && "$SLICE_ID" != "au03-archive-session-filter" && "$SLICE_ID" != "au03-current-work-context-ssot" && "$SLICE_ID" != "au11-quality-diagnosis-message-envelope" && "$SLICE_ID" != "au11-missing-workstate-policy" && "$SLICE_ID" != "au03-long-session-compression" && "$SLICE_ID" != "au03-context-source-ui" && "$SLICE_ID" != "au10-workbench-matrix-layout" && "$SLICE_ID" != "au10-workbench-recovery-taskstate" && "$SLICE_ID" != "au10-workbench-recovery-disconnect-timeout" && "$SLICE_ID" != "au10-workbench-recovery-provider-timeout" && "$SLICE_ID" != "au10-workbench-recovery-reconnect" && "$SLICE_ID" != "au10-workbench-recovery-cancel-waiting" && "$SLICE_ID" != "au10-workbench-render-stability" && "$SLICE_ID" != "b17-writer-timeout-steer" && "$SLICE_ID" != "e2e-01-readonly-tool-trace" && "$SLICE_ID" != "e2e-01-replay-report" && "$SLICE_ID" != "e2e-01-channel-action-security" && "$SLICE_ID" != "au12-work-profile-overview" && "$SLICE_ID" != "au12-archive-concurrent-model-run-read-snapshot" && "$SLICE_ID" != "au12-profile-read-failure-degrade" && "$SLICE_ID" != "au12-correction-intent-roundtrip" && "$SLICE_ID" != "q1c-adopted-content-revision" && "$SLICE_ID" != "au12-work-profile-status-isolation" && "$SLICE_ID" != "desktop-stage-process-ownership" && "$SLICE_ID" != "p1-prose-execution-brief" && "$SLICE_ID" != "p1-prose-revision-candidate" && "$SLICE_ID" != "p1-prose-quality-finding-roundtrip" && "$SLICE_ID" != "p1-prose-quality-evaluator-degrade" && "$SLICE_ID" != "p1-prose-quality-adoption-boundary" && "$SLICE_ID" != "agent-prose-drafting-with-quality" && "$SLICE_ID" != "p1-prose-companion-artifacts" && "$SLICE_ID" != "wr01-chapter-mission-before-prose" && "$SLICE_ID" != "wr01-chapter-mission-author-decision" && "$SLICE_ID" != "wr02-planning-mission-before-outline" && "$SLICE_ID" != "ca03-carry-registry-observability" && "$SLICE_ID" != "ca04-carry-gap-closure" && "$SLICE_ID" != "wr01c-planning-mission-decision" && "$SLICE_ID" != "d1-character-vacuum-to-named-roster" && "$SLICE_ID" != "d3-summary-lazy-repair" && "$SLICE_ID" != "d4-planner-transient-retry" && "$SLICE_ID" != "q1b-candidate-revision-adoption" && "$SLICE_ID" != "q1b-candidate-stale-modal" && "$SLICE_ID" != "q1b-candidate-lifecycle" && "$SLICE_ID" != "q1b-live-archive-roundtrip" && "$SLICE_ID" != "q3d-message-delivery-recovery" && "$SLICE_ID" != "q3d-long-session-adoption-state" && "$SLICE_ID" != "b46-cross-session-inbox" && "$SLICE_ID" != "q3d-candidate-semantics" && "$SLICE_ID" != "q3d-author-registration-guards" && "$SLICE_ID" != "q3d-message-outcome-roundtrip" && "$SLICE_ID" != "q3c-author-content-materialization" && "$SLICE_ID" != "q3b-capability-gap-honest-reply" && "$SLICE_ID" != "d6-purpose-model-routing" && "$SLICE_ID" != "agent-conversation-turn" && "$SLICE_ID" != "b26-author-question-roundtrip" && "$SLICE_ID" != "agentic-loop-plan-replan-reasoning" && "$SLICE_ID" != "ua01-agent-bounded-roster-to-character-design" && "$SLICE_ID" != "agent-provider-slow-stream-liveness" && "$SLICE_ID" != "b25-chapter-identity-unification" && "$SLICE_ID" != "b27-prompt-lifecycle-consistency" && "$SLICE_ID" != "b31-author-reply-run-binding" && "$SLICE_ID" != "b28-whole-chapter-revision" && "$SLICE_ID" != "b30-chapter-renumber-roundtrip" && "$SLICE_ID" != "b30-volume-blueprint-kind-boundary" && "$SLICE_ID" != "b29-existing-character-role-revision" && "$SLICE_ID" != "b33-authoring-intent-judgment-reliability" && "$SLICE_ID" != "b28-scope-authorization" && "$SLICE_ID" != "au03-context-read-failure" && "$SLICE_ID" != "b27-request-source-native" && "$SLICE_ID" != "au15-evidence-seeking-native" && "$SLICE_ID" != "b64-coordinate-memory" && "$SLICE_ID" != "b47-c07-character-freshness" ]] && ! is_ua01_acceptance_alias "$SLICE_ID"; then
@@ -547,7 +554,7 @@ case "$SLICE_VERIFY_PROVIDER" in
 esac
 
 if [[ "$NATIVE_SYSTEM_DRIVER" == "1" ]]; then
-  if ! is_r17_auxiliary_slice "$SLICE_ID" && ! is_b71_family_slice "$SLICE_ID" && [[ "$SLICE_ID" != "b26-author-question-roundtrip" && "$SLICE_ID" != "b26-business-output-roundtrip" && "$SLICE_ID" != "judgment-plan-multi-step" && "$SLICE_ID" != "b31-author-reply-run-binding" && "$SLICE_ID" != "b28-whole-chapter-revision" && "$SLICE_ID" != "b30-chapter-renumber-roundtrip" && "$SLICE_ID" != "b30-volume-blueprint-kind-boundary" && "$SLICE_ID" != "b29-existing-character-role-revision" && "$SLICE_ID" != "p1-chapter-draft-generation" && "$SLICE_ID" != "au11-quality-diagnosis-message-envelope" && "$SLICE_ID" != "au11-missing-workstate-policy" && "$SLICE_ID" != "au07-tooltrace-registry-redacted-io" && "$SLICE_ID" != "e2e-01-readonly-tool-trace" && "$SLICE_ID" != "e2e-01-replay-report" && "$SLICE_ID" != "b33-authoring-intent-judgment-reliability" && "$SLICE_ID" != "b28-scope-authorization" && "$SLICE_ID" != "au03-context-read-failure" && "$SLICE_ID" != "b27-request-source-native" && "$SLICE_ID" != "au15-evidence-seeking-native" && "$SLICE_ID" != "b64-coordinate-memory" && "$SLICE_ID" != "b47-c07-character-freshness" && "$SLICE_ID" != "au12-correction-intent-roundtrip" && "$SLICE_ID" != "q1c-adopted-content-revision" && "$SLICE_ID" != "ua01-agent-run-failed-log-join" && "$SLICE_ID" != "au08-reading-projection-failure-recovery" && "$SLICE_ID" != "vs00g-trigger-c" ]] && ! is_b40_family_native_slice "$SLICE_ID" && [[ "$SLICE_ID" != "b87-r01-request-cost" && "$SLICE_ID" != "agentic-loop-budget-deviation-replan" ]]; then
+  if ! is_r17_auxiliary_slice "$SLICE_ID" && ! is_b71_family_slice "$SLICE_ID" && [[ "$SLICE_ID" != "au02-candidate-adoption-bridge" && "$SLICE_ID" != "q3d-message-delivery-recovery" && "$SLICE_ID" != "b26-author-question-roundtrip" && "$SLICE_ID" != "b26-business-output-roundtrip" && "$SLICE_ID" != "judgment-plan-multi-step" && "$SLICE_ID" != "b31-author-reply-run-binding" && "$SLICE_ID" != "b28-whole-chapter-revision" && "$SLICE_ID" != "b30-chapter-renumber-roundtrip" && "$SLICE_ID" != "b30-volume-blueprint-kind-boundary" && "$SLICE_ID" != "b29-existing-character-role-revision" && "$SLICE_ID" != "p1-chapter-draft-generation" && "$SLICE_ID" != "au11-quality-diagnosis-message-envelope" && "$SLICE_ID" != "au11-missing-workstate-policy" && "$SLICE_ID" != "au07-tooltrace-registry-redacted-io" && "$SLICE_ID" != "e2e-01-readonly-tool-trace" && "$SLICE_ID" != "e2e-01-replay-report" && "$SLICE_ID" != "b33-authoring-intent-judgment-reliability" && "$SLICE_ID" != "b28-scope-authorization" && "$SLICE_ID" != "au03-context-read-failure" && "$SLICE_ID" != "b27-request-source-native" && "$SLICE_ID" != "au15-evidence-seeking-native" && "$SLICE_ID" != "b64-coordinate-memory" && "$SLICE_ID" != "b47-c07-character-freshness" && "$SLICE_ID" != "au12-correction-intent-roundtrip" && "$SLICE_ID" != "q1c-adopted-content-revision" && "$SLICE_ID" != "ua01-agent-run-failed-log-join" && "$SLICE_ID" != "au08-reading-projection-failure-recovery" && "$SLICE_ID" != "vs00g-trigger-c" ]] && ! is_b40_family_native_slice "$SLICE_ID" && [[ "$SLICE_ID" != "b87-r01-request-cost" && "$SLICE_ID" != "agentic-loop-budget-deviation-replan" ]]; then
     echo "Native system driver is registered for the native roundtrip family listed in this script" >&2
     exit 64
   fi
@@ -769,6 +776,7 @@ PHX_PID=""
 TAURI_PID=""
 UI_DRIVER_PID=""
 NATIVE_PROXY_PID=""
+NATIVE_CUA_PID=""
 PROVIDER_STREAM_PID=""
 PROVIDER_STREAM_ENDPOINT=""
 PROVIDER_STREAM_PORT=""
@@ -824,6 +832,7 @@ stop_owned_runtime() {
   # 整棵进程树回收：pnpm tauri dev 之下的 vite node、cargo、target/debug/app
   # 与 mix 之下的 beam.smp 必须一并终止，否则会留下孤儿 Tauri 窗口/端口。
   reap_process_tree "$UI_DRIVER_PID" 3 3 || cleanup_failed=1
+  reap_process_tree "$NATIVE_CUA_PID" 3 3 || cleanup_failed=1
   if [[ "$NATIVE_SYSTEM_DRIVER" == "1" ]]; then
     # macOS重开可能归launchd；独立包路径维持本批归属，不对同名作者实例发信号。
     node "$PROJECT_ROOT/scripts/lib/native_app_ownership.mjs" "$ARTIFACT_DIR" >"$ARTIFACT_DIR/native-app-cleanup.log" 2>&1 || cleanup_failed=1
@@ -1280,7 +1289,7 @@ native_action_description() {
       echo "B28 CP2 whole-chapter revision on the real workbench: seed an adopted two-chapter plan plus a same-title distractor -> build two accepted prose fragments in chapter 1 through real UI generate/edit_then_accept (2517-char initial + 1075-char zero-newline continuation) -> [T0] same-title edit_then_accept binds chapter_ref without ambiguous_chapter_title or cross-chapter write -> [T1] ask '把第一章正文整理一下，只调整分段和排版，不要改字句。' and verify judgment binds chapter_ref + full coverage, writer prompt contains both fragments in order, candidate carries prose_formatting_plan + target_chapter_ref/modification_scope=format_only/adoption_effect=format_paragraphs/covered refs/expected_base_versions/source_hash and separate formatting_preview; preview adds a paragraph boundary while preserving every non-newline byte, adoption replaces the same chapter (chapter_id/seq/count unchanged, old drafts superseded, reading/refresh consume new version) -> [T2] ask to change only 二十五岁 to 三十岁 and verify whole-chapter candidate/only that spot changed/replace_scope same chapter -> [T3] refresh and duplicate-adoption idempotency -> [T4] missing accepted ref request clarifies or rejects with zero write and no new chapter."
       ;;
     b31-author-reply-run-binding)
-      echo "B31 CP2 binding semantics on the real workbench: create two live awaiting_author runs in one work/session (B26 question run Q + structural plan-exhaust run S; creation/restore order and target-age permutations) -> with Q open, plain main input must become a new user_message run with a visible question notice (no wrong-run plain steer; Q stays open, S goal version untouched; repeated input same) -> explicit 回复此问题 still sends author_choice bound to Q (question_ref/expected_goal_version, goal +1, completed) -> two live-only runs are ambiguous: visible notice plus real task selector; after selecting a run, main input steers that run with expected_goal_version in the wire payload and the ack returns resolved_run_id/binding_source, other run untouched -> reload/reconnect three times keeps JoinRestore order stable and plain input still becomes a new request, never cross-run steer."
+      echo "B31/R08 native: two current live no-progress tasks -> independent discussion -> reopen Tauri -> explicitly select target -> version-bound steer -> lose committed ACK, inspect actual desktop outbox -> reopen -> identical replay, unique persistent input, other run unchanged."
       ;;
     agent-conversation-turn)
       echo "send plain conversation input from the real workbench -> verify bounded AgentRun fast ack, conversation_turn_v1 profile, final TurnResult, and no tool/write/adoption"
@@ -1670,7 +1679,36 @@ READY
     if [[ -n "$PROVIDER_STREAM_PID" ]]; then native_watch_pids+=("$PROVIDER_STREAM_PID"); fi
     node "$PROJECT_ROOT/scripts/native_ui_wait.mjs" wait "$ARTIFACT_DIR" "$API_URL" "${native_watch_pids[@]}" &
     UI_DRIVER_PID=$!
+    # Managed desktop cases share the original supervisor and owned cleanup.
+    case "$SLICE_ID" in
+      au02-candidate-adoption-bridge)
+        node "$PROJECT_ROOT/scripts/native_au02_direction.mjs" drive "$ARTIFACT_DIR" >"$ARTIFACT_DIR/native-driver.log" 2>&1 &
+        NATIVE_CUA_PID=$!
+        ;;
+      b26-author-question-roundtrip)
+        node "$PROJECT_ROOT/scripts/native_b26_drive.mjs" "$ARTIFACT_DIR" >"$ARTIFACT_DIR/native-driver.log" 2>&1 &
+        NATIVE_CUA_PID=$!
+        ;;
+      q3d-message-delivery-recovery)
+        node "$PROJECT_ROOT/scripts/native_q3d_delivery.mjs" drive "$ARTIFACT_DIR" >"$ARTIFACT_DIR/native-driver.log" 2>&1 &
+        NATIVE_CUA_PID=$!
+        ;;
+      b31-author-reply-run-binding)
+        node "$PROJECT_ROOT/scripts/native_b31_evidence.mjs" drive "$ARTIFACT_DIR" >"$ARTIFACT_DIR/native-driver.log" 2>&1 &
+        NATIVE_CUA_PID=$!
+        ;;
+    esac
+    local driver_rc=0
     while kill -0 "$UI_DRIVER_PID" 2>/dev/null; do
+      if [[ -n "$NATIVE_CUA_PID" ]] && ! kill -0 "$NATIVE_CUA_PID" 2>/dev/null; then
+        wait "$NATIVE_CUA_PID" || driver_rc=$?
+        NATIVE_CUA_PID=""
+        if (( driver_rc != 0 )); then
+          tail -n 20 "$ARTIFACT_DIR/native-driver.log" >&2
+          return "$driver_rc"
+        fi
+        [[ -f "$ARTIFACT_DIR/native-ui-complete.json" ]] || { echo "native driver exited without completion" >&2; return 1; }
+      fi
       if [[ -f "$ARTIFACT_DIR/native-backend-restart-request.json" && ! -e "$ARTIFACT_DIR/native-backend-restart-accepted.json" ]]; then
         restart_owned_backend
       fi
@@ -1678,6 +1716,10 @@ READY
     done
     wait "$UI_DRIVER_PID"
     UI_DRIVER_PID=""
+    if [[ -n "$NATIVE_CUA_PID" ]]; then
+      wait "$NATIVE_CUA_PID"
+      NATIVE_CUA_PID=""
+    fi
     return
   fi
   if [[ "$SLICE_ID" == "su01-local-secret-file-roundtrip" ]]; then
@@ -1745,6 +1787,10 @@ verify_native_slice() {
       node "$PROJECT_ROOT/scripts/native_business_evidence_check.mjs" "$ARTIFACT_DIR" "$APP_LOG_DIR"
     elif [[ "$SLICE_ID" == "judgment-plan-multi-step" ]]; then
       node "$PROJECT_ROOT/scripts/native_plan_evidence_check.mjs" "$ARTIFACT_DIR" "$APP_LOG_DIR" "$LLM_LOG_DIR"
+    elif [[ "$SLICE_ID" == "au02-candidate-adoption-bridge" ]]; then
+      node "$PROJECT_ROOT/scripts/native_au02_direction.mjs" verify "$ARTIFACT_DIR"
+    elif [[ "$SLICE_ID" == "q3d-message-delivery-recovery" ]]; then
+      node "$PROJECT_ROOT/scripts/native_q3d_delivery.mjs" verify "$ARTIFACT_DIR"
     elif [[ "$SLICE_ID" == "b31-author-reply-run-binding" ]]; then
       node "$PROJECT_ROOT/scripts/native_b31_evidence.mjs" verify "$ARTIFACT_DIR"
     elif [[ "$SLICE_ID" == "b28-whole-chapter-revision" ]]; then
@@ -2359,8 +2405,7 @@ case "$SLICE_ID" in
     SEED_SCRIPT="scripts/seed_au15_evidence_seeking.exs"
     ;;
   b31-author-reply-run-binding)
-    # B31 CP0：driver 用真实主输入/外部协议 seed 在同一 work/session 内创建两个
-    # awaiting_author run（B26 显式问题 + 结构调整 plan-exhaust），无静态种子。
+    # 原生驱动创建隔离作品并通过公开协议准备两个当前 no-progress live run。
     SEED_SCRIPT=""
     ;;
   b28-whole-chapter-revision)
@@ -2784,7 +2829,7 @@ start_owned_backend() {
       SLICE_VERIFY_DEEPSEEK_HTTP_FIXTURE="$([[ "$SLICE_ID" == "su01-api-key-secret-redaction" || "$SLICE_ID" == "su01-local-secret-file-roundtrip" ]] && echo 1 || echo 0)" \
       SLICE_VERIFY_PROVIDER_MODELS_FIXTURE="$([[ "$SLICE_ID" == "su01-provider-model-list-success" || "$SLICE_ID" == "su01-provider-test-failure-ui" ]] && echo 1 || echo 0)" \
       SLICE_VERIFY_WRITER_TIMEOUT="$([[ "$SLICE_ID" == "b17-writer-timeout-steer" || "$SLICE_ID" == "b71-authoring-transcript" ]] && [[ "$SLICE_VERIFY_PROVIDER" != "streaming_slice_verify" ]] && echo 1 || echo 0)" \
-      SLICE_VERIFY_PLAN_EXHAUST="$([[ "$SLICE_ID" == "agent-plan-exhausted-awaiting-reason" || "$SLICE_ID" == "b31-author-reply-run-binding" || "$SLICE_ID" == "q3d-message-delivery-recovery" ]] && echo 1 || echo 0)" \
+      SLICE_VERIFY_PLAN_EXHAUST="$([[ "$SLICE_ID" == "agent-plan-exhausted-awaiting-reason" ]] && echo 1 || echo 0)" \
       NOVEL_LMSTUDIO_TIMEOUT_MS="$LMSTUDIO_TIMEOUT_MS" \
       AI_NOVEL_DESKTOP_PROFILE="slice-verify" \
       exec mix run --no-start --no-halt scripts/slice_verify_server.exs
@@ -2804,7 +2849,7 @@ restart_owned_backend() {
 }
 
 RUNTIME_FACTS_PATH=""
-if [[ "$SLICE_ID" == "b87-r01-request-cost" || "${B29_NATIVE_MODE:-}" == "r03-candidate" ]] ||
+if [[ "$SLICE_ID" == "b87-r01-request-cost" || "$SLICE_ID" == "q3d-message-delivery-recovery" || "${B29_NATIVE_MODE:-}" == "r03-candidate" ]] ||
    [[ ( "$SLICE_ID" == "b33-authoring-intent-judgment-reliability" || "$SLICE_ID" == "b28-scope-authorization" || "$SLICE_ID" == "r17-auxiliary-inventory" ) && "$SLICE_VERIFY_PROVIDER" == "splash" ]] ||
    { [[ "$SLICE_VERIFY_PROVIDER" == "splash" ]] && is_b71_family_slice "$SLICE_ID"; }; then
   RUNTIME_FACTS_PATH="$ARTIFACT_DIR/runtime-facts.json"

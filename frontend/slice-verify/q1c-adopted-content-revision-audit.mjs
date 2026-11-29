@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { pendingText, revisionOf as revisionSourceRef } from "../../scripts/lib/native_ui/adoption_contract.mjs";
 
 const baseUrl = process.env.SLICE_VERIFY_BASE_URL ?? "http://127.0.0.1:5768";
 const artifactDir =
@@ -329,7 +330,16 @@ try {
     trace_summary: revision.result.trace_summary ?? null,
   };
 
-  if (revisionPending) {
+  const expectedRevision = pendingText(sourcePending).replaceAll("二十五岁", "三十岁");
+  const revisionCandidateMatches = revisionSourceRef(revisionPending) === sourcePending?.artifact_id &&
+    expectedRevision.includes("三十岁") && pendingText(revisionPending) === expectedRevision;
+  report.revision.candidate_matches_requested_change = revisionCandidateMatches;
+
+  if (revisionPending && revisionCandidateMatches) {
+    const beforeSave = await page.locator("body").innerText();
+    report.replacement_effect_disclosed = beforeSave.includes("旧版本保留为历史版本") &&
+      beforeSave.includes("原已采纳设定：") && beforeSave.includes(sourceText) &&
+      beforeSave.includes("三十岁");
     const accept = await clickAcceptIfPresent(page, "03-revision");
     report.revision_accept = accept;
     if (accept) {
@@ -337,28 +347,10 @@ try {
         await waitForActionSent(revisionPending.artifact_id);
         const revisionOutcome = await waitForAcceptOutcome(revisionPending.artifact_id);
         report.revision_accept.confirmation_required = revisionOutcome.type === "confirmation";
-        let adopted = revisionOutcome.frame;
         if (revisionOutcome.type === "confirmation") {
-          report.revision_accept.confirmation = {
-            turn_id: revisionOutcome.frame.body.turn_id,
-            status: revisionOutcome.frame.body.status,
-            decision_type: revisionOutcome.frame.body.adoption_decision?.decision_type,
-            reason_codes: revisionOutcome.frame.body.truthfulness?.reason_codes,
-            behavior_ref: revisionOutcome.frame.body.behavior_state?.active?.behavior_id,
-          };
-          await clickConfirmation(page);
-          adopted = await waitForFrame(
-            (f) =>
-              f.direction === "received" &&
-              f.event === "turn_result" &&
-              f.body?.truthfulness?.artifact_adopted === true &&
-              (f.body?.adoption_state?.resolved ?? []).some(
-                (entry) => entry.artifact_id === revisionPending.artifact_id,
-              ),
-            "修订候选采纳未完成",
-            TURN_TIMEOUT_MS,
-          );
+          throw new Error("已披露设定替代不应要求二次确认");
         }
+        const adopted = revisionOutcome.frame;
         report.revision_accept.adopted_turn = {
           turn_id: adopted.body.turn_id,
           status: adopted.body.status,
@@ -415,7 +407,11 @@ try {
     revision_candidate_created: Boolean(revisionPending),
     revision_of_present: Boolean(revisionOf),
     accepted_target_identified: acceptedTargetIdentified,
-    overwrite_confirmation_required: Boolean(report.revision_accept?.confirmation_required),
+    single_explicit_revision_save:
+      report.revision_accept?.confirmation_required === false &&
+      frames.filter((f) => f.direction === "sent" && f.event === "author_action" &&
+        f.body?.action?.target_ref === revisionPending?.artifact_id).length === 1,
+    replacement_effect_disclosed: report.replacement_effect_disclosed === true,
     duplicate_confirmed_facts: confirmed.length,
     old_version_still_confirmed: oldConfirmed.length > 0,
     new_version_confirmed: newConfirmed.length > 0,
@@ -489,7 +485,9 @@ check("source_adopted", report.observations.source_adopted);
 check("revision_candidate_created", report.observations.revision_candidate_created);
 check("revision_of_present", report.observations.revision_of_present);
 check("accepted_target_identified", report.observations.accepted_target_identified);
-check("overwrite_confirmation_required", report.observations.overwrite_confirmation_required);
+check("single_explicit_revision_save", report.observations.single_explicit_revision_save);
+check("replacement_effect_disclosed", report.observations.replacement_effect_disclosed);
+check("revision_candidate_matches_requested_change", report.revision.candidate_matches_requested_change === true);
 check("exactly_one_confirmed_fact", report.observations.duplicate_confirmed_facts === 1);
 check("old_version_not_confirmed", !report.observations.old_version_still_confirmed);
 check("new_version_confirmed", report.observations.new_version_confirmed);

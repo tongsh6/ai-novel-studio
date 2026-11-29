@@ -8,13 +8,123 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import * as evidence from "../../native_b28_scope_evidence.mjs";
+import { scopeJudgmentEvidence } from "./authoring_revision_evidence.mjs";
 import { observeExternalModelService, runScopeScenario } from "../../native_b28_scope_drive.mjs";
-import { toolResultContent } from "./fixtures/authoring_request_ir.mjs";
+import { scopeWireMessage, toolResultContent } from "./fixtures/authoring_request_ir.mjs";
 import { joinNativeCallEvidence } from "./authoring_call_evidence.mjs";
 import { sseBase } from "./fixtures/authoring_call_fixture.mjs";
 import { buildAuthoringCanonSnapshot } from "./authoring_canon_evidence.mjs";
 import { chapterSummaryMaterial } from "./chapter_summary_maintenance_evidence.mjs";
 import { canonTables } from "./fixtures/native_b71_revision_facts.mjs";
+
+function silentExecuteProof({ dispatched = false } = {}) {
+  const { transcript, records } = sseBase();
+  const run = transcript.run;
+  const args = dispatched
+    ? { action: "execute", capability: "prose_writing", target_chapter_ref: "chapter:c", dialogue_goal: "写空章" }
+    : { action: "execute", capability: "revise_adopted_content",
+      adopted_content_ref: "chapter:c", modification_scope: "whole_chapter", dialogue_goal: "修订已读正文" };
+  run.goal = { version: 1, source_ref: run.parent_turn_ref };
+  const scopeContent = { work_id: run.work_id, goal: { provenance: "application",
+    source_input_ref: run.goal.source_ref, version: 1 } };
+  const versions = { goal: 1, scope_revision: 1 }, sourceRefs = [{ ref: "work:" + run.work_id }];
+  transcript.messages[0] = { role: "user", provenance: "author", blocks: [{ type: "text", text: "原作者输入" }],
+    source_refs: [], versions: {} };
+  transcript.messages[1].blocks = [{ type: "tool_call", name: "judgment_decision", call_id: "native-judgment", arguments: args }];
+  transcript.messages.splice(1, 0, { role: "scope_update", provenance: "application",
+    blocks: [{ type: "scope", content: scopeContent }], source_refs: sourceRefs, versions });
+  records[0].request.body.messages = [{ role: "user", content: "原作者输入" },
+    scopeWireMessage(scopeContent, { versions, sourceRefs })];
+  records[0].response.body.tool_calls[0].arguments = args;
+  transcript.messages.push({ role: "tool", provenance: "tool_result", blocks: [
+    { type: "validation_result", call_id: "native-judgment", status: "passed", reason_code: "judgment_validated",
+      detail: { execution_authorized: false, canon_written: false, ...(dispatched
+        ? { direct_prose_source_input_ref: run.goal.source_ref, direct_prose_goal_version: 1 } : {}) } },
+  ] });
+  const payload = { stage: "judgment_decided", goal_version: 1, action: "execute",
+    capability: args.capability, author_narrative: null, author_narrative_source: null };
+  const trace_summary = dispatched
+    ? { decision_type: "tool_dispatched", tool_name: "prose_writing", tool_status: "succeeded",
+      tool_request_id: "request-1", tool_result_id: "result-1" }
+    : { decision_type: "tool_allowed", reply_record: { source_input_ref: run.parent_turn_ref, provider_call_ref: "pcall-1",
+      raw_content: null, author_narrative_source: null, model_interpretation: args } };
+  return { events: [{ run_id: run.run_id, visibility: "developer", payload }], broadcasts: [],
+    history: { transcript }, records, result: { work_id: run.work_id, session_id: run.session_id,
+      agent_run: { run_id: run.run_id }, assistant_message: { text: dispatched ? "正文已生成，供你审阅。" : "" },
+      trace_summary } };
+}
+
+test("silent execute judgment is evidenced by its persisted event, actual call, acceptance and delivery", () => {
+  const proof = silentExecuteProof();
+  assert.equal(scopeJudgmentEvidence(proof)?.capability, "revise_adopted_content");
+});
+
+test("silent execute evidence rejects missing, conflicting, failed or unbound judgment facts", () => {
+  for (const mutate of [
+    p => p.events.pop(),
+    p => p.events.push(structuredClone(p.events[0])),
+    p => { p.events[0].run_id = "another-run"; },
+    p => { p.events[0].payload.capability = "other"; },
+    p => { p.events[0].payload.author_narrative = "fabricated"; },
+    p => { p.events[0].visibility = "author"; },
+    p => { p.broadcasts.push(p.events[0].payload); },
+    p => { p.result.trace_summary.reply_record.provider_call_ref = "another-call"; },
+    p => { p.result.trace_summary.reply_record.model_interpretation = { action: "execute" }; },
+    p => { p.result.assistant_message.text = "fabricated"; },
+    p => { p.result.trace_summary.reply_record.author_narrative_source = {}; },
+    p => { p.history.transcript.messages[3].blocks[0].status = "failed"; },
+    p => { p.history.transcript.messages.pop(); },
+    p => { p.records.pop(); },
+    p => { p.records[0].response.body.tool_calls[0].arguments = { action: "execute" }; },
+  ]) {
+    const proof = silentExecuteProof(); mutate(proof);
+    assert.equal(scopeJudgmentEvidence(proof), null, String(mutate));
+  }
+});
+
+test("silent judgment and later prose delivery have independent evidence obligations", () => {
+  const proof = silentExecuteProof({ dispatched: true });
+  assert.equal(scopeJudgmentEvidence(proof)?.capability, "prose_writing");
+  proof.result.assistant_message.text = "";
+  assert.equal(scopeJudgmentEvidence(proof)?.capability, "prose_writing");
+});
+
+test("silent judgment rejects unbound request scope, ambiguous calls and wrong stage receipts", () => {
+  for (const mutate of [
+    p => { p.events[0].payload.goal_version = 2; },
+    p => { p.history.transcript.run.goal.source_ref = "other-author"; },
+    p => { p.history.transcript.run.goal.version = 2; p.events[0].payload.goal_version = 2; },
+    p => { p.records[0].work_id = "other-work"; },
+    p => { p.records[0].session_id = "other-session"; },
+    p => { p.records[0].request.body.messages.pop(); },
+    p => { p.history.transcript.messages[3].blocks[0].detail.direct_prose_source_input_ref = "other-author"; },
+    p => { p.history.transcript.messages[3].blocks[0].detail.direct_prose_goal_version = 2; },
+    p => { p.history.transcript.messages[3].blocks[0].detail.execution_authorized = true; },
+    p => { p.history.transcript.messages[3].blocks[0].detail.canon_written = true; },
+    p => { p.history.transcript.messages[2].blocks.unshift({ type: "text", text: "not silent" }); },
+    p => { p.history.transcript.messages[2].blocks.push(structuredClone(p.history.transcript.messages[2].blocks[0])); },
+    p => { p.result.trace_summary.decision_type = "tool_allowed"; },
+    p => { p.result.trace_summary.tool_status = "failed"; },
+    p => { p.result.agent_run.run_id = "other-run"; },
+    p => { p.result.trace_summary.reply_record = { source_input_ref: "forged" }; },
+  ]) {
+    const proof = silentExecuteProof({ dispatched: true }); mutate(proof);
+    assert.equal(scopeJudgmentEvidence(proof), null, String(mutate));
+  }
+  const direct = silentExecuteProof();
+  delete direct.result.trace_summary.reply_record;
+  assert.equal(scopeJudgmentEvidence(direct), null);
+});
+
+test("author-visible judgment still requires its actual matching broadcast", () => {
+  const proof = silentExecuteProof();
+  proof.events[0].visibility = "author";
+  proof.events[0].payload.author_narrative = "先核对原文。";
+  proof.broadcasts = [structuredClone(proof.events[0].payload)];
+  assert.equal(scopeJudgmentEvidence(proof)?.action, "execute");
+  proof.broadcasts[0].action = "reply";
+  assert.equal(scopeJudgmentEvidence(proof), null);
+});
 
 test("summary material separates actual fragment metadata from role rules", () => {
   assert.equal(chapterSummaryMaterial({chapterId:"c",revisionBase:"draft:d:4",materialScope:"fragment",text:"原文。"}),
@@ -589,6 +699,20 @@ test("B28 whole scope requires the full observed chapter and unchanged current b
   allPass(result.checks);
   assert.equal(result.expectedText, "他在夜雨里停下。\n\n旧窗后有灯。");
 });
+test("D1 rejects two whole replacements even when candidate and raw Writer evidence match", () => {
+  for (const body of ["他在夜雨里停下。\n\n旧窗后有灯。", "另一份完整正文。"]) {
+    const p = wholeCandidateProof();
+    const other = { ...p.artifact.payload.items[0], item_id: "whole-other", body };
+    p.artifact.payload.items.push(other);
+    const raw = structuredClone(other);
+    delete raw.provider_call_ref;
+    p.history.transcript.messages[3].blocks[0].arguments.items.push(raw);
+    p.records[0].response.body.tool_calls[0].arguments.items.push(structuredClone(raw));
+    const result = evidence.candidateScopeChecks(p);
+    assert.equal(result.expectedText, null);
+    assert.ok(Object.values(result.checks).includes(false));
+  }
+});
 for (const [name, mutate] of [
   ["a whole candidate omits an existing source segment", (p) => {
     p.artifact.payload.scope.target_segment_ids.pop();
@@ -700,6 +824,7 @@ function adoptionProof({ formatOnly = false, whole = false, existingMemory = fal
     source_revision_ref: "draft:draft-new:4", mutation_id: mutation.id, adoption_effect: payload.adoption_effect.mode,
     scope: payload.modification_scope, covered_refs: covered, superseded_draft_refs: covered };
   const receipt = {
+    receipt_id: "receipt-local",
     action_id: "adopt:local-artifact", action_type: "adopt", artifact_id: "local-artifact",
     artifact_type: p.artifact.artifact_type, status: "accepted",
     decision: { candidate_ref: "local-artifact", decision_type: "adopt_tentative" },
@@ -771,6 +896,7 @@ function adoptionProof({ formatOnly = false, whole = false, existingMemory = fal
     source_turn_ref: result.turn_id, action_id: action.action_id, action_type: "accept",
     idempotency_key: action.idempotency_key, status: "accepted",
     result: { ...structuredClone(receipt), decision: "ACCEPTED", decided_by: "author", payload_digest: "frozen-action" } }];
+  delete p.after.action_receipts[0].result.receipt_id;
   p.after.chapter_text["chapter-target"] = p.expectedText;
   p.after.chapter_content_sha["chapter-target"] = sha(p.expectedText);
   p.after.accepted_drafts["chapter-target"] = [{ draft_id: "draft-new", scene_id: "scene-target",

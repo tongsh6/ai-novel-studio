@@ -29,6 +29,7 @@ import {
   relaunchTarget,
   targetResolution,
 } from "./driver.mjs";
+import { OwnershipError } from "./input_target.mjs";
 import { cleanupNativeApp } from "../native_app_ownership.mjs";
 import { sha256, shaFile } from "./scenario_evidence.mjs";
 import { writeUiComplete } from "./workbench.mjs";
@@ -536,15 +537,15 @@ export class NativeScenarioHarness {
 
   // 首次 activate 仍 unconfirmed 时允许有界重试 1 次；两次 attempt 的 before/after
   // 启动观测都独立落盘，便于区分「窗口未就绪」与「前台被抢占」。
-  async activateWithRetry({ attempts = 2, retryDelayMs = 500 } = {}) {
+  async activateWithRetry({ attempts = 2, retryDelayMs = 500, phase = "launch" } = {}) {
     const retryDelay = Number.isFinite(this.launchRetryDelayMs) ? this.launchRetryDelayMs : retryDelayMs;
     let last = null;
     for (let attempt = 0; attempt < attempts; attempt += 1) {
       const suffix = attempt === 0 ? "" : `_retry${attempt}`;
-      const startupBefore = this.observeStartup(`launch:before_activation${suffix}`);
+      const startupBefore = this.observeStartup(`${phase}:before_activation${suffix}`);
       // attempt 先落盘：activate 抛错时仍保留激活前观测，不再丢掉整段 launch 事实。
       this.log.push({
-        op: "launch_activation_attempt",
+        op: `${phase}_activation_attempt`,
         attempt,
         at: this.nowIso(),
         startup: startupBefore,
@@ -554,16 +555,19 @@ export class NativeScenarioHarness {
         activation = this.input.activate();
       } catch (error) {
         this.log.push({
-          op: "launch_activation_error",
+          op: `${phase}_activation_error`,
           attempt,
           at: this.nowIso(),
           error: error.message,
         });
-        throw error;
+        // Real inputBoundary throws for a negative activation acknowledgement.
+        // Retry only this typed outcome, never an ownership/permission/transport error.
+        if (!(error instanceof OwnershipError) || error.reason !== "activation_unconfirmed") throw error;
+        activation = { ok: false, reason: error.reason };
       }
-      const startupAfter = this.observeStartup(`launch:after_activation${suffix}`);
+      const startupAfter = this.observeStartup(`${phase}:after_activation${suffix}`);
       this.log.push({
-        op: "launch_activation",
+        op: `${phase}_activation`,
         attempt,
         at: this.nowIso(),
         ...activation,
@@ -738,17 +742,8 @@ export class NativeScenarioHarness {
     const resolution = await this.waitTargetResolution(12_000);
     this.bindBatchTarget(resolution, { relaunch: true });
     this.input.recordRelaunch(previousPid, this.target.pid);
-    const startupBefore = this.observeStartup("relaunch:before_activation");
-    this.log.push({ op: "relaunch_activation_attempt", at: this.nowIso(), previous_pid: previousPid, startup: startupBefore });
-    const activation = this.input.activate();
-    this.log.push({
-      op: "relaunch_activation",
-      at: this.nowIso(),
-      previous_pid: previousPid,
-      ...activation,
-      startup_before: startupBefore,
-      startup_after: this.observeStartup("relaunch:after_activation"),
-    });
+    await this.waitLaunchSettled();
+    await this.activateWithRetry({ phase: "relaunch" });
   }
 
   // 在真实作品菜单里尝试切到目标作品；不重启应用（重启必须在 restore 分型步内做，
@@ -803,14 +798,22 @@ export class NativeScenarioHarness {
 
   // 只走作者可见输入：定位/激活/聚焦/清空/键入/严格回读/点击发送。
   // 返回点击发送的起始时刻；是否已送达由调用方按可见页面或既有 wire 入口判断。
-  async rawSubmitAuthorText(text, label) {
+  async rawSubmitAuthorText(text, label, { composerLabel = null, sendLabel = null } = {}) {
     this.checkSupervisor();
     const startedAt = this.nowIso();
+    const selectComposer = (nodes) => {
+      if (composerLabel === null) return this.findComposer(nodes);
+      const matches = nodes.filter(node => node.role === "AXTextField" &&
+        String(node.desc ?? "").includes(composerLabel) && isVisibleNode(node));
+      if (matches.length !== 1) throw new Error(`composer_identity_ambiguous:${label}`);
+      return matches[0];
+    };
     let nodes = this.dumpNodes();
-    let composer = this.findComposer(nodes);
+    let composer = selectComposer(nodes);
     if (!composer) throw new Error("composer_not_found");
     if (composer.enabled === false) throw new Error(`composer_disabled:${label}`);
-    const expected = composerExpectation(composer);
+    const expected = composerLabel === null ? composerExpectation(composer) :
+      { ...composerExpectation(composer), desc_contains: composerLabel };
     const input = this.ensureInput();
 
     // 激活返回/前台确认由边界记录；focused 必须指回同一个 composer path。
@@ -819,7 +822,7 @@ export class NativeScenarioHarness {
     input.focus(composer.path, expected);
     await sleep(350);
     const value = String(composer.value ?? "");
-    if (value.trim() !== "") {
+    if (value !== "") {
       input.clear(expected);
       await sleep(200);
     }
@@ -829,7 +832,7 @@ export class NativeScenarioHarness {
     let typedValue = "";
     const deadline = Date.now() + 6_000;
     while (Date.now() < deadline) {
-      composer = this.findComposer(this.dumpNodes());
+      composer = selectComposer(this.dumpNodes());
       typedValue = String(composer?.value ?? "");
       if (typedValue === text) break;
       await sleep(200);
@@ -838,7 +841,14 @@ export class NativeScenarioHarness {
       throw new Error(`composer_text_incomplete:${label}:got=${typedValue.length}:want=${text.length}`);
     }
     nodes = this.dumpNodes();
-    this.clickSend(nodes, expected);
+    if (sendLabel === null) this.clickSend(nodes, expected);
+    else {
+      const matches = nodes.filter(node => node.role === "AXButton" &&
+        (node.title === sendLabel || node.value === sendLabel) &&
+        isVisibleNode(node) && node.enabled !== false);
+      if (matches.length !== 1) throw new Error(`send_identity_ambiguous:${label}`);
+      this.safeClick(matches[0], label);
+    }
     return startedAt;
   }
 

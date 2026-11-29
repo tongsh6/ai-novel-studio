@@ -1,10 +1,13 @@
-// B31 原生补验：仅 T3/T4/T5 前提用协议 seed；被测输入/选择/回复由系统 UI 操作。
+// B31/R08: desktop task selection and real persisted steer replay (Q3D shared obligation).
 import fs from "node:fs";
 import path from "node:path";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { randomUUID } from "node:crypto";
-import { B31QuestionProof, B31_STRUCTURE_REPLIES, assertProtectedVersions } from "./lib/b31-question-proof.mjs";
+import { nativeOutboxPath } from "./lib/native_ui/workbench.mjs";
+import { DatabaseSync } from "node:sqlite";
+import { NativeScenarioHarness, frameBody, frameEvent, isVisibleNode } from "./lib/native_ui/scenario_driver.mjs";
+import { sleep, textOf } from "./lib/native_ui/driver.mjs";
 
 const [mode, artifact] = process.argv.slice(2), dir = path.resolve(artifact);
 const read = (file) => JSON.parse(fs.readFileSync(path.join(dir, file), "utf8"));
@@ -16,30 +19,6 @@ const request = async (url, body) => {
     ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}) });
   assert(response.ok, `${url}: ${response.status}`); return response.json();
 };
-const replyText = "直接在现有正文基础上扩写，增加场景、细节和心理描写，保持现有结构与情节不变。";
-
-async function snapshotFor(trial) {
-  const url = `/api/works/${trial.work_id}/sessions/${trial.session_id}`;
-  const snapshot = await request(url), transcript = [...snapshot.transcript];
-  let page = snapshot.transcript_page, pages = 1;
-  while (page.has_more_before) {
-    assert(pages < 20, "历史分页未收敛");
-    const older = await request(`${url}/transcript?before_id=${encodeURIComponent(page.before_id)}`);
-    transcript.unshift(...older.transcript); page = older.transcript_page; pages += 1;
-  }
-  assert.equal(new Set(transcript.map((row) => row.id)).size, transcript.length);
-  return { ...snapshot, transcript, evidence_pages_loaded: pages };
-}
-
-async function capture(trialId, checkpoint) {
-  assert(["T1", "T2"].includes(trialId));
-  assert(["after-original-reply", "after-questions-closed"].includes(checkpoint));
-  const trial = read("b31-trials.json").find((item) => item.id === trialId);
-  const file = `${trialId}-${checkpoint}.json`;
-  assert(!fs.existsSync(path.join(dir, file)), "检查点证据不得覆盖");
-  const snapshot = await snapshotFor(trial);
-  write(file, { captured_at: new Date().toISOString(), snapshot });
-}
 
 async function seed(trial, ordered) {
   const front = createRequire(new URL("../frontend/package.json", import.meta.url));
@@ -83,162 +62,227 @@ async function seed(trial, ordered) {
       const ack = await wait((f) => f[3] === "phx_reply" && f[1] === ref); assert.equal(ack[4].status, "ok");
       const runId = ack[4].response.run_id;
       const state = await wait((f) => f[3] === "agent_run_state" && f[4].run_id === runId && f[4].status === "awaiting_author", 120_000, runId);
-      if (kind === "question") {
-        await wait((f) => f[3] === "turn_result" && f[4].author_question?.run_id === runId, 30_000, runId);
-      } else {
-        assert.equal(state[4].profile_ref, "judgment_plan_v1", "plan seed 必须进入真实计划 profile");
-        assert(received.some((f) => f[3] === "agent_event" && f[4].run_ref === runId && f[4].event_type === "awaiting_author" && f[4].reason_codes.includes("plan_exhausted_without_completion")), "plan seed 必须因计划耗尽等待");
-        assert(!received.some((f) => f[3] === "turn_result" && f[4].author_question?.run_id === runId), "plan seed 不得变成明确问题");
-      }
-      trial.seed_runs[kind] = runId;
+      assert.equal(state[4].runtime_live, true);
+      assert.equal(state[4].goal.version, 1);
+      assert(received.some(f => f[3] === "agent_event" && f[4].run_ref === runId &&
+        f[4].event_type === "awaiting_author" && f[4].reason_codes.includes("no_progress")));
+      assert(!received.some(f => f[3] === "turn_result" && f[4].author_question?.run_id === runId));
+      const goal = state[4].goal.text.split("\n").map(s => s.trim()).find(Boolean);
+      trial.seed_runs[kind] = { run_id: runId, label: goal.length > 40 ? `${goal.slice(0, 40)}…` : goal };
     }
   } finally { ws.close(); }
 }
 
-async function prepare() {
-  assert(!fs.existsSync(path.join(dir, "b31-trials.json")), "不得覆盖已有批次");
-  const trials = [], token = ready.run_ref.slice(0, 8);
-  for (let n = 1; n <= 5; n++) {
-    const id = `T${n}`, title = `B31 原生 ${id} ${token}`;
-    const { work } = await request("/api/works", { title, genre: "赛博修仙", core_selling_point: "多个等待任务的输入归属", tone_preference: "冷静、清晰" });
-    const session = await request(`/api/works/${work.id}/sessions/resume`);
-    const trial = { id, title, work_id: work.id, session_id: session.active_session.id, seed_runs: {}, inputs: {
-      question: `第一章字数太少了，标记UA01AWAITSTEER-${id}-${token}。`,
-      plan: `先读完第01章正文，再调整章节大纲，最后更新主角当前状态，UA01PLANEXHAUST-${id}-${token}`,
-      plan_b: `先读完第02章正文，再调整章节大纲，最后更新主角状态，UA01PLANEXHAUST-T5B-${token}`,
-      plain: n <= 2 ? `处理重复第11章，只修正列表编号，保留你对已读正文的核对结论，B31CP2-${id}-${token}`
-        : n <= 4 ? `我回答上面那个问题：直接在现有正文基础上扩写，增加细节，B31CP2-${id}-${token}`
-          : `先保留当前计划，等我确认后再继续，B31CP2-T5A-${token}`,
-      reply: replyText, steer: `按已核对结果先出方案，继续推进第一章结构调整，B31CP2-T5B-${token}` }, additional_replies: B31_STRUCTURE_REPLIES };
-    if (n === 3) await seed(trial, ["plan", "question"]);
-    if (n === 4) await seed(trial, ["question", "plan"]);
-    if (n === 5) await seed(trial, ["plan", "plan_b"]);
-    trials.push(trial); write("b31-setup-progress.json", trials);
-  }
-  write("b31-trials.json", trials); console.log(JSON.stringify(trials.map(({ id, title, inputs }) => ({ id, title, inputs })), null, 2));
+function scope() {
+  assert.equal(ready.slice_id, "b31-author-reply-run-binding");
+  assert.equal(ready.provider, "slice_verify");
+  assert.equal(ready.browser_driver_started, false);
+  assert.equal(ready.app_mode, "embedded-native");
+  assert.equal(ready.bundle_identifier, "com.ai-novel-studio.app");
+  assert(ready.owned_ports.transport);
+  assert(/^b26-native-\d+$/.test(ready.desktop_profile));
+  assert.equal(fs.realpathSync(ready.backend_owner.database_path),
+    fs.realpathSync(path.join(dir, "database", "ai_novel_studio_test.sqlite3")));
 }
 
-async function verify() {
-  const evidence = read("native-ui-complete.json"), trials = read("b31-trials.json");
-  assert.deepEqual(trials.map((trial) => trial.id), ["T1", "T2", "T3", "T4", "T5"]);
-  assert.equal(evidence.harness_run_ref, ready.run_ref); assert.equal(evidence.driver, "cua-native-system-ui");
-  assert.equal(evidence.app_bundle, "com.ai-novel-studio.app"); assert.equal(ready.browser_driver_started, false);
-  assert(!fs.existsSync(path.join(dir, "ui-frames.json")));
-  const wire = lines("native-transport.jsonl"), received = wire.filter((r) => r.direction === "received" && !r.dropped);
-  const sent = wire.filter((r) => r.direction === "sent");
-  const workIds = new Set(trials.map((trial) => trial.work_id));
-  const providerCalls = fs.readdirSync(path.join(dir, "app-log")).filter((name) => name.endsWith(".jsonl"))
-    .flatMap((name) => lines(`app-log/${name}`)).filter((row) => row.event === "provider_gateway.complete.start" && workIds.has(row.work_id));
-  assert(providerCalls.length > 0 && providerCalls.every((row) => row.provider === "slice_verify"), "本批只允许确定性替身调用");
-  const ackRowFor = (row) => received.find((r) => r.at >= row.at && r.frame[1] === row.frame[1] && r.frame[2] === row.frame[2] && r.frame[3] === "phx_reply" && r.frame[4].status === "ok" && (row.frame[3] === "author_action"
-    ? r.frame[4].response?.submission_id === row.frame[4].action.payload.submission_id && r.frame[4].response?.action_id === row.frame[4].action.action_id
-    : r.frame[4].response?.turn_id === row.frame[4].turn_id));
-  const ackFor = (row) => ackRowFor(row)?.frame[4].response;
-  const stateOf = (runId, until = "9999") => received.filter((r) => r.at <= until && r.frame[3] === "agent_run_state" && r.frame[4].run_id === runId).at(-1)?.frame[4];
-  const ax = (name) => { const file = path.join(dir, name); assert(fs.statSync(file).mtimeMs >= Date.parse(ready.ready_at)); return fs.readFileSync(file, "utf8"); };
-  const results = [];
-  const questionProof = new B31QuestionProof();
-  for (const trial of trials) {
-    const topic = `workspace:${trial.work_id}`, scoped = sent.filter((r) => r.frame[2] === topic);
-    const inputs = scoped.filter((r) => r.frame[3] === "user_message");
-    const runFor = (kind) => trial.seed_runs[kind] || ackFor(inputs.find((r) => r.frame[4].text === trial.inputs[kind]))?.run_id;
-    const planId = runFor("plan"), questionId = trial.id === "T5" ? null : runFor("question");
-    assert(planId); if (questionId) assert.notEqual(planId, questionId);
-    const plains = inputs.filter((r) => r.frame[4].text === trial.inputs.plain);
-    assert.equal(plains.length, trial.id === "T1" ? 2 : 1);
-    assert.equal(new Set(plains.map((r) => ackFor(r)?.run_id)).size, plains.length);
-    const snapshot = await snapshotFor(trial);
-    write(`${trial.id}-verified-session.json`, snapshot);
-    for (const row of plains) {
-      const ack = ackFor(row); assert(ack?.run_id && ![planId, questionId, trial.seed_runs.plan_b].includes(ack.run_id));
-      const persisted = snapshot.transcript.filter((r) => r.submission_id === row.frame[4].turn_id);
-      assert.equal(persisted.length, 1); assert.equal(persisted[0].text, trial.inputs.plain); assert.equal(persisted[0].agent_run_id, ack.run_id);
-    }
-    if (trial.id !== "T5") {
-      const actions = scoped.filter((r) => r.frame[3] === "author_action");
-      const original = actions.filter((r) => r.frame[4].action.target_ref === questionId); assert.equal(original.length, 1);
-      const row = original[0], action = row.frame[4].action, ack = ackFor(row);
-      const question = snapshot.transcript.find((r) => r.turn_result?.author_question?.run_id === questionId)?.turn_result.author_question;
-      assert(question); assert.equal(question.status, "answered");
-      assert.equal(action.action_type, "author_choice"); assert.equal(action.target_ref, questionId);
-      assert.equal(action.source_turn_ref, question.source_turn_ref); assert.equal(action.payload.question_ref, question.question_ref);
-      assert.equal(action.payload.expected_goal_version, 1); assert.equal(action.payload.text, replyText);
-      assert.equal(ack?.goal_version, 2); assert.equal(ack?.status, "accepted");
-      assert.equal(stateOf(questionId, row.at)?.goal.version, 1); assert.equal(stateOf(planId)?.goal.version, 1);
-      assert.equal(stateOf(questionId)?.status, "completed");
-      assert.equal(scoped.filter((r) => r.frame[3] === "agent_command").length, 0);
-      const replyRows = snapshot.transcript.filter((r) => r.submission_id === action.payload.submission_id);
-      assert.equal(replyRows.length, 1); assert.equal(replyRows[0].text, replyText); assert.equal(replyRows[0].agent_run_id, questionId);
-      const source = snapshot.transcript.find((r) => r.turn_result?.author_question?.question_ref === action.payload.question_ref)?.turn_result;
-      questionProof.record({ source, action, receipt: ack, inputs: snapshot.transcript, at: row.at });
-      assert(ax(`${trial.id}-before-reply.ax.txt`).includes("有任务正在等待你的问题回复"));
-      const extras = actions.filter((r) => r.frame[4].action.target_ref !== questionId);
-      if (["T1", "T2"].includes(trial.id)) {
-        const plainIds = plains.map((r) => ackFor(r).run_id);
-        const afterOriginal = read(`${trial.id}-after-original-reply.json`);
-        assert(afterOriginal.captured_at >= ackRowFor(row).at);
-        assert(!extras.length || afterOriginal.captured_at <= extras[0].at);
-        const remaining = afterOriginal.snapshot.open_author_question_turn_results;
-        const initialRefs = snapshot.transcript.filter((r) => plainIds.includes(r.agent_run_id) && r.turn_result?.author_question?.goal_version === 1).map((r) => r.turn_result.author_question.question_ref);
-        assert.deepEqual(new Set(remaining.map((r) => r.author_question.question_ref)), new Set(initialRefs));
-        assert(remaining.every((r) => r.author_question.status === "open" && r.author_question.goal_version === 1));
-        if (remaining.length) {
-          const visible = ax(`${trial.id}-after-original-reply.ax.txt`);
-          assert(visible.includes("有任务正在等待你的问题回复"));
-          assert(!/button(?: \([^)]+\))? 发送调整(?:\n|,|$)/m.test(visible));
-        }
-        for (const extra of extras) {
-          const answer = extra.frame[4].action, receipt = ackFor(extra);
-          assert(plainIds.includes(answer.target_ref), "不能回答测例之外的任务");
-          const questionResult = snapshot.transcript.find((r) => r.turn_result?.author_question?.question_ref === answer.payload?.question_ref)?.turn_result;
-          assert(questionResult && questionResult.author_question.status === "answered");
-          questionProof.record({ source: questionResult, action: answer, receipt, inputs: snapshot.transcript, at: extra.at });
-          const protectedIds = [planId, questionId, ...plainIds].filter((id) => id !== answer.target_ref);
-          const versions = (at) => Object.fromEntries(protectedIds.map((id) => [id, stateOf(id, at)?.goal.version]));
-          assertProtectedVersions(versions(extra.at), versions(ackRowFor(extra).at), protectedIds);
-        }
-        const closed = read(`${trial.id}-after-questions-closed.json`);
-        assert(closed.captured_at >= (extras.at(-1) ? ackRowFor(extras.at(-1)).at : ackRowFor(row).at));
-        assert.equal(closed.snapshot.open_author_question_turn_results.length, 0);
-        assert(plainIds.every((id) => stateOf(id, closed.captured_at)?.status === "completed"), "不能以问题answered替代运行完成");
-        assert.equal(stateOf(planId, closed.captured_at)?.goal.version, 1);
-        assert.equal(stateOf(questionId, closed.captured_at)?.goal.version, 2);
-        const visible = ax(`${trial.id}-after-questions-closed.ax.txt`);
-        assert(/button(?: \([^)]+\))? 发送调整(?:\n|,|$)/m.test(visible) && !visible.includes("有任务正在等待你的问题回复"));
-      } else assert.equal(extras.length, 0);
-    } else {
-      assert.equal(scoped.filter((r) => r.frame[3] === "author_action").length, 0);
-      const cmds = scoped.filter((r) => r.frame[3] === "agent_command"); assert.equal(cmds.length, 1);
-      const row = cmds[0], command = row.frame[4], ack = ackFor(row);
-      assert.equal(command.command, "steer");
-      assert.equal(command.run_id, planId); assert.equal(command.expected_goal_version, 1); assert.equal(command.text, trial.inputs.steer);
-      assert.equal(ack?.resolved_run_id, planId); assert.equal(ack?.binding_source, "explicit_steer"); assert.equal(ack?.goal_version, 2);
-      assert.equal(stateOf(trial.seed_runs.plan_b)?.goal.version, 1);
-      const before = ax("T5-ambiguous.ax.txt"), focused = ax("T5-focused.ax.txt");
-      assert(before.includes("当前有多个任务在进行") && before.includes("选择要继续的任务"));
-      assert(focused.includes("将发给：「先读完第01章") && focused.includes("发送调整"));
-    }
-    results.push({ id: trial.id, work_id: trial.work_id, session_id: trial.session_id, plan_run_id: planId, question_run_id: questionId, plain_new_runs: plains.map((r) => ackFor(r).run_id) });
-  }
-  const t2 = results.find((r) => r.id === "T2"), journal = lines("native-driver-commands.jsonl");
-  const windows = [1, 2, 3].map((i) => {
-    const begin = journal.find((r) => r.op === "begin" && r.label === `T2-reload-${i}`), end = journal.find((r) => r.op === "finish" && r.id === begin?.id); assert(begin && end);
-    const scope = received.filter((r) => Date.parse(r.at) >= begin.at && Date.parse(r.at) <= end.at && r.frame[3] === "agent_run_state" && [t2.plan_run_id, t2.question_run_id].includes(r.frame[4].run_id));
-    const order = [...new Set(scope.map((r) => r.frame[4].run_id))]; assert.equal(order.length, 2);
-    assert(ax(`T2-reload-${i}.ax.txt`).includes("有任务正在等待你的问题回复")); return order;
-  });
-  assert.deepEqual(windows[0], windows[1]); assert.deepEqual(windows[1], windows[2]);
-  assert(evidence.screenshots.length >= 7);
-  for (const name of evidence.screenshots) { const file = path.resolve(dir, name); assert(file.startsWith(dir + path.sep)); assert(fs.statSync(file).mtimeMs >= Date.parse(ready.ready_at)); const magic = fs.readFileSync(file).subarray(0, 8).toString("hex"); assert(magic.startsWith("ffd8ff") || magic === "89504e470d0a1a0a"); }
-  write("summary.json", { slice_id: "b31-author-reply-run-binding", surface: "tauri", driver: evidence.driver, verified_at: new Date().toISOString(), trials: results, restore_orders: windows,
-    screenshots: evidence.screenshots, author_question_events: questionProof.events, assertions: ["all_measured_inputs_from_native_ui", "plain_inputs_new_runs", "explicit_question_source_binding", "other_runs_untouched", "stable_restore_order", "visible_target_selection", "steer_version_and_receipt", "unique_persisted_inputs", "additional_questions_preserve_binding", "all_questions_closed_before_steer"] });
-  write("author_question_events.json", questionProof.events);
-  console.log("B31 原生五场景对账通过");
+function outbox(trial, turnId) {
+  return nativeOutboxPath(ready, { ...trial, turn_id: turnId });
 }
-const run = () => mode === "prepare" ? prepare() : mode === "verify" ? verify() : mode === "capture" ? capture(...process.argv.slice(4)) : Promise.reject(new Error("unknown mode"));
-run().catch((error) => {
-  if (mode === "prepare" && !fs.existsSync(path.join(dir, "failure.json"))) {
-    write("failure.json", { at: new Date().toISOString(), phase: "CP0-seed", reason: error.message });
+
+function facts(trial, submissionId = null) {
+  const db = new DatabaseSync(ready.backend_owner.database_path, { readOnly: true });
+  try {
+    const runs = Object.values(trial.seed_runs).map(({ run_id }) => {
+      const row = db.prepare("SELECT id, work_id, session_id, goal_version, status FROM agent_runs WHERE id=?").get(run_id);
+      assert.equal(row?.work_id, trial.work_id);
+      assert.equal(row?.session_id, trial.session_id);
+      // Normalize SQLite's null-prototype rows at the evidence boundary; the saved JSON has ordinary object prototypes.
+      return { ...row };
+    });
+    const inputs = submissionId ? db.prepare("SELECT content FROM interactions WHERE workspace_id=? AND session_id=? AND role='user' AND json_extract(content, '$.submission_id')=?")
+      .all(trial.work_id, trial.session_id, submissionId).map(row => JSON.parse(row.content)) : [];
+    return { runs, inputs };
+  } finally { db.close(); }
+}
+function byName(nodes, title) {
+  const found = nodes.filter(n => n.role === "AXButton" && n.enabled !== false && isVisibleNode(n) &&
+    [n.title, n.value, n.desc].includes(title));
+  assert(found.length <= 1, "ambiguous button: " + title);
+  return found[0];
+}
+
+async function drive() {
+  scope();
+  const h = new NativeScenarioHarness(dir);
+  return h.runJourney(async () => {
+    const token = ready.run_ref.slice(0, 8);
+    const title = "B31 当前桌面输入 " + token;
+    const { work } = await request("/api/works", { title, genre: "赛博修仙",
+      core_selling_point: "稳定任务绑定", tone_preference: "冷静、清晰" });
+    const resume = await request(`/api/works/${work.id}/sessions/resume`);
+    const trial = { id: "native-binding", title, work_id: work.id, session_id: resume.active_session.id,
+      seed_runs: {}, inputs: {
+        a: `请核对作品档案的简介面是否一致；诊断标记 UA01NOPROGRESS-A-${token}。`,
+        b: `请核对作品档案的简介面有无矛盾；诊断标记 UA01NOPROGRESS-B-${token}。`,
+        plain: `关于故事节奏，只交流观点，不生成候选。B31-${token}`,
+        steer: `关于故事节奏，这轮只交流观点，不生成候选。B31-STEER-${token}`,
+      } };
+    await seed(trial, ["a", "b"]);
+    const ids = Object.values(trial.seed_runs).map(x => x.run_id);
+    const snapshot = await request(`/api/works/${work.id}/sessions/${trial.session_id}`);
+    assert.equal(snapshot.open_author_question_turn_results.length, 0);
+    const before = facts(trial);
+    assert(before.runs.every(r => r.goal_version === 1 && r.status === "awaiting_author"));
+    write("b31-native-setup.json", { trial, before });
+    await h.runStep("maintenance", "launch", () => h.rawLaunchApp());
+    await h.runStep("maintenance", "workbench", () => h.rawWaitWorkbenchSettled("binding"));
+    await h.runStep("maintenance", "select_work", () => h.rawSwitchWork(title, "binding"));
+    const selected = trial.seed_runs.a;
+    async function waitAmbiguous(label) {
+      return h.pollAx((text, nodes) => text.includes("同步已连接") &&
+        ids.length === 2 && byName(nodes, trial.seed_runs.a.label) &&
+        byName(nodes, trial.seed_runs.b.label) && !h.findButton(nodes, "发送调整"),
+        30_000, label);
+    }
+    await h.runStep("maintenance", "ambiguous", () => waitAmbiguous("ambiguous"));
+    h.capture("01-ambiguous");
+    const plain = await h.runStep("input", "new_discussion", () => h.rawTypeAndSend(trial.inputs.plain, "plain"));
+    const plainAck = await h.runStep("ack", "plain_ack", () => h.pollWire(w => h.ackFor(w, plain), 30_000, "plain_ack"));
+    const plainRun = frameBody(plainAck).response.run_id;
+    assert(!ids.includes(plainRun));
+    await h.runStep("turn", "plain_complete", () => h.pollWire(w => w.find(r =>
+      r.direction === "received" && !r.dropped && r.at >= plain.at && frameEvent(r) === "agent_run_state" &&
+      frameBody(r)?.run_id === plainRun && frameBody(r)?.status === "completed"), 60_000, "plain_complete"));
+    assert.deepEqual(facts(trial), before);
+    // Reopening is the actual desktop lifecycle, not a browser reload.
+    await h.runStep("restore", "reopen_before_selection", () => h.rawCloseAppAndRelaunch());
+    const restored = await h.runStep("maintenance", "restored_selector", () => waitAmbiguous("restored_selector"));
+    h.capture("02-restored");
+    await h.runStep("input", "select_old_task", async () => {
+      h.safeClick(byName(restored.nodes, selected.label), "selected_task");
+      await h.pollAx((text) => text.includes(`将发给：「${selected.label}」`), 15_000, "visible_target");
+    });
+    h.capture("03-selected");
+    const beforePid = h.target.pid;
+    write("transport-control.json", { drop_next_steer_ack: {
+      work_id: trial.work_id, session_id: trial.session_id, run_id: selected.run_id } });
+    const steer = await h.runStep("input", "send_selected_steer", async () => {
+      const at = await h.rawSubmitAuthorText(trial.inputs.steer, "steer",
+        { composerLabel: "调整当前任务", sendLabel: "发送调整" });
+      return h.pollWire(w => w.find(r => r.direction === "sent" && r.at >= at &&
+        frameEvent(r) === "agent_command" && frameBody(r)?.command === "steer" &&
+        frameBody(r)?.text === trial.inputs.steer), 15_000, "steer_sent");
+    });
+    const sent = frameBody(steer);
+    assert.equal(sent.run_id, selected.run_id);
+    assert.equal(sent.expected_goal_version, 1);
+    assert.equal(sent.work_id, trial.work_id);
+    assert.equal(sent.session_id, trial.session_id);
+    const lost = await h.runStep("ack", "committed_receipt_lost", () => h.pollWire(w =>
+      w.find(r => r.fault === "steer_ack_lost_until_close" && r.submission_id === sent.turn_id),
+      30_000, "receipt_lost"));
+    assert.equal(lost.response.status, "ok");
+    assert.equal(lost.response.response.goal_version, 2);
+    const file = outbox(trial, sent.turn_id);
+    const stored = readAbsolute(file);
+    assert.deepEqual(stored, sent, "native Rust outbox differs from first wire submission");
+    write("b31-native-outbox-before.json", { path: file, payload: stored, pid: beforePid });
+    const committed = facts(trial, sent.turn_id);
+    assert.equal(committed.inputs.length, 1);
+    assert.equal(committed.runs[0].goal_version, 2);
+    assert.deepEqual(committed.runs[1], before.runs[1]);
+    write("b31-native-committed.json", committed);
+    await h.runStep("restore", "reopen_lost_receipt", () => h.rawCloseAppAndRelaunch());
+    assert.notEqual(h.target.pid, beforePid);
+    const replay = await h.runStep("ack", "replay_receipt", () => h.pollWire(w => w.find(r =>
+      r.direction === "received" && !r.dropped && r.at > lost.at && frameEvent(r) === "phx_reply" &&
+      frameBody(r)?.status === "ok" && frameBody(r)?.response?.turn_id === sent.turn_id),
+      60_000, "replay_ack"));
+    assert.equal(frameBody(replay).response.run_id, selected.run_id);
+    assert.equal(frameBody(replay).response.goal_version, 2);
+    await h.runStep("maintenance", "outbox_cleared", async () => {
+      const deadline = Date.now() + 15_000;
+      while (fs.existsSync(file) && Date.now() < deadline) { h.checkSupervisor(); await sleep(200); }
+      assert(!fs.existsSync(file), "accepted submission still in actual outbox");
+      await h.pollAx(text => text.includes("同步已连接") && text.includes(trial.inputs.steer), 30_000, "recovered_input");
+    });
+    h.capture("04-restored-after-replay");
+    write("b31-native-final.json", { after: facts(trial, sent.turn_id),
+      outbox_cleared: !fs.existsSync(file), before_pid: beforePid, after_pid: h.target.pid });
+    h.writeDriverLog("b31-native-driver-log.json", { slice_id: ready.slice_id, measured: { plain_turn: frameBody(plain).turn_id, steer_turn: sent.turn_id } });
+    h.writeUiComplete(ready.slice_id);
+  });
+}
+
+function readAbsolute(file) { return JSON.parse(fs.readFileSync(file, "utf8")); }
+
+async function verify() {
+  scope();
+  const completed = read("native-ui-complete.json");
+  assert.equal(completed.harness_run_ref, ready.run_ref);
+  assert.equal(completed.scope, ready.slice_id);
+  assert.equal(completed.app_bundle, ready.bundle_identifier);
+  assert.equal(completed.driver, "ax-native-system-ui");
+  assert(!fs.existsSync(path.join(dir, "ui-frames.json")));
+  const { trial, before } = read("b31-native-setup.json");
+  const saved = read("b31-native-outbox-before.json");
+  const final = read("b31-native-final.json");
+  const wire = lines("native-transport.jsonl");
+  const sent = saved.payload, selected = trial.seed_runs.a.run_id;
+  const steerRows = wire.filter(r => r.direction === "sent" && frameEvent(r) === "agent_command" &&
+    frameBody(r)?.turn_id === sent.turn_id);
+  assert(steerRows.length >= 2);
+  for (const row of steerRows) assert.deepEqual(frameBody(row), sent);
+  assert.equal(sent.run_id, selected);
+  assert.equal(sent.expected_goal_version, before.runs[0].goal_version);
+  assert.equal(sent.text, trial.inputs.steer);
+  assert.equal(saved.path, outbox(trial, sent.turn_id));
+  assert.equal(saved.pid, final.before_pid);
+  assert.notEqual(final.before_pid, final.after_pid);
+  const loss = wire.find(r => r.fault === "steer_ack_lost_until_close" && r.submission_id === sent.turn_id);
+  const receipt = wire.find(r => r.direction === "received" && !r.dropped && r.at > loss?.at &&
+    frameEvent(r) === "phx_reply" && frameBody(r)?.response?.turn_id === sent.turn_id);
+  assert.equal(loss?.response?.status, "ok");
+  for (const body of [loss.response.response, frameBody(receipt)?.response]) {
+    assert.equal(body?.received, true);
+    assert.equal(body?.run_id, selected);
+    assert.equal(body?.resolved_run_id, selected);
+    assert.equal(body?.binding_source, "explicit_steer");
+    assert.equal(body?.goal_version, 2);
   }
-  console.error(error); process.exitCode = 1;
-});
+  const plain = wire.filter(r => r.direction === "sent" && frameEvent(r) === "user_message" &&
+    frameBody(r)?.text === trial.inputs.plain);
+  assert.equal(plain.length, 1);
+  const plainId = frameBody(plain[0]).turn_id;
+  const plainReceipt = wire.find(r => r.direction === "received" && !r.dropped &&
+    frameEvent(r) === "phx_reply" && frameBody(r)?.response?.turn_id === plainId);
+  assert(frameBody(plainReceipt)?.response?.run_id);
+  assert(!Object.values(trial.seed_runs).some(x => x.run_id === frameBody(plainReceipt).response.run_id));
+  const persisted = facts(trial, sent.turn_id);
+  assert.equal(persisted.inputs.length, 1);
+  const input = persisted.inputs[0];
+  assert.equal(input.text, trial.inputs.steer);
+  assert.equal(input.agent_run_id, selected);
+  assert.equal(input.goal_version, 2);
+  assert.equal(persisted.runs[0].goal_version, 2);
+  assert.deepEqual(persisted.runs[1], before.runs[1]);
+  assert(final.outbox_cleared && !fs.existsSync(saved.path));
+  const visible = name => fs.readFileSync(path.join(dir, name + ".ax.txt"), "utf8");
+  assert(visible("01-ambiguous").includes("选择要继续的任务"));
+  assert(visible("02-restored").includes("选择要继续的任务"));
+  assert(visible("03-selected").includes(trial.seed_runs.a.label));
+  assert(visible("04-restored-after-replay").includes(trial.inputs.steer));
+  assert(completed.screenshots.length >= 4);
+  write("summary.json", { slice_id: ready.slice_id, surface: "tauri", driver: completed.driver,
+    provider: "slice_verify", all_checks_passed: true, harness_run_ref: ready.run_ref,
+    work_id: trial.work_id, session_id: trial.session_id, submission: sent, before, persisted,
+    plain_turn: plainId, replay_count: steerRows.length, dropped_committed_ack: true,
+    native_outbox_verified: true, outbox_cleared: true, app_pids: [final.before_pid, final.after_pid],
+    screenshots: completed.screenshots,
+    scope: "B31 native selection + Q3D steer replay only; B26 and Q3D other fault cases not certified" });
+  console.log("B31 desktop selection and native steer replay verified");
+}
+
+if (mode === "drive") await drive();
+else if (mode === "verify") await verify();
+else throw new Error("usage: node scripts/native_b31_evidence.mjs drive|verify <artifact-dir>");

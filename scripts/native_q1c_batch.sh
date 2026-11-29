@@ -5,7 +5,7 @@
 # 窗口并等待外部 driver 的 typed wait 账；driver 必须由本脚本在 ready 之后拉起，否则
 # supervisor 会按 driver_idle 预算 fail-fast（不是产品缺陷）。
 #
-# 前置：预注册 artifacts/model-contracts/q1c-native/preregistration.json；provider=slice_verify，
+# 前置：AC01 当前预注册 preregistration-ac01-20261128.json（旧预注册保留）；provider=slice_verify，
 # 不加载真实模型；批次失败只读保留，不覆盖既有目录。
 #
 # 用法：
@@ -36,7 +36,7 @@ case "${1:-}" in
 esac
 
 STATE_DIR="$ROOT/artifacts/q1c-native"
-PREREG="$ROOT/artifacts/model-contracts/q1c-native/preregistration.json"
+PREREG="$ROOT/artifacts/model-contracts/q1c-native/preregistration-ac01-20261128.json"
 if [[ -z "$TAG" ]]; then
   echo "usage: bash scripts/native_q1c_batch.sh [--detach|--status] <tag>" >&2
   exit 64

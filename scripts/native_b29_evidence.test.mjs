@@ -80,6 +80,69 @@ test("B29 内容替换、重复 capture、错运行、错作者基线和交付�
   }
 });
 
+function clarificationFixture() {
+  const fixture = capturedCandidateFixture();
+  const { wire, turn } = fixture;
+  const question = "请确认哪一位沈砚？";
+  const options = [{ label: "沈砚（别名 老沈）", value: "character:shen" },
+    { label: "沈砚（别名 小沈）", value: "character:small" }];
+  const questionTurn = "turn-b29:question:q";
+  Object.assign(turn.result, {
+    turn_id: questionTurn, phase: "awaiting_author", status: "needs_selection",
+    next_action: "waiting_for_author", assistant_message: { text: question },
+    agent_run: { run_id: "run-b29", parent_turn_ref: "turn-b29", status: "awaiting_author" },
+    author_question: { question_ref: "question:q", status: "open", run_id: "run-b29",
+      source_turn_ref: questionTurn, goal_version: 1, provider_call_ref: "call:q", question, options },
+    available_actions: options.map(option => ({ action_type: "author_choice", enabled: true,
+      response_kind: "choice", target_ref: "run-b29", source_turn_ref: questionTurn,
+      question_ref: "question:q", expected_goal_version: 1, trace_ref: "call:q",
+      candidate_ref: option.value, label: option.label })),
+  });
+  wire[3].frame[4].status = "awaiting_author";
+  const nodes = fixture.nodes.filter(node => !node.path.startsWith("0/1/1/5") && node.path !== "0/1/1/6");
+  nodes.push(
+    { path: "0/1/1/5", role: "AXGroup", title: "创作问题记录" },
+    { path: "0/1/1/5/0", role: "AXStaticText", value: question },
+    { path: "0/1/1/5/1", role: "AXStaticText", value: "等待你的回答" },
+    { path: "0/1/2", role: "AXGroup", title: "回答当前问题" },
+    ...options.map((option, i) => ({ path: "0/1/2/" + i, role: "AXButton", enabled: true, title: option.label })),
+  );
+  return { ...fixture, nativeView: { nodes, message: turn.message.frame[4].text, baselineAuthorCount: 0 },
+    seed: { shen_character_id: "shen", shen_small_character_id: "small" } };
+}
+
+test("B29 澄清必须等待真实同轮问题，不能把等待当作普通完成", () => {
+  const fixture = clarificationFixture();
+  try {
+    const { wire, turn, nativeView, seed } = fixture;
+    const deliver = () => nativeEvidence.b29TurnDelivery(wire, turn.message, turn.ack, "awaiting_author");
+    const visible = () => nativeEvidence.b29ClarificationVisible({ turnResult: turn.result, nativeView, seed });
+    assert.equal(deliver().body, turn.result);
+    assert.equal(visible(), true);
+    assert.throws(() => nativeEvidence.b29TurnDelivery(wire, turn.message, turn.ack));
+    const question = turn.result.author_question;
+    delete turn.result.author_question;
+    assert.throws(deliver);
+    turn.result.author_question = question;
+    question.run_id = "other-run";
+    assert.throws(deliver);
+    question.run_id = "run-b29";
+    turn.result.adoption_state.pending.push({ artifact_type: "character_profile_revision" });
+    assert.throws(deliver);
+    turn.result.adoption_state.pending.pop();
+    turn.result.available_actions[1].target_ref = "other-run";
+    assert.equal(visible(), false);
+    turn.result.available_actions[1].target_ref = "run-b29";
+    nativeView.nodes.find(node => node.title === question.options[1].label).enabled = false;
+    assert.equal(visible(), false);
+    nativeView.nodes.find(node => node.title === question.options[1].label).enabled = true;
+    nativeView.nodes.find(node => node.value === question.question).value = "另一轮的问题";
+    assert.equal(visible(), false);
+    wire[3].frame[4].status = "completed";
+    assert.throws(deliver);
+  } finally { fs.rmSync(fixture.dir, { recursive: true, force: true }); }
+});
+
 const NO_CHANGE_MODEL = "MODEL_41c9\n老沈的主角身份已经登记。";
 const NO_CHANGE_SYSTEM = "沈砚（别名：老沈；灯楼查账人；主角）本次无需修改；角色档案未发生变更。";
 function noChangeFixture() {
@@ -90,9 +153,9 @@ function noChangeFixture() {
   nativeView.nodes.find((node) => node.path === "0/1/1/5/0").value = "系统核对结果";
   nativeView.nodes.find((node) => node.path === "0/1/1/5/1").value = NO_CHANGE_SYSTEM;
   nativeView.nodes = nativeView.nodes.filter((node) => node.path !== "0/1/1/6");
-  return { nativeView, tokens: loadForbiddenTokens(), turnResult: { assistant_message: { text: NO_CHANGE_MODEL }, actions: [],
-    adoption_state: { pending: [] }, ui_cards: [
-      { card_type: "result_card", title: "系统核对结果", body: NO_CHANGE_SYSTEM, actions: [] },
+  return { nativeView, tokens: loadForbiddenTokens(), turnResult: { assistant_message: { text: NO_CHANGE_MODEL }, available_actions: [],
+    ui_cards: [
+      { card_type: "result_card", title: "系统核对结果", body: NO_CHANGE_SYSTEM },
     ] } };
 }
 
@@ -101,9 +164,12 @@ test("同轮 no_change 保留模型换行原文并交付唯一无动作系统结
   for (const alter of [
     (v) => { v.turnResult.assistant_message.text = NO_CHANGE_SYSTEM; },
     (v) => { v.turnResult.ui_cards.push(clone(v.turnResult.ui_cards[0])); },
-    (v) => { v.turnResult.adoption_state.pending.push({ artifact_type: "character_profile_revision" }); },
-    (v) => { v.turnResult.actions.push({ action_id: "save" }); },
-    (v) => { v.turnResult.ui_cards[0].actions.push({ action_id: "save" }); },
+    (v) => { v.turnResult.adoption_state = { pending: [{ artifact_type: "character_profile_revision" }] }; },
+    (v) => { v.turnResult.available_actions.push({ action_id: "save" }); },
+    (v) => { v.turnResult.actions = []; },
+    (v) => { v.turnResult.ui_cards[0].actions = []; },
+    (v) => { v.turnResult.adoption_state = { pending: null }; },
+    (v) => { delete v.turnResult.available_actions; },
     (v) => { v.nativeView.nodes.find((node) => node.path === "0/1/1/3/0").frame[1] = -200; },
     (v) => { v.nativeView.baselineAuthorCount = 1; },
     (v) => { v.nativeView.nodes.find((node) => node.path === "0/1/1/5/1").frame[1] = 710; },

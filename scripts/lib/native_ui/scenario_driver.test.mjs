@@ -692,6 +692,29 @@ test("两次 activate 都 unconfirmed 时抛 activation_unconfirmed（attempt �
   assert.equal(harness.log.filter((entry) => entry.op === "launch_activation").length, 2);
 });
 
+test("typed unconfirmed activation from input boundary retries once; other errors do not", async () => {
+  const settled = { ok: true, is_finished_launching: true, ax_window_count: 1 };
+  for (const [reasons, expectedCalls, passes] of [
+    [["activation_unconfirmed", null], 2, true],
+    [["activation_unconfirmed", "activation_unconfirmed"], 2, false],
+    [["not_frontmost"], 1, false],
+    [["target_identity_changed"], 1, false],
+  ]) {
+    const calls = [];
+    const { harness } = makeHarness({ dump: () => [], screenshot: () => ({ ok: true }) });
+    let index = 0;
+    stubLaunchSeams(harness, { calls, startups: [settled], activate: () => {
+      const reason = reasons[index++];
+      if (reason) throw new OwnershipError(reason, { gesture: "activate", ok: false });
+      return { ok: true, activation: { confirmed: true } };
+    } });
+    if (passes) await harness.rawLaunchApp();
+    else await assert.rejects(() => harness.rawLaunchApp());
+    assert.equal(calls.filter(call => call === "activate").length, expectedCalls);
+    assert.equal(harness.log.filter(entry => entry.op === "launch_activation_attempt").length, expectedCalls);
+  }
+});
+
 test("rawLaunchApp keeps pre-activation startup facts when the first activation fails", async () => {
   const launchFacts = { ok: true, is_finished_launching: false, is_active: false, ax_window_count: 0, has_ax_window: false };
   const calls = [];

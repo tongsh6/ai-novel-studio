@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+
 const list = (value) => (Array.isArray(value) ? value : []);
 
 function firstPresent(...values) {
@@ -78,6 +80,19 @@ export function actionResultBindsArtifact(body, action) {
       body?.artifact_id !== undefined &&
       body.artifact_id === action.target_ref &&
       actionMatchesArtifact(body, action.target_ref),
+  );
+}
+
+// ShortAuthorActionReceipt persists semantic result first, then adds the row's ID to the wire.
+export function persistedAdoptionReceiptMatchesWire(row, receipt) {
+  const persisted = row?.result;
+  const id = receipt?.receipt_id;
+  return Boolean(
+    typeof id === "string" && id.trim() !== "" && row?.id === id &&
+      persisted?.decision === "ACCEPTED" && persisted.decided_by === "author" &&
+      (!Object.hasOwn(persisted, "receipt_id") || persisted.receipt_id === id) &&
+      Object.entries(receipt).filter(([key]) => !["decision", "receipt_id"].includes(key))
+        .every(([key, value]) => Object.hasOwn(persisted, key) && isDeepStrictEqual(persisted[key], value)),
   );
 }
 

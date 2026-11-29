@@ -65,13 +65,16 @@ function currentAuthorBoundary({ nodes, message, baselineAuthorCount, workTitle 
 }
 
 export function b29RoleNoChangeVisible({ turnResult, nativeView, visibleText, replyText, tokens } = {}) {
-  const cards = turnResult?.ui_cards, pending = turnResult?.adoption_state?.pending;
+  const cards = turnResult?.ui_cards, adoption = turnResult?.adoption_state;
   const reply = turnResult?.assistant_message?.text;
-  if (!Array.isArray(cards) || cards.length !== 1 || !Array.isArray(pending) || pending.length !== 0 ||
-      !Array.isArray(turnResult?.actions) || turnResult.actions.length !== 0 || !nonBlank(reply)) return false;
+  const noPending = adoption == null ||
+    (isObject(adoption) && Array.isArray(adoption.pending) && adoption.pending.length === 0);
+  if (!Array.isArray(cards) || cards.length !== 1 || !noPending ||
+      !Array.isArray(turnResult?.available_actions) || turnResult.available_actions.length !== 0 ||
+      Object.hasOwn(turnResult, "actions") || !nonBlank(reply)) return false;
   const card = cards[0];
   if (card.card_type !== "result_card" || card.title !== "系统核对结果" ||
-      !Array.isArray(card.actions) || card.actions.length !== 0 || !nonBlank(card.body) ||
+      Object.hasOwn(card, "actions") || !nonBlank(card.body) ||
       !["沈砚", "老沈", "灯楼查账人", "主角", "本次无需修改", "角色档案未发生变更"].every((part) => card.body.includes(part)) ||
       !isObject(tokens) || !scanAuthorVisibleTexts([card.title, card.body], { tokens }).ok) return false;
   if (nativeView) {

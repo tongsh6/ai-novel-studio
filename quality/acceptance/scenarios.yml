@@ -756,7 +756,7 @@ scenarios:
     tier: nightly
     surface: tauri
     manifest: quality/acceptance/scenarios/au02-candidate-adoption-bridge.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
+    driver: scripts/native_au02_direction.mjs
     entrypoint: scripts/quality_accept.sh au02-candidate-adoption-bridge --surface tauri
   - id: au02-natural-exploration-no-slot-form
     title: "模糊想法自然探索且不弹机械表单"
@@ -1416,7 +1416,7 @@ scenarios:
     surface: tauri
     default_provider: slice_verify
     manifest: quality/acceptance/scenarios/q3d-message-delivery-recovery.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
+    driver: scripts/native_q3d_delivery.mjs
     entrypoint: scripts/quality_accept.sh q3d-message-delivery-recovery --surface tauri
   - id: q3d-long-session-adoption-state
     title: "Q3D 长会话完整待办与旧候选采纳"
@@ -1592,8 +1592,9 @@ scenarios:
     title: "B26 明确问题选项与自由回复的持久回环"
     tier: nightly
     surface: tauri
+    default_provider: slice_verify
     manifest: quality/acceptance/scenarios/b26-author-question-roundtrip.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
+    driver: scripts/native_b26_drive.mjs
     entrypoint: scripts/quality_accept.sh b26-author-question-roundtrip --surface tauri
   - id: b27-prompt-lifecycle-consistency
     title: "B27 统一任务语义真实工作台生命周期（判断/计划→writer/evaluator→待采纳→显式采纳→摘要/trace→刷新→下一轮）"
@@ -1604,12 +1605,12 @@ scenarios:
     driver: frontend/slice-verify/external-ui-driver.mjs
     entrypoint: bash scripts/quality_accept.sh b27-prompt-lifecycle-consistency --surface tauri
   - id: b31-author-reply-run-binding
-    title: "B31 作者补充输入与待回复任务的稳定绑定（多 awaiting run 归属/显式问题/恢复序）"
+    title: "B31 原生任务选择与不可变 steer 提交及桌面重传"
     tier: nightly
     surface: tauri
     default_provider: slice_verify
     manifest: quality/acceptance/scenarios/b31-author-reply-run-binding.yml
-    driver: frontend/slice-verify/external-ui-driver.mjs
+    driver: scripts/native_b31_evidence.mjs
     entrypoint: bash scripts/quality_accept.sh b31-author-reply-run-binding --surface tauri
   - id: b28-whole-chapter-revision
     title: "B28 整章修订/排版范围/同章采纳（真实工作台闭环）"
@@ -1680,16 +1681,6 @@ scenarios:
 # B41 CP1：非执行 manifest 的受控登记。draft 永不执行、永不计 PASS；
 # scenarios/ 下每个 yml 必须出现在 scenarios 或 drafts 中，否则门禁硬失败。
 drafts:
-  - id: b27-natural-author-intent
-    manifest: quality/acceptance/scenarios/b27-natural-author-intent.yml
-    reason: >-
-      draft（driver 未实现）：B27 自然语言意图→创作效果的 Tauri 场景草案；
-      driver 实现并取得真实 Tauri PASS 后，按 B40 判断纪元重锚口径评估转 active。
-  - id: b34-author-intent-corpus-fixtures
-    manifest: quality/acceptance/scenarios/b34-author-intent-corpus-fixtures.yml
-    reason: >-
-      draft（无外部 driver）：B34 确定性 fixture manifest，映射 CP1 契约到 slice_verify
-      判断 fixture + application/agent 确定性测试；CP3 真实模型 scoped 验证另行登记。
   - id: b87-r01-request-cost
     manifest: quality/acceptance/scenarios/b87-r01-request-cost.yml
     reason: >-

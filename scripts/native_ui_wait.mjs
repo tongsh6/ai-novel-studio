@@ -8,7 +8,7 @@ import { nativeExecutablePath } from "./lib/native_app_ownership.mjs";
 import { ownProcesses } from "./lib/native_ui/process_observation.mjs";
 import { runProgressWindow } from "./lib/native_ui/live_run_wait.mjs";
 import { readConfig } from "./lib/native_ui/authoring_capture_evidence.mjs";
-import { transport } from "./lib/native_ui/scenario_evidence.mjs";
+import { read, scenarioRunWaitPolicy, transport } from "./lib/native_ui/scenario_evidence.mjs";
 
 export const budgets = Object.freeze({ input: 30_000, ack: 30_000, turn: 120_000,
   candidate: 120_000, adoption: 90_000, maintenance: 180_000, export: 60_000, restore: 30_000 });
@@ -160,7 +160,11 @@ function publishRestart(dir, kind, value) {
 
 function backendReady(dir) {
   const ready = readJson(path.join(dir, "native-driver-ready.json")), owner = ready.backend_owner;
-  assert(ready.slice_id === "b71-first-consumer" && ready.provider === "splash", "backend_restart_not_enabled");
+  assert(
+    (ready.slice_id === "b71-first-consumer" && ready.provider === "splash") ||
+    (ready.slice_id === "q3d-message-delivery-recovery" && ready.provider === "slice_verify"),
+    "backend_restart_not_enabled",
+  );
   assert(typeof ready.run_ref === "string" && ready.run_ref !== "" && owner &&
     positivePid(owner.runner_pid) && positivePid(owner.backend_pid) &&
     owner.runner_pid !== owner.backend_pid, "backend_owner_missing");
@@ -175,10 +179,21 @@ function backendDatabase(dir, configuredPath) {
   return { path: expected, dev: String(stat.dev), ino: String(stat.ino) };
 }
 
+function registeredRunWaitPolicy(dir, ready) {
+  if (ready.slice_id === "b33-authoring-intent-judgment-reliability") {
+    const config = read(dir, "native-b33-config.json");
+    assert.equal(config.slice_id, ready.slice_id, "wait_policy_slice_mismatch");
+    assert.equal(config.run_ref, ready.run_ref, "wait_policy_run_mismatch");
+    assert.equal(config.provider, ready.provider, "wait_policy_provider_mismatch");
+    return scenarioRunWaitPolicy(dir, config);
+  }
+  return readConfig(dir).run_wait_policy ?? null;
+}
+
 function waitLedgerFor(dir, ready) {
   let policy;
   return new WaitLedger(Date.parse(ready.ready_at), budgetsFor(ready.provider), {
-    policy: () => (policy ??= readConfig(dir).run_wait_policy ?? null),
+    policy: () => (policy ??= registeredRunWaitPolicy(dir, ready)),
     wire: () => transport(dir),
   });
 }

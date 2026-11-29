@@ -247,17 +247,53 @@ export function createQuestionTransportProxy({ target, controlPath, logPath }) {
           lostResult = { turn_id: frame[4].turn_id };
           log({ fault: "armed_result_loss", ...lostResult });
         }
+        const messageFault = control.drop_next_message_ack;
+        const userScopeMatches = (scope) => scope && frame[3] === "user_message" &&
+          frame[4]?.work_id === scope.work_id && frame[4]?.session_id === scope.session_id;
+        if (userScopeMatches(messageFault)) {
+          if (!["hold", "disconnect"].includes(messageFault.mode)) throw new Error("invalid message ACK fault mode");
+          consume(control, "drop_next_message_ack");
+          lostReply = { ref: frame[1], submission_id: frame[4].turn_id,
+            hold_until_close: messageFault.mode === "hold", message_fault: true };
+          log({ fault: "armed_message_ack_loss", ...lostReply });
+        }
+        if (userScopeMatches(control.reject_next_message_scope)) {
+          consume(control, "reject_next_message_scope");
+          // Record both the genuine client submission and the actual invalid upstream frame.
+          log({ direction: "sent", frame: structuredClone(frame), forwarded: false });
+          frame[4].work_id = "external-wrong-work";
+          log({ fault: "tampered_message_scope", submission_id: frame[4].turn_id, upstream_frame: frame });
+          forward(JSON.stringify(frame), false);
+          return;
+        }
+        const steerFault = control.drop_next_steer_ack;
+        if (steerFault && frame[3] === "agent_command" && frame[4]?.command === "steer" &&
+            frame[4].work_id === steerFault.work_id && frame[4].session_id === steerFault.session_id &&
+            frame[4].run_id === steerFault.run_id) {
+          consume(control, "drop_next_steer_ack");
+          lostReply = { ref: frame[1], submission_id: frame[4].turn_id, hold_until_close: true };
+          log({ fault: "armed_steer_ack_loss", ...lostReply });
+        }
         if (frame[3] === "author_action" && frame[4]?.action?.action_type === "author_choice") {
-          if (control.drop_next_author_ack) {
+          const action = frame[4].action;
+          const matches = scope => scope && frame[2] === "workspace:" + scope.work_id &&
+            action.target_ref === scope.run_id && action.payload?.question_ref === scope.question_ref;
+          if (matches(control.drop_next_author_ack)) {
             consume(control, "drop_next_author_ack");
-            lostReply = { ref: frame[1], submission_id: frame[4].action.payload?.submission_id };
-            log({ fault: "armed_ack_loss", ...lostReply });
+            lostReply = { ref: frame[1], submission_id: action.payload?.submission_id,
+              hold_until_close: true, author_fault: true };
+            log({ fault: "armed_author_ack_loss", ...lostReply });
           }
-          if (control.tamper_next_author_action) {
+          if (matches(control.tamper_next_author_action)) {
             const overrides = consume(control, "tamper_next_author_action");
-            if (typeof overrides.target_ref !== "string" || !overrides.target_ref.trim()) throw new Error("外部负例仅允许明确的 target_ref");
-            frame[4].action.target_ref = overrides.target_ref;
-            log({ fault: "tampered_source_binding", overrides });
+            if (typeof overrides.target_ref !== "string" || !overrides.target_ref.trim() ||
+                overrides.target_ref === action.target_ref) throw new Error("外部负例仅允许明确的不同 target_ref");
+            log({ direction: "sent", frame: structuredClone(frame), forwarded: false });
+            action.target_ref = overrides.target_ref;
+            log({ fault: "tampered_source_binding", submission_id: action.payload?.submission_id,
+              upstream_frame: frame });
+            forward(JSON.stringify(frame), false);
+            return;
           }
         }
         log({ direction: "sent", frame });
@@ -278,6 +314,15 @@ export function createQuestionTransportProxy({ target, controlPath, logPath }) {
         const withheld = lostReply && ["agent_event", "agent_run_state", "turn_result"].includes(frame?.[3]);
         log({ direction: "received", frame, dropped: Boolean(matchingAck || withheld) });
         if (matchingAck) {
+          // Keep this original connection without a receipt until the actual desktop
+          // closes. The external driver can read the durable outbox without a race
+          // with automatic reconnect. The upstream committed request is untouched.
+          if (lostReply.hold_until_close) {
+            const fault = lostReply.message_fault ? "message_ack_lost_until_close"
+              : lostReply.author_fault ? "author_ack_lost_until_close" : "steer_ack_lost_until_close";
+            log({ fault, ...lostReply, response: frame[4] });
+            return;
+          }
           log({ fault: "ack_lost_and_disconnected", ...lostReply, response: frame[4] });
           client.close(1012, "external acceptance transport interruption");
           upstream.close();

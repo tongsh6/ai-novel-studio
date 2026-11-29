@@ -73,17 +73,17 @@ function materialFact(unit, ref) {
     provenance: unit.provenance, observation_ref: observationRefOf(unit.payload),
     coverage: unit.payload.coverage, next_offset: unit.payload.next_offset ?? null } : null;
 }
-function fullProse(request, source) {
-  if (!nonBlank(source.prose) || !nonBlank(source.draft_ref) || !Number.isInteger(source.revision)) return null;
-  const size = chars(source.prose);
-  const unit = usableLeaves(request).find(({ payload }) =>
-    list(payload.source_refs).includes(source.chapter_ref) &&
-    payload.versions?.[source.draft_ref] === source.revision &&
-    payload.coverage?.chapter_ref === source.chapter_ref &&
-    same(payload.coverage?.prose_range, { start: 1, end: size }) &&
-    payload.coverage?.prose_total_chars === size && payload.next_offset == null &&
-    typeof payload.content?.summary === "string" && payload.content.summary.includes(source.prose));
-  return materialFact(unit, source.draft_ref);
+// A full read may be one page or several current pages in the same request.
+// Reuse the exact page qualification used for the writer baseline; do not infer
+// body coverage from a substring in a summary or from tool naming alone.
+function fullProse(source, pages) {
+  if (!nonBlank(source.prose)) return null;
+  const total = Buffer.byteLength(source.prose, "utf8");
+  if (byteCoverage(pages, total).covered !== total) return null;
+  const complete = pages.find((page) => page.start === 0 && page.end === total);
+  if (complete) return materialFact(complete.unit, source.draft_ref);
+  return { ref: source.draft_ref, version: source.revision,
+    pages: pages.map((page) => materialFact(page.unit, source.draft_ref)) };
 }
 function wholeRange(range, size = null) {
   return range?.offset === 0 && range.offset_unit === "unicode_grapheme" &&
@@ -128,8 +128,7 @@ function pageMaterials(request, source) {
   const units = graphemes(source.prose), hash = sha256Hex(source.prose);
   return usableLeaves(request).flatMap((unit) => {
     const { payload } = unit, range = payload.coverage?.prose_range;
-    if (payload.content?.tool !== "chapter_read" ||
-      !list(payload.source_refs).includes(source.chapter_ref) ||
+    if (!list(payload.source_refs).includes(source.chapter_ref) ||
       payload.coverage?.chapter_ref !== source.chapter_ref ||
       payload.coverage?.prose_total_chars !== units.length ||
       !Number.isInteger(range?.start) || !Number.isInteger(range.end) ||
@@ -292,8 +291,8 @@ export function r05GoalEvidence({
 } = {}) {
   const all = list(requests);
   const consumer = selectedRequest(all, consumer_call_ref);
-  const prose = fullProse(consumer, source);
   const baseline = baselineFacts(consumer, source);
+  const prose = fullProse(source, baseline.pages);
   const style = goal === "style" ? styleMaterial(consumer, source) : null;
   const pending = candidateFacts(candidate, writer, consumer, source);
   const checks = {

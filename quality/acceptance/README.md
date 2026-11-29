@@ -4,7 +4,7 @@
 
 [fixtures 总索引](fixtures/README.md) 收录已有 B27/正文质量固定输入与 [VS-00M 合成模型交互](fixtures/model-interaction/README.md)。后者有独立离线 checker，不进入正式 scenarios.yml 的 active/PASS 口径，不改变现有质量门。
 
-本目录保存场景化验收 manifest。Manifest 说明验收标准和证据要求，不替代 driver。真实执行仍由外部 Playwright / Tauri 自动化驱动真实页面完成。
+本目录保存场景化验收 manifest。Manifest 说明验收标准和证据要求，不替代 driver。当前产品是桌面应用（见 AGENTS.md Desktop-First）：正式作者界面/桌面生命周期验收以真实 Tauri 窗口/WebView、实际桌面 bridge 与真实后端为主，按实际 surface/driver/运行事实取证。启动了 Tauri 但由独立 Chromium 操作 Vite 页面只算辅助前后端回归；`--surface tauri` 标签本身不证明原生。组件/离线/浏览器仅保留有独立职责的快速机制验证，不重复建设完整浏览器产品验收；过时入口及断言随主线同步退役。现有原生模式支持的场景使用 `TAURI_NATIVE_SYSTEM_DRIVER=1` 的既有入口并核实际原生证据；不支持或无法执行时保留真实缺证，不降级代签。
 
 ## Entrypoints
 

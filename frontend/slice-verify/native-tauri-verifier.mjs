@@ -157,7 +157,6 @@ export const nativeSliceIds = [
   "q3d-author-registration-guards",
   "q3d-long-session-adoption-state",
   "b46-cross-session-inbox",
-  "q3d-message-delivery-recovery",
   "q3d-message-outcome-roundtrip",
   "q3c-author-content-materialization",
   "q3b-capability-gap-honest-reply",
@@ -167,7 +166,6 @@ export const nativeSliceIds = [
   "au02-candidate-multiturn-context",
   "au02-freeform-followup-after-candidate",
   "au02-unadopted-candidate-no-reading-fact",
-  "au02-candidate-adoption-bridge",
   "au05-adoption-safety-freshness",
   "au05-stale-conflict-cross-work-freshness",
   "au05-conflict-cross-work-recovery",
@@ -193,7 +191,6 @@ export const nativeSliceIds = [
   "d4-planner-transient-retry",
   "d6-purpose-model-routing",
   "agent-conversation-turn",
-  "b26-author-question-roundtrip",
   "agentic-loop-plan-replan-reasoning",
   "agentic-loop-no-deviation-direct",
   "agent-plan-native-tool-calling-protocol",
@@ -623,13 +620,6 @@ const sliceKeyEvents = {
     "slice_verify.ui_state.done",
   ],
   // ADR-0025 CP1 判断循环：reply 路径无 Orchestrator 工具裁决，无 orchestrator.decide。
-  "b26-author-question-roundtrip": [
-    "channel.user_message.start",
-    "channel.user_message.done",
-    "channel.author_action.start",
-    "channel.author_action.done",
-    "slice_verify.ui_state.done",
-  ],
   "b27-prompt-lifecycle-consistency": [
     "work_session.resume.done",
     "channel.join.done",
@@ -1764,7 +1754,6 @@ const sliceKeyEvents = {
     "judgment.author_content_materialized.done",
     "adoption.evaluate.done",
   ],
-  "q3d-message-delivery-recovery": ["channel.user_message.start", "channel.user_message.done"],
   "q3d-long-session-adoption-state": [
     "judgment.decided.done",
     "judgment.author_content_materialized.done",
@@ -1841,17 +1830,6 @@ const sliceKeyEvents = {
     "context.assemble.done",
     "channel.user_message.done",
     "channel.get_toc.done",
-    "slice_verify.ui_state.done",
-  ],
-  "au02-candidate-adoption-bridge": [
-    "channel.user_message.start",
-    "dialogue_gateway.handle_input.start",
-    "planner.form_frame.done",
-    "dialogue_gateway.handle_input.done",
-    "channel.user_message.done",
-    "channel.author_action.start",
-    "adoption.evaluate.done",
-    "channel.author_action.done",
     "slice_verify.ui_state.done",
   ],
   "vs10-observability-spine": [
@@ -2227,124 +2205,6 @@ function b27PromptLifecycleBehavior(records, evidence, options) {
       "next_round_reported_persisted_accepted_state",
       "reading_projection_contains_adopted_prose",
     ],
-  };
-}
-
-// B31 CP2：真实页面复验 CP1 绑定语义（确定性 provider）。finder 只筛 UI 证据字段；
-// 行为断言由 driver 从真实 WS 帧/ack/persist 推导的 cp2_checks 承担，避免字符串自证。
-function findB31AuthorReplyRunBindingEvidence(records) {
-  const sliceId = "b31-author-reply-run-binding";
-  const ui = records.find(
-    (record) => record.event === "slice_verify.ui_state.done" && record.slice_id === sliceId,
-  );
-  if (!ui) return null;
-  if (!Array.isArray(ui.trial_ids) || ui.trial_ids.length < 5) return null;
-  const checks = ui.cp2_checks;
-  if (!checks || typeof checks !== "object") return null;
-  const required = [
-    "open_question_plain_input_new_request",
-    "open_question_notice_visible",
-    "question_run_left_open",
-    "structure_run_not_advanced",
-    "explicit_reply_bound_question_run",
-    "explicit_reply_goal_version_advanced",
-    "post_reply_steer_target_visible",
-    "ambiguous_notice_and_selector_visible",
-    "ambiguous_plain_input_new_request",
-    "selector_focus_steer_ok",
-    "steer_expected_goal_version_sent",
-    "steer_ack_binding_fields",
-    "selector_steer_other_run_untouched",
-    "restore_order_stable",
-    "reload_plain_input_new_request",
-    "additional_question_bindings_preserved",
-    "all_questions_closed_before_steer",
-    "no_product_code_changed",
-  ];
-  if (!required.every((key) => checks[key] === true)) return null;
-  if (ui.measured_inputs_all_from_real_workbench !== true) return null;
-  if (ui.protocol_seed_used_for_trial_setup !== true) return null;
-  if (ui.no_product_code_changed !== true) return null;
-  const measured = ui.cp2_measured ?? {};
-  const replies = ui.author_question_events;
-  if (
-    !Array.isArray(replies) ||
-    replies.length < 4 ||
-    measured.author_question_reply_count !== replies.length
-  )
-    return null;
-  if (new Set(replies.map((reply) => reply.submission_id)).size !== replies.length) return null;
-  if (
-    !replies.every(
-      (reply) =>
-        reply.question_ref &&
-        reply.source_turn_ref &&
-        reply.run_id &&
-        reply.action_id &&
-        reply.submission_id &&
-        Number.isInteger(reply.expected_goal_version) &&
-        reply.receipt_goal_version === reply.expected_goal_version + 1 &&
-        records.some(
-          (record) =>
-            record.event === "channel.author_action.done" &&
-            record.action_status === "accepted" &&
-            record.action_id === reply.action_id &&
-            record.target_ref === reply.run_id &&
-            record.turn_id === reply.source_turn_ref,
-        ),
-    )
-  )
-    return null;
-  if (Number(measured.plain_input_new_run_count ?? 0) < 5) return null;
-  if (Number(measured.plain_input_steer_count ?? 0) !== 1) {
-    // 唯一允许的 plain steer 是「点选任务后显式继续该任务」（T5）。
-    return null;
-  }
-  if (measured.selector_steer_expected_goal_version !== 1) return null;
-  const ack = measured.selector_steer_ack ?? {};
-  if (ack.resolved_run_id == null || ack.binding_source !== "explicit_steer") return null;
-  if (ack.goal_version !== 2) return null;
-  return {
-    slice_id: sliceId,
-    turn_id: "b31-cp2-binding-semantics",
-    turn_ids: [],
-    trial_ids: ui.trial_ids,
-    cp2_checks: checks,
-    cp2_measured: measured,
-    key_events: keyEventsForSlice(sliceId),
-  };
-}
-
-function b31AuthorReplyRunBindingBehavior(records, evidence, _options) {
-  const ui = records.find(
-    (record) =>
-      record.event === "slice_verify.ui_state.done" &&
-      record.slice_id === "b31-author-reply-run-binding",
-  );
-  if (!ui) return null;
-  const checks = ui.cp2_checks ?? {};
-  return {
-    slice_id: "b31-author-reply-run-binding",
-    behavior: "b31_cp2_author_reply_run_binding_semantics_verified_on_real_workbench",
-    turn_ids: [],
-    trials: evidence.trial_ids,
-    cp2_checks: checks,
-    cp2_measured: evidence.cp2_measured,
-    assertions: [
-      "open_question_plain_main_input_becomes_new_request_with_visible_notice",
-      "question_run_remains_open_and_structure_run_goal_version_untouched",
-      "explicit_author_choice_reply_binds_question_run_with_expected_goal_version",
-      "post_reply_steer_target_visible_for_remaining_run",
-      "ambiguous_live_only_runs_show_visible_notice_and_real_task_selector",
-      "selector_focus_restores_plain_steer_to_selected_run",
-      "steer_wire_carries_expected_goal_version",
-      "steer_ack_returns_resolved_run_id_and_binding_source",
-      "other_live_run_goal_version_not_advanced",
-      "join_restore_order_stable_across_reloads",
-      "reload_then_plain_input_still_new_request_not_cross_run_steer",
-      "no_product_code_or_acceptance_hook_changed",
-    ],
-    note: "B31 CP2 binding semantics evidence uses slice_verify deterministic provider; real-model natural-language quality belongs to the semantic matrix, not this scenario.",
   };
 }
 
@@ -2754,10 +2614,6 @@ export function findNativeSliceEvidence(sliceId, records) {
     return findB29ExistingCharacterRoleEvidence(records);
   }
 
-  if (sliceId === "b31-author-reply-run-binding") {
-    return findB31AuthorReplyRunBindingEvidence(records);
-  }
-
   if (sliceId === "b27-prompt-lifecycle-consistency") {
     return findB27PromptLifecycleEvidence(records);
   }
@@ -3051,7 +2907,6 @@ export function findNativeSliceEvidence(sliceId, records) {
     return findAu01TurnresultRecorderUiConsistencyEvidence(records);
   }
 
-  if (sliceId === "q3d-message-delivery-recovery") return findMessageDeliveryEvidence(records);
 
   if (sliceId === "q3d-long-session-adoption-state")
     return findLongSessionAdoptionEvidence(records);
@@ -3092,10 +2947,6 @@ export function findNativeSliceEvidence(sliceId, records) {
 
   if (sliceId === "au02-unadopted-candidate-no-reading-fact") {
     return findUnadoptedCandidateNoReadingFactEvidence(records);
-  }
-
-  if (sliceId === "au02-candidate-adoption-bridge") {
-    return findCandidateAdoptionBridgeEvidence(records);
   }
 
   if (sliceId === "au05-adoption-safety-freshness") {
@@ -3314,10 +3165,6 @@ export function findNativeSliceEvidence(sliceId, records) {
 
   if (sliceId === "agent-prose-drafting-with-quality") {
     return findAgentProseDraftingWithQualityEvidence(records);
-  }
-
-  if (sliceId === "b26-author-question-roundtrip") {
-    return findB26QuestionEvidence(records);
   }
 
   if (sliceId === "agent-conversation-turn") {
@@ -3569,10 +3416,6 @@ export function findSliceBehaviorEvidence(sliceId, records, evidence, options = 
 
   if (sliceId === "b29-existing-character-role-revision") {
     return b29ExistingCharacterRoleBehavior(records, evidence, options);
-  }
-
-  if (sliceId === "b31-author-reply-run-binding") {
-    return b31AuthorReplyRunBindingBehavior(records, evidence, options);
   }
 
   if (sliceId === "b27-prompt-lifecycle-consistency") {
@@ -3906,25 +3749,6 @@ export function findSliceBehaviorEvidence(sliceId, records, evidence, options = 
     return q3cAuthorContentBehavior(turnIds, turnRecords, records, sliceId);
   }
 
-  if (sliceId === "q3d-message-delivery-recovery") {
-    const verified = findMessageDeliveryEvidence(records);
-    return verified
-      ? {
-          slice_id: sliceId,
-          turn_ids: verified.turn_ids,
-          behavior: "stable_submission_retries_reuse_original_run_and_restore_truthful_receipt",
-          assertions: [
-            "external_receipt_loss_injected",
-            "reload_and_reconnect_keep_identity",
-            "completed_and_failed_receipts_are_terminal",
-            "dead_runtime_is_not_restarted",
-            "same_text_new_send_has_new_identity",
-            "one_input_and_run_per_submission",
-          ],
-        }
-      : null;
-  }
-
   if (sliceId === "b46-cross-session-inbox") {
     const ui = records.find(
       (record) =>
@@ -4082,10 +3906,6 @@ export function findSliceBehaviorEvidence(sliceId, records, evidence, options = 
     (hasErrorEvent(turnRecords) || hasFallbackText(turnRecords))
   ) {
     return null;
-  }
-
-  if (sliceId === "au02-candidate-adoption-bridge") {
-    return candidateAdoptionBridgeBehavior(turnIds, turnRecords, options);
   }
 
   if (sliceId === "au05-adoption-safety-freshness") {
@@ -4421,22 +4241,6 @@ export function findSliceBehaviorEvidence(sliceId, records, evidence, options = 
 
   if (sliceId === "d6-purpose-model-routing") {
     return d6PurposeModelRoutingBehavior(turnIds, records, evidence);
-  }
-
-  if (sliceId === "b26-author-question-roundtrip") {
-    const verified = findB26QuestionEvidence(records);
-    return verified
-      ? {
-          ...verified,
-          behavior: "source_bound_author_question_roundtrip",
-          assertions: [
-            "choice_and_free_text_restored",
-            "same_run_goal_advanced_once",
-            "answer_bytes_persisted",
-            "no_unbound_steer_or_canon_write",
-          ],
-        }
-      : null;
   }
 
   if (sliceId === "agent-conversation-turn") {
@@ -7060,77 +6864,6 @@ function agentProseDraftingWithQualityBehavior(turnIds, turnRecords, records, ev
       "quality_finding_did_not_become_story_fact_or_auto_adopt_the_draft",
       "plan_draft_writer_and_evaluator_provider_calls_were_visible_in_usage_ui",
     ],
-  };
-}
-
-// ADR-0025 CP1 判断循环口径：机械准备（0 调用）→ 判断①两段式（2 调用）→ 回复内联
-// 终结；judgment_decided 取代 plan_drafted 计划步断言；provider 取证走持久化事实。
-function findB26QuestionEvidence(records) {
-  const ui = records.find(
-    (r) =>
-      r.event === "slice_verify.ui_state.done" && r.slice_id === "b26-author-question-roundtrip",
-  );
-  const rounds = ui?.roundtrips;
-  if (!Array.isArray(rounds) || rounds.length !== 3 || ui.no_production_write !== true) return null;
-  if (
-    !rounds.some((r) => r.option_count === 0 && r.reply_kind === "free_text") ||
-    !rounds.some((r) => r.reply_kind === "choice")
-  )
-    return null;
-  for (const round of rounds) {
-    if (
-      ![
-        round.restored_same_question,
-        round.source_bound,
-        round.answer_bytes_preserved,
-        round.open_question_closed,
-        round.no_new_user_message_for_answer,
-      ].every((v) => v === true)
-    )
-      return null;
-    if (round.goal_version !== 2) return null;
-    if (
-      !records.some(
-        (r) =>
-          r.event === "channel.author_action.done" &&
-          r.action_id === round.action_id &&
-          r.target_ref === round.run_id &&
-          r.action_status === "accepted",
-      )
-    )
-      return null;
-    if (!records.some((r) => r.event === "channel.user_message.done" && r.run_id === round.run_id))
-      return null;
-  }
-  const multi = ui.multi_run;
-  if (
-    !multi ||
-    multi.older_run_id === multi.newer_run_id ||
-    multi.independent_new_request !== true ||
-    multi.explicit_old_source_preserved !== true ||
-    multi.newer_question_still_open !== true ||
-    multi.outside_recent_transcript !== true ||
-    multi.restored_after_pagination !== true
-  )
-    return null;
-  if (
-    !records.some(
-      (r) =>
-        r.event === "channel.author_action.done" &&
-        r.action_id === multi.older_action_id &&
-        r.target_ref === multi.older_run_id &&
-        r.action_status === "accepted",
-    )
-  )
-    return null;
-  return {
-    slice_id: "b26-author-question-roundtrip",
-    turn_id: ui.turn_id,
-    turn_ids: ui.turn_ids,
-    run_id: rounds[0].run_id,
-    roundtrips: rounds,
-    multi_run: multi,
-    key_events: keyEventsForSlice("b26-author-question-roundtrip"),
   };
 }
 
@@ -14350,59 +14083,6 @@ function findAu12CorrectionIntentRoundtripEvidence(records) {
 
 // Q3c 作者内容物化：判定 capability_gap + 作者字节物化事件 + 作者采纳事件全在
 // app JSONL；采纳可发生在源 turn 关联的 author_action turn。
-function findMessageDeliveryEvidence(records) {
-  const sliceId = "q3d-message-delivery-recovery";
-  const ui = records.find(
-    (r) => r.event === "slice_verify.ui_state.done" && r.slice_id === sliceId,
-  );
-  if (!ui || !Array.isArray(ui.cases) || ui.cases.length !== 4 || !(ui.dropped_frame_count > 0))
-    return null;
-  if (
-    !ui.steer_submission_id ||
-    !ui.steer_run_id ||
-    ui.steer_goal_version !== 2 ||
-    ui.steer_retransmission_count < 2 ||
-    ui.steer_input_restored_once !== true ||
-    ui.assistant_replay_deduplicated !== true
-  )
-    return null;
-  if (
-    ![
-      "immutable_inputs",
-      "one_run_per_message",
-      "pending_deliveries_cleared",
-      "rejected_original_retained",
-      "rejected_not_retried",
-    ].every((key) => ui[key] === true)
-  )
-    return null;
-  if (
-    new Set(ui.cases.map((c) => c.turn_id)).size !== 4 ||
-    ui.cases.some((c) => c.turn_id === ui.fresh_message_id)
-  )
-    return null;
-  if (
-    !ui.cases.some((c) => c.method === "reload" && c.receipt_status === "completed") ||
-    !ui.cases.some((c) => c.method === "reload" && c.receipt_status === "failed") ||
-    !ui.cases.some((c) => c.method === "disconnect") ||
-    !ui.cases.some((c) => c.method === "restart" && c.runtime_live === false)
-  )
-    return null;
-  for (const c of ui.cases) {
-    if (c.input_count !== 1 || c.run_count !== 1) return null;
-    const logs = records.filter((r) => r.turn_id === c.turn_id);
-    if (logs.filter((r) => r.event === "channel.user_message.start").length < 2) return null;
-    const accepted = logs.filter((r) => r.event === "channel.user_message.done");
-    if (accepted.length < 2 || accepted.some((r) => r.run_id !== c.run_id)) return null;
-  }
-  return {
-    slice_id: sliceId,
-    turn_id: ui.turn_id,
-    turn_ids: ui.cases.map((c) => c.turn_id),
-    cases: ui.cases,
-  };
-}
-
 function findLongSessionAdoptionEvidence(records) {
   const sliceId = "q3d-long-session-adoption-state";
   const ui = records.find(
@@ -15565,76 +15245,6 @@ function findUnadoptedCandidateNoReadingFactEvidence(records) {
     no_author_action_sent: uiState.no_author_action_sent,
     no_action_result_received: uiState.no_action_result_received,
     no_projection_events: uiState.no_projection_events,
-    key_events: keyEvents,
-  };
-}
-
-function findCandidateAdoptionBridgeEvidence(records) {
-  const sliceId = "au02-candidate-adoption-bridge";
-  const keyEvents = keyEventsForSlice(sliceId);
-  const uiState = records.find(
-    (record) =>
-      record.event === "slice_verify.ui_state.done" &&
-      record.slice_id === sliceId &&
-      record.candidate_adopt_clicked === true &&
-      record.visible_adoption_result === true &&
-      record.adoption_decision_type === "adopt_tentative" &&
-      record.candidate_selected === true &&
-      record.candidate_adopted === true &&
-      record.production_write_performed === false,
-  );
-
-  if (!uiState) return null;
-
-  const sourceTurnId = String(uiState.source_turn_id ?? "");
-  const adoptionTurnId = String(uiState.adoption_turn_id ?? "");
-  if (!sourceTurnId || !adoptionTurnId) return null;
-
-  const sourceRecords = records.filter((record) => record.turn_id === sourceTurnId);
-  const actionRecords = records.filter(
-    (record) =>
-      record.turn_id === sourceTurnId &&
-      [
-        "channel.author_action.start",
-        "adoption.evaluate.done",
-        "channel.author_action.done",
-      ].includes(record.event),
-  );
-
-  const sourceStarted = sourceRecords.some(
-    (record) => record.event === "channel.user_message.start" && !record.candidate_ref,
-  );
-  const sourceCompleted = sourceRecords.some(
-    (record) => record.event === "channel.user_message.done",
-  );
-  const actionStarted = actionRecords.some(
-    (record) =>
-      record.event === "channel.author_action.start" &&
-      record.action_type === "choose_candidate" &&
-      record.candidate_ref === uiState.candidate_ref,
-  );
-  const actionDone = actionRecords.some(
-    (record) =>
-      record.event === "channel.author_action.done" &&
-      record.action_type === "choose_candidate" &&
-      record.action_status === "accepted",
-  );
-  const adopted = actionRecords.some(
-    (record) =>
-      record.event === "adoption.evaluate.done" && record.decision_type === "adopt_tentative",
-  );
-
-  if (!sourceStarted || !sourceCompleted || !actionStarted) return null;
-  if (!actionDone || !adopted) return null;
-
-  return {
-    slice_id: sliceId,
-    turn_id: adoptionTurnId,
-    turn_ids: [sourceTurnId, adoptionTurnId],
-    source_turn_ref: sourceTurnId,
-    continuation_turn_id: null,
-    candidate_ref: uiState.candidate_ref,
-    candidate_set_ref: uiState.candidate_set_ref,
     key_events: keyEvents,
   };
 }
@@ -24683,82 +24293,6 @@ function au11MissingWorkstatePolicyBehavior(
       "assistant_reply_is_exact_provider_output_bytes",
       "why_panel_shows_reply_decision_and_provider_free_replay",
       "no_tool_no_adoption_no_production_write",
-    ],
-  };
-}
-
-function candidateAdoptionBridgeBehavior(turnIds, turnRecords, options) {
-  if (turnIds.length !== 2) return null;
-  if (hasErrorEvent(turnRecords) || hasFallbackText(turnRecords)) return null;
-  if (hasEventPrefix(turnRecords, "channel.adopt.")) return null;
-  if (hasEventPrefix(turnRecords, "channel.discard.")) return null;
-  if (hasEventPrefix(turnRecords, "channel.modify_draft.")) return null;
-
-  const uiState = turnRecords.find(
-    (record) =>
-      record.event === "slice_verify.ui_state.done" &&
-      record.slice_id === "au02-candidate-adoption-bridge",
-  );
-  if (!uiState) return null;
-
-  const sourceTurnId = String(uiState.source_turn_id ?? "");
-  const candidateRef = uiState.candidate_ref;
-
-  const sourceTurn = turnRecords.find(
-    (record) => record.turn_id === sourceTurnId && record.event === "channel.user_message.start",
-  );
-  const actionStart = turnRecords.find(
-    (record) =>
-      record.turn_id === sourceTurnId &&
-      record.event === "channel.author_action.start" &&
-      record.action_type === "choose_candidate" &&
-      record.candidate_ref === candidateRef,
-  );
-  const actionDone = turnRecords.find(
-    (record) =>
-      record.turn_id === sourceTurnId &&
-      record.event === "channel.author_action.done" &&
-      record.action_type === "choose_candidate" &&
-      record.action_status === "accepted",
-  );
-  const decision = turnRecords.find(
-    (record) =>
-      record.turn_id === sourceTurnId &&
-      record.event === "adoption.evaluate.done" &&
-      record.decision_type === "adopt_tentative",
-  );
-
-  if (!sourceTurn || !actionStart || !actionDone || !decision) {
-    return null;
-  }
-
-  if (uiState.production_write_performed !== false) return null;
-  if (uiState.candidate_selected !== true || uiState.candidate_adopted !== true) return null;
-  if (
-    options.provider === "lmstudio" &&
-    !lmstudioHasSteps(options, [sourceTurnId], ["form_frame"])
-  ) {
-    return null;
-  }
-
-  return {
-    slice_id: "au02-candidate-adoption-bridge",
-    behavior: "candidate_adoption_authorized_by_available_action",
-    turn_ids: turnIds,
-    source_turn_ref: sourceTurnId,
-    continuation_turn_id: null,
-    candidate_ref: candidateRef,
-    candidate_set_ref: uiState.candidate_set_ref,
-    assertions: [
-      "candidate_panel_rendered_from_turn_result",
-      "candidate_adoption_sent_authorized_choose_candidate_action",
-      "adoption_boundary_returned_adopt_tentative",
-      "ui_rendered_candidate_adoption_result",
-      "production_write_not_claimed",
-      "no_legacy_artifact_adopt_endpoint_used",
-      options.provider === "lmstudio"
-        ? "lmstudio_form_frame_called_for_source_candidate_turn"
-        : "deterministic_provider_form_frame_called_for_source_candidate_turn",
     ],
   };
 }

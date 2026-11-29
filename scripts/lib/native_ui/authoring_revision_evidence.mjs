@@ -9,7 +9,8 @@
 // - artifact 字节只与 child 最后合法响应的同 item_id 字段逐字比较。
 import { wireTerminal } from "./live_run_wait.mjs";
 import { scanAuthorVisibleTexts } from "../author_visible/leak_scan.mjs";
-import { scopeForProviderCall } from "./authoring_call_evidence.mjs";
+import { isDeepStrictEqual } from "node:util";
+import { scopeForProviderCall, providerResponseForCanonicalCall } from "./authoring_call_evidence.mjs";
 import {
   broadcastFrames,
   frameBody,
@@ -266,6 +267,76 @@ export function validations(transcript) {
     }
   }
   return results;
+}
+
+// Judgment is proved by its own request, accepted native call, receipt and persisted event.
+// A direct judgment result has its own reply record; a dispatched execution may deliver
+// independent author-visible text and does not need to repeat the judgment record.
+export function scopeJudgmentEvidence({ events, broadcasts, history, records, result }) {
+  const transcript = history?.transcript, run = transcript?.run;
+  if (!run || !Array.isArray(events) || events.length !== 1 || !Array.isArray(broadcasts)) return null;
+  const event = events[0], payload = event?.payload;
+  if (event?.run_id !== run.run_id || !payload || payload.stage !== "judgment_decided" ||
+      payload.goal_version !== run.goal?.version) return null;
+
+  if (event.visibility === "author") {
+    return broadcasts.length === 1 && isDeepStrictEqual(broadcasts[0], payload) ? payload : null;
+  }
+  if (event.visibility !== "developer" || broadcasts.length !== 0 ||
+      payload.action !== "execute" || payload.author_narrative !== null ||
+      payload.author_narrative_source !== null || !nonBlank(run.goal?.source_ref) ||
+      !Number.isInteger(run.goal?.version) || run.goal.version <= 0) return null;
+
+  const calls = assistantCalls(transcript), receipts = validations(transcript);
+  const accepted = calls.filter(call =>
+    call.name === "judgment_decision" && call.arguments?.action === "execute" &&
+    receipts.some(receipt => receipt.call_id === call.call_id && receipt.status === "passed"));
+  if (accepted.length !== 1) return null;
+  const call = accepted[0];
+  const owned = receipts.filter(receipt => receipt.call_id === call.call_id);
+  if (!nonBlank(call.call_id) || calls.filter(c => c.call_id === call.call_id).length !== 1 ||
+      call.arguments.capability !== payload.capability || owned.length !== 1 ||
+      owned[0].reason_code !== "judgment_validated" || owned[0].messageIndex <= call.messageIndex ||
+      transcript.messages[owned[0].messageIndex]?.provenance !== "tool_result") return null;
+
+  const detail = transcript.messages[owned[0].messageIndex].blocks[owned[0].blockIndex].detail;
+  if (detail?.execution_authorized !== false || detail?.canon_written !== false) return null;
+  // The existing direct-prose receipt contract explicitly binds the input and goal version.
+  if (call.arguments.capability === "prose_writing" ||
+      Object.hasOwn(detail, "direct_prose_source_input_ref") || Object.hasOwn(detail, "direct_prose_goal_version")) {
+    if (detail.direct_prose_source_input_ref !== run.goal.source_ref ||
+        detail.direct_prose_goal_version !== run.goal.version) return null;
+  }
+
+  const message = transcript.messages[call.messageIndex];
+  if (list(message.blocks).some(block => block.type === "text" && block.text !== "")) return null;
+  const matches = list(records).filter(record =>
+    record.provider_call_ref === call.pcall && record.provider_run_ref === call.prun);
+  if (matches.length !== 1) return null;
+  const record = matches[0];
+  if (record.work_id !== run.work_id || record.session_id !== run.session_id) return null;
+  const scope = scopeForProviderCall(record, transcript);
+  const goal = scope?.scopeContent?.goal;
+  if (scope?.scopeContent?.work_id !== run.work_id || goal?.provenance !== "application" ||
+      goal.source_input_ref !== run.goal.source_ref || goal.version !== run.goal.version ||
+      scope.versions?.goal !== run.goal.version) return null;
+  const source = providerResponseForCanonicalCall(record, message, call.blockIndex);
+  if (!source || source.toolCallCount !== 1 || !isDeepStrictEqual(source.arguments, call.arguments) ||
+      (source.contentObserved && source.content !== "")) return null;
+
+  // Delivery identity remains mandatory, but delivery text is not evidence of judgment text.
+  if (result?.agent_run?.run_id !== run.run_id || result?.work_id !== run.work_id ||
+      result?.session_id !== run.session_id || typeof result?.assistant_message?.text !== "string") return null;
+  const trace = result.trace_summary, reply = trace?.reply_record;
+  const dispatched = trace?.decision_type === "tool_dispatched" && trace.tool_status === "succeeded" &&
+    [trace.tool_name, trace.tool_request_id, trace.tool_result_id].every(nonBlank);
+  if (reply != null) {
+    if (reply.source_input_ref !== run.goal.source_ref || reply.provider_call_ref !== call.pcall ||
+        reply.raw_content !== null || reply.author_narrative_source !== null ||
+        !isDeepStrictEqual(call.arguments, reply.model_interpretation)) return null;
+  } else if (!dispatched) return null;
+  if (!dispatched && result.assistant_message.text !== "") return null;
+  return payload;
 }
 
 function recordByPcall(records) {

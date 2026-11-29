@@ -1,16 +1,19 @@
 // Q1c 原生页面补验外部驱动：真实 Tauri 窗口（嵌入前端 + 真实 Phoenix + slice_verify）。
 //
 // 与 browser canonical driver 同义路径：发送源设定原文 → 采纳为已保存设定 →
-// 发送修订（年龄 25→30）→ 采纳修订（覆盖确认）→ 追问年龄 → 断言读到新值。
+// 发送修订（年龄 25→30）→ 展示旧版和替代效果 → 一次采纳 → 追问年龄 → 断言读到新值。
 // 通过 macOS AX/CGEvent 操作真实窗口；证据由 native_q1c_evidence.mjs 只读核验。
 // 产品代码不读取本文件；输入与文案为用户真实语义（见 Q1c 文档 S1 输入清单）。
 //
 // 用法：node scripts/native_q1c_drive.mjs <batch-run-dir>
 import path from "node:path";
 import { readJson } from "./lib/native_ui/driver.mjs";
+import { followupUsesNewVersion } from "./native_q1c_evidence.mjs";
 import {
   actionMatchesArtifact,
   isOverwriteConfirmation,
+  pendingText,
+  revisionOf,
 } from "./lib/native_ui/adoption_contract.mjs";
 import {
   NativeScenarioHarness,
@@ -124,22 +127,6 @@ async function acceptPending(pending, label) {
   });
 }
 
-async function confirmIfRequired(actionResult, captureName) {
-  if (!isOverwriteConfirmation(frameBody(actionResult))) return false;
-  await harness.runStep("adoption", "confirm_overwrite", async () => {
-    await harness.pollAx(
-      (_text, nodes) => Boolean(findByTitle(nodes, "确认执行")),
-      30_000,
-      "confirm_overwrite_visible",
-    );
-    harness.capture(captureName);
-    if (!clickByTitle("确认执行", "confirm_overwrite")) {
-      throw new Error("confirm_button_missing");
-    }
-    return true;
-  });
-  return true;
-}
 
 async function waitAdopted(artifactId, label) {
   return harness.runStep("ack", label, () =>
@@ -183,9 +170,31 @@ async function run() {
   const revisionTurnId = String(frameBody(revisionSent)?.turn_id ?? "");
   const revisionPendingRecord = await waitPending(revisionTurnId, "revision_pending");
   const revisionPending = pendingOf(frameBody(revisionPendingRecord));
+  // 作者输入也包含新年龄；必须检查实际候选的绑定和正文，不能以 AX 全页命中代替。
+  const expectedRevision = pendingText(sourcePending).replaceAll(config.expected.old_age, config.expected.new_age);
+  if (revisionOf(revisionPending) !== sourcePending?.artifact_id ||
+      pendingText(revisionPending) !== expectedRevision ||
+      !expectedRevision.includes(config.expected.new_age)) {
+    harness.capture("03-revision-pending");
+    throw new Error("revision_candidate_does_not_match_requested_change");
+  }
+  await harness.runStep("candidate", "revision_effect_disclosed", () =>
+    harness.pollAx(
+      (text) => text.includes("旧版本保留为历史版本") &&
+        text.includes("原已采纳设定：") &&
+        text.includes(config.source_text) &&
+        text.includes(config.expected.new_age),
+      45_000,
+      "revision_effect_disclosed",
+    ),
+  );
   harness.capture("03-revision-pending");
   const actionResult = await acceptPending(revisionPending, "revision");
-  const confirmationRequired = await confirmIfRequired(actionResult, "03b-revision-confirmation");
+  const confirmationRequired = isOverwriteConfirmation(frameBody(actionResult));
+  if (confirmationRequired) {
+    harness.capture("03b-revision-confirmation");
+    throw new Error("disclosed_setting_replacement_must_not_require_a_second_confirmation");
+  }
   const revisionAdopted = await waitAdopted(revisionPending?.artifact_id, "revision_adopted");
   harness.capture("04-revision-adopted");
 
@@ -211,6 +220,11 @@ async function run() {
       "followup_turn_result",
     ),
   );
+  const followupText = frameBody(followupRecord)?.assistant_message?.text ?? "";
+  if (!followupUsesNewVersion(followupText)) {
+    harness.capture("05-followup");
+    throw new Error("followup_reply_did_not_read_new_version");
+  }
   await harness.runStep("maintenance", "followup_new_value_visible", () =>
     harness.pollAx(
       (text) => text.includes(config.expected.new_age),

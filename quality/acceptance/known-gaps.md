@@ -13,6 +13,7 @@
 | `author-behavior-real-llm-subset` | `credential_blocked` + 预注册窗口 | registry `status: blocked`：需要作者授权资源窗口 + B42 预注册/单槽卸载/model_behavior 证据链；未预注册不运行真实模型，stub 不代签语义 | 作者授权窗口 + B42 预注册后复跑；保持 release-real-llm gate 未启用 |
 | `b27-request-source-native` | `credential_blocked` + 复跑窗口 | registry `status: blocked`：真实模型 scoped evidence 已 PASS（cp3c），复跑依赖 Strata 单槽资源窗口/预注册；语义仅覆盖本批 M1/M2，不进入 nightly | 单槽窗口 + 预注册后按 B27 文档复跑 |
 | `au15-evidence-seeking-native` | `credential_blocked` + 人工复核 | registry `status: blocked`：scoped 机制/模型行为证据已执行（au15cp1a）；正式 A1/A2 须 D6-A setup（真实模型创作 + 外部页面采纳前置章节）与作者/指定评审语义裁决，复跑依赖单槽窗口/预注册 | D6-A setup + 单槽窗口 + 人工复核 |
+| `b26-author-question-roundtrip` 扩展故障/作用域义务 | `reanchor_pending` | 当前主输入三种回答、空白、显式新讨论、多问题分页恢复及相互隔离，标准原生批次已 PASS；原扩展 author_choice 丢回执、跨 run/跨作品/只读历史负例需按当前真实机制核定，不把旧固定 provider 调用数当准则。 | B87 R08/Q3D 关联恢复及后续消息身份/结果范围收口，复用当前原生入口，不重复本次已通过核心。 |
 
 登记批次：`tasks/slices/VS00D-G-GAP-RECONCILIATION.md`（2026-10-24）、B27 CP3c/CP3d-B 退役批次（2026-10-24）与 B40 复核批次（2026-10-27）；下一批开工前重扫差距台账时复核本表。
 
@@ -36,7 +37,7 @@
 | `vs10-observability-spine`（pr-smoke，active） | ~~`driver_stale` + `reanchor_pending`~~ → **B40 CP3 已重锚 PASS（browser-surface）** | key events 迁 judgment 链 + 父子 turn 关联修复；`artifacts/slice-verify/vs10-observability-spine/`（verdict pass，git_head d6bc69a4，summary surface=browser/driver=headless-chromium，非原生 PASS）。 | 已关闭（native 覆盖仍属汇总 gap） |
 | `e2e-01-full-chain` E4 `e2e-01-downgrade-real-page` | ~~`implementation_missing` + `reanchor_pending`~~ → **B40 CP3 已 retired** | 判断纪元后无 multi-step MicroPlan 生产者，action_scope 阈值静态不可达（B13B D7）；B40 正式退役并重指 E4 替代证据 `agent-step-regate`。 | 已关闭（替代证据 = `agent-step-regate` 当前 PASS + `gate_order_closure_test` 单测） |
 | E10 持久化闭环（e2e-01-full-chain 内） | `evidence_missing` | 无独立真实页面 artifact，只有局部 mix 证据；B41 CP3 按 evidence_missing 处理。 | AU-07 cross-reference 补真实页面证据；补前 aggregate 不 PASS |
-| `b27-natural-author-intent` / `b34-author-intent-corpus-fixtures` | draft（非执行） | driver 未实现/无外部 driver；B41 CP1 登记为 drafts，永不执行、不计 PASS。 | B27/B34 后续按需注册 |
+| `b27-natural-author-intent` / `b34-author-intent-corpus-fixtures` | 原 draft → **retired（2026-11-29，B87 现役验收收敛）** | B27 草案以已实现的角色主档案身份修订为能力缺口，复合场景/入口未实现且结构过时；B34 草案重复描述现有 ExUnit fixture，无独立 driver。均删除 manifest/registry，不再等待旧入口。 | B27 原自然语言义务及五个 known-gap 保留，按现 B33/B28/B29/B71/Q1C 等真实消费者及当前契约重锚；B34 现有确定性测试保留，不代实模。历史测量不改签，未证义务不销账。 |
 | 真实模型 pass verdict（所有 provider≠slice_verify） | `evidence_missing` | B41 CP4：真实 provider 的 pass 需 B42 模型行为证据；B41 不写 PASS verdict（读方 evidence_missing）。 | B42 CP1/CP2 |
 
 ### 2026-10-27 B40 CP1 重锚结果（AU11）

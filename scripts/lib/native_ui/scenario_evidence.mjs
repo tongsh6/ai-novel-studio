@@ -76,8 +76,27 @@ export function checkedScenarioPreregistration(file, dir, { provider, model, end
   assert.equal(observed.upstream_endpoint, record.upstream_endpoint, "proxy upstream mismatch");
   assert.equal(observed.endpoint, endpoint, "runtime endpoint differs from frozen observation");
   assert(Number.isSafeInteger(observed.pid) && observed.pid > 0, "proxy PID missing");
+  const waitKind = record.run_wait_policy;
+  let runWaitPolicy;
+  if (waitKind !== undefined) {
+    const silence = record.budget.turn_timeout_ms, total = record.budget.root_timeout_ms;
+    assert(waitKind === "run_progress_v1" && scenarios.length === 1 &&
+      record.budget.max_harness_retries === 0 && Number.isSafeInteger(silence) && silence > 0 &&
+      Number.isSafeInteger(total) && total > silence,
+      "run_progress_v1 requires a frozen single input, silence deadline and owned root budget");
+    runWaitPolicy = { kind: waitKind, silence_ms: silence, total_ms: total };
+  }
   return { path: file, sha256: shaFile(file), proxy_dir: proxyDir, max_upstream_requests: limit,
-    ready_sha256: shaFile(readyFile) };
+    ready_sha256: shaFile(readyFile), ...(runWaitPolicy ? { run_wait_policy: runWaitPolicy } : {}) };
+}
+
+// Reopen the exact frozen registration; a driver config cannot grant itself a longer wait.
+export function scenarioRunWaitPolicy(dir, config) {
+  const marker = config.preregistration;
+  assert(marker, "frozen preregistration marker missing");
+  assert.deepEqual(checkedScenarioPreregistration(marker.path, dir, config), marker,
+    "preregistration or observation changed");
+  return marker.run_wait_policy ?? null;
 }
 
 export const write = (dir, file, value) => {

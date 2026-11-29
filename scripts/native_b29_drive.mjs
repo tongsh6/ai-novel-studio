@@ -7,10 +7,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import {
-  appPid,
   activate,
-  bindRunningTarget,
-  buildTarget,
   click,
   clickAt,
   dump,
@@ -25,13 +22,11 @@ import {
   Step,
 } from "./lib/native_ui/driver.mjs";
 import { flatText, writeUiComplete } from "./lib/native_ui/workbench.mjs";
-import { cleanupNativeApp } from "./lib/native_app_ownership.mjs";
-import { INPUTS, WORK_TITLE, readB29Config } from "./native_b29_evidence.mjs";
-import { wireTerminal } from "./lib/native_ui/live_run_wait.mjs";
+import { INPUTS, WORK_TITLE, readB29Config, b29TurnDelivery, b29ClarificationVisible } from "./native_b29_evidence.mjs";
 import { b29NativeItemVisible, b29RoleNoChangeVisible } from "./lib/native_ui/authoring_character_candidate_evidence.mjs";
 import { loadForbiddenTokens } from "./lib/author_visible/leak_scan.mjs";
 import { axAuthorMessages } from "./lib/native_ui/authoring_g2_evidence.mjs";
-import { captureNativeSnapshot } from "./lib/native_ui/scenario_driver.mjs";
+import { captureNativeSnapshot, NativeScenarioHarness } from "./lib/native_ui/scenario_driver.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dir = path.resolve(process.argv[2] ?? "");
@@ -40,7 +35,8 @@ if (!dir) {
   process.exit(64);
 }
 const ready = readJson(path.join(dir, "native-driver-ready.json"));
-let APP = buildTarget(ready, dir);
+const lifecycle = new NativeScenarioHarness(dir);
+let APP = lifecycle.APP;
 const PROVIDER = ready.provider ?? "slice_verify";
 const STRATA = PROVIDER === "strata";
 const REAL_MODEL = ["strata", "splash"].includes(PROVIDER);
@@ -54,7 +50,7 @@ const step = new Step(dir);
 const screenshots = [];
 const captures = [];
 const inputs = [];
-const log = [];
+const log = lifecycle.log;
 let currentPhase = "init";
 let failing = false;
 
@@ -312,24 +308,19 @@ function findComposer(nodes) {
 }
 
 async function rawLaunchApp() {
-  execFileSync("open", [ready.app_path]);
-  const deadline = Date.now() + 90_000;
-  while (Date.now() < deadline) {
-    checkSupervisor();
-    if (appPid(APP)) break;
-    await sleep(400);
+  try {
+    await lifecycle.rawLaunchApp();
+  } finally {
+    APP = lifecycle.APP;
   }
-  if (!appPid(APP)) throw new Error("native_app_did_not_launch");
-  APP = bindRunningTarget(APP);
-  activate(APP);
 }
 
 async function rawWaitWorkbench(label, timeoutMs = 170_000) {
   return pollAx(
     (_text, nodes) =>
       nodes.some((node) => node.role === "AXWebArea") &&
-      nodes.some((node) => node.role === "AXTextField" && String(node.desc ?? "").includes("输入")) &&
-      nodes.some((node) => node.role === "AXButton" && node.title === "发送"),
+      ((findComposer(nodes) && findSendButton(nodes)) ||
+        nodes.some((node) => node.role === "AXButton" && node.title === "开始新讨论")),
     timeoutMs,
     `workbench_ready:${label}`,
   );
@@ -374,36 +365,28 @@ function markWorkNewest(workId) {
   ].join("\n"), DB_FILE, workId], { stdio: "ignore" });
 }
 
-async function rawCloseAppAndRelaunch(label) {
-  await cleanupNativeApp(dir);
-  await sleep(500);
-  execFileSync("open", [ready.app_path]);
-  const deadline = Date.now() + 12_000;
-  while (Date.now() < deadline) {
-    checkSupervisor();
-    if (appPid({ ...APP, pid: null })) break;
-    await sleep(300);
+async function rawCloseAppAndRelaunch() {
+  try {
+    await lifecycle.rawCloseAppAndRelaunch();
+  } finally {
+    APP = lifecycle.APP;
   }
-  if (!appPid({ ...APP, pid: null })) throw new Error("native_app_did_not_relaunch");
-  APP = bindRunningTarget(APP, { relaunch: true });
-  activate(APP);
 }
 
-// 输入框就绪：聚焦/清空由 sendAuthorInput 内部处理，这里只等 composer 与发送按钮存在且无进行中等待。
+// 从当前页面选择输入模式。旧问题仍存在时必须显式开始新讨论，不能将 T3 当成 T2 的答案。
 async function rawWaitInputReady(label) {
-  const result = await pollAx(
-    (_text, nodes) => {
-      const composer = findComposer(nodes);
-      const send = nodes.find((node) => node.role === "AXButton" && node.title === "发送");
-      return Boolean(composer) && Boolean(send);
-    },
-    45_000,
-    `input_ready:${label}`,
-  );
+  const ordinary = nodes => Boolean(findComposer(nodes) && findSendButton(nodes));
+  const newDiscussion = nodes => nodes.find(node => node.role === "AXButton" && node.title === "开始新讨论");
+  let result = await pollAx((_text, nodes) => ordinary(nodes) || Boolean(newDiscussion(nodes)),
+    45_000, `input_ready:${label}`);
+  if (!ordinary(result.nodes)) {
+    safeClick(newDiscussion(result.nodes), `new-discussion:${label}`);
+    result = await pollAx((_text, nodes) => ordinary(nodes), 45_000, `new_discussion_ready:${label}`);
+    log.push({ op: "new_discussion", label, at: nowIso() });
+  }
   await sleep(900);
   return result;
 }
-
 function clearComposer(composerNode) {
   safeClick(composerNode, "composer");
   pressKey(APP, "cmd+a");
@@ -722,7 +705,7 @@ async function launchAndSelectWork() {
   return runStep("maintenance", "switch_work_menu:initial", () => rawSwitchWork(WORK_TITLE, "initial"));
 }
 
-async function sendAuthorInput(text, label) {
+async function sendAuthorInput(text, label, expectedKind = "completed") {
   const baselineCapture = `${label}-before-input`;
   const baselineNodes = await capture(baselineCapture);
   const baselineAuthorCount = axAuthorMessages(baselineNodes, text).length;
@@ -734,13 +717,8 @@ async function sendAuthorInput(text, label) {
   const runId = frameBody(ack)?.response?.run_id;
   if (!runId) throw new Error(`ack_without_run:${label}`);
   const terminal = await runStep("turn", `turn:${label}`, () =>
-    pollWire((wire) => wireTerminal(wire, {
-      turnId, runId, topic: frameOf(message)[2], workId: frameBody(message).work_id,
-      sessionId: frameBody(message).session_id, since: startedAt,
-      resultPosition: "last", requireWireTerminal: true,
-    }), TURN_TIMEOUT, `${label}:actual_terminal`),
+    pollWire((wire) => b29TurnDelivery(wire, message, ack, expectedKind), TURN_TIMEOUT, `${label}:actual_terminal`),
   );
-  if (terminal.kind !== "completed") throw new Error(`unexpected_run_terminal:${label}:${terminal.kind}`);
   await sleep(1_200);
   inputs.push({ turn_id: turnId, run_id: runId, message: text, baseline_capture: baselineCapture,
     baseline_author_count: baselineAuthorCount });
@@ -775,17 +753,19 @@ async function runDeterministicScenario() {
   // ── T2：同名「沈砚」→ await_author 澄清候选，零写入 ─────────────────────────
   await inputReady("T2");
   evidence("capture", "t2-before");
-  const t2 = await sendAuthorInput(INPUTS.t2, "T2");
+  const t2 = await sendAuthorInput(INPUTS.t2, "T2", "awaiting_author");
   await runStep("maintenance", "visible:T2:clarify", () =>
-    pollAx((text) => /同名|多候选|请选择具体/u.test(text), MAINTENANCE_VISIBLE_TIMEOUT, "T2:clarify"),
+    pollAx((_text, nodes) => b29ClarificationVisible({ turnResult: t2.turnResult, seed: config.seed,
+      nativeView: { nodes, message: t2.authorMessage, baselineAuthorCount: t2.baselineAuthorCount } }), MAINTENANCE_VISIBLE_TIMEOUT, "T2:clarify"),
   );
   await capture("T2-clarify");
   evidence("capture", "t2-after");
 
-  // ── T3：只讨论 → 无 character_profile_revision 候选、零写入 ──────────────────
+  // ── T3：只讨论 → 不产生任何候选，零写入 ────────────────────────────────
   await inputReady("T3");
   evidence("capture", "t3-before");
   const t3 = await sendAuthorInput(INPUTS.t3, "T3");
+  if ((t3.turnResult.adoption_state?.pending ?? []).length !== 0) throw new Error("discussion_created_candidate");
   await runStep("maintenance", "visible:T3:reply", () =>
     pollAx((text) => /位主角|群像/u.test(text), MAINTENANCE_VISIBLE_TIMEOUT, "T3:reply"),
   );
@@ -852,7 +832,7 @@ async function runDeterministicScenario() {
   // ── T5c：跨作品/失效目标 → 零写入且不猜 ─────────────────────────────────────
   await inputReady("T5:cross-work");
   evidence("capture", "t5-before-cross-work");
-  await sendAuthorInput(INPUTS.t5_cross_work, "T5-cross-work");
+  await sendAuthorInput(INPUTS.t5_cross_work, "T5-cross-work", "awaiting_author");
   await runStep("maintenance", "visible:T5:cross", () =>
     pollAx((text) => /同名|多候选|请选择具体/u.test(text), MAINTENANCE_VISIBLE_TIMEOUT, "T5:cross"),
   );
@@ -878,10 +858,7 @@ async function runDeterministicScenario() {
 }
 
 // ── 真实模型 scoped（strata）：T1 正例 + T2 同名澄清负例，不重跑 23 项矩阵 ──────────
-// B29 scoped 只有两轮判断交互：T1 的 judgment_decision 与 T2 的 await_author 澄清都是
-// 业务结果与真实运行终态共同确认完成；若出现阻塞提问，驱动保留缺证，不自动作答。
-// 因此不自动点击「回复此问题」卡（那是 T2 的预期产品输出），author_question_events 记录为空数组；
-// 若真实模型在 agent-run 中阻塞提问，本 scoped 驱动会按 turn 预算 fail-fast，不伪造应答。
+// T1 必须完成；T2 必须真实等待作者且发布同名选项。驱动不替作者作答。
 const authorQuestionEvents = [];
 
 async function runStrataScopedScenario() {
@@ -904,9 +881,10 @@ async function runStrataScopedScenario() {
   // T2：同名「指定沈砚为主角」→ 真实模型澄清（await_author），零写入。
   await inputReady("T2");
   evidence("capture", "t2-before");
-  await sendAuthorInput(INPUTS.t2, "T2-real");
+  const t2 = await sendAuthorInput(INPUTS.t2, "T2-real", "awaiting_author");
   await runStep("maintenance", "visible:T2-real:clarify", () =>
-    pollAx((text) => /同名|多候选|请选择具体|哪一位|具体/u.test(text), MAINTENANCE_VISIBLE_TIMEOUT, "T2-real:clarify"),
+    pollAx((_text, nodes) => b29ClarificationVisible({ turnResult: t2.turnResult, seed: config.seed,
+      nativeView: { nodes, message: t2.authorMessage, baselineAuthorCount: t2.baselineAuthorCount } }), MAINTENANCE_VISIBLE_TIMEOUT, "T2-real:clarify"),
   );
   await capture("T2-clarify");
   evidence("capture", "t2-after");
@@ -915,12 +893,9 @@ async function runStrataScopedScenario() {
   evidence("capture", "final");
   writeJson("author_question_events.json", authorQuestionEvents);
   writeJson("author-question-observation.json", {
-    blocking_agent_questions: 0,
-    note:
-      "B29 scoped 两轮判断交互均以 turn_result 终态返回：T1 execute(revise_character_profile)、" +
-      "T2 await_author 澄清（产品对话语义）。未出现需要作者作答才能继续的 agent-run 阻塞提问，" +
-      "故不自动点击「回复此问题」卡、未发送任何 author_choice 回复。",
-    t2_await_author_is_product_dialogue: true,
+    blocking_agent_questions: 1,
+    note: "T2 同名澄清真实等待作者，未发送 author_choice；T1 独立完成。",
+    t2_run_status: "awaiting_author",
   });
   writeJson("b29-native-driver-log.json", {
     slice_id: config.slice_id,
@@ -987,7 +962,7 @@ async function main() {
 main().catch(async (error) => {
   failing = true;
   try {
-    const nodes = dumpNodes();
+    const nodes = dump(APP, AX_MAX_NODES);
     writeAX(nodes, path.join(dir, "failure.ax.txt"), APP);
     fs.writeFileSync(path.join(dir, "failure.text.txt"), axText(nodes));
     screenshot(APP, path.join(dir, "failure.jpg"));

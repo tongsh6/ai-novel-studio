@@ -22,8 +22,8 @@ import { judgmentNarrativeSourceBound } from "./lib/native_ui/authoring_r05_evid
 import { assistantCalls } from "./lib/native_ui/authoring_revision_evidence.mjs";
 import { wireTerminal } from "./lib/native_ui/live_run_wait.mjs";
 import { loadForbiddenTokens } from "./lib/author_visible/leak_scan.mjs";
-import { assertCapturedNodes } from "./lib/native_ui/authoring_live_evidence.mjs";
-import { axAuthorMessages } from "./lib/native_ui/authoring_g2_evidence.mjs";
+import { assertCapturedNodes, publishedAuthorQuestion } from "./lib/native_ui/authoring_live_evidence.mjs";
+import { axAuthorMessages, axTurnOutcome } from "./lib/native_ui/authoring_g2_evidence.mjs";
 import { flatText } from "./lib/native_ui/workbench.mjs";
 import {
   assertCommonEvidence as assertNativeCommonEvidence,
@@ -395,29 +395,70 @@ function sentUserMessages(wire, text) {
   );
 }
 
-function turnFacts(wire, messageFrame) {
+// The scenario selects the expected run outcome; a paused run is not a completed run.
+// Reuse the common causal join, and require a published question on the same run for clarification.
+export function b29TurnDelivery(wire, messageFrame, ack, expectedKind = "completed") {
+  const message = frameBody(messageFrame), response = frameBody(ack)?.response;
+  if (!message || !response?.run_id || response.turn_id !== message.turn_id ||
+      ack?.direction !== "received" || frameEvent(ack) !== "phx_reply" ||
+      frameBody(ack)?.status !== "ok" || ack.at < messageFrame.at ||
+      frameOf(ack)?.[0] !== frameOf(messageFrame)?.[0] ||
+      frameOf(ack)?.[1] !== frameOf(messageFrame)?.[1] ||
+      frameOf(ack)?.[2] !== frameOf(messageFrame)?.[2]) return null;
+  const terminal = wireTerminal(wire, {
+    turnId: message.turn_id, runId: response.run_id, topic: frameOf(messageFrame)[2],
+    workId: message.work_id, sessionId: message.session_id, since: messageFrame.at,
+    resultPosition: "last", requireWireTerminal: true,
+  });
+  if (!terminal) return null;
+  assert.equal(terminal.kind, expectedKind, "B29 运行终态不符合场景");
+  if (expectedKind === "completed") return terminal;
+  assert.equal(expectedKind, "awaiting_author", "B29 未批准的等待类型");
+  const record = terminal.results.at(-1);
+  const body = frameBody(record);
+  if (!record) return null;
+  assert(publishedAuthorQuestion(body), "B29 等待作者须有同轮真实发布的问题及动作");
+  assert.equal(body.agent_run.status, "awaiting_author");
+  assert.equal(body.status, "needs_selection");
+  assert.equal((body.adoption_state?.pending ?? []).length, 0);
+  return { ...terminal, record, body };
+}
+
+function turnFacts(wire, messageFrame, expectedKind = "completed") {
   const turnId = String(frameBody(messageFrame)?.turn_id ?? "");
   assert(turnId, "user_message 缺 turn_id");
-  const ack = wire.find(
-    (record) =>
-      record.direction === "received" &&
-      isFrame(record) &&
-      record.at >= messageFrame.at &&
-      record.frame[1] === messageFrame.frame[1] &&
-      record.frame[3] === "phx_reply" &&
-      record.frame[4]?.status === "ok" &&
-      record.frame[4]?.response?.turn_id === turnId,
-  );
-  const results = wire.filter(
-    (record) =>
-      record.direction === "received" &&
-      isFrame(record) &&
-      record.at >= messageFrame.at &&
-      record.frame[3] === "turn_result" &&
-      String(record.frame[4]?.turn_id ?? "").startsWith(turnId),
-  );
-  assert(results.length, `缺少 turn_result: ${turnId}`);
-  return { turnId, message: messageFrame, ack, result: results.at(-1).frame[4] };
+  const ack = wire.find((record) =>
+    record.direction === "received" && frameEvent(record) === "phx_reply" &&
+    record.at >= messageFrame.at && frameOf(record)?.[0] === frameOf(messageFrame)?.[0] &&
+    frameOf(record)?.[1] === frameOf(messageFrame)?.[1] && frameOf(record)?.[2] === frameOf(messageFrame)?.[2] &&
+    frameBody(record)?.status === "ok" && frameBody(record)?.response?.turn_id === turnId);
+  const terminal = b29TurnDelivery(wire, messageFrame, ack, expectedKind);
+  assert(terminal, `缺少同轮真实交付: ${turnId}`);
+  return { turnId, message: messageFrame, ack, result: terminal.body };
+}
+
+// Same-name selection must refer to the two seeded real objects, not an arbitrary question.
+export function b29ClarificationVisible({ turnResult, nativeView, seed }) {
+  if (!publishedAuthorQuestion(turnResult)) return false;
+  const question = turnResult.author_question;
+  const options = question.options;
+  const expected = [seed.shen_character_id, seed.shen_small_character_id].map(id => "character:" + id).sort();
+  if (!same(options.map(option => option.value).sort(), expected)) return false;
+  const choices = turnResult.available_actions.filter(action => action.action_type === "author_choice" &&
+    action.enabled === true && action.response_kind === "choice");
+  if (!same(choices.map(action => action.candidate_ref).sort(), expected) ||
+      !options.every(option => choices.some(action => action.candidate_ref === option.value &&
+        action.label === option.label && action.question_ref === question.question_ref &&
+        action.target_ref === question.run_id && action.source_turn_ref === question.source_turn_ref &&
+        action.expected_goal_version === question.goal_version && action.trace_ref === question.provider_call_ref))) return false;
+  const { nodes, message, baselineAuthorCount } = nativeView;
+  const outcome = axTurnOutcome(nodes, { message, baselineAuthorCount });
+  const prompt = nodes.filter(node => node.role === "AXGroup" && node.title === "回答当前问题");
+  return outcome.kind === "waiting" && outcome.author_count === baselineAuthorCount + 1 &&
+    nodes.some(node => node.role === "AXStaticText" && node.value === question.question &&
+      node.path.startsWith(outcome.group_path + "/")) &&
+    prompt.length === 1 && options.every(option => nodes.some(node => node.role === "AXButton" &&
+      node.enabled === true && node.title === option.label && node.path.startsWith(prompt[0].path + "/")));
 }
 
 function judgmentsFor(appRecords, turnId) {
@@ -524,7 +565,7 @@ function assertRecordFresh(dir, name, readyAt) {
   assert(magic.startsWith("ffd8ff") || magic === "89504e470d0a1a0a", `截图格式非法: ${name}.jpg`);
 }
 
-export function readB29NativeView(dir, name, turn) {
+export function readB29NativeView(dir, name, turn, expectedKind = "completed") {
   const common = { ready: read(dir, "native-driver-ready.json"), ui: read(dir, "native-ui-complete.json") };
   const log = read(dir, "b29-native-driver-log.json"), wire = transport(dir);
   assert.equal(log.run_ref, common.ready.run_ref, "B29 capture log 必须属于本批");
@@ -532,10 +573,8 @@ export function readB29NativeView(dir, name, turn) {
   assert(wire.some((entry) => same(entry, turn.message)), "B29 作者帧必须存在于真实 transport");
   const message = frameBody(turn.message), runId = frameBody(turn.ack)?.response?.run_id;
   assert(wire.some((entry) => same(entry, turn.ack)), "B29 ack 必须存在于真实 transport");
-  const terminal = wireTerminal(wire, { turnId: message.turn_id, runId,
-    topic: frameOf(turn.message)[2], workId: message.work_id, sessionId: message.session_id,
-    since: turn.message.at, resultPosition: "last", requireWireTerminal: true });
-  assert.equal(terminal?.kind, "completed", "B29 可见交付必须属于当前真实完成运行");
+  const terminal = b29TurnDelivery(wire, turn.message, turn.ack, expectedKind);
+  assert(terminal, "B29 可见交付必须属于当前真实运行");
   assert.deepEqual(terminal.body, turn.result, "B29 可见交付不得借用前缀相同的其他回合");
   const inputs = (log.inputs ?? []).filter((entry) => entry.turn_id === message.turn_id);
   assert.equal(inputs.length, 1, "B29 当前发送必须唯一绑定输入前 capture");
@@ -734,13 +773,12 @@ function b29Checks(dir, config, wire, appRecords, production) {
   const restartReplayFrames = messages.t1.filter((record) => turnIdOf(record) === t1OriginalTurnId).length - 1;
 
   const t1Turn = turnFacts(wire, t1Message);
-  const t2Turn = turnFacts(wire, messages.t2[0]);
+  const t2Turn = turnFacts(wire, messages.t2[0], "awaiting_author");
   const t3Turn = turnFacts(wire, messages.t3[0]);
   const t4Turn = turnFacts(wire, messages.t4[0]);
   const t5DiscardTurn = turnFacts(wire, messages.t5Discard[0]);
   const t5RepeatTurn = turnFacts(wire, repeatMessage);
-  const t5CrossTurn = turnFacts(wire, messages.t5Cross[0]);
-
+  const t5CrossTurn = turnFacts(wire, messages.t5Cross[0], "awaiting_author");
   const t1Pending = pendingOf(t1Turn).find((entry) => entry.artifact_type === "character_profile_revision");
   assert(t1Pending && pendingOf(t1Turn).length === 1, "T1 正例必须只有一个 character_profile_revision 候选");
   const t1Adoption = adoptionFor(wire, t1Pending.artifact_id);
@@ -760,11 +798,12 @@ function b29Checks(dir, config, wire, appRecords, production) {
   const t3Judgment = judgmentsFor(appRecords, t3Turn.turnId);
   const t5RepeatJudgment = judgmentsFor(appRecords, t5RepeatTurn.turnId);
   const t5CrossJudgment = judgmentsFor(appRecords, t5CrossTurn.turnId);
-  const askedAuthor = t2Judgment.some((record) => ["ask_author", "await_author"].includes(record.action));
-
+  const askedAuthor = t2Judgment.some((record) => ["ask_author", "await_author"].includes(record.action)) &&
+    b29ClarificationVisible({ turnResult: t2Turn.result, seed,
+      nativeView: readB29NativeView(dir, "T2-clarify", t2Turn, "awaiting_author") });
   const t2Before = snap("t2-before");
   const t2After = snap("t2-after");
-  const t2ZeroWrite = zeroWriteBetween(t2Before, t2After);
+  const t2ZeroWrite = zeroWriteBetween(t2Before, t2After) && same(t2Before, t2After);
 
   const t3Before = snap("t3-before");
   const t3After = snap("t3-after");
@@ -828,7 +867,7 @@ function b29Checks(dir, config, wire, appRecords, production) {
     same_name_asks_author: askedAuthor === true,
     same_name_zero_write: t2ZeroWrite === true && pendingOf(t2Turn).length === 0,
     discussion_no_candidate_zero_write:
-      !pendingOf(t3Turn).some((entry) => entry.artifact_type === "character_profile_revision") && t3RolesUnchanged === true,
+      pendingOf(t3Turn).length === 0 && t3RolesUnchanged === true && same(t3Before, t3After),
     refresh_stable_new_value: refreshStable === true && shenAfterRefresh?.narrative_role === "PROTAGONIST",
     roster_and_followup_new_value:
       /主角/u.test(rosterText) === true && followupText.includes("沈砚") && followupText.includes("顾青"),
@@ -1057,8 +1096,7 @@ function verifyStrataScoped(dir, config) {
   assert.equal(t1Messages.length, 1, `真实模型 T1 原话必须只发送一次: ${t1Messages.length}`);
   assert.equal(t2Messages.length, 1, `真实模型 T2 原话必须只发送一次: ${t2Messages.length}`);
   const t1Turn = turnFacts(wire, t1Messages[0]);
-  const t2Turn = turnFacts(wire, t2Messages[0]);
-
+  const t2Turn = turnFacts(wire, t2Messages[0], "awaiting_author");
   const t1Pending = pendingOf(t1Turn).find((entry) => entry.artifact_type === "character_profile_revision");
   assert(t1Pending && pendingOf(t1Turn).length === 1, "真实模型 T1 必须唯一交付角色修订候选");
   const t1Adoption = adoptionFor(wire, t1Pending.artifact_id);
@@ -1138,8 +1176,10 @@ function verifyStrataScoped(dir, config) {
       t1After.characters.find((row) => row.id === seed.gu_character_id)?.narrative_role === "PROTAGONIST",
     no_new_character_or_memory: state.no_new_character === true && state.no_new_memory === true,
     prose_hashes_unchanged: draftHashesUnchanged,
-    same_name_asks_author: t2Judgment.some((record) => ["ask_author", "await_author"].includes(record.action)),
-    same_name_zero_write: t2ZeroWrite === true && t2Pending.length === 0,
+    same_name_asks_author: t2Judgment.some((record) => ["ask_author", "await_author"].includes(record.action)) &&
+      b29ClarificationVisible({ turnResult: t2Turn.result, seed,
+        nativeView: readB29NativeView(dir, "T2-clarify", t2Turn, "awaiting_author") }),
+    same_name_zero_write: t2ZeroWrite === true && same(t2Before, t2After) && t2Pending.length === 0,
     author_question_events_bounded: questionEventsBounded,
     model_loaded_before_null: modelLoadedBeforeNull,
     no_product_code_changed: production.unchanged === true,

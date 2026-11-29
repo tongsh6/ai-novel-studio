@@ -80,9 +80,10 @@ Orchestrator 按什么顺序审查 MicroPlan？
 | 6 | Policy / safety | 检查内容策略、风险等级、禁止操作和安全降级 | `reject` / `downgrade_to_dialogue` |
 | 7 | Budget | 检查 token、时间、成本、并发、工具调用和长跑预算 | `require_confirmation` / `fail_with_recovery` |
 | 8 | Toolbox availability | 检查 capability 是否存在、启用、版本兼容、输入可构造 | `fail_with_recovery` |
-| 9 | Write / adoption boundary | 确认 tentative / production / adoption / projection 边界 | `require_confirmation` / `allow_next_action` |
-| 10 | Trace readiness | 确认本轮执行或不执行都能被记录和回放 | `fail_with_recovery` |
-| 11 | TurnResult compatibility | 确认输出不会宣称未执行、未采纳或不可审计事实 | `reply_only` / `fail_with_recovery` |
+| 9 | Missing policy | 以本次实际章节身份、使命和正文等必需材料资格决定是否允许执行 | `require_clarification` |
+| 10 | Write / adoption boundary | 确认 tentative / production / adoption / projection 边界 | `require_confirmation` / `allow_next_action` |
+| 11 | Trace readiness | 确认本轮执行或不执行都能被记录和回放 | `fail_with_recovery` |
+| 12 | TurnResult compatibility | 确认输出不会宣称未执行、未采纳或不可审计事实 | `reply_only` / `fail_with_recovery` |
 
 ---
 
@@ -145,18 +146,22 @@ Orchestrator 只负责粗略 dispatch，具体工具、policy、authority、budg
 
 具体决策：
 
-1. Execution Orchestrator 必须按本 ADR 的 0-11 顺序审查行动建议。
+1. Execution Orchestrator 必须按本 ADR 的 0-12 顺序审查行动建议。
 2. gate 可以在内部调用 helper、纯规则模块、工具或 registry 查询，但不能把裁决权交给 Planner、Toolbox、UI 或 persistence。
 3. 每个关键 gate 必须产生 `GateResult` 或等价 trace 材料，至少包含 gate identity、input refs、outcome、reason code、author-visible summary eligibility。
 4. `Correlation / idempotency` 必须先于 envelope 之后的业务判断，防止重复 confirmation、retry 或 write。
 5. `Envelope validation` 必须先于所有业务 gate；无 primary `DialogueFrame`、plan 引用错误、Planner 越权语义必须在此阶段拦截或恢复。
 6. `Behavior compatibility` 必须先于新 action scope；当前 open clarification / confirmation / cancellation / recovery 先被解析，不能被新 plan 覆盖。
+   B87 R08/B43 CP2 技术细化：现 AgentRun 门输入在实际到达 behavior gate 时，复用 VS00L §16.13 最后一份明确的当前 work/session `Interaction.turn_result.behavior_state` 快照；普通回复缺字段不关闭旧行为，明确 active:nil 才证明没有开放行为。无持久读端口或无明确快照分别留 note；不得把旧确认的无绑定 resolution 当作新行为已解决。确认绑定只匹配其自身 behavior_ref。
 7. `Action scope` 必须先于 slot / authority / budget；多步、长跑、写入链路过宽的 plan 先降级或切断。
 8. `Slot / contract validation` 必须先于 authority；目标对象和关键参数不合法时不进入权限判断假装“可执行”。
+   对现役 capability_invocation，已恢复的 MicroPlan 若无非空实际工具目标，在 slot_contract_validation 阻断，不能让 authority/toolbox 在空能力集合上虚假通过；真实章节身份和必需材料资格仍归 missing_policy，不复制参数或材料判断体系。
 9. `Authority` 必须先于 policy / budget / toolbox；没有权限的动作不能消耗后续工具或预算。
+   B87 R08 EX02 技术细化：有 AgentRun 的业务能力执行，authority 消费该 run 当前 `authority_scope.allowed_tools`，不得以 profile 目标集、registry 存在、预算余额或旧 policy 派生值替代。缺失/空授权不得执行；超出授权产生 `hard_block / reject`，作者确认只能解除已有确认义务，不新增工具授权。模型计划目录取 profile 支持与实际授权的交集；已存在的独立机械准备/只读探索按各自边界提供，不因 profile 列出而获得业务工具授权。资源准入仍由现运行时负责，不另建许可服务。
 10. `Policy / safety` 必须先于 budget / toolbox；被禁止或需降级的动作不能先执行成本估算或工具 dispatch。
 11. `Budget` 必须先于 toolbox dispatch；长跑、高成本、并发敏感动作必须先被确认或恢复。
 12. `Toolbox availability` 必须先于 write / adoption；不存在、禁用、版本不兼容或输入无法构造的 tool 不能进入写入边界。
+   B43 作者已批准 A（2026-11-13）：`adr-0005-v2` 共13门；missing_policy 位于 toolbox availability 后、write boundary 前，原门相对顺序不变。六个专业执行 Flow 与确认 re-gate 通过 TES 一次延迟准备真实执行材料；前置拒绝不触发准备，后续工具直接消费同一份材料，不另读、不中途重裁决。MissingPolicyResult 的实际 block 产生 soft_block/require_clarification 与结构化原因；缺失时零工具/Writer 派发。未适用 TES 的裁决不得伪称已检查缺失材料；既有 v1 记录是历史事实。
 13. `Write / adoption boundary` 必须先于 trace readiness 和 dispatch 写入；ToolResult 或 MicroPlan 候选变化不能直接成为 production fact。
 14. `Trace readiness` 必须先于产生不可逆写入或对外声称结果；无法记录 trace 时必须 fail with recovery 或降级。
 15. `TurnResult compatibility` 必须在最后检查输出事实一致性。
@@ -190,6 +195,7 @@ Orchestrator 只负责粗略 dispatch，具体工具、policy、authority、budg
 | Policy / safety | soft_block / hard_block | `downgrade_to_dialogue` / `reject` |
 | Budget | soft_block / recoverable_failure | `require_confirmation` / `fail_with_recovery` |
 | Toolbox availability | recoverable_failure | `fail_with_recovery` |
+| Missing policy | soft_block / pass | `require_clarification` / continue |
 | Write / adoption boundary | soft_block / pass | `require_confirmation` / `allow_next_action` |
 | Trace readiness | recoverable_failure | `fail_with_recovery` |
 | TurnResult compatibility | recoverable_failure / pass | `reply_only` / `fail_with_recovery` / original decision |

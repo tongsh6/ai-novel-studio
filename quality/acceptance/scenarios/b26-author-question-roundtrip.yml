@@ -1,51 +1,56 @@
 id: b26-author-question-roundtrip
-title: B26 明确问题选项与自由回复的持久回环
+title: B26 原生主输入问题回答与多问题分页恢复
 tier: nightly
 surface: tauri
-# surface 是既有 runner 启动入口；实际操作面以 summary.surface/driver 为准。
-# 默认为 Chromium 前后端集成。原生核心变体设置 TAURI_NATIVE_SYSTEM_DRIVER=1，
-# 外部 CUA 操作本次 app_path，仅覆盖 choice/系统 free_text/窗口重开，
-# 设置 TAURI_NATIVE_TRANSPORT_PROXY=1 可运行原生丢回执/跨run/分页扩展矩阵，
-# 其余未运行格子不能由这批证据代替。
-driver_modes:
-  default: headless-chromium
-  native_core: cua-native-system-ui
-  native_transport: cua-native-system-ui-with-external-websocket-proxy
-  native_entrypoint: TAURI_NATIVE_SYSTEM_DRIVER=1 bash scripts/quality_accept.sh b26-author-question-roundtrip --surface tauri
+default_provider: slice_verify
 entrypoint: scripts/quality_accept.sh b26-author-question-roundtrip --surface tauri
 contract:
   - docs/design/contracts/UA-01-unified-agent-run-loop-contract-pack.md
   - docs/design/contracts/VS-00D-ai-guided-authoring-contract-pack.md
+  - docs/design/ui/46-state-and-feedback.md
 invariants:
   - explicit-question-source-and-run-binding
   - answer-bytes-and-submission-identity-preserved
   - one-answer-one-goal-version
+  - independent-open-question-survives-pagination-and-other-answer
+  - empty-or-whitespace-reply-cannot-submit
+  - author-choice-replay-preserves-original-submission
+  - cross-run-answer-rejected-without-version-change
 setup:
   provider: slice_verify
+  driver: scripts/native_b26_drive.mjs
+  mode: embedded-native Tauri, external AX/CGEvent, real backend and transport proxy
 user_flow:
-  - send: 从真实工作台提出结尾取舍请求
-  - reload: 查看同一持久问题及选项
-  - click: 模型选项，观察原运行继续并结束
-  - send: 请求不带选项的问题
-  - reload: 点击回复此问题，输入自由补充并发送
-  - send: 再次请求选项问题，选择模型自由文本选项并提交
-  - send: 保留一个未回答问题时，从未绑定主输入发起新问题，再显式回答较早的问题
-  - send: 从真实输入再发送16轮普通讨论，使两个问题都超出最近聊天分页；刷新后从独立问题投影回复旧问题
-  - verify: 两个 run 独立，旧问题回复不绑定最新 run；三轮均携真实源动作、问题版本、稳定 submission，原文持久化且问题关闭
+  - send: 原生主输入提出选项问题，关闭并重开应用恢复
+  - send: 明确开始新讨论，提出无选项问题，保留两问题
+  - send: 真实普通讨论16轮，两个问题移出最近消息分页
+  - restore: 关闭重开 Tauri，从当前任务选择器明确选较早问题
+  - negative: 外部代理将较早问题的真实选项动作错绑较新 run，真实拒绝且两个问题原样保留
+  - answer: 点选真实选项，原 run 继续并完成，较新问题身份和版本原样保持
+  - negative: 无选项问题主输入空白/纯空格不可提交，Enter 不发出请求
+  - answer: 无选项问题在主输入自由回答，精确保留原话
+  - answer: 再提出选项问题，在同一主输入自由回答，不恢复旧补充框
+  - restore: 上游已接受回复时外部代理丢 ACK，保留真实 Rust Outbox，关闭并重开 Tauri，同一提交自动重传并获 duplicate 回执
 evidence:
-  required: [screenshot, websocket_frames, app_jsonl, summary_json]
-  artifact_dir: artifacts/slice-verify/b26-author-question-roundtrip-tauri
+  required: [screenshot, native_transport_jsonl, app_jsonl, summary_json]
+  artifact_dir: artifacts/slice-verify/b26-author-question-roundtrip-tauri-native
+  additional: [native-ui-complete.json, b26-native-driver-log.json, native-paged-session.json, b26-other-question-after-answer.json, blank-reply-window.json, native-before-rejected-session.json, native-rejected-session.json, replay-visible-once.ax.json, verified-session.json]
 assertions:
   ui:
-    - 三类回复入口均在真实工作台可操作，刷新保持同一问题
+    - 三种回答使用真实当前主输入、当前任务选择；不恢复旧卡片回复入口
+    - 原生重开恢复两个问题；空白输入按钮禁用
   network:
-    - 回答仅发送 author_action，不新发 user_message 或无绑定 steer
-    - 同一 run 的 goal.version 仅增加一次
+    - 每次回答仅 author_action，源动作/问题/run/版本与真实回执一致，不发新 user_message 或无绑定 steer
+    - 同 run 目标版本恰加一
+    - 错绑真实帧仅 target_ref 变化，真实上游返回错误；重传同一提交的字节与绑定完全不变，回执为 duplicate
   data:
-    - 原话与模型选项 label 精确持久化，answered 问题移出 open 恢复集合
-    - 业务日志 action_id 和 run_id 与源动作一致，零 canon 写入
+    - 三种原话或选项 label 精确持久化一次，answered 移出 open 集合
+    - 错绑不写入回复、不推进任一问题；拒绝 Outbox 原文保留，已确认重传 Outbox 移除，重开后原文只显示一次
+    - 较新问题身份、状态与版本原样保持，16次普通讨论成功且无候选
+    - 本次作品实际结果均明确 production_write_performed=false，不将候选当正式作品写入
 anti_hooks:
   product_acceptance_logic_added: false
   data_testid_required: false
   hidden_dom_metadata_required: false
   product_autorun_required: false
+boundary_note: Q3D其他实际投递故障与B31 steer重传为独立义务；跨作品、跨会话与历史只读仍按原责任单独核定。确定性provider不代表模型语义通过。

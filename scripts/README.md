@@ -135,11 +135,13 @@
 | `native_q1c_evidence.test.mjs` | Q1c 现役候选 payload/revision_of、覆盖确认和回执目标绑定契约测试。 |
 | `native_business_evidence_check.mjs` | B26 原生业务结果与续行问题验收；按实际用户操作、传输和持久事实核对来源、幂等、采纳边界与缺口收尾。 |
 | `native_plan_evidence_check.mjs` | B26 既有多步计划场景的额外原生矩阵：同响应计划、独立起草与耗尽修订，核对来源、实际调用、编排和待采纳持久结果。 |
+| `native_au02_direction.mjs` | AU02/R08 UI09 单一原生方向选择与正式回执：复用现 NativeScenarioHarness、代理、隔离 SQLite，对账首次 ACK/广播/持久行/重开历史，零正文写入，不新增产品钩子。 |
+| `native_b26_drive.mjs` | B26 真实桌面主输入、三种回答、空白反例、多问题显式选择、分页及重开；标准 quality_accept 通过现原生 runner 自动启动，复用 NativeScenarioHarness。 |
 | `native_question_evidence_check.mjs` | B26 原生问题回复：本次启动 nonce、原生截图、源动作日志与持久输入字节对账；不驱动产品、不接受 Chromium 证据。 |
 | `native_question_evidence_check.test.mjs` | B26 checker 真实 CLI 子进程与 loopback API 的合成证据回归：截图必需、作者回复来源与字节、同 run 当前目标完成和失败不产出 summary；仅验证核验器，不代表原生验收通过。 |
 | `native_ui_wait.mjs` | 原生外部驱动的 begin/finish/status/wait 账本，分型预算（既有实模固定 turn 360 秒；冻结 run_progress_v1 由同 run WS 事实更新静默截止、原 owned 根总时限不变），10秒心跳不算执行进展、owned 进程/后端异常快速失败；进程观测复用 `process_observation.mjs`。R03 的 `requestBackendRestart` 只能请求原 runner 单次换代；`claimBackendRestart`/`observeBackendLifecycle` 的同批 run/旧 PID/活动 restore 监督握手先于回收，`completeBackendRestart` 核真实新 PID/同 DB/相同运行参数/health 200 后落一次完成记录。`readBackendRestartReceipt(dir)` 是驱动和事后验收共同的只读身份、等待窗、文件哈希核验边界，cleanup 后不把旧健康事实当当前探活；产品不读取。 |
 | `native_ui_wait.test.mjs` | 等待账本超时、重复身份、迟到完成、命令消费、心跳与进程丢失；R03 以真实 owned 子进程和 HTTP 验证一次换代、监督握手、错 run/PID/等待窗/数据库 inode、配置漂移、哈希/health 篡改与重复完成拒绝。测试的文件 inode 仅证明协议边界，不能代签真实 BEAM/SQLite 恢复。 |
-| `native_b31_evidence.mjs` | B31 原生五 trial 前提与证据对账；prepare 仅创建隔离作品及 T3–T5 允许的协议 seed，verify 读取真实 UI/WS/持久结果。 |
+| `native_b31_evidence.mjs` | B31 当前原生选择与 Q3D 共享 steer 物理 Outbox 重传。`drive <dir>` 消费现 `NativeScenarioHarness`、准备隔离 no-progress live 前提，全部被测提交来自原生 UI；`verify <dir>` 对账真实 WS、已受理丢回执、实际 profile 文件、持久输入与版本、app PID 与 AX。仅现 native runner + transport proxy；旧五 trial 和 Chromium driver 退役。 |
 | `native_b28_evidence.mjs` | B28 原生前提、只读快照及矩阵对账；支持受限测试库副本scoped复验并逐项注明父批证据；T2按B36目标段与完整采纳结果校验。 |
 | `native_b28_evidence.test.mjs` | B28 全章覆盖、源版本、同章身份、排版保真与越界拒绝的证据检查回归。 |
 | `native_b30_drive.mjs` | B30 原生外部系统 UI 驱动（AX/CGEvent）：两场景确定性矩阵 + strata scoped 真实模型流程；作品切换经真实重开+测试数据准备；模型生命周期记录/结束 unload 验证。 |
@@ -156,7 +158,7 @@
 | `native_p1_drive.mjs` / `native_p1_evidence.mjs` | P1 原生实模 scoped 创作旅程：创作/排版维护/真实关闭重开恢复+续写/真实目录面板导出；模型生命周期 before/after-unload、导出文件 hash、wait-ledger 全分型。 |
 | `native_au11_drive.mjs` / `native_au11_evidence.mjs` | B61 AU11×2 原生验收（AX/CGEvent 真实 Tauri 窗口）：打开工作台→发送质量诊断/缺 WorkState 用户话术→等回复可见→点「为什么」；核验 frame_type/decision_type/reply_record 覆盖/prompt 作品事实/回复字节/provider-free why/无工具无采纳无写入。 |
 | `native_au07_drive.mjs` / `native_au07_evidence.mjs` | B61 AU07×3 原生验收：发送角色阵容请求→等 AgentRun 内部只读 character_roster 步与最终回复→按 step turn_id 回查产品持久 trace（TraceRepository.list_by_turn）+ no-provider ReplayReport 六问；核验 registry snapshot/合同 refs/grant summary/redacted I/O/无生产写入。 |
-| `native_b40_family_drive.mjs` / `native_b40_family_evidence.mjs` | B62 B40 CP3 家族 6 个 tauri 场景原生验收（AX/CGEvent 真实 Tauri 窗口，按 `native-driver-ready.json` 的 `slice_id` 分流）：普通聊天两轮（au01-ordinary-chat / pr-smoke-core-reply）、空消息守卫、frame 校验友好错误、au02 自然探索候选卡、agent-step-regate（AgentRun 多步 12 门 allow + author-safe why）；证据含 AX/截图/app-log/llm-calls/等待账/只读 DB，检查项与 browser canonical 同源。 |
+| `native_b40_family_drive.mjs` / `native_b40_family_evidence.mjs` | B62 B40 CP3 家族 6 个 tauri 场景原生验收（AX/CGEvent 真实 Tauri 窗口，按 `native-driver-ready.json` 的 `slice_id` 分流）：普通聊天两轮（au01-ordinary-chat / pr-smoke-core-reply）、空消息守卫、frame 校验友好错误、au02 自然探索候选卡、agent-step-regate（AgentRun 多步 ADR-0005 v2 13 门 allow + author-safe why）；证据含 AX/截图/app-log/llm-calls/等待账/只读 DB，检查项与 browser canonical 同源。 |
 | `native_request_cost_drive.mjs` / `native_request_cost_batch.sh` / `model_contracts/request_cost_baseline.mjs` | B87 R01 真实起点与同源原生多轮：`rebuild-snapshot` 从冻结 v2 full 生成字节一致的完整副本（不裁剪作品），`restore-snapshot` 到隔离 DB，`preflight` 在 runner 启动前校验 native frozen/快照 hash/目标作品/运行清单（拒绝可能自动恢复的运行/非终态长期任务，不把历史数量写成规则），`prepare` 独立对账 seed 的 title/revision/updated_at + 新 session 并冻结 target 映射，`analyze` 只读历史日志复算。驱动每轮按当前真实 AX 选输入模式（普通 composer+发送优先，否则可见「开始新讨论」点一次再等普通入口），操作始终用同一次 observed.nodes 的完整 node；终局只按本轮 AX 作者归属（含 capability_gap 结构与下一作者边界），失败/超时保留最新原始 AX，turn/pcall/prun 仅事后 join；`verify` 产出 canon 内容权威、内容 UTF-8/稳定 JSON、raw HTTP/SSE not_collected、usage/缓存/TTFT/互斥分类守恒、语义待审表与 measurement/model_behavior 分离。批次入口 `REQUEST_COST_MANIFEST=<frozen> REQUEST_COST_SNAPSHOT=<dir> REQUEST_COST_LENGTH=3|10|20 bash scripts/native_request_cost_batch.sh <tag>`；未冻结 manifest/history 不能启动 native。受控实验 runtime 参数（Splash thinking enabled+effort high、ContextPressure 262144、自动维护 true/keep4、摘要异步）由 `lib/native_ui/request_cost_runtime_recipe.mjs` 单点生成，batch 只消费数据行；`slice_verify_server.exs` 在同一后端进程写白名单 runtime facts，`prepare/verify` 核对失败即明确失败。无模型复核入口：`bash scripts/model_contracts/request_cost_runtime_bootstrap_check.sh`、`bash scripts/model_contracts/request_cost_splash_body_check.sh`。 |
 | `native_b71_drive.mjs` / `native_b71_evidence.mjs` / `native_b71_batch.sh` | B71 原生请求验收：默认驱动全章阅读并核验观察回流；`B71_SLICE=b71-authoring-transcript` 驱动超时后的同 run 续行，核验原生创作/质量、应用结果闭合、阶段工具、严格前缀、durable checkpoint 与作者安全文案；`B71_SLICE=b71-authoring-profiles` 驱动角色设计 durable run，核验前序判断与创作共享 canonical transcript；`B71_SLICE=b71-authoring-planning` 驱动独立计划→重规划→角色与世界设定双候选，核验逐call闭合、durable版本/预算及Why无模型调用。 | `B71_SLICE=b71-authoring-pending` 驱动空作品 Q1B 原稿→对话修订→采纳/放弃→重启恢复→新请求，核验三 run、两稿、Why 0 调用、精确 receipt/canon 与 followup 真实 ACCEPTED/DISCARDED scope。 |
 | `native_b71_auto_maintenance_drive.mjs` / `.test.mjs` | 现役 R03 冻结交错、取消与恢复流程：`B71_SLICE=b71-first-consumer B71_PROVIDER=splash B71_AUTO_MAINTENANCE=1 bash scripts/native_b71_batch.sh <tag>`，复用 R03 runtime recipe 与封存20+5作者输入；早期讨论→A waiting→B completed→同问题回答 A→真实取消→owned客户端重连→checkpoint提交失败→原runner BEAM换代→固定新来源恢复。精确 ACK/来源匹配由相邻测试验证；压力/未触发摘要取消等缺证如实保留，不接管或卸载外部 Splash。仍使用的 `answer-mode` 路径复用同一回答面板操作。现役设计见 `docs/design/acceptance/model-interaction-coverage.md` §5。 |
@@ -171,17 +173,10 @@
 
 ### B26 原生系统 UI 验收
 
-运行 `TAURI_NATIVE_SYSTEM_DRIVER=1 TAURI_SLICE_VERIFY_TIMEOUT_SECONDS=1200 CARGO_NET_OFFLINE=true bash scripts/quality_accept.sh b26-author-question-roundtrip --surface tauri`。读取 `artifacts/slice-verify/b26-author-question-roundtrip-tauri-native/native-driver-ready.json`；外部 CUA 按 `app_path` 选择本次原生窗口。wrapper 仅为现有 debug binary 补 macOS app 元数据，独立 desktop profile，不修改产品逻辑或安装应用。默认 Vite/后端仍由标准 Tauri dev runner 启动。
-
-1. 在可见主输入发送“结尾有两个方向，先让我选择。”，保存原生截图并点击“保留悬念”。
-2. 发送“结尾还没想清楚，请先问我一个问题。”；点击该问题“回复此问题”，输入带首尾空格的原话并“发送回复”。
-3. 关闭并重新打开该原生窗口，确认源问题显示“已收到回复”、输入原话可见；保存原生截图与可访问性状态。
-4. 用只读 session API 与 app JSONL 取得本次真实 question/run/submission/action ID，写入 `native-ui-complete.json`（字段见 checker）。expected answer 使用实际输入原文，不从输出推导；截图保存其真实 PNG/JPEG 格式。checker 核对 nonce/时间/格式、同 run 一次持久化、源动作 accepted 与 open 集合关闭，输出 summary。
-5. 通过 CUA 关闭 wrapper 窗口；标准 runner 回收其 Phoenix/Tauri 进程。更广泛的浏览器问答矩阵和原生两轮核心链分别报告，不能互相替代。
+运行 `bash scripts/quality_accept.sh b26-author-question-roundtrip --surface tauri` 或 `bash scripts/quality_accept.sh b31-author-reply-run-binding --surface tauri`。现 runner 自动选择真实 embedded-native Tauri、独立 profile/DB、外部传输代理及本批精确 native driver，使用现 typed wait ledger 监督和回收，输出唯一批次目录、真实 native-transport/AX/截图、summary/verdict。不得手工恢复旧卡片回复流程，不另跑 Chromium。B26 当前主输入三种回答、多问题分页恢复、author_choice 真实 ACK 丢失重开重传与跨 run 拒绝，B31 当前任务选择与 Rust Outbox steer 重传均已由标准入口实跑通过；跨 work/session 及历史只读和非问题正式结果的独立义务按现役责任继续核定。历史批次仅保留证据。
 
 
-B26 扩展故障/分页模式额外设置 `TAURI_NATIVE_TRANSPORT_PROXY=1`：外部驱动可在产物目录写 `transport-control.json`，`drop_next_author_ack: true` 在下一次问题回答已被服务器接受后丢 ack 并断线，`tamper_next_author_action: {target_ref: ...}` 只改变外部 wire 作为跨 run 负例。生产代码无感知。完整帧进入 `native-transport.jsonl`；完成记录可声明 `transport_replay`、`paged_question_refs`、`cross_run_rejection`，checker 核对实际帧/分页/持久状态，不接受仅凭人工布尔断言。分页16轮必须成功且零方向/产物；失败批次应独立保留，不覆盖为成功。
-
+B26 当前标准原生入口自动启用外部传输代理：`drop_next_author_ack: {work_id, run_id, question_ref}` 仅对指定问题的真实上游 ACK 丢弃回执并保持连接至原应用关闭；`tamper_next_author_action: {work_id, run_id, question_ref, target_ref}` 仅改变真实上游帧的 target_ref，原帧另存。生产代码无感知。完成记录必须包含 `transport_replay`、`paged_question_refs`、`cross_run_rejection`，checker 对账实际帧、重开 PID、Rust Outbox、版本、原文持久化及 AX；不接受仅凭人工布尔断言。分页16轮必须成功且零方向/产物；失败批次应独立保留，不覆盖为成功。
 AU08 只读 channel 故障复用同一 control 文件，例如 `{"channel_faults":{"get_toc":{"mode":"error","count":1},"get_chapter_content":{"mode":"delay","count":1,"delay_ms":200}}}`。事件仅限 `get_toc` / `get_chapter_content`；`error` 返回同 ref/topic 的 `phx_reply(status=error, reason=external_channel_fault)` 且不调用上游，`delay` 上限 30000ms、到期真实转发；次数 1–10，耗尽自动恢复。代理日志以 `channel_error_injected` / `channel_delay_started` / `channel_delay_released` 记录实际命中，不能用控制文件本身冒充故障已发生。自检：`node --test scripts/native_question_transport_proxy.test.mjs`。
 
 

@@ -18,6 +18,7 @@ import { bindNativeCalls } from "./lib/native_ui/authoring_run_evidence.mjs";
 import {
   canonicalRequestBindingsForProviderCall, providerOperation, readProviderRuns,
 } from "./lib/native_ui/authoring_call_evidence.mjs";
+import { scopeJudgmentEvidence } from "./lib/native_ui/authoring_revision_evidence.mjs";
 import {
   NATIVE_CHAT_WIRE, plannedExplorationLeaves, proseObservationBodyReason, requestFactsFromRecord,
 } from "./lib/native_ui/authoring_request_facts.mjs";
@@ -27,6 +28,7 @@ import { recordResponseToolCalls, wireTerminal } from "./lib/native_ui/live_run_
 import {
   actionAck, actionFrame, actionLabelsFor, actionResult, adoptionMaintenanceOutcome, canonTableSignature, selectPendingAction, writerArtifactMatch,
 } from "./lib/native_ui/authoring_pending_evidence.mjs";
+import { persistedAdoptionReceiptMatchesWire } from "./lib/native_ui/adoption_contract.mjs";
 
 import {
   ledgerChangesBound, observedProviderResponses, providerCallPairs, scopeRowValues, summaryAuxiliaryFact, summaryRowsAccounted,
@@ -494,9 +496,9 @@ export function candidateScopeChecks({ artifact, scenario, target, before, histo
     checks.whole_source_complete = Boolean(selectionOk && source.covers(0, source.bytes.length) &&
       same(ids, source.segments.map(({ id }) => id)));
     checks.whole_versions_match = same(effect?.expected_base_versions, baseVersions) && effect?.coverage === "complete";
-    checks.whole_items_unmapped = items.length > 0 && items.every((item) =>
-      nonBlank(item.body) && !Object.hasOwn(item, "target_segment_ids"));
-    if (checks.whole_items_unmapped) expectedText = items.map((item) => item.body).join("\n\n");
+    checks.whole_single_item = items.length === 1 && nonBlank(items[0].body) &&
+      !Object.hasOwn(items[0], "target_segment_ids");
+    if (checks.whole_single_item) expectedText = items[0].body;
   } else {
     checks.target_versions_and_hashes_match = same(scope?.base_versions, baseVersions) &&
       same(effect?.base_versions, baseVersions) && effect?.base_draft_ref === scope?.base_draft_ref &&
@@ -559,7 +561,6 @@ export function adoptionEvidenceChecks(wire, identity, result, artifact, before,
     const newReceipts = after.action_receipts.filter((row) => !oldReceipts.some((old) => old.id === row.id));
     const row = newReceipts.length === 1 ? newReceipts[0] : null;
     const click = driverEntry.adoption;
-    const persisted = row?.result;
     const persistence = receipt.persistence;
     const projection = persistence?.reading_projection;
     const beforeRows = beforeAdoption.scope_rows;
@@ -649,10 +650,7 @@ export function adoptionEvidenceChecks(wire, identity, result, artifact, before,
       action_receipt_persisted: Boolean(row && row.work_id === identity.workId && row.session_id === identity.sessionId &&
         row.source_turn_ref === action.source_turn_ref && row.action_id === action.action_id &&
         row.action_type === action.action_type && row.idempotency_key === action.idempotency_key && row.status === "accepted"),
-      // ApprovalAudit 的唯一既有覆盖：decision 变为 ACCEPTED；其余广播原结果逐字段保持。
-      persisted_result_matches_wire: Boolean(persisted?.decision === "ACCEPTED" && persisted.decided_by === "author" &&
-        Object.entries(receipt).filter(([key]) => key !== "decision").every(([key, value]) =>
-          Object.hasOwn(persisted, key) && same(persisted[key], value))),
+      persisted_result_matches_wire: persistedAdoptionReceiptMatchesWire(row, receipt),
       existing_receipts_preserved: after.action_receipts.length === oldReceipts.length + 1 &&
         oldReceipts.every((old) => after.action_receipts.some((item) => same(item, old))),
       mutation_bound_to_action: Boolean(persistence?.persisted === true && mutation && mutation.id === persistence.mutation_id &&
@@ -818,19 +816,23 @@ export function verify(dir, sliceIdArg) {
     const decisions = broadcastFrames(wire, {
       topic: identity.topic, at: sent.at, runRef: scope.run_id, event: "agent_event",
     }).filter((record) => frameBody(record)?.event_type === "judgment_decided").map((record) => frameBody(record).payload);
+    const events = withDb(dir, db => all(db,
+      "SELECT run_id, visibility, payload FROM agent_events WHERE run_id = ? AND event_type = 'judgment_decided'",
+      [scope.run_id])).map(row => ({ ...row, payload: JSON.parse(row.payload) }));
+    const result = scopeTurn(wire, identity, scenario).result;
+    const judgment = scopeJudgmentEvidence({ events, broadcasts: decisions, history, records: calls.records, result });
     const matches = list(driverLog.scenarios).filter(({ id }) => id === scenario.id);
     assert.equal(matches.length, 1, "driver scenario 必须唯一");
     const before = snapshots[index ? config.scenarios[index - 1].id : "start"];
     const scenarioChecks = scopeEvidenceChecks({
       scenario, target: config.target, before, after: snapshots[scenario.id],
       beforeAdoption: snapshots[scenario.id + "-before-adoption"] ?? null, wire, identity,
-      judgment: decisions.at(-1), driverEntry: matches[0], history, records: calls.records, maintenance,
+      judgment, driverEntry: matches[0], history, records: calls.records, maintenance,
     });
     Object.assign(checks, Object.fromEntries(Object.entries(scenarioChecks).map(([key, value]) => [scenario.id + "." + key, value])));
-    const result = scopeTurn(wire, identity, scenario).result;
     measured.scenarios[scenario.id] = {
       input: scenario.input, turn_id: scope.parent_turn_ref, run_id: scope.run_id,
-      judgment: decisions.at(-1) ?? null, final_result: result, provider_calls: calls.measured,
+      judgment, final_result: result, provider_calls: calls.measured,
       native_call_failures: calls.failures, checks_failed: Object.keys(scenarioChecks).filter((key) => !scenarioChecks[key]),
       semantic_review: { status: "pending", basis: "frozen input, before snapshot, original result and bound requests",
         conditional_branch: scenario.expect.conditional ? list(scopePendingArtifacts(wire, identity, result)).length ? "candidate" : "reply" : null },

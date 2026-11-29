@@ -416,3 +416,7 @@ Q1B 第十轮模型已经提出“保留或替代已保存编辑版”，但作�
 - **证据目录**：`artifacts/slice-verify/q1c-adopted-content-revision-tauri-native-diagnostic-20261113/`。
 - **边界**：诊断批不计产品证据；scoped replay 沿用原 16 断言语义（min_assertions 13）；不整批刷分；不把 browser summary 当原生证据。
 - **下一步**：执行诊断批；根因确认后再跑 scoped replay；失败只读保留。
+
+### 2026-11-28 B87 AC01 定向复验承接（非 Q1c 全链签收）
+- 当前一次保存授权裁决见 VS04 AC01、UI42、B87 R08 台账。真实原生 `q1c-adopted-content-revision-tauri-native-ac01-single-save-recheck-1128`：正确修订、原设定披露、一次保存、旧版 SUPERSEDED/新版 CONFIRMED 双向链接及实际 Why 服务回查证实；整批仍 FAIL，重启后的追问回复“我当前没有读到已保存的岑舟年龄。”
+- 核实际追问请求：当前已保存的新 memory 在 available context 目录，supplied 未给正文；历史保留新年龄不是当前事实读取证明；slice_verify Q1c 旧直接 reply 分支未走现役 archive_read 求证，0 exploration/observation。下一核现真实档案读取是否取得正确当前事实及模型后续请求/回复证据，优先修验收 fixture 与真实求证路径，不全量注入作品知识、不生产场景特判、不将其推断为已证生产 recall 故障。不改变已通过的一次采纳授权。本项沿 Q1c 原有 followup 义务登记，非新增 B87 采纳重构前置；原批次失败证据保留，原生语义与实模仍未签收。

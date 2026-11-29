@@ -222,6 +222,13 @@ export function verify(dir) {
     );
   });
 
+  const revisionActions = wire.wire.filter((record) =>
+    record.direction === "sent" && record.frame?.[3] === "author_action" &&
+    bodyOf(record).action?.target_ref === revisionPending?.artifact_id,
+  );
+  const singleExplicitSave = !confirmationRequired && revisionActions.length === 1 &&
+    bodyOf(revisionActions[0]).action?.action_type === "accept";
+
   const revisionAdopted = wire.turnResults.find((record) => {
     const body = bodyOf(record);
     return (
@@ -276,7 +283,11 @@ export function verify(dir) {
     .join("\n");
   const axHasNew = axFinal.includes(config.expected.new_age);
   const axHasAdoptAction = axFinal.includes("保存到作品") || axFinal.includes("保存到作品档案");
-  const axHasConfirm = axFinal.includes("确认执行") || axFinal.includes("确认保存");
+  const revisionAx = axText(dir, "03-revision-pending");
+  const disclosedReplacement = revisionAx.includes("旧版本保留为历史版本") &&
+    revisionAx.includes("原已采纳设定：") &&
+    revisionAx.includes(config.source_text) &&
+    revisionAx.includes(config.expected.new_age);
 
   const appRecords = latestLogs(dir, "app-log");
   const adoptionEvents = appRecords.filter((record) =>
@@ -297,7 +308,7 @@ export function verify(dir) {
     revision_candidate_created: Boolean(revisionPending),
     revision_of_present: revisionOf(revisionPending) != null,
     accepted_target_identified: acceptedTargetIdentified,
-    overwrite_confirmation_required: confirmationRequired,
+    single_explicit_revision_save: singleExplicitSave,
     exactly_one_confirmed_fact: confirmedRows.length === 1,
     old_version_not_confirmed: oldRow.status !== "CONFIRMED",
     new_version_confirmed: newRow.status === "CONFIRMED",
@@ -308,7 +319,7 @@ export function verify(dir) {
     followup_uses_new_version: followupUsesNewVersion(followupText),
     followup_memory_context_is_new: followupMemoryContextIsNew(bodyOf(followupTurn), followupText),
     native_window_shows_adopt_actions: axHasAdoptAction,
-    native_window_shows_confirmation: axHasConfirm,
+    native_window_shows_replacement_effect: disclosedReplacement,
     native_window_relaunched_before_followup: ui.screenshots.includes("04b-restarted.jpg"),
     native_window_shows_new_value: axHasNew,
     adoption_events_recorded: adoptionEvents.length >= 2,

@@ -13,8 +13,9 @@ import { selectB33PendingArtifact } from "./native_b33_evidence.mjs";
 import { readJson } from "./lib/native_ui/driver.mjs";
 import { readStrataState } from "./lib/native_ui/strata_lifecycle.mjs";
 import { CARD } from "../frontend/src/lib/copy.ts";
-import { broadcastFrames, logs, requestIdentity, requestReplies } from "./lib/native_ui/scenario_evidence.mjs";
-import { wireTerminal } from "./lib/native_ui/live_run_wait.mjs";
+import { broadcastFrames, logs, requestIdentity, requestReplies, scenarioRunWaitPolicy } from "./lib/native_ui/scenario_evidence.mjs";
+import { runWaitIdentity, wireTerminal } from "./lib/native_ui/live_run_wait.mjs";
+import { budgetsFor } from "./native_ui_wait.mjs";
 import { authorBoundary, countAxAuthorMessages } from "./lib/native_ui/authoring_g2_evidence.mjs";
 import {
   actionAck, actionFrame, actionLabelsFor, actionResult, actionTurnResult, isPendingWaitMiss, locateScopedButton, selectPendingAction,
@@ -105,7 +106,7 @@ function runJudgmentEvents(wire, identity) {
   }));
 }
 
-async function waitScenarioTurn(identity, label, timeoutMs) {
+async function waitScenarioTurn(identity, label, timeoutMs, runScope = null) {
   const terminal = await harness.runStep("turn", `turn_result:${label}`, () =>
     harness.pollWire(
       (wire) => wireTerminal(wire, {
@@ -114,6 +115,7 @@ async function waitScenarioTurn(identity, label, timeoutMs) {
       timeoutMs,
       `${label}:turn_outcome`,
     ),
+    runScope,
   );
   const turnResult = terminal.kind === "completed" ? terminal.body : null;
   const question = turnResult?.author_question;
@@ -204,9 +206,14 @@ export async function waitAdoptionMaintenance(
 }
 async function runScenario(config, scenario) {
   const label = scenario.id;
+  const policy = scenarioRunWaitPolicy(dir, config);
+  const hardDeadline = policy ? Date.parse(config.ready_at) + policy.total_ms : null;
   const { message, turnId, runId, identity, baselineAuthorCount } =
     await sendAuthorInput(scenario.input, label, config);
-  const { turnResult, finalKind, questions, terminal } = await waitScenarioTurn(identity, label, config.budget.turn_timeout_ms);
+  const runScope = policy ? runWaitIdentity(harness.transport(), message) : null;
+  if (policy && (!runScope || runScope.runId !== identity.runId)) throw new Error("run_wait_identity_mismatch");
+  const timeoutMs = policy ? Math.max(1, hardDeadline - Date.now()) : config.budget.turn_timeout_ms;
+  const { turnResult, finalKind, questions, terminal } = await waitScenarioTurn(identity, label, timeoutMs, runScope);
   const pending = pendingOf(turnResult);
   let adoption = null;
   if (scenario.adopt && finalKind === "turn_result") {
@@ -215,7 +222,9 @@ async function runScenario(config, scenario) {
       adoptPending(turnResult, identity, scenario, baselineAuthorCount, config.budget.ack_timeout_ms),
     );
     if (scenario.id === "S4") await waitAdoptionMaintenance(
-      turnResult, identity, scenario, Date.parse(message.at) + config.budget.turn_timeout_ms,
+      turnResult, identity, scenario, policy
+        ? Math.min(hardDeadline, Date.now() + budgetsFor(config.provider).maintenance)
+        : Date.parse(message.at) + config.budget.turn_timeout_ms,
     );
   }
   harness.capture(`${label}-after`);

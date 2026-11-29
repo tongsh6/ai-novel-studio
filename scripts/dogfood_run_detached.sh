@@ -211,7 +211,7 @@ case "$ACTION" in
 import json, os, subprocess, sys, datetime, pathlib, hashlib
 root, artifact, pidfile, logpath, meta, *args = sys.argv[1:]
 head = subprocess.run(["git", "-C", root, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-source_files = ["scripts/dogfood_run_detached.sh", "scripts/tauri_slice_verify.sh", "scripts/native_ui_wait.mjs", "scripts/lib/native_app_ownership.mjs", "scripts/native_b31_evidence.mjs", "scripts/native_b28_evidence.mjs", "scripts/lib/b28-chapter-fixture.mjs", "scripts/lib/b31-question-proof.mjs", "frontend/slice-verify/external-ui-driver.mjs", "frontend/slice-verify/dogfood-runner.mjs", "apps/novel_agent/test/support/provider/slice_verify.ex", "apps/novel_application/lib/novel_application/character_profile.ex", "apps/novel_application/lib/novel_application/pending_artifact_workflow.ex", "apps/novel_application/lib/novel_application/authoring_task_policy.ex"]
+source_files = ["scripts/dogfood_run_detached.sh", "scripts/tauri_slice_verify.sh", "scripts/native_ui_wait.mjs", "scripts/lib/native_app_ownership.mjs", "scripts/native_b31_evidence.mjs", "scripts/native_b28_evidence.mjs", "scripts/lib/b28-chapter-fixture.mjs", "frontend/slice-verify/external-ui-driver.mjs", "frontend/slice-verify/dogfood-runner.mjs", "apps/novel_agent/test/support/provider/slice_verify.ex", "apps/novel_application/lib/novel_application/character_profile.ex", "apps/novel_application/lib/novel_application/pending_artifact_workflow.ex", "apps/novel_application/lib/novel_application/authoring_task_policy.ex"]
 source_hashes = {}
 for source in source_files:
     file = pathlib.Path(root, source)

@@ -123,9 +123,9 @@ function scopedAdoptionProof() {
   const memoryId = "66666666-6666-4666-8666-666666666666";
   const projection = { chapter_id: S4_CHAPTER, scene_id: "scene-b33", draft_id: "draft-b33",
     source_revision_ref: "draft:draft-b33:1", mutation_id: mutationId };
-  const receipt = { action_id: "adopt:as-prose", action_type: "adopt", artifact_id: "as-prose",
+  const receipt = { receipt_id: "receipt-b33", action_id: "adopt:as-prose", action_type: "adopt", artifact_id: "as-prose",
     artifact_type: "prose_fragment", status: "accepted", adoption_effect: { mode: "append" },
-    decision: { candidate_ref: "as-prose", decision_type: "adopt_tentative" },
+    decision: "ACCEPTED", decided_by: "author", target_artifact_ref: "as-prose",
     persistence: { persisted: true, mutation_id: mutationId, mutation_status: "APPLIED",
       source_revision_ref: "mutation:" + mutationId, memory_item_id: memoryId,
       memory_status: "CONFIRMED", adoption_effect: { mode: "append" }, reading_projection: projection } };
@@ -154,6 +154,7 @@ function scopedAdoptionProof() {
     source_turn_ref: "message-b33:agent:2", action_id: "accept:as-prose", action_type: "accept",
     idempotency_key: "accept-prose-once", status: "accepted",
     result: { ...structuredClone(receipt), decision: "ACCEPTED", decided_by: "author" } };
+  delete stored.result.receipt_id;
   const mutation = { id: mutationId, actor_ref: "author", source_turn_ref: "message-b33:agent:2",
     target_scope: "work:" + proof.identity.workId, target_object_ref: "as-prose", proposed_change_ref: "as-prose",
     mutation_type: "adopt_artifact", status: "APPLIED", authority_scope: "author_confirmed_adoption",
@@ -221,6 +222,8 @@ for (const [name, mutate] of [
     p.wire[2].frame[4].action = structuredClone(p.turnResult.available_actions[1]);
   }],
   ["a receipt naming the companion", (p) => { p.receipt.artifact_id = "as-companion"; }],
+  ["a formal receipt with another committed target", (p) => { p.receipt.target_artifact_ref = "as-companion"; }],
+  ["a formal receipt with a non-author decision", (p) => { p.receipt.decided_by = "system"; }],
   ["a driver log claiming a different action", (p) => { p.driverEntry.adoption.artifact_id = "as-companion"; }],
   ["a duplicate prose action", (p) => { p.wire.push(structuredClone(p.wire[2])); }],
   ["a missing persisted receipt", (p) => { p.after.action_receipts = []; }],
