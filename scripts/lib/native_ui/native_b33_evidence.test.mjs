@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import {
   adoptionEvidenceChecks, discussionEvidenceChecks, prepare, providerEvidenceChecks,
+  readB33AcceptanceScope, b33ScopeChecks,
 } from "../../native_b33_evidence.mjs";
 import { observeExternalModelService } from "../../native_b33_drive.mjs";
 import { assertProgressWaitLedger } from "../../native_ui_wait.mjs";
@@ -173,6 +174,89 @@ test("B33 prepares current Splash from observed runtime before any author input"
   ]);
   assert.equal(config.budget.max_harness_retries, 0);
   assert.equal(config.budget.max_author_inputs, 6);
+});
+
+// An explicitly preregistered strict subset has its own evidence scope.
+// Historical subset registrations without this declaration remain full-matrix failures.
+test("B33 freezes a scoped discussion batch without granting full-matrix evidence", async (t) => {
+  const fixture = providerFixture(t);
+  const frozen = JSON.parse(fs.readFileSync(fixture.env.B33_NATIVE_PREREGISTRATION));
+  const ids = ["S2", "S3", "S6"];
+  frozen.scenarios = frozen.scenarios.filter(s => ids.includes(s.id));
+  frozen.acceptance_scope = { kind: "scoped", scenario_ids: ids };
+  fixture.write("preregistration.json", frozen);
+  await prepare(fixture.dir, { env: { ...fixture.env, B33_SCENARIOS: ids.join(",") } });
+  assert.deepEqual(fixture.config().acceptance_scope, frozen.acceptance_scope);
+  assert.equal(fixture.config().full_matrix, false);
+  assert.equal(fixture.config().budget.max_harness_retries, 0);
+});
+
+for (const [name, ids, declared] of [
+  ["wrong subset", ["S2", "S3", "S6"], ["S2", "S3"]],
+  ["wrong order", ["S2", "S3", "S6"], ["S3", "S2", "S6"]],
+  ["duplicate ids", ["S2", "S3", "S6"], ["S2", "S3", "S3"]],
+  ["all six mislabeled scoped", ["S1", "S2", "S3", "S6", "S5", "S4"], ["S1", "S2", "S3", "S6", "S5", "S4"]],
+]) test("B33 rejects scoped preregistration with " + name, async (t) => {
+  const fixture = providerFixture(t);
+  const frozen = JSON.parse(fs.readFileSync(fixture.env.B33_NATIVE_PREREGISTRATION));
+  frozen.scenarios = frozen.scenarios.filter(s => ids.includes(s.id));
+  frozen.acceptance_scope = { kind: "scoped", scenario_ids: declared };
+  fixture.write("preregistration.json", frozen);
+  await assert.rejects(prepare(fixture.dir, { env: { ...fixture.env, B33_SCENARIOS: ids.join(",") } }), /acceptance scope/);
+  assert.equal(fs.existsSync(path.join(fixture.dir, "native-b33-config.json")), false);
+});
+
+test("B33 scoped verdict keeps unexecuted full matrix distinct and rejects incomplete or substituted driver evidence", async (t) => {
+  const fixture = providerFixture(t);
+  const frozen = JSON.parse(fs.readFileSync(fixture.env.B33_NATIVE_PREREGISTRATION));
+  const ids = ["S2", "S3", "S6"];
+  frozen.scenarios = frozen.scenarios.filter(s => ids.includes(s.id));
+  frozen.acceptance_scope = { kind: "scoped", scenario_ids: ids };
+  fixture.write("preregistration.json", frozen);
+  await prepare(fixture.dir, { env: { ...fixture.env, B33_SCENARIOS: ids.join(",") } });
+  const config = fixture.config();
+  const scope = readB33AcceptanceScope(config.preregistration, config.scenarios);
+  const driver = { scenario_order: ids, full_matrix: false, incomplete: false,
+    scenarios: ids.map(id => ({ id })) };
+  assert(Object.values(b33ScopeChecks(config, driver, scope)).every(Boolean));
+  assert.equal(b33ScopeChecks(config, { ...driver, incomplete: true }, scope).driver_matches_registered_scope, false);
+  assert.equal(b33ScopeChecks(config, { ...driver, scenarios: driver.scenarios.slice(0, 2) }, scope).driver_matches_registered_scope, false);
+  assert.equal(b33ScopeChecks(config, { ...driver, scenarios: [...driver.scenarios, { id: "S1" }] }, scope).driver_matches_registered_scope, false);
+  assert.equal(b33ScopeChecks({ ...config, full_matrix: true }, driver, scope).scoped_not_full_matrix, false);
+  assert.throws(() => b33ScopeChecks({ ...config, acceptance_scope: null }, driver, scope), /acceptance scope/);
+  fixture.write("preregistration.json", { ...frozen, acceptance_scope: { kind: "scoped", scenario_ids: ["S2"] } });
+  assert.throws(() => readB33AcceptanceScope(config.preregistration, config.scenarios), /registration changed/);
+});
+
+test("B33 old unmarked subset still fails original full-matrix checks", async (t) => {
+  const fixture = providerFixture(t);
+  const frozen = JSON.parse(fs.readFileSync(fixture.env.B33_NATIVE_PREREGISTRATION));
+  frozen.scenarios = frozen.scenarios.filter(s => s.id === "S2");
+  fixture.write("preregistration.json", frozen);
+  await prepare(fixture.dir, { env: { ...fixture.env, B33_SCENARIOS: "S2" } });
+  const config = fixture.config();
+  assert.equal(readB33AcceptanceScope(config.preregistration, config.scenarios), null);
+  assert.deepEqual(b33ScopeChecks(config, {}, null), {
+    scenario_registry_matches_frozen_matrix: false, full_matrix: false,
+  });
+  assert.throws(() => b33ScopeChecks({ ...config, acceptance_scope: { kind: "scoped", scenario_ids: ["S2"] } }, {}, null),
+    /acceptance scope/);
+});
+
+test("B33 independent S4 preserves single-run progress waiting and its frozen scope", async (t) => {
+  const fixture = providerFixture(t);
+  const frozen = JSON.parse(fs.readFileSync(fixture.env.B33_NATIVE_PREREGISTRATION));
+  frozen.scenarios = frozen.scenarios.filter(s => s.id === "S4");
+  frozen.acceptance_scope = { kind: "scoped", scenario_ids: ["S4"] };
+  frozen.budget.root_timeout_ms = 2_400_000;
+  frozen.run_wait_policy = "run_progress_v1";
+  fixture.write("preregistration.json", frozen);
+  await prepare(fixture.dir, { env: { ...fixture.env, B33_SCENARIOS: "S4" } });
+  const config = fixture.config();
+  assert.deepEqual(config.acceptance_scope, frozen.acceptance_scope);
+  assert.equal(config.full_matrix, false);
+  assert.deepEqual(config.preregistration.run_wait_policy,
+    { kind: "run_progress_v1", silence_ms: 330_000, total_ms: 2_400_000 });
 });
 
 test("B33 binds progress waiting to one frozen input and the original owned root budget", async (t) => {

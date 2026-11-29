@@ -233,6 +233,44 @@ function checkedPreregistration(file, dir, config) {
   return checkedScenarioPreregistration(file, dir, { ...config, budget: B33_BUDGET });
 }
 
+// Explicit prospective scope only. The original preregistration hash remains
+// the authority; an old partial run or a mutable config cannot grant itself
+// scoped success. No change to the original six-case matrix.
+export function readB33AcceptanceScope(marker, scenarios) {
+  const bytes = fs.readFileSync(marker.path);
+  assert.equal(createHash("sha256").update(bytes).digest("hex"), marker.sha256,
+    "B33 acceptance scope registration changed");
+  const declaration = JSON.parse(bytes).acceptance_scope;
+  if (declaration === undefined) return null;
+  const ids = scenarios.map(scenario => scenario.id);
+  assert(declaration && declaration.kind === "scoped" &&
+    ids.length > 0 && ids.length < SCENARIOS.length,
+    "B33 acceptance scope requires a strict registered subset");
+  assert.deepEqual(declaration, { kind: "scoped", scenario_ids: ids },
+    "B33 acceptance scope differs from frozen scenarios");
+  assert.deepEqual(scenarios, SCENARIOS.filter(scenario => ids.includes(scenario.id)),
+    "B33 acceptance scope differs from registered scenario definitions/order");
+  return declaration;
+}
+
+export function b33ScopeChecks(config, driverLog, scope) {
+  assert.deepEqual(config.acceptance_scope ?? null, scope,
+    "B33 acceptance scope configuration differs from preregistration");
+  if (!scope) return {
+    scenario_registry_matches_frozen_matrix: sameCounts(config.scenarios, SCENARIOS),
+    full_matrix: config.full_matrix === true,
+  };
+  const ids = scope.scenario_ids;
+  return {
+    scenario_registry_matches_registered_scope: sameCounts(config.scenarios,
+      SCENARIOS.filter(scenario => ids.includes(scenario.id))),
+    scoped_not_full_matrix: config.full_matrix === false && driverLog.full_matrix === false,
+    driver_matches_registered_scope: driverLog.incomplete === false &&
+      sameCounts(driverLog.scenario_order, ids) &&
+      sameCounts((driverLog.scenarios ?? []).map(scenario => scenario.id), ids),
+  };
+}
+
 export function readB33ProviderObservation(dir, config) {
   const marker = config.preregistration;
   assert(marker, "B33 frozen preregistration marker missing");
@@ -266,6 +304,7 @@ export async function prepare(dir, { env = process.env } = {}) {
   const preregistration = checkedPreregistration(env.B33_NATIVE_PREREGISTRATION, dir, {
     provider: ready.provider, model, endpoint, scenarios,
   });
+  const acceptanceScope = readB33AcceptanceScope(preregistration, scenarios);
 
   const seedWorkId = seedField(dir, "work_id");
   const target = seedWorkId
@@ -292,6 +331,7 @@ export async function prepare(dir, { env = process.env } = {}) {
     requested_by_env: requested,
     scenarios,
     full_matrix: scenarios.length === SCENARIOS.length,
+    ...(acceptanceScope ? { acceptance_scope: acceptanceScope } : {}),
     checkpoints: ["start", ...scenarios.flatMap((scenario) =>
       scenario.adopt ? [scenario.id + "-before-adoption", scenario.id] : [scenario.id]), "final"],
   });
@@ -708,6 +748,7 @@ export function verify(dir, sliceIdArg) {
   const ready = read(dir, "native-driver-ready.json");
   const driverLog = read(dir, "b33-native-driver-log.json");
   const providerStream = readB33ProviderObservation(dir, config);
+  const acceptanceScope = readB33AcceptanceScope(config.preregistration, config.scenarios);
   if (config.preregistration.run_wait_policy) assertProgressWaitLedger(dir);
 
   const common = assertCommonEvidence(dir, {
@@ -730,7 +771,7 @@ export function verify(dir, sliceIdArg) {
     entry.direction === "sent" && Array.isArray(entry.frame) && entry.frame[3] === "user_message");
   const checks = {
     no_browser_frames: !fs.existsSync(path.join(dir, "ui-frames.json")),
-    scenario_registry_matches_frozen_matrix: sameCounts(config.scenarios, SCENARIOS),
+    ...b33ScopeChecks(config, driverLog, acceptanceScope),
     production_sources_unchanged: checkProductionFingerprint(dir).unchanged,
     author_inputs_match_frozen_matrix: sameCounts(
       sentInputs.map((entry) => entry.frame[4]?.text),
@@ -938,7 +979,6 @@ export function verify(dir, sliceIdArg) {
   }));
 
   // 模型行为证据边界：必须至少有一次真实 provider 调用记录（llm-calls 已由 common 断言）。
-  checks.full_matrix = config.full_matrix === true;
   checks.real_provider_calls_present = wireCommon.llmRecords.length >= config.scenarios.length;
   const failurePath = path.join(dir, "failure.json");
   checks.evidence_boundary_no_failure_json =
@@ -953,6 +993,8 @@ export function verify(dir, sliceIdArg) {
     checks,
     failed,
     assertions: Object.keys(checks).filter((key) => checks[key]),
+    ...(acceptanceScope ? { acceptance_scope: acceptanceScope, full_matrix_established: false,
+      model_semantics: "pending_independent_review" } : {}),
     measured,
     wait_ledger: common.ledger,
   });
@@ -962,6 +1004,7 @@ export function verify(dir, sliceIdArg) {
     checks,
     measured,
     provider: config.provider,
+    ...(acceptanceScope ? { scope: "scoped" } : {}),
     boundary:
       "真实 macOS Tauri 窗口（嵌入真实前端 + 真实 Phoenix 后端）+ AX/CGEvent 外部驱动 + " +
       `真实 provider ${config.provider}（model=${config.model}，外部服务只读观察）+ 原生 WS/应用 HTTP 传输代理 + ` +
@@ -969,6 +1012,9 @@ export function verify(dir, sliceIdArg) {
     extra: {
       scenario_order: config.scenarios.map((scenario) => scenario.id),
       full_matrix: config.full_matrix,
+      ...(acceptanceScope ? { acceptance_scope: acceptanceScope, full_matrix_established: false,
+        model_semantics: "pending_independent_review",
+        limitations: ["scoped evidence only; original B33 full matrix and independent model semantics not signed"] } : {}),
       model: config.model,
       endpoint: config.endpoint,
       work_id: config.target.work_id,
