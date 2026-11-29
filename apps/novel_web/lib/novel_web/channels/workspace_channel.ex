@@ -1362,33 +1362,20 @@ defmodule NovelWeb.WorkspaceChannel do
       note: payload["note"]
     }
 
-    case NovelApplication.LedgerViewService.adjudicate(input) do
-      {:ok, %{report: report}} ->
-        result = adjudication_result(action_input, report, nil)
-        socket = remember_action_result(socket, action_input, result)
+    case NovelApplication.LedgerViewService.adjudicate_action(
+           input,
+           action_input,
+           action_idempotency_scope(socket)
+         ) do
+      {:ok, result} ->
         broadcast!(socket, "action_result", result)
+        {:reply, {:ok, author_action_ack(result, [])}, socket}
 
-        {:reply,
-         {:ok,
-          %{received: true, action_status: "applied", report_status: report.adoption_status}},
-         socket}
-
-      {:follow_up, kind, %{report: report}} ->
-        result = adjudication_result(action_input, report, kind)
-        socket = remember_action_result(socket, action_input, result)
-        broadcast!(socket, "action_result", result)
-
-        {:reply,
-         {:ok,
-          %{
-            received: true,
-            action_status: "applied",
-            report_status: report.adoption_status,
-            follow_up: to_string(kind)
-          }}, socket}
+      {:duplicate, entry} ->
+        replay_author_action(socket, action_input, entry)
 
       {:error, reason} ->
-        {:reply, {:error, %{reason: inspect(reason)}}, socket}
+        {:reply, {:error, %{reason: reason_text(reason)}}, socket}
     end
   end
 
@@ -1819,18 +1806,6 @@ defmodule NovelWeb.WorkspaceChannel do
       action_input.action_type,
       payload
     )
-  end
-
-  defp adjudication_result(action_input, report, follow_up) do
-    %{
-      action_id: action_input.action_id,
-      action_type: "adjudicate_finding",
-      status: "applied",
-      turn_id: action_input.source_turn_ref,
-      report_id: report.id,
-      report_status: report.adoption_status,
-      follow_up: follow_up && to_string(follow_up)
-    }
   end
 
   defp prepare_fact_inventory_trigger(_socket, %{"trigger_type" => nil}), do: {:ok, nil}

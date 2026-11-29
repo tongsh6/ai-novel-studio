@@ -19,8 +19,10 @@ defmodule NovelApplication.LedgerAdjudicationService do
 
   require NovelTelemetry.LogEmit
 
+  alias NovelApplication.{ActionIdempotencyLedger, ActionIdempotencyService}
   alias NovelDomain.LedgerEntry
   alias NovelFoundation.Enums.AdoptionStatus
+  alias NovelPersistence.WorkSessionRepo
   alias NovelTelemetry.LogEmit
 
   @dispositions ~w(revise_design revise_prose accept_drift dismiss)
@@ -42,6 +44,8 @@ defmodule NovelApplication.LedgerAdjudicationService do
         }
 
   @type deps :: %{
+          required(:transaction) => ((-> {:ok, term()} | {:error, term()}) ->
+                                       {:ok, term()} | {:error, term()}),
           required(:report_repo) => %{
             required(:get) => (String.t(), String.t() -> map() | nil),
             required(:update_findings) => (String.t(), String.t(), [map()] ->
@@ -57,24 +61,128 @@ defmodule NovelApplication.LedgerAdjudicationService do
           {:ok, map()} | {:follow_up, atom(), map()} | {:error, term()}
   def adjudicate(input, deps) do
     with :ok <- validate(input),
-         {:ok, %{report: report, finding: finding}} <-
-           active_finding(Map.take(input, [:work_id, :report_id, :finding_index]), deps),
-         {:ok, effect} <- apply_disposition(input, finding, deps),
-         {:ok, updated_report} <- record_disposition(input, report, deps) do
-      LogEmit.emit(:ledger, :adjudicate, :done, %{
-        work_id: input.work_id,
-        report_id: input.report_id,
-        finding_index: input.finding_index,
-        rule: finding["rule"],
-        disposition: input.disposition,
-        actor_ref: input.actor_ref,
-        report_status: updated_report.adoption_status
-      })
+         {:ok, {effect, result}} <- deps.transaction.(fn -> commit_disposition(input, deps) end) do
+      log_committed(input, result)
 
       case effect do
-        {:follow_up, kind} -> {:follow_up, kind, %{report: updated_report, finding: finding}}
-        :applied -> {:ok, %{report: updated_report, finding: finding}}
+        {:follow_up, kind} -> {:follow_up, kind, result}
+        _ -> {:ok, result}
       end
+    end
+  end
+
+  @doc "A finding's deterministic panel action commits its receipt with the actual disposition."
+  def adjudicate_action(input, action, scope, deps) do
+    with :ok <- validate(input),
+         {:ok, _attrs} <- ActionIdempotencyLedger.key_attrs(action, scope),
+         {:ok, outcome} <- deps.transaction.(fn -> commit_action(input, action, scope, deps) end) do
+      case outcome do
+        {:committed, result, receipt} ->
+          log_committed(input, result)
+          {:ok, receipt}
+
+        {:duplicate, entry} ->
+          {:duplicate, entry}
+      end
+    else
+      :skip -> {:error, :idempotency_key_required}
+      {:error, _} = error -> error
+    end
+  end
+
+  defp commit_action(input, action, scope, deps) do
+    case ActionIdempotencyService.lookup(action, scope) do
+      {:duplicate, entry} ->
+        {:ok, {:duplicate, entry}}
+
+      {:conflict, _} ->
+        {:error, :idempotency_payload_conflict}
+
+      {:error, _} = error ->
+        error
+
+      :miss ->
+        with {:ok, {effect, result}} <- commit_disposition(input, deps, scope),
+             payload = action_result(action, input, effect, result.report),
+             {:ok, receipt} <-
+               ActionIdempotencyService.record_finding_receipt(action, scope, payload) do
+          {:ok, {:committed, result, receipt}}
+        end
+    end
+  end
+
+  defp action_result(action, input, effect, report) do
+    finding = Enum.at(report.findings, input.finding_index)
+
+    follow_up =
+      case effect do
+        {:follow_up, kind} -> to_string(kind)
+        _ -> nil
+      end
+
+    ledger_effect =
+      case effect do
+        {:ledger_updated, entry} -> Map.take(entry, [:id, :status, :revision])
+        _ -> nil
+      end
+
+    %{
+      action_id: action.action_id,
+      action_type: action.action_type,
+      status: "applied",
+      source_turn_ref: action.source_turn_ref,
+      report_id: report.id,
+      report_status: report.adoption_status,
+      finding_index: input.finding_index,
+      disposition: finding["disposition"],
+      dispositioned_by: finding["dispositioned_by"],
+      dispositioned_at: finding["dispositioned_at"],
+      ledger_effect: ledger_effect,
+      follow_up: follow_up
+    }
+  end
+
+  # Read the active finding inside the write transaction; no external follow-up work here.
+  defp commit_disposition(input, deps, scope \\ nil) do
+    with {:ok, %{report: report, finding: finding}} <-
+           active_finding(Map.take(input, [:work_id, :report_id, :finding_index]), deps),
+         :ok <- ensure_scope(input, scope),
+         {:ok, effect} <- apply_disposition(input, finding, deps),
+         {:ok, updated_report} <- record_disposition(input, report, deps) do
+      {:ok, {effect, %{report: updated_report, finding: finding}}}
+    end
+  end
+
+  defp ensure_scope(_input, nil), do: :ok
+
+  defp ensure_scope(%{work_id: work}, %{work_id: work, session_id: session})
+       when is_binary(session) do
+    case WorkSessionRepo.get_by_work(work, session) do
+      %{status: "ACTIVE"} -> :ok
+      _ -> {:error, :author_action_scope_unavailable}
+    end
+  end
+
+  defp ensure_scope(_input, _scope), do: {:error, :author_action_scope_unavailable}
+
+  defp log_committed(input, %{report: report, finding: finding}) do
+    LogEmit.emit(:ledger, :adjudicate, :done, %{
+      work_id: input.work_id,
+      report_id: input.report_id,
+      finding_index: input.finding_index,
+      rule: finding["rule"],
+      disposition: input.disposition,
+      actor_ref: input.actor_ref,
+      report_status: report.adoption_status
+    })
+
+    if input.disposition == "dismiss" do
+      LogEmit.emit(:ledger, :dismiss, :done, %{
+        work_id: input.work_id,
+        rule: finding["rule"],
+        signal: String.slice(finding["signal"] || "", 0, 120),
+        actor_ref: input.actor_ref
+      })
     end
   end
 
@@ -149,9 +257,9 @@ defmodule NovelApplication.LedgerAdjudicationService do
         with %{} = found <- entry_map,
              {:ok, entry} <- LedgerEntry.new(found),
              target when is_binary(target) <- accept_drift_target(entry),
-             {:ok, adjudicated} <- LedgerEntry.adjudicate(entry, target, Map.get(input, :note)) do
-          persist(adjudicated, deps.ledger_repo)
-          {:ok, :applied}
+             {:ok, adjudicated} <- LedgerEntry.adjudicate(entry, target, Map.get(input, :note)),
+             {:ok, persisted} <- persist(adjudicated, deps.ledger_repo) do
+          {:ok, {:ledger_updated, persisted}}
         else
           # 无条目/无可转移目标（如信息账 LEAKED 留档）→ 处置照记，账面不动
           nil -> {:ok, :applied}
@@ -160,16 +268,8 @@ defmodule NovelApplication.LedgerAdjudicationService do
     end
   end
 
-  defp apply_disposition(%{disposition: "dismiss"} = input, finding, _deps) do
-    LogEmit.emit(:ledger, :dismiss, :done, %{
-      work_id: input.work_id,
-      rule: finding["rule"],
-      signal: String.slice(finding["signal"] || "", 0, 120),
-      actor_ref: input.actor_ref
-    })
-
-    {:ok, :applied}
-  end
+  defp apply_disposition(%{disposition: "dismiss"}, _finding, _deps),
+    do: {:ok, :applied}
 
   defp apply_disposition(%{disposition: "revise_design"}, _finding, _deps),
     do: {:ok, {:follow_up, :revise_design}}
@@ -217,6 +317,7 @@ defmodule NovelApplication.LedgerAdjudicationService do
   @spec persistence_deps() :: deps()
   def persistence_deps do
     %{
+      transaction: &NovelPersistence.AgentRunLog.transaction/1,
       report_repo: %{
         get: &NovelPersistence.ReconciliationReportRepo.get/2,
         update_findings: &NovelPersistence.ReconciliationReportRepo.update_findings/3

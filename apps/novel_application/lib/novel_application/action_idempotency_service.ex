@@ -12,7 +12,7 @@ defmodule NovelApplication.ActionIdempotencyService do
   alias NovelApplication.AgentRunService
   alias NovelApplication.ShortAuthorActionReceipt
   alias NovelDomain.AuthorActionInput
-  alias NovelPersistence.{AgentRunLog, AuthorActionReceiptRepo}
+  alias NovelPersistence.{AgentRunLog, AuthorActionReceiptRepo, ReconciliationReportRepo}
 
   @type scope :: ActionIdempotencyLedger.scope()
 
@@ -25,7 +25,7 @@ defmodule NovelApplication.ActionIdempotencyService do
   end
 
   defp lookup_other(input, scope) do
-    with true <- inject_persistence?(),
+    with true <- input.action_type == "adjudicate_finding" or inject_persistence?(),
          {:ok, attrs} <- ActionIdempotencyLedger.key_attrs(input, scope),
          true <- is_binary(attrs.work_id) do
       case NovelPersistence.AuthorActionReceiptRepo.get(attrs) do
@@ -123,6 +123,22 @@ defmodule NovelApplication.ActionIdempotencyService do
     end
   end
 
+  @doc "Insert the actual finding disposition receipt within its business transaction."
+  def record_finding_receipt(input, scope, result) do
+    with {:ok, attrs} <- ActionIdempotencyLedger.key_attrs(input, scope),
+         stored =
+           Map.merge(result, %{
+             admission_version: ActionIdempotencyLedger.action_semantic_version(),
+             semantic_digest: ActionIdempotencyLedger.action_semantic_digest(input)
+           }),
+         {:ok, receipt} <- AuthorActionReceiptRepo.insert_strict(attrs, stored) do
+      {:ok, Map.put(result, :receipt_id, receipt.id)}
+    else
+      :skip -> {:error, :idempotency_key_required}
+      {:error, _} = error -> error
+    end
+  end
+
   @doc """
   把已持久 receipt 投影为调用方可见回执；新记录按真实 run/child 结果读取，
   旧记录保留 payload-only 历史边界。
@@ -151,6 +167,9 @@ defmodule NovelApplication.ActionIdempotencyService do
   defp legacy_receipt(_receipt, %{action_type: "choose_candidate"}),
     do: {:error, :legacy_direction_receipt_missing_semantic_evidence}
 
+  defp legacy_receipt(_receipt, %{action_type: "adjudicate_finding"}),
+    do: {:error, :legacy_finding_receipt_missing_semantic_evidence}
+
   defp legacy_receipt(receipt, input) do
     result = receipt.result || %{}
 
@@ -171,9 +190,16 @@ defmodule NovelApplication.ActionIdempotencyService do
     digest = stored["semantic_digest"]
 
     if digest == ActionIdempotencyLedger.action_semantic_digest(input) do
-      if ShortAuthorActionReceipt.supported_receipt?(receipt, input),
-        do: project_short_action(receipt, input, scope),
-        else: project_current_run(receipt, input, scope)
+      cond do
+        input.action_type == "adjudicate_finding" ->
+          project_finding_receipt(receipt, input, scope)
+
+        ShortAuthorActionReceipt.supported_receipt?(receipt, input) ->
+          project_short_action(receipt, input, scope)
+
+        true ->
+          project_current_run(receipt, input, scope)
+      end
     else
       entry =
         receipt
@@ -181,6 +207,31 @@ defmodule NovelApplication.ActionIdempotencyService do
         |> sanitize_entry()
 
       {:conflict, entry}
+    end
+  end
+
+  # Report status may change after a later finding is resolved. Verify the original
+  # committed finding, not the current aggregate report status or current ledger revision.
+  defp project_finding_receipt(receipt, input, scope) do
+    stored = receipt.result
+
+    with true <-
+           receipt.status == "applied" and stored["source_turn_ref"] == input.source_turn_ref,
+         index when is_integer(index) and index >= 0 <- stored["finding_index"],
+         id when is_binary(id) <- stored["report_id"],
+         %{findings: findings} <- ReconciliationReportRepo.get(scope.work_id, id),
+         finding when is_map(finding) <- Enum.at(findings, index),
+         disposition when is_binary(disposition) <- stored["disposition"],
+         actor when is_binary(actor) <- stored["dispositioned_by"],
+         at when is_binary(at) <- stored["dispositioned_at"],
+         true <-
+           finding["disposition"] == disposition and
+             finding["dispositioned_by"] == actor and finding["dispositioned_at"] == at do
+      entry = receipt |> AuthorActionReceiptRepo.entry_from_record() |> sanitize_entry()
+      result = entry.result |> atomize_map() |> Map.put(:receipt_id, receipt.id)
+      {:duplicate, %{entry | result: result}}
+    else
+      _ -> {:error, :committed_finding_result_missing_or_misbound}
     end
   end
 

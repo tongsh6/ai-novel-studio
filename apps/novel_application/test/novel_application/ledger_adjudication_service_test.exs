@@ -55,6 +55,7 @@ defmodule NovelApplication.LedgerAdjudicationServiceTest do
       end)
 
     deps = %{
+      transaction: fn fun -> fun.() end,
       report_repo: %{
         get: fn _w, id -> Agent.get(reports, &Map.get(&1, id)) end,
         update_findings: fn _w, id, findings ->

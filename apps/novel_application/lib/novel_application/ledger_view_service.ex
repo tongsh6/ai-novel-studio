@@ -33,6 +33,16 @@ defmodule NovelApplication.LedgerViewService do
     LedgerAdjudicationService.adjudicate(input, LedgerAdjudicationService.persistence_deps())
   end
 
+  @doc "Panel finding action with its durable author receipt."
+  def adjudicate_action(input, action, scope) do
+    LedgerAdjudicationService.adjudicate_action(
+      input,
+      action,
+      scope,
+      LedgerAdjudicationService.persistence_deps()
+    )
+  end
+
   @doc "读取仍可处置的报告条目，供 finding 绑定的后续作者动作做服务端反查。"
   @spec active_finding(map()) :: {:ok, map()} | {:error, term()}
   def active_finding(input) when is_map(input) do
