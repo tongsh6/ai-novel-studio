@@ -917,6 +917,7 @@ defmodule NovelAgent.Provider.SliceVerifyChapterStructureMaintenanceTest do
 
   alias NovelAgent.Provider.InferenceParams
   alias NovelAgent.Test.Provider.SliceVerify
+  alias NovelAgent.Test.Provider.SliceVerifyChapterStructure
 
   defp chapter_directory(planned) do
     first_volume = if planned, do: "volume:11111111-1111-1111-1111-111111111111"
@@ -1043,7 +1044,7 @@ defmodule NovelAgent.Provider.SliceVerifyChapterStructureMaintenanceTest do
     unread = judgment_prompt(author, planned_volumes: 2, unread_directory: true)
 
     assert %{mode: :explore, explore_request: %{"tool" => "archive_read", "query" => "chapters"}} =
-             SliceVerify.chapter_structure_arguments(unread)
+             SliceVerifyChapterStructure.arguments(unread)
 
     assert {:ok, result} = SliceVerify.complete(nil, nil, unread, %InferenceParams{})
     assert arguments_of(result)["action"] == "explore"
@@ -1052,7 +1053,7 @@ defmodule NovelAgent.Provider.SliceVerifyChapterStructureMaintenanceTest do
     unknown = judgment_prompt("把章节编号理顺，内容不要动", planned_volumes: nil)
 
     assert %{mode: :clarify, question: question} =
-             SliceVerify.chapter_structure_arguments(unknown)
+             SliceVerifyChapterStructure.arguments(unknown)
 
     assert question =~ "无法从当前作品信息确认卷范围"
     refute question =~ "多卷"
@@ -1066,7 +1067,7 @@ defmodule NovelAgent.Provider.SliceVerifyChapterStructureMaintenanceTest do
              mode: :execute,
              capability: "maintain_chapter_structure",
              dialogue_goal: ^author
-           } = SliceVerify.chapter_structure_arguments(prompt)
+           } = SliceVerifyChapterStructure.arguments(prompt)
 
     assert {:ok, result} = SliceVerify.complete(nil, nil, prompt, %InferenceParams{})
     args = arguments_of(result)
@@ -1107,12 +1108,12 @@ defmodule NovelAgent.Provider.SliceVerifyChapterStructureMaintenanceTest do
 
   test "B30 单卷未点名可执行；无章节目录 → 澄清" do
     single = judgment_prompt("把章节编号理顺，内容不要动", planned_volumes: 1)
-    assert %{mode: :execute} = SliceVerify.chapter_structure_arguments(single)
+    assert %{mode: :execute} = SliceVerifyChapterStructure.arguments(single)
 
     no_directory =
       judgment_prompt("把第2卷章节编号理顺，内容不要动", planned_volumes: 2, directory: false)
 
-    assert %{mode: :clarify} = SliceVerify.chapter_structure_arguments(no_directory)
+    assert %{mode: :clarify} = SliceVerifyChapterStructure.arguments(no_directory)
   end
 
   test "B28/Q1c/普通创作分支不回归（维护 fixture 不误触发）" do
@@ -1126,7 +1127,7 @@ defmodule NovelAgent.Provider.SliceVerifyChapterStructureMaintenanceTest do
     把已保存的第一章正文整理修订一下，只调整分段和排版，不要改字句。
     """
 
-    assert SliceVerify.chapter_structure_arguments(b28) == nil
+    assert SliceVerifyChapterStructure.arguments(b28) == nil
 
     q1c = """
     本次你承担创作判断器的角色。
@@ -1138,7 +1139,7 @@ defmodule NovelAgent.Provider.SliceVerifyChapterStructureMaintenanceTest do
     把已保存设定中岑舟的年龄从二十五岁改成三十岁，其他内容保持不变。
     """
 
-    assert SliceVerify.chapter_structure_arguments(q1c) == nil
+    assert SliceVerifyChapterStructure.arguments(q1c) == nil
 
     outline = """
     本次你承担创作判断器的角色。
@@ -1147,7 +1148,7 @@ defmodule NovelAgent.Provider.SliceVerifyChapterStructureMaintenanceTest do
     帮我规划第三卷的章节大纲和分章结构。
     """
 
-    assert SliceVerify.chapter_structure_arguments(outline) == nil
+    assert SliceVerifyChapterStructure.arguments(outline) == nil
   end
 end
 

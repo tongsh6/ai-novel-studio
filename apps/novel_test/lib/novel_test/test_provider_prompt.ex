@@ -163,6 +163,25 @@ defmodule NovelTest.TestProviderPrompt do
 
   def visible_observations(_prompt), do: []
 
+  @doc "Latest actually supplied complete archive directory; nil means not supplied, [] means known empty."
+  def archive_directory_entries(prompt, facet) do
+    prompt
+    |> visible_observations()
+    |> Enum.filter(fn leaf ->
+      leaf.status == "ok" and get_in(leaf, [:content, "tool"]) == "archive_read" and
+        get_in(leaf, [:coverage, "kind"]) == "directory" and
+        get_in(leaf, [:coverage, "facet"]) == facet
+    end)
+    |> List.last()
+    |> case do
+      nil ->
+        nil
+
+      leaf ->
+        get_in(leaf, [:content, "facts", facet])
+    end
+  end
+
   # ── canonical 分支 ──────────────────────────────────────────────────────
 
   defp canonical_text(messages) do

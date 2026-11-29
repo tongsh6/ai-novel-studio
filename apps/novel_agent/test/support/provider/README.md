@@ -2,6 +2,8 @@
 
 仅 test-support 的确定性 provider 与请求材料解析；生产 runtime 不注册。
 
+- [slice_verify_chapter_structure.ex](slice_verify_chapter_structure.ex)：B30 章节结构维护的确定性场景选择/映射，只读真实可见目录，复用 `NovelTest.TestProviderPrompt.archive_directory_entries/2`；真实替身响应分派仍由 SliceVerify 负责。
+
 - [stub.ex](stub.ex)：`NovelAgent.Provider.Stub` 离线 fixture provider（由 `lib` 移入）。只读 canonical `role/provenance/blocks`；`capabilities/1` 只模拟测试链路需要的六项传输形态，`projection_target/1` 为 `chat_completions`，用于通过 Gateway 按实际 route 派生的能力门，不代表真实传输/实模证据。测试环境由 `config/test.exs` 的 `:extra_providers` 显式注册。
 - [stub_chapter_summary.ex](stub_chapter_summary.ex)：stub 与 SliceVerify 共用的章摘要确定性四栏 fixture。
 - [slice_verify.ex](slice_verify.ex)：Tauri/Channel slice 验证用的确定性 provider。请求日志只记录实际收到的请求：canonical IR 用真实 `ir_version`，非 IR 如实标 `text/v1`；落盘前只裁剪 `message.provider_state/provider_session`，不修改原请求、不把重建文本写成实际请求。保留同次 Gateway 执行引用；自然对话 pending 修订只从“当前操作材料视图”读取当前 scope 目录与当前作者原话，consumer 与 helper 共用同一视图，不再把扁平历史交给 pending 目标选择。作者资料/候选处置由 `material_intent/1` 唯一分流（登记原文、修订/放弃候选、状态查询），优先于泛化“进度怎么样”章节匹配；状态回复只消费当前 Scope 的真实候选身份、标题、状态、修订关系与计数/覆盖，不重复正文。作品人物/章节判断通过实际 archive_read 观察；专业 planner 仍使用其独立选材后的章节事实。
