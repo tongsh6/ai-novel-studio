@@ -162,17 +162,24 @@ defmodule NovelApplication.AgentRunService do
              store,
              Keyword.get(opts, :interaction_input, %{})
            ) do
-      if receipt.duplicate? do
-        reuse_received_run(receipt)
-      else
-        with {:ok, run} <- TurnInteractionService.bind_received_origin(run, receipt) do
-          start_received_run(run, attrs, planner, Keyword.put(opts, :interaction_store, store))
-        end
-      end
+      start_from_receipt(
+        run,
+        receipt,
+        attrs,
+        planner,
+        Keyword.put(opts, :interaction_store, store)
+      )
     end
   end
 
-  defp reuse_received_run(receipt), do: {:ok, receipt.run_id}
+  defp start_from_receipt(_run, %{duplicate?: true} = receipt, _attrs, _planner, _opts),
+    do: {:ok, receipt.run_id}
+
+  defp start_from_receipt(run, receipt, attrs, planner, opts) do
+    with {:ok, run} <- TurnInteractionService.bind_received_origin(run, receipt) do
+      start_received_run(run, attrs, planner, opts)
+    end
+  end
 
   defp start_received_run(run, attrs, planner, opts) do
     store = Keyword.fetch!(opts, :interaction_store)
