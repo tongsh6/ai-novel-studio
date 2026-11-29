@@ -15,10 +15,38 @@ defmodule NovelApplication.AuthorContentRegistrationTest do
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.MessageCoverage
   alias NovelDomain.AgentRun
+  alias NovelDomain.DialogueContext
   alias NovelPersistence.{InteractionLifecycle, Repo, WorkRepo, WorkSessionRepo, WorkspaceContext}
 
   setup do
     :ok = Sandbox.checkout(Repo)
+  end
+
+  test "待采纳和已采纳来源阻止重复物化，放弃后允许重新提出" do
+    item = %{provider_call_ref: "author_input:source-1", body: "原文"}
+
+    pending = %{
+      artifact_id: "a1",
+      source_tool_result_ref: "author_input:source-1",
+      payload: %{items: [item]}
+    }
+
+    context = %DialogueContext{
+      work_id: "w",
+      interaction_state: %{pending_adoptions: [pending]}
+    }
+
+    assert AuthorContentRegistration.materialized_source?(context, "source-1")
+    resolved = %{artifact_id: "a1", adoption_status: "ACCEPTED", payload: %{items: [item]}}
+    context = %{context | interaction_state: %{resolved_adoptions: [resolved]}}
+    assert AuthorContentRegistration.materialized_source?(context, "source-1")
+
+    context = %{
+      context
+      | interaction_state: %{resolved_adoptions: [%{resolved | adoption_status: "DISCARDED"}]}
+    }
+
+    refute AuthorContentRegistration.materialized_source?(context, "source-1")
   end
 
   @tag :r08_author_sources

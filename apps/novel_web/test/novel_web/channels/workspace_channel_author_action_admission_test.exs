@@ -3,9 +3,10 @@ defmodule NovelWeb.WorkspaceChannelAuthorActionAdmissionTest do
 
   import Ecto.Query
   import Phoenix.ChannelTest
-  import NovelWeb.AuthorActionAdmissionTestFixture, only: [await_terminal!: 1]
 
-  alias NovelAgent.Provider.RuntimeConfig
+  import NovelWeb.AuthorActionAdmissionTestFixture,
+    only: [await_terminal!: 1, configure_provider!: 0, restore_env: 3]
+
   alias NovelApplication.AgentRunService
   alias NovelApplication.DialoguePlanningService
   alias NovelApplication.WorkService
@@ -17,7 +18,6 @@ defmodule NovelWeb.WorkspaceChannelAuthorActionAdmissionTest do
   alias NovelPersistence.Schemas.AgentEventRecord
   alias NovelPersistence.Schemas.AgentRunRecord
   alias NovelPersistence.Schemas.AuthorActionReceipt
-  alias NovelWeb.AuthorActionAdmissionTestProvider
   alias NovelWeb.UserSocket
   alias NovelWeb.WorkspaceChannel
 
@@ -27,47 +27,7 @@ defmodule NovelWeb.WorkspaceChannelAuthorActionAdmissionTest do
   @idempotency_key "idem:author-action-admission"
 
   setup do
-    previous_persistence = Application.fetch_env(:novel_web, :persistence)
-    previous_provider = Application.fetch_env(:novel_agent, :provider)
-    previous_extra = Application.fetch_env(:novel_agent, :extra_providers)
-    previous_test_pid = Application.fetch_env(:novel_agent, :author_action_admission_test_pid)
-    previous_fail = Application.fetch_env(:novel_agent, :author_action_admission_fail_provider)
-
-    Application.put_env(
-      :novel_web,
-      :persistence,
-      Keyword.put(prior_value(previous_persistence, []), :inject_real_persistence, true)
-    )
-
-    Application.put_env(
-      :novel_agent,
-      :provider,
-      Keyword.put(prior_value(previous_provider, []), :default, :admission_test)
-    )
-
-    Application.put_env(
-      :novel_agent,
-      :extra_providers,
-      Map.put(
-        Map.new(prior_value(previous_extra, [])),
-        :admission_test,
-        AuthorActionAdmissionTestProvider
-      )
-    )
-
-    Application.put_env(:novel_agent, :author_action_admission_test_pid, self())
-    RuntimeConfig.put_current_provider(:admission_test)
-
-    on_exit(fn ->
-      restore_env(:novel_web, :persistence, previous_persistence)
-      restore_env(:novel_agent, :provider, previous_provider)
-      restore_env(:novel_agent, :extra_providers, previous_extra)
-      restore_env(:novel_agent, :author_action_admission_test_pid, previous_test_pid)
-      restore_env(:novel_agent, :author_action_admission_fail_provider, previous_fail)
-      RuntimeConfig.reset()
-    end)
-
-    :ok
+    configure_provider!()
   end
 
   test "persisted action sources use actual row identity and reject equal-payload ambiguity" do
@@ -1194,12 +1154,6 @@ defmodule NovelWeb.WorkspaceChannelAuthorActionAdmissionTest do
     |> where([r], r.work_id == ^work.id)
     |> Repo.aggregate(:count, :id)
   end
-
-  defp prior_value({:ok, value}, _default), do: value
-  defp prior_value(:error, default), do: default
-
-  defp restore_env(module, key, :error), do: Application.delete_env(module, key)
-  defp restore_env(module, key, {:ok, value}), do: Application.put_env(module, key, value)
 
   defp terminate_run_server!(run_id) do
     case Registry.lookup(NovelApplication.AgentRunRegistry, run_id) do

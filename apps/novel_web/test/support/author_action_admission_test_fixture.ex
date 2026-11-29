@@ -54,7 +54,61 @@ end
 defmodule NovelWeb.AuthorActionAdmissionTestFixture do
   @moduledoc false
   import ExUnit.Assertions
+  import ExUnit.Callbacks, only: [on_exit: 1]
+
+  alias NovelAgent.Provider.RuntimeConfig
   alias NovelPersistence.AgentRunLog
+  alias NovelWeb.AuthorActionAdmissionTestProvider
+
+  def configure_provider! do
+    previous_persistence = Application.fetch_env(:novel_web, :persistence)
+    previous_provider = Application.fetch_env(:novel_agent, :provider)
+    previous_extra = Application.fetch_env(:novel_agent, :extra_providers)
+    previous_test_pid = Application.fetch_env(:novel_agent, :author_action_admission_test_pid)
+    previous_fail = Application.fetch_env(:novel_agent, :author_action_admission_fail_provider)
+
+    Application.put_env(
+      :novel_web,
+      :persistence,
+      Keyword.put(prior_value(previous_persistence, []), :inject_real_persistence, true)
+    )
+
+    Application.put_env(
+      :novel_agent,
+      :provider,
+      Keyword.put(prior_value(previous_provider, []), :default, :admission_test)
+    )
+
+    Application.put_env(
+      :novel_agent,
+      :extra_providers,
+      Map.put(
+        Map.new(prior_value(previous_extra, [])),
+        :admission_test,
+        AuthorActionAdmissionTestProvider
+      )
+    )
+
+    Application.put_env(:novel_agent, :author_action_admission_test_pid, self())
+    RuntimeConfig.put_current_provider(:admission_test)
+
+    on_exit(fn ->
+      restore_env(:novel_web, :persistence, previous_persistence)
+      restore_env(:novel_agent, :provider, previous_provider)
+      restore_env(:novel_agent, :extra_providers, previous_extra)
+      restore_env(:novel_agent, :author_action_admission_test_pid, previous_test_pid)
+      restore_env(:novel_agent, :author_action_admission_fail_provider, previous_fail)
+      RuntimeConfig.reset()
+    end)
+
+    :ok
+  end
+
+  defp prior_value({:ok, value}, _default), do: value
+  defp prior_value(:error, default), do: default
+
+  def restore_env(module, key, :error), do: Application.delete_env(module, key)
+  def restore_env(module, key, {:ok, value}), do: Application.put_env(module, key, value)
 
   def await_terminal!(run_id) do
     deadline = System.monotonic_time(:millisecond) + 10_000
