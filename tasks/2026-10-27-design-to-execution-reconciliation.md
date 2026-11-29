@@ -129,10 +129,10 @@
 
 #### B01 入口来源与语义边界
 
-- 状态：**todo（作者 2026-11-13 选 A：新增 nullable origin_turn_ref、origin_frame_ref 改 nullable；SQLite 表重建 migration；旧合成值按 legacy 读取、不回填；CP0 完成，待实施）**。
+- 状态：**doing（作者 2026-11-13 选 A；CP0 来源方案确认，CP1 首个来源链实现及隔离迁移/专项/全量回归通过，真实页面与完整来源反例待补证，NOT PASS）**。
 - 范围：保留原 B01 的完整 judgment→frame→plan 语义边界与 B26/B27 后继校验；新增明确承接 [B49 R7](slices/B49-core-semantics-and-adr-review.md#715-c02-r7-裁决记录) 的真实入口引用。R7 修复只是原 B01 的一个 checkpoint，不代替其它语义/权限/registry/ref 校验。
-- 下一步：核对入口产生时间、实际 turn/frame 对象、现有 parent_turn_ref/author_input 关联及所有读取方，选择真实 frame ref 或显式 turn ref；不为字段名造空对象、不建第二 Router。
-- Checkpoint：CP0 明确来源契约、七问与原语义校验剩余矩阵 → CP1 真实来源贯穿生成/存储/trace/回放并保留历史读取 → CP2 原 B01 反例及引用存在性/作品会话隔离/幂等恢复 → CP3 外部真实工作台触发与 Why/持久回放验证。各项未开工。
+- 下一步：按 CP1 实施记录复核最终源码下的真实工作台/Why 来源与当前作用域、引用存在性、幂等恢复等 CP2/CP3 独立判据；保留现有来源 owner，不为字段名造空对象、不建第二 Router。
+- Checkpoint：CP0 明确来源契约、七问与原语义校验剩余矩阵（来源已裁决）→ CP1 真实来源贯穿生成/存储/状态/回放并保留历史读取（首个实现已落 WIP，专项及全量通过，未签）→ CP2 原 B01 反例及引用存在性/作品会话隔离/幂等恢复（待完整核定）→ CP3 外部真实工作台触发与 Why/持久回放验证（待）。
 - 边界与消费者：domain 纯绑定规则，application 入口/PlannerBoundary，必要 persistence 引用读取与兼容；web/frontend 消费已有 trace/Why。消费者是统一裁决、逐步执行与作者追溯，不新增数据事实或无用途层。
 - 不变量与证明：来源类型与真实对象一致、不得跨作品/会话；Planner 不自批执行；回放不重调模型、不伪补历史。局部测试不能代签 UI，原 B01 全范围未覆盖时不标 done。
 - 状态只维护在本小节；上表保留设计差距与承接说明。具体驱动与字段迁移由 CP0 冻结，未触发存量数据修复授权。
@@ -175,6 +175,20 @@ A/B 都需要作者确认是否允许 schema migration/历史兼容策略；C �
 - **实施顺序**：先冻结 migration 设计（nullable 改造 + 历史兼容读取），再改 domain/persistence/application 入口与 Replay/Why 消费；未授权前不改表。
 - **边界**：不伪造 frame；无真实 frame 时 `origin_frame_ref = nil`；旧记录不回填；前端/Why 是否展示 origin turn 按现有 trace 消费面决定。
 - **验收**：真实 turn ref 贯穿生成→持久化→状态→回放；无真实 frame 时不得输出 frame ref；旧记录读取兼容；本地测试不代签 CP3 页面。
+
+#### B01 CP1 实施窗口（2026-11-27，B87 S1 独立来源依赖）
+
+- Contract：作者已批 A、AgentRun/AgentRunRecord/AgentRunState；Invariant：父执行段 `parent_turn_ref` 与真实入口 `origin_turn_ref` 职责分离，真实入口 turn 取调用方已提供的 turn/source turn；仅为运行分配的 parent 不得冒充入口，未获真实 frame 不合成。现 `origin_frame_ref` 保留显式真实 frame 入口和旧行原值，历史未证明来源不补签；原 frame/plan/trace 关系不变。
+- Boundary：Domain 结构与校验、Persistence 单表 nullable 迁移及快照恢复、Application 判断/确认入口及六个现役专业 Flow、Web 已受理作者动作入口、原 AgentRunState schema/codegen。Consumer：普通输入/真实作者动作→run 创建→同源持久/恢复/状态→真实 step MicroPlan/Frame；不新增来源实体/路由或独立状态账。Proof：真实 turn 与空 frame、无实际 turn 的生成 parent、显式 frame、真实步骤 frame、旧行/索引不变、迁移前后行值比较、跨作用域与实际入口/回放；外部驱动沿现有 run/Why/恢复场景，未通过不得签 CP1/CP3。Exploration：只调整来源身份，不新增作品材料/写权限。
+- 实际 schema 核定：原生补验08 隔离 SQLite `agent_runs` 为30列（含后增 trigger）、3个显式索引及主键自动索引，无引用该表的外键；实际 SQLite adapter 的 modify/ALTER COLUMN 不支持。migration 在事务内建同形临时表（origin_frame_ref 可空并增 nullable origin_turn_ref），显式列复制、删除旧表、改名、重建原索引；既存行不回填、不改写旧值。降级若存在 NULL frame 或新真实 turn 则不应静默丢来源；采用不可逆 forward migration、隔离副本先验，实际作者库不运行。原 B01 全范围尚未签收。
+- **实际实现及证据（2026-11-27）**：AgentRun/AgentRunRecord、DPS/ToolConfirmationRun、真实作者动作入口、AgentRunPersistence/State/Service 同源迁移；六个现役专业 Flow 先产生实际步骤 Frame，再将真实 turn/frame 交给 MicroPlan，不再暂填合成入口。schema/codegen 消费 origin_turn_ref，保留 parent_turn_ref 原职责与历史 frame 原值。入口没有显式 turn 时不把为运行分配的 parent 当作 origin；显式 frame 的存在性和跨作用域证明仍属 CP2。migration `20261127000001_add_agent_run_origin_turn_ref.exs` 只在补验08的独立 SQLite 备份验证：3条历史 run 的30个原字段逐值一致、3个显式索引保留、旧 origin_turn_ref 全空、外键/完整性检查通过、既有业务表行数不变；未在实际作者库执行迁移。明确选择 forward-only（旧 NOT NULL 无法无损表达新真实来源与空 frame，需以迁移前备份恢复）。证据目录 `artifacts/slice-verify/b87-r08-cp3-s1-b01-20261127/`，事前 scope 已冻结。Domain/Application/Web 专项 15+19+24=58/58；最终全量后端 3975/3975，前端 615/615，warnings-as-errors、xref cycles、arch_check、typecheck、lint、schema codegen、diff check 均通过。初次专项中的两个测试构造错误（无合法工具权限、helper 误读不存在的回执字段）已按实际合同修正并重验；不改产品迁就测试。当前 WIP 未提交、未 push；未进行新源码独立原生 UI/Why 完整验收和 task-done，B01 CP1/CP2/CP3 不代签。
+
+#### B01 CP2 实际入口归属补验（2026-11-27，B87 §101）
+
+- 入口构造仅声明拟受理 turn，不接受无实际 Frame owner 的显式字符串；实际受理回执绑定 run 与 turn，未证 origin 留空，独立面板任务不借 parent 冒充作者消息。新消息以原事务核 work/session 归属，重传不重新受理。确认/修订动作原事务核 source result turn、已存在 source run scope；在线交接进一步核具体 run 身份，错误整事务回滚。历史行不回填、不改写，原步骤 Frame 语义保持。没有新持久结构或迁移。
+- `artifacts/slice-verify/b87-r08-cp3-s1-origin-20261127/` 事前 scope 与实际验证：69/69 首专项、116/116 扩展专项、工具准入7/7、后端第二轮全量4007/4007（integration/real_llm 排除）、compile warnings-as-errors、xref cycles、arch_check 通过。扩展测试外 run 初态预设修为真实记录不变，首轮全量6个工具准入夹具不再借旧 origin 充当步骤 Frame，保留原业务断言。已证明实际入口、拒绝错源、幂等、历史读取与状态的代码路径；完整原生/Why/回放外部签收、面板动作完整受理、全 B01 task-done 仍待原判据，CP1/2/3 不代签。当前 WIP 未提交、未 push、未改真实作者库。
+
+
 
 
 

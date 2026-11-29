@@ -133,6 +133,7 @@ VS-006 Turn Memory Write-Through
 
 检查标准：
 
+- 开工先执行 [AGENTS.md 设计原则：假设前提必须求证](../../AGENTS.md#设计原则)。在现有 `Contract / Invariant / Consumer / Proof` 中核明承重假设对应的项目画像、实际使用入口/触发路径、证据与当前必要性；区分真实产品可达风险与仅测试可构造、未来可能的场景。关键前提未证实先调查；不成立或无当前必要性时回到设计/规划裁决，不为通过假设性测试扩张实现。此为既有七问的前置依据，不增第八问或新表单。
 - `Contract` 必须引用 `docs/design/`、ADR、schema 或既有代码契约。
 - `Invariant` 必须能写成测试断言或明确的非法路径。
 - `Boundary` 必须列出涉及的 umbrella app 和禁止触碰的 app。
