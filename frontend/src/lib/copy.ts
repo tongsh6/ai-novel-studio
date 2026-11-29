@@ -747,6 +747,8 @@ export const TRACE = {
     noToolNeeded: "本轮由 AgentRun 对话模式处理，不需要调用工具或写入作品状态。",
     exploratoryOnly: "本轮是在探索创作方向，候选内容不会自动写入作品档案、设定或正文。",
     userRequestedDiscussion: "你提出的是讨论或解释请求，系统没有执行写入动作。",
+    profileExecution: "本轮执行了已记录的任务步骤；执行结果不等于作品内容已采纳。",
+    runFailed: "本轮运行失败，未交付正式工具结果；实际执行记录仍独立保留。",
     toolWasDispatched: "本轮实际调用了工具；调用本身不表示草稿已生成或内容已采纳。",
     toolNotDispatched: "本轮请求未通过调用前检查，未调用工具，也没有因此写入作品。",
     microPlanEvaluated: "系统先评估了执行计划，再按权限和范围决定是否继续。",
@@ -763,6 +765,15 @@ export const TRACE = {
     workStateSources: (sources: string) => `作品层依据来自：${sources}。`,
     workStateMissing: "作品层依据缺失或不足，系统已显式标记缺失，不会编造作品事实。",
     missingLimit: "缺少正文片段时，只能基于摘要或上下文给结构建议。",
+  },
+  profileExecution: {
+    materials: (count: number) => `本轮盘点读取了 ${count} 项材料。`,
+    providerCalls: (count: number) => `本轮实际调用模型 ${count} 次。`,
+    batchFallback: "本轮采用分批盘点，结论按实际分批材料范围解释。",
+    coverage: (evaluated: number, skipped: number) =>
+      `审读规则：已执行 ${evaluated} 项，未执行 ${skipped} 项。`,
+    incompleteCoverage: "未执行的规则不构成已检查且无偏离的结论。",
+    findings: (count: number) => `已执行的规则发现 ${count} 项偏离。`,
   },
   recoveryApplied: "系统已使用降级恢复策略。",
   // WR01c：why 弹窗结构化使命区块（一句话行升区块，statement+逐条+依据标签）。

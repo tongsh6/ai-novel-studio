@@ -3,6 +3,58 @@ import { describe, expect, it } from "vitest";
 import { toAuthorTraceSummary } from "../traceSummaryView";
 
 describe("traceSummaryView", () => {
+  it("shows actual profile coverage without claiming that skipped rules passed", () => {
+    const view = toAuthorTraceSummary({
+      decision_type: "tool_dispatched",
+      no_tool_reason: "profile_tool_admitted_and_executed",
+      tool_trace_refs: [{
+        trace_status: "profile_execution",
+        run_ref: "run_internal",
+        result_summary: {
+          provider_call_count: 0,
+          rules_evaluated: ["arc_stalled"],
+          rules_skipped: [{rule: "volume_plan_mismatch", reason: "missing_input"}],
+          finding_count: 0,
+        },
+      }],
+    });
+    expect(view?.detailLines).toContain("审读规则：已执行 1 项，未执行 1 项。");
+    expect(view?.detailLines).toContain("未执行的规则不构成已检查且无偏离的结论。");
+    expect(view?.detailLines).toContain("本轮实际调用模型 0 次。");
+    expect(view?.detailLines).toContain("已执行的规则发现 0 项偏离。");
+    expect(JSON.stringify(view)).not.toContain("run_internal");
+  });
+
+  it("shows actual inventory materials and failure notification without inventing plan failure", () => {
+    const view = toAuthorTraceSummary({
+      tool_trace_refs: [{
+        trace_status: "profile_execution",
+        result_summary: {provider_call_count: 2, material_count: 3, material_batch_fallback: true},
+      }],
+    });
+    expect(view?.detailLines).toContain("本轮盘点读取了 3 项材料。");
+    expect(view?.detailLines).toContain("本轮实际调用模型 2 次。");
+    expect(view?.detailLines).toContain("本轮采用分批盘点，结论按实际分批材料范围解释。");
+
+    const failed = toAuthorTraceSummary({
+      decision_type: "fail_with_recovery",
+      execution_counts: {tool_calls: 0},
+      no_tool_reason: "no formal tool result delivered; actual execution facts retained separately",
+    });
+    expect(failed?.primaryReason).toContain("本轮运行失败");
+    expect(failed?.primaryReason).not.toContain("执行计划生成失败");
+  });
+
+  it("does not assert profile execution when replay cannot verify its step", () => {
+    const view = toAuthorTraceSummary({
+      decision_type: "tool_dispatched",
+      no_tool_reason: "profile_tool_admitted_and_executed",
+      replay_result_status: "partial",
+      tool_trace_refs: [],
+    });
+    expect(view?.primaryReason).toBe("系统保留了本轮的安全解释摘要。");
+  });
+
   it("maps reply-only trace summaries to author-safe Chinese explanations", () => {
     const view = toAuthorTraceSummary({
       trace_ref: "trace_1",

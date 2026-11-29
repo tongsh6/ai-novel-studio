@@ -42,6 +42,8 @@ const noToolReasons: Record<string, string> = {
   no_tool_needed: TRACE.reasons.noToolNeeded,
   exploratory_only: TRACE.reasons.exploratoryOnly,
   user_requested_discussion: TRACE.reasons.userRequestedDiscussion,
+  profile_tool_admitted_and_executed: TRACE.reasons.profileExecution,
+  "no formal tool result delivered; actual execution facts retained separately": TRACE.reasons.runFailed,
   tool_was_dispatched: TRACE.reasons.toolWasDispatched,
   micro_plan_evaluated_by_orchestrator: TRACE.reasons.microPlanEvaluated,
   micro_plan_generation_failed: TRACE.reasons.microPlanFailed,
@@ -54,10 +56,20 @@ export function toAuthorTraceSummary(
 
   const decisionType = stringValue(traceSummary.decision_type);
   const noToolReason = stringValue(traceSummary.no_tool_reason);
-  const primaryReason =
+  let primaryReason = reasonText(noToolReason, decisionType);
+  if (
+    noToolReason === "profile_tool_admitted_and_executed" &&
+    traceSummary.replay_result_status === "partial" &&
+    Array.isArray(traceSummary.tool_trace_refs) &&
+    traceSummary.tool_trace_refs.length === 0
+  ) {
+    primaryReason = TRACE.reasons.safeFallback;
+  } else if (
+    noToolReason !== "no formal tool result delivered; actual execution facts retained separately" &&
     toolDispatchFact(traceSummary) === false
-      ? TRACE.reasons.toolNotDispatched
-      : reasonText(noToolReason, decisionType);
+  ) {
+    primaryReason = TRACE.reasons.toolNotDispatched;
+  }
   const contextSources = contextSourceViews(traceSummary.context_refs);
   const details = [...detailLines(traceSummary), ...approvalLines(traceSummary.approvals)];
 
@@ -295,6 +307,8 @@ function detailLines(summary: TraceSummaryLike): string[] {
     }
   }
 
+  lines.push(...profileExecutionLines(summary.tool_trace_refs));
+
   const recovery = stringValue(summary.recovery);
   if (recovery) lines.push(TRACE.recoveryApplied);
 
@@ -305,6 +319,37 @@ function detailLines(summary: TraceSummaryLike): string[] {
   lines.push(...replayIntegrityLines(summary));
 
   return unique(lines);
+}
+
+function profileExecutionLines(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+
+  return value.flatMap((entry) => {
+    const ref = objectValue(entry);
+    if (ref?.trace_status !== "profile_execution") return [];
+    const result = objectValue(ref.result_summary);
+    if (!result) return [];
+
+    const lines: string[] = [];
+    const count = result.provider_call_count;
+    if (typeof count === "number" && Number.isInteger(count) && count >= 0) {
+      lines.push(TRACE.profileExecution.providerCalls(count));
+    }
+    const materials = result.material_count;
+    if (typeof materials === "number" && Number.isInteger(materials) && materials >= 0) {
+      lines.push(TRACE.profileExecution.materials(materials));
+    }
+    if (result.material_batch_fallback === true) lines.push(TRACE.profileExecution.batchFallback);
+    if (Array.isArray(result.rules_evaluated) && Array.isArray(result.rules_skipped)) {
+      lines.push(TRACE.profileExecution.coverage(result.rules_evaluated.length, result.rules_skipped.length));
+      if (result.rules_skipped.length > 0) lines.push(TRACE.profileExecution.incompleteCoverage);
+    }
+    const findings = result.finding_count;
+    if (typeof findings === "number" && Number.isInteger(findings) && findings >= 0) {
+      lines.push(TRACE.profileExecution.findings(findings));
+    }
+    return lines;
+  });
 }
 
 // B64：Why 面板与 writer/evaluator 同源说明——本轮事实是否按明确目标章过滤。
