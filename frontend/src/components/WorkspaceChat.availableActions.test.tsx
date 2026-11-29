@@ -3,13 +3,9 @@
 import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-import {
-  WorkspaceCandidatePanel,
-  WorkspaceSessionList,
-  type ArtifactEntry,
-  type CandidateDirection,
-  type TurnResult,
-} from "./WorkspaceChat";
+import type { ArtifactEntry, CandidateDirection, TurnResult } from "./WorkspaceChat";
+import { WorkspaceCandidatePanel } from "./WorkspaceCandidatePanel";
+import { WorkspaceSessionList } from "./WorkspaceSessionList";
 import { qualityRevisionArtifactRole } from "../lib/agentRunAnchoring";
 import { WORKBENCH } from "../lib/copy";
 import { toAuthorActionPayload } from "../lib/workbenchActions";
