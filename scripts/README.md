@@ -76,6 +76,7 @@
 | `native_vs00g_trigger_c_click_batch.sh` | VS00G 新窗口普通 CGEvent 单点批次：禁用其它输入，证明目标菜单输入路径。 |
 | `seed_au03_context_source_ui.exs` | AU-03 context source UI 验收 seed。 |
 | `seed_b27_request_source.exs` | B27 §9 CP3 原生实模 seed：合成作品 + 已确认 memory + 1 章 accepted 正文。 |
+| `seed_b27_cp4_targeted.exs` | B87 R08/V2：原五案现役原生验收隔离种子，`B27_TARGET_CASE` 选择冻结案例，实际读口核对章节/候选/版本与来源；仅夹具前态，不运行模型、不复活旧 runner。 |
 | `native_b27_request_source_drive.mjs` | B27 §9 CP3 外部原生 Tauri 驱动：M1/M2 自然输入、Why 面板、问题预算、strata 单槽生命周期。 |
 | `native_b27_request_source_evidence.mjs` | B27 §9 CP3 证据核验：请求字节/供给声明/memory 观察回流/Why/trace/zero-write/卸载；含正反例测试。 |
 | `native_b27_request_source_batch.sh` | B27 §9 CP3 批次编排：预注册校验、detached 运行、结束 unload 核验。 |
