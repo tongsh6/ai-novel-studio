@@ -37,23 +37,21 @@ defmodule NovelPersistence.ProseSearchRepo do
       # One database snapshot for the source, derived index and result. The
       # qualification mode must not write even the rebuildable search index.
       Repo.transaction(fn ->
-        rows = chapter_rows(work_uuid)
-        fingerprint = fingerprint(rows)
-
-        with :ok <-
-               ensure_fresh(
-                 work_uuid,
-                 rows,
-                 fingerprint,
-                 Keyword.get(opts, :qualification, false)
-               ),
-             {:ok, hits} <- indexed_search(work_uuid, query, limit) do
-          versions = Map.new(rows, fn {id, _title, _body, version} -> {id, version} end)
-          Enum.map(hits, &Map.put(&1, :version, Map.fetch!(versions, &1.chapter_id)))
-        else
-          {:error, reason} -> Repo.rollback(reason)
-        end
+        search_snapshot(work_uuid, query, limit, Keyword.get(opts, :qualification, false))
       end)
+    end
+  end
+
+  defp search_snapshot(work_uuid, query, limit, qualification?) do
+    rows = chapter_rows(work_uuid)
+    fingerprint = fingerprint(rows)
+
+    with :ok <- ensure_fresh(work_uuid, rows, fingerprint, qualification?),
+         {:ok, hits} <- indexed_search(work_uuid, query, limit) do
+      versions = Map.new(rows, fn {id, _title, _body, version} -> {id, version} end)
+      Enum.map(hits, &Map.put(&1, :version, Map.fetch!(versions, &1.chapter_id)))
+    else
+      {:error, reason} -> Repo.rollback(reason)
     end
   end
 

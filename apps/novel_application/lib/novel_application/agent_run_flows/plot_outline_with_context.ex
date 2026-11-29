@@ -10,6 +10,7 @@ defmodule NovelApplication.AgentRunFlows.PlotOutlineWithContext do
   alias NovelApplication.AgentObservationAssembler
   alias NovelApplication.AgentRunFlows.AuthoringSession
   alias NovelApplication.AgentRunFlows.TurnBinding
+  alias NovelApplication.ChapterMissionQualification
   alias NovelApplication.ChapterMissionService
   alias NovelApplication.ContextAssembler
   alias NovelApplication.ExecutionOrchestrator
@@ -433,7 +434,7 @@ defmodule NovelApplication.AgentRunFlows.PlotOutlineWithContext do
     work_id = run.work_id || run.workspace_id
 
     read_progress =
-      if is_nil(sources), do: &safe_read/3, else: &ChapterMissionService.read_current/3
+      if is_nil(sources), do: &safe_read/3, else: &ChapterMissionQualification.read_current/3
 
     sources =
       sources ||
@@ -710,15 +711,15 @@ defmodule NovelApplication.AgentRunFlows.PlotOutlineWithContext do
       provider_execution: provider_execution(spec, snapshot),
       planning_mission: Map.get(stage_state(snapshot), :planning_mission),
       mission_inputs_reader: fn _identity, sources ->
-        {author_planning_mission(spec, run, &ChapterMissionService.read_current/3),
+        {author_planning_mission(spec, run, &ChapterMissionQualification.read_current/3),
          fn ->
-           ChapterMissionService.require_current_context!(execution_context)
+           ChapterMissionQualification.require_current_context!(execution_context)
 
            planning_mission_inputs(
              run,
              spec,
              execution_context,
-             ChapterMissionService.require_current_sources!(sources)
+             ChapterMissionQualification.require_current_sources!(sources)
            )
          end}
       end,

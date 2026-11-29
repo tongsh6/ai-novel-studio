@@ -163,7 +163,7 @@ defmodule NovelApplication do
   """
   def persistence_fact_inventory_material_reader do
     if inject_persistence?(),
-      do: &NovelPersistence.ReadingProjectionRepo.fact_inventory_materials/1
+      do: &NovelPersistence.FactInventoryMaterialRepo.read/1
   end
 
   @doc """

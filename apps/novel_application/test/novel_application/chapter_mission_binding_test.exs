@@ -3,6 +3,7 @@ defmodule NovelApplication.ChapterMissionBindingTest do
 
   alias NovelAgent.Provider.Execution
   alias NovelApplication.AuthoringTranscript
+  alias NovelApplication.ChapterMissionQualification
   alias NovelApplication.ChapterMissionService
   alias NovelApplication.TurnExecutionService
   alias NovelCommon.RequestIR
@@ -52,7 +53,12 @@ defmodule NovelApplication.ChapterMissionBindingTest do
     read = fn current -> fn -> {nil, fn -> current end} end end
 
     assert {:ok, ^mission} =
-             ChapterMissionService.current_for_execution(mission, read.(inputs), ir, :planning)
+             ChapterMissionQualification.current_for_execution(
+               mission,
+               read.(inputs),
+               ir,
+               "planning_mission"
+             )
 
     changed =
       ChapterMissionInputs.build(%{
@@ -63,7 +69,12 @@ defmodule NovelApplication.ChapterMissionBindingTest do
     assert ChapterMissionInputs.refs(inputs) == ChapterMissionInputs.refs(changed)
 
     assert {:error, :stale} =
-             ChapterMissionService.current_for_execution(mission, read.(changed), ir, :planning)
+             ChapterMissionQualification.current_for_execution(
+               mission,
+               read.(changed),
+               ir,
+               "planning_mission"
+             )
 
     stale =
       RequestIR.append_scope_update(
@@ -79,18 +90,23 @@ defmodule NovelApplication.ChapterMissionBindingTest do
       )
 
     assert {:error, :stale} =
-             ChapterMissionService.current_for_execution(mission, read.(inputs), stale, :planning)
+             ChapterMissionQualification.current_for_execution(
+               mission,
+               read.(inputs),
+               stale,
+               "planning_mission"
+             )
 
     assert RequestIR.usable_observations(stale) == []
     assert Enum.take(stale.messages, length(ir.messages)) == ir.messages
 
     assert {:error, :unavailable} =
-             ChapterMissionService.current_for_execution(
+             ChapterMissionQualification.current_for_execution(
                mission,
                fn ->
                  {nil,
                   fn ->
-                    ChapterMissionService.read_current(
+                    ChapterMissionQualification.read_current(
                       fn _ -> raise "reader failed" end,
                       @run.work_id,
                       []
@@ -98,33 +114,38 @@ defmodule NovelApplication.ChapterMissionBindingTest do
                   end}
                end,
                ir,
-               :planning
+               "planning_mission"
              )
 
     assert {:error, :unavailable} =
-             ChapterMissionService.current_for_execution(mission, read.(inputs), nil, :planning)
+             ChapterMissionQualification.current_for_execution(
+               mission,
+               read.(inputs),
+               nil,
+               "planning_mission"
+             )
 
     changed_goal = put_in(ir.run.goal["version"], 2)
 
     assert {:error, :stale} =
-             ChapterMissionService.current_for_execution(
+             ChapterMissionQualification.current_for_execution(
                mission,
                read.(inputs),
                changed_goal,
-               :planning
+               "planning_mission"
              )
 
     assert {:ok, author} = ChapterMission.from_author(%{statement: "按作者现在的明确安排推进"})
     author = %{author | must_advance: [%{"text" => "保留作者的约束", "basis_label" => "此前确认依据"}]}
 
     assert {:ok, chosen} =
-             ChapterMissionService.current_for_execution(
+             ChapterMissionQualification.current_for_execution(
                mission,
                fn ->
                  {author, fn -> flunk("作者明确裁决不重推导") end}
                end,
                stale,
-               :planning
+               "planning_mission"
              )
 
     assert chosen.statement == author.statement
@@ -133,7 +154,12 @@ defmodule NovelApplication.ChapterMissionBindingTest do
     assert hd(author.must_advance)["basis_label"] == "此前确认依据"
 
     assert {:error, :unavailable} =
-             ChapterMissionService.current_for_execution(author, read.(inputs), ir, :planning)
+             ChapterMissionQualification.current_for_execution(
+               author,
+               read.(inputs),
+               ir,
+               "planning_mission"
+             )
   end
 
   test "本章自己产生的暂定使命不改变用于推导的章设计材料" do

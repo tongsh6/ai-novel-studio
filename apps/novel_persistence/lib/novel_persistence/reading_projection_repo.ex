@@ -211,16 +211,7 @@ defmodule NovelPersistence.ReadingProjectionRepo do
     with {:ok, work_id} <- Ecto.UUID.cast(work_id),
          {:ok, chapter_id} <- Ecto.UUID.cast(chapter_id),
          {:ok, result} <-
-           Repo.transaction(fn ->
-             case chapter_content(chapter_id, work_id) do
-               {:ok, content} ->
-                 {text, spans} = assemble_chapter_prose(content.scenes)
-                 {:ok, %{work_id: work_id, chapter_ref: ref, text: text, spans: spans}}
-
-               error ->
-                 error
-             end
-           end) do
+           Repo.transaction(fn -> accepted_material_snapshot(chapter_id, work_id, ref) end) do
       result
     else
       _ -> {:error, :unavailable}
@@ -228,6 +219,17 @@ defmodule NovelPersistence.ReadingProjectionRepo do
   end
 
   def accepted_chapter_material(_work_id, _ref), do: {:error, :not_found}
+
+  defp accepted_material_snapshot(chapter_id, work_id, ref) do
+    case chapter_content(chapter_id, work_id) do
+      {:ok, content} ->
+        {text, spans} = assemble_chapter_prose(content.scenes)
+        {:ok, %{work_id: work_id, chapter_ref: ref, text: text, spans: spans}}
+
+      error ->
+        error
+    end
+  end
 
   @doc "Current reading directory without loading or auditing accepted prose."
   def chapter_directory(work_id) do
@@ -385,44 +387,6 @@ defmodule NovelPersistence.ReadingProjectionRepo do
 
   def chapter_facts(_work_id), do: %{}
 
-  @doc """
-  设定盘点材料读端口（VS-00G CP4b-2）。
-
-  优先读取整部作品当前 ACCEPTED 章摘要（按章节顺序、每章最新一条），让长篇盘点覆盖全书且
-  保持上下文有界；旧作品若尚无章摘要，则回退前 12 章已采纳正文。tentative 正文与历史
-  superseded 摘要都不进入材料。
-  """
-  @spec fact_inventory_materials(String.t()) :: [
-          %{seq: non_neg_integer(), title: String.t(), prose: String.t()}
-        ]
-  # D5（M5 考据反转）：原实现 all-or-nothing——只要有任一章摘要就整表用摘要，
-  # 缺摘要的章被整章丢出材料（部分断供时盘点对那些章失明）。改逐章混合：
-  # 每章摘要优先、缺失章回退该章正文（截断在 service prompt 层）。
-  def fact_inventory_materials(work_id) when is_binary(work_id) do
-    case Ecto.UUID.cast(work_id) do
-      {:ok, work_uuid} ->
-        summaries =
-          work_uuid
-          |> current_summary_materials()
-          |> Map.new(&{&1.seq, &1})
-
-        work_uuid
-        |> prose_fallback_materials()
-        |> Enum.map(fn prose_material ->
-          Map.get(summaries, prose_material.seq, prose_material)
-        end)
-        |> case do
-          [] -> Map.values(summaries) |> Enum.sort_by(& &1.seq)
-          merged -> merged
-        end
-
-      :error ->
-        []
-    end
-  end
-
-  def fact_inventory_materials(_work_id), do: []
-
   defp chapters_by_title(work_uuid, title) do
     Chapter
     |> where([c], c.work_id == ^work_uuid and c.title == ^title)
@@ -430,45 +394,10 @@ defmodule NovelPersistence.ReadingProjectionRepo do
     |> Repo.all()
   end
 
-  defp current_summary_materials(work_uuid) do
-    accepted = AdoptionStatus.accepted()
-
-    ChapterSummary
-    |> join(:inner, [summary], chapter in Chapter, on: chapter.id == summary.chapter_id)
-    |> where(
-      [summary, chapter],
-      summary.work_id == ^work_uuid and chapter.work_id == ^work_uuid and
-        summary.status == ^accepted
-    )
-    |> order_by([summary, chapter], asc: chapter.seq, desc: summary.inserted_at)
-    |> select([summary, chapter], %{
-      chapter_id: chapter.id,
-      seq: chapter.seq,
-      title: chapter.title,
-      prose: summary.summary_text
-    })
-    |> Repo.all()
-    |> Enum.uniq_by(& &1.chapter_id)
-    |> Enum.map(&Map.delete(&1, :chapter_id))
-  end
-
-  defp prose_fallback_materials(work_uuid) do
-    work_uuid
-    |> structure_chapters()
-    |> Enum.take(12)
-    |> Enum.map(fn chapter ->
-      %{
-        seq: chapter.seq,
-        title: chapter.title,
-        prose: accepted_chapter_prose(work_uuid, "chapter:#{chapter.id}")
-      }
-    end)
-    |> Enum.reject(&(String.trim(&1.prose) == ""))
-  end
-
   # 目录按已采纳的卷/章结构展示（含还没有正文的计划章，SC-AU08-B2）。
   # 已归档章不展示。每章有效字数由 word_counts_by_chapter 叠加（无正文则为 0）。
-  defp structure_chapters(work_id) do
+  @doc "Shared non-archived chapter structure in stored volume/sequence order for read projections."
+  def structure_chapters(work_id) do
     archived = StructureStatus.archived()
 
     Chapter

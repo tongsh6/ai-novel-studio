@@ -14,6 +14,7 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
   alias NovelApplication.AgentRunFlows.{AuthoringSession, ExplorationStep, TurnBinding}
   alias NovelApplication.AuthorVisible.Presenter
   alias NovelApplication.BlockedDecisionTrace
+  alias NovelApplication.ChapterMissionQualification
   alias NovelApplication.ChapterMissionService
   alias NovelApplication.ContextAssembler
   alias NovelApplication.ExecutionOrchestrator
@@ -979,7 +980,7 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
     work_id = run.work_id
 
     read_progress =
-      if is_nil(sources), do: &safe_read/3, else: &ChapterMissionService.read_current/3
+      if is_nil(sources), do: &safe_read/3, else: &ChapterMissionQualification.read_current/3
 
     sources =
       sources ||
@@ -1396,7 +1397,7 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
 
         {author_mission(chapter),
          fn ->
-           ChapterMissionService.require_current_context!(execution_context)
+           ChapterMissionQualification.require_current_context!(execution_context)
 
            if identity.status == :bound and is_nil(chapter),
              do: raise(ArgumentError, "mission chapter unavailable")
@@ -1406,7 +1407,7 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
              spec,
              execution_context,
              chapter,
-             ChapterMissionService.require_current_sources!(sources)
+             ChapterMissionQualification.require_current_sources!(sources)
            )
          end}
       end,

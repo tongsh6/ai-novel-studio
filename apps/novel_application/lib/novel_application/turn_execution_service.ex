@@ -21,6 +21,7 @@ defmodule NovelApplication.TurnExecutionService do
   alias NovelApplication.CapabilityRegistry
   alias NovelApplication.CarryRegistry
   alias NovelApplication.ChapterDisplay
+  alias NovelApplication.ChapterMissionQualification
   alias NovelApplication.ChapterMissionService
   alias NovelApplication.CharacterRosterNarration
   alias NovelApplication.ContextAssembler
@@ -241,7 +242,12 @@ defmodule NovelApplication.TurnExecutionService do
     read = input[:mission_inputs_reader]
     reader = if is_function(read, 2), do: fn -> read.(identity, input[:creative_list_sources]) end
 
-    case ChapterMissionService.current_for_execution(mission, reader, input[:request_ir], kind) do
+    case ChapterMissionQualification.current_for_execution(
+           mission,
+           reader,
+           input[:request_ir],
+           ChapterMissionService.tool_name(kind)
+         ) do
       {:ok, current} ->
         {Map.put(input, key, ChapterMission.to_map(current)), missing}
 

@@ -3,6 +3,7 @@ defmodule NovelPersistence.ReadingProjectionRepoTest do
 
   alias NovelFoundation.Enums.AdoptionStatus
   alias NovelFoundation.Enums.StructureStatus
+  alias NovelPersistence.FactInventoryMaterialRepo
   alias NovelPersistence.ReadingProjectionRepo
   alias NovelPersistence.Schemas.Chapter
   alias NovelPersistence.Schemas.ChapterSummary
@@ -337,7 +338,7 @@ defmodule NovelPersistence.ReadingProjectionRepoTest do
     end
   end
 
-  describe "fact_inventory_materials/1（D5 逐章混合）" do
+  describe "FactInventoryMaterialRepo.read/1（D5 逐章混合）" do
     test "部分章缺摘要 → 该章回退正文而非整章丢弃" do
       # insert_reading_chain 的章 seq 恒 1，混合判定按 seq 对齐——此处用底层帮手给两章
       # 显式不同 seq。
@@ -375,14 +376,14 @@ defmodule NovelPersistence.ReadingProjectionRepoTest do
         })
         |> Repo.insert()
 
-      materials = ReadingProjectionRepo.fact_inventory_materials(work_id)
+      materials = FactInventoryMaterialRepo.read(work_id)
       assert length(materials) == 2
       assert Enum.find(materials, &(&1.title == "第01章：有摘要")).prose =~ "【情节推进】"
       assert Enum.find(materials, &(&1.title == "第02章：无摘要")).prose =~ "第二章正文"
     end
   end
 
-  describe "fact_inventory_materials/1" do
+  describe "FactInventoryMaterialRepo.read/1" do
     test "优先按章节顺序读取每章最新 ACCEPTED 摘要，排除旧摘要和正文原文" do
       work_id = Ecto.UUID.generate()
       volume = insert_volume(work_id, "第一卷", 1)
@@ -401,7 +402,7 @@ defmodule NovelPersistence.ReadingProjectionRepoTest do
       assert [
                %{seq: 1, title: "第一章", prose: "第一章最新摘要"},
                %{seq: 2, title: "第二章", prose: "第二章确认摘要"}
-             ] = ReadingProjectionRepo.fact_inventory_materials(work_id)
+             ] = FactInventoryMaterialRepo.read(work_id)
     end
 
     test "无 ACCEPTED 摘要时回退有限的已采纳正文，排除 tentative" do
@@ -410,7 +411,7 @@ defmodule NovelPersistence.ReadingProjectionRepoTest do
       insert_reading_chain(work_id, "第二卷", "第二章", "未采纳正文", :tentative)
 
       assert [%{title: "第一章", prose: "已采纳正文"}] =
-               ReadingProjectionRepo.fact_inventory_materials(work_id)
+               FactInventoryMaterialRepo.read(work_id)
     end
   end
 

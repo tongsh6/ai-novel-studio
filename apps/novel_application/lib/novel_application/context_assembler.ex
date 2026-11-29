@@ -131,14 +131,9 @@ defmodule NovelApplication.ContextAssembler do
        when is_function(reader, 1) and is_binary(work_id) do
     case reader.(work_id) do
       rows when is_list(rows) ->
-        if Enum.all?(rows, fn
-             row when is_map(row) ->
-               (Map.get(row, :work_id) || Map.get(row, "work_id")) in [nil, work_id] and
-                 valid_list_row?(key, row)
-
-             _ ->
-               false
-           end), do: {:ok, rows}, else: :unavailable
+        if Enum.all?(rows, &valid_source_row?(&1, work_id, key)),
+          do: {:ok, rows},
+          else: :unavailable
 
       _ ->
         :unavailable
@@ -150,6 +145,13 @@ defmodule NovelApplication.ContextAssembler do
   end
 
   defp read_list_source(_reader, _work_id, _key), do: :unavailable
+
+  defp valid_source_row?(row, work_id, key) when is_map(row) do
+    (Map.get(row, :work_id) || Map.get(row, "work_id")) in [nil, work_id] and
+      valid_list_row?(key, row)
+  end
+
+  defp valid_source_row?(_row, _work_id, _key), do: false
 
   # Check only the fields actually consumed by the existing list renderers.
   defp valid_list_row?(:character_roster, row), do: nonempty_text?(row[:name])
