@@ -14,7 +14,7 @@
 - `tasks/slices/` 保存承重 slice 的任务执行记录和完成状态。
 - `scripts/` 保存可执行验证脚本。
 - `quality/acceptance/` 保存场景化验收 manifest、分层和证据契约。
-- `quality/module-size-baseline.json` 是模块规模治理的 ratchet 基线（观察文件登记上限 + 聚合型文件豁免），由 `scripts/check_module_size.mjs` 读写，规则见 `docs/coding-standards/03-module-boundaries.md` §3.2。
+- `quality/module-size-baseline.json` 是历史规模比较基线（观察记录 + 已有聚合说明），由 `scripts/check_module_size.mjs` 读写，规则见 `docs/coding-standards/03-module-boundaries.md` §3.2。
 - `artifacts/` 保存本地或 CI 运行产物，不应作为源码提交。
 - `reports/` 保存少量长期处置台账，例如 static scan disposition。
 
@@ -31,23 +31,20 @@ L5 Evidence / Report
 | Layer | 目的 | 主要入口 |
 |---|---|---|
 | L1 Spec / Design | 明确 slice 消费的设计、ADR、schema、状态字段 | `docs/design/`, `docs/engineering/`, `tasks/slices/` |
-| L2 Architecture Guard | 保证 umbrella 依赖方向、frontend 技术栈、设计追溯与模块规模不漂移 | `mix check`, `scripts/arch_check.exs`, `scripts/frontend_audit.sh`, `scripts/check_design_trace.sh`, `scripts/check_module_size.mjs` |
+| L2 Architecture Guard | 保证 umbrella 依赖方向、frontend 技术栈、设计追溯，并报告模块规模审查信号 | `mix check`, `scripts/arch_check.exs`, `scripts/frontend_audit.sh`, `scripts/check_design_trace.sh`, `scripts/check_module_size.mjs` |
 | L3 Runtime Invariant | 证明运行时 user-facing 创作内容来源真实 | `scripts/scenario_invariants/run_i*.exs` |
 | L4 Scenario Acceptance | 由外部自动化驱动真实 browser/Tauri 页面完成用户场景 | `scripts/quality_accept.sh`, `scripts/slice_verify.sh`, `scripts/tauri_slice_verify.sh` |
 | L5 Evidence / Report | 归档截图、WebSocket 帧、JSONL、summary 和长期处置记录 | `artifacts/`, `quality/reports/`, `reports/static-scan/dispositions.json` |
 
-## 模块规模治理（L2 ratchet）
+## 模块规模观察与职责审查
 
-行数是代理指标，本质判据是职责数/变更理由（见 `docs/coding-standards/03-module-boundaries.md` §3.2）。机器门禁只做两件事：
+唯一判据见 `docs/coding-standards/03-module-boundaries.md` §3.2：行数与明显增长是观察信号，职责与变更理由才是治理依据。
 
 ```bash
 node --test scripts/check_module_size.test.mjs && node scripts/check_module_size.mjs --check
 ```
 
-- **R1 ratchet**：`quality/module-size-baseline.json` 中已登记的观察文件，任何改动不得让行数超过 `max_lines`（只减不增）。
-- **R2 新观察登记**：超过关注门槛（生产 500 行 / 测试 800 行）但未登记也未豁免的文件必须拆分，或在 baseline `exemptions` 登记理由与复核日期。
-- `outlier_floor` 只是「进入观察名单」的入口，不是行数红线；门禁不判定「文件够不够优雅」。
-- 存量拆分按「变更频率 × 规模」排序，登记为独立架构债务任务（`tasks/slices/B78-module-size-debt.md`），不与功能 slice 混做。
+脚本保留原门槛、历史比较基线和增长公式，输出 REVIEW 信号；`report.json` 的 `module_size_observations` 与实际缺陷 `findings` 分离，`top10.md` 单列职责审查清单。扫描正常完成不代表职责审查通过；相关文件与已纳入当前任务的存量文件必须在现有任务记录中逐项核证。真实工具错误及其它架构/静态门禁不变。B78 的存量治理按变更频率、规模和实际职责证据排序，不为行数拆分。
 
 ## 本机 Manifest 门禁环境
 

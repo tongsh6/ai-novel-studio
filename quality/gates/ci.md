@@ -16,11 +16,11 @@ MIX_ENV=test mix run scripts/scenario_invariants/run_i1_causal.exs
 MIX_ENV=test mix run scripts/scenario_invariants/run_i2_variation.exs
 bash scripts/ai_static_scan.sh --top 10 --quick
 bash scripts/quality_manifest_check.sh
-node --test scripts/check_module_size.test.mjs && node scripts/check_module_size.mjs --check   # 模块规模 ratchet（CI static-scan job 显式 step + 扫描 check）
+node --test scripts/check_module_size.test.mjs && node scripts/check_module_size.mjs --check   # 模块规模观察（CI static-scan 显式 step + REVIEW 信号）
 node --test scripts/lib/quality/*.test.mjs   # manifest/verdict/e2e/批次负例回归（CI quality-manifest job 已执行）
 ```
 
-当前 CI 已覆盖 backend compile/test/arch/ADR/I1/I2/I3、frontend lint/test/build/audit/design trace、static scan、模块规模 ratchet。`quality_manifest_check.sh` 是质量体系的 manifest 门禁（B41 CP1 起使用 PyYAML 标准解析器 + 单一 `scripts/lib/quality/manifest.mjs` 语义校验）；CI 的 `Quality manifest` job 会固定安装 `pyyaml==6.0.3` 并先跑 `node --test scripts/lib/quality/*.test.mjs` 负例测试。
+当前 CI 已覆盖 backend compile/test/arch/ADR/I1/I2/I3、frontend lint/test/build/audit/design trace、static scan、模块规模观察。规模信号供职责审查；扫描正常完成不等于职责合格。真实工具失败和其它实际缺陷继续按既有规则阻断。`quality_manifest_check.sh` 是质量体系的 manifest 门禁（B41 CP1 起使用 PyYAML 标准解析器 + 单一 `scripts/lib/quality/manifest.mjs` 语义校验）；CI 的 `Quality manifest` job 会固定安装 `pyyaml==6.0.3` 并先跑 `node --test scripts/lib/quality/*.test.mjs` 负例测试。
 
 2026-11-04 测试提速起：CI `backend` job 跑 PR 快集 `mix test --exclude slow`；全量测试（含 `@tag :slow`）由 `.github/workflows/nightly.yml` 每天 UTC 18:00 / 手动触发承接。`--exclude slow` 在尚未标注慢集时等价全量，慢集标注按实测补充（本轮已迁出/消除的慢项见 `artifacts/test-audit/SUMMARY.md` §8）。
 

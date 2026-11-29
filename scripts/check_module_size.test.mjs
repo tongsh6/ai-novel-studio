@@ -4,11 +4,13 @@
  *
  * 覆盖窗口：百分位（仅报告参考）、观察名单判定、baseline 校验（ratchet/未登记/豁免/删除）、
  * baseline 生成（只降不升/新债拒绝/豁免优先）、扫描范围（lib/.ex、test/.exs、test/support/.ex）。
- * 不测「谁该被拆」——那是 review 的定性判断；机器只保证趋势不被恶化。
+ * 不测「谁该被拆」——那是 review 的定性判断；机器只报告趋势，不把规模当缺陷。
  */
 
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -84,21 +86,19 @@ test("percentile 只影响报告参考值，不影响观察名单判定", () => 
   assert.deepEqual([...group.outliers], ["a.ex", "b.ex"]);
 });
 
-test("validateBaseline：软 ratchet——净增超过允许增量才失败（大文件按 5% 计）", () => {
-  // 3400 行上限 → 允许 max(30, ceil(3400*5%)) = max(30,170) = 170
-  const scan = [prod("big.ex", 3700)];
-  const result = validateBaseline(scan, baselineOf({ "big.ex": { lines: 3400, max_lines: 3400 } }));
-  assert.equal(result.failures.length, 1);
-  assert.match(result.failures[0], /ratchet：big\.ex 当前 3700 行 > 登记上限 3400 行 \+ 允许增量 170 行/);
-  assert.match(result.failures[0], /拆分/);
-  assert.match(result.failures[0], /不要为过门禁机械压缩行数/);
+test("validateBaseline：明显增长触发职责审查而非行数失败", () => {
+  const result = validateBaseline([prod("big.ex", 3700)], baselineOf({ "big.ex": { lines: 3400, max_lines: 3400 } }));
+  assert.deepEqual(result.failures, []);
+  assert.deepEqual(result.observations, [{
+    path: "big.ex", scope: "novel_application", kind: "prod", lines: 3700,
+    reason: "growth", reference_lines: 3400, growth_trigger: 170,
+  }]);
 });
 
-test("validateBaseline：正常功能增量（≤允许增量）通过，不要求等量对冲", () => {
-  // 3400 → 3500（+100 ≤ 170）：正常增量，不应失败
-  const scan = [prod("big.ex", 3500)];
-  const result = validateBaseline(scan, baselineOf({ "big.ex": { lines: 3400, max_lines: 3400 } }));
+test("validateBaseline：正常增量不触发规模审查信号", () => {
+  const result = validateBaseline([prod("big.ex", 3500)], baselineOf({ "big.ex": { lines: 3400, max_lines: 3400 } }));
   assert.deepEqual(result.failures, []);
+  assert.deepEqual(result.observations, []);
 });
 
 test("allowedDeltaFor：小文件用绝对值兜底（30），大文件按比例", () => {
@@ -120,11 +120,13 @@ test("validateBaseline：行数下降也通过（软 ratchet 只约束大幅增�
   assert.deepEqual(result.failures, []);
 });
 
-test("validateBaseline：出现新的未登记观察文件失败", () => {
-  const scan = [prod("a.ex", 100), prod("new_big.ex", 900)];
-  const result = validateBaseline(scan, baselineOf());
-  assert.equal(result.failures.length, 1);
-  assert.match(result.failures[0], /未登记：new_big\.ex/);
+test("validateBaseline：505 行未登记文件触发审查但不失败", () => {
+  const result = validateBaseline([prod("small.ex", 499), prod("new_big.ex", 505)], baselineOf());
+  assert.deepEqual(result.failures, []);
+  assert.deepEqual(result.observations, [{
+    path: "new_big.ex", scope: "novel_application", kind: "prod", lines: 505,
+    reason: "new_observation", floor: 500,
+  }]);
 });
 
 test("validateBaseline：豁免文件不再报未登记，也不受 ratchet 约束", () => {
@@ -220,6 +222,35 @@ function withFixtureRoot(run) {
   }
 }
 
+test("静态报告分离规模观察与真实工具失败", () =>
+  withFixtureRoot((root) => {
+    const observation = validateBaseline([prod("apps/novel_application/lib/a.ex", 505)], baselineOf()).observations[0];
+    const raw = path.join(root, "module-size.log");
+    const manifest = path.join(root, "manifest.tsv");
+    writeFileSync(raw, `REVIEW ${JSON.stringify(observation)}\n`, "utf8");
+    const run = (status) => {
+      writeFileSync(manifest, ["module-size", "Module size observation", "maintainability", "medium", status, "1", raw, "node module-size"].join("\t") + "\n", "utf8");
+      const result = spawnSync(process.execPath, [
+        fileURLToPath(new URL("./ai_static_scan_report.mjs", import.meta.url)),
+        "--scan-dir", root,
+      ], { encoding: "utf8" });
+      assert.equal(result.status, Number(status), result.stderr || result.stdout);
+      return JSON.parse(readFileSync(path.join(root, "report.json"), "utf8"));
+    };
+
+    const report = run("0");
+    assert.equal(report.summary.module_size_observations, 1);
+    assert.equal(report.module_size_observations[0].path, observation.path);
+    assert.deepEqual(report.findings, []);
+    assert.match(readFileSync(path.join(root, "top10.md"), "utf8"), /Module Size Responsibility Review/);
+
+    writeFileSync(raw, `REVIEW ${JSON.stringify(observation)}\nFAIL baseline missing\n`, "utf8");
+    const failed = run("1");
+    assert.equal(failed.module_size_observations.length, 1);
+    assert.equal(failed.findings.length, 1);
+    assert.equal(failed.findings[0].is_blocking, true);
+  }));
+
 function writeFixture(root, relative, lines) {
   const full = path.join(root, relative);
   mkdirSync(path.dirname(full), { recursive: true });
@@ -284,14 +315,18 @@ test("collectScanEntries：验收 harness 目录只收 .mjs 实现，排除 .tes
     );
   }));
 
-test("collectScanEntries：test/support 大文件进入 ratchet 未登记判定（B71 P1-4 覆盖）", () =>
+test("collectScanEntries：test/support 大文件产生规模审查信号（B71 P1-4 覆盖）", () =>
   withFixtureRoot((root) => {
     writeFixture(root, "apps/novel_agent/test/support/provider/slice_verify.ex", 900);
     const scan = collectScanEntries(root);
-    const { failures } = validateBaseline(scan, baselineOf());
-    assert.equal(failures.length, 1);
-    assert.match(
-      failures[0],
-      /未登记：apps\/novel_agent\/test\/support\/provider\/slice_verify\.ex/,
-    );
+    const { failures, observations } = validateBaseline(scan, baselineOf());
+    assert.deepEqual(failures, []);
+    assert.deepEqual(observations, [{
+      path: "apps/novel_agent/test/support/provider/slice_verify.ex",
+      scope: "novel_agent",
+      kind: "test",
+      lines: 900,
+      reason: "new_observation",
+      floor: 800,
+    }]);
   }));

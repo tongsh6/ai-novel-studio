@@ -153,6 +153,7 @@ AI 必须基于 `artifacts/static-scan/top10.md` 和 `artifacts/static-scan/repo
 2. 无法安全修复的问题必须说明原因、影响范围和后续处理建议
 3. 修复后必须复跑 `bash scripts/ai_static_scan.sh --top 10`
 4. 最终汇报必须包含：执行命令、已修复问题、剩余 Top 10、处置状态、验证结果
+5. 按 [模块边界 §3.2](docs/coding-standards/03-module-boundaries.md) 审查本次相关 `module_size_observations` 与已纳入任务的存量文件，在当前任务记录职责、变更理由、实际依赖/消费者、证据与处理决定。规模信号不是缺陷，不以行数强制拆分；真实职责问题不能借扫描正常完成、刷新基线或豁免自动结案。
 
 扫描报告分两个维度维护：
 

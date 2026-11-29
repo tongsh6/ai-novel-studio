@@ -1,26 +1,9 @@
 #!/usr/bin/env node
 /**
- * 模块规模治理门禁（docs/coding-standards/03-module-boundaries.md §3.2）。
- *
- * 设计原则：
- * - 不写死「多少行算大」的美学红线。行数只是代理指标，本质判据是职责/变更理由（review 定性）。
- * - 机器只做两件事：
- *   R1 软 ratchet：已登记文件允许「正常功能增量」（净增 ≤ max(30, 5% 上限)）；超过才 fail，
- *      要求真正拆分或登记理由。**禁止为过门禁机械压缩行数**（删注释/空行、压行、堆表达式）——
- *      行数只是观察信号，不是开发约束；为凑数字损害可读性属于反模式。
- *   R2 新债登记：出现超过关注门槛、但未登记也未豁免的文件 → fail（要求拆分，或登记豁免并写理由）。
- * - `outlier_floor` 是「进入观察名单」的关注门槛，**不是行数红线**：它只决定「何时需要登记」，
- *   不决定「多大算不合格」。门禁的 fail 条件只有 ratchet 与未登记，没有「超过 K 行即 fail」。
- * - P90 只用于报告里的相对规模参考，不参与门控判定。
- * - 显式豁免（exemptions）：本质聚合型文件（如 UI 文案 SSOT、schema 契约样本），
- *   规范要求集中，拆散反而是反模式；豁免仍要登记理由与复核日期。
- *
- * 用法：
- *   node scripts/check_module_size.mjs --check                 # 门禁（CI / ai_static_scan）
- *   node scripts/check_module_size.mjs --report                # 离群报告（拆分排期用，不退出非零）
- *   node scripts/check_module_size.mjs --write-baseline        # 首次生成 baseline
- *   node scripts/check_module_size.mjs --write-baseline --register-new   # 登记新的观察文件
- *
+ * 模块规模观察（docs/coding-standards/03-module-boundaries.md §3.2）。
+ * 原关注门槛、历史比较基线及增长公式保留；明显增长和未登记关注文件输出 REVIEW。
+ * 规模信号请求职责审查，不是已证实的缺陷或拆分命令。
+ * --check 执行扫描；--report 报告全量规模；--write-baseline 显式维护比较基线。
  * baseline：quality/module-size-baseline.json
  */
 
@@ -42,9 +25,8 @@ export const DEFAULT_POLICY = {
 };
 
 /**
- * 软 ratchet 的允许增量：净增 ≤ max(allowed_delta_abs, ceil(max_lines × allowed_delta_ratio))
- * 视为正常功能增量（不要求等量对冲）；超过才要求拆分。
- * 目的：避免「为过行数门禁而删注释/压缩可读性」的机械行为。
+ * 增长观察触发量：max(allowed_delta_abs, ceil(max_lines × allowed_delta_ratio))。
+ * 超过时报告职责审查信号，不要求等量对冲或拆分。
  */
 export const DEFAULT_DELTA_POLICY = Object.freeze({
   allowed_delta_abs: 30,
@@ -109,17 +91,19 @@ export function detectOutliers(scan, policy = DEFAULT_POLICY) {
 }
 
 /**
- * 校验当前扫描结果与 baseline。
- * 返回 { failures: string[], warnings: string[], registeredCount, exemptionCount }。
+ * Observe size signals separately from mechanical input failures.
+ * A signal requests responsibility review; it is not a verified defect.
  */
 export function validateBaseline(scan, baseline) {
   const failures = [];
   const warnings = [];
+  const observations = [];
 
   if (!baseline || baseline.schema !== BASELINE_SCHEMA) {
     return {
       failures: [`baseline 缺失或 schema 不符（期望 ${BASELINE_SCHEMA}）：请先运行 --write-baseline`],
       warnings,
+      observations,
       registeredCount: 0,
       exemptionCount: 0,
     };
@@ -129,40 +113,46 @@ export function validateBaseline(scan, baseline) {
   const exemptions = baseline.exemptions ?? {};
   const current = new Map(scan.map((entry) => [entry.path, entry]));
 
-  // R1：已登记文件只减不增（baseline 由本工具生成，内部信任其结构，不做二次防御）
   for (const [filePath, record] of Object.entries(files)) {
     const entry = current.get(filePath);
     if (!entry) {
       warnings.push(`baseline 记录的文件已不存在：${filePath}（可在下次 --write-baseline 时清理）`);
       continue;
     }
-    const maxLines = record.max_lines;
-    const allowedDelta = allowedDeltaFor(record, baseline.policy);
-    if (entry.lines > maxLines + allowedDelta) {
-      failures.push(
-        `ratchet：${filePath} 当前 ${entry.lines} 行 > 登记上限 ${maxLines} 行 + 允许增量 ${allowedDelta} 行。` +
-          "请真正拆分到职责单一的新模块，或在 baseline 登记理由；" +
-          "不要把功能塞进超限文件，也**不要为过门禁机械压缩行数（删注释/空行、压行）**。",
-      );
+    const referenceLines = record.max_lines;
+    const growthTrigger = allowedDeltaFor(record, baseline.policy);
+    if (entry.lines > referenceLines + growthTrigger) {
+      observations.push({
+        path: filePath,
+        scope: entry.scope,
+        kind: entry.kind,
+        lines: entry.lines,
+        reason: "growth",
+        reference_lines: referenceLines,
+        growth_trigger: growthTrigger,
+      });
     }
   }
 
-  // R2：超过关注门槛但未登记也未豁免的文件
   for (const group of detectOutliers(scan, baseline.policy).values()) {
     for (const filePath of group.outliers) {
       if (files[filePath] || exemptions[filePath]) continue;
       const entry = current.get(filePath);
-      failures.push(
-        `未登记：${filePath}（${entry?.lines ?? "?"} 行，${group.scope}/${group.kind}，` +
-          `关注门槛 ${group.floor} 行）。请拆分到职责单一的新模块；` +
-          "确属本质聚合型文件时，在 quality/module-size-baseline.json 的 exemptions 登记理由与复核日期。",
-      );
+      observations.push({
+        path: filePath,
+        scope: group.scope,
+        kind: group.kind,
+        lines: entry.lines,
+        reason: "new_observation",
+        floor: group.floor,
+      });
     }
   }
 
   return {
     failures,
     warnings,
+    observations: observations.sort((a, b) => a.path.localeCompare(b.path)),
     registeredCount: Object.keys(files).length,
     exemptionCount: Object.keys(exemptions).length,
   };
@@ -216,9 +206,9 @@ export function buildBaseline(
     generated_at: now.toISOString(),
     policy: effectivePolicy,
     note:
-      "outlier_floor 是进入观察名单的关注门槛，不是行数红线；门禁 fail 只有 ratchet 与未登记两种。" +
-      "exemptions 是本质聚合型文件（规范要求集中），豁免 ratchet 但必须登记理由与复核日期。" +
-      "更新 baseline 时 max_lines 只降不升；新增观察文件需显式 --register-new。",
+      "outlier_floor 与 max_lines 仅用于历史规模比较；超过指标输出 REVIEW，职责审查记录在当前任务。" +
+      "exemptions 保留已有本质聚合说明，不代替职责审查。" +
+      "max_lines 保持历史低水位；新增观察记录需显式 --register-new。",
     files,
     exemptions,
   };
@@ -369,7 +359,7 @@ function printReport(scan, baseline) {
   rows.sort((a, b) => b.lines - a.lines);
 
   console.log(`# 模块规模观察报告（${rows.length} 个文件超过关注门槛）\n`);
-  console.log("| 文件 | 行数 | scope | kind | 分组 P90 | 登记上限 | 状态 |");
+  console.log("| 文件 | 行数 | scope | kind | 分组 P90 | 历史比较基线 | 状态 |");
   console.log("|---|---:|---|---|---:|---:|---|");
   for (const row of rows) {
     const status = row.exempt ? "豁免" : row.registered ? "已登记" : "未登记";
@@ -417,9 +407,9 @@ function main(argv) {
         console.error(`  - ${item.filePath}（${item.lines} 行，${item.scope}/${item.kind}）`);
       }
       console.error(
-        "  请先拆分到职责单一的新模块；确属本质聚合型文件时，人工加入 exemptions 并写明理由与复核日期。",
+        "  先在当前任务核定实际职责；如需维护观察基线，按明确决定执行。",
       );
-      console.error("  如确认要登记为债务，显式追加 --register-new。");
+      console.error("  如确认要登记观察记录，显式追加 --register-new。");
       return 1;
     }
     writeBaselineFile(next);
@@ -430,8 +420,9 @@ function main(argv) {
     return 0;
   }
 
-  const { failures, warnings, registeredCount, exemptionCount } = validateBaseline(scan, baseline);
+  const { failures, warnings, observations, registeredCount, exemptionCount } = validateBaseline(scan, baseline);
   for (const warning of warnings) console.warn(`WARN ${warning}`);
+  for (const observation of observations) console.log(`REVIEW ${JSON.stringify(observation)}`);
   if (failures.length > 0) {
     for (const failure of failures) console.error(`FAIL ${failure}`);
     console.error(
@@ -441,7 +432,7 @@ function main(argv) {
     return 1;
   }
   console.log(
-    `[module-size] 通过：扫描 ${scan.length} 个文件，登记 ${registeredCount} 个观察文件未增长，豁免 ${exemptionCount} 个。`,
+    `[module-size] 扫描完成：${scan.length} 个文件，${observations.length} 个职责审查信号（登记 ${registeredCount} / 聚合说明 ${exemptionCount}）。行数不判定架构合格。`,
   );
   return 0;
 }

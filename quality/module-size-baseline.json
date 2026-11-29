@@ -9,7 +9,7 @@
       "outlier_floor": 800
     }
   },
-  "note": "outlier_floor 是进入观察名单的关注门槛，不是行数红线；门禁 fail 只有 ratchet 与未登记两种。exemptions 是本质聚合型文件（规范要求集中），豁免 ratchet 但必须登记理由与复核日期。更新 baseline 时 max_lines 只降不升；新增观察文件需显式 --register-new。",
+  "note": "outlier_floor 与 max_lines 仅用于历史规模比较；超过指标输出 REVIEW，职责审查记录在当前任务。exemptions 保留已有本质聚合说明，不代替职责审查。max_lines 保持历史低水位；新增观察记录需显式 --register-new。",
   "files": {
     "apps/novel_agent/lib/novel_agent/creative_provider/real.ex": {
       "lines": 706,

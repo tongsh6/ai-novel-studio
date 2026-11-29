@@ -39,12 +39,25 @@ for (const finding of findings) {
 
 findings.sort((left, right) => right.score - left.score || left.tool.localeCompare(right.tool));
 
+const moduleSizeObservations = runs
+  .filter((run) => run.id === "module-size" && run.status !== "skipped")
+  .flatMap((run) =>
+    readRaw(run.raw_file)
+      .split("\n")
+      .filter((line) => line.startsWith("REVIEW "))
+      .map((line) => {
+        const observation = JSON.parse(line.slice("REVIEW ".length));
+        return { ...observation, is_touched: touchedFiles.has(observation.path) };
+      }),
+  );
+
 const topFindings = findings.slice(0, topN);
 const summary = {
   generated_at: new Date().toISOString(),
   scan_dir: scanDir,
   baseline: existsSync(baselinePath) ? baselinePath : null,
   top: topN,
+  module_size_observations: moduleSizeObservations.length,
   runs: {
     total: runs.length,
     passed: runs.filter((run) => run.status === "0").length,
@@ -67,6 +80,7 @@ const report = {
   runs,
   top_findings: topFindings,
   findings,
+  module_size_observations: moduleSizeObservations,
 };
 
 mkdirSync(scanDir, { recursive: true });
@@ -243,7 +257,12 @@ function findingsForRun(run, rawDirPath) {
   }
 
   const raw = readRaw(run.raw_file);
-  const parsed = parseGenericLines(run, raw);
+  const parsed = parseGenericLines(
+    run,
+    run.id === "module-size"
+      ? raw.split("\n").filter((line) => !line.startsWith("REVIEW ")).join("\n")
+      : raw,
+  );
 
   if (parsed.length > 0) {
     return parsed;
@@ -608,6 +627,20 @@ function renderMarkdown(report) {
       lines.push(`- ${run.name}: ${run.command}`);
     }
   }
+
+  lines.push("", "## Module Size Responsibility Review");
+  lines.push(
+    `Observations: ${report.summary.module_size_observations}. These are review signals, not verified defects or automatic split orders.`,
+  );
+  for (const observation of report.module_size_observations) {
+    const reference = observation.reason === "growth"
+      ? `historical reference ${observation.reference_lines}, growth trigger ${observation.growth_trigger}`
+      : `observation floor ${observation.floor}`;
+    lines.push(
+      `- \`${observation.path}\`: ${observation.lines} lines; ${reference}${observation.is_touched ? "; touched" : ""}`,
+    );
+  }
+  lines.push("", "Review relevant responsibilities and record the conclusion in the current task; do not infer architecture quality from line counts.");
 
   lines.push("", "## Top Findings");
 
