@@ -1,5 +1,14 @@
 import { displayName } from "./authorVisible";
 import { TRACE } from "./copy";
+import { aiMessageEnvelopeLines, memoryWindowLines } from "./traceMaterialView";
+import {
+  booleanValue,
+  objectValue,
+  stringArray,
+  stringValue,
+  unique,
+  type TraceSummaryLike,
+} from "./traceViewValues";
 
 export interface TraceContextSourceView {
   key: string;
@@ -31,8 +40,6 @@ export interface TraceSummaryView {
   integrityNote: string;
 }
 
-type TraceSummaryLike = Record<string, unknown>;
-
 const authorRoleTextPattern =
   /(?:^|\s)(?:作者|user)[:：]\s*(.*?)(?=\s(?:作者|AI|user|assistant)[:：]|$)/gu;
 const assistantRoleTextPattern =
@@ -43,7 +50,8 @@ const noToolReasons: Record<string, string> = {
   exploratory_only: TRACE.reasons.exploratoryOnly,
   user_requested_discussion: TRACE.reasons.userRequestedDiscussion,
   profile_tool_admitted_and_executed: TRACE.reasons.profileExecution,
-  "no formal tool result delivered; actual execution facts retained separately": TRACE.reasons.runFailed,
+  "no formal tool result delivered; actual execution facts retained separately":
+    TRACE.reasons.runFailed,
   tool_was_dispatched: TRACE.reasons.toolWasDispatched,
   micro_plan_evaluated_by_orchestrator: TRACE.reasons.microPlanEvaluated,
   micro_plan_generation_failed: TRACE.reasons.microPlanFailed,
@@ -65,7 +73,8 @@ export function toAuthorTraceSummary(
   ) {
     primaryReason = TRACE.reasons.safeFallback;
   } else if (
-    noToolReason !== "no formal tool result delivered; actual execution facts retained separately" &&
+    noToolReason !==
+      "no formal tool result delivered; actual execution facts retained separately" &&
     toolDispatchFact(traceSummary) === false
   ) {
     primaryReason = TRACE.reasons.toolNotDispatched;
@@ -341,7 +350,9 @@ function profileExecutionLines(value: unknown): string[] {
     }
     if (result.material_batch_fallback === true) lines.push(TRACE.profileExecution.batchFallback);
     if (Array.isArray(result.rules_evaluated) && Array.isArray(result.rules_skipped)) {
-      lines.push(TRACE.profileExecution.coverage(result.rules_evaluated.length, result.rules_skipped.length));
+      lines.push(
+        TRACE.profileExecution.coverage(result.rules_evaluated.length, result.rules_skipped.length),
+      );
       if (result.rules_skipped.length > 0) lines.push(TRACE.profileExecution.incompleteCoverage);
     }
     const findings = result.finding_count;
@@ -350,21 +361,6 @@ function profileExecutionLines(value: unknown): string[] {
     }
     return lines;
   });
-}
-
-// B64：Why 面板与 writer/evaluator 同源说明——本轮事实是否按明确目标章过滤。
-function memoryWindowLines(value: unknown): string[] {
-  const window = objectValue(value);
-  if (!window) return [];
-
-  const applied = booleanValue(window.applied);
-  const target = stringValue(window.target_chapter);
-  const position = stringValue(window.position);
-
-  if (applied === true)
-    return [TRACE.memoryWindow.applied(target ?? TRACE.memoryWindow.unknownTarget)];
-  if (position === "unknown_or_no_target") return [TRACE.memoryWindow.noTarget];
-  return [];
 }
 
 function authoringHistoryLines(value: unknown): string[] {
@@ -396,94 +392,6 @@ function replayIntegrityLines(summary: TraceSummaryLike): string[] {
   return lines;
 }
 
-function aiMessageEnvelopeLines(value: unknown): string[] {
-  const envelope = objectValue(value);
-  if (!envelope) return [];
-
-  const guidance = objectValue(envelope.turn_guidance_layer);
-  const novelLayer = objectValue(envelope.novel_layer);
-  const workState = objectValue(envelope.work_state_layer);
-  const lines: string[] = [];
-
-  const guidanceMode = stringValue(guidance?.guidance_mode);
-  if (guidanceMode === "quality") lines.push(TRACE.guidance.qualityDiagnosis);
-
-  const focus = stringArray(guidance?.element_focus).map(qualityFocusLabel);
-  if (focus.length > 0) lines.push(TRACE.guidance.qualityFocus(focus.join("、")));
-
-  const gates = stringArray(novelLayer?.quality_gates).map(qualityFocusLabel);
-  if (gates.length > 0) lines.push(TRACE.guidance.qualityGates(gates.join("、")));
-
-  const sources = workStateSources(workState?.context_refs);
-  if (sources.length > 0) {
-    lines.push(TRACE.guidance.workStateSources(sources.join("、")));
-  }
-  if (workStateMissing(workState)) {
-    lines.push(TRACE.guidance.workStateMissing);
-  }
-
-  const missingQuestions = stringArray(guidance?.missing_questions);
-  if (missingQuestions.some((question) => question.includes("正文片段"))) {
-    lines.push(TRACE.guidance.missingLimit);
-  }
-
-  return lines;
-}
-
-function objectValue(value: unknown): TraceSummaryLike | null {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  return value as TraceSummaryLike;
-}
-
-function stringArray(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-
-  return value.map((item) => stringValue(item)).filter((item): item is string => Boolean(item));
-}
-
-function workStateSources(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-
-  const labels: string[] = [];
-  for (const item of value) {
-    const source = objectValue(item);
-    const sourceType = stringValue(source?.source_type);
-    if (!sourceType) continue;
-    labels.push(displayName("context_source", sourceType));
-  }
-
-  return unique(labels);
-}
-
-function workStateMissing(workState: TraceSummaryLike | null): boolean {
-  if (!workState) return true;
-  return (
-    missingStatus(workState.snapshot_summary) ||
-    missingStatus(workState.chapter_state) ||
-    missingStatus(workState.chapter_summary)
-  );
-}
-
-function missingStatus(value: unknown): boolean {
-  const object = objectValue(value);
-  return stringValue(object?.status) === "missing";
-}
-
-function qualityFocusLabel(value: string): string {
-  const labels: Record<string, string> = {
-    conflict_pressure: "冲突压力",
-    cost_visibility: "代价可见",
-    reader_payoff: "读者回报",
-    protagonist_agency: "主角能动性",
-  };
-
-  return labels[value] ?? "创作质量";
-}
-
-function unique(values: string[]): string[] {
-  return [...new Set(values)];
-}
-
 function toolDispatchFact(summary: TraceSummaryLike): boolean | null {
   const count = objectValue(summary.execution_counts)?.tool_calls;
   if (typeof count === "number" && Number.isInteger(count) && count >= 0) return count > 0;
@@ -496,17 +404,4 @@ function toolDispatchFact(summary: TraceSummaryLike): boolean | null {
 
 function toolStatusLabel(status: string): string {
   return displayName("tool_status", status);
-}
-
-function stringValue(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
-}
-
-function booleanValue(value: unknown): boolean | null {
-  if (typeof value === "boolean") return value;
-  if (value === "true") return true;
-  if (value === "false") return false;
-  return null;
 }

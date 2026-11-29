@@ -44,4 +44,12 @@ defmodule NovelDomain.DecisionTrace do
     state_trace_refs: [],
     event_order: []
   ]
+
+  @doc "Read a recorded trace reference field in its in-memory or persisted shape."
+  def ref_value(ref, key) when is_map(ref), do: Map.get(ref, key) || Map.get(ref, to_string(key))
+  def ref_value(_ref, _key), do: nil
+
+  @doc "Recognize an admitted profile-execution reference, not an ordinary ToolRequest."
+  def profile_execution_ref?(ref),
+    do: ref_value(ref, :trace_status) in [:profile_execution, "profile_execution"]
 end
