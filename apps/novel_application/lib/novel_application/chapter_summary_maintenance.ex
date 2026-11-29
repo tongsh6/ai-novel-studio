@@ -16,6 +16,7 @@ defmodule NovelApplication.ChapterSummaryMaintenance do
   require NovelTelemetry.LogEmit
 
   alias NovelApplication.AuxTaskBuilder
+  alias NovelApplication.LedgerMaintenance
   alias NovelDomain.ChapterSummary
   alias NovelTelemetry.LogEmit
 
@@ -57,6 +58,96 @@ defmodule NovelApplication.ChapterSummaryMaintenance do
     rescue
       error -> degrade(work_id, chapter_id, error)
     end
+  end
+
+  @doc """
+  Post-adoption maintenance: finish the actual summary result before ledger update.
+  Keep the original summary result even when ledger maintenance degrades.
+  """
+  @spec run_with_ledger(input(), generator(), repo(), (-> LedgerMaintenance.deps())) ::
+          {:ok, ChapterSummary.t()} | {:degraded, term()}
+  def run_with_ledger(input, generator, repo, ledger_deps) do
+    result = run(input, generator, repo)
+    maintain_ledger(input, result, ledger_deps.())
+    result
+  end
+
+  @doc """
+  Repair at most two missing current summaries from accepted chapter prose.
+  Use the same post-adoption maintenance path and the supplied persistence ports.
+  """
+  def repair(work_id, %{
+        generator: generator,
+        repo: repo,
+        missing: missing,
+        ledger_deps: ledger_deps
+      })
+      when is_binary(work_id) do
+    work_id
+    |> missing.()
+    |> Enum.take(2)
+    |> Enum.each(fn %{chapter_id: chapter_id, prose_text: prose_text} ->
+      LogEmit.emit(:chapter_summary_repair, :run, :start, %{
+        work_id: work_id,
+        chapter_id: chapter_id
+      })
+
+      input = %{
+        work_id: work_id,
+        chapter_id: chapter_id,
+        prose_text: prose_text,
+        source_ref: "summary_repair:#{chapter_id}",
+        # B27 CP3c/D4：断供补做路径读取的是整章已采纳正文 → complete?=true；
+        # 与采纳主路径的片段语义区分，二者共用同一摘要任务/生成器。
+        material_scope: :chapter
+      }
+
+      result = run_with_ledger(input, generator, repo, ledger_deps)
+
+      case result do
+        {:ok, _summary} ->
+          LogEmit.emit(:chapter_summary_repair, :run, :done, %{
+            work_id: work_id,
+            chapter_id: chapter_id
+          })
+
+        _degraded ->
+          LogEmit.emit(:chapter_summary_repair, :run, :error, %{
+            work_id: work_id,
+            chapter_id: chapter_id
+          })
+      end
+    end)
+
+    :ok
+  end
+
+  # VS-00F CP1（ADR-0026 hook.UPDATE_LEDGERS）：章摘要产出后同任务串行更新弧光账
+  # （提炼输入直接吃摘要文本，无回读竞态）。摘要降级则以空文本进入维护用例，由其
+  # 降级路径登记 ledger.update.error；账面维护自身失败容忍，绝不影响采纳主链。
+  defp maintain_ledger(input, {:ok, summary}, deps) do
+    LedgerMaintenance.run(
+      %{
+        work_id: Map.get(input, :work_id),
+        chapter_id: Map.get(input, :chapter_id),
+        summary_text: summary.summary_text,
+        prose_text: Map.get(input, :prose_text),
+        # B27 CP3c：账面出处带真实摘要版本（revision_base），不带则保持旧默认 ref。
+        summary_version: Map.get(input, :revision_base)
+      },
+      deps
+    )
+  end
+
+  defp maintain_ledger(input, _degraded, deps) do
+    LedgerMaintenance.run(
+      %{
+        work_id: Map.get(input, :work_id),
+        chapter_id: Map.get(input, :chapter_id),
+        summary_text: ""
+      },
+      deps
+    )
   end
 
   defp do_run(input, generator, repo, work_id, chapter_id) do

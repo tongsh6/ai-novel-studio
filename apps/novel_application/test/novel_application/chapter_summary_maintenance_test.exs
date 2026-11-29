@@ -85,6 +85,114 @@ defmodule NovelApplication.ChapterSummaryMaintenanceTest do
     assert row.material_scope == "fragment"
   end
 
+  test "摘要真实采纳后才维护账面，沿用摘要版本和人物栏", %{agent: agent, repo: repo} do
+    caller = self()
+
+    input = %{
+      work_id: "w",
+      chapter_id: "c",
+      prose_text: "沈墨在城门。",
+      revision_base: "draft:new:2"
+    }
+
+    generator = fn _ ->
+      {:ok, %{plot: "推进。", characters: "沈墨在城门。", foreshadowing: "无", mood: "平静"}}
+    end
+
+    ledger_deps = fn ->
+      %{
+        chapter_index: fn "w" ->
+          send(caller, {:ledger_after_summary, accepted_rows(agent)})
+          %{"c" => %{seq: 1, title: "第一章"}}
+        end,
+        roster: fn "w" -> [%{id: "char-shen", name: "沈墨", aliases: []}] end,
+        repo: %{
+          list: fn _ -> [] end,
+          upsert: fn attrs ->
+            send(caller, {:ledger_upsert, attrs})
+            {:ok, attrs}
+          end
+        }
+      }
+    end
+
+    assert {:ok, %ChapterSummary{status: "ACCEPTED"} = summary} =
+             ChapterSummaryMaintenance.run_with_ledger(input, generator, repo, ledger_deps)
+
+    assert_received {:ledger_after_summary, [%{status: "ACCEPTED", summary_text: text}]}
+    assert text == summary.summary_text
+
+    assert_received {:ledger_upsert,
+                     %{ledger: "arc", subject_ref: "char-shen", source_refs: refs}}
+
+    assert "chapter_summary:c@draft:new:2" in refs
+  end
+
+  test "摘要降级保留原失败结果，不读取或写入账面", %{agent: agent, repo: repo} do
+    caller = self()
+
+    ledger_deps = fn ->
+      send(caller, :ledger_maintenance_requested)
+
+      %{
+        chapter_index: fn _ -> send(caller, :ledger_read) end,
+        repo: %{upsert: fn _ -> send(caller, :ledger_write) end}
+      }
+    end
+
+    input = %{work_id: "w", chapter_id: "c", prose_text: "正文"}
+
+    assert {:degraded, :provider_down} =
+             ChapterSummaryMaintenance.run_with_ledger(
+               input,
+               fn _ -> {:error, :provider_down} end,
+               repo,
+               ledger_deps
+             )
+
+    assert_received :ledger_maintenance_requested
+    assert rows(agent) == []
+    refute_received :ledger_read
+    refute_received :ledger_write
+  end
+
+  test "断供补做每次至多两章，使用整章已采纳正文及真实来源", %{repo: repo} do
+    caller = self()
+
+    missing = fn "w" ->
+      for id <- ["c1", "c2", "c3"], do: %{chapter_id: id, prose_text: "正文-#{id}"}
+    end
+
+    generator = fn input ->
+      send(caller, {:repair_input, input})
+      {:error, :provider_down}
+    end
+
+    assert :ok =
+             ChapterSummaryMaintenance.repair("w", %{
+               missing: missing,
+               generator: generator,
+               repo: repo,
+               ledger_deps: fn -> %{} end
+             })
+
+    for id <- ["c1", "c2"] do
+      assert_received {:repair_input,
+                       %{
+                         work_id: "w",
+                         chapter_id: ^id,
+                         prose_text: text,
+                         source_ref: ref,
+                         material_scope: :chapter
+                       }}
+
+      assert text == "正文-#{id}"
+      assert ref == "summary_repair:#{id}"
+    end
+
+    refute_received {:repair_input, _}
+  end
+
   test "同章再次采纳→旧 ACCEPTED 置 SUPERSEDED，只剩一条 ACCEPTED", %{agent: agent, repo: repo} do
     input = %{work_id: "w", chapter_id: "c", prose_text: "v"}
 
