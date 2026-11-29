@@ -47,6 +47,8 @@ function result(
   return {
     schema_version: "3.0-draft",
     turn_id: "turn-" + id,
+    interaction_id: "interaction-" + id,
+    session_id: "session-ownership",
     phase: "awaiting_author",
     status: "needs_selection",
     next_action: "waiting_for_author",
@@ -220,6 +222,8 @@ describe("WorkspaceChat author-visible semantic ownership", () => {
       const value: TurnResult = {
         schema_version: "3.0-draft",
         turn_id: "turn-role-notice",
+        interaction_id: "row-role-notice",
+        session_id: "session-ownership",
         phase: "completed",
         status: "completed",
         next_action: "continue",
@@ -427,18 +431,18 @@ describe("WorkspaceChat author-visible semantic ownership", () => {
     const html = render([result("相同的问题", "open", "q1"), result("相同的问题", "open", "q2")]);
     expect(html.split("相同的问题").length - 1).toBe(2);
   });
-  it("real result upsert replaces a preview and repeated delivery remains one question", () => {
+  it("updates the same committed question snapshot and repeated delivery remains one question", () => {
     const value = result("最终结构化提问");
-    const preview = {
+    const earlier = {
       ...value,
-      author_question: undefined,
-      assistant_message: { text: "旧流式预览" },
+      author_question: { ...value.author_question!, question: "旧持久问题快照" },
+      assistant_message: { text: "旧持久问题快照" },
     };
-    let messages = upsertAssistantTurnResultMessage<TurnResult, ChatMessage>([], preview);
+    let messages = upsertAssistantTurnResultMessage<TurnResult, ChatMessage>([], earlier);
     messages = upsertAssistantTurnResultMessage(messages, value);
     messages = upsertAssistantTurnResultMessage(messages, value);
     const html = render([], messages);
-    expect(html).not.toContain("旧流式预览");
+    expect(html).not.toContain("旧持久问题快照");
     expect(html.split("最终结构化提问").length - 1).toBe(1);
   });
   it.each([

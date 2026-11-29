@@ -1,14 +1,32 @@
-// AU10 CP1：消息渲染身份只取稳定来源（turn/client id；index 仅作最后兜底）。
-// 不包含运行期才绑定的 agentRunId —— 否则 ack/恢复绑定一次就会换 key、整条消息 remount。
+// AU10 / R08 UI09: committed interactions have their actual row identity.
+// An optimistic author message retains its submission key across acceptance.
 export interface MessageRenderIdentity {
   role: string;
   turnId?: string | null;
   clientMessageId?: string;
-  turnResult?: { turn_id?: string | null } | null;
+  interactionId?: string;
+  sessionId?: string | null;
+  turnResult?: { turn_id?: string | null; interaction_id?: string | null } | null;
+}
+
+export function sameMessageIdentity(a: MessageRenderIdentity, b: MessageRenderIdentity): boolean {
+  if (a.role !== b.role) return false;
+  if (a.sessionId && b.sessionId && a.sessionId !== b.sessionId) return false;
+  const aId = a.interactionId ?? a.turnResult?.interaction_id;
+  const bId = b.interactionId ?? b.turnResult?.interaction_id;
+  if (aId && bId) return aId === bId;
+
+  // Only an uncommitted author submission can acquire its persisted identity.
+  return a.role === "user" && Boolean(a.clientMessageId && a.clientMessageId === b.clientMessageId);
 }
 
 export function messageRenderKey(message: MessageRenderIdentity, index: number): string {
   const identity =
-    message.clientMessageId ?? message.turnId ?? message.turnResult?.turn_id ?? String(index);
+    message.clientMessageId ??
+    message.interactionId ??
+    message.turnResult?.interaction_id ??
+    message.turnId ??
+    message.turnResult?.turn_id ??
+    String(index);
   return `${message.role}:${identity}`;
 }

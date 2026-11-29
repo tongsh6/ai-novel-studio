@@ -127,6 +127,7 @@ function childResult(overrides: Partial<TurnResult> = {}): TurnResult {
   return {
     schema_version: "3.0-draft",
     turn_id: "turn-quality-1:agent:2",
+    interaction_id: "row-quality-child",
     parent_turn_id: "turn-quality-1",
     phase: "completed",
     status: "completed",

@@ -193,12 +193,27 @@ defmodule NovelPersistence.InteractionLifecycleTest do
     assert Enum.map(MemoryLog.transcript(attrs.session_id), & &1.content["text"]) ==
              [attrs.text, "请补充。", "补充内容", "已回应补充内容。"]
 
-    assert [%{"assistant_message" => %{"text" => "已回应补充内容。"}}] =
+    [earlier, later] =
+      MemoryLog.transcript(attrs.session_id) |> Enum.filter(&(&1.role == "assistant"))
+
+    assert earlier.id != later.id
+
+    assert [
+             %{"interaction_id" => early_id, "assistant_message" => %{"text" => "请补充。"}},
+             %{"interaction_id" => late_id, "assistant_message" => %{"text" => "已回应补充内容。"}}
+           ] =
              InteractionLifecycle.receipt_results(
                attrs.workspace_id,
                attrs.session_id,
                attrs.run_id
              )
+
+    assert early_id == earlier.id
+    assert late_id == later.id
+    assert later.content["turn_result"]["interaction_id"] == later.id
+
+    assert InteractionLifecycle.bind_result_identity(result, result_attrs).interaction_id ==
+             later.id
   end
 
   test "运行完成和追问不清除待采纳，作者采纳回执才改变投影", %{attrs: attrs} do

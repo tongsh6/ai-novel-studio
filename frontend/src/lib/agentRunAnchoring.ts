@@ -1,17 +1,22 @@
 import type { AgentRunStateData } from "./socket";
 import type { WireTurnResult } from "./turnResultWire";
 import { isTerminalAgentRun } from "./agentRunInputRouting.ts";
+import { sameMessageIdentity } from "./messageRenderKey.ts";
 
 export interface AgentRunAnchorMessage<TurnResultShape = unknown> {
   role: "user" | "assistant";
   text: string;
   turnId?: string | null;
   clientMessageId?: string;
+  interactionId?: string;
+  sessionId?: string | null;
   agentRunId?: string | null;
   turnResult?: TurnResultShape;
 }
 
 export interface AgentRunAnchorTurnResult {
+  interaction_id?: string;
+  session_id?: string | null;
   turn_id: string;
   parent_turn_id?: string | null;
   assistant_message?: { text?: string };
@@ -204,33 +209,17 @@ export function upsertAssistantTurnResultMessage<
     text: turnResult.assistant_message?.text ?? "",
     turnId: turnResult.turn_id,
     agentRunId: turnResultAgentRunId(turnResult),
+    ...(turnResult.interaction_id ? { interactionId: turnResult.interaction_id } : {}),
+    ...(turnResult.session_id ? { sessionId: turnResult.session_id } : {}),
     turnResult,
   } as Message;
-  const existingIndex = messages.findLastIndex(
-    (message) => message.turnResult?.turn_id === turnResult.turn_id,
+  const existingIndex = messages.findLastIndex((message) =>
+    sameMessageIdentity(message, assistantMessage),
   );
+  // A persisted row owns its position; a replay cannot replace a different
+  // version or move this record past a later author input.
   if (existingIndex >= 0) {
-    const updated = messages.map((message, index) =>
-      index === existingIndex ? assistantMessage : message,
-    );
-    const runId = turnResultAgentRunId(turnResult);
-    const latestSteerIndex =
-      runId === null
-        ? -1
-        : updated.findLastIndex(
-            (message) => message.role === "user" && message.agentRunId === runId,
-          );
-
-    if (latestSteerIndex <= existingIndex) return updated;
-
-    const withoutAssistant = updated.filter((_message, index) => index !== existingIndex);
-    const adjustedSteerIndex = latestSteerIndex - 1;
-
-    return [
-      ...withoutAssistant.slice(0, adjustedSteerIndex + 1),
-      assistantMessage,
-      ...withoutAssistant.slice(adjustedSteerIndex + 1),
-    ];
+    return messages.map((message, index) => (index === existingIndex ? assistantMessage : message));
   }
 
   const parentTurnId = turnResultParentTurnId(turnResult, messages);

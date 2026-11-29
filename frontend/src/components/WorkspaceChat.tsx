@@ -196,7 +196,7 @@ import {
   type AgentRunInputMode,
   type AgentRunInputPresentation,
 } from "../lib/agentRunInputRouting";
-import { messageRenderKey } from "../lib/messageRenderKey";
+import { messageRenderKey, sameMessageIdentity } from "../lib/messageRenderKey";
 import {
   agentRunActivityQueryTurn,
   agentRunDockRenderMode,
@@ -268,6 +268,8 @@ export type ArtifactEntry = NonNullable<WireTurnResult["adoption_state"]>["pendi
 };
 
 export interface ChatMessage {
+  interactionId?: string;
+  sessionId?: string | null;
   role: "user" | "assistant";
   text: string;
   turnId?: string | null;
@@ -1563,6 +1565,7 @@ export function WorkspaceChat() {
   const startupRetryRef = useRef<number | null>(null);
   const activeSessionIdRef = useRef<string | null>(null);
   const visibleTranscriptSessionIdRef = useRef<string | null>(null);
+  const activeResultRevisionRef = useRef(0);
   const modelProviderModelsRequestRef = useRef(0);
 
   const refreshLlmHealth = useCallback(async () => {
@@ -1679,7 +1682,51 @@ export function WorkspaceChat() {
   }
 
   function handleTurnResult(result: TurnResult) {
-    setMessages((prev) => upsertAssistantTurnResultMessage(prev, result));
+    const workId = activeConnectionRef.current.workId;
+    const sessionId = activeSessionIdRef.current;
+    if (
+      !workId ||
+      !result ||
+      result.work_id !== workId ||
+      !result.session_id ||
+      !result.turn_id ||
+      !result.interaction_id
+    )
+      return;
+
+    // ADR-0016：作品级只读投影刷新不依赖当前正在查看哪一个会话。
+    if (
+      result.projection_refs?.some((ref) =>
+        [
+          "reading_projection_root",
+          "reading_projection_toc",
+          "reading_projection_chapter",
+          "reader_recap",
+        ].includes(ref.projection_type),
+      )
+    ) {
+      void queryClient.invalidateQueries({ queryKey: readingProjectionQueryKey(workId) });
+    }
+
+    // AU03/B46：活动会话的运行与当前可见历史是不同所有权。
+    if (result.session_id !== sessionId) return;
+    activeResultRevisionRef.current += 1;
+    const visible = visibleTranscriptSessionIdRef.current === sessionId;
+    if (visible) {
+      setMessages((prev) => upsertAssistantTurnResultMessage(prev, result));
+      // A committed reoffer replaces the existing pending source, not the artifact.
+      const reoffers = (result.adoption_state?.pending ?? []).filter(
+        (entry) => entry.source_turn_ref === result.turn_id,
+      );
+      if (reoffers.length > 0) {
+        setResumePendingAdoptions((previous) => [
+          ...reoffers,
+          ...previous.filter(
+            (entry) => !reoffers.some((offer) => offer.artifact_id === entry.artifact_id),
+          ),
+        ]);
+      }
+    }
     const resultAgentRunState = stateFromTurnResult(result);
     if (resultAgentRunState) {
       setAgentRunStates((prev) => ({
@@ -1694,7 +1741,7 @@ export function WorkspaceChat() {
       setAgentRunLastEventAt((prev) => ({ ...prev, [resultAgentRunState.run_id]: activityAt }));
     }
     setLoading(false);
-    void hydrateAgentRunActivityForTurn(result);
+    if (visible) void hydrateAgentRunActivityForTurn(result);
 
     // Auto-track pending clarification: next user message is treated as answer
     const activeBehavior = result.behavior_state?.active;
@@ -1702,20 +1749,6 @@ export function WorkspaceChat() {
       setPendingAnswerBid(activeBehavior.behavior_id as string);
     } else {
       setPendingAnswerBid(null);
-    }
-
-    // ADR-0016：采纳提示仅使对应作品的只读查询失效，不发起创作或写入。
-    if (
-      result.projection_refs?.some((ref) =>
-        [
-          "reading_projection_root",
-          "reading_projection_toc",
-          "reading_projection_chapter",
-          "reader_recap",
-        ].includes(ref.projection_type),
-      )
-    ) {
-      void queryClient.invalidateQueries({ queryKey: readingProjectionQueryKey(context.workId) });
     }
   }
 
@@ -1784,6 +1817,8 @@ export function WorkspaceChat() {
   }
 
   function resetWorkScopedRuntime() {
+    activeSessionIdRef.current = null;
+    visibleTranscriptSessionIdRef.current = null;
     setLoading(false);
     setPendingAnswerBid(null);
     setActiveSessionId(null);
@@ -1871,6 +1906,8 @@ export function WorkspaceChat() {
         chapterId: null,
         chapterTitle: null,
       });
+      activeSessionIdRef.current = sessionId;
+      visibleTranscriptSessionIdRef.current = sessionId;
       setActiveSessionId(sessionId);
       setSessions(snapshot.sessions);
       setTranscriptPage(snapshot.transcript_page);
@@ -2119,9 +2156,12 @@ export function WorkspaceChat() {
         if (!current()) return;
         if (visible())
           setMessages((prev) =>
-            prev.some(
-              (entry) =>
-                entry.turnId === message.turn_id || entry.clientMessageId === message.turn_id,
+            prev.some((entry) =>
+              sameMessageIdentity(entry, {
+                role: "user",
+                clientMessageId: message.turn_id,
+                sessionId,
+              }),
             )
               ? prev
               : [
@@ -2131,6 +2171,7 @@ export function WorkspaceChat() {
                     text: message.text,
                     turnId: message.turn_id,
                     clientMessageId: message.turn_id,
+                    sessionId,
                   },
                 ],
           );
@@ -2267,9 +2308,14 @@ export function WorkspaceChat() {
     adoptionState: {
       pending: isReadOnlySessionView
         ? []
-        : messages
-            .flatMap((msg) => msg.turnResult?.adoption_state?.pending ?? [])
-            .concat(resumePendingAdoptions),
+        : resumePendingAdoptions.concat(
+            [...messages].reverse().flatMap((msg) =>
+              (msg.turnResult?.adoption_state?.pending ?? []).map((entry) => ({
+                ...entry,
+                source_turn_ref: entry.source_turn_ref ?? msg.turnResult?.turn_id,
+              })),
+            ),
+          ),
       resolved: isReadOnlySessionView
         ? []
         : messages
@@ -2570,6 +2616,7 @@ export function WorkspaceChat() {
           role: "user",
           text,
           clientMessageId,
+          sessionId: activeSessionId,
           agentRunId: run.run_id,
         },
       ]);
@@ -2688,7 +2735,10 @@ export function WorkspaceChat() {
     }
 
     const clientMessageId = nextLocalMessageId();
-    setMessages((prev) => [...prev, { role: "user", text, clientMessageId }]);
+    setMessages((prev) => [
+      ...prev,
+      { role: "user", text, clientMessageId, sessionId: activeSessionId },
+    ]);
     setPendingAgentRunAnchors((prev) => ({
       ...prev,
       [clientMessageId]: { clientMessageId, text },
@@ -2744,7 +2794,10 @@ export function WorkspaceChat() {
       candidate_ref: candidate.direction_id,
     };
     const clientMessageId = nextLocalMessageId();
-    setMessages((prev) => [...prev, { role: "user", text, clientMessageId }]);
+    setMessages((prev) => [
+      ...prev,
+      { role: "user", text, clientMessageId, sessionId: activeSessionId },
+    ]);
     setPendingAgentRunAnchors((prev) => ({
       ...prev,
       [clientMessageId]: { clientMessageId, text },
@@ -2842,7 +2895,10 @@ export function WorkspaceChat() {
         });
       await saveUserMessage(message);
       saved = true;
-      setMessages((prev) => [...prev, { role: "user", text, clientMessageId: submissionId }]);
+      setMessages((prev) => [
+        ...prev,
+        { role: "user", text, clientMessageId: submissionId, sessionId: activeSessionId },
+      ]);
       const response = await transmitUserMessage(channelRef.current, message);
       rememberAgentRunAck(response, text, submissionId);
       // B31 §6.2 Q01 ②：显式回复问题 = 作者最近与该问题 run 交互。
@@ -3130,7 +3186,6 @@ export function WorkspaceChat() {
       return WORKBENCH.agentRunBudgetRemainingPlan;
     if (action.action_type === "confirm_before_execute") return WORKBENCH.actionConfirm;
     if (action.action_type === "reject_or_cancel_confirmation") return WORKBENCH.actionReject;
-    if (action.action_type === "cancel_pending_behavior") return WORKBENCH.actionCancel;
     if (action.action_type === "choose_candidate") return WORKBENCH.candidateAdoptLabel;
     if (
       action.label_key === "fact_inventory.start" ||
@@ -3527,16 +3582,25 @@ export function WorkspaceChat() {
   };
 
   const restoreActiveSessionView = async () => {
-    if (!context.workId || context.workId === "lobby") return;
+    const workId = context.workId;
+    const connection = activeConnectionRef.current;
+    const revision = activeResultRevisionRef.current;
+    if (!workId || workId === "lobby") return;
 
     try {
-      const snapshot = await resumeWorkspace(context.workId);
+      const snapshot = await resumeWorkspace(workId);
+      if (
+        !isCurrentWorkConnection(activeConnectionRef.current, connection) ||
+        snapshot.work.id !== workId
+      )
+        return;
       const restoredMessages = transcriptToMessages(snapshot.transcript) as ChatMessage[];
       setReadOnlySession(null);
       setReadOnlySourceTurnRef(null);
       setHighlightedTurnId(null);
       chatPinnedToBottomRef.current = true;
       visibleTranscriptSessionIdRef.current = snapshot.active_session.id;
+      activeSessionIdRef.current = snapshot.active_session.id;
       setActiveSessionId(snapshot.active_session.id);
       setSessions(snapshot.sessions);
       setTranscriptPage(snapshot.transcript_page);
@@ -3549,6 +3613,11 @@ export function WorkspaceChat() {
       setMessages(restoredMessages);
       setTranscriptRestored(restoredMessages.length > 0);
       resumeRestoredTranscriptRef.current = restoredMessages.length > 0;
+      // A result committed while the snapshot was in flight belongs to the active
+      // session, not the historical view. Reconcile once after restoring visibility.
+      if (activeResultRevisionRef.current !== revision) {
+        void reconcileRejoinedSession(workId, snapshot.active_session.id, connection.token);
+      }
     } catch {
       setMessages((prev) => [...prev, { role: "assistant", text: WORKBENCH.sessionOpenFailure }]);
     }
@@ -3558,16 +3627,12 @@ export function WorkspaceChat() {
     olderMessages: ChatMessage[],
     currentMessages: ChatMessage[],
   ): ChatMessage[] {
-    const currentKeys = new Set(currentMessages.map(transcriptMessageKey));
     return [
-      ...olderMessages.filter((message) => !currentKeys.has(transcriptMessageKey(message))),
+      ...olderMessages.filter(
+        (message) => !currentMessages.some((current) => sameMessageIdentity(current, message)),
+      ),
       ...currentMessages,
     ];
-  }
-
-  function transcriptMessageKey(message: ChatMessage): string {
-    const identity = message.turnResult?.turn_id ?? message.turnId ?? message.clientMessageId ?? "";
-    return `${message.role}:${identity}:${message.text}`;
   }
 
   const handleLoadOlderTranscript = async () => {
@@ -3624,6 +3689,7 @@ export function WorkspaceChat() {
   };
 
   const handleOpenSession = async (session: WorkSessionDto) => {
+    const connection = activeConnectionRef.current;
     if (!context.workId || context.workId === "lobby") return;
 
     if (session.id === activeSessionId && session.status === "ACTIVE") {
@@ -3633,6 +3699,12 @@ export function WorkspaceChat() {
 
     try {
       const snapshot = await getSessionSnapshot(context.workId, session.id);
+      if (
+        !isCurrentWorkConnection(activeConnectionRef.current, connection) ||
+        snapshot.work.id !== context.workId ||
+        snapshot.session.id !== session.id
+      )
+        return;
       const restoredMessages = transcriptToMessages(snapshot.transcript) as ChatMessage[];
       const shouldOpenReadOnly = snapshot.read_only || snapshot.session.id !== activeSessionId;
       const sourceTurnRef =
@@ -3646,6 +3718,7 @@ export function WorkspaceChat() {
           pendingAdoptionTurnResults(snapshot),
         );
       }
+      visibleTranscriptSessionIdRef.current = snapshot.session.id;
       setReadOnlySession(shouldOpenReadOnly ? snapshot.session : null);
       setReadOnlySourceTurnRef(shouldOpenReadOnly ? sourceTurnRef : null);
       setHighlightedTurnId(null);

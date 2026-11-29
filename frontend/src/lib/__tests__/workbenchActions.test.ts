@@ -24,7 +24,7 @@ const authorizationActions: AvailableActionLike[] = [
   },
   {
     action_id: "act-cancel",
-    action_type: "cancel_pending_behavior",
+    action_type: "reject_or_cancel_confirmation",
     target_ref: "bh-1",
     behavior_ref: "bh-1",
     enabled: false,
@@ -66,11 +66,23 @@ describe("filterVisibleAvailableActions", () => {
     expect(filterVisibleAvailableActions(actions, ["as-1"])).toEqual([]);
   });
 
-  it("keeps non-confirmation actions regardless of pending set", () => {
+  it("renders only current generic actions; historical offers cannot reopen retired behavior", () => {
     const actions: AvailableActionLike[] = [
-      { action_id: "an1", action_type: "answer_clarification", behavior_ref: "bh-2" },
+      { action_id: "old-answer", action_type: "answer_clarification", behavior_ref: "bh-2" },
+      { action_id: "old-cancel", action_type: "cancel_pending_behavior", behavior_ref: "bh-2" },
+      { action_id: "unknown", action_type: "invented_action" },
+      { action_id: "question", action_type: "author_choice", behavior_ref: "bh-2" },
+      { action_id: "inventory", action_type: "start_fact_inventory", target_ref: "finding-1" },
+      { action_id: "dismiss", action_type: "adjudicate_finding", target_ref: "finding-1" },
+      { action_id: "budget", action_type: "agent_run_budget_next_step" },
+      { action_id: "budget-n", action_type: "agent_run_budget_next_steps_2" },
     ];
-    expect(filterVisibleAvailableActions(actions, []).map((a) => a.action_id)).toEqual(["an1"]);
+    expect(filterVisibleAvailableActions(actions, [], "bh-2").map((a) => a.action_id)).toEqual([
+      "inventory",
+      "dismiss",
+      "budget",
+      "budget-n",
+    ]);
   });
 
   it("shows confirm/reject only while their behavior is active", () => {

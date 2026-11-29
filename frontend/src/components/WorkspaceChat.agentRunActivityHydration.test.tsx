@@ -249,6 +249,8 @@ describe("运行事件与业务回执分别归属", () => {
   };
   const result = turnResult({
     turn_id: "turn-delivered",
+    interaction_id: "row-delivered",
+    session_id: "session-restored",
     agent_run: {
       run_id: "run-restored",
       status: "completed",

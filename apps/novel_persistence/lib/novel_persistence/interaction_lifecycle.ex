@@ -205,9 +205,6 @@ defmodule NovelPersistence.InteractionLifecycle do
     |> Enum.map(&NovelPersistence.MemoryLog.canonical_interaction/1)
     |> Enum.map(&project_result/1)
     |> Enum.reject(&is_nil/1)
-    |> Enum.reverse()
-    |> Enum.uniq_by(& &1["turn_id"])
-    |> Enum.reverse()
   end
 
   defp receipt_rows(work_id, session_id, run_id, role) do

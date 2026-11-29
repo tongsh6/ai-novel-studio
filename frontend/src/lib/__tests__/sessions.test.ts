@@ -346,16 +346,36 @@ it("引导消息恢复时同时保留内部来源与客户端投递身份，避�
 });
 
 it("重连恢复把旧回复插回引导之前，不追加到新消息之后", () => {
-  const original = { role: "user" as const, turnId: "parent", text: "请继续" };
-  const waiting = { role: "assistant" as const, turnId: "parent", text: "请补充" };
+  const original = {
+    role: "user" as const,
+    interactionId: "input",
+    turnId: "parent",
+    text: "请继续",
+  };
+  const waiting = {
+    role: "assistant" as const,
+    interactionId: "waiting",
+    turnId: "parent",
+    text: "请补充",
+  };
   const steer = {
     role: "user" as const,
     turnId: "parent:steer:2",
     clientMessageId: "steer-id",
     text: "增加心理描写",
   };
-  const result = { role: "assistant" as const, turnId: "parent", text: "已处理" };
-  const later = { role: "user" as const, turnId: "later", text: "新的问题" };
+  const result = {
+    role: "assistant" as const,
+    interactionId: "result",
+    turnId: "parent",
+    text: "已处理",
+  };
+  const later = {
+    role: "user" as const,
+    interactionId: "later",
+    turnId: "later",
+    text: "新的问题",
+  };
   const merged = mergeResumedTranscript(
     [original, steer, result, later],
     [original, waiting, steer, result],
@@ -368,4 +388,60 @@ it("重连恢复把旧回复插回引导之前，不追加到新消息之后", (
     "新的问题",
   ]);
   expect(mergeResumedTranscript(merged, [original, waiting, steer, result])).toEqual(merged);
+});
+
+it("UI09 preserves the actual interaction and session identity from the transcript", () => {
+  const rows: SessionTranscriptEntry[] = [
+    {
+      id: "interaction-a",
+      session_id: "session-a",
+      turn_id: "same-turn",
+      role: "assistant",
+      text: "旧文",
+      turn_result: null,
+    },
+    {
+      id: "interaction-b",
+      session_id: "session-a",
+      turn_id: "same-turn",
+      role: "assistant",
+      text: "旧文",
+      turn_result: null,
+    },
+  ];
+  expect(transcriptToMessages(rows)).toMatchObject([
+    { interactionId: "interaction-a", sessionId: "session-a" },
+    { interactionId: "interaction-b", sessionId: "session-a" },
+  ]);
+});
+it("UI09 reconciles by committed identity, not identical text or shared turn", () => {
+  const first = {
+    role: "assistant" as const,
+    interactionId: "a",
+    sessionId: "session-a",
+    turnId: "turn-a",
+    text: "same",
+  };
+  const second = { ...first, interactionId: "b" };
+  const updated = { ...first, text: "updated" };
+  expect(mergeResumedTranscript([first, second], [updated, second])).toEqual([updated, second]);
+  expect(mergeResumedTranscript([first], [first, second])).toEqual([first, second]);
+});
+it("UI09 does not match two different committed user ids merely by equal submission or text", () => {
+  const a = {
+    role: "user" as const,
+    interactionId: "a",
+    sessionId: "session-a",
+    clientMessageId: "s",
+    text: "same",
+  };
+  const b = { ...a, interactionId: "b", sessionId: "session-b" };
+  expect(mergeResumedTranscript([a], [b])).toEqual([a, b]);
+  const pending = {
+    role: "user" as const,
+    sessionId: "session-a",
+    clientMessageId: "s",
+    text: "same",
+  };
+  expect(mergeResumedTranscript([pending], [a])).toEqual([a]);
 });

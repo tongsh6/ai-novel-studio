@@ -56,21 +56,27 @@ export function filterVisibleAvailableActions<T extends AvailableActionLike>(
 ): T[] {
   const pending = new Set(pendingArtifactIds);
   return availableActions.filter((action) => {
-    if (action.action_type === "choose_candidate") return false;
-    if (action.action_type === "revise_from_findings") return false;
-    if (ARTIFACT_ADOPTION_ACTION_TYPES.includes(action.action_type) && action.target_ref) {
-      return pending.has(action.target_ref);
+    if (ARTIFACT_ADOPTION_ACTION_TYPES.includes(action.action_type)) {
+      return Boolean(action.target_ref && pending.has(action.target_ref));
     }
-    if (CONFIRMATION_BEHAVIOR_ACTION_TYPES.includes(action.action_type) && action.behavior_ref) {
+    if (CONFIRMATION_BEHAVIOR_ACTION_TYPES.includes(action.action_type)) {
       return activeBehaviorId != null && action.behavior_ref === activeBehaviorId;
     }
-    return true;
+    // The generic message action row owns only current, executable action surfaces.
+    // Direction choice, review revisions and author questions have dedicated owners.
+    return (
+      action.action_type === "start_fact_inventory" ||
+      action.action_type === "adjudicate_finding" ||
+      action.action_type === "agent_run_budget_next_step" ||
+      action.action_type === "agent_run_budget_remaining_plan" ||
+      action.action_type === "agent_run_budget_selected_steps" ||
+      /^agent_run_budget_(?:next_steps|single_step)_\d+$/.test(action.action_type)
+    );
   });
 }
 
 export function actionRequiresTargetRef(actionType: string): boolean {
   return [
-    "cancel_pending_behavior",
     "confirm_before_execute",
     "reject_or_cancel_confirmation",
     "choose_candidate",

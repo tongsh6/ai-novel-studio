@@ -290,12 +290,7 @@ defmodule NovelApplication.ActionIdempotencyService do
       turns = rows |> Enum.map(& &1.turn_id) |> Enum.uniq()
       anchor = child_turn_anchor(stored, turns)
 
-      results =
-        rows
-        |> Enum.reverse()
-        |> Enum.uniq_by(& &1.turn_id)
-        |> Enum.reverse()
-        |> Enum.map(& &1.turn_result)
+      results = Enum.map(rows, & &1.turn_result)
 
       {:ok, %{turn_id: anchor, turn_results: results}}
     end

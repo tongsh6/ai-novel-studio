@@ -186,9 +186,11 @@ describe("WorkspaceChat AgentRun message anchoring", () => {
     ]);
   });
 
-  it("moves a resumed run result after the latest same-run steering message", () => {
+  it("keeps the earlier committed response and anchors a new goal version after its steering input", () => {
     const awaitingResult = turnResult({
       turn_id: "turn_parent_resume:agent:2",
+      interaction_id: "row-resume-v1",
+      session_id: "session-resume",
       phase: "awaiting_author",
       status: "needs_clarification",
       assistant_message: { text: "请补充具体扩写方向。" },
@@ -223,6 +225,8 @@ describe("WorkspaceChat AgentRun message anchoring", () => {
     ];
     const completedResult = turnResult({
       turn_id: awaitingResult.turn_id,
+      interaction_id: "row-resume-v2",
+      session_id: "session-resume",
       assistant_message: { text: "已按你的要求完成扩写。" },
       agent_run: {
         run_id: "run_resume",
@@ -235,7 +239,12 @@ describe("WorkspaceChat AgentRun message anchoring", () => {
 
     expect(
       upsertAssistantTurnResultMessage(messages, completedResult).map((message) => message.text),
-    ).toEqual(["第一章字数太少了", "直接扩写，保持情节不变", "已按你的要求完成扩写。"]);
+    ).toEqual([
+      "第一章字数太少了",
+      "请补充具体扩写方向。",
+      "直接扩写，保持情节不变",
+      "已按你的要求完成扩写。",
+    ]);
   });
 
   it("anchors a running AgentRun to the user message that received its fast ack", () => {
@@ -481,13 +490,19 @@ describe("WorkspaceChat AgentRun message anchoring", () => {
   });
 });
 
-it("同回合存在历史与当前回复时，回执只更新最新回复，不复制引导结果", () => {
+it("同回合存在历史与当前回复时，回执更新对应持久记录，不复制引导结果", () => {
   const waiting = {
     turn_id: "parent",
+    interaction_id: "row-waiting",
+    session_id: "session",
     assistant_message: { text: "请补充" },
     agent_run: { run_id: "run", parent_turn_ref: "parent" },
   };
-  const completed = { ...waiting, assistant_message: { text: "已处理" } };
+  const completed = {
+    ...waiting,
+    interaction_id: "row-completed",
+    assistant_message: { text: "已处理" },
+  };
   const messages = [
     { role: "user" as const, turnId: "parent", text: "请继续" },
     { role: "assistant" as const, turnResult: waiting, text: "请补充" },
@@ -501,6 +516,46 @@ it("同回合存在历史与当前回复时，回执只更新最新回复，不�
     "补充方向",
     "已处理",
   ]);
+});
+
+it("keeps distinct committed identities even with identical text and turn, and never moves an older replay", () => {
+  const first = {
+    interaction_id: "row-v1",
+    session_id: "session",
+    turn_id: "parent",
+    assistant_message: { text: "相同正文" },
+    agent_run: { run_id: "run", parent_turn_ref: "parent" },
+  };
+  const second = { ...first, interaction_id: "row-v2" };
+  const messages: AgentRunAnchorMessage<typeof first>[] = [
+    { role: "user", turnId: "parent", text: "原始输入" },
+    {
+      role: "assistant",
+      interactionId: first.interaction_id,
+      sessionId: first.session_id,
+      turnResult: first,
+      text: "相同正文",
+    },
+    { role: "user", clientMessageId: "steer", agentRunId: "run", text: "继续" },
+  ];
+  const delivered = upsertAssistantTurnResultMessage(messages, second);
+  expect(delivered.map((message) => message.interactionId)).toEqual([
+    undefined,
+    "row-v1",
+    undefined,
+    "row-v2",
+  ]);
+  const replay = upsertAssistantTurnResultMessage(delivered, {
+    ...first,
+    assistant_message: { text: "旧结果更新" },
+  });
+  expect(replay.map((message) => message.text)).toEqual([
+    "原始输入",
+    "旧结果更新",
+    "继续",
+    "相同正文",
+  ]);
+  expect(upsertAssistantTurnResultMessage(replay, second)).toEqual(replay);
 });
 
 // B23 CP4：死 bounded run 在首次 join 收口后是 failed + runtime_live=false；

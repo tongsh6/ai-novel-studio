@@ -1,6 +1,7 @@
 import { apiBaseUrl } from "./env";
 import type { CandidateSelectionPayload } from "./socket";
 import { parseIncomingTurnResult, type WireTurnResult } from "./turnResultWire";
+import { sameMessageIdentity } from "./messageRenderKey.ts";
 
 export interface WorkSessionDto {
   id: string;
@@ -99,6 +100,8 @@ export interface WorkspaceSessionTranscriptPage {
 }
 
 export interface ChatMessageFromTranscript {
+  interactionId?: string;
+  sessionId?: string | null;
   clientMessageId?: string;
   role: "user" | "assistant";
   text: string;
@@ -350,6 +353,8 @@ export function transcriptToMessages(
       role: entry.role,
       text: entry.text,
       turnId: entry.turn_id,
+      ...(entry.id ? { interactionId: entry.id } : {}),
+      ...(entry.session_id ? { sessionId: entry.session_id } : {}),
       ...(entry.submission_id ? { clientMessageId: entry.submission_id } : {}),
       ...(entry.candidate_selection ? { candidateSelection: entry.candidate_selection } : {}),
       ...(entry.agent_run_id ? { agentRunId: entry.agent_run_id } : {}),
@@ -363,11 +368,7 @@ export function mergeResumedTranscript<Message extends ChatMessageFromTranscript
   current: Message[],
   restored: Message[],
 ): Message[] {
-  const same = (a: Message, b: Message) =>
-    a.role === b.role &&
-    ((a.role === "user" && a.clientMessageId && a.clientMessageId === b.clientMessageId) ||
-      ((a.turnResult?.turn_id ?? a.turnId) === (b.turnResult?.turn_id ?? b.turnId) &&
-        a.text === b.text));
+  const same = sameMessageIdentity;
   const merged = [...current];
   for (let i = 0; i < restored.length; i++) {
     const message = restored[i];
