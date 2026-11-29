@@ -8,6 +8,7 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
   alias NovelApplication.AuthoringTranscript
   alias NovelApplication.DialoguePlanningService
   alias NovelApplication.TestAgenticLoopFixtures
+  alias NovelApplication.TestProviderFactFixtures
   alias NovelCommon.RequestIR
   alias NovelTest.TestProviderPrompt
 
@@ -1702,7 +1703,7 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
     refute Enum.any?(superseded_event.refs, &(&1 in state.run.pending_artifact_refs))
 
     # 两次 writer 与复评都是真实调用：各自持久事实必须成对，不能共享固定身份。
-    assert TestAgenticLoopFixtures.assert_provider_fact_pairs(run_id) != []
+    assert TestProviderFactFixtures.assert_provider_fact_pairs(run_id) != []
   end
 
   test "require_confirmation gate emits confirmation awaiting without dispatch or continuation" do
@@ -2144,7 +2145,7 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
     assert summary.used_context_refs_provider_call_ref == accepted_call_ref
     assert summary.execution_counts.provider_calls == 3
     assert summary.provider_call_budget.writer == 2
-    TestAgenticLoopFixtures.assert_provider_fact_pairs(run_id)
+    TestProviderFactFixtures.assert_provider_fact_pairs(run_id)
     assert Enum.any?(turn_result.adoption_state.pending, &(&1.artifact_type == :prose_fragment))
   end
 

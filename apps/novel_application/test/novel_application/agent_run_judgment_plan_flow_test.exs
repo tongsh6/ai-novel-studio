@@ -14,6 +14,7 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
   alias NovelApplication.AgentRunService
   alias NovelApplication.DialoguePlanningService
   alias NovelApplication.TestAgenticLoopFixtures
+  alias NovelApplication.TestProviderFactFixtures
   alias NovelCommon.Contracts.ProviderOutput
   alias NovelFoundation.Enums.AdoptionStatus
 
@@ -399,7 +400,7 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
              :crypto.hash(:sha256, item.body) |> Base.encode16(case: :lower)
 
     assert Enum.count(
-             TestAgenticLoopFixtures.assert_provider_fact_pairs(run_id),
+             TestProviderFactFixtures.assert_provider_fact_pairs(run_id),
              &(&1.purpose == "evaluator")
            ) == 1
 
@@ -408,7 +409,7 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
     assert_plan_delivery_evidence(state, run_id, terminal)
 
     # 每次实际调用必须有独立身份，并真实落成 run/event/output 配对事实。
-    assert TestAgenticLoopFixtures.assert_provider_fact_pairs(run_id) != []
+    assert TestProviderFactFixtures.assert_provider_fact_pairs(run_id) != []
   end
 
   test "shared execution conversion preserves risk, exact parameters and permission across restoration" do
@@ -1258,7 +1259,7 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
     assert state.run.consumed_budget.replans == 1
     assert length(state.run.pending_artifact_refs) == 1
 
-    assert TestAgenticLoopFixtures.assert_provider_fact_pairs(run_id) != []
+    assert TestProviderFactFixtures.assert_provider_fact_pairs(run_id) != []
   end
 
   test "plan exhaustion surfaces structural author reasons without provider raw payload (B23 CP3)" do

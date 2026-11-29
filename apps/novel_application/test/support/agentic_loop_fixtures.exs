@@ -504,32 +504,6 @@ defmodule NovelApplication.TestAgenticLoopFixtures do
     "#{prefix}-#{System.unique_integer([:positive, :monotonic])}"
   end
 
-  # 配对：同一次调用的 event 与 output 必须指向同一 run 和 provider_call_ref。
-  def assert_provider_fact_pairs(agent_run_id) when is_binary(agent_run_id) do
-    runs = NovelPersistence.ProviderRunLog.list_runs(agent_run_id)
-    assert runs != []
-
-    Enum.each(runs, fn run ->
-      assert run.agent_run_id == agent_run_id
-
-      events = NovelPersistence.ProviderRunLog.list_events(run.id)
-      output = NovelPersistence.ProviderRunLog.get_output(run.id)
-
-      Enum.each(events, fn event ->
-        assert event.provider_run_id == run.id
-        assert event.provider_call_ref == run.provider_call_ref
-        assert event.agent_run_id == agent_run_id
-      end)
-
-      assert is_map(output)
-      assert output.provider_run_id == run.id
-      assert output.provider_call_ref == run.provider_call_ref
-      assert output.agent_run_id == agent_run_id
-    end)
-
-    runs
-  end
-
   def plan_step(step_id, target_tool_ref, description, opts \\ []) do
     %{
       "step_id" => step_id,

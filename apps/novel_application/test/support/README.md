@@ -6,7 +6,7 @@
 
 ## 文件
 
-- [provider_fact_fixtures.exs](provider_fact_fixtures.exs)：`TestProviderFactFixtures` 为结果交付/恢复测试构造明确已准入及派发的持久事实，不从结果次数反推，不替代 Gateway 行为测试。由 test_helper 加载。
+- [provider_fact_fixtures.exs](provider_fact_fixtures.exs)：`TestProviderFactFixtures` 为结果交付/恢复测试构造明确已准入及派发的持久事实，并统一检查真实 Provider run/event/output 身份配对；不从结果次数反推，不替代 Gateway 行为测试。由 test_helper 加载。
 
 - [transcript_compaction_helper.exs](transcript_compaction_helper.exs)：定义 `NovelApplication.TestTranscriptCompaction`，只为 summary/runtime 两个串行 suite 提供同一 CaptureProvider、Sandbox、run/执行依赖与环境退出恢复；由两文件显式 require，加载不创建状态。摘要选择、协议校验、维护状态机与持久结果均调用生产入口；原 summary 内部 provider/setup 已迁出，不创建另一份实现。
 
