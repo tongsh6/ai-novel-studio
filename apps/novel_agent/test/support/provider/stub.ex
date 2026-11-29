@@ -403,30 +403,7 @@ defmodule NovelAgent.Provider.Stub do
            ]}
 
         true ->
-          args = %{action: action}
-
-          args =
-            if action == "execute" do
-              Map.merge(args, %{
-                capability: capability,
-                dialogue_goal: stub_dialogue_goal(text)
-              })
-            else
-              args
-            end
-
-          args =
-            if action == "execute" and capability == "world_building",
-              do: Map.put(args, :artifact_type, "world_setting"),
-              else: args
-
-          args =
-            if action == "execute" and capability == "prose_writing" do
-              {intent, raw} = prose_authoring_coordinate(stub_dialogue_goal(text))
-              Map.merge(args, %{authoring_intent: intent, requested_chapter_raw: raw})
-            else
-              args
-            end
+          args = fixture_judgment_arguments(action, capability, text)
 
           {judgment_narrative_content(action, text),
            [%{name: "judgment_decision", arguments: args}]}
@@ -434,6 +411,23 @@ defmodule NovelAgent.Provider.Stub do
 
     Result.new(content, nil, tool_calls: calls)
   end
+
+  defp fixture_judgment_arguments("execute", capability, text) do
+    %{action: "execute", capability: capability, dialogue_goal: stub_dialogue_goal(text)}
+    |> fixture_execution_parameters(capability, text)
+  end
+
+  defp fixture_judgment_arguments(action, _capability, _text), do: %{action: action}
+
+  defp fixture_execution_parameters(args, "world_building", _text),
+    do: Map.put(args, :artifact_type, "world_setting")
+
+  defp fixture_execution_parameters(args, "prose_writing", text) do
+    {intent, raw} = prose_authoring_coordinate(stub_dialogue_goal(text))
+    Map.merge(args, %{authoring_intent: intent, requested_chapter_raw: raw})
+  end
+
+  defp fixture_execution_parameters(args, _capability, _text), do: args
 
   # CP5a 内部翼：explore 仅在判断 prompt 开放「先探索」形态时成立（协议 options
   # 决定五选一/四选一；stub 尊重同一开关）；prompt 已带「探索观察」段则回环收束
@@ -961,19 +955,21 @@ defmodule NovelAgent.Provider.Stub do
       "target_chapter" => listed_chapter_title(prompt_text, requested_chapter_raw),
       "requested_chapter_raw" => requested_chapter_raw
     })
-    |> then(fn step ->
-      params =
-        get_in(TestProviderPrompt.scope_content(prompt_text) || %{}, [
-          "operation",
-          "direct_prose_binding",
-          "parameters"
-        ]) || %{}
+    |> apply_prose_binding_parameters(prompt_text)
+  end
 
-      Enum.reduce(params, step, fn {key, value}, acc ->
-        if key in ["authoring_intent", "target_word_count"] or not is_nil(value),
-          do: Map.put(acc, key, value),
-          else: acc
-      end)
+  defp apply_prose_binding_parameters(step, prompt_text) do
+    params =
+      get_in(TestProviderPrompt.scope_content(prompt_text) || %{}, [
+        "operation",
+        "direct_prose_binding",
+        "parameters"
+      ]) || %{}
+
+    Enum.reduce(params, step, fn {key, value}, acc ->
+      if key in ["authoring_intent", "target_word_count"] or not is_nil(value),
+        do: Map.put(acc, key, value),
+        else: acc
     end)
   end
 

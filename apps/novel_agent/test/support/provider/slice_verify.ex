@@ -2280,27 +2280,29 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
       # 作者篇幅诉求（CP0 坐标族）：起草样本从原话解析"约 N 字"，无诉求为 nil。
       target_word_count: author_target_word_count(author_goal)
     })
-    |> then(fn step ->
-      params =
-        get_in(TestProviderPrompt.scope_content(prompt) || %{}, [
-          "operation",
-          "direct_prose_binding",
-          "parameters"
-        ]) || %{}
+    |> apply_prose_binding_parameters(prompt)
+  end
 
-      Enum.reduce(
-        ~w(authoring_intent target_chapter target_chapter_ref requested_chapter_raw target_word_count)a,
-        step,
-        fn key, acc ->
-          value = params[Atom.to_string(key)]
+  defp apply_prose_binding_parameters(step, prompt) do
+    params =
+      get_in(TestProviderPrompt.scope_content(prompt) || %{}, [
+        "operation",
+        "direct_prose_binding",
+        "parameters"
+      ]) || %{}
 
-          if Map.has_key?(params, Atom.to_string(key)) and
-               (key in [:authoring_intent, :target_word_count] or not is_nil(value)),
-             do: Map.put(acc, key, value),
-             else: acc
-        end
-      )
-    end)
+    Enum.reduce(
+      ~w(authoring_intent target_chapter target_chapter_ref requested_chapter_raw target_word_count)a,
+      step,
+      fn key, acc ->
+        value = params[Atom.to_string(key)]
+
+        if Map.has_key?(params, Atom.to_string(key)) and
+             (key in [:authoring_intent, :target_word_count] or not is_nil(value)),
+           do: Map.put(acc, key, value),
+           else: acc
+      end
+    )
   end
 
   defp author_target_word_count(author_goal) do
@@ -4733,19 +4735,26 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     prompt
     |> TestProviderPrompt.visible_observations()
     |> Enum.reverse()
-    |> Enum.find_value(fn leaf ->
-      detail = get_in(leaf, [:content, "facts", "character"])
-      fingerprint = get_in(detail, ["base_fingerprint"])
-
-      if leaf.status in ["ok", "partial"] and leaf.source_refs == [ref] and
-           get_in(leaf, [:content, "tool"]) == "archive_read" and
-           get_in(leaf, [:coverage, "kind"]) == "detail" and
-           get_in(leaf, [:coverage, "facet"]) == "characters" and
-           get_in(leaf, [:coverage, "ref"]) == ref and
-           is_binary(fingerprint) and fingerprint != "" and leaf.versions[ref] == fingerprint,
-         do: detail
-    end)
+    |> Enum.find_value(fn leaf -> supplied_character_detail(leaf, ref) end)
   end
+
+  defp supplied_character_detail(
+         %{
+           status: status,
+           source_refs: [ref],
+           content: %{"tool" => "archive_read", "facts" => %{"character" => detail}},
+           coverage: %{"kind" => "detail", "facet" => "characters", "ref" => ref}
+         } = leaf,
+         ref
+       )
+       when status in ["ok", "partial"] do
+    fingerprint = get_in(detail, ["base_fingerprint"])
+
+    if is_binary(fingerprint) and fingerprint != "" and leaf.versions[ref] == fingerprint,
+      do: detail
+  end
+
+  defp supplied_character_detail(_leaf, _ref), do: nil
 
   defp character_profile_options(characters) do
     Enum.map(characters, fn character ->
@@ -5033,7 +5042,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
 
   defp judgment_decision_verdict_result(prompt, source) do
     {action, capability, exploratory} = judgment_verdict(prompt, source)
-
     directions = judgment_verdict_directions(exploratory, prompt)
 
     arguments =
@@ -5042,76 +5050,16 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
         "reason" => judgment_reason_code(action),
         "reply_included" => action == "reply"
       }
-      |> then(fn args ->
-        if capability, do: Map.put(args, "capability", capability), else: args
-      end)
-      |> then(fn args ->
-        if directions in [[], nil],
-          do: args,
-          else: Map.put(args, "candidate_directions", directions)
-      end)
-      |> then(fn args ->
-        # Q3c：存档意图消息本身携带内容原文——注册信号置真（与生产判别规则同语义）。
-        if archive_write_prompt?(prompt),
-          do:
-            Map.merge(args, %{
-              "author_content_registration" => true,
-              "author_content_source_ref" =>
-                get_in(TestProviderPrompt.scope_content(source) || %{}, [
-                  "goal",
-                  "source_input_ref"
-                ])
-            }),
-          else: args
-      end)
-      |> then(fn args ->
-        case judgment_reply_frame(action, exploratory, prompt) do
-          {nil, goal} ->
-            args
-            |> Map.put("frame_type", nil)
-            |> Map.put("dialogue_goal", goal)
-
-          {frame_type, goal} ->
-            args
-            |> Map.put("frame_type", frame_type)
-            |> Map.put("dialogue_goal", goal)
-        end
-      end)
-
-    arguments =
-      arguments
+      |> put_optional_verdict_capability(capability)
+      |> put_verdict_directions(directions)
+      |> put_verdict_registration(prompt, source)
+      |> put_verdict_frame(action, exploratory, prompt)
       |> message_state_arguments(source)
       |> candidate_semantics_arguments(prompt)
       |> pending_lifecycle_arguments(source)
       |> adopted_revision_arguments(source)
       |> chapter_revision_arguments(source)
-      |> then(fn args ->
-        if args["action"] == "execute" and args["capability"] == "world_building",
-          do:
-            Map.put(
-              args,
-              "artifact_type",
-              fixture_world_artifact_type(judgment_author_input(source))
-            ),
-          else: args
-      end)
-      |> then(fn args ->
-        if args["action"] == "execute" and args["capability"] == "prose_writing" do
-          author = judgment_author_input(source)
-
-          {intent, title, raw} =
-            prose_plan_authoring_coordinate(author, accepted_chapters_in_prompt(source))
-
-          Map.merge(args, %{
-            "authoring_intent" => intent,
-            "target_chapter" => title,
-            "requested_chapter_raw" => raw,
-            "target_word_count" => author_target_word_count(author)
-          })
-        else
-          args
-        end
-      end)
+      |> put_verdict_execution_parameters(source)
 
     reasoning = judgment_reason_code(action)
 
@@ -5125,6 +5073,59 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
       ]
     )
   end
+
+  defp put_optional_verdict_capability(args, capability) do
+    if capability, do: Map.put(args, "capability", capability), else: args
+  end
+
+  defp put_verdict_directions(args, directions) when directions in [[], nil], do: args
+
+  defp put_verdict_directions(args, directions),
+    do: Map.put(args, "candidate_directions", directions)
+
+  # Q3c：存档意图消息本身携带内容原文，注册信号置真。
+  defp put_verdict_registration(args, prompt, source) do
+    if archive_write_prompt?(prompt) do
+      Map.merge(args, %{
+        "author_content_registration" => true,
+        "author_content_source_ref" =>
+          get_in(TestProviderPrompt.scope_content(source) || %{}, ["goal", "source_input_ref"])
+      })
+    else
+      args
+    end
+  end
+
+  defp put_verdict_frame(args, action, exploratory, prompt) do
+    {frame_type, goal} = judgment_reply_frame(action, exploratory, prompt)
+    args |> Map.put("frame_type", frame_type) |> Map.put("dialogue_goal", goal)
+  end
+
+  defp put_verdict_execution_parameters(
+         %{"action" => "execute", "capability" => "world_building"} = args,
+         source
+       ) do
+    Map.put(args, "artifact_type", fixture_world_artifact_type(judgment_author_input(source)))
+  end
+
+  defp put_verdict_execution_parameters(
+         %{"action" => "execute", "capability" => "prose_writing"} = args,
+         source
+       ) do
+    author = judgment_author_input(source)
+
+    {intent, title, raw} =
+      prose_plan_authoring_coordinate(author, accepted_chapters_in_prompt(source))
+
+    Map.merge(args, %{
+      "authoring_intent" => intent,
+      "target_chapter" => title,
+      "requested_chapter_raw" => raw,
+      "target_word_count" => author_target_word_count(author)
+    })
+  end
+
+  defp put_verdict_execution_parameters(args, _source), do: args
 
   # BIZ-05 外部页面故障注入：模型理解与输出冲突，覆盖一次纠正及持续拒绝。
   defp candidate_semantics_arguments(arguments, prompt) do
