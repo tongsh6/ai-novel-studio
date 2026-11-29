@@ -5,8 +5,7 @@ defmodule NovelApplication.AgentRunFlows.ToolConfirmationRun do
   纯构造：只把受理事务已核验的 source 事实转成 AgentRun 启动 attrs（profile、
   允许工具、真实预算、初始计划），不读库、不发请求、不决定 gate。
 
-  从 `ToolConfirmation` flow 拆出，让超限模块只委托规格构造（模块规模规则
-  `docs/coding-standards/03-module-boundaries.md` §3.2）；也让确认受理不必依赖
+  启动规格由确认受理和规划服务直接消费，不经执行 flow 转发；确认受理不必依赖
   通用规划编排模块（避免 application 层 compile 循环依赖）。
   """
 

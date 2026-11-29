@@ -10,6 +10,7 @@ defmodule NovelApplication.AdoptionWorkflow do
   alias NovelApplication.AdoptionBoundary
   alias NovelApplication.ChapterDisplay
   alias NovelApplication.ChapterRevisionScope
+  alias NovelApplication.ChapterStructureMaintenance
   alias NovelApplication.TraceSummaryRef
   alias NovelCommon.Contracts.ToolOutputContract
   alias NovelDomain.AdoptionDecision
@@ -768,9 +769,9 @@ defmodule NovelApplication.AdoptionWorkflow do
   defp validate_adoption_plan(artifact, payload) do
     case character_revision_plan(payload) do
       nil ->
-        case renumber_change_plan(payload) do
+        case ChapterStructureMaintenance.renumber_change_plan(payload) do
           nil -> validate_b28_adoption(artifact, payload)
-          plan -> validate_renumber_change_plan(plan)
+          plan -> ChapterStructureMaintenance.validate_renumber_change_plan(plan)
         end
 
       plan ->
@@ -868,85 +869,6 @@ defmodule NovelApplication.AdoptionWorkflow do
 
     b28_signal? and is_nil(effect_mode) and is_nil(b28_value(scope, :target_chapter_ref)) and
       is_nil(adoption_chapter_ref(artifact)) and modification != "format_only"
-  end
-
-  defp renumber_change_plan(payload) when is_map(payload) do
-    object_kind = b28_value(payload, :object_kind)
-    plan = b28_map(payload, :change_plan)
-    effect = b28_map(payload, :adoption_effect)
-
-    if object_kind == "chapter_structure_change_plan" or
-         b28_value(effect, :mode) == "renumber_chapters" or
-         b28_value(plan, :operation) == "renumber_chapters" do
-      plan || effect || payload
-    end
-  end
-
-  defp renumber_change_plan(_payload), do: nil
-
-  defp validate_renumber_change_plan(plan) do
-    mapping = List.wrap(b28_value(plan, :mapping))
-    effects = List.wrap(b28_value(plan, :effects))
-    versions = List.wrap(b28_value(plan, :base_versions))
-    refs = Enum.map(mapping, &b28_value(&1, :chapter_ref))
-    version_refs = Enum.map(versions, &b28_value(&1, :chapter_ref))
-
-    cond do
-      effects != ["display_number_only"] ->
-        {:error, :unsupported_effect}
-
-      mapping == [] ->
-        {:error, :no_target}
-
-      Enum.any?(mapping, fn item ->
-        is_nil(b28_value(item, :chapter_ref)) or not is_integer(b28_value(item, :to_seq))
-      end) ->
-        {:error, :no_target}
-
-      not is_integer(b28_value(plan, :base_revision)) or
-        not (Map.has_key?(plan, :volume_ref) or Map.has_key?(plan, "volume_ref")) or
-        Enum.sort(refs) != Enum.sort(version_refs) or
-        length(Enum.uniq(refs)) != length(refs) or
-        Enum.any?(mapping, &(not is_integer(b28_value(&1, :from_seq)))) or
-          Enum.any?(versions, &(not is_integer(b28_value(&1, :version)))) ->
-        {:error, :stale_base_version}
-
-      true ->
-        :ok
-    end
-  end
-
-  defp renumber_plan_attrs(payload) do
-    plan = renumber_change_plan(payload) || payload || %{}
-
-    mapping =
-      plan
-      |> b28_value(:mapping)
-      |> List.wrap()
-      |> Enum.map(fn item ->
-        %{
-          "chapter_ref" => b28_value(item, :chapter_ref),
-          "new_seq" => b28_value(item, :to_seq),
-          "from_seq" => b28_value(item, :from_seq)
-        }
-      end)
-
-    versions =
-      plan
-      |> b28_value(:base_versions)
-      |> List.wrap()
-      |> Map.new(fn item -> {b28_value(item, :chapter_ref), b28_value(item, :version)} end)
-
-    expected =
-      Enum.map(mapping, fn item ->
-        %{
-          "chapter_ref" => item["chapter_ref"],
-          "expected_seq" => item["from_seq"],
-          "version" => Map.get(versions, item["chapter_ref"])
-        }
-      end)
-
-    %{mapping: mapping, expected: expected, object_count: b28_value(plan, :object_count)}
   end
 
   defp outline_chapter_refs(artifact) do
@@ -1067,7 +989,7 @@ defmodule NovelApplication.AdoptionWorkflow do
   end
 
   defp persist_artifact_adoption(writer, source_turn_result, decision, artifact, params, payload) do
-    case renumber_change_plan(payload) do
+    case ChapterStructureMaintenance.renumber_change_plan(payload) do
       nil ->
         case validate_b28_contract(artifact) do
           :ok -> do_persist_adoption(writer, source_turn_result, decision, artifact, params)
@@ -1183,8 +1105,9 @@ defmodule NovelApplication.AdoptionWorkflow do
   defp plan_changes(plan), do: List.wrap(b28_value(plan, :changes))
 
   defp persist_renumber_adoption(source_turn_result, artifact, params, plan) do
-    with :ok <- validate_renumber_change_plan(plan),
-         %{mapping: mapping, expected: expected} <- renumber_plan_attrs(plan),
+    with :ok <- ChapterStructureMaintenance.validate_renumber_change_plan(plan),
+         %{mapping: mapping, expected: expected} <-
+           ChapterStructureMaintenance.renumber_plan_attrs(plan),
          work_id <-
            Map.get(params, "work_id") || artifact_field(artifact, :work_id) ||
              map_field(source_turn_result, :work_id),
@@ -1196,20 +1119,7 @@ defmodule NovelApplication.AdoptionWorkflow do
              base_revision: b28_value(plan, :base_revision),
              volume_ref: b28_value(plan, :volume_ref)
            ) do
-      {:ok,
-       %{
-         mutation_id: nil,
-         mutation_status: MutationStatus.applied(),
-         source_revision_ref: "renumber:#{receipt.object_count}",
-         persisted: true,
-         adoption_effect: %{mode: "renumber_chapters", effects: receipt.effects},
-         committed_mapping: receipt.mapping,
-         object_count: receipt.object_count,
-         base_revision: receipt.base_revision,
-         duplicate: Map.get(receipt, :duplicate, false),
-         warnings: List.wrap(b28_value(plan, :warnings)),
-         reading_projection: nil
-       }}
+      ChapterStructureMaintenance.committed_renumber_result(receipt, plan)
     else
       {:error, reason} ->
         {:error, reason}

@@ -27,22 +27,6 @@ defmodule NovelApplication.AgentRunFlows.ToolConfirmation do
   alias NovelApplication.AgentRunFlows.ToolConfirmationRun
   alias NovelApplication.AgentRunFlows.TurnBinding
 
-  @doc "非采纳确认子 run 的 profile；唯一来源在 `ToolConfirmationRun`。"
-  @spec profile_ref() :: String.t()
-  def profile_ref, do: ToolConfirmationRun.profile_ref()
-
-  @doc "非采纳确认子 run 的允许工具；唯一来源在 `ToolConfirmationRun`。"
-  @spec allowed_tools() :: [String.t()]
-  def allowed_tools, do: ToolConfirmationRun.allowed_tools()
-
-  @doc "非采纳确认子 run 的初始计划；唯一来源在 `ToolConfirmationRun`。"
-  @spec pending_plan(String.t()) :: map()
-  def pending_plan(run_id), do: ToolConfirmationRun.pending_plan(run_id)
-
-  @doc "构造非采纳确认子 run 的启动 attrs；构造实现在 `ToolConfirmationRun`。"
-  @spec run_attrs(map()) :: map()
-  def run_attrs(input), do: ToolConfirmationRun.run_attrs(input)
-
   @spec steps(map()) :: no_return()
   def steps(_spec) do
     raise ArgumentError, "tool_confirmation_v1 requires next_step_planner/1"

@@ -10,6 +10,7 @@ defmodule NovelApplication.AuthorActionConfirmation do
 
   alias NovelAgent.Provider.Execution
   alias NovelApplication.AgentRunFlows.ToolConfirmation
+  alias NovelApplication.AgentRunFlows.ToolConfirmationRun
   alias NovelApplication.AgentRunServer
   alias NovelApplication.AgentRunService
   alias NovelApplication.AuthorActionAdmission
@@ -101,7 +102,7 @@ defmodule NovelApplication.AuthorActionConfirmation do
         source_turn_result: source_ctx.source
       }
 
-      with {:ok, run} <- AgentRun.new(ToolConfirmation.run_attrs(input)) do
+      with {:ok, run} <- AgentRun.new(ToolConfirmationRun.run_attrs(input)) do
         AuthorActionAdmission.prepare(run, admission)
       end
     end

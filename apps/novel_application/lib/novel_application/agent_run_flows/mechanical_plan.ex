@@ -43,6 +43,47 @@ defmodule NovelApplication.AgentRunFlows.MechanicalPlan do
     }
   end
 
+  @doc "Advance a mechanical maintenance plan only after its step succeeds; preserve the actual run patch."
+  def with_plan_cursor({:execute, step_fun, decision}, cursor, meta)
+      when is_function(step_fun) do
+    {:execute, wrap_plan_step(step_fun, cursor, meta), decision}
+  end
+
+  def with_plan_cursor(other, _cursor, _meta), do: other
+
+  defp wrap_plan_step(step_fun, cursor, meta) do
+    fn run, sequence, snapshot ->
+      run
+      |> maybe_put_agent_plan(meta)
+      |> then(&step_fun.(&1, sequence, snapshot))
+      |> advance_plan_cursor(cursor, meta)
+    end
+  end
+
+  defp maybe_put_agent_plan(run, %{agent_plan: plan}) when is_map(plan) do
+    %{run | plan: plan, plan_ref: plan.plan_id, plan_version: plan.version}
+  end
+
+  defp maybe_put_agent_plan(run, _meta), do: run
+
+  defp advance_plan_cursor({:ok, result}, cursor, meta) when is_map(result) do
+    {:ok,
+     result
+     |> Map.update(:stage_state, %{agent_plan_cursor: cursor + 1}, fn stage_state ->
+       Map.merge(stage_state || %{}, %{agent_plan_cursor: cursor + 1})
+     end)
+     |> maybe_put_plan_run_patch(meta)}
+  end
+
+  defp advance_plan_cursor(result, _cursor, _meta), do: result
+
+  defp maybe_put_plan_run_patch(result, %{agent_plan: plan}) when is_map(plan) do
+    patch = %{plan: plan, plan_ref: plan.plan_id, plan_version: plan.version}
+    Map.update(result, :run_patch, patch, &Map.merge(&1 || %{}, patch))
+  end
+
+  defp maybe_put_plan_run_patch(result, _meta), do: result
+
   defp normalize_step(step) do
     %{
       step_id: map_get(step, :step_id),

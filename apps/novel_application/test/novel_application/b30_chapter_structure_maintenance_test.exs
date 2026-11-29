@@ -234,6 +234,31 @@ defmodule NovelApplication.B30ChapterStructureMaintenanceTest do
              ChapterStructureMaintenance.validate_observed(plan, facts(), stale)
   end
 
+  test "目录观察仅绑定当前作品已供应且有效的章引用" do
+    [first, second | _] = facts().chapters
+    declared = %{ref: first.chapter_ref, seq: first.seq, volume_ref: first.volume_ref}
+    undeclared = %{ref: second.chapter_ref, seq: second.seq, volume_ref: second.volume_ref}
+
+    observation = %{
+      status: "partial",
+      content: %{"tool" => "archive_read", "facts" => %{"chapters" => [declared, undeclared]}},
+      coverage: %{"kind" => "directory", "facet" => "chapters", "work_id" => "work-1"},
+      source_refs: [first.chapter_ref]
+    }
+
+    foreign = %{observation | coverage: Map.put(observation.coverage, "work_id", "foreign-work")}
+    failed = %{observation | status: "stale"}
+    judgment = %{action: "execute", capability: "maintain_chapter_structure"}
+
+    assert {:ok, %{chapter_structure_observations: %{}}} =
+             ChapterStructureMaintenance.bind_judgment(judgment, "work-1", [foreign, failed])
+
+    assert {:ok, bound} =
+             ChapterStructureMaintenance.bind_judgment(judgment, "work-1", [observation])
+
+    assert bound.chapter_structure_observations == %{first.chapter_ref => declared}
+  end
+
   test "未确认零写入：维护判断产出可审阅 change plan 候选（无 provider/无写入）" do
     :ok = Sandbox.checkout(Repo)
     {:ok, work} = WorkService.create(%{title: "独立维护候选"})

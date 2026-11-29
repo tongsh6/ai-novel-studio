@@ -25,6 +25,7 @@ defmodule NovelApplication.DialoguePlanningService do
   alias NovelApplication.AgentRunFlows.ProseRevisionFromFindings
   alias NovelApplication.AgentRunFlows.ReadonlyBatchContext
   alias NovelApplication.AgentRunFlows.ToolConfirmation
+  alias NovelApplication.AgentRunFlows.ToolConfirmationRun
   alias NovelApplication.AgentRunFlows.WorldBuildingWithContext
   alias NovelApplication.AuthorContentRegistration
   alias NovelApplication.AuthoringTaskPolicy
@@ -70,7 +71,7 @@ defmodule NovelApplication.DialoguePlanningService do
   @ledger_reconciliation_allowed_tools ["ledger_reconcile"]
   @fact_inventory_profile_ref FactInventory.profile_ref()
   @fact_inventory_allowed_tools ["fact_inventory"]
-  @tool_confirmation_profile_ref ToolConfirmation.profile_ref()
+  @tool_confirmation_profile_ref ToolConfirmationRun.profile_ref()
 
   @spec agent_run_candidate?(String.t()) :: boolean()
   def agent_run_candidate?(text) when is_binary(text) do
@@ -292,7 +293,7 @@ defmodule NovelApplication.DialoguePlanningService do
     do: {:ok, pending_model_plan(run_id)}
 
   defp agent_run_agent_plan(run_id, :tool_confirmation),
-    do: {:ok, ToolConfirmation.pending_plan(run_id)}
+    do: {:ok, ToolConfirmationRun.pending_plan(run_id)}
 
   defp agent_run_agent_plan(run_id, :readonly_batch_context) do
     {:ok, pending_model_plan(run_id)}
@@ -2369,7 +2370,7 @@ defmodule NovelApplication.DialoguePlanningService do
   defp allowed_tools(:world_building_with_context), do: @world_building_allowed_tools
   defp allowed_tools(:prose_revision_from_findings), do: @revision_allowed_tools
   defp allowed_tools(:readonly_batch_context), do: @readonly_batch_allowed_tools
-  defp allowed_tools(:tool_confirmation), do: ToolConfirmation.allowed_tools()
+  defp allowed_tools(:tool_confirmation), do: ToolConfirmationRun.allowed_tools()
   defp allowed_tools(:ledger_reconciliation), do: @ledger_reconciliation_allowed_tools
   defp allowed_tools(:fact_inventory), do: @fact_inventory_allowed_tools
 

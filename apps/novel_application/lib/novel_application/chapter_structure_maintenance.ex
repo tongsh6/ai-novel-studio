@@ -5,6 +5,7 @@ defmodule NovelApplication.ChapterStructureMaintenance do
   """
 
   alias NovelCommon.Contracts.ToolArgumentSchema
+  alias NovelFoundation.Enums.MutationStatus
 
   @effect "display_number_only"
   @operation "renumber_chapters"
@@ -79,30 +80,30 @@ defmodule NovelApplication.ChapterStructureMaintenance do
         work_id,
         observations
       ) do
-    entries =
-      observations
-      |> Enum.reduce(%{}, fn
-        %{
-          status: status,
-          content: %{"tool" => "archive_read", "facts" => %{"chapters" => rows}},
-          coverage: %{"kind" => "directory", "facet" => "chapters", "work_id" => ^work_id},
-          source_refs: refs
-        },
-        acc
-        when status in ["ok", "partial", "truncated"] and is_list(rows) ->
-          Enum.reduce(rows, acc, fn row, entries ->
-            ref = field(row, :ref)
-            if ref in refs, do: Map.put(entries, ref, row), else: entries
-          end)
-
-        _, acc ->
-          acc
-      end)
-
+    entries = Enum.reduce(observations, %{}, &collect_observed_entries(&1, &2, work_id))
     {:ok, Map.put(judgment, :chapter_structure_observations, entries)}
   end
 
   def bind_judgment(judgment, _work_id, _observations), do: {:ok, judgment}
+
+  defp collect_observed_entries(
+         %{
+           status: status,
+           content: %{"tool" => "archive_read", "facts" => %{"chapters" => rows}},
+           coverage: %{"kind" => "directory", "facet" => "chapters", "work_id" => work_id},
+           source_refs: refs
+         },
+         acc,
+         work_id
+       )
+       when status in ["ok", "partial", "truncated"] and is_list(rows) do
+    Enum.reduce(rows, acc, fn row, entries ->
+      ref = field(row, :ref)
+      if ref in refs, do: Map.put(entries, ref, row), else: entries
+    end)
+  end
+
+  defp collect_observed_entries(_observation, acc, _work_id), do: acc
 
   @doc "从结构化提议与全作品真实结构事实构造候选；不访问 DB。"
   def change_plan(proposal, facts) when is_map(facts) do
@@ -137,29 +138,146 @@ defmodule NovelApplication.ChapterStructureMaintenance do
     current = Map.new(field(facts, :chapters) || [], &{chapter_ref(&1), &1})
 
     Enum.reduce_while(plan.mapping, :ok, fn entry, :ok ->
-      chapter = Map.get(current, entry.chapter_ref)
-
-      case Map.get(observed, entry.chapter_ref) do
-        nil ->
-          {:halt, {:error, :not_observed}}
-
-        row ->
-          if field(row, :seq) == entry.from_seq and
-               field(row, :volume_ref) == field(chapter, :volume_ref) do
-            {:cont, :ok}
-          else
-            {:halt, {:error, :stale_base_version}}
-          end
-      end
+      validate_observed_entry(entry, Map.get(current, entry.chapter_ref), observed)
     end)
   end
 
   def validate_observed(_plan, _facts, _observed), do: {:error, :not_observed}
 
+  defp validate_observed_entry(entry, chapter, observed) do
+    case Map.get(observed, entry.chapter_ref) do
+      nil ->
+        {:halt, {:error, :not_observed}}
+
+      row ->
+        if field(row, :seq) == entry.from_seq and
+             field(row, :volume_ref) == field(chapter, :volume_ref),
+           do: {:cont, :ok},
+           else: {:halt, {:error, :stale_base_version}}
+    end
+  end
+
   @doc "读取既有章结构事实（只读；aux task-61 提供读端口）。"
   def load_context(work_id, volume_ref \\ nil) do
     NovelPersistence.AdoptionRepository.chapter_structure_context(work_id, volume_ref)
   end
+
+  def renumber_change_plan(payload) when is_map(payload) do
+    object_kind = payload_value(payload, :object_kind)
+    plan = payload_map(payload, :change_plan)
+    effect = payload_map(payload, :adoption_effect)
+
+    if object_kind == "chapter_structure_change_plan" or
+         payload_value(effect, :mode) == @operation or
+         payload_value(plan, :operation) == @operation do
+      plan || effect || payload
+    end
+  end
+
+  def renumber_change_plan(_payload), do: nil
+
+  @doc "Validate the offered renumber plan before persistence, preserving rejection priority."
+  def validate_renumber_change_plan(plan) do
+    mapping = List.wrap(payload_value(plan, :mapping))
+    effects = List.wrap(payload_value(plan, :effects))
+    versions = List.wrap(payload_value(plan, :base_versions))
+
+    cond do
+      effects != [@effect] ->
+        {:error, :unsupported_effect}
+
+      mapping == [] or Enum.any?(mapping, &(not valid_renumber_target?(&1))) ->
+        {:error, :no_target}
+
+      not valid_renumber_base?(plan, mapping, versions) ->
+        {:error, :stale_base_version}
+
+      true ->
+        :ok
+    end
+  end
+
+  defp valid_renumber_target?(item) do
+    not is_nil(payload_value(item, :chapter_ref)) and is_integer(payload_value(item, :to_seq))
+  end
+
+  defp valid_renumber_base?(plan, mapping, versions) do
+    refs = Enum.map(mapping, &payload_value(&1, :chapter_ref))
+    version_refs = Enum.map(versions, &payload_value(&1, :chapter_ref))
+
+    is_integer(payload_value(plan, :base_revision)) and
+      has_field?(plan, :volume_ref) and
+      Enum.sort(refs) == Enum.sort(version_refs) and
+      length(Enum.uniq(refs)) == length(refs) and
+      Enum.all?(mapping, &is_integer(payload_value(&1, :from_seq))) and
+      Enum.all?(versions, &is_integer(payload_value(&1, :version)))
+  end
+
+  def renumber_plan_attrs(payload) do
+    plan = renumber_change_plan(payload) || payload || %{}
+
+    mapping =
+      plan
+      |> payload_value(:mapping)
+      |> List.wrap()
+      |> Enum.map(fn item ->
+        %{
+          "chapter_ref" => payload_value(item, :chapter_ref),
+          "new_seq" => payload_value(item, :to_seq),
+          "from_seq" => payload_value(item, :from_seq)
+        }
+      end)
+
+    versions =
+      plan
+      |> payload_value(:base_versions)
+      |> List.wrap()
+      |> Map.new(fn item ->
+        {payload_value(item, :chapter_ref), payload_value(item, :version)}
+      end)
+
+    expected =
+      Enum.map(mapping, fn item ->
+        %{
+          "chapter_ref" => item["chapter_ref"],
+          "expected_seq" => item["from_seq"],
+          "version" => Map.get(versions, item["chapter_ref"])
+        }
+      end)
+
+    %{mapping: mapping, expected: expected, object_count: payload_value(plan, :object_count)}
+  end
+
+  @doc "Project the actual committed renumber receipt; never infer a persisted result."
+  def committed_renumber_result(receipt, plan) do
+    {:ok,
+     %{
+       mutation_id: nil,
+       mutation_status: MutationStatus.applied(),
+       source_revision_ref: "renumber:#{receipt.object_count}",
+       persisted: true,
+       adoption_effect: %{mode: @operation, effects: receipt.effects},
+       committed_mapping: receipt.mapping,
+       object_count: receipt.object_count,
+       base_revision: receipt.base_revision,
+       duplicate: Map.get(receipt, :duplicate, false),
+       warnings: List.wrap(payload_value(plan, :warnings)),
+       reading_projection: nil
+     }}
+  end
+
+  # Adoption payload field semantics retain the original atom/string fallback.
+  defp payload_map(map, key) do
+    case payload_value(map, key) do
+      %{} = value -> value
+      _ -> nil
+    end
+  end
+
+  defp payload_value(map, key) when is_map(map),
+    do: Map.get(map, key) || Map.get(map, to_string(key))
+
+  defp payload_value(_map, _key), do: nil
 
   defp validate_scope(scope, facts, volumes) do
     cond do

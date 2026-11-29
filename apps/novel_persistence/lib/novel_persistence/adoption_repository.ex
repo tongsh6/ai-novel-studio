@@ -1907,23 +1907,27 @@ defmodule NovelPersistence.AdoptionRepository do
   def renumber_chapters(work_id, mapping, expected_base_versions, opts \\ []) do
     with {:ok, work_uuid} <- Ecto.UUID.cast(work_id) do
       Repo.transaction(fn ->
-        result =
-          with {:ok, targets} <- normalize_renumber_mapping(work_uuid, mapping),
-               :ok <-
-                 validate_renumber_same_volume(work_uuid, targets, Keyword.get(opts, :volume_ref)) do
-            dispatch_renumber(work_uuid, targets, expected_base_versions, opts)
-          end
-
-        case result do
-          {:ok, receipt} -> receipt
-          {:error, reason} -> Repo.rollback(reason)
-        end
+        renumber_transaction(work_uuid, mapping, expected_base_versions, opts)
       end)
     end
   rescue
     _error in Ecto.ConstraintError -> {:error, :duplicate_seq}
     _error in Ecto.StaleEntryError -> {:error, :partial_failure}
     _ -> {:error, :partial_failure}
+  end
+
+  defp renumber_transaction(work_uuid, mapping, expected_base_versions, opts) do
+    result =
+      with {:ok, targets} <- normalize_renumber_mapping(work_uuid, mapping),
+           :ok <-
+             validate_renumber_same_volume(work_uuid, targets, Keyword.get(opts, :volume_ref)) do
+        dispatch_renumber(work_uuid, targets, expected_base_versions, opts)
+      end
+
+    case result do
+      {:ok, receipt} -> receipt
+      {:error, reason} -> Repo.rollback(reason)
+    end
   end
 
   # 幂等重放：目标章已全部位于 new_seq → 已提交回执（duplicate），不再报 stale。

@@ -37,7 +37,10 @@ defmodule NovelApplication.AgentRunFlows.FactInventory do
              mechanical_decision(%{run | plan: plan}, sequence, snapshot, plan_meta) do
         decision
         |> next_step_from_decision(spec)
-        |> with_plan_cursor(Map.get(result_meta, :agent_plan_cursor, 0), result_meta)
+        |> MechanicalPlan.with_plan_cursor(
+          Map.get(result_meta, :agent_plan_cursor, 0),
+          result_meta
+        )
         |> AgenticNextStepPlanner.with_plan_meta(result_meta)
       end
     end
@@ -148,46 +151,6 @@ defmodule NovelApplication.AgentRunFlows.FactInventory do
        do: {:complete, decision}
 
   defp next_step_from_decision(decision, _spec), do: {:await_author, decision}
-
-  defp with_plan_cursor({:execute, step_fun, decision}, cursor, meta)
-       when is_function(step_fun) do
-    {:execute, wrap_plan_step(step_fun, cursor, meta), decision}
-  end
-
-  defp with_plan_cursor(other, _cursor, _meta), do: other
-
-  defp wrap_plan_step(step_fun, cursor, meta) do
-    fn run, sequence, snapshot ->
-      run
-      |> maybe_put_agent_plan(meta)
-      |> then(&step_fun.(&1, sequence, snapshot))
-      |> advance_plan_cursor(cursor, meta)
-    end
-  end
-
-  defp maybe_put_agent_plan(run, %{agent_plan: plan}) when is_map(plan) do
-    %{run | plan: plan, plan_ref: plan.plan_id, plan_version: plan.version}
-  end
-
-  defp maybe_put_agent_plan(run, _meta), do: run
-
-  defp advance_plan_cursor({:ok, result}, cursor, meta) when is_map(result) do
-    {:ok,
-     result
-     |> Map.update(:stage_state, %{agent_plan_cursor: cursor + 1}, fn stage_state ->
-       Map.merge(stage_state || %{}, %{agent_plan_cursor: cursor + 1})
-     end)
-     |> maybe_put_plan_run_patch(meta)}
-  end
-
-  defp advance_plan_cursor(result, _cursor, _meta), do: result
-
-  defp maybe_put_plan_run_patch(result, %{agent_plan: plan}) when is_map(plan) do
-    patch = %{plan: plan, plan_ref: plan.plan_id, plan_version: plan.version}
-    Map.update(result, :run_patch, patch, &Map.merge(&1 || %{}, patch))
-  end
-
-  defp maybe_put_plan_run_patch(result, _meta), do: result
 
   defp inventory_step(spec, decision) do
     fn run, sequence, snapshot ->
