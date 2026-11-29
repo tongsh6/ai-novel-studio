@@ -169,12 +169,8 @@ defmodule NovelAgent.ProseQualityEvaluator do
                   minItems: 1,
                   items: %{
                     type: "object",
-                    required: ["text", "sentence_start", "sentence_end"],
-                    properties: %{
-                      text: %{type: "string", minLength: 1},
-                      sentence_start: %{type: "integer", minimum: 1},
-                      sentence_end: %{type: "integer", minimum: 1}
-                    },
+                    required: ["text"],
+                    properties: %{text: %{type: "string", minLength: 1}},
                     additionalProperties: false
                   }
                 },
@@ -183,7 +179,7 @@ defmodule NovelAgent.ProseQualityEvaluator do
                 confidence: %{type: "number", minimum: 0, maximum: 1},
                 severity: %{type: "string", enum: ["info", "warn", "high"]},
                 action: %{type: "string", enum: ["warn", "adoption_review", "block", "confirm"]},
-                candidate_id: %{type: "string", minLength: 1},
+                form_candidate_ref: %{type: "string", minLength: 1},
                 brief_field_refs: %{type: "array", items: %{type: "string", minLength: 1}},
                 suggested_revision: %{
                   anyOf: [
@@ -231,7 +227,7 @@ defmodule NovelAgent.ProseQualityEvaluator do
     do: QualityEvaluationResult.error(%{code: code, message: inspect(reason)})
 
   # Validate the original native arguments against the same closed schema we send.
-  # Only application-derived byte offsets may be added after the original tool call.
+  # Coordinates and the internal form-candidate association are application-derived.
   defp parse_native_result(%{tool_calls: [call]} = result, request) do
     arguments = map_get(call, :arguments)
     schema = quality_findings_tool().input_schema
@@ -250,7 +246,7 @@ defmodule NovelAgent.ProseQualityEvaluator do
       {:error, _} ->
         QualityEvaluationResult.error(%{
           code: "invalid_quality_evidence",
-          message: "质量发现必须引用实际正文的准确原句和句段位置；重复标识或不属于本次材料的证据不可采用。"
+          message: "质量发现须逐字引用本次正文；重复原句请扩展真实引文以唯一定位，形式候选仅可引用本次供应的候选及其原文区间。"
         })
     end
   end
@@ -267,7 +263,12 @@ defmodule NovelAgent.ProseQualityEvaluator do
     index = ProseEvidence.index(request.prose_text)
 
     Enum.reduce_while(findings, {:ok, []}, fn finding, {:ok, acc} ->
-      case ProseEvidence.bind_finding(finding, request.prose_text, index, request.form_candidates) do
+      case ProseEvidence.resolve_finding(
+             finding,
+             request.prose_text,
+             index,
+             request.form_candidates
+           ) do
         {:ok, bound} -> {:cont, {:ok, [bound | acc]}}
         error -> {:halt, error}
       end
@@ -293,8 +294,8 @@ defmodule NovelAgent.ProseQualityEvaluator do
     形式候选只是召回信号，不是问题结论。这里必须区分机械重复与刻意排比、回环、咒语感、
     仪式感或情绪升级。只要原句在强度、意义、视角、动作后果或情绪上形成清晰递进，就不要
     输出 finding。只有重复没有形成上述递进、读感近似模板填充时，才输出
-    quality_gate.style_fit / validator.sentence_rhythm_uniformity，并沿用 candidate_id、
-    位置和原句证据。禁止把此类形式问题命名为“章节节奏”。
+    quality_gate.style_fit / validator.sentence_rhythm_uniformity；关联形式候选时，将其已供应的
+    candidate_id 填入 form_candidate_ref，并引用该候选范围内的原句。禁止把此类形式问题命名为“章节节奏”。
 
     任务 B：章节级叙事节奏独立评审。
     operation.pacing_context 是章节结构参照；未供应时不得输出 narrative_pacing_fit finding。
@@ -325,13 +326,13 @@ defmodule NovelAgent.ProseQualityEvaluator do
     - "validator_ref"：validator ref（如 validator.scene_change / validator.emotional_transition）
     - "summary"：一句话说明问题
     - "reasoning"：说明为什么这些原句构成问题，不得只复述统计信号
-    - "evidence_spans"：非空数组；每项含 {"text": 正文原句, "sentence_start": 正整数, "sentence_end": 正整数}
-      原句必须逐字复制实际 prose_text（保留内部换行、空格）；位置从1开始，按非空句段编号，中文句末标点。！？、ASCII !/? 与换行分隔，空行不计。重复原句须用正确句号位置及足够长的原文消歧。应用计算字节偏移和来源，不提交 source_ref/source_turn_ref/source_type 或偏移量。
+    - "evidence_spans"：非空数组；每项仅含 {"text": 正文原句}。
+      逐字复制本次 prose_text（保留内部换行、空格）；重复原句引用更长的实际原文以唯一定位。应用计算句段位置、字节偏移及来源，不提交这些坐标或 source_ref/source_turn_ref/source_type。
     - "impact_scope"：local | paragraph | chapter
     - "revision_scope"：local | paragraph | chapter；默认 local，只有问题确实覆盖段落或整章才能扩大
     - "confidence"：0~1 之间的小数
     可选字段：severity（info|warn|high）、action（warn|adoption_review|block|confirm）、
-    candidate_id、brief_field_refs、suggested_revision（{"instruction": ...}）。
+    form_candidate_ref（仅指本次 operation.form_candidates 中的 candidate_id；不是正文候选标识。普通文学发现省略）、brief_field_refs、suggested_revision（{"instruction": ...}）。
     字符串值内的换行必须写成 \\n 转义。
     """
     |> String.trim()

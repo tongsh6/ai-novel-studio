@@ -718,9 +718,7 @@ defmodule NovelApplication.VS00ECP3ProseRevisionTest do
                    "revision_scope" => "local",
                    "evidence_spans" => [
                      %{
-                       "text" => @bad_prose,
-                       "sentence_start" => 1,
-                       "sentence_end" => 4
+                       "text" => @bad_prose
                      }
                    ],
                    "suggested_revision" => %{"instruction" => "只改第 1–4 句。"}

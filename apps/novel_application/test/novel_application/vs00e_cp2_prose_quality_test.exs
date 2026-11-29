@@ -66,9 +66,7 @@ defmodule NovelApplication.VS00ECP2ProseQualityTest do
                  "revision_scope" => "paragraph",
                  "evidence_spans" => [
                    %{
-                     "text" => "他望向窗外，看了看天色，叹了口气。",
-                     "sentence_start" => 3,
-                     "sentence_end" => 3
+                     "text" => "他望向窗外，看了看天色，叹了口气。"
                    }
                  ]
                }
@@ -221,9 +219,7 @@ defmodule NovelApplication.VS00ECP2ProseQualityTest do
       "revision_scope" => "local",
       "evidence_spans" => [
         %{
-          "text" => @bad_prose,
-          "sentence_start" => 1,
-          "sentence_end" => 4
+          "text" => @bad_prose
         }
       ],
       "suggested_revision" => %{"instruction" => "只修改第 1–4 句的句式结构。"}

@@ -32,6 +32,8 @@
 
 上述是来源差异，不由本次归档决定哪一个设计应替换另一个；真实代码/冻结契约对齐仍由原 B87 负责。
 
+2026-11-30 R08 作者确认后续现行裁决：[VS-00E §7.2](../VS-00E-prose-execution-quality-contract-pack.md#72-r08-评审原句与位置的责任边界2026-11-30作者确认)。历史候选包 `report_quality_findings` 的 `sentence_start/end`、`candidate_id` 是原模型输入形状，不再作为现行生产工具合同；现行模型输入只提交精确引文及可选 `form_candidate_ref`，应用自行绑定坐标，现行 TurnResult 完整证据合同不变。原包校验仅证明原基线，不成为兼容要求。
+
 ## 去重和内容保真
 
 原包 `complete-request-response.json`、`examples/read-first/full-exchange.json` 与 `examples/exchanges/05-full-local-revision.json` 完全相同。本次只跟踪后者为唯一完整主样例，另外两条路径转换为导航别名；对照 SHA-256 保存在 [迁移清单](integration-manifest.json)。`read-first` 的请求/响应/结果仍是该主样例的只读教学视图，校验器检查相等。

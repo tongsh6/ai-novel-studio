@@ -660,7 +660,7 @@ defmodule NovelApplication.B28ChapterRevisionWiringTest do
                    "summary" => "人物动机",
                    "reasoning" => "供作者判断",
                    "evidence_spans" => [
-                     %{"text" => "第七盏灯不点自亮。", "sentence_start" => 1, "sentence_end" => 1}
+                     %{"text" => "第七盏灯不点自亮。"}
                    ],
                    "impact_scope" => "local",
                    "revision_scope" => "local",

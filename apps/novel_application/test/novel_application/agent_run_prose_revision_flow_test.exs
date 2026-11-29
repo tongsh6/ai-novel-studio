@@ -582,9 +582,7 @@ defmodule NovelApplication.AgentRunProseRevisionFlowTest do
                  "reasoning" => "四句使用相同结构，却没有形成强度、意义或后果递进。",
                  "evidence_spans" => [
                    %{
-                     "text" => @bad_prose,
-                     "sentence_start" => 1,
-                     "sentence_end" => 4
+                     "text" => @bad_prose
                    }
                  ],
                  "impact_scope" => "local",

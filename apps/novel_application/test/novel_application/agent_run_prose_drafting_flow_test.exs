@@ -215,9 +215,7 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
                    "reasoning" => "正文只罗列被动动作，没有呈现主角的目标或选择。",
                    "evidence_spans" => [
                      %{
-                       "text" => "他走进房间，看了看四周，坐了下来。",
-                       "sentence_start" => 1,
-                       "sentence_end" => 1
+                       "text" => "他走进房间，看了看四周，坐了下来。"
                      }
                    ],
                    "impact_scope" => "paragraph",
@@ -1593,9 +1591,7 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
               "reasoning" => "正文明确写成无需代价复活，与既有规则要求的代价冲突。",
               "evidence_spans" => [
                 %{
-                  "text" => "主角无需代价就复活并推翻既有规则。",
-                  "sentence_start" => 1,
-                  "sentence_end" => 1
+                  "text" => "主角无需代价就复活并推翻既有规则。"
                 }
               ],
               "impact_scope" => "paragraph",

@@ -153,6 +153,14 @@ brief_field_refs / suggested_revision / can_override
 **不提升 finding 严重级别**，**不隐藏原始正文**。`quality_finding_id` 是选择动作与
 provenance 的稳定标识；`validator` 只表示规则类型，不能代替 finding id。
 
+### 7.2 R08 评审原句与位置的责任边界（2026-11-30，作者确认）
+
+`report_quality_findings` 原生请求消费本次 `QualityEvaluationRequest.prose_text` 的真实字节，评审对象及来源由应用已绑定任务确定。模型只提交语义判断和非空 `evidence_spans[{text}]`：每条原句必须逐字来自本次正文；不提交句段序号、字节偏移、source_ref 或正文候选身份。可选 `form_candidate_ref` 专指本次 `operation.form_candidates[].candidate_id`，不表示正文 artifact，不另设形式候选实体。普通文学发现无需该引用；形式候选关联只允许绑定在其实际供给的原文区间内。
+
+`NovelCommon.ProseEvidence` 在模型接收边界从原句和已绑定的正文计算唯一匹配及句段/字节坐标，复用既有分句和区间规则；多次匹配且不能由合法形式候选区间消歧时拒收，要求引用更长的准确原文；无匹配、越区、虚构引用、模型自填坐标均拒收。应用内部 finding 沿用已有 `candidate_id`（仅形式候选关联）、完整定位及来源合同；内部已定位证据进入 `ProseQualityService` 仍按原严格位置及来源核验，不将模型未绑定原句与已定位应用事实混为同一输入。不修补正文、不放宽采纳/版本/修订范围，不改变 TurnResult/UI 的坐标字段。历史模型请求/响应不改写；新 wire 不保留旧模型坐标字段。
+
+独立判据：真实 S4 的唯一原句应由应用生成精确坐标；重复字节需有真实区间或更长原句唯一定位；错误、缺失、越区与自造形式引用保持拒收。现役原生 B33/S4 验证真实候选、评估/提示与作者采纳；离线回放只证明接收机制，不代签模型文学判断或最终 UI。
+
 ## 7.3 B11D 补充：finding 的场级归因（2026-10-24）
 
 在多场章（`chapters.plan_direction["scene_plans"]` 非空、brief 含 `scene_N` 单元）中，finding 允许携带

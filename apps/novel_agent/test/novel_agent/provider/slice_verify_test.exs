@@ -589,7 +589,7 @@ defmodule NovelAgent.Provider.SliceVerifyOperationScopeTest do
 
     assert %{
              "quality_finding_id" => "qf_fc_wr01_existing",
-             "candidate_id" => "fc_wr01_existing",
+             "form_candidate_ref" => "fc_wr01_existing",
              "quality_gate_ref" => "quality_gate.prose_surface",
              "validator_ref" => "validator.sentence_rhythm_uniformity",
              "severity" => "warn",
@@ -598,8 +598,8 @@ defmodule NovelAgent.Provider.SliceVerifyOperationScopeTest do
              "revision_scope" => "local"
            } = finding
 
-    assert [%{"text" => evidence, "sentence_start" => 6, "sentence_end" => 16}] =
-             finding["evidence_spans"]
+    assert [%{"text" => evidence} = span] = finding["evidence_spans"]
+    assert map_size(span) == 1
 
     assert evidence == Enum.join(@wr01_repeated_sentences, "\n")
     assert finding["summary"] == "连续十一句只改变阵纹编号，动作和感受没有递进。"

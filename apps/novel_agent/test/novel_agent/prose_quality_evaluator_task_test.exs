@@ -17,7 +17,7 @@ defmodule NovelAgent.ProseQualityEvaluatorTaskTest do
                         "summary" => "节奏拖沓",
                         "reasoning" => "环境描写连续三段没有事件推进",
                         "evidence_spans" => [
-                          %{"text" => "夜色压在账单上", "sentence_start" => 1, "sentence_end" => 1}
+                          %{"text" => "夜色压在账单上"}
                         ],
                         "impact_scope" => "local",
                         "revision_scope" => "local",

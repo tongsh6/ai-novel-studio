@@ -178,7 +178,7 @@ defmodule NovelAgent.ProseQualityEvaluatorTest do
         "summary" => "主角缺乏目标",
         "reasoning" => "原句只写了被动移动，没有呈现主角作出的选择。",
         "evidence_spans" => [
-          %{"text" => "他走进房间。", "sentence_start" => 1, "sentence_end" => 1}
+          %{"text" => "他走进房间。"}
         ],
         "impact_scope" => "local",
         "revision_scope" => "local",
@@ -190,13 +190,87 @@ defmodule NovelAgent.ProseQualityEvaluatorTest do
     )
   end
 
+  test "R08 quality model supplies exact quotes; application owns all coordinates" do
+    text =
+      "序章。\n" <>
+        String.duplicate("风声。", 120) <>
+        "\n底下压着时辰。比今夜早三夜。\n陆晨不接。"
+
+    raw =
+      valid_finding(%{
+        "evidence_spans" => [%{"text" => "底下压着时辰。比今夜早三夜。"}]
+      })
+
+    execution = provider_execution(fn _ -> {:ok, %{content: findings_json([raw])}} end)
+
+    assert {%QualityEvaluationResult{status: :ok, findings: [finding]}, session} =
+             ProseQualityEvaluator.evaluate_with_session(request(text), execution)
+
+    assert session.provider_call_count == 1
+    assert [span] = finding["evidence_spans"]
+    start = byte_size("序章。\n" <> String.duplicate("风声。", 120) <> "\n")
+    assert span["sentence_start"] == 122
+    assert span["sentence_end"] == 123
+    assert span["start_offset"] == start
+    assert span["end_offset"] == start + byte_size("底下压着时辰。比今夜早三夜。")
+    assert span["text"] == "底下压着时辰。比今夜早三夜。"
+  end
+
+  test "R08 distinguishes exact quote ambiguity from a supplied form-candidate region" do
+    text = "风声。\n他不接。\n雨声。\n他不接。"
+
+    candidate = %{
+      "candidate_id" => "fc-current",
+      "evidence_spans" => [%{"text" => "雨声。\n他不接。", "sentence_start" => 3, "sentence_end" => 4}]
+    }
+
+    req = %{request(text) | form_candidates: [candidate]}
+    raw = valid_finding(%{"evidence_spans" => [%{"text" => "他不接。"}]})
+
+    evaluate = fn finding ->
+      ProseQualityEvaluator.evaluate(
+        req,
+        provider_execution(fn _ -> {:ok, %{content: findings_json([finding])}} end)
+      )
+    end
+
+    assert %QualityEvaluationResult{status: :error} = evaluate.(raw)
+
+    assert %QualityEvaluationResult{status: :ok, findings: [finding]} =
+             evaluate.(Map.put(raw, "form_candidate_ref", "fc-current"))
+
+    assert [%{"sentence_start" => 4, "sentence_end" => 4}] = finding["evidence_spans"]
+    assert finding["candidate_id"] == "fc-current"
+    refute Map.has_key?(finding, "form_candidate_ref")
+
+    for bad <- [
+          Map.put(raw, "candidate_id", "ch7_prose_draft_v1"),
+          Map.put(raw, "form_candidate_ref", "ch7_prose_draft_v1"),
+          Map.merge(raw, %{
+            "form_candidate_ref" => "fc-current",
+            "evidence_spans" => [%{"text" => "风声。"}]
+          }),
+          Map.put(raw, "evidence_spans", [%{"text" => "未出现。"}]),
+          Map.put(raw, "evidence_spans", [
+            %{"text" => "雨声。", "sentence_start" => 3, "sentence_end" => 3}
+          ])
+        ] do
+      assert %QualityEvaluationResult{status: :error} = evaluate.(bad)
+    end
+
+    assert %QualityEvaluationResult{status: :ok, findings: [extended]} =
+             evaluate.(Map.put(raw, "evidence_spans", [%{"text" => "雨声。\n他不接。"}]))
+
+    assert [%{"sentence_start" => 3, "sentence_end" => 4}] = extended["evidence_spans"]
+  end
+
   @tag :s4_k09_evidence
   test "K09 rejects raw undeclared parameters and false evidence on the original call" do
     text = "  他走进房间。\r\n\r\n她推开门。\n他走进房间。"
 
     valid =
       valid_finding(%{
-        "evidence_spans" => [%{"text" => "他走进房间。", "sentence_start" => 3, "sentence_end" => 3}]
+        "evidence_spans" => [%{"text" => "她推开门。\n他走进房间。"}]
       })
 
     invalids = [
@@ -220,14 +294,14 @@ defmodule NovelAgent.ProseQualityEvaluatorTest do
       %{
         "findings" => [
           Map.put(valid, "evidence_spans", [
-            %{"text" => "不存在的原句。", "sentence_start" => 2, "sentence_end" => 2}
+            %{"text" => "不存在的原句。"}
           ])
         ]
       },
       %{
         "findings" => [
           Map.put(valid, "evidence_spans", [
-            %{"text" => "她推开门。", "sentence_start" => 99, "sentence_end" => 99}
+            %{"text" => "他走进房间。"}
           ])
         ]
       },
@@ -241,7 +315,7 @@ defmodule NovelAgent.ProseQualityEvaluatorTest do
       %{
         "findings" => [
           Map.put(valid, "evidence_spans", [
-            %{"text" => "他走进房间。她推开门。", "sentence_start" => 1, "sentence_end" => 2}
+            %{"text" => "他走进房间。她推开门。"}
           ])
         ]
       },
@@ -288,7 +362,7 @@ defmodule NovelAgent.ProseQualityEvaluatorTest do
              )
 
       assert [span] = finding["evidence_spans"]
-      start = byte_size("  他走进房间。\r\n\r\n她推开门。\n")
+      start = byte_size("  他走进房间。\r\n\r\n")
       assert span["start_offset"] == start
       assert span["end_offset"] == byte_size(text)
       assert binary_part(text, start, span["end_offset"] - start) == span["text"]
@@ -299,7 +373,7 @@ defmodule NovelAgent.ProseQualityEvaluatorTest do
   test "K09 repeated invalid quotes cannot produce an empty successful review" do
     invalid =
       valid_finding(%{
-        "evidence_spans" => [%{"text" => "虚构证据。", "sentence_start" => 1, "sentence_end" => 1}]
+        "evidence_spans" => [%{"text" => "虚构证据。"}]
       })
 
     execution = provider_execution(fn _ -> {:ok, %{content: findings_json([invalid])}} end)
@@ -325,9 +399,9 @@ defmodule NovelAgent.ProseQualityEvaluatorTest do
 
     valid =
       valid_finding(%{
-        "candidate_id" => "fc-real",
+        "form_candidate_ref" => "fc-real",
         "evidence_spans" => [
-          %{"text" => "他举刀。", "sentence_start" => 2, "sentence_end" => 2}
+          %{"text" => "他举刀。"}
         ]
       })
 
@@ -342,9 +416,9 @@ defmodule NovelAgent.ProseQualityEvaluatorTest do
     assert span["start_offset"] == byte_size("他推门。\n")
 
     for bad <- [
-          Map.put(valid, "candidate_id", "fc-unknown"),
+          Map.put(valid, "form_candidate_ref", "fc-unknown"),
           Map.put(valid, "evidence_spans", [
-            %{"text" => "灯火灭了。", "sentence_start" => 4, "sentence_end" => 4}
+            %{"text" => "灯火灭了。"}
           ])
         ] do
       assert %QualityEvaluationResult{status: :error} =

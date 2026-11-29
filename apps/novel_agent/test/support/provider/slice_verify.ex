@@ -507,9 +507,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
           "reasoning" => "正文明确取消了已确认规则要求的代价。",
           "evidence_spans" => [
             %{
-              "text" => "无需代价，违反既有规则",
-              "sentence_start" => 1,
-              "sentence_end" => 1
+              "text" => "无需代价，违反既有规则"
             }
           ],
           "impact_scope" => "paragraph",
@@ -533,9 +531,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
           "reasoning" => "章节方向要求夺回黑账证据并推动主线；正文四句都没有发生选择、阻力、信息释放或局面变化，实际叙事密度与章功能不匹配。",
           "evidence_spans" => [
             %{
-              "text" => narrative_pacing_mismatch_body(),
-              "sentence_start" => 1,
-              "sentence_end" => 4
+              "text" => narrative_pacing_mismatch_body()
             }
           ],
           "impact_scope" => "chapter",
@@ -558,7 +554,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
           prompt,
           "quality_gate.style_fit",
           {"连续动作句使用相同句首和标点骨架，且没有形成强度或后果递进。", "这些句子都只陈述一个动作；重复没有承担排比、仪式感或情绪升级功能。"},
-          {"他猛地侧身。\n他一刀劈下。\n他反手格挡。", 1, 3},
+          "他猛地侧身。\n他一刀劈下。\n他反手格挡。",
           ["scene_2.emotion_transition"],
           "只改命中句段，让动作在风险、后果或视角上形成递进。"
         )
@@ -579,7 +575,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
           prompt,
           "quality_gate.prose_surface",
           {"连续十一句只改变阵纹编号，动作和感受没有递进。", "第 6–16 句反复停步、描摹刻痕、记住岔路，未增加新的阻力、发现或行动后果。"},
-          {Enum.map_join(1..11, "\n", &filler_line/1), 6, 16},
+          Enum.map_join(1..11, "\n", &filler_line/1),
           [],
           "压缩重复停步描摹的句子，让新的线索或阻力推动场景。"
         )
@@ -589,19 +585,19 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     end
   end
 
-  defp form_finding(prompt, gate, {summary, reasoning}, {text, first, last}, refs, instruction) do
+  defp form_finding(prompt, gate, {summary, reasoning}, text, refs, instruction) do
     candidate_id = form_candidate_id(prompt)
 
     %{
       "quality_finding_id" => "qf_#{candidate_id}",
-      "candidate_id" => candidate_id,
+      "form_candidate_ref" => candidate_id,
       "quality_gate_ref" => gate,
       "validator_ref" => "validator.sentence_rhythm_uniformity",
       "severity" => "warn",
       "action" => "warn",
       "summary" => summary,
       "reasoning" => reasoning,
-      "evidence_spans" => [%{"text" => text, "sentence_start" => first, "sentence_end" => last}],
+      "evidence_spans" => [%{"text" => text}],
       "impact_scope" => "local",
       "revision_scope" => "local",
       "brief_field_refs" => refs,
