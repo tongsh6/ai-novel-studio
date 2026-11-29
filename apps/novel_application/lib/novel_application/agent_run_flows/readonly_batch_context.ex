@@ -85,7 +85,10 @@ defmodule NovelApplication.AgentRunFlows.ReadonlyBatchContext do
         |> mechanical_execute_decision(run, sequence, snapshot, meta)
 
       readonly_batch_finalized?(snapshot) ->
-        mechanical_complete_decision(run, sequence, observation_refs(snapshot))
+        decision =
+          final_decision(run, sequence, batch_results(snapshot), observation_refs(snapshot))
+
+        {:ok, decision, %{provider_call_count: 0}}
 
       true ->
         maybe_replan_exhausted_plan(run, sequence, snapshot, spec)
@@ -185,28 +188,6 @@ defmodule NovelApplication.AgentRunFlows.ReadonlyBatchContext do
     end
   end
 
-  defp mechanical_complete_decision(run, sequence, observation_refs) do
-    AgentNextStepDecision.new(%{
-      decision_id: "and_#{run.run_id}_#{sequence}_readonly_batch_complete",
-      run_ref: run.run_id,
-      sequence: sequence,
-      decision_type: :goal_satisfied,
-      summary: "计划步骤已完成，只读批量上下文已汇总。",
-      reason_codes: [
-        "readonly_batch_finalized",
-        "goal_satisfied",
-        "agent_plan_mechanical_completion"
-      ],
-      observation_refs: observation_refs,
-      evaluation_of_last: %{advanced: true, plan_holds: true, new_constraint: nil},
-      confidence: 1.0
-    })
-    |> case do
-      {:ok, decision} -> {:ok, decision, %{provider_call_count: 0}}
-      error -> error
-    end
-  end
-
   # 无新增可执行步骤不等于没有发生修订；终局仍携带这次调用的计划、预算与会话事实。
   defp mechanical_await_author_decision(run, sequence, meta \\ %{provider_call_count: 0}) do
     AgentNextStepDecision.new(%{
@@ -252,8 +233,10 @@ defmodule NovelApplication.AgentRunFlows.ReadonlyBatchContext do
       NovelApplication.AgentStepTaskSupervisor
       |> Task.Supervisor.async_stream_nolink(items, &read_item/1,
         ordered: true,
-        timeout: 5_000
+        timeout: 5_000,
+        on_timeout: :kill_task
       )
+      |> Enum.zip(items)
       |> Enum.map(&normalize_task_result/1)
 
     Enum.each(results, &emit_batch_item(snapshot, &1))
@@ -275,10 +258,7 @@ defmodule NovelApplication.AgentRunFlows.ReadonlyBatchContext do
 
   defp finalize_step do
     fn run, sequence, snapshot ->
-      results =
-        snapshot
-        |> Map.get(:stage_state, %{})
-        |> Map.get(:readonly_batch, [])
+      results = batch_results(snapshot)
 
       turn_result =
         run
@@ -291,7 +271,7 @@ defmodule NovelApplication.AgentRunFlows.ReadonlyBatchContext do
          observations: [],
          turn_result: turn_result,
          loop_status: :completed,
-         loop_decision: complete_decision(run, sequence, observation_refs(snapshot)),
+         loop_decision: final_decision(run, sequence, results, observation_refs(snapshot)),
          progress_signature: "#{run.run_id}:readonly_batch_finalized:#{length(results)}"
        }}
     end
@@ -306,20 +286,32 @@ defmodule NovelApplication.AgentRunFlows.ReadonlyBatchContext do
 
   defp readonly_batch_finalized?(snapshot), do: is_map(Map.get(snapshot, :final_turn_result))
 
-  defp complete_decision(run, sequence, observation_refs) do
+  defp batch_results(snapshot) do
+    snapshot |> Map.get(:stage_state, %{}) |> Map.get(:readonly_batch, [])
+  end
+
+  defp final_decision(run, sequence, results, observation_refs) do
+    fulfilled? = all_items_read?(results)
+
     {:ok, decision} =
       AgentNextStepDecision.new(%{
         decision_id: "and_#{run.run_id}_#{sequence}_readonly_batch_complete",
         run_ref: run.run_id,
         sequence: sequence,
-        decision_type: :goal_satisfied,
-        summary: "只读批量上下文已汇总。",
-        reason_codes: ["readonly_batch_finalized", "goal_satisfied"],
+        decision_type: if(fulfilled?, do: :goal_satisfied, else: :no_progress),
+        summary: batch_summary(results),
+        reason_codes: [
+          "readonly_batch_finalized",
+          if(fulfilled?, do: "goal_satisfied", else: "goal_unfulfilled")
+        ],
         observation_refs: observation_refs
       })
 
     decision
   end
+
+  defp all_items_read?(results),
+    do: results != [] and Enum.all?(results, &(&1.status == :ok))
 
   defp meta_reason_codes(meta), do: meta |> map_get(:reason_codes) |> string_list()
 
@@ -388,7 +380,7 @@ defmodule NovelApplication.AgentRunFlows.ReadonlyBatchContext do
          %AgentNextStepDecision{decision_type: :no_progress} = decision,
          _spec
        ),
-       do: {:await_author, decision}
+       do: {:complete, decision}
 
   defp with_plan_cursor({:execute, step_fun, decision}, cursor, meta)
        when is_function(step_fun) do
@@ -476,49 +468,55 @@ defmodule NovelApplication.AgentRunFlows.ReadonlyBatchContext do
 
   defp read_item(%{read: read} = item) when is_function(read, 0) do
     started = System.monotonic_time(:millisecond)
-    data = read.()
-    duration = System.monotonic_time(:millisecond) - started
+    result = read_result(item, read.())
+    Map.put(result, :duration_ms, System.monotonic_time(:millisecond) - started)
+  rescue
+    error -> failed_item(item, Exception.message(error))
+  end
 
+  defp read_result(item, {:error, reason}), do: failed_item(item, inspect(reason))
+
+  defp read_result(%{item_ref: ref} = item, data)
+       when ref in ["characters", "rules"] and is_list(data),
+       do: successful_item(item, length(data))
+
+  defp read_result(%{item_ref: ref} = item, data)
+       when ref in ["work_profile", "stats"] and is_map(data) and map_size(data) > 0,
+       do: successful_item(item, map_size(data))
+
+  defp read_result(item, _data), do: failed_item(item, "invalid_read_result")
+
+  defp successful_item(item, count) do
+    item
+    |> Map.drop([:read])
+    |> Map.merge(%{status: :ok, summary: "#{item.label}读取完成：#{count} 项。", count: count})
+  end
+
+  defp failed_item(item, reason) do
     item
     |> Map.drop([:read])
     |> Map.merge(%{
-      status: :ok,
-      summary: item_summary(item, data),
-      count: item_count(data),
-      duration_ms: duration
-    })
-  rescue
-    error ->
-      item
-      |> Map.drop([:read])
-      |> Map.merge(%{
-        status: :error,
-        summary: "#{item.label}读取失败。",
-        count: 0,
-        error: Exception.message(error)
-      })
-  end
-
-  defp normalize_task_result({:ok, result}), do: result
-
-  defp normalize_task_result({:exit, reason}) do
-    %{
-      item_ref: "unknown",
-      label: "未知只读项",
       status: :error,
-      summary: "只读项读取失败。",
-      count: 0,
-      error: inspect(reason)
-    }
+      summary: "#{item.label}读取失败，未取得可确认的结果。",
+      count: nil,
+      error: reason
+    })
   end
+
+  defp normalize_task_result({{:ok, result}, _item}), do: result
+
+  defp normalize_task_result({{:exit, reason}, item}), do: failed_item(item, inspect(reason))
+
+  defp item_reason_code(%{status: :ok}), do: "readonly_batch_item_read"
+  defp item_reason_code(_result), do: "readonly_batch_item_failed"
 
   defp emit_batch_item(snapshot, result) do
     case Map.get(snapshot, :stage_sink) do
       sink when is_function(sink, 1) ->
         sink.(%{
           event_type: :tool_completed,
-          summary: "只读批量已读取#{result.label}。",
-          reason_codes: ["readonly_batch_item_read", "readonly_authorized"],
+          summary: result.summary,
+          reason_codes: [item_reason_code(result), "readonly_authorized"],
           refs: ["readonly:#{result.item_ref}"],
           payload: %{
             stage: :readonly_batch_item,
@@ -552,7 +550,7 @@ defmodule NovelApplication.AgentRunFlows.ReadonlyBatchContext do
         },
         evidence_refs: [
           "readonly_authorized:#{result.item_ref}",
-          "agent_event:readonly_batch_item_read"
+          "agent_event:#{item_reason_code(result)}"
         ]
       })
 
@@ -583,21 +581,19 @@ defmodule NovelApplication.AgentRunFlows.ReadonlyBatchContext do
   defp step_goal(_suffix), do: "汇总只读上下文"
 
   defp turn_result(run, results) do
-    success_count = Enum.count(results, &(&1.status == :ok))
+    fulfilled? = all_items_read?(results)
 
     %{
       schema_version: "3.0-draft",
       turn_id: TurnBinding.bind(run, "readonly_batch"),
       parent_turn_id: run.parent_turn_ref,
-      phase: "completed",
-      status: "completed",
+      phase: if(fulfilled?, do: "completed", else: "failed"),
+      status: if(fulfilled?, do: "completed", else: "failed_recoverable"),
       next_action: "none",
-      assistant_message: %{
-        text: "已完成 #{success_count}/#{length(results)} 项只读上下文读取，未写入作品事实。"
-      },
+      assistant_message: %{text: batch_summary(results)},
       frame_summary: %{
         frame_type: "agent_readonly_batch",
-        uncertainty: []
+        uncertainty: results |> Enum.reject(&(&1.status == :ok)) |> Enum.map(& &1.summary)
       },
       available_actions: [],
       ui_cards: [],
@@ -613,12 +609,16 @@ defmodule NovelApplication.AgentRunFlows.ReadonlyBatchContext do
     }
   end
 
-  defp item_summary(%{label: label}, data), do: "#{label}读取完成：#{item_count(data)} 项。"
+  defp batch_summary(results) do
+    success_count = Enum.count(results, &(&1.status == :ok))
+    failed_labels = results |> Enum.reject(&(&1.status == :ok)) |> Enum.map_join("、", & &1.label)
 
-  defp item_count(data) when is_list(data), do: length(data)
-  defp item_count(data) when is_map(data), do: map_size(data)
-  defp item_count(nil), do: 0
-  defp item_count(_data), do: 1
+    if all_items_read?(results) do
+      "已完成 #{success_count}/#{length(results)} 项只读上下文读取，未写入作品事实。"
+    else
+      "只读上下文读取未完成：#{success_count}/#{length(results)} 项成功。未取得结果：#{failed_labels}。未写入作品事实。"
+    end
+  end
 
   defp progress_signature(run, results) do
     signature =

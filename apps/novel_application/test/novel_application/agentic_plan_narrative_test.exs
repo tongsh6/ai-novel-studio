@@ -21,7 +21,7 @@ defmodule NovelApplication.AgenticPlanNarrativeTest do
         origin_frame_ref: "frame_plan_narrative",
         profile_ref: "readonly_batch_context_v1",
         goal: %{text: "只读取第一章并分析人物选择，不生成候选、不修改作品", version: 1},
-        authority_scope: %{production_write: false, allowed_tools: ["work_archive_read"]}
+        authority_scope: %{production_write: false, allowed_tools: ["readonly_batch"]}
       })
 
     %{run: run}
