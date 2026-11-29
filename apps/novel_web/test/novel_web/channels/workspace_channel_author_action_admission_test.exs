@@ -117,6 +117,55 @@ defmodule NovelWeb.WorkspaceChannelAuthorActionAdmissionTest do
     :ok
   end
 
+  test "persisted action sources use actual row identity and reject equal-payload ambiguity" do
+    {work, session} = create_scope()
+    {other_work, other_session} = create_scope()
+    turn = "turn-source-row-identity"
+
+    attrs = %{
+      workspace_id: work.id,
+      session_id: session.id,
+      turn_id: turn,
+      role: "assistant",
+      source_ref: turn,
+      scope_ref: work.id,
+      content: %{
+        "text" => "同一段作者可见结果",
+        "turn_result" => %{
+          "turn_id" => turn,
+          "assistant_message" => %{"text" => "同一段作者可见结果"}
+        }
+      }
+    }
+
+    assert {:ok, row} = MemoryLog.record(attrs)
+
+    assert {:ok, result} =
+             NovelApplication.AuthorActionAdmission.source_turn_result(work.id, session.id, turn)
+
+    assert result["interaction_id"] == row.id
+    assert result["work_id"] == work.id
+    assert result["session_id"] == session.id
+    assert WorkSessionService.turn_result(work.id, turn) == result
+
+    assert {:error, :source_turn_result_missing} =
+             NovelApplication.AuthorActionAdmission.source_turn_result(
+               other_work.id,
+               other_session.id,
+               turn
+             )
+
+    assert {:ok, another} = MemoryLog.record(attrs)
+    refute row.id == another.id
+
+    assert {:error, :source_turn_result_ambiguous} =
+             NovelApplication.AuthorActionAdmission.source_turn_result(work.id, session.id, turn)
+
+    assert NovelPersistence.WorkSessionRepo.assistant_entries(work.id, session.id, [turn])
+           |> Enum.map(& &1.id)
+           |> MapSet.new() == MapSet.new([row.id, another.id])
+  end
+
   test "two independent Channels with the same key admit one run and execute once" do
     {work, session} = create_scope()
     persist_source!(work, session, "turn-admission-concurrent")

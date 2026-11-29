@@ -51,24 +51,34 @@ defmodule NovelApplication.AuthorActionAdmission do
   """
   @spec source_turn_result(String.t(), String.t(), String.t()) ::
           {:ok, map()} | {:error, atom()}
-  def source_turn_result(work_id, session_id, source_turn_ref)
-      when is_binary(work_id) and is_binary(session_id) and is_binary(source_turn_ref) do
-    entries = WorkSessionRepo.assistant_entries(work_id, session_id, [source_turn_ref])
-
-    results =
-      entries
-      |> Enum.map(&entry_turn_result/1)
-      |> Enum.reject(&is_nil/1)
-      |> Enum.uniq()
-
-    case results do
-      [turn_result] -> {:ok, turn_result}
-      [] -> {:error, :source_turn_result_missing}
-      _many -> {:error, :source_turn_result_ambiguous}
+  def source_turn_result(work_id, session_id, source_turn_ref) do
+    with {:ok, entry} <- source_interaction(work_id, session_id, source_turn_ref) do
+      {:ok, NovelPersistence.InteractionLifecycle.project_result(entry)}
     end
   end
 
-  def source_turn_result(_work_id, _session_id, _source_turn_ref),
+  @doc "Resolve exactly one persisted assistant source without collapsing equal payloads."
+  def source_interaction(work_id, session_id, source_turn_ref)
+      when is_binary(work_id) and is_binary(session_id) and is_binary(source_turn_ref) do
+    entries =
+      WorkSessionRepo.assistant_entries(work_id, session_id, [source_turn_ref])
+      |> Enum.filter(&is_map(&1.content["turn_result"]))
+
+    case entries do
+      [entry] ->
+        if entry.content["turn_result"]["turn_id"] == source_turn_ref,
+          do: {:ok, entry},
+          else: {:error, :source_turn_identity_mismatch}
+
+      [] ->
+        {:error, :source_turn_result_missing}
+
+      _many ->
+        {:error, :source_turn_result_ambiguous}
+    end
+  end
+
+  def source_interaction(_work_id, _session_id, _source_turn_ref),
     do: {:error, :source_turn_scope_unavailable}
 
   @doc "生成候选受理计划（纯内存）；不验证 source、不写库、不发布。"
@@ -263,31 +273,31 @@ defmodule NovelApplication.AuthorActionAdmission do
   end
 
   defp load_source_context(run, input) do
-    case WorkSessionRepo.assistant_entry(run.work_id, run.session_id, input.source_turn_ref) do
-      nil ->
-        {:error, :source_turn_result_missing}
+    with {:ok, entry} <- source_interaction(run.work_id, run.session_id, input.source_turn_ref) do
+      # source_interaction has already established a unique result map and its turn identity.
+      # project_result only attaches that row's identity and scope.
+      source = NovelPersistence.InteractionLifecycle.project_result(entry)
+      source_run_id = field(entry.content, :agent_run_id)
+      source_run_record = source_run_id && AgentRunLog.get_run(source_run_id)
 
-      entry ->
-        content = Map.get(entry, :content) || %{}
-
-        case field(content, :turn_result) do
-          source when is_map(source) ->
-            source_run_id = field(content, :agent_run_id)
-            source_run_record = source_run_id && AgentRunLog.get_run(source_run_id)
-            author_turn_ref = source_author_turn_ref(source, source_run_record)
-
-            {:ok,
-             %{
-               source: source,
-               source_run_id: source_run_id,
-               source_run_record: source_run_record,
-               author_turn_ref: author_turn_ref
-             }}
-
-          _missing ->
-            {:error, :source_turn_result_missing}
-        end
+      if source_run_scope?(run, source_run_record) do
+        {:ok,
+         %{
+           source: source,
+           source_run_id: source_run_id,
+           source_run_record: source_run_record,
+           author_turn_ref: source_author_turn_ref(source, source_run_record)
+         }}
+      else
+        {:error, :author_action_scope_mismatch}
+      end
     end
+  end
+
+  defp source_run_scope?(_run, nil), do: true
+
+  defp source_run_scope?(run, source) do
+    field(source, :work_id) == run.work_id and field(source, :session_id) == run.session_id
   end
 
   defp source_author_turn_ref(source, source_run_record) do
@@ -465,14 +475,20 @@ defmodule NovelApplication.AuthorActionAdmission do
   defp commit_source_handoff(source_state, source_ctx, receipt, child_run) do
     case source_state do
       %{run: %AgentRun{} = run} ->
-        commit_live_source_handoff(run, receipt, child_run)
+        commit_scoped_live_source_handoff(run, source_ctx, receipt, child_run)
 
       %AgentRun{} = run ->
-        commit_live_source_handoff(run, receipt, child_run)
+        commit_scoped_live_source_handoff(run, source_ctx, receipt, child_run)
 
       _ ->
         commit_persisted_source_handoff(source_ctx.source_run_record, receipt, child_run)
     end
+  end
+
+  defp commit_scoped_live_source_handoff(run, source_ctx, receipt, child_run) do
+    if run.run_id == source_ctx.source_run_id and source_run_scope?(child_run, run),
+      do: commit_live_source_handoff(run, receipt, child_run),
+      else: {:error, :author_action_scope_mismatch}
   end
 
   defp commit_live_source_handoff(run, receipt, child_run) do
@@ -650,12 +666,6 @@ defmodule NovelApplication.AuthorActionAdmission do
   end
 
   defp source_agent_run_id(_source), do: nil
-
-  defp entry_turn_result(entry) do
-    entry
-    |> field(:content)
-    |> field(:turn_result)
-  end
 
   defp trigger_value(trigger, key), do: field(trigger, key)
 

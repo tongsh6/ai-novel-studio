@@ -306,6 +306,29 @@ defmodule NovelPersistence.InteractionLifecycle do
   defp result_version("assistant", attrs), do: Map.get(attrs, :goal_version, 1)
   defp result_version(_role, _attrs), do: nil
 
+  @doc "Project the actual persisted row identity; never reconstruct historical identity from its text, turn or current run."
+  def project_result(%Interaction{} = row), do: project_result(row, row.content["turn_result"])
+
+  def project_result(%Interaction{}, nil), do: nil
+
+  def project_result(%Interaction{} = row, result) when is_map(result) do
+    put_result_identity(result, row.id, row.workspace_id, row.session_id)
+  end
+
+  defp put_result_identity(result, id, work, session) do
+    fields = %{interaction_id: id, work_id: work, session_id: session}
+
+    Enum.reduce(fields, result, fn {key, value}, acc ->
+      string_key = Atom.to_string(key)
+
+      if Map.has_key?(result, "turn_id") do
+        acc |> Map.delete(key) |> Map.put(string_key, value)
+      else
+        acc |> Map.delete(string_key) |> Map.put(key, value)
+      end
+    end)
+  end
+
   defp identity(work, session, turn, role, version) do
     bytes =
       :crypto.hash(

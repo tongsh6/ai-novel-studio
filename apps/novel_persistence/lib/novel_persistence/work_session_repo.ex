@@ -332,8 +332,7 @@ defmodule NovelPersistence.WorkSessionRepo do
           row ->
             row
             |> MemoryLog.canonical_interaction()
-            |> Map.get(:content, %{})
-            |> Map.get("turn_result")
+            |> NovelPersistence.InteractionLifecycle.project_result()
         end
 
       :error ->

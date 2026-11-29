@@ -49,24 +49,20 @@ defmodule NovelApplication.AuthorActionConfirmation do
     do: {:error, :author_action_scope_unavailable}
 
   defp load_source(work_id, session_id, action_input) do
-    case WorkSessionRepo.assistant_entry(work_id, session_id, action_input.source_turn_ref) do
-      nil ->
-        {:error, :source_turn_result_missing}
+    with {:ok, entry} <-
+           AuthorActionAdmission.source_interaction(
+             work_id,
+             session_id,
+             action_input.source_turn_ref
+           ) do
+      run_id = field(entry.content, :agent_run_id)
 
-      entry ->
-        content = Map.get(entry, :content) || %{}
-        source = field(content, :turn_result)
-
-        if is_map(source) do
-          {:ok,
-           %{
-             source: source,
-             source_run_id: field(content, :agent_run_id),
-             agent_run_id: field(content, :agent_run_id)
-           }}
-        else
-          {:error, :source_turn_result_missing}
-        end
+      {:ok,
+       %{
+         source: NovelPersistence.InteractionLifecycle.project_result(entry),
+         source_run_id: run_id,
+         agent_run_id: run_id
+       }}
     end
   end
 

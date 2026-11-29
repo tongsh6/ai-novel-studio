@@ -91,6 +91,116 @@ defmodule NovelWeb.WorkspaceChannelConfirmationHandoffTest do
     assert get_in(source_record.trigger, ["handoff", "successor_run_id"]) == child_run_id
   end
 
+  test "handoff refuses a foreign source run and rolls back its own admission", ctx do
+    alias NovelApplication.AgentRunFlows.ToolConfirmationRun
+    alias NovelApplication.{AgentRunPersistence, AuthorActionAdmission}
+    alias NovelDomain.AgentRun
+
+    source = seed_source(ctx.work.id, ctx.session_id, "wrong-run-origin")
+    input = author_action_input(source)
+
+    assert {:ok, source_result} =
+             AuthorActionAdmission.source_turn_result(ctx.work.id, ctx.session_id, source.turn_id)
+
+    attrs =
+      ToolConfirmationRun.run_attrs(%{
+        work_id: ctx.work.id,
+        workspace_id: ctx.work.id,
+        session_id: ctx.session_id,
+        turn_id: source.turn_id,
+        origin_frame_ref: source_result["frame_ref"],
+        text: "确认原动作"
+      })
+
+    {:ok, child} = AgentRun.new(attrs)
+
+    {:ok, plan} =
+      AuthorActionAdmission.prepare(child, %{
+        action_input: input,
+        work_id: ctx.work.id,
+        session_id: ctx.session_id,
+        source_turn_ref: source.turn_id,
+        source_turn_result: source_result
+      })
+
+    # A different owner in the same scope is still not the source run.
+    {:ok, wrong_owner} =
+      AgentRun.new(
+        ToolConfirmationRun.run_attrs(%{
+          work_id: ctx.work.id,
+          workspace_id: ctx.work.id,
+          session_id: ctx.session_id,
+          turn_id: source.turn_id,
+          origin_frame_ref: source_result["frame_ref"],
+          text: "另一运行"
+        })
+      )
+
+    assert {:error, :author_action_scope_mismatch} =
+             AuthorActionAdmission.admit_handoff(plan, %{run: wrong_owner},
+               interaction_store: &InteractionLifecycle.call/2
+             )
+
+    assert AgentRunLog.get_run(child.run_id) == nil
+    assert Repo.get_by(AuthorActionReceipt, behavior_ref: source.behavior_id) == nil
+    assert AgentRunLog.get_run(source.run_id).status == "awaiting_author"
+
+    {:ok, other_work} = WorkService.create(%{title: "外部运行"})
+    {:ok, other_session} = WorkSessionService.create(other_work.id)
+
+    foreign_source = seed_source(other_work.id, other_session.id, "foreign-owner")
+
+    {:ok, foreign_result} =
+      AuthorActionAdmission.source_turn_result(
+        other_work.id,
+        other_session.id,
+        foreign_source.turn_id
+      )
+
+    {:ok, foreign} =
+      AgentRun.new(
+        ToolConfirmationRun.run_attrs(%{
+          work_id: other_work.id,
+          workspace_id: other_work.id,
+          session_id: other_session.id,
+          turn_id: foreign_source.turn_id,
+          origin_frame_ref: foreign_result["frame_ref"],
+          text: "外部任务"
+        })
+      )
+
+    {:ok, snapshot} =
+      AgentRunPersistence.snapshot(
+        foreign,
+        %{events: [], event_sequence: 0, stage_state: %{}},
+        :status_snapshot
+      )
+
+    assert {:ok, _} = AgentRunPersistence.commit(snapshot)
+    foreign_before = AgentRunLog.get_run(foreign.run_id)
+    assert foreign_before.status == "created"
+
+    # Isolated inconsistent persisted result: valid source turn in this
+    # session must not authorize the run record from another work.
+    assert {:ok, _} =
+             InteractionLifecycle.call(:result, %{
+               workspace_id: ctx.work.id,
+               session_id: ctx.session_id,
+               run_id: foreign.run_id,
+               turn_result: source_result
+             })
+
+    assert {:error, :author_action_scope_mismatch} =
+             AuthorActionAdmission.admit_handoff(plan, nil,
+               interaction_store: &InteractionLifecycle.call/2
+             )
+
+    assert AgentRunLog.get_run(child.run_id) == nil
+    assert Repo.get_by(AuthorActionReceipt, behavior_ref: source.behavior_id) == nil
+    assert AgentRunLog.get_run(source.run_id).status == "awaiting_author"
+    assert AgentRunLog.get_run(foreign.run_id) == foreign_before
+  end
+
   test "confirm child publishes persisted startup and tool_started before first provider response",
        ctx do
     source = seed_source(ctx.work.id, ctx.session_id, "startup-order")
