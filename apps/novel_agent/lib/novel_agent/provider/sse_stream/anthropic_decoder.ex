@@ -12,11 +12,21 @@ defmodule NovelAgent.Provider.SSEStream.AnthropicDecoder do
 
   @behaviour NovelAgent.Provider.SSEStream
 
+  alias NovelAgent.Provider.SSEStream
   alias NovelAgent.Provider.Usage
 
   @impl true
   def init(_state) do
-    %{content: [], tool_calls: %{}, usage: nil, model: nil, error: nil, terminal?: false}
+    %{
+      content: [],
+      tool_calls: %{},
+      usage: nil,
+      model: nil,
+      native_group_error: nil,
+      error: nil,
+      terminal?: false,
+      stop_reason: nil
+    }
   end
 
   @impl true
@@ -38,19 +48,41 @@ defmodule NovelAgent.Provider.SSEStream.AnthropicDecoder do
       tool_calls: completed_tool_calls(state.tool_calls),
       usage: state.usage,
       model: state.model,
+      termination: termination(state),
+      native_group_error: state.native_group_error,
       error: state.error || terminal_error(state)
     }
   end
 
   @impl true
-  def usage(usage, model, duration), do: usage(usage, model, duration, 0)
+  def usage(nil, model, duration), do: Usage.new(nil, nil, model, duration)
 
-  @impl true
-  def usage(nil, model, duration, missing), do: Usage.new(missing, missing, model, duration)
-
-  def usage(usage, model, duration, missing) when is_map(usage) do
-    Usage.from_anthropic_response(%{"usage" => usage, "model" => model}, model, duration, missing)
+  def usage(usage, model, duration) when is_map(usage) do
+    Usage.from_anthropic_response(%{"usage" => usage, "model" => model}, model, duration)
   end
+
+  defp termination(state) do
+    %{
+      wire: "anthropic_messages",
+      event: if(state.terminal?, do: "message_stop"),
+      reason: state.stop_reason,
+      completion: completion(state.terminal?, state.stop_reason)
+    }
+  end
+
+  defp completion(true, reason) when reason in ["end_turn", "stop_sequence", "tool_use"],
+    do: "complete"
+
+  defp completion(true, reason)
+       when reason in ["max_tokens", "pause_turn", "refusal", "model_context_window_exceeded"],
+       do: "incomplete"
+
+  defp completion(_terminal, _reason), do: "unknown"
+
+  defp merge_stop_reason(state, reason) when is_binary(reason) and reason != "",
+    do: %{state | stop_reason: reason}
+
+  defp merge_stop_reason(state, _reason), do: state
 
   defp terminal_error(%{terminal?: true}), do: nil
 
@@ -71,34 +103,25 @@ defmodule NovelAgent.Provider.SSEStream.AnthropicDecoder do
       entry = %{
         id: present_string(Map.get(block, "id")),
         name: present_string(Map.get(block, "name")),
+        input: Map.get(block, "input"),
         partial_json: ""
       }
 
-      {put_tool_call(state, tool_call_index(decoded), entry), ""}
+      {start_tool_call(state, tool_call_index(decoded), entry), ""}
     else
-      {state, ""}
+      index = tool_call_index(decoded)
+
+      if Map.has_key?(state.tool_calls, index),
+        do: {mark_native_group_error(state, "conflicting_tool_identity"), ""},
+        else: {state, ""}
     end
   end
 
   defp apply_event(state, %{"type" => "content_block_delta"} = decoded) do
     {state, partial} =
       case decoded do
-        %{"delta" => %{"type" => "input_json_delta", "partial_json" => partial}}
-        when is_binary(partial) ->
-          index = tool_call_index(decoded)
-          entry = Map.get(state.tool_calls, index, %{id: nil, name: nil, partial_json: ""})
-
-          {next_state, partial} =
-            {%{
-               state
-               | tool_calls:
-                   Map.put(state.tool_calls, index, %{
-                     entry
-                     | partial_json: entry.partial_json <> partial
-                   })
-             }, partial}
-
-          {next_state, partial}
+        %{"delta" => %{"type" => "input_json_delta", "partial_json" => partial}} ->
+          append_tool_argument(state, tool_call_index(decoded), partial)
 
         _other ->
           {state, ""}
@@ -108,7 +131,9 @@ defmodule NovelAgent.Provider.SSEStream.AnthropicDecoder do
   end
 
   defp apply_event(state, %{"type" => "message_delta"} = decoded) do
-    {merge_usage(state, Map.get(decoded, "usage")), ""}
+    {state
+     |> merge_usage(Map.get(decoded, "usage"))
+     |> merge_stop_reason(get_in(decoded, ["delta", "stop_reason"])), ""}
   end
 
   defp apply_event(state, %{"type" => "error", "error" => error}) when is_map(error) do
@@ -148,15 +173,37 @@ defmodule NovelAgent.Provider.SSEStream.AnthropicDecoder do
 
   defp merge_model(state, _model), do: state
 
-  defp tool_call_index(decoded) do
-    case Map.get(decoded, "index") do
-      index when is_integer(index) and index >= 0 -> index
-      _other -> 0
-    end
-  end
+  defp tool_call_index(decoded), do: Map.get(decoded, "index")
 
   defp present_string(value) when is_binary(value) and value != "", do: value
   defp present_string(_value), do: nil
+
+  defp start_tool_call(state, index, entry) when is_integer(index) and index >= 0 do
+    if Map.has_key?(state.tool_calls, index),
+      do: mark_native_group_error(state, "conflicting_tool_identity"),
+      else: put_tool_call(state, index, entry)
+  end
+
+  defp start_tool_call(state, _index, _entry),
+    do: mark_native_group_error(state, "invalid_tool_index")
+
+  defp append_tool_argument(state, index, partial)
+       when is_integer(index) and index >= 0 and is_binary(partial) do
+    case Map.fetch(state.tool_calls, index) do
+      {:ok, entry} ->
+        {put_tool_call(state, index, %{entry | partial_json: entry.partial_json <> partial}),
+         partial}
+
+      :error ->
+        {mark_native_group_error(state, "orphan_tool_arguments"), ""}
+    end
+  end
+
+  defp append_tool_argument(state, _index, _partial),
+    do: {mark_native_group_error(state, "invalid_tool_arguments_frame"), ""}
+
+  defp mark_native_group_error(state, reason),
+    do: SSEStream.mark_native_group_error(state, reason)
 
   defp put_tool_call(%{tool_calls: entries} = state, index, entry),
     do: %{state | tool_calls: Map.put(entries, index, entry)}
@@ -164,22 +211,11 @@ defmodule NovelAgent.Provider.SSEStream.AnthropicDecoder do
   defp completed_tool_calls(entries) do
     entries
     |> Enum.sort_by(fn {index, _entry} -> index end)
-    |> Enum.flat_map(fn {_index, entry} -> tool_call_payload(entry) end)
+    |> Enum.map(fn {_index, entry} ->
+      arguments = if entry.partial_json == "", do: entry.input, else: entry.partial_json
+      NovelAgent.Provider.native_tool_call(entry.id, entry.name, arguments)
+    end)
   end
-
-  defp tool_call_payload(%{name: name} = entry) when is_binary(name) and name != "" do
-    raw = entry.partial_json
-
-    call = %{
-      "id" => entry.id,
-      "name" => name,
-      "arguments" => NovelAgent.Provider.decode_tool_arguments(raw)
-    }
-
-    if raw == "", do: [call], else: [Map.put(call, "raw_arguments", raw)]
-  end
-
-  defp tool_call_payload(_entry), do: []
 
   defp error_message(error) do
     Map.get(error, "message") || inspect(error)

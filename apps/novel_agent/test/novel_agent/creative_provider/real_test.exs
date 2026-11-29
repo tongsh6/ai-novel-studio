@@ -312,7 +312,7 @@ defmodule NovelAgent.CreativeProvider.RealTest do
 
     assert TestProviderPrompt.author_text(correction_ir) == @request.task.author_words
     correction = AuthoringTaskFixtures.prompt_text(correction_ir)
-    assert correction =~ "provider_response_invalid"
+    assert correction =~ "invalid_native_tool_arguments"
     assert correction =~ "关联：fixture-native-1"
     refute correction =~ "原生创作调用不符合契约"
     refute correction =~ "不是合法 JSON"
@@ -327,7 +327,7 @@ defmodule NovelAgent.CreativeProvider.RealTest do
     result = Real.generate(@request, provider_execution(result_fn))
 
     assert result.status == :error
-    assert [%{code: "provider_response_invalid"} | _] = result.errors
+    assert [%{code: "invalid_native_tool_arguments"} | _] = result.errors
   end
 
   test "preserves the provider error type on creative failures" do

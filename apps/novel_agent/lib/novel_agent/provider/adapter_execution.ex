@@ -204,7 +204,7 @@ defmodule NovelAgent.Provider.AdapterExecution do
            initial_events ++
              usage_events ++
              cancellation_events!(ctx, length(initial_events) + length(usage_events), error),
-         output: provider_cancelled_output!(ctx, error, usage),
+         output: provider_cancelled_output!(ctx, error, usage, Keyword.get(opts, :termination)),
          error: error
        }}
 
@@ -253,7 +253,8 @@ defmodule NovelAgent.Provider.AdapterExecution do
                      normalized
                    )
                  ],
-             output: provider_error_output!(ctx, normalized, usage),
+             output:
+               provider_error_output!(ctx, normalized, usage, Keyword.get(opts, :termination)),
              error: normalized
            }}
       end
@@ -399,10 +400,9 @@ defmodule NovelAgent.Provider.AdapterExecution do
       event_type: :final_output,
       visibility: :developer,
       summary: "Provider final output materialized.",
-      payload: %{
-        content_length: result.content |> to_string() |> String.length(),
-        usage: usage
-      },
+      payload:
+        %{content_length: result.content |> to_string() |> String.length(), usage: usage}
+        |> maybe_put(:termination, result.termination),
       refs: [ctx.provider_call_ref]
     )
   end
@@ -622,15 +622,17 @@ defmodule NovelAgent.Provider.AdapterExecution do
   defp output_content(%Result{tool_calls: tool_calls} = result) do
     %{text: result.content}
     |> maybe_put(:tool_calls, tool_calls)
+    |> maybe_put(:termination, result.termination)
   end
 
-  defp provider_error_output!(ctx, error, usage) do
+  defp provider_error_output!(ctx, error, usage, termination) do
     {:ok, output} =
       ProviderOutput.new(%{
         provider_run_ref: ctx.provider_run_id,
         provider_call_ref: ctx.provider_call_ref,
         status: :error,
         output_type: :empty,
+        content: maybe_put(%{}, :termination, termination),
         usage: usage,
         error: error,
         refs: [ctx.provider_call_ref]
@@ -639,13 +641,14 @@ defmodule NovelAgent.Provider.AdapterExecution do
     output
   end
 
-  defp provider_cancelled_output!(ctx, error, usage) do
+  defp provider_cancelled_output!(ctx, error, usage, termination) do
     {:ok, output} =
       ProviderOutput.new(%{
         provider_run_ref: ctx.provider_run_id,
         provider_call_ref: ctx.provider_call_ref,
         status: :cancelled,
         output_type: :empty,
+        content: maybe_put(%{}, :termination, termination),
         usage: usage,
         error: error,
         refs: [ctx.provider_call_ref]

@@ -411,15 +411,31 @@ defmodule NovelCommon.RequestIR do
   defp validate_text_block(%{text: text}) when is_binary(text) and text != "", do: :ok
   defp validate_text_block(_block), do: {:error, :invalid_text_block}
 
-  defp validate_tool_call_block(%{call_id: call_id, name: name, arguments: arguments} = block)
-       when is_binary(call_id) and is_binary(name) and name != "" and is_map(arguments) do
-    # 模型的错误请求也是事实；禁用工具由目录与执行授权约束，不能删掉拒绝证据。
-    if valid_source_id?(call_id),
-      do: validate_provider_call_id(block),
-      else: {:error, :invalid_call_id}
+  defp validate_tool_call_block(%{call_id: call_id, name: name, arguments: _arguments} = block)
+       when is_binary(call_id) and is_binary(name) and name != "" do
+    # 模型的错误请求也是事实；原生字符串参数非法时保留原字节和 nil 解析值。
+    cond do
+      not valid_source_id?(call_id) -> {:error, :invalid_call_id}
+      not tool_arguments_fact?(block) -> {:error, :invalid_tool_call_block}
+      true -> validate_provider_call_id(block)
+    end
   end
 
   defp validate_tool_call_block(_block), do: {:error, :invalid_tool_call_block}
+
+  defp tool_arguments_fact?(%{arguments: arguments, raw_arguments: raw}) when is_binary(raw),
+    do: decode_provider_arguments(raw) == arguments
+
+  defp tool_arguments_fact?(%{raw_arguments: _raw}), do: false
+  defp tool_arguments_fact?(%{arguments: arguments}) when is_map(arguments), do: true
+  defp tool_arguments_fact?(_block), do: false
+
+  defp decode_provider_arguments(raw) do
+    case Jason.decode(raw) do
+      {:ok, value} when is_map(value) -> value
+      _ -> nil
+    end
+  end
 
   # provider_call_id 是原 id 来源标记：缺 key 表示原 id 与 canonical 相同；
   # nil 表示 Provider 未提供原 id；字符串表示重复原 id 的私有映射。空白/非法
@@ -839,13 +855,7 @@ defmodule NovelCommon.RequestIR do
   end
 
   defp provider_tool_call_block(name, arguments, call_id) when is_binary(arguments) do
-    decoded =
-      case Jason.decode(arguments) do
-        {:ok, value} when is_map(value) -> value
-        _ -> %{}
-      end
-
-    tool_call_block(name, decoded, call_id)
+    tool_call_block(name, decode_provider_arguments(arguments), call_id)
     |> Map.put(:raw_arguments, arguments)
   end
 
@@ -853,7 +863,7 @@ defmodule NovelCommon.RequestIR do
     do: tool_call_block(name, json_value(arguments), call_id)
 
   defp provider_tool_call_block(name, _arguments, call_id),
-    do: tool_call_block(name, %{}, call_id)
+    do: tool_call_block(name, nil, call_id)
 
   defp valid_source_id?(id) when is_binary(id), do: String.valid?(id) and String.trim(id) != ""
   defp valid_source_id?(_id), do: false

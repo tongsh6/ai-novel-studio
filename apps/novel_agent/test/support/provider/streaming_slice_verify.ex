@@ -170,6 +170,7 @@ defmodule NovelAgent.Test.Provider.StreamingSliceVerify do
            "model" => model,
            "choices" => [
              %{
+               "index" => 0,
                "delta" => %{
                  "tool_calls" => [
                    %{
@@ -191,6 +192,7 @@ defmodule NovelAgent.Test.Provider.StreamingSliceVerify do
              "model" => model,
              "choices" => [
                %{
+                 "index" => 0,
                  "delta" => %{
                    "tool_calls" => [
                      %{"index" => index, "function" => %{"arguments" => fragment}}

@@ -487,7 +487,7 @@ defmodule NovelAgent.Provider.StreamProsePreviewToolCallTest do
         on_data.(
           sse(%{
             "model" => "fixture-model",
-            "choices" => [%{"delta" => %{"tool_calls" => [tool_call]}}]
+            "choices" => [%{"index" => 0, "delta" => %{"tool_calls" => [tool_call]}}]
           })
         )
       end)
@@ -694,6 +694,7 @@ defmodule NovelAgent.Provider.StreamProsePreviewToolCallTest do
           "model" => "fixture-model",
           "choices" => [
             %{
+              "index" => 0,
               "delta" => %{
                 "tool_calls" => [
                   %{

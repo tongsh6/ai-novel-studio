@@ -98,7 +98,7 @@ defmodule NovelCommon.RequestIRProjectionTest do
   describe "投影边界（VS-00L §6）" do
     test "Anthropic 投影明确拒绝无法表示为对象的原始工具参数" do
       call =
-        RequestIR.tool_call_block("read_character", %{}, "invalid-json")
+        RequestIR.tool_call_block("read_character", nil, "invalid-json")
         |> Map.put(:raw_arguments, "{\"query\":}")
 
       history =
@@ -109,6 +109,19 @@ defmodule NovelCommon.RequestIRProjectionTest do
               RequestIR.validation_result_block("invalid-json", "failed", "invalid_arguments")
             ])
           ]
+
+      assert :ok = RequestIR.validate(ir(history))
+
+      assert {:error, _} =
+               RequestIR.validate(
+                 ir(
+                   List.replace_at(
+                     history,
+                     length(history) - 2,
+                     message(:assistant, :model, [%{call | arguments: %{}}])
+                   )
+                 )
+               )
 
       assert {:error, {:unrepresentable_tool_arguments, "invalid-json"}} =
                Projection.project(ir(history), "anthropic_messages")

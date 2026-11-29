@@ -56,6 +56,7 @@ defmodule NovelAgent.Provider.StreamToolCallsTest do
         sse(%{
           "choices" => [
             %{
+              "index" => 0,
               "delta" => %{
                 "tool_calls" => [
                   %{
@@ -75,6 +76,7 @@ defmodule NovelAgent.Provider.StreamToolCallsTest do
         sse(%{
           "choices" => [
             %{
+              "index" => 0,
               "delta" => %{
                 "tool_calls" => [
                   %{"index" => 0, "function" => %{"arguments" => ~s({"query":"沈砚",)}}
@@ -89,6 +91,7 @@ defmodule NovelAgent.Provider.StreamToolCallsTest do
         sse(%{
           "choices" => [
             %{
+              "index" => 0,
               "delta" => %{
                 "tool_calls" => [
                   %{"index" => 0, "function" => %{"arguments" => ~s("offset":0})}}
@@ -137,7 +140,14 @@ defmodule NovelAgent.Provider.StreamToolCallsTest do
     assert is_integer(attrs.duration)
     assert is_integer(started)
 
-    assert attrs.resp_body == %{source: "sse_decoder", tool_calls: result.tool_calls}
+    assert attrs.resp_body == %{
+             source: "sse_decoder",
+             tool_calls: result.tool_calls,
+             termination: result.termination
+           }
+
+    assert %{wire: "chat_completions", event: "[DONE]", completion: "unknown"} =
+             result.termination
 
     assert [
              %{
@@ -267,7 +277,14 @@ defmodule NovelAgent.Provider.StreamToolCallsTest do
     assert is_integer(attrs.duration)
     assert is_integer(started)
 
-    assert attrs.resp_body == %{source: "sse_decoder", tool_calls: result.tool_calls}
+    assert attrs.resp_body == %{
+             source: "sse_decoder",
+             tool_calls: result.tool_calls,
+             termination: result.termination
+           }
+
+    assert %{wire: "anthropic_messages", event: "message_stop", completion: "unknown"} =
+             result.termination
 
     {ir, _result} = RequestIR.append_assistant_result(ir_with_author_message(), result)
     assistant = Enum.find(ir.messages, &(&1.role == "assistant"))
@@ -306,6 +323,7 @@ defmodule NovelAgent.Provider.StreamToolCallsTest do
       sse(%{
         "choices" => [
           %{
+            "index" => 0,
             "delta" => %{
               "tool_calls" => [
                 %{
@@ -490,6 +508,156 @@ defmodule NovelAgent.Provider.StreamToolCallsTest do
     end
   end
 
+  @tag :native_identity_contract
+  test "Chat 同一位置身份冲突不得被后续完整参数掩盖" do
+    first = native_chat_call(0, "original", "read_character", "{")
+
+    for next <- [
+          native_chat_call(0, "different", "read_character", "}"),
+          native_chat_call(0, "original", "different_tool", "}")
+        ] do
+      assert_rejected_native(:openai, [
+        chat_calls([first]),
+        chat_calls([next]),
+        "data: [DONE]\n\n"
+      ])
+    end
+  end
+
+  @tag :native_identity_contract
+  test "Chat 缺失或非法工具索引不得归到索引零" do
+    original = native_chat_call(0, "original", "read_character", "{")
+
+    for invalid <- [nil, -1, "0", 1.5] do
+      next = %{"index" => invalid, "function" => %{"arguments" => "}"}}
+
+      assert_rejected_native(:openai, [
+        chat_calls([original]),
+        chat_calls([next]),
+        "data: [DONE]\n\n"
+      ])
+    end
+  end
+
+  @tag :native_identity_contract
+  test "Chat 同一调用 ID 不能跨两个位置重复交付" do
+    calls = [
+      native_chat_call(0, "reused", "read_character", "{}"),
+      native_chat_call(1, "reused", "read_character", "{}")
+    ]
+
+    assert_rejected_native(:openai, [chat_calls(calls), "data: [DONE]\n\n"])
+  end
+
+  @tag :native_identity_contract
+  test "Chat 合法交错分片仍按真实位置无损合成" do
+    first = [
+      native_chat_call(0, "one", "read_character", "{"),
+      native_chat_call(1, "two", "read_character", "{\"query\":")
+    ]
+
+    second = [
+      %{"index" => 1, "function" => %{"arguments" => "\"原文\"}"}},
+      %{"index" => 0, "function" => %{"arguments" => "}"}}
+    ]
+
+    assert {:ok, %{result: result}} =
+             execute_terminal_stream(:openai, [
+               chat_calls(first),
+               chat_calls(second),
+               "data: [DONE]\n\n"
+             ])
+
+    assert Enum.map(result.tool_calls, &{&1["id"], &1["raw_arguments"]}) ==
+             [{"one", "{}"}, {"two", "{\"query\":\"原文\"}"}]
+  end
+
+  @tag :native_identity_contract
+  test "Chat 缺失或非法 choice 索引不能成为合法工具位置" do
+    call = native_chat_call(0, "original", "read_character", "{}")
+
+    for choice <- [
+          %{"delta" => %{"tool_calls" => [call]}},
+          %{"index" => -1, "delta" => %{"tool_calls" => [call]}},
+          %{"index" => "0", "delta" => %{"tool_calls" => [call]}}
+        ] do
+      assert_rejected_native(:openai, [sse(%{"choices" => [choice]}), "data: [DONE]\n\n"])
+    end
+  end
+
+  @tag :native_identity_contract
+  test "Chat 孤儿参数分片不能被后续调用身份认领" do
+    orphan = %{"index" => 0, "function" => %{"arguments" => "{"}}
+    later = native_chat_call(0, "later", "read_character", "}")
+
+    assert_rejected_native(:openai, [
+      chat_calls([orphan]),
+      chat_calls([later]),
+      "data: [DONE]\n\n"
+    ])
+  end
+
+  defp native_chat_call(index, id, name, arguments) do
+    %{"index" => index, "id" => id, "function" => %{"name" => name, "arguments" => arguments}}
+  end
+
+  defp chat_calls(calls),
+    do: sse(%{"choices" => [%{"index" => 0, "delta" => %{"tool_calls" => calls}}]})
+
+  defp assert_rejected_native(provider, chunks) do
+    assert {:error, %{error: %{type: :invalid_response, retryable: false}, events: events}} =
+             execute_terminal_stream(provider, chunks)
+
+    refute Enum.any?(events, &(&1.event_type == :final_output))
+  end
+
+  @tag :native_identity_contract
+  test "Anthropic 同一工具块不得以新 start 覆盖原始身份" do
+    assert_rejected_native(:anthropic, [
+      anthropic_tool_start(0, "original"),
+      anthropic_tool_start(0, "different"),
+      anthropic_tool_stop()
+    ])
+  end
+
+  @tag :native_identity_contract
+  test "Anthropic 缺失或非法块索引不得归到零" do
+    for index <- [nil, -1, "0"] do
+      assert_rejected_native(:anthropic, [
+        anthropic_tool_start(index, "original"),
+        anthropic_tool_stop()
+      ])
+    end
+  end
+
+  @tag :native_identity_contract
+  test "Anthropic 不允许后续 start 洗掉孤儿参数分片" do
+    assert_rejected_native(:anthropic, [
+      anthropic_sse("content_block_delta", %{
+        "type" => "content_block_delta",
+        "index" => 0,
+        "delta" => %{"type" => "input_json_delta", "partial_json" => "{}"}
+      }),
+      anthropic_tool_start(0, "later"),
+      anthropic_tool_stop()
+    ])
+  end
+
+  defp anthropic_tool_start(index, id) do
+    anthropic_sse("content_block_start", %{
+      "type" => "content_block_start",
+      "index" => index,
+      "content_block" => %{
+        "type" => "tool_use",
+        "id" => id,
+        "name" => "read_character",
+        "input" => %{}
+      }
+    })
+  end
+
+  defp anthropic_tool_stop, do: anthropic_sse("message_stop", %{"type" => "message_stop"})
+
   defp execute_terminal_stream(provider, chunks) do
     eventsource = fn _url, _body, _opts, on_data ->
       Enum.each(chunks, on_data)
@@ -564,7 +732,7 @@ defmodule NovelAgent.Provider.StreamToolCallsTest do
     assert result.usage.output_tokens == 3
   end
 
-  test "缺 usage 帧时流式 usage 保持 0，不伪造非零 token" do
+  test "缺 usage 帧时用量保持未知，不伪造实测零值" do
     eventsource = fn _url, _body, _opts, on_data ->
       on_data.(sse(%{"choices" => [%{"delta" => %{"content" => "正文"}}]}))
       on_data.("data: [DONE]\n\n")
@@ -584,7 +752,7 @@ defmodule NovelAgent.Provider.StreamToolCallsTest do
              OpenAI.execute(state, nil, prompt_ir(), %InferenceParams{}, provider_ctx(:openai))
 
     assert result.content == "正文"
-    assert result.usage.input_tokens == 0
-    assert result.usage.output_tokens == 0
+    assert result.usage.input_tokens == nil
+    assert result.usage.output_tokens == nil
   end
 end

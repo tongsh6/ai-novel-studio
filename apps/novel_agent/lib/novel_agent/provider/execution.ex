@@ -369,7 +369,11 @@ defmodule NovelAgent.Provider.Execution do
   defp ensure_result(%Result{} = result), do: result
 
   defp ensure_result(%{content: content} = result),
-    do: Result.new(content, nil, tool_calls: map_get(result, :tool_calls))
+    do:
+      Result.new(content, nil,
+        tool_calls: map_get(result, :tool_calls),
+        termination: map_get(result, :termination)
+      )
 
   defp provider_output!(%{content: content} = result, dependency) do
     call_ref = existing_ref(result, :provider_call_ref) || existing_ref(result, :provider_call_id)
@@ -392,6 +396,7 @@ defmodule NovelAgent.Provider.Execution do
   defp provider_output_content(content, result) do
     %{text: content}
     |> maybe_put_content(:tool_calls, map_get(result, :tool_calls))
+    |> maybe_put_content(:termination, map_get(result, :termination))
   end
 
   defp maybe_put_content(map, _key, value) when value in [nil, []], do: map

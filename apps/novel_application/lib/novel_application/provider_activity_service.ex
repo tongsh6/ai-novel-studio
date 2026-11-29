@@ -112,9 +112,20 @@ defmodule NovelApplication.ProviderActivityService do
         provider_runs
         |> Enum.map(&map_value(&1, :provider_call_ref))
         |> Enum.reject(&blank?/1),
-      total_tokens: Enum.reduce(provider_runs, 0, &(&2 + provider_tokens(&1))),
+      total_tokens: total_provider_tokens(provider_runs),
       content_length: Enum.reduce(provider_runs, 0, &(&2 + content_length(&1)))
     }
+  end
+
+  # An exact total requires known usage for every actual provider run.
+  # The empty set has a known total of zero, but an unknown call does not.
+  defp total_provider_tokens(runs) do
+    Enum.reduce_while(runs, 0, fn run, total ->
+      case provider_tokens(run) do
+        nil -> {:halt, nil}
+        tokens -> {:cont, total + tokens}
+      end
+    end)
   end
 
   defp provider_tokens(run) do
@@ -126,13 +137,26 @@ defmodule NovelApplication.ProviderActivityService do
 
     usage = if is_map(usage), do: usage, else: map_value(run, :usage)
 
-    total_tokens = integer_value(usage, :total_tokens)
+    usage_total(usage)
+  end
 
-    if total_tokens > 0 do
-      total_tokens
-    else
-      integer_value(usage, :input_tokens) + integer_value(usage, :output_tokens) +
-        integer_value(usage, :prompt_tokens) + integer_value(usage, :completion_tokens)
+  defp usage_total(usage) do
+    case token_count(usage, :total_tokens) do
+      total when is_integer(total) ->
+        total
+
+      nil ->
+        input = token_count(usage, :input_tokens) || token_count(usage, :prompt_tokens)
+        output = token_count(usage, :output_tokens) || token_count(usage, :completion_tokens)
+
+        if is_integer(input) and is_integer(output), do: input + output
+    end
+  end
+
+  defp token_count(usage, key) do
+    case map_value(usage, key) do
+      count when is_integer(count) and count >= 0 -> count
+      _ -> nil
     end
   end
 

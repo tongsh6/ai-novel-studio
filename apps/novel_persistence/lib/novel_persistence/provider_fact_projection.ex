@@ -264,6 +264,15 @@ defmodule NovelPersistence.ProviderFactProjection do
           %{"content_length" => content_length}
       end
 
+    summary =
+      case map_get(output.content, :termination) do
+        termination when is_map(termination) ->
+          Map.put(summary, "termination", safe_map(termination))
+
+        _ ->
+          summary
+      end
+
     case output_tool_call_names(output) do
       [] ->
         summary
@@ -309,7 +318,27 @@ defmodule NovelPersistence.ProviderFactProjection do
         do: Map.put(summary, "retryable", true),
         else: summary
 
-    case map_get(map_get(error, :details), :transport_outcome) do
+    structural_error_details(summary, map_get(error, :details))
+  end
+
+  defp error_summary(_), do: %{}
+
+  defp structural_error_details(summary, details) do
+    case map_get(details, :failure_kind) do
+      kind when kind in ["invalid_native_tool_group", "incomplete_native_tool_group"] ->
+        Map.put(summary, "details", %{
+          "failure_kind" => kind,
+          "native_tool_call_count" => map_get(details, :native_tool_call_count),
+          "invalid_call_indexes" => map_get(details, :invalid_call_indexes)
+        })
+
+      _ ->
+        transport_error_details(summary, details)
+    end
+  end
+
+  defp transport_error_details(summary, details) do
+    case map_get(details, :transport_outcome) do
       value when value in [:connection_not_established, "connection_not_established"] ->
         Map.put(summary, "details", %{"transport_outcome" => "connection_not_established"})
 
@@ -317,8 +346,6 @@ defmodule NovelPersistence.ProviderFactProjection do
         summary
     end
   end
-
-  defp error_summary(_), do: %{}
 
   defp safe_map(map) when is_map(map) do
     map

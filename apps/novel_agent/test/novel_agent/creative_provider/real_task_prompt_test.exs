@@ -306,7 +306,12 @@ defmodule NovelAgent.CreativeProvider.RealTaskPromptTest do
          %{
            content: "",
            tool_calls: [
-             %{id: "bad-native", name: "submit_tentative_artifact", arguments: "{invalid"}
+             %{
+               id: "bad-native",
+               name: "submit_tentative_artifact",
+               arguments: nil,
+               raw_arguments: "{invalid"
+             }
            ]
          }}
       else
@@ -336,7 +341,7 @@ defmodule NovelAgent.CreativeProvider.RealTaskPromptTest do
              message.role == "tool" and
                Enum.any?(message.blocks, fn block ->
                  block.type == "validation_result" and
-                   block.reason_code == "provider_response_invalid"
+                   block.reason_code == "invalid_native_tool_arguments"
                end)
            end)
 

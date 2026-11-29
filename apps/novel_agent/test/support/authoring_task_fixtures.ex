@@ -78,14 +78,18 @@ defmodule NovelAgent.TestSupport.AuthoringTaskFixtures do
             content
         end
 
-      result =
-        if is_map(arguments),
-          do: result |> Map.delete("content") |> Map.put(:content, ""),
-          else: result
+      call =
+        if is_map(arguments) do
+          %{id: "fixture-native-1", name: tool_name, arguments: arguments}
+        else
+          %{id: "fixture-native-1", name: tool_name, arguments: nil, raw_arguments: arguments}
+        end
 
       {:ok,
        result
-       |> Map.put(:tool_calls, [%{id: "fixture-native-1", name: tool_name, arguments: arguments}])}
+       |> Map.delete("content")
+       |> Map.put(:content, "")
+       |> Map.put(:tool_calls, [call])}
     else
       {:ok, result}
     end

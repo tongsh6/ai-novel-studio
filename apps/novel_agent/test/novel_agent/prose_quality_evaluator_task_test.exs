@@ -144,7 +144,7 @@ defmodule NovelAgent.ProseQualityEvaluatorTaskTest do
     assert result.status == :ok
     [_original, correction] = Agent.get(agent, & &1)
 
-    assert correction =~ "evaluator_invalid_json"
+    assert correction =~ "invalid_native_tool_arguments"
     assert correction =~ "report_quality_findings"
     assert correction =~ "quality_finding_id"
     assert correction =~ "evidence_spans"

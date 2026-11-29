@@ -431,4 +431,142 @@ defmodule NovelAgent.Provider.ResponsesStreamTest do
              }
            ] = result.tool_calls
   end
+
+  @tag :native_identity_contract
+  test "Responses 不得以 done 或 completed 输出覆盖同一位置的原始身份" do
+    item = native_function_item()
+
+    for key <- ["id", "call_id", "name"] do
+      changed = Map.put(item, key, "contradiction")
+
+      assert_native_rejected([
+        item_event("added", 0, item),
+        item_event("done", 0, changed),
+        completed([changed])
+      ])
+
+      assert_native_rejected([
+        item_event("added", 0, item),
+        item_event("done", 0, item),
+        completed([changed])
+      ])
+    end
+  end
+
+  @tag :native_identity_contract
+  test "Responses 参数分片身份或索引与已登记 item 不一致时拒绝整个组" do
+    item = native_function_item()
+
+    for {index, id} <- [{1, item["id"]}, {0, "other_item"}, {nil, item["id"]}, {-1, item["id"]}] do
+      assert_native_rejected([
+        item_event("added", 0, item),
+        argument_event("delta", index, id, "{}"),
+        item_event("done", 0, item),
+        completed([item])
+      ])
+    end
+  end
+
+  @tag :native_identity_contract
+  test "Responses 孤儿参数分片不得被另一完整输出掩盖" do
+    item = native_function_item()
+
+    assert_native_rejected([
+      argument_event("delta", 0, item["id"], "{}"),
+      item_event("added", 0, item),
+      completed([item])
+    ])
+  end
+
+  @tag :native_identity_contract
+  test "Responses 增量、参数 done、item done、最终输出的参数字节必须一致" do
+    item = native_function_item()
+    other = Map.put(item, "arguments", "{\"other\":1}")
+    start = item_event("added", 0, Map.put(item, "arguments", ""))
+    delta = argument_event("delta", 0, item["id"], "{}")
+
+    for tail <- [
+          [argument_event("done", 0, item["id"], other["arguments"]), completed([item])],
+          [item_event("done", 0, other), completed([other])],
+          [item_event("done", 0, item), completed([other])]
+        ] do
+      assert_native_rejected([start, delta | tail])
+    end
+  end
+
+  @tag :native_identity_contract
+  test "Responses 最终输出不能静默丢失已登记的工具调用" do
+    item = native_function_item()
+
+    assert_native_rejected([
+      item_event("added", 0, item),
+      item_event("done", 0, item),
+      completed([])
+    ])
+  end
+
+  @tag :native_identity_contract
+  test "Responses 合法同源终态保留 call_id 与原始参数字节" do
+    item = native_function_item()
+
+    assert {:ok, %{result: result}} =
+             execute_native([
+               item_event("added", 0, Map.put(item, "arguments", "")),
+               argument_event("delta", 0, item["id"], "{"),
+               argument_event("delta", 0, item["id"], "}"),
+               argument_event("done", 0, item["id"], "{}"),
+               item_event("done", 0, item),
+               completed([item])
+             ])
+
+    assert [%{"id" => "call-original", "raw_arguments" => "{}"}] = result.tool_calls
+  end
+
+  defp native_function_item do
+    %{
+      "type" => "function_call",
+      "id" => "fc-original",
+      "call_id" => "call-original",
+      "name" => "read_character",
+      "arguments" => "{}"
+    }
+  end
+
+  defp item_event(kind, index, item),
+    do: %{"type" => "response.output_item.#{kind}", "output_index" => index, "item" => item}
+
+  defp argument_event(kind, index, id, raw) do
+    key = if kind == "done", do: "arguments", else: "delta"
+
+    %{
+      "type" => "response.function_call_arguments.#{kind}",
+      "output_index" => index,
+      "item_id" => id,
+      key => raw
+    }
+  end
+
+  defp completed(items), do: %{"type" => "response.completed", "response" => %{"output" => items}}
+
+  defp execute_native(events) do
+    eventsource = fn _url, _body, _opts, on_data ->
+      Enum.each(events, &on_data.(sse(&1)))
+      {:ok, 200, ""}
+    end
+
+    OpenAI.execute(
+      responses_state(eventsource),
+      nil,
+      ir("读取角色"),
+      %InferenceParams{},
+      provider_ctx()
+    )
+  end
+
+  defp assert_native_rejected(events) do
+    assert {:error, %{error: %{type: :invalid_response, retryable: false}, events: events}} =
+             execute_native(events)
+
+    refute Enum.any?(events, &(&1.event_type == :final_output))
+  end
 end

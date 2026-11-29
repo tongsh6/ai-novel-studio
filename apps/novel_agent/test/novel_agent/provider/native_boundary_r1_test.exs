@@ -479,7 +479,7 @@ defmodule NovelAgent.Provider.NativeBoundaryR1Test do
       )
 
       bad_call =
-        RequestIR.tool_call_block("read_character", %{}, "bad-call")
+        RequestIR.tool_call_block("read_character", nil, "bad-call")
         |> Map.put(:raw_arguments, "{\"query\":}")
 
       ir = native_ir(%{tool_choice: "auto", call: bad_call})
@@ -719,8 +719,10 @@ defmodule NovelAgent.Provider.NativeBoundaryR1Test do
     call =
       case Map.get(opts, :call) do
         nil ->
-          RequestIR.tool_call_block("read_character", %{"query" => "沈砚"}, "call-1")
-          |> Map.put(:raw_arguments, Map.get(opts, :raw_arguments, @raw_arguments))
+          raw = Map.get(opts, :raw_arguments, @raw_arguments)
+
+          RequestIR.tool_call_block("read_character", Jason.decode!(raw), "call-1")
+          |> Map.put(:raw_arguments, raw)
 
         call ->
           call

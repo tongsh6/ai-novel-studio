@@ -320,6 +320,7 @@ defmodule NovelAgent.Provider.StrataTest do
             Jason.encode!(%{
               "choices" => [
                 %{
+                  "index" => 0,
                   "delta" => %{
                     "tool_calls" => [
                       %{

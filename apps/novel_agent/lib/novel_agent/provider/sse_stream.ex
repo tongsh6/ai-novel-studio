@@ -48,22 +48,29 @@ defmodule NovelAgent.Provider.SSEStream do
   - `content`：作者可见正文（来自 provider done 事实或同一文本增量）；
   - `tool_calls`：canonical 工具调用（call_id 为 canonical id，raw_arguments 保原字节）；
   - `usage` / `model`：原始 usage map 与模型名，供 `usage/3` 统一换算；
+  - `termination`：实际 wire、原生终止事件、reason 与内容完成资格；未知不冒充 complete，不等同于业务成功。
+  - `native_group_error`：可选的原生工具调用组身份冲突结构事实；不可交付为执行结果。
   - `error`：provider 显式错误事实（nil 表示无）；由本模块转换为统一错误。
   """
   @callback finalize(decoder_state :: term()) :: %{
+              optional(:native_group_error) => map() | nil,
               content: binary(),
               tool_calls: list(),
               usage: map() | nil,
               model: binary() | nil,
+              termination: map(),
               error: nil | %{type: atom(), message: binary()}
             }
 
-  @doc "把 provider usage 原始事实换算为 `Usage.t()`；缺 usage 时返回零用量。"
+  @doc false
+  def mark_native_group_error(state, reason) do
+    error = %{failure_kind: "invalid_native_tool_group", native_identity_violation: reason}
+    Map.put(state, :native_group_error, Map.get(state, :native_group_error) || error)
+  end
+
+  @doc "把 provider usage 原始事实换算为 Usage；未观察字段为 nil，明确 0 保留。"
   @callback usage(usage :: map() | nil, model :: binary() | nil, duration_ms :: integer()) ::
               Usage.t()
-
-  @doc "Normalize observed partial usage without filling unknown token counts."
-  @callback usage(map() | nil, binary() | nil, integer(), non_neg_integer() | nil) :: Usage.t()
 
   @doc false
   @spec execute(map(), module()) :: AdapterExecution.execution_result()

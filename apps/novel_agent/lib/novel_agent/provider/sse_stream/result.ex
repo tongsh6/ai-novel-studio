@@ -35,7 +35,9 @@ defmodule NovelAgent.Provider.SSEStream.Result do
     all_events = close_non_dispatch(all_events, ctx, state, acc, cancelled?)
 
     timeouts = %{response_ms: response_ms, deadline_ms: deadline_ms}
-    usage = observed_usage(acc, decoder, duration)
+    finalized = decoder.finalize(acc.decoder_state)
+    termination = finalized.termination
+    usage = observed_usage(finalized, acc, decoder, duration)
 
     cond do
       cancelled? ->
@@ -55,6 +57,7 @@ defmodule NovelAgent.Provider.SSEStream.Result do
                    resp_body: %{
                      status: "cancelled",
                      transport: "local_attempt",
+                     termination: termination,
                      response_complete: false
                    }
                  }}
@@ -66,12 +69,15 @@ defmodule NovelAgent.Provider.SSEStream.Result do
         AdapterExecution.materialize_cancelled(ctx,
           initial_events: all_events,
           usage: usage,
+          termination: termination,
           emit: :terminal
         )
 
       Map.get(acc, :deadline_exceeded?, false) ->
         provider_result =
-          timeout_error(opts, acc, :deadline, duration, timeouts) |> with_observed_usage(usage)
+          timeout_error(opts, acc, :deadline, duration, timeouts)
+          |> with_observed_usage(usage)
+          |> with_termination(termination)
 
         if acc.request_attempted?,
           do: log_stream_result(state, log_vendor, url, body, provider_result, started)
@@ -79,13 +85,15 @@ defmodule NovelAgent.Provider.SSEStream.Result do
         AdapterExecution.materialize_result(provider_result.result, ctx,
           initial_events: all_events,
           usage: usage,
+          termination: termination,
           emit: :terminal
         )
 
       true ->
         provider_result =
-          provider_result(opts, decoder, acc, request_result, duration, timeouts)
+          provider_result(opts, {decoder, finalized}, acc, request_result, duration, timeouts)
           |> with_observed_usage(usage)
+          |> with_termination(termination)
 
         if acc.request_attempted?,
           do: log_stream_result(state, log_vendor, url, body, provider_result, started)
@@ -93,6 +101,7 @@ defmodule NovelAgent.Provider.SSEStream.Result do
         AdapterExecution.materialize_result(provider_result.result, ctx,
           initial_events: all_events,
           usage: usage,
+          termination: termination,
           emit: :terminal
         )
     end
@@ -112,12 +121,10 @@ defmodule NovelAgent.Provider.SSEStream.Result do
 
   defp close_non_dispatch(events, _ctx, _state, _acc, _cancelled?), do: events
 
-  defp observed_usage(acc, decoder, duration) do
-    finalized = decoder.finalize(acc.decoder_state)
-
+  defp observed_usage(finalized, acc, decoder, duration) do
     if is_map(finalized.usage) and map_size(finalized.usage) > 0 do
       finalized.usage
-      |> decoder.usage(finalized.model, duration, nil)
+      |> decoder.usage(finalized.model, duration)
       |> Usage.put_ttft(acc.ttft_ms)
       |> Usage.to_map()
     else
@@ -130,14 +137,21 @@ defmodule NovelAgent.Provider.SSEStream.Result do
 
   defp with_observed_usage(result, _usage), do: result
 
+  defp with_termination(%{log_result: {status, value, attrs}} = result, termination) do
+    body = if is_map(attrs.resp_body), do: attrs.resp_body, else: %{source: attrs.resp_body}
+
+    %{
+      result
+      | log_result:
+          {status, value, %{attrs | resp_body: Map.put(body, :termination, termination)}}
+    }
+  end
+
   # ── 结果归一与错误分类 ─────────────────────────────────────────────────────
 
-  defp provider_result(opts, decoder, acc, {:ok, status, _body}, duration, _timeouts)
+  defp provider_result(opts, {decoder, finalized}, acc, {:ok, status, _body}, duration, _timeouts)
        when status in 200..299 do
-    finalized = decoder.finalize(acc.decoder_state)
     usage = usage_from_stream(finalized, decoder, duration) |> Usage.put_ttft(acc.ttft_ms)
-    content = Map.get(finalized, :content) || ""
-    tool_calls = Map.get(finalized, :tool_calls) || []
 
     cond do
       is_map(finalized.error) ->
@@ -153,45 +167,8 @@ defmodule NovelAgent.Provider.SSEStream.Result do
       acc.parse_error? ->
         error_result(opts, :parse, "#{opts.label} 事件流解析失败", status, usage, duration)
 
-      content == "" and tool_calls == [] ->
-        error_result(
-          opts,
-          :invalid_response,
-          "#{opts.label} 响应内容为空",
-          status,
-          usage,
-          duration
-        )
-
-      NovelAgent.Provider.degenerate_content?(content) ->
-        # 缺陷十：采样退化（同一字符/极小循环刷满输出），HTTP 层是正常 200，
-        # 只能靠内容层判定拦下，归类为不可原样重发的明确退化事实——防止低熵垃圾冒充成功结果下传。
-        error_result(
-          opts,
-          :invalid_response,
-          "#{opts.label} 响应内容退化（低信息熵重复）",
-          status,
-          usage,
-          duration,
-          %{failure_kind: :degenerate_content}
-        )
-
       true ->
-        result = success_result(opts, finalized, content, usage, tool_calls)
-
-        # resp_body 只承载解码出的工具事实：直接复用已交付 Result.tool_calls 的字节，
-        # 不重放正文/provider_state/thinking/原始帧；source 标明事实来自 SSE decoder。
-        %{
-          result: {:ok, result},
-          log_result:
-            {:ok, result,
-             %{
-               status: status,
-               usage: usage,
-               duration: duration,
-               resp_body: %{source: "sse_decoder", tool_calls: result.tool_calls}
-             }}
-        }
+        decoded_response(opts, finalized, status, usage, duration)
     end
   end
 
@@ -264,38 +241,107 @@ defmodule NovelAgent.Provider.SSEStream.Result do
     )
   end
 
+  # Transport and framing errors are settled before content admission.
+  defp decoded_response(opts, finalized, status, usage, duration) do
+    content = Map.get(finalized, :content) || ""
+    tool_calls = Map.get(finalized, :tool_calls) || []
+
+    group_error =
+      Map.get(finalized, :native_group_error) ||
+        NovelAgent.Provider.native_tool_group_error(tool_calls, finalized.termination)
+
+    cond do
+      is_map(group_error) ->
+        invalid_native_group(opts, status, usage, duration, tool_calls, group_error)
+
+      content == "" and tool_calls == [] ->
+        error_result(
+          opts,
+          :invalid_response,
+          "#{opts.label} 响应内容为空",
+          status,
+          usage,
+          duration
+        )
+
+      NovelAgent.Provider.degenerate_content?(content) ->
+        # 缺陷十：采样退化（同一字符/极小循环刷满输出），HTTP 层是正常 200，
+        # 只能靠内容层判定拦下，归类为不可原样重发的明确退化事实——防止低熵垃圾冒充成功结果下传。
+        error_result(
+          opts,
+          :invalid_response,
+          "#{opts.label} 响应内容退化（低信息熵重复）",
+          status,
+          usage,
+          duration,
+          %{failure_kind: :degenerate_content}
+        )
+
+      true ->
+        result = success_result(opts, finalized, content, usage, tool_calls)
+
+        # resp_body 只承载解码出的工具事实：直接复用已交付 Result.tool_calls 的字节，
+        # 不重放正文/provider_state/thinking/原始帧；source 标明事实来自 SSE decoder。
+        %{
+          result: {:ok, result},
+          log_result:
+            {:ok, result,
+             %{
+               status: status,
+               usage: usage,
+               duration: duration,
+               resp_body: %{source: "sse_decoder", tool_calls: result.tool_calls}
+             }}
+        }
+    end
+  end
+
+  # Rejected raw calls stay in the existing developer response log, never in
+  # an executable Result, fabricated tool receipt or author-safe error details.
+  defp invalid_native_group(opts, status, usage, duration, calls, details) do
+    result =
+      error_result(
+        opts,
+        :invalid_response,
+        "#{opts.label}: 原生工具调用组不完整或无效",
+        status,
+        usage,
+        duration,
+        details
+      )
+
+    {:error, error, attrs} = result.log_result
+    body = %{source: "sse_decoder", tool_calls: calls}
+    %{result | log_result: {:error, error, %{attrs | resp_body: body}}}
+  end
+
   # provider 私有状态（如 DeepSeek reasoning_content）由 adapter 通过
   # provider_state_fun 从 decoder 的私有增量绑定成 provider_state；本模块不解释
   # 供应商字段，也不把它写入正文或作者可见事件。
   defp success_result(opts, finalized, content, usage, tool_calls) do
+    ProviderResult.new(content, usage,
+      tool_calls: tool_calls,
+      termination: finalized.termination,
+      provider_state: provider_state(opts, finalized)
+    )
+  end
+
+  defp provider_state(opts, finalized) do
     case Map.get(opts, :provider_state_fun) do
       fun when is_function(fun, 2) ->
         case fun.(finalized, opts.state) do
-          %{} = provider_state when map_size(provider_state) > 0 ->
-            ProviderResult.new(content, usage,
-              tool_calls: tool_calls,
-              provider_state: provider_state
-            )
-
-          _other ->
-            ProviderResult.new(content, usage, tool_calls: tool_calls)
+          %{} = state -> state
+          _other -> %{}
         end
 
       _other ->
-        ProviderResult.new(content, usage, tool_calls: tool_calls)
+        %{}
     end
   end
 
-  defp usage_from_stream(%{usage: usage, model: model}, decoder, duration)
-       when is_map(usage) do
-    decoder.usage(usage, model, duration)
+  defp usage_from_stream(finalized, decoder, duration) do
+    decoder.usage(Map.get(finalized, :usage), Map.get(finalized, :model), duration)
   end
-
-  defp usage_from_stream(%{model: model}, _decoder, duration) do
-    Usage.new(0, 0, model, duration)
-  end
-
-  defp usage_from_stream(_finalized, _decoder, duration), do: Usage.new(0, 0, nil, duration)
 
   # ── 超时诊断 ───────────────────────────────────────────────────────────────
 

@@ -20,26 +20,10 @@ defmodule NovelAgent.Provider.ResponsesWire do
     {content, calls}
   end
 
-  @doc "function_call item → canonical 工具调用；缺 call_id 的 item 不冒充合法调用。"
+  @doc "保留每个 function_call；缺 call_id 不借用 item id，交给共同组校验。"
   @spec function_call_item(map()) :: [map()]
-  def function_call_item(
-        %{"type" => "function_call", "name" => name, "arguments" => arguments} = item
-      )
-      when is_binary(name) do
-    case Map.get(item, "call_id") do
-      call_id when is_binary(call_id) and call_id != "" ->
-        [
-          %{
-            "id" => call_id,
-            "name" => name,
-            "arguments" => decode_arguments(arguments),
-            "raw_arguments" => arguments
-          }
-        ]
-
-      _missing_call_id ->
-        []
-    end
+  def function_call_item(%{"type" => "function_call"} = item) do
+    [NovelAgent.Provider.native_tool_call(item["call_id"], item["name"], item["arguments"])]
   end
 
   def function_call_item(_item), do: []
@@ -57,33 +41,18 @@ defmodule NovelAgent.Provider.ResponsesWire do
 
   defp text_parts(_item), do: []
 
-  @doc "provider usage → 统一 Usage；missing=nil 保留未知，默认0保持完整响应既有行为。"
+  @doc "provider usage → 统一 Usage；保留真实零值与未知字段。"
   @spec usage(map() | nil, String.t() | nil, non_neg_integer()) :: Usage.t()
-  @spec usage(map() | nil, String.t() | nil, non_neg_integer(), non_neg_integer() | nil) ::
-          Usage.t()
-  def usage(resp_body, fallback_model, latency, missing \\ 0) do
+  def usage(resp_body, fallback_model, latency) do
     usage = Map.get(resp_body || %{}, "usage") || %{}
     cached = get_in(usage, ["input_tokens_details", "cached_tokens"]) || usage["cached_tokens"]
 
     Usage.new(
-      usage["input_tokens"] || missing,
-      usage["output_tokens"] || missing,
+      usage["input_tokens"],
+      usage["output_tokens"],
       Map.get(resp_body || %{}, "model") || fallback_model,
       latency,
       cached
     )
   end
-
-  @doc "把 provider 原始参数字节解析为对象参数；非法输入返回 `%{}`，原字节由调用方保留。"
-  @spec decode_arguments(term()) :: map()
-  def decode_arguments(arguments) when is_map(arguments), do: arguments
-
-  def decode_arguments(arguments) when is_binary(arguments) do
-    case Jason.decode(arguments) do
-      {:ok, value} when is_map(value) -> value
-      _other -> %{}
-    end
-  end
-
-  def decode_arguments(_arguments), do: %{}
 end

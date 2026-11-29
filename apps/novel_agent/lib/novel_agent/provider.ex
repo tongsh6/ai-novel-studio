@@ -83,37 +83,77 @@ defmodule NovelAgent.Provider do
 
   @optional_callbacks list_models: 1, capabilities: 1, projection_target: 1
 
-  @spec extract_openai_tool_calls(map()) :: [tool_call()]
-  def extract_openai_tool_calls(%{"tool_calls" => calls}) when is_list(calls) do
-    Enum.flat_map(calls, &openai_tool_call/1)
+  @doc "逐项归一原生调用，不过滤非法成员、不伪造身份；原始参数字符串逐字保留。"
+  def native_tool_call(id, name, arguments) do
+    call = %{"id" => id, "name" => name, "arguments" => decode_tool_arguments(arguments)}
+    if is_binary(arguments), do: Map.put(call, "raw_arguments", arguments), else: call
   end
 
-  def extract_openai_tool_calls(_message), do: []
-
-  @spec extract_anthropic_tool_calls(map()) :: [tool_call()]
-  def extract_anthropic_tool_calls(%{"content" => blocks}) when is_list(blocks) do
-    Enum.flat_map(blocks, &anthropic_tool_call/1)
-  end
-
-  def extract_anthropic_tool_calls(_response), do: []
-
-  @doc """
-  把 provider 原生工具参数字节解析为对象参数（非流式响应与流式分片共用同一解析）。
-
-  JSON 非法或非对象时返回 `%{}`：原始字节仍由 `raw_arguments` 保真保留，本函数
-  不丢弃、不改写来源字节。
-  """
-  @spec decode_tool_arguments(term()) :: map()
+  @doc "只解析真实对象参数；非法 JSON 或非对象不冒充空对象。"
+  @spec decode_tool_arguments(term()) :: map() | nil
   def decode_tool_arguments(arguments) when is_map(arguments), do: arguments
 
   def decode_tool_arguments(arguments) when is_binary(arguments) do
     case Jason.decode(arguments) do
       {:ok, decoded} when is_map(decoded) -> decoded
-      _other -> %{}
+      _other -> nil
     end
   end
 
-  def decode_tool_arguments(_arguments), do: %{}
+  def decode_tool_arguments(_arguments), do: nil
+
+  @doc "原生调用组的共同结构判据；错误仅携带安全结构事实，不携带正文或参数。"
+  def native_tool_group_error(calls, termination) when is_list(calls) do
+    invalid_indexes =
+      calls
+      |> Enum.with_index()
+      |> Enum.reject(fn {call, _index} ->
+        native_tool_call_representable?(call, termination.wire)
+      end)
+      |> Enum.map(&elem(&1, 1))
+
+    cond do
+      invalid_indexes != [] ->
+        %{
+          failure_kind: "invalid_native_tool_group",
+          native_tool_call_count: length(calls),
+          invalid_call_indexes: invalid_indexes
+        }
+
+      duplicate_native_call_ids?(calls) ->
+        %{
+          failure_kind: "invalid_native_tool_group",
+          native_identity_violation: "duplicate_call_id",
+          native_tool_call_count: length(calls)
+        }
+
+      calls != [] and termination.completion == "incomplete" ->
+        %{failure_kind: "incomplete_native_tool_group", native_tool_call_count: length(calls)}
+
+      true ->
+        nil
+    end
+  end
+
+  defp duplicate_native_call_ids?(calls) do
+    ids = Enum.map(calls, & &1["id"])
+    MapSet.size(MapSet.new(ids)) != length(ids)
+  end
+
+  # String-argument wires can describe a rejected request verbatim. That
+  # does not authorize the business parser to consume its invalid arguments.
+  defp native_tool_call_representable?(%{"id" => id, "name" => name} = call, wire) do
+    present_native_string?(id) and present_native_string?(name) and
+      (is_map(call["arguments"]) or
+         (wire in ["chat_completions", "responses"] and is_binary(call["raw_arguments"])))
+  end
+
+  defp native_tool_call_representable?(_call, _wire), do: false
+
+  defp present_native_string?(value) when is_binary(value),
+    do: String.valid?(value) and String.trim(value) != ""
+
+  defp present_native_string?(_value), do: false
 
   # 缺陷十（2026-07-20，与缺陷九同批发现但成因独立）：写作调用现场实测抓到
   # gpt-oss-120b 采样退化——2000 token 上限内全部 1999 字符输出就是同一个字符
@@ -142,32 +182,6 @@ defmodule NovelAgent.Provider do
   end
 
   def degenerate_content?(_content), do: false
-
-  defp openai_tool_call(%{"id" => id, "function" => %{"name" => name, "arguments" => args}})
-       when is_binary(name) do
-    [openai_call_arguments(name, args) |> Map.put("id", id)]
-  end
-
-  defp openai_tool_call(%{"function" => %{"name" => name, "arguments" => args}})
-       when is_binary(name) do
-    [openai_call_arguments(name, args)]
-  end
-
-  defp openai_tool_call(_call), do: []
-
-  defp openai_call_arguments(name, args) do
-    call = %{"name" => name, "arguments" => decode_arguments(args)}
-    if is_binary(args), do: Map.put(call, "raw_arguments", args), else: call
-  end
-
-  defp anthropic_tool_call(%{"type" => "tool_use", "id" => id, "name" => name, "input" => input})
-       when is_binary(name) and is_map(input) do
-    [%{"id" => id, "name" => name, "arguments" => input}]
-  end
-
-  defp anthropic_tool_call(_block), do: []
-
-  defp decode_arguments(args), do: decode_tool_arguments(args)
 
   # M2 长跑实测（2026-07-20）：正文起草 10/12 次 JSON 解析失败的具体成因——模型把
   # 多段正文塞进 JSON 字符串值时，偶发漏转义段落换行（裸 0x0A 字节），JSON 语法

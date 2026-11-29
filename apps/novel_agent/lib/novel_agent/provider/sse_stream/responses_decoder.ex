@@ -19,6 +19,7 @@ defmodule NovelAgent.Provider.SSEStream.ResponsesDecoder do
   @behaviour NovelAgent.Provider.SSEStream
 
   alias NovelAgent.Provider.ResponsesWire
+  alias NovelAgent.Provider.SSEStream
   alias NovelAgent.Provider.Usage
 
   @impl true
@@ -30,8 +31,10 @@ defmodule NovelAgent.Provider.SSEStream.ResponsesDecoder do
       arguments: %{},
       usage: nil,
       model: nil,
+      native_group_error: nil,
       error: nil,
-      terminal?: false
+      terminal_event: nil,
+      incomplete_reason: nil
     }
   end
 
@@ -68,27 +71,46 @@ defmodule NovelAgent.Provider.SSEStream.ResponsesDecoder do
       tool_calls: tool_calls(indexed_items, state.arguments),
       usage: state.usage,
       model: state.model,
+      termination: termination(state),
+      native_group_error: state.native_group_error,
       error: error
     }
   end
 
   # Responses SSE 以 response.completed / response.incomplete 作为正常终止事实；
   # 流提前结束（wire 断开/截断）时不能把已收到的半截增量冒充完整响应。
-  defp terminal_error(%{terminal?: true}), do: nil
+  defp terminal_error(%{terminal_event: event}) when is_binary(event), do: nil
 
   defp terminal_error(_state) do
     %{type: :parse, message: "响应流未正常终止（缺少 response.completed/incomplete）"}
   end
 
   @impl true
-  def usage(usage, model, duration), do: usage(usage, model, duration, 0)
+  def usage(nil, model, duration), do: Usage.new(nil, nil, model, duration)
 
-  @impl true
-  def usage(nil, model, duration, missing), do: Usage.new(missing, missing, model, duration)
-
-  def usage(usage, model, duration, missing) when is_map(usage) do
-    ResponsesWire.usage(%{"usage" => usage, "model" => model}, model, duration, missing)
+  def usage(usage, model, duration) when is_map(usage) do
+    ResponsesWire.usage(%{"usage" => usage, "model" => model}, model, duration)
   end
+
+  defp termination(state) do
+    %{
+      wire: "responses",
+      event: state.terminal_event,
+      reason: state.incomplete_reason,
+      completion: completion(state.terminal_event)
+    }
+  end
+
+  defp completion("response.completed"), do: "complete"
+  defp completion("response.incomplete"), do: "incomplete"
+  defp completion(event) when event in ["response.failed", "error"], do: "failed"
+  defp completion(_event), do: "unknown"
+
+  defp incomplete_reason(%{"incomplete_details" => %{"reason" => reason}})
+       when is_binary(reason) and reason != "",
+       do: reason
+
+  defp incomplete_reason(_response), do: nil
 
   # ── 事件处理 ──────────────────────────────────────────────────────────────
 
@@ -98,11 +120,11 @@ defmodule NovelAgent.Provider.SSEStream.ResponsesDecoder do
   end
 
   defp apply_event(state, %{"type" => "response.output_item.added"} = decoded) do
-    {put_item(state, output_index(decoded), Map.get(decoded, "item")), ""}
+    {put_item(state, output_index(decoded), Map.get(decoded, "item"), :added), ""}
   end
 
   defp apply_event(state, %{"type" => "response.output_item.done"} = decoded) do
-    {put_item(state, output_index(decoded), Map.get(decoded, "item")), ""}
+    {put_item(state, output_index(decoded), Map.get(decoded, "item"), :done), ""}
   end
 
   defp apply_event(state, %{"type" => "response.output_text.delta"} = decoded) do
@@ -123,92 +145,159 @@ defmodule NovelAgent.Provider.SSEStream.ResponsesDecoder do
   end
 
   defp apply_event(state, %{"type" => "response.function_call_arguments.delta"} = decoded) do
-    key = item_key(decoded)
-
-    case Map.get(decoded, "delta") do
-      fragment when is_binary(fragment) ->
-        arguments = Map.update(state.arguments, key, fragment, &(&1 <> fragment))
-        {%{state | arguments: arguments}, fragment}
-
-      _other ->
-        {state, ""}
-    end
+    accumulate_arguments(state, decoded, :delta, Map.get(decoded, "delta"))
   end
 
   defp apply_event(state, %{"type" => "response.function_call_arguments.done"} = decoded) do
-    key = item_key(decoded)
-
-    case Map.get(decoded, "arguments") do
-      arguments when is_binary(arguments) ->
-        {%{state | arguments: Map.put(state.arguments, key, arguments)}, ""}
-
-      _other ->
-        {state, ""}
-    end
+    accumulate_arguments(state, decoded, :done, Map.get(decoded, "arguments"))
   end
 
-  defp apply_event(state, %{"type" => "response.completed", "response" => response})
-       when is_map(response) do
+  defp apply_event(state, %{"type" => event, "response" => response})
+       when event in ["response.completed", "response.incomplete"] and is_map(response) do
     {state
      |> merge_model(Map.get(response, "model"))
      |> merge_usage(Map.get(response, "usage"))
      |> merge_completed_output(Map.get(response, "output"))
-     |> Map.put(:terminal?, true), ""}
-  end
-
-  # response.incomplete 是「已生成但被截断」的合法终止事实（如 max_output_tokens）；
-  # 保留已收到内容，不当作协议失败；是否可用由上层内容/质量判据决定。
-  defp apply_event(state, %{"type" => "response.incomplete", "response" => response})
-       when is_map(response) do
-    {state
-     |> merge_model(Map.get(response, "model"))
-     |> merge_usage(Map.get(response, "usage"))
-     |> merge_completed_output(Map.get(response, "output"))
-     |> Map.put(:terminal?, true), ""}
+     |> Map.put(:terminal_event, event)
+     |> Map.put(:incomplete_reason, incomplete_reason(response)), ""}
   end
 
   defp apply_event(state, %{"type" => "response.failed", "response" => response})
        when is_map(response) do
-    {%{state | error: normalize_error(Map.get(response, "error") || response), terminal?: true},
-     ""}
+    {state
+     |> merge_model(Map.get(response, "model"))
+     |> merge_usage(Map.get(response, "usage"))
+     |> Map.put(:error, normalize_error(Map.get(response, "error") || response))
+     |> Map.put(:terminal_event, "response.failed"), ""}
   end
 
   defp apply_event(state, %{"type" => "error"} = decoded) do
-    {%{state | error: normalize_error(decoded)}, ""}
+    {%{state | error: normalize_error(decoded), terminal_event: "error"}, ""}
   end
 
   defp apply_event(state, _decoded), do: {state, ""}
 
-  defp put_item(state, index, item) when is_map(item) do
-    %{state | items: Map.put(state.items, index, item)}
+  defp put_item(state, index, item, phase)
+       when is_integer(index) and index >= 0 and is_map(item) do
+    previous = Map.get(state.items, index, %{})
+
+    cond do
+      conflicting_item_identity?(previous, item) or duplicate_item_id?(state, index, item["id"]) ->
+        mark_native_group_error(state, "conflicting_output_item_identity")
+
+      function_item?(previous) or function_item?(item) ->
+        merged = Map.merge(previous, item, &merge_observed_field/3)
+
+        state = %{state | items: Map.put(state.items, index, merged)}
+        reconcile_item_arguments(state, index, item["arguments"], phase)
+
+      true ->
+        %{state | items: Map.put(state.items, index, item)}
+    end
   end
 
-  defp put_item(state, _index, _item), do: state
+  defp put_item(state, _index, _item, _phase),
+    do: mark_native_group_error(state, "invalid_output_item_index")
 
-  # completed 事件的 response.output 是完整输出事实；done item 缺失时用它补全
-  # （真实 SSE 正常会发 output_item.done，这里只做同一事实的兜底，不伪造内容）。
+  # A later event omitting a field is not a new observation of that field.
+  defp merge_observed_field(_key, old, nil), do: old
+  defp merge_observed_field(_key, _old, new), do: new
+
+  defp conflicting_item_identity?(previous, item) do
+    if function_item?(previous) or function_item?(item) do
+      Enum.any?(["type", "id", "call_id", "name"], fn key ->
+        old = previous[key]
+        new = item[key]
+        not is_nil(old) and not is_nil(new) and old != new
+      end)
+    else
+      false
+    end
+  end
+
+  defp duplicate_item_id?(state, index, id) when is_binary(id) and id != "" do
+    Enum.any?(state.items, fn {other_index, item} -> other_index != index and item["id"] == id end)
+  end
+
+  defp duplicate_item_id?(_state, _index, _id), do: false
+
+  defp function_item?(%{"type" => "function_call"}), do: true
+  defp function_item?(_), do: false
+
+  defp reconcile_item_arguments(state, _index, nil, _phase), do: state
+  defp reconcile_item_arguments(state, _index, "", :added), do: state
+
+  defp reconcile_item_arguments(state, index, raw, phase) when is_binary(raw) do
+    case Map.get(state.arguments, index) do
+      nil ->
+        put_arguments(state, index, raw, phase != :added)
+
+      %{raw: ^raw, complete?: complete?} ->
+        put_arguments(state, index, raw, complete? or phase != :added)
+
+      _ ->
+        mark_native_group_error(state, "conflicting_tool_arguments")
+    end
+  end
+
+  defp reconcile_item_arguments(state, _index, _raw, _phase),
+    do: mark_native_group_error(state, "invalid_tool_arguments_frame")
+
+  defp accumulate_arguments(state, decoded, phase, raw) do
+    index = output_index(decoded)
+
+    if is_integer(index) and index >= 0 and is_binary(raw) and
+         argument_item_matches?(state, index, decoded) do
+      update_argument_evidence(state, index, phase, raw)
+    else
+      {mark_native_group_error(state, "orphan_or_conflicting_tool_arguments"), ""}
+    end
+  end
+
+  defp argument_item_matches?(state, index, decoded) do
+    item = Map.get(state.items, index)
+    id = Map.get(decoded, "item_id")
+    function_item?(item) and (is_nil(id) or id == item["id"])
+  end
+
+  defp update_argument_evidence(state, index, :delta, fragment) do
+    case Map.get(state.arguments, index) do
+      %{complete?: true} ->
+        {mark_native_group_error(state, "tool_arguments_after_done"), ""}
+
+      previous ->
+        raw = if previous, do: previous.raw, else: ""
+        {put_arguments(state, index, raw <> fragment, false), fragment}
+    end
+  end
+
+  defp update_argument_evidence(state, index, :done, raw),
+    do: {reconcile_item_arguments(state, index, raw, :done), ""}
+
+  defp put_arguments(state, index, raw, complete?),
+    do: %{state | arguments: Map.put(state.arguments, index, %{raw: raw, complete?: complete?})}
+
+  # A present final output list must reconcile every observed tool position.
+  # Complete items observed only in that list still constitute real provider evidence.
   defp merge_completed_output(state, output) when is_list(output) do
-    Enum.reduce(Enum.with_index(output), state, fn {item, index}, current ->
-      if Map.has_key?(current.items, index) do
-        current
-      else
-        put_item(current, index, item)
-      end
-    end)
+    if missing_tool_item?(state.items, length(output)) do
+      mark_native_group_error(state, "missing_final_tool_item")
+    else
+      Enum.reduce(Enum.with_index(output), state, fn {item, index}, current ->
+        put_item(current, index, item, :terminal)
+      end)
+    end
   end
 
   defp merge_completed_output(state, _output), do: state
 
-  defp output_index(decoded) do
-    case Map.get(decoded, "output_index") do
-      index when is_integer(index) and index >= 0 -> index
-      _other -> 0
-    end
-  end
+  defp missing_tool_item?(items, count),
+    do: Enum.any?(items, fn {index, item} -> index >= count and function_item?(item) end)
 
-  defp item_key(decoded) do
-    Map.get(decoded, "item_id") || "output_index:#{output_index(decoded)}"
-  end
+  defp output_index(decoded), do: Map.get(decoded, "output_index")
+
+  defp mark_native_group_error(state, reason),
+    do: SSEStream.mark_native_group_error(state, reason)
 
   defp text_delta(%{"type" => "response.output_text.delta"} = decoded) do
     case Map.get(decoded, "delta") do
@@ -240,27 +329,12 @@ defmodule NovelAgent.Provider.SSEStream.ResponsesDecoder do
     |> Enum.flat_map(&ResponsesWire.function_call_item/1)
   end
 
-  # function_call item 的 arguments 若在 done item 中缺失，用
-  # function_call_arguments.delta/.done 的累积字节补齐；不改变其它字段。
-  #
-  # 累积键与 item 身份必须同源：delta/.done 事件按 `item_key/1`（item_id 或
-  # `output_index:N`）累积；done item 里只有 `id`（= item_id）与 `call_id`
-  # （工具身份，不用于参数累积）。此前用 call_id 兜底查以 item_id 为键的 map
-  # 永远查不到，属于错配兜底；这里只按 item id / output_index 同一语义查找。
+  # Argument bytes are accumulated by the validated output position. An item
+  # with omitted final arguments may use only the actual evidence for its slot.
   defp merge_arguments(%{"type" => "function_call"} = item, arguments, index) do
-    keys =
-      [Map.get(item, "id"), "output_index:#{index}"]
-      |> Enum.reject(&(is_nil(&1) or &1 == ""))
-
-    case Map.get(item, "arguments") do
-      raw when is_binary(raw) and raw != "" ->
-        item
-
-      _other ->
-        case Enum.find_value(keys, &Map.get(arguments, &1)) do
-          raw when is_binary(raw) -> Map.put(item, "arguments", raw)
-          _missing -> item
-        end
+    case Map.get(arguments, index) do
+      %{raw: raw} -> Map.put(item, "arguments", raw)
+      nil -> item
     end
   end
 

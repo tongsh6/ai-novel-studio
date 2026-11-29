@@ -211,7 +211,24 @@ defmodule NovelApplication.AgentNarrativeSourceTest do
     source_call = Map.put(original, :raw_arguments, Jason.encode!(args))
     output = %{provider_output("") | content: %{text: "", tool_calls: [source_call]}}
     result = %{provider_output: output}
-    assert :ok = AgentNarrativeSource.verify_tool_call(result, original)
+    assert :ok = AgentNarrativeSource.verify_tool_call(result, source_call)
+
+    # A semantic match is not proof that the actual provider argument bytes survived.
+    for raw <- [nil, Jason.encode!(args, pretty: true), Jason.encode!(hd(changed_args))] do
+      assert {:error, :tool_call_not_bound_to_provider_output} =
+               AgentNarrativeSource.verify_tool_call(
+                 result,
+                 Map.put(original, :raw_arguments, raw)
+               )
+    end
+
+    # A run-local canonical id may differ; the actual provider id and bytes do not.
+    canonical =
+      source_call
+      |> Map.put(:id, "canonical-question:2")
+      |> Map.put(:provider_call_id, original.id)
+
+    assert :ok = AgentNarrativeSource.verify_tool_call(result, canonical)
 
     assert {:ok, source} =
              AgentNarrativeSource.from_tool_call_narrative(

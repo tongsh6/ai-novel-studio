@@ -48,19 +48,16 @@ defmodule NovelAgent.Provider.Usage do
   从 OpenAI 兼容响应体构造（`usage.prompt_tokens` / `usage.completion_tokens`）。
 
   LM Studio / DeepSeek / OpenAI 兼容矩阵共用此入口。缓存命中优先读
-  `prompt_tokens_details.cached_tokens`（OpenAI / LM Studio），兼容
-  `prompt_cache_hit_tokens`（DeepSeek）。显式 missing=nil 保留未观察字段；默认0保持完整响应既有行为。
+  `prompt_tokens_details.cached_tokens`，再读其他供应商缓存字段。
+  未观察的 token 数保持 nil，显式报告的 0 保留，与响应终态无关。
   """
   @spec from_openai_response(map(), String.t() | nil, non_neg_integer()) :: t()
-  @spec from_openai_response(map(), String.t() | nil, non_neg_integer(), non_neg_integer() | nil) ::
-          t()
-  def from_openai_response(resp_body, fallback_model, latency_ms, missing \\ 0)
-      when is_map(resp_body) do
+  def from_openai_response(resp_body, fallback_model, latency_ms) when is_map(resp_body) do
     usage = resp_body["usage"] || %{}
 
     new(
-      usage["prompt_tokens"] || missing,
-      usage["completion_tokens"] || missing,
+      usage["prompt_tokens"],
+      usage["completion_tokens"],
       resp_body["model"] || fallback_model,
       latency_ms,
       usage["prompt_tokens_details"]["cached_tokens"] ||
@@ -69,21 +66,14 @@ defmodule NovelAgent.Provider.Usage do
     )
   end
 
-  @doc "从 Anthropic usage 构造；显式 missing=nil 保留未知字段，默认0保持完整响应既有行为。"
+  @doc "从 Anthropic usage 构造，保留实际观察值及未知字段。"
   @spec from_anthropic_response(map(), String.t() | nil, non_neg_integer()) :: t()
-  @spec from_anthropic_response(
-          map(),
-          String.t() | nil,
-          non_neg_integer(),
-          non_neg_integer() | nil
-        ) :: t()
-  def from_anthropic_response(resp_body, fallback_model, latency_ms, missing \\ 0)
-      when is_map(resp_body) do
+  def from_anthropic_response(resp_body, fallback_model, latency_ms) when is_map(resp_body) do
     usage = resp_body["usage"] || %{}
 
     new(
-      usage["input_tokens"] || missing,
-      usage["output_tokens"] || missing,
+      usage["input_tokens"],
+      usage["output_tokens"],
       resp_body["model"] || fallback_model,
       latency_ms,
       usage["cache_read_input_tokens"]

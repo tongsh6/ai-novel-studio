@@ -344,6 +344,7 @@ defmodule NovelApplication.JudgmentProtocol do
 
   defp handle_provider_error(exchange, transcript, input, profile, attempt, reason) do
     if not exchange.runtime_owned? and
+         NativeToolExchange.transport_retryable?(reason) and
          NativeToolExchange.capacity_possible?(exchange.limit, attempt) do
       LogEmit.emit(:judgment, :provider_retry, :start, %{
         attempt: attempt,
@@ -515,6 +516,9 @@ defmodule NovelApplication.JudgmentProtocol do
 
   defp correction_content({:invalid_tool_combination, _detail}),
     do: correction_content(:invalid_tool_combination)
+
+  defp correction_content({:invalid_native_tool_arguments, feedback}),
+    do: feedback.message
 
   defp correction_content({:invalid_tool_arguments, detail}),
     do: JudgmentToolContract.invalid_arguments_guidance(detail)
@@ -695,6 +699,9 @@ defmodule NovelApplication.JudgmentProtocol do
   defp validation_reason_code({:invalid_alternative_operation_refs, _detail}),
     do: "invalid_alternative_operation_refs"
 
+  defp validation_reason_code({:invalid_native_tool_arguments, _feedback}),
+    do: "invalid_native_tool_arguments"
+
   defp validation_reason_code({:invalid_tool_arguments, _detail}), do: "invalid_tool_arguments"
   defp validation_reason_code({_, reason}) when is_atom(reason), do: Atom.to_string(reason)
   defp validation_reason_code(reason) when is_atom(reason), do: Atom.to_string(reason)
@@ -866,7 +873,8 @@ defmodule NovelApplication.JudgmentProtocol do
       |> Map.get(:options, [])
       |> Keyword.put(:profile, profile)
 
-    with :ok <- validate_tools(calls, profile),
+    with :ok <- validate_native_arguments(result),
+         :ok <- validate_tools(calls, profile),
          {:ok, operation, args, call} <- operation(calls, profile),
          {:ok, text, source} <- narrative(operation, result, call, args),
          :ok <- validate_operation(operation, args, options) do
@@ -876,6 +884,13 @@ defmodule NovelApplication.JudgmentProtocol do
   end
 
   defp decode(_, _, _), do: {:error, :invalid_judgment_result}
+
+  defp validate_native_arguments(result) do
+    case NativeToolExchange.argument_feedback(result) do
+      nil -> :ok
+      feedback -> {:error, {:invalid_native_tool_arguments, feedback}}
+    end
+  end
 
   defp validate_tools(calls, profile) do
     case JudgmentToolContract.validate(calls, profile) do

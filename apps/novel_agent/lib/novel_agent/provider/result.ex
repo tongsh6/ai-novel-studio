@@ -15,6 +15,7 @@ defmodule NovelAgent.Provider.Result do
   defstruct [
     :content,
     :usage,
+    :termination,
     tool_calls: [],
     provider_state: %{},
     provider_call_ref: nil,
@@ -26,6 +27,7 @@ defmodule NovelAgent.Provider.Result do
   @type t :: %__MODULE__{
           content: String.t(),
           usage: Usage.t() | nil,
+          termination: map() | nil,
           tool_calls: [map()],
           provider_state: map(),
           provider_call_ref: String.t() | nil,
@@ -40,6 +42,7 @@ defmodule NovelAgent.Provider.Result do
     %__MODULE__{
       content: content,
       usage: usage,
+      termination: Keyword.get(opts, :termination),
       tool_calls: normalize_tool_calls(Keyword.get(opts, :tool_calls, [])),
       provider_state: Keyword.get(opts, :provider_state, %{})
     }

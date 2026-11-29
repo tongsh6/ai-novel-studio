@@ -389,6 +389,7 @@ defmodule NovelApplication.ProviderActivityProjectorTest do
               model: body.model,
               choices: [
                 %{
+                  index: 0,
                   delta: %{
                     tool_calls: [
                       %{

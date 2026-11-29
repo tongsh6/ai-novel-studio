@@ -144,7 +144,9 @@ defmodule NovelAgent.Provider.NativeToolExchange do
 
     retry_or_finish(
       %{
-        retryable: operation.retry_transport == true and not operation.runtime_owned?,
+        retryable:
+          operation.retry_transport == true and not operation.runtime_owned? and
+            transport_retryable?(reason),
         notice: {:provider, reason, state.count},
         final: parsed
       },
@@ -159,6 +161,14 @@ defmodule NovelAgent.Provider.NativeToolExchange do
   defp accept_response(result, state, operation, actual_request) do
     {ir, result} = RequestIR.append_assistant_result(state.ir, result)
     state = %{state | ir: ir, result: result}
+
+    case argument_feedback(result) do
+      nil -> accept_parsed_response(state, operation, actual_request)
+      feedback -> reject_validation(feedback, state, operation)
+    end
+  end
+
+  defp accept_parsed_response(state, operation, actual_request) do
     parsed = parse_response(state, operation, actual_request)
 
     case parsed.status do
@@ -167,6 +177,29 @@ defmodule NovelAgent.Provider.NativeToolExchange do
 
       :error ->
         reject_protocol(parsed, response_feedback(operation, parsed), state, operation)
+    end
+  end
+
+  @doc "Structural parameter rejection shared by native and judgment exchanges."
+  def argument_feedback(result) do
+    indexes =
+      result
+      |> field(:tool_calls)
+      |> List.wrap()
+      |> Enum.with_index()
+      |> Enum.reject(fn {call, _index} -> is_map(field(call, :arguments)) end)
+      |> Enum.map(&elem(&1, 1))
+
+    case indexes do
+      [] ->
+        nil
+
+      _ ->
+        %{
+          reason_code: "invalid_native_tool_arguments",
+          detail: %{invalid_call_indexes: indexes},
+          message: "原生工具参数不是有效 JSON 对象。请按当前工具参数契约重新提交完整对象，保持原作者目标、来源、范围与权限不变。"
+        }
     end
   end
 
@@ -353,6 +386,9 @@ defmodule NovelAgent.Provider.NativeToolExchange do
 
   defp capacity_possible?(state), do: capacity_possible?(state.max_calls, state.count)
 
+  @doc "An explicit non-retryable provider fact cannot be overridden by an independent exchange."
+  def transport_retryable?(reason), do: field(reason, :retryable) != false
+
   @doc "Capacity for a further logical request; runtime nil delegates to actual Gateway admission."
   def capacity_possible?(nil, _count), do: true
   def capacity_possible?(max, count), do: count < max
@@ -395,7 +431,14 @@ defmodule NovelAgent.Provider.NativeToolExchange do
   end
 
   defp call_signature(call) do
-    {field(call, :name), RequestIR.json_value(field(call, :arguments))}
+    arguments = field(call, :arguments)
+
+    evidence =
+      if is_map(arguments),
+        do: RequestIR.json_value(arguments),
+        else: {:invalid_raw, field(call, :raw_arguments)}
+
+    {field(call, :name), evidence}
   end
 
   defp normalize_max_provider_calls(value) when is_integer(value) and value >= 0,

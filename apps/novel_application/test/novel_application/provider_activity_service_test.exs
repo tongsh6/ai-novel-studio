@@ -124,6 +124,175 @@ defmodule NovelApplication.ProviderActivityServiceTest do
     end
   end
 
+  # Independent wire cases: absent, explicit zero, partial and complete measurements.
+  # The adapter is real; eventsource bytes are controlled, not a live provider response.
+  for {decoder, wire} <- [
+        {ChatDecoder, :chat},
+        {AnthropicDecoder, :anthropic},
+        {ResponsesDecoder, :responses}
+      ],
+      {sample, input, output} <- [
+        {:absent, nil, nil},
+        {:zero, 0, 0},
+        {:partial, 17, nil},
+        {:complete, 17, 3}
+      ] do
+    test "successful #{wire} #{sample} usage preserves wire facts through persisted activity", %{
+      work: work,
+      session: session
+    } do
+      decoder = unquote(decoder)
+      wire = unquote(wire)
+      input = unquote(input)
+      output = unquote(output)
+
+      turn_id = "turn-provider-query"
+      run_id = "run-provider-query"
+      seed_provider_activity!(work.id, session.id, turn_id, run_id)
+
+      {input_key, output_key} = wire_usage_keys(wire)
+
+      usage =
+        [{input_key, input}, {output_key, output}]
+        |> Enum.reject(fn {_key, value} -> is_nil(value) end)
+        |> Map.new()
+
+      frames = usage_response_frames(wire, usage)
+      id = Integer.to_string(System.unique_integer([:positive]))
+
+      ctx = %{
+        provider_name: :openai,
+        model_name: "fixture",
+        provider_call_ref: "pcall-usage-" <> id,
+        provider_run_id: "prun-usage-" <> id,
+        purpose: :conversation,
+        owner_refs: %{}
+      }
+
+      source = fn _, _, opts, on_data ->
+        opts[:on_request_attempt].()
+        Enum.each(frames, fn frame -> :cont = on_data.(frame) end)
+        {:ok, 200, ""}
+      end
+
+      owner = self()
+      log = fn _, _, _, result, _ -> send(owner, {:usage_log, result}) end
+
+      execution =
+        SSEStream.execute(
+          %{
+            ctx: ctx,
+            state: %{model: "fixture", eventsource_fn: source, log_fn: log},
+            body: %{},
+            url: "http://fixture",
+            request_opts: [],
+            provider: "openai",
+            label: "fixture",
+            log_vendor: "openai"
+          },
+          decoder
+        )
+
+      assert {:ok, facts} = execution
+      assert facts.result.content == "完整正文"
+      assert facts.result.usage.input_tokens == input
+      assert facts.result.usage.output_tokens == output
+      assert facts.output.usage.input_tokens == input
+      assert facts.output.usage.output_tokens == output
+      assert_receive {:usage_log, {:ok, _, %{usage: log_usage}}}
+      assert log_usage.input_tokens == input
+      assert log_usage.output_tokens == output
+
+      assert :ok =
+               ProviderRunLog.record_execution(execution, %{
+                 agent_run_id: run_id,
+                 work_id: work.id,
+                 session_id: session.id,
+                 parent_turn_ref: turn_id
+               })
+
+      stored = ProviderRunLog.get_output(ctx.provider_run_id)
+      assert Map.fetch!(stored.usage, "input_tokens") == input
+      assert Map.fetch!(stored.usage, "output_tokens") == output
+      events = ProviderRunLog.list_events(ctx.provider_run_id)
+
+      assert [%{payload: %{"usage" => persisted_usage}}] =
+               Enum.filter(events, &(&1.event_type == "usage_recorded"))
+
+      assert persisted_usage == stored.usage
+
+      assert {:ok, activity} =
+               ProviderActivityService.fetch_turn_activity(work.id, session.id, turn_id)
+
+      assert activity.totals.provider_run_count == 2
+
+      expected_total = expected_activity_total(input, output)
+
+      assert activity.totals.total_tokens == expected_total
+    end
+  end
+
+  defp wire_usage_keys(:chat), do: {"prompt_tokens", "completion_tokens"}
+  defp wire_usage_keys(_wire), do: {"input_tokens", "output_tokens"}
+
+  defp expected_activity_total(input, output) when is_integer(input) and is_integer(output),
+    do: 21 + input + output
+
+  defp expected_activity_total(_input, _output), do: nil
+
+  defp usage_response_frames(:chat, usage) do
+    [
+      usage_sse(%{"choices" => [%{"delta" => %{"content" => "完整正文"}, "finish_reason" => nil}]}),
+      usage_sse(%{"choices" => [%{"delta" => %{}, "finish_reason" => "stop"}]})
+    ] ++
+      if(map_size(usage) > 0, do: [usage_sse(%{"choices" => [], "usage" => usage})], else: []) ++
+      ["data: [DONE]\n\n"]
+  end
+
+  defp usage_response_frames(:anthropic, usage) do
+    start = %{"model" => "fixture"}
+
+    start =
+      if Map.has_key?(usage, "input_tokens"),
+        do: Map.put(start, "usage", Map.take(usage, ["input_tokens"])),
+        else: start
+
+    delta = %{"type" => "message_delta", "delta" => %{"stop_reason" => "end_turn"}}
+
+    delta =
+      if Map.has_key?(usage, "output_tokens"),
+        do: Map.put(delta, "usage", Map.take(usage, ["output_tokens"])),
+        else: delta
+
+    Enum.map(
+      [
+        %{"type" => "message_start", "message" => start},
+        %{
+          "type" => "content_block_delta",
+          "delta" => %{"type" => "text_delta", "text" => "完整正文"}
+        },
+        delta,
+        %{"type" => "message_stop"}
+      ],
+      &usage_sse/1
+    )
+  end
+
+  defp usage_response_frames(:responses, usage) do
+    response = %{"model" => "fixture", "output" => []}
+    response = if map_size(usage) > 0, do: Map.put(response, "usage", usage), else: response
+
+    Enum.map(
+      [
+        %{"type" => "response.output_text.delta", "delta" => "完整正文"},
+        %{"type" => "response.completed", "response" => response}
+      ],
+      &usage_sse/1
+    )
+  end
+
+  defp usage_sse(payload), do: "data: #{Jason.encode!(payload)}\n\n"
+
   test "returns author-safe provider activity for one scoped turn", %{
     work: work,
     session: session

@@ -125,7 +125,7 @@ export interface ProviderRunActivitySnapshot {
   totals: {
     provider_run_count?: number;
     provider_call_refs?: string[];
-    total_tokens?: number;
+    total_tokens?: number | null;
     content_length?: number;
   };
 }

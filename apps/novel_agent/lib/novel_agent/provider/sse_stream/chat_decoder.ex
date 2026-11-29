@@ -2,13 +2,13 @@ defmodule NovelAgent.Provider.SSEStream.ChatDecoder do
   @moduledoc """
   OpenAI-compatible Chat Completions SSE decoder（VS-00L §6.1 / I-ART-8）。
 
-  逐帧累积 `choices[].delta.content` 与 `choices[].delta.tool_calls[]`：
-  工具调用按 `index` 无损拼接原始参数字节，结束后交给与非流式响应同一个
-  `Provider.extract_openai_tool_calls/1` 归一，避免第二套解析语义。
+  逐帧累积正文与原生工具调用。工具调用按 choice/index 拼接原始参数字节，
+  每个成员交给 Provider 共同归一；非法成员不能在解析时消失。
   """
 
   @behaviour NovelAgent.Provider.SSEStream
 
+  alias NovelAgent.Provider.SSEStream
   alias NovelAgent.Provider.Usage
 
   @impl true
@@ -19,7 +19,9 @@ defmodule NovelAgent.Provider.SSEStream.ChatDecoder do
       usage: nil,
       model: nil,
       private_reasoning: [],
+      finish_reasons: [],
       terminal?: false,
+      native_group_error: nil,
       error: nil
     }
   end
@@ -43,6 +45,7 @@ defmodule NovelAgent.Provider.SSEStream.ChatDecoder do
       |> merge_usage(Map.get(decoded, "usage"))
       |> merge_model(Map.get(decoded, "model"))
       |> merge_private_reasoning(decoded)
+      |> collect_finish_reasons(decoded)
       |> merge_tool_calls(decoded)
 
     text = delta_content(decoded)
@@ -64,18 +67,52 @@ defmodule NovelAgent.Provider.SSEStream.ChatDecoder do
       usage: state.usage,
       model: state.model,
       private_reasoning: state.private_reasoning |> Enum.reverse() |> Enum.join(),
+      termination: termination(state),
+      native_group_error: state.native_group_error,
       error: state.error || terminal_error(state)
     }
   end
 
   @impl true
-  def usage(usage, model, duration), do: usage(usage, model, duration, 0)
+  def usage(nil, model, duration), do: Usage.new(nil, nil, model, duration)
 
-  @impl true
-  def usage(nil, model, duration, missing), do: Usage.new(missing, missing, model, duration)
+  def usage(usage, model, duration) when is_map(usage) do
+    Usage.from_openai_response(%{"usage" => usage, "model" => model}, model, duration)
+  end
 
-  def usage(usage, model, duration, missing) when is_map(usage) do
-    Usage.from_openai_response(%{"usage" => usage, "model" => model}, model, duration, missing)
+  defp collect_finish_reasons(state, %{"choices" => choices}) when is_list(choices) do
+    reasons =
+      for %{"finish_reason" => reason} = choice <- choices,
+          is_binary(reason) and reason != "",
+          do: %{index: Map.get(choice, "index"), reason: reason}
+
+    %{state | finish_reasons: Enum.reverse(reasons, state.finish_reasons)}
+  end
+
+  defp collect_finish_reasons(state, _decoded), do: state
+
+  defp termination(state) do
+    choices = Enum.reverse(state.finish_reasons)
+    reasons = choices |> Enum.map(& &1.reason) |> Enum.uniq()
+    reason = if length(reasons) == 1, do: hd(reasons)
+
+    %{
+      wire: "chat_completions",
+      event: if(state.terminal?, do: "[DONE]"),
+      reason: reason,
+      choice_finish_reasons: choices,
+      completion: completion(state.terminal?, reasons)
+    }
+  end
+
+  defp completion(false, _reasons), do: "unknown"
+
+  defp completion(true, reasons) do
+    cond do
+      Enum.any?(reasons, &(&1 in ["length", "content_filter"])) -> "incomplete"
+      reasons != [] and Enum.all?(reasons, &(&1 in ["stop", "tool_calls"])) -> "complete"
+      true -> "unknown"
+    end
   end
 
   defp terminal_error(%{terminal?: true}), do: nil
@@ -150,7 +187,9 @@ defmodule NovelAgent.Provider.SSEStream.ChatDecoder do
         |> Map.get("delta", %{})
         |> Map.get("tool_calls", [])
         |> Enum.reduce({current, fragments}, fn delta, {current, fragments} ->
-          {next_state, fragment} = merge_tool_call_delta(delta, current)
+          {next_state, fragment} =
+            merge_tool_call_delta(delta, Map.get(choice, "index"), current)
+
           {next_state, [fragment | fragments]}
         end)
       end)
@@ -160,52 +199,68 @@ defmodule NovelAgent.Provider.SSEStream.ChatDecoder do
 
   defp merge_tool_calls(state, _decoded), do: {state, ""}
 
-  defp merge_tool_call_delta(delta, %{tool_calls: entries} = state) when is_map(delta) do
-    index = normalize_tool_call_index(Map.get(delta, "index"))
-    entry = Map.get(entries, index, %{id: nil, name: nil, arguments: ""})
-    function = Map.get(delta, "function") || %{}
-    fragment = arguments_fragment(Map.get(function, "arguments"))
-
-    entry = %{
-      id: present_string(entry.id) || present_string(Map.get(delta, "id")),
-      name: present_string(entry.name) || present_string(Map.get(function, "name")),
-      arguments: entry.arguments <> fragment
-    }
-
-    {%{state | tool_calls: Map.put(entries, index, entry)}, fragment}
+  defp merge_tool_call_delta(%{"index" => index} = delta, choice_index, state)
+       when is_integer(index) and index >= 0 and is_integer(choice_index) and choice_index >= 0 do
+    slot = {choice_index, index}
+    entry = Map.get(state.tool_calls, slot, %{id: nil, name: nil, arguments: nil})
+    merge_identified_delta(state, slot, entry, delta)
   end
 
-  defp merge_tool_call_delta(_delta, state), do: {state, ""}
+  defp merge_tool_call_delta(_delta, _choice_index, state),
+    do: reject_native_group(state, "invalid_tool_index")
 
-  defp normalize_tool_call_index(index) when is_integer(index) and index >= 0, do: index
-  defp normalize_tool_call_index(_index), do: 0
+  defp merge_identified_delta(state, slot, entry, delta) do
+    function = Map.get(delta, "function") || %{}
+    id = present_string(Map.get(delta, "id"))
+    name = present_string(Map.get(function, "name"))
+
+    case identity_violation(entry, id, name) do
+      nil ->
+        arguments = Map.get(function, "arguments")
+
+        entry = %{
+          id: entry.id || id,
+          name: entry.name || name,
+          arguments: merge_arguments(entry.arguments, arguments)
+        }
+
+        {%{state | tool_calls: Map.put(state.tool_calls, slot, entry)},
+         arguments_fragment(arguments)}
+
+      reason ->
+        reject_native_group(state, reason)
+    end
+  end
+
+  defp identity_violation(%{id: nil, name: nil}, nil, nil), do: "orphan_tool_arguments"
+
+  defp identity_violation(entry, id, name) do
+    if identity_conflict?(entry.id, id) or identity_conflict?(entry.name, name),
+      do: "conflicting_tool_identity"
+  end
+
+  defp identity_conflict?(previous, current),
+    do: not is_nil(previous) and not is_nil(current) and previous != current
+
+  defp reject_native_group(state, reason),
+    do: {SSEStream.mark_native_group_error(state, reason), ""}
 
   defp present_string(value) when is_binary(value) and value != "", do: value
   defp present_string(_value), do: nil
+
+  defp merge_arguments(previous, fragment) when is_binary(fragment),
+    do: (previous || "") <> fragment
+
+  defp merge_arguments(previous, _fragment), do: previous
 
   defp arguments_fragment(arguments) when is_binary(arguments), do: arguments
   defp arguments_fragment(_arguments), do: ""
 
   defp completed_tool_calls(entries) do
-    payloads =
-      entries
-      |> Enum.sort_by(fn {index, _entry} -> index end)
-      |> Enum.map(fn {_index, entry} -> tool_call_payload(entry) end)
-      |> Enum.reject(&is_nil/1)
-
-    NovelAgent.Provider.extract_openai_tool_calls(%{"tool_calls" => payloads})
+    entries
+    |> Enum.sort_by(fn {index, _entry} -> index end)
+    |> Enum.map(fn {_index, entry} ->
+      NovelAgent.Provider.native_tool_call(entry.id, entry.name, entry.arguments)
+    end)
   end
-
-  defp tool_call_payload(%{name: name} = entry) when is_binary(name) and name != "" do
-    function =
-      case entry.arguments do
-        "" -> %{"name" => name}
-        arguments -> %{"name" => name, "arguments" => arguments}
-      end
-
-    call = %{"function" => function}
-    if entry.id, do: Map.put(call, "id", entry.id), else: call
-  end
-
-  defp tool_call_payload(_entry), do: nil
 end

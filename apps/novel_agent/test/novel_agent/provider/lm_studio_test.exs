@@ -417,7 +417,7 @@ defmodule NovelAgent.Provider.LMStudioTest do
   end
 
   defp sse_delta_tool_call(tool_call) do
-    payload = %{"choices" => [%{"delta" => %{"tool_calls" => [tool_call]}}]}
+    payload = %{"choices" => [%{"index" => 0, "delta" => %{"tool_calls" => [tool_call]}}]}
     "data: #{Jason.encode!(payload)}\n\n"
   end
 

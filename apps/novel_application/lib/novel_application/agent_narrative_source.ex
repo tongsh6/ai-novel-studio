@@ -108,9 +108,7 @@ defmodule NovelApplication.AgentNarrativeSource do
          [original] <- provider_tool_calls(output),
          {:ok, ^original} <- provider_tool_call(output, map_get(call, :name)),
          true <- original_id == map_get(original, :id),
-         true <-
-           RequestIR.json_value(Provider.decode_tool_arguments(map_get(call, :arguments))) ==
-             RequestIR.json_value(source_tool_arguments(original)) do
+         true <- same_tool_arguments?(original, call) do
       :ok
     else
       _ -> {:error, :tool_call_not_bound_to_provider_output}
@@ -119,6 +117,17 @@ defmodule NovelApplication.AgentNarrativeSource do
 
   def verify_tool_call(_provider_result, _call),
     do: {:error, :tool_call_not_bound_to_provider_output}
+
+  defp same_tool_arguments?(original, call) do
+    source = source_tool_arguments(original)
+    original_args = Provider.decode_tool_arguments(map_get(original, :arguments))
+    arguments = Provider.decode_tool_arguments(map_get(call, :arguments))
+
+    is_map(source) and is_map(original_args) and is_map(arguments) and
+      map_get(original, :raw_arguments) == map_get(call, :raw_arguments) and
+      RequestIR.json_value(original_args) == RequestIR.json_value(source) and
+      RequestIR.json_value(arguments) == RequestIR.json_value(source)
+  end
 
   @source_types ["provider_output", "provider_output_tool_narrative"]
 

@@ -443,7 +443,7 @@ defmodule NovelAgent.Provider.AnthropicTest do
       ir =
         ir_provider_ir(%{
           call:
-            RequestIR.tool_call_block("read_character", %{}, "call-1")
+            RequestIR.tool_call_block("read_character", nil, "call-1")
             |> Map.put(:raw_arguments, "{\"query\":}")
         })
 
