@@ -632,7 +632,20 @@ defmodule NovelApplication.WorkArchiveServiceTest do
 
     for {facet, key} <- [{"characters", :characters}, {"chapters", :chapters}] do
       assert {:ok, directory} = ExplorationService.run(work.id, "archive_read", facet)
-      assert directory.facts == %{key => [], :total_count => 0, :returned_count => 0}
+
+      assert Map.take(directory.facts, [key, :total_count, :returned_count]) ==
+               %{key => [], :total_count => 0, :returned_count => 0}
+
+      if facet == "chapters" do
+        assert directory.facts.volume_count == 0
+
+        assert directory.facts.system_rules.chapter_numbering.seq_scope ==
+                 "work_unique_positive_integer"
+      else
+        refute Map.has_key?(directory.facts, :system_rules)
+        refute Map.has_key?(directory.facts, :volume_count)
+      end
+
       assert directory.refs == []
       assert directory.versions == %{}
       assert directory.next_offset == nil
@@ -660,7 +673,12 @@ defmodule NovelApplication.WorkArchiveServiceTest do
 
       scene =
         Repo.insert!(
-          Scene.changeset(%Scene{}, %{work_id: work.id, chapter_id: chapter.id, title: "场", seq: 1})
+          Scene.changeset(%Scene{}, %{
+            work_id: work.id,
+            chapter_id: chapter.id,
+            title: "场",
+            seq: 1
+          })
         )
 
       insert_draft(work.id, scene.id, "顾青挑亮灯芯，收起账册。", AdoptionStatus.accepted())
@@ -669,9 +687,11 @@ defmodule NovelApplication.WorkArchiveServiceTest do
     assert {:ok, directory} = ExplorationService.run(work.id, "archive_read", "chapters")
     projected_dir = ExplorationService.request_observation(directory)
 
-    assert projected_dir.coverage.volume_count == 1
+    assert projected_dir.content.facts.volume_count == 1
+    refute Map.has_key?(projected_dir.coverage, :volume_count)
+    refute Map.has_key?(projected_dir.coverage, :chapter_numbering)
 
-    assert projected_dir.coverage.chapter_numbering == %{
+    assert projected_dir.content.facts.system_rules.chapter_numbering == %{
              identity_field: "ref",
              display_number_source: "seq",
              seq_scope: "work_unique_positive_integer",
@@ -680,9 +700,110 @@ defmodule NovelApplication.WorkArchiveServiceTest do
              title_prefix_role: "display_only"
            }
 
-    assert projected_dir.coverage.coverage_note =~ "真实章号取全书唯一正整数 seq"
-    assert projected_dir.coverage.coverage_note =~ "不按卷归零"
-    assert projected_dir.coverage.coverage_note =~ "不能证明作者的跨卷历史约定或未记录的设计动机"
+    assert projected_dir.coverage.coverage_note =~ "不代表对象详情、正文"
+    refute projected_dir.coverage.coverage_note =~ "系统章号规则"
+    assert Enum.map(projected_dir.content.facts.chapters, & &1.seq) == [1, 3]
+
+    # Independently exercise the actual domain and storage constraints across volumes.
+    second = Repo.insert!(Volume.changeset(%Volume{}, %{work_id: work.id, title: "第二卷", seq: 2}))
+    old_title = "第01章：旧编号"
+
+    second_chapter =
+      Repo.insert!(
+        Chapter.changeset(%Chapter{}, %{
+          work_id: work.id,
+          volume_id: second.id,
+          title: old_title,
+          seq: 5
+        })
+      )
+
+    assert {:error, changeset} =
+             Repo.insert(
+               Chapter.changeset(%Chapter{}, %{
+                 work_id: work.id,
+                 volume_id: second.id,
+                 title: "重复章号",
+                 seq: 1
+               })
+             )
+
+    assert Keyword.has_key?(changeset.errors, :seq)
+
+    assert {:ok, multi} = ExplorationService.run(work.id, "archive_read", "chapters")
+    facts = ExplorationService.request_observation(multi).content.facts
+    assert facts.volume_count == 2
+    assert Enum.map(facts.chapters, & &1.seq) == [1, 3, 5]
+    assert facts.system_rules == projected_dir.content.facts.system_rules
+    assert facts.chapters |> List.last() |> Map.fetch!(:ref) == "chapter:#{second_chapter.id}"
+    assert NovelApplication.ChapterDisplay.display_title(second_chapter) == "第5章：旧编号"
+    assert Repo.get!(Chapter, second_chapter.id).title == old_title
+
+    # A persisted historical title is not an authoritative alias for its old number.
+    assert {:ok, conflict} = ExplorationService.run(work.id, "chapter_read", old_title)
+    assert conflict.outcome == :target_not_found
+    assert conflict.refs == []
+    assert {:ok, current} = ExplorationService.run(work.id, "chapter_read", "第5章：旧编号")
+    assert current.chapter_ref == "chapter:#{second_chapter.id}"
+    assert {:ok, by_ref} = ExplorationService.run(work.id, "chapter_read", current.chapter_ref)
+    assert by_ref.chapter_ref == current.chapter_ref
+
+    # Actual archive read -> canonical tool-result -> prepared judgment -> all three wires.
+    alias NovelApplication.{AuthoringTranscript, JudgmentProtocol}
+    alias NovelCommon.RequestIR
+    alias NovelCommon.RequestIR.Projection
+
+    input = %{
+      author_text: "解释当前作品的编号规则。",
+      source_input_ref: "turn:r08-numbering-read",
+      scope: %{work_id: work.id, facts: %{}, coverage: %{}, context: %{}},
+      options: [plan_run: %{run_id: "run:r08-numbering-read", work_id: work.id}]
+    }
+
+    {:ok, transcript} = JudgmentProtocol.transcript_for_production(input)
+
+    transcript =
+      transcript
+      |> AuthoringTranscript.append_assistant("", [
+        RequestIR.tool_call_block(
+          "judgment_decision",
+          %{
+            action: "explore",
+            explore_request: %{tool: "archive_read", query: "chapters"}
+          },
+          "numbering-read"
+        )
+      ])
+      |> JudgmentProtocol.observation_transcript(
+        %{tool_call_id: "numbering-read"},
+        Map.put(multi, :observation_ref, "observation:r08-numbering-read")
+      )
+
+    request = JudgmentProtocol.request_for_production(Map.put(input, :transcript, transcript))
+    assert [leaf] = RequestIR.visible_observations(request)
+    assert leaf.content["facts"]["volume_count"] == 2
+
+    assert leaf.content["facts"]["system_rules"]["chapter_numbering"]["seq_scope"] ==
+             "work_unique_positive_integer"
+
+    assert leaf.coverage["work_id"] == work.id
+    refute Map.has_key?(leaf.coverage, "chapter_numbering")
+
+    for target <- ~w(chat_completions responses_api anthropic_messages) do
+      assert {:ok, wire} = Projection.project(request, target)
+      bytes = Jason.encode!(wire)
+      assert bytes =~ "work_unique_positive_integer"
+      assert length(String.split(bytes, "work_unique_positive_integer")) == 2
+      refute bytes =~ "系统章号规则："
+    end
+
+    assert {:ok, %{next_chapter_seq: 6}} =
+             work.id
+             |> NovelApplication.ReadingProjectionService.toc()
+             |> NovelDomain.VolumeScope.from_toc()
+
+    # Scope/coverage is not a statement about why the author chose a structure.
+    assert NovelCommon.AuthoringSemantics.shared_rules() =~ "未记录作者动机"
 
     assert {:ok, miss} = ExplorationService.run(work.id, "prose_search", "陆晨")
     projected_miss = ExplorationService.request_observation(miss)

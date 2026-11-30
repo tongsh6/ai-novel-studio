@@ -567,15 +567,27 @@ defmodule NovelApplication.ExplorationService do
     cond do
       length(exact) == 1 -> {:ok, hd(exact)}
       length(exact) > 1 -> {:error, {:ambiguous, exact}}
+      conflicting_title_number?(chapters, title) -> {:error, :not_found}
       true -> resolve_chapter_by_display(chapters, title)
     end
   end
 
   defp chapter_exact_title_match?(chapter, title) do
-    raw = chapter_title(chapter)
-    core = ChapterDisplay.core_title(raw)
+    core = ChapterDisplay.core_title(chapter_title(chapter))
+    title in [core, ChapterDisplay.display_title(chapter)]
+  end
 
-    title in [raw, core, ChapterDisplay.display_title(chapter)]
+  # A known title with a contradictory explicit number cannot identify a
+  # chapter by either its stored historical prefix or the number alone.
+  defp conflicting_title_number?(chapters, title) do
+    with number when is_integer(number) <- ChapterDisplay.title_number(title),
+         core when core != "" <- ChapterDisplay.core_title(title),
+         [_ | _] = named <-
+           Enum.filter(chapters, &(ChapterDisplay.core_title(chapter_title(&1)) == core)) do
+      not Enum.any?(named, &(&1.seq == number))
+    else
+      _ -> false
+    end
   end
 
   defp resolve_chapter_by_display(chapters, title) do
@@ -1246,18 +1258,6 @@ defmodule NovelApplication.ExplorationService do
          _note
        ),
        do: "本次只供应该查询的有界召回结果；未召回不证明相关记忆或约束不存在。"
-
-  defp observation_coverage_note(
-         "archive_read",
-         %{"kind" => "directory", "facet" => "chapters"} = coverage,
-         _note
-       ) do
-    volumes = coverage["volume_count"] || 0
-
-    "系统章号规则：真实章号取全书唯一正整数 seq（不按卷归零，允许留空跳号；标题内「第N章」仅作展示前缀，不参与身份或排序）。" <>
-      "当前作品共 #{volumes} 卷；单卷或跳号目录只反映当前 seq 分布，不能证明作者的跨卷历史约定或未记录的设计动机。" <>
-      "本次只供应目录所列对象、字段与范围，不代表对象详情、正文或其它档案面已读。"
-  end
 
   defp observation_coverage_note("archive_read", %{"kind" => "directory"}, _note),
     do: "本次只供应目录所列对象、字段与范围，不代表对象详情、正文或其它档案面已读。"

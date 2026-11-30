@@ -153,8 +153,6 @@ defmodule NovelDomain.VolumeScope do
     volume |> get(:chapters) |> List.wrap() |> Enum.filter(&is_map/1)
   end
 
-  defp next_chapter_seq([]), do: 1
-
   defp next_chapter_seq(chapters) do
     chapters
     |> Enum.map(fn chapter ->
@@ -163,8 +161,8 @@ defmodule NovelDomain.VolumeScope do
         _ -> 0
       end
     end)
-    |> Enum.max()
-    |> Kernel.+(1)
+    |> Enum.max(fn -> nil end)
+    |> NovelDomain.Chapter.next_sequence()
   end
 
   defp get(map, key) when is_map(map) do

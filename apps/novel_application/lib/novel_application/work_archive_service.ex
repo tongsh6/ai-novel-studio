@@ -6,7 +6,13 @@ defmodule NovelApplication.WorkArchiveService do
   仍由 ExplorationService 编排，不生成模型事实或角色采纳授权。
   """
 
-  alias NovelApplication.{CharacterProfile, ReadingProjectionService, WorkArchiveDirectory}
+  alias NovelApplication.{
+    ChapterDisplay,
+    CharacterProfile,
+    ReadingProjectionService,
+    WorkArchiveDirectory
+  }
+
   alias NovelPersistence.WorkArchiveRepo
 
   @spec profile(String.t()) :: map()
@@ -123,14 +129,7 @@ defmodule NovelApplication.WorkArchiveService do
 
     directory(work_id, "chapters", items, offset, %{
       volume_count: length(volumes),
-      chapter_numbering: %{
-        identity_field: "ref",
-        display_number_source: "seq",
-        seq_scope: "work_unique_positive_integer",
-        volume_resets_seq: false,
-        contiguous_required: false,
-        title_prefix_role: "display_only"
-      }
+      system_rules: %{chapter_numbering: ChapterDisplay.numbering_rules()}
     })
   end
 
@@ -248,12 +247,18 @@ defmodule NovelApplication.WorkArchiveService do
     })
   end
 
-  defp directory(work_id, facet, items, offset, extra_coverage \\ %{}) do
+  defp directory(work_id, facet, items, offset, aggregate_facts \\ %{}) do
     total = length(items)
 
     with :ok <- valid_offset(offset, total),
          {:ok, page, material} <-
-           WorkArchiveDirectory.page(Enum.drop(items, offset), facet, total, @page_chars) do
+           WorkArchiveDirectory.page(
+             Enum.drop(items, offset),
+             facet,
+             total,
+             @page_chars,
+             aggregate_facts
+           ) do
       next = next_offset(offset + length(page), total)
       versions = for %{ref: ref, version: version} <- page, into: %{}, do: {ref, version}
       omissions = ["目录只含所列身份字段，未读取对象正文或完整角色修订基线。"]
@@ -276,20 +281,16 @@ defmodule NovelApplication.WorkArchiveService do
          summary: material.summary,
          refs: Enum.map(page, & &1.ref),
          versions: versions,
-         coverage:
-           Map.merge(
-             %{
-               kind: "directory",
-               facet: facet,
-               work_id: work_id,
-               offset: offset,
-               offset_unit: "item",
-               returned_items: length(page),
-               total_items: total,
-               complete_fields: fields
-             },
-             extra_coverage
-           ),
+         coverage: %{
+           kind: "directory",
+           facet: facet,
+           work_id: work_id,
+           offset: offset,
+           offset_unit: "item",
+           returned_items: length(page),
+           total_items: total,
+           complete_fields: fields
+         },
          omissions: if(next, do: omissions ++ ["目录尚有后续条目。"], else: omissions),
          facts: material.facts,
          next_offset: next,

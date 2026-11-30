@@ -10,6 +10,15 @@ defmodule NovelApplication.ChapterDisplay do
 
   @prefix ~r/^\s*第\s*[0-9一二三四五六七八九十百千两]+\s*[章回节][:：\-—\s]*/u
 
+  @doc "真实序号与展示口径的事实说明，供章节目录按需消费，不依赖作者标题推断。"
+  def numbering_rules do
+    Map.merge(NovelDomain.Chapter.sequence_rules(), %{
+      identity_field: "ref",
+      display_number_source: "seq",
+      title_prefix_role: "display_only"
+    })
+  end
+
   @doc "剥掉标题开头的历史章号前缀；无前缀时返回 trim 后的标题。"
   def core_title(title) when is_binary(title),
     do: title |> String.replace(@prefix, "", global: false) |> String.trim()

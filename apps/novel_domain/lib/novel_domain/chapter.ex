@@ -29,6 +29,20 @@ defmodule NovelDomain.Chapter do
           updated_at: DateTime.t()
         }
 
+  @doc "章节结构的序号规则；作品级唯一正整数，允许跳号，不因卷切换重启。"
+  def sequence_rules do
+    %{
+      seq_scope: "work_unique_positive_integer",
+      volume_resets_seq: false,
+      contiguous_required: false
+    }
+  end
+
+  @doc "给定本作品现存最大章号，确定下一章号；空作品从1开始。"
+  @spec next_sequence(non_neg_integer() | nil) :: pos_integer()
+  def next_sequence(nil), do: 1
+  def next_sequence(maximum) when is_integer(maximum) and maximum >= 0, do: maximum + 1
+
   @doc "创建一个新的 Chapter，默认为 :planned 状态。"
   @spec new(String.t(), String.t(), String.t(), String.t(), pos_integer()) :: t()
   def new(id, work_ref, volume_ref, title, seq)

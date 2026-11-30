@@ -6,12 +6,12 @@ defmodule NovelApplication.WorkArchiveDirectory do
   offset、覆盖范围和观察状态仍由 WorkArchiveService 编排。
   """
 
-  @spec page([map()], String.t(), non_neg_integer(), pos_integer()) ::
+  @spec page([map()], String.t(), non_neg_integer(), pos_integer(), map()) ::
           {:ok, [map()], map()} | {:error, :archive_directory_entry_too_large}
-  def page(items, facet, total, max_chars) do
+  def page(items, facet, total, max_chars, aggregate_facts) do
     Enum.reduce_while(items, [], fn item, page ->
       candidate = [item | page]
-      material = directory_material(facet, Enum.reverse(candidate), total)
+      material = directory_material(facet, Enum.reverse(candidate), total, aggregate_facts)
 
       cond do
         String.length(Jason.encode!(material)) <= max_chars -> {:cont, candidate}
@@ -25,11 +25,11 @@ defmodule NovelApplication.WorkArchiveDirectory do
 
       page ->
         page = Enum.reverse(page)
-        {:ok, page, directory_material(facet, page, total)}
+        {:ok, page, directory_material(facet, page, total, aggregate_facts)}
     end
   end
 
-  defp directory_material(facet, page, total) do
+  defp directory_material(facet, page, total, aggregate_facts) do
     {key, label, unit} =
       case facet do
         "characters" -> {:characters, "角色", "个角色"}
@@ -45,11 +45,12 @@ defmodule NovelApplication.WorkArchiveDirectory do
 
     %{
       summary: summary,
-      facts: %{
-        key => Enum.map(page, &Map.delete(&1, :version)),
-        :total_count => total,
-        :returned_count => returned
-      }
+      facts:
+        Map.merge(aggregate_facts, %{
+          key => Enum.map(page, &Map.delete(&1, :version)),
+          :total_count => total,
+          :returned_count => returned
+        })
     }
   end
 end

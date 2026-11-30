@@ -2836,7 +2836,10 @@ defmodule NovelPersistence.AdoptionRepository do
   # 二卷，卷二首章 seq=1 会与卷一首章撞号，上述三处静默乱序（账本错位、R7 末 N 章窗取错、
   # 检索顺序乱）。卷的次序由 volume.seq 承担，章号不再随卷重启。
   defp next_chapter_seq(repo, work_id) do
-    (Chapter |> where([c], c.work_id == ^work_id) |> repo.aggregate(:max, :seq) || 0) + 1
+    Chapter
+    |> where([c], c.work_id == ^work_id)
+    |> repo.aggregate(:max, :seq)
+    |> NovelDomain.Chapter.next_sequence()
   end
 
   defp next_scene_seq(repo, chapter_id) do
