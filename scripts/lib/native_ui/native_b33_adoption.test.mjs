@@ -28,7 +28,7 @@ function scopedCandidateProof({ companion = true } = {}) {
     payload: { title: "伴生伏笔", item_count: 1, adoption_effect: { mode: "append" },
       items: [{ item_id: "seed-item", title: "旧钟少响", body: "旧钟少响一下，原因尚未揭晓。" }] } };
   const pending = companion ? [prose, seed] : [prose];
-  const turnResult = { status: "conversational", workspace_id: identity.workspaceId,
+  const turnResult = { status: "conversational", interaction_id: "interaction-source",
     work_id: identity.workId, session_id: identity.sessionId, turn_id: "message-b33:agent:2",
     agent_run: { run_id: identity.runId, parent_turn_ref: identity.turnId, status: "running" },
     adoption_state: { pending, resolved: [] } };
@@ -39,7 +39,12 @@ function scopedCandidateProof({ companion = true } = {}) {
     frame: [null, null, identity.topic, "turn_result", turnResult] };
   const stateRecord = { at: B33_DONE, direction: "received",
     frame: [null, null, identity.topic, "agent_run_state", state] };
-  return { identity, turnResult, state, prose, seed, wire: [resultRecord, stateRecord],
+  const before = { scope_rows: { interactions: [{
+    id: turnResult.interaction_id, role: "assistant", workspace_id: identity.workspaceId,
+    session_id: identity.sessionId, turn_id: turnResult.turn_id,
+    content: { agent_run_id: identity.runId, turn_result: structuredClone(turnResult) },
+  }] } };
+  return { identity, turnResult, state, prose, seed, before, wire: [resultRecord, stateRecord],
     terminal: { kind: "completed", record: stateRecord, body: turnResult },
     start: { chapters: [{ chapter_id: S4_CHAPTER, seq: 7, title: "第07章：空章待写", status: "PLANNED" }] },
     scenario: { id: "S4", input: "第07章的正文还没写，帮我写出来吧。",
@@ -53,7 +58,10 @@ function b33Selection(proof) {
 for (const reversed of [false, true]) {
   test("B33 scoped adoption selects the frozen prose with one companion, order " + reversed, () => {
     const proof = scopedCandidateProof();
-    if (reversed) proof.turnResult.adoption_state.pending.reverse();
+    if (reversed) {
+      proof.turnResult.adoption_state.pending.reverse();
+      proof.before.scope_rows.interactions[0].content.turn_result.adoption_state.pending.reverse();
+    }
     const result = b33Selection(proof);
     assert.equal(result.unique, true);
     assert.equal(result.artifact.artifact_id, "as-prose");
@@ -68,27 +76,28 @@ test("B33 scoped adoption preserves the single prose and single structure-plan c
   proof.prose.target_chapter_ref = null;
   proof.prose.payload.object_kind = "chapter_structure_change_plan";
   proof.prose.payload.adoption_effect = { mode: "renumber_chapters", effects: ["display_number_only"] };
+  proof.before.scope_rows.interactions[0].content.turn_result = structuredClone(proof.turnResult);
   assert.equal(b33Selection(proof).unique, true);
   assert.equal(b33Selection(proof).artifact.artifact_id, "as-prose");
 });
 
-for (const [name, mutate] of [
-  ["two target prose candidates", (p) => {
+for (const [name, mutate, candidateReason] of [
+  ["two target prose candidates",  (p) => {
     p.turnResult.adoption_state.pending.push({ ...structuredClone(p.prose), artifact_id: "as-second" });
     p.state.pending_artifact_refs.push("as-second");
-  }],
+  }, "prose_target_not_unique"],
   ["another chapter prose alongside the target", (p) => {
     p.turnResult.adoption_state.pending.push({ ...structuredClone(p.prose),
       artifact_id: "as-other", target_chapter_ref: "chapter:other-chapter" });
     p.state.pending_artifact_refs.push("as-other");
-  }],
-  ["a sole prose for a different chapter", (p) => { p.prose.target_chapter_ref = "chapter:other-chapter"; }],
-  ["a display title without the frozen chapter ref", (p) => { delete p.prose.target_chapter_ref; }],
+  }, "prose_target_not_unique"],
+  ["a sole prose for a different chapter", (p) => { p.prose.target_chapter_ref = "chapter:other-chapter"; }, "prose_target_not_unique"],
+  ["a display title without the frozen chapter ref", (p) => { delete p.prose.target_chapter_ref; }, "prose_target_not_unique"],
   ["no frozen chapter identity", (p) => { p.start.chapters = []; }],
   ["a companion without prose", (p) => {
     p.turnResult.adoption_state.pending = [p.seed]; p.state.pending_artifact_refs = ["as-companion"];
-  }],
-  ["an already accepted candidate", (p) => { p.prose.adoption_status = "ACCEPTED"; }],
+  }, "prose_target_not_unique"],
+  ["an already accepted candidate", (p) => { p.prose.adoption_status = "ACCEPTED"; }, "pending_refs_mismatch"],
   ["a historical candidate absent from current run refs", (p) => { p.state.pending_artifact_refs = ["as-current"]; }],
   ["a current run ref without payload", (p) => { p.state.pending_artifact_refs.push("as-missing"); }],
   ["duplicate current run refs", (p) => { p.state.pending_artifact_refs.push("as-prose"); }],
@@ -100,6 +109,19 @@ for (const [name, mutate] of [
   ["another result work", (p) => { p.turnResult.work_id = "work-other"; }],
   ["another result session", (p) => { p.turnResult.session_id = "session-other"; }],
   ["another result workspace", (p) => { p.turnResult.workspace_id = "workspace-other"; }],
+  ["missing committed identity", (p) => { delete p.turnResult.interaction_id; }],
+  ["another committed identity", (p) => { p.turnResult.interaction_id = "other-interaction"; }],
+  ["missing pre-click Interaction evidence", (p) => { delete p.before.scope_rows.interactions; }],
+  ["duplicate persisted Interaction", (p) => {
+    p.before.scope_rows.interactions.push(structuredClone(p.before.scope_rows.interactions[0]));
+  }],
+  ["second row for same assistant turn", (p) => {
+    p.before.scope_rows.interactions.push({ ...structuredClone(p.before.scope_rows.interactions[0]), id: "other-row" });
+  }],
+  ["foreign persisted workspace", (p) => { p.before.scope_rows.interactions[0].workspace_id = "workspace-other"; }],
+  ["foreign persisted session", (p) => { p.before.scope_rows.interactions[0].session_id = "session-other"; }],
+  ["foreign persisted run", (p) => { p.before.scope_rows.interactions[0].content.agent_run_id = "run-other"; }],
+  ["persisted body differs", (p) => { p.before.scope_rows.interactions[0].content.turn_result.status = "failed"; }],
   ["another terminal run", (p) => { p.state.run_id = "run-old"; }],
   ["another terminal parent turn", (p) => { p.state.parent_turn_ref = "message-old"; }],
   ["another terminal work", (p) => { p.state.work_id = "work-other"; }],
@@ -109,7 +131,12 @@ for (const [name, mutate] of [
   test("B33 scoped adoption rejects " + name, () => {
     const proof = scopedCandidateProof({ companion: false });
     mutate(proof);
-    assert.equal(b33Selection(proof).unique, false);
+    // Candidate-specific negatives retain a consistent committed source so the
+    // new identity check cannot accidentally mask the original target guard.
+    if (candidateReason) proof.before.scope_rows.interactions[0].content.turn_result = structuredClone(proof.turnResult);
+    const selection = b33Selection(proof);
+    assert.equal(selection.unique, false);
+    if (candidateReason) assert.equal(selection.reason, candidateReason);
   });
 }
 
@@ -143,7 +170,7 @@ function scopedAdoptionProof() {
     payload: structuredClone(proof.prose.payload) };
   // AdoptionWorkflow returns an action delta, not the complete session pending projection.
   const afterResult = { turn_id: "turn-adopt-b33", parent_turn_id: "message-b33:agent:2",
-    workspace_id: proof.identity.workspaceId, work_id: proof.identity.workId, session_id: proof.identity.sessionId,
+    interaction_id: "interaction-adoption", work_id: proof.identity.workId, session_id: proof.identity.sessionId,
     phase: "completed", status: "conversational", adoption_state: { pending: [], resolved: [adopted] } };
   const afterRecord = { at: B33_ACCEPT, direction: "received",
     frame: [null, null, proof.identity.topic, "turn_result", afterResult] };
@@ -163,8 +190,7 @@ function scopedAdoptionProof() {
     source_type: "AUTHOR_CONFIRMED", type: "DRAFT_CONTEXT", status: "CONFIRMED",
     content: "顾青合上账册，走进雨里的灯塔。", summary: "第07章：空章待写",
     tags: ["adopted_artifact", "prose_fragment"], reference_count: 0, last_referenced_at: null };
-  const storedTurn = (body) => Object.fromEntries(Object.entries(structuredClone(body))
-    .filter(([key]) => !["workspace_id", "work_id", "session_id"].includes(key)));
+  const storedTurn = (body) => structuredClone(body);
   const sourceRow = { id: "interaction-source", workspace_id: proof.identity.workspaceId,
     session_id: proof.identity.sessionId, role: "assistant", turn_id: "message-b33:agent:2",
     content: { agent_run_id: "run-b33", turn_result: storedTurn(proof.turnResult) } };
@@ -420,13 +446,14 @@ function b33DriverBoundary(proof, before, after = before) {
     },
   };
   const run = () => adoptPending(proof.turnResult, proof.identity, proof.scenario, 0, 1000,
-    { driver, readStart: () => proof.start });
+    { driver, readStart: () => proof.start, readBeforeAdoption: () => proof.before });
   return { trace, run };
 }
 
 test("B33 driver uses the actual quality original action label", async () => {
   const proof = scopedAdoptionProof();
   proof.turnResult.quality_review = { findings: [{ summary: "节奏需要调整" }] };
+  proof.before.scope_rows.interactions[0].content.turn_result = structuredClone(proof.turnResult);
   const nodes = b33AdoptionNodes(proof, { label: "保存原稿" });
   const fixture = b33DriverBoundary(proof, nodes);
   const result = await fixture.run();
@@ -476,7 +503,7 @@ test("B33 maintenance wrapper retains the frozen S4 selection and delegates the 
   const driver = { transport: () => proof.wire, runStep: async (_kind, _label, run) => run(),
     pollWire: async (read, remaining, label) => { polls.push({ remaining, label }); return read(proof.wire); } };
   const run = () => waitAdoptionMaintenance(proof.turnResult, proof.identity, proof.scenario, at + 2000,
-    { driver, readStart: () => proof.start, readRecords: () => records, now: () => at + 1000 });
+    { driver, readStart: () => proof.start, readBeforeAdoption: () => proof.before, readRecords: () => records, now: () => at + 1000 });
   assert.deepEqual(await run(), { summary: records[0], ledger: records[1] });
   assert.deepEqual(polls, [{ remaining: 1000, label: "summary_ledger:S4" }]);
   proof.start.chapters[0].seq = 8;

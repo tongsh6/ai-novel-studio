@@ -820,7 +820,7 @@ function adoptionSummaryProviderProof({ auxiliaryBeforeAck = false } = {}) {
   const action = { action_id: "accept:as-s4-prose", action_type: "accept", target_ref: "as-s4-prose",
     source_turn_ref: S4_SOURCE_TURN, idempotency_key: "accept-s4-once", enabled: true };
   const source = {
-    turn_id: S4_SOURCE_TURN, workspace_id: scope.workspaceId, work_id: scope.workId, session_id: scope.sessionId,
+    turn_id: S4_SOURCE_TURN, interaction_id: "interaction-s4-source", work_id: scope.workId, session_id: scope.sessionId,
     status: "conversational", agent_run: { run_id: scope.runId, parent_turn_ref: scope.turnId, status: "running" },
     adoption_state: { pending: [artifact], resolved: [] }, available_actions: [action],
   };
@@ -841,7 +841,7 @@ function adoptionSummaryProviderProof({ auxiliaryBeforeAck = false } = {}) {
     adoption_status: "ACCEPTED", requires_adoption: false, source_artifact_ref: artifact.artifact_id,
     adopted_state_ref: "adopted:as-s4-prose", mutation_ref: mutationId, payload: structuredClone(artifact.payload) };
   const actionResult = {
-    turn_id: "turn-adopt-s4", parent_turn_id: S4_SOURCE_TURN, workspace_id: scope.workspaceId,
+    turn_id: "turn-adopt-s4", parent_turn_id: S4_SOURCE_TURN, interaction_id: "interaction-s4-adopt",
     work_id: scope.workId, session_id: scope.sessionId, phase: "completed", status: "conversational",
     adoption_state: { pending: [], resolved: [resolved] },
   };
@@ -875,8 +875,7 @@ function adoptionSummaryProviderProof({ auxiliaryBeforeAck = false } = {}) {
       clicked_at: "2026-11-23T01:00:01.900Z",
       send: structuredClone(sendBody), ack: structuredClone(ackBody), receipt: structuredClone(receipt) },
   }];
-  const storedTurn = (body) => Object.fromEntries(Object.entries(structuredClone(body))
-    .filter(([key]) => !["workspace_id", "work_id", "session_id"].includes(key)));
+  const storedTurn = (body) => structuredClone(body);
   const sourceRow = { id: "interaction-s4-source", role: "assistant", workspace_id: scope.workspaceId,
     session_id: scope.sessionId, turn_id: S4_SOURCE_TURN,
     content: { agent_run_id: scope.runId, turn_result: storedTurn(source) } };

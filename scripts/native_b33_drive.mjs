@@ -137,14 +137,15 @@ function pendingOf(turnResult) {
 
 export async function adoptPending(
   turnResult, identity, scenario, baselineAuthorCount, timeoutMs,
-  { driver = harness, readStart = () => readJson(path.join(dir, "b33-start.json")) } = {},
+  { driver = harness, readStart = () => readJson(path.join(dir, "b33-start.json")),
+    readBeforeAdoption = () => readJson(path.join(dir, `b33-${scenario.id}-before-adoption.json`)) } = {},
 ) {
   const label = scenario.id;
   const pending = pendingOf(turnResult);
-  const { unique, artifact } = selectB33PendingArtifact(turnResult, {
-    wire: driver.transport(), identity, scenario, start: readStart(),
+  const { unique, artifact, reason } = selectB33PendingArtifact(turnResult, {
+    wire: driver.transport(), identity, scenario, start: readStart(), before: readBeforeAdoption(),
   });
-  if (!unique) throw new Error(`pending_target_not_unique:${label}:${pending.length}`);
+  if (!unique) throw new Error(`pending_target_not_unique:${label}:${pending.length}:${reason}`);
   const artifactId = artifact.artifact_id;
   const action = selectPendingAction(turnResult, { artifactId, actionType: "accept" });
   const item = artifact.payload?.items?.[0];
@@ -191,10 +192,11 @@ export async function adoptPending(
 export async function waitAdoptionMaintenance(
   turnResult, identity, scenario, deadline,
   { driver = harness, readStart = () => readJson(path.join(dir, "b33-start.json")),
+    readBeforeAdoption = () => readJson(path.join(dir, `b33-${scenario.id}-before-adoption.json`)),
     readRecords = () => logs(path.join(dir, "app-log")), now = Date.now } = {},
 ) {
   const selection = selectB33PendingArtifact(turnResult, {
-    wire: driver.transport(), identity, scenario, start: readStart(),
+    wire: driver.transport(), identity, scenario, start: readStart(), before: readBeforeAdoption(),
   });
   if (!selection.unique || selection.artifact?.artifact_type !== "prose_fragment") {
     throw new Error("maintenance_source_not_selected:" + scenario.id);

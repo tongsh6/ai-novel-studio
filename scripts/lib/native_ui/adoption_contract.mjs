@@ -83,6 +83,31 @@ export function actionResultBindsArtifact(body, action) {
   );
 }
 
+// InteractionLifecycle owns formal delivery identity. The actual channel topic
+// owns workspace scope; the committed result must match the exact persisted row.
+// Neither a subscriber-stamped workspace field nor a stripped body is proof.
+export function committedTurnResultMatchesRows(body, rows, identity) {
+  const nonBlank = value => typeof value === "string" && value.trim() !== "";
+  const topic = identity?.topic;
+  const workspaceId = typeof topic === "string" && topic.startsWith("workspace:")
+    ? topic.slice("workspace:".length) : null;
+  if (![workspaceId, identity?.workId, identity?.sessionId, body?.interaction_id, body?.turn_id].every(nonBlank) ||
+      !Array.isArray(rows) ||
+      (identity.workspaceId !== undefined && identity.workspaceId !== workspaceId) ||
+      body.work_id !== identity.workId || body.session_id !== identity.sessionId ||
+      (Object.hasOwn(body, "workspace_id") && body.workspace_id !== workspaceId)) return false;
+
+  const ownedTurn = row => row?.role === "assistant" && row.workspace_id === workspaceId &&
+    row.session_id === identity.sessionId && row.turn_id === body.turn_id;
+  const matches = rows.filter(row => row?.id === body.interaction_id || ownedTurn(row));
+  if (matches.length !== 1) return false;
+  const row = matches[0];
+  return ownedTurn(row) && row.id === body.interaction_id &&
+    isDeepStrictEqual(row.content?.turn_result, body) &&
+    (body.agent_run == null || (nonBlank(body.agent_run.run_id) &&
+      row.content.agent_run_id === body.agent_run.run_id));
+}
+
 // ShortAuthorActionReceipt persists semantic result first, then adds the row's ID to the wire.
 export function persistedAdoptionReceiptMatchesWire(row, receipt) {
   const persisted = row?.result;

@@ -18,6 +18,7 @@ import {
   locateScopedButton, selectPendingAction,
 } from "./lib/native_ui/authoring_pending_evidence.mjs";
 import { capturePendingItemViews, waitAdoptionMaintenance } from "./lib/native_ui/authoring_pending_driver.mjs";
+import { committedTurnResultMatchesRows } from "./lib/native_ui/adoption_contract.mjs";
 import { scopePendingArtifacts } from "./native_b28_scope_evidence.mjs";
 
 const EVIDENCE = path.join(ROOT, "scripts/native_b28_scope_evidence.mjs");
@@ -99,7 +100,9 @@ async function adoptPending(harness, config, scenario, turnResult, identity, bas
     authorBoundary: authorBoundary(nodes, scenario.input, baselineAuthorCount), label,
   });
   assert(located.ok, `adopt_button_not_unique:${scenario.id}:${located.reason}`);
-  await captureEvidence(scenario.id + "-before-adoption");
+  const before = await captureEvidence(scenario.id + "-before-adoption");
+  assert(committedTurnResultMatchesRows(turnResult, before?.scope_rows?.interactions, identity),
+    `committed_source_not_bound:${scenario.id}`);
   const clickedAt = nowIso();
   harness.safeClick(located.button, `${scenario.id}:adopt:${label}`);
   const waitFor = (reader, suffix) => harness.pollWire((wire) => {
@@ -186,7 +189,10 @@ export async function main(artifact) {
     runEvidenceMode(EVIDENCE, "capture", dir, ["start"]);
     for (const scenario of config.scenarios) {
       const result = await runScopeScenario(harness, config, scenario, {
-        captureEvidence: (checkpoint) => runEvidenceMode(EVIDENCE, "capture", dir, [checkpoint]),
+        captureEvidence: (checkpoint) => {
+          runEvidenceMode(EVIDENCE, "capture", dir, [checkpoint]);
+          return readJson(path.join(dir, `b28-${checkpoint}.json`));
+        },
         readMaintenanceRecords: () => logs(path.join(dir, "app-log")),
       });
       results.push(result);

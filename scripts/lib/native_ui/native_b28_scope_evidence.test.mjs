@@ -812,6 +812,7 @@ function adoptionProof({ formatOnly = false, whole = false, existingMemory = fal
     ? "他在夜雨里停下。\n\n旧窗后有灯。" : "他三十岁。\n\n雨没有停。";
   const result = p.wire[2].frame[4];
   result.assistant_message.text = "修订候选已生成，等待作者确认。";
+  result.interaction_id = "interaction-scope-source";
   const action = { action_id: "accept:local-artifact", action_type: "accept", idempotency_key: "accept-local-once",
     source_turn_ref: result.turn_id, target_ref: p.artifact.artifact_id, enabled: true };
   result.available_actions = [action];
@@ -857,6 +858,7 @@ function adoptionProof({ formatOnly = false, whole = false, existingMemory = fal
   p.before.action_receipts = [];
   p.before.scope_rows = { drafts: oldDrafts, mutations: [], versions: [], chapter_summaries: [], ledger_entries: [],
     memory_items: existingMemory || recall ? [priorMemory] : [] };
+  p.before.scope_rows.interactions = [];
   p.before.accepted_drafts = {
     "chapter-target": oldDrafts.slice(0, 2).map((row, index) => ({ draft_id: row.id, scene_id: row.scene_id,
       scene_seq: index + 1, revision: 1, sha256: sha(row.content) })),
@@ -869,6 +871,10 @@ function adoptionProof({ formatOnly = false, whole = false, existingMemory = fal
   p.beforeAdoption = structuredClone(p.before);
   p.beforeAdoption.at = BEFORE_ADOPTION_AT;
   p.beforeAdoption.checkpoint = p.scenario.id + "-before-adoption";
+  p.beforeAdoption.scope_rows.interactions = [{ id: result.interaction_id, role: "assistant",
+    workspace_id: p.identity.topic.slice("workspace:".length), session_id: p.identity.sessionId,
+    turn_id: result.turn_id, content: { agent_run_id: p.identity.runId, turn_result: structuredClone(result) } }];
+
   if (recall) {
     const referencedAt = "2026-11-23T01:00:00.250Z";
     Object.assign(p.beforeAdoption.scope_rows.memory_items[0], { reference_count: 1, last_referenced_at: referencedAt });
@@ -910,6 +916,18 @@ function adoptionProof({ formatOnly = false, whole = false, existingMemory = fal
 }
 const adoptionChecks = (p) => evidence.adoptionEvidenceChecks(
   p.wire, p.identity, p.wire[2].frame[4], p.artifact, p.before, p.after, p.driverEntry, p.beforeAdoption);
+test("B28 adoption source retains the exact committed Interaction across the click", () => {
+  for (const corrupt of [
+    p => { p.beforeAdoption.scope_rows.interactions = []; },
+    p => { p.after.scope_rows.interactions[0].content.turn_result.assistant_message.text = "altered"; },
+    p => { p.after.scope_rows.interactions[0].id = "foreign-interaction"; },
+  ]) {
+    const p = adoptionProof();
+    corrupt(p);
+    assert.equal(adoptionChecks(p)?.committed_source_bound, false);
+  }
+});
+
 
 const MAINTENANCE_TEXT = "【情节推进】夜雨中停步。\n【人物状态与弧光】保持警觉。\n【伏笔动作】（无）\n【情绪基调】安静。";
 
@@ -926,7 +944,6 @@ function maintainedAdoptionProof(options = { whole: true }) {
   Object.assign(author, { work_id: scope.work_id, session_id: scope.session_id, turn_id: scope.parent_turn_ref + ":agent:1" });
   author.request.method = "POST";
   base.input.transcript.messages[0].blocks[0].text = author.request.body.messages[1].content = p.scenario.input;
-  p.wire[2].frame[4].workspace_id = scope.workspace_id;
   p.wire.push(
     { at: "2026-11-23T00:59:59.800Z", direction: "sent", frame: ["join-1", "join-1", TOPIC, "phx_join",
       { work_id: scope.work_id, session_id: scope.session_id }] },
@@ -1309,6 +1326,8 @@ function adoptionDriverFixture(t, { terminal = true } = {}) {
   proof.scenario = structuredClone(evidence.SCENARIOS.find(({ id }) => id === "P1"));
   Object.assign(proof.artifact.payload, structuredClone(wholeCandidateProof().artifact.payload));
   proof.wire[0].frame[4].text = proof.scenario.input;
+  // The synthetic whole-chapter delivery and its pre-click persisted row agree.
+  proof.beforeAdoption.scope_rows.interactions[0].content.turn_result = structuredClone(proof.wire[2].frame[4]);
   const actionFrames = proof.wire.splice(-3);
   const harness = memoryHarness(proof);
   const events = [], checkpoints = [];
@@ -1358,6 +1377,7 @@ function adoptionDriverFixture(t, { terminal = true } = {}) {
     captureEvidence: async (id) => {
       if (id === "P1") assert(observed, "最终快照必须晚于真实维护终态");
       checkpoints.push(id);
+      return id === "P1-before-adoption" ? proof.beforeAdoption : proof.after;
     },
   };
   return { proof, harness, options, events, checkpoints, summary, ledger };
@@ -1371,6 +1391,18 @@ test("B28 P1 waits for both adoption maintenance terminals before final capture"
   assert.deepEqual(f.checkpoints, ["P1-before-adoption", "P1"]);
   assert(f.events.indexOf("maintenance-settled") < f.events.indexOf("P1-after"));
   assert.deepEqual(result.adoption.maintenance, { summary: f.summary, ledger: f.ledger });
+});
+
+test("B28 P1 never clicks when the captured formal Interaction does not own the source", async (t) => {
+  const f = adoptionDriverFixture(t);
+  f.proof.beforeAdoption.scope_rows.interactions[0].content.agent_run_id = "foreign-run";
+  await assert.rejects(
+    runScopeScenario(f.harness, { target: f.proof.target, budget: budget(1) }, f.proof.scenario, f.options),
+    /committed_source_not_bound:P1/,
+  );
+  assert.deepEqual(f.harness.clicked, []);
+  assert.deepEqual(f.checkpoints, ["P1-before-adoption"]);
+  assert.equal(f.harness.sent.length, 1);
 });
 
 test("B28 P1 preserves an incomplete maintenance timeout without final capture or author retry", async (t) => {

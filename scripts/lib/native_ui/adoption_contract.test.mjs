@@ -4,12 +4,50 @@ import {
   actionMatchesArtifact,
   actionResultBindsArtifact,
   actionResultIdentityFor,
+  committedTurnResultMatchesRows,
   persistedAdoptionReceiptMatchesWire,
   isOverwriteConfirmation,
   pendingText,
   revisionOf,
   turnMatchesMessage,
 } from "./adoption_contract.mjs";
+
+test("formal TurnResult binds the exact committed Interaction, without a redundant workspace field", () => {
+  const identity = { topic: "workspace:workspace-1", workspaceId: "workspace-1",
+    workId: "work-1", sessionId: "session-1" };
+  const body = { interaction_id: "interaction-1", turn_id: "turn-1", work_id: "work-1", session_id: "session-1",
+    agent_run: { run_id: "run-1", parent_turn_ref: "parent-1" },
+    assistant_message: { text: "实际正文。" } };
+  const row = { id: "interaction-1", workspace_id: "workspace-1", session_id: "session-1",
+    turn_id: "turn-1", role: "assistant", content: { agent_run_id: "run-1", turn_result: structuredClone(body) } };
+  assert(committedTurnResultMatchesRows(body, [row], identity));
+  const adopted = { interaction_id: "interaction-2", turn_id: "action-turn-2", work_id: "work-1",
+    session_id: "session-1", adoption_state: { pending: [], resolved: [{ artifact_id: "a" }] } };
+  const actionRow = { ...row, id: "interaction-2", turn_id: adopted.turn_id,
+    content: { turn_result: structuredClone(adopted) } };
+  assert(committedTurnResultMatchesRows(adopted, [row, actionRow], identity));
+
+  for (const [label, mutate] of [
+    ["missing id", p => { delete p.body.interaction_id; }],
+    ["wrong id", p => { p.body.interaction_id = "other"; }],
+    ["wrong row scope", p => { p.rows[0].workspace_id = "other"; }],
+    ["wrong result scope", p => { p.body.work_id = "other"; p.rows[0].content.turn_result.work_id = "other"; }],
+    ["wrong row session", p => { p.rows[0].session_id = "other"; }],
+    ["wrong role", p => { p.rows[0].role = "user"; }],
+    ["wrong turn", p => { p.rows[0].turn_id = "other"; }],
+    ["wrong run", p => { p.rows[0].content.agent_run_id = "other"; }],
+    ["missing body", p => { delete p.rows[0].content.turn_result; }],
+    ["altered body", p => { p.rows[0].content.turn_result.assistant_message.text = "other"; }],
+    ["duplicate id", p => { p.rows.push(structuredClone(p.rows[0])); }],
+    ["duplicate same scoped turn", p => { p.rows.push({ ...structuredClone(p.rows[0]), id: "other" }); }],
+    ["conflicting explicit workspace", p => { p.body.workspace_id = "other"; p.rows[0].content.turn_result.workspace_id = "other"; }],
+    ["wrong topic", p => { p.identity.topic = "workspace:other"; }],
+  ]) {
+    const proof = structuredClone({ body, rows: [row], identity });
+    mutate(proof);
+    assert.equal(committedTurnResultMatchesRows(proof.body, proof.rows, proof.identity), false, label);
+  }
+});
 
 test("短事务正式回执的 wire receipt_id 绑定数据库行身份，其他业务字段原样", () => {
   const wire = { receipt_id: "receipt-1", decision: "ACCEPTED", decided_by: "author",

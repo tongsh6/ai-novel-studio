@@ -28,7 +28,7 @@ import { recordResponseToolCalls, wireTerminal } from "./lib/native_ui/live_run_
 import {
   actionAck, actionFrame, actionLabelsFor, actionResult, adoptionMaintenanceOutcome, canonTableSignature, selectPendingAction, writerArtifactMatch,
 } from "./lib/native_ui/authoring_pending_evidence.mjs";
-import { persistedAdoptionReceiptMatchesWire } from "./lib/native_ui/adoption_contract.mjs";
+import { committedTurnResultMatchesRows, persistedAdoptionReceiptMatchesWire } from "./lib/native_ui/adoption_contract.mjs";
 
 import {
   ledgerChangesBound, observedProviderResponses, providerCallPairs, scopeRowValues, summaryAuxiliaryFact, summaryRowsAccounted,
@@ -134,10 +134,14 @@ function dbSnapshot(dir) {
       db_production_counts: productionTableCounts(dir),
       extra_counts: Object.fromEntries(["drafts", "versions", "author_action_receipts", "chapter_summaries"].map((table) =>
         [table, Number(all(db, "SELECT COUNT(*) AS n FROM " + table)[0].n)])),
-      scope_rows: Object.fromEntries(["drafts", "mutations", "memory_items", "versions", "chapter_summaries", "ledger_entries"].map((table) => {
-        const rows = all(db, "SELECT * FROM " + table + " ORDER BY id");
-        return [table, table === "ledger_entries" ? scopeRowValues(table, rows) : rows];
-      })),
+      scope_rows: {
+        ...Object.fromEntries(["drafts", "mutations", "memory_items", "versions", "chapter_summaries", "ledger_entries"].map((table) => {
+          const rows = all(db, "SELECT * FROM " + table + " ORDER BY id");
+          return [table, table === "ledger_entries" ? scopeRowValues(table, rows) : rows];
+        })),
+        interactions: scopeRowValues("interactions", all(db,
+          "SELECT * FROM interactions WHERE role = 'assistant' ORDER BY id")),
+      },
       action_receipts: all(db, "SELECT * FROM author_action_receipts ORDER BY id").map((row) => ({
         ...row, result: typeof row.result === "string" ? JSON.parse(row.result) : row.result,
       })),
@@ -162,7 +166,7 @@ function adoptedSummarySource(context, sourceRef, chapterId) {
     frameBody(record)?.turn_id === sourceRef);
   assert.equal(results.length, 1, "B28 summary source TurnResult is not unique");
   const result = frameBody(results[0]);
-  const scopes = scenarioScopes.filter(scope => result.workspace_id === scope.workspaceId &&
+  const scopes = scenarioScopes.filter(scope => frameOf(results[0])[2] === "workspace:" + scope.workspaceId &&
     result.work_id === scope.workId && result.session_id === scope.sessionId &&
     result.agent_run?.run_id === scope.runId && result.agent_run?.parent_turn_ref === scope.turnId);
   assert.equal(scopes.length, 1, "B28 summary source run is not owned");
@@ -198,6 +202,9 @@ function adoptedSummarySource(context, sourceRef, chapterId) {
     projection?.chapter_id === chapterId && nonBlank(projection.source_revision_ref), "B28 summary adoption source mismatch");
   const before = snapshots[scenario.id + "-before-adoption"], after = snapshots[scenario.id];
   assert(before && after, "B28 summary lacks adjacent adoption snapshots");
+  assert(committedTurnResultMatchesRows(result, before.scope_rows?.interactions, identity) &&
+    committedTurnResultMatchesRows(result, after.scope_rows?.interactions, identity),
+    "B28 summary source differs from committed Interaction");
   const stored = list(after.action_receipts).filter(row => row.work_id === scope.workId &&
     row.session_id === scope.sessionId && row.source_turn_ref === sourceRef && row.action_id === action.action_id &&
     row.action_type === action.action_type && row.idempotency_key === action.idempotency_key && row.status === "accepted");
@@ -344,11 +351,13 @@ export function scopePendingArtifacts(wire, identity, result) {
 
 function scopeRowsWithoutReferenceStats(rows) {
   if (!rows || typeof rows !== "object" || Array.isArray(rows)) return null;
-  if (!Object.hasOwn(rows, "memory_items")) return rows;
-  if (!Array.isArray(rows.memory_items)) return null;
+  // Interaction delivery rows are audit evidence, not changes to work canon.
+  const canonRows = Object.fromEntries(Object.entries(rows).filter(([key]) => key !== "interactions"));
+  if (!Object.hasOwn(canonRows, "memory_items")) return canonRows;
+  if (!Array.isArray(canonRows.memory_items)) return null;
   return {
-    ...rows,
-    memory_items: rows.memory_items.map((row) => Object.fromEntries(Object.entries(row)
+    ...canonRows,
+    memory_items: canonRows.memory_items.map((row) => Object.fromEntries(Object.entries(row)
       .filter(([key]) => !["reference_count", "last_referenced_at"].includes(key)))),
   };
 }
@@ -636,6 +645,8 @@ export function adoptionEvidenceChecks(wire, identity, result, artifact, before,
     return {
       ...Object.fromEntries(Object.entries(readStage).map(([key, value]) => ["before_adoption_" + key, value])),
       complete_adoption_canon_snapshots: Boolean(canon),
+      committed_source_bound: committedTurnResultMatchesRows(result, beforeAdoption.scope_rows?.interactions, identity) &&
+        committedTurnResultMatchesRows(result, after.scope_rows?.interactions, identity),
       adoption_checkpoint_order: resultRecords.length === 1 &&
         beforeAdoption.checkpoint === driverEntry.id + "-before-adoption" &&
         time(before.at) <= time(beforeAdoption.at) && time(resultRecords[0].at) <= time(beforeAdoption.at) &&

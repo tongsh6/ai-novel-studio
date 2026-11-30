@@ -61,7 +61,7 @@ import { assertProgressWaitLedger } from "./native_ui_wait.mjs";
 import {
   actionAck, actionFrame, actionResult, actionTurnResult, adoptionMaintenanceOutcome, canonTableSignature, selectPendingAction,
 } from "./lib/native_ui/authoring_pending_evidence.mjs";
-import { actionResultBindsArtifact, persistedAdoptionReceiptMatchesWire } from "./lib/native_ui/adoption_contract.mjs";
+import { actionResultBindsArtifact, committedTurnResultMatchesRows, persistedAdoptionReceiptMatchesWire } from "./lib/native_ui/adoption_contract.mjs";
 import { readBatchAuthoringHistory } from "./lib/native_ui/authoring_history_evidence.mjs";
 import { bindNativeCalls } from "./lib/native_ui/authoring_run_evidence.mjs";
 import { scopeJudgmentEvidence } from "./lib/native_ui/authoring_revision_evidence.mjs";
@@ -206,9 +206,7 @@ function dbSnapshot(dir, at) {
         scope_rows: {
           ...Object.fromEntries(["drafts", "scenes", "memory_items", "mutations", "versions", "chapter_summaries", "ledger_entries"]
             .map((table) => [table, capturedRows(db, table, tables[table])])),
-          interactions: capturedRows(db, "interactions").filter((row) => row.role === "assistant" &&
-            (row.content?.turn_result?.adoption_state?.pending?.length > 0 ||
-              row.content?.turn_result?.adoption_state?.resolved?.length > 0)),
+          interactions: capturedRows(db, "interactions").filter((row) => row.role === "assistant"),
         },
         characters: characterRows.map((row) => ({
           character_id: String(row.id),
@@ -359,7 +357,7 @@ function pendingOf(turnResult) {
   return turnResult?.adoption_state?.pending ?? [];
 }
 
-export function selectB33PendingArtifact(turnResult, { wire, identity, scenario, start } = {}) {
+export function selectB33PendingArtifact(turnResult, { wire, identity, scenario, start, before } = {}) {
   const reject = (reason) => ({ unique: false, artifact: undefined, reason });
   if (!identity || !Array.isArray(wire) || ![identity.runId, identity.turnId,
     identity.workspaceId, identity.workId, identity.sessionId, identity.since].every(nonEmpty) ||
@@ -378,8 +376,11 @@ export function selectB33PendingArtifact(turnResult, { wire, identity, scenario,
     frameBody(record)?.run_id === identity.runId && frameBody(record)?.parent_turn_ref === identity.turnId);
   const state = frameBody(states.at(-1));
   if (terminal?.kind !== "completed" || state?.status !== "completed" ||
-    !sameScope(turnResult) || !sameCounts(terminal.body, turnResult) ||
+    !isDeepStrictEqual(terminal.body, turnResult) ||
     turnResult.status === "failed" || turnResult.author_question != null) return reject("run_not_bound");
+  if (!committedTurnResultMatchesRows(turnResult, before?.scope_rows?.interactions, identity)) {
+    return reject("committed_source_not_bound");
+  }
   const pending = turnResult.adoption_state?.pending;
   const refs = state.pending_artifact_refs;
   if (!Array.isArray(pending) || !Array.isArray(refs) ||
@@ -420,22 +421,11 @@ function persistedAdoptionChecks({ before, after, identity, turnResult, actionRe
   const stored = receipts.added.length === 1 ? receipts.added[0] : null;
   const inScope = (row) => row.role === "assistant" && row.workspace_id === identity.workspaceId &&
     row.session_id === identity.sessionId;
-  const sourceRows = (snapshot) => requiredRows(snapshot, "interactions").filter((row) =>
-    inScope(row) && row.turn_id === turnResult.turn_id);
-  const beforeSource = sourceRows(before);
-  const afterSource = sourceRows(after);
-  // Scope 在 WS 外壳及 interaction 行上；MemoryLog 中的原 TurnResult 不带这三个传输字段。
-  const persistedBody = (body) => Object.fromEntries(Object.entries(body ?? {})
-    .filter(([key]) => !["workspace_id", "work_id", "session_id"].includes(key)));
-  const storedMatches = (row, body) => {
-    const storedBody = row.content?.turn_result;
-    return [["workspace_id", identity.workspaceId], ["work_id", identity.workId], ["session_id", identity.sessionId]]
-      .every(([key, value]) => storedBody?.[key] === undefined || storedBody[key] === value) &&
-      isDeepStrictEqual(persistedBody(storedBody), persistedBody(body));
-  };
-  const sourceMatches = (rows) => rows.length === 1 && storedMatches(rows[0], turnResult);
-  const interactions = requiredRows(after, "interactions").filter(inScope);
-  const appliedRows = interactions.filter((row) => row.turn_id === actionResult.turn_id);
+  const beforeInteractions = requiredRows(before, "interactions");
+  const afterInteractions = requiredRows(after, "interactions");
+  const interactions = afterInteractions.filter(inScope);
+  const afterSource = interactions.filter((row) => row.id === turnResult.interaction_id);
+  const sourceMatches = (rows) => committedTurnResultMatchesRows(turnResult, rows, identity);
   const resolved = interactions.flatMap((row) => row.content?.turn_result?.adoption_state?.resolved ?? []);
   const companions = pendingOf(turnResult).filter((entry) => entry.artifact_id !== artifact.artifact_id);
   const mutations = requiredRows(after, "mutations");
@@ -447,10 +437,9 @@ function persistedAdoptionChecks({ before, after, identity, turnResult, actionRe
     persisted_receipt_result_matches_wire: persistedAdoptionReceiptMatchesWire(stored, receipt),
     existing_receipts_preserved: receipts.newRows.length === receipts.oldRows.length + 1 &&
       rowsPreserved(receipts.oldRows, receipts.newRows),
-    source_candidates_persisted: sourceMatches(beforeSource) && sourceMatches(afterSource),
-    action_result_persisted: appliedRows.length === 1 &&
-      storedMatches(appliedRows[0], actionResult) &&
-      !requiredRows(before, "interactions").some((row) => row.id === appliedRows[0].id),
+    source_candidates_persisted: sourceMatches(beforeInteractions) && sourceMatches(afterInteractions),
+    action_result_persisted: committedTurnResultMatchesRows(actionResult, afterInteractions, identity) &&
+      !beforeInteractions.some((row) => row.id === actionResult.interaction_id),
     companions_remain_unadopted: companions.every((entry) =>
       afterSource.length === 1 && pendingOf(afterSource[0].content?.turn_result)
         .filter((candidate) => candidate.artifact_id === entry.artifact_id)
@@ -581,8 +570,7 @@ export function adoptionEvidenceChecks({
     receipt.artifact_type === artifact.artifact_type && receipt.target_artifact_ref === artifactId &&
     receipt.decision === "ACCEPTED" && receipt.decided_by === "author";
   checks.adoption_delta_only_selected = adopted?.phase === "completed" && adopted.status !== "failed" &&
-    adopted.workspace_id === identity.workspaceId &&
-    adopted?.work_id === identity.workId && adopted?.session_id === identity.sessionId &&
+    committedTurnResultMatchesRows(adopted, after?.scope_rows?.interactions, identity) &&
     Array.isArray(adopted?.adoption_state?.pending) && adopted.adoption_state.pending.length === 0 &&
     Array.isArray(resolved) && resolved.length === 1 && resolved[0].artifact_id === artifactId &&
     resolved[0].artifact_type === artifact.artifact_type && resolved[0].adoption_status === "ACCEPTED" &&
@@ -627,7 +615,8 @@ function adoptedSummarySource({ config, wire, scenarioScopes, driverLog, snapsho
     frameBody(row)?.turn_id === sourceRef);
   assert.equal(sources.length, 1, "B33 adopted summary source TurnResult is not unique");
   const source = frameBody(sources[0]);
-  const scopes = scenarioScopes.filter((scope) => source.workspace_id === scope.workspaceId &&
+  const scopes = scenarioScopes.filter((scope) => sources[0].frame[2] === scope.topic &&
+    scope.topic === "workspace:" + scope.workspaceId &&
     source.work_id === scope.workId && source.session_id === scope.sessionId &&
     source.agent_run?.run_id === scope.runId && source.agent_run?.parent_turn_ref === scope.turnId &&
     providerTurnMatchesParent(sourceRef, scope.turnId));
@@ -638,12 +627,12 @@ function adoptedSummarySource({ config, wire, scenarioScopes, driverLog, snapsho
   const scenarios = config.scenarios.filter((scenario) => scenario.id === "S4");
   const entries = (driverLog.scenarios ?? []).filter((entry) => entry.id === "S4");
   assert(scenarios.length === 1 && entries.length === 1, "B33 adopted summary scenario is not unique");
+  const before = snapshots["S4-before-adoption"], after = snapshots.S4;
   const selection = selectB33PendingArtifact(source, {
-    wire, identity, scenario: scenarios[0], start: snapshots.start,
+    wire, identity, scenario: scenarios[0], start: snapshots.start, before,
   });
   assert(selection.unique && selection.artifact?.artifact_type === "prose_fragment",
     "B33 adopted summary is not the selected prose candidate");
-  const before = snapshots["S4-before-adoption"], after = snapshots.S4;
   const checks = adoptionEvidenceChecks({
     ...selection, turnResult: source, identity, driverEntry: entries[0], wire, before, after, appRecords,
   });
@@ -899,8 +888,10 @@ export function verify(dir, sliceIdArg) {
       const pending = pendingOf(turnResult);
       scenarioChecks.judgment_execute = action === "execute";
       scenarioChecks.judgment_capability_expected = capability === scenario.expect_capability;
-      const selection = selectB33PendingArtifact(turnResult, { wire, identity, scenario, start: snapshots.start });
       const beforeAdoption = snapshots[scenario.id + "-before-adoption"];
+      const selection = selectB33PendingArtifact(turnResult, {
+        wire, identity, scenario, start: snapshots.start, before: beforeAdoption,
+      });
       scenarioChecks.pending_target_unique = selection.unique;
       scenarioChecks.generation_memory_reference_updates_accounted = compareAuthoringCanonSnapshots(
         snapshots[previousCheckpoint].authoring_canon, beforeAdoption.authoring_canon,
