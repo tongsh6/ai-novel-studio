@@ -42,15 +42,17 @@ defmodule NovelApplication.AgenticDeviationSignalTest do
              )
   end
 
-  test "detects D2 quality action that requires follow-up" do
-    observation =
-      observation(:quality_review, "质量复核要求行动。", %{
-        policy_action: "confirm",
-        finding_count: 1
-      })
+  test "D2 distinguishes a blocking review from author-side candidate review" do
+    for action <-
+          ~w(proceed proceed_with_warning adoption_review confirm quality_review_unavailable) do
+      review = observation(:quality_review, "质量复核。", %{policy_action: action, finding_count: 1})
+      refute AgenticDeviationSignal.next(run(), %{observations: [review]}, [], 0), action
+    end
+
+    blocked = observation(:quality_review, "质量复核阻断。", %{policy_action: "block", finding_count: 1})
 
     assert %{signal: "D2", ref: "obs_quality_review"} =
-             AgenticDeviationSignal.next(run(), %{observations: [observation]}, [], 0)
+             AgenticDeviationSignal.next(run(), %{observations: [blocked]}, [], 0)
   end
 
   test "detects D5 budget shortfall against pending plan steps" do

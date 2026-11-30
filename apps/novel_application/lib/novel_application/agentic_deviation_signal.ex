@@ -5,7 +5,8 @@ defmodule NovelApplication.AgenticDeviationSignal do
 
   alias NovelDomain.{AgentObservation, AgentRun}
 
-  @actionable_quality_actions ~w(confirm block)
+  # confirm 是待采纳候选的作者裁决属性，不是继续生成正文的执行授权。
+  @actionable_quality_actions ~w(block)
 
   @type signal :: %{
           required(:signal) => String.t(),

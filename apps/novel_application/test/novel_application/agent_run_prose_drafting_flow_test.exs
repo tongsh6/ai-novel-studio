@@ -1451,191 +1451,170 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
     refute report.replay_report.provider_called
   end
 
-  test "D2 actionable quality finding revises plan before waiting for author" do
-    parent = self()
-    rewrite_ref = "chapter:88888888-8888-4888-8888-888888888888"
+  for review_action <- ~w(confirm block) do
+    test "D2 #{review_action} retains the delivered candidate without automatic replacement" do
+      review_action = unquote(review_action)
+      parent = self()
+      rewrite_ref = "chapter:88888888-8888-4888-8888-888888888888"
 
-    writer = fn prompt ->
-      cond do
-        mission_prompt?(prompt) ->
-          {:ok, with_provider_call(mission_result(), "pc-agent-prose-mission")}
+      writer = fn prompt ->
+        cond do
+          mission_prompt?(prompt) ->
+            {:ok, with_provider_call(mission_result(), "pc-agent-prose-mission")}
 
-        plan_draft_prompt?(prompt) ->
-          # 计划步带显式重写坐标：判断②续行的合成重试步必须继承坐标而非蒸发
-          # （p1-chapter-overwrite-confirm 实锤：坐标丢失 → 采纳 append 绕过覆盖确认）。
-          {:ok,
-           with_provider_call(
-             TestAgenticLoopFixtures.prose_plan_draft(
-               prompt,
-               authoring_intent: "rewrite",
-               target_chapter_ref: rewrite_ref
-             ),
-             "pc-agent-prose-d2-plan"
-           )}
+          plan_draft_prompt?(prompt) ->
+            # 计划步带显式重写坐标：判断②续行的合成重试步必须继承坐标而非蒸发
+            # （p1-chapter-overwrite-confirm 实锤：坐标丢失 → 采纳 append 绕过覆盖确认）。
+            {:ok,
+             with_provider_call(
+               TestAgenticLoopFixtures.prose_plan_draft(
+                 prompt,
+                 authoring_intent: "rewrite",
+                 target_chapter_ref: rewrite_ref
+               ),
+               "pc-agent-prose-d2-plan"
+             )}
 
-        continuation_decision_prompt?(prompt) ->
-          continuation_decision("continue", "去掉无代价复活，补上规则代价。", "松灯408\n我会保留原有线索，再补足这次复活的代价。")
+          continuation_decision_prompt?(prompt) ->
+            continuation_decision("continue", "去掉无代价复活，补上规则代价。", "松灯408\n我会保留原有线索，再补足这次复活的代价。")
 
-        true ->
-          send(parent, :writer_called)
+          true ->
+            send(parent, :writer_called)
 
-          {:ok,
-           %{
-             provider_call_id:
-               TestAgenticLoopFixtures.unique_provider_call_id("pc-agent-prose-d2-writer"),
-             content: "",
-             tool_calls:
-               TestAgenticLoopFixtures.native_tool_calls(
-                 "submit_tentative_artifact",
-                 %{
-                   items: [
-                     %{
-                       item_id: "agent-prose-d2-item",
-                       title: "第01章：开端",
-                       body: "主角无需代价就复活并推翻既有规则。",
-                       rationale: "质量确认演练。"
+            {:ok,
+             %{
+               provider_call_id:
+                 TestAgenticLoopFixtures.unique_provider_call_id("pc-agent-prose-d2-writer"),
+               content: "",
+               tool_calls:
+                 TestAgenticLoopFixtures.native_tool_calls(
+                   "submit_tentative_artifact",
+                   %{
+                     items: [
+                       %{
+                         item_id: "agent-prose-d2-item",
+                         title: "第01章：开端",
+                         body: "主角无需代价就复活并推翻既有规则。",
+                         rationale: "质量确认演练。"
+                       }
+                     ],
+                     self_report: %{
+                       assumptions: [],
+                       intended_reader_effect: "规则冲突",
+                       used_context_refs: [],
+                       risk_flags: ["rule_conflict"]
                      }
-                   ],
-                   self_report: %{
-                     assumptions: [],
-                     intended_reader_effect: "规则冲突",
-                     used_context_refs: [],
-                     risk_flags: ["rule_conflict"]
                    }
-                 }
-               )
-           }}
-      end
-    end
-
-    {:ok, eval_counter} = Agent.start_link(fn -> 0 end)
-
-    evaluator = fn _prompt ->
-      # 首评产 confirm finding（触发 D2 → 判断② continue）；改进稿复评通过。
-      count = Agent.get_and_update(eval_counter, fn n -> {n, n + 1} end)
-
-      findings =
-        if count == 0 do
-          [
-            %{
-              "quality_finding_id" => "qf_agent_rule_conflict",
-              "quality_gate_ref" => "quality_gate.rule_consistency",
-              "validator_ref" => "validator.rule_conflict",
-              "severity" => "high",
-              "action" => "confirm",
-              "summary" => "违反既有规则且需要作者确认",
-              "reasoning" => "正文明确写成无需代价复活，与既有规则要求的代价冲突。",
-              "evidence_spans" => [
-                %{
-                  "text" => "主角无需代价就复活并推翻既有规则。"
-                }
-              ],
-              "impact_scope" => "paragraph",
-              "revision_scope" => "paragraph",
-              "confidence" => 0.94
-            }
-          ]
-        else
-          []
+                 )
+             }}
         end
+      end
 
-      {:ok,
-       %{
-         provider_call_ref: "pc-agent-prose-d2-eval-#{count}",
-         content: "",
-         tool_calls:
-           TestAgenticLoopFixtures.native_tool_calls(
-             "report_quality_findings",
-             %{"findings" => findings}
-           )
-       }}
-    end
+      {:ok, eval_counter} = Agent.start_link(fn -> 0 end)
 
-    run_id =
-      start_prose_run!(
-        %{
-          text: "写第01章正文草稿，刻意制造一个需要确认的规则冲突。",
-          session_id: "session-agent-prose-d2",
-          turn_id: "turn-agent-prose-d2",
-          context_override:
-            TestAgenticLoopFixtures.prose_drafting_context(
-              @work,
-              "88888888-8888-4888-8888-888888888888"
-            ),
-          quality_provider_execution: %Execution{result_fn: evaluator}
-        },
-        writer,
-        parent
-      )
+      evaluator = fn _prompt ->
+        # 反例替身允许后续调用成功，确保旧机制不能靠模型拒绝掩盖重复执行。
+        count = Agent.get_and_update(eval_counter, fn n -> {n, n + 1} end)
 
-    # CP3b：quality confirm finding → 判断② continue（观察 + 修正指引）→ 中间稿被
-    # supersede（预算放行 + 作者可见说明）→ writer 重试产改进稿 → 复评通过 → 完成。
-    events =
-      NovelApplication.TestAgentEventRelay.collect_agent_events_until(:run_completed, 3_000)
+        findings =
+          if count == 0 do
+            [
+              %{
+                "quality_finding_id" => "qf_agent_rule_conflict",
+                "quality_gate_ref" => "quality_gate.rule_consistency",
+                "validator_ref" => "validator.rule_conflict",
+                "severity" => "high",
+                "action" => review_action,
+                "summary" => "违反既有规则，需要处理",
+                "reasoning" => "正文明确写成无需代价复活，与既有规则要求的代价冲突。",
+                "evidence_spans" => [
+                  %{
+                    "text" => "主角无需代价就复活并推翻既有规则。"
+                  }
+                ],
+                "impact_scope" => "paragraph",
+                "revision_scope" => "paragraph",
+                "confidence" => 0.94
+              }
+            ]
+          else
+            []
+          end
 
-    [{:plan_revised, continued}] =
-      Enum.filter(events, fn {type, event} ->
-        type in [:plan_drafted, :plan_revised] and "judgment_continue" in event.reason_codes
-      end)
+        {:ok,
+         %{
+           provider_call_ref: "pc-agent-prose-d2-eval-#{count}",
+           content: "",
+           tool_calls:
+             TestAgenticLoopFixtures.native_tool_calls(
+               "report_quality_findings",
+               %{"findings" => findings}
+             )
+         }}
+      end
 
-    assert continued.visibility == :author
-    assert continued.payload.author_narrative == "松灯408\n我会保留原有线索，再补足这次复活的代价。"
-    source = continued.payload.author_narrative_source
-    assert source.source_type == "provider_output"
-    assert Map.get(source, :tool_call_name) == nil
-    assert Map.get(source, :tool_call_narrative_field) == nil
+      run_id =
+        start_prose_run!(
+          %{
+            text: "写第01章正文草稿，刻意制造一个需要确认的规则冲突。",
+            session_id: "session-agent-prose-d2",
+            turn_id: "turn-agent-prose-d2",
+            context_override:
+              TestAgenticLoopFixtures.prose_drafting_context(
+                @work,
+                "88888888-8888-4888-8888-888888888888"
+              ),
+            quality_provider_execution: %Execution{result_fn: evaluator}
+          },
+          writer,
+          parent
+        )
 
-    assert source.source_byte_range == %{
-             start: 0,
-             length: byte_size("松灯408\n我会保留原有线索，再补足这次复活的代价。")
-           }
+      # confirm 不需要新写作；block 保留阻断与候选额度，不先删旧候选来准入。
+      terminal = if review_action == "confirm", do: :run_completed, else: :awaiting_author
+      events = NovelApplication.TestAgentEventRelay.collect_agent_events_until(terminal, 3_000)
 
-    assert source.narrative_hash ==
-             :crypto.hash(:sha256, "松灯408\n我会保留原有线索，再补足这次复活的代价。")
-             |> Base.encode16(case: :lower)
+      assert [{:artifact_created, created}] =
+               Enum.filter(events, fn {type, _event} -> type == :artifact_created end)
 
-    superseded = NovelApplication.TestAssertions.find_event!(events, :artifact_superseded)
-    assert superseded.refs != []
-    assert "judgment_continuation" in superseded.reason_codes
+      refute Enum.any?(events, fn {type, _} -> type == :artifact_superseded end)
 
-    created_events = Enum.filter(events, fn {type, _event} -> type == :artifact_created end)
-    assert length(created_events) == 2
+      if review_action == "confirm" do
+        refute Enum.any?(events, fn {_type, event} ->
+                 "judgment_continue" in event.reason_codes
+               end)
+      else
+        assert Enum.any?(events, fn {_type, event} ->
+                 "candidate_budget_exhausted" in event.reason_codes
+               end)
+      end
 
-    # 写作坐标跨偏离保持：首稿（计划步直通）与改进稿（判断②合成重试步）的 pending
-    # artifact 都必须携带计划 prose 步的 authoring_intent——重试步丢坐标时此处为 nil，
-    # 采纳会按 D7 安全默认走 append，作者的覆盖确认卡从不出现。
-    for {_type, event} <- created_events,
-        pending <- event.payload.turn_result.adoption_state.pending do
+      assert [pending] = created.payload.turn_result.adoption_state.pending
       assert pending.authoring_intent == :rewrite
       assert pending.target_chapter == "第01章：开端"
-
-      # B25 CP2b：ref 同样跨偏离保持（首稿直通 + 判断②合成重试步都不能丢身份）。
       assert pending.target_chapter_ref == rewrite_ref
+      assert created.payload.turn_result.quality_review.policy_action == review_action
+
+      assert {:ok, state} = AgentRunService.state(run_id)
+
+      assert state.run.status ==
+               if(review_action == "confirm", do: :completed, else: :awaiting_author)
+
+      assert state.run.pending_artifact_refs == [pending.artifact_id]
+      assert state.run.consumed_budget.tool_calls == 1
+      assert Agent.get(eval_counter, & &1) == 1
+
+      if review_action == "confirm" do
+        assert state.run.consumed_budget.replans == 0
+        assert state.run.consumed_budget.provider_calls == 4
+        assert state.final_turn_result == created.payload.turn_result
+        assert get_in(state.final_turn_result, [:agent_run, :status]) == :running
+      else
+        assert state.run.consumed_budget.replans == 1
+      end
+
+      assert TestProviderFactFixtures.assert_provider_fact_pairs(run_id) != []
     end
-
-    assert {:ok, state} = AgentRunService.state(run_id)
-    assert state.run.status == :completed
-    # 判断② continue 按修订事实计 1 次 replan。
-    assert state.run.consumed_budget.replans == 1
-    assert state.run.consumed_budget.tool_calls == 2
-    # runtime 直连：起草 1 + prose 步 2 + 判断② 1 + 重试步 2（writer+复评）= 6。
-    # WR01：+1 写前推理调用 = 7。
-    assert state.run.consumed_budget.provider_calls == 7
-    # 改进闭环终局：pending 只剩改进稿（首稿已被替代）。
-    assert length(state.run.pending_artifact_refs) == 1
-    # 改进稿保留交付时真实运行态；后来完成事件不能倒写旧业务回应。
-    {_, last_created} = List.last(created_events)
-    assert state.final_turn_result == last_created.payload.turn_result
-    assert get_in(state.final_turn_result, [:agent_run, :status]) == :running
-    assert length(get_in(state.final_turn_result, [:adoption_state, :pending]) || []) == 1
-
-    {:artifact_superseded, superseded_event} =
-      Enum.find(events, fn {type, _event} -> type == :artifact_superseded end)
-
-    refute Enum.any?(superseded_event.refs, &(&1 in state.run.pending_artifact_refs))
-
-    # 两次 writer 与复评都是真实调用：各自持久事实必须成对，不能共享固定身份。
-    assert TestProviderFactFixtures.assert_provider_fact_pairs(run_id) != []
   end
 
   test "require_confirmation gate emits confirmation awaiting without dispatch or continuation" do

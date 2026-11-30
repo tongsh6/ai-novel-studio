@@ -348,6 +348,8 @@ draft/revision fallback。
 
 > **2026-10-24 运行结果补充（已随 B26 CP2 实施；证据见 B26 §13/§14）**：completed 只说明当前运行结束；普通回复、方向/原文候选和能力缺口按 UA-01 §2.2.3a 留 outcome，不自动附 goal_satisfied。续行报告缺口明确 goal_unfulfilled，不执行后续计划或假等待作者。已有机械 settle 可承接，不新建长期目标状态机；发布失败重放与先前效果保留必须有对应证据。
 
+> **2026-11-30 R08 S4 现行裁决**：详 UA-01 §2.2.3a「交付终态与候选主权」。D2 中 confirm 不是自动续行授权；真实目标候选已提交即按完成证据机械收束，保留质量发现与作者裁决；block 等真正阻断不自动视为完成。退役旧 CP3b 预算前移除 pending、伪 artifact_superseded 路径，普通待采纳候选按 ADR-0019 和持久采纳状态归属，不新增非法替换转换。历史 D2 证据保留为旧行为，不代现验收。
+
 ## enforced_by
 
 - apps/novel_domain/lib/novel_domain/agent_plan.ex

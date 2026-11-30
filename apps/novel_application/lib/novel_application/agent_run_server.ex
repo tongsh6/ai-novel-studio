@@ -1158,8 +1158,7 @@ defmodule NovelApplication.AgentRunServer do
 
   defp handle_step_result(state, {:ok, result}) when is_map(result) do
     # received 只含已归集的真实历史/消耗；staged 才叠加本步待提交的交付效果
-    # （supersede/pending/progress 等）。事务失败必须退回 received 基线，否则会把
-    # 未提交的交付效果写成事实（例如清掉旧 pending 并伪造 artifact_superseded）。
+    # （pending/progress 等）。事务失败必须退回 received 基线，不能把未提交的交付写成事实。
     baseline =
       state
       |> receive_step_facts(result)
@@ -1167,7 +1166,6 @@ defmodule NovelApplication.AgentRunServer do
 
     working =
       baseline
-      |> apply_superseded_artifacts(result)
       |> apply_progress_signature(
         Map.get(result, :progress_signature),
         Map.get(result, :observations, [])
@@ -2131,23 +2129,6 @@ defmodule NovelApplication.AgentRunServer do
     %{state | run: run}
   end
 
-  # CP3b：中间稿替代落 state + 作者可见说明（结构词；改进稿本体随 artifact_created）。
-  defp apply_superseded_artifacts(state, result) when is_map(result) do
-    case result[:supersede_artifact_refs] do
-      [_ | _] = refs ->
-        %{state | run: AgentRun.supersede_pending_artifacts(state.run, refs)}
-        |> emit(
-          :artifact_superseded,
-          "上一稿已按质量意见改进，被新稿替代。",
-          ["artifact_superseded", "judgment_continuation"],
-          refs
-        )
-
-      _ ->
-        state
-    end
-  end
-
   defp maybe_emit_artifact_created(state, [_ | _] = refs, turn_result) when is_map(turn_result) do
     emit(
       state,
@@ -3052,7 +3033,6 @@ defmodule NovelApplication.AgentRunServer do
   end
 
   defp execute_admitted_plan(step_fun, decision, meta, run, sequence, snapshot) do
-    run = apply_supersede_refs(run, supersede_refs(meta))
     snapshot = AuthoringSession.execution_snapshot(%{snapshot | run: run}, meta)
 
     if decision.write_intent == :tentative and AgentRun.pending_artifact_budget_reached?(run) do
@@ -3062,7 +3042,6 @@ defmodule NovelApplication.AgentRunServer do
         step_fun
         |> execute_step_fun(admitted, sequence, snapshot)
         |> attach_loop_decision(decision, meta)
-        |> attach_supersede_refs(meta)
       end
     end
     |> AuthoringSession.inherit_result(meta)
@@ -3117,22 +3096,6 @@ defmodule NovelApplication.AgentRunServer do
   defp admit_step_unit(run, snapshot, decision, meta) do
     with {:ok, consumed} <- snapshot.execution_admission.(decision, meta) do
       {:ok, put_in(run.consumed_budget.execution_steps, consumed)}
-    end
-  end
-
-  defp supersede_refs(meta) when is_map(meta),
-    do: meta |> meta_value(:supersede_artifact_refs) |> List.wrap() |> Enum.filter(&is_binary/1)
-
-  defp supersede_refs(_meta), do: []
-
-  defp apply_supersede_refs(run, []), do: run
-  defp apply_supersede_refs(run, refs), do: AgentRun.supersede_pending_artifacts(run, refs)
-
-  defp attach_supersede_refs(result, meta) do
-    case {result, supersede_refs(meta)} do
-      {_result, []} -> result
-      {{:ok, map}, refs} when is_map(map) -> {:ok, Map.put(map, :supersede_artifact_refs, refs)}
-      _ -> result
     end
   end
 

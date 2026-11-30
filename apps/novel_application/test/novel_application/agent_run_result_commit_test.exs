@@ -428,7 +428,7 @@ defmodule NovelApplication.AgentRunResultCommitTest do
     assert live.run.consumed_budget.provider_calls == 2
   end
 
-  test "替换结果提交失败保留已提交 pending，不落未提交 supersede 事件", scope do
+  test "后续候选提交失败保留已提交 pending，不落虚假替代事件", scope do
     attrs = run_attrs(scope)
     transcript = transcript_for(attrs)
     trace = trace_for(attrs)
@@ -459,7 +459,6 @@ defmodule NovelApplication.AgentRunResultCommitTest do
             dispatched: false
           )
           |> Map.put(:turn_result, success_turn_result(run, "替换候选"))
-          |> Map.put(:supersede_artifact_refs, [old_ref])
         end
 
       {:execute, fn _run, _sequence, _snapshot -> {:ok, result} end,
