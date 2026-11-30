@@ -1163,6 +1163,7 @@ const R08_BEHAVIOR_GROUPS = [
   { selector: "C-F3-R08-QUOTED-SOURCE", journey: "J-R08-QUOTED-REVISION", sends: 4, seconds: 1200 },
   { selector: "C-F3-R08-ASSISTANT-REPLY", journey: "J-R08-ASSISTANT-SOURCE", sends: 2, seconds: 900 },
   { selector: "C-F4-R08-MISSING-SOURCE", journey: "J-R08-MISSING-SOURCE", sends: 1, seconds: 900 },
+  { selector: "C-F1-U1-ARCHIVE", journey: null, sends: 1, seconds: 900 },
   { selector: "C-F2-004", journey: null, sends: 1, seconds: 900 },
   { selector: "C-F3-R08-SHORT-PAST-SOURCE", journey: null, sends: 1, seconds: 900 },
   { selector: "C-F4-R08-LONG-MISSING-SOURCE", journey: null, sends: 1, seconds: 900 },

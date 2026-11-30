@@ -38,9 +38,9 @@ test("冻结语料通过校验且统计稳定", () => {
   assert.equal(result.ok, true, JSON.stringify(result.errors));
   assert.equal(result.stats.targets, 5);
   assert.equal(result.stats.states, 4);
-  assert.equal(result.stats.cases, 53);
+  assert.equal(result.stats.cases, 54);
   assert.equal(result.stats.splits.dev, 10);
-  assert.equal(result.stats.splits.regression, 4);
+  assert.equal(result.stats.splits.regression, 5);
   assert.equal(result.stats.splits.holdout, 4);
   assert.equal(result.stats.splits.explore, 35);
   assert.equal(result.stats.targets, 5);

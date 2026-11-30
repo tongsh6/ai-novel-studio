@@ -1,30 +1,30 @@
 {
   "schema": "author-behavior-coverage-report/v1",
-  "generated_at": "2026-10-30T18:13:43.905Z",
+  "generated_at": "2026-11-30T18:13:23.881Z",
   "corpus": {
     "targets": 5,
     "states": 4,
-    "cases": 53,
+    "cases": 54,
     "splits": {
       "dev": 10,
-      "regression": 4,
+      "regression": 5,
       "holdout": 4,
       "explore": 35
     },
-    "corpus_sha": "93d6af74d57970594918e948dabd6cbb69d5600939bf73f622816e9f9d12d1b4"
+    "corpus_sha": "44cec40145b20d2321c99330bf70e04545cc667033871d6a992e78e0451ca1ea"
   },
   "coverage": {
     "targets": [
       {
         "target_id": "F1-progress-query",
-        "cases": 5,
+        "cases": 6,
         "states": [
           "S1-partial-multichapter",
           "S3-pending-candidate-context"
         ],
         "splits": [
-          "dev",
           "regression",
+          "dev",
           "holdout",
           "explore"
         ]
@@ -104,8 +104,8 @@
       "HO2-object-identity-binding",
       "HO4-truthful-completion",
       "HO5-supplied-vs-used",
-      "HO3-no-duplicate-side-effect",
-      "HO6-unknown-not-empty"
+      "HO6-unknown-not-empty",
+      "HO3-no-duplicate-side-effect"
     ],
     "oracles_executed": [],
     "oracles_evaluated": [],
