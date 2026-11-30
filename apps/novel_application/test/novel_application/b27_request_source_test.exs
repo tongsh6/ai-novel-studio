@@ -199,6 +199,9 @@ defmodule NovelApplication.B27RequestSourceTest do
     default_prompt = prompt_text(default_input)
     assert reply_record(default_input).supplied_observation_refs == ["obs:memory:1"]
 
+    assert [%{status: "ok", source_refs: ["obs:memory:1"], tool: "memory_recall"}] =
+             reply_record(default_input).coverage
+
     assert Enum.any?(
              JudgmentProtocol.request_for_production(default_input).messages,
              fn message ->
@@ -211,12 +214,16 @@ defmodule NovelApplication.B27RequestSourceTest do
     write_input = protocol_input(context, ProseDraftingWithQuality.profile_ref(), observations)
     write_prompt = prompt_text(write_input)
     assert reply_record(write_input).supplied_observation_refs == []
+    assert reply_record(write_input).coverage == []
     refute write_prompt =~ "观察正文：主角动机=查清灯楼旧账。"
 
     # 已经写入 canonical 的观察仍实际可见，不能仅凭 profile 隐去供给声明。
     visible_write_input = Map.put(write_input, :transcript, default_input.transcript)
     assert prompt_text(visible_write_input) =~ "观察正文：主角动机=查清灯楼旧账。"
     assert reply_record(visible_write_input).supplied_observation_refs == ["obs:memory:1"]
+
+    assert [%{status: "ok", source_refs: ["obs:memory:1"]}] =
+             reply_record(visible_write_input).coverage
   end
 
   test "AU03 部分失败：work 仍渲染并可 supplied，失败来源只进 unavailable，不伪造 supplied" do

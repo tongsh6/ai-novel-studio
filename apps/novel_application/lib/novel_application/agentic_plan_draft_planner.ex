@@ -1190,9 +1190,19 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
     |> Map.new()
   end
 
-  # 保留既有最近 8 条观察、每条 5 个 finding / 240 字 summary 的边界；
-  # 结构字段与明确省略进入 Scope，不能以摘要或“none”冒充完整读取。
+  # This context is bounded execution feedback, not the read-material source.
+  # ExplorationStep / Judgment record their actual reads in AuthoringSession;
+  # resurrecting their raw summaries here would bypass current qualification.
+  # Keep other runtime observations (quality findings, tool outcomes, etc.).
   defp observation_context(%{observations: observations}) when is_list(observations) do
+    observations =
+      Enum.reject(observations, fn observation ->
+        observation
+        |> map_get(:structured_payload)
+        |> map_get(:stage)
+        |> atom_string() == "exploration_observed"
+      end)
+
     listed = Enum.take(observations, -8)
     {projected, finding_omissions} = Enum.map_reduce(listed, [], &observation_scope/2)
     omitted = length(observations) - length(listed)

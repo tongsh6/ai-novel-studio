@@ -207,6 +207,12 @@ Operation、text_operation、JudgmentProtocol 与 AuthoringTranscript 共用现�
 
 ### 5.3 事实/意图/观察分界
 
+**R08 P1/P2（2026-11-30，作者确认实施）**：按需求证继续消费现役档案、Scope/Observation 与真实作者来源，不新建规则注册中心、事实库、第二判断器或默认模型审查。章节目录中的系统章号规则由实际 `NovelDomain.Chapter` 序号规则和 `ChapterDisplay` 展示职责供给；`VolumeScope` 与持久层继续按真实全书最大章号分配下一序号，复用同一纯分配规则，存储唯一约束不改变。章节目录 `facts.system_rules.chapter_numbering` 表示系统规则，`facts.volume_count` 表示同次实际 TOC 的卷数（含空卷）；两者不属于读取 `coverage`，不以未供应的卷数默认零。目录事实与规则一同计入原分页材料预算。`coverage` 仅表示真实范围，保留页内对象及字段、工作身份、续读条件；不再拼写重复章号规则。系统规则不证明作者历史动机或未记录约定，单卷/跳号也不证明跨卷历史。原历史观察与作者字节不改写。
+
+`reply_record` 区分本轮实际执行观察与本次请求供应：`exploration_call_count/observation_refs` 记录本轮实际执行，`supplied_observation_refs/coverage` 只从同一次 prepared RequestIR 的可见且已重新核资格的叶派生。后者逐叶保留实际身份、来源、版本、有效状态、范围、遗漏、续页和 provenance，不复制正文/原始查询；历史可见 stale 仍可记录供应但不授当前基线资格，隐藏观察不得进入供应范围，零命中仍有真实观察与覆盖（即使 source_refs 为空）。不得以累计执行次数、旧 ref 或摘要推断本次供应。沿现 AuthoringOperation、RequestIR.Observation、AuthoringReadMaterials、ChapterReadEvidence、实际计划/使命/Writer 消费路径核查模型推断的来源，不把模型产物写成已经确认的应用事实；无实际差额不改合同或加规则。自由讨论的语义正确性由独立实模判定，不声称确定性证明所有自然语言结论。
+
+章节定位消费当前序号与展示标题、唯一 core title 或明确 ref；历史存储标题的旧编号不是独立权威别名。当显式章号与实际同名候选的当前序号冲突且不能形成精确当前匹配时，不得借旧标题或仅章号猜目标，返回未找到并沿原探索链求证。计划修订仅从 canonical 可见、已重新核资格的读取观察供应作品材料；执行快照中 `exploration_observed` 的摘要不再进入派生 context，独立的质量评审及工具运行反馈仍按原限制供应，不由该反馈升级为作品事实。
+
 | 类别 | 谁说/谁证实 | 可进入后续模型请求的方式 |
 |---|---|---|
 | 当前作品事实 | persistence/current snapshot，应用读端口 | `base_refs` + 版本/权限/覆盖；仅真实已读字段 |

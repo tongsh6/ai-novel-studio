@@ -3,6 +3,7 @@ defmodule NovelApplication.AgenticPlanDraftPlannerTest do
 
   alias NovelAgent.Provider.Execution
   alias NovelAgent.Test.Provider.SliceVerify
+  alias NovelApplication.AgentRunFlows.AuthoringSession
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.Projection
 
@@ -1122,6 +1123,67 @@ defmodule NovelApplication.AgenticPlanDraftPlannerTest do
     assert scope["operation"]["current_plan"] == nil
     assert scope["coverage"]["observations"] == %{"status" => "not_read"}
     refute Map.has_key?(scope["context"], "observations")
+  end
+
+  test "R08 P2 replan does not reintroduce raw read summaries outside the canonical qualification" do
+    run = probe_run()
+    marker = "R08-PLANNER-READ-EXACTLY-ONCE"
+
+    read = %{
+      observation_id: "obs_replan_read",
+      observation_type: :custom,
+      summary: marker,
+      evidence_refs: ["explore:chapter_read:1"],
+      structured_payload: %{
+        stage: :exploration_observed,
+        tool: "chapter_read",
+        query: "第01章",
+        outcome: :partial,
+        source_refs: ["chapter:chapter-one"],
+        versions: %{"chapter:chapter-one" => "original"},
+        coverage: %{kind: "page", work_id: run.work_id, chapter_ref: "chapter:chapter-one"},
+        omissions: ["其余正文未读"],
+        next_offset: 6000,
+        facts: %{}
+      }
+    }
+
+    feedback = %{
+      observation_id: "obs_replan_feedback",
+      observation_type: :quality_review,
+      summary: "本次评审发现需作者关注的问题。",
+      structured_payload: %{findings: []}
+    }
+
+    # Execution metadata alone must not recreate the original read as material.
+    raw = %{observations: [read, feedback]}
+    raw_request = captured_revision_prompt(chapter_fixture(), raw, "核定后续计划")
+    refute prompt_text(raw_request) =~ marker
+    assert [only_feedback] = scope_content(raw_request)["context"]["observations"]
+    assert only_feedback["observation_id"] == feedback.observation_id
+    assert scope_content(raw_request)["coverage"]["observations"]["total"] == 1
+
+    # The actual read owner already records the one original observation.
+    assert {:ok, recorded} =
+             AuthoringSession.record_exploration_result(
+               {:ok, %{step: %{step_id: "actual-read-step"}, observations: [read]}},
+               run,
+               %{run: run, stage_state: %{}}
+             )
+
+    snapshot = Map.merge(recorded, raw)
+    request = captured_revision_prompt(chapter_fixture(), snapshot, "核定后续计划")
+    assert [leaf] = RequestIR.visible_observations(request)
+    assert leaf.content["observation_ref"] == "observation:obs_replan_read"
+    assert leaf.content["summary"] == marker
+    assert leaf.next_offset == 6000
+    assert [only_feedback] = scope_content(request)["context"]["observations"]
+    assert only_feedback["observation_id"] == feedback.observation_id
+
+    for target <- ~w(chat_completions responses_api anthropic_messages) do
+      assert {:ok, wire} = Projection.project(request, target)
+      assert length(String.split(Jason.encode!(wire), marker)) == 2
+    end
   end
 
   test "T4 修订 prompt 渲染 finding 的 gate/severity/summary，超限显式标省略" do

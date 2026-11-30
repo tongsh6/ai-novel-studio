@@ -437,6 +437,10 @@ defmodule NovelApplication.B33CP1ContextHygieneTest do
     assert judgment.provider_call_count == 1
     assert judgment.reply_record.supplied_observation_refs == [ref]
     assert judgment.reply_record.exploration_call_count == 0
+
+    assert [%{status: "ok", source_refs: [^ref], coverage: %{"ref" => ^ref}}] =
+             judgment.reply_record.coverage
+
     refute Jason.encode!(request.messages) =~ "character_observation"
   end
 
@@ -464,6 +468,7 @@ defmodule NovelApplication.B33CP1ContextHygieneTest do
 
     assert {:ok, reply} = JudgmentProtocol.request_judgment(execution, %{}, input)
     assert reply.reply_record.supplied_observation_refs == []
+    assert reply.reply_record.coverage == []
   end
 
   @tag :scope_history
@@ -487,6 +492,19 @@ defmodule NovelApplication.B33CP1ContextHygieneTest do
     assert [effective] = RequestIR.visible_observations(after_request)
     assert effective == %{old | status: "stale"}
     assert RequestIR.usable_observation_refs(after_request) == []
+
+    execution =
+      TestAgenticLoopFixtures.scripted_judgment_execution(fn _request ->
+        {:narrative, "旧版本不能作为当前事实。"}
+      end)
+
+    assert {:ok, reply} = JudgmentProtocol.request_judgment(execution, %{}, input)
+    assert reply.reply_record.supplied_observation_refs == [ref]
+
+    assert [%{status: "stale", source_refs: [^ref], observation_ref: ^identity}] =
+             reply.reply_record.coverage
+
+    assert reply.reply_record.exploration_call_count == 0
 
     assert NovelTest.TestProviderPrompt.scope_content(after_request)["coverage"][identity] ==
              %{"status" => "stale"}

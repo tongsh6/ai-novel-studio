@@ -300,11 +300,7 @@ defmodule NovelApplication.JudgmentProtocol do
   defp invoke(exchange, transcript, input, profile, attempt) do
     case prepare_request(transcript, profile) do
       {:ok, request, transcript} ->
-        supplied_refs =
-          request
-          |> RequestIR.visible_observations()
-          |> Enum.flat_map(& &1.source_refs)
-          |> Enum.uniq()
+        supplied_observations = RequestIR.visible_observations(request)
 
         options = Map.get(input, :options, [])
 
@@ -318,7 +314,7 @@ defmodule NovelApplication.JudgmentProtocol do
         input =
           input
           |> Map.put(:options, options)
-          |> Map.put(:supplied_observation_refs, supplied_refs)
+          |> Map.put(:supplied_observations, supplied_observations)
 
         invoke_prompt(exchange, request, transcript, input, profile, attempt)
 
@@ -1278,11 +1274,6 @@ defmodule NovelApplication.JudgmentProtocol do
       source_input_ref: input[:source_input_ref],
       exploration_call_count: length(observations),
       observation_refs: Enum.flat_map(observations, &(&1[:refs] || [])),
-      coverage:
-        Enum.map(
-          observations,
-          &Map.take(&1, [:tool, :chapter_ref, :prose_range, :prose_total_chars, :next_offset])
-        ),
       raw_content: text
     }
     |> Map.merge(reply_kind_fields(operation, args))
@@ -1299,15 +1290,37 @@ defmodule NovelApplication.JudgmentProtocol do
     }
   end
 
-  # B27 §9：观察供给来自本次 prepared 请求的可见叶；旧记录不回填。
+  # B27 §9 / VS-00M §5.3: execution history is distinct from the actual
+  # qualified observation leaves supplied to this physical model request.
   defp reply_provenance(input) do
+    observations = Map.fetch!(input, :supplied_observations)
+
     %{
       supplied_context_refs: input[:supplied_context_refs] || [],
       available_context_refs: input[:available_context_refs] || [],
-      supplied_observation_refs: Map.fetch!(input, :supplied_observation_refs),
+      supplied_observation_refs: observations |> Enum.flat_map(& &1.source_refs) |> Enum.uniq(),
+      coverage: Enum.map(observations, &reply_observation_coverage/1),
       unavailable_sources: input[:unavailable_sources] || [],
       rendered_context_sections: input[:rendered_context_sections] || []
     }
+  end
+
+  defp reply_observation_coverage(observation) do
+    observation
+    |> Map.take([
+      :status,
+      :source_refs,
+      :versions,
+      :coverage,
+      :omissions,
+      :next_offset,
+      :provenance,
+      :call_id
+    ])
+    |> Map.merge(%{
+      tool: get_in(observation, [:content, "tool"]),
+      observation_ref: get_in(observation, [:content, "observation_ref"])
+    })
   end
 
   defp profile_revision_args(args) do
