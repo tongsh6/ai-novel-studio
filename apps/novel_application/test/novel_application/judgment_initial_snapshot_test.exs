@@ -476,12 +476,9 @@ defmodule NovelApplication.JudgmentInitialSnapshotTest do
       assert scope.source_refs == [%{ref: "chapter:one"}]
     end
 
-    test "continuation profile 同样直接产出 canonical IR" do
-      input =
-        input(capabilities: ["ask_author"])
-        |> Map.put(:deviation_summary, "偏离事实摘要")
-
-      {ir, _transcript} = production_request(input, :continuation)
+    test "实际修订请求产出 canonical IR，作者输入与内部目标不混同" do
+      input = input()
+      ir = TestAgenticLoopFixtures.revision_request(input)
 
       assert Enum.any?(
                ir.messages,
@@ -489,30 +486,23 @@ defmodule NovelApplication.JudgmentInitialSnapshotTest do
                    TestAgenticLoopFixtures.message_text(&1) == input.author_text)
              )
 
-      assert ir.tools != []
+      assert Enum.sort(Enum.map(ir.tools, & &1.name)) ==
+               ~w(agent_plan_revision ask_author report_capability_gap)
 
-      assert_narrative_contract(ir, capture(ir), [
-        {"continuation_decision", "在原生 content 中向作者说明已观察到的偏离与调整依据"}
-      ])
-    end
+      assert :ok = RequestIR.validate(ir)
+      assert capture(ir).tools != []
 
-    test "continuation 没有作者消息时保留 application goal，不伪造 user" do
-      input =
-        input(capabilities: ["ask_author"])
-        |> Map.delete(:author_text)
-        |> Map.delete(:source_input_ref)
-        |> Map.put(:deviation_summary, "偏离事实摘要")
+      internal =
+        TestAgenticLoopFixtures.revision_request(
+          Map.drop(input, [:author_text, :source_input_ref])
+        )
 
-      {ir, _transcript} = production_request(input, :continuation)
-
-      refute Enum.any?(ir.messages, &(&1.role == "user"))
-
-      assert NovelTest.TestProviderPrompt.scope_content(ir)["goal"] ==
-               %{"text" => "根据本章实际内容判断", "version" => 1}
+      refute Enum.any?(internal.messages, &(&1.role == "user"))
+      assert NovelTest.TestProviderPrompt.scope_content(internal)["goal"]["version"] == 1
     end
 
     test "新建与刷新均只登记显式供应材料，不提升普通 Scope 来源" do
-      for profile <- [:judgment, :continuation] do
+      for profile <- [:judgment] do
         initial_input =
           input()
           |> Map.put(:deviation_summary, "按已读材料继续")
@@ -618,42 +608,47 @@ defmodule NovelApplication.JudgmentInitialSnapshotTest do
       assert repeated == next
     end
 
-    test "CP4a：续行继承创作历史并追加有版本的 scope，恢复后保持幂等" do
+    test "实际修订继承创作历史并追加有版本的 scope，恢复不重写既有消息" do
       run = input().options[:plan_run]
       run = %{run | goal: Map.put(run.goal, :source_ref, "author-turn")}
 
       {creative, transcript} =
         production_request(input(capabilities: ["prose_writing"], plan_run: run))
 
-      continuation_input = %{
+      {:ok, observation} =
+        NovelDomain.AgentObservation.new(%{
+          observation_id: "observation:timeout",
+          run_ref: run.run_id,
+          step_ref: "step:failed",
+          observation_type: :custom,
+          source_ref: "evidence:timeout",
+          summary: "已有章节计划，尚无本轮正文",
+          evidence_refs: ["evidence:unread"]
+        })
+
+      revision_input = %{
         transcript: transcript,
-        deviation_summary: "正文调用超时，尚未形成候选",
-        observation_block: "已有章节计划，尚无本轮正文",
-        scope_source_refs: ["observation:timeout", "plan:chapter-1"],
-        supplied_context_refs: [],
-        scope_change_reason: "continuation",
-        options: [
-          plan_run: %{
-            run
-            | goal: %{run.goal | version: 3},
-              authority_scope: Map.put(run.authority_scope, :work_revision, 8),
-              plan_version: 2
-          }
-        ]
+        revision_reason: "正文调用超时，尚未形成候选",
+        observations: [observation],
+        options: [plan_run: %{run | goal: %{run.goal | version: 3}, plan_version: 2}]
       }
 
-      {continued, continued_transcript} =
-        production_request(continuation_input, :continuation)
-
+      continued = TestAgenticLoopFixtures.revision_request(revision_input)
       assert Enum.take(continued.messages, length(creative.messages)) == creative.messages
       assert continued.refs.base_refs == creative.refs.base_refs
       assert continued.refs.observation_refs == creative.refs.observation_refs
+      assert {:ok, continued_transcript} = AuthoringTranscript.from_request_ir(continued)
       scope = AuthoringTranscript.current_scope(continued_transcript)
-      assert scope.content["goal"] == %{"source_input_ref" => "author-turn", "version" => 3}
-      assert scope.content["context"]["deviation_summary"] == continuation_input.deviation_summary
+      assert scope.content["goal"]["version"] == 3
+      assert scope.content["operation"]["revision_reason"] == revision_input.revision_reason
 
-      assert scope.content["context"]["observation_summary"] ==
-               continuation_input.observation_block
+      assert scope.content["context"]["observations"] |> Enum.map(& &1["summary"]) ==
+               ["已有章节计划，尚无本轮正文"]
+
+      assert scope.versions["goal_version"] == 3
+      assert scope.versions["plan_version"] == 2
+      assert Enum.any?(scope.source_refs, &(&1.ref == "evidence:unread"))
+      refute %{ref: "evidence:unread"} in continued.refs.base_refs
 
       for target <- ~w(chat_completions responses_api anthropic_messages) do
         assert {:ok, wire} = Projection.project(continued, target)
@@ -663,35 +658,16 @@ defmodule NovelApplication.JudgmentInitialSnapshotTest do
         assert bytes =~ "已有章节计划，尚无本轮正文"
       end
 
-      assert scope.versions["scope_revision"] == 2
-      assert scope.versions["change_reason"] == "continuation"
-      assert scope.versions["goal"] == 3
-      refute Map.has_key?(scope.versions, "work")
-      assert scope.versions["plan"] == 2
+      assert {:ok, restored} = restore(continued_transcript)
 
-      assert Enum.map(scope.source_refs, & &1.ref) == [
-               "observation:timeout",
-               "plan:chapter-1"
-             ]
+      replayed =
+        TestAgenticLoopFixtures.revision_request(%{revision_input | transcript: restored})
 
-      tool_names = Enum.map(continued_transcript.tools, & &1.name)
-      assert "continuation_decision" in tool_names
-      assert "judgment_decision" in tool_names
+      assert {:ok, canonical} = AuthoringTranscript.to_request_ir(restored)
+      assert Enum.take(replayed.messages, length(canonical.messages)) == canonical.messages
 
-      projected_tool_names = Enum.map(continued.tools, & &1.name)
-      assert "continuation_decision" in projected_tool_names
-      refute "judgment_decision" in projected_tool_names
-      refute "submit_tentative_artifact" in projected_tool_names
-
-      assert {:ok, restored} =
-               continued_transcript
-               |> AuthoringCheckpoint.checkpoint()
-               |> AuthoringTranscript.restore()
-
-      {replayed, _replayed_transcript} =
-        production_request(%{continuation_input | transcript: restored}, :continuation)
-
-      assert replayed.messages == continued.messages
+      assert Enum.filter(replayed.messages, &(&1.role == "user")) ==
+               Enum.filter(canonical.messages, &(&1.role == "user"))
     end
   end
 

@@ -202,9 +202,7 @@ tool_choice: auto
 
 - judgment_decision.action 仅为 execute / explore。创作经 execute + capability 派发；直接读取唯一入口为 explore + explore_request{tool, query}，不同时注册 chapter_read / archive_read 等为第二套 native tools。explore不要求且不接受dialogue_goal或作者正文字段，完整计划由单一agent_plan_draft承担，不保留plan动作或配对工具兼容。
 - 探索目录仍来自 ExplorationService 实际支持项，参数说明与 B24/B25 读取契约一致、身份优先 chapter_ref；应用验证 scope/权限/预算。目录与操作效果由 B27 同源整合。
-- 续行 profile：tools=[continuation_decision, ask_author, report_capability_gap]；continuation_decision.action 仅为 continue，guidance 为可执行修正建议，作者说明由同响应原生 content 唯一交付，不接受 author_reasoning 参数。模型停等一律 ask_author，不保留 continuation_decision.await_author。
-- 非判断入口的计划起草/修订：tools 分别仅为 [agent_plan_draft] / [agent_plan_revision]，仍 auto；缺结构输出不能把自然文本当作计划。
-- 每个 call_site/profile 的工具集合/schema 在同 run 内固定且有版本；不同职责 profile 可以不同。合法来源/对象 refs、当前版本、available_operations、权限撤回是动态状态，不每轮塞进工具 schema 枚举破坏前缀；执行前重新校验。
+- 计划起草 tools=[agent_plan_draft]；偏离、计划耗尽及新目标的计划修订 tools=[agent_plan_revision, ask_author, report_capability_gap]，均 auto 且一次只接受一个实际工具调用。合法修订提交后从实际 resume_index 执行；没有可执行的修订时不得合成步骤，作者问题/能力缺口沿既有终态。旧独立续行 profile 已退役。- 每个 call_site/profile 的工具集合/schema 在同 run 内固定且有版本；不同职责 profile 可以不同。合法来源/对象 refs、当前版本、available_operations、权限撤回是动态状态，不每轮塞进工具 schema 枚举破坏前缀；执行前重新校验。
 - 普通回复无工具；需要原文物化、可操作方向或结构化缺口时，使用下节明确业务工具。这不是为每次回复再调用一次模型抽结构。
 - 模型侧业务工具不自动进入 creative capability registry；handler 复用已有业务边界。调用工具不获得修改 canon 的权限，作品写入仍经既有采纳/确认。
 
@@ -353,10 +351,9 @@ properties:
 | [judgment_decision{action: explore, explore_request}] | explore | 验证原始唯一调用与完整参数；不创建作者正文/来源/reply_record，真实观察与系统阅读进度返回后再判断 |
 | [agent_plan_draft]（判断或相应计划调用点） | plan | 同一原生调用承载完整计划与整体作者说明；版本、已完成前缀及内联metadata保持，合法只读计划同样保留说明，不另发plan_requested |
 | [agent_plan_revision]（相应计划修订调用点） | plan_revision | 消费真实模型计划、修订说明及来源，缺结构不能用文本替代 |
-| [continuation_decision{action: continue}] + 非空白原生 content（续行） | continue | 原工具参数保留有依据的 guidance，原生 content 仅作说明；沿原门禁/预算，不直接批准执行 |
 | 空 content 且无工具、控制工具缺合法 content 或仍含 author_reasoning、错 profile 工具、重复工具、未定义组合、ask_author 与其他工具同返、旧判断 reply/await_author 枚举、native chapter_read 等第二入口、必填缺失 | protocol_violation | 同一任务/来源/权限下纠错一次；仍失败诚实失败，零业务派发/写入 |
 
-普通回复不规定“意图说明＋空行＋正文”，不解析空行/标题/列表/关键词来补业务结构。无工具仅在对话判断可结束普通回复；续行和非判断计划调用点须给各自结构。
+普通回复不规定“意图说明＋空行＋正文”，不解析空行/标题/列表/关键词来补业务结构。无工具仅在对话判断可结束普通回复；起草与修订调用点须给各自结构。
 
 judgment_decision 的完整闭合分支由JudgmentDecisionToolContract持有：execute的工具参数要求action、dialogue_goal、capability，不接受author_reasoning，作者说明另由同响应原生content提供；可选目标与段范围按实际目标契约校验；explore只接受action与explore_request。平面根object供应字段并集，公共required仅action，不能据此放宽实际分支。reply_included、author_narrative、reason、record_only及回复/登记专属字段不作为旧协议入口；未知、跨分支或互斥字段拒绝。作者正文唯一通道见§2.2.4。
 
@@ -404,7 +401,7 @@ judgment_decision 的完整闭合分支由JudgmentDecisionToolContract持有：e
 
 #### 2.2.4 叙事绑定与结果判断
 
-- **2026-11-25 R06 前向通道裁决**：普通无工具reply仍消费原生content；judgment_decision.execute、register_author_content、propose_creative_directions、propose_work_profile_revision、report_capability_gap及continuation_decision的唯一作者正文固定为同响应原生content，工具schema移除并拒绝旧author_reasoning字段，包括null。通道由工具职责静态确定，不能按哪份更完整、自然或干净动态选择，也不提供旧字段回退。
+- **2026-11-25 R06 前向通道裁决**：普通无工具reply仍消费原生content；judgment_decision.execute、register_author_content、propose_creative_directions、propose_work_profile_revision、report_capability_gap的唯一作者正文固定为同响应原生content，工具schema移除并拒绝旧author_reasoning字段，包括null。通道由工具职责静态确定，不能按哪份更完整、自然或干净动态选择，也不提供旧字段回退。
 - ask_author仍仅以question交付完整问题；agent_plan_draft/agent_plan_revision（包括判断内的计划及独立计划）与chapter_mission/planning_mission仍仅以原工件author_reasoning交付说明。上述保留工具的content只能为nil/空串，非空含纯空白仍拒绝；不因控制工具迁移而改变强制使命工具或引入第二模型调用。直接explore的无正文边界见下一条。
 - 控制工具的原生content须为非空白字符串，完整原字节经现AgentNarrativeSource绑定同次真实ProviderOutput，并另核原工具名、真实call_id映射及完整arguments与该响应一致；不能借另一响应同文替代、裁剪前后空白、清理占位行、拼接或补写，也不能复用普通reply的占位清理路径。未知或不合格来源整体拒绝。判断事件、reply_record与候选rationale消费这份已验证narrative；有工具的响应仍是structured_tool，不因正文来源为content而冒充无工具plain_text。通过完整接收前不向作者发布。
 - 本修订沿原2次实际Provider上限、同call拒收回执及原作品/目标/来源/版本/范围/权限门；正文通道不授予业务效果或采纳权。旧ProviderOutput、canonical、失败回执与页面证据原样保留，按其实际source_type及字段如实验证/回查；历史工具字段来源可读不构成新控制工具的旧参数接收分支，不重写旧响应或重签旧验收。reason回退保持退役。

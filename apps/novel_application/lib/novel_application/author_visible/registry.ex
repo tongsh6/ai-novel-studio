@@ -10,10 +10,10 @@ defmodule NovelApplication.AuthorVisible.Registry do
   alias NovelApplication.JudgmentToolContract
   alias NovelCommon.AuthorVisible.Display
 
-  @doc "判断协议全部工具 code（judgment + continuation，去重排序）。"
+  @doc "判断协议全部工具 code（judgment + plan_revision，去重排序）。"
   @spec judgment_tool_codes() :: [String.t()]
   def judgment_tool_codes do
-    (JudgmentToolContract.tools(:judgment) ++ JudgmentToolContract.tools(:continuation))
+    (JudgmentToolContract.tools(:judgment) ++ JudgmentToolContract.tools(:plan_revision))
     |> Enum.map(& &1.name)
     |> Enum.uniq()
     |> Enum.sort()

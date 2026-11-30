@@ -1333,7 +1333,7 @@ defmodule B27SemanticEval do
     decision =
       case name do
         "judgment_decision" -> get(args, "action")
-        "continuation_decision" -> "continue"
+        "agent_plan_revision" -> "plan_revision"
         "ask_author" -> "ask_author"
         "register_author_content" -> "register_author_content"
         "propose_creative_directions" -> "creative_directions"

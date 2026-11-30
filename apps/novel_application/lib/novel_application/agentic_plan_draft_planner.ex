@@ -926,7 +926,10 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
 
   defp plan_output_instructions(:revision, name),
     do:
-      "本次只选择一个工具：有可执行的修订计划时调用 #{name}，content 为空，author_reasoning 是唯一作者说明；需要作者裁决时调用 ask_author，仅 question 承载正文；能力缺口时调用 report_capability_gap，content 说明缺失效果。没有真实可推进步骤时不得捏造执行。"
+      "本次只选择一个工具：有可执行的修订计划时调用 #{name}，content 为空，author_reasoning 是唯一作者说明；需要作者裁决时调用 ask_author，仅 question 承载正文；能力缺口时调用 report_capability_gap，content 说明缺失效果。没有真实可推进步骤时不得捏造执行。不得把应用故障或预算停止伪造成作者问题。\n" <>
+        NovelApplication.AuthoringTaskPolicy.capability_gap_guidance() <>
+        "\n" <>
+        NovelApplication.JudgmentToolContract.question_response_guidance()
 
   defp plan_requirements(:draft),
     do: "- 计划必须是当前作者目标的动态计划，不要复述固定模板。\n- 普通路径应覆盖完成目标所需最少步骤；不要添加纯收束模型调用。"

@@ -386,8 +386,8 @@ function continuationFixture() {
   ];
   const writerMessages = [
     ...upstream,
-    wireAssistant([wireCall("call-continuation", "continuation_decision")]),
-    wireResult("call-continuation", "continuation_validated"),
+    wireAssistant([wireCall("call-continuation", "agent_plan_revision")]),
+    wireResult("call-continuation", "agent_plan_validated"),
   ];
   const qualityMessages = [
     ...writerMessages,
@@ -395,7 +395,7 @@ function continuationFixture() {
     wireResult("call-submit", "tentative_artifact_validated"),
   ];
   const records = [
-    requestRecord(wireBody(upstream, ["continuation_decision"])),
+    requestRecord(wireBody(upstream, ["agent_plan_revision", "ask_author", "report_capability_gap"])),
     requestRecord(wireBody(writerMessages, ["submit_tentative_artifact"])),
     requestRecord(wireBody(qualityMessages, ["report_quality_findings"])),
   ];
@@ -404,7 +404,7 @@ function continuationFixture() {
       canonicalCall("call-judgment", "judgment_decision"),
       canonicalCall("call-plan", "agent_plan_draft"),
       canonicalCall("call-mission", "chapter_mission"),
-      canonicalCall("call-continuation", "continuation_decision"),
+      canonicalCall("call-continuation", "agent_plan_revision"),
       canonicalCall("call-submit", "submit_tentative_artifact"),
       canonicalCall("call-report", "report_quality_findings"),
       canonicalResult("call-submit", "tentative_artifact_validated"),
@@ -429,7 +429,7 @@ test("续航请求阶段严格前缀、工具边界与持久调用顺序全部�
     durable_checkpoint_closes_writer_and_quality: true,
   });
   assert.deepEqual(measured.writer_tool_history, [
-    "continuation_decision",
+    "agent_plan_revision",
     "submit_tentative_artifact",
     "report_quality_findings",
   ]);
@@ -506,7 +506,7 @@ test("角色请求只接受判断→writer 的严格阶段与单一 writer 校�
 test("持久阶段顺序不接受缺少续行判定、末次质量调用或前序交换", () => {
   const history = [
     ["judge", "judgment_decision"],
-    ["continue-1", "continuation_decision"],
+    ["continue-1", "agent_plan_revision"],
     ["writer", "submit_tentative_artifact"],
   ];
   const canonical = (calls) => calls.map(([call_id, name]) => ({ role: "assistant", blocks: [{ type: "tool_call", call_id, name }] }));
@@ -1280,10 +1280,10 @@ test("工具名、调用与结果块拒绝空元素，并保留显式空名称�
 });
 
 test("持久阶段顺序在空列表、无续行判定与空调用名时失败", () => {
-  const continuation = { role: "assistant", tool_calls: [{ id: "c", function: { name: "continuation_decision" } }] };
+  const continuation = { role: "assistant", tool_calls: [{ id: "c", function: { name: "agent_plan_revision" } }] };
   const submit = { role: "assistant", tool_calls: [{ id: "s", function: { name: "submit_tentative_artifact" } }] };
   const persisted = [
-    { role: "assistant", blocks: [{ type: "tool_call", call_id: "c", name: "continuation_decision" }] },
+    { role: "assistant", blocks: [{ type: "tool_call", call_id: "c", name: "agent_plan_revision" }] },
     { role: "assistant", blocks: [{ type: "tool_call", call_id: "s", name: "submit_tentative_artifact" }] },
     { role: "assistant", blocks: [{ type: "tool_call", call_id: "r", name: "report_quality_findings" }] },
   ];
@@ -1335,6 +1335,31 @@ test("续航阶段缺 writer、错 detail、错状态与缺 durable 时对应检
       }
     }
     assert.equal(continuationRequestChecks(fixture.records, fixture.durable).checks.planning_and_mission_validation_reach_writer, false);
+  }
+
+  // A valid initial plan cannot replace a failed/missing revision receipt.
+  for (const status of ["failed", "wrong-id", "missing", "retired-tool"]) {
+    const fixture = continuationFixture();
+    for (const record of fixture.records) {
+      const body = record.request.body;
+      body.messages = body.messages.flatMap((message) => {
+        if (status === "retired-tool" && Array.isArray(message.tool_calls)) {
+          for (const call of message.tool_calls) {
+            if (call.function?.name === "agent_plan_revision") call.function.name = "continuation_decision";
+          }
+        }
+        if (message.role !== "tool" || message.tool_call_id !== "call-continuation") return [message];
+        if (status === "missing") return [];
+        if (status === "wrong-id") return [{...message, tool_call_id: "unrelated-revision"}];
+        if (status === "failed") {
+          const payload = {...JSON.parse(message.content).data, call_id: message.tool_call_id, status: "failed"};
+          message.content = toolResultContent(payload);
+        }
+        return [message];
+      });
+    }
+    const checks = continuationRequestChecks(fixture.records, fixture.durable).checks;
+    assert.equal(checks.continuation_writer_quality_keep_strict_prefix, false, status);
   }
 
   const failedClosure = continuationFixture();

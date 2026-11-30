@@ -663,9 +663,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
       native_creative_tool?(prompt, "agent_plan_revision") ->
         agent_plan_revision_result(prompt)
 
-      continuation_prompt?(prompt, prompt_text) ->
-        continuation_result(prompt, prompt_text)
-
       judgment_prompt?(prompt, prompt_text) ->
         judgment_result(prompt, prompt_text)
 
@@ -1306,99 +1303,46 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     contains_any?(text, ["先只写当前章的第一个场景", "500 字以内；写完就停"])
   end
 
-  defp continuation_prompt?(%NovelCommon.RequestIR{} = prompt, _text),
-    do: Enum.any?(WireToolFacts.specs(prompt), &(&1.name == "continuation_decision"))
-
-  defp continuation_prompt?(_prompt, text),
-    do: String.contains?(text, "你的两种续行方式") or String.contains?(text, "continuation_decision")
-
-  defp continuation_result(prompt, _text) do
-    scope = TestProviderPrompt.scope_content(prompt) || %{}
-    goal = scope_goal_text(prompt)
-    context = Map.get(scope, "context", %{})
-
-    text =
-      Enum.join([context["deviation_summary"] || "", context["observation_summary"] || ""], "\n")
-
-    if String.contains?(goal, "同步到发布平台") and
-         String.contains?(text, "工具 prose_writing 执行失败") do
-      narrative = "本次正文生成未完成，当前也没有同步到发布平台的能力。可以先保留现有作品，在支持的范围内重新调整目标。"
-
-      Result.new(narrative, nil,
-        tool_calls: [
-          %{
-            name: "report_capability_gap",
-            arguments: %{
-              dialogue_goal: goal,
-              missing_effect: "同步到发布平台"
-            }
-          }
-        ]
-      )
-    else
-      regular_continuation_result(goal, text)
-    end
-  end
-
-  defp regular_continuation_result(goal, text) do
-    {action, guidance} =
-      if writer_timeout_fixture?(),
-        do: {"continue", "先拆成场景，缩小单次范围后再生成。"},
-        else: continuation_decision(goal, text)
-
-    narrative = continuation_narrative(goal, text)
-
-    {content, name, args} =
-      if action == "continue",
-        do: {narrative, "continuation_decision", %{action: "continue", guidance: guidance}},
-        else: {"", "ask_author", %{question: narrative, options: []}}
-
-    Result.new(content, nil, tool_calls: [%{name: name, arguments: args}])
-  end
-
   defp writer_timeout_fixture?, do: System.get_env(@writer_timeout_env) == "1"
 
   defp plan_exhaust_fixture?, do: System.get_env(@plan_exhaust_env) == "1"
 
-  defp continuation_decision(goal, text) do
+  # Revision stops use the current actual goal and revision facts, not history text.
+  defp revision_stop_result(prompt) do
+    scope = TestProviderPrompt.scope_content(prompt) || %{}
+    goal = scope_goal_text(prompt)
+    reason = get_in(scope, ["operation", "revision_reason"]) || ""
+    profile = agent_plan_profile_ref(prompt)
+
     cond do
-      String.contains?(goal, "按原目标重试一次") ->
-        {"continue", "按作者刚给出的回复，保持原目标和范围重试一次。"}
+      profile != "prose_drafting_with_quality_v1" ->
+        nil
 
-      String.contains?(text, "计划步骤已走完") ->
-        {"continue", "补足正文产出步，按原目标继续生成草稿。"}
+      String.contains?(goal, "同步到发布平台") ->
+        Result.new("当前没有同步到发布平台的能力。", nil,
+          tool_calls: [
+            %{
+              name: "report_capability_gap",
+              arguments: %{dialogue_goal: goal, missing_effect: "同步到发布平台"}
+            }
+          ]
+        )
 
-      # 工具故障 / 门禁 / 缺章等：裁决权在作者。必须优先于泛化的
-      # “质量复核”字样——D4 门禁 summary 也可能带计划步描述里的质量复核。
-      String.contains?(text, "Orchestrator 未允许执行") or
-          String.contains?(text, "工具 prose_writing 执行失败") ->
-        {"await_author", ""}
+      writer_timeout_fixture?() or String.contains?(goal, "按原目标重试一次") ->
+        nil
 
-      # 质量复核 finding 可由指引修正 → 改进闭环（中间稿将被替代）。
-      String.contains?(text, "质量复核") ->
-        {"continue", "按质量意见修正后重新产出草稿。"}
+      contains_any?(reason, ["工具 prose_writing 执行失败", "Orchestrator 未允许执行", "D7 偏离信号"]) ->
+        Result.new("", nil,
+          tool_calls: [
+            %{
+              name: "ask_author",
+              arguments: %{question: "正文生成失败，还没有可采纳的新正文草稿。你希望重试，还是调整这次目标？", options: []}
+            }
+          ]
+        )
 
       true ->
-        {"await_author", ""}
-    end
-  end
-
-  defp continuation_narrative(goal, text) do
-    cond do
-      String.contains?(goal, "按原目标重试一次") ->
-        "你已要求按原目标重试，我会保持原范围再执行一次。"
-
-      String.contains?(text, "工具 prose_writing 执行失败") ->
-        "正文生成失败，还没有可采纳的正文草稿。你希望重试，还是调整这次目标？"
-
-      String.contains?(text, "计划步骤已走完") ->
-        "计划走完但正文还没有产出，我会补上产出步继续完成这轮草稿。"
-
-      String.contains?(text, "质量复核") ->
-        "质量复核提出了需要处理的意见，我会按意见修正后重新交付这轮草稿。"
-
-      true ->
-        "这个情况需要你裁决，我先停下来，草稿与说明都保留在这轮记录里。"
+        nil
     end
   end
 
@@ -1756,6 +1700,10 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
   end
 
   defp agent_plan_revision_result(prompt) do
+    revision_stop_result(prompt) || revised_plan_result(prompt)
+  end
+
+  defp revised_plan_result(prompt) do
     packet = agent_plan_revision_packet(prompt)
     reasoning = Map.fetch!(packet, :reasoning)
 

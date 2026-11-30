@@ -392,7 +392,7 @@ export function nativeStageHistoryPreserved(messages, qualityMessages) {
   const persisted = persistedStageCalls(messages);
   const observed = observedStageCalls(qualityMessages);
   return (
-    observed.some((call) => call.name === "continuation_decision") &&
+    observed.some((call) => call.name === "agent_plan_revision") &&
     stageOrderPreserved(persisted, observed)
   );
 }
@@ -433,10 +433,30 @@ function passedValidationBoundary(result) {
 
 function plannerValidationsReachWriter(writer) {
   if (!writer) return false;
-  const results = requestResults(writer, "validation_result");
-  return ["agent_plan_validated", "chapter_mission_validated"].every((reason) =>
-    results.some((result) => result.reason_code === reason && passedValidationBoundary(result)),
+  return [
+    ["agent_plan_draft", "agent_plan_validated"],
+    ["chapter_mission", "chapter_mission_validated"],
+  ].every(([name, reason]) =>
+    list(writer.toolCalls).some((call) => call.name === name && call.callId &&
+      list(writer.toolResults).some((result) => result.callId === call.callId &&
+        result.type === "validation_result" && result.payload?.reason_code === reason &&
+        passedValidationBoundary(result.payload))),
   );
+}
+
+// The resumed Writer must consume the actual newly accepted revised plan, not
+// merely a request which advertised a revision tool or an older draft receipt.
+function revisionValidatedBeforeWriter(revision, writer) {
+  if (!revision || !writer) return false;
+  const previous = new Set(list(revision.toolCalls).map((call) => call.callId));
+  const revisions = list(writer.toolCalls).filter((call) =>
+    call.name === "agent_plan_revision" && !previous.has(call.callId));
+  const last = revisions.at(-1);
+  if (!last?.callId) return false;
+  const receipts = list(writer.toolResults).filter((result) =>
+    result.type === "validation_result" && result.callId === last.callId);
+  return receipts.length === 1 && receipts[0].payload?.reason_code === "agent_plan_validated" &&
+    passedValidationBoundary(receipts[0].payload);
 }
 
 function writerOffersOnlyTentative(writer) {
@@ -466,7 +486,7 @@ function durableClosurePassed(validations) {
 
 export function continuationRequestChecks(records, durable) {
   const factsList = requestFactsOf(records);
-  const continuation = stageBody(factsList, "continuation_decision");
+  const revision = stageBody(factsList, "agent_plan_revision");
   const writer = stageBody(factsList, "submit_tentative_artifact");
   const quality = stageBody(factsList, "report_quality_findings");
   const writerValidations = requestResults(quality, "validation_result").filter(
@@ -474,14 +494,14 @@ export function continuationRequestChecks(records, durable) {
       result.reason_code === "tentative_artifact_validated" && result.status === "passed",
   );
   const calls = canonicalCalls(durable?.messages).filter((name) =>
-    ["continuation_decision", "submit_tentative_artifact", "report_quality_findings"].includes(name),
+    ["agent_plan_revision", "submit_tentative_artifact", "report_quality_findings"].includes(name),
   );
   const validations = canonicalValidations(durable?.messages);
 
   return {
     checks: {
       continuation_writer_quality_keep_strict_prefix:
-        continuationPrefixes(continuation, writer, quality),
+        continuationPrefixes(revision, writer, quality) && revisionValidatedBeforeWriter(revision, writer),
       planning_and_mission_calls_reach_writer: plannerCallsReachWriter(writer),
       planning_and_mission_validation_reach_writer: plannerValidationsReachWriter(writer),
       writer_stage_only_offers_tentative_tool: writerOffersOnlyTentative(writer),

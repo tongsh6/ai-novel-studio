@@ -139,7 +139,6 @@ defmodule NovelAgent.Provider.Stub do
 
     cond do
       "agent_plan_revision" in names -> native_agent_plan_result("agent_plan_revision", prompt)
-      "continuation_decision" in names -> continuation_decision_result(text)
       "judgment_decision" in names -> judgment_decision_result(prompt, text)
       true -> nil
     end
@@ -272,41 +271,6 @@ defmodule NovelAgent.Provider.Stub do
       true ->
         judgment_narrative(action)
     end
-  end
-
-  defp continuation_direction(text) do
-    cond do
-      String.contains?(text, "质量复核") or String.contains?(text, "质量意见") ->
-        {"continue", "按质量意见修正后重新产出。"}
-
-      String.contains?(text, "计划步骤已走完") or String.contains?(text, "尚未完成") ->
-        {"continue", "补足产出步，按原目标继续。"}
-
-      true ->
-        {"await_author", ""}
-    end
-  end
-
-  defp continuation_narrative_content(text) do
-    case continuation_direction(text) do
-      {"continue", _guidance} ->
-        "我看到了当前的情况，可以在下一次执行中修正，我会继续完成这轮产出。"
-
-      _ ->
-        "这个情况需要你裁决，我先停下来，等你确认后继续。"
-    end
-  end
-
-  defp continuation_decision_result(text) do
-    {action, guidance} = continuation_direction(text)
-    narrative = continuation_narrative_content(text)
-
-    {content, name, args} =
-      if action == "continue",
-        do: {narrative, "continuation_decision", %{action: "continue", guidance: guidance}},
-        else: {"", "ask_author", %{question: narrative, options: []}}
-
-    Result.new(content, nil, tool_calls: [%{name: name, arguments: args}])
   end
 
   defp judgment_decision_result(prompt, text) do

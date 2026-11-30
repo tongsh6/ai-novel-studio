@@ -9,7 +9,7 @@
 | 文件 | 角色 |
 |---|---|
 | `judgment_protocol.exs` | 生产判断协议与判断质量 MBC。 |
-| `continuation_judgment.exs` | 续行判断协议 MBC。 |
+| 计划修订与恢复 | 已收敛到实际 `agent_plan_revision` 请求、R08 专项及原生 B71 恢复验收；旧独立续行探针退役。 |
 | `tool_call_compliance.exs` | 计划起草单次 auto 工具调用 MBC。 |
 | `single_call_compliance.exs` | B26：生产唯一性与六类普通/业务输出的单调用机制守卫；真实 provider 参数继续运行生产判断 MBC。历史两段式仅留既有原始报告/隔离快照，不再链接生产。 |
 | B26 CP0 冻结对照证据 | `artifacts/model-contracts/b26-cp0/` 的原始案例与双臂快照只读保留，可继续核验既有报告。跨版本执行器已于 B87 R02 退役；当前生产探针只接原生 Scope，不重解释旧文本上下文。 |

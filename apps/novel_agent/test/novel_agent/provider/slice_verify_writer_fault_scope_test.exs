@@ -44,7 +44,13 @@ defmodule NovelAgent.Provider.SliceVerifyWriterFaultScopeTest do
 
   test "历史正文不得让续行或质量工具误超时" do
     for {tool, scope} <- [
-          {"continuation_decision", %{operation: %{summary: "你的两种续行方式：继续或等待作者。"}}},
+          {"agent_plan_revision",
+           %{
+             operation: %{
+               profile_ref: "prose_drafting_with_quality_v1",
+               revision_reason: "当前正文未完成。"
+             }
+           }},
           {"report_quality_findings", %{operation: %{prose_text: "夜色落在城门上。"}}}
         ] do
       assert {:ok, _result} = complete(native_prompt(tool, scope, [@prose_scope]))

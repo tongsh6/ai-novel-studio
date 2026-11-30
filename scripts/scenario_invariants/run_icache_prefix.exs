@@ -122,34 +122,22 @@ defmodule ICachePrefixDriver do
 
   # B26：同 profile 连续请求保持 auto 与固定工具 schema，旧调用对不再存在。
   defp single_call_rows do
-    run = agent_run("run_icache_continuation", "写第一章", 1)
+    run = agent_run("run_icache_revision", "写第一章", 1)
+    revised = %{run | goal: %{text: "写第二章", version: 2}}
+    a = revision_ir(run, revision_snapshot("已有前半章"), "尚缺结尾")
+    b = revision_ir(revised, revision_snapshot("新观察"), "作者调整目标")
 
-    a = %{
-      deviation_summary: "尚缺结尾",
-      observation_block: "已有前半章",
-      options: [plan_run: run]
-    }
-
-    b = %{
-      a
-      | observation_block: "新观察",
-        options: [plan_run: %{run | goal: %{text: "写第二章", version: 2}}]
-    }
-
-    shared = "一次只返回一个工具，不能只给文本，不把应用故障或预算停止伪造成作者问题。"
-
-    row =
+    [
       shared_prefix_row(
-        "continuation",
+        "plan_revision",
         "consecutive",
-        JudgmentProtocol.request_for_production(a, :continuation),
-        JudgmentProtocol.request_for_production(b, :continuation),
+        a,
+        b,
         "【应用数据 · scope_update",
-        [shared],
+        ["本次只选择一个工具"],
         true
       )
-
-    [row]
+    ]
   end
 
   # ── CP-D：起草 / 修订 / 章节使命跨 run ────────────────

@@ -44,8 +44,8 @@ test.after(() => {
 
 const history = [
   ["judge", "judgment_decision"],
-  ["continue-1", "continuation_decision"],
-  ["continue-2", "continuation_decision"],
+  ["continue-1", "agent_plan_revision"],
+  ["continue-2", "agent_plan_revision"],
   ["writer", "submit_tentative_artifact"],
 ];
 const canonical = (calls) => calls.map(([call_id, name]) => ({
@@ -715,15 +715,15 @@ test("continuation consumer 使用 refs 绑定集合：本地记录跨 turn_id �
   const continuationMessages = upstream;
   const writerMessages = [
     ...upstream,
-    wireAssistant([call("call-continuation", "continuation_decision")]),
-    wireTool(passedValidation("call-continuation", "continuation_validated")),
+    wireAssistant([call("call-continuation", "agent_plan_revision")]),
+    wireTool(passedValidation("call-continuation", "agent_plan_validated")),
   ];
   const qualityMessages = [
     ...writerMessages,
     wireAssistant([call("call-submit", "submit_tentative_artifact")]),
     wireTool(passedValidation("call-submit", "tentative_artifact_validated")),
   ];
-  const continuationBody = wireBody(continuationMessages, ["continuation_decision"]);
+  const continuationBody = wireBody(continuationMessages, ["agent_plan_revision", "ask_author", "report_capability_gap"]);
   const writerBody = wireBody(writerMessages, ["submit_tentative_artifact"]);
   const qualityBody = wireBody(qualityMessages, ["report_quality_findings"]);
   const unbound = (id, name) => ({ role: "assistant", blocks: [{ type: "tool_call", call_id: id, name }] });
@@ -732,7 +732,7 @@ test("continuation consumer 使用 refs 绑定集合：本地记录跨 turn_id �
       unbound("call-judgment", "judgment_decision"),
       unbound("call-plan", "agent_plan_draft"),
       unbound("call-mission", "chapter_mission"),
-      canonicalAssistant(1, [{ type: "tool_call", call_id: "call-continuation", name: "continuation_decision", arguments: {} }]),
+      canonicalAssistant(1, [{ type: "tool_call", call_id: "call-continuation", name: "agent_plan_revision", arguments: {} }]),
       canonicalAssistant(2, [{ type: "tool_call", call_id: "call-submit", name: "submit_tentative_artifact", arguments: {} }]),
       canonicalAssistant(3, [{ type: "tool_call", call_id: "call-report", name: "report_quality_findings", arguments: {} }]),
       { role: "tool", blocks: [passedValidation("call-submit", "tentative_artifact_validated")] },
@@ -741,7 +741,7 @@ test("continuation consumer 使用 refs 绑定集合：本地记录跨 turn_id �
   };
   const foreignBody = wireBody([{ role: "user", content: "外来 run" }], ["report_quality_findings"]);
   const records = [
-    callExchange(1, continuationBody, [fixtureCall("call-continuation", "continuation_decision")]),
+    callExchange(1, continuationBody, [fixtureCall("call-continuation", "agent_plan_revision")]),
     callExchange(9, foreignBody, [fixtureCall("call-foreign", "report_quality_findings")], CALL_PARENT),
     callExchange(2, writerBody, [fixtureCall("call-submit", "submit_tentative_artifact")]),
     callExchange(3, qualityBody, [fixtureCall("call-report", "report_quality_findings")]),

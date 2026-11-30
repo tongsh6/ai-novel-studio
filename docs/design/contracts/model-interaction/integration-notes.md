@@ -34,6 +34,8 @@
 
 2026-11-30 R08 作者确认后续现行裁决：[VS-00E §7.2](../VS-00E-prose-execution-quality-contract-pack.md#72-r08-评审原句与位置的责任边界2026-11-30作者确认)。历史候选包 `report_quality_findings` 的 `sentence_start/end`、`candidate_id` 是原模型输入形状，不再作为现行生产工具合同；现行模型输入只提交精确引文及可选 `form_candidate_ref`，应用自行绑定坐标，现行 TurnResult 完整证据合同不变。原包校验仅证明原基线，不成为兼容要求。
 
+2026-11-30 R08 第三组现行裁决：旧 `continuation_decision` 独立工具和执行路径退役，当前续行仅走 `agent_plan_revision` 与既有 `ask_author`/`report_capability_gap` 的互斥出口，见 UA-01。原包中的旧工具定义、任务 profile、字段字典及 26-partial-read 样本保留为固定源基线的离线设计材料，不是生产注册、当前合法工具或兼容承诺；不改源清单/原样例字节，不以离线原包 PASS 代当前验收。B27 CP0 的 SP02 仍为原不可用快照，后续真实输入和恢复由现 R08/B71 验收；不追改冻结卡或 V2 预注册。
+
 ## 去重和内容保真
 
 原包 `complete-request-response.json`、`examples/read-first/full-exchange.json` 与 `examples/exchanges/05-full-local-revision.json` 完全相同。本次只跟踪后者为唯一完整主样例，另外两条路径转换为导航别名；对照 SHA-256 保存在 [迁移清单](integration-manifest.json)。`read-first` 的请求/响应/结果仍是该主样例的只读教学视图，校验器检查相等。

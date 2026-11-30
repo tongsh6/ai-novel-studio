@@ -148,6 +148,45 @@ defmodule NovelApplication.TestAgenticLoopFixtures do
     }
   end
 
+  @doc "Use the actual plan-revision entry in request/response contract tests."
+  def revision_exchange(input, execution) do
+    run = input.options[:plan_run]
+    run = if input[:author_turn], do: Map.put(run, :author_turn, input.author_turn), else: run
+
+    snapshot = %{
+      stage_state: Map.put(input[:stage_state] || %{}, :judgment_transcript, input[:transcript]),
+      observations: input[:observations] || []
+    }
+
+    NovelApplication.AgenticPlanDraftPlanner.revise_plan_with_meta(run, execution, snapshot,
+      author_text: input[:author_text],
+      source_input_ref: input[:source_input_ref],
+      revision_reason: input[:revision_reason] || "核对当前目标未完成义务。",
+      chapter_index_reader: fn _ -> [] end
+    )
+  end
+
+  @doc "Capture the physical revision request without admitting a provider call."
+  def revision_request(input) do
+    ref = make_ref()
+    parent = self()
+
+    execution = %NovelAgent.Provider.Execution{
+      result_fn: fn request ->
+        send(parent, {ref, request})
+        {:error, %{type: :provider_execution_not_admitted, reason: :test_capture}}
+      end
+    }
+
+    _result = revision_exchange(input, execution)
+
+    receive do
+      {^ref, request} -> request
+    after
+      1000 -> flunk("revision request not constructed")
+    end
+  end
+
   # CP4 与会话原文读取共同使用的现役判断回环夹具；不启动服务器/第二执行循环。
   # Hand-driven protocol fixtures have no Server. Project only actual calls to
   # their injected admission boundary, never the number of returned observations.

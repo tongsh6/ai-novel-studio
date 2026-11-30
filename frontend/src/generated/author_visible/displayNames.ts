@@ -1,7 +1,7 @@
 // AUTO-GENERATED FROM docs/design/schemas/author_visible/display_names.json — DO NOT EDIT.
 // Run `pnpm codegen:author-visible` to regenerate. Author-visible surfaces must only use these display names.
 
-export const SOURCE_HASH = "88e1bf77bf54bddaf096a81a1f7f13ca5dabc6dcf7c133a57ea007ffe5787a62";
+export const SOURCE_HASH = "0adf763b539404ad9430f44f3ca07c2c8862d2aee99fec10ab2a78c564ce4b7a";
 
 export const DISPLAY_NAMES = {
   "action": {
@@ -240,7 +240,6 @@ export const DISPLAY_NAMES = {
     "agent_plan_draft": "创作计划",
     "agent_plan_revision": "创作计划修订",
     "planning_mission": "写作准备",
-    "continuation_decision": "续写判断",
     "register_author_content": "登记作者原文",
     "propose_creative_directions": "创作方向建议",
     "propose_work_profile_revision": "作品档案修订建议",
@@ -287,7 +286,6 @@ export const FORBIDDEN_TOKENS = {
   "reasoning_content",
   "call_id",
   "narrative_role",
-  "continuation_decision",
   "submit_tentative_artifact",
   "report_quality_findings",
   "agent_plan_draft",

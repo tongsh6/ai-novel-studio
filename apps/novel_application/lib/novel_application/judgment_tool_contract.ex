@@ -6,7 +6,7 @@ defmodule NovelApplication.JudgmentToolContract do
   alias NovelCommon.AuthorVisible.Text
   alias NovelCommon.Contracts.ToolArgumentSchema
 
-  @version "b26-tools-v10"
+  @version "b26-tools-v11"
   def version, do: @version
 
   # 判断调用唯一合法工具组合的文案真源：产品 prompt 与 invalid_tool_combination
@@ -37,8 +37,6 @@ defmodule NovelApplication.JudgmentToolContract do
     ]
   end
 
-  def tools(:continuation), do: [continuation(), question(), gap()]
-
   def tools(:plan_revision),
     do: [NovelApplication.AgentPlanToolContract.tool("agent_plan_revision"), question(), gap()]
 
@@ -55,10 +53,12 @@ defmodule NovelApplication.JudgmentToolContract do
   end
 
   def narrative_location("ask_author", _args), do: {:tool_field, :question}
-  def narrative_location("agent_plan_draft", _args), do: {:tool_field, :author_reasoning}
+
+  def narrative_location(name, _args) when name in ~w(agent_plan_draft agent_plan_revision),
+    do: {:tool_field, :author_reasoning}
 
   def narrative_location(name, _args)
-      when name in ~w(register_author_content propose_creative_directions propose_work_profile_revision report_capability_gap continuation_decision),
+      when name in ~w(register_author_content propose_creative_directions propose_work_profile_revision report_capability_gap),
       do: :content
 
   def narrative_location(_name, _args), do: :invalid
@@ -106,18 +106,6 @@ defmodule NovelApplication.JudgmentToolContract do
 
   defp format_fields([]), do: "无"
   defp format_fields(fields), do: Enum.join(fields, "、")
-
-  defp continuation do
-    tool(
-      "continuation_decision",
-      "基于实际偏离给出下一次执行的修正建议；在原生 content 中向作者说明已观察到的偏离与调整依据。",
-      %{
-        action: %{type: "string", enum: ["continue"]},
-        guidance: @text
-      },
-      ~w(action guidance)
-    )
-  end
 
   defp question do
     option =

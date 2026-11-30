@@ -5,7 +5,6 @@ defmodule NovelApplication.AgentRunProseContinuationTest do
   alias NovelAgent.Test.Provider.SliceVerify
   alias NovelApplication.AuthoringTranscript
   alias NovelApplication.DialoguePlanningService
-  alias NovelApplication.JudgmentProtocol
   alias NovelApplication.JudgmentToolContract
   alias NovelApplication.TestAgenticLoopFixtures
   alias NovelCommon.Contracts.ProviderOutput
@@ -14,42 +13,46 @@ defmodule NovelApplication.AgentRunProseContinuationTest do
 
   @work "work-agent-prose-flow"
 
-  test "续行替身消费当前回复与真实失败事实，分别提问、重试和报告缺口" do
-    for {goal, tool, phrase} <- [
-          {"写下一章正文", "ask_author", "还没有可采纳的正文草稿"},
-          {"  先按原目标重试一次。  ", "continuation_decision", "保持原范围再执行一次"},
-          {"写下一章正文，然后同步到发布平台", "report_capability_gap", "没有同步到发布平台的能力"}
+  test "计划修订替身消费当前作者目标与真实失败事实，分别提问、修订和报告缺口" do
+    for {goal, tool} <- [
+          {"写下一章正文", "ask_author"},
+          {"  先按原目标重试一次。  ", "agent_plan_revision"},
+          {"写下一章正文，然后同步到发布平台", "report_capability_gap"}
         ] do
-      # 生产请求入口已统一为 canonical IR；续行请求保留真实续行工具目录与 tool_choice。
+      input = TestAgenticLoopFixtures.judgment_input()
+      run = input.options[:plan_run]
+
+      run = %{
+        run
+        | profile_ref: "prose_drafting_with_quality_v1",
+          goal: %{text: goal, version: 1}
+      }
+
       prompt =
-        JudgmentProtocol.request_for_production(
+        TestAgenticLoopFixtures.revision_request(
           %{
-            author_text: goal,
-            source_input_ref: "continuation-author",
-            deviation_summary: "工具 prose_writing 执行失败",
-            options: [
-              plan_run: %{
-                run_id: "run-continuation-fixture",
-                goal: %{text: goal, source_ref: "continuation-author", version: 1}
-              }
-            ]
-          },
-          :continuation
+            input
+            | author_text: goal,
+              options: [plan_run: run]
+          }
+          |> Map.put(:revision_reason, "工具 prose_writing 执行失败")
         )
 
       {:ok, result} = SliceVerify.complete(nil, nil, prompt, %{})
-      assert [%{name: ^tool, arguments: arguments}] = result.tool_calls
+      [call] = RequestIR.json_value(result.tool_calls)
+      assert call["name"] == tool
 
-      if tool == "ask_author" do
+      if tool == "agent_plan_revision" do
         assert result.content == ""
-        assert arguments.question =~ phrase
+        assert call["arguments"]["author_reasoning"] != ""
+        assert call["arguments"]["plan"]["steps"] != []
       else
-        assert result.content =~ phrase
-        refute Map.has_key?(arguments, :author_reasoning)
-        refute Map.has_key?(arguments, "author_reasoning")
-      end
+        assert :ok = JudgmentToolContract.validate(result.tool_calls, :plan_revision)
 
-      assert :ok = JudgmentToolContract.validate(result.tool_calls, :continuation)
+        if tool == "ask_author",
+          do: assert(result.content == ""),
+          else: assert(result.content =~ "没有同步到发布平台的能力")
+      end
     end
   end
 

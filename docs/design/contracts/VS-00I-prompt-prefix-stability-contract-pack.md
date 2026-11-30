@@ -112,7 +112,7 @@ provider 的 prompt cache 是字节级最长公共前缀复用。
 ### 3.3 适用调用对
 
 - 判断 `narrative_prompt` / `decision_prompt`（`judgment` tool）
-- 续行判断 `continuation_narrative_prompt` / `continuation_decision_prompt`（continuation tool）
+- R08：独立续行调用对已退役；当前目标的计划修订使用 `agent_plan_revision` 与既有提问/缺口互斥工具集合，I-CACHE 由实际 Planner 请求覆盖连续及跨 run 稳定前缀。
 - 起草 / 修订的双通道调用（已为 forced tool call，核对 content 通道是否同工具集）
 
 ---

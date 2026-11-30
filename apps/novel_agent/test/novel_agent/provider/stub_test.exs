@@ -151,19 +151,27 @@ defmodule NovelAgent.Provider.StubTest do
     assert write["target_chapter"] == "第01章：开端"
   end
 
-  test "续行与普通回复使用原生 content，控制参数不携带作者说明", %{stub: stub} do
-    continuation =
+  test "计划修订使用完整计划参数，普通回复使用原生 content", %{stub: stub} do
+    revision =
       TestRequestIR.ir(
-        [TestRequestIR.base("旧创作判断器材料"), TestRequestIR.author("质量复核发现结尾缺失")],
-        tools: [TestRequestIR.tool("continuation_decision"), TestRequestIR.tool("ask_author")]
+        [
+          TestRequestIR.scope(%{
+            goal: %{text: "继续写作"},
+            operation: %{profile_ref: "prose_drafting_with_quality_v1"}
+          })
+        ],
+        tools:
+          Enum.map(
+            ~w(agent_plan_revision ask_author report_capability_gap),
+            &TestRequestIR.tool/1
+          )
       )
 
-    assert {:ok, result} = Stub.complete(stub, nil, continuation, %InferenceParams{})
-    assert [%{name: "continuation_decision", arguments: arguments}] = result.tool_calls
-    assert arguments.action == "continue"
-    assert is_binary(result.content) and result.content != ""
-    refute Map.has_key?(arguments, :author_reasoning)
-    refute Map.has_key?(arguments, :reason)
+    assert {:ok, result} = Stub.complete(stub, nil, revision, %InferenceParams{})
+    assert [%{"name" => "agent_plan_revision", "arguments" => arguments}] = result.tool_calls
+    assert result.content == ""
+    assert arguments["author_reasoning"] != ""
+    assert arguments["plan"]["steps"] != []
 
     reply =
       TestRequestIR.ir(

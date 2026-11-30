@@ -651,7 +651,7 @@ defmodule NovelCommon.RequestIRProjectionTest do
       ir =
         %{
           ir([message(:user, :author, [RequestIR.text_block("观察")])],
-            tools: [%{name: "continuation_decision", input_schema: %{type: "object"}}]
+            tools: [%{name: "agent_plan_revision", input_schema: %{type: "object"}}]
           )
           | projection: %{tool_choice: "none"}
         }
@@ -661,9 +661,9 @@ defmodule NovelCommon.RequestIRProjectionTest do
       # 工具与选择只由 canonical IR 投影承载；请求不携带第二套工具注入状态。
       assert {:ok, body} = Projection.project(ir, "chat_completions")
       assert body.tool_choice == "none"
-      assert [%{function: %{name: "continuation_decision"}}] = body.tools
+      assert [%{function: %{name: "agent_plan_revision"}}] = body.tools
 
-      named = %{ir | projection: %{tool_choice: "continuation_decision"}}
+      named = %{ir | projection: %{tool_choice: "agent_plan_revision"}}
       assert RequestIR.Tools.tool_call_prompt?(named)
     end
   end

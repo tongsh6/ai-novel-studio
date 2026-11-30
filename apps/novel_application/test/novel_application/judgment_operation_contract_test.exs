@@ -118,28 +118,30 @@ defmodule NovelApplication.JudgmentOperationContractTest do
     assert hd(blocks(judgment.transcript, "tool_call")).arguments == invalid.arguments
   end
 
-  test "continuation 缺口只能引用当前 profile，不能借用 judgment 的计划工具" do
-    invalid = gap_call(["agent_plan_draft"])
-    corrected = %{gap_call(["continuation_decision"]) | id: "tool-gap-continuation"}
+  test "修订缺口只能引用当前工具集合，不能借用初始判断或已退役工具" do
+    for invalid_ref <- ["agent_plan_draft", "continuation_decision"] do
+      invalid = gap_call([invalid_ref])
+      corrected = %{gap_call(["agent_plan_revision"]) | id: "tool-gap-revision"}
+      input = Map.put(judgment_input(), :revision_reason, "还没有可逐字登记的原文")
 
-    assert {:ok, judgment} =
-             JudgmentProtocol.request_continuation(
-               execution([
-                 judgment_response("请提供需要保留的原文，收到后再按原文登记。", [invalid], "continuation-invalid"),
-                 judgment_response("请提供需要保留的原文，收到后再按原文登记。", [corrected], "continuation-corrected")
-               ]),
-               %{},
-               Map.merge(judgment_input(), %{
-                 deviation_summary: "还没有可逐字登记的原文",
-                 observation_block: "已核对当前材料，尚缺作者原文"
-               })
-             )
+      responses = [
+        judgment_response("请提供需要保留的原文。", [invalid], "revision-invalid"),
+        judgment_response("请提供需要保留的原文。", [corrected], "revision-corrected")
+      ]
 
-    assert judgment.action == "capability_gap"
-    assert judgment.provider_call_count == 2
-    assert [failed, passed] = blocks(judgment.transcript, "validation_result")
-    assert failed.reason_code == "invalid_alternative_operation_refs"
-    assert passed.status == "passed"
+      assert {:halt, judgment, meta} =
+               NovelApplication.TestAgenticLoopFixtures.revision_exchange(
+                 input,
+                 execution(responses)
+               )
+
+      assert judgment.action == "capability_gap"
+      assert meta.provider_call_count == 2
+      assert [failed, passed] = blocks(meta.judgment_transcript, "validation_result")
+      assert failed.status == "failed"
+      assert passed.status == "passed"
+      refute Map.has_key?(meta, :plan_revision)
+    end
   end
 
   test "无效替代操作连续两次即终止，不能过滤后报告成功" do

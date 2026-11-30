@@ -7,7 +7,9 @@ defmodule NovelApplication.JudgmentProtocolTest do
       judgment_response: 3,
       judgment_call: 2,
       judgment_input: 0,
-      judgment_input: 1
+      judgment_input: 1,
+      revision_exchange: 2,
+      revision_request: 1
     ]
 
   import NovelApplication.TestAssertions,
@@ -581,26 +583,20 @@ defmodule NovelApplication.JudgmentProtocolTest do
     end
   end
 
-  test "判断与续行退役的作者参数无兼容入口，即使原生正文有效也拒绝" do
-    cases = [
-      {:request_judgment, "judgment_decision",
-       %{action: "execute", capability: "character_design", dialogue_goal: "设计人物"},
-       judgment_input(capabilities: ["character_design"])},
-      {:request_continuation, "continuation_decision", %{action: "continue", guidance: "补足结尾"},
-       %{deviation_summary: "尚缺结尾", observation_block: "已有前半章", options: judgment_input().options}}
-    ]
+  test "判断退役的作者参数无兼容入口，即使原生正文有效也拒绝" do
+    fields = %{action: "execute", capability: "character_design", dialogue_goal: "设计人物"}
 
-    for {function, name, fields, protocol_input} <- cases,
-        field <- [:reason, :author_reasoning, :author_narrative],
+    for field <- [:reason, :author_reasoning, :author_narrative],
         value <- ["旧说明。", "", nil] do
       args = Map.put(fields, field, value)
+      response = judgment_response("完整原生作者说明。", [judgment_call("judgment_decision", args)])
 
       assert {:error, {:judgment_protocol_violation, :invalid_tool_arguments}, state} =
-               apply(JudgmentProtocol, function, [
-                 execution([judgment_response("完整原生作者说明。", [judgment_call(name, args)])]),
+               JudgmentProtocol.request_judgment(
+                 execution([response]),
                  %{},
-                 protocol_input
-               ])
+                 judgment_input(capabilities: ["character_design"])
+               )
 
       assert state.provider_call_count == 2
     end
@@ -802,53 +798,27 @@ defmodule NovelApplication.JudgmentProtocolTest do
     assert state.provider_call_count == 2
   end
 
-  test "续行仅接受 continue/ask_author/缺口，不接受普通文本或旧停等枚举" do
-    continuation_input =
-      Map.merge(judgment_input(), %{
-        deviation_summary: "尚缺结尾",
-        observation_block: "已有前半章"
-      })
+  test "修订拒绝旧续行工具、纯文本及混合调用，合法作者问题保持原文" do
+    input = Map.put(judgment_input(), :revision_reason, "尚缺结尾")
+    ask = judgment_call("ask_author", %{question: "先改哪一段？", options: []})
+    valid = judgment_response("", [ask], "revision-good")
+    retired = judgment_call("continuation_decision", %{action: "continue", guidance: "补足结尾"})
 
-    good =
-      judgment_response("按已指出的缺口补写。", [
-        judgment_call("continuation_decision", %{action: "continue", guidance: "补足结尾"})
-      ])
-      |> response_with_execution_refs("continuation-good")
-
-    assert {:ok, %{action: "continue", provider_call_count: 1}} =
-             JudgmentProtocol.request_continuation(execution([good]), %{}, continuation_input)
-
-    bad =
-      judgment_response("候选 as_mwnwwxoe_11", [
-        judgment_call("continuation_decision", %{action: "continue", guidance: "补足结尾"})
-      ])
-      |> response_with_execution_refs("continuation-bad")
-
-    assert {:ok, %{action: "continue", provider_call_count: 2, narrative: "按已指出的缺口补写。"}} =
-             JudgmentProtocol.request_continuation(
-               execution([bad, good]),
-               %{},
-               continuation_input
-             )
-
-    assert {:error, {:judgment_protocol_violation, :author_visible_narrative_invalid}, failed} =
-             JudgmentProtocol.request_continuation(
-               execution([bad, response_with_execution_refs(bad, "continuation-bad-last")]),
-               %{},
-               continuation_input
-             )
-
-    assert failed.provider_call_count == 2
-
-    assert {:error, _, _state} =
-             JudgmentProtocol.request_continuation(
-               execution([
-                 response_with_execution_refs("继续", [], "continue-first", "run-continue-first"),
-                 response_with_execution_refs("继续", [], "continue-last", "run-continue-last")
-               ]),
-               %{},
-               continuation_input
-             )
+    for invalid <- [
+          judgment_response("按原目标继续。", [retired], "revision-retired"),
+          response_with_execution_refs("继续", [], "revision-text", "run-revision-text"),
+          judgment_response("", [ask, retired], "revision-mixed")
+        ] do
+      assert {:halt, judgment, meta} = revision_exchange(input, execution([invalid, valid]))
+      assert judgment.action == "await_author"
+      assert judgment.narrative == "先改哪一段？"
+      assert meta.provider_call_count == 2
+      validations = validation_blocks(meta.judgment_transcript)
+      assert length(validations) == max(1, length(invalid.tool_calls)) + 1
+      assert Enum.all?(Enum.drop(validations, -1), &(&1.status == "failed"))
+      assert List.last(validations).status == "passed"
+      refute Map.has_key?(meta, :plan_revision)
+    end
   end
 
   test "页面替身方向字段不因 atom/string 转换丢失，显式只聊不生成方向" do
@@ -961,24 +931,12 @@ defmodule NovelApplication.JudgmentProtocolTest do
     end
   end
 
-  test "没有作者输入的内部续行可用真实 run 建新段，但不能制造运行或作者身份" do
-    input = %{
-      deviation_summary: "待补充创作结果",
-      options: [
-        plan_run: %{
-          run_id: "run-authorless-continuation",
-          goal: %{text: "应用归纳的续行目标", version: 1}
-        }
-      ]
-    }
-
-    assert {:ok, transcript} = JudgmentProtocol.transcript_for_production(input, :continuation)
-    assert {:ok, ir} = AuthoringTranscript.to_request_ir(transcript)
-    assert ir.run.run_id == "run-authorless-continuation"
+  test "没有作者输入的内部计划修订可用真实 run 建新段，不制造作者身份" do
+    input = judgment_input() |> Map.drop([:author_text, :source_input_ref])
+    ir = revision_request(input)
+    assert ir.run.run_id == input.options[:plan_run].run_id
     refute Enum.any?(ir.messages, &(&1.role == "user"))
-
-    assert {:error, :missing_run_envelope} =
-             JudgmentProtocol.transcript_for_production(%{input | options: []}, :continuation)
+    assert ir.system.run_role == "agent_plan_revision"
   end
 
   test "已有 transcript 续行严格前缀不变，重复构造与 JSON restore 三类投影一致" do
@@ -1080,26 +1038,22 @@ defmodule NovelApplication.JudgmentProtocolTest do
     end)
   end
 
-  test "steer 后先进入续行判断也记录同一原文与来源，重复构造不重写历史" do
+  test "steer 后先进入计划修订也记录同一原文与来源，重复构造不重写历史" do
     initial = JudgmentProtocol.request_for_production(judgment_input())
     {:ok, transcript} = AuthoringTranscript.from_request_ir(initial)
     raw = "  先重试 Ω\n只改第二段。\t "
+    run = judgment_input().options[:plan_run]
 
-    continuation_input = %{
+    input = %{
       transcript: transcript,
       author_text: raw,
       source_input_ref: "author-turn:steer:2",
       author_turn: %{origin: "author_choice", question_ref: "question:retry"},
-      deviation_summary: "正文执行失败",
-      options: [
-        plan_run: %{
-          judgment_input().options[:plan_run]
-          | goal: %{text: "应用归纳的续行目标", version: 2}
-        }
-      ]
+      revision_reason: "正文执行失败",
+      options: [plan_run: %{run | goal: %{text: "应用归纳的续行目标", version: 2}}]
     }
 
-    request = JudgmentProtocol.request_for_production(continuation_input, :continuation)
+    request = revision_request(input)
     assert Enum.take(request.messages, length(initial.messages)) == initial.messages
     author = request.messages |> Enum.filter(&(&1.role == "user")) |> List.last()
     assert author.blocks == [%{type: "text", text: raw}]
@@ -1107,16 +1061,19 @@ defmodule NovelApplication.JudgmentProtocolTest do
     assert author.author_turn["question_ref"] == "question:retry"
 
     {:ok, continued} = AuthoringTranscript.from_request_ir(request)
-    repeated_input = %{continuation_input | transcript: continued}
-    repeated = JudgmentProtocol.request_for_production(repeated_input, :continuation)
-    assert repeated.messages == request.messages
+    repeated_input = %{input | transcript: continued}
+    repeated = revision_request(repeated_input)
+    assert {:ok, canonical} = AuthoringTranscript.to_request_ir(continued)
+    assert Enum.take(repeated.messages, length(canonical.messages)) == canonical.messages
 
-    assert_raise ArgumentError, "author_input_conflict", fn ->
-      JudgmentProtocol.request_for_production(
-        %{repeated_input | author_text: String.trim(raw)},
-        :continuation
-      )
-    end
+    assert Enum.filter(repeated.messages, &(&1.role == "user")) ==
+             Enum.filter(canonical.messages, &(&1.role == "user"))
+
+    assert {:error, :author_input_conflict, _meta} =
+             revision_exchange(
+               %{repeated_input | author_text: String.trim(raw)},
+               %Execution{result_fn: fn _ -> flunk("conflicting author input dispatched") end}
+             )
   end
 
   test "传输重试保留原请求，和结构纠正共享一次额度" do
@@ -1245,7 +1202,7 @@ defmodule NovelApplication.JudgmentProtocolTest do
     refute_receive {:provider_request, _}, 10
   end
 
-  test "续行终局拒绝保留既有历史前缀，只计本次调用且不倒写已 passed 校验" do
+  test "修订终局拒绝保留既有历史前缀，只计本次调用且不倒写已 passed 校验" do
     ask = judgment_call("ask_author", %{"question" => "先改哪一段？", "options" => []})
 
     assert {:ok, first} =
@@ -1256,38 +1213,24 @@ defmodule NovelApplication.JudgmentProtocolTest do
              )
 
     assert_receive {:provider_request, _prior_request}
-
-    assert length(assistant_messages(first.transcript)) == 1
     assert [passed] = validation_blocks(first.transcript)
     assert passed.status == "passed"
 
-    continuation_input = %{
-      transcript: first.transcript,
-      deviation_summary: "尚缺结尾",
-      observation_block: "已有前半章",
-      options: judgment_input().options
-    }
+    input =
+      judgment_input()
+      |> Map.put(:transcript, first.transcript)
+      |> Map.put(:revision_reason, "尚缺结尾")
 
-    invalid = judgment_response("坏响应", [judgment_call("not_registered", %{})], "bad-continuation")
+    invalid = judgment_response("坏响应", [judgment_call("not_registered", %{})], "bad-revision")
 
-    assert {:error, {:judgment_protocol_violation, :tool_not_in_profile}, state} =
-             JudgmentProtocol.request_continuation(
-               execution([invalid, invalid]),
-               %{},
-               continuation_input
-             )
+    assert {:error, {:agent_plan_protocol_violation, _}, meta} =
+             revision_exchange(input, execution([invalid, invalid]))
 
-    # 本次续行只真实调用两次；历史里已有的一次判断调用不重算进本次 delta。
-    assert state.provider_call_count == 2
-    transcript = state.judgment_transcript
-
-    assert length(assistant_messages(transcript)) == 3
-    validations = validation_blocks(transcript)
-    assert [^passed, failed_second, failed_third] = validations
+    assert meta.provider_call_count == 2
+    assert length(assistant_messages(meta.judgment_transcript)) == 3
+    assert [^passed, failed_second, failed_third] = validation_blocks(meta.judgment_transcript)
     assert failed_second.status == "failed"
     assert failed_third.status == "failed"
-    assert Enum.all?([failed_second, failed_third], &(&1.reason_code == "tool_not_in_profile"))
-
     assert_receive {:provider_request, _first}
     assert_receive {:provider_request, _second}
     refute_receive {:provider_request, _third}, 10

@@ -32,14 +32,10 @@ defmodule NovelApplication.JudgmentProtocol do
   @error_excerpt_chars 400
   @type judgment :: map()
   def tool_name, do: "judgment_decision"
-  def continuation_tool_name, do: "continuation_decision"
   def actions(_opts \\ []), do: ~w(execute explore)
 
   def request_judgment(provider, snapshot \\ %{}, input),
     do: request(provider, snapshot, input, :judgment)
-
-  def request_continuation(provider, snapshot \\ %{}, input),
-    do: request(provider, snapshot, input, :continuation)
 
   defp request(provider, snapshot, input, profile) do
     execution =
@@ -125,7 +121,7 @@ defmodule NovelApplication.JudgmentProtocol do
 
     with :ok <- validate_profile_capabilities(input, profile),
          {:ok, author_messages} <- RequestIR.author_input_messages(text, source_input_ref),
-         true <- profile != :judgment or author_messages != [],
+         true <- author_messages != [],
          {:ok, transcript} <- new_transcript(input, profile, nil, [], []),
          transcript = append_request_author(transcript, input, profile),
          {view, strip_history?} = compose_session_history(transcript, input, snapshot),
@@ -173,8 +169,6 @@ defmodule NovelApplication.JudgmentProtocol do
         ExplorationService.tool_names()
       )
 
-  defp validate_profile_capabilities(_input, :continuation), do: :ok
-
   @doc "生产请求入口；返回已选择本次工具与 tool_choice 的 canonical IR。"
   @spec request_for_production(map(), atom()) :: RequestIR.t()
   def request_for_production(input, profile \\ :judgment) do
@@ -220,9 +214,6 @@ defmodule NovelApplication.JudgmentProtocol do
          {:ok, author_sources} <- AuthorContentRegistration.author_sources(request),
          do: {:ok, judgment_scope(input, author_sources, request)}
   end
-
-  defp profile_scope(input, :continuation, _transcript),
-    do: {:ok, continuation_scope(input)}
 
   defp ensure_profile_tools(transcript, profile) do
     ir =
@@ -838,7 +829,6 @@ defmodule NovelApplication.JudgmentProtocol do
 
   # 稳定协议与运行事实分层；动态事实只能通过 scope_update 追加。
   defp profile_instructions(:judgment), do: judgment_base_text() <> judgment_output_text()
-  defp profile_instructions(:continuation), do: continuation_base_text()
 
   defp judgment_base_text do
     """
@@ -893,37 +883,6 @@ defmodule NovelApplication.JudgmentProtocol do
     工具调用必须使用原生 tool_calls；不得把“<tool_call>/<function=...>”这类伪工具文本写进 content，
     也不得用伪工具文本代替作者可见答复。
     """
-  end
-
-  defp continuation_base_text do
-    """
-    #{AuthoringSemantics.shared_rules()}
-    #{AuthoringSemantics.author_narrative_rules()}
-    #{AuthoringTaskPolicy.capability_gap_guidance()}
-    本次根据真实产出与偏离判断是否继续当前任务，不再重复初始判断。
-    可以按已有事实修正时用 continuation_decision，action=continue 并给具体 guidance。
-    只有需要作者决定时用 ask_author；真正缺少能力效果用 report_capability_gap。
-    一次只返回一个工具，不能只给文本，不把应用故障或预算停止伪造成作者问题。
-    #{JudgmentToolContract.narrative_guidance()}#{JudgmentToolContract.question_response_guidance()}
-    """
-  end
-
-  defp continuation_scope(input) do
-    run = get_in(input, [:options, :plan_run]) || %{}
-
-    %{
-      work_id: field(run, :work_id),
-      goal: field(run, :goal),
-      context: %{
-        provenance: "application",
-        derived: true,
-        deviation_summary: Map.fetch!(input, :deviation_summary),
-        observation_summary: Map.get(input, :observation_block)
-      }
-    }
-    |> Map.reject(fn {_key, value} -> is_nil(value) end)
-    |> Jason.encode!()
-    |> Jason.decode!()
   end
 
   @doc "Decode existing author-question/gap tools in the actual plan-revision request."
@@ -1028,7 +987,6 @@ defmodule NovelApplication.JudgmentProtocol do
   defp tool_operation(name, _args) do
     case name do
       "agent_plan_draft" -> {:ok, "plan"}
-      "continuation_decision" -> {:ok, "continue"}
       "ask_author" -> {:ok, "await_author"}
       "register_author_content" -> {:ok, "author_content_registration"}
       "propose_creative_directions" -> {:ok, "creative_directions"}
@@ -1254,7 +1212,6 @@ defmodule NovelApplication.JudgmentProtocol do
       question: field(args, :question),
       options: field(args, :options) || [],
       reason_codes: field(args, :reason_codes) || [],
-      guidance: field(args, :guidance),
       missing_effect: field(args, :missing_effect),
       tool_call_id: field(call, :id),
       provider_result: result,

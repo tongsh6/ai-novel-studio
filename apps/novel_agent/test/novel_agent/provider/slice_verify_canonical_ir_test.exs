@@ -184,25 +184,32 @@ defmodule NovelAgent.Provider.SliceVerifyCanonicalFullReadTest do
   end
 
   @tag :r05_response_protocol
-  test "续行直接用原生 content 交付作者说明" do
+  test "真实计划修订只以 author_reasoning 交付计划说明" do
     prompt =
       NovelTest.TestRequestIR.ir(
         [
           NovelTest.TestRequestIR.scope(%{
             goal: %{text: "完成当前正文"},
-            context: %{deviation_summary: "计划步骤已走完，但尚无正文产出"}
+            operation: %{
+              profile_ref: "prose_drafting_with_quality_v1",
+              revision_reason: "计划步骤已走完，但尚无正文产出"
+            }
           })
         ],
-        tools: [NovelTest.TestRequestIR.tool("continuation_decision")]
+        tools:
+          Enum.map(
+            ~w(agent_plan_revision ask_author report_capability_gap),
+            &NovelTest.TestRequestIR.tool/1
+          )
       )
 
     assert {:ok, result} = SliceVerify.complete(nil, nil, prompt, %InferenceParams{})
-    assert result.content =~ "补上产出步"
+    assert result.content == ""
     [call] = result.tool_calls |> Jason.encode!() |> Jason.decode!()
-    assert call["name"] == "continuation_decision"
-    assert call["arguments"]["action"] == "continue"
-    refute Map.has_key?(call["arguments"], "author_reasoning")
-    refute Map.has_key?(call["arguments"], "reason")
+    assert call["name"] == "agent_plan_revision"
+    assert call["arguments"]["author_reasoning"] != ""
+    assert call["arguments"]["plan"]["steps"] != []
+    refute Map.has_key?(call["arguments"], "guidance")
   end
 
   @tag :r05_response_protocol
@@ -631,7 +638,7 @@ defmodule NovelAgent.Provider.SliceVerifyCanonicalFullReadTest do
     }
 
     for {history, goal, expected_tool} <- [
-          {[], "  先按原目标重试一次。  ", "continuation_decision"},
+          {[], "  先按原目标重试一次。  ", "agent_plan_revision"},
           {[
              NovelTest.TestRequestIR.scope(old_scope),
              NovelTest.TestRequestIR.author("按原目标重试一次")
@@ -640,11 +647,9 @@ defmodule NovelAgent.Provider.SliceVerifyCanonicalFullReadTest do
       scope = %{
         work_id: "continuation-work",
         goal: %{provenance: "application", text: goal},
-        context: %{
-          provenance: "application",
-          derived: true,
-          deviation_summary: "工具 prose_writing 执行失败",
-          observation_summary: nil
+        operation: %{
+          profile_ref: "prose_drafting_with_quality_v1",
+          revision_reason: "工具 prose_writing 执行失败"
         }
       }
 
@@ -654,12 +659,17 @@ defmodule NovelAgent.Provider.SliceVerifyCanonicalFullReadTest do
           run: %{run_id: "continuation-run", work_id: "continuation-work"},
           system: RequestIR.system_envelope(instructions: "本次你承担创作判断器的角色，与作者讨论并判断创作下一步。"),
           tools:
-            Enum.map(["continuation_decision", "ask_author"], &NovelTest.TestRequestIR.tool/1)
+            Enum.map(
+              ~w(agent_plan_revision ask_author report_capability_gap),
+              &NovelTest.TestRequestIR.tool/1
+            )
         )
 
       assert :ok = RequestIR.validate(ir)
       assert {:ok, result} = SliceVerify.complete(%SliceVerify{}, nil, ir, %InferenceParams{})
-      assert [%{name: ^expected_tool}] = result.tool_calls
+
+      assert [%{"name" => ^expected_tool}] =
+               result.tool_calls |> Jason.encode!() |> Jason.decode!()
     end
   end
 

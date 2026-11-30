@@ -71,9 +71,19 @@ defmodule NovelApplication.R17CurrentRoleRequestTest do
         observation_block: "本次只继续既有目标"
       })
 
-    continuation = JudgmentProtocol.request_for_production(continuation_input, :continuation)
-    assert continuation.system.run_role == "continuation"
-    assert continuation.system.instructions =~ "continuation_decision"
+    continuation =
+      NovelApplication.TestAgenticLoopFixtures.revision_request(
+        Map.put(continuation_input, :revision_reason, "已有正文，尚需核对结尾")
+      )
+
+    assert continuation.system.run_role == "agent_plan_revision"
+    assert continuation.system.instructions =~ "agent_plan_revision"
+
+    refute "continuation_decision" in Enum.map(
+             RequestIR.Tools.tool_specs(continuation),
+             & &1.name
+           )
+
     refute continuation.system.instructions =~ professional_only
     refute continuation.system.instructions =~ judgment_only
     refute continuation.system.instructions =~ "不能以 reply / propose_creative_directions"

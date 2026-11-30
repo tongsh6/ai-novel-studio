@@ -54,8 +54,8 @@ defmodule NovelApplication.JudgmentToolContractTest do
       {:judgment, "propose_work_profile_revision",
        %{title: "主线", body: "主动追查", field: "main_goal", value: "查清旧账"}},
       {:judgment, "report_capability_gap", %{dialogue_goal: "核对材料", missing_effect: "尚无可用操作"}},
-      {:continuation, "continuation_decision", %{action: "continue", guidance: "补足结尾"}},
-      {:continuation, "report_capability_gap", %{dialogue_goal: "核对材料", missing_effect: "尚无可用操作"}}
+      {:plan_revision, "report_capability_gap",
+       %{dialogue_goal: "核对材料", missing_effect: "尚无可用操作"}}
     ]
 
     for {profile, name, arguments} <- cases do
@@ -220,14 +220,12 @@ defmodule NovelApplication.JudgmentToolContractTest do
     judgment_input = Fixtures.judgment_input()
 
     continuation_input =
-      Map.merge(judgment_input, %{
-        deviation_summary: "当前产出尚未实现目标效果",
-        observation_block: "当前已知材料尚未确认可用替代路径"
-      })
+      Map.merge(judgment_input, %{revision_reason: "当前产出尚未实现目标效果"})
 
-    for {profile, input} <- [judgment: judgment_input, continuation: continuation_input] do
-      ir = JudgmentProtocol.request_for_production(input, profile)
-      assert :ok = RequestIR.validate(ir)
+    for ir <- [
+          JudgmentProtocol.request_for_production(judgment_input),
+          Fixtures.revision_request(continuation_input)
+        ] do
       gap = Enum.find(RequestIR.Tools.tool_specs(ir), &(&1.name == "report_capability_gap"))
       schema = RequestIR.json_value(gap.input_schema)
       refute Map.has_key?(schema["properties"], "author_reasoning")
@@ -255,7 +253,7 @@ defmodule NovelApplication.JudgmentToolContractTest do
     }
 
     for arguments <- [base, Map.put(base, :alternative_operation_refs, [])] do
-      for profile <- [:judgment, :continuation] do
+      for profile <- [:judgment, :plan_revision] do
         gap =
           Enum.find(JudgmentToolContract.tools(profile), &(&1.name == "report_capability_gap"))
 
@@ -336,7 +334,7 @@ defmodule NovelApplication.JudgmentToolContractTest do
   end
 
   test "原文登记参数显式选择真实来源 ref，固定合同不嵌入动态来源枚举" do
-    assert JudgmentToolContract.version() == "b26-tools-v10"
+    assert JudgmentToolContract.version() == "b26-tools-v11"
 
     tool =
       Enum.find(JudgmentToolContract.tools(:judgment), &(&1.name == "register_author_content"))
