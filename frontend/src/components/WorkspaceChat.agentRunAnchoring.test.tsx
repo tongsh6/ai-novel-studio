@@ -467,7 +467,6 @@ describe("WorkspaceChat AgentRun message anchoring", () => {
     expect(
       decideAgentRunInputRoute({
         runs: [merged],
-        pendingAnswerBehaviorId: null,
       }).reason,
     ).toBe("no_active_run");
   });

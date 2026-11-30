@@ -67,7 +67,7 @@ export function WorkspaceSessionList({
                 onClick={() => onOpenSearchHit(hit)}
               >
                 <span className={styles.sessionHitTitle}>
-                  {hit.session_title ?? hit.session_id}
+                  {hit.session_title?.trim() || WORKBENCH.sessionNewTitle}
                 </span>
                 <span className={styles.sessionHitSnippet}>{hit.snippet}</span>
               </button>

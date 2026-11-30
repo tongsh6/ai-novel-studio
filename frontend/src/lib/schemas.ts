@@ -27,9 +27,6 @@ export {
 
 export { UiCardSchema, type UiCard } from "../generated/foundation/ui_card";
 
-// 历史冻结的 v2 schema 保留导出（ADR-0015 时代），现行线格式用 v3。
-export { TurnResultV2Schema, type TurnResultV2 } from "../generated/foundation/turn_result_v2";
-
 // DS02：采纳状态直接消费 codegen 的七态枚举，历史兼容只在持久化读取边界处理。
 const TurnAdoptionEntrySchema = ArtifactAdoptionEntrySchema.extend({
   // TurnResult adoption_state 条目必含 payload（unit_pending_entry 注入）。

@@ -669,6 +669,37 @@ describe("activeToolActivity", () => {
     expect(activeToolActivity(events)).toBe("drafting");
   });
 
+  it("B87 探索面与分析工具映射为 reading，未知工具映射为 working 而非误报起草", () => {
+    for (const toolName of ["archive_read", "chapter_read", "prose_search", "memory_recall"]) {
+      expect(
+        activeToolActivity([
+          {
+            ...base,
+            event_id: `e-${toolName}`,
+            sequence: 1,
+            event_type: "tool_started",
+            visibility: "author",
+            reason_codes: [],
+            payload: { tool_name: toolName },
+          },
+        ]),
+      ).toBe("reading");
+    }
+    expect(
+      activeToolActivity([
+        {
+          ...base,
+          event_id: "e-unknown",
+          sequence: 1,
+          event_type: "tool_started",
+          visibility: "author",
+          reason_codes: [],
+          payload: { tool_name: "future_maintenance_op" },
+        },
+      ]),
+    ).toBe("working");
+  });
+
   it("run 终态后无任何活动标识", () => {
     const events: AgentEventData[] = [
       {
@@ -721,5 +752,34 @@ describe("agentRunProseStream（正文 token 流开放）", () => {
     const empty = agentRunProseStream([event(1)] as never, "running");
     expect(empty.text).toBe("");
     expect(empty.active).toBe(false);
+  });
+
+  it("按最新写作调用隔离正文增量，并在候选卡交付后让位", () => {
+    const firstCall = {
+      ...event(1, "旧尝试正文"),
+      payload: { provider_call_ref: "call-1", author_content_delta: "旧尝试正文" },
+    };
+    const secondCall = {
+      ...event(2, "新调用正文"),
+      payload: { provider_call_ref: "call-2", author_content_delta: "新调用正文" },
+    };
+    const isolated = agentRunProseStream([firstCall, secondCall] as never, "running");
+    expect(isolated.text).toBe("新调用正文");
+    expect(isolated.active).toBe(true);
+
+    const handedOff = agentRunProseStream([secondCall] as never, "completed", [
+      {
+        turn_id: "turn-prose",
+        phase: "completed",
+        status: "completed",
+        agent_run: { run_id: "run-prose" },
+        adoption_state: {
+          pending: [{ artifact_id: "as-1", artifact_type: "prose_fragment", payload: {} }],
+          resolved: [],
+        },
+      } as never,
+    ]);
+    expect(handedOff.text).toBe("");
+    expect(handedOff.active).toBe(false);
   });
 });

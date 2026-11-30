@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import { QualityReviewCard, type QualityReviewView } from "./UICards";
 import { CARD } from "../lib/copy";
+import { selectableQualityFindingIds } from "../lib/workbenchActions";
 
 function finding(
   overrides: Partial<QualityReviewView["findings"][number]> = {},
@@ -262,5 +263,15 @@ describe("QualityReviewCard", () => {
     expect(text).toContain(CARD.qualityReview.briefFieldRefsLabel);
     expect(text).toContain("第 2 场 · 情绪迁移");
     expect(text).toContain(CARD.qualityReview.sceneScopeNote);
+  });
+
+  it("K09 only admits real quality_finding_id in offeredFindingIds without falling back to validator or index", () => {
+    const items = [
+      finding({ quality_finding_id: "qf_allowed" }),
+      finding({ quality_finding_id: "qf_unoffered" }),
+      finding({ quality_finding_id: "", validator: "validator.only" }),
+    ];
+    expect(selectableQualityFindingIds(items, ["qf_allowed"])).toEqual(["qf_allowed"]);
+    expect(selectableQualityFindingIds(items)).toEqual(["qf_allowed", "qf_unoffered"]);
   });
 });

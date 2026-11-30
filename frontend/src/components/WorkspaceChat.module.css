@@ -786,7 +786,6 @@
   line-height: 16px;
 }
 
-.agenticLoopPlanSteps,
 /* 46§9.4.2 文档流段落体：模型叙事成段渲染（意图开场段/阶段结论段）。
    段落间距只由父容器 .agenticLoopReasoning 的 flex gap 统一控制；
    这里不再加 margin，否则 gap + margin 叠加会形成双倍空行（2026-10-31 作者反馈换行过大）。 */
@@ -825,57 +824,6 @@
 .agenticLoopProgressLine {
   color: var(--foreground-secondary);
   font-size: 12.5px;
-}
-
-.agenticLoopPlanStep {
-  display: flex;
-  min-width: 0;
-  align-items: flex-start;
-  gap: 12px;
-  color: #151515;
-}
-
-.agenticLoopPlanStepBadge {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 11px;
-  background: #f5f2ed;
-  color: #b9b2a8;
-  font-family: var(--sans);
-  font-size: 12px;
-  font-weight: 700;
-  line-height: 12px;
-}
-
-.agenticLoopPlanStep[data-status="done"] .agenticLoopPlanStepBadge {
-  background: #e8f3e7;
-  color: #2f7d32;
-}
-
-.agenticLoopPlanStep[data-status="active"] .agenticLoopPlanStepBadge {
-  background: #fff3db;
-  color: #8a4b00;
-}
-
-.agenticLoopPlanStepBody {
-  display: flex;
-  min-width: 0;
-  flex: 1;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.agenticLoopPlanStepText {
-  color: #151515;
-  font-family: var(--sans);
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 19px;
-  overflow-wrap: anywhere;
 }
 
 .role {

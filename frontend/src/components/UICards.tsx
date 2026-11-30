@@ -8,6 +8,7 @@ import type { ReactNode } from "react";
 import type { TurnResultV3 } from "../generated/foundation/turn_result_v3";
 import { CARD } from "../lib/copy";
 import type { UiCard } from "../lib/schemas";
+import { selectableQualityFindingIds } from "../lib/workbenchActions";
 import styles from "./UICards.module.css";
 import { AlertTriangle, Check, Loader2 } from "lucide-react";
 
@@ -106,8 +107,12 @@ export function ConfirmationCard({ card }: Props) {
 export type QualityReviewView = NonNullable<TurnResultV3["quality_review"]>;
 export type QualityFindingView = QualityReviewView["findings"][number];
 
-function findingId(finding: QualityFindingView, index: number): string {
-  return finding.quality_finding_id || finding.validator || `${index}`;
+function canonicalFindingRef(finding: QualityFindingView): string | null {
+  return displayText(finding.quality_finding_id);
+}
+
+function findingRenderKey(finding: QualityFindingView, index: number): string {
+  return canonicalFindingRef(finding) || `${finding.validator || "finding"}-${index}`;
 }
 
 function findingLocation(finding: QualityFindingView): string {
@@ -134,7 +139,10 @@ function selectedRevisionScope(
 ): string {
   return (
     findings
-      .filter((finding, index) => selectedFindingIds.includes(findingId(finding, index)))
+      .filter((finding) => {
+        const ref = canonicalFindingRef(finding);
+        return ref !== null && selectedFindingIds.includes(ref);
+      })
       .map((finding) => finding.revision_scope)
       .sort((left, right) => scopeRank(right) - scopeRank(left))[0] || "local"
   );
@@ -235,6 +243,7 @@ function QualityFindingContent({ finding }: { finding: QualityFindingView }) {
 export function QualityReviewCard({
   review,
   selectedFindingIds = [],
+  offeredFindingIds,
   onToggleFinding,
   onToggleAllFindings,
   onRevise,
@@ -243,6 +252,7 @@ export function QualityReviewCard({
 }: {
   review: QualityReviewView;
   selectedFindingIds?: string[];
+  offeredFindingIds?: readonly string[];
   onToggleFinding?: (findingId: string) => void;
   onToggleAllFindings?: () => void;
   onRevise?: () => void;
@@ -265,9 +275,13 @@ export function QualityReviewCard({
     return null;
   }
 
-  const allSelected = selectedFindingIds.length === review.findings.length;
+  const selectableIds = selectableQualityFindingIds(review.findings, offeredFindingIds);
+  const selectableSet = new Set(selectableIds);
+  const validSelectedIds = selectedFindingIds.filter((id) => selectableSet.has(id));
+  const allSelected =
+    selectableIds.length > 0 && validSelectedIds.length === selectableIds.length;
   const revisionDecisionLocked = revising || revisionStarted;
-  const revisionScope = selectedRevisionScope(review.findings, selectedFindingIds);
+  const revisionScope = selectedRevisionScope(review.findings, validSelectedIds);
   const revisionAction =
     CARD.qualityReview.reviseButtons[revisionScope] || CARD.qualityReview.reviseButton;
   const hasSceneScopedFinding = review.findings.some(
@@ -293,7 +307,7 @@ export function QualityReviewCard({
           <div className={styles.findingsList}>
             {review.findings.map((finding, index) => {
               return (
-                <div key={findingId(finding, index)} className={styles.findingCard}>
+                <div key={findingRenderKey(finding, index)} className={styles.findingCard}>
                   <div className={styles.findingCardHeader}>
                     <QualityFindingContent finding={finding} />
                   </div>
@@ -318,7 +332,7 @@ export function QualityReviewCard({
           revisionDecisionLocked ? styles.revisingContainer : ""
         }`}
       >
-        {onRevise && review.findings.length > 1 && onToggleAllFindings && (
+        {onRevise && selectableIds.length > 1 && onToggleAllFindings && (
           <div className={styles.selectAllRow}>
             <label className={styles.selectAllLabel}>
               <input
@@ -334,18 +348,19 @@ export function QualityReviewCard({
 
         <div className={styles.findingsList}>
           {review.findings.map((finding, index) => {
-            const id = findingId(finding, index);
-            const isSelected = selectedFindingIds.includes(id);
+            const ref = canonicalFindingRef(finding);
+            const canSelect = ref !== null && selectableSet.has(ref);
+            const isSelected = canSelect && validSelectedIds.includes(ref);
 
             return (
-              <div key={id} className={styles.findingCard}>
+              <div key={findingRenderKey(finding, index)} className={styles.findingCard}>
                 <div className={styles.findingCardHeader}>
-                  {onRevise && onToggleFinding ? (
+                  {onRevise && onToggleFinding && canSelect ? (
                     <input
                       type="checkbox"
                       checked={isSelected}
                       disabled={revisionDecisionLocked}
-                      onChange={() => onToggleFinding(id)}
+                      onChange={() => onToggleFinding(ref)}
                       className={styles.findingCheckbox}
                     />
                   ) : null}
@@ -368,7 +383,7 @@ export function QualityReviewCard({
               type="button"
               className={styles.btnSecondary}
               onClick={onRevise}
-              disabled={revisionDecisionLocked || selectedFindingIds.length === 0}
+              disabled={revisionDecisionLocked || validSelectedIds.length === 0}
             >
               {revisionStarted ? (
                 <span className={styles.buttonIconText}>
@@ -379,17 +394,17 @@ export function QualityReviewCard({
                 <span className={styles.buttonIconText}>
                   <Loader2 className={styles.spinner} size={14} />
                   <span>
-                    {selectedFindingIds.length === review.findings.length
+                    {validSelectedIds.length === selectableIds.length
                       ? CARD.qualityReview.revisingButton
-                      : CARD.qualityReview.revisingButtonPartial(selectedFindingIds.length)}
+                      : CARD.qualityReview.revisingButtonPartial(validSelectedIds.length)}
                   </span>
                 </span>
-              ) : selectedFindingIds.length === 0 ? (
+              ) : validSelectedIds.length === 0 ? (
                 CARD.qualityReview.selectProblemFirst
-              ) : selectedFindingIds.length === review.findings.length ? (
+              ) : validSelectedIds.length === selectableIds.length ? (
                 revisionAction
               ) : (
-                CARD.qualityReview.reviseSelected(selectedFindingIds.length, revisionAction)
+                CARD.qualityReview.reviseSelected(validSelectedIds.length, revisionAction)
               )}
             </button>
           </div>

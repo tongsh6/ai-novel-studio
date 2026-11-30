@@ -20,12 +20,6 @@ export interface LongRunState {
   checkpointReason: string | null;
 }
 
-export interface AgentFeedback {
-  severity: "none" | "info" | "warning" | "error";
-  activeCount: number;
-  message: string | null;
-}
-
 interface AppState {
   // Navigation & Mode
   mode: WorkspaceMode;
@@ -35,13 +29,9 @@ interface AppState {
   context: SystemContext;
   setContext: (ctx: Partial<SystemContext>) => void;
 
-  // Long-run Execution & Budget
+  // Long-run Execution & Budget (export_work task_state)
   longRun: LongRunState;
   setLongRun: (state: Partial<LongRunState>) => void;
-
-  // Risk / Quality Findings
-  feedback: AgentFeedback;
-  setFeedback: (feedback: Partial<AgentFeedback>) => void;
 
   // Channel reference (set by WorkspaceChat on connect)
   channel: Channel | null;
@@ -74,13 +64,6 @@ export const useAppStore = create<AppState>((set) => ({
     checkpointReason: null,
   },
   setLongRun: (stateUpdate) => set((state) => ({ longRun: { ...state.longRun, ...stateUpdate } })),
-
-  feedback: {
-    severity: "none",
-    activeCount: 0,
-    message: null,
-  },
-  setFeedback: (fb) => set((state) => ({ feedback: { ...state.feedback, ...fb } })),
 
   channel: null,
   setChannel: (ch) => set({ channel: ch }),

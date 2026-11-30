@@ -118,6 +118,7 @@ import {
   memoryReplacementMaterials,
   filterVisibleAvailableActions,
   findAvailableActionForTarget,
+  selectableQualityFindingIds,
   toAuthorActionPayload,
   type AvailableActionLike,
 } from "../lib/workbenchActions";
@@ -578,7 +579,7 @@ export function AgentRunDialogueFlow({
   const compactionHistoryTarget = compactionView?.historyTarget;
   const elapsedSeconds = useAgentRunElapsedSeconds(run?.status, events);
   const reasoningFlow = agentRunReasoningFlow(events, deliveredResults);
-  const proseStream = agentRunProseStream(events, run?.status ?? null);
+  const proseStream = agentRunProseStream(events, run?.status ?? null, deliveredResults);
   const visibleNarrativeEvents = reasoningFlow.narrativeEvents;
   const statusTone = agenticLoopStatusTone(run);
   const statusLabel =
@@ -594,16 +595,13 @@ export function AgentRunDialogueFlow({
     reasoningFlow.planSteps.length,
     run?.current_activity?.total_steps ?? 0,
   );
-  // 进度行语义是"计划轨道内"进度；completed_step_refs 含判断循环入场步（机械准备/
-  // 判断①），会超过计划步总数——钳位到 total，避免"第 4/2 步"式假计数。
-  const doneStepCount = Math.min(
-    Math.max(
-      reasoningFlow.planSteps.filter((step) => step.status === "done").length,
-      run?.completed_step_refs?.length ?? 0,
-      run?.current_activity?.completed_steps ?? 0,
-    ),
-    totalStepCount,
+  const rawCompletedSteps = Math.max(
+    reasoningFlow.planSteps.filter((step) => step.status === "done").length,
+    run?.completed_step_refs?.length ?? 0,
+    run?.current_activity?.completed_steps ?? 0,
   );
+  // 进度行语义是"计划轨道内"进度；有计划总步数时钳位到 total，无显式计划（判断循环）时显示已完成步数。
+  const doneStepCount = Math.min(rawCompletedSteps, totalStepCount);
   const pendingArtifactCount = run?.pending_artifact_refs?.length ?? 0;
   const showStatusMeta = shouldShowAgentRunDialogueStatus({
     status: run?.status,
@@ -615,7 +613,11 @@ export function AgentRunDialogueFlow({
     draftCharCount,
   });
   const progressParts = [
-    totalStepCount > 0 ? WORKBENCH.agenticLoopProgressStep(doneStepCount, totalStepCount) : null,
+    totalStepCount > 0
+      ? WORKBENCH.agenticLoopProgressStep(doneStepCount, totalStepCount)
+      : rawCompletedSteps > 0
+        ? WORKBENCH.agenticLoopCompletedSteps(rawCompletedSteps)
+        : null,
     pendingArtifactCount > 0 ? WORKBENCH.agenticLoopProgressPending(pendingArtifactCount) : null,
     draftCharCount && draftCharCount > 0
       ? WORKBENCH.agenticLoopProgressChars(draftCharCount)
@@ -653,6 +655,7 @@ export function AgentRunDialogueFlow({
 
   if (
     visibleNarrativeEvents.length === 0 &&
+    !proseStream.active &&
     !activityText &&
     !showDialogueStatusMeta &&
     elapsedSeconds === null &&
@@ -686,17 +689,15 @@ export function AgentRunDialogueFlow({
         </div>
       )}
 
-      {proseStream.text.trim() !== "" && (
+      {proseStream.active && proseStream.text.trim() !== "" && (
         <section
           className={styles.agentRunProseStream}
           aria-label={WORKBENCH.agentRunProseStreamLabel}
         >
           <p className={styles.agentRunProseStreamText}>{proseStream.text}</p>
-          {proseStream.active && (
-            <span className={styles.agentRunProseStreamHint}>
-              {WORKBENCH.agentRunProseStreamUnsaved}
-            </span>
-          )}
+          <span className={styles.agentRunProseStreamHint}>
+            {WORKBENCH.agentRunProseStreamUnsaved}
+          </span>
         </section>
       )}
 
@@ -742,9 +743,6 @@ export function AgentRunDialogueFlow({
           {run?.run_mode === "durable" && (
             <span className={styles.agenticLoopStatusChip}>
               {run.recovered ? WORKBENCH.agentRunRecoveredLabel : WORKBENCH.agentRunDurableLabel}
-              {run.long_run_task_ref
-                ? ` · ${WORKBENCH.agentRunLongTaskRef(run.long_run_task_ref)}`
-                : ""}
             </span>
           )}
           {statusSummary && <span>{statusSummary}</span>}
@@ -841,20 +839,22 @@ export function AgentRunControlDock({
     reasoningFlow.planSteps.length,
     run.current_activity?.total_steps ?? 0,
   );
-  const doneStepCount = Math.min(
-    Math.max(
-      reasoningFlow.planSteps.filter((step) => step.status === "done").length,
-      run.completed_step_refs?.length ?? 0,
-      run.current_activity?.completed_steps ?? 0,
-    ),
-    totalStepCount,
+  const rawCompletedSteps = Math.max(
+    reasoningFlow.planSteps.filter((step) => step.status === "done").length,
+    run.completed_step_refs?.length ?? 0,
+    run.current_activity?.completed_steps ?? 0,
   );
+  const doneStepCount = Math.min(rawCompletedSteps, totalStepCount);
   const pendingArtifactCount = run.pending_artifact_refs?.length ?? 0;
   const progressParts = [
-    totalStepCount > 0 ? WORKBENCH.agenticLoopProgressStep(doneStepCount, totalStepCount) : null,
+    totalStepCount > 0
+      ? WORKBENCH.agenticLoopProgressStep(doneStepCount, totalStepCount)
+      : rawCompletedSteps > 0
+        ? WORKBENCH.agenticLoopCompletedSteps(rawCompletedSteps)
+        : null,
     pendingArtifactCount > 0 ? WORKBENCH.agenticLoopProgressPending(pendingArtifactCount) : null,
   ].filter((part): part is string => part !== null);
-  const statusLabel = WORKBENCH.agentRunStatusLabels[run.status] ?? run.status;
+  const statusLabel = WORKBENCH.agentRunStatusLabels[run.status] ?? displayName("run_status", run.status);
   const isQualityRevisionRun =
     run.trigger?.kind === "author_action" && run.trigger.action_type === "revise_from_findings";
   const structuralDetail =
@@ -862,7 +862,7 @@ export function AgentRunControlDock({
       ? progressParts.join(" · ")
       : isQualityRevisionRun
         ? WORKBENCH.agentRunDockBoundToRevision
-        : WORKBENCH.agentRunStatus(run.status);
+        : WORKBENCH.agentRunStatus(statusLabel);
   const isPausing = run.status === "pausing";
   const isCancelling = run.status === "cancelling";
   const runtimeDead = runtimeAuthority === "dead";
@@ -924,12 +924,19 @@ export function AgentRunControlDock({
         <div className={styles.agentRunDockExpanded}>
           {isQualityRevisionRun && <span>{WORKBENCH.agentRunDockBoundToRevision}</span>}
           {progressParts.length > 0 && <span>{progressParts.join(" · ")}</span>}
+          {run.provider_usage &&
+            (run.provider_usage.consumed > 0 || run.provider_usage.reserved > 0) && (
+              <span>
+                {WORKBENCH.agentRunProviderUsage(
+                  run.provider_usage.consumed,
+                  run.provider_usage.reserved,
+                  run.provider_usage.available,
+                )}
+              </span>
+            )}
           {run.run_mode === "durable" && (
             <span>
               {run.recovered ? WORKBENCH.agentRunRecoveredLabel : WORKBENCH.agentRunDurableLabel}
-              {run.long_run_task_ref
-                ? ` · ${WORKBENCH.agentRunLongTaskRef(run.long_run_task_ref)}`
-                : ""}
             </span>
           )}
         </div>
@@ -1230,7 +1237,6 @@ export function WorkspaceChat() {
   const [modelProviderModels, setModelProviderModels] = useState<ProviderModelOption[]>([]);
   const [modelProviderModelsLoading, setModelProviderModelsLoading] = useState(false);
   const [modelProviderModelsMessage, setModelProviderModelsMessage] = useState<string | null>(null);
-  const [pendingAnswerBid, setPendingAnswerBid] = useState<string | null>(null);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [sessions, setSessions] = useState<WorkSessionDto[]>([]);
   const [sessionSearch, setSessionSearch] = useState("");
@@ -1545,14 +1551,6 @@ export function WorkspaceChat() {
     }
     setLoading(false);
     if (visible) void hydrateAgentRunActivityForTurn(result);
-
-    // Auto-track pending clarification: next user message is treated as answer
-    const activeBehavior = result.behavior_state?.active;
-    if (activeBehavior?.behavior_type === "clarification") {
-      setPendingAnswerBid(activeBehavior.behavior_id as string);
-    } else {
-      setPendingAnswerBid(null);
-    }
   }
 
   // 恢复消息只用于定位对应运行；持久 activity 汇入独立运行视图，
@@ -1623,7 +1621,6 @@ export function WorkspaceChat() {
     activeSessionIdRef.current = null;
     visibleTranscriptSessionIdRef.current = null;
     setLoading(false);
-    setPendingAnswerBid(null);
     setActiveSessionId(null);
     setReadOnlySession(null);
     setReadOnlySourceTurnRef(null);
@@ -2169,7 +2166,6 @@ export function WorkspaceChat() {
     openQuestionRunIds: openAuthorQuestionRunIds,
     focusedRunId: focusedAgentRunId,
     lastEventAt: agentRunLastEventAt,
-    pendingAnswerBehaviorId: pendingAnswerBid,
   });
   // 问题提示条、composer 和任务控制消费同一个路由决定；列表末尾可能是已完成的 B。
   const answeringRun =
@@ -2245,7 +2241,6 @@ export function WorkspaceChat() {
   // 实时命令。paused 才可 resume；awaiting_author 只能提交非空补充。
   const latestAgentRunAuthority = agentRunRuntimeAuthority(latestAgentRun);
   const latestAgentRunIsLive = latestAgentRunAuthority === "live";
-  const latestAgentRunIsDead = latestAgentRunAuthority === "dead";
   const canPauseAgentRun = latestAgentRun?.status === "running" && latestAgentRunIsLive;
   const canResumeAgentRun = latestAgentRun?.status === "paused" && latestAgentRunIsLive;
   const awaitingAuthorInputRequired =
@@ -2546,8 +2541,6 @@ export function WorkspaceChat() {
     }));
     if (messageText === inputText) setInputText("");
     setLoading(true);
-
-    setPendingAnswerBid(null);
 
     try {
       const response = await sendMessage(
@@ -4072,7 +4065,10 @@ export function WorkspaceChat() {
 
     try {
       const replay = await getTurnReplay(workId, sessionId, turnId);
-      const replaySummary = toAuthorTraceSummary(replay.trace_summary);
+      const mergedTraceSummary = traceSummary
+        ? { ...traceSummary, ...replay.trace_summary }
+        : replay.trace_summary;
+      const replaySummary = toAuthorTraceSummary(mergedTraceSummary, replay.replay_report);
       if (replaySummary) setTraceDialog({ turnId, summary: replaySummary });
     } catch {
       if (!fallbackSummary) setTraceDialog({ turnId, summary: traceUnavailableSummary() });
@@ -4094,21 +4090,27 @@ export function WorkspaceChat() {
   const leftColumnClassName = [styles.leftColumn, isPanelOpen ? styles.leftColumnDimmed : ""].join(
     " ",
   );
-  // DS03：已失活的历史任务不再计入顶栏「进行中任务」聚合。
+  // DS03：已失活的历史任务不再计入顶栏「进行中任务」聚合；多任务并发时如实报出数量。
+  const liveNonTerminalRuns = visibleAgentRuns.filter(
+    (candidate) =>
+      !TERMINAL_AGENT_RUN_STATUSES.has(candidate.status) &&
+      agentRunRuntimeAuthority(candidate) !== "dead",
+  );
+  const singleActiveRun = liveNonTerminalRuns.length === 1 ? liveNonTerminalRuns[0] : null;
   const activeAgentRunTaskLabel =
-    latestAgentRun &&
-    !TERMINAL_AGENT_RUN_STATUSES.has(latestAgentRun.status) &&
-    !latestAgentRunIsDead
-      ? latestAgentRun.status === "paused"
-        ? WORKBENCH.taskAgentRunPausedLabel
-        : latestAgentRun.status === "awaiting_author"
-          ? WORKBENCH.taskAgentRunAwaitingLabel
-          : latestAgentRun.status === "pausing"
-            ? WORKBENCH.taskAgentRunPausingLabel
-            : latestAgentRun.status === "cancelling"
-              ? WORKBENCH.taskAgentRunCancellingLabel
-              : WORKBENCH.taskAgentRunRunningLabel
-      : null;
+    liveNonTerminalRuns.length > 1
+      ? WORKBENCH.taskMultiAgentRunLabel(liveNonTerminalRuns.length)
+      : singleActiveRun
+        ? singleActiveRun.status === "paused"
+          ? WORKBENCH.taskAgentRunPausedLabel
+          : singleActiveRun.status === "awaiting_author"
+            ? WORKBENCH.taskAgentRunAwaitingLabel
+            : singleActiveRun.status === "pausing"
+              ? WORKBENCH.taskAgentRunPausingLabel
+              : singleActiveRun.status === "cancelling"
+                ? WORKBENCH.taskAgentRunCancellingLabel
+                : WORKBENCH.taskAgentRunRunningLabel
+        : null;
   const taskStatusLabel = workSwitchingId
     ? WORKBENCH.taskSwitchingLabel
     : (activeAgentRunTaskLabel ??
@@ -5197,14 +5199,18 @@ export function WorkspaceChat() {
                       if (!isReadOnlySessionView && turnResult && turnResult.quality_review) {
                         const qr = turnResult.quality_review;
                         const turnId = turnResult.turn_id;
-                        const defaultIds = qr.findings.map(
-                          (finding, index) =>
-                            finding.quality_finding_id || finding.validator || `${index}`,
+                        const reviseAction = (turnResult.available_actions ?? []).find(
+                          (action) => action.action_type === "revise_from_findings",
+                        );
+                        const defaultIds = selectableQualityFindingIds(
+                          qr.findings,
+                          reviseAction?.quality_finding_refs,
                         );
 
                         return (
                           <QualityReviewCard
                             review={qr}
+                            offeredFindingIds={reviseAction?.quality_finding_refs}
                             selectedFindingIds={selectedFindingIdsMap[turnId] ?? defaultIds}
                             onToggleFinding={(findingId) => {
                               setSelectedFindingIdsMap((prev) => {
@@ -5223,11 +5229,12 @@ export function WorkspaceChat() {
                               });
                             }}
                             onRevise={
-                              (turnResult.available_actions ?? []).some(
-                                (action) => action.action_type === "revise_from_findings",
-                              )
+                              reviseAction
                                 ? () => {
-                                    const selected = selectedFindingIdsMap[turnId] ?? defaultIds;
+                                    const selected = (
+                                      selectedFindingIdsMap[turnId] ?? defaultIds
+                                    ).filter((id) => defaultIds.includes(id));
+                                    if (selected.length === 0) return;
                                     void handleReviseFromFindings(turnResult, selected);
                                   }
                                 : undefined

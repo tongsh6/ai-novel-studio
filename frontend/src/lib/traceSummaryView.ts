@@ -1,8 +1,13 @@
 import { displayName } from "./authorVisible";
 import { TRACE } from "./copy";
-import { aiMessageEnvelopeLines, memoryWindowLines } from "./traceMaterialView";
 import {
-  booleanValue,
+  evidenceUsageLines,
+  memoryWindowLines,
+  omissionNoteLines,
+  qualityReviewTraceLines,
+  replayReportLines,
+} from "./traceMaterialView";
+import {
   objectValue,
   stringArray,
   stringValue,
@@ -59,15 +64,19 @@ const noToolReasons: Record<string, string> = {
 
 export function toAuthorTraceSummary(
   traceSummary: TraceSummaryLike | null | undefined,
+  replayReport?: TraceSummaryLike | null,
 ): TraceSummaryView | null {
   if (!traceSummary || typeof traceSummary !== "object") return null;
 
   const decisionType = stringValue(traceSummary.decision_type);
   const noToolReason = stringValue(traceSummary.no_tool_reason);
+  const replayStatus =
+    stringValue(objectValue(replayReport)?.result_status) ??
+    stringValue(traceSummary.replay_result_status);
   let primaryReason = reasonText(noToolReason, decisionType);
   if (
     noToolReason === "profile_tool_admitted_and_executed" &&
-    traceSummary.replay_result_status === "partial" &&
+    replayStatus === "partial" &&
     Array.isArray(traceSummary.tool_trace_refs) &&
     traceSummary.tool_trace_refs.length === 0
   ) {
@@ -80,7 +89,10 @@ export function toAuthorTraceSummary(
     primaryReason = TRACE.reasons.toolNotDispatched;
   }
   const contextSources = contextSourceViews(traceSummary.context_refs);
-  const details = [...detailLines(traceSummary), ...approvalLines(traceSummary.approvals)];
+  const details = [
+    ...detailLines(traceSummary, replayReport),
+    ...approvalLines(traceSummary.approvals),
+  ];
 
   return {
     primaryReason,
@@ -287,7 +299,10 @@ function isLowValueGoal(goal: string): boolean {
   return false;
 }
 
-function detailLines(summary: TraceSummaryLike): string[] {
+function detailLines(
+  summary: TraceSummaryLike,
+  replayReport?: TraceSummaryLike | null,
+): string[] {
   const lines: string[] = [];
 
   const gate = stringValue(summary.first_blocking_gate);
@@ -316,16 +331,28 @@ function detailLines(summary: TraceSummaryLike): string[] {
     }
   }
 
-  lines.push(...profileExecutionLines(summary.tool_trace_refs));
+  const profileLines = profileExecutionLines(summary.tool_trace_refs);
+  lines.push(...profileLines);
+
+  const providerCalls = objectValue(summary.execution_counts)?.provider_calls;
+  if (
+    typeof providerCalls === "number" &&
+    Number.isInteger(providerCalls) &&
+    providerCalls > 0
+  ) {
+    lines.push(TRACE.profileExecution.providerCalls(providerCalls));
+  }
 
   const recovery = stringValue(summary.recovery);
   if (recovery) lines.push(TRACE.recoveryApplied);
 
   // WR01c：使命从 detailLines 一句话行升级为独立结构化区块（missions），不再重复进明细行。
-  lines.push(...aiMessageEnvelopeLines(summary.ai_message_envelope));
+  lines.push(...evidenceUsageLines(summary));
+  lines.push(...qualityReviewTraceLines(summary));
+  lines.push(...omissionNoteLines(summary.omission_notes));
   lines.push(...memoryWindowLines(summary.memory_window));
   lines.push(...authoringHistoryLines(summary.authoring_history));
-  lines.push(...replayIntegrityLines(summary));
+  lines.push(...replayReportLines(summary, replayReport));
 
   return unique(lines);
 }
@@ -378,18 +405,6 @@ function authoringHistoryLines(value: unknown): string[] {
       sources ? TRACE.authoringHistory.sources(sources) : null,
     ].filter((line): line is string => Boolean(line));
   });
-}
-
-function replayIntegrityLines(summary: TraceSummaryLike): string[] {
-  const lines: string[] = [];
-  const replayStatus = stringValue(summary.replay_result_status);
-  const providerCalled = booleanValue(summary.replay_provider_called);
-
-  if (replayStatus === "complete") lines.push(TRACE.replayComplete);
-  if (replayStatus === "partial") lines.push(TRACE.replayPartial);
-  if (providerCalled === false) lines.push(TRACE.replayNoProvider);
-
-  return lines;
 }
 
 function toolDispatchFact(summary: TraceSummaryLike): boolean | null {

@@ -239,10 +239,6 @@ function compactPreview(value: string, maxLength = 150): string {
   return `${normalized.slice(0, maxLength)}...`;
 }
 
-function containsAny(value: string, needles: string[]): boolean {
-  return needles.some((needle) => value.includes(needle));
-}
-
 // B28 A2 / B30 类型边界：正文与修订类候选的采纳入口在工作台候选卡
 // （candidate_set + available_actions，07 §4.1 S2 / VS-05 §4.1），不在作品档案的
 // 档案待采纳区。prose_fragment 同时承载正文草稿与按范围修订稿（target_segments /
@@ -274,23 +270,49 @@ function pendingArtifactTab(artifact: ArtifactEntry): PendingTabType | null {
   // VS-00G CP4d：全书规划建议归大纲与结构域（采纳后写入立项规划字段）。
   if (artifactType === "work_skeleton_suggestion") return "outline";
 
-  if (artifactType === "world_setting") {
-    const text = [
-      payloadField(artifact.payload, ["title", "summary", "content", "body"]),
-      ...payloadItems(artifact.payload).map((item) =>
-        [itemField(item, ["title", "name"]), itemField(item, ["body", "content", "summary"])]
-          .filter(Boolean)
-          .join(" "),
-      ),
-    ]
-      .filter(Boolean)
-      .join(" ");
-
-    if (containsAny(text, ["伏笔", "线索", "回收"])) return "foreshadowing";
-    if (containsAny(text, ["规则", "风格", "约束", "世界观", "设定"])) return "rule";
-  }
+  // 43 §5.0.8：通用世界设定草稿确定性归入「记忆」tab，不再按关键词猜测伏笔/规则。
+  if (artifactType === "world_setting") return "memory";
 
   return "overview";
+}
+
+function formatFindingSourceRefs(
+  refs: string[] | undefined,
+  chapters: TocChapter[],
+  chars: CharacterData[],
+  memories: MemoryItem[],
+): string {
+  if (!Array.isArray(refs) || refs.length === 0) return "—";
+  const labels: string[] = [];
+  for (const raw of refs) {
+    const trimmed = typeof raw === "string" ? raw.trim() : "";
+    if (!trimmed) continue;
+    if (/^chapter(?:_summary)?:/i.test(trimmed)) {
+      const id = trimmed.replace(/^chapter(?:_summary)?:/i, "");
+      const found = chapters.find((ch) => ch.id === id);
+      labels.push(found?.title || "相关章节");
+      continue;
+    }
+    if (/^character:/i.test(trimmed)) {
+      const id = trimmed.replace(/^character:/i, "");
+      const found = chars.find((ch) => ch.id === id);
+      labels.push(found?.name || "相关角色");
+      continue;
+    }
+    if (/^memory:/i.test(trimmed)) {
+      const id = trimmed.replace(/^memory:/i, "");
+      const found = memories.find((entry) => entry.id === id);
+      labels.push(found ? compactPreview(found.content, 24) : "相关设定");
+      continue;
+    }
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(trimmed) || /^[A-Za-z0-9_]+:/u.test(trimmed)) {
+      labels.push("已记录依据");
+      continue;
+    }
+    labels.push(trimmed);
+  }
+  const deduped = Array.from(new Set(labels));
+  return deduped.length > 0 ? deduped.join("、") : "—";
 }
 
 function outlinePreview(payload: ArtifactEntry["payload"]): string | null {
@@ -2163,7 +2185,12 @@ export function StructurePanel({
                     <div className={styles.cardTitle}>{finding.signal}</div>
                     <div className={styles.cardDesc}>
                       {STRUCTURE_PANEL.ledger.evidencePrefix}
-                      {(finding.source_refs ?? []).join("、") || "—"}
+                      {formatFindingSourceRefs(
+                        finding.source_refs,
+                        planChapters,
+                        characters,
+                        governedMemories,
+                      )}
                     </div>
                     {finding.disposition ? (
                       <div className={styles.cardDesc}>

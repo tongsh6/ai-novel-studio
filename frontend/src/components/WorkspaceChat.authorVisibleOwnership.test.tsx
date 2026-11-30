@@ -28,11 +28,11 @@ vi.mock("react", async (importOriginal) => {
       const value =
         index === 0
           ? state.messages
-          : index === 25 && state.history
+          : index === 24 && state.history
             ? { session_id: "history", title: "历史问题", status: "ARCHIVED" }
-            : index === 50
+            : index === 49
               ? state.runs
-              : index === 53
+              : index === 52
                 ? state.events
                 : initial;
       return actual.useState(value);

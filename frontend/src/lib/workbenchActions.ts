@@ -220,3 +220,32 @@ export function toAuthorActionPayload(
 
   return payload;
 }
+
+/**
+ * K09 发现引用绑定：只有具备真实 quality_finding_id（且在 offeredRefs 白名单内）的条目可勾选提交修订；
+ * 绝不用 validator 名或数组下标伪造 quality_finding_refs。
+ */
+export function selectableQualityFindingIds(
+  findings: readonly { quality_finding_id?: string | null }[],
+  offeredRefs?: readonly string[] | null,
+): string[] {
+  const allowed =
+    Array.isArray(offeredRefs) && offeredRefs.length > 0
+      ? new Set(
+          offeredRefs.filter(
+            (ref): ref is string => typeof ref === "string" && ref.trim().length > 0,
+          ),
+        )
+      : null;
+  const ids: string[] = [];
+  for (const finding of findings) {
+    const id =
+      typeof finding.quality_finding_id === "string" && finding.quality_finding_id.trim().length > 0
+        ? finding.quality_finding_id
+        : null;
+    if (!id) continue;
+    if (allowed && !allowed.has(id)) continue;
+    if (!ids.includes(id)) ids.push(id);
+  }
+  return ids;
+}

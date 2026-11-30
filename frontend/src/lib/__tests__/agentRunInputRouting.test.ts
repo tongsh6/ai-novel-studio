@@ -273,11 +273,8 @@ describe("decideAgentRunInputRoute (B31 §6.2 Q02)", () => {
     expect(decision.run?.run_id).toBe("run-b");
   });
 
-  it("pending answer / 显式计划请求保持 user_message", () => {
+  it("显式计划请求保持 user_message", () => {
     const base = { runs: [run("run-a", "running")] };
-    expect(
-      decideAgentRunInputRoute({ ...base, pendingAnswerBehaviorId: "behavior_pending" }).reason,
-    ).toBe("pending_answer");
     expect(decideAgentRunInputRoute({ ...base, generateMicroPlan: true }).reason).toBe(
       "explicit_micro_plan",
     );
@@ -337,7 +334,6 @@ describe("deriveAgentRunInputMode（46 §9.7 等待即回答）", () => {
       openQuestionRunIds,
       focusedRunId: focusedRunId,
       lastEventAt: {},
-      pendingAnswerBehaviorId: null,
     });
 
   it("active run 有未答模型问题：主输入区接管为回答模式", () => {

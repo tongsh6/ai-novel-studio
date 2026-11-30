@@ -36,7 +36,6 @@ export interface SelectActiveAgentRunInput {
 }
 
 export interface DecideAgentRunInputRouteInput extends SelectActiveAgentRunInput {
-  pendingAnswerBehaviorId?: string | null;
   generateMicroPlan?: boolean;
 }
 
@@ -45,7 +44,6 @@ export type AgentRunInputRoute = "steer" | "user_message";
 export type AgentRunInputRouteReason =
   | "active_run_unique"
   | "explicit_micro_plan"
-  | "pending_answer"
   | "ambiguous_live_runs"
   | "no_active_run"
   | "runtime_unconfirmed"
@@ -217,14 +215,13 @@ export function selectActiveAgentRun({
 
 /**
  * B31 §6.2 Q02：普通主输入只有在「active run 唯一确定 + 无其它 run 未答 open question
- * + 无 pending answer/显式计划请求」时才走 plain steer；否则按新请求走 user_message。
+ * + 无显式计划请求」时才走 plain steer；否则按新请求走 user_message。
  */
 export function decideAgentRunInputRoute({
   runs,
   openQuestionRunIds = [],
   focusedRunId = null,
   lastEventAt = {},
-  pendingAnswerBehaviorId = null,
   generateMicroPlan = false,
 }: DecideAgentRunInputRouteInput): AgentRunInputDecision {
   const selection = selectActiveAgentRun({
@@ -238,9 +235,6 @@ export function decideAgentRunInputRoute({
 
   if (generateMicroPlan) {
     return { route: "user_message", reason: "explicit_micro_plan", run: null, selection };
-  }
-  if (pendingAnswerBehaviorId) {
-    return { route: "user_message", reason: "pending_answer", run: null, selection };
   }
   if (!selection.run) {
     return {

@@ -191,10 +191,6 @@ export function turnReplayPath(workId: string, sessionId: string, turnId: string
   return `/api/works/${encodeURIComponent(workId)}/sessions/${encodeURIComponent(sessionId)}/turns/${encodeURIComponent(turnId)}/replay`;
 }
 
-export function turnProviderRunsPath(workId: string, sessionId: string, turnId: string): string {
-  return `/api/works/${encodeURIComponent(workId)}/sessions/${encodeURIComponent(sessionId)}/turns/${encodeURIComponent(turnId)}/provider-runs`;
-}
-
 export function turnAgentRunActivityPath(
   workId: string,
   sessionId: string,
@@ -319,16 +315,6 @@ export async function getTurnReplay(
   const res = await fetch(url(turnReplayPath(workId, sessionId, turnId)));
   if (!res.ok) throw new Error(`getTurnReplay failed: HTTP ${res.status}`);
   return (await res.json()) as TurnReplaySnapshot;
-}
-
-export async function getTurnProviderRuns(
-  workId: string,
-  sessionId: string,
-  turnId: string,
-): Promise<ProviderRunActivitySnapshot> {
-  const res = await fetch(url(turnProviderRunsPath(workId, sessionId, turnId)));
-  if (!res.ok) throw new Error(`getTurnProviderRuns failed: HTTP ${res.status}`);
-  return (await res.json()) as ProviderRunActivitySnapshot;
 }
 
 export async function getTurnAgentRunActivity(

@@ -200,10 +200,33 @@ export function agentRunReasoningFlow(
 // tool_completed / tool_failed，视为有进行中的工具动作；文案按工具类别取结构词
 //（不叙述、不复述完成动作）。
 const READING_TOOL_NAMES = new Set([
+  "archive_read",
+  "chapter_read",
   "character_roster",
   "context_assemble",
+  "explore",
+  "fact_inventory",
+  "ledger_reconciliation",
+  "memory_recall",
+  "prose_search",
+  "read_character",
   "readonly_batch",
+  "session_adoptions",
+  "session_transcript",
+  "text_analysis",
+  "work_archive_read",
   "work_profile",
+]);
+
+const DRAFTING_TOOL_NAMES = new Set([
+  "character_design",
+  "character_evolution",
+  "maintain_chapter_structure",
+  "plot_outline",
+  "propose_work_profile_revision",
+  "prose_writing",
+  "revise_character_profile",
+  "world_building",
 ]);
 
 export type AgenticLoopActivityKind = "drafting" | "reading" | "working" | "reasoning";
@@ -251,7 +274,9 @@ export function activeToolActivity(events: AgentEventData[]): AgenticLoopActivit
 
   if (active) {
     const toolName = stringPayloadValue(active.payload, "tool_name") ?? "";
-    return READING_TOOL_NAMES.has(toolName) ? "reading" : toolName ? "drafting" : "working";
+    if (READING_TOOL_NAMES.has(toolName)) return "reading";
+    if (DRAFTING_TOOL_NAMES.has(toolName)) return "drafting";
+    return "working";
   }
 
   // 工具窗口之外：AI 接口调用进行中（计划结构化、回应生成、模型思考期）。
@@ -367,18 +392,56 @@ export interface AgentRunProseStream {
   key: string | null;
 }
 
+function proseStreamGroupKey(event: AgentEventData): string {
+  return (
+    rawStringPayloadValue(event.payload, "provider_call_ref") ??
+    rawStringPayloadValue(event.payload, "provider_run_ref") ??
+    event.run_ref
+  );
+}
+
+function hasDeliveredCandidateForRun(
+  runRefs: ReadonlySet<string>,
+  results: ReadonlyArray<WireTurnResult>,
+): boolean {
+  if (runRefs.size === 0 || results.length === 0) return false;
+  return results.some((result) => {
+    const runId = result.agent_run?.run_id;
+    if (!runId || !runRefs.has(runId)) return false;
+    const hasPending = (result.adoption_state?.pending?.length ?? 0) > 0;
+    const hasResolved = (result.adoption_state?.resolved?.length ?? 0) > 0;
+    const hasCandidateCard = (result.ui_cards ?? []).some(
+      (card) => card.card_type === "candidate_set",
+    );
+    return hasPending || hasResolved || hasCandidateCard;
+  });
+}
+
 /**
  * 正文流式预览（B71 / 双向审核：正文 token 流开放）：
  * 写作类 Provider 的 JSON 流经后端 `AuthorProseStream` 提取出 `author_content_delta`，
- * 这里按事件顺序累加成作者可见的正文预览；终态 run 不再标记「生成中」。
+ * 这里按当前最新 provider_call 累加成作者可见的正文预览；候选卡已交付或终态后不重复占屏。
  */
 export function agentRunProseStream(
   events: AgentEventData[],
   runStatus?: string | null,
+  deliveredResults: ReadonlyArray<WireTurnResult> = [],
 ): AgentRunProseStream {
   const relevant = events.filter(isAuthorContentDeltaEvent).sort((a, b) => a.sequence - b.sequence);
+  if (relevant.length === 0) {
+    return { text: "", active: false, key: null };
+  }
 
-  const parts = relevant
+  const runRefs = new Set(relevant.map((event) => event.run_ref));
+  if (hasDeliveredCandidateForRun(runRefs, deliveredResults)) {
+    return { text: "", active: false, key: null };
+  }
+
+  const latestGroupKey = proseStreamGroupKey(relevant.at(-1)!);
+  const currentCallEvents = relevant.filter(
+    (event) => proseStreamGroupKey(event) === latestGroupKey,
+  );
+  const parts = currentCallEvents
     .map((event) => rawStringPayloadValue(event.payload, "author_content_delta"))
     .filter((delta): delta is string => delta !== null);
 
@@ -388,7 +451,7 @@ export function agentRunProseStream(
   return {
     text,
     active: text.trim() !== "" && runStatus !== undefined && !terminal,
-    key: relevant.at(-1)?.event_id ?? null,
+    key: currentCallEvents.at(-1)?.event_id ?? null,
   };
 }
 

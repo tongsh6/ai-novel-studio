@@ -295,95 +295,69 @@ describe("traceSummaryView", () => {
     expect(JSON.stringify(view)).not.toContain("trace_secret");
   });
 
-  it("renders VS-00D quality diagnosis envelope as author-safe detail lines", () => {
+  it("renders B39/B87 Base vs Observation counts, omission notes, and quality review status without raw refs", () => {
     const view = toAuthorTraceSummary({
-      decision_type: "reply_only",
-      dialogue_goal: "诊断本章爽感不足",
-      no_tool_reason: "no_tool_needed",
-      ai_message_envelope: {
-        novel_layer: {
-          quality_gates: [
-            "conflict_pressure",
-            "cost_visibility",
-            "reader_payoff",
-            "protagonist_agency",
-          ],
-        },
-        work_state_layer: {
-          context_refs: [
-            { source_type: "current_work", summary: "灵源纪元 / 林烬" },
-            { source_type: "memory", summary: "林瑶失踪指向灵源矿区" },
-          ],
-        },
-        turn_guidance_layer: {
-          guidance_mode: "quality",
-          element_focus: [
-            "conflict_pressure",
-            "cost_visibility",
-            "reader_payoff",
-            "protagonist_agency",
-          ],
-          missing_questions: ["缺本章已采纳正文片段，不能逐句诊断。"],
-        },
-      },
+      decision_type: "tool_dispatched",
+      tool_name: "prose_writing",
+      tool_status: "succeeded",
+      execution_counts: { tool_calls: 1, provider_calls: 2 },
+      request_base_refs: ["memory:base-1", "memory:base-2"],
+      request_observation_refs: ["chapter:obs-1"],
+      used_context_refs: ["memory:base-1", "chapter:obs-1"],
+      unbound_context_refs: [],
+      used_context_refs_validation: "valid",
+      quality_review_status: "completed",
+      quality_policy_action: "proceed_with_warning",
+      omission_notes: ["memory：超出本轮上下文预算，已省略（以 第02章摘要 替代）"],
     });
 
     const visibleText = JSON.stringify(view);
+    expect(view?.detailLines).toContain("本轮实际调用模型 2 次。");
+    expect(view?.detailLines).toContain("本轮供给材料：基础背景 2 项，按需求证观察 1 项。");
+    expect(view?.detailLines).toContain("证据引用核对：模型声明使用 2 项，全部在已供给范围内。");
+    expect(view?.detailLines).toContain("正文质量复核：已完成，已随草稿附上复核提示。");
     expect(view?.detailLines).toContain(
-      "本轮按质量诊断处理，只给诊断和结构修订建议，不会改写或写入作品。",
+      "材料裁剪说明：已确认设定：超出本轮上下文预算，已省略（以 第02章摘要 替代）。",
     );
-    expect(visibleText).toContain("质量关注点：冲突压力、代价可见、读者回报、主角能动性。");
-    expect(visibleText).toContain("小说层质量门：冲突压力、代价可见、读者回报、主角能动性。");
-    expect(visibleText).toContain("作品层依据来自：当前作品背景、已确认设定。");
-    expect(visibleText).toContain("缺少正文片段时，只能基于摘要或上下文给结构建议。");
-    expect(visibleText).not.toContain("trace_");
-    expect(visibleText).not.toContain("ctx_");
-    expect(visibleText).not.toContain("raw prompt");
+    expect(visibleText).not.toContain("memory:base-1");
+    expect(visibleText).not.toContain("chapter:obs-1");
   });
 
-  it("marks missing work state from quality diagnosis envelope", () => {
-    const view = toAuthorTraceSummary({
-      decision_type: "reply_only",
-      ai_message_envelope: {
-        work_state_layer: {
-          context_refs: [],
-          snapshot_summary: { status: "missing", reason: "no_current_work_snapshot" },
-          chapter_summary: { status: "missing", reason: "no_chapter_summary" },
-        },
-        turn_guidance_layer: {
-          guidance_mode: "quality",
-          element_focus: ["conflict_pressure"],
-        },
+  it("flags unbound_context_refs and renders replay_report missing_trace_refs in author-safe Chinese", () => {
+    const view = toAuthorTraceSummary(
+      {
+        decision_type: "tool_dispatched",
+        tool_name: "prose_writing",
+        execution_counts: { tool_calls: 1 },
+        request_base_refs: ["memory:base-1"],
+        request_observation_refs: [],
+        used_context_refs: ["memory:base-1", "chapter:forged-9"],
+        unbound_context_refs: ["chapter:forged-9"],
+        used_context_refs_validation: "unbound",
+        quality_review_status: "unavailable",
+        quality_policy_action: "quality_review_unavailable",
       },
-    });
-
-    expect(view?.detailLines).toContain(
-      "作品层依据缺失或不足，系统已显式标记缺失，不会编造作品事实。",
-    );
-  });
-
-  it("keeps visible sources while marking partial WorkState missing", () => {
-    const view = toAuthorTraceSummary({
-      decision_type: "reply_only",
-      ai_message_envelope: {
-        work_state_layer: {
-          context_refs: [{ source_type: "current_work", summary: "空白诊断作品" }],
-          snapshot_summary: "空白诊断作品",
-          chapter_state: { status: "missing", reason: "no_chapter_state" },
-          chapter_summary: { status: "missing", reason: "no_chapter_summary" },
-        },
-        turn_guidance_layer: {
-          guidance_mode: "quality",
-          missing_questions: ["缺本章已采纳正文片段，不能逐句诊断。"],
-        },
+      {
+        result_status: "partial",
+        provider_called: false,
+        missing_trace_refs: ["turn_result_ref", "tool_trace_refs", "unknown_internal_slot"],
       },
-    });
-
-    expect(view?.detailLines).toContain("作品层依据来自：当前作品背景。");
-    expect(view?.detailLines).toContain(
-      "作品层依据缺失或不足，系统已显式标记缺失，不会编造作品事实。",
     );
-    expect(view?.detailLines).toContain("缺少正文片段时，只能基于摘要或上下文给结构建议。");
+
+    const visibleText = JSON.stringify(view);
+    expect(view?.detailLines).toContain(
+      "证据引用核对：发现 1 项超出本轮供给范围的引用，系统已标记未绑定。",
+    );
+    expect(view?.detailLines).toContain("正文质量复核：未能完成，不影响原稿审阅。");
+    expect(view?.detailLines).toContain("这轮运行记录不完整，只展示已保存的部分说明。");
+    expect(view?.detailLines).toContain("回放只读取已保存记录，不会重新调用模型。");
+    expect(view?.detailLines).toContain(
+      "回放缺失项：本轮结果快照、工具执行记录、部分运行记录。",
+    );
+    expect(visibleText).not.toContain("chapter:forged-9");
+    expect(visibleText).not.toContain("turn_result_ref");
+    expect(visibleText).not.toContain("tool_trace_refs");
+    expect(visibleText).not.toContain("unknown_internal_slot");
   });
 
   it("returns null when there is no trace summary", () => {

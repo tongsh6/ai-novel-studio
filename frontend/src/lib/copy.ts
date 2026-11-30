@@ -273,10 +273,6 @@ export const CARD = {
     title: "已采纳",
     description: "改动已应用到作品",
   },
-  longRunProgress: {
-    title: "长跑进度",
-    description: "AI 正在执行长时间任务",
-  },
   result: {
     title: "执行完成",
     description: "操作已完成",
@@ -335,7 +331,7 @@ export const WORKBENCH = {
   send: "发送",
   emptyState: "开始对话，创作你的作品",
   welcomeMessage:
-    "欢迎使用 AI Novel Studio！\n\n本产品需要连接大语言模型（LLM）才能工作。\n请确保 LM Studio 已启动并加载模型（默认端口 1234）。\n\n你可以这样开始：\n• 「我想创建一部玄幻小说」\n• 「写一本都市小说，核心卖点是商战复仇」\n• 「帮我创作一部科幻小说，目标读者是大学生」\n\n输入你的想法，我们开始创作吧！",
+    "欢迎使用 AI Novel Studio！\n\n本产品需要连接大语言模型（LLM）才能工作。\n请先在顶栏「模型设置」中配置并连接你的模型服务（本地模型或云端供应商）。\n\n你可以这样开始：\n• 「我想创建一部玄幻小说」\n• 「写一本都市小说，核心卖点是商战复仇」\n• 「帮我创作一部科幻小说，目标读者是大学生」\n\n输入你的想法，我们开始创作吧！",
   startupConnecting: "正在连接工作台，请稍候…",
   startupFailurePrefix: "作品上下文加载失败，工作台未连接。",
   startupFailureLoadWork: "无法获取或创建作品：",
@@ -425,6 +421,7 @@ export const WORKBENCH = {
   taskAgentRunPausedLabel: "1 个任务已暂停",
   taskAgentRunAwaitingLabel: "1 个任务等待回复",
   taskAgentRunCancellingLabel: "1 个任务终止中",
+  taskMultiAgentRunLabel: (count: number) => `${count} 个任务进行中`,
   agentRunTitle: "创作",
   agentRunStatus: (status: string) => `状态：${status}`,
   agentRunInlineTitle: "创作",
@@ -465,8 +462,15 @@ export const WORKBENCH = {
   agenticLoopActivityReasoning: "正在推理…",
   // 46§9.4：轻量进度行（纯计数骨架词）。
   agenticLoopProgressStep: (done: number, total: number) => `第 ${done}/${total} 步`,
+  agenticLoopCompletedSteps: (done: number) => `已完成 ${done} 步`,
   agenticLoopProgressPending: (count: number) => `${count} 份草稿待采纳`,
   agenticLoopProgressChars: (chars: number) => `约 ${chars.toLocaleString("zh-CN")} 字`,
+  agentRunProviderUsage: (consumed: number, reserved: number, available: number | null) => {
+    const parts = [`已调用模型 ${consumed} 次`];
+    if (reserved > 0) parts.push(`预留 ${reserved} 次`);
+    if (available !== null) parts.push(`剩余额度 ${available} 次`);
+    return parts.join(" · ");
+  },
   agentRunMainInputSteerPlaceholder: "输入调整方向，引导当前任务…",
   agentRunAwaitingInputPlaceholder: "在下方输入框回复或补充，发送后任务继续…",
   agentRunMainInputUnavailablePlaceholder: "当前任务处理中...",
@@ -581,7 +585,6 @@ export const WORKBENCH = {
   agentRunNoProgressSummary: "这次请求未取得新进展，已停止等待你的回复。",
   agentRunDurableLabel: "可恢复长任务",
   agentRunRecoveredLabel: "已恢复检查点",
-  agentRunLongTaskRef: (ref: string) => `任务引用：${ref}`,
   agentRunStatusLabels: {
     running: "进行中",
     pausing: "暂停中",
@@ -756,13 +759,28 @@ export const TRACE = {
     rejected: "系统拒绝执行本轮请求，并保留了拒绝原因摘要。",
     safeFallback: "系统保留了本轮的安全解释摘要。",
   },
-  guidance: {
-    qualityDiagnosis: "本轮按质量诊断处理，只给诊断和结构修订建议，不会改写或写入作品。",
-    qualityFocus: (focus: string) => `质量关注点：${focus}。`,
-    qualityGates: (gates: string) => `小说层质量门：${gates}。`,
-    workStateSources: (sources: string) => `作品层依据来自：${sources}。`,
-    workStateMissing: "作品层依据缺失或不足，系统已显式标记缺失，不会编造作品事实。",
-    missingLimit: "缺少正文片段时，只能基于摘要或上下文给结构建议。",
+  evidenceUsage: {
+    supplyCounts: (baseCount: number, observationCount: number) =>
+      `本轮供给材料：基础背景 ${baseCount} 项，按需求证观察 ${observationCount} 项。`,
+    usedValid: (usedCount: number) =>
+      `证据引用核对：模型声明使用 ${usedCount} 项，全部在已供给范围内。`,
+    unboundDetected: (unboundCount: number) =>
+      `证据引用核对：发现 ${unboundCount} 项超出本轮供给范围的引用，系统已标记未绑定。`,
+  },
+  qualityReview: {
+    passed: "正文质量复核：已完成，未发现需提示的问题。",
+    warnings: "正文质量复核：已完成，已随草稿附上复核提示。",
+    unavailable: "正文质量复核：未能完成，不影响原稿审阅。",
+  },
+  omissionPrefix: (summary: string) => `材料裁剪说明：${summary}。`,
+  replayMissing: {
+    prefix: (items: string) => `回放缺失项：${items}。`,
+    labels: {
+      turn_result_ref: "本轮结果快照",
+      tool_trace_refs: "工具执行记录",
+      authoring_transcript: "对话历史记录",
+    } as Record<string, string>,
+    fallback: "部分运行记录",
   },
   profileExecution: {
     materials: (count: number) => `本轮盘点读取了 ${count} 项材料。`,
@@ -1333,38 +1351,4 @@ export const READING = {
   exportErrorTitle: "导出失败",
   exportCloseLabel: "关闭",
   exportConfirmLabel: "确定",
-} as const;
-
-// ============================================================
-// Workbench
-// ============================================================
-
-export const WORKBENCH_COPY = {
-  welcomeMessage:
-    "欢迎使用 AI Novel Studio！\n\n" +
-    "这是一款对话式小说创作工具。你可以：\n" +
-    "• 聊聊创作方向，我会帮你探索\n" +
-    "• 让我帮你生成角色设定、剧情草案\n" +
-    "• 需要确认的重要操作我会明确提示\n\n" +
-    "输入你的想法，开始创作吧！",
-  inputPlaceholder: "输入你的想法...（例如：我想写一部赛博修仙小说）",
-  sendButton: "发送",
-  connectionOffline: "服务离线",
-  connectionOnline: "已连接",
-  llmChecking: "检测中…",
-  llmConnected: "LLM 已连接",
-  llmDisconnected: "LLM 未连接",
-  llmProviderUnknown: "未配置模型",
-  phaseCompleted: "已完成",
-  phaseAwaiting: "等待你的操作",
-  statusConversational: "对话中",
-  statusNeedsClarification: "需要补充信息",
-  statusNeedsConfirmation: "需要确认",
-  actionConfirm: "确认",
-  actionReject: "拒绝",
-  actionCancel: "取消",
-  actionContinue: "继续对话",
-  candidateTitle: "候选方向",
-  errorSendFailed: "发送失败，请重试。",
-  errorActionFailed: "操作失败，请重试。",
 } as const;
