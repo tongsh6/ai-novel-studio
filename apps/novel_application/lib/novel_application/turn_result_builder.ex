@@ -296,8 +296,14 @@ defmodule NovelApplication.TurnResultBuilder do
   作者照常逐项采纳；同时携带 revision provenance 供前端标注“这是针对质量问题的修订草稿”，
   并明确原草稿保留、未写入作品事实（ADR-0020）。
   """
-  @spec revision_turn_result(String.t(), TentativeArtifactSet.t(), keyword()) :: map()
-  def revision_turn_result(parent_turn_ref, %TentativeArtifactSet{} = artifact_set, opts \\ []) do
+  @spec revision_turn_result(String.t(), TentativeArtifactSet.t(), ToolResult.t(), keyword()) ::
+          map()
+  def revision_turn_result(
+        parent_turn_ref,
+        %TentativeArtifactSet{} = artifact_set,
+        %ToolResult{} = tool_result,
+        opts \\ []
+      ) do
     turn_id = artifact_set.source_turn_ref
 
     base = %{
@@ -328,6 +334,7 @@ defmodule NovelApplication.TurnResultBuilder do
 
     base
     |> maybe_put_orchestrator_decision(opts[:orchestrator_decision])
+    |> maybe_add_tool_result(tool_result)
     |> maybe_add_artifacts(artifact_set)
   end
 

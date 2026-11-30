@@ -173,13 +173,23 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
   defp model_plan_ready?(_plan), do: false
 
   defp mechanical_decision(run, sequence, snapshot, meta, spec) do
-    # M0 缺陷修复（2026-07-19）：作者已采纳本轮候选 = 单候选循环的作者终局——
-    # 在迭代边界机械收束（0 调用），不再对已被作者拿走的候选跑判断②/改进步/
-    # 产未请求的第二候选（僵尸候选 T5 判断纪元形态）。
-    if author_adopted_refs(snapshot) != [] do
-      mechanical_author_adopted_complete(run, sequence)
-    else
-      mechanical_decision_without_settlement(run, sequence, snapshot, meta, spec)
+    # 采纳只结算当前目标真实交付的候选；旧目标的采纳旗标不能关闭新目标。
+    settled =
+      AgentObservationAssembler.adopted_completion_evidence(
+        run,
+        snapshot,
+        author_adopted_refs(snapshot)
+      )
+
+    cond do
+      settled != [] ->
+        mechanical_author_adopted_complete(run, sequence, settled)
+
+      map_get(run.plan, :goal_version) != run.goal.version ->
+        replan_current_goal(run, sequence, snapshot, spec)
+
+      true ->
+        mechanical_decision_without_settlement(run, sequence, snapshot, meta, spec)
     end
   end
 
@@ -188,7 +198,7 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
     Map.get(stage, :author_adopted_refs) || Map.get(stage, "author_adopted_refs") || []
   end
 
-  defp mechanical_author_adopted_complete(run, sequence) do
+  defp mechanical_author_adopted_complete(run, sequence, refs) do
     AgentNextStepDecision.new(%{
       decision_id: "and_#{run.run_id}_#{sequence}_author_adopted",
       run_ref: run.run_id,
@@ -199,7 +209,7 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
       write_intent: :none,
       risk_hint: :low,
       reason_codes: ["goal_satisfied", "author_adopted_candidate"],
-      observation_refs: [],
+      observation_refs: refs,
       evaluation_of_last: %{advanced: true, plan_holds: true, new_constraint: nil},
       confidence: 1.0
     })
@@ -209,10 +219,49 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
     end
   end
 
+  # A new goal has its own plan obligations and cursor; old settled steps remain history.
+  defp replan_current_goal(run, sequence, snapshot, spec) do
+    if AgentRunBudget.replan_available?(run),
+      do: revise_current_goal(run, sequence, snapshot, spec),
+      else: mechanical_await_author_decision(run, sequence, snapshot)
+  end
+
+  defp revise_current_goal(run, sequence, snapshot, spec) do
+    author_input = TurnInteractionService.author_input(Map.get(spec, :author_input), run)
+
+    deviation =
+      AgenticDeviationSignal.next(run, snapshot, plan_steps(run.plan), plan_cursor(snapshot))
+
+    reason = "作者已调整目标；重建当前目标的实际计划，旧步骤及交付仅为历史。"
+
+    reason =
+      if deviation, do: reason <> AgenticDeviationSignal.revision_reason(deviation), else: reason
+
+    with {:ok, plan, revision_meta} <-
+           AgenticPlanDraftPlanner.revise_plan_with_meta(
+             run,
+             continuation_provider_execution(spec, snapshot),
+             snapshot,
+             author_text: author_input && author_input.text,
+             source_input_ref: author_input && author_input.turn_id,
+             revision_reason: reason
+           ) do
+      revised_run = %{run | plan: plan, plan_ref: plan.plan_id, plan_version: plan.version}
+      meta = Map.merge(revision_meta, %{agent_plan: plan, agent_plan_cursor: 0})
+      meta = if deviation, do: attach_deviation_meta(meta, deviation, snapshot), else: meta
+
+      case List.first(plan_steps(plan)) do
+        nil -> mechanical_await_author_decision(run, sequence, snapshot)
+        step -> mechanical_execute_decision(step, revised_run, sequence, snapshot, meta)
+      end
+    end
+  end
+
   defp mechanical_decision_without_settlement(run, sequence, snapshot, meta, spec) do
     steps = plan_steps(run.plan)
     index = plan_cursor(snapshot)
     meta = Map.put(meta, :agent_plan_cursor, index)
+    completion_refs = AgentObservationAssembler.completion_evidence(run, snapshot)
 
     case AgenticDeviationSignal.next(run, snapshot, steps, index,
            step_preconditions: step_preconditions(run)
@@ -224,8 +273,8 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
             |> Enum.at(index)
             |> mechanical_execute_decision(run, sequence, snapshot, meta)
 
-          completion_ready?(snapshot) ->
-            mechanical_complete_decision(run, sequence)
+          completion_refs != [] ->
+            mechanical_complete_decision(run, sequence, completion_refs)
 
           true ->
             maybe_replan_exhausted_plan(run, sequence, snapshot, spec)
@@ -373,7 +422,7 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
   # 这是「意图被单次消费、未作为义务保持」病理（D8）在 run 内的实例。
   defp mechanical_prose_retry_step(continuation, prose_step) do
     %{
-      step_id: "judgment_continue_prose",
+      step_id: map_get(prose_step, :step_id) || "judgment_continue_prose",
       target_tool_ref: "prose_writing",
       description: "按判断②指引继续生成正文草稿：#{continuation.guidance}",
       write_intent: :tentative,
@@ -491,18 +540,18 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
     end
   end
 
-  defp mechanical_complete_decision(run, sequence) do
+  defp mechanical_complete_decision(run, sequence, completion_refs) do
     AgentNextStepDecision.new(%{
       decision_id: "and_#{run.run_id}_#{sequence}_plan_goal_satisfied",
       run_ref: run.run_id,
       sequence: sequence,
       decision_type: :goal_satisfied,
-      summary: "计划步骤已完成，正文候选已生成并完成质量复核。",
+      summary: "计划步骤已完成，正文候选已交付；质量复核情况见候选。",
       target_tool_ref: nil,
       write_intent: :none,
       risk_hint: :low,
       reason_codes: ["goal_satisfied", "agent_plan_mechanical_completion"],
-      observation_refs: [],
+      observation_refs: completion_refs,
       evaluation_of_last: %{advanced: true, plan_holds: true, new_constraint: nil},
       confidence: 1.0
     })
@@ -691,12 +740,6 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
 
   defp write_intent_for(_step, "prose_writing"), do: :tentative
   defp write_intent_for(step, _target), do: map_get(step, :write_intent) || :none
-
-  defp completion_ready?(snapshot) do
-    snapshot
-    |> Map.get(:observations, [])
-    |> Enum.any?(&AgentObservation.artifact_created?/1)
-  end
 
   defp observation_refs(observations) when is_list(observations),
     do: Enum.map(observations, & &1.observation_id)

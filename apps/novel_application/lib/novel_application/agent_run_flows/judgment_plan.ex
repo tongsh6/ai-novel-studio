@@ -140,7 +140,7 @@ defmodule NovelApplication.AgentRunFlows.JudgmentPlan do
       |> Enum.at(index)
       |> mechanical_execute_decision(run, sequence, snapshot, meta)
     else
-      case completion_evidence(run, snapshot) do
+      case AgentObservationAssembler.completion_evidence(run, snapshot) do
         [] -> maybe_replan_exhausted_plan(run, sequence, snapshot, spec)
         refs -> mechanical_complete_decision(run, sequence, refs)
       end
@@ -360,14 +360,17 @@ defmodule NovelApplication.AgentRunFlows.JudgmentPlan do
 
   defp completion_gap(run, snapshot, completed) do
     steps = plan_steps(run.plan)
-    planned_outputs = capability_outputs(required_delivery_steps(steps))
+    planned_outputs = capability_outputs(AgentObservationAssembler.required_delivery_steps(steps))
 
     unexecuted_outputs =
-      steps |> Enum.drop(completed) |> required_delivery_steps() |> capability_outputs()
+      steps
+      |> Enum.drop(completed)
+      |> AgentObservationAssembler.required_delivery_steps()
+      |> capability_outputs()
 
     missing_outputs =
       run
-      |> delivery_matches(snapshot)
+      |> AgentObservationAssembler.delivery_matches(snapshot)
       |> Enum.filter(fn {_, observation} -> is_nil(observation) end)
       |> Enum.map(&elem(&1, 0))
       |> capability_outputs()
@@ -428,89 +431,6 @@ defmodule NovelApplication.AgentRunFlows.JudgmentPlan do
        do: :tentative
 
   defp write_intent_for(step, _target), do: map_get(step, :write_intent) || :none
-
-  # Cursor is navigation only. A current goal needs a delivered primary result for
-  # every creative step; a revised plan can retain a matching completed prefix.
-  defp completion_evidence(run, snapshot) do
-    observations = run |> delivery_matches(snapshot) |> Enum.map(&elem(&1, 1))
-
-    if Enum.all?(observations, &match?(%AgentObservation{}, &1)),
-      do: Enum.map(observations, & &1.observation_id),
-      else: []
-  end
-
-  defp delivery_matches(run, snapshot) do
-    observations =
-      if map_get(run.plan, :goal_version) == run.goal.version and
-           map_get(run.plan, :run_ref) == run.run_id,
-         do: Map.get(snapshot, :observations, []),
-         else: []
-
-    run.plan
-    |> plan_steps()
-    |> required_delivery_steps()
-    |> Enum.map(fn step ->
-      {step, Enum.find(observations, &delivered_step?(&1, run, step))}
-    end)
-  end
-
-  defp required_delivery_steps(steps) do
-    Enum.filter(steps, &(write_intent_for(&1, map_get(&1, :target_tool_ref)) == :tentative))
-  end
-
-  defp delivered_step?(
-         %AgentObservation{observation_type: :artifact_created} = observation,
-         run,
-         step
-       ) do
-    delivery = map_get(observation.structured_payload, :plan_delivery)
-
-    observation.run_ref == run.run_id and
-      observation.step_ref in run.completed_step_refs and
-      delivery_matches_step?(delivery, observation, run, step)
-  end
-
-  defp delivered_step?(_, _, _), do: false
-
-  defp delivery_matches_step?(delivery, observation, run, step) when is_map(delivery) do
-    target = map_get(step, :target_tool_ref)
-
-    expected_type =
-      NovelApplication.AuthoringTaskBuilder.plan_output_artifact_type(
-        target,
-        map_get(step, :artifact_type)
-      )
-
-    delivery.plan_ref == map_get(run.plan, :plan_id) and
-      delivery.plan_step_ref == map_get(step, :step_id) and
-      delivery.goal_version == run.goal.version and
-      delivery.tool_name == target and
-      not is_nil(expected_type) and delivery.artifact_type == expected_type and
-      delivery.tool_result_ref == observation.source_ref and
-      delivery.artifacts != [] and
-      Enum.all?(delivery.artifacts, &matches_target?(&1, step))
-  end
-
-  defp delivery_matches_step?(_, _, _, _), do: false
-
-  defp matches_target?(artifact, step) do
-    chapter_ref = map_get(step, :target_chapter_ref)
-    chapter = map_get(step, :target_chapter)
-    intent = map_get(step, :authoring_intent)
-
-    chapter_matches =
-      cond do
-        not blank?(chapter_ref) -> artifact.target_chapter_ref == chapter_ref
-        not blank?(chapter) -> artifact.target_chapter == chapter
-        true -> true
-      end
-
-    chapter_matches and
-      (is_nil(intent) or normalize_intent(intent) == normalize_intent(artifact.authoring_intent))
-  end
-
-  defp normalize_intent(intent) when intent in [nil, :none, "none"], do: nil
-  defp normalize_intent(intent), do: to_string(intent)
 
   defp observation_refs(observations) when is_list(observations),
     do: Enum.map(observations, & &1.observation_id)
@@ -754,11 +674,7 @@ defmodule NovelApplication.AgentRunFlows.JudgmentPlan do
              [tool_observation(run, sequence, frame, turn_result)] ++
                AgentObservationAssembler.from_turn_result(turn_result, %{
                  run_id: run.run_id,
-                 step_id: step_id,
-                 goal_version: run.goal.version,
-                 plan_ref: map_get(run.plan, :plan_id),
-                 plan_step_ref:
-                   map_get(Enum.at(plan_steps(run.plan), plan_cursor(snapshot)), :step_id)
+                 step_id: step_id
                }),
            artifact_refs: refs,
            turn_result: turn_result,

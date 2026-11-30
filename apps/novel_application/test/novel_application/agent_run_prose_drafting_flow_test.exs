@@ -1238,13 +1238,49 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
     writer = fn prompt ->
       cond do
         mission_prompt?(prompt) ->
-          {:ok, with_provider_call(mission_result(), "pc-agent-b17-mission")}
+          call_ref =
+            if prompt_contains?(prompt, "先只写当前章的第一个场景"),
+              do: "pc-agent-b17-mission-v2",
+              else: "pc-agent-b17-mission"
+
+          {:ok, with_provider_call(mission_result(), call_ref)}
 
         plan_draft_prompt?(prompt) ->
           {:ok,
            with_provider_call(
              TestAgenticLoopFixtures.prose_plan_draft(prompt),
              "pc-agent-b17-plan"
+           )}
+
+        Enum.any?(RequestIR.Tools.tool_specs(prompt), &(&1.name == "agent_plan_revision")) ->
+          {:ok,
+           with_provider_call(
+             TestAgenticLoopFixtures.plan_tool_call_result(
+               "重新核定当前目标的使命，再写第一场。",
+               [
+                 TestAgenticLoopFixtures.plan_step(
+                   "scoped_current_goal_mission",
+                   "chapter_mission",
+                   "核定当前目标使命。",
+                   success_criteria: ["chapter_mission_derived"]
+                 ),
+                 TestAgenticLoopFixtures.plan_step(
+                   "scoped_current_goal_prose",
+                   "prose_writing",
+                   "生成第01章第一场正文。",
+                   kind: "act",
+                   write_intent: "tentative",
+                   authoring_intent: "none",
+                   target_chapter: "第01章：开端",
+                   requested_chapter_raw: "第01章",
+                   target_word_count: 500,
+                   success_criteria: ["prose_fragment_created"]
+                 )
+               ],
+               tool_name: "agent_plan_revision",
+               reason_codes: ["agent_plan_revised"]
+             ),
+             "pc-agent-b17-current-goal-plan"
            )}
 
         continuation_decision_prompt?(prompt) ->
@@ -1350,6 +1386,8 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
     assert state.run.status == :completed
     assert state.run.run_id == run_id
     assert length(state.run.pending_artifact_refs) == 1
+    assert state.run.goal.version == 2
+    assert state.run.plan.goal_version == 2
 
     transcript = state.stage_state.judgment_transcript
 
@@ -1363,7 +1401,8 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
              "agent_plan_draft",
              "chapter_mission",
              "continuation_decision",
-             "continuation_decision",
+             "agent_plan_revision",
+             "chapter_mission",
              "submit_tentative_artifact",
              "report_quality_findings"
            ]
@@ -1374,10 +1413,10 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
           block.type == "validation_result",
           do: {block.call_id, block.status, block.reason_code}
 
-    assert Enum.count(validation_results, &(elem(&1, 2) == "judgment_validated")) == 2
+    assert Enum.count(validation_results, &(elem(&1, 2) == "judgment_validated")) == 1
 
     preparation_results = ["agent_plan_validated", "chapter_mission_validated"]
-    assert Enum.count(validation_results, &(elem(&1, 2) in preparation_results)) == 2
+    assert Enum.count(validation_results, &(elem(&1, 2) in preparation_results)) == 4
 
     assert Enum.reject(
              validation_results,

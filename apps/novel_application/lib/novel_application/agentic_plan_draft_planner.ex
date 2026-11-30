@@ -837,7 +837,7 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
 
   defp plan_requirements(:revision),
     do:
-      "- 输出完整修订计划，保留已经完成的前缀步骤；未完成步骤只追加或替换为当前目标仍需要的步骤。\n- 如果计划已走完但完成条件未满足，必须补足能够让运行继续取得真实进展的最少步骤。"
+      "- 当前目标版本与已有计划目标版本相同：输出完整修订计划，保留已经完成的前缀步骤；未完成步骤只追加或替换为当前目标仍需要的步骤。\n- 如果计划已走完但完成条件未满足，必须补足能够让运行继续取得真实进展的最少步骤。\n- 当前目标版本与已有计划目标版本不同：输出新目标的完整实际计划，从自身第一步开始；旧计划和旧产出仅作历史参考，不把旧结算步骤当作新目标已完成义务。\n- 仅复用仍具资格的现有材料和准备成果；不具资格的依赖必须重新列入计划，不能绕过实际执行门。"
 
   defp step_catalog("judgment_plan_v1") do
     """
@@ -1167,6 +1167,7 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
     %{
       plan_ref: run.plan_ref || map_get(run.plan, :plan_id),
       plan_version: run.plan_version || map_get(run.plan, :version),
+      goal_version: map_get(run.plan, :goal_version),
       steps: Enum.map(plan_steps(run.plan), &plan_step_summary/1)
     }
   end

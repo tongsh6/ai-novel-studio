@@ -61,13 +61,13 @@ defmodule NovelApplication.AgentRunFlows.WorldBuildingWithContext do
   end
 
   @doc "直接判断的已选类型进入真实机械步序，不从目标文本重新分类。"
-  def plan_for_artifact(run_id, artifact_type) do
+  def plan_for_artifact(run_id, goal_version, artifact_type) do
     with {:ok, type} <- ToolOutputContract.normalize_world_artifact_type(artifact_type) do
       AgentPlan.new(%{
         plan_id: "ap_#{run_id}",
         run_ref: run_id,
         version: 1,
-        goal_version: 1,
+        goal_version: goal_version,
         steps: [
           %{
             step_id: "mech_context",
@@ -107,6 +107,7 @@ defmodule NovelApplication.AgentRunFlows.WorldBuildingWithContext do
     steps = plan_steps(run.plan)
     index = plan_cursor(snapshot)
     meta = Map.put(meta, :agent_plan_cursor, index)
+    completion_refs = AgentObservationAssembler.completion_evidence(run, snapshot)
 
     cond do
       index < length(steps) ->
@@ -114,8 +115,8 @@ defmodule NovelApplication.AgentRunFlows.WorldBuildingWithContext do
         |> Enum.at(index)
         |> mechanical_execute_decision(run, sequence, snapshot, meta)
 
-      completion_ready?(snapshot) ->
-        mechanical_complete_decision(run, sequence)
+      completion_refs != [] ->
+        mechanical_complete_decision(run, sequence, completion_refs)
 
       true ->
         maybe_replan_exhausted_plan(run, sequence, snapshot, spec)
@@ -174,7 +175,7 @@ defmodule NovelApplication.AgentRunFlows.WorldBuildingWithContext do
     end
   end
 
-  defp mechanical_complete_decision(run, sequence) do
+  defp mechanical_complete_decision(run, sequence, completion_refs) do
     AgentNextStepDecision.new(%{
       decision_id: "and_#{run.run_id}_#{sequence}_plan_goal_satisfied",
       run_ref: run.run_id,
@@ -185,7 +186,7 @@ defmodule NovelApplication.AgentRunFlows.WorldBuildingWithContext do
       write_intent: :none,
       risk_hint: :low,
       reason_codes: ["goal_satisfied", "agent_plan_mechanical_completion"],
-      observation_refs: [],
+      observation_refs: completion_refs,
       evaluation_of_last: %{advanced: true, plan_holds: true, new_constraint: nil},
       confidence: 1.0
     })
@@ -222,12 +223,6 @@ defmodule NovelApplication.AgentRunFlows.WorldBuildingWithContext do
 
   defp write_intent_for(_step, "world_building"), do: :tentative
   defp write_intent_for(step, _target), do: map_get(step, :write_intent) || :none
-
-  defp completion_ready?(snapshot) do
-    snapshot
-    |> Map.get(:observations, [])
-    |> Enum.any?(&AgentObservation.artifact_created?/1)
-  end
 
   defp observation_refs(observations) when is_list(observations),
     do: Enum.map(observations, & &1.observation_id)

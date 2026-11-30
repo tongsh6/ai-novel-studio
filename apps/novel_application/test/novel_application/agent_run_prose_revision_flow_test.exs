@@ -211,6 +211,14 @@ defmodule NovelApplication.AgentRunProseRevisionFlowTest do
     assert turn_result.trace_summary.revision_provider_call_ref == "pc-agent-revision"
     assert turn_result.trace_summary.provider_call_budget.revision_writer == 2
 
+    [delivery_ref] =
+      NovelApplication.AgentObservationAssembler.completion_evidence(state.run, state)
+
+    delivery = Enum.find(state.observations, &(&1.observation_id == delivery_ref))
+    assert delivery.step_ref == List.last(state.run.completed_step_refs)
+    assert delivery.source_ref == turn_result.tool_result.tool_result_id
+    assert delivery.structured_payload.plan_delivery.goal_version == state.run.goal.version
+
     assert_step_execution_counts(turn_result, state, 2, nil)
     assert turn_result.quality_review.review_status == "completed"
     assert turn_result.trace_summary.evaluator_provider_call_ref == "pc-agent-revision-evaluator"

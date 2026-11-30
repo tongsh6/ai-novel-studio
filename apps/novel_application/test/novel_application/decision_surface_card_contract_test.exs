@@ -79,7 +79,16 @@ defmodule NovelApplication.DecisionSurfaceCardContractTest do
       quality_finding_refs: ["qf-1"]
     }
 
-    turn_result = TurnResultBuilder.revision_turn_result("turn-parent", revision_set)
+    tool_result = %NovelCommon.Contracts.ToolResult{
+      tool_result_id: revision_set.source_tool_result_ref,
+      tool_request_ref: "req-ds01-rev",
+      tool_name: "prose_writing",
+      status: :succeeded,
+      output: %{artifact_type: :prose_fragment, items: revision_set.items}
+    }
+
+    turn_result = TurnResultBuilder.revision_turn_result("turn-parent", revision_set, tool_result)
+    assert turn_result.tool_result.tool_result_id == revision_set.source_tool_result_ref
 
     assert [card] = turn_result.ui_cards
     assert card.card_type == "candidate_set"

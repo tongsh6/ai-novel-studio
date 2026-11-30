@@ -180,7 +180,7 @@ defmodule NovelApplication.DialoguePlanningService do
     {:ok, agent_plan} =
       case {profile, map_get(input, :artifact_type)} do
         {:world_building_with_context, type} when not is_nil(type) ->
-          WorldBuildingWithContext.plan_for_artifact(run_id, type)
+          WorldBuildingWithContext.plan_for_artifact(run_id, 1, type)
 
         _ ->
           agent_run_agent_plan(run_id, profile)
@@ -1549,7 +1549,11 @@ defmodule NovelApplication.DialoguePlanningService do
 
   defp selected_judgment_plan(run, :world_building_with_context, judgment) do
     with {:ok, plan} <-
-           WorldBuildingWithContext.plan_for_artifact(run.run_id, judgment.artifact_type),
+           WorldBuildingWithContext.plan_for_artifact(
+             run.run_id,
+             run.goal.version,
+             judgment.artifact_type
+           ),
          do: {:ok, plan, nil}
   end
 

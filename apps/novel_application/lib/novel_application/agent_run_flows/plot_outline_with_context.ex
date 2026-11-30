@@ -72,7 +72,7 @@ defmodule NovelApplication.AgentRunFlows.PlotOutlineWithContext do
       plan_id: "ap_#{run.run_id}",
       run_ref: run.run_id,
       version: 1,
-      goal_version: 1,
+      goal_version: run.goal.version,
       steps: [
         %{
           step_id: "mech_context",
@@ -112,6 +112,7 @@ defmodule NovelApplication.AgentRunFlows.PlotOutlineWithContext do
     steps = plan_steps(run.plan)
     index = plan_cursor(snapshot)
     meta = Map.put(meta, :agent_plan_cursor, index)
+    completion_refs = AgentObservationAssembler.completion_evidence(run, snapshot)
 
     cond do
       index < length(steps) ->
@@ -119,8 +120,8 @@ defmodule NovelApplication.AgentRunFlows.PlotOutlineWithContext do
         |> Enum.at(index)
         |> mechanical_execute_decision(run, sequence, snapshot, meta)
 
-      completion_ready?(snapshot) ->
-        mechanical_complete_decision(run, sequence)
+      completion_refs != [] ->
+        mechanical_complete_decision(run, sequence, completion_refs)
 
       true ->
         maybe_replan_exhausted_plan(run, sequence, snapshot, spec)
@@ -179,7 +180,7 @@ defmodule NovelApplication.AgentRunFlows.PlotOutlineWithContext do
     end
   end
 
-  defp mechanical_complete_decision(run, sequence) do
+  defp mechanical_complete_decision(run, sequence, completion_refs) do
     AgentNextStepDecision.new(%{
       decision_id: "and_#{run.run_id}_#{sequence}_plan_goal_satisfied",
       run_ref: run.run_id,
@@ -190,7 +191,7 @@ defmodule NovelApplication.AgentRunFlows.PlotOutlineWithContext do
       write_intent: :none,
       risk_hint: :low,
       reason_codes: ["goal_satisfied", "agent_plan_mechanical_completion"],
-      observation_refs: [],
+      observation_refs: completion_refs,
       evaluation_of_last: %{advanced: true, plan_holds: true, new_constraint: nil},
       confidence: 1.0
     })
@@ -227,12 +228,6 @@ defmodule NovelApplication.AgentRunFlows.PlotOutlineWithContext do
 
   defp write_intent_for(_step, "plot_outline"), do: :tentative
   defp write_intent_for(step, _target), do: map_get(step, :write_intent) || :none
-
-  defp completion_ready?(snapshot) do
-    snapshot
-    |> Map.get(:observations, [])
-    |> Enum.any?(&AgentObservation.artifact_created?/1)
-  end
 
   defp observation_refs(observations) when is_list(observations),
     do: Enum.map(observations, & &1.observation_id)

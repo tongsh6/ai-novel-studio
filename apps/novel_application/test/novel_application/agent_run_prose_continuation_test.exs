@@ -90,6 +90,8 @@ defmodule NovelApplication.AgentRunProseContinuationTest do
         profile_ref: "prose_drafting_with_quality_v1",
         goal: %{text: "接着第01章往下写一段正文", version: 1},
         authority_scope: %{production_write: false, allowed_tools: ["prose_writing"]},
+        completed_step_refs: ["runtime-delivery"],
+        budget: %{max_steps: 3, max_provider_calls: 5, max_tool_calls: 3, max_replans: 0},
         plan: plan
       })
 
@@ -111,20 +113,55 @@ defmodule NovelApplication.AgentRunProseContinuationTest do
         flunk_provider
       )
 
+    item = %{item_id: "actual-item", title: "第01章：开端", body: "已交付正文。"}
+
+    result = %{
+      tool_result: %{
+        tool_result_id: "actual-tool",
+        tool_name: "prose_writing",
+        status: :succeeded,
+        output: %{artifact_type: :prose_fragment, items: [item]}
+      },
+      adoption_state: %{
+        pending: [
+          %{
+            artifact_id: "as_settled",
+            artifact_type: :prose_fragment,
+            source_tool_result_ref: "actual-tool",
+            authoring_intent: :continuation,
+            target_chapter: "第01章：开端",
+            payload: %{items: [item]}
+          }
+        ]
+      }
+    }
+
+    [receipt] =
+      NovelApplication.AgentObservationAssembler.from_turn_result(result, %{
+        run_id: run.run_id,
+        step_id: "runtime-delivery",
+        goal_version: 1,
+        plan_ref: plan.plan_id,
+        plan_step_ref: "s2"
+      })
+
     snapshot = %{
       stage_state: %{
         agent_plan_cursor: 2,
         author_adopted_refs: ["as_settled"]
       },
-      observations: [],
+      observations: [receipt],
       events: [],
       stage_sink: fn _event -> :ok end
     }
+
+    assert {:await_author, _, _} = spec.next_step_planner.(run, 3, %{snapshot | observations: []})
 
     # 计划已走完 + 旗标在：原本会进判断②（1 次调用）；收束语义下 0 调用直接完成。
     assert {:complete, decision, meta} = spec.next_step_planner.(run, 3, snapshot)
     assert decision.decision_type == :goal_satisfied
     assert "author_adopted_candidate" in decision.reason_codes
+    assert decision.observation_refs == [receipt.observation_id]
     refute Map.has_key?(meta, :provider_call_count)
   end
 

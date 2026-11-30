@@ -3042,6 +3042,10 @@ defmodule NovelApplication.AgentRunServer do
         step_fun
         |> execute_step_fun(admitted, sequence, snapshot)
         |> attach_loop_decision(decision, meta)
+        |> NovelApplication.AgentObservationAssembler.bind_step_delivery(
+          plan_event_run(%{run: admitted}, meta),
+          decision
+        )
       end
     end
     |> AuthoringSession.inherit_result(meta)

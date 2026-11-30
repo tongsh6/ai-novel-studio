@@ -60,7 +60,7 @@ defmodule NovelApplication.AgentRunFlows.ProseRevisionFromFindings do
       plan_id: "ap_#{run.run_id}",
       run_ref: run.run_id,
       version: 1,
-      goal_version: 1,
+      goal_version: run.goal.version,
       steps: [
         %{
           step_id: "mech_revision_prepare",
@@ -106,6 +106,7 @@ defmodule NovelApplication.AgentRunFlows.ProseRevisionFromFindings do
     steps = plan_steps(run.plan)
     index = plan_cursor(snapshot)
     meta = Map.put(meta, :agent_plan_cursor, index)
+    completion_refs = AgentObservationAssembler.completion_evidence(run, snapshot)
 
     cond do
       index < length(steps) ->
@@ -113,8 +114,8 @@ defmodule NovelApplication.AgentRunFlows.ProseRevisionFromFindings do
         |> Enum.at(index)
         |> mechanical_execute_decision(run, sequence, snapshot, meta)
 
-      completion_ready?(snapshot) ->
-        mechanical_complete_decision(run, sequence)
+      completion_refs != [] ->
+        mechanical_complete_decision(run, sequence, completion_refs)
 
       true ->
         maybe_replan_exhausted_plan(run, sequence, snapshot, spec)
@@ -177,7 +178,7 @@ defmodule NovelApplication.AgentRunFlows.ProseRevisionFromFindings do
   defp allowed_plan_targets,
     do: [@prepare_step_target, @plan_step_target, @prose_step_target, @finalize_step_target]
 
-  defp mechanical_complete_decision(run, sequence) do
+  defp mechanical_complete_decision(run, sequence, completion_refs) do
     AgentNextStepDecision.new(%{
       decision_id: "and_#{run.run_id}_#{sequence}_plan_goal_satisfied",
       run_ref: run.run_id,
@@ -188,7 +189,7 @@ defmodule NovelApplication.AgentRunFlows.ProseRevisionFromFindings do
       write_intent: :none,
       risk_hint: :low,
       reason_codes: ["goal_satisfied", "agent_plan_mechanical_completion"],
-      observation_refs: [],
+      observation_refs: completion_refs,
       evaluation_of_last: %{advanced: true, plan_holds: true, new_constraint: nil},
       confidence: 1.0
     })
@@ -225,12 +226,6 @@ defmodule NovelApplication.AgentRunFlows.ProseRevisionFromFindings do
 
   defp write_intent_for(_step, @prose_step_target), do: :tentative
   defp write_intent_for(step, _target), do: map_get(step, :write_intent) || :none
-
-  defp completion_ready?(snapshot) do
-    snapshot
-    |> Map.get(:observations, [])
-    |> Enum.any?(&AgentObservation.artifact_created?/1)
-  end
 
   defp observation_refs(observations) when is_list(observations),
     do: Enum.map(observations, & &1.observation_id)
@@ -395,36 +390,38 @@ defmodule NovelApplication.AgentRunFlows.ProseRevisionFromFindings do
     fn run, sequence, snapshot ->
       state = stage_state(snapshot)
 
-      case Map.get(state, :revision_result) do
-        %{turn_result: turn_result, decision_trace: %DecisionTrace{} = decision_trace}
-        when is_map(turn_result) ->
-          final_turn_result = finalize(turn_result, run)
-          step_id = current_step_ref(run, sequence)
-          artifact_refs = artifact_refs(final_turn_result)
+      with %{
+             turn_result: turn_result,
+             decision_trace: %DecisionTrace{} = decision_trace,
+             delivery_binding: binding
+           } <- Map.get(state, :revision_result),
+           true <-
+             is_map(turn_result) and binding.run_id == run.run_id and
+               binding.goal_version == run.goal.version and binding.plan_ref == run.plan_ref and
+               binding.step_id in run.completed_step_refs do
+        final_turn_result = finalize(turn_result, run)
+        step_id = current_step_ref(run, sequence)
+        artifact_refs = artifact_refs(final_turn_result)
 
-          observations =
-            final_turn_result
-            |> AgentObservationAssembler.from_turn_result(%{
-              run_id: run.run_id,
-              step_id: step_id
-            })
-            |> ensure_revision_final_observation(run, sequence, artifact_refs)
+        observations =
+          AgentObservationAssembler.from_turn_result(final_turn_result, %{
+            binding
+            | step_id: step_id
+          })
 
-          {:ok,
-           %{
-             step: final_step(run, sequence, final_turn_result, observations),
-             observations: observations,
-             artifact_refs: artifact_refs,
-             turn_result: final_turn_result,
-             # 与 TurnResult 同一 runtime 提交：runtime 只在同一事务里把 Interaction/
-             # DecisionTrace/run 一起写成功后才发布结果。
-             decision_trace: decision_trace,
-             stage_state: canonical_stage_state(state),
-             progress_signature:
-               "#{run.run_id}:revision_finalize:#{Enum.join(artifact_refs, ",")}"
-           }}
-
-        _missing ->
+        {:ok,
+         %{
+           step: final_step(run, sequence, final_turn_result, observations),
+           observations: observations,
+           artifact_refs: artifact_refs,
+           turn_result: final_turn_result,
+           # 同一次真实结果、trace、run 和交付观察共同提交后才发布。
+           decision_trace: decision_trace,
+           stage_state: canonical_stage_state(state),
+           progress_signature: "#{run.run_id}:revision_finalize:#{Enum.join(artifact_refs, ",")}"
+         }}
+      else
+        _ ->
           {:error, {:missing_revision_decision_trace_stage_state, Map.keys(state)}}
       end
     end
@@ -487,7 +484,7 @@ defmodule NovelApplication.AgentRunFlows.ProseRevisionFromFindings do
            stage_state:
              result
              |> Map.get(:stage_state, %{})
-             |> Map.put(:revision_result, revision_result(result)),
+             |> Map.put(:revision_result, revision_result(result, run, sequence, snapshot)),
            tool_call_count: Map.get(result, :tool_call_count, 0),
            provider_call_count: Map.get(result, :provider_call_count, 0),
            progress_signature:
@@ -645,37 +642,6 @@ defmodule NovelApplication.AgentRunFlows.ProseRevisionFromFindings do
     observation
   end
 
-  defp ensure_revision_final_observation(observations, _run, _sequence, []), do: observations
-
-  defp ensure_revision_final_observation(observations, run, sequence, artifact_refs) do
-    if Enum.any?(observations, &(&1.observation_type == :artifact_created)) do
-      observations
-    else
-      observations ++ [revision_final_observation(run, sequence, artifact_refs)]
-    end
-  end
-
-  defp revision_final_observation(run, sequence, artifact_refs) do
-    refs = Enum.map(artifact_refs, &"artifact:#{&1}")
-
-    {:ok, observation} =
-      AgentObservation.new(%{
-        observation_id: final_observation_id(run, sequence),
-        run_ref: run.run_id,
-        step_ref: current_step_ref(run, sequence),
-        observation_type: :artifact_created,
-        source_ref: List.first(refs),
-        summary: "修订候选已汇总给作者，已有 #{length(artifact_refs)} 个待采纳正文草稿。",
-        structured_payload: %{
-          artifact_refs: artifact_refs,
-          revision_finalized: true
-        },
-        evidence_refs: refs
-      })
-
-    observation
-  end
-
   defp next_step_from_decision(
          %AgentNextStepDecision{
            decision_type: :execute_step,
@@ -826,9 +792,6 @@ defmodule NovelApplication.AgentRunFlows.ProseRevisionFromFindings do
   defp execute_observation_id(run, sequence),
     do: "obs_#{run.run_id}_#{sequence}_revision_execute"
 
-  defp final_observation_id(run, sequence),
-    do: "obs_#{run.run_id}_#{sequence}_revision_finalize"
-
   defp current_step_ref(run, sequence),
     do: run.current_step_ref || "step_#{run.run_id}_#{sequence}"
 
@@ -851,10 +814,14 @@ defmodule NovelApplication.AgentRunFlows.ProseRevisionFromFindings do
   # finalize 只消费 turn_result 与同一次 TraceWriter 产出的真实 trace；不把
   # execution/req.input 中的 run/IR 再复制成 checkpoint 内的第二份 SSOT。
   # canonical transcript 从同一步快照继承。
-  defp revision_result(result) do
+  defp revision_result(result, run, sequence, snapshot) do
+    planned_step = Enum.at(plan_steps(run.plan), plan_cursor(snapshot))
+
     %{
       turn_result: Map.get(result, :turn_result),
-      decision_trace: Map.get(result, :decision_trace)
+      decision_trace: Map.get(result, :decision_trace),
+      delivery_binding:
+        AgentObservationAssembler.plan_binding(run, current_step_ref(run, sequence), planned_step)
     }
   end
 

@@ -318,6 +318,7 @@ defmodule NovelApplication.ProseRevisionService do
           TurnResultBuilder.revision_turn_result(
             field(pipeline.source, :turn_id) || pipeline.action.source_turn_ref,
             artifact_set,
+            result,
             trace_summary: trace_summary,
             orchestrator_decision:
               revision_orchestrator_decision(execution.decision, trace_summary)
