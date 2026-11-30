@@ -139,8 +139,8 @@ defmodule NovelAgent.CreativeProvider.RealTaskPromptTest do
                }
              ] = scope["authoring_task"]["materials"]
 
-      # I3 规则只从单一 helper 渲染一次
-      assert String.split(prompt, "随机标识符串") |> length() == 2
+      # 不把应用材料中的机器身份提升为作者指令；原作者文字仍独立保真。
+      refute prompt =~ "随机标识符串"
 
       # 输出契约与运行时校验同源：self_report/companions 为可选/允许，不写更严的"必须"
       assert prompt =~ "self_report"

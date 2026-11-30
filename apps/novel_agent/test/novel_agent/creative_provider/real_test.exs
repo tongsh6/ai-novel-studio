@@ -649,11 +649,12 @@ defmodule NovelAgent.CreativeProvider.RealTest do
     # 上下文 grounding：看得见现有角色、不凭空
     assert prompt =~ "基于上下文中的作品背景、世界观、设定与现有角色"
     assert prompt =~ "## 现有角色"
-    # 原生材料与 I3 nonce 指令保留。
+
+    # 原生材料与真实作者原话保持分离。
     assert scope["operation"]["creative_brief"] == request.creative_brief
     assert scope["operation"]["context_text"] == request.context_text
     assert TestProviderPrompt.author_text(ir) == request.task.author_words
-    assert prompt =~ "原样保留"
+    refute prompt =~ "随机标识符串"
   end
 
   test "设定修订沿用原稿形态，不复用新建设定的模板栏目" do
@@ -771,7 +772,7 @@ defmodule NovelAgent.CreativeProvider.RealTest do
     assert scope["operation"]["creative_brief"] == request.creative_brief
     assert scope["operation"]["context_text"] == request.context_text
     assert TestProviderPrompt.author_text(ir) == request.task.author_words
-    assert prompt =~ "原样保留"
+    refute prompt =~ "随机标识符串"
   end
 
   defp kind_for_tool("plot_outline"), do: :outline

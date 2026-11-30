@@ -87,7 +87,6 @@ defmodule NovelAgent.CreativeProvider.Real do
       [
         "#{role}只提出待作者审阅的 tentative 候选，不执行采纳或 canon 写入。",
         AuthoringSemantics.static_block(request.task),
-        nonce_requirement(),
         domain_schema,
         extra
       ]
@@ -598,10 +597,6 @@ defmodule NovelAgent.CreativeProvider.Real do
     body 与修订依据必须基于上下文中的作品背景、世界观、设定与给定原稿。
     """
     |> String.trim()
-  end
-
-  defp nonce_requirement do
-    "如果用户创作简述中出现任意随机标识符串（字母数字组合），必须在至少一个条目的 title/body/rationale 中原样保留至少一处。"
   end
 
   defp world_building_guidance(type) when type in [:foreshadowing_seed, "foreshadowing_seed"] do
