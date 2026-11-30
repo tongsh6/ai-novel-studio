@@ -155,7 +155,7 @@ export function fullReadScenarioFacts(directoryQuery = "chapters") {
     JSON.stringify({ ref: decoyRef, seq: 1, title: "灰烬中的手印", volume: "第一卷", has_prose: false }),
     JSON.stringify({ ref: chapterRef, seq: 2, title: "灰烬中的手印", volume: "第一卷", has_prose: true }),
   ].join("\n");
-  const firstSummary = "「灰烬中的手印」（第 2 章）\n【计划】追查手印\n【摘要】（尚无章摘要）\n" +
+  const firstSummary = "「灰烬中的手印」（第 2 章）\n【计划】（本章尚无结构化章细纲）\n【章设计方向】追查手印\n【摘要】（尚无章摘要）\n" +
     "【正文】第 1–6000 字符 / 共 7000 字符\n" + "灰".repeat(6000) +
     "\n【续读】剩余 1000 字符，可继续阅读本章。";
   const lastSummary = "「灰烬中的手印」（第 2 章）\n【正文】第 6001–7000 字符 / 共 7000 字符\n" +
@@ -166,8 +166,20 @@ export function fullReadScenarioFacts(directoryQuery = "chapters") {
   };
   const firstCoverage = {
     chapter_plan: {
+      status: "unavailable",
+      read_query: '{"facet":"chapters","ref":"' + chapterRef + '","offset":0}',
+    },
+    chapter_outline_direction: {
       status: "partial", representation: "preview", source_ref: chapterRef, offset: 0,
       returned_graphemes: 4, total_graphemes: 4, offset_unit: "unicode_grapheme",
+      read_query: '{"facet":"chapters","ref":"' + chapterRef + '","offset":0}',
+    },
+    chapter_mission: {
+      status: "unavailable",
+      read_query: '{"facet":"chapters","ref":"' + chapterRef + '","offset":0}',
+    },
+    volume_blueprint: {
+      status: "unavailable",
       read_query: '{"facet":"chapters","ref":"' + chapterRef + '","offset":0}',
     },
     chapter_summary: {

@@ -155,9 +155,10 @@ defmodule NovelApplication.WorkArchiveService do
   defp read_selected(work_id, %{facet: "chapters", ref: ref} = selector) do
     with {:ok, %{volume: volume, chapter: chapter, accepted_summary: accepted}} <-
            ReadingProjectionService.chapter_design(work_id, ref) do
-      plan = %{
+      design = %{
         ref: ref,
-        text: "【章计划】" <> Jason.encode!(Map.take(chapter, [:summary, :plan_direction]))
+        text:
+          "【章设计材料】" <> Jason.encode!(ReadingProjectionService.chapter_design_materials(chapter))
       }
 
       blueprint =
@@ -172,7 +173,7 @@ defmodule NovelApplication.WorkArchiveService do
           |> Map.put(:text, "【章摘要】" <> item.summary_text)
         end)
 
-      sourced_material(work_id, selector, [plan] ++ blueprint ++ summary, %{
+      sourced_material(work_id, selector, [design] ++ blueprint ++ summary, %{
         chapter_prose: "not_read"
       })
     end

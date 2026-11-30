@@ -131,7 +131,10 @@ defmodule NovelApplication.ExplorationServiceTest do
     assert observation.summary =~ "灵气账单"
     assert observation.summary =~ "有效字数"
     # 设计态与压缩层缺席时诚实说明
-    assert observation.summary =~ "【计划】（本章尚无设计计划）"
+    assert observation.summary =~ "【计划】（本章尚无结构化章细纲）"
+    assert observation.coverage.chapter_plan.status == "unavailable"
+    refute Map.has_key?(observation.coverage.chapter_plan, :returned_graphemes)
+    refute Map.has_key?(observation.coverage.chapter_plan, :source_ref)
     assert observation.summary =~ "【摘要】（尚无章摘要）"
 
     assert {:ok, miss} = ExplorationService.run(work_id, "chapter_read", "第99章")
@@ -203,7 +206,8 @@ defmodule NovelApplication.ExplorationServiceTest do
              "场次计划：对账（目标：确认暗扣；议程：主角要证据；情绪：压抑；阻力：摊主拖延；转折：残页暴露；后果：暗扣坐实；读者得知：公司抽走频段；主角得知：账单编号；仍隐藏：幕后主使；对白表面：对账寒暄；潜台词：互相试探；感官：潮湿霉味、风扇噪音） / 夜巡"
 
     # WR01b 探索面同步律：落章计划的本章使命与裁决状态在判断循环内可读。
-    assert observation.summary =~ "本章使命：本章必须让暗扣被确认。（作者改写）；必须推进：确认暗扣；不得：不揭示幕后"
+    assert observation.summary =~ "【本章使命】本章必须让暗扣被确认。（作者改写）；必须推进：确认暗扣；不得：不揭示幕后"
+    assert observation.coverage.chapter_mission.source_ref == "chapter:#{chapter.id}"
     assert observation.summary =~ "【摘要】主角在矿区核对账单，确认宗门抽成异常。"
   end
 
@@ -937,13 +941,16 @@ defmodule NovelApplication.ExplorationServiceTest do
     insert_chapter(work.id, first_volume.id, "第01章：起", 1)
     insert_chapter(work.id, second_volume.id, "第02章：承", 2)
 
-    # 无蓝图卷：既有探索输出逐字节不变（不渲染所属卷/蓝图摘要）。
+    # 无蓝图卷不渲染所属卷/蓝图摘要，也不授予虚构卷来源。
     assert {:ok, first} = ExplorationService.run(work.id, "chapter_read", "第01章")
     refute first.summary =~ "当前卷蓝图"
     refute first.summary =~ "所属卷"
 
     assert {:ok, second} = ExplorationService.run(work.id, "chapter_read", "第02章")
     assert second.summary =~ "所属卷：第二卷·裂变"
+    assert second.coverage.chapter_plan.status == "unavailable"
+    assert second.coverage.volume_blueprint.source_ref == "volume:#{second_volume.id}"
+    assert "volume:#{second_volume.id}" in second.refs
 
     assert second.summary =~
              "当前卷蓝图：目标冲突：夺回矿脉；弧光阶段：由忍到争；高潮与节奏（高潮章：对账夜）；新要素（新地图：北境）"

@@ -63,36 +63,102 @@ defmodule NovelApplication.ReadingProjectionService do
   @doc "章摘要来源元数据，供预览及实际可见摘要页共同消费。"
   def chapter_summary_source(summary), do: Map.delete(summary, :summary_text)
 
-  @doc "章正文首页附带的设计材料预览；独立预算与真实来源范围。"
-  def chapter_material_preview(work_id, chapter, volume, chapter_ref) do
-    plan = chapter_plan_preview(chapter, volume)
-    accepted = ChapterSummaryRepo.current_material(work_id, chapter.id)
-    summary = if accepted, do: accepted.summary_text, else: ""
-    source = if accepted, do: chapter_summary_source(accepted)
-    read_query = Jason.encode!(%{facet: "chapters", ref: chapter_ref, offset: 0})
+  @doc "章设计材料的真实性质；使命单独存在不等于已有结构化章细纲。"
+  def chapter_design_materials(chapter) do
+    direction = ChapterPlanDirection.from_storage(Map.get(chapter, :plan_direction))
+
+    plan =
+      if ChapterPlanDirection.design_empty?(direction),
+        do: nil,
+        else: ChapterPlanDirection.to_storage(%{direction | chapter_mission: nil})
+
+    outline = Map.get(chapter, :summary)
 
     %{
-      sections: [
-        "【计划】#{clip_section(plan, 500)}",
-        if(accepted,
-          do: "【摘要】#{clip_section(summary, 400)}",
-          else: "【摘要】（尚无章摘要）"
-        )
-      ],
-      refs: if(source, do: [source.ref], else: []),
-      coverage: %{
-        chapter_plan: preview_coverage(plan, 500, chapter_ref, read_query),
-        chapter_summary:
-          if(source,
-            do: Map.merge(source, preview_coverage(summary, 400, source.ref, read_query)),
-            else: %{status: "unavailable", read_query: read_query}
-          )
-      },
-      omissions: ["本页计划与摘要仅为预览；完整设计材料需另行查阅，预览不证明全文已读。"]
+      chapter_plan: plan,
+      chapter_outline_direction:
+        if(is_binary(outline) and String.trim(outline) != "", do: outline),
+      chapter_mission: direction && direction.chapter_mission
     }
   end
 
   @section_ellipsis "…（略）"
+
+  @doc "章正文首页附带的设计材料预览；共用原设计预算，分别标明真实来源。"
+  def chapter_material_preview(work_id, chapter, volume, chapter_ref) do
+    read_query = Jason.encode!(%{facet: "chapters", ref: chapter_ref, offset: 0})
+    design = design_preview(chapter, volume, chapter_ref, read_query)
+    accepted = ChapterSummaryRepo.current_material(work_id, chapter.id)
+    source = if accepted, do: chapter_summary_source(accepted)
+    summary = if accepted, do: accepted.summary_text, else: ""
+
+    summary_section =
+      if accepted,
+        do: "【摘要】#{clip_section(summary, 400)}",
+        else: "【摘要】（尚无章摘要）"
+
+    summary_coverage =
+      if source,
+        do: Map.merge(source, preview_coverage(summary, 400, source.ref, read_query)),
+        else: %{status: "unavailable", read_query: read_query}
+
+    %{
+      sections: design.sections ++ [summary_section],
+      refs: design.refs ++ if(source, do: [source.ref], else: []),
+      coverage: Map.put(design.coverage, :chapter_summary, summary_coverage),
+      omissions: ["本页设计材料与摘要仅为预览；完整材料需另行查阅，预览不证明全文已读。"]
+    }
+  end
+
+  defp design_preview(chapter, volume, ref, query) do
+    material = chapter_design_materials(chapter)
+    plan = chapter_plan_text(material.chapter_plan)
+    volume_ref = if volume, do: "volume:#{volume.id}"
+
+    entries = [
+      {:chapter_plan, "【计划】", ref, plan, true},
+      {:chapter_outline_direction, "【章设计方向】", ref, material.chapter_outline_direction,
+       is_nil(plan)},
+      {:chapter_mission, "【本章使命】", ref, chapter_mission_text(material.chapter_mission), true},
+      {:volume_blueprint, "【卷蓝图】", volume_ref, volume_blueprint_text(volume), true}
+    ]
+
+    sections = if is_nil(plan), do: ["【计划】（本章尚无结构化章细纲）"], else: []
+    initial = %{sections: sections, refs: [], coverage: %{}}
+
+    {preview, _remaining} =
+      Enum.reduce(entries, {initial, 500}, &append_design_preview(&1, &2, query))
+
+    %{preview | refs: Enum.uniq(preview.refs) -- [ref]}
+  end
+
+  defp append_design_preview({key, label, ref, text, include?}, {preview, remaining}, query) do
+    cond do
+      text in [nil, ""] ->
+        {put_preview_status(preview, key, "unavailable", query), remaining}
+
+      not include? or
+          (String.length(text) > remaining and remaining <= String.length(@section_ellipsis)) ->
+        {put_preview_status(preview, key, "not_read", query), remaining}
+
+      true ->
+        rendered = clip_section(text, remaining)
+
+        next = %{
+          preview
+          | sections: preview.sections ++ [label <> rendered],
+            refs: preview.refs ++ [ref],
+            coverage:
+              Map.put(preview.coverage, key, preview_coverage(text, remaining, ref, query))
+        }
+
+        {next, remaining - String.length(rendered)}
+    end
+  end
+
+  defp put_preview_status(preview, key, status, query) do
+    %{preview | coverage: Map.put(preview.coverage, key, %{status: status, read_query: query})}
+  end
 
   defp preview_coverage(text, limit, ref, query) do
     total = String.length(text)
@@ -119,48 +185,26 @@ defmodule NovelApplication.ReadingProjectionService do
     end
   end
 
-  # 设计态（E18-E22 结构化计划；ADR-0025 CP5b 探索补面 A）：无结构化计划时
-  # 回退 chapters.summary（大纲采纳的单行方向），两者皆无则诚实说明。
-  # B11A CP4（VS-00J §4 消费面 4 / 08 §8 探索面同步律）：所属卷与当前卷蓝图摘要
-  # 同批可读；卷无设计态蓝图时整段不渲染（I-VOL-4：与今天逐字节一致）。
-  @spec chapter_plan_preview(map(), map() | nil) :: String.t()
-  def chapter_plan_preview(chapter, volume) do
-    plan = ChapterPlanDirection.from_storage(Map.get(chapter, :plan_direction))
+  # 只渲染真实 E18–E22 及场次；单行方向、使命和卷蓝图各有独立来源范围。
+  defp chapter_plan_text(nil), do: nil
 
-    rendered =
-      case plan do
-        nil ->
-          case Map.get(chapter, :summary) do
-            summary when is_binary(summary) and summary != "" -> summary
-            _ -> "（本章尚无设计计划）"
-          end
+  defp chapter_plan_text(plan) do
+    direction = ChapterPlanDirection.from_storage(plan)
 
-        direction ->
-          [
-            {"功能定位", direction.chapter_role},
-            {"情节推进", direction.plot_progress},
-            {"人物变化", direction.character_change},
-            {"信息释放", direction.information_release},
-            {"伏笔动作", direction.foreshadowing_action},
-            {"情绪定位", direction.emotion},
-            {"章首拉力", direction.opening_hook},
-            {"章尾断章", direction.ending_hook},
-            {"篇幅与场次", direction.word_count_and_scenes},
-            {"场次计划", scene_plans_text(direction.scene_plans)},
-            {"本章使命", chapter_mission_text(direction.chapter_mission)}
-          ]
-          |> Enum.reject(fn {_label, value} -> value in [nil, ""] end)
-          |> Enum.map_join("；", fn {label, value} -> "#{label}：#{value}" end)
-      end
-
-    append_volume_text(rendered, volume)
-  end
-
-  defp append_volume_text(rendered, volume) do
-    case volume_blueprint_text(volume) do
-      "" -> rendered
-      text -> rendered <> "；" <> text
-    end
+    [
+      {"功能定位", direction.chapter_role},
+      {"情节推进", direction.plot_progress},
+      {"人物变化", direction.character_change},
+      {"信息释放", direction.information_release},
+      {"伏笔动作", direction.foreshadowing_action},
+      {"情绪定位", direction.emotion},
+      {"章首拉力", direction.opening_hook},
+      {"章尾断章", direction.ending_hook},
+      {"篇幅与场次", direction.word_count_and_scenes},
+      {"场次计划", scene_plans_text(direction.scene_plans)}
+    ]
+    |> Enum.reject(fn {_label, value} -> value in [nil, ""] end)
+    |> Enum.map_join("；", fn {label, value} -> "#{label}：#{value}" end)
   end
 
   defp volume_blueprint_text(nil), do: ""

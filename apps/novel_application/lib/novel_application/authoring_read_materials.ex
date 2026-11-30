@@ -173,6 +173,9 @@ defmodule NovelApplication.AuthoringReadMaterials do
       [
         prose,
         preview_basis(field(coverage, :chapter_plan), ref, "章计划"),
+        preview_basis(field(coverage, :chapter_outline_direction), ref, "章设计方向"),
+        preview_basis(field(coverage, :chapter_mission), ref, "本章使命"),
+        preview_basis(field(coverage, :volume_blueprint), ref, "卷蓝图"),
         preview_basis(field(coverage, :chapter_summary), ref, "章摘要")
       ]
       |> Enum.reject(&blank?/1)

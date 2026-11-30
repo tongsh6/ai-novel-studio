@@ -4,13 +4,18 @@ defmodule NovelApplication.WorkArchiveServiceTest do
   alias Ecto.Adapters.SQL.Sandbox
 
   alias NovelApplication.{
+    AuthoringReadMaterials,
+    AuthoringTranscript,
     CharacterProfile,
     ExplorationService,
+    JudgmentProtocol,
     ObservationQualification,
     WorkArchiveService,
     WorkService
   }
 
+  alias NovelCommon.RequestIR
+  alias NovelCommon.RequestIR.Projection
   alias NovelFoundation.Enums.AdoptionStatus
   alias NovelFoundation.Enums.MemorySourceType
   alias NovelFoundation.Enums.MemoryStatus
@@ -749,10 +754,6 @@ defmodule NovelApplication.WorkArchiveServiceTest do
     assert by_ref.chapter_ref == current.chapter_ref
 
     # Actual archive read -> canonical tool-result -> prepared judgment -> all three wires.
-    alias NovelApplication.{AuthoringTranscript, JudgmentProtocol}
-    alias NovelCommon.RequestIR
-    alias NovelCommon.RequestIR.Projection
-
     input = %{
       author_text: "解释当前作品的编号规则。",
       source_input_ref: "turn:r08-numbering-read",
@@ -814,6 +815,134 @@ defmodule NovelApplication.WorkArchiveServiceTest do
   end
 
   @tag :r05_exploration
+  test "章细纲缺席时单行方向、使命和卷蓝图仍是真实独立材料，不伪造计划读取" do
+    {:ok, work} = WorkService.create(%{title: "材料身份"})
+    %{volume: volume, chapter: chapter, scene: scene} = insert_structure(work.id)
+    outline = "顾青收起账册，保留井底悬念。"
+
+    mission = %{
+      "mission_id" => "cm_material_identity",
+      "statement" => "留下账册异常。",
+      "must_advance" => [%{"text" => "账册异常"}],
+      "must_avoid" => [],
+      "status" => "AUTHOR_EDITED",
+      "source" => "author"
+    }
+
+    chapter =
+      chapter
+      |> Ecto.Changeset.change(summary: outline, plan_direction: %{"chapter_mission" => mission})
+      |> Repo.update!()
+
+    volume
+    |> Ecto.Changeset.change(blueprint: %{"goal_conflict" => "查清矿脉异常"})
+    |> Repo.update!()
+
+    insert_draft(work.id, scene.id, outline, AdoptionStatus.accepted())
+    ref = "chapter:#{chapter.id}"
+    volume_ref = "volume:#{volume.id}"
+    assert {:ok, preview} = ExplorationService.run(work.id, "chapter_read", ref)
+
+    assert preview.coverage.chapter_plan == %{
+             status: "unavailable",
+             read_query: Jason.encode!(%{facet: "chapters", ref: ref, offset: 0})
+           }
+
+    assert preview.summary =~ "【计划】（本章尚无结构化章细纲）"
+    assert preview.summary =~ "【章设计方向】#{outline}"
+    assert preview.summary =~ "【本章使命】留下账册异常。（作者改写）"
+    assert preview.summary =~ "【卷蓝图】"
+    assert preview.coverage.chapter_outline_direction.source_ref == ref
+    assert preview.coverage.chapter_outline_direction.returned_graphemes == String.length(outline)
+    assert preview.coverage.chapter_mission.source_ref == ref
+    assert preview.coverage.volume_blueprint.source_ref == volume_ref
+    assert volume_ref in preview.refs
+    assert preview.coverage.chapter_summary.status == "unavailable"
+
+    query = Jason.encode!(%{facet: "chapters", ref: ref, offset: 0})
+    assert {:ok, archive} = ExplorationService.run(work.id, "archive_read", query)
+    [design_line | _] = String.split(archive.summary, "\n")
+    assert "【章设计材料】" <> encoded = design_line
+
+    assert %{
+             "chapter_plan" => nil,
+             "chapter_outline_direction" => ^outline,
+             "chapter_mission" => %{"statement" => "留下账册异常。"}
+           } = Jason.decode!(encoded)
+
+    # Real read -> canonical observation -> prepared judgment -> each provider wire.
+    request = material_identity_request(work.id, ref, preview)
+    assert [leaf] = RequestIR.visible_observations(request)
+    assert leaf.coverage["chapter_plan"]["status"] == "unavailable"
+    assert leaf.coverage["chapter_outline_direction"]["source_ref"] == ref
+    assert leaf.coverage["volume_blueprint"]["source_ref"] == volume_ref
+
+    materials = AuthoringReadMaterials.from_request(request)
+    assert chapter_material = Enum.find(materials, &(&1.ref == ref))
+    assert chapter_material.basis_label =~ "章设计方向预览"
+    assert chapter_material.basis_label =~ "本章使命预览"
+    refute chapter_material.basis_label =~ "章计划预览"
+    assert volume_material = Enum.find(materials, &(&1.ref == volume_ref))
+    assert volume_material.basis_label =~ "卷蓝图预览"
+
+    for target <- ~w(chat_completions responses_api anthropic_messages) do
+      assert {:ok, wire} = Projection.project(request, target)
+      bytes = Jason.encode!(wire)
+      assert bytes =~ "chapter_outline_direction"
+      assert bytes =~ "【章设计方向】"
+      assert bytes =~ "【计划】（本章尚无结构化章细纲）"
+      assert bytes =~ "【本章使命】"
+      assert bytes =~ "【卷蓝图】"
+    end
+
+    chapter
+    |> Ecto.Changeset.change(
+      plan_direction: %{"plot_progress" => "确认账册异常", "chapter_mission" => mission}
+    )
+    |> Repo.update!()
+
+    assert {:ok, structured} = ExplorationService.run(work.id, "chapter_read", ref)
+    assert structured.coverage.chapter_plan.status == "partial"
+    assert structured.coverage.chapter_outline_direction.status == "not_read"
+
+    assert ObservationQualification.coverage(work.id, [leaf]) ==
+             %{"observation:r08-material-identity" => %{"status" => "stale"}}
+
+    assert structured.summary =~ "【计划】情节推进：确认账册异常"
+    refute structured.summary =~ "【章设计方向】"
+    assert structured.coverage.chapter_mission.source_ref == ref
+    assert structured.coverage.volume_blueprint.source_ref == volume_ref
+  end
+
+  # The same actual producer is used for every provider projection.
+  defp material_identity_request(work_id, ref, observation) do
+    input = %{
+      author_text: "讨论本章现有设计材料，不改稿。",
+      source_input_ref: "turn:r08-material-identity",
+      scope: %{work_id: work_id, facts: %{}, coverage: %{}, context: %{}},
+      options: [plan_run: %{run_id: "run:r08-material-identity", work_id: work_id}]
+    }
+
+    {:ok, transcript} = JudgmentProtocol.transcript_for_production(input)
+
+    transcript =
+      transcript
+      |> AuthoringTranscript.append_assistant("", [
+        RequestIR.tool_call_block(
+          "judgment_decision",
+          %{action: "explore", explore_request: %{tool: "chapter_read", query: ref}},
+          "material-identity-read"
+        )
+      ])
+      |> JudgmentProtocol.observation_transcript(
+        %{tool_call_id: "material-identity-read"},
+        Map.put(observation, :observation_ref, "observation:r08-material-identity")
+      )
+
+    JudgmentProtocol.request_for_production(Map.put(input, :transcript, transcript))
+  end
+
+  @tag :r05_exploration
   test "章节完整设计与accepted摘要经同档案详情逐页可达，预览不授全文资格" do
     {:ok, work} = WorkService.create(%{title: "完整章节设计"})
     %{volume: volume, chapter: chapter, scene: scene} = insert_structure(work.id)
@@ -871,6 +1000,11 @@ defmodule NovelApplication.WorkArchiveServiceTest do
     assert preview.coverage.chapter_plan.status == "partial"
     assert preview.coverage.chapter_summary.status == "partial"
     assert Jason.decode!(preview.coverage.chapter_plan.read_query) == Jason.decode!(query)
+    assert preview.coverage.chapter_plan.returned_graphemes <= 500
+    assert preview.coverage.volume_blueprint.status == "not_read"
+    refute Map.has_key?(preview.coverage.volume_blueprint, :source_ref)
+    refute "volume:#{volume.id}" in preview.refs
+    refute preview.summary =~ "当前卷蓝图原文"
     assert Jason.decode!(preview.coverage.chapter_summary.read_query) == Jason.decode!(query)
     refute preview.summary =~ "章计划最后一页独有句"
     refute preview.summary =~ "摘要最后一页独有句"

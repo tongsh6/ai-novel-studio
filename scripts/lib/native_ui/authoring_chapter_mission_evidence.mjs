@@ -144,6 +144,9 @@ function observedBodyRange(coverage, ref) {
     [range?.start, range?.end, coverage.prose_total_chars].every(Number.isSafeInteger)
     ? `正文第 ${range.start}–${range.end} 字符 / 共 ${coverage.prose_total_chars} 字符` : null;
   const parts = [body, previewRange(coverage?.chapter_plan, ref, "章计划"),
+    previewRange(coverage?.chapter_outline_direction, ref, "章设计方向"),
+    previewRange(coverage?.chapter_mission, ref, "本章使命"),
+    previewRange(coverage?.volume_blueprint, ref, "卷蓝图"),
     previewRange(coverage?.chapter_summary, ref, "章摘要")].filter(nonBlank);
   return parts.length ? parts.join("；") : null;
 }
