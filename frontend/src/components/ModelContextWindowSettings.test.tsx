@@ -9,7 +9,6 @@ const h = vi.hoisted(() => ({
   cursor: 0,
   effects: [] as (() => void)[],
   cleanups: [] as (() => void)[],
-  desktop: true,
 }));
 vi.mock("react", () => ({
   useState: (initial: unknown) => {
@@ -40,11 +39,6 @@ vi.mock("react", () => ({
         h.cleanups[n] = cleanup || (() => {});
       });
     }
-  },
-}));
-vi.mock("../lib/env", () => ({
-  get isTauri() {
-    return h.desktop;
   },
 }));
 const api = vi.hoisted(() => ({ get: vi.fn(), set: vi.fn(), options: vi.fn() }));
@@ -107,7 +101,6 @@ beforeEach(() => {
   h.slots = [];
   h.cursor = 0;
   h.effects = [];
-  h.desktop = true;
   vi.clearAllMocks();
   api.get.mockResolvedValue({ provider: "splash", saved_window: null });
   api.set.mockImplementation((p: string, w: number | null) =>
@@ -267,16 +260,14 @@ describe("ModelContextWindowSettings", () => {
     await settle();
     expect(text(render())).toContain("64,000");
   });
-  it("unconfirmed runtime remains unknown, browser has no save", async () => {
-    h.desktop = false;
+  it("unconfirmed runtime and desktop saved state remain honestly unknown", async () => {
     api.options.mockRejectedValue(new Error("offline"));
+    api.get.mockRejectedValue(new Error("ipc unavailable"));
     render();
     await settle();
     const ns = render();
     expect(text(ns)).toContain(WORKBENCH.contextWindowRuntimeUnknown);
-    expect(text(ns)).toContain(WORKBENCH.contextWindowDesktopOnly);
-    expect(ns.filter((n) => n.type === "input")).toHaveLength(0);
-    expect(api.get).not.toHaveBeenCalled();
+    expect(text(ns)).toContain(WORKBENCH.contextWindowSavedUnknown);
   });
   it("unknown saved value cannot turn untouched empty draft into implicit clear", async () => {
     api.get.mockRejectedValue(new Error("invalid stored zero"));

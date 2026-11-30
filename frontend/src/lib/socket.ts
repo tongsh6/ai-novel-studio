@@ -1,5 +1,5 @@
 import { Socket, Channel } from "phoenix";
-import { browserStorage, isTauri, wsBaseUrl } from "./env";
+import { wsBaseUrl } from "./env";
 import {
   UserMessageSubmissionSchema,
   type UserMessageSubmission,
@@ -77,41 +77,14 @@ export class MessageDeliveryError extends Error {
   }
 }
 
-const SUBMISSION_PREFIX = "ans.userMessage.";
 export function newUserMessageId(): string {
   return `message_${crypto.randomUUID()}`;
 }
 
-function submissionKey(workId: string, sessionId: string, turnId: string): string {
-  return `${SUBMISSION_PREFIX}${workId}.${sessionId}.${turnId}`;
-}
-
-function immutableSubmission(message: UserMessageSubmission): string {
-  const payload = UserMessageSubmissionSchema.parse(message);
-  delete payload.delivery_status;
-  delete payload.rejection_reason;
-  return JSON.stringify(payload);
-}
-
 export async function saveUserMessage(message: UserMessageSubmission): Promise<void> {
   try {
-    if (isTauri) {
-      const { invoke } = await import("@tauri-apps/api/core");
-      await invoke("save_user_message", { message });
-    } else {
-      const key = submissionKey(message.work_id, message.session_id, message.turn_id);
-      const existing = browserStorage().getItem(key);
-      if (
-        existing &&
-        immutableSubmission(UserMessageSubmissionSchema.parse(JSON.parse(existing))) !==
-          immutableSubmission(message)
-      ) {
-        throw new Error("message identity conflict");
-      }
-      if (!existing || message.delivery_status === "rejected") {
-        browserStorage().setItem(key, JSON.stringify(message));
-      }
-    }
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("save_user_message", { message });
   } catch (error) {
     throw new MessageDeliveryError("storage", String(error));
   }
@@ -121,18 +94,8 @@ export async function pendingUserMessages(
   workId: string,
   sessionId: string,
 ): Promise<UserMessageSubmission[]> {
-  let entries: unknown[];
-  if (isTauri) {
-    const { invoke } = await import("@tauri-apps/api/core");
-    entries = await invoke<unknown[]>("list_user_messages", { workId, sessionId });
-  } else {
-    const prefix = submissionKey(workId, sessionId, "");
-    entries = [];
-    for (let n = 0; n < browserStorage().length; n++) {
-      const key = browserStorage().key(n);
-      if (key?.startsWith(prefix)) entries.push(JSON.parse(browserStorage().getItem(key)!));
-    }
-  }
+  const { invoke } = await import("@tauri-apps/api/core");
+  const entries = await invoke<unknown[]>("list_user_messages", { workId, sessionId });
   return entries
     .map((entry) => UserMessageSubmissionSchema.parse(entry))
     .filter((entry) => entry.work_id === workId && entry.session_id === sessionId)
@@ -144,12 +107,8 @@ export async function acknowledgeUserMessage(
   sessionId: string,
   turnId: string,
 ): Promise<void> {
-  if (isTauri) {
-    const { invoke } = await import("@tauri-apps/api/core");
-    await invoke("remove_user_message", { workId, sessionId, turnId });
-  } else {
-    browserStorage().removeItem(submissionKey(workId, sessionId, turnId));
-  }
+  const { invoke } = await import("@tauri-apps/api/core");
+  await invoke("remove_user_message", { workId, sessionId, turnId });
 }
 
 export function submissionIsSettled(response: SendMessageResult): boolean {
@@ -735,10 +694,15 @@ export interface MemoryItemData {
   tags: string[];
   weight?: number;
   confidence?: number;
+  source_confidence?: number;
   locked?: boolean;
   recallable?: boolean;
   reference_count?: number;
   version?: number;
+  supersedes_ref?: string | null;
+  superseded_by_ref?: string | null;
+  last_referenced_at?: string | null;
+  created_at?: string | null;
   updated_at?: string | null;
 }
 

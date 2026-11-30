@@ -1,12 +1,12 @@
 // B71 记忆详情/列表 P0 泄漏回归（journey=memory-detail）：真实 Tauri 页面打开
-// 「记忆管理」→ 选中一条记忆 → 打开「记忆详情」抽屉，采集 AX/文本截图。
+// 「作品档案 → 记忆（记忆治理）」→ 查看一条「记忆详情」，采集 AX/文本截图。
 //
 // 断言：
 // - 全类别作者可见扫描（author_visible_check 全类别，含 internal_terms_zh）hits=[];
 // - 状态/类型/范围/来源类型显示中文 displayName（无内部枚举 code）；
 // - tags 不出现 candidate:/candidate_set:/decision: 等内部 ref，且无 candidate_set:candidate_set: 重复前缀；
 // - 时间显示 YYYY-MM-DD HH:mm（非 ISO）；
-// - 导航成功（记忆管理页 + 记忆详情抽屉真实可见）；
+// - 导航成功（作品档案记忆治理区 + 记忆详情面板真实可见）；
 // - 清理（app 关闭、端口停止、llm-calls 停止）。
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -216,8 +216,8 @@ export function evaluateMemoryDetail({ scan, cleanup = null, termination = null,
     detail: { duplicate_prefix: MEMORY_DETAIL_DUPLICATE_PREFIX },
   };
 
-  // D7：导航成功（记忆管理页 + 记忆详情抽屉真实可见）。
-  const listVisible = coveredText.includes("记忆管理");
+  // D7：导航成功（作品档案记忆治理区 + 记忆详情面板真实可见）。
+  const listVisible = coveredText.includes("记忆治理");
   const detailVisible = coveredText.includes("记忆详情");
   const d7 = navigationCheck(listVisible, detailVisible);
 

@@ -1,5 +1,24 @@
 // Regression for VS-09 work-management slice §6 frontend pure helper.
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const workPrefState = vi.hoisted(() => ({
+  lastOpened: null as string | null,
+  fail: false,
+  invokeCalls: [] as Array<{ command: string; args?: Record<string, unknown> }>,
+}));
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn((command: string, args?: Record<string, unknown>) => {
+    workPrefState.invokeCalls.push({ command, args });
+    if (workPrefState.fail) return Promise.reject(new Error("unavailable"));
+    if (command === "get_last_opened_work_id") return Promise.resolve(workPrefState.lastOpened);
+    if (command === "set_last_opened_work_id") {
+      workPrefState.lastOpened = typeof args?.id === "string" ? args.id : null;
+      return Promise.resolve();
+    }
+    return Promise.reject(new Error(`unexpected command: ${command}`));
+  }),
+}));
 
 import {
   discardWork,
@@ -45,44 +64,34 @@ describe("pickInitialWorkId", () => {
 });
 
 describe("last opened work preference", () => {
-  afterEach(() => {
-    vi.restoreAllMocks();
-    Reflect.deleteProperty(globalThis, "localStorage");
+  beforeEach(() => {
+    workPrefState.lastOpened = null;
+    workPrefState.fail = false;
+    workPrefState.invokeCalls = [];
   });
 
-  it("uses browser storage only through the platform helper fallback", async () => {
-    const store = new Map<string, string>();
-    Object.defineProperty(globalThis, "localStorage", {
-      configurable: true,
-      value: {
-        getItem: vi.fn((key: string) => store.get(key) ?? null),
-        setItem: vi.fn((key: string, value: string) => {
-          store.set(key, value);
-        }),
-      },
-    });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
 
+  it("persists and reads lastOpenedWorkId through the desktop preference command", async () => {
     await setLastOpenedWorkId("work-42");
 
     expect(await getLastOpenedWorkId()).toBe("work-42");
+    expect(workPrefState.invokeCalls[0]).toEqual({
+      command: "set_last_opened_work_id",
+      args: { id: "work-42" },
+    });
   });
 
   it("does not persist fallback workspace ids", async () => {
-    const setItem = vi.fn();
-    Object.defineProperty(globalThis, "localStorage", {
-      configurable: true,
-      value: {
-        getItem: vi.fn(),
-        setItem,
-      },
-    });
-
     await setLastOpenedWorkId("lobby");
 
-    expect(setItem).not.toHaveBeenCalled();
+    expect(workPrefState.invokeCalls).toEqual([]);
   });
 
-  it("falls back to null when preference storage is unavailable", async () => {
+  it("falls back to null when desktop preference IPC fails", async () => {
+    workPrefState.fail = true;
     expect(await getLastOpenedWorkId()).toBeNull();
     await expect(setLastOpenedWorkId("work-42")).resolves.toBeUndefined();
   });

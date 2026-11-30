@@ -163,7 +163,7 @@ sequenceDiagram
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' http://localhost:4000 ws://localhost:4000",
+      "csp": "default-src 'self'; connect-src 'self' http://localhost:4657 http://127.0.0.1:4657 ws://localhost:4657 ws://127.0.0.1:4657 http://localhost:4658 http://127.0.0.1:4658 ws://localhost:4658 ws://127.0.0.1:4658",
       "capabilities": ["main-capability"]
     }
   },

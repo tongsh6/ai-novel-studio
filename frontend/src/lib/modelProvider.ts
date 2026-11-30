@@ -6,7 +6,8 @@
 // - non-secret desktop preferences live in Tauri app config;
 // - API keys live in profile-scoped local secret storage outside the repo.
 
-import { apiBaseUrl, isTauri } from "./env";
+import { invoke } from "@tauri-apps/api/core";
+import { apiBaseUrl } from "./env";
 
 import { PROVIDER_IDS, type ProviderId } from "./modelProviderIdentity";
 import { normalizeContextWindow, type ContextWindowRuntime } from "./modelContextWindow";
@@ -67,11 +68,7 @@ export interface StoredProviderSettings {
   providers: Record<string, StoredProviderPreference>;
 }
 
-export type ProviderSecretStorageKind =
-  | "local_file"
-  | "macos_keychain"
-  | "browser_memory"
-  | "unsupported";
+export type ProviderSecretStorageKind = "local_file" | "unsupported";
 
 export interface ProviderSecretStorageStatus {
   available: boolean;
@@ -107,20 +104,16 @@ export interface ModelProviderRuntimeState {
   selectedProvider: ProviderId | null;
 }
 
-const SETTINGS_STORAGE_KEY = "ans.modelProviderSettings";
 const PROVIDER_OPTIONS_PATH = "/api/provider/options";
 const PROVIDER_MODELS_PATH = "/api/provider/models";
 const PROVIDER_CONFIG_PATH = "/api/provider/config";
 const PROVIDER_TEST_PATH = "/api/provider/test";
-
-const inMemoryApiKeys: Partial<Record<ProviderId, string>> = {};
 
 function url(path: string): string {
   return `${apiBaseUrl}${path}`;
 }
 
 async function invokeTauri<T>(command: string, args?: Record<string, unknown>): Promise<T> {
-  const { invoke } = await import("@tauri-apps/api/core");
   return invoke<T>(command, args);
 }
 
@@ -173,74 +166,39 @@ export async function testProviderConnection(
 }
 
 export async function getStoredProviderSettings(): Promise<StoredProviderSettings> {
-  if (isTauri) {
-    return normalizeStoredSettings(
-      await invokeTauri<StoredProviderSettings>("get_model_provider_settings"),
-    );
-  }
-
-  return readBrowserSettings();
+  return normalizeStoredSettings(
+    await invokeTauri<StoredProviderSettings>("get_model_provider_settings"),
+  );
 }
 
 export async function getProviderSecretStorageStatus(): Promise<ProviderSecretStorageStatus> {
-  if (isTauri) {
-    return normalizeSecretStorageStatus(
-      await invokeTauri<ProviderSecretStorageStatus>("get_model_provider_secret_storage_status"),
-    );
-  }
-
-  return { available: true, kind: "browser_memory", platform: "browser" };
+  return normalizeSecretStorageStatus(
+    await invokeTauri<ProviderSecretStorageStatus>("get_model_provider_secret_storage_status"),
+  );
 }
 
 export async function saveStoredProviderSettings(
   input: ProviderConfigInput,
 ): Promise<StoredProviderSettings> {
-  if (isTauri) {
-    return normalizeStoredSettings(
-      await invokeTauri<StoredProviderSettings>("set_model_provider_settings", {
-        input: {
-          selectedProvider: input.provider,
-          provider: input.provider,
-          model: normalizeOptionalText(input.model),
-          endpoint: normalizeOptionalText(input.endpoint),
-          thinking: input.thinking ?? null,
-          reasoningEffort: normalizeOptionalText(input.reasoningEffort),
-          purposeModels: normalizePurposeModels(input.purposeModels),
-          apiKey: normalizeOptionalText(input.apiKey),
-          clearApiKey: input.clearApiKey ?? false,
-        },
-      }),
-    );
-  }
-
-  const settings = readBrowserSettings();
-  settings.selected_provider = input.provider;
-  settings.providers[input.provider] = {
-    model: normalizeOptionalText(input.model),
-    endpoint: normalizeOptionalText(input.endpoint),
-    thinking: input.thinking ?? null,
-    reasoning_effort: normalizeOptionalText(input.reasoningEffort),
-    purpose_models: normalizePurposeModels(input.purposeModels),
-    api_key_configured: Boolean(normalizeOptionalText(input.apiKey)),
-  };
-
-  const key = normalizeOptionalText(input.apiKey);
-  if (input.clearApiKey) {
-    delete inMemoryApiKeys[input.provider];
-  } else if (key) {
-    inMemoryApiKeys[input.provider] = key;
-  }
-
-  writeBrowserSettings(settings);
-  return settings;
+  return normalizeStoredSettings(
+    await invokeTauri<StoredProviderSettings>("set_model_provider_settings", {
+      input: {
+        selectedProvider: input.provider,
+        provider: input.provider,
+        model: normalizeOptionalText(input.model),
+        endpoint: normalizeOptionalText(input.endpoint),
+        thinking: input.thinking ?? null,
+        reasoningEffort: normalizeOptionalText(input.reasoningEffort),
+        purposeModels: normalizePurposeModels(input.purposeModels),
+        apiKey: normalizeOptionalText(input.apiKey),
+        clearApiKey: input.clearApiKey ?? false,
+      },
+    }),
+  );
 }
 
 export async function getStoredProviderApiKey(provider: ProviderId): Promise<string | null> {
-  if (isTauri) {
-    return await invokeTauri<string | null>("get_model_provider_api_key", { provider });
-  }
-
-  return inMemoryApiKeys[provider] ?? null;
+  return await invokeTauri<string | null>("get_model_provider_api_key", { provider });
 }
 
 export async function loadAndSyncModelProviderState(): Promise<ModelProviderRuntimeState> {
@@ -408,13 +366,7 @@ function normalizeStoredSettings(raw: StoredProviderSettings): StoredProviderSet
 function normalizeSecretStorageStatus(
   raw: ProviderSecretStorageStatus,
 ): ProviderSecretStorageStatus {
-  const kind =
-    raw.kind === "local_file" ||
-    raw.kind === "macos_keychain" ||
-    raw.kind === "browser_memory" ||
-    raw.kind === "unsupported"
-      ? raw.kind
-      : "unsupported";
+  const kind = raw.kind === "local_file" || raw.kind === "unsupported" ? raw.kind : "unsupported";
 
   return {
     available: Boolean(raw.available),
@@ -447,22 +399,4 @@ function normalizeOptionalText(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
-}
-
-function readBrowserSettings(): StoredProviderSettings {
-  try {
-    const raw = globalThis.localStorage?.getItem(SETTINGS_STORAGE_KEY);
-    if (!raw) return { selected_provider: null, providers: {} };
-    return normalizeStoredSettings(JSON.parse(raw) as StoredProviderSettings);
-  } catch {
-    return { selected_provider: null, providers: {} };
-  }
-}
-
-function writeBrowserSettings(settings: StoredProviderSettings): void {
-  try {
-    globalThis.localStorage?.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
-  } catch {
-    /* Browser fallback persistence unavailable. */
-  }
 }

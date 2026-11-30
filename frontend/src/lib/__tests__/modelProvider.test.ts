@@ -1,5 +1,70 @@
 // Contract: docs/design/acceptance/system/SU-01-model-provider.md
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+interface DesktopStoreMock {
+  settings: {
+    selected_provider: string | null;
+    providers: Record<string, Record<string, unknown>>;
+  };
+  apiKeys: Record<string, string>;
+  secretStorage: { available: boolean; kind: string; platform: string };
+}
+
+const desktopStore = vi.hoisted(
+  (): DesktopStoreMock => ({
+    settings: {
+      selected_provider: null,
+      providers: {},
+    },
+    apiKeys: {},
+    secretStorage: {
+      available: true,
+      kind: "local_file",
+      platform: "darwin",
+    },
+  }),
+);
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: (command: string, args?: Record<string, unknown>) => {
+    if (command === "get_model_provider_settings") {
+      return Promise.resolve(desktopStore.settings);
+    }
+    if (command === "get_model_provider_secret_storage_status") {
+      return Promise.resolve(desktopStore.secretStorage);
+    }
+    if (command === "set_model_provider_settings") {
+      const input = (args?.input ?? {}) as Record<string, unknown>;
+      const provider = typeof input.provider === "string" ? input.provider : "";
+      const apiKey = typeof input.apiKey === "string" && input.apiKey.trim() ? input.apiKey.trim() : null;
+      if (input.clearApiKey) {
+        delete desktopStore.apiKeys[provider];
+      } else if (apiKey) {
+        desktopStore.apiKeys[provider] = apiKey;
+      }
+      desktopStore.settings = {
+        selected_provider: provider,
+        providers: {
+          ...desktopStore.settings.providers,
+          [provider]: {
+            model: input.model ?? null,
+            endpoint: input.endpoint ?? null,
+            thinking: input.thinking ?? null,
+            reasoning_effort: input.reasoningEffort ?? null,
+            purpose_models: input.purposeModels ?? null,
+            api_key_configured: Boolean(desktopStore.apiKeys[provider]),
+          },
+        },
+      };
+      return Promise.resolve(desktopStore.settings);
+    }
+    if (command === "get_model_provider_api_key") {
+      const provider = typeof args?.provider === "string" ? args.provider : "";
+      return Promise.resolve(desktopStore.apiKeys[provider] ?? null);
+    }
+    return Promise.reject(new Error(`unexpected command: ${command}`));
+  },
+}));
 
 import {
   configureProvider,
@@ -14,25 +79,6 @@ import {
   normalizePurposeModels,
   PROVIDER_IDS,
 } from "../modelProvider";
-
-function installLocalStorage() {
-  const store = new Map<string, string>();
-
-  Object.defineProperty(globalThis, "localStorage", {
-    configurable: true,
-    value: {
-      getItem: vi.fn((key: string) => store.get(key) ?? null),
-      setItem: vi.fn((key: string, value: string) => {
-        store.set(key, value);
-      }),
-      removeItem: vi.fn((key: string) => {
-        store.delete(key);
-      }),
-    },
-  });
-
-  return store;
-}
 
 function providerOptionsBody(currentProvider = "lmstudio") {
   return {
@@ -75,9 +121,15 @@ function parseJsonBody(init?: RequestInit): Record<string, unknown> {
 }
 
 describe("model provider API client", () => {
+  beforeEach(() => {
+    desktopStore.settings = { selected_provider: null, providers: {} };
+    desktopStore.apiKeys = {};
+    desktopStore.secretStorage = { available: true, kind: "local_file", platform: "darwin" };
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
-    Reflect.deleteProperty(globalThis, "localStorage");
+    vi.unstubAllGlobals();
   });
 
   it("validates optional provider endpoints as absolute http(s) URLs", () => {
@@ -91,31 +143,22 @@ describe("model provider API client", () => {
     expect(isValidProviderEndpoint("not a url")).toBe(false);
   });
 
-  it("reports browser fallback secret storage as runtime-only", async () => {
-    await expect(getProviderSecretStorageStatus()).resolves.toEqual({
-      available: true,
+  it("normalizes unknown secret storage kinds to unsupported", async () => {
+    desktopStore.secretStorage = {
+      available: false,
       kind: "browser_memory",
-      platform: "browser",
+      platform: "unknown",
+    };
+
+    await expect(getProviderSecretStorageStatus()).resolves.toEqual({
+      available: false,
+      kind: "unsupported",
+      platform: "unknown",
     });
   });
 
   it("normalizes local file secret storage reported by the Tauri shell", async () => {
-    vi.resetModules();
-    vi.doMock("../env", () => ({
-      apiBaseUrl: "http://127.0.0.1:4657",
-      isTauri: true,
-    }));
-    vi.doMock("@tauri-apps/api/core", () => ({
-      invoke: vi.fn().mockResolvedValue({
-        available: true,
-        kind: "local_file",
-        platform: "darwin",
-      }),
-    }));
-
-    const { getProviderSecretStorageStatus: getStatus } = await import("../modelProvider");
-
-    await expect(getStatus()).resolves.toEqual({
+    await expect(getProviderSecretStorageStatus()).resolves.toEqual({
       available: true,
       kind: "local_file",
       platform: "darwin",
@@ -216,7 +259,6 @@ describe("model provider API client", () => {
   });
 
   it("loads runtime state without selecting a provider instead of defaulting to a provider", async () => {
-    installLocalStorage();
     const bodies: Record<string, unknown>[] = [];
 
     vi.stubGlobal(
@@ -465,8 +507,7 @@ describe("model provider API client", () => {
     });
   });
 
-  it("stores non-secret preferences and clears browser fallback api keys", async () => {
-    const store = installLocalStorage();
+  it("stores non-secret preferences and clears saved desktop api keys", async () => {
     const bodies: Record<string, unknown>[] = [];
 
     vi.stubGlobal(
@@ -497,8 +538,8 @@ describe("model provider API client", () => {
       reasoningEffort: "medium",
     });
 
-    expect(store.get("ans.modelProviderSettings")).toContain('"api_key_configured":true');
-    expect(store.get("ans.modelProviderSettings")).not.toContain("secret");
+    expect(desktopStore.settings.providers.deepseek?.api_key_configured).toBe(true);
+    expect(JSON.stringify(desktopStore.settings)).not.toContain("secret");
     expect(bodies[0]).toMatchObject({ api_key: "secret", clear_api_key: false });
 
     await saveAndApplyModelProviderConfig({
@@ -508,7 +549,7 @@ describe("model provider API client", () => {
       clearApiKey: true,
     });
 
-    expect(store.get("ans.modelProviderSettings")).toContain('"api_key_configured":false');
+    expect(desktopStore.settings.providers.deepseek?.api_key_configured).toBe(false);
     expect(bodies[1]).toMatchObject({ api_key: null, clear_api_key: true });
   });
 });
@@ -536,9 +577,6 @@ describe("providerDisplayName", () => {
 // B85: desktop saved facts never stand in for backend runtime facts.
 describe("context window boundaries", () => {
   afterEach(() => {
-    vi.doUnmock("../env");
-    vi.doUnmock("@tauri-apps/api/core");
-    vi.resetModules();
     vi.unstubAllGlobals();
   });
   it("keeps absent/malformed runtime facts unknown and accepts only real facts", async () => {

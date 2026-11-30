@@ -9,7 +9,7 @@ export interface MemoryItem {
   arc_id?: string;
   chapter_id?: string;
   content: string;
-  summary?: string;
+  summary?: string | null;
   type: string;
   scope: string;
   status: string;
@@ -28,10 +28,10 @@ export interface MemoryItem {
   valid_until?: NarrativePosition;
   expire_condition?: string;
   version: number;
-  tags?: string[];
-  last_referenced_at?: string;
-  created_at?: string;
-  updated_at?: string;
+  tags: string[];
+  last_referenced_at?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
 }
 
 export interface NarrativePosition {
@@ -49,13 +49,6 @@ export interface ApiResponse<T> {
   data?: T;
   error?: string;
   count?: number;
-}
-
-export interface RecallResult {
-  text: string;
-  iron_law_count: number;
-  candidate_count: number;
-  estimated_tokens: number;
 }
 
 export interface ReferenceLog {
@@ -77,8 +70,6 @@ export interface SearchParams {
   locked?: boolean;
   recallable?: boolean;
   keyword?: string;
-  weight_min?: number;
-  weight_max?: number;
   sort_by?: string;
   sort_dir?: string;
   limit?: number;
@@ -91,16 +82,6 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<ApiR
     ...options,
   });
   return res.json() as Promise<ApiResponse<T>>;
-}
-
-export async function createMemory(
-  workId: string,
-  data: Partial<MemoryItem>,
-): Promise<ApiResponse<MemoryItem>> {
-  return request<MemoryItem>(`/api/works/${workId}/memories`, {
-    method: "POST",
-    body: JSON.stringify({ work_id: workId, ...data }),
-  });
 }
 
 export async function listMemories(
@@ -120,15 +101,6 @@ export async function getMemory(
   memoryId: string,
 ): Promise<ApiResponse<MemoryItem>> {
   return request<MemoryItem>(`/api/works/${workId}/memories/${memoryId}`);
-}
-
-export async function confirmMemory(
-  workId: string,
-  memoryId: string,
-): Promise<ApiResponse<MemoryItem>> {
-  return request<MemoryItem>(`/api/works/${workId}/memories/${memoryId}/confirm`, {
-    method: "POST",
-  });
 }
 
 export async function lockMemory(
@@ -162,48 +134,6 @@ export async function archiveMemory(
 ): Promise<ApiResponse<MemoryItem>> {
   return request<MemoryItem>(`/api/works/${workId}/memories/${memoryId}/archive`, {
     method: "POST",
-  });
-}
-
-export async function updateMemoryWeight(
-  workId: string,
-  memoryId: string,
-  weight: number,
-): Promise<ApiResponse<MemoryItem>> {
-  return request<MemoryItem>(`/api/works/${workId}/memories/${memoryId}/weight`, {
-    method: "PATCH",
-    body: JSON.stringify({ weight }),
-  });
-}
-
-export async function updateMemoryValidity(
-  workId: string,
-  memoryId: string,
-  data: {
-    valid_from?: NarrativePosition;
-    valid_until?: NarrativePosition;
-    expire_condition?: string;
-  },
-): Promise<ApiResponse<MemoryItem>> {
-  return request<MemoryItem>(`/api/works/${workId}/memories/${memoryId}/validity`, {
-    method: "PATCH",
-    body: JSON.stringify(data),
-  });
-}
-
-export async function recallMemories(
-  workId: string,
-  params: {
-    query?: string;
-    scene?: string;
-    token_budget?: number;
-    scope?: string;
-    prefer_types?: string[];
-  } = {},
-): Promise<ApiResponse<RecallResult>> {
-  return request<RecallResult>(`/api/works/${workId}/memories/recall`, {
-    method: "POST",
-    body: JSON.stringify({ work_id: workId, ...params }),
   });
 }
 

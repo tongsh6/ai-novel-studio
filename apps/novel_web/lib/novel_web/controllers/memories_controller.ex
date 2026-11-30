@@ -1,9 +1,10 @@
 defmodule NovelWeb.MemoriesController do
   @moduledoc """
-  HTTP entry for AU-09 governed memory management.
+  HTTP entry for governed memory inspection and lifecycle actions in the workbench archive panel.
 
-  The controller only calls `NovelApplication.MemoryManagementService`; it does
-  not know about persistence schemas or Repo.
+  Memory creation and confirmation go exclusively through the governed adoption workflow;
+  this controller exposes read-only inspection (`index`, `show`, `references`) and
+  lifecycle governance (`lock`, `unlock`, `deprecate`, `archive`) via `NovelApplication.MemoryManagementService`.
   """
 
   use Phoenix.Controller, formats: [:json]
@@ -20,27 +21,11 @@ defmodule NovelWeb.MemoriesController do
     end
   end
 
-  def create(conn, %{"work_id" => work_id} = params) do
-    case MemoryManagementService.create(work_id, Map.delete(params, "work_id")) do
-      {:ok, item} ->
-        conn
-        |> put_status(:created)
-        |> json(%{ok: true, data: item})
-
-      {:error, reason} ->
-        error(conn, reason)
-    end
-  end
-
   def show(conn, %{"work_id" => work_id, "id" => id}) do
     case MemoryManagementService.get(work_id, id) do
       {:ok, item} -> json(conn, %{ok: true, data: item})
       {:error, reason} -> error(conn, reason)
     end
-  end
-
-  def confirm(conn, %{"work_id" => work_id, "id" => id}) do
-    action_result(conn, MemoryManagementService.confirm(work_id, id))
   end
 
   def lock(conn, %{"work_id" => work_id, "id" => id}) do
@@ -57,22 +42,6 @@ defmodule NovelWeb.MemoriesController do
 
   def archive(conn, %{"work_id" => work_id, "id" => id}) do
     action_result(conn, MemoryManagementService.archive(work_id, id))
-  end
-
-  def update_weight(conn, %{"work_id" => work_id, "id" => id, "weight" => weight}) do
-    action_result(conn, MemoryManagementService.update_weight(work_id, id, weight))
-  end
-
-  def update_validity(conn, %{"work_id" => work_id, "id" => id} = params) do
-    attrs = Map.take(params, ["valid_from", "valid_until", "expire_condition"])
-    action_result(conn, MemoryManagementService.update_validity(work_id, id, attrs))
-  end
-
-  def recall(conn, %{"work_id" => work_id} = params) do
-    case MemoryManagementService.recall(work_id, params) do
-      {:ok, result} -> json(conn, %{ok: true, data: result})
-      {:error, reason} -> error(conn, reason)
-    end
   end
 
   def references(conn, %{"work_id" => work_id, "id" => id}) do

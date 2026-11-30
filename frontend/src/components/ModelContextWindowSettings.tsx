@@ -4,7 +4,6 @@
 // Local presentation only: runtime facts and desktop saved facts remain separate.
 import { useEffect, useRef, useState } from "react";
 import { WORKBENCH } from "../lib/copy";
-import { isTauri } from "../lib/env";
 import {
   getModelContextWindow,
   setModelContextWindow,
@@ -67,23 +66,21 @@ export function ModelContextWindowSettings({ provider }: { provider: ProviderId 
       .catch(() => {
         if (current()) setState((old) => patch(old, provider, { runtime: null }));
       });
-    if (isTauri) {
-      void getModelContextWindow(provider)
-        .then((saved) => {
-          if (current())
-            setState((old) =>
-              patch(old, provider, {
-                saved: saved.saved_window,
-                draft: saved.saved_window === null ? "" : String(saved.saved_window),
-                loading: false,
-              }),
-            );
-        })
-        .catch(() => {
-          if (current())
-            setState((old) => patch(old, provider, { saved: undefined, loading: false }));
-        });
-    }
+    void getModelContextWindow(provider)
+      .then((saved) => {
+        if (current())
+          setState((old) =>
+            patch(old, provider, {
+              saved: saved.saved_window,
+              draft: saved.saved_window === null ? "" : String(saved.saved_window),
+              loading: false,
+            }),
+          );
+      })
+      .catch(() => {
+        if (current())
+          setState((old) => patch(old, provider, { saved: undefined, loading: false }));
+      });
     return () => {
       owner.active = false;
     };
@@ -91,7 +88,7 @@ export function ModelContextWindowSettings({ provider }: { provider: ProviderId 
 
   async function save(value: number | null | undefined, explicitClear = false) {
     const owner = ownerRef.current;
-    if (!isTauri || !owner || owner.provider !== provider || !owner.active || owner.busy) return;
+    if (!owner || owner.provider !== provider || !owner.active || owner.busy) return;
     if (value === null && view.saved === undefined && !view.edited && !explicitClear) {
       setState((old) =>
         patch(old, provider, {
@@ -159,65 +156,59 @@ export function ModelContextWindowSettings({ provider }: { provider: ProviderId 
             : WORKBENCH.contextWindowDefault(view.runtime.default_tokens)}
         </p>
       )}
-      {isTauri ? (
-        <>
-          <p className={styles.dialogHint}>
-            {view.saved === undefined
-              ? WORKBENCH.contextWindowSavedUnknown
-              : view.saved === null
-                ? WORKBENCH.contextWindowNoSaved
-                : WORKBENCH.contextWindowSavedValue(view.saved)}
-          </p>
-          <label className={styles.dialogLabel} htmlFor="model-context-window">
-            {WORKBENCH.contextWindowInput}
-          </label>
-          <input
-            id="model-context-window"
-            className={styles.dialogInput}
-            inputMode="numeric"
-            value={view.draft}
-            disabled={view.loading || view.saving}
-            onChange={(event) =>
-              setState((old) =>
-                patch(old, provider, { draft: event.target.value, message: "", edited: true }),
-              )
-            }
-          />
-          <p className={styles.dialogHint}>{WORKBENCH.contextWindowRestart}</p>
-          {view.message && (
-            <p
-              role={view.messageKind === "error" ? "alert" : "status"}
-              className={view.messageKind === "error" ? styles.dialogError : styles.dialogHint}
-            >
-              {view.message}
-            </p>
-          )}
-          <div className={styles.dialogActions}>
-            <button
-              type="button"
-              className={styles.btnSecondary}
-              disabled={view.loading || view.saving}
-              onClick={() => {
-                void save(null, true);
-              }}
-            >
-              {WORKBENCH.contextWindowClear}
-            </button>
-            <button
-              type="button"
-              className={styles.sendBtn}
-              disabled={view.loading || view.saving}
-              onClick={() => {
-                void save(parsedDraft(view.draft));
-              }}
-            >
-              {view.saving ? WORKBENCH.contextWindowSaving : WORKBENCH.contextWindowSave}
-            </button>
-          </div>
-        </>
-      ) : (
-        <p className={styles.dialogHint}>{WORKBENCH.contextWindowDesktopOnly}</p>
+      <p className={styles.dialogHint}>
+        {view.saved === undefined
+          ? WORKBENCH.contextWindowSavedUnknown
+          : view.saved === null
+            ? WORKBENCH.contextWindowNoSaved
+            : WORKBENCH.contextWindowSavedValue(view.saved)}
+      </p>
+      <label className={styles.dialogLabel} htmlFor="model-context-window">
+        {WORKBENCH.contextWindowInput}
+      </label>
+      <input
+        id="model-context-window"
+        className={styles.dialogInput}
+        inputMode="numeric"
+        value={view.draft}
+        disabled={view.loading || view.saving}
+        onChange={(event) =>
+          setState((old) =>
+            patch(old, provider, { draft: event.target.value, message: "", edited: true }),
+          )
+        }
+      />
+      <p className={styles.dialogHint}>{WORKBENCH.contextWindowRestart}</p>
+      {view.message && (
+        <p
+          role={view.messageKind === "error" ? "alert" : "status"}
+          className={view.messageKind === "error" ? styles.dialogError : styles.dialogHint}
+        >
+          {view.message}
+        </p>
       )}
+      <div className={styles.dialogActions}>
+        <button
+          type="button"
+          className={styles.btnSecondary}
+          disabled={view.loading || view.saving}
+          onClick={() => {
+            void save(null, true);
+          }}
+        >
+          {WORKBENCH.contextWindowClear}
+        </button>
+        <button
+          type="button"
+          className={styles.sendBtn}
+          disabled={view.loading || view.saving}
+          onClick={() => {
+            void save(parsedDraft(view.draft));
+          }}
+        >
+          {view.saving ? WORKBENCH.contextWindowSaving : WORKBENCH.contextWindowSave}
+        </button>
+      </div>
     </section>
   );
 }

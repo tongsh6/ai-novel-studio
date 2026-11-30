@@ -3,7 +3,7 @@
 //
 // 作品 API 客户端：list / create / rename / discard / lastOpened（Tauri preference command）。
 
-import { apiBaseUrl, isTauri } from "./env";
+import { apiBaseUrl } from "./env";
 
 export interface WorkDto {
   id: string;
@@ -14,8 +14,6 @@ export interface WorkDto {
   updated_at: string | null;
   inserted_at: string | null;
 }
-
-const LS_KEY = "ans.lastOpenedWorkId";
 
 function url(path: string): string {
   return `${apiBaseUrl}${path}`;
@@ -87,22 +85,9 @@ export function isValidWorkTitle(title: string): boolean {
   return normalized.length > 0 && normalized.length <= 120;
 }
 
-type BrowserStorage = Pick<Storage, "getItem" | "setItem">;
-
 export interface WorkConnectionIdentity {
   token: number;
   workId: string | null;
-}
-
-function browserStorage(): BrowserStorage | null {
-  try {
-    const candidate = globalThis as typeof globalThis & {
-      localStorage?: BrowserStorage;
-    };
-    return candidate.localStorage ?? null;
-  } catch {
-    return null;
-  }
 }
 
 async function invokeTauri<T>(command: string, args?: Record<string, unknown>): Promise<T> {
@@ -112,11 +97,7 @@ async function invokeTauri<T>(command: string, args?: Record<string, unknown>): 
 
 export async function getLastOpenedWorkId(): Promise<string | null> {
   try {
-    if (isTauri) {
-      return await invokeTauri<string | null>("get_last_opened_work_id");
-    }
-
-    return browserStorage()?.getItem(LS_KEY) ?? null;
+    return await invokeTauri<string | null>("get_last_opened_work_id");
   } catch {
     return null;
   }
@@ -125,13 +106,7 @@ export async function getLastOpenedWorkId(): Promise<string | null> {
 export async function setLastOpenedWorkId(id: string): Promise<void> {
   try {
     if (!shouldPersistLastOpenedWorkId(id)) return;
-
-    if (isTauri) {
-      await invokeTauri<void>("set_last_opened_work_id", { id });
-      return;
-    }
-
-    browserStorage()?.setItem(LS_KEY, id);
+    await invokeTauri<void>("set_last_opened_work_id", { id });
   } catch {
     /* Preference persistence unavailable — ignore. */
   }

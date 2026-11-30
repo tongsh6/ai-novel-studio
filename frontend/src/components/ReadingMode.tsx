@@ -5,7 +5,6 @@ import { useQuery } from "@tanstack/react-query";
 import { readingProjectionQuery } from "../lib/readingProjectionQuery";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useAppStore } from "../lib/store";
-import { isTauri } from "../lib/env";
 import type { ExportResult, ExportProgress } from "../lib/socket";
 import { exportBook, pickExportDirectory } from "../lib/export";
 import {
@@ -120,14 +119,14 @@ export function ReadingMode() {
     setExportStep(progress.step);
   };
 
-  // 导出全书：先让用户选择保存目录（Tauri 桌面端），再显示进度弹窗，最后展示结果。
+  // 导出全书：先让用户选择保存目录（桌面系统目录选择器），再显示进度弹窗，最后展示结果。
   const handleExport = async () => {
     if (!channel || !context.workId || exportDialogOpen) return;
 
     resetExportDialog();
     const exportDir = await pickExportDirectory();
-    if (exportDir === null && isTauri) {
-      // 用户在 Tauri 目录选择器中取消，静默放弃。
+    if (exportDir === null) {
+      // 用户在系统目录选择器中取消，静默放弃。
       return;
     }
 
@@ -190,7 +189,7 @@ export function ReadingMode() {
       {/* Top bar */}
       <div className={styles.topBar}>
         <div className={styles.contextGroup}>
-          <span className={styles.modeText}>阅读模式</span>
+          <span className={styles.modeText}>{READING.modeTitle}</span>
           <span className={styles.divider}>/</span>
           <span className={styles.titleText}>{getVisibleWorkTitle(runtimeState)}</span>
           {hasContent && totalWordCount > 0 && (
@@ -246,7 +245,7 @@ export function ReadingMode() {
           </button>
         )}
         <button className={styles.backBtn} onClick={() => setMode("workbench")}>
-          返回工作台
+          {READING.backToWorkbench}
         </button>
       </div>
 
@@ -281,12 +280,12 @@ export function ReadingMode() {
             </p>
             {!exportResult && !exportError && (
               <>
-                <div className={styles.progressBarTrack} aria-label={READING.exportProgressLabel}>
-                  <div
-                    className={styles.progressBarFill}
-                    style={{ width: `${Math.max(0, Math.min(100, exportProgress))}%` }}
-                  />
-                </div>
+                <progress
+                  className={styles.progressBar}
+                  max={100}
+                  value={Math.max(0, Math.min(100, exportProgress))}
+                  aria-label={READING.exportProgressLabel}
+                />
                 <div className={styles.dialogProgressMeta}>
                   {READING.exportProgressLabel} {exportProgress}%
                 </div>

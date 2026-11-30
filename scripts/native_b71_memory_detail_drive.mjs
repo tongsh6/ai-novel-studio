@@ -1,6 +1,6 @@
 // B71 记忆详情/列表 P0 泄漏回归原生驱动（journey=memory-detail）。
 //
-// 真实 Tauri 页面：工作台 → 「记忆」管理页 → 选中一条记忆 → 「记忆详情」抽屉 → 采集 AX/文本。
+// 真实 Tauri 页面：工作台 → 打开「作品档案」→ 切换到「记忆」tab（记忆治理）→ 点击「查看详情」→ 采集 AX/文本。
 // 判据与采集分离（authoring_memory_detail_evidence）；本驱动只负责像作者一样导航与取证。
 import path from "node:path";
 import { readJson } from "./lib/native_ui/driver.mjs";
@@ -27,52 +27,98 @@ function textOf(node) {
   return `${node?.title ?? ""} ${node?.desc ?? ""} ${node?.value ?? ""}`;
 }
 
-function findMemoryNav(nodes) {
-  const roles = new Set(["AXButton", "AXLink", "AXRadioButton", "AXTab", "AXPopUpButton"]);
-  const matches = nodes.filter(
-    (node) =>
-      roles.has(node?.role) &&
-      textOf(node).includes("记忆") &&
-      !textOf(node).includes("记忆管理") &&
-      !textOf(node).includes("记忆详情") &&
-      !textOf(node).includes("新建记忆"),
+function findArchiveOpenButton(nodes) {
+  return (
+    nodes.find(
+      (node) =>
+        node?.role === "AXButton" &&
+        (node.title === "打开档案" || node.desc === "打开档案" || textOf(node).includes("打开档案")),
+    ) ?? null
   );
+}
+
+function findMemoryTab(nodes) {
+  const roles = new Set(["AXTab", "AXRadioButton", "AXButton"]);
+  const matches = nodes.filter((node) => {
+    if (!roles.has(node?.role)) return false;
+    const raw = (node?.title ?? node?.value ?? node?.desc ?? "").trim();
+    return raw === "记忆" || /^记忆\s*\(\d+\)$/u.test(raw);
+  });
   return matches.at(-1) ?? null;
 }
 
-function findMemoryRow(nodes) {
-  // 列表是表格：优先 AXRow/AXCell，其次按 seed 内容文本定位可点击单元格。
-  const rowRoles = new Set(["AXRow", "AXOutlineRow", "AXCell"]);
-  const candidateTexts = ["陈九斤", "灯楼", "井底回声", "潮汐账页"];
-  const rows = nodes.filter((node) => rowRoles.has(node?.role) && candidateTexts.some((text) => textOf(node).includes(text)));
-  if (rows.length > 0) return rows[0];
-  const textNodes = nodes.filter(
-    (node) => node?.role === "AXStaticText" && candidateTexts.some((text) => textOf(node).includes(text)),
+function findViewDetailButton(nodes) {
+  return (
+    nodes.find(
+      (node) =>
+        node?.role === "AXButton" &&
+        (node.title === "查看详情" || textOf(node).includes("查看详情")),
+    ) ?? null
   );
-  return textNodes[0] ?? null;
 }
 
 async function openMemoryPage(attempts) {
-  const nodes = harness.dumpNodes();
-  const entry = findMemoryNav(nodes);
-  attempts.push({ step: "find_memory_entry", ok: Boolean(entry), role: entry?.role ?? null, title: entry?.title ?? null });
-  if (!entry) throw new Error("memory_entry_not_found");
-  await harness.runStep("maintenance", "open_memory_page", () => {
-    harness.safeClick(entry, `${FLOW_LABEL}:open_memory`);
+  let nodes = harness.dumpNodes();
+  const archiveAlreadyOpen = nodes.some(
+    (node) => node?.role === "AXStaticText" && textOf(node).includes("作品档案"),
+  );
+  if (!archiveAlreadyOpen) {
+    const openBtn = findArchiveOpenButton(nodes);
+    attempts.push({
+      step: "find_archive_open",
+      ok: Boolean(openBtn),
+      role: openBtn?.role ?? null,
+      title: openBtn?.title ?? null,
+    });
+    if (!openBtn) throw new Error("archive_open_button_not_found");
+    await harness.runStep("maintenance", "open_archive_panel", () => {
+      harness.safeClick(openBtn, `${FLOW_LABEL}:open_archive`);
+    });
+    await harness.pollAx(
+      (text) => text.includes("作品档案"),
+      20_000,
+      `${FLOW_LABEL}:archive_panel_ready`,
+    );
+    nodes = harness.dumpNodes();
+  }
+
+  const tab = findMemoryTab(nodes);
+  attempts.push({
+    step: "find_memory_tab",
+    ok: Boolean(tab),
+    role: tab?.role ?? null,
+    title: tab?.title ?? null,
   });
-  await harness.pollAx((text) => text.includes("记忆管理"), 20_000, `${FLOW_LABEL}:memory_list_ready`);
+  if (!tab) throw new Error("memory_tab_not_found");
+  await harness.runStep("maintenance", "open_memory_tab", () => {
+    harness.safeClick(tab, `${FLOW_LABEL}:open_memory_tab`);
+  });
+  await harness.pollAx(
+    (text) => text.includes("记忆治理"),
+    20_000,
+    `${FLOW_LABEL}:memory_list_ready`,
+  );
   attempts.push({ step: "memory_list_ready", ok: true });
 }
 
 async function openMemoryDetail(attempts) {
-  await harness.runStep("maintenance", "select_memory_row", () => {
+  await harness.runStep("maintenance", "select_memory_detail", () => {
     const nodes = harness.dumpNodes();
-    const row = findMemoryRow(nodes);
-    attempts.push({ step: "find_memory_row", ok: Boolean(row), role: row?.role ?? null, title: row?.title ?? null });
-    if (!row) throw new Error("memory_row_not_found");
-    harness.safeClick(row, `${FLOW_LABEL}:select_memory`);
+    const button = findViewDetailButton(nodes);
+    attempts.push({
+      step: "find_memory_detail_button",
+      ok: Boolean(button),
+      role: button?.role ?? null,
+      title: button?.title ?? null,
+    });
+    if (!button) throw new Error("memory_detail_button_not_found");
+    harness.safeClick(button, `${FLOW_LABEL}:select_memory`);
   });
-  await harness.pollAx((text) => text.includes("记忆详情"), 20_000, `${FLOW_LABEL}:memory_detail_ready`);
+  await harness.pollAx(
+    (text) => text.includes("记忆详情"),
+    20_000,
+    `${FLOW_LABEL}:memory_detail_ready`,
+  );
   attempts.push({ step: "memory_detail_ready", ok: true });
 }
 

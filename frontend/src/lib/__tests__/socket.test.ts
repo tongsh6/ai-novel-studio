@@ -2,6 +2,60 @@
 
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import type { Channel, Push } from "phoenix";
+import {
+  UserMessageSubmissionSchema,
+  type UserMessageSubmission,
+} from "../../generated/foundation/user_message_submission";
+
+const tauriOutboxState = vi.hoisted(() => ({
+  store: new Map<string, string>(),
+  failSave: false,
+}));
+
+function immutableSubmission(message: UserMessageSubmission): string {
+  const payload = UserMessageSubmissionSchema.parse(message);
+  delete payload.delivery_status;
+  delete payload.rejection_reason;
+  return JSON.stringify(payload);
+}
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn((command: string, args?: Record<string, unknown>) => {
+    if (command === "save_user_message") {
+      if (tauriOutboxState.failSave) {
+        return Promise.reject(new Error("disk full"));
+      }
+      const message = UserMessageSubmissionSchema.parse(args?.message);
+      const key = `${message.work_id}.${message.session_id}.${message.turn_id}`;
+      const existing = tauriOutboxState.store.get(key);
+      if (
+        existing &&
+        immutableSubmission(UserMessageSubmissionSchema.parse(JSON.parse(existing))) !==
+          immutableSubmission(message)
+      ) {
+        return Promise.reject(new Error("message identity conflict"));
+      }
+      if (!existing || message.delivery_status === "rejected") {
+        tauriOutboxState.store.set(key, JSON.stringify(message));
+      }
+      return Promise.resolve();
+    }
+    if (command === "list_user_messages") {
+      const prefix = `${String(args?.workId)}.${String(args?.sessionId)}.`;
+      const entries: unknown[] = [];
+      for (const [key, value] of tauriOutboxState.store.entries()) {
+        if (key.startsWith(prefix)) entries.push(JSON.parse(value));
+      }
+      return Promise.resolve(entries);
+    }
+    if (command === "remove_user_message") {
+      const key = `${String(args?.workId)}.${String(args?.sessionId)}.${String(args?.turnId)}`;
+      tauriOutboxState.store.delete(key);
+      return Promise.resolve();
+    }
+    return Promise.reject(new Error(`unexpected command: ${command}`));
+  }),
+}));
 
 import {
   createSocket,
@@ -76,18 +130,9 @@ describe("joinWorkspace", () => {
 });
 
 describe("sendMessage", () => {
-  let store: Map<string, string>;
   beforeEach(() => {
-    store = new Map();
-    vi.stubGlobal("localStorage", {
-      get length() {
-        return store.size;
-      },
-      key: (n: number) => [...store.keys()][n] ?? null,
-      getItem: (key: string) => store.get(key) ?? null,
-      setItem: (key: string, value: string) => store.set(key, value),
-      removeItem: (key: string) => store.delete(key),
-    });
+    tauriOutboxState.store = new Map();
+    tauriOutboxState.failSave = false;
   });
   afterEach(() => vi.unstubAllGlobals());
 
@@ -214,14 +259,7 @@ describe("sendMessage", () => {
     });
     expect(await pendingUserMessages("work-b", "session-a")).toEqual([]);
     expect(await pendingUserMessages("work-a", "session-b")).toEqual([]);
-    vi.stubGlobal("localStorage", {
-      setItem() {
-        throw new Error("disk full");
-      },
-      getItem() {
-        return null;
-      },
-    });
+    tauriOutboxState.failSave = true;
     await expect(sendMessage(ch, "保留", "work-a", "session-a")).rejects.toMatchObject({
       kind: "storage",
     });
@@ -280,7 +318,7 @@ describe("sendMessage", () => {
       agent_run_state: { status: "failed" },
     });
     expect((await retry).agent_run_state?.status).toBe("failed");
-    await vi.waitFor(() => expect(store.size).toBe(0));
+    await vi.waitFor(() => expect(tauriOutboxState.store.size).toBe(0));
     expect(submissionIsSettled({ received: true, runtime_live: true })).toBe(false);
     expect(submissionIsSettled({ received: true, runtime_live: false })).toBe(true);
   });

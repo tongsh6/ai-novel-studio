@@ -227,7 +227,7 @@ test("反例：状态/维度内部 code 泄漏 → D2/D3 fail", () => {
 test("反例：状态/维度展示缺失 → D2/D3 fail", () => {
   const statusMissing = evaluateMemoryDetail(
     baseArgs({
-      scan: memoryScan({ list: "记忆管理\n", detail: "记忆详情\n整部作品\n来源类型: 作者创建\n创建: 2026-11-04 10:00\n" }),
+      scan: memoryScan({ list: "记忆治理\n", detail: "记忆详情\n整部作品\n来源类型: 作者创建\n创建: 2026-11-04 10:00\n" }),
     }),
   );
   assert.equal(statusMissing.checks.D2_memory_status_display.ok, false);
@@ -235,7 +235,7 @@ test("反例：状态/维度展示缺失 → D2/D3 fail", () => {
 
   const typeMissing = evaluateMemoryDetail(
     baseArgs({
-      scan: memoryScan({ list: "记忆管理\n", detail: "记忆详情\n已确认\n整部作品\n来源类型: 作者创建\n创建: 2026-11-04 10:00\n" }),
+      scan: memoryScan({ list: "记忆治理\n", detail: "记忆详情\n已确认\n整部作品\n来源类型: 作者创建\n创建: 2026-11-04 10:00\n" }),
     }),
   );
   assert.equal(typeMissing.checks.D3_memory_dimensions_display.ok, false);
@@ -280,7 +280,7 @@ test("反例：全类别扫描命中 / 导航缺失 / 清理失败 → D1/D7/D8 
     ["prose_writing", "工作过程"],
   );
   const navDetailMissing = evaluateMemoryDetail(
-    baseArgs({ scan: memoryScan({ list: "记忆管理", detail: "普通内容" }) }),
+    baseArgs({ scan: memoryScan({ list: "记忆治理", detail: "普通内容" }) }),
   );
   assert.equal(navDetailMissing.checks.D7_navigation_visible.ok, false);
   assert.equal(navDetailMissing.checks.D7_navigation_visible.reason, "memory_detail_not_visible");
@@ -357,7 +357,7 @@ test("中文展示表按实际 SSOT 数据枚举：四 domain 全部展示值被
 test("D1 全类别扫描：真实文件中的协议码与中文内部术语仍被扫描", () => {
   const dir = tempDir("b71-memory-scan-");
   try {
-    fs.writeFileSync(path.join(dir, "memory-list.text.txt"), "记忆管理\n工作过程\n");
+    fs.writeFileSync(path.join(dir, "memory-list.text.txt"), "记忆治理\n工作过程\n");
     fs.writeFileSync(
       path.join(dir, "memory-detail.ax.txt"),
       "\t\t0/0/0/0/0/1 AXStaticText, Value: prose_writing\n",

@@ -5,6 +5,8 @@
 > 2026-06-21 文件级重算结论：AU-09 当时为 **文件级可交付 / P1 后续登记**。14 个场景中，10/14 已验收、1/14 已测试、3/14 部分实现；P0 缺口已关闭，当时可进入 AU-10。2026-06-21 的“已验收”只以 `scripts/tauri_slice_verify.sh --list` 中可复跑的 AU-09 入口和 quality manifest 为准：`au09-memory-create-recall`、`au09-memory-management-entry`、`au09-memory-trace-roundtrip`、`au09-adopt-setting-recall`、`au09-character-dossier-roundtrip`、`au09-validity-window-recall`、`au09-cross-work-memory-isolation`、`au09-au03-session-memory-layering`。历史 `au09-archive-real-data` / `au09-memory-recall-context` artifact 只作为演进背景，不再单独支撑当前 runnable truth。
 >
 > 2026-06-22 二轮缺口收敛结论：不回退 2026-06-21 文件级可交付判断。10 个当前 AU-09 quality/Tauri 入口已串行复跑通过；`au09-memory-management-filter-matrix` 关闭 SC-AU09-B2 当前可见 keyword/type/scope/status/locked/组合筛选真实页面矩阵，`au09-archive-stats-current` 关闭 SC-AU09-A1 完整 archive stats/detail current driver。AU-09 当前为 12/14 已验收、2/14 部分实现；普通旧 turn scoped query 已由 AU-07 `au07-persisted-trace-query` 回填；剩余 P1 为 SC-AU09-A3 持久 adoption inbox / pending archive view、SC-AU09-D2 developer replay / partial-multi-type replay UI / 完整 MemoryTrace-StateTrace 聚合。SC-AU09-B2 的排序/分页/limit UI 深化降为 P2，不作为本轮 P1 blocker。
+>
+> 2026-11-30 桌面原生与作品档案收口更新：Phase 0 临时独立「记忆」页（`MemoryListPage` / `MemoryCreateDialog` / `MemoryDetailDrawer`）及绕过采纳管道的手写创建入口已移除；受治记忆列表、筛选、详情、引用记录与生命周期动作（锁定/解锁/标记过期/归档）统一收口至工作台「作品档案 → 记忆」（`docs/design/ui/43-structure-panel.md` §5.0.8），新增或修订设定统一经对话候选与采纳管道进入档案。浏览器 Chromium 验收入口已全部退役，现行桌面原生回归由 `native_b71_memory_detail_drive.mjs` 与 `native_b71_drive.mjs` 承接。
 
 ---
 

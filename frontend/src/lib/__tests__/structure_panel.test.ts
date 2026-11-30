@@ -270,4 +270,15 @@ describe("StructurePanel available action contract", () => {
     expect(html).toContain("提出修改");
     expect(html).toContain("disabled");
   });
+
+  it("exposes governed memory tab inside StructurePanel without manual bypass creation", () => {
+    const html = renderPanel(() => ({ enabled: true }), []);
+
+    expect(html).toContain(STRUCTURE_PANEL.tabs.memory);
+    expect(STRUCTURE_PANEL.memory.sectionTitle).toBe("记忆治理");
+    expect(STRUCTURE_PANEL.memory.detailTitle).toBe("记忆详情");
+    expect(STRUCTURE_PANEL.panelActions.memory.label).toBe("发起设定修订");
+    expect(STRUCTURE_PANEL.panelActions.memory.hint).toContain("不提供旁路手写写入");
+    expect(html).not.toContain("新建记忆");
+  });
 });

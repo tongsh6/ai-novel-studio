@@ -1,7 +1,7 @@
-// Design: docs/design/ui/43-structure-panel.md §4.3
+// Design: docs/design/ui/43-structure-panel.md §4.3 / §5.0.8
 // Prototype: novel-studio.pen → 43§5-structure-panel-expanded (ATnmR)
 import type { CharacterData, MemoryItemData } from "./socket";
-import { displayName } from "./authorVisible";
+import { displayCodes, displayName } from "./authorVisible";
 import { STRUCTURE_PANEL } from "./copy";
 
 export type ArchiveDetailItem =
@@ -13,40 +13,23 @@ export interface ArchiveDetailRow {
   value: string;
 }
 
+export type MemoryStatusTone = "confirmed" | "stabilized" | "draft" | "conflicted" | "terminal";
+
+const TERMINAL_STATUSES = new Set(["SUPERSEDED", "DEPRECATED", "ARCHIVED"]);
+
+/** 内部引用标签前缀（候选/候选集/决策/调用等）——作者可见面不展示原值。 */
+const INTERNAL_REF_TAG_PREFIX =
+  /^(candidate:|candidate_set:|decision:|pcall:|prun:|trace:|artifact:|behavior:|frame:|plan:)/;
+
 function nonEmpty(value: string | null | undefined): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
 }
 
-function labelFromMap(
-  labels: Record<string, string>,
-  value: string | null | undefined,
-): string | null {
-  const normalized = nonEmpty(value);
-  if (!normalized) return null;
-  return labels[normalized] ?? normalized;
-}
-
 function formatNumber(value: number | null | undefined): string | null {
   if (typeof value !== "number" || Number.isNaN(value)) return null;
-  return value.toFixed(2);
-}
-
-function formatDate(value: string | null | undefined): string | null {
-  const normalized = nonEmpty(value);
-  if (!normalized) return null;
-
-  const date = new Date(normalized);
-  if (Number.isNaN(date.getTime())) return normalized;
-
-  return new Intl.DateTimeFormat("zh-CN", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(date);
+  return Number.isInteger(value) ? String(value) : value.toFixed(2);
 }
 
 function pushRow(rows: ArchiveDetailRow[], label: string, value: string | null): void {
@@ -54,8 +37,119 @@ function pushRow(rows: ArchiveDetailRow[], label: string, value: string | null):
   rows.push({ label, value });
 }
 
-export function memoryTypeLabel(value: string): string {
-  return labelFromMap(STRUCTURE_PANEL.memoryTypeLabels, value) ?? value;
+export function memoryTypeLabel(value: string | null | undefined): string {
+  return displayName("memory_type", value ?? "");
+}
+
+export function memoryStatusLabel(value: string | null | undefined): string {
+  return displayName("memory_status", value ?? "");
+}
+
+export function memoryScopeLabel(value: string | null | undefined): string {
+  return displayName("memory_scope", value ?? "");
+}
+
+export function memorySourceLabel(value: string | null | undefined): string {
+  return displayName("memory_source_type", value ?? "");
+}
+
+export function memoryReferenceSceneLabel(scene: string | null | undefined): string {
+  const normalized = nonEmpty(scene);
+  if (!normalized) return STRUCTURE_PANEL.memory.traceSceneFallback;
+  return (
+    STRUCTURE_PANEL.memory.traceSceneLabels[normalized] ??
+    STRUCTURE_PANEL.memory.traceSceneFallback
+  );
+}
+
+const DIALOGUE_MATCHED_PREFIX = "dialogue recall matched author input:";
+
+export function memoryReferenceReasonLabel(reason: string | null | undefined): string {
+  const normalized = nonEmpty(reason);
+  if (!normalized) return STRUCTURE_PANEL.memory.traceNoReason;
+  if (normalized === "dialogue context recall") {
+    return STRUCTURE_PANEL.memory.traceDialogueRecall;
+  }
+  if (normalized.startsWith(DIALOGUE_MATCHED_PREFIX)) {
+    const snippet = normalized.slice(DIALOGUE_MATCHED_PREFIX.length).trim();
+    return snippet
+      ? STRUCTURE_PANEL.memory.traceDialogueMatched(snippet)
+      : STRUCTURE_PANEL.memory.traceDialogueRecall;
+  }
+  return normalized;
+}
+
+const KNOWN_MEMORY_TAG_CODES = new Set(displayCodes("memory_tag"));
+const ASCII_MACHINE_TAG = /^[A-Za-z0-9_.:-]+$/;
+
+/** 记忆标签的作者可见化：内部引用与未知机器码隐藏，已登记语义码走 SSOT，作者中文标签保留原文。 */
+export function memoryTagLabel(tag: string): string | null {
+  const trimmed = nonEmpty(tag);
+  if (!trimmed) return null;
+  const normalized = trimmed.replace(/^candidate_set:candidate_set:/, "candidate_set:");
+  if (INTERNAL_REF_TAG_PREFIX.test(normalized)) {
+    return null;
+  }
+  if (KNOWN_MEMORY_TAG_CODES.has(normalized)) {
+    return displayName("memory_tag", normalized);
+  }
+  if (ASCII_MACHINE_TAG.test(normalized)) {
+    return null;
+  }
+  return normalized;
+}
+
+export function visibleMemoryTags(tags: string[] | null | undefined): string[] {
+  if (!Array.isArray(tags)) return [];
+  return tags
+    .map((tag) => memoryTagLabel(tag))
+    .filter((label): label is string => label !== null && label.trim().length > 0);
+}
+
+/** ISO 时间 → 本地可读时间 YYYY-MM-DD HH:mm（作者可见面不展示原始 ISO 串）。 */
+export function formatMemoryTime(value: string | null | undefined): string | null {
+  const normalized = nonEmpty(value);
+  if (!normalized) return null;
+  const date = new Date(normalized);
+  if (Number.isNaN(date.getTime())) return null;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+export function isTerminalMemory(status: string | null | undefined): boolean {
+  return typeof status === "string" && TERMINAL_STATUSES.has(status);
+}
+
+export function memoryStatusTone(status: string | null | undefined): MemoryStatusTone {
+  switch (status) {
+    case "CONFIRMED":
+      return "confirmed";
+    case "STABILIZED":
+      return "stabilized";
+    case "CONFLICTED":
+      return "conflicted";
+    case "DEPRECATED":
+    case "ARCHIVED":
+    case "SUPERSEDED":
+      return "terminal";
+    case "DRAFT":
+    default:
+      return "draft";
+  }
+}
+
+export function isMemoryRecalled(
+  memory: Pick<MemoryItemData, "status" | "recallable">,
+): boolean {
+  return memory.recallable !== false && !isTerminalMemory(memory.status);
+}
+
+export function memoryRecallLabel(
+  memory: Pick<MemoryItemData, "status" | "recallable">,
+): string {
+  return isMemoryRecalled(memory)
+    ? STRUCTURE_PANEL.detailValues.recallable
+    : STRUCTURE_PANEL.detailValues.notRecallable;
 }
 
 export function archiveDetailTitle(detail: ArchiveDetailItem): string {
@@ -85,32 +179,27 @@ export function archiveDetailRows(detail: ArchiveDetailItem): ArchiveDetailRow[]
       detail.item.aliases.length > 0 ? detail.item.aliases.join("、") : null,
     );
     pushRow(rows, STRUCTURE_PANEL.detailRows.state, STRUCTURE_PANEL.detailValues.adopted);
-    pushRow(rows, STRUCTURE_PANEL.detailRows.updatedAt, formatDate(detail.item.updated_at));
+    pushRow(rows, STRUCTURE_PANEL.detailRows.updatedAt, formatMemoryTime(detail.item.updated_at));
     return rows;
   }
 
   pushRow(
     rows,
-    STRUCTURE_PANEL.detailRows.type,
-    labelFromMap(STRUCTURE_PANEL.memoryTypeLabels, detail.item.type),
+    STRUCTURE_PANEL.detailRows.state,
+    detail.item.status ? memoryStatusLabel(detail.item.status) : null,
   );
+  pushRow(rows, STRUCTURE_PANEL.detailRows.type, memoryTypeLabel(detail.item.type));
   pushRow(
     rows,
     STRUCTURE_PANEL.detailRows.scope,
-    labelFromMap(STRUCTURE_PANEL.memoryScopeLabels, detail.item.scope),
+    detail.item.scope ? memoryScopeLabel(detail.item.scope) : null,
   );
   pushRow(
     rows,
     STRUCTURE_PANEL.detailRows.source,
-    labelFromMap(STRUCTURE_PANEL.sourceTypeLabels, detail.item.source_type),
+    detail.item.source_type ? memorySourceLabel(detail.item.source_type) : null,
   );
-  pushRow(
-    rows,
-    STRUCTURE_PANEL.detailRows.state,
-    detail.item.recallable === false
-      ? STRUCTURE_PANEL.detailValues.notRecallable
-      : STRUCTURE_PANEL.detailValues.recallable,
-  );
+  pushRow(rows, STRUCTURE_PANEL.detailRows.recall, memoryRecallLabel(detail.item));
   pushRow(rows, STRUCTURE_PANEL.detailRows.weight, formatNumber(detail.item.weight));
   pushRow(rows, STRUCTURE_PANEL.detailRows.confidence, formatNumber(detail.item.confidence));
   pushRow(
@@ -119,17 +208,20 @@ export function archiveDetailRows(detail: ArchiveDetailItem): ArchiveDetailRow[]
     String(detail.item.reference_count ?? 0),
   );
   pushRow(rows, STRUCTURE_PANEL.detailRows.version, String(detail.item.version ?? 1));
-  pushRow(
-    rows,
-    STRUCTURE_PANEL.detailRows.tags,
-    detail.item.tags.length > 0 ? detail.item.tags.join("、") : null,
-  );
+  const cleanTags = visibleMemoryTags(detail.item.tags);
+  pushRow(rows, STRUCTURE_PANEL.detailRows.tags, cleanTags.length > 0 ? cleanTags.join("、") : null);
   pushRow(
     rows,
     STRUCTURE_PANEL.detailRows.protection,
     detail.item.locked ? STRUCTURE_PANEL.detailValues.locked : null,
   );
-  pushRow(rows, STRUCTURE_PANEL.detailRows.updatedAt, formatDate(detail.item.updated_at));
+  pushRow(rows, STRUCTURE_PANEL.detailRows.createdAt, formatMemoryTime(detail.item.created_at));
+  pushRow(rows, STRUCTURE_PANEL.detailRows.updatedAt, formatMemoryTime(detail.item.updated_at));
+  pushRow(
+    rows,
+    STRUCTURE_PANEL.detailRows.lastReferencedAt,
+    formatMemoryTime(detail.item.last_referenced_at),
+  );
 
   return rows;
 }

@@ -15,34 +15,32 @@ defmodule NovelWeb.MemoriesControllerTest do
     %{work: work}
   end
 
-  test "POST and GET /api/works/:work_id/memories use the memoryApi response shape", %{
+  test "GET /api/works/:work_id/memories lists and filters governed memories", %{
     conn: conn,
     work: work
   } do
-    conn =
-      post(conn, "/api/works/#{work.id}/memories", %{
+    {:ok, memory} =
+      MemoryManagementService.create(work.id, %{
         "content" => "林瑶失踪与灵源矿区有关",
         "summary" => "林瑶矿区线索",
         "type" => MemoryType.foreshadowing(),
         "scope" => "WORK",
-        "source_type" => MemorySourceType.author_created()
+        "source_type" => MemorySourceType.author_confirmed()
       })
 
-    body = json_response(conn, 201)
-    assert body["ok"] == true
-    assert body["data"]["work_id"] == work.id
-    assert body["data"]["status"] == MemoryStatus.draft()
-    memory_id = body["data"]["id"]
+    {:ok, confirmed} = MemoryManagementService.confirm(work.id, memory.id)
 
-    conn = get(build_conn(), "/api/works/#{work.id}/memories", %{"keyword" => "灵源"})
+    conn = get(conn, "/api/works/#{work.id}/memories", %{"keyword" => "灵源"})
     body = json_response(conn, 200)
 
     assert body["ok"] == true
     assert body["count"] == 1
-    assert [%{"id" => ^memory_id}] = body["data"]
+    assert [%{"id" => id, "status" => status}] = body["data"]
+    assert id == confirmed.id
+    assert status == MemoryStatus.confirmed()
   end
 
-  test "lifecycle endpoints confirm, lock, and deprecate through application guard", %{
+  test "lifecycle endpoints lock, unlock, deprecate, and archive through application guard", %{
     conn: conn,
     work: work
   } do
@@ -51,28 +49,32 @@ defmodule NovelWeb.MemoriesControllerTest do
         "content" => "灵源矿区不能公开进入",
         "type" => MemoryType.world_rule(),
         "scope" => "WORK",
-        "source_type" => MemorySourceType.author_created()
+        "source_type" => MemorySourceType.author_confirmed()
       })
 
-    conn = post(conn, "/api/works/#{work.id}/memories/#{memory.id}/confirm")
-    assert json_response(conn, 200)["data"]["status"] == MemoryStatus.confirmed()
+    {:ok, confirmed} = MemoryManagementService.confirm(work.id, memory.id)
 
-    conn = post(build_conn(), "/api/works/#{work.id}/memories/#{memory.id}/lock")
+    conn = post(conn, "/api/works/#{work.id}/memories/#{confirmed.id}/lock")
     assert json_response(conn, 200)["data"]["locked"] == true
 
-    conn = post(build_conn(), "/api/works/#{work.id}/memories/#{memory.id}/deprecate")
+    conn = post(build_conn(), "/api/works/#{work.id}/memories/#{confirmed.id}/deprecate")
     body = json_response(conn, 422)
     assert body["ok"] == false
     assert body["error"] == "validation_failed"
     assert %{"status" => [_ | _]} = body["errors"]
 
-    conn = post(build_conn(), "/api/works/#{work.id}/memories/#{memory.id}/unlock")
+    conn = post(build_conn(), "/api/works/#{work.id}/memories/#{confirmed.id}/unlock")
     assert json_response(conn, 200)["data"]["locked"] == false
 
-    conn = post(build_conn(), "/api/works/#{work.id}/memories/#{memory.id}/deprecate")
+    conn = post(build_conn(), "/api/works/#{work.id}/memories/#{confirmed.id}/deprecate")
     body = json_response(conn, 200)
     assert body["data"]["status"] == MemoryStatus.deprecated()
     assert body["data"]["locked"] == false
+    assert body["data"]["recallable"] == false
+
+    conn = post(build_conn(), "/api/works/#{work.id}/memories/#{confirmed.id}/archive")
+    body = json_response(conn, 200)
+    assert body["data"]["status"] == MemoryStatus.archived()
     assert body["data"]["recallable"] == false
   end
 
@@ -84,7 +86,7 @@ defmodule NovelWeb.MemoriesControllerTest do
         "content" => "只属于当前作品",
         "type" => MemoryType.world_rule(),
         "scope" => "WORK",
-        "source_type" => MemorySourceType.author_created()
+        "source_type" => MemorySourceType.author_confirmed()
       })
 
     conn = get(conn, "/api/works/#{other_work.id}/memories/#{memory.id}")
@@ -94,14 +96,17 @@ defmodule NovelWeb.MemoriesControllerTest do
     assert body["error"] == "memory_not_found"
   end
 
-  test "recall and references endpoints return JSON-safe DTOs", %{conn: conn, work: work} do
+  test "references endpoint returns JSON-safe DTOs and missing work returns 404", %{
+    conn: conn,
+    work: work
+  } do
     {:ok, memory} =
       MemoryManagementService.create(work.id, %{
         "content" => "林烬会因为林瑶去灵源矿区",
         "summary" => "林瑶和灵源矿区有关",
         "type" => MemoryType.plot_fact(),
         "scope" => "WORK",
-        "source_type" => MemorySourceType.author_created()
+        "source_type" => MemorySourceType.author_confirmed()
       })
 
     {:ok, confirmed} = MemoryManagementService.confirm(work.id, memory.id)
@@ -114,27 +119,18 @@ defmodule NovelWeb.MemoriesControllerTest do
         reference_reason: "作者询问矿区动机"
       })
 
-    conn =
-      post(conn, "/api/works/#{work.id}/memories/recall", %{
-        "query" => "林烬为什么要去灵源矿区？"
-      })
-
+    conn = get(conn, "/api/works/#{work.id}/memories/#{confirmed.id}/references")
     body = json_response(conn, 200)
     assert body["ok"] == true
-    assert body["data"]["candidate_count"] == 1
-    assert body["data"]["text"] =~ "灵源矿区"
+    assert body["count"] == 3
 
-    conn = get(build_conn(), "/api/works/#{work.id}/memories/#{memory.id}/references")
-    body = json_response(conn, 200)
-    assert Enum.any?(body["data"], &(&1["reference_reason"] == "作者询问矿区动机"))
-  end
+    assert Enum.any?(body["data"], fn entry ->
+             entry["reference_scene"] == "recall" and
+               entry["reference_reason"] == "作者询问矿区动机"
+           end)
 
-  test "missing work returns frontend-compatible error shape", %{conn: conn} do
     missing_work_id = Ecto.UUID.generate()
-
-    conn = get(conn, "/api/works/#{missing_work_id}/memories")
-    body = json_response(conn, 404)
-
-    assert body == %{"ok" => false, "error" => "work_not_found"}
+    conn = get(build_conn(), "/api/works/#{missing_work_id}/memories")
+    assert json_response(conn, 404)["error"] == "work_not_found"
   end
 end

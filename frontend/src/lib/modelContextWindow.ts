@@ -1,6 +1,5 @@
 // B85: context-window runtime decoding and desktop preference commands.
 // Design: desktop §6.1 / 46 §9.10. No store, default table, or provider switching.
-import { isTauri } from "./env";
 import { PROVIDER_IDS, type ProviderId } from "./modelProviderIdentity";
 
 export interface ContextWindowRuntime {
@@ -53,8 +52,7 @@ function savedContextWindow(raw: unknown, provider: ProviderId): SavedContextWin
 }
 
 export async function getModelContextWindow(provider: ProviderId): Promise<SavedContextWindow> {
-  if (!isTauri || !PROVIDER_IDS.includes(provider))
-    throw new Error("Desktop context settings unavailable");
+  if (!PROVIDER_IDS.includes(provider)) throw new Error("Desktop context settings unavailable");
   return savedContextWindow(await invokeTauri("get_model_context_window", { provider }), provider);
 }
 
@@ -62,8 +60,7 @@ export async function setModelContextWindow(
   provider: ProviderId,
   window: number | null,
 ): Promise<SavedContextWindow> {
-  if (!isTauri || !PROVIDER_IDS.includes(provider))
-    throw new Error("Desktop context settings unavailable");
+  if (!PROVIDER_IDS.includes(provider)) throw new Error("Desktop context settings unavailable");
   if (window !== null && !validWindow(window)) throw new Error("Invalid context window");
   return savedContextWindow(
     await invokeTauri("set_model_context_window", { provider, window }),

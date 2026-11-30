@@ -266,6 +266,23 @@ work 级 payload 无 ref）。改写为就地三 textarea 编辑，语义与 §5
   `frontend/src/lib/__tests__/planNextVolume.test.ts`）。
 - 原型：`novel-studio.pen → 43§5-structure-panel-expanded (ATnmR)`（沿用展开态档案面板）。
 
+### 5.0.8 记忆治理收口（2026-11-30，移除独立记忆页）
+
+Phase 0 临时独立顶栏「记忆」模式（`MemoryListPage` / `MemoryCreateDialog` / `MemoryDetailDrawer`
+及绕过采纳管道的手写创建、直接确认、手动改权重/有效窗入口）已退役，全部受治记忆（governed
+memory）的查阅、引用溯源与生命周期治理收口至 `StructurePanel` 的「记忆」tab：
+
+- **位置与操作边界**：`StructurePanel` 新增「记忆」tab（`STRUCTURE_PANEL.tabs.memory`），读取当前
+  作品 `GET /api/works/:work_id/memories`，支持关键词搜索与状态筛选（消费 `display_names.json`
+  `memory_status` SSOT）。面板不提供旁路手写新建或直接改写内容——新增或修订设定统一走底部
+  「发起设定修订」回到对话区生成待采纳候选（§3 / ADR-0019 INV-1）。
+- **记忆详情与生命周期治理**：在「记忆」「伏笔」「经验规则」tab 点击「查看详情」均展开统一的
+  「记忆详情」块：四维属性（状态/类型/范围/来源类型）经 `authorVisible.ts` `displayName` 展示，
+  内部引用前缀标签（`candidate:*` / `candidate_set:*` / `decision:*` 等）自动过滤，时间统一为
+  `YYYY-MM-DD HH:mm`；支持锁定/解锁、标记过期、归档（已锁定时禁用终态动作并给出提示），并按需读取
+  `GET /api/works/:work_id/memories/:id/references` 展示「版本关系」与「引用记录」。
+- 原型：`novel-studio.pen → 43§5-structure-panel-expanded (ATnmR)`。
+
 ### 5.1 Experience 模块边界
 
 | 对象 | 面板呈现 | 可操作性 |

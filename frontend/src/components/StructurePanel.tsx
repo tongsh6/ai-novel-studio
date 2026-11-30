@@ -1,4 +1,4 @@
-// Design: docs/design/ui/43-structure-panel.md §5（模块 9「脉络」见 §5.0.1，角色归并见 §5.0.2，本章使命见 §5.0.3，本轮规划使命见 §5.0.4，场次计划见 §5.0.5，卷蓝图见 §5.0.6，规划下一卷见 §5.0.7）
+// Design: docs/design/ui/43-structure-panel.md §5（模块 9「脉络」见 §5.0.1，角色归并见 §5.0.2，本章使命见 §5.0.3，本轮规划使命见 §5.0.4，场次计划见 §5.0.5，卷蓝图见 §5.0.6，规划下一卷见 §5.0.7，记忆治理收口见 §5.0.8）
 // Prototype: novel-studio.pen → 43§5-structure-panel-expanded (ATnmR)
 // Prototype: novel-studio.pen → 43§5-9-threads-panel (uyZGw)
 import * as Dialog from "@radix-ui/react-dialog";
@@ -10,11 +10,29 @@ import {
   archiveDetailRows,
   archiveDetailSummary,
   archiveDetailTitle,
+  formatMemoryTime,
+  isTerminalMemory,
+  memoryRecallLabel,
+  memoryReferenceReasonLabel,
+  memoryReferenceSceneLabel,
+  memoryScopeLabel,
+  memoryStatusLabel,
   memoryTypeLabel,
+  visibleMemoryTags,
 } from "../lib/archiveDetail";
 import type { ArchiveDetailItem } from "../lib/archiveDetail";
-import { displayName } from "../lib/authorVisible";
+import { displayCodes, displayName } from "../lib/authorVisible";
 import { STRUCTURE_PANEL } from "../lib/copy";
+import {
+  archiveMemory,
+  deprecateMemory,
+  getMemoryReferences,
+  listMemories,
+  lockMemory,
+  unlockMemory,
+  type MemoryItem,
+  type ReferenceLog,
+} from "../lib/memoryApi";
 import { adoptionEffectNotice } from "../lib/workbenchActions";
 import {
   isFindingFactInventoryAction,
@@ -82,7 +100,14 @@ interface Props {
   onReviewPendingChange?: (count: number) => void;
 }
 
-type TabType = "overview" | "outline" | "character" | "foreshadowing" | "rule" | "ledger";
+type TabType =
+  | "overview"
+  | "outline"
+  | "character"
+  | "foreshadowing"
+  | "rule"
+  | "memory"
+  | "ledger";
 type SelectedArchiveItem = { kind: "character"; id: string } | { kind: "memory"; id: string };
 type PendingTabType = TabType;
 
@@ -173,7 +198,10 @@ function profileRows(profile: WorkProfile | null): { label: string; value: strin
     },
     { label: STRUCTURE_PANEL.profile.serialForm, value: profileText(profile?.serial_form) },
     { label: STRUCTURE_PANEL.profile.revision, value: profileText(profile?.revision) },
-    { label: STRUCTURE_PANEL.profile.updatedAt, value: profileText(profile?.updated_at) },
+    {
+      label: STRUCTURE_PANEL.profile.updatedAt,
+      value: formatMemoryTime(profile?.updated_at) ?? profileText(profile?.updated_at),
+    },
   ];
 }
 
@@ -371,6 +399,13 @@ export function StructurePanel({
   const [archiveLoading, setArchiveLoading] = useState(false);
   const [archiveError, setArchiveError] = useState(false);
   const [selectedArchiveItem, setSelectedArchiveItem] = useState<SelectedArchiveItem | null>(null);
+  const [governedMemories, setGovernedMemories] = useState<MemoryItem[]>([]);
+  const [memoryKeyword, setMemoryKeyword] = useState("");
+  const [memoryStatusFilter, setMemoryStatusFilter] = useState("");
+  const [memoryRefs, setMemoryRefs] = useState<ReferenceLog[]>([]);
+  const [memoryRefsLoading, setMemoryRefsLoading] = useState(false);
+  const [memoryActionBusy, setMemoryActionBusy] = useState(false);
+  const [memoryActionError, setMemoryActionError] = useState<string | null>(null);
   const context = useAppStore((s) => s.context);
   const channel = useAppStore((s) => s.channel);
 
@@ -842,7 +877,8 @@ export function StructurePanel({
     toc != null ||
     characters.length > 0 ||
     foreshadowing.length > 0 ||
-    rules.length > 0;
+    rules.length > 0 ||
+    governedMemories.length > 0;
 
   useEffect(() => {
     if (!isOpen || !channel || !context.workId) return;
@@ -860,6 +896,11 @@ export function StructurePanel({
         setCharacters([]);
         setForeshadowing([]);
         setRules([]);
+        setGovernedMemories([]);
+        setMemoryKeyword("");
+        setMemoryStatusFilter("");
+        setMemoryRefs([]);
+        setMemoryActionError(null);
         setStats(null);
         setProfile(null);
         setLedgerThreads(null);
@@ -893,6 +934,18 @@ export function StructurePanel({
         }),
       getRules(channel, workId)
         .then((data) => !cancelled && setRules(data))
+        .catch(() => {
+          anyFailed = true;
+        }),
+      listMemories(workId)
+        .then((res) => {
+          if (cancelled) return;
+          if (res.ok && Array.isArray(res.data)) {
+            setGovernedMemories(res.data);
+          } else {
+            anyFailed = true;
+          }
+        })
         .catch(() => {
           anyFailed = true;
         }),
@@ -936,6 +989,43 @@ export function StructurePanel({
     };
   }, [isOpen, channel, context.workId, pendingAdoptionCount, profileRetryNonce]);
 
+  const selectedMemoryId = selectedArchiveItem?.kind === "memory" ? selectedArchiveItem.id : null;
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!isOpen || !context.workId || !selectedMemoryId) {
+      void Promise.resolve().then(() => {
+        if (cancelled) return;
+        setMemoryActionError(null);
+        setMemoryRefs([]);
+        setMemoryRefsLoading(false);
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+    const workId = context.workId;
+    void Promise.resolve().then(() => {
+      if (cancelled) return;
+      setMemoryActionError(null);
+      setMemoryRefsLoading(true);
+    });
+    void getMemoryReferences(workId, selectedMemoryId)
+      .then((res) => {
+        if (cancelled) return;
+        setMemoryRefs(res.ok && Array.isArray(res.data) ? res.data : []);
+      })
+      .catch(() => {
+        if (!cancelled) setMemoryRefs([]);
+      })
+      .finally(() => {
+        if (!cancelled) setMemoryRefsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, context.workId, selectedMemoryId]);
+
   if (!isOpen) return null;
 
   const hasWork = context.workId != null;
@@ -948,6 +1038,7 @@ export function StructurePanel({
       (artifact) => pendingArtifactTab(artifact) === "foreshadowing",
     ),
     rule: pendingAdoptions.filter((artifact) => pendingArtifactTab(artifact) === "rule"),
+    memory: pendingAdoptions.filter((artifact) => pendingArtifactTab(artifact) === "memory"),
     ledger: [],
   };
   const tabPendingCount = (tab: PendingTabType) => pendingByTab[tab].length;
@@ -1106,15 +1197,192 @@ export function StructurePanel({
     selectedArchiveItem?.kind === "character"
       ? characters.find((item) => item.id === selectedArchiveItem.id)
       : undefined;
+  const selectedGovernedMemory =
+    selectedArchiveItem?.kind === "memory"
+      ? governedMemories.find((item) => item.id === selectedArchiveItem.id)
+      : undefined;
   const selectedMemory =
     selectedArchiveItem?.kind === "memory"
-      ? [...foreshadowing, ...rules].find((item) => item.id === selectedArchiveItem.id)
+      ? (selectedGovernedMemory ??
+        [...foreshadowing, ...rules].find((item) => item.id === selectedArchiveItem.id))
       : undefined;
   const selectedDetail = selectedCharacter
     ? { kind: "character" as const, item: selectedCharacter }
     : selectedMemory
       ? { kind: "memory" as const, item: selectedMemory }
       : null;
+
+  const runMemoryGovernanceAction = (
+    memoryId: string,
+    action: "lock" | "unlock" | "deprecate" | "archive",
+  ) => {
+    if (!context.workId || memoryActionBusy) return;
+    const workId = context.workId;
+    setMemoryActionBusy(true);
+    setMemoryActionError(null);
+    const runner =
+      action === "lock"
+        ? lockMemory
+        : action === "unlock"
+          ? unlockMemory
+          : action === "deprecate"
+            ? deprecateMemory
+            : archiveMemory;
+    void runner(workId, memoryId)
+      .then((res) => {
+        if (!res.ok) {
+          setMemoryActionError(STRUCTURE_PANEL.memory.actionFailed);
+          return;
+        }
+        if (res.data) {
+          const updated = res.data;
+          setGovernedMemories((prev) =>
+            prev.map((entry) => (entry.id === updated.id ? updated : entry)),
+          );
+        }
+        void listMemories(workId)
+          .then((listRes) => {
+            if (listRes.ok && Array.isArray(listRes.data)) setGovernedMemories(listRes.data);
+          })
+          .catch(() => {});
+        void getMemoryReferences(workId, memoryId)
+          .then((refRes) => {
+            if (refRes.ok && Array.isArray(refRes.data)) setMemoryRefs(refRes.data);
+          })
+          .catch(() => {});
+        if (channel) {
+          void getForeshadowing(channel, workId)
+            .then((data) => setForeshadowing(data))
+            .catch(() => {});
+          void getRules(channel, workId)
+            .then((data) => setRules(data))
+            .catch(() => {});
+          void getWorkStats(channel, workId)
+            .then((data) => setStats(data))
+            .catch(() => {});
+        }
+      })
+      .catch(() => {
+        setMemoryActionError(STRUCTURE_PANEL.memory.actionFailed);
+      })
+      .finally(() => setMemoryActionBusy(false));
+  };
+
+  const resolveRelatedMemory = (ref: string | null | undefined): MemoryItem | undefined => {
+    if (!ref) return undefined;
+    const normalized = ref.replace(/^memory:/, "");
+    return governedMemories.find((entry) => entry.id === normalized);
+  };
+
+  const renderMemoryExtras = (item: MemoryItemData) => {
+    const M = STRUCTURE_PANEL.memory;
+    const newer = resolveRelatedMemory(selectedGovernedMemory?.superseded_by_ref);
+    const older = resolveRelatedMemory(selectedGovernedMemory?.supersedes_ref);
+    const hasRelation = Boolean(
+      selectedGovernedMemory?.superseded_by_ref || selectedGovernedMemory?.supersedes_ref,
+    );
+    const terminal = isTerminalMemory(item.status);
+    const locked = Boolean(item.locked);
+
+    return (
+      <>
+        {hasRelation && (
+          <div className={styles.memoryTraceSection}>
+            <div className={styles.secTitle}>{M.revisionRelationTitle}</div>
+            {selectedGovernedMemory?.superseded_by_ref && (
+              <div className={styles.cardDesc}>
+                {newer ? (
+                  <button
+                    className={styles.btnGhost}
+                    onClick={() => setSelectedArchiveItem({ kind: "memory", id: newer.id })}
+                  >
+                    {`${M.supersededByNewer}：${compactPreview(newer.content, 36)}`}
+                  </button>
+                ) : (
+                  M.supersededByNewer
+                )}
+              </div>
+            )}
+            {selectedGovernedMemory?.supersedes_ref && (
+              <div className={styles.cardDesc}>
+                {older ? (
+                  <button
+                    className={styles.btnGhost}
+                    onClick={() => setSelectedArchiveItem({ kind: "memory", id: older.id })}
+                  >
+                    {`${M.supersedesOlder}：${compactPreview(older.content, 36)}`}
+                  </button>
+                ) : (
+                  M.supersedesOlder
+                )}
+              </div>
+            )}
+          </div>
+        )}
+        <div className={styles.cardActions}>
+          <button
+            className={styles.btnSecondary}
+            disabled={memoryActionBusy}
+            onClick={() => runMemoryGovernanceAction(item.id, locked ? "unlock" : "lock")}
+          >
+            {memoryActionBusy ? M.actionPending : locked ? M.unlockAction : M.lockAction}
+          </button>
+          {!terminal && (
+            <>
+              <button
+                className={styles.btnSecondary}
+                disabled={memoryActionBusy || locked}
+                onClick={() => runMemoryGovernanceAction(item.id, "deprecate")}
+              >
+                {M.deprecateAction}
+              </button>
+              <button
+                className={styles.btnSecondary}
+                disabled={memoryActionBusy || locked}
+                onClick={() => runMemoryGovernanceAction(item.id, "archive")}
+              >
+                {M.archiveAction}
+              </button>
+            </>
+          )}
+        </div>
+        {locked && !terminal && <div className={styles.detailHint}>{M.lockedHint}</div>}
+        {memoryActionError && <div className={styles.footerActionError}>{memoryActionError}</div>}
+        <div className={styles.memoryTraceSection}>
+          <div className={styles.secTitle}>{M.traceTitle}</div>
+          {memoryRefsLoading ? (
+            <div className={styles.detailHint}>{M.traceLoading}</div>
+          ) : memoryRefs.length === 0 ? (
+            <div className={styles.detailHint}>{M.traceEmpty}</div>
+          ) : (
+            <div className={styles.memoryTraceList}>
+              {memoryRefs.map((log) => (
+                <div key={log.id} className={styles.memoryTraceItem}>
+                  <div className={styles.memoryTraceMeta}>
+                    <span>{memoryReferenceSceneLabel(log.reference_scene)}</span>
+                    {formatMemoryTime(log.inserted_at) && (
+                      <span>{formatMemoryTime(log.inserted_at)}</span>
+                    )}
+                  </div>
+                  <div>{memoryReferenceReasonLabel(log.reference_reason)}</div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </>
+    );
+  };
+
+  const normalizedMemoryKeyword = memoryKeyword.trim().toLowerCase();
+  const filteredMemories = governedMemories.filter((item) => {
+    if (memoryStatusFilter && item.status !== memoryStatusFilter) return false;
+    if (!normalizedMemoryKeyword) return true;
+    const haystack = [item.content, item.summary ?? "", ...visibleMemoryTags(item.tags)]
+      .join(" ")
+      .toLowerCase();
+    return haystack.includes(normalizedMemoryKeyword);
+  });
 
   // AU12 归并候选：同作品其余已确认角色，同名行置顶（最常见的归并场景）。
   const mergeCandidates = selectedCharacter
@@ -1128,19 +1396,7 @@ export function StructurePanel({
   const mergeTarget = mergeCandidates.find((c) => c.id === mergeTargetId) ?? mergeCandidates[0];
 
   return (
-    <div
-      className={styles.panel}
-      data-archive-character-count={characters.length}
-      data-archive-foreshadowing-count={foreshadowing.length}
-      data-archive-rule-count={rules.length}
-      data-archive-volumes={stats?.volumes ?? 0}
-      data-archive-chapters={stats?.chapters ?? 0}
-      data-archive-memory-items={stats?.memory_items ?? 0}
-      data-archive-drafts-total={stats?.drafts_total ?? 0}
-      data-archive-drafts-accepted={stats?.drafts_accepted ?? 0}
-      data-archive-detail-kind={selectedDetail?.kind ?? ""}
-      data-archive-detail-id={selectedDetail?.item.id ?? ""}
-    >
+    <div className={styles.panel}>
       <div className={styles.header}>
         <div className={styles.titleGroup}>
           <div className={styles.headerTitle}>{STRUCTURE_PANEL.title}</div>
@@ -1233,6 +1489,9 @@ export function StructurePanel({
           </Tabs.Trigger>
           <Tabs.Trigger className={styles.tabBtn} value="rule">
             {tabLabel("rule", STRUCTURE_PANEL.tabs.rule)}
+          </Tabs.Trigger>
+          <Tabs.Trigger className={styles.tabBtn} value="memory">
+            {tabLabel("memory", STRUCTURE_PANEL.tabs.memory)}
           </Tabs.Trigger>
           <Tabs.Trigger className={styles.tabBtn} value="ledger">
             {ledgerTabLabel}
@@ -1367,33 +1626,42 @@ export function StructurePanel({
                     {STRUCTURE_PANEL.newForeshadowing}
                   </button>
                 </div>
-                {foreshadowing.map((item) => (
-                  <div
-                    key={item.id}
-                    className={styles.cardItem}
-                    data-selected={selectedArchiveItem?.id === item.id ? "true" : "false"}
-                  >
-                    <div className={styles.cardTitle}>{item.content}</div>
-                    <div className={styles.cardDesc}>
-                      {memoryTypeLabel(item.type)}
-                      {item.tags.length > 0 && ` · ${item.tags.join("、")}`}
+                {foreshadowing.map((item) => {
+                  const cleanTags = visibleMemoryTags(item.tags);
+                  return (
+                    <div
+                      key={item.id}
+                      className={styles.cardItem}
+                      data-selected={selectedArchiveItem?.id === item.id ? "true" : "false"}
+                    >
+                      <div className={styles.cardTitle}>{item.content}</div>
+                      <div className={styles.cardDesc}>
+                        {memoryTypeLabel(item.type)}
+                        {cleanTags.length > 0 && ` · ${cleanTags.join("、")}`}
+                      </div>
+                      <div className={styles.cardActions}>
+                        <button
+                          className={styles.btnGhost}
+                          aria-pressed={selectedArchiveItem?.id === item.id}
+                          onClick={() => setSelectedArchiveItem({ kind: "memory", id: item.id })}
+                        >
+                          {selectedArchiveItem?.id === item.id
+                            ? STRUCTURE_PANEL.selected
+                            : STRUCTURE_PANEL.viewDetail}
+                        </button>
+                      </div>
                     </div>
-                    <div className={styles.cardActions}>
-                      <button
-                        className={styles.btnGhost}
-                        aria-pressed={selectedArchiveItem?.id === item.id}
-                        onClick={() => setSelectedArchiveItem({ kind: "memory", id: item.id })}
-                      >
-                        {selectedArchiveItem?.id === item.id
-                          ? STRUCTURE_PANEL.selected
-                          : STRUCTURE_PANEL.viewDetail}
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
-            {selectedDetail && renderDetail(selectedDetail)}
+            {selectedDetail &&
+              renderDetail(
+                selectedDetail,
+                selectedDetail.kind === "memory"
+                  ? renderMemoryExtras(selectedDetail.item)
+                  : undefined,
+              )}
             {pendingByTab.foreshadowing.length === 0 && foreshadowing.length === 0 && (
               <EmptyState
                 title={STRUCTURE_PANEL.foreshadowingEmptyTitle}
@@ -1696,30 +1964,33 @@ export function StructurePanel({
                     {STRUCTURE_PANEL.newRule}
                   </button>
                 </div>
-                {rules.map((item) => (
-                  <div
-                    key={item.id}
-                    className={styles.cardItem}
-                    data-selected={selectedArchiveItem?.id === item.id ? "true" : "false"}
-                  >
-                    <div className={styles.cardTitle}>{item.content}</div>
-                    <div className={styles.cardDesc}>
-                      {memoryTypeLabel(item.type)}
-                      {item.tags.length > 0 && ` · ${item.tags.join("、")}`}
+                {rules.map((item) => {
+                  const cleanTags = visibleMemoryTags(item.tags);
+                  return (
+                    <div
+                      key={item.id}
+                      className={styles.cardItem}
+                      data-selected={selectedArchiveItem?.id === item.id ? "true" : "false"}
+                    >
+                      <div className={styles.cardTitle}>{item.content}</div>
+                      <div className={styles.cardDesc}>
+                        {memoryTypeLabel(item.type)}
+                        {cleanTags.length > 0 && ` · ${cleanTags.join("、")}`}
+                      </div>
+                      <div className={styles.cardActions}>
+                        <button
+                          className={styles.btnGhost}
+                          aria-pressed={selectedArchiveItem?.id === item.id}
+                          onClick={() => setSelectedArchiveItem({ kind: "memory", id: item.id })}
+                        >
+                          {selectedArchiveItem?.id === item.id
+                            ? STRUCTURE_PANEL.selected
+                            : STRUCTURE_PANEL.viewDetail}
+                        </button>
+                      </div>
                     </div>
-                    <div className={styles.cardActions}>
-                      <button
-                        className={styles.btnGhost}
-                        aria-pressed={selectedArchiveItem?.id === item.id}
-                        onClick={() => setSelectedArchiveItem({ kind: "memory", id: item.id })}
-                      >
-                        {selectedArchiveItem?.id === item.id
-                          ? STRUCTURE_PANEL.selected
-                          : STRUCTURE_PANEL.viewDetail}
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             ) : pendingByTab.rule.length === 0 ? (
               <EmptyState
@@ -1732,7 +2003,102 @@ export function StructurePanel({
                 }}
               />
             ) : null}
-            {selectedDetail && renderDetail(selectedDetail)}
+            {selectedDetail &&
+              renderDetail(
+                selectedDetail,
+                selectedDetail.kind === "memory"
+                  ? renderMemoryExtras(selectedDetail.item)
+                  : undefined,
+              )}
+          </Tabs.Content>
+
+          <Tabs.Content value="memory" className={styles.tabContent}>
+            {renderPendingSection(
+              "memory",
+              pendingByTab.memory,
+              getArtifactActionState,
+              onArtifactAction,
+            )}
+            <div className={styles.section}>
+              <div className={styles.secHeader}>
+                <span className={styles.secTitle}>
+                  {STRUCTURE_PANEL.memory.sectionTitle}
+                  {governedMemories.length > 0 &&
+                    ` · ${filteredMemories.length}${STRUCTURE_PANEL.memory.countUnit}`}
+                </span>
+              </div>
+              {governedMemories.length > 0 && (
+                <div className={styles.memoryFilterBar}>
+                  <input
+                    type="search"
+                    className={styles.memorySearchInput}
+                    placeholder={STRUCTURE_PANEL.memory.keywordPlaceholder}
+                    aria-label={STRUCTURE_PANEL.memory.keywordPlaceholder}
+                    value={memoryKeyword}
+                    onChange={(event) => setMemoryKeyword(event.target.value)}
+                  />
+                  <select
+                    className={styles.memoryStatusSelect}
+                    aria-label={STRUCTURE_PANEL.detailRows.state}
+                    value={memoryStatusFilter}
+                    onChange={(event) => setMemoryStatusFilter(event.target.value)}
+                  >
+                    <option value="">{STRUCTURE_PANEL.memory.allStatuses}</option>
+                    {displayCodes("memory_status").map((code) => (
+                      <option key={code} value={code}>
+                        {memoryStatusLabel(code)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              {selectedDetail?.kind === "memory" &&
+                renderDetail(selectedDetail, renderMemoryExtras(selectedDetail.item))}
+              {filteredMemories.length > 0 ? (
+                filteredMemories.map((item) => {
+                  const cleanTags = visibleMemoryTags(item.tags);
+                  const metaParts = [
+                    memoryTypeLabel(item.type),
+                    memoryScopeLabel(item.scope),
+                    memoryStatusLabel(item.status),
+                    memoryRecallLabel(item),
+                    item.locked ? STRUCTURE_PANEL.detailValues.locked : null,
+                    ...cleanTags,
+                  ].filter((part): part is string => Boolean(part));
+                  return (
+                    <div
+                      key={item.id}
+                      className={styles.cardItem}
+                      data-selected={selectedArchiveItem?.id === item.id ? "true" : "false"}
+                    >
+                      <div className={styles.cardTitle}>{item.content}</div>
+                      <div className={styles.cardDesc}>{metaParts.join(" · ")}</div>
+                      <div className={styles.cardActions}>
+                        <button
+                          className={styles.btnGhost}
+                          aria-pressed={selectedArchiveItem?.id === item.id}
+                          onClick={() => setSelectedArchiveItem({ kind: "memory", id: item.id })}
+                        >
+                          {selectedArchiveItem?.id === item.id
+                            ? STRUCTURE_PANEL.selected
+                            : STRUCTURE_PANEL.viewDetail}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              ) : governedMemories.length > 0 ? (
+                <EmptyState
+                  title={STRUCTURE_PANEL.memory.emptyTitle}
+                  description={STRUCTURE_PANEL.memory.filteredEmptyDesc}
+                />
+              ) : pendingByTab.memory.length === 0 ? (
+                <EmptyState
+                  title={STRUCTURE_PANEL.memory.emptyTitle}
+                  description={STRUCTURE_PANEL.memory.emptyDesc}
+                />
+              ) : null}
+            </div>
           </Tabs.Content>
 
           <Tabs.Content value="ledger" className={styles.tabContent}>
@@ -1992,11 +2358,13 @@ function EmptyState({
 
 function renderDetail(detail: ArchiveDetailItem, actions?: ReactNode) {
   const summary = archiveDetailSummary(detail);
+  const heading =
+    detail.kind === "memory" ? STRUCTURE_PANEL.memory.detailTitle : STRUCTURE_PANEL.detailTitle;
 
   return (
     <div className={styles.detailPanel}>
       <div className={styles.secHeader}>
-        <span className={styles.secTitle}>{STRUCTURE_PANEL.detailTitle}</span>
+        <span className={styles.secTitle}>{heading}</span>
       </div>
       <div className={styles.detailTitle}>{archiveDetailTitle(detail)}</div>
       {summary && <div className={styles.cardDesc}>{summary}</div>}

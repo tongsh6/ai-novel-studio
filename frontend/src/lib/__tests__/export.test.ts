@@ -8,12 +8,9 @@ beforeEach(() => {
 });
 
 describe("pickExportDirectory", () => {
-  it("returns null in non-Tauri environments", async () => {
-    vi.doMock("../env", () => ({
-      isTauri: false,
-      apiBaseUrl: "",
-      wsBaseUrl: "ws://localhost:4657/socket",
-    }));
+  it("returns null when the dialog returns an array", async () => {
+    const mockOpen = vi.fn().mockResolvedValue(["/home/user/exports"]);
+    vi.doMock("@tauri-apps/plugin-dialog", () => ({ open: mockOpen }));
 
     const { pickExportDirectory } = await import("../export");
     const result = await pickExportDirectory();
@@ -23,11 +20,6 @@ describe("pickExportDirectory", () => {
   it("returns the selected directory in Tauri", async () => {
     const mockOpen = vi.fn().mockResolvedValue("/home/user/exports");
     vi.doMock("@tauri-apps/plugin-dialog", () => ({ open: mockOpen }));
-    vi.doMock("../env", () => ({
-      isTauri: true,
-      apiBaseUrl: "",
-      wsBaseUrl: "ws://localhost:4657/socket",
-    }));
 
     const { pickExportDirectory } = await import("../export");
     const result = await pickExportDirectory();
@@ -41,11 +33,6 @@ describe("pickExportDirectory", () => {
   it("returns null when the user cancels the dialog", async () => {
     const mockOpen = vi.fn().mockResolvedValue(null);
     vi.doMock("@tauri-apps/plugin-dialog", () => ({ open: mockOpen }));
-    vi.doMock("../env", () => ({
-      isTauri: true,
-      apiBaseUrl: "",
-      wsBaseUrl: "ws://localhost:4657/socket",
-    }));
 
     const { pickExportDirectory } = await import("../export");
     const result = await pickExportDirectory();
@@ -55,11 +42,6 @@ describe("pickExportDirectory", () => {
   it("returns null when the dialog throws", async () => {
     const mockOpen = vi.fn().mockRejectedValue(new Error("dialog unavailable"));
     vi.doMock("@tauri-apps/plugin-dialog", () => ({ open: mockOpen }));
-    vi.doMock("../env", () => ({
-      isTauri: true,
-      apiBaseUrl: "",
-      wsBaseUrl: "ws://localhost:4657/socket",
-    }));
 
     const { pickExportDirectory } = await import("../export");
     const result = await pickExportDirectory();

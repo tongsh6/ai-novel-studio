@@ -4490,13 +4490,6 @@ export function WorkspaceChat() {
           >
             {WORKBENCH.readingModeLabel}
           </button>
-          <button
-            className={`${styles.btnSecondary} ${styles.readingModeButton}`}
-            disabled={!hasValidRuntimeWork}
-            onClick={() => setMode("memory")}
-          >
-            {WORKBENCH.memoryLabel}
-          </button>
           <span className={styles.divider1}>/</span>
           <span className={styles.volText}>{context.volumeTitle || WORKBENCH.wholeBookLabel}</span>
         </div>
