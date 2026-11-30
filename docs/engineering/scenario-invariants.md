@@ -213,7 +213,7 @@ artifacts/scenario-invariants/
 ### 5.3 强制力
 
 - 五个 driver 由 `scripts/ai_static_scan.sh` 逐条执行（命令与顺序见该脚本）；任一非 0 退出即阻断
-- pre-commit hook 跑 I3（最快，秒级）
+- 仓库 `lefthook.yml` 的 pre-commit 跑 I3 和前端快速审计；I3 复用 `test_env.mjs` 与 `novel_test_db_prepare` 创建本次 owned 独立测试库，不借用作者数据或调用外部模型。安装好 Lefthook 的本地 Git hook 才会执行；CI 全量门禁不依赖本地 hook，也不据 hook 通过代签正式场景。
 - CI 跑 I1+I2+I3 全量
 - I-CACHE-1（§8）由 `run_icache_prefix.exs` 在 CI 与静态扫描中强制，失败即阻断
 - 禁止用 `--no-verify`、`@scenario-invariant-disable` 注释或类似手段绕过

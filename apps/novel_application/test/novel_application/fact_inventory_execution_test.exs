@@ -253,7 +253,7 @@ defmodule NovelApplication.FactInventoryExecutionTest do
         item_id: id,
         title: "雨水配额",
         body: "雨水受配额控制。",
-        rationale: "依据第1章"
+        rationale: rationale
       }
     ])
   end

@@ -1,0 +1,12 @@
+# Project-local hooks; reuse the existing CI and owned test-environment entrypoints.
+pre-commit:
+  commands:
+    frontend-audit:
+      run: bash scripts/frontend_audit.sh --quick
+    scenario-i3:
+      run: >-
+        node scripts/lib/test_env.mjs run --
+        bash -c 'set -euo pipefail;
+        source scripts/lib/test_env.sh;
+        novel_test_db_prepare --dir "$(mktemp -d "${TMPDIR%/}/hook-i3.XXXXXX")" --quiet;
+        MIX_ENV=test mix run scripts/scenario_invariants/run_i3_nonce.exs'

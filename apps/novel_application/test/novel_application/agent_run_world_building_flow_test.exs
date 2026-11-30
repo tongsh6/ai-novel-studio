@@ -17,25 +17,23 @@ defmodule NovelApplication.AgentRunWorldBuildingFlowTest do
     parent = self()
 
     result_fn = fn prompt ->
-      cond do
-        plan_draft_prompt?(prompt) ->
-          {:ok, Map.put(world_building_plan_draft(), :provider_call_id, "pc-agent-world-planner")}
+      if plan_draft_prompt?(prompt) do
+        {:ok, Map.put(world_building_plan_draft(), :provider_call_id, "pc-agent-world-planner")}
+      else
+        send(parent, {:provider_prompt, prompt})
 
-        true ->
-          send(parent, {:provider_prompt, prompt})
-
-          {:ok,
-           TestAgenticLoopFixtures.native_artifact_result(
-             [
-               %{
-                 "item_id" => "foreshadowing-star-bridge",
-                 "title" => "星桥旧账",
-                 "body" => "一条跨三卷回收的伏笔线索，先以商队账册出现，后续牵出星桥封锁真相。",
-                 "rationale" => "让世界设定、角色债务和后续悬念共享同一条因果线。"
-               }
-             ],
-             provider_call_id: "pc-agent-world-writer"
-           )}
+        {:ok,
+         TestAgenticLoopFixtures.native_artifact_result(
+           [
+             %{
+               "item_id" => "foreshadowing-star-bridge",
+               "title" => "星桥旧账",
+               "body" => "一条跨三卷回收的伏笔线索，先以商队账册出现，后续牵出星桥封锁真相。",
+               "rationale" => "让世界设定、角色债务和后续悬念共享同一条因果线。"
+             }
+           ],
+           provider_call_id: "pc-agent-world-writer"
+         )}
       end
     end
 
@@ -141,37 +139,35 @@ defmodule NovelApplication.AgentRunWorldBuildingFlowTest do
     parent = self()
 
     result_fn = fn prompt ->
-      cond do
-        plan_draft_prompt?(prompt) ->
-          {:ok,
-           Map.put(
-             world_building_plan_draft(),
-             :provider_call_id,
-             "pc-agent-world-style-rule-planner"
-           )}
+      if plan_draft_prompt?(prompt) do
+        {:ok,
+         Map.put(
+           world_building_plan_draft(),
+           :provider_call_id,
+           "pc-agent-world-style-rule-planner"
+         )}
+      else
+        send(parent, {:provider_prompt, prompt})
 
-        true ->
-          send(parent, {:provider_prompt, prompt})
-
-          {:ok,
-           %{
-             provider_call_id: "pc-agent-world-style-rule-writer",
-             content: "",
-             tool_calls:
-               TestAgenticLoopFixtures.native_tool_calls(
-                 "submit_tentative_artifact",
-                 %{
-                   items: [
-                     %{
-                       "item_id" => "style-rule-cold-clue",
-                       "title" => "风格规则：冷线索优先",
-                       "body" => "风格规则：后续创作先呈现可验证线索，再解释情绪判断。\n适用文本范围：悬疑推进段落。\n禁止事项：不得直接替角色下结论。",
-                       "rationale" => "让后续写作保持冷峻、可追踪的叙事质感。"
-                     }
-                   ]
-                 }
-               )
-           }}
+        {:ok,
+         %{
+           provider_call_id: "pc-agent-world-style-rule-writer",
+           content: "",
+           tool_calls:
+             TestAgenticLoopFixtures.native_tool_calls(
+               "submit_tentative_artifact",
+               %{
+                 items: [
+                   %{
+                     "item_id" => "style-rule-cold-clue",
+                     "title" => "风格规则：冷线索优先",
+                     "body" => "风格规则：后续创作先呈现可验证线索，再解释情绪判断。\n适用文本范围：悬疑推进段落。\n禁止事项：不得直接替角色下结论。",
+                     "rationale" => "让后续写作保持冷峻、可追踪的叙事质感。"
+                   }
+                 ]
+               }
+             )
+         }}
       end
     end
 

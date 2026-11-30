@@ -3002,23 +3002,21 @@ defmodule NovelApplication.AgentRunRuntimeTest do
 
     # CP2b（ADR-0025）：单候选 flow 步序机械恒定——不发起计划起草调用。
     result_fn = fn prompt ->
-      cond do
-        agent_plan_draft_prompt?(prompt) ->
-          send(parent, :plan_draft_called)
-          {:ok, character_design_plan_draft()}
+      if agent_plan_draft_prompt?(prompt) do
+        send(parent, :plan_draft_called)
+        {:ok, character_design_plan_draft()}
+      else
+        send(parent, :provider_called)
 
-        true ->
-          send(parent, :provider_called)
-
-          {:ok,
-           %{
-             content: "",
-             tool_calls:
-               TestAgenticLoopFixtures.native_tool_calls(
-                 "submit_tentative_artifact",
-                 %{items: [single_item("repeat-antagonist")]}
-               )
-           }}
+        {:ok,
+         %{
+           content: "",
+           tool_calls:
+             TestAgenticLoopFixtures.native_tool_calls(
+               "submit_tentative_artifact",
+               %{items: [single_item("repeat-antagonist")]}
+             )
+         }}
       end
     end
 

@@ -15,31 +15,29 @@ defmodule NovelApplication.AgentRunCharacterEvolutionFlowTest do
     parent = self()
 
     result_fn = fn prompt ->
-      cond do
-        plan_draft_prompt?(prompt) ->
-          {:ok,
-           Map.put(
-             character_evolution_plan_draft(),
-             :provider_call_id,
-             "pc-agent-character-evolution-planner"
-           )}
+      if plan_draft_prompt?(prompt) do
+        {:ok,
+         Map.put(
+           character_evolution_plan_draft(),
+           :provider_call_id,
+           "pc-agent-character-evolution-planner"
+         )}
+      else
+        send(parent, {:provider_prompt, prompt})
 
-        true ->
-          send(parent, {:provider_prompt, prompt})
-
-          {:ok,
-           TestAgenticLoopFixtures.native_artifact_result(
-             [
-               %{
-                 "item_id" => "evo-lin-current-state",
-                 "title" => "林烬：右臂重伤",
-                 "body" => "林烬在矿区冲突后右臂重伤，短期内无法继续正面突袭。",
-                 "memory_subtype" => "CURRENT_STATE",
-                 "rationale" => "该状态限制后续行动方式，并推动他转向策略布局。"
-               }
-             ],
-             provider_call_id: "pc-agent-character-evolution-writer"
-           )}
+        {:ok,
+         TestAgenticLoopFixtures.native_artifact_result(
+           [
+             %{
+               "item_id" => "evo-lin-current-state",
+               "title" => "林烬：右臂重伤",
+               "body" => "林烬在矿区冲突后右臂重伤，短期内无法继续正面突袭。",
+               "memory_subtype" => "CURRENT_STATE",
+               "rationale" => "该状态限制后续行动方式，并推动他转向策略布局。"
+             }
+           ],
+           provider_call_id: "pc-agent-character-evolution-writer"
+         )}
       end
     end
 

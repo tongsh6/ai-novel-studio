@@ -53,30 +53,28 @@ defmodule NovelApplication.AgentRunProseRevisionFlowTest do
     }
 
     provider = fn prompt ->
-      cond do
-        agent_plan_draft_prompt?(prompt) ->
-          {:ok, revision_plan_draft()}
+      if agent_plan_draft_prompt?(prompt) do
+        {:ok, revision_plan_draft()}
+      else
+        send(parent, {:revision_prompt, prompt})
 
-        true ->
-          send(parent, {:revision_prompt, prompt})
-
-          {:ok,
-           %{
-             provider_call_id: "pc-agent-revision",
-             content: "",
-             tool_calls:
-               TestAgenticLoopFixtures.native_tool_calls("submit_tentative_artifact", %{
-                 items: [
-                   %{item_id: "agent-rev-item", title: "第01章（修订）", body: @revised_body}
-                 ],
-                 self_report: %{
-                   assumptions: [],
-                   intended_reader_effect: nil,
-                   used_context_refs: [],
-                   risk_flags: []
-                 }
-               })
-           }}
+        {:ok,
+         %{
+           provider_call_id: "pc-agent-revision",
+           content: "",
+           tool_calls:
+             TestAgenticLoopFixtures.native_tool_calls("submit_tentative_artifact", %{
+               items: [
+                 %{item_id: "agent-rev-item", title: "第01章（修订）", body: @revised_body}
+               ],
+               self_report: %{
+                 assumptions: [],
+                 intended_reader_effect: nil,
+                 used_context_refs: [],
+                 risk_flags: []
+               }
+             })
+         }}
       end
     end
 
@@ -241,48 +239,46 @@ defmodule NovelApplication.AgentRunProseRevisionFlowTest do
     attempts = :counters.new(1, [])
 
     provider = fn prompt ->
-      cond do
-        agent_plan_draft_prompt?(prompt) ->
-          {:ok, revision_plan_draft()}
+      if agent_plan_draft_prompt?(prompt) do
+        {:ok, revision_plan_draft()}
+      else
+        attempt = :counters.get(attempts, 1) + 1
+        :counters.add(attempts, 1, 1)
+        send(parent, {:revision_writer_attempt, attempt})
 
-        true ->
-          attempt = :counters.get(attempts, 1) + 1
-          :counters.add(attempts, 1, 1)
-          send(parent, {:revision_writer_attempt, attempt})
+        result =
+          case attempt do
+            1 ->
+              %{
+                provider_call_id: "pc-agent-revision-invalid",
+                content: "",
+                tool_calls:
+                  TestAgenticLoopFixtures.native_tool_calls(
+                    "submit_tentative_artifact",
+                    %{}
+                  )
+              }
 
-          result =
-            case attempt do
-              1 ->
-                %{
-                  provider_call_id: "pc-agent-revision-invalid",
-                  content: "",
-                  tool_calls:
-                    TestAgenticLoopFixtures.native_tool_calls(
-                      "submit_tentative_artifact",
-                      %{}
-                    )
-                }
+            _ ->
+              %{
+                provider_call_id: "pc-agent-revision",
+                content: "",
+                tool_calls:
+                  TestAgenticLoopFixtures.native_tool_calls("submit_tentative_artifact", %{
+                    items: [
+                      %{item_id: "agent-rev-item", title: "第01章（修订）", body: @revised_body}
+                    ],
+                    self_report: %{
+                      assumptions: [],
+                      intended_reader_effect: nil,
+                      used_context_refs: [],
+                      risk_flags: []
+                    }
+                  })
+              }
+          end
 
-              _ ->
-                %{
-                  provider_call_id: "pc-agent-revision",
-                  content: "",
-                  tool_calls:
-                    TestAgenticLoopFixtures.native_tool_calls("submit_tentative_artifact", %{
-                      items: [
-                        %{item_id: "agent-rev-item", title: "第01章（修订）", body: @revised_body}
-                      ],
-                      self_report: %{
-                        assumptions: [],
-                        intended_reader_effect: nil,
-                        used_context_refs: [],
-                        risk_flags: []
-                      }
-                    })
-                }
-            end
-
-          {:ok, result}
+        {:ok, result}
       end
     end
 
