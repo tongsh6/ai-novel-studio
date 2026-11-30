@@ -347,7 +347,7 @@ Request IR / Provider body（初始 Base + 追加事实的投影）
 
 - `JudgmentProtocol` 在每次调用及纠错时只追加 assistant/validation/application_notice；`DialoguePlanningService` 只追加真实观察，二者共享同一 `AuthoringTranscript`，没有第二份 prompt 状态。`append_author_turn/3` 保证同一 turn 幂等，新 turn 保留字节并追加。
 - 三类 Provider 投影共用 scope 文本和版本信息。工具调用 ID 在进入 transcript 前统一分配；原始参数与 Provider 私有推理引用可以经 checkpoint 恢复，但不成为作者事实或执行授权。
-- 单个 explore 产生一个 observation；模型计划包含多个读取时，聚合为一个带真实子观察、refs 和覆盖范围的 observation，不虚构逐步模型调用。
+- 原生独立读取（B87 U1-B 前向裁决，见 VS-00M §2.2）：一个或多个 `judgment_decision.explore` 在同一响应中按原 call_id 有序、整组资格/预算原子准入；每次真实读取各产生一个 observation，与该 call_id 一一绑定。同一模型响应不虚构多次模型调用。其它控制操作仍单调用，读取组不得混入控制/执行/计划/提问。模型计划中的实际子读取沿现计划契约保留真实材料与覆盖，不预支未返回页资格。
 - `AuthoringTranscript.checkpoint/1` / `restore/1` 形成版本化 JSON 边界。durable run 将其写入 LongRunTask checkpoint，进程消失后可离线恢复等价投影；没有 Provider 调用。旧 checkpoint 缺少 transcript 时不伪造历史事实。
 - 当前证据只覆盖首个判断消费者的确定性 G7/G8 与离线恢复。**不代签** durable 自动重启执行、全写作 profile、真实模型语义、真实缓存收益或完整 CP4/CP5。
 

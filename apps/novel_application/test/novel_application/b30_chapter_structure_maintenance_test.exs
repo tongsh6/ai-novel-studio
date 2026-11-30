@@ -294,7 +294,7 @@ defmodule NovelApplication.B30ChapterStructureMaintenanceTest do
       guidance: nil,
       missing_effect: nil,
       author_content_source_ref: nil,
-      explore_request: nil,
+      explore_requests: [],
       plan_result: nil,
       tool_call_id: nil,
       model_interpretation_status: "provided"

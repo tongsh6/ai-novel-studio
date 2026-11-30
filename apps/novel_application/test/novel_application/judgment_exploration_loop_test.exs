@@ -310,6 +310,189 @@ defmodule NovelApplication.JudgmentExplorationLoopTest do
     end
   end
 
+  test "同一原生响应的独立读取组原子准入，成功与失败逐 call_id 回流同一主 Agent" do
+    :ok = Sandbox.mode(Repo, {:shared, self()})
+    work_id = seed_work_with_prose()
+    parent = self()
+    facets = ["profile", "unknown_facet", "stats"]
+
+    calls =
+      for {facet, index} <- Enum.with_index(facets, 1) do
+        %{
+          "id" => "native-read-#{index}",
+          "name" => "judgment_decision",
+          "arguments" => %{
+            "action" => "explore",
+            "explore_request" => %{"tool" => "archive_read", "query" => facet}
+          }
+        }
+      end
+
+    execution = %Execution{
+      result_fn: fn prompt ->
+        send(parent, {:prompt_map, prompt})
+
+        case observation_blocks(prompt) do
+          [] ->
+            {:ok,
+             %{
+               content: "",
+               tool_calls: calls,
+               provider_output: provider_output("group-read", "", calls)
+             }}
+
+          observations ->
+            text = Enum.map_join(observations, "\n", & &1.content["summary"])
+
+            {:ok,
+             %{
+               content: text,
+               tool_calls: [],
+               provider_output: provider_output("group-reply", text)
+             }}
+        end
+      end
+    }
+
+    assert {:ok, spec} =
+             DialoguePlanningService.plan_agent_run(
+               %{
+                 text: "核对档案和统计，只读。",
+                 workspace_id: work_id,
+                 work_id: work_id,
+                 session_id: "session-native-read-group",
+                 turn_id: "turn-native-read-group"
+               },
+               nil,
+               execution
+             )
+
+    attrs =
+      spec.run_attrs
+      |> put_in([:budget, :max_tool_calls], length(calls))
+      |> NovelApplication.TestAgentEventRelay.observe(fn event ->
+        send(parent, {:group_event, event})
+      end)
+
+    assert {:ok, run_id} =
+             AgentRunService.start_bounded(attrs,
+               next_step_planner: spec.next_step_planner,
+               interaction_input: spec.interaction_input
+             )
+
+    NovelApplication.TestAgentRunCleanup.register_run(run_id)
+    assert_receive {:group_event, %{event_type: :run_completed}}, 5_000
+    assert {:ok, state} = AgentRunService.state(run_id)
+    assert state.run.profile_ref == spec.run_attrs.profile_ref
+    assert state.run.goal.version == spec.run_attrs.goal.version
+    assert state.run.consumed_budget.tool_calls == 3
+    assert state.run.pending_artifact_refs == []
+    assert get_in(state.final_turn_result, [:adoption_state, :pending]) in [nil, []]
+
+    assert [first, final] = drain_prompt_maps([])
+    assert first.system == final.system
+    assert first.run.run_id == final.run.run_id
+    assert {:ok, []} = RequestIR.pending_call_ids(final)
+    observations = observation_blocks(final)
+    assert Enum.map(observations, & &1.call_id) == Enum.map(calls, & &1["id"])
+    assert_group_wire_ids(final, Enum.map(calls, & &1["id"]))
+    assert Enum.map(observations, & &1.content["query"]) == facets
+    assert Enum.map(observations, & &1.status) == ["ok", "unavailable", "ok"]
+    assert Enum.at(observations, 0).content["summary"] =~ "灵气矿工"
+    assert Enum.at(observations, 2).content["summary"] =~ "章节数 1"
+    assert Enum.at(observations, 1).source_refs == []
+    assert Enum.map(state.stage_state.judgment_explorations, & &1.query) == facets
+
+    assert state.final_turn_result.assistant_message.text ==
+             Enum.map_join(observations, "\n", & &1.content["summary"])
+
+    assert TestProviderPrompt.scope_content(final)["operation"]["exploration"]["allowed"] == false
+  end
+
+  test "真实执行准入拒绝整个读取组后不执行任何读口并闭合全部原生调用" do
+    work_id = seed_work_with_prose()
+    parent = self()
+
+    calls =
+      for {id, facet} <- [{"denied-profile", "profile"}, {"denied-stats", "stats"}] do
+        %{
+          id: id,
+          name: "judgment_decision",
+          arguments: %{action: "explore", explore_request: %{tool: "archive_read", query: facet}}
+        }
+      end
+
+    execution = %Execution{
+      result_fn: fn _prompt ->
+        {:ok,
+         %{
+           content: "",
+           tool_calls: calls,
+           provider_output: provider_output("denied-group", "", calls)
+         }}
+      end
+    }
+
+    assert {:ok, spec} =
+             DialoguePlanningService.plan_agent_run(
+               %{
+                 text: "只读核对简介和统计。",
+                 workspace_id: work_id,
+                 work_id: work_id,
+                 session_id: "session-denied-group",
+                 turn_id: "turn-denied-group"
+               },
+               nil,
+               execution
+             )
+
+    {:ok, run} = AgentRun.new(spec.run_attrs)
+
+    empty = %{
+      stage_state: %{},
+      observations: [],
+      events: [],
+      stage_sink: fn event -> send(parent, {:denied_event, event}) end,
+      tool_admission: fn actions ->
+        send(parent, {:denied_admission, actions})
+        {:error, {:tool_budget_exhausted, 2}}
+      end
+    }
+
+    assert {:execute, context_step, _, _} = spec.next_step_planner.(run, 1, empty)
+    assert {:ok, context_result} = context_step.(run, 1, empty)
+    snapshot = %{empty | stage_state: context_result.stage_state}
+
+    assert {:execute, judgment_step, _, _} = spec.next_step_planner.(run, 2, snapshot)
+
+    assert {:error, {:tool_budget_exhausted, 2}, state} =
+             judgment_step.(run, 2, snapshot)
+
+    assert_receive {:denied_admission, actions}
+    assert Enum.map(actions, & &1.ref) == ["explore:denied-profile", "explore:denied-stats"]
+    refute_receive {:denied_admission, _}, 10
+    refute_receive {:denied_event, %{event_type: :exploration_observed}}, 10
+
+    assert {:ok, ir} =
+             NovelApplication.AuthoringTranscript.to_request_ir(state.judgment_transcript)
+
+    assert {:ok, []} = RequestIR.pending_call_ids(ir)
+    assert observation_blocks(ir) == []
+
+    receipts =
+      for message <- ir.messages,
+          block <- message.blocks,
+          block.type == "validation_result",
+          do: block
+
+    assert Enum.map(receipts, & &1.call_id) == ["denied-profile", "denied-stats"]
+
+    assert Enum.all?(
+             receipts,
+             &(&1.status == "failed" and &1.reason_code == "exploration_not_admitted")
+           )
+  end
+
   test "档案读取失败原样进入主循环，不能作为成功材料或触发候选" do
     work_id = seed_work_with_prose()
     parent = self()
@@ -810,6 +993,29 @@ defmodule NovelApplication.JudgmentExplorationLoopTest do
        "action" => "explore",
        "explore_request" => %{"tool" => "chapter_read", "query" => query}
      }}
+  end
+
+  defp assert_group_wire_ids(request, expected) do
+    alias NovelCommon.RequestIR.Projection
+
+    assert {:ok, chat} = Projection.project(request, "chat_completions")
+
+    assert Enum.flat_map(chat.messages, fn message ->
+             Enum.map(Map.get(message, :tool_calls, []), & &1.id)
+           end) == expected
+
+    assert for(%{role: "tool", tool_call_id: id} <- chat.messages, do: id) == expected
+
+    assert {:ok, anthropic} = Projection.project(request, "anthropic_messages")
+    blocks = Enum.flat_map(anthropic.messages, & &1.content)
+    assert for(%{type: "tool_use", id: id} <- blocks, do: id) == expected
+    assert for(%{type: "tool_result", tool_use_id: id} <- blocks, do: id) == expected
+
+    assert {:ok, responses} = Projection.project(request, "responses_api")
+    assert for(%{type: "function_call", call_id: id} <- responses.input, do: id) == expected
+
+    assert for(%{type: "function_call_output", call_id: id} <- responses.input, do: id) ==
+             expected
   end
 
   defp observation_blocks(%RequestIR{messages: messages}) do

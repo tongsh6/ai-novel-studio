@@ -540,7 +540,12 @@ defmodule NovelApplication.B28ScopeAuthorizationTest do
   end
 
   defp transcript(judgment, page),
-    do: JudgmentProtocol.observation_transcript(judgment.transcript, judgment, page)
+    do:
+      JudgmentProtocol.observation_transcript(
+        judgment.transcript,
+        hd(judgment.explore_requests),
+        page
+      )
 
   defp default_g2_prose, do: String.duplicate("灰烬里按出一枚手印，", 900)
 
@@ -616,7 +621,7 @@ defmodule NovelApplication.B28ScopeAuthorizationTest do
   end
 
   defp run_chapter_exploration(ctx, judgment) do
-    %{tool: tool, query: query} = judgment.explore_request
+    [%{tool: tool, query: query}] = judgment.explore_requests
     ExplorationService.run(ctx.work.id, tool, query)
   end
 

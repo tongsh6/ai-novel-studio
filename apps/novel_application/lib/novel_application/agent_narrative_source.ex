@@ -92,31 +92,43 @@ defmodule NovelApplication.AgentNarrativeSource do
 
   @doc """
   Verify a schema-accepted single call against the original ProviderOutput.
-
-  Canonical call IDs may differ from provider IDs; an explicit nil mapping retains
-  the provider’s missing ID. Argument keys share the IR JSON boundary while every
-  string value and the response content remain byte-for-byte unchanged; nil and
-  an empty string both represent absent content.
+  A control operation still requires exactly one original call.
   """
   @spec verify_tool_call(map(), map()) :: :ok | {:error, term()}
-  def verify_tool_call(provider_result, call) when is_map(call) do
-    original_id =
-      Map.get(call, :provider_call_id, Map.get(call, "provider_call_id", map_get(call, :id)))
+  def verify_tool_call(provider_result, call), do: verify_tool_calls(provider_result, [call])
 
+  @doc """
+  Bind the complete ordered native call group to the same original ProviderOutput.
+  Canonical IDs may differ from provider IDs; explicit nil preserves a missing
+  provider ID. Count, order, names, raw argument bytes and decoded values must
+  all match. No extra, dropped or substituted call is accepted.
+  """
+  @spec verify_tool_calls(map(), [map()]) :: :ok | {:error, term()}
+  def verify_tool_calls(provider_result, calls) when is_list(calls) and calls != [] do
     with {:ok, output} <- provider_output(provider_result),
          :ok <- result_content_matches_output(provider_result, map_get(output.content, :text)),
-         [original] <- provider_tool_calls(output),
-         {:ok, ^original} <- provider_tool_call(output, map_get(call, :name)),
-         true <- original_id == map_get(original, :id),
-         true <- same_tool_arguments?(original, call) do
+         originals = provider_tool_calls(output),
+         true <- length(originals) == length(calls),
+         true <- Enum.all?(Enum.zip(originals, calls), &same_tool_call?/1) do
       :ok
     else
       _ -> {:error, :tool_call_not_bound_to_provider_output}
     end
   end
 
-  def verify_tool_call(_provider_result, _call),
+  def verify_tool_calls(_provider_result, _calls),
     do: {:error, :tool_call_not_bound_to_provider_output}
+
+  defp same_tool_call?({original, call}) when is_map(original) and is_map(call) do
+    original_id =
+      Map.get(call, :provider_call_id, Map.get(call, "provider_call_id", map_get(call, :id)))
+
+    original_id == map_get(original, :id) and
+      map_get(original, :name) == map_get(call, :name) and
+      same_tool_arguments?(original, call)
+  end
+
+  defp same_tool_call?(_pair), do: false
 
   defp same_tool_arguments?(original, call) do
     source = source_tool_arguments(original)

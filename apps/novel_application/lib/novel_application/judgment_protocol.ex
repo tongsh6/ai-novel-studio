@@ -257,9 +257,7 @@ defmodule NovelApplication.JudgmentProtocol do
 
   @doc "把真实探索观察追加到模型已发出的 tool_call 之后。"
   @spec observation_transcript(AuthoringTranscript.t(), map(), map()) :: AuthoringTranscript.t()
-  def observation_transcript(transcript, judgment, observation) do
-    call_id = judgment.tool_call_id
-
+  def observation_transcript(transcript, %{tool_call_id: call_id}, observation) do
     AuthoringTranscript.append_observation(
       transcript,
       call_id,
@@ -729,6 +727,18 @@ defmodule NovelApplication.JudgmentProtocol do
     )
   end
 
+  @doc "实际执行准入拒绝时闭合尚未执行的读取调用，不生成虚假观察。"
+  def reject_exploration_admission(transcript, reason) do
+    close_calls(
+      transcript,
+      pending_call_ids(transcript),
+      "failed",
+      "exploration_not_admitted",
+      %{reason: inspect(reason), execution_authorized: false, canon_written: false},
+      %{retryable: false}
+    )
+  end
+
   defp pending_call_ids(transcript) do
     {:ok, ir} = AuthoringTranscript.to_request_ir(transcript)
     {:ok, ids} = RequestIR.pending_call_ids(ir)
@@ -908,16 +918,52 @@ defmodule NovelApplication.JudgmentProtocol do
       |> Keyword.put(:profile, profile)
 
     with :ok <- validate_native_arguments(result),
-         :ok <- validate_tools(calls, profile),
-         {:ok, operation, args, call} <- operation(calls, profile),
+         :ok <- validate_tools(calls, profile) do
+      decode_calls(calls, result, profile, input, options)
+    end
+  end
+
+  defp decode(_, _, _), do: {:error, :invalid_judgment_result}
+
+  defp decode_calls(calls, result, profile, input, options) do
+    if profile == :judgment and calls != [] and Enum.all?(calls, &exploration_call?/1) do
+      decode_explorations(calls, result, input, options)
+    else
+      decode_control(calls, result, profile, input, options)
+    end
+  end
+
+  defp exploration_call?(call),
+    do: field(call, :name) == tool_name() and field(field(call, :arguments), :action) == "explore"
+
+  defp decode_explorations(calls, result, input, options) do
+    requests =
+      Enum.map(calls, fn call ->
+        request = field(field(call, :arguments), :explore_request)
+
+        %{
+          tool_call_id: field(call, :id),
+          tool: field(request, :tool),
+          query: field(request, :query)
+        }
+      end)
+
+    with :ok <- validate_content_location(result, hd(calls), :none),
+         :ok <- AgentNarrativeSource.verify_tool_calls(result, calls),
+         :ok <- ExplorationPolicy.validate_requests(requests, options) do
+      judgment = normalized("explore", %{}, nil, result, nil, nil, input)
+      {:ok, Map.put(judgment, :explore_requests, requests)}
+    end
+  end
+
+  defp decode_control(calls, result, profile, input, options) do
+    with {:ok, operation, args, call} <- operation(calls, profile),
          {:ok, text, source} <- narrative(operation, result, call, args),
          :ok <- validate_operation(operation, args, options) do
       judgment = normalized(operation, args, call, result, text, source, input)
       validate_inline_plan(judgment, input)
     end
   end
-
-  defp decode(_, _, _), do: {:error, :invalid_judgment_result}
 
   defp validate_native_arguments(result) do
     case NativeToolExchange.argument_feedback(result) do
@@ -998,11 +1044,6 @@ defmodule NovelApplication.JudgmentProtocol do
 
   defp validate_operation("execute", args, options),
     do: validate_execute_capability(field(args, :capability), args, options)
-
-  defp validate_operation("explore", args, options) do
-    request = field(args, :explore_request)
-    ExplorationPolicy.validate_requests([explore_request(request)], options)
-  end
 
   defp validate_operation("work_profile_revision", args, _options),
     do: JudgmentToolContract.validate_work_profile_revision(args)
@@ -1205,7 +1246,7 @@ defmodule NovelApplication.JudgmentProtocol do
       character_ref: field(args, :character_ref),
       narrative_role: field(args, :narrative_role),
       exclusive_protagonist: field(args, :exclusive_protagonist),
-      explore_request: explore_request(field(args, :explore_request)),
+      explore_requests: [],
       candidate_directions: field(args, :candidate_directions) || [],
       profile_revision: profile_revision_args(args),
       author_content_source_ref: field(args, :author_content_source_ref),
@@ -1307,8 +1348,6 @@ defmodule NovelApplication.JudgmentProtocol do
   defp frame_type("work_profile_revision"), do: "execution_candidate"
   defp frame_type("capability_gap"), do: "capability_gap"
   defp frame_type(_), do: "casual_reply"
-  defp explore_request(nil), do: nil
-  defp explore_request(args), do: %{tool: field(args, :tool), query: field(args, :query)}
   defp field(map, key) when is_map(map), do: Map.get(map, key, Map.get(map, to_string(key)))
   defp field(_, _), do: nil
 end

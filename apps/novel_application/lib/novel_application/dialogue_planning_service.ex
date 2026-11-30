@@ -1386,68 +1386,78 @@ defmodule NovelApplication.DialoguePlanningService do
     end
   end
 
-  # CP5a explore：按 explore_request 跑只读检索（同判断步内联执行，0 提供者调用），
-  # 观察追加进 stage_state（shallow merge 整表替换，故带旧值重建）后回环——planner
-  # 不见 settle 会再入判断步。explore_request 缺失（模型选了 explore 但没点名工具/
-  # 查询）按 S2 韧性降级停等，不伪造检索。工具失败记为观察（诚实呈现，下一轮判断
-  # 自行换面或停等），不硬失败整个 run。
+  # 一次模型响应的独立读取组共用真实原子预算准入，逐项按原 call_id 返回观察。
+  # 一项读取亦走此路径；读失败保留失败观察，不把其它实际读取抹掉。
   defp judgment_explore_result(judgment, run, sequence, snapshot, explorations) do
-    %{tool: tool, query: query} = judgment.explore_request
+    actions =
+      Enum.map(judgment.explore_requests, fn request ->
+        %{ref: "explore:#{request.tool_call_id}", tool_name: request.tool}
+      end)
 
-    case NovelApplication.AgentRunBudget.admit_tool(snapshot, "explore:#{tool}:#{sequence}", tool) do
+    case NovelApplication.AgentRunBudget.admit_tools(snapshot, actions) do
       :ok ->
-        execute_judgment_exploration(judgment, run, sequence, snapshot, explorations, tool, query)
+        execute_judgment_explorations(judgment, run, sequence, snapshot, explorations)
 
       {:error, reason} ->
-        {:error, reason, %{judgment_transcript: judgment.transcript}}
+        transcript = JudgmentProtocol.reject_exploration_admission(judgment.transcript, reason)
+        {:error, reason, %{judgment_transcript: transcript}}
     end
   end
 
-  defp execute_judgment_exploration(judgment, run, sequence, snapshot, explorations, tool, query) do
-    work_id = run.work_id
+  defp execute_judgment_explorations(judgment, run, sequence, snapshot, explorations) do
     log_judgment_decided(judgment, "judgment_explore", 0)
 
-    observation = run_inline_exploration(work_id, run, tool, query)
+    reads =
+      judgment.explore_requests
+      |> Enum.with_index(1)
+      |> Enum.map(fn {request, index} ->
+        observation = run_inline_exploration(run.work_id, run, request.tool, request.query)
 
-    # B71 §3.4：同一次判断只构造一个既有 AgentObservation；它既是本步返回观察，
-    # 也是请求 observation 的稳定身份（observation:<id>），供下一轮原生投影核对。
-    {agent_observation, request_observation} =
-      exploration_observation(
-        run,
-        sequence,
-        snapshot,
-        observation,
-        "explore:#{tool}:#{sequence}"
-      )
+        exploration_observation(
+          run,
+          sequence,
+          snapshot,
+          observation,
+          "explore:#{request.tool_call_id}",
+          "judgment_#{index}"
+        )
+      end)
 
-    # B24 CP2（I-EXPLORE-READ-8）：作者可见活动行用集中人类可读文案——内部工具 id /
-    # 原始 query JSON / offset 只留在 payload/trace/developer 面。
-    activity = ExplorationService.activity_summary(observation)
-
-    # 单次成功页、原生观察续读提示与 stage_state 共用同一份追加后列表：预算
-    # 必须包含刚发生的 observation，否则本页 next_offset 不会进入续读提示。
-    explorations = explorations ++ [observation]
-    budget_after = ExplorationPolicy.budget(run, explorations, 1)
-
-    request_observation =
-      request_observation
-      |> Map.put(:continue_hint, continue_hint(explorations, budget_after))
-      |> Map.put(:retryable, false)
-      |> Map.put(:budget_after, %{exploration: budget_after})
+    {agent_observations, observations} = Enum.unzip(reads)
+    explorations = explorations ++ observations
+    budget_after = ExplorationPolicy.budget(run, explorations, length(observations))
 
     transcript =
-      JudgmentProtocol.observation_transcript(judgment.transcript, judgment, request_observation)
+      judgment.explore_requests
+      |> Enum.zip(observations)
+      |> Enum.with_index(1)
+      |> Enum.reduce(judgment.transcript, fn {{request, observation}, index}, transcript ->
+        hint =
+          if index == length(observations),
+            do: continue_hint(explorations, budget_after),
+            else: ""
+
+        observation =
+          observation
+          |> Map.put(:continue_hint, hint)
+          |> Map.put(:retryable, false)
+          |> Map.put(:budget_after, %{exploration: budget_after})
+
+        JudgmentProtocol.observation_transcript(transcript, request, observation)
+      end)
+
+    activity = Enum.map_join(observations, "；", &ExplorationService.activity_summary/1)
 
     {:ok,
      %{
        step: judgment_agent_step(run, sequence, activity),
-       observations: [agent_observation],
+       observations: agent_observations,
        stage_state: %{
          judgment_explorations: explorations,
          judgment_transcript: transcript
        },
        provider_call_count: judgment.provider_call_count,
-       progress_signature: ExplorationPolicy.progress_signature(run, observation)
+       progress_signature: Enum.map(observations, &ExplorationPolicy.progress_signature(run, &1))
      }}
   end
 
@@ -1869,7 +1879,7 @@ defmodule NovelApplication.DialoguePlanningService do
          snapshot,
          observation,
          source_ref,
-         suffix \\ "judgment"
+         suffix
        ) do
     agent_observation =
       judgment_observation(

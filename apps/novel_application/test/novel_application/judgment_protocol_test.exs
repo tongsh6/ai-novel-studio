@@ -105,6 +105,105 @@ defmodule NovelApplication.JudgmentProtocolTest do
     assert Enum.all?(validations, &(&1.status == "failed"))
   end
 
+  test "独立原生读取组一次接收，保留逐项真实调用身份与参数" do
+    calls =
+      for {id, query} <- [{"read-profile", "profile"}, {"read-rules", "rules"}] do
+        %{
+          id: id,
+          name: "judgment_decision",
+          arguments: %{action: "explore", explore_request: %{tool: "archive_read", query: query}}
+        }
+      end
+
+    input = judgment_input(explore: true, explore_tools: ["archive_read"])
+
+    assert {:ok, judgment} =
+             JudgmentProtocol.request_judgment(
+               execution([judgment_response("", calls, "group-proposal")]),
+               %{},
+               input
+             )
+
+    assert judgment.action == "explore"
+    assert judgment.provider_call_count == 1
+
+    assert judgment.explore_requests == [
+             %{tool_call_id: "read-profile", tool: "archive_read", query: "profile"},
+             %{tool_call_id: "read-rules", tool: "archive_read", query: "rules"}
+           ]
+
+    assert Map.take(judgment, [:dialogue_goal, :narrative, :narrative_source, :reply_record]) ==
+             %{}
+
+    assert {:ok, ir} = AuthoringTranscript.to_request_ir(judgment.transcript)
+    assert {:ok, ["read-profile", "read-rules"]} = RequestIR.pending_call_ids(ir)
+    assert_receive {:provider_request, _}
+    refute_receive {:provider_request, _}, 10
+  end
+
+  test "读取组的任一成员无资格或响应来源不一致时整组失败闭合" do
+    read = fn id, tool, query ->
+      %{
+        id: id,
+        name: "judgment_decision",
+        arguments: %{action: "explore", explore_request: %{tool: tool, query: query}}
+      }
+    end
+
+    profile = read.("read-profile", "archive_read", "profile")
+    rules = read.("read-rules", "archive_read", "rules")
+    invalid_tool = read.("read-unavailable", "chapter_read", "第一章")
+    future_page = read.("read-future", "archive_read", ~s({"facet":"rules","offset":100}))
+
+    execute = %{
+      id: "write-proposal",
+      name: "judgment_decision",
+      arguments: %{action: "execute", capability: "plot_outline", dialogue_goal: "改大纲"}
+    }
+
+    input =
+      judgment_input(
+        explore: true,
+        explore_tools: ["archive_read"],
+        capabilities: ["plot_outline"]
+      )
+
+    limited =
+      put_in(input, [:options, :exploration_budget], %{open?: true, remaining_tool_calls: 1})
+
+    actual = judgment_response("", [profile, rules], "original-group")
+
+    for {bad, opts, reason} <- [
+          {judgment_response("", [profile, invalid_tool]), input, "exploration_not_available"},
+          {judgment_response("", [profile, future_page]), input,
+           "exploration_continuation_mismatch"},
+          {judgment_response("", [profile, rules]), limited, "exploration_budget_exceeded"},
+          {judgment_response("", [profile, execute]), input, "invalid_tool_combination"},
+          {judgment_response("附加说明", [profile, rules]), input,
+           "author_narrative_content_conflict"},
+          {%{actual | tool_calls: [rules, profile]}, input,
+           "tool_call_not_bound_to_provider_output"},
+          {%{actual | tool_calls: [profile]}, input, "tool_call_not_bound_to_provider_output"}
+        ] do
+      assert {:ok, judgment} =
+               JudgmentProtocol.request_judgment(
+                 execution([bad, judgment_response("仅说明现有资料。", [], "corrected-group")]),
+                 %{},
+                 opts
+               )
+
+      assert judgment.action == "reply"
+      assert judgment.provider_call_count == 2
+      assert_receive {:provider_request, _}
+      assert_receive {:provider_request, corrected}
+      assert {:ok, []} = RequestIR.pending_call_ids(corrected)
+      failures = validation_blocks(corrected)
+      assert length(failures) == length(bad.tool_calls)
+      assert Enum.all?(failures, &(&1.status == "failed" and &1.reason_code == reason))
+      assert blocks(corrected, "observation") == []
+    end
+  end
+
   test "立项修订工具显式 field/value 提案进入 judgment.profile_revision" do
     revision_call =
       judgment_call("propose_work_profile_revision", %{
@@ -706,7 +805,8 @@ defmodule NovelApplication.JudgmentProtocolTest do
                %{}
 
       assert judgment.provider_result.provider_output.content.tool_calls == [explore]
-      assert judgment.tool_call_id == explore.id
+      assert [%{tool_call_id: id}] = judgment.explore_requests
+      assert id == explore.id
     end
 
     assert {:error, {:judgment_protocol_violation, :exploration_not_available}, _state} =
@@ -1576,7 +1676,8 @@ defmodule NovelApplication.JudgmentProtocolTest do
                %{}
 
       assert judgment.provider_result == corrected_result
-      assert judgment.tool_call_id == good.id
+      assert [%{tool_call_id: id}] = judgment.explore_requests
+      assert id == good.id
 
       assert_receive {:provider_request, _first}
       assert_receive {:provider_request, corrected}
