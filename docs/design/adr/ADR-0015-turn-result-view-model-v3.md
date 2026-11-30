@@ -101,7 +101,9 @@ v2 的前端状态拼装需要迁移为消费 TurnResultViewModel，而不是按
 - frontend/src/lib/schemas.ts
 - docs/design/schemas/foundation/turn_result_v3.json
 - apps/novel_application/test/novel_application/action_roundtrip_test.exs
-- quality/acceptance/scenarios/e2e-01-channel-action-security.yml
+- quality/acceptance/scenarios/au02-candidate-adoption-bridge.yml
+- quality/acceptance/scenarios/q1c-adopted-content-revision.yml
+- pending: 原e2e-01-channel-action-security.yml（2c34c706前版保留）伪造来源、过期确认和拒绝动作零广播零入档原负例待现授权测试与适格原生操作核证；正向采纳不代签负例。
 
 ## enforcement_gaps
 

@@ -132,7 +132,8 @@ artifact 产出即 `TENTATIVE`（VS-02A / ADR-0010）。
 - apps/novel_application/lib/novel_application/adoption_workflow.ex
 - apps/novel_application/test/novel_application/adoption_workflow_test.exs
 - quality/acceptance/scenarios/q1c-adopted-content-revision.yml
-- quality/acceptance/scenarios/p1-chapter-edit-then-accept.yml
+- quality/acceptance/scenarios/b28-whole-chapter-revision.yml
+- pending: 原p1-chapter-edit-then-accept.yml（2c34c706前版保留）作者编辑后采纳必须绑定实际编辑字节、授权、阅读字数和当前版本，整章替代不代签编辑后采纳。
 - tasks/slices/Q1CB-ADOPTION-TRANSITION-ENFORCEMENT.md
 - apps/novel_domain/lib/novel_domain/maintenance_artifact_status.ex
 - apps/novel_persistence/lib/novel_persistence/status_transition.ex

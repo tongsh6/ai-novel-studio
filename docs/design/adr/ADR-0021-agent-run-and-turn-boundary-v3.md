@@ -119,5 +119,7 @@ UI 订阅 author-safe `AgentEvent` 和 `AgentRunState`，发送 `agent_command`�
 - apps/novel_application/lib/novel_application/agent_run_service.ex
 - apps/novel_web/lib/novel_web/channels/workspace_channel.ex
 - apps/novel_application/test/novel_application/agent_run_runtime_test.exs
-- quality/acceptance/scenarios/ua01-agent-bounded-roster-to-character-design.yml
+- quality/acceptance/scenarios/agentic-loop-budget-deviation-replan.yml
+- quality/acceptance/scenarios/b71-authoring-profiles.yml
+- pending: 原ua01-agent-bounded-roster-to-character-design.yml（2c34c706前版保留）现逐步门禁、预算、角色创作入口承接主要机制；原复合任务快速回执、真实执行计数和待采纳后态待同源核证。
 - quality/acceptance/scenarios/agent-step-regate.yml

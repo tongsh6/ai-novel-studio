@@ -178,12 +178,16 @@ ADR-0034（可观测性运行时独立 app）把日志运行时从 `novel_common
 - apps/novel_web/test/novel_web/channels/workspace_channel_logging_test.exs
 - scripts/check_log_noise.sh
 - scripts/tauri_slice_verify.sh
-- frontend/slice-verify/native-tauri-verifier.mjs
-- frontend/slice-verify/native-tauri-verifier.test.mjs
-- quality/acceptance/scenarios/vs10-observability-spine.yml
-- quality/acceptance/scenarios/p1-chapter-adoption-reading.yml
-- quality/acceptance/scenarios/judgment-explore-chapter-plan.yml
-- quality/acceptance/scenarios/q3d-author-registration-guards.yml
+- quality/acceptance/scenarios/ua01-agent-run-failed-log-join.yml
+- quality/acceptance/scenarios/b71-first-consumer.yml
+- quality/acceptance/scenarios/q3d-message-delivery-recovery.yml
+- quality/acceptance/scenarios/wr01-chapter-mission-before-prose.yml
+- pending: 原native-tauri-verifier.mjs（2c34c706前版保留）旧通用验证器移除；现原生驱动承接日志关联义务，原完整矩阵按实际场景核证。
+- pending: 原native-tauri-verifier.test.mjs（2c34c706前版保留）旧驱动专属测试退役；有效日志关联和脱敏义务不因驱动删除而消失。
+- pending: 原vs10-observability-spine.yml（2c34c706前版保留）现桌面真实追溯、应用日志关联、不暴露原始请求的完整证据待核。
+- pending: 原p1-chapter-adoption-reading.yml（2c34c706前版保留）已采纳正文进入阅读投影、字数及日志来源关联待现读写链核证。
+- pending: 原judgment-explore-chapter-plan.yml（2c34c706前版保留）判断先于探索、设计态章计划与回复出处引用需现探索专项证据，通用观察绑定不代签。
+- pending: 原q3d-author-registration-guards.yml（2c34c706前版保留）作者原文登记身份、失败恢复及零创作派发的日志对应尚欠完整原生证据。
 - scripts/grep_turn.sh
 
 ## enforcement_gaps

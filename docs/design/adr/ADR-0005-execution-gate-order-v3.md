@@ -460,8 +460,9 @@ v3 不继承 v2 Router-first handler 顺序。
 - apps/novel_persistence/priv/repo/migrations/20261023000002_add_gate_lineage_to_decision_traces.exs
 - apps/novel_application/test/novel_application/execution_authority_test.exs
 - apps/novel_application/test/novel_application/gate_order_closure_test.exs
-- frontend/slice-verify/external-ui-driver.mjs
-- frontend/slice-verify/native-tauri-verifier.mjs
+- quality/acceptance/scenarios/q1c-adopted-content-revision.yml
+- pending: 原external-ui-driver.mjs（2c34c706前版保留）旧通用浏览器驱动已退役；现逐步重新门禁与覆盖确认承接适用子域，原完整门序和真实作者可见结果待核证。
+- pending: 原native-tauri-verifier.mjs（2c34c706前版保留）旧通用原生验证器已移除；现役逐场景驱动承接，不以入口存在代签原门禁矩阵。
 - quality/acceptance/scenarios/agent-step-regate.yml
 - tasks/slices/GATE-ORDER-CLOSURE-execution-gate-order-12.md
 

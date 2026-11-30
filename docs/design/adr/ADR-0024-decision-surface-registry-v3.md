@@ -218,7 +218,9 @@ CP3 / DS01 范围，本修订不据此关闭 S7。
 - frontend/src/lib/schemas.ts
 - frontend/src/lib/turnResultWire.ts
 - frontend/src/components/UICards.tsx
-- quality/acceptance/scenarios/wr01-chapter-mission-author-decision.yml
+- quality/acceptance/scenarios/wr01-chapter-mission-before-prose.yml
+- quality/acceptance/scenarios/agentic-loop-budget-deviation-replan.yml
+- pending: 原wr01-chapter-mission-author-decision.yml（2c34c706前版保留）作者修改使命、下次写作采用该版本且不重复推导，仍需作者裁决路径证据；现使命供给只承接前置部分。
 
 ## enforcement_gaps
 

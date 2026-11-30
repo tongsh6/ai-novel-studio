@@ -71,7 +71,7 @@ M2 达标跑（101,421 字/75 章）实证了 07-19 复盘的预言：要角随�
 - apps/novel_application/lib/novel_application/ledger_reconciliation_service.ex
 - apps/novel_application/lib/novel_application/ledger_adjudication_service.ex
 - apps/novel_application/test/novel_application/ledger_maintenance_test.exs
-- quality/acceptance/scenarios/au13-review-adjudication-roundtrip.yml
+- pending: 原au13-review-adjudication-roundtrip.yml（2c34c706前版保留）真实审读报告、逐项来源、四种裁决恰一处置、经验和修订回流、提前收官与卷级设计负债均保留；完整现原生审读裁决证据待核。
 
 ## enforcement_gaps
 

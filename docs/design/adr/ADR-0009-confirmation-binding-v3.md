@@ -95,7 +95,8 @@ v2 的确认按钮需要迁移为 AvailableAction + ConfirmationBinding。
 - apps/novel_application/lib/novel_application/dialogue_gateway.ex
 - apps/novel_domain/test/novel_domain/confirmation_binding_test.exs
 - apps/novel_application/test/novel_application/action_roundtrip_test.exs
-- quality/acceptance/scenarios/au04-confirm-before-execute.yml
+- quality/acceptance/scenarios/q1c-adopted-content-revision.yml
+- pending: 原au04-confirm-before-execute.yml（2c34c706前版保留）高风险写入前确认、开放行为绑定、重新门禁及暂定产物义务保持；现覆盖已采纳内容入口仅承接对应子域。
 
 ## enforcement_gaps
 

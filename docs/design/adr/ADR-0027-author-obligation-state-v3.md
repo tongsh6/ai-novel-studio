@@ -170,21 +170,20 @@ D8 原始日志中的模型能引用先前存档诉求，并非完全没有跨�
 - apps/novel_persistence/lib/novel_persistence/interaction_lifecycle.ex
 - apps/novel_application/test/novel_application/turn_interaction_service_test.exs
 - apps/novel_persistence/test/novel_persistence/interaction_lifecycle_test.exs
-- quality/acceptance/scenarios/q3d-message-outcome-roundtrip.yml
-
-- quality/acceptance/scenarios/q3d-author-registration-guards.yml
-
+- quality/acceptance/scenarios/b71-authoring-pending.yml
+- quality/acceptance/scenarios/b26-author-question-roundtrip.yml
+- pending: 原q3d-message-outcome-roundtrip.yml（2c34c706前版保留）消息处置与恢复、跨轮作者原文字节及候选状态完整性待现消息链和候选链同源核证。
+- pending: 原q3d-author-registration-guards.yml（2c34c706前版保留）真实作者原文来源与范围、零创作派发、失败回执恢复的完整原生负例待证。
 - apps/novel_persistence/lib/novel_persistence/work_session_repo.ex
 - apps/novel_application/lib/novel_application/work_session_service.ex
 - apps/novel_application/lib/novel_application/exploration_service.ex
-- quality/acceptance/scenarios/q3d-long-session-adoption-state.yml
-
+- pending: 原q3d-long-session-adoption-state.yml（2c34c706前版保留）长会话分页外候选完整可探索、终态覆盖旧待采纳、界面与模型同状态，当前恢复不代签分页。
 - frontend/src/lib/socket.ts
 - frontend/src-tauri/src/lib.rs
 - docs/design/schemas/foundation/user_message_submission.json
 - quality/acceptance/scenarios/q3d-message-delivery-recovery.yml
 - apps/novel_application/lib/novel_application/pending_artifact_workflow.ex
 - apps/novel_application/test/novel_application/pending_artifact_workflow_test.exs
-- quality/acceptance/scenarios/q1b-candidate-lifecycle.yml
-- quality/acceptance/scenarios/q1b-candidate-stale-modal.yml
-- quality/acceptance/scenarios/q1b-candidate-revision-adoption.yml
+- pending: 原q1b-candidate-lifecycle.yml（2c34c706前版保留）现候选修订采纳放弃承接主要边界，原登记与谱系全部义务待核。
+- pending: 原q1b-candidate-stale-modal.yml（2c34c706前版保留）已处置候选不可被过期动作复活、保存失败保留作者编辑的原生负例待证。
+- pending: 原q1b-candidate-revision-adoption.yml（2c34c706前版保留）现候选修订采纳路径承接主要义务，原修订字节和显式采纳全部证据待核。

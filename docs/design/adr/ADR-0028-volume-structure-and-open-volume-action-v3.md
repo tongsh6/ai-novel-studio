@@ -147,9 +147,11 @@ B11 台账、08 §8 序位 6、VS-00G 非目标共同约定：卷级蓝图随"�
 - apps/novel_application/lib/novel_application/carry_registry.ex
 - apps/novel_application/lib/novel_application/turn_execution_service.ex
 - apps/novel_persistence/lib/novel_persistence/workspace_context.ex
-- frontend/slice-verify/external-ui-driver.mjs
-- frontend/slice-verify/native-tauri-verifier.mjs
-- quality/acceptance/scenarios/au08-volume-structured-planning.yml
+- quality/acceptance/scenarios/b30-volume-blueprint-kind-boundary.yml
+- quality/acceptance/scenarios/wr02-planning-mission-before-outline.yml
+- pending: 原external-ui-driver.mjs（2c34c706前版保留）旧浏览器通用驱动退役；现卷章类型与大纲原生入口承接对应部分。
+- pending: 原native-tauri-verifier.mjs（2c34c706前版保留）旧通用原生验证器退役；现卷章操作按实际入口核证。
+- pending: 原au08-volume-structured-planning.yml（2c34c706前版保留）卷结构化规划、跨卷章归属、作者采纳确认卷蓝图及当前卷设计态上下文完整义务保持，现类型边界和大纲使命不代签。
 - apps/novel_domain/lib/novel_domain/ledger_reconciliation.ex
 - apps/novel_application/lib/novel_application/ledger_reconciliation_service.ex
 - apps/novel_domain/test/novel_domain/work_skeleton_test.exs

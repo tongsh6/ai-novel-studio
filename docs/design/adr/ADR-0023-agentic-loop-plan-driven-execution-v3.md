@@ -355,9 +355,13 @@ draft/revision fallback。
 - apps/novel_application/lib/novel_application/agentic_deviation_signal.ex
 - apps/novel_application/lib/novel_application/agent_run_server.ex
 - apps/novel_application/test/novel_application/agentic_deviation_signal_test.exs
-- quality/acceptance/scenarios/agentic-loop-tool-failure-replan.yml
-- quality/acceptance/scenarios/agent-plan-native-tool-calling-protocol.yml
-- quality/acceptance/scenarios/agent-plot-outline-with-context.yml
+- quality/acceptance/scenarios/b71-authoring-planning.yml
+- quality/acceptance/scenarios/b71-authoring-transcript.yml
+- quality/acceptance/scenarios/wr02-planning-mission-before-outline.yml
+- quality/acceptance/scenarios/agentic-loop-budget-deviation-replan.yml
+- pending: 原agentic-loop-tool-failure-replan.yml（2c34c706前版保留）失败工具事实进入后续判断、叙事同源、停等不提前变失败且不耗重规划预算，原失败续行证据待核。
+- pending: 原agent-plan-native-tool-calling-protocol.yml（2c34c706前版保留）现规划和会话承接原生调用及回执主链；原判断续行至正文、遥测不泄露的同案完整义务待证。
+- pending: 原agent-plot-outline-with-context.yml（2c34c706前版保留）现大纲使命承接设计态候选；原步骤重新门禁及计划区分同源证据待核。
 
 ## enforcement_gaps
 

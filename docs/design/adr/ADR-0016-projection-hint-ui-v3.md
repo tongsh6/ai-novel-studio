@@ -101,8 +101,9 @@ v2 中前端依据接口返回局部字段自行刷新或写状态的逻辑，�
 - frontend/src/components/WorkspaceChat.tsx
 - frontend/src/components/ReadingMode.tsx
 - apps/novel_application/test/novel_application/adoption_boundary_test.exs
-- quality/acceptance/scenarios/au07-state-trace-adoption-replay.yml
-- quality/acceptance/scenarios/au08-reading-readonly-no-write.yml
+- quality/acceptance/scenarios/q1c-adopted-content-revision.yml
+- pending: 原au07-state-trace-adoption-replay.yml（2c34c706前版保留）实际采纳写入、状态追溯及投影来源绑定的完整原生回查仍待证。
+- pending: 原au08-reading-readonly-no-write.yml（2c34c706前版保留）阅读、导出和返回须只读且只消费已采纳事实；当前原生读取场景未覆盖全部操作。
 
 ## enforcement_gaps
 

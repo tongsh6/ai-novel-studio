@@ -115,7 +115,9 @@ v2 中“选择卡片后立即更新状态”的路径需要迁移为 AuthorActi
 - apps/novel_persistence/lib/novel_persistence/adoption_repository.ex
 - apps/novel_application/test/novel_application/adoption_boundary_test.exs
 - apps/novel_application/test/novel_application/adoption_workflow_test.exs
-- quality/acceptance/scenarios/au02-unadopted-candidate-no-reading-fact.yml
+- quality/acceptance/scenarios/b71-authoring-pending.yml
+- quality/acceptance/scenarios/p1-chapter-draft-generation.yml
+- pending: 原au02-unadopted-candidate-no-reading-fact.yml（2c34c706前版保留）正文待采纳时阅读投影与作品事实均不得变化，尚需当前阅读消费者原生前后态；暂定草稿不代签阅读端。
 
 ## enforcement_gaps
 

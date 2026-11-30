@@ -6,6 +6,8 @@
 
 本目录保存桌面原生场景化验收 manifest。Manifest 说明验收标准和证据要求，不替代外部原生 driver。本项目是 **Tauri 2 桌面应用**（见 AGENTS.md Desktop-First）：正式作者界面与桌面生命周期验收**仅以真实 Tauri 窗口/WebView、实际桌面 bridge 与真实后端为准**，由外部系统级驱动（macOS AX / CGEvent）操作真实窗口并采集原生证据；浏览器/Headless Chromium 场景验收体系（`--surface browser`、`slice_verify.sh`、`frontend/slice-verify/*`）已彻底退役移除。原生执行受阻或缺外部模型凭据时保留真实 `blocked` / `evidence_missing`，绝不静默降级。
 
+退役场景同步核对 Accepted ADR 的 `enforced_by`：只关联确实承接对应义务的现役场景，旧场景未被完整承接的有效判据用 `pending:` 说明并保留原版本出处。引用存在只证明追溯可达，不证明场景已执行或通过；不因删除浏览器驱动销账业务义务。
+
 ## Entrypoints
 
 ```bash

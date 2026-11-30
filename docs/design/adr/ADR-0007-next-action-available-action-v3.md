@@ -95,7 +95,9 @@ VS-03 证明 stale / duplicate confirmation 不产生新执行，cancel action �
 - apps/novel_domain/lib/novel_domain/behavior_state.ex
 - docs/design/schemas/foundation/turn_result_v3.json
 - apps/novel_application/test/novel_application/action_roundtrip_test.exs
-- quality/acceptance/scenarios/au06-single-active-confirmation.yml
+- quality/acceptance/scenarios/au02-candidate-adoption-bridge.yml
+- quality/acceptance/scenarios/q1c-adopted-content-revision.yml
+- pending: 原au06-single-active-confirmation.yml（2c34c706前版保留）服务端动作授权、过期确认拒绝及最新合法动作可执行的完整顺序待现原生入口核证。
 
 ## enforcement_gaps
 

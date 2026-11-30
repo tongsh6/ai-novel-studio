@@ -96,7 +96,9 @@ v2 的 slot waiting、confirmation modal 或 retry state 需要迁移为 Behavio
 - apps/novel_application/test/novel_application/adoption_workflow_test.exs
 - apps/novel_domain/test/novel_domain/behavior_state_test.exs
 - apps/novel_web/lib/novel_web/channels/workspace_channel.ex
-- quality/acceptance/scenarios/au06-single-active-confirmation.yml
+- quality/acceptance/scenarios/b26-author-question-roundtrip.yml
+- quality/acceptance/scenarios/b31-author-reply-run-binding.yml
+- pending: 原au06-single-active-confirmation.yml（2c34c706前版保留）同一工作流主阻塞行为替代、旧行为零写入及回放状态完整性待现行义务模型的原生证据。
 - tasks/slices/BEHAVIOR-LIFECYCLE-DECISION-AUTHORITY.md
 
 ## enforcement_gaps

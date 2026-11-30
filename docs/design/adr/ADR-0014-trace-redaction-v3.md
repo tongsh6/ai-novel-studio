@@ -92,4 +92,6 @@ v2 debug log 或 provider transcript 不能直接迁移为 UI trace panel。
 - frontend/src/lib/traceSummaryView.ts
 - apps/novel_application/test/novel_application/trace_redactor_test.exs
 - frontend/src/lib/__tests__/traceSummaryView.test.ts
-- quality/acceptance/scenarios/au07-trace-why-entry.yml
+- quality/acceptance/scenarios/au07-tooltrace-registry-redacted-io.yml
+- quality/acceptance/scenarios/b71-authoring-pending.yml
+- pending: 原au07-trace-why-entry.yml（2c34c706前版保留）现回查及脱敏链承接主要义务；为什么入口公开字段及零写入的完整原生证据待核。

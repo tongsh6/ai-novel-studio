@@ -73,9 +73,12 @@ I10 真实质量收益必须经人工盲评验证；fixture / 自动化不得声
 - apps/novel_application/lib/novel_application/prose_quality_policy.ex
 - apps/novel_application/lib/novel_application/prose_revision_service.ex
 - apps/novel_application/test/novel_application/prose_quality_service_test.exs
-- quality/acceptance/scenarios/p1-prose-quality-finding-roundtrip.yml
-- quality/acceptance/scenarios/p1-prose-quality-evaluator-degrade.yml
-- quality/acceptance/scenarios/p1-prose-revision-candidate.yml
+- quality/acceptance/scenarios/b71-authoring-transcript.yml
+- quality/acceptance/scenarios/b71-authoring-revision.yml
+- quality/acceptance/scenarios/p1-chapter-draft-generation.yml
+- pending: 原p1-prose-quality-finding-roundtrip.yml（2c34c706前版保留）质量发现不是作品事实、真实场次白名单归因、修订范围与整章候选待现原生同源核证。
+- pending: 原p1-prose-quality-evaluator-degrade.yml（2c34c706前版保留）评价失败须诚实标为未完成并保留原稿，现适格原生失败证据待核。
+- pending: 原p1-prose-revision-candidate.yml（2c34c706前版保留）现质量修订场景承接独立运行及暂定修订；原完整范围仍须核证。
 
 ## enforcement_gaps
 

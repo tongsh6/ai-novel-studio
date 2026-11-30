@@ -334,7 +334,8 @@ v3 不继承 v2 Router-first 拓扑。
 - apps/novel_domain/test/novel_domain/dialogue_frame_test.exs
 - apps/novel_application/test/novel_application/dialogue_gateway_test.exs
 - quality/acceptance/scenarios/au01-ordinary-chat-two-turn-roundtrip.yml
-- quality/acceptance/scenarios/au01-turnresult-recorder-ui-consistency.yml
+- quality/acceptance/scenarios/q3d-message-delivery-recovery.yml
+- pending: 原au01-turnresult-recorder-ui-consistency.yml（2c34c706前版保留）原业务结果、持久记录与恢复界面内容一致的完整证据待核；现重传链承接身份和恢复回执。
 
 ## enforcement_gaps
 

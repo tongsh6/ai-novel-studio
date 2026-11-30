@@ -94,7 +94,8 @@ v2 状态名可作为迁移材料，但不直接继承。
 - apps/novel_application/test/novel_application/action_roundtrip_test.exs
 - apps/novel_application/test/novel_application/adoption_workflow_test.exs
 - apps/novel_web/test/novel_web/channels/workspace_channel_v3_test.exs
-- quality/acceptance/scenarios/au06-single-active-confirmation.yml
+- quality/acceptance/scenarios/b26-author-question-roundtrip.yml
+- pending: 原au06-single-active-confirmation.yml（2c34c706前版保留）现行工作流的确认处置、旧确认替代与后续回合状态待完整核证；独立开放问题不受旧单一确认假设覆盖。
 
 ## enforcement_gaps
 

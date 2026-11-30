@@ -106,4 +106,4 @@ v2 的 debug logs 可以作为参考材料，但不能替代 ReplayReport。
 - apps/novel_application/test/novel_application/replay_service_test.exs
 - apps/novel_web/test/novel_web/controllers/trace_replay_controller_test.exs
 - quality/acceptance/scenarios/e2e-01-replay-report.yml
-- quality/acceptance/scenarios/au07-partial-replay-ui.yml
+- pending: 原au07-partial-replay-ui.yml（2c34c706前版保留）部分回放须诚实显示缺失、按作品会话轮次定位、零模型零写入；完整六问回放不代签部分回放。
