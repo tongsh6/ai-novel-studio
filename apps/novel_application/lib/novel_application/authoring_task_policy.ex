@@ -47,8 +47,20 @@ defmodule NovelApplication.AuthoringTaskPolicy do
     }
 
     "\n\n判断角色固定定义（不是当前许可；当前允许集、目标、权限和预算以最新 Scope 为准）：\n" <>
-      Jason.encode!(definitions)
+      Jason.encode!(ordered_definition(definitions), maps: :strict)
   end
+
+  # 固定定义是 System 的组成部分；不能让 VM 的 map 遍历次序改变其字节。
+  # 只排序 JSON object 的字段，不重新排列能力/读取工具及其参数数组。
+  defp ordered_definition(value) when is_map(value) do
+    value
+    |> Enum.map(fn {key, item} -> {to_string(key), ordered_definition(item)} end)
+    |> Enum.sort_by(&elem(&1, 0))
+    |> Jason.OrderedObject.new()
+  end
+
+  defp ordered_definition(value) when is_list(value), do: Enum.map(value, &ordered_definition/1)
+  defp ordered_definition(value), do: value
 
   @doc "只校验本次目录名称属于已支持定义且不重复；权限、目标与预算仍由当前 Scope 决定。"
   @spec validate_judgment_options(keyword(), [String.t()]) :: :ok | {:error, atom()}

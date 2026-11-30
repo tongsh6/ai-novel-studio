@@ -85,6 +85,14 @@ AI Novel Studio 是 **Dialogue-first / Agent-native 的小说创作伙伴**，�
 
 **适度工程边界**：不建新 Agent/会话/状态/能力目录/持久交互实体，不恢复 ADR-0023 或旧续行协议，不把模型决策交给自然语言规则，不全面提前 B89/B90/B91/B92/B93。允许同一现有 owner 内部重构，逐批删除失效实现与专属验收；新类型/工具/字段若确有语义缺口，须逐一存在性审计、列第一个真实消费者再冻结。独立摘要补做/压缩/盘点/审读等实际辅助任务分别核真实消费者及独立业务价值，不预先一刀切删除。迁移须保留真实作者内容与可回放历史，不为旧运行协议留产品兼容双轨。详细实施顺序和验收准入维护于 [R08](../../../tasks/slices/B87-model-interaction-request-projection/R08.md)，状态仍由 B87 总计划唯一持有。
 
+### 2.2 统一 Agent 首个只读纵切面：协议和权限收敛（实施前核定）
+
+- **现役可复用协议**：`JudgmentToolContract.tools(:judgment)` 已有原生直接答复（无 tool）、`judgment_decision.explore`、`agent_plan_draft`、`ask_author`、原文登记与缺口出口；`JudgmentProtocol.decode/3` 按整个真实响应先验，`DialoguePlanningService.execute_judgment_exploration` 经现预算准入与 `ExplorationService` 读取，再用原 call_id 追加真实观察，返回同一 `judgment_loop_next_step`。只读计划已有 `ExplorationPolicy.validate_inline_plan/2` 与 `execute_planned_explorations`，不是缺少循环。U1 不为工具命名或所谓 native 外观而改写这套已成立的读口和回执身份；实际证明语义分派有重复才重构。后续创作能力不得以 execute→profile→Writer 强制串行替代主 Agent。
+- **首个角色路由退役候选已证实**：`work_archive_read` 仅从普通会话 Judgment capability→`readonly_batch_context_v1` 路由；`ReadonlyBatchContext.readonly_items` 固定 profile/characters/rules/stats 四类，`read_result` 只保留 count/status，最终机械汇总，不把档案内容交还同一模型以继续判断。现 `ExplorationService.catalog` 的 `archive_read` 明确覆盖同四面及更多目录/详情/分页，复用同 `WorkArchiveService` 真实读口；已具备多次按需读取/只读计划。因此目标是退役固定四读后自动完成的独立语义 profile，而非删掉作者的档案查询能力。迁移前须逐项对照现真实 read facet 字节、空/失败/分页/权限、只读计划工具预算与作者界面效果，尤其 22 个含旧名的代码/测试/脚本资产中的实际消费者与仅夹具身份；替换适用业务义务，删除仅证明旧路由或机械计数的断言，禁止让旧 profile 与新读取能力并存为两条等价运行路径。显式审读/盘点不是普通查档；`ledger_reconciliation` 的真实业务职责单独保留，不因注释引用旧 profile 删除。
+- **固定 System 字节的独立缺陷**：V2 五案初次 Judgment 请求的 system SHA256 实为两种（M08 `6674c16cf565...`，其它 `81eefa75c135...`），只差 `AuthoringTaskPolicy.judgment_definitions/1` 内 JSON object 的字段序；解析该段 JSON 后按 key 排序得到五案相同全文。对象值、列表顺序、能力效果与权限均相同。当前 `Jason.encode!` 对 map 遍历顺序不提供稳定字节保证；固定定义的实际唯一消费者为 `JudgmentProtocol.judgment_base_text`。本轮仅在现固定定义渲染责任处使用已安装 Jason 的 OrderedObject、按实际 JSON 字段名确定性排序对象键，保持数组顺序和所有原值，拒绝重复 JSON 键；不新建全局 canonicalizer、不更改其它 wire/历史、不过滤角色差异、不固定业务数据或重新定义缓存算法。先用真实目录独立断言 JSON object 键序与解码语义；对不同请求/同内容 System 三种 wire 使用现有 projector 测量。目录后续如无消费者仍删除该入口及对应测试，不能因本次修复要求保留旧职责。该修复是统一主 System 的可独立验证前置，不等于统一主 Agent 已完成。
+- **质量与辅助任务边界**：现 `CreativeProvider.Real` 单独组织候选原生 `submit_tentative_artifact` 并接收字节/refs，`CreativeToolAdapter` 将合法 provider 原值物化为现 ToolResult；`ProseDraftingWithQuality` 专业 Flow 负责真实写作与质量交付，不可直接将整个 flow 改名为工具。下一步需对照 `AuthoringTask` / `ToolOutputContract` 与现采纳/复核消费者完成同一主 Agent 提交候选的业务契约，保留实际 I1 原字节、I2/I3、质量复核和作者授权。独立 `Operation.text_operation/1` 的 chapter summary/compaction/fact inventory/planner 实际生产入口分别核归属；其中摘要维护的 source_ref/真实结果已在 V2 观察到，不能将它强行混入主 System。其它是否仍有独立价值以及质量何时必经尚未冻结，不先改产品职责。
+- **本轮明确范围**：固定定义字节反例与现 owner 纯投影修复，先不切换 profile/flow、不改可用工具或授权、未确认前不扩大到全仓动态序列化，也不启动模型或真实桌面复跑。下一纵切面按上文只读路由的全部现役消费者迁移，先验同一 System/目标、连续工具回流、独立直接答复、零未经授权写入、真实缺口与停等；V1/V2 的语义义务仍按 R08 保留。
+
 ## 3. 软件工程原则在本项目的可操作判据
 
 | 原则 | 实施要求 / 典型违例 |

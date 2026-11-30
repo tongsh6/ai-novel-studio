@@ -48,6 +48,34 @@ defmodule NovelApplication.AuthoringTaskPolicyTest do
     assert AuthoringTaskPolicy.judgment_rules() =~ "不能用近似工具填平"
   end
 
+  test "固定 System 定义具有确定性对象键序且保留真实目录值和列表顺序" do
+    catalog = NovelApplication.ExplorationService.catalog()
+    rendered = AuthoringTaskPolicy.judgment_definitions(catalog)
+    [_, json] = String.split(rendered, "：\n", parts: 2)
+
+    expected = %{
+      capabilities:
+        AuthoringTaskPolicy.operation_data(
+          capabilities: AuthoringTaskPolicy.judgment_capabilities()
+        ),
+      exploration: catalog
+    }
+
+    assert Jason.decode!(json) == expected |> Jason.encode!() |> Jason.decode!()
+
+    %Jason.OrderedObject{values: root} = Jason.decode!(json, objects: :ordered_objects)
+    assert Enum.map(root, &elem(&1, 0)) == ["capabilities", "exploration"]
+
+    for {_key, entries} <- root, %Jason.OrderedObject{values: fields} <- entries do
+      keys = Enum.map(fields, &elem(&1, 0))
+      assert keys == Enum.sort(keys)
+    end
+
+    # 请求端定义次序是输入语义的一部分；不能为稳定哈希重新排列工具数组。
+    assert Jason.decode!(json)["exploration"] |> Enum.map(& &1["tool"]) ==
+             Enum.map(catalog, & &1.tool)
+  end
+
   test "能力目录补充已登记作者称谓并保留机器标识与既有效果" do
     assert [outline, archive] =
              AuthoringTaskPolicy.operation_data(
