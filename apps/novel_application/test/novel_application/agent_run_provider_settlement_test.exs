@@ -15,7 +15,7 @@ defmodule NovelApplication.AgentRunProviderSettlementTest do
     TestTranscriptCompaction
   }
 
-  alias NovelApplication.AgentRunFlows.ReadonlyBatchContext
+  alias NovelApplication.AgentRunBudget
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.Operation
   alias NovelDomain.AgentNextStepDecision
@@ -275,52 +275,45 @@ defmodule NovelApplication.AgentRunProviderSettlementTest do
     assert state.provider_usage == %{consumed: 0, reserved: 1, available: 3}
   end
 
-  test "provider quota zero does not block a real readonly batch and its zero-tool finalization",
+  test "provider quota zero does not block an already authorized group of read actions",
        %{run: run} do
-    assert_readonly_batch(run, 4)
+    assert_read_group_admission(run, 4)
   end
 
-  test "readonly batch requires all four tool slots before the first read", %{run: run} do
-    assert_readonly_batch(run, 3)
+  test "an authorized tool group is admitted atomically before any read", %{run: run} do
+    assert_read_group_admission(run, 3)
   end
 
-  test "selected read and finalization retain the actual four-slot shortfall", %{run: run} do
-    assert_readonly_batch(run, 3, {:selected_steps, ["read", "finalize"]})
+  test "selected-step recovery retains the actual blocked tool-group demand", %{run: run} do
+    assert_read_group_admission(run, 3, {:selected_steps, ["read", "finalize"]})
   end
 
-  defp assert_readonly_batch(run, tool_limit, mode \\ :next_step) do
+  # This is a runtime admission test, not a product archive workflow. The model can
+  # choose arbitrary independent reads; the four references here exercise a group.
+  defp assert_read_group_admission(run, tool_limit, mode \\ :next_step) do
     parent = self()
-
-    readers =
-      Map.new([:work_profile, :characters, :rules, :stats], fn key ->
-        {key,
-         fn ->
-           send(parent, {:read, key})
-           %{}
-         end}
-      end)
+    refs = ["profile", "characters", "rules", "stats"]
 
     plan = %{
-      plan_id: "read-only",
+      plan_id: "read-group",
       steps: [
-        %{step_id: "read", target_tool_ref: "readonly_batch", description: "read"},
-        %{step_id: "finalize", target_tool_ref: "readonly_batch", description: "finalize"}
+        %{step_id: "read", target_tool_ref: "archive_read", description: "read"},
+        %{step_id: "finalize", target_tool_ref: "archive_read", description: "finish read goal"}
       ]
     }
 
     run = %{
       run
-      | profile_ref: "readonly_batch_context_v1",
+      | profile_ref: "judgment_plan_v1",
         plan: plan,
         plan_ref: plan.plan_id,
-        authority_scope: %{production_write: false, allowed_tools: ["readonly_batch"]},
+        authority_scope: %{production_write: false, allowed_tools: ["archive_read"]},
         budget: %{run.budget | max_provider_calls: 0, max_tool_calls: tool_limit, max_steps: 4}
     }
 
-    start_run(
-      run,
-      ReadonlyBatchContext.next_step_planner(%{readers: readers})
-    )
+    start_run(run, fn active, sequence, snapshot ->
+      read_group_next_step(active, sequence, snapshot, parent, refs)
+    end)
 
     if tool_limit < 4 do
       assert_receive {:terminal, :awaiting_author}, 2_000
@@ -334,8 +327,7 @@ defmodule NovelApplication.AgentRunProviderSettlementTest do
       assert budget.max_tool_calls == 4
     end
 
-    for key <- [:work_profile, :characters, :rules, :stats],
-        do: assert_receive({:read, ^key}, 2_000)
+    for ref <- refs, do: assert_receive({:read, ^ref}, 2_000)
 
     assert_receive {:terminal, :run_completed}, 2_000
     assert {:ok, state} = AgentRunService.state(run.run_id)
@@ -343,6 +335,49 @@ defmodule NovelApplication.AgentRunProviderSettlementTest do
     assert state.provider_usage.consumed == 0
     assert state.provider_usage.reserved == 0
     assert ProviderRunLog.list_runs(run.run_id) == []
+  end
+
+  defp read_group_next_step(
+         run,
+         sequence,
+         %{stage_state: %{read_group_completed: true}},
+         _parent,
+         _refs
+       ),
+       do: {:complete, complete_decision(run, sequence)}
+
+  defp read_group_next_step(run, sequence, _snapshot, parent, refs) do
+    {:ok, decision} =
+      AgentNextStepDecision.new(%{
+        decision_id: "read-group-#{sequence}",
+        run_ref: run.run_id,
+        sequence: sequence,
+        decision_type: :execute_step,
+        summary: "执行已授权读取组",
+        target_tool_ref: "archive_read",
+        write_intent: :none,
+        risk_hint: :low
+      })
+
+    step = fn current, _sequence, snapshot ->
+      execute_read_group(current, snapshot, parent, refs)
+    end
+
+    {:execute, step, decision}
+  end
+
+  defp execute_read_group(run, snapshot, parent, refs) do
+    actions = Enum.map(refs, &%{ref: "#{run.current_step_ref}:#{&1}", tool_name: "archive_read"})
+
+    with :ok <- AgentRunBudget.admit_tools(snapshot, actions) do
+      Enum.each(refs, &send(parent, {:read, &1}))
+
+      {:ok,
+       %{
+         stage_state: %{read_group_completed: true, agent_plan_cursor: 1},
+         progress_signature: "read-group-completed"
+       }}
+    end
   end
 
   test "zero tool quota still allows an actual model-only action", %{

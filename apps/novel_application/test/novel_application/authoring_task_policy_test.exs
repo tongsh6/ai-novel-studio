@@ -77,10 +77,7 @@ defmodule NovelApplication.AuthoringTaskPolicyTest do
   end
 
   test "能力目录补充已登记作者称谓并保留机器标识与既有效果" do
-    assert [outline, archive] =
-             AuthoringTaskPolicy.operation_data(
-               capabilities: ["plot_outline", "work_archive_read"]
-             )
+    assert [outline] = AuthoringTaskPolicy.operation_data(capabilities: ["plot_outline"])
 
     assert outline == %{
              name: "plot_outline",
@@ -92,11 +89,13 @@ defmodule NovelApplication.AuthoringTaskPolicyTest do
              risk_class: :medium
            }
 
-    assert archive == %{
-             name: "work_archive_read",
-             display_name: "作品档案查阅",
-             effect_summary: "- work_archive_read：批量只读作品档案、结构与统计，不生成候选，不保存或登记任何内容。"
-           }
+    refute "work_archive_read" in AuthoringTaskPolicy.judgment_capabilities()
+
+    assert {:error, :unsupported_judgment_capabilities} =
+             AuthoringTaskPolicy.validate_judgment_options(
+               [capabilities: ["work_archive_read"]],
+               []
+             )
   end
 
   test "未登记 capability 称谓不借用其他 kind 或通用兜底名，也不产生许可" do
@@ -117,7 +116,7 @@ defmodule NovelApplication.AuthoringTaskPolicyTest do
   end
 
   test "judgment role keeps its explicit policy version" do
-    assert AuthoringTaskPolicy.version() == "b27-task-v7"
+    assert AuthoringTaskPolicy.version() == "b27-task-v8"
   end
 
   test "B33 CP2：判断规则包含动作意图必须 execute 或具体澄清、不得 reply/creative/await 终局" do

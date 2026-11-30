@@ -210,11 +210,9 @@ const READING_TOOL_NAMES = new Set([
   "memory_recall",
   "prose_search",
   "read_character",
-  "readonly_batch",
   "session_adoptions",
   "session_transcript",
   "text_analysis",
-  "work_archive_read",
   "work_profile",
 ]);
 

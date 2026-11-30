@@ -1,7 +1,7 @@
 // AUTO-GENERATED FROM docs/design/schemas/author_visible/display_names.json — DO NOT EDIT.
 // Run `pnpm codegen:author-visible` to regenerate. Author-visible surfaces must only use these display names.
 
-export const SOURCE_HASH = "0adf763b539404ad9430f44f3ca07c2c8862d2aee99fec10ab2a78c564ce4b7a";
+export const SOURCE_HASH = "d2bf14474adac315cd8d98e724db8cddf7821140a1245c55967c917eeffcdeb1";
 
 export const DISPLAY_NAMES = {
   "action": {
@@ -47,7 +47,6 @@ export const DISPLAY_NAMES = {
     "character_evolution": "角色演化",
     "plot_outline": "大纲规划",
     "world_building": "世界观设定",
-    "work_archive_read": "作品档案查阅",
     "character_roster": "角色阵容",
   },
   "context_source": {

@@ -225,6 +225,143 @@ defmodule NovelApplication.JudgmentExplorationLoopTest do
     assert_receive {:exploration_projection, 3, %{"allowed" => false}}
   end
 
+  test "普通档案查询在同一主循环按需读取真实材料，不切换固定只读 profile" do
+    :ok = Sandbox.mode(Repo, {:shared, self()})
+    work_id = seed_work_with_prose()
+    parent = self()
+    facets = ["profile", "characters", "rules", "stats"]
+
+    execution =
+      scripted_judgment_execution(fn prompt, _text ->
+        send(parent, {:prompt_map, prompt})
+        observations = observation_blocks(prompt)
+
+        case Enum.at(facets, length(observations)) do
+          nil ->
+            {:narrative, Enum.map_join(observations, "\n", & &1.content["summary"])}
+
+          facet ->
+            {:decision,
+             %{
+               "action" => "explore",
+               "explore_request" => %{"tool" => "archive_read", "query" => facet}
+             }}
+        end
+      end)
+
+    assert {:ok, spec} =
+             DialoguePlanningService.plan_agent_run(
+               %{
+                 text: "核对作品简介、角色档案、规则与统计，只读，不修改作品。",
+                 workspace_id: work_id,
+                 work_id: work_id,
+                 session_id: "session-archive-main-loop",
+                 turn_id: "turn-archive-main-loop"
+               },
+               nil,
+               execution
+             )
+
+    attrs =
+      spec.run_attrs
+      |> put_in([:budget, :max_tool_calls], length(facets))
+      |> NovelApplication.TestAgentEventRelay.observe(fn event ->
+        send(parent, {:archive_main_event, event.event_type})
+      end)
+
+    assert {:ok, run_id} =
+             AgentRunService.start_bounded(attrs,
+               next_step_planner: spec.next_step_planner,
+               interaction_input: spec.interaction_input
+             )
+
+    NovelApplication.TestAgentRunCleanup.register_run(run_id)
+    assert_receive {:archive_main_event, :run_completed}, 5_000
+    assert {:ok, state} = AgentRunService.state(run_id)
+    assert state.run.profile_ref == spec.run_attrs.profile_ref
+    assert state.run.goal.version == spec.run_attrs.goal.version
+    assert state.run.authority_scope.production_write == false
+    assert state.run.pending_artifact_refs == []
+    assert get_in(state.final_turn_result, [:adoption_state, :pending]) in [nil, []]
+    assert state.run.consumed_budget.tool_calls == 4
+    assert Enum.map(state.stage_state.judgment_explorations, & &1.query) == facets
+
+    prompts = drain_prompt_maps([])
+    assert length(prompts) == 5
+    assert Enum.uniq(Enum.map(prompts, & &1.system)) == [hd(prompts).system]
+    assert Enum.uniq(Enum.map(prompts, & &1.run.run_id)) == [run_id]
+    assert Enum.map(prompts, &length(observation_blocks(&1))) == [0, 1, 2, 3, 4]
+
+    final = List.last(prompts)
+    summaries = Enum.map(observation_blocks(final), & &1.content["summary"])
+    assert hd(summaries) =~ "灵气矿工"
+    assert List.last(summaries) =~ "章节数 1"
+    [_profile, characters, rules, _stats] = observation_blocks(final)
+    assert characters.status == "ok"
+    assert characters.coverage["total_items"] == 0
+    assert rules.status == "ok"
+    assert rules.source_refs == []
+    assert state.final_turn_result.assistant_message.text == Enum.join(summaries, "\n")
+    assert TestProviderPrompt.scope_content(final)["operation"]["exploration"]["allowed"] == false
+
+    for prompt <- prompts do
+      operation = TestProviderPrompt.scope_content(prompt)["operation"]
+      refute "work_archive_read" in operation["available_operations"]
+    end
+  end
+
+  test "档案读取失败原样进入主循环，不能作为成功材料或触发候选" do
+    work_id = seed_work_with_prose()
+    parent = self()
+
+    execution =
+      scripted_judgment_execution(fn prompt, _text ->
+        send(parent, {:prompt_map, prompt})
+
+        case observation_blocks(prompt) do
+          [] ->
+            {:decision,
+             %{
+               "action" => "explore",
+               "explore_request" => %{"tool" => "archive_read", "query" => "unknown_facet"}
+             }}
+
+          [%{status: "unavailable"}] ->
+            {:narrative, "这项档案读取未成功，暂时无法核实。"}
+
+          _ ->
+            {:narrative, "读取已完成。"}
+        end
+      end)
+
+    assert {:ok, spec} =
+             DialoguePlanningService.plan_agent_run(
+               %{
+                 text: "核实档案中的信息，不改动作品。",
+                 workspace_id: work_id,
+                 work_id: work_id,
+                 session_id: "session-archive-error",
+                 turn_id: "turn-archive-error"
+               },
+               nil,
+               execution
+             )
+
+    {:ok, run} = AgentRun.new(spec.run_attrs)
+
+    {_snapshot, result} =
+      NovelApplication.TestAgenticLoopFixtures.run_until_turn_result(spec, run, 4)
+
+    [first, second] = drain_prompt_maps([])
+    assert first.system == second.system
+    assert first.run.run_id == second.run.run_id
+    assert [observation] = observation_blocks(second)
+    assert observation.status == "unavailable"
+    assert observation.source_refs == []
+    assert result.turn_result.assistant_message.text == "这项档案读取未成功，暂时无法核实。"
+    assert get_in(result.turn_result, [:adoption_state, :pending]) in [nil, []]
+  end
+
   test "显式两工具 grant 实际耗尽后 Scope 关闭读取，已供应观察仍可用于收束" do
     work_id = seed_work_with_prose()
     test_pid = self()

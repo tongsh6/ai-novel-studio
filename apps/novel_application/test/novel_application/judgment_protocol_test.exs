@@ -445,19 +445,19 @@ defmodule NovelApplication.JudgmentProtocolTest do
 
   @tag :r06_content
   test "会话控制正文只绑定完整原生 content，内部探索仍不产生正文" do
-    text = "  只核对已有资料，不会保存或写入作品。\r\n"
+    text = "  先提出大纲候选，不会保存或写入作品。\r\n"
 
     args = %{
       action: "execute",
-      capability: "work_archive_read",
-      dialogue_goal: "核对资料"
+      capability: "plot_outline",
+      dialogue_goal: "规划大纲"
     }
 
     tool = judgment_call("judgment_decision", args)
 
     protocol_input =
       judgment_input(
-        capabilities: ["work_archive_read"],
+        capabilities: ["plot_outline"],
         explore: true,
         explore_tools: ["chapter_read"]
       )
@@ -468,7 +468,7 @@ defmodule NovelApplication.JudgmentProtocolTest do
              JudgmentProtocol.request_judgment(execution([source]), %{}, protocol_input)
 
     assert judgment.narrative == text
-    assert judgment.capability == "work_archive_read"
+    assert judgment.capability == "plot_outline"
     assert judgment.provider_call_count == 1
     assert judgment.narrative_source.source_type == "provider_output"
     assert judgment.narrative_source.source_byte_range == %{start: 0, length: byte_size(text)}
@@ -521,6 +521,26 @@ defmodule NovelApplication.JudgmentProtocolTest do
     end
   end
 
+  test "已退役的只读路由不能作为本轮执行能力接收" do
+    old =
+      judgment_call("judgment_decision", %{
+        action: "execute",
+        capability: "work_archive_read",
+        dialogue_goal: "读取档案"
+      })
+
+    assert {:error, {:judgment_protocol_violation, :capability_not_available}, state} =
+             JudgmentProtocol.request_judgment(
+               execution([judgment_response(nil, [old])]),
+               %{},
+               judgment_input(capabilities: ["plot_outline"])
+             )
+
+    assert {:ok, ir} = AuthoringTranscript.to_request_ir(state.judgment_transcript)
+    assert {:ok, []} = RequestIR.pending_call_ids(ir)
+    assert Enum.all?(validation_blocks(state.judgment_transcript), &(&1.status == "failed"))
+  end
+
   test "无过程说明不放宽 capability 准入或必需回复" do
     call =
       judgment_call("judgment_decision", %{
@@ -533,7 +553,7 @@ defmodule NovelApplication.JudgmentProtocolTest do
              JudgmentProtocol.request_judgment(
                execution([judgment_response(nil, [call])]),
                %{},
-               judgment_input(capabilities: ["work_archive_read"])
+               judgment_input(capabilities: ["plot_outline"])
              )
 
     assert {:error, {:judgment_protocol_violation, :judgment_narrative_required}, _} =
@@ -1527,10 +1547,10 @@ defmodule NovelApplication.JudgmentProtocolTest do
       })
       |> Map.put(:id, "corrected-explore")
 
-    opts = [explore: true, explore_tools: ["chapter_read"], capabilities: ["work_archive_read"]]
+    opts = [explore: true, explore_tools: ["chapter_read"], capabilities: ["plot_outline"]]
 
     for {field, value} <- [
-          {"capability", "work_archive_read"},
+          {"capability", "plot_outline"},
           {"dialogue_goal", "取得章节引用"},
           {"author_reasoning", "修订主档案字段前必须读取该 ref 的详情作为当前基线，目录信息不足以支撑修改。"},
           {"author_reasoning", "先查看该 ref。"}

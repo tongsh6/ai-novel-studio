@@ -18,7 +18,7 @@ D8 原始日志中的模型能引用先前存档诉求，并非完全没有跨�
 
 依据：`notes/2026-08-30-stage-session-archive-loop.md`（历史分析）；
 `log/llm-calls/stage/2026-08-28.jsonl` 第 10/14、16/22、24/30、30/34 行；
-`DialoguePlanningService`、`ReadonlyBatchContext`、`WorkspaceContext` 当前实现。
+`DialoguePlanningService`、`ReadonlyBatchContext`、`WorkspaceContext` 当时实现（原只读 profile 已由 B87 U1-A 退役，历史诊断保留）。
 历史材料中的「每轮从零」「无任何跨轮状态」不作为本次实现前提。
 
 ## 2. 决策

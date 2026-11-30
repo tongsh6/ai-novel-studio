@@ -537,7 +537,6 @@ defmodule NovelApplication.DialoguePlanningServiceTest do
       {:world_building_with_context, {5, 3, 10, 1, 1}},
       {:prose_revision_from_findings, {6, 3, 8, 1, 3}},
       {:tool_confirmation, {4, 1, 15, 0, 3}},
-      {:readonly_batch_context, {4, 6, 7, 1, 3}},
       {:ledger_reconciliation, {4, 4, 6, 1, 1}},
       {:fact_inventory, {4, 2, 7, 1, 60}}
     ]
@@ -680,32 +679,6 @@ defmodule NovelApplication.DialoguePlanningServiceTest do
     assert spec.run_attrs.profile_ref == "judgment_loop_v1"
     assert spec.run_attrs.authority_scope.allowed_tools == ["judgment"]
     assert spec.run_attrs.parent_turn_ref == "turn-q"
-  end
-
-  test "只读操作按能力授权，不因作者说明含否定保存或写入而误拒" do
-    narrative = "只核对已有资料，不会保存或写入作品"
-    provider = judgment_execution("execute", "work_archive_read", narrative: narrative)
-
-    assert {:ok, spec} =
-             DialoguePlanningService.plan_agent_run(
-               %{
-                 text: "核对已有作品资料，保持内容不变。",
-                 workspace_id: "ws-readonly-narrative",
-                 work_id: "work-readonly-narrative",
-                 session_id: "session-readonly-narrative",
-                 turn_id: "turn-readonly-narrative"
-               },
-               nil,
-               provider
-             )
-
-    {:ok, run} = AgentRun.new(spec.run_attrs)
-    {_context, judgment} = drive_judgment(spec, run, fn _event -> :ok end)
-
-    assert judgment.provider_call_count == 1
-    routed = apply_run_patch(run, judgment.run_patch)
-    assert routed.profile_ref == "readonly_batch_context_v1"
-    assert routed.authority_scope.production_write == false
   end
 
   test "空文本被拒绝，不走非 agent 回退" do

@@ -4,7 +4,6 @@ defmodule NovelApplication.AgentRunTerminalReplanTest do
   alias Ecto.Adapters.SQL.Sandbox
   alias NovelAgent.Provider.Execution
   alias NovelApplication.AgentRunFlows.JudgmentPlan
-  alias NovelApplication.AgentRunFlows.ReadonlyBatchContext
   alias NovelApplication.AgentRunService
   alias NovelApplication.AuthoringTranscript
   alias NovelApplication.TestAgenticLoopFixtures
@@ -19,67 +18,62 @@ defmodule NovelApplication.AgentRunTerminalReplanTest do
     :ok
   end
 
-  for {flow, profile, target} <- [
-        {JudgmentPlan, "judgment_plan_v1", "context_assemble"},
-        {ReadonlyBatchContext, "readonly_batch_context_v1", "readonly_batch"}
-      ] do
-    test "#{profile} 修订没有剩余步骤时保留计划历史和开销，并诚实等待作者" do
-      parent = self()
-      run_id = "terminal-replan-#{System.unique_integer([:positive, :monotonic])}"
-      attrs = run_attrs(run_id, unquote(profile), unquote(target))
-      prior = prior_transcript(attrs)
-      execution = revision_provider(parent, unquote(target))
-      flow_planner = unquote(flow).next_step_planner(%{planner_provider_execution: execution})
+  test "judgment_plan_v1 修订没有剩余步骤时保留计划历史和开销，并诚实等待作者" do
+    parent = self()
+    run_id = "terminal-replan-#{System.unique_integer([:positive, :monotonic])}"
+    attrs = run_attrs(run_id, "judgment_plan_v1", "context_assemble")
+    prior = prior_transcript(attrs)
+    execution = revision_provider(parent, "context_assemble")
+    flow_planner = JudgmentPlan.next_step_planner(%{planner_provider_execution: execution})
 
-      planner = fn run, sequence, snapshot ->
-        snapshot =
-          Map.put(snapshot, :stage_state, %{
-            agent_plan_cursor: 1,
-            judgment_transcript: prior
-          })
+    planner = fn run, sequence, snapshot ->
+      snapshot =
+        Map.put(snapshot, :stage_state, %{
+          agent_plan_cursor: 1,
+          judgment_transcript: prior
+        })
 
-        result = flow_planner.(run, sequence, snapshot)
-        send(parent, {:terminal_plan_result, result})
-        result
-      end
-
-      assert {:ok, ^run_id} =
-               AgentRunService.start_bounded(
-                 NovelApplication.TestAgentEventRelay.observe(attrs, fn event ->
-                   send(parent, {:run_event, event.event_type, event})
-                 end),
-                 next_step_planner: planner
-               )
-
-      _run_pid = NovelApplication.TestAgentRunCleanup.register_run(run_id)
-
-      on_exit(fn -> AgentRunService.cancel(run_id) end)
-      assert_receive {:revision_request, _prompt}, 2_000
-      assert_receive {:terminal_plan_result, {:await_author, decision, meta}}, 2_000
-      assert decision.decision_type == :await_author
-      assert %{plan_version: 2} = decision.plan_revision
-      refute Map.has_key?(meta, :provider_call_count)
-      assert meta.agent_plan.version == 2
-
-      assert meta.judgment_transcript.messages |> Enum.take(length(prior.messages)) ==
-               prior.messages
-
-      assert_receive {:run_event, :awaiting_author, event}, 2_000
-      assert "plan_exhausted_without_completion" in event.reason_codes
-      refute event.summary =~ "模型内部计划说明"
-
-      assert {:ok, state} = AgentRunService.state(run_id)
-      assert state.run.status == :awaiting_author
-      assert state.run.plan_version == 2
-      assert state.run.plan.version == 2
-      assert state.run.consumed_budget.provider_calls == 1
-      assert state.run.consumed_budget.replans == 1
-      assert state.stage_state.judgment_transcript == meta.judgment_transcript
-      assert {:ok, ir} = AuthoringTranscript.to_request_ir(state.stage_state.judgment_transcript)
-      assert {:ok, []} = RequestIR.pending_call_ids(ir)
-      refute_receive {:revision_request, _}, 20
-      refute_receive {:run_event, :run_completed, _}, 20
+      result = flow_planner.(run, sequence, snapshot)
+      send(parent, {:terminal_plan_result, result})
+      result
     end
+
+    assert {:ok, ^run_id} =
+             AgentRunService.start_bounded(
+               NovelApplication.TestAgentEventRelay.observe(attrs, fn event ->
+                 send(parent, {:run_event, event.event_type, event})
+               end),
+               next_step_planner: planner
+             )
+
+    _run_pid = NovelApplication.TestAgentRunCleanup.register_run(run_id)
+
+    on_exit(fn -> AgentRunService.cancel(run_id) end)
+    assert_receive {:revision_request, _prompt}, 2_000
+    assert_receive {:terminal_plan_result, {:await_author, decision, meta}}, 2_000
+    assert decision.decision_type == :await_author
+    assert %{plan_version: 2} = decision.plan_revision
+    refute Map.has_key?(meta, :provider_call_count)
+    assert meta.agent_plan.version == 2
+
+    assert meta.judgment_transcript.messages |> Enum.take(length(prior.messages)) ==
+             prior.messages
+
+    assert_receive {:run_event, :awaiting_author, event}, 2_000
+    assert "plan_exhausted_without_completion" in event.reason_codes
+    refute event.summary =~ "模型内部计划说明"
+
+    assert {:ok, state} = AgentRunService.state(run_id)
+    assert state.run.status == :awaiting_author
+    assert state.run.plan_version == 2
+    assert state.run.plan.version == 2
+    assert state.run.consumed_budget.provider_calls == 1
+    assert state.run.consumed_budget.replans == 1
+    assert state.stage_state.judgment_transcript == meta.judgment_transcript
+    assert {:ok, ir} = AuthoringTranscript.to_request_ir(state.stage_state.judgment_transcript)
+    assert {:ok, []} = RequestIR.pending_call_ids(ir)
+    refute_receive {:revision_request, _}, 20
+    refute_receive {:run_event, :run_completed, _}, 20
   end
 
   defp run_attrs(run_id, profile, target) do

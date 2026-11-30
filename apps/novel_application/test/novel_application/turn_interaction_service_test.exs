@@ -41,10 +41,10 @@ defmodule NovelApplication.TurnInteractionServiceTest do
       session_id: session.id,
       parent_turn_ref: "turn_#{run_id}",
       origin_frame_ref: "frame_#{run_id}",
-      profile_ref: "readonly_batch_context_v1",
+      profile_ref: "judgment_plan_v1",
       goal: %{text: "查看作品档案", version: 1},
       trigger: %{kind: "user_message"},
-      authority_scope: %{production_write: false, allowed_tools: ["readonly_batch"]}
+      authority_scope: %{production_write: false, allowed_tools: ["archive_read"]}
     }
 
     on_exit(fn ->
@@ -625,7 +625,7 @@ defmodule NovelApplication.TurnInteractionServiceTest do
         sequence: sequence,
         decision_type: :execute_step,
         summary: "登记原文",
-        target_tool_ref: "readonly_batch",
+        target_tool_ref: "archive_read",
         write_intent: :none,
         risk_hint: :low,
         reason_codes: []
@@ -815,7 +815,7 @@ defmodule NovelApplication.TurnInteractionServiceTest do
           sequence: seq,
           decision_type: :execute_step,
           summary: "读取档案",
-          target_tool_ref: "readonly_batch",
+          target_tool_ref: "archive_read",
           write_intent: :none,
           risk_hint: :low
         })

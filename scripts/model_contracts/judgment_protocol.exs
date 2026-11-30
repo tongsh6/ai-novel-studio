@@ -179,7 +179,7 @@ defmodule ModelContracts.JudgmentProtocol do
     source_input_ref = "author-protocol:#{battery_case.id}"
 
     capabilities =
-      ~w(character_design character_evolution prose_writing plot_outline world_building work_archive_read)
+      ~w(character_design character_evolution prose_writing plot_outline world_building)
 
     {:ok, run} =
       NovelDomain.AgentRun.new(%{

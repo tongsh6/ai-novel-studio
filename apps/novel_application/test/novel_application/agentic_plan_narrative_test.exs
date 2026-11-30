@@ -19,9 +19,9 @@ defmodule NovelApplication.AgenticPlanNarrativeTest do
         session_id: "session_plan_narrative",
         parent_turn_ref: "turn_plan_narrative",
         origin_frame_ref: "frame_plan_narrative",
-        profile_ref: "readonly_batch_context_v1",
+        profile_ref: "judgment_plan_v1",
         goal: %{text: "只读取第一章并分析人物选择，不生成候选、不修改作品", version: 1},
-        authority_scope: %{production_write: false, allowed_tools: ["readonly_batch"]}
+        authority_scope: %{production_write: false, allowed_tools: ["context_assemble"]}
       })
 
     %{run: run}
@@ -194,7 +194,7 @@ defmodule NovelApplication.AgenticPlanNarrativeTest do
       plan_tool_call_result(
         Keyword.get(opts, :author_reasoning, @narrative),
         [
-          plan_step("read-facts", "readonly_batch", "读取第一章的作品事实",
+          plan_step("read-facts", "context_assemble", "读取第一章的作品事实",
             success_criteria: ["获得判断人物选择所需的事实"]
           )
         ],

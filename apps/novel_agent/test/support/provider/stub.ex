@@ -406,7 +406,6 @@ defmodule NovelAgent.Provider.Stub do
   @judgment_rules [
     {["交代过", "查一下"], [], {"explore", nil}},
     {["梳理"], ["重写", "更新"], {"plan", "prose_writing"}},
-    {["只读批量", "批量读取", "readonly batch"], [], {"execute", "work_archive_read"}},
     {["聊聊", "只聊", "先聊", "随便聊"], [], {"reply", nil}},
     {["正文草稿", "写下一章", "续写", "正文"], [], {"execute", "prose_writing"}},
     {["章节大纲", "章节计划", "分章大纲", "卷纲"], [], {"execute", "plot_outline"}},
@@ -655,22 +654,6 @@ defmodule NovelAgent.Provider.Stub do
         |> Map.put("artifact_type", "world_setting")
       ],
       reason_codes: ["agent_plan_drafted", "world_building_plan_drafted"]
-    }
-  end
-
-  defp agent_plan_draft_response_for_profile("readonly_batch_context_v1") do
-    %{
-      reasoning: "先并行读取只读上下文，再汇总给作者，不写入作品也不生成候选。",
-      steps: [
-        plan_step("readonly_batch", "explore", "并行读取作品、角色、规则和统计上下文。", [
-          "readonly_batch_observations_exist"
-        ]),
-        plan_step("readonly_batch", "explore", "汇总只读上下文并声明未写入作品事实。", [
-          "readonly_batch_turn_result_emitted",
-          "production_write_false"
-        ])
-      ],
-      reason_codes: ["agent_plan_drafted", "readonly_batch_plan_drafted"]
     }
   end
 

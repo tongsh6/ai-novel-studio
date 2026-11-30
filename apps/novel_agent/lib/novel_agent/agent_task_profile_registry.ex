@@ -104,17 +104,6 @@ defmodule NovelAgent.AgentTaskProfileRegistry do
     durable_eligible: false
   }
 
-  @readonly_batch_context_profile %{
-    profile_id: "readonly_batch_context_v1",
-    effect_summary: "批量只读作品档案、结构与统计，不生成候选，不保存或登记任何内容。",
-    allowed_tools: ["readonly_batch"],
-    required_observations: [],
-    completion_conditions: ["readonly_batch_observations_exist"],
-    pause_conditions: ["target_work_missing", "run_budget_exhausted", "no_progress"],
-    run_policy_ref: "bounded_small_v1",
-    durable_eligible: false
-  }
-
   # 全书审读 profile（VS-00F CP4c-2）：readonly 只读纪律 + 恰一 tentative 审读报告
   # （repo 物化）；规则判定机械（I-L4），模型只起草计划。
   @ledger_reconciliation_profile %{
@@ -160,7 +149,6 @@ defmodule NovelAgent.AgentTaskProfileRegistry do
   def get("world_building_with_context_v1"), do: @world_building_profile
   def get("prose_revision_from_findings_v1"), do: @prose_revision_profile
   def get("tool_confirmation_v1"), do: @tool_confirmation_profile
-  def get("readonly_batch_context_v1"), do: @readonly_batch_context_profile
   def get("ledger_reconciliation_v1"), do: @ledger_reconciliation_profile
   def get("fact_inventory_v1"), do: @fact_inventory_profile
   def get(_profile_id), do: nil

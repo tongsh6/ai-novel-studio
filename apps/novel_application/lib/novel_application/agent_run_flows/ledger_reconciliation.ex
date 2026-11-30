@@ -2,10 +2,10 @@ defmodule NovelApplication.AgentRunFlows.LedgerReconciliation do
   @moduledoc """
   全书审读 AgentRun profile（VS-00F CP4c-2 / 契约 §3.2 `ledger_reconciliation_v1`）。
 
-  建立在 `readonly_batch_context_v1` 的只读工具纪律上，区别仅在允许产出恰一个
-  tentative `reconciliation_report_artifact`（repo 物化，TENTATIVE/单活跃/SUPERSEDE
-  链——CP2b 语义）。规则判定全程机械（I-L4，模型不参与）；模型只起草计划；
-  turn 文案为 app 侧事实口径（readonly 先例）。异步于 turn 主链，失败诚实失败。
+  沿统一只读与作者主权纪律，允许产出恰一个 tentative
+  `reconciliation_report_artifact`（repo 物化，TENTATIVE/单活跃/SUPERSEDE 链——CP2b 语义）。
+  规则判定全程机械（I-L4，模型不参与）；模型只起草计划；
+  turn 文案为 app 侧事实口径。异步于 turn 主链，失败诚实失败。
   """
 
   alias NovelApplication.AgentFinalizer

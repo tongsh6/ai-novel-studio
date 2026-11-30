@@ -734,7 +734,6 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
       "prose_writing"
     ]
 
-  defp plan_step_targets("readonly_batch_context_v1"), do: ["readonly_batch"]
   defp plan_step_targets("ledger_reconciliation_v1"), do: ["ledger_reconcile"]
 
   defp plan_step_targets("prose_revision_from_findings_v1"),
@@ -996,12 +995,6 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
     """
     - context_assemble | explore | 读取世界设定上下文
     - world_building | act | 生成世界设定、伏笔或规则草稿
-    """
-  end
-
-  defp step_catalog("readonly_batch_context_v1") do
-    """
-    - readonly_batch | explore | 并行读取并汇总只读上下文；不得写入作品或生成候选
     """
   end
 

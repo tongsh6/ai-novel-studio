@@ -302,7 +302,6 @@ defmodule NovelApplication.AgentRunBudget do
     prose_revision_from_findings: {6, 3, 8, 1, 3},
     tool_confirmation: {4, 1, 15, 0, 3},
     tool_confirmation_action: {4, 1, 14, 0, 3},
-    readonly_batch_context: {4, 6, 7, 1, 3},
     ledger_reconciliation: {4, 4, 6, 1, 1},
     fact_inventory: {4, 2, 7, 1, 60}
   }

@@ -649,7 +649,7 @@ defmodule NovelApplication.AgentRunResultCommitTest do
       profile_ref: "conversation_turn_v1",
       trigger: %{kind: "user_message"},
       goal: %{text: @author_text, version: 1},
-      authority_scope: %{production_write: false, allowed_tools: ["readonly_batch"]}
+      authority_scope: %{production_write: false, allowed_tools: ["archive_read"]}
     }
   end
 
@@ -792,7 +792,7 @@ defmodule NovelApplication.AgentRunResultCommitTest do
         sequence: sequence,
         decision_type: :execute_step,
         summary: "执行普通结果提交步骤",
-        target_tool_ref: "readonly_batch",
+        target_tool_ref: "archive_read",
         write_intent: :none,
         risk_hint: :low,
         reason_codes: ["atomic_result_test"]

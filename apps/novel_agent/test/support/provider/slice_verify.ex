@@ -1986,22 +1986,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     }
   end
 
-  defp agent_plan_draft_packet_for_profile("readonly_batch_context_v1") do
-    %{
-      reasoning: "先并行读取只读上下文，再汇总给作者，不写入作品也不生成候选。",
-      steps: [
-        plan_step("readonly_batch", "explore", "并行读取作品、角色、规则和统计上下文。", [
-          "readonly_batch_observations_exist"
-        ]),
-        plan_step("readonly_batch", "explore", "汇总只读上下文并声明未写入作品事实。", [
-          "readonly_batch_turn_result_emitted",
-          "production_write_false"
-        ])
-      ],
-      reason_codes: ["agent_plan_drafted", "readonly_batch_plan_drafted"]
-    }
-  end
-
   defp agent_plan_draft_packet_for_profile("ledger_reconciliation_v1") do
     %{
       reasoning: "机械执行一次全书审读并物化审读报告；规则判定由系统完成，不改设定或正文。",
@@ -3447,8 +3431,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     "prose_drafting_with_quality_v1" => "prose_writing",
     "plot_outline_with_context_v1" => "plot_outline",
     "character_evolution_with_context_v1" => "character_evolution",
-    "world_building_with_context_v1" => "world_building",
-    "readonly_batch_context_v1" => "work_archive_read"
+    "world_building_with_context_v1" => "world_building"
   }
 
   # B71/G5：作者资料/候选处置是同一类“当前材料意图”，优先于内容里的角色/设定
@@ -5508,9 +5491,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
       {:contains, ["规划下一卷", "下一卷的卷蓝图"],
        {"plot_outline_with_context_v1", "模型选择章节大纲工作流。",
         ["model_profile_selected", "plot_outline_text_match"]}},
-      {:contains, ["只读批量", "批量读取", "read-only batch", "readonly batch"],
-       {"readonly_batch_context_v1", "模型选择只读批量上下文工作流。",
-        ["model_profile_selected", "readonly_batch_text_match"]}},
       {:contains, ["正文草稿", "写下一章", "续写", "正文"],
        {"prose_drafting_with_quality_v1", "模型选择正文写作工作流。",
         ["model_profile_selected", "prose_drafting_text_match"]}},

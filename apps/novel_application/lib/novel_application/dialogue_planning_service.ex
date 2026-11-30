@@ -23,7 +23,6 @@ defmodule NovelApplication.DialoguePlanningService do
   alias NovelApplication.AgentRunFlows.PlotOutlineWithContext
   alias NovelApplication.AgentRunFlows.ProseDraftingWithQuality
   alias NovelApplication.AgentRunFlows.ProseRevisionFromFindings
-  alias NovelApplication.AgentRunFlows.ReadonlyBatchContext
   alias NovelApplication.AgentRunFlows.ToolConfirmation
   alias NovelApplication.AgentRunFlows.ToolConfirmationRun
   alias NovelApplication.AgentRunFlows.WorldBuildingWithContext
@@ -65,8 +64,6 @@ defmodule NovelApplication.DialoguePlanningService do
   @world_building_profile_ref WorldBuildingWithContext.profile_ref()
   @revision_allowed_tools ["prose_writing"]
   @revision_profile_ref ProseRevisionFromFindings.profile_ref()
-  @readonly_batch_allowed_tools ["readonly_batch"]
-  @readonly_batch_profile_ref ReadonlyBatchContext.profile_ref()
   @ledger_reconciliation_profile_ref LedgerReconciliation.profile_ref()
   @ledger_reconciliation_allowed_tools ["ledger_reconcile"]
   @fact_inventory_profile_ref FactInventory.profile_ref()
@@ -147,7 +144,6 @@ defmodule NovelApplication.DialoguePlanningService do
           | :world_building_with_context
           | :prose_revision_from_findings
           | :tool_confirmation
-          | :readonly_batch_context
           | :ledger_reconciliation
           | :fact_inventory
 
@@ -294,10 +290,6 @@ defmodule NovelApplication.DialoguePlanningService do
 
   defp agent_run_agent_plan(run_id, :tool_confirmation),
     do: {:ok, ToolConfirmationRun.pending_plan(run_id)}
-
-  defp agent_run_agent_plan(run_id, :readonly_batch_context) do
-    {:ok, pending_model_plan(run_id)}
-  end
 
   defp agent_run_agent_plan(run_id, :ledger_reconciliation) do
     {:ok, pending_model_plan(run_id)}
@@ -458,8 +450,7 @@ defmodule NovelApplication.DialoguePlanningService do
     "character_evolution" => :character_evolution_with_context,
     "prose_writing" => :prose_drafting_with_quality,
     "plot_outline" => :plot_outline_with_context,
-    "world_building" => :world_building_with_context,
-    "work_archive_read" => :readonly_batch_context
+    "world_building" => :world_building_with_context
   }
 
   defp judgment_loop_next_step(run, sequence, snapshot, provider_execution, input) do
@@ -1950,7 +1941,6 @@ defmodule NovelApplication.DialoguePlanningService do
     do: {:ok, :character_evolution_with_context}
 
   defp profile_for_ref(@world_building_profile_ref), do: {:ok, :world_building_with_context}
-  defp profile_for_ref(@readonly_batch_profile_ref), do: {:ok, :readonly_batch_context}
   defp profile_for_ref(value), do: {:error, {:unknown_profile_ref, value}}
 
   defp profile_atom(value) when is_atom(value) do
@@ -1983,8 +1973,7 @@ defmodule NovelApplication.DialoguePlanningService do
       "prose_drafting_with_quality" => :prose_drafting_with_quality,
       "plot_outline_with_context" => :plot_outline_with_context,
       "character_evolution_with_context" => :character_evolution_with_context,
-      "world_building_with_context" => :world_building_with_context,
-      "readonly_batch_context" => :readonly_batch_context
+      "world_building_with_context" => :world_building_with_context
     }
   end
 
@@ -1995,8 +1984,7 @@ defmodule NovelApplication.DialoguePlanningService do
       :prose_drafting_with_quality,
       :plot_outline_with_context,
       :character_evolution_with_context,
-      :world_building_with_context,
-      :readonly_batch_context
+      :world_building_with_context
     ]
   end
 
@@ -2223,22 +2211,6 @@ defmodule NovelApplication.DialoguePlanningService do
   end
 
   defp agent_next_step_planner(
-         :readonly_batch_context,
-         _text,
-         _context,
-         _context_fetcher,
-         provider_execution,
-         input
-       ) do
-    ReadonlyBatchContext.next_step_planner(%{
-      author_input: Map.take(input, [:text, :interaction_store]),
-      readers: map_get(input, :readonly_readers),
-      provider_execution: provider_execution,
-      planner_provider_execution: map_get(input, :planner_provider_execution)
-    })
-  end
-
-  defp agent_next_step_planner(
          :ledger_reconciliation,
          _text,
          _context,
@@ -2314,7 +2286,6 @@ defmodule NovelApplication.DialoguePlanningService do
   defp profile_ref(:character_evolution_with_context), do: @character_evolution_profile_ref
   defp profile_ref(:world_building_with_context), do: @world_building_profile_ref
   defp profile_ref(:prose_revision_from_findings), do: @revision_profile_ref
-  defp profile_ref(:readonly_batch_context), do: @readonly_batch_profile_ref
   defp profile_ref(:tool_confirmation), do: @tool_confirmation_profile_ref
   defp profile_ref(:ledger_reconciliation), do: @ledger_reconciliation_profile_ref
   defp profile_ref(:fact_inventory), do: @fact_inventory_profile_ref
@@ -2331,7 +2302,6 @@ defmodule NovelApplication.DialoguePlanningService do
   defp allowed_tools(:character_evolution_with_context), do: @character_evolution_allowed_tools
   defp allowed_tools(:world_building_with_context), do: @world_building_allowed_tools
   defp allowed_tools(:prose_revision_from_findings), do: @revision_allowed_tools
-  defp allowed_tools(:readonly_batch_context), do: @readonly_batch_allowed_tools
   defp allowed_tools(:tool_confirmation), do: ToolConfirmationRun.allowed_tools()
   defp allowed_tools(:ledger_reconciliation), do: @ledger_reconciliation_allowed_tools
   defp allowed_tools(:fact_inventory), do: @fact_inventory_allowed_tools

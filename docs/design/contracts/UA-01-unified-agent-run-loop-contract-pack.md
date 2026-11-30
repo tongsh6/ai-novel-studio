@@ -1,5 +1,7 @@
 # UA-01 — 统一 AgentRun 循环与可打断创作对话流 Contract Pack
 
+> **2026-12-01 B87 统一 Agent 前向裁决**：本 pack 的运行状态、权限、预算、真实步骤、事件、打断/恢复合同继续有效；按 [VS-00M §2.1–2.2](VS-00M-model-interaction-request-response-contract-pack.md)，语义推进不再以 profile 切换和机械计划 cursor 为目标。U1-A 退役普通查档的 `readonly_batch_context_v1`，以主循环已有 `archive_read` 与合法只读计划承接；下文旧 profile 的历史证据不再构成现役入口要求。独立审读、采纳与运行门禁不因此取消。
+
 > **2026-10-24 联合修订已接受**：作者确认“确定 开工”，接受 B26/B27 联合设计及 ADR-0001 普通回复来源修订，并授权共享入口实现与验证。下文历史“待 Accepted / 本轮只改文档”描述保留当时语境，不再构成本次实施阻塞；实现和验收仍按各 slice 逐项留证。
 
 > **2026-10-31 迁移注记（ADR-0033 / VS-00L）**：本文冻结的 AgentRun/AgentPlan/AgentStep/AgentObservation/AgentEvent 语义与工具/终态契约继续有效；其“单调用共享入口”的承载形态（一次调用完成判断+执行）在 B71 CP2–CP3 迁移为 run 内原生多轮投影。迁移期间两套载体不得同时被当成目标协议，旧单调用路径的行为证据只读保留；迁移映射见 `VS-00L` §8。

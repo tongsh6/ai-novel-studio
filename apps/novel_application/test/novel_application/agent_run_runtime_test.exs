@@ -5,7 +5,6 @@ defmodule NovelApplication.AgentRunRuntimeTest do
   alias Ecto.Adapters.SQL
   alias Ecto.Adapters.SQL.Sandbox
   alias NovelAgent.Provider.Execution
-  alias NovelApplication.AgentRunFlows.ReadonlyBatchContext
   alias NovelApplication.AgentRunService
   alias NovelApplication.AuthoringCheckpoint
   alias NovelApplication.AuthoringTranscript
@@ -2808,91 +2807,6 @@ defmodule NovelApplication.AgentRunRuntimeTest do
     assert run.consumed_budget.provider_calls == 1
   end
 
-  test "readonly batch profile reads multiple sources without provider calls or artifacts" do
-    parent = self()
-
-    spec =
-      DialoguePlanningService.run_spec_for_profile(
-        :readonly_batch_context,
-        %{
-          text: "请只读批量读取作品上下文、角色档案和规则档案，不要写入作品。",
-          workspace_id: "ws-readonly-batch",
-          work_id: "work-readonly-batch",
-          session_id: "session-readonly-batch",
-          turn_id: "turn-readonly-batch",
-          readonly_readers: %{
-            work_profile: fn -> %{title: "只读作品", status: "DRAFT"} end,
-            characters: fn -> [%{name: "林澈"}] end,
-            rules: fn -> [%{title: "不能写入"}] end,
-            stats: fn -> %{characters: 1, rules: 1} end
-          }
-        },
-        nil,
-        readonly_batch_provider()
-      )
-
-    assert spec.run_attrs.profile_ref == "readonly_batch_context_v1"
-    assert spec.run_attrs.authority_scope.production_write == false
-    assert spec.run_attrs.budget.max_provider_calls == 7
-    assert is_function(spec.next_step_planner, 3)
-
-    assert_raise ArgumentError, "readonly_batch_context_v1 requires next_step_planner/1", fn ->
-      ReadonlyBatchContext.steps(%{})
-    end
-
-    assert {:ok, run_id} =
-             AgentRunService.start_bounded(
-               NovelApplication.TestAgentEventRelay.observe(
-                 spec.run_attrs,
-                 event_forward_full(parent)
-               ),
-               next_step_planner: spec.next_step_planner,
-               interaction_input: spec.interaction_input
-             )
-
-    _run_pid = NovelApplication.TestAgentRunCleanup.register_run(run_id)
-
-    assert_receive {:agent_event_full, :run_started, _}, 500
-
-    plan_event =
-      :plan_drafted
-      |> collect_full_events_until(500)
-      |> List.last()
-
-    assert [
-             %{target_tool_ref: "readonly_batch"},
-             %{target_tool_ref: "readonly_batch"}
-           ] = plan_event.payload.plan_steps
-
-    batch_item_events =
-      for _ <- 1..4 do
-        assert_receive {:agent_event_full, :tool_completed, event}, 500
-        event
-      end
-
-    assert Enum.all?(batch_item_events, &("readonly_batch_item_read" in &1.reason_codes))
-    assert Enum.all?(batch_item_events, &(get_in(&1.payload, [:production_write]) == false))
-
-    assert_receive {:agent_event_full, :turn_result_ready, turn_event}, 500
-    assert get_in(turn_event.payload.turn_result, [:trace_summary, :readonly_batch]) == true
-    assert get_in(turn_event.payload.turn_result, [:trace_summary, :production_write]) == false
-
-    assert get_in(turn_event.payload.turn_result, [
-             :trace_summary,
-             :replay_policy,
-             :recall_provider
-           ]) ==
-             false
-
-    assert_receive {:agent_event_full, :run_completed, _}, 500
-
-    assert {:ok, %{run: run}} = AgentRunService.state(run_id)
-    assert run.status == :completed
-    assert run.consumed_budget.provider_calls == 1
-    assert run.consumed_budget.tool_calls == 4
-    assert run.pending_artifact_refs == []
-  end
-
   test "one-step budget in author request stops after roster observation" do
     parent = self()
 
@@ -3605,33 +3519,6 @@ defmodule NovelApplication.AgentRunRuntimeTest do
     }
   end
 
-  defp readonly_batch_provider do
-    %Execution{
-      result_fn: fn prompt ->
-        result =
-          if agent_plan_draft_prompt?(prompt),
-            do: readonly_batch_plan_draft(),
-            else: reply_only_frame_json()
-
-        provider_result(result)
-      end
-    }
-  end
-
-  defp reply_only_frame_json do
-    Jason.encode!(%{
-      frame_type: "casual_reply",
-      dialogue_goal_summary: "回应作者测试输入",
-      needs_tool: false,
-      no_tool_reason: "no_tool_needed",
-      execution_readiness: "not_applicable",
-      assistant_message: "收到你的测试消息。",
-      candidate_directions: [],
-      context_used: true,
-      uncertainty: []
-    })
-  end
-
   defp character_design_plan_draft do
     TestAgenticLoopFixtures.plan_tool_call_result(
       "先读取角色阵容，再基于阵容设计新的角色候选。",
@@ -3652,27 +3539,6 @@ defmodule NovelApplication.AgentRunRuntimeTest do
         )
       ],
       reason_codes: ["agent_plan_drafted", "character_design_plan_drafted"]
-    )
-  end
-
-  defp readonly_batch_plan_draft do
-    TestAgenticLoopFixtures.plan_tool_call_result(
-      "先并行读取只读上下文，再汇总给作者，不写入作品也不生成候选。",
-      [
-        TestAgenticLoopFixtures.plan_step(
-          "readonly_batch_read",
-          "readonly_batch",
-          "并行读取作品、角色、规则和统计上下文",
-          success_criteria: ["readonly_batch_observations_exist"]
-        ),
-        TestAgenticLoopFixtures.plan_step(
-          "readonly_batch_finalize",
-          "readonly_batch",
-          "汇总只读上下文并声明未写入作品事实",
-          success_criteria: ["readonly_batch_turn_result_emitted", "production_write_false"]
-        )
-      ],
-      reason_codes: ["agent_plan_drafted", "readonly_batch_plan_drafted"]
     )
   end
 

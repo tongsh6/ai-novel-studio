@@ -93,6 +93,8 @@ AI Novel Studio 是 **Dialogue-first / Agent-native 的小说创作伙伴**，�
 - **质量与辅助任务边界**：现 `CreativeProvider.Real` 单独组织候选原生 `submit_tentative_artifact` 并接收字节/refs，`CreativeToolAdapter` 将合法 provider 原值物化为现 ToolResult；`ProseDraftingWithQuality` 专业 Flow 负责真实写作与质量交付，不可直接将整个 flow 改名为工具。下一步需对照 `AuthoringTask` / `ToolOutputContract` 与现采纳/复核消费者完成同一主 Agent 提交候选的业务契约，保留实际 I1 原字节、I2/I3、质量复核和作者授权。独立 `Operation.text_operation/1` 的 chapter summary/compaction/fact inventory/planner 实际生产入口分别核归属；其中摘要维护的 source_ref/真实结果已在 V2 观察到，不能将它强行混入主 System。其它是否仍有独立价值以及质量何时必经尚未冻结，不先改产品职责。
 - **本轮明确范围**：固定定义字节反例与现 owner 纯投影修复，先不切换 profile/flow、不改可用工具或授权、未确认前不扩大到全仓动态序列化，也不启动模型或真实桌面复跑。下一纵切面按上文只读路由的全部现役消费者迁移，先验同一 System/目标、连续工具回流、独立直接答复、零未经授权写入、真实缺口与停等；V1/V2 的语义义务仍按 R08 保留。
 
+**U1-A 普通作品档案查询迁移裁决（2026-12-01）**：现 `WorkArchiveService.read/2` 对 profile/stats 供应真实摘要，characters 供应有版本的真实目录，rules 按真实记忆来源分页；`ExplorationService.run/4` 投影真实观察。普通档案查询统一由现主判断循环直接选择一个或多个 archive_read，独立读组可复用原只读计划及原子预算准入；不强制四读、不以 count/status 替代材料、不预支续页、不新建查询工具。删除仅作语义跳转的 work_archive_read/readonly_batch_context_v1/ReadonlyBatchContext 及其固定计划、入场额度、目录、UI 标签、已失去消费者的 fixture/测试入口；显式全书审读和其它能力不动。保留通用资源、会话、事件、交付与错误边界，迁移使用该 profile 作为无关身份的测试到实际现役合同。原历史证据及冻结场景输入保持，当前生产目录不复活旧名字。独立验收：真实普通作者输入、可用工具范围内 4 个档案面按需读取（或更少），每次实际读取才计数，真实观察回到同一 run、goal、System，后续回复引用实际材料；零候选/零采纳/零 canon 写；空目录、失败、部分及预算耗尽不冒充完成。旧 capability 不再供应/授权，不能通过旧名进入另一流程；固定四槽专属测试退役，其通用已授权动作与预算、拒收、恢复义务沿现主循环/原子组准入验证，不改历史失败。此次不提前改其它语义 profile 或完整主 Agent 的专业生成合同。
+
 ## 3. 软件工程原则在本项目的可操作判据
 
 | 原则 | 实施要求 / 典型违例 |

@@ -10,8 +10,8 @@ defmodule NovelApplication.AuthoringTaskPolicy do
   alias NovelCommon.AuthoringSemantics
   alias NovelCommon.AuthorVisible.Display
 
-  @version "b27-task-v7"
-  @judgment_capabilities ~w(character_design character_evolution prose_writing plot_outline world_building work_archive_read)
+  @version "b27-task-v8"
+  @judgment_capabilities ~w(character_design character_evolution prose_writing plot_outline world_building)
   @pending_capabilities ~w(revise_pending_artifact discard_pending_artifact)
   @adopted_capabilities ~w(revise_adopted_content)
   @structure_capabilities ~w(maintain_chapter_structure)
@@ -220,11 +220,6 @@ defmodule NovelApplication.AuthoringTaskPolicy do
         definition
       end
     end)
-  end
-
-  defp operation("work_archive_read") do
-    profile = NovelAgent.AgentTaskProfileRegistry.get("readonly_batch_context_v1")
-    "- work_archive_read：#{profile.effect_summary}"
   end
 
   defp operation(name) do

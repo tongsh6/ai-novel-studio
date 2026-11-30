@@ -113,7 +113,7 @@ LedgerEntry
 
 **与 `continuity_warning_artifact` 的切分**（25 §8.1 既有占位，先例排查确认仅列名未定义）：`continuity_warning` = maintenance **validator 逐项即时冲突**警告（25 §10/§14 语义，事件驱动）；`reconciliation_report` = **周期性批量**的账面 vs 设计态漂移扫描报告。两者不同触发、不同粒度，保留两名；本 pack 冻结时在 25 §8.1 为二者补注语义边界。
 
-**全量对账的运行形态**：新 AgentRun profile **`ledger_reconciliation_v1`**——建立在 `readonly_batch_context_v1`（UA-01/ADR-0023 CP3 已闭环）的只读工具纪律上，区别仅在允许产出恰一个 tentative `reconciliation_report_artifact`；登记进 AgentTaskProfileRegistry；定期化后按 ADR-0021 A20 关联 LongRunTask。两级都异步于 turn 主链、失败降级登记（同章摘要维护先例）。
+**全量对账的运行形态**：AgentRun profile **`ledger_reconciliation_v1`** 沿 UA-01 统一只读与作者主权纪律，允许产出恰一个 tentative `reconciliation_report_artifact`；登记进 AgentTaskProfileRegistry；定期化后按 ADR-0021 A20 关联 LongRunTask。两级都异步于 turn 主链、失败降级登记（同章摘要维护先例）。原 `readonly_batch_context_v1` 只是历史参考，B87 U1-A 普通查档迁移后不再是生产依赖；独立全书审读的业务职责保持。
 
 ### 3.2 增量更新的自动通过（首次契约化 25 §9.3 policy）
 
@@ -226,7 +226,7 @@ LedgerEntry
 | 自动通过通道 | **首次契约化既有 policy** | 25 §9.3 + ADR-0019 INV-1 + ADR-0007 risk_class/auto_adoption_hint + 32 §13.1；收编 VS-00C §10 候选 3 |
 | 处置四枚举 | **新造（作者面漂移裁决轴）** | 叠在 ADR-0019 七态与 32 §11 approval_record 之上；`revise_prose` 复用 VS-00E §8；`dismiss` 复用 33 Experience 回路；与 23 §8 feedback_patch 切割 |
 | 每 10-20 章节拍 | **复用产品判据** | `docs/product/novel-output-milestones.md` §4.4；运行形态挂 04a checkpoint_policy + 31 §8 |
-| 全量对账运行形态 | **复用+扩** | `readonly_batch_context_v1` 只读纪律 + 允许产 1 tentative 报告 = 新 profile `ledger_reconciliation_v1`；ADR-0021 A20 |
+| 全量对账运行形态 | **复用+扩** | UA-01 统一只读纪律 + 允许产 1 tentative 报告 = `ledger_reconciliation_v1`；ADR-0021 A20 |
 | 账面投影 | **复用既有槽** | VS-00C §3.0 progress_state_packet（设计已留实现未接）+ 06 §5.0 缺失处理；传输通道同 execution_brief 工程口径 |
 | `archive_read(ledgers)` | **框架内扩员** | ADR-0025 内部翼 + 既有 8 面机械渲染口径 |
 | 面板视图 | **复用消费面** | 08 §7"面板=进度态账本"+ ui/43 §5 第 9 模块 + L1-L4/只读边界 |
