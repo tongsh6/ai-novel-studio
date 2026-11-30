@@ -959,15 +959,26 @@ defmodule NovelAgent.ProseQualityEvaluatorTest do
 
     # 正例：第1次 schema 违规 -> 第2次 2 条引文错误 -> 第3次缩减到 1 条引文错误 -> 第4次全部修正通过（不设固定2次上限）。
     bad_schema = Map.delete(valid_finding(), "evidence_spans")
-    bad_quote_a = valid_finding(%{"quality_finding_id" => "qf_a", "evidence_spans" => [%{"text" => "不存在甲。"}]})
-    bad_quote_b = valid_finding(%{"quality_finding_id" => "qf_b", "evidence_spans" => [%{"text" => "不存在乙。"}]})
-    good_quote = valid_finding(%{"quality_finding_id" => "qf_ok", "evidence_spans" => [%{"text" => "顾青按住账页。"}]})
+
+    bad_quote_a =
+      valid_finding(%{"quality_finding_id" => "qf_a", "evidence_spans" => [%{"text" => "不存在甲。"}]})
+
+    bad_quote_b =
+      valid_finding(%{"quality_finding_id" => "qf_b", "evidence_spans" => [%{"text" => "不存在乙。"}]})
+
+    good_quote =
+      valid_finding(%{
+        "quality_finding_id" => "qf_ok",
+        "evidence_spans" => [%{"text" => "顾青按住账页。"}]
+      })
 
     call = fn id, findings ->
       {:ok,
        %ProviderResult{
          content: "",
-         tool_calls: [%{id: id, name: "report_quality_findings", arguments: %{"findings" => findings}}]
+         tool_calls: [
+           %{id: id, name: "report_quality_findings", arguments: %{"findings" => findings}}
+         ]
        }}
     end
 
@@ -985,6 +996,40 @@ defmodule NovelAgent.ProseQualityEvaluatorTest do
     assert session.provider_call_count == 4
     assert progressing_count.() == 4
     assert resolved["quality_finding_id"] == "qf_ok"
+
+    # Two independent quote obligations in ONE finding. Fixing one is real
+    # mechanical progress even though the number of rejected findings stays one.
+    both_bad =
+      Map.put(good_quote, "evidence_spans", [
+        %{"text" => "不存在甲。"},
+        %{"text" => "不存在乙。"}
+      ])
+
+    one_bad =
+      Map.put(good_quote, "evidence_spans", [
+        %{"text" => "顾青按住账页。"},
+        %{"text" => "不存在乙。"}
+      ])
+
+    both_good =
+      Map.put(good_quote, "evidence_spans", [
+        %{"text" => "顾青按住账页。"},
+        %{"text" => "楼下门闩轻响。"}
+      ])
+
+    {span_progress, span_count} =
+      admitted_execution.([
+        call.("span-1", [both_bad]),
+        call.("span-2", [one_bad]),
+        call.("span-3", [both_good])
+      ])
+
+    assert {%QualityEvaluationResult{status: :ok, findings: [bound]}, span_session} =
+             ProseQualityEvaluator.evaluate_with_session(req, span_progress)
+
+    assert span_count.() == 3
+    assert span_session.provider_call_count == 3
+    assert Enum.map(bound["evidence_spans"], & &1["sentence_start"]) == [2, 3]
 
     # 反例：换 finding_id / confidence / 虚假原句但缺陷数量未下降时，第2次即判 no_progress 停止，不空耗后续根额度。
     rewritten_same_defect =

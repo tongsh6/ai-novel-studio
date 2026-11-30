@@ -257,8 +257,7 @@ defmodule NovelAgent.ProseQualityEvaluator do
             defect_count: defect.defect_count,
             defect_reasons: defect.defect_reasons
           },
-          message:
-            "质量发现须逐字引用本次正文#{ids_note}；重复原句请扩展真实引文以唯一定位，形式候选仅可引用本次供应的候选及其原文区间。"
+          message: "质量发现须逐字引用本次正文#{ids_note}；重复原句请扩展真实引文以唯一定位，形式候选仅可引用本次供应的候选及其原文区间。"
         })
     end
   end
@@ -299,7 +298,8 @@ defmodule NovelAgent.ProseQualityEvaluator do
        %{
          defect_count: length(defects),
          defect_reasons: defects |> Enum.map(&elem(&1, 1)) |> Enum.uniq() |> Enum.sort(),
-         invalid_finding_ids: defects |> Enum.map(&elem(&1, 0)) |> Enum.reject(&(&1 == "")) |> Enum.uniq()
+         invalid_finding_ids:
+           defects |> Enum.map(&elem(&1, 0)) |> Enum.reject(&(&1 == "")) |> Enum.uniq()
        }}
     end
   end
@@ -308,8 +308,11 @@ defmodule NovelAgent.ProseQualityEvaluator do
     ids
     |> Enum.frequencies()
     |> Enum.flat_map(fn
-      {id, count} when count > 1 -> [{id, "duplicate_quality_finding_id"}]
-      _ -> []
+      {id, count} when count > 1 ->
+        List.duplicate({id, "duplicate_quality_finding_id"}, count - 1)
+
+      _ ->
+        []
     end)
   end
 
@@ -326,8 +329,12 @@ defmodule NovelAgent.ProseQualityEvaluator do
                index,
                request.form_candidates
              ) do
-          {:ok, bound} -> {[bound | bound_acc], defect_acc}
-          {:error, reason} -> {bound_acc, [{id, to_string(reason)} | defect_acc]}
+          {:ok, bound} ->
+            {[bound | bound_acc], defect_acc}
+
+          {:error, reasons} ->
+            defects = Enum.map(reasons, &{id, to_string(&1)})
+            {bound_acc, defects ++ defect_acc}
         end
       end)
 

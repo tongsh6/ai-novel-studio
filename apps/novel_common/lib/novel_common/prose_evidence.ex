@@ -40,14 +40,18 @@ defmodule NovelCommon.ProseEvidence do
       resolved =
         if is_nil(form_ref), do: resolved, else: Map.put(resolved, "candidate_id", form_ref)
 
-      bind_finding(resolved, text, index, candidates)
+      case bind_finding(resolved, text, index, candidates) do
+        {:ok, bound} -> {:ok, bound}
+        {:error, _} -> {:error, [:invalid_bound_evidence]}
+      end
     else
-      _ -> {:error, :invalid_quality_evidence}
+      {:error, defects} when is_list(defects) -> {:error, defects}
+      _ -> {:error, [:invalid_form_candidate_ref]}
     end
   end
 
   def resolve_finding(_finding, _text, _index, _candidates),
-    do: {:error, :invalid_quality_evidence}
+    do: {:error, [:invalid_quality_evidence]}
 
   defp quote_bounds(nil, _candidates, text, _index), do: {:ok, [{0, byte_size(text)}]}
 
@@ -63,20 +67,19 @@ defmodule NovelCommon.ProseEvidence do
   defp resolve_quotes([_ | _] = quotes, text, index, bounds) do
     sentences = index |> Map.values() |> Enum.sort_by(& &1.sentence_index)
 
-    quotes
-    |> Enum.reduce_while({:ok, []}, fn quote, {:ok, acc} ->
-      case resolve_quote(quote, text, sentences, bounds) do
-        {:ok, span} -> {:cont, {:ok, [span | acc]}}
-        :error -> {:halt, :error}
-      end
-    end)
-    |> case do
-      {:ok, reversed} -> {:ok, Enum.reverse(reversed)}
-      :error -> :error
-    end
+    {spans, defects} =
+      Enum.reduce(quotes, {[], []}, fn quote, {spans, defects} ->
+        case resolve_quote(quote, text, sentences, bounds) do
+          {:ok, span} -> {[span | spans], defects}
+          :error -> {spans, [:unresolved_quote | defects]}
+        end
+      end)
+
+    if defects == [], do: {:ok, Enum.reverse(spans)}, else: {:error, defects}
   end
 
-  defp resolve_quotes(_quotes, _text, _index, _bounds), do: :error
+  defp resolve_quotes(_quotes, _text, _index, _bounds),
+    do: {:error, [:missing_quote]}
 
   defp resolve_quote(%{"text" => quote} = input, text, sentences, bounds)
        when map_size(input) == 1 and is_binary(quote) and quote != "" do
