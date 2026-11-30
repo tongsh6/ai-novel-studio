@@ -52,6 +52,39 @@ AI Novel Studio 是 **Dialogue-first / Agent-native 的小说创作伙伴**，�
 
 **分层原则**：`NovelDomain` 不依赖 `NovelCommon`、`NovelApplication` 不反向被 `NovelAgent` 引用；三 wire 与跨应用纯契约归 `novel_common`，IO/决策编排归 application，DB 事务归 persistence。遵守 `AGENTS.md` 与 `scripts/arch_check.exs`；“四层闭环”是观察模型，不是四套新持久对象。
 
+### 2.1 统一主 Agent 架构差距核定与目标方案（2026-12-01）
+
+依据作者已确认的 [愿景 §2.1](../00-vision-and-engineering-roadmap.md) 和 [VS-00L §3.2](VS-00L-authoring-run-transcript-request-ir-contract-pack.md) 前向裁决，本节优先于本 pack 及历史任务中仍按语义阶段切换 System/Task Profile 的实现性描述。目标方向已确认；本节为基于现役源码的迁移设计，具体原生工具参数、接收协议、质量必经约束与独立调用清单尚须在承重纵切面开工前核定。不能把目标写成已实现。
+
+**实际差额（HEAD 35f0de0351ad2bc9d8078e103056423a64afc286）**：
+
+| 当前 owner / 证据 | 实际职责与差距 | 前向决定 |
+|---|---|---|
+| `DialoguePlanningService.plan_agent_run/3`、`submission_profile/1`、`dispatch_judgment/6`、`judgment_switch_payload/6`、`agent_next_step_planner` | 普通作者输入进入 judgment_loop_v1；显式章卡动作已有独立绑定。模型选 execute 后按 capability→profile 映射切换 run.profile_ref、authority_scope、plan/budget_profile 与 routed_profile；部分修订则留在 judgment 的 pending_artifact_request 分支。不是单一主 Agent 消费能力结果后继续选择下一步。 | 收敛现入口、决策/派发、恢复消费者；真实作者操作绑定继续保留。退役把能力选择变成主 Agent 身份/专属流程切换的机制，不以 profile_switch 重命名替代。 |
+| `AgentTaskProfileRegistry`（12 个 get 条目，另有未知拒绝）及 `AgenticNextStepPlanner.micro_plan/4` | profile 持有 allowed_tools/required_observations/completion_conditions/run_policy；micro_plan 仍查 profile 授权。其 module doc 已明确原 ADR-0023 next_decision 模型逐步选步退役，当前仅保留计划导航与元数据。 | 不恢复退役的 next_decision 协议；实际授权、风险、预算与必要业务前置沿现权威机制保留，审查真实 profile 消费者，删除语义阶段的重复工具目录与完成条件。合法显式受限任务的权限收窄不能丢失，不默认删除所有 profile 字段。 |
+| `AgentRunServer.run_next_step/2`、`start_dynamic_next_step/1`、`execute_dynamic_next_step/3`、`handle_next_step_result/4` | 已有唯一监督/异步执行/中断/恢复、step admission、执行/完成/停等出口；下一步实际来自注入的 next_step_planner。 | reuse/refactor：在该现役循环收敛下一语义行动的来源，不新增 MainAgentServer、AgentLoop、第二 run/session/step 表。保留 B91 的轮/步/传输尝试及真实预算计量。 |
+| `ProseDraftingWithQuality.next_step_planner/1`、`plan_for_run`、`mechanical_decision`、`AgenticPlanDraftPlanner` 的 step_catalog；同族 CharacterDesign/CharacterEvolution/PlotOutline/WorldBuilding/ProseRevision/ReadonlyBatch 等 Flow | 按计划与 cursor 机械选择步骤，部分遇偏离或新目标再调用计划修订；正文阶段准备/使命/写作/质量评估具有独立业务消费者。已有自主计划不等于每步根据新反馈自主判断。 | 抽取并复用现合法单次业务动作、材料绑定、专业质量及候选事务；不另造 Flow 框架。迁完消费者后退役按 profile 驱动的机械语义调度，允许业务事务的确定性内部步骤；不能将整套原 Flow 包成一个 tool。 |
+| `JudgmentProtocol.profile_system/1`、`RequestIR.Operation.prepare/3`、`SystemEnvelope`、`CreativeProvider.Real.request_ir/1`、`ProseQualityEvaluator`、`ChapterMissionService`、`AgenticPlanDraftPlanner` | 当前协议、专业 role/rule builder 各自构造 System；Operation 继承时替换 system；工具常为角色专用单工具交换。R17 a4a8dd6c0 将旧 notice 重复规则改为阶段替换，解决旧规则重复却未实现新愿景。 | 统一主 System 真源沿现 SystemIdentity/AuthoringSemantics/AuthoringTaskPolicy 与 RequestIR owner 收敛，专业约束归工具/任务契约、必要动态材料和明确能力反馈。主 Agent 中不得按阶段替换 system，也不得把旧完整角色规则逐段搬入 scope。旧 builder 与测试在迁移完成后删除。 |
+| `RequestIR.prepare_request/2`、`add_tools/2`、`Tools`、三 wire、`Gateway`、`NativeToolExchange` | 已支持选择 active tools、tool_choice、保留 canonical 历史定义、原生响应和按原 call_id 拒收回流；专业交换现有局部接收/纠错预算，与 run 层 admission 有真实关系。 | 复用原生调用、schema、资格、反馈和传输能力；业务判断/纠错回到同一主循环与真实预算，不新增第二接收协议或隐藏固定次数重试。不把可选择工具集不变当成统一 System 的必要条件。逐调用查清独立文本操作的消费者后迁移。 |
+| `NovelCommon.CapabilityRegistry`、`NovelApplication.CapabilityRegistry`、`JudgmentToolContract`、`Toolbox`、`MicroPlan`、`GateOrder`、`ExecutionOrchestrator` | 已有共享能力目录和 application 维护条目，判断原生工具含 judgment_decision、计划、提问、登记、方向、能力缺口等；当前工具、业务 effect 与实际权限并非同一概念。 | 不新增第三 registry、AgentAction DTO 或第二权限体系。复用现原生工具合同和已有业务效果，收敛控制工具、目录、真实 grants 与执行门间的重复派生；原始参数与真正执行权限分别核定。 |
+| `AuthoringTask`、`AuthoringTaskBuilder`、`TurnInteractionService`、`AuthorContentRegistration`、读取/采纳现 owner | 已承载目标、原话、范围、基线、材料、操作效果和输出约束；M08 的候选身份与当前交互关系、M18 作者原文与作品摘录资格、M16 当前版与历史关系仍有实际缺证。 | 保持唯一事实源并沿真实业务 owner 补必要关系。不得依据模型语义自述补权威来源、默认唯一 pending 即目标、或把找到正文的事实升级为可登记历史作者原话。 |
+| `AuthoringTranscript/AuthoringSessionLog`、`TurnResultBuilder`、`InteractionLifecycle`、`WorkspaceChannel`、`WorkspaceChat`/现状态投影 | 已建立会话级追加历史、真实交付与候选/采纳状态；仍有按旧 profile/阶段派生的过程显示、计划进度和历史恢复消费者。 | 保留 canonical 与正式结果、持久回执及现 Tauri 入口，迁移到真实目标、行动与交付事实；先核 UI 实际消费者，不新增面向验收的 UI hook，不因改 System 扩大视觉改版。 |
+
+**真实请求基线**：原 V2 证据 `artifacts/model-contracts/b27-cp4-hardening/splash-20261113/`。按实际请求 messages[0] 的 system 字节 SHA256 与原生响应 tool 名归组，M01r2 3 次/1段、M02 1/1、M08r2 6/3、M16r1 9/5（另 1 独立 chapter_summary）、M18r1 8/2；五案 27 次主链 + 1 独立辅助，非 System 历史连续追加，跨角色前缀红灯符合旧实现事实。M08/M16/M18 的主链分别有 2/4/1 次 System 改变；这不是历史内容篡改，但在新目标下为应整改差额，不调整 L4 代签。M16 辅助调用仍须独立来源/结果核账，M18 拒收违规自报不等于越界正式执行。旧语义失败、技术锚点整改和 28 次调用的原始日志/分母均保留。此处的分组只用于审计，不为生产引入角色 hash 分派机制。
+
+**目标交互与权责**（概念路径，不是新增 DTO/流程表）：
+
+1. 同一 session canonical 供应真实作者原话、未满足目标、当前交互对象关系和最小事实。主 System 只由统一协作规则与真实版本构成；目标/坐标/授权/工具开放集/预算/能力任务及材料随 Scope 与实际反馈变化。目标版本变化由已有作者输入或合法调整流程产生，不因模型换能力自动改目标。
+2. 主 Agent 以同一 System 读取当前历史，根据需要直接回复、提出原生只读调用、规划/调整计划、提问、提出候选/修订或表达其他现有合法效果。计划是可以显式管理的任务组织方式，不是下一步机械分派的独立真源。真实能力开放由当前权限/对象/版本及已注册工具契约共同派生；不能凭阶段名增加权限。
+3. 原生接收按真实 call_id 对消息、参数、schema、来源资格和业务 effect 校验。已拒收提议、已接收但尚未授权的动作、已执行结果、正式交付与作者采纳分别留证；可修正反馈作为真实工具/校验结果进入同一主循环，不伪造作者消息，不通过另一角色重新理解作者目标。多工具响应遵从现原生组完整性与合法组合；独立可并行动作须实际获权，不将整个组默认执行。
+4. 应用执行已绑定单项能力，复用现 AgentNextStepDecision/MicroPlan/AuthoringTask 和真实 Gate、预算、事务、Artifact/Adoption 等机制；不得为了保留旧类型而制造第二决策。确定性的内容操作由应用完成，生成文本仍来自实际 Provider 或合法原字节；默认优先让主 Agent 用现候选输出合同直接提出产物，避免 Judgment execute 再强制 Writer 重释目标。专业模型是否值得独立执行需要实际效果/成本与独立职责证据；若保留，应有明确输入、结果、真实来源、预算和调用归属并向主 Agent 回流，不接管主目标。质量要求不可因取消角色链而消失：业务必须的质量/权限/来源门继续强制，是否需要独立评审调用及何时修订按现契约和真实结果核定，禁止重复评审刷分。
+5. 主 Agent 在真实结果后继续判断未满足义务，或以已交付证据收束、停等、报告缺口；真实明确的机械完成、预算耗尽、取消、阻塞可由应用裁决，但不能把 cursor 耗尽、一次模型正常返回或已生成未采纳候选冒充全部目标完成。可以一次调用结束简单问题，不要求所有任务规划、使命、写作、评估都走一遍。
+6. TurnResult/AgentEvent/AgentRunState/Session Snapshot 分别消费正式结果、真实过程、运行权威、历史恢复。作者可以选择/指代/调整目标对象，已有候选不默认成为焦点；系统不要求每次都问作者，也不把 UI 选择、历史存在、标题相似等同于授权。模型语义判断错误仍可能发生；应用保证可判定的不变量，不建第二意图模型或特例词表。
+
+**目标不变量与反例（实施前独立定义）**：同一主 Agent 与固定规则版本的多步 HTTP system 字节一致；跨轮合法 goal version 增量、工具选择、状态/材料更新不触发主身份改变，显式压缩只按当前合法覆盖契约；独立辅助不混入主链且所有 ProviderCall/Run/usage/结果可逐次归属。充分事实直接回答、读后自选第二读口、原生调用拒收后按原目标纠正、简单设定候选直接提出、规划/正文/评估按需组合、作者在过程中换目标/暂停/取消/恢复均是正例。对照反例：同一任务换 System 或移动整段旧角色指令、固定计划必须走完、仅历史候选唯一即强制选它、原文登记走生成改写、拒收提议算成功、工具或历史消息丢失、越权写入/虚假采纳、预算与回执错归、恢复后重复执行。验收须同时对原生三 wire、现真实 Tauri 交付及 V1/V2 有效业务义务取证；不能把一个简单案例、旧同角色 PASS、stub 或缓存指标当整体证明。
+
+**适度工程边界**：不建新 Agent/会话/状态/能力目录/持久交互实体，不恢复 ADR-0023 或旧续行协议，不把模型决策交给自然语言规则，不全面提前 B89/B90/B91/B92/B93。允许同一现有 owner 内部重构，逐批删除失效实现与专属验收；新类型/工具/字段若确有语义缺口，须逐一存在性审计、列第一个真实消费者再冻结。独立摘要补做/压缩/盘点/审读等实际辅助任务分别核真实消费者及独立业务价值，不预先一刀切删除。迁移须保留真实作者内容与可回放历史，不为旧运行协议留产品兼容双轨。详细实施顺序和验收准入维护于 [R08](../../../tasks/slices/B87-model-interaction-request-projection/R08.md)，状态仍由 B87 总计划唯一持有。
+
 ## 3. 软件工程原则在本项目的可操作判据
 
 | 原则 | 实施要求 / 典型违例 |

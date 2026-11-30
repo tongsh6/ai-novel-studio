@@ -2,7 +2,7 @@
 
 > **补充评审输入（不改变任务状态）**：[完整 JSON 协议候选包](../../docs/design/contracts/model-interaction/README.md) 已按现有 SSOT 目录归档；Schema、合成正反例、字段/状态说明和离线验证互相可达。它保持源基线 `f13ff640`，与 `04492ea3` 的增量差异见 [归档说明](../../docs/design/contracts/model-interaction/integration-notes.md)。R00/R07/R08 先对账，不将离线 PASS 当作本任务任何批次完成。
 
-**状态**：**doing / NOT PASS（2026-11-29，作者确认严格结案）**。B87 保留 R00–R08、R17–R19；R00–R07、R17 原范围已签收，R09–R16 转 B89 deferred。§38 原三轮仅诊断，旧失败、缺证与撤回保留。R08 全部退出义务按下表最新作者裁决及 [R08实施清单](B87-model-interaction-request-projection/R08.md) 执行，满足后进入 R18、R19。独立 B89/B90/B91 其它义务不提前整项启动。
+**状态**：**doing / NOT PASS（2026-12-01 作者确认统一 Agent System）**。R00–R07、R17 原范围已签收，不代签新架构。保留 R00–R08、R17–R19；R09–R16 转 B89 deferred。§38 原三轮仅诊断，历史证据保留。当前 R08 先核定统一主 Agent 架构及 R17 受影响迁移，暂停放宽跨角色前缀验收；[R08 最新裁决与退出清单](B87-model-interaction-request-projection/R08.md)，原义务全部保持，未完成前不进入 R18/R19；独立 B89/B90/B91 不提前整项启动。
 
 | 批次 | 当前核定 | 已成立的交付 / 尚缺内容 | 依据 |
 |---|---|---|---|
