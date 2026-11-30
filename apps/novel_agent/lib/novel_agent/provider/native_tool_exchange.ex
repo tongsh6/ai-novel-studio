@@ -396,7 +396,7 @@ defmodule NovelAgent.Provider.NativeToolExchange do
   @doc "One correction policy for native single-tool and multi-operation judgment exchanges."
   def correction_outcome(runtime_owned?, limit, count, rejected, signature) do
     cond do
-      runtime_owned? and MapSet.member?(rejected, signature) -> :no_progress
+      runtime_owned? and no_defect_progress?(rejected, signature) -> :no_progress
       capacity_possible?(limit, count) -> :retry
       true -> :exhausted
     end
@@ -412,22 +412,34 @@ defmodule NovelAgent.Provider.NativeToolExchange do
     %{retryable: retryable, budget_after: budget_after}
   end
 
-  # Identity and raw wire formatting do not constitute new evidence. Compare the
-  # actual rejected call arguments and feedback facts in the same operation.
+  # Only a receiver that supplies an explicit defect measure can establish
+  # comparable defect progress. Without it, different rejected evidence must
+  # remain distinguishable; the actual run grant still bounds correction.
   @doc "Comparable rejection evidence excludes physical response identity."
   def rejection_signature(result, feedback) do
-    calls = Enum.map(List.wrap(field(result, :tool_calls)), &call_signature/1)
-    detail = RequestIR.json_value(feedback.detail)
+    detail = RequestIR.json_value(feedback.detail || %{})
+    count = defect_count(detail)
 
-    detail =
-      if is_map(detail) and Map.has_key?(detail, "received_calls"),
-        do:
-          Map.update!(detail, "received_calls", fn values ->
-            Enum.map(List.wrap(values), &call_signature/1)
-          end),
-        else: detail
+    %{
+      reason_code: to_string(feedback.reason_code),
+      defect_count: count,
+      detail: rejection_detail(detail, count),
+      evidence: rejected_evidence(result, count)
+    }
+  end
 
-    {field(result, :content), calls, feedback.reason_code, detail}
+  defp rejection_detail(detail, count) when is_integer(count),
+    do: normalized_defect_detail(detail)
+
+  defp rejection_detail(%{"received_calls" => values} = detail, nil),
+    do: Map.put(detail, "received_calls", Enum.map(List.wrap(values), &call_signature/1))
+
+  defp rejection_detail(detail, nil), do: detail
+
+  defp rejected_evidence(_result, count) when is_integer(count), do: nil
+
+  defp rejected_evidence(result, nil) do
+    {field(result, :content), Enum.map(List.wrap(field(result, :tool_calls)), &call_signature/1)}
   end
 
   defp call_signature(call) do
@@ -440,6 +452,61 @@ defmodule NovelAgent.Provider.NativeToolExchange do
 
     {field(call, :name), evidence}
   end
+
+  defp no_defect_progress?(rejected, signature) do
+    if MapSet.member?(rejected, signature) do
+      true
+    else
+      prior_comparable = Enum.filter(rejected, &comparable_defects?(&1, signature))
+      non_decreasing_defect_count?(prior_comparable, signature.defect_count)
+    end
+  end
+
+  defp comparable_defects?(prior, current) do
+    is_integer(prior.defect_count) and is_integer(current.defect_count) and
+      prior.reason_code == current.reason_code and
+      Map.delete(prior.detail, "defect_count") == Map.delete(current.detail, "defect_count")
+  end
+
+  defp non_decreasing_defect_count?([], _count), do: false
+
+  defp non_decreasing_defect_count?(prior, count) when is_integer(count) do
+    if Enum.all?(prior, &is_integer(&1.defect_count)) do
+      count >= Enum.min(Enum.map(prior, & &1.defect_count))
+    else
+      false
+    end
+  end
+
+  defp non_decreasing_defect_count?(_prior, _count), do: false
+
+  defp normalized_defect_detail(detail) do
+    case RequestIR.json_value(detail || %{}) do
+      raw when is_map(raw) ->
+        raw
+        |> Map.drop(["message", "correction"])
+        |> normalize_received_calls()
+        |> normalize_error_entries()
+
+      other ->
+        other
+    end
+  end
+
+  defp normalize_received_calls(%{"received_calls" => values} = detail) do
+    Map.put(detail, "received_calls", Enum.map(List.wrap(values), &field(&1, :name)))
+  end
+
+  defp normalize_received_calls(detail), do: detail
+
+  defp normalize_error_entries(%{"errors" => values} = detail) when is_list(values) do
+    Map.put(detail, "errors", Enum.map(values, &field(&1, :code)))
+  end
+
+  defp normalize_error_entries(detail), do: detail
+
+  defp defect_count(%{"defect_count" => count}) when is_integer(count) and count > 0, do: count
+  defp defect_count(_detail), do: nil
 
   defp normalize_max_provider_calls(value) when is_integer(value) and value >= 0,
     do: {:ok, min(@standalone_provider_calls, value)}

@@ -98,7 +98,7 @@ defmodule NovelAgent.ProseQualityEvaluator do
         "report_quality_findings",
         &parse_native_result(&1, request),
         &exchange_error/2,
-        opts
+        Keyword.put_new(opts, :feedback, &quality_feedback/1)
       )
     else
       {:error, reason} ->
@@ -240,43 +240,98 @@ defmodule NovelAgent.ProseQualityEvaluator do
       false ->
         QualityEvaluationResult.error(%{
           code: "evaluator_invalid_json",
-          message: "原始评审参数不符合本次工具 schema。"
+          message:
+            "原始评审参数不符合本次工具 schema：findings 每项须完整包含必填字段，evidence_spans 每项只允许包含 text（正文逐字原句），禁止提交 sentence_start/sentence_end 等坐标字段。"
         })
 
-      {:error, _} ->
+      {:error, defect} ->
+        ids_note =
+          case defect.invalid_finding_ids do
+            [] -> ""
+            ids -> "（未通过 finding：#{Enum.join(ids, "、")}）"
+          end
+
         QualityEvaluationResult.error(%{
           code: "invalid_quality_evidence",
-          message: "质量发现须逐字引用本次正文；重复原句请扩展真实引文以唯一定位，形式候选仅可引用本次供应的候选及其原文区间。"
+          detail: %{
+            defect_count: defect.defect_count,
+            defect_reasons: defect.defect_reasons
+          },
+          message:
+            "质量发现须逐字引用本次正文#{ids_note}；重复原句请扩展真实引文以唯一定位，形式候选仅可引用本次供应的候选及其原文区间。"
         })
     end
   end
 
+  defp quality_feedback(%QualityEvaluationResult{error: %{code: code} = error})
+       when code in ["evaluator_invalid_json", "invalid_quality_evidence"] do
+    %{
+      reason_code: code,
+      detail: Map.get(error, :detail, %{}),
+      message: error.message
+    }
+  end
+
+  defp quality_feedback(%QualityEvaluationResult{error: error}) do
+    reason = map_get(error, :code) || "invalid_tool_result"
+
+    %{
+      reason_code: reason,
+      detail: %{
+        expected_tool: "report_quality_findings",
+        expected_calls: 1,
+        correction: "请只调用指定工具一次并满足其参数契约。"
+      },
+      message: "原生工具响应不符合契约：#{reason}；请只调用 report_quality_findings 一次并满足其参数契约。"
+    }
+  end
+
   defp bind_findings(findings, request) do
     ids = Enum.map(findings, &String.trim(&1["quality_finding_id"]))
+    duplicate_defects = duplicate_id_defects(ids)
+    {bound, source_defects} = bind_source_findings(findings, request)
+    defects = duplicate_defects ++ source_defects
 
-    if length(ids) == length(Enum.uniq(ids)),
-      do: bind_source_findings(findings, request),
-      else: {:error, :duplicate_quality_finding_id}
+    if defects == [] do
+      {:ok, bound}
+    else
+      {:error,
+       %{
+         defect_count: length(defects),
+         defect_reasons: defects |> Enum.map(&elem(&1, 1)) |> Enum.uniq() |> Enum.sort(),
+         invalid_finding_ids: defects |> Enum.map(&elem(&1, 0)) |> Enum.reject(&(&1 == "")) |> Enum.uniq()
+       }}
+    end
+  end
+
+  defp duplicate_id_defects(ids) do
+    ids
+    |> Enum.frequencies()
+    |> Enum.flat_map(fn
+      {id, count} when count > 1 -> [{id, "duplicate_quality_finding_id"}]
+      _ -> []
+    end)
   end
 
   defp bind_source_findings(findings, request) do
     index = ProseEvidence.index(request.prose_text)
 
-    Enum.reduce_while(findings, {:ok, []}, fn finding, {:ok, acc} ->
-      case ProseEvidence.resolve_finding(
-             finding,
-             request.prose_text,
-             index,
-             request.form_candidates
-           ) do
-        {:ok, bound} -> {:cont, {:ok, [bound | acc]}}
-        error -> {:halt, error}
-      end
-    end)
-    |> case do
-      {:ok, reversed} -> {:ok, Enum.reverse(reversed)}
-      error -> error
-    end
+    {reversed_bound, reversed_defects} =
+      Enum.reduce(findings, {[], []}, fn finding, {bound_acc, defect_acc} ->
+        id = String.trim(to_string(finding["quality_finding_id"] || ""))
+
+        case ProseEvidence.resolve_finding(
+               finding,
+               request.prose_text,
+               index,
+               request.form_candidates
+             ) do
+          {:ok, bound} -> {[bound | bound_acc], defect_acc}
+          {:error, reason} -> {bound_acc, [{id, to_string(reason)} | defect_acc]}
+        end
+      end)
+
+    {Enum.reverse(reversed_bound), Enum.reverse(reversed_defects)}
   end
 
   defp map_get(map, key) when is_map(map), do: Map.get(map, key) || Map.get(map, to_string(key))

@@ -937,4 +937,75 @@ defmodule NovelAgent.ProseQualityEvaluatorTest do
     assert prompt =~ "brief_field_refs"
     assert prompt =~ "operation.scene_units 是合法场次清单，finding 的 brief_field_refs 只能使用其中的 unit_id"
   end
+
+  test "R08 P5 runtime-owned evaluator allows multi-step defect reduction and stops non-progressing defects" do
+    text = "风声很紧。\n顾青按住账页。\n楼下门闩轻响。"
+    req = %{request(text) | run: %{run_id: "run-p5", work_id: "work-p5"}}
+
+    admitted_execution = fn responses ->
+      {:ok, agent} = Agent.start_link(fn -> {responses, 0} end)
+
+      dep = %Execution{
+        gateway_opts: [execution_admission: fn _initialized -> :ok end],
+        result_fn: fn _ir ->
+          Agent.get_and_update(agent, fn {[head | tail], count} ->
+            {head, {tail, count + 1}}
+          end)
+        end
+      }
+
+      {dep, fn -> Agent.get(agent, &elem(&1, 1)) end}
+    end
+
+    # 正例：第1次 schema 违规 -> 第2次 2 条引文错误 -> 第3次缩减到 1 条引文错误 -> 第4次全部修正通过（不设固定2次上限）。
+    bad_schema = Map.delete(valid_finding(), "evidence_spans")
+    bad_quote_a = valid_finding(%{"quality_finding_id" => "qf_a", "evidence_spans" => [%{"text" => "不存在甲。"}]})
+    bad_quote_b = valid_finding(%{"quality_finding_id" => "qf_b", "evidence_spans" => [%{"text" => "不存在乙。"}]})
+    good_quote = valid_finding(%{"quality_finding_id" => "qf_ok", "evidence_spans" => [%{"text" => "顾青按住账页。"}]})
+
+    call = fn id, findings ->
+      {:ok,
+       %ProviderResult{
+         content: "",
+         tool_calls: [%{id: id, name: "report_quality_findings", arguments: %{"findings" => findings}}]
+       }}
+    end
+
+    {progressing, progressing_count} =
+      admitted_execution.([
+        call.("c1", [bad_schema]),
+        call.("c2", [bad_quote_a, bad_quote_b]),
+        call.("c3", [good_quote, bad_quote_b]),
+        call.("c4", [good_quote])
+      ])
+
+    assert {%QualityEvaluationResult{status: :ok, findings: [resolved]}, session} =
+             ProseQualityEvaluator.evaluate_with_session(req, progressing)
+
+    assert session.provider_call_count == 4
+    assert progressing_count.() == 4
+    assert resolved["quality_finding_id"] == "qf_ok"
+
+    # 反例：换 finding_id / confidence / 虚假原句但缺陷数量未下降时，第2次即判 no_progress 停止，不空耗后续根额度。
+    rewritten_same_defect =
+      valid_finding(%{
+        "quality_finding_id" => "qf_renamed",
+        "confidence" => 0.62,
+        "reasoning" => "改写过措辞但引文仍不在正文中。",
+        "evidence_spans" => [%{"text" => "另一句不存在的引文。"}]
+      })
+
+    {spinning, spinning_count} =
+      admitted_execution.([
+        call.("s1", [bad_quote_a]),
+        call.("s2", [rewritten_same_defect]),
+        call.("s3", [good_quote])
+      ])
+
+    assert {%QualityEvaluationResult{status: :error, error: %{code: "no_progress"}}, stalled} =
+             ProseQualityEvaluator.evaluate_with_session(req, spinning)
+
+    assert stalled.provider_call_count == 2
+    assert spinning_count.() == 2
+  end
 end
