@@ -1237,7 +1237,8 @@ defmodule NovelApplication.ExplorationService do
          %{"kind" => "search", "exhaustive" => false},
          _note
        ),
-       do: "本次只证明该查询在已采纳正文索引中的返回结果；未命中不证明对象或情节不存在，命中片段不是全文。"
+       do:
+         "本次仅证明该字面查询词在已采纳正文索引中的非穷尽返回结果；未命中不证明对象或情节不存在。未通读相关章节正文前，零命中不能证明人物未出场、无戏份或正文中看不到该人物（含代称、职务称谓或未命中文本）；命中片段不是全文。"
 
   defp observation_coverage_note(
          "memory_recall",
@@ -1245,6 +1246,18 @@ defmodule NovelApplication.ExplorationService do
          _note
        ),
        do: "本次只供应该查询的有界召回结果；未召回不证明相关记忆或约束不存在。"
+
+  defp observation_coverage_note(
+         "archive_read",
+         %{"kind" => "directory", "facet" => "chapters"} = coverage,
+         _note
+       ) do
+    volumes = coverage["volume_count"] || 0
+
+    "系统章号规则：真实章号取全书唯一正整数 seq（不按卷归零，允许留空跳号；标题内「第N章」仅作展示前缀，不参与身份或排序）。" <>
+      "当前作品共 #{volumes} 卷；单卷或跳号目录只反映当前 seq 分布，不能证明作者的跨卷历史约定或未记录的设计动机。" <>
+      "本次只供应目录所列对象、字段与范围，不代表对象详情、正文或其它档案面已读。"
+  end
 
   defp observation_coverage_note("archive_read", %{"kind" => "directory"}, _note),
     do: "本次只供应目录所列对象、字段与范围，不代表对象详情、正文或其它档案面已读。"

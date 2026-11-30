@@ -57,6 +57,8 @@ defmodule NovelApplication.ExplorationServiceTest do
     assert miss_payload["content"]["facts"] == %{"hit_count" => 0}
     assert miss_payload["coverage"]["exhaustive"] == false
     assert miss_payload["coverage"]["coverage_note"] =~ "未命中不证明对象或情节不存在"
+    assert miss_payload["coverage"]["coverage_note"] =~ "零命中不能证明人物未出场、无戏份"
+    assert miss_payload["coverage"]["coverage_note"] =~ "非穷尽返回结果"
 
     hit_payload = projected_observation(work_id, observation)
     assert hit_payload["coverage"]["coverage_note"] =~ "命中片段不是全文"

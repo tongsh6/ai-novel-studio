@@ -643,6 +643,55 @@ defmodule NovelApplication.WorkArchiveServiceTest do
     end
   end
 
+  test "R08 P1/P2 章节目录按需供应权威章号规则与单卷边界，正文零命中与共同语义限定推断" do
+    {:ok, work} = WorkService.create(%{"title" => "章号与检索边界"})
+    volume = Repo.insert!(Volume.changeset(%Volume{}, %{work_id: work.id, title: "第一卷", seq: 1}))
+
+    for {seq, title} <- [{1, "第01章：灯楼夜账"}, {3, "第03章：井底回声"}] do
+      chapter =
+        Repo.insert!(
+          Chapter.changeset(%Chapter{}, %{
+            work_id: work.id,
+            volume_id: volume.id,
+            title: title,
+            seq: seq
+          })
+        )
+
+      scene =
+        Repo.insert!(
+          Scene.changeset(%Scene{}, %{work_id: work.id, chapter_id: chapter.id, title: "场", seq: 1})
+        )
+
+      insert_draft(work.id, scene.id, "顾青挑亮灯芯，收起账册。", AdoptionStatus.accepted())
+    end
+
+    assert {:ok, directory} = ExplorationService.run(work.id, "archive_read", "chapters")
+    projected_dir = ExplorationService.request_observation(directory)
+
+    assert projected_dir.coverage.volume_count == 1
+
+    assert projected_dir.coverage.chapter_numbering == %{
+             identity_field: "ref",
+             display_number_source: "seq",
+             seq_scope: "work_unique_positive_integer",
+             volume_resets_seq: false,
+             contiguous_required: false,
+             title_prefix_role: "display_only"
+           }
+
+    assert projected_dir.coverage.coverage_note =~ "真实章号取全书唯一正整数 seq"
+    assert projected_dir.coverage.coverage_note =~ "不按卷归零"
+    assert projected_dir.coverage.coverage_note =~ "不能证明作者的跨卷历史约定或未记录的设计动机"
+
+    assert {:ok, miss} = ExplorationService.run(work.id, "prose_search", "陆晨")
+    projected_miss = ExplorationService.request_observation(miss)
+    assert projected_miss.coverage.coverage_note =~ "未通读相关章节正文前"
+    assert projected_miss.coverage.coverage_note =~ "无戏份"
+
+    assert NovelCommon.AuthoringSemantics.shared_rules() =~ "不得把字面检索零命中延伸为人物未出场、无戏份"
+  end
+
   @tag :r05_exploration
   test "章节完整设计与accepted摘要经同档案详情逐页可达，预览不授全文资格" do
     {:ok, work} = WorkService.create(%{title: "完整章节设计"})

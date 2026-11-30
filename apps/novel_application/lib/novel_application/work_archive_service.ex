@@ -104,11 +104,10 @@ defmodule NovelApplication.WorkArchiveService do
   end
 
   defp read_selected(work_id, %{facet: "chapters", ref: nil, offset: offset}) do
+    volumes = work_id |> ReadingProjectionService.toc() |> Map.fetch!(:volumes)
+
     items =
-      work_id
-      |> ReadingProjectionService.toc()
-      |> Map.fetch!(:volumes)
-      |> Enum.flat_map(fn volume ->
+      Enum.flat_map(volumes, fn volume ->
         Enum.map(volume.chapters, fn chapter ->
           %{
             ref: "chapter:#{chapter.id}",
@@ -122,7 +121,17 @@ defmodule NovelApplication.WorkArchiveService do
         end)
       end)
 
-    directory(work_id, "chapters", items, offset)
+    directory(work_id, "chapters", items, offset, %{
+      volume_count: length(volumes),
+      chapter_numbering: %{
+        identity_field: "ref",
+        display_number_source: "seq",
+        seq_scope: "work_unique_positive_integer",
+        volume_resets_seq: false,
+        contiguous_required: false,
+        title_prefix_role: "display_only"
+      }
+    })
   end
 
   defp read_selected(work_id, %{facet: "characters", ref: ref, offset: offset}) do
@@ -239,7 +248,7 @@ defmodule NovelApplication.WorkArchiveService do
     })
   end
 
-  defp directory(work_id, facet, items, offset) do
+  defp directory(work_id, facet, items, offset, extra_coverage \\ %{}) do
     total = length(items)
 
     with :ok <- valid_offset(offset, total),
@@ -267,16 +276,20 @@ defmodule NovelApplication.WorkArchiveService do
          summary: material.summary,
          refs: Enum.map(page, & &1.ref),
          versions: versions,
-         coverage: %{
-           kind: "directory",
-           facet: facet,
-           work_id: work_id,
-           offset: offset,
-           offset_unit: "item",
-           returned_items: length(page),
-           total_items: total,
-           complete_fields: fields
-         },
+         coverage:
+           Map.merge(
+             %{
+               kind: "directory",
+               facet: facet,
+               work_id: work_id,
+               offset: offset,
+               offset_unit: "item",
+               returned_items: length(page),
+               total_items: total,
+               complete_fields: fields
+             },
+             extra_coverage
+           ),
          omissions: if(next, do: omissions ++ ["目录尚有后续条目。"], else: omissions),
          facts: material.facts,
          next_offset: next,
