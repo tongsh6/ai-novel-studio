@@ -229,31 +229,41 @@ const DRAFTING_TOOL_NAMES = new Set([
   "world_building",
 ]);
 
-export type AgenticLoopActivityKind = "drafting" | "reading" | "working" | "reasoning";
+export type AgenticLoopActivityKind = "drafting" | "reading" | "working" | "reasoning" | "reviewing";
 
-// 模型调用窗口：provider_started 之后同 call_ref 未见终态（final_output/error/
-// cancelled）即视为 AI 接口执行中。事实驱动，不是假占位。
-function hasActiveProviderCall(ordered: AgentEventData[]): boolean {
-  const open = new Set<string>();
+// The same live call may be observed first through a chunk after reconnect.
+// An observed terminal call cannot be reopened by a late chunk.
+function activeProviderCalls(ordered: AgentEventData[]): Map<string, string | null> {
+  const open = new Map<string, string | null>();
+  const closed = new Set<string>();
 
   for (const event of ordered) {
     if (event.event_type !== "provider_progress") continue;
     const callRef =
       stringPayloadValue(event.payload, "provider_call_ref") ??
-      stringPayloadValue(event.payload, "provider_run_ref") ??
-      event.event_id;
+      stringPayloadValue(event.payload, "provider_run_ref");
+    if (!callRef) continue;
+    const key = JSON.stringify([event.run_ref, callRef]);
     const reasons = Array.isArray(event.reason_codes) ? event.reason_codes : [];
-    if (reasons.includes("provider_started")) open.add(callRef);
     if (
       reasons.some((code) =>
         ["provider_final_output", "provider_error", "provider_cancelled"].includes(String(code)),
       )
     ) {
-      open.delete(callRef);
+      open.delete(key);
+      closed.add(key);
+      continue;
+    }
+    if (closed.has(key)) continue;
+    const chunkLength = event.payload?.chunk_content_length;
+    const actualChunk = reasons.includes("provider_chunk") &&
+      typeof chunkLength === "number" && Number.isSafeInteger(chunkLength) && chunkLength > 0;
+    if (reasons.includes("provider_started") || actualChunk) {
+      open.set(key, stringPayloadValue(event.payload, "purpose") ?? open.get(key) ?? null);
     }
   }
 
-  return open.size > 0;
+  return open;
 }
 
 export function activeToolActivity(events: AgentEventData[]): AgenticLoopActivityKind | null {
@@ -272,6 +282,9 @@ export function activeToolActivity(events: AgentEventData[]): AgenticLoopActivit
 
   if (terminal) return null;
 
+  const providerCalls = activeProviderCalls(ordered);
+  if ([...providerCalls.values()].includes("evaluator")) return "reviewing";
+
   if (active) {
     const toolName = stringPayloadValue(active.payload, "tool_name") ?? "";
     if (READING_TOOL_NAMES.has(toolName)) return "reading";
@@ -280,7 +293,7 @@ export function activeToolActivity(events: AgentEventData[]): AgenticLoopActivit
   }
 
   // 工具窗口之外：AI 接口调用进行中（计划结构化、回应生成、模型思考期）。
-  return hasActiveProviderCall(ordered) ? "reasoning" : null;
+  return providerCalls.size > 0 ? "reasoning" : null;
 }
 
 function isAgenticLoopReasoningEvent(event: AgentEventData): boolean {

@@ -669,6 +669,31 @@ describe("activeToolActivity", () => {
     expect(activeToolActivity(events)).toBe("drafting");
   });
 
+  it("R08 P6 uses the actual evaluator call during the surrounding writing tool and closes it by identity", () => {
+    const tool: AgentEventData = {
+      ...base, event_id: "writer-tool", sequence: 1, event_type: "tool_started",
+      visibility: "author", reason_codes: [], payload: { tool_name: "prose_writing" },
+    };
+    const evaluator: AgentEventData = {
+      ...base, event_id: "eval-chunk", sequence: 2, event_type: "provider_progress",
+      reason_codes: ["provider_chunk"], payload: { provider_call_ref: "eval-call",
+        purpose: "evaluator", chunk_index: 1, chunk_content_length: 8 },
+    };
+    const end: AgentEventData = {
+      ...evaluator, event_id: "eval-end", sequence: 3,
+      reason_codes: ["provider_final_output"], payload: { provider_call_ref: "eval-call", purpose: "evaluator" },
+    };
+    // A reconnect may have missed the ephemeral started event.
+    expect(activeToolActivity([tool, evaluator])).toBe("reviewing");
+    expect(activeToolActivity([evaluator])).toBe("reviewing");
+    expect(activeToolActivity([tool, evaluator, end])).toBe("drafting");
+    expect(activeToolActivity([evaluator, end])).toBeNull();
+    expect(activeToolActivity([evaluator, end, {...evaluator, event_id: "late", sequence: 4}])).toBeNull();
+    expect(activeToolActivity([tool, evaluator, {
+      ...end, event_id: "terminal", event_type: "run_completed",
+    }])).toBeNull();
+  });
+
   it("B87 探索面与分析工具映射为 reading，未知工具映射为 working 而非误报起草", () => {
     for (const toolName of ["archive_read", "chapter_read", "prose_search", "memory_recall"]) {
       expect(

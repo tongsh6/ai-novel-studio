@@ -687,8 +687,18 @@ defmodule NovelAgent.Provider.StreamProsePreviewToolCallTest do
            ] = result.tool_calls
   end
 
-  test "非 author 用途：工具参数不产生 author_content_delta 或派生 chunk" do
+  test "非 author 用途：文本与工具参数独立累计、共用chunk顺序且无公开正文" do
+    # Distinct source characters avoid deliberately triggering the degeneration detector.
+    text = Enum.map_join(0..(String.length(@arguments) + 100), &<<0x4E00 + &1::utf8>>)
+
     eventsource = fn _url, _body, _opts, on_data ->
+      on_data.(
+        sse(%{
+          "model" => "fixture-model",
+          "choices" => [%{"index" => 0, "delta" => %{"content" => text}}]
+        })
+      )
+
       on_data.(
         sse(%{
           "model" => "fixture-model",
@@ -738,8 +748,14 @@ defmodule NovelAgent.Provider.StreamProsePreviewToolCallTest do
     refute Enum.any?(events, &Map.has_key?(&1.payload, :author_content_delta))
     refute Enum.any?(events, &Map.has_key?(&1.payload, :author_narrative_delta))
 
-    tool_chunks = Enum.filter(events, &(&1.event_type == :chunk))
+    chunks = Enum.filter(events, &(&1.event_type == :chunk))
+    [text_chunk | tool_chunks] = chunks
+    assert text_chunk.payload.output_type == :text
+    assert text_chunk.payload.accumulated_content_length == String.length(text)
     assert tool_chunks != []
+    assert Enum.map(chunks, & &1.payload.chunk_index) == Enum.to_list(1..length(chunks))
+    assert List.last(tool_chunks).payload.accumulated_content_length == String.length(@arguments)
+    assert String.length(text) > String.length(@arguments)
 
     Enum.each(tool_chunks, fn chunk ->
       assert chunk.visibility == :developer

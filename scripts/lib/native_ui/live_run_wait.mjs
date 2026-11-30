@@ -99,10 +99,14 @@ function isExecutionProgress(event, chunks) {
       !Number.isSafeInteger(p.accumulated_content_length) || p.accumulated_content_length <= 0 ||
       !Number.isSafeInteger(p.chunk_content_length) || p.chunk_content_length <= 0) return false;
   const key = JSON.stringify([p.provider_call_ref, p.provider_run_ref]);
-  const previous = chunks.get(key);
-  if (previous && (p.chunk_index <= previous.chunk_index ||
-      p.accumulated_content_length <= previous.accumulated_content_length)) return false;
-  chunks.set(key, p);
+  // The physical call has one chunk sequence, but text and tool argument
+  // lengths count different source streams. Neither may replay or regress.
+  const previous = chunks.get(key) ?? { chunkIndex: 0, lengths: {} };
+  if (p.chunk_index <= previous.chunkIndex ||
+      p.accumulated_content_length <= (previous.lengths[p.output_type] ?? 0) ||
+      p.chunk_content_length > p.accumulated_content_length) return false;
+  chunks.set(key, { chunkIndex: p.chunk_index,
+    lengths: { ...previous.lengths, [p.output_type]: p.accumulated_content_length } });
   return true;
 }
 

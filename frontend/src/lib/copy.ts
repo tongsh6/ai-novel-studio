@@ -457,6 +457,7 @@ export const WORKBENCH = {
   // 46§9.4.4：活动行仅承担进行中指示（spinner 文字形态）；完成后的动作描述
   // 让位给模型阶段结论段，系统不复述。结构词，不是叙述。
   agenticLoopActivityDrafting: "正在起草…",
+  agenticLoopActivityReviewing: "正在复核质量…",
   agenticLoopActivityReading: "正在查阅…",
   agenticLoopActivityWorking: "正在执行…",
   agenticLoopActivityReasoning: "正在推理…",

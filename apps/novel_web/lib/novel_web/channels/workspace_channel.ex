@@ -1088,18 +1088,18 @@ defmodule NovelWeb.WorkspaceChannel do
     "checkpoint_data"
   ]
 
-  @developer_provider_progress_keys [
-    :native_tool_call_names,
-    "native_tool_call_names",
-    :native_tool_call_count,
-    "native_tool_call_count",
-    :author_narrative_delta,
-    "author_narrative_delta",
-    :author_content_delta,
-    "author_content_delta"
-  ]
+  # Developer activity is a separate author-safe projection, not a general
+  # exception to visibility. Only the existing lifecycle and metric fields
+  # may cross this boundary; unknown future diagnostic payloads stay private.
+  @public_provider_activity_fields ~w(stage provider_lifecycle provider_event_type provider_run_ref
+    provider_call_ref purpose status output_type content_length chunk_index chunk_content_length
+    accumulated_content_length goal_version round_start_sequence)a
+  @public_provider_activity_keys @public_provider_activity_fields ++
+                                   Enum.map(@public_provider_activity_fields, &Atom.to_string/1)
 
-  defp broadcastable_provider_progress?(%AgentEvent{event_type: :provider_progress} = event) do
+  defp broadcastable_provider_progress?(
+         %AgentEvent{event_type: :provider_progress, visibility: :developer} = event
+       ) do
     provider_progress_event_type(event) in [
       "started",
       "chunk",
@@ -1122,9 +1122,15 @@ defmodule NovelWeb.WorkspaceChannel do
   defp provider_progress_event_type(_event), do: nil
 
   defp redacted_provider_progress_payload(%AgentEvent{} = event, socket) do
+    type = provider_progress_event_type(event)
+    payload = Map.take(event.payload || %{}, @public_provider_activity_keys)
+
     redacted_event = %{
       event
-      | payload: Map.drop(event.payload || %{}, @developer_provider_progress_keys)
+      | summary: "provider_event:#{type}",
+        reason_codes: ["provider_execution_stream", "provider_#{type}"],
+        refs: [],
+        payload: payload
     }
 
     agent_event_payload(redacted_event, socket)

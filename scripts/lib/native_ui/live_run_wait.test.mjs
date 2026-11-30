@@ -149,6 +149,29 @@ test("R08 P6 redacted tool_calls chunks advance runProgressWindow without accept
   assert.equal(fact.last_progress_at, clock + 520_000);
 });
 
+test("R08 P6 one call can advance separate text and tool argument counters without replaying the global chunk index", async () => {
+  const { runProgressWindow } = await import("./live_run_wait.mjs");
+  const p = { goal_version: 1, provider_event_type: "chunk", provider_call_ref: "mixed-call",
+    provider_run_ref: "mixed-run", provider_lifecycle: "advancing" };
+  const chunk = (sequence, ms, type, index, length, total) => milestone(sequence, ms, {
+    event_type: "provider_progress", payload: { ...p, output_type: type, chunk_index: index,
+      chunk_content_length: length, accumulated_content_length: total },
+  });
+  const wire = [sent, ack,
+    chunk(1, 100_000, "text", 1, 1500, 1500),
+    chunk(2, 350_000, "tool_calls", 2, 512, 512),
+    chunk(3, 360_000, "text", 2, 200, 1700), // repeated global chunk index
+    chunk(4, 600_000, "tool_calls", 3, 512, 1024),
+    chunk(5, 610_000, "tool_calls", 4, 512, 1024), // repeated per-type cumulative length
+  ];
+  const options = {identity: progressIdentity, startedAt: clock+10,
+    silenceMs: 330_000, hardDeadline: clock+900_000};
+  const fact = runProgressWindow(wire, {...options, now: clock+820_000});
+  assert.deepEqual(fact.progress.map(p => p.sequence), [1,2,4]);
+  assert.equal(fact.last_progress_at, clock+600_000);
+  assert.throws(() => runProgressWindow(wire, {...options, now: clock+900_000}), /turn_total_timeout/);
+});
+
 function frameBodyForTest() { return {run_id:RUN,workspace_id:"test",work_id:identity.workId,session_id:identity.sessionId}; }
 
 test("成功必须独立具有同run业务结果与实际终态，running业务回复不能预测或阻挡完成", () => {

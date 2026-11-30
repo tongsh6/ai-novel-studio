@@ -637,17 +637,19 @@ export function AgentRunDialogueFlow({
         : WORKBENCH.agentRunPausedActivity
       : runIsAwaitingAuthor
         ? awaitingAuthorActivityText(events)
-        : isQualityRevisionRun
-          ? WORKBENCH.qualityRevisionActivity
-          : activityKind === "reading"
-            ? WORKBENCH.agenticLoopActivityReading
-            : activityKind === "drafting"
-              ? WORKBENCH.agenticLoopActivityDrafting
-              : activityKind === "reasoning"
-                ? WORKBENCH.agenticLoopActivityReasoning
-                : activityKind === "working"
-                  ? WORKBENCH.agenticLoopActivityWorking
-                  : null;
+        : activityKind === "reviewing"
+          ? WORKBENCH.agenticLoopActivityReviewing
+          : isQualityRevisionRun
+            ? WORKBENCH.qualityRevisionActivity
+            : activityKind === "reading"
+              ? WORKBENCH.agenticLoopActivityReading
+              : activityKind === "drafting"
+                ? WORKBENCH.agenticLoopActivityDrafting
+                : activityKind === "reasoning"
+                  ? WORKBENCH.agenticLoopActivityReasoning
+                  : activityKind === "working"
+                    ? WORKBENCH.agenticLoopActivityWorking
+                    : null;
   // 非终态的状态、结构进度和控制统一由底部控制坞承担；对话工作回合只讲
   // 当前语义活动，避免和控制坞逐字重复“状态 · 任务 · 第 n/m 步”。
   const showDialogueStatusMeta = showStatusMeta && (preparing || runIsTerminal);

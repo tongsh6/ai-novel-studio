@@ -250,6 +250,9 @@ defmodule NovelWeb.WorkspaceChannelAgentEventsTest do
            accumulated_content_length: 128,
            author_narrative_delta: "开发者未接收文本绝不能外泄",
            author_content_delta: "开发者私有片段绝不能外泄",
+           raw_prompt: "不属于公开活动字段的原文",
+           system_identity_ref: %{content_hash: "developer-only-identity"},
+           diagnostic: %{raw_arguments: "private-tool-argument"},
            goal_version: 1
          },
          emitted_at: DateTime.utc_now()
@@ -263,6 +266,9 @@ defmodule NovelWeb.WorkspaceChannelAgentEventsTest do
     assert advancing.payload.accumulated_content_length == 128
     refute Map.has_key?(advancing.payload, :author_narrative_delta)
     refute Map.has_key?(advancing.payload, :author_content_delta)
+    refute Map.has_key?(advancing.payload, :raw_prompt)
+    refute Map.has_key?(advancing.payload, :system_identity_ref)
+    refute Map.has_key?(advancing.payload, :diagnostic)
 
     send(
       socket.channel_pid,
@@ -299,6 +305,45 @@ defmodule NovelWeb.WorkspaceChannelAgentEventsTest do
     refute Map.has_key?(completed.payload, :native_tool_call_names)
     refute Map.has_key?(completed.payload, :native_tool_call_count)
     refute inspect(completed) =~ "report_quality_findings"
+
+    # Internal events never acquire author visibility through the activity path.
+    send(
+      socket.channel_pid,
+      {:agent_event,
+       %AgentEvent{
+         event_id: "evt_internal_progress",
+         run_ref: ctx.run_id,
+         sequence: 13,
+         event_type: :provider_progress,
+         visibility: :internal,
+         summary: "内部事件",
+         payload: %{provider_event_type: :chunk, raw_prompt: "private"},
+         emitted_at: DateTime.utc_now()
+       }}
+    )
+
+    refute_push("agent_event", %{event_id: "evt_internal_progress"}, 100)
+
+    # Genuine author-visible stream bytes are not affected by the developer projection.
+    send(
+      socket.channel_pid,
+      {:agent_event,
+       %AgentEvent{
+         event_id: "evt_author_chunk",
+         run_ref: ctx.run_id,
+         sequence: 14,
+         event_type: :provider_progress,
+         visibility: :author,
+         summary: "正文增量",
+         payload: %{provider_event_type: :chunk, author_content_delta: " 原文\n"},
+         emitted_at: DateTime.utc_now()
+       }}
+    )
+
+    assert_push("agent_event", %{
+      event_id: "evt_author_chunk",
+      payload: %{author_content_delta: " 原文\n"}
+    })
   end
 
   defp join_workspace(ctx) do
