@@ -106,6 +106,234 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
     assert Repo.get!(Chapter, chapter.id).plan_direction["plot_progress"] == "主角前往西门"
   end
 
+  for change_at <- [:unrelated_before_writer, :supplied_before_writer, :supplied_during_quality] do
+    @tag mission_change_at: change_at
+    test "实际章读与使命资格：#{change_at} 不误伤、不越过门禁、不撤销交付", %{
+      mission_change_at: change_at
+    } do
+      alias NovelApplication.{AuthoringOperation, ChapterMissionQualification}
+      alias NovelApplication.TestChapterReadFixtures
+      alias NovelPersistence.{ChapterSummaryRepo, ReadingProjectionRepo, Repo}
+      alias NovelPersistence.Schemas.Chapter
+
+      parent = self()
+      prior_text = "顾青按住潮汐账页，听见楼下门闩落下。"
+
+      {work_id, prior_id} =
+        TestChapterReadFixtures.seed_work_with_chapter("第01章：潮汐账页", prior_text)
+
+      prior_ref = "chapter:#{prior_id}"
+      volume_id = Repo.get!(Chapter, prior_id).volume_id
+
+      target =
+        TestChapterReadFixtures.insert_chapter(work_id, volume_id, "第02章：夜雨", 2, %{
+          "plot_progress" => "雨夜巡灯"
+        })
+
+      target_ref = "chapter:#{target.id}"
+
+      {^work_id, other_id} =
+        TestChapterReadFixtures.seed_work_with_chapter("第03章：远灯", "远处灯火未灭。",
+          work_id: work_id,
+          seq: 3
+        )
+
+      {:ok, session} = NovelPersistence.WorkSessionRepo.ensure_active_for_work(work_id)
+
+      add_summary = fn chapter_id ->
+        assert {:ok, summary} =
+                 ChapterSummaryRepo.insert(%{
+                   work_id: work_id,
+                   chapter_id: chapter_id,
+                   status: "ACCEPTED",
+                   summary_text: "根据已采纳正文补做的派生摘要。",
+                   material_scope: "chapter",
+                   source_ref: "summary_repair:#{chapter_id}"
+                 })
+
+        send(parent, {:summary_added, summary.id})
+      end
+
+      body = "顾青推开灯楼的门，把账册摊在灯下。"
+
+      writer = fn prompt ->
+        cond do
+          plan_draft_prompt?(prompt) ->
+            {:ok,
+             with_provider_call(
+               TestAgenticLoopFixtures.prose_plan_draft(prompt,
+                 target_chapter: target.title,
+                 target_chapter_ref: target_ref,
+                 requested_chapter_raw: "第02章",
+                 exploration: {"chapter_read", prior_ref}
+               ),
+               "pc-qualified-plan"
+             )}
+
+          mission_prompt?(prompt) ->
+            send(parent, {:mission_request, prompt})
+
+            case change_at do
+              :unrelated_before_writer -> add_summary.(other_id)
+              :supplied_before_writer -> add_summary.(prior_id)
+              :supplied_during_quality -> :ok
+            end
+
+            {:ok,
+             with_provider_call(
+               TestAgenticLoopFixtures.mission_tool_call_result(
+                 "已读前章正文，本章承接账页和门闩线索。",
+                 "雨夜巡灯，保留账页线索。",
+                 must_advance: [%{"text" => "承接门闩线索", "basis_ref" => prior_ref}]
+               ),
+               "pc-qualified-mission"
+             )}
+
+          revision_prompt?(prompt) ->
+            flunk("不应为本次材料停等或已交付候选追加计划修订")
+
+          true ->
+            send(parent, {:actual_writer, prompt})
+
+            {:ok,
+             with_provider_call(
+               %{
+                 content: "",
+                 tool_calls:
+                   TestAgenticLoopFixtures.native_tool_calls("submit_tentative_artifact", %{
+                     items: [
+                       %{
+                         item_id: "qualified-prose",
+                         title: target.title,
+                         body: body,
+                         rationale: "承接实际前文。"
+                       }
+                     ],
+                     self_report: %{
+                       assumptions: [],
+                       intended_reader_effect: "悬疑",
+                       used_context_refs: [prior_ref],
+                       risk_flags: []
+                     }
+                   })
+               },
+               "pc-qualified-writer"
+             )}
+        end
+      end
+
+      evaluator = fn _prompt ->
+        send(parent, :actual_evaluator)
+        if change_at == :supplied_during_quality, do: add_summary.(prior_id)
+
+        {:ok,
+         %{
+           provider_call_ref: "pc-qualified-evaluator",
+           content: "",
+           tool_calls:
+             TestAgenticLoopFixtures.native_tool_calls("report_quality_findings", %{
+               "findings" => [
+                 %{
+                   "quality_finding_id" => "qf_qualified",
+                   "quality_gate_ref" => "quality_gate.rule_consistency",
+                   "validator_ref" => "validator.rule_conflict",
+                   "severity" => "high",
+                   "action" => "confirm",
+                   "summary" => "需要作者审阅",
+                   "reasoning" => "这句交代的行动需要核对。",
+                   "evidence_spans" => [%{"text" => body}],
+                   "impact_scope" => "paragraph",
+                   "revision_scope" => "paragraph",
+                   "confidence" => 0.94
+                 }
+               ]
+             })
+         }}
+      end
+
+      run_id =
+        start_prose_run!(
+          %{
+            text: "写第02章的正文草稿，再复核。",
+            work_id: work_id,
+            workspace_id: work_id,
+            session_id: session.id,
+            turn_id: "turn-mission-qualification",
+            context_fetcher: NovelPersistence.WorkspaceContext.context_fetcher_with_query(),
+            context_override: TestAgenticLoopFixtures.prose_drafting_context(work_id, target.id),
+            chapter_index_reader: NovelPersistence.WorkspaceContext.chapter_index_reader(),
+            chapter_prose_reader: NovelApplication.persistence_chapter_prose_reader(),
+            ledger_reader: fn _ -> [] end,
+            written_progress_reader: fn _ -> nil end,
+            quality_provider_execution: %Execution{result_fn: evaluator}
+          },
+          writer,
+          parent
+        )
+
+      blocked? = change_at == :supplied_before_writer
+      terminal = if blocked?, do: :awaiting_author, else: :run_completed
+      events = NovelApplication.TestAgentEventRelay.collect_agent_events_until(terminal, 8_000)
+
+      assert_receive {:mission_request, mission_request}, 1_000
+      assert_receive {:summary_added, _id}
+      assert [original] = RequestIR.usable_observations(mission_request)
+      assert original.coverage["chapter_ref"] == prior_ref
+      assert original.coverage["chapter_summary"]["status"] == "unavailable"
+      assert ReadingProjectionRepo.accepted_chapter_prose(work_id, prior_ref) == prior_text
+      assert ReadingProjectionRepo.accepted_chapter_prose(work_id, target_ref) == ""
+
+      # Re-read the exact supplied observation against the persisted change, not a mocked stale flag.
+      assert {:ok, current} = AuthoringOperation.qualify_observations(mission_request)
+      old_basis = ChapterMissionQualification.basis(mission_request)
+      new_basis = ChapterMissionQualification.basis(current)
+      assert old_basis.inputs == new_basis.inputs
+      assert old_basis.goal_version == new_basis.goal_version
+      assert length(old_basis.observations) == 1
+
+      assert new_basis.observations ==
+               if(change_at == :unrelated_before_writer, do: old_basis.observations, else: [])
+
+      assert {:ok, state} = AgentRunService.state(run_id)
+      assert state.run.consumed_budget.replans == 0
+      refute Enum.any?(events, fn {type, _event} -> type == :artifact_superseded end)
+
+      if blocked? do
+        awaiting = NovelApplication.TestAssertions.find_event!(events, :awaiting_author)
+        assert "mission_basis_stale" in awaiting.reason_codes
+        assert awaiting.summary =~ "没有生成候选"
+        assert state.run.status == :awaiting_author
+        assert state.run.pending_artifact_refs == []
+        assert state.run.consumed_budget.provider_calls == 2
+        assert state.run.consumed_budget.tool_calls == 1
+        refute_received {:actual_writer, _}
+        refute_received :actual_evaluator
+        refute Enum.any?(events, fn {type, _event} -> type == :artifact_created end)
+      else
+        assert_receive {:actual_writer, writer_request}
+        assert_receive :actual_evaluator
+        assert length(RequestIR.usable_observations(writer_request)) == 1
+
+        assert [{:artifact_created, event}] =
+                 Enum.filter(events, fn {type, _event} -> type == :artifact_created end)
+
+        result = event.payload.turn_result
+        assert result.quality_review.policy_action == "confirm"
+        assert [pending] = result.adoption_state.pending
+        assert pending.target_chapter_ref == target_ref
+        assert state.run.pending_artifact_refs == [pending.artifact_id]
+        assert state.run.status == :completed
+        assert state.run.consumed_budget.tool_calls == 2
+        assert state.run.consumed_budget.provider_calls == 4
+        assert state.final_turn_result == result
+        refute_received {:actual_writer, _}
+        refute_received :actual_evaluator
+      end
+
+      assert TestProviderFactFixtures.assert_provider_fact_pairs(run_id) != []
+    end
+  end
+
   test "bounded prose run uses run work identity for reads, persistence, quality and finalization" do
     parent = self()
     read_counts = :atomics.new(2, [])

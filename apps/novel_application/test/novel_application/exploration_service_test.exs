@@ -122,6 +122,89 @@ defmodule NovelApplication.ExplorationServiceTest do
              %{"observation:memory-old" => %{"status" => "stale"}}
   end
 
+  test "章读当前资格按实际供应页核对：无关摘要不误伤，同页摘要、设计及正文变化失效" do
+    {work_id, chapter_id} = seed_work_with_chapter("第01章：夜账", @prose)
+
+    {^work_id, other_id} =
+      seed_work_with_chapter("第02章：灯楼", "灯芯未灭。", work_id: work_id, seq: 2)
+
+    ref = "chapter:#{chapter_id}"
+
+    read = fn id ->
+      assert {:ok, raw} = ExplorationService.run(work_id, "chapter_read", ref)
+
+      NovelCommon.RequestIR.observation_block(
+        "actual-read-#{id}",
+        ExplorationService.request_observation(
+          Map.put(raw, :observation_ref, "observation:" <> id)
+        )
+      )
+    end
+
+    qualify = fn observation, status ->
+      assert ObservationQualification.coverage(work_id, [observation]) ==
+               %{observation.content["observation_ref"] => %{"status" => status}}
+    end
+
+    original = read.("before-summary")
+    assert original.coverage["chapter_summary"]["status"] == "unavailable"
+    qualify.(original, "complete")
+
+    for id <- [other_id, chapter_id] do
+      assert {:ok, _summary} =
+               NovelPersistence.ChapterSummaryRepo.insert(%{
+                 work_id: work_id,
+                 chapter_id: id,
+                 status: AdoptionStatus.accepted(),
+                 summary_text: "后台依据已采纳正文补出的摘要。",
+                 material_scope: "chapter",
+                 source_ref: "summary_repair:#{id}"
+               })
+
+      assert ReadingProjectionRepo.accepted_chapter_prose(work_id, ref) == @prose
+      qualify.(original, if(id == other_id, do: "complete", else: "stale"))
+    end
+
+    fresh = read.("after-summary")
+    assert fresh.coverage["chapter_summary"]["source_ref"] != nil
+    assert fresh.versions == original.versions
+
+    assert ObservationQualification.coverage(work_id, [original, fresh]) == %{
+             "observation:before-summary" => %{"status" => "stale"},
+             "observation:after-summary" => %{"status" => "complete"}
+           }
+
+    chapter = Repo.get!(Chapter, chapter_id)
+
+    chapter
+    |> Chapter.changeset(%{plan_direction: %{"plot_progress" => "东门改为西门"}})
+    |> Repo.update!()
+
+    qualify.(fresh, "stale")
+    after_design = read.("after-design")
+    qualify.(after_design, "complete")
+
+    draft =
+      Repo.get_by!(Draft,
+        work_id: work_id,
+        scene_id: Repo.get_by!(Scene, chapter_id: chapter_id).id
+      )
+
+    Repo.query!(
+      "UPDATE drafts SET content = ?, revision = ? WHERE id = ?",
+      ["新的已采纳正文。", draft.revision + 1, draft.id]
+    )
+
+    qualify.(after_design, "stale")
+    after_prose = read.("after-prose")
+    qualify.(after_prose, "complete")
+
+    {:ok, foreign} = WorkService.create(%{"title" => "另一个作品"})
+
+    assert ObservationQualification.coverage(foreign.id, [after_prose]) ==
+             %{"observation:after-prose" => %{"status" => "stale"}}
+  end
+
   test "chapter_read：三态渲染（设计计划/章摘要/已采纳正文）；找不到时列出现有章节" do
     work_id = seed_work_with_prose()
 
