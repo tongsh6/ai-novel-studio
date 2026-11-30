@@ -660,6 +660,9 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
 
   defp general_response_result(prompt, prompt_text) do
     cond do
+      native_creative_tool?(prompt, "agent_plan_revision") ->
+        agent_plan_revision_result(prompt)
+
       continuation_prompt?(prompt, prompt_text) ->
         continuation_result(prompt, prompt_text)
 

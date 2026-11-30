@@ -39,6 +39,9 @@ defmodule NovelApplication.JudgmentToolContract do
 
   def tools(:continuation), do: [continuation(), question(), gap()]
 
+  def tools(:plan_revision),
+    do: [NovelApplication.AgentPlanToolContract.tool("agent_plan_revision"), question(), gap()]
+
   @doc "判断调用合法工具组合的唯一文案真源（prompt 与纠错回执共用）。"
   def legal_combination_guidance, do: @legal_combination_guidance
 

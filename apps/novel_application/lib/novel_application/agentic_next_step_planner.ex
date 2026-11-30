@@ -70,6 +70,41 @@ defmodule NovelApplication.AgenticNextStepPlanner do
 
   def plan_cursor(_stage_state), do: 0
 
+  @doc "A genuine model question or capability gap ends the revision exchange, not a plan revision."
+  def revision_terminal(run, sequence, judgment, meta) do
+    gap? = judgment.action == "capability_gap"
+    {result, trace} = NovelApplication.AuthorQuestion.turn_result(run, judgment)
+
+    codes =
+      if(gap?, do: ["goal_unfulfilled", "capability_gap"], else: ["plan_revision_await_author"]) ++
+        Map.get(meta, :reason_codes, []) ++ judgment.reason_codes
+
+    with {:ok, decision} <-
+           AgentNextStepDecision.new(%{
+             decision_id: "and_#{run.run_id}_#{sequence}_revision_terminal",
+             run_ref: run.run_id,
+             sequence: sequence,
+             decision_type: if(gap?, do: :no_progress, else: :await_author),
+             summary: judgment.narrative,
+             target_tool_ref: nil,
+             write_intent: :none,
+             risk_hint: :medium,
+             reason_codes: Enum.uniq(Enum.reject(codes, &(&1 == "agent_plan_revised"))),
+             observation_refs: [],
+             evaluation_of_last: %{advanced: false, plan_holds: false, new_constraint: nil},
+             confidence: 1.0
+           }) do
+      meta =
+        Map.merge(meta, %{
+          turn_result: result,
+          decision_trace: trace,
+          author_narrative_source: judgment.narrative_source
+        })
+
+      {if(gap?, do: :complete, else: :await_author), decision, planner_meta(meta)}
+    end
+  end
+
   @spec with_plan_meta(term(), map() | nil) :: term()
   def with_plan_meta({:execute, step_fun, decision}, meta),
     do: {:execute, step_fun, decision, planner_meta(meta)}

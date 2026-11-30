@@ -391,6 +391,8 @@ judgment_decision 的完整闭合分支由JudgmentDecisionToolContract持有：e
 
 **R08 专业创作完成资格统一**：沿既有 AgentObservationAssembler 主产物交付 proof 与 JudgmentPlan EX07，当前计划每个必需创作产出须由真实成功工具结果、同 run/goal/plan/计划步骤、实际已完成 runtime 交付步、合法主候选类型/对象/意图与完整 item 集共同证明，正式结果提交裁决不一致时不授予 proof；仅 cursor 耗尽、任意 artifact_created、旧 goal/其他步骤/伴随产物不能满足目标。各专业 flow 复用同一完成证据，不建立新状态机。质量修订的生成与最终交付跨步时，最终正式 TurnResult 必须保留真实原 ToolResult、绑定实际已执行计划的产出义务和当前 goal；不能由候选列表补造 artifact_created 完成证明。有效历史交付仍保留，不将作者随后合法采纳/放弃混同未曾交付。运行资源、既有作者裁决、质量阻断及后续合法纠错仍由现责任层管理。
 
+**R08 统一计划修订与续行裁决（第三组）**：同目标偏离、计划耗尽及作者新目标均复用 AgenticPlanDraftPlanner 的 agent_plan_revision；一次原生响应只选择真实修订计划、既有 ask_author 或 report_capability_gap，校验真实当前工具集合/来源/正文位置后才交付。计划仅在实际修订提交后消耗 replan；问题/缺口不制造 plan_revised，沿现 AuthorQuestion 与 goal_unfulfilled 终态。应用从实际导航及缺失交付义务计算 resume_index；同目标保留此前缀，新目标自身从0推进，不以历史结算步数或 continue guidance 合成执行步骤。任何具体执行仍经过现预算/权限/使命/目标版本门；候选阻断不撤销旧成果。linked plan/observation refs 不冒充实际已读材料。旧 continuation_decision 独立模型协议及合成步骤退役，保留历史证据，不重放旧响应获得当前资格。
+
 **实际交付与完成声明（2026-11-18，R03 实证修订）**：上述边界同样约束普通讨论回复，不只约束工具结果叙述。作者要求多个对象或维度时，完成声明须对应实际已交付内容的覆盖；共同材料不能自动替代所要求的差异比较，共同内容确实适用时可合并表达，不强制重复排版。未交付或证据不足部分应具体保留，不能因偏好选择、承诺、摘要声称或运行结束而关闭；已经交付且有来源的部分也不应被否认。静态规则沿现役 `AuthoringSemantics.shared_rules/0` 单一真源进入判断/专业消费者，不新增目标状态、专用内容审判器或场景识别，不把文学质量硬编码成协议合法性。确定性测试只证明责任规则进入真实请求，实际内容及完成声明仍须独立语义审查；加强规则不等于证明模型必然遵守。
 
 副作用与恢复：

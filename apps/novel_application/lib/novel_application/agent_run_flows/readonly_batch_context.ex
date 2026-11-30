@@ -38,6 +38,12 @@ defmodule NovelApplication.AgentRunFlows.ReadonlyBatchContext do
         |> next_step_from_decision(spec)
         |> with_plan_cursor(Map.get(result_meta, :agent_plan_cursor, 0), result_meta)
         |> AgenticNextStepPlanner.with_plan_meta(result_meta)
+      else
+        {:halt, judgment, meta} ->
+          AgenticNextStepPlanner.revision_terminal(run, sequence, judgment, meta)
+
+        error ->
+          error
       end
     end
   end
@@ -124,7 +130,7 @@ defmodule NovelApplication.AgentRunFlows.ReadonlyBatchContext do
     }
 
     steps = plan_steps(revised_plan)
-    index = plan_cursor(snapshot)
+    index = Map.fetch!(revision_meta, :agent_plan_cursor)
 
     meta =
       revision_meta

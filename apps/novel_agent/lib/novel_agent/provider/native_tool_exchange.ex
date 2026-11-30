@@ -33,14 +33,14 @@ defmodule NovelAgent.Provider.NativeToolExchange do
   @spec run(
           RequestIR.t(),
           Execution.dependency() | function(),
-          String.t(),
+          String.t() | [String.t()],
           function(),
           function()
         ) :: {map(), map()}
   @spec run(
           RequestIR.t(),
           Execution.dependency() | function(),
-          String.t(),
+          String.t() | [String.t()],
           function(),
           function(),
           keyword()
@@ -53,7 +53,8 @@ defmodule NovelAgent.Provider.NativeToolExchange do
       tool: tool_name,
       parse: parse_result,
       error: error_result,
-      tool_choice: Keyword.get(opts, :tool_choice, tool_name),
+      tool_choice:
+        Keyword.get(opts, :tool_choice, if(is_list(tool_name), do: "auto", else: tool_name)),
       retry_transport: Keyword.get(opts, :retry_transport, false),
       feedback: Keyword.get(opts, :feedback),
       on_retry: Keyword.get(opts, :on_retry),
@@ -110,7 +111,7 @@ defmodule NovelAgent.Provider.NativeToolExchange do
 
   defp exchange(state, operation, retry_notice) do
     case RequestIR.prepare_request(state.ir,
-           tool_names: [operation.tool],
+           tool_names: List.wrap(operation.tool),
            tool_choice: operation.tool_choice
          ) do
       {:ok, ir} ->
@@ -269,7 +270,7 @@ defmodule NovelAgent.Provider.NativeToolExchange do
     end
   end
 
-  defp allowed_response?([call], _ir, tool), do: field(call, :name) == tool
+  defp allowed_response?([call], _ir, tool), do: field(call, :name) in List.wrap(tool)
 
   defp allowed_response?(_calls, _ir, _tool), do: false
 
@@ -294,7 +295,8 @@ defmodule NovelAgent.Provider.NativeToolExchange do
         expected_calls: 1,
         correction: "请只调用指定工具一次并满足其参数契约。"
       },
-      message: "原生工具响应不符合契约：#{reason}；请只调用 #{operation.tool} 一次并满足其参数契约。"
+      message:
+        "原生工具响应不符合契约：#{reason}；请从 #{Enum.join(List.wrap(operation.tool), " / ")} 选择一个工具调用一次并满足其参数契约。"
     }
   end
 

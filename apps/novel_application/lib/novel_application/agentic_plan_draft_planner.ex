@@ -47,7 +47,7 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
   end
 
   @spec revise_plan_with_meta(AgentRun.t(), provider_execution(), map(), keyword()) ::
-          {:ok, AgentPlan.t(), map()} | {:error, term(), map()}
+          {:ok, AgentPlan.t(), map()} | {:halt, map(), map()} | {:error, term(), map()}
   def revise_plan_with_meta(%AgentRun{} = run, provider_execution, snapshot \\ %{}, opts \\ []) do
     revision_reason =
       opts
@@ -64,7 +64,7 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
       snapshot,
       operation_spec(run, snapshot, chapter_titles, :revision, revision_reason, opts),
       @revision_tool_name,
-      &revision_meta(&1, &2, revision_reason)
+      &revision_meta(&1, &2, revision_reason, revision_cursor(run, snapshot))
     )
   end
 
@@ -112,7 +112,12 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
 
     case prepare_bound_plan(run, snapshot, spec, binding) do
       {:ok, ir} ->
-        execute_plan(ir, run, provider_execution, snapshot, tool_name, meta_fun, binding)
+        input =
+          spec
+          |> Map.take([:author_text, :source_input_ref])
+          |> Map.put(:revision_cursor, get_in(spec, [:scope, :operation, :resume_index]))
+
+        execute_plan(ir, run, provider_execution, snapshot, tool_name, meta_fun, {binding, input})
 
       {:error, reason} ->
         {:error, reason,
@@ -134,16 +139,21 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
       else: AuthoringOperation.prepare(run, snapshot, spec)
   end
 
-  defp execute_plan(ir, run, provider_execution, snapshot, tool_name, meta_fun, binding) do
+  defp execute_plan(ir, run, provider_execution, snapshot, tool_name, meta_fun, {binding, input}) do
+    {ir, expected_tools} = revision_tools(ir, tool_name)
+    input = Map.put(input, :options, capabilities: allowed_targets(run))
+
     case plan_execution(provider_execution, snapshot, :planner) do
       {:ok, execution} ->
         {parsed, session} =
           NativeToolExchange.run(
             ir,
             execution,
-            tool_name,
+            expected_tools,
             fn result, _attempt, request ->
-              parse_plan_result(run, tool_name, result, request, binding)
+              run
+              |> parse_plan_response(tool_name, result, request, binding, input)
+              |> validate_revision_prefix(run, input.revision_cursor)
             end,
             &exchange_error/2,
             tool_choice: "auto",
@@ -156,6 +166,34 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
 
       {:error, reason} ->
         {:error, reason, AuthoringOperation.metadata(%{request_ir: ir, provider_call_count: 0})}
+    end
+  end
+
+  defp revision_tools(ir, @revision_tool_name) do
+    tools = NovelApplication.JudgmentToolContract.tools(:plan_revision)
+    {RequestIR.add_tools(ir, tools), Enum.map(tools, & &1.name)}
+  end
+
+  defp revision_tools(ir, tool_name), do: {ir, tool_name}
+
+  defp parse_plan_response(run, tool_name, result, request, binding, input) do
+    case {tool_name, map_get(result, :tool_calls)} do
+      {@revision_tool_name, [call]} ->
+        if map_get(call, :name) in ["ask_author", "report_capability_gap"] do
+          parse_revision_stop(result, request, input)
+        else
+          parse_plan_result(run, tool_name, result, request, binding)
+        end
+
+      _ ->
+        parse_plan_result(run, tool_name, result, request, binding)
+    end
+  end
+
+  defp parse_revision_stop(result, request, input) do
+    case NovelApplication.JudgmentProtocol.decode_revision_stop(result, request, input) do
+      {:ok, judgment} -> %{status: :ok, judgment: judgment}
+      {:error, reason} -> rejected_plan(reason)
     end
   end
 
@@ -255,6 +293,11 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
 
   defp exchange_error(_code, reason), do: rejected_plan(reason)
 
+  defp finish_plan(%{status: :ok, judgment: judgment}, session, _meta_fun) do
+    meta = AuthoringOperation.complete(session, "judgment_validated", %{action: judgment.action})
+    {:halt, judgment, meta}
+  end
+
   defp finish_plan(%{status: :ok, plan: plan, meta: meta}, session, meta_fun) do
     operation =
       AuthoringOperation.complete(session, "agent_plan_validated", %{
@@ -314,10 +357,11 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
 
   defp draft_meta(_plan, meta), do: meta
 
-  defp revision_meta(plan, meta, revision_reason) do
+  defp revision_meta(plan, meta, revision_reason, cursor) do
     plan_version = plan.version || 1
 
     meta
+    |> Map.put(:agent_plan_cursor, cursor)
     |> Map.put(:evaluation_of_last, %{
       advanced: false,
       plan_holds: false,
@@ -750,6 +794,42 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
   defp chapter_scope(%{status: :unavailable}, _run),
     do: {%{}, %{chapters: %{status: "unavailable"}}, []}
 
+  # Cursor describes navigation, not proof of a completed creative obligation.
+  defp revision_cursor(run, snapshot) do
+    if map_get(run.plan, :goal_version) == run.goal.version do
+      cursor =
+        NovelApplication.AgenticNextStepPlanner.plan_cursor(Map.get(snapshot, :stage_state))
+
+      missing =
+        for {step, nil} <-
+              NovelApplication.AgentObservationAssembler.delivery_matches(run, snapshot),
+            do: map_get(step, :step_id)
+
+      run.plan
+      |> map_get(:steps)
+      |> List.wrap()
+      |> Enum.find_index(&(map_get(&1, :step_id) in missing))
+      |> case do
+        nil -> cursor
+        index -> min(cursor, index)
+      end
+    else
+      0
+    end
+  end
+
+  defp validate_revision_prefix(%{status: :ok, plan: plan} = result, run, cursor)
+       when is_integer(cursor) do
+    current = List.wrap(map_get(run.plan, :steps))
+
+    if length(plan.steps) >= cursor and
+         same_prefix?(Enum.take(current, cursor), plan.steps, cursor),
+       do: result,
+       else: rejected_plan(:completed_prefix_changed)
+  end
+
+  defp validate_revision_prefix(result, _run, _cursor), do: result
+
   defp revision_scope(scope, run, snapshot, reason) do
     {context, coverage, omissions} = observation_context(snapshot)
 
@@ -757,7 +837,11 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
     |> Map.put(:context, context)
     |> Map.update!(
       :operation,
-      &Map.merge(&1, %{revision_reason: reason, current_plan: current_plan(run)})
+      &Map.merge(&1, %{
+        revision_reason: reason,
+        current_plan: current_plan(run),
+        resume_index: revision_cursor(run, snapshot)
+      })
     )
     |> Map.update!(:coverage, &Map.merge(&1, coverage))
     |> Map.update!(:omissions, &(&1 ++ omissions))
@@ -794,10 +878,16 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
   defp planner_source_refs(scope, base_refs) do
     observation_refs =
       for observation <- get_in(scope, [:context, :observations]) || [],
-          ref <- observation.evidence_refs,
+          ref <- [observation.observation_id | observation.evidence_refs],
           do: %{ref: ref}
 
-    Enum.uniq(base_refs ++ observation_refs)
+    plan_refs =
+      case get_in(scope, [:operation, :current_plan, :plan_ref]) do
+        ref when is_binary(ref) -> [%{ref: ref}]
+        _ -> []
+      end
+
+    Enum.uniq(base_refs ++ plan_refs ++ observation_refs)
   end
 
   defp planner_instructions(kind, tool_name, run) do
@@ -824,20 +914,26 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
     - 不执行步骤，不声称产物已经生成或采纳，不输出工具结果。
 
     ## 输出契约
-    仅调用 #{tool_name} 给出完整计划，content 必须为 null 或空字符串。
-    author_reasoning 是唯一作者可见说明，说明事实、安排及影响范围。
+    #{plan_output_instructions(kind, tool_name)}
     #{plan_argument_rules()}
     #{plan_arguments_contract(allowed_targets(run))}
     """
     |> String.trim()
   end
 
+  defp plan_output_instructions(:draft, name),
+    do: "仅调用 #{name} 给出完整计划，content 必须为 null 或空字符串。author_reasoning 是唯一作者可见说明，说明事实、安排及影响范围。"
+
+  defp plan_output_instructions(:revision, name),
+    do:
+      "本次只选择一个工具：有可执行的修订计划时调用 #{name}，content 为空，author_reasoning 是唯一作者说明；需要作者裁决时调用 ask_author，仅 question 承载正文；能力缺口时调用 report_capability_gap，content 说明缺失效果。没有真实可推进步骤时不得捏造执行。"
+
   defp plan_requirements(:draft),
     do: "- 计划必须是当前作者目标的动态计划，不要复述固定模板。\n- 普通路径应覆盖完成目标所需最少步骤；不要添加纯收束模型调用。"
 
   defp plan_requirements(:revision),
     do:
-      "- 当前目标版本与已有计划目标版本相同：输出完整修订计划，保留已经完成的前缀步骤；未完成步骤只追加或替换为当前目标仍需要的步骤。\n- 如果计划已走完但完成条件未满足，必须补足能够让运行继续取得真实进展的最少步骤。\n- 当前目标版本与已有计划目标版本不同：输出新目标的完整实际计划，从自身第一步开始；旧计划和旧产出仅作历史参考，不把旧结算步骤当作新目标已完成义务。\n- 仅复用仍具资格的现有材料和准备成果；不具资格的依赖必须重新列入计划，不能绕过实际执行门。"
+      "- 当前目标版本与已有计划目标版本相同：输出完整修订计划，保留 operation.resume_index（从0开始）之前的已结算前缀步骤；从该位置修订当前仍未完成的实际义务。\n- 如果计划已走完但完成条件未满足，必须补足能够让运行继续取得真实进展的最少步骤。\n- 当前目标版本与已有计划目标版本不同：输出新目标的完整实际计划，从自身第一步开始；旧计划和旧产出仅作历史参考，不把旧结算步骤当作新目标已完成义务。\n- 仅复用仍具资格的现有材料和准备成果；不具资格的依赖必须重新列入计划，不能绕过实际执行门。"
 
   defp step_catalog("judgment_plan_v1") do
     """
@@ -981,7 +1077,7 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
       """
       你上一次的 AgentRun 计划 tool call 无法被系统解析（#{inspect(reason)}）。请严格重新输出同一任务：
       #{narrative_requirement}
-      - 必须调用 #{tool_name}，且只调用这一个 tool（function name 必须是 #{tool_name}，不能把 auto 当 function name）。
+      - #{plan_feedback_choice(tool_name)} 如果选择计划工具，则按以下计划参数契约纠正：
       - arguments 是 JSON object，顶层只能是四个字段：plan / author_reasoning / reason_codes / confidence。
       - plan 只是其中一个顶层字段，不能只返回 {"plan":{...}}；四个顶层字段缺一不可，不要添加 status、title、body 等额外字段。
       - plan 只能是 {"steps": [PlanStep, ...]}；plan.steps 每步必须有 step_id / kind / description / success_criteria / target_tool_ref；kind 只能取 "explore" 或 "act"。
@@ -1004,6 +1100,13 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
       message: message
     }
   end
+
+  defp plan_feedback_choice(@revision_tool_name),
+    do:
+      "只选择 agent_plan_revision、ask_author、report_capability_gap 之一，按所选工具的声明给出参数；不得附加第二个工具或第二份正文。"
+
+  defp plan_feedback_choice(name),
+    do: "必须调用 #{name} 一次（function name 必须是 #{name}，不能把 auto 当 function name）。"
 
   # 纠错骨架必须包含 prose_writing 步的 authoring_intent（写新章也必须显式 null），
   # 否则模型照抄骨架仍会 missing_authoring_intent。

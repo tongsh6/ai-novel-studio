@@ -18,7 +18,6 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
   alias NovelApplication.ChapterMissionService
   alias NovelApplication.ContextAssembler
   alias NovelApplication.ExecutionOrchestrator
-  alias NovelApplication.JudgmentProtocol
   alias NovelApplication.ProseQualityService
   alias NovelApplication.ProviderActivityProjector
   alias NovelApplication.TurnExecutionService
@@ -66,6 +65,12 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
         result
         |> with_plan_cursor(Map.get(result_meta, :agent_plan_cursor, 0), result_meta)
         |> AgenticNextStepPlanner.with_plan_meta(result_meta)
+      else
+        {:halt, judgment, meta} ->
+          AgenticNextStepPlanner.revision_terminal(run, sequence, judgment, meta)
+
+        error ->
+          error
       end
     end
   end
@@ -128,12 +133,7 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
   defp exploration_observation?(_observation), do: false
 
   defp next_step_result(decision, spec, meta) do
-    result =
-      if meta[:completion_without_goal],
-        do: {:complete, decision},
-        else: next_step_from_decision(decision, spec)
-
-    with_decision_meta(result, meta)
+    with_decision_meta(next_step_from_decision(decision, spec), meta)
   end
 
   defp with_decision_meta({status, decision}, meta) when status in [:complete, :await_author],
@@ -219,41 +219,65 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
     end
   end
 
-  # A new goal has its own plan obligations and cursor; old settled steps remain history.
+  # New goals and same-goal deviations use the same real plan-revision exchange.
   defp replan_current_goal(run, sequence, snapshot, spec) do
-    if AgentRunBudget.replan_available?(run),
-      do: revise_current_goal(run, sequence, snapshot, spec),
-      else: mechanical_await_author_decision(run, sequence, snapshot)
-  end
-
-  defp revise_current_goal(run, sequence, snapshot, spec) do
-    author_input = TurnInteractionService.author_input(Map.get(spec, :author_input), run)
-
     deviation =
       AgenticDeviationSignal.next(run, snapshot, plan_steps(run.plan), plan_cursor(snapshot))
 
     reason = "作者已调整目标；重建当前目标的实际计划，旧步骤及交付仅为历史。"
+    revise_plan(run, sequence, snapshot, spec, reason, deviation)
+  end
+
+  defp revise_plan(run, sequence, snapshot, spec, reason, deviation) do
+    if AgentRunBudget.replan_available?(run),
+      do: request_revision(run, sequence, snapshot, spec, reason, deviation),
+      else: mechanical_await_author_decision(run, sequence, snapshot)
+  end
+
+  defp request_revision(run, sequence, snapshot, spec, reason, deviation) do
+    author_input = TurnInteractionService.author_input(Map.get(spec, :author_input), run)
 
     reason =
       if deviation, do: reason <> AgenticDeviationSignal.revision_reason(deviation), else: reason
 
-    with {:ok, plan, revision_meta} <-
-           AgenticPlanDraftPlanner.revise_plan_with_meta(
-             run,
-             continuation_provider_execution(spec, snapshot),
-             snapshot,
-             author_text: author_input && author_input.text,
-             source_input_ref: author_input && author_input.turn_id,
-             revision_reason: reason
-           ) do
-      revised_run = %{run | plan: plan, plan_ref: plan.plan_id, plan_version: plan.version}
-      meta = Map.merge(revision_meta, %{agent_plan: plan, agent_plan_cursor: 0})
-      meta = if deviation, do: attach_deviation_meta(meta, deviation, snapshot), else: meta
+    case AgenticPlanDraftPlanner.revise_plan_with_meta(
+           run,
+           planner_provider_execution(spec),
+           snapshot,
+           author_text: author_input && author_input.text,
+           source_input_ref: author_input && author_input.turn_id,
+           revision_reason: reason
+         ) do
+      {:ok, plan, meta} ->
+        execute_revised_plan(run, sequence, snapshot, plan, meta, deviation)
 
-      case List.first(plan_steps(plan)) do
-        nil -> mechanical_await_author_decision(run, sequence, snapshot)
-        step -> mechanical_execute_decision(step, revised_run, sequence, snapshot, meta)
-      end
+      {:halt, judgment, meta} ->
+        {_summary, codes, _refs} = await_author_reason(run, snapshot)
+
+        codes =
+          if deviation, do: codes ++ AgenticDeviationSignal.reason_codes(deviation), else: codes
+
+        {:halt, judgment, Map.put(meta, :reason_codes, Enum.uniq(codes))}
+
+      error ->
+        error
+    end
+  end
+
+  defp execute_revised_plan(run, sequence, snapshot, plan, meta, deviation) do
+    revised_run = %{run | plan: plan, plan_ref: plan.plan_id, plan_version: plan.version}
+    meta = Map.put(meta, :agent_plan, plan)
+    meta = if deviation, do: attach_deviation_meta(meta, deviation, snapshot), else: meta
+
+    case Enum.at(plan_steps(plan), meta.agent_plan_cursor) do
+      nil ->
+        with {:ok, decision, stop_meta} <-
+               mechanical_await_author_decision(revised_run, sequence, snapshot) do
+          {:ok, %{decision | plan_revision: meta.plan_revision}, Map.merge(meta, stop_meta)}
+        end
+
+      step ->
+        mechanical_execute_decision(step, revised_run, sequence, snapshot, meta)
     end
   end
 
@@ -285,196 +309,12 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
     end
   end
 
-  # CP3a（ADR-0025 判断②）：偏离信号不再打给"计划修订模型"（修订产出的"新计划"
-  # 只是同两步重排、坐标不变——纯伪修订）；改为判断②独立短调用（探针裁决形态）：
-  # 观察 + 续行——continue（按 guidance 重试当前步）｜ await_author（停等作者）。
   defp maybe_replan_deviation(run, sequence, snapshot, spec, deviation) do
-    if AgentRunBudget.replan_available?(run) do
-      continuation_judgment(run, sequence, snapshot, spec, deviation, :retry_current)
-    else
-      mechanical_await_author_decision(run, sequence, snapshot)
-    end
+    revise_plan(run, sequence, snapshot, spec, "", deviation)
   end
 
-  # 计划耗尽而正文未产出（D6 语义判断②形态）：continue = 机械追加 prose 步
-  # （耗尽未产出时缺的必然是产出步——机械判据成立），await = 停等作者。
   defp maybe_replan_exhausted_plan(run, sequence, snapshot, spec) do
-    if AgentRunBudget.replan_available?(run) do
-      deviation = %{
-        signal: "plan_exhausted",
-        ref: "plan_exhausted_v#{run.plan_version}",
-        summary: @plan_exhausted_replan_reason
-      }
-
-      continuation_judgment(run, sequence, snapshot, spec, deviation, :append_prose)
-    else
-      mechanical_await_author_decision(run, sequence, snapshot)
-    end
-  end
-
-  defp continuation_judgment(run, sequence, snapshot, spec, deviation, continue_mode) do
-    author_input = TurnInteractionService.author_input(Map.get(spec, :author_input), run)
-
-    input = %{
-      transcript: Map.get(stage_state(snapshot), :judgment_transcript),
-      author_text: author_input && author_input.text,
-      author_turn: Map.get(run, :author_turn),
-      deviation_summary: AgenticDeviationSignal.revision_reason(deviation),
-      observation_block: continuation_observation_block(snapshot),
-      source_input_ref: author_input && author_input.turn_id,
-      scope_source_refs: continuation_source_refs(run, snapshot),
-      supplied_context_refs: [],
-      scope_change_reason: "continuation",
-      options: [plan_run: run]
-    }
-
-    case JudgmentProtocol.request_continuation(
-           continuation_provider_execution(spec, snapshot),
-           snapshot,
-           input
-         ) do
-      {:ok, %{action: "continue"} = continuation} ->
-        continue_after_judgment(run, sequence, snapshot, deviation, continuation, continue_mode)
-        |> AuthoringSession.inherit_failure(continuation)
-
-      {:ok, %{action: "await_author"} = continuation} ->
-        continuation_await_decision(run, sequence, snapshot, deviation, continuation)
-        |> AuthoringSession.inherit_failure(continuation)
-
-      {:ok, %{action: "capability_gap"} = continuation} ->
-        continuation_gap_decision(run, sequence, snapshot, deviation, continuation)
-        |> AuthoringSession.inherit_failure(continuation)
-
-      {:error, reason, state} when is_map(state) ->
-        {:error, reason, state}
-
-      {:error, reason} ->
-        {:error, reason}
-    end
-  end
-
-  defp continuation_provider_execution(spec, snapshot) do
-    (Map.get(spec, :planner_provider_execution) ||
-       Map.get(spec, :provider_execution) ||
-       Execution.dependency(purpose: :planner))
-    |> ProviderActivityProjector.with_stage_sink(snapshot, purpose: :planner)
-  end
-
-  defp continuation_observation_block(snapshot) do
-    snapshot
-    |> Map.get(:observations, [])
-    |> Enum.map(& &1.summary)
-    |> Enum.reject(&blank?/1)
-    |> case do
-      [] -> nil
-      summaries -> summaries |> Enum.take(-6) |> Enum.join("\n")
-    end
-  end
-
-  defp continuation_source_refs(run, snapshot) do
-    ([Map.get(run, :plan_ref)] ++
-       Enum.flat_map(Map.get(snapshot, :observations, []), fn observation ->
-         [observation.observation_id | List.wrap(observation.evidence_refs)]
-       end))
-    |> Enum.reject(&is_nil/1)
-    |> Enum.uniq()
-  end
-
-  defp continue_after_judgment(run, sequence, snapshot, deviation, continuation, continue_mode) do
-    steps = plan_steps(run.plan)
-    index = plan_cursor(snapshot)
-
-    step =
-      case continue_mode do
-        :retry_current when index < length(steps) -> Enum.at(steps, index)
-        _ -> mechanical_prose_retry_step(continuation, prose_plan_step(run.plan))
-      end
-
-    meta =
-      %{
-        provider_call_count: continuation.provider_call_count,
-        judgment_transcript: continuation.transcript,
-        agent_plan_cursor: min(index, max(length(steps) - 1, 0)),
-        # replan 计数由 runtime 按 decision 的 plan_revision 事实自动 +1
-        # （maybe_attach_replan），meta 不重复计。
-        reason_codes: ["judgment_continuation", "judgment_continue"],
-        evaluation_of_last: %{
-          advanced: false,
-          plan_holds: false,
-          new_constraint: continuation.guidance
-        },
-        plan_revision: %{
-          revision_reason: continuation.narrative,
-          guidance: continuation.guidance
-        },
-        summary: continuation.narrative,
-        author_narrative_source: continuation.narrative_source
-      }
-      |> attach_deviation_meta(deviation, snapshot)
-
-    mechanical_execute_decision(step, run, sequence, snapshot, meta)
-  end
-
-  # 判断②续行合成步只改「怎么写」的指引，不改作者的目标坐标——authoring_intent /
-  # target_chapter / requested_chapter_raw / target_word_count 从计划 prose 步继承。
-  # 实锤（p1-chapter-overwrite-confirm，2026-08-30）：合成步不带坐标时，作者的
-  # 重写意图在一次偏离处理后蒸发 → 采纳按 D7 安全默认走 append，覆盖确认卡从不出现。
-  # 这是「意图被单次消费、未作为义务保持」病理（D8）在 run 内的实例。
-  defp mechanical_prose_retry_step(continuation, prose_step) do
-    %{
-      step_id: map_get(prose_step, :step_id) || "judgment_continue_prose",
-      target_tool_ref: "prose_writing",
-      description: "按判断②指引继续生成正文草稿：#{continuation.guidance}",
-      write_intent: :tentative,
-      # D4 安全边界：续行合成步必须继承原 prose 步的风险等级；否则高风险重写
-      # 在第一次 gate 被拦后，retry 合成步会以默认 low 绕过确认。
-      risk_hint: map_get(prose_step, :risk_hint) || :low,
-      authoring_intent: map_get(prose_step, :authoring_intent),
-      target_chapter: map_get(prose_step, :target_chapter),
-      # B25 CP2b：合成步继承 ref，确保同名章场景归章身份不因一次偏离处理而丢失。
-      target_chapter_ref: map_get(prose_step, :target_chapter_ref),
-      requested_chapter_raw: map_get(prose_step, :requested_chapter_raw),
-      target_word_count: map_get(prose_step, :target_word_count)
-    }
-  end
-
-  defp continuation_await_decision(run, sequence, snapshot, deviation, continuation) do
-    with {:ok, decision, await_meta} <-
-           mechanical_await_author_decision(run, sequence, snapshot) do
-      decision = %{
-        decision
-        | summary: continuation.narrative,
-          reason_codes:
-            (["judgment_continuation", "judgment_await_author"] ++
-               AgenticDeviationSignal.reason_codes(deviation) ++ decision.reason_codes)
-            |> Enum.uniq()
-            |> Enum.reject(&(&1 == "agent_plan_revised"))
-      }
-
-      meta =
-        await_meta
-        |> Map.put(:provider_call_count, continuation.provider_call_count)
-        |> Map.put(:author_narrative, continuation.narrative)
-        |> Map.put(:author_narrative_source, continuation.narrative_source)
-        |> Map.put(:stage_state, %{judgment_transcript: continuation.transcript})
-        |> attach_deviation_meta(deviation, snapshot)
-
-      {result, trace} = NovelApplication.AuthorQuestion.turn_result(run, continuation)
-      {:ok, decision, Map.merge(meta, %{turn_result: result, decision_trace: trace})}
-    end
-  end
-
-  defp continuation_gap_decision(run, sequence, snapshot, deviation, continuation) do
-    with {:ok, decision, meta} <-
-           continuation_await_decision(run, sequence, snapshot, deviation, continuation) do
-      decision = %{
-        decision
-        | decision_type: :no_progress,
-          reason_codes: ["goal_unfulfilled", "capability_gap"]
-      }
-
-      {:ok, decision, Map.put(meta, :completion_without_goal, true)}
-    end
+    revise_plan(run, sequence, snapshot, spec, @plan_exhausted_replan_reason, nil)
   end
 
   defp attach_deviation_meta(meta, deviation, snapshot) do
@@ -1278,16 +1118,16 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
     frame = frame(run, sequence, decision.summary)
 
     with {:ok, plan} <- AgenticNextStepPlanner.micro_plan(run, sequence, decision, frame) do
-      dispatch_planned_tool_step(run, sequence, spec, frame, plan, snapshot, decision)
+      dispatch_planned_tool_step(run, sequence, spec, frame, plan, snapshot)
     end
   end
 
-  defp dispatch_planned_tool_step(run, sequence, spec, frame, plan, snapshot, decision) do
+  defp dispatch_planned_tool_step(run, sequence, spec, frame, plan, snapshot) do
     case TurnExecutionService.execute(
            frame,
            plan,
            fn ->
-             execution_input(run, spec, frame, plan, snapshot, continuation_guidance(decision))
+             execution_input(run, spec, frame, plan, snapshot)
            end,
            gate_context: ExecutionOrchestrator.gate_context_for_run(run),
            on_decision: &emit_gate_decision(snapshot, &1),
@@ -1399,25 +1239,11 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
      })}
   end
 
-  # 判断②续行修正指引（CP3b）：continue 决策携带的 guidance 必须传导到执行 brief
-  # ——模型的修正指引要到达写作调用，改进稿才真正"按意见修正"。
-  defp continuation_guidance(%{reason_codes: codes} = decision) do
-    # reason_codes 在 AgentNextStepDecision 契约里恒为列表，is_list/1 恒真（dialyzer 不可达分支）。
-    if "judgment_continue" in codes do
-      case decision.evaluation_of_last do
-        %{new_constraint: guidance} when is_binary(guidance) and guidance != "" -> guidance
-        _ -> nil
-      end
-    else
-      nil
-    end
-  end
-
   defp authoring_request_ir(snapshot), do: AuthoringSession.request_ir(snapshot)
 
   defp reader_dep(spec, key, fallback), do: Map.get(spec, key) || fallback.()
 
-  defp execution_input(run, spec, frame, plan, snapshot, guidance) do
+  defp execution_input(run, spec, frame, plan, snapshot) do
     execution_context =
       ContextAssembler.current_for_execution(spec, run, frame.turn_id, tool_name(plan))
 
@@ -1458,7 +1284,7 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
         author_goal_text: run.goal.text,
         author_goal_source_ref: Map.get(run.goal, :source_ref)
       },
-      creative_brief: creative_brief_text(plan, guidance),
+      creative_brief: "当前 AgentStep：#{plan.plan_goal.summary}",
       source_turn_ref: run.parent_turn_ref,
       provider_execution: provider_execution(spec, snapshot, :writer),
       quality_provider_execution: quality_provider_execution(spec, snapshot),
@@ -1758,17 +1584,6 @@ defmodule NovelApplication.AgentRunFlows.ProseDraftingWithQuality do
 
   defp context_for_run(spec, run, turn_id),
     do: ContextAssembler.current_for_run(spec, run, turn_id)
-
-  defp creative_brief_text(plan, guidance) do
-    ["当前 AgentStep：#{plan.plan_goal.summary}", guidance_section(guidance)]
-    |> Enum.reject(&blank?/1)
-    |> Enum.join("\n\n")
-  end
-
-  defp guidance_section(guidance) when is_binary(guidance) and guidance != "",
-    do: "续行修正指引：\n#{guidance}"
-
-  defp guidance_section(_guidance), do: nil
 
   defp frame(run, sequence, summary) do
     %DialogueFrame{

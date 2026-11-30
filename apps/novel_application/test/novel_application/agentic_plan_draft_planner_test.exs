@@ -1551,7 +1551,7 @@ defmodule NovelApplication.AgenticPlanDraftPlannerTest do
     refute "auto" in tool_names
 
     correction_text = feedback_text(correction)
-    assert correction_text =~ "必须调用 agent_plan_revision"
+    assert correction_text =~ "只选择 agent_plan_revision、ask_author、report_capability_gap 之一"
     refute correction_text =~ "必须调用 auto"
   end
 

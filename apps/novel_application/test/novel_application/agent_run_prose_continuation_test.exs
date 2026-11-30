@@ -173,7 +173,7 @@ defmodule NovelApplication.AgentRunProseContinuationTest do
       result_fn: fn request ->
         assert Enum.any?(
                  RequestIR.Tools.tool_specs(request),
-                 &(&1.name == "continuation_decision")
+                 &(&1.name == "agent_plan_revision")
                )
 
         send(parent, {:continuation_lineage_request, request})
@@ -286,7 +286,7 @@ defmodule NovelApplication.AgentRunProseContinuationTest do
     }
 
     assert {:await_author, decision, meta} = spec.next_step_planner.(run, 2, snapshot)
-    assert "judgment_continuation" in decision.reason_codes
+    assert "plan_revision_await_author" in decision.reason_codes
     refute Map.has_key?(meta, :provider_call_count)
     assert_receive {:continuation_lineage_request, request}
     refute_receive {:continuation_lineage_request, _}, 10
@@ -297,8 +297,8 @@ defmodule NovelApplication.AgentRunProseContinuationTest do
 
     scope = TestProviderPrompt.scope_content(request)
 
-    assert scope["context"]["observation_summary"] ==
-             Enum.map_join(3..8, "\n", &"观察摘要 #{&1}")
+    assert Enum.map(scope["context"]["observations"], & &1["summary"]) ==
+             Enum.map(1..8, &"观察摘要 #{&1}")
 
     scope_message = request.messages |> Enum.filter(&(&1.role == "scope_update")) |> List.last()
     scope_refs = Enum.map(scope_message.source_refs, & &1.ref)
@@ -314,7 +314,7 @@ defmodule NovelApplication.AgentRunProseContinuationTest do
       refute ref in observed_refs
     end
 
-    transcript = meta.stage_state.judgment_transcript
+    transcript = meta.judgment_transcript
 
     assert {:ok, _} =
              transcript

@@ -926,6 +926,20 @@ defmodule NovelApplication.JudgmentProtocol do
     |> Jason.decode!()
   end
 
+  @doc "Decode existing author-question/gap tools in the actual plan-revision request."
+  def decode_revision_stop(result, request, input) do
+    input =
+      Map.put(input, :supplied_observations, RequestIR.visible_observations(request))
+
+    with {:ok, %{action: action} = judgment} <- decode(result, :plan_revision, input),
+         true <- action in ["await_author", "capability_gap"] do
+      {:ok, judgment}
+    else
+      false -> {:error, :invalid_tool_combination}
+      error -> error
+    end
+  end
+
   defp decode(result, profile, input) when is_map(result) do
     calls = field(result, :tool_calls) || []
 

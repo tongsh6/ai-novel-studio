@@ -1044,8 +1044,8 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
              "pc-agent-prose-d1-plan"
            )}
 
-        continuation_decision_prompt?(prompt) ->
-          continuation_decision("await_author", "")
+        revision_prompt?(prompt) ->
+          revision_question()
 
         true ->
           send(parent, {:writer_prompt, prompt})
@@ -1074,7 +1074,7 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
 
     # CP3a：偏离信号走判断②（观察 + 续行），不再产 plan_revised 伪修订。
     awaiting = NovelApplication.TestAssertions.find_event!(events, :awaiting_author)
-    assert "judgment_continuation" in awaiting.reason_codes
+    assert "plan_revision_await_author" in awaiting.reason_codes
     assert "agentic_deviation:D1" in awaiting.reason_codes
     assert awaiting.summary =~ "停下来"
 
@@ -1107,8 +1107,8 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
              "pc-agent-prose-timeout-plan"
            )}
 
-        continuation_decision_prompt?(prompt) ->
-          continuation_decision("continue", "先拆场景，逐段写，缩小单次输出。")
+        revision_prompt?(prompt) ->
+          revision_retry(prompt, "先拆场景，逐段写，缩小单次输出。")
 
         true ->
           send(parent, {:writer_prompt, prompt})
@@ -1252,7 +1252,7 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
              "pc-agent-b17-plan"
            )}
 
-        Enum.any?(RequestIR.Tools.tool_specs(prompt), &(&1.name == "agent_plan_revision")) ->
+        revision_prompt?(prompt) and prompt_contains?(prompt, "先只写当前章的第一个场景") ->
           {:ok,
            with_provider_call(
              TestAgenticLoopFixtures.plan_tool_call_result(
@@ -1283,8 +1283,8 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
              "pc-agent-b17-current-goal-plan"
            )}
 
-        continuation_decision_prompt?(prompt) ->
-          continuation_decision("continue", "先拆成场景，缩小单次范围后再生成。")
+        revision_prompt?(prompt) ->
+          revision_retry(prompt, "先拆成场景，缩小单次范围后再生成。")
 
         prompt_contains?(prompt, "先只写当前章的第一个场景") ->
           send(parent, {:scoped_writer_prompt, prompt})
@@ -1400,7 +1400,7 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
     assert tool_names == [
              "agent_plan_draft",
              "chapter_mission",
-             "continuation_decision",
+             "agent_plan_revision",
              "agent_plan_revision",
              "chapter_mission",
              "submit_tentative_artifact",
@@ -1413,10 +1413,10 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
           block.type == "validation_result",
           do: {block.call_id, block.status, block.reason_code}
 
-    assert Enum.count(validation_results, &(elem(&1, 2) == "judgment_validated")) == 1
+    refute Enum.any?(validation_results, &(elem(&1, 2) == "judgment_validated"))
 
     preparation_results = ["agent_plan_validated", "chapter_mission_validated"]
-    assert Enum.count(validation_results, &(elem(&1, 2) in preparation_results)) == 4
+    assert Enum.count(validation_results, &(elem(&1, 2) in preparation_results)) == 5
 
     assert Enum.reject(
              validation_results,
@@ -1433,7 +1433,7 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
              message.role == "scope_update" and
                Enum.any?(message.blocks, fn
                  %{type: "scope", content: content} ->
-                   (get_in(content, ["context", "deviation_summary"]) || "") =~ "D1 偏离信号"
+                   (get_in(content, ["operation", "revision_reason"]) || "") =~ "D1 偏离信号"
 
                  _ ->
                    false
@@ -1514,8 +1514,12 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
                "pc-agent-prose-d2-plan"
              )}
 
-          continuation_decision_prompt?(prompt) ->
-            continuation_decision("continue", "去掉无代价复活，补上规则代价。", "松灯408\n我会保留原有线索，再补足这次复活的代价。")
+          revision_prompt?(prompt) ->
+            revision_retry(prompt, "去掉无代价复活，补上规则代价。",
+              append: true,
+              target_chapter_ref: rewrite_ref,
+              authoring_intent: "rewrite"
+            )
 
           true ->
             send(parent, :writer_called)
@@ -1745,8 +1749,8 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
              "pc-agent-prose-d7-plan"
            )}
 
-        continuation_decision_prompt?(prompt) ->
-          continuation_decision("await_author", "")
+        revision_prompt?(prompt) ->
+          revision_question()
 
         true ->
           send(parent, {:unexpected_writer_prompt, prompt})
@@ -1785,7 +1789,7 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
 
     # CP3a：缺章 gap → 判断②观察（目标章裁决权在作者）→ 停等，不再产伪修订。
     awaiting = NovelApplication.TestAssertions.find_event!(events, :awaiting_author)
-    assert "judgment_continuation" in awaiting.reason_codes
+    assert "plan_revision_await_author" in awaiting.reason_codes
     assert "agentic_deviation:D7" in awaiting.reason_codes
 
     assert {:ok, state} = AgentRunService.state(run_id)
@@ -1824,34 +1828,53 @@ defmodule NovelApplication.AgentRunProseDraftingFlowTest do
         &(&1.name == "agent_plan_draft")
       )
 
-  defp continuation_decision_prompt?(prompt),
-    do:
-      Enum.any?(
-        RequestIR.Tools.tool_specs(prompt),
-        &(&1.name == "continuation_decision")
+  defp revision_prompt?(prompt),
+    do: Enum.any?(RequestIR.Tools.tool_specs(prompt), &(&1.name == "agent_plan_revision"))
+
+  defp revision_question do
+    revision_response(%{
+      content: "",
+      tool_calls: [
+        %{
+          "name" => "ask_author",
+          "arguments" => %{"question" => "我先停下来，需要作者确认后继续。", "options" => []}
+        }
+      ]
+    })
+  end
+
+  defp revision_retry(prompt, guidance, opts \\ []) do
+    proposed =
+      TestAgenticLoopFixtures.prose_plan_draft(
+        prompt,
+        Keyword.merge([tool_name: "agent_plan_revision"], opts)
       )
 
-  defp continuation_decision(action, guidance, text \\ nil) do
-    text = text || if action == "continue", do: "按观察继续修正：#{guidance}", else: "我先停下来，需要作者确认后继续。"
+    [call] = proposed.tool_calls
+    args = call["arguments"]
+    steps = args["plan"]["steps"]
+    prose = List.last(steps)
+    revised = Map.put(prose, "description", guidance)
 
-    {content, name, args} =
-      if action == "continue",
-        do: {text, "continuation_decision", %{"action" => "continue", "guidance" => guidance}},
-        else: {"", "ask_author", %{"question" => text, "options" => []}}
+    revised_steps =
+      if opts[:append],
+        do: steps ++ [Map.put(revised, "step_id", "further-prose")],
+        else: List.replace_at(steps, -1, revised)
 
-    calls = [%{"name" => name, "arguments" => args}]
+    revision_response(%{
+      proposed
+      | tool_calls: [put_in(call, ["arguments", "plan", "steps"], revised_steps)]
+    })
+  end
 
+  defp revision_response(result) do
     {:ok,
-     %{
-       content: content,
-       tool_calls: calls,
-       provider_output: %NovelCommon.Contracts.ProviderOutput{
-         provider_run_ref: TestAgenticLoopFixtures.unique_provider_call_id("prun-continuation"),
-         provider_call_ref: TestAgenticLoopFixtures.unique_provider_call_id("pcall-continuation"),
-         status: :ok,
-         content: %{text: content, tool_calls: calls}
-       }
-     }}
+     Map.put(result, :provider_output, %NovelCommon.Contracts.ProviderOutput{
+       provider_run_ref: TestAgenticLoopFixtures.unique_provider_call_id("prun-revision"),
+       provider_call_ref: TestAgenticLoopFixtures.unique_provider_call_id("pcall-revision"),
+       status: :ok,
+       content: %{text: result.content, tool_calls: result.tool_calls}
+     })}
   end
 
   defp prompt_contains?(prompt, pattern), do: prompt_text(prompt) =~ pattern

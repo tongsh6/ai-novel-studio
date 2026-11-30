@@ -138,6 +138,7 @@ defmodule NovelAgent.Provider.Stub do
         else: []
 
     cond do
+      "agent_plan_revision" in names -> native_agent_plan_result("agent_plan_revision", prompt)
       "continuation_decision" in names -> continuation_decision_result(text)
       "judgment_decision" in names -> judgment_decision_result(prompt, text)
       true -> nil

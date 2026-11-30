@@ -230,7 +230,7 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
 
       refute Enum.any?(requests, fn {names, _} -> names == ["agent_plan_draft"] end)
 
-      assert Enum.count(requests, fn {names, _} -> names == ["agent_plan_revision"] end) ==
+      assert Enum.count(requests, fn {names, _} -> "agent_plan_revision" in names end) ==
                unquote(revision_count)
 
       assert event.payload.plan_steps != []
@@ -1284,7 +1284,8 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
                    "author_reasoning" => "修订后仍需核对上下文，#{raw_sentinel}-revision。",
                    "plan" => %{
                      "steps" => [
-                       plan_step("r1", "context_assemble", "explore", "复核目标章节上下文。")
+                       plan_step("s1", "context_assemble", "explore", "读取当前作品上下文。"),
+                       plan_step("s2", "context_assemble", "explore", "复核目标章节上下文。")
                      ]
                    },
                    "reason_codes" => ["agent_plan_revised"],
