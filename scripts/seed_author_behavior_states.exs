@@ -1,4 +1,10 @@
-alias NovelApplication.{MemoryManagementService, WorkService, WorkSessionService}
+alias NovelApplication.{
+  MemoryManagementService,
+  WorkArchiveService,
+  WorkService,
+  WorkSessionService
+}
+
 alias NovelDomain.ChapterPlanDirection
 alias NovelFoundation.Enums.{MemorySourceType, MemoryStatus, MemoryType}
 alias NovelPersistence.Repo
@@ -34,7 +40,11 @@ requested =
   end
 
 if is_binary(requested) and requested != "" and not MapSet.member?(state_ids_set, requested) do
-  IO.puts(:stderr, "[b70-author-behavior-seed] 未知 state: #{requested}（可用: #{Enum.join(state_ids, ", ")}）")
+  IO.puts(
+    :stderr,
+    "[b70-author-behavior-seed] 未知 state: #{requested}（可用: #{Enum.join(state_ids, ", ")}）"
+  )
+
   System.halt(64)
 end
 
@@ -49,10 +59,29 @@ chapter_plan = fn role, progress, change, emotion ->
   })
 end
 
-create_memories = fn work, entries ->
-  Enum.each(entries, fn attrs ->
-    {:ok, _memory} = MemoryManagementService.create(work.id, attrs)
-  end)
+# 创建入口只产生草稿；确认必须经过现有作者生命周期操作。
+# 预态必须真的进入档案读取面，不能用总记忆数代替已确认材料。
+create_confirmed_memories = fn work, entries ->
+  confirmed =
+    Enum.map(entries, fn attrs ->
+      {:ok, memory} = MemoryManagementService.create(work.id, attrs)
+      {:ok, item} = MemoryManagementService.confirm(work.id, memory.id)
+
+      unless item.status == MemoryStatus.confirmed() and item.recallable == true and
+               item.type == attrs["type"] and item.content == attrs["content"] do
+        raise "author-behavior seed did not establish confirmed memory"
+      end
+
+      item
+    end)
+
+  readable = WorkArchiveService.rules(work.id) ++ WorkArchiveService.foreshadowing(work.id)
+
+  unless Enum.all?(confirmed, fn item ->
+           Enum.any?(readable, &(&1.id == item.id and &1.content == item.content))
+         end) do
+    raise "author-behavior seed confirmed memory missing from archive"
+  end
 end
 
 insert_work = fn title, chapters_spec, chapter_plans ->
@@ -118,13 +147,12 @@ build = fn state ->
           }
         )
 
-      create_memories.(work, [
+      create_confirmed_memories.(work, [
         %{
           "content" => "陈九斤守着雨港旧灯楼，账页上记着一笔不能公开的旧账。",
           "summary" => "灯楼旧账",
           "type" => MemoryType.world_rule(),
           "scope" => "WORK",
-          "status" => MemoryStatus.confirmed(),
           "source_type" => MemorySourceType.author_created()
         },
         %{
@@ -132,7 +160,6 @@ build = fn state ->
           "summary" => "井底回声线索",
           "type" => MemoryType.foreshadowing(),
           "scope" => "WORK",
-          "status" => MemoryStatus.confirmed(),
           "source_type" => MemorySourceType.author_created()
         }
       ])
@@ -158,13 +185,12 @@ build = fn state ->
           }
         )
 
-      create_memories.(work, [
+      create_confirmed_memories.(work, [
         %{
           "content" => "灯楼旧账翻到第七页时，账页上的水痕还没有干。",
           "summary" => "灯楼旧账水痕",
           "type" => MemoryType.foreshadowing(),
           "scope" => "WORK",
-          "status" => MemoryStatus.confirmed(),
           "source_type" => MemorySourceType.author_created()
         },
         %{
@@ -172,7 +198,6 @@ build = fn state ->
           "summary" => "潮汐账页规则",
           "type" => MemoryType.world_rule(),
           "scope" => "WORK",
-          "status" => MemoryStatus.confirmed(),
           "source_type" => MemorySourceType.author_created()
         }
       ])
@@ -180,10 +205,14 @@ build = fn state ->
       work
 
     "S4-same-title-chapters" ->
-      insert_work.("B73 S4 同名章", [
-        {1, "第01章：潮汐回声", "DRAFTING", "甲线正文：潮汐回声穿过空仓库，甲线守门人没有回头。"},
-        {2, "第02章：潮汐回声", "DRAFTING", "乙线正文：潮汐回声停在旧船舱，乙线记录者合上账页。"}
-      ], %{})
+      insert_work.(
+        "B73 S4 同名章",
+        [
+          {1, "第01章：潮汐回声", "DRAFTING", "甲线正文：潮汐回声穿过空仓库，甲线守门人没有回头。"},
+          {2, "第02章：潮汐回声", "DRAFTING", "乙线正文：潮汐回声停在旧船舱，乙线记录者合上账页。"}
+        ],
+        %{}
+      )
   end
 end
 
@@ -197,7 +226,10 @@ end
 if is_binary(requested) and requested != "" do
   work = build.(requested)
   session_id = session_for.(work)
-  IO.puts("[b70-author-behavior-seed] state=#{requested} work_id=#{work.id} work_title=#{work.title} session_id=#{session_id}")
+
+  IO.puts(
+    "[b70-author-behavior-seed] state=#{requested} work_id=#{work.id} work_title=#{work.title} session_id=#{session_id}"
+  )
 else
   s1 = build.("S1-partial-multichapter")
   s2 = build.("S2-empty-skeleton")
