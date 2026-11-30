@@ -123,12 +123,14 @@ defmodule NovelAgent.Provider.AdapterExecution do
     chunk_index = Keyword.get(attrs, :chunk_index, sequence)
     content_length = Keyword.get(attrs, :content_length, 0)
     accumulated_content_length = Keyword.get(attrs, :accumulated_content_length, content_length)
+    output_type = Keyword.get(attrs, :output_type, :text)
+    visibility = Keyword.get(attrs, :visibility, :author)
 
     payload =
       %{
         provider: ctx.provider_name,
         model: ctx.model_name,
-        output_type: :text,
+        output_type: output_type,
         chunk_index: chunk_index,
         content_length: content_length,
         accumulated_content_length: accumulated_content_length
@@ -141,6 +143,7 @@ defmodule NovelAgent.Provider.AdapterExecution do
       provider_run_ref: ctx.provider_run_id,
       sequence: sequence,
       event_type: :chunk,
+      visibility: visibility,
       summary: "Provider output chunk received.",
       payload: payload,
       refs: [ctx.provider_call_ref]

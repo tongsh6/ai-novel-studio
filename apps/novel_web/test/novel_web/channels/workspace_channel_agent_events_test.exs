@@ -187,6 +187,120 @@ defmodule NovelWeb.WorkspaceChannelAgentEventsTest do
     assert_reply(ref, :error, %{reason: _reason})
   end
 
+  test "R08 P6 broadcasts redacted provider_progress active/advancing/completed without developer leaks",
+       ctx do
+    socket = join_workspace(ctx)
+
+    send(
+      socket.channel_pid,
+      {:agent_event,
+       %AgentEvent{
+         event_id: "evt_prun_start",
+         run_ref: ctx.run_id,
+         step_ref: "step-quality",
+         sequence: 10,
+         event_type: :provider_progress,
+         visibility: :developer,
+         summary: "provider_event:started",
+         reason_codes: ["provider_execution_stream", "provider_started"],
+         refs: ["provider_run:prun-1", "provider_call:pcall-1"],
+         payload: %{
+           stage: :provider_execution_recorded,
+           provider_lifecycle: "active",
+           provider_event_type: :started,
+           provider_run_ref: "prun-1",
+           provider_call_ref: "pcall-1",
+           purpose: "evaluator",
+           status: "running",
+           goal_version: 1
+         },
+         emitted_at: DateTime.utc_now()
+       }}
+    )
+
+    assert_push("agent_event", started)
+    assert started.event_type == "provider_progress"
+    assert started.visibility == "developer"
+    assert started.payload.provider_lifecycle == "active"
+    assert started.payload.provider_event_type == "started"
+
+    send(
+      socket.channel_pid,
+      {:agent_event,
+       %AgentEvent{
+         event_id: "evt_prun_chunk",
+         run_ref: ctx.run_id,
+         step_ref: "step-quality",
+         sequence: 11,
+         event_type: :provider_progress,
+         visibility: :developer,
+         summary: "provider_event:chunk",
+         reason_codes: ["provider_execution_stream", "provider_chunk"],
+         refs: ["provider_run:prun-1", "provider_call:pcall-1"],
+         payload: %{
+           stage: :provider_execution_recorded,
+           provider_lifecycle: "advancing",
+           provider_event_type: :chunk,
+           provider_run_ref: "prun-1",
+           provider_call_ref: "pcall-1",
+           purpose: "evaluator",
+           output_type: "tool_calls",
+           chunk_index: 1,
+           chunk_content_length: 128,
+           accumulated_content_length: 128,
+           author_narrative_delta: "开发者未接收文本绝不能外泄",
+           author_content_delta: "开发者私有片段绝不能外泄",
+           goal_version: 1
+         },
+         emitted_at: DateTime.utc_now()
+       }}
+    )
+
+    assert_push("agent_event", advancing)
+    assert advancing.payload.provider_lifecycle == "advancing"
+    assert advancing.payload.output_type == "tool_calls"
+    assert advancing.payload.chunk_index == 1
+    assert advancing.payload.accumulated_content_length == 128
+    refute Map.has_key?(advancing.payload, :author_narrative_delta)
+    refute Map.has_key?(advancing.payload, :author_content_delta)
+
+    send(
+      socket.channel_pid,
+      {:agent_event,
+       %AgentEvent{
+         event_id: "evt_prun_done",
+         run_ref: ctx.run_id,
+         step_ref: "step-quality",
+         sequence: 12,
+         event_type: :provider_progress,
+         visibility: :developer,
+         summary: "provider_event:final_output",
+         reason_codes: ["provider_execution_stream", "provider_final_output"],
+         refs: ["provider_run:prun-1", "provider_call:pcall-1"],
+         payload: %{
+           stage: :provider_execution_recorded,
+           provider_lifecycle: "completed",
+           provider_event_type: :final_output,
+           provider_run_ref: "prun-1",
+           provider_call_ref: "pcall-1",
+           purpose: "evaluator",
+           status: "ok",
+           native_tool_call_count: 1,
+           native_tool_call_names: ["report_quality_findings"],
+           goal_version: 1
+         },
+         emitted_at: DateTime.utc_now()
+       }}
+    )
+
+    assert_push("agent_event", completed)
+    assert completed.payload.provider_lifecycle == "completed"
+    assert completed.payload.provider_event_type == "final_output"
+    refute Map.has_key?(completed.payload, :native_tool_call_names)
+    refute Map.has_key?(completed.payload, :native_tool_call_count)
+    refute inspect(completed) =~ "report_quality_findings"
+  end
+
   defp join_workspace(ctx) do
     {:ok, _, socket} =
       UserSocket

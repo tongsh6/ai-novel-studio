@@ -76,6 +76,7 @@ export function runWaitIdentity(wire, sent) {
 const RUN_MILESTONES = new Set([
   "goal_understood", "exploration_observed", "judgment_decided", "plan_drafted", "plan_revised",
   "mission_derived", "preparation_decided", "tool_started", "tool_completed", "artifact_created",
+  "quality_review_started", "quality_finding_created",
   "awaiting_author", "run_completed", "run_failed", "run_cancelled",
 ]);
 
@@ -93,7 +94,7 @@ function isExecutionProgress(event, chunks) {
   if (RUN_MILESTONES.has(event.event_type)) return true;
   const p = event.payload;
   if (event.event_type !== "provider_progress" || p?.provider_event_type !== "chunk" ||
-      p.output_type !== "text" || ![p.provider_call_ref, p.provider_run_ref].every(nonBlank) ||
+      !["text", "tool_calls"].includes(p.output_type) || ![p.provider_call_ref, p.provider_run_ref].every(nonBlank) ||
       !Number.isSafeInteger(p.chunk_index) || p.chunk_index <= 0 ||
       !Number.isSafeInteger(p.accumulated_content_length) || p.accumulated_content_length <= 0 ||
       !Number.isSafeInteger(p.chunk_content_length) || p.chunk_content_length <= 0) return false;

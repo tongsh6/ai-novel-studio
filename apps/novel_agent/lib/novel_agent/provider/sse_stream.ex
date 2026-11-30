@@ -109,6 +109,8 @@ defmodule NovelAgent.Provider.SSEStream do
           chunk_index: 0,
           wire_chunks: 0,
           accumulated_content_length: 0,
+          tool_arguments_length: 0,
+          emitted_tool_arguments_length: 0,
           author_narrative_open?: true,
           started: started,
           ttft_ms: nil,
@@ -355,11 +357,13 @@ defmodule NovelAgent.Provider.SSEStream do
 
   defp mark_ttft(acc, _update), do: acc
 
+  @tool_argument_progress_stride 512
+
   # 写作类 provider 的正文在工具参数 JSON（如 submit_tentative_artifact 的
   # arguments.body）里：工具参数增量只作内部增量事实，喂 AuthorProseStream 后
   # 只把提取出的正文文本作为作者可见 chunk（content_length/accumulated 均为
-  # 正文口径，不携带协议字节、工具参数或私有 reasoning）。非 author 用途不提取、
-  # 不投影（工具参数保持不可见）。
+  # 正文口径，不携带协议字节、工具参数或私有 reasoning）。非 author 用途不提取
+  # 也不暴露任何参数字节，仅按步幅记录 developer 级长度推进事实。
   defp append_tool_argument_delta(acc, _ctx, ""), do: acc
 
   defp append_tool_argument_delta(acc, ctx, delta) when is_binary(delta) do
@@ -392,7 +396,39 @@ defmodule NovelAgent.Provider.SSEStream do
         }
       end
     else
-      acc
+      append_redacted_tool_progress(acc, ctx, String.length(delta))
+    end
+  end
+
+  defp append_redacted_tool_progress(acc, _ctx, 0), do: acc
+
+  defp append_redacted_tool_progress(acc, ctx, delta_length) do
+    total = acc.tool_arguments_length + delta_length
+    advanced = total - acc.emitted_tool_arguments_length
+
+    if acc.emitted_tool_arguments_length == 0 or advanced >= @tool_argument_progress_stride do
+      chunk_index = acc.chunk_index + 1
+
+      event =
+        AdapterExecution.chunk_event!(ctx, acc.next_sequence,
+          output_type: :tool_calls,
+          visibility: :developer,
+          chunk_index: chunk_index,
+          content_length: advanced,
+          accumulated_content_length: total
+        )
+
+      %{
+        acc
+        | events: [event | acc.events],
+          next_sequence: acc.next_sequence + 1,
+          chunk_index: chunk_index,
+          tool_arguments_length: total,
+          emitted_tool_arguments_length: total,
+          ttft_ms: acc.ttft_ms || System.monotonic_time(:millisecond) - acc.started
+      }
+    else
+      %{acc | tool_arguments_length: total}
     end
   end
 

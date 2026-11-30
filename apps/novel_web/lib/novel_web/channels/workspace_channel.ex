@@ -801,8 +801,15 @@ defmodule NovelWeb.WorkspaceChannel do
   def handle_info({:agent_event, %AgentEvent{} = event}, socket) do
     socket = maybe_push_agent_turn_result(socket, event)
 
-    if AgentEvent.author_visible?(event) do
-      push(socket, "agent_event", agent_event_payload(event, socket))
+    cond do
+      AgentEvent.author_visible?(event) ->
+        push(socket, "agent_event", agent_event_payload(event, socket))
+
+      broadcastable_provider_progress?(event) ->
+        push(socket, "agent_event", redacted_provider_progress_payload(event, socket))
+
+      true ->
+        :ok
     end
 
     if agent_event_needs_state_snapshot?(event) do
@@ -842,6 +849,10 @@ defmodule NovelWeb.WorkspaceChannel do
     _kind, _reason -> :ok
   end
 
+  defp agent_event_needs_state_snapshot?(%AgentEvent{event_type: :provider_progress} = event) do
+    provider_progress_event_type(event) in ["started", "final_output", "error", "cancelled"]
+  end
+
   defp agent_event_needs_state_snapshot?(%AgentEvent{event_type: event_type}) do
     event_type in [
       :run_started,
@@ -849,6 +860,7 @@ defmodule NovelWeb.WorkspaceChannel do
       :plan_revised,
       :exploration_observed,
       :evaluation_made,
+      :quality_review_started,
       :interrupt_requested,
       :run_paused,
       :run_resumed,
@@ -1075,6 +1087,48 @@ defmodule NovelWeb.WorkspaceChannel do
     :checkpoint_data,
     "checkpoint_data"
   ]
+
+  @developer_provider_progress_keys [
+    :native_tool_call_names,
+    "native_tool_call_names",
+    :native_tool_call_count,
+    "native_tool_call_count",
+    :author_narrative_delta,
+    "author_narrative_delta",
+    :author_content_delta,
+    "author_content_delta"
+  ]
+
+  defp broadcastable_provider_progress?(%AgentEvent{event_type: :provider_progress} = event) do
+    provider_progress_event_type(event) in [
+      "started",
+      "chunk",
+      "final_output",
+      "error",
+      "cancelled"
+    ]
+  end
+
+  defp broadcastable_provider_progress?(_event), do: false
+
+  defp provider_progress_event_type(%AgentEvent{payload: payload}) when is_map(payload) do
+    case Map.get(payload, :provider_event_type) || Map.get(payload, "provider_event_type") do
+      value when is_atom(value) -> Atom.to_string(value)
+      value when is_binary(value) -> value
+      _ -> nil
+    end
+  end
+
+  defp provider_progress_event_type(_event), do: nil
+
+  defp redacted_provider_progress_payload(%AgentEvent{} = event, socket) do
+    redacted_event = %{
+      event
+      | payload: Map.drop(event.payload || %{}, @developer_provider_progress_keys)
+    }
+
+    agent_event_payload(redacted_event, socket)
+  end
 
   defp author_safe_agent_payload(payload) when is_map(payload) do
     payload

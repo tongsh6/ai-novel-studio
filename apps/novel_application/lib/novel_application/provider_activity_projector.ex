@@ -221,6 +221,7 @@ defmodule NovelApplication.ProviderActivityProjector do
   defp payload(%ProviderEvent{} = event, run, output, purpose) do
     %{
       stage: :provider_execution_recorded,
+      provider_lifecycle: provider_lifecycle(event),
       provider_event_type: event.event_type,
       provider_progress_phase: payload_phase(event.payload),
       provider_run_ref: provider_run_ref(event, run, output),
@@ -242,6 +243,27 @@ defmodule NovelApplication.ProviderActivityProjector do
     |> Enum.reject(fn {_key, value} -> is_nil(value) end)
     |> Map.new()
   end
+
+  defp provider_lifecycle(%ProviderEvent{event_type: :started}), do: "active"
+
+  defp provider_lifecycle(%ProviderEvent{event_type: :progress, payload: payload}) do
+    case payload_phase(payload) do
+      phase when phase in ["request_prepared", "request_dispatched"] -> "active"
+      "response_received" -> "advancing"
+      "request_not_dispatched" -> "completed"
+      _ -> nil
+    end
+  end
+
+  defp provider_lifecycle(%ProviderEvent{event_type: type})
+       when type in [:chunk, :usage_recorded],
+       do: "advancing"
+
+  defp provider_lifecycle(%ProviderEvent{event_type: type})
+       when type in [:final_output, :error, :cancelled],
+       do: "completed"
+
+  defp provider_lifecycle(_event), do: nil
 
   defp refs(%ProviderEvent{} = event, run, output) do
     [

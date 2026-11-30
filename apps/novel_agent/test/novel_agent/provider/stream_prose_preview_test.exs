@@ -736,5 +736,19 @@ defmodule NovelAgent.Provider.StreamProsePreviewToolCallTest do
              )
 
     refute Enum.any?(events, &Map.has_key?(&1.payload, :author_content_delta))
+    refute Enum.any?(events, &Map.has_key?(&1.payload, :author_narrative_delta))
+
+    tool_chunks = Enum.filter(events, &(&1.event_type == :chunk))
+    assert tool_chunks != []
+
+    Enum.each(tool_chunks, fn chunk ->
+      assert chunk.visibility == :developer
+      assert chunk.payload.output_type == :tool_calls
+      assert chunk.payload.chunk_index >= 1
+      assert chunk.payload.content_length > 0
+      assert chunk.payload.accumulated_content_length >= chunk.payload.content_length
+      refute inspect(chunk.payload) =~ "雨幕里那封信"
+      refute inspect(chunk.payload) =~ "submit_tentative_artifact"
+    end)
   end
 end

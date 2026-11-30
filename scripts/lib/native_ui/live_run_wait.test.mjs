@@ -121,6 +121,34 @@ test("after an actual stop, late events cannot keep the acceptance wait alive", 
   assert.throws(()=>runProgressWindow(wire,{...options,now:clock+380_000}),/turn_silence_timeout/);
 });
 
+test("R08 P6 redacted tool_calls chunks advance runProgressWindow without accepting progress or duplicate chunks", async () => {
+  const { runProgressWindow } = await import("./live_run_wait.mjs");
+  const toolChunk1 = {
+    goal_version: 1,
+    provider_lifecycle: "advancing",
+    provider_event_type: "chunk",
+    provider_call_ref: "pcall_eval_1",
+    provider_run_ref: "prun_eval_1",
+    output_type: "tool_calls",
+    chunk_index: 1,
+    chunk_content_length: 256,
+    accumulated_content_length: 256,
+  };
+  const toolChunk2 = { ...toolChunk1, chunk_index: 2, accumulated_content_length: 512 };
+  const wire = [
+    sent,
+    ack,
+    milestone(1, 20_000, { event_type: "tool_started" }),
+    milestone(2, 260_000, { event_type: "provider_progress", visibility: "developer", payload: toolChunk1 }),
+    milestone(3, 265_000, { event_type: "provider_progress", visibility: "developer", payload: toolChunk1 }),
+    milestone(4, 520_000, { event_type: "provider_progress", visibility: "developer", payload: toolChunk2 }),
+  ];
+  const options = { identity: progressIdentity, startedAt: clock + 10, silenceMs: 330_000, hardDeadline: clock + 900_000 };
+  const fact = runProgressWindow(wire, { ...options, now: clock + 700_000 });
+  assert.deepEqual(fact.progress.map((p) => p.sequence), [1, 2, 4]);
+  assert.equal(fact.last_progress_at, clock + 520_000);
+});
+
 function frameBodyForTest() { return {run_id:RUN,workspace_id:"test",work_id:identity.workId,session_id:identity.sessionId}; }
 
 test("成功必须独立具有同run业务结果与实际终态，running业务回复不能预测或阻挡完成", () => {
