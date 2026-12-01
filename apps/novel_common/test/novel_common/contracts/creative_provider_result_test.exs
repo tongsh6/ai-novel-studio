@@ -217,8 +217,9 @@ defmodule NovelCommon.Contracts.CreativeProviderResultTest do
       [tool] = actual.tools
       assert tool.name == "prose_writing"
 
-      assert Enum.sort(tool.input_schema.required) ==
-               ~w(authoring_intent items target_chapter_ref)
+      assert Enum.sort(tool.input_schema.required) == ~w(authoring_intent items)
+
+      assert "target_chapter_ref" in ToolOutputContract.prose_creation_schema(request.task).required
 
       assert tool.input_schema.properties.authoring_intent.enum == ["none", "continuation"]
       assert actual.system == main_request(request.task).system

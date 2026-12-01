@@ -6,7 +6,7 @@ defmodule NovelApplication.JudgmentProtocol do
   alias NovelApplication.AgentRunFlows.AuthoringSession
   alias NovelCommon.AuthoringSemantics
   alias NovelCommon.AuthorVisible.Text
-  alias NovelCommon.Contracts.{CreativeProviderResult, CreativeRequest, ToolOutputContract}
+  alias NovelCommon.Contracts.{CreativeProviderResult, CreativeRequest}
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.ToolCalls
 
@@ -290,19 +290,20 @@ defmodule NovelApplication.JudgmentProtocol do
     [tool_names: names, tool_choice: "auto"]
   end
 
-  defp profile_tool_available?("world_building", input), do: world_creation_available?(input)
+  defp profile_tool_available?(name, input) when name in ~w(world_building prose_writing),
+    do: creation_available?(name, input)
 
   defp profile_tool_available?("revise_pending_artifact", input),
     do: pending_revision_available?(input)
 
   defp profile_tool_available?(_name, _input), do: true
 
-  defp world_creation_available?(input) do
+  defp creation_available?(name, input) do
     options = Map.get(input, :options, [])
     run = Keyword.get(options, :plan_run) || %{}
 
-    "world_building" in Keyword.get(options, :capabilities, []) and
-      "world_building" in NovelDomain.AgentRun.allowed_tools(run) and
+    name in Keyword.get(options, :capabilities, []) and
+      name in NovelDomain.AgentRun.allowed_tools(run) and
       (NovelApplication.AgentRunBudget.remaining_tool_calls(run) || 0) > 0
   end
 
@@ -473,7 +474,12 @@ defmodule NovelApplication.JudgmentProtocol do
        do: JudgmentToolContract.question_response_guidance()
 
   defp correction_content(:direct_candidate_required),
-    do: "世界设定创建使用当前开放的 world_building 直接提交候选，不再调用 judgment_decision.execute；保持原作者目标及范围。"
+    do:
+      "世界设定创建或普通正文首稿/续写使用本轮开放的 world_building 或 prose_writing 原生候选工具，不再调用 judgment_decision.execute；保持作者实际目标及范围。"
+
+  defp correction_content(:native_prose_baseline_unavailable),
+    do:
+      "正文候选未绑定当前作品的真实材料。章首稿须读取真实空章，续写须取得目标章当前完整已采纳正文及实际章设计；未读、错章、旧版本或错误意图不能提交。按需读取或明确缺口，不改变作者目标。"
 
   defp correction_content(:direct_pending_revision_required),
     do:
@@ -713,29 +719,6 @@ defmodule NovelApplication.JudgmentProtocol do
   defp validated_transcript(transcript, %{action: "plan"} = judgment, receipt_context),
     do: validate_inline_plan_call(transcript, judgment, receipt_context)
 
-  defp validated_transcript(
-         transcript,
-         %{action: "execute", capability: "prose_writing"} = judgment,
-         receipt_context
-       ) do
-    scope = AuthoringTranscript.current_scope(transcript) || %{}
-
-    # 保留原生调用参数为唯一语义源；回执只标记真实输入、目标版本及已验身份。
-    close_calls(
-      transcript,
-      pending_call_ids(transcript),
-      "passed",
-      "judgment_validated",
-      %{
-        execution_authorized: false,
-        canon_written: false,
-        direct_prose_source_input_ref: judgment.reply_record.source_input_ref,
-        direct_prose_goal_version: get_in(scope, [:content, "goal", "version"])
-      },
-      receipt_context
-    )
-  end
-
   defp validated_transcript(transcript, _judgment, receipt_context),
     do: complete_validation(transcript, receipt_context)
 
@@ -935,7 +918,7 @@ defmodule NovelApplication.JudgmentProtocol do
       available_operations:
         Enum.reject(
           Keyword.get(options, :capabilities, []),
-          &(&1 == "world_building" and not world_creation_available?(input))
+          &(&1 in ~w(world_building prose_writing) and not creation_available?(&1, input))
         ),
       pending_artifact_targets: Keyword.get(options, :pending_artifact_targets, %{}),
       pending_prose_revision_targets:
@@ -986,6 +969,7 @@ defmodule NovelApplication.JudgmentProtocol do
   defp decode_current_response(%{tool_calls: [call]} = result, :judgment, input, request) do
     case field(call, :name) do
       "world_building" -> decode_world_creation(result, call, input, request)
+      "prose_writing" -> decode_prose_creation(result, call, input, request)
       "revise_pending_artifact" -> decode_pending_revision(result, call, input, request)
       _ -> decode(result, :judgment, input)
     end
@@ -1085,7 +1069,7 @@ defmodule NovelApplication.JudgmentProtocol do
     type = field(args, :artifact_type)
 
     with :ok <- validate_native_arguments(result),
-         true <- world_creation_available?(input),
+         true <- creation_available?("world_building", input),
          :ok <- AgentNarrativeSource.verify_tool_call(result, call),
          {:ok, task} <-
            AuthoringTaskBuilder.for_world_building(%{
@@ -1097,43 +1081,64 @@ defmodule NovelApplication.JudgmentProtocol do
              goal_source_ref: Map.get(run.goal, :source_ref),
              source_refs: [input.source_input_ref],
              native_request: request
-           }),
-         {:ok, artifact_type} <- ToolOutputContract.normalize_world_artifact_type(type) do
-      creative = %CreativeRequest{
-        request_id: field(call, :id),
-        tool_name: "world_building",
-        artifact_type: artifact_type,
-        creative_brief: task.author_goal,
-        source_turn_ref: input.source_input_ref,
-        task: task
-      }
-
-      case CreativeProviderResult.from_native_response(result, creative, request) do
-        %CreativeProviderResult{status: :ok} ->
-          judgment =
-            normalized(
-              "submit_candidate",
-              %{capability: "world_building", artifact_type: type},
-              call,
-              result,
-              nil,
-              nil,
-              input
-            )
-
-          {:ok,
-           Map.put(judgment, :native_candidate, %{
-             task: task,
-             actual_request: request,
-             provider_result: result
-           })}
-
-        %CreativeProviderResult{status: :error, errors: errors} ->
-          {:error, {:native_candidate_invalid, errors}}
-      end
+           }) do
+      accept_creation(result, call, input, request, task, %{
+        capability: "world_building",
+        artifact_type: type
+      })
     else
       false -> {:error, :capability_not_available}
       error -> error
+    end
+  end
+
+  defp decode_prose_creation(result, call, input, request) do
+    args = field(call, :arguments)
+    run = get_in(input, [:options, :plan_run])
+    author = %{turn_id: input.source_input_ref, text: input.author_text}
+
+    with :ok <- validate_native_arguments(result),
+         true <- creation_available?("prose_writing", input),
+         :ok <- AgentNarrativeSource.verify_tool_call(result, call),
+         {:ok, task} <-
+           NovelApplication.TurnExecutionService.bind_native_prose(args, run, author, request) do
+      attrs =
+        args
+        |> NovelDomain.AgentNextStepDecision.execution_parameters()
+        |> Map.put(:capability, "prose_writing")
+
+      accept_creation(result, call, input, request, task, attrs)
+    else
+      false -> {:error, :capability_not_available}
+      error -> error
+    end
+  end
+
+  defp accept_creation(result, call, input, request, task, attrs) do
+    creative = %CreativeRequest{
+      request_id: field(call, :id),
+      tool_name: attrs.capability,
+      artifact_type: task.output_contract.artifact_type,
+      creative_brief: task.author_goal,
+      source_turn_ref: input.source_input_ref,
+      task: task
+    }
+
+    case CreativeProviderResult.from_native_response(result, creative, request) do
+      %CreativeProviderResult{status: :ok} ->
+        judgment =
+          normalized("submit_candidate", attrs, call, result, nil, nil, input)
+          |> Map.merge(NovelDomain.AgentNextStepDecision.execution_parameters(attrs))
+          |> Map.put(:native_candidate, %{
+            task: task,
+            actual_request: request,
+            provider_result: result
+          })
+
+        {:ok, judgment}
+
+      %CreativeProviderResult{status: :error, errors: errors} ->
+        {:error, {:native_candidate_invalid, errors}}
     end
   end
 
@@ -1302,8 +1307,9 @@ defmodule NovelApplication.JudgmentProtocol do
 
   defp validate_operation(_, _, _), do: :ok
 
-  defp validate_execute_capability("world_building", _args, _options),
-    do: {:error, :direct_candidate_required}
+  defp validate_execute_capability(capability, _args, _options)
+       when capability in ~w(world_building prose_writing),
+       do: {:error, :direct_candidate_required}
 
   defp validate_execute_capability("revise_pending_artifact" = capability, args, options) do
     if field(args, :pending_artifact_ref) in Keyword.get(

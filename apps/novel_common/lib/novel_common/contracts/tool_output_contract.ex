@@ -157,10 +157,10 @@ defmodule NovelCommon.Contracts.ToolOutputContract do
     %{
       name: "prose_writing",
       description:
-        "为真实目标章生成待作者审阅的正文候选。target_chapter_ref 使用实际供应的章身份；" <>
-          "首稿 authoring_intent=none，续写 authoring_intent=continuation，须承接当前已采纳正文。" <>
-          "作者明确篇幅时提交 target_word_count；无要求不虚构。items 只包含正文候选，" <>
-          "不重写、修订、排版、登记作者原文或采纳；content 必须为 null 或空字符串。",
+        "生成待作者审阅的正文候选。章目标使用实际读取的 target_chapter_ref；" <>
+          "章首稿 authoring_intent=none 须核当前空章，续写 authoring_intent=continuation 须读当前已采纳正文及章设计。" <>
+          "未指定章且不依赖章正文的首稿不提供 target_chapter_ref，不建章或自动归章。作者明确篇幅时提交 target_word_count；无要求不虚构。" <>
+          "items 是正文候选，伴生候选沿原契约；不重写、修订、排版、登记作者原文或采纳。content 必须为 null 或空字符串。",
       input_schema: prose_creation_schema(nil)
     }
   end
@@ -169,7 +169,7 @@ defmodule NovelCommon.Contracts.ToolOutputContract do
   def prose_creation_schema(nil) do
     :prose_fragment
     |> creative_output_schema(nil)
-    |> Map.update!(:required, &(&1 ++ ~w(target_chapter_ref authoring_intent)))
+    |> Map.update!(:required, &(&1 ++ ["authoring_intent"]))
     |> put_in([:properties, :target_chapter_ref], %{type: "string", minLength: 1})
     |> put_in([:properties, :authoring_intent], %{type: "string", enum: ~w(none continuation)})
     |> put_in([:properties, :target_word_count], %{type: "integer", minimum: 1})
@@ -181,8 +181,16 @@ defmodule NovelCommon.Contracts.ToolOutputContract do
 
     schema =
       prose_creation_schema(nil)
-      |> put_in([:properties, :target_chapter_ref, :enum], [chapter_ref])
       |> put_in([:properties, :authoring_intent, :enum], [intent])
+
+    schema =
+      if is_binary(chapter_ref) do
+        schema
+        |> Map.update!(:required, &(&1 ++ ["target_chapter_ref"]))
+        |> put_in([:properties, :target_chapter_ref, :enum], [chapter_ref])
+      else
+        update_in(schema.properties, &Map.delete(&1, :target_chapter_ref))
+      end
 
     case map_get(task.output_contract, :target_word_count) do
       nil ->

@@ -1168,6 +1168,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     content =
       case {name, payload} do
         {"world_building", _} -> ""
+        {"prose_writing", _} -> ""
         {"ask_author", _} -> ""
         {"agent_plan_draft", _} -> ""
         {"judgment_decision", %{action: "explore"}} -> ""
@@ -1239,7 +1240,108 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
        ),
        do: {"world_building", world_candidate_arguments(judgment_author_input(source))}
 
+  defp fixture_execution_operation(
+         %{"action" => "execute", "capability" => "prose_writing"} = args,
+         %RequestIR{} = source
+       ) do
+    author = judgment_author_input(source)
+    token = args["requested_chapter_raw"] || named_chapter_token(author)
+
+    cond do
+      args["authoring_intent"] == "rewrite" ->
+        fixture_prose_question()
+
+      token ->
+        fixture_chapter_prose(source, author, token)
+
+      args["authoring_intent"] == "continuation" or String.contains?(author, "下一章") ->
+        fixture_prose_question()
+
+      true ->
+        fixture_prose_candidate(source, author, nil, "none")
+    end
+  end
+
   defp fixture_execution_operation(args, _source), do: single_fixture_decision(args)
+
+  defp fixture_chapter_prose(source, author, token) do
+    case TestProviderPrompt.archive_directory_entries(source, "chapters") do
+      nil ->
+        fixture_prose_explore("archive_read", "chapters")
+
+      chapters ->
+        num = chapter_num(token)
+
+        case Enum.filter(chapters, &(&1["seq"] == num and is_binary(&1["ref"]))) do
+          [%{"ref" => ref}] -> fixture_read_prose(source, author, ref)
+          _ -> fixture_prose_question()
+        end
+    end
+  end
+
+  defp fixture_read_prose(source, author, ref) do
+    page =
+      source
+      |> RequestIR.usable_observations()
+      |> Enum.filter(
+        &(&1.content["tool"] == "chapter_read" and &1.coverage["chapter_ref"] == ref)
+      )
+      |> List.last()
+
+    case page do
+      nil ->
+        fixture_prose_explore("chapter_read", Jason.encode!(%{chapter_ref: ref, offset: 0}))
+
+      %{next_offset: offset} when is_integer(offset) ->
+        fixture_prose_explore("chapter_read", Jason.encode!(%{chapter_ref: ref, offset: offset}))
+
+      %{content: content, coverage: coverage} ->
+        intent =
+          if get_in(content, ["facts", "prose_chars"]) == 0, do: "none", else: "continuation"
+
+        if intent == "none" or is_integer(coverage["prose_total_chars"]),
+          do: fixture_prose_candidate(source, author, ref, intent),
+          else: fixture_prose_question()
+    end
+  end
+
+  defp fixture_prose_explore(tool, query),
+    do: {"judgment_decision", %{action: "explore", explore_request: %{tool: tool, query: query}}}
+
+  defp fixture_prose_question,
+    do: {"ask_author", %{question: "请明确需要创作的章节。", options: []}}
+
+  defp fixture_prose_candidate(source, author, ref, intent) do
+    context =
+      source
+      |> RequestIR.usable_observations()
+      |> Enum.map_join("\n", &(&1.content["summary"] || ""))
+
+    fingerprint = author |> :erlang.phash2() |> Integer.to_string(36)
+
+    args = %{
+      authoring_intent: intent,
+      items: [
+        %{
+          item_id: "slice_item_#{fingerprint}_1",
+          title: "正文候选",
+          body: prose_body(author, context)
+        }
+      ],
+      companion_artifacts: prose_companion_artifacts(author, fingerprint),
+      self_report: creative_self_report(context, source)
+    }
+
+    args = if ref, do: Map.put(args, :target_chapter_ref, ref), else: args
+
+    args =
+      case author_target_word_count(author) do
+        count when is_integer(count) -> Map.put(args, :target_word_count, count)
+        _ -> args
+      end
+
+    {"prose_writing", args}
+  end
 
   defp fixture_profile_revision?(args) do
     is_binary(args["field"]) and not is_nil(args["value"]) and is_binary(args["title"])
@@ -2139,29 +2241,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
       # 作者篇幅诉求（CP0 坐标族）：起草样本从原话解析"约 N 字"，无诉求为 nil。
       target_word_count: author_target_word_count(author_goal)
     })
-    |> apply_prose_binding_parameters(prompt)
-  end
-
-  defp apply_prose_binding_parameters(step, prompt) do
-    params =
-      get_in(TestProviderPrompt.scope_content(prompt) || %{}, [
-        "operation",
-        "direct_prose_binding",
-        "parameters"
-      ]) || %{}
-
-    Enum.reduce(
-      ~w(authoring_intent target_chapter target_chapter_ref requested_chapter_raw target_word_count)a,
-      step,
-      fn key, acc ->
-        value = params[Atom.to_string(key)]
-
-        if Map.has_key?(params, Atom.to_string(key)) and
-             (key in [:authoring_intent, :target_word_count] or not is_nil(value)),
-           do: Map.put(acc, key, value),
-           else: acc
-      end
-    )
   end
 
   defp author_target_word_count(author_goal) do

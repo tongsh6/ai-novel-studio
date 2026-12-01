@@ -1702,12 +1702,11 @@ defmodule NovelApplication.JudgmentProtocolTest do
   end
 
   @tag :r05_explore_contract
-  test "M16：execute 带 explore_request 被具体纠错后可修复" do
+  test "execute 带 explore_request 被具体纠错后可修复" do
     bad =
       judgment_call("judgment_decision", %{
         "action" => "execute",
-        "capability" => "prose_writing",
-        "authoring_intent" => nil,
+        "capability" => "character_design",
         "dialogue_goal" => "写章",
         "explore_request" => %{"tool" => "chapter_read", "query" => "第01章"}
       })
@@ -1715,12 +1714,11 @@ defmodule NovelApplication.JudgmentProtocolTest do
     good =
       judgment_call("judgment_decision", %{
         "action" => "execute",
-        "capability" => "prose_writing",
-        "authoring_intent" => nil,
+        "capability" => "character_design",
         "dialogue_goal" => "写章"
       })
 
-    opts = [capabilities: ["prose_writing"]]
+    opts = [capabilities: ["character_design"]]
 
     assert {:ok, judgment} =
              JudgmentProtocol.request_judgment(
@@ -1730,7 +1728,7 @@ defmodule NovelApplication.JudgmentProtocolTest do
              )
 
     assert judgment.action == "execute"
-    assert judgment.capability == "prose_writing"
+    assert judgment.capability == "character_design"
     assert judgment.dialogue_goal == "写章"
     assert judgment.provider_call_count == 2
 
@@ -2512,29 +2510,7 @@ defmodule NovelApplication.JudgmentProtocolTest do
   end
 
   test "B33 §CP2 矩阵：对照正例仍按能力执行（写章/设计角色/修订/重编号）" do
-    write_input =
-      judgment_input(capabilities: ["prose_writing"])
-      |> Map.put(:author_text, "第02章正文还没写，帮我写出来吧。")
-
-    assert {:ok, write} =
-             JudgmentProtocol.request_judgment(
-               execution([
-                 judgment_response("按章计划生成首稿", [
-                   judgment_call("judgment_decision", %{
-                     "action" => "execute",
-                     "capability" => "prose_writing",
-                     "authoring_intent" => nil,
-                     "requested_chapter_raw" => "第02章",
-                     "dialogue_goal" => "写第02章首稿"
-                   })
-                 ])
-               ]),
-               %{},
-               write_input
-             )
-
-    assert write.action == "execute"
-    assert write.capability == "prose_writing"
+    # 普通正文正例已由真实 AgentRun native prose 纵切面覆盖，不再走 execute。
 
     design_input =
       judgment_input(capabilities: ["character_design"])
@@ -2735,8 +2711,19 @@ defmodule NovelApplication.JudgmentProtocolTest do
       assert_ir_execute_route("先看看现有角色阵容，然后设计一个反派", "character_design")
     end
 
-    test "IR 判断请求保留正文写作执行路由" do
-      assert_ir_execute_route("写下一章", "prose_writing")
+    test "IR 判断请求由原生正文工具直接提交首稿，未绑定章不猜目标" do
+      prompt =
+        judgment_input()
+        |> Map.put(:author_text, "写一段独立正文，不归入章节。")
+        |> JudgmentProtocol.request_for_production()
+
+      assert {:ok, result} = SliceVerify.complete(nil, nil, prompt, %{})
+      assert [%{"name" => "prose_writing", "arguments" => args}] = result.tool_calls
+      assert args.authoring_intent == "none"
+      refute Map.has_key?(args, :target_chapter_ref)
+      assert [%{body: body}] = args.items
+      assert body != ""
+      assert result.content in [nil, ""]
     end
 
     test "真实 protocol_input 的 IR 请求保留角色设计执行路由" do

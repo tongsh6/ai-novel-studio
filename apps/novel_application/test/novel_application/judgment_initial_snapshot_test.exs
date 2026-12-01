@@ -370,7 +370,7 @@ defmodule NovelApplication.JudgmentInitialSnapshotTest do
     assert first.tools ==
              Enum.reject(
                JudgmentToolContract.tools(:judgment),
-               &(&1.name in ["world_building", "revise_pending_artifact"])
+               &(&1.name in ["world_building", "prose_writing", "revise_pending_artifact"])
              )
 
     assert RequestIR.Tools.tool_choice(first) == "auto"

@@ -154,6 +154,87 @@ defmodule NovelApplication.TurnExecutionService do
     if callback = Keyword.get(opts, key), do: callback.(decision)
   end
 
+  @doc "Bind native prose to the actual sent material and current chapter, without generating or granting a write."
+  def bind_native_prose(args, run, author, %RequestIR{} = request) do
+    action = NovelDomain.AgentNextStepDecision.execution_parameters(args)
+    ref = action[:target_chapter_ref]
+    intent = action[:authoring_intent]
+
+    with {:ok, baseline} <- native_prose_baseline(run.work_id, ref, intent, request) do
+      AuthoringTaskBuilder.for_prose_writing(%{
+        action: action,
+        workspace_id: run.work_id,
+        resolved_chapter_ref: ref,
+        prior_prose: baseline && baseline.base_text,
+        author_words: author.text,
+        author_goal: run.goal.text,
+        goal_source_ref: Map.get(run.goal, :source_ref),
+        source_refs: [author.turn_id],
+        native_request: request,
+        native_baseline: baseline
+      })
+    end
+  end
+
+  defp native_prose_baseline(work_id, nil, intent, request)
+       when intent in [:none, "none"] do
+    if request.run[:work_id] == work_id and
+         RequestIR.validate_used_refs(request, ["work:" <> work_id]) == :ok,
+       do: {:ok, nil},
+       else: {:error, :native_prose_baseline_unavailable}
+  end
+
+  defp native_prose_baseline(work_id, ref, intent, request) do
+    with true <- valid_chapter_ref?(ref) and request.run[:work_id] == work_id,
+         :ok <- RequestIR.validate_used_refs(request, [ref]),
+         {:ok, qualified} <- AuthoringOperation.qualify_observations(request),
+         {:ok, %{work_id: ^work_id, chapter_ref: ^ref, text: text, spans: spans}} <-
+           NovelPersistence.ReadingProjectionRepo.accepted_chapter_material(work_id, ref),
+         true <- valid_prose_spans?(text, spans),
+         true <- native_prose_intent_matches?(intent, text),
+         versions =
+           for({_, _, {draft_ref, version}} <- spans, do: %{ref: draft_ref, version: version}),
+         true <- length(versions) == length(spans),
+         facts = %{target_chapter_ref: ref, base_text: text, expected_base_versions: versions},
+         true <-
+           NovelApplication.ChapterReadEvidence.supplied_creation_baseline?(qualified, facts) do
+      {:ok, facts}
+    else
+      _ -> {:error, :native_prose_baseline_unavailable}
+    end
+  end
+
+  defp native_prose_intent_matches?(intent, ""),
+    do: intent in [:none, "none"]
+
+  defp native_prose_intent_matches?(intent, _text),
+    do: intent in [:continuation, "continuation"]
+
+  defp native_prose_current?(
+         %{native_candidate: %{task: task, actual_request: request}},
+         action,
+         work_id
+       ) do
+    case native_prose_baseline(
+           work_id,
+           action[:target_chapter_ref],
+           action[:authoring_intent],
+           request
+         ) do
+      {:ok, nil} ->
+        task.kind == :first_draft and task.scope.refs == ["work:" <> work_id] and
+          is_nil(task.scope[:target_chapter_ref])
+
+      {:ok, %{target_chapter_ref: ref, base_text: body, expected_base_versions: versions}} ->
+        task.scope[:target_chapter_ref] == ref and
+          task.scope[:base_hash] == NovelDomain.ProseFormatting.source_hash(body) and
+          List.wrap(task.scope[:expected_base_versions]) == versions
+
+      _ ->
+        false
+    end
+  end
+
   defp prepare_execution(%{frame: frame, plan: plan} = input) do
     input = bind_author_input(input, frame)
     action = hd(plan.proposed_actions)
@@ -184,10 +265,24 @@ defmodule NovelApplication.TurnExecutionService do
           )
       end
 
-    {input, missing} =
-      if MissingPolicyResult.block?(missing) or Map.has_key?(input, :native_candidate) do
+    {input, missing} = qualify_execution_materials(input, frame, action, identity, missing)
+
+    emit_coordinate(frame, coordinate, missing)
+
+    %{input: input, action: action, identity: identity, coordinate: coordinate, missing: missing}
+  end
+
+  # The native candidate already carries the actual model request. Requalify that
+  # request; do not assemble an unsent Writer brief after receiving its response.
+  defp qualify_execution_materials(input, frame, action, identity, missing) do
+    cond do
+      MissingPolicyResult.block?(missing) ->
         {input, missing}
-      else
+
+      Map.has_key?(input, :native_candidate) ->
+        qualify_native_candidate(input, frame, action, identity, missing)
+
+      true ->
         sources =
           ContextAssembler.creative_list_sources(
             frame.workspace_id,
@@ -199,11 +294,14 @@ defmodule NovelApplication.TurnExecutionService do
         |> Map.put(:creative_list_sources, sources)
         |> qualify_mission(action, identity, missing)
         |> qualify_prior_prose(frame, action, identity)
-      end
+    end
+  end
 
-    emit_coordinate(frame, coordinate, missing)
-
-    %{input: input, action: action, identity: identity, coordinate: coordinate, missing: missing}
+  defp qualify_native_candidate(input, frame, action, identity, missing) do
+    if prose_writing_action?(action) and
+         not native_prose_current?(input, action, frame.workspace_id),
+       do: {input, MissingPolicyResult.prior_prose_missing(:stale, identity.ref)},
+       else: {input, missing}
   end
 
   defp execute_prepared(
@@ -412,13 +510,33 @@ defmodule NovelApplication.TurnExecutionService do
 
     writer_session = append_writer_result(writer_session, tool_result, artifact_set)
 
+    quality_material = %{
+      execution_brief: render_execution_brief(brief_result),
+      facts_context: facts_context_text(sections.creative_facts, sections.style_guide),
+      scene_units: quality_scene_units(brief_result),
+      pacing_context: quality_pacing_context(brief_result)
+    }
+
+    quality_material =
+      case input[:native_candidate] do
+        %{task: %{kind: kind, author_goal: goal}} when kind in [:first_draft, :continuation] ->
+          Map.merge(quality_material, %{
+            author_goal: goal,
+            execution_brief: goal,
+            run: input[:agent_run]
+          })
+
+        _ ->
+          quality_material
+      end
+
     {quality, delivered_session} =
-      ProseQualityDelivery.review(artifact_set, writer_session, quality_provider_execution, %{
-        execution_brief: render_execution_brief(brief_result),
-        facts_context: facts_context_text(sections.creative_facts, sections.style_guide),
-        scene_units: quality_scene_units(brief_result),
-        pacing_context: quality_pacing_context(brief_result)
-      })
+      ProseQualityDelivery.review(
+        artifact_set,
+        writer_session,
+        quality_provider_execution,
+        quality_material
+      )
 
     evidence_usage =
       evidence_usage(
@@ -1004,6 +1122,23 @@ defmodule NovelApplication.TurnExecutionService do
   defp maybe_put_authoring_task(input, _sections), do: input
 
   # 所有 creative tool 组装 AuthoringTask（B27 CP3d：creative 侧无 legacy 无 task 分支）。
+  defp creative_authoring_task(%{
+         input: %{native_candidate: %{task: %AuthoringTask{kind: kind} = task}} = input,
+         action: action
+       })
+       when kind in [:first_draft, :continuation] do
+    with "prose_writing" <- capability_name(action),
+         :create_candidate <- task.operation_effect,
+         true <- task.author_words == author_words(input[:author_input]),
+         true <- task.scope[:target_chapter_ref] == action[:target_chapter_ref],
+         true <- task.output_contract[:target_word_count] == action[:target_word_count],
+         true <- kind == :continuation == (action[:authoring_intent] == :continuation) do
+      NovelCommon.AuthoringSemantics.validate(task)
+    else
+      _ -> {:error, {:authoring_task_invalid, :native_candidate_binding_conflict}}
+    end
+  end
+
   # 非 creative 工具（text_analysis / character_roster 等）不进入 creative provider，不需要 task。
   defp creative_authoring_task(%{
          input: %{native_candidate: %{task: %AuthoringTask{} = task}} = input,

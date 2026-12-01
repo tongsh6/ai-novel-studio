@@ -120,8 +120,7 @@ defmodule NovelCommon.Contracts.CreativeProviderResult do
          actual_request
        )
        when kind in [:first_draft, :continuation] do
-    with "chapter:" <> id = ref when id != "" <- map_get(scope, :target_chapter_ref),
-         :chapter <- map_get(scope, :object_kind),
+    with {:ok, ref} <- prose_creation_scope(task, actual_request),
          [^ref] <- map_get(scope, :refs),
          nil <- map_get(scope, :modification_scope),
          {:ok, :prose_fragment} <-
@@ -151,6 +150,22 @@ defmodule NovelCommon.Contracts.CreativeProviderResult do
   end
 
   defp candidate_schema(_name, _request, _actual_request), do: {:error, :candidate_tool_not_bound}
+
+  defp prose_creation_scope(task, actual_request) do
+    case {map_get(task.scope, :object_kind), map_get(task.scope, :target_chapter_ref)} do
+      {:chapter, "chapter:" <> id = ref} when id != "" ->
+        {:ok, ref}
+
+      {:prose_fragment, nil} when task.kind == :first_draft ->
+        case map_get(actual_request.run, :work_id) do
+          id when is_binary(id) and id != "" -> {:ok, "work:" <> id}
+          _ -> {:error, :candidate_tool_not_bound}
+        end
+
+      _ ->
+        {:error, :candidate_tool_not_bound}
+    end
+  end
 
   defp active_candidate_schema(request, name) do
     if Tools.tool_choice(request) in [nil, "auto", "required", name] do

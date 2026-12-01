@@ -14,7 +14,6 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
 
   alias NovelApplication.{
     AgentNarrativeSource,
-    AgentPlanSourceBinding,
     AgentPlanToolContract,
     AuthoringOperation
   }
@@ -108,16 +107,14 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
   defp normalize_chapter_entry(_entry), do: nil
 
   defp request_plan_with_meta(run, provider_execution, snapshot, spec, tool_name, meta_fun) do
-    binding = get_in(spec, [:scope, :operation, :direct_prose_binding])
-
-    case prepare_bound_plan(run, snapshot, spec, binding) do
+    case AuthoringOperation.prepare(run, snapshot, spec) do
       {:ok, ir} ->
         input =
           spec
           |> Map.take([:author_text, :source_input_ref])
           |> Map.put(:revision_cursor, get_in(spec, [:scope, :operation, :resume_index]))
 
-        execute_plan(ir, run, provider_execution, snapshot, tool_name, meta_fun, {binding, input})
+        execute_plan(ir, run, provider_execution, snapshot, tool_name, meta_fun, input)
 
       {:error, reason} ->
         {:error, reason,
@@ -128,18 +125,7 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
     end
   end
 
-  defp prepare_bound_plan(run, snapshot, spec, binding) do
-    # 已由判断进入专业正文 profile 的初始目标必须有同源通过回执；不能在恢复失败后重新猜意图。
-    required? =
-      run.profile_ref == "prose_drafting_with_quality_v1" and run.goal.version == 1 and
-        map_get(map_get(run.authority_scope, :profile_selection), :source) == "judgment_loop"
-
-    if required? and is_nil(binding),
-      do: {:error, :direct_prose_binding_required},
-      else: AuthoringOperation.prepare(run, snapshot, spec)
-  end
-
-  defp execute_plan(ir, run, provider_execution, snapshot, tool_name, meta_fun, {binding, input}) do
+  defp execute_plan(ir, run, provider_execution, snapshot, tool_name, meta_fun, input) do
     {ir, expected_tools} = revision_tools(ir, tool_name)
     input = Map.put(input, :options, capabilities: allowed_targets(run))
 
@@ -152,7 +138,7 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
             expected_tools,
             fn result, _attempt, request ->
               run
-              |> parse_plan_response(tool_name, result, request, binding, input)
+              |> parse_plan_response(tool_name, result, request, input)
               |> validate_revision_prefix(run, input.revision_cursor)
             end,
             &exchange_error/2,
@@ -176,17 +162,17 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
 
   defp revision_tools(ir, tool_name), do: {ir, tool_name}
 
-  defp parse_plan_response(run, tool_name, result, request, binding, input) do
+  defp parse_plan_response(run, tool_name, result, request, input) do
     case {tool_name, map_get(result, :tool_calls)} do
       {@revision_tool_name, [call]} ->
         if map_get(call, :name) in ["ask_author", "report_capability_gap"] do
           parse_revision_stop(result, request, input)
         else
-          parse_plan_result(run, tool_name, result, request, binding)
+          parse_plan_result(run, tool_name, result, request)
         end
 
       _ ->
-        parse_plan_result(run, tool_name, result, request, binding)
+        parse_plan_result(run, tool_name, result, request)
     end
   end
 
@@ -240,14 +226,13 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
     end
   end
 
-  defp parse_plan_result(run, tool_name, result, request, binding) do
+  defp parse_plan_result(run, tool_name, result, request) do
     with {:ok, parsed} <- parse_tool_call_result_detailed(result, tool_name),
          {:ok, reasoning} <- resolve_narrative(result, parsed),
          {:ok, intent_default} <-
            validate_writing_intents(parsed, prior_intent_rejection(parsed, tool_name, request)),
          {:ok, plan} <- build_plan(run, parsed),
          :ok <- validate_plan_targets(run, plan),
-         :ok <- AgentPlanSourceBinding.validate_direct_prose_plan(plan, binding),
          {:ok, binding} <- narrative_source(result, reasoning, tool_name) do
       %{
         status: :ok,
@@ -743,24 +728,19 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
 
   defp planner_scope(run, snapshot, chapters) do
     {facts, coverage, omissions} = chapter_scope(chapters, run)
-    binding = AgentPlanSourceBinding.direct_prose_binding(run, snapshot)
 
     %{
       goal: run.goal,
       facts: facts,
-      operation:
-        %{
-          profile_ref: run.profile_ref,
-          plan_step_targets: allowed_targets(run),
-          draft_chapter_ref: AgentRun.author_draft_chapter_ref(run),
-          internal_observation_steps: internal_observation_steps(run.profile_ref),
-          current_plan_version: run.plan_version,
-          next_plan_version: next_plan_version(run),
-          stage_state_keys: stage_state_keys(snapshot)
-        }
-        |> then(fn operation ->
-          if binding, do: Map.put(operation, :direct_prose_binding, binding), else: operation
-        end),
+      operation: %{
+        profile_ref: run.profile_ref,
+        plan_step_targets: allowed_targets(run),
+        draft_chapter_ref: AgentRun.author_draft_chapter_ref(run),
+        internal_observation_steps: internal_observation_steps(run.profile_ref),
+        current_plan_version: run.plan_version,
+        next_plan_version: next_plan_version(run),
+        stage_state_keys: stage_state_keys(snapshot)
+      },
       coverage: coverage,
       omissions: omissions
     }
@@ -909,7 +889,7 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
     - operation.draft_chapter_ref 非空时，该章由作者选定，prose_writing 不得改选；target_chapter_ref 可留空由应用绑定或复制同一 ref。
     - authoring_intent 只能取 continuation / rewrite / null（枚举，非描述文字）；作者要求接着写、继续写、往下写时必须填 continuation。
     - 作者明确篇幅诉求时 prose_writing 步携带 target_word_count 整数估计；没有诉求填 null。
-    - operation.direct_prose_binding 存在时，其 intent、字数及已确定的目标参数来自当前真实判断；计划仅安排必要探索、使命及执行步骤，不能改选这些参数。非 prose_writing 步不提供正文参数字段（包括 null）。
+    - 非 prose_writing 步不提供正文参数字段（包括 null）。正文参数必须绑定作者目标及真实材料。
     - 不执行步骤，不声称产物已经生成或采纳，不输出工具结果。
 
     ## 输出契约

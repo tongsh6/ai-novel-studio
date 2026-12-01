@@ -449,7 +449,6 @@ defmodule NovelApplication.DialoguePlanningService do
   @judgment_capability_profiles %{
     "character_design" => :character_design_with_context,
     "character_evolution" => :character_evolution_with_context,
-    "prose_writing" => :prose_drafting_with_quality,
     "plot_outline" => :plot_outline_with_context
   }
 
@@ -1184,17 +1183,21 @@ defmodule NovelApplication.DialoguePlanningService do
     }
 
     with {:ok, decision} <-
-           AgentNextStepDecision.new(%{
-             decision_id: "and_#{run.run_id}_#{sequence}_candidate",
-             run_ref: run.run_id,
-             sequence: sequence,
-             decision_type: :execute_step,
-             summary: judgment.native_candidate.task.author_goal,
-             target_tool_ref: judgment.capability,
-             artifact_type: judgment.artifact_type,
-             write_intent: :tentative,
-             risk_hint: :low
-           }),
+           AgentNextStepDecision.new(
+             Map.merge(
+               %{
+                 decision_id: "and_#{run.run_id}_#{sequence}_candidate",
+                 run_ref: run.run_id,
+                 sequence: sequence,
+                 decision_type: :execute_step,
+                 summary: judgment.native_candidate.task.author_goal,
+                 target_tool_ref: judgment.capability,
+                 write_intent: :tentative,
+                 risk_hint: :low
+               },
+               AgentNextStepDecision.execution_parameters(judgment)
+             )
+           ),
          {:ok, plan} <-
            NovelApplication.AgenticNextStepPlanner.micro_plan(run, sequence, decision, frame),
          {:ok, ir} <- NovelApplication.AuthoringTranscript.to_request_ir(judgment.transcript) do
@@ -1230,6 +1233,8 @@ defmodule NovelApplication.DialoguePlanningService do
       agent_run: run,
       tool_admission: Map.get(snapshot, :tool_admission),
       request_ir: ir,
+      quality_provider_execution:
+        NovelApplication.ProseQualityService.evaluator_execution(input, snapshot),
       context: context,
       author_input: %{
         text: author.text,
@@ -1267,10 +1272,10 @@ defmodule NovelApplication.DialoguePlanningService do
              emit_judgment_stage(
                snapshot,
                :tool_started,
-               "正在校验并组装世界设定候选。",
-               ["world_building_started"],
+               "正在校验并组装待审候选。",
+               ["#{judgment.capability}_started"],
                %{
-                 stage: :world_building_started,
+                 stage: native_candidate_stage(judgment.capability, :started),
                  tool_name: judgment.capability,
                  plan_ref: plan.plan_id,
                  decision_ref: decision.decision_id
@@ -1321,10 +1326,10 @@ defmodule NovelApplication.DialoguePlanningService do
     emit_judgment_stage(
       snapshot,
       :tool_completed,
-      "世界设定候选已生成，等待作者审阅。",
-      ["world_building_completed"],
+      "候选已生成，等待作者审阅。",
+      ["#{judgment.capability}_completed"],
       %{
-        stage: :world_building_completed,
+        stage: native_candidate_stage(judgment.capability, :completed),
         tool_name: judgment.capability,
         tool_result_ref: turn_result.tool_result.tool_result_id,
         artifact_refs: refs
@@ -1338,7 +1343,7 @@ defmodule NovelApplication.DialoguePlanningService do
 
     {:ok,
      %{
-       step: judgment_agent_step(run, sequence, "交付世界设定候选"),
+       step: judgment_agent_step(run, sequence, "交付待审候选"),
        observations:
          NovelApplication.AgentObservationAssembler.from_turn_result(turn_result, %{
            run_id: run.run_id,
@@ -1350,7 +1355,9 @@ defmodule NovelApplication.DialoguePlanningService do
        stage_state: %{judgment_settled: "completed", judgment_transcript: transcript},
        tool_call_count:
          get_in(turn_result, [:trace_summary, :execution_counts, :tool_calls]) || 0,
-       provider_call_count: judgment.provider_call_count,
+       provider_call_count:
+         get_in(turn_result, [:trace_summary, :execution_counts, :provider_calls]) ||
+           judgment.provider_call_count,
        progress_signature: "#{run.run_id}:candidate:#{judgment.tool_call_id}"
      }}
   end
@@ -1374,6 +1381,11 @@ defmodule NovelApplication.DialoguePlanningService do
       candidate_failure(judgment, reason)
     end
   end
+
+  defp native_candidate_stage("world_building", :started), do: :world_building_started
+  defp native_candidate_stage("world_building", :completed), do: :world_building_completed
+  defp native_candidate_stage("prose_writing", :started), do: :prose_writing_started
+  defp native_candidate_stage("prose_writing", :completed), do: :prose_writing_completed
 
   # Preflight failures after the model has submitted still close that real call.
   defp settle_native_revision_failure(judgment, reason, state) do

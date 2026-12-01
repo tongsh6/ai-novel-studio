@@ -113,6 +113,31 @@ defmodule NovelApplication.ChapterReadEvidence do
 
   def supplied_baseline?(_request, _facts), do: false
 
+  @doc "普通新稿/续写资格：空章须真实读取零正文，续写共用当前完整正文证明。"
+  def supplied_creation_baseline?(%RequestIR{} = request, %{
+        base_text: "",
+        target_chapter_ref: ref,
+        expected_base_versions: []
+      }) do
+    Enum.any?(RequestIR.usable_observations(request), fn observation ->
+      observation.content["tool"] == "chapter_read" and
+        observation.coverage["chapter_ref"] == ref and
+        observation.coverage["work_id"] == request.run[:work_id] and
+        get_in(observation.content, ["facts", "prose_chars"]) == 0 and
+        observation.versions == %{} and is_nil(observation.next_offset) and
+        page_source?(observation, ref) and
+        match?(
+          {:ok, {_, 0}},
+          NovelApplication.ExplorationService.selector(
+            "chapter_read",
+            observation.content["query"]
+          )
+        )
+    end)
+  end
+
+  def supplied_creation_baseline?(request, facts), do: supplied_baseline?(request, facts)
+
   defp current_baseline_page?(page, facts, source_hash, versions) do
     page.chapter_ref == facts.target_chapter_ref and page.source_hash == source_hash and
       page_source?(page.observation, facts.target_chapter_ref) and

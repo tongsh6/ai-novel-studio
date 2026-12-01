@@ -373,15 +373,26 @@ defmodule NovelApplication.B33CP1ContextHygieneTest do
       |> Map.put(:transcript, before)
       |> Map.update!(:options, &Keyword.put(&1, :capabilities, ["character_design"]))
 
-    execution =
-      TestAgenticLoopFixtures.scripted_judgment_execution(fn _request ->
-        {:decision, "请求写正文",
-         %{
-           "action" => "execute",
-           "capability" => "prose_writing",
-           "dialogue_goal" => author_text
-         }}
-      end)
+    attempts = :counters.new(1, [])
+
+    execution = %NovelAgent.Provider.Execution{
+      result_fn: fn request ->
+        refute Enum.any?(request.tools, &(&1.name == "prose_writing"))
+        :counters.add(attempts, 1, 1)
+        n = :counters.get(attempts, 1)
+
+        call = %{
+          id: "revoked-prose-#{n}",
+          name: "prose_writing",
+          arguments: %{
+            authoring_intent: "none",
+            items: [%{item_id: "revoked", title: "正文", body: "候选"}]
+          }
+        }
+
+        {:ok, TestAgenticLoopFixtures.judgment_response("", [call], "pc-revoked-#{n}")}
+      end
+    }
 
     assert {:error, {:judgment_protocol_violation, :capability_not_available}, state} =
              JudgmentProtocol.request_judgment(execution, %{}, current)

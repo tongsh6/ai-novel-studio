@@ -31,7 +31,9 @@ defmodule I2VariationDriver do
   @cases [
     %{name: "case-A", topic: "赛博修仙的章节计划，强调灵气垄断主线"},
     %{name: "case-B", topic: "末日科幻的主角设计，三位幸存者视角人物草案"},
-    %{name: "case-C", topic: "古风武侠的开篇正文，江湖恩怨切入"}
+    %{name: "case-C", topic: "古风武侠的开篇正文，江湖恩怨切入"},
+    %{name: "case-D", topic: "海洋科幻的开篇正文，沉没观测站传来信号"},
+    %{name: "case-E", topic: "现实悬疑的开篇正文，陌生人留下的车票"}
   ]
 
   def run do
@@ -130,7 +132,12 @@ defmodule I2VariationDriver do
   @agent_run_timeout_ms 120_000
 
   defp run_main_chain(input, provider_execution) do
-    with {:ok, spec} <- DialoguePlanningService.plan_agent_run(input, nil, provider_execution),
+    with {:ok, spec} <-
+           DialoguePlanningService.plan_agent_run(
+             input,
+             NovelPersistence.WorkspaceContext.context_fetcher_with_query(),
+             provider_execution
+           ),
          :ok <-
            AgentRunService.subscribe_events(
              spec.run_attrs.work_id,

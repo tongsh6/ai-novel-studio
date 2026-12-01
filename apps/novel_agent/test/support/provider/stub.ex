@@ -338,6 +338,27 @@ defmodule NovelAgent.Provider.Stub do
     end
   end
 
+  defp fixture_execution_result("execute", "prose_writing", prompt, text) do
+    author = TestProviderPrompt.author_text(prompt)
+    author = if author == "", do: judgment_author_input(text), else: author
+    {intent, raw} = prose_authoring_coordinate(author)
+
+    if Enum.any?(WireToolFacts.specs(prompt), &(&1.name == "prose_writing")) and
+         is_nil(intent) and is_nil(raw) do
+      fp = input_fingerprint(author)
+
+      item = %{
+        item_id: "stub_item_" <> fp <> "_1",
+        title: "正文候选 " <> fp,
+        body: stub_prose_body(author, "")
+      }
+
+      {"", [%{name: "prose_writing", arguments: %{authoring_intent: "none", items: [item]}}]}
+    else
+      {"", [%{name: "ask_author", arguments: %{question: "请明确需要创作的章节。", options: []}}]}
+    end
+  end
+
   defp fixture_execution_result(action, capability, _prompt, text) do
     args = fixture_judgment_arguments(action, capability, text)
     {judgment_narrative_content(action, text), [%{name: "judgment_decision", arguments: args}]}
@@ -420,8 +441,9 @@ defmodule NovelAgent.Provider.Stub do
     {["交代过", "查一下"], [], {"explore", nil}},
     {["梳理"], ["重写", "更新"], {"plan", "prose_writing"}},
     {["聊聊", "只聊", "先聊", "随便聊"], [], {"reply", nil}},
-    {["正文草稿", "写下一章", "续写", "正文"], [], {"execute", "prose_writing"}},
+    {["正文草稿", "写下一章", "续写"], [], {"execute", "prose_writing"}},
     {["章节大纲", "章节计划", "分章大纲", "卷纲"], [], {"execute", "plot_outline"}},
+    {["正文"], [], {"execute", "prose_writing"}},
     {["角色演化", "角色成长", "当前状态", "关系变化", "受伤", "黑化"], [], {"execute", "character_evolution"}},
     {["世界观", "世界设定", "世界规则", "伏笔", "写作规则", "风格规则"], [], {"execute", "world_building"}},
     {["设计", "新增"], ["角色", "反派", "主角"], {"execute", "character_design"}},
@@ -762,22 +784,6 @@ defmodule NovelAgent.Provider.Stub do
       "target_chapter" => listed_chapter_title(prompt_text, requested_chapter_raw),
       "requested_chapter_raw" => requested_chapter_raw
     })
-    |> apply_prose_binding_parameters(prompt_text)
-  end
-
-  defp apply_prose_binding_parameters(step, prompt_text) do
-    params =
-      get_in(TestProviderPrompt.scope_content(prompt_text) || %{}, [
-        "operation",
-        "direct_prose_binding",
-        "parameters"
-      ]) || %{}
-
-    Enum.reduce(params, step, fn {key, value}, acc ->
-      if key in ["authoring_intent", "target_word_count"] or not is_nil(value),
-        do: Map.put(acc, key, value),
-        else: acc
-    end)
   end
 
   # target_chapter 契约（与生产 prompt 同语义）：作者点名的章按「作品章节」列表

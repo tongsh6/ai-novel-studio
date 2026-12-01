@@ -487,17 +487,17 @@ defmodule NovelApplication.DialoguePlanningServiceTest do
     assert judgment_result.turn_result.assistant_message.text == narrative
   end
 
-  test "正文草稿任务在 AgentRun 内路由到正文质量 profile" do
+  test "专业大纲路由保留根任务 grant" do
     {_spec, routed_run, _route_result} =
       assert_user_message_routes_to(
         %{
-          text: "写下一章",
+          text: "规划后续章节大纲",
           workspace_id: "ws-prose",
           work_id: "work-prose",
           session_id: "session-prose",
           turn_id: "turn-prose"
         },
-        "prose_drafting_with_quality_v1"
+        "plot_outline_with_context_v1"
       )
 
     # B91：入场 grant 保持；选定专业角色不重新授予或缩减根任务资源。
@@ -505,21 +505,27 @@ defmodule NovelApplication.DialoguePlanningServiceTest do
     assert routed_run.budget.max_tool_calls == 6
     assert routed_run.budget.max_provider_calls == 33
     assert routed_run.budget.max_pending_artifacts == 1
-    assert routed_run.plan.steps == []
+
+    assert Enum.map(routed_run.plan.steps, & &1.step_id) ==
+             [
+               "assemble_outline_context",
+               "plan_gate_and_generate_outline",
+               "confirm_outline_goal"
+             ]
   end
 
   test "B91 路由保留作者明确限制和已准入 Provider 额度" do
     {spec, routed, _} =
       assert_user_message_routes_to(
         %{
-          text: "写下一章",
+          text: "规划后续章节大纲",
           workspace_id: "ws-b91-author-cap",
           work_id: "work-b91-author-cap",
           session_id: "session-b91-author-cap",
           turn_id: "turn-b91-author-cap",
           author_limits: %{max_steps: 1}
         },
-        "prose_drafting_with_quality_v1"
+        "plot_outline_with_context_v1"
       )
 
     assert spec.run_attrs.budget.max_provider_calls == 33
@@ -527,7 +533,7 @@ defmodule NovelApplication.DialoguePlanningServiceTest do
     assert routed.budget.max_steps == 1
     assert routed.budget.author_max_steps == 1
     assert routed.budget.max_pending_artifacts == 1
-    assert routed.authority_scope.allowed_tools == ["prose_writing"]
+    assert routed.authority_scope.allowed_tools == ["plot_outline"]
   end
 
   test "B91 十二种真实入场规格保留核定的既有 grant 和结构化作者限额" do
@@ -572,22 +578,6 @@ defmodule NovelApplication.DialoguePlanningServiceTest do
       expected = if limit, do: Map.put(expected, :author_max_steps, limit), else: expected
       assert spec.run_attrs.budget == expected
     end
-  end
-
-  test "正文草稿意图优先于章节计划上下文词" do
-    {_spec, routed_run, _route_result} =
-      assert_user_message_routes_to(
-        %{
-          text: "请根据已采纳章节计划生成第02章：矿区追击战：主角在废弃矿区遭遇巡检傀儡。正文草稿，保持为待采纳草稿。",
-          workspace_id: "ws-prose-from-plan",
-          work_id: "work-prose-from-plan",
-          session_id: "session-prose-from-plan",
-          turn_id: "turn-prose-from-plan"
-        },
-        "prose_drafting_with_quality_v1"
-      )
-
-    assert routed_run.authority_scope.allowed_tools == ["prose_writing"]
   end
 
   test "章节大纲规划任务在 AgentRun 内路由到大纲 profile" do

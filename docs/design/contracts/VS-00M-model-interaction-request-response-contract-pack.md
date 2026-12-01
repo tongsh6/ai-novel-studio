@@ -119,6 +119,8 @@ AI Novel Studio 是 **Dialogue-first / Agent-native 的小说创作伙伴**，�
 
 **U2-D 普通正文原生提交契约（2026-12-01，实施前）**：在已迁移的 `CreativeProviderResult` 接收 seam 上使用现能力名 `prose_writing`，不创建新的能力、候选类型、生成器或第二接收器。主 Agent 按真实作者目标提出首稿/续写候选：现 `authoring_intent` 值 `none` 对应已核定的首稿、`continuation` 对应续写；`target_chapter_ref` 为实际供应的章身份，明确篇幅时使用现 `target_word_count`。不接受章标题替代 ref、已采纳正文重写/局部修订或排版、作者原文登记/自动采纳。正文条目、伴生条目、self_report、原始响应、正文唯一通道仍沿现 ToolOutputContract/CreativeProviderResult；宽目录稳定、实际接收精确核对 task kind、effect、artifact_type、真实 scope 的章 ref、篇幅绑定，拒绝错章、错意图、混用修订字段、额外 tool/content 或越界 used refs。与世界设定先行纯接收窗一致，本窗只建立可验证的协议接收，不提前挂入判断目录；真实创建前态/续写当前版本与实际材料资格、主 Agent 按需使命/规划、真实 gate/admission、候选归章与质量复核须在下一生产接线窗完整闭合，不得以本窗 schema 证明作者意图、基线或授权正确。旧专用 Writer 当前仍有实际消费者，不并行开放普通生成路径或保留最终兼容回退。真实历史证据与 L4 保持。
 
+**U2-D 普通正文生产接线裁决（2026-12-01）**：章绑定首稿与续写由同一原生 `prose_writing` 工具直接交付；沿 S1 已有合法无章新稿效果，作者未指定章且无需既有正文时同工具允许不提供 target_chapter_ref（首稿绑定本作品，不隐式建章或归入最新章），续写必须真实章 ref。章目标必须已有实际 chapter_read 证据；首稿核当前空章，续写核同一已采纳正文的实际供应页/hash/版本/完整覆盖，使用现读取事实 owner 与 ChapterReadEvidence；ObservationQualification 在接收和执行边界复核实际已供应读页（含设计材料），后查仅用于资格校验，不加入已供应材料。绑定的真实章基线 hash/versions 沿 AuthoringTask.scope 现字段，不新增状态。真正创作的普通判断不得 execute→旧 Writer；沿已迁移原生候选入口、现 MicroPlan/Gate/Toolbox/ArtifactAssembler/质量复核与 TurnResult/采纳机制，保持实际授权、正文原字节及原稿不变；主 Agent 根据实际目标与材料形成内容，已供应章设计/作者确认使命等原业务约束继续有效，不为首稿或续写强制新设专业生成回合。质量复核从同一 canonical 会话使用实际作者目标和已供应材料，保持原质量门、同一 System 与真实预算；没有章级覆盖不伪造节奏依据。仍有真实显式章节操作、复杂计划及修订消费者的专业入口后续在 U2/U3 迁移，普通作者入口无旧 execute 回退。独立隔离库 AgentRun 正例：首稿空章、续写现有正文、无章新稿，真实读取/原生候选/质量复核，同一 System、准确归章、无正式写入、精确调用计数；反例：未读/错章/错误首稿续写/过期正文或设计/旧执行路由，不生成候选且不进入 Writer/评审。不得将替身验证代签真实 M08/M16/S4；原有 I10、HO5 和 L4 判据继续保留。
+
 ## 3. 软件工程原则在本项目的可操作判据
 
 | 原则 | 实施要求 / 典型违例 |

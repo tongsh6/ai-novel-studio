@@ -134,7 +134,12 @@ defmodule I1CausalDriver do
   @agent_run_timeout_ms 120_000
 
   defp run_main_chain(input, provider_execution) do
-    with {:ok, spec} <- DialoguePlanningService.plan_agent_run(input, nil, provider_execution),
+    with {:ok, spec} <-
+           DialoguePlanningService.plan_agent_run(
+             input,
+             NovelPersistence.WorkspaceContext.context_fetcher_with_query(),
+             provider_execution
+           ),
          :ok <-
            AgentRunService.subscribe_events(
              spec.run_attrs.work_id,
@@ -388,19 +393,19 @@ defmodule I1CausalDriver do
 
   defp compare_against_raw_items(item, raw_items) do
     item_id = Map.get(item, :item_id)
-    raw_item = Enum.find(raw_items, &(Map.get(&1, "item_id") == item_id))
+    matches = Enum.filter(raw_items, &(raw_field(&1, :item_id, "item_id") == {:ok, item_id}))
 
-    cond do
-      is_nil(raw_item) ->
+    case matches do
+      [raw_item] when is_binary(item_id) and item_id != "" ->
+        compare_fields(item, raw_item)
+
+      _ ->
         %{
           item_id: item_id,
           outcome: :fail,
-          reason: "raw_response 中找不到 item_id=#{item_id} 的 raw_item",
+          reason: "raw_response 中 item_id=#{item_id} 的 raw_item 缺失或不唯一",
           item_title: Map.get(item, :title)
         }
-
-      true ->
-        compare_fields(item, raw_item)
     end
   end
 
@@ -430,23 +435,32 @@ defmodule I1CausalDriver do
     end
   end
 
-  # 返回不等描述或 nil（相等）
+  # Native adapters may expose atom keys before serialization. Read either
+  # representation of the same raw field without transforming content bytes.
+  # Two representations of a key are ambiguous, not a reason to choose one.
+  defp raw_field(raw, atom_key, string_key) when is_map(raw) do
+    case {Map.fetch(raw, atom_key), Map.fetch(raw, string_key)} do
+      {{:ok, _}, {:ok, _}} -> :error
+      {{:ok, value}, :error} -> {:ok, value}
+      {:error, {:ok, value}} -> {:ok, value}
+      {:error, :error} -> {:ok, nil}
+    end
+  end
+
+  defp raw_field(_raw, _atom_key, _string_key), do: :error
+
   defp compare_field(item, raw_item, atom_key, string_key) do
     actual = Map.get(item, atom_key)
-    expected = Map.get(raw_item, string_key)
 
-    cond do
-      # 两侧都 nil — 相等
-      is_nil(actual) and is_nil(expected) ->
+    case raw_field(raw_item, atom_key, string_key) do
+      {:ok, ^actual} ->
         nil
 
-      # 精确字节相等
-      actual == expected ->
-        nil
-
-      # 不等
-      true ->
+      {:ok, expected} ->
         "#{string_key}: item=#{inspect(actual_excerpt(actual))} vs raw=#{inspect(actual_excerpt(expected))}"
+
+      :error ->
+        "#{string_key}: raw_response 字段歧义"
     end
   end
 

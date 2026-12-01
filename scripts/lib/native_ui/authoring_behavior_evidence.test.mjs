@@ -161,6 +161,9 @@ test("observedActionsFromCalls：只从真实工具调用推导动作；不猜 e
   assert.deepEqual(observedActionsFromCalls([
     { name: "revise_pending_artifact", arguments: {}, call_id: "direct-revision" },
   ]), { actions: ["execute"], capabilities: ["revise_pending_artifact"] });
+  assert.deepEqual(observedActionsFromCalls([
+    { name: "prose_writing", arguments: { authoring_intent: "none", items: [{ title: "t", body: "b" }] }, call_id: "direct-prose" },
+  ]), { actions: ["execute"], capabilities: ["prose_writing"] });
   // effect 只能从产品 turn_result 的候选 payload 读取；无证据 → unknown（不猜 append）。
   assert.deepEqual(effectsFromTurnResults([turnBody({ pending: [pendingArtifact()] })]), ["unknown"]);
   assert.deepEqual(

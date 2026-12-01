@@ -304,15 +304,33 @@ defmodule NovelWeb.WorkspaceChannelTest do
     assert_agent_run_stopped(run_id)
   end
 
-  test "写正文请求返回 AgentRun ack，CP4 分流在 run 内处理" do
+  test "普通正文请求返回 AgentRun ack，主 Agent 直接交付" do
+    prior = Application.fetch_env(:novel_web, :persistence)
+
+    Application.put_env(
+      :novel_web,
+      :persistence,
+      Keyword.put(prior_persistence(prior), :inject_real_persistence, true)
+    )
+
+    on_exit(fn -> restore_persistence(prior) end)
+
+    {:ok, work} = NovelApplication.WorkService.create(%{title: "正文原生交付"})
+
+    {:ok, %{active_session: %{id: session_id}}} =
+      NovelApplication.WorkSessionService.resume(work.id)
+
     {:ok, _, socket} =
       UserSocket
       |> socket("user_id", %{})
-      |> subscribe_and_join(WorkspaceChannel, "workspace:basic-agent-prose")
+      |> subscribe_and_join(WorkspaceChannel, "workspace:#{work.id}", %{
+        "work_id" => work.id,
+        "session_id" => session_id
+      })
 
     NovelApplication.TestAgentRunCleanup.register_task_caller(socket.channel_pid)
 
-    ref = push(socket, "user_message", %{"text" => "写下一章"})
+    ref = push(socket, "user_message", %{"text" => "写一段独立正文，不归入章节。"})
 
     assert_reply(
       ref,
@@ -327,7 +345,7 @@ defmodule NovelWeb.WorkspaceChannelTest do
 
     assert_push(
       "agent_run_state",
-      %{run_id: ^run_id, profile_ref: "prose_drafting_with_quality_v1", status: "completed"},
+      %{run_id: ^run_id, profile_ref: "judgment_loop_v1", status: "completed"},
       @agent_run_timeout
     )
 

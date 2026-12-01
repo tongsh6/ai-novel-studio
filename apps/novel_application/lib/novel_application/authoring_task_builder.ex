@@ -145,7 +145,7 @@ defmodule NovelApplication.AuthoringTaskBuilder do
       goal_source_ref: attrs[:goal_source_ref],
       author_words: author_words(attrs),
       scope: prose_scope(attrs, kind),
-      materials: prose_materials(attrs) ++ task_read_materials(attrs),
+      materials: prose_creation_materials(attrs),
       preserve: prose_preserve(kind, attrs),
       operation_effect: prose_effect(kind),
       output_contract:
@@ -520,7 +520,7 @@ defmodule NovelApplication.AuthoringTaskBuilder do
   end
 
   # 直接候选已由主 Agent 产生；只记录该次实际发送的材料，不事后装配未供应事实。
-  defp world_creation_materials(%{native_request: %NovelCommon.RequestIR{} = ir}) do
+  defp native_creation_materials(%NovelCommon.RequestIR{} = ir) do
     base =
       Enum.map(NovelCommon.RequestIR.usable_base_refs(ir), fn
         %{ref: ref} = source -> material(:base, ref, version: Map.get(source, :version))
@@ -530,6 +530,9 @@ defmodule NovelApplication.AuthoringTaskBuilder do
 
     Enum.uniq_by(task_read_materials(%{request_ir: ir}) ++ base, & &1.ref)
   end
+
+  defp world_creation_materials(%{native_request: %NovelCommon.RequestIR{} = ir}),
+    do: native_creation_materials(ir)
 
   defp world_creation_materials(attrs), do: creative_materials(attrs)
 
@@ -727,6 +730,25 @@ defmodule NovelApplication.AuthoringTaskBuilder do
 
   defp prose_effect(_kind), do: :create_candidate
 
+  defp prose_scope(
+         %{native_request: %NovelCommon.RequestIR{}, native_baseline: baseline} = attrs,
+         _kind
+       ) do
+    case baseline do
+      nil ->
+        scope(["work:" <> attrs.workspace_id], object_kind: :prose_fragment, coverage: :single)
+
+      %{target_chapter_ref: ref, base_text: body, expected_base_versions: versions} ->
+        scope([ref],
+          object_kind: :chapter,
+          coverage: :chapter,
+          target_chapter_ref: ref,
+          base_hash: NovelDomain.ProseFormatting.source_hash(body),
+          expected_base_versions: versions
+        )
+    end
+  end
+
   defp prose_scope(attrs, kind) do
     chapter_ref = chapter_ref(attrs)
     base_ref = if kind == :rewrite, do: rewrite_base_ref(attrs), else: nil
@@ -766,6 +788,11 @@ defmodule NovelApplication.AuthoringTaskBuilder do
         ref
     end
   end
+
+  defp prose_creation_materials(%{native_request: %NovelCommon.RequestIR{} = ir}),
+    do: native_creation_materials(ir)
+
+  defp prose_creation_materials(attrs), do: prose_materials(attrs) ++ task_read_materials(attrs)
 
   defp prose_materials(attrs) do
     sections = attrs[:sections] || %{}

@@ -10,7 +10,7 @@ defmodule NovelApplication.AuthoringTaskPolicy do
   alias NovelCommon.AuthoringSemantics
   alias NovelCommon.AuthorVisible.Display
 
-  @version "b27-task-v10"
+  @version "b27-task-v11"
   @judgment_capabilities ~w(character_design character_evolution prose_writing plot_outline world_building)
   @pending_capabilities ~w(revise_pending_artifact discard_pending_artifact)
   @adopted_capabilities ~w(revise_adopted_content)
@@ -115,9 +115,9 @@ defmodule NovelApplication.AuthoringTaskPolicy do
     （零方向菜单、零候选/登记）。
     角色叙事身份以实际读取的 Character 主档案 narrative_role 为当前事实；记忆/摘要中的
     旧主角描述只是历史参考，不得覆盖或冒充当前字段（多主角照实全列，无主角诚实说明）。
-    作者明确要求创作动作时，判断必须落到实际执行或具体澄清：写/续写/重写某章正文时，
-    若已有章计划等事实足够则直接 execute prose_writing；需要计划事实时可先 explore，
-    取证确认对象与必要材料齐备后必须回到execute，不能以 reply / propose_creative_directions / await_author 结束。
+    作者明确要求创作动作时，判断必须落到实际候选交付或具体澄清：普通首稿/续写直接使用 prose_writing。
+    指定章时先按需读取真实 chapter_read，首稿核空章，续写核当前已采纳正文及章设计；
+    材料齐备后提交候选，不能以空泛 reply、方向卡或无必要澄清代替创作。重写已采纳正文遵循章修订契约。
     条件性操作须按真实条件与取证结果选择：条件不成立时直接 reply 说明结论/无需修改/无需操作，
     零候选、零写入；只有条件成立且确需产出候选时才 execute。
     以实际读到的材料和作者给出的条件支持创作判断；向作者交付结论或方案时，说明与当前创作问题有关的依据与边界。
@@ -155,7 +155,7 @@ defmodule NovelApplication.AuthoringTaskPolicy do
     固定能力与探索目录只说明定义，不授予执行权限；当前 Scope 的允许集、目标、权限和预算才是本轮边界。
     需要可选择的创作方向时用 propose_creative_directions；作者明确要求修订作品立项字段时用
     propose_work_profile_revision，显式提供 field/value，一条只提一个字段；真实缺少操作效果用 report_capability_gap。
-    单个世界设定创建候选直接调用本轮开放的 world_building，提交真实 artifact_type 和完整 items；不得再用 judgment_decision.execute 进入 Writer。其它尚未迁移的单个创作产物用 judgment_decision.execute，capability 必须在本轮目录；
+    单个世界设定创建直接 world_building，普通正文首稿/续写直接 prose_writing；按实际目标、材料与约束提交完整 items，不再用 judgment_decision.execute 接管生成。其它尚未迁移的单个创作产物用 judgment_decision.execute，capability 必须在本轮目录；
     多个相互依赖的产物/阶段才用 agent_plan_draft，单次调用给出完整计划。
     作者需要作品事实时，系统可读的章节目录、章状态、统计、正文/档案材料不得转向作者索取：
     未提供的目录/统计先 archive_read，必要正文与章计划先 chapter_read；不能将未提供材料说成空或不存在。

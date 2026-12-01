@@ -116,15 +116,15 @@ defmodule NovelApplication.AuthoringTaskPolicyTest do
   end
 
   test "judgment role keeps its explicit policy version" do
-    assert AuthoringTaskPolicy.version() == "b27-task-v10"
+    assert AuthoringTaskPolicy.version() == "b27-task-v11"
   end
 
   test "B33 CP2：判断规则包含动作意图必须 execute 或具体澄清、不得 reply/creative/await 终局" do
     rules = AuthoringTaskPolicy.judgment_rules()
 
-    assert rules =~ "写/续写/重写某章正文时"
-    assert rules =~ "直接 execute prose_writing"
-    assert rules =~ "不能以 reply / propose_creative_directions / await_author 结束"
+    assert rules =~ "普通首稿/续写直接使用 prose_writing"
+    assert rules =~ "材料齐备后提交候选"
+    assert rules =~ "重写已采纳正文遵循章修订契约"
     assert rules =~ "设计一个角色时用 execute character_design"
     assert rules =~ "范围有实质歧义时用 ask_author"
   end
@@ -133,7 +133,7 @@ defmodule NovelApplication.AuthoringTaskPolicyTest do
     rules = AuthoringTaskPolicy.judgment_rules()
     assert rules =~ "目标不存在或没有已采纳原文"
     assert rules =~ "核查已经完成"
-    assert rules =~ "必要材料齐备后必须回到execute"
+    assert rules =~ "材料齐备后提交候选"
     assert rules =~ "模型提出换行计划"
     refute rules =~ "取证后必须回到 execute，不能以 reply"
     refute rules =~ "冻结空白归一后的"
