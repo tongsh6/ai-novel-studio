@@ -155,6 +155,9 @@ test("observedActionsFromCalls：只从真实工具调用推导动作；不猜 e
     { name: "judgment_decision", arguments: { action: "plan" }, call_id: "retired-plan" },
   ]).actions, []);
   assert.deepEqual(actions.capabilities, ["prose_writing"]);
+  assert.deepEqual(observedActionsFromCalls([
+    { name: "world_building", arguments: { artifact_type: "world_rule_seed", items: [{ title: "t", body: "b" }] }, call_id: "direct-world" },
+  ]), { actions: ["execute"], capabilities: ["world_building"] });
   // effect 只能从产品 turn_result 的候选 payload 读取；无证据 → unknown（不猜 append）。
   assert.deepEqual(effectsFromTurnResults([turnBody({ pending: [pendingArtifact()] })]), ["unknown"]);
   assert.deepEqual(

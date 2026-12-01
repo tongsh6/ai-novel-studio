@@ -1,17 +1,17 @@
 {
   "schema": "author-behavior-coverage-report/v1",
-  "generated_at": "2026-11-30T18:13:23.881Z",
+  "generated_at": "2026-12-01T04:08:24.007Z",
   "corpus": {
     "targets": 5,
     "states": 4,
-    "cases": 54,
+    "cases": 55,
     "splits": {
       "dev": 10,
-      "regression": 5,
+      "regression": 6,
       "holdout": 4,
       "explore": 35
     },
-    "corpus_sha": "44cec40145b20d2321c99330bf70e04545cc667033871d6a992e78e0451ca1ea"
+    "corpus_sha": "7848c67164f2ee6dad9d3772512eb5570e0a69f60a6294618cb95771100d6e29"
   },
   "coverage": {
     "targets": [
@@ -45,7 +45,7 @@
       },
       {
         "target_id": "F3-world-foreshadow-boundary",
-        "cases": 35,
+        "cases": 36,
         "states": [
           "S1-partial-multichapter",
           "S3-pending-candidate-context",

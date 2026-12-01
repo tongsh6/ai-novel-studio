@@ -85,6 +85,9 @@ export function observedActionsFromCalls(toolCalls) {
       actions.add("ask_author");
     } else if (call.name === "agent_plan_draft") {
       actions.add("plan");
+    } else if (call.name === "world_building") {
+      actions.add("execute");
+      capabilities.push(call.name);
     } else if (call.name === "submit_tentative_artifact") {
       actions.add("execute");
     } else if (call.name === "adopt_artifact" || call.name === "accept_pending_artifact") {
