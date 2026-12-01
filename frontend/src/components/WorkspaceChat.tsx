@@ -195,6 +195,12 @@ import {
   buildAgentRunInputPresentation,
   currentComposerChoice,
   prepareArchiveGoalDraft,
+  composerDraftForScope,
+  updateComposerDraft,
+  restoreUnsentComposerDraft,
+  type ComposerChapterTarget,
+  type ComposerDraft,
+  type ComposerDrafts,
   type ComposerChoice,
   deriveAgentRunInputMode,
   decideAgentRunInputRoute,
@@ -1225,7 +1231,7 @@ async function resolveInitialWorkBootstrap(): Promise<InitialWorkBootstrap> {
 
 export function WorkspaceChat() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [inputText, setInputText] = useState("");
+  const [composerDrafts, setComposerDrafts] = useState<ComposerDrafts>({});
   const [authorStepLimit, setAuthorStepLimit] = useState(false);
   const [selectedPlanSteps, setSelectedPlanSteps] = useState<Record<string, string[]>>({});
   const [loading, setLoading] = useState(false);
@@ -1332,8 +1338,6 @@ export function WorkspaceChat() {
   // B31 §6.2 Q01：作者最近交互过的 run（点击结果/停等坞、提交 steer、显式回复问题）。
   // 不使用 visibleAgentRunMap/广播到达序作为语义依据。
   const [focusedAgentRunId, setFocusedAgentRunId] = useState<string | null>(null);
-  // One local, session-bound author choice for the composer destination.
-  const [composerChoice, setComposerChoice] = useState<ComposerChoice | null>(null);
   // B31 §6.2 Q01 ③：客户端语义活动时间——只记录真实活动（agent_event/turn_result），
   // 不记录恢复广播到达序。
   const [agentRunLastEventAt, setAgentRunLastEventAt] = useState<Record<string, number>>({});
@@ -1353,6 +1357,23 @@ export function WorkspaceChat() {
   const socketConnected = useAppStore((state) => state.socketConnected);
   const setSocketConnected = useAppStore((state) => state.setSocketConnected);
   const context = useAppStore((state) => state.context);
+  const composerScope = { workId: context.workId, sessionId: activeSessionId };
+  const composerDraft = composerDraftForScope(composerDrafts, composerScope);
+  const { text: inputText, choice: composerChoice } = composerDraft;
+  function updateCurrentComposerDraft(update: (current: ComposerDraft) => ComposerDraft) {
+    setComposerDrafts((previous) => updateComposerDraft(previous, composerScope, update));
+  }
+  function setComposerChoice(choice: ComposerChoice | null) {
+    updateCurrentComposerDraft((current) => ({ ...current, choice }));
+  }
+  function consumeComposerDraft() {
+    updateCurrentComposerDraft((current) =>
+      current === composerDraft ? { text: "", choice: null } : current,
+    );
+  }
+  function restoreComposerDraft(submitted: ComposerDraft) {
+    updateCurrentComposerDraft((current) => restoreUnsentComposerDraft(current, submitted));
+  }
   const queryClient = useQueryClient();
   const { data: pendingAdoptionTurns = [] } = useQuery({
     queryKey: pendingAdoptionQueryKey(context.workId, activeSessionId),
@@ -1662,7 +1683,6 @@ export function WorkspaceChat() {
     setAgentRunStates({});
     setAgentEvents([]);
     setFocusedAgentRunId(null);
-    setComposerChoice(null);
     setAgentRunLastEventAt({});
     setAgentRunActivityLoading({});
     setAgentRunActivityLoaded({});
@@ -2475,7 +2495,7 @@ export function WorkspaceChat() {
         },
       ]);
     }
-    if (options.clearInput) setInputText("");
+    if (options.clearInput) consumeComposerDraft();
     setLoading(true);
     setAgentCommandInFlight(true);
     setFocusedAgentRunId(run.run_id);
@@ -2501,7 +2521,7 @@ export function WorkspaceChat() {
         setMessages((prev) =>
           prev.filter((message) => message.clientMessageId !== clientMessageId),
         );
-        setInputText(text);
+        if (options.clearInput) restoreComposerDraft(composerDraft);
       }
       setLoading(false);
       noteAgentCommandFailure(run, "steer", error);
@@ -2536,7 +2556,7 @@ export function WorkspaceChat() {
   function handleRestartDeadAgentRunTask(run: AgentRunStateData | null) {
     if (!run) return;
     const goalText = typeof run.goal?.text === "string" ? run.goal.text : "";
-    setInputText((current) => (current.trim() !== "" ? current : goalText));
+    prepareArchiveGoal(goalText);
     setAgentCommandNotice(null);
     mainInputRef.current?.focus();
   }
@@ -2551,30 +2571,23 @@ export function WorkspaceChat() {
     });
   }
 
-  function prepareArchiveGoal(starter: string) {
+  function prepareArchiveGoal(starter: string, chapterTarget?: ComposerChapterTarget) {
     if (!context.workId || !activeSessionId || isReadOnlySessionView) return;
-    const prepared = prepareArchiveGoalDraft(
-      inputText,
-      starter,
-      { workId: context.workId, sessionId: activeSessionId },
-      composerChoice,
+    const scope = { workId: context.workId, sessionId: activeSessionId };
+    updateCurrentComposerDraft((current) =>
+      prepareArchiveGoalDraft(current.text, starter, scope, current.choice, chapterTarget),
     );
-    setInputText(prepared.text);
-    setComposerChoice(prepared.choice);
     setIsPanelOpen(false);
   }
-
   function nextLocalMessageId(): string {
     return newUserMessageId();
   }
 
-  async function handleSend(
-    messageText: string = inputText,
-    options: { generateMicroPlan?: boolean; draftChapterRef?: string } = {},
-  ) {
-    const text = messageText;
+  async function handleSend(messageText?: string, options: { generateMicroPlan?: boolean } = {}) {
+    const fromComposer = messageText === undefined;
+    const text = messageText ?? inputText;
     if (!text.trim() || !channelRef.current || isReadOnlySessionView) return;
-    const explicitNewRequest = Boolean(options.generateMicroPlan || options.draftChapterRef);
+    const explicitNewRequest = Boolean(options.generateMicroPlan);
     if (!explicitNewRequest && !canSubmitMainInput) return;
     if (!explicitNewRequest && inputMode.mode === "answer_question") {
       if (!activeModelQuestionResult || !answerFreeTextAction) return;
@@ -2583,14 +2596,14 @@ export function WorkspaceChat() {
         answerFreeTextAction,
         text,
       );
-      if (answered && messageText === inputText) setInputText("");
+      if (answered && fromComposer) consumeComposerDraft();
       return;
     }
 
     if (!explicitNewRequest && inputMode.mode === "steer" && agentRunInputDecision.run) {
       await submitAgentSteer(agentRunInputDecision.run, text, {
         optimistic: true,
-        clearInput: messageText === inputText,
+        clearInput: fromComposer,
       });
       return;
     }
@@ -2604,7 +2617,7 @@ export function WorkspaceChat() {
       ...prev,
       [clientMessageId]: { clientMessageId, text },
     }));
-    if (messageText === inputText) setInputText("");
+    if (fromComposer) consumeComposerDraft();
     setLoading(true);
 
     try {
@@ -2617,17 +2630,21 @@ export function WorkspaceChat() {
         null,
         clientMessageId,
         authorStepLimit ? { max_steps: 1 } : null,
-        options.draftChapterRef,
+        fromComposer ? currentChoice?.chapterTarget?.ref : undefined,
       );
       if (authorStepLimit) setAuthorStepLimit(false);
-      setComposerChoice((current) => (current === composerChoice ? null : current));
       rememberAgentRunAck(response, text, clientMessageId);
     } catch (error) {
-      if (activeConnectionRef.current.workId !== context.workId) return;
-      setPendingAgentRunAnchors((prev) => removePendingAgentRunAnchor(prev, clientMessageId));
       const uncertain = error instanceof MessageDeliveryError && error.kind === "transport";
+      if (!uncertain && fromComposer) restoreComposerDraft(composerDraft);
+      if (
+        activeConnectionRef.current.workId !== context.workId ||
+        activeSessionIdRef.current !== activeSessionId
+      )
+        return;
+      setPendingAgentRunAnchors((prev) => removePendingAgentRunAnchor(prev, clientMessageId));
       const storage = error instanceof MessageDeliveryError && error.kind === "storage";
-      if (!uncertain) setInputText(text);
+      if (!uncertain && !fromComposer) restoreComposerDraft({ text, choice: null });
       setMessages((prev) => [
         ...prev,
         {
@@ -2686,7 +2703,7 @@ export function WorkspaceChat() {
       setPendingAgentRunAnchors((prev) => removePendingAgentRunAnchor(prev, clientMessageId));
       const uncertain = error instanceof MessageDeliveryError && error.kind === "transport";
       const storage = error instanceof MessageDeliveryError && error.kind === "storage";
-      if (!uncertain) setInputText(text);
+      if (!uncertain) restoreComposerDraft({ text, choice: null });
       setMessages((prev) => [
         ...prev,
         {
@@ -3530,7 +3547,6 @@ export function WorkspaceChat() {
       setHighlightedTurnId(null);
       chatPinnedToBottomRef.current = true;
       visibleTranscriptSessionIdRef.current = snapshot.active_session.id;
-      if (activeSessionIdRef.current !== snapshot.active_session.id) setComposerChoice(null);
       activeSessionIdRef.current = snapshot.active_session.id;
       setActiveSessionId(snapshot.active_session.id);
       setSessions(snapshot.sessions);
@@ -5897,12 +5913,28 @@ export function WorkspaceChat() {
               {!isReadOnlySessionView && explicitNewDiscussion && (
                 <div className={styles.agentRunInputRoutingNotice} role="status">
                   <span>{WORKBENCH.newGoalDraftNotice}</span>
+                  {currentChoice?.chapterTarget && (
+                    <span>
+                      {WORKBENCH.chapterDraftTarget(
+                        currentChoice.chapterTarget.seq,
+                        currentChoice.chapterTarget.title,
+                      )}
+                    </span>
+                  )}
                   <button
                     type="button"
                     className={styles.btnSecondary}
-                    onClick={() => setComposerChoice(null)}
+                    onClick={() =>
+                      setComposerChoice(
+                        currentChoice?.chapterTarget
+                          ? { ...currentChoice, chapterTarget: undefined }
+                          : null,
+                      )
+                    }
                   >
-                    {WORKBENCH.newGoalReturnToDefault}
+                    {currentChoice?.chapterTarget
+                      ? WORKBENCH.chapterDraftRemoveTarget
+                      : WORKBENCH.newGoalReturnToDefault}
                   </button>
                 </div>
               )}
@@ -5979,10 +6011,13 @@ export function WorkspaceChat() {
                     }
                     value={inputText}
                     onChange={(e) => {
-                      setInputText(e.target.value);
-                      if (currentChoice?.preservedDraft) {
-                        setComposerChoice({ ...currentChoice, preservedDraft: false });
-                      }
+                      const text = e.target.value;
+                      updateCurrentComposerDraft((current) => ({
+                        text,
+                        choice: current.choice
+                          ? { ...current.choice, preservedDraft: false }
+                          : null,
+                      }));
                     }}
                     onKeyDown={handleKeyDown}
                     placeholder={
@@ -6077,13 +6112,11 @@ export function WorkspaceChat() {
           }}
           onPrepareGoal={prepareArchiveGoal}
           onDraftChapter={(chapter) => {
-            void handleSend(
-              `请根据已采纳章节计划生成${chapter.title}：${chapter.summary ?? ""}正文草稿，保持为待采纳草稿。`,
-              {
-                generateMicroPlan: true,
-                draftChapterRef: `chapter:${chapter.id}`,
-              },
-            );
+            prepareArchiveGoal(WORKBENCH.chapterDraftGoal(chapter.title, chapter.summary), {
+              ref: `chapter:${chapter.id}`,
+              title: chapter.title,
+              seq: chapter.seq,
+            });
           }}
           onFindingRevision={(prompt) => {
             void handleSend(prompt, { generateMicroPlan: true });

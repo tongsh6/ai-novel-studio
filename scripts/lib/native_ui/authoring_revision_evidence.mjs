@@ -87,8 +87,8 @@ export function chapterDraftTarget(nodes, title) {
   return start < 0 ? null : chapterButtonAfter(nodes, start, title);
 }
 
-// WorkspaceChat.onDraftChapter 的真实可见命令模板；chapterBrief 由 StructurePanel
-// 以章标题开头（`${title}：${summary}`），因此只把完整模板 + 章标题边界视为本 scope。
+// 章节卡仅准备可编辑草稿；作者确认发送后才有 user_message。
+// 本批次按未修改的可见模板（copy.ts）与章标题边界识别来源请求。
 const SOURCE_REQUEST_PREFIX = "请根据已采纳章节计划生成";
 const SOURCE_REQUEST_SUFFIX = "正文草稿，保持为待采纳草稿。";
 const CHAPTER_BRIEF_BOUNDARY = /^[：:。，,、\s]/u;
@@ -113,7 +113,7 @@ function sourceBriefMatches(brief, chapterTitle) {
 function sourceMessageMatches(record, chapterTitle, since) {
   if (!sourceEnvelopeMatches(record, since)) return false;
   const body = frameBody(record);
-  if (body?.generate_micro_plan !== true) return false;
+  if (body?.generate_micro_plan !== false) return false;
   const message = text(body.text);
   if (!message.startsWith(SOURCE_REQUEST_PREFIX) || !message.endsWith(SOURCE_REQUEST_SUFFIX)) {
     return false;

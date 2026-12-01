@@ -44,7 +44,7 @@ const sourceRecord = ({
   text = SOURCE_TEXT,
   at = AT,
   topic = TOPIC,
-  generate = true,
+  generate = false,
   requestRef = "req-source",
 } = {}) =>
   frame("sent", at, [
@@ -84,9 +84,9 @@ test("sourceGenerationMessage 拒绝只有章标题或更长章名的旁路文�
   }
 });
 
-test("sourceGenerationMessage 要求 generate_micro_plan 真与 since 时窗", () => {
+test("sourceGenerationMessage 禁止强制生成计划并要求 since 时窗", () => {
   assert.throws(
-    () => sourceGenerationMessage([sourceRecord({ generate: false })], sourceOptions),
+    () => sourceGenerationMessage([sourceRecord({ generate: true })], sourceOptions),
     /revision_source_message/,
   );
   assert.throws(

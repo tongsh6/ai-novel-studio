@@ -8,6 +8,9 @@ import {
   openQuestionRunIdsForRuns,
   prepareArchiveGoalDraft,
   currentComposerChoice,
+  composerDraftForScope,
+  updateComposerDraft,
+  restoreUnsentComposerDraft,
   selectActiveAgentRun,
 } from "../agentRunInputRouting";
 import type { AgentRunStateData } from "../socket";
@@ -441,5 +444,66 @@ describe("作者准备档案新目标（U3-B1）", () => {
     expect(currentComposerChoice(choice, scope)).toEqual(choice);
     expect(currentComposerChoice(choice, { ...scope, sessionId: "other" })).toBeNull();
     expect(currentComposerChoice(choice, { ...scope, workId: "other" })).toBeNull();
+  });
+
+  const chapter = { ref: "chapter:chapter-2", title: "潮声", seq: 2 };
+
+  it("精确章目标仅准备并绑定当前新讨论；不改变作者原有草稿的目标", () => {
+    const prepared = prepareArchiveGoalDraft("", "写第二章", scope, null, chapter);
+    expect(prepared).toEqual({
+      text: "写第二章",
+      choice: {
+        ...scope,
+        explicitNewDiscussion: true,
+        preservedDraft: false,
+        chapterTarget: chapter,
+      },
+    });
+    const next = prepareArchiveGoalDraft("原话不变", "写第一章", scope, prepared.choice, {
+      ref: "chapter:chapter-1",
+      title: "潮声",
+      seq: 1,
+    });
+    expect(next.text).toBe("原话不变");
+    expect(next.choice.chapterTarget).toEqual(chapter);
+    const unbound = prepareArchiveGoalDraft("回答当前问题", "写第二章", scope, null, chapter);
+    expect(unbound.choice.chapterTarget).toBeUndefined();
+    expect(unbound.choice.explicitNewDiscussion).toBe(false);
+  });
+
+  it("未发送的文字和选章身份同一作用域保留；切换后不继承，也不丢原稿", () => {
+    const prepared = prepareArchiveGoalDraft("", "第一行\n第二行", scope, null, chapter);
+    const other = { ...scope, sessionId: "session-2" };
+    const differentWork = { ...scope, workId: "work-2" };
+    const drafts = updateComposerDraft({}, scope, () => prepared);
+    expect(composerDraftForScope(drafts, other)).toEqual({ text: "", choice: null });
+    expect(composerDraftForScope(drafts, differentWork)).toEqual({ text: "", choice: null });
+    const updated = updateComposerDraft(drafts, other, () => ({
+      text: "另一会话原话",
+      choice: null,
+    }));
+    expect(composerDraftForScope(updated, scope)).toEqual(prepared);
+    expect(composerDraftForScope(updated, other).text).toBe("另一会话原话");
+    expect(
+      updateComposerDraft(updated, { workId: scope.workId, sessionId: null }, () => prepared),
+    ).toBe(updated);
+  });
+
+  it("提交失败只恢复空闲的原作用域，不覆盖随后输入或转授章授权", () => {
+    const prepared = prepareArchiveGoalDraft("", "写第二章", scope, null, chapter);
+    const empty = { text: "", choice: null };
+    const newer = { text: "随后编辑", choice: null };
+    expect(restoreUnsentComposerDraft(empty, prepared)).toBe(prepared);
+    expect(restoreUnsentComposerDraft(newer, prepared)).toBe(newer);
+    expect(
+      restoreUnsentComposerDraft(
+        { text: "", choice: { ...scope, explicitNewDiscussion: true, preservedDraft: false } },
+        prepared,
+      ),
+    ).not.toBe(prepared);
+    const drafts = updateComposerDraft({}, scope, () => prepared);
+    const consumed = updateComposerDraft(drafts, scope, () => empty);
+    expect(composerDraftForScope(consumed, scope)).toEqual(empty);
+    expect(Object.keys(consumed)).toHaveLength(0);
   });
 });

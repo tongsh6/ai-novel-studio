@@ -183,7 +183,7 @@ export function readyPayload() {
   };
 }
 
-export const SCREENSHOTS = Object.freeze(["01-workbench", "02-quality", "03-revision", "04-why"]);
+export const SCREENSHOTS = Object.freeze(["01-workbench", "01b-chapter-goal-draft", "02-quality", "03-revision", "04-why"]);
 
 export function uiCompletePayload() {
   return {
@@ -514,7 +514,7 @@ export function wireRecords() {
       turn_id: USER_TURN,
       work_id: WORK,
       session_id: SESSION,
-      generate_micro_plan: true,
+      generate_micro_plan: false,
       draft_chapter_ref: "chapter:chapter-2",
     }]),
     wireFrame("received", iso(2000), ["join-1", "req-user", topic, "phx_reply", {

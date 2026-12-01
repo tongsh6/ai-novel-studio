@@ -307,6 +307,10 @@ export const WORKBENCH = {
   archiveGoalDraftPreserved: "已保留未发送的内容，未填入快捷请求。",
   newGoalDraftNotice: "新讨论：编辑并发送后才会开始，当前任务不会被调整。",
   newGoalReturnToDefault: "返回原输入方式",
+  chapterDraftGoal: (title: string, summary: string | null | undefined) =>
+    `请根据已采纳章节计划生成${title}：${summary ?? ""}正文草稿，保持为待采纳草稿。`,
+  chapterDraftTarget: (seq: number, title: string) => `目标章节：第 ${seq} 章 · ${title}`,
+  chapterDraftRemoveTarget: "取消选章，保留文字",
   authorQuestionAbandon: "放弃此问题",
   // 正文流式预览（B71：正文 token 流开放显示；生成中未保存）
   agentRunProseStreamLabel: "正文生成中",

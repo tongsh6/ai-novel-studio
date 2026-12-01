@@ -347,17 +347,67 @@ export function buildAgentRunInputPresentation(
  */
 export type AgentRunInputMode = "answer_question" | "steer" | "new_discussion" | "blocked";
 
+/** A chapter selected through the archive, not a ref inferred from authored text. */
+export interface ComposerChapterTarget {
+  ref: string;
+  title: string;
+  seq: number;
+}
+
 /** Local author choice only; never a second run or permission state. */
 export interface ComposerChoice {
   workId: string;
   sessionId: string;
   explicitNewDiscussion: boolean;
   preservedDraft: boolean;
+  chapterTarget?: ComposerChapterTarget;
+}
+
+export interface ComposerDraft {
+  text: string;
+  choice: ComposerChoice | null;
+}
+
+type ComposerScope = { workId: string | null; sessionId: string | null };
+export type ComposerDrafts = Record<string, ComposerDraft>;
+
+const EMPTY_COMPOSER_DRAFT: ComposerDraft = { text: "", choice: null };
+
+function composerScopeKey(scope: ComposerScope): string | null {
+  return scope.workId && scope.sessionId ? JSON.stringify([scope.workId, scope.sessionId]) : null;
+}
+
+export function composerDraftForScope(drafts: ComposerDrafts, scope: ComposerScope): ComposerDraft {
+  const key = composerScopeKey(scope);
+  return (key && drafts[key]) || EMPTY_COMPOSER_DRAFT;
+}
+
+export function updateComposerDraft(
+  drafts: ComposerDrafts,
+  scope: ComposerScope,
+  update: (current: ComposerDraft) => ComposerDraft,
+): ComposerDrafts {
+  const key = composerScopeKey(scope);
+  if (!key) return drafts;
+  const current = drafts[key] ?? EMPTY_COMPOSER_DRAFT;
+  const next = update(current);
+  if (next === current) return drafts;
+  const result = { ...drafts };
+  if (next.text === "" && next.choice === null) delete result[key];
+  else result[key] = next;
+  return result;
+}
+
+export function restoreUnsentComposerDraft(
+  current: ComposerDraft,
+  submitted: ComposerDraft,
+): ComposerDraft {
+  return current.text === "" && current.choice === null ? submitted : current;
 }
 
 export function currentComposerChoice(
   choice: ComposerChoice | null,
-  scope: { workId: string | null; sessionId: string | null },
+  scope: ComposerScope,
 ): ComposerChoice | null {
   return choice?.workId === scope.workId && choice.sessionId === scope.sessionId ? choice : null;
 }
@@ -367,20 +417,21 @@ export function prepareArchiveGoalDraft(
   starter: string,
   scope: { workId: string; sessionId: string },
   choice: ComposerChoice | null,
+  chapterTarget?: ComposerChapterTarget,
 ): { text: string; choice: ComposerChoice } {
   const preservedDraft = text.length > 0;
+  const current = currentComposerChoice(choice, scope);
+  const target = preservedDraft ? current?.chapterTarget : chapterTarget;
   return {
     text: preservedDraft ? text : starter,
     choice: {
       ...scope,
-      explicitNewDiscussion: preservedDraft
-        ? currentComposerChoice(choice, scope)?.explicitNewDiscussion === true
-        : true,
+      explicitNewDiscussion: preservedDraft ? current?.explicitNewDiscussion === true : true,
       preservedDraft,
+      ...(target ? { chapterTarget: target } : {}),
     },
   };
 }
-
 export interface AgentRunInputModeOptions {
   /** 作者可见地选择新目标，而不是指示系统内部生成计划。 */
   explicitNewDiscussion?: boolean;

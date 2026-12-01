@@ -57,7 +57,7 @@ import {
 const REVISION_SPEC = Object.freeze({
   common: {
     sliceId: "b71-authoring-revision",
-    minScreenshots: 4,
+    minScreenshots: 5,
     minimumWaits: 10,
     allowVerificationFailureMarker: true,
   },

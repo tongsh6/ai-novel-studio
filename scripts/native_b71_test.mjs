@@ -332,16 +332,19 @@ test("source 旁路假文本必须失败", async (t) => {
   await assert.rejects(() => main(["verify", dir]), /revision_source_message/);
 });
 
-test("source 缺 generate_micro_plan 时必须失败", async (t) => {
-  const dir = writableBatch(t);
-  mutateTransport(dir, (rows) => {
-    for (const row of rows) {
-      if (row.direction === "sent" && row.frame?.[3] === "user_message") {
-        delete row.frame[4].generate_micro_plan;
+test("source 缺显式非强制标记或强制生成计划时必须失败", async (t) => {
+  for (const generate of [undefined, true]) {
+    const dir = writableBatch(t);
+    mutateTransport(dir, (rows) => {
+      for (const row of rows) {
+        if (row.direction === "sent" && row.frame?.[3] === "user_message") {
+          if (generate === undefined) delete row.frame[4].generate_micro_plan;
+          else row.frame[4].generate_micro_plan = generate;
+        }
       }
-    }
-  });
-  await assert.rejects(() => main(["verify", dir]), /revision_source_message/);
+    });
+    await assert.rejects(() => main(["verify", dir]), /revision_source_message/);
+  }
 });
 
 test("source 缺 draft_chapter_ref 或错绑其他章节必须失败", async (t) => {

@@ -403,14 +403,41 @@ async function driveRevision(config) {
   const chapterTitle = String(config.chapter_title ?? "");
   if (!chapterTitle) throw new Error("revision_chapter_title_missing");
   const button = await openArchiveOutline(harness, chapterTitle);
+  const countAuthorMessages = () =>
+    harness.transport().filter(
+      (record) => record.direction === "sent" && frameEvent(record) === "user_message",
+    ).length;
+  const beforePrepare = countAuthorMessages();
+  const prepared = await harness.runStep("input", "prepare_chapter_goal", async () => {
+    await harness.safeClick(button, "b71:chapter-draft");
+    const result = await harness.pollAx(
+      (text, nodes) =>
+        text.includes("目标章节：") &&
+        text.includes(chapterTitle) &&
+        Boolean(harness.findComposer(nodes)?.value) &&
+        Boolean(harness.findButton(nodes, "开始新讨论")),
+      30_000,
+      "b71:prepared-chapter-goal",
+    );
+    await harness.capture("01b-chapter-goal-draft");
+    if (countAuthorMessages() !== beforePrepare) {
+      throw new Error("chapter_selection_sent_before_author_confirmation");
+    }
+    return result;
+  });
+  const preparedText = harness.findComposer(prepared.nodes).value;
   const since = new Date().toISOString();
   const sent = await harness.runStep("input", "generate_source_draft", async () => {
-    await harness.safeClick(button, "b71:chapter-draft");
-    return harness.pollWire(
+    await harness.safeClick(harness.findButton(prepared.nodes, "开始新讨论"), "b71:confirm-chapter-goal");
+    const record = await harness.pollWire(
       (wire) => sourceGenerationFrame(wire, { chapterTitle, since }),
       15_000,
       "b71:source-message",
     );
+    if (frameBody(record)?.text !== preparedText || countAuthorMessages() !== beforePrepare + 1) {
+      throw new Error("chapter_goal_confirmation_must_send_exactly_the_prepared_author_message");
+    }
+    return record;
   });
   const topic = frameOf(sent)?.[2];
   if (!topic) throw new Error("revision_source_topic_missing");
