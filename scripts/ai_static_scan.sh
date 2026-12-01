@@ -177,7 +177,7 @@ run_check "module-size" "Module size responsibility review signals" "maintainabi
   "node --test scripts/check_module_size.test.mjs && node scripts/check_module_size.mjs --check"
 
 run_check "scenario-invariants-i3" "Scenario invariants — I3 nonce propagation" "correctness" "critical" \
-  "MIX_ENV=test mix run scripts/scenario_invariants/run_i3_nonce.exs"
+  "MIX_ENV=test mix run scripts/scenario_invariants/main_chain_test.exs && MIX_ENV=test mix run scripts/scenario_invariants/run_i3_nonce.exs"
 
 run_check "scenario-invariants-i1" "Scenario invariants — I1 causal binding" "correctness" "critical" \
   "MIX_ENV=test mix run scripts/scenario_invariants/run_i1_causal.exs"

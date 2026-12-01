@@ -115,7 +115,9 @@ jobs:
           NOVEL_TEST_DB_DIR: ${{ github.workspace }}/tmp/ci-invariant-db
 
       - name: Scenario invariants — I3 nonce propagation
-        run: MIX_ENV=test mix run scripts/scenario_invariants/run_i3_nonce.exs
+        run: |
+          MIX_ENV=test mix run scripts/scenario_invariants/main_chain_test.exs
+          MIX_ENV=test mix run scripts/scenario_invariants/run_i3_nonce.exs
         env:
           NOVEL_TEST_DB_DIR: ${{ github.workspace }}/tmp/ci-invariant-db
 

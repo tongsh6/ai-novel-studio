@@ -124,6 +124,8 @@ assert any(nonce in item.body or nonce in item.title for item in result.artifact
 - 用户输入文本必须出现在 Provider 收到的 prompt 中
 - Provider 响应必须字节透传到 artifact items（与 I1 联动）
 
+**当前运行判据（B87 R08，2026-12-01）**：真实主链（Layer-A）与独立 Toolbox 层（Layer-B）均须通过，任一失败、错误、无适格候选内容均返回非零。Layer-A 仅消费当前 run 已正式交付的候选 items，后续回复、质量结论或其它 run 的产物不能代签；Layer-B 保留对仍有实际消费者的工具运行时的独立检查。沿用 SI-002 的双层正例，不以旧 Layer-B 单独通过替代真实入口义务。
+
 **特别说明**：I3 不要求 LLM"理解" nonce。验收脚本以"必须把以下字符串原样作为标识符嵌入"为指令构造输入。stub provider 已满足——它把 prompt 整段回显。
 
 ---

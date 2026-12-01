@@ -16,23 +16,23 @@
 #   → AgentRunService.start_bounded 判断循环）
 # - 每个输入嵌入一次性随机 nonce
 # - 双层检查：
-#     Layer-A（主链，参考性）：判断① → 能力 profile 执行 → Toolbox → TurnResult，
-#       检查 assistant_message / candidate_directions / tool_result.output / artifact items
-#     Layer-B（直接 Toolbox.execute，决定性）：定向打工具层，检查 ToolResult.output.items
-# - 退出码只取决于 Layer-B。Layer-A fail 不影响 exit code（informational）
+#     Layer-A（主链）：同一主 Agent 的全部正式候选交付，
+#       只检查 artifact items，不把对话说明视为候选内容。
+#     Layer-B（直接 Toolbox.execute）：定向打工具层，检查 ToolResult.output.items
+# - 两层均须全 pass；失败、错误或无适格候选均不能通过。
 #
 # 报告输出：
 #   artifacts/scenario-invariants/i3.md
 #   artifacts/scenario-invariants/i3.json
+
+Code.require_file("main_chain.exs", __DIR__)
 
 defmodule I3NonceDriver do
   @moduledoc false
 
   alias NovelAgent.Provider.Execution
   alias NovelAgent.Toolbox
-  alias NovelApplication.AgentRunService
   alias NovelApplication.AuthoringTaskBuilder
-  alias NovelApplication.DialoguePlanningService
   alias NovelCommon.Contracts.ToolRequest
 
   @cases [
@@ -64,9 +64,8 @@ defmodule I3NonceDriver do
     summary = summarize(results)
     IO.puts("\n" <> summary.line)
 
-    # Layer-B indeterminate（该层没有任何可观察文本）不是豁免：迁移断裂时它会让
-    # driver 以 0 退出却什么都没证明。只有真实观察到 nonce 才算 pass。
-    if summary.failed > 0 or summary.errored > 0 or summary.indeterminate > 0 do
+    # SI-002 仍要求真实主链闭环，工具层通过不能代签主链。
+    if summary.passed != length(results) or summary.layer_a_pass != length(results) do
       System.halt(1)
     end
   end
@@ -95,7 +94,7 @@ defmodule I3NonceDriver do
           character_reader: &NovelPersistence.WorkArchiveRepo.characters/1
         }
 
-        case run_main_chain(input, provider_execution(result_fn)) do
+        case ScenarioInvariants.MainChain.run(input, provider_execution(result_fn)) do
           {:ok, turn_result} ->
             {:ok, turn_result}
 
@@ -121,61 +120,6 @@ defmodule I3NonceDriver do
   # 如果 Toolbox 是 hardcoded 假实现，nonce 永远不会出现在 output.items。
 
   defp provider_execution(result_fn), do: %Execution{result_fn: result_fn}
-
-  # ── 判断纪元主链（2026-07 帧退役批次 2）──
-  #
-  # 帧链入口随帧纪元退役。Layer-A 与 Channel 同构：
-  # DialoguePlanningService.plan_agent_run 产 run spec → AgentRunService.start_bounded
-  # 跑判断循环 → 事件流取最终 turn_result。判定语义（nonce 必须透传到产出文本）不变。
-
-  @terminal_event_types [:run_completed, :awaiting_author, :run_failed]
-  @agent_run_timeout_ms 120_000
-
-  defp run_main_chain(input, provider_execution) do
-    with {:ok, spec} <- DialoguePlanningService.plan_agent_run(input, nil, provider_execution),
-         :ok <-
-           AgentRunService.subscribe_events(
-             spec.run_attrs.work_id,
-             spec.run_attrs.session_id
-           ),
-         {:ok, _run_id} <-
-           AgentRunService.start_bounded(
-             spec.run_attrs,
-             interaction_input: spec.interaction_input,
-             interaction_store: spec.interaction_store,
-             next_step_planner: spec.next_step_planner
-           ) do
-      await_turn_result(nil)
-    end
-  end
-
-  defp await_turn_result(last_turn_result) do
-    receive do
-      {:agent_event, event} ->
-        turn_result = event_turn_result(event) || last_turn_result
-        event_type = Map.get(event, :event_type)
-
-        cond do
-          event_type == :run_failed ->
-            {:error, {:run_failed, Map.get(event, :summary)}}
-
-          event_type in @terminal_event_types ->
-            if is_map(turn_result), do: {:ok, turn_result}, else: {:error, :no_turn_result}
-
-          true ->
-            await_turn_result(turn_result)
-        end
-    after
-      @agent_run_timeout_ms -> {:error, :agent_run_timeout}
-    end
-  end
-
-  defp event_turn_result(event) do
-    case Map.get(event, :payload) do
-      %{turn_result: turn_result} when is_map(turn_result) -> turn_result
-      _ -> nil
-    end
-  end
 
   defp run_layer_b_direct(c, nonce) do
     result_fn = build_stub_result_fn(nonce)
@@ -251,13 +195,13 @@ defmodule I3NonceDriver do
   defp evaluate(c, nonce, layer_a_in, layer_b_in) do
     layer_a_eval =
       case layer_a_in do
-        {:ok, turn_result} ->
-          strings = collect_planner_strings(turn_result) ++ collect_artifact_strings(turn_result)
+        {:ok, deliveries} ->
+          strings = Enum.flat_map(deliveries, &collect_artifact_strings/1)
 
           layer_outcome(
             strings,
             nonce,
-            "Layer-A 主链路径（判断① → 能力 profile 执行 → Toolbox → TurnResult）"
+            "Layer-A 主 Agent 正式候选交付"
           )
 
         {:error, msg} ->
@@ -279,10 +223,10 @@ defmodule I3NonceDriver do
           %{outcome: :error, detail: msg}
       end
 
-    turn_result =
+    deliveries =
       case layer_a_in do
-        {:ok, tr} -> tr
-        _ -> %{}
+        {:ok, results} -> results
+        _ -> []
       end
 
     %{
@@ -290,9 +234,8 @@ defmodule I3NonceDriver do
       nonce: nonce,
       layer_a: layer_a_eval,
       layer_b: layer_b_eval,
-      turn_id: Map.get(turn_result, :turn_id),
-      frame_type: get_in(turn_result, [:frame_summary, :frame_type]),
-      layer_a_has_artifact: collect_artifact_strings(turn_result) != []
+      turn_id: Map.get(List.last(deliveries) || %{}, :turn_id),
+      layer_a_has_artifact: Enum.any?(deliveries, &(collect_artifact_strings(&1) != []))
     }
   end
 
@@ -341,32 +284,6 @@ defmodule I3NonceDriver do
 
   # ── collect strings from turn_result ──
 
-  defp collect_planner_strings(turn_result) do
-    ([
-       get_in(turn_result, [:assistant_message, :text]),
-       get_in(turn_result, [:tool_result, :output]) |> stringify_value()
-     ] ++
-       collect_candidate_strings(turn_result))
-    |> List.flatten()
-    |> Enum.reject(&is_nil/1)
-  end
-
-  defp collect_candidate_strings(turn_result) do
-    case Map.get(turn_result, :candidate_directions) do
-      list when is_list(list) ->
-        Enum.flat_map(list, fn cd ->
-          [
-            Map.get(cd, :summary),
-            Map.get(cd, :rationale),
-            Map.get(cd, :title)
-          ]
-        end)
-
-      _ ->
-        []
-    end
-  end
-
   # 只检查 items[*] 的 title/body/rationale。payload.title 是 UI 卡片标题，
   # 属于不变量明确不约束的 UI 文案（scenario-invariants.md §4）。
   defp collect_artifact_strings(turn_result) do
@@ -396,18 +313,6 @@ defmodule I3NonceDriver do
 
   defp maybe_get(_, _), do: nil
 
-  defp stringify_value(nil), do: nil
-  defp stringify_value(s) when is_binary(s), do: s
-
-  defp stringify_value(m) when is_map(m) do
-    m
-    |> Map.values()
-    |> Enum.filter(&is_binary/1)
-    |> Enum.join("\n")
-  end
-
-  defp stringify_value(_), do: nil
-
   # ── result_fn 注入 ──
   #
   # SI-002 起：driver 不再自行 mock LLM 响应，而是直接走 `Execution.complete/1`
@@ -433,9 +338,7 @@ defmodule I3NonceDriver do
 
   # ── report ──
 
-  # SI-001 判定边界：本 slice 闭环 Toolbox 路径（Layer-B）。
-  # Layer-A（判断纪元主链）的 nonce 透传由 SI-002 升级 stub 后闭环。
-  # 因此 driver 的 exit code 只依赖 Layer-B；Layer-A 输出为 informational。
+  # 保留双层独立判据，同时禁止工具层 PASS 掩盖真实主链错误。
   defp summarize(results) do
     passed = Enum.count(results, &layer_b_pass?/1)
     failed = Enum.count(results, &layer_b_fail?/1)
@@ -444,6 +347,8 @@ defmodule I3NonceDriver do
 
     layer_a_pass = Enum.count(results, &(&1.layer_a.outcome == :pass))
     layer_a_fail = Enum.count(results, &(&1.layer_a.outcome == :fail))
+    layer_a_error = Enum.count(results, &(&1.layer_a.outcome == :error))
+    layer_a_indeterminate = length(results) - layer_a_pass - layer_a_fail - layer_a_error
 
     %{
       passed: passed,
@@ -452,8 +357,10 @@ defmodule I3NonceDriver do
       indeterminate: indeterminate,
       layer_a_pass: layer_a_pass,
       layer_a_fail: layer_a_fail,
+      layer_a_error: layer_a_error,
+      layer_a_indeterminate: layer_a_indeterminate,
       line:
-        "[I3] Layer-B(决定性) cases=#{length(results)} pass=#{passed} fail=#{failed} indeterminate=#{indeterminate} error=#{errored} | Layer-A(参考) pass=#{layer_a_pass} fail=#{layer_a_fail}"
+        "[I3] Layer-B cases=#{length(results)} pass=#{passed} fail=#{failed} indeterminate=#{indeterminate} error=#{errored} | Layer-A pass=#{layer_a_pass} fail=#{layer_a_fail} indeterminate=#{layer_a_indeterminate} error=#{layer_a_error}"
     }
   end
 
@@ -491,10 +398,10 @@ defmodule I3NonceDriver do
     #{summary.line}
 
     每个 case 分两层评估：
-    - **Layer-A（判断纪元主链，informational）**：反映完整主链 nonce 透传情况，检查 `assistant_message` / `candidate_directions` / `tool_result.output` / `artifact items`。SI-002 后已闭环（stub 升级为合法 fixture）
-    - **Layer-B（直接 Toolbox.execute，决定性）**：定向打工具层，检查 `ToolResult.output.items` 的 title/body/rationale 是否包含本次 nonce
+    - **Layer-A（主 Agent 主链）**：检查当前 run 全部正式候选交付的 items 字节，不以最后一句回复或其他对话文案作为候选证据。
+    - **Layer-B（直接 Toolbox.execute）**：定向打工具层，检查 `ToolResult.output.items` 的 title/body/rationale 是否包含本次 nonce。
 
-    **退出码只取决于 Layer-B**：Layer-B 全 pass → exit 0；任何 fail → exit 1。Layer-A 状态用于诊断主链路径，不影响 exit code。
+    **两层均须通过**：任何 fail、error 或 indeterminate 均返回非零。
 
     """
 
@@ -509,7 +416,6 @@ defmodule I3NonceDriver do
 
     - **nonce**：`#{r.nonce}`
     - **turn_id**（Layer-A）：`#{Map.get(r, :turn_id) || "—"}`
-    - **frame_type**（Layer-A）：`#{Map.get(r, :frame_type) || "—"}`
     - **layer_a_has_artifact**：#{Map.get(r, :layer_a_has_artifact, false)}
     - **Layer-A（判断纪元主链）**：#{layer_md(r.layer_a)}
     - **Layer-B（直接 Toolbox.execute）**：#{layer_md(r.layer_b)}
@@ -541,34 +447,14 @@ defmodule I3NonceDriver do
 
   defp fix_path_hint(r) do
     cond do
-      r.layer_a.outcome == :fail and r.layer_b.outcome == :fail ->
-        """
+      r.layer_a.outcome != :pass and r.layer_b.outcome != :pass ->
+        "\n- **修复方向**：分别核定主 Agent 正式候选交付和独立工具执行的真实作者输入、Provider 响应和 item 字节，不能由任一层推断另一层成功。"
 
-        - **修复方向**（两层都 fail）：
-          1. **Layer-B 是根本违规**：`NovelApplication.Toolbox.execute/1` 必须接收 `result_fn` 参数，creative_generation 路径必须调用 `Gateway.complete`，并把 Provider 响应字节透传到 `ToolResult.output.items`
-          2. 删除 `NovelApplication.Toolbox.generate_creative_items/2` 中的所有 hardcoded items 分支
-          3. **Layer-A 是连锁问题**：修好 Layer-B 后，主链才能产出含 nonce 的 artifact
-          4. 同时检查 `DialogueGateway.creative_direction/2` 的中文关键词路由 — 应删除，direction 由 frame.tool_need 或 plan 决定
-          5. 参考 `docs/engineering/scenario-invariants.md` §2.3 + §5.2
-        """
+      r.layer_b.outcome != :pass ->
+        "\n- **修复方向**：核对 Toolbox 的实际执行请求和 Provider 原始响应、item 字节；不得在产品中补造标识符。"
 
-      r.layer_b.outcome == :fail ->
-        """
-
-        - **修复方向**（Layer-B fail）：Toolbox 工具运行时未透传用户输入到输出 —
-          1. `NovelApplication.Toolbox.execute/1` 接收 `result_fn`，creative_generation 调用 `Gateway.complete`
-          2. 解析 Provider 响应，字节透传到 `ToolResult.output.items`
-          3. 删除 `generate_creative_items/2` 的 hardcoded 分支
-          4. 参考 `docs/engineering/scenario-invariants.md` §2.3
-        """
-
-      r.layer_a.outcome == :fail ->
-        """
-
-        - **修复方向**（Layer-A fail）：判断纪元主链未透传 nonce 到 turn_result —
-          1. 确认执行简报/工具 prompt 包含作者原文（TurnExecutionService 创作简报组装）
-          2. 确认 Provider 响应解析路径不丢字段
-        """
+      r.layer_a.outcome != :pass ->
+        "\n- **修复方向**：核对主 Agent 实际上下文、原生请求和候选接收/正式交付事件；不得以回复或独立工具层通过代签。"
 
       true ->
         ""

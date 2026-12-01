@@ -22,13 +22,13 @@
 #   artifacts/scenario-invariants/i1.md
 #   artifacts/scenario-invariants/i1.json
 
+Code.require_file("main_chain.exs", __DIR__)
+
 defmodule I1CausalDriver do
   @moduledoc false
 
   alias NovelAgent.Provider.Execution
   alias NovelAgent.Provider.Result, as: ProviderResult
-  alias NovelApplication.AgentRunService
-  alias NovelApplication.DialoguePlanningService
 
   @cases [
     %{
@@ -95,7 +95,7 @@ defmodule I1CausalDriver do
         character_reader: &NovelPersistence.WorkArchiveRepo.characters/1
       }
 
-      case run_main_chain(input, provider_execution(result_fn)) do
+      case ScenarioInvariants.MainChain.run(input, provider_execution(result_fn)) do
         {:ok, turn_result} ->
           calls = Agent.get(trace_agent, & &1) |> Enum.reverse()
           evaluate(c, nonce, text, turn_result, calls)
@@ -122,71 +122,6 @@ defmodule I1CausalDriver do
   end
 
   defp provider_execution(result_fn), do: %Execution{result_fn: result_fn}
-
-  # ── 判断纪元主链（2026-07 帧退役批次 2）──
-  #
-  # DialogueGateway.handle_input（帧链）随帧纪元退役。真实主链与 Channel 同构：
-  # DialoguePlanningService.plan_agent_run 产 run spec → AgentRunService.start_bounded
-  # 跑判断循环（判断① → 能力 profile 执行 → Toolbox）→ 事件流取最终 turn_result。
-  # 判定语义（items 精确字节回溯 Provider 响应）不变。
-
-  @terminal_event_types [:run_completed, :awaiting_author, :run_failed]
-  @agent_run_timeout_ms 120_000
-
-  defp run_main_chain(input, provider_execution) do
-    with {:ok, spec} <-
-           DialoguePlanningService.plan_agent_run(
-             input,
-             NovelPersistence.WorkspaceContext.context_fetcher_with_query(),
-             provider_execution
-           ),
-         :ok <-
-           AgentRunService.subscribe_events(
-             spec.run_attrs.work_id,
-             spec.run_attrs.session_id
-           ),
-         {:ok, run_id} <-
-           AgentRunService.start_bounded(
-             spec.run_attrs,
-             interaction_input: spec.interaction_input,
-             interaction_store: spec.interaction_store,
-             next_step_planner: spec.next_step_planner
-           ) do
-      await_turn_result(run_id, [])
-    end
-  end
-
-  # Each artifact_created is a committed delivery; a later narrative reply is
-  # not a replacement for earlier candidates from this run.
-  defp await_turn_result(run_id, deliveries) do
-    receive do
-      {:agent_event, %{run_ref: ^run_id, event_type: :run_failed} = event} ->
-        {:error, {:run_failed, Map.get(event, :summary)}}
-
-      {:agent_event, %{run_ref: ^run_id, event_type: type} = event}
-      when type in [:artifact_created, :turn_result_ready] ->
-        case event_turn_result(event) do
-          nil -> {:error, :missing_delivery_result}
-          result -> await_turn_result(run_id, [result | deliveries])
-        end
-
-      {:agent_event, %{run_ref: ^run_id, event_type: type}}
-      when type in @terminal_event_types ->
-        {:ok, Enum.reverse(deliveries)}
-
-      {:agent_event, %{run_ref: ^run_id}} ->
-        await_turn_result(run_id, deliveries)
-    after
-      @agent_run_timeout_ms -> {:error, :agent_run_timeout}
-    end
-  end
-
-  defp event_turn_result(event) do
-    case Map.get(event, :payload) do
-      %{turn_result: turn_result} when is_map(turn_result) -> turn_result
-      _ -> nil
-    end
-  end
 
   defp compose_input(%{kind: :author_registration}, nonce) do
     "把这份设定直接存档为作品设定：主角靠账单推演天机（标识符 #{nonce}），第一卷从记账学徒写到执掌灵市。"

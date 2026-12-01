@@ -9,4 +9,5 @@ pre-commit:
         bash -c 'set -euo pipefail;
         source scripts/lib/test_env.sh;
         novel_test_db_prepare --dir "$(mktemp -d "${TMPDIR%/}/hook-i3.XXXXXX")" --quiet;
+        MIX_ENV=test mix run scripts/scenario_invariants/main_chain_test.exs;
         MIX_ENV=test mix run scripts/scenario_invariants/run_i3_nonce.exs'
