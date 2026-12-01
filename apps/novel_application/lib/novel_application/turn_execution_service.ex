@@ -1119,6 +1119,26 @@ defmodule NovelApplication.TurnExecutionService do
     end
   end
 
+  defp creative_authoring_task(%{
+         input:
+           %{native_candidate: %{task: %AuthoringTask{kind: :character_design} = task}} = input,
+         action: action,
+         frame: frame
+       }) do
+    with "character_design" <- capability_name(action),
+         :design_object <- task.operation_effect,
+         true <- task.author_words == author_words(input[:author_input]),
+         true <- task.scope.refs == ["work:" <> frame.workspace_id],
+         {:ok, :character_seed} <-
+           ToolOutputContract.normalize_artifact_type(
+             Map.get(task.output_contract, :artifact_type)
+           ) do
+      NovelCommon.AuthoringSemantics.validate(task)
+    else
+      _ -> {:error, {:authoring_task_invalid, :native_candidate_binding_conflict}}
+    end
+  end
+
   # 非 creative 工具（text_analysis / character_roster 等）不进入 creative provider，不需要 task。
   defp creative_authoring_task(%{
          input: %{native_candidate: %{task: %AuthoringTask{} = task}} = input,

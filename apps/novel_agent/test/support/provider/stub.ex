@@ -346,6 +346,31 @@ defmodule NovelAgent.Provider.Stub do
     end
   end
 
+  defp fixture_execution_result("execute", "character_design", prompt, text) do
+    cond do
+      PendingDialogueInput.character_directory_read_required?(prompt) ->
+        {"",
+         [
+           %{
+             name: "judgment_decision",
+             arguments: %{
+               action: "explore",
+               explore_request: %{tool: "archive_read", query: "characters"}
+             }
+           }
+         ]}
+
+      Enum.any?(WireToolFacts.specs(prompt), &(&1.name == "character_design")) ->
+        {brief, context} = extract_creative_parts(prompt)
+
+        {"",
+         [%{name: "character_design", arguments: %{items: [stub_character_item(brief, context)]}}]}
+
+      true ->
+        {judgment_narrative_content("reply", text), []}
+    end
+  end
+
   defp fixture_execution_result("execute", "prose_writing", prompt, text) do
     author = TestProviderPrompt.author_text(prompt)
     author = if author == "", do: judgment_author_input(text), else: author
@@ -846,26 +871,34 @@ defmodule NovelAgent.Provider.Stub do
     fp = input_fingerprint(user_excerpt)
 
     item =
-      %{
-        "item_id" => "stub_item_" <> fp <> "_1",
-        "title" => stub_creative_title(prompt_text, brief, fp),
-        "body" => stub_creative_body(prompt_text, brief, context),
-        "rationale" => stub_creative_rationale(prompt_text)
-      }
-      |> maybe_put_narrative_role(prompt_text, brief)
+      if character_seed_prompt?(prompt_text) do
+        stub_character_item(brief, context)
+      else
+        %{
+          "item_id" => "stub_item_" <> fp <> "_1",
+          "title" => stub_creative_title(prompt_text, brief, fp),
+          "body" => stub_creative_body(prompt_text, brief, context),
+          "rationale" => stub_creative_rationale(prompt_text)
+        }
+      end
 
     Jason.encode!([item])
   end
 
-  # character_seed 时按 user brief 中的角色类型词派生结构化叙事角色（fixture 确定性）。
-  defp maybe_put_narrative_role(item, prompt_text, brief) do
-    if character_seed_prompt?(prompt_text) do
-      case stub_narrative_role(brief) do
-        nil -> item
-        role -> Map.put(item, "narrative_role", role)
-      end
-    else
-      item
+  # 角色候选夹具由当前创作能力共享；不伪造独立 Writer 请求。
+  defp stub_character_item(brief, context) do
+    fp = [brief, context] |> Enum.reject(&(&1 == "")) |> Enum.join("\n") |> input_fingerprint()
+
+    item = %{
+      "item_id" => "stub_item_" <> fp <> "_1",
+      "title" => "沈砚 " <> String.slice(fp, 0, 4),
+      "body" => stub_character_body(brief, context),
+      "rationale" => "离线 fixture provider 生成的角色主档案草稿，未写入作品事实。"
+    }
+
+    case stub_narrative_role(brief) do
+      nil -> item
+      role -> Map.put(item, "narrative_role", role)
     end
   end
 

@@ -1659,6 +1659,7 @@ defmodule NovelAgent.Provider.SliceVerifyCharacterDesignJudgmentTest do
 
   alias NovelAgent.Provider.InferenceParams
   alias NovelAgent.Test.Provider.SliceVerify
+  alias NovelCommon.Contracts.ToolOutputContract
 
   defp prompt(author_text) do
     NovelTest.TestRequestIR.ir(
@@ -1669,27 +1670,29 @@ defmodule NovelAgent.Provider.SliceVerifyCharacterDesignJudgmentTest do
           operation: %{exploration: %{allowed: true, tools: ["archive_read"]}}
         })
       ],
-      tools: [NovelTest.TestRequestIR.tool("judgment_decision")]
+      tools: [
+        NovelTest.TestRequestIR.tool("judgment_decision"),
+        ToolOutputContract.character_creation_tool()
+      ]
     )
   end
 
-  test "AU09 回归：设计主角 → execute/character_design（空 roster 也能产候选）" do
+  test "AU09 回归：设计主角直接提交新角色候选（空 roster 也能产候选）" do
     author = "帮我设计一个主角，作为这部作品的核心人物。"
 
     assert {:ok, result} = SliceVerify.complete(nil, nil, prompt(author), %InferenceParams{})
-    assert [%{"name" => "judgment_decision", "arguments" => args}] = result.tool_calls
-
-    assert args["action"] == "execute"
-    assert args["capability"] == "character_design"
-    assert args["dialogue_goal"] == author
-    refute args["capability"] == "revise_character_profile"
+    assert [%{"name" => "character_design", "arguments" => %{items: [item]}}] = result.tool_calls
+    assert item.narrative_role == "PROTAGONIST"
+    assert item.body =~ author
+    assert result.content == ""
   end
 
   test "设计新角色不抢已有角色修订；指定已有先显式读取目录" do
     design = prompt("设计一个新主角")
     assert {:ok, design_result} = SliceVerify.complete(nil, nil, design, %InferenceParams{})
     [design_call] = design_result.tool_calls
-    assert design_call["arguments"]["capability"] == "character_design"
+    assert design_call["name"] == "character_design"
+    assert [%{narrative_role: "PROTAGONIST"}] = design_call["arguments"].items
 
     revise = prompt("指定老沈为主角")
     assert {:ok, revise_result} = SliceVerify.complete(nil, nil, revise, %InferenceParams{})
@@ -1856,6 +1859,7 @@ defmodule NovelAgent.Provider.SliceVerifyPendingDialogueTest do
   alias NovelAgent.Provider.InferenceParams
   alias NovelAgent.Test.Provider.SliceVerify
   alias NovelAgent.Test.Support.PendingDialogueInput
+  alias NovelCommon.Contracts.ToolOutputContract
 
   @source_text "把这份大纲直接存档为作品设定：主角沈砚经营旧书铺。校验标识c0e885d9a7c04aaa。"
   @revision_text "请修改现有候选，把沈砚改成林渡，其余内容和资料校验标识保留；生成修订候选，不要保存。"
@@ -1917,7 +1921,10 @@ defmodule NovelAgent.Provider.SliceVerifyPendingDialogueTest do
       ] ++
         older ++
         [NovelTest.TestRequestIR.scope(current_scope, %{scope_revision: version})],
-      tools: [NovelTest.TestRequestIR.tool("judgment_decision")],
+      tools: [
+        NovelTest.TestRequestIR.tool("judgment_decision"),
+        ToolOutputContract.character_creation_tool()
+      ],
       projection: %{tool_choice: "auto"}
     )
   end
@@ -2259,9 +2266,10 @@ defmodule NovelAgent.Provider.SliceVerifyPendingDialogueTest do
 
     assert {:ok, result} = SliceVerify.complete(nil, nil, prompt, %InferenceParams{})
 
-    assert decision = tool_call(result, "judgment_decision")
-    assert decision["arguments"]["action"] == "execute"
-    assert decision["arguments"]["capability"] == "character_design"
+    assert candidate = tool_call(result, "character_design")
+    assert [%{narrative_role: "PROTAGONIST"} = item] = candidate["arguments"].items
+    assert item.body =~ "林烬"
+    assert result.content == ""
     refute tool_call(result, "register_author_content")
   end
 

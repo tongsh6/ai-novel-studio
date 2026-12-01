@@ -522,25 +522,57 @@ export function continuationRequestChecks(records, durable) {
 
 export function characterRequestChecks(records, durable) {
   const factsList = requestFactsOf(records);
-  const judgment = stageBody(factsList, "judgment_decision");
-  const writer = stageBody(factsList, "submit_tentative_artifact");
-  const calls = canonicalCalls(durable?.messages).filter((name) =>
-    ["judgment_decision", "submit_tentative_artifact"].includes(name),
-  );
+  const [read, design] = factsList;
+  const calls = canonicalCalls(durable?.messages);
   const validations = canonicalValidations(durable?.messages);
+  const [readCall, designCall] = factsList.map((facts) => {
+    const response = facts.record?.response;
+    const calls = list(response?.body?.tool_calls);
+    return response?.status === "ok" && calls.length === 1 ? calls[0] : null;
+  });
+  const sameRun =
+    factsList.length === 2 && read?.ok && design?.ok &&
+    nonBlankId(read.run?.run_id) && read.run.run_id === design.run?.run_id &&
+    read.run.profile_ref === "judgment_loop_v1" &&
+    design.run?.profile_ref === "judgment_loop_v1";
+  const observations = requestResults(design, "observation");
+  const observation = observations.find((result) =>
+    result.call_id === readCall?.id && result.status === "ok" &&
+    result.content?.tool === "archive_read" && result.content?.query === "characters" &&
+    result.coverage?.kind === "directory" && result.coverage?.facet === "characters" &&
+    result.coverage?.work_id === read?.run?.work_id &&
+    Array.isArray(result.content?.facts?.characters),
+  );
+  const expectedCalls = [
+    { id: readCall?.id, name: "judgment_decision" },
+    { id: designCall?.id, name: "character_design" },
+  ];
+  const readFirst = Boolean(sameRun && readCall?.name === "judgment_decision" &&
+    readCall.arguments?.action === "explore" &&
+    readCall.arguments?.explore_request?.tool === "archive_read" &&
+    readCall.arguments?.explore_request?.query === "characters" && observation &&
+    same(observedStageCalls(design.messages), expectedCalls.slice(0, 1)));
 
   return {
     checks: {
-      judgment_and_writer_keep_strict_prefix: strictPrefix(judgment, writer),
-      writer_stage_only_offers_tentative_tool:
-        Boolean(writer) && same(bodyToolNames(writer), ["submit_tentative_artifact"]),
-      durable_checkpoint_keeps_judgment_and_writer:
-        same(calls, ["judgment_decision", "submit_tentative_artifact"]),
-      durable_checkpoint_closes_writer:
-        validations.some(
-          (result) =>
-            result.reason_code === "tentative_artifact_validated" && result.status === "passed",
-        ),
+      character_read_and_design_keep_strict_prefix: Boolean(sameRun &&
+        strictPrefix(read, design) && design.messages.length > read.messages.length &&
+        isObject(read.system) && isDeepStrictEqual(read.system, design.system)),
+      main_agent_reads_directory_before_design: readFirst,
+      main_agent_submits_character_without_writer: Boolean(sameRun &&
+        bodyToolNames(design).includes("character_design") &&
+        factsList.every((facts) => !bodyToolNames(facts).includes("submit_tentative_artifact")) &&
+        designCall?.name === "character_design" &&
+        list(designCall.arguments?.items).length > 0),
+      durable_checkpoint_keeps_read_and_design: Boolean(readFirst &&
+        nonBlankId(designCall?.id) &&
+        same(persistedStageCalls(durable?.messages), expectedCalls) &&
+        isDeepStrictEqual(resultBlocks(durable?.messages, "observation"), resultBlocks(design.messages, "observation"))),
+      durable_checkpoint_closes_character_design: Boolean(sameRun &&
+        designCall?.name === "character_design" &&
+        validations.length === 1 && validations[0].call_id === designCall.id &&
+        validations[0].reason_code === "tentative_artifact_validated" &&
+        validations[0].status === "passed"),
     },
     measured: {
       request_count: factsList.length,
@@ -619,7 +651,7 @@ export function characterOutcomeChecks({
   return {
     real_native_window_shows_tentative_character:
       visibleText.includes("角色设定草稿") &&
-      visibleText.includes("保存所选方案到作品档案"),
+      visibleText.includes("保存到作品档案"),
     author_visible_copy_has_no_internal_protocol_codes:
       authorVisibleCopySafe([visibleText]),
     recovered_same_durable_run:

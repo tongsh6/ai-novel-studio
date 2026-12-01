@@ -49,7 +49,12 @@ defmodule NovelApplication.DialoguePlanningService do
     TentativeArtifactSet
   }
 
-  @profile_routing_allowed_tools ["judgment", "world_building", "prose_writing"]
+  @profile_routing_allowed_tools [
+    "judgment",
+    "world_building",
+    "character_design",
+    "prose_writing"
+  ]
   @profile_routing_profile_ref "judgment_loop_v1"
   @character_allowed_tools ["character_roster", "character_design"]
   @character_profile_ref CharacterDesignWithContext.profile_ref()
@@ -448,7 +453,6 @@ defmodule NovelApplication.DialoguePlanningService do
   # @judgment_capability_profiles 是按能力分派 profile 的超集，作者可选目录仍以本列表为准）。
 
   @judgment_capability_profiles %{
-    "character_design" => :character_design_with_context,
     "character_evolution" => :character_evolution_with_context,
     "plot_outline" => :plot_outline_with_context
   }
@@ -1430,6 +1434,8 @@ defmodule NovelApplication.DialoguePlanningService do
 
   defp native_candidate_stage("world_building", :started), do: :world_building_started
   defp native_candidate_stage("world_building", :completed), do: :world_building_completed
+  defp native_candidate_stage("character_design", :started), do: :character_design_started
+  defp native_candidate_stage("character_design", :completed), do: :character_design_completed
   defp native_candidate_stage("prose_writing", :started), do: :prose_writing_started
   defp native_candidate_stage("prose_writing", :completed), do: :prose_writing_completed
 

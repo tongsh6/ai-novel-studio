@@ -241,7 +241,15 @@ defmodule NovelApplication.B33CP1ContextHygieneTest do
   @tag :r03_scope
   test "R03 稳定定义只在初始 Base，允许集与探索预算更新不复制或重写目录" do
     author_text = "比较两种叙事方案。"
-    run = scope_run("w-b33", author_text, "catalog")
+
+    run =
+      scope_run("w-b33", author_text, "catalog")
+      |> put_in([Access.key!(:authority_scope), :allowed_tools], [
+        "judgment",
+        "character_design",
+        "prose_writing"
+      ])
+
     input = protocol_input(context(), run, author_text)
 
     input =
@@ -253,6 +261,9 @@ defmodule NovelApplication.B33CP1ContextHygieneTest do
       end)
 
     assert {:ok, before} = JudgmentProtocol.transcript_for_production(input)
+
+    assert AuthoringTranscript.current_scope(before).content["operation"]["available_operations"] ==
+             ["character_design", "prose_writing"]
 
     changed =
       input
@@ -281,7 +292,7 @@ defmodule NovelApplication.B33CP1ContextHygieneTest do
     assert stable_text =~ definition
     assert stable_text =~ "chapter_read"
     scope = AuthoringTranscript.current_scope(after_change).content
-    assert scope["operation"]["available_operations"] == ["character_design"]
+    assert scope["operation"]["available_operations"] == []
     assert scope["operation"]["exploration"]["allowed"] == false
     assert scope["operation"]["exploration"]["tools"] == []
 
@@ -364,7 +375,15 @@ defmodule NovelApplication.B33CP1ContextHygieneTest do
   @tag :r03_scope
   test "R03 固定目录里仍有能力定义，当前许可收回后真实 execute 仍被拒绝" do
     author_text = "请执行写作任务。"
-    run = scope_run("w-b33", author_text, "revoke")
+
+    run =
+      scope_run("w-b33", author_text, "revoke")
+      |> put_in([Access.key!(:authority_scope), :allowed_tools], [
+        "judgment",
+        "character_design",
+        "prose_writing"
+      ])
+
     input = protocol_input(context(), run, author_text)
     assert {:ok, before} = JudgmentProtocol.transcript_for_production(input)
 

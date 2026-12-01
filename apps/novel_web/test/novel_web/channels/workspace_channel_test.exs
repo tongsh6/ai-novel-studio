@@ -296,8 +296,17 @@ defmodule NovelWeb.WorkspaceChannelTest do
     assert profile_ref == "judgment_loop_v1"
 
     assert_push(
+      "turn_result",
+      %{
+        agent_run: %{run_id: ^run_id},
+        tool_result: %{tool_name: "character_design", status: :succeeded}
+      },
+      @agent_run_timeout
+    )
+
+    assert_push(
       "agent_run_state",
-      %{run_id: ^run_id, profile_ref: "character_design_with_context_v1", status: "completed"},
+      %{run_id: ^run_id, profile_ref: "judgment_loop_v1", status: "completed"},
       @agent_run_timeout
     )
 

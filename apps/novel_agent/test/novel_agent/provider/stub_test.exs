@@ -5,6 +5,7 @@ defmodule NovelAgent.Provider.StubTest do
   alias NovelAgent.Provider.InferenceParams
   alias NovelAgent.Provider.Result
   alias NovelAgent.Provider.Stub
+  alias NovelCommon.Contracts.ToolOutputContract
   alias NovelCommon.RequestIR
   alias NovelTest.TestRequestIR
 
@@ -115,10 +116,11 @@ defmodule NovelAgent.Provider.StubTest do
       TestRequestIR.ir(
         [
           TestRequestIR.base("旧说明曾提及 continuation_decision 和 AgentRun 计划起草器。"),
-          TestRequestIR.author("先看看现有角色阵容，然后设计一个反派")
+          TestRequestIR.author("设计一个反派，作为下一阶段的冲突来源")
         ],
         tools: [
           TestRequestIR.tool("judgment_decision"),
+          ToolOutputContract.character_creation_tool(),
           TestRequestIR.tool("agent_plan_draft"),
           TestRequestIR.tool("ask_author")
         ],
@@ -126,10 +128,13 @@ defmodule NovelAgent.Provider.StubTest do
       )
 
     assert {:ok, result} = Stub.complete(stub, nil, prompt, %InferenceParams{})
-    assert [%{name: "judgment_decision", arguments: arguments}] = result.tool_calls
-    assert arguments.action == "execute"
-    assert arguments.capability == "character_design"
-    assert is_binary(result.content) and result.content != ""
+
+    assert [%{name: "character_design", arguments: %{items: [item]} = arguments}] =
+             result.tool_calls
+
+    assert item["narrative_role"] == "ANTAGONIST"
+    assert item["body"] =~ "冲突来源"
+    assert result.content == ""
     refute Map.has_key?(arguments, :author_reasoning)
     refute Map.has_key?(arguments, :reason)
   end

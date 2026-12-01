@@ -259,7 +259,7 @@ async function driveCharacterDesign(config) {
   const result = await pollRecoveredResult(identity);
   await harness.runStep("maintenance", "character_candidate_visible", () =>
     harness.pollAx(
-      (text) => text.includes("角色设定草稿") && text.includes("保存所选方案到作品档案"),
+      (text) => text.includes("角色设定草稿") && text.includes("保存到作品档案"),
       45_000,
       "b71:character-candidate",
     ),

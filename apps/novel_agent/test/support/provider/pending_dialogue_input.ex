@@ -29,6 +29,19 @@ defmodule NovelAgent.Test.Support.PendingDialogueInput do
     }
   end
 
+  @doc "Test providers request the actual roster before a compound read-then-design turn."
+  def character_directory_read_required?(prompt) do
+    author = author_text(prompt)
+
+    exploration =
+      get_in(TestProviderPrompt.scope_content(prompt) || %{}, ["operation", "exploration"]) || %{}
+
+    String.contains?(author, ["角色阵容", "已有角色", "现有角色"]) and
+      String.contains?(author, ["先看看", "先核对", "先读取"]) and
+      exploration["allowed"] == true and "archive_read" in (exploration["tools"] || []) and
+      is_nil(TestProviderPrompt.archive_directory_entries(prompt, "characters"))
+  end
+
   @doc "Deterministic fixture decision to disclose unresolved review, without writing or asking an unrelated question."
   def quality_feedback_reply(prompt) do
     case get_in(TestProviderPrompt.scope_content(prompt) || %{}, ["operation", "quality_feedback"]) do

@@ -9,6 +9,111 @@ defmodule NovelApplication.AgentRunCharacterDesignFlowTest do
   alias NovelCommon.RequestIR
   alias NovelTest.TestProviderPrompt
 
+  test "新角色创作由同一主 Agent 直接交付，保留独立候选与原始字节" do
+    parent = self()
+    {:ok, work} = NovelApplication.WorkService.create(%{"title" => "统一角色创作"})
+    {:ok, session} = NovelPersistence.WorkSessionRepo.ensure_active_for_work(work.id)
+    text = "为这部作品设计两个有不同作用的角色，只给待审候选。"
+
+    items = [
+      %{
+        item_id: "direct-role-one",
+        title: " 林舟 ",
+        body: "  他欠下一笔旧债。\r\n",
+        narrative_role: "PROTAGONIST"
+      },
+      %{item_id: "direct-role-two", title: "顾衡", body: "他掌管渡口。", narrative_role: "SUPPORTING"}
+    ]
+
+    call = %{id: "direct-characters", name: "character_design", arguments: %{items: items}}
+
+    execution = %Execution{
+      result_fn: fn prompt ->
+        send(parent, {:main_character_request, prompt})
+        {:ok, TestAgenticLoopFixtures.judgment_response("", [call], "pc-main-characters")}
+      end
+    }
+
+    input = %{
+      text: text,
+      workspace_id: work.id,
+      work_id: work.id,
+      session_id: session.id,
+      turn_id: "turn-native-character",
+      interaction_store: &NovelPersistence.InteractionLifecycle.call/2
+    }
+
+    assert {:ok, spec} =
+             DialoguePlanningService.plan_agent_run(
+               input,
+               NovelPersistence.WorkspaceContext.context_fetcher_with_query(),
+               execution
+             )
+
+    attrs =
+      spec.run_attrs
+      |> put_in([:budget, :max_provider_calls], 1)
+      |> NovelApplication.TestAgentEventRelay.observe(fn event ->
+        send(parent, {:agent_event, event.event_type, event})
+      end)
+
+    assert {:ok, run_id} =
+             AgentRunService.start_bounded(attrs,
+               next_step_planner: spec.next_step_planner,
+               interaction_input: spec.interaction_input,
+               interaction_store: spec.interaction_store
+             )
+
+    NovelApplication.TestAgentRunCleanup.register_run(run_id)
+
+    assert_receive {:main_character_request, request}, 2_000
+    assert "character_design" in Enum.map(request.tools, & &1.name)
+    assert request.run.run_id == run_id
+    assert TestProviderPrompt.author_text(request) == text
+
+    receive do
+      {:agent_event, terminal, event}
+      when terminal in [:run_completed, :run_failed, :run_cancelled, :awaiting_author] ->
+        assert terminal == :run_completed, inspect(event.reason_codes)
+    after
+      5_000 -> flunk("character creation did not reach a terminal state")
+    end
+
+    assert {:ok, state} = AgentRunService.state(run_id)
+    assert state.run.profile_ref == "judgment_loop_v1"
+    assert state.run.status == :completed
+    assert state.run.consumed_budget.provider_calls == 1
+    assert state.run.consumed_budget.tool_calls == 1
+    refute_receive {:main_character_request, _}, 20
+
+    result = state.final_turn_result
+    assert result.tool_result.tool_name == "character_design"
+    assert result.truthfulness.production_write_performed == false
+    assert result.truthfulness.artifact_adopted == false
+
+    assert Enum.map(
+             result.tool_result.output.items,
+             &Map.take(&1, [:item_id, :title, :body, :narrative_role])
+           ) == items
+
+    assert length(result.adoption_state.pending) == 2
+
+    assert Enum.all?(
+             result.adoption_state.pending,
+             &(&1.artifact_type == :character_seed and &1.adoption_status == "TENTATIVE")
+           )
+
+    assert {:ok, restored} = NovelApplication.WorkSessionService.show(work.id, session.id)
+    assert length(restored.pending_adoptions) == 2
+
+    assert {:ok, transcript} =
+             AuthoringTranscript.to_request_ir(state.stage_state.judgment_transcript)
+
+    assert transcript.system == request.system
+    assert Enum.take(transcript.messages, length(request.messages)) == request.messages
+    assert {:ok, []} = RequestIR.pending_call_ids(transcript)
+  end
+
   test "bounded roster-to-character-design run executes two re-gated steps and keeps artifact tentative" do
     parent = self()
     {:ok, prompts} = Agent.start_link(fn -> [] end)

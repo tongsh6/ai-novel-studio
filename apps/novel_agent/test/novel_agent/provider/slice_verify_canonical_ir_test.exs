@@ -168,16 +168,25 @@ defmodule NovelAgent.Provider.SliceVerifyCanonicalFullReadTest do
   @tag :r05_response_protocol
   test "判断执行、登记与能力缺口只在同响应 content 交付作者说明" do
     for {input, expected} <- [
-          {"帮我设计一个新主角，名叫林渡。", "judgment_decision"},
+          {"帮我设计一个新主角，名叫林渡。", "character_design"},
           {"把已有角色的叙事身份从配角改为主角", "report_capability_gap"},
           {"把这段原文存档：主角经营旧书铺。", "register_author_content"}
         ] do
       assert {:ok, result} =
                SliceVerify.complete(nil, nil, judgment_request(input), %InferenceParams{})
 
-      assert is_binary(result.content) and result.content != ""
       [call] = result.tool_calls |> Jason.encode!() |> Jason.decode!()
       assert call["name"] == expected
+
+      if expected == "character_design" do
+        assert result.content == ""
+        assert [%{"title" => title, "body" => body}] = call["arguments"]["items"]
+        assert title != ""
+        assert body != ""
+      else
+        assert is_binary(result.content) and result.content != ""
+      end
+
       refute Map.has_key?(call["arguments"], "author_reasoning")
       refute Map.has_key?(call["arguments"], "reason")
     end
@@ -336,6 +345,7 @@ defmodule NovelAgent.Provider.SliceVerifyCanonicalFullReadTest do
         Enum.map(
           [
             "judgment_decision",
+            "character_design",
             "agent_plan_draft",
             "ask_author",
             "report_capability_gap",

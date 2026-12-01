@@ -370,7 +370,12 @@ defmodule NovelApplication.JudgmentInitialSnapshotTest do
     assert first.tools ==
              Enum.reject(
                JudgmentToolContract.tools(:judgment),
-               &(&1.name in ["world_building", "prose_writing", "revise_pending_artifact"])
+               &(&1.name in [
+                   "world_building",
+                   "character_design",
+                   "prose_writing",
+                   "revise_pending_artifact"
+                 ])
              )
 
     assert RequestIR.Tools.tool_choice(first) == "auto"
@@ -408,7 +413,9 @@ defmodule NovelApplication.JudgmentInitialSnapshotTest do
       # Fixed definitions remain stable; only currently granted tools are sent.
       assert Enum.map(ir.tools, & &1.name) ==
                JudgmentToolContract.tools(:judgment)
-               |> Enum.reject(&(&1.name in ["world_building", "revise_pending_artifact"]))
+               |> Enum.reject(
+                 &(&1.name in ["world_building", "character_design", "revise_pending_artifact"])
+               )
                |> Enum.map(& &1.name)
 
       assert RequestIR.Tools.tool_choice(ir) == "auto"

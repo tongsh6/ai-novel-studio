@@ -498,13 +498,13 @@ defmodule NovelApplication.JudgmentPlanProtocolTest do
                  response("作者明确要求", [
                    call("judgment_decision", %{
                      "action" => "execute",
-                     "capability" => "character_design",
-                     "dialogue_goal" => "写章"
+                     "capability" => "plot_outline",
+                     "dialogue_goal" => "规划大纲"
                    })
                  ])
                ]),
                %{},
-               input(capabilities: ["character_design"])
+               input(capabilities: ["plot_outline"])
              )
   end
 

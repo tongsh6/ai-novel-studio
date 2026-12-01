@@ -842,13 +842,24 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
       protagonist_question_prompt?(prompt_text) ->
         protagonist_question_result(source, ir)
 
-      # AU09：设计/创建新角色（含「帮我设计一个主角…」）→ execute character_design；
+      # AU09：设计/创建新角色直接返回主 Agent 的 character_design 候选；
       # B29 已有角色修订分支先匹配，protagonist 查询分支先匹配，设计新角色不抢。
       character_design_request_prompt?(prompt_text) ->
-        judgment_character_design_result(prompt_text)
+        character_design_or_read(source)
 
       true ->
         chapter_revision_or_b34_judgment_result(prompt_text, input, ir, source)
+    end
+  end
+
+  defp character_design_or_read(source) do
+    if PendingDialogueInput.character_directory_read_required?(source) do
+      judgment_explore_decision_result(source, %{
+        "tool" => "archive_read",
+        "query" => "characters"
+      })
+    else
+      judgment_character_design_result(source)
     end
   end
 
@@ -1181,13 +1192,18 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
 
     content =
       case {name, payload} do
-        {"world_building", _} -> ""
-        {"prose_writing", _} -> ""
-        {"ask_author", _} -> ""
-        {"agent_plan_draft", _} -> ""
-        {"judgment_decision", %{action: "explore"}} -> ""
-        {"judgment_decision", %{"action" => "explore"}} -> ""
-        _ -> text
+        {name, _}
+        when name in ~w(world_building character_design prose_writing ask_author agent_plan_draft) ->
+          ""
+
+        {"judgment_decision", %{action: "explore"}} ->
+          ""
+
+        {"judgment_decision", %{"action" => "explore"}} ->
+          ""
+
+        _ ->
+          text
       end
 
     %{result | content: content, tool_calls: calls}
@@ -1253,6 +1269,14 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
          source
        ),
        do: {"world_building", world_candidate_arguments(judgment_author_input(source))}
+
+  defp fixture_execution_operation(
+         %{"action" => "execute", "capability" => "character_design"},
+         source
+       ) do
+    {brief, context} = creative_prompt_parts(source)
+    {"character_design", %{items: character_creation_items(brief, context)}}
+  end
 
   defp fixture_execution_operation(
          %{"action" => "execute", "capability" => "prose_writing"} = args,
@@ -2605,8 +2629,8 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
 
       # AU-09：作者明确要多个角色候选（“两个/几个/候选/不同方向”）时确定性产出 2 条独立候选，
       # 让逐候选采纳 slice 在离线 provider 下也能演练；普通“设计一个角色”仍单条。
-      multi_character_candidate_prompt?(materials, brief) ->
-        character_candidate_items(materials, brief, context)
+      character_seed_prompt?(materials) ->
+        character_creation_items(brief, context)
 
       # AU-09：角色演化记忆草稿（采纳后写角色记忆，非主档案）。
       character_evolution_seed_prompt?(materials) ->
@@ -3108,23 +3132,47 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     }
   end
 
-  defp multi_character_candidate_prompt?(prompt, brief) do
-    character_seed_prompt?(prompt) and
-      contains_any?(to_string(brief), [
-        "两个",
-        "二个",
-        "两位",
-        "几个",
-        "多个",
-        "数个",
-        "多位",
-        "候选",
-        "不同方向"
-      ])
+  defp multi_character_request?(brief) do
+    contains_any?(to_string(brief), [
+      "两个",
+      "二个",
+      "两位",
+      "几个",
+      "多个",
+      "数个",
+      "多位",
+      "候选",
+      "不同方向"
+    ])
+  end
+
+  defp character_creation_items(brief, context) do
+    if multi_character_request?(brief) do
+      character_candidate_items(brief, context)
+    else
+      fingerprint =
+        [brief, context]
+        |> Enum.reject(&(&1 == ""))
+        |> Enum.join("\n")
+        |> :erlang.phash2()
+        |> Integer.to_string(36)
+
+      [
+        put_character_narrative_role(
+          %{
+            item_id: "slice_item_#{fingerprint}_1",
+            title: "沈砚 #{String.slice(fingerprint, 0, 4)}",
+            body: character_body(brief, context),
+            rationale: "根据本次作者输入生成角色主档案草稿，未写入作品事实。"
+          },
+          brief
+        )
+      ]
+    end
   end
 
   # 两条取向明显不同、各自独立可采纳的角色候选（item_id/标题各不相同，便于逐项采纳断言）。
-  defp character_candidate_items(prompt, brief, context) do
+  defp character_candidate_items(brief, context) do
     fingerprint = [brief, context] |> Enum.join("\n") |> :erlang.phash2() |> Integer.to_string(36)
     suffix = String.slice(fingerprint, 0, 4)
 
@@ -3142,7 +3190,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
         rationale: "候选二：游离于秩序之外的线人方向。"
       }
     ]
-    |> Enum.map(&maybe_put_narrative_role(&1, prompt, brief))
+    |> Enum.map(&put_character_narrative_role(&1, brief))
   end
 
   defp outline_plan_prompt?(prompt),
@@ -3154,12 +3202,16 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
   # character_seed 草稿按 user brief 中的角色类型词派生结构化叙事角色（确定性 fixture）。
   defp maybe_put_narrative_role(item, prompt, brief) do
     if character_seed_prompt?(prompt) do
-      case brief_narrative_role(to_string(brief)) do
-        nil -> item
-        role -> Map.put(item, :narrative_role, role)
-      end
+      put_character_narrative_role(item, brief)
     else
       item
+    end
+  end
+
+  defp put_character_narrative_role(item, brief) do
+    case brief_narrative_role(to_string(brief)) do
+      nil -> item
+      role -> Map.put(item, :narrative_role, role)
     end
   end
 
@@ -4531,22 +4583,15 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     end
   end
 
-  defp judgment_character_design_result(prompt) do
-    author_text = judgment_author_input(prompt)
+  defp judgment_character_design_result(source) do
+    {brief, context} = creative_prompt_parts(source)
 
-    narrative =
-      "我会按你的要求设计一个待采纳的角色候选，并说明角色的叙事身份，确认前不会写入作品事实。"
-
-    Result.new(narrative, nil,
+    Result.new("", nil,
       tool_calls: [
         %{
-          "id" => "call_judgment_decision",
-          "name" => "judgment_decision",
-          "arguments" => %{
-            "action" => "execute",
-            "capability" => "character_design",
-            "dialogue_goal" => author_text
-          }
+          "id" => "call_character_design",
+          "name" => "character_design",
+          "arguments" => %{items: character_creation_items(brief, context)}
         }
       ]
     )

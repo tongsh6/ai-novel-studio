@@ -91,7 +91,7 @@ defmodule NovelApplication.JudgmentOperationContractTest do
   end
 
   test "固定目录中的作者称谓不授予当前 Scope 未开放的能力" do
-    assert_capability_correction("plot_outline", "character_design")
+    assert_capability_correction("plot_outline", "character_evolution")
   end
 
   test "作者称谓不能替代 capability 机器标识且仍在原两次预算内纠正" do
@@ -181,8 +181,8 @@ defmodule NovelApplication.JudgmentOperationContractTest do
           {"foreign-ref", "target_ref_field_conflict"},
           {nil, "invalid_tool_arguments"}
         ] do
-      invalid = execute_call(Map.put(%{"capability" => "character_design"}, field, value))
-      corrected = %{execute_call(%{"capability" => "character_design"}) | id: "target-clean"}
+      invalid = execute_call(Map.put(%{"capability" => "plot_outline"}, field, value))
+      corrected = %{execute_call(%{"capability" => "plot_outline"}) | id: "target-clean"}
 
       assert {:ok, judgment} =
                JudgmentProtocol.request_judgment(
@@ -191,7 +191,7 @@ defmodule NovelApplication.JudgmentOperationContractTest do
                    judgment_response("按作者要求提出候选。", [corrected], "target-clean")
                  ]),
                  %{},
-                 judgment_input(capabilities: ["character_design"])
+                 judgment_input(capabilities: ["plot_outline"])
                )
 
       assert judgment.action == "execute"
@@ -234,7 +234,7 @@ defmodule NovelApplication.JudgmentOperationContractTest do
   test "多余旧章引用不能把普通候选或新建能力纠错成已采纳内容修订" do
     for args <- [
           %{"capability" => "revise_pending_artifact", "pending_artifact_ref" => "as_real"},
-          %{"capability" => "character_design"}
+          %{"capability" => "plot_outline"}
         ] do
       invalid = execute_call(Map.put(args, "target_chapter_ref", "chapter:foreign"))
       corrected = %{execute_call(args) | id: "legacy-target-removed"}

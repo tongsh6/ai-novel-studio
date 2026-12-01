@@ -88,6 +88,7 @@ defmodule NovelApplication.DialoguePlanningServiceTest do
     assert spec.run_attrs.authority_scope.allowed_tools == [
              "judgment",
              "world_building",
+             "character_design",
              "prose_writing"
            ]
 
@@ -415,44 +416,25 @@ defmodule NovelApplication.DialoguePlanningServiceTest do
     assert turn_result.assistant_message.text == narrative
   end
 
-  test "复合角色任务在 AgentRun 内路由到角色 profile" do
-    {_spec, routed_run, _route_result} =
-      assert_user_message_routes_to(
-        %{
-          text: "先看看现有角色阵容，然后设计一个反派",
-          workspace_id: "ws-character",
-          work_id: "work-character",
-          session_id: "session-character",
-          turn_id: "turn-character"
-        },
-        "character_design_with_context_v1"
-      )
-
-    assert routed_run.authority_scope.allowed_tools == ["character_roster", "character_design"]
-  end
-
-  test "无过程说明的合法判断进入角色执行路由，不生成虚假模型叙事" do
+  test "新角色的旧 execute 路由被拒绝，不切换专业 profile" do
     input = %{
-      text: "设计一个调查员角色。",
-      workspace_id: "ws-character-no-narrative",
-      work_id: "work-character-no-narrative",
-      session_id: "session-character-no-narrative",
-      turn_id: "turn-character-no-narrative"
+      text: "先看看现有角色阵容，然后设计一个反派",
+      workspace_id: "ws-character",
+      work_id: "work-character",
+      session_id: "session-character",
+      turn_id: "turn-character"
     }
 
-    provider = judgment_execution("execute", "character_design", narrative: nil)
-    assert {:ok, spec} = DialoguePlanningService.plan_agent_run(input, nil, provider)
-    {:ok, run} = AgentRun.new(spec.run_attrs)
-    {_context, result} = drive_judgment(spec, run, fn event -> send(self(), {:stage, event}) end)
-    assert result.provider_call_count == 1
-    assert result.run_patch.profile_ref == "character_design_with_context_v1"
-    assert [%{summary: "已形成执行判断。"}] = result.observations
+    for narrative <- [nil, "先核对已有角色。"] do
+      provider = judgment_execution("execute", "character_design", narrative: narrative)
+      assert {:ok, spec} = DialoguePlanningService.plan_agent_run(input, nil, provider)
+      {:ok, run} = AgentRun.new(spec.run_attrs)
+      assert run.profile_ref == "judgment_loop_v1"
+      assert "character_design" in run.authority_scope.allowed_tools
 
-    assert_received {:stage,
-                     %{event_type: :judgment_decided, visibility: :developer, payload: payload}}
-
-    assert payload.author_narrative == nil
-    assert payload.author_narrative_source == nil
+      {_context, result} = Fixtures.drive_judgment_result(spec, run, fn _ -> :ok end)
+      assert {:error, {:judgment_protocol_violation, :direct_candidate_required}, _} = result
+    end
   end
 
   test "user_message 判断不接受客户端 profile_ref 覆盖" do
@@ -647,7 +629,13 @@ defmodule NovelApplication.DialoguePlanningServiceTest do
     assert {:ok, spec} = DialoguePlanningService.plan_agent_run(input, nil, execution)
     {:ok, run} = AgentRun.new(spec.run_attrs)
     assert run.profile_ref == "judgment_loop_v1"
-    assert run.authority_scope.allowed_tools == ["judgment", "world_building", "prose_writing"]
+
+    assert run.authority_scope.allowed_tools == [
+             "judgment",
+             "world_building",
+             "character_design",
+             "prose_writing"
+           ]
 
     {_context_result, result} = Fixtures.drive_judgment_result(spec, run, fn _ -> :ok end)
 
@@ -671,6 +659,7 @@ defmodule NovelApplication.DialoguePlanningServiceTest do
     assert spec.run_attrs.authority_scope.allowed_tools == [
              "judgment",
              "world_building",
+             "character_design",
              "prose_writing"
            ]
 

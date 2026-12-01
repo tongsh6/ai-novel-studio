@@ -597,9 +597,9 @@ defmodule NovelApplication.JudgmentProtocolTest do
   end
 
   test "合法执行不以可选过程说明为准入条件，保留原始调用与执行依据" do
-    args = %{action: "execute", capability: "character_design", dialogue_goal: "设计人物"}
+    args = %{action: "execute", capability: "plot_outline", dialogue_goal: "规划大纲"}
     call = judgment_call("judgment_decision", args)
-    input = judgment_input(capabilities: ["character_design"])
+    input = judgment_input(capabilities: ["plot_outline"])
 
     for content <- [nil, ""] do
       response = judgment_response(content, [call], "execute-no-narrative")
@@ -608,7 +608,7 @@ defmodule NovelApplication.JudgmentProtocolTest do
                JudgmentProtocol.request_judgment(execution([response]), %{}, input)
 
       assert judgment.action == "execute"
-      assert judgment.capability == "character_design"
+      assert judgment.capability == "plot_outline"
       assert judgment.dialogue_goal == args.dialogue_goal
       assert judgment.provider_call_count == 1
       assert judgment.narrative == nil
@@ -644,8 +644,8 @@ defmodule NovelApplication.JudgmentProtocolTest do
     call =
       judgment_call("judgment_decision", %{
         action: "execute",
-        capability: "character_design",
-        dialogue_goal: "设计人物"
+        capability: "character_evolution",
+        dialogue_goal: "规划角色演化"
       })
 
     assert {:error, {:judgment_protocol_violation, :capability_not_available}, _} =
@@ -671,8 +671,8 @@ defmodule NovelApplication.JudgmentProtocolTest do
     call =
       judgment_call("judgment_decision", %{
         action: "execute",
-        capability: "character_design",
-        dialogue_goal: "设计人物"
+        capability: "plot_outline",
+        dialogue_goal: "规划大纲"
       })
 
     text = "  让调查员从一张旧账单发现矛盾。\n"
@@ -685,7 +685,7 @@ defmodule NovelApplication.JudgmentProtocolTest do
                JudgmentProtocol.request_judgment(
                  execution([bad, good]),
                  %{},
-                 judgment_input(capabilities: ["character_design"])
+                 judgment_input(capabilities: ["plot_outline"])
                )
 
       assert judgment.provider_call_count == 2
@@ -1706,19 +1706,19 @@ defmodule NovelApplication.JudgmentProtocolTest do
     bad =
       judgment_call("judgment_decision", %{
         "action" => "execute",
-        "capability" => "character_design",
-        "dialogue_goal" => "写章",
+        "capability" => "plot_outline",
+        "dialogue_goal" => "规划大纲",
         "explore_request" => %{"tool" => "chapter_read", "query" => "第01章"}
       })
 
     good =
       judgment_call("judgment_decision", %{
         "action" => "execute",
-        "capability" => "character_design",
-        "dialogue_goal" => "写章"
+        "capability" => "plot_outline",
+        "dialogue_goal" => "规划大纲"
       })
 
-    opts = [capabilities: ["character_design"]]
+    opts = [capabilities: ["plot_outline"]]
 
     assert {:ok, judgment} =
              JudgmentProtocol.request_judgment(
@@ -1728,8 +1728,8 @@ defmodule NovelApplication.JudgmentProtocolTest do
              )
 
     assert judgment.action == "execute"
-    assert judgment.capability == "character_design"
-    assert judgment.dialogue_goal == "写章"
+    assert judgment.capability == "plot_outline"
+    assert judgment.dialogue_goal == "规划大纲"
     assert judgment.provider_call_count == 2
 
     assert_receive {:provider_request, _first}
@@ -2101,10 +2101,8 @@ defmodule NovelApplication.JudgmentProtocolTest do
 
     refute Map.has_key?(scope["facts"], "characters")
 
-    assert scope["operation"]["available_operations"] == [
-             "revise_character_profile",
-             "character_design"
-           ]
+    assert scope["operation"]["available_operations"] == ["revise_character_profile"]
+    refute Enum.any?(request.tools, &(&1.name == "character_design"))
 
     refute content =~ "character:11111111-1111-1111-1111-111111111111"
     refute content =~ "灯楼查账人"
@@ -2515,24 +2513,28 @@ defmodule NovelApplication.JudgmentProtocolTest do
     design_input =
       judgment_input(capabilities: ["character_design"])
       |> Map.put(:author_text, "帮我设计一个配角。")
+      |> Map.update!(:options, fn opts ->
+        Keyword.update!(opts, :plan_run, fn run ->
+          put_in(run.authority_scope.allowed_tools, ["judgment", "character_design"])
+        end)
+      end)
+
+    items = [%{item_id: "new-support", title: "配角", body: "守桥人。", narrative_role: "SUPPORTING"}]
 
     assert {:ok, design} =
              JudgmentProtocol.request_judgment(
                execution([
-                 judgment_response("角色候选", [
-                   judgment_call("judgment_decision", %{
-                     "action" => "execute",
-                     "capability" => "character_design",
-                     "dialogue_goal" => "设计一个配角"
-                   })
-                 ])
+                 judgment_response("", [judgment_call("character_design", %{items: items})])
                ]),
                %{},
                design_input
              )
 
-    assert design.action == "execute"
+    assert design.action == "submit_candidate"
     assert design.capability == "character_design"
+
+    assert design.native_candidate.provider_result.tool_calls |> hd() |> Map.fetch!(:arguments) ==
+             %{items: items}
 
     revise_input =
       judgment_input(
@@ -2707,8 +2709,12 @@ defmodule NovelApplication.JudgmentProtocolTest do
       refute Map.has_key?(arguments, :dialogue_goal)
     end
 
-    test "IR 判断请求保留角色设计执行路由" do
-      assert_ir_execute_route("先看看现有角色阵容，然后设计一个反派", "character_design")
+    test "IR 判断请求的角色候选工具受真实运行权限约束" do
+      prompt =
+        judgment_input(capabilities: ["character_design"])
+        |> JudgmentProtocol.request_for_production()
+
+      refute Enum.any?(prompt.tools, &(&1.name == "character_design"))
     end
 
     test "IR 判断请求由原生正文工具直接提交首稿，未绑定章不猜目标" do
@@ -2726,8 +2732,8 @@ defmodule NovelApplication.JudgmentProtocolTest do
       assert result.content in [nil, ""]
     end
 
-    test "真实 protocol_input 的 IR 请求保留角色设计执行路由" do
-      author_text = "先看看现有角色阵容，然后设计一个反派"
+    test "真实 protocol_input 的 IR 请求直接提交角色候选" do
+      author_text = "设计一个反派，作为下一阶段的冲突来源"
 
       {:ok, run} =
         AgentRun.new(%{
@@ -2757,31 +2763,20 @@ defmodule NovelApplication.JudgmentProtocolTest do
 
       assert prompt.ir_version == RequestIR.ir_version()
       assert {:ok, result} = SliceVerify.complete(nil, nil, prompt, %{})
-      assert [call] = result.tool_calls
-      arguments = Map.get(call, "arguments") || Map.get(call, :arguments)
-      assert Map.get(arguments, "action") == "execute"
-      assert Map.get(arguments, "capability") == "character_design"
+
+      assert [%{"name" => "character_design", "arguments" => %{items: [item]}}] =
+               result.tool_calls
+
+      assert item.narrative_role == "ANTAGONIST"
+      assert result.content in [nil, ""]
 
       assert {:ok, stub_result} = Stub.complete(nil, nil, prompt, %{})
-      assert [stub_call] = stub_result.tool_calls
-      assert stub_call.name == "judgment_decision"
-      assert stub_call.arguments.action == "execute"
-      assert stub_call.arguments.capability == "character_design"
-    end
 
-    defp assert_ir_execute_route(author_text, capability) do
-      prompt =
-        judgment_input()
-        |> Map.put(:author_text, author_text)
-        |> JudgmentProtocol.request_for_production()
+      assert [%{name: "character_design", arguments: %{items: [stub_item]}}] =
+               stub_result.tool_calls
 
-      assert {:ok, result} = SliceVerify.complete(nil, nil, prompt, %{})
-      assert [call] = result.tool_calls
-      arguments = Map.get(call, "arguments") || Map.get(call, :arguments)
-      action = Map.get(arguments, "action") || Map.get(arguments, :action)
-      actual_capability = Map.get(arguments, "capability") || Map.get(arguments, :capability)
-      assert action == "execute"
-      assert actual_capability == capability
+      assert stub_item["narrative_role"] == "ANTAGONIST"
+      assert stub_result.content in [nil, ""]
     end
   end
 

@@ -152,6 +152,22 @@ defmodule NovelCommon.Contracts.ToolOutputContract do
     }
   end
 
+  @doc "新角色候选使用现有角色产物的闭合契约，不授予已有角色修改权。"
+  def character_creation_tool do
+    %{
+      name: "character_design",
+      description:
+        "设计供作者审阅的新角色候选；每个 item 独立可采纳。角色身份使用 narrative_role，" <>
+          "需要既有角色材料时按需 archive_read，未读材料不能冒充事实。不得修改、替代已有角色主档案、采纳或写入作品。content 必须为 null 或空字符串。",
+      input_schema: character_creation_schema()
+    }
+  end
+
+  def character_creation_schema do
+    creative_output_schema(:character_seed, nil)
+    |> put_in([:properties, :companion_artifacts], %{type: "array", maxItems: 0})
+  end
+
   @doc "普通首稿和续写使用同一个稳定原生工具，正文条目仍由现有产物契约定义。"
   def prose_creation_tool do
     %{

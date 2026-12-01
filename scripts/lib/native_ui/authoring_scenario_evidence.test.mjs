@@ -471,36 +471,20 @@ test("续航缺阶段、破前缀、错工具、缺校验或乱序时失败而�
   assert.equal(continuationRequestChecks(reordered.records, reordered.durable).checks.durable_checkpoint_keeps_native_stage_order, false);
 });
 
-test("角色请求只接受判断→writer 的严格阶段与单一 writer 校验", () => {
-  const judgmentMessages = [{ role: "user", content: "角色设计" }];
-  const writerMessages = [
-    ...judgmentMessages,
-    wireAssistant([wireCall("call-judgment", "judgment_decision")]),
-    wireResult("call-judgment", "judgment_validated"),
-  ];
-  const records = [
-    requestRecord(wireBody(judgmentMessages, ["judgment_decision"])),
-    requestRecord(wireBody(writerMessages, ["submit_tentative_artifact"])),
-  ];
-  const durable = {
-    messages: [
-      canonicalCall("call-judgment", "judgment_decision"),
-      canonicalCall("call-writer", "submit_tentative_artifact"),
-      { role: "tool", blocks: [passed("call-writer", "tentative_artifact_validated")] },
-    ],
-  };
+test("角色请求由同一主 Agent 实际读取目录并直接提交候选", () => {
+  const { records, durable } = characterFixture();
   const { checks } = characterRequestChecks(records, durable);
   assert.deepEqual(checks, {
-    judgment_and_writer_keep_strict_prefix: true,
-    writer_stage_only_offers_tentative_tool: true,
-    durable_checkpoint_keeps_judgment_and_writer: true,
-    durable_checkpoint_closes_writer: true,
+    character_read_and_design_keep_strict_prefix: true,
+    main_agent_reads_directory_before_design: true,
+    main_agent_submits_character_without_writer: true,
+    durable_checkpoint_keeps_read_and_design: true,
+    durable_checkpoint_closes_character_design: true,
   });
-  const missing = characterRequestChecks([], durable);
-  assert.equal(Object.values(missing.checks).every(Boolean), false);
+  assert.equal(Object.values(characterRequestChecks([], durable).checks).every(Boolean), false);
   const tampered = characterRequestChecks(records, { messages: [] });
-  assert.equal(tampered.checks.durable_checkpoint_keeps_judgment_and_writer, false);
-  assert.equal(tampered.checks.durable_checkpoint_closes_writer, false);
+  assert.equal(tampered.checks.durable_checkpoint_keeps_read_and_design, false);
+  assert.equal(tampered.checks.durable_checkpoint_closes_character_design, false);
 });
 
 test("持久阶段顺序不接受缺少续行判定、末次质量调用或前序交换", () => {
@@ -547,7 +531,7 @@ test("续航结果要求真实候选、同 run、待定正文与无生产写入"
 
 test("角色结果要求候选、durable run、待定角色、安全 Why 面板与请求判据", () => {
   const base = {
-    visible: "角色设定草稿 保存所选方案到作品档案",
+    visible: "角色设定草稿 保存到作品档案",
     why: "回放只读取已保存记录，不会重新调用模型",
     turnResult: {
       agent_run: { run_id: "run-1" },
@@ -562,7 +546,7 @@ test("角色结果要求候选、durable run、待定角色、安全 Why 面板�
   };
   assert.deepEqual(Object.values(characterOutcomeChecks(base)), Array(8).fill(true));
   assert.equal(characterOutcomeChecks({ ...base, visible: "无候选" }).real_native_window_shows_tentative_character, false);
-  assert.equal(characterOutcomeChecks({ ...base, visible: "角色设定草稿 保存所选方案到作品档案 call_id" }).author_visible_copy_has_no_internal_protocol_codes, false);
+  assert.equal(characterOutcomeChecks({ ...base, visible: "角色设定草稿 保存到作品档案 call_id" }).author_visible_copy_has_no_internal_protocol_codes, false);
   assert.equal(characterOutcomeChecks({ ...base, ackBody: { response: { run_mode: "single" } } }).recovered_same_durable_run, false);
   assert.equal(characterOutcomeChecks({ ...base, runId: "run-2" }).recovered_same_durable_run, false);
   assert.equal(characterOutcomeChecks({ ...base, turnResult: { ...base.turnResult, adoption_state: { pending: [] } } }).pending_character_remains_tentative, false);
@@ -1381,55 +1365,65 @@ test("续航阶段缺 writer、错 detail、错状态与缺 durable 时对应检
 });
 
 function characterFixture() {
-  const judgmentMessages = [{ role: "user", content: "角色设计" }];
-  const writerMessages = [
-    ...judgmentMessages,
-    wireAssistant([wireCall("call-judgment", "judgment_decision")]),
-    wireResult("call-judgment", "judgment_validated"),
-  ];
-  return {
-    records: [
-      requestRecord(wireBody(judgmentMessages, ["judgment_decision"])),
-      requestRecord(wireBody(writerMessages, ["submit_tentative_artifact"])),
-    ],
+  const run = { run_id: "run-1", work_id: "work-1", profile_ref: "judgment_loop_v1" };
+  const system = { instructions: "同一主 Agent" };
+  const tools = ["judgment_decision", "character_design"].map((name) => ({ name }));
+  const author = { role: "user", provenance: "author", blocks: [{ type: "text", text: "先看看已有角色，再设计反派" }] };
+  const readCall = {
+    id: "call-read", name: "judgment_decision",
+    arguments: { action: "explore", explore_request: { tool: "archive_read", query: "characters" } },
+  };
+  const designCall = {
+    id: "call-design", name: "character_design",
+    arguments: { items: [{ item_id: "character-1", title: "反派", body: "候选正文" }] },
+  };
+  const readMessage = {
+    role: "assistant", provenance: "model",
+    blocks: [{ type: "tool_call", call_id: readCall.id, name: readCall.name, arguments: readCall.arguments }],
+  };
+  const observed = {
+    type: "observation", call_id: readCall.id, status: "ok",
+    content: { tool: "archive_read", query: "characters", facts: { characters: [] } },
+    coverage: { kind: "directory", facet: "characters", work_id: run.work_id },
+  };
+  const observedMessage = { role: "tool", provenance: "application", blocks: [observed] };
+  const readMessages = [author];
+  const designMessages = [...readMessages, readMessage, observedMessage];
+  const record = (messages, call) => ({
+    request_format: "authoring-request-ir/v1",
+    request_body: { ir_version: "authoring-request-ir/v1", run, system, messages, tools: [...tools] },
+    response: { status: "ok", body: { tool_calls: [call] } },
+  });
+  return structuredClone({
+    records: [record(readMessages, readCall), record(designMessages, designCall)],
     durable: {
       messages: [
-        canonicalCall("call-judgment", "judgment_decision"),
-        canonicalCall("call-writer", "submit_tentative_artifact"),
-        { role: "tool", blocks: [passed("call-writer", "tentative_artifact_validated")] },
+        ...designMessages,
+        canonicalCall(designCall.id, designCall.name),
+        { role: "tool", blocks: [passed(designCall.id, "tentative_artifact_validated")] },
       ],
     },
-  };
+  });
 }
 
-test("角色阶段缺 writer、重复 writer 取最后一次且缺失 durable 关闭", () => {
-  const fixture = characterFixture();
-  const missingWriter = characterRequestChecks([fixture.records[0]], fixture.durable).checks;
-  assert.equal(missingWriter.judgment_and_writer_keep_strict_prefix, false);
-  assert.equal(missingWriter.writer_stage_only_offers_tentative_tool, false);
-
-  const duplicate = characterFixture();
-  const writerBody = wireBody([{ role: "user", content: "另一个 writer" }], ["submit_tentative_artifact"]);
-  duplicate.records.push(requestRecord(writerBody));
-  const duplicateChecks = characterRequestChecks(duplicate.records, duplicate.durable).checks;
-  assert.equal(duplicateChecks.judgment_and_writer_keep_strict_prefix, false);
-
-  const noDurable = characterRequestChecks(fixture.records, {}).checks;
-  assert.equal(noDurable.durable_checkpoint_keeps_judgment_and_writer, false);
-  assert.equal(noDurable.durable_checkpoint_closes_writer, false);
-
-  const missingWriterStage = characterRequestChecks([fixture.records[0]], fixture.durable).checks;
-  assert.equal(missingWriterStage.writer_stage_only_offers_tentative_tool, false);
-  const extraWriterTool = characterFixture();
-  extraWriterTool.records[1].request.body.tools.push({ type: "function", function: { name: "other" } });
-  assert.equal(characterRequestChecks(extraWriterTool.records, extraWriterTool.durable).checks.writer_stage_only_offers_tentative_tool, false);
-  assert.equal(characterRequestChecks(fixture.records, null).checks.durable_checkpoint_keeps_judgment_and_writer, false);
-  const failedCharacterClosure = characterFixture();
-  failedCharacterClosure.durable.messages.at(-1).blocks[0].status = "failed";
-  assert.equal(characterRequestChecks(failedCharacterClosure.records, failedCharacterClosure.durable).checks.durable_checkpoint_closes_writer, false);
-  const mismatchedCharacterReason = characterFixture();
-  mismatchedCharacterReason.durable.messages.at(-1).blocks[0].reason_code = "other";
-  assert.equal(characterRequestChecks(mismatchedCharacterReason.records, mismatchedCharacterReason.durable).checks.durable_checkpoint_closes_writer, false);
+test("角色阶段拒绝缺少创作、重复调用、旧 writer、错绑观察或持久化结果", () => {
+  const cases = [
+    ["character_read_and_design_keep_strict_prefix", (f) => f.records.pop()],
+    ["character_read_and_design_keep_strict_prefix", (f) => f.records.push(structuredClone(f.records[1]))],
+    ["character_read_and_design_keep_strict_prefix", (f) => { f.records[1].request_body.system = { instructions: "另一角色" }; }],
+    ["main_agent_submits_character_without_writer", (f) => f.records[1].request_body.tools.push({ name: "submit_tentative_artifact" })],
+    ["main_agent_reads_directory_before_design", (f) => { f.records[1].request_body.messages[2].blocks[0].coverage.work_id = "other-work"; }],
+    ["main_agent_reads_directory_before_design", (f) => { f.records[1].request_body.messages[2].blocks[0].call_id = "unrelated"; }],
+    ["durable_checkpoint_keeps_read_and_design", (f) => { f.durable = null; }],
+    ["durable_checkpoint_closes_character_design", (f) => { f.durable.messages.at(-1).blocks[0].status = "failed"; }],
+    ["durable_checkpoint_closes_character_design", (f) => { f.durable.messages.at(-1).blocks[0].reason_code = "other"; }],
+    ["durable_checkpoint_closes_character_design", (f) => { f.durable.messages.at(-1).blocks[0].call_id = "unrelated"; }],
+  ];
+  for (const [key, mutate] of cases) {
+    const f = characterFixture();
+    mutate(f);
+    assert.equal(characterRequestChecks(f.records, f.durable).checks[key], false, key);
+  }
 });
 
 test("结果判据在 turnResult 为空、pending 为空与 ack 非 durable 时关闭", () => {
@@ -1450,7 +1444,7 @@ test("结果判据在 turnResult 为空、pending 为空与 ack 非 durable 时�
   assert.equal(continuationOutcomeChecks(base).no_production_write, true);
 
   const character = {
-    visible: "角色设定草稿 保存所选方案到作品档案",
+    visible: "角色设定草稿 保存到作品档案",
     why: "回放只读取已保存记录，不会重新调用模型",
     turnResult: { agent_run: { run_id: "run-1" }, adoption_state: { pending: [] } },
     ackBody: { response: { run_mode: "durable" } },

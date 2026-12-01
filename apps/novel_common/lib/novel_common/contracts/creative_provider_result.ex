@@ -115,6 +115,29 @@ defmodule NovelCommon.Contracts.CreativeProviderResult do
   end
 
   defp candidate_schema(
+         "character_design",
+         %CreativeRequest{
+           tool_name: "character_design",
+           artifact_type: :character_seed,
+           task: %AuthoringTask{kind: :character_design, operation_effect: :design_object} = task
+         },
+         actual_request
+       ) do
+    with work_id when is_binary(work_id) <- map_get(actual_request.run, :work_id),
+         ref = "work:" <> work_id,
+         [^ref] <- map_get(task.scope, :refs),
+         {:ok, :character_seed} <-
+           ToolOutputContract.normalize_artifact_type(
+             map_get(task.output_contract, :artifact_type)
+           ),
+         :ok <- RequestIR.validate_used_refs(actual_request, [ref]) do
+      {:ok, ToolOutputContract.character_creation_schema()}
+    else
+      _ -> {:error, :candidate_tool_not_bound}
+    end
+  end
+
+  defp candidate_schema(
          "prose_writing",
          %CreativeRequest{
            tool_name: "prose_writing",

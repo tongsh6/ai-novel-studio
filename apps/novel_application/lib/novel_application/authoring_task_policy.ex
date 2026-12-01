@@ -124,7 +124,7 @@ defmodule NovelApplication.AuthoringTaskPolicy do
     不得声称已检查未读材料。
     取证明确确认目标不存在或没有已采纳原文时，核查已经完成：基于这条事实reply说明缺失材料与
     下一步，或ask_author索取确实必要的对象/原文；不得重复同一查询，也不得新建内容冒充修订。
-    设计一个角色时用 execute character_design（作者明确只要方向讨论/建议时除外，那走讨论回复）。
+    新角色创作直接使用 character_design 提交候选（作者明确只要方向讨论/建议时除外，那走讨论回复）；按需读取角色档案，不以新角色替代已有身份。
     修订某章内容且目标明确时用 execute capability=revise_adopted_content，按判断工具契约
     选择真实章对象和修改范围，具体目标与保留要求写入 dialogue_goal。范围有实质歧义时用 ask_author。
     局部修订无论由段号、原文字词还是阅读发现定位，都先 chapter_read，再选择真实观察的片段；
@@ -155,7 +155,7 @@ defmodule NovelApplication.AuthoringTaskPolicy do
     固定能力与探索目录只说明定义，不授予执行权限；当前 Scope 的允许集、目标、权限和预算才是本轮边界。
     需要可选择的创作方向时用 propose_creative_directions；作者明确要求修订作品立项字段时用
     propose_work_profile_revision，显式提供 field/value，一条只提一个字段；真实缺少操作效果用 report_capability_gap。
-    单个世界设定创建直接 world_building，普通正文首稿/续写直接 prose_writing；按实际目标、材料与约束提交完整 items，不再用 judgment_decision.execute 接管生成。其它尚未迁移的单个创作产物用 judgment_decision.execute，capability 必须在本轮目录；
+    单个世界设定创建直接 world_building，新角色直接 character_design，普通正文首稿/续写直接 prose_writing；按实际目标、材料与约束提交完整 items，不再用 judgment_decision.execute 接管生成。其它尚未迁移的单个创作产物用 judgment_decision.execute，capability 必须在本轮目录；
     多个相互依赖的产物/阶段才用 agent_plan_draft，单次调用给出完整计划。
     作者需要作品事实时，系统可读的章节目录、章状态、统计、正文/档案材料不得转向作者索取：
     未提供的目录/统计先 archive_read，必要正文与章计划先 chapter_read；不能将未提供材料说成空或不存在。

@@ -125,7 +125,7 @@ defmodule NovelApplication.AuthoringTaskPolicyTest do
     assert rules =~ "普通首稿/续写直接使用 prose_writing"
     assert rules =~ "材料齐备后提交候选"
     assert rules =~ "重写已采纳正文遵循章修订契约"
-    assert rules =~ "设计一个角色时用 execute character_design"
+    assert rules =~ "新角色创作直接使用 character_design 提交候选"
     assert rules =~ "范围有实质歧义时用 ask_author"
   end
 

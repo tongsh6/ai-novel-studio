@@ -240,22 +240,33 @@ defmodule NovelApplication.B29CharacterProfileObservedDispatchTest do
 
   test "JP 的未决显示歧义不能被普通回复、无关执行或再次无效执行当作已解决", ctx do
     duplicate_role(ctx)
-    input = role_judgment_input(ctx, [source_observation(ctx)])
+
+    input =
+      role_judgment_input(ctx, [source_observation(ctx)])
+      |> Map.update!(:options, fn opts ->
+        Keyword.update!(opts, :plan_run, fn run ->
+          put_in(run.authority_scope.allowed_tools, [
+            "revise_character_profile",
+            "character_design"
+          ])
+        end)
+      end)
+
     initial = role_decision(ctx.ref, "role-initial")
 
     unrelated = %{
       id: "role-unrelated",
-      name: "judgment_decision",
+      name: "character_design",
       arguments: %{
-        action: "execute",
-        capability: "character_design",
-        dialogue_goal: "另建角色"
+        items: [
+          %{item_id: "unrelated", title: "另一个角色", body: "不相关的角色。", narrative_role: "SUPPORTING"}
+        ]
       }
     }
 
     for {text, calls} <- [
           {"已经处理好了。", []},
-          {"我会另建一个角色。", [unrelated]},
+          {"", [unrelated]},
           {"根据已读档案提出角色修订。", [role_decision(ctx.ref, "role-invalid-again")]}
         ] do
       provider =
@@ -498,15 +509,25 @@ defmodule NovelApplication.B29CharacterProfileObservedDispatchTest do
     design_input =
       judgment_input(capabilities: ["revise_character_profile", "character_design"])
       |> Map.put(:author_text, design_author)
+      |> Map.update!(:options, fn opts ->
+        Keyword.update!(opts, :plan_run, fn run ->
+          put_in(run.authority_scope.allowed_tools, ["judgment", "character_design"])
+        end)
+      end)
 
     assert {:ok, design} =
              JudgmentProtocol.request_judgment(
                role_execution([
-                 judgment_response("设计新角色", [
-                   judgment_call("judgment_decision", %{
-                     "action" => "execute",
-                     "capability" => "character_design",
-                     "dialogue_goal" => design_author
+                 judgment_response("", [
+                   judgment_call("character_design", %{
+                     items: [
+                       %{
+                         item_id: "new-main",
+                         title: "新主角",
+                         body: "新角色档案。",
+                         narrative_role: "PROTAGONIST"
+                       }
+                     ]
                    })
                  ])
                ]),
@@ -514,7 +535,7 @@ defmodule NovelApplication.B29CharacterProfileObservedDispatchTest do
                design_input
              )
 
-    assert design.action == "execute"
+    assert design.action == "submit_candidate"
     assert design.capability == "character_design"
   end
 
