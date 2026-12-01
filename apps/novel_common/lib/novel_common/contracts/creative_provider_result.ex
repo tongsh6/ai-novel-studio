@@ -40,4 +40,222 @@ defmodule NovelCommon.Contracts.CreativeProviderResult do
             provider_call_ref: nil,
             errors: [],
             raw_usage: %{}
+
+  alias NovelCommon.Contracts.{
+    AuthoringTask,
+    CreativeItemAttributes,
+    CreativeRequest,
+    CreativeSelfReport,
+    ToolArgumentSchema,
+    ToolOutputContract
+  }
+
+  alias NovelCommon.RequestIR
+  alias NovelCommon.RequestIR.Tools
+
+  @candidate_tool "submit_tentative_artifact"
+  @candidate_response_guidance "只返回 submit_tentative_artifact 的候选工具调用；content 必须为 null 或空字符串，纯空白也不允许。"
+
+  @doc "候选原生响应的共同正文边界；供实际请求描述和接收反馈复用。"
+  def response_guidance, do: @candidate_response_guidance
+
+  @doc """
+  Receive a native candidate from an already-bound task and the actual sent IR.
+  This pure operation neither generates text nor grants execution/adoption.
+  The caller owns original ProviderOutput binding and actual runtime admission.
+  """
+  @spec from_native_response(map(), CreativeRequest.t(), RequestIR.t()) :: t()
+  def from_native_response(
+        %{tool_calls: [call]} = result,
+        %CreativeRequest{task: %AuthoringTask{}} = request,
+        %RequestIR{} = actual_request
+      ) do
+    if map_get(call, :name) == @candidate_tool and candidate_tool_open?(actual_request) do
+      parse_native_result(result, request, actual_request)
+    else
+      error("provider_response_invalid", @candidate_response_guidance)
+    end
+  end
+
+  def from_native_response(_result, _request, _actual_request),
+    do: error("provider_response_invalid", @candidate_response_guidance)
+
+  defp candidate_tool_open?(request) do
+    Tools.tool_choice(request) in [nil, "auto", "required", @candidate_tool] and
+      Enum.any?(request.tools, &(Tools.name(&1) == @candidate_tool))
+  end
+
+  defp enforce_artifact_shape(%__MODULE__{status: :ok} = result, request) do
+    case ToolOutputContract.validate_artifact_shape(
+           request.artifact_type,
+           result.items,
+           result.companion_artifacts,
+           request.task
+         ) do
+      :ok -> result
+      {:error, error} -> error(error.code, error.message)
+    end
+  end
+
+  defp enforce_artifact_shape(result, _request), do: result
+
+  defp enforce_companion_scope(
+         %__MODULE__{status: :ok, companion_artifacts: companions} = result,
+         %CreativeRequest{tool_name: "prose_writing"}
+       )
+       when is_list(companions),
+       do: result
+
+  defp enforce_companion_scope(
+         %__MODULE__{status: :ok, companion_artifacts: []} = result,
+         _request
+       ),
+       do: result
+
+  defp enforce_companion_scope(%__MODULE__{status: :ok}, _request) do
+    error(
+      "unexpected_companion_artifacts",
+      "only prose_writing may return companion_artifacts"
+    )
+  end
+
+  defp enforce_companion_scope(result, _request), do: result
+
+  def feedback(%__MODULE__{errors: [error | _] = errors}) do
+    %{
+      reason_code: error.code,
+      detail: %{errors: Enum.map(errors, &Map.take(&1, [:code, :message]))},
+      message: Enum.map_join(errors, "\n", & &1.message)
+    }
+  end
+
+  # 候选结构与真实材料资格各有独立输入；同一响应已证的错误一次回流，
+  # 不让条目失败隐藏合法形状的引用问题，也不让坏形状进入资格推断。
+  defp parse_native_result(%{tool_calls: [call]} = result, request, actual_request) do
+    report = call |> map_get(:arguments) |> map_get(:self_report)
+    refs_shape = CreativeSelfReport.validate_creative_self_report_refs(report)
+
+    parsed =
+      result
+      |> decode_native_result(request, refs_shape)
+      |> enforce_companion_scope(request)
+      |> enforce_artifact_shape(request)
+
+    case used_context_ref_errors(refs_shape, report, actual_request) do
+      [] -> parsed
+      errors -> %__MODULE__{status: :error, errors: parsed.errors ++ errors}
+    end
+  end
+
+  defp used_context_ref_errors(:ok, report, actual_request) when is_map(report) do
+    with used when is_list(used) <- map_get(report, :used_context_refs),
+         {:error, _reason} <- RequestIR.validate_used_refs(actual_request, used) do
+      [
+        %{
+          code: "used_context_refs_invalid",
+          message: "used_context_refs 必须来自本次实际供应的 Base 或 Observation；作者消息来源、未读及其它调用的引用不具备资格"
+        }
+      ]
+    else
+      _ -> []
+    end
+  end
+
+  defp used_context_ref_errors(_refs_shape, _report, _actual_request), do: []
+
+  # 已通过共同接收口的单具名调用资格；不接收 JSON 文本或二次生成。
+  defp decode_native_result(%{tool_calls: [call]} = result, request, refs_shape) do
+    arguments = map_get(call, :arguments)
+
+    with :ok <- validate_native_content(result),
+         :ok <- refs_shape,
+         true <-
+           ToolArgumentSchema.valid?(
+             arguments,
+             ToolOutputContract.creative_output_schema(request.artifact_type, request.task)
+           ),
+         :ok <- validate_raw_references(arguments),
+         {:ok, items} <- ToolOutputContract.validate_creative_items(map_get(arguments, :items)),
+         {:ok, companions} <-
+           ToolOutputContract.validate_prose_companion_artifacts(
+             map_get(arguments, :companion_artifacts)
+           ),
+         :ok <- ToolOutputContract.validate_unique_item_ids(items, companions),
+         {:ok, self_report} <-
+           CreativeSelfReport.normalize_creative_self_report(map_get(arguments, :self_report)) do
+      call_ref = provider_call_ref(result)
+
+      %__MODULE__{
+        status: :ok,
+        items: put_provider_call_ref(items, call_ref),
+        companion_artifacts: put_provider_call_ref(companions, call_ref),
+        self_report: self_report,
+        provider_call_ref: call_ref
+      }
+    else
+      false ->
+        invalid_native_schema(arguments, request)
+
+      {:error, %{code: code, message: message}} ->
+        error(code, message)
+    end
+  end
+
+  defp invalid_native_schema(arguments, request) do
+    case ToolOutputContract.validate_task_primary_item_count(
+           request.artifact_type,
+           map_get(arguments, :items),
+           request.task
+         ) do
+      {:error, %{code: "invalid_primary_item_count" = code, message: message}} ->
+        error(code, message)
+
+      _ ->
+        error(
+          "provider_response_invalid",
+          "原始候选参数不符合本次工具 schema；只提交已声明字段，并遵守字段类型、必填项和嵌套形状。" <> @candidate_response_guidance
+        )
+    end
+  end
+
+  defp validate_native_content(result) do
+    if Map.get(result, :content, Map.get(result, "content")) in [nil, ""],
+      do: :ok,
+      else: {:error, %{code: "provider_response_invalid", message: @candidate_response_guidance}}
+  end
+
+  defp validate_raw_references(arguments) do
+    items = map_get(arguments, :items) ++ (map_get(arguments, :companion_artifacts) || [])
+
+    Enum.find_value(items, fn item ->
+      case CreativeItemAttributes.validate_raw_references(item) do
+        :ok -> nil
+        error -> error
+      end
+    end) || :ok
+  end
+
+  defp map_get(map, key) when is_map(map), do: Map.get(map, key) || Map.get(map, to_string(key))
+  defp map_get(_, _), do: nil
+
+  defp provider_call_ref(result) when is_map(result) do
+    Map.get(result, :provider_call_ref) || Map.get(result, "provider_call_ref") ||
+      Map.get(result, :provider_call_id) || Map.get(result, "provider_call_id")
+  end
+
+  defp put_provider_call_ref(items, nil), do: items
+
+  defp put_provider_call_ref(items, provider_call_ref) do
+    Enum.map(items, &Map.put(&1, :provider_call_ref, provider_call_ref))
+  end
+
+  def error(code, message, type \\ nil) do
+    error = %{code: code, message: message}
+    error = if is_nil(type), do: error, else: Map.put(error, :type, type)
+
+    %__MODULE__{
+      status: :error,
+      errors: [error]
+    }
+  end
 end

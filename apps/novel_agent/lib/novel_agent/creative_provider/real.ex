@@ -13,11 +13,8 @@ defmodule NovelAgent.CreativeProvider.Real do
   alias NovelAgent.Provider.NativeToolExchange
   alias NovelCommon.AuthoringSemantics
   alias NovelCommon.Contracts.AuthoringTask
-  alias NovelCommon.Contracts.CreativeItemAttributes
   alias NovelCommon.Contracts.CreativeProviderResult
   alias NovelCommon.Contracts.CreativeRequest
-  alias NovelCommon.Contracts.CreativeSelfReport
-  alias NovelCommon.Contracts.ToolArgumentSchema
   alias NovelCommon.Contracts.ToolOutputContract
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.Operation
@@ -35,48 +32,10 @@ defmodule NovelAgent.CreativeProvider.Real do
   - 正文只写故事本身：不得出现"第N章"这类章节编号自指或对后文章节的预告，不得出现"待采纳""草稿""审校"等工作流程词，不要写解释正文的元评论。章节坐标与计划信息只是给你的背景，不是剧情事实。
   """
 
-  @candidate_response_guidance "只返回 submit_tentative_artifact 的候选工具调用；content 必须为 null 或空字符串，纯空白也不允许。"
-
   @impl true
   def generate(%CreativeRequest{} = request, provider_execution) do
     request |> generate_with_session(provider_execution) |> elem(0)
   end
-
-  defp enforce_artifact_shape(%CreativeProviderResult{status: :ok} = result, request) do
-    case ToolOutputContract.validate_artifact_shape(
-           request.artifact_type,
-           result.items,
-           result.companion_artifacts,
-           request.task
-         ) do
-      :ok -> result
-      {:error, error} -> provider_error(error.code, error.message)
-    end
-  end
-
-  defp enforce_artifact_shape(result, _request), do: result
-
-  defp enforce_companion_scope(
-         %CreativeProviderResult{status: :ok, companion_artifacts: companions} = result,
-         %CreativeRequest{tool_name: "prose_writing"}
-       )
-       when is_list(companions),
-       do: result
-
-  defp enforce_companion_scope(
-         %CreativeProviderResult{status: :ok, companion_artifacts: []} = result,
-         _request
-       ),
-       do: result
-
-  defp enforce_companion_scope(%CreativeProviderResult{status: :ok}, _request) do
-    provider_error(
-      "unexpected_companion_artifacts",
-      "only prose_writing may return companion_artifacts"
-    )
-  end
-
-  defp enforce_companion_scope(result, _request), do: result
 
   @doc "把创作任务与前序 IR 合并为原生 tentative-artifact 请求。"
   @spec request_ir(CreativeRequest.t()) :: {:ok, RequestIR.t()} | {:error, term()}
@@ -145,8 +104,10 @@ defmodule NovelAgent.CreativeProvider.Real do
   def generate_with_session(request, provider_execution, opts \\ [])
 
   def generate_with_session(%CreativeRequest{task: nil}, _provider_execution, _opts) do
-    {provider_error("authoring_task_required", "creative provider requires an authoring task"),
-     %{}}
+    {CreativeProviderResult.error(
+       "authoring_task_required",
+       "creative provider requires an authoring task"
+     ), %{}}
   end
 
   def generate_with_session(%CreativeRequest{} = request, provider_execution, opts) do
@@ -159,25 +120,29 @@ defmodule NovelAgent.CreativeProvider.Real do
           provider_execution,
           "submit_tentative_artifact",
           fn result, _attempt, actual_request ->
-            parse_native_result(result, request, actual_request)
+            CreativeProviderResult.from_native_response(result, request, actual_request)
           end,
           &exchange_error/2,
           opts
           |> Keyword.take([:validate_result, :max_provider_calls])
-          |> Keyword.put(:feedback, &candidate_feedback/1)
+          |> Keyword.put(:feedback, &CreativeProviderResult.feedback/1)
         )
 
       {result, session}
     else
       false ->
-        {provider_error("unsupported_creative_tool", "unsupported creative tool"), %{}}
+        {CreativeProviderResult.error("unsupported_creative_tool", "unsupported creative tool"),
+         %{}}
 
       {:error, reason} ->
-        {provider_error("invalid_request_ir", RequestIR.rejection_message(reason)), %{}}
+        {CreativeProviderResult.error("invalid_request_ir", RequestIR.rejection_message(reason)),
+         %{}}
 
       _ ->
-        {provider_error("provider_execution_required", "creative provider requires execution"),
-         %{}}
+        {CreativeProviderResult.error(
+           "provider_execution_required",
+           "creative provider requires execution"
+         ), %{}}
     end
   end
 
@@ -203,7 +168,7 @@ defmodule NovelAgent.CreativeProvider.Real do
   defp tentative_artifact_tool(request) do
     %{
       name: "submit_tentative_artifact",
-      description: "提出待作者审阅的创作候选；不执行采纳、不修改权威作品事实。" <> @candidate_response_guidance,
+      description: "提出待作者审阅的创作候选；不执行采纳、不修改权威作品事实。" <> CreativeProviderResult.response_guidance(),
       input_schema: ToolOutputContract.creative_output_schema(request.artifact_type, request.task)
     }
   end
@@ -211,125 +176,10 @@ defmodule NovelAgent.CreativeProvider.Real do
   # 请求构造失败用作者安全文案（不回显内部 capability atom / IR 结构）；
   # 其余工具协议错误保留内部 inspect 诊断。
   defp exchange_error("invalid_request_ir", reason),
-    do: provider_error("invalid_request_ir", RequestIR.rejection_message(reason))
+    do: CreativeProviderResult.error("invalid_request_ir", RequestIR.rejection_message(reason))
 
   defp exchange_error(code, reason),
-    do: provider_error(code, inspect(reason), provider_error_type(reason))
-
-  defp candidate_feedback(%CreativeProviderResult{errors: [error | _] = errors}) do
-    %{
-      reason_code: error.code,
-      detail: %{errors: Enum.map(errors, &Map.take(&1, [:code, :message]))},
-      message: Enum.map_join(errors, "\n", & &1.message)
-    }
-  end
-
-  # 候选结构与真实材料资格各有独立输入；同一响应已证的错误一次回流，
-  # 不让条目失败隐藏合法形状的引用问题，也不让坏形状进入资格推断。
-  defp parse_native_result(%{tool_calls: [call]} = result, request, actual_request) do
-    report = call |> map_get(:arguments) |> map_get(:self_report)
-    refs_shape = CreativeSelfReport.validate_creative_self_report_refs(report)
-
-    parsed =
-      result
-      |> decode_native_result(request, refs_shape)
-      |> enforce_companion_scope(request)
-      |> enforce_artifact_shape(request)
-
-    case used_context_ref_errors(refs_shape, report, actual_request) do
-      [] -> parsed
-      errors -> %CreativeProviderResult{status: :error, errors: parsed.errors ++ errors}
-    end
-  end
-
-  defp used_context_ref_errors(:ok, report, actual_request) when is_map(report) do
-    with used when is_list(used) <- map_get(report, :used_context_refs),
-         {:error, _reason} <- RequestIR.validate_used_refs(actual_request, used) do
-      [
-        %{
-          code: "used_context_refs_invalid",
-          message: "used_context_refs 必须来自本次实际供应的 Base 或 Observation；作者消息来源、未读及其它调用的引用不具备资格"
-        }
-      ]
-    else
-      _ -> []
-    end
-  end
-
-  defp used_context_ref_errors(_refs_shape, _report, _actual_request), do: []
-
-  # 单工具交换由 NativeToolExchange 的允许响应门保证（恰好一个具名 tool call）；
-  # 这里不再保留「无 tool call → 解析纯文本 JSON」的退役 fallback。
-  defp decode_native_result(%{tool_calls: [call]} = result, request, refs_shape) do
-    arguments = map_get(call, :arguments)
-
-    with :ok <- validate_native_content(result),
-         :ok <- refs_shape,
-         true <-
-           ToolArgumentSchema.valid?(
-             arguments,
-             ToolOutputContract.creative_output_schema(request.artifact_type, request.task)
-           ),
-         :ok <- validate_raw_references(arguments),
-         {:ok, items} <- ToolOutputContract.validate_creative_items(map_get(arguments, :items)),
-         {:ok, companions} <-
-           ToolOutputContract.validate_prose_companion_artifacts(
-             map_get(arguments, :companion_artifacts)
-           ),
-         :ok <- ToolOutputContract.validate_unique_item_ids(items, companions),
-         {:ok, self_report} <-
-           CreativeSelfReport.normalize_creative_self_report(map_get(arguments, :self_report)) do
-      call_ref = provider_call_ref(result)
-
-      %CreativeProviderResult{
-        status: :ok,
-        items: put_provider_call_ref(items, call_ref),
-        companion_artifacts: put_companion_provider_call_ref(companions, call_ref),
-        self_report: self_report,
-        provider_call_ref: call_ref
-      }
-    else
-      false ->
-        invalid_native_schema(arguments, request)
-
-      {:error, %{code: code, message: message}} ->
-        provider_error(code, message)
-    end
-  end
-
-  defp invalid_native_schema(arguments, request) do
-    case ToolOutputContract.validate_task_primary_item_count(
-           request.artifact_type,
-           map_get(arguments, :items),
-           request.task
-         ) do
-      {:error, %{code: "invalid_primary_item_count" = code, message: message}} ->
-        provider_error(code, message)
-
-      _ ->
-        provider_error(
-          "provider_response_invalid",
-          "原始候选参数不符合本次工具 schema；只提交已声明字段，并遵守字段类型、必填项和嵌套形状。" <> @candidate_response_guidance
-        )
-    end
-  end
-
-  defp validate_native_content(result) do
-    if Map.get(result, :content, Map.get(result, "content")) in [nil, ""],
-      do: :ok,
-      else: {:error, %{code: "provider_response_invalid", message: @candidate_response_guidance}}
-  end
-
-  defp validate_raw_references(arguments) do
-    items = map_get(arguments, :items) ++ (map_get(arguments, :companion_artifacts) || [])
-
-    Enum.find_value(items, fn item ->
-      case CreativeItemAttributes.validate_raw_references(item) do
-        :ok -> nil
-        error -> error
-      end
-    end) || :ok
-  end
+    do: CreativeProviderResult.error(code, inspect(reason), provider_error_type(reason))
 
   @creative_tool_names ~w(plot_outline character_design character_evolution world_building)
 
@@ -636,36 +486,6 @@ defmodule NovelAgent.CreativeProvider.Real do
       label: "世界设定草稿",
       title: "世界设定标题，聚焦世界观、组织、地理、能力体系或背景设定",
       dimensions: "设定内容 / 适用范围 / 与既有设定的关系 / 对剧情的影响 / 待作者确认处"
-    }
-  end
-
-  defp map_get(map, key) when is_map(map), do: Map.get(map, key) || Map.get(map, to_string(key))
-  defp map_get(_, _), do: nil
-
-  defp provider_call_ref(result) when is_map(result) do
-    Map.get(result, :provider_call_ref) || Map.get(result, "provider_call_ref") ||
-      Map.get(result, :provider_call_id) || Map.get(result, "provider_call_id")
-  end
-
-  defp put_provider_call_ref(items, nil), do: items
-
-  defp put_provider_call_ref(items, provider_call_ref) do
-    Enum.map(items, &Map.put(&1, :provider_call_ref, provider_call_ref))
-  end
-
-  defp put_companion_provider_call_ref(items, nil), do: items
-
-  defp put_companion_provider_call_ref(items, provider_call_ref) do
-    Enum.map(items, &Map.put(&1, :provider_call_ref, provider_call_ref))
-  end
-
-  defp provider_error(code, message, type \\ nil) do
-    error = %{code: code, message: message}
-    error = if is_nil(type), do: error, else: Map.put(error, :type, type)
-
-    %CreativeProviderResult{
-      status: :error,
-      errors: [error]
     }
   end
 

@@ -99,6 +99,10 @@ AI Novel Studio 是 **Dialogue-first / Agent-native 的小说创作伙伴**，�
 
 独立正反例：2–4个独立只读请求只需一次模型提议，逐 call_id 真实对应且下一主请求完整供应，失败叶明确 unavailable 而其它成功保留；整组超当前额度、未知工具、无资格续页、混合写/计划/问答、附带作者正文、原响应参数/数量/顺序篡改均不能执行；保持单操作及原同源来源/预算/历史恢复规则。先确定性实际 AgentRun/隔离 DB、原生三 wire 与全量回归，再安排适格 Tauri 证据；模型未提出组不是组执行通过证据，不同因复跑刷分。不提前全面重构写入组、B91 调度或所有续页坐标。本轮任务范围及结果见 R08。
 
+**U2-A 创作候选接收与物化解耦裁决（2026-12-01，实施前）**：当前 `CreativeProvider.Real` 的 request_ir/NativeToolExchange/parse_native_result 同时承担专业请求构造、实际调用和候选接收；实际接收只依赖原生 response、现已绑定 CreativeRequest（含 AuthoringTask、tool_name、artifact_type）和该次真正发送的 RequestIR，不依赖角色 System 或再调用模型。现 `NovelCommon.Contracts.CreativeProviderResult` 是该接收结果的唯一实体，`ToolOutputContract` 已有原生 schema/条目/采纳单元规则，`CreativeSelfReport`、`RequestIR.validate_used_refs` 已拥有自报和真实材料资格。将原接收与同源 feedback 移入现 CreativeProviderResult，原 Real 的 native exchange 改为实际消费同一纯接收口，删除旧副本；不新建 CandidateReceiver、协议、表、工具或 Provider 替身。不改变既有专业调用的生成请求和业务效果。接收口要求当前实际请求具备该原生工具，单个具名 submit_tentative_artifact、无附加 content，按绑定任务的原 schema 校验原参数后归一化；保留原 item/body/rationale、provider_call_ref、companion scope、全部引用独立错误，不把非法项/引用过滤后通过。该纯口不授予执行/采纳资格，不证明调用方提供的请求或 ProviderOutput 身份；实际调用方仍须沿 NativeToolExchange 或主 Judgment 的现真实响应绑定及预算门，并以真实 physical request 而非事后构造的 scope 核 used refs。保留 I1/N-NARR 等现来源门。
+
+**第一批可执行验收**：不用任何 Provider 或 Writer 请求构造，在合法主 System 的实际 RequestIR 上直接接收真实形状的单个候选，保持正文与来源标识；错工具/未开放工具/多调用/content/字段非法、来源越界、伴随产物不适格均拒绝，保留原有错误语义与独立聚合。当前 Real 全部已有消费者必须继续通过同一接收；现 adapter/ToolResult 的物化与 application 校验职责不复制，后续直接提交路径接入时沿原 owner 收敛其输入，不使用伪造 provider 回调。当前 `RequestIR.add_tools/2` 按名去重，现候选 schema 又按任务类型变动；直接主 Agent 工具的稳定类型/效果/目标选择与真实 active schema 仍需在下一承重纵切面统一核定，不能以新旧同名不同 schema 偷渡或将旧 role 文案搬入 scope。先完成纯接收 seam，再迁移世界设定普通创建的主入口、现 Gate/任务/物化与采纳以及全部旧 profile 消费者；本窗不宣称已实现主 Agent 直接提交、不发布或保留最终双轨、不提前修改修订/原文登记/正文质量或辅助任务。
+
 ## 3. 软件工程原则在本项目的可操作判据
 
 | 原则 | 实施要求 / 典型违例 |
