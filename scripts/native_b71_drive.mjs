@@ -1,4 +1,5 @@
 // B71 原生外部驱动：真实窗口中请求全章核对，不写验收结论、不执行作品写入。
+import fs from "node:fs";
 import path from "node:path";
 import { readJson, textOf } from "./lib/native_ui/driver.mjs";
 import {
@@ -17,7 +18,8 @@ import {
   isSourceGenerationMessage,
   revisionActionFrame,
 } from "./lib/native_ui/authoring_revision_evidence.mjs";
-import { drivePending } from "./lib/native_ui/authoring_pending_driver.mjs";
+import { drivePending, driveRestoredPending } from "./lib/native_ui/authoring_pending_driver.mjs";
+import { restoredPendingInput, captureRestoredPending } from "./lib/native_ui/authoring_pending_run_evidence.mjs";
 import { wireTerminal } from "./lib/native_ui/live_run_wait.mjs";
 
 const dir = path.resolve(process.argv[2] ?? "");
@@ -30,6 +32,14 @@ const evidence = path.join(ROOT, "scripts/native_b71_evidence.mjs");
 const harness = new NativeScenarioHarness(dir);
 
 async function run() {
+  if (fs.existsSync(path.join(dir, "restored-pending.json"))) {
+    const restored = restoredPendingInput(dir);
+    await harness.runStep("maintenance", "launch_restored_app", () => harness.rawLaunchApp());
+    await harness.runStep("maintenance", "restored_workbench_ready", () => harness.rawWaitWorkbenchSettled("b71:restored"));
+    await ensureWorkSelected(harness, restored.plan.target.work_title, "b71:restored");
+    return driveRestoredPending(harness, restored, { capture: name => captureRestoredPending(dir, name) });
+  }
+
   runEvidenceMode(evidence, "prepare", dir);
   const config = readJson(path.join(dir, "native-b71-config.json"));
   await harness.runStep("maintenance", "launch_app", () => harness.rawLaunchApp());

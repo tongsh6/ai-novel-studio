@@ -988,11 +988,14 @@ if [[ "$USE_EMBEDDED_BUNDLE" == "0" ]] && curl -s --max-time 1 "http://127.0.0.1
 fi
 
 if [[ -n "${TAURI_NATIVE_REPLAY_SOURCE_DIR:-}" ]]; then
-  if [[ "$SLICE_ID" != "b28-whole-chapter-revision" ]]; then
-    echo "Scoped source copy is registered only for B28 native verification" >&2
+  if [[ "$SLICE_ID" == "b71-first-consumer" && -n "${B71_RESTORED_PENDING_PLAN:-}" && "$SLICE_VERIFY_PROVIDER" == "slice_verify" ]]; then
+    node "$PROJECT_ROOT/scripts/native_b71_evidence.mjs" restore-pending "$ARTIFACT_DIR" "$TAURI_NATIVE_REPLAY_SOURCE_DIR" "$B71_RESTORED_PENDING_PLAN"
+  elif [[ "$SLICE_ID" == "b28-whole-chapter-revision" ]]; then
+    node "$PROJECT_ROOT/scripts/native_b28_evidence.mjs" copy-source "$ARTIFACT_DIR" "$TAURI_NATIVE_REPLAY_SOURCE_DIR"
+  else
+    echo "Scoped source copy requires a registered native verification and frozen source" >&2
     exit 64
   fi
-  node "$PROJECT_ROOT/scripts/native_b28_evidence.mjs" copy-source "$ARTIFACT_DIR" "$TAURI_NATIVE_REPLAY_SOURCE_DIR"
 elif [[ "$SLICE_ID" == "b87-r01-request-cost" ]]; then
   if [[ -z "${REQUEST_COST_SNAPSHOT:-}" ]]; then
     echo "R01 native batch requires REQUEST_COST_SNAPSHOT" >&2

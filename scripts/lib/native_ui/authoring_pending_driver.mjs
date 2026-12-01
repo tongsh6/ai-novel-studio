@@ -424,6 +424,49 @@ async function followupPhase(harness, config, followupText) {
   return { followup, followupResult, replyText };
 }
 
+// 已冻结且真实交付的候选恢复后只进行一次原生作者采纳；不重新发送创作输入。
+export async function driveRestoredPending(harness, restored, { capture }) {
+  const { plan, turn, artifact, action, message, topic } = restored;
+  const item = itemOf(artifact, "restored pending");
+  const labels = actionLabelsFor(artifact, turn);
+  const options = { itemTitle: item.title, itemBody: item.body, artifact,
+    knownArtifacts: [artifact], message, baselineAuthorCount: 0 };
+  await awaitVisible(harness, [item.title, item.body], "restored_pending");
+  await revealItem(harness, item.title, item.body);
+  harness.capture("restored-pending");
+  capture("restored-before-why");
+  await openRevisionWhy(harness, options);
+  await harness.runStep("maintenance", "restored_why_counts", () =>
+    harness.pollAx(text => text.includes(`该运行已记录累计调用模型 ${plan.expected.run_provider_calls} 次。`) &&
+      text.includes(`生成此结果的步骤实际调用模型 ${plan.expected.step_provider_calls} 次。`),
+    30_000, "restored:why_counts"));
+  harness.capture("restored-why");
+  await closeWhy(harness);
+  capture("restored-after-why");
+  const since = harness.nowIso();
+  await clickScopedAction(harness, { ...options, label: labels.accept, step: "accept_restored" });
+  const identity = { topic, since, action, step: "restored_accept" };
+  const sent = await awaitActionFrame(harness, identity);
+  await awaitActionAck(harness, sent, "accepted", "restored_accept_ack");
+  await awaitActionResult(harness, { ...identity, actionStatus: "accepted" }, "restored_accept_result");
+  await awaitActionTurn(harness, { topic, since: sent.at, parentTurnRef: turn.turn_id }, "restored_accept_turn");
+  await awaitVisible(harness, [item.title, item.body], "restored_accepted");
+  await harness.runStep("maintenance", "restored_resolved", () => harness.pollAx((_text, nodes) => {
+    const opts = { ...options, authorBoundary: authorBoundary(nodes, message, 0) };
+    if (!locatePendingItem(nodes, opts).ok) return false;
+    return [labels.accept, labels.discard].every(label => {
+      const located = locateScopedButton(nodes, { ...opts, label });
+      return !located.ok && ["action_missing", "action_disabled"].includes(located.reason);
+    });
+  }, 20_000, "restored:resolved"));
+  harness.capture("restored-accepted");
+  capture("restored-after-accept");
+  harness.writeDriverLog("native-b71-driver-log.json", {
+    slice_id: "b71-first-consumer", provider: harness.provider, resolved_non_actionable: true,
+  });
+  harness.writeUiComplete("b71-first-consumer");
+}
+
 export async function drivePending(harness, config, { capture }) {
   const sourceText = config.message;
   const revisionText = config.revision_message;

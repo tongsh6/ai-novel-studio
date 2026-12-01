@@ -19,6 +19,8 @@ import {
 import { verifyRevisionBatch } from "./lib/native_ui/authoring_revision_run_evidence.mjs";
 import {
   capturePending,
+  restorePendingSource,
+  verifyRestoredPending,
   verifyPendingBatch,
 } from "./lib/native_ui/authoring_pending_run_evidence.mjs";
 import { auditG2Batch, auditR05Batch, verifyLiveBatch, verifyMissionBatch } from "./lib/native_ui/authoring_live_evidence.mjs";
@@ -359,6 +361,7 @@ const JOURNEY_VERIFIERS = Object.freeze({
 });
 
 export function verify(dir) {
+  if (fs.existsSync(path.join(dir, "restored-pending.json"))) return verifyRestoredPending(dir);
   const config = readConfig(dir);
   if (config.run_wait_policy) assertProgressWaitLedger(dir);
   // B71 R2 后续 checkpoint：流式预览页面证据（确定性 test-support provider 经
@@ -638,6 +641,7 @@ async function captureBehaviorCheckpoint(dir, checkpoint, config) {
 
 const MODES = Object.freeze({
   prepare: (dir) => prepare(dir),
+  "restore-pending": (dir, source, planFile) => restorePendingSource(dir, source, planFile),
   // 支持一次传多个 checkpoint（cp4b-confirmation-01f 缺陷：final 是第二个参数时被丢弃）。
   capture: async (dir, ...checkpoints) => {
     const config = readConfig(dir);
