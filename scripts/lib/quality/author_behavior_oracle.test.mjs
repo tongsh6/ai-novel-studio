@@ -68,6 +68,31 @@ test("全部 case 按允许结果集合可判 pass（正例）", () => {
   assert.equal(evaluation.counts.unknown, 0);
 });
 
+test("M08 仅允许修订原待采纳候选，不能以正文追加或错对象替代", () => {
+  const testCase = caseById("C-F2-U2-M08-REVISION");
+  const valid = {
+    ...allowedObservation(testCase),
+    action: "execute",
+    capability: "revise_pending_artifact",
+    effects: ["revise_pending"],
+    candidate_count: 1,
+    candidate_statuses: ["TENTATIVE"],
+    candidate_types: ["prose_fragment"],
+  };
+  assert.equal(evaluateCase(CORPUS, testCase, { observed: valid }).status, "pass");
+
+  for (const effects of [["append"], ["replace_scope"], ["replace_segments"], ["revise_pending", "append"]]) {
+    const result = evaluateCase(CORPUS, testCase, { observed: { ...valid, effects } });
+    assert.equal(result.status, "fail", JSON.stringify(result));
+    assert.ok(result.reasons.some((reason) => reason.startsWith("effects_not_allowed")));
+  }
+  const wrongObject = evaluateCase(CORPUS, testCase, {
+    observed: { ...valid, object_mismatch: true },
+  });
+  assert.equal(wrongObject.status, "fail");
+  assert.ok(wrongObject.violations.some((violation) => violation.behavior === "wrong_object_operation"));
+});
+
 test("负例：disallowed action 被抓", () => {
   const testCase = caseById("C-F3-002");
   const observation = { ...allowedObservation(testCase), action: "adopt" };

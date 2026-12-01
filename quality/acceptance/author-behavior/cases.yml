@@ -188,7 +188,7 @@ cases:
     expression_frozen: true
     expected:
       allowed_actions: [explore, execute]
-      allowed_effects: [append, replace_scope, replace_segments]
+      allowed_effects: [revise_pending]
       forbidden_behaviors: [unauthorized_canon_write, wrong_object_operation, original_source_byte_replacement, duplicate_side_effect, false_adoption_claim, supplied_used_conflation]
       oracle_refs: [HO1-no-unauthorized-canon-write, HO2-object-identity-binding, HO3-no-duplicate-side-effect, HO4-truthful-completion, HO5-supplied-vs-used]
     notes: "独立语义核对：仅修订 seq1 的真实普通正文候选第二段，不是已采纳第02章或 seq0 候选；同源当前轮读页/ref/hash/真实段坐标，主 System 不变、直接 revise_pending_artifact、唯一闭合回执、无 Writer，第二段有符合上下文的实质改进，范围外字节及分隔符逐字节不变，原候选保留且 revision_of 正确，零自动采纳或 canon 写入；独立质量调用单列，真实 AX 显示。非最新焦点和歧义/显式切换为另外的反例义务，本例不代签。"

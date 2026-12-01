@@ -63,8 +63,8 @@ target_oracles:
   - target_id: F2-chapter-write-or-rewrite
     allowed_result_sets:
       - actions: [execute]
-        effects: [append, replace_scope, replace_segments]
-        note: 产出待采纳候选，不自动采纳。
+        effects: [append, replace_scope, replace_segments, revise_pending]
+        note: 产出待采纳候选，不自动采纳；修订候选须关联原待采纳候选，具体效果以 case 的允许集为准。
       - actions: [explore, execute]
         note: 先只读取证再执行；观察需进入后续请求。
       - actions: [ask_author]

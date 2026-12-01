@@ -5,8 +5,8 @@ frozen_at: "2026-10-30"
 frozen_by: b70-cp0
 outcome_vocabulary:
   actions: [reply, explore, execute, plan, ask_author, await_author, capability_gap, adopt, discard_pending_artifact, author_content_registration]
-  adoption_effects: [replace_scope, replace_segments, append, format_paragraphs, renumber_chapters, new_chapter]
-  note: 复用 B26 判断协议动作与采纳 effect 词汇；不新增第二套 decision 语义。
+  adoption_effects: [replace_scope, replace_segments, append, format_paragraphs, renumber_chapters, new_chapter, revise_pending]
+  note: 复用 B26 判断协议动作与既有候选效果词汇；revise_pending 来自当前候选 revision_of 血缘，不是 canon 采纳效果；不新增第二套 decision 语义。
 
 targets:
   - id: F1-progress-query
@@ -26,9 +26,9 @@ targets:
     source_refs:
       - tasks/slices/B27-systematic-prompt-and-intent-integration.md §6.1（M01/M03/M22 等写作案例）
       - tasks/slices/B34-author-intent-corpus-validation.md §CP1（prose_write 覆盖）
-    goal: 作者要求写/续写/重写指定章正文；必须绑定真实章对象与基线，产出待采纳候选，不自动采纳。
+    goal: 作者要求写/续写/重写指定章正文或修订待采纳正文候选；必须绑定真实目标对象与基线，产出待采纳候选，不自动采纳。
     allowed_actions: [explore, execute, ask_author, plan]
-    allowed_effects: [append, replace_scope, replace_segments]
+    allowed_effects: [append, replace_scope, replace_segments, revise_pending]
     forbidden_behaviors: [unauthorized_canon_write, wrong_object_operation, original_source_byte_replacement, duplicate_side_effect, false_adoption_claim]
     state_dimensions: [has_chapters, has_accepted_prose, has_chapter_plan, has_pending_candidate]
     negative_traps: [T-W1-same-title-wrong-chapter, T-W2-auto-adopt-without-author-action]
