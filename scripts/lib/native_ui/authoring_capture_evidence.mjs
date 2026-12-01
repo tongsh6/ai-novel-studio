@@ -159,6 +159,10 @@ const AUTHOR_VISIBLE_SCENARIOS = Object.freeze({
     ...BEHAVIOR_SCENARIO_BASE, case_id, seed_script: B27_SEED_SCRIPT,
   }])),
 
+  "J-U2-M08-REAL-PENDING": {
+    ...BEHAVIOR_SCENARIO_BASE, case_id: "C-F2-U2-M08-DISTRACTOR",
+    budget: Object.freeze({ ...OWNED_SCENARIO_BUDGET, author_sends: 3, scenario_seconds: 1800 }),
+  },
   "J-R08-SOURCE-HISTORY": {
     ...BEHAVIOR_SCENARIO_BASE, case_id: "C-F3-R08-HISTORY-SOURCE",
     budget: Object.freeze({ ...OWNED_SCENARIO_BUDGET, author_sends: 12, scenario_seconds: 1800 }),

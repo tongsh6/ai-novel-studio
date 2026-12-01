@@ -94,6 +94,13 @@ test("generated_frozen 必须带 generator/generated_at（B72 冻结流程校验
   assert.throws(() => selectLiveCase(mutated, generatedId), /generator\/generated_at/u);
 });
 
+test("M08 真实前序：同一隔离作品的三次作者输入顺序及原句冻结", () => {
+  const steps = selectLiveCaseSteps(bundle, "C-F2-U2-M08-DISTRACTOR");
+  assert.deepEqual(steps.map(step => step.case_id), ["C-F2-U2-M08-DISTRACTOR", "C-F2-U2-M08-SOURCE", "C-F2-U2-M08-REVISION"]);
+  assert.ok(steps.every(step => step.state_id === "S1-partial-multichapter"));
+  assert.equal(steps.at(-1).expression, "把第二段改一下");
+});
+
 test("R08 五个独立批次保留现 corpus 的 journey 顺序、完整预期和20条原文字节", () => {
   const groups = [
     ["J-R08-SOURCE-HISTORY", "S1-partial-multichapter", [

@@ -1,17 +1,17 @@
 {
   "schema": "author-behavior-coverage-report/v1",
-  "generated_at": "2026-12-01T04:08:24.007Z",
+  "generated_at": "2026-12-01T06:41:20.250Z",
   "corpus": {
     "targets": 5,
     "states": 4,
-    "cases": 55,
+    "cases": 58,
     "splits": {
       "dev": 10,
-      "regression": 6,
+      "regression": 9,
       "holdout": 4,
       "explore": 35
     },
-    "corpus_sha": "7848c67164f2ee6dad9d3772512eb5570e0a69f60a6294618cb95771100d6e29"
+    "corpus_sha": "73b104f7c1c18377ee4a0ca594fb251df25ceb37609fd64248b062680360539a"
   },
   "coverage": {
     "targets": [
@@ -31,13 +31,14 @@
       },
       {
         "target_id": "F2-chapter-write-or-rewrite",
-        "cases": 5,
+        "cases": 8,
         "states": [
           "S1-partial-multichapter",
           "S2-empty-skeleton",
           "S4-same-title-chapters"
         ],
         "splits": [
+          "regression",
           "dev",
           "holdout",
           "explore"

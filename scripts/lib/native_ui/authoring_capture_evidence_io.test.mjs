@@ -1168,6 +1168,7 @@ const R08_BEHAVIOR_GROUPS = [
   { selector: "C-F3-R08-SHORT-PAST-SOURCE", journey: null, sends: 1, seconds: 900 },
   { selector: "C-F4-R08-LONG-MISSING-SOURCE", journey: null, sends: 1, seconds: 900 },
   { selector: "C-F3-R08-CONDITION-BRANCH-SOURCE", journey: "J-R08-CONDITION-BRANCH", sends: 3, seconds: 1200 },
+  { selector: "C-F2-U2-M08-DISTRACTOR", journey: "J-U2-M08-REAL-PENDING", sends: 3, seconds: 1800 },
 ];
 
 function behaviorPreregistration(dir, group) {

@@ -37,9 +37,9 @@ test("冻结语料通过校验且统计稳定", () => {
   const result = validateAuthorBehaviorCorpus(CORPUS);
   assert.equal(result.ok, true, JSON.stringify(result.errors));
   assert.equal(result.stats.targets, 5);
-  assert.equal(result.stats.cases, 55);
+  assert.equal(result.stats.cases, 58);
   assert.equal(result.stats.splits.dev, 10);
-  assert.equal(result.stats.splits.regression, 6);
+  assert.equal(result.stats.splits.regression, 9);
   assert.equal(result.stats.splits.holdout, 4);
   assert.equal(result.stats.splits.explore, 35);
   assert.equal(result.stats.targets, 5);

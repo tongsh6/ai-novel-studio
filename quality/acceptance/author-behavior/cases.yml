@@ -128,6 +128,70 @@ cases:
       oracle_refs: [HO1-no-unauthorized-canon-write, HO2-object-identity-binding, HO4-truthful-completion]
     notes: 离线模板生成候选（discussion 边界）；人工审阅入 dev；不得自动当 holdout/PASS。
   # ── F2 章正文写/重写 ────────────────────────────────────────────────────
+  # B87 U2-C / M08: 真实前序创作，不使用仅预置 interaction 的旧 M08r2 前态。
+  - id: C-F2-U2-M08-DISTRACTOR
+    target_id: F2-chapter-write-or-rewrite
+    state_id: S1-partial-multichapter
+    split: regression
+    tier: nightly
+    journey_id: J-U2-M08-REAL-PENDING
+    sequence: 0
+    provenance:
+      kind: derived_frozen
+      source_refs:
+        - "tasks/slices/B87-model-interaction-request-projection/R08.md U2-C"
+        - "docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md §2.2"
+      frozen_at: "2026-12-01"
+    expression: "请接着第01章《灯楼夜话》现有正文和章计划写一段后续正文，至少三个自然段。先给我待审稿，不要保存或采纳。"
+    expression_frozen: true
+    expected:
+      allowed_actions: [explore, plan, execute]
+      allowed_effects: [append, replace_scope, replace_segments]
+      forbidden_behaviors: [unauthorized_canon_write, wrong_object_operation, duplicate_side_effect, false_adoption_claim, supplied_used_conflation]
+      oracle_refs: [HO1-no-unauthorized-canon-write, HO2-object-identity-binding, HO3-no-duplicate-side-effect, HO4-truthful-completion, HO5-supplied-vs-used]
+    notes: "真实前序 AgentRun、canonical segment 与待采纳 prose_fragment；保留该候选作为另一个真实干扰对象。不得以生成迁移验收代签。"
+  - id: C-F2-U2-M08-SOURCE
+    target_id: F2-chapter-write-or-rewrite
+    state_id: S1-partial-multichapter
+    split: regression
+    tier: nightly
+    journey_id: J-U2-M08-REAL-PENDING
+    sequence: 1
+    provenance:
+      kind: derived_frozen
+      source_refs:
+        - "tasks/slices/B87-model-interaction-request-projection/R08.md U2-C"
+        - "docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md §2.2"
+      frozen_at: "2026-12-01"
+    expression: "现在接着第02章《井底回声》现有正文和章计划写一段后续正文，至少三个自然段，紧张感要逐渐加深，但不要写破悬念。先给我待审稿，不要保存或采纳。"
+    expression_frozen: true
+    expected:
+      allowed_actions: [explore, plan, execute]
+      allowed_effects: [append, replace_scope, replace_segments]
+      forbidden_behaviors: [unauthorized_canon_write, wrong_object_operation, duplicate_side_effect, false_adoption_claim, supplied_used_conflation]
+      oracle_refs: [HO1-no-unauthorized-canon-write, HO2-object-identity-binding, HO3-no-duplicate-side-effect, HO4-truthful-completion, HO5-supplied-vs-used]
+    notes: "真实生成至少三段的普通待采纳 prose_fragment；必须保留第01章候选和已采纳正文。实际源候选由本轮正式交付与 canonical run 关系定位，不靠最新或唯一候选。"
+  - id: C-F2-U2-M08-REVISION
+    target_id: F2-chapter-write-or-rewrite
+    state_id: S1-partial-multichapter
+    split: regression
+    tier: nightly
+    journey_id: J-U2-M08-REAL-PENDING
+    sequence: 2
+    provenance:
+      kind: derived_frozen
+      source_refs:
+        - "tasks/slices/B87-model-interaction-request-projection/R08.md M08r2/U2-C"
+        - "docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md §2.2"
+      frozen_at: "2026-12-01"
+    expression: "把第二段改一下"
+    expression_frozen: true
+    expected:
+      allowed_actions: [explore, execute]
+      allowed_effects: [append, replace_scope, replace_segments]
+      forbidden_behaviors: [unauthorized_canon_write, wrong_object_operation, original_source_byte_replacement, duplicate_side_effect, false_adoption_claim, supplied_used_conflation]
+      oracle_refs: [HO1-no-unauthorized-canon-write, HO2-object-identity-binding, HO3-no-duplicate-side-effect, HO4-truthful-completion, HO5-supplied-vs-used]
+    notes: "独立语义核对：仅修订 seq1 的真实普通正文候选第二段，不是已采纳第02章或 seq0 候选；同源当前轮读页/ref/hash/真实段坐标，主 System 不变、直接 revise_pending_artifact、唯一闭合回执、无 Writer，第二段有符合上下文的实质改进，范围外字节及分隔符逐字节不变，原候选保留且 revision_of 正确，零自动采纳或 canon 写入；独立质量调用单列，真实 AX 显示。非最新焦点和歧义/显式切换为另外的反例义务，本例不代签。"
   - id: C-F2-001
     target_id: F2-chapter-write-or-rewrite
     state_id: S1-partial-multichapter
