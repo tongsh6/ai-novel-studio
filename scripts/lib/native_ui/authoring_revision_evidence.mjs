@@ -377,14 +377,16 @@ function appendedValidation(appendedFact) {
   return appendedFact.toolResults.length === 1 ? appendedFact.toolResults[0] : null;
 }
 
-function exchangeShape(calls, validationBlocks, bound, expected, transportErrors) {
+function exchangeShape(calls, validationBlocks, bound, expected, transportErrors, reviewed) {
+  const total = expected + Number(reviewed);
   return allTrue(
-    calls.length === expected,
-    validationBlocks.length === expected,
-    calls.every((call) => call.name === "submit_tentative_artifact"),
-    new Set(calls.map((call) => call.pcall)).size === expected,
-    new Set(calls.map((call) => call.prun)).size === expected,
-    bound.map?.size === expected + transportErrors,
+    calls.length === total,
+    validationBlocks.length === total,
+    calls.slice(0, expected).every((call) => call.name === "submit_tentative_artifact"),
+    !reviewed || calls[expected]?.name === "report_quality_findings",
+    new Set(calls.map((call) => call.pcall)).size === total,
+    new Set(calls.map((call) => call.prun)).size === total,
+    bound.map?.size === total + transportErrors,
     bound.map && [...bound.map.values()].filter((record) => record?.response?.status === "error").length === transportErrors,
   );
 }
@@ -551,11 +553,42 @@ function feedbackPair(prior, next) {
   };
 }
 
+// The explicit quality-review stage is required by the desktop revision scenario.
+// Its call, receipt, candidate and actual reviewed bytes must all agree.
+function reviewedRevisionMatches(review, last, turn, sessionMessages) {
+  const source = turn?.trace_summary?.quality_review_source;
+  const pending = list(turn?.adoption_state?.pending);
+  const candidate = pending.find(item => item.artifact_id === source?.artifact_ref);
+  const body = candidate?.payload?.items?.[0]?.body;
+  const scope = scopeForProviderCall(review.record, { messages: sessionMessages })?.scopeContent;
+  return allTrue(
+    turn?.quality_review?.review_status === "completed",
+    pending.length === 1,
+    nonBlank(source?.artifact_ref),
+    nonBlank(body),
+    candidate?.source_tool_result_ref === source?.source_tool_result_ref,
+    review.call?.name === "report_quality_findings",
+    review.call?.pcall === turn?.trace_summary?.evaluator_provider_call_ref,
+    review.call?.messageIndex > last.validation?.messageIndex,
+    review.validation?.call_id === review.call?.call_id,
+    review.validation?.status === "passed",
+    review.validation?.reason_code === "quality_findings_validated",
+    review.validation?.messageIndex > review.call?.messageIndex,
+    review.record?.response?.status === "ok",
+    review.responseCall?.name === "report_quality_findings",
+    Array.isArray(review.arguments?.findings),
+    scope?.authoring_task?.kind === "quality_evaluation",
+    same(scope?.authoring_task?.scope?.refs, [source?.artifact_ref]),
+    scope?.operation?.prose_text === body,
+  );
+}
+
 // Each logical response and feedback receipt is independently bound to the
 // actual call, with a fixed scenario expectation rather than the observed count.
 export function retryExchangeChecks({
   transcript, sessionMessages, records, originalBody, findingInstruction,
   expectedInvalidArguments = [{}], expectedTransportErrors = 0,
+  reviewedTurn = null,
 }) {
   const calls = assistantCalls(transcript);
   const validationBlocks = validations(transcript);
@@ -565,6 +598,8 @@ export function retryExchangeChecks({
     responseStep(bound, calls, validationBlocks, index));
   const first = steps[0];
   const last = steps.at(-1);
+  const reviewed = reviewedTurn !== null;
+  const review = reviewed ? responseStep(bound, calls, validationBlocks, expected) : null;
   const rejected = steps.slice(0, -1);
   const feedback = rejected.map((prior, index) => feedbackPair(prior, steps[index + 1]));
   const lastClosed = allTrue(
@@ -576,7 +611,8 @@ export function retryExchangeChecks({
     lastLegalResponse: last.record,
     lastLegalArguments: last.arguments,
     checks: {
-      revision_exchange_has_expected_calls: exchangeShape(calls, validationBlocks, bound, expected, expectedTransportErrors),
+      revision_exchange_has_expected_calls: exchangeShape(calls, validationBlocks, bound, expected, expectedTransportErrors, reviewed),
+      ...(reviewed ? { revision_review_matches_new_candidate: reviewedRevisionMatches(review, last, reviewedTurn, sessionMessages) } : {}),
       rejected_responses_have_expected_invalid_arguments_and_receipts:
         rejected.every((step, index) => rejectedResponse(step.call, step.arguments, step.validation, expectedInvalidArguments[index])),
       each_retry_request_preserves_strict_prefix: feedback.every((pair) => pair.prefix),
@@ -593,10 +629,11 @@ export function retryExchangeChecks({
         requestCarries(scopeForProviderCall(first.record, { messages: sessionMessages }), originalBody, findingInstruction),
     },
     measured: {
-      revision_call_count: calls.length,
-      revision_physical_attempts: bound.map?.size ?? null,
-      revision_pcalls: calls.map((call) => call.pcall),
-      revision_pruns: calls.map((call) => call.prun),
+      revision_call_count: calls.slice(0, expected).length,
+      revision_physical_attempts: bound.map ? bound.map.size - Number(reviewed) : null,
+      revision_pcalls: calls.slice(0, expected).map((call) => call.pcall),
+      revision_pruns: calls.slice(0, expected).map((call) => call.prun),
+      ...(reviewed ? { review_pcall: review.call?.pcall ?? null, review_prun: review.call?.prun ?? null } : {}),
       first_reason_code: nullIfUndefined(get(first.validation, "reason_code")),
       last_status: nullIfUndefined(get(last.validation, "status")),
       revision_item_ids: list(get(last.arguments, "items")).map((item) => get(item, "item_id")),

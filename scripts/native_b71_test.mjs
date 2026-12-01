@@ -159,8 +159,28 @@ test("完整修订批次通过 runner 入口", async (t) => {
   assert.equal(summary.all_checks_passed, true);
   assert.equal(summary.slice_id, "b71-authoring-revision");
   assert.ok(summary.checks.revision_exchange_has_expected_calls);
+  assert.ok(summary.checks.revision_review_matches_new_candidate);
   assert.equal(summary.measured.why.before, iso(9000));
   assert.equal(summary.measured.why.after, iso(11_000));
+});
+
+test("缺少新候选质量复核 ProviderRun 不得通过", async (t) => {
+  const dir = writableBatch(t);
+  mutateDb(dir, "DELETE FROM provider_runs WHERE id = ?", ["prun-review"]);
+  await assert.rejects(() => main(["verify", dir]), /原生断言失败/);
+});
+
+test("复核来源错绑到原稿不得通过", async (t) => {
+  const dir = writableBatch(t);
+  mutateTransport(dir, rows => {
+    for (const row of rows) {
+      const body = row.frame?.[4];
+      if (body?.trace_summary?.quality_review_source?.artifact_ref === "as-revision") {
+        body.trace_summary.quality_review_source.artifact_ref = "as-original";
+      }
+    }
+  });
+  await assert.rejects(() => main(["verify", dir]), /原生断言失败/);
 });
 
 test("child scope 错绑在会话快照身份核验时拒绝", async (t) => {

@@ -285,6 +285,7 @@ function collectChild(dir, wire, evidence, source, action, multiFeedback) {
     findingInstruction: getIn(source.finding, ["suggested_revision", "instruction"]),
     expectedInvalidArguments: multiFeedback ? [{}, { items: [] }] : [{}],
     expectedTransportErrors: multiFeedback ? 1 : 0,
+    reviewedTurn: result,
   });
   return {
     state,

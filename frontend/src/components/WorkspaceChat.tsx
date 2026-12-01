@@ -118,6 +118,7 @@ import {
   memoryReplacementMaterials,
   filterVisibleAvailableActions,
   findAvailableActionForTarget,
+  findCurrentPendingRevisionAction,
   selectableQualityFindingIds,
   toAuthorActionPayload,
   type AvailableActionLike,
@@ -856,7 +857,8 @@ export function AgentRunControlDock({
         : null,
     pendingArtifactCount > 0 ? WORKBENCH.agenticLoopProgressPending(pendingArtifactCount) : null,
   ].filter((part): part is string => part !== null);
-  const statusLabel = WORKBENCH.agentRunStatusLabels[run.status] ?? displayName("run_status", run.status);
+  const statusLabel =
+    WORKBENCH.agentRunStatusLabels[run.status] ?? displayName("run_status", run.status);
   const isQualityRevisionRun =
     run.trigger?.kind === "author_action" && run.trigger.action_type === "revise_from_findings";
   const structuralDetail =
@@ -2801,8 +2803,10 @@ export function WorkspaceChat() {
     turnResult: TurnResult,
     selectedFindingIds?: string[],
   ) => {
-    const action = (turnResult.available_actions ?? []).find(
-      (candidate) => candidate.action_type === "revise_from_findings",
+    const action = findCurrentPendingRevisionAction(
+      turnResult.available_actions ?? [],
+      allPendingAdoptions,
+      turnResult.turn_id,
     );
     if (!action) return;
     await handleAvailableAction(
@@ -5201,8 +5205,10 @@ export function WorkspaceChat() {
                       if (!isReadOnlySessionView && turnResult && turnResult.quality_review) {
                         const qr = turnResult.quality_review;
                         const turnId = turnResult.turn_id;
-                        const reviseAction = (turnResult.available_actions ?? []).find(
-                          (action) => action.action_type === "revise_from_findings",
+                        const reviseAction = findCurrentPendingRevisionAction(
+                          turnResult.available_actions ?? [],
+                          allPendingAdoptions,
+                          turnId,
                         );
                         const defaultIds = selectableQualityFindingIds(
                           qr.findings,

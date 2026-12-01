@@ -3,9 +3,50 @@ import { describe, expect, it } from "vitest";
 import {
   filterVisibleAvailableActions,
   findAvailableActionForTarget,
+  findCurrentPendingRevisionAction,
   toAuthorActionPayload,
   type AvailableActionLike,
 } from "../workbenchActions";
+
+describe("current quality revision action", () => {
+  const action = {
+    action_id: "review-first",
+    action_type: "revise_from_findings",
+    enabled: true,
+    target_ref: "candidate-first",
+    source_turn_ref: "turn-first",
+  };
+  const original = { artifact_id: "candidate-first", source_turn_ref: "turn-first" };
+  const revised = { artifact_id: "candidate-revised", source_turn_ref: "turn-revised" };
+
+  it("keeps independently pending versions bound to their own delivery", () => {
+    expect(findCurrentPendingRevisionAction([action], [original, revised], "turn-first")).toBe(
+      action,
+    );
+    expect(findCurrentPendingRevisionAction([action], [revised], "turn-first")).toBeUndefined();
+    expect(
+      findCurrentPendingRevisionAction([action], [original, revised], "turn-revised"),
+    ).toBeUndefined();
+  });
+
+  it("does not offer a disabled, unbound or source-mismatched historical action", () => {
+    for (const invalid of [
+      { ...action, enabled: false },
+      { ...action, target_ref: undefined },
+      { ...action, source_turn_ref: undefined },
+      { ...action, source_turn_ref: "turn-revised" },
+    ]) {
+      expect(findCurrentPendingRevisionAction([invalid], [original], "turn-first")).toBeUndefined();
+    }
+    expect(
+      findCurrentPendingRevisionAction(
+        [action],
+        [{ ...original, source_turn_ref: "turn-revised" }],
+        "turn-first",
+      ),
+    ).toBeUndefined();
+  });
+});
 
 const accept = (id: string, target: string): AvailableActionLike => ({
   action_id: id,

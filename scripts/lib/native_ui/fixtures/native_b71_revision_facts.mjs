@@ -106,7 +106,7 @@ export function artifacts() {
   return { sourceArtifact: source, revisionArtifact: revision };
 }
 
-export function transcripts() {
+export function transcripts({ includeReview = false } = {}) {
   const { sourceArtifact } = artifacts();
   const sourceMessages = [
     { role: "application_base", provenance: "application", blocks: [{ type: "text", text: "source" }], source_refs: [], versions: {} },
@@ -132,6 +132,19 @@ export function transcripts() {
     }),
     validation("call-2", "passed", "tentative_artifact_validated"),
   ];
+  if (includeReview) {
+    childMessages.push(
+      {
+        role: "scope_update", provenance: "application", versions: {}, source_refs: [],
+        blocks: [{ type: "scope", content: {
+          authoring_task: { kind: "quality_evaluation", scope: { refs: ["as-revision"] } },
+          operation: { prose_text: REVISED_BODY },
+        } }],
+      },
+      assistant("pcall-review", "prun-review", "call-review", "report_quality_findings", { findings: [] }),
+      validation("call-review", "passed", "quality_findings_validated"),
+    );
+  }
   return {
     sourceTranscript: transcript(
       {
@@ -418,6 +431,7 @@ function childResult() {
       },
     },
     adoption_state: { pending: [revisionArtifact], resolved: [] },
+    quality_review: { review_status: "completed", findings: [], policy_action: "proceed" },
     available_actions: [
       { action_type: "accept", target_ref: "as-revision" },
       { action_type: "discard", target_ref: "as-revision" },
@@ -429,6 +443,8 @@ function childResult() {
       revision_base: "as-original",
       revision_artifact_ref: "as-revision",
       revision_provider_call_ref: "pcall-2",
+      evaluator_provider_call_ref: "pcall-review",
+      quality_review_source: { artifact_ref: "as-revision", source_tool_result_ref: revisionArtifact.source_tool_result_ref },
       quality_finding_refs: [FINDING_ID],
     },
     truthfulness: { artifact_adopted: false, production_write_performed: false },
@@ -587,6 +603,21 @@ export function canonTables({ withReceipt = false } = {}) {
   };
 }
 
-export function llmFixtureRecords() {
-  return llmRecords();
+export function llmFixtureRecords({ includeReview = false } = {}) {
+  const records = llmRecords();
+  if (includeReview) {
+    const { childTranscript } = transcripts({ includeReview: true });
+    const prior = records.at(-1);
+    records.push({
+      ...structuredClone(prior), ts: iso(4),
+      provider_call_ref: "pcall-review", provider_run_ref: "prun-review",
+      request_body: {
+        ...structuredClone(prior.request_body),
+        messages: [...structuredClone(prior.request_body.messages), ...structuredClone(childTranscript.messages.slice(4, -2))],
+        projection: { tool_choice: { type: "function", function: { name: "report_quality_findings" } } },
+      },
+      response: { status: "ok", body: { content: "", tool_calls: [{ id: "call-review", name: "report_quality_findings", arguments: { findings: [] } }] } },
+    });
+  }
+  return records;
 }

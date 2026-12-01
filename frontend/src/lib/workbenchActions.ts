@@ -144,6 +144,25 @@ export function findAvailableActionForTarget(
   return match ?? null;
 }
 
+// Review actions belong to the exact still-pending candidate and its delivery turn.
+export function findCurrentPendingRevisionAction<T extends AvailableActionLike>(
+  actions: readonly T[],
+  pending: readonly { artifact_id: string; source_turn_ref?: string | null }[],
+  sourceTurnRef: string,
+): T | undefined {
+  return actions.find(
+    (action) =>
+      action.action_type === "revise_from_findings" &&
+      action.enabled === true &&
+      Boolean(action.target_ref) &&
+      action.source_turn_ref === sourceTurnRef &&
+      pending.some(
+        (artifact) =>
+          artifact.artifact_id === action.target_ref && artifact.source_turn_ref === sourceTurnRef,
+      ),
+  );
+}
+
 const ARTIFACT_ADOPTION_ACTION_TYPES = ["accept", "discard", "edit_then_accept"];
 const CONFIRMATION_BEHAVIOR_ACTION_TYPES = [
   "confirm_before_execute",

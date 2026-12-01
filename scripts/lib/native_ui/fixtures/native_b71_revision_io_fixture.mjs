@@ -125,7 +125,7 @@ function jpeg(file) {
 
 function revisionData() {
   const { sourceArtifact, revisionArtifact } = artifacts();
-  const { sourceTranscript, childTranscript } = transcripts();
+  const { sourceTranscript, childTranscript } = transcripts({ includeReview: true });
   return {
     sourceArtifact,
     revisionArtifact,
@@ -133,7 +133,7 @@ function revisionData() {
     childTranscript,
     checkpoints: checkpointPayload(),
     wire: wireRecords(),
-    llm: llmFixtureRecords(),
+    llm: llmFixtureRecords({ includeReview: true }),
   };
 }
 
@@ -236,7 +236,7 @@ function seedDatabase(file, data) {
       profile_ref: "prose_revision_from_findings_v1",
       status: "completed",
       authority_scope: JSON.stringify({ allowed_tools: ["prose_writing"] }),
-      consumed_budget: JSON.stringify({ provider_calls: 2, tool_calls: 1, steps: 4 }),
+      consumed_budget: JSON.stringify({ provider_calls: 3, tool_calls: 1, steps: 4 }),
     }));
     insertCanonicalSegment(db, CHILD_RUN, data.childTranscript);
     insert("provider_runs", {
@@ -251,6 +251,11 @@ function seedDatabase(file, data) {
     });
     insert("provider_runs", {
       id: "prun-2", provider_call_ref: "pcall-2", agent_run_id: CHILD_RUN,
+      workspace_id: WORKSPACE, work_id: WORK, session_id: SESSION, parent_turn_ref: SOURCE_TURN,
+      status: "completed",
+    });
+    insert("provider_runs", {
+      id: "prun-review", provider_call_ref: "pcall-review", agent_run_id: CHILD_RUN,
       workspace_id: WORKSPACE, work_id: WORK, session_id: SESSION, parent_turn_ref: SOURCE_TURN,
       status: "completed",
     });
