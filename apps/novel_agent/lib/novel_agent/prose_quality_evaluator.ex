@@ -1,11 +1,10 @@
 defmodule NovelAgent.ProseQualityEvaluator do
   @moduledoc """
-  独立正文质量 evaluator（VS-00E §10.4）。
+  正文质量复核（VS-00E §10.4）。
 
-  与正文 writer **职责分离**：writer 写正文，本 evaluator 只读地评审正文是否实现场级目标，
-  通过原生 `report_quality_findings` 工具返回 `QualityFinding`，绝不生成修订正文或修改作品事实。
-  质量 scope 追加到当前 canonical Request IR；没有前序 IR 时创建独立评审会话。旧 JSON
-  仅作为显式有限模式；有界协议纠错后仍失败则诚实返回 error，不冒充复核通过。
+  只读评审正文与实际目标，通过原生 `report_quality_findings` 返回 `QualityFinding`，
+  不重写正文、不改变作品事实或授予采纳权限。已迁移的主 Agent 原生候选复核延续其
+  canonical System；评审业务契约由现有工具定义承载。有界纠错后仍失败则如实返回 error。
   """
 
   alias NovelAgent.Provider.Execution
@@ -36,14 +35,7 @@ defmodule NovelAgent.ProseQualityEvaluator do
   @doc "把质量任务叠加到既有创作 IR，使用独立的只读评审工具。"
   @spec request_ir(QualityEvaluationRequest.t()) :: {:ok, RequestIR.t()} | {:error, term()}
   def request_ir(%QualityEvaluationRequest{task: %AuthoringTask{} = task} = request) do
-    instructions =
-      [
-        "本次你承担小说正文质量评审助手的角色。只读评审，不重写正文，不修改作品事实。",
-        AuthoringSemantics.static_block(task),
-        review_tasks(),
-        findings_contract()
-      ]
-      |> Enum.join("\n\n")
+    instructions = quality_system_instructions(request.request_ir)
 
     scope = %{
       authoring_task: AuthoringTask.to_request_map(task),
@@ -135,10 +127,36 @@ defmodule NovelAgent.ProseQualityEvaluator do
     Enum.uniq_by(material_refs ++ sources, & &1.ref)
   end
 
+  # The current primary Agent already owns its System. Other still-live producer
+  # roles are migrated with their actual consumers, not by inheriting a conflicting writer prompt.
+  defp quality_system_instructions(%RequestIR{system: %{run_role: "judgment"}}), do: nil
+
+  defp quality_system_instructions(_request_ir) do
+    """
+    本次你承担小说正文质量评审助手的角色。
+
+    ## 创作协作共同规则
+    #{AuthoringSemantics.shared_rules()}
+
+    ## 作者说明
+    #{AuthoringSemantics.author_narrative_rules()}
+    """
+    |> String.trim()
+  end
+
   defp quality_findings_tool do
     %{
       name: "report_quality_findings",
-      description: "只读报告正文质量发现及原句证据，不重写正文或授权修订。",
+      description:
+        Enum.join(
+          [
+            AuthoringSemantics.operation_rules(:quality_evaluation),
+            review_tasks(),
+            findings_contract(),
+            "只返回该原生工具调用，content 必须为 null 或空字符串。"
+          ],
+          "\n\n"
+        ),
       input_schema: %{
         type: "object",
         required: ["findings"],

@@ -95,9 +95,12 @@ defmodule NovelAgent.ProseQualityEvaluatorTest do
     end
 
     scope = TestProviderPrompt.scope_content(evaluator)
-    assert rules =~ AuthoringSemantics.static_block(request.task)
-    assert rules =~ "只读评审，不重写正文，不修改作品事实"
-    assert rules =~ "输出契约（调用 report_quality_findings"
+    assert rules =~ AuthoringSemantics.shared_rules()
+    assert rules =~ AuthoringSemantics.author_narrative_rules()
+    refute rules =~ "输出契约（调用 report_quality_findings"
+    tool = Enum.find(evaluator.tools, &(&1.name == "report_quality_findings"))
+    assert tool.description =~ AuthoringSemantics.operation_rules(:quality_evaluation)
+    assert tool.description =~ "输出契约（调用 report_quality_findings"
     assert scope["operation"]["prose_text"] == request.prose_text
     assert TestProviderPrompt.author_text(evaluator) == raw_author
     assert Enum.count(evaluator.messages, &(&1.role == "user")) == 1

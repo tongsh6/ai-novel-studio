@@ -150,6 +150,53 @@ defmodule NovelCommon.RequestIR.OperationTest do
              Operation.prepare(nil, run, Map.delete(spec, :source_input_ref))
   end
 
+  test "已有主 Agent 的续操作继承 System 和版本，不允许首请求或隐式覆盖" do
+    first =
+      specification(
+        "authoring",
+        "统一主 Agent 规则",
+        %{operation: %{material: "实际材料"}},
+        "agent_plan_draft"
+      )
+      |> Map.put(:system_versions, %{constitution_version: "agent-constitution-v1"})
+
+    assert {:ok, previous} = Operation.prepare(nil, @run, first)
+
+    next =
+      specification(
+        "quality_evaluation",
+        nil,
+        %{operation: %{material: "真实候选"}},
+        "report_quality_findings"
+      )
+
+    assert {:ok, continued} = Operation.prepare(previous, @run, next)
+    assert continued.system == previous.system
+    assert continued.run == previous.run
+    assert Enum.take(continued.messages, length(previous.messages)) == previous.messages
+    assert List.last(continued.messages).versions["change_reason"] == "quality_evaluation"
+
+    for target <- ~w(chat_completions anthropic_messages responses_api) do
+      assert {:ok, original} = Projection.project(previous, target)
+      assert {:ok, current} = Projection.project(continued, target)
+
+      case target do
+        "chat_completions" -> assert hd(current.messages) == hd(original.messages)
+        "anthropic_messages" -> assert current.system == original.system
+        "responses_api" -> assert current.instructions == original.instructions
+      end
+    end
+
+    assert {:error, :invalid_authoring_operation} = Operation.prepare(nil, @run, next)
+
+    assert {:error, :invalid_authoring_operation} =
+             Operation.prepare(
+               previous,
+               @run,
+               Map.put(next, :system_versions, %{constitution_version: "other"})
+             )
+  end
+
   test "续操作只设置当前角色 system，保留原历史和观察，只合并新增来源与工具" do
     first =
       specification("planner", "计划规则", %{operation: %{material: "计划范围"}}, "agent_plan_draft")

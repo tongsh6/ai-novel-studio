@@ -2,8 +2,9 @@ defmodule NovelCommon.RequestIR.Operation do
   @moduledoc """
   B71 专业阶段与独立文本操作的纯请求构造边界。
 
-  首阶段建立规则 Base 与独立作者消息；每次操作设置唯一当前角色 system，后续只追加当前范围，
-  不改写既有历史，不把应用目标冒充新作者消息。权限、预算、执行和业务结果仍由应用负责。
+  首阶段建立规则 Base 与独立作者消息；同一 Agent 的续操作可明确继承已建立的 System，
+  未迁移的现役角色操作仍显式提供自身 instructions。操作只追加当前范围，不改写历史或作者原话。
+  权限、预算、执行和业务结果仍由应用负责。
   source_refs 只声明 Scope 来源；base_refs 由实际材料 owner 显式提供，不由来源推定。
   """
 
@@ -13,7 +14,7 @@ defmodule NovelCommon.RequestIR.Operation do
 
   @type specification :: %{
           required(:role) => String.t(),
-          required(:instructions) => String.t(),
+          required(:instructions) => String.t() | nil,
           required(:scope) => map(),
           required(:tool) => map(),
           optional(:source_refs) => [map()],
@@ -78,8 +79,9 @@ defmodule NovelCommon.RequestIR.Operation do
   @spec prepare(RequestIR.t() | nil, map() | nil, specification()) ::
           {:ok, RequestIR.t()} | {:error, term()}
   def prepare(previous, run, %{role: role, instructions: rules, scope: scope, tool: tool} = spec)
-      when is_binary(role) and is_binary(rules) and is_map(scope) and is_map(tool) do
-    with :ok <- validate_spec(spec),
+      when is_binary(role) and (is_binary(rules) or is_nil(rules)) and is_map(scope) and
+             is_map(tool) do
+    with :ok <- validate_spec(previous, spec),
          {:ok, author_messages} <-
            RequestIR.author_input_messages(
              Map.get(spec, :author_text),
@@ -93,17 +95,23 @@ defmodule NovelCommon.RequestIR.Operation do
 
   def prepare(_previous, _run, _spec), do: {:error, :invalid_authoring_operation}
 
-  defp validate_spec(spec) do
-    if valid_spec_texts?(spec) and valid_spec_optionals?(spec) do
+  defp validate_spec(previous, spec) do
+    if valid_spec_texts?(previous, spec) and valid_spec_optionals?(spec) do
       :ok
     else
       {:error, :invalid_authoring_operation}
     end
   end
 
-  defp valid_spec_texts?(spec) do
-    Enum.all?([spec.role, spec.instructions], &(String.trim(&1) != ""))
-  end
+  # nil is an explicit continuation of the actual System, never a new identity or version.
+  defp valid_spec_texts?(%RequestIR{}, %{role: role, instructions: nil} = spec),
+    do: String.trim(role) != "" and Map.get(spec, :system_versions, %{}) == %{}
+
+  defp valid_spec_texts?(_previous, %{role: role, instructions: instructions})
+       when is_binary(instructions),
+       do: Enum.all?([role, instructions], &(String.trim(&1) != ""))
+
+  defp valid_spec_texts?(_previous, _spec), do: false
 
   defp valid_spec_optionals?(spec) do
     Enum.all?([:source_refs, :base_refs], &is_list(Map.get(spec, &1, []))) and
@@ -142,7 +150,8 @@ defmodule NovelCommon.RequestIR.Operation do
        %{
          previous
          | run: envelope,
-           system: operation_system(spec),
+           system:
+             if(is_nil(spec.instructions), do: previous.system, else: operation_system(spec)),
            projection: Map.merge(previous.projection, Map.get(spec, :projection, %{}))
        }}
     end

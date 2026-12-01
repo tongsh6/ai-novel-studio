@@ -534,6 +534,16 @@ defmodule ICachePrefixDriver do
     evaluator_a = evaluator_prompt(evaluator_task("biz_icache_eval_a", "chapter:one"))
     evaluator_b = evaluator_prompt(evaluator_task("biz_icache_eval_b", "chapter:two"))
 
+    # Evaluator-specific obligations now belong to the stable native tool, not System.
+    # Keep the full wire tool equality check below and fail if the contract was lost.
+    for ir <- [evaluator_a, evaluator_b] do
+      tool = Enum.find(RequestIR.Tools.tool_specs(ir), &(&1.name == "report_quality_findings"))
+
+      for marker <- ["任务 A：局部形式候选的语义判定", "任务 B：章节级叙事节奏独立评审", "输出契约（调用 report_quality_findings"] do
+        marker_offset!(tool.description, marker, "evaluator_tool_contract")
+      end
+    end
+
     [
       shared_prefix_row(
         "writer",
@@ -550,7 +560,7 @@ defmodule ICachePrefixDriver do
         evaluator_a,
         evaluator_b,
         "【应用数据 · scope_update",
-        ["## 创作协作共同规则", "## 输出契约纪律"],
+        ["## 创作协作共同规则", "## 作者说明"],
         true
       )
     ]

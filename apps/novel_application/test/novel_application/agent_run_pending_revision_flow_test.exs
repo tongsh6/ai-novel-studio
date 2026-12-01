@@ -124,6 +124,7 @@ defmodule NovelApplication.AgentRunPendingRevisionFlowTest do
     evaluator = %Execution{
       result_fn: fn prompt ->
         assert RequestTools.tool_choice(prompt) == "report_quality_findings"
+        send(parent, {:review_system, prompt.system})
 
         assert NovelTest.TestProviderPrompt.scope_content(prompt)["operation"]["prose_text"] ==
                  valid
@@ -204,6 +205,7 @@ defmodule NovelApplication.AgentRunPendingRevisionFlowTest do
     assert_receive {:main_system, first_system}
     assert_receive {:main_system, ^first_system}
     assert_receive {:main_system, ^first_system}
+    assert_receive {:review_system, ^first_system}
     transcript = state.stage_state.judgment_transcript
 
     tool_names =

@@ -93,7 +93,13 @@ defmodule NovelAgent.ProseQualityEvaluatorTaskTest do
     ir = Agent.get(agent, & &1)
     prompt = AuthoringTaskFixtures.prompt_text(ir)
 
-    assert String.split(prompt, AuthoringSemantics.static_block(task)) |> length() == 2
+    assert String.split(prompt, AuthoringSemantics.shared_rules()) |> length() == 2
+
+    tool = Enum.find(ir.tools, &(&1.name == "report_quality_findings"))
+
+    assert String.split(tool.description, AuthoringSemantics.operation_rules(:quality_evaluation))
+           |> length() == 2
+
     assert String.split(prompt, "## 创作协作共同规则") |> length() == 2
     scope = TestProviderPrompt.scope_content(ir)
 
