@@ -116,7 +116,7 @@ defmodule NovelApplication.AuthoringTaskPolicyTest do
   end
 
   test "judgment role keeps its explicit policy version" do
-    assert AuthoringTaskPolicy.version() == "b27-task-v9"
+    assert AuthoringTaskPolicy.version() == "b27-task-v10"
   end
 
   test "B33 CP2：判断规则包含动作意图必须 execute 或具体澄清、不得 reply/creative/await 终局" do

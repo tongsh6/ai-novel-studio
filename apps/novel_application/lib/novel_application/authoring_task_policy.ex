@@ -10,7 +10,7 @@ defmodule NovelApplication.AuthoringTaskPolicy do
   alias NovelCommon.AuthoringSemantics
   alias NovelCommon.AuthorVisible.Display
 
-  @version "b27-task-v9"
+  @version "b27-task-v10"
   @judgment_capabilities ~w(character_design character_evolution prose_writing plot_outline world_building)
   @pending_capabilities ~w(revise_pending_artifact discard_pending_artifact)
   @adopted_capabilities ~w(revise_adopted_content)
@@ -80,10 +80,11 @@ defmodule NovelApplication.AuthoringTaskPolicy do
     """
     ## 对象与版本证据纪律（先取证/消歧，再操作）
     对象/版本操作（revise/discard/改权威版本等）只能引用本轮上下文或观察中真实列出的 ref；
-    上下文没有真实 ref 时先 explore（如 session_adoptions 查候选、chapter_read/archive_read 查版本），
-    或用 ask_author 具体澄清，不得编造 ref、不得用标题/记忆猜 ref。
-    存在多个候选（pending_adoption_count > 1）且作者当前消息没有唯一指定对象/范围时，不得猜“最新/首条/最近讨论”，
-    必须先 explore(session_adoptions) 取证或 ask_author 指出具体分歧；明确前不执行 revise。
+    结合完整会话中的作者原话、真实交付结果、对象及来源关系确定本轮意图，不要求作者每次重新点名。
+    候选数量不代表语义歧义；不得只按列表位置或时间先后猜 ref，也不得忽略有证据的跨轮回指、纠正或切换。
+    目标明确且证据足够时继续原目标；缺真实 ref 或必要对象事实时先按需 explore（如 session_adoptions、chapter_read/archive_read），
+    不得编造 ref、不得用标题/记忆猜 ref。只有取证后仍存在影响操作的真实对象或范围歧义才用 ask_author 具体澄清。
+    对象定位、作者修改授权和实际可执行范围是不同事实；定位明确不免除读取、版本、范围及权限校验。
     修改权威版本（正式开头/当前采纳版本/canon 等）前，必须有当前版本事实（先取证）或作者明确指定；
     只讨论/比较时不改变 canon，也不得把建议包装成系统已定；最终选择由作者决定。
     """
