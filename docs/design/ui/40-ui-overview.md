@@ -76,6 +76,8 @@ UI 是：
 
 这意味着默认体验要轻，但系统能力不能轻。作者应该像和可靠编辑助手对话一样推进创作；当需要确认、采纳、处理风险、恢复长跑或检查结构时，UI 必须把结构化能力显式露出来。
 
+**统一主 Agent 交互裁决（2026-12-02）**：遵循 [07 §2.5](../07-workbench-ui-contract.md#25-统一主-agent-产品交互2026-12-02作者确认-u3)。创作空间用于表达目标、协作、控制和交付；作品档案用于查看、定位、引用和合法维护；阅读空间消费已采纳作品。三者沿用现有工作台、可折叠结构面板和阅读模式，不新增并行 UI。AI 自主组织创作行动，应用提供事实/能力/权限/事务，作者保留意图与裁决权；UI 不再扮演内部阶段流程的调度器。前后端共同服从产品目标，不能互为历史兼容约束。
+
 ### 3.1 语言与作者约束
 
 当前 UI 面向 **中文作者**，核心场景是 **中国网文 / 长篇连载创作**。
@@ -235,7 +237,7 @@ UI 不得把以下状态只藏在 assistant message 中：
 
 - 查看 accepted / authoritative object
 - 跳转到相关章节 / 场景 / 卡片
-- 发起 correction / adoption / regeneration intent
+- 发起可见创作意图或合法作者动作，引用对象与授权修改分开（见 07 §2.5）
 - 显示 pending maintenance artifacts
 
 不允许：
@@ -313,7 +315,7 @@ UI 阶段必须遵守：
 | `42-card-system.md` | 卡片只投影 `VS-05` §4 的 card type，不新增基础语义 |
 | `43-structure-panel.md` | 渐进披露层级（§4）、不做巨型表单、不直写 authoritative state |
 | `44-reading-mode.md` | accepted projection only、projection 四态、tentative preview 显式化 |
-| `45-guided-conversation-flows.md` | intent / slot 来自 ADR-0008 / ADR-0010，缺 slot 走 clarification；required slot 不等于作者表单 |
+| `45-guided-conversation-flows.md` | 以作者目标和实际业务前提引导；能力契约负责执行边界，必要时才求证/提问/确认，不是固定 slot 工作流 |
 | `46-state-and-feedback.md` | 状态必须来源于 TurnResult / task / artifact / adoption / projection，不只靠颜色表达 |
 | `47-ui-copy-guidelines.md` | 文案区分 confirmation 与 adoption、风险提示必须说明影响范围和可选动作 |
 
