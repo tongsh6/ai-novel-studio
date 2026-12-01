@@ -30,7 +30,7 @@ defmodule NovelApplication.JudgmentDecisionToolContract do
     %{
       name: "judgment_decision",
       description:
-        "建议创作执行或只读探索；不批准执行。对象/版本操作只引用上下文中真实存在的 ref；多候选未消歧先 explore/ask_author，不得猜；改权威版本前先取得当前版本事实。execute 的目标字段按 capability 归属提交，具体适用范围见各字段说明；不适用字段不提供，包括 null。普通待采纳正文与已采纳章修订必须给出 modification_scope；局部修订分别按本轮 session_adoptions 详情与 chapter_read 观察填 target_segment_ids。" <>
+        "建议创作执行或只读探索；不批准执行。对象/版本操作只引用上下文中真实存在的 ref；多候选未消歧先 explore/ask_author，不得猜；改权威版本前先取得当前版本事实。execute 的目标字段按 capability 归属提交，具体适用范围见各字段说明；不适用字段不提供，包括 null。普通待采纳正文须通过本轮开放的 revise_pending_artifact 原生工具提交修订内容，不使用 execute。已采纳章修订必须给出 modification_scope；局部修订按本轮 chapter_read 观察填 target_segment_ids。" <>
           "\nexecute 的过程说明可选；如提供，只使用同次原生 content，围绕作品、创作目的与实际材料，不把尚未执行的动作说成已完成。缺少过程说明不影响合法执行，执行目标、范围和依据仍完整写入 dialogue_goal 等操作字段。\n" <>
           decision_fields_guidance(),
       input_schema: object(properties, required)
@@ -159,7 +159,7 @@ defmodule NovelApplication.JudgmentDecisionToolContract do
               type: "string",
               enum: Enum.map(AuthoringTask.modification_scopes(), &Atom.to_string/1),
               description:
-                "execute 修订普通待采纳正文时必填 target_segments 或 whole_candidate；对已采纳章的章级修订必填 format_only、target_segments 或 whole_chapter。其他候选操作不提供本字段。format_only 仅改换行，target_segments 只修改已定位片段；whole_candidate 仅修订整份待采纳候选；whole_chapter 仅修订整章。范围有实质歧义先 ask_author；读过全文不意味着可以修改全文。"
+                "普通待采纳正文使用独立的 revise_pending_artifact 工具，不使用 execute。对已采纳章的章级修订必填 format_only、target_segments 或 whole_chapter。其他候选操作不提供本字段。format_only 仅改换行，target_segments 只修改已定位片段；whole_chapter 仅修订整章。范围有实质歧义先 ask_author；读过全文不意味着可以修改全文。"
             },
             target_segment_ids: %{
               type: "array",
@@ -167,7 +167,7 @@ defmodule NovelApplication.JudgmentDecisionToolContract do
               uniqueItems: true,
               items: @text,
               description:
-                "modification_scope=target_segments 时必填；其他范围均不提供。待采纳正文须从本轮 session_adoptions 目标候选详情页定位；已采纳章须从本轮 chapter_read 定位。原样复制真实非空唯一 segment_id；目标不存在或有歧义不得改选其他对象。所选片段须同一对象、同源 hash、相容版本且连续页完整覆盖。存储片段不等于自然段或首句；片段内需保留的锚句必须在替换正文中保留，未选片段全部字节保持不变。不要向作者索要内部编号。"
+                "modification_scope=target_segments 时必填；其他范围均不提供。已采纳章须从本轮 chapter_read 定位；普通待采纳正文在独立的 revise_pending_artifact 工具内从本轮 session_adoptions 目标候选详情页定位。原样复制真实非空唯一 segment_id；目标不存在或有歧义不得改选其他对象。所选片段须同一对象、同源 hash、相容版本且连续页完整覆盖。存储片段不等于自然段或首句；片段内需保留的锚句必须在替换正文中保留，未选片段全部字节保持不变。不要向作者索要内部编号。"
             },
             character_ref:
               Map.put(

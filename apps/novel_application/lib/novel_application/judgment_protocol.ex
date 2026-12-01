@@ -285,10 +285,17 @@ defmodule NovelApplication.JudgmentProtocol do
     names =
       JudgmentToolContract.tools(profile)
       |> Enum.map(& &1.name)
-      |> Enum.reject(&(&1 == "world_building" and not world_creation_available?(input)))
+      |> Enum.filter(&profile_tool_available?(&1, input))
 
     [tool_names: names, tool_choice: "auto"]
   end
+
+  defp profile_tool_available?("world_building", input), do: world_creation_available?(input)
+
+  defp profile_tool_available?("revise_pending_artifact", input),
+    do: pending_revision_available?(input)
+
+  defp profile_tool_available?(_name, _input), do: true
 
   defp world_creation_available?(input) do
     options = Map.get(input, :options, [])
@@ -296,6 +303,16 @@ defmodule NovelApplication.JudgmentProtocol do
 
     "world_building" in Keyword.get(options, :capabilities, []) and
       "world_building" in NovelDomain.AgentRun.allowed_tools(run) and
+      (NovelApplication.AgentRunBudget.remaining_tool_calls(run) || 0) > 0
+  end
+
+  defp pending_revision_available?(input) do
+    options = Map.get(input, :options, [])
+    run = Keyword.get(options, :plan_run) || %{}
+
+    Keyword.get(options, :pending_prose_revision_targets, []) != [] and
+      "revise_pending_artifact" in Keyword.get(options, :capabilities, []) and
+      "prose_writing" in NovelDomain.AgentRun.allowed_tools(run) and
       (NovelApplication.AgentRunBudget.remaining_tool_calls(run) || 0) > 0
   end
 
@@ -393,8 +410,7 @@ defmodule NovelApplication.JudgmentProtocol do
              field(request.run, :work_id),
              RequestIR.visible_observations(request)
            ),
-         {:ok, judgment} <-
-           ChapterRevisionScope.bind_observed_targets(judgment, request),
+         {:ok, judgment} <- bind_judgment_revision_scope(judgment, request),
          {:ok, judgment} <- AuthorContentRegistration.bind_judgment(judgment, request),
          :ok <- validate_pending_clarification(judgment, input) do
       {:ok,
@@ -420,6 +436,13 @@ defmodule NovelApplication.JudgmentProtocol do
         correct_or_reject(exchange, transcript, input, profile, attempt, reason, signature)
     end
   end
+
+  # Native submission has already bound the actual observation before accepting the patch.
+  defp bind_judgment_revision_scope(%{action: "submit_candidate"} = judgment, _request),
+    do: {:ok, judgment}
+
+  defp bind_judgment_revision_scope(judgment, request),
+    do: ChapterRevisionScope.bind_observed_targets(judgment, request)
 
   # 只约束本次有界纠错；角色决定必须先通过上面的真实身份/展示绑定。
   defp validate_pending_clarification(%{action: "await_author"}, _input), do: :ok
@@ -451,6 +474,10 @@ defmodule NovelApplication.JudgmentProtocol do
 
   defp correction_content(:direct_candidate_required),
     do: "世界设定创建使用当前开放的 world_building 直接提交候选，不再调用 judgment_decision.execute；保持原作者目标及范围。"
+
+  defp correction_content(:direct_pending_revision_required),
+    do:
+      "普通待采纳正文直接用 revise_pending_artifact 提交目标、真实读页范围及替换内容；不再用 judgment_decision.execute 交给 Writer。"
 
   defp correction_content({:native_candidate_invalid, errors}),
     do: Enum.map_join(errors, "\n", & &1.message)
@@ -911,6 +938,11 @@ defmodule NovelApplication.JudgmentProtocol do
           &(&1 == "world_building" and not world_creation_available?(input))
         ),
       pending_artifact_targets: Keyword.get(options, :pending_artifact_targets, %{}),
+      pending_prose_revision_targets:
+        if(pending_revision_available?(input),
+          do: Keyword.get(options, :pending_prose_revision_targets, []),
+          else: []
+        ),
       adopted_content_targets: Keyword.get(options, :adopted_content_targets, %{}),
       registered_sources: Keyword.get(options, :registered_sources, []),
       author_content_sources: Enum.map(author_sources, &Map.take(&1, [:ref])),
@@ -930,7 +962,7 @@ defmodule NovelApplication.JudgmentProtocol do
     禁止用“-”“—”“…”或仅标点/空白的占位内容作为最终答复。
     #{JudgmentToolContract.legal_combination_guidance()}
     读取请求使用 judgment_decision.explore + explore_request{tool,query}，不能直接调用探索目录里的 native tool。
-    内容修订的目标和范围字段遵循本轮 judgment_decision 工具契约；完整计划由 agent_plan_draft 的独立参数契约承载。
+    普通待采纳正文修订直接使用本轮开放的 revise_pending_artifact 工具；其他内容修订遵循 judgment_decision 工具契约。完整计划由 agent_plan_draft 的独立参数契约承载。
     #{JudgmentToolContract.question_response_guidance()}
     工具调用必须使用原生 tool_calls；不得把“<tool_call>/<function=...>”这类伪工具文本写进 content，
     也不得用伪工具文本代替作者可见答复。
@@ -952,15 +984,100 @@ defmodule NovelApplication.JudgmentProtocol do
   end
 
   defp decode_current_response(%{tool_calls: [call]} = result, :judgment, input, request) do
-    if field(call, :name) == "world_building" do
-      decode_world_creation(result, call, input, request)
-    else
-      decode(result, :judgment, input)
+    case field(call, :name) do
+      "world_building" -> decode_world_creation(result, call, input, request)
+      "revise_pending_artifact" -> decode_pending_revision(result, call, input, request)
+      _ -> decode(result, :judgment, input)
     end
   end
 
   defp decode_current_response(result, profile, input, _request),
     do: decode(result, profile, input)
+
+  defp decode_pending_revision(result, call, input, request) do
+    args = field(call, :arguments)
+    run = get_in(input, [:options, :plan_run])
+    ref = field(args, :pending_artifact_ref)
+    author = %{turn_id: input.source_input_ref, text: input.author_text}
+
+    judgment =
+      normalized(
+        "execute",
+        %{
+          capability: "revise_pending_artifact",
+          pending_artifact_ref: ref,
+          modification_scope: field(args, :modification_scope),
+          target_segment_ids: field(args, :target_segment_ids),
+          dialogue_goal: run && run.goal.text
+        },
+        call,
+        result,
+        nil,
+        nil,
+        input
+      )
+
+    with :ok <- validate_native_arguments(result),
+         true <- pending_revision_available?(input),
+         true <- ref in Keyword.get(input.options, :pending_prose_revision_targets, []),
+         :ok <- AgentNarrativeSource.verify_tool_call(result, call),
+         {:ok, {bound, task, binding}} <-
+           PendingArtifactWorkflow.prepare_native_revision(judgment, run, author, request) do
+      creative = %CreativeRequest{
+        request_id: field(call, :id),
+        tool_name: "prose_writing",
+        artifact_type: :prose_fragment,
+        creative_brief: task.author_goal,
+        source_turn_ref: input.source_input_ref,
+        task: task
+      }
+
+      accept_pending_revision(
+        CreativeProviderResult.from_native_response(result, creative, request),
+        bound,
+        binding,
+        %{task: task, actual_request: request, provider_result: result}
+      )
+    else
+      false -> {:error, :capability_not_available}
+      error -> error
+    end
+  end
+
+  defp accept_pending_revision(
+         %CreativeProviderResult{status: :ok} = parsed,
+         bound,
+         binding,
+         native
+       ) do
+    output = %{
+      artifact_type: :prose_fragment,
+      items: parsed.items,
+      companion_artifacts: parsed.companion_artifacts
+    }
+
+    case NovelApplication.ArtifactAssembler.validate_localized_output(output, binding) do
+      :ok ->
+        {:ok,
+         Map.merge(bound, %{
+           action: "submit_candidate",
+           artifact_type: "prose_fragment",
+           native_candidate: native
+         })}
+
+      {:error, feedback} ->
+        {:error,
+         {:native_candidate_invalid, [%{code: feedback.reason_code, message: feedback.message}]}}
+    end
+  end
+
+  defp accept_pending_revision(
+         %CreativeProviderResult{status: :error, errors: errors},
+         _bound,
+         _binding,
+         _native
+       ),
+       do: {:error, {:native_candidate_invalid, errors}}
 
   defp decode_world_creation(result, call, input, request) do
     args = field(call, :arguments)
@@ -1188,7 +1305,20 @@ defmodule NovelApplication.JudgmentProtocol do
   defp validate_execute_capability("world_building", _args, _options),
     do: {:error, :direct_candidate_required}
 
-  defp validate_execute_capability(capability, args, options) do
+  defp validate_execute_capability("revise_pending_artifact" = capability, args, options) do
+    if field(args, :pending_artifact_ref) in Keyword.get(
+         options,
+         :pending_prose_revision_targets,
+         []
+       ),
+       do: {:error, :direct_pending_revision_required},
+       else: validate_execute_available(capability, args, options)
+  end
+
+  defp validate_execute_capability(capability, args, options),
+    do: validate_execute_available(capability, args, options)
+
+  defp validate_execute_available(capability, args, options) do
     targets =
       Map.merge(
         Keyword.get(options, :pending_artifact_targets, %{}),

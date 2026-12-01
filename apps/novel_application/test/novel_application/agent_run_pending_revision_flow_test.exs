@@ -34,10 +34,10 @@ defmodule NovelApplication.AgentRunPendingRevisionFlowTest do
     %{work: work, session: session}
   end
 
-  test "真实 run 绑定候选读页、拒绝越界替换并逐字保留未选段落", c do
-    base = "第一段文字。\r\n\r\n第二段文字。\n\n第三段文字。\n\t"
-    valid = "第一段文字。\r\n\r\n第二段新文字。\n\n第三段文字。\n\t"
-    goal = "把第二段改成第二段新文字，其余保留。"
+  test "主 Agent 直接提交候选局部修订，拒绝越界后原范围保真且不调用 Writer", c do
+    base = "第一段文字。\r\n\r\n第二段文字。\n\n“改第一段”是书中的一句台词。\n\t"
+    valid = "第一段文字。\r\n\r\n第二段新文字。\n\n“改第一段”是书中的一句台词。\n\t"
+    goal = "把第二段改成第二段新文字，原稿中的改第一段只是台词，其余保留。"
     [first, second, _third] = NovelPersistence.LocalizedRevision.segment(base)
 
     artifact_id = record_pending_candidate(c, base)
@@ -53,6 +53,8 @@ defmodule NovelApplication.AgentRunPendingRevisionFlowTest do
 
         cond do
           "judgment_decision" in tool_names ->
+            assert "revise_pending_artifact" in tool_names
+            send(parent, {:main_system, prompt.system})
             pages = Observation.current_turn_observations(prompt)
 
             if pages == [] do
@@ -80,53 +82,38 @@ defmodule NovelApplication.AgentRunPendingRevisionFlowTest do
                        &(&1["segment_id"] == second.segment_id)
                      )
 
-              send(parent, {:provider_call, :judgment})
+              :counters.add(revision_calls, 1, 1)
+              count = :counters.get(revision_calls, 1)
+              send(parent, {:provider_call, {:revision, count, tool_names}})
+
+              arguments = %{
+                pending_artifact_ref: artifact_id,
+                modification_scope: "target_segments",
+                target_segment_ids: [second.segment_id],
+                items: [
+                  %{
+                    item_id: "agent-run-revision-#{count}",
+                    title: "修订稿",
+                    body: "第二段新文字。",
+                    target_segment_ids: [
+                      if(count == 1, do: first.segment_id, else: second.segment_id)
+                    ],
+                    rationale: nil
+                  }
+                ]
+              }
 
               {:ok,
                %NovelAgent.Provider.Result{
-                 content: "我会按你的要求修订候选，不自动保存。",
+                 content: "",
                  tool_calls:
-                   TestAgenticLoopFixtures.native_tool_calls("judgment_decision", %{
-                     "action" => "execute",
-                     "capability" => "revise_pending_artifact",
-                     "pending_artifact_ref" => artifact_id,
-                     "modification_scope" => "target_segments",
-                     "target_segment_ids" => [second.segment_id],
-                     "dialogue_goal" => goal
-                   }),
-                 provider_call_ref: "pcall-run-judgment"
+                   TestAgenticLoopFixtures.native_tool_calls("revise_pending_artifact", arguments),
+                 provider_call_ref: "pcall-run-revision-#{count}"
                }}
             end
 
           "submit_tentative_artifact" in tool_names ->
-            :counters.add(revision_calls, 1, 1)
-            count = :counters.get(revision_calls, 1)
-            send(parent, {:provider_call, {:revision, count, tool_names}})
-
-            arguments = %{
-              items: [
-                %{
-                  item_id: "agent-run-revision-#{count}",
-                  title: "修订稿",
-                  body: "第二段新文字。",
-                  target_segment_ids: [
-                    if(count == 1, do: first.segment_id, else: second.segment_id)
-                  ],
-                  rationale: nil
-                }
-              ]
-            }
-
-            {:ok,
-             %NovelAgent.Provider.Result{
-               content: "",
-               tool_calls:
-                 TestAgenticLoopFixtures.native_tool_calls(
-                   "submit_tentative_artifact",
-                   arguments
-                 ),
-               provider_call_ref: "pcall-run-revision-#{count}"
-             }}
+            flunk("普通待采纳正文修订不得调用独立 Writer")
 
           true ->
             flunk("unexpected provider call tools: #{inspect(tool_names)}")
@@ -137,6 +124,10 @@ defmodule NovelApplication.AgentRunPendingRevisionFlowTest do
     evaluator = %Execution{
       result_fn: fn prompt ->
         assert RequestTools.tool_choice(prompt) == "report_quality_findings"
+
+        assert NovelTest.TestProviderPrompt.scope_content(prompt)["operation"]["prose_text"] ==
+                 valid
+
         send(parent, {:provider_call, :evaluator})
 
         {:ok,
@@ -200,7 +191,6 @@ defmodule NovelApplication.AgentRunPendingRevisionFlowTest do
     _run_pid = NovelApplication.TestAgentRunCleanup.register_run(run_id)
 
     assert_receive {:provider_call, :explore}, 3_000
-    assert_receive {:provider_call, :judgment}, 3_000
     assert_receive {:provider_call, {:revision, 1, _tools}}, 3_000
     assert_receive {:provider_call, {:revision, 2, _tools}}, 3_000
     assert_receive {:provider_call, :evaluator}, 3_000
@@ -208,7 +198,12 @@ defmodule NovelApplication.AgentRunPendingRevisionFlowTest do
 
     assert {:ok, state} = AgentRunService.state(run_id)
     assert state.run.status == :completed
-    assert state.run.consumed_budget.provider_calls == 5
+    assert state.run.consumed_budget.provider_calls == 4
+    assert state.run.profile_ref == "judgment_loop_v1"
+    assert state.run.consumed_budget.tool_calls == 2
+    assert_receive {:main_system, first_system}
+    assert_receive {:main_system, ^first_system}
+    assert_receive {:main_system, ^first_system}
     transcript = state.stage_state.judgment_transcript
 
     tool_names =
@@ -218,23 +213,9 @@ defmodule NovelApplication.AgentRunPendingRevisionFlowTest do
           do: block.name
 
     assert "judgment_decision" in tool_names
-    assert Enum.count(tool_names, &(&1 == "submit_tentative_artifact")) == 2
+    assert Enum.count(tool_names, &(&1 == "revise_pending_artifact")) == 2
+    refute "submit_tentative_artifact" in tool_names
     assert Enum.count(tool_names, &(&1 == "report_quality_findings")) == 1
-
-    revision_scope =
-      for %{
-            role: "scope_update",
-            provenance: "application",
-            blocks: [%{type: "scope", content: content}]
-          } <- transcript.messages,
-          get_in(content, ["authoring_task", "kind"]) == "revision",
-          do: content
-
-    assert [scope | _] = revision_scope
-    assert scope["operation"]["revision"] == nil
-    assert scope["authoring_task"]["kind"] == "revision"
-    assert scope["authoring_task"]["scope"]["modification_scope"] == "target_segments"
-    assert scope["operation"]["creative_brief"] == goal
 
     assert Enum.any?(
              transcript.messages,
@@ -252,7 +233,7 @@ defmodule NovelApplication.AgentRunPendingRevisionFlowTest do
 
     assert Enum.any?(
              validations,
-             &(&1.reason_code == "invalid_localized_revision" and &1.status == "failed")
+             &(&1.reason_code == "native_candidate_invalid" and &1.status == "failed")
            )
 
     assert Enum.any?(
@@ -272,7 +253,7 @@ defmodule NovelApplication.AgentRunPendingRevisionFlowTest do
              [artifact_id]
 
     refute_private_keys(state.final_turn_result)
-    assert state.run.consumed_budget.provider_calls == 5
+    assert state.run.consumed_budget.provider_calls == 4
     assert state.final_turn_result.quality_review.review_status == "completed"
 
     assert state.final_turn_result.trace_summary.evaluator_provider_call_ref ==
@@ -292,147 +273,204 @@ defmodule NovelApplication.AgentRunPendingRevisionFlowTest do
     refute_receive {:provider_call, :evaluator}, 50
   end
 
-  test "判断成功后的候选执行失败保留最新修订会话，预算不重算历史", c do
-    base = "第一段文字。\n第二段文字。\n\n第三段文字。"
-    body = "第一段文字！\n第二段文字。\n\n第三段文字。"
-    goal = "把候选开头的句号改成感叹号，其余保留。"
+  for outcome <- [:invalid_refs, :valid_whole] do
+    @tag outcome: outcome
+    test "主 Agent 整份候选提交与真实引用资格 #{outcome}", %{outcome: outcome} = c do
+      base = "第一段文字。\n\n第二段文字。\n\n第三段文字。"
+      body = "第一段新文字。\n\n第二段新文字。\n\n第三段新文字。"
+      goal = "请通读后重写整份候选，先不要保存。"
 
-    artifact_id = record_pending_candidate(c, base)
-    parent = self()
+      artifact_id = record_pending_candidate(c, base)
+      parent = self()
 
-    execution = %Execution{
-      result_fn: fn prompt ->
-        tool_names =
-          prompt
-          |> Map.get(:tools, [])
-          |> Enum.map(&(Map.get(&1, :name) || Map.get(&1, "name")))
+      execution = %Execution{
+        result_fn: fn prompt ->
+          tool_names =
+            prompt
+            |> Map.get(:tools, [])
+            |> Enum.map(&(Map.get(&1, :name) || Map.get(&1, "name")))
 
-        cond do
-          "judgment_decision" in tool_names ->
-            send(parent, {:provider_call, :judgment})
+          cond do
+            "judgment_decision" in tool_names ->
+              assert "revise_pending_artifact" in tool_names
 
-            {:ok,
-             %NovelAgent.Provider.Result{
-               content: "我会按你的要求修订候选，不自动保存。",
-               tool_calls:
-                 TestAgenticLoopFixtures.native_tool_calls("judgment_decision", %{
-                   "action" => "execute",
-                   "capability" => "revise_pending_artifact",
-                   "pending_artifact_ref" => artifact_id,
-                   "modification_scope" => "whole_candidate",
-                   "dialogue_goal" => goal
-                 }),
-               provider_call_ref: "pcall-failure-judgment"
-             }}
+              case Observation.current_turn_observations(prompt) do
+                [] ->
+                  send(parent, {:provider_call, :explore})
 
-          "submit_tentative_artifact" in tool_names ->
-            send(parent, {:provider_call, {:revision, tool_names}})
+                  {:ok,
+                   %NovelAgent.Provider.Result{
+                     content: "",
+                     tool_calls:
+                       TestAgenticLoopFixtures.native_tool_calls("judgment_decision", %{
+                         "action" => "explore",
+                         "explore_request" => %{
+                           "tool" => "session_adoptions",
+                           "query" => Jason.encode!(%{artifact_ref: artifact_id, offset: 0})
+                         }
+                       }),
+                     provider_call_ref: "pcall-failure-read"
+                   }}
+
+                [page] ->
+                  assert page.content["summary"] == base
+                  send(parent, {:provider_call, :revision})
+
+                  arguments = %{
+                    pending_artifact_ref: artifact_id,
+                    modification_scope: "whole_candidate",
+                    items: [
+                      %{
+                        item_id: "agent-run-whole-revision",
+                        title: "修订稿",
+                        body: body,
+                        rationale: nil
+                      }
+                    ]
+                  }
+
+                  arguments =
+                    if outcome == :invalid_refs,
+                      do:
+                        Map.put(arguments, :self_report, %{
+                          used_context_refs: ["observation:not-supplied"]
+                        }),
+                      else: arguments
+
+                  {:ok,
+                   %NovelAgent.Provider.Result{
+                     content: "",
+                     tool_calls:
+                       TestAgenticLoopFixtures.native_tool_calls(
+                         "revise_pending_artifact",
+                         arguments
+                       ),
+                     provider_call_ref:
+                       "pcall-whole-revision-#{System.unique_integer([:positive])}"
+                   }}
+              end
+
+            "submit_tentative_artifact" in tool_names ->
+              flunk("普通候选不得回退到 Writer")
+
+            true ->
+              flunk("unexpected provider call tools: #{inspect(tool_names)}")
+          end
+        end
+      }
+
+      context_fetcher = fn workspace_id, _author_text, _session_id ->
+        {:ok, shown} = NovelApplication.WorkSessionService.show(c.work.id, c.session.id)
+
+        {:ok,
+         %NovelDomain.DialogueContext{
+           work_id: workspace_id,
+           current_work_snapshot: nil,
+           conversation_summary: nil,
+           memory_summary: nil,
+           open_behavior_summary: nil,
+           structured_chapters: [],
+           interaction_state: %{
+             pending_adoptions: shown.pending_adoptions,
+             resolved_adoptions: shown.resolved_adoptions
+           },
+           source_status: %{
+             work: :empty,
+             conversation: :empty,
+             memory: :empty,
+             behavior: :empty,
+             chapters: :empty,
+             interaction: :ok
+           }
+         }}
+      end
+
+      input = %{
+        text: goal,
+        workspace_id: c.work.id,
+        work_id: c.work.id,
+        session_id: c.session.id,
+        quality_provider_execution: %Execution{
+          result_fn: fn _prompt ->
+            assert outcome == :valid_whole
+            send(parent, {:provider_call, :evaluator})
 
             {:ok,
              %NovelAgent.Provider.Result{
                content: "",
                tool_calls:
-                 TestAgenticLoopFixtures.native_tool_calls("submit_tentative_artifact", %{
-                   items: [
-                     %{
-                       item_id: "agent-run-failure-revision",
-                       title: "修订稿",
-                       body: body,
-                       rationale: nil
-                     }
-                   ],
-                   self_report: %{used_context_refs: ["observation:not-supplied"]}
+                 TestAgenticLoopFixtures.native_tool_calls("report_quality_findings", %{
+                   "findings" => []
                  }),
-               provider_call_ref: "pcall-failure-revision-#{System.unique_integer([:positive])}"
+               provider_call_ref: "pcall-whole-review"
              }}
+          end
+        },
+        turn_id: "turn-agent-run-pending-failure"
+      }
 
-          true ->
-            flunk("unexpected provider call tools: #{inspect(tool_names)}")
-        end
+      assert {:ok, spec} =
+               DialoguePlanningService.plan_agent_run(input, context_fetcher, execution)
+
+      assert {:ok, run_id} =
+               AgentRunService.start_bounded(
+                 NovelApplication.TestAgentEventRelay.observe(spec.run_attrs, fn event ->
+                   send(parent, {:agent_event, event.event_type, event})
+                 end),
+                 interaction_input: spec.interaction_input,
+                 next_step_planner: spec.next_step_planner
+               )
+
+      _run_pid = NovelApplication.TestAgentRunCleanup.register_run(run_id)
+
+      assert_receive {:provider_call, :explore}, 3_000
+      assert_receive {:provider_call, :revision}, 3_000
+
+      if outcome == :invalid_refs do
+        assert_receive {:provider_call, :revision}, 3_000
+        assert_receive {:agent_event, :run_failed, _event}, 5_000
+        refute_received {:agent_event, :run_completed, _}
+      else
+        assert_receive {:provider_call, :evaluator}, 3_000
+        assert_receive {:agent_event, :run_completed, _event}, 5_000
       end
-    }
 
-    context_fetcher = fn workspace_id, _author_text, _session_id ->
+      assert {:ok, state} = AgentRunService.state(run_id)
+      assert state.run.consumed_budget.provider_calls == 3
+      assert state.run.profile_ref == "judgment_loop_v1"
+      transcript = state.stage_state.judgment_transcript
+      tool_names = for call <- transcript_blocks(transcript, "tool_call"), do: call.name
+      assert Enum.count(tool_names, &(&1 == "judgment_decision")) == 1
+      refute "submit_tentative_artifact" in tool_names
+
+      if outcome == :invalid_refs do
+        assert state.run.status == :failed
+        assert state.run.consumed_budget.tool_calls == 1
+        assert Enum.count(tool_names, &(&1 == "revise_pending_artifact")) == 2
+        validations = transcript_blocks(transcript, "validation_result")
+
+        assert Enum.count(
+                 validations,
+                 &(&1.reason_code == "native_candidate_invalid" and &1.status == "failed")
+               ) == 2
+
+        assert state.run.pending_artifact_refs == []
+      else
+        assert state.run.status == :completed
+        assert state.run.consumed_budget.tool_calls == 2
+        assert Enum.count(tool_names, &(&1 == "revise_pending_artifact")) == 1
+        [entry] = state.final_turn_result.adoption_state.pending
+        assert entry.payload.revision_of == artifact_id
+        assert NovelApplication.TurnInteractionService.artifact_body(entry) == body
+      end
+
+      assert length(Enum.filter(transcript.messages, &(&1.role == "assistant"))) == 3
+      assert is_map(state.final_turn_result)
+      refute_private_keys(state.final_turn_result)
       {:ok, shown} = NovelApplication.WorkSessionService.show(c.work.id, c.session.id)
-
-      {:ok,
-       %NovelDomain.DialogueContext{
-         work_id: workspace_id,
-         current_work_snapshot: nil,
-         conversation_summary: nil,
-         memory_summary: nil,
-         open_behavior_summary: nil,
-         structured_chapters: [],
-         interaction_state: %{
-           pending_adoptions: shown.pending_adoptions,
-           resolved_adoptions: shown.resolved_adoptions
-         },
-         source_status: %{
-           work: :empty,
-           conversation: :empty,
-           memory: :empty,
-           behavior: :empty,
-           chapters: :empty,
-           interaction: :ok
-         }
-       }}
+      source = Enum.find(shown.pending_adoptions, &(&1.artifact_id == artifact_id))
+      assert NovelApplication.TurnInteractionService.artifact_body(source) == base
     end
-
-    input = %{
-      text: goal,
-      workspace_id: c.work.id,
-      work_id: c.work.id,
-      session_id: c.session.id,
-      turn_id: "turn-agent-run-pending-failure"
-    }
-
-    assert {:ok, spec} = DialoguePlanningService.plan_agent_run(input, context_fetcher, execution)
-
-    assert {:ok, run_id} =
-             AgentRunService.start_bounded(
-               NovelApplication.TestAgentEventRelay.observe(spec.run_attrs, fn event ->
-                 send(parent, {:agent_event, event.event_type, event})
-               end),
-               interaction_input: spec.interaction_input,
-               next_step_planner: spec.next_step_planner
-             )
-
-    _run_pid = NovelApplication.TestAgentRunCleanup.register_run(run_id)
-
-    assert_receive {:provider_call, :judgment}, 3_000
-    assert_receive {:provider_call, {:revision, _}}, 3_000
-    assert_receive {:provider_call, {:revision, _}}, 3_000
-    assert_receive {:agent_event, :run_failed, _event}, 5_000
-    refute_received {:agent_event, :run_completed, _}
-
-    assert {:ok, state} = AgentRunService.state(run_id)
-    assert state.run.status == :failed
-    assert state.run.consumed_budget.provider_calls == 3
-    # 失败的工具尝试同样计入真实调用；不是历史重算。
-    assert state.run.consumed_budget.tool_calls == 1
-
-    transcript = state.stage_state.judgment_transcript
-    tool_names = for call <- transcript_blocks(transcript, "tool_call"), do: call.name
-    assert Enum.count(tool_names, &(&1 == "judgment_decision")) == 1
-    assert Enum.count(tool_names, &(&1 == "submit_tentative_artifact")) == 2
-
-    validations = transcript_blocks(transcript, "validation_result")
-
-    assert Enum.count(
-             validations,
-             &(&1.reason_code == "used_context_refs_invalid" and &1.status == "failed")
-           ) == 2
-
-    assert Enum.any?(
-             validations,
-             &(&1.reason_code == "judgment_validated" and &1.status == "passed")
-           )
-
-    # 最新修订会话没有被较旧的判断会话覆盖。
-    assert length(Enum.filter(transcript.messages, &(&1.role == "assistant"))) == 3
-
-    assert is_map(state.final_turn_result)
-    refute_private_keys(state.final_turn_result)
   end
 
   describe "真实 Gateway 判断负例" do

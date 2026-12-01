@@ -878,7 +878,10 @@ defmodule NovelApplication.AuthoringTaskBuilder do
 
   defp revision_materials(attrs, base_ref) do
     [
-      material(:baseline_body, base_ref, complete?: true),
+      material(:baseline_body, base_ref,
+        complete?: Map.get(attrs, :baseline_complete?, true),
+        omission_note: if(attrs[:baseline_complete?] == false, do: "仅实际读页已供应；其余正文由应用保留")
+      ),
       optional_material(:quality_findings, text(attrs[:findings_ref])),
       optional_material(:execution_brief, text(attrs[:execution_brief])),
       optional_material(:facts, text(attrs[:facts_context]))

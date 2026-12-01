@@ -26,11 +26,7 @@ defmodule NovelApplication.ChapterReadEvidence do
   @spec bind_target_segments(RequestIR.t(), String.t(), [String.t()], :chapter | :pending) ::
           {:ok, map()} | {:error, atom()}
   def bind_target_segments(%RequestIR{} = request, source_ref, ids, kind) do
-    pages =
-      request
-      |> RequestIR.Observation.current_turn_observations()
-      |> Enum.flat_map(&read_page(&1, kind))
-      |> Enum.filter(&(&1.source_ref == source_ref))
+    pages = current_pages(request, source_ref, kind)
 
     cond do
       ids == [] and pages == [] -> {:error, :read_required}
@@ -38,6 +34,30 @@ defmodule NovelApplication.ChapterReadEvidence do
       pages == [] -> {:error, :not_observed}
       true -> bind_source_segments(pages, ids, source_ref, kind)
     end
+  end
+
+  @doc "整份待采纳候选必须在当前作者轮实际读全；局部读页不能冒充完整基线。"
+  def supplied_pending_baseline?(%RequestIR{} = request, source_ref, body)
+      when is_binary(body) and body != "" do
+    pages = current_pages(request, source_ref, :pending)
+
+    with {:ok, hash} <- single_source_hash(pages),
+         true <- hash == ProseFormatting.source_hash(body),
+         {:ok, versions} <- merged_versions(pages),
+         true <- versions == %{} do
+      pages |> Enum.sort_by(& &1.start_byte) |> contiguous_cover?(0, byte_size(body))
+    else
+      _ -> false
+    end
+  end
+
+  def supplied_pending_baseline?(_request, _ref, _body), do: false
+
+  defp current_pages(request, source_ref, kind) do
+    request
+    |> RequestIR.Observation.current_turn_observations()
+    |> Enum.flat_map(&read_page(&1, kind))
+    |> Enum.filter(&(&1.source_ref == source_ref))
   end
 
   defp bind_source_segments(pages, ids, source_ref, :pending) do

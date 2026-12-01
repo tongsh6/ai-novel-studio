@@ -7,7 +7,7 @@ defmodule NovelCommon.AuthorVisible.DisplayNames do
   只允许通过 `NovelCommon.AuthorVisible.Display` 查询；作者可见面不得直接使用内部 code。
   """
 
-  @source_hash "0bf5052d16ee15bd121cbca260c7b3c62d08a182385ac46b62d6891604dc8ab6"
+  @source_hash "5c666579cae2d2d558240a6362967e521bc33a5cc6f38a0176bb7d990d7b9006"
 
   @domains %{
     "action" => %{
@@ -248,6 +248,7 @@ defmodule NovelCommon.AuthorVisible.DisplayNames do
       "register_author_content" => "登记作者原文",
       "report_capability_gap" => "能力缺口报告",
       "report_quality_findings" => "质量核对",
+      "revise_pending_artifact" => "正文修订候选",
       "submit_tentative_artifact" => "保存候选草稿",
       "text_analysis" => "文本分析",
       "world_building" => "世界观设定候选"

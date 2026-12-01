@@ -152,6 +152,61 @@ defmodule NovelCommon.Contracts.ToolOutputContract do
     }
   end
 
+  @doc "普通待采纳正文修订的稳定主 Agent 工具；精确接收以实际任务绑定为准。"
+  def pending_prose_revision_tool do
+    %{
+      name: "revise_pending_artifact",
+      description:
+        "修订普通待采纳正文候选（不是已采纳章的范围替换或排版计划）。先读取同一候选的 session_adoptions 详情；局部修订用 target_segments，填写本轮实际读页中的目标段 ID，items 仅提交授权段的映射替换；整份修订用 whole_candidate，须已读全份候选，items 提交完整正文。不要改变未选区间或新建伴生候选。候选仍待作者采纳；content 必须为 null 或空字符串。",
+      input_schema: pending_prose_revision_schema(nil)
+    }
+  end
+
+  @doc "共用现 creative item schema，不重复定义正文或映射字段。"
+  def pending_prose_revision_schema(task) do
+    scope = revision_modification_scope(task)
+    base_ref = map_get(map_get(task || %{}, :scope) || %{}, :base_ref)
+    scoped? = scope in [:target_segments, "target_segments"]
+    directory? = is_nil(task)
+    scopes = if directory?, do: ~w(target_segments whole_candidate), else: [to_string(scope)]
+    ref_schema = %{type: "string", minLength: 1}
+
+    ref_schema =
+      if is_binary(base_ref), do: Map.put(ref_schema, :enum, [base_ref]), else: ref_schema
+
+    schema =
+      creative_output_schema(:prose_fragment, task)
+      |> Map.update!(:required, &(&1 ++ ~w(pending_artifact_ref modification_scope)))
+      |> put_in([:properties, :pending_artifact_ref], ref_schema)
+      |> put_in([:properties, :modification_scope], %{type: "string", enum: scopes})
+      |> put_in([:properties, :companion_artifacts], %{type: "array", maxItems: 0})
+
+    apply_pending_revision_scope(schema, directory?, scoped?)
+  end
+
+  defp apply_pending_revision_scope(schema, false, false), do: schema
+
+  defp apply_pending_revision_scope(schema, directory?, _scoped?) do
+    schema =
+      put_in(schema, [:properties, :target_segment_ids], %{
+        type: "array",
+        minItems: 1,
+        uniqueItems: true,
+        items: %{type: "string", minLength: 1}
+      })
+
+    if directory? do
+      put_in(schema, [:properties, :items, :items], %{
+        anyOf: [
+          CreativeItemAttributes.schema(:prose_fragment, true),
+          CreativeItemAttributes.schema(:prose_fragment)
+        ]
+      })
+    else
+      Map.update!(schema, :required, &(&1 ++ ["target_segment_ids"]))
+    end
+  end
+
   @doc "世界创建候选的类型精确接收 schema；不以宽目录 schema 扩大绑定任务。"
   def world_creation_schema(type) when type in @world_artifact_types do
     schema = creative_output_schema(type, nil)

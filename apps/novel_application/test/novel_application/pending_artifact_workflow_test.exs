@@ -568,9 +568,9 @@ defmodule NovelApplication.PendingArtifactWorkflowTest do
     end
   end
 
-  test "prose/outline/character pending revisions carry authoring task and shared semantics", c do
+  test "world/outline/character pending revisions carry authoring task and shared semantics", c do
     cases = [
-      {:prose_fragment, "prose_writing"},
+      {:world_setting, "world_building"},
       {:outline_draft, "plot_outline"},
       {:character_seed, "character_design"}
     ]
@@ -617,9 +617,7 @@ defmodule NovelApplication.PendingArtifactWorkflowTest do
       judgment = %{
         judgment(c, "revise_pending_artifact")
         | pending_artifact_ref: artifact_id,
-          dialogue_goal: "修订整份候选，保持其余语义不变",
-          modification_scope:
-            if(artifact_type == :prose_fragment, do: :whole_candidate, else: nil)
+          dialogue_goal: "修订整份候选，保持其余语义不变"
       }
 
       assert {:ok, result} =
@@ -804,86 +802,30 @@ defmodule NovelApplication.PendingArtifactWorkflowTest do
 
   @tag :r08_g3
   @tag :s4_k09_delivery
-  test "普通候选修订：原稿中被引用的段号不能生成另一份局部授权", c do
+  test "普通待采纳正文不允许以旧 Writer 入口绕过原生提交", c do
     base = "雨港起雾。\n\n“改第二段”是书中的一句台词。\n\n门仍关着。"
-    body = "雪港起雾。\n\n“改第二段”是书中的一句台词。\n\n门仍关着。"
 
     {artifact_id, "prose_writing"} =
       record_pending_artifact(c, :prose_fragment, item_for_prose(base))
 
-    input = %{
-      c.author_input
-      | text: "原稿中的“改第二段”只是台词；本轮把第一段的雨港改成雪港，其余不变。"
-    }
-
-    run = %{
-      c.run
-      | authority_scope: %{production_write: false, allowed_tools: ["prose_writing"]},
-        goal: %{c.run.goal | text: input.text}
-    }
+    run = %{c.run | authority_scope: %{production_write: false, allowed_tools: ["prose_writing"]}}
 
     judgment = %{
       judgment(c, "revise_pending_artifact")
       | pending_artifact_ref: artifact_id,
-        dialogue_goal: "把开头的雨港改成雪港，保留原稿台词及其余正文。",
         modification_scope: :whole_candidate
     }
 
-    provider = revision_provider(:r08_quoted_paragraph, [body, body])
-
-    parent = self()
-
-    evaluator = %Execution{
-      result_fn: fn ir ->
-        send(parent, {:pending_evaluator_ir, ir})
-
-        {:ok,
-         %{
-           content: "",
-           provider_call_ref: "pc-k09-pending-evaluator",
-           tool_calls:
-             TestAgenticLoopFixtures.native_tool_calls("report_quality_findings", %{
-               "findings" => []
+    assert {:error, {:pending_artifact_invalid, :direct_pending_revision_required}, state} =
+             PendingArtifactWorkflow.run(judgment, c.author_input, run, c.context, %Execution{
+               result_fn: fn _ -> flunk("旧 Writer 路径已退役") end
              })
-         }}
-      end
-    }
 
-    input = Map.put(input, :quality_provider_execution, evaluator)
-
-    assert {:ok, result} =
-             PendingArtifactWorkflow.run(judgment, input, run, c.context, provider)
-
-    assert_received {:r08_quoted_paragraph, prompt}
-    refute_received {:r08_quoted_paragraph, _}
-    assert Process.get({:r08_quoted_paragraph, :count}) == 1
-    scope = TestProviderPrompt.scope_content(prompt)
-    assert_wire_author_identity(prompt, input.text)
-
-    assert get_in(scope, ["operation", "context_text"]) ==
-             "原候选全文（仅供修订，不是已确认作品事实）：\n#{base}"
-
-    assert get_in(scope, ["authoring_task", "scope", "base_ref"]) == artifact_id
-    assert get_in(scope, ["operation", "revision"]) == nil
-    [pending] = result.turn_result.adoption_state.pending
-    assert pending.payload.revision_of == artifact_id
-    assert [%{body: ^body}] = pending.payload.items
-    assert_received {:pending_evaluator_ir, evaluation_ir}
-    assert TestProviderPrompt.scope_content(evaluation_ir)["operation"]["prose_text"] == body
-    assert result.provider_call_count == 2
-    assert result.tool_call_count == 1
-    assert result.turn_result.quality_review.status == "passed"
-
-    assert result.turn_result.trace_summary.quality_review_source.artifact_ref ==
-             pending.artifact_id
-
-    assert result.turn_result.trace_summary.execution_counts == %{
-             provider_calls: 2,
-             tool_calls: 1
-           }
-
-    assert_no_pending_calls(result.stage_state.judgment_transcript)
-    refute result.turn_result.truthfulness.production_write_performed
+    assert state.provider_call_count == 0
+    assert state.tool_call_count == 0
+    {:ok, shown} = NovelApplication.WorkSessionService.show(c.work.id, c.session.id)
+    source = Enum.find(shown.pending_adoptions, &(&1.artifact_id == artifact_id))
+    assert NovelApplication.TurnInteractionService.artifact_body(source) == base
   end
 
   @tag :r08_g3
@@ -929,15 +871,15 @@ defmodule NovelApplication.PendingArtifactWorkflowTest do
   end
 
   @tag :r08_g3_prompt
-  test "普通正文修订出站规则来自共享 owner，材料中的历史提议不变成静态操作规约", c do
+  test "设定候选修订出站规则来自共享 owner，材料中的历史提议不变成静态操作规约", c do
     base = "雨港的账本记着“七成改六成”的旧议案。\n\n门仍关着。"
     body = "雪港的账本记着“七成改六成”的旧议案。\n\n门仍关着。"
     goal = "把候选中的雨港改成雪港，其余保留。"
 
-    {source_id, "prose_writing"} =
-      record_pending_artifact(c, :prose_fragment, item_for_prose(base))
+    {source_id, "world_building"} =
+      record_pending_artifact(c, :world_setting, item_for_prose(base))
 
-    run = native_run(c, "prose_writing", goal: %{text: goal, version: 1})
+    run = native_run(c, "world_building", goal: %{text: goal, version: 1})
     transcript = native_transcript(run, c, source_id)
     snapshot = native_snapshot(run, transcript)
     provider = revision_provider(:r08_revision_rules, [body])
@@ -945,8 +887,7 @@ defmodule NovelApplication.PendingArtifactWorkflowTest do
     judgment = %{
       judgment(c, "revise_pending_artifact")
       | pending_artifact_ref: source_id,
-        dialogue_goal: goal,
-        modification_scope: :whole_candidate
+        dialogue_goal: goal
     }
 
     assert {:ok, result} =
@@ -1021,11 +962,11 @@ defmodule NovelApplication.PendingArtifactWorkflowTest do
       self_report: %{used_context_refs: ["observation:not-supplied"]}
     }
 
-    {source_id, "prose_writing"} =
-      record_pending_artifact(c, :prose_fragment, item_for_prose(base))
+    {source_id, "world_building"} =
+      record_pending_artifact(c, :world_setting, item_for_prose(base))
 
     goal = "把候选开头的句号改成感叹号，其余保留。"
-    run = native_run(c, "prose_writing", goal: %{text: goal, version: 1})
+    run = native_run(c, "world_building", goal: %{text: goal, version: 1})
     transcript = native_transcript(run, c, source_id)
     snapshot = native_snapshot(run, transcript)
     provider = revision_provider(:revision_source, [invalid, valid])
@@ -1033,8 +974,7 @@ defmodule NovelApplication.PendingArtifactWorkflowTest do
     judgment = %{
       judgment(c, "revise_pending_artifact")
       | pending_artifact_ref: source_id,
-        dialogue_goal: goal,
-        modification_scope: :whole_candidate
+        dialogue_goal: goal
     }
 
     assert {:ok, result} =
@@ -1131,10 +1071,10 @@ defmodule NovelApplication.PendingArtifactWorkflowTest do
     valid = "第一段文字！\n第二段文字。\n\n第三段文字。"
     goal = "整理第01章前两段的排版候选：只调标点和分段，别改字句"
 
-    {source_id, "prose_writing"} =
-      record_pending_artifact(c, :prose_fragment, item_for_prose(base))
+    {source_id, "world_building"} =
+      record_pending_artifact(c, :world_setting, item_for_prose(base))
 
-    run = native_run(c, "prose_writing", goal: %{text: goal, version: 1})
+    run = native_run(c, "world_building", goal: %{text: goal, version: 1})
     transcript = native_transcript(run, c, source_id)
     snapshot = native_snapshot(run, transcript)
     provider = revision_provider(:private_state, [valid])
@@ -1142,8 +1082,7 @@ defmodule NovelApplication.PendingArtifactWorkflowTest do
     judgment = %{
       judgment(c, "revise_pending_artifact")
       | pending_artifact_ref: source_id,
-        dialogue_goal: goal,
-        modification_scope: :whole_candidate
+        dialogue_goal: goal
     }
 
     assert {:ok, result} =
@@ -1165,13 +1104,13 @@ defmodule NovelApplication.PendingArtifactWorkflowTest do
     base = "第一段文字。\n第二段文字。\n\n第三段文字。"
     invalid = %{items: []}
 
-    {source_id, "prose_writing"} =
-      record_pending_artifact(c, :prose_fragment, item_for_prose(base))
+    {source_id, "world_building"} =
+      record_pending_artifact(c, :world_setting, item_for_prose(base))
 
     goal = "把候选开头的句号改成感叹号，其余保留。"
 
     run =
-      native_run(c, "prose_writing",
+      native_run(c, "world_building",
         goal: %{text: goal, version: 1},
         budget: %{
           max_steps: 5,
@@ -1196,11 +1135,11 @@ defmodule NovelApplication.PendingArtifactWorkflowTest do
     judgment = %{
       judgment(c, "revise_pending_artifact")
       | pending_artifact_ref: source_id,
-        dialogue_goal: goal,
-        modification_scope: :whole_candidate
+        dialogue_goal: goal
     }
 
-    assert {:error, {:pending_artifact_execution_failed, "prose_writing", _trace_ref}, step_state} =
+    assert {:error, {:pending_artifact_execution_failed, "world_building", _trace_ref},
+            step_state} =
              PendingArtifactWorkflow.run(
                judgment,
                %{c.author_input | text: goal},
@@ -1262,11 +1201,11 @@ defmodule NovelApplication.PendingArtifactWorkflowTest do
     base = "第一段文字。\n第二段文字。\n\n第三段文字。"
     source_body = "第一段文字！\n第二段文字。\n\n第三段文字。"
 
-    {source_id, "prose_writing"} =
-      record_pending_artifact(c, :prose_fragment, item_for_prose(base))
+    {source_id, "world_building"} =
+      record_pending_artifact(c, :world_setting, item_for_prose(base))
 
     goal = "把候选开头的句号改成感叹号，其余保留。"
-    run = native_run(c, "prose_writing", goal: %{text: goal, version: 1})
+    run = native_run(c, "world_building", goal: %{text: goal, version: 1})
     transcript = native_transcript(run, c, source_id)
     snapshot = native_snapshot(run, transcript)
 
@@ -1319,13 +1258,13 @@ defmodule NovelApplication.PendingArtifactWorkflowTest do
     judgment = %{
       judgment(c, "revise_pending_artifact")
       | pending_artifact_ref: source_id,
-        dialogue_goal: goal,
-        modification_scope: :whole_candidate
+        dialogue_goal: goal
     }
 
     # 末次真实失败是来源引用无资格，不是首轮协议错误；若外层再发起第 3/4 次，
     # provider 会 flunk，计数也会越过 2。
-    assert {:error, {:pending_artifact_execution_failed, "prose_writing", _trace_ref}, step_state} =
+    assert {:error, {:pending_artifact_execution_failed, "world_building", _trace_ref},
+            step_state} =
              PendingArtifactWorkflow.run(
                judgment,
                %{c.author_input | text: goal},

@@ -103,6 +103,22 @@ defmodule NovelCommon.Contracts.CreativeProviderResult do
     end
   end
 
+  defp candidate_schema(
+         "revise_pending_artifact",
+         %CreativeRequest{
+           tool_name: "prose_writing",
+           artifact_type: :prose_fragment,
+           task:
+             %AuthoringTask{kind: :revision, operation_effect: :revise_candidate, scope: scope} =
+               task
+         }
+       ) do
+    if map_get(scope, :modification_scope) in [:target_segments, :whole_candidate] and
+         is_binary(map_get(scope, :base_ref)),
+       do: {:ok, ToolOutputContract.pending_prose_revision_schema(task)},
+       else: {:error, :candidate_tool_not_bound}
+  end
+
   defp candidate_schema(_name, _request), do: {:error, :candidate_tool_not_bound}
 
   defp active_candidate_schema(request, name) do

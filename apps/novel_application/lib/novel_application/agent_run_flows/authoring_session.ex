@@ -256,9 +256,17 @@ defmodule NovelApplication.AgentRunFlows.AuthoringSession do
 
   defp result_call_ids(_result), do: []
 
+  @doc "已发生的主 Agent 原生提交消费原始响应，不产生第二次生成请求。"
+  def receive_candidate_session(session, candidate, %RequestIR{} = ir) do
+    Map.merge(session, %{
+      request_ir: ir,
+      provider_result: candidate.provider_result,
+      provider_call_count: candidate.provider_call_count
+    })
+  end
+
   @doc """
   投影内部阶段 metadata：真实执行计数与由 Request IR 派生的 judgment transcript。
-
   空会话为 0/0 且不生成 transcript；IR 存在时由 IR 重新派生，旧 transcript 不能
   覆盖新历史；不复制 raw provider_result、stage_state、callback 或整个快照。
   """

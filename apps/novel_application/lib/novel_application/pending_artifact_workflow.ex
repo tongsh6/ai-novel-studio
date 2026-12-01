@@ -87,6 +87,52 @@ defmodule NovelApplication.PendingArtifactWorkflow do
     end
   end
 
+  @doc "从现会话事实派生可直接提交正文修订的目标，不存第二份状态。"
+  def native_prose_targets(context) do
+    context.interaction_state
+    |> Map.get(:pending_adoptions, [])
+    |> Enum.filter(&plain_pending_prose?/1)
+    |> Enum.map(&field(&1, :artifact_id))
+  end
+
+  @doc "主 Agent 原生修订接收前核真实目标、读页和当前基线，不执行或授权写入。"
+  def prepare_native_revision(judgment, run, author_input, request) do
+    ref = field(judgment, :pending_artifact_ref)
+
+    with {:ok, session} <-
+           WorkSessionService.show(run.work_id || run.workspace_id, run.session_id),
+         false <- field(session, :read_only),
+         {:ok, _source, entry} <- source(session, ref),
+         true <- plain_pending_prose?(entry),
+         :ok <- check_authority(run, "revise_pending_artifact", entry),
+         :ok <- validate_pending_scope(judgment, entry),
+         :ok <- check_revision_content(entry),
+         {:ok, bound} <- ChapterRevisionScope.bind_observed_targets(judgment, request),
+         {:ok, scope} <- ChapterRevisionScope.validate_judgment_scope(bound),
+         {:ok, binding} <- pending_revision_binding(bound, entry),
+         full? =
+           ChapterReadEvidence.supplied_pending_baseline?(
+             request,
+             ref,
+             TurnInteractionService.artifact_body(entry)
+           ),
+         true <- scope == :target_segments or full?,
+         {:ok, task} <-
+           revision_task(entry, "prose_writing", author_input, %{
+             modification_scope: scope,
+             source_refs: [author_input.turn_id],
+             author_goal: run.goal.text,
+             baseline_complete?: full?,
+             output_contract:
+               AuthoringTaskBuilder.output_contract(:json, artifact_type: :prose_fragment)
+           }) do
+      {:ok, {bound, task, binding}}
+    else
+      {:error, _} = error -> error
+      _ -> {:error, {:pending_artifact_invalid, :native_revision_target_or_baseline_unavailable}}
+    end
+  end
+
   def targets(context) do
     context.interaction_state
     |> Map.get(:pending_adoptions, [])
@@ -1660,10 +1706,31 @@ defmodule NovelApplication.PendingArtifactWorkflow do
     end
   end
 
+  defp validate_native_revision_task(nil, entry, _author, _scope) do
+    if plain_pending_prose?(entry),
+      do: {:error, {:pending_artifact_invalid, :direct_pending_revision_required}},
+      else: :ok
+  end
+
+  defp validate_native_revision_task(%{task: task}, entry, author, scope) do
+    body = TurnInteractionService.artifact_body(entry)
+
+    if plain_pending_prose?(entry) and task.kind == :revision and
+         task.operation_effect == :revise_candidate and task.author_words == author.text and
+         task.source.ref == author.turn_id and task.scope.base_ref == field(entry, :artifact_id) and
+         task.scope.base_hash == ProseFormatting.source_hash(body) and
+         task.scope.modification_scope == scope do
+      :ok
+    else
+      {:error, {:pending_artifact_invalid, :stale_or_unbound_pending_scope}}
+    end
+  end
+
   defp revise_content(judgment, entry, input, run, context, provider, snapshot) do
     ref = field(entry, :artifact_id)
     tool = revision_tool(entry)
     frame = frame(judgment, input, run, :execution_candidate, ref)
+    native_candidate = field(judgment, :native_candidate)
 
     plan =
       revision_plan(
@@ -1697,12 +1764,26 @@ defmodule NovelApplication.PendingArtifactWorkflow do
          {:ok, binding} <- pending_revision_binding(judgment, entry),
          {:ok, scope} <- ChapterRevisionScope.validate_judgment_scope(judgment),
          author_input = TurnInteractionService.author_input(input, run),
+         :ok <- validate_native_revision_task(native_candidate, entry, author_input, scope),
          {:ok, request} <-
-           request(frame, plan, decision, entry, tool, author_input, {scope, binding}) do
+           request(
+             frame,
+             plan,
+             decision,
+             entry,
+             tool,
+             author_input,
+             {scope, binding},
+             native_candidate
+           ) do
       request = AuthoringSession.bind_tool_request(request, run, snapshot, author_input)
 
       execute_single_artifact_revision(
-        Map.merge(ctx, %{request: request, localized_revision: binding})
+        Map.merge(ctx, %{
+          request: request,
+          localized_revision: binding,
+          native_candidate: native_candidate
+        })
       )
     else
       false -> revision_failure(:revision_not_allowed, snapshot)
@@ -1745,7 +1826,11 @@ defmodule NovelApplication.PendingArtifactWorkflow do
           )
       end
 
+    native = Map.get(ctx, :native_candidate)
+    opts = if native, do: Keyword.put(opts, :native_candidate, native), else: opts
+
     {result, session} = AuthorizedToolExecutor.execute_with_session(request, provider, opts)
+    session = settle_revision_candidate_session(session, native, request, result)
 
     case result do
       %ToolResult{status: :succeeded} ->
@@ -1761,6 +1846,20 @@ defmodule NovelApplication.PendingArtifactWorkflow do
             {:error, {:pending_artifact_invalid, reason}, step_state(session, snapshot)}
         end
     end
+  end
+
+  defp settle_revision_candidate_session(session, nil, _request, _result), do: session
+
+  defp settle_revision_candidate_session(session, native, request, result) do
+    session =
+      AuthoringSession.receive_candidate_session(session, native, request.input["request_ir"])
+
+    if result.status == :failed,
+      do:
+        close_failed_session(session, "native_candidate_execution_failed", %{
+          message: "候选未能通过实际执行接收"
+        }),
+      else: session
   end
 
   defp finish_single_artifact_revision(ctx, result, session) do
@@ -2102,22 +2201,33 @@ defmodule NovelApplication.PendingArtifactWorkflow do
     end
   end
 
-  defp request(frame, plan, decision, entry, tool, author_input, {scope, binding}) do
+  defp request(
+         frame,
+         plan,
+         decision,
+         entry,
+         tool,
+         author_input,
+         {scope, binding},
+         native_candidate
+       ) do
     registry = CapabilityRegistry.get(tool)
 
+    input = %{
+      "creative_brief" => frame.dialogue_goal.summary,
+      "context_text" => revision_context(entry, binding),
+      "artifact_type" => to_string(field(entry, :artifact_type))
+    }
+
     with {:ok, input} <-
-           revision_input(
-             %{
-               "creative_brief" => frame.dialogue_goal.summary,
-               "context_text" => revision_context(entry, binding),
-               "artifact_type" => to_string(field(entry, :artifact_type))
-             },
+           revision_request_input(
+             input,
              tool,
              entry,
              frame,
              author_input,
-             :author_action,
-             scope
+             scope,
+             native_candidate
            ) do
       {:ok,
        %ToolRequest{
@@ -2138,6 +2248,12 @@ defmodule NovelApplication.PendingArtifactWorkflow do
     end
   end
 
+  defp revision_request_input(input, _tool, _entry, _frame, _author, _scope, %{task: task}),
+    do: {:ok, Map.merge(input, AuthoringTaskBuilder.to_input(task))}
+
+  defp revision_request_input(input, tool, entry, frame, author, scope, nil),
+    do: revision_input(input, tool, entry, frame, author, :author_action, scope)
+
   defp revision_context(entry, nil),
     do: "原候选全文（仅供修订，不是已确认作品事实）：\n#{TurnInteractionService.artifact_body(entry)}"
 
@@ -2153,23 +2269,30 @@ defmodule NovelApplication.PendingArtifactWorkflow do
   # AuthoringTask；角色/设定/大纲 schema 差异由 output_contract.artifact_type 与
   # 各自 agent 模板保留。task 组装失败返回可解释错误（由调用方不派发）。
   defp revision_input(input, tool, entry, frame, author_input, source_kind, scope \\ nil) do
+    case revision_task(entry, tool, author_input, %{
+           source: %{kind: source_kind, ref: author_input.turn_id},
+           modification_scope: scope,
+           source_refs: [author_input.turn_id, "turn:" <> frame.turn_id]
+         }) do
+      {:ok, task} -> {:ok, Map.merge(input, AuthoringTaskBuilder.to_input(task))}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp revision_task(entry, tool, author_input, overrides) do
     attrs = %{
-      source: %{kind: source_kind, ref: author_input.turn_id},
+      source: %{kind: :author_action, ref: author_input.turn_id},
       artifact_ref: field(entry, :artifact_id),
       artifact_type: field(entry, :artifact_type),
       base_body: TurnInteractionService.artifact_body(entry),
-      modification_scope: scope,
       coverage: :single,
       target_chapter_ref: field(entry, :target_chapter_ref),
       author_goal: revision_goal(tool),
       author_words: author_input.text,
-      source_refs: [author_input.turn_id, "turn:" <> frame.turn_id]
+      source_refs: [author_input.turn_id]
     }
 
-    case AuthoringTaskBuilder.for_revision(attrs) do
-      {:ok, task} -> {:ok, Map.merge(input, AuthoringTaskBuilder.to_input(task))}
-      {:error, reason} -> {:error, reason}
-    end
+    AuthoringTaskBuilder.for_revision(Map.merge(attrs, overrides))
   end
 
   defp revision_goal("prose_writing"), do: "按作者要求修订正文候选"

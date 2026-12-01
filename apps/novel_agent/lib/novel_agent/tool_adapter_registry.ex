@@ -100,7 +100,8 @@ defmodule NovelAgent.ToolAdapterRegistry do
 
   defp validate_supported_options(adapter, opts) do
     cond do
-      Keyword.has_key?(opts, :native_candidate) and adapter != WorldBuildingAdapter ->
+      Keyword.has_key?(opts, :native_candidate) and
+          adapter not in [WorldBuildingAdapter, ProseWritingAdapter] ->
         {:error, "native_candidate_tool_not_supported",
          "native candidate is not supported by this adapter"}
 

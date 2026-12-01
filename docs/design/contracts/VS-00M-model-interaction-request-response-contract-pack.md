@@ -111,6 +111,8 @@ AI Novel Studio 是 **Dialogue-first / Agent-native 的小说创作伙伴**，�
 
 **U2-C M08 局部修订的共同范围裁决（实施前，2026-12-01）**：现普通待采纳正文（非已采纳章的结构化替换/排版候选）只能通过真实对象引用及显式修改范围选择局部或整份候选；不能以是否只有一个 pending 自动确定作者意图。复用 `session_adoptions` 详情与既有 `LocalizedRevision` 的 canonical 字节分段、页内坐标及应用算法，章页与候选页的连续覆盖/哈希证明共用既有 read evidence owner，以 tool/对象ref/实际状态区分，不允许同文本的另一候选或章页借用坐标；pending 无持久数字版本时以不可混淆的 artifact identity + 当前内容 hash + TENTATIVE 校验，不伪造版本。局部修改用现 `target_segments`/`target_segment_ids` 绑定当前作者轮之后实际读页；整份用明确 `whole_candidate`，与已采纳 `whole_chapter` 区分，非正文/既有章级候选保持自身原合同。执行前复核当前同一候选及原 hash；Writer 暂由现原生修订交换提供仅授权段的映射替换 items，应用共用 LocalizedRevision.replace_segments 机械组合全新待采纳候选，范围外字节（包括原分隔符）不交模型重写，原始工具结果保留真实 patch，正式候选保留原标题、revision_of 与原目标章；不自动采纳、不改源候选/已采纳事实。局部执行失败以真实回执关闭，现独立质量评审保持。这个范围机制是后续主 Agent 直接提交的共享基础，不将 Writer 本次仍存在代签成统一直接提交，不扩展正文生成、已采纳章或旧跨能力计划。
 
+**U2-C 主 Agent 直接修订裁决（2026-12-01）**：普通待采纳正文使用同一主 Agent 原生 `revise_pending_artifact` 提交目标、修改范围、实际段 ID 与 replacement items；不再通过 judgment.execute 选择普通正文后交给独立 Writer。完整候选修订须当前作者轮实际读全，局部须当前真实选段读页；两者均复核当前同一 artifact/hash/status，不能把存储中全文冒充已供应。主 Agent 的 tool schema 与实际 task-specific 接收同源于 ToolOutputContract，原始 Provider call/arguments/实际发送 IR 继续由 CreativeProviderResult 接收，候选物化由现 PendingArtifactWorkflow/ArtifactAssembler/Toolbox/真实 admission 完成；只消耗同次原始响应，不新增模型生成、授额或旁路工具。独立质量复核仍按原语义责任执行。先以真实 AgentRun 的确定性读页、越界后纠错、同一 System 与最终两候选保真证明，再核旧路径消费者迁移和真实前序/桌面实模，不能把替身结果作为语义验收。
+
 ## 3. 软件工程原则在本项目的可操作判据
 
 | 原则 | 实施要求 / 典型违例 |

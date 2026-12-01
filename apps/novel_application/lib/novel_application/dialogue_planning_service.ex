@@ -48,7 +48,7 @@ defmodule NovelApplication.DialoguePlanningService do
     TentativeArtifactSet
   }
 
-  @profile_routing_allowed_tools ["judgment", "world_building"]
+  @profile_routing_allowed_tools ["judgment", "world_building", "prose_writing"]
   @profile_routing_profile_ref "judgment_loop_v1"
   @character_allowed_tools ["character_roster", "character_design"]
   @character_profile_ref CharacterDesignWithContext.profile_ref()
@@ -942,6 +942,8 @@ defmodule NovelApplication.DialoguePlanningService do
           ),
         capabilities: AuthoringTaskPolicy.judgment_capabilities(),
         pending_artifact_targets: NovelApplication.PendingArtifactWorkflow.targets(context),
+        pending_prose_revision_targets:
+          NovelApplication.PendingArtifactWorkflow.native_prose_targets(context),
         adopted_content_targets:
           NovelApplication.PendingArtifactWorkflow.accepted_targets(context),
         registered_sources: AuthorContentRegistration.registered_sources(context),
@@ -1109,6 +1111,48 @@ defmodule NovelApplication.DialoguePlanningService do
         :error ->
           {:error, {:unknown_judgment_capability, judgment.capability}}
       end
+    end
+  end
+
+  defp dispatch_judgment(
+         %{action: "submit_candidate", capability: "revise_pending_artifact"} = judgment,
+         run,
+         sequence,
+         input,
+         context,
+         snapshot
+       ) do
+    snapshot = AuthoringSession.snapshot(snapshot, judgment.transcript)
+
+    native =
+      Map.put(judgment.native_candidate, :provider_call_count, judgment.provider_call_count)
+
+    bound = Map.merge(judgment, %{action: "execute", native_candidate: native})
+
+    input =
+      Map.merge(input, %{
+        turn_id: TurnBinding.turn_id(run, sequence),
+        quality_provider_execution:
+          NovelApplication.ProseQualityService.evaluator_execution(input, snapshot)
+      })
+
+    case NovelApplication.PendingArtifactWorkflow.run(bound, input, run, context, nil, snapshot) do
+      {:ok, result} ->
+        {:ok,
+         result
+         |> Map.update!(:stage_state, &Map.put(&1, :judgment_settled, "completed"))
+         |> Map.merge(%{
+           step: judgment_agent_step(run, sequence, "交付正文修订候选"),
+           observations:
+             NovelApplication.AgentObservationAssembler.from_turn_result(result.turn_result, %{
+               run_id: run.run_id,
+               step_id: run.current_step_ref || "step_#{run.run_id}_#{sequence}"
+             }),
+           progress_signature: "#{run.run_id}:candidate:#{judgment.tool_call_id}"
+         })}
+
+      {:error, reason, state} ->
+        settle_native_revision_failure(judgment, reason, state)
     end
   end
 
@@ -1328,6 +1372,21 @@ defmodule NovelApplication.DialoguePlanningService do
       AuthoringSession.failure_result(reason, turn_result, transcript)
     else
       candidate_failure(judgment, reason)
+    end
+  end
+
+  # Preflight failures after the model has submitted still close that real call.
+  defp settle_native_revision_failure(judgment, reason, state) do
+    transcript = Map.get(state, :judgment_transcript, judgment.transcript)
+
+    case NovelApplication.AuthoringTranscript.to_request_ir(transcript) do
+      {:ok, ir} ->
+        if match?({:ok, [_ | _]}, NovelCommon.RequestIR.pending_call_ids(ir)),
+          do: candidate_failure(%{judgment | transcript: transcript}, reason),
+          else: {:error, reason, state}
+
+      _ ->
+        candidate_failure(judgment, reason)
     end
   end
 

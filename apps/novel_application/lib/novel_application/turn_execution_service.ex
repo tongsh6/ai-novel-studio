@@ -2851,15 +2851,8 @@ defmodule NovelApplication.TurnExecutionService do
     {result, session, %{tool_calls: Map.get(session, :tool_call_count, 0) || 0}}
   end
 
-  defp native_candidate_session(session, %{native_candidate: candidate, request_ir: ir}) do
-    # This exchange happened in the main loop. Preserve the real count and close the
-    # original call even when the business adapter rejects the materialization.
-    Map.merge(session, %{
-      request_ir: ir,
-      provider_result: candidate.provider_result,
-      provider_call_count: candidate.provider_call_count
-    })
-  end
+  defp native_candidate_session(session, %{native_candidate: candidate, request_ir: ir}),
+    do: AuthoringSession.receive_candidate_session(session, candidate, ir)
 
   defp native_candidate_session(session, _input), do: session
 

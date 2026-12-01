@@ -84,7 +84,13 @@ defmodule NovelApplication.DialoguePlanningServiceTest do
     assert spec.route == :agent_run_start
     assert spec.decision.decision_type == :allow_agent_run
     assert spec.run_attrs.profile_ref == "judgment_loop_v1"
-    assert spec.run_attrs.authority_scope.allowed_tools == ["judgment", "world_building"]
+
+    assert spec.run_attrs.authority_scope.allowed_tools == [
+             "judgment",
+             "world_building",
+             "prose_writing"
+           ]
+
     assert spec.run_attrs.parent_turn_ref == "turn-agent"
     assert spec.run_attrs.goal.text == "聊聊这个故事的创作方向"
     assert is_function(spec.next_step_planner, 3)
@@ -651,7 +657,7 @@ defmodule NovelApplication.DialoguePlanningServiceTest do
     assert {:ok, spec} = DialoguePlanningService.plan_agent_run(input, nil, execution)
     {:ok, run} = AgentRun.new(spec.run_attrs)
     assert run.profile_ref == "judgment_loop_v1"
-    assert run.authority_scope.allowed_tools == ["judgment", "world_building"]
+    assert run.authority_scope.allowed_tools == ["judgment", "world_building", "prose_writing"]
 
     {_context_result, result} = Fixtures.drive_judgment_result(spec, run, fn _ -> :ok end)
 
@@ -672,7 +678,12 @@ defmodule NovelApplication.DialoguePlanningServiceTest do
                fn _prompt -> flunk("planning must not call provider before AgentRun starts") end
              )
 
-    assert spec.run_attrs.authority_scope.allowed_tools == ["judgment", "world_building"]
+    assert spec.run_attrs.authority_scope.allowed_tools == [
+             "judgment",
+             "world_building",
+             "prose_writing"
+           ]
+
     assert spec.run_attrs.parent_turn_ref == "turn-q"
     assert spec.run_attrs.profile_ref == "judgment_loop_v1"
   end

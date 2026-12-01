@@ -64,6 +64,14 @@ defmodule NovelApplication.ArtifactAssembler do
 
   @doc "共同接收边界：只允许已授权源段映射，原始 ToolResult 仍保留真实模型 patch。"
   def validate_localized_revision(%ToolResult{status: :succeeded, output: output}, binding) do
+    validate_localized_output(output, binding)
+  end
+
+  def validate_localized_revision(_result, _binding),
+    do: {:error, %{reason_code: "invalid_localized_revision", detail: %{}, message: "修订结果不可用"}}
+
+  @doc "已解析原生提交的纯范围验证，实际物化与旧接收口共用。"
+  def validate_localized_output(output, binding) do
     case localized_items(output[:items], output, binding) do
       {:ok, _items} ->
         :ok
@@ -72,9 +80,6 @@ defmodule NovelApplication.ArtifactAssembler do
         {:error, %{reason_code: reason.code, detail: %{}, message: reason.message}}
     end
   end
-
-  def validate_localized_revision(_result, _binding),
-    do: {:error, %{reason_code: "invalid_localized_revision", detail: %{}, message: "修订结果不可用"}}
 
   defp localized_items(items, _output, nil), do: {:ok, items}
 
