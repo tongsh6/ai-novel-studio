@@ -1,6 +1,6 @@
 // B71 capture 证据族唯一的真实 SQLite fixture owner。
 //
-// 只服务 `../authoring_capture_evidence_io.test.mjs`：13 表是 prepare/capture 实际
+// 只服务 `../authoring_capture_evidence_io.test.mjs`：14 表是 prepare/capture 实际
 // 读取的投影（`targetFor`/`planningCanonSnapshot`/`productionTableCounts`），不声称
 // 可启动完整生产应用；种子对应既有合成批次，不读取作者源数据。默认批次与
 // `works` 无主键 + 重复行的负例是不同 DB 规格，按 A2 规则各自物化，不合并模板。
@@ -30,6 +30,7 @@ const STATIC_TABLES_SQL = `
     CREATE TABLE memory_items (
       id TEXT PRIMARY KEY, work_id TEXT, reference_count INTEGER, last_referenced_at TEXT
     );
+    CREATE TABLE chapter_summaries (id TEXT PRIMARY KEY);
     CREATE TABLE ledger_entries (id TEXT PRIMARY KEY);
     CREATE TABLE author_action_receipts (id TEXT PRIMARY KEY);
     CREATE TABLE memory_reference_logs (
@@ -38,7 +39,7 @@ const STATIC_TABLES_SQL = `
     );
 `;
 
-// 负例「重名作品」只放宽 works 主键并插入重复行，其余 12 表与正例同规格。
+// 负例「重名作品」只放宽 works 主键并插入重复行，其余 13 表与正例同规格。
 function captureSchemaSql({ duplicateWork = false } = {}) {
   return `
     CREATE TABLE works (id TEXT${duplicateWork ? "" : " PRIMARY KEY"}, title TEXT);

@@ -771,7 +771,7 @@ test("R06 provider stream 不接受路径猜测、注入模式、新HTTP预算�
       manifest.scenarios[0].evidence.provider_stream = stream;
       writeJson(dir, "preregistration.json", manifest);
       assert.throws(() => validatePreregistrationFile(path.join(dir, "preregistration.json"), options),
-        /only belongs to registered R06/u);
+        /only belongs to registered live scenarios/u);
     }
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
@@ -1244,6 +1244,36 @@ test("R08 behavior 已登记组直接冻结现 corpus steps、单work/session、
       assert.equal(fs.existsSync(path.join(copy.dir, "behavior-case.json")), false);
     }));
   }
+});
+
+test("R08 behavior 冻结真实维护观测流及有界 HTTP 预算", () => {
+  const group = R08_BEHAVIOR_GROUPS.at(-1);
+  withWorkingCopy(template(), copy => withBehavior(copy, group, manifest => {
+    const stream = { dir: path.join(copy.dir, "proxy-01"), mode: "observe",
+      upstream_endpoint: "http://127.0.0.1:8000/v1", max_upstream_requests: 64 };
+    const file = path.join(copy.dir, "preregistration.json");
+    const options = { dir: copy.dir, provider: "splash", b71Live: true, behaviorCaseId: group.selector };
+    for (const cap of [null, 0, -1, 1.5, "64"]) {
+      manifest.scenarios[0].evidence.provider_stream = { ...stream, max_upstream_requests: cap };
+      writeJson(copy.dir, "preregistration.json", manifest);
+      assert.throws(() => validatePreregistrationFile(file, options), /finite positive HTTP cap/);
+    }
+    manifest.scenarios[0].evidence.provider_stream = stream;
+    writeJson(copy.dir, "preregistration.json", manifest);
+    assert.deepEqual(validatePreregistrationFile(file, options).provider_stream, stream);
+    prepare(copy.dir);
+    assert.deepEqual(readConfig(copy.dir).preregistration.provider_stream, stream);
+    assert.equal(fs.existsSync(stream.dir), false);
+    capture(copy.dir, "start", checkpointSessionEvidence());
+    capture(copy.dir, "step-0-before", checkpointSessionEvidence());
+    for (const name of ["start", "step-0-before"]) {
+      const snapshot = JSON.parse(fs.readFileSync(path.join(copy.dir, "b71-" + name + ".json"), "utf8"));
+      assert.equal(snapshot.at, snapshot.authoring_canon.at);
+      assert.deepEqual(Object.keys(snapshot.scope_rows), ["drafts", "scenes", "chapter_summaries", "ledger_entries"]);
+      for (const rows of Object.values(snapshot.scope_rows)) assert(Array.isArray(rows));
+      assert(Array.isArray(snapshot.action_receipts));
+    }
+  }));
 });
 
 test("R08 behavior 启动前拒绝改字节、改expected、换序、漏步、重复步和预算", () => {

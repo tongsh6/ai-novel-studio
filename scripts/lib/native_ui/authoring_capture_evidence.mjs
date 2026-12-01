@@ -279,15 +279,20 @@ function readAuthorVisibleTarget(scenario, { require = false } = {}) {
   return Object.fromEntries(fields.map(field => [field, value[field]]));
 }
 
-function validatedProviderStream(value) {
+function validatedProviderStream(value, behavior) {
   if (value === undefined) return null;
   assert(value && typeof value === "object" && !Array.isArray(value), "provider_stream must be an object");
   assert.deepEqual(Object.keys(value).sort(),
     ["dir", "max_upstream_requests", "mode", "upstream_endpoint"], "unknown provider_stream metadata");
   assert(typeof value.dir === "string" && path.isAbsolute(value.dir) &&
     path.resolve(value.dir) === value.dir, "provider_stream.dir must be an explicit absolute path");
-  assert.equal(value.mode, "observe", "R06 provider stream must only observe");
-  assert.equal(value.max_upstream_requests, null, "R06 retains its original null HTTP cap");
+  assert.equal(value.mode, "observe", "provider stream must only observe");
+  if (behavior) {
+    assert(Number.isSafeInteger(value.max_upstream_requests) && value.max_upstream_requests > 0,
+      "behavior provider stream requires a finite positive HTTP cap");
+  } else {
+    assert.equal(value.max_upstream_requests, null, "R06 retains its original null HTTP cap");
+  }
   assert(typeof value.upstream_endpoint === "string" && value.upstream_endpoint !== "",
     "provider_stream upstream missing");
   const upstream = new URL(value.upstream_endpoint);
@@ -367,11 +372,11 @@ export function validatePreregistrationFile(
     typeof scenario.id === "string" && scenario.id.trim() !== "" ? scenario.id : null;
   if (scenarioId !== null) assert.equal(actualScenarioId, scenarioId, `冻结场景必须是 ${scenarioId}`);
   const spec = authorVisibleScenarioSpec(actualScenarioId);
-  const providerStream = validatedProviderStream(scenario.evidence.provider_stream);
-  if (providerStream) assert(provider === "splash" &&
-    (actualScenarioId === "b82-g2" || spec?.mode === "mission"),
-    "provider_stream metadata only belongs to registered R06 live scenarios");
   const behavior = spec?.mode === "behavior";
+  const providerStream = validatedProviderStream(scenario.evidence.provider_stream, behavior);
+  if (providerStream) assert(provider === "splash" &&
+    (actualScenarioId === "b82-g2" || spec?.mode === "mission" || behavior),
+    "provider_stream metadata only belongs to registered live scenarios");
   let runtimeProfile = null;
   if (provider === "splash") {
     const profile = assertManifestRuntime(value);
@@ -906,7 +911,7 @@ export function capture(dir, checkpoint, { sessionCapture = null, sessionCapture
   return writeRunCheckpoint(dir, checkpoint, canon, {
     includeChapterFacts: !(live || confirmation || autoMaintenance),
     includeWorkFacts: mission,
-    includeMaintenance: mission,
+    includeMaintenance: mission || (behavior && Boolean(config.preregistration?.provider_stream)),
     stateTarget: behavior ? config.target : null,
     targeted: behavior && isB27TargetedCase(config.behavior?.case_id),
     sessionCapture, sessionCaptureWindow,
