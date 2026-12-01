@@ -678,6 +678,13 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
   # `NovelAgent.Provider.StubChapterSummary`（stub 与 SliceVerify 共用，避免双份漂移）。
   # 判断①：无工具回复使用 content；工具回复的作者说明只在原生参数中。
   defp judgment_result(prompt, prompt_text) do
+    case PendingDialogueInput.quality_feedback_reply(prompt) do
+      nil -> ordinary_judgment_result(prompt, prompt_text)
+      reply -> Result.new(reply)
+    end
+  end
+
+  defp ordinary_judgment_result(prompt, prompt_text) do
     # 统一当前材料视图：只带当前 scope（或本轮无 scope 请求）与当前作者原话，
     # 不再把扁平历史传给后续意图/目标逻辑，避免旧 scope 或作者引用 JSON 被当授权。
     #

@@ -285,9 +285,22 @@ defmodule NovelApplication.JudgmentProtocol do
     names =
       JudgmentToolContract.tools(profile)
       |> Enum.map(& &1.name)
-      |> Enum.filter(&profile_tool_available?(&1, input))
+      |> Enum.filter(
+        &(profile_tool_available?(&1, input) and feedback_tool_available?(&1, input))
+      )
 
     [tool_names: names, tool_choice: "auto"]
+  end
+
+  defp feedback_tool_available?(name, input) do
+    case get_in(input, [:options, :quality_feedback]) do
+      nil ->
+        true
+
+      feedback ->
+        name in ~w(judgment_decision ask_author report_capability_gap) or
+          (name == "revise_pending_artifact" and feedback.revision_allowed)
+    end
   end
 
   defp profile_tool_available?(name, input) when name in ~w(world_building prose_writing),
@@ -398,7 +411,9 @@ defmodule NovelApplication.JudgmentProtocol do
          provider_result,
          request
        ) do
-    with {:ok, judgment} <- decode_current_response(provider_result, profile, input, request),
+    with :ok <- validate_feedback_tools(provider_result, input, request),
+         {:ok, judgment} <- decode_current_response(provider_result, profile, input, request),
+         :ok <- validate_feedback_action(judgment, input),
          {:ok, judgment} <-
            CharacterProfile.bind_judgment(
              judgment,
@@ -438,6 +453,40 @@ defmodule NovelApplication.JudgmentProtocol do
     end
   end
 
+  defp validate_feedback_tools(result, input, request) do
+    if get_in(input, [:options, :quality_feedback]) do
+      names = Enum.map(request.tools, & &1.name)
+
+      if Enum.all?(field(result, :tool_calls) || [], &(field(&1, :name) in names)),
+        do: :ok,
+        else: {:error, :quality_feedback_scope_conflict}
+    else
+      :ok
+    end
+  end
+
+  defp validate_feedback_action(judgment, input) do
+    case get_in(input, [:options, :quality_feedback]) do
+      nil -> :ok
+      feedback -> feedback_action(judgment, feedback)
+    end
+  end
+
+  defp feedback_action(%{action: action}, _feedback)
+       when action in ~w(reply explore await_author capability_gap), do: :ok
+
+  defp feedback_action(
+         %{
+           action: "submit_candidate",
+           capability: "revise_pending_artifact",
+           pending_artifact_ref: ref
+         },
+         %{revision_allowed: true, source: %{artifact_ref: ref}}
+       ),
+       do: :ok
+
+  defp feedback_action(_judgment, _feedback), do: {:error, :quality_feedback_scope_conflict}
+
   # Native submission has already bound the actual observation before accepting the patch.
   defp bind_judgment_revision_scope(%{action: "submit_candidate"} = judgment, _request),
     do: {:ok, judgment}
@@ -472,6 +521,9 @@ defmodule NovelApplication.JudgmentProtocol do
   defp correction_content(reason)
        when reason in [:author_question_content_conflict, :question_option_labels_invalid],
        do: JudgmentToolContract.question_response_guidance()
+
+  defp correction_content(:quality_feedback_scope_conflict),
+    do: "质量反馈只允许当前作者目标内的真实候选修订、读取、回复或询问；不得转向其它候选、设定或正式作品。"
 
   defp correction_content(:direct_candidate_required),
     do:
@@ -935,8 +987,14 @@ defmodule NovelApplication.JudgmentProtocol do
         budget: ExplorationPolicy.request_budget(options, request)
       }
     })
+    |> put_quality_feedback_scope(Keyword.get(options, :quality_feedback))
     |> AuthoringOperation.runtime_scope(run)
   end
+
+  defp put_quality_feedback_scope(scope, nil), do: scope
+
+  defp put_quality_feedback_scope(scope, feedback),
+    do: put_in(scope, [:operation, :quality_feedback], feedback)
 
   defp judgment_output_text do
     """

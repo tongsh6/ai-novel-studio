@@ -207,6 +207,91 @@ defmodule NovelApplication.ProseQualityDelivery do
   def evaluator_budget(nil), do: 0
   def evaluator_budget(quality), do: quality.provider_call_budget
 
+  @doc "Continue the existing main loop only when the actual review leaves a decision to make."
+  def feedback_stage(turn_result, task, run, previous) do
+    case turn_result[:quality_review] do
+      %{policy_action: "proceed", review_status: "completed", findings: []} ->
+        %{judgment_settled: "completed", quality_feedback: nil}
+
+      %{review_status: _} ->
+        scope = feedback_revision_scope(task, run, previous)
+
+        %{
+          judgment_settled: "quality_feedback",
+          quality_feedback: %{goal_version: run.goal.version, revision_scope: scope}
+        }
+
+      _ ->
+        %{judgment_settled: "completed", quality_feedback: nil}
+    end
+  end
+
+  defp feedback_revision_scope(task, run, previous) do
+    case previous do
+      %{goal_version: version, revision_scope: scope} when version == run.goal.version ->
+        scope
+
+      _ ->
+        if task.kind in [:first_draft, :continuation] or
+             task.scope[:modification_scope] == :whole_candidate,
+           do: :whole_candidate,
+           else: :read_only
+    end
+  end
+
+  @doc "The continuation grant is bound to the current author goal, not to an old review."
+  def feedback_active?(%{stage_state: %{quality_feedback: %{goal_version: version}}}, run),
+    do: version == run.goal.version
+
+  def feedback_active?(_snapshot, _run), do: false
+
+  @doc """
+  Project only the actually delivered review and current candidate. Read the
+  session again: the model must not revise a disappeared, adopted or stale
+  candidate, or any other candidate merely listed in the conversation.
+  """
+  def feedback_context(snapshot, run) do
+    if feedback_active?(snapshot, run) do
+      result = snapshot.final_turn_result || %{}
+      source = get_in(result, [:trace_summary, :quality_review_source])
+      ref = source && source[:artifact_ref]
+      entry = current_reviewed_candidate(run, ref, result)
+
+      allowed? =
+        snapshot.stage_state.quality_feedback.revision_scope == :whole_candidate and
+          not is_nil(entry) and
+          not NovelDomain.AgentRun.pending_artifact_budget_reached?(run) and
+          (NovelApplication.AgentRunBudget.remaining_tool_calls(run) || 0) > 0
+
+      %{
+        source: source,
+        review: result[:quality_review],
+        evaluator_provider_call_ref:
+          get_in(result, [:trace_summary, :evaluator_provider_call_ref]),
+        candidate_available: not is_nil(entry),
+        revision_allowed: allowed?,
+        revision_scope: if(allowed?, do: "whole_candidate", else: "read_only"),
+        guidance:
+          "这是真实已交付的本轮候选及质量结果，不是新作者授权。根据发现和原目标决定：可审阅时直接回复，缺材料按需读取，仅在 revision_allowed 且当前目标允许时修订该候选；需要扩大范围或确认新事实时询问作者。不得修改其他候选或正式作品；预算不足或复核失败如实说明，不虚报已解决。"
+      }
+    end
+  end
+
+  defp current_reviewed_candidate(run, ref, result) when is_binary(ref) do
+    with true <- ref in run.pending_artifact_refs,
+         {:ok, %{read_only: false, pending_adoptions: pending}} <-
+           NovelApplication.WorkSessionService.show(run.work_id, run.session_id),
+         [entry] <- Enum.filter(pending, &(&1.artifact_id == ref)),
+         true <- ProseQualityService.revisable_review_target?(entry),
+         true <- ProseQualityService.reviewed_source_matches?(result, entry) do
+      entry
+    else
+      _ -> nil
+    end
+  end
+
+  defp current_reviewed_candidate(_run, _ref, _result), do: nil
+
   @doc "Project the same review, not an independent UI decision. Scoped or other special-effect revisions remain read-only review."
   def attach(turn_result, nil), do: turn_result
 

@@ -25,6 +25,7 @@ defmodule NovelAgent.Provider.Stub do
   alias NovelAgent.Provider.AdapterExecution
   alias NovelAgent.Provider.Result
   alias NovelAgent.Provider.StubChapterSummary
+  alias NovelAgent.Test.Support.PendingDialogueInput
   alias NovelAgent.Test.WireToolFacts
   alias NovelTest.TestProviderPrompt
 
@@ -274,6 +275,13 @@ defmodule NovelAgent.Provider.Stub do
   end
 
   defp judgment_decision_result(prompt, text) do
+    case PendingDialogueInput.quality_feedback_reply(prompt) do
+      nil -> ordinary_judgment_decision_result(prompt, text)
+      reply -> Result.new(reply)
+    end
+  end
+
+  defp ordinary_judgment_decision_result(prompt, text) do
     {action, capability} = judgment_action(text)
     {action, extra} = shape_judgment_action(action, text)
 

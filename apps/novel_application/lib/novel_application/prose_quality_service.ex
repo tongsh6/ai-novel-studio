@@ -14,6 +14,7 @@ defmodule NovelApplication.ProseQualityService do
   """
 
   alias NovelAgent.Provider.Execution
+  alias NovelApplication.AuthorContentRegistration
   alias NovelApplication.ChapterRevisionScope
   alias NovelApplication.ProseFormCandidateAnalyzer
   alias NovelApplication.ProseQualityPolicy
@@ -95,7 +96,7 @@ defmodule NovelApplication.ProseQualityService do
       not ChapterRevisionScope.declares_revision_scope?(payload) and
       is_nil(field(payload, :revision_target_status)) and
       is_nil(field(payload, :supersedes_ref)) and
-      is_nil(field(payload, :registration_source_ref))
+      not match?("author_input:" <> _, AuthorContentRegistration.author_source_ref(entry))
   end
 
   @doc "Historical reviews without this evidence remain readable but cannot authorize a new revision."

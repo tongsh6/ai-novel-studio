@@ -2275,6 +2275,8 @@ defmodule NovelApplication.AgentRunServer do
       |> Map.drop([
         :judgment_settled,
         "judgment_settled",
+        :quality_feedback,
+        "quality_feedback",
         :judgment_context,
         :pending_artifact_request,
         "pending_artifact_request",
@@ -3483,6 +3485,7 @@ defmodule NovelApplication.AgentRunServer do
       observations: state.observations,
       events: state.events,
       stage_state: state.stage_state,
+      final_turn_result: state.final_turn_result,
       provider_cancellation_token: state.provider_cancellation_token,
       provider_admission: AgentRunBudget.admission_callback(server, run_for_step),
       tool_admission: fn actions ->

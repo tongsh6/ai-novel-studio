@@ -36,6 +36,28 @@ defmodule NovelAgent.Provider.StubTest do
     end
   end
 
+  test "质量反馈后诚实回复，不将原作者目标误当新创作请求", %{stub: stub} do
+    prompt =
+      TestRequestIR.ir(
+        [
+          TestRequestIR.author("写一段独立正文，不归入章节。"),
+          TestRequestIR.scope(%{
+            operation: %{
+              quality_feedback: %{
+                candidate_available: true,
+                review: %{review_status: "unavailable"}
+              }
+            }
+          })
+        ],
+        tools: [TestRequestIR.tool("judgment_decision")]
+      )
+
+    assert {:ok, result} = Stub.complete(stub, nil, prompt, %InferenceParams{})
+    assert result.tool_calls == []
+    assert result.content =~ "质量复核尚未完成"
+  end
+
   test "原生创作 scope 允许空上下文并保留作者标识", %{stub: stub} do
     prompt =
       TestRequestIR.ir(

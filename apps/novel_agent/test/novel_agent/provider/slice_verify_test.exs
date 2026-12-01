@@ -1657,6 +1657,29 @@ defmodule NovelAgent.Provider.SliceVerifyB34AuthorIntentFixtureTest do
     SliceVerify.complete(nil, nil, judgment_prompt(author_text, context), %InferenceParams{})
   end
 
+  test "质量反馈消费当前已交付候选，不重新解释原创作请求" do
+    for {review_status, expected} <- [
+          {"completed", "质量发现仍待处理"},
+          {"unavailable", "质量复核尚未完成"}
+        ] do
+      context = %{
+        operation: %{
+          quality_feedback: %{
+            source: %{artifact_ref: "as-delivered"},
+            review: %{review_status: review_status},
+            candidate_available: true,
+            revision_allowed: true
+          }
+        }
+      }
+
+      assert {:ok, result} = complete("写一段独立正文，不归入章节。", context)
+      assert result.tool_calls == []
+      assert result.content =~ expected
+      assert result.content =~ "待审稿已保留"
+    end
+  end
+
   test "真实语料 progress_query：按章节统计回答，零候选零写入" do
     context = %{
       operation: %{},

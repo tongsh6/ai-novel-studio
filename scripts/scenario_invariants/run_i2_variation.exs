@@ -143,33 +143,37 @@ defmodule I2VariationDriver do
              spec.run_attrs.work_id,
              spec.run_attrs.session_id
            ),
-         {:ok, _run_id} <-
+         {:ok, run_id} <-
            AgentRunService.start_bounded(
              spec.run_attrs,
              interaction_input: spec.interaction_input,
              interaction_store: spec.interaction_store,
              next_step_planner: spec.next_step_planner
            ) do
-      await_turn_result(nil)
+      await_turn_result(run_id, [])
     end
   end
 
-  defp await_turn_result(last_turn_result) do
+  # Each artifact_created is a committed delivery; a later narrative reply is
+  # not a replacement for earlier candidates from this run.
+  defp await_turn_result(run_id, deliveries) do
     receive do
-      {:agent_event, event} ->
-        turn_result = event_turn_result(event) || last_turn_result
-        event_type = Map.get(event, :event_type)
+      {:agent_event, %{run_ref: ^run_id, event_type: :run_failed} = event} ->
+        {:error, {:run_failed, Map.get(event, :summary)}}
 
-        cond do
-          event_type == :run_failed ->
-            {:error, {:run_failed, Map.get(event, :summary)}}
-
-          event_type in @terminal_event_types ->
-            if is_map(turn_result), do: {:ok, turn_result}, else: {:error, :no_turn_result}
-
-          true ->
-            await_turn_result(turn_result)
+      {:agent_event, %{run_ref: ^run_id, event_type: type} = event}
+      when type in [:artifact_created, :turn_result_ready] ->
+        case event_turn_result(event) do
+          nil -> {:error, :missing_delivery_result}
+          result -> await_turn_result(run_id, [result | deliveries])
         end
+
+      {:agent_event, %{run_ref: ^run_id, event_type: type}}
+      when type in @terminal_event_types ->
+        {:ok, Enum.reverse(deliveries)}
+
+      {:agent_event, %{run_ref: ^run_id}} ->
+        await_turn_result(run_id, deliveries)
     after
       @agent_run_timeout_ms -> {:error, :agent_run_timeout}
     end
@@ -216,12 +220,12 @@ defmodule I2VariationDriver do
 
   # ── collect items ──
 
-  defp collect_items(turn_result) do
-    pending = get_in(turn_result, [:adoption_state, :pending]) || []
-
-    Enum.flat_map(pending, fn p ->
-      payload = Map.get(p, :payload, %{})
-      Map.get(payload, :items, [])
+  defp collect_items(deliveries) do
+    Enum.flat_map(deliveries, fn delivery ->
+      delivery
+      |> get_in([:adoption_state, :pending])
+      |> List.wrap()
+      |> Enum.flat_map(fn pending -> get_in(pending, [:payload, :items]) || [] end)
     end)
   end
 

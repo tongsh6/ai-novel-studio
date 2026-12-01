@@ -235,6 +235,321 @@ defmodule NovelApplication.AgentRunNativeProseFlowTest do
     assert Enum.all?(rejected, &(inspect(&1.detail) =~ "source_context_claim_required"))
   end
 
+  test "真实质量发现回到同一主 Agent，多次自主修订已登记候选" do
+    {work, nil} = seed(:unbound)
+    parent = self()
+    attempts = :counters.new(1, [])
+    quality_calls = :counters.new(1, [])
+    revised_once = "雨停了。顾青听见门外的脚步，压住账册。"
+    revised = "雨停了。顾青压住账册，等脚步声远去。"
+
+    execution = %Execution{
+      result_fn: fn prompt ->
+        send(parent, {:quality_loop_ir, prompt})
+        :counters.add(attempts, 1, 1)
+        attempt = :counters.get(attempts, 1)
+
+        case attempt do
+          1 ->
+            proposal(nil, :unbound, "pc-feedback-first")
+
+          n when n in [2, 4] ->
+            feedback = TestProviderPrompt.scope_content(prompt)["operation"]["quality_feedback"]
+            assert feedback["review"]["policy_action"] == "proceed_with_warning"
+            ref = feedback["source"]["artifact_ref"]
+            pending = WorkSessionRepo.adoption_inbox(work).pending_adoptions
+            assert length(pending) == div(n, 2)
+            persisted = Enum.find(pending, &(&1["artifact_id"] == ref))
+            assert persisted["adoption_status"] == "TENTATIVE"
+            expected = if n == 2, do: @new_body, else: revised_once
+            assert NovelApplication.TurnInteractionService.artifact_body(persisted) == expected
+            assert feedback["candidate_available"] == true
+            assert feedback["revision_allowed"] == true
+            assert "revise_pending_artifact" in Enum.map(prompt.tools, & &1.name)
+            refute "world_building" in Enum.map(prompt.tools, & &1.name)
+            send(parent, {:reviewed_candidate, ref})
+
+            call = %{
+              id: "feedback-read-#{n}",
+              name: "judgment_decision",
+              arguments: %{
+                action: "explore",
+                explore_request: %{
+                  tool: "session_adoptions",
+                  query: Jason.encode!(%{artifact_ref: ref, offset: 0})
+                }
+              }
+            }
+
+            {:ok, TestAgenticLoopFixtures.judgment_response("", [call], "pc-feedback-read-#{n}")}
+
+          n when n in [3, 5] ->
+            [ref] =
+              TestProviderPrompt.scope_content(prompt)["operation"][
+                "pending_prose_revision_targets"
+              ]
+
+            page =
+              Enum.find(
+                RequestIR.Observation.current_turn_observations(prompt),
+                &(&1.coverage["artifact_ref"] == ref)
+              )
+
+            assert page.content["summary"] == if(n == 3, do: @new_body, else: revised_once)
+
+            call = %{
+              id: "feedback-revision-#{n}",
+              name: "revise_pending_artifact",
+              arguments: %{
+                pending_artifact_ref: ref,
+                modification_scope: "whole_candidate",
+                items: [
+                  %{
+                    item_id: "feedback-revision-item-#{n}",
+                    title: "灯楼修订稿",
+                    body: if(n == 3, do: revised_once, else: revised)
+                  }
+                ],
+                self_report: %{used_context_refs: [page.content["observation_ref"]]}
+              }
+            }
+
+            {:ok,
+             TestAgenticLoopFixtures.judgment_response("", [call], "pc-feedback-revision-#{n}")}
+
+          _ ->
+            flunk("无待处理发现时不应追加无意义模型回合")
+        end
+      end
+    }
+
+    evaluator = %Execution{
+      result_fn: fn prompt ->
+        send(parent, {:quality_loop_ir, prompt})
+        :counters.add(quality_calls, 1, 1)
+        count = :counters.get(quality_calls, 1)
+        findings = if count < 3, do: [feedback_finding()], else: []
+
+        call = %{
+          id: "feedback-review-#{count}",
+          name: "report_quality_findings",
+          arguments: %{findings: findings}
+        }
+
+        {:ok,
+         TestAgenticLoopFixtures.judgment_response("", [call], "pc-feedback-review-#{count}")}
+      end
+    }
+
+    run_id =
+      start_run(work, author_words(:unbound), execution, evaluator,
+        interaction_store: &NovelPersistence.InteractionLifecycle.call/2
+      )
+
+    NovelApplication.TestAgentEventRelay.collect_agent_events_until(:run_completed, 5_000)
+    assert {:ok, state} = AgentRunService.state(run_id)
+    assert state.run.status == :completed
+    assert state.run.consumed_budget.provider_calls == 8
+    assert state.run.consumed_budget.tool_calls == 5
+    assert_receive {:reviewed_candidate, source}
+    assert_receive {:reviewed_candidate, middle}
+    [entry] = state.final_turn_result.adoption_state.pending
+    assert entry.payload.revision_of == middle
+    assert NovelApplication.TurnInteractionService.artifact_body(entry) == revised
+    assert state.final_turn_result.quality_review.findings == []
+    {:ok, session} = NovelApplication.WorkSessionService.show(work, state.run.session_id)
+    assert length(session.pending_adoptions) == 3
+    original = Enum.find(session.pending_adoptions, &(&1.artifact_id == source))
+    intermediate = Enum.find(session.pending_adoptions, &(&1.artifact_id == middle))
+    final = Enum.find(session.pending_adoptions, &(&1.artifact_id == entry.artifact_id))
+    assert length(Enum.uniq(Enum.map([original, intermediate, final], & &1.source_turn_ref))) == 3
+    assert NovelApplication.TurnInteractionService.artifact_body(original) == @new_body
+    assert NovelApplication.TurnInteractionService.artifact_body(intermediate) == revised_once
+
+    assert Enum.sort(state.run.pending_artifact_refs) ==
+             Enum.sort([source, middle, entry.artifact_id])
+
+    assert Repo.aggregate(Draft, :count) == 0
+    assert_receive {:quality_loop_ir, initial}
+
+    for _ <- 1..7 do
+      assert_receive {:quality_loop_ir, next}
+      assert next.system == initial.system
+      assert Enum.take(next.messages, length(initial.messages)) == initial.messages
+    end
+
+    assert {:ok, ir} = AuthoringTranscript.to_request_ir(state.stage_state.judgment_transcript)
+    assert {:ok, []} = RequestIR.pending_call_ids(ir)
+  end
+
+  test "质量发现不能授予另起正文的权限，主 Agent 可以直接说明并结束" do
+    {work, nil} = seed(:unbound)
+    attempts = :counters.new(1, [])
+
+    execution = %Execution{
+      result_fn: fn prompt ->
+        :counters.add(attempts, 1, 1)
+
+        case :counters.get(attempts, 1) do
+          1 ->
+            proposal(nil, :unbound, "pc-boundary-original")
+
+          2 ->
+            feedback = TestProviderPrompt.scope_content(prompt)["operation"]["quality_feedback"]
+            assert feedback["revision_allowed"]
+            refute "prose_writing" in Enum.map(prompt.tools, & &1.name)
+            proposal(nil, :unbound, "pc-boundary-forbidden")
+
+          3 ->
+            {:ok,
+             TestAgenticLoopFixtures.judgment_response(
+               "待审稿已保留，质量发现需要处理。",
+               [],
+               "pc-boundary-reply"
+             )}
+
+          _ ->
+            flunk("不应继续请求模型")
+        end
+      end
+    }
+
+    evaluator = %Execution{
+      result_fn: fn _prompt ->
+        call = %{
+          id: "boundary-review",
+          name: "report_quality_findings",
+          arguments: %{findings: [feedback_finding()]}
+        }
+
+        {:ok, TestAgenticLoopFixtures.judgment_response("", [call], "pc-boundary-review")}
+      end
+    }
+
+    run_id =
+      start_run(work, author_words(:unbound), execution, evaluator,
+        interaction_store: &NovelPersistence.InteractionLifecycle.call/2
+      )
+
+    NovelApplication.TestAgentEventRelay.collect_agent_events_until(:run_completed, 5_000)
+    assert {:ok, state} = AgentRunService.state(run_id)
+    assert state.run.status == :completed
+    assert state.run.consumed_budget.provider_calls == 4
+    assert [persisted] = WorkSessionRepo.adoption_inbox(work).pending_adoptions
+    assert NovelApplication.TurnInteractionService.artifact_body(persisted) == @new_body
+    assert state.run.pending_artifact_refs == [persisted["artifact_id"]]
+    assert Repo.aggregate(Draft, :count) == 0
+    assert {:ok, ir} = AuthoringTranscript.to_request_ir(state.stage_state.judgment_transcript)
+    assert {:ok, []} = RequestIR.pending_call_ids(ir)
+
+    assert Enum.any?(for(m <- ir.messages, b <- m.blocks, do: b), fn block ->
+             block.type == "validation_result" && block.status == "failed"
+           end)
+  end
+
+  for boundary <- [:budget, :interrupt] do
+    @tag feedback_boundary: boundary
+    test "质量反馈尊重 #{boundary}，保留已经交付的候选", %{feedback_boundary: boundary} do
+      {work, nil} = seed(:unbound)
+      parent = self()
+      attempts = :counters.new(1, [])
+
+      execution = %Execution{
+        result_fn: fn prompt ->
+          :counters.add(attempts, 1, 1)
+
+          case :counters.get(attempts, 1) do
+            1 ->
+              proposal(nil, :unbound, "pc-stop-original")
+
+            2 ->
+              feedback = TestProviderPrompt.scope_content(prompt)["operation"]["quality_feedback"]
+              assert feedback["candidate_available"]
+
+              case boundary do
+                :budget ->
+                  refute feedback["revision_allowed"]
+                  refute "revise_pending_artifact" in Enum.map(prompt.tools, & &1.name)
+
+                  {:ok,
+                   TestAgenticLoopFixtures.judgment_response(
+                     "已到候选预算，待审稿保留。",
+                     [],
+                     "pc-stop-budget"
+                   )}
+
+                :interrupt ->
+                  assert feedback["revision_allowed"]
+                  send(parent, {:quality_continuation_started, self()})
+
+                  receive do
+                    :release_feedback ->
+                      {:ok,
+                       TestAgenticLoopFixtures.judgment_response("已取消后到达的回复。", [], "pc-stop-late")}
+                  after
+                    5_000 -> flunk("测试未释放模型响应")
+                  end
+              end
+
+            _ ->
+              flunk("不应继续请求模型")
+          end
+        end
+      }
+
+      evaluator = %Execution{
+        result_fn: fn _prompt ->
+          call = %{
+            id: "stop-review",
+            name: "report_quality_findings",
+            arguments: %{findings: [feedback_finding()]}
+          }
+
+          {:ok, TestAgenticLoopFixtures.judgment_response("", [call], "pc-stop-review")}
+        end
+      }
+
+      budget = if boundary == :budget, do: %{max_pending_artifacts: 1}, else: %{}
+
+      run_id =
+        start_run(work, author_words(:unbound), execution, evaluator,
+          interaction_store: &NovelPersistence.InteractionLifecycle.call/2,
+          budget: budget
+        )
+
+      if boundary == :interrupt do
+        assert_receive {:quality_continuation_started, worker}, 5_000
+        assert :ok = AgentRunService.cancel(run_id)
+        assert {:ok, %{run: %{status: :cancelling}}} = AgentRunService.state(run_id)
+        send(worker, :release_feedback)
+      end
+
+      terminal = if boundary == :interrupt, do: :run_cancelled, else: :run_completed
+      NovelApplication.TestAgentEventRelay.collect_agent_events_until(terminal, 5_000)
+      assert {:ok, state} = AgentRunService.state(run_id)
+      assert state.run.status == if(boundary == :interrupt, do: :cancelled, else: :completed)
+      assert [persisted] = WorkSessionRepo.adoption_inbox(work).pending_adoptions
+      assert NovelApplication.TurnInteractionService.artifact_body(persisted) == @new_body
+      assert Repo.aggregate(Draft, :count) == 0
+    end
+  end
+
+  defp feedback_finding do
+    %{
+      quality_finding_id: "qf_feedback",
+      quality_gate_ref: "quality_gate.rule_consistency",
+      validator_ref: "validator.rule_conflict",
+      severity: "warn",
+      action: "warn",
+      summary: "行动需要交代",
+      reasoning: "脚步出现后缺少顾青接下来的反应。",
+      evidence_spans: [%{text: "听见门外的脚步"}],
+      impact_scope: "paragraph",
+      revision_scope: "paragraph",
+      confidence: 0.94
+    }
+  end
+
   defp declared_read_refs(_prompt, nil), do: nil
 
   defp declared_read_refs(prompt, ref) do
@@ -336,7 +651,7 @@ defmodule NovelApplication.AgentRunNativeProseFlowTest do
   defp author_words(:continuation), do: "接着灯楼这一章的现有正文写下去，先给待审稿。"
   defp author_words(:unbound), do: "写一个雨夜灯楼的短片段，不需要归入章节，先给待审稿。"
 
-  defp start_run(work, text, execution, evaluator) do
+  defp start_run(work, text, execution, evaluator, opts \\ []) do
     parent = self()
     {:ok, session} = WorkSessionRepo.ensure_active_for_work(work)
 
@@ -359,6 +674,7 @@ defmodule NovelApplication.AgentRunNativeProseFlowTest do
     attrs =
       spec.run_attrs
       |> put_in([:budget, :max_provider_calls], 10)
+      |> Map.update!(:budget, &Map.merge(&1, Keyword.get(opts, :budget, %{})))
       |> NovelApplication.TestAgentEventRelay.observe(fn event ->
         send(parent, {:agent_event, event.event_type, event})
       end)
@@ -367,7 +683,7 @@ defmodule NovelApplication.AgentRunNativeProseFlowTest do
              AgentRunService.start_bounded(attrs,
                next_step_planner: spec.next_step_planner,
                interaction_input: spec.interaction_input,
-               interaction_store: spec.interaction_store
+               interaction_store: Keyword.get(opts, :interaction_store, spec.interaction_store)
              )
 
     NovelApplication.TestAgentRunCleanup.register_run(run_id)

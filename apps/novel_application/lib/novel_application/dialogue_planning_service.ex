@@ -33,6 +33,7 @@ defmodule NovelApplication.DialoguePlanningService do
   alias NovelApplication.ExplorationPolicy
   alias NovelApplication.ExplorationService
   alias NovelApplication.JudgmentProtocol
+  alias NovelApplication.ProseQualityDelivery
   alias NovelApplication.TraceWriter
   alias NovelApplication.TurnInteractionService
   alias NovelApplication.TurnResultBuilder
@@ -786,6 +787,7 @@ defmodule NovelApplication.DialoguePlanningService do
         context,
         explorations,
         native_observations_option(snapshot.stage_state)
+        |> Keyword.put(:quality_feedback, ProseQualityDelivery.feedback_context(snapshot, run))
       )
 
     request_judgment_result(
@@ -958,8 +960,32 @@ defmodule NovelApplication.DialoguePlanningService do
         transcript -> Map.put(protocol_input, :transcript, transcript)
       end
 
+    protocol_input =
+      restrict_quality_feedback(protocol_input, Keyword.get(opts, :quality_feedback))
+
     emit_judgment_prompt_diagnostics(protocol_input, write_judgment?)
     protocol_input
+  end
+
+  # The fresh persisted quality/candidate facts are the same source used
+  # by execution; a review is not permission to switch task or target.
+  defp restrict_quality_feedback(protocol_input, nil), do: protocol_input
+
+  defp restrict_quality_feedback(protocol_input, feedback) do
+    refs = if feedback.revision_allowed, do: [feedback.source.artifact_ref], else: []
+    targets = Map.new(refs, &{&1, ["revise_pending_artifact"]})
+
+    options =
+      protocol_input.options
+      |> Keyword.put(:quality_feedback, feedback)
+      |> Keyword.put(:plan_proposal, nil)
+      |> Keyword.put(:capabilities, if(refs == [], do: [], else: ["revise_pending_artifact"]))
+      |> Keyword.put(:pending_artifact_targets, targets)
+      |> Keyword.put(:pending_prose_revision_targets, refs)
+      |> Keyword.put(:adopted_content_targets, %{})
+      |> Keyword.put(:registered_sources, [])
+
+    %{protocol_input | options: options, scope_change_reason: "quality_feedback"}
   end
 
   defp scope_change_reason(%{open?: true}, _explorations), do: "run_scope_refreshed"
@@ -1139,7 +1165,17 @@ defmodule NovelApplication.DialoguePlanningService do
       {:ok, result} ->
         {:ok,
          result
-         |> Map.update!(:stage_state, &Map.put(&1, :judgment_settled, "completed"))
+         |> Map.update!(:stage_state, fn state ->
+           Map.merge(
+             state,
+             ProseQualityDelivery.feedback_stage(
+               result.turn_result,
+               native.task,
+               run,
+               snapshot.stage_state[:quality_feedback]
+             )
+           )
+         end)
          |> Map.merge(%{
            step: judgment_agent_step(run, sequence, "交付正文修订候选"),
            observations:
@@ -1352,7 +1388,17 @@ defmodule NovelApplication.DialoguePlanningService do
        artifact_refs: refs,
        turn_result: turn_result,
        decision_trace: trace,
-       stage_state: %{judgment_settled: "completed", judgment_transcript: transcript},
+       stage_state:
+         Map.put(
+           ProseQualityDelivery.feedback_stage(
+             turn_result,
+             judgment.native_candidate.task,
+             run,
+             snapshot.stage_state[:quality_feedback]
+           ),
+           :judgment_transcript,
+           transcript
+         ),
        tool_call_count:
          get_in(turn_result, [:trace_summary, :execution_counts, :tool_calls]) || 0,
        provider_call_count:

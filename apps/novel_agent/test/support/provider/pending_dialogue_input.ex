@@ -29,6 +29,23 @@ defmodule NovelAgent.Test.Support.PendingDialogueInput do
     }
   end
 
+  @doc "Deterministic fixture decision to disclose unresolved review, without writing or asking an unrelated question."
+  def quality_feedback_reply(prompt) do
+    case get_in(TestProviderPrompt.scope_content(prompt) || %{}, ["operation", "quality_feedback"]) do
+      %{"candidate_available" => false} ->
+        "原候选已不在当前待处理集合，不能继续修订。"
+
+      %{"review" => %{"review_status" => "completed"}} ->
+        "待审稿已保留，质量发现仍待处理。"
+
+      %{} ->
+        "待审稿已保留，质量复核尚未完成。"
+
+      _ ->
+        nil
+    end
+  end
+
   @spec material_state(prompt()) :: map()
   def material_state(prompt) do
     normalized = normalize(prompt)
