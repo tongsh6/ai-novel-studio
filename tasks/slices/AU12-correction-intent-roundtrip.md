@@ -146,3 +146,7 @@ node scripts/task_done_check.mjs
   - `provider=slice_verify` 确定性替身，模型语义质量不属本批（归 B42/真实模型窗口）；
   - 原生 driver 目前只覆盖 AU12，其它 slice 的 native surface 仍按各自 known-gap 登记；
   - AX 文本+截图为人工可核验证据，未做像素级视觉回归；I10 文学盲评不适用于本 slice。
+
+### 2026-12-02 前向迁移（B87/R08 U3-B1）
+
+现行作者交互、实施与证据由 [R08 U3-B1](B87-model-interaction-request-projection/R08.md) 维护：旧点击直发和 `generate_micro_plan=true` 不再是目标；复用原 AU12 driver/manifest，保留候选、采纳、权威值及新会话同源消费义务，后续请求以真实原生读档观察而非历史 prompt 字面命中证明。最新标准质量验收 13/13、真实新会话 6 张截图，历史证据原样保留，不改变原任务历史签收。

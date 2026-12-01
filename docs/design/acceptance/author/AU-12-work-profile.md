@@ -110,16 +110,18 @@
 | 场景 | 做什么 | 当前状态 | 是否闭环 |
 |---|---|---|---|
 | SC-AU12-A1 | 概览看立项设定 | 已验收：`au12-work-profile-overview` 从真实工作台打开作品档案「概览」，显示题材/核心卖点/目标读者/基调/修订号 | 是 |
-| SC-AU12-A2 | 与 works/prompt 同源一致 | 已测试：真实页面证明 profile DTO 字段来自 `works` 立项字段；prompt 同源由 `WorkspaceContext.work_snapshot/1` 字段口径和 `WorkArchiveService.profile/1` 同源实现/测试约束，缺同轮 provider prompt 外部证据 | 部分 |
+| SC-AU12-A2 | 与 works / 实际模型材料同源一致 | 现行按需求证：R08 U3-B1 的真实 Tauri AU12 已证明 `main_goal` 经作者采纳、档案展示、真实新会话的 `archive_read/profile` 和后续 RequestIR 消费；其它字段的完整同源外部证据未代签 | 部分 |
 | SC-AU12-A3 | 不泄漏 UUID | 已验收：两个 Tauri driver 均证明 profile DTO、UI 片段和 `channel.get_work_profile.done` 业务日志不含内部 Work UUID | 是 |
 | SC-AU12-A4 | tentative/accepted 可辨 | 已验收：`au12-work-profile-status-isolation` 同时验证 accepted 作品显示「已确认」、空字段作品显示「待确认」 | 是 |
 | SC-AU12-B1 | 档案模块导航 | 已验收：真实工作台从作品档案切换「概览 / 大纲与结构 / 角色 / 伏笔 / 经验规则」五个 tab | 是 |
 | SC-AU12-B2 | 作品隔离 | 已验收：真实工作台从 accepted 作品切换到空字段作品后，概览字段、角色、伏笔和规则均不显示另一作品数据 | 是 |
 | SC-AU12-B3 | 空字段/失败诚实显示 | 已验收：`au12-work-profile-status-isolation` 验证空字段「暂未填写」；`au12-profile-read-failure-degrade` 证明读取失败显示诚实错误态、隐藏空档案字段、可重试恢复且 no-write | 是 |
 | SC-AU12-C1 | 档案只读 no-write | 已验收：`au12-work-profile-status-isolation` 统计档案查看期间无 `user_message` / `author_action` / adoption / tool / write 事件 | 是 |
-| SC-AU12-C2 | 修订走 correction intent | 已验收：`au12-correction-intent-roundtrip` 从真实档案概览点击「提出立项修订」，回到对话主链并生成 pending `world_setting`，作者选择前无直接写入 | 是 |
+| SC-AU12-C2 | 从档案提出修订目标 | 已前向复验（R08 U3-B1）：`au12-correction-intent-roundtrip` 先准备可编辑目标、作者显式发送普通请求，主 Agent 提出 pending `work_skeleton_suggestion`；作者采纳后写 `works.main_goal`，新会话真实按需读取当前值。旧 flag/角色链不作为验收判据 | 是 |
 | SC-AU12-D1 | 作者可发现入口 | 已验收：真实工作台可从作品档案入口进入「概览」并切换各档案模块 | 是 |
 | SC-AU12-D2 | 外部自动化验收 | 已验收：`au12-work-profile-overview`、`au12-work-profile-status-isolation`、`au12-correction-intent-roundtrip` 与 `au12-profile-read-failure-degrade` 均已挂入 Tauri driver / quality acceptance | 是 |
+
+**2026-12-02 当前入口裁决**：以 [07 §2.5](../../07-workbench-ui-contract.md#25-统一主-agent-产品交互2026-12-02作者确认-u3) 与 [R08 U3](../../../../tasks/slices/B87-model-interaction-request-projection/R08.md) 为准；历史 6 月、10 月通过记录不重写、不代签当前架构。实际验收入口仍为原 AU12 Tauri 场景及 manifest；确定性替身只证明真实机制，不证明真实模型语义或其它立项字段全面完成。
 
 2026-06-22 二轮判断：`SC-AU12-C2` 已由 `au12-correction-intent-roundtrip` 关闭，`SC-AU12-B3` 读取失败诚实降级已由 `au12-profile-read-failure-degrade` 关闭。当前 AU-12 无剩余 P1；A2 同轮 provider prompt proof、accepted `world_setting` 物化 works 字段和更丰富立项要素扩展为 P2 后续。
 
