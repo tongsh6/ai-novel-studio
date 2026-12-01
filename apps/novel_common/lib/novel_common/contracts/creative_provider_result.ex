@@ -54,7 +54,7 @@ defmodule NovelCommon.Contracts.CreativeProviderResult do
   alias NovelCommon.RequestIR.Tools
 
   @candidate_tool "submit_tentative_artifact"
-  @candidate_response_guidance "只返回 submit_tentative_artifact 的候选工具调用；content 必须为 null 或空字符串，纯空白也不允许。"
+  @candidate_response_guidance "只返回本次开放的候选工具调用；content 必须为 null 或空字符串，纯空白也不允许。"
 
   @doc "候选原生响应的共同正文边界；供实际请求描述和接收反馈复用。"
   def response_guidance, do: @candidate_response_guidance
@@ -70,19 +70,50 @@ defmodule NovelCommon.Contracts.CreativeProviderResult do
         %CreativeRequest{task: %AuthoringTask{}} = request,
         %RequestIR{} = actual_request
       ) do
-    if map_get(call, :name) == @candidate_tool and candidate_tool_open?(actual_request) do
-      parse_native_result(result, request, actual_request)
+    with name when is_binary(name) <- map_get(call, :name),
+         {:ok, task_schema} <- candidate_schema(name, request),
+         {:ok, active_schema} <- active_candidate_schema(actual_request, name) do
+      parse_native_result(result, request, actual_request, task_schema, active_schema)
     else
-      error("provider_response_invalid", @candidate_response_guidance)
+      _ -> error("provider_response_invalid", @candidate_response_guidance)
     end
   end
 
   def from_native_response(_result, _request, _actual_request),
     do: error("provider_response_invalid", @candidate_response_guidance)
 
-  defp candidate_tool_open?(request) do
-    Tools.tool_choice(request) in [nil, "auto", "required", @candidate_tool] and
-      Enum.any?(request.tools, &(Tools.name(&1) == @candidate_tool))
+  defp candidate_schema(@candidate_tool, request),
+    do: {:ok, ToolOutputContract.creative_output_schema(request.artifact_type, request.task)}
+
+  defp candidate_schema(
+         "world_building",
+         %CreativeRequest{
+           tool_name: "world_building",
+           task:
+             %AuthoringTask{kind: :world_building, operation_effect: :create_candidate} = task,
+           artifact_type: type
+         }
+       ) do
+    with {:ok, type} <- ToolOutputContract.normalize_world_artifact_type(type),
+         {:ok, ^type} <-
+           ToolOutputContract.normalize_world_artifact_type(
+             map_get(task.output_contract, :artifact_type)
+           ) do
+      {:ok, ToolOutputContract.world_creation_schema(type)}
+    end
+  end
+
+  defp candidate_schema(_name, _request), do: {:error, :candidate_tool_not_bound}
+
+  defp active_candidate_schema(request, name) do
+    if Tools.tool_choice(request) in [nil, "auto", "required", name] do
+      case Enum.filter(Tools.tool_specs(request), &(&1.name == name)) do
+        [%{input_schema: schema}] -> {:ok, schema}
+        _ -> {:error, :candidate_tool_not_open}
+      end
+    else
+      {:error, :candidate_tool_not_open}
+    end
   end
 
   defp enforce_artifact_shape(%__MODULE__{status: :ok} = result, request) do
@@ -131,13 +162,19 @@ defmodule NovelCommon.Contracts.CreativeProviderResult do
 
   # 候选结构与真实材料资格各有独立输入；同一响应已证的错误一次回流，
   # 不让条目失败隐藏合法形状的引用问题，也不让坏形状进入资格推断。
-  defp parse_native_result(%{tool_calls: [call]} = result, request, actual_request) do
+  defp parse_native_result(
+         %{tool_calls: [call]} = result,
+         request,
+         actual_request,
+         task_schema,
+         active_schema
+       ) do
     report = call |> map_get(:arguments) |> map_get(:self_report)
     refs_shape = CreativeSelfReport.validate_creative_self_report_refs(report)
 
     parsed =
       result
-      |> decode_native_result(request, refs_shape)
+      |> decode_native_result(request, refs_shape, task_schema, active_schema)
       |> enforce_companion_scope(request)
       |> enforce_artifact_shape(request)
 
@@ -164,16 +201,19 @@ defmodule NovelCommon.Contracts.CreativeProviderResult do
   defp used_context_ref_errors(_refs_shape, _report, _actual_request), do: []
 
   # 已通过共同接收口的单具名调用资格；不接收 JSON 文本或二次生成。
-  defp decode_native_result(%{tool_calls: [call]} = result, request, refs_shape) do
+  defp decode_native_result(
+         %{tool_calls: [call]} = result,
+         request,
+         refs_shape,
+         task_schema,
+         active_schema
+       ) do
     arguments = map_get(call, :arguments)
 
     with :ok <- validate_native_content(result),
          :ok <- refs_shape,
-         true <-
-           ToolArgumentSchema.valid?(
-             arguments,
-             ToolOutputContract.creative_output_schema(request.artifact_type, request.task)
-           ),
+         true <- ToolArgumentSchema.valid?(arguments, task_schema),
+         true <- ToolArgumentSchema.valid?(arguments, active_schema),
          :ok <- validate_raw_references(arguments),
          {:ok, items} <- ToolOutputContract.validate_creative_items(map_get(arguments, :items)),
          {:ok, companions} <-

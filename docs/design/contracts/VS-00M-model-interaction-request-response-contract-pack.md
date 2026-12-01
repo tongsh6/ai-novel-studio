@@ -103,6 +103,8 @@ AI Novel Studio 是 **Dialogue-first / Agent-native 的小说创作伙伴**，�
 
 **第一批可执行验收**：不用任何 Provider 或 Writer 请求构造，在合法主 System 的实际 RequestIR 上直接接收真实形状的单个候选，保持正文与来源标识；错工具/未开放工具/多调用/content/字段非法、来源越界、伴随产物不适格均拒绝，保留原有错误语义与独立聚合。当前 Real 全部已有消费者必须继续通过同一接收；现 adapter/ToolResult 的物化与 application 校验职责不复制，后续直接提交路径接入时沿原 owner 收敛其输入，不使用伪造 provider 回调。当前 `RequestIR.add_tools/2` 按名去重，现候选 schema 又按任务类型变动；直接主 Agent 工具的稳定类型/效果/目标选择与真实 active schema 仍需在下一承重纵切面统一核定，不能以新旧同名不同 schema 偷渡或将旧 role 文案搬入 scope。先完成纯接收 seam，再迁移世界设定普通创建的主入口、现 Gate/任务/物化与采纳以及全部旧 profile 消费者；本窗不宣称已实现主 Agent 直接提交、不发布或保留最终双轨、不提前修改修订/原文登记/正文质量或辅助任务。
 
+**U2-B 世界设定直接提交契约（2026-12-01）**：主 Agent 原生工具以现有能力名称 `world_building` 表达创建候选，按现 ToolOutputContract 的五类 world artifact_type 明确区分类型；稳定 schema 从已有类型/条目合同派生，不按当前目标或任务更换同名定义，也不复制产物规则。旧专业生成使用的 `submit_tentative_artifact` 是既有输出通道，不是目标主 Agent 的能力目录；已迁移的普通创建入口不得通过旧 execute→world profile→Writer 接管。先冻结稳定的 native spec 与共同接收口，原始类型必须等于真实绑定任务，原始参数全组保持、不改名/删字段后伪造响应、不得把候选变成采纳/原文登记/修订。真实 active request 的开放集及 schema 先验证，再按现绑定任务的精确 schema、同源 ProviderOutput、可用材料资格核对；现 AuthoringTask/ToolRequest/Gate/ToolResult/ArtifactAssembler/TurnResult/采纳事务继续唯一。旧跨能力计划、显式 profile 及候选修订的实际消费者迁移须单独核实，不因普通创建的协议切面假定已经退役；不新增兼容 fallback。第一实施窗先核真实定义冲突和接收/物化所需合同，未完成生产主循环接入不得声称 Writer 已退役或验收通过。
+
 ## 3. 软件工程原则在本项目的可操作判据
 
 | 原则 | 实施要求 / 典型违例 |

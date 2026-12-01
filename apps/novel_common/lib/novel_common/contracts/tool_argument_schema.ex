@@ -1,6 +1,27 @@
 defmodule NovelCommon.Contracts.ToolArgumentSchema do
   @moduledoc "现役工具参数的纯结构校验；对象资格、权限与业务含义由领域边界核验。"
 
+  # RequestIR 的实际 wire schema 已规范化为 JSON 字符串键。只转换现校验器
+  # 支持的固定 schema 关键字；属性名/枚举值保持原字节，不从模型输入创建 atom。
+  @schema_keys ~w(type anyOf enum properties required additionalProperties items minItems maxItems uniqueItems minLength minimum maximum)a
+
+  def valid?(value, schema)
+      when is_map(schema) and
+             (is_map_key(schema, "type") or is_map_key(schema, "anyOf") or
+                is_map_key(schema, "enum")) do
+    normalized =
+      Enum.reduce(@schema_keys, schema, fn key, acc ->
+        string_key = Atom.to_string(key)
+
+        case Map.pop(acc, string_key) do
+          {nil, unchanged} -> unchanged
+          {field, rest} -> Map.put(rest, key, field)
+        end
+      end)
+
+    valid?(value, normalized)
+  end
+
   def valid?(value, %{anyOf: schemas}), do: Enum.any?(schemas, &valid?(value, &1))
 
   def valid?(value, %{enum: values} = schema),

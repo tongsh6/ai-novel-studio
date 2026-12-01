@@ -125,8 +125,44 @@ defmodule NovelCommon.Contracts.ToolOutputContract do
     %{
       type: "string",
       enum: Enum.map(@world_artifact_types, &Atom.to_string/1),
-      description: "仅 world_building 执行或计划步必填；依据作者实际目标选择产物类型，其它能力不提供（包括 null）。"
+      description: "world_building 候选、执行或计划步必填；依据作者实际目标选择产物类型，其它能力不提供（包括 null）。"
     }
+  end
+
+  @doc "主 Agent 的稳定世界设定创建工具；类型选择与候选形状沿现有产物契约。"
+  def world_creation_tool do
+    schema = world_creation_schema(:world_setting)
+
+    items =
+      Enum.map(@world_artifact_types, &CreativeItemAttributes.schema/1)
+      |> Enum.uniq()
+
+    schema =
+      schema
+      |> put_in([:properties, :artifact_type], world_artifact_field_schema())
+      |> put_in([:properties, :items, :items], %{anyOf: items})
+
+    %{
+      name: "world_building",
+      description:
+        "提出供作者审阅的世界设定、伏笔、世界规则、风格规则或创作约束候选。" <>
+          "artifact_type 按真实作者目标选择；不登记作者原文、不修订或采纳既有对象、不写作品事实。" <>
+          "只返回该原生工具调用，content 必须为 null 或空字符串。",
+      input_schema: schema
+    }
+  end
+
+  @doc "世界创建候选的类型精确接收 schema；不以宽目录 schema 扩大绑定任务。"
+  def world_creation_schema(type) when type in @world_artifact_types do
+    schema = creative_output_schema(type, nil)
+
+    schema
+    |> Map.update!(:required, &["artifact_type" | &1])
+    |> put_in([:properties, :artifact_type], %{
+      type: "string",
+      enum: [Atom.to_string(type)]
+    })
+    |> put_in([:properties, :companion_artifacts], %{type: "array", maxItems: 0})
   end
 
   def normalize_world_artifact_type(type) do
