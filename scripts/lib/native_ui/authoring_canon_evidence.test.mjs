@@ -1543,6 +1543,7 @@ function repairCanonFixture({ chapterMission = false } = {}) {
   // 人工预置的完整核账结论；未调用待测 repair owner 生成 expected。
   const maintenanceEvidence = {
     checks: { provider_observation_bound: true, source_versions_bound: true,
+      provider_runs_bound: true, provider_auxiliary_bound: true,
       summary_results_bound: true, ledger_changes_bound: true, protected_rows_unchanged: true },
     target_work_id: WORK, start_at: START, final_at: FINAL,
     ledger_entries: {

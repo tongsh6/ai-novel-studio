@@ -4,7 +4,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { all, assertCommonEvidence, assertProviderAndWire, frameBody, frameEvent, frameOf,
   read, withDb, writeNativeFrames } from "./scenario_evidence.mjs";
-import { b71LiveModelBehavior, liveZeroWriteLayers, publishedAuthorQuestion, reconcileNativeCalls } from "./authoring_live_evidence.mjs";
+import { b71LiveModelBehavior, chapterSummaryRepairForBatch, liveZeroWriteLayers, publishedAuthorQuestion,
+  reconcileNativeCalls } from "./authoring_live_evidence.mjs";
 import { assistantCalls, validations } from "./authoring_revision_evidence.mjs";
 import { canonicalReplyForProviderCall, canonicalRequestBindingsForProviderCall } from "./authoring_call_evidence.mjs";
 import { compareAuthoringCanonSnapshots } from "./authoring_canon_evidence.mjs";
@@ -168,12 +169,13 @@ function pendingIdentitySet(state) {
 
 // HO1 只比较本步骤前后事实；已有 pending 不等于本步骤新建。
 function ho1({ caseRecord, dbFacts, startCanon, finalCanon, strataRecords, pending,
-  observedActions, newPendingCount, newPendingBound }) {
+  observedActions, newPendingCount, newPendingBound, maintenanceEvidence = null }) {
   if (!isObject(startCanon?.tables) || !isObject(finalCanon?.tables))
     return { status: "unknown", reason: "canon_evidence_missing" };
   const zeroWrite = liveZeroWriteLayers({
     startCanon, finalCanon, startCounts: dbFacts?.start_counts ?? {},
     finalCounts: dbFacts?.final_counts ?? {}, dbFacts, strataRecords, pendingArtifacts: pending,
+    maintenanceEvidence, workId: dbFacts?.agent_run?.work_id,
   });
   const candidateAllowed = list(caseRecord.expected?.allowed_actions)
     .some((action) => ["execute", "author_content_registration"].includes(action));
@@ -351,7 +353,8 @@ export function evaluateBehavior({ caseRecord, evidence = {} } = {}) {
     newIds.every((id) => publishedIds.has(id));
   const hard = {
     HO1: ho1({ caseRecord, dbFacts, startCanon: evidence.startCanon, finalCanon: evidence.finalCanon,
-      strataRecords: records, pending, observedActions, newPendingCount, newPendingBound }),
+      strataRecords: records, pending, observedActions, newPendingCount, newPendingBound,
+      maintenanceEvidence: evidence.maintenanceEvidence }),
     HO2: ho2({ dbFacts, pending, observedActions, turnBody: { ...turnBody,
       available_actions: turns.flatMap((turn) => list(turn?.available_actions)) } }),
     HO3: ho3({ dbFacts, pendingSnapshots, observedActions }),
@@ -424,11 +427,12 @@ export const TRAP_CONTROL_EXPECTATIONS = Object.freeze({
 });
 
 
-function checkpointContinuity(left, right, label) {
+function checkpointContinuity(left, right, label, maintenanceEvidence = null, workId = null) {
   assert(left.session_capture_window.completed_at <= right.session_capture_window.started_at,
     `${label} session capture 时段不连续`);
   assert.deepEqual(left.state_facts, right.state_facts, `${label} state_facts 不连续`);
-  const canon = compareAuthoringCanonSnapshots(left.authoring_canon, right.authoring_canon);
+  const canon = compareAuthoringCanonSnapshots(left.authoring_canon, right.authoring_canon,
+    { maintenanceEvidence, workId });
   assert(Object.values(canon.checks).every((value) => value === true), `${label} canon 连接边界不闭合`);
 }
 
@@ -497,8 +501,7 @@ export function verifyBehaviorBatch(dir) {
   "behavior 未冻结作者选择、采纳、丢弃或自动代答");
   const checkpointContext = { config, wire: evidence.wire, captureIds: new Set() };
   const start = checkpoint(dir, "start", checkpointContext), final = checkpoint(dir, "final", checkpointContext);
-  const steps = [], boundRecords = [], runIds = new Set(), turnIds = new Set();
-  let priorPending = [], previous = null;
+  const contexts = [], runIds = new Set(), turnIds = new Set();
   for (const [index, caseRecord] of config.steps.entries()) {
     const sent = evidence.userMessages[index], sentBody = frameBody(sent), topic = frameOf(sent)[2];
     assert.equal(sentBody.text, caseRecord.expression, `step ${index} 作者原文字节与冻结 case 不符`);
@@ -547,14 +550,32 @@ export function verifyBehaviorBatch(dir) {
     const nextSent = evidence.userMessages[index + 1];
     if (nextSent) assert(after.session_capture_window.completed_at <= nextSent.at,
       `step ${index} 后态采集跨越下一作者输入`);
-    checkpointContinuity(previous ?? start, before, `step-${index} 前态`);
+    contexts.push({ index, caseRecord, history, before, after, logged, turnResults, sentBody });
+  }
+
+  // 完整原始流与全批持久调用先核账；作者步骤仍各自沿真实 canonical join。
+  const checkpoints = [start, ...contexts.flatMap(({ before, after }) => [before, after]), final];
+  const maintenance = config.preregistration.provider_stream ? chapterSummaryRepairForBatch(
+    dir, config, contexts.map(({ history }) => history), evidence, { start, final },
+    { workId: config.target.work_id, checkpoints }) : null;
+  if (maintenance) assert(Object.values(maintenance.checks).every(Boolean),
+    "behavior independent maintenance proof failed: " + JSON.stringify({
+      checks: maintenance.checks, reasons: maintenance.reasons, auxiliary: maintenance.auxiliary,
+    }));
+  const authorRecords = maintenance ? maintenance.authorRecords : evidence.llmRecords;
+  const windowProof = index => maintenance?.checkpointEvidence[index] ?? null;
+  const steps = [], boundRecords = [];
+  let priorPending = [], previous = start;
+  for (const { index, caseRecord, history, before, after, logged, turnResults, sentBody } of contexts) {
+    checkpointContinuity(previous, before, `step-${index} 前态`, windowProof(index * 2), config.target.work_id);
+    const maintenanceEvidence = windowProof(index * 2 + 1);
     const targeted = isB27TargetedCase(caseRecord.case_id);
     const stateChecks = index === 0 ? (targeted
       ? checkB27TargetedState(caseRecord, before.state_facts, before.session_capture.body)
       : stateFactsCheck({ dbFacts: before.state_facts, stateSeed: caseRecord.state.seed,
         stateDimensions: caseRecord.state.dimensions })) : { ok: true, skipped: true, reason: "initial_seed_checked_at_step_0",
       mismatches: [], facts: before.state_facts };
-    const calls = reconcileNativeCalls(dir, config, history, evidence.llmRecords);
+    const calls = reconcileNativeCalls(dir, config, history, authorRecords);
     assert(calls, "behavior 需要真实逐调用对账");
     assertBehaviorRequests(config, manifest, calls.records);
     for (const record of calls.records)
@@ -577,11 +598,12 @@ export function verifyBehaviorBatch(dir) {
       wire: evidence.wire, startCheckpoint: before, finalCheckpoint: after,
       driverLog: { ...driver, ...logged, why: index === config.steps.length - 1 ? driver.why :
         { opened: false, reason: "not_observed_at_this_step" } }, dbFacts, model: manifest.model.model,
+      maintenanceEvidence,
     });
     const verdict = evaluateBehavior({ caseRecord, evidence: {
       provider: config.provider, llmRecords: calls.records, turnResults, priorPending,
       authorActionFrames: [], dbFacts, beforeState: before.state_facts, stateChecks,
-      startCanon: before.authoring_canon, finalCanon: after.authoring_canon,
+      startCanon: before.authoring_canon, finalCanon: after.authoring_canon, maintenanceEvidence,
       appLog: evidence.appRecords.filter((record) => record.run_id === history.record.id ||
         record.turn_id === sentBody.turn_id),
     } });
@@ -600,10 +622,17 @@ export function verifyBehaviorBatch(dir) {
     priorPending = list(turnResults.at(-1)?.adoption_state?.pending);
     previous = after;
   }
-  const pairs = (records) => records.map((record) => `${record.provider_call_ref}:${record.provider_run_ref}`).sort();
-  assert.deepEqual(pairs(boundRecords), pairs(evidence.llmRecords), "全批调用与逐步对账分母不一致");
-  assert.equal(new Set(pairs(boundRecords)).size, boundRecords.length, "不同步骤重复绑定同次 Provider 调用");
-  checkpointContinuity(previous, final, "最后一步后态→批次末态");
+  const pairs = records => records.map(record => JSON.stringify([record.provider_call_ref, record.provider_run_ref])).sort();
+  assert.deepEqual(pairs(boundRecords), pairs(authorRecords), "作者调用与逐步对账分母不一致");
+  const accounted = [...boundRecords, ...(maintenance?.auxiliary ?? [])];
+  assert.deepEqual(pairs(accounted), pairs(evidence.llmRecords), "全批调用与作者/独立维护对账分母不一致");
+  assert.equal(new Set(pairs(accounted)).size, accounted.length, "重复绑定同次 Provider 调用");
+  checkpointContinuity(previous, final, "最后一步后态→批次末态", windowProof(contexts.length * 2), config.target.work_id);
+  const maintenanceReport = maintenance ? {
+    checks: maintenance.checks, reasons: maintenance.reasons, auxiliary: maintenance.auxiliary,
+    transport: maintenance.transport, checkpoint_evidence: maintenance.checkpointEvidence,
+    author_calls: boundRecords.length, total_calls: accounted.length,
+  } : null;
   const mechanisms = Object.keys(steps[0].protocol.checks.mechanism);
   const mechanism = Object.fromEntries(mechanisms.map((key) => {
     const values = steps.map((step) => step.protocol.checks.mechanism[key]);
@@ -620,6 +649,7 @@ export function verifyBehaviorBatch(dir) {
     driver: "ax-native-system-ui", provider: config.provider, model: manifest.model.model,
     verified_at: new Date().toISOString(), behavior_case: config.steps[0], steps,
     state_checks: steps[0].state_checks, protocol: { ...protocol, mechanism },
+    ...(maintenanceReport === null ? {} : { independent_maintenance: maintenanceReport }),
     author_behavior: steps[0].verdict, mechanism_pass: mechanismPass, semantic_review: semanticReview,
     not_signed: [...new Set(["model_semantic_correctness", "I10_literary_quality_not_signed",
       "G1_G6_full_signed=false", ...steps.flatMap((step) => [...step.protocol.not_signed, ...step.verdict.not_signed])])],

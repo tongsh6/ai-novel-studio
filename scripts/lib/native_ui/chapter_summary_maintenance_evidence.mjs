@@ -5,10 +5,11 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { closedSseData } from "../../native_provider_stream_proxy.mjs";
-import { parseUtcTimestamp, uuidFromHex } from "./authoring_canon_evidence.mjs";
-import { canonTableSignature } from "./authoring_pending_evidence.mjs";
-import { providerTurnMatchesParent } from "./authoring_call_evidence.mjs";
+import { compareSourceDesignSnapshots, liveChapterApprovedUnchanged, parseUtcTimestamp, uuidFromHex } from "./authoring_canon_evidence.mjs";
+import { adoptionMaintenanceOutcome, canonTableSignature } from "./authoring_pending_evidence.mjs";
+import { providerOperation, providerTurnMatchesParent } from "./authoring_call_evidence.mjs";
 import { providerFreeInterval } from "./authoring_planning_evidence.mjs";
+import { getRuntimeProfile } from "./request_cost_runtime_recipe.mjs";
 
 const nonEmpty = value => typeof value === "string" && value.trim() !== "";
 
@@ -370,6 +371,8 @@ export function ledgerChangesBound({ before, after, workId, sources }) {
   assert(unchanged === (canonTableSignature(before.authoring_canon, "ledger_entries") ===
     canonTableSignature(after.authoring_canon, "ledger_entries")), "ledger canonical/raw change disagreement");
   if (unchanged) return true;
+  const checkpointStart = parseUtcTimestamp(before.at), checkpointEnd = parseUtcTimestamp(after.at);
+  assert(checkpointEnd >= checkpointStart, "ledger checkpoint window is reversed");
   assert(nonEmpty(workId) && Array.isArray(sources) && sources.length > 0,
     "changed ledger has no completed source-bound maintenance");
   const windows = sources.map(source => {
@@ -407,10 +410,161 @@ export function ledgerChangesBound({ before, after, workId, sources }) {
       (!previous || row.revision > previous.revision), "ledger state is not a completed schema update");
     const inserted = parseUtcTimestamp(row.inserted_at), updated = parseUtcTimestamp(row.updated_at);
     assert(within(updated, relevant) && updated >= inserted &&
-      (previous ? updated >= parseUtcTimestamp(previous.updated_at) : within(inserted, relevant)),
-      "ledger row is outside the actual maintenance windows");
+      updated >= checkpointStart && updated <= checkpointEnd &&
+      (previous ? updated >= parseUtcTimestamp(previous.updated_at) :
+        within(inserted, relevant) && inserted >= checkpointStart),
+      "ledger row is outside the actual maintenance windows or checkpoint");
   }
   return true;
+}
+
+// 章摘要修复的全批独立证据；使命与多轮行为共用，不替代作者 canonical join。
+// 作者设计态由其原执行判据独立核定；这里保护维护不能改变的事实。
+function repairProtectedRows(before, after, config, behavior) {
+  const workId = config?.target?.work_id;
+  assert(before?.at === before?.authoring_canon?.at && after?.at === after?.authoring_canon?.at,
+    "maintenance rows and Canon are not the same checkpoint");
+  const chapterMission = Object.hasOwn(config?.target ?? {}, "chapter_id");
+  if (chapterMission) {
+    const chapterId = config.target.chapter_id;
+    assert(typeof chapterId === "string" && chapterId !== "" &&
+      before.authoring_canon.chapters?.[chapterId]?.work_id === workId &&
+      after.authoring_canon.chapters?.[chapterId]?.work_id === workId,
+    "chapter mission target does not belong to the same work");
+    // 只取原章设计态谓词；ledger 差异另行核账，不以最终 Canon PASS 循环授信。
+    const design = compareSourceDesignSnapshots(before.authoring_canon, after.authoring_canon,
+      { targetChapterId: chapterId });
+    assert(design.checks.chapter_mission_change_is_legal, "maintenance changed protected chapter design");
+  }
+  if (behavior) assert(liveChapterApprovedUnchanged(before.authoring_canon, after.authoring_canon),
+    "maintenance changed accepted chapter facts");
+  for (const table of ["drafts", behavior || chapterMission ? "works" : "chapters", "volumes", "scenes", "characters",
+    "memory_items", "author_action_receipts"]) {
+    const signature = canonTableSignature(before.authoring_canon, table);
+    assert(signature !== null && signature === canonTableSignature(after.authoring_canon, table),
+      "maintenance changed protected table " + table);
+  }
+  assert(isDeepStrictEqual(requiredRows(before, "action_receipts"), requiredRows(after, "action_receipts")),
+    "maintenance introduced an author receipt");
+  return true;
+}
+
+export function chapterSummaryRepairEvidence({
+  config, llmRecords = [], providerRuns = [], scenarioScopes = [], snapshots = {},
+  appRecords = [], providerStream = null, checkpoints = null,
+}) {
+  const checks = { provider_observation_bound: false, provider_runs_bound: false,
+    provider_auxiliary_bound: false, source_versions_bound: false, summary_results_bound: false,
+    ledger_changes_bound: false, protected_rows_unchanged: false };
+  const reasons = {};
+  const check = (key, predicate) => {
+    try { checks[key] = predicate() === true; }
+    catch (error) { reasons[key] = error.message; checks[key] = false; }
+  };
+  let observation = null, pairs = [], auxiliary = [];
+  const sources = [];
+  const behavior = checkpoints !== null;
+  const before = snapshots.start, after = snapshots.final, workId = config?.target?.work_id;
+  check("provider_observation_bound", () => {
+    observation = observedProviderResponses(config, providerStream, llmRecords);
+    if (Object.hasOwn(config.preregistration, "upstream_endpoint")) assert.equal(
+      providerStream.ready.upstream_endpoint, config.preregistration.upstream_endpoint, "proxy upstream changed");
+    return true;
+  });
+  check("provider_runs_bound", () => {
+    pairs = providerCallPairs(llmRecords, providerRuns, scenarioScopes);
+    const authors = pairs.filter(pair => pair.matched);
+    assert(authors.length > 0 && authors.length === providerRuns.length, "author ProviderRun denominator differs");
+    assert(authors.every(({ record, row, owned }) => owned && row && record.step !== "chapter_summary" &&
+      row.provider_id === config.provider && row.model === config.model &&
+      ["completed", "failed", "cancelled"].includes(row.status)), "author provider ownership differs");
+    assert(["provider_call_ref", "provider_run_ref"].every(field =>
+      llmRecords.every(record => typeof record[field] === "string" && record[field] !== "") &&
+      new Set(llmRecords.map(record => record[field])).size === llmRecords.length), "provider identities are duplicated");
+    assert(llmRecords.every(record => record.provider === config.provider &&
+      record.request?.body?.model === config.model), "provider/model differs from frozen runtime");
+    if (config.runtime?.profile) {
+      const profile = getRuntimeProfile(config.runtime.profile);
+      assert(pairs.every(({ record, row }) => record.request.body.reasoning_effort === profile.reasoning_effort &&
+        record.request.body.max_tokens === (row?.purpose === "other" &&
+          providerOperation(row) === "transcript_compaction" ? 8192 : profile.max_tokens)),
+      "actual request settings differ from the frozen runtime");
+    }
+    return true;
+  });
+  check("provider_auxiliary_bound", () => {
+    auxiliary = pairs.filter(pair => !pair.matched).map(({ record }) =>
+      ({ ...summaryAuxiliaryFact(record, { config, appRecords, snapshots, observation }),
+        usage: record.response?.usage ?? null }));
+    return checks.provider_runs_bound && auxiliary.every(fact => fact.bound) &&
+      new Set(auxiliary.map(fact => JSON.stringify([fact.work_id, fact.chapter_id, fact.source_ref]))).size === auxiliary.length;
+  });
+  check("source_versions_bound", () => checks.provider_auxiliary_bound && auxiliary.every(fact =>
+    fact.source_ref === "summary_repair:" + fact.chapter_id && fact.work_id === workId &&
+    // Repo.chapters_missing_summary 排除任何当前 ACCEPTED 摘要，不按版本猜测 stale。
+    !requiredRows(before, "chapter_summaries").some(row => row.work_id === workId &&
+      row.chapter_id === fact.chapter_id && row.status === "ACCEPTED") &&
+    fact.revision_base === null && Array.isArray(fact.source_rows) && fact.source_rows.length > 0 &&
+    fact.source_rows.every(row => row.status === "ACCEPTED" && Number.isSafeInteger(row.revision) && row.revision > 0)));
+  check("summary_results_bound", () =>
+    checks.source_versions_bound && summaryRowsAccounted(before, after, auxiliary));
+  check("ledger_changes_bound", () => {
+    assert(checks.summary_results_bound, "summary source/result proof is incomplete");
+    for (const fact of auxiliary) {
+      const maintenance = adoptionMaintenanceOutcome(appRecords, {
+        workId, chapterId: fact.chapter_id, since: fact.requested_at, until: after.at,
+      });
+      assert(maintenance && maintenance.summary.timestamp === fact.result_at, "repair terminal pair missing");
+      fact.maintenance = maintenance;
+      if (fact.result === "accepted" && maintenance.ledger.event.endsWith(".done")) {
+        sources.push({ chapterId: fact.chapter_id, summaryRef: "chapter_summary:" + fact.chapter_id,
+          from: maintenance.summary.timestamp, to: maintenance.ledger.timestamp });
+      }
+    }
+    return ledgerChangesBound({ before, after, workId, sources });
+  });
+  check("protected_rows_unchanged", () => repairProtectedRows(before, after, config, behavior));
+  if (behavior) check("checkpoint_windows_bound", () => {
+    assert(Object.values(checks).every(Boolean), "batch maintenance proof is incomplete");
+    assert(Array.isArray(checkpoints) && checkpoints.length >= 2 &&
+      isDeepStrictEqual(checkpoints[0], before) && isDeepStrictEqual(checkpoints.at(-1), after),
+      "maintenance checkpoints do not span the actual batch");
+    for (let index = 1; index < checkpoints.length; index++) {
+      const left = checkpoints[index - 1], right = checkpoints[index];
+      const from = parseUtcTimestamp(left.at), to = parseUtcTimestamp(right.at);
+      assert(from <= to && left.at === left.authoring_canon?.at && right.at === right.authoring_canon?.at,
+        "maintenance checkpoint identity or order differs");
+      assert(repairProtectedRows(left, right, config, true), "checkpoint protected rows differ");
+      const completed = auxiliary.filter(fact => {
+        const at = parseUtcTimestamp(fact.result_at);
+        return at > from && at <= to;
+      });
+      assert(summaryRowsAccounted(left, right, completed), "checkpoint summary results are unbound");
+      const available = sources.filter(source => parseUtcTimestamp(source.from) <= to);
+      assert(ledgerChangesBound({ before: left, after: right, workId, sources: available }),
+        "checkpoint ledger changes are unbound");
+    }
+    return true;
+  });
+  const passed = Object.values(checks).every(value => value === true);
+  const maintenanceEvidence = passed ? ledgerEvidence(before, after, workId, checks) : null;
+  const checkpointEvidence = behavior && passed ? checkpoints.slice(1).map((right, index) =>
+    ledgerEvidence(checkpoints[index], right, workId, checks)) : [];
+  return { checks, reasons, authorRecords: pairs.filter(pair => pair.matched).map(pair => pair.record),
+    auxiliary, transport: observation ? { bound: true, ...observation.measured } :
+      { bound: false, reason: reasons.provider_observation_bound }, maintenanceEvidence, checkpointEvidence };
+}
+
+
+// 只返回实际变更的 ledger 证明；不改原快照或伪造等值 hash。
+function ledgerEvidence(before, after, workId, checks) {
+  if (canonTableSignature(before.authoring_canon, "ledger_entries") ===
+      canonTableSignature(after.authoring_canon, "ledger_entries")) return null;
+  return {
+    checks: { ...checks }, target_work_id: workId, start_at: before.at, final_at: after.at,
+    ledger_entries: { before: before.authoring_canon.tables.ledger_entries,
+      after: after.authoring_canon.tables.ledger_entries },
+  };
 }
 
 // WR02 Why/恢复只读核账：身份快照决定实际增量，原 HTTP 决定请求启动因果。

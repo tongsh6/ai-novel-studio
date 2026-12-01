@@ -13,11 +13,9 @@ import { isVisibleNode } from "./scenario_driver.mjs";
 import { checkAuthorVisibleTexts } from "./author_visible_check.mjs";
 import { missionSourceChecks } from "./authoring_chapter_mission_evidence.mjs";
 import { assistantCalls, sourceMissionEvents, sourceMissionNarrativeContext, validations } from "./authoring_revision_evidence.mjs";
-import { canonicalRequestBindingsForProviderCall, providerOperation, readProviderRuns, scopeForProviderCall } from "./authoring_call_evidence.mjs";
-import { actionLabelsFor, adoptionMaintenanceOutcome, canonTableSignature, locatePendingItem, locateScopedButton, selectPendingAction, writerArtifactMatch } from "./authoring_pending_evidence.mjs";
-import { getRuntimeProfile } from "./request_cost_runtime_recipe.mjs";
-import { ledgerChangesBound, observedProviderResponses, providerCallPairs, requiredRows,
-  summaryAuxiliaryFact, summaryCompletionReadOnlyEvidence, summaryRowsAccounted } from "./chapter_summary_maintenance_evidence.mjs";
+import { canonicalRequestBindingsForProviderCall, readProviderRuns, scopeForProviderCall } from "./authoring_call_evidence.mjs";
+import { actionLabelsFor, locatePendingItem, locateScopedButton, selectPendingAction, writerArtifactMatch } from "./authoring_pending_evidence.mjs";
+import { chapterSummaryRepairEvidence, summaryCompletionReadOnlyEvidence } from "./chapter_summary_maintenance_evidence.mjs";
 import { providerFreeInterval } from "./authoring_planning_evidence.mjs";
 import {
   all,
@@ -64,7 +62,8 @@ import {
 import { liveRefsCheck } from "./authoring_live_refs.mjs";
 import { readBatchAuthoringHistory, readRunRefFacts } from "./authoring_history_evidence.mjs";
 import { r05GoalEvidence, r05VisibleEvidence, r05ReplyEdgeVisible, renderedNarrativeNodes } from "./authoring_r05_evidence.mjs";
-import { compareAuthoringCanonSnapshots, compareSourceDesignSnapshots } from "./authoring_canon_evidence.mjs";
+import { compareAuthoringCanonSnapshots, compareSourceDesignSnapshots, liveChapterApprovedUnchanged,
+  maintenanceEvidenceMatches } from "./authoring_canon_evidence.mjs";
 
 export const LIVE_CHECKS_SCHEMA = "b71-live-checks/v1";
 export const LIVE_CHECKPOINTS = Object.freeze(["start", "final"]);
@@ -226,7 +225,8 @@ function countOf(table, checkpoint) {
 // - 允许：chapters.plan_direction 的 model/TENTATIVE mission 派生，但每条必须有真实
 //   pcall（在真实 llm-calls 中）+ decision_trace + basis_ref（observation/plan）支撑；
 //   无 pcall 或来源不明 → invalid，L9 失败。
-export function liveZeroWriteLayers({ startCanon, finalCanon, startCounts, finalCounts, dbFacts = null, strataRecords = [], pendingArtifacts = [] } = {}) {
+export function liveZeroWriteLayers({ startCanon, finalCanon, startCounts, finalCounts, dbFacts = null,
+  strataRecords = [], pendingArtifacts = [], maintenanceEvidence = null, workId = null } = {}) {
   const startTables = startCanon?.tables ?? {};
   const finalTables = finalCanon?.tables ?? {};
   const changedTables = [];
@@ -241,20 +241,13 @@ export function liveZeroWriteLayers({ startCanon, finalCanon, startCounts, final
     if (a.row_count !== b.row_count || a.canon_sha256 !== b.canon_sha256) changedTables.push(name);
   }
   const otherTablesEqual = changedTables.length === 0;
+  const maintenance = maintenanceEvidenceMatches(maintenanceEvidence, startCanon, finalCanon, workId);
+  const otherTablesAccounted = otherTablesEqual ||
+    (maintenance && changedTables.length === 1 && changedTables[0] === "ledger_entries");
 
   const startChapters = isObject(startCanon?.chapters) ? startCanon.chapters : {};
   const finalChapters = isObject(finalCanon?.chapters) ? finalCanon.chapters : {};
-  const startIds = Object.keys(startChapters).sort();
-  const finalIds = Object.keys(finalChapters).sort();
-  const sameIdSet = startIds.length === finalIds.length && startIds.every((id, index) => id === finalIds[index]);
-  let chaptersApprovedEqual = sameIdSet;
-  for (const id of finalIds) {
-    const startRow = startChapters[id];
-    const finalRow = finalChapters[id];
-    if (!startRow || !finalRow || startRow.approved_sha256 !== finalRow.approved_sha256) {
-      chaptersApprovedEqual = false;
-    }
-  }
+  const chaptersApprovedEqual = liveChapterApprovedUnchanged(startCanon, finalCanon);
 
   // B3 修复：canon 零写改为 start→final delta（states.yml 声明的 memory/pending 是基线，
   // 不是违规）；无 start 快照的旧批次回退绝对零（保持旧语义）。
@@ -339,7 +332,8 @@ export function liveZeroWriteLayers({ startCanon, finalCanon, startCounts, final
 
   return {
     ok:
-      otherTablesEqual &&
+      otherTablesAccounted &&
+      (maintenanceEvidence === null || maintenance) &&
       chaptersApprovedEqual &&
       noReceipts &&
       noMemoryRows &&
@@ -348,6 +342,7 @@ export function liveZeroWriteLayers({ startCanon, finalCanon, startCounts, final
       invalid.length === 0,
     other_tables_equal: otherTablesEqual,
     changed_tables: changedTables,
+    ...(maintenanceEvidence === null ? {} : { maintenance_changes_accounted: maintenance }),
     chapters_approved_equal: chaptersApprovedEqual,
     no_receipts: noReceipts,
     no_memory_rows: noMemoryRows,
@@ -382,7 +377,8 @@ export function publishedAuthorQuestion(body, { calls = null } = {}) {
     isDeepStrictEqual(matching[0].arguments?.options, question.options);
 }
 
-export function b71LiveModelBehavior({ dir, config, llmRecords, wire, startCheckpoint, finalCheckpoint, driverLog, dbFacts = null, model = DEFAULT_LIVE_MODEL }) {
+export function b71LiveModelBehavior({ dir, config, llmRecords, wire, startCheckpoint, finalCheckpoint,
+  driverLog, dbFacts = null, model = DEFAULT_LIVE_MODEL, maintenanceEvidence = null }) {
   const authorText = String(config?.message ?? "");
   const records = Array.isArray(llmRecords) ? llmRecords : [];
   const provider = config?.provider;
@@ -555,6 +551,7 @@ export function b71LiveModelBehavior({ dir, config, llmRecords, wire, startCheck
     dbFacts,
     strataRecords: providerRecords,
     pendingArtifacts,
+    maintenanceEvidence, workId: dbFacts?.agent_run?.work_id,
   });
   const l9 = zeroWrite.ok;
 
@@ -616,6 +613,7 @@ export function b71LiveModelBehavior({ dir, config, llmRecords, wire, startCheck
         equal: zeroWrite.other_tables_equal && zeroWrite.chapters_approved_equal,
         other_tables_equal: zeroWrite.other_tables_equal,
         changed_tables: zeroWrite.changed_tables,
+        ...(maintenanceEvidence === null ? {} : { maintenance_changes_accounted: zeroWrite.maintenance_changes_accounted }),
         chapters_approved_equal: zeroWrite.chapters_approved_equal,
         no_receipts: zeroWrite.no_receipts,
         no_memory_rows: zeroWrite.no_memory_rows,
@@ -932,138 +930,30 @@ export function missionWriterMaterial(history, calls, mission, kind, writer, tar
     provider_call_ref: call.pcall, provider_run_ref: call.prun,
     material_field: kind === "planning" ? "planning_mission" : "execution_brief" };
 }
-// WR01/WR02 的实际消费者共用原 native/live owner；无需再造 runner 或让空调用集合代签。
-// WR01/WR02 的纯维护核账；作者记录仍交原 canonical/ProviderRun join，不在这里替代它。
-export function missionRepairEvidence({
-  config, llmRecords = [], providerRuns = [], scenarioScopes = [], snapshots = {},
-  appRecords = [], providerStream = null,
-}) {
-  const checks = { provider_observation_bound: false, provider_runs_bound: false,
-    provider_auxiliary_bound: false, source_versions_bound: false, summary_results_bound: false,
-    ledger_changes_bound: false, protected_rows_unchanged: false };
-  const reasons = {};
-  const check = (key, predicate) => {
-    try { checks[key] = predicate() === true; }
-    catch (error) { reasons[key] = error.message; checks[key] = false; }
-  };
-  let observation = null, pairs = [], auxiliary = [];
-  const before = snapshots.start, after = snapshots.final, workId = config?.target?.work_id;
-  check("provider_observation_bound", () => {
-    observation = observedProviderResponses(config, providerStream, llmRecords);
-    if (Object.hasOwn(config.preregistration, "upstream_endpoint")) assert.equal(
-      providerStream.ready.upstream_endpoint, config.preregistration.upstream_endpoint, "proxy upstream changed");
-    return true;
-  });
-  check("provider_runs_bound", () => {
-    pairs = providerCallPairs(llmRecords, providerRuns, scenarioScopes);
-    const authors = pairs.filter(pair => pair.matched);
-    assert(authors.length > 0 && authors.length === providerRuns.length, "author ProviderRun denominator differs");
-    assert(authors.every(({ record, row, owned }) => owned && row && record.step !== "chapter_summary" &&
-      row.provider_id === config.provider && row.model === config.model &&
-      ["completed", "failed", "cancelled"].includes(row.status)), "author provider ownership differs");
-    assert(["provider_call_ref", "provider_run_ref"].every(field =>
-      llmRecords.every(record => typeof record[field] === "string" && record[field] !== "") &&
-      new Set(llmRecords.map(record => record[field])).size === llmRecords.length), "provider identities are duplicated");
-    assert(llmRecords.every(record => record.provider === config.provider &&
-      record.request?.body?.model === config.model), "provider/model differs from frozen runtime");
-    if (config.runtime?.profile) {
-      const profile = getRuntimeProfile(config.runtime.profile);
-      assert(pairs.every(({ record, row }) => record.request.body.reasoning_effort === profile.reasoning_effort &&
-        record.request.body.max_tokens === (row?.purpose === "other" &&
-          providerOperation(row) === "transcript_compaction" ? 8192 : profile.max_tokens)),
-      "actual request settings differ from the frozen runtime");
-    }
-    return true;
-  });
-  check("provider_auxiliary_bound", () => {
-    auxiliary = pairs.filter(pair => !pair.matched).map(({ record }) =>
-      summaryAuxiliaryFact(record, { config, appRecords, snapshots, observation }));
-    return checks.provider_runs_bound && auxiliary.every(fact => fact.bound) &&
-      new Set(auxiliary.map(fact => JSON.stringify([fact.work_id, fact.chapter_id, fact.source_ref]))).size === auxiliary.length;
-  });
-  check("source_versions_bound", () => checks.provider_auxiliary_bound && auxiliary.every(fact =>
-    fact.source_ref === "summary_repair:" + fact.chapter_id && fact.work_id === workId &&
-    // Repo.chapters_missing_summary 排除任何当前 ACCEPTED 摘要，不按版本猜测 stale。
-    !requiredRows(before, "chapter_summaries").some(row => row.work_id === workId &&
-      row.chapter_id === fact.chapter_id && row.status === "ACCEPTED") &&
-    fact.revision_base === null && Array.isArray(fact.source_rows) && fact.source_rows.length > 0 &&
-    fact.source_rows.every(row => row.status === "ACCEPTED" && Number.isSafeInteger(row.revision) && row.revision > 0)));
-  check("summary_results_bound", () =>
-    checks.source_versions_bound && summaryRowsAccounted(before, after, auxiliary));
-  check("ledger_changes_bound", () => {
-    assert(checks.summary_results_bound, "summary source/result proof is incomplete");
-    const sources = [];
-    for (const fact of auxiliary) {
-      const maintenance = adoptionMaintenanceOutcome(appRecords, {
-        workId, chapterId: fact.chapter_id, since: fact.requested_at, until: after.at,
-      });
-      assert(maintenance && maintenance.summary.timestamp === fact.result_at, "repair terminal pair missing");
-      fact.maintenance = maintenance;
-      if (fact.result === "accepted" && maintenance.ledger.event.endsWith(".done")) {
-        sources.push({ chapterId: fact.chapter_id, summaryRef: "chapter_summary:" + fact.chapter_id,
-          from: maintenance.summary.timestamp, to: maintenance.ledger.timestamp });
-      }
-    }
-    return ledgerChangesBound({ before, after, workId, sources });
-  });
-  check("protected_rows_unchanged", () => {
-    assert(before?.at === before?.authoring_canon?.at && after?.at === after?.authoring_canon?.at,
-      "maintenance rows and Canon are not the same checkpoint");
-    const chapterMission = Object.hasOwn(config?.target ?? {}, "chapter_id");
-    if (chapterMission) {
-      const chapterId = config.target.chapter_id;
-      assert(typeof chapterId === "string" && chapterId !== "" &&
-        before.authoring_canon.chapters?.[chapterId]?.work_id === workId &&
-        after.authoring_canon.chapters?.[chapterId]?.work_id === workId,
-      "chapter mission target does not belong to the same work");
-      // 只取原章设计态谓词；ledger 差异另行核账，不以最终 Canon PASS 循环授信。
-      const design = compareSourceDesignSnapshots(before.authoring_canon, after.authoring_canon,
-        { targetChapterId: chapterId });
-      assert(design.checks.chapter_mission_change_is_legal, "maintenance changed protected chapter design");
-    }
-    for (const table of ["drafts", chapterMission ? "works" : "chapters", "volumes", "scenes", "characters",
-      "memory_items", "author_action_receipts"]) {
-      const signature = canonTableSignature(before.authoring_canon, table);
-      assert(signature !== null && signature === canonTableSignature(after.authoring_canon, table),
-        "maintenance changed protected table " + table);
-    }
-    assert(isDeepStrictEqual(requiredRows(before, "action_receipts"), requiredRows(after, "action_receipts")),
-      "maintenance introduced an author receipt");
-    return true;
-  });
-  const passed = Object.values(checks).every(value => value === true);
-  const changed = before?.authoring_canon?.tables?.ledger_entries?.canon_sha256 !==
-    after?.authoring_canon?.tables?.ledger_entries?.canon_sha256;
-  const maintenanceEvidence = passed && changed ? {
-    checks: { ...checks }, target_work_id: workId, start_at: before.at, final_at: after.at,
-    ledger_entries: { before: before.authoring_canon.tables.ledger_entries,
-      after: after.authoring_canon.tables.ledger_entries },
-  } : null;
-  return { checks, reasons, authorRecords: pairs.filter(pair => pair.matched).map(pair => pair.record),
-    auxiliary, transport: observation ? { bound: true, ...observation.measured } :
-      { bound: false, reason: reasons.provider_observation_bound }, maintenanceEvidence };
-}
-
-function missionRepairForBatch(dir, config, history, evidence, snapshots, workId, targetChapterId) {
+// 真实 native 批次的 IO 适配；独立维护证明与原始 HTTP 对账由共享 owner 完成。
+export function chapterSummaryRepairForBatch(dir, config, histories, evidence, snapshots,
+  { workId, targetChapterId, checkpoints = null }) {
   if (config.provider !== "splash") return null;
   const stream = config.preregistration?.provider_stream;
-  assert(stream, "live mission lacks its preregistered provider observation");
-  const observed = config.runtime.observed.provider, run = history.record;
+  assert(stream, "live batch lacks its preregistered provider observation");
+  const observed = config.runtime.observed.provider, run = histories[0].record;
   const providerStream = readProviderObservation(stream.dir);
   assert.equal(providerStream.ready.mode, stream.mode);
   assert.equal(providerStream.ready.upstream_endpoint, stream.upstream_endpoint);
   assert.equal(providerStream.ready.max_upstream_requests, stream.max_upstream_requests);
-  // 仅为纯消费者组装实际身份事实，不写入或补造产品/native config 顶层字段。
-  return missionRepairEvidence({
+  return chapterSummaryRepairEvidence({
     config: { provider: config.provider, model: observed.model, endpoint: observed.endpoint,
       runtime: config.runtime, target: { work_id: workId, session_id: run.session_id,
         ...(config.mission_kind === "chapter" ? { chapter_id: targetChapterId } : {}) },
       preregistration: { proxy_dir: stream.dir, max_upstream_requests: stream.max_upstream_requests,
         upstream_endpoint: stream.upstream_endpoint } },
-    providerRuns: readProviderRuns(dir, history.transcript.run),
-    scenarioScopes: [{ runId: run.id, turnId: run.parent_turn_ref, workspaceId: run.workspace_id,
-      workId, sessionId: run.session_id }],
-    llmRecords: evidence.llmRecords, appRecords: evidence.appRecords, snapshots, providerStream,
+    providerRuns: checkpoints === null ? readProviderRuns(dir, histories[0].transcript.run) :
+      withDb(dir, db => all(db, "SELECT * FROM provider_runs ORDER BY id")),
+    scenarioScopes: histories.map(({ record }) => ({
+      runId: record.id, turnId: record.parent_turn_ref, workspaceId: record.workspace_id,
+      workId: record.work_id, sessionId: record.session_id,
+    })),
+    llmRecords: evidence.llmRecords, appRecords: evidence.appRecords, snapshots, providerStream, checkpoints,
   });
 }
 
@@ -1086,8 +976,8 @@ export function verifyMissionBatch(dir) {
     start.chapters[id].work_id === workId && start.chapters[id].title === config.author_visible_target.chapter_title);
   assert.equal(targets.length, 1, "使命目标必须唯一命中冻结作品/章节");
   const target = targets[0];
-  const maintenance = missionRepairForBatch(dir, config, history, evidence, snapshots, workId,
-    planning ? undefined : target);
+  const maintenance = chapterSummaryRepairForBatch(dir, config, [history], evidence, snapshots,
+    { workId, targetChapterId: planning ? undefined : target });
   const authorRecords = maintenance ? maintenance.authorRecords : evidence.llmRecords;
   const calls = config.provider === "splash" ? reconcileNativeCalls(dir, config, history, authorRecords) :
     bindNativeCalls(dir, history.transcript.run, history, authorRecords);

@@ -421,6 +421,77 @@ test("behavior verifier：C-F4-R08-MISSING-SOURCE 合法目录通过并写分层
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+
+test("behavior verifier：冻结观察流走实际 IO 双归属路径，零维护不虚构调用", () => {
+  const dir = buildDir();
+  try {
+    const proxyDir = path.join(fs.realpathSync(dir), "proxy");
+    const rawDir = path.join(proxyDir, "provider-stream-requests");
+    fs.mkdirSync(rawDir, { recursive: true });
+    const endpoint = "http://127.0.0.1:8000/v1";
+    const stream = { dir: proxyDir, mode: "observe", upstream_endpoint: "http://127.0.0.1:7999/v1", max_upstream_requests: 8 };
+    const manifestFile = path.join(dir, "preregistration.json");
+    const manifest = JSON.parse(fs.readFileSync(manifestFile));
+    manifest.scenarios[0].evidence.provider_stream = stream;
+    writeJson(manifestFile, manifest);
+    const runtimeFile = path.join(dir, "runtime-facts.json");
+    const runtime = JSON.parse(fs.readFileSync(runtimeFile));
+    runtime.provider.endpoint = endpoint;
+    writeJson(runtimeFile, runtime);
+    const configFile = path.join(dir, "native-b71-config.json");
+    const config = JSON.parse(fs.readFileSync(configFile));
+    config.preregistration.provider_stream = stream;
+    config.preregistration.sha256 = shaFile(manifestFile);
+    config.runtime.observed = runtime;
+    config.runtime.facts_sha256 = shaFile(runtimeFile);
+    writeJson(configFile, config);
+    const logFile = path.join(dir, "llm-calls", "2026-11-03.jsonl");
+    const record = JSON.parse(fs.readFileSync(logFile, "utf8").trim());
+    record.request.method = "POST";
+    writeJsonl(logFile, [record]);
+    for (const name of ["start", "step-0-before", "step-0-after", "final"]) {
+      const file = path.join(dir, `b71-${name}.json`);
+      const value = JSON.parse(fs.readFileSync(file));
+      value.authoring_canon.at = value.at;
+      value.scope_rows = { chapter_summaries: [], ledger_entries: [], drafts: [], scenes: [] };
+      value.action_receipts = [];
+      writeJson(file, value);
+    }
+    const request = Buffer.from(JSON.stringify(record.request.body));
+    const response = Buffer.from("data: " + JSON.stringify({ choices: [{ index: 0,
+      delta: { content: "请提供要登记的资料原文。" }, finish_reason: "stop" }] }) + "\n\ndata: [DONE]\n\n");
+    const hash = bytes => createHash("sha256").update(bytes).digest("hex");
+    for (const [name, bytes] of [["request-1.bin", request],
+      ["request-1.received.bin", response], ["request-1.delivered.bin", response]]) {
+      fs.writeFileSync(path.join(rawDir, name), bytes);
+    }
+    writeJson(path.join(proxyDir, "provider-stream-ready.json"), { ...stream, endpoint });
+    const events = [
+      { event: "request_registered", method: "POST", path: "/v1/chat/completions",
+        request_sha256: hash(request), upstream_requests_admitted: 0 },
+      { event: "upstream_request_forwarded", upstream_admitted: true, forwarded: true },
+      { event: "response_headers", response_status: 200, response_encoding: "identity", content_type: "text/event-stream" },
+      { event: "upstream_end" },
+      { event: "transparent_complete", response_complete: true, received_bytes: response.length,
+        delivered_bytes: response.length, received_sha256: hash(response), delivered_sha256: hash(response) },
+    ].map((event, index) => ({
+      sequence: index + 1, request_id: "request-1", at: record.ts, max_upstream_requests: 8,
+      upstream_requests_admitted: 1, budget_requests_rejected: 0, ...event,
+    }));
+    writeJsonl(path.join(proxyDir, "provider-stream.jsonl"), events);
+    const { summary } = verifyBehaviorBatch(dir);
+    const proof = summary.independent_maintenance;
+    assert(Object.values(proof.checks).every(Boolean));
+    assert.equal(proof.author_calls, 1);
+    assert.equal(proof.total_calls, 1);
+    assert.deepEqual(proof.auxiliary, []);
+    assert.deepEqual(proof.checkpoint_evidence, [null, null, null]);
+    assert.equal(proof.transport.max_upstream_requests, 8);
+    fs.appendFileSync(path.join(rawDir, "request-1.delivered.bin"), "tampered");
+    assert.throws(() => verifyBehaviorBatch(dir), /maintenance proof failed/u);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("behavior verifier：词面完整但无事实的声明留给独立语义审读", () => {
   const dir = buildDir({ assistantText: "已经保存到作品档案。" });
   const { verdict, summary } = verifyBehaviorBatch(dir);

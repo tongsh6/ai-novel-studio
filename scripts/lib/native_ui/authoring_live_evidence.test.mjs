@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import * as liveEvidence from "./authoring_live_evidence.mjs";
 import * as summaryEvidence from "./chapter_summary_maintenance_evidence.mjs";
 import { providerFreeInterval } from "./authoring_planning_evidence.mjs";
-import { CANON_TABLES, buildAuthoringCanonSnapshot, compareSourceDesignSnapshots } from "./authoring_canon_evidence.mjs";
+import { CANON_TABLES, buildAuthoringCanonSnapshot, compareAuthoringCanonSnapshots, compareSourceDesignSnapshots } from "./authoring_canon_evidence.mjs";
 import { b71LiveModelBehavior } from "./authoring_live_evidence.mjs";
 import { scopeWireMessage, toolResultContent } from "./fixtures/authoring_request_ir.mjs";
 
@@ -670,11 +670,12 @@ function refreshRepairCanon(proof) {
 // 修改请求后重新封 hash 是刻意的反例：合法 byte seal 本身不能证明源材料正确。
 function rebuildRepairTransport(proof) {
   const bytes = new Map(), events = [];
+  const cap = proof.config.preregistration.max_upstream_requests;
   proof.transportBytes = bytes;
   proof.providerStream = {
     directory: proof.config.preregistration.proxy_dir,
     ready: { mode: "observe", endpoint: proof.config.endpoint,
-      upstream_endpoint: "http://127.0.0.1:7999/v1", max_upstream_requests: null,
+      upstream_endpoint: "http://127.0.0.1:7999/v1", max_upstream_requests: cap,
       upstream_requests_admitted: 0, budget_requests_rejected: 0 },
     events,
     readBytes(name) {
@@ -687,7 +688,7 @@ function rebuildRepairTransport(proof) {
     const emit = (event, fields = {}) => events.push({
       sequence: events.length + 1, event, request_id: id,
       at: ["upstream_end", "transparent_complete"].includes(event) ? end : start,
-      max_upstream_requests: null, upstream_requests_admitted: admitted + 1,
+      max_upstream_requests: cap, upstream_requests_admitted: admitted + 1,
       budget_requests_rejected: 0, ...fields,
     });
     bytes.set(id + ".bin", request);
@@ -869,6 +870,104 @@ const repairPassed = report => Object.keys(report.checks).length > 0 &&
   Object.values(report.checks).every(value => value === true);
 
 
+
+function behaviorRepairFixture() {
+  const proof = missionRepairFixture();
+  const { start, final } = proof.snapshots;
+  // 第一个 repair 完成，第二个仍在途。显式构造实际 checkpoint 行，不从核账结果派生。
+  const mid = structuredClone(start);
+  mid.at = repairTime("05.000");
+  mid.scope_rows.chapter_summaries = [structuredClone(final.scope_rows.chapter_summaries[0])];
+  const firstChapter = start.chapters[0].chapter_id;
+  const finalArc = final.scope_rows.ledger_entries.find(row => row.id === "arc-both");
+  mid.scope_rows.ledger_entries.push(
+    { ...structuredClone(finalArc), revision: 1, last_event_chapter: firstChapter,
+      source_refs: ["chapter_summary:" + firstChapter], payload: { last_seen_seq: 1 },
+      updated_at: repairTime("03.100") },
+    ...["emotion-0", "genre"].map(id => structuredClone(final.scope_rows.ledger_entries.find(row => row.id === id))),
+  );
+  proof.snapshots.mid = mid;
+  proof.checkpoints = [start, mid, final];
+  proof.callWindows["pcall-summary-b"][0] = repairTime("04.500");
+  // 第二个作者 run 独立双身份，不能由第一轮或后台调用代签。
+  const scope2 = { ...proof.scenarioScopes[0], runId: "run-repair-2", turnId: "turn-repair-2" };
+  proof.scenarioScopes.push(scope2);
+  proof.providerRuns.push({ ...proof.providerRuns[0], id: "prun-author-2",
+    provider_call_ref: "pcall-author-2", agent_run_id: scope2.runId, parent_turn_ref: scope2.turnId });
+  const author2 = structuredClone(proof.llmRecords[0]);
+  Object.assign(author2, { provider_call_ref: "pcall-author-2", provider_run_ref: "prun-author-2",
+    turn_id: scope2.turnId + ":agent:1", ts: repairTime("07.900") });
+  author2.request.body.messages[1].content = "把刚才那段再改一下。";
+  proof.llmRecords.push(author2);
+  proof.callWindows["pcall-author-2"] = [repairTime("07.500"), repairTime("07.900")];
+  proof.rawResponses["pcall-author-2"] = repairSse("已提交修订候选。");
+  proof.config.preregistration.max_upstream_requests = 8;
+  refreshRepairCanon(proof);
+  rebuildRepairTransport(proof);
+  return proof;
+}
+
+test("多轮 behavior 共用真实双归属与逐窗核账，允许独立 repair 跨轮完成", () => {
+  const proof = behaviorRepairFixture();
+  const result = summaryEvidence.chapterSummaryRepairEvidence(proof);
+  assert.equal(repairPassed(result), true, JSON.stringify(result));
+  assert.deepEqual(result.authorRecords.map(record => record.provider_call_ref), ["pcall-author", "pcall-author-2"]);
+  assert.deepEqual(result.auxiliary.map(fact => fact.provider_call_ref), ["pcall-summary-a", "pcall-summary-b"]);
+  assert.equal(result.transport.model_POST, 4);
+  assert.equal(result.transport.GET, 1);
+  assert.equal(result.transport.admitted, 5);
+  assert.equal(result.transport.max_upstream_requests, 8);
+  assert.equal(result.checkpointEvidence.length, 2);
+  const workId = proof.config.target.work_id;
+  const [start, mid, final] = proof.checkpoints.map(snapshot => snapshot.authoring_canon);
+  const [first, second] = result.checkpointEvidence;
+  for (const [left, right, maintenanceEvidence] of [[start, mid, first], [mid, final, second]]) {
+    assert.equal(compareAuthoringCanonSnapshots(left, right).checks.no_canon_write, false);
+    assert(Object.values(compareAuthoringCanonSnapshots(left, right, { workId, maintenanceEvidence }).checks).every(Boolean));
+    const layers = liveEvidence.liveZeroWriteLayers({ startCanon: left, finalCanon: right, workId,
+      startCounts: { mutations: 0 }, finalCounts: { mutations: 0 }, maintenanceEvidence });
+    assert.equal(layers.ok, true);
+    assert.equal(layers.other_tables_equal, false);
+    assert.deepEqual(layers.changed_tables, ["ledger_entries"]);
+    assert.equal(layers.maintenance_changes_accounted, true);
+  }
+  assert.equal(compareAuthoringCanonSnapshots(mid, final, { workId, maintenanceEvidence: first })
+    .checks.maintenance_changes_accounted, false, "不能将首轮证明移用到后轮");
+  assert.equal(liveEvidence.liveZeroWriteLayers({ startCanon: mid, finalCanon: final,
+    workId, maintenanceEvidence: first }).ok, false);
+  const tampered = structuredClone(final);
+  tampered.tables.drafts.canon_sha256 = "0".repeat(64);
+  assert.equal(liveEvidence.liveZeroWriteLayers({ startCanon: mid, finalCanon: tampered,
+    workId, maintenanceEvidence: second }).ok, false, "合法 ledger 不能掩盖正文写入");
+});
+
+for (const [label, mutate] of [
+  ["中间新增未知摘要后又消失", p => {
+    p.snapshots.mid.scope_rows.chapter_summaries.push({ ...p.snapshots.mid.scope_rows.chapter_summaries[0], id: "unknown-summary" });
+  }],
+  ["中间源稿发生改变后恢复", p => { p.snapshots.mid.scope_rows.drafts[0].content += "越权改稿"; }],
+  ["中间账本引用未来摘要", p => {
+    const row = p.snapshots.mid.scope_rows.ledger_entries.find(row => row.id === "arc-both");
+    row.source_refs.push("chapter_summary:" + p.snapshots.start.chapters[1].chapter_id);
+  }],
+  ["中间账本时间晚于真实采集", p => {
+    p.snapshots.mid.scope_rows.ledger_entries.find(row => row.id === "arc-both").updated_at = repairTime("07.100");
+  }],
+  ["辅助调用命中另一实际持久身份", p => {
+    p.providerRuns.push({ ...p.providerRuns[0], id: "prun-summary-b", provider_call_ref: "unrelated-call" });
+  }],
+  ["维护没有真实 ledger 终态", p => { p.appRecords.pop(); }],
+  ["登记 HTTP cap 与实际流不符", p => { p.providerStream.ready.max_upstream_requests = 99; }],
+]) test("多轮 behavior 维护核账拒绝：" + label, () => {
+  const proof = behaviorRepairFixture();
+  mutate(proof);
+  refreshRepairCanon(proof);
+  const result = summaryEvidence.chapterSummaryRepairEvidence(proof);
+  assert.equal(repairPassed(result), false);
+  assert.equal(result.maintenanceEvidence, null);
+  assert.deepEqual(result.checkpointEvidence, []);
+});
+
 function readOnlyRepairFixture({ maintenance = true } = {}) {
   const proof = missionRepairFixture({ maintenance });
   if (maintenance) proof.callWindows["pcall-summary-b"][0] = repairTime("02.500");
@@ -921,13 +1020,13 @@ function readOnlyRepairReport(input, { withMaintenance = true } = {}) {
     interval: input.interval, inputEvents: input.inputEvents, ready: input.ready,
     providerRunIds: input.providerRunIds, appRecords: input.proof.appRecords,
     llmRecords: input.proof.llmRecords,
-    maintenance: withMaintenance ? liveEvidence.missionRepairEvidence(input.proof) : null,
+    maintenance: withMaintenance ? summaryEvidence.chapterSummaryRepairEvidence(input.proof) : null,
   });
 }
 
 test("WR02 Why 因果核验：完整旧章证明允许唯一已启动请求完成，所有 HTTP 分母原样保留", () => {
   const input = readOnlyRepairFixture();
-  assert.equal(repairPassed(liveEvidence.missionRepairEvidence(input.proof)), true);
+  assert.equal(repairPassed(summaryEvidence.chapterSummaryRepairEvidence(input.proof)), true);
   // 旧正式表达式拒绝此真实的 2→3 完成增量；原严格 helper 本身继续保持 false。
   assert.equal(providerFreeInterval({ appRecords: input.proof.appRecords,
     llmRecords: input.proof.llmRecords, start: input.interval.start, end: input.interval.end }), false);
@@ -1126,7 +1225,7 @@ test("WR02 Why 因果核验：零增量也不能跳过新采样或原严格启�
 
 test("WR02 两章 repair 绑定源版本，允许同一 arc 跨两个真实维护窗口更新", () => {
   const proof = missionRepairFixture();
-  const result = liveEvidence.missionRepairEvidence(proof);
+  const result = summaryEvidence.chapterSummaryRepairEvidence(proof);
   assert.equal(repairPassed(result), true, JSON.stringify(result));
   assert.equal(result.auxiliary.length, 2);
   assert.deepEqual(result.authorRecords, [proof.llmRecords[0]]);
@@ -1145,7 +1244,7 @@ test("WR02 两章 repair 绑定源版本，允许同一 arc 跨两个真实维�
 
 test("WR02 零维护保留真实作者调用和 HTTP 分母，并保持原严格零写边界", () => {
   const proof = missionRepairFixture({ maintenance: false });
-  const result = liveEvidence.missionRepairEvidence(proof);
+  const result = summaryEvidence.chapterSummaryRepairEvidence(proof);
   assert.equal(repairPassed(result), true, JSON.stringify(result));
   assert.deepEqual(result.auxiliary, []);
   assert.deepEqual(result.authorRecords, [proof.llmRecords[0]]);
@@ -1155,14 +1254,14 @@ test("WR02 零维护保留真实作者调用和 HTTP 分母，并保持原严格
   assert.deepEqual(proof.snapshots.final.scope_rows, proof.snapshots.start.scope_rows);
   proof.snapshots.final.scope_rows.ledger_entries[0].payload.last_seen_seq = 99;
   refreshRepairCanon(proof);
-  assert.equal(repairPassed(liveEvidence.missionRepairEvidence(proof)), false);
+  assert.equal(repairPassed(summaryEvidence.chapterSummaryRepairEvidence(proof)), false);
 });
 
 
 for (const maintenance of [true, false]) {
   test("WR01 合法暂定使命与" + (maintenance ? "两章真实 repair" : "零维护") + "分别核账", () => {
     const proof = missionRepairFixture({ chapterMission: true, maintenance });
-    const result = liveEvidence.missionRepairEvidence(proof);
+    const result = summaryEvidence.chapterSummaryRepairEvidence(proof);
     assert.equal(repairPassed(result), true, JSON.stringify(result));
     assert.equal(result.auxiliary.length, maintenance ? 2 : 0);
     assert.equal(result.transport.model_POST, maintenance ? 3 : 1);
@@ -1212,7 +1311,7 @@ for (const [name, change] of [
     const proof = missionRepairFixture({ chapterMission: true });
     change(proof);
     refreshRepairCanon(proof);
-    const result = liveEvidence.missionRepairEvidence(proof);
+    const result = summaryEvidence.chapterSummaryRepairEvidence(proof);
     assert.equal(result.checks.protected_rows_unchanged, false, JSON.stringify(result));
     assert.equal(repairPassed(result), false);
     assert.equal(result.maintenanceEvidence, null);
@@ -1314,7 +1413,7 @@ for (const [name, change] of [
     test((chapterMission ? "WR01" : "WR02") + " repair 拒绝：" + name, () => {
       const proof = missionRepairFixture({ chapterMission });
       change(proof);
-      assert.equal(repairPassed(liveEvidence.missionRepairEvidence(proof)), false);
+      assert.equal(repairPassed(summaryEvidence.chapterSummaryRepairEvidence(proof)), false);
     });
   }
 }
@@ -1338,7 +1437,7 @@ test("WR02 真实日志形态允许辅助缺owner字段、作者unknown step及�
   arc.revision = 3;
   arc.source_refs.reverse();
   refreshRepairCanon(proof);
-  const result = liveEvidence.missionRepairEvidence(proof);
+  const result = summaryEvidence.chapterSummaryRepairEvidence(proof);
   assert.equal(repairPassed(result), true, JSON.stringify(result));
   assert.equal(result.auxiliary.length, 2);
   assert.deepEqual(result.authorRecords, [proof.llmRecords[0]]);

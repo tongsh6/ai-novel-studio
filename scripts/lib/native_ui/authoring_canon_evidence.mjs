@@ -944,15 +944,20 @@ function requireDesignSnapshots(startValue, finalValue, label) {
   return { start, final };
 }
 
-export function compareAuthoringCanonSnapshots(startValue, finalValue) {
+export function compareAuthoringCanonSnapshots(startValue, finalValue,
+  { maintenanceEvidence = null, workId = null } = {}) {
   const start = parseSnapshot(startValue, "start");
   const final = parseSnapshot(finalValue, "final");
   const { startAt, finalAt } = stageRange(start, final);
   const tablesSame = sameTableCanon(start, final);
+  const maintenance = maintenanceEvidenceMatches(maintenanceEvidence, start, final, workId);
   const accounting = memoryAccounting(start, final, startAt, finalAt);
   return {
     checks: {
-      no_canon_write: tablesSame,
+      ...(maintenanceEvidence === null ? { no_canon_write: tablesSame } : {
+        canon_unchanged_except_bound_maintenance: maintenance && sameTablesExcept(start, final, ["ledger_entries"]),
+        maintenance_changes_accounted: maintenance,
+      }),
       memory_reference_updates_accounted: accounting.accounted,
     },
     measured: {
@@ -960,6 +965,7 @@ export function compareAuthoringCanonSnapshots(startValue, finalValue) {
       start_at: start.at,
       final_at: final.at,
       canon_tables: CANON_TABLES.length,
+      ...(maintenanceEvidence === null ? {} : { no_canon_write: tablesSame, maintenance_evidence: maintenanceEvidence }),
       ...memoryMeasured(start, final, accounting),
     },
   };
@@ -970,12 +976,24 @@ export function compareAuthoringCanonSnapshots(startValue, finalValue) {
 // 不能补齐也不能放行设计态变化。
 // 只消费维护 owner 已核定、精确绑定这对原始快照的证据值。
 // 它不是产品授权，也不能扩大其它表或其它设计态的既有保护边界。
-function maintenanceEvidenceMatches(evidence, start, final, workId) {
+// live content_signatures：设计态另由原作者操作判据核定。
+export function liveChapterApprovedUnchanged(start, final) {
+  const before = isRecord(start?.chapters) ? start.chapters : {};
+  const after = isRecord(final?.chapters) ? final.chapters : {};
+  const ids = Object.keys(before).sort(), nextIds = Object.keys(after).sort();
+  return isDeepStrictEqual(ids, nextIds) && ids.every(id =>
+    Boolean(before[id] && after[id] && before[id].approved_sha256 === after[id].approved_sha256));
+}
+
+export function maintenanceEvidenceMatches(evidence, start, final, workId) {
   const required = ["provider_observation_bound", "source_versions_bound",
+    "provider_runs_bound", "provider_auxiliary_bound",
     "summary_results_bound", "ledger_changes_bound", "protected_rows_unchanged"];
-  return isRecord(evidence) && isRecord(evidence.checks) &&
+  return typeof workId === "string" && workId !== "" &&
+    isRecord(evidence) && isRecord(evidence.checks) &&
     required.every(key => evidence.checks[key] === true) &&
     Object.values(evidence.checks).every(value => value === true) &&
+    isRecord(start?.tables?.ledger_entries) && isRecord(final?.tables?.ledger_entries) &&
     evidence.target_work_id === workId && evidence.start_at === start.at && evidence.final_at === final.at &&
     isDeepStrictEqual(evidence.ledger_entries?.before, start.tables.ledger_entries) &&
     isDeepStrictEqual(evidence.ledger_entries?.after, final.tables.ledger_entries);
