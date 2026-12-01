@@ -677,6 +677,8 @@ run 内部每个 step 仍独立 gate。
 
 这些表不把 bounded run 升格为 durable `LongRunTask`。CP5 的重启恢复语义由 durable `AgentRun` + `LongRunTask` checkpoint 共同承担。
 
+**B87 R08 U3-C（2026-12-02）**：正式 `artifact_created` / `turn_result_ready` 在交付事务已取得 Interaction 身份后，将同一 `TurnResult.interaction_id` 投影为事件 payload 的 `interaction_id`。持久化和 Channel 作者安全边界继续剥离嵌套结果，保留该真实身份及 run/sequence；HTTP activity、重连与实时事件消费同一事实。不得生成第二个交付 ID、以时间或正文猜匹配。当前运行末段由一个真实锚点消费；未取得精确交付身份时不伪造历史分段，未载入的正式结果保留其原事件归属。失败/取消仍由运行状态权威决定，不以事件/候选出现推断终态。
+
 ## 9. Channel Protocol
 
 Agent 路径新增：

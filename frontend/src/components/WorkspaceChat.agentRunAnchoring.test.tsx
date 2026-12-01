@@ -8,7 +8,7 @@ import {
   messageAnchorsAgentRun,
   selectAgentRunActivitySummary,
   shouldHydrateStandaloneAgentRun,
-  shouldRenderAnchoredAgentRunStatus,
+  runActivityTailIndex,
   shouldRenderRecoverableAgentRunDock,
   shouldRenderStandaloneAgentRunStatus,
   shouldRenderUserAgentRunPlaceholder,
@@ -337,11 +337,18 @@ describe("WorkspaceChat AgentRun message anchoring", () => {
     };
 
     expect(
-      shouldRenderAnchoredAgentRunStatus(run, {
-        agentRunIdsRenderedInTurns: new Set(["run_11"]),
-        messageIsLatest: true,
-      }),
-    ).toBe(true);
+      runActivityTailIndex(
+        [
+          {
+            role: "assistant",
+            text: "早先交付",
+            turnResult: turnResult({ agent_run: { run_id: run.run_id } }),
+          },
+          { role: "user", text: "继续调整", agentRunId: run.run_id },
+        ],
+        run,
+      ),
+    ).toBe(1);
   });
 
   it("keeps an anchored completed run under the latest user message as the current position anchor", () => {
@@ -354,11 +361,18 @@ describe("WorkspaceChat AgentRun message anchoring", () => {
     };
 
     expect(
-      shouldRenderAnchoredAgentRunStatus(run, {
-        agentRunIdsRenderedInTurns: new Set(["run_12"]),
-        messageIsLatest: true,
-      }),
-    ).toBe(true);
+      runActivityTailIndex(
+        [
+          {
+            role: "assistant",
+            text: "早先交付",
+            turnResult: turnResult({ agent_run: { run_id: run.run_id } }),
+          },
+          { role: "user", text: "最新位置", agentRunId: run.run_id },
+        ],
+        run,
+      ),
+    ).toBe(1);
   });
 
   it("does not duplicate an anchored completed run under an older user message", () => {
@@ -371,11 +385,28 @@ describe("WorkspaceChat AgentRun message anchoring", () => {
     };
 
     expect(
-      shouldRenderAnchoredAgentRunStatus(run, {
-        agentRunIdsRenderedInTurns: new Set(["run_13"]),
-        messageIsLatest: false,
-      }),
-    ).toBe(false);
+      runActivityTailIndex(
+        [
+          { role: "user", text: "开始创作", turnId: run.parent_turn_ref },
+          {
+            role: "assistant",
+            text: "第一次交付",
+            turnResult: turnResult({ agent_run: { run_id: run.run_id } }),
+          },
+          {
+            role: "assistant",
+            text: "第二次交付",
+            turnResult: turnResult({ agent_run: { run_id: run.run_id } }),
+          },
+          {
+            role: "assistant",
+            text: "无关运行",
+            turnResult: turnResult({ agent_run: { run_id: "other" } }),
+          },
+        ],
+        run,
+      ),
+    ).toBe(2);
   });
 
   it("renders the current active run at the bottom when the latest user message is not its anchor", () => {

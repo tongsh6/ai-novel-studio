@@ -145,6 +145,7 @@ import {
   agentRunProseStream,
   agentRunReasoningFlow,
   shouldShowAgentRunDialogueStatus,
+  partitionAgentRunActivity,
   agentRunEventsFor,
   isAgentEventData,
   mergeAgentRunEvents,
@@ -177,13 +178,7 @@ import {
   type ProviderId,
 } from "../lib/modelProvider";
 import { displayName } from "../lib/authorVisible";
-import {
-  BUTTON,
-  CARD,
-  TRACE,
-  WORKBENCH,
-  candidateContinuationText,
-} from "../lib/copy";
+import { BUTTON, CARD, TRACE, WORKBENCH, candidateContinuationText } from "../lib/copy";
 import { installDetailsDismiss } from "../lib/popoverDismiss";
 import {
   artifactIdsRenderedInCards,
@@ -217,10 +212,10 @@ import {
   bindAgentRunAckToUserMessage,
   mergeAgentRunRuntimeState,
   messageAnchorsAgentRun,
+  runActivityTailIndex,
   qualityRevisionArtifactRole,
   selectAgentRunActivitySummary,
   shouldHydrateStandaloneAgentRun,
-  shouldRenderAnchoredAgentRunStatus,
   shouldRenderStandaloneAgentRunStatus,
   shouldRenderUserAgentRunPlaceholder,
   standaloneAgentRunActivityTurn,
@@ -560,6 +555,8 @@ const TRANSCRIPT_COMPACTION_COPY: TranscriptCompactionCopy = {
 interface AgentRunDialogueFlowProps {
   run: AgentRunStateData | null;
   events: AgentEventData[];
+  settledDelivery?: boolean;
+  statusEvents?: AgentEventData[];
   preparing?: boolean;
   // 46§9.4 进度行：待采纳草稿总字数（由调用方从 adoption_state 计算；无产物为 null）。
   draftCharCount?: number | null;
@@ -571,6 +568,8 @@ interface AgentRunDialogueFlowProps {
 export function AgentRunDialogueFlow({
   run,
   events,
+  settledDelivery = false,
+  statusEvents = events,
   preparing = false,
   draftCharCount = null,
   deliveredResults = [],
@@ -580,10 +579,22 @@ export function AgentRunDialogueFlow({
   const [compactionExpanded, setCompactionExpanded] = useState(false);
   const compactionView = transcriptCompactionView(events);
   const compactionHistoryTarget = compactionView?.historyTarget;
-  const elapsedSeconds = useAgentRunElapsedSeconds(run?.status, events);
-  const reasoningFlow = agentRunReasoningFlow(events, deliveredResults);
-  const proseStream = agentRunProseStream(events, run?.status ?? null, deliveredResults);
-  const visibleNarrativeEvents = reasoningFlow.narrativeEvents;
+  const elapsedSeconds = useAgentRunElapsedSeconds(
+    settledDelivery ? undefined : run?.status,
+    statusEvents,
+  );
+  // Narrative source ownership is run-wide even when its presentation is
+  // split into delivery segments. Never deduplicate only within a segment.
+  const statusFlow = agentRunReasoningFlow(statusEvents, deliveredResults);
+  const proseStream = agentRunProseStream(
+    events,
+    settledDelivery ? undefined : (run?.status ?? null),
+    deliveredResults,
+  );
+  const sequences = new Set(events.map((event) => event.sequence));
+  const visibleNarrativeEvents = statusFlow.narrativeEvents.filter((event) =>
+    sequences.has(event.sequence),
+  );
   const statusTone = agenticLoopStatusTone(run);
   const statusLabel =
     run &&
@@ -595,11 +606,11 @@ export function AgentRunDialogueFlow({
   // 步数以运行时事实（completed_step_refs）为准——计划面板的步骤状态是事件快照，
   // 完成态下可能落后于真实进度，不能作为计数来源（避免假计数）。
   const totalStepCount = Math.max(
-    reasoningFlow.planSteps.length,
+    statusFlow.planSteps.length,
     run?.current_activity?.total_steps ?? 0,
   );
   const rawCompletedSteps = Math.max(
-    reasoningFlow.planSteps.filter((step) => step.status === "done").length,
+    statusFlow.planSteps.filter((step) => step.status === "done").length,
     run?.completed_step_refs?.length ?? 0,
     run?.current_activity?.completed_steps ?? 0,
   );
@@ -610,8 +621,8 @@ export function AgentRunDialogueFlow({
     status: run?.status,
     runMode: run?.run_mode,
     triggerKind: run?.trigger?.kind,
-    narrativeCount: visibleNarrativeEvents.length,
-    planStepCount: reasoningFlow.planSteps.length,
+    narrativeCount: statusFlow.narrativeEvents.length,
+    planStepCount: statusFlow.planSteps.length,
     pendingArtifactCount,
     draftCharCount,
   });
@@ -629,33 +640,34 @@ export function AgentRunDialogueFlow({
   const runIsTerminal = run !== null && TERMINAL_AGENT_RUN_STATUSES.has(run.status);
   const runIsPaused = run?.status === "paused";
   const runIsAwaitingAuthor = run?.status === "awaiting_author";
-  const activityKind = runIsTerminal ? null : activeToolActivity(events);
+  const activityKind = runIsTerminal || settledDelivery ? null : activeToolActivity(statusEvents);
   const isQualityRevisionRun =
     run?.trigger?.kind === "author_action" && run.trigger.action_type === "revise_from_findings";
-  const activityText = runIsTerminal
-    ? null
-    : runIsPaused
-      ? isQualityRevisionRun
-        ? WORKBENCH.qualityRevisionPausedActivity
-        : WORKBENCH.agentRunPausedActivity
-      : runIsAwaitingAuthor
-        ? awaitingAuthorActivityText(events)
-        : activityKind === "reviewing"
-          ? WORKBENCH.agenticLoopActivityReviewing
-          : isQualityRevisionRun
-            ? WORKBENCH.qualityRevisionActivity
-            : activityKind === "reading"
-              ? WORKBENCH.agenticLoopActivityReading
-              : activityKind === "drafting"
-                ? WORKBENCH.agenticLoopActivityDrafting
-                : activityKind === "reasoning"
-                  ? WORKBENCH.agenticLoopActivityReasoning
-                  : activityKind === "working"
-                    ? WORKBENCH.agenticLoopActivityWorking
-                    : null;
+  const activityText =
+    runIsTerminal || settledDelivery
+      ? null
+      : runIsPaused
+        ? isQualityRevisionRun
+          ? WORKBENCH.qualityRevisionPausedActivity
+          : WORKBENCH.agentRunPausedActivity
+        : runIsAwaitingAuthor
+          ? awaitingAuthorActivityText(statusEvents)
+          : activityKind === "reviewing"
+            ? WORKBENCH.agenticLoopActivityReviewing
+            : isQualityRevisionRun
+              ? WORKBENCH.qualityRevisionActivity
+              : activityKind === "reading"
+                ? WORKBENCH.agenticLoopActivityReading
+                : activityKind === "drafting"
+                  ? WORKBENCH.agenticLoopActivityDrafting
+                  : activityKind === "reasoning"
+                    ? WORKBENCH.agenticLoopActivityReasoning
+                    : activityKind === "working"
+                      ? WORKBENCH.agenticLoopActivityWorking
+                      : null;
   // 非终态的状态、结构进度和控制统一由底部控制坞承担；对话工作回合只讲
   // 当前语义活动，避免和控制坞逐字重复“状态 · 任务 · 第 n/m 步”。
-  const showDialogueStatusMeta = showStatusMeta && (preparing || runIsTerminal);
+  const showDialogueStatusMeta = !settledDelivery && showStatusMeta && (preparing || runIsTerminal);
   const activityHasMotion = run === null || MOTION_AGENT_RUN_STATUSES.has(run.status);
 
   if (
@@ -687,7 +699,9 @@ export function AgentRunDialogueFlow({
             >
               <MarkdownText
                 text={event.narrative}
-                streaming={event.streaming === true && run?.status === "running"}
+                streaming={
+                  !settledDelivery && event.streaming === true && run?.status === "running"
+                }
               />
             </div>
           ))}
@@ -2278,6 +2292,24 @@ export function WorkspaceChat() {
       hasMessageAnchor: latestAgentRunHasMessageAnchor,
     },
   );
+  const activityPartitions = useMemo(
+    () =>
+      new Map(
+        [...new Set(agentEvents.map((event) => event.run_ref))].map((runId) => [
+          runId,
+          partitionAgentRunActivity(agentEvents, runId),
+        ]),
+      ),
+    [agentEvents],
+  );
+  const standaloneRunId = shouldRenderStandaloneAgentRun ? latestAgentRun?.run_id : null;
+  function ownsActivityTail(run: AgentRunStateData | null, index: number): boolean {
+    return (
+      run !== null &&
+      run.run_id !== standaloneRunId &&
+      runActivityTailIndex(messages, run) === index
+    );
+  }
   const agentRunInputPresentation = buildAgentRunInputPresentation(
     agentRunInputDecision,
     visibleAgentRuns,
@@ -5000,13 +5032,7 @@ export function WorkspaceChat() {
                 msg.role === "user" && msg.clientMessageId
                   ? (pendingAgentRunAnchors[msg.clientMessageId] ?? null)
                   : null;
-              const shouldRenderAnchoredAgentRun = shouldRenderAnchoredAgentRunStatus(
-                anchoredAgentRun,
-                {
-                  agentRunIdsRenderedInTurns,
-                  messageIsLatest: i === messages.length - 1,
-                },
-              );
+              const shouldRenderAnchoredAgentRun = ownsActivityTail(anchoredAgentRun, i);
               const shouldRenderPendingAgentRun = shouldRenderUserAgentRunPlaceholder(msg, {
                 anchoredRun: anchoredAgentRun,
                 agentRunIdsRenderedInTurns,
@@ -5038,6 +5064,17 @@ export function WorkspaceChat() {
                 ? agentRunActivityEventsFor(messageAgentRunId)
                 : [];
               const messageKey = messageRenderKey(msg, i);
+              const activityPartition = messageAgentRunId
+                ? activityPartitions.get(messageAgentRunId)
+                : undefined;
+              const deliveryIdentity = msg.turnResult?.interaction_id ?? msg.interactionId;
+              const deliveryEvents = deliveryIdentity
+                ? (activityPartition?.deliveries.get(deliveryIdentity) ?? [])
+                : [];
+              const messageOwnsTail = ownsActivityTail(messageAgentRun, i);
+              // A result may arrive before its correlated event. Keep the unpartitioned
+              // process together before that result, without inventing a boundary.
+              const tailBeforeResult = messageOwnsTail && deliveryEvents.length === 0;
 
               return (
                 <Fragment key={messageKey}>
@@ -5068,17 +5105,25 @@ export function WorkspaceChat() {
                           </div>
                         ) : null;
                       })()}
-                    {msg.role === "assistant" && messageAgentRun && (
-                      <AgentRunDialogueFlow
-                        run={messageAgentRun}
-                        events={messageAgentRunEvents}
-                        draftCharCount={pendingDraftCharCount(msg.turnResult)}
-                        deliveredResults={deliveredResults}
-                        onOpenHistory={(target) => {
-                          void handleOpenHistoryTurn(target);
-                        }}
-                      />
-                    )}
+                    {msg.role === "assistant" &&
+                      messageAgentRun &&
+                      (deliveryEvents.length > 0 || tailBeforeResult) && (
+                        <AgentRunDialogueFlow
+                          run={messageAgentRun}
+                          events={
+                            tailBeforeResult ? (activityPartition?.tail ?? []) : deliveryEvents
+                          }
+                          settledDelivery={!tailBeforeResult}
+                          statusEvents={messageAgentRunEvents}
+                          draftCharCount={
+                            tailBeforeResult ? pendingDraftCharCount(msg.turnResult) : null
+                          }
+                          deliveredResults={deliveredResults}
+                          onOpenHistory={(target) => {
+                            void handleOpenHistoryTurn(target);
+                          }}
+                        />
+                      )}
 
                     {msg.role === "assistant" && msg.turnResult?.author_question ? (
                       <AuthorQuestionRecord question={msg.turnResult.author_question} />
@@ -5441,25 +5486,44 @@ export function WorkspaceChat() {
                           </div>
                         );
                       })()}
+                    {msg.role === "assistant" &&
+                      messageAgentRun &&
+                      messageOwnsTail &&
+                      !tailBeforeResult && (
+                        <AgentRunDialogueFlow
+                          run={messageAgentRun}
+                          events={activityPartition?.tail ?? []}
+                          statusEvents={messageAgentRunEvents}
+                          draftCharCount={pendingDraftCharCount(msg.turnResult)}
+                          deliveredResults={deliveredResults}
+                          onOpenHistory={(target) => {
+                            void handleOpenHistoryTurn(target);
+                          }}
+                        />
+                      )}
                   </div>
                   {actionTriggeredAgentRun && (
                     <div className={styles.authorActionRunChain}>
                       <AuthorActionReceipt run={actionTriggeredAgentRun} />
-                      {!actionTriggeredRunHasResult && (
-                        <div className={styles.assistantMsg}>
-                          <div className={styles.role}>
-                            {assistantRoleLabel("assistant", assistantDisplayName)}
+                      {!actionTriggeredRunHasResult &&
+                        ownsActivityTail(actionTriggeredAgentRun, i) && (
+                          <div className={styles.assistantMsg}>
+                            <div className={styles.role}>
+                              {assistantRoleLabel("assistant", assistantDisplayName)}
+                            </div>
+                            <AgentRunDialogueFlow
+                              run={actionTriggeredAgentRun}
+                              events={
+                                activityPartitions.get(actionTriggeredAgentRun.run_id)?.tail ?? []
+                              }
+                              statusEvents={actionTriggeredAgentRunEvents}
+                              deliveredResults={deliveredResults}
+                              onOpenHistory={(target) => {
+                                void handleOpenHistoryTurn(target);
+                              }}
+                            />
                           </div>
-                          <AgentRunDialogueFlow
-                            run={actionTriggeredAgentRun}
-                            events={actionTriggeredAgentRunEvents}
-                            deliveredResults={deliveredResults}
-                            onOpenHistory={(target) => {
-                              void handleOpenHistoryTurn(target);
-                            }}
-                          />
-                        </div>
-                      )}
+                        )}
                     </div>
                   )}
                   {shouldRenderAnchoredAgentRun && (
@@ -5469,7 +5533,12 @@ export function WorkspaceChat() {
                       </div>
                       <AgentRunDialogueFlow
                         run={anchoredAgentRun}
-                        events={anchoredAgentRunEvents}
+                        events={
+                          anchoredAgentRun
+                            ? (activityPartitions.get(anchoredAgentRun.run_id)?.tail ?? [])
+                            : []
+                        }
+                        statusEvents={anchoredAgentRunEvents}
                         deliveredResults={deliveredResults}
                         onOpenHistory={(target) => {
                           void handleOpenHistoryTurn(target);
@@ -5496,7 +5565,12 @@ export function WorkspaceChat() {
                 </div>
                 <AgentRunDialogueFlow
                   run={latestAgentRun}
-                  events={latestAgentRunEvents}
+                  events={
+                    latestAgentRun
+                      ? (activityPartitions.get(latestAgentRun.run_id)?.tail ?? [])
+                      : []
+                  }
+                  statusEvents={latestAgentRunEvents}
                   deliveredResults={deliveredResults}
                 />
               </div>

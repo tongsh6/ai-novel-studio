@@ -273,6 +273,18 @@ export function messageAnchorsAgentRun(
   );
 }
 
+/** The run's unconsumed activity has exactly one visible message anchor. */
+export function runActivityTailIndex(
+  messages: readonly AgentRunAnchorMessage<AgentRunAnchorTurnResult>[],
+  run: AgentRunAnchorState,
+): number {
+  return messages.findLastIndex(
+    (message) =>
+      turnResultAgentRunId(message.turnResult) === run.run_id ||
+      messageAnchorsAgentRun(message, run),
+  );
+}
+
 export function shouldRenderUserAgentRunPlaceholder(
   message: AgentRunAnchorMessage,
   opts: {
@@ -287,21 +299,6 @@ export function shouldRenderUserAgentRunPlaceholder(
 
   const agentRunId = normalizedString(message.agentRunId);
   return agentRunId !== null && !opts.agentRunIdsRenderedInTurns.has(agentRunId);
-}
-
-export function shouldRenderAnchoredAgentRunStatus<
-  Run extends AgentRunAnchorState & AgentRunRuntimeStateLike,
->(
-  run: Run | null,
-  opts: {
-    agentRunIdsRenderedInTurns: Set<string>;
-    messageIsLatest: boolean;
-  },
-): boolean {
-  if (run === null) return false;
-  if (!opts.agentRunIdsRenderedInTurns.has(run.run_id)) return true;
-
-  return opts.messageIsLatest;
 }
 
 export function shouldRenderStandaloneAgentRunStatus<

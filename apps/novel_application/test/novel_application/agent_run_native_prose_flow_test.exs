@@ -346,7 +346,9 @@ defmodule NovelApplication.AgentRunNativeProseFlowTest do
         interaction_store: &NovelPersistence.InteractionLifecycle.call/2
       )
 
-    NovelApplication.TestAgentEventRelay.collect_agent_events_until(:run_completed, 5_000)
+    events =
+      NovelApplication.TestAgentEventRelay.collect_agent_events_until(:run_completed, 5_000)
+
     assert {:ok, state} = AgentRunService.state(run_id)
     assert state.run.status == :completed
     assert state.run.consumed_budget.provider_calls == 8
@@ -363,6 +365,27 @@ defmodule NovelApplication.AgentRunNativeProseFlowTest do
     intermediate = Enum.find(session.pending_adoptions, &(&1.artifact_id == middle))
     final = Enum.find(session.pending_adoptions, &(&1.artifact_id == entry.artifact_id))
     assert length(Enum.uniq(Enum.map([original, intermediate, final], & &1.source_turn_ref))) == 3
+
+    deliveries =
+      for {:artifact_created, event} <- events do
+        result = event.payload.turn_result
+        assert is_binary(result.interaction_id)
+        assert event.payload.interaction_id == result.interaction_id
+        assert [artifact] = result.adoption_state.pending
+        {event.event_id, result.interaction_id, artifact.artifact_id}
+      end
+
+    assert Enum.map(deliveries, &elem(&1, 2)) == [source, middle, entry.artifact_id]
+    assert length(Enum.uniq(Enum.map(deliveries, &elem(&1, 1)))) == 3
+
+    persisted = NovelPersistence.AgentRunLog.list_events(run_id)
+
+    for {event_id, interaction_id, _artifact_id} <- deliveries do
+      assert row = Enum.find(persisted, &(&1.id == event_id))
+      assert row.payload["interaction_id"] == interaction_id
+      refute Map.has_key?(row.payload, "turn_result")
+    end
+
     assert NovelApplication.TurnInteractionService.artifact_body(original) == @new_body
     assert NovelApplication.TurnInteractionService.artifact_body(intermediate) == revised_once
 

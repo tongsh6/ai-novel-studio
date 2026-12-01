@@ -2136,7 +2136,7 @@ defmodule NovelApplication.AgentRunServer do
       "已生成待采纳候选。",
       ["artifact_created"],
       refs,
-      %{turn_result: turn_result}
+      delivery_event_payload(turn_result)
     )
   end
 
@@ -2149,11 +2149,21 @@ defmodule NovelApplication.AgentRunServer do
       "本轮回应已完成。",
       ["turn_result_ready"],
       [],
-      %{turn_result: turn_result}
+      delivery_event_payload(turn_result)
     )
   end
 
   defp maybe_emit_turn_result(state, _refs, _turn_result), do: state
+
+  # The result is already bound by the existing delivery transaction. Keep only
+  # its actual row identity beside the private result for the public event view.
+  defp delivery_event_payload(result) do
+    identity = Map.get(result, :interaction_id) || Map.get(result, "interaction_id")
+
+    if is_binary(identity) and identity != "",
+      do: %{turn_result: result, interaction_id: identity},
+      else: %{turn_result: result}
+  end
 
   defp put_interrupt(state, status) do
     %{

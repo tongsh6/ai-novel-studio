@@ -7,8 +7,73 @@ import {
   activeToolActivity,
   agentRunProseStream,
   agentRunReasoningFlow,
+  partitionAgentRunActivity,
   shouldShowAgentRunDialogueStatus,
 } from "../lib/agentRunTimeline";
+
+describe("U3-C1 formal delivery activity partition", () => {
+  const event = (
+    sequence: number,
+    type = "judgment_decided",
+    identity?: string,
+    run = "run-a",
+  ): AgentEventData => ({
+    event_id: run + ":" + sequence,
+    run_ref: run,
+    sequence,
+    event_type: type,
+    visibility: "author",
+    summary: String(sequence),
+    payload: identity === undefined ? {} : { interaction_id: identity },
+  });
+  const first = event(1);
+  const a = event(2, "artifact_created", "interaction-a");
+  const middle = event(3);
+  const b = event(4, "artifact_created", "interaction-b");
+  const last = event(5);
+  const reply = event(6, "turn_result_ready", "interaction-reply");
+  const ended = event(7, "run_completed");
+  it("uses real delivery identities to order three distinct results and a single tail", () => {
+    const partition = partitionAgentRunActivity(
+      [
+        ended,
+        b,
+        first,
+        reply,
+        a,
+        last,
+        middle,
+        b,
+        event(3, "judgment_decided", undefined, "run-other"),
+      ],
+      "run-a",
+    );
+    expect([...partition.deliveries]).toEqual([
+      ["interaction-a", [first, a]],
+      ["interaction-b", [middle, b]],
+      ["interaction-reply", [last, reply]],
+    ]);
+    expect(partition.tail).toEqual([ended]);
+    expect(
+      [...partition.deliveries.values()]
+        .flat()
+        .concat(partition.tail)
+        .map((e) => e.sequence),
+    ).toEqual([1, 2, 3, 4, 5, 6, 7]);
+  });
+  it("keeps an undelivered tail separate during autonomous revision", () => {
+    const partition = partitionAgentRunActivity([first, a, middle], "run-a");
+    expect(partition.deliveries.get("interaction-a")).toEqual([first, a]);
+    expect(partition.tail).toEqual([middle]);
+  });
+  it("does not guess a missing identity or treat arbitrary event metadata as delivery", () => {
+    const unknown = event(2, "artifact_created");
+    const unrelated = event(3, "judgment_decided", "not-a-delivery");
+    const partition = partitionAgentRunActivity([first, unknown, unrelated], "run-a");
+    expect(partition.deliveries.size).toBe(0);
+    expect(partition.tail).toEqual([first, unknown, unrelated]);
+  });
+});
 
 describe("AgentRun reasoning flow", () => {
   const contentSource = {
@@ -671,27 +736,53 @@ describe("activeToolActivity", () => {
 
   it("R08 P6 uses the actual evaluator call during the surrounding writing tool and closes it by identity", () => {
     const tool: AgentEventData = {
-      ...base, event_id: "writer-tool", sequence: 1, event_type: "tool_started",
-      visibility: "author", reason_codes: [], payload: { tool_name: "prose_writing" },
+      ...base,
+      event_id: "writer-tool",
+      sequence: 1,
+      event_type: "tool_started",
+      visibility: "author",
+      reason_codes: [],
+      payload: { tool_name: "prose_writing" },
     };
     const evaluator: AgentEventData = {
-      ...base, event_id: "eval-chunk", sequence: 2, event_type: "provider_progress",
-      reason_codes: ["provider_chunk"], payload: { provider_call_ref: "eval-call",
-        purpose: "evaluator", chunk_index: 1, chunk_content_length: 8 },
+      ...base,
+      event_id: "eval-chunk",
+      sequence: 2,
+      event_type: "provider_progress",
+      reason_codes: ["provider_chunk"],
+      payload: {
+        provider_call_ref: "eval-call",
+        purpose: "evaluator",
+        chunk_index: 1,
+        chunk_content_length: 8,
+      },
     };
     const end: AgentEventData = {
-      ...evaluator, event_id: "eval-end", sequence: 3,
-      reason_codes: ["provider_final_output"], payload: { provider_call_ref: "eval-call", purpose: "evaluator" },
+      ...evaluator,
+      event_id: "eval-end",
+      sequence: 3,
+      reason_codes: ["provider_final_output"],
+      payload: { provider_call_ref: "eval-call", purpose: "evaluator" },
     };
     // A reconnect may have missed the ephemeral started event.
     expect(activeToolActivity([tool, evaluator])).toBe("reviewing");
     expect(activeToolActivity([evaluator])).toBe("reviewing");
     expect(activeToolActivity([tool, evaluator, end])).toBe("drafting");
     expect(activeToolActivity([evaluator, end])).toBeNull();
-    expect(activeToolActivity([evaluator, end, {...evaluator, event_id: "late", sequence: 4}])).toBeNull();
-    expect(activeToolActivity([tool, evaluator, {
-      ...end, event_id: "terminal", event_type: "run_completed",
-    }])).toBeNull();
+    expect(
+      activeToolActivity([evaluator, end, { ...evaluator, event_id: "late", sequence: 4 }]),
+    ).toBeNull();
+    expect(
+      activeToolActivity([
+        tool,
+        evaluator,
+        {
+          ...end,
+          event_id: "terminal",
+          event_type: "run_completed",
+        },
+      ]),
+    ).toBeNull();
   });
 
   it("B87 探索面与分析工具映射为 reading，未知工具映射为 working 而非误报起草", () => {
@@ -777,6 +868,42 @@ describe("agentRunProseStream（正文 token 流开放）", () => {
     const empty = agentRunProseStream([event(1)] as never, "running");
     expect(empty.text).toBe("");
     expect(empty.active).toBe(false);
+  });
+
+  it("keeps a later autonomous revision preview after an earlier delivery and hides only its own delivered call", () => {
+    const later = {
+      ...event(4, "下一次修订"),
+      payload: { provider_call_ref: "call-later", author_content_delta: "下一次修订" },
+    };
+    const delivery = (callRef: string, runId = "run-prose") =>
+      ({
+        turn_id: "same-turn",
+        agent_run: { run_id: runId },
+        adoption_state: {
+          pending: [
+            {
+              artifact_id: callRef,
+              artifact_type: "prose_fragment",
+              payload: { items: [{ provider_call_ref: callRef }] },
+            },
+          ],
+          resolved: [],
+        },
+      }) as never;
+    expect(
+      agentRunProseStream([later] as never, "running", [delivery("call-earlier")]),
+    ).toMatchObject({
+      text: "下一次修订",
+      active: true,
+    });
+    expect(
+      agentRunProseStream([later] as never, "running", [delivery("call-later", "other-run")])
+        .active,
+    ).toBe(true);
+    expect(agentRunProseStream([later] as never, "running", [delivery("call-later")]).active).toBe(
+      false,
+    );
+    expect(agentRunProseStream([later] as never, "cancelled").active).toBe(false);
   });
 
   it("按最新写作调用隔离正文增量，并在候选卡交付后让位", () => {

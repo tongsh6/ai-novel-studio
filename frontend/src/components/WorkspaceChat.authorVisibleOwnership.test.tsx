@@ -423,6 +423,91 @@ describe("WorkspaceChat author-visible semantic ownership", () => {
       if (history) expect(html).toContain("历史会话");
     },
   );
+  it.each([false, true])(
+    "orders each same-run delivery and shows run-wide narrative sources once, history=%s",
+    (history) => {
+      state.history = history;
+      const runId = "run-autonomous-revision";
+      const values = ["初次正式交付。", "修订正式交付。", "最后回复。"].map((body, index) => ({
+        ...result(body, "answered", "delivery-" + index),
+        turn_id: "same-turn",
+        phase: "completed",
+        status: "completed",
+        next_action: "continue",
+        author_question: undefined,
+        agent_run: {
+          run_id: runId,
+          run_mode: "bounded",
+          status: "completed",
+          phase: "completed",
+        },
+      }));
+      const source = (id: string) => ({
+        source_type: "provider_output",
+        provider_run_ref: "prun-" + id,
+        provider_call_ref: "pcall-" + id,
+        provider_output_ref: "output-" + id,
+        source_hash: "source-" + id,
+        narrative_hash: "body-" + id,
+        source_byte_range: { start: 0, length: 42 },
+      });
+      const event = (
+        sequence: number,
+        type: string,
+        payload: Record<string, unknown>,
+      ): AgentEventData => ({
+        event_id: "event-" + sequence,
+        sequence,
+        run_ref: runId,
+        visibility: "author",
+        event_type: type,
+        summary: "",
+        payload,
+      });
+      const firstSource = source("first");
+      const events = [
+        event(1, "judgment_decided", {
+          author_narrative: "首次核对资料。",
+          author_narrative_source: firstSource,
+        }),
+        event(2, "artifact_created", { interaction_id: values[0].interaction_id }),
+        event(3, "plan_revised", {
+          author_narrative: "首次核对资料。",
+          author_narrative_source: firstSource,
+        }),
+        event(4, "judgment_decided", {
+          author_narrative: "重新核对质量反馈。",
+          author_narrative_source: source("second"),
+        }),
+        event(5, "artifact_created", { interaction_id: values[1].interaction_id }),
+        event(6, "judgment_decided", {
+          author_narrative: "核对修订后的效果。",
+          author_narrative_source: source("third"),
+        }),
+        event(7, "turn_result_ready", { interaction_id: values[2].interaction_id }),
+        event(8, "run_completed", {}),
+      ];
+      state.events = [...events].reverse();
+      const html = render(values);
+      const texts = [
+        "首次核对资料。",
+        "初次正式交付。",
+        "重新核对质量反馈。",
+        "修订正式交付。",
+        "核对修订后的效果。",
+        "最后回复。",
+      ];
+      for (const body of texts) expect(html.split(body).length - 1).toBe(1);
+      const positions = texts.map((body) => html.indexOf(body));
+      expect(positions).toEqual([...positions].sort((a, b) => a - b));
+      // When an earlier delivery is not on this history page, its narrative
+      // must not be assigned to the next visible delivery.
+      const paginated = render(values.slice(1));
+      expect(paginated).not.toContain("首次核对资料。");
+      expect(paginated).not.toContain("初次正式交付。");
+      expect(paginated.split("重新核对质量反馈。").length - 1).toBe(1);
+    },
+  );
   it("renders the accepted question once without changing either original projection", () => {
     const question = "  唯一结构化问题\n\n请确认老沈的身份。\n";
     const value = result(question);

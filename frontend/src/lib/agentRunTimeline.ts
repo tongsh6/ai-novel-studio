@@ -31,6 +31,31 @@ export function mergeAgentRunEvents(
 export function agentRunEventsFor(events: AgentEventData[], runId: string): AgentEventData[] {
   return events.filter((event) => event.run_ref === runId);
 }
+/**
+ * Activity is partitioned by the actual persisted delivery identity, not the
+ * number of assistant messages or their text. The remaining tail is owned by
+ * exactly one current anchor. Events for unloaded deliveries stay in the map.
+ */
+export function partitionAgentRunActivity(events: AgentEventData[], runId: string) {
+  const ordered = mergeAgentRunEvents([], agentRunEventsFor(events, runId));
+  const deliveries = new Map<string, AgentEventData[]>();
+  let tail: AgentEventData[] = [];
+  for (const event of ordered) {
+    tail.push(event);
+    const identity = event.payload?.interaction_id;
+    if (
+      (event.event_type === "artifact_created" || event.event_type === "turn_result_ready") &&
+      typeof identity === "string" &&
+      identity.length > 0 &&
+      !deliveries.has(identity)
+    ) {
+      deliveries.set(identity, tail);
+      tail = [];
+    }
+  }
+  return { deliveries, tail };
+}
+
 export type AgenticLoopPlanStepStatus = "pending" | "active" | "done" | "skipped";
 
 export interface AgenticLoopPlanStep {
@@ -227,7 +252,12 @@ const DRAFTING_TOOL_NAMES = new Set([
   "world_building",
 ]);
 
-export type AgenticLoopActivityKind = "drafting" | "reading" | "working" | "reasoning" | "reviewing";
+export type AgenticLoopActivityKind =
+  | "drafting"
+  | "reading"
+  | "working"
+  | "reasoning"
+  | "reviewing";
 
 // The same live call may be observed first through a chunk after reconnect.
 // An observed terminal call cannot be reopened by a late chunk.
@@ -254,8 +284,11 @@ function activeProviderCalls(ordered: AgentEventData[]): Map<string, string | nu
     }
     if (closed.has(key)) continue;
     const chunkLength = event.payload?.chunk_content_length;
-    const actualChunk = reasons.includes("provider_chunk") &&
-      typeof chunkLength === "number" && Number.isSafeInteger(chunkLength) && chunkLength > 0;
+    const actualChunk =
+      reasons.includes("provider_chunk") &&
+      typeof chunkLength === "number" &&
+      Number.isSafeInteger(chunkLength) &&
+      chunkLength > 0;
     if (reasons.includes("provider_started") || actualChunk) {
       open.set(key, stringPayloadValue(event.payload, "purpose") ?? open.get(key) ?? null);
     }
@@ -411,20 +444,25 @@ function proseStreamGroupKey(event: AgentEventData): string {
   );
 }
 
-function hasDeliveredCandidateForRun(
-  runRefs: ReadonlySet<string>,
+function hasDeliveredProseCall(
+  event: AgentEventData,
   results: ReadonlyArray<WireTurnResult>,
 ): boolean {
-  if (runRefs.size === 0 || results.length === 0) return false;
+  const callRef = rawStringPayloadValue(event.payload, "provider_call_ref");
+  if (callRef === null) return false;
+
   return results.some((result) => {
-    const runId = result.agent_run?.run_id;
-    if (!runId || !runRefs.has(runId)) return false;
-    const hasPending = (result.adoption_state?.pending?.length ?? 0) > 0;
-    const hasResolved = (result.adoption_state?.resolved?.length ?? 0) > 0;
-    const hasCandidateCard = (result.ui_cards ?? []).some(
-      (card) => card.card_type === "candidate_set",
-    );
-    return hasPending || hasResolved || hasCandidateCard;
+    if (result.agent_run?.run_id !== event.run_ref) return false;
+    return [
+      ...(result.adoption_state?.pending ?? []),
+      ...(result.adoption_state?.resolved ?? []),
+    ].some((artifact) => {
+      const items = recordValue(recordValue(artifact)?.payload)?.items;
+      return (
+        Array.isArray(items) &&
+        items.some((item) => recordValue(item)?.provider_call_ref === callRef)
+      );
+    });
   });
 }
 
@@ -443,8 +481,8 @@ export function agentRunProseStream(
     return { text: "", active: false, key: null };
   }
 
-  const runRefs = new Set(relevant.map((event) => event.run_ref));
-  if (hasDeliveredCandidateForRun(runRefs, deliveredResults)) {
+  const terminal = ["completed", "failed", "cancelled"].includes(String(runStatus ?? ""));
+  if (terminal || hasDeliveredProseCall(relevant.at(-1)!, deliveredResults)) {
     return { text: "", active: false, key: null };
   }
 
@@ -457,7 +495,6 @@ export function agentRunProseStream(
     .filter((delta): delta is string => delta !== null);
 
   const text = parts.join("");
-  const terminal = ["completed", "failed", "cancelled"].includes(String(runStatus ?? ""));
 
   return {
     text,
