@@ -213,6 +213,19 @@ export async function capturePendingItemViews(harness, {
   return views;
 }
 
+// 离屏不等于缺失：唯一归属按钮只用于滚动，实际点击必须重新定位且可见。
+async function revealOwnedButton(harness, locate) {
+  const located = locate();
+  if (located.reason !== "action_not_visible" || !located.scroll_target?.path) return located;
+  try {
+    harness.ensureInput().scrollTo(located.scroll_target.path);
+    await sleep(300);
+  } catch (error) {
+    if (!isScrollUnsupported(error)) throw error;
+  }
+  return locate();
+}
+
 async function clickScopedAction(harness, {
   itemTitle, itemBody, artifact, knownArtifacts, message, baselineAuthorCount, label, step,
 }) {
@@ -221,10 +234,10 @@ async function clickScopedAction(harness, {
     return locateScopedButton(nodes, { itemTitle, itemBody, artifact, knownArtifacts, label,
       authorBoundary: authorBoundary(nodes, message, baselineAuthorCount) });
   };
-  let located = locate();
+  let located = await revealOwnedButton(harness, locate);
   if (!located.ok) {
     await revealItem(harness, itemTitle, itemBody);
-    located = locate();
+    located = await revealOwnedButton(harness, locate);
   }
   if (!located.ok) {
     throw new Error(`pending_action_target:${located.reason}:${step}:${label}`);
@@ -303,9 +316,11 @@ async function awaitActionTurn(harness, identity, label) {
 async function openRevisionWhy(harness, {
   itemTitle, itemBody, artifact, knownArtifacts, message, baselineAuthorCount,
 }) {
-  const nodes = harness.dumpNodes();
-  const located = locateWhyButton(nodes, { itemTitle, itemBody, artifact, knownArtifacts,
-    authorBoundary: authorBoundary(nodes, message, baselineAuthorCount) });
+  const located = await revealOwnedButton(harness, () => {
+    const nodes = harness.dumpNodes();
+    return locateWhyButton(nodes, { itemTitle, itemBody, artifact, knownArtifacts,
+      authorBoundary: authorBoundary(nodes, message, baselineAuthorCount) });
+  });
   if (!located.ok) throw new Error(`pending_why_target:${located.reason}`);
   await harness.runStep("maintenance", "open_why", () => harness.safeClick(located.button, "b71:why"));
   return harness.runStep("maintenance", "why_visible", () =>

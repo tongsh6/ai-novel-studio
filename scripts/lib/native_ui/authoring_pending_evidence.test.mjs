@@ -974,7 +974,11 @@ test("真实扁平 AX 树：源稿动作按自身消息块命中，离屏 Why �
   assert.equal(accept.button.path, "0/0/0/0/0/21");
   assert.equal(accept.scope_path, "0/0/0/0/0/12");
   assert.equal(locateScopedButton(FLAT_NODES, { ...source, label: "不保存" }).button.path, "0/0/0/0/0/22");
-  assert.equal(locateWhyButton(FLAT_NODES, source).reason, "action_not_visible");
+  const hidden = locateWhyButton(FLAT_NODES, source);
+  assert.equal(hidden.reason, "action_not_visible");
+  assert.equal(hidden.ok, false);
+  assert(hidden.scroll_target?.title === "为什么");
+  assert.equal(hidden.button, undefined, "offscreen target must not be returned as clickable");
 });
 
 test("真实扁平 AX 树：删掉自身动作后在当前块失败，不上升到旧候选唯一按钮", () => {

@@ -305,7 +305,7 @@ function selectedButton(buttons, scopePath, itemScopePath) {
   if (buttons.length === 0) return { ok: false, reason: "action_missing" };
   if (buttons.length > 1) return { ok: false, reason: "action_ambiguous", count: buttons.length };
   if (buttons[0].enabled === false) return { ok: false, reason: "action_disabled" };
-  if (!isVisible(buttons[0])) return { ok: false, reason: "action_not_visible" };
+  if (!isVisible(buttons[0])) return { ok: false, reason: "action_not_visible", scroll_target: buttons[0] };
   return { ok: true, button: buttons[0], scope_path: scopePath, item_path: itemScopePath };
 }
 
