@@ -16,12 +16,12 @@ defmodule NovelApplication.ExplorationService do
   """
 
   alias NovelApplication.{
-    AuthorContentRegistration,
     ChapterDisplay,
     ChapterListBudget,
     MemoryManagementService,
     ReadingProjectionService,
     SessionMessageRead,
+    TurnInteractionService,
     WorkArchiveService
   }
 
@@ -274,7 +274,7 @@ defmodule NovelApplication.ExplorationService do
         matched_count: length(matches),
         offset: offset,
         next_offset: next_offset,
-        items: Enum.map(page, &adoption_observation/1)
+        items: Enum.map(page, &TurnInteractionService.adoption_summary/1)
       }
 
       coverage =
@@ -317,7 +317,7 @@ defmodule NovelApplication.ExplorationService do
     with entry when not is_nil(entry) <- entry,
          {:ok, page} <-
            source_page(
-             NovelApplication.TurnInteractionService.artifact_body(entry),
+             TurnInteractionService.artifact_body(entry),
              offset,
              :adoption_offset_out_of_range
            ) do
@@ -327,7 +327,7 @@ defmodule NovelApplication.ExplorationService do
        observation("session_adoptions", query, page.text, [ref],
          clip: false,
          outcome: page.outcome,
-         facts: %{artifact: adoption_observation(entry)},
+         facts: %{artifact: TurnInteractionService.adoption_summary(entry)},
          extra:
            Map.merge(Map.drop(page, [:text, :range, :outcome]), %{
              versions: %{},
@@ -349,23 +349,6 @@ defmodule NovelApplication.ExplorationService do
 
   defp adoption_matches?(entry, query) do
     String.contains?(String.downcase(Jason.encode!(entry)), String.downcase(query))
-  end
-
-  defp adoption_observation(entry) do
-    payload = entry["payload"] || %{}
-    item = List.first(payload["items"] || []) || %{}
-
-    %{
-      artifact_ref: entry["artifact_id"],
-      status: entry["adoption_status"],
-      artifact_type: entry["artifact_type"],
-      source_turn_ref: entry["source_turn_ref"],
-      source_ref: AuthorContentRegistration.author_source_ref(entry),
-      content_source_ref: entry["source_tool_result_ref"],
-      title: String.slice(to_string(payload["summary"] || item["title"] || ""), 0, 100),
-      revision_of: payload["revision_of"],
-      available_operations: NovelApplication.PendingArtifactWorkflow.operations(entry)
-    }
   end
 
   # ── prose_search ──

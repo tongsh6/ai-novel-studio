@@ -350,20 +350,27 @@ defmodule NovelApplication.TurnInteractionService do
     |> Enum.map(&adoption_summary/1)
   end
 
-  defp adoption_summary(entry) do
+  @doc "同一会话候选的唯一定位摘要；Scope 与按需读取共用，不持久化第二份状态。"
+  def adoption_summary(entry) do
     payload = value(entry, :payload) || %{}
 
     %{
       artifact_ref: value(entry, :artifact_id),
       status: value(entry, :adoption_status),
       artifact_type: value(entry, :artifact_type),
+      source_turn_ref: value(entry, :source_turn_ref),
       source_ref: AuthorContentRegistration.author_source_ref(entry),
       content_source_ref: value(entry, :source_tool_result_ref),
+      target_chapter_ref:
+        value(entry, :target_chapter_ref) || value(payload, :target_chapter_ref),
       revision_of: value(payload, :revision_of),
       available_operations: NovelApplication.PendingArtifactWorkflow.operations(entry),
-      title: value(payload, :summary) || first_title(payload)
+      title: preview_title(value(payload, :summary) || first_title(payload))
     }
   end
+
+  defp preview_title(title) when is_binary(title), do: String.slice(title, 0, 100)
+  defp preview_title(_title), do: nil
 
   defp first_title(payload) do
     case value(payload, :items) do

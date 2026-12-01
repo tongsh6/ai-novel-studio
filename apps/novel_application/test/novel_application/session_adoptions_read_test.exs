@@ -131,6 +131,107 @@ defmodule NovelApplication.SessionAdoptionsReadTest do
              ExplorationService.run(work.id, "session_adoptions", "", session.id)
   end
 
+  test "同章不同候选保留各自真实交付轮与章关系，Scope、目录及详情一致" do
+    {:ok, work} = WorkService.create(%{title: "候选对象关系"})
+    {:ok, session} = NovelPersistence.WorkSessionRepo.ensure_active_for_work(work.id)
+    chapter = "chapter:shared-chapter"
+
+    entries = [
+      {"candidate-a", "delivery-a", "TENTATIVE", :pending, nil},
+      {"candidate-b", "delivery-b", "TENTATIVE", :pending, "candidate-a"},
+      {"accepted-c", "delivery-c", "ACCEPTED", :resolved, nil}
+    ]
+
+    for {ref, delivery, status, state, revision} <- entries do
+      record_candidate(
+        work.id,
+        session.id,
+        delivery,
+        %{
+          artifact_id: ref,
+          artifact_type: "prose_fragment",
+          adoption_status: status,
+          source_tool_result_ref: "tool-result:" <> ref,
+          target_chapter_ref: chapter,
+          payload: %{
+            revision_of: revision,
+            items: [%{title: "同章同名", body: "独有正文-" <> ref}]
+          }
+        },
+        state
+      )
+    end
+
+    state = NovelPersistence.InteractionLifecycle.context(work.id, session.id)
+    facts = NovelApplication.TurnInteractionService.context_payload(state)
+    assert length(facts.pending_adoptions) == 2
+    assert length(facts.resolved_adoptions) == 1
+    assert {:ok, directory} = ExplorationService.run(work.id, "session_adoptions", "", session.id)
+    summaries = facts.pending_adoptions ++ facts.resolved_adoptions
+    scope_entries = Map.new(summaries, &{&1.artifact_ref, &1})
+
+    directory_entries =
+      Map.new(Jason.decode!(directory.summary)["items"], &{&1["artifact_ref"], &1})
+
+    for {ref, delivery, status, _state, revision} <- entries do
+      summary = Map.fetch!(scope_entries, ref)
+      assert summary.source_turn_ref == delivery
+      assert summary.content_source_ref == "tool-result:" <> ref
+      assert summary.source_ref == "tool-result:" <> ref
+      assert summary.target_chapter_ref == chapter
+      assert summary.status == status
+      assert summary.revision_of == revision
+      assert Jason.decode!(Jason.encode!(summary)) == Map.fetch!(directory_entries, ref)
+
+      assert {:ok, detail} =
+               ExplorationService.run(
+                 work.id,
+                 "session_adoptions",
+                 Jason.encode!(%{artifact_ref: ref, offset: 0}),
+                 session.id
+               )
+
+      assert detail.facts.artifact == summary
+      assert detail.summary == "独有正文-" <> ref
+      assert detail.refs == [ref]
+
+      assert summary.available_operations ==
+               if(status == "TENTATIVE",
+                 do: ["revise_pending_artifact", "discard_pending_artifact"],
+                 else: ["revise_adopted_content"]
+               )
+    end
+
+    refute directory.summary =~ "独有正文-"
+    refute Jason.encode!(facts) =~ "独有正文-"
+    assert NovelPersistence.InteractionLifecycle.context(work.id, session.id) == state
+  end
+
+  test "共同定位摘要限制标题预览长度，不伪造缺失来源或章关系" do
+    title = String.duplicate("灯楼", 60)
+
+    entry = %{
+      artifact_id: "candidate-no-source",
+      artifact_type: "prose_fragment",
+      adoption_status: "TENTATIVE",
+      payload: %{items: [%{title: title, body: "实际正文"}]}
+    }
+
+    summary = NovelApplication.TurnInteractionService.adoption_summary(entry)
+    assert summary.title == String.slice(title, 0, 100)
+    assert summary.source_turn_ref == nil
+    assert summary.source_ref == nil
+    assert summary.content_source_ref == nil
+    assert summary.target_chapter_ref == nil
+    assert summary.revision_of == nil
+
+    assert NovelApplication.TurnInteractionService.adoption_summary(
+             put_in(entry.payload[:target_chapter_ref], "chapter:bound")
+           ).target_chapter_ref == "chapter:bound"
+
+    assert NovelApplication.TurnInteractionService.artifact_body(entry) == "实际正文"
+  end
+
   @tag :r05_exploration
   test "候选正文逐页保持原字节和来源，目录不能冒充全文或改变采纳状态" do
     {:ok, work} = WorkService.create(%{title: "候选全文"})
