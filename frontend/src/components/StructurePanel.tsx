@@ -90,12 +90,9 @@ interface Props {
     actionType: StructurePanelArtifactAction,
   ) => StructurePanelActionState;
   onArtifactAction: (artifact: ArtifactEntry, actionType: StructurePanelArtifactAction) => void;
-  onStartPlanning: () => void;
-  onCreateCharacter: () => void;
+  onPrepareGoal: (prompt: string) => void;
   onDraftChapter: (chapter: TocChapter) => void;
-  onNewForeshadowing: () => void;
-  onNewRule: () => void;
-  onNewAction: (prompt: string) => void;
+  onFindingRevision: (prompt: string) => void;
   /** CP4c rail 同步：面板侧审读待处置数变化时通知父级（裁决无 turn_result 广播） */
   onReviewPendingChange?: (count: number) => void;
 }
@@ -378,12 +375,9 @@ export function StructurePanel({
   pendingAdoptions,
   getArtifactActionState,
   onArtifactAction,
-  onStartPlanning,
-  onCreateCharacter,
+  onPrepareGoal,
   onDraftChapter,
-  onNewForeshadowing,
-  onNewRule,
-  onNewAction,
+  onFindingRevision,
   onReviewPendingChange,
 }: Props) {
   const [activeTab, setActiveTab] = useState<TabType>(
@@ -1204,10 +1198,10 @@ export function StructurePanel({
             : prev,
         );
         if (disposition === "revise_design") {
-          onNewAction(STRUCTURE_PANEL.ledger.reviseDesignPrompt(finding.signal));
+          onFindingRevision(STRUCTURE_PANEL.ledger.reviseDesignPrompt(finding.signal));
         }
         if (disposition === "revise_prose") {
-          onNewAction(STRUCTURE_PANEL.ledger.reviseProsePrompt(finding.signal));
+          onFindingRevision(STRUCTURE_PANEL.ledger.reviseProsePrompt(finding.signal));
         }
       })
       .catch(() => {
@@ -1554,7 +1548,7 @@ export function StructurePanel({
                   <button
                     className={styles.btnSecondary}
                     disabled={!hasWork}
-                    onClick={() => onNewAction(STRUCTURE_PANEL.profile.revisePrompt)}
+                    onClick={() => onPrepareGoal(STRUCTURE_PANEL.profile.revisePrompt)}
                   >
                     {STRUCTURE_PANEL.profile.reviseLabel}
                   </button>
@@ -1641,8 +1635,7 @@ export function StructurePanel({
                   <button
                     className={styles.btnSecondary}
                     onClick={() => {
-                      onNewForeshadowing();
-                      onClose();
+                      onPrepareGoal(STRUCTURE_PANEL.newForeshadowingPrompt);
                     }}
                   >
                     {STRUCTURE_PANEL.newForeshadowing}
@@ -1690,8 +1683,7 @@ export function StructurePanel({
                 description={STRUCTURE_PANEL.foreshadowingEmptyDesc}
                 actionLabel={STRUCTURE_PANEL.newForeshadowing}
                 onAction={() => {
-                  onNewForeshadowing();
-                  onClose();
+                  onPrepareGoal(STRUCTURE_PANEL.newForeshadowingPrompt);
                 }}
               />
             )}
@@ -1776,8 +1768,7 @@ export function StructurePanel({
                 actionLabel={STRUCTURE_PANEL.startPlanning}
                 actionVariant="secondary"
                 onAction={() => {
-                  onStartPlanning();
-                  onClose();
+                  onPrepareGoal(STRUCTURE_PANEL.startPlanningPrompt);
                 }}
               />
             ) : null}
@@ -1805,8 +1796,7 @@ export function StructurePanel({
                   <button
                     className={styles.btnSecondary}
                     onClick={() => {
-                      onCreateCharacter();
-                      onClose();
+                      onPrepareGoal(STRUCTURE_PANEL.createCharacterPrompt);
                     }}
                   >
                     {STRUCTURE_PANEL.createCharacter}
@@ -1858,8 +1848,7 @@ export function StructurePanel({
                 }
                 actionLabel={STRUCTURE_PANEL.createCharacter}
                 onAction={() => {
-                  onCreateCharacter();
-                  onClose();
+                  onPrepareGoal(STRUCTURE_PANEL.createCharacterPrompt);
                 }}
               />
             ) : null}
@@ -1979,8 +1968,7 @@ export function StructurePanel({
                   <button
                     className={styles.btnSecondary}
                     onClick={() => {
-                      onNewRule();
-                      onClose();
+                      onPrepareGoal(STRUCTURE_PANEL.newRulePrompt);
                     }}
                   >
                     {STRUCTURE_PANEL.newRule}
@@ -2020,8 +2008,7 @@ export function StructurePanel({
                 description={STRUCTURE_PANEL.ruleEmptyDesc}
                 actionLabel={STRUCTURE_PANEL.newRule}
                 onAction={() => {
-                  onNewRule();
-                  onClose();
+                  onPrepareGoal(STRUCTURE_PANEL.newRulePrompt);
                 }}
               />
             ) : null}
@@ -2274,7 +2261,7 @@ export function StructurePanel({
                   .catch(() => setLedgerActionError(STRUCTURE_PANEL.ledger.reviewStartFailed));
                 return;
               }
-              onNewAction(footerAction.prompt);
+              onPrepareGoal(footerAction.prompt);
             }}
           >
             {footerAction.label}

@@ -35,15 +35,10 @@ export interface SelectActiveAgentRunInput {
   lastEventAt?: Readonly<Record<string, number>>;
 }
 
-export interface DecideAgentRunInputRouteInput extends SelectActiveAgentRunInput {
-  generateMicroPlan?: boolean;
-}
-
 export type AgentRunInputRoute = "steer" | "user_message";
 
 export type AgentRunInputRouteReason =
   | "active_run_unique"
-  | "explicit_micro_plan"
   | "ambiguous_live_runs"
   | "no_active_run"
   | "runtime_unconfirmed"
@@ -222,8 +217,7 @@ export function decideAgentRunInputRoute({
   openQuestionRunIds = [],
   focusedRunId = null,
   lastEventAt = {},
-  generateMicroPlan = false,
-}: DecideAgentRunInputRouteInput): AgentRunInputDecision {
+}: SelectActiveAgentRunInput): AgentRunInputDecision {
   const selection = selectActiveAgentRun({
     runs,
     openQuestionRunIds,
@@ -233,9 +227,6 @@ export function decideAgentRunInputRoute({
   const liveRunIds = new Set(steerableAgentRuns(runs).map((run) => run.run_id));
   const openRunIds = uniqueRunIds(openQuestionRunIds).filter((runId) => liveRunIds.has(runId));
 
-  if (generateMicroPlan) {
-    return { route: "user_message", reason: "explicit_micro_plan", run: null, selection };
-  }
   if (!selection.run) {
     return {
       route: "user_message",
@@ -356,9 +347,43 @@ export function buildAgentRunInputPresentation(
  */
 export type AgentRunInputMode = "answer_question" | "steer" | "new_discussion" | "blocked";
 
+/** Local author choice only; never a second run or permission state. */
+export interface ComposerChoice {
+  workId: string;
+  sessionId: string;
+  explicitNewDiscussion: boolean;
+  preservedDraft: boolean;
+}
+
+export function currentComposerChoice(
+  choice: ComposerChoice | null,
+  scope: { workId: string | null; sessionId: string | null },
+): ComposerChoice | null {
+  return choice?.workId === scope.workId && choice.sessionId === scope.sessionId ? choice : null;
+}
+
+export function prepareArchiveGoalDraft(
+  text: string,
+  starter: string,
+  scope: { workId: string; sessionId: string },
+  choice: ComposerChoice | null,
+): { text: string; choice: ComposerChoice } {
+  const preservedDraft = text.length > 0;
+  return {
+    text: preservedDraft ? text : starter,
+    choice: {
+      ...scope,
+      explicitNewDiscussion: preservedDraft
+        ? currentComposerChoice(choice, scope)?.explicitNewDiscussion === true
+        : true,
+      preservedDraft,
+    },
+  };
+}
+
 export interface AgentRunInputModeOptions {
-  /** 作者显式「开始新讨论」后为 true：即使有未答模型问题也按新讨论处理。 */
-  answerModeDismissed?: boolean;
+  /** 作者可见地选择新目标，而不是指示系统内部生成计划。 */
+  explicitNewDiscussion?: boolean;
   /** 预算不足等既有阻塞语义（budgetShortfallAwaiting）。 */
   blocked?: boolean;
 }
@@ -377,9 +402,12 @@ export function deriveAgentRunInputMode(
   if (options.blocked === true) {
     return { mode: "blocked", questionRunId: null };
   }
+  if (options.explicitNewDiscussion === true) {
+    return { mode: "new_discussion", questionRunId: null };
+  }
   const answerableRunId =
     decision.reason === "active_has_model_question" ? (decision.run?.run_id ?? null) : null;
-  if (answerableRunId !== null && options.answerModeDismissed !== true) {
+  if (answerableRunId !== null) {
     return { mode: "answer_question", questionRunId: answerableRunId };
   }
   if (presentation.canSteer) {

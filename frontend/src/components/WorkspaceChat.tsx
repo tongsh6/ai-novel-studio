@@ -180,7 +180,6 @@ import { displayName } from "../lib/authorVisible";
 import {
   BUTTON,
   CARD,
-  STRUCTURE_PANEL,
   TRACE,
   WORKBENCH,
   candidateContinuationText,
@@ -199,6 +198,9 @@ import { WorkspaceCandidatePanel } from "./WorkspaceCandidatePanel";
 import { WorkspaceSessionList } from "./WorkspaceSessionList";
 import {
   buildAgentRunInputPresentation,
+  currentComposerChoice,
+  prepareArchiveGoalDraft,
+  type ComposerChoice,
   deriveAgentRunInputMode,
   decideAgentRunInputRoute,
   findCurrentOpenAuthorQuestion,
@@ -1316,8 +1318,8 @@ export function WorkspaceChat() {
   // B31 §6.2 Q01：作者最近交互过的 run（点击结果/停等坞、提交 steer、显式回复问题）。
   // 不使用 visibleAgentRunMap/广播到达序作为语义依据。
   const [focusedAgentRunId, setFocusedAgentRunId] = useState<string | null>(null);
-  // 46 §9.7（2026-11-04 修订）：等待即回答——默认回答当前问题；作者显式点「开始新讨论」才恢复新请求语义。
-  const [dismissedQuestionRef, setDismissedQuestionRef] = useState<string | null>(null);
+  // One local, session-bound author choice for the composer destination.
+  const [composerChoice, setComposerChoice] = useState<ComposerChoice | null>(null);
   // B31 §6.2 Q01 ③：客户端语义活动时间——只记录真实活动（agent_event/turn_result），
   // 不记录恢复广播到达序。
   const [agentRunLastEventAt, setAgentRunLastEventAt] = useState<Record<string, number>>({});
@@ -1646,6 +1648,7 @@ export function WorkspaceChat() {
     setAgentRunStates({});
     setAgentEvents([]);
     setFocusedAgentRunId(null);
+    setComposerChoice(null);
     setAgentRunLastEventAt({});
     setAgentRunActivityLoading({});
     setAgentRunActivityLoaded({});
@@ -2287,11 +2290,14 @@ export function WorkspaceChat() {
       openQuestions.data ?? [],
     ]);
   }, [answeringRun, messages, openQuestions.data]);
-  const answeringQuestionRef = activeModelQuestionResult?.author_question?.question_ref ?? null;
-  // 46 §9.7（2026-11-04 修订）：输入区语义由单一派生函数给出，渲染只按 mode 分支。
+  const currentChoice = currentComposerChoice(composerChoice, {
+    workId: context.workId,
+    sessionId: activeSessionId,
+  });
+  const explicitNewDiscussion = currentChoice?.explicitNewDiscussion === true;
+  // 46 §9.7：输入区语义由同一个派生函数给出，显式新目标不更改 run 状态。
   const inputMode = deriveAgentRunInputMode(agentRunInputDecision, agentRunInputPresentation, {
-    answerModeDismissed:
-      dismissedQuestionRef !== null && dismissedQuestionRef === answeringQuestionRef,
+    explicitNewDiscussion,
     blocked: budgetShortfallAwaiting,
   });
   // 等待起点：最后一个 awaiting_author 事件时间（提示条据此显示「已等待 X」）。
@@ -2503,6 +2509,29 @@ export function WorkspaceChat() {
     mainInputRef.current?.focus();
   }
 
+  function selectNewDiscussion() {
+    if (!context.workId || !activeSessionId || isReadOnlySessionView) return;
+    setComposerChoice({
+      workId: context.workId,
+      sessionId: activeSessionId,
+      explicitNewDiscussion: true,
+      preservedDraft: false,
+    });
+  }
+
+  function prepareArchiveGoal(starter: string) {
+    if (!context.workId || !activeSessionId || isReadOnlySessionView) return;
+    const prepared = prepareArchiveGoalDraft(
+      inputText,
+      starter,
+      { workId: context.workId, sessionId: activeSessionId },
+      composerChoice,
+    );
+    setInputText(prepared.text);
+    setComposerChoice(prepared.choice);
+    setIsPanelOpen(false);
+  }
+
   function nextLocalMessageId(): string {
     return newUserMessageId();
   }
@@ -2559,7 +2588,7 @@ export function WorkspaceChat() {
         options.draftChapterRef,
       );
       if (authorStepLimit) setAuthorStepLimit(false);
-      setDismissedQuestionRef((current) => (current === dismissedQuestionRef ? null : current));
+      setComposerChoice((current) => (current === composerChoice ? null : current));
       rememberAgentRunAck(response, text, clientMessageId);
     } catch (error) {
       if (activeConnectionRef.current.workId !== context.workId) return;
@@ -3469,6 +3498,7 @@ export function WorkspaceChat() {
       setHighlightedTurnId(null);
       chatPinnedToBottomRef.current = true;
       visibleTranscriptSessionIdRef.current = snapshot.active_session.id;
+      if (activeSessionIdRef.current !== snapshot.active_session.id) setComposerChoice(null);
       activeSessionIdRef.current = snapshot.active_session.id;
       setActiveSessionId(snapshot.active_session.id);
       setSessions(snapshot.sessions);
@@ -5785,8 +5815,26 @@ export function WorkspaceChat() {
               {!isReadOnlySessionView && renderRecoveryDock && agentRunDock && (
                 <div className={styles.agentRunWorkspace}>{agentRunDock}</div>
               )}
+              {!isReadOnlySessionView && currentChoice?.preservedDraft && (
+                <div className={styles.agentRunInputRoutingNotice} role="status">
+                  {WORKBENCH.archiveGoalDraftPreserved}
+                </div>
+              )}
+              {!isReadOnlySessionView && explicitNewDiscussion && (
+                <div className={styles.agentRunInputRoutingNotice} role="status">
+                  <span>{WORKBENCH.newGoalDraftNotice}</span>
+                  <button
+                    type="button"
+                    className={styles.btnSecondary}
+                    onClick={() => setComposerChoice(null)}
+                  >
+                    {WORKBENCH.newGoalReturnToDefault}
+                  </button>
+                </div>
+              )}
               {!isReadOnlySessionView &&
                 !usesTaskComposer &&
+                !explicitNewDiscussion &&
                 agentRunInputPresentation.noticeKind !== null &&
                 (inputMode.mode !== "answer_question" ||
                   agentRunInputPresentation.showRunSelector) && (
@@ -5794,7 +5842,7 @@ export function WorkspaceChat() {
                     presentation={agentRunInputPresentation}
                     onSelectRun={(runId) => {
                       setFocusedAgentRunId(runId);
-                      setDismissedQuestionRef(null);
+                      setComposerChoice(null);
                     }}
                   />
                 )}
@@ -5813,7 +5861,7 @@ export function WorkspaceChat() {
                     onAnswer={(action, answerText) => {
                       void handleQuestionReply(activeModelQuestionResult, action, answerText);
                     }}
-                    onStartNewDiscussion={() => setDismissedQuestionRef(answeringQuestionRef)}
+                    onStartNewDiscussion={selectNewDiscussion}
                     onAbandon={() => setTerminationTargetId(answeringRun?.run_id ?? null)}
                   />
                 )}
@@ -5856,7 +5904,12 @@ export function WorkspaceChat() {
                           : undefined
                     }
                     value={inputText}
-                    onChange={(e) => setInputText(e.target.value)}
+                    onChange={(e) => {
+                      setInputText(e.target.value);
+                      if (currentChoice?.preservedDraft) {
+                        setComposerChoice({ ...currentChoice, preservedDraft: false });
+                      }
+                    }}
                     onKeyDown={handleKeyDown}
                     placeholder={
                       budgetShortfallAwaiting
@@ -5893,9 +5946,11 @@ export function WorkspaceChat() {
                       ? WORKBENCH.authorQuestionAnswerSend
                       : inputMode.mode === "steer"
                         ? WORKBENCH.agentRunSteerSend
-                        : agentRunInputPresentation.noticeKind === "unconfirmed"
+                        : explicitNewDiscussion
                           ? WORKBENCH.authorQuestionAnswerModeNewDiscussion
-                          : WORKBENCH.send}
+                          : agentRunInputPresentation.noticeKind === "unconfirmed"
+                            ? WORKBENCH.authorQuestionAnswerModeNewDiscussion
+                            : WORKBENCH.send}
                   </button>
                 </div>
               </div>
@@ -5946,14 +6001,7 @@ export function WorkspaceChat() {
             submitArtifactAvailableAction(artifact, actionType);
             setIsPanelOpen(false);
           }}
-          onStartPlanning={() => {
-            void handleSend(STRUCTURE_PANEL.startPlanningPrompt, {
-              generateMicroPlan: true,
-            });
-          }}
-          onCreateCharacter={() => {
-            void handleSend(STRUCTURE_PANEL.createCharacterPrompt, { generateMicroPlan: true });
-          }}
+          onPrepareGoal={prepareArchiveGoal}
           onDraftChapter={(chapter) => {
             void handleSend(
               `请根据已采纳章节计划生成${chapter.title}：${chapter.summary ?? ""}正文草稿，保持为待采纳草稿。`,
@@ -5963,15 +6011,7 @@ export function WorkspaceChat() {
               },
             );
           }}
-          onNewForeshadowing={() => {
-            void handleSend(STRUCTURE_PANEL.newForeshadowingPrompt, {
-              generateMicroPlan: true,
-            });
-          }}
-          onNewRule={() => {
-            void handleSend(STRUCTURE_PANEL.newRulePrompt, { generateMicroPlan: true });
-          }}
-          onNewAction={(prompt) => {
+          onFindingRevision={(prompt) => {
             void handleSend(prompt, { generateMicroPlan: true });
             setIsPanelOpen(false);
           }}

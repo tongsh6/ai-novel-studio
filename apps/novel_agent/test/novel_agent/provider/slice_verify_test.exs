@@ -4,6 +4,88 @@ defmodule NovelAgent.Provider.SliceVerifyTest do
   alias NovelAgent.Provider.InferenceParams
   alias NovelAgent.Test.Provider.SliceVerify
 
+  describe "AU12 采纳后的权威作品目标求证" do
+    alias NovelTest.TestRequestIR, as: IR
+
+    @followup "请围绕刚刚修订的主线目标，继续推进下一段冲突。"
+    @old_value "前一轮过时的创作目标"
+    @new_value "本轮从作品档案取得的目标"
+
+    defp followup_prompt(current_observation \\ nil, allowed \\ true) do
+      scope =
+        IR.scope(%{operation: %{exploration: %{allowed: allowed, tools: ["archive_read"]}}})
+
+      history = [
+        IR.base("你是持续协作的创作伙伴，使用 judgment_decision。"),
+        IR.author("以前的目标是什么？", "author_turn:old"),
+        IR.assistant("", [IR.tool_call("judgment_decision", %{}, "old-read")]),
+        profile_observation("old-read", @old_value),
+        scope,
+        IR.author(@followup)
+      ]
+
+      messages =
+        if current_observation do
+          history ++
+            [
+              IR.assistant("", [IR.tool_call("judgment_decision", %{}, "current-read")]),
+              profile_observation("current-read", current_observation)
+            ]
+        else
+          history
+        end
+
+      IR.ir(messages, tools: [IR.tool("judgment_decision")])
+    end
+
+    defp profile_observation(call_id, value) do
+      IR.observation(call_id, %{
+        status: "ok",
+        content: %{
+          "tool" => "archive_read",
+          "query" => "profile",
+          "summary" => "书名：测试\n主线目标：#{value}"
+        },
+        source_refs: ["archive:profile"]
+      })
+    end
+
+    test "旧档案观察不能代替采纳后的当前读取" do
+      assert {:ok, result} =
+               SliceVerify.complete(nil, nil, followup_prompt(), %InferenceParams{})
+
+      assert result.content == ""
+
+      assert [
+               %{
+                 "name" => "judgment_decision",
+                 "arguments" => %{
+                   "action" => "explore",
+                   "explore_request" => %{"tool" => "archive_read", "query" => "profile"}
+                 }
+               }
+             ] = result.tool_calls
+    end
+
+    test "后续回复消费本轮读取的真实目标，不复述旧目标" do
+      assert {:ok, result} =
+               SliceVerify.complete(nil, nil, followup_prompt(@new_value), %InferenceParams{})
+
+      assert result.tool_calls == []
+      assert result.content =~ @new_value
+      refute result.content =~ @old_value
+    end
+
+    test "工具不可用时不把历史观察冒充当前权威值" do
+      assert {:ok, result} =
+               SliceVerify.complete(nil, nil, followup_prompt(nil, false), %InferenceParams{})
+
+      assert result.tool_calls == []
+      refute result.content =~ @old_value
+      assert result.content =~ "尚未取得"
+    end
+  end
+
   test "SC-AU14-B1 fact_inventory profile 只起草一个允许的盘点步骤" do
     prompt =
       NovelTest.TestRequestIR.ir(

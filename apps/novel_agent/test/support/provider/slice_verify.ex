@@ -711,14 +711,21 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
           "query" => "chapters"
         })
 
+      input == "请围绕刚刚修订的主线目标，继续推进下一段冲突。" ->
+        work_profile_followup_result(material, ir)
+
       memory_recall_fixture?(input) ->
-        case memory_recall_answer(ir, input) do
-          nil -> regular_judgment_result(material, ir)
-          summary -> Result.new(summary, nil)
-        end
+        memory_recall_judgment(material, ir, input)
 
       true ->
         judgment_result_cond(material, input, ir)
+    end
+  end
+
+  defp memory_recall_judgment(material, ir, input) do
+    case memory_recall_answer(ir, input) do
+      nil -> regular_judgment_result(material, ir)
+      summary -> Result.new(summary, nil)
     end
   end
 
@@ -4148,6 +4155,32 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
   defp work_profile_revision_request?(prompt) do
     input = judgment_author_input(prompt)
     String.contains?(input, "修订当前作品的立项设定") or String.contains?(input, "修订作品立项")
+  end
+
+  # AU12 post-adoption journey: a real archive read is required, even when the
+  # old proposal is present in replay. Only the test provider chooses this scripted path.
+  defp work_profile_followup_result(prompt, ir) do
+    summary =
+      ir
+      |> current_observations()
+      |> Enum.find_value(&matching_observation_summary(&1, "archive_read", "profile"))
+
+    cond do
+      is_binary(summary) ->
+        goal = summary |> String.split("\n") |> Enum.find(&String.starts_with?(&1, "主线目标："))
+
+        if goal do
+          Result.new("已查阅当前作品档案，#{goal}。下一段冲突应围绕该目标设置阻力与代价。")
+        else
+          Result.new("当前作品档案尚未取得明确的主线目标，需要先核对。")
+        end
+
+      explore_context?(prompt, ir, "archive_read") ->
+        judgment_explore_decision_result(prompt, %{"tool" => "archive_read", "query" => "profile"})
+
+      true ->
+        Result.new("尚未取得当前作品档案，暂不能确认主线目标。")
+    end
   end
 
   defp judgment_work_profile_revision_result(prompt) do

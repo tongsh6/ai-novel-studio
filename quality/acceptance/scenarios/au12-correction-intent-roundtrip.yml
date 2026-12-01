@@ -28,12 +28,14 @@ user_flow:
   - open: 作品档案
   - click: 概览
   - click: 提出立项修订
-  - observe: real user_message with generate_micro_plan=true
+  - observe: editable goal draft in composer; no user_message before explicit submit
+  - click: 开始新讨论
+  - observe: ordinary user_message with author-approved goal and no forced planning
   - observe: judgment proposes an explicit field/value work_profile_revision
   - observe: TurnResult contains pending work_skeleton_suggestion artifact and accept/edit/discard actions
   - click: 采纳为全书规划 (real accept action)
   - observe: works.main_goal updated, archive overview shows same value, no world_setting memory written
-  - create: new session and send a continuation request; verify model request consumes the adopted value
+  - create: fresh session through real workbench and send the original continuation request; verify a new profile read and later actual model request consume the adopted value
   - confirm: no author_action, adoption evaluation, or production write happens before author choice
 
 evidence:
@@ -49,8 +51,8 @@ assertions:
     - pending correction artifact is visible after the turn
     - archive overview shows the adopted main_goal value
   network:
-    - user_message is sent from the visible profile action
-    - user_message uses generate_micro_plan=true
+    - archive action prepares an editable goal without sending any user_message
+    - explicit composer submit sends the ordinary goal, not a forced planning request
     - turn_result includes pending work_skeleton_suggestion state with explicit main_goal value
   data:
     - judgment decision action is work_profile_revision
@@ -59,7 +61,8 @@ assertions:
     - no author_action is sent before author choice
     - no adoption evaluation or production write occurs before author choice
     - accept writes works.main_goal and no world_setting memory
-    - adopted main_goal value appears in the next session's real model request prompts
+    - fresh session creation and join are real; current profile read is bound to an actual call and later RequestIR observation in that session
+    - later actual reply consumes the current adopted main_goal; historical proposals cannot satisfy the evidence
 
 anti_hooks:
   product_acceptance_logic_added: false

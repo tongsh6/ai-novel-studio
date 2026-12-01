@@ -123,12 +123,9 @@ function renderPanel(
       pendingAdoptions,
       getArtifactActionState,
       onArtifactAction: () => undefined,
-      onStartPlanning: () => undefined,
-      onCreateCharacter: () => undefined,
+      onPrepareGoal: () => undefined,
       onDraftChapter: () => undefined,
-      onNewForeshadowing: () => undefined,
-      onNewRule: () => undefined,
-      onNewAction: () => undefined,
+      onFindingRevision: () => undefined,
     }),
   );
 }

@@ -71,10 +71,30 @@ async function run() {
 
   await openArchiveOverview("initial");
 
-  // 点击可见的「提出立项修订」；真实 user_message 必须携带 generate_micro_plan。
-  const sent = await harness.runStep("input", "revise_from_overview", async () => {
+  // 档案入口准备作者可编辑的新目标，不得自行提交或指定旧规划流程。
+  const beforePrepare = harness.transport().filter((record) =>
+    record.direction === "sent" && record.frame?.[3] === "user_message").length;
+  await harness.runStep("maintenance", "prepare_goal_from_overview", async () => {
     if (!clickByTitle("提出立项修订", "revise_button")) {
       throw new Error("profile_revise_button_missing");
+    }
+    await harness.pollAx(
+      (text, nodes) => text.includes("新讨论：编辑并发送后才会开始") &&
+        nodes.some((node) => node.role === "AXTextField" && node.value === config.user_text) &&
+        harness.findButton(nodes, "开始新讨论")?.enabled !== false &&
+        Boolean(harness.findButton(nodes, "开始新讨论")),
+      30_000,
+      "profile_goal_draft_visible",
+    );
+    harness.capture("01b-goal-draft");
+    if (harness.transport().filter((record) =>
+      record.direction === "sent" && record.frame?.[3] === "user_message").length !== beforePrepare) {
+      throw new Error("profile_goal_preparation_sent_message");
+    }
+  });
+  const sent = await harness.runStep("input", "submit_prepared_goal", async () => {
+    if (!clickByTitle("开始新讨论", "submit_goal")) {
+      throw new Error("profile_goal_submit_missing");
     }
     return harness.pollWire(
       (wire) =>
@@ -83,7 +103,7 @@ async function run() {
           const body = frame?.[4] ?? {};
           return record.direction === "sent" && frame?.[3] === "user_message" &&
             body.work_id === config.target.work_id &&
-            body.text === config.user_text && body.generate_micro_plan === true;
+            body.text === config.user_text && body.generate_micro_plan === false;
         }) ?? null,
       30_000,
       "profile_revise_user_message",
@@ -170,10 +190,41 @@ async function run() {
     await harness.pollAx((text) => text.includes("发送"), 20_000, "workbench_after_read");
     return true;
   });
+  // Keep the original independent fresh-session consumer obligation.
+  const newSessionId = await harness.runStep("maintenance", "new_session_after_adoption", async () => {
+    const startedAt = harness.nowIso();
+    const summary = harness.dumpNodes().find(node => node.role === "AXDisclosureTriangle" && node.title === "会话");
+    if (!summary) throw new Error("session_rail_summary_not_found");
+    if (!harness.findButton(harness.dumpNodes(), "新建会话")) {
+      harness.safeClick(summary, "session_rail");
+      await harness.pollAx((_text, nodes) => Boolean(harness.findButton(nodes, "新建会话")),
+        20_000, "session_rail_expanded");
+    }
+    if (!clickByTitle("新建会话", "create_fresh_session")) throw new Error("session_create_button_missing");
+    const join = await harness.pollWire(wire => wire.find(record =>
+      record.direction === "sent" && record.at >= startedAt && record.frame?.[3] === "phx_join" &&
+      record.frame?.[4]?.work_id === config.target.work_id &&
+      record.frame?.[4]?.session_id && record.frame[4].session_id !== sentBody.session_id), 45_000, "fresh_session_join");
+    const sessionId = frameBody(join).session_id;
+    await harness.pollWire(wire => wire.find(record =>
+      record.direction === "received" && record.at >= join.at &&
+      record.frame?.[1] === join.frame[1] && record.frame?.[2] === join.frame[2] &&
+      record.frame?.[3] === "phx_reply" && record.frame?.[4]?.status === "ok"), 30_000, "fresh_session_join_ack");
+    await harness.rawWaitInputReady("fresh_session_ready", 45_000);
+    await harness.pollAx(text => text.includes("同步已连接"), 30_000, "fresh_session_connected");
+    const nodes = harness.dumpNodes();
+    if (harness.findButton(nodes, "新建会话")) {
+      const rail = nodes.find(node => node.role === "AXDisclosureTriangle" && node.title === "会话");
+      if (rail) harness.safeClick(rail, "session_rail_collapse");
+    }
+    harness.capture("03b-fresh-session");
+    return sessionId;
+  });
   const followupSent = await harness.runStep("input", "followup_after_adoption", () =>
     harness.rawTypeAndSend("请围绕刚刚修订的主线目标，继续推进下一段冲突。", "followup"),
   );
   const followupTurnId = String(frameBody(followupSent)?.turn_id ?? "");
+  if (frameBody(followupSent)?.session_id !== newSessionId) throw new Error("followup_wrong_session");
   const followupTurn = await harness.runStep("turn", "followup_turn_result", () =>
     harness.pollWire(
       (wire) =>
@@ -200,6 +251,7 @@ async function run() {
     pending_turn_id: pendingTurn.turn_id,
     adopted_turn_id: adoptedBody.turn_id,
     followup_turn_id: followupTurnId,
+    followup_session_id: newSessionId,
     followup_turn_id_echo: frameBody(followupTurn)?.turn_id,
     pending_field: item?.skeleton_field,
     pending_value: item?.skeleton_value,

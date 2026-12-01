@@ -6,6 +6,8 @@ import {
   deriveAgentRunInputMode,
   findCurrentOpenAuthorQuestion,
   openQuestionRunIdsForRuns,
+  prepareArchiveGoalDraft,
+  currentComposerChoice,
   selectActiveAgentRun,
 } from "../agentRunInputRouting";
 import type { AgentRunStateData } from "../socket";
@@ -273,11 +275,9 @@ describe("decideAgentRunInputRoute (B31 §6.2 Q02)", () => {
     expect(decision.run?.run_id).toBe("run-b");
   });
 
-  it("显式计划请求保持 user_message", () => {
-    const base = { runs: [run("run-a", "running")] };
-    expect(decideAgentRunInputRoute({ ...base, generateMicroPlan: true }).reason).toBe(
-      "explicit_micro_plan",
-    );
+  it("任务选择只表达真实 run 归属，不因内部规划标志改变", () => {
+    const runs = [run("run-a", "running")];
+    expect(decideAgentRunInputRoute({ runs }).route).toBe("steer");
   });
 });
 
@@ -347,7 +347,7 @@ describe("deriveAgentRunInputMode（46 §9.7 等待即回答）", () => {
     const runs = [run("run-question", "awaiting_author")];
     const decision = decide(runs, ["run-question"]);
     const mode = deriveAgentRunInputMode(decision, presentationFor(decision, runs), {
-      answerModeDismissed: true,
+      explicitNewDiscussion: true,
     });
     expect(mode).toEqual({ mode: "new_discussion", questionRunId: null });
   });
@@ -376,6 +376,22 @@ describe("deriveAgentRunInputMode（46 §9.7 等待即回答）", () => {
     expect(mode).toEqual({ mode: "steer", questionRunId: null });
   });
 
+  it("作者显式提出新目标时不把输入变成活动任务的 steer", () => {
+    const runs = [run("run-running", "running")];
+    const decision = decide(runs);
+    expect(
+      deriveAgentRunInputMode(decision, presentationFor(decision, runs), {
+        explicitNewDiscussion: true,
+      }),
+    ).toEqual({ mode: "new_discussion", questionRunId: null });
+    expect(
+      deriveAgentRunInputMode(decision, presentationFor(decision, runs), {
+        explicitNewDiscussion: true,
+        blocked: true,
+      }),
+    ).toEqual({ mode: "blocked", questionRunId: null });
+  });
+
   it("无 active run：普通新讨论", () => {
     const runs: AgentRunStateData[] = [];
     const decision = decide(runs);
@@ -390,5 +406,40 @@ describe("deriveAgentRunInputMode（46 §9.7 等待即回答）", () => {
       blocked: true,
     });
     expect(mode).toEqual({ mode: "blocked", questionRunId: null });
+  });
+});
+
+describe("作者准备档案新目标（U3-B1）", () => {
+  const scope = { workId: "work-1", sessionId: "session-1" };
+  const starter = "我想设计一个角色";
+
+  it("空输入只准备可编辑的新目标", () => {
+    expect(prepareArchiveGoalDraft("", starter, scope, null)).toEqual({
+      text: starter,
+      choice: { ...scope, explicitNewDiscussion: true, preservedDraft: false },
+    });
+  });
+
+  it("原草稿逐字节保留，且不切换到新讨论", () => {
+    const authored = "  回答当前问题：\r\n保留原话。 ";
+    expect(prepareArchiveGoalDraft(authored, starter, scope, null)).toEqual({
+      text: authored,
+      choice: { ...scope, explicitNewDiscussion: false, preservedDraft: true },
+    });
+  });
+
+  it("重复准备不覆盖已经编辑的新目标", () => {
+    const first = prepareArchiveGoalDraft("", starter, scope, null);
+    expect(prepareArchiveGoalDraft("作者修改后的目标", "另一目标", scope, first.choice)).toEqual({
+      text: "作者修改后的目标",
+      choice: { ...scope, explicitNewDiscussion: true, preservedDraft: true },
+    });
+  });
+
+  it("会话或作品切换不能继承旧输入路由", () => {
+    const choice = prepareArchiveGoalDraft("", starter, scope, null).choice;
+    expect(currentComposerChoice(choice, scope)).toEqual(choice);
+    expect(currentComposerChoice(choice, { ...scope, sessionId: "other" })).toBeNull();
+    expect(currentComposerChoice(choice, { ...scope, workId: "other" })).toBeNull();
   });
 });

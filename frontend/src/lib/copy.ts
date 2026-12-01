@@ -304,6 +304,9 @@ export const WORKBENCH = {
   authorQuestionDecisionNeeded: "需要你决定",
   authorQuestionAnswerModeHint: "也可以直接在下方输入回复。",
   authorQuestionAnswerModeNewDiscussion: "开始新讨论",
+  archiveGoalDraftPreserved: "已保留未发送的内容，未填入快捷请求。",
+  newGoalDraftNotice: "新讨论：编辑并发送后才会开始，当前任务不会被调整。",
+  newGoalReturnToDefault: "返回原输入方式",
   authorQuestionAbandon: "放弃此问题",
   // 正文流式预览（B71：正文 token 流开放显示；生成中未保存）
   agentRunProseStreamLabel: "正文生成中",
@@ -1249,8 +1252,8 @@ export const STRUCTURE_PANEL = {
   panelActions: {
     overview: {
       label: "发起综合修订",
-      hint: "跨模块调整，转到对话区拆分确认。",
-      prompt: "我想同时重写第一章、更新主角动机、整理伏笔清单。如果范围太大，请先告诉我如何拆分。",
+      hint: "先在对话区表达需要调整的地方。",
+      prompt: "我想梳理当前作品需要调整的地方。",
     },
     outline: {
       label: "发起大纲调整",
