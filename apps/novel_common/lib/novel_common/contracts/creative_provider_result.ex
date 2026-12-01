@@ -71,7 +71,7 @@ defmodule NovelCommon.Contracts.CreativeProviderResult do
         %RequestIR{} = actual_request
       ) do
     with name when is_binary(name) <- map_get(call, :name),
-         {:ok, task_schema} <- candidate_schema(name, request),
+         {:ok, task_schema} <- candidate_schema(name, request, actual_request),
          {:ok, active_schema} <- active_candidate_schema(actual_request, name) do
       parse_native_result(result, request, actual_request, task_schema, active_schema)
     else
@@ -82,7 +82,7 @@ defmodule NovelCommon.Contracts.CreativeProviderResult do
   def from_native_response(_result, _request, _actual_request),
     do: error("provider_response_invalid", @candidate_response_guidance)
 
-  defp candidate_schema(@candidate_tool, request),
+  defp candidate_schema(@candidate_tool, request, _actual_request),
     do: {:ok, ToolOutputContract.creative_output_schema(request.artifact_type, request.task)}
 
   defp candidate_schema(
@@ -92,7 +92,8 @@ defmodule NovelCommon.Contracts.CreativeProviderResult do
            task:
              %AuthoringTask{kind: :world_building, operation_effect: :create_candidate} = task,
            artifact_type: type
-         }
+         },
+         _actual_request
        ) do
     with {:ok, type} <- ToolOutputContract.normalize_world_artifact_type(type),
          {:ok, ^type} <-
@@ -104,6 +105,35 @@ defmodule NovelCommon.Contracts.CreativeProviderResult do
   end
 
   defp candidate_schema(
+         "prose_writing",
+         %CreativeRequest{
+           tool_name: "prose_writing",
+           artifact_type: :prose_fragment,
+           task:
+             %AuthoringTask{
+               kind: kind,
+               operation_effect: :create_candidate,
+               scope: scope,
+               output_contract: contract
+             } = task
+         },
+         actual_request
+       )
+       when kind in [:first_draft, :continuation] do
+    with "chapter:" <> id = ref when id != "" <- map_get(scope, :target_chapter_ref),
+         :chapter <- map_get(scope, :object_kind),
+         [^ref] <- map_get(scope, :refs),
+         nil <- map_get(scope, :modification_scope),
+         {:ok, :prose_fragment} <-
+           ToolOutputContract.normalize_artifact_type(map_get(contract, :artifact_type)),
+         :ok <- RequestIR.validate_used_refs(actual_request, [ref]) do
+      {:ok, ToolOutputContract.prose_creation_schema(task)}
+    else
+      _ -> {:error, :candidate_tool_not_bound}
+    end
+  end
+
+  defp candidate_schema(
          "revise_pending_artifact",
          %CreativeRequest{
            tool_name: "prose_writing",
@@ -111,7 +141,8 @@ defmodule NovelCommon.Contracts.CreativeProviderResult do
            task:
              %AuthoringTask{kind: :revision, operation_effect: :revise_candidate, scope: scope} =
                task
-         }
+         },
+         _actual_request
        ) do
     if map_get(scope, :modification_scope) in [:target_segments, :whole_candidate] and
          is_binary(map_get(scope, :base_ref)),
@@ -119,7 +150,7 @@ defmodule NovelCommon.Contracts.CreativeProviderResult do
        else: {:error, :candidate_tool_not_bound}
   end
 
-  defp candidate_schema(_name, _request), do: {:error, :candidate_tool_not_bound}
+  defp candidate_schema(_name, _request, _actual_request), do: {:error, :candidate_tool_not_bound}
 
   defp active_candidate_schema(request, name) do
     if Tools.tool_choice(request) in [nil, "auto", "required", name] do

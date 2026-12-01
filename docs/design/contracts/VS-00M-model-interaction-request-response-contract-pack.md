@@ -117,6 +117,8 @@ AI Novel Studio 是 **Dialogue-first / Agent-native 的小说创作伙伴**，�
 
 **U2-C 主 Agent 直接修订裁决（2026-12-01）**：普通待采纳正文使用同一主 Agent 原生 `revise_pending_artifact` 提交目标、修改范围、实际段 ID 与 replacement items；不再通过 judgment.execute 选择普通正文后交给独立 Writer。完整候选修订须当前作者轮实际读全，局部须当前真实选段读页；两者均复核当前同一 artifact/hash/status，不能把存储中全文冒充已供应。主 Agent 的 tool schema 与实际 task-specific 接收同源于 ToolOutputContract，原始 Provider call/arguments/实际发送 IR 继续由 CreativeProviderResult 接收，候选物化由现 PendingArtifactWorkflow/ArtifactAssembler/Toolbox/真实 admission 完成；只消耗同次原始响应，不新增模型生成、授额或旁路工具。独立质量复核仍按原语义责任执行。先以真实 AgentRun 的确定性读页、越界后纠错、同一 System 与最终两候选保真证明，再核旧路径消费者迁移和真实前序/桌面实模，不能把替身结果作为语义验收。
 
+**U2-D 普通正文原生提交契约（2026-12-01，实施前）**：在已迁移的 `CreativeProviderResult` 接收 seam 上使用现能力名 `prose_writing`，不创建新的能力、候选类型、生成器或第二接收器。主 Agent 按真实作者目标提出首稿/续写候选：现 `authoring_intent` 值 `none` 对应已核定的首稿、`continuation` 对应续写；`target_chapter_ref` 为实际供应的章身份，明确篇幅时使用现 `target_word_count`。不接受章标题替代 ref、已采纳正文重写/局部修订或排版、作者原文登记/自动采纳。正文条目、伴生条目、self_report、原始响应、正文唯一通道仍沿现 ToolOutputContract/CreativeProviderResult；宽目录稳定、实际接收精确核对 task kind、effect、artifact_type、真实 scope 的章 ref、篇幅绑定，拒绝错章、错意图、混用修订字段、额外 tool/content 或越界 used refs。与世界设定先行纯接收窗一致，本窗只建立可验证的协议接收，不提前挂入判断目录；真实创建前态/续写当前版本与实际材料资格、主 Agent 按需使命/规划、真实 gate/admission、候选归章与质量复核须在下一生产接线窗完整闭合，不得以本窗 schema 证明作者意图、基线或授权正确。旧专用 Writer 当前仍有实际消费者，不并行开放普通生成路径或保留最终兼容回退。真实历史证据与 L4 保持。
+
 ## 3. 软件工程原则在本项目的可操作判据
 
 | 原则 | 实施要求 / 典型违例 |

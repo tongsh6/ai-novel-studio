@@ -152,6 +152,49 @@ defmodule NovelCommon.Contracts.ToolOutputContract do
     }
   end
 
+  @doc "普通首稿和续写使用同一个稳定原生工具，正文条目仍由现有产物契约定义。"
+  def prose_creation_tool do
+    %{
+      name: "prose_writing",
+      description:
+        "为真实目标章生成待作者审阅的正文候选。target_chapter_ref 使用实际供应的章身份；" <>
+          "首稿 authoring_intent=none，续写 authoring_intent=continuation，须承接当前已采纳正文。" <>
+          "作者明确篇幅时提交 target_word_count；无要求不虚构。items 只包含正文候选，" <>
+          "不重写、修订、排版、登记作者原文或采纳；content 必须为 null 或空字符串。",
+      input_schema: prose_creation_schema(nil)
+    }
+  end
+
+  @doc "宽目录与已绑定任务的精确接收共用正文 schema。"
+  def prose_creation_schema(nil) do
+    :prose_fragment
+    |> creative_output_schema(nil)
+    |> Map.update!(:required, &(&1 ++ ~w(target_chapter_ref authoring_intent)))
+    |> put_in([:properties, :target_chapter_ref], %{type: "string", minLength: 1})
+    |> put_in([:properties, :authoring_intent], %{type: "string", enum: ~w(none continuation)})
+    |> put_in([:properties, :target_word_count], %{type: "integer", minimum: 1})
+  end
+
+  def prose_creation_schema(task) do
+    chapter_ref = map_get(task.scope, :target_chapter_ref)
+    intent = if task.kind == :continuation, do: "continuation", else: "none"
+
+    schema =
+      prose_creation_schema(nil)
+      |> put_in([:properties, :target_chapter_ref, :enum], [chapter_ref])
+      |> put_in([:properties, :authoring_intent, :enum], [intent])
+
+    case map_get(task.output_contract, :target_word_count) do
+      nil ->
+        update_in(schema.properties, &Map.delete(&1, :target_word_count))
+
+      count ->
+        schema
+        |> Map.update!(:required, &(&1 ++ ["target_word_count"]))
+        |> put_in([:properties, :target_word_count, :enum], [count])
+    end
+  end
+
   @doc "普通待采纳正文修订的稳定主 Agent 工具；精确接收以实际任务绑定为准。"
   def pending_prose_revision_tool do
     %{
