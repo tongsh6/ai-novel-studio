@@ -1083,21 +1083,27 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
   end
 
   defp judgment_world_foreshadow_adopt_result(input) do
-    Result.new(
-      "我会按你的要求生成一份待采纳的世界设定或伏笔候选，供你审阅。",
-      nil,
+    Result.new("", nil,
       tool_calls: [
-        %{
-          name: "judgment_decision",
-          arguments: %{
-            "action" => "execute",
-            "capability" => "world_building",
-            "artifact_type" => fixture_world_artifact_type(input),
-            "dialogue_goal" => input
-          }
-        }
+        %{name: "world_building", arguments: world_candidate_arguments(input)}
       ]
     )
+  end
+
+  defp world_candidate_arguments(input) do
+    fingerprint = input |> :erlang.phash2() |> Integer.to_string(36)
+
+    %{
+      artifact_type: fixture_world_artifact_type(input),
+      items: [
+        %{
+          item_id: "slice_item_#{fingerprint}_1",
+          title: world_setting_title(nil, input, fingerprint),
+          body: world_setting_body(nil, input, ""),
+          rationale: "按作者本轮要求提出设定候选，供作者审阅。"
+        }
+      ]
+    }
   end
 
   # 仅确定性模型替身：按已知测试表达模拟模型分类；生产应用不消费本函数。
@@ -1161,6 +1167,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
 
     content =
       case {name, payload} do
+        {"world_building", _} -> ""
         {"ask_author", _} -> ""
         {"agent_plan_draft", _} -> ""
         {"judgment_decision", %{action: "explore"}} -> ""
@@ -1222,9 +1229,17 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
          }}
 
       true ->
-        single_fixture_decision(args)
+        fixture_execution_operation(args, source)
     end
   end
+
+  defp fixture_execution_operation(
+         %{"action" => "execute", "capability" => "world_building"},
+         source
+       ),
+       do: {"world_building", world_candidate_arguments(judgment_author_input(source))}
+
+  defp fixture_execution_operation(args, _source), do: single_fixture_decision(args)
 
   defp fixture_profile_revision?(args) do
     is_binary(args["field"]) and not is_nil(args["value"]) and is_binary(args["title"])

@@ -1715,15 +1715,13 @@ defmodule NovelAgent.Provider.SliceVerifyB34AuthorIntentFixtureTest do
 
     assert [
              %{
-               name: "judgment_decision",
-               arguments: %{
-                 "action" => "execute",
-                 "capability" => "world_building"
-               }
+               name: "world_building",
+               arguments: %{artifact_type: "world_rule_seed", items: [%{body: body}]}
              }
            ] = adopted.tool_calls
 
-    assert adopted.content =~ "待采纳"
+    assert is_binary(body) and body != ""
+    assert adopted.content == ""
     refute Map.has_key?(hd(adopted.tool_calls).arguments, "author_reasoning")
   end
 

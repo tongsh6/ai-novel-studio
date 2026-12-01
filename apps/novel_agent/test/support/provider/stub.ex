@@ -321,13 +321,26 @@ defmodule NovelAgent.Provider.Stub do
            ]}
 
         true ->
-          args = fixture_judgment_arguments(action, capability, text)
-
-          {judgment_narrative_content(action, text),
-           [%{name: "judgment_decision", arguments: args}]}
+          fixture_execution_result(action, capability, prompt, text)
       end
 
     Result.new(content, nil, tool_calls: calls)
+  end
+
+  defp fixture_execution_result("execute", "world_building", prompt, text) do
+    if Enum.any?(WireToolFacts.specs(prompt), &(&1.name == "world_building")) do
+      items = Jason.decode!(creative_items_json(prompt))
+
+      {"",
+       [%{name: "world_building", arguments: %{artifact_type: "world_setting", items: items}}]}
+    else
+      {judgment_narrative_content("reply", text), []}
+    end
+  end
+
+  defp fixture_execution_result(action, capability, _prompt, text) do
+    args = fixture_judgment_arguments(action, capability, text)
+    {judgment_narrative_content(action, text), [%{name: "judgment_decision", arguments: args}]}
   end
 
   defp fixture_judgment_arguments("execute", capability, text) do

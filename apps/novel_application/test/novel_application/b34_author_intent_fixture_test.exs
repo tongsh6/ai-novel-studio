@@ -133,9 +133,11 @@ defmodule NovelApplication.B34AuthorIntentFixtureTest do
     adopt = "把「情绪是真实可见的物质」这个设定保存为世界规则。"
 
     assert {:ok, adopted} = request(adopt)
-    assert adopted.action == "execute"
+    assert adopted.action == "submit_candidate"
     assert adopted.capability == "world_building"
-    assert adopted.narrative =~ "待采纳"
+    assert adopted.artifact_type == "world_rule_seed"
+    assert adopted.native_candidate.task.operation_effect == :create_candidate
+    assert adopted.provider_call_count == 1
   end
 
   test "B34 delegation/chitchat_noise 真实链路：不自动执行/采纳，零候选" do

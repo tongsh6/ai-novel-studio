@@ -366,7 +366,10 @@ defmodule NovelApplication.JudgmentInitialSnapshotTest do
     {replayed, _transcript} = production_request(Map.put(first_input, :transcript, restored))
     assert first.tools == second.tools
     assert RequestIR.json_value(first.tools) == RequestIR.json_value(replayed.tools)
-    assert first.tools == JudgmentToolContract.tools(:judgment)
+
+    assert first.tools ==
+             Enum.reject(JudgmentToolContract.tools(:judgment), &(&1.name == "world_building"))
+
     assert RequestIR.Tools.tool_choice(first) == "auto"
     refute first.messages == second.messages
 
@@ -399,9 +402,11 @@ defmodule NovelApplication.JudgmentInitialSnapshotTest do
       assert ir.ir_version == RequestIR.ir_version()
       assert :ok = RequestIR.validate(ir)
 
-      # 工具目录来自固定 profile contract（name 顺序一致）。
+      # Fixed definitions remain stable; only currently granted tools are sent.
       assert Enum.map(ir.tools, & &1.name) ==
-               Enum.map(JudgmentToolContract.tools(:judgment), & &1.name)
+               JudgmentToolContract.tools(:judgment)
+               |> Enum.reject(&(&1.name == "world_building"))
+               |> Enum.map(& &1.name)
 
       assert RequestIR.Tools.tool_choice(ir) == "auto"
       assert [%{role: "application_base"} | rest] = ir.messages

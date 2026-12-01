@@ -509,7 +509,7 @@ defmodule NovelApplication.AuthoringTaskBuilder do
         goal_source_ref: attrs[:goal_source_ref],
         author_words: author_words(attrs),
         scope: creative_scope(attrs, :world_setting, :single),
-        materials: creative_materials(attrs),
+        materials: world_creation_materials(attrs),
         preserve: [],
         operation_effect: :create_candidate,
         output_contract: role_output_contract(:world_building, artifact_type),
@@ -517,6 +517,20 @@ defmodule NovelApplication.AuthoringTaskBuilder do
       })
     end
   end
+
+  # 直接候选已由主 Agent 产生；只记录该次实际发送的材料，不事后装配未供应事实。
+  defp world_creation_materials(%{native_request: %NovelCommon.RequestIR{} = ir}) do
+    base =
+      Enum.map(NovelCommon.RequestIR.usable_base_refs(ir), fn
+        %{ref: ref} = source -> material(:base, ref, version: Map.get(source, :version))
+        %{"ref" => ref} = source -> material(:base, ref, version: Map.get(source, "version"))
+        ref when is_binary(ref) -> material(:base, ref)
+      end)
+
+    Enum.uniq_by(task_read_materials(%{request_ir: ir}) ++ base, & &1.ref)
+  end
+
+  defp world_creation_materials(attrs), do: creative_materials(attrs)
 
   defp validate_world_output_contract(nil, _type), do: :ok
 

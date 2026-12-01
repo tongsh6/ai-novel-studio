@@ -37,7 +37,7 @@ defmodule NovelAgent.Tools.CreativeToolAdapter do
       exchange_opts = provider_exchange_opts(opts, req, result_id, now, normalized_type)
 
       {result, session} =
-        provider_module.generate_with_session(request, provider_execution, exchange_opts)
+        receive_or_generate(request, provider_execution, provider_module, opts, exchange_opts)
 
       {provider_result_to_tool_result(result, req, result_id, now, normalized_type), session}
     else
@@ -49,6 +49,37 @@ defmodule NovelAgent.Tools.CreativeToolAdapter do
         {failed_tool_result(req, result_id, now, [%{code: code, message: message}]), %{}}
     end
   end
+
+  # 已接收的原生候选不再启动模型交换。仍使用共同接收与现本地/application validator。
+  defp receive_or_generate(request, execution, provider, opts, exchange_opts) do
+    case Keyword.fetch(opts, :native_candidate) do
+      :error ->
+        provider.generate_with_session(request, execution, exchange_opts)
+
+      {:ok, %{provider_result: raw, actual_request: %NovelCommon.RequestIR{} = actual}} ->
+        raw
+        |> CreativeProviderResult.from_native_response(request, actual)
+        |> validate_received_candidate(exchange_opts[:validate_result])
+
+      {:ok, _} ->
+        {CreativeProviderResult.error(
+           "native_candidate_invalid",
+           "invalid native candidate source"
+         ), %{}}
+    end
+  end
+
+  defp validate_received_candidate(%CreativeProviderResult{status: :ok} = result, validator) do
+    case validator.(result) do
+      :ok ->
+        {result, %{}}
+
+      {:error, feedback} ->
+        {CreativeProviderResult.error(feedback.reason_code, feedback.message), %{}}
+    end
+  end
+
+  defp validate_received_candidate(result, _validator), do: {result, %{}}
 
   # 本地输出/ToolResult 契约先校验，再调用 application 的纯 validator。任何本地失败
   # 都变成具体 feedback，由 NativeToolExchange 在原 call_id 上回流；不调用 app validator。

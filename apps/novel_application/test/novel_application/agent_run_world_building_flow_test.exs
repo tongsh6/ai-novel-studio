@@ -13,6 +13,112 @@ defmodule NovelApplication.AgentRunWorldBuildingFlowTest do
 
   @work "work-agent-world-flow"
 
+  test "普通作者消息由同一主 Agent 直接交付世界设定候选，不再调用 Writer" do
+    parent = self()
+    {:ok, work} = NovelApplication.WorkService.create(%{"title" => "统一创作候选测试"})
+    body = " \r\n旧灯楼的每一层都有一册独立账簿。\n\t"
+    title = " 灯楼账簿 "
+    rationale = " 供作者审阅。\n"
+
+    call = %{
+      id: "direct-world-call",
+      name: "world_building",
+      arguments: %{
+        artifact_type: "world_setting",
+        items: [%{item_id: "world-direct-one", title: title, body: body, rationale: rationale}]
+      }
+    }
+
+    execution = %Execution{
+      result_fn: fn prompt ->
+        send(parent, {:direct_prompt, prompt})
+        {:ok, TestAgenticLoopFixtures.judgment_response("", [call], "pc-main-world")}
+      end
+    }
+
+    input = %{
+      text: "设计一下灯楼的账簿制度，只给待审阅的设定候选。",
+      workspace_id: work.id,
+      work_id: work.id,
+      session_id: "session-direct-world-creation",
+      turn_id: "turn-direct-world-creation"
+    }
+
+    assert {:ok, spec} = DialoguePlanningService.plan_agent_run(input, nil, execution)
+
+    attrs =
+      spec.run_attrs
+      |> put_in([:budget, :max_provider_calls], 1)
+      |> NovelApplication.TestAgentEventRelay.observe(fn event ->
+        send(parent, {:agent_event, event.event_type, event})
+      end)
+
+    assert {:ok, run_id} =
+             AgentRunService.start_bounded(attrs,
+               next_step_planner: spec.next_step_planner,
+               interaction_input: spec.interaction_input,
+               interaction_store: spec.interaction_store
+             )
+
+    NovelApplication.TestAgentRunCleanup.register_run(run_id)
+    assert_receive {:direct_prompt, actual}, 2_000
+    assert Enum.any?(actual.tools, &(&1.name == "world_building"))
+    assert actual.run.run_id == run_id
+    receive_agent_event(:run_completed, 5_000)
+    refute_receive {:direct_prompt, _}, 20
+
+    assert {:ok, state} = AgentRunService.state(run_id)
+    assert state.run.profile_ref == "judgment_loop_v1"
+    assert state.run.goal.version == 1
+    assert state.run.consumed_budget.provider_calls == 1
+    assert state.run.consumed_budget.tool_calls == 1
+
+    result = state.final_turn_result
+    assert result.tool_result.tool_name == "world_building"
+    assert result.tool_result.status == :succeeded
+
+    assert [
+             %{
+               title: ^title,
+               body: ^body,
+               rationale: ^rationale,
+               provider_call_ref: "pc-main-world"
+             }
+           ] =
+             result.tool_result.output.items
+
+    assert [%{adoption_status: "TENTATIVE", artifact_type: :world_setting}] =
+             result.adoption_state.pending
+
+    assert result.truthfulness.artifact_adopted == false
+    assert result.truthfulness.production_write_performed == false
+    assert result.trace_summary.execution_counts.provider_calls == 1
+
+    assert {:ok, ir} =
+             NovelApplication.AuthoringTranscript.to_request_ir(
+               state.stage_state.judgment_transcript
+             )
+
+    assert ir.system == actual.system
+    assert {:ok, []} = RequestIR.pending_call_ids(ir)
+    assert Enum.take(ir.messages, length(actual.messages)) == actual.messages
+
+    receipts =
+      for message <- ir.messages,
+          block <- message.blocks,
+          block.type == "validation_result",
+          do: block
+
+    assert [
+             %{
+               call_id: "direct-world-call",
+               status: "passed",
+               reason_code: "tentative_artifact_validated"
+             }
+           ] =
+             receipts
+  end
+
   test "bounded world building run uses a model-drafted plan before context and world building execution" do
     parent = self()
 
@@ -292,6 +398,12 @@ defmodule NovelApplication.AgentRunWorldBuildingFlowTest do
     receive do
       {:agent_event, ^type, event} ->
         event
+
+      {:agent_event, :run_failed, event} ->
+        flunk("run failed: #{inspect(event.payload)}")
+
+      {:agent_event, :awaiting_author, event} ->
+        flunk("unexpected author wait: #{inspect(event.payload)}")
 
       {:agent_event, _other_type, _event} ->
         receive_agent_event(type, timeout)

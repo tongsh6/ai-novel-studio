@@ -25,6 +25,7 @@ defmodule NovelApplication.DialoguePlanningService do
   alias NovelApplication.AgentRunFlows.ProseRevisionFromFindings
   alias NovelApplication.AgentRunFlows.ToolConfirmation
   alias NovelApplication.AgentRunFlows.ToolConfirmationRun
+  alias NovelApplication.AgentRunFlows.TurnBinding
   alias NovelApplication.AgentRunFlows.WorldBuildingWithContext
   alias NovelApplication.AuthorContentRegistration
   alias NovelApplication.AuthoringTaskPolicy
@@ -47,7 +48,7 @@ defmodule NovelApplication.DialoguePlanningService do
     TentativeArtifactSet
   }
 
-  @profile_routing_allowed_tools ["judgment"]
+  @profile_routing_allowed_tools ["judgment", "world_building"]
   @profile_routing_profile_ref "judgment_loop_v1"
   @character_allowed_tools ["character_roster", "character_design"]
   @character_profile_ref CharacterDesignWithContext.profile_ref()
@@ -449,8 +450,7 @@ defmodule NovelApplication.DialoguePlanningService do
     "character_design" => :character_design_with_context,
     "character_evolution" => :character_evolution_with_context,
     "prose_writing" => :prose_drafting_with_quality,
-    "plot_outline" => :plot_outline_with_context,
-    "world_building" => :world_building_with_context
+    "plot_outline" => :plot_outline_with_context
   }
 
   defp judgment_loop_next_step(run, sequence, snapshot, provider_execution, input) do
@@ -1112,8 +1112,231 @@ defmodule NovelApplication.DialoguePlanningService do
     end
   end
 
+  defp dispatch_judgment(
+         %{action: "submit_candidate"} = judgment,
+         run,
+         sequence,
+         input,
+         context,
+         snapshot
+       ) do
+    frame = %DialogueFrame{
+      schema_version: "3.0-draft",
+      frame_id: "frame_#{run.run_id}_#{sequence}",
+      turn_id: TurnBinding.turn_id(run, sequence),
+      workspace_id: run.work_id,
+      primary: false,
+      frame_type: :execution_candidate,
+      source_refs: %{
+        author_input_ref: judgment.reply_record.source_input_ref,
+        dialogue_context_ref: nil
+      },
+      dialogue_goal: %{summary: judgment.native_candidate.task.author_goal},
+      tool_need: %{needs_tool: true, reason_code: :tool_needed},
+      execution_readiness: :ready,
+      author_visible_draft: %{message: judgment.native_candidate.task.author_goal},
+      evidence_summary: %{agent_run_ref: run.run_id},
+      uncertainty: []
+    }
+
+    with {:ok, decision} <-
+           AgentNextStepDecision.new(%{
+             decision_id: "and_#{run.run_id}_#{sequence}_candidate",
+             run_ref: run.run_id,
+             sequence: sequence,
+             decision_type: :execute_step,
+             summary: judgment.native_candidate.task.author_goal,
+             target_tool_ref: judgment.capability,
+             artifact_type: judgment.artifact_type,
+             write_intent: :tentative,
+             risk_hint: :low
+           }),
+         {:ok, plan} <-
+           NovelApplication.AgenticNextStepPlanner.micro_plan(run, sequence, decision, frame),
+         {:ok, ir} <- NovelApplication.AuthoringTranscript.to_request_ir(judgment.transcript) do
+      execute_native_candidate(
+        judgment,
+        run,
+        sequence,
+        input,
+        context,
+        snapshot,
+        {frame, plan, ir}
+      )
+    else
+      {:error, reason} -> candidate_failure(judgment, reason)
+    end
+  end
+
   defp dispatch_judgment(judgment, _run, _sequence, _input, _context, _snapshot),
     do: {:error, {:unknown_judgment_action, judgment.action}}
+
+  defp execute_native_candidate(
+         judgment,
+         run,
+         sequence,
+         input,
+         context,
+         snapshot,
+         {frame, plan, ir}
+       ) do
+    author = TurnInteractionService.author_input(input, run)
+
+    execution_input = %{
+      agent_run: run,
+      tool_admission: Map.get(snapshot, :tool_admission),
+      request_ir: ir,
+      context: context,
+      author_input: %{
+        text: author.text,
+        turn_id: author.turn_id,
+        author_goal_text: run.goal.text,
+        author_goal_source_ref: Map.get(run.goal, :source_ref)
+      },
+      source_turn_ref: run.parent_turn_ref,
+      native_candidate:
+        Map.put(judgment.native_candidate, :provider_call_count, judgment.provider_call_count)
+    }
+
+    case NovelApplication.TurnExecutionService.execute(
+           frame,
+           plan,
+           fn -> execution_input end,
+           gate_context: NovelApplication.ExecutionOrchestrator.gate_context_for_run(run),
+           on_decision: fn decision ->
+             emit_judgment_stage(
+               snapshot,
+               :gate_decided,
+               "系统已完成候选执行裁决。",
+               ["agent_step_regated"],
+               %{
+                 stage: :orchestrator_decided,
+                 decision_ref: decision.decision_id,
+                 decision_type: decision.decision_type,
+                 first_blocking_gate: decision.first_blocking_gate,
+                 gate_order_version: decision.gate_order_version,
+                 gate_results: NovelDomain.GateResult.lineage(decision.gate_results)
+               }
+             )
+           end,
+           on_admitted: fn decision ->
+             emit_judgment_stage(
+               snapshot,
+               :tool_started,
+               "正在校验并组装世界设定候选。",
+               ["world_building_started"],
+               %{
+                 stage: :world_building_started,
+                 tool_name: judgment.capability,
+                 plan_ref: plan.plan_id,
+                 decision_ref: decision.decision_id
+               }
+             )
+           end
+         ) do
+      {:result, _context, {turn_result, trace, transcript}} ->
+        finish_native_candidate(
+          judgment,
+          run,
+          sequence,
+          input,
+          snapshot,
+          turn_result,
+          trace,
+          transcript
+        )
+
+      {:blocked, decision, _behavior} ->
+        NovelApplication.BlockedDecisionTrace.record(
+          frame,
+          plan,
+          decision,
+          run,
+          Map.get(input, :trace_persister)
+        )
+
+        candidate_failure(
+          judgment,
+          {:agent_step_blocked, judgment.capability, decision.first_blocking_gate}
+        )
+    end
+  end
+
+  defp finish_native_candidate(
+         judgment,
+         run,
+         sequence,
+         input,
+         snapshot,
+         %{tool_result: %{status: :succeeded}} = turn_result,
+         trace,
+         transcript
+       ) do
+    refs = Enum.map(turn_result.adoption_state.pending, & &1.artifact_id)
+
+    emit_judgment_stage(
+      snapshot,
+      :tool_completed,
+      "世界设定候选已生成，等待作者审阅。",
+      ["world_building_completed"],
+      %{
+        stage: :world_building_completed,
+        tool_name: judgment.capability,
+        tool_result_ref: turn_result.tool_result.tool_result_id,
+        artifact_refs: refs
+      }
+    )
+
+    turn_result =
+      turn_result
+      |> scope_judgment_turn_result(input, run)
+      |> AgentFinalizer.attach_run_summary(run)
+
+    {:ok,
+     %{
+       step: judgment_agent_step(run, sequence, "交付世界设定候选"),
+       observations:
+         NovelApplication.AgentObservationAssembler.from_turn_result(turn_result, %{
+           run_id: run.run_id,
+           step_id: run.current_step_ref || "step_#{run.run_id}_#{sequence}"
+         }),
+       artifact_refs: refs,
+       turn_result: turn_result,
+       decision_trace: trace,
+       stage_state: %{judgment_settled: "completed", judgment_transcript: transcript},
+       tool_call_count:
+         get_in(turn_result, [:trace_summary, :execution_counts, :tool_calls]) || 0,
+       provider_call_count: judgment.provider_call_count,
+       progress_signature: "#{run.run_id}:candidate:#{judgment.tool_call_id}"
+     }}
+  end
+
+  defp finish_native_candidate(
+         judgment,
+         _run,
+         _sequence,
+         _input,
+         _snapshot,
+         turn_result,
+         _trace,
+         transcript
+       ) do
+    reason =
+      {:tool_failed, judgment.capability, get_in(turn_result, [:tool_result, :errors]) || []}
+
+    if transcript do
+      AuthoringSession.failure_result(reason, turn_result, transcript)
+    else
+      candidate_failure(judgment, reason)
+    end
+  end
+
+  defp candidate_failure(judgment, reason) do
+    transcript = JudgmentProtocol.reject_candidate_admission(judgment.transcript, reason)
+
+    {:error, reason,
+     %{judgment_transcript: transcript, provider_call_count: judgment.provider_call_count}}
+  end
 
   defp pending_artifact_next_step(run, sequence, provider, input, state) do
     with {:ok, decision} <-
@@ -1548,16 +1771,6 @@ defmodule NovelApplication.DialoguePlanningService do
   defp selected_judgment_plan(_run, :judgment_plan, _judgment),
     do: {:error, :validated_plan_required}
 
-  defp selected_judgment_plan(run, :world_building_with_context, judgment) do
-    with {:ok, plan} <-
-           WorldBuildingWithContext.plan_for_artifact(
-             run.run_id,
-             run.goal.version,
-             judgment.artifact_type
-           ),
-         do: {:ok, plan, nil}
-  end
-
   defp selected_judgment_plan(run, profile, _judgment) do
     with {:ok, plan} <- agent_run_agent_plan(run.run_id, profile), do: {:ok, plan, nil}
   end
@@ -1802,6 +2015,7 @@ defmodule NovelApplication.DialoguePlanningService do
   end
 
   # 机械摘要只记录真实判定事件，不替模型补写作者说明或伪造来源。
+  defp judgment_summary(%{action: "submit_candidate"}), do: "已提出候选，等待系统校验。"
   defp judgment_summary(%{action: "execute", narrative: nil}), do: "已形成执行判断。"
   defp judgment_summary(%{narrative: narrative}), do: narrative
 

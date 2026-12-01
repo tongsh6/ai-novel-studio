@@ -280,7 +280,8 @@ defmodule NovelCommon.Contracts.CreativeProviderResult do
 
   defp provider_call_ref(result) when is_map(result) do
     Map.get(result, :provider_call_ref) || Map.get(result, "provider_call_ref") ||
-      Map.get(result, :provider_call_id) || Map.get(result, "provider_call_id")
+      Map.get(result, :provider_call_id) || Map.get(result, "provider_call_id") ||
+      map_get(map_get(result, :provider_output), :provider_call_ref)
   end
 
   defp put_provider_call_ref(items, nil), do: items

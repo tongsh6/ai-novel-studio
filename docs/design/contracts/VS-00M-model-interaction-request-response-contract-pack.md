@@ -105,6 +105,8 @@ AI Novel Studio 是 **Dialogue-first / Agent-native 的小说创作伙伴**，�
 
 **U2-B 世界设定直接提交契约（2026-12-01）**：主 Agent 原生工具以现有能力名称 `world_building` 表达创建候选，按现 ToolOutputContract 的五类 world artifact_type 明确区分类型；稳定 schema 从已有类型/条目合同派生，不按当前目标或任务更换同名定义，也不复制产物规则。旧专业生成使用的 `submit_tentative_artifact` 是既有输出通道，不是目标主 Agent 的能力目录；已迁移的普通创建入口不得通过旧 execute→world profile→Writer 接管。先冻结稳定的 native spec 与共同接收口，原始类型必须等于真实绑定任务，原始参数全组保持、不改名/删字段后伪造响应、不得把候选变成采纳/原文登记/修订。真实 active request 的开放集及 schema 先验证，再按现绑定任务的精确 schema、同源 ProviderOutput、可用材料资格核对；现 AuthoringTask/ToolRequest/Gate/ToolResult/ArtifactAssembler/TurnResult/采纳事务继续唯一。旧跨能力计划、显式 profile 及候选修订的实际消费者迁移须单独核实，不因普通创建的协议切面假定已经退役；不新增兼容 fallback。第一实施窗先核真实定义冲突和接收/物化所需合同，未完成生产主循环接入不得声称 Writer 已退役或验收通过。
 
+**U2-B 普通世界设定创建的实际执行接线（实施前）**：在现主判断循环按真实 run grant 与剩余工具预算选择稳定 `world_building`；原生单候选与实际 ProviderOutput、实际发出的 RequestIR 及当前作者目标/作品绑定后，复用现 AuthoringTaskBuilder、CreativeProviderResult 校验。只从实际已供应 Base/Observation 派生材料资格，不在接收后再装配未发送的事实、另起 Writer 或伪造响应。合格提议不是批准；同一执行 task 内构造现 AgentNextStepDecision/MicroPlan，经过现 Orchestrator、AuthorizedToolExecutor、Toolbox、ToolAdapterRegistry 的真实 grant 和工具准入，现 CreativeToolAdapter 消费该次已发生响应，复用唯一 ToolResult 物化、ArtifactAssembler 与 TurnResult/持久化采纳链。实际响应与发送 IR 只在本次调用本地传递，不新增持久实体或放入作者可见 payload；回执使用包含真实原生调用的 canonical 会话段，成功/拒绝均闭合原 call_id。原模型调用归属同一主 Agent，工具物化不重复计 Provider；原生单候选足够本次目标时正式交付，不强制再次生成或固定汇总。普通 execute→world profile 的旧路由须删除、旧 schema 入口不得作为回退；仍有现消费者的复杂跨能力计划及修订暂按 U3 迁移，不误删合法能力。独立正例真实隔离库 AgentRun（确定性 Provider 输出）：普通作者消息、一次世界候选原生响应、单一真实工具准入、未采纳原字节交付、无额外模型请求/身份切换；反例未授权、来源不符、错类型/修订/登记或旧 execute 路由不执行。通过现主链后冻结真实原生桌面验收。
+
 ## 3. 软件工程原则在本项目的可操作判据
 
 | 原则 | 实施要求 / 典型违例 |

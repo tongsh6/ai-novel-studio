@@ -1,7 +1,7 @@
 // AUTO-GENERATED FROM docs/design/schemas/author_visible/display_names.json — DO NOT EDIT.
 // Run `pnpm codegen:author-visible` to regenerate. Author-visible surfaces must only use these display names.
 
-export const SOURCE_HASH = "d2bf14474adac315cd8d98e724db8cddf7821140a1245c55967c917eeffcdeb1";
+export const SOURCE_HASH = "0bf5052d16ee15bd121cbca260c7b3c62d08a182385ac46b62d6891604dc8ab6";
 
 export const DISPLAY_NAMES = {
   "action": {
@@ -232,6 +232,7 @@ export const DISPLAY_NAMES = {
     "prose_writing": "正文写作",
     "submit_tentative_artifact": "保存候选草稿",
     "judgment_decision": "创作判断",
+    "world_building": "世界观设定候选",
     "chapter_mission": "章节目标",
     "report_quality_findings": "质量核对",
     "explore": "资料查阅",

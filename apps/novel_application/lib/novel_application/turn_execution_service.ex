@@ -34,6 +34,7 @@ defmodule NovelApplication.TurnExecutionService do
   alias NovelApplication.TraceWriter
   alias NovelApplication.TurnResultBuilder
   alias NovelCommon.Contracts.AuthoringTask
+  alias NovelCommon.Contracts.ToolOutputContract
   alias NovelCommon.Contracts.ToolRequest
   alias NovelCommon.Contracts.ToolResult
   alias NovelCommon.RequestIR
@@ -184,7 +185,7 @@ defmodule NovelApplication.TurnExecutionService do
       end
 
     {input, missing} =
-      if MissingPolicyResult.block?(missing) do
+      if MissingPolicyResult.block?(missing) or Map.has_key?(input, :native_candidate) do
         {input, missing}
       else
         sources =
@@ -388,7 +389,11 @@ defmodule NovelApplication.TurnExecutionService do
     {tool_result, writer_session, execution_counts} =
       dispatch_authoring_task(authoring_task_result, req, provider_execution, input)
 
-    writer_request_ir = Map.get(writer_session, :request_ir)
+    # Native candidate reception consumed this already-sent request, not a later material assembly.
+    writer_session = native_candidate_session(writer_session, input)
+
+    writer_request_ir =
+      get_in(input, [:native_candidate, :actual_request]) || Map.get(writer_session, :request_ir)
 
     artifact_sets =
       assemble_artifacts(
@@ -492,6 +497,12 @@ defmodule NovelApplication.TurnExecutionService do
 
     transcript = canonical_transcript(delivered_session)
     {turn_result, trace, transcript}
+  end
+
+  # The source request already contains the model's actual materials. No new reads or
+  # writer-specific brief construction may be attributed to the received candidate.
+  defp build_execution_sections(_frame, %{native_candidate: _}, _action, _chapter, _ref) do
+    {%{prior_prose: "", creative_facts: "", style_guide: ""}, nil, [], false, false}
   end
 
   defp build_execution_sections(frame, input, action, resolved_chapter, resolved_chapter_ref) do
@@ -869,6 +880,16 @@ defmodule NovelApplication.TurnExecutionService do
     }
   end
 
+  defp tool_input(frame, _action, %{native_candidate: _} = input, sections) do
+    %{
+      "text" => author_input_text(frame, input[:author_input]),
+      "source_input_ref" => input[:source_input_ref],
+      "agent_run" => sections[:agent_run],
+      "request_ir" => sections[:request_ir]
+    }
+    |> maybe_put_authoring_task(sections)
+  end
+
   defp tool_input(
          frame,
          action,
@@ -984,6 +1005,31 @@ defmodule NovelApplication.TurnExecutionService do
 
   # 所有 creative tool 组装 AuthoringTask（B27 CP3d：creative 侧无 legacy 无 task 分支）。
   # 非 creative 工具（text_analysis / character_roster 等）不进入 creative provider，不需要 task。
+  defp creative_authoring_task(%{
+         input: %{native_candidate: %{task: %AuthoringTask{} = task}} = input,
+         action: action,
+         frame: frame
+       }) do
+    with "world_building" <- capability_name(action),
+         :world_building <- task.kind,
+         :create_candidate <- task.operation_effect,
+         true <- task.author_words == author_words(input[:author_input]),
+         true <- task.scope.refs == ["work:" <> frame.workspace_id],
+         {:ok, type} <-
+           ToolOutputContract.normalize_world_artifact_type(action[:artifact_type]),
+         {:ok, ^type} <-
+           ToolOutputContract.normalize_world_artifact_type(
+             Map.get(task.output_contract, :artifact_type)
+           ) do
+      NovelCommon.AuthoringSemantics.validate(task)
+    else
+      _ -> {:error, {:authoring_task_invalid, :native_candidate_binding_conflict}}
+    end
+  end
+
+  defp creative_authoring_task(%{input: %{native_candidate: _}}),
+    do: {:error, {:authoring_task_invalid, :native_candidate_binding_conflict}}
+
   defp creative_authoring_task(%{} = ctx) do
     %{
       frame: frame,
@@ -2794,10 +2840,28 @@ defmodule NovelApplication.TurnExecutionService do
         authoring_execution_options(req, input)
       )
 
+    opts =
+      case Map.fetch(input, :native_candidate) do
+        {:ok, candidate} -> Keyword.put(opts, :native_candidate, candidate)
+        :error -> opts
+      end
+
     {result, session} = dispatch_tool_with_session(req, execution, opts)
 
     {result, session, %{tool_calls: Map.get(session, :tool_call_count, 0) || 0}}
   end
+
+  defp native_candidate_session(session, %{native_candidate: candidate, request_ir: ir}) do
+    # This exchange happened in the main loop. Preserve the real count and close the
+    # original call even when the business adapter rejects the materialization.
+    Map.merge(session, %{
+      request_ir: ir,
+      provider_result: candidate.provider_result,
+      provider_call_count: candidate.provider_call_count
+    })
+  end
+
+  defp native_candidate_session(session, _input), do: session
 
   # 章引用资格在原 Native exchange 内验证；同一交换使用同一可信作品索引，
   # 不把索引重新预装给模型，也不在成功后再变更 ToolResult 或另开重试。

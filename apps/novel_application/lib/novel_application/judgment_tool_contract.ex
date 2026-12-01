@@ -5,13 +5,14 @@ defmodule NovelApplication.JudgmentToolContract do
   alias NovelApplication.JudgmentDecisionToolContract
   alias NovelCommon.AuthorVisible.Text
   alias NovelCommon.Contracts.ToolArgumentSchema
+  alias NovelCommon.Contracts.ToolOutputContract
 
-  @version "b26-tools-v12"
+  @version "b26-tools-v13"
   def version, do: @version
 
   # 判断调用唯一合法工具组合的文案真源：产品 prompt 与 invalid_tool_combination
   # 纠错回执共用，避免两处各写一份而导致漂移（B27 CP4 task-16）。
-  @narrative_guidance "普通回复不调用工具，作者正文使用原生 content；judgment_decision.execute 的执行参数独立校验，原生 content 仅为可选过程说明，未提供时使用 null 或空字符串，不影响合法执行。其他会话控制工具的作者正文仍使用同次原生 content，工具参数只承载操作。ask_author 只使用 question；agent_plan_draft 的领域计划说明只使用 author_reasoning；直接 explore 不提供作者正文。这三个例外的 content 必须为 null 或空字符串。"
+  @narrative_guidance "普通回复不调用工具，作者正文使用原生 content；judgment_decision.execute 的执行参数独立校验，原生 content 仅为可选过程说明，未提供时使用 null 或空字符串，不影响合法执行。其他会话控制工具的作者正文仍使用同次原生 content，工具参数只承载操作。ask_author 只使用 question；agent_plan_draft 的领域计划说明只使用 author_reasoning；直接 explore 不提供作者正文；world_building 使用候选 items，不另写正文。这四类操作的 content 必须为 null 或空字符串。"
   @legal_combination_guidance "工具组合规则：独立只读请求可以在同一次响应中提交一个或多个 judgment_decision.explore，每项必须符合本轮可用读取工具、当前额度和已取得的续页资格；不可把依赖同组尚未返回结果的后续读取提前提交。其它操作每次只能调用一个工具；读取组不得混入执行、计划、提问或其它控制工具。需要完整计划时只调用 agent_plan_draft。#{@narrative_guidance}"
 
   @question_response_guidance "ask_author 的 question 是唯一完整作者正文；说明和理由写入 question，content 必须为 null 或空字符串。不要再输出第二份正文，也不要把同一句话同时放入 content 和 question。选择按钮标签必须非空且可区分，不能只靠首尾或重复空白；仅用已知事实区分，材料仍不可辨认时提出开放问题并用空 options，不追加内部引用或序号制造区分。"
@@ -28,6 +29,7 @@ defmodule NovelApplication.JudgmentToolContract do
   def tools(:judgment) do
     [
       JudgmentDecisionToolContract.tool(),
+      ToolOutputContract.world_creation_tool(),
       question(),
       NovelApplication.AgentPlanToolContract.tool(),
       registration(),
@@ -51,6 +53,8 @@ defmodule NovelApplication.JudgmentToolContract do
       _ -> :invalid
     end
   end
+
+  def narrative_location("world_building", _args), do: :none
 
   def narrative_location("ask_author", _args), do: {:tool_field, :question}
 

@@ -10,7 +10,7 @@ defmodule NovelApplication.AuthoringTaskPolicy do
   alias NovelCommon.AuthoringSemantics
   alias NovelCommon.AuthorVisible.Display
 
-  @version "b27-task-v8"
+  @version "b27-task-v9"
   @judgment_capabilities ~w(character_design character_evolution prose_writing plot_outline world_building)
   @pending_capabilities ~w(revise_pending_artifact discard_pending_artifact)
   @adopted_capabilities ~w(revise_adopted_content)
@@ -154,7 +154,7 @@ defmodule NovelApplication.AuthoringTaskPolicy do
     固定能力与探索目录只说明定义，不授予执行权限；当前 Scope 的允许集、目标、权限和预算才是本轮边界。
     需要可选择的创作方向时用 propose_creative_directions；作者明确要求修订作品立项字段时用
     propose_work_profile_revision，显式提供 field/value，一条只提一个字段；真实缺少操作效果用 report_capability_gap。
-    单个创作产物用 judgment_decision.execute，capability 必须在本轮目录；
+    单个世界设定创建候选直接调用本轮开放的 world_building，提交真实 artifact_type 和完整 items；不得再用 judgment_decision.execute 进入 Writer。其它尚未迁移的单个创作产物用 judgment_decision.execute，capability 必须在本轮目录；
     多个相互依赖的产物/阶段才用 agent_plan_draft，单次调用给出完整计划。
     作者需要作品事实时，系统可读的章节目录、章状态、统计、正文/档案材料不得转向作者索取：
     未提供的目录/统计先 archive_read，必要正文与章计划先 chapter_read；不能将未提供材料说成空或不存在。

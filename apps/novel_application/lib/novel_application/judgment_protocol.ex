@@ -6,6 +6,7 @@ defmodule NovelApplication.JudgmentProtocol do
   alias NovelApplication.AgentRunFlows.AuthoringSession
   alias NovelCommon.AuthoringSemantics
   alias NovelCommon.AuthorVisible.Text
+  alias NovelCommon.Contracts.{CreativeProviderResult, CreativeRequest, ToolOutputContract}
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.ToolCalls
 
@@ -14,6 +15,7 @@ defmodule NovelApplication.JudgmentProtocol do
     AuthorContentRegistration,
     AuthoringOperation,
     AuthoringSessionHistory,
+    AuthoringTaskBuilder,
     AuthoringTaskPolicy,
     AuthoringTranscript,
     ChapterRevisionScope,
@@ -173,7 +175,7 @@ defmodule NovelApplication.JudgmentProtocol do
   @spec request_for_production(map(), atom()) :: RequestIR.t()
   def request_for_production(input, profile \\ :judgment) do
     with {:ok, transcript, _strip_history?} <- request_transcript(input, profile, %{}),
-         {:ok, request, _transcript} <- prepare_request(transcript, profile) do
+         {:ok, request, _transcript} <- prepare_request(transcript, profile, input) do
       request
     else
       {:error, reason} -> raise ArgumentError, "invalid authoring transcript: #{inspect(reason)}"
@@ -265,7 +267,7 @@ defmodule NovelApplication.JudgmentProtocol do
     )
   end
 
-  defp prepare_request(transcript, profile) do
+  defp prepare_request(transcript, profile, input) do
     with {:ok, ir} <- AuthoringTranscript.to_request_ir(transcript),
          {:ok, qualified} <- AuthoringOperation.qualify_observations(ir),
          {:ok, transcript} <-
@@ -274,20 +276,31 @@ defmodule NovelApplication.JudgmentProtocol do
              else: AuthoringTranscript.from_request_ir(qualified)
            ),
          ir = qualified,
-         {:ok, request} <- RequestIR.prepare_request(ir, profile_tool_options(profile)) do
+         {:ok, request} <- RequestIR.prepare_request(ir, profile_tool_options(profile, input)) do
       {:ok, request, transcript}
     end
   end
 
-  defp profile_tool_options(profile) do
-    [
-      tool_names: Enum.map(JudgmentToolContract.tools(profile), & &1.name),
-      tool_choice: "auto"
-    ]
+  defp profile_tool_options(profile, input) do
+    names =
+      JudgmentToolContract.tools(profile)
+      |> Enum.map(& &1.name)
+      |> Enum.reject(&(&1 == "world_building" and not world_creation_available?(input)))
+
+    [tool_names: names, tool_choice: "auto"]
+  end
+
+  defp world_creation_available?(input) do
+    options = Map.get(input, :options, [])
+    run = Keyword.get(options, :plan_run) || %{}
+
+    "world_building" in Keyword.get(options, :capabilities, []) and
+      "world_building" in NovelDomain.AgentRun.allowed_tools(run) and
+      (NovelApplication.AgentRunBudget.remaining_tool_calls(run) || 0) > 0
   end
 
   defp invoke(exchange, transcript, input, profile, attempt) do
-    case prepare_request(transcript, profile) do
+    case prepare_request(transcript, profile, input) do
       {:ok, request, transcript} ->
         supplied_observations = RequestIR.visible_observations(request)
 
@@ -367,7 +380,7 @@ defmodule NovelApplication.JudgmentProtocol do
          provider_result,
          request
        ) do
-    with {:ok, judgment} <- decode(provider_result, profile, input),
+    with {:ok, judgment} <- decode_current_response(provider_result, profile, input, request),
          {:ok, judgment} <-
            CharacterProfile.bind_judgment(
              judgment,
@@ -435,6 +448,12 @@ defmodule NovelApplication.JudgmentProtocol do
   defp correction_content(reason)
        when reason in [:author_question_content_conflict, :question_option_labels_invalid],
        do: JudgmentToolContract.question_response_guidance()
+
+  defp correction_content(:direct_candidate_required),
+    do: "世界设定创建使用当前开放的 world_building 直接提交候选，不再调用 judgment_decision.execute；保持原作者目标及范围。"
+
+  defp correction_content({:native_candidate_invalid, errors}),
+    do: Enum.map_join(errors, "\n", & &1.message)
 
   defp correction_content(:author_narrative_content_conflict),
     do: JudgmentToolContract.legal_combination_guidance()
@@ -660,6 +679,10 @@ defmodule NovelApplication.JudgmentProtocol do
   # 求证调用由真实 observation 闭合；其它操作只确认协议有效，不代表执行批准。
   defp validated_transcript(transcript, %{action: "explore"}, _receipt_context), do: transcript
 
+  # 候选接收不等于执行授权；实际工具物化/阻断后才闭合原调用。
+  defp validated_transcript(transcript, %{action: "submit_candidate"}, _receipt_context),
+    do: transcript
+
   defp validated_transcript(transcript, %{action: "plan"} = judgment, receipt_context),
     do: validate_inline_plan_call(transcript, judgment, receipt_context)
 
@@ -739,6 +762,18 @@ defmodule NovelApplication.JudgmentProtocol do
     )
   end
 
+  @doc "候选执行门拒绝时闭合原始提议，不生成候选。"
+  def reject_candidate_admission(transcript, reason) do
+    close_calls(
+      transcript,
+      pending_call_ids(transcript),
+      "failed",
+      "candidate_not_admitted",
+      %{reason: inspect(reason), execution_authorized: false, canon_written: false},
+      %{retryable: false}
+    )
+  end
+
   defp pending_call_ids(transcript) do
     {:ok, ir} = AuthoringTranscript.to_request_ir(transcript)
     {:ok, ids} = RequestIR.pending_call_ids(ir)
@@ -753,6 +788,9 @@ defmodule NovelApplication.JudgmentProtocol do
 
   defp receipt_context(exchange, actual_calls, retryable),
     do: NativeToolExchange.feedback_receipt_context(exchange.limit, actual_calls, retryable)
+
+  defp validation_reason_code({:native_candidate_invalid, _errors}),
+    do: "native_candidate_invalid"
 
   defp validation_reason_code({:invalid_alternative_operation_refs, _detail}),
     do: "invalid_alternative_operation_refs"
@@ -867,7 +905,11 @@ defmodule NovelApplication.JudgmentProtocol do
       source_input_ref: source_input_ref
     })
     |> Map.put(:operation, %{
-      available_operations: Keyword.get(options, :capabilities, []),
+      available_operations:
+        Enum.reject(
+          Keyword.get(options, :capabilities, []),
+          &(&1 == "world_building" and not world_creation_available?(input))
+        ),
       pending_artifact_targets: Keyword.get(options, :pending_artifact_targets, %{}),
       adopted_content_targets: Keyword.get(options, :adopted_content_targets, %{}),
       registered_sources: Keyword.get(options, :registered_sources, []),
@@ -905,6 +947,75 @@ defmodule NovelApplication.JudgmentProtocol do
       {:ok, judgment}
     else
       false -> {:error, :invalid_tool_combination}
+      error -> error
+    end
+  end
+
+  defp decode_current_response(%{tool_calls: [call]} = result, :judgment, input, request) do
+    if field(call, :name) == "world_building" do
+      decode_world_creation(result, call, input, request)
+    else
+      decode(result, :judgment, input)
+    end
+  end
+
+  defp decode_current_response(result, profile, input, _request),
+    do: decode(result, profile, input)
+
+  defp decode_world_creation(result, call, input, request) do
+    args = field(call, :arguments)
+    run = get_in(input, [:options, :plan_run])
+    type = field(args, :artifact_type)
+
+    with :ok <- validate_native_arguments(result),
+         true <- world_creation_available?(input),
+         :ok <- AgentNarrativeSource.verify_tool_call(result, call),
+         {:ok, task} <-
+           AuthoringTaskBuilder.for_world_building(%{
+             artifact_type: type,
+             workspace_id: field(request.run, :work_id),
+             turn_id: input.source_input_ref,
+             author_words: input.author_text,
+             author_goal: run.goal.text,
+             goal_source_ref: Map.get(run.goal, :source_ref),
+             source_refs: [input.source_input_ref],
+             native_request: request
+           }),
+         {:ok, artifact_type} <- ToolOutputContract.normalize_world_artifact_type(type) do
+      creative = %CreativeRequest{
+        request_id: field(call, :id),
+        tool_name: "world_building",
+        artifact_type: artifact_type,
+        creative_brief: task.author_goal,
+        source_turn_ref: input.source_input_ref,
+        task: task
+      }
+
+      case CreativeProviderResult.from_native_response(result, creative, request) do
+        %CreativeProviderResult{status: :ok} ->
+          judgment =
+            normalized(
+              "submit_candidate",
+              %{capability: "world_building", artifact_type: type},
+              call,
+              result,
+              nil,
+              nil,
+              input
+            )
+
+          {:ok,
+           Map.put(judgment, :native_candidate, %{
+             task: task,
+             actual_request: request,
+             provider_result: result
+           })}
+
+        %CreativeProviderResult{status: :error, errors: errors} ->
+          {:error, {:native_candidate_invalid, errors}}
+      end
+    else
+      false -> {:error, :capability_not_available}
       error -> error
     end
   end
@@ -1073,6 +1184,9 @@ defmodule NovelApplication.JudgmentProtocol do
   end
 
   defp validate_operation(_, _, _), do: :ok
+
+  defp validate_execute_capability("world_building", _args, _options),
+    do: {:error, :direct_candidate_required}
 
   defp validate_execute_capability(capability, args, options) do
     targets =

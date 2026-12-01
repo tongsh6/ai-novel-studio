@@ -7,7 +7,6 @@ defmodule NovelApplication.DialoguePlanningServiceTest do
   alias NovelAgent.Provider.Execution
   alias NovelApplication.AgentRunFlows.CharacterEvolutionWithContext
   alias NovelApplication.AgentRunFlows.PlotOutlineWithContext
-  alias NovelApplication.AgentRunFlows.WorldBuildingWithContext
   alias NovelApplication.DialoguePlanningService
   alias NovelApplication.TestAgenticLoopFixtures, as: Fixtures
   alias NovelApplication.TurnInteractionService
@@ -85,7 +84,7 @@ defmodule NovelApplication.DialoguePlanningServiceTest do
     assert spec.route == :agent_run_start
     assert spec.decision.decision_type == :allow_agent_run
     assert spec.run_attrs.profile_ref == "judgment_loop_v1"
-    assert spec.run_attrs.authority_scope.allowed_tools == ["judgment"]
+    assert spec.run_attrs.authority_scope.allowed_tools == ["judgment", "world_building"]
     assert spec.run_attrs.parent_turn_ref == "turn-agent"
     assert spec.run_attrs.goal.text == "聊聊这个故事的创作方向"
     assert is_function(spec.next_step_planner, 3)
@@ -637,29 +636,26 @@ defmodule NovelApplication.DialoguePlanningServiceTest do
            ] = routed_run.plan.steps
   end
 
-  test "世界设定和伏笔任务在 AgentRun 内路由到世界设定 profile" do
-    {_spec, routed_run, _route_result} =
-      assert_user_message_routes_to(
-        %{
-          text: "设计一个跨三卷回收的伏笔线索",
-          workspace_id: "ws-world",
-          work_id: "work-world",
-          session_id: "session-world",
-          turn_id: "turn-world"
-        },
-        WorldBuildingWithContext.profile_ref()
-      )
+  test "世界设定旧 execute 路由被拒绝，不切换专用 profile" do
+    input = %{
+      text: "设计一个跨三卷回收的伏笔线索",
+      workspace_id: "ws-world",
+      work_id: "work-world",
+      session_id: "session-world",
+      turn_id: "turn-world"
+    }
 
-    assert routed_run.authority_scope.allowed_tools == ["world_building"]
-    assert routed_run.budget.max_steps == 28
-    assert routed_run.budget.max_tool_calls == 6
-    assert routed_run.budget.max_provider_calls == 33
-    assert routed_run.budget.max_pending_artifacts == 1
+    execution =
+      judgment_execution("execute", "world_building", artifact_type: "foreshadowing_seed")
 
-    assert [
-             %{step_id: "mech_context", kind: :explore, artifact_type: nil},
-             %{step_id: "mech_world", kind: :act, artifact_type: "foreshadowing_seed"}
-           ] = routed_run.plan.steps
+    assert {:ok, spec} = DialoguePlanningService.plan_agent_run(input, nil, execution)
+    {:ok, run} = AgentRun.new(spec.run_attrs)
+    assert run.profile_ref == "judgment_loop_v1"
+    assert run.authority_scope.allowed_tools == ["judgment", "world_building"]
+
+    {_context_result, result} = Fixtures.drive_judgment_result(spec, run, fn _ -> :ok end)
+
+    assert {:error, {:judgment_protocol_violation, :direct_candidate_required}, _} = result
   end
 
   test "无工具问答也先进入 profile routing AgentRun，不保留同步 TurnResult 回退" do
@@ -676,9 +672,9 @@ defmodule NovelApplication.DialoguePlanningServiceTest do
                fn _prompt -> flunk("planning must not call provider before AgentRun starts") end
              )
 
-    assert spec.run_attrs.profile_ref == "judgment_loop_v1"
-    assert spec.run_attrs.authority_scope.allowed_tools == ["judgment"]
+    assert spec.run_attrs.authority_scope.allowed_tools == ["judgment", "world_building"]
     assert spec.run_attrs.parent_turn_ref == "turn-q"
+    assert spec.run_attrs.profile_ref == "judgment_loop_v1"
   end
 
   test "空文本被拒绝，不走非 agent 回退" do
