@@ -8,17 +8,22 @@ import { nativeExecutablePath } from "./lib/native_app_ownership.mjs";
 import { ownProcesses } from "./lib/native_ui/process_observation.mjs";
 import { runProgressWindow } from "./lib/native_ui/live_run_wait.mjs";
 import { readConfig } from "./lib/native_ui/authoring_capture_evidence.mjs";
-import { read, scenarioRunWaitPolicy, transport } from "./lib/native_ui/scenario_evidence.mjs";
+import { frameBody, frameEvent, read, scenarioRunWaitPolicy, transport } from "./lib/native_ui/scenario_evidence.mjs";
 
 export const budgets = Object.freeze({ input: 30_000, ack: 30_000, turn: 120_000,
   candidate: 120_000, adoption: 90_000, maintenance: 180_000, export: 60_000, restore: 30_000 });
 export const budgetsFor = (provider) => ["strata", "lmstudio", "deepseek", "splash"].includes(provider)
   ? { ...budgets, input: 120_000, turn: 360_000, candidate: 300_000, adoption: 180_000, maintenance: 300_000 }
   : budgets;
+// Use raw sends, not the deduplicated reporting view: an extra or repeated send is evidence.
+const authorSends = wire => wire.filter(record =>
+  record.direction === "sent" && frameEvent(record) === "user_message");
+
 export class WaitLedger {
   constructor(startedAt, waitBudgets = budgets, runObservation = null) {
     this.budgets = waitBudgets; this.active = null; this.idleSince = startedAt; this.ids = new Set(); this.events = [];
-    this.startedAt = startedAt; this.runObservation = runObservation; this.progress = null; this.runWaitUsed = false;
+    this.startedAt = startedAt; this.runObservation = runObservation; this.progress = null;
+    this.runScopes = [];
   }
   check(now) {
     if (this.active?.run_scope) {
@@ -45,15 +50,24 @@ export class WaitLedger {
   begin(command) {
     if (this.active || typeof command.id !== "string" || !command.id || this.ids.has(command.id) || !Object.hasOwn(budgets, command.kind) || !command.label) throw new Error("invalid_wait_begin");
     if (command.run_scope !== undefined) {
+      const policy = this.runObservation?.policy();
       assert(command.run_scope && command.kind === "turn" &&
-        this.runObservation?.policy()?.kind === "run_progress_v1", "run_wait_policy_not_registered");
-      assert(!this.runWaitUsed, "run_wait_already_observed");
+        policy?.kind === "run_progress_v1" && Number.isSafeInteger(policy.author_sends) &&
+        policy.author_sends > 0, "run_wait_policy_not_registered");
+      const scope = command.run_scope;
+      assert(!this.runScopes.some(previous => previous.runId === scope.runId ||
+        previous.turnId === scope.turnId), "run_wait_already_observed");
+      assert(this.runScopes.length < policy.author_sends, "run_wait_send_budget_exhausted");
+      const sends = authorSends(this.runObservation.wire()).filter(record => Date.parse(record.at) <= command.at);
+      assert(sends.length === this.runScopes.length + 1 &&
+        sends.at(-1).at === scope.since && frameBody(sends.at(-1))?.turn_id === scope.turnId,
+      "run_wait_send_order");
     }
     this.active = command;
     try { this.check(command.at); } catch (error) { this.active = null; throw error; }
     this.ids.add(command.id);
     this.events.push({ ...command, event: "wait_start" });
-    if (command.run_scope) this.runWaitUsed = true;
+    if (command.run_scope) this.runScopes.push(command.run_scope);
   }
   finish(command) {
     if (!this.active || this.active.id !== command.id) throw new Error("invalid_wait_finish");
@@ -185,9 +199,11 @@ function registeredRunWaitPolicy(dir, ready) {
     assert.equal(config.slice_id, ready.slice_id, "wait_policy_slice_mismatch");
     assert.equal(config.run_ref, ready.run_ref, "wait_policy_run_mismatch");
     assert.equal(config.provider, ready.provider, "wait_policy_provider_mismatch");
-    return scenarioRunWaitPolicy(dir, config);
+    const policy = scenarioRunWaitPolicy(dir, config);
+    return policy && { ...policy, author_sends: config.scenarios.length };
   }
-  return readConfig(dir).run_wait_policy ?? null;
+  const config = readConfig(dir), policy = config.run_wait_policy;
+  return policy ? { ...policy, author_sends: config.budget.author_sends } : null;
 }
 
 function waitLedgerFor(dir, ready) {
@@ -203,9 +219,11 @@ export function verifyProgressWaitEvidence(ledger, commandRows, recordedEvents) 
   for (const command of commandRows) ledger.accept(command);
   assert.equal(ledger.active, null, "progress_wait_not_finished");
   const scoped = ledger.events.filter(e => e.event === "wait_end" && e.run_scope);
-  assert.equal(scoped.length, 1, "progress_wait_not_unique");
+  const expected = ledger.runObservation?.policy()?.author_sends;
+  assert(Number.isSafeInteger(expected) && expected > 0 && scoped.length === expected &&
+    authorSends(ledger.runObservation.wire()).length === expected, "progress_wait_count");
   assert.deepEqual(recordedEvents, ledger.events, "progress_wait_evidence_mismatch");
-  return scoped[0].run_progress;
+  return scoped.map(event => event.run_progress);
 }
 
 export function assertProgressWaitLedger(dir) {

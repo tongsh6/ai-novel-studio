@@ -7,7 +7,7 @@ import { NativeScenarioHarness, ROOT, ensureWorkSelected, frameBody, runEvidence
 import { all, frameOf, frameEvent, logs, withDb, read } from "./lib/native_ui/scenario_evidence.mjs";
 import { isB27TargetedCase, checkB27TargetedState } from "./lib/quality/b27_cp4_targeted_cases.mjs";
 import { readConfig } from "./lib/native_ui/authoring_capture_evidence.mjs";
-import { summarizeModelBehavior, wireTerminal } from "./lib/native_ui/live_run_wait.mjs";
+import { remainingRunWaitMs, runWaitIdentity, summarizeModelBehavior, wireTerminal } from "./lib/native_ui/live_run_wait.mjs";
 import { publishedAuthorQuestion } from "./lib/native_ui/authoring_live_evidence.mjs";
 
 // Why/replay 只读面板：有按钮则打开并在前后记录 Provider 计数；找不到按钮/打开失败
@@ -152,6 +152,9 @@ export async function driveBehavior(harness, config, hooks) {
     runIds.add(runId);
     const identity = { turnId, runId, topic, workId: body.work_id, sessionId: body.session_id,
       since: sent.at, resultPosition: "last" };
+    const policy = config.run_wait_policy;
+    const runScope = policy ? runWaitIdentity(harness.transport(), sent) : null;
+    if (policy) assert(runScope?.runId === runId, "run_wait_identity_mismatch");
     const terminal = await harness.runStep("turn", `run_terminal_${index}`, () =>
       harness.pollWire((wire) => {
         const terminal = wireTerminal(wire, { ...identity, runRow: hooks.readRunRow(identity),
@@ -159,7 +162,7 @@ export async function driveBehavior(harness, config, hooks) {
         if (terminal && ["awaiting_author", "needs_confirmation"].includes(terminal.status) &&
           !hasPublishedQuestion(terminal)) return null;
         return terminal;
-      }, turnTimeout, "b71-behavior:terminal"));
+      }, remainingRunWaitMs(policy, harness.ready?.ready_at, turnTimeout), "b71-behavior:terminal"), runScope);
     harness.capture(`step-${index}-after`);
     await hooks.capture(`step-${index}-after`, identity);
     const turnBody = frameBody(terminal.results.at(-1)) ?? null;

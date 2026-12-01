@@ -110,6 +110,15 @@ function isExecutionProgress(event, chunks) {
   return true;
 }
 
+// The supervisor owns the silence deadline; the existing owned root may end earlier.
+export function remainingRunWaitMs(policy, readyAt, fixedTimeoutMs, now = Date.now()) {
+  if (!policy) return fixedTimeoutMs;
+  const remaining = Date.parse(readyAt) + policy.total_ms - now;
+  assert(Number.isFinite(remaining), "invalid_run_wait_clock");
+  if (remaining <= 0) throw new Error("turn_total_timeout");
+  return remaining;
+}
+
 // Progress changes only the silence deadline. A late event cannot repair a gap that already expired.
 // Use the original event time, not the time a duplicate/replay is observed.
 export function runProgressWindow(wire, { identity, startedAt, now, silenceMs, hardDeadline }) {

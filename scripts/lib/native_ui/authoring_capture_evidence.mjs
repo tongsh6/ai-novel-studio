@@ -434,9 +434,10 @@ export function validatePreregistrationFile(
   }
   const runWait = value.run_wait_policy;
   if (runWait !== undefined) {
-    assert(runWait === "run_progress_v1" && owned && !pending && !behavior &&
-      value.budget.author_sends === 1 && value.budget.manual_retries === 0,
-      "run_progress_v1 requires a frozen single-author run and owned budget");
+    assert(runWait === "run_progress_v1" && owned && !pending &&
+      (behavior ? steps.length === value.budget.author_sends : value.budget.author_sends === 1) &&
+      value.budget.manual_retries === 0,
+      "run_progress_v1 requires frozen author runs and owned budget");
   }
   return {
     id: value.id,

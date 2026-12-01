@@ -95,7 +95,7 @@ test("unrelated traffic, stale replay and repeated chunk cannot rescue an expire
 });
 test("the same ledger replays a long completed wait, rejects tampered evidence and cannot start a second scope", () => {
   const wire = [sent, ack, milestone(1, 120_000), milestone(2, 350_000), milestone(3, 620_000)];
-  const observation = { policy: () => ({kind:"run_progress_v1",silence_ms:360_000,total_ms:900_000}), wire: () => wire };
+  const observation = { policy: () => ({kind:"run_progress_v1",silence_ms:360_000,total_ms:900_000,author_sends:1}), wire: () => wire };
   const ledger = () => new WaitLedger(clock, budgetsFor("splash"), observation);
   const command = {op:"begin",id:"run-wait",kind:"turn",label:"actual run",at:clock+10,run_scope:progressIdentity};
   const end = {op:"finish",id:command.id,at:clock+800_000};
@@ -105,12 +105,60 @@ test("the same ledger replays a long completed wait, rejects tampered evidence a
   active.accept(end);
   assert.equal(active.events[1].duration_ms,799_990);
   assert.equal(active.events[1].run_progress.progress.length,3);
-  assert.equal(verifyProgressWaitEvidence(ledger(),[command,end],active.events).crossed_original_turn_budget,true);
+  assert.equal(verifyProgressWaitEvidence(ledger(),[command,end],active.events)[0].crossed_original_turn_budget,true);
   const forged = structuredClone(active.events);
   forged[1].run_progress.progress[0].sequence = 99;
   assert.throws(()=>verifyProgressWaitEvidence(ledger(),[command,end],forged),/progress_wait_evidence_mismatch/);
   assert.throws(()=>active.accept({...command,id:"another",at:clock+800_001}),/run_wait_already_observed/);
   assert.throws(()=>new WaitLedger(clock,budgetsFor("splash")).accept(command),/run_wait_policy_not_registered/);
+});
+
+test("frozen multi-run progress wait binds each actual send exactly once to one shared deadline", () => {
+  const secondSent = structuredClone(sent), secondAck = structuredClone(ack);
+  secondSent.at = iso(410_000);
+  secondSent.frame[1] = "10";
+  secondSent.frame[4].turn_id = "turn-two";
+  secondAck.at = iso(410_002);
+  secondAck.frame[1] = "10";
+  secondAck.frame[4].response.turn_id = "turn-two";
+  secondAck.frame[4].response.run_id = "run-two";
+  secondAck.frame[4].response.agent_run_state.run_id = "run-two";
+  secondAck.frame[4].response.agent_run_state.parent_turn_ref = "turn-two";
+  const secondIdentity = { ...progressIdentity, since: secondSent.at, turnId: "turn-two", runId: "run-two" };
+  const wire = [sent, ack, milestone(1, 340_000), secondSent, secondAck,
+    milestone(1, 750_000, { run_id: "run-two", run_ref: "run-two", event_id: "evt-second" })];
+  const observation = { policy: () => ({ kind: "run_progress_v1", silence_ms: 360_000,
+    total_ms: 900_000, author_sends: 2 }), wire: () => wire };
+  const ledger = () => new WaitLedger(clock, budgetsFor("splash"), observation);
+  const begin = (id, at, run_scope) => ({ op: "begin", id, at: clock + at, kind: "turn", label: id, run_scope });
+  const end = (id, at) => ({ op: "finish", id, at: clock + at });
+  const first = begin("first", 10, progressIdentity), second = begin("second", 410_010, secondIdentity);
+  const commands = [first, end("first", 400_000), second, end("second", 800_000)];
+  const active = ledger();
+  commands.forEach(command => active.accept(command));
+  const result = verifyProgressWaitEvidence(ledger(), commands, active.events);
+  assert.equal(result.length, 2);
+  assert(result.every(fact => fact.crossed_original_turn_budget && fact.hard_deadline_at === clock + 900_000));
+  assert.deepEqual(result.map(fact => fact.progress.map(event => event.event_id)), [["evt-fixture-1"], ["evt-second"]]);
+  const incomplete = ledger();
+  commands.slice(0, 2).forEach(command => incomplete.accept(command));
+  assert.throws(() => verifyProgressWaitEvidence(ledger(), commands.slice(0, 2), incomplete.events), /progress_wait_count/);
+  assert.throws(() => incomplete.accept(begin("repeat", 410_010, progressIdentity)), /run_wait_already_observed/);
+  const skipped = ledger();
+  for (const [id, start, finish] of [["setup-a", 5, 200_000], ["setup-b", 200_010, 400_000]]) {
+    skipped.accept({ op: "begin", id, kind: "maintenance", label: id, at: clock + start });
+    skipped.accept(end(id, finish));
+  }
+  assert.throws(() => skipped.accept(second), /run_wait_send_order/);
+  const root = ledger();
+  commands.slice(0, 3).forEach(command => root.accept(command));
+  assert.throws(() => root.check(clock + 900_000), /turn_total_timeout/);
+  const forged = structuredClone(active.events);
+  forged.at(-1).run_progress.progress[0].event_id = "evt-fixture-1";
+  assert.throws(() => verifyProgressWaitEvidence(ledger(), commands, forged), /progress_wait_evidence_mismatch/);
+  wire.push({ ...secondSent, at: iso(800_001), frame: [...secondSent.frame.slice(0,4),
+    { ...secondSent.frame[4], turn_id: "unregistered-third" }] });
+  assert.throws(() => verifyProgressWaitEvidence(ledger(), commands, active.events), /progress_wait_count/);
 });
 
 test("after an actual stop, late events cannot keep the acceptance wait alive", async () => {

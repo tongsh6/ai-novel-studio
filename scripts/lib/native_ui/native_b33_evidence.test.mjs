@@ -307,7 +307,7 @@ test("B33 supervisor and verifier read the sealed single-run policy and independ
   jsonl("native-transport.jsonl", wire);
   jsonl("native-driver-commands.jsonl", [begin, finish]);
   jsonl("wait-events.jsonl", records);
-  assert.deepEqual(assertProgressWaitLedger(fixture.dir), fact);
+  assert.deepEqual(assertProgressWaitLedger(fixture.dir), [fact]);
   jsonl("wait-events.jsonl", [{ ...records[0] }, { ...records[1], run_progress: { ...fact, max_silence_ms: 1 } }]);
   assert.throws(() => assertProgressWaitLedger(fixture.dir), /progress_wait_evidence_mismatch/);
   jsonl("wait-events.jsonl", records);

@@ -986,7 +986,12 @@ function behaviorDriverFixture({ status = "completed", changedSession = false } 
   let index = 0;
   const harness = {
     log: [], nowIso: () => "2026-11-23T00:00:00.000Z",
-    runStep: async (kind, label, action) => action(),
+    ready: { ready_at: new Date(Date.now() - 1_000).toISOString() },
+    transport: () => frames,
+    runStep: async (kind, label, action, runScope) => {
+      if (kind === "turn") events.push({ op: "turn_wait", label, runScope });
+      return action();
+    },
     rawLaunchApp: async () => { events.push({ op: "launch" }); },
     rawWaitWorkbenchSettled: async () => true,
     rawTrySelectWork: async (title) => { events.push({ op: "select_work", title }); return true; },
@@ -1001,7 +1006,9 @@ function behaviorDriverFixture({ status = "completed", changedSession = false } 
       const sent = { at, direction: "sent", frame: ["join", `send-${current}`, topic, "user_message",
         { text, turn_id: turnId, work_id: config.target.work_id, session_id: sessionId }] };
       const reply = { at, direction: "received", frame: ["join", `send-${current}`, topic, "phx_reply",
-        { status: "ok", response: { turn_id: turnId, run_id: runId } }] };
+        { status: "ok", response: { turn_id: turnId, run_id: runId, goal_version: 1,
+          agent_run_state: { workspace_id: "work-driver", work_id: config.target.work_id,
+            session_id: sessionId, run_id: runId, parent_turn_ref: turnId, goal: { version: 1 } } } }] };
       const terminal = { at: at.replace(".000Z", ".100Z"), direction: "received",
         frame: [null, null, topic, "turn_result", {
           turn_id: turnId, work_id: config.target.work_id, session_id: sessionId, status: "conversational",
@@ -1033,7 +1040,8 @@ function behaviorDriverFixture({ status = "completed", changedSession = false } 
     },
     ackFor: (wire, sent) => wire.find((entry) => entry.direction === "received" &&
       entry.frame[3] === "phx_reply" && entry.frame[1] === sent.frame[1] && entry.frame[2] === sent.frame[2]),
-    pollWire: async (predicate) => {
+    pollWire: async (predicate, timeoutMs, label) => {
+      if (label === "b71-behavior:terminal") events.push({ op: "poll_terminal", timeoutMs });
       const value = predicate(frames);
       assert(value, "fake-harness 当前真实身份应已有终局证据");
       return value;
@@ -1071,6 +1079,19 @@ test("R08 behavior driver 逐步沿冻结顺序发送同文字节并保留不同
   const bound = fixture.events.filter((entry) => entry.op === "read_run");
   assert(bound.some((entry) => entry.turnId === "turn-0" && entry.runId === "run-0"));
   assert(bound.some((entry) => entry.turnId === "turn-1" && entry.runId === "run-1"));
+});
+
+test("R08 behavior driver uses each ACK scope and the same root instead of the old fixed timeout", async () => {
+  const fixture = behaviorDriverFixture();
+  fixture.config.run_wait_policy = { kind: "run_progress_v1", silence_ms: 360_000, total_ms: 1_800_000 };
+  await driveBehavior(fixture.harness, fixture.config, fixture.hooks);
+  const scopes = fixture.events.filter(entry => entry.op === "turn_wait").map(entry => entry.runScope);
+  assert.deepEqual(scopes.map(scope => [scope.turnId, scope.runId, scope.goalVersion]),
+    [["turn-0", "run-0", 1], ["turn-1", "run-1", 1]]);
+  const timeouts = fixture.events.filter(entry => entry.op === "poll_terminal").map(entry => entry.timeoutMs);
+  assert.equal(timeouts.length, 2);
+  assert(timeouts.every(ms => ms > 360_000 && ms <= 1_800_000));
+  assert(timeouts[1] <= timeouts[0]);
 });
 
 test("R08 behavior 中途待答保留真实状态并停止未冻结后继，不把澄清判成失败", async () => {

@@ -1246,6 +1246,26 @@ test("R08 behavior 已登记组直接冻结现 corpus steps、单work/session、
   }
 });
 
+test("R08 behavior 冻结多轮进展等待，保留原总预算且不能改写发送数", () => {
+  const group = R08_BEHAVIOR_GROUPS.at(-1);
+  withWorkingCopy(template(), copy => withBehavior(copy, group, manifest => {
+    manifest.run_wait_policy = "run_progress_v1";
+    const file = path.join(copy.dir, "preregistration.json");
+    writeJson(copy.dir, "preregistration.json", manifest);
+    const options = { dir: copy.dir, provider: "splash", b71Live: true, behaviorCaseId: group.selector };
+    const expected = { kind: "run_progress_v1", silence_ms: 360_000, total_ms: 1_800_000 };
+    assert.deepEqual(validatePreregistrationFile(file, options).run_wait_policy, expected);
+    prepare(copy.dir);
+    assert.deepEqual(readConfig(copy.dir).run_wait_policy, expected);
+    assert.equal(readConfig(copy.dir).budget.author_sends, 3);
+    for (const budget of [{ ...manifest.budget, author_sends: 4 },
+      { ...manifest.budget, scenario_seconds: 3600 }, { ...manifest.budget, turn_timeout_ms: 600_000 }]) {
+      writeJson(copy.dir, "preregistration.json", { ...manifest, budget });
+      assert.throws(() => validatePreregistrationFile(file, options));
+    }
+  }));
+});
+
 test("R08 behavior 冻结真实维护观测流及有界 HTTP 预算", () => {
   const group = R08_BEHAVIOR_GROUPS.at(-1);
   withWorkingCopy(template(), copy => withBehavior(copy, group, manifest => {

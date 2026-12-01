@@ -28,6 +28,7 @@ import { clippedViewport, r05ReplySurface, r05ReplyEdgeVisible, renderedNarrativ
 import {
   classifyTurnBody,
   runWaitIdentity,
+  remainingRunWaitMs,
   summarizeModelBehavior,
   wireTerminal,
 } from "./lib/native_ui/live_run_wait.mjs";
@@ -355,9 +356,7 @@ function readRunRow({ turnId, runId }) {
 
 // 持久事实和已交付运行回包须一致；不能在页面仍 active 时凭 DB 终态推进下一输入。
 function runWaitTimeout(config) {
-  if (!config.run_wait_policy) return TURN_TIMEOUT_MS;
-  // The supervisor owns silence; the existing owned root can end earlier than this local ceiling.
-  return Math.max(1, Date.parse(harness.ready.ready_at) + config.run_wait_policy.total_ms - Date.now());
+  return remainingRunWaitMs(config.run_wait_policy, harness.ready.ready_at, TURN_TIMEOUT_MS);
 }
 
 async function waitRunTerminal(identity, config, scope = null) {

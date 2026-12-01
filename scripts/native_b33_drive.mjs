@@ -14,7 +14,7 @@ import { readJson } from "./lib/native_ui/driver.mjs";
 import { readStrataState } from "./lib/native_ui/strata_lifecycle.mjs";
 import { CARD } from "../frontend/src/lib/copy.ts";
 import { broadcastFrames, logs, requestIdentity, requestReplies, scenarioRunWaitPolicy } from "./lib/native_ui/scenario_evidence.mjs";
-import { runWaitIdentity, wireTerminal } from "./lib/native_ui/live_run_wait.mjs";
+import { remainingRunWaitMs, runWaitIdentity, wireTerminal } from "./lib/native_ui/live_run_wait.mjs";
 import { budgetsFor } from "./native_ui_wait.mjs";
 import { authorBoundary, countAxAuthorMessages } from "./lib/native_ui/authoring_g2_evidence.mjs";
 import {
@@ -209,12 +209,11 @@ export async function waitAdoptionMaintenance(
 async function runScenario(config, scenario) {
   const label = scenario.id;
   const policy = scenarioRunWaitPolicy(dir, config);
-  const hardDeadline = policy ? Date.parse(config.ready_at) + policy.total_ms : null;
   const { message, turnId, runId, identity, baselineAuthorCount } =
     await sendAuthorInput(scenario.input, label, config);
   const runScope = policy ? runWaitIdentity(harness.transport(), message) : null;
   if (policy && (!runScope || runScope.runId !== identity.runId)) throw new Error("run_wait_identity_mismatch");
-  const timeoutMs = policy ? Math.max(1, hardDeadline - Date.now()) : config.budget.turn_timeout_ms;
+  const timeoutMs = remainingRunWaitMs(policy, config.ready_at, config.budget.turn_timeout_ms);
   const { turnResult, finalKind, questions, terminal } = await waitScenarioTurn(identity, label, timeoutMs, runScope);
   const pending = pendingOf(turnResult);
   let adoption = null;
