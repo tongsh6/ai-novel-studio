@@ -1,6 +1,6 @@
 defmodule NovelApplication.ChapterReadEvidence do
   @moduledoc """
-  已供应章读页的身份、版本和范围证据（纯函数，不读 DB、不调模型）。
+  已供应正文读页的身份、版本和范围证据（章与待采纳正文共用连续覆盖算法；纯函数）。
 
   ChapterRevisionScope 在作者授权之后，用当前作者输入之后的原生读页绑定模型选段；
   PendingArtifactWorkflow 用本次请求全部可见的读页核对 fresh accepted 完整基线。
@@ -12,20 +12,45 @@ defmodule NovelApplication.ChapterReadEvidence do
 
   alias NovelCommon.RequestIR
   alias NovelDomain.ProseFormatting
+  alias NovelFoundation.Enums.AdoptionStatus
 
-  @doc "按当前作者输入之后真实读取的章页绑定目标段，不借旧回合材料证明本轮发现。"
+  @artifact_fact_key Atom.to_string(:artifact)
+  @tentative AdoptionStatus.tentative()
+
+  @doc "按当前作者输入之后真实读取的正文页绑定目标段，不借旧回合或另一对象材料。"
   @spec bind_target_segments(RequestIR.t(), String.t(), [String.t()]) ::
           {:ok, map()} | {:error, atom()}
-  def bind_target_segments(%RequestIR{} = request, chapter_ref, ids) do
-    pages = same_chapter_pages(request, chapter_ref)
+  def bind_target_segments(%RequestIR{} = request, chapter_ref, ids),
+    do: bind_target_segments(request, chapter_ref, ids, :chapter)
+
+  @spec bind_target_segments(RequestIR.t(), String.t(), [String.t()], :chapter | :pending) ::
+          {:ok, map()} | {:error, atom()}
+  def bind_target_segments(%RequestIR{} = request, source_ref, ids, kind) do
+    pages =
+      request
+      |> RequestIR.Observation.current_turn_observations()
+      |> Enum.flat_map(&read_page(&1, kind))
+      |> Enum.filter(&(&1.source_ref == source_ref))
 
     cond do
       ids == [] and pages == [] -> {:error, :read_required}
       ids == [] -> {:error, :ids_required}
       pages == [] -> {:error, :not_observed}
-      true -> bind_segments(pages, ids)
+      true -> bind_source_segments(pages, ids, source_ref, kind)
     end
   end
+
+  defp bind_source_segments(pages, ids, source_ref, :pending) do
+    with {:ok, binding} <- bind_segments(pages, ids),
+         true <- binding.versions == %{} do
+      {:ok, Map.put(binding, :source_ref, source_ref)}
+    else
+      false -> {:error, :version_mismatch}
+      error -> error
+    end
+  end
+
+  defp bind_source_segments(pages, ids, _source_ref, :chapter), do: bind_segments(pages, ids)
 
   defp bind_segments(pages, ids) do
     with {:ok, source_hash} <- single_source_hash(pages),
@@ -116,17 +141,53 @@ defmodule NovelApplication.ChapterReadEvidence do
 
   defp current_page_text?(_page, _text), do: false
 
-  defp same_chapter_pages(request, chapter_ref) do
-    request
-    |> current_turn_chapter_pages()
-    |> Enum.filter(&(&1.chapter_ref == chapter_ref))
+  defp read_page(observation, :chapter) do
+    Enum.map(chapter_page(observation), &Map.put(&1, :source_ref, &1.chapter_ref))
   end
 
-  defp current_turn_chapter_pages(%RequestIR{} = request) do
-    request
-    |> RequestIR.Observation.current_turn_observations()
-    |> Enum.flat_map(&chapter_page/1)
+  defp read_page(
+         %{
+           status: status,
+           content: %{
+             "tool" => "session_adoptions",
+             "source_hash" => hash,
+             "target_segments" => segments,
+             "facts" => %{
+               @artifact_fact_key => %{
+                 "artifact_ref" => ref,
+                 "artifact_type" => "prose_fragment",
+                 "status" => @tentative
+               }
+             }
+           },
+           coverage: %{
+             "kind" => "detail",
+             "artifact_ref" => ref,
+             "prose_byte_range" => %{"start" => start_byte, "end" => end_byte}
+           },
+           versions: versions
+         } = observation,
+         :pending
+       )
+       when status in ["ok", "partial"] and is_binary(hash) and is_list(segments) and
+              is_map(versions) and is_integer(start_byte) and is_integer(end_byte) do
+    if page_source?(observation, ref) do
+      [
+        %{
+          source_ref: ref,
+          source_hash: hash,
+          versions: versions,
+          start_byte: start_byte,
+          end_byte: end_byte,
+          segments: segments
+        }
+      ]
+    else
+      []
+    end
   end
+
+  defp read_page(_observation, :pending), do: []
 
   # canonical 观察：顶层原子键、content/coverage 为 JSON 字符串键；producer 已给真实段坐标。
   defp chapter_page(

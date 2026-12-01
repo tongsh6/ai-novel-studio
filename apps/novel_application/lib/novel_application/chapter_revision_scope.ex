@@ -8,7 +8,6 @@ defmodule NovelApplication.ChapterRevisionScope do
   """
 
   alias NovelApplication.ChapterReadEvidence
-  alias NovelCommon.Contracts.AuthoringTask
   alias NovelCommon.RequestIR
 
   @doc "识别原 payload 的章级范围声明，只选择严格接收分支，不证明授权或补齐缺项。"
@@ -140,7 +139,7 @@ defmodule NovelApplication.ChapterRevisionScope do
     raw_scope = Map.get(judgment, :modification_scope)
 
     scope =
-      Enum.find(AuthoringTask.modification_scopes(), fn scope ->
+      Enum.find([:format_only, :target_segments, :whole_chapter], fn scope ->
         raw_scope == scope or raw_scope == Atom.to_string(scope)
       end)
 
@@ -153,6 +152,24 @@ defmodule NovelApplication.ChapterRevisionScope do
 
       {_raw_scope, scope} ->
         validate_target_fields(scope, judgment)
+    end
+  end
+
+  def validate_judgment_scope(
+        %{action: "execute", capability: "revise_pending_artifact"} = judgment
+      ) do
+    case Map.get(judgment, :modification_scope) do
+      scope when scope in [nil, :target_segments, :whole_candidate] ->
+        validate_target_fields(scope, judgment)
+
+      "target_segments" ->
+        validate_target_fields(:target_segments, judgment)
+
+      "whole_candidate" ->
+        validate_target_fields(:whole_candidate, judgment)
+
+      _ ->
+        {:error, {:modification_scope, :not_allowed}}
     end
   end
 
@@ -220,7 +237,21 @@ defmodule NovelApplication.ChapterRevisionScope do
   defp normalize_bound_ids(_ids), do: :invalid
 
   defp bind_observed_selection(judgment, request, ids) do
-    case ChapterReadEvidence.bind_target_segments(request, judgment.adopted_content_ref, ids) do
+    result =
+      case judgment.capability do
+        "revise_pending_artifact" ->
+          ChapterReadEvidence.bind_target_segments(
+            request,
+            judgment.pending_artifact_ref,
+            ids,
+            :pending
+          )
+
+        _ ->
+          ChapterReadEvidence.bind_target_segments(request, judgment.adopted_content_ref, ids)
+      end
+
+    case result do
       {:ok, binding} ->
         {:ok, Map.put(judgment, :observed_targets, binding)}
 

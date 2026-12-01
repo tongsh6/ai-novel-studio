@@ -498,7 +498,7 @@ defmodule NovelApplication.B28ScopeAuthorizationTest do
       |> RequestIR.json_value()
 
     assert get_in(contract, ["input_schema", "properties", "modification_scope", "enum"]) ==
-             ["format_only", "target_segments", "whole_chapter"]
+             ["format_only", "target_segments", "whole_chapter", "whole_candidate"]
 
     {:ok, page1} = run_chapter_exploration(ctx, j1)
     assert page1.chapter_ref == ctx.chapter_ref

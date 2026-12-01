@@ -10,6 +10,7 @@ defmodule NovelApplication.ArtifactAssembler do
   alias NovelCommon.Contracts.ToolOutputContract
   alias NovelCommon.Contracts.ToolResult
   alias NovelDomain.TentativeArtifactSet
+  alias NovelPersistence.LocalizedRevision
 
   # provenance（可选）：调用方（知道本轮 MicroPlan 意图）传入 :authoring_intent + :target_chapter，
   # 作为 artifact 生成来源记录，顺现有 artifact -> pending -> 采纳 流转到采纳层。默认空（非续写/重写）。
@@ -32,7 +33,8 @@ defmodule NovelApplication.ArtifactAssembler do
              Map.get(output, :companion_artifacts, [])
            ),
          {:ok, items} <- ToolOutputContract.validate_creative_items(output[:items]),
-         :ok <- ToolOutputContract.validate_unique_item_ids(items, []) do
+         :ok <- ToolOutputContract.validate_unique_item_ids(items, []),
+         {:ok, items} <- localized_items(items, output, Map.get(provenance, :localized_revision)) do
       {:ok,
        %TentativeArtifactSet{
          artifact_set_id: NovelFoundation.ID.unique("as"),
@@ -58,6 +60,39 @@ defmodule NovelApplication.ArtifactAssembler do
 
   def assemble(%ToolResult{}, _turn_ref, _provenance) do
     {:error, %{code: "invalid_tool_output", message: "creative tool output is missing"}}
+  end
+
+  @doc "共同接收边界：只允许已授权源段映射，原始 ToolResult 仍保留真实模型 patch。"
+  def validate_localized_revision(%ToolResult{status: :succeeded, output: output}, binding) do
+    case localized_items(output[:items], output, binding) do
+      {:ok, _items} ->
+        :ok
+
+      {:error, reason} ->
+        {:error, %{reason_code: reason.code, detail: %{}, message: reason.message}}
+    end
+  end
+
+  def validate_localized_revision(_result, _binding),
+    do: {:error, %{reason_code: "invalid_localized_revision", detail: %{}, message: "修订结果不可用"}}
+
+  defp localized_items(items, _output, nil), do: {:ok, items}
+
+  defp localized_items(items, output, binding) do
+    with true <- output[:artifact_type] in [:prose_fragment, "prose_fragment"],
+         true <- Map.get(output, :companion_artifacts, []) == [],
+         {:ok, content, _diff} <-
+           LocalizedRevision.replace_segments(binding.segments, binding.target_segment_ids, items),
+         [first | _] <- items do
+      # 机械合成完整新候选。映射仅存在于原始 patch，不冒充章级替换候选。
+      item = first |> Map.delete(:target_segment_ids) |> Map.put(:body, content)
+      item = if is_binary(binding.title), do: Map.put(item, :title, binding.title), else: item
+      {:ok, [item]}
+    else
+      _ ->
+        {:error,
+         %{code: "invalid_localized_revision", message: "仅可返回完整覆盖授权段且不包含越界段的映射替换，不得追加其他候选。"}}
+    end
   end
 
   @doc """

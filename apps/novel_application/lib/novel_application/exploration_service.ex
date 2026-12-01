@@ -315,29 +315,48 @@ defmodule NovelApplication.ExplorationService do
       Enum.find(state.pending_adoptions ++ state.resolved_adoptions, &(&1["artifact_id"] == ref))
 
     with entry when not is_nil(entry) <- entry,
-         {:ok, page} <-
-           source_page(
-             TurnInteractionService.artifact_body(entry),
-             offset,
-             :adoption_offset_out_of_range
-           ) do
+         body = TurnInteractionService.artifact_body(entry),
+         {:ok, page} <- source_page(body, offset, :adoption_offset_out_of_range) do
       coverage = Map.merge(scope, %{kind: "detail", artifact_ref: ref, summary: page.range})
+
+      extra =
+        page
+        |> Map.drop([:text, :range, :outcome])
+        |> Map.merge(%{versions: %{}, coverage: coverage})
+        |> Map.merge(pending_prose_coordinates(entry, body, offset, page.text))
 
       {:ok,
        observation("session_adoptions", query, page.text, [ref],
          clip: false,
          outcome: page.outcome,
          facts: %{artifact: TurnInteractionService.adoption_summary(entry)},
-         extra:
-           Map.merge(Map.drop(page, [:text, :range, :outcome]), %{
-             versions: %{},
-             coverage: coverage
-           })
+         extra: extra
        )}
     else
       nil -> {:error, :adoption_not_found}
       {:error, reason} -> {:error, reason}
     end
+  end
+
+  defp pending_prose_coordinates(entry, body, offset, page_text) do
+    if NovelApplication.PendingArtifactWorkflow.plain_pending_prose?(entry),
+      do: prose_page_coordinates(body, offset, page_text),
+      else: %{}
+  end
+
+  # Chapter and candidate pages share one byte/segment projection. Ref and coverage
+  # remain supplied by the actual source owner.
+  defp prose_page_coordinates(body, offset, page_text) do
+    start_byte = byte_size(String.slice(body, 0, offset))
+    end_byte = start_byte + byte_size(page_text)
+
+    %{
+      prose_total_chars: String.length(body),
+      prose_range: %{start: offset + 1, end: offset + String.length(page_text)},
+      source_hash: ProseFormatting.source_hash(body),
+      prose_byte_range: %{start: start_byte, end: end_byte},
+      target_segments: LocalizedRevision.page_segments(body, start_byte, end_byte)
+    }
   end
 
   defp matching_adoptions(entries, query) do
@@ -805,9 +824,8 @@ defmodule NovelApplication.ExplorationService do
          %{prose_chars: total, effective_word_count: word_count} = facts
        ) do
     {page_text, page_end, next_offset} = chapter_page(prose, offset, total)
-    start_byte = byte_size(String.slice(prose, 0, offset))
-    page_byte_end = start_byte + byte_size(page_text)
-
+    coordinates = prose_page_coordinates(prose, offset, page_text)
+    %{start: start_byte, end: page_byte_end} = coordinates.prose_byte_range
     versions = chapter_page_versions(spans, start_byte, page_byte_end)
 
     header = header_sections(work_id, chapter, volume, offset)
@@ -827,17 +845,14 @@ defmodule NovelApplication.ExplorationService do
        facts: facts,
        activity_summary: chapter_activity_summary(chapter, offset, page_end, total, word_count),
        extra:
-         Map.merge(chapter_identity_keys(chapter), %{
+         chapter_identity_keys(chapter)
+         |> Map.merge(%{
            versions: versions,
            coverage: header.coverage,
            omissions: header.omissions,
-           next_offset: next_offset,
-           prose_total_chars: total,
-           prose_range: %{start: offset + 1, end: page_end},
-           source_hash: ProseFormatting.source_hash(prose),
-           prose_byte_range: %{start: start_byte, end: page_byte_end},
-           target_segments: LocalizedRevision.page_segments(prose, start_byte, page_byte_end)
+           next_offset: next_offset
          })
+         |> Map.merge(coordinates)
      )}
   end
 

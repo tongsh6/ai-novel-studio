@@ -22,6 +22,7 @@ defmodule NovelApplication.AgentRunPendingRevisionFlowTest do
 
   alias NovelApplication.AgentRunService
 
+  alias NovelCommon.RequestIR.Observation
   alias NovelCommon.RequestIR.Tools, as: RequestTools
   alias NovelDomain.DialogueFrame
   alias NovelPersistence.{AgentRunLog, MemoryLog, ProviderRunLog, WorkSessionRepo}
@@ -33,10 +34,11 @@ defmodule NovelApplication.AgentRunPendingRevisionFlowTest do
     %{work: work, session: session}
   end
 
-  test "真实 run 保留判断历史、修订重试与独立评审的 4 次预算", c do
-    base = "第一段文字。\n第二段文字。\n\n第三段文字。"
-    valid = "第一段文字！\n第二段文字。\n\n第三段文字。"
-    goal = "把候选开头的句号改成感叹号，其余保留。"
+  test "真实 run 绑定候选读页、拒绝越界替换并逐字保留未选段落", c do
+    base = "第一段文字。\r\n\r\n第二段文字。\n\n第三段文字。\n\t"
+    valid = "第一段文字。\r\n\r\n第二段新文字。\n\n第三段文字。\n\t"
+    goal = "把第二段改成第二段新文字，其余保留。"
+    [first, second, _third] = NovelPersistence.LocalizedRevision.segment(base)
 
     artifact_id = record_pending_candidate(c, base)
     parent = self()
@@ -51,41 +53,69 @@ defmodule NovelApplication.AgentRunPendingRevisionFlowTest do
 
         cond do
           "judgment_decision" in tool_names ->
-            send(parent, {:provider_call, :judgment})
+            pages = Observation.current_turn_observations(prompt)
 
-            {:ok,
-             %NovelAgent.Provider.Result{
-               content: "我会按你的要求修订候选，不自动保存。",
-               tool_calls:
-                 TestAgenticLoopFixtures.native_tool_calls("judgment_decision", %{
-                   "action" => "execute",
-                   "capability" => "revise_pending_artifact",
-                   "pending_artifact_ref" => artifact_id,
-                   "dialogue_goal" => goal
-                 }),
-               provider_call_ref: "pcall-run-judgment"
-             }}
+            if pages == [] do
+              send(parent, {:provider_call, :explore})
+
+              {:ok,
+               %NovelAgent.Provider.Result{
+                 content: "",
+                 tool_calls:
+                   TestAgenticLoopFixtures.native_tool_calls("judgment_decision", %{
+                     "action" => "explore",
+                     "explore_request" => %{
+                       "tool" => "session_adoptions",
+                       "query" => Jason.encode!(%{artifact_ref: artifact_id, offset: 0})
+                     }
+                   }),
+                 provider_call_ref: "pcall-run-candidate-read"
+               }}
+            else
+              [page] = pages
+              assert page.coverage["artifact_ref"] == artifact_id
+
+              assert Enum.any?(
+                       page.content["target_segments"],
+                       &(&1["segment_id"] == second.segment_id)
+                     )
+
+              send(parent, {:provider_call, :judgment})
+
+              {:ok,
+               %NovelAgent.Provider.Result{
+                 content: "我会按你的要求修订候选，不自动保存。",
+                 tool_calls:
+                   TestAgenticLoopFixtures.native_tool_calls("judgment_decision", %{
+                     "action" => "execute",
+                     "capability" => "revise_pending_artifact",
+                     "pending_artifact_ref" => artifact_id,
+                     "modification_scope" => "target_segments",
+                     "target_segment_ids" => [second.segment_id],
+                     "dialogue_goal" => goal
+                   }),
+                 provider_call_ref: "pcall-run-judgment"
+               }}
+            end
 
           "submit_tentative_artifact" in tool_names ->
             :counters.add(revision_calls, 1, 1)
             count = :counters.get(revision_calls, 1)
             send(parent, {:provider_call, {:revision, count, tool_names}})
 
-            arguments =
-              if count == 1 do
-                %{items: []}
-              else
+            arguments = %{
+              items: [
                 %{
-                  items: [
-                    %{
-                      item_id: "agent-run-revision-#{count}",
-                      title: "修订稿",
-                      body: valid,
-                      rationale: nil
-                    }
-                  ]
+                  item_id: "agent-run-revision-#{count}",
+                  title: "修订稿",
+                  body: "第二段新文字。",
+                  target_segment_ids: [
+                    if(count == 1, do: first.segment_id, else: second.segment_id)
+                  ],
+                  rationale: nil
                 }
-              end
+              ]
+            }
 
             {:ok,
              %NovelAgent.Provider.Result{
@@ -169,6 +199,7 @@ defmodule NovelApplication.AgentRunPendingRevisionFlowTest do
 
     _run_pid = NovelApplication.TestAgentRunCleanup.register_run(run_id)
 
+    assert_receive {:provider_call, :explore}, 3_000
     assert_receive {:provider_call, :judgment}, 3_000
     assert_receive {:provider_call, {:revision, 1, _tools}}, 3_000
     assert_receive {:provider_call, {:revision, 2, _tools}}, 3_000
@@ -177,7 +208,7 @@ defmodule NovelApplication.AgentRunPendingRevisionFlowTest do
 
     assert {:ok, state} = AgentRunService.state(run_id)
     assert state.run.status == :completed
-    assert state.run.consumed_budget.provider_calls == 4
+    assert state.run.consumed_budget.provider_calls == 5
     transcript = state.stage_state.judgment_transcript
 
     tool_names =
@@ -202,6 +233,7 @@ defmodule NovelApplication.AgentRunPendingRevisionFlowTest do
     assert [scope | _] = revision_scope
     assert scope["operation"]["revision"] == nil
     assert scope["authoring_task"]["kind"] == "revision"
+    assert scope["authoring_task"]["scope"]["modification_scope"] == "target_segments"
     assert scope["operation"]["creative_brief"] == goal
 
     assert Enum.any?(
@@ -220,7 +252,7 @@ defmodule NovelApplication.AgentRunPendingRevisionFlowTest do
 
     assert Enum.any?(
              validations,
-             &(&1.reason_code == "provider_response_invalid" and &1.status == "failed")
+             &(&1.reason_code == "invalid_localized_revision" and &1.status == "failed")
            )
 
     assert Enum.any?(
@@ -236,20 +268,27 @@ defmodule NovelApplication.AgentRunPendingRevisionFlowTest do
     assert is_binary(pending)
 
     # 内部 canonical 留在 stage_state；作者侧最终 TurnResult 不得夹带私有会话。
-    assert is_map(state.stage_state.judgment_transcript)
-    assert is_map(state.final_turn_result)
-
     assert get_in(state.final_turn_result, [:trace_summary, :reply_record, :observation_refs]) ==
-             []
+             [artifact_id]
 
     refute_private_keys(state.final_turn_result)
-    assert state.run.consumed_budget.provider_calls == 4
+    assert state.run.consumed_budget.provider_calls == 5
     assert state.final_turn_result.quality_review.review_status == "completed"
 
     assert state.final_turn_result.trace_summary.evaluator_provider_call_ref ==
              "pcall-run-evaluator"
 
     assert state.final_turn_result.trace_summary.quality_review_source.artifact_ref == pending
+    [entry] = state.final_turn_result.adoption_state.pending
+    assert NovelApplication.TurnInteractionService.artifact_body(entry) == valid
+    assert entry.payload.revision_of == artifact_id
+    [item] = entry.payload.items
+    assert item.title == "候选"
+    refute Map.has_key?(item, :target_segment_ids)
+    {:ok, shown} = NovelApplication.WorkSessionService.show(c.work.id, c.session.id)
+    source = Enum.find(shown.pending_adoptions, &(&1.artifact_id == artifact_id))
+    assert NovelApplication.TurnInteractionService.artifact_body(source) == base
+
     refute_receive {:provider_call, :evaluator}, 50
   end
 
@@ -280,6 +319,7 @@ defmodule NovelApplication.AgentRunPendingRevisionFlowTest do
                    "action" => "execute",
                    "capability" => "revise_pending_artifact",
                    "pending_artifact_ref" => artifact_id,
+                   "modification_scope" => "whole_candidate",
                    "dialogue_goal" => goal
                  }),
                provider_call_ref: "pcall-failure-judgment"
@@ -593,8 +633,8 @@ defmodule NovelApplication.AgentRunPendingRevisionFlowTest do
   defp refute_private_keys(value, path \\ [])
 
   defp refute_private_keys(value, ["trace_summary", "reply_record", "observation_refs"]) do
-    # 本文件的两条修订场景均未取证；公开来源坐标与内部 RequestIR 同名键分开。
-    assert value == []
+    # 公开来源坐标不等于内部 RequestIR 观察块；调用方断言精确 ref。
+    assert is_list(value) and Enum.all?(value, &is_binary/1)
   end
 
   defp refute_private_keys(value, path) do

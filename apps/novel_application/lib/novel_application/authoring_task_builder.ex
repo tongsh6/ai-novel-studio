@@ -177,7 +177,8 @@ defmodule NovelApplication.AuthoringTaskBuilder do
           coverage: coverage,
           base_ref: blank_to_nil(base_ref),
           base_hash: content_hash(attrs[:base_body]),
-          target_chapter_ref: blank_to_nil(text(attrs[:target_chapter_ref]))
+          target_chapter_ref: blank_to_nil(text(attrs[:target_chapter_ref])),
+          modification_scope: attrs[:modification_scope]
         ),
       materials: revision_materials(attrs, base_ref),
       preserve: revision_preserve(attrs, coverage),

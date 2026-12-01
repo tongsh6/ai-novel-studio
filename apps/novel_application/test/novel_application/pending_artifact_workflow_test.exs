@@ -530,6 +530,44 @@ defmodule NovelApplication.PendingArtifactWorkflowTest do
     assert authority_state.tool_call_count == 0 and authority_state.provider_call_count == 0
   end
 
+  test "普通正文缺少修订范围或实际同源选段证据时不派发 writer", c do
+    {ref, "prose_writing"} =
+      record_pending_artifact(c, :prose_fragment, %{
+        item_id: "scope-test",
+        title: "候选",
+        body: "原段落。",
+        rationale: nil
+      })
+
+    run = %{c.run | authority_scope: %{production_write: false, allowed_tools: ["prose_writing"]}}
+    judgment = %{judgment(c, "revise_pending_artifact") | pending_artifact_ref: ref}
+    provider = %Execution{result_fn: fn _ -> flunk("未获范围授权不得调用 writer") end}
+
+    assert {:error, {:pending_artifact_invalid, :author_scope_not_authorized}, _} =
+             PendingArtifactWorkflow.run(judgment, c.author_input, run, c.context, provider)
+
+    [segment] = NovelPersistence.LocalizedRevision.segment("原段落。")
+
+    for {source_ref, hash} <- [
+          {"other-candidate", NovelDomain.ProseFormatting.source_hash("原段落。")},
+          {ref, "stale-hash"}
+        ] do
+      bound =
+        judgment
+        |> Map.put(:modification_scope, :target_segments)
+        |> Map.put(:target_segment_ids, [segment.segment_id])
+        |> Map.put(:observed_targets, %{
+          source_ref: source_ref,
+          source_hash: hash,
+          versions: %{},
+          target_segment_ids: [segment.segment_id]
+        })
+
+      assert {:error, {:pending_artifact_invalid, :stale_or_unbound_pending_scope}, _} =
+               PendingArtifactWorkflow.run(bound, c.author_input, run, c.context, provider)
+    end
+  end
+
   test "prose/outline/character pending revisions carry authoring task and shared semantics", c do
     cases = [
       {:prose_fragment, "prose_writing"},
@@ -579,7 +617,9 @@ defmodule NovelApplication.PendingArtifactWorkflowTest do
       judgment = %{
         judgment(c, "revise_pending_artifact")
         | pending_artifact_ref: artifact_id,
-          dialogue_goal: "修订这份候选，其他内容不变"
+          dialogue_goal: "修订整份候选，保持其余语义不变",
+          modification_scope:
+            if(artifact_type == :prose_fragment, do: :whole_candidate, else: nil)
       }
 
       assert {:ok, result} =
@@ -638,6 +678,8 @@ defmodule NovelApplication.PendingArtifactWorkflowTest do
   defp judgment(c, capability),
     do: %{
       capability: capability,
+      action: "execute",
+      modification_scope: nil,
       pending_artifact_ref: c.target,
       dialogue_goal: "处理已有候选",
       narrative: "我会按你的要求处理这份候选，不自动保存。"
@@ -783,7 +825,8 @@ defmodule NovelApplication.PendingArtifactWorkflowTest do
     judgment = %{
       judgment(c, "revise_pending_artifact")
       | pending_artifact_ref: artifact_id,
-        dialogue_goal: "把开头的雨港改成雪港，保留原稿台词及其余正文。"
+        dialogue_goal: "把开头的雨港改成雪港，保留原稿台词及其余正文。",
+        modification_scope: :whole_candidate
     }
 
     provider = revision_provider(:r08_quoted_paragraph, [body, body])
@@ -902,7 +945,8 @@ defmodule NovelApplication.PendingArtifactWorkflowTest do
     judgment = %{
       judgment(c, "revise_pending_artifact")
       | pending_artifact_ref: source_id,
-        dialogue_goal: goal
+        dialogue_goal: goal,
+        modification_scope: :whole_candidate
     }
 
     assert {:ok, result} =
@@ -989,7 +1033,8 @@ defmodule NovelApplication.PendingArtifactWorkflowTest do
     judgment = %{
       judgment(c, "revise_pending_artifact")
       | pending_artifact_ref: source_id,
-        dialogue_goal: goal
+        dialogue_goal: goal,
+        modification_scope: :whole_candidate
     }
 
     assert {:ok, result} =
@@ -1097,7 +1142,8 @@ defmodule NovelApplication.PendingArtifactWorkflowTest do
     judgment = %{
       judgment(c, "revise_pending_artifact")
       | pending_artifact_ref: source_id,
-        dialogue_goal: goal
+        dialogue_goal: goal,
+        modification_scope: :whole_candidate
     }
 
     assert {:ok, result} =
@@ -1150,7 +1196,8 @@ defmodule NovelApplication.PendingArtifactWorkflowTest do
     judgment = %{
       judgment(c, "revise_pending_artifact")
       | pending_artifact_ref: source_id,
-        dialogue_goal: goal
+        dialogue_goal: goal,
+        modification_scope: :whole_candidate
     }
 
     assert {:error, {:pending_artifact_execution_failed, "prose_writing", _trace_ref}, step_state} =
@@ -1272,7 +1319,8 @@ defmodule NovelApplication.PendingArtifactWorkflowTest do
     judgment = %{
       judgment(c, "revise_pending_artifact")
       | pending_artifact_ref: source_id,
-        dialogue_goal: goal
+        dialogue_goal: goal,
+        modification_scope: :whole_candidate
     }
 
     # 末次真实失败是来源引用无资格，不是首轮协议错误；若外层再发起第 3/4 次，

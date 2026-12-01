@@ -385,6 +385,7 @@ defmodule NovelCommon.AuthoringSemantics do
       :format_only -> "- 修订范围：仅排版（不改变字句；具体换行输出及保真规则遵循本轮输出契约）"
       :target_segments -> "- 修订范围：指定片段/段落（其余正文逐字保留）"
       :whole_chapter -> "- 修订范围：整章（覆盖全部当前已采纳片段）"
+      :whole_candidate -> "- 修订范围：整份待采纳候选（不是已采纳章节）"
       other -> "- 修订范围：#{other}"
     end
   end

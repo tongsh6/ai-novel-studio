@@ -390,7 +390,8 @@ defmodule NovelCommon.AuthoringSemanticsTest do
     assert AuthoringTask.modification_scopes() == [
              :format_only,
              :target_segments,
-             :whole_chapter
+             :whole_chapter,
+             :whole_candidate
            ]
 
     format_task =

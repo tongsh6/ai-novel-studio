@@ -232,6 +232,87 @@ defmodule NovelApplication.SessionAdoptionsReadTest do
     assert NovelApplication.TurnInteractionService.artifact_body(entry) == "实际正文"
   end
 
+  test "普通待采纳正文详情供应真实段坐标，目录及其他候选不能替代读页" do
+    alias NovelApplication.ChapterReadEvidence
+    alias NovelCommon.RequestIR
+    alias NovelPersistence.LocalizedRevision
+
+    {:ok, work} = WorkService.create(%{title: "待采纳正文段坐标"})
+    {:ok, session} = NovelPersistence.WorkSessionRepo.ensure_active_for_work(work.id)
+    body = "首段原文。\r\n\r\n第二段原文。\n\n第三段原文。"
+    [_first, second, _last] = LocalizedRevision.segment(body)
+
+    for ref <- ["candidate-a", "candidate-b"] do
+      record_candidate(work.id, session.id, "delivery-" <> ref, %{
+        artifact_id: ref,
+        artifact_type: "prose_fragment",
+        adoption_status: "TENTATIVE",
+        source_tool_result_ref: "tool-" <> ref,
+        payload: %{items: [%{title: "正文", body: body}]}
+      })
+    end
+
+    {:ok, directory} = ExplorationService.run(work.id, "session_adoptions", "", session.id)
+    refute Map.has_key?(directory, :target_segments)
+
+    {:ok, detail} =
+      ExplorationService.run(
+        work.id,
+        "session_adoptions",
+        Jason.encode!(%{artifact_ref: "candidate-a", offset: 0}),
+        session.id
+      )
+
+    assert detail.summary == body
+    assert detail.prose_byte_range == %{start: 0, end: byte_size(body)}
+
+    assert Enum.map(detail.target_segments, & &1.segment_id) ==
+             Enum.map(LocalizedRevision.segment(body), & &1.segment_id)
+
+    request =
+      RequestIR.new(%{
+        run: %{run_id: "pending-read", work_id: work.id, session_id: session.id},
+        system: RequestIR.system_envelope(instructions: "主 Agent"),
+        messages: [
+          RequestIR.message(:user, :author, [RequestIR.text_block("把第二段改一下。")]),
+          RequestIR.message(:tool, :tool_result, [
+            RequestIR.observation_block(
+              "read-pending",
+              ExplorationService.request_observation(detail)
+            )
+          ])
+        ]
+      })
+
+    assert {:ok, binding} =
+             ChapterReadEvidence.bind_target_segments(
+               request,
+               "candidate-a",
+               [second.segment_id],
+               :pending
+             )
+
+    assert binding.source_ref == "candidate-a"
+    assert binding.source_hash == detail.source_hash
+    assert binding.versions == %{}
+
+    assert {:error, :not_observed} =
+             ChapterReadEvidence.bind_target_segments(
+               request,
+               "candidate-b",
+               [second.segment_id],
+               :pending
+             )
+
+    assert {:error, :not_observed} =
+             ChapterReadEvidence.bind_target_segments(
+               request,
+               "candidate-a",
+               ["unknown"],
+               :pending
+             )
+  end
+
   @tag :r05_exploration
   test "候选正文逐页保持原字节和来源，目录不能冒充全文或改变采纳状态" do
     {:ok, work} = WorkService.create(%{title: "候选全文"})

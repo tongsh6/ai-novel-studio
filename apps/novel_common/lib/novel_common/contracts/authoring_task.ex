@@ -117,7 +117,7 @@ defmodule NovelCommon.Contracts.AuthoringTask do
   @enforce_keys [:kind, :operation_effect, :output_contract]
 
   # B28 CP0：章节修订范围（additive；format_only 为「只排版不改字句」的机械可校验模式）。
-  @modification_scopes [:format_only, :target_segments, :whole_chapter]
+  @modification_scopes [:format_only, :target_segments, :whole_chapter, :whole_candidate]
   defstruct [
     :kind,
     :author_goal,

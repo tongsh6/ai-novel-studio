@@ -555,6 +555,8 @@ defmodule NovelApplication.CP4ContextFixesTest do
     judgment = %{
       capability: "revise_pending_artifact",
       pending_artifact_ref: "as_bare",
+      action: "execute",
+      modification_scope: :whole_candidate,
       dialogue_goal: "整理候选排版",
       narrative: "我会按你的要求整理这份候选，不自动保存。"
     }

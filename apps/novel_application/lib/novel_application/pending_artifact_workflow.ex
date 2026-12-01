@@ -30,7 +30,7 @@ defmodule NovelApplication.PendingArtifactWorkflow do
     WorkSessionService
   }
 
-  alias NovelCommon.Contracts.{AuthoringTask, ToolRequest, ToolResult}
+  alias NovelCommon.Contracts.{ToolRequest, ToolResult}
 
   alias NovelDomain.{
     AuthorActionInput,
@@ -41,6 +41,7 @@ defmodule NovelApplication.PendingArtifactWorkflow do
   }
 
   alias NovelFoundation.Enums.AdoptionStatus, as: Status
+  alias NovelPersistence.LocalizedRevision
   require NovelTelemetry.LogEmit, as: LogEmit
 
   @pending_capabilities AuthoringTaskPolicy.artifact_capabilities(:pending)
@@ -60,6 +61,13 @@ defmodule NovelApplication.PendingArtifactWorkflow do
     "foreshadowing_seed" => "world_building"
   }
   def capabilities, do: @capabilities
+
+  @doc "普通待采纳正文与既有章级替换/排版候选的真实业务边界。"
+  def plain_pending_prose?(entry) do
+    field(entry, :artifact_type) in [:prose_fragment, "prose_fragment"] and
+      field(entry, :adoption_status) == Status.tentative() and
+      not ChapterRevisionScope.declares_revision_scope?(field(entry, :payload) || %{})
+  end
 
   def operations(entry) do
     status = to_string(field(entry, :adoption_status))
@@ -594,6 +602,7 @@ defmodule NovelApplication.PendingArtifactWorkflow do
          {:ok, source, entry} <- source_for(judgment, session),
          true <- field(judgment, :capability) in operations(entry),
          :ok <- check_authority(run, field(judgment, :capability), entry),
+         :ok <- validate_pending_scope(judgment, entry),
          :ok <- check_budget(run, field(judgment, :capability), snapshot) do
       case field(judgment, :capability) do
         "discard_pending_artifact" ->
@@ -613,6 +622,19 @@ defmodule NovelApplication.PendingArtifactWorkflow do
         {:error, {:pending_artifact_invalid, :target_not_available}, step_state(%{}, snapshot)}
     end
   end
+
+  defp validate_pending_scope(%{capability: "revise_pending_artifact"} = judgment, entry) do
+    scope = field(judgment, :modification_scope)
+
+    valid? =
+      if plain_pending_prose?(entry),
+        do: scope in [:target_segments, "target_segments", :whole_candidate, "whole_candidate"],
+        else: is_nil(scope)
+
+    if valid?, do: :ok, else: {:error, {:pending_artifact_invalid, :author_scope_not_authorized}}
+  end
+
+  defp validate_pending_scope(_judgment, _entry), do: :ok
 
   # B28 CP1.5：章级修订（chapter-scoped）——从已采纳正文事实构造 chapter task，
   # writer 输入含覆盖顺序的整章正文；候选 payload 携带 adoption_effect/format_only base_text。
@@ -939,7 +961,7 @@ defmodule NovelApplication.PendingArtifactWorkflow do
   defp resolve_modification_scope(judgment, opts) do
     case Keyword.fetch(opts, :modification_scope) do
       {:ok, scope} ->
-        if scope in AuthoringTask.modification_scopes(),
+        if scope in [:format_only, :target_segments, :whole_chapter],
           do: {:ok, scope},
           else: {:error, :author_scope_not_authorized}
 
@@ -1602,6 +1624,42 @@ defmodule NovelApplication.PendingArtifactWorkflow do
     [modification_scope: kind, previous_candidate: entry]
   end
 
+  defp pending_revision_binding(judgment, entry) do
+    case ChapterRevisionScope.validate_judgment_scope(judgment) do
+      {:ok, :target_segments} -> bind_pending_segments(judgment, entry)
+      {:ok, _scope} -> {:ok, nil}
+      {:error, reason} -> {:error, {:pending_artifact_invalid, reason}}
+    end
+  end
+
+  defp bind_pending_segments(judgment, entry) do
+    base = TurnInteractionService.artifact_body(entry)
+    segments = LocalizedRevision.segment(base)
+    observed = field(judgment, :observed_targets) || %{}
+
+    with true <- plain_pending_prose?(entry),
+         true <- field(observed, :source_ref) == field(entry, :artifact_id),
+         true <- field(observed, :source_hash) == ProseFormatting.source_hash(base),
+         true <- field(observed, :versions) == %{},
+         {:ok, ids, :bound} <- scope_target_ids(:target_segments, segments, judgment),
+         true <- Enum.all?(ids, fn id -> Enum.any?(segments, &(&1.segment_id == id)) end) do
+      {:ok,
+       %{
+         segments: segments,
+         target_segment_ids: ids,
+         title:
+           entry
+           |> field(:payload)
+           |> field(:items)
+           |> List.wrap()
+           |> List.first()
+           |> field(:title)
+       }}
+    else
+      _ -> {:error, {:pending_artifact_invalid, :stale_or_unbound_pending_scope}}
+    end
+  end
+
   defp revise_content(judgment, entry, input, run, context, provider, snapshot) do
     ref = field(entry, :artifact_id)
     tool = revision_tool(entry)
@@ -1636,10 +1694,16 @@ defmodule NovelApplication.PendingArtifactWorkflow do
     with true <- is_binary(tool),
          false <- OrchestratorDecision.blocks_execution?(decision),
          :ok <- check_revision_content(entry),
+         {:ok, binding} <- pending_revision_binding(judgment, entry),
+         {:ok, scope} <- ChapterRevisionScope.validate_judgment_scope(judgment),
          author_input = TurnInteractionService.author_input(input, run),
-         {:ok, request} <- request(frame, plan, decision, entry, tool, author_input) do
+         {:ok, request} <-
+           request(frame, plan, decision, entry, tool, author_input, {scope, binding}) do
       request = AuthoringSession.bind_tool_request(request, run, snapshot, author_input)
-      execute_single_artifact_revision(Map.put(ctx, :request, request))
+
+      execute_single_artifact_revision(
+        Map.merge(ctx, %{request: request, localized_revision: binding})
+      )
     else
       false -> revision_failure(:revision_not_allowed, snapshot)
       true -> revision_failure(:revision_not_allowed, snapshot)
@@ -1667,6 +1731,19 @@ defmodule NovelApplication.PendingArtifactWorkflow do
         snapshot,
         AuthoringOperation.tool_execution_options(run, snapshot)
       )
+
+    opts =
+      case Map.get(ctx, :localized_revision) do
+        nil ->
+          opts
+
+        binding ->
+          Keyword.put(
+            opts,
+            :validate_result,
+            &ArtifactAssembler.validate_localized_revision(&1, binding)
+          )
+      end
 
     {result, session} = AuthorizedToolExecutor.execute_with_session(request, provider, opts)
 
@@ -1702,7 +1779,11 @@ defmodule NovelApplication.PendingArtifactWorkflow do
     case ArtifactAssembler.assemble(
            result,
            frame.turn_id,
-           single_assembly_attrs(mode, entry, run)
+           Map.put(
+             single_assembly_attrs(mode, entry, run),
+             :localized_revision,
+             Map.get(ctx, :localized_revision)
+           )
          ) do
       {:ok, artifact} ->
         session = close_tentative_session(session)
@@ -2021,22 +2102,22 @@ defmodule NovelApplication.PendingArtifactWorkflow do
     end
   end
 
-  defp request(frame, plan, decision, entry, tool, author_input) do
+  defp request(frame, plan, decision, entry, tool, author_input, {scope, binding}) do
     registry = CapabilityRegistry.get(tool)
 
     with {:ok, input} <-
            revision_input(
              %{
                "creative_brief" => frame.dialogue_goal.summary,
-               "context_text" =>
-                 "原候选全文（仅供修订，不是已确认作品事实）：\n#{TurnInteractionService.artifact_body(entry)}",
+               "context_text" => revision_context(entry, binding),
                "artifact_type" => to_string(field(entry, :artifact_type))
              },
              tool,
              entry,
              frame,
              author_input,
-             :author_action
+             :author_action,
+             scope
            ) do
       {:ok,
        %ToolRequest{
@@ -2057,15 +2138,27 @@ defmodule NovelApplication.PendingArtifactWorkflow do
     end
   end
 
+  defp revision_context(entry, nil),
+    do: "原候选全文（仅供修订，不是已确认作品事实）：\n#{TurnInteractionService.artifact_body(entry)}"
+
+  defp revision_context(entry, binding) do
+    targets = Enum.filter(binding.segments, &(&1.segment_id in binding.target_segment_ids))
+
+    revision_context(entry, nil) <>
+      "\n本轮授权替换的源段（只输出这些区间的映射 items，不输出整份候选）：\n" <>
+      Jason.encode!(Enum.map(targets, &Map.take(&1, [:segment_id, :raw])))
+  end
+
   # B27 CP3d：所有可修订 creative 类型（prose/outline/character/world）统一组装
   # AuthoringTask；角色/设定/大纲 schema 差异由 output_contract.artifact_type 与
   # 各自 agent 模板保留。task 组装失败返回可解释错误（由调用方不派发）。
-  defp revision_input(input, tool, entry, frame, author_input, source_kind) do
+  defp revision_input(input, tool, entry, frame, author_input, source_kind, scope \\ nil) do
     attrs = %{
       source: %{kind: source_kind, ref: author_input.turn_id},
       artifact_ref: field(entry, :artifact_id),
       artifact_type: field(entry, :artifact_type),
       base_body: TurnInteractionService.artifact_body(entry),
+      modification_scope: scope,
       coverage: :single,
       target_chapter_ref: field(entry, :target_chapter_ref),
       author_goal: revision_goal(tool),
