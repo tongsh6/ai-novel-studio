@@ -50,6 +50,9 @@ project:
       commitment: long_term
 
   constraints:
+    - id: worktree-explicit-approval-and-cleanup
+      statement: "Highest-priority engineering constraint: creating any additional Git worktree requires explicit prior maintainer approval; remove it promptly after its authorized purpose ends, after reconciling useful changes and preserving required evidence. See the normative worktree rules in AGENTS.md."
+      scope: project_wide
     - id: no-historical-product-compatibility
       statement: The product has not been released; do not retain historical product compatibility layers without an actual consumer or explicit commitment.
       scope: project_wide
@@ -198,6 +201,12 @@ governance:
         type: user_instruction
         reference: Long-term project evolution
       confirmedAt: "2026-11-13"
+    /project/constraints/@worktree-explicit-approval-and-cleanup:
+      status: confirmed
+      source:
+        type: user_instruction
+        reference: "2026-12-02 explicit maintainer instruction; AGENTS.md, 最高优先级工程约束：Git 工作树"
+      confirmedAt: "2026-12-02"
     /project/constraints/@no-historical-product-compatibility:
       status: confirmed
       source:
