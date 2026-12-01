@@ -85,11 +85,13 @@ defmodule NovelApplication.AgentRunPendingRevisionFlowTest do
               :counters.add(revision_calls, 1, 1)
               count = :counters.get(revision_calls, 1)
               send(parent, {:provider_call, {:revision, count, tool_names}})
+              send(parent, {:source_observation, page.content["observation_ref"]})
 
               arguments = %{
                 pending_artifact_ref: artifact_id,
                 modification_scope: "target_segments",
                 target_segment_ids: [second.segment_id],
+                self_report: %{used_context_refs: [page.content["observation_ref"]]},
                 items: [
                   %{
                     item_id: "agent-run-revision-#{count}",
@@ -261,6 +263,14 @@ defmodule NovelApplication.AgentRunPendingRevisionFlowTest do
     assert state.final_turn_result.trace_summary.evaluator_provider_call_ref ==
              "pcall-run-evaluator"
 
+    assert_receive {:source_observation, source}
+    assert_receive {:source_observation, ^source}
+    trace = state.final_turn_result.trace_summary
+    assert trace.used_context_refs == [source]
+    assert trace.execution_source_observation_refs == [source]
+    assert trace.used_context_refs_validation == "ok"
+    assert trace.used_context_refs_provider_call_ref == "pcall-run-revision-2"
+
     assert state.final_turn_result.trace_summary.quality_review_source.artifact_ref == pending
     [entry] = state.final_turn_result.adoption_state.pending
     assert NovelApplication.TurnInteractionService.artifact_body(entry) == valid
@@ -332,12 +342,13 @@ defmodule NovelApplication.AgentRunPendingRevisionFlowTest do
                   }
 
                   arguments =
-                    if outcome == :invalid_refs,
-                      do:
-                        Map.put(arguments, :self_report, %{
-                          used_context_refs: ["observation:not-supplied"]
-                        }),
-                      else: arguments
+                    Map.put(arguments, :self_report, %{
+                      used_context_refs:
+                        if(outcome == :invalid_refs,
+                          do: ["observation:not-supplied"],
+                          else: [page.content["observation_ref"]]
+                        )
+                    })
 
                   {:ok,
                    %NovelAgent.Provider.Result{

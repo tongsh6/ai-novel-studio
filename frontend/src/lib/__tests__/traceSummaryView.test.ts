@@ -351,7 +351,8 @@ describe("traceSummaryView", () => {
       request_observation_refs: ["chapter:obs-1"],
       used_context_refs: ["memory:base-1", "chapter:obs-1"],
       unbound_context_refs: [],
-      used_context_refs_validation: "valid",
+      used_context_refs_validation: "ok",
+      execution_source_observation_refs: ["observation:actual-page"],
       quality_review_status: "completed",
       quality_policy_action: "proceed_with_warning",
       omission_notes: ["memory：超出本轮上下文预算，已省略（以 第02章摘要 替代）"],
@@ -361,12 +362,43 @@ describe("traceSummaryView", () => {
     expect(view?.detailLines).toContain("本次操作实际调用模型 2 次。");
     expect(view?.detailLines).toContain("本轮供给材料：基础背景 2 项，按需求证观察 1 项。");
     expect(view?.detailLines).toContain("证据引用核对：模型声明使用 2 项，全部在已供给范围内。");
+    expect(view?.detailLines).toContain(
+      "执行来源：系统核定目标材料的真实读取依据 1 项（不等同于模型使用声明）。",
+    );
+    expect(visibleText).not.toContain("observation:actual-page");
     expect(view?.detailLines).toContain("正文质量复核：已完成，已随草稿附上复核提示。");
     expect(view?.detailLines).toContain(
       "材料裁剪说明：已确认设定：超出本轮上下文预算，已省略（以 第02章摘要 替代）。",
     );
     expect(visibleText).not.toContain("memory:base-1");
     expect(visibleText).not.toContain("chapter:obs-1");
+  });
+
+  it("distinguishes missing and explicitly empty model claims from qualified execution evidence", () => {
+    const facts = {
+      decision_type: "tool_dispatched",
+      tool_name: "prose_writing",
+      request_observation_refs: ["observation:actual-page"],
+      execution_source_observation_refs: ["observation:actual-page"],
+    };
+    const missing = toAuthorTraceSummary({ ...facts, used_context_refs_validation: "unknown" });
+    const empty = toAuthorTraceSummary({
+      ...facts,
+      used_context_refs_validation: "no_claim",
+      used_context_refs: [],
+    });
+    expect(missing?.detailLines).toContain(
+      "材料使用声明：尚无可核定的声明，不能据此判断模型实际使用了哪些材料。",
+    );
+    expect(empty?.detailLines).toContain(
+      "材料使用声明：模型明确提交了空声明，不代表系统证明未使用材料。",
+    );
+    for (const view of [missing, empty]) {
+      expect(view?.detailLines).toContain(
+        "执行来源：系统核定目标材料的真实读取依据 1 项（不等同于模型使用声明）。",
+      );
+      expect(JSON.stringify(view)).not.toContain("observation:actual-page");
+    }
   });
 
   it("flags unbound_context_refs and renders replay_report missing_trace_refs in author-safe Chinese", () => {
@@ -379,7 +411,7 @@ describe("traceSummaryView", () => {
         request_observation_refs: [],
         used_context_refs: ["memory:base-1", "chapter:forged-9"],
         unbound_context_refs: ["chapter:forged-9"],
-        used_context_refs_validation: "unbound",
+        used_context_refs_validation: "partial",
         quality_review_status: "unavailable",
         quality_policy_action: "quality_review_unavailable",
       },

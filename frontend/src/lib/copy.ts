@@ -765,6 +765,10 @@ export const TRACE = {
       `本轮供给材料：基础背景 ${baseCount} 项，按需求证观察 ${observationCount} 项。`,
     usedValid: (usedCount: number) =>
       `证据引用核对：模型声明使用 ${usedCount} 项，全部在已供给范围内。`,
+    unknown: "材料使用声明：尚无可核定的声明，不能据此判断模型实际使用了哪些材料。",
+    noClaim: "材料使用声明：模型明确提交了空声明，不代表系统证明未使用材料。",
+    executionSource: (count: number) =>
+      `执行来源：系统核定目标材料的真实读取依据 ${count} 项（不等同于模型使用声明）。`,
     unboundDetected: (unboundCount: number) =>
       `证据引用核对：发现 ${unboundCount} 项超出本轮供给范围的引用，系统已标记未绑定。`,
   },

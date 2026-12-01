@@ -232,8 +232,11 @@ defmodule NovelCommon.Contracts.ToolOutputContractTest do
                used_context_refs: [" chapter:one ", "chapter:one"]
              })
 
-    assert {:ok, nil} =
+    assert {:ok, %{used_context_refs: []}} =
              CreativeSelfReport.normalize_creative_self_report(%{used_context_refs: []})
+
+    assert {:ok, %{used_context_refs: nil, assumptions: ["候选假设"]}} =
+             CreativeSelfReport.normalize_creative_self_report(%{assumptions: ["候选假设"]})
   end
 
   test "候选说明使用作者语言契约；正文不套用说明校验且逐字保留" do

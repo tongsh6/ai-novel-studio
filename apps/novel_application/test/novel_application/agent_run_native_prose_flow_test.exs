@@ -62,6 +62,16 @@ defmodule NovelApplication.AgentRunNativeProseFlowTest do
         assert_receive {:main_ir, next}
         assert next.system == first.system
         assert Enum.take(next.messages, length(first.messages)) == first.messages
+        [page] = RequestIR.Observation.current_turn_observations(next)
+        source = page.content["observation_ref"]
+        assert result.trace_summary.used_context_refs == [source]
+        assert result.trace_summary.used_context_refs_validation == "ok"
+        assert result.trace_summary.execution_source_observation_refs == [source]
+        assert result.trace_summary.used_context_refs_provider_call_ref == "pc-native-prose"
+      else
+        assert result.trace_summary.used_context_refs_validation == "unknown"
+        refute Map.has_key?(result.trace_summary, :used_context_refs)
+        refute Map.has_key?(result.trace_summary, :execution_source_observation_refs)
       end
 
       assert_receive {:quality_ir, quality}
@@ -170,6 +180,70 @@ defmodule NovelApplication.AgentRunNativeProseFlowTest do
     assert Enum.any?(rejected, &(&1.reason_code == "direct_candidate_required"))
   end
 
+  test "实际读页不等于模型已声明使用：缺失及仅供应的无关 ref 均拒绝" do
+    {work, chapter} = seed(:continuation)
+    ref = "chapter:#{chapter}"
+    parent = self()
+    attempts = :counters.new(1, [])
+
+    execution = %Execution{
+      result_fn: fn prompt ->
+        :counters.add(attempts, 1, 1)
+
+        case :counters.get(attempts, 1) do
+          1 ->
+            read_chapter(ref)
+
+          2 ->
+            proposal(ref, :continuation, "pc-missing-claim")
+
+          3 ->
+            assert :ok = RequestIR.validate_used_refs(prompt, ["work:" <> work])
+            proposal(ref, :continuation, "pc-unrelated-claim", ["work:" <> work])
+
+          _ ->
+            flunk("must not accept missing or unrelated source declaration")
+        end
+      end
+    }
+
+    run_id =
+      start_run(work, author_words(:continuation), execution, %Execution{
+        result_fn: fn _ ->
+          send(parent, :unexpected_quality)
+          flunk("rejected source claim cannot reach review")
+        end
+      })
+
+    NovelApplication.TestAgentEventRelay.collect_agent_events_until(:run_failed, 5_000)
+    assert {:ok, state} = AgentRunService.state(run_id)
+    assert state.run.status == :failed
+    assert state.run.pending_artifact_refs == []
+    assert state.run.consumed_budget.provider_calls == 3
+    assert state.run.consumed_budget.tool_calls == 1
+    refute_received :unexpected_quality
+    assert {:ok, ir} = AuthoringTranscript.to_request_ir(state.stage_state.judgment_transcript)
+    assert {:ok, []} = RequestIR.pending_call_ids(ir)
+
+    rejected =
+      for m <- ir.messages,
+          b <- m.blocks,
+          b.type == "validation_result" && b.status == "failed",
+          do: b
+
+    assert length(rejected) == 2
+    assert Enum.all?(rejected, &(inspect(&1.detail) =~ "source_context_claim_required"))
+  end
+
+  defp declared_read_refs(_prompt, nil), do: nil
+
+  defp declared_read_refs(prompt, ref) do
+    prompt
+    |> RequestIR.usable_observations()
+    |> Enum.filter(&(&1.coverage["chapter_ref"] == ref))
+    |> Enum.map(& &1.content["observation_ref"])
+  end
+
   defp seed(:continuation),
     do:
       TestChapterReadFixtures.seed_work_with_chapter("灯楼", "顾青走到灯下。",
@@ -203,7 +277,7 @@ defmodule NovelApplication.AgentRunNativeProseFlowTest do
 
         if ref && RequestIR.Observation.current_turn_observations(prompt) == [],
           do: read_chapter(ref),
-          else: proposal(ref, kind, "pc-native-prose")
+          else: proposal(ref, kind, "pc-native-prose", declared_read_refs(prompt, ref))
       end
     }
   end
@@ -224,13 +298,19 @@ defmodule NovelApplication.AgentRunNativeProseFlowTest do
     {:ok, TestAgenticLoopFixtures.judgment_response("", [call], "pc-chapter-read")}
   end
 
-  defp proposal(ref, kind, provider_ref) do
+  defp proposal(ref, kind, provider_ref), do: proposal(ref, kind, provider_ref, nil)
+
+  defp proposal(ref, kind, provider_ref, claim) do
     args = %{
       authoring_intent: if(kind == :continuation, do: "continuation", else: "none"),
       items: [%{item_id: "new-prose", title: "灯楼", body: @new_body}]
     }
 
     args = if ref, do: Map.put(args, :target_chapter_ref, ref), else: args
+
+    args =
+      if is_list(claim), do: Map.put(args, :self_report, %{used_context_refs: claim}), else: args
+
     call = %{id: provider_ref <> "-call", name: "prose_writing", arguments: args}
     {:ok, TestAgenticLoopFixtures.judgment_response("", [call], provider_ref)}
   end

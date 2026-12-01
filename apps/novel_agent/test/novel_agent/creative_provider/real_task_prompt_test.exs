@@ -244,7 +244,8 @@ defmodule NovelAgent.CreativeProvider.RealTaskPromptTest do
       assert used_refs["description"] =~ "成功工具观察使用 content.observation_ref"
       assert used_refs["description"] =~ "底座只用实际供应材料的已声明来源"
       assert used_refs["description"] =~ "作者消息来源、调用编号不授信"
-      assert used_refs["description"] =~ "没有使用可省略"
+      assert used_refs["description"] =~ "未声明为未知"
+      assert used_refs["description"] =~ "不要把全部已供应材料当成已使用"
     end
   end
 

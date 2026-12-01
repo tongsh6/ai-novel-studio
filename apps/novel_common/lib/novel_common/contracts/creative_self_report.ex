@@ -17,7 +17,7 @@ defmodule NovelCommon.Contracts.CreativeSelfReport do
           type: "array",
           items: %{type: "string"},
           description:
-            "仅列本次实际使用的材料。成功工具观察使用 content.observation_ref，底座只用实际供应材料的已声明来源；作者消息来源、调用编号不授信。没有使用可省略。"
+            "仅列本次实际使用的材料。成功工具观察使用 content.observation_ref，底座只用实际供应材料的已声明来源；作者消息来源、调用编号不授信。未声明为未知，明确没有声明使用用空数组；不要把全部已供应材料当成已使用。"
         }
       }
     }
@@ -38,8 +38,7 @@ defmodule NovelCommon.Contracts.CreativeSelfReport do
       normalized = %{
         assumptions: string_list(map_get(report, :assumptions)),
         intended_reader_effect: optional_string(map_get(report, :intended_reader_effect)),
-        used_context_refs:
-          Map.get(report, :used_context_refs, Map.get(report, "used_context_refs", [])),
+        used_context_refs: map_get(report, :used_context_refs),
         risk_flags: string_list(map_get(report, :risk_flags))
       }
 
@@ -120,7 +119,7 @@ defmodule NovelCommon.Contracts.CreativeSelfReport do
   defp empty_self_report?(report) do
     report.assumptions == [] and
       is_nil(report.intended_reader_effect) and
-      report.used_context_refs == [] and
+      is_nil(report.used_context_refs) and
       report.risk_flags == []
   end
 

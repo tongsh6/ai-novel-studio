@@ -159,6 +159,7 @@ defmodule NovelCommon.Contracts.ToolOutputContract do
       description:
         "生成待作者审阅的正文候选。章目标使用实际读取的 target_chapter_ref；" <>
           "章首稿 authoring_intent=none 须核当前空章，续写 authoring_intent=continuation 须读当前已采纳正文及章设计。" <>
+          "章绑定任务在 self_report.used_context_refs 中如实声明实际使用的目标章读页 observation_ref；仅目录或无关材料不成立。" <>
           "未指定章且不依赖章正文的首稿不提供 target_chapter_ref，不建章或自动归章。作者明确篇幅时提交 target_word_count；无要求不虚构。" <>
           "items 是正文候选，伴生候选沿原契约；不重写、修订、排版、登记作者原文或采纳。content 必须为 null 或空字符串。",
       input_schema: prose_creation_schema(nil)
@@ -208,7 +209,7 @@ defmodule NovelCommon.Contracts.ToolOutputContract do
     %{
       name: "revise_pending_artifact",
       description:
-        "修订普通待采纳正文候选（不是已采纳章的范围替换或排版计划）。先读取同一候选的 session_adoptions 详情；局部修订用 target_segments，填写本轮实际读页中的目标段 ID，items 仅提交授权段的映射替换；整份修订用 whole_candidate，须已读全份候选，items 提交完整正文。不要改变未选区间或新建伴生候选。候选仍待作者采纳；content 必须为 null 或空字符串。",
+        "修订普通待采纳正文候选（不是已采纳章的范围替换或排版计划）。先读取同一候选的 session_adoptions 详情；局部修订用 target_segments，填写本轮实际读页中的目标段 ID，items 仅提交授权段的映射替换；整份修订用 whole_candidate，须已读全份候选，items 提交完整正文。self_report.used_context_refs 如实声明实际使用的目标读页 observation_ref；仅目录或无关材料不成立。不要改变未选区间或新建伴生候选。候选仍待作者采纳；content 必须为 null 或空字符串。",
       input_schema: pending_prose_revision_schema(nil)
     }
   end

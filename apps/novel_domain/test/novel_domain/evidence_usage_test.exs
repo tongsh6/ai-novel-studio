@@ -31,6 +31,26 @@ defmodule NovelDomain.EvidenceUsageTest do
     assert EvidenceUsage.validate(["chapter:invented"], ["turn:t1"], []).status == :all_unbound
   end
 
+  test "缺少声明和明确空声明是不同事实，供应集合不能推导使用" do
+    assert %{
+             status: :unknown,
+             used_context_refs: nil,
+             unbound_context_refs: nil,
+             base_refs: ["work:one"],
+             observation_refs: ["observation:read"]
+           } =
+             EvidenceUsage.validate(nil, ["work:one"], ["observation:read"])
+
+    assert %{
+             status: :no_claim,
+             used_context_refs: [],
+             unbound_context_refs: [],
+             base_refs: ["work:one"],
+             observation_refs: ["observation:read"]
+           } =
+             EvidenceUsage.validate([], ["work:one"], ["observation:read"])
+  end
+
   test "ref 归一化：去空/去重且不发明内容" do
     usage = EvidenceUsage.validate([" turn:t1 ", "", "turn:t1", nil], ["turn:t1"], [])
 

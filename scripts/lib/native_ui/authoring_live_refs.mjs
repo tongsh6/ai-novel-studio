@@ -226,9 +226,45 @@ function groupFor(groups, providerCallRef, providerRunRef) {
   return groups.get(key);
 }
 
+// A missing claim on an accepted source-dependent candidate cannot be
+// covered by another call's valid claim. Rejected attempts remain auditable
+// but do not create an obligation to declare a source on every retry.
+function acceptedSourceClaimIssues(messages) {
+  const accepted = new Map();
+  messages.forEach((message, index) => {
+    if (message.role !== "tool" || message.provenance !== "tool_result") return;
+    for (const block of message.blocks ?? []) {
+      if (block.type !== "validation_result" || block.status !== "passed" ||
+          block.reason_code !== "tentative_artifact_validated" || !nonBlank(block.call_id)) continue;
+      accepted.set(block.call_id, index);
+    }
+  });
+  const issues = [];
+  messages.forEach((message, index) => {
+    if (!isModelAssistantMessage(message)) return;
+    for (const block of message.blocks) {
+      if (block.type !== "tool_call" || !nonBlank(block.call_id) ||
+          !(accepted.get(block.call_id) > index)) continue;
+      const sourceDependent = block.name === "revise_pending_artifact" ||
+        (block.name === "prose_writing" && nonBlank(block.arguments?.target_chapter_ref));
+      if (!sourceDependent) continue;
+      const report = readToolReport(block);
+      if (report === null || (!report.malformed && report.refs.length === 0)) {
+        issues.push({
+          status: "unknown", reason: "source_context_claim_missing",
+          provider_call_ref: message.provider_call_ref ?? null,
+          provider_run_ref: message.provider_run_ref ?? null,
+          message_indexes: [index], call_ids: [block.call_id], used_refs: [],
+        });
+      }
+    }
+  });
+  return issues;
+}
+
 function collectReports(transcript) {
   const groups = new Map();
-  const issues = [];
+  const issues = acceptedSourceClaimIssues(Array.isArray(transcript?.messages) ? transcript.messages : []);
   let selfReportCount = 0;
   const messages = Array.isArray(transcript?.messages) ? transcript.messages : [];
   messages.forEach((message, index) => {

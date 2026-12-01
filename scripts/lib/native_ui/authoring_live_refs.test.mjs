@@ -197,6 +197,45 @@ function irResultOf({ messages, baseRefs, usedRefs }) {
   });
 }
 
+test("L7 accepted source-dependent calls cannot borrow another call's declaration", () => {
+  const material = appBase("材料 chapter:ch-1", ["chapter:ch-1"]);
+  const messages = [system(), material, author()];
+  const record = nativeRecord({ messages });
+  record.request.refs = { base_refs: ["chapter:ch-1"], observation_refs: [], used_refs: [] };
+  const verified = assistantCall({ refs: ["chapter:ch-1"] });
+  for (const name of ["prose_writing", "revise_pending_artifact"]) {
+    for (const selfReport of [undefined, { assumptions: ["assumption"] }, { used_context_refs: [] }]) {
+      const missing = assistantCall({ pcall: "pcall_missing", prun: "prun_missing", callId: "call_missing" });
+      missing.blocks[0].name = name;
+      missing.blocks[0].arguments = { target_chapter_ref: "chapter:ch-1", ...(selfReport === undefined ? {} : { self_report: selfReport }) };
+      const receipt = irMessage("tool", "tool_result", [{
+        type: "validation_result", call_id: "call_missing", status: "passed", reason_code: "tentative_artifact_validated",
+      }]);
+      const check = (candidate, result) => {
+        const transcript = { messages: [verified, candidate, result] };
+        return liveRefsCheck({
+          llmRecords: [record], transcript,
+          sessionMessages: [...canonicalRequestMessages(messages), ...transcript.messages],
+        });
+      };
+      const outcome = check(missing, receipt);
+      assert.equal(outcome.ok, null);
+      assert(outcome.issues.some(issue => issue.reason === "source_context_claim_missing"));
+      const rejected = structuredClone(receipt);
+      rejected.blocks[0].status = "failed";
+      rejected.blocks[0].reason_code = "creative_result_invalid";
+      // Empty explicit reports still require request pairing in the general
+      // L7 oracle; the source-specific issue only attaches to acceptance.
+      assert(!check(missing, rejected).issues.some(issue => issue.reason === "source_context_claim_missing"));
+      if (name === "prose_writing") {
+        const unbound = structuredClone(missing);
+        delete unbound.blocks[0].arguments.target_chapter_ref;
+        assert(!check(unbound, receipt).issues.some(issue => issue.reason === "source_context_claim_missing"));
+      }
+    }
+  }
+});
+
 function assertViolation(messages, ref, label) {
   const result = resultOf({ messages, usedRefs: [ref] });
   assert.equal(result.ok, false, label);

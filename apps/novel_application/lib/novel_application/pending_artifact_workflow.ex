@@ -110,13 +110,14 @@ defmodule NovelApplication.PendingArtifactWorkflow do
          {:ok, bound} <- ChapterRevisionScope.bind_observed_targets(judgment, request),
          {:ok, scope} <- ChapterRevisionScope.validate_judgment_scope(bound),
          {:ok, binding} <- pending_revision_binding(bound, entry),
-         full? =
-           ChapterReadEvidence.supplied_pending_baseline?(
+         full =
+           ChapterReadEvidence.pending_baseline_refs(
              request,
              ref,
              TurnInteractionService.artifact_body(entry)
            ),
-         true <- scope == :target_segments or full?,
+         {:ok, source_refs} <- native_revision_source_refs(scope, bound, full),
+         full? = match?({:ok, _}, full),
          {:ok, task} <-
            revision_task(entry, "prose_writing", author_input, %{
              modification_scope: scope,
@@ -126,12 +127,24 @@ defmodule NovelApplication.PendingArtifactWorkflow do
              output_contract:
                AuthoringTaskBuilder.output_contract(:json, artifact_type: :prose_fragment)
            }) do
-      {:ok, {bound, task, binding}}
+      {:ok, {bound, task, binding, source_refs}}
     else
       {:error, _} = error -> error
       _ -> {:error, {:pending_artifact_invalid, :native_revision_target_or_baseline_unavailable}}
     end
   end
+
+  defp native_revision_source_refs(
+         :target_segments,
+         %{observed_targets: %{source_observation_refs: refs}},
+         _full
+       ),
+       do: {:ok, refs}
+
+  defp native_revision_source_refs(:whole_candidate, _bound, {:ok, refs}), do: {:ok, refs}
+
+  defp native_revision_source_refs(_scope, _bound, _full),
+    do: {:error, {:pending_artifact_invalid, :native_revision_target_or_baseline_unavailable}}
 
   def targets(context) do
     context.interaction_state
@@ -1936,6 +1949,19 @@ defmodule NovelApplication.PendingArtifactWorkflow do
         provider_calls: counts.provider_call_count
       }
     }
+
+    meta =
+      case ctx[:native_candidate] do
+        %{task: task, actual_request: request, source_observation_refs: refs} ->
+          Map.put(
+            meta,
+            :evidence_usage,
+            NovelApplication.TraceSummaryProjection.evidence_usage(task, result, request, refs)
+          )
+
+        _ ->
+          meta
+      end
 
     meta =
       if quality do

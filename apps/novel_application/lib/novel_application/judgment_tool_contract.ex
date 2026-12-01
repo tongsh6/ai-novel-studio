@@ -7,7 +7,7 @@ defmodule NovelApplication.JudgmentToolContract do
   alias NovelCommon.Contracts.ToolArgumentSchema
   alias NovelCommon.Contracts.ToolOutputContract
 
-  @version "b26-tools-v16"
+  @version "b26-tools-v17"
   def version, do: @version
 
   # 判断调用唯一合法工具组合的文案真源：产品 prompt 与 invalid_tool_combination

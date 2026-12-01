@@ -160,19 +160,21 @@ defmodule NovelApplication.TurnExecutionService do
     ref = action[:target_chapter_ref]
     intent = action[:authoring_intent]
 
-    with {:ok, baseline} <- native_prose_baseline(run.work_id, ref, intent, request) do
-      AuthoringTaskBuilder.for_prose_writing(%{
-        action: action,
-        workspace_id: run.work_id,
-        resolved_chapter_ref: ref,
-        prior_prose: baseline && baseline.base_text,
-        author_words: author.text,
-        author_goal: run.goal.text,
-        goal_source_ref: Map.get(run.goal, :source_ref),
-        source_refs: [author.turn_id],
-        native_request: request,
-        native_baseline: baseline
-      })
+    with {:ok, baseline} <- native_prose_baseline(run.work_id, ref, intent, request),
+         {:ok, task} <-
+           AuthoringTaskBuilder.for_prose_writing(%{
+             action: action,
+             workspace_id: run.work_id,
+             resolved_chapter_ref: ref,
+             prior_prose: baseline && baseline.base_text,
+             author_words: author.text,
+             author_goal: run.goal.text,
+             goal_source_ref: Map.get(run.goal, :source_ref),
+             source_refs: [author.turn_id],
+             native_request: request,
+             native_baseline: baseline
+           }) do
+      {:ok, task, baseline && baseline.source_observation_refs}
     end
   end
 
@@ -196,9 +198,9 @@ defmodule NovelApplication.TurnExecutionService do
            for({_, _, {draft_ref, version}} <- spans, do: %{ref: draft_ref, version: version}),
          true <- length(versions) == length(spans),
          facts = %{target_chapter_ref: ref, base_text: text, expected_base_versions: versions},
-         true <-
-           NovelApplication.ChapterReadEvidence.supplied_creation_baseline?(qualified, facts) do
-      {:ok, facts}
+         {:ok, refs} <-
+           NovelApplication.ChapterReadEvidence.creation_baseline_refs(qualified, facts) do
+      {:ok, Map.put(facts, :source_observation_refs, refs)}
     else
       _ -> {:error, :native_prose_baseline_unavailable}
     end
@@ -211,7 +213,9 @@ defmodule NovelApplication.TurnExecutionService do
     do: intent in [:continuation, "continuation"]
 
   defp native_prose_current?(
-         %{native_candidate: %{task: task, actual_request: request}},
+         %{
+           native_candidate: %{task: task, actual_request: request, source_observation_refs: refs}
+         },
          action,
          work_id
        ) do
@@ -222,10 +226,16 @@ defmodule NovelApplication.TurnExecutionService do
            request
          ) do
       {:ok, nil} ->
-        task.kind == :first_draft and task.scope.refs == ["work:" <> work_id] and
+        is_nil(refs) and task.kind == :first_draft and task.scope.refs == ["work:" <> work_id] and
           is_nil(task.scope[:target_chapter_ref])
 
-      {:ok, %{target_chapter_ref: ref, base_text: body, expected_base_versions: versions}} ->
+      {:ok,
+       %{
+         target_chapter_ref: ref,
+         base_text: body,
+         expected_base_versions: versions,
+         source_observation_refs: ^refs
+       }} ->
         task.scope[:target_chapter_ref] == ref and
           task.scope[:base_hash] == NovelDomain.ProseFormatting.source_hash(body) and
           List.wrap(task.scope[:expected_base_versions]) == versions
@@ -539,11 +549,11 @@ defmodule NovelApplication.TurnExecutionService do
       )
 
     evidence_usage =
-      evidence_usage(
+      NovelApplication.TraceSummaryProjection.evidence_usage(
         authoring_task,
         tool_result,
         writer_request_ir,
-        writer_provider_call_ref(tool_result)
+        get_in(input, [:native_candidate, :source_observation_refs])
       )
 
     execution_counts =
@@ -1055,36 +1065,6 @@ defmodule NovelApplication.TurnExecutionService do
     |> Map.put("agent_run", sections[:agent_run])
     |> Map.put("request_ir", sections[:request_ir])
   end
-
-  # R05：trace 与 Writer 接收共用同次 IR 的 Base / Observation 资格投影；
-  # 材料绑定与原生观察保持各自来源，不由任务目录或历史引用恢复授信。
-  defp evidence_usage(
-         %AuthoringTask{},
-         %ToolResult{} = result,
-         request_ir,
-         provider_call_ref
-       ) do
-    ref_value = fn ref -> if is_map(ref), do: map_value(ref, :ref), else: ref end
-
-    {base_refs, observation_refs} =
-      case request_ir do
-        %RequestIR{} ->
-          {
-            Enum.map(RequestIR.usable_base_refs(request_ir), ref_value),
-            Enum.map(RequestIR.usable_observation_refs(request_ir), ref_value)
-          }
-
-        nil ->
-          {[], []}
-      end
-
-    used_refs = get_in(result.output || %{}, [:self_report, :used_context_refs]) || []
-
-    NovelDomain.EvidenceUsage.validate(used_refs, base_refs, observation_refs)
-    |> Map.put(:provider_call_ref, provider_call_ref)
-  end
-
-  defp evidence_usage(_task, _result, _request_ir, _provider_call_ref), do: nil
 
   # VS-00E：把已渲染的场级执行简述文本放入工具输入，由 CreativeToolAdapter 透传给
   # provider（仅 prose_writing 路径非空）。

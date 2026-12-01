@@ -56,9 +56,13 @@ defmodule NovelAgent.Tools.CreativeToolAdapter do
       :error ->
         provider.generate_with_session(request, execution, exchange_opts)
 
-      {:ok, %{provider_result: raw, actual_request: %NovelCommon.RequestIR{} = actual}} ->
+      {:ok, %{provider_result: raw, actual_request: %NovelCommon.RequestIR{} = actual} = native} ->
         raw
-        |> CreativeProviderResult.from_native_response(request, actual)
+        |> CreativeProviderResult.from_native_response(
+          request,
+          actual,
+          Map.get(native, :source_observation_refs)
+        )
         |> validate_received_candidate(exchange_opts[:validate_result])
 
       {:ok, _} ->

@@ -64,22 +64,32 @@ defmodule NovelCommon.Contracts.CreativeProviderResult do
   This pure operation neither generates text nor grants execution/adoption.
   The caller owns original ProviderOutput binding and actual runtime admission.
   """
-  @spec from_native_response(map(), CreativeRequest.t(), RequestIR.t()) :: t()
+  @spec from_native_response(map(), CreativeRequest.t(), RequestIR.t(), [String.t()] | nil) :: t()
+  def from_native_response(result, request, actual_request, source_observation_refs \\ nil)
+
   def from_native_response(
         %{tool_calls: [call]} = result,
         %CreativeRequest{task: %AuthoringTask{}} = request,
-        %RequestIR{} = actual_request
+        %RequestIR{} = actual_request,
+        source_observation_refs
       ) do
     with name when is_binary(name) <- map_get(call, :name),
          {:ok, task_schema} <- candidate_schema(name, request, actual_request),
          {:ok, active_schema} <- active_candidate_schema(actual_request, name) do
-      parse_native_result(result, request, actual_request, task_schema, active_schema)
+      parse_native_result(
+        result,
+        request,
+        actual_request,
+        task_schema,
+        active_schema,
+        source_observation_refs
+      )
     else
       _ -> error("provider_response_invalid", @candidate_response_guidance)
     end
   end
 
-  def from_native_response(_result, _request, _actual_request),
+  def from_native_response(_result, _request, _actual_request, _source_observation_refs),
     do: error("provider_response_invalid", @candidate_response_guidance)
 
   defp candidate_schema(@candidate_tool, request, _actual_request),
@@ -229,7 +239,8 @@ defmodule NovelCommon.Contracts.CreativeProviderResult do
          request,
          actual_request,
          task_schema,
-         active_schema
+         active_schema,
+         source_observation_refs
        ) do
     report = call |> map_get(:arguments) |> map_get(:self_report)
     refs_shape = CreativeSelfReport.validate_creative_self_report_refs(report)
@@ -240,7 +251,11 @@ defmodule NovelCommon.Contracts.CreativeProviderResult do
       |> enforce_companion_scope(request)
       |> enforce_artifact_shape(request)
 
-    case used_context_ref_errors(refs_shape, report, actual_request) do
+    errors =
+      used_context_ref_errors(refs_shape, report, actual_request) ++
+        source_claim_errors(refs_shape, report, actual_request, source_observation_refs)
+
+    case errors do
       [] -> parsed
       errors -> %__MODULE__{status: :error, errors: parsed.errors ++ errors}
     end
@@ -261,6 +276,46 @@ defmodule NovelCommon.Contracts.CreativeProviderResult do
   end
 
   defp used_context_ref_errors(_refs_shape, _report, _actual_request), do: []
+
+  # The source-dependent operation's actual read proof is supplied by the
+  # application, not by the model. The declaration is still only a claim.
+  defp source_claim_errors(_shape, _report, _request, nil), do: []
+  defp source_claim_errors({:error, _}, _report, _request, _refs), do: []
+
+  defp source_claim_errors(:ok, report, request, refs) do
+    eligible =
+      request
+      |> RequestIR.usable_observation_refs()
+      |> Enum.map(fn ref -> if is_map(ref), do: map_get(ref, :ref), else: ref end)
+
+    used = if is_map(report), do: map_get(report, :used_context_refs), else: nil
+
+    cond do
+      not qualified_source_refs?(refs, eligible) ->
+        [%{code: "source_evidence_unavailable", message: "当前目标没有可核定的实际读页身份；须重新核对目标材料，不可补造引用。"}]
+
+      is_list(used) and Enum.any?(used, &(&1 in refs)) ->
+        []
+
+      true ->
+        [
+          %{
+            code: "source_context_claim_required",
+            message:
+              "此任务依赖实际目标读页；请依据原读页完成创作，并在 self_report.used_context_refs 中如实声明真正使用的目标观察身份。仅目录、无关材料、空或缺失声明不能证明来源；不可补造或复制全部供应引用。"
+          }
+        ]
+    end
+  end
+
+  defp qualified_source_refs?(refs, eligible) when is_list(refs) and refs != [] do
+    Enum.all?(
+      refs,
+      &(is_binary(&1) and String.starts_with?(&1, "observation:") and &1 in eligible)
+    )
+  end
+
+  defp qualified_source_refs?(_refs, _eligible), do: false
 
   # 已通过共同接收口的单具名调用资格；不接收 JSON 文本或二次生成。
   defp decode_native_result(

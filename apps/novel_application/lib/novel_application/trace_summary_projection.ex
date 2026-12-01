@@ -5,6 +5,44 @@ defmodule NovelApplication.TraceSummaryProjection do
   TraceWriter applies the existing author-safe redactor to the completed summary.
   """
 
+  alias NovelCommon.Contracts.{AuthoringTask, ToolResult}
+  alias NovelCommon.RequestIR
+  alias NovelDomain.EvidenceUsage
+
+  @doc """
+  Audit the exact candidate call. The original model declaration, supplied
+  refs and application-qualified source pages are separate facts.
+  Source pages are attached only to a successful native candidate delivery.
+  """
+  def evidence_usage(
+        %AuthoringTask{},
+        %ToolResult{status: status, output: output},
+        request,
+        source_refs
+      ) do
+    {base, observations} = supplied_refs(request)
+    claim = get_in(output || %{}, [:self_report, :used_context_refs])
+
+    provider_ref =
+      Enum.find_value(Map.get(output || %{}, :items, []), &Map.get(&1, :provider_call_ref))
+
+    EvidenceUsage.validate(claim, base, observations)
+    |> Map.put(:provider_call_ref, provider_ref)
+    |> Map.put(:execution_source_observation_refs, if(status == :succeeded, do: source_refs))
+  end
+
+  def evidence_usage(_task, _result, _request, _source_refs), do: nil
+
+  defp supplied_refs(%RequestIR{} = request) do
+    {Enum.map(RequestIR.usable_base_refs(request), &ref_value/1),
+     Enum.map(RequestIR.usable_observation_refs(request), &ref_value/1)}
+  end
+
+  defp supplied_refs(_request), do: {[], []}
+  defp ref_value(%{ref: ref}), do: ref
+  defp ref_value(%{"ref" => ref}), do: ref
+  defp ref_value(ref), do: ref
+
   @doc "Enrich a recorded tool summary with its actual supplied result detail."
   def with_tool_details(summary, turn_result) do
     summary
@@ -124,6 +162,10 @@ defmodule NovelApplication.TraceSummaryProjection do
     |> maybe_put(:unbound_context_refs, Map.get(usage, :unbound_context_refs))
     |> maybe_put(:used_context_refs_validation, validation_text(Map.get(usage, :status)))
     |> maybe_put(:used_context_refs_provider_call_ref, Map.get(usage, :provider_call_ref))
+    |> maybe_put(
+      :execution_source_observation_refs,
+      Map.get(usage, :execution_source_observation_refs)
+    )
   end
 
   defp maybe_put_evidence_usage(summary, _turn_result), do: summary

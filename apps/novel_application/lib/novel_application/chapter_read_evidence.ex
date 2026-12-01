@@ -36,22 +36,23 @@ defmodule NovelApplication.ChapterReadEvidence do
     end
   end
 
-  @doc "整份待采纳候选必须在当前作者轮实际读全；局部读页不能冒充完整基线。"
-  def supplied_pending_baseline?(%RequestIR{} = request, source_ref, body)
+  @doc "整份待采纳候选的当前作者轮真实完整读页证据，不推断模型使用。"
+  def pending_baseline_refs(%RequestIR{} = request, source_ref, body)
       when is_binary(body) and body != "" do
     pages = current_pages(request, source_ref, :pending)
 
     with {:ok, hash} <- single_source_hash(pages),
          true <- hash == ProseFormatting.source_hash(body),
-         {:ok, versions} <- merged_versions(pages),
-         true <- versions == %{} do
-      pages |> Enum.sort_by(& &1.start_byte) |> contiguous_cover?(0, byte_size(body))
+         {:ok, %{} = versions} <- merged_versions(pages),
+         true <- versions == %{},
+         true <- pages |> Enum.sort_by(& &1.start_byte) |> contiguous_cover?(0, byte_size(body)) do
+      {:ok, page_refs(pages)}
     else
-      _ -> false
+      _ -> {:error, :incomplete_baseline}
     end
   end
 
-  def supplied_pending_baseline?(_request, _ref, _body), do: false
+  def pending_baseline_refs(_request, _ref, _body), do: {:error, :incomplete_baseline}
 
   defp current_pages(request, source_ref, kind) do
     request
@@ -75,8 +76,14 @@ defmodule NovelApplication.ChapterReadEvidence do
   defp bind_segments(pages, ids) do
     with {:ok, source_hash} <- single_source_hash(pages),
          {:ok, versions} <- merged_versions(pages),
-         :ok <- cover_all(pages, ids) do
-      {:ok, %{target_segment_ids: ids, source_hash: source_hash, versions: versions}}
+         {:ok, covered} <- cover_all(pages, ids) do
+      {:ok,
+       %{
+         target_segment_ids: ids,
+         source_hash: source_hash,
+         versions: versions,
+         source_observation_refs: page_refs(covered)
+       }}
     end
   end
 
@@ -87,56 +94,75 @@ defmodule NovelApplication.ChapterReadEvidence do
   隐藏历史、目录引用、旧版本或不完整页不授信，也不改变作者修改授权。
   """
   @spec supplied_baseline?(RequestIR.t() | nil, map()) :: boolean()
-  def supplied_baseline?(
-        %RequestIR{} = request,
-        %{base_text: text, target_chapter_ref: _chapter_ref, expected_base_versions: expected} =
-          facts
-      )
-      when is_binary(text) and text != "" and is_list(expected) do
+  def supplied_baseline?(request, facts),
+    do: match?({:ok, _}, chapter_baseline_refs(request, facts))
+
+  defp chapter_baseline_refs(
+         %RequestIR{} = request,
+         %{base_text: text, target_chapter_ref: _chapter_ref, expected_base_versions: expected} =
+           facts
+       )
+       when is_binary(text) and text != "" and is_list(expected) do
     source_hash = ProseFormatting.source_hash(text)
     versions = Map.new(expected, &{&1.ref, &1.version})
 
     pages =
       request
-      |> RequestIR.visible_observations()
+      |> RequestIR.usable_observations()
       |> Enum.flat_map(&chapter_page/1)
       |> Enum.filter(&current_baseline_page?(&1, facts, source_hash, versions))
 
     with {:ok, ^source_hash} <- single_source_hash(pages),
          {:ok, ^versions} <- merged_versions(pages),
          true <- pages |> Enum.sort_by(& &1.start_byte) |> contiguous_cover?(0, byte_size(text)) do
-      true
+      {:ok, page_refs(pages)}
     else
-      _not_complete -> false
+      _not_complete -> {:error, :incomplete_baseline}
     end
   end
 
-  def supplied_baseline?(_request, _facts), do: false
+  defp chapter_baseline_refs(_request, _facts), do: {:error, :incomplete_baseline}
 
-  @doc "普通新稿/续写资格：空章须真实读取零正文，续写共用当前完整正文证明。"
-  def supplied_creation_baseline?(%RequestIR{} = request, %{
+  @doc "普通新稿/续写的真实读页证据：空章核零正文，续写共用完整正文证明。"
+  def creation_baseline_refs(%RequestIR{} = request, %{
         base_text: "",
         target_chapter_ref: ref,
         expected_base_versions: []
       }) do
-    Enum.any?(RequestIR.usable_observations(request), fn observation ->
-      observation.content["tool"] == "chapter_read" and
-        observation.coverage["chapter_ref"] == ref and
-        observation.coverage["work_id"] == request.run[:work_id] and
-        get_in(observation.content, ["facts", "prose_chars"]) == 0 and
-        observation.versions == %{} and is_nil(observation.next_offset) and
-        page_source?(observation, ref) and
-        match?(
-          {:ok, {_, 0}},
-          NovelApplication.ExplorationService.selector(
-            "chapter_read",
-            observation.content["query"]
-          )
-        )
-    end)
+    observations =
+      Enum.filter(RequestIR.usable_observations(request), fn observation ->
+        empty_chapter_page?(observation, ref, request.run[:work_id])
+      end)
+
+    case observations do
+      [] -> {:error, :incomplete_baseline}
+      _ -> {:ok, observation_refs(observations)}
+    end
   end
 
-  def supplied_creation_baseline?(request, facts), do: supplied_baseline?(request, facts)
+  def creation_baseline_refs(request, facts), do: chapter_baseline_refs(request, facts)
+
+  defp empty_chapter_page?(observation, ref, work_id) do
+    observation.content["tool"] == "chapter_read" and
+      observation.coverage["chapter_ref"] == ref and
+      observation.coverage["work_id"] == work_id and
+      get_in(observation.content, ["facts", "prose_chars"]) == 0 and
+      observation.versions == %{} and is_nil(observation.next_offset) and
+      page_source?(observation, ref) and
+      match?(
+        {:ok, {_, 0}},
+        NovelApplication.ExplorationService.selector("chapter_read", observation.content["query"])
+      )
+  end
+
+  defp page_refs(pages), do: pages |> Enum.map(& &1.observation) |> observation_refs()
+
+  defp observation_refs(observations) do
+    observations
+    |> Enum.map(&get_in(&1, [:content, "observation_ref"]))
+    |> Enum.filter(&is_binary/1)
+    |> Enum.uniq()
+  end
 
   defp current_baseline_page?(page, facts, source_hash, versions) do
     page.chapter_ref == facts.target_chapter_ref and page.source_hash == source_hash and
@@ -224,7 +250,8 @@ defmodule NovelApplication.ChapterReadEvidence do
           versions: versions,
           start_byte: start_byte,
           end_byte: end_byte,
-          segments: segments
+          segments: segments,
+          observation: observation
         }
       ]
     else
@@ -286,9 +313,9 @@ defmodule NovelApplication.ChapterReadEvidence do
   end
 
   defp cover_all(pages, ids) do
-    Enum.reduce_while(ids, :ok, fn id, :ok ->
+    Enum.reduce_while(ids, {:ok, []}, fn id, {:ok, covered} ->
       case cover_segment(pages, id) do
-        :ok -> {:cont, :ok}
+        {:ok, selected} -> {:cont, {:ok, covered ++ selected}}
         {:error, reason} -> {:halt, {:error, reason}}
       end
     end)
@@ -303,14 +330,14 @@ defmodule NovelApplication.ChapterReadEvidence do
     case segment do
       %{"byte_start" => start_byte, "byte_end" => end_byte}
       when is_integer(start_byte) and is_integer(end_byte) and end_byte > start_byte ->
-        pages
-        |> Enum.filter(&overlaps?(&1, start_byte, end_byte))
-        |> Enum.sort_by(& &1.start_byte)
-        |> contiguous_cover?(start_byte, end_byte)
-        |> case do
-          true -> :ok
-          false -> {:error, :incomplete_page_coverage}
-        end
+        selected =
+          pages
+          |> Enum.filter(&overlaps?(&1, start_byte, end_byte))
+          |> Enum.sort_by(& &1.start_byte)
+
+        if contiguous_cover?(selected, start_byte, end_byte),
+          do: {:ok, selected},
+          else: {:error, :incomplete_page_coverage}
 
       _ ->
         {:error, :not_observed}

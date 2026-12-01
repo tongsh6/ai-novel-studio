@@ -1005,7 +1005,7 @@ defmodule NovelApplication.JudgmentProtocol do
          true <- pending_revision_available?(input),
          true <- ref in Keyword.get(input.options, :pending_prose_revision_targets, []),
          :ok <- AgentNarrativeSource.verify_tool_call(result, call),
-         {:ok, {bound, task, binding}} <-
+         {:ok, {bound, task, binding, source_refs}} <-
            PendingArtifactWorkflow.prepare_native_revision(judgment, run, author, request) do
       creative = %CreativeRequest{
         request_id: field(call, :id),
@@ -1017,10 +1017,15 @@ defmodule NovelApplication.JudgmentProtocol do
       }
 
       accept_pending_revision(
-        CreativeProviderResult.from_native_response(result, creative, request),
+        CreativeProviderResult.from_native_response(result, creative, request, source_refs),
         bound,
         binding,
-        %{task: task, actual_request: request, provider_result: result}
+        %{
+          task: task,
+          actual_request: request,
+          provider_result: result,
+          source_observation_refs: source_refs
+        }
       )
     else
       false -> {:error, :capability_not_available}
@@ -1100,21 +1105,21 @@ defmodule NovelApplication.JudgmentProtocol do
     with :ok <- validate_native_arguments(result),
          true <- creation_available?("prose_writing", input),
          :ok <- AgentNarrativeSource.verify_tool_call(result, call),
-         {:ok, task} <-
+         {:ok, task, source_refs} <-
            NovelApplication.TurnExecutionService.bind_native_prose(args, run, author, request) do
       attrs =
         args
         |> NovelDomain.AgentNextStepDecision.execution_parameters()
         |> Map.put(:capability, "prose_writing")
 
-      accept_creation(result, call, input, request, task, attrs)
+      accept_creation(result, call, input, request, task, attrs, source_refs)
     else
       false -> {:error, :capability_not_available}
       error -> error
     end
   end
 
-  defp accept_creation(result, call, input, request, task, attrs) do
+  defp accept_creation(result, call, input, request, task, attrs, source_refs \\ nil) do
     creative = %CreativeRequest{
       request_id: field(call, :id),
       tool_name: attrs.capability,
@@ -1124,7 +1129,7 @@ defmodule NovelApplication.JudgmentProtocol do
       task: task
     }
 
-    case CreativeProviderResult.from_native_response(result, creative, request) do
+    case CreativeProviderResult.from_native_response(result, creative, request, source_refs) do
       %CreativeProviderResult{status: :ok} ->
         judgment =
           normalized("submit_candidate", attrs, call, result, nil, nil, input)
@@ -1132,7 +1137,8 @@ defmodule NovelApplication.JudgmentProtocol do
           |> Map.put(:native_candidate, %{
             task: task,
             actual_request: request,
-            provider_result: result
+            provider_result: result,
+            source_observation_refs: source_refs
           })
 
         {:ok, judgment}

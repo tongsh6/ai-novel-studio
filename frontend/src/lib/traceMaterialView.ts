@@ -67,10 +67,22 @@ export function evidenceUsageLines(summary: TraceSummaryLike): string[] {
     ? summary.unbound_context_refs.length
     : 0;
   const validation = stringValue(summary.used_context_refs_validation);
-  if (unboundCount > 0 || validation === "unbound" || validation === "invalid") {
+  if (unboundCount > 0 || validation === "all_unbound" || validation === "partial") {
     lines.push(TRACE.evidenceUsage.unboundDetected(Math.max(unboundCount, 1)));
-  } else if (validation === "valid" && Array.isArray(summary.used_context_refs)) {
+  } else if (validation === "ok" && Array.isArray(summary.used_context_refs)) {
     lines.push(TRACE.evidenceUsage.usedValid(summary.used_context_refs.length));
+  } else if (validation === "unknown") {
+    lines.push(TRACE.evidenceUsage.unknown);
+  } else if (validation === "no_claim") {
+    lines.push(TRACE.evidenceUsage.noClaim);
+  }
+  if (
+    Array.isArray(summary.execution_source_observation_refs) &&
+    summary.execution_source_observation_refs.length > 0
+  ) {
+    lines.push(
+      TRACE.evidenceUsage.executionSource(summary.execution_source_observation_refs.length),
+    );
   }
 
   return lines;
@@ -99,7 +111,8 @@ export function replayReportLines(
 ): string[] {
   const lines: string[] = [];
   const report = objectValue(replayReport);
-  const replayStatus = stringValue(report?.result_status) ?? stringValue(summary.replay_result_status);
+  const replayStatus =
+    stringValue(report?.result_status) ?? stringValue(summary.replay_result_status);
   const providerCalled =
     booleanValue(report?.provider_called) ?? booleanValue(summary.replay_provider_called);
 

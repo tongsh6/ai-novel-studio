@@ -7,18 +7,28 @@ defmodule NovelDomain.EvidenceUsage do
   - observation refs：本 run 实际取得的只读观察 ref（含底层来源 refs）。
 
   越界 ref 记为 unbound，不授予证据信用；不修改 artifact 字节、不推断“已使用”。
-  模型未自报 → :no_claim；无证据可核 → :unknown；不把“已提供”当“已使用”。
+  模型未声明 → :unknown；明确空声明 → :no_claim；不把供应或执行依据当成认知使用证明。
   """
 
   @type validation :: %{
-          used_context_refs: [String.t()],
-          unbound_context_refs: [String.t()],
+          used_context_refs: [String.t()] | nil,
+          unbound_context_refs: [String.t()] | nil,
           base_refs: [String.t()],
           observation_refs: [String.t()],
           status: :ok | :partial | :all_unbound | :no_claim | :unknown
         }
 
-  @spec validate([term()], [term()], [term()]) :: validation()
+  @spec validate([term()] | nil, [term()], [term()]) :: validation()
+  def validate(nil, base_refs, observation_refs) do
+    %{
+      used_context_refs: nil,
+      unbound_context_refs: nil,
+      base_refs: normalize_refs(base_refs),
+      observation_refs: normalize_refs(observation_refs),
+      status: :unknown
+    }
+  end
+
   def validate(used_refs, base_refs, observation_refs) do
     base = normalize_refs(base_refs)
     observations = normalize_refs(observation_refs)
