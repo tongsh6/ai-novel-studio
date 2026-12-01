@@ -41,7 +41,7 @@ AIEF v1 JSON Schema: https://github.com/tongsh6/ai-engineering-framework/blob/ma
 
 ## 场景化验收红线
 
-承重 slice 的验收标准是：**由外部自动化驱动真实页面的场景化验收**。外部自动化可以使用 Playwright/Tauri/系统 UI 驱动，但必须站在产品之外，像用户一样操作当前真实入口。
+承重 slice 的验收标准是：**由外部自动化驱动真实桌面产品的场景化验收**。当前桌面阶段以真实 Tauri 窗口/WebView、系统 UI 驱动和实际桌面 bridge 为准（见正式界面验收规则）；必须站在产品之外，像用户一样操作当前真实入口。浏览器、组件及离线测试只承担独立的快速反馈或机制证明，不代签正式桌面义务。
 
 产品代码不得为了验收而感知、识别或配合验收场景：
 
@@ -277,7 +277,7 @@ UI 实现必须严格遵循 `docs/design/ui/` 中的设计文档和 Pencil 原�
 - Proof 必须说明外部脚本如何触发这条链路：点击、输入、切换、确认、采纳或查看状态。
 - 场景化验收必须像用户一样操作 UI，并穿过真实主链：Frontend 用户操作 → socket/API 请求 → web/channel/controller → application 编排 → domain/agent/persistence → TurnResult/task_state/projection/trace → 前端可见反馈。
 - 不算完成验收：直接调用后端模块、直接 push Channel payload、只测 socket helper、只测组件 render、只用 mock 文档描述、让产品代码内置自动化或上报验收状态。
-- 自动化可以使用 Playwright/Tauri 脚本；人工 walkthrough 可以作为临时证据，但长期应沉淀为 `scripts/slice_verify.sh <slice-id>` 这类可重复脚本，并输出截图/日志/网络帧到 `artifacts/slice-verify/<slice-id>/`。接手时先运行 `bash scripts/slice_verify.sh --list` 查看已有 slice 验证。
+- 正式自动化复用现有 Tauri 原生验收入口；人工 walkthrough 可以作为临时证据，长期沉淀为 `scripts/quality_accept.sh <slice-id> --surface tauri` 对应的可重复场景，或现有 `scripts/tauri_slice_verify.sh <slice-id>` 原生驱动，并输出截图/日志/网络帧到 `artifacts/slice-verify/` 下的独立批次目录。接手时运行 `bash scripts/tauri_slice_verify.sh --list` 核对现役原生场景，不恢复已退役的浏览器入口。
 - 如果当前 slice 因基础设施限制暂时无法由外部自动化驱动真实页面验收，必须标记为“未闭环”，说明缺哪个入口、事件、状态投影或 UI 自动化，而不能写 done。
 - 每个 slice 的最终汇报必须区分：外部自动化驱动真实页面的验收、后端/Channel/组件局部验证、尚未闭环的缺口。
 
