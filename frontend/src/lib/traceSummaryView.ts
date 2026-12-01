@@ -299,10 +299,7 @@ function isLowValueGoal(goal: string): boolean {
   return false;
 }
 
-function detailLines(
-  summary: TraceSummaryLike,
-  replayReport?: TraceSummaryLike | null,
-): string[] {
+function detailLines(summary: TraceSummaryLike, replayReport?: TraceSummaryLike | null): string[] {
   const lines: string[] = [];
 
   const gate = stringValue(summary.first_blocking_gate);
@@ -331,16 +328,18 @@ function detailLines(
     }
   }
 
-  const profileLines = profileExecutionLines(summary.tool_trace_refs);
-  lines.push(...profileLines);
+  const runCalls = knownCount(objectValue(summary.run_execution_counts)?.provider_calls);
+  const localCalls = knownCount(objectValue(summary.execution_counts)?.provider_calls);
+  lines.push(
+    ...profileExecutionLines(summary.tool_trace_refs, runCalls === null && localCalls === null),
+  );
 
-  const providerCalls = objectValue(summary.execution_counts)?.provider_calls;
-  if (
-    typeof providerCalls === "number" &&
-    Number.isInteger(providerCalls) &&
-    providerCalls > 0
-  ) {
-    lines.push(TRACE.profileExecution.providerCalls(providerCalls));
+  if (runCalls !== null) lines.push(TRACE.executionCounts.run(runCalls));
+  if (localCalls !== null) {
+    const scope = objectValue(summary.execution_count_scope)?.kind;
+    const label =
+      scope === "agent_step" ? TRACE.executionCounts.step : TRACE.executionCounts.operation;
+    lines.push(label(localCalls));
   }
 
   const recovery = stringValue(summary.recovery);
@@ -357,7 +356,11 @@ function detailLines(
   return unique(lines);
 }
 
-function profileExecutionLines(value: unknown): string[] {
+function knownCount(value: unknown): number | null {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : null;
+}
+
+function profileExecutionLines(value: unknown, includeProviderCount: boolean): string[] {
   if (!Array.isArray(value)) return [];
 
   return value.flatMap((entry) => {
@@ -367,9 +370,9 @@ function profileExecutionLines(value: unknown): string[] {
     if (!result) return [];
 
     const lines: string[] = [];
-    const count = result.provider_call_count;
-    if (typeof count === "number" && Number.isInteger(count) && count >= 0) {
-      lines.push(TRACE.profileExecution.providerCalls(count));
+    const count = knownCount(result.provider_call_count);
+    if (includeProviderCount && count !== null) {
+      lines.push(TRACE.executionCounts.operation(count));
     }
     const materials = result.material_count;
     if (typeof materials === "number" && Number.isInteger(materials) && materials >= 0) {

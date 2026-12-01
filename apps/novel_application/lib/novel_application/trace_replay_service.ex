@@ -72,6 +72,7 @@ defmodule NovelApplication.TraceReplayService do
              |> Enum.reject(&is_nil/1)
            )
            |> put_authoring_history(history)
+           |> put_run_execution_counts(work_id, session_id, verified_trace.turn_result_ref)
            |> put_session_authoring_history(session_history),
          replay_report: replay_report_map(report)
        }}
@@ -142,6 +143,30 @@ defmodule NovelApplication.TraceReplayService do
         action["ref"] == request and action["tool_name"] == tool
       end)
   end
+
+  # The delivered step is a different accounting scope from the run's committed
+  # cumulative consumption. Resolve only the verified delivery's owning run.
+  defp put_run_execution_counts(summary, work_id, session_id, turn_id)
+       when is_binary(turn_id) do
+    case AgentRunHistory.resolve(work_id, session_id, turn_id) do
+      {:ok, run, _source} ->
+        counts =
+          for key <- ~w(provider_calls tool_calls),
+              count = Map.get(run.consumed_budget || %{}, key),
+              is_integer(count) and count >= 0,
+              into: %{},
+              do: {key, count}
+
+        if map_size(counts) > 0,
+          do: Map.put(summary, :run_execution_counts, counts),
+          else: summary
+
+      _ ->
+        summary
+    end
+  end
+
+  defp put_run_execution_counts(summary, _work_id, _session_id, _turn_id), do: summary
 
   defp put_authoring_history(summary, {:ok, history}),
     do: Map.put(summary, :authoring_history, history)

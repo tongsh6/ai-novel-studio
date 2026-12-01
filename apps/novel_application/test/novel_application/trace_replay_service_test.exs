@@ -430,6 +430,89 @@ defmodule NovelApplication.TraceReplayServiceTest do
     assert report.replay_report.provider_called == false
   end
 
+  test "回放区分实际生成步骤与同源 run 的已记录累计，错绑不回退", %{
+    work: work,
+    session: session
+  } do
+    turn_id = "turn-count-scope"
+    run_id = "run-count-scope"
+    trace_id = "trace-count-scope"
+    step_ref = "step-count-scope"
+
+    {:ok, _run} =
+      AgentRunLog.upsert_run(%{
+        id: run_id,
+        workspace_id: work.id,
+        work_id: work.id,
+        session_id: session.id,
+        parent_turn_ref: turn_id,
+        origin_frame_ref: "frame-count-scope",
+        run_mode: "bounded",
+        profile_ref: "judgment_loop_v1",
+        status: "completed",
+        phase: "stopped",
+        consumed_budget: %{"provider_calls" => 2, "tool_calls" => 2}
+      })
+
+    {:ok, _trace} =
+      TraceRepository.insert(%{
+        workspace_id: work.id,
+        session_id: session.id,
+        trace_id: trace_id,
+        turn_id: turn_id,
+        frame_ref: "frame-count-scope",
+        decision_type: "tool_dispatched",
+        turn_result_ref: turn_id,
+        event_order: ["turn_result_emitted"]
+      })
+
+    step_counts = %{"provider_calls" => 1, "tool_calls" => 1}
+    step_scope = %{"kind" => "agent_step", "step_ref" => step_ref}
+
+    content = %{
+      "text" => "已交付候选",
+      "agent_run_id" => run_id,
+      "turn_result" => %{
+        "turn_id" => turn_id,
+        "agent_run" => %{"run_id" => run_id, "parent_turn_ref" => turn_id},
+        "assistant_message" => %{"text" => "已交付候选"},
+        "trace_summary" => %{
+          "trace_ref" => trace_id,
+          "execution_counts" => step_counts,
+          "execution_count_scope" => step_scope
+        }
+      }
+    }
+
+    entry =
+      Repo.insert!(%NovelPersistence.Schemas.Interaction{
+        workspace_id: work.id,
+        session_id: session.id,
+        turn_id: turn_id,
+        role: "assistant",
+        content: content
+      })
+
+    assert {:ok, report} = TraceReplayService.fetch_turn_report(work.id, session.id, turn_id)
+
+    assert report.trace_summary.run_execution_counts == %{
+             "provider_calls" => 2,
+             "tool_calls" => 2
+           }
+
+    assert report.trace_summary.execution_counts == step_counts
+    assert report.trace_summary.execution_count_scope == step_scope
+    assert report.replay_report.provider_called == false
+
+    # 已存结果显式错绑，不能回退到恰好有相同 parent 的 run。
+    entry
+    |> Ecto.Changeset.change(content: Map.put(content, "agent_run_id", "run-mismatch"))
+    |> Repo.update!()
+
+    assert {:ok, mismatched} = TraceReplayService.fetch_turn_report(work.id, session.id, turn_id)
+    refute Map.has_key?(mismatched.trace_summary, :run_execution_counts)
+  end
+
   test "bounded 无私有历史只在已记录零 Provider 消耗时返回 not_applicable", context do
     for {consumed_budget, expected_status} <- [
           {%{"provider_calls" => 0}, "complete"},
@@ -479,6 +562,12 @@ defmodule NovelApplication.TraceReplayServiceTest do
 
       assert report.replay_report.result_status == expected_status
       assert report.replay_report.provider_called == false
+
+      if is_map(consumed_budget) do
+        assert report.trace_summary.run_execution_counts == consumed_budget
+      else
+        refute Map.has_key?(report.trace_summary, :run_execution_counts)
+      end
 
       if expected_status == "complete" do
         refute Map.has_key?(report.trace_summary, :authoring_history)

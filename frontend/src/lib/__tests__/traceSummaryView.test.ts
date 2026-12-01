@@ -7,38 +7,46 @@ describe("traceSummaryView", () => {
     const view = toAuthorTraceSummary({
       decision_type: "tool_dispatched",
       no_tool_reason: "profile_tool_admitted_and_executed",
-      tool_trace_refs: [{
-        trace_status: "profile_execution",
-        run_ref: "run_internal",
-        result_summary: {
-          provider_call_count: 0,
-          rules_evaluated: ["arc_stalled"],
-          rules_skipped: [{rule: "volume_plan_mismatch", reason: "missing_input"}],
-          finding_count: 0,
+      tool_trace_refs: [
+        {
+          trace_status: "profile_execution",
+          run_ref: "run_internal",
+          result_summary: {
+            provider_call_count: 0,
+            rules_evaluated: ["arc_stalled"],
+            rules_skipped: [{ rule: "volume_plan_mismatch", reason: "missing_input" }],
+            finding_count: 0,
+          },
         },
-      }],
+      ],
     });
     expect(view?.detailLines).toContain("审读规则：已执行 1 项，未执行 1 项。");
     expect(view?.detailLines).toContain("未执行的规则不构成已检查且无偏离的结论。");
-    expect(view?.detailLines).toContain("本轮实际调用模型 0 次。");
+    expect(view?.detailLines).toContain("本次操作实际调用模型 0 次。");
     expect(view?.detailLines).toContain("已执行的规则发现 0 项偏离。");
     expect(JSON.stringify(view)).not.toContain("run_internal");
   });
 
   it("shows actual inventory materials and failure notification without inventing plan failure", () => {
     const view = toAuthorTraceSummary({
-      tool_trace_refs: [{
-        trace_status: "profile_execution",
-        result_summary: {provider_call_count: 2, material_count: 3, material_batch_fallback: true},
-      }],
+      tool_trace_refs: [
+        {
+          trace_status: "profile_execution",
+          result_summary: {
+            provider_call_count: 2,
+            material_count: 3,
+            material_batch_fallback: true,
+          },
+        },
+      ],
     });
     expect(view?.detailLines).toContain("本轮盘点读取了 3 项材料。");
-    expect(view?.detailLines).toContain("本轮实际调用模型 2 次。");
+    expect(view?.detailLines).toContain("本次操作实际调用模型 2 次。");
     expect(view?.detailLines).toContain("本轮采用分批盘点，结论按实际分批材料范围解释。");
 
     const failed = toAuthorTraceSummary({
       decision_type: "fail_with_recovery",
-      execution_counts: {tool_calls: 0},
+      execution_counts: { tool_calls: 0 },
       no_tool_reason: "no formal tool result delivered; actual execution facts retained separately",
     });
     expect(failed?.primaryReason).toContain("本轮运行失败");
@@ -53,6 +61,44 @@ describe("traceSummaryView", () => {
       tool_trace_refs: [],
     });
     expect(view?.primaryReason).toBe("系统保留了本轮的安全解释摘要。");
+  });
+
+  it("distinguishes the recorded run total from the producing step and hides duplicate local counts", () => {
+    const view = toAuthorTraceSummary({
+      execution_counts: { provider_calls: 1, tool_calls: 1 },
+      execution_count_scope: { kind: "agent_step", step_ref: "step-internal" },
+      run_execution_counts: { provider_calls: 2, tool_calls: 2 },
+      tool_trace_refs: [
+        {
+          trace_status: "profile_execution",
+          result_summary: { provider_call_count: 1, material_count: 3 },
+        },
+      ],
+    });
+    expect(view?.detailLines).toContain("该运行已记录累计调用模型 2 次。");
+    expect(view?.detailLines).toContain("生成此结果的步骤实际调用模型 1 次。");
+    expect(view?.detailLines).not.toContain("本次操作实际调用模型 1 次。");
+    expect(view?.detailLines).not.toContain("本轮实际调用模型 1 次。");
+    expect(view?.detailLines).toContain("本轮盘点读取了 3 项材料。");
+    expect(JSON.stringify(view)).not.toContain("step-internal");
+  });
+
+  it("keeps known zero separate from unknown and never calls a local count a run total", () => {
+    const zero = toAuthorTraceSummary({
+      run_execution_counts: { provider_calls: 0 },
+      execution_counts: { provider_calls: 0 },
+      execution_count_scope: { kind: "agent_step" },
+    });
+    expect(zero?.detailLines).toContain("该运行已记录累计调用模型 0 次。");
+    expect(zero?.detailLines).toContain("生成此结果的步骤实际调用模型 0 次。");
+    const local = toAuthorTraceSummary({
+      execution_counts: { provider_calls: 1 },
+      run_execution_counts: { provider_calls: null },
+    });
+    expect(local?.detailLines).toContain("本次操作实际调用模型 1 次。");
+    expect(local?.detailLines?.some((line) => line.includes("累计调用模型"))).toBe(false);
+    const unknown = toAuthorTraceSummary({ run_execution_counts: { provider_calls: -1 } });
+    expect(unknown?.detailLines?.some((line) => line.includes("调用模型"))).toBe(false);
   });
 
   it("maps reply-only trace summaries to author-safe Chinese explanations", () => {
@@ -312,7 +358,7 @@ describe("traceSummaryView", () => {
     });
 
     const visibleText = JSON.stringify(view);
-    expect(view?.detailLines).toContain("本轮实际调用模型 2 次。");
+    expect(view?.detailLines).toContain("本次操作实际调用模型 2 次。");
     expect(view?.detailLines).toContain("本轮供给材料：基础背景 2 项，按需求证观察 1 项。");
     expect(view?.detailLines).toContain("证据引用核对：模型声明使用 2 项，全部在已供给范围内。");
     expect(view?.detailLines).toContain("正文质量复核：已完成，已随草稿附上复核提示。");
@@ -351,9 +397,7 @@ describe("traceSummaryView", () => {
     expect(view?.detailLines).toContain("正文质量复核：未能完成，不影响原稿审阅。");
     expect(view?.detailLines).toContain("这轮运行记录不完整，只展示已保存的部分说明。");
     expect(view?.detailLines).toContain("回放只读取已保存记录，不会重新调用模型。");
-    expect(view?.detailLines).toContain(
-      "回放缺失项：本轮结果快照、工具执行记录、部分运行记录。",
-    );
+    expect(view?.detailLines).toContain("回放缺失项：本轮结果快照、工具执行记录、部分运行记录。");
     expect(visibleText).not.toContain("chapter:forged-9");
     expect(visibleText).not.toContain("turn_result_ref");
     expect(visibleText).not.toContain("tool_trace_refs");

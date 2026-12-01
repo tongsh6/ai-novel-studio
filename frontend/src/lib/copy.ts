@@ -783,9 +783,13 @@ export const TRACE = {
     } as Record<string, string>,
     fallback: "部分运行记录",
   },
+  executionCounts: {
+    run: (count: number) => `该运行已记录累计调用模型 ${count} 次。`,
+    step: (count: number) => `生成此结果的步骤实际调用模型 ${count} 次。`,
+    operation: (count: number) => `本次操作实际调用模型 ${count} 次。`,
+  },
   profileExecution: {
     materials: (count: number) => `本轮盘点读取了 ${count} 项材料。`,
-    providerCalls: (count: number) => `本轮实际调用模型 ${count} 次。`,
     batchFallback: "本轮采用分批盘点，结论按实际分批材料范围解释。",
     coverage: (evaluated: number, skipped: number) =>
       `审读规则：已执行 ${evaluated} 项，未执行 ${skipped} 项。`,
@@ -998,7 +1002,8 @@ export const STRUCTURE_PANEL = {
     keywordPlaceholder: "搜索记忆…",
     allStatuses: "全部状态",
     emptyTitle: "暂无已收录记忆",
-    emptyDesc: "所有记忆均由对话与设定盘点经作者确认后进入档案；在此可查看来源并执行锁定、标记过期或归档。",
+    emptyDesc:
+      "所有记忆均由对话与设定盘点经作者确认后进入档案；在此可查看来源并执行锁定、标记过期或归档。",
     filteredEmptyDesc: "没有符合筛选条件的记忆。",
     lockAction: "锁定",
     unlockAction: "解锁",
@@ -1266,7 +1271,8 @@ export const STRUCTURE_PANEL = {
     memory: {
       label: "发起设定修订",
       hint: "新增或修订作品记忆须经对话候选采纳，不提供旁路手写写入。",
-      prompt: "我想新增或修订当前作品的一条设定或记忆。请先结合现有档案生成待采纳草稿，不要直接写入作品事实。",
+      prompt:
+        "我想新增或修订当前作品的一条设定或记忆。请先结合现有档案生成待采纳草稿，不要直接写入作品事实。",
     },
     ledger: {
       label: "发起全书审读",

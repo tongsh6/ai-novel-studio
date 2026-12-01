@@ -172,6 +172,8 @@ defmodule NovelPersistence.InteractionLifecycle do
 
     [
       :reply_record,
+      :execution_counts,
+      :execution_count_scope,
       :frame_type,
       :dialogue_goal,
       :context_refs,
