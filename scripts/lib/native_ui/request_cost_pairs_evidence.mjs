@@ -143,7 +143,7 @@ function constructedArm(loaded, pair, arm, dir, reasons) {
         if (call[key] !== pair[key] || view.run?.[key] !== pair[key] ||
           reply?.canonical_ref?.[key] !== pair[key]) fail("request_identity");
       }
-      if (!providerTurnMatchesParent(call.turn_id, pair.author.turn_id) ||
+      if (!providerTurnMatchesParent(call.turn_id, pair.author.turn_id, view.run?.run_id) ||
         view.run?.parent_turn_ref !== pair.author.turn_id ||
         reply?.canonical_ref?.parent_turn_ref !== pair.author.turn_id) fail("author_identity");
       if (call.provider !== "splash" || call.request?.body?.model !== loaded.recipe.runtime.model ||

@@ -629,27 +629,30 @@ function workspaceFailure(record, row) {
     : { reason: "mismatched", field: "workspace_id" };
 }
 
-const AGENT_STEP_TURN = /:agent:[1-9][0-9]*$/;
+const AGENT_STEP_TURN = /:agent:[1-9][0-9]*$/u;
+const ACTION_STEP_TURN = /:action:[^:]*:agent:[^:]*$/u;
 
-// 仅核对日志 turn 与已绑定父输入的关系；真实 run/call/canonical 来源须由调用方另核。
-// 不改变 join 对其它日志格式的归属规则；JS $ 的末尾换行也不算精确步骤后缀。
-export function providerTurnMatchesParent(turnId, parentTurnRef) {
+// 日志 turn 是附加作用域证据，不替代 ProviderRun/canonical 的 pcall+prun 绑定。
+// 先按完整 parent 切分，避免嵌套来源 turn 中已有的 :action: / :agent: 被误解析。
+// 动作 step 必须带与真实 owning run 一致的 run_id；JS $ 不接受末尾换行。
+export function providerTurnMatchesParent(turnId, parentTurnRef, runId) {
   if (!nonBlank(turnId) || !nonBlank(parentTurnRef)) return false;
   if (turnId === parentTurnRef) return true;
-  const suffix = AGENT_STEP_TURN.exec(turnId);
-  return Boolean(suffix && suffix.index + suffix[0].length === turnId.length &&
-    turnScopeFailure({ turn_id: turnId }, { parent_turn_ref: parentTurnRef }) === null);
+  if (!turnId.startsWith(parentTurnRef)) return false;
+  const tail = turnId.slice(parentTurnRef.length);
+  const step = /^(?::action:([^:\s]+))?:agent:[1-9][0-9]*$/u.exec(tail);
+  return Boolean(step && step[0] === tail &&
+    (step[1] === undefined || (nonBlank(runId) && step[1] === runId)));
 }
 
 function turnScopeFailure(record, scope) {
-  if (!nonBlank(record.turn_id) || record.turn_id === scope.parent_turn_ref) return null;
-  const suffix = AGENT_STEP_TURN.exec(record.turn_id);
-  // 只有精确已知的末尾 :agent:正整数 才是父轮次证据；其它格式按 pcall 归属，不猜父子关系。
-  if (!suffix) return null;
-  const parent = record.turn_id.slice(0, suffix.index);
-  return parent === scope.parent_turn_ref
-    ? null
-    : { reason: "mismatched", field: "turn_id" };
+  const turnId = record.turn_id;
+  if (!nonBlank(turnId) || providerTurnMatchesParent(turnId, scope.parent_turn_ref, scope.run_id)) return null;
+  // 其它不声明 step 归属的日志格式仍按实际 pcall/prun 关联；
+  // 声明动作命名空间或数字 step 的记录必须精确通过，畸形动作不回退为 opaque。
+  const claimsStep = AGENT_STEP_TURN.test(turnId) || ACTION_STEP_TURN.test(turnId) ||
+    turnId.startsWith(`${scope.parent_turn_ref}:action:`);
+  return claimsStep ? { reason: "mismatched", field: "turn_id" } : null;
 }
 
 function recordScopeFailure(record, row, scope) {

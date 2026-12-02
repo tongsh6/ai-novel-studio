@@ -6,13 +6,11 @@ import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
 import { parseUtcTimestamp } from "./authoring_canon_evidence.mjs";
 import { assistantCalls } from "./authoring_revision_evidence.mjs";
-import { canonicalRequestBindingsForProviderCall, providerResponseForCanonicalCall } from "./authoring_call_evidence.mjs";
-import { AUTHORING_REQUEST_IR, observationFacts, requestFactsFromRecord, usableObservationFact } from "./authoring_request_facts.mjs";
+import { canonicalRequestBindingsForProviderCall, providerResponseForCanonicalCall, providerTurnMatchesParent } from "./authoring_call_evidence.mjs";import { AUTHORING_REQUEST_IR, observationFacts, requestFactsFromRecord, usableObservationFact } from "./authoring_request_facts.mjs";
 
 const toolName = (input) => input.missionKind === "planning" ? "planning_mission" : "chapter_mission";
 const TENTATIVE = "TENTATIVE";
 const MISSION_ITEM_KEYS = Object.freeze(["text", "basis_ref"]);
-const AGENT_STEP_TURN = /:agent:[1-9][0-9]*$/u;
 
 const isRecord = (value) =>
   value !== null && typeof value === "object" && !Array.isArray(value);
@@ -303,14 +301,6 @@ function joinedCallCheck(call, input) {
   return [joinedRefsContain(call, input), sourceRunMatches(input)].every(Boolean);
 }
 
-function turnScopeMatches(turnId, parentTurnRef) {
-  // parentTurnRef 的非空约束由 sourceRunMatches 统一负责；这里只要求 record turn 非空。
-  if (!nonBlank(turnId)) return false;
-  if (turnId === parentTurnRef) return true;
-  const suffix = AGENT_STEP_TURN.exec(turnId);
-  return Boolean(suffix && turnId.slice(0, suffix.index) === parentTurnRef);
-}
-
 // joined record 的真实作用域仍要逐项核对：work/session/parent 不能被 pcall 单键替代。
 function recordScopeMatches(record, input) {
   const run = input.sourceRunRecord;
@@ -318,7 +308,7 @@ function recordScopeMatches(record, input) {
     isRecord(run) &&
     record.work_id === run.work_id &&
     record.session_id === run.session_id &&
-    turnScopeMatches(record.turn_id, run.parent_turn_ref),
+    providerTurnMatchesParent(record.turn_id, run.parent_turn_ref, run.id),
   );
 }
 

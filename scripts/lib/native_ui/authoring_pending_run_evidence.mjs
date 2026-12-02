@@ -532,7 +532,7 @@ export function providerContentFor(history, records, providerRuns, expectedReply
       record.work_id !== run.work_id || record.session_id !== run.session_id ||
       (Object.hasOwn(record, "agent_run_id") && record.agent_run_id !== run.id) ||
       (Object.hasOwn(record, "workspace_id") && record.workspace_id !== run.workspace_id) ||
-      !providerTurnMatchesParent(record.turn_id, run.parent_turn_ref)) return null;
+      !providerTurnMatchesParent(record.turn_id, run.parent_turn_ref, run.id)) return null;
   const outputs = list(row.recorded_outputs);
   if (outputs.length !== 1) return null;
   const output = outputs[0];

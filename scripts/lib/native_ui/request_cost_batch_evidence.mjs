@@ -398,7 +398,7 @@ export function canonicalAuthorMessage(record, author, transcript) {
     canonical.role === "user" && canonical.provenance === "author");
   const run = transcript.run;
   const reply = canonicalReplyForProviderCall(record, transcript);
-  if (!run?.run_id || !providerTurnMatchesParent(record.turn_id, run.parent_turn_ref) ||
+  if (!run?.run_id || !providerTurnMatchesParent(record.turn_id, run.parent_turn_ref, run.run_id) ||
     run.work_id !== record.work_id || run.session_id !== record.session_id ||
     ["run_id", "workspace_id", "work_id", "session_id", "parent_turn_ref"].some(
       (key) => reply?.canonical_ref?.[key] !== run[key])) return null;

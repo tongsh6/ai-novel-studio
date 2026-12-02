@@ -24,10 +24,9 @@ import {
   sseBase,
   sseExchange,
 } from "./fixtures/authoring_call_fixture.mjs";
-import { canonicalRequestBindingsForProviderCall, joinNativeCallEvidence, scopeForProviderCall } from "./authoring_call_evidence.mjs";
+import { canonicalRequestBindingsForProviderCall, joinNativeCallEvidence, providerTurnMatchesParent, scopeForProviderCall } from "./authoring_call_evidence.mjs";
 import { scopeWireMessage } from "./fixtures/authoring_request_ir.mjs";
 import { auditCanonicalCoverage } from "./authoring_checkpoint_coverage.mjs";
-
 // 正式夹具一律携带真实 transcript.run 身份；缺/错 run 的负例仍直接调用纯入口。
 const result = (patch = {}) => {
   const value = { ...base(), ...patch };
@@ -897,6 +896,48 @@ test("turn_id 直等 parent 合法；仅精确 :agent:正整数 后缀核对 par
       (failure) => failure.reason === "mismatched" && failure.refs.field === "turn_id",
     ), turnId);
   }
+});
+
+test("D3 child action turn 绑定实际 parent 与 owning run，而非只看末尾 step", () => {
+  const parent = `${PARENT}:agent:3`;
+  const action = `${parent}:action:${RUN}:agent:2`;
+  const withTurn = turnId => {
+    const value = base();
+    value.scope = scope({ parent_turn_ref: parent });
+    value.transcript.run = scope({ parent_turn_ref: parent });
+    value.providerRuns[0] = pair(1, { parent_turn_ref: parent });
+    value.records[0] = { ...value.records[0], turn_id: turnId };
+    return joinNativeCallEvidence(value);
+  };
+  allPass(withTurn(action));
+  assert.equal(providerTurnMatchesParent(action, parent, RUN), true);
+  assert.equal(providerTurnMatchesParent(action, parent), false, "action namespace requires owning run");
+  assert.equal(providerTurnMatchesParent(parent, parent, RUN), true);
+  assert.equal(providerTurnMatchesParent(`${parent}:agent:2`, parent, RUN), true);
+
+  for (const turnId of [
+    `${parent}:action:other-run:agent:2`,
+    `${PARENT}:agent:4:action:${RUN}:agent:2`,
+    `${parent}:action::agent:2`,
+    `${parent}:action:${RUN}:agent:0`,
+    `${parent}:action:${RUN}:agent:02`,
+    `${parent}:action:${RUN}:agent:2\n`,
+    `${parent}:action:${RUN}:agent:failure`,
+  ]) {
+    const value = withTurn(turnId);
+    assert.equal(providerTurnMatchesParent(turnId, parent, RUN), false, turnId);
+    assert.equal(value.checks.native_call_pairs_bound, false, turnId);
+    assert.ok(value.failures.some(f =>
+      f.phase === "binding" && f.refs.field === "turn_id"), turnId);
+  }
+});
+
+test("D3 nested action parent is not confused with the current child run", () => {
+  const parent = `${PARENT}:action:parent-run:agent:4`;
+  assert.equal(providerTurnMatchesParent(parent, parent, RUN), true);
+  assert.equal(providerTurnMatchesParent(`${parent}:agent:3`, parent, RUN), true);
+  assert.equal(providerTurnMatchesParent(`${parent}:action:${RUN}:agent:3`, parent, RUN), true);
+  assert.equal(providerTurnMatchesParent(`${parent}:action:parent-run:agent:3`, parent, RUN), false);
 });
 
 test("记录顺序保持原日志相对顺序，provider run 顺序不参与 prefix", () => {

@@ -27,7 +27,7 @@ export function providerCallPairs(records, providerRuns, scenarioScopes) {
       row.workspace_id === scope.workspaceId && row.work_id === scope.workId && row.session_id === scope.sessionId &&
       record.work_id === row.work_id && record.session_id === row.session_id &&
       (!Object.hasOwn(record, "workspace_id") || record.workspace_id === row.workspace_id) &&
-      providerTurnMatchesParent(record.turn_id, scope.turnId));
+      providerTurnMatchesParent(record.turn_id, scope.turnId, scope.runId));
     return { record, row, owned, matched: byRun.length > 0 || byCall.length > 0 };
   });
 }

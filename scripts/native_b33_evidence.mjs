@@ -619,7 +619,7 @@ function adoptedSummarySource({ config, wire, scenarioScopes, driverLog, snapsho
     scope.topic === "workspace:" + scope.workspaceId &&
     source.work_id === scope.workId && source.session_id === scope.sessionId &&
     source.agent_run?.run_id === scope.runId && source.agent_run?.parent_turn_ref === scope.turnId &&
-    providerTurnMatchesParent(sourceRef, scope.turnId));
+    providerTurnMatchesParent(sourceRef, scope.turnId, scope.runId));
   assert.equal(scopes.length, 1, "B33 adopted summary source owner is unknown");
   const identity = scopes[0];
   assert(identity.workId === config.target.work_id && identity.sessionId === config.target.session_id,
