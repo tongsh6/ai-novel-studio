@@ -6,7 +6,7 @@
 
 | 任务 | 说明 | 状态来源 |
 |---|---|---|
-| B87 | **R08 doing / NOT PASS（正式9/12）**。唯一主线；D4-2 主 Agent 计划与候选续行已实施并验证，最终门禁收口后推进 [D4-3 旧语义接管与 role 退役](slices/B87-model-interaction-request-projection/R08.md#u3-剩余差额审计结果与-d4-实施顺序2026-12-02)，再推进 D4-4 桌面闭环与 U3-B/C 关联入口；U3/U4 后进入 R18/R19。实模语义、历史凭据风险和其它退出条件沿 [R08 原任务及完整检查点记录](slices/B87-model-interaction-request-projection/R08.md) 处理，不提前签 PASS、不 push。 | [B87](slices/B87-model-interaction-request-projection.md) |
+| B87 | **R08 doing / NOT PASS（正式9/12）**。唯一主线；D4-2 主 Agent 计划与候选续行已收口；[D4-3 旧语义接管与 role 退役](slices/B87-model-interaction-request-projection/R08.md#u3-剩余差额审计结果与-d4-实施顺序2026-12-02)，再推进 D4-4 桌面闭环与 U3-B/C 关联入口；U3/U4 后进入 R18/R19。实模语义、历史凭据风险和其它退出条件沿 [R08 原任务及完整检查点记录](slices/B87-model-interaction-request-projection/R08.md) 处理，不提前签 PASS、不 push。 | [B87](slices/B87-model-interaction-request-projection.md) |
 
 ## 后续候选
 

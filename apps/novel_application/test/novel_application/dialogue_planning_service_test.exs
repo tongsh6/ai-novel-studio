@@ -625,6 +625,62 @@ defmodule NovelApplication.DialoguePlanningServiceTest do
     assert spec.run_attrs.profile_ref == "judgment_loop_v1"
   end
 
+  test "主 Agent 的已完成回执不受废弃角色选择元数据影响" do
+    reply = "已核对当前问题，不需要生成候选。"
+
+    execution = %Execution{
+      result_fn: fn _request ->
+        {:ok,
+         Fixtures.judgment_response(reply, [], Fixtures.unique_provider_call_id("no-role-switch"))}
+      end
+    }
+
+    assert {:ok, spec} =
+             DialoguePlanningService.plan_agent_run(
+               %{
+                 text: "只讨论目前的写作方向。",
+                 workspace_id: "ws-no-role-switch",
+                 work_id: "work-no-role-switch",
+                 session_id: "session-no-role-switch",
+                 turn_id: "turn-no-role-switch"
+               },
+               nil,
+               execution
+             )
+
+    assert {:ok, run} = AgentRun.new(spec.run_attrs)
+    {context, result} = drive_judgment(spec, run, fn _ -> :ok end)
+    assert result.turn_result.assistant_message.text == reply
+    assert result.stage_state.judgment_settled == "completed"
+    refute Map.has_key?(result.turn_result, :adoption_state)
+    refute result.turn_result.truthfulness.tool_called
+    refute result.turn_result.truthfulness.production_write_performed
+
+    snapshot = %{
+      stage_state: Map.merge(context.stage_state, result.stage_state),
+      observations: context.observations ++ Map.get(result, :observations, []),
+      events: [],
+      stage_sink: fn _ -> :ok end
+    }
+
+    assert {:complete, expected, meta} = spec.next_step_planner.(run, 3, snapshot)
+    assert meta.provider_call_count == 0
+
+    for obsolete <- [
+          :judgment_plan,
+          "character_design_with_context_v1",
+          "prose_drafting_with_quality_v1",
+          :plot_outline_with_context,
+          :character_evolution_with_context,
+          :world_building_with_context
+        ] do
+      probe = put_in(snapshot.stage_state[:routed_profile], obsolete)
+
+      # This is an isolation probe, not evidence that obsolete metadata is produced today.
+      assert {:complete, ^expected, ^meta} = spec.next_step_planner.(run, 3, probe)
+    end
+  end
+
   test "空文本被拒绝，不走非 agent 回退" do
     assert DialoguePlanningService.agent_run_candidate?("测试") == true
     assert DialoguePlanningService.agent_run_candidate?("") == false

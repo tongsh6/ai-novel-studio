@@ -2461,77 +2461,6 @@ defmodule NovelApplication.DialoguePlanningService do
     observation
   end
 
-  defp routed_profile(snapshot) when is_map(snapshot) do
-    snapshot
-    |> Map.get(:stage_state, %{})
-    |> case do
-      stage_state when is_map(stage_state) ->
-        Map.get(stage_state, :routed_profile) || Map.get(stage_state, "routed_profile")
-
-      _ ->
-        nil
-    end
-    |> profile_atom()
-  end
-
-  defp routed_profile(_snapshot), do: nil
-
-  defp profile_for_ref(@character_profile_ref), do: {:ok, :character_design_with_context}
-  defp profile_for_ref(@prose_profile_ref), do: {:ok, :prose_drafting_with_quality}
-  defp profile_for_ref(@judgment_plan_profile_ref), do: {:ok, :judgment_plan}
-  defp profile_for_ref(@plot_outline_profile_ref), do: {:ok, :plot_outline_with_context}
-
-  defp profile_for_ref(@character_evolution_profile_ref),
-    do: {:ok, :character_evolution_with_context}
-
-  defp profile_for_ref(@world_building_profile_ref), do: {:ok, :world_building_with_context}
-  defp profile_for_ref(value), do: {:error, {:unknown_profile_ref, value}}
-
-  defp profile_atom(value) when is_atom(value) do
-    if value in routable_profiles(), do: value, else: nil
-  end
-
-  defp profile_atom(value) when is_binary(value) do
-    value
-    |> String.trim()
-    |> profile_atom_from_string()
-  end
-
-  defp profile_atom(_value), do: nil
-
-  defp profile_atom_from_string(value) do
-    Map.get(profile_atom_lookup(), value) || profile_atom_from_ref(value)
-  end
-
-  defp profile_atom_from_ref(value) do
-    case profile_for_ref(value) do
-      {:ok, profile} -> profile
-      _ -> nil
-    end
-  end
-
-  defp profile_atom_lookup do
-    %{
-      "judgment_plan" => :judgment_plan,
-      "character_design_with_context" => :character_design_with_context,
-      "prose_drafting_with_quality" => :prose_drafting_with_quality,
-      "plot_outline_with_context" => :plot_outline_with_context,
-      "character_evolution_with_context" => :character_evolution_with_context,
-      "world_building_with_context" => :world_building_with_context
-    }
-  end
-
-  defp routable_profiles do
-    [
-      :judgment_plan,
-      :character_design_with_context,
-      :prose_drafting_with_quality,
-      :plot_outline_with_context,
-      :character_evolution_with_context,
-      :world_building_with_context
-    ]
-  end
-
   defp prose_drafting_next_step_planner(context, context_fetcher, provider_execution, input) do
     ProseDraftingWithQuality.next_step_planner(%{
       author_input: Map.take(input, [:text, :interaction_store]),
@@ -2557,26 +2486,14 @@ defmodule NovelApplication.DialoguePlanningService do
 
   defp agent_next_step_planner(
          :profile_routing,
-         text,
-         context,
-         context_fetcher,
+         _text,
+         _context,
+         _context_fetcher,
          provider_execution,
          input
        ) do
     fn run, sequence, snapshot ->
-      case routed_profile(snapshot) do
-        nil ->
-          judgment_loop_next_step(run, sequence, snapshot, provider_execution, input)
-
-        routed_profile ->
-          run_selected_profile_planner(
-            routed_profile,
-            run,
-            sequence,
-            snapshot,
-            {text, context, context_fetcher, provider_execution, input}
-          )
-      end
+      judgment_loop_next_step(run, sequence, snapshot, provider_execution, input)
     end
   end
 
@@ -2778,30 +2695,6 @@ defmodule NovelApplication.DialoguePlanningService do
          _input
        ),
        do: nil
-
-  defp run_selected_profile_planner(
-         routed_profile,
-         run,
-         sequence,
-         snapshot,
-         {text, context, context_fetcher, provider_execution, input}
-       ) do
-    planner =
-      agent_next_step_planner(
-        routed_profile,
-        text,
-        context,
-        context_fetcher,
-        provider_execution,
-        input
-      )
-
-    if is_function(planner, 3) do
-      planner.(run, sequence, snapshot)
-    else
-      {:error, {:selected_profile_planner_missing, routed_profile}}
-    end
-  end
 
   defp profile_ref(:profile_routing), do: @profile_routing_profile_ref
   defp profile_ref(:character_design_with_context), do: @character_profile_ref
