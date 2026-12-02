@@ -78,7 +78,21 @@ defmodule NovelApplication.AgentRunFlows.ChapterMissionStep do
     with {:ok, volume_scope} <- current_volume_scope(run, spec),
          {:ok, qualified} <- NovelApplication.AuthoringOperation.qualify_observations(request) do
       author = author_planning_mission(spec, run, &ChapterMissionQualification.read_current/3)
-      inputs = current_planning_inputs(run, spec, turn_id, author)
+
+      context =
+        spec
+        |> ContextAssembler.current_for_run(run, turn_id)
+        |> ChapterMissionQualification.require_current_context!()
+
+      inputs = current_planning_inputs(run, spec, context, author)
+
+      work_skeleton =
+        NovelDomain.WorkSkeleton.render(
+          context_work_snapshot(context),
+          written_chapter_count(context),
+          volume_scope
+        )
+
       read = fn -> {author, fn -> inputs end} end
 
       mission =
@@ -92,20 +106,22 @@ defmodule NovelApplication.AgentRunFlows.ChapterMissionStep do
           {:error, _} -> nil
         end
 
-      {:ok, %{kind: :planning, inputs: inputs, mission: mission, volume_scope: volume_scope}}
+      {:ok,
+       %{
+         kind: :planning,
+         inputs: inputs,
+         mission: mission,
+         volume_scope: volume_scope,
+         work_skeleton: work_skeleton
+       }}
     end
   rescue
     _ -> {:error, :mission_material_unavailable}
   end
 
-  defp current_planning_inputs(_run, _spec, _turn_id, %ChapterMission{}), do: nil
+  defp current_planning_inputs(_run, _spec, _context, %ChapterMission{}), do: nil
 
-  defp current_planning_inputs(run, spec, turn_id, nil) do
-    context =
-      spec
-      |> ContextAssembler.current_for_run(run, turn_id)
-      |> ChapterMissionQualification.require_current_context!()
-
+  defp current_planning_inputs(run, spec, context, nil) do
     sources =
       mission_sources(run.work_id || run.workspace_id, spec, "plot_outline")
       |> ChapterMissionQualification.require_current_sources!()
@@ -135,8 +151,14 @@ defmodule NovelApplication.AgentRunFlows.ChapterMissionStep do
 
   def native_planning_current?(run, spec, staged, volume_scope, request, turn_id) do
     case prepare_planning(run, spec, staged, request, turn_id) do
-      {:ok, %{mission: %ChapterMission{} = current, volume_scope: ^volume_scope}} ->
-        ChapterMission.to_map(current) == ChapterMission.to_map(ChapterMission.from_map(staged))
+      {:ok, %{mission: %ChapterMission{} = current, volume_scope: ^volume_scope} = fresh} ->
+        sent = NovelApplication.AuthoringTranscript.current_scope(request)
+
+        sent_skeleton =
+          sent |> map_get(:content) |> map_get(:operation) |> map_get(:work_skeleton)
+
+        fresh.work_skeleton == sent_skeleton and
+          ChapterMission.to_map(current) == ChapterMission.to_map(ChapterMission.from_map(staged))
 
       _ ->
         false
@@ -144,13 +166,18 @@ defmodule NovelApplication.AgentRunFlows.ChapterMissionStep do
   end
 
   def scope_fields(%{kind: :planning, mission: %ChapterMission{} = mission} = draft) do
-    %{planning_mission: ChapterMission.to_map(mission), volume_scope: draft.volume_scope}
+    %{
+      planning_mission: ChapterMission.to_map(mission),
+      volume_scope: draft.volume_scope,
+      work_skeleton: draft.work_skeleton
+    }
   end
 
   def scope_fields(%{kind: :planning, inputs: %ChapterMissionInputs{} = inputs} = draft) do
     %{
       mission_inputs: ChapterMissionQualification.inputs_payload(inputs),
-      volume_scope: draft.volume_scope
+      volume_scope: draft.volume_scope,
+      work_skeleton: draft.work_skeleton
     }
   end
 

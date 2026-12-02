@@ -37,6 +37,7 @@ defmodule NovelApplication.DialoguePlanningService do
   alias NovelApplication.ProseQualityDelivery
   alias NovelApplication.ProseRevisionService
   alias NovelApplication.TraceWriter
+  alias NovelApplication.TurnExecutionService
   alias NovelApplication.TurnInteractionService
   alias NovelApplication.TurnResultBuilder
   alias NovelCommon.RequestIR.Projection
@@ -1654,22 +1655,81 @@ defmodule NovelApplication.DialoguePlanningService do
 
   defp finish_native_candidate(
          judgment,
-         _run,
-         _sequence,
-         _input,
+         run,
+         sequence,
+         input,
          _snapshot,
          turn_result,
-         _trace,
+         trace,
          transcript
        ) do
-    reason =
-      {:tool_failed, judgment.capability, get_in(turn_result, [:tool_result, :errors]) || []}
-
-    if transcript do
-      AuthoringSession.failure_result(reason, turn_result, transcript)
+    if TurnExecutionService.material_blocked?(turn_result) do
+      await_native_candidate_material(
+        judgment,
+        run,
+        sequence,
+        input,
+        turn_result,
+        trace,
+        transcript
+      )
     else
-      candidate_failure(judgment, reason)
+      reason =
+        {:tool_failed, judgment.capability, get_in(turn_result, [:tool_result, :errors]) || []}
+
+      if transcript do
+        AuthoringSession.failure_result(reason, turn_result, transcript)
+      else
+        candidate_failure(judgment, reason)
+      end
     end
+  end
+
+  defp await_native_candidate_material(
+         judgment,
+         run,
+         sequence,
+         input,
+         turn_result,
+         trace,
+         transcript
+       ) do
+    reason = turn_result.trace_summary.no_tool_reason
+
+    transcript =
+      JudgmentProtocol.reject_candidate_admission(transcript || judgment.transcript, reason)
+
+    turn_result =
+      turn_result
+      |> scope_judgment_turn_result(input, run)
+      |> AgentFinalizer.attach_run_summary(run)
+
+    {:ok, wait} =
+      AgentNextStepDecision.new(%{
+        decision_id: "and_#{run.run_id}_#{sequence}_material",
+        run_ref: run.run_id,
+        sequence: sequence,
+        decision_type: :await_author,
+        summary: turn_result.assistant_message.text,
+        reason_codes: [reason]
+      })
+
+    step = judgment_agent_step(run, sequence, "材料资格变化，候选未交付")
+
+    {:ok,
+     %{
+       step: %{step | status: :skipped, failure_ref: reason},
+       observations: [],
+       artifact_refs: [],
+       turn_result: turn_result,
+       decision_trace: trace,
+       tool_call_count: 0,
+       provider_call_count: judgment.provider_call_count,
+       loop_status: :awaiting_author,
+       loop_decision: wait,
+       stage_state: %{judgment_transcript: transcript},
+       progress_signature: "#{run.run_id}:candidate_blocked:#{judgment.tool_call_id}"
+     }}
   end
 
   defp native_candidate_stage("world_building", :started), do: :world_building_started

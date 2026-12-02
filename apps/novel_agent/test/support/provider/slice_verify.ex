@@ -3211,11 +3211,12 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
       count =
         get_in(scope, ["facts", "work", "chapter_statistics", "structure_chapter_count"]) || 0
 
-      native_unscoped_outline_items(brief, count)
+      skeleton = get_in(scope, ["operation", "work_skeleton"]) || ""
+      native_unscoped_outline_items(brief, count, skeleton)
     end
   end
 
-  defp native_unscoped_outline_items(brief, count) do
+  defp native_unscoped_outline_items(brief, count, skeleton) do
     fingerprint = brief |> :erlang.phash2() |> Integer.to_string(36)
 
     if contains_any?(brief, ["只规划卷蓝图", "只生成卷蓝图", "不要生成章节", "不新增章节"]) do
@@ -3234,19 +3235,27 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
           do: Enum.take(@outline_chapter_themes, 3),
           else: @outline_chapter_themes
 
-      themes
-      |> Enum.with_index(count + 1)
-      |> Enum.map(fn {theme, n} ->
-        seq = n |> Integer.to_string() |> String.pad_leading(2, "0")
-
-        %{
-          item_id: "slice_outline_#{fingerprint}_#{n}",
-          title: "第#{seq}章：#{theme}",
-          body: outline_chapter_body(theme, n, nil),
-          rationale: nil
-        }
-      end)
+      if count == 0 and themes == @outline_chapter_themes and requested_volume_count(skeleton) do
+        unscoped_outline_chapter_items(brief, skeleton)
+      else
+        incremental_outline_items(themes, count, fingerprint)
+      end
     end
+  end
+
+  defp incremental_outline_items(themes, count, fingerprint) do
+    themes
+    |> Enum.with_index(count + 1)
+    |> Enum.map(fn {theme, n} ->
+      seq = n |> Integer.to_string() |> String.pad_leading(2, "0")
+
+      %{
+        item_id: "slice_outline_#{fingerprint}_#{n}",
+        title: "第#{seq}章：#{theme}",
+        body: outline_chapter_body(theme, n, nil),
+        rationale: nil
+      }
+    end)
   end
 
   defp outline_chapter_items(brief, context) do

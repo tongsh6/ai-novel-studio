@@ -1393,7 +1393,9 @@ defmodule NovelApplication.JudgmentProtocol do
          true <- Enum.any?(request.tools, &(&1.name == name)),
          {:ok, %{mission: nil, inputs: ^inputs} = fresh} <-
            prepare.(run, spec, nil, request, input.source_input_ref),
-         true <- Map.get(fresh, :volume_scope) == Map.get(draft, :volume_scope),
+         true <-
+           Map.take(fresh, [:volume_scope, :work_skeleton]) ==
+             Map.take(draft, [:volume_scope, :work_skeleton]),
          {:ok, mission, meta} <- accept_mission(result, request, kind, error_key) do
       judgment =
         normalized(

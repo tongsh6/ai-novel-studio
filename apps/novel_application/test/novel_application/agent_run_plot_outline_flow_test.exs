@@ -12,13 +12,27 @@ defmodule NovelApplication.AgentRunPlotOutlineFlowTest do
 
   @work "work-agent-outline-flow"
 
-  test "普通作者大纲由同一主 Agent 准备使命和交付三个章候选条目" do
+  for outcome <- [:model, :author, :stale_skeleton, :stale_author] do
+    test "普通作者大纲原生规划使命与候选交付边界 (#{outcome})" do
+      assert_native_outline_boundary!(unquote(outcome))
+    end
+  end
+
+  defp assert_native_outline_boundary!(outcome) do
     alias NovelPersistence.PlanningMissionRepo
     alias NovelPersistence.Repo
     alias NovelPersistence.Schemas.{Chapter, Volume, Work}
 
     parent = self()
-    work = Repo.insert!(%Work{title: "主 Agent 大纲"})
+
+    work =
+      Repo.insert!(%Work{
+        title: "主 Agent 大纲",
+        target_length: 60_000,
+        planned_volumes: 2,
+        serial_form: "SERIALIZED"
+      })
+
     volume = Repo.insert!(%Volume{work_id: work.id, seq: 1, title: "第一卷"})
 
     chapter =
@@ -41,35 +55,25 @@ defmodule NovelApplication.AgentRunPlotOutlineFlowTest do
             body: "承接东门会合，推进事件#{seq}。"
           }
 
+    author_version? = outcome in [:author, :stale_author]
+
+    if author_version? do
+      assert {:ok, _} =
+               PlanningMissionRepo.rewrite(work.id, %{
+                 statement: "按作者定版承接潮声。",
+                 must_advance: [%{text: "延续潮声"}]
+               })
+    end
+
+    initial_mission = PlanningMissionRepo.get_mission(work.id)
+
     {:ok, calls} = Agent.start_link(fn -> 0 end)
 
     execution = %Execution{
       result_fn: fn request ->
         send(parent, {:native_outline_request, request})
         index = Agent.get_and_update(calls, &{&1, &1 + 1})
-
-        {tool, args} =
-          case index do
-            0 ->
-              {"judgment_decision",
-               %{action: "execute", capability: "plot_outline", dialogue_goal: "规划后续三个章节"}}
-
-            1 ->
-              {"planning_mission",
-               %{
-                 author_reasoning: "我先核对已有章。",
-                 statement: "承接东门会合。",
-                 must_advance: [%{text: "延续东门会合", basis_ref: "plan:1:summary"}],
-                 must_avoid: [],
-                 confidence: 0.9
-               }}
-
-            2 ->
-              {"plot_outline", %{items: items}}
-
-            _ ->
-              flunk("unexpected extra provider request")
-          end
+        {tool, args} = native_outline_reply(index, author_version?, outcome, work, items)
 
         {:ok,
          TestAgenticLoopFixtures.judgment_response(
@@ -113,13 +117,80 @@ defmodule NovelApplication.AgentRunPlotOutlineFlowTest do
 
     NovelApplication.TestAgentRunCleanup.register_run(run_id)
 
+    calls_expected = if author_version?, do: 2, else: 3
+
     requests =
-      for _ <- 1..3 do
+      for _ <- 1..calls_expected do
         assert_receive {:native_outline_request, request}, 5_000
         request
       end
 
-    [first, mission, outline] = requests
+    expected_statement = if author_version?, do: "按作者定版承接潮声。", else: "承接东门会合。"
+
+    assert_native_outline_requests!(requests, run_id, text, author_version?, expected_statement)
+    assert_native_outline_delivery!(run_id, outcome, calls_expected, items)
+
+    stored = PlanningMissionRepo.get_mission(work.id)
+
+    case outcome do
+      :author -> assert stored == initial_mission
+      :stale_author -> assert stored["statement"] == "作者调整后的最新使命。"
+      _ -> assert stored["statement"] == expected_statement
+    end
+
+    assert Repo.get!(Chapter, chapter.id) == chapter
+    refute_receive {:native_outline_request, _}, 20
+  end
+
+  defp native_outline_reply(0, _author_version?, _outcome, _work, _items) do
+    {"judgment_decision",
+     %{action: "execute", capability: "plot_outline", dialogue_goal: "规划后续三个章节"}}
+  end
+
+  defp native_outline_reply(1, false, _outcome, _work, _items) do
+    {"planning_mission",
+     %{
+       author_reasoning: "我先核对已有章。",
+       statement: "承接东门会合。",
+       must_advance: [%{text: "延续东门会合", basis_ref: "plan:1:summary"}],
+       must_avoid: [],
+       confidence: 0.9
+     }}
+  end
+
+  defp native_outline_reply(n, author_version?, outcome, work, items)
+       when n == 2 or (n == 1 and author_version?) do
+    case outcome do
+      :stale_skeleton ->
+        alias NovelPersistence.Repo
+        alias NovelPersistence.Schemas.Work
+
+        Repo.get!(Work, work.id)
+        |> Ecto.Changeset.change(planned_volumes: 3)
+        |> Repo.update!()
+
+      :stale_author ->
+        {:ok, _} =
+          NovelPersistence.PlanningMissionRepo.rewrite(work.id, %{statement: "作者调整后的最新使命。"})
+
+      _ ->
+        :ok
+    end
+
+    {"plot_outline", %{items: items}}
+  end
+
+  defp native_outline_reply(_, _, _, _, _), do: flunk("unexpected extra provider request")
+
+  defp assert_native_outline_requests!(
+         requests,
+         run_id,
+         text,
+         author_version?,
+         expected_statement
+       ) do
+    first = hd(requests)
+    outline = List.last(requests)
 
     for request <- requests do
       assert request.system == first.system
@@ -130,14 +201,32 @@ defmodule NovelApplication.AgentRunPlotOutlineFlowTest do
 
     refute "planning_mission" in Enum.map(first.tools, & &1.name)
     refute "plot_outline" in Enum.map(first.tools, & &1.name)
-    assert "planning_mission" in Enum.map(mission.tools, & &1.name)
-    refute "plot_outline" in Enum.map(mission.tools, & &1.name)
 
-    assert get_in(NovelTest.TestProviderPrompt.scope_content(mission), [
+    unless author_version? do
+      mission = Enum.at(requests, 1)
+      assert "planning_mission" in Enum.map(mission.tools, & &1.name)
+      refute "plot_outline" in Enum.map(mission.tools, & &1.name)
+
+      assert get_in(NovelTest.TestProviderPrompt.scope_content(mission), [
+               "operation",
+               "mission_inputs",
+               "mode"
+             ]) == "planning"
+    end
+
+    assert get_in(NovelTest.TestProviderPrompt.scope_content(first), [
              "operation",
-             "mission_inputs",
-             "mode"
-           ]) == "planning"
+             "work_skeleton"
+           ]) == nil
+
+    for request <- tl(requests) do
+      skeleton =
+        get_in(NovelTest.TestProviderPrompt.scope_content(request), ["operation", "work_skeleton"])
+
+      assert is_binary(skeleton)
+      assert skeleton =~ "分卷规划要求：全书分 2 卷"
+      assert skeleton =~ "卷蓝图要求"
+    end
 
     assert "plot_outline" in Enum.map(outline.tools, & &1.name)
     refute "planning_mission" in Enum.map(outline.tools, & &1.name)
@@ -146,29 +235,40 @@ defmodule NovelApplication.AgentRunPlotOutlineFlowTest do
              "operation",
              "planning_mission",
              "statement"
-           ]) == "承接东门会合。"
+           ]) == expected_statement
+  end
 
+  defp assert_native_outline_delivery!(run_id, outcome, calls_expected, items) do
     receive do
       {:agent_event, terminal, event}
       when terminal in [:run_completed, :run_failed, :awaiting_author, :run_cancelled] ->
-        assert terminal == :run_completed, inspect(event.reason_codes)
+        if outcome in [:stale_skeleton, :stale_author] do
+          assert terminal == :awaiting_author, inspect(event.reason_codes)
+          assert "mission_basis_stale" in event.reason_codes
+        else
+          assert terminal == :run_completed, inspect(event.reason_codes)
+        end
     after
       5_000 -> flunk("outline did not reach terminal state")
     end
 
     assert {:ok, state} = AgentRunService.state(run_id)
     assert state.run.profile_ref == "judgment_loop_v1"
-    assert state.run.consumed_budget.provider_calls == 3
-    assert state.run.consumed_budget.tool_calls == 1
+    assert state.run.consumed_budget.provider_calls == calls_expected
 
-    assert [%{artifact_type: :outline_draft, adoption_status: "TENTATIVE"} = candidate] =
-             state.final_turn_result.adoption_state.pending
+    if outcome in [:stale_skeleton, :stale_author] do
+      assert state.run.pending_artifact_refs == []
+      assert state.run.consumed_budget.tool_calls == 0
+    else
+      assert state.run.consumed_budget.tool_calls == 1
 
-    assert Enum.map(candidate.payload.items, &Map.take(&1, [:item_id, :title, :body])) == items
-    refute state.final_turn_result.truthfulness.production_write_performed
-    refute state.final_turn_result.truthfulness.artifact_adopted
-    assert PlanningMissionRepo.get_mission(work.id)["statement"] == "承接东门会合。"
-    assert Repo.get!(Chapter, chapter.id) == chapter
+      assert [%{artifact_type: :outline_draft, adoption_status: "TENTATIVE"} = candidate] =
+               state.final_turn_result.adoption_state.pending
+
+      assert Enum.map(candidate.payload.items, &Map.take(&1, [:item_id, :title, :body])) == items
+      refute state.final_turn_result.truthfulness.production_write_performed
+      refute state.final_turn_result.truthfulness.artifact_adopted
+    end
 
     assert {:ok, ir} =
              NovelApplication.AuthoringTranscript.to_request_ir(
@@ -176,7 +276,6 @@ defmodule NovelApplication.AgentRunPlotOutlineFlowTest do
              )
 
     assert {:ok, []} = RequestIR.pending_call_ids(ir)
-    refute_receive {:native_outline_request, _}, 20
   end
 
   for outcome <- [:cancelled, :commit_failed] do
