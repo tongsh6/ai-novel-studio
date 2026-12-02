@@ -16,7 +16,7 @@ import { actionAck, actionFrame, actionResult, actionTurnResult, resolvedEntry, 
 import { requestFactsFromRecord } from "./lib/native_ui/authoring_request_facts.mjs";
 import { assertProgressWaitLedger } from "./native_ui_wait.mjs";
 import { resumeCapture, sessionShowCapture } from "./lib/native_ui/native_http_evidence.mjs";
-import { scopeForProviderCall } from "./lib/native_ui/authoring_call_evidence.mjs";
+import { readProviderRuns, scopeForProviderCall } from "./lib/native_ui/authoring_call_evidence.mjs";
 import {
   LAST_PAGE_ANCHOR,
   nativeCallFailureSummary,
@@ -179,7 +179,7 @@ function continuationRecovery(dir, run) {
 export function verifyContinuation(dir) {
   const run = collectAuthoringRun(dir, CONTINUATION_SPEC);
   const recovery = continuationRecovery(dir, run);
-  const request = continuationRequestChecks(run.calls.records, run.history.transcript, recovery.steer);
+  const request = continuationRequestChecks(run.calls.records, run.history.transcript, recovery.steer, readProviderRuns(dir, run.scope));
   const timeout = recovery.errors.filter(row => row.provider_call_ref === request.measured.failed_provider_call_ref);
   const start = readCheckpoint(dir, "start");
   const final = readCheckpoint(dir, "final");

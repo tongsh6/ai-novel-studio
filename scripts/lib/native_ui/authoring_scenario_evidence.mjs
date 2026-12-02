@@ -4,6 +4,7 @@
 // 作者可见结果与 Why 面板。缺失字段或不合法形状必须让对应检查为 false，
 // 不能以空集合、默认值或备用字段代签。
 import { isDeepStrictEqual } from "node:util";
+import { createHash } from "node:crypto";
 import { scanAuthorVisibleTexts } from "../author_visible/leak_scan.mjs";
 import { frameBody } from "./scenario_evidence.mjs";
 import { compareAuthoringCanonSnapshots } from "./authoring_canon_evidence.mjs";
@@ -546,19 +547,56 @@ function optionalPlanningReceipts({exchanges, quality}) {
   return true;
 }
 
-function mainAgentRequestMatches(request, first, durable, timed) {
-  if (!request.ok || request.format !== first.format) return false;
-  if (request.run) return request.run.run_id === durable.run.run_id && request.run.profile_ref === durable.run.profile_ref &&
-    isObject(request.system) && isDeepStrictEqual(request.system, first.system);
-  const system = request.messages[0];
-  if (system?.role !== "system" || !nonBlankId(system.content) || !isDeepStrictEqual(system, first.messages[0])) return false;
-  return request === timed || canonicalRequestBindingsForProviderCall(request.record, durable) !== null;
+function identitiesForRun(rows, runId) {
+  const identities = new Map();
+  for (const row of rows) {
+    const metadata = typeof row.metadata === "string" ? parseJson(row.metadata) : row.metadata;
+    const identity = metadata?.system_identity_ref;
+    if (row.agent_run_id !== runId || !nonBlankId(row.id) || identities.has(row.id) || !nonBlankId(row.provider_call_ref)) return null;
+    if (!nonBlankId(identity?.version) || !/^[a-f0-9]{64}$/u.test(identity.content_hash)) return null;
+    identities.set(row.id, {call: row.provider_call_ref, identity});
+  }
+  return identities;
 }
 
-function mainRequestHistory({exchanges, timed}, durable) {
-  if (!nonBlankId(durable?.run?.run_id) || durable.run.profile_ref !== "judgment_loop_v1" || exchanges.length === 0) return false;
-  return exchanges.every(({request}, index) => mainAgentRequestMatches(request, exchanges[0].request, durable, timed?.request) &&
-    (index === 0 || strictPrefix(exchanges[index - 1].request, request)));
+// Chat 首条 System 来自身份原文、版本行及角色规则；DB 只持久身份摘要，逐字核对其余部分。
+function wireSystemMatches(request, rules, identity) {
+  const first = request.messages[0];
+  if (first?.role !== "system" || !nonBlankId(first.content)) return false;
+  const versions = ["constitution_version", "output_protocol_version", "output_schema_ref"]
+    .filter(key => Object.hasOwn(rules, key))
+    .map(key => key + ": " + rules[key]).join("\n");
+  const suffix = "\n\n" + [versions, rules.instructions].filter(Boolean).join("\n\n");
+  if (!first.content.endsWith(suffix)) return false;
+  const productIdentity = first.content.slice(0, -suffix.length);
+  return nonBlankId(productIdentity) && createHash("sha256").update(productIdentity).digest("hex") === identity.content_hash;
+}
+
+function mainAgentRequestMatches(request, durable, identity, timed) {
+  if (!request.ok || !identity || identity.call !== request.record.provider_call_ref) return false;
+  if (!request.run) {
+    return wireSystemMatches(request, durable.system, identity.identity) &&
+      (request === timed || canonicalRequestBindingsForProviderCall(request.record, durable) !== null);
+  }
+  if (request.run.run_id !== durable.run.run_id || request.run.profile_ref !== durable.run.profile_ref) return false;
+  if (!isObject(request.system)) return false;
+  const {identity_ref, ...rules} = request.system;
+  return isDeepStrictEqual(identity_ref, identity.identity) && isDeepStrictEqual(rules, durable.system);
+}
+
+function mainRequestHistory({exchanges, timed}, durable, providerRuns) {
+  if (durable?.run?.profile_ref !== "judgment_loop_v1" || durable.system?.run_role !== "judgment") return false;
+  if (!nonBlankId(durable.run.run_id) || !nonBlankId(durable.system.instructions) || !exchanges.length) return false;
+  const identities = identitiesForRun(providerRuns, durable.run.run_id);
+  if (!identities || identities.size !== exchanges.length) return false;
+  const first = exchanges[0].request;
+  const common = identities.get(first.record.provider_run_ref)?.identity;
+  return exchanges.every(({request}, index) => {
+    const source = identities.get(request.record.provider_run_ref);
+    return request.format === first.format && isDeepStrictEqual(source?.identity, common) &&
+      mainAgentRequestMatches(request, durable, source, timed?.request) &&
+      (index === 0 || strictPrefix(exchanges[index - 1].request, request));
+  });
 }
 
 function boundAuthorMessage(message, steer) {
@@ -587,13 +625,13 @@ function currentGoalVersion(exchange) {
   return request?.run?.goal?.version ?? request?.scopeMessages?.at(-1)?.scopeContent?.goal?.version ?? null;
 }
 
-function scopedRecoveryChecks(stages, durable, steer) {
+function scopedRecoveryChecks(stages, durable, steer, providerRuns) {
   const {ordered, timed, exchanges} = stages;
   const startsAtExpectedVersion = ordered && Number.isSafeInteger(steer.expected_goal_version) &&
     currentGoalVersion(timed) === steer.expected_goal_version;
   const hasAuthorSource = nonBlankId(steer.text) && nonBlankId(steer.source_turn_ref);
   return {
-    same_main_agent_request_history: mainRequestHistory(stages, durable),
+    same_main_agent_request_history: mainRequestHistory(stages, durable, providerRuns),
     chapter_read_reaches_timeout_and_recovered_draft: chapterReadReachesRecovery(stages),
     interrupted_native_prose_is_not_a_completed_call: timeoutWithoutDelivery(stages, durable),
     recovered_request_consumes_exact_author_goal: startsAtExpectedVersion && hasAuthorSource &&
@@ -634,9 +672,9 @@ function continuationMeasurements({exchanges, timed, writer, quality}, durable) 
   };
 }
 
-export function continuationRequestChecks(records, durable, steer = {}) {
+export function continuationRequestChecks(records, durable, steer = {}, providerRuns = []) {
   const stages = continuationStages(records, durable);
-  return { checks: { ...scopedRecoveryChecks(stages, durable, steer), ...deliveryReceiptChecks(stages, durable) },
+  return { checks: { ...scopedRecoveryChecks(stages, durable, steer, providerRuns), ...deliveryReceiptChecks(stages, durable) },
     measured: continuationMeasurements(stages, durable) };
 }
 

@@ -1,5 +1,6 @@
 // B71 纯场景判据的行为测试：成功、缺失和篡改都必须闭合。
 // 测试只构造真实采集形状的结构化证据，不冒充任何真实页面批次通过。
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -356,13 +357,18 @@ const passed = (callId, reason) => ({
   detail: { execution_authorized: false, canon_written: false },
 });
 
+const retryIdentityText = "本次工作台产品身份。\n";
+const retryIdentityRef = { version: "test-identity-v1",
+  content_hash: createHash("sha256").update(retryIdentityText).digest("hex") };
+
 function continuationFixture({ withPlan = false } = {}) {
   const messages = [];
   const records = [];
   const steer = { expected_goal_version: 1, text: "先写第一场，500 字以内。", source_turn_ref: "input:steer:2" };
   const run = { run_id: "run-retry", work_id: "work", profile_ref: "judgment_loop_v1",
     goal: { text: "先写第01章。", source_ref: "input", version: 1 } };
-  const system = { instructions: "同一主 Agent" };
+  const rules = { run_role: "judgment", instructions: "同一主 Agent", constitution_version: "c1", output_protocol_version: "p1" };
+  const system = { ...rules, identity_ref: retryIdentityRef };
   const addAuthor = (text, ref, version) => messages.push(
     { role: "user", provenance: "author", blocks: [{type:"text",text}], source_refs: [{ref}] },
     { role: "scope_update", provenance: "application", base_refs:[], versions:{goal:version}, source_refs:[],
@@ -392,11 +398,13 @@ function continuationFixture({ withPlan = false } = {}) {
   response("prose_writing", {target_chapter_ref:"chapter:1",self_report:{used_context_refs:["obs:chapter"]},
     items:[{item_id:"i",title:"初稿",body:"灯亮了。"}]}, passed("", "tentative_artifact_validated"));
   response("report_quality_findings",{findings:[]},passed("","quality_findings_validated"));
-  return {records,durable:{run,system,messages},steer};
+  const providerRuns = records.map(r => ({id:r.provider_run_ref, provider_call_ref:r.provider_call_ref,
+    agent_run_id:run.run_id, metadata:JSON.stringify({system_identity_ref:retryIdentityRef})}));
+  return {records,durable:{run,system:rules,messages},steer,providerRuns};
 }
 
 function continuationChecks(fixture) {
-  return continuationRequestChecks(fixture.records, fixture.durable, fixture.steer).checks;
+  return continuationRequestChecks(fixture.records, fixture.durable, fixture.steer, fixture.providerRuns).checks;
 }
 
 test("普通入口可按需规划；同一主 Agent 在真实超时和明确换目标后交付一次正文并复核", () => {
@@ -424,7 +432,7 @@ function retryWireFixture() {
     const response = record.response;
     const tool_calls = response.body.tool_calls;
     return {provider_call_ref:record.provider_call_ref,provider_run_ref:record.provider_run_ref,
-      request:{body:{messages:[{role:"system",content:"同一主 Agent"}, ...record.request_body.messages.map(project)],
+      request:{body:{messages:[{role:"system",content:retryIdentityText+"\n\nconstitution_version: c1\noutput_protocol_version: p1\n\n同一主 Agent"}, ...record.request_body.messages.map(project)],
         tools:record.request_body.tools.map(({name})=>({type:"function",function:{name}}))}},
       response:tool_calls ? {status:200,body:{source:"sse_decoder",tool_calls}} :
         {status:0,body:{source:"event_stream",diagnostics:response.body.error.details}}};
@@ -440,6 +448,33 @@ test("真实 Chat wire 的恢复原话与来源由同次持久消息证明，伪
   assert.equal(continuationChecks(fixture).recovered_request_consumes_exact_author_goal, false);
 });
 
+test("同一次真实运行的 System 逐次绑定已持久角色规则和 ProviderRun 身份", () => {
+  for (const change of [
+    f => {for (const r of f.records) r.request_body.system = {};},
+    f => {for (const r of f.records) r.request_body.system.instructions = "另一套规则";},
+    f => {for (const r of f.records) r.request_body.system.constitution_version = "c2";},
+    f => {for (const r of f.records) r.request_body.system.identity_ref = {...retryIdentityRef, version:"foreign"};},
+    f => {f.durable.system.run_role = "writer";},
+    f => {f.providerRuns[0].provider_call_ref = "foreign-call";},
+    f => {f.providerRuns[1].agent_run_id = "foreign-run";},
+    f => {f.providerRuns.pop();}, f => {f.providerRuns.push(f.providerRuns[0]);},
+    f => {f.providerRuns[0].metadata = "{}";}, f => {f.providerRuns[0].metadata = "invalid";},
+  ]) {
+    const f = continuationFixture();
+    change(f);
+    assert.equal(continuationChecks(f).same_main_agent_request_history, false);
+  }
+  for (const changed of [
+    "另一产品身份。\n\n\nconstitution_version: c1\noutput_protocol_version: p1\n\n同一主 Agent",
+    retryIdentityText+"\n\nconstitution_version: c1\noutput_protocol_version: p1\n\n错误指令",
+    retryIdentityText+"\n\nconstitution_version: c0\noutput_protocol_version: p1\n\n同一主 Agent",
+  ]) {
+    const f = retryWireFixture();
+    for (const r of f.records) r.request.body.messages[0].content = changed;
+    assert.equal(continuationChecks(f).same_main_agent_request_history, false);
+  }
+});
+
 test("正文只取重试成功的原始提交，缺省理由可为空，有值的每个字节必须保留", () => {
   const {records} = continuationFixture();
   const original = records[2].response.body.tool_calls[0].arguments.items[0];
@@ -453,6 +488,20 @@ test("正文只取重试成功的原始提交，缺省理由可为空，有值�
   item.body+=" ";
   assert.equal(recoveredProseMatches(artifact,records,"pc-3"), false);
   assert.equal(recoveredProseMatches(artifact,records,"pc-2"), false);
+});
+
+test("正文条目的顺序、类型、待采纳状态和原生创作工具必须与真实来源一致", () => {
+  const { records } = continuationFixture();
+  const call = records[2].response.body.tool_calls[0];
+  call.arguments.items.push({ item_id: "second", title: "下一场", body: "她推开门。" });
+  const delivered = call.arguments.items.map(item => ({ ...item, rationale: null, provider_call_ref: "pc-3" }));
+  const artifact = { artifact_type: "prose_fragment", adoption_status: "TENTATIVE", payload: { items: delivered } };
+  assert.equal(recoveredProseMatches(artifact, records, "pc-3"), true);
+  assert.equal(recoveredProseMatches({ ...artifact, payload: { items: delivered.toReversed() } }, records, "pc-3"), false);
+  assert.equal(recoveredProseMatches({ ...artifact, artifact_type: "outline_draft" }, records, "pc-3"), false);
+  assert.equal(recoveredProseMatches({ ...artifact, adoption_status: "ACCEPTED" }, records, "pc-3"), false);
+  call.name = "world_building";
+  assert.equal(recoveredProseMatches(artifact, records, "pc-3"), false);
 });
 
 test("真实作者操作只准许同作品会话的单次有界恢复，ACK 或授额越界均不能签字", () => {
@@ -481,6 +530,7 @@ test("真实作者操作只准许同作品会话的单次有界恢复，ACK 或�
   }
   for (const mutate of [
     f=>{f.events[0].reasons=[];}, f=>{f.events[1].reasons=["steer_budget_granted"];},
+    f=>{f.events[1].event_type="run_started";},f=>{f.events[1].reasons=["writer_timeout"];},
     f=>{f.events[1].data.retry_reason="plan_exhausted";},f=>{f.events[1].visibility="author";},
     f=>{f.events[1].data.added.max_provider_calls=4;},f=>{f.events[1].data.added.max_steps=2;},
     f=>{f.events[1].sequence=4;},f=>{f.events[2].sequence=5;},f=>{f.events.pop();},f=>{f.events.push({...f.events[1]});}
@@ -495,6 +545,11 @@ test("真实作者操作只准许同作品会话的单次有界恢复，ACK 或�
 
 test("缺失、错绑或伪造超时/调整目标/正文/质量证据会使相应检查失败", () => {
   for (const [key, mutate] of [
+    ["interrupted_native_prose_is_not_a_completed_call", f=>{f.durable.messages.push({role:"assistant",provider_call_ref:"pc-2",provider_run_ref:"other",blocks:[]});}],
+    ["interrupted_native_prose_is_not_a_completed_call", f=>{f.records[1].response={status:200,body:{source:"event_stream",diagnostics:f.records[1].response.body.error.details}};}],
+    ["durable_checkpoint_closes_prose_and_quality", f=>{f.durable.messages.find(m=>m.provider_call_ref==="pc-3").blocks[0].provider_call_id="other-prose";}],
+    ["recovered_main_uses_native_prose_tool", f=>{f.records[2].response.status=300;}],
+    ["recovered_main_uses_native_prose_tool", f=>{f.records[2].response.status=199;}],
     ["interrupted_native_prose_is_not_a_completed_call", f=>{f.records[1].response.body.error.type="cancelled";}],
     ["interrupted_native_prose_is_not_a_completed_call", f=>{f.records[1].response.body.error.details.timeout_kind="connection_stall";}],
     ["interrupted_native_prose_is_not_a_completed_call", f=>{f.records[1].provider_run_ref="";}],
