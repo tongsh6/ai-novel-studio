@@ -1266,6 +1266,14 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
   end
 
   defp fixture_execution_operation(
+         %{"action" => "execute", "capability" => "character_evolution"},
+         source
+       ) do
+    {brief, context} = creative_prompt_parts(source)
+    {"character_evolution", %{items: [character_evolution_item(brief, context)]}}
+  end
+
+  defp fixture_execution_operation(
          %{"action" => "execute", "capability" => "prose_writing"} = args,
          %RequestIR{} = source
        ) do

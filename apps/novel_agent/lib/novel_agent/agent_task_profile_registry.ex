@@ -121,7 +121,13 @@ defmodule NovelAgent.AgentTaskProfileRegistry do
   # 判断循环入口 profile（ADR-0025 CP1）：路由语义已并入判断①，能力=判断本身。
   @judgment_loop_profile %{
     profile_id: "judgment_loop_v1",
-    allowed_tools: ["judgment", "world_building", "character_design", "prose_writing"],
+    allowed_tools: [
+      "judgment",
+      "world_building",
+      "character_design",
+      "character_evolution",
+      "prose_writing"
+    ],
     required_observations: [],
     completion_conditions: ["judgment_settled"],
     pause_conditions: ["target_work_missing", "run_budget_exhausted", "no_progress"],

@@ -373,6 +373,7 @@ defmodule NovelApplication.JudgmentInitialSnapshotTest do
                &(&1.name in [
                    "world_building",
                    "character_design",
+                   "character_evolution",
                    "prose_writing",
                    "chapter_mission",
                    "revise_pending_artifact"
@@ -418,6 +419,7 @@ defmodule NovelApplication.JudgmentInitialSnapshotTest do
                  &(&1.name in [
                      "world_building",
                      "character_design",
+                     "character_evolution",
                      "chapter_mission",
                      "revise_pending_artifact"
                    ])

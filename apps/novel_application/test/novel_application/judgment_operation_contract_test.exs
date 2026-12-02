@@ -91,7 +91,7 @@ defmodule NovelApplication.JudgmentOperationContractTest do
   end
 
   test "固定目录中的作者称谓不授予当前 Scope 未开放的能力" do
-    assert_capability_correction("plot_outline", "character_evolution")
+    assert_capability_correction("character_evolution", "plot_outline")
   end
 
   test "作者称谓不能替代 capability 机器标识且仍在原两次预算内纠正" do

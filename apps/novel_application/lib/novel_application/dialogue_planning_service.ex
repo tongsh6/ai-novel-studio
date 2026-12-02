@@ -55,6 +55,7 @@ defmodule NovelApplication.DialoguePlanningService do
     "judgment",
     "world_building",
     "character_design",
+    "character_evolution",
     "prose_writing"
   ]
   @profile_routing_profile_ref "judgment_loop_v1"
@@ -456,7 +457,6 @@ defmodule NovelApplication.DialoguePlanningService do
   # @judgment_capability_profiles 是按能力分派 profile 的超集，作者可选目录仍以本列表为准）。
 
   @judgment_capability_profiles %{
-    "character_evolution" => :character_evolution_with_context,
     "plot_outline" => :plot_outline_with_context
   }
 
@@ -1604,6 +1604,11 @@ defmodule NovelApplication.DialoguePlanningService do
   defp native_candidate_stage("world_building", :completed), do: :world_building_completed
   defp native_candidate_stage("character_design", :started), do: :character_design_started
   defp native_candidate_stage("character_design", :completed), do: :character_design_completed
+  defp native_candidate_stage("character_evolution", :started), do: :character_evolution_started
+
+  defp native_candidate_stage("character_evolution", :completed),
+    do: :character_evolution_completed
+
   defp native_candidate_stage("prose_writing", :started), do: :prose_writing_started
   defp native_candidate_stage("prose_writing", :completed), do: :prose_writing_completed
 

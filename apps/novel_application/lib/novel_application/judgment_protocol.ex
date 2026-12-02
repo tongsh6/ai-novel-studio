@@ -351,7 +351,7 @@ defmodule NovelApplication.JudgmentProtocol do
   end
 
   defp profile_tool_available?(name, input)
-       when name in ~w(world_building character_design prose_writing),
+       when name in ~w(world_building character_design character_evolution prose_writing),
        do: creation_available?(name, input)
 
   defp profile_tool_available?("revise_pending_artifact", input),
@@ -609,7 +609,7 @@ defmodule NovelApplication.JudgmentProtocol do
 
   defp correction_content(:direct_candidate_required),
     do:
-      "世界设定、新角色或普通正文首稿/续写使用本轮开放的 world_building、character_design 或 prose_writing 原生候选工具，不再调用 judgment_decision.execute；保持作者实际目标及范围。"
+      "世界设定、新角色、角色演化或普通正文首稿/续写使用本轮开放的 world_building、character_design、character_evolution 或 prose_writing 原生候选工具，不再调用 judgment_decision.execute；保持作者实际目标及范围。"
 
   defp correction_content(:native_prose_baseline_unavailable),
     do:
@@ -1082,7 +1082,7 @@ defmodule NovelApplication.JudgmentProtocol do
       available_operations:
         Enum.reject(
           Keyword.get(options, :capabilities, []),
-          &(&1 in ~w(world_building character_design prose_writing) and
+          &(&1 in ~w(world_building character_design character_evolution prose_writing) and
               not creation_available?(&1, input))
         ),
       pending_artifact_targets: Keyword.get(options, :pending_artifact_targets, %{}),
@@ -1159,12 +1159,23 @@ defmodule NovelApplication.JudgmentProtocol do
 
   defp decode_current_response(%{tool_calls: [call]} = result, :judgment, input, request) do
     case field(call, :name) do
-      "world_building" -> decode_world_creation(result, call, input, request)
-      "character_design" -> decode_character_creation(result, call, input, request)
-      "chapter_mission" -> decode_chapter_mission(result, call, input, request)
-      "prose_writing" -> decode_prose_creation(result, call, input, request)
-      "revise_pending_artifact" -> decode_pending_revision(result, call, input, request)
-      _ -> decode(result, :judgment, input)
+      "world_building" ->
+        decode_world_creation(result, call, input, request)
+
+      name when name in ~w(character_design character_evolution) ->
+        decode_character_creation(result, call, input, request)
+
+      "chapter_mission" ->
+        decode_chapter_mission(result, call, input, request)
+
+      "prose_writing" ->
+        decode_prose_creation(result, call, input, request)
+
+      "revise_pending_artifact" ->
+        decode_pending_revision(result, call, input, request)
+
+      _ ->
+        decode(result, :judgment, input)
     end
   end
 
@@ -1311,11 +1322,13 @@ defmodule NovelApplication.JudgmentProtocol do
   defp decode_character_creation(result, call, input, request) do
     run = get_in(input, [:options, :plan_run])
 
+    capability = field(call, :name)
+
     with :ok <- validate_native_arguments(result),
-         true <- creation_available?("character_design", input),
+         true <- creation_available?(capability, input),
          :ok <- AgentNarrativeSource.verify_tool_call(result, call),
          {:ok, task} <-
-           AuthoringTaskBuilder.for_character_design(%{
+           AuthoringTaskBuilder.for_creative_tool(capability, %{
              workspace_id: field(request.run, :work_id),
              turn_id: input.source_input_ref,
              author_words: input.author_text,
@@ -1324,7 +1337,7 @@ defmodule NovelApplication.JudgmentProtocol do
              source_refs: [input.source_input_ref],
              native_request: request
            }) do
-      accept_creation(result, call, input, request, task, %{capability: "character_design"})
+      accept_creation(result, call, input, request, task, %{capability: capability})
     else
       false -> {:error, :capability_not_available}
       error -> error
@@ -1602,9 +1615,12 @@ defmodule NovelApplication.JudgmentProtocol do
 
   defp validate_operation(_, _, _), do: :ok
 
-  defp validate_execute_capability(capability, _args, _options)
-       when capability in ~w(world_building character_design prose_writing),
-       do: {:error, :direct_candidate_required}
+  defp validate_execute_capability(capability, _args, options)
+       when capability in ~w(world_building character_design character_evolution prose_writing) do
+    if capability in Keyword.get(options, :capabilities, []),
+      do: {:error, :direct_candidate_required},
+      else: {:error, :capability_not_available}
+  end
 
   defp validate_execute_capability("revise_pending_artifact" = capability, args, options) do
     if field(args, :pending_artifact_ref) in Keyword.get(

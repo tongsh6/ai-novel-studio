@@ -7,7 +7,7 @@ defmodule NovelCommon.AuthorVisible.DisplayNames do
   只允许通过 `NovelCommon.AuthorVisible.Display` 查询；作者可见面不得直接使用内部 code。
   """
 
-  @source_hash "d4a97beedba90e931fe6dae0ff421010cd254437ad46012771e2affa9335ad03"
+  @source_hash "8bf183fc076dbd1f6972bdd697f0387ecae7dadc83d2e471f2f44c6ddaab2801"
 
   @domains %{
     "action" => %{
@@ -240,6 +240,7 @@ defmodule NovelCommon.AuthorVisible.DisplayNames do
       "ask_author" => "向作者确认",
       "chapter_mission" => "章节目标",
       "character_design" => "角色设计",
+      "character_evolution" => "角色演化",
       "explore" => "资料查阅",
       "judgment_decision" => "创作判断",
       "planning_mission" => "写作准备",

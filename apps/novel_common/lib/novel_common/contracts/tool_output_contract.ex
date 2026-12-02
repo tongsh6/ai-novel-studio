@@ -168,6 +168,18 @@ defmodule NovelCommon.Contracts.ToolOutputContract do
     |> put_in([:properties, :companion_artifacts], %{type: "array", maxItems: 0})
   end
 
+  @doc "角色演化复用单事件记忆候选契约，不授予主档案修改权。"
+  def character_evolution_tool do
+    %{
+      name: "character_evolution",
+      description:
+        "基于作者给出的事件和实际读取的已有角色/剧情，提出一个待采纳演化记忆事件；" <>
+          "只记录这次变化、原因和影响，使用 memory_subtype 标记长期弧光、当前状态或关系变化。" <>
+          "角色身份不清或缺必要材料时先读取档案或澄清，不创建新角色、不替换主档案、不采纳。content 必须为 null 或空字符串。",
+      input_schema: creative_output_schema(:character_evolution_seed, nil)
+    }
+  end
+
   @doc "普通首稿和续写使用同一个稳定原生工具，正文条目仍由现有产物契约定义。"
   def prose_creation_tool do
     %{

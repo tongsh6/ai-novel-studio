@@ -379,6 +379,31 @@ defmodule NovelAgent.Provider.Stub do
     end
   end
 
+  defp fixture_execution_result("execute", "character_evolution", prompt, text) do
+    if Enum.any?(WireToolFacts.specs(prompt), &(&1.name == "character_evolution")) do
+      author = TestProviderPrompt.author_text(prompt)
+      fp = input_fingerprint(author)
+
+      subtype =
+        cond do
+          contains_any?(author, ["关系", "结盟", "反目"]) -> "RELATIONSHIP"
+          contains_any?(author, ["状态", "受伤", "伤势"]) -> "CURRENT_STATE"
+          true -> "CHARACTER_PROFILE"
+        end
+
+      item = %{
+        item_id: "stub_evolution_" <> fp,
+        title: "角色演化记录",
+        body: author,
+        memory_subtype: subtype
+      }
+
+      {"", [%{name: "character_evolution", arguments: %{items: [item]}}]}
+    else
+      {judgment_narrative_content("reply", text), []}
+    end
+  end
+
   defp fixture_execution_result("execute", "prose_writing", prompt, text) do
     author = TestProviderPrompt.author_text(prompt)
     author = if author == "", do: judgment_author_input(text), else: author

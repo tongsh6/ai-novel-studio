@@ -8,8 +8,128 @@ defmodule NovelApplication.AgentRunCharacterEvolutionFlowTest do
   alias NovelApplication.TestAgenticLoopFixtures
   alias NovelDomain.AssemblyPolicy
   alias NovelDomain.DialogueContext
+  alias NovelFoundation.Enums.AdoptionStatus
+  alias NovelPersistence.Schemas.Character
 
   @work "work-agent-character-evolution-flow"
+
+  test "主 Agent 原生交付一个角色演化事件，不接管角色主档案" do
+    parent = self()
+    {:ok, work} = NovelApplication.WorkService.create(%{"title" => "统一角色演化"})
+    {:ok, session} = NovelPersistence.WorkSessionRepo.ensure_active_for_work(work.id)
+
+    character =
+      %Character{}
+      |> Character.changeset(%{
+        work_id: work.id,
+        name: "林烬",
+        summary: "守卫矿区的主角。",
+        narrative_role: "PROTAGONIST",
+        status: AdoptionStatus.accepted()
+      })
+      |> NovelPersistence.Repo.insert!()
+
+    text = "记录已有角色林烬在矿区冲突后右臂重伤的当前状态，只生成一个待采纳演化事件。"
+
+    item = %{
+      item_id: "native-evolution",
+      title: "林烬：右臂重伤",
+      body: "  林烬在矿区冲突后右臂重伤。\r\n",
+      memory_subtype: "CURRENT_STATE"
+    }
+
+    call = %{id: "direct-evolution", name: "character_evolution", arguments: %{items: [item]}}
+
+    execution = %Execution{
+      result_fn: fn request ->
+        send(parent, {:evolution_request, request})
+        {:ok, TestAgenticLoopFixtures.judgment_response("", [call], "pc-main-evolution")}
+      end
+    }
+
+    input = %{
+      text: text,
+      workspace_id: work.id,
+      work_id: work.id,
+      session_id: session.id,
+      turn_id: "turn-native-evolution",
+      interaction_store: &NovelPersistence.InteractionLifecycle.call/2
+    }
+
+    assert {:ok, spec} =
+             DialoguePlanningService.plan_agent_run(
+               input,
+               NovelPersistence.WorkspaceContext.context_fetcher_with_query(),
+               execution
+             )
+
+    attrs =
+      spec.run_attrs
+      |> put_in([:budget, :max_provider_calls], 1)
+      |> NovelApplication.TestAgentEventRelay.observe(fn event ->
+        send(parent, {:agent_event, event.event_type, event})
+      end)
+
+    assert {:ok, run_id} =
+             AgentRunService.start_bounded(attrs,
+               next_step_planner: spec.next_step_planner,
+               interaction_input: spec.interaction_input,
+               interaction_store: spec.interaction_store
+             )
+
+    NovelApplication.TestAgentRunCleanup.register_run(run_id)
+
+    assert_receive {:evolution_request, request}, 2_000
+    assert "character_evolution" in Enum.map(request.tools, & &1.name)
+    assert request.run.run_id == run_id
+    assert NovelTest.TestProviderPrompt.author_text(request) == text
+
+    receive do
+      {:agent_event, terminal, event}
+      when terminal in [:run_completed, :run_failed, :run_cancelled, :awaiting_author] ->
+        assert terminal == :run_completed, inspect(event.reason_codes)
+    after
+      5_000 -> flunk("character evolution did not reach a terminal state")
+    end
+
+    assert {:ok, state} = AgentRunService.state(run_id)
+    assert state.run.profile_ref == "judgment_loop_v1"
+    assert state.run.status == :completed
+    assert state.run.consumed_budget.provider_calls == 1
+    assert state.run.consumed_budget.tool_calls == 1
+    refute_receive {:evolution_request, _}, 20
+
+    result = state.final_turn_result
+    assert result.tool_result.tool_name == "character_evolution"
+    assert result.truthfulness.production_write_performed == false
+    assert result.truthfulness.artifact_adopted == false
+
+    assert [%{artifact_type: :character_evolution_seed, adoption_status: "TENTATIVE"}] =
+             result.adoption_state.pending
+
+    assert [item] ==
+             Enum.map(
+               result.tool_result.output.items,
+               &Map.take(&1, [:item_id, :title, :body, :memory_subtype])
+             )
+
+    assert NovelPersistence.Repo.get!(Character, character.id) ==
+             character
+
+    assert {:ok, restored} = NovelApplication.WorkSessionService.show(work.id, session.id)
+
+    assert [%{artifact_type: "character_evolution_seed", adoption_status: "TENTATIVE"}] =
+             restored.pending_adoptions
+
+    assert {:ok, transcript} =
+             NovelApplication.AuthoringTranscript.to_request_ir(
+               state.stage_state.judgment_transcript
+             )
+
+    assert transcript.system == request.system
+    assert Enum.take(transcript.messages, length(request.messages)) == request.messages
+    assert {:ok, []} = NovelCommon.RequestIR.pending_call_ids(transcript)
+  end
 
   test "bounded character evolution run uses a model-drafted plan before context and character evolution execution" do
     parent = self()

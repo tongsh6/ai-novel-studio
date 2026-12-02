@@ -5,7 +5,6 @@ defmodule NovelApplication.DialoguePlanningServiceTest do
 
   alias Ecto.Adapters.SQL.Sandbox
   alias NovelAgent.Provider.Execution
-  alias NovelApplication.AgentRunFlows.CharacterEvolutionWithContext
   alias NovelApplication.AgentRunFlows.PlotOutlineWithContext
   alias NovelApplication.DialoguePlanningService
   alias NovelApplication.TestAgenticLoopFixtures, as: Fixtures
@@ -89,6 +88,7 @@ defmodule NovelApplication.DialoguePlanningServiceTest do
              "judgment",
              "world_building",
              "character_design",
+             "character_evolution",
              "prose_writing"
            ]
 
@@ -587,30 +587,22 @@ defmodule NovelApplication.DialoguePlanningServiceTest do
            ] = routed_run.plan.steps
   end
 
-  test "角色演化任务在 AgentRun 内路由到角色演化 profile" do
-    {_spec, routed_run, _route_result} =
-      assert_user_message_routes_to(
-        %{
-          text: "更新林烬的当前状态：他在这一章右臂重伤了",
-          workspace_id: "ws-evolution",
-          work_id: "work-evolution",
-          session_id: "session-evolution",
-          turn_id: "turn-evolution"
-        },
-        CharacterEvolutionWithContext.profile_ref()
-      )
+  test "角色演化旧 execute 路由被拒绝，不切换专用 profile" do
+    input = %{
+      text: "更新林烬的当前状态：他在这一章右臂重伤了",
+      workspace_id: "ws-evolution",
+      work_id: "work-evolution",
+      session_id: "session-evolution",
+      turn_id: "turn-evolution"
+    }
 
-    assert routed_run.authority_scope.allowed_tools == ["character_evolution"]
-    assert routed_run.budget.max_steps == 28
-    assert routed_run.budget.max_tool_calls == 6
-    assert routed_run.budget.max_provider_calls == 33
-    assert routed_run.budget.max_pending_artifacts == 1
-
-    assert [
-             %{step_id: "assemble_character_evolution_context", kind: :explore},
-             %{step_id: "plan_gate_and_generate_character_evolution", kind: :act},
-             %{step_id: "confirm_character_evolution_goal", kind: :explore}
-           ] = routed_run.plan.steps
+    execution = judgment_execution("execute", "character_evolution", [])
+    assert {:ok, spec} = DialoguePlanningService.plan_agent_run(input, nil, execution)
+    {:ok, run} = AgentRun.new(spec.run_attrs)
+    assert run.profile_ref == "judgment_loop_v1"
+    assert "character_evolution" in run.authority_scope.allowed_tools
+    {_context_result, result} = Fixtures.drive_judgment_result(spec, run, fn _ -> :ok end)
+    assert {:error, {:judgment_protocol_violation, :direct_candidate_required}, _} = result
   end
 
   test "世界设定旧 execute 路由被拒绝，不切换专用 profile" do
@@ -633,6 +625,7 @@ defmodule NovelApplication.DialoguePlanningServiceTest do
              "judgment",
              "world_building",
              "character_design",
+             "character_evolution",
              "prose_writing"
            ]
 
@@ -659,6 +652,7 @@ defmodule NovelApplication.DialoguePlanningServiceTest do
              "judgment",
              "world_building",
              "character_design",
+             "character_evolution",
              "prose_writing"
            ]
 
@@ -702,9 +696,6 @@ defmodule NovelApplication.DialoguePlanningServiceTest do
   defp capability_for_profile_ref("character_design_with_context_v1"), do: "character_design"
   defp capability_for_profile_ref("prose_drafting_with_quality_v1"), do: "prose_writing"
   defp capability_for_profile_ref("plot_outline_with_context_v1"), do: "plot_outline"
-
-  defp capability_for_profile_ref("character_evolution_with_context_v1"),
-    do: "character_evolution"
 
   defp capability_for_profile_ref("world_building_with_context_v1"), do: "world_building"
 
