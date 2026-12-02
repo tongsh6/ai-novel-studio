@@ -173,7 +173,7 @@ defmodule NovelCommon.Contracts.ToolOutputContract do
     %{
       name: "prose_writing",
       description:
-        "生成待作者审阅的正文候选。章目标使用实际读取的 target_chapter_ref；" <>
+        "生成待作者审阅的正文候选。章目标使用实际读取的 target_chapter_ref；作者明确选章且本次 Scope 已绑定时可省略重复的 target_chapter_ref，提供时必须与作者选章一致；" <>
           "章首稿 authoring_intent=none 须核当前空章，续写 authoring_intent=continuation 须读当前已采纳正文及章设计。" <>
           "章绑定任务在 self_report.used_context_refs 中如实声明实际使用的目标章读页 observation_ref；仅目录或无关材料不成立。" <>
           "未指定章且不依赖章正文的首稿不提供 target_chapter_ref，不建章或自动归章。作者明确篇幅时提交 target_word_count；无要求不虚构。" <>

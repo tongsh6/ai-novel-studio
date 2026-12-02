@@ -98,7 +98,7 @@ defmodule NovelApplication.AgentRunMissionFlowTest do
       assert {:ok, selected} =
                DialoguePlanningService.plan_agent_run(input, nil, %Execution{result_fn: writer})
 
-      assert selected.run_attrs.profile_ref == "prose_drafting_with_quality_v1"
+      assert selected.run_attrs.profile_ref == "judgment_loop_v1"
       assert selected.run_attrs.authority_scope.draft_chapter_ref == target_ref
       assert {:ok, other} = NovelApplication.WorkService.create(%{title: "隔离作品"})
 
@@ -118,12 +118,23 @@ defmodule NovelApplication.AgentRunMissionFlowTest do
     end
 
     planned =
-      DialoguePlanningService.run_spec_for_profile(
-        :prose_drafting_with_quality,
-        input,
-        context,
-        %Execution{result_fn: writer}
-      )
+      if bound? do
+        {:ok, spec} =
+          DialoguePlanningService.plan_agent_run(
+            input,
+            NovelPersistence.WorkspaceContext.context_fetcher_with_query(),
+            %Execution{result_fn: writer}
+          )
+
+        spec
+      else
+        DialoguePlanningService.run_spec_for_profile(
+          :prose_drafting_with_quality,
+          input,
+          context,
+          %Execution{result_fn: writer}
+        )
+      end
 
     assert {:ok, run_id} =
              AgentRunService.start_bounded(
@@ -131,7 +142,11 @@ defmodule NovelApplication.AgentRunMissionFlowTest do
                  send(parent, {:agent_event, event.event_type, event})
                end),
                interaction_input: planned.interaction_input,
-               interaction_store: planned.interaction_store,
+               interaction_store:
+                 if(bound?,
+                   do: &NovelPersistence.InteractionLifecycle.call/2,
+                   else: planned.interaction_store
+                 ),
                next_step_planner: planned.next_step_planner
              )
 
@@ -140,7 +155,13 @@ defmodule NovelApplication.AgentRunMissionFlowTest do
     assert_mission_outcome!(outcome, run_id, target_ref)
 
     assert_receive {:identity_mission_prompt, mission_prompt}
-    mission_text = TestAgenticLoopFixtures.prompt_text(mission_prompt)
+
+    mission_text =
+      mission_prompt
+      |> NovelTest.TestProviderPrompt.scope_content()
+      |> get_in(["operation", "mission_inputs"])
+      |> Jason.encode!()
+
     assert mission_text =~ "南岸独有的设计材料"
     refute mission_text =~ "北岸独有的设计材料"
     assert {:ok, %{mission: nil}} = NovelPersistence.ChapterMissionRepo.get(work.id, first.id)
@@ -186,6 +207,9 @@ defmodule NovelApplication.AgentRunMissionFlowTest do
              "pc-r08-target-mission"
            )}
 
+        prompt.run[:profile_ref] == "judgment_loop_v1" ->
+          main_mission_boundary_prose(parent, prompt, target_ref)
+
         true ->
           send(parent, {:identity_writer_prompt, prompt})
 
@@ -202,6 +226,53 @@ defmodule NovelApplication.AgentRunMissionFlowTest do
              provider_call_id: "pc-r08-target-writer"
            )}
       end
+    end
+  end
+
+  defp main_mission_boundary_prose(parent, prompt, target_ref) do
+    refs =
+      prompt
+      |> RequestIR.usable_observations()
+      |> Enum.filter(
+        &(&1.content["tool"] == "chapter_read" and &1.coverage["chapter_ref"] == target_ref)
+      )
+      |> Enum.map(& &1.content["observation_ref"])
+
+    cond do
+      prompt.run.goal["version"] != 1 ->
+        send(parent, {:mission_in_flight, self()})
+
+        receive do
+          :release_mission ->
+            {:ok, TestAgenticLoopFixtures.judgment_response("已改目标。", [], "pc-steer")}
+        after
+          5_000 -> {:ok, TestAgenticLoopFixtures.judgment_response("已改目标。", [], "pc-steer")}
+        end
+
+      refs == [] ->
+        call =
+          TestAgenticLoopFixtures.judgment_call("judgment_decision", %{
+            action: "explore",
+            explore_request: %{
+              tool: "chapter_read",
+              query: Jason.encode!(%{chapter_ref: target_ref, offset: 0})
+            }
+          })
+
+        {:ok, TestAgenticLoopFixtures.judgment_response("", [call], "pc-r08-target-read")}
+
+      true ->
+        send(parent, {:identity_writer_prompt, prompt})
+
+        call =
+          TestAgenticLoopFixtures.judgment_call("prose_writing", %{
+            authoring_intent: "none",
+            target_chapter_ref: target_ref,
+            items: [%{item_id: "identity-target-draft", title: "潮声", body: "她沿着南岸的石阶走下去。"}],
+            self_report: %{used_context_refs: refs}
+          })
+
+        {:ok, TestAgenticLoopFixtures.judgment_response("", [call], "pc-r08-target-writer")}
     end
   end
 

@@ -275,6 +275,18 @@ defmodule NovelApplication.ChapterMissionService do
     end
   end
 
+  @doc "Validate and bind a mission returned by the main Agent's actual native tool call; no extra exchange."
+  def accept_native(provider_result, actual_request) do
+    with %{status: :ok} = parsed <- parse_mission(provider_result, actual_request, :prose),
+         {:ok, mission} <-
+           bound_mission(parsed.arguments, parsed.narrative_source, actual_request) do
+      {:ok, mission, Map.take(parsed, [:narrative, :narrative_source, :provider_call_ref])}
+    else
+      %{status: :error, reason: reason} -> {:error, reason}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
   defp parse_mission(provider_result, actual_request, kind) do
     with {:ok, args} <- tool_arguments(provider_result, kind),
          {:ok, narrative, source} <- narrative(provider_result, args, tool_name(kind)),

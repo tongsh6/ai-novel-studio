@@ -157,13 +157,15 @@ defmodule NovelApplication.TurnExecutionService do
   @doc "Bind native prose to the actual sent material and current chapter, without generating or granting a write."
   def bind_native_prose(args, run, author, %RequestIR{} = request) do
     action = NovelDomain.AgentNextStepDecision.execution_parameters(args)
-    ref = action[:target_chapter_ref]
+    selected = NovelDomain.AgentRun.author_draft_chapter_ref(run)
+    ref = action[:target_chapter_ref] || selected
     intent = action[:authoring_intent]
 
-    with {:ok, baseline} <- native_prose_baseline(run.work_id, ref, intent, request),
+    with :ok <- validate_native_draft_target(run, ref),
+         {:ok, baseline} <- native_prose_baseline(run.work_id, ref, intent, request),
          {:ok, task} <-
            AuthoringTaskBuilder.for_prose_writing(%{
-             action: action,
+             action: Map.put(action, :target_chapter_ref, ref),
              workspace_id: run.work_id,
              resolved_chapter_ref: ref,
              prior_prose: baseline && baseline.base_text,
@@ -175,6 +177,14 @@ defmodule NovelApplication.TurnExecutionService do
              native_baseline: baseline
            }) do
       {:ok, task, baseline && baseline.source_observation_refs}
+    end
+  end
+
+  defp validate_native_draft_target(run, ref) do
+    case NovelDomain.AgentRun.author_draft_chapter_ref(run) do
+      nil -> :ok
+      ^ref -> :ok
+      _ -> {:error, :author_draft_target_mismatch}
     end
   end
 
@@ -308,10 +318,37 @@ defmodule NovelApplication.TurnExecutionService do
   end
 
   defp qualify_native_candidate(input, frame, action, identity, missing) do
-    if prose_writing_action?(action) and
-         not native_prose_current?(input, action, frame.workspace_id),
-       do: {input, MissingPolicyResult.prior_prose_missing(:stale, identity.ref)},
-       else: {input, missing}
+    cond do
+      not prose_writing_action?(action) ->
+        {input, missing}
+
+      validate_native_draft_target(input.agent_run, action[:target_chapter_ref]) != :ok or
+          not native_prose_current?(input, action, frame.workspace_id) ->
+        {input, MissingPolicyResult.prior_prose_missing(:stale, identity.ref)}
+
+      not current_native_mission?(input, frame) ->
+        {input,
+         MissingPolicyResult.mission_missing(
+           :stale,
+           NovelDomain.ChapterMission.ref(
+             NovelDomain.ChapterMission.from_map(input[:chapter_mission])
+           )
+         )}
+
+      true ->
+        {input, missing}
+    end
+  end
+
+  defp current_native_mission?(input, frame) do
+    is_nil(NovelDomain.AgentRun.author_draft_chapter_ref(input.agent_run)) or
+      NovelApplication.AgentRunFlows.ChapterMissionStep.native_mission_current?(
+        input.agent_run,
+        input[:mission_input_spec],
+        input[:chapter_mission],
+        input.native_candidate.actual_request,
+        frame.turn_id
+      )
   end
 
   defp execute_prepared(

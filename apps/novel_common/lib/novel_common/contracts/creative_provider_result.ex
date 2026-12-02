@@ -159,7 +159,14 @@ defmodule NovelCommon.Contracts.CreativeProviderResult do
          {:ok, :prose_fragment} <-
            ToolOutputContract.normalize_artifact_type(map_get(contract, :artifact_type)),
          :ok <- RequestIR.validate_used_refs(actual_request, [ref]) do
-      {:ok, ToolOutputContract.prose_creation_schema(task)}
+      schema = ToolOutputContract.prose_creation_schema(task)
+
+      schema =
+        if explicit_draft_scope?(actual_request, ref),
+          do: Map.update!(schema, :required, &List.delete(&1, "target_chapter_ref")),
+          else: schema
+
+      {:ok, schema}
     else
       _ -> {:error, :candidate_tool_not_bound}
     end
@@ -183,6 +190,31 @@ defmodule NovelCommon.Contracts.CreativeProviderResult do
   end
 
   defp candidate_schema(_name, _request, _actual_request), do: {:error, :candidate_tool_not_bound}
+
+  # The selected target is already bound by application authority in the actual IR.
+  # Omission only removes the repeated parameter requirement, not the exact enum.
+  defp explicit_draft_scope?(request, "chapter:" <> _ = ref) do
+    operation =
+      request.messages
+      |> RequestIR.Compaction.project()
+      |> Enum.reverse()
+      |> Enum.find_value(fn
+        %{
+          role: "scope_update",
+          provenance: "application",
+          blocks: [%{type: "scope", content: content}]
+        } ->
+          content["operation"] || %{}
+
+        _ ->
+          nil
+      end)
+
+    get_in(operation || %{}, ["runtime", "authority_scope", "draft_chapter_ref"]) == ref and
+      map_get(request.run[:goal], :version) == 1
+  end
+
+  defp explicit_draft_scope?(_request, _ref), do: false
 
   defp prose_creation_scope(task, actual_request) do
     case {map_get(task.scope, :object_kind), map_get(task.scope, :target_chapter_ref)} do

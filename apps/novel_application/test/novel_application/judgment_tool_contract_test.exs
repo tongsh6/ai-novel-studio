@@ -334,7 +334,7 @@ defmodule NovelApplication.JudgmentToolContractTest do
   end
 
   test "原文登记参数显式选择真实来源 ref，固定合同不嵌入动态来源枚举" do
-    assert JudgmentToolContract.version() == "b26-tools-v17"
+    assert JudgmentToolContract.version() == "b26-tools-v18"
 
     tool =
       Enum.find(JudgmentToolContract.tools(:judgment), &(&1.name == "register_author_content"))

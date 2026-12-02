@@ -286,7 +286,8 @@ defmodule NovelApplication.JudgmentProtocol do
       JudgmentToolContract.tools(profile)
       |> Enum.map(& &1.name)
       |> Enum.filter(
-        &(profile_tool_available?(&1, input) and feedback_tool_available?(&1, input))
+        &(profile_tool_available?(&1, input) and feedback_tool_available?(&1, input) and
+            chapter_draft_tool_available?(&1, input))
       )
 
     [tool_names: names, tool_choice: "auto"]
@@ -303,6 +304,19 @@ defmodule NovelApplication.JudgmentProtocol do
     end
   end
 
+  defp chapter_draft_tool_available?(name, input) do
+    case get_in(input, [:options, :chapter_draft]) do
+      nil ->
+        name != "chapter_mission"
+
+      %{mission: nil} ->
+        name in ~w(judgment_decision ask_author report_capability_gap chapter_mission)
+
+      _ ->
+        name in ~w(judgment_decision ask_author report_capability_gap prose_writing)
+    end
+  end
+
   defp profile_tool_available?(name, input)
        when name in ~w(world_building character_design prose_writing),
        do: creation_available?(name, input)
@@ -316,7 +330,8 @@ defmodule NovelApplication.JudgmentProtocol do
     options = Map.get(input, :options, [])
     run = Keyword.get(options, :plan_run) || %{}
 
-    name in Keyword.get(options, :capabilities, []) and
+    chapter_draft_tool_available?(name, input) and
+      name in Keyword.get(options, :capabilities, []) and
       name in NovelDomain.AgentRun.allowed_tools(run) and
       (NovelApplication.AgentRunBudget.remaining_tool_calls(run) || 0) > 0
   end
@@ -455,12 +470,17 @@ defmodule NovelApplication.JudgmentProtocol do
   end
 
   defp validate_feedback_tools(result, input, request) do
-    if get_in(input, [:options, :quality_feedback]) do
+    feedback = get_in(input, [:options, :quality_feedback])
+    draft = get_in(input, [:options, :chapter_draft])
+
+    if feedback || draft do
       names = Enum.map(request.tools, & &1.name)
 
       if Enum.all?(field(result, :tool_calls) || [], &(field(&1, :name) in names)),
         do: :ok,
-        else: {:error, :quality_feedback_scope_conflict}
+        else:
+          {:error,
+           if(feedback, do: :quality_feedback_scope_conflict, else: :capability_not_available)}
     else
       :ok
     end
@@ -525,6 +545,13 @@ defmodule NovelApplication.JudgmentProtocol do
 
   defp correction_content(:quality_feedback_scope_conflict),
     do: "质量反馈只允许当前作者目标内的真实候选修订、读取、回复或询问；不得转向其它候选、设定或正式作品。"
+
+  defp correction_content({:chapter_mission_invalid, reason}),
+    do:
+      "使命推导未通过校验（#{inspect(reason)}）。仅用真实 mission_inputs 的依据，重新提交 chapter_mission；作者说明只放在 author_reasoning，content 保持为空。"
+
+  defp correction_content(:author_draft_target_mismatch),
+    do: "作者已明确选章。保持该章节目标，不得另选章节；如需改目标请询问作者。"
 
   defp correction_content(:direct_candidate_required),
     do:
@@ -700,7 +727,11 @@ defmodule NovelApplication.JudgmentProtocol do
   end
 
   defp rejection_reason({family, _} = reason)
-       when family in [:author_content_registration_invalid, :pending_artifact_invalid],
+       when family in [
+              :author_content_registration_invalid,
+              :pending_artifact_invalid,
+              :chapter_mission_invalid
+            ],
        do: reason
 
   defp rejection_reason({:invalid_tool_arguments, _detail}),
@@ -768,6 +799,28 @@ defmodule NovelApplication.JudgmentProtocol do
   # 候选接收不等于执行授权；实际工具物化/阻断后才闭合原调用。
   defp validated_transcript(transcript, %{action: "submit_candidate"}, _receipt_context),
     do: transcript
+
+  defp validated_transcript(
+         transcript,
+         %{action: "derive_chapter_mission"} = judgment,
+         receipt_context
+       ) do
+    AuthoringTranscript.append_validation(
+      transcript,
+      judgment.tool_call_id,
+      "passed",
+      "chapter_mission_validated",
+      %{
+        mission_ref: NovelDomain.ChapterMission.ref(judgment.mission),
+        mission_basis: judgment.mission_basis,
+        dropped_basis_count: length(judgment.mission.dropped),
+        production_write_performed: false,
+        execution_authorized: false,
+        canon_written: false
+      },
+      receipt_context
+    )
+  end
 
   defp validated_transcript(transcript, %{action: "plan"} = judgment, receipt_context),
     do: validate_inline_plan_call(transcript, judgment, receipt_context)
@@ -989,6 +1042,15 @@ defmodule NovelApplication.JudgmentProtocol do
         budget: ExplorationPolicy.request_budget(options, request)
       }
     })
+    |> update_in(
+      [:operation],
+      &Map.merge(
+        &1,
+        NovelApplication.AgentRunFlows.ChapterMissionStep.scope_fields(
+          Keyword.get(options, :chapter_draft)
+        )
+      )
+    )
     |> put_quality_feedback_scope(Keyword.get(options, :quality_feedback))
     |> AuthoringOperation.runtime_scope(run)
   end
@@ -1005,6 +1067,7 @@ defmodule NovelApplication.JudgmentProtocol do
     禁止用“-”“—”“…”或仅标点/空白的占位内容作为最终答复。
     #{JudgmentToolContract.legal_combination_guidance()}
     读取请求使用 judgment_decision.explore + explore_request{tool,query}，不能直接调用探索目录里的 native tool。
+    作者明确选章写作时，operation 中的使命材料与正文目标同属真实选章。若已有 chapter_mission，直接使用该使命；否则使用本轮开放的 chapter_mission 工具依据真实 mission_inputs 推导，等待校验后再写。正文须通过实际 chapter_read 确认目标及已有正文，不得更换作者所选章节。
     普通待采纳正文修订直接使用本轮开放的 revise_pending_artifact 工具；其他内容修订遵循 judgment_decision 工具契约。完整计划由 agent_plan_draft 的独立参数契约承载。
     #{JudgmentToolContract.question_response_guidance()}
     工具调用必须使用原生 tool_calls；不得把“<tool_call>/<function=...>”这类伪工具文本写进 content，
@@ -1030,6 +1093,7 @@ defmodule NovelApplication.JudgmentProtocol do
     case field(call, :name) do
       "world_building" -> decode_world_creation(result, call, input, request)
       "character_design" -> decode_character_creation(result, call, input, request)
+      "chapter_mission" -> decode_chapter_mission(result, call, input, request)
       "prose_writing" -> decode_prose_creation(result, call, input, request)
       "revise_pending_artifact" -> decode_pending_revision(result, call, input, request)
       _ -> decode(result, :judgment, input)
@@ -1181,6 +1245,48 @@ defmodule NovelApplication.JudgmentProtocol do
     end
   end
 
+  defp decode_chapter_mission(result, call, input, request) do
+    alias NovelApplication.AgentRunFlows.ChapterMissionStep
+    run = get_in(input, [:options, :plan_run])
+    spec = get_in(input, [:options, :chapter_draft_spec])
+
+    with :ok <- validate_native_arguments(result),
+         %{mission: nil, inputs: inputs} = draft <- get_in(input, [:options, :chapter_draft]),
+         true <- Enum.any?(request.tools, &(&1.name == "chapter_mission")),
+         {:ok, %{mission: nil, inputs: ^inputs}} <-
+           ChapterMissionStep.prepare_draft(run, spec, nil, request, input.source_input_ref),
+         {:ok, mission, meta} <- accept_chapter_mission(result, request) do
+      judgment =
+        normalized(
+          "derive_chapter_mission",
+          %{},
+          call,
+          result,
+          meta.narrative,
+          meta.narrative_source,
+          input
+        )
+        |> Map.merge(%{
+          mission: mission,
+          mission_meta: meta,
+          mission_basis: NovelApplication.ChapterMissionQualification.basis(request),
+          chapter_draft: draft
+        })
+
+      {:ok, judgment}
+    else
+      {:error, reason} -> {:error, reason}
+      _ -> {:error, :capability_not_available}
+    end
+  end
+
+  defp accept_chapter_mission(result, request) do
+    case NovelApplication.ChapterMissionService.accept_native(result, request) do
+      {:ok, _, _} = accepted -> accepted
+      {:error, reason} -> {:error, {:chapter_mission_invalid, reason}}
+    end
+  end
+
   defp decode_prose_creation(result, call, input, request) do
     args = field(call, :arguments)
     run = get_in(input, [:options, :plan_run])
@@ -1195,8 +1301,23 @@ defmodule NovelApplication.JudgmentProtocol do
         args
         |> NovelDomain.AgentNextStepDecision.execution_parameters()
         |> Map.put(:capability, "prose_writing")
+        |> Map.put(:target_chapter_ref, task.scope[:target_chapter_ref])
 
-      accept_creation(result, call, input, request, task, attrs, source_refs)
+      with {:ok, judgment} <-
+             accept_creation(result, call, input, request, task, attrs, source_refs) do
+        case get_in(input, [:options, :chapter_draft, :mission]) do
+          nil ->
+            {:ok, judgment}
+
+          mission ->
+            {:ok,
+             put_in(
+               judgment,
+               [:native_candidate, :chapter_mission],
+               NovelDomain.ChapterMission.to_map(mission)
+             )}
+        end
+      end
     else
       false -> {:error, :capability_not_available}
       error -> error

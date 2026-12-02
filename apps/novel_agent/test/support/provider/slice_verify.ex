@@ -693,6 +693,9 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     ir = request_ir(prompt)
 
     cond do
+      is_binary(fixture_author_draft_ref(prompt)) ->
+        fixture_selected_chapter_result(prompt, fixture_author_draft_ref(prompt), input)
+
       plan_protocol_mode(input) != nil ->
         plan_protocol_judgment(input)
 
@@ -1310,6 +1313,25 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
           [%{"ref" => ref}] -> fixture_read_prose(source, author, ref)
           _ -> fixture_prose_question()
         end
+    end
+  end
+
+  defp fixture_author_draft_ref(%RequestIR{} = prompt) do
+    scope = TestProviderPrompt.scope_content(prompt) || %{}
+
+    if Enum.any?(prompt.tools, &(&1.name in ["chapter_mission", "prose_writing"])) do
+      get_in(scope, ["operation", "runtime", "authority_scope", "draft_chapter_ref"])
+    end
+  end
+
+  defp fixture_author_draft_ref(_prompt), do: nil
+
+  defp fixture_selected_chapter_result(prompt, ref, author) do
+    if Enum.any?(prompt.tools, &(&1.name == "chapter_mission")) do
+      mission_result("chapter_mission", prompt)
+    else
+      {name, args} = fixture_read_prose(prompt, author, ref)
+      Result.new("", nil, tool_calls: [%{"name" => name, "arguments" => args}])
     end
   end
 

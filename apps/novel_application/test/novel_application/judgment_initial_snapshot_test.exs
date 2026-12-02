@@ -374,6 +374,7 @@ defmodule NovelApplication.JudgmentInitialSnapshotTest do
                    "world_building",
                    "character_design",
                    "prose_writing",
+                   "chapter_mission",
                    "revise_pending_artifact"
                  ])
              )
@@ -414,7 +415,12 @@ defmodule NovelApplication.JudgmentInitialSnapshotTest do
       assert Enum.map(ir.tools, & &1.name) ==
                JudgmentToolContract.tools(:judgment)
                |> Enum.reject(
-                 &(&1.name in ["world_building", "character_design", "revise_pending_artifact"])
+                 &(&1.name in [
+                     "world_building",
+                     "character_design",
+                     "chapter_mission",
+                     "revise_pending_artifact"
+                   ])
                )
                |> Enum.map(& &1.name)
 

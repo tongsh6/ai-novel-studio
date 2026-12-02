@@ -131,7 +131,7 @@ defmodule NovelApplication.DialoguePlanningService do
              work_id when is_binary(work_id) <- Map.get(input, :work_id),
              {:ok, _} <-
                NovelApplication.ReadingProjectionService.chapter_design(work_id, ref) do
-          {:ok, :prose_drafting_with_quality}
+          {:ok, :profile_routing}
         else
           _ -> {:error, :invalid_author_draft_target}
         end
@@ -375,7 +375,9 @@ defmodule NovelApplication.DialoguePlanningService do
     |> maybe_put_fact(:target_revision, map_get(input, :target_revision))
     |> maybe_put_fact(
       :draft_chapter_ref,
-      if(profile == :prose_drafting_with_quality, do: map_get(input, :draft_chapter_ref))
+      if(profile in [:profile_routing, :prose_drafting_with_quality],
+        do: map_get(input, :draft_chapter_ref)
+      )
     )
   end
 
@@ -784,25 +786,44 @@ defmodule NovelApplication.DialoguePlanningService do
     context = judgment_context(state)
     explorations = judgment_explorations(state)
 
-    protocol_input =
-      judgment_protocol_input(
-        input,
-        run,
-        context,
-        explorations,
-        native_observations_option(snapshot.stage_state)
-        |> Keyword.put(:quality_feedback, ProseQualityDelivery.feedback_context(snapshot, run))
-      )
+    feedback = ProseQualityDelivery.feedback_context(snapshot, run)
 
-    request_judgment_result(
-      provider_execution,
-      snapshot,
-      protocol_input,
+    with {:ok, draft} <- prepare_chapter_draft(input, run, snapshot, sequence, feedback) do
+      protocol_input =
+        judgment_protocol_input(
+          input,
+          run,
+          context,
+          explorations,
+          native_observations_option(snapshot.stage_state)
+          |> Keyword.put(:chapter_draft, draft)
+          |> Keyword.put(:quality_feedback, feedback)
+        )
+
+      request_judgment_result(
+        provider_execution,
+        snapshot,
+        protocol_input,
+        run,
+        sequence,
+        input,
+        context,
+        explorations
+      )
+    end
+  end
+
+  defp prepare_chapter_draft(_input, _run, _snapshot, _sequence, feedback)
+       when not is_nil(feedback),
+       do: {:ok, nil}
+
+  defp prepare_chapter_draft(input, run, snapshot, sequence, nil) do
+    NovelApplication.AgentRunFlows.ChapterMissionStep.prepare_draft(
       run,
-      sequence,
       input,
-      context,
-      explorations
+      snapshot.stage_state[:chapter_mission],
+      AuthoringSession.request_ir(snapshot),
+      TurnBinding.turn_id(run, sequence)
     )
   end
 
@@ -841,6 +862,9 @@ defmodule NovelApplication.DialoguePlanningService do
           explorations
         )
 
+      {:error, {:chapter_mission_invalid, reason}, state} ->
+        degrade_chapter_mission(protocol_input, run, sequence, reason, state)
+
       {:error, reason, state} when is_map(state) ->
         {:error, reason, state}
 
@@ -849,10 +873,36 @@ defmodule NovelApplication.DialoguePlanningService do
     end
   end
 
+  defp degrade_chapter_mission(protocol_input, run, sequence, reason, state) do
+    draft = get_in(protocol_input, [:options, :chapter_draft])
+
+    with %{mission: nil, inputs: inputs} <- draft,
+         {:ok, result} <-
+           NovelApplication.AgentRunFlows.ChapterMissionStep.mission_failure(
+             run,
+             sequence,
+             TurnBinding.turn_id(run, sequence),
+             inputs,
+             reason,
+             state
+           ) do
+      {:ok,
+       update_in(
+         result.stage_state,
+         &Map.put(&1, :judgment_transcript, state.judgment_transcript)
+       )}
+    else
+      _ -> {:error, {:chapter_mission_invalid, reason}, state}
+    end
+  end
+
   defp handle_judgment(judgment, run, sequence, input, context, snapshot, explorations) do
     case judgment.action do
       "explore" ->
         judgment_explore_result(judgment, run, sequence, snapshot, explorations)
+
+      "derive_chapter_mission" ->
+        dispatch_with_transcript(judgment, run, sequence, input, context, snapshot)
 
       _ ->
         emit_judgment_decided(snapshot, judgment)
@@ -965,10 +1015,35 @@ defmodule NovelApplication.DialoguePlanningService do
       end
 
     protocol_input =
-      restrict_quality_feedback(protocol_input, Keyword.get(opts, :quality_feedback))
+      protocol_input
+      |> restrict_chapter_draft(Keyword.get(opts, :chapter_draft), input)
+      |> restrict_quality_feedback(Keyword.get(opts, :quality_feedback))
 
     emit_judgment_prompt_diagnostics(protocol_input, write_judgment?)
     protocol_input
+  end
+
+  defp restrict_chapter_draft(protocol_input, nil, _spec), do: protocol_input
+
+  defp restrict_chapter_draft(protocol_input, draft, spec) do
+    options =
+      protocol_input.options
+      |> Keyword.put(:chapter_draft, draft)
+      |> Keyword.put(:chapter_draft_spec, spec)
+      |> Keyword.put(:plan_proposal, nil)
+      |> Keyword.put(:capabilities, ["prose_writing"])
+      |> Keyword.put(:pending_artifact_targets, %{})
+      |> Keyword.put(:pending_prose_revision_targets, [])
+      |> Keyword.put(:adopted_content_targets, %{})
+      |> Keyword.put(:registered_sources, [])
+
+    refs = NovelApplication.AgentRunFlows.ChapterMissionStep.scope_refs(draft)
+
+    %{
+      protocol_input
+      | options: options,
+        supplied_context_refs: Enum.uniq(protocol_input.supplied_context_refs ++ refs)
+    }
   end
 
   # The fresh persisted quality/candidate facts are the same source used
@@ -1055,6 +1130,32 @@ defmodule NovelApplication.DialoguePlanningService do
       candidate_count: candidate_count,
       reason_code: "judgment_" <> judgment.action
     })
+  end
+
+  defp dispatch_judgment(
+         %{action: "derive_chapter_mission"} = judgment,
+         run,
+         sequence,
+         input,
+         _context,
+         snapshot
+       ) do
+    alias NovelApplication.AgentRunFlows.ChapterMissionStep
+    draft = judgment.chapter_draft
+    mission = judgment.mission
+    meta = Map.put(judgment.mission_meta, :provider_call_count, judgment.provider_call_count)
+    write = ChapterMissionStep.tentative_mission_write(input, run, draft.chapter, mission)
+
+    ChapterMissionStep.mission_success(
+      run,
+      sequence,
+      TurnBinding.turn_id(run, sequence),
+      draft.inputs,
+      mission,
+      meta,
+      snapshot,
+      write
+    )
   end
 
   defp dispatch_judgment(%{action: action} = judgment, run, sequence, input, context, _snapshot)
@@ -1283,6 +1384,8 @@ defmodule NovelApplication.DialoguePlanningService do
         author_goal_source_ref: Map.get(run.goal, :source_ref)
       },
       source_turn_ref: run.parent_turn_ref,
+      chapter_mission: judgment.native_candidate[:chapter_mission],
+      mission_input_spec: input,
       native_candidate:
         Map.put(judgment.native_candidate, :provider_call_count, judgment.provider_call_count)
     }

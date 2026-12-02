@@ -15,7 +15,7 @@ defmodule NovelApplication.AgentRunServer do
   alias NovelApplication.AgentNarrativeSource
   alias NovelApplication.AgentRunBudget
   alias NovelApplication.AgentRunFlows.AuthoringSession
-  alias NovelApplication.AgentRunFlows.ProseDraftingWithQuality
+  alias NovelApplication.AgentRunFlows.ChapterMissionStep
   alias NovelApplication.AgentRunMaintenance
   alias NovelApplication.AgentRunPersistence
   alias NovelApplication.AgentRunRecovery
@@ -1328,7 +1328,7 @@ defmodule NovelApplication.AgentRunServer do
     result =
       AgentRunLog.transaction(fn ->
         with {:ok, mission_outcome} <-
-               ProseDraftingWithQuality.commit_mission_write(
+               ChapterMissionStep.commit_mission_write(
                  run,
                  mission_write
                ),
@@ -1344,7 +1344,7 @@ defmodule NovelApplication.AgentRunServer do
 
     case result do
       {:ok, {committed, mission_outcome}} ->
-        ProseDraftingWithQuality.log_committed_mission(
+        ChapterMissionStep.log_committed_mission(
           mission_write,
           mission_outcome
         )

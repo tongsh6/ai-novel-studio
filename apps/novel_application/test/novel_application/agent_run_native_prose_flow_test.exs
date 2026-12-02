@@ -101,6 +101,150 @@ defmodule NovelApplication.AgentRunNativeProseFlowTest do
     end
   end
 
+  for {author_mission?, invalid_mission?, mission_calls} <- [
+        {false, false, 1},
+        {true, false, 0},
+        {false, true, 2}
+      ] do
+    test "明确选章的使命和正文候选在同一主 Agent 交付（作者版=#{author_mission?}, 拒收=#{invalid_mission?}）" do
+      {work, chapter} = seed(:first_draft)
+      ref = "chapter:#{chapter}"
+      parent = self()
+      author_mission? = unquote(author_mission?)
+      invalid_mission? = unquote(invalid_mission?)
+      mission_calls = unquote(mission_calls)
+
+      if author_mission? do
+        assert {:ok, _} =
+                 NovelPersistence.ChapterMissionRepo.rewrite(work, chapter, %{
+                   statement: "作者已定：保留账册的秘密。"
+                 })
+      end
+
+      execution = %Execution{
+        result_fn: fn request ->
+          send(parent, {:draft_ir, request})
+          operation = TestProviderPrompt.scope_content(request)["operation"]
+          tools = Enum.map(request.tools, & &1.name)
+          assert request.run.profile_ref == "judgment_loop_v1"
+          refute "agent_plan_draft" in tools
+          refute "submit_tentative_artifact" in tools
+
+          cond do
+            "chapter_mission" in tools ->
+              refute author_mission?
+              refute "prose_writing" in tools
+              assert operation["mission_inputs"]["chapter"]["chapter_ref"] == ref
+
+              item =
+                Enum.find(
+                  operation["mission_inputs"]["items"],
+                  &(&1["ref"] == "plan:1:plot_progress")
+                )
+
+              assert item["text"] =~ "顾青发现账册"
+
+              attempt =
+                Enum.count(
+                  for(m <- request.messages, b <- m.blocks, b.type == "tool_call", do: b.name),
+                  &(&1 == "chapter_mission")
+                ) + 1
+
+              call = %{
+                id: "native-mission-#{attempt}",
+                name: "chapter_mission",
+                arguments: %{
+                  author_reasoning: "我会先推进账册的发现。",
+                  statement:
+                    if(invalid_mission?, do: "本章先读取 chapter:22660419。", else: "完成账册发现，保留秘密。"),
+                  must_advance: [%{text: "发现账册", basis_ref: item["ref"]}],
+                  must_avoid: [],
+                  confidence: 0.9
+                }
+              }
+
+              {:ok,
+               TestAgenticLoopFixtures.judgment_response("", [call], "pc-main-mission-#{attempt}")}
+
+            "prose_writing" in tools ->
+              mission = operation["chapter_mission"]
+
+              if invalid_mission? do
+                assert mission["degraded"] == true
+              else
+                assert mission["statement"] ==
+                         if(author_mission?, do: "作者已定：保留账册的秘密。", else: "完成账册发现，保留秘密。")
+              end
+
+              if declared_read_refs(request, ref) == [] do
+                read_chapter(ref)
+              else
+                # The author already selected the chapter: no repeated target parameter is needed.
+                proposal(
+                  nil,
+                  :first_draft,
+                  "pc-main-chapter-prose",
+                  declared_read_refs(request, ref)
+                )
+              end
+
+            true ->
+              flunk("显式章节创作缺少使命/正文能力")
+          end
+        end
+      }
+
+      run_id =
+        start_run(work, author_words(:first_draft), execution, evaluator(parent),
+          draft_chapter_ref: ref,
+          interaction_store: &NovelPersistence.InteractionLifecycle.call/2
+        )
+
+      NovelApplication.TestAgentEventRelay.collect_agent_events_until(:run_completed, 5_000)
+      assert {:ok, state} = AgentRunService.state(run_id)
+      assert state.run.status == :completed
+      assert state.run.profile_ref == "judgment_loop_v1"
+
+      assert state.run.consumed_budget.provider_calls == 3 + mission_calls
+
+      assert [%{target_chapter_ref: ^ref, adoption_status: "TENTATIVE"}] =
+               state.final_turn_result.adoption_state.pending
+
+      assert state.final_turn_result.trace_summary.quality_review_status == "completed"
+      assert state.final_turn_result.truthfulness.production_write_performed == false
+      assert Repo.aggregate(Draft, :count) == 0
+      assert {:ok, %{mission: stored}} = NovelPersistence.ChapterMissionRepo.get(work, chapter)
+
+      if invalid_mission? do
+        assert is_nil(stored)
+        assert state.stage_state.chapter_mission["degraded"] == true
+      else
+        assert stored["status"] == if(author_mission?, do: "AUTHOR_EDITED", else: "TENTATIVE")
+
+        assert stored["statement"] ==
+                 state.final_turn_result.trace_summary.chapter_mission_statement
+      end
+
+      assert_receive {:draft_ir, first}
+
+      for _ <- 1..(1 + mission_calls) do
+        assert_receive {:draft_ir, next}
+        assert next.system == first.system
+        assert Enum.take(next.messages, length(first.messages)) == first.messages
+      end
+
+      assert_receive {:quality_ir, quality}
+      assert quality.system == first.system
+      assert {:ok, ir} = AuthoringTranscript.to_request_ir(state.stage_state.judgment_transcript)
+      assert {:ok, []} = RequestIR.pending_call_ids(ir)
+
+      assert Enum.count(
+               for(m <- ir.messages, b <- m.blocks, b.type == "tool_call", do: b.name),
+               &(&1 == "chapter_mission")
+             ) == mission_calls
+    end
+  end
+
   test "未读或过期章不能提交候选，旧 execute 不能交给 Writer" do
     {work, chapter} = seed(:continuation)
     ref = "chapter:#{chapter}"
@@ -684,7 +828,9 @@ defmodule NovelApplication.AgentRunNativeProseFlowTest do
       work_id: work,
       session_id: session.id,
       turn_id: "native-prose-author",
-      quality_provider_execution: evaluator
+      quality_provider_execution: evaluator,
+      draft_chapter_ref: Keyword.get(opts, :draft_chapter_ref),
+      chapter_mission_writer: &NovelPersistence.ChapterMissionRepo.put_tentative/3
     }
 
     assert {:ok, spec} =
