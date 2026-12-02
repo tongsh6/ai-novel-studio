@@ -109,6 +109,77 @@ defmodule NovelApplication.VS00ECP3ProseRevisionTest do
     end
   end
 
+  test "quality revision binds selected evidence to the current candidate, not just its historical card" do
+    source = run_prose_turn()
+    action = revise_action(source)
+    [historical] = source.adoption_state.pending
+    [finding] = source.quality_review.findings
+
+    input = %AuthorActionInput{
+      input_id: "current-quality-source",
+      source_turn_ref: source.turn_id,
+      action_id: action.action_id,
+      action_type: action.action_type,
+      target_ref: action.target_ref,
+      idempotency_key: action.idempotency_key,
+      payload: %{"quality_finding_refs" => [finding["quality_finding_id"]]}
+    }
+
+    current =
+      Map.merge(historical, %{
+        source_session_id: "session-current",
+        source_turn_ref: source.turn_id
+      })
+
+    alias NovelApplication.ActionValidator
+
+    assert {:ok, selection} =
+             ActionValidator.select_current_quality_findings(
+               input,
+               source,
+               [current],
+               "session-current"
+             )
+
+    assert selection.entry == current
+    assert selection.body == @bad_prose
+    assert selection.findings == [finding]
+
+    for invalid <- [
+          [],
+          [current, current],
+          [Map.put(current, :source_session_id, "other-session")],
+          [Map.put(current, :source_turn_ref, "other-turn")],
+          [Map.put(current, :adoption_status, "DISCARDED")],
+          [Map.put(current, :source_tool_result_ref, "tr-other")],
+          [Map.put(current, :target_chapter_ref, "chapter:other")],
+          [
+            update_in(current.payload.items, fn [item] ->
+              [Map.put(item, :body, @bad_prose <> "。")]
+            end)
+          ],
+          [put_in(current.payload[:revision_target_status], "stale")],
+          [put_in(current.payload[:supersedes_ref], "as-other")],
+          [Map.put(current, :artifact_type, "world_rule")]
+        ] do
+      assert {:error, :quality_revision_target_not_current} =
+               ActionValidator.select_current_quality_findings(
+                 input,
+                 source,
+                 invalid,
+                 "session-current"
+               )
+    end
+
+    assert {:error, _} =
+             ActionValidator.select_current_quality_findings(
+               %{input | payload: %{"quality_finding_refs" => ["not-offered"]}},
+               source,
+               [current],
+               "session-current"
+             )
+  end
+
   test "finding-bearing prose turn exposes a revise_from_findings action targeting the prose draft" do
     turn_result = run_prose_turn()
 

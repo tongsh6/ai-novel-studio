@@ -41,6 +41,32 @@ defmodule NovelApplication.ActionValidator do
     end
   end
 
+  @doc """
+  Bind the selected findings to the actual current pending entry. Historical
+  review bytes establish provenance, not continuing permission to revise a
+  candidate after its identity, eligibility or contents have changed.
+  The caller supplies the current work-wide pending projection.
+  """
+  def select_current_quality_findings(%AuthorActionInput{} = input, source, pending, session_id)
+      when is_list(pending) and is_binary(session_id) do
+    with {:ok, selection} <- select_quality_findings(input, source),
+         [entry] <- Enum.filter(pending, &(source_field(&1, :artifact_id) == input.target_ref)),
+         true <- source_field(entry, :source_session_id) == session_id,
+         true <- source_field(entry, :source_turn_ref) == input.source_turn_ref,
+         true <- ProseQualityService.revisable_review_target?(entry),
+         true <- ProseQualityService.reviewed_source_matches?(source, entry),
+         {body, _scenes} <- ProseQualityService.prose_input(source_field(entry, :payload)),
+         true <- body == selection.body do
+      {:ok, %{selection | entry: entry, body: body}}
+    else
+      {:error, _} = error -> error
+      _ -> {:error, :quality_revision_target_not_current}
+    end
+  end
+
+  def select_current_quality_findings(_input, _source, _pending, _session_id),
+    do: {:error, :quality_revision_target_not_current}
+
   defp check_quality_selection(%{action_type: "revise_from_findings"} = input, source, action) do
     case select_quality_findings(input, source, action) do
       {:ok, _selection} -> :ok
@@ -58,8 +84,8 @@ defmodule NovelApplication.ActionValidator do
          true <- ProseQualityService.reviewed_source_matches?(source, entry),
          {:ok, selected} <- exact_findings(all, offered, input.payload),
          {body, _scenes} <- ProseQualityService.prose_input(source_field(entry, :payload)),
-         true <- bound_evidence?(selected, body) do
-      {:ok, %{entry: entry, body: body, findings: selected}}
+         {:ok, bound} <- bind_selected_evidence(selected, body) do
+      {:ok, %{entry: entry, body: body, findings: bound}}
     else
       _ ->
         {:error,
@@ -108,12 +134,20 @@ defmodule NovelApplication.ActionValidator do
 
   defp valid_ids?(_refs), do: false
 
-  defp bound_evidence?(findings, body) do
+  defp bind_selected_evidence(findings, body) do
     index = ProseEvidence.index(body)
 
-    Enum.all?(findings, fn finding ->
-      match?({:ok, _}, ProseEvidence.bind_finding(RequestIR.json_value(finding), body, index, []))
+    findings
+    |> Enum.reduce_while({:ok, []}, fn finding, {:ok, acc} ->
+      case ProseEvidence.bind_finding(RequestIR.json_value(finding), body, index, []) do
+        {:ok, bound} -> {:cont, {:ok, [bound | acc]}}
+        {:error, _} = error -> {:halt, error}
+      end
     end)
+    |> case do
+      {:ok, bound} -> {:ok, Enum.reverse(bound)}
+      error -> error
+    end
   end
 
   defp check_candidate_purpose(%{action_type: "choose_candidate"} = input, source) do
