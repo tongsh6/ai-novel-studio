@@ -1282,6 +1282,7 @@ defmodule NovelApplication.AgentRunServer do
     common =
       state
       |> apply_run_patch(Map.get(result, :run_patch))
+      |> maybe_emit_accepted_plan(Map.get(result, :plan_decision))
       |> maybe_mark_step_completed(step)
       |> add_observations(observations)
       |> add_pending_artifacts(artifact_refs)
@@ -1865,6 +1866,12 @@ defmodule NovelApplication.AgentRunServer do
       "本轮运行遇到内部错误，已安全停止。没有创建待采纳内容，也没有写入作品事实。你可以重试，或继续对话。"
     end
   end
+
+  # The accepted plan and its author-visible event share the result transaction.
+  defp maybe_emit_accepted_plan(state, %AgentNextStepDecision{} = decision),
+    do: emit_plan_event(state, state, decision)
+
+  defp maybe_emit_accepted_plan(state, _decision), do: state
 
   defp maybe_emit_loop_decision(state, %AgentNextStepDecision{} = decision) do
     emit(
@@ -3348,7 +3355,11 @@ defmodule NovelApplication.AgentRunServer do
 
   defp plan_steps(%AgentRun{} = run, stage, cursor) do
     steps = plan_steps_from_plan(run.plan)
-    active_index = active_plan_step_index(cursor, steps, stage)
+
+    active_index =
+      if run.profile_ref == "judgment_loop_v1",
+        do: nil,
+        else: active_plan_step_index(cursor, steps, stage)
 
     steps
     |> Enum.with_index()

@@ -129,7 +129,7 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
     assert state.run.status == :awaiting_author
     assert state.run.goal.version == 1
     assert state.run.pending_artifact_refs == []
-    assert state.run.consumed_budget.provider_calls == 2
+    assert state.run.consumed_budget.provider_calls == 3
     assert state.run.consumed_budget.replans == 0
 
     assert Enum.map(state.stage_state.judgment_explorations, & &1.tool) ==
@@ -144,7 +144,7 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
           block.type == "tool_call",
           do: block.name
 
-    assert calls == ["agent_plan_draft", "ask_author"]
+    assert calls == ["agent_plan_draft", "judgment_decision", "judgment_decision", "ask_author"]
     assert {:ok, ir} = NovelApplication.AuthoringTranscript.to_request_ir(transcript)
     assert {:ok, []} = RequestIR.pending_call_ids(ir)
     refute_receive {:b31_plan_event, :run_failed, _}

@@ -1225,9 +1225,10 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
     end
   end
 
-  defp current_plan(%AgentRun{plan: nil}), do: nil
+  @doc "Project the existing persisted plan without granting any step execution."
+  def current_plan(%AgentRun{plan: nil}), do: nil
 
-  defp current_plan(%AgentRun{} = run) do
+  def current_plan(%AgentRun{} = run) do
     %{
       plan_ref: run.plan_ref || map_get(run.plan, :plan_id),
       plan_version: run.plan_version || map_get(run.plan, :version),
@@ -1235,6 +1236,22 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
       steps: Enum.map(plan_steps(run.plan), &plan_step_summary/1)
     }
   end
+
+  @doc "Only a nonempty plan belonging to the current goal is active."
+  def current_goal_plan(%AgentRun{} = run) do
+    case current_plan(run) do
+      %{goal_version: version, steps: [_ | _]} = plan
+      when version == run.goal.version ->
+        if map_get(run.plan, :run_ref) == run.run_id and
+             map_get(run.plan, :version) == run.plan_version,
+           do: plan
+
+      _ ->
+        nil
+    end
+  end
+
+  def current_goal_plan(_run), do: nil
 
   defp plan_step_summary(step) when is_map(step) do
     %{

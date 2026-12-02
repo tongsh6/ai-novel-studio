@@ -574,101 +574,30 @@ defmodule NovelApplication.DialoguePlanningService do
 
   defp continuation_unread(_continuation), do: ""
 
-  # ── 计划内联执行：接受前与执行边界复用同一当前 Scope 读取资格 ──
-  # M17：内联执行纯只读计划的探索步，观察写入 stage_state 后回到判断循环收束
-  # （下一轮判断给最终作者可见结论/必要提问）。不切 profile、不产生 turn_result。
-  defp execute_planned_explorations(judgment, steps, run, sequence, snapshot) do
-    explorations = judgment_explorations(judgment_stage_state(snapshot))
-    budget = ExplorationPolicy.budget(run, explorations)
-
-    with {:ok, request} <- NovelApplication.AuthoringTranscript.to_request_ir(judgment.transcript),
-         options = [
-           exploration_budget: budget,
-           explore: budget.open?,
-           explore_tools: ExplorationPolicy.allowed_tools(budget)
-         ],
-         options =
-           Keyword.put(
-             options,
-             :exploration_budget,
-             ExplorationPolicy.request_budget(options, request)
-           ),
-         :ok <- ExplorationPolicy.validate_inline_plan(judgment.plan_result.plan, options),
-         :ok <-
-           NovelApplication.AgentRunBudget.admit_tools(
-             snapshot,
-             inline_exploration_actions(steps, sequence)
-           ) do
-      work_id = run.work_id
-      log_judgment_decided(judgment, "judgment_plan_inline_explore", 0)
-
-      planned =
-        steps
-        |> Enum.with_index(1)
-        |> Enum.map(fn {step, index} ->
-          tool = map_get(step, :target_tool_ref)
-          query = map_get(step, :exploration_query) || ""
-          observation = run_inline_exploration(work_id, run, tool, query)
-
-          # 每次实际读只构造一个既有 AgentObservation；计划序位给同 run/step 内的
-          # 确定性 ID 后缀，source_ref 沿用工具/步并区分计划序位。
-          exploration_observation(
-            run,
-            sequence,
-            snapshot,
-            observation,
-            "explore:#{tool}:plan:#{sequence}:#{index}",
-            "judgment_plan_#{index}"
-          )
-        end)
-
-      {agent_observations, observations} = Enum.unzip(planned)
-
-      plan = judgment.plan_result.plan
-      planned_run = %{run | plan_ref: plan.plan_id, plan_version: plan.version}
-      step = judgment_agent_step(run, sequence, "按模型计划完成只读检索（#{length(observations)} 步）")
-
-      transcript =
-        Enum.reduce(agent_observations, judgment.transcript, fn observation, transcript ->
-          result = %{
-            step: step,
-            observations: [observation]
-          }
-
-          {:ok, recorded} =
-            AuthoringSession.record_exploration_result(
-              {:ok, result},
-              planned_run,
-              %{stage_state: %{judgment_transcript: transcript}}
-            )
-
-          AuthoringSession.transcript(recorded)
-        end)
-
+  # Acceptance of a model plan does not admit any of its proposed operations.
+  # Store the actual plan and its author narrative with the completed response.
+  defp accept_read_plan(judgment, plan, meta, run, sequence) do
+    with {:ok, decision} <-
+           AgentNextStepDecision.new(%{
+             decision_id: "and_#{run.run_id}_#{sequence}_plan",
+             run_ref: run.run_id,
+             sequence: sequence,
+             decision_type: :execute_step,
+             target_tool_ref: "agent_plan_draft",
+             summary: meta.summary,
+             narrative_source: meta.author_narrative_source,
+             reason_codes: meta.reason_codes,
+             confidence: meta.confidence
+           }) do
       {:ok,
        %{
-         step: step,
-         observations: agent_observations,
-         stage_state: %{
-           judgment_explorations: explorations ++ observations,
-           judgment_transcript: transcript
-         },
+         step: judgment_agent_step(run, sequence, "已接收规划方案"),
+         run_patch: %{plan: plan, plan_ref: plan.plan_id, plan_version: plan.version},
+         plan_decision: decision,
          provider_call_count: judgment.provider_call_count,
-         progress_signature:
-           Enum.map(observations, &ExplorationPolicy.progress_signature(run, &1))
+         progress_signature: "#{run.run_id}:plan:#{run.goal.version}:#{judgment.tool_call_id}"
        }}
-    else
-      {:error, reason} -> {:error, reason, %{judgment_transcript: judgment.transcript}}
     end
-  end
-
-  defp inline_exploration_actions(steps, sequence) do
-    steps
-    |> Enum.with_index(1)
-    |> Enum.map(fn {step, index} ->
-      tool = map_get(step, :target_tool_ref)
-      %{ref: "explore:#{tool}:plan:#{sequence}:#{index}", tool_name: tool}
-    end)
   end
 
   defp run_inline_exploration(work_id, run, tool, query) do
@@ -1302,13 +1231,13 @@ defmodule NovelApplication.DialoguePlanningService do
        ),
        do: finalize_judgment_reply(judgment, run, sequence, input, context, :awaiting_author)
 
-  # 单次模型计划已经在 JudgmentProtocol 校验并闭合，派发只消费该结果。
-  # 纯只读步骤在判断循环完成真实读取后回到模型收束；创作步骤仍逐步过执行门。
-  defp dispatch_judgment(%{action: "plan"} = judgment, run, sequence, input, _context, snapshot) do
+  # Read-only plans are advisory and accepted in the main run. Mixed-plan
+  # takeover is migrated together with candidate continuation in the next D4-2 checkpoint.
+  defp dispatch_judgment(%{action: "plan"} = judgment, run, sequence, input, _context, _snapshot) do
     with {:ok, plan, inline_meta} <- selected_judgment_plan(run, :judgment_plan, judgment) do
       case ExplorationPolicy.inline_plan_steps(plan) do
-        steps when is_list(steps) and steps != [] ->
-          execute_planned_explorations(judgment, steps, run, sequence, snapshot)
+        [_ | _] ->
+          accept_read_plan(judgment, plan, inline_meta, run, sequence)
 
         _ ->
           judgment_switch_payload(

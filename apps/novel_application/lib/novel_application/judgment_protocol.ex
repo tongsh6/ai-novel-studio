@@ -350,6 +350,14 @@ defmodule NovelApplication.JudgmentProtocol do
     end
   end
 
+  defp profile_tool_available?("agent_plan_draft", input) do
+    is_nil(
+      NovelApplication.AgenticPlanDraftPlanner.current_goal_plan(
+        get_in(input, [:options, :plan_run])
+      )
+    )
+  end
+
   defp profile_tool_available?("plot_outline", input),
     do: creation_available?("plot_outline", input)
 
@@ -617,6 +625,9 @@ defmodule NovelApplication.JudgmentProtocol do
   defp correction_content({:planning_mission_invalid, reason}),
     do:
       "规划使命未通过校验（#{inspect(reason)}）。只引用当前 mission_inputs 的真实依据，使用 planning_mission 的 author_reasoning，不另写 content。"
+
+  defp correction_content(:plan_already_drafted),
+    do: "当前目标已有已接收计划，请依据实际观察选择下一行动，而不是重复起草计划。"
 
   defp correction_content(:planning_prepared),
     do: "当前规划材料已准备。使用本轮开放的 planning_mission 或 plot_outline，不重复请求执行准备。"
@@ -1135,7 +1146,15 @@ defmodule NovelApplication.JudgmentProtocol do
       Keyword.get(options, :quality_revision)
     )
     |> put_quality_feedback_scope(Keyword.get(options, :quality_feedback))
+    |> put_current_plan_scope(run)
     |> AuthoringOperation.runtime_scope(run)
+  end
+
+  defp put_current_plan_scope(scope, run) do
+    case NovelApplication.AgenticPlanDraftPlanner.current_goal_plan(run) do
+      nil -> scope
+      plan -> put_in(scope, [:operation, :current_plan], plan)
+    end
   end
 
   defp put_quality_action_scope(scope, nil, _grant), do: scope
@@ -1599,12 +1618,17 @@ defmodule NovelApplication.JudgmentProtocol do
       {call, run} ->
         result = Map.put(judgment.provider_result, :tool_calls, [call])
 
-        with {:ok, plan, meta} <-
+        with nil <- NovelApplication.AgenticPlanDraftPlanner.current_goal_plan(run),
+             {:ok, plan, meta} <-
                NovelApplication.AgenticPlanDraftPlanner.plan_from_result(run, result,
                  proposal: get_in(input, [:options, :plan_proposal])
                ),
-             :ok <- ExplorationPolicy.validate_inline_plan(plan, Map.get(input, :options, [])),
-             do: {:ok, %{judgment | plan_result: %{plan: plan, meta: meta}}}
+             :ok <- ExplorationPolicy.validate_inline_plan(plan, Map.get(input, :options, [])) do
+          {:ok, %{judgment | plan_result: %{plan: plan, meta: meta}}}
+        else
+          %{} -> {:error, :plan_already_drafted}
+          error -> error
+        end
     end
   end
 

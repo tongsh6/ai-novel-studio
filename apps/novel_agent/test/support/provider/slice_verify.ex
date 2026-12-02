@@ -742,7 +742,23 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
         ]
       )
     else
-      regular_judgment_result(material, ir)
+      case scope_operation(ir)["current_plan"] do
+        %{"steps" => steps} ->
+          Result.new("", nil, tool_calls: plan_exhaust_read_calls(steps))
+
+        _ ->
+          regular_judgment_result(material, ir)
+      end
+    end
+  end
+
+  defp plan_exhaust_read_calls(steps) do
+    for %{"target_tool_ref" => tool, "exploration_query" => query} <- steps,
+        is_binary(query) do
+      %{
+        name: "judgment_decision",
+        arguments: %{action: "explore", explore_request: %{tool: tool, query: query}}
+      }
     end
   end
 

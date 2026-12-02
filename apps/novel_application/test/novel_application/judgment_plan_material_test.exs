@@ -3,10 +3,8 @@ defmodule NovelApplication.JudgmentPlanMaterialTest do
 
   import NovelApplication.TestAgenticLoopFixtures,
     only: [
-      run_until_turn_result: 3,
       scripted_judgment_execution: 1,
       drain_prompt_maps: 1,
-      observation_blocks: 1,
       long_prose: 3,
       seed_chapter_with_prose: 1
     ]
@@ -29,7 +27,118 @@ defmodule NovelApplication.JudgmentPlanMaterialTest do
 
   @first_page_anchor "开篇锚点：陈九斤在这个雨夜第一次数错了灯。"
   @long_tail_anchor "长章末页独有锚点：第七枚手印在灯焰里落定。"
-  test "reordered read-only plans with the same actual observations stop for no progress" do
+  test "D4-2 主 Agent 接收只读计划后自主选择读取，不把计划当执行命令" do
+    {:ok, work} = WorkService.create(%{title: "只读计划不是授权"})
+    {:ok, session} = WorkSessionRepo.ensure_active_for_work(work.id)
+    parent = self()
+    {:ok, calls} = Agent.start_link(fn -> 0 end)
+    text = "先制定核对方案，然后只读当前作品档案并解释结果，不修改作品。"
+
+    step = %{
+      "step_id" => "read-profile",
+      "kind" => "explore",
+      "description" => "读取当前作品档案",
+      "success_criteria" => ["真实档案已读"],
+      "target_tool_ref" => "archive_read",
+      "exploration_query" => "profile"
+    }
+
+    execution =
+      scripted_judgment_execution(fn request ->
+        send(parent, {:main_plan_request, request})
+
+        case Agent.get_and_update(calls, &{&1, &1 + 1}) do
+          0 ->
+            {:plan,
+             %{
+               "plan" => %{"steps" => [step]},
+               "author_reasoning" => "我先核对作品档案。",
+               "reason_codes" => ["agent_plan_drafted"],
+               "confidence" => 0.9
+             }}
+
+          1 ->
+            {:decision,
+             %{
+               "action" => "explore",
+               "explore_request" => %{"tool" => "archive_read", "query" => "profile"}
+             }}
+
+          2 ->
+            {:narrative, "已核对作品档案，未修改作品。"}
+
+          _ ->
+            flunk("unexpected extra plan request")
+        end
+      end)
+
+    assert {:ok, spec} =
+             DialoguePlanningService.plan_agent_run(
+               %{
+                 text: text,
+                 workspace_id: work.id,
+                 work_id: work.id,
+                 session_id: session.id,
+                 turn_id: "turn-native-read-plan",
+                 interaction_store: &NovelPersistence.InteractionLifecycle.call/2
+               },
+               NovelPersistence.WorkspaceContext.context_fetcher_with_query(),
+               execution
+             )
+
+    assert {:ok, run_id} =
+             AgentRunService.start_bounded(
+               NovelApplication.TestAgentEventRelay.observe(spec.run_attrs, fn event ->
+                 send(parent, {:main_plan_event, event.event_type, event})
+               end),
+               next_step_planner: spec.next_step_planner,
+               interaction_input: spec.interaction_input,
+               interaction_store: spec.interaction_store
+             )
+
+    NovelApplication.TestAgentRunCleanup.register_run(run_id)
+    assert_receive {:main_plan_request, first}, 5_000
+    assert_receive {:main_plan_request, read}, 5_000
+    assert RequestIR.visible_observations(read) == []
+    plan = TestProviderPrompt.scope_content(read)["operation"]["current_plan"]
+    assert is_map(plan)
+    assert plan["plan_version"] == 1
+    assert plan["goal_version"] == 1
+    assert plan["steps"] |> Enum.map(& &1["step_id"]) == ["read-profile"]
+    assert_receive {:main_plan_request, final}, 5_000
+    assert [observation] = RequestIR.visible_observations(final)
+    assert observation.content["tool"] == "archive_read"
+    assert observation.content["query"] == "profile"
+
+    for request <- [first, read, final] do
+      assert request.system == first.system
+      assert request.run.run_id == run_id
+      assert request.run.profile_ref == "judgment_loop_v1"
+      assert TestProviderPrompt.author_text(request) == text
+    end
+
+    assert_receive {:main_plan_event, :plan_drafted, event}, 5_000
+    assert event.payload.author_narrative == "我先核对作品档案。"
+    assert event.payload.plan_ref == plan["plan_ref"]
+    assert event.payload.plan_steps |> Enum.map(& &1.status) == ["pending"]
+    assert_receive {:main_plan_event, :run_completed, _}, 5_000
+    assert {:ok, state} = AgentRunService.state(run_id)
+    assert state.run.profile_ref == "judgment_loop_v1"
+    assert state.run.plan.plan_id == plan["plan_ref"]
+    assert state.run.plan.goal_version == state.run.goal.version
+    assert state.run.consumed_budget.provider_calls == 3
+    assert state.run.consumed_budget.tool_calls == 1
+    assert state.run.pending_artifact_refs == []
+    assert state.final_turn_result.assistant_message.text == "已核对作品档案，未修改作品。"
+
+    assert {:ok, transcript} =
+             AuthoringTranscript.to_request_ir(state.stage_state.judgment_transcript)
+
+    assert {:ok, []} = RequestIR.pending_call_ids(transcript)
+    refute_receive {:main_plan_request, _}, 20
+  end
+
+  test "reordered actual read groups after an accepted plan stop for no progress" do
     {:ok, work} = WorkService.create(%{title: "repeated read plan"})
     {:ok, session} = WorkSessionRepo.ensure_active_for_work(work.id)
     parent = self()
@@ -52,13 +161,18 @@ defmodule NovelApplication.JudgmentPlanMaterialTest do
             }
           end)
 
-        {:plan,
-         %{
-           "plan" => %{"steps" => steps},
-           "author_reasoning" => "核对已有档案。",
-           "reason_codes" => ["agent_plan_drafted"],
-           "confidence" => 0.9
-         }}
+        if is_nil(TestProviderPrompt.scope_content(prompt)["operation"]["current_plan"]) do
+          {:plan,
+           %{
+             "plan" => %{"steps" => steps},
+             "author_reasoning" => "核对已有档案。",
+             "reason_codes" => ["agent_plan_drafted"],
+             "confidence" => 0.9
+           }}
+        else
+          {:decisions,
+           Enum.map(steps, &read_decision(&1["target_tool_ref"], &1["exploration_query"]))}
+        end
       end)
 
     assert {:ok, spec} =
@@ -100,13 +214,14 @@ defmodule NovelApplication.JudgmentPlanMaterialTest do
     assert state.run.consumed_budget.tool_calls == 4
     assert state.run.pending_artifact_refs == []
     assert_receive {:batch_decision, 0}
+    assert_receive {:batch_decision, 0}
     assert_receive {:batch_decision, 2}
     refute_receive {:batch_decision, _}, 30
   end
 
-  # ── M17：纯只读计划在判断循环内联执行后收束 ─────────────────
+  # M17：真实读取与续页来自主 Agent 独立调用，不能由计划自动执行。
 
-  test "M17 只读计划内联执行后回到判断收束，产生最终作者可见结论" do
+  test "M17 只读计划后自主读取并续页，产生最终作者可见结论" do
     {work_id, chapter_ref} =
       seed_chapter_with_prose(long_prose(7000, @first_page_anchor, @long_tail_anchor))
 
@@ -144,26 +259,44 @@ defmodule NovelApplication.JudgmentPlanMaterialTest do
         provider
       )
 
-    {:ok, run} = AgentRun.new(spec.run_attrs)
-    {snapshot, result} = run_until_turn_result(spec, run, 16)
+    parent = self()
 
-    assert result.turn_result.assistant_message.text =~ "两份候选的真实差异"
-    assert result.turn_result.assistant_message.text =~ @long_tail_anchor
-    # 检查实际执行结果，内联只读计划不切到 judgment_plan profile。
-    refute Enum.any?(
-             snapshot.step_results,
-             &(get_in(&1, [:run_patch, :profile_ref]) == "judgment_plan_v1")
-           )
+    assert {:ok, run_id} =
+             AgentRunService.start_bounded(
+               NovelApplication.TestAgentEventRelay.observe(spec.run_attrs, fn event ->
+                 send(parent, {:m17_event, event.event_type, event})
+               end),
+               next_step_planner: spec.next_step_planner,
+               interaction_input: spec.interaction_input
+             )
 
-    # 两次计划分别消耗普通读取和真实续读；后续请求只接收已执行的应用材料。
-    assert [initial_prompt, continuation_prompt, final_prompt] = drain_prompt_maps([])
+    NovelApplication.TestAgentRunCleanup.register_run(run_id)
+    assert_receive {:m17_event, :run_completed, _}, 5_000
+    assert {:ok, state} = AgentRunService.state(run_id)
+    assert state.run.profile_ref == "judgment_loop_v1"
+    assert state.final_turn_result.assistant_message.text =~ "两份候选的真实差异"
+    assert state.final_turn_result.assistant_message.text =~ @long_tail_anchor
+
+    assert [initial_prompt, plan_prompt, continuation_prompt, final_prompt] =
+             drain_prompt_maps([])
+
     assert RequestIR.visible_observations(initial_prompt) == []
-    assert observation_blocks(continuation_prompt) == []
-    assert observation_blocks(final_prompt) == []
+    assert RequestIR.visible_observations(plan_prompt) == []
 
+    for prompt <- [plan_prompt, continuation_prompt, final_prompt] do
+      assert prompt.system == initial_prompt.system
+      assert prompt.run.run_id == run_id
+      assert prompt.run.profile_ref == "judgment_loop_v1"
+
+      assert TestProviderPrompt.author_text(prompt) ==
+               TestProviderPrompt.author_text(initial_prompt)
+    end
+
+    assert state.run.consumed_budget.tool_calls == 3
+    assert state.run.consumed_budget.provider_calls == 4
     first_leaves = RequestIR.visible_observations(continuation_prompt)
     assert Enum.map(first_leaves, & &1.content["tool"]) == ["archive_read", "chapter_read"]
-    assert Enum.all?(first_leaves, &(&1.provenance == "application"))
+    assert Enum.all?(first_leaves, &(&1.type == "observation" and &1.status == "ok"))
     first_page = List.last(first_leaves)
 
     continuation_budget =
@@ -184,96 +317,77 @@ defmodule NovelApplication.JudgmentPlanMaterialTest do
              "total" => 7000
            }
 
-    continuation_blocks = Enum.flat_map(continuation_prompt.messages, & &1.blocks)
-    assert [first_plan_call] = Enum.filter(continuation_blocks, &(&1.type == "tool_call"))
-    assert first_plan_call.name == "agent_plan_draft"
-    first_plan_call_id = first_plan_call.call_id
+    blocks = Enum.flat_map(final_prompt.messages, & &1.blocks)
 
-    assert [
-             %{
-               call_id: ^first_plan_call_id,
-               status: "passed",
-               reason_code: "agent_plan_validated"
-             }
-           ] =
-             Enum.filter(continuation_blocks, &(&1.type == "validation_result"))
+    assert [plan_call, archive_call, first_read_call, next_read_call] =
+             Enum.filter(blocks, &(&1.type == "tool_call"))
 
-    assert [archive_step, chapter_step] = first_plan_call.arguments["plan"]["steps"]
-    assert archive_step["target_tool_ref"] == "archive_read"
-    assert chapter_step["target_tool_ref"] == "chapter_read"
+    assert plan_call.name == "agent_plan_draft"
+    plan_call_id = plan_call.call_id
 
-    assert Jason.decode!(chapter_step["exploration_query"]) == %{
+    assert [%{call_id: ^plan_call_id, status: "passed", reason_code: "agent_plan_validated"}] =
+             Enum.filter(blocks, &(&1.type == "validation_result"))
+
+    assert Enum.map([archive_call, first_read_call, next_read_call], & &1.name) ==
+             List.duplicate("judgment_decision", 3)
+
+    assert Enum.map([archive_call, first_read_call, next_read_call], & &1.arguments["action"]) ==
+             List.duplicate("explore", 3)
+
+    assert archive_call.arguments["explore_request"] == %{
+             "tool" => "archive_read",
+             "query" => "profile"
+           }
+
+    assert first_read_call.arguments["explore_request"]["tool"] == "chapter_read"
+
+    assert Jason.decode!(first_read_call.arguments["explore_request"]["query"]) == %{
              "chapter_ref" => chapter_ref,
              "offset" => 0
            }
 
-    blocks = Enum.flat_map(final_prompt.messages, & &1.blocks)
-    assert [^first_plan_call, second_plan_call] = Enum.filter(blocks, &(&1.type == "tool_call"))
-    assert second_plan_call.name == "agent_plan_draft"
-    second_plan_call_id = second_plan_call.call_id
-    refute second_plan_call_id == first_plan_call_id
+    assert next_read_call.arguments["explore_request"]["tool"] == "chapter_read"
 
-    assert [
-             %{
-               call_id: ^first_plan_call_id,
-               status: "passed",
-               reason_code: "agent_plan_validated"
-             },
-             %{
-               call_id: ^second_plan_call_id,
-               status: "passed",
-               reason_code: "agent_plan_validated"
-             }
-           ] = Enum.filter(blocks, &(&1.type == "validation_result"))
-
-    assert [continuation_step] = second_plan_call.arguments["plan"]["steps"]
-    assert continuation_step["target_tool_ref"] == "chapter_read"
-
-    assert Jason.decode!(continuation_step["exploration_query"]) == %{
+    assert Jason.decode!(next_read_call.arguments["explore_request"]["query"]) == %{
              "chapter_ref" => first_page.coverage["chapter_ref"],
              "offset" => first_page.next_offset
            }
 
-    scopes =
-      for %{type: "scope", content: %{"operation" => %{"role" => "planned_exploration"}} = scope} <-
-            blocks,
-          do: scope
-
     leaves = RequestIR.visible_observations(final_prompt)
     assert length(leaves) == 3
     assert Enum.take(leaves, 2) == first_leaves
-    assert length(scopes) == 3
-    assert Enum.all?(leaves, &(&1.provenance == "application"))
-    refute Enum.any?(leaves, &Map.has_key?(&1, :call_id))
+    assert Enum.all?(leaves, &(&1.type == "observation" and &1.status == "ok"))
 
-    # 材料身份来自同一次实际执行；操作步必须和真实 AgentObservation 的所属运行步一致。
-    planned_actors =
-      Enum.filter(snapshot.observations, &String.starts_with?(&1.source_ref, "explore:"))
+    tool_observations =
+      for %{role: "tool", provenance: "tool_result", blocks: tool_blocks} <- final_prompt.messages,
+          %{type: "observation"} = block <- tool_blocks,
+          do: block
 
-    assert length(planned_actors) == length(leaves)
+    assert tool_observations == leaves
+
+    assert Enum.map(leaves, & &1.call_id) ==
+             Enum.map([archive_call, first_read_call, next_read_call], & &1.call_id)
+
+    assert {:ok, []} = RequestIR.pending_call_ids(final_prompt)
+
+    actors = Enum.filter(state.observations, &String.starts_with?(&1.source_ref, "explore:"))
+    assert length(actors) == length(leaves)
 
     assert Enum.map(leaves, & &1.content["observation_ref"]) ==
-             Enum.map(planned_actors, &"observation:#{&1.observation_id}")
+             Enum.map(actors, &"observation:#{&1.observation_id}")
 
-    assert Enum.map(scopes, & &1["operation"]["observation_ref"]) ==
-             Enum.map(planned_actors, & &1.observation_id)
+    assert Enum.map(actors, & &1.source_ref) ==
+             Enum.map(leaves, &"explore:#{&1.call_id}")
 
-    assert Enum.map(scopes, & &1["operation"]["step_ref"]) ==
-             Enum.map(planned_actors, & &1.step_ref)
-
-    assert Enum.map(scopes, & &1["operation"]["plan_call_id"]) ==
-             [first_plan_call_id, first_plan_call_id, second_plan_call_id]
-
-    [archive_actor, first_page_actor, last_page_actor] = planned_actors
+    [archive_actor, first_page_actor, last_page_actor] = actors
     assert archive_actor.step_ref == first_page_actor.step_ref
     refute last_page_actor.step_ref == first_page_actor.step_ref
-
     leaf_refs = Enum.map(leaves, & &1.content["observation_ref"])
     assert length(Enum.uniq(leaf_refs)) == length(leaf_refs)
 
-    # 同章两页各自保留真实范围、原文与版本；叶子自身是版本/范围真源。
+    # 两页的真实范围、原文与版本不能在主循环切换中丢失。
     raw_chapters =
-      Enum.filter(snapshot.stage_state.judgment_explorations, &(&1.tool == "chapter_read"))
+      Enum.filter(state.stage_state.judgment_explorations, &(&1.tool == "chapter_read"))
 
     chapter_leaves = Enum.filter(leaves, &(&1.content["tool"] == "chapter_read"))
     assert length(chapter_leaves) == 2
@@ -295,19 +409,25 @@ defmodule NovelApplication.JudgmentPlanMaterialTest do
     assert page1_leaf.content["summary"] =~ @first_page_anchor
     assert page2_leaf.content["summary"] =~ @long_tail_anchor
 
-    # 已执行计划材料沿既有 Base 来源登记，不冒充原生工具 Observation。
-    assert final_prompt.refs.observation_refs == []
     assert Enum.all?(chapter_leaves, &(chapter_ref in &1.source_refs))
-    assert chapter_ref in final_prompt.refs.base_refs
+
+    assert {:ok, transcript} =
+             AuthoringTranscript.to_request_ir(state.stage_state.judgment_transcript)
+
+    assert {:ok, []} = RequestIR.pending_call_ids(transcript)
   end
 
-  # M17：首计划只读 archive 与章首页；第二计划依据实际 next_offset 续读，最后收束。
+  defp read_decision(tool, query),
+    do: %{"action" => "explore", "explore_request" => %{"tool" => tool, "query" => query}}
+
+  # M17：先接受计划，随后模型选择两项实际读取，再根据真实下一页位置续读。
   defp planned_reads_then_reply_execution(test_pid, chapter_ref) do
     scripted_judgment_execution(fn prompt ->
       send(test_pid, {:prompt_map, prompt})
 
-      case RequestIR.visible_observations(prompt) do
-        [] ->
+      case {RequestIR.visible_observations(prompt),
+            TestProviderPrompt.scope_content(prompt)["operation"]["current_plan"]} do
+        {[], nil} ->
           {:plan,
            %{
              "plan" => %{
@@ -335,39 +455,26 @@ defmodule NovelApplication.JudgmentPlanMaterialTest do
              "confidence" => 0.9
            }}
 
-        [
-          %{content: %{"tool" => "archive_read"}},
-          %{content: %{"tool" => "chapter_read"}, next_offset: offset, coverage: coverage}
-        ]
-        when is_integer(offset) and offset > 0 ->
-          {:plan,
-           %{
-             "plan" => %{
-               "steps" => [
-                 %{
-                   "step_id" => "s3",
-                   "kind" => "explore",
-                   "description" => "按已读章页给出的下一位置续读。",
-                   "success_criteria" => ["chapter_read"],
-                   "target_tool_ref" => "chapter_read",
-                   "exploration_query" =>
-                     Jason.encode!(%{
-                       chapter_ref: Map.fetch!(coverage, "chapter_ref"),
-                       offset: offset
-                     })
-                 }
-               ]
-             },
-             "author_reasoning" => "首页之后仍有未读正文，读完同章下一页再给比较建议。",
-             "reason_codes" => ["agent_plan_drafted"],
-             "confidence" => 0.9
-           }}
+        {[], %{"steps" => steps}} ->
+          {:decisions,
+           Enum.map(steps, &read_decision(&1["target_tool_ref"], &1["exploration_query"]))}
 
-        [
-          %{content: %{"tool" => "archive_read"}},
-          %{content: %{"tool" => "chapter_read"}},
-          %{content: %{"tool" => "chapter_read"} = content, next_offset: nil}
-        ] ->
+        {[
+           %{content: %{"tool" => "archive_read"}},
+           %{content: %{"tool" => "chapter_read"}, next_offset: offset, coverage: coverage}
+         ], _}
+        when is_integer(offset) and offset > 0 ->
+          {:decision,
+           read_decision(
+             "chapter_read",
+             Jason.encode!(%{chapter_ref: Map.fetch!(coverage, "chapter_ref"), offset: offset})
+           )}
+
+        {[
+           %{content: %{"tool" => "archive_read"}},
+           %{content: %{"tool" => "chapter_read"}},
+           %{content: %{"tool" => "chapter_read"} = content, next_offset: nil}
+         ], _} ->
           assert content["summary"] =~ @long_tail_anchor
 
           {:narrative,
