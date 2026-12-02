@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { pressKey, readJson, sleep, textOf, typeText } from "./lib/native_ui/driver.mjs";
+import { pressKey, readJson, sleep, textOf } from "./lib/native_ui/driver.mjs";
 import {
   NativeScenarioHarness,
   ROOT,
@@ -175,22 +175,11 @@ async function answerAuthorQuestion(label, body, question) {
       return;
     }
   }
-  const nodes = harness.dumpNodes();
-  const entry = findButtonByText(nodes, (value) => value.includes("回复此问题") || value.includes("回复"));
-  if (!entry) throw new Error(`author_question_reply_entry_not_found:${label}`);
-  harness.safeClick(entry, `${label}:reply-entry`);
-  await sleep(900);
-  const textarea = harness.dumpNodes().find((node) => node.role === "AXTextArea");
-  if (!textarea) throw new Error(`author_question_textarea_not_found:${label}`);
-  harness.safeClick(textarea, `${label}:reply-textarea`);
-  await sleep(250);
   const reply =
     "先按你当前实际可见的材料回答；记忆里的设定如果没有出现在本次请求里，就先按需查一下记忆；查不到就如实说未知，不要编造。";
-  typeText(harness.APP, reply);
-  await sleep(400);
-  const send = findButtonByText(harness.dumpNodes(), (value) => value === "发送回复");
-  if (!send) throw new Error(`author_question_send_button_not_found:${label}`);
-  harness.safeClick(send, `${label}:send-reply`);
+  await harness.rawSubmitAuthorText(reply, `${label}:reply-composer`, {
+    composerLabel: "回答当前问题", sendLabel: "回答并继续",
+  });
   questionEvents.push({ label, at: nowIso(), question: question.question, response_kind: "free_text", reply });
   writeJson("author_question_events.json", questionEvents);
   await sleep(800);

@@ -166,7 +166,7 @@ function speakerMarker(nodes, node) {
 }
 
 function conversationEndMarker(node) {
-  if (node?.role === "AXTextField" || node?.role === "AXCheckBox") return true;
+  if (["AXTextField", "AXTextArea", "AXCheckBox"].includes(node?.role)) return true;
   return node?.role === "AXButton" && nodeText(node) === "发送";
 }
 

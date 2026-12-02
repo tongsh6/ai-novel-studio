@@ -894,12 +894,26 @@ test("ensureWorkSelected 菜单失败当场抛 work_not_selected，不重试", a
   );
 });
 
+test("新讨论提交按钮必须归属当前普通主输入区，而不是问题面板", () => {
+  const harness = Object.create(NativeScenarioHarness.prototype);
+  const composer = { path: "0/0/2", role: "AXTextArea", desc: "输入你的想法、问题或指令..." };
+  const navigate = { path: "0/0/1/0", role: "AXButton", title: "开始新讨论" };
+  const submit = { path: "0/0/3", role: "AXButton", title: "开始新讨论", enabled: false };
+  assert.equal(harness.findSendButton([navigate, composer, submit]), submit);
+  assert.equal(harness.findSendButton([navigate, composer]), null);
+  assert.equal(harness.findSendButton([navigate, { ...composer, desc: "回答当前问题" }, submit]), null);
+  assert.equal(harness.findSendButton([composer, submit, { ...submit, path: "0/0/4" }]), null);
+  assert.equal(harness.findSendButton([composer, { ...composer, path: "0/0/5" }, submit]), null);
+  const ordinary = { ...submit, title: "发送" };
+  assert.equal(harness.findSendButton([composer, ordinary]), ordinary);
+});
+
 test("rawSubmitAuthorText 只做可见输入/回读/点击，旧 rawTypeAndSend 仍组合 wire 轮询", async (t) => {
   const { dir, harness } = makeHarness({});
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const calls = [];
   let value = "";
-  const composer = { path: "0/1", role: "AXTextField", desc: "输入", enabled: true, frame: [0, 0, 10, 10] };
+  const composer = { path: "0/1", role: "AXTextArea", desc: "输入你的想法、问题或指令...", enabled: true, frame: [0, 0, 10, 10] };
   harness.checkSupervisor = () => {};
   harness.dumpNodes = () => [{ ...composer, value }];
   harness.findComposer = () => ({ ...composer, value });

@@ -18,6 +18,7 @@ import {
   sleep,
   textOf,
   typeText,
+  isMainComposer,
   writeAX,
   Step,
 } from "./lib/native_ui/driver.mjs";
@@ -304,7 +305,7 @@ function visibleWorkTitle(nodes) {
 }
 
 function findComposer(nodes) {
-  return nodes.find((node) => node.role === "AXTextField" && String(node.desc ?? "").includes("输入")) ?? null;
+  return nodes.find((node) => isMainComposer(node)) ?? null;
 }
 
 async function rawLaunchApp() {

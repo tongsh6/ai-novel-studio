@@ -23,6 +23,8 @@ import {
   sleep,
   textOf,
   typeText,
+  isMainComposer,
+  composerExpectation,
   writeAX,
 } from "./lib/native_ui/driver.mjs";
 import { flatText, writeUiComplete } from "./lib/native_ui/workbench.mjs";
@@ -286,7 +288,7 @@ async function pollWorkbench(timeoutMs, label) {
   return pollAx(
     (_text, nodes) =>
       nodes.some((node) => node.role === "AXWebArea") &&
-      nodes.some((node) => node.role === "AXTextField" && String(node.desc ?? "").includes("输入")) &&
+      nodes.some((node) => isMainComposer(node)) &&
       nodes.some((node) => node.role === "AXButton" && node.title === "发送"),
     timeoutMs,
     label,
@@ -487,7 +489,7 @@ async function restartApp(label) {
 
 // ── 输入/发送/回合 ──────────────────────────────────────────────────────────
 function findComposer(nodes) {
-  return nodes.find((node) => node.role === "AXTextField" && String(node.desc ?? "").includes("输入")) ?? null;
+  return nodes.find((node) => isMainComposer(node)) ?? null;
 }
 
 function readClipboard() {
@@ -786,7 +788,7 @@ async function closeReadingMode(label) {
     const button = nodes.find((node) => node.role === "AXButton" && node.title === "返回工作台");
     if (!button) throw new Error("reading_back_button_not_found");
     safeClick(button, `${label}:back`);
-    return pollAx((_text, current) => current.some((node) => node.role === "AXTextField" && String(node.desc ?? "").includes("输入")), 30_000, `${label}:workbench`);
+    return pollAx((_text, current) => current.some((node) => isMainComposer(node)), 30_000, `${label}:workbench`);
   });
 }
 
@@ -1069,14 +1071,13 @@ async function runBlueprintScenario() {
 const AUTHOR_QUESTION_REPLY_DEFAULT = "按当前卷的章节顺序按真实 seq 理顺编号，内容与标题文本不动";
 const authorQuestionEvents = [];
 
-const AUTHOR_QUESTION_CONTROL = /^(回复此问题|自行补充|发送回复|取消|关闭|为什么)$/u;
+const AUTHOR_QUESTION_CONTROL = /^(开始新讨论|放弃此问题|回答并继续|取消|关闭|为什么)$/u;
 
 function findQuestionGroup(nodes) {
-  const group = nodes.find(
-    (node) => node.role === "AXGroup" && (node.title === "回复此问题" || String(node.value ?? "") === "回复此问题"),
-  );
-  if (group) return group;
-  return nodes.find((node) => node.role === "AXButton" && (node.title === "回复此问题" || String(node.value ?? "") === "回复此问题")) ?? null;
+  return nodes.find(
+    (node) => node.role === "AXGroup" &&
+      [node.title, node.desc, node.value].includes("回答当前问题"),
+  ) ?? null;
 }
 
 function groupDescendantButtons(nodes, group) {
@@ -1098,7 +1099,7 @@ function questionTextBefore(nodes, group) {
     const node = nodes[i];
     if (node.role === "AXStaticText") {
       const value = String(node.value ?? node.title ?? "").trim();
-      if (value && !/^(AI|你|回复此问题)$/u.test(value)) texts.push(value);
+      if (value && !/^(AI|你|回答当前问题)$/u.test(value)) texts.push(value);
     }
   }
   return texts.slice(-2).join(" / ");
@@ -1110,37 +1111,20 @@ function questionAwaiting(nodes) {
 }
 
 function findFreeTextReplyComposer(nodes) {
-  return (
-    nodes.find(
-      (node) =>
-        node.role === "AXTextField" &&
-        !/输入你的想法、问题或指令/u.test(String(node.desc ?? "")) &&
-        /补充|回复|问题/u.test(String(node.desc ?? "")),
-    ) ??
-    nodes.find((node) => node.role === "AXTextField" && !/输入你的想法、问题或指令/u.test(String(node.desc ?? ""))) ??
-    null
-  );
+  return nodes.find((node) => isMainComposer(node, "回答当前问题")) ?? null;
 }
 
 // 真实模型向作者提问时像作者一样应答：选项按钮取第一个（推荐项）；无选项时用作者默认
-// 决策在“回复此问题”输入框作答。每次作答后等待问题态清除；≤2 次；不 cancel、不重发原指令。
+// 决策在当前主输入区的“回答当前问题”语义下作答。每次作答后等待问题态清除；≤2 次；不 cancel、不重发原指令。
 async function settleAuthorQuestions(label) {
   let answered = 0;
   for (let attempt = 1; attempt <= 2; attempt += 1) {
-    let nodes = dumpNodes();
+    const nodes = dumpNodes();
     if (!questionAwaiting(nodes)) return answered;
-    let group = findQuestionGroup(nodes);
+    const group = findQuestionGroup(nodes);
     if (!group) return answered;
     const questionText = questionTextBefore(nodes, group);
-    const collapsed = group.role !== "AXGroup";
     const event = await runStep("maintenance", `author_question:${label}:${attempt}`, async () => {
-      if (collapsed) {
-        safeClick(group, `${label}:expand-question:${attempt}`);
-        await sleep(900);
-        nodes = dumpNodes();
-        group = findQuestionGroup(nodes);
-        if (!group) throw new Error(`author_question_group_not_found:${label}`);
-      }
       const startedAt = nowIso();
       const buttons = groupDescendantButtons(nodes, group);
       const option = buttons.find((node) => !AUTHOR_QUESTION_CONTROL.test(String(node.title ?? "")));
@@ -1151,37 +1135,18 @@ async function settleAuthorQuestions(label) {
         replyText = optionLabel;
         safeClick(option, `${label}:option:${attempt}`);
       } else {
-        const replyButton = buttons.find((node) => String(node.title ?? "") === "回复此问题") ?? group;
-        safeClick(replyButton, `${label}:reply-entry:${attempt}`);
-        await sleep(900);
-        let replyNodes = dumpNodes();
-        let composer = findFreeTextReplyComposer(replyNodes);
-        if (!composer) {
-          const supplement = replyNodes.find(
-            (node) => node.role === "AXButton" && String(node.title ?? "") === "自行补充",
-          );
-          if (supplement) {
-            safeClick(supplement, `${label}:supplement:${attempt}`);
-            await sleep(900);
-            replyNodes = dumpNodes();
-            composer = findFreeTextReplyComposer(replyNodes);
-          }
-        }
+        const composer = findFreeTextReplyComposer(dumpNodes());
         if (!composer) throw new Error(`author_question_free_text_ui_not_found:${label}`);
         safeClick(composer, `${label}:question-composer:${attempt}`);
         await sleep(250);
-        typeText(APP, AUTHOR_QUESTION_REPLY_DEFAULT);
+        typeText(APP, AUTHOR_QUESTION_REPLY_DEFAULT, composerExpectation(composer));
         await sleep(500);
-        const sendNodes = dumpNodes();
-        const sendReply = sendNodes.find(
-          (node) =>
-            node.role === "AXButton" &&
-            (String(node.title ?? "") === "发送回复" ||
-              String(node.value ?? "") === "发送回复" ||
-              /^发送/u.test(String(node.title ?? ""))),
+        const sendReply = dumpNodes().find(
+          (node) => node.role === "AXButton" &&
+            [node.title, node.value].includes("回答并继续") && node.enabled !== false,
         );
-        if (sendReply) safeClick(sendReply, `${label}:send-reply:${attempt}`);
-        else pressKey(APP, "return");
+        if (!sendReply) throw new Error(`author_question_send_button_not_found:${label}`);
+        safeClick(sendReply, `${label}:send-reply:${attempt}`);
       }
       const action = await pollWire(
         (wire) =>

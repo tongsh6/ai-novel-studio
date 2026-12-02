@@ -9,7 +9,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { pressKey, readJson, sleep, textOf, typeText } from "./lib/native_ui/driver.mjs";
+import { pressKey, readJson, sleep, textOf } from "./lib/native_ui/driver.mjs";
 import {
   NativeScenarioHarness,
   ROOT,
@@ -189,23 +189,10 @@ async function rawRespondToAuthorQuestion(label, body, question, scenario = null
     harness.safeClick(button, `${label}:author-choice`);
     chosenLabel = recommended.label;
   } else {
-    const nodes = harness.dumpNodes();
-    const entry =
-      (choiceAction ? findButtonByText(nodes, (value) => value === choiceAction.label) : null) ??
-      findButtonByText(nodes, (value) => value.includes("回复此问题"));
-    if (!entry) throw new Error(`author_question_reply_entry_not_found:${label}`);
-    harness.safeClick(entry, `${label}:reply-entry`);
-    await sleep(900);
-    const textarea = harness.dumpNodes().find((node) => node.role === "AXTextArea");
-    if (!textarea) throw new Error(`author_question_textarea_not_found:${label}`);
-    harness.safeClick(textarea, `${label}:reply-textarea`);
-    await sleep(250);
     replyText = scenario ? supplementFor(scenario) : authorQuestionDefault();
-    typeText(harness.APP, replyText);
-    await sleep(500);
-    const sendButton = findButtonByText(harness.dumpNodes(), (value) => value === "发送回复");
-    if (!sendButton) throw new Error(`author_question_send_button_not_found:${label}`);
-    harness.safeClick(sendButton, `${label}:send-reply`);
+    await harness.rawSubmitAuthorText(replyText, `${label}:reply-composer`, {
+      composerLabel: "回答当前问题", sendLabel: "回答并继续",
+    });
   }
 
   const action = await harness.pollWire(
@@ -324,32 +311,10 @@ async function respondToRunPause(label, scenario, state, pauseEvent, turnId) {
   }
 
   const supplement = supplementFor(scenario);
-  const nodes = harness.dumpNodes();
-  // 运行暂停面板（真实 UI）：AXTextField title「调整当前任务」+ AXButton「发送调整」
-  // （输入文本后按钮启用）。整段已在调用方 runStep("maintenance") 内，内部只用 raw 操作。
-  const panelField =
-    nodes.find(
-      (node) =>
-        node.role === "AXTextField" &&
-        /调整当前任务|回复或补充|补充方向/.test(String(node.title ?? node.desc ?? node.value ?? "")),
-    ) ??
-    nodes.find(
-      (node) =>
-        node.role === "AXTextField" &&
-        !/输入/.test(String(node.desc ?? "")) &&
-        !/输入/.test(String(node.title ?? "")),
-    );
-  if (!panelField) {
-    throw new Error(`run_pause_panel_input_not_found:${label}:status=${state?.status ?? "unknown"}`);
-  }
   const responseKind = "run_pause_panel";
-  harness.safeClick(panelField, `${label}:pause-field`);
-  await sleep(300);
-  typeText(harness.APP, supplement);
-  await sleep(600);
-  const send = findButtonByText(harness.dumpNodes(), (value) => value === "发送调整");
-  if (!send) throw new Error(`run_pause_send_button_not_found:${label}`);
-  harness.safeClick(send, `${label}:send-pause-adjust`);
+  await harness.rawSubmitAuthorText(supplement, `${label}:pause-field`, {
+    composerLabel: "调整当前任务", sendLabel: "发送调整",
+  });
   harness.log.push({ op: "run_pause_panel_send", label, chars: supplement.length });
 
   await harness.pollWire(

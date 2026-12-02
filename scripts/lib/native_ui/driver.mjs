@@ -13,6 +13,7 @@ import {
   bindTarget,
   buildTarget,
   composerExpectation,
+  isMainComposer,
   probeObservation,
   relaunchTarget,
 } from "./input_target.mjs";
@@ -74,7 +75,7 @@ function swiftResolve(target) {
   return cuaJson(["resolve", JSON.stringify(target)]);
 }
 
-export { bindTarget, buildTarget, composerExpectation, relaunchTarget };
+export { bindTarget, buildTarget, composerExpectation, isMainComposer, relaunchTarget };
 
 // 只读的目标解析：未运行返回 null；路径/多义/进程变化抛错，不退回名字匹配。
 export function targetResolution(target) {
@@ -201,7 +202,7 @@ export function screenshot(nameOrTarget, filePath) {
 }
 
 // 默认只要求当前焦点仍是可编辑文本框；rawTypeAndSend 传具体 composer path 做精确绑定。
-const GENERIC_TEXT_FOCUS = { role: "AXTextField" };
+const GENERIC_TEXT_FOCUS = { role: "AXTextArea" };
 
 export function typeText(target, text, expectedFocus = GENERIC_TEXT_FOCUS) {
   return inputBoundary(target).type(text, expectedFocus);

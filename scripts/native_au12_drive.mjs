@@ -7,7 +7,7 @@
 // 用法：node scripts/native_au12_drive.mjs <batch-run-dir>
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { readJson, sleep, pressKey } from "./lib/native_ui/driver.mjs";
+import { readJson, sleep, pressKey, isMainComposer } from "./lib/native_ui/driver.mjs";
 import {
   NativeScenarioHarness,
   ROOT,
@@ -80,7 +80,7 @@ async function run() {
     }
     await harness.pollAx(
       (text, nodes) => text.includes("新讨论：编辑并发送后才会开始") &&
-        nodes.some((node) => node.role === "AXTextField" && node.value === config.user_text) &&
+        nodes.some((node) => isMainComposer(node) && node.value === config.user_text) &&
         harness.findButton(nodes, "开始新讨论")?.enabled !== false &&
         Boolean(harness.findButton(nodes, "开始新讨论")),
       30_000,

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { NativeScenarioHarness, frameBody, frameEvent, isVisibleNode } from "./lib/native_ui/scenario_driver.mjs";
-import { sleep } from "./lib/native_ui/driver.mjs";
+import { sleep, isMainComposer, composerExpectation } from "./lib/native_ui/driver.mjs";
 import { nativeOutboxPath } from "./lib/native_ui/workbench.mjs";
 import { requestIdentity, requestReplies } from "./lib/native_ui/scenario_evidence.mjs";
 
@@ -32,8 +32,7 @@ function named(nodes, role, title, { enabled = true } = {}) {
   return matches[0] ?? null;
 }
 const button = (nodes, name, options) => named(nodes, "AXButton", name, options);
-const answerField = nodes => nodes.find(n => n.role === "AXTextField" &&
-  String(n.desc ?? "").includes("回答当前问题") && isVisibleNode(n));
+const answerField = nodes => nodes.find(n => isMainComposer(n, "回答当前问题") && isVisibleNode(n));
 const received = r => r.direction === "received" && !r.dropped;
 const topic = () => "workspace:" + workId;
 const scoped = r => r.frame?.[2] === topic();
@@ -44,8 +43,11 @@ function goalLabel(state) {
 }
 async function newDiscussion(label) {
   const nodes = h.dumpNodes();
-  const leave = button(nodes, "开始新讨论");
-  if (leave) h.safeClick(leave, label + ":explicit_new_discussion");
+  if (answerField(nodes)) {
+    const leave = button(nodes, "开始新讨论");
+    assert(leave, "question composer must expose the new discussion action");
+    h.safeClick(leave, label + ":explicit_new_discussion");
+  }
   await h.pollAx((text, items) => text.includes("同步已连接") &&
     h.findComposer(items) && h.findSendButton(items) && !answerField(items), 20000, label + ":new_discussion");
 }
@@ -119,7 +121,7 @@ async function blankReply() {
     const nodes = h.dumpNodes(), field = answerField(nodes);
     assert(field);
     assert.equal(button(nodes,"回答并继续",{enabled:false})?.enabled, false);
-    const expected = {role:"AXTextField", path:field.path, desc_contains:"回答当前问题"};
+    const expected = composerExpectation(field);
     const input = h.ensureInput();
     input.activate();
     input.focus(field.path, expected);

@@ -29,7 +29,7 @@ import {
   relaunchTarget,
   targetResolution,
 } from "./driver.mjs";
-import { OwnershipError } from "./input_target.mjs";
+import { OwnershipError, isMainComposer } from "./input_target.mjs";
 import { cleanupNativeApp } from "../native_app_ownership.mjs";
 import { sha256, shaFile } from "./scenario_evidence.mjs";
 import { writeUiComplete } from "./workbench.mjs";
@@ -497,15 +497,21 @@ export class NativeScenarioHarness {
   }
 
   findComposer(nodes) {
-    return (
-      nodes.find(
-        (node) => node.role === "AXTextField" && String(node.desc ?? "").includes("输入"),
-      ) ?? null
-    );
+    const matches = nodes.filter((node) => isMainComposer(node));
+    return matches.length === 1 ? matches[0] : null;
   }
 
   findSendButton(nodes) {
-    return this.findButton(nodes, "发送");
+    // Both labels are current product semantics. Do not click the equally named
+    // navigation action in a question panel; the submit control owns this composer row.
+    const composer = this.findComposer(nodes);
+    if (!composer?.path) return null;
+    const parent = composer.path.slice(0, composer.path.lastIndexOf("/"));
+    const matches = nodes.filter((node) => node.role === "AXButton" &&
+      ["发送", "开始新讨论"].some((label) => node.title === label || node.value === label) &&
+      typeof node.path === "string" &&
+      node.path.slice(0, node.path.lastIndexOf("/")) === parent);
+    return matches.length === 1 ? matches[0] : null;
   }
 
   // 真实启动入口：只 open 本批精确 app_path。测试覆盖该方法以验证启动观测的
@@ -600,7 +606,7 @@ export class NativeScenarioHarness {
       (_text, nodes) =>
         nodes.some((node) => node.role === "AXWebArea") &&
         nodes.some(
-          (node) => node.role === "AXTextField" && String(node.desc ?? "").includes("输入"),
+          (node) => isMainComposer(node),
         ) &&
         nodes.some((node) => node.role === "AXButton" && node.title === "发送"),
       timeoutMs,
@@ -803,8 +809,7 @@ export class NativeScenarioHarness {
     const startedAt = this.nowIso();
     const selectComposer = (nodes) => {
       if (composerLabel === null) return this.findComposer(nodes);
-      const matches = nodes.filter(node => node.role === "AXTextField" &&
-        String(node.desc ?? "").includes(composerLabel) && isVisibleNode(node));
+      const matches = nodes.filter(node => isMainComposer(node, composerLabel) && isVisibleNode(node));
       if (matches.length !== 1) throw new Error(`composer_identity_ambiguous:${label}`);
       return matches[0];
     };

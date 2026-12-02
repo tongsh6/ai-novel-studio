@@ -399,7 +399,7 @@ function sendButtonDisabledInDump(dumpText) {
 function composerDisabledInDump(dumpText) {
   const line = String(dumpText ?? "")
     .split("\n")
-    .find((entry) => entry.includes("AXTextField") && entry.includes("输入"));
+    .find((entry) => entry.includes("AXTextArea") && entry.includes("输入你的想法、问题或指令..."));
   return line ? line.includes("disabled=true") : null;
 }
 

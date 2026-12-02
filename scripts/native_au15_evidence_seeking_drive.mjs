@@ -14,7 +14,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { clickAt, pressKey, readJson, scrollAt, scrollToPath, sleep, textOf, typeText } from "./lib/native_ui/driver.mjs";
+import { clickAt, pressKey, readJson, scrollAt, scrollToPath, sleep, textOf } from "./lib/native_ui/driver.mjs";
 import {
   NativeScenarioHarness,
   ROOT,
@@ -600,22 +600,11 @@ async function answerAuthorQuestion(label, body, question) {
       return;
     }
   }
-  const nodes = harness.dumpNodes();
-  const entry = findButtonByText(nodes, (value) => value.includes("回复此问题") || value.includes("回复"));
-  if (!entry) throw new Error(`author_question_reply_entry_not_found:${label}`);
-  harness.safeClick(entry, `${label}:reply-entry`);
-  await sleep(900);
-  const textarea = harness.dumpNodes().find((node) => node.role === "AXTextArea");
-  if (!textarea) throw new Error(`author_question_textarea_not_found:${label}`);
-  harness.safeClick(textarea, `${label}:reply-textarea`);
-  await sleep(250);
   const reply =
     "按当前作品事实继续；缺什么先查作品文件里的正文，不要编造，也不要停下来问我。";
-  typeText(harness.APP, reply);
-  await sleep(400);
-  const send = findButtonByText(harness.dumpNodes(), (value) => value === "发送回复");
-  if (!send) throw new Error(`author_question_send_button_not_found:${label}`);
-  harness.safeClick(send, `${label}:send-reply`);
+  await harness.rawSubmitAuthorText(reply, `${label}:reply-composer`, {
+    composerLabel: "回答当前问题", sendLabel: "回答并继续",
+  });
   questionEvents.push({
     label,
     at: nowIso(),
@@ -630,22 +619,10 @@ async function answerAuthorQuestion(label, body, question) {
 
 // AgentRun 暂停（真实 UI「调整当前任务 / 发送调整」面板）时的作者默认补充。
 async function supplementPausedRun(spec, label, state) {
-  const nodes = harness.dumpNodes();
-  const field =
-    nodes.find(
-      (node) =>
-        node.role === "AXTextField" &&
-        /调整当前任务|回复或补充|补充方向/.test(String(node.title ?? node.desc ?? node.value ?? "")),
-    ) ?? null;
-  if (!field) throw new Error(`run_pause_panel_not_found:${label}`);
-  harness.safeClick(field, `${label}:run-pause-field`);
-  await sleep(250);
   const reply = supplementForRun(spec);
-  typeText(harness.APP, reply);
-  await sleep(400);
-  const send = findButtonByText(harness.dumpNodes(), (value) => value === "发送调整" || value.includes("发送调整"));
-  if (!send) throw new Error(`run_pause_send_button_not_found:${label}`);
-  harness.safeClick(send, `${label}:run-pause-send`);
+  await harness.rawSubmitAuthorText(reply, `${label}:run-pause-field`, {
+    composerLabel: "调整当前任务", sendLabel: "发送调整",
+  });
   questionEvents.push({
     label,
     at: nowIso(),

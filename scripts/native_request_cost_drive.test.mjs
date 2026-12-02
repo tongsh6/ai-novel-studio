@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { NativeScenarioHarness } from "./lib/native_ui/scenario_driver.mjs";
+import { isMainComposer } from "./lib/native_ui/input_target.mjs";
 import { createAxObservation } from "./lib/native_ui/scenario_evidence.mjs";
 import {
   buildTurnPlan,
@@ -71,7 +72,7 @@ function fakeHarness({ outcomes, newDiscussion = true, answerModeAfterCompleted 
   const inputNodes = () => {
     if (state.inputMode === "ordinary") {
       return [
-        { path: `${AX_CONTAINER}/900`, role: "AXTextField", title: "", desc: "输入你的想法、问题或指令..." },
+        { path: `${AX_CONTAINER}/900`, role: "AXTextArea", title: "", desc: "输入你的想法、问题或指令..." },
         { path: `${AX_CONTAINER}/901`, role: "AXButton", title: "发送", value: "" },
       ];
     }
@@ -160,7 +161,7 @@ function fakeHarness({ outcomes, newDiscussion = true, answerModeAfterCompleted 
     },
     tryPollAx: async () => (newDiscussion ? { text: text(), nodes: allNodes() } : null),
     findComposer: (nodes) =>
-      nodes.find((node) => node.role === "AXTextField" && String(node.desc ?? "").includes("输入")) ?? null,
+      nodes.find((node) => isMainComposer(node)) ?? null,
     findSendButton: (nodes) => nodes.find((node) => node.role === "AXButton" && node.title === "发送") ?? null,
     findButton: (nodes, title) => {
       if (title !== "开始新讨论") return null;
@@ -877,7 +878,7 @@ function contractHarness({ axpressFails = false } = {}) {
   const container = "0/0/0/0/0";
   const ordinary = () => [
     { path: "0", role: "AXWindow" },
-    { path: `${container}/900`, role: "AXTextField", title: "", desc: "输入你的想法、问题或指令..." },
+    { path: `${container}/900`, role: "AXTextArea", title: "", desc: "输入你的想法、问题或指令..." },
     { path: `${container}/901`, role: "AXButton", title: "发送", value: "" },
   ];
   const completed = () => [
@@ -1041,18 +1042,18 @@ test("input_mode facts：没有窗口节点时 window=false；只有 composer �
   assert.equal(inputModeFacts(harness, [{ path: "0/0", role: "AXButton", title: "发送" }]).window, false);
   const nodes = [
     { path: "0", role: "AXWindow" },
-    { path: "0/0/0/0/0/900", role: "AXTextField", title: "", desc: "输入你的想法、问题或指令..." },
+    { path: "0/0/0/0/0/900", role: "AXTextArea", title: "", desc: "输入你的想法、问题或指令..." },
   ];
   const facts = inputModeFacts(harness, nodes);
   assert.equal(facts.window, true);
   assert.equal(facts.ordinary, false);
-  assert.equal(facts.composer.role, "AXTextField");
+  assert.equal(facts.composer.role, "AXTextArea");
   assert.equal(facts.composer.desc, "输入你的想法、问题或指令...");
   assert.equal(facts.composer.title, "");
   assert.equal(facts.send, null);
   assert.equal(inputModeFacts(harness, [
     { path: "0", role: "AXWindow" },
-    { path: "0/1", role: "AXTextField", desc: "输入", title: "输入框" },
+    { path: "0/1", role: "AXTextArea", desc: "输入你的想法、问题或指令...", title: "" },
     { path: "0/2", role: "AXButton", title: "发送" },
   ]).send.title, "发送");
 });

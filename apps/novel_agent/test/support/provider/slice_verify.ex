@@ -953,37 +953,33 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
           nil
         )
 
-      # B37 CP5 deterministic fixture：作者对 author_question options 的回复
-      # （保留悬念）→ 继续写第01章正文，供 dry-run 断言「1 次回复→prose 候选→采纳」。
-      # 只服务该测试路径；旧分支优先级不变。
+      # 问题选项的字面不是章节授权；按同一 run 的原始目标区分讨论与明确章目标。
       String.contains?(input, "保留悬念") ->
-        judgment_author_question_choice_prose_result(prompt_text)
+        judgment_author_question_choice_result(ir, input)
 
       true ->
         regular_judgment_result(prompt_text, ir)
     end
   end
 
-  defp judgment_author_question_choice_prose_result(_prompt_text) do
-    chapter = "第01章：底层灵气账单"
+  defp judgment_author_question_choice_result(%RequestIR{} = ir, input) do
+    original_goal = TestProviderPrompt.author_text(ir, ir.run[:parent_turn_ref])
 
-    Result.new(
-      "按你选择的“保留悬念”继续写#{chapter}正文。",
-      nil,
-      tool_calls: [
-        %{
-          "id" => "call_judgment_decision",
-          "name" => "judgment_decision",
-          "arguments" => %{
-            "action" => "execute",
-            "capability" => "prose_writing",
-            "authoring_intent" => "continuation",
-            "requested_chapter_raw" => "第01章",
-            "dialogue_goal" => "按作者选择继续写#{chapter}正文，保持结尾保留悬念；细节由你定，不要问我。"
-          }
-        }
-      ]
-    )
+    case named_chapter_token(original_goal) do
+      nil ->
+        judgment_author_question_choice_reply(input)
+
+      token ->
+        {name, args} = fixture_chapter_prose(ir, input, token)
+        Result.new("", nil, tool_calls: [%{name: name, arguments: args}])
+    end
+  end
+
+  defp judgment_author_question_choice_result(_ir, input),
+    do: judgment_author_question_choice_reply(input)
+
+  defp judgment_author_question_choice_reply(input) do
+    Result.new("已明确结尾方向：#{input}。接下来按这个方向构思，暂不生成章节正文。", nil)
   end
 
   # ── B34 CP1/CP2 真实语料意图 fixture ────────────────────────────────────────

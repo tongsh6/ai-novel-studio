@@ -10,6 +10,7 @@ import {
   bindTarget,
   buildTarget,
   composerExpectation,
+  isMainComposer,
   inputEvent,
   normalizePath,
   operationResultFacts,
@@ -270,12 +271,17 @@ test("bindTarget 比对 bundle 身份，不只看 executable 路径", () => {
   );
 });
 
-test("composerExpectation 固定可编辑角色/路径/描述约束", () => {
-  assert.deepEqual(composerExpectation({ path: "0/3", role: "AXTextField", desc: "输入" }), {
-    role: "AXTextField",
-    path: "0/3",
-    desc_contains: "输入",
-  });
+test("主输入框必须是可见语义确定的多行控件；不接受旧单行或编辑对话框", () => {
+  for (const desc of ["输入你的想法、问题或指令...", "调整当前任务", "回答当前问题"]) {
+    const node = { path: "0/3", role: "AXTextArea", desc };
+    assert(isMainComposer(node, desc));
+    assert.deepEqual(composerExpectation(node), {
+      role: "AXTextArea", path: "0/3", desc_contains: desc,
+    });
+    assert(!isMainComposer({ ...node, role: "AXTextField" }, desc));
+    assert.throws(() => composerExpectation({ ...node, role: "AXTextField" }), /composer_identity_invalid/);
+  }
+  assert.throws(() => composerExpectation({ path: "0/3", role: "AXTextArea", desc: "编辑候选正文" }), /composer_identity_invalid/);
   assert.throws(() => composerExpectation(null), /composer_missing/);
 });
 

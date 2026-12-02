@@ -309,12 +309,22 @@ export function splitUtf16Chunks(text, maxUnits = 16) {
   return chunks;
 }
 
+// 主输入区的三种可见语义来自现行工作台；不要把编辑对话框或其他文本区当成主输入。
+const COMPOSER_LABELS = new Set(["输入你的想法、问题或指令...", "调整当前任务", "回答当前问题"]);
+
+export function isMainComposer(node, label = "输入你的想法、问题或指令...") {
+  return node?.role === "AXTextArea" && COMPOSER_LABELS.has(label) && node.desc === label;
+}
+
 export function composerExpectation(node) {
   if (!node || typeof node !== "object") throw new OwnershipError("composer_missing");
+  if (!isMainComposer(node, node.desc) || !node.path) {
+    throw new OwnershipError("composer_identity_invalid");
+  }
   return {
-    role: "AXTextField",
+    role: "AXTextArea",
     path: node.path,
-    desc_contains: "输入",
+    desc_contains: node.desc,
   };
 }
 

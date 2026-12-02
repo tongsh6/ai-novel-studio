@@ -101,6 +101,15 @@ beforeEach(() => {
   state.history = false;
 });
 describe("WorkspaceChat author-visible semantic ownership", () => {
+  it("uses one multiline composer for author goals rather than a clipped single-line field", () => {
+    const html = render([]);
+    const composers =
+      html.match(/<textarea(?=[^>]*aria-label="输入你的想法、问题或指令\.\.\.")[^>]*>/g) ?? [];
+    expect(composers).toHaveLength(1);
+    expect(composers[0]).toContain('rows="3"');
+    expect(html).not.toMatch(/<input(?=[^>]*placeholder="输入你的想法、问题或指令\.\.\.")[^>]*>/);
+  });
+
   it.each([false, true])(
     "names the actual conversation region without changing source text, history=%s",
     (history) => {

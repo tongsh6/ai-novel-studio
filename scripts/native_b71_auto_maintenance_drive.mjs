@@ -12,7 +12,7 @@ import {
 } from "./lib/native_ui/scenario_driver.mjs";
 import { all, dbPath, frameEvent, logs, withDb, write } from "./lib/native_ui/scenario_evidence.mjs";
 import { actionAck } from "./lib/native_ui/authoring_pending_evidence.mjs";
-import { typeText } from "./lib/native_ui/driver.mjs";
+import { isMainComposer, composerExpectation, typeText } from "./lib/native_ui/driver.mjs";
 import { BACKEND_RESTART_LABEL, requestBackendRestart } from "./native_ui_wait.mjs";
 import { readConfig, readAutoMaintenanceInputs } from "./lib/native_ui/authoring_capture_evidence.mjs";
 import { readAutoMaintenanceDbFacts, scanAuthorVisibleFiles, verifyMaintenanceFailureFacts, freezeSummaryAdmission } from "./lib/native_ui/authoring_auto_maintenance_evidence.mjs";
@@ -191,15 +191,14 @@ async function answerQuestion(runId, expected, answer, { choice = null } = {}) {
   if (choice !== null) {
     await visibleClick("answer_choice", (text) => text === choice || text.endsWith("：" + choice));
   } else {
-    const fields = nodes.filter((node) => node.role === "AXTextField" && isVisibleNode(node) &&
-      values(node).some((text) => text.includes("回答当前问题")));
+    const fields = nodes.filter((node) => isMainComposer(node, "回答当前问题") && isVisibleNode(node));
     assert.equal(fields.length, 1, "answer_composer_missing_or_ambiguous");
     assert(!fields[0].value || fields[0].value.trim() === "", "answer_composer_not_empty");
     await harness.runStep("input", "frozen_answer_text", async () => {
       harness.safeClick(fields[0], FLOW_LABEL + ":answer_composer");
-      typeText(harness.APP, answer.text);
+      typeText(harness.APP, answer.text, composerExpectation(fields[0]));
       await harness.pollAx((_text, current) => current.some((node) =>
-        node.role === "AXTextField" && node.value === answer.text), 10_000, FLOW_LABEL + ":answer_exact_text");
+        isMainComposer(node, "回答当前问题") && node.value === answer.text), 10_000, FLOW_LABEL + ":answer_exact_text");
     });
     await visibleClick("回答并继续");
   }

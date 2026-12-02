@@ -1833,15 +1833,36 @@ defmodule NovelAgent.Provider.SliceVerifyB34AuthorIntentFixtureTest do
     refute Map.has_key?(hd(adopted.tool_calls).arguments, "author_reasoning")
   end
 
-  test "B37 CP5：author_question options 回复“保留悬念”→ prose_writing 续写第01章" do
-    assert {:ok, result} = complete("保留悬念")
+  test "问题回复不从选项字面猜测章节，明确章节的原目标先读取真实目录" do
+    for {goal, answer} <- [
+          {"结尾有两个方向，先让我选择。", "保留悬念"},
+          {"结尾有两个方向，先让我选择。", "结尾有希望，也保留悬念。"},
+          {"第02章结尾有两个方向，先让我选择。", "保留悬念"}
+        ] do
+      ir =
+        NovelTest.TestRequestIR.ir(
+          [
+            NovelTest.TestRequestIR.base("本次你承担创作判断器的角色。"),
+            NovelTest.TestRequestIR.author(goal, "author_turn:initial"),
+            NovelTest.TestRequestIR.scope(%{operation: %{}}),
+            NovelTest.TestRequestIR.author(answer, "author_turn:reply")
+          ],
+          run: %{run_id: "test-run", parent_turn_ref: "author_turn:initial"},
+          tools: Enum.map(["judgment_decision", "prose_writing"], &NovelTest.TestRequestIR.tool/1)
+        )
 
-    assert [%{"name" => "judgment_decision", "arguments" => args}] = result.tool_calls
-    assert args["action"] == "execute"
-    assert args["capability"] == "prose_writing"
-    assert args["dialogue_goal"] =~ "第01章"
-    assert result.content =~ "保留悬念"
-    refute Map.has_key?(args, "author_reasoning")
+      assert {:ok, result} = SliceVerify.complete(nil, nil, ir, %InferenceParams{})
+
+      if String.starts_with?(goal, "第02章") do
+        assert [%{name: "judgment_decision", arguments: args}] = result.tool_calls
+        assert args.action == "explore"
+        assert args.explore_request == %{tool: "archive_read", query: "chapters"}
+      else
+        assert result.tool_calls == []
+        assert result.content =~ "保留悬念"
+        refute result.content =~ "第01章"
+      end
+    end
   end
 
   test "真实语料 delegation/chitchat_noise：不自动执行/采纳，零写入" do

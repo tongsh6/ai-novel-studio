@@ -1400,7 +1400,7 @@ export function WorkspaceChat() {
 
   const socketRef = useRef<ReturnType<typeof createSocket> | null>(null);
   const chatAreaRef = useRef<HTMLDivElement>(null);
-  const mainInputRef = useRef<HTMLInputElement | null>(null);
+  const mainInputRef = useRef<HTMLTextAreaElement | null>(null);
   const chatPinnedToBottomRef = useRef(true);
   const chatMessageCountRef = useRef(0);
   const resumeRestoredTranscriptRef = useRef(false);
@@ -3442,7 +3442,7 @@ export function WorkspaceChat() {
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
       e.preventDefault();
       if (!canSubmitMainInput) return;
       void handleSend();
@@ -5998,16 +5998,16 @@ export function WorkspaceChat() {
                       onSelectRun={(runId) => setFocusedAgentRunId(runId)}
                     />
                   )}
-                  <input
+                  <textarea
                     ref={mainInputRef}
-                    type="text"
+                    rows={3}
                     className={styles.inputBox}
                     aria-label={
                       inputMode.mode === "answer_question"
                         ? WORKBENCH.authorQuestionAnswerModeLabel
                         : inputMode.mode === "steer"
                           ? WORKBENCH.agentRunWorkspaceInputLabel
-                          : undefined
+                          : WORKBENCH.inputPlaceholder
                     }
                     value={inputText}
                     onChange={(e) => {

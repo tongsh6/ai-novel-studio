@@ -181,7 +181,7 @@ function fixtureData() {
     empty_ax:"blank-empty.ax.json",whitespace_ax:"blank-whitespace.ax.json" };
   const blankNodes = value => [
     {role:"AXButton",title:"回答并继续",enabled:false,frame:[1,1,100,30]},
-    {role:"AXTextField",desc:"回答当前问题",value,enabled:true,frame:[1,1,100,30]},
+    {role:"AXTextArea",desc:"回答当前问题",value,enabled:true,frame:[1,1,100,30]},
   ];
   return {
     ready: {

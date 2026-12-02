@@ -26,6 +26,8 @@ import {
   sleep,
   textOf,
   typeText,
+  isMainComposer,
+  composerExpectation,
   writeAX,
 } from "./lib/native_ui/driver.mjs";
 import { flatText, writeUiComplete } from "./lib/native_ui/workbench.mjs";
@@ -369,7 +371,7 @@ function visibleWorkTitle(nodes) {
 }
 
 function findComposer(nodes) {
-  return nodes.find((node) => node.role === "AXTextField" && String(node.desc ?? "").includes("输入")) ?? null;
+  return nodes.find((node) => isMainComposer(node)) ?? null;
 }
 
 async function rawLaunchApp() {
@@ -389,7 +391,7 @@ async function rawWaitWorkbench(label, timeoutMs = 175_000) {
   return pollAx(
     (_text, nodes) =>
       nodes.some((node) => node.role === "AXWebArea") &&
-      nodes.some((node) => node.role === "AXTextField" && String(node.desc ?? "").includes("输入")) &&
+      nodes.some((node) => isMainComposer(node)) &&
       nodes.some((node) => node.role === "AXButton" && node.title === "发送"),
     timeoutMs,
     `workbench_ready:${label}`,
@@ -577,23 +579,15 @@ async function rawRespondToAuthorQuestion(label, body, question) {
     safeClick(button, `${label}:author-choice`);
     chosenLabel = recommended.label;
   } else {
-    const nodes = dumpNodes();
-    const entry =
-      (choiceAction ? findButton(nodes, (value) => value === choiceAction.label) : null) ??
-      findButton(nodes, /回复此问题/);
-    if (!entry) throw new Error(`author_question_reply_entry_not_found:${label}`);
-    safeClick(entry, `${label}:reply-entry`);
-    await sleep(900);
-    const questionNodes = dumpNodes();
-    const textarea = questionNodes.find((node) => node.role === "AXTextArea");
-    if (!textarea) throw new Error(`author_question_textarea_not_found:${label}`);
-    safeClick(textarea, `${label}:reply-textarea`);
+    const textarea = dumpNodes().find((node) => isMainComposer(node, "回答当前问题"));
+    if (!textarea) throw new Error(`author_question_composer_not_found:${label}`);
+    safeClick(textarea, `${label}:reply-composer`);
     await sleep(250);
     replyText = authorQuestionDefault(contextKindOf(label));
-    typeText(APP, replyText);
+    typeText(APP, replyText, composerExpectation(textarea));
     await sleep(500);
     const sendNodes = dumpNodes();
-    const sendReply = findButton(sendNodes, (value) => value === "发送回复");
+    const sendReply = findButton(sendNodes, (value) => value === "回答并继续");
     if (!sendReply) throw new Error(`author_question_send_button_not_found:${label}`);
     safeClick(sendReply, `${label}:send-reply`);
   }
@@ -906,7 +900,7 @@ async function rawCloseReading(label) {
   if (!button) throw new Error(`reading_back_button_not_found:${label}`);
   safeClick(button, `${label}:back`);
   return pollAx(
-    (_text, current) => current.some((node) => node.role === "AXTextField" && String(node.desc ?? "").includes("输入")),
+    (_text, current) => current.some((node) => isMainComposer(node)),
     45_000,
     `${label}:workbench`,
   );

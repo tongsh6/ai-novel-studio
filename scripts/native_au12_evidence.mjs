@@ -12,6 +12,7 @@
 import { pathToFileURL } from "node:url";
 import { AUTHORING_REQUEST_IR, requestFactsFromRecord } from "./lib/native_ui/authoring_request_facts.mjs";
 import { assertCapturedNodes } from "./lib/native_ui/authoring_live_evidence.mjs";
+import { isMainComposer } from "./lib/native_ui/input_target.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import assert from "node:assert/strict";
@@ -181,7 +182,7 @@ export function verify(dir) {
   const draftCapture = assertCapturedNodes(dir, "01b-goal-draft", draftNodes, driver, { ready, ui });
   const submit = driver.log.find((entry) => entry.op === "step_begin" && entry.label === "submit_prepared_goal");
   assert(submit && draftCapture.at <= submit.at, "缺少提交前的真实目标草稿证据");
-  assert(draftNodes.some((node) => node.role === "AXTextField" && node.value === config.user_text),
+  assert(draftNodes.some((node) => isMainComposer(node) && node.value === config.user_text),
     "目标草稿未在真实输入框中完整展示");
   assert(axText(dir, "01b-goal-draft").includes("新讨论：编辑并发送后才会开始"), "缺少新讨论路由提示");
   const goalMessages = wire.userMessages.filter((record) => {

@@ -6,6 +6,7 @@ import {
   assertScreenshots, broadcastFrames, frameBody, frameEvent, requestIdentity, requestReplies, transport,
 } from "./lib/native_ui/scenario_evidence.mjs";
 import { nativeOutboxPath } from "./lib/native_ui/workbench.mjs";
+import { isMainComposer } from "./lib/native_ui/input_target.mjs";
 
 
 const [dirArg, logsArg] = process.argv.slice(2);
@@ -130,7 +131,7 @@ if (evidence.blank_reply) {
     const nodes = read(file);
     const visible = n => Array.isArray(n.frame) && n.frame[2] > 0 && n.frame[3] > 0;
     const buttons = nodes.filter(n => n.role === "AXButton" && n.title === "回答并继续" && visible(n));
-    const fields = nodes.filter(n => n.role === "AXTextField" && n.desc === "回答当前问题" && visible(n));
+    const fields = nodes.filter(n => isMainComposer(n, "回答当前问题") && visible(n));
     assert.equal(buttons.length, 1);
     assert.equal(buttons[0].enabled, false, "空白回复的提交按钮必须禁用");
     assert.equal(fields.length, 1);
