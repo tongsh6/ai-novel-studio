@@ -99,7 +99,7 @@ volumes
 
 ### 3.2 路径 B（CP3，后续 checkpoint）：开新卷动作
 
-**默认形态 A（§9 决策①）**：不新增 capability/artifact 类型，复用 `plot_outline_with_context` + 作者意图作用域：
+**默认形态 A（§9 决策①）**。作者准备并发送下一卷目标，主 Agent 的原生 `plot_outline` 沿用现有大纲候选类型，消费应用绑定的卷范围。
 
 - 作者说"开第二卷 / 换地图 / 该收束第一卷了"→ 判断循环（ADR-0025）识别为规划意图并带 **`volume_scope: %{next_seq: N}`** 结构化作用域（由机械上下文给出当前卷数与末章位置，不让模型猜）；
 - planner 只产**下一卷**的卷蓝图 + 该卷前若干章计划（候选仍是 `outline_draft`，走既有候选卡/采纳管道）；

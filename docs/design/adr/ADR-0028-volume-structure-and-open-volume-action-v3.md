@@ -37,7 +37,7 @@ B11 台账、08 §8 序位 6、VS-00G 非目标共同约定：卷级蓝图随"�
 2. 卷级蓝图是**设计态 map**，存 `volumes.blueprint`（单列），键集合见 VS-00J §2.1；不新增 E14-E17 多列。
 3. 卷身份 = `(work_id, seq)`；标题可变；旧格式按标题幂等兼容。
 4. 卷蓝图产出路径 A：`plot_outline` 批量产"卷蓝图行"，经既有 `outline_draft` 候选/采纳管道物化；不新增 artifact 类型/卡型。
-5. "开新卷"动作默认形态 A：复用 `plot_outline_with_context` + 机械提供的 `volume_scope`，不新增 capability（VS-00J §9 决策①）。
+5. “开新卷”动作采用 VS-00J §9 决策①的形态 A。应用从作品目录绑定 `volume_scope`，R08 D4-3 后由主 Agent 现有 `plot_outline` 能力消费该范围。
 6. 卷行状态修复：规划物化卷写 `PLANNED`，正文自动规范单卷保持 `COMPLETED`。
 7. 卷级收束优先级：全书禁终局守则优先，卷级只允许"本卷收束/转入下一卷"措辞。
 8. `planned_volumes`（意图）与真实卷数（事实）分离，不一致走负债提示，不静默改写、不阻断写作。
@@ -163,7 +163,7 @@ B11 台账、08 §8 序位 6、VS-00G 非目标共同约定：卷级蓝图随"�
 - apps/novel_web/test/novel_web/channels/workspace_channel_plan_next_volume_test.exs
 - apps/novel_application/lib/novel_application/dialogue_planning_service.ex
 - apps/novel_application/lib/novel_application/agent_run_flows/judgment_plan.ex
-- apps/novel_application/lib/novel_application/agent_run_flows/plot_outline_with_context.ex
+- apps/novel_application/lib/novel_application/agent_run_flows/chapter_mission_step.ex
 - apps/novel_application/test/novel_application/b11a_cp3_volume_scope_test.exs
 - frontend/src/lib/socket.ts
 - frontend/src/components/StructurePanel.tsx

@@ -6,7 +6,7 @@
 
 | 任务 | 说明 | 状态来源 |
 |---|---|---|
-| B87 | **R08 doing / NOT PASS（正式9/12）**。唯一主线；D4-2 主 Agent 计划与候选续行已收口；[D4-3 旧语义接管与 role 退役](slices/B87-model-interaction-request-projection/R08.md#u3-剩余差额审计结果与-d4-实施顺序2026-12-02) 已退役世界设定、角色演化及角色设计专属 Flow，剩余大纲、正文、JudgmentPlan 及机械游标/旧验收资产；D4-4 双候选重开与跨作品隔离已补证，尚需完整桌面闭环，随后 U3-B/C 关联入口；U3/U4 后进入 R18/R19。实模语义、历史凭据风险和其它退出条件沿 [R08 原任务及完整检查点记录](slices/B87-model-interaction-request-projection/R08.md) 处理，不提前签 PASS、不 push。 | [B87](slices/B87-model-interaction-request-projection.md) |
+| B87 | **R08 doing / NOT PASS（正式9/12）**。唯一主线；D4-2 主 Agent 计划与候选续行已收口；[D4-3 旧语义接管与 role 退役](slices/B87-model-interaction-request-projection/R08.md#u3-剩余差额审计结果与-d4-实施顺序2026-12-02) 已退役世界设定、角色演化、角色设计及大纲专属 Flow，剩余正文、JudgmentPlan 及机械游标/旧验收资产；D4-4 双候选重开与跨作品隔离已补证，尚需完整桌面闭环，随后 U3-B/C 关联入口；U3/U4 后进入 R18/R19。实模语义、历史凭据风险和其它退出条件沿 [R08 原任务及完整检查点记录](slices/B87-model-interaction-request-projection/R08.md) 处理，不提前签 PASS、不 push。 | [B87](slices/B87-model-interaction-request-projection.md) |
 ## 后续候选
 
 | 任务 | 承接结果 / 依赖 | 状态来源 |
