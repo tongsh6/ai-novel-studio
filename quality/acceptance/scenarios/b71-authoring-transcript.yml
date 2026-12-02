@@ -11,8 +11,10 @@ contract:
   - tasks/slices/B71-provider-message-fidelity.md
 
 invariants:
-  - continuation-writer-and-quality-share-one-authoring-transcript
+  - author-scoped-retry-and-quality-share-one-main-agent-transcript
   - application-validation-closes-each-native-tool-call
+  - interrupted-native-prose-call-is-observed-without-claiming-delivery
+  - author-steer-advances-goal-and-grants-one-bounded-retry
   - stage-tool-projection-does-not-rewrite-tool-history
   - tentative-artifact-requires-author-adoption
   - author-visible-copy-contains-no-internal-tool-or-request-identifiers
@@ -44,12 +46,14 @@ assertions:
   ui:
     - 页面显示人类可读的写作进展、待审正文候选和保存动作，不显示工具 code、call_id、Request IR 或原始推理
   network:
-    - 独立计划与本章使命的原生调用和应用校验进入同一 writer 请求；校验通过不表示执行批准或采纳
+    - 主 Agent 真实读取目标章，读页和来源进入原生正文请求；实际出现的计划或使命有各自调用和接收回执
+    - 中断前已观察到的正文调用身份与同一 Provider 的失败事实可对账，持久历史不伪造成功调用
+    - 一次作者缩小范围的 steer 得到同一运行的 ACK、目标版本和有界预算追加，随后请求携带作者原文和来源
     - 后续请求保留先前 messages 的严格前缀，并按阶段追加 scope、assistant tool_call 与 validation_result
-    - 当前请求 tools 只包含当前阶段允许的工具；writer 与 evaluator 分开真实调用
+    - 当前请求 tools 只包含当前阶段允许的工具；正文交付与质量复核分别由真实调用及回执证明
     - durable checkpoint 可恢复同一 canonical transcript，不依赖 provider 私有会话
   data:
-    - recovered_run_id 与初始 run_id 相同，正文候选保持 tentative，未采纳前无正文写入
+    - recovered_run_id 与初始 run_id 相同，仅交付一个同源待采纳正文，未采纳前逐表核对作品内容签名
 
 anti_hooks:
   product_acceptance_logic_added: false

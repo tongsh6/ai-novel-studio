@@ -634,6 +634,11 @@ test("writer arguments 支持对象、标准 JSON 字符串与 raw_arguments，�
     response: { status: "ok", body: { content: "", tool_calls: [call] } },
   });
   const args = { artifact_type: "world_setting", items: [item] };
+  const { rationale, ...withoutRationale } = item;
+  const omitted = record({ name: "prose_writing", arguments: { items: [withoutRationale] } });
+  assert.equal(writerArtifactMatch({ artifact, records: [omitted] }).ok, true);
+  const nonempty = { payload: { items: [{ ...item, rationale: "作者的原文" }] } };
+  assert.equal(writerArtifactMatch({ artifact: nonempty, records: [omitted] }).ok, false);
   assert.equal(writerArtifactMatch({ artifact, records: [record({ arguments: args })] }).ok, true);
   assert.equal(writerArtifactMatch({ artifact, records: [record({ arguments: JSON.stringify(args) })] }).ok, true);
   assert.equal(writerArtifactMatch({ artifact, records: [record({ raw_arguments: args })] }).ok, true);

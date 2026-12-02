@@ -8,6 +8,8 @@ import {
   observation,
   nativeRequestChecks,
   continuationRequestChecks,
+  continuationRecoveryChecks,
+  recoveredProseMatches,
   characterRequestChecks,
   nativeStageHistoryPreserved,
   continuationOutcomeChecks,
@@ -345,29 +347,7 @@ test("摘要回显不能代替调用前实际最近 Scope、真实上一页和�
 
 // ── 续航/角色请求 ────────────────────────────────────────────────────────────
 
-const wireCall = (id, name) => ({ id, function: { name, arguments: "{}" } });
-const wireAssistant = (calls) => ({ role: "assistant", tool_calls: calls });
-const wireResult = (callId, reason) => ({
-  role: "tool",
-  tool_call_id: callId,
-  content: toolResultContent({
-    type: "validation_result",
-    call_id: callId,
-    status: "passed",
-    reason_code: reason,
-    detail: { execution_authorized: false, canon_written: false },
-  }),
-});
-const wireBody = (messages, names) => ({
-  messages,
-  tools: names.map((name) => ({ type: "function", function: { name } })),
-});
-const requestRecord = (body) => ({ request: { body } });
 const canonicalCall = (id, name) => ({ role: "assistant", blocks: [{ type: "tool_call", call_id: id, name }] });
-const canonicalResult = (callId, reason) => ({
-  role: "tool",
-  blocks: [{ type: "validation_result", call_id: callId, status: "passed", reason_code: reason }],
-});
 const passed = (callId, reason) => ({
   type: "validation_result",
   call_id: callId,
@@ -376,103 +356,192 @@ const passed = (callId, reason) => ({
   detail: { execution_authorized: false, canon_written: false },
 });
 
-function continuationFixture() {
-  const upstream = [
-    { role: "user", content: "续写第01章" },
-    wireAssistant([wireCall("call-judgment", "judgment_decision")]),
-    wireResult("call-judgment", "judgment_validated"),
-    wireAssistant([wireCall("call-plan", "agent_plan_draft")]),
-    wireResult("call-plan", "agent_plan_validated"),
-    wireAssistant([wireCall("call-mission", "chapter_mission")]),
-    wireResult("call-mission", "chapter_mission_validated"),
-  ];
-  const writerMessages = [
-    ...upstream,
-    wireAssistant([wireCall("call-continuation", "agent_plan_revision")]),
-    wireResult("call-continuation", "agent_plan_validated"),
-  ];
-  const qualityMessages = [
-    ...writerMessages,
-    wireAssistant([wireCall("call-submit", "submit_tentative_artifact")]),
-    wireResult("call-submit", "tentative_artifact_validated"),
-  ];
-  const records = [
-    requestRecord(wireBody(upstream, ["agent_plan_revision", "ask_author", "report_capability_gap"])),
-    requestRecord(wireBody(writerMessages, ["submit_tentative_artifact"])),
-    requestRecord(wireBody(qualityMessages, ["report_quality_findings"])),
-  ];
-  const durable = {
-    messages: [
-      canonicalCall("call-judgment", "judgment_decision"),
-      canonicalCall("call-plan", "agent_plan_draft"),
-      canonicalCall("call-mission", "chapter_mission"),
-      canonicalCall("call-continuation", "agent_plan_revision"),
-      canonicalCall("call-submit", "submit_tentative_artifact"),
-      canonicalCall("call-report", "report_quality_findings"),
-      canonicalResult("call-submit", "tentative_artifact_validated"),
-      canonicalResult("call-report", "quality_findings_validated"),
-    ],
+function continuationFixture({ withPlan = false } = {}) {
+  const messages = [];
+  const records = [];
+  const steer = { expected_goal_version: 1, text: "先写第一场，500 字以内。", source_turn_ref: "input:steer:2" };
+  const run = { run_id: "run-retry", work_id: "work", profile_ref: "judgment_loop_v1",
+    goal: { text: "先写第01章。", source_ref: "input", version: 1 } };
+  const system = { instructions: "同一主 Agent" };
+  const addAuthor = (text, ref, version) => messages.push(
+    { role: "user", provenance: "author", blocks: [{type:"text",text}], source_refs: [{ref}] },
+    { role: "scope_update", provenance: "application", base_refs:[], versions:{goal:version}, source_refs:[],
+      blocks:[{type:"scope",content:{goal:{version,source_input_ref:ref}}}] });
+
+  const response = (name, args, result, { error = false } = {}) => {
+    const n = records.length + 1;
+    const id = "tool-" + n;
+    const refs = {provider_call_ref: "pc-" + n, provider_run_ref: "pr-" + n};
+    const names = name === "report_quality_findings" ? [name] : ["judgment_decision", "prose_writing", "agent_plan_draft"];
+    const record = { ...refs, request_format: "authoring-request-ir/v1",
+      request_body: structuredClone({ir_version:"authoring-request-ir/v1", run, system, messages, tools:names.map(name=>({name})), refs:{},projection:{}}),
+      response: error ? {status:"error", body:{error:{type:"timeout",details:{timeout_kind:"stream_interrupted",observed_tool_call:{id,name}}}}} :
+        {status:"ok",body:{tool_calls:[{id,name,arguments:args}],content:""}} };
+    records.push(record);
+    if (error) return;
+    messages.push({role:"assistant",provenance:"model",...refs, blocks:[{type:"tool_call",name,call_id:id,arguments:args}]},
+      {role:"tool",provenance:"tool_result",blocks:[{...result,call_id:id}]});
   };
-  return { records, durable, qualityMessages, writerMessages };
+  addAuthor(run.goal.text, run.goal.source_ref, 1);
+  if (withPlan) response("agent_plan_draft", {}, passed("", "agent_plan_validated"));
+  response("judgment_decision", {action:"explore",explore_request:{tool:"chapter_read",query:'{"chapter_ref":"chapter:1","offset":0}'}},
+    {type:"observation",status:"ok",content:{tool:"chapter_read", observation_ref:"obs:chapter"},source_refs:[{ref:"chapter:1"}],coverage:{chapter_ref:"chapter:1"}});
+  response("prose_writing", {}, null, {error:true});
+  addAuthor(steer.text, steer.source_turn_ref, 2);
+  run.goal = {text:steer.text,source_ref:steer.source_turn_ref,version:2};
+  response("prose_writing", {target_chapter_ref:"chapter:1",self_report:{used_context_refs:["obs:chapter"]},
+    items:[{item_id:"i",title:"初稿",body:"灯亮了。"}]}, passed("", "tentative_artifact_validated"));
+  response("report_quality_findings",{findings:[]},passed("","quality_findings_validated"));
+  return {records,durable:{run,system,messages},steer};
 }
 
-test("续航请求阶段严格前缀、工具边界与持久调用顺序全部成立时才通过", () => {
-  const { records, durable } = continuationFixture();
-  const { checks, measured } = continuationRequestChecks(records, durable);
-  assert.deepEqual(checks, {
-    continuation_writer_quality_keep_strict_prefix: true,
-    planning_and_mission_calls_reach_writer: true,
-    planning_and_mission_validation_reach_writer: true,
-    writer_stage_only_offers_tentative_tool: true,
-    quality_stage_only_offers_quality_tool: true,
-    writer_native_call_reaches_quality_request: true,
-    writer_application_result_precedes_quality: true,
-    durable_checkpoint_keeps_native_stage_order: true,
-    durable_checkpoint_closes_writer_and_quality: true,
+function continuationChecks(fixture) {
+  return continuationRequestChecks(fixture.records, fixture.durable, fixture.steer).checks;
+}
+
+test("普通入口可按需规划；同一主 Agent 在真实超时和明确换目标后交付一次正文并复核", () => {
+  for (const withPlan of [false, true]) {
+    const fixture = continuationFixture({withPlan});
+    const checks = continuationChecks(fixture);
+    assert.deepEqual(Object.entries(checks).filter(([,ok]) => !ok), []);
+  }
+});
+
+function retryWireFixture() {
+  const fixture = continuationFixture();
+  const project = message => {
+    const [block] = message.blocks;
+    switch (message.role) {
+      case "user": return {role:"user", content:block.text};
+      case "scope_update": return {role:"user", content:["【应用数据 · scope_update · 以最新版本为准】",
+        "版本："+JSON.stringify(message.versions),"来源："+JSON.stringify(message.source_refs),JSON.stringify(block.content)].join("\n")};
+      case "assistant": return {role:"assistant",content:"",tool_calls:[{ id:block.call_id, type:"function",
+        function:{name:block.name,arguments:JSON.stringify(block.arguments)} }]};
+      case "tool": return {role:"tool",tool_call_id:block.call_id,content:toolResultContent(block)};
+    }
+  };
+  fixture.records = fixture.records.map(record => {
+    const response = record.response;
+    const tool_calls = response.body.tool_calls;
+    return {provider_call_ref:record.provider_call_ref,provider_run_ref:record.provider_run_ref,
+      request:{body:{messages:[{role:"system",content:"同一主 Agent"}, ...record.request_body.messages.map(project)],
+        tools:record.request_body.tools.map(({name})=>({type:"function",function:{name}}))}},
+      response:tool_calls ? {status:200,body:{source:"sse_decoder",tool_calls}} :
+        {status:0,body:{source:"event_stream",diagnostics:response.body.error.details}}};
   });
-  assert.deepEqual(measured.writer_tool_history, [
-    "agent_plan_revision",
-    "submit_tentative_artifact",
-    "report_quality_findings",
-  ]);
-  assert.equal(measured.request_count, 3);
-  assert.deepEqual(measured.durable_validation_reasons, [
-    "tentative_artifact_validated",
-    "quality_findings_validated",
-  ]);
+  return fixture;
+}
+
+test("真实 Chat wire 的恢复原话与来源由同次持久消息证明，伪造 wire scope 无法代签", () => {
+  const fixture = retryWireFixture();
+  const checks = continuationChecks(fixture);
+  assert.deepEqual(Object.entries(checks).filter(([,ok])=>!ok), []);
+  fixture.durable.messages.find(message=>message.source_refs?.some(ref=>ref.ref===fixture.steer.source_turn_ref)).source_refs=[{ref:"foreign"}];
+  assert.equal(continuationChecks(fixture).recovered_request_consumes_exact_author_goal, false);
 });
 
-test("续航缺阶段、破前缀、错工具、缺校验或乱序时失败而不是抛错", () => {
-  const missingStage = continuationFixture();
-  missingStage.records.pop();
-  assert.equal(Object.values(continuationRequestChecks(missingStage.records, missingStage.durable).checks).every(Boolean), false);
-
-  const brokenPrefix = continuationFixture();
-  brokenPrefix.records[2].request.body.messages.splice(2, 1);
-  assert.equal(continuationRequestChecks(brokenPrefix.records, brokenPrefix.durable).checks.continuation_writer_quality_keep_strict_prefix, false);
-
-  const wrongWriterTool = continuationFixture();
-  wrongWriterTool.records[1].request.body.tools = [{ type: "function", function: { name: "other" } }];
-  assert.equal(continuationRequestChecks(wrongWriterTool.records, wrongWriterTool.durable).checks.writer_stage_only_offers_tentative_tool, false);
-
-  const missingWriterResult = continuationFixture();
-  missingWriterResult.records[2].request.body.messages = missingWriterResult.records[2].request.body.messages.filter(
-    (message) => message.role !== "tool" || !String(message.content).includes("tentative_artifact_validated"),
-  );
-  assert.equal(continuationRequestChecks(missingWriterResult.records, missingWriterResult.durable).checks.writer_application_result_precedes_quality, false);
-  assert.equal(continuationRequestChecks(missingWriterResult.records, missingWriterResult.durable).checks.writer_native_call_reaches_quality_request, true);
-
-  const missingDurableClosure = continuationFixture();
-  missingDurableClosure.durable.messages = missingDurableClosure.durable.messages.filter(
-    (message) => !(message.blocks ?? []).some((block) => block.reason_code === "quality_findings_validated"),
-  );
-  assert.equal(continuationRequestChecks(missingDurableClosure.records, missingDurableClosure.durable).checks.durable_checkpoint_closes_writer_and_quality, false);
-
-  const reordered = continuationFixture();
-  reordered.durable.messages.splice(4, 2, canonicalCall("call-report", "report_quality_findings"), canonicalCall("call-submit", "submit_tentative_artifact"));
-  assert.equal(continuationRequestChecks(reordered.records, reordered.durable).checks.durable_checkpoint_keeps_native_stage_order, false);
+test("正文只取重试成功的原始提交，缺省理由可为空，有值的每个字节必须保留", () => {
+  const {records} = continuationFixture();
+  const original = records[2].response.body.tool_calls[0].arguments.items[0];
+  const item = {...original, rationale:null, provider_call_ref:"pc-3"};
+  const artifact = {artifact_type:"prose_fragment",adoption_status:"TENTATIVE",payload:{items:[item]}};
+  assert.equal(recoveredProseMatches(artifact,records,"pc-3"), true);
+  original.rationale="  留白的依据。\n";
+  assert.equal(recoveredProseMatches(artifact,records,"pc-3"), false);
+  item.rationale=original.rationale;
+  assert.equal(recoveredProseMatches(artifact,records,"pc-3"), true);
+  item.body+=" ";
+  assert.equal(recoveredProseMatches(artifact,records,"pc-3"), false);
+  assert.equal(recoveredProseMatches(artifact,records,"pc-2"), false);
 });
 
+test("真实作者操作只准许同作品会话的单次有界恢复，ACK 或授额越界均不能签字", () => {
+  const command = {run_id:"run",work_id:"work",session_id:"session",turn_id:"turn",expected_goal_version:1,
+    text:"缩小范围重试：先只写当前章的第一个场景，500 字以内；写完就停，不要一次写完整章，等我确认后再继续下一个场景。"};
+  const fixture = { runId:"run", parent:{work_id:"work",session_id:"session"}, commands:[command],
+    reply:{received:true,command:"steer",run_id:"run",resolved_run_id:"run",binding_source:"explicit_steer",
+      source_turn_ref:"original:steer:2",turn_id:"turn",goal_version:2},
+    events:[
+      {sequence:4,event_type:"awaiting_author",reasons:["writer_timeout"]},
+      {sequence:5,event_type:"budget_expanded",visibility:"developer",reasons:["steer_budget_granted","writer_timeout"],
+        data:{retry_reason:"writer_timeout",added:{max_provider_calls:3,max_replans:1,max_tool_calls:1}}},
+      {sequence:7,event_type:"run_completed",reasons:[]}],
+    timeoutUi:"正文写作调用超时。先写第一场（500 字）" };
+  assert.ok(Object.values(continuationRecoveryChecks(fixture)).every(Boolean));
+  for (const mutate of [
+    f=>{f.commands.push({...command});}, f=>{f.commands[0].session_id="foreign";},
+    f=>{f.commands[0].work_id="foreign";}, f=>{f.commands[0].turn_id="";},
+    f=>{f.commands[0].expected_goal_version=2;}, f=>{f.commands[0].text+=" ";},
+    f=>{f.reply.goal_version=1;}, f=>{f.reply.received=false;}, f=>{f.reply.command="cancel";},
+    f=>{f.reply.resolved_run_id="other";}, f=>{f.reply.binding_source="inferred";},
+    f=>{f.reply.source_turn_ref="";}, f=>{f.reply.turn_id="other";}, f=>{f.reply=null;},
+  ]) {
+    const actual=structuredClone(fixture);mutate(actual);
+    assert.equal(continuationRecoveryChecks(actual).exactly_one_author_scoped_steer_ack,false);
+  }
+  for (const mutate of [
+    f=>{f.events[0].reasons=[];}, f=>{f.events[1].reasons=["steer_budget_granted"];},
+    f=>{f.events[1].data.retry_reason="plan_exhausted";},f=>{f.events[1].visibility="author";},
+    f=>{f.events[1].data.added.max_provider_calls=4;},f=>{f.events[1].data.added.max_steps=2;},
+    f=>{f.events[1].sequence=4;},f=>{f.events[2].sequence=5;},f=>{f.events.pop();},f=>{f.events.push({...f.events[1]});}
+  ]) {
+    const actual=structuredClone(fixture);mutate(actual);
+    assert.equal(continuationRecoveryChecks(actual).author_wait_grants_one_bounded_retry,false);
+  }
+  for (const ui of ["正文写作调用超时", "先写第一场（500 字）"]) {
+    assert.equal(continuationRecoveryChecks({...fixture,timeoutUi:ui}).real_ui_offers_scoped_retry,false);
+  }
+});
+
+test("缺失、错绑或伪造超时/调整目标/正文/质量证据会使相应检查失败", () => {
+  for (const [key, mutate] of [
+    ["interrupted_native_prose_is_not_a_completed_call", f=>{f.records[1].response.body.error.type="cancelled";}],
+    ["interrupted_native_prose_is_not_a_completed_call", f=>{f.records[1].response.body.error.details.timeout_kind="connection_stall";}],
+    ["interrupted_native_prose_is_not_a_completed_call", f=>{f.records[1].provider_run_ref="";}],
+    ["interrupted_native_prose_is_not_a_completed_call", f=>{f.records[1].request_body.tools=[];}],
+    ["interrupted_native_prose_is_not_a_completed_call", f=>{f.records.push(structuredClone(f.records[1]));}],
+    ["chapter_read_reaches_timeout_and_recovered_draft", f=>{f.records[0].response.body.tool_calls[0].arguments.action="execute";}],
+    ["chapter_read_reaches_timeout_and_recovered_draft", f=>{f.records[0].response.body.tool_calls[0].arguments.explore_request.tool="archive_read";}],
+    ["chapter_read_reaches_timeout_and_recovered_draft", f=>{f.records[0].response.body.tool_calls[0].arguments.explore_request.query='{"chapter_ref":"other"}';}],
+    ["chapter_read_reaches_timeout_and_recovered_draft", f=>{f.records[0].provider_run_ref="other";}],
+    ["chapter_read_reaches_timeout_and_recovered_draft", f=>{f.records[1].request_body.messages.at(-1).blocks[0].status="failed";}],
+    ["chapter_read_reaches_timeout_and_recovered_draft", f=>{f.records[1].request_body.messages.at(-1).blocks[0].call_id="other";}],
+    ["chapter_read_reaches_timeout_and_recovered_draft", f=>{f.records[2].request_body.messages.find(m=>m.blocks[0].type==="observation").blocks[0].coverage.chapter_ref="other";}],
+    ["same_main_agent_request_history", f=>{f.records[2].request_body.run.run_id="other";}],
+    ["same_main_agent_request_history", f=>{f.durable.run.profile_ref="other";}],
+    ["durable_checkpoint_closes_prose_and_quality", f=>{f.durable.messages.at(-1).blocks[0].reason_code="tentative_artifact_validated";}],
+    ["durable_checkpoint_closes_prose_and_quality", f=>{f.records.at(-1).provider_call_ref="mismatched";}],
+    ["interrupted_native_prose_is_not_a_completed_call", f=>{delete f.records[1].response.body.error.details.observed_tool_call.id;}],
+    ["interrupted_native_prose_is_not_a_completed_call", f=>{f.records[1].response.body.error.details.observed_tool_call.name="chapter_mission";}],
+    ["interrupted_native_prose_is_not_a_completed_call", f=>{f.durable.messages.push({role:"assistant",provider_call_ref:"pc-2", provider_run_ref:"pr-2", blocks:[{type:"text",text:"伪造成功"}]});}],
+    ["same_main_agent_request_history", f=>{f.records[2].request_body.messages.shift();}],
+    ["same_main_agent_request_history", f=>{f.records[2].request_body.system.instructions="另一角色";}],
+    ["chapter_read_reaches_timeout_and_recovered_draft", f=>{f.records[2].response.body.tool_calls[0].arguments.target_chapter_ref="chapter:other";}],
+    ["chapter_read_reaches_timeout_and_recovered_draft", f=>{f.records[2].response.body.tool_calls[0].arguments.self_report.used_context_refs=[];}],
+    ["recovered_request_consumes_exact_author_goal", f=>{f.records[2].request_body.run.goal.version=1;}],
+    ["recovered_request_consumes_exact_author_goal", f=>{f.steer.source_turn_ref="other";}],
+    ["recovered_request_consumes_exact_author_goal", f=>{f.records[2].request_body.messages.findLast(m => m.role === "user").blocks[0].text="假冒作者";}],
+    ["recovered_main_uses_native_prose_tool", f=>{f.records.push(structuredClone(f.records[2]));}],
+    ["recovered_main_uses_native_prose_tool", f=>{f.records[2].request_body.tools.push({name:"submit_tentative_artifact"});}],
+    ["quality_stage_only_offers_quality_tool", f=>{f.records[3].request_body.tools.push({name:"prose_writing"});}],
+    ["prose_receipt_precedes_quality_request", f=>{f.records[3].request_body.messages.at(-1).blocks[0].call_id="wrong";}],
+    ["durable_checkpoint_keeps_native_stage_order", f=>{f.durable.messages.splice(f.durable.messages.findIndex(m=>m.role==="assistant"),1);}],
+    ["durable_checkpoint_closes_prose_and_quality", f=>{f.durable.messages.at(-1).blocks[0].status="failed";}],
+  ]) {
+    const fixture = continuationFixture();
+    mutate(fixture);
+    assert.equal(continuationChecks(fixture)[key], false, key);
+  }
+  for (const change of [
+    block=>{block.status="failed";}, block=>{block.call_id="other";},
+    block=>{block.detail.execution_authorized=true;}, block=>{block.detail.canon_written=true;},
+    block=>{block.reason_code="wrong_reason";},
+  ]) {
+    const fixture=continuationFixture({withPlan:true});
+    change(fixture.records.at(-1).request_body.messages.find(m => m.blocks[0].reason_code === "agent_plan_validated").blocks[0]);
+    assert.equal(continuationChecks(fixture).observed_plan_and_mission_receipts_reach_quality, false);
+  }
+});
 test("角色请求由同一主 Agent 实际读取目录并直接提交候选", () => {
   const { records, durable } = characterFixture();
   const { checks } = characterRequestChecks(records, durable);
@@ -489,11 +558,11 @@ test("角色请求由同一主 Agent 实际读取目录并直接提交候选", (
   assert.equal(tampered.checks.durable_checkpoint_closes_character_design, false);
 });
 
-test("持久阶段顺序不接受缺少续行判定、末次质量调用或前序交换", () => {
+test("持久阶段顺序验证每个实际发生的计划、正文与质量调用", () => {
   const history = [
     ["judge", "judgment_decision"],
     ["continue-1", "agent_plan_revision"],
-    ["writer", "submit_tentative_artifact"],
+    ["writer", "prose_writing"],
   ];
   const canonical = (calls) => calls.map(([call_id, name]) => ({ role: "assistant", blocks: [{ type: "tool_call", call_id, name }] }));
   const wire = (calls) => calls.map(([id, name]) => ({ role: "assistant", tool_calls: [{ id, function: { name } }] }));
@@ -1345,12 +1414,12 @@ test("工具名、调用与结果块拒绝空元素，并保留显式空名称�
   assert.deepEqual(canonicalValidations([null, { blocks: [null, { type: "validation_result" }] }]), [{ type: "validation_result" }]);
 });
 
-test("持久阶段顺序在空列表、无续行判定与空调用名时失败", () => {
+test("持久阶段拒绝空调用或缺失真实历史，直接续行允许没有独立重规划", () => {
   const continuation = { role: "assistant", tool_calls: [{ id: "c", function: { name: "agent_plan_revision" } }] };
-  const submit = { role: "assistant", tool_calls: [{ id: "s", function: { name: "submit_tentative_artifact" } }] };
+  const submit = { role: "assistant", tool_calls: [{ id: "s", function: { name: "prose_writing" } }] };
   const persisted = [
     { role: "assistant", blocks: [{ type: "tool_call", call_id: "c", name: "agent_plan_revision" }] },
-    { role: "assistant", blocks: [{ type: "tool_call", call_id: "s", name: "submit_tentative_artifact" }] },
+    { role: "assistant", blocks: [{ type: "tool_call", call_id: "s", name: "prose_writing" }] },
     { role: "assistant", blocks: [{ type: "tool_call", call_id: "r", name: "report_quality_findings" }] },
   ];
   assert.equal(nativeStageHistoryPreserved([], [continuation, submit]), false);
@@ -1361,89 +1430,13 @@ test("持久阶段顺序在空列表、无续行判定与空调用名时失败",
     tool_calls: [null, continuation.tool_calls[0], submit.tool_calls[0]],
   }]), false);
   const noContinuationPersisted = persisted.slice(1);
-  assert.equal(nativeStageHistoryPreserved(noContinuationPersisted, [submit]), false);
+  assert.equal(nativeStageHistoryPreserved(noContinuationPersisted, [submit]), true);
   assert.equal(nativeStageHistoryPreserved(persisted, [continuation, {
     role: "assistant",
-    tool_calls: [{ id: "s", name: "submit_tentative_artifact", function: { name: "" } }],
+    tool_calls: [{ id: "s", name: "prose_writing", function: { name: "" } }],
   }]), false);
   assert.equal(nativeStageHistoryPreserved(persisted, [continuation, submit]), true);
   assert.equal(nativeStageHistoryPreserved(persisted, [submit]), false);
-});
-
-test("续航阶段缺 writer、错 detail、错状态与缺 durable 时对应检查为 false", () => {
-  const missingWriter = continuationFixture();
-  missingWriter.records = [missingWriter.records[0], missingWriter.records[2]];
-  const missing = continuationRequestChecks(missingWriter.records, missingWriter.durable).checks;
-  assert.equal(missing.planning_and_mission_calls_reach_writer, false);
-  assert.equal(missing.planning_and_mission_validation_reach_writer, false);
-  assert.equal(missing.writer_stage_only_offers_tentative_tool, false);
-  assert.equal(missing.quality_stage_only_offers_quality_tool, true);
-  const missingQuality = continuationFixture();
-  missingQuality.records.pop();
-  const noQuality = continuationRequestChecks(missingQuality.records, missingQuality.durable).checks;
-  assert.equal(noQuality.quality_stage_only_offers_quality_tool, false);
-  assert.equal(noQuality.durable_checkpoint_keeps_native_stage_order, false);
-
-  for (const mutate of [
-    (payload) => { payload.detail.execution_authorized = true; },
-    (payload) => { payload.detail.canon_written = true; },
-    (payload) => { payload.status = "failed"; },
-    (payload) => { delete payload.reason_code; },
-    (payload) => { delete payload.detail; },
-  ]) {
-    const fixture = continuationFixture();
-    for (const record of fixture.records) {
-      for (const message of record.request.body.messages) {
-        if (message.role !== "tool" || message.tool_call_id !== "call-plan") continue;
-        const payload = { ...JSON.parse(message.content).data, call_id: message.tool_call_id };
-        mutate(payload);
-        message.content = toolResultContent(payload);
-      }
-    }
-    assert.equal(continuationRequestChecks(fixture.records, fixture.durable).checks.planning_and_mission_validation_reach_writer, false);
-  }
-
-  // A valid initial plan cannot replace a failed/missing revision receipt.
-  for (const status of ["failed", "wrong-id", "missing", "retired-tool"]) {
-    const fixture = continuationFixture();
-    for (const record of fixture.records) {
-      const body = record.request.body;
-      body.messages = body.messages.flatMap((message) => {
-        if (status === "retired-tool" && Array.isArray(message.tool_calls)) {
-          for (const call of message.tool_calls) {
-            if (call.function?.name === "agent_plan_revision") call.function.name = "continuation_decision";
-          }
-        }
-        if (message.role !== "tool" || message.tool_call_id !== "call-continuation") return [message];
-        if (status === "missing") return [];
-        if (status === "wrong-id") return [{...message, tool_call_id: "unrelated-revision"}];
-        if (status === "failed") {
-          const payload = {...JSON.parse(message.content).data, call_id: message.tool_call_id, status: "failed"};
-          message.content = toolResultContent(payload);
-        }
-        return [message];
-      });
-    }
-    const checks = continuationRequestChecks(fixture.records, fixture.durable).checks;
-    assert.equal(checks.continuation_writer_quality_keep_strict_prefix, false, status);
-  }
-
-  const failedClosure = continuationFixture();
-  for (const message of failedClosure.durable.messages) {
-    for (const block of message.blocks ?? []) {
-      if (block.reason_code === "quality_findings_validated") block.status = "failed";
-    }
-  }
-  assert.equal(continuationRequestChecks(failedClosure.records, failedClosure.durable).checks.durable_checkpoint_closes_writer_and_quality, false);
-  const mismatchedReason = continuationFixture();
-  for (const message of mismatchedReason.durable.messages) {
-    for (const block of message.blocks ?? []) {
-      if (block.reason_code === "quality_findings_validated") block.reason_code = "other";
-    }
-  }
-  assert.equal(continuationRequestChecks(mismatchedReason.records, mismatchedReason.durable).checks.durable_checkpoint_closes_writer_and_quality, false);
-  assert.equal(continuationRequestChecks(continuationFixture().records, {}).checks.durable_checkpoint_keeps_native_stage_order, false);
-  assert.equal(continuationRequestChecks(continuationFixture().records, null).checks.durable_checkpoint_keeps_native_stage_order, false);
 });
 
 function characterFixture() {
@@ -1680,21 +1673,6 @@ test("canonical IR 的 scope/provenance 不靠应用数据 marker 推断", () =>
   assert.equal(nativeRequestChecks(ir).checks.latest_scope_reflects_exploration_grant, true);
   scope.provenance = "author";
   assert.equal(nativeRequestChecks(ir).checks.latest_scope_reflects_exploration_grant, false);
-});test("canonical IR 续航/角色阶段按 blocks 读取工具调用与结果", () => {
-  const { records, durable } = continuationFixture();
-  const irRecords = records.map((record) => ({
-    ...record,
-    request_format: "authoring-request-ir/v1",
-    request_body: irBodyFromWire({
-      messages: record.request.body.messages,
-      tools: record.request.body.tools,
-    }),
-  }));
-  const wire = continuationRequestChecks(records, durable);
-  const ir = continuationRequestChecks(irRecords, durable);
-  assert.deepEqual(ir.checks, wire.checks);
-  assert.equal(ir.measured.request_count, 3);
-  assert.equal(ir.measured.unreadable_request_count, 0);
 });
 
 test("退役 provider_prompt 记录明确不可判定，不按旧 Chat 形状回退通过", () => {

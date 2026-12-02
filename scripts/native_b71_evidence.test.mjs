@@ -46,7 +46,7 @@ const history = [
   ["judge", "judgment_decision"],
   ["continue-1", "agent_plan_revision"],
   ["continue-2", "agent_plan_revision"],
-  ["writer", "submit_tentative_artifact"],
+  ["writer", "prose_writing"],
 ];
 const canonical = (calls) => calls.map(([call_id, name]) => ({
   role: "assistant", blocks: [{ type: "tool_call", call_id, name }],
@@ -65,7 +65,7 @@ test("丢失、交换或伪造任何前序调用都不能通过", () => {
     history.slice(1),
     history.filter(([id]) => id !== "continue-1"),
     [history[0], history[2], history[1], history[3]],
-    [...history.slice(0, 3), ["invented-writer", "submit_tentative_artifact"]],
+    [...history.slice(0, 3), ["invented-writer", "prose_writing"]],
   ]) {
     assert.equal(nativeStageHistoryPreserved(canonical([...changed, quality]), wire(history)), false);
   }
@@ -685,66 +685,12 @@ test("character consumer 使用 refs 绑定集合：同 parent 外来记录不�
   assert.equal(Object.values(consumerChecks).every(Boolean), true, JSON.stringify(consumerChecks));
 });
 
-test("continuation consumer 使用 refs 绑定集合：本地记录跨 turn_id 仍参与，外来同 parent 排除", () => {
-  const call = (id, name) => ({ id, function: { name, arguments: "{}" } });
-  const upstream = [
-    { role: "user", content: "续写第01章" },
-    wireAssistant([call("call-judgment", "judgment_decision")]),
-    wireTool(passedValidation("call-judgment", "judgment_validated")),
-    wireAssistant([call("call-plan", "agent_plan_draft")]),
-    wireTool(passedValidation("call-plan", "agent_plan_validated")),
-    wireAssistant([call("call-mission", "chapter_mission")]),
-    wireTool(passedValidation("call-mission", "chapter_mission_validated")),
-  ];
-  const continuationMessages = upstream;
-  const writerMessages = [
-    ...upstream,
-    wireAssistant([call("call-continuation", "agent_plan_revision")]),
-    wireTool(passedValidation("call-continuation", "agent_plan_validated")),
-  ];
-  const qualityMessages = [
-    ...writerMessages,
-    wireAssistant([call("call-submit", "submit_tentative_artifact")]),
-    wireTool(passedValidation("call-submit", "tentative_artifact_validated")),
-  ];
-  const continuationBody = wireBody(continuationMessages, ["agent_plan_revision", "ask_author", "report_capability_gap"]);
-  const writerBody = wireBody(writerMessages, ["submit_tentative_artifact"]);
-  const qualityBody = wireBody(qualityMessages, ["report_quality_findings"]);
-  const unbound = (id, name) => ({ role: "assistant", blocks: [{ type: "tool_call", call_id: id, name }] });
-  const durable = {
-    messages: [
-      unbound("call-judgment", "judgment_decision"),
-      unbound("call-plan", "agent_plan_draft"),
-      unbound("call-mission", "chapter_mission"),
-      canonicalAssistant(1, [{ type: "tool_call", call_id: "call-continuation", name: "agent_plan_revision", arguments: {} }]),
-      canonicalAssistant(2, [{ type: "tool_call", call_id: "call-submit", name: "submit_tentative_artifact", arguments: {} }]),
-      canonicalAssistant(3, [{ type: "tool_call", call_id: "call-report", name: "report_quality_findings", arguments: {} }]),
-      { role: "tool", blocks: [passedValidation("call-submit", "tentative_artifact_validated")] },
-      { role: "tool", blocks: [passedValidation("call-report", "quality_findings_validated")] },
-    ],
-  };
-  const foreignBody = wireBody([{ role: "user", content: "外来 run" }], ["report_quality_findings"]);
-  const records = [
-    callExchange(1, continuationBody, [fixtureCall("call-continuation", "agent_plan_revision")]),
-    callExchange(9, foreignBody, [fixtureCall("call-foreign", "report_quality_findings")], CALL_PARENT),
-    callExchange(2, writerBody, [fixtureCall("call-submit", "submit_tentative_artifact")]),
-    callExchange(3, qualityBody, [fixtureCall("call-report", "report_quality_findings")]),
-  ];
-  const joined = joinNativeCallEvidence({
-    scope: callScope,
-    transcript: durable,
-    providerRuns: [callRun(1), callRun(2), callRun(3)],
-    records,
-    consumedProviderCalls: 3,
-  });
-  // 旧消息缺执行引用不得补造，也不得被静默忽略：join 明示 missing。
-  assert.equal(joined.checks.native_call_pairs_bound, false);
-  assert.ok(joined.failures.some(
-    (failure) => failure.reason === "missing" && failure.phase === "binding",
-  ));
-  assert.deepEqual(joined.records.map((record) => record.provider_run_ref), ["prun-1", "prun-2", "prun-3"]);
-  const { checks: consumerChecks } = continuationRequestChecks(joined.records, durable);
-  assert.deepEqual(Object.values(consumerChecks), Array(Object.keys(consumerChecks).length).fill(true));
+test("旧 Writer 提交无法代签当前主 Agent 的超时恢复、正文交付和质量调用", () => {
+  const body = wireBody([{role:"user",content:"先写一场"}], ["submit_tentative_artifact"]);
+  const records = [callExchange(1, body, [fixtureCall("old","submit_tentative_artifact")])];
+  const {checks} = continuationRequestChecks(records,{messages:canonical([["old","submit_tentative_artifact"]])});
+  assert.equal(checks.interrupted_native_prose_is_not_a_completed_call, false);
+  assert.equal(checks.recovered_main_uses_native_prose_tool, false);
 });
 
 test("CLI 未知模式、缺批次目录与有效模式分发都在入口显式失败", async () => {

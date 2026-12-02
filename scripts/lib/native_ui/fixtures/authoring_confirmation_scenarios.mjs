@@ -215,7 +215,7 @@ export function dbFactsFor(mode, overrides = {}) {
     agent_runs: [
       {
         id: SOURCE_RUN,
-        profile_ref: "prose_drafting_with_quality_v1",
+        profile_ref: "judgment_loop_v1",
         run_mode: "bounded",
         status: "completed",
         active_behavior_ref: null,

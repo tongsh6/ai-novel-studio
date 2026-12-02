@@ -178,7 +178,7 @@ function transcript(messages) {
       work_id: WORK,
       session_id: SESSION,
       parent_turn_ref: PARENT,
-      profile_ref: "prose_drafting_with_quality_v1",
+      profile_ref: "judgment_loop_v1",
     },
     messages: messages ?? [
       scopeMessage(),
@@ -850,37 +850,29 @@ test("R06 实际请求与 canonical 同步指向另一作品/章节/模式仍须
 
 
 function writerMissionInput(kind = "chapter") {
-  const value = input(), planning = kind === "planning";
-  if (planning) {
-    value.transcript.messages[1].blocks[0].name = "planning_mission";
-    const scope = value.transcript.messages[0];
-    scope.versions.change_reason = "planning_mission";
-    scope.blocks[0].content.operation.mission_inputs.mode = "planning";
-    scope.blocks[0].content.operation.mission_inputs.chapter = null;
-  }
-  const writerScope = structuredClone(scopeMessage());
-  writerScope.versions = { ...writerScope.versions, change_reason: "creative_operation", scope_revision: 4 };
-  writerScope.blocks[0].content = {
-    work_id: WORK,
-    operation: { role: "creative_execution", capability: planning ? "plot_outline" : "prose_writing",
-      [planning ? "planning_mission" : "execution_brief"]: [
-        value.beforeChapter.mission.statement, ...value.beforeChapter.mission.must_advance.map(item => item.text),
-        ...value.beforeChapter.mission.must_avoid.map(item => item.text),
-      ].join("\n") },
-    authoring_task: { scope: planning ? {} : { target_chapter_ref: TARGET_REF } },
-  };
+  const planning = kind === "planning";
+  const value = planning ? nativePlanningFixture() : mainMissionFixture();
+  const mission = value.beforeChapter.mission;
+  const field = planning ? "planning_mission" : "chapter_mission";
+  const capability = planning ? "plot_outline" : "prose_writing";
+  const writerScope = structuredClone(value.transcript.messages[0]);
+  writerScope.versions.scope_revision++;
+  const operation = writerScope.blocks[0].content.operation;
+  delete operation.mission_inputs;
+  operation[field] = { ...structuredClone(mission), degraded: false };
   const writerCall = { role: "assistant", provenance: "model", provider_call_ref: "pcall-writer",
-    provider_run_ref: "prun-writer", blocks: [{ type: "tool_call", name: "submit_tentative_artifact",
-      call_id: "call-writer", arguments: { artifact_type: planning ? "outline_draft" : "prose_fragment" } }] };
+    provider_run_ref: "prun-writer", blocks: [{ type: "tool_call", name: capability,
+      call_id: "call-writer", arguments: { target_chapter_ref: planning ? null : TARGET_REF } }] };
   value.transcript.messages.push(writerScope, writerCall);
   const history = { record: value.sourceRunRecord, transcript: value.transcript,
     sessionMessages: [...value.sessionMessages.slice(0, 2), ...value.transcript.messages] };
   const record = structuredClone(value.records[0]);
   record.provider_call_ref = "pcall-writer"; record.provider_run_ref = "prun-writer";
-  record.response.body = { content: "", tool_calls: [{ id: "call-writer", name: "submit_tentative_artifact",
+  record.request_body.tools = [{ name: capability, input_schema: { type: "object" } }];
+  record.response.body = { content: "", tool_calls: [{ id: "call-writer", name: capability,
     arguments: structuredClone(writerCall.blocks[0].arguments) }] };
   record.request_body.messages = structuredClone(history.sessionMessages.slice(0, -1));
-  return { history, calls: { records: [record] }, mission: value.beforeChapter.mission, kind,
+  return { history, calls: { records: [record, value.records[0]] }, mission, kind,
     writer: { provider_call_ref: "pcall-writer" }, writerScope };
 }
 function checkWriter(value) {
@@ -905,7 +897,7 @@ test("R06 使命真实请求和 Writer 的目标/接受因果分别完整绑定"
     assert.equal(checkWriter(value).ok, false);
   }
   const otherChapter = writerMissionInput();
-  otherChapter.writerScope.blocks[0].content.authoring_task.scope.target_chapter_ref = "chapter:other";
+  otherChapter.writerScope.blocks[0].content.operation.runtime.authority_scope.draft_chapter_ref = "chapter:other";
   syncWriterRequest(otherChapter);
   assert.ok(scopeForProviderCall(otherChapter.calls.records[0], { messages: otherChapter.history.sessionMessages }));
   assert.equal(checkWriter(otherChapter).target_matches, false);

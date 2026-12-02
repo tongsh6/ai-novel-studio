@@ -285,10 +285,19 @@ function sseFailure(record) {
   return sseBodyFailure(record.response);
 }
 
+function persistedStreamError(record) {
+  const response = record.response;
+  if (response?.status !== 0) return false;
+  const body = response.body;
+  return body === "event_stream" || (isRecord(body) && body.source === "event_stream" &&
+    Object.keys(body).every(key => ["source", "diagnostics"].includes(key)) &&
+    isRecord(body.diagnostics) && ["stream_interrupted", "connection_stall", "deadline"].includes(body.diagnostics.timeout_kind));
+}
+
 function persistedStreamErrorFailure(record, row) {
   const facts = requestFactsFromRecord(record);
   if (!facts.ok || facts.format !== NATIVE_CHAT_WIRE ||
-      record.response?.status !== 0 || record.response?.body !== "event_stream") return "unsupported";
+      !persistedStreamError(record)) return "unsupported";
   if (!ERROR_RUN_STATUSES.includes(row.status)) return "mismatched";
   const outputs = row.recorded_outputs;
   if (!Array.isArray(outputs) || outputs.length === 0) return "missing";
@@ -304,7 +313,7 @@ function classifyRecord(record, row) {
     return { source: RECORD_SOURCE.FIXTURE, failure: fixtureFailure(record) };
   }
   if (record.response_format !== undefined) return { failure: "unsupported" };
-  if (record.response?.status === 0 && record.response?.body === "event_stream") {
+  if (persistedStreamError(record)) {
     return { source: RECORD_SOURCE.PERSISTED_STREAM_ERROR,
       failure: persistedStreamErrorFailure(record, row) };
   }

@@ -38,6 +38,8 @@ import {
   characterRequestChecks,
   characterOutcomeChecks,
   continuationOutcomeChecks,
+  recoveredProseMatches,
+  continuationRecoveryChecks,
   continuationRequestChecks,
   fullReadOutcomeChecks,
   nativeRequestChecks,
@@ -64,6 +66,8 @@ import {
   verificationExtra,
 } from "./lib/native_ui/authoring_run_evidence.mjs";
 import {
+  all,
+  withDb,
   broadcastFrames,
   frameBody,
   frameOf,
@@ -99,7 +103,7 @@ const CONTINUATION_SPEC = Object.freeze({
   missingInput: "缺少正文创作作者输入",
   missingAck: "真实输入 ack 缺 run_id",
   missingCompleted: "缺少同一 run 的完成结果",
-  completedTurn: "first",
+  completedTurn: "last",
   requireRunMode: "durable",
 });
 
@@ -153,19 +157,56 @@ const FULL_READ_SPEC = Object.freeze({
 
 const failureLabel = (label, gap) => (gap ? `${label} (${gap})` : label);
 
+function continuationRecovery(dir, run) {
+  const { wire } = run.evidence;
+  const commands = broadcastFrames(wire, { topic: run.scope.topic, at: run.sent.at,
+    event: "agent_command", direction: "sent" }).filter(entry => frameBody(entry)?.command === "steer");
+  const steer = commands.length === 1 ? frameBody(commands[0]) : {};
+  const reply = commands.length === 1 ? frameBody(turnFacts(wire, commands[0]).ack)?.response : null;
+  const db = withDb(dir, database => ({
+    events: all(database, "SELECT sequence,event_type,visibility,reason_codes,payload FROM agent_events WHERE run_id=? ORDER BY sequence",
+      [run.runId]).map(row => ({...row, reasons: JSON.parse(row.reason_codes), data: JSON.parse(row.payload)})),
+    errors: all(database, "SELECT p.id,p.provider_call_ref,p.status,o.status AS output_status,o.error_summary FROM provider_runs p JOIN provider_outputs o ON o.provider_run_id=p.id AND o.provider_call_ref=p.provider_call_ref AND o.agent_run_id=p.agent_run_id WHERE p.agent_run_id=? AND p.status='failed'",
+      [run.runId]),
+  }));
+  const checks = continuationRecoveryChecks({
+    commands: commands.map(frameBody), reply, runId: run.runId, parent: frameBody(run.sent),
+    events: db.events, timeoutUi: authoringVisibleText(dir, "02-awaiting")
+  });
+  return {steer: {...steer, source_turn_ref: reply?.source_turn_ref}, errors: db.errors, checks};
+}
+
 export function verifyContinuation(dir) {
   const run = collectAuthoringRun(dir, CONTINUATION_SPEC);
-  const request = continuationRequestChecks(run.calls.records, run.history.transcript);
+  const recovery = continuationRecovery(dir, run);
+  const request = continuationRequestChecks(run.calls.records, run.history.transcript, recovery.steer);
+  const timeout = recovery.errors.filter(row => row.provider_call_ref === request.measured.failed_provider_call_ref);
+  const start = readCheckpoint(dir, "start");
+  const final = readCheckpoint(dir, "final");
+  const canon = compareAuthoringCanonSnapshots(start.authoring_canon, final.authoring_canon);
+  const driver = JSON.parse(readTextFile(dir, "native-b71-driver-log.json"));
+  const [artifact] = run.completed.adoption_state?.pending ?? [];
+  const deliveries = run.results.flatMap(result => result.adoption_state?.pending ?? []);
+  const matched = recoveredProseMatches(artifact, run.calls.records, request.measured.prose_provider_call_ref);
   const gap = nativeCallFailureSummary(run.calls);
   const checks = {
     ...continuationOutcomeChecks({
       visible: authoringVisibleText(dir, "03-final"),
       turnResult: run.completed,
       runId: run.runId,
-      start: readCheckpoint(dir, "start").db_production_counts,
-      final: readCheckpoint(dir, "final").db_production_counts,
+      start: start.db_production_counts,
+      final: final.db_production_counts,
       fingerprintUnchanged: fingerprintUnchanged(dir),
     }),
+    ...canon.checks,
+    ...recovery.checks,
+    failed_provider_output_is_same_native_timeout: timeout.length === 1 && timeout[0].id === request.measured.failed_provider_run_ref &&
+      timeout[0].output_status === "error" && JSON.parse(timeout[0].error_summary)?.type === "timeout",
+    terminal_result_matches_native_driver: driver.run_id === run.runId && driver.turn_id === run.completed.turn_id &&
+      driver.parent_turn_id === run.facts.turnId,
+    exactly_one_persisted_prose_delivery: deliveries.length === 1 && run.history.pending?.length === 1 &&
+      run.history.pending[0] === artifact?.artifact_id && matched &&
+      run.completed.truthfulness?.artifact_adopted === false && run.completed.truthfulness?.production_write_performed === false,
     ...request.checks,
     ...run.calls.checks,
   };

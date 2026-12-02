@@ -7,6 +7,8 @@ import { isDeepStrictEqual } from "node:util";
 import { scanAuthorVisibleTexts } from "../author_visible/leak_scan.mjs";
 import { frameBody } from "./scenario_evidence.mjs";
 import { compareAuthoringCanonSnapshots } from "./authoring_canon_evidence.mjs";
+import { canonicalReplyForProviderCall, canonicalRequestBindingsForProviderCall } from "./authoring_call_evidence.mjs";
+import { writerArtifactMatch } from "./authoring_pending_evidence.mjs";
 import { providerFreeInterval } from "./authoring_planning_evidence.mjs";
 import {
   observationRefOf,
@@ -303,10 +305,6 @@ export function bodyToolNames(body) {
     .filter(Boolean);
 }
 
-function stageBody(factsList, name) {
-  return factsList.filter((facts) => bodyToolNames(facts).includes(name)).at(-1);
-}
-
 function canonicalToolCalls(message) {
   return list(message?.blocks)
     .filter((block) => block?.type === "tool_call")
@@ -375,149 +373,271 @@ function observedStageCalls(qualityMessages) {
   return list(qualityMessages).flatMap((message) => messageToolCalls(message));
 }
 
-function lastCallName(calls) {
-  const last = calls.at(-1);
-  return last ? last.name : undefined;
-}
-
-function stageOrderPreserved(persisted, observed) {
-  return (
-    lastCallName(observed) === "submit_tentative_artifact" &&
-    lastCallName(persisted) === "report_quality_findings" &&
-    same(persisted.slice(0, -1), observed)
-  );
-}
-
 export function nativeStageHistoryPreserved(messages, qualityMessages) {
-  const persisted = persistedStageCalls(messages);
-  const observed = observedStageCalls(qualityMessages);
-  return (
-    observed.some((call) => call.name === "agent_plan_revision") &&
-    stageOrderPreserved(persisted, observed)
-  );
+  const all = persistedStageCalls(messages);
+  const before = observedStageCalls(qualityMessages);
+  const qualityIndex = all.findIndex(call => call.name === "report_quality_findings");
+  return qualityIndex > 0 && all.filter(call => call.name === "report_quality_findings").length === 1 &&
+    before.at(-1)?.name === "prose_writing" && before.every(call => nonBlankId(call.id)) &&
+    isDeepStrictEqual(all.slice(0, qualityIndex), before);
 }
 
-const strictPrefix = (previous, next) => {
-  if (!previous?.ok || !next?.ok) return false;
-  return same(
-    list(next.messages).slice(0, list(previous.messages).length),
-    list(previous.messages),
-  );
-};
-
-function continuationPrefixes(continuation, writer, quality) {
-  return strictPrefix(continuation, writer) && strictPrefix(writer, quality);
-}
-
-function requestCallNames(facts) {
-  return list(facts?.toolCalls).map((call) => call.name).filter(Boolean);
-}
+const strictPrefix = (previous, next) => previous?.ok && next?.ok &&
+  isDeepStrictEqual(list(next.messages).slice(0, previous.messages.length), previous.messages);
 
 function requestResults(facts, type) {
-  return list(facts?.toolResults)
-    .filter((result) => result.type === type)
-    .map((result) => result.payload);
-}
-
-function plannerCallsReachWriter(writer) {
-  if (!writer) return false;
-  const calls = requestCallNames(writer);
-  return ["agent_plan_draft", "chapter_mission"].every((name) => calls.includes(name));
+  return list(facts?.toolResults).filter(result => result.type === type).map(result => result.payload);
 }
 
 function passedValidationBoundary(result) {
-  if (!result || !result.detail) return false;
-  return result.reason_code !== undefined && result.status === "passed" &&
-    result.detail.execution_authorized === false && result.detail.canon_written === false;
+  return result?.status === "passed" && result.detail?.execution_authorized === false &&
+    result.detail?.canon_written === false;
 }
 
-function plannerValidationsReachWriter(writer) {
-  if (!writer) return false;
-  return [
-    ["agent_plan_draft", "agent_plan_validated"],
-    ["chapter_mission", "chapter_mission_validated"],
-  ].every(([name, reason]) =>
-    list(writer.toolCalls).some((call) => call.name === name && call.callId &&
-      list(writer.toolResults).some((result) => result.callId === call.callId &&
-        result.type === "validation_result" && result.payload?.reason_code === reason &&
-        passedValidationBoundary(result.payload))),
-  );
+function exactReceipt(results, callId, reason, checkBoundary = false) {
+  const linked = results.filter(result => result.call_id === callId);
+  return nonBlankId(callId) && linked.length === 1 && linked[0].status === "passed" &&
+    linked[0].reason_code === reason && (!checkBoundary || passedValidationBoundary(linked[0]));
 }
 
-// The resumed Writer must consume the actual newly accepted revised plan, not
-// merely a request which advertised a revision tool or an older draft receipt.
-function revisionValidatedBeforeWriter(revision, writer) {
-  if (!revision || !writer) return false;
-  const previous = new Set(list(revision.toolCalls).map((call) => call.callId));
-  const revisions = list(writer.toolCalls).filter((call) =>
-    call.name === "agent_plan_revision" && !previous.has(call.callId));
-  const last = revisions.at(-1);
-  if (!last?.callId) return false;
-  const receipts = list(writer.toolResults).filter((result) =>
-    result.type === "validation_result" && result.callId === last.callId);
-  return receipts.length === 1 && receipts[0].payload?.reason_code === "agent_plan_validated" &&
-    passedValidationBoundary(receipts[0].payload);
+function single(values) {
+  return values.length === 1 ? values[0] : null;
 }
 
-function writerOffersOnlyTentative(writer) {
-  if (!writer) return false;
-  return same(bodyToolNames(writer), ["submit_tentative_artifact"]);
+function timeoutDiagnostics(response) {
+  if (!response) return null;
+  const body = response.body;
+  if (response.status === "error" && body?.error?.type === "timeout") return body.error.details;
+  if (response.status === 0 && body?.source === "event_stream") return body.diagnostics;
+  return null;
 }
 
-function qualityOffersOnlyQuality(quality) {
-  if (!quality) return false;
-  return same(bodyToolNames(quality), ["report_quality_findings"]);
+function timeoutIdentity(record) {
+  const details = timeoutDiagnostics(record.response);
+  if (!["stream_interrupted", "deadline"].includes(details?.timeout_kind)) return null;
+  const partial = details.observed_tool_call;
+  return partial?.name === "prose_writing" && nonBlankId(partial.id) ? partial : null;
 }
 
-function writerCallReachesQuality(quality) {
-  return Boolean(quality) && requestCallNames(quality).includes("submit_tentative_artifact");
+function responseCalls(facts) {
+  const response = facts.record?.response;
+  if (!response || !(response.status === "ok" || (response.status >= 200 && response.status < 300))) return [];
+  return list(response.body?.tool_calls).filter(isObject).map(call => typeof call.arguments === "string"
+    ? { ...call, arguments: parseJson(call.arguments) } : call);
 }
 
-function durableStageOrderMatches(durable, quality) {
-  if (!quality) return false;
-  return nativeStageHistoryPreserved(durable && durable.messages, quality.messages);
+export function recoveredProseMatches(artifact, records, providerCallRef) {
+  if (artifact?.artifact_type !== "prose_fragment" || artifact.adoption_status !== "TENTATIVE") return false;
+  const match = writerArtifactMatch({artifact, records});
+  if (!match.ok || match.provider_call_ref !== providerCallRef) return false;
+  const source = records.find(record => record.provider_call_ref === providerCallRef);
+  const call = single(responseCalls(requestFactsFromRecord(source)));
+  if (call?.name !== "prose_writing") return false;
+  const original = list(call.arguments?.items);
+  const validItem = item => nonBlankId(item.item_id) && typeof item.title === "string" && typeof item.body === "string";
+  return original.every(validItem) &&
+    isDeepStrictEqual(original.map(item => item.item_id), artifact.payload.items.map(item => item.item_id));
 }
 
-function durableClosurePassed(validations) {
-  return ["tentative_artifact_validated", "quality_findings_validated"].every((reason) =>
-    validations.some((result) => result.reason_code === reason && result.status === "passed"),
-  );
+// 响应的 id 可能由供应商跨轮复用。按 pcall/prun 找到所属 assistant，再关联真实原生 id。
+function canonicalCallFor(durable, request, call) {
+  const owner = canonicalReplyForProviderCall(request.record, durable);
+  if (!owner || !call || !nonBlankId(call.id)) return null;
+  return single(list(owner.blocks).filter(block => block.type === "tool_call" && block.name === call.name &&
+    (block.provider_call_id ?? block.call_id) === call.id));
 }
 
-export function continuationRequestChecks(records, durable) {
-  const factsList = requestFactsOf(records);
-  const revision = stageBody(factsList, "agent_plan_revision");
-  const writer = stageBody(factsList, "submit_tentative_artifact");
-  const quality = stageBody(factsList, "report_quality_findings");
-  const writerValidations = requestResults(quality, "validation_result").filter(
-    (result) =>
-      result.reason_code === "tentative_artifact_validated" && result.status === "passed",
-  );
-  const calls = canonicalCalls(durable?.messages).filter((name) =>
-    ["agent_plan_revision", "submit_tentative_artifact", "report_quality_findings"].includes(name),
-  );
-  const validations = canonicalValidations(durable?.messages);
+const planReceipts = new Map([
+  ["agent_plan_draft", "agent_plan_validated"],
+  ["agent_plan_revision", "agent_plan_validated"],
+  ["chapter_mission", "chapter_mission_validated"],
+]);
 
+const scopedRetryText = "缩小范围重试：先只写当前章的第一个场景，500 字以内；写完就停，不要一次写完整章，等我确认后再继续下一个场景。";
+
+function scopedSteerMatches(steer, parent, runId) {
+  return Boolean(steer && nonBlankId(steer.turn_id) && isDeepStrictEqual(
+    [steer.run_id, steer.work_id, steer.session_id, steer.expected_goal_version, steer.text],
+    [runId, parent.work_id, parent.session_id, 1, scopedRetryText]));
+}
+
+function scopedAckMatches(ack, steer, runId) {
+  if (!ack || !nonBlankId(ack.source_turn_ref)) return false;
+  return isDeepStrictEqual(
+    [ack.received, ack.command, ack.run_id, ack.resolved_run_id, ack.binding_source, ack.turn_id, ack.goal_version],
+    [true, "steer", runId, runId, "explicit_steer", steer.turn_id, steer.expected_goal_version + 1]);
+}
+
+function boundedGrantBetweenWaitAndCompletion(events) {
+  const waiting = single(events.filter(e => e.event_type === "awaiting_author" && e.reasons.includes("writer_timeout")));
+  const grant = single(events.filter(e => e.event_type === "budget_expanded" && e.reasons.includes("steer_budget_granted")));
+  const completed = single(events.filter(e => e.event_type === "run_completed"));
+  if (!waiting || !grant || !completed) return false;
+  if (!(waiting.sequence < grant.sequence && grant.sequence < completed.sequence)) return false;
+  const authorized = {max_replans: 1, max_provider_calls: 3, max_tool_calls: 1};
+  return grant.visibility === "developer" && grant.data.retry_reason === "writer_timeout" &&
+    grant.reasons.includes("writer_timeout") && isDeepStrictEqual(grant.data.added, authorized);
+}
+
+export function continuationRecoveryChecks({commands, reply, runId, parent, events, timeoutUi}) {
+  const steer = single(commands);
   return {
-    checks: {
-      continuation_writer_quality_keep_strict_prefix:
-        continuationPrefixes(revision, writer, quality) && revisionValidatedBeforeWriter(revision, writer),
-      planning_and_mission_calls_reach_writer: plannerCallsReachWriter(writer),
-      planning_and_mission_validation_reach_writer: plannerValidationsReachWriter(writer),
-      writer_stage_only_offers_tentative_tool: writerOffersOnlyTentative(writer),
-      quality_stage_only_offers_quality_tool: qualityOffersOnlyQuality(quality),
-      writer_native_call_reaches_quality_request: writerCallReachesQuality(quality),
-      writer_application_result_precedes_quality: writerValidations.length === 1,
-      durable_checkpoint_keeps_native_stage_order: durableStageOrderMatches(durable, quality),
-      durable_checkpoint_closes_writer_and_quality: durableClosurePassed(validations),
-    },
-    measured: {
-      request_count: factsList.length,
-      unreadable_request_count: factsList.filter((facts) => !facts.ok).length,
-      writer_tool_history: calls,
-      durable_validation_reasons: validations.map((result) => result.reason_code),
-    },
+    real_ui_offers_scoped_retry: timeoutUi.includes("正文写作调用超时") && timeoutUi.includes("先写第一场（500 字）"),
+    exactly_one_author_scoped_steer_ack: scopedSteerMatches(steer, parent, runId) && scopedAckMatches(reply, steer, runId),
+    author_wait_grants_one_bounded_retry: boundedGrantBetweenWaitAndCompletion(events),
   };
+}
+
+function continuationStages(records, durable) {
+  const exchanges = requestFactsOf(records).map((request, index) => {
+    const returned = responseCalls(request);
+    const call = single(returned);
+    return { index, request, call, returned, block: canonicalCallFor(durable, request, call),
+      partial: timeoutIdentity(request.record), offered: bodyToolNames(request),
+      observations: requestResults(request, "observation"), validations: requestResults(request, "validation_result") };
+  });
+  const timed = single(exchanges.filter(exchange => exchange.partial));
+  const writer = single(exchanges.filter(exchange => exchange.call?.name === "prose_writing"));
+  const quality = single(exchanges.filter(exchange => exchange.call?.name === "report_quality_findings"));
+  const ordered = Boolean(timed && writer && quality && timed.index > 0 && timed.index < writer.index && writer.index < quality.index);
+  return { exchanges, timed, writer, quality, ordered };
+}
+
+function readForTarget(exchange, target) {
+  const args = exchange.call?.arguments;
+  if (exchange.call?.name !== "judgment_decision" || args?.action !== "explore") return false;
+  const read = args.explore_request;
+  return read?.tool === "chapter_read" && parseJson(read.query)?.chapter_ref === target;
+}
+
+function linkedChapterObservation(read, observation, target) {
+  return nonBlankId(read.block?.call_id) && observation.call_id === read.block.call_id &&
+    observation.status === "ok" && observation.content?.tool === "chapter_read" &&
+    observation.coverage?.chapter_ref === target && nonBlankId(observation.content.observation_ref);
+}
+
+function chapterReadReachesRecovery({exchanges, timed, writer, ordered}) {
+  if (!ordered) return false;
+  const args = writer.call.arguments;
+  const target = args?.target_chapter_ref;
+  if (!nonBlankId(target)) return false;
+  const reads = exchanges.slice(0, timed.index).filter(exchange => readForTarget(exchange, target));
+  const used = list(args.self_report?.used_context_refs);
+  return timed.observations.some(observation => reads.some(read => linkedChapterObservation(read, observation, target)) &&
+    used.includes(observation.content.observation_ref) &&
+    writer.observations.some(result => isDeepStrictEqual(result, observation)));
+}
+
+function timeoutWithoutDelivery({timed, ordered}, durable) {
+  if (!ordered || !timed.offered.includes("prose_writing")) return false;
+  const {provider_call_ref, provider_run_ref} = timed.request.record;
+  if (!nonBlankId(provider_call_ref) || !nonBlankId(provider_run_ref)) return false;
+  return !list(durable?.messages).some(message => message.role === "assistant" &&
+    (message.provider_call_ref === provider_call_ref || message.provider_run_ref === provider_run_ref));
+}
+
+function optionalPlanningReceipts({exchanges, quality}) {
+  if (!quality) return false;
+  for (const exchange of exchanges) {
+    for (const call of exchange.returned.filter(call => planReceipts.has(call.name))) {
+      if (!exchange.block || !exactReceipt(quality.validations, exchange.block.call_id, planReceipts.get(call.name), true)) return false;
+    }
+  }
+  return true;
+}
+
+function mainAgentRequestMatches(request, first, durable, timed) {
+  if (!request.ok || request.format !== first.format) return false;
+  if (request.run) return request.run.run_id === durable.run.run_id && request.run.profile_ref === durable.run.profile_ref &&
+    isObject(request.system) && isDeepStrictEqual(request.system, first.system);
+  const system = request.messages[0];
+  if (system?.role !== "system" || !nonBlankId(system.content) || !isDeepStrictEqual(system, first.messages[0])) return false;
+  return request === timed || canonicalRequestBindingsForProviderCall(request.record, durable) !== null;
+}
+
+function mainRequestHistory({exchanges, timed}, durable) {
+  if (!nonBlankId(durable?.run?.run_id) || durable.run.profile_ref !== "judgment_loop_v1" || exchanges.length === 0) return false;
+  return exchanges.every(({request}, index) => mainAgentRequestMatches(request, exchanges[0].request, durable, timed?.request) &&
+    (index === 0 || strictPrefix(exchanges[index - 1].request, request)));
+}
+
+function boundAuthorMessage(message, steer) {
+  return message.text === steer.text && message.sourceRefs.some(source => source.ref === steer.source_turn_ref);
+}
+
+function nativeWireGoal(request, durable, steer) {
+  const bindings = canonicalRequestBindingsForProviderCall(request.record, durable);
+  if (!bindings) return false;
+  const scope = bindings.findLast(entry => entry.canonical.role === "scope_update")?.actual.scopeContent;
+  const goal = scope?.goal;
+  return goal?.version === steer.expected_goal_version + 1 && goal.source_input_ref === steer.source_turn_ref &&
+    bindings.some(({actual, canonical}) => canonical.role === "user" && canonical.provenance === "author" &&
+      boundAuthorMessage({text: actual.text, sourceRefs: canonical.sourceRefs}, steer));
+}
+
+function authorGoalInRequest(request, durable, steer) {
+  if (!request.run) return nativeWireGoal(request, durable, steer);
+  const goal = request.run.goal;
+  return goal?.version === steer.expected_goal_version + 1 && goal.text === steer.text &&
+    goal.source_ref === steer.source_turn_ref && request.authorMessages.some(message => boundAuthorMessage(message, steer));
+}
+
+function currentGoalVersion(exchange) {
+  const request = exchange?.request;
+  return request?.run?.goal?.version ?? request?.scopeMessages?.at(-1)?.scopeContent?.goal?.version ?? null;
+}
+
+function scopedRecoveryChecks(stages, durable, steer) {
+  const {ordered, timed, exchanges} = stages;
+  const startsAtExpectedVersion = ordered && Number.isSafeInteger(steer.expected_goal_version) &&
+    currentGoalVersion(timed) === steer.expected_goal_version;
+  const hasAuthorSource = nonBlankId(steer.text) && nonBlankId(steer.source_turn_ref);
+  return {
+    same_main_agent_request_history: mainRequestHistory(stages, durable),
+    chapter_read_reaches_timeout_and_recovered_draft: chapterReadReachesRecovery(stages),
+    interrupted_native_prose_is_not_a_completed_call: timeoutWithoutDelivery(stages, durable),
+    recovered_request_consumes_exact_author_goal: startsAtExpectedVersion && hasAuthorSource &&
+      exchanges.slice(timed.index + 1).every(({request}) => authorGoalInRequest(request, durable, steer)),
+  };
+}
+
+function submissionMatchesStages({writer, exchanges, ordered}) {
+  if (!ordered || !writer.offered.includes("prose_writing") || !nonBlankId(writer.call.id)) return false;
+  return list(writer.call.arguments?.items).length > 0 && exchanges.every(exchange => !exchange.offered.includes("submit_tentative_artifact"));
+}
+
+function deliveryReceiptChecks(stages, durable) {
+  const {writer, quality} = stages;
+  const messages = list(durable?.messages);
+  const validations = canonicalValidations(messages);
+  const proseId = writer?.block?.call_id;
+  const reviewId = quality?.block?.call_id;
+  return {
+    observed_plan_and_mission_receipts_reach_quality: optionalPlanningReceipts(stages),
+    recovered_main_uses_native_prose_tool: submissionMatchesStages(stages),
+    quality_stage_only_offers_quality_tool: isDeepStrictEqual(quality?.offered, ["report_quality_findings"]),
+    durable_checkpoint_keeps_native_stage_order: Boolean(quality && nativeStageHistoryPreserved(messages, quality.request.messages)),
+    prose_receipt_precedes_quality_request: Boolean(quality && exactReceipt(quality.validations, proseId, "tentative_artifact_validated")),
+    durable_checkpoint_closes_prose_and_quality: exactReceipt(validations, proseId, "tentative_artifact_validated") &&
+      exactReceipt(validations, reviewId, "quality_findings_validated"),
+  };
+}
+
+function continuationMeasurements({exchanges, timed, writer, quality}, durable) {
+  const failure = timed?.request.record ?? {};
+  return {
+    request_count: exchanges.length, unreadable_request_count: exchanges.filter(exchange => !exchange.request.ok).length,
+    partial_call: timed?.partial ?? null, failed_provider_call_ref: failure.provider_call_ref ?? null,
+    failed_provider_run_ref: failure.provider_run_ref ?? null, prose_provider_call_ref: writer?.request.record.provider_call_ref ?? null,
+    quality_provider_call_ref: quality?.request.record.provider_call_ref ?? null,
+    recovered_goal_version: currentGoalVersion(writer), native_tool_history: canonicalCalls(durable?.messages),
+  };
+}
+
+export function continuationRequestChecks(records, durable, steer = {}) {
+  const stages = continuationStages(records, durable);
+  return { checks: { ...scopedRecoveryChecks(stages, durable, steer), ...deliveryReceiptChecks(stages, durable) },
+    measured: continuationMeasurements(stages, durable) };
 }
 
 export function characterRequestChecks(records, durable) {

@@ -899,18 +899,20 @@ function missionNativeExchange(history, calls, mission, kind, correction) {
 }
 
 export function missionWriterMaterial(history, calls, mission, kind, writer, targetChapterRef = null) {
-  const nativePlanning = kind === "planning" && history.record.profile_ref === "judgment_loop_v1";
+  const planning = kind === "planning";
+  const capability = planning ? "plot_outline" : "prose_writing";
+  const field = planning ? "planning_mission" : "chapter_mission";
   const candidates = assistantCalls(history.transcript).filter(call => call.pcall === writer.provider_call_ref &&
-    call.name === (nativePlanning ? "plot_outline" : "submit_tentative_artifact"));
+    call.name === capability);
   if (candidates.length !== 1) return { ok: false };
   const call = candidates[0];
   const record = calls.records.find(record => record.provider_call_ref === call.pcall && record.provider_run_ref === call.prun);
   const content = scopeForProviderCall(record, { messages: history.sessionMessages })?.scopeContent;
   const operation = content?.operation;
-  const expectedCapability = kind === "planning" ? "plot_outline" : "prose_writing";
-  const material = operation?.[kind === "planning" ? "planning_mission" : "execution_brief"];
-  const targetMatches = content?.work_id === history.record.work_id &&
-    (kind === "planning" || (nonBlank(targetChapterRef) && content?.authoring_task?.scope?.target_chapter_ref === targetChapterRef));
+  const material = operation?.[field];
+  const targetMatches = content?.work_id === history.record.work_id && (planning ||
+    (nonBlank(targetChapterRef) && operation?.runtime?.authority_scope?.draft_chapter_ref === targetChapterRef &&
+      call.arguments?.target_chapter_ref === targetChapterRef));
   const missionCalls = assistantCalls(history.transcript).filter(item => item.pcall === mission?.provider_call_ref &&
     item.name === (kind === "planning" ? "planning_mission" : "chapter_mission"));
   const accepted = missionCalls[0];
@@ -922,20 +924,15 @@ export function missionWriterMaterial(history, calls, mission, kind, writer, tar
   const acceptedBeforeWriter = missionCalls.length === 1 && passed.length === 1 &&
     accepted.messageIndex < passed[0].messageIndex && passed[0].messageIndex < call.messageIndex &&
     Boolean(inheritedAcceptance);
-  const text = [mission?.statement, ...(mission?.must_advance ?? []).map(item => item.text),
-    ...(mission?.must_avoid ?? []).map(item => item.text)];
-  const nativeSourceRecord = nativePlanning && calls.records.find(item =>
+  const missionRecord = calls.records.find(item =>
     item.provider_call_ref === accepted?.pcall && item.provider_run_ref === accepted?.prun);
-  const materialMatches = nativePlanning
-    ? nativePlanningWriterMatches(history, record, nativeSourceRecord, content, material, mission)
-    : operation?.role === "creative_execution" && operation.capability === expectedCapability &&
-      typeof material === "string" && text.every(value => nonBlank(value) && material.includes(value));
+  const materialMatches = nativeMissionMaterialMatches(history, record, missionRecord, content, material, mission, capability);
   return { ok: targetMatches && acceptedBeforeWriter && materialMatches,
     target_matches: targetMatches, accepted_before_writer: acceptedBeforeWriter,
     provider_call_ref: call.pcall, provider_run_ref: call.prun,
-    material_field: kind === "planning" ? "planning_mission" : "execution_brief" };
+    material_field: field };
 }
-function nativePlanningWriterMatches(history, record, sourceRecord, scope, material, mission) {
+function nativeMissionMaterialMatches(history, record, sourceRecord, scope, material, mission, capability) {
   const facts = requestFactsFromRecord(record), source = requestFactsFromRecord(sourceRecord);
   const run = history.transcript?.run;
   const sameRun = (value) => value?.run_id === history.record.id &&
@@ -946,7 +943,7 @@ function nativePlanningWriterMatches(history, record, sourceRecord, scope, mater
     facts.system != null && isDeepStrictEqual(facts.system, source.system) &&
     scope?.goal?.version === run?.goal?.version && scope.goal.source_input_ref === run?.goal?.source_ref &&
     scope.operation?.runtime?.authority_scope?.production_write === false &&
-    facts.tools.filter(tool => (tool.name ?? tool.function?.name) === "plot_outline").length === 1 &&
+    facts.tools.filter(tool => (tool.name ?? tool.function?.name) === capability).length === 1 &&
     material?.degraded === false &&
     ["mission_id", "provider_call_ref", "statement", "confidence", "must_advance", "must_avoid"]
       .every(key => mission != null && Object.hasOwn(mission, key) && isDeepStrictEqual(material?.[key], mission[key]));
@@ -1011,18 +1008,9 @@ export function verifyMissionBatch(dir) {
   const beforeEntity = planning ? start.works?.[target] : start.chapters[target];
   const afterEntity = planning ? final.works?.[target] : final.chapters[target];
   const authorTarget = frameBody(sent)?.draft_chapter_ref;
-  const runLocal = !planning && authorTarget == null;
-  if (!planning && !runLocal) assert.equal(authorTarget, `chapter:${target}`, "作者绑定目标必须与实际章一致");
-  const trace = body.trace_summary;
-  const runMissionRef = trace?.chapter_mission_ref;
-  const mission = runLocal ? {
-    ...trace?.chapter_mission,
-    mission_id: typeof runMissionRef === "string" && runMissionRef.startsWith("mission:")
-      ? runMissionRef.slice("mission:".length) : null,
-    provider_call_ref: events.length === 1 ? events[0].payload?.author_narrative_source?.provider_call_ref : null,
-  } : afterEntity?.mission;
+  if (!planning) assert.equal(authorTarget, `chapter:${target}`, "作者必须从冻结目标章生成草稿");
+  const mission = afterEntity?.mission;
   const source = missionSourceChecks({
-    runLocal, runMission: runLocal ? mission : null,
     missionKind: config.mission_kind, requireDerivation: true,
     ...(planning ? { startWork: beforeEntity, beforeWork: afterEntity, targetWorkId: target,
       artifactTargetWork: config.author_visible_target.work_title } :
@@ -1075,8 +1063,7 @@ export function verifyMissionBatch(dir) {
     mission_exchange_bounded_and_corrected: exchange.ok,
     rejected_narrative_not_visible: rejectionHidden,
     mission_reaches_actual_writer: writer.ok && material.ok,
-    mission_design_only: Object.values(canon.checks).every(value => value === true) &&
-      (!runLocal || isDeepStrictEqual(start.chapters, final.chapters)),
+    mission_design_only: Object.values(canon.checks).every(value => value === true),
     no_adoption: body.truthfulness?.artifact_adopted === false && body.truthfulness?.production_write_performed === false,
     narrative_visible_and_restored: views.initial && views.restored,
     candidate_visible_and_restored: missionCandidateViews(dir, common, driver, artifacts[0], body,
@@ -1085,6 +1072,20 @@ export function verifyMissionBatch(dir) {
     author_visible_no_internal_tokens: scan.ok,
     production_source_unchanged: fingerprintUnchanged(dir),
   };
+  if (!planning) {
+    const artifact = artifacts[0], reviewed = body.trace_summary?.quality_review_source;
+    const evaluatorRef = body.trace_summary?.evaluator_provider_call_ref;
+    const reviews = assistantCalls(history.transcript).filter(call =>
+      call.name === "report_quality_findings" && call.pcall === evaluatorRef);
+    const evaluator = calls.records.find(record => record.provider_call_ref === evaluatorRef &&
+      record.provider_run_ref === reviews[0]?.prun);
+    const reviewedText = scopeForProviderCall(evaluator, { messages: history.sessionMessages })?.scopeContent?.operation?.prose_text;
+    checks.quality_review_bound_to_draft = body.quality_review?.review_status === "completed" &&
+      reviews.length === 1 && reviewed?.artifact_ref === artifact.artifact_id &&
+      reviewed.source_tool_result_ref === artifact.source_tool_result_ref &&
+      reviewed.target_chapter_ref === authorTarget && nonBlank(reviewedText) &&
+      reviewed.prose_sha256 === sha256(reviewedText) && reviewedText === artifact.payload?.items?.[0]?.body;
+  }
   // WR02's frozen author message explicitly asks for the three chapters after the
   // existing three. Count/sequence is a scenario assertion, not a product routing rule.
   if (config.scenario_id === "wr02-planning-mission-before-outline") {

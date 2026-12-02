@@ -22,7 +22,7 @@ import { all, assertRecordFresh, createAxObservation, frameOf, jsonl, logs, read
   sentUserMessages, turnFacts, withDb, write } from "./lib/native_ui/scenario_evidence.mjs";
 import { lastCompletedTurn } from "./lib/native_ui/authoring_run_evidence.mjs";
 import { sourceMissionEvents, sourceMissionNarrativeContext } from "./lib/native_ui/authoring_revision_evidence.mjs";
-import { capturePendingItemViews, isScrollUnsupported } from "./lib/native_ui/authoring_pending_driver.mjs";
+import { capturePendingItemViews, isScrollUnsupported, prepareChapterDraft } from "./lib/native_ui/authoring_pending_driver.mjs";
 import { actionLabelsFor, selectPendingAction } from "./lib/native_ui/authoring_pending_evidence.mjs";
 import { clippedViewport, r05ReplySurface, r05ReplyEdgeVisible, renderedNarrativeNodes } from "./lib/native_ui/authoring_r05_evidence.mjs";
 import {
@@ -516,9 +516,11 @@ async function run() {
       await captureReadingPage("02-reading-before", visibleTarget);
       await closeReadingPage("before");
     }
+    const chapterDraft = mission && config.mission_kind === "chapter";
     await harness.runStep("maintenance", "input_ready", () =>
       harness.rawWaitInputReady(flowLabel, INPUT_TIMEOUT_MS),
     );
+    if (chapterDraft) await prepareChapterDraft(harness, visibleTarget.chapter_title);
     if (authorVisible) {
       const baselineNodes = harness.capture("before-input", { allowFullScreenFallback: false });
       assertRecordFresh(dir, "before-input", harness.ready.ready_at);
@@ -532,7 +534,7 @@ async function run() {
       });
       // 唯一一次作者原话提交：只走可见输入/点击，等待仍由作者可见页面推进。
       const submittedAt = await harness.runStep("input", "author_creation_request", () =>
-        harness.rawSubmitAuthorText(config.message, flowLabel),
+        harness.rawSubmitAuthorText(config.message, flowLabel, chapterDraft ? { sendLabel: "开始新讨论" } : {}),
       );
       harness.capture("after-input");
       await harness.runStep("turn", "author_message_visible", () =>

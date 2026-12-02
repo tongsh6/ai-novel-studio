@@ -730,7 +730,8 @@ function writerItems(records, providerCallRef) {
 const ARTIFACT_ITEM_FIELDS = Object.freeze(["item_id", "title", "body", "rationale"]);
 
 function itemFields(item) {
-  return Object.fromEntries(ARTIFACT_ITEM_FIELDS.map((field) => [field, get(item, field)]));
+  // ToolOutputContract 的可选 rationale 缺省时落为 null；有原文时仍逐字节核对。
+  return { item_id: item?.item_id, title: item?.title, body: item?.body, rationale: item?.rationale ?? null };
 }
 
 function uniqueProviderCall(items) {

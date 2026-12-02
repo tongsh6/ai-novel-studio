@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import { frameBody, frameEvent, frameOf } from "./scenario_driver.mjs";
 import { broadcastFrames } from "./scenario_evidence.mjs";
+import { chapterDraftTarget } from "./authoring_revision_evidence.mjs";
 import { wireTerminal } from "./live_run_wait.mjs";
 import { authorVisibleScenarioSpec } from "./authoring_capture_evidence.mjs";
 import { authorBoundary, countAxAuthorMessages } from "./authoring_g2_evidence.mjs";
@@ -717,4 +718,86 @@ export async function drivePending(harness, config, { capture }) {
   console.log(
     `B71 pending 原生驱动完成: source=${source.runId} revision=${revision.runId} followup=${followup.runId}`,
   );
+}
+
+async function openArchiveOutline(harness, chapterTitle) {
+  const opened = await harness.runStep("maintenance", "open_archive", async () => {
+    const nodes = await harness.pollAx(
+      (_text, current) =>
+        current.some(
+          (node) =>
+            node.role === "AXButton" && (node.title === "打开档案" || node.value === "打开档案"),
+        ),
+      30_000,
+      "b71:archive-entry",
+    );
+    const entry = nodes.nodes.find(
+      (node) => node.role === "AXButton" && (node.title === "打开档案" || node.value === "打开档案"),
+    );
+    await harness.safeClick(entry, "b71:open-archive");
+    return nodes;
+  });
+  void opened;
+  const tabbed = await harness.runStep("maintenance", "archive_outline_tab", async () => {
+    const nodes = await harness.pollAx(
+      (_text, current) =>
+        current.some(
+          (node) =>
+            node.role === "AXRadioButton" &&
+            (node.title === "大纲与结构" || node.value === "大纲与结构"),
+        ),
+      30_000,
+      "b71:archive-outline-tab",
+    );
+    const tab = nodes.nodes.find(
+      (node) =>
+        node.role === "AXRadioButton" &&
+        (node.title === "大纲与结构" || node.value === "大纲与结构"),
+    );
+    await harness.safeClick(tab, "b71:archive-outline");
+    return nodes;
+  });
+  void tabbed;
+  const target = await harness.runStep("maintenance", "chapter_row_target", () =>
+    harness.pollAx(
+      (_text, nodes) => Boolean(chapterDraftTarget(nodes, chapterTitle)),
+      45_000,
+      "b71:chapter-row",
+    ),
+  );
+  const button = chapterDraftTarget(target.nodes, chapterTitle);
+  if (!button) throw new Error("chapter_draft_button_missing");
+  harness.log.push({
+    op: "chapter_draft_target",
+    at: harness.nowIso(),
+    chapter_title: chapterTitle,
+    button: { path: button.path, title: button.title, frame: button.frame ?? null },
+  });
+  return button;
+}
+
+export async function prepareChapterDraft(harness, chapterTitle) {
+  const button = await openArchiveOutline(harness, chapterTitle);
+  const countAuthorMessages = () =>
+    harness.transport().filter(
+      (record) => record.direction === "sent" && frameEvent(record) === "user_message",
+    ).length;
+  const beforePrepare = countAuthorMessages();
+  return harness.runStep("input", "prepare_chapter_goal", async () => {
+    await harness.safeClick(button, "b71:chapter-draft");
+    const result = await harness.pollAx(
+      (text, nodes) =>
+        text.includes("目标章节：") &&
+        text.includes(chapterTitle) &&
+        Boolean(harness.findComposer(nodes)?.value) &&
+        Boolean(harness.findButton(nodes, "开始新讨论")),
+      30_000,
+      "b71:prepared-chapter-goal",
+    );
+    await harness.capture("01b-chapter-goal-draft");
+    if (countAuthorMessages() !== beforePrepare) {
+      throw new Error("chapter_selection_sent_before_author_confirmation");
+    }
+    return result;
+  });
 }

@@ -925,7 +925,8 @@ export function capture(dir, checkpoint, { sessionCapture = null, sessionCapture
   const answerMode = journey === "answer-mode";
   const behavior = journey === "behavior";
   const live = journey === "live" || behavior;
-  const canon = planning || revision || live || confirmation || autoMaintenance || mission;
+  const continuation = journey === "continuation";
+  const canon = continuation || planning || revision || live || confirmation || autoMaintenance || mission;
   if (isWhyCheckpoint(canon, checkpoint)) return writeWhyCheckpoint(dir, checkpoint);
   const allowedCheckpoints = confirmation
     ? CONFIRMATION_CHECKPOINTS
@@ -954,7 +955,7 @@ export function capture(dir, checkpoint, { sessionCapture = null, sessionCapture
   }
   // live/behavior/confirmation 实模：canon 快照只做表级内容签名（不解析章节设计态明细）。
   return writeRunCheckpoint(dir, checkpoint, canon, {
-    includeChapterFacts: !(live || confirmation || autoMaintenance),
+    includeChapterFacts: !(continuation || live || confirmation || autoMaintenance),
     includeWorkFacts: mission,
     includeMaintenance: mission || (behavior && Boolean(config.preregistration?.provider_stream)),
     stateTarget: behavior ? config.target : null,

@@ -107,6 +107,19 @@ test("真实流失败后成功：持久失败事实绑定两次调用，不把�
     Object.assign(invalid.providerRuns[0], patch);
     assert(joinNativeCallEvidence(invalid).failures.length > 0);
   }
+  const timeout = structuredClone(value);
+  timeout.records[0].response.body = { source: "event_stream",
+    diagnostics: { timeout_kind: "stream_interrupted", observed_tool_call: { id: "partial", name: "prose_writing" } } };
+  allPass(joinNativeCallEvidence(timeout));
+  for (const body of [
+    { source: "other", diagnostics: { timeout_kind: "stream_interrupted" } },
+    { source: "event_stream", diagnostics: {} },
+    { ...timeout.records[0].response.body, tool_calls: [{ id: "partial", name: "prose_writing" }] },
+  ]) {
+    const invalid = structuredClone(timeout);
+    invalid.records[0].response.body = body;
+    assert(joinNativeCallEvidence(invalid).failures.length > 0);
+  }
   const leaked = structuredClone(value);
   leaked.transcript.messages.push(assistant("failed", [{ type: "text", text: "伪成功" }]));
   assert(joinNativeCallEvidence(leaked).failures.some((failure) => failure.phase === "error"));
