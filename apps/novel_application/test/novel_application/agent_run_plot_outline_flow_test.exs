@@ -278,6 +278,182 @@ defmodule NovelApplication.AgentRunPlotOutlineFlowTest do
     assert {:ok, []} = RequestIR.pending_call_ids(ir)
   end
 
+  for in_flight <- [:mission, :outline] do
+    test "明确下一卷目标换代不交付迟到旧结果 (#{in_flight})" do
+      assert_native_volume_steer!(unquote(in_flight))
+    end
+  end
+
+  defp assert_native_volume_steer!(in_flight) do
+    alias NovelPersistence.PlanningMissionRepo
+    alias NovelPersistence.Repo
+    alias NovelPersistence.Schemas.{Chapter, Volume, Work}
+
+    work = Repo.insert!(%Work{title: "下一卷目标换代", target_length: 60_000, planned_volumes: 2})
+    volume = Repo.insert!(%Volume{work_id: work.id, seq: 1, title: "第一卷"})
+
+    chapter =
+      Repo.insert!(%Chapter{
+        work_id: work.id,
+        volume_id: volume.id,
+        seq: 1,
+        title: "第01章：潮声",
+        summary: "东门会合"
+      })
+
+    {:ok, session} = NovelPersistence.WorkSessionRepo.ensure_active_for_work(work.id)
+
+    toc = NovelApplication.ReadingProjectionService.toc(work.id)
+    assert {:ok, scope} = NovelDomain.VolumeScope.from_toc(toc)
+    assert scope.next_seq == 2
+    assert scope.next_chapter_seq == 2
+
+    items = [
+      %{item_id: "steer-blueprint", title: "卷蓝图", body: "新卷｜序号：2｜目标冲突：追踪"},
+      %{item_id: "steer-chapter", title: "第02章：启程", body: "所属卷：新卷\n情节推进：启程"}
+    ]
+
+    assert :ok = NovelApplication.PlotOutlineChapterRef.validate_next_volume(items, {scope, toc})
+
+    parent = self()
+
+    execution = %Execution{
+      result_fn: fn request ->
+        next_volume_steer_reply(parent, request, in_flight, items)
+      end
+    }
+
+    input = %{
+      text: "规划下一卷，只规划新卷与新章。",
+      workspace_id: work.id,
+      work_id: work.id,
+      session_id: session.id,
+      turn_id: "turn-volume-steer",
+      volume_scope: scope,
+      interaction_store: &NovelPersistence.InteractionLifecycle.call/2,
+      character_reader: &NovelPersistence.WorkArchiveRepo.characters/1,
+      ledger_reader: &NovelPersistence.LedgerRepository.list_all/1,
+      written_progress_reader: &NovelPersistence.LedgerRepository.written_progress/1,
+      planning_mission_reader: &PlanningMissionRepo.get_mission/1,
+      planning_mission_writer: &PlanningMissionRepo.put_tentative/2
+    }
+
+    assert {:ok, spec} =
+             DialoguePlanningService.plan_agent_run(
+               input,
+               NovelPersistence.WorkspaceContext.context_fetcher_with_query(),
+               execution
+             )
+
+    assert {:ok, run_id} =
+             AgentRunService.start_bounded(
+               NovelApplication.TestAgentEventRelay.observe(spec.run_attrs, fn event ->
+                 send(parent, {:agent_event, event.event_type, event})
+               end),
+               interaction_input: spec.interaction_input,
+               interaction_store: spec.interaction_store,
+               next_step_planner: spec.next_step_planner
+             )
+
+    NovelApplication.TestAgentRunCleanup.register_run(run_id)
+
+    assert_receive {:volume_in_flight, worker, previous}, 5_000
+    assert previous.run.run_id == run_id
+
+    assert get_in(NovelTest.TestProviderPrompt.scope_content(previous), [
+             "operation",
+             "volume_scope",
+             "next_seq"
+           ]) == 2
+
+    assert get_in(NovelTest.TestProviderPrompt.scope_content(previous), [
+             "operation",
+             "volume_scope",
+             "next_chapter_seq"
+           ]) == 2
+
+    before = PlanningMissionRepo.get_mission(work.id)
+    before_steer = NovelApplication.ReadingProjectionService.toc(work.id)
+    assert before_steer.volumes == toc.volumes
+    assert before_steer.audit == toc.audit
+    assert is_nil(before) == (in_flight == :mission)
+    new_goal = "改变方向：暂停规划下一卷，只讨论为什么要保持第一卷，不要生成候选。"
+    assert {:ok, %{goal_version: 2}} = AgentRunService.steer(run_id, new_goal, 1)
+    send(worker, :release_volume_result)
+
+    assert_receive {:agent_event, :evaluation_made, %{reason_codes: ["goal_version_superseded"]}},
+                   5_000
+
+    assert_receive {:steered_volume_request, current}, 5_000
+    assert current.system == previous.system
+    assert current.run.run_id == run_id
+    assert current.run.goal["version"] == 2
+    assert current.run.goal["source_ref"] == "turn-volume-steer:steer:2"
+    assert NovelTest.TestProviderPrompt.author_text(current) == new_goal
+    operation = NovelTest.TestProviderPrompt.scope_content(current)["operation"]
+    assert is_nil(operation["volume_scope"])
+    assert is_nil(operation["planning_mission"])
+    assert is_nil(operation["mission_inputs"])
+    assert is_nil(operation["work_skeleton"])
+    refute "plot_outline" in Enum.map(current.tools, & &1.name)
+    refute "planning_mission" in Enum.map(current.tools, & &1.name)
+
+    NovelApplication.TestAgentEventRelay.collect_agent_events_until(:run_completed, 5_000)
+    assert {:ok, finished} = AgentRunService.state(run_id)
+    assert finished.run.status == :completed
+    assert finished.run.goal.version == 2
+    assert finished.run.profile_ref == "judgment_loop_v1"
+    assert finished.run.pending_artifact_refs == []
+    assert finished.final_turn_result.assistant_message.text == "保留第一卷，先讨论方向。"
+    refute finished.final_turn_result.truthfulness.production_write_performed
+    assert PlanningMissionRepo.get_mission(work.id) == before
+    assert Repo.get!(Chapter, chapter.id) == chapter
+    assert NovelApplication.ReadingProjectionService.toc(work.id) == before_steer
+
+    assert {:ok, ir} =
+             NovelApplication.AuthoringTranscript.to_request_ir(
+               finished.stage_state.judgment_transcript
+             )
+
+    assert {:ok, []} = RequestIR.pending_call_ids(ir)
+    refute_received {:steered_volume_request, _}
+  end
+
+  defp next_volume_steer_reply(parent, request, in_flight, items) do
+    names = Enum.map(request.tools, & &1.name)
+
+    if request.run.goal["version"] == 2 do
+      send(parent, {:steered_volume_request, request})
+      {:ok, TestAgenticLoopFixtures.judgment_response("保留第一卷，先讨论方向。", [], "pc-volume-new-goal")}
+    else
+      {index, phase} =
+        cond do
+          "plot_outline" in names -> {2, :outline}
+          "planning_mission" in names -> {1, :mission}
+          true -> {0, :prepare}
+        end
+
+      if phase == in_flight do
+        send(parent, {:volume_in_flight, self(), request})
+
+        receive do
+          :release_volume_result -> :ok
+        after
+          5_000 -> flunk("test did not release old volume result")
+        end
+      end
+
+      {tool, args} = native_outline_reply(index, false, :model, nil, items)
+
+      {:ok,
+       TestAgenticLoopFixtures.judgment_response(
+         "",
+         TestAgenticLoopFixtures.native_tool_calls(tool, args),
+         TestAgenticLoopFixtures.unique_provider_call_id("pc-volume-old-goal")
+       )}
+    end
+  end
+
   for outcome <- [:cancelled, :commit_failed] do
     test "planning mission delivery is atomic with the run (#{outcome})" do
       assert_planning_mission_transaction!(unquote(outcome))
