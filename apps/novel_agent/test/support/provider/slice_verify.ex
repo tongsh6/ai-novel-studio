@@ -1188,7 +1188,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     content =
       case {name, payload} do
         {name, _}
-        when name in ~w(world_building character_design prose_writing ask_author agent_plan_draft) ->
+        when name in ~w(world_building character_design character_evolution prose_writing ask_author agent_plan_draft) ->
           ""
 
         {"judgment_decision", %{action: "explore"}} ->
@@ -2998,18 +2998,11 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
         true -> "CHARACTER_PROFILE"
       end
 
-    # 保留 user 输入中的随机标识符（nonce），证明采纳的角色记忆来自本轮输入而非 fixture。
-    nonces =
-      (random_identifier_tokens(text) ++ random_identifier_tokens(context))
-      |> Enum.take(2)
-      |> Enum.join("、")
-
-    body_nonce = if nonces == "", do: "", else: "（线索：#{nonces}）"
-
+    # Deterministic fixture: preserve the actual author's event instead of inventing a generic one.
     %{
       item_id: "slice_evo_#{fingerprint}_1",
       title: "林烬：演化事件 #{String.slice(fingerprint, 0, 4)}",
-      body: "林烬随剧情发生演化#{body_nonce}。本条只记录该演化事实，不重写角色主档案。",
+      body: text,
       rationale: "记录角色随剧情的连续性变化，供后续创作召回。",
       memory_subtype: subtype
     }
@@ -3586,10 +3579,17 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
 
     cond do
       contains_any?(input, ["读取结果回顾", "会话候选数量", "没说是哪份"]) -> true
+      explicit_evolution_generation?(input) -> false
       material_object? and status_word? -> true
       generic_progress_query?(input) and not chapter_object? -> material_scope_supplied?(prompt)
       true -> false
     end
+  end
+
+  # A character's current state is creative material, not the status of a candidate.
+  defp explicit_evolution_generation?(input) do
+    character_evolution_request?(input) and String.contains?(input, "生成") and
+      not contains_any?(input, ["进度", "怎么样", "如何", "结果", "数量", "情况", "处理到", "咋样", "怎样"])
   end
 
   defp generic_progress_query?(input) do

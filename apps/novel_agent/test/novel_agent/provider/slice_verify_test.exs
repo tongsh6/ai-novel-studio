@@ -1906,7 +1906,7 @@ defmodule NovelAgent.Provider.SliceVerifyPendingDialogueTest do
   end
 
   # 当前操作 native IR：作者原话与 scope 分开，旧 scope 只作历史。
-  defp ir_judgment_prompt(author_text, current_scope, older_scope \\ nil) do
+  defp ir_judgment_prompt(author_text, current_scope, older_scope \\ nil, extra_tools \\ []) do
     older =
       if older_scope do
         [
@@ -1942,10 +1942,11 @@ defmodule NovelAgent.Provider.SliceVerifyPendingDialogueTest do
       ] ++
         older ++
         [NovelTest.TestRequestIR.scope(current_scope, %{scope_revision: version})],
-      tools: [
-        NovelTest.TestRequestIR.tool("judgment_decision"),
-        ToolOutputContract.character_creation_tool()
-      ],
+      tools:
+        [
+          NovelTest.TestRequestIR.tool("judgment_decision"),
+          ToolOutputContract.character_creation_tool()
+        ] ++ extra_tools,
       projection: %{tool_choice: "auto"}
     )
   end
@@ -2156,6 +2157,32 @@ defmodule NovelAgent.Provider.SliceVerifyPendingDialogueTest do
         %{"revision_of" => "as_source", "available_operations" => ["revise_adopted_content"]}
       )
     ]
+  end
+
+  test "生成角色当前状态事件不被待采纳状态查询抢占" do
+    input = "记录林烬的当前状态：矿区冲突后右臂重伤，只生成一个待采纳角色演化事件。"
+    current = material_scope([], [], chapter_context(0, 0, 0))
+
+    prompt =
+      ir_judgment_prompt(input, current, nil, [ToolOutputContract.character_evolution_tool()])
+
+    assert {:ok, result} = SliceVerify.complete(nil, nil, prompt, %InferenceParams{})
+    assert result.content in ["", nil]
+
+    assert [%{"name" => "character_evolution", "arguments" => %{items: [item]}}] =
+             result.tool_calls
+
+    assert item.memory_subtype == "CURRENT_STATE"
+    assert item.body == input
+
+    query =
+      ir_judgment_prompt("角色演化候选状态怎么样？", current, nil, [
+        ToolOutputContract.character_evolution_tool()
+      ])
+
+    assert {:ok, status} = SliceVerify.complete(nil, nil, query, %InferenceParams{})
+    assert status.tool_calls == []
+    assert status.content =~ "待采纳 0 份"
   end
 
   test "资料进度读取本轮 Scope 的真实处置身份与状态，不重复候选正文" do
