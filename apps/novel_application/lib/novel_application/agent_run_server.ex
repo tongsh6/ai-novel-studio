@@ -1172,6 +1172,36 @@ defmodule NovelApplication.AgentRunServer do
         Map.get(result, :observations, [])
       )
 
+    case stage_accepted_plan_budget(working, result) do
+      {:ok, staged} -> commit_step_result(staged, baseline, result)
+      {:error, reason} -> settle_step_error(baseline, reason)
+    end
+  end
+
+  defp handle_step_result(state, {:error, reason, step_state} = result) when is_map(step_state) do
+    state
+    |> receive_step_facts(result)
+    |> settle_step_error(reason)
+  end
+
+  defp handle_step_result(state, {:error, reason}), do: settle_step_error(state, reason)
+
+  defp handle_step_result(state, other) do
+    handle_step_result(state, {:error, {:unexpected_step_result, other}})
+  end
+
+  defp stage_accepted_plan_budget(state, %{
+         plan_decision: %AgentNextStepDecision{target_tool_ref: "agent_plan_revision"}
+       }) do
+    case AgentRunBudget.consume_replan(state.run) do
+      {:ok, run} -> {:ok, %{state | run: run}}
+      {:error, _} = error -> error
+    end
+  end
+
+  defp stage_accepted_plan_budget(state, _), do: {:ok, state}
+
+  defp commit_step_result(working, baseline, result) do
     no_progress_stopped? = no_progress_stopped?(working)
 
     {artifact_refs, turn_result, loop_status} =
@@ -1205,18 +1235,6 @@ defmodule NovelApplication.AgentRunServer do
           "interaction_persistence_failed"
         ])
     end
-  end
-
-  defp handle_step_result(state, {:error, reason, step_state} = result) when is_map(step_state) do
-    state
-    |> receive_step_facts(result)
-    |> settle_step_error(reason)
-  end
-
-  defp handle_step_result(state, {:error, reason}), do: settle_step_error(state, reason)
-
-  defp handle_step_result(state, other) do
-    handle_step_result(state, {:error, {:unexpected_step_result, other}})
   end
 
   defp settle_step_error(state, :execution_budget_exhausted) do
@@ -1282,9 +1300,10 @@ defmodule NovelApplication.AgentRunServer do
     common =
       state
       |> apply_run_patch(Map.get(result, :run_patch))
-      |> maybe_emit_accepted_plan(Map.get(result, :plan_decision))
       |> maybe_mark_step_completed(step)
       |> add_observations(observations)
+      |> refresh_main_plan_progress()
+      |> maybe_emit_accepted_plan(Map.get(result, :plan_decision))
       |> add_pending_artifacts(artifact_refs)
       |> collect_selection_artifact_result(turn_result)
       |> emit_observations(observations)
@@ -1865,6 +1884,13 @@ defmodule NovelApplication.AgentRunServer do
     else
       "本轮运行遇到内部错误，已安全停止。没有创建待采纳内容，也没有写入作品事实。你可以重试，或继续对话。"
     end
+  end
+
+  defp refresh_main_plan_progress(state) do
+    run =
+      NovelApplication.AgentObservationAssembler.refresh_main_plan(state.run, state.observations)
+
+    %{state | run: run}
   end
 
   # The accepted plan and its author-visible event share the result transaction.
@@ -3367,7 +3393,7 @@ defmodule NovelApplication.AgentRunServer do
       %{
         step_ref: plan_step_ref(step),
         kind: step |> map_value(:kind) |> AgentRunPersistence.atom_string(),
-        status: step_status(index, active_index, stage) |> AgentRunPersistence.atom_string(),
+        status: projected_plan_step_status(run, step, index, active_index, stage),
         target_tool_ref: map_value(step, :target_tool_ref),
         description: map_value(step, :description),
         success_criteria: string_list(map_value(step, :success_criteria)),
@@ -3382,6 +3408,18 @@ defmodule NovelApplication.AgentRunServer do
       |> Map.new()
     end)
   end
+
+  defp projected_plan_step_status(
+         %{profile_ref: "judgment_loop_v1"},
+         step,
+         _index,
+         _active,
+         _stage
+       ),
+       do: AgentRunPersistence.atom_string(map_value(step, :status) || :pending)
+
+  defp projected_plan_step_status(_run, _step, index, active, stage),
+    do: AgentRunPersistence.atom_string(step_status(index, active, stage))
 
   defp plan_steps_from_plan(plan) when is_map(plan) do
     case Map.get(plan, :steps) || Map.get(plan, "steps") do

@@ -576,14 +576,20 @@ defmodule NovelApplication.DialoguePlanningService do
 
   # Acceptance of a model plan does not admit any of its proposed operations.
   # Store the actual plan and its author narrative with the completed response.
-  defp accept_read_plan(judgment, plan, meta, run, sequence) do
+  defp accept_main_plan(judgment, plan, meta, run, sequence) do
     with {:ok, decision} <-
            AgentNextStepDecision.new(%{
              decision_id: "and_#{run.run_id}_#{sequence}_plan",
              run_ref: run.run_id,
              sequence: sequence,
              decision_type: :execute_step,
-             target_tool_ref: "agent_plan_draft",
+             target_tool_ref: meta.tool_name,
+             plan_revision: main_plan_revision(meta, plan),
+             evaluation_of_last: %{
+               advanced: false,
+               plan_holds: meta.tool_name != "agent_plan_revision",
+               new_constraint: nil
+             },
              summary: meta.summary,
              narrative_source: meta.author_narrative_source,
              reason_codes: meta.reason_codes,
@@ -599,6 +605,11 @@ defmodule NovelApplication.DialoguePlanningService do
        }}
     end
   end
+
+  defp main_plan_revision(%{tool_name: "agent_plan_revision", summary: summary}, plan),
+    do: %{plan_version: plan.version, revision_reason: summary}
+
+  defp main_plan_revision(_, _), do: nil
 
   defp run_inline_exploration(work_id, run, tool, query) do
     case ExplorationService.run(work_id, tool, query, run.session_id) do
@@ -736,6 +747,7 @@ defmodule NovelApplication.DialoguePlanningService do
           |> Keyword.put(:quality_action_ref, action_ref)
           |> Keyword.put(:quality_revision, revision)
           |> Keyword.put(:quality_feedback, feedback)
+          |> Keyword.put(:runtime_observations, snapshot.observations)
         )
 
       request_judgment_result(
@@ -974,10 +986,8 @@ defmodule NovelApplication.DialoguePlanningService do
       scope_change_reason: scope_change_reason(budget, explorations),
       options: [
         plan_run: run,
-        plan_proposal:
-          if(run.profile_ref == @profile_routing_profile_ref,
-            do: {@judgment_plan_profile_ref, allowed_tools(:judgment_plan)}
-          ),
+        plan_proposal: {run.profile_ref, NovelDomain.AgentRun.allowed_tools(run)},
+        runtime_observations: Keyword.get(opts, :runtime_observations, []),
         capabilities: AuthoringTaskPolicy.judgment_capabilities(),
         pending_artifact_targets: NovelApplication.PendingArtifactWorkflow.targets(context),
         pending_prose_revision_targets:
@@ -1231,26 +1241,16 @@ defmodule NovelApplication.DialoguePlanningService do
        ),
        do: finalize_judgment_reply(judgment, run, sequence, input, context, :awaiting_author)
 
-  # Read-only plans are advisory and accepted in the main run. Mixed-plan
-  # takeover is migrated together with candidate continuation in the next D4-2 checkpoint.
-  defp dispatch_judgment(%{action: "plan"} = judgment, run, sequence, input, _context, _snapshot) do
-    with {:ok, plan, inline_meta} <- selected_judgment_plan(run, :judgment_plan, judgment) do
-      case ExplorationPolicy.inline_plan_steps(plan) do
-        [_ | _] ->
-          accept_read_plan(judgment, plan, inline_meta, run, sequence)
-
-        _ ->
-          judgment_switch_payload(
-            :judgment_plan,
-            judgment,
-            input,
-            run,
-            sequence,
-            plan,
-            inline_meta
-          )
-      end
-    end
+  # An accepted plan changes only the plan, never the main identity or grant.
+  defp dispatch_judgment(
+         %{action: "plan", plan_result: %{plan: plan, meta: meta}} = judgment,
+         run,
+         sequence,
+         _input,
+         _context,
+         _snapshot
+       ) do
+    accept_main_plan(judgment, plan, meta, run, sequence)
   end
 
   # Model-selected outline preparation stays inside the existing judgment run.
@@ -1338,12 +1338,7 @@ defmodule NovelApplication.DialoguePlanningService do
          |> Map.update!(:stage_state, fn state ->
            Map.merge(
              state,
-             ProseQualityDelivery.feedback_stage(
-               result.turn_result,
-               native.task,
-               run,
-               snapshot.stage_state[:quality_feedback]
-             )
+             native_candidate_feedback(result.turn_result, native, run, snapshot)
            )
          end)
          |> Map.merge(%{
@@ -1351,7 +1346,8 @@ defmodule NovelApplication.DialoguePlanningService do
            observations:
              NovelApplication.AgentObservationAssembler.from_turn_result(result.turn_result, %{
                run_id: run.run_id,
-               step_id: run.current_step_ref || "step_#{run.run_id}_#{sequence}"
+               step_id: run.current_step_ref || "step_#{run.run_id}_#{sequence}",
+               goal_version: run.goal.version
              }),
            progress_signature: "#{run.run_id}:candidate:#{judgment.tool_call_id}"
          })}
@@ -1555,21 +1551,22 @@ defmodule NovelApplication.DialoguePlanningService do
      %{
        step: judgment_agent_step(run, sequence, "交付待审候选"),
        observations:
-         NovelApplication.AgentObservationAssembler.from_turn_result(turn_result, %{
-           run_id: run.run_id,
-           step_id: run.current_step_ref || "step_#{run.run_id}_#{sequence}"
-         }),
+         NovelApplication.AgentObservationAssembler.from_turn_result(
+           turn_result,
+           NovelApplication.AgentObservationAssembler.current_delivery_binding(
+             run,
+             snapshot,
+             turn_result,
+             run.current_step_ref || "step_#{run.run_id}_#{sequence}",
+             judgment.native_candidate[:plan_step_ref]
+           )
+         ),
        artifact_refs: refs,
        turn_result: turn_result,
        decision_trace: trace,
        stage_state:
          Map.put(
-           ProseQualityDelivery.feedback_stage(
-             turn_result,
-             judgment.native_candidate.task,
-             run,
-             snapshot.stage_state[:quality_feedback]
-           ),
+           native_candidate_feedback(turn_result, judgment.native_candidate, run, snapshot),
            :judgment_transcript,
            transcript
          ),
@@ -1611,6 +1608,31 @@ defmodule NovelApplication.DialoguePlanningService do
       else
         candidate_failure(judgment, reason)
       end
+    end
+  end
+
+  defp native_candidate_feedback(turn_result, native, run, snapshot) do
+    feedback =
+      ProseQualityDelivery.feedback_stage(
+        turn_result,
+        native.task,
+        run,
+        snapshot.stage_state[:quality_feedback]
+      )
+
+    continuing? =
+      native[:continue_after_delivery] == true or
+        not is_nil(NovelApplication.AgenticPlanDraftPlanner.current_goal_plan(run))
+
+    if feedback.judgment_settled == "completed" and continuing? and
+         not ProseRevisionService.action?(run) do
+      Map.merge(feedback, %{
+        judgment_settled: "continuing",
+        planning_goal_version: nil,
+        planning_mission: nil
+      })
+    else
+      feedback
     end
   end
 
@@ -2084,61 +2106,6 @@ defmodule NovelApplication.DialoguePlanningService do
     end)
   end
 
-  defp judgment_switch_payload(profile, judgment, input, run, sequence, target_plan, inline_meta) do
-    selection = judgment_selection(judgment, profile)
-
-    {:ok,
-     %{
-       step: judgment_agent_step(run, sequence, "判断进入#{selection.profile_ref}"),
-       observations: [
-         judgment_observation(
-           run,
-           sequence,
-           judgment_summary(judgment),
-           "profile:#{selection.profile_ref}",
-           %{
-             stage: :judgment_decided,
-             action: judgment.action,
-             profile_ref: selection.profile_ref
-           }
-         )
-       ],
-       stage_state: %{
-         routed_profile: Atom.to_string(profile),
-         inline_plan_meta: inline_meta,
-         routed_profile_ref: selection.profile_ref,
-         profile_selection: selection
-       },
-       run_patch: %{
-         profile_ref: selection.profile_ref,
-         authority_scope: authority_scope(profile, Map.put(input, :profile_selection, selection)),
-         plan: target_plan,
-         plan_ref: plan_id(target_plan),
-         plan_version: plan_version(target_plan),
-         budget_profile: profile
-       },
-       provider_call_count: judgment.provider_call_count,
-       progress_signature: "#{run.run_id}:judgment_switch:#{selection.profile_ref}"
-     }}
-  end
-
-  defp selected_judgment_plan(_run, :judgment_plan, %{plan_result: %{plan: plan, meta: meta}}),
-    do: {:ok, plan, meta}
-
-  defp selected_judgment_plan(_run, :judgment_plan, _judgment),
-    do: {:error, :validated_plan_required}
-
-  defp judgment_selection(judgment, profile) do
-    %{
-      profile_ref: profile_ref(profile),
-      source: "judgment_loop",
-      reason_codes: ["model_profile_selected", "judgment_" <> judgment.action],
-      matched_terms: [],
-      summary: judgment_summary(judgment),
-      confidence: 1.0
-    }
-  end
-
   # 判断结构 → DialogueFrame 机械转换（非预制创作决策：全部字段来自模型判断输出）。
   defp judgment_frame(judgment, turn_id, ws_id, %DialogueContext{} = context) do
     frame_type = reply_frame_type(judgment.frame_type)
@@ -2455,7 +2422,7 @@ defmodule NovelApplication.DialoguePlanningService do
         observation.summary,
         source_ref,
         Map.merge(
-          %{stage: :exploration_observed},
+          %{stage: :exploration_observed, goal_version: run.goal.version},
           ExplorationService.observation_metadata(observation)
         ),
         suffix

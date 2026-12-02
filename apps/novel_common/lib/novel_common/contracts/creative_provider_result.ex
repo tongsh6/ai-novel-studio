@@ -80,7 +80,7 @@ defmodule NovelCommon.Contracts.CreativeProviderResult do
         result,
         request,
         actual_request,
-        task_schema,
+        ToolOutputContract.native_candidate_schema(name, task_schema),
         active_schema,
         source_observation_refs
       )

@@ -81,7 +81,7 @@ test("缺少最终质量调用或把工具阶段顺序颠倒时拒绝", () => {
 // 以下固定夹具表达真实单槽请求顺序；负例只改一项已观察事实。
 
 function planningFixture() {
-  const names = ["agent_plan_draft", "agent_plan_revision", "submit_tentative_artifact", "submit_tentative_artifact"];
+  const names = ["agent_plan_draft", "judgment_decision", "agent_plan_revision", "character_design", "world_building"];
   const messages = [{ role: "user", blocks: [{ type: "text", text: "设计角色和相关世界设定" }] }];
   const projected = [{ role: "user", content: "设计角色和相关世界设定" }];
   const bodies = [];
@@ -89,17 +89,18 @@ function planningFixture() {
     const id = `call-${index}`;
     bodies.push(structuredClone({
       messages: projected,
-      tools: (index === 0 ? ["judgment_decision", name] : [name])
+      tools: [...new Set(["judgment_decision", index === 0 ? "agent_plan_draft" : "agent_plan_revision", "character_design", "world_building"])]
         .map((toolName) => ({ type: "function", function: { name: toolName } })),
-      tool_choice: index < 2 ? "auto" : { type: "function", function: { name } },
+      tool_choice: "auto",
     }));
     messages.push({ role: "assistant", blocks: [{ type: "tool_call", name, call_id: id, arguments: {} }] });
-    const result = { type: "validation_result", call_id: id, status: "passed", reason_code: index < 2 ? "agent_plan_validated" : "tentative_artifact_validated", detail: { execution_authorized: false, canon_written: false } };
+    const result = { type: "validation_result", call_id: id, status: "passed", reason_code: name.startsWith("agent_plan_") ? "agent_plan_validated" : "tentative_artifact_validated", detail: { execution_authorized: false, canon_written: false } };
     messages.push({ role: "tool", blocks: [result] });
     projected.push({ role: "assistant", content: "", tool_calls: [{ id, function: { name, arguments: "{}" } }] });
     projected.push({ role: "tool", tool_call_id: id, content: toolResultContent(result) });
   }
-  return { bodies, messages, planVersion: 2, replans: 1, providerCalls: 4 };
+  bodies.push(structuredClone({ messages: projected, tools: bodies.at(-1).tools, tool_choice: "auto" }));
+  return { bodies, messages, planVersion: 2, replans: 1, providerCalls: 6 };
 }
 
 function planningResponseRejectionFixture() {
@@ -127,7 +128,7 @@ function planningResponseRejectionFixture() {
   const initialRequest = structuredClone(fixture.bodies[0]);
   for (const body of fixture.bodies) body.messages.splice(1, 0, ...structuredClone(wirePair));
   fixture.bodies.unshift(initialRequest);
-  fixture.providerCalls = 5;
+  fixture.providerCalls = 7;
   fixture.messages[0].provenance = "author";
   fixture.messages[0].source_refs = [{ ref: "author-planning-r08" }];
   fixture.messages.splice(1, 0, source, notice);
@@ -140,18 +141,19 @@ function planningResponseRejectionFixture() {
   return fixture;
 }
 
-test("R08 planning response rejection: 第五次真实调用可读，固定四调用场景仍明确预算失败", () => {
+test("R08 planning response rejection: 第七次真实调用可读，固定六调用场景仍明确预算失败", () => {
   const fixture = planningResponseRejectionFixture();
   const original = structuredClone(fixture);
   let result;
   assert.doesNotThrow(() => { result = planningProtocolEvidence(fixture); });
-  assert.equal(result.measured.request_count, 5);
-  assert.equal(result.measured.provider_calls, 5);
+  assert.equal(result.measured.request_count, 7);
+  assert.equal(result.measured.provider_calls, 7);
   assert.deepEqual(result.measured.canonical_calls, [
     { id: "call-0", name: "agent_plan_draft" },
-    { id: "call-1", name: "agent_plan_revision" },
-    { id: "call-2", name: "submit_tentative_artifact" },
-    { id: "call-3", name: "submit_tentative_artifact" },
+    { id: "call-1", name: "judgment_decision" },
+    { id: "call-2", name: "agent_plan_revision" },
+    { id: "call-3", name: "character_design" },
+    { id: "call-4", name: "world_building" },
   ]);
   assert.equal(result.checks.canonical_exchanges_closed, true);
   assert.equal(result.checks.plan_validation_does_not_authorize_execution, true);
@@ -205,7 +207,7 @@ test("阶段倒序、开放历史工具或错绑tool_choice必须失败", () => 
   assert.equal(planningProtocolEvidence(reordered).checks.planning_stage_order, false);
   for (const mutate of [
     (fixture) => fixture.bodies[3].tools.push({ function: { name: "agent_plan_draft" } }),
-    (fixture) => { fixture.bodies[3].tool_choice.function.name = "agent_plan_revision"; },
+    (fixture) => { fixture.bodies[3].tool_choice = { type: "function", function: { name: "agent_plan_revision" } }; },
   ]) {
     const fixture = planningFixture(); mutate(fixture);
     assert.equal(planningProtocolEvidence(fixture).checks.planning_stage_tools, false);
@@ -250,7 +252,7 @@ test("版本、重规划预算、实际调用数不得以默认值或空证据�
 test("计划校验不能被改成执行批准或canon写入证明", () => {
   const fixture = planningFixture();
   assert.equal(planningProtocolEvidence(fixture).checks.plan_validation_does_not_authorize_execution, true);
-  fixture.messages[4].blocks[0].detail.execution_authorized = true;
+  fixture.messages[6].blocks[0].detail.execution_authorized = true;
   assert.equal(planningProtocolEvidence(fixture).checks.plan_validation_does_not_authorize_execution, false);
 });
 
@@ -291,7 +293,7 @@ test("同样长的重复请求不是严格追加，缺失选择与校验权限�
     const fixture = planningFixture(); fixture.bodies[3].tool_choice = choice;
     assert.equal(planningProtocolEvidence(fixture).checks.planning_stage_tools, false);
   }
-  const missing = planningFixture(); delete missing.messages[4].blocks[0].detail;
+  const missing = planningFixture(); delete missing.messages[6].blocks[0].detail;
   assert.equal(planningProtocolEvidence(missing).checks.plan_validation_does_not_authorize_execution, false);
 });
 
@@ -385,31 +387,13 @@ test("请求内工具调用不能冒充user，结果data不能重复承载call�
   assert.throws(() => planningProtocolEvidence(fixture), /invalid_planning_evidence/);
 });
 
-test("计划阶段只接受auto，writer同时接受bridge字符串与OpenAI具名对象", () => {
-  for (const index of [0, 1]) {
-    const fixture = planningFixture(); fixture.bodies[index].tool_choice = "none";
-    assert.equal(planningProtocolEvidence(fixture).checks.planning_stage_tools, false);
-  }
-  for (const index of [2, 3]) {
-    const fixture = planningFixture(); fixture.bodies[index].tool_choice = "submit_tentative_artifact";
-    assert.equal(planningProtocolEvidence(fixture).checks.planning_stage_tools, true);
-  }
-});
-
-test("writer具名choice仍须精确绑定当前工具，错误名与auto/required/none/missing均拒绝", () => {
-  const invalid = [
-    "agent_plan_revision", "submit_tentative_artifact_extra", "", "AUTO",
-    "auto", "required", "none", null,
-    { type: "function", function: { name: "agent_plan_revision" } },
-  ];
-  for (const choice of invalid) {
-    for (const index of [2, 3]) {
+test("主 Agent 每轮均使用 auto，拒绝具名强制、required、none 与缺失选择", () => {
+  for (let index = 0; index < 6; index++) {
+    for (const choice of ["agent_plan_revision", "required", "none", null, "", "AUTO",
+      { type: "function", function: { name: "character_design" } }]) {
       const fixture = planningFixture(); fixture.bodies[index].tool_choice = choice;
-      assert.equal(planningProtocolEvidence(fixture).checks.planning_stage_tools, false,
-        `writer[${index}] choice=${JSON.stringify(choice)}`);
+      assert.equal(planningProtocolEvidence(fixture).checks.planning_stage_tools, false);
     }
-  }
-  for (const index of [2, 3]) {
     const fixture = planningFixture(); delete fixture.bodies[index].tool_choice;
     assert.equal(planningProtocolEvidence(fixture).checks.planning_stage_tools, false);
   }
@@ -419,7 +403,7 @@ test("实际请求的校验内容必须来自持久原生结果，不只比call_
   const fixture = planningFixture();
   for (const body of fixture.bodies) {
     for (const message of body.messages) {
-      if (message.role === "tool" && message.tool_call_id === "call-1") {
+      if (message.role === "tool" && message.tool_call_id === "call-2") {
         const payload = JSON.parse(message.content);
         payload.data.detail.execution_authorized = true;
         message.content = JSON.stringify(payload);
@@ -661,44 +645,44 @@ const callExchange = (n, requestBody, calls, turnId = `${CALL_PARENT}:agent:unre
 });
 
 test("character consumer 使用 refs 绑定集合：同 parent 外来记录不得替换本 run 阶段", () => {
-  const judgmentMessages = [{ role: "user", content: "角色设计" }];
-  const judgmentBody = wireBody(judgmentMessages, ["judgment_decision"]);
-  const writerMessages = [
-    ...judgmentMessages,
-    wireAssistant([wireCall("call-character", "judgment_decision")]),
-    wireTool(passedValidation("call-character", "judgment_validated")),
-  ];
-  const writerBody = wireBody(writerMessages, ["submit_tentative_artifact"]);
-  const durable = {
-    run: callScope,
-    messages: [
-      canonicalAssistant(1, [{ type: "tool_call", call_id: "call-character", name: "judgment_decision", arguments: {} }]),
-      canonicalAssistant(2, [{ type: "tool_call", call_id: "call-writer", name: "submit_tentative_artifact", arguments: {} }]),
-      { role: "tool", blocks: [{ type: "validation_result", call_id: "call-writer", status: "passed", reason_code: "tentative_artifact_validated" }] },
-    ],
+  const authorMessages = [{ role: "user", content: "角色设计" }];
+  const read = { id: "call-character", name: "judgment_decision",
+    arguments: { action: "explore", explore_request: { tool: "archive_read", query: "characters" } } };
+  const design = { id: "call-writer", name: "character_design",
+    arguments: { items: [{ item_id: "role-1", title: "林舟", body: "地图师", narrative_role: "PROTAGONIST" }] } };
+  const observation = {
+    type: "observation", call_id: read.id, status: "ok", retryable: false,
+    content: { tool: "archive_read", query: "characters", facts: { characters: [] },
+      observation_ref: "observation:characters" },
+    coverage: { kind: "directory", facet: "characters", work_id: CALL_WORK }, source_refs: [],
+    budget_after: null,
   };
-  const foreignBody = wireBody([{ role: "user", content: "外来 run" }], ["submit_tentative_artifact"]);
+  const firstBody = wireBody(authorMessages, ["judgment_decision", "character_design"]);
+  const secondBody = wireBody([...authorMessages,
+    wireAssistant([{ id: read.id, function: { name: read.name, arguments: JSON.stringify(read.arguments) } }]),
+    wireTool(observation),
+  ], ["judgment_decision", "character_design"]);
   const records = [
-    callExchange(1, judgmentBody, [fixtureCall("call-character", "judgment_decision")]),
-    callExchange(9, foreignBody, [fixtureCall("call-foreign", "submit_tentative_artifact")], CALL_PARENT),
-    callExchange(2, writerBody, [fixtureCall("call-writer", "submit_tentative_artifact")]),
+    callExchange(1, firstBody, [read]),
+    callExchange(9, wireBody([{ role: "user", content: "外来 run" }], ["character_design"]),
+      [fixtureCall("call-foreign", "character_design")], CALL_PARENT),
+    callExchange(2, secondBody, [design]),
   ];
-  const joined = joinNativeCallEvidence({
-    scope: callScope,
-    transcript: durable,
-    providerRuns: [callRun(1), callRun(2)],
-    records,
-    consumedProviderCalls: 2,
-  });
+  for (const record of records) {
+    record.request_body.run = { ...callScope, profile_ref: "judgment_loop_v1" };
+  }
+  const durable = { run: callScope, messages: [
+    canonicalAssistant(1, [{ type: "tool_call", call_id: read.id, name: read.name, arguments: read.arguments }]),
+    { role: "tool", blocks: [observation] },
+    canonicalAssistant(2, [{ type: "tool_call", call_id: design.id, name: design.name, arguments: design.arguments }]),
+    { role: "tool", blocks: [passedValidation(design.id, "tentative_artifact_validated")] },
+  ] };
+  const joined = joinNativeCallEvidence({ scope: callScope, transcript: durable,
+    providerRuns: [callRun(1), callRun(2)], records, consumedProviderCalls: 2 });
   assert.deepEqual(Object.values(joined.checks), [true, true, true, true, true]);
-  assert.deepEqual(joined.records.map((record) => record.provider_run_ref), ["prun-1", "prun-2"]);
+  assert.deepEqual(joined.records.map(record => record.provider_run_ref), ["prun-1", "prun-2"]);
   const { checks: consumerChecks } = characterRequestChecks(joined.records, durable);
-  assert.deepEqual(consumerChecks, {
-    judgment_and_writer_keep_strict_prefix: true,
-    writer_stage_only_offers_tentative_tool: true,
-    durable_checkpoint_keeps_judgment_and_writer: true,
-    durable_checkpoint_closes_writer: true,
-  });
+  assert.equal(Object.values(consumerChecks).every(Boolean), true, JSON.stringify(consumerChecks));
 });
 
 test("continuation consumer 使用 refs 绑定集合：本地记录跨 turn_id 仍参与，外来同 parent 排除", () => {

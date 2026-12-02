@@ -1,11 +1,11 @@
 // B71：从实际请求与持久 canonical 事实核验计划消费链；本模块无 I/O。
 import { isDeepStrictEqual } from "node:util";
 import { canonicalToolResult, requestFactsFromBody, responseRejectionsOf } from "./authoring_request_facts.mjs";
-const STAGES = Object.freeze([
-  "agent_plan_revision",
-  "submit_tentative_artifact", "submit_tentative_artifact",
+const CALLS = Object.freeze([
+  "agent_plan_draft", "judgment_decision", "agent_plan_revision",
+  "character_design", "world_building",
 ]);
-const CALLS = Object.freeze(["agent_plan_draft", ...STAGES]);
+const REQUEST_COUNT = CALLS.length + 1;
 const same = (left, right) => JSON.stringify(left) === JSON.stringify(right);
 function invalid(path, expected) {
   throw new TypeError(`invalid_planning_evidence: ${path} must be ${expected}`);
@@ -78,6 +78,8 @@ function parseBody(value, index) {
   });
   return {
     messages: facts.messages,
+    run: facts.run,
+    system: facts.system,
     calls,
     results,
     names: facts.tools.map((tool, ordinal) => parseToolName(tool, `${path}.tools[${ordinal}]`)),
@@ -142,7 +144,7 @@ const canonicalResults = (messages) => messages.flatMap((message) =>
 );
 
 function requestPrefixPreserved(bodies) {
-  return bodies.length === CALLS.length && bodies.slice(1).every((body, index) => {
+  return bodies.length === REQUEST_COUNT && bodies.slice(1).every((body, index) => {
     const previous = bodies[index].messages;
     return body.messages.length > previous.length &&
       same(body.messages.slice(0, previous.length), previous);
@@ -156,16 +158,29 @@ function judgmentCatalogMatches(body) {
 }
 
 function stageToolsMatch(bodies) {
-  return bodies.length === CALLS.length && judgmentCatalogMatches(bodies[0]) && bodies.slice(1).every((body, index) => {
-    if (!same(body.names, [STAGES[index]])) return false;
-    if (index === 0) return body.choice.kind === "literal" && body.choice.value === "auto";
-    return body.choice.kind === "named" && body.choice.value === STAGES[index];
-  });
+  return bodies.length === REQUEST_COUNT && judgmentCatalogMatches(bodies[0]) &&
+    bodies.every((body, index) => {
+      const expected = CALLS[index];
+      return body.names.includes("judgment_decision") &&
+        (!expected || body.names.includes(expected)) &&
+        new Set(body.names).size === body.names.length &&
+        !body.names.includes("submit_tentative_artifact") &&
+        (index === 0 ? !body.names.includes("agent_plan_revision") : !body.names.includes("agent_plan_draft")) &&
+        body.choice.kind === "literal" && body.choice.value === "auto";
+    });
+}
+
+function mainIdentityPreserved(bodies, run) {
+  const first = bodies[0];
+  return !!first?.run && !!first.system && run?.profile_ref === "judgment_loop_v1" &&
+    bodies.every(body => body.run?.run_id === run.run_id &&
+      body.run?.profile_ref === "judgment_loop_v1" &&
+      isDeepStrictEqual(body.system, first.system));
 }
 
 function historyMatchesRequests(bodies, calls, results) {
   return same(calls.map((call) => call.name), CALLS) &&
-    bodies.length === calls.length && results.length === calls.length && bodies.every((body, index) =>
+    bodies.length === REQUEST_COUNT && results.length === calls.length && bodies.every((body, index) =>
       same(body.calls, calls.slice(0, index)) && isDeepStrictEqual(body.results, results.slice(0, index)),
     );
 }
@@ -215,18 +230,21 @@ function planValidationBoundary(messages, calls) {
 }
 
 export function planningProtocolEvidence(evidence) {
-  const { bodies, messages, planVersion, replans, providerCalls } = parseEvidence(evidence);
+  const { bodies, messages, run, planVersion, replans, providerCalls } = parseEvidence(evidence);
   const calls = canonicalCalls(messages);
   return {
     checks: {
-      planning_stage_order: same(bodies.slice(1).map(toolNames), STAGES.map((name) => [name])),
+      planning_stage_order: same(calls.map(call => call.name), CALLS) &&
+        bodies.length === REQUEST_COUNT &&
+        bodies.every((body, index) => same(body.calls, calls.slice(0, index))),
+      main_identity_preserved: mainIdentityPreserved(bodies, run),
       planning_request_prefix: requestPrefixPreserved(bodies),
       planning_stage_tools: stageToolsMatch(bodies),
       canonical_history_matches_requests: historyMatchesRequests(bodies, calls, canonicalResults(messages)),
       canonical_exchanges_closed: exchangesClosed(messages),
       plan_validation_does_not_authorize_execution: planValidationBoundary(messages, calls),
       plan_revision_committed_once: planVersion === 2 && replans === 1,
-      provider_budget_matches_requests: bodies.length === CALLS.length && providerCalls === bodies.length,
+      provider_budget_matches_requests: bodies.length === REQUEST_COUNT && providerCalls === bodies.length,
     },
     measured: {
       request_count: bodies.length,

@@ -371,6 +371,7 @@ defmodule NovelApplication.JudgmentInitialSnapshotTest do
              Enum.reject(
                JudgmentToolContract.tools(:judgment),
                &(&1.name in [
+                   "agent_plan_revision",
                    "world_building",
                    "character_design",
                    "character_evolution",
@@ -419,6 +420,7 @@ defmodule NovelApplication.JudgmentInitialSnapshotTest do
                JudgmentToolContract.tools(:judgment)
                |> Enum.reject(
                  &(&1.name in [
+                     "agent_plan_revision",
                      "world_building",
                      "character_design",
                      "character_evolution",

@@ -124,7 +124,7 @@ const PLANNING_SPEC = Object.freeze({
     minimumWaits: 9,
     allowVerificationFailureMarker: true,
   },
-  wire: { minUserMessages: 1, minTurnResults: 2, minProviderStarts: 5 },
+  wire: { minUserMessages: 1, minTurnResults: 3, minProviderStarts: 6 },
   message: PLANNING_MESSAGE,
   missingInput: "缺少计划/重规划真实作者输入",
   missingAck: "真实输入 ack 缺 run_id",

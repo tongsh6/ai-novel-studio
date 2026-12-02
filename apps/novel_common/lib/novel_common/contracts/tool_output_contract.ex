@@ -129,6 +129,27 @@ defmodule NovelCommon.Contracts.ToolOutputContract do
     }
   end
 
+  @doc "Main Agent delivery control; a plan step identifies an obligation, never an authorization."
+  def native_candidate_schema(name, schema)
+      when name in ~w(world_building character_design character_evolution plot_outline prose_writing) do
+    update_in(
+      schema.properties,
+      &Map.merge(&1, %{
+        plan_step_ref: %{
+          type: "string",
+          minLength: 1,
+          description: "当前计划的真实未交付 step_id。多项相同能力义务必须明确选择；无计划不填。此引用不是执行授权。"
+        },
+        continue_after_delivery: %{
+          type: "boolean",
+          description: "无计划且还有后续工作时填 true；单项直接交付可省略。已有计划的交付均返回主 Agent 再决定下一行动。"
+        }
+      })
+    )
+  end
+
+  def native_candidate_schema(_name, schema), do: schema
+
   @doc "主 Agent 的稳定世界设定创建工具；类型选择与候选形状沿现有产物契约。"
   def world_creation_tool do
     schema = world_creation_schema(:world_setting)
@@ -148,7 +169,7 @@ defmodule NovelCommon.Contracts.ToolOutputContract do
         "提出供作者审阅的世界设定、伏笔、世界规则、风格规则或创作约束候选。" <>
           "artifact_type 按真实作者目标选择；不登记作者原文、不修订或采纳既有对象、不写作品事实。" <>
           "只返回该原生工具调用，content 必须为 null 或空字符串。",
-      input_schema: schema
+      input_schema: native_candidate_schema("world_building", schema)
     }
   end
 
@@ -159,7 +180,7 @@ defmodule NovelCommon.Contracts.ToolOutputContract do
       description:
         "设计供作者审阅的新角色候选；每个 item 独立可采纳。角色身份使用 narrative_role，" <>
           "需要既有角色材料时按需 archive_read，未读材料不能冒充事实。不得修改、替代已有角色主档案、采纳或写入作品。content 必须为 null 或空字符串。",
-      input_schema: character_creation_schema()
+      input_schema: native_candidate_schema("character_design", character_creation_schema())
     }
   end
 
@@ -176,7 +197,11 @@ defmodule NovelCommon.Contracts.ToolOutputContract do
         "基于作者给出的事件和实际读取的已有角色/剧情，提出一个待采纳演化记忆事件；" <>
           "只记录这次变化、原因和影响，使用 memory_subtype 标记长期弧光、当前状态或关系变化。" <>
           "角色身份不清或缺必要材料时先读取档案或澄清，不创建新角色、不替换主档案、不采纳。content 必须为 null 或空字符串。",
-      input_schema: creative_output_schema(:character_evolution_seed, nil)
+      input_schema:
+        native_candidate_schema(
+          "character_evolution",
+          creative_output_schema(:character_evolution_seed, nil)
+        )
     }
   end
 
@@ -188,7 +213,8 @@ defmodule NovelCommon.Contracts.ToolOutputContract do
         "根据当前作者目标、真实规划使命和实际材料提交完整待采纳大纲；只产出要求的卷/章层级和数量。" <>
           "若 Scope 存在 volume_scope，严格限定在该下一卷和新章范围。不得直接修改或采纳作品。content 必须为 null 或空字符串。\n" <>
           outline_guidance(),
-      input_schema: creative_output_schema(:outline_draft, nil)
+      input_schema:
+        native_candidate_schema("plot_outline", creative_output_schema(:outline_draft, nil))
     }
   end
 
@@ -242,7 +268,7 @@ defmodule NovelCommon.Contracts.ToolOutputContract do
           "章绑定任务在 self_report.used_context_refs 中如实声明实际使用的目标章读页 observation_ref；仅目录或无关材料不成立。" <>
           "未指定章且不依赖章正文的首稿不提供 target_chapter_ref，不建章或自动归章。作者明确篇幅时提交 target_word_count；无要求不虚构。" <>
           "items 是正文候选，伴生候选沿原契约；不重写、修订、排版、登记作者原文或采纳。content 必须为 null 或空字符串。",
-      input_schema: prose_creation_schema(nil)
+      input_schema: native_candidate_schema("prose_writing", prose_creation_schema(nil))
     }
   end
 

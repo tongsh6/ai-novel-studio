@@ -358,6 +358,14 @@ defmodule NovelApplication.JudgmentProtocol do
     )
   end
 
+  defp profile_tool_available?("agent_plan_revision", input) do
+    run = get_in(input, [:options, :plan_run])
+
+    match?(%NovelDomain.AgentRun{}, run) and
+      not is_nil(NovelApplication.AgenticPlanDraftPlanner.current_goal_plan(run)) and
+      NovelApplication.AgentRunBudget.replan_available?(run)
+  end
+
   defp profile_tool_available?("plot_outline", input),
     do: creation_available?("plot_outline", input)
 
@@ -480,6 +488,7 @@ defmodule NovelApplication.JudgmentProtocol do
        ) do
     with :ok <- validate_feedback_tools(provider_result, input, request),
          {:ok, judgment} <- decode_current_response(provider_result, profile, input, request),
+         :ok <- validate_plan_completion(judgment, input),
          :ok <- validate_feedback_action(judgment, input),
          :ok <- validate_quality_action(judgment, input),
          {:ok, judgment} <-
@@ -537,6 +546,17 @@ defmodule NovelApplication.JudgmentProtocol do
       :ok
     end
   end
+
+  defp validate_plan_completion(%{action: "reply"}, input) do
+    run = get_in(input, [:options, :plan_run])
+    observations = Keyword.get(input.options, :runtime_observations, [])
+
+    if NovelApplication.AgentObservationAssembler.incomplete_plan_delivery?(run, observations),
+      do: {:error, :plan_delivery_incomplete},
+      else: :ok
+  end
+
+  defp validate_plan_completion(_, _), do: :ok
 
   defp validate_feedback_action(judgment, input) do
     case get_in(input, [:options, :quality_feedback]) do
@@ -626,8 +646,20 @@ defmodule NovelApplication.JudgmentProtocol do
     do:
       "规划使命未通过校验（#{inspect(reason)}）。只引用当前 mission_inputs 的真实依据，使用 planning_mission 的 author_reasoning，不另写 content。"
 
+  defp correction_content(:plan_step_ref_invalid),
+    do: "计划引用必须来自当前计划中相同产物类型、尚未交付的真实步骤；不要重复交付已完成步骤，需新增义务时修订计划。"
+
+  defp correction_content(:plan_step_ref_required),
+    do: "当前计划存在多个同类型未交付义务，请明确填写本次候选对应的 plan_step_ref。"
+
+  defp correction_content(:plan_delivery_incomplete),
+    do: "当前计划仍有未交付的创作义务。依据已提交的结果和当前计划继续执行、修订计划或如实询问作者，不得把未生成的候选说成已完成。"
+
+  defp correction_content(:completed_plan_delivery_changed),
+    do: "计划修订不能移除或改写当前目标中已真实交付的步骤。保留其身份与内容，只调整剩余计划。"
+
   defp correction_content(:plan_already_drafted),
-    do: "当前目标已有已接收计划，请依据实际观察选择下一行动，而不是重复起草计划。"
+    do: "当前目标已有已接收计划，请依据实际观察选择下一行动，需调整时使用已开放的 agent_plan_revision，而不是重复起草计划。"
 
   defp correction_content(:planning_prepared),
     do: "当前规划材料已准备。使用本轮开放的 planning_mission 或 plot_outline，不重复请求执行准备。"
@@ -1147,6 +1179,7 @@ defmodule NovelApplication.JudgmentProtocol do
     )
     |> put_quality_feedback_scope(Keyword.get(options, :quality_feedback))
     |> put_current_plan_scope(run)
+    |> put_delivery_feedback(run, Keyword.get(options, :runtime_observations, []))
     |> AuthoringOperation.runtime_scope(run)
   end
 
@@ -1154,6 +1187,13 @@ defmodule NovelApplication.JudgmentProtocol do
     case NovelApplication.AgenticPlanDraftPlanner.current_goal_plan(run) do
       nil -> scope
       plan -> put_in(scope, [:operation, :current_plan], plan)
+    end
+  end
+
+  defp put_delivery_feedback(scope, run, observations) do
+    case NovelApplication.AgentObservationAssembler.current_deliveries(run, observations) do
+      [] -> scope
+      deliveries -> put_in(scope, [:operation, :delivered_candidates], deliveries)
     end
   end
 
@@ -1179,7 +1219,7 @@ defmodule NovelApplication.JudgmentProtocol do
     读取请求使用 judgment_decision.explore + explore_request{tool,query}，不能直接调用探索目录里的 native tool。
     作者明确选章写作时，operation 中的使命材料与正文目标同属真实选章。若已有 chapter_mission，直接使用该使命；否则使用本轮开放的 chapter_mission 工具依据真实 mission_inputs 推导，等待校验后再写。正文须通过实际 chapter_read 确认目标及已有正文，不得更换作者所选章节。
     需要大纲规划时先用 judgment_decision.execute(plot_outline) 选择规划材料准备，不表示已生成大纲，不切换角色。准备后若开放 planning_mission，依据真实 mission_inputs 推导；若 Scope 已提供 planning_mission，按该使命和作者目标直接调用开放的 plot_outline，严格遵守 volume_scope（如有），只生成要求的卷/章层级和数量。未读对象不得猜 ref。可继续求证或询问，不重复准备。
-    普通待采纳正文修订直接使用本轮开放的 revise_pending_artifact 工具；若当前 Scope 的 quality_revision 提供已受理质量动作、完整基线与授权区间，直接消费其材料引用和段 ID（不是额外读页），严格保持未授权字节，不另选对象或发现。一次作者质量动作只交付一个独立候选；复核反馈不授予再次修订。其他内容修订遵循 judgment_decision 工具契约。完整计划由 agent_plan_draft 的独立参数契约承载。
+    普通待采纳正文修订直接使用本轮开放的 revise_pending_artifact 工具；若当前 Scope 的 quality_revision 提供已受理质量动作、完整基线与授权区间，直接消费其材料引用和段 ID（不是额外读页），严格保持未授权字节，不另选对象或发现。一次作者质量动作只交付一个独立候选；复核反馈不授予再次修订。其他内容修订遵循 judgment_decision 工具契约。计划由 agent_plan_draft/revision 的独立参数契约承载。当前计划是工作组织，不是执行授权；真实结果返回后自主选择下一行动，不机械走游标。当前计划有未交付义务时不得声称完成。
     #{JudgmentToolContract.question_response_guidance()}
     工具调用必须使用原生 tool_calls；不得把“<tool_call>/<function=...>”这类伪工具文本写进 content，
     也不得用伪工具文本代替作者可见答复。
@@ -1503,22 +1543,39 @@ defmodule NovelApplication.JudgmentProtocol do
       task: task
     }
 
-    case CreativeProviderResult.from_native_response(result, creative, request, source_refs) do
-      %CreativeProviderResult{status: :ok} ->
-        judgment =
-          normalized("submit_candidate", attrs, call, result, nil, nil, input)
-          |> Map.merge(NovelDomain.AgentNextStepDecision.execution_parameters(attrs))
-          |> Map.put(:native_candidate, %{
-            task: task,
-            actual_request: request,
-            provider_result: result,
-            source_observation_refs: source_refs
-          })
+    args = field(call, :arguments)
+    run = get_in(input, [:options, :plan_run])
+    observations = Keyword.get(input.options, :runtime_observations, [])
 
-        {:ok, judgment}
+    with {:ok, plan_ref} <-
+           NovelApplication.AgentObservationAssembler.candidate_plan_ref(
+             run,
+             observations,
+             attrs.capability,
+             task.output_contract.artifact_type,
+             field(args, :plan_step_ref)
+           ),
+         %CreativeProviderResult{status: :ok} <-
+           CreativeProviderResult.from_native_response(result, creative, request, source_refs) do
+      judgment =
+        normalized("submit_candidate", attrs, call, result, nil, nil, input)
+        |> Map.merge(NovelDomain.AgentNextStepDecision.execution_parameters(attrs))
+        |> Map.put(:native_candidate, %{
+          task: task,
+          actual_request: request,
+          provider_result: result,
+          source_observation_refs: source_refs,
+          plan_step_ref: plan_ref,
+          continue_after_delivery: field(args, :continue_after_delivery) == true
+        })
 
+      {:ok, judgment}
+    else
       %CreativeProviderResult{status: :error, errors: errors} ->
         {:error, {:native_candidate_invalid, errors}}
+
+      {:error, _} = error ->
+        error
     end
   end
 
@@ -1616,24 +1673,57 @@ defmodule NovelApplication.JudgmentProtocol do
         {:error, :plan_run_required}
 
       {call, run} ->
+        name = field(call, :name)
         result = Map.put(judgment.provider_result, :tool_calls, [call])
 
-        with nil <- NovelApplication.AgenticPlanDraftPlanner.current_goal_plan(run),
+        with :ok <- plan_operation_available(name, run),
              {:ok, plan, meta} <-
                NovelApplication.AgenticPlanDraftPlanner.plan_from_result(run, result,
-                 proposal: get_in(input, [:options, :plan_proposal])
+                 proposal: get_in(input, [:options, :plan_proposal]),
+                 tool_name: name
                ),
-             :ok <- ExplorationPolicy.validate_inline_plan(plan, Map.get(input, :options, [])) do
-          {:ok, %{judgment | plan_result: %{plan: plan, meta: meta}}}
-        else
-          %{} -> {:error, :plan_already_drafted}
-          error -> error
+             :ok <- ExplorationPolicy.validate_inline_plan(plan, Map.get(input, :options, [])),
+             :ok <- validate_delivered_plan_revision(name, run, plan, input) do
+          {:ok, %{judgment | plan_result: %{plan: plan, meta: Map.put(meta, :tool_name, name)}}}
         end
     end
   end
 
+  defp plan_operation_available("agent_plan_draft", run) do
+    if is_nil(NovelApplication.AgenticPlanDraftPlanner.current_goal_plan(run)),
+      do: :ok,
+      else: {:error, :plan_already_drafted}
+  end
+
+  defp plan_operation_available("agent_plan_revision", run) do
+    cond do
+      is_nil(NovelApplication.AgenticPlanDraftPlanner.current_goal_plan(run)) ->
+        {:error, :plan_run_required}
+
+      not NovelApplication.AgentRunBudget.replan_available?(run) ->
+        {:error, :replan_budget_exhausted}
+
+      true ->
+        :ok
+    end
+  end
+
+  defp validate_delivered_plan_revision("agent_plan_revision", run, plan, input) do
+    NovelApplication.AgentObservationAssembler.validate_delivered_plan_revision(
+      run,
+      plan,
+      Keyword.get(input.options, :runtime_observations, [])
+    )
+  end
+
+  defp validate_delivered_plan_revision(_, _, _, _), do: :ok
+
   defp inline_plan_call(result),
-    do: Enum.find(field(result, :tool_calls) || [], &(field(&1, :name) == "agent_plan_draft"))
+    do:
+      Enum.find(
+        field(result, :tool_calls) || [],
+        &(field(&1, :name) in ~w(agent_plan_draft agent_plan_revision))
+      )
 
   defp operation([], :judgment), do: {:ok, "reply", %{}, nil}
 
@@ -1650,7 +1740,7 @@ defmodule NovelApplication.JudgmentProtocol do
 
   defp tool_operation(name, _args) do
     case name do
-      "agent_plan_draft" -> {:ok, "plan"}
+      name when name in ~w(agent_plan_draft agent_plan_revision) -> {:ok, "plan"}
       "ask_author" -> {:ok, "await_author"}
       "register_author_content" -> {:ok, "author_content_registration"}
       "propose_creative_directions" -> {:ok, "creative_directions"}

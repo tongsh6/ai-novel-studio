@@ -189,14 +189,24 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
       Keyword.get(opts, :proposal) || {run.profile_ref, AgentRun.allowed_tools(run)}
 
     targets = allowed_targets(profile_ref, tools)
+    tool_name = Keyword.get(opts, :tool_name, @draft_tool_name)
 
-    with {:ok, parsed} <- parse_tool_call_result(result, @draft_tool_name),
+    replaces_old_goal? =
+      plan_steps(run.plan || %{}) != [] and
+        map_get(run.plan, :goal_version) != run.goal.version
+
+    plan_run =
+      if tool_name == @revision_tool_name or replaces_old_goal?,
+        do: %{run | plan_version: next_plan_version(run)},
+        else: run
+
+    with {:ok, parsed} <- parse_tool_call_result(result, tool_name),
          {:ok, intent_default} <- validate_writing_intents(parsed, "safe_append_inline"),
-         {:ok, plan} <- build_plan(run, parsed),
+         {:ok, plan} <- build_plan(plan_run, parsed),
          :ok <-
            validate_plan_targets(run, plan, targets ++ inline_prepared_targets(plan, profile_ref)),
          {:ok, text} <- resolve_narrative(result, parsed),
-         {:ok, binding} <- narrative_source(result, text, @draft_tool_name) do
+         {:ok, binding} <- narrative_source(result, text, tool_name) do
       {:ok, plan,
        %{
          provider_call_count: 0,
@@ -704,6 +714,11 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
   # CP4（ADR-0025 决策 2 计划按需）：判断①判"复杂"时的跨能力真计划——
   # 能力目录为可选目标集，步序由模型按作者请求的实际阶段制定。
   # CP5b：计划内检索步（探索目录同源；执行为内联只读 0 调用）。
+  defp plan_step_targets("judgment_loop_v1"),
+    do:
+      ["context_assemble" | NovelApplication.ExplorationService.tool_names()] ++
+        ~w(character_design character_evolution plot_outline world_building prose_writing)
+
   defp plan_step_targets("judgment_plan_v1"),
     do: [
       "context_assemble",
@@ -985,6 +1000,8 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
 
   defp internal_observation_steps("prose_drafting_with_quality_v1"),
     do: ["context_assemble", "chapter_mission"]
+
+  defp internal_observation_steps("judgment_loop_v1"), do: ["context_assemble"]
 
   defp internal_observation_steps("judgment_plan_v1"),
     do: ["context_assemble"]

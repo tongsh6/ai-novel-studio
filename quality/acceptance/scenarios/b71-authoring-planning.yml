@@ -1,5 +1,5 @@
 id: b71-authoring-planning
-title: B71 CP4b：独立计划与重规划进入双创作候选的同一原生会话
+title: B71 CP4b：主 Agent 计划、读取、重规划与双候选连续交付
 tier: nightly
 surface: tauri
 entrypoint: scripts/quality_accept.sh b71-authoring-planning --surface tauri
@@ -11,7 +11,7 @@ contract:
   - tasks/slices/B71-provider-message-fidelity.md
 
 invariants:
-  - draft-and-revision-and-two-writers-share-one-canonical-transcript
+  - main-agent-plan-read-revision-and-two-deliveries-share-one-system-and-canonical-transcript
   - each-original-tool-call-has-one-ordered-native-result
   - plan-validation-is-not-execution-or-adoption-authorization
   - current-stage-tools-do-not-rewrite-canonical-history
@@ -47,13 +47,13 @@ assertions:
     - 真实窗口显示角色与世界设定两类草稿及保存入口，未执行采纳
     - 为什么面板显示不调用模型的持久回放说明，不泄漏工具名、call_id、Request IR或私有推理
   network:
-    - 实际请求依次为判断、独立agent_plan_draft、agent_plan_revision、两个独立submit_tentative_artifact
+    - 同一主 Agent 自主起草计划、读取真实角色目录、修订计划、交付角色与世界设定候选，最终回复；当前确定性替身预期6次请求，不由旧 Writer 或游标接管
     - 每个后续请求保留前次messages的严格字节前缀，当前阶段工具目录和tool_choice匹配
     - 原生tool结果按原call_id闭合，计划校验不授予执行或采纳权限
     - 为什么触发同作品同会话的真实replay查询，观察窗无Provider启动或请求
   data:
     - agent_runs与同一long_run_task及canonical run_id相互绑定，状态completed且run_mode为durable
-    - plan_version为2且replans为1，与唯一plan_revised事件和5次实际请求一致
+    - plan_version为2且replans为1，与唯一plan_revised事件和实际请求预算一致；未发生自动采纳
     - 两类创作结果均为TENTATIVE，持久pending引用精确覆盖两次创作的全部候选
     - canon表（含作品档案works与正文drafts）前后计数和canon hash一致，未发生canon更新或隐式采纳
     - start/final使用同一producer的versioned快照，含snapshot at、9表行数/全行hash/canon hash及每个memory的引用统计

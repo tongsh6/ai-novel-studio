@@ -689,9 +689,8 @@ export function planningUiChecks({ visible, why }) {
   const whyText = text(why);
   return {
     real_native_window_shows_both_candidates:
-      ["角色设定草稿", "世界设定草稿", "保存所选方案到作品档案"].every((value) =>
-        visibleText.includes(value),
-      ),
+      ["角色设定草稿", "世界设定草稿"].every(value => visibleText.includes(value)) &&
+      visibleText.split("\n").filter(line => line.startsWith("保存到作品档案")).length >= 2,
     author_visible_copy_has_no_internal_protocol_codes: authorVisibleCopySafe([
       visibleText,
       whyText,

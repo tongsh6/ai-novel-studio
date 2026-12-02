@@ -407,11 +407,23 @@ defmodule NovelApplication.AgentRunPersistence do
   # step observation record; no creative text or second execution ledger.
   defp persisted_observation(%AgentObservation{} = observation) do
     summary = AgentObservation.author_safe_summary(observation)
+    payload = observation.structured_payload
 
-    case observation.structured_payload do
-      %{plan_delivery: delivery} -> Map.put(summary, :plan_delivery, delivery)
-      _ -> summary
-    end
+    # Persist only evidence needed to recover the current plan's delivery boundary.
+    # The canonical read content remains in the authoring transcript.
+    evidence =
+      Map.take(payload, [
+        :plan_delivery,
+        :main_delivery,
+        :goal_version,
+        :stage,
+        :tool,
+        :query,
+        :outcome,
+        :next_offset
+      ])
+
+    Map.merge(summary, evidence)
   end
 
   defp terminal_completed_at(status) when status in [:completed, :cancelled, :failed],

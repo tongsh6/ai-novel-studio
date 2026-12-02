@@ -580,7 +580,7 @@ test("计划待定结果要求两种类型、两个来源且与持久 refs 精�
 
 test("计划 UI 判据要求两类候选、无内部协议码且 Why 回放安全", () => {
   const good = {
-    visible: "角色设定草稿 世界设定草稿 保存所选方案到作品档案",
+    visible: "角色设定草稿\n保存到作品档案\n世界设定草稿\n保存到作品档案",
     why: "回放只读取已保存记录，不会重新调用模型",
   };
   assert.deepEqual(Object.values(planningUiChecks(good)), [true, true, true]);
@@ -661,7 +661,7 @@ function planningOutcomeFixture() {
     },
   }];
   return {
-    visible: "角色设定草稿 世界设定草稿 保存所选方案到作品档案",
+    visible: "角色设定草稿\n保存到作品档案\n世界设定草稿\n保存到作品档案",
     why: "回放只读取已保存记录，不会重新调用模型",
     ackBody: { response: { run_mode: "durable" } },
     facts: { turnId: "turn-1" },

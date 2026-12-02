@@ -277,7 +277,8 @@ async function drivePlanning(config) {
   const { parentTurnId, runId, identity } = await sendBoundedRun(config);
   const result = await pollRecoveredResult(identity);
   await harness.runStep("maintenance", "planning_candidates_visible", () =>
-    harness.pollAx((text) => ["角色设定草稿", "世界设定草稿", "保存所选方案到作品档案"].every((label) => text.includes(label)),
+    harness.pollAx((text) => ["角色设定草稿", "世界设定草稿"].every(label => text.includes(label)) &&
+      text.split("\n").filter(line => line.startsWith("保存到作品档案")).length >= 2,
       45_000, "b71:planning-candidates"),
   );
   harness.capture("03-candidate");

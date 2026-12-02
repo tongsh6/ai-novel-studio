@@ -561,8 +561,8 @@ defmodule NovelApplication.JudgmentPlanMaterialTest do
     assert_receive {:mixed_plan_request, :writer, writer_request}, 8_000
     assert_receive {:mixed_plan_event, :run_completed, _}, 5_000
     assert {:ok, state} = AgentRunService.state(run_id)
-    assert state.run.profile_ref == "judgment_plan_v1"
-    assert state.run.consumed_budget.provider_calls == 2
+    assert state.run.profile_ref == "judgment_loop_v1"
+    assert state.run.consumed_budget.provider_calls == 4
     assert state.run.consumed_budget.tool_calls == 2
 
     assert ["memory_recall", "world_building"] ==
@@ -578,7 +578,7 @@ defmodule NovelApplication.JudgmentPlanMaterialTest do
 
     # 以真实Writer收到的请求为断言边界，不手工调用材料桥或Operation.prepare。
     assert [read] = RequestIR.visible_observations(writer_request)
-    assert read.provenance == "application"
+    assert read.call_id == "read-memory-call"
     assert read.status == "partial"
     assert read.source_refs == [memory_ref]
     assert read.versions == %{memory_ref => 7}
@@ -591,26 +591,17 @@ defmodule NovelApplication.JudgmentPlanMaterialTest do
     assert read.content["summary"] == String.slice(body, 0, 6_000)
     refute read.content["summary"] =~ "尾页未读证据"
 
-    [operation] =
-      for %{role: "scope_update", provenance: "application", blocks: blocks} <-
-            writer_request.messages,
-          %{
-            type: "scope",
-            content: %{"operation" => %{"role" => "planned_exploration"} = operation}
-          } <- blocks,
-          do: operation
-
+    operation = TestProviderPrompt.scope_content(writer_request)["operation"]["current_plan"]
     assert operation["plan_ref"] == state.run.plan_ref
     assert operation["plan_version"] == state.run.plan_version
-    assert operation["plan_call_id"] == "inline-plan-call"
 
     [executed_read] =
       Enum.filter(state.observations, fn observation ->
         observation.structured_payload[:tool] == "memory_recall"
       end)
 
-    assert operation["step_ref"] == executed_read.step_ref
-    assert operation["observation_ref"] == executed_read.observation_id
+    assert executed_read.source_ref == "explore:read-memory-call"
+    assert read.content["observation_ref"] == "observation:#{executed_read.observation_id}"
 
     validations =
       for message <- writer_request.messages,
@@ -625,7 +616,7 @@ defmodule NovelApplication.JudgmentPlanMaterialTest do
     assert plan_validation.detail["plan_ref"] == state.run.plan_ref
     assert plan_validation.detail["plan_version"] == state.run.plan_version
 
-    assert RequestIR.call_ids(writer_request.messages) == ["inline-plan-call"]
+    assert RequestIR.call_ids(writer_request.messages) == ["inline-plan-call", "read-memory-call"]
 
     for target <- ~w(chat_completions responses_api anthropic_messages) do
       assert {:ok, wire} = Projection.project(writer_request, target)
@@ -634,7 +625,7 @@ defmodule NovelApplication.JudgmentPlanMaterialTest do
       refute bytes =~ "尾页未读证据"
     end
 
-    # 读叶是durable canonical的既有Scope形状；恢复不能变成伪原生结果或丢失版本。
+    # 真实读取以 native result 入 canonical；恢复不能丢失 call_id 或版本。
     record = AgentRunLog.get_run(run_id)
     assert {:ok, restored, :session_segment} = AuthoringCheckpoint.restore(record, nil)
     assert {:ok, restored_request} = AuthoringTranscript.to_request_ir(restored)
@@ -643,6 +634,8 @@ defmodule NovelApplication.JudgmentPlanMaterialTest do
     assert Repo.get!(MemoryItem, memory.id).version == 7
 
     assert_receive {:mixed_plan_request, :judgment, _}, 100
+    assert_receive {:mixed_plan_request, :read, _}, 100
+    assert_receive {:mixed_plan_request, :final, _}, 100
     refute_receive {:mixed_plan_request, _, _}, 100
   end
 
@@ -724,7 +717,7 @@ defmodule NovelApplication.JudgmentPlanMaterialTest do
     assert [old] = RequestIR.visible_observations(before)
     assert old.content["summary"] == "旧规则独有内容"
     assert old.versions == %{ref => 7}
-    assert ref in RequestIR.usable_base_refs(before)
+    assert :ok = RequestIR.validate_used_refs(before, [old.content["observation_ref"]])
 
     memory |> Ecto.Changeset.change(content: "新规则独有内容", version: 8) |> Repo.update!()
     assert {:execute, step, _, _} = spec.next_step_planner.(run, sequence, snapshot)
@@ -735,8 +728,7 @@ defmodule NovelApplication.JudgmentPlanMaterialTest do
     refute ref in RequestIR.usable_base_refs(request)
     assert RequestIR.usable_observations(request) == []
     assert {:error, _} = RequestIR.validate_used_refs(request, [ref])
-    task = TestProviderPrompt.scope_content(request)["authoring_task"]
-    refute Enum.any?(task["materials"], &(&1["ref"] == ref))
+    assert {:error, _} = RequestIR.validate_used_refs(request, [old.content["observation_ref"]])
     assert Enum.any?(request.messages, &(&1 in before.messages and &1.role == "scope_update"))
 
     for target <- ~w(chat_completions responses_api anthropic_messages) do
@@ -753,10 +745,11 @@ defmodule NovelApplication.JudgmentPlanMaterialTest do
   defp mixed_plan_execution(parent, memory_ref, used_refs \\ nil) do
     %Execution{
       result_fn: fn request ->
-        names = Enum.map(request.tools, & &1.name)
+        operation = TestProviderPrompt.scope_content(request)["operation"]
+        observations = RequestIR.visible_observations(request)
 
         cond do
-          "judgment_decision" in names ->
+          is_nil(operation["current_plan"]) ->
             send(parent, {:mixed_plan_request, :judgment, request})
 
             response(
@@ -787,7 +780,28 @@ defmodule NovelApplication.JudgmentPlanMaterialTest do
               "mixed-plan-provider"
             )
 
-          "submit_tentative_artifact" in names ->
+          observations == [] ->
+            send(parent, {:mixed_plan_request, :read, request})
+
+            response(
+              "",
+              [
+                %{
+                  id: "read-memory-call",
+                  name: "judgment_decision",
+                  arguments: %{
+                    action: "explore",
+                    explore_request: %{
+                      tool: "memory_recall",
+                      query: Jason.encode!(%{memory_ref: memory_ref, offset: 0})
+                    }
+                  }
+                }
+              ],
+              "mixed-read-provider"
+            )
+
+          operation["delivered_candidates"] in [nil, []] ->
             send(parent, {:mixed_plan_request, :writer, request})
 
             response(
@@ -795,8 +809,10 @@ defmodule NovelApplication.JudgmentPlanMaterialTest do
               [
                 %{
                   id: "mixed-writer-call",
-                  name: "submit_tentative_artifact",
+                  name: "world_building",
                   arguments: %{
+                    artifact_type: "world_setting",
+                    plan_step_ref: "write",
                     items: [
                       %{
                         item_id: "mixed-world-candidate",
@@ -808,7 +824,8 @@ defmodule NovelApplication.JudgmentPlanMaterialTest do
                     self_report: %{
                       assumptions: [],
                       intended_reader_effect: "规则清晰",
-                      used_context_refs: used_refs || [memory_ref],
+                      used_context_refs:
+                        used_refs || [hd(observations).content["observation_ref"]],
                       risk_flags: []
                     }
                   }
@@ -818,8 +835,8 @@ defmodule NovelApplication.JudgmentPlanMaterialTest do
             )
 
           true ->
-            send(parent, {:mixed_plan_request, :unexpected, request})
-            {:error, :unexpected_provider_request}
+            send(parent, {:mixed_plan_request, :final, request})
+            response("已交付世界设定候选，等待作者审阅。", [], "mixed-final-provider")
         end
       end
     }

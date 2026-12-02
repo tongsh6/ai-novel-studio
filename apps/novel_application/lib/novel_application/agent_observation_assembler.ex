@@ -33,6 +33,7 @@ defmodule NovelApplication.AgentObservationAssembler do
     end
     |> Enum.reject(&is_nil/1)
     |> Enum.map(&attach_plan_delivery(&1, turn_result, binding))
+    |> Enum.map(&attach_main_delivery(&1, turn_result, binding))
   end
 
   # Cursor is navigation only. A current goal needs a delivered primary result for
@@ -80,6 +81,155 @@ defmodule NovelApplication.AgentObservationAssembler do
     end)
   end
 
+  @doc "Current plan obligations are settled only by real committed delivery observations."
+  def incomplete_plan_delivery?(run, observations) do
+    if NovelApplication.AgenticPlanDraftPlanner.current_goal_plan(run) do
+      Enum.any?(delivery_matches(run, %{observations: observations}), fn {_step, result} ->
+        is_nil(result)
+      end)
+    else
+      false
+    end
+  end
+
+  @doc "A model may reorganize unfinished work, not rewrite already delivered obligations."
+  def validate_delivered_plan_revision(run, plan, observations) do
+    delivered = delivery_matches(run, %{observations: observations})
+
+    if Enum.all?(delivered, fn
+         {_step, nil} ->
+           true
+
+         {step, _} ->
+           Enum.any?(plan.steps, &(step_identity(&1) == step_identity(step)))
+       end), do: :ok, else: {:error, :completed_plan_delivery_changed}
+  end
+
+  defp step_identity(step), do: step |> NovelCommon.RequestIR.json_value() |> Map.delete("status")
+
+  @doc "Bind a unique matching unfulfilled obligation to the actual candidate result, never to a cursor."
+  def current_delivery_binding(run, snapshot, result, runtime_step_ref, plan_step_ref \\ nil) do
+    base = %{run_id: run.run_id, step_id: runtime_step_ref, goal_version: run.goal.version}
+
+    if NovelApplication.AgenticPlanDraftPlanner.current_goal_plan(run) do
+      candidates =
+        run
+        |> delivery_matches(snapshot)
+        |> Enum.filter(fn {step, delivered} ->
+          is_nil(delivered) and
+            (is_nil(plan_step_ref) or field(step, :step_id) == plan_step_ref) and
+            matches_current_result?(run, step, result, runtime_step_ref)
+        end)
+
+      case candidates do
+        [{step, nil}] -> plan_binding(run, runtime_step_ref, step)
+        _ -> base
+      end
+    else
+      base
+    end
+  end
+
+  @doc "Resolve the model's plan obligation before execution without treating it as a grant."
+  def candidate_plan_ref(run, observations, tool, type, ref) do
+    if NovelApplication.AgenticPlanDraftPlanner.current_goal_plan(run) do
+      matching =
+        Enum.filter(delivery_matches(run, %{observations: observations}), fn {step, _} ->
+          field(step, :target_tool_ref) == tool and
+            NovelApplication.AuthoringTaskBuilder.plan_output_artifact_type(
+              tool,
+              field(step, :artifact_type)
+            ) == type
+        end)
+
+      pending = for {step, nil} <- matching, do: field(step, :step_id)
+      resolve_candidate_plan_ref(ref, matching, pending)
+    else
+      if is_nil(ref), do: {:ok, nil}, else: {:error, :plan_step_ref_invalid}
+    end
+  end
+
+  defp resolve_candidate_plan_ref(nil, [], []), do: {:ok, nil}
+  defp resolve_candidate_plan_ref(nil, _, [ref]), do: {:ok, ref}
+  defp resolve_candidate_plan_ref(nil, _, [_ | _]), do: {:error, :plan_step_ref_required}
+
+  defp resolve_candidate_plan_ref(ref, _, pending) do
+    if ref in pending, do: {:ok, ref}, else: {:error, :plan_step_ref_invalid}
+  end
+
+  @doc "Actual committed deliveries for the current goal, not new authorizations."
+  def current_deliveries(%{goal: %{version: version}, run_id: run_id} = run, observations) do
+    for %AgentObservation{run_ref: ^run_id, step_ref: step, structured_payload: payload} <-
+          observations,
+        step in run.completed_step_refs,
+        delivery when is_map(delivery) <- [field(payload, :main_delivery)],
+        field(delivery, :goal_version) == version do
+      delivery
+      |> NovelCommon.RequestIR.json_value()
+      |> Map.put("plan_step_ref", field(field(payload, :plan_delivery), :plan_step_ref))
+    end
+  end
+
+  def current_deliveries(_, _), do: []
+
+  @doc "Derive the existing AgentPlan statuses from actual committed observations."
+  def refresh_main_plan(%{profile_ref: "judgment_loop_v1"} = run, observations) do
+    if NovelApplication.AgenticPlanDraftPlanner.current_goal_plan(run) do
+      delivered = delivered_step_ids(run, observations)
+
+      steps = Enum.map(field(run.plan, :steps), &refresh_step(&1, run, observations, delivered))
+
+      %{run | plan: put_field(run.plan, :steps, steps)}
+    else
+      run
+    end
+  end
+
+  def refresh_main_plan(run, _), do: run
+
+  defp delivered_step_ids(run, observations) do
+    for {step, %AgentObservation{}} <- delivery_matches(run, %{observations: observations}),
+        do: field(step, :step_id)
+  end
+
+  defp refresh_step(step, run, observations, delivered) do
+    done = field(step, :step_id) in delivered or current_read_completed?(run, observations, step)
+    put_field(step, :status, if(done, do: :done, else: :pending))
+  end
+
+  defp current_read_completed?(run, observations, step) do
+    Enum.any?(observations, fn observation ->
+      payload = observation.structured_payload
+
+      observation.run_ref == run.run_id and observation.step_ref in run.completed_step_refs and
+        field(payload, :goal_version) == run.goal.version and
+        field(payload, :stage) in [:exploration_observed, "exploration_observed"] and
+        field(payload, :tool) == field(step, :target_tool_ref) and
+        field(payload, :query) == field(step, :exploration_query) and
+        field(payload, :outcome) in ~w(observed empty_result) and
+        is_nil(field(payload, :next_offset))
+    end)
+  end
+
+  defp matches_current_result?(run, step, result, runtime_step_ref) do
+    binding = plan_binding(run, runtime_step_ref, step)
+
+    expected =
+      NovelApplication.AuthoringTaskBuilder.plan_output_artifact_type(
+        field(step, :target_tool_ref),
+        field(step, :artifact_type)
+      )
+
+    case plan_delivery(result, binding) do
+      %{tool_name: tool, artifact_type: ^expected, artifacts: artifacts} ->
+        tool == field(step, :target_tool_ref) and not is_nil(expected) and
+          Enum.all?(artifacts, &matches_target?(&1, step))
+
+      _ ->
+        false
+    end
+  end
+
   def required_delivery_steps(steps) do
     Enum.filter(steps, fn step ->
       field(step, :write_intent) in [:tentative, "tentative"] or
@@ -110,17 +260,23 @@ defmodule NovelApplication.AgentObservationAssembler do
         field(step, :artifact_type)
       )
 
-    delivery.plan_ref == field(run.plan, :plan_id) and
-      delivery.plan_step_ref == field(step, :step_id) and
-      delivery.goal_version == run.goal.version and
-      delivery.tool_name == target and
-      not is_nil(expected_type) and delivery.artifact_type == expected_type and
-      delivery.tool_result_ref == observation.source_ref and
-      delivery.artifacts != [] and
-      Enum.all?(delivery.artifacts, &matches_target?(&1, step))
+    artifacts = field(delivery, :artifacts) || []
+
+    field(delivery, :plan_ref) == field(run.plan, :plan_id) and
+      field(delivery, :plan_step_ref) == field(step, :step_id) and
+      field(delivery, :goal_version) == run.goal.version and
+      field(delivery, :tool_name) == target and
+      field(delivery, :tool_result_ref) == observation.source_ref and
+      delivered_artifacts_match?(delivery, expected_type, artifacts, step)
   end
 
   defp delivery_matches_step?(_, _, _, _), do: false
+
+  defp delivered_artifacts_match?(delivery, expected_type, artifacts, step) do
+    not is_nil(expected_type) and
+      to_string(field(delivery, :artifact_type)) == to_string(expected_type) and
+      artifacts != [] and Enum.all?(artifacts, &matches_target?(&1, step))
+  end
 
   defp matches_target?(artifact, step) do
     chapter_ref = field(step, :target_chapter_ref)
@@ -129,13 +285,14 @@ defmodule NovelApplication.AgentObservationAssembler do
 
     chapter_matches =
       cond do
-        present_ref?(chapter_ref) -> artifact.target_chapter_ref == chapter_ref
-        present_ref?(chapter) -> artifact.target_chapter == chapter
+        present_ref?(chapter_ref) -> field(artifact, :target_chapter_ref) == chapter_ref
+        present_ref?(chapter) -> field(artifact, :target_chapter) == chapter
         true -> true
       end
 
     chapter_matches and
-      (is_nil(intent) or normalize_intent(intent) == normalize_intent(artifact.authoring_intent))
+      (is_nil(intent) or
+         normalize_intent(intent) == normalize_intent(field(artifact, :authoring_intent)))
   end
 
   defp normalize_intent(intent) when intent in [nil, :none, "none"], do: nil
@@ -203,17 +360,62 @@ defmodule NovelApplication.AgentObservationAssembler do
   # 原观察仍供其它消费者使用；不将未提交或复用的不同结果归给本步。
   def confirm_plan_delivery(observations, turn_result) do
     Enum.map(observations, fn
-      %AgentObservation{structured_payload: %{plan_delivery: delivery} = payload} = observation ->
-        if plan_delivery(turn_result, delivery) == delivery do
-          observation
-        else
-          %{observation | structured_payload: Map.delete(payload, :plan_delivery)}
-        end
+      %AgentObservation{structured_payload: payload} = observation ->
+        payload =
+          payload
+          |> confirm_delivery(:plan_delivery, &plan_delivery(turn_result, &1))
+          |> confirm_delivery(:main_delivery, &main_delivery(turn_result, &1.goal_version))
+
+        %{observation | structured_payload: payload}
 
       observation ->
         observation
     end)
   end
+
+  defp confirm_delivery(payload, key, actual) do
+    case payload[key] do
+      nil -> payload
+      delivery -> if actual.(delivery) == delivery, do: payload, else: Map.delete(payload, key)
+    end
+  end
+
+  defp attach_main_delivery(
+         %AgentObservation{observation_type: :artifact_created} = observation,
+         result,
+         %{goal_version: version}
+       ) do
+    case main_delivery(result, version) do
+      nil ->
+        observation
+
+      delivery ->
+        %{
+          observation
+          | structured_payload: Map.put(observation.structured_payload, :main_delivery, delivery)
+        }
+    end
+  end
+
+  defp attach_main_delivery(observation, _, _), do: observation
+
+  defp main_delivery(result, version) when is_map(result) do
+    tool = field(result, :tool_result)
+    refs = artifact_refs(result)
+    ref = field(tool, :tool_result_id)
+
+    if field(tool, :status) in [:succeeded, "succeeded"] and present_ref?(ref) and refs != [] do
+      %{
+        goal_version: version,
+        tool_name: field(tool, :tool_name),
+        tool_result_ref: ref,
+        turn_ref: field(result, :turn_id),
+        artifact_refs: refs
+      }
+    end
+  end
+
+  defp main_delivery(_, _), do: nil
 
   defp attach_plan_delivery(
          %AgentObservation{
@@ -313,6 +515,13 @@ defmodule NovelApplication.AgentObservationAssembler do
 
   defp item_refs(_), do: []
   defp present_ref?(ref), do: is_binary(ref) and byte_size(ref) > 0
+
+  defp put_field(map, key, value) do
+    if Map.has_key?(map, Atom.to_string(key)),
+      do: Map.put(map, Atom.to_string(key), NovelCommon.RequestIR.json_value(value)),
+      else: Map.put(map, key, value)
+  end
+
   defp field(map, key) when is_map(map), do: Map.get(map, key, Map.get(map, Atom.to_string(key)))
   defp field(_, _), do: nil
 

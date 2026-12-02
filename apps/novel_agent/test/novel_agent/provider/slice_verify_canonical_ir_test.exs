@@ -128,9 +128,9 @@ defmodule NovelAgent.Provider.SliceVerifyCanonicalFullReadTest do
   end
 
   for {mode, targets} <- [
-        {"同批计划", ["context_assemble", "character_design", "world_building"]},
-        {"另行起草计划", ["context_assemble", "character_design", "world_building"]},
-        {"先核对再补齐计划", ["context_assemble"]}
+        {"同批计划", ["archive_read", "character_design", "world_building"]},
+        {"另行起草计划", ["archive_read", "character_design", "world_building"]},
+        {"先核对再补齐计划", ["archive_read"]}
       ] do
     @tag :r05_response_protocol
     test "#{mode} 在真实判断目录里只返回一次原生计划，叙事只在参数中" do

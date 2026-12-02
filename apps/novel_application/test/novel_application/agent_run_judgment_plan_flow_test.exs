@@ -18,6 +18,294 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
   alias NovelCommon.Contracts.ProviderOutput
   alias NovelFoundation.Enums.AdoptionStatus
 
+  test "D4-2 主 Agent 混合计划修订、读取与两次独立候选交付在同一运行收束" do
+    {:ok, work} = NovelApplication.WorkService.create(%{"title" => "同一主 Agent 的混合创作"})
+    {:ok, session} = NovelPersistence.WorkSessionRepo.ensure_active_for_work(work.id)
+    parent = self()
+    {:ok, calls} = Agent.start_link(fn -> 0 end)
+    text = "先查看已有角色，按实际材料调整方案，设计一个新角色和与他相关的世界设定，只交付待审候选。"
+
+    read =
+      Map.put(
+        plan_step("read", "archive_read", "explore", "读取已有角色"),
+        "exploration_query",
+        "characters"
+      )
+
+    role = plan_step("role", "character_design", "act", "设计一个角色")
+
+    world =
+      Map.put(
+        plan_step("world", "world_building", "act", "设计相关世界设定"),
+        "artifact_type",
+        "world_setting"
+      )
+
+    execution = %Execution{
+      result_fn: fn request ->
+        index = Agent.get_and_update(calls, &{&1, &1 + 1})
+        send(parent, {:main_mixed_request, index, request})
+        response = main_mixed_response(index, [read, role], [read, role, world])
+
+        {:ok,
+         TestAgenticLoopFixtures.judgment_response(
+           response.content,
+           response.tool_calls,
+           TestAgenticLoopFixtures.unique_provider_call_id("pc-main-mixed")
+         )}
+      end
+    }
+
+    input = %{
+      text: text,
+      workspace_id: work.id,
+      work_id: work.id,
+      session_id: session.id,
+      turn_id: "turn-main-mixed-plan",
+      interaction_store: &NovelPersistence.InteractionLifecycle.call/2
+    }
+
+    assert {:ok, spec} =
+             DialoguePlanningService.plan_agent_run(
+               input,
+               NovelPersistence.WorkspaceContext.context_fetcher_with_query(),
+               execution
+             )
+
+    assert {:ok, run_id} =
+             AgentRunService.start_bounded(
+               NovelApplication.TestAgentEventRelay.observe(spec.run_attrs, fn event ->
+                 send(parent, {:main_mixed_event, event.event_type, event})
+               end),
+               interaction_input: spec.interaction_input,
+               interaction_store: spec.interaction_store,
+               next_step_planner: spec.next_step_planner
+             )
+
+    NovelApplication.TestAgentRunCleanup.register_run(run_id)
+
+    requests =
+      for index <- 0..5 do
+        assert_receive {:main_mixed_request, ^index, request}, 5_000
+        request
+      end
+
+    assert_main_mixed_requests!(requests, run_id, text)
+    assert_receive {:main_mixed_event, :plan_drafted, draft}, 5_000
+    assert_receive {:main_mixed_event, :plan_revised, revised}, 5_000
+    assert draft.payload.plan_ref == revised.payload.plan_ref
+    assert revised.payload.plan_version == draft.payload.plan_version + 1
+    assert_receive {:main_mixed_event, :run_completed, _}, 5_000
+    assert {:ok, state} = AgentRunService.state(run_id)
+    assert state.run.status == :completed
+    assert state.run.profile_ref == "judgment_loop_v1"
+    assert state.run.consumed_budget.provider_calls == 6
+    assert state.run.consumed_budget.tool_calls == 3
+    assert state.run.consumed_budget.replans == 1
+    assert length(state.run.pending_artifact_refs) == 2
+    assert state.final_turn_result.assistant_message.text == "两个候选均已交付，等待作者审阅。"
+    assert {:ok, restored} = NovelApplication.WorkSessionService.show(work.id, session.id)
+
+    assert Enum.sort(Enum.map(restored.pending_adoptions, & &1.artifact_id)) ==
+             Enum.sort(state.run.pending_artifact_refs)
+
+    assert Enum.all?(restored.pending_adoptions, &(&1.adoption_status == "TENTATIVE"))
+
+    assert Enum.sort(Enum.map(restored.pending_adoptions, &to_string(&1.artifact_type))) == [
+             "character_seed",
+             "world_setting"
+           ]
+
+    assert_main_delivery_boundaries!(state, run_id, read, role, world)
+
+    assert NovelPersistence.WorkArchiveRepo.characters(work.id) == []
+
+    assert {:ok, ir} =
+             NovelApplication.AuthoringTranscript.to_request_ir(
+               state.stage_state.judgment_transcript
+             )
+
+    assert {:ok, []} = RequestIR.pending_call_ids(ir)
+    refute_receive {:main_mixed_request, _, _}, 20
+  end
+
+  defp assert_main_delivery_boundaries!(state, run_id, read, role, world) do
+    alias NovelApplication.AgenticPlanDraftPlanner, as: Planner
+    alias NovelApplication.AgentObservationAssembler, as: Delivery
+
+    run = state.run
+    observations = state.observations
+    deliveries = Delivery.current_deliveries(run, observations)
+    assert length(deliveries) == 2
+    refute Delivery.incomplete_plan_delivery?(run, observations)
+    assert Delivery.incomplete_plan_delivery?(run, [])
+
+    assert {:error, :plan_step_ref_invalid} =
+             Delivery.candidate_plan_ref(
+               run,
+               observations,
+               "character_design",
+               "character_seed",
+               "role"
+             )
+
+    assert {:error, :plan_step_ref_invalid} =
+             Delivery.candidate_plan_ref(
+               run,
+               observations,
+               "world_building",
+               "world_setting",
+               "unknown-step"
+             )
+
+    assert :ok = Delivery.validate_delivered_plan_revision(run, run.plan, observations)
+    changed = %{run.plan | steps: Enum.reject(run.plan.steps, &(&1.step_id == "role"))}
+
+    assert {:error, :completed_plan_delivery_changed} =
+             Delivery.validate_delivered_plan_revision(run, changed, observations)
+
+    records = NovelPersistence.AgentRunLog.list_steps(run_id)
+    persisted = Enum.flat_map(records, &(get_in(&1.observation || %{}, ["items"]) || []))
+    persisted_deliveries = for %{"main_delivery" => receipt} <- persisted, do: receipt
+
+    assert Enum.sort(Enum.map(persisted_deliveries, & &1["tool_result_ref"])) ==
+             Enum.sort(Enum.map(deliveries, & &1["tool_result_ref"]))
+
+    next_goal = %{run | goal: %{run.goal | version: run.goal.version + 1}}
+    assert Planner.current_goal_plan(next_goal) == nil
+    assert Delivery.current_deliveries(next_goal, observations) == []
+
+    assert {:error, :plan_step_ref_invalid} =
+             Delivery.candidate_plan_ref(
+               next_goal,
+               observations,
+               "character_design",
+               "character_seed",
+               "role"
+             )
+
+    response = main_mixed_response(0, [read, role, world], [])
+
+    result =
+      TestAgenticLoopFixtures.judgment_response(
+        response.content,
+        response.tool_calls,
+        TestAgenticLoopFixtures.unique_provider_call_id("pc-main-new-goal")
+      )
+
+    assert {:ok, new_plan, _} = Planner.plan_from_result(next_goal, result)
+    assert new_plan.goal_version == next_goal.goal.version
+    assert new_plan.version == run.plan_version + 1
+  end
+
+  defp main_mixed_response(0, initial, _revised),
+    do: TestAgenticLoopFixtures.plan_tool_call_result("先核对已有角色，再创作。", initial)
+
+  defp main_mixed_response(1, _initial, _revised),
+    do: %{
+      content: "",
+      tool_calls:
+        TestAgenticLoopFixtures.native_tool_calls(
+          "judgment_decision",
+          %{action: "explore", explore_request: %{tool: "archive_read", query: "characters"}}
+        )
+    }
+
+  defp main_mixed_response(2, _initial, revised),
+    do:
+      TestAgenticLoopFixtures.plan_tool_call_result("核对后增加相关世界设定。", revised,
+        tool_name: "agent_plan_revision",
+        reason_codes: ["agent_plan_revised"]
+      )
+
+  defp main_mixed_response(3, _initial, _revised),
+    do: %{
+      content: "",
+      tool_calls:
+        TestAgenticLoopFixtures.native_tool_calls(
+          "character_design",
+          %{
+            items: [
+              %{
+                item_id: "mixed-role",
+                title: "林舟",
+                body: "追寻沉没城的地图师。",
+                narrative_role: "PROTAGONIST"
+              }
+            ]
+          }
+        )
+    }
+
+  defp main_mixed_response(4, _initial, _revised),
+    do: %{
+      content: "",
+      tool_calls:
+        TestAgenticLoopFixtures.native_tool_calls(
+          "world_building",
+          %{
+            artifact_type: "world_setting",
+            items: [%{item_id: "mixed-world", title: "沉没城", body: "潮水退去时显现旧城航路。"}]
+          }
+        )
+    }
+
+  defp main_mixed_response(5, _initial, _revised),
+    do: %{content: "两个候选均已交付，等待作者审阅。", tool_calls: []}
+
+  defp assert_main_mixed_requests!(
+         [first, reading, revision, role, world, final] = requests,
+         run_id,
+         text
+       ) do
+    for request <- requests do
+      assert request.system == first.system
+      assert request.run.run_id == run_id
+      assert request.run.profile_ref == "judgment_loop_v1"
+      assert NovelTest.TestProviderPrompt.author_text(request) == text
+    end
+
+    assert RequestIR.visible_observations(reading) == []
+    assert [observation] = RequestIR.visible_observations(revision)
+    assert observation.content["tool"] == "archive_read"
+    assert "agent_plan_revision" in Enum.map(revision.tools, & &1.name)
+
+    assert get_in(NovelTest.TestProviderPrompt.scope_content(role), [
+             "operation",
+             "current_plan",
+             "plan_version"
+           ]) == 2
+
+    assert "character_design" in Enum.map(role.tools, & &1.name)
+    assert "world_building" in Enum.map(world.tools, & &1.name)
+    assert "judgment_decision" in Enum.map(final.tools, & &1.name)
+
+    world_operation = NovelTest.TestProviderPrompt.scope_content(world)["operation"]
+    final_operation = NovelTest.TestProviderPrompt.scope_content(final)["operation"]
+
+    assert [%{"tool_name" => "character_design", "plan_step_ref" => "role"} = role_delivery] =
+             world_operation["delivered_candidates"]
+
+    assert [
+             ^role_delivery,
+             %{"tool_name" => "world_building", "plan_step_ref" => "world"} = world_delivery
+           ] =
+             final_operation["delivered_candidates"]
+
+    assert role_delivery["turn_ref"] != world_delivery["turn_ref"]
+    assert role_delivery["artifact_refs"] != world_delivery["artifact_refs"]
+    assert Enum.all?(final_operation["current_plan"]["steps"], &(&1["status"] == "done"))
+
+    refute Enum.any?(
+             requests,
+             &Enum.any?(&1.tools, fn tool -> tool.name == "submit_tentative_artifact" end)
+           )
+
+    for request <- [world, final] do
+      assert {:ok, []} = RequestIR.pending_call_ids(request)
+    end
+  end
+
   test "旧任务的计划耗尽标记不能改写当前问题回复的单产物目标" do
     previous = System.get_env("SLICE_VERIFY_PLAN_EXHAUST")
     System.put_env("SLICE_VERIFY_PLAN_EXHAUST", "1")
@@ -151,24 +439,21 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
   end
 
   for {mode, revision_count, total} <- [
-        {"同批计划", 0, 3},
-        {"另行起草计划", 0, 3},
-        {"先核对再补齐计划", 1, 4}
+        {"同批计划", 0, 5},
+        {"另行起草计划", 0, 5},
+        {"先核对再补齐计划", 1, 6}
       ] do
     test "#{mode} 从真实判断入口进入同一计划运行，按实际调用计数并保留待采纳边界" do
       parent = self()
       suffix = System.unique_integer([:positive])
+      {:ok, work} = NovelApplication.WorkService.create(%{"title" => "计划模式 #{suffix}"})
+      {:ok, session} = NovelPersistence.WorkSessionRepo.ensure_active_for_work(work.id)
 
       execution = %Execution{
         result_fn: fn prompt ->
-          names =
-            if is_map(prompt),
-              do: Enum.map(Map.get(prompt, :tools, []), &Map.get(&1, :name)),
-              else: []
-
           ref = "plan-call-#{System.unique_integer([:positive])}"
-          send(parent, {:plan_request, names, ref})
           {:ok, result} = SliceVerify.complete(nil, nil, prompt, %{})
+          send(parent, {:plan_request, prompt, ref, result.tool_calls})
 
           output = %ProviderOutput{
             provider_run_ref: ref,
@@ -185,16 +470,13 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
                DialoguePlanningService.plan_agent_run(
                  %{
                    text: "请按#{unquote(mode)}设计一个角色，再设计相关世界设定。",
-                   workspace_id: "ws-plan-#{suffix}",
-                   work_id: "work-plan-#{suffix}",
-                   session_id: "session-plan-#{suffix}",
+                   workspace_id: work.id,
+                   work_id: work.id,
+                   session_id: session.id,
                    turn_id: "turn-plan-#{suffix}",
-                   chapter_prose_reader:
-                     NovelApplication.TestAgenticLoopFixtures.prose_reader(fn _, _ -> "" end),
-                   chapter_summary_reader: %{},
-                   character_reader: fn _ -> [] end
+                   interaction_store: &NovelPersistence.InteractionLifecycle.call/2
                  },
-                 nil,
+                 NovelPersistence.WorkspaceContext.context_fetcher_with_query(),
                  execution
                )
 
@@ -214,31 +496,47 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
       assert_receive {:plan_event, :plan_drafted, event}, 5_000
       assert_receive {:plan_event, :run_completed, _}, 3_000
       assert {:ok, state} = AgentRunService.state(run_id)
-      assert state.run.profile_ref == "judgment_plan_v1"
+      assert state.run.profile_ref == "judgment_loop_v1"
       assert state.run.status == :completed
-      TestAgenticLoopFixtures.assert_authoring_transcript(state, run_id)
+
+      assert {:ok, ir} =
+               NovelApplication.AuthoringTranscript.to_request_ir(
+                 state.stage_state.judgment_transcript
+               )
+
+      assert {:ok, []} = RequestIR.pending_call_ids(ir)
       assert length(state.run.pending_artifact_refs) >= 2
-      assert state.run.consumed_budget.tool_calls == 2
+      assert state.run.consumed_budget.tool_calls == 3
       assert state.run.consumed_budget.provider_calls == unquote(total)
       assert state.run.consumed_budget.replans == unquote(revision_count)
 
       requests =
         Enum.map(1..unquote(total), fn _ ->
-          assert_receive {:plan_request, names, ref}, 100
-          {names, ref}
+          assert_receive {:plan_request, prompt, ref, calls}, 100
+          {prompt, ref, calls}
         end)
 
-      refute Enum.any?(requests, fn {names, _} -> names == ["agent_plan_draft"] end)
+      {first, judgment_ref, _} = hd(requests)
 
-      assert Enum.count(requests, fn {names, _} -> "agent_plan_revision" in names end) ==
-               unquote(revision_count)
+      assert Enum.all?(requests, fn {request, _, _} ->
+               request.system == first.system and request.run.run_id == run_id and
+                 request.run.profile_ref == "judgment_loop_v1"
+             end)
+
+      names =
+        Enum.flat_map(requests, fn {_, _, calls} ->
+          Enum.map(calls || [], &Map.get(&1, :name, Map.get(&1, "name")))
+        end)
+
+      assert names ==
+               ["agent_plan_draft", "judgment_decision"] ++
+                 List.duplicate("agent_plan_revision", unquote(revision_count)) ++
+                 ["character_design", "world_building"]
 
       assert event.payload.plan_steps != []
-
-      {_, judgment_ref} = hd(requests)
       assert event.payload.author_narrative_source.provider_call_ref == judgment_ref
 
-      refute_receive {:plan_request, _, _}, 30
+      refute_receive {:plan_request, _, _, _}, 30
     end
   end
 

@@ -634,7 +634,8 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     planning_tool = WireToolFacts.planning_tool(prompt)
 
     cond do
-      native_creative_tool?(prompt, "agent_plan_revision") ->
+      native_creative_tool?(prompt, "agent_plan_revision") and
+          not native_creative_tool?(prompt, "judgment_decision") ->
         agent_plan_revision_result(prompt)
 
       planning_tool == "planning_mission" ->
@@ -693,7 +694,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
         fixture_selected_chapter_result(prompt, fixture_author_draft_ref(prompt), input)
 
       plan_protocol_mode(input) != nil ->
-        plan_protocol_judgment(input)
+        plan_protocol_judgment(input, ir)
 
       # 只读计划按本轮真实查询返回收束，不能被目录问答抢占或无限重发。
       plan_exhaust_plan_verdict?(prompt) ->
@@ -894,9 +895,69 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     Enum.find(["同批计划", "另行起草计划", "先核对再补齐计划"], &String.contains?(text, &1))
   end
 
-  defp plan_protocol_judgment(input) do
-    stage = if plan_protocol_mode(input) == "先核对再补齐计划", do: :short, else: :complete
-    stage |> plan_protocol_packet() |> native_plan_draft_result()
+  defp plan_protocol_judgment(input, ir) do
+    read = exploration_plan_step("archive_read", "核对已有角色。", "characters")
+    operation = scope_operation(ir)
+    plan = operation["current_plan"]
+    delivered_tools = Enum.map(operation["delivered_candidates"] || [], & &1["tool_name"])
+
+    cond do
+      is_nil(plan) ->
+        stage = if plan_protocol_mode(input) == "先核对再补齐计划", do: :short, else: :complete
+        stage |> main_plan_protocol_packet(read) |> native_plan_draft_result()
+
+      not Enum.any?(current_observations(ir), &plan_read_returned?(&1, read)) ->
+        Result.new("", nil,
+          tool_calls: [
+            %{
+              name: "judgment_decision",
+              arguments: %{
+                action: "explore",
+                explore_request: %{tool: "archive_read", query: "characters"}
+              }
+            }
+          ]
+        )
+
+      length(plan["steps"] || []) == 1 ->
+        Result.new("", nil,
+          tool_calls: [
+            agent_plan_tool_call(
+              "agent_plan_revision",
+              main_plan_protocol_packet(:revision, read)
+            )
+          ]
+        )
+
+      true ->
+        plan_protocol_candidate(input, ir, delivered_tools)
+    end
+  end
+
+  defp plan_protocol_candidate(input, ir, delivered_tools) do
+    cond do
+      "character_design" not in delivered_tools ->
+        {brief, context} = creative_prompt_parts(ir)
+
+        native_tool_result(input, "character_design", %{
+          items: character_creation_items(brief, context)
+        })
+
+      "world_building" not in delivered_tools ->
+        native_tool_result(
+          input,
+          "world_building",
+          Map.put(world_candidate_arguments(input), :artifact_type, "world_setting")
+        )
+
+      true ->
+        Result.new("已完成角色设计和相关世界设定，两份候选均等待作者审阅。")
+    end
+  end
+
+  defp main_plan_protocol_packet(stage, read) do
+    packet = plan_protocol_packet(stage)
+    %{packet | steps: [read | Enum.drop(packet.steps, 1)]}
   end
 
   # 明确复合计划使用既有多阶段裁决；不能被某个单领域的 fixture 抢占。
