@@ -988,6 +988,248 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
     end
   end
 
+  @tag :jp03_native_prose
+  test "主 Agent 续写同名章：未见末页拒收，作者修改后按当前卷章材料交付与采纳" do
+    alias NovelApplication.TestChapterReadFixtures, as: Chapters
+
+    alias NovelPersistence.{
+      AdoptionRepository,
+      ReadingProjectionRepo,
+      Repo,
+      WorkSessionRepo,
+      WorkspaceContext
+    }
+
+    alias NovelPersistence.Schemas.{Chapter, Volume}
+    parent = self()
+    head = String.duplicate("浪", 6000)
+    tail = "第二卷末页独有的铜哨。"
+    {work, other_id} = Chapters.seed_work_with_chapter("海港", "第一卷的船仍在港口。")
+
+    {^work, id} =
+      Chapters.seed_work_with_chapter("海港", head <> tail,
+        work_id: work,
+        seq: 2,
+        new_volume: true,
+        plan_direction: %{"plot_progress" => "先找旧航线"}
+      )
+
+    chapter = Repo.get!(Chapter, id)
+    volume = Repo.get!(Volume, chapter.volume_id)
+    blueprint = %{"goal_conflict" => "核对旧海图", "status" => "CONFIRMED"}
+    volume = volume |> Ecto.Changeset.change(seq: 2, blueprint: blueprint) |> Repo.update!()
+    ref = "chapter:#{id}"
+    text = "第一卷同名章只作参考。续写第二卷《海港》约900字，接住最后一句。"
+
+    update = fn ->
+      chapter
+      |> Ecto.Changeset.change(plan_direction: %{"plot_progress" => "追上红色渡船"})
+      |> Repo.update!()
+
+      volume
+      |> Ecto.Changeset.change(blueprint: %{blueprint | "goal_conflict" => "取回新版海图"})
+      |> Repo.update!()
+    end
+
+    calls = :counters.new(1, [])
+
+    provider = %Execution{
+      result_fn: fn req ->
+        :counters.add(calls, 1, 1)
+        n = :counters.get(calls, 1)
+        send(parent, {:jp03_native, n, req})
+
+        pages =
+          Enum.filter(RequestIR.usable_observations(req), &(&1.coverage["chapter_ref"] == ref))
+
+        claim = Enum.map(pages, & &1.content["observation_ref"])
+
+        {name, args} =
+          case n do
+            1 ->
+              jp03_read(ref, 0)
+
+            2 ->
+              jp03_propose(ref, claim)
+
+            3 ->
+              update.()
+              jp03_read(ref, hd(pages).next_offset)
+
+            4 ->
+              jp03_read(ref, 0)
+
+            5 ->
+              jp03_propose(ref, claim)
+          end
+
+        {:ok,
+         TestAgenticLoopFixtures.judgment_response(
+           "",
+           [%{id: "call-jp03-#{n}", name: name, arguments: args}],
+           "pc-jp03-native-#{n}"
+         )}
+      end
+    }
+
+    evaluator = %Execution{
+      result_fn: fn req ->
+        send(parent, {:jp03_quality, req})
+
+        {:ok,
+         TestAgenticLoopFixtures.judgment_response(
+           "",
+           TestAgenticLoopFixtures.native_tool_calls("report_quality_findings", %{findings: []}),
+           "pc-review-jp03"
+         )}
+      end
+    }
+
+    {:ok, session} = WorkSessionRepo.ensure_active_for_work(work)
+
+    input = %{
+      text: text,
+      work_id: work,
+      workspace_id: work,
+      session_id: session.id,
+      turn_id: "author-jp03",
+      interaction_store: &NovelPersistence.InteractionLifecycle.call/2,
+      quality_provider_execution: evaluator
+    }
+
+    assert {:ok, spec} =
+             DialoguePlanningService.plan_agent_run(
+               input,
+               WorkspaceContext.context_fetcher_with_query(),
+               provider
+             )
+
+    assert {:ok, run} =
+             AgentRunService.start_bounded(
+               NovelApplication.TestAgentEventRelay.observe(spec.run_attrs, fn e ->
+                 send(parent, {:agent_event, e.event_type, e})
+               end),
+               interaction_input: spec.interaction_input,
+               interaction_store: spec.interaction_store,
+               next_step_planner: spec.next_step_planner
+             )
+
+    NovelApplication.TestAgentRunCleanup.register_run(run)
+    NovelApplication.TestAgentEventRelay.collect_agent_events_until(:run_completed, 5_000)
+    assert {:ok, state} = AgentRunService.state(run)
+    assert_receive {:jp03_native, 2, first}
+    assert_receive {:jp03_native, 3, correction}
+    assert_receive {:jp03_native, 5, final}
+    assert_receive {:jp03_quality, review}
+    assert first.system == final.system
+    assert final.run.profile_ref == "judgment_loop_v1"
+    assert NovelTest.TestProviderPrompt.author_text(final) == text
+    [old] = RequestIR.usable_observations(first)
+    assert old.next_offset == 6000
+    assert old.content["summary"] =~ "核对旧海图"
+    assert old.content["summary"] =~ "先找旧航线"
+    refute old.content["summary"] =~ tail
+
+    assert [%{status: "failed", reason_code: "native_prose_baseline_unavailable"}] =
+             for(
+               m <- correction.messages,
+               b <- m.blocks,
+               b.type == "validation_result" and b.call_id == "call-jp03-2",
+               do: b
+             )
+
+    pages = RequestIR.usable_observations(final)
+    assert length(pages) == 2
+    assert Enum.all?(pages, &(&1.coverage["chapter_ref"] == ref))
+
+    assert Enum.any?(
+             pages,
+             &(Map.get(&1.coverage, "prose_range") == %{
+                 "start" => 6001,
+                 "end" => String.length(head <> tail)
+               } and &1.content["summary"] =~ tail)
+           )
+
+    assert Enum.any?(
+             pages,
+             &(&1.content["summary"] =~ "追上红色渡船" and &1.content["summary"] =~ "取回新版海图")
+           )
+
+    assert {:error, _} = RequestIR.validate_used_refs(final, [old.content["observation_ref"]])
+
+    assert Enum.any?(
+             RequestIR.visible_observations(final),
+             &(&1.content["observation_ref"] == old.content["observation_ref"])
+           )
+
+    result = state.final_turn_result
+
+    assert [
+             %{
+               arguments: %{
+                 "target_word_count" => 900,
+                 "target_chapter_ref" => ^ref,
+                 "authoring_intent" => "continuation"
+               }
+             }
+           ] =
+             for(
+               m <- state.stage_state.judgment_transcript.messages,
+               m[:provider_call_ref] == "pc-jp03-native-5",
+               b <- m.blocks,
+               b.type == "tool_call" and b.name == "prose_writing",
+               do: b
+             )
+
+    assert [candidate] = result.adoption_state.pending
+    assert candidate.target_chapter_ref == ref
+    assert candidate.authoring_intent == :continuation
+    assert result.writing_coordinate.volume_ref == volume.id
+    assert result.quality_review.review_status == "completed"
+    assert result.trace_summary.evaluator_provider_call_ref == "pc-review-jp03"
+    assert [%{body: body, provider_call_ref: "pc-jp03-native-5"}] = candidate.payload.items
+
+    assert get_in(NovelTest.TestProviderPrompt.scope_content(review), ["operation", "prose_text"]) ==
+             body
+
+    assert ReadingProjectionRepo.accepted_chapter_prose(work, ref) == head <> tail
+
+    assert {:ok, _, _} =
+             NovelApplication.AdoptionWorkflow.handle_adopt(
+               result,
+               %{"artifact_id" => candidate.artifact_id, "work_id" => work},
+               &AdoptionRepository.persist/1
+             )
+
+    assert ReadingProjectionRepo.accepted_chapter_prose(work, ref) ==
+             head <> tail <> "\n\n" <> body
+
+    assert ReadingProjectionRepo.accepted_chapter_prose(work, "chapter:#{other_id}") ==
+             "第一卷的船仍在港口。"
+  end
+
+  defp jp03_read(ref, offset),
+    do:
+      {"judgment_decision",
+       %{
+         action: "explore",
+         explore_request: %{
+           tool: "chapter_read",
+           query: Jason.encode!(%{chapter_ref: ref, offset: offset})
+         }
+       }}
+
+  defp jp03_propose(ref, claim),
+    do:
+      {"prose_writing",
+       %{
+         authoring_intent: "continuation",
+         target_chapter_ref: ref,
+         target_word_count: 900,
+         items: [%{item_id: "jp03-new", title: "海港", body: "铜哨响起，红色渡船靠岸。"}],
+         self_report: %{used_context_refs: claim}
+       }}
+
   test "JP03 mixed plan preserves the chosen chapter, continuation and length into actual Writer and candidate" do
     parent = self()
     alias NovelPersistence.Repo

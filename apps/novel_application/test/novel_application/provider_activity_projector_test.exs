@@ -13,7 +13,7 @@ defmodule NovelApplication.ProviderActivityProjectorTest do
   alias NovelAgent.Provider.{Execution, Result, RuntimeConfig}
   alias NovelApplication.{ChapterMissionService, ProviderActivityProjector}
   alias NovelCommon.Contracts.{ProviderEvent, ProviderOutput, ProviderRun}
-  alias NovelDomain.{AgentRun, ChapterMissionInputs}
+  alias NovelDomain.AgentRun
   alias NovelPersistence.{ProviderRunLog, Repo}
 
   setup do
@@ -345,7 +345,27 @@ defmodule NovelApplication.ProviderActivityProjectorTest do
 
     @tag :r06_mission_stream
     test "#{kind} 使命拒收前关闭继承的作者正文流，保留两次真实 SSE 证据与既有 sink" do
-      run = %{agent_run(unique("run-mission-stream")) | profile_ref: "judgment_loop_v1"}
+      run = agent_run(unique("run-mission-stream"))
+
+      chapter = %{
+        id: "8ad8ecba-ddf4-4899-8587-1b2e66d001e3",
+        seq: 1,
+        title: "第一章：旧账",
+        plan_direction: %{"plot_progress" => "收束账目"}
+      }
+
+      run = %{
+        run
+        | profile_ref: "judgment_loop_v1",
+          trigger: %{kind: "user_message"},
+          goal: Map.put(run.goal, :source_ref, run.parent_turn_ref),
+          authority_scope: %{
+            production_write: false,
+            allowed_tools: ["prose_writing", "plot_outline"],
+            draft_chapter_ref: "chapter:" <> chapter.id
+          }
+      }
+
       owner = self()
       tool_name = ChapterMissionService.tool_name(@mission_kind)
       prior = RuntimeConfig.provider_config(:strata)
@@ -453,15 +473,30 @@ defmodule NovelApplication.ProviderActivityProjectorTest do
           projector_sink.(facts)
         end)
 
-      assert {:error, reason, meta} =
-               rejected_stream_mission(@mission_kind, run, execution, snapshot)
+      input =
+        case @mission_kind do
+          :prose ->
+            NovelApplication.TestAgenticLoopFixtures.prose_mission_input(
+              run,
+              "先核对材料，再确定本阶段使命。",
+              run.parent_turn_ref,
+              chapters: [chapter]
+            )
 
-      assert reason ==
+          :planning ->
+            NovelApplication.TestAgenticLoopFixtures.planning_mission_input(
+              run,
+              "先核对材料，再确定本阶段使命。",
+              run.parent_turn_ref
+            )
+        end
+
+      assert {:error, {family, :author_narrative_content_conflict}, meta} =
+               NovelApplication.JudgmentProtocol.request_judgment(execution, %{}, input)
+
+      assert family ==
                unquote(
-                 if kind == :prose,
-                   do: :author_narrative_content_conflict,
-                   else:
-                     Macro.escape({:planning_mission_invalid, :author_narrative_content_conflict})
+                 if(kind == :prose, do: :chapter_mission_invalid, else: :planning_mission_invalid)
                )
 
       assert meta.provider_call_count == 2
@@ -600,26 +635,6 @@ defmodule NovelApplication.ProviderActivityProjectorTest do
   end
 
   # Gateway.execute/4 只接受 canonical RequestIR；stub 按 IR 的 canonical 文本识别请求。
-  defp rejected_stream_mission(:prose, run, execution, snapshot) do
-    ChapterMissionService.derive(ChapterMissionInputs.build(%{mode: :prose}), execution,
-      run: run,
-      snapshot: snapshot,
-      author_text: "先核对材料，再确定本阶段使命。",
-      source_input_ref: run.parent_turn_ref
-    )
-  end
-
-  defp rejected_stream_mission(:planning, run, execution, _snapshot) do
-    input =
-      NovelApplication.TestAgenticLoopFixtures.planning_mission_input(
-        run,
-        "先核对材料，再确定本阶段使命。",
-        run.parent_turn_ref
-      )
-
-    NovelApplication.JudgmentProtocol.request_judgment(execution, %{}, input)
-  end
-
   defp stub_prompt(text) do
     NovelTest.TestRequestIR.ir([NovelTest.TestRequestIR.base(text)])
   end

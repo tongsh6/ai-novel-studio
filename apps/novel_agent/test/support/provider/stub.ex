@@ -178,10 +178,6 @@ defmodule NovelAgent.Provider.Stub do
         tool = WireToolFacts.specs(prompt) |> hd() |> Map.fetch!(:name)
         native_agent_plan_result(tool, text)
 
-      # WR01 写前推理步：forced tool call 产本章使命（依据只取 prompt 材料里列名的 ref）。
-      WireToolFacts.tool_call?(prompt) and chapter_mission_prompt?(text) ->
-        chapter_mission_result(WireToolFacts.choice(prompt) || "chapter_mission", text)
-
       # B27 CP3c/CP3d：章摘要确定性四栏（stub 与 SliceVerify 共用单一 fixture 真源）。
       StubChapterSummary.prompt?(text) ->
         Result.new(StubChapterSummary.body(text))
@@ -194,11 +190,6 @@ defmodule NovelAgent.Provider.Stub do
   # ── 判断①（ADR-0025 方案 B 回复内联）契约样本 ──
   # 按作者输入语义确定性判五选一形态，与真实 LLM 遵循同一契约：简单请求不开计划、
   # 多步复杂任务开计划、缺作品事实先探索、意图不明等作者说清。
-
-  # ── WR01 写前推理替身 ──
-  # 按真实 prompt 材料中列名的 [ref] 产本章使命（不发明依据；材料为空时只给 statement）。
-  defp chapter_mission_prompt?(text),
-    do: String.contains?(text, "写前推理器")
 
   defp chapter_mission_result(tool, text) do
     refs =
@@ -678,22 +669,6 @@ defmodule NovelAgent.Provider.Stub do
 
   defp agent_plan_profile_ref(prompt) do
     get_in(TestProviderPrompt.scope_content(prompt) || %{}, ["operation", "profile_ref"])
-  end
-
-  defp agent_plan_draft_response_for_profile("prose_drafting_with_quality_v1", prompt_text) do
-    %{
-      reasoning: "先读取正文写作上下文，再基于该上下文生成正文草稿并完成质量复核。",
-      steps: [
-        plan_step("context_assemble", "explore", "先读取正文写作上下文。", [
-          "prose_context_observation_created"
-        ]),
-        plan_step("chapter_mission", "explore", "按本章计划与作品脉络推导本章使命。", [
-          "chapter_mission_derived"
-        ]),
-        prose_writing_plan_step(prompt_text)
-      ],
-      reason_codes: ["agent_plan_drafted", "prose_plan_drafted"]
-    }
   end
 
   defp agent_plan_draft_response_for_profile("judgment_plan_v1", prompt) do

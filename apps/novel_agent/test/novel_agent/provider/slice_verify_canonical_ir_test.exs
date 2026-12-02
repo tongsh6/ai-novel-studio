@@ -200,7 +200,7 @@ defmodule NovelAgent.Provider.SliceVerifyCanonicalFullReadTest do
           NovelTest.TestRequestIR.scope(%{
             goal: %{text: "完成当前正文"},
             operation: %{
-              profile_ref: "prose_drafting_with_quality_v1",
+              profile_ref: "judgment_plan_v1",
               revision_reason: "计划步骤已走完，但尚无正文产出"
             }
           })
@@ -638,49 +638,6 @@ defmodule NovelAgent.Provider.SliceVerifyCanonicalFullReadTest do
           )
         ]
     )
-  end
-
-  test "续行从最新原生 goal 和偏离事实读取，合法无作者消息不会被旧历史替代" do
-    old_scope = %{
-      work_id: "continuation-work",
-      goal: %{provenance: "application", text: "按原目标重试一次"},
-      context: %{provenance: "application", derived: true, deviation_summary: "质量复核"}
-    }
-
-    for {history, goal, expected_tool} <- [
-          {[], "  先按原目标重试一次。  ", "agent_plan_revision"},
-          {[
-             NovelTest.TestRequestIR.scope(old_scope),
-             NovelTest.TestRequestIR.author("按原目标重试一次")
-           ], "完成本章正文候选", "ask_author"}
-        ] do
-      scope = %{
-        work_id: "continuation-work",
-        goal: %{provenance: "application", text: goal},
-        operation: %{
-          profile_ref: "prose_drafting_with_quality_v1",
-          revision_reason: "工具 prose_writing 执行失败"
-        }
-      }
-
-      ir =
-        NovelTest.TestRequestIR.ir(
-          history ++ [NovelTest.TestRequestIR.scope(scope)],
-          run: %{run_id: "continuation-run", work_id: "continuation-work"},
-          system: RequestIR.system_envelope(instructions: "本次你承担创作判断器的角色，与作者讨论并判断创作下一步。"),
-          tools:
-            Enum.map(
-              ~w(agent_plan_revision ask_author report_capability_gap),
-              &NovelTest.TestRequestIR.tool/1
-            )
-        )
-
-      assert :ok = RequestIR.validate(ir)
-      assert {:ok, result} = SliceVerify.complete(%SliceVerify{}, nil, ir, %InferenceParams{})
-
-      assert [%{"name" => ^expected_tool}] =
-               result.tool_calls |> Jason.encode!() |> Jason.decode!()
-    end
   end
 
   test "首轮无观察时从章节索引复制唯一 chapter_ref（不按标题猜测）" do

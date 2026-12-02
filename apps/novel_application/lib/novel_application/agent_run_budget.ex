@@ -303,7 +303,6 @@ defmodule NovelApplication.AgentRunBudget do
   # tuple: {execution units, tools, providers, replans, pending artifacts}
   @entry_grants %{
     profile_routing: {28, 6, 33, 1, 3},
-    prose_drafting_with_quality: {6, 3, 11, 1, 1},
     judgment_plan: {7, 6, 17, 1, 3},
     tool_confirmation: {4, 1, 15, 0, 3},
     tool_confirmation_action: {4, 1, 14, 0, 3},
@@ -333,35 +332,6 @@ defmodule NovelApplication.AgentRunBudget do
       _ ->
         grant
     end
-  end
-
-  @doc "角色选择只收紧当前业务限制，不覆盖根资源或已生效的作者扩额。"
-  @spec restrict_for_profile(map(), atom(), [map()]) :: map()
-  def restrict_for_profile(grant, profile, events \\ []) when is_map(grant) do
-    limits = entry(profile)
-    replan_floor = author_replan_floor(events)
-
-    grant
-    |> Map.update(
-      :max_pending_artifacts,
-      limits.max_pending_artifacts,
-      &min(&1, limits.max_pending_artifacts)
-    )
-    |> Map.update(
-      :max_replans,
-      limits.max_replans,
-      &max(min(&1, limits.max_replans), replan_floor)
-    )
-  end
-
-  # The already committed author grant event is the authorization evidence, not another counter.
-  defp author_replan_floor(events) do
-    events
-    |> Enum.filter(
-      &(&1.event_type == :budget_expanded and "steer_budget_granted" in &1.reason_codes)
-    )
-    |> Enum.map(&(&1.payload |> map_get(:budget) |> consumed_value(:max_replans)))
-    |> Enum.max(fn -> 0 end)
   end
 
   @doc "作者在真实停等点补充方向的既有一次 retry 授权，不越根硬帽。"

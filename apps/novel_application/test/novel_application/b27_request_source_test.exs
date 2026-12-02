@@ -4,7 +4,6 @@ defmodule NovelApplication.B27RequestSourceTest do
 
   - supplied_context_refs 只来自该次 结构化 Scope 实际供应的来源；
   - memory 在初始判断请求中不渲染 → available-not-supplied，保留按需 memory_recall；
-  - 写作 profile 不渲染 conversation/behavior/memory → 不得声明 supplied；
   - 探索观察只有实际渲染进该次请求才计入 supplied_observation_refs；
   - AU03 失败/未知来源只进 unavailable，不产生虚假 supplied。
   """
@@ -13,7 +12,6 @@ defmodule NovelApplication.B27RequestSourceTest do
   alias Ecto.Adapters.SQL.Sandbox
 
   alias NovelApplication.{
-    AgentRunFlows.ProseDraftingWithQuality,
     ContextAssembler,
     DialoguePlanningService,
     JudgmentProtocol
@@ -57,10 +55,10 @@ defmodule NovelApplication.B27RequestSourceTest do
     )
   end
 
-  defp run(profile_ref, work_id) do
+  defp run(work_id) do
     %{
       run_id: "run-b27-source",
-      profile_ref: profile_ref,
+      profile_ref: "judgment_loop_v1",
       parent_turn_ref: "turn-b27-cp1",
       work_id: work_id,
       session_id: "s-b27-cp1",
@@ -68,16 +66,16 @@ defmodule NovelApplication.B27RequestSourceTest do
     }
   end
 
-  defp protocol_input(context, profile_ref, explorations \\ []) do
+  defp protocol_input(context, explorations \\ []) do
     protocol =
       DialoguePlanningService.judgment_protocol_input_for_test(
         %{text: "现在主角的核心动机是什么？"},
-        run(profile_ref, context.work_id),
+        run(context.work_id),
         context,
         explorations
       )
 
-    if explorations != [] and profile_ref != ProseDraftingWithQuality.profile_ref() do
+    if explorations != [] do
       {:ok, transcript} = JudgmentProtocol.transcript_for_production(protocol)
 
       transcript =
@@ -125,7 +123,7 @@ defmodule NovelApplication.B27RequestSourceTest do
 
   test "普通 profile：supplied=实际渲染的 work/behavior；conversation/memory available-not-supplied（CP6 会话材料退役）" do
     context = context_with_all_sources()
-    input = protocol_input(context, "judgment_loop_v1")
+    input = protocol_input(context)
     prompt = prompt_text(input)
 
     assert length(input.supplied_context_refs) == 3
@@ -157,32 +155,6 @@ defmodule NovelApplication.B27RequestSourceTest do
     refute "memory" in input.rendered_context_sections
   end
 
-  test "写作 profile：只渲染 work 段，conversation/behavior/memory 均为 available-not-supplied" do
-    context = context_with_all_sources()
-    input = protocol_input(context, ProseDraftingWithQuality.profile_ref())
-    prompt = prompt_text(input)
-
-    by_id = Map.new(context.context_refs, &{&1.context_ref, &1.source_type})
-    assert Enum.filter(Enum.map(input.supplied_context_refs, &by_id[&1]), & &1) == [:current_work]
-    assert "work:ws-b27-cp1" in input.supplied_context_refs
-    refute "chapter:fixture-chapter-1" in input.supplied_context_refs
-
-    assert Enum.sort(Enum.map(input.available_context_refs, &by_id[&1])) == [
-             :behavior,
-             :conversation,
-             :memory
-           ]
-
-    assert prompt =~ "B27 同源请求复现作品"
-    refute prompt =~ "会话摘要：作者上一轮确认主角在查旧账。"
-    refute prompt =~ "上轮开放行为：等待作者确认是否下井。"
-    refute prompt =~ "相关记忆：作者确认主角动机是查清灯楼旧账"
-
-    assert "work" in input.rendered_context_sections
-    refute "chapters" in input.rendered_context_sections
-    assert input.scope.context == %{}
-  end
-
   test "探索观察只有渲染进该次请求才计入 supplied_observation_refs" do
     context = context_with_all_sources()
 
@@ -195,7 +167,7 @@ defmodule NovelApplication.B27RequestSourceTest do
       }
     ]
 
-    default_input = protocol_input(context, "judgment_loop_v1", observations)
+    default_input = protocol_input(context, observations)
     default_prompt = prompt_text(default_input)
     assert reply_record(default_input).supplied_observation_refs == ["obs:memory:1"]
 
@@ -211,19 +183,10 @@ defmodule NovelApplication.B27RequestSourceTest do
 
     assert default_prompt =~ "观察正文：主角动机=查清灯楼旧账。"
 
-    write_input = protocol_input(context, ProseDraftingWithQuality.profile_ref(), observations)
-    write_prompt = prompt_text(write_input)
-    assert reply_record(write_input).supplied_observation_refs == []
-    assert reply_record(write_input).coverage == []
-    refute write_prompt =~ "观察正文：主角动机=查清灯楼旧账。"
-
-    # 已经写入 canonical 的观察仍实际可见，不能仅凭 profile 隐去供给声明。
-    visible_write_input = Map.put(write_input, :transcript, default_input.transcript)
-    assert prompt_text(visible_write_input) =~ "观察正文：主角动机=查清灯楼旧账。"
-    assert reply_record(visible_write_input).supplied_observation_refs == ["obs:memory:1"]
-
-    assert [%{status: "ok", source_refs: ["obs:memory:1"]}] =
-             reply_record(visible_write_input).coverage
+    without_receipt = Map.delete(default_input, :transcript)
+    assert reply_record(without_receipt).supplied_observation_refs == []
+    assert reply_record(without_receipt).coverage == []
+    refute prompt_text(without_receipt) =~ "观察正文：主角动机=查清灯楼旧账。"
   end
 
   test "AU03 部分失败：work 仍渲染并可 supplied，失败来源只进 unavailable，不伪造 supplied" do
@@ -258,7 +221,7 @@ defmodule NovelApplication.B27RequestSourceTest do
         []
       )
 
-    input = protocol_input(context, "judgment_loop_v1")
+    input = protocol_input(context)
     prompt = prompt_text(input)
     assert length(input.supplied_context_refs) == 2
     assert input.available_context_refs == []
@@ -275,7 +238,7 @@ defmodule NovelApplication.B27RequestSourceTest do
       %{tool: "memory_recall", query: "动机", summary: "观察正文：动机=旧账。", refs: ["obs:1"]}
     ]
 
-    input = protocol_input(context, "judgment_loop_v1", observations)
+    input = protocol_input(context, observations)
 
     result = %{
       content: "当前主角动机是查清旧账。",
@@ -301,7 +264,7 @@ defmodule NovelApplication.B27RequestSourceTest do
 
   test "内部章节 DTO 的关联 ref 不冒充默认判断已供应材料" do
     context = context_with_all_sources()
-    input = protocol_input(context, "judgment_loop_v1")
+    input = protocol_input(context)
     prompt = prompt_text(input)
 
     refute "chapters" in input.rendered_context_sections
@@ -318,7 +281,7 @@ defmodule NovelApplication.B27RequestSourceTest do
       %{tool: "memory_recall", query: "动机", summary: "观察 B", refs: ["obs:1"]}
     ]
 
-    input = protocol_input(context, "judgment_loop_v1", observations)
+    input = protocol_input(context, observations)
     assert reply_record(input).supplied_observation_refs == ["obs:1"]
   end
 
@@ -407,8 +370,8 @@ defmodule NovelApplication.B27RequestSourceTest do
         []
       )
 
-    input_a = protocol_input(context_a, "judgment_loop_v1")
-    input_b = protocol_input(context_b, "judgment_loop_v1")
+    input_a = protocol_input(context_a)
+    input_b = protocol_input(context_b)
 
     assert MapSet.disjoint?(
              MapSet.new(input_a.supplied_context_refs ++ input_a.available_context_refs),

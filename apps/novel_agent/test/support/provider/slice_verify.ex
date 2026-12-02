@@ -117,7 +117,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     end
     |> case do
       :ok ->
-        {:ok, response_result(prompt, prompt_text)}
+        response_result(prompt, prompt_text) |> native_prose_result(prompt)
 
       {:error, reason} ->
         {:error, reason}
@@ -651,7 +651,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
         Result.new(StubChapterSummary.body(prompt_text))
 
       true ->
-        non_judgment_response_result(prompt, prompt_text)
+        plan_or_default_response_result(prompt, prompt_text)
     end
   end
 
@@ -690,8 +690,8 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     ir = request_ir(prompt)
 
     cond do
-      is_binary(fixture_author_draft_ref(prompt)) ->
-        fixture_selected_chapter_result(prompt, fixture_author_draft_ref(prompt), input)
+      chapter = bound_chapter_result(prompt, input) ->
+        chapter
 
       plan_protocol_mode(input) != nil ->
         plan_protocol_judgment(input, ir)
@@ -1257,8 +1257,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
   defp single_judgment_output(args, text, result, source) do
     {name, payload} = single_fixture_operation(args, text, source)
 
-    calls =
-      if name, do: [%{"id" => "call_#{name}", "name" => name, "arguments" => payload}], else: []
+    calls = if name, do: [fixture_operation_call(name, payload)], else: []
 
     calls = fixture_conflicting_calls(calls, args)
 
@@ -1279,6 +1278,15 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
       end
 
     %{result | content: content, tool_calls: calls}
+  end
+
+  defp fixture_operation_call(name, payload) do
+    id =
+      if name == "prose_writing",
+        do: NovelFoundation.ID.unique("call_prose"),
+        else: "call_#{name}"
+
+    %{"id" => id, "name" => name, "arguments" => payload}
   end
 
   defp fixture_conflicting_calls(
@@ -1412,7 +1420,20 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
       mission_result("chapter_mission", prompt)
     else
       {name, args} = fixture_read_prose(prompt, author, ref)
-      Result.new("", nil, tool_calls: [%{"name" => name, "arguments" => args}])
+      Result.new("", nil, tool_calls: [fixture_operation_call(name, args)])
+    end
+  end
+
+  defp bound_chapter_result(prompt, author) do
+    case fixture_author_draft_ref(prompt) do
+      ref when is_binary(ref) ->
+        fixture_selected_chapter_result(prompt, ref, author)
+
+      _ ->
+        case scoped_prose_retry(prompt) do
+          {name, args} -> Result.new("", nil, tool_calls: [fixture_operation_call(name, args)])
+          nil -> nil
+        end
     end
   end
 
@@ -1553,62 +1574,84 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
   defp writer_timeout_retry_author?(prompt) do
     scope = TestProviderPrompt.scope_content(prompt)
     ref = get_in(scope, ["authoring_task", "author_goal", "source_input_ref"])
-    text = TestProviderPrompt.author_text(prompt, ref)
-    contains_any?(text, ["先只写当前章的第一个场景", "500 字以内；写完就停"])
+    scoped_retry_author?(prompt, ref)
   end
+
+  defp native_prose_result(
+         %Result{tool_calls: [%{"name" => "prose_writing", "id" => id}]} = result,
+         prompt
+       ) do
+    ref = get_in(TestProviderPrompt.scope_content(prompt), ["goal", "source_input_ref"])
+
+    if writer_timeout_fixture?() and not scoped_retry_author?(prompt, ref) do
+      {:error,
+       %{
+         type: :timeout,
+         message: "fixture native prose stream interrupted",
+         details: %{
+           timeout_kind: :stream_interrupted,
+           observed_tool_call: %{id: id, name: "prose_writing"}
+         }
+       }}
+    else
+      {:ok, result}
+    end
+  end
+
+  defp native_prose_result(result, _prompt), do: {:ok, result}
+
+  defp scoped_retry_author?(prompt, ref) do
+    prompt
+    |> TestProviderPrompt.author_text(ref)
+    |> contains_any?(["先只写当前章的第一个场景", "500 字以内；写完就停"])
+  end
+
+  # 缩小范围的真实 steer 只说“当前章”。取同一 run 上一版目标绑定的作者原话，
+  # 只继承唯一章号；当前目录与正文版本仍由正常读取链取得。
+  defp scoped_prose_retry(%RequestIR{run: %{run_id: run_id}} = prompt) do
+    scope = TestProviderPrompt.scope_content(prompt) || %{}
+
+    with %{"version" => version, "source_input_ref" => ref}
+         when is_integer(version) and version > 1 <- scope["goal"],
+         true <- scoped_retry_author?(prompt, ref) do
+      local = %{
+        prompt
+        | messages:
+            Enum.filter(prompt.messages, &(get_in(&1, [:canonical_ref, :run_id]) == run_id))
+      }
+
+      previous = version - 1
+
+      refs =
+        for %{
+              role: "scope_update",
+              blocks: [
+                %{content: %{"goal" => %{"version" => ^previous, "source_input_ref" => src}}}
+              ]
+            } <- local.messages,
+            uniq: true,
+            do: src
+
+      current = TestProviderPrompt.author_text(local, ref)
+
+      with [prior] <- refs,
+           false <- current == "",
+           [token] <- chapter_tokens(TestProviderPrompt.author_text(local, prior)),
+           true <- Enum.all?(chapter_tokens(current), &(chapter_num(&1) == chapter_num(token))) do
+        fixture_chapter_prose(prompt, current, token)
+      else
+        _ -> fixture_prose_question()
+      end
+    else
+      _ -> nil
+    end
+  end
+
+  defp scoped_prose_retry(_prompt), do: nil
 
   defp writer_timeout_fixture?, do: System.get_env(@writer_timeout_env) == "1"
 
   defp plan_exhaust_fixture?, do: System.get_env(@plan_exhaust_env) == "1"
-
-  # Revision stops use the current actual goal and revision facts, not history text.
-  defp revision_stop_result(prompt) do
-    scope = TestProviderPrompt.scope_content(prompt) || %{}
-    goal = scope_goal_text(prompt)
-    reason = get_in(scope, ["operation", "revision_reason"]) || ""
-    profile = agent_plan_profile_ref(prompt)
-
-    cond do
-      profile != "prose_drafting_with_quality_v1" ->
-        nil
-
-      String.contains?(goal, "同步到发布平台") ->
-        Result.new("当前没有同步到发布平台的能力。", nil,
-          tool_calls: [
-            %{
-              name: "report_capability_gap",
-              arguments: %{dialogue_goal: goal, missing_effect: "同步到发布平台"}
-            }
-          ]
-        )
-
-      writer_timeout_fixture?() or String.contains?(goal, "按原目标重试一次") ->
-        nil
-
-      contains_any?(reason, ["工具 prose_writing 执行失败", "Orchestrator 未允许执行", "D7 偏离信号"]) ->
-        Result.new("", nil,
-          tool_calls: [
-            %{
-              name: "ask_author",
-              arguments: %{question: "正文生成失败，还没有可采纳的新正文草稿。你希望重试，还是调整这次目标？", options: []}
-            }
-          ]
-        )
-
-      true ->
-        nil
-    end
-  end
-
-  # WR01 写前推理步：forced tool call 产本章使命；依据只取 prompt 材料里列名的 ref，
-  # 并刻意多给一条越界依据（模型常见失误形态），由 app 侧绑定过滤机械丢弃。
-  defp non_judgment_response_result(prompt, prompt_text) do
-    if chapter_mission_prompt?(prompt_text) and WireToolFacts.tool_call?(prompt) do
-      mission_result(WireToolFacts.choice(prompt) || "chapter_mission", prompt_text)
-    else
-      plan_or_default_response_result(prompt, prompt_text)
-    end
-  end
 
   defp native_creative_tool?(prompt, name) do
     prompt
@@ -1669,9 +1712,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
 
   # ── WR01 写前推理替身 ──
   # 按真实 prompt 材料中列名的 [ref] 产本章使命（不发明依据；材料为空时只给 statement）。
-  defp chapter_mission_prompt?(text),
-    do: String.contains?(text, "写前推理器")
-
   defp mission_result(tool, text) do
     refs =
       (get_in(TestProviderPrompt.scope_content(text) || %{}, [
@@ -1954,10 +1994,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
   end
 
   defp agent_plan_revision_result(prompt) do
-    revision_stop_result(prompt) || revised_plan_result(prompt)
-  end
-
-  defp revised_plan_result(prompt) do
     packet = agent_plan_revision_packet(prompt)
     reasoning = Map.fetch!(packet, :reasoning)
 
@@ -1973,15 +2009,11 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
       plan_protocol_mode(scope_goal_text(prompt)) != nil ->
         plan_protocol_packet(:revision)
 
-      plan_exhaust_revision?(profile_ref, prompt) ->
+      plan_exhaust_request?(profile_ref, prompt) ->
         plan_exhaust_revision_packet(prompt)
 
-      profile_ref == "prose_drafting_with_quality_v1" and
-          String.contains?(scope_goal_text(prompt), "UA01NOPROGRESS") ->
-        prose_no_progress_agent_plan_packet(:revision)
-
       true ->
-        agent_plan_draft_packet_for_profile(profile_ref, prompt)
+        agent_plan_draft_packet_for_profile(profile_ref)
         |> Map.update!(:reasoning, &String.replace(&1, "起草", "修订"))
         |> Map.update!(:reason_codes, fn codes ->
           ["agent_plan_revised" | Enum.reject(codes, &(&1 == "agent_plan_drafted"))]
@@ -1993,7 +2025,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
   # B23 CP5 fixture：判断循环计划修订的两个确定性样本（同一 env+marker 门的两种
   # 形态）——首轮修订仍全只读；作者 steer（目标里带补充标记）后保留只读前缀并
   # 追加产出步，让 cursor 从 3 继续到产出步并真正完成（仍是同一 run）。
-  defp plan_exhaust_revision?(profile_ref, prompt) do
+  defp plan_exhaust_request?(profile_ref, prompt) do
     profile_ref == "judgment_plan_v1" and plan_exhaust_fixture?() and
       String.contains?(scope_goal_text(prompt), @plan_exhaust_marker)
   end
@@ -2018,23 +2050,9 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
 
   # fixture 分支拆出主函数，避免协议模式判断与夹具判定混在一个 cond 里（复杂度门禁）。
   defp agent_plan_draft_packet_for_fixture(profile_ref, prompt) do
-    cond do
-      # B23 CP5 fixture：判断①判 plan 后的首次计划起草只排只读步（无产出步）。
-      profile_ref == "judgment_plan_v1" and plan_exhaust_fixture?() and
-          String.contains?(scope_goal_text(prompt), @plan_exhaust_marker) ->
-        plan_exhaust_readonly_packet(:draft)
-
-      profile_ref == "prose_drafting_with_quality_v1" and
-          String.contains?(scope_goal_text(prompt), "UA01D6REPLAN") ->
-        prose_d6_agent_plan_packet()
-
-      profile_ref == "prose_drafting_with_quality_v1" and
-          String.contains?(scope_goal_text(prompt), "UA01NOPROGRESS") ->
-        prose_no_progress_agent_plan_packet(:draft)
-
-      true ->
-        agent_plan_draft_packet_for_profile(profile_ref, prompt)
-    end
+    if plan_exhaust_request?(profile_ref, prompt),
+      do: plan_exhaust_readonly_packet(:draft),
+      else: agent_plan_draft_packet_for_profile(profile_ref)
   end
 
   # B23 CP5：只读计划（context_assemble + 2 个探索步，无产出步）。计划走完后
@@ -2106,78 +2124,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     |> Map.put(:exploration_query, query)
   end
 
-  # 无进展空转（真实弱模型失败形态的确定性复刻）：起草只排"读上下文"一步；计划走完
-  # 回应未生成触发修订后，修订没有补足新步骤，只是把同一件事再排一遍。runtime 应以
-  # progress_signature 重复判停（awaiting_author + no_progress），而不是无限空转。
-  # 无进展空转（判断纪元：诱导于 prose 创作 profile——真实弱模型失败形态的确定性
-  # 复刻）：起草只排"读上下文"一步；计划走完正文未产出触发修订，修订没有补足正文
-  # 步、只是把同一读步再排一遍。runtime 应以 progress_signature 重复判停
-  # （awaiting_author + no_progress），而不是无限空转。
-  defp prose_no_progress_agent_plan_packet(:draft) do
-    %{
-      reasoning: "先只读取正文写作上下文，确认现状后再决定下一步。",
-      steps: [
-        plan_step("context_assemble", "explore", "先读取正文写作上下文。", [
-          "prose_context_observation_created"
-        ])
-      ],
-      reason_codes: ["agent_plan_drafted", "prose_no_progress_probe"]
-    }
-  end
-
-  defp prose_no_progress_agent_plan_packet(:revision) do
-    repeated_step =
-      "context_assemble"
-      |> plan_step("explore", "再次读取正文写作上下文。", ["prose_context_observation_created"])
-      |> Map.put(:step_id, "context_assemble_again")
-
-    %{
-      reasoning: "上一轮只读取了上下文还没有生成正文；我再读取一次写作上下文补足信息。",
-      steps: [
-        plan_step("context_assemble", "explore", "先读取正文写作上下文。", [
-          "prose_context_observation_created"
-        ]),
-        repeated_step
-      ],
-      reason_codes: ["agent_plan_revised", "prose_no_progress_probe"]
-    }
-  end
-
   defp agent_plan_profile_ref(prompt), do: scope_operation(prompt)["profile_ref"]
-
-  # D6 短计划（判断纪元：诱导于 prose 创作 profile——对话 chat 判 reply 终结，
-  # 计划路径只在创作 profile 内可达）：起草只排读上下文一步、漏正文步；计划走完
-  # 正文未产出 → runtime 修订（revision 剥 marker 后出全量两步计划）→ 继续完成。
-  defp prose_d6_agent_plan_packet do
-    %{
-      reasoning: "先只读取正文写作上下文，再观察是否需要继续。",
-      steps: [
-        plan_step("context_assemble", "explore", "先读取正文写作上下文。", [
-          "prose_context_observation_created"
-        ])
-      ],
-      reason_codes: ["agent_plan_drafted", "prose_d6_short_plan"]
-    }
-  end
-
-  defp agent_plan_draft_packet_for_profile("prose_drafting_with_quality_v1", prompt) do
-    %{
-      reasoning: "先读取正文写作上下文，再基于该上下文生成正文草稿并完成质量复核。",
-      steps: [
-        plan_step("context_assemble", "explore", "先读取正文写作上下文。", [
-          "prose_context_observation_created"
-        ]),
-        plan_step("chapter_mission", "explore", "按本章计划与作品脉络推导本章使命。", [
-          "chapter_mission_derived"
-        ]),
-        prose_writing_plan_step(prompt)
-      ],
-      reason_codes: ["agent_plan_drafted", "prose_plan_drafted"]
-    }
-  end
-
-  defp agent_plan_draft_packet_for_profile(profile_ref, _prompt),
-    do: agent_plan_draft_packet_for_profile(profile_ref)
 
   defp agent_plan_draft_packet_for_profile("ledger_reconciliation_v1") do
     %{
@@ -2272,31 +2219,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     end)
   end
 
-  defp prose_writing_plan_step(prompt) do
-    author_goal = scope_goal_text(prompt)
-    chapters = accepted_chapters_in_prompt(prompt)
-
-    {authoring_intent, target_chapter, requested_chapter_raw} =
-      prose_plan_authoring_coordinate(author_goal, chapters)
-
-    risk_hint = if prose_plan_high_risk_goal?(author_goal), do: "high", else: "low"
-
-    "prose_writing"
-    |> plan_step("act", "基于已读取的正文上下文生成正文草稿并完成质量复核。", [
-      "tentative_prose_fragment_created",
-      "quality_review_completed"
-    ])
-    |> Map.merge(%{
-      write_intent: "tentative",
-      risk_hint: risk_hint,
-      authoring_intent: authoring_intent,
-      target_chapter: target_chapter,
-      requested_chapter_raw: requested_chapter_raw,
-      # 作者篇幅诉求（CP0 坐标族）：起草样本从原话解析"约 N 字"，无诉求为 nil。
-      target_word_count: author_target_word_count(author_goal)
-    })
-  end
-
   defp author_target_word_count(author_goal) do
     case Regex.run(~r/约?\s*(\d{2,5})\s*字/u, author_goal) do
       [_, n] -> String.to_integer(n)
@@ -2352,19 +2274,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
         matched = num && chapter_title_for_num(chapters, num)
         {intent, matched, token}
     end
-  end
-
-  defp prose_plan_high_risk_goal?(author_goal) do
-    contains_any?(author_goal, [
-      "高风险",
-      "需要确认",
-      "确认后",
-      "覆盖主线",
-      "推翻",
-      "重写",
-      "改写",
-      "生产写入"
-    ])
   end
 
   defp maybe_delay_su02_slow_work_switch(prompt_text) do
@@ -3542,14 +3451,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
 
   defp judgment_prompt?(_prompt, text), do: String.contains?(text, "创作判断器")
 
-  @judgment_capability_for_profile %{
-    "character_design" => "character_design",
-    "prose_drafting_with_quality_v1" => "prose_writing",
-    "plot_outline" => "plot_outline",
-    "character_evolution" => "character_evolution",
-    "world_building" => "world_building"
-  }
-
   # B71/G5：作者资料/候选处置是同一类“当前材料意图”，优先于内容里的角色/设定
   # 名词识别，也优先于泛化章节进度匹配。唯一分流点只区分登记原文、修订/放弃候选、
   # 查询资料/候选处置状态；只读当前作者原话与当前 scope 供给状态，不读 DB/ctx，
@@ -3653,7 +3554,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
         {"plan", nil, false}
 
       conversation_only_text?(normalized) ->
-        judgment_verdict_for_profile("conversation_turn_v1", author_text, prompt)
+        discussion_verdict(author_text, prompt)
 
       # Q3b 能力缺口出口：作者要求把内容写入/存进档案——系统当前无直接写入能力，
       # 判诚实缺口回复（capability_gap 子型），路径经 candidate_directions 给出。
@@ -3666,8 +3567,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
         {"plan", nil, false}
 
       true ->
-        {ref, _summary, _reason_codes} = profile_route_match(normalized)
-        judgment_verdict_for_profile(ref, author_text, prompt)
+        fixture_capability_verdict(normalized, author_text, prompt)
     end
   end
 
@@ -3691,26 +3591,16 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     |> Kernel.>=(2)
   end
 
-  defp judgment_verdict_for_profile(profile_ref, author_text, prompt) do
-    case Map.get(@judgment_capability_for_profile, profile_ref) do
-      nil ->
-        # AU12 立项修订（B40 §10.2 重锚）：档案概览「提出立项修订」走真实 user_message；
-        # 确定性替身按当前判断协议判 execute/world_building（与真实模型选择同一能力），
-        # 产物仍走待采纳门与采纳边界，不直接写作品档案。放在未命中 profile 的兜底处，
-        # 避免 judgment_verdict 的 cond 继续膨胀（credo complexity 10→9）。
-        if work_profile_correction_text?(prompt) do
-          {"execute", "world_building", false}
-        else
-          exploratory =
-            not explicit_no_candidate_text?(String.downcase(author_text)) and
-              exploratory_prompt_text?(author_text) and
-              not candidate_context_followup_prompt?(prompt)
+  defp discussion_verdict(author_text, prompt) do
+    if work_profile_correction_text?(prompt) do
+      {"execute", "world_building", false}
+    else
+      exploratory =
+        not explicit_no_candidate_text?(String.downcase(author_text)) and
+          exploratory_prompt_text?(author_text) and
+          not candidate_context_followup_prompt?(prompt)
 
-          {"reply", nil, exploratory}
-        end
-
-      capability ->
-        {"execute", capability, false}
+      {"reply", nil, exploratory}
     end
   end
 
@@ -5615,43 +5505,20 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     ])
   end
 
-  defp profile_route_match(normalized) do
-    Enum.find_value(profile_route_rules(), default_profile_route(), fn
-      {:contains, terms, route} ->
-        if contains_any?(normalized, terms), do: route
+  # 先识别下一卷的复合文案，再按作者输入选择一种原生能力。
+  @fixture_capabilities [
+    {"plot_outline", ["规划下一卷", "下一卷的卷蓝图"]},
+    {"prose_writing", ["正文草稿", "写下一章", "续写", "正文"]},
+    {"plot_outline", ["章节大纲", "章节计划", "分章大纲", "卷纲", "outline"]},
+    {"character_evolution", ["角色演化", "角色成长", "当前状态", "关系变化", "受伤", "黑化"]},
+    {"world_building", ["世界观", "世界设定", "世界规则", "伏笔", "悬念", "线索", "写作规则", "风格规则", "文风"]},
+    {"character_design", ["角色阵容", "现有角色", "已有角色", "反派"]}
+  ]
 
-      {:conversation_only, route} ->
-        if conversation_only_text?(normalized), do: route
-    end)
-  end
-
-  defp profile_route_rules do
-    [
-      # B11A CP3：开新卷动作（plan_next_volume）由服务端生成的真实作者文本——
-      # 「请规划下一卷（第N卷）的卷蓝图与该卷开篇章节大纲。」→ 选择原生大纲能力。
-      # 只认产品文本，不认 slice id / 环境变量。
-      {:contains, ["规划下一卷", "下一卷的卷蓝图"],
-       {"plot_outline", "模型选择章节大纲能力。", ["model_profile_selected", "plot_outline_text_match"]}},
-      {:contains, ["正文草稿", "写下一章", "续写", "正文"],
-       {"prose_drafting_with_quality_v1", "模型选择正文写作工作流。",
-        ["model_profile_selected", "prose_drafting_text_match"]}},
-      {:contains, ["章节大纲", "章节计划", "分章大纲", "卷纲", "outline"],
-       {"plot_outline", "模型选择章节大纲能力。", ["model_profile_selected", "plot_outline_text_match"]}},
-      {:contains, ["角色演化", "角色成长", "当前状态", "关系变化", "受伤", "黑化"],
-       {"character_evolution", "模型选择角色演化能力。",
-        ["model_profile_selected", "character_evolution_text_match"]}},
-      {:contains, ["世界观", "世界设定", "世界规则", "伏笔", "悬念", "线索", "写作规则", "风格规则", "文风"],
-       {"world_building", "模型选择世界设定能力。", ["model_profile_selected", "world_building_text_match"]}},
-      {:conversation_only, default_profile_route()},
-      {:contains, ["角色阵容", "现有角色", "已有角色", "反派"],
-       {"character_design", "模型选择角色设计能力。",
-        ["model_profile_selected", "character_design_text_match"]}}
-    ]
-  end
-
-  defp default_profile_route do
-    {"conversation_turn_v1", "模型选择普通对话回应工作流。",
-     ["model_profile_selected", "default_conversation_turn"]}
+  defp fixture_capability_verdict(normalized, author_text, prompt) do
+    Enum.find_value(@fixture_capabilities, fn {capability, terms} ->
+      if contains_any?(normalized, terms), do: {"execute", capability, false}
+    end) || discussion_verdict(author_text, prompt)
   end
 
   # 章条目（新格式）按 seq 匹配作者点名章号；旧兼容条目按 title 内嵌章号匹配。
@@ -5670,10 +5537,13 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
   defp chapter_entry_num_match?(_entry, _num), do: false
 
   defp named_chapter_token(text) do
-    case Regex.run(~r/第\s*[0-9零一二三四五六七八九十百两]+\s*章/u, text) do
-      [token] -> String.replace(token, ~r/\s+/, "")
-      _ -> nil
-    end
+    List.first(chapter_tokens(text))
+  end
+
+  defp chapter_tokens(text) do
+    Regex.scan(~r/第\s*[0-9零一二三四五六七八九十百两]+\s*章/u, text)
+    |> Enum.map(fn [token] -> String.replace(token, ~r/\s+/, "") end)
+    |> Enum.uniq()
   end
 
   @cn_digits %{

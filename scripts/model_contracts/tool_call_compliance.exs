@@ -190,7 +190,7 @@ defmodule ModelContracts.ToolCallCompliance do
         session_id: "session_mbc_probe",
         parent_turn_ref: "turn_mbc_probe",
         origin_frame_ref: "frame_mbc_probe",
-        profile_ref: "prose_drafting_with_quality_v1",
+        profile_ref: "judgment_plan_v1",
         goal: %{text: "接着第01章往下写一段正文，自然衔接前文，推进本章情节。", version: 1},
         authority_scope: %{production_write: false, allowed_tools: ["prose_writing"]}
       })

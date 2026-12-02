@@ -28,24 +28,25 @@ defmodule NovelApplication.ChapterMissionQualification do
   end
 
   @doc "使命响应到达时按当前作者版本、材料和规划范围重验原请求。"
-  def qualify_returned_draft({:ok, %{mission: nil} = fresh}, draft) do
+  def qualify_returned_draft({:ok, %{mission: nil} = fresh}, draft, sent_basis) do
     fields = [:inputs, :volume_scope, :work_skeleton]
 
-    if Map.take(fresh, fields) == Map.take(draft, fields),
-      do: :ok,
-      else: {:error, :mission_basis_stale}
+    if Map.take(fresh, fields) == Map.take(draft, fields) and
+         observations_current?(sent_basis.observations, fresh.usable_observations),
+       do: :ok,
+       else: {:error, :mission_basis_stale}
   end
 
-  def qualify_returned_draft({:ok, _changed}, _draft), do: {:error, :mission_basis_stale}
+  def qualify_returned_draft({:ok, _changed}, _draft, _basis), do: {:error, :mission_basis_stale}
 
-  def qualify_returned_draft({:error, reason}, _draft)
+  def qualify_returned_draft({:error, reason}, _draft, _basis)
       when reason in [:invalid_author_draft_target, :planning_volume_scope_stale],
       do: {:error, :mission_basis_stale}
 
-  def qualify_returned_draft({:error, :mission_material_unavailable}, _draft),
+  def qualify_returned_draft({:error, :mission_material_unavailable}, _draft, _basis),
     do: {:error, :mission_basis_unavailable}
 
-  def qualify_returned_draft({:error, _} = error, _draft), do: error
+  def qualify_returned_draft({:error, _} = error, _draft, _basis), do: error
 
   def inputs_payload(inputs) do
     %{
@@ -147,13 +148,11 @@ defmodule NovelApplication.ChapterMissionQualification do
   defp mission_proof(_request, _mission, _tool_name), do: {:error, :unavailable}
 
   defp qualify_proof(proof, inputs, request, mission) do
-    current_observations = observation_fingerprints(request) |> MapSet.new()
-    original_observations = MapSet.new(proof["observations"] || [])
     current_fingerprint = fingerprint(inputs_payload(inputs))
 
     if proof["inputs"] == current_fingerprint and
          proof["goal_version"] == map_get(request.run[:goal], :version) and
-         MapSet.subset?(original_observations, current_observations) do
+         observations_current?(proof["observations"] || [], observation_fingerprints(request)) do
       {:ok, mission}
     else
       {:error, :stale}
@@ -185,7 +184,12 @@ defmodule NovelApplication.ChapterMissionQualification do
     end)
   end
 
-  defp observation_fingerprints(request) do
+  defp observations_current?(sent, current),
+    do: MapSet.subset?(MapSet.new(sent), MapSet.new(current))
+
+  def observation_fingerprints(nil), do: []
+
+  def observation_fingerprints(request) do
     request
     |> RequestIR.usable_observations()
     |> Enum.map(&fingerprint/1)

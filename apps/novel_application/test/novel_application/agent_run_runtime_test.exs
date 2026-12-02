@@ -1453,6 +1453,7 @@ defmodule NovelApplication.AgentRunRuntimeTest do
 
     grant = %{
       max_steps: 1,
+      author_max_steps: 1,
       max_tool_calls: 4,
       max_provider_calls: 3,
       max_replans: 1,
@@ -1484,7 +1485,15 @@ defmodule NovelApplication.AgentRunRuntimeTest do
        %{
          step: step_struct(run_id, sequence, "step_#{sequence}"),
          observations: [],
-         run_patch: %{plan: plan, plan_ref: plan.plan_id, plan_version: 2}
+         run_patch: %{
+           plan: plan,
+           plan_ref: plan.plan_id,
+           plan_version: 2,
+           allowed_tools: ["judgment"],
+           profile_ref: "tool_confirmation_v1",
+           budget_profile: :tool_confirmation,
+           authority_scope: %{production_write: true, allowed_tools: ["character_design"]}
+         }
        }}
     end
 
@@ -1493,7 +1502,14 @@ defmodule NovelApplication.AgentRunRuntimeTest do
       {:ok, %{step: step_struct(run_id, sequence, "step_#{sequence}"), observations: []}}
     end
 
-    attrs = Map.put(base_run(run_id), :budget, grant)
+    attrs =
+      base_run(run_id)
+      |> Map.put(:budget, grant)
+      |> put_in([:authority_scope, :work_revision], 8)
+      |> Map.put(:policy, %{
+        allowed_tool_refs: ["judgment", "character_design"],
+        max_retries_per_step: 0
+      })
 
     assert {:ok, ^run_id} =
              AgentRunService.start_bounded(
@@ -1508,7 +1524,13 @@ defmodule NovelApplication.AgentRunRuntimeTest do
     assert "budget_exhausted" in event.reason_codes
     refute_receive {:b91_plan_step, 2}, 80
     assert {:ok, %{run: run}} = AgentRunService.state(run_id)
+    assert run.profile_ref == attrs.profile_ref
+    assert run.authority_scope == %{attrs.authority_scope | allowed_tools: ["judgment"]}
+    assert run.policy.allowed_tool_refs == ["judgment"]
+    assert run.policy.max_retries_per_step == 0
     assert run.budget == grant
+    assert run.consumed_budget.execution_steps == 1
+    assert run.plan_ref == plan.plan_id
     assert run.plan_version == 2
     assert length(run.plan.steps) == 7
     assert run.status == :awaiting_author

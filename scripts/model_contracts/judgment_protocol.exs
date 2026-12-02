@@ -175,8 +175,8 @@ defmodule ModelContracts.JudgmentProtocol do
 
     execution = Execution.dependency(provider: variant.provider)
 
-    scope = probe_scope(Map.get(variant, :context_shape, :bare), battery_case.text)
     source_input_ref = "author-protocol:#{battery_case.id}"
+    scope = probe_scope(Map.get(variant, :context_shape, :bare), source_input_ref)
 
     capabilities =
       ~w(character_design character_evolution prose_writing plot_outline world_building)
@@ -305,7 +305,7 @@ defmodule ModelContracts.JudgmentProtocol do
 
   # ── 固定事实夹具经唯一生产 Scope 投影，不保留自然语言 Scope 镜像 ──
 
-  defp probe_scope(shape, author_text) do
+  defp probe_scope(shape, source_input_ref) do
     {work_id, title, chapters} = probe_facts(shape)
 
     context = %DialogueContext{
@@ -323,7 +323,7 @@ defmodule ModelContracts.JudgmentProtocol do
       assembled_at: DateTime.utc_now() |> DateTime.to_iso8601()
     }
 
-    scope = DialoguePlanningService.judgment_scope(context, author_text)
+    scope = DialoguePlanningService.judgment_scope(context, source_input_ref: source_input_ref)
 
     if shape == :bare do
       characters = [
@@ -388,7 +388,7 @@ defmodule ModelContracts.JudgmentProtocol do
   defp scope_refs(scope) do
     [
       Map.fetch!(scope.facts, :work)
-      | scope.facts.chapters ++ Map.get(scope.facts, :characters, [])
+      | Map.get(scope.facts, :chapters, []) ++ Map.get(scope.facts, :characters, [])
     ]
     |> Enum.map(& &1.ref)
   end

@@ -875,7 +875,7 @@ defmodule NovelWeb.WorkspaceChannelConfirmationAcceptanceTest do
         parent_turn_ref: user_turn_id,
         origin_frame_ref: "frame_source_#{label}",
         run_mode: "bounded",
-        profile_ref: "prose_drafting_with_quality_v1",
+        profile_ref: "judgment_loop_v1",
         status: source_status,
         phase: "stopped",
         goal: %{"text" => @author_text, "version" => 1},

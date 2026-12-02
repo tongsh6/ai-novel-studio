@@ -232,7 +232,7 @@ describe("WorkspaceChat AgentRun message anchoring", () => {
         run_id: "run_resume",
         run_mode: "bounded",
         parent_turn_ref: "turn_parent_resume",
-        profile_ref: "prose_drafting_with_quality_v1",
+        profile_ref: "judgment_loop_v1",
         status: "completed",
       },
     });

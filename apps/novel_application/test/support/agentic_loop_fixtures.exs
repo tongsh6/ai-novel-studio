@@ -150,7 +150,43 @@ defmodule NovelApplication.TestAgenticLoopFixtures do
 
   @doc "用给定作品、会话和材料进入主 Agent 已准备的规划使命阶段。"
   def planning_mission_input(run, author_text, source_ref, opts \\ []) do
-    spec = %{
+    spec = mission_spec(opts)
+    {:ok, draft} = ChapterMissionStep.prepare_planning(run, spec, nil, nil, source_ref)
+
+    mission_input(run, author_text, source_ref, opts, draft,
+      capabilities: ["plot_outline"],
+      planning_draft: draft,
+      planning_draft_spec: spec
+    )
+  end
+
+  @doc "由当前明确选章及材料端口构造主 Agent 的实际正文使命请求。"
+  def prose_mission_input(run, author_text, source_ref, opts) do
+    spec = mission_spec(opts)
+
+    {:ok, %{chapter: _} = draft} =
+      ChapterMissionStep.prepare_draft(run, spec, nil, nil, source_ref)
+
+    mission_input(run, author_text, source_ref, opts, draft,
+      capabilities: ["prose_writing"],
+      chapter_draft: draft,
+      chapter_draft_spec: spec
+    )
+  end
+
+  defp mission_input(run, author_text, source_ref, opts, draft, options) do
+    %{
+      author_text: author_text,
+      source_input_ref: source_ref,
+      scope: %{work_id: run.work_id, facts: %{}, context: %{}, coverage: %{}},
+      transcript: Keyword.get(opts, :transcript),
+      supplied_context_refs: ChapterMissionStep.scope_refs(draft),
+      options: Keyword.put(options, :plan_run, run)
+    }
+  end
+
+  defp mission_spec(opts) do
+    %{
       context_fetcher: fn work_id, _, _ ->
         {:ok,
          %NovelDomain.DialogueContext{
@@ -162,29 +198,6 @@ defmodule NovelApplication.TestAgenticLoopFixtures do
       character_reader: fn _ -> [] end,
       written_progress_reader: fn _ -> Keyword.get(opts, :written_progress) end,
       planning_mission_reader: fn _ -> nil end
-    }
-
-    {:ok, draft} =
-      ChapterMissionStep.prepare_planning(
-        run,
-        spec,
-        nil,
-        nil,
-        source_ref
-      )
-
-    %{
-      author_text: author_text,
-      source_input_ref: source_ref,
-      scope: %{work_id: run.work_id, facts: %{}, context: %{}, coverage: %{}},
-      transcript: Keyword.get(opts, :transcript),
-      supplied_context_refs: ChapterMissionStep.scope_refs(draft),
-      options: [
-        plan_run: run,
-        capabilities: ["plot_outline"],
-        planning_draft: draft,
-        planning_draft_spec: spec
-      ]
     }
   end
 

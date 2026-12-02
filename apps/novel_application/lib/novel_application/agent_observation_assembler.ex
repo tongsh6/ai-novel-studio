@@ -46,25 +46,6 @@ defmodule NovelApplication.AgentObservationAssembler do
       else: []
   end
 
-  @doc "Adoption may settle a delivered goal, never supply missing delivery evidence."
-  def adopted_completion_evidence(run, snapshot, adopted_refs) do
-    observations = run |> delivery_matches(snapshot) |> Enum.map(&elem(&1, 1))
-
-    if adopted_refs != [] and
-         Enum.all?(observations, fn
-           %AgentObservation{structured_payload: payload} ->
-             payload
-             |> field(:plan_delivery)
-             |> field(:artifacts)
-             |> Enum.all?(&(field(&1, :artifact_ref) in adopted_refs))
-
-           _ ->
-             false
-         end),
-       do: Enum.map(observations, & &1.observation_id),
-       else: []
-  end
-
   def delivery_matches(run, snapshot) do
     observations =
       if field(run.plan, :goal_version) == run.goal.version and

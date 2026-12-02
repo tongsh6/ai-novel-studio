@@ -31,7 +31,6 @@ defmodule NovelApplication.AgentRunServer do
   alias NovelDomain.AgentNextStepDecision
   alias NovelDomain.AgentObservation
   alias NovelDomain.AgentRun
-  alias NovelDomain.AgentRunPolicy
   alias NovelDomain.AgentStep
   alias NovelPersistence.AgentRunLog
 
@@ -1977,32 +1976,21 @@ defmodule NovelApplication.AgentRunServer do
   defp maybe_apply_loop_status(state, _status, _decision), do: state
 
   defp apply_run_patch(state, patch) when is_map(patch) do
-    run =
-      state.run
-      |> patch_profile_ref(patch)
-      |> patch_authority_scope(patch)
-      |> patch_plan(patch)
-      |> patch_budget(patch, state.events)
-      |> refresh_policy()
-
+    run = state.run |> patch_plan(patch) |> patch_allowed_tools(patch)
     %{state | run: run}
   end
 
   defp apply_run_patch(state, _patch), do: state
 
-  defp patch_profile_ref(%AgentRun{} = run, patch) do
-    case Map.get(patch, :profile_ref) || Map.get(patch, "profile_ref") do
-      value when is_binary(value) and value != "" -> %{run | profile_ref: value}
-      _ -> run
-    end
+  defp patch_allowed_tools(run, %{allowed_tools: tools}) do
+    %{
+      run
+      | authority_scope: Map.put(run.authority_scope, :allowed_tools, tools),
+        policy: %{run.policy | allowed_tool_refs: tools}
+    }
   end
 
-  defp patch_authority_scope(%AgentRun{} = run, patch) do
-    case Map.get(patch, :authority_scope) || Map.get(patch, "authority_scope") do
-      scope when is_map(scope) -> %{run | authority_scope: scope}
-      _ -> run
-    end
-  end
+  defp patch_allowed_tools(run, _patch), do: run
 
   defp patch_plan(%AgentRun{} = run, patch) do
     case plan_from_patch(patch) do
@@ -2033,36 +2021,6 @@ defmodule NovelApplication.AgentRunServer do
   defp plan_version_from_patch(patch) do
     positive_int(Map.get(patch, :plan_version) || Map.get(patch, "plan_version"))
   end
-
-  defp patch_budget(%AgentRun{} = run, patch, events) do
-    case Map.get(patch, :budget_profile) do
-      nil -> run
-      profile -> %{run | budget: AgentRunBudget.restrict_for_profile(run.budget, profile, events)}
-    end
-  end
-
-  defp refresh_policy(%AgentRun{} = run) do
-    tools =
-      Map.get(run.authority_scope, :allowed_tools) ||
-        Map.get(run.authority_scope, "allowed_tools") || []
-
-    case AgentRunPolicy.new(
-           allowed_tool_refs: tools,
-           max_pending_artifacts: budget_value(run.budget, :max_pending_artifacts, 3)
-         ) do
-      {:ok, policy} -> %{run | policy: policy}
-      {:error, _errors} -> run
-    end
-  end
-
-  defp budget_value(budget, key, default) when is_map(budget) do
-    case Map.get(budget, key) || Map.get(budget, Atom.to_string(key)) do
-      value when is_integer(value) and value >= 0 -> value
-      _ -> default
-    end
-  end
-
-  defp budget_value(_budget, _key, default), do: default
 
   defp positive_int(value) when is_integer(value) and value > 0, do: value
   defp positive_int(_value), do: nil

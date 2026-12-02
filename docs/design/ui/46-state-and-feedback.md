@@ -459,8 +459,11 @@ UA-01 §2.2.2 A 产生的 `author_question` 按源问题/run/版本绑定，回�
 
 #### 9.7.2 Writer timeout 恢复出口（2026-10-21 DS03 post-closure）
 
-当 `awaiting_author` 的真实原因是正文 writer 连续超时（事件 reason code
-`writer_timeout`）时：
+当 `awaiting_author` 的真实原因是正文写作调用超时（事件 reason code
+`writer_timeout`）时，控制坞按以下约定显示。在 R08 的主 Agent 中，只有本次请求实际开放
+`prose_writing`，且中断的响应已返回该工具的唯一名称和调用身份时，才能归因为正文写作。
+这次调用的传输失败、实际占用和未交付状态均保留。模型还能选择读取、提问或回复，
+只有工具目录或普通连接超时的运行沿通用失败路径处理。
 
 1. assistant 工作回合的活动行必须显示最近一次 `awaiting_author` 事件的 author-safe
    summary（例如“正文写作调用超时（2 次），未生成草稿……”），不得用通用

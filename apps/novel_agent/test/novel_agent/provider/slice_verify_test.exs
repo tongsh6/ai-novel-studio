@@ -171,73 +171,42 @@ defmodule NovelAgent.Provider.SliceVerifyTest do
     end
   end
 
-  test "计划起草把作者点名章按 prompt 作品章节列表精确匹配为全名 target_chapter" do
-    prompt =
-      NovelTest.TestRequestIR.ir(
-        [
-          NovelTest.TestRequestIR.base("你是小说创作系统的 AgentRun 计划起草器。"),
-          NovelTest.TestRequestIR.scope(%{
-            goal: %{text: "请根据已采纳章节计划生成第02章的正文草稿", version: 1},
-            operation: %{
-              profile_ref: "prose_drafting_with_quality_v1",
-              plan_step_targets: ["context_assemble", "prose_writing"]
-            },
-            facts: %{
-              chapters: [
-                %{ref: "chapter:test-01", seq: 1, title: "第01章：底层灵气账单"},
-                %{ref: "chapter:test-02", seq: 2, title: "第02章：矿区追击战"},
-                %{ref: "chapter:test-03", seq: 3, title: "第03章：黑市调频师"}
-              ]
-            }
-          })
-        ],
-        tools: [NovelTest.TestRequestIR.tool("agent_plan_draft")],
-        projection: %{tool_choice: "agent_plan_draft"}
-      )
+  test "原生正文只读取目录中匹配作者章号的真实 ref；目录无此章则询问作者" do
+    alias NovelTest.TestRequestIR, as: IR
 
-    assert {:ok, result} = SliceVerify.complete(%SliceVerify{}, nil, prompt, %InferenceParams{})
+    directory = [
+      %{seq: 1, title: "第01章：账单", ref: "chapter:one"},
+      %{seq: 2, title: "第02章：追击", ref: "chapter:two"}
+    ]
 
-    [%{"arguments" => arguments}] = result.tool_calls
+    entries =
+      IR.observation("read-dir", %{
+        status: "ok",
+        source_refs: ["chapter:one", "chapter:two"],
+        coverage: %{kind: "directory", facet: "chapters", returned_items: 2, total_items: 2},
+        content: %{tool: "archive_read", query: "chapters", facts: %{chapters: directory}}
+      })
 
-    prose_step =
-      arguments
-      |> get_in([:plan, :steps])
-      |> Enum.find(&(&1.target_tool_ref == "prose_writing"))
+    for {chapter, expected} <- [{"第02章", "judgment_decision"}, {"第99章", "ask_author"}] do
+      prompt =
+        IR.ir(
+          [
+            IR.author("请根据已采纳章节计划生成#{chapter}的正文草稿"),
+            IR.scope(%{operation: %{available_operations: ["prose_writing"]}}),
+            IR.assistant("", [IR.tool_call("judgment_decision", %{action: "explore"}, "read-dir")]),
+            entries
+          ],
+          tools: Enum.map(["judgment_decision", "prose_writing", "ask_author"], &IR.tool/1)
+        )
 
-    # 与真实 LLM 契约对称：点名"第02章"按章号对应到列表全名；requested_chapter_raw 保留作者原话。
-    assert prose_step.target_chapter == "第02章：矿区追击战"
-    assert prose_step.requested_chapter_raw == "第02章"
-  end
+      assert {:ok, result} = SliceVerify.complete(%SliceVerify{}, nil, prompt, %InferenceParams{})
+      assert [%{"name" => ^expected, "arguments" => args}] = result.tool_calls
 
-  test "计划起草点名列表外的章时 target_chapter 保持 null（缺失策略 block 信号）" do
-    prompt =
-      NovelTest.TestRequestIR.ir(
-        [
-          NovelTest.TestRequestIR.base("你是小说创作系统的 AgentRun 计划起草器。"),
-          NovelTest.TestRequestIR.scope(%{
-            goal: %{text: "请生成第99章的正文草稿", version: 1},
-            operation: %{
-              profile_ref: "prose_drafting_with_quality_v1",
-              plan_step_targets: ["context_assemble", "prose_writing"]
-            },
-            facts: %{chapters: [%{ref: "chapter:test-01", seq: 1, title: "第01章：底层灵气账单"}]}
-          })
-        ],
-        tools: [NovelTest.TestRequestIR.tool("agent_plan_draft")],
-        projection: %{tool_choice: "agent_plan_draft"}
-      )
-
-    assert {:ok, result} = SliceVerify.complete(%SliceVerify{}, nil, prompt, %InferenceParams{})
-
-    [%{"arguments" => arguments}] = result.tool_calls
-
-    prose_step =
-      arguments
-      |> get_in([:plan, :steps])
-      |> Enum.find(&(&1.target_tool_ref == "prose_writing"))
-
-    assert prose_step.target_chapter == nil
-    assert prose_step.requested_chapter_raw == "第99章"
+      if expected == "judgment_decision" do
+        assert %{action: "explore", explore_request: %{tool: "chapter_read", query: query}} = args
+        assert Jason.decode!(query) == %{"chapter_ref" => "chapter:two", "offset" => 0}
+      end
+    end
   end
 
   test "CP4a 当前创作工具优先于历史续行协议文本" do
@@ -279,7 +248,7 @@ defmodule NovelAgent.Provider.SliceVerifyTest do
           NovelTest.TestRequestIR.scope(%{
             goal: %{text: "AU04FAILTOOL 请推翻重写第01章正文草稿。", version: 1},
             operation: %{
-              profile_ref: "prose_drafting_with_quality_v1",
+              profile_ref: "judgment_plan_v1",
               plan_step_targets: ["context_assemble", "prose_writing"]
             },
             facts: %{chapters: [%{ref: "chapter:test-01", seq: 1, title: "第01章：开端"}]}
@@ -345,7 +314,7 @@ defmodule NovelAgent.Provider.SliceVerifyOperationScopeTest do
   @plan_scope %{
     goal: %{text: "请续写第02章：当前码头。", version: 2},
     operation: %{
-      profile_ref: "prose_drafting_with_quality_v1",
+      profile_ref: "judgment_plan_v1",
       plan_step_targets: [
         "context_assemble",
         "chapter_mission",
@@ -371,7 +340,7 @@ defmodule NovelAgent.Provider.SliceVerifyOperationScopeTest do
   }
 
   for tool <- ["agent_plan_draft", "agent_plan_revision"] do
-    test "#{tool} 由当前工具决定，计划只读取最新 scope 的 profile、目标和章节" do
+    test "#{tool} 由当前工具决定，只按本阶段的跨能力计划响应" do
       tool = unquote(tool)
       assert {:ok, result} = complete(native_prompt(tool, @plan_scope))
       assert [%{"name" => ^tool, "arguments" => arguments}] = result.tool_calls
@@ -379,9 +348,8 @@ defmodule NovelAgent.Provider.SliceVerifyOperationScopeTest do
       assert is_binary(arguments.author_reasoning)
       refute Map.has_key?(arguments, :reason)
       steps = arguments.plan.steps
-      assert prose = Enum.find(steps, &(&1.target_tool_ref == "prose_writing"))
-      assert prose.authoring_intent == "continuation"
-      assert prose.target_chapter == "第02章：当前码头"
+      assert Enum.any?(steps, &(&1.target_tool_ref == "prose_writing"))
+      assert Enum.any?(steps, &(&1.target_tool_ref == "plot_outline"))
       refute Enum.any?(steps, &(&1.target_tool_ref == "fact_inventory"))
     end
   end

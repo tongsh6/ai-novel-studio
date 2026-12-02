@@ -20,7 +20,9 @@ defmodule NovelApplication.AgentRunProseRevisionFlowTest do
 
   test "real Gateway explicit quality action creates one independent candidate and closes native review",
        %{dir: dir, work: work, session: session} do
-    {_source_run, source, _author_text} = run_persisted_slice_verify_source(work, session)
+    {source_run, source, _author_text} = run_persisted_slice_verify_source(work, session)
+    assert source.agent_run.profile_ref == "judgment_loop_v1"
+    assert source.agent_run.run_id == source_run
     [source_pending] = source.adoption_state.pending
     original_body = prose_body(source_pending)
 

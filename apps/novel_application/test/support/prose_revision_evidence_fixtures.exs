@@ -5,8 +5,7 @@ defmodule NovelApplication.TestProseRevisionEvidenceFixtures do
   alias NovelAgent.Test.Provider.SliceVerify
   alias NovelApplication.AgentRunService
   alias NovelApplication.DialoguePlanningService
-  alias NovelApplication.TestAgenticLoopFixtures
-  alias NovelDomain.{AssemblyPolicy, AuthorActionInput, DialogueContext}
+  alias NovelDomain.AuthorActionInput
   alias NovelPersistence.{AgentRunLog, InteractionLifecycle, Repo, WorkRepo, WorkSessionRepo}
   alias NovelPersistence.Schemas.{Chapter, Volume}
 
@@ -53,39 +52,41 @@ defmodule NovelApplication.TestProseRevisionEvidenceFixtures do
     ExUnit.Callbacks.on_exit(fn -> restore_app_env(:novel_web, :persistence, old_persistence) end)
 
     parent = self()
-    context = slice_verify_context(work.id)
-    [chapter_data] = context.structured_chapters
     volume = Repo.insert!(%Volume{work_id: work.id, title: "第一卷", seq: 1})
 
     chapter =
       Repo.insert!(%Chapter{
         work_id: work.id,
         volume_id: volume.id,
-        title: chapter_data.title,
-        seq: chapter_data.seq,
-        summary: chapter_data.summary
+        title: "第02章：矿区追击战",
+        seq: 2,
+        summary: "主角在废弃矿区遭遇巡检傀儡，短促的动作追击中且战且退。"
       })
 
-    context = %{context | structured_chapters: [Map.put(chapter_data, :id, chapter.id)]}
+    chapter_ref = "chapter:#{chapter.id}"
     author_text = "　写第02章：矿区追击战正文草稿，短促动作追击。\n保持为待采纳草稿。  "
 
-    input =
-      TestAgenticLoopFixtures.prose_drafting_input(work.id, %{
-        text: author_text,
-        session_id: session.id,
-        turn_id: "turn-persisted-source-#{unique_integer()}",
-        interaction_store: &InteractionLifecycle.call/2,
-        quality_provider_execution: slice_verify_execution(:evaluator),
-        chapter_mission_writer: fn _work, _seq, _mission -> :ok end
-      })
+    input = %{
+      text: author_text,
+      work_id: work.id,
+      workspace_id: work.id,
+      session_id: session.id,
+      turn_id: "turn-persisted-source-#{unique_integer()}",
+      draft_chapter_ref: chapter_ref,
+      chapter_index_reader: NovelPersistence.WorkspaceContext.chapter_index_reader(),
+      interaction_store: &InteractionLifecycle.call/2,
+      quality_provider_execution: slice_verify_execution(:evaluator),
+      chapter_mission_writer: &NovelPersistence.ChapterMissionRepo.put_tentative/3
+    }
 
-    planned =
-      DialoguePlanningService.run_spec_for_profile(
-        :prose_drafting_with_quality,
-        input,
-        context,
-        slice_verify_execution(:writer)
-      )
+    assert {:ok, planned} =
+             DialoguePlanningService.plan_agent_run(
+               input,
+               NovelPersistence.WorkspaceContext.context_fetcher_with_query(),
+               slice_verify_execution(:planner)
+             )
+
+    assert planned.run_attrs.authority_scope.draft_chapter_ref == chapter_ref
 
     assert {:ok, run_id} =
              AgentRunService.start_bounded(
@@ -104,7 +105,14 @@ defmodule NovelApplication.TestProseRevisionEvidenceFixtures do
 
     assert_receive {:persisted_source_event, :run_completed, %{run_ref: ^run_id}}, 5_000
     assert AgentRunLog.get_run(run_id).status == "completed"
-    {run_id, artifact.payload.turn_result, author_text}
+    source = artifact.payload.turn_result
+
+    assert [%{target_chapter_ref: ^chapter_ref, adoption_status: "TENTATIVE"}] =
+             source.adoption_state.pending
+
+    assert source.quality_review.review_status == "completed"
+    assert revise_action(source)
+    {run_id, source, author_text}
   end
 
   # Use the same committed author-action admission and main-agent profile as the
@@ -327,22 +335,6 @@ defmodule NovelApplication.TestProseRevisionEvidenceFixtures do
   def real_execution_refs?(record) do
     is_binary(record["provider_call_ref"]) and record["provider_call_ref"] != "" and
       is_binary(record["provider_run_ref"]) and record["provider_run_ref"] != ""
-  end
-
-  defp slice_verify_context(work_id) do
-    %DialogueContext{
-      work_id: work_id,
-      current_chapters: ["第02章：矿区追击战"],
-      structured_chapters: [
-        %{
-          title: "第02章：矿区追击战",
-          seq: 2,
-          summary: "主角在废弃矿区遭遇巡检傀儡，短促的动作追击中且战且退。",
-          has_prose: false
-        }
-      ],
-      assembly_policy: AssemblyPolicy.for_tier(:floor)
-    }
   end
 
   defp unique_integer, do: System.unique_integer([:positive, :monotonic])

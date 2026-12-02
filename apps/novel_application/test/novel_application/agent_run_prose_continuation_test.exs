@@ -2,170 +2,408 @@ defmodule NovelApplication.AgentRunProseContinuationTest do
   use NovelPersistence.DataCase, async: false
 
   alias NovelAgent.Provider.Execution
-  alias NovelAgent.Test.Provider.SliceVerify
   alias NovelApplication.AuthoringTranscript
   alias NovelApplication.DialoguePlanningService
-  alias NovelApplication.JudgmentToolContract
   alias NovelApplication.TestAgenticLoopFixtures
   alias NovelCommon.Contracts.ProviderOutput
   alias NovelCommon.RequestIR
   alias NovelTest.TestProviderPrompt
 
-  @work "work-agent-prose-flow"
-
-  test "计划修订替身消费当前作者目标与真实失败事实，分别提问、修订和报告缺口" do
-    for {goal, tool} <- [
-          {"写下一章正文", "ask_author"},
-          {"  先按原目标重试一次。  ", "agent_plan_revision"},
-          {"写下一章正文，然后同步到发布平台", "report_capability_gap"}
-        ] do
-      input = TestAgenticLoopFixtures.judgment_input()
-      run = input.options[:plan_run]
-
-      run = %{
-        run
-        | profile_ref: "prose_drafting_with_quality_v1",
-          goal: %{text: goal, version: 1}
-      }
-
-      prompt =
-        TestAgenticLoopFixtures.revision_request(
-          %{
-            input
-            | author_text: goal,
-              options: [plan_run: run]
-          }
-          |> Map.put(:revision_reason, "工具 prose_writing 执行失败")
-        )
-
-      {:ok, result} = SliceVerify.complete(nil, nil, prompt, %{})
-      [call] = RequestIR.json_value(result.tool_calls)
-      assert call["name"] == tool
-
-      if tool == "agent_plan_revision" do
-        assert result.content == ""
-        assert call["arguments"]["author_reasoning"] != ""
-        assert call["arguments"]["plan"]["steps"] != []
-      else
-        assert :ok = JudgmentToolContract.validate(result.tool_calls, :plan_revision)
-
-        if tool == "ask_author",
-          do: assert(result.content == ""),
-          else: assert(result.content =~ "没有同步到发布平台的能力")
-      end
+  for {name, terminal} <- [
+        {"prose_writing", :awaiting_author},
+        {"character_design", :run_failed},
+        {nil, :run_failed}
+      ] do
+    test "主 Agent 超时只按实际收到的正文调用身份停等 (#{inspect(name)})" do
+      assert_interrupted_call(unquote(name), unquote(terminal))
     end
   end
 
-  test "作者已采纳旗标在迭代边界机械收束（0 调用，不再进判断②/改进步）（M0）" do
-    {:ok, plan} =
-      NovelDomain.AgentPlan.new(%{
-        plan_id: "ap_author_settle",
-        run_ref: "run_author_settle",
-        steps: [
-          %{
-            step_id: "s1",
-            kind: :explore,
-            status: :completed,
-            description: "读取正文写作上下文",
-            target_tool_ref: "context_assemble"
-          },
-          %{
-            step_id: "s2",
-            kind: :act,
-            status: :completed,
-            description: "生成正文草稿并触发质量复核",
-            target_tool_ref: "prose_writing",
-            write_intent: :tentative,
-            authoring_intent: :continuation,
-            target_chapter: "第01章：开端"
-          }
-        ]
-      })
+  defp assert_interrupted_call(name, terminal) do
+    {:ok, work} = NovelApplication.WorkService.create(%{"title" => "正文在途超时"})
+    {:ok, session} = NovelPersistence.WorkSessionRepo.ensure_active_for_work(work.id)
+    parent = self()
 
-    {:ok, run} =
-      NovelDomain.AgentRun.new(%{
-        run_id: "run_author_settle",
-        workspace_id: "ws-author-settle",
-        work_id: "work-author-settle",
-        session_id: "session-author-settle",
-        parent_turn_ref: "turn-author-settle",
-        origin_frame_ref: "frame-author-settle",
-        profile_ref: "prose_drafting_with_quality_v1",
-        goal: %{text: "接着第01章往下写一段正文", version: 1},
-        authority_scope: %{production_write: false, allowed_tools: ["prose_writing"]},
-        completed_step_refs: ["runtime-delivery"],
-        budget: %{max_steps: 3, max_provider_calls: 5, max_tool_calls: 3, max_replans: 0},
-        plan: plan
-      })
+    details =
+      if name, do: %{observed_tool_call: %{id: "interrupted-native", name: name}}, else: %{}
 
-    flunk_provider = %Execution{
-      result_fn: fn _prompt -> flunk("settled run must not call any provider") end
+    execution = %Execution{
+      result_fn: fn ir ->
+        assert Enum.any?(ir.tools, &(&1.name == "prose_writing"))
+        send(parent, :provider_attempt)
+        {:error, %{type: :timeout, retryable: false, details: details, message: "响应中断"}}
+      end
     }
 
-    spec =
-      NovelApplication.DialoguePlanningService.run_spec_for_profile(
-        :prose_drafting_with_quality,
-        %{
-          text: "接着第01章往下写一段正文",
-          workspace_id: "ws-author-settle",
-          work_id: "work-author-settle",
-          session_id: "session-author-settle",
-          turn_id: "turn-author-settle"
-        },
-        nil,
-        flunk_provider
+    input = %{
+      text: "写第一章正文。",
+      workspace_id: work.id,
+      work_id: work.id,
+      session_id: session.id,
+      turn_id: "turn-timeout",
+      interaction_store: &NovelPersistence.InteractionLifecycle.call/2
+    }
+
+    assert {:ok, spec} =
+             DialoguePlanningService.plan_agent_run(
+               input,
+               NovelPersistence.WorkspaceContext.context_fetcher_with_query(),
+               execution
+             )
+
+    attrs =
+      NovelApplication.TestAgentEventRelay.observe(spec.run_attrs, fn event ->
+        send(parent, {:agent_event, event.event_type, event})
+      end)
+
+    assert {:ok, run_id} =
+             NovelApplication.AgentRunService.start_bounded(attrs,
+               next_step_planner: spec.next_step_planner,
+               interaction_input: spec.interaction_input,
+               interaction_store: spec.interaction_store
+             )
+
+    NovelApplication.TestAgentRunCleanup.register_run(run_id)
+    events = NovelApplication.TestAgentEventRelay.collect_agent_events_until(terminal, 2_000)
+    event = NovelApplication.TestAssertions.find_event!(events, terminal)
+    assert {:ok, state} = NovelApplication.AgentRunService.state(run_id)
+    assert_receive :provider_attempt
+    refute_received :provider_attempt
+    usage = NovelPersistence.ProviderRunLog.budget_usage(run_id)
+    assert usage.consumed + usage.reserved == 1
+    assert state.run.consumed_budget.provider_calls == usage.consumed
+    assert state.run.consumed_budget.tool_calls == 0
+    assert state.run.pending_artifact_refs == []
+
+    if terminal == :awaiting_author do
+      assert event.summary =~ "正文写作调用超时"
+      assert "writer_timeout" in event.reason_codes
+      assert Enum.any?(state.observations, &(&1.source_ref == "interrupted-native"))
+
+      assert {:ok, ir} =
+               AuthoringTranscript.to_request_ir(state.stage_state.judgment_transcript)
+
+      refute "interrupted-native" in RequestIR.call_ids(ir.messages)
+    else
+      refute "writer_timeout" in event.reason_codes
+    end
+  end
+
+  test "本次请求未开放正文工具时，响应片段不能授予正文重试" do
+    reason = %{
+      type: :timeout,
+      details: %{observed_tool_call: %{id: "unoffered", name: "prose_writing"}}
+    }
+
+    input = TestAgenticLoopFixtures.judgment_input(capabilities: [])
+
+    execution = %Execution{
+      result_fn: fn request ->
+        refute Enum.any?(request.tools, &(&1.name == "prose_writing"))
+        {:error, reason}
+      end
+    }
+
+    assert {:error, ^reason, %{provider_call_count: 1}} =
+             NovelApplication.JudgmentProtocol.request_judgment(execution, %{}, input)
+  end
+
+  for mode <- [:single, :continuing, :companions, :notification_only, :plan_done, :plan_open] do
+    test "作者采纳只在本轮已履约后收束，未尽义务继续 (#{mode})" do
+      exercise_adopted_feedback!(unquote(mode))
+    end
+  end
+
+  defp exercise_adopted_feedback!(mode) do
+    alias NovelApplication.{AgentRunService, AuthorActionCommit, TestChapterReadFixtures}
+    alias NovelDomain.AuthorActionInput
+    parent = self()
+    {work, chapter} = TestChapterReadFixtures.seed_work_with_chapter("旧账", "小镇的钟声还没停。")
+    ref = "chapter:#{chapter}"
+    {:ok, session} = NovelPersistence.WorkSessionRepo.ensure_active_for_work(work)
+    original = Application.get_env(:novel_web, :persistence, [])
+
+    Application.put_env(
+      :novel_web,
+      :persistence,
+      Keyword.put(original, :inject_real_persistence, true)
+    )
+
+    on_exit(fn -> Application.put_env(:novel_web, :persistence, original) end)
+
+    execution = feedback_execution(parent, ref, mode)
+
+    review = %Execution{
+      result_fn: fn _ ->
+        send(parent, {:review_started, self()})
+
+        receive do
+          :review_finished -> :ok
+        after
+          5_000 -> flunk("未释放受控质量复核")
+        end
+
+        call =
+          TestAgenticLoopFixtures.judgment_call("report_quality_findings", %{
+            findings: [
+              %{
+                quality_finding_id: "qf-m0",
+                quality_gate_ref: "quality_gate.rule_consistency",
+                validator_ref: "validator.rule_conflict",
+                severity: "warn",
+                action: "warn",
+                summary: "门前动作缺少承接",
+                reasoning: "应说明线索为何指向此处。",
+                evidence_spans: [%{text: "翻开账簿"}],
+                impact_scope: "paragraph",
+                revision_scope: "paragraph",
+                confidence: 0.92
+              }
+            ]
+          })
+
+        {:ok, TestAgenticLoopFixtures.judgment_response("", [call], "pc-m0-review")}
+      end
+    }
+
+    input = %{
+      text: "接着旧账写一段正文。",
+      work_id: work,
+      workspace_id: work,
+      session_id: session.id,
+      turn_id: "turn-m0",
+      interaction_store: &NovelPersistence.InteractionLifecycle.call/2,
+      quality_provider_execution: review
+    }
+
+    assert {:ok, spec} =
+             DialoguePlanningService.plan_agent_run(
+               input,
+               NovelPersistence.WorkspaceContext.context_fetcher_with_query(),
+               execution
+             )
+
+    attrs =
+      NovelApplication.TestAgentEventRelay.observe(spec.run_attrs, fn e ->
+        send(parent, {:agent_event, e.event_type, e})
+      end)
+
+    assert {:ok, run} =
+             AgentRunService.start_bounded(attrs,
+               next_step_planner: spec.next_step_planner,
+               interaction_input: spec.interaction_input,
+               interaction_store: spec.interaction_store
+             )
+
+    NovelApplication.TestAgentRunCleanup.register_run(run)
+    assert_receive {:review_started, worker}, 5_000
+    assert :ok = AgentRunService.pause(run)
+    assert_receive {:agent_event, :interrupt_requested, _}, 5_000
+    send(worker, :review_finished)
+    assert_receive {:agent_event, :run_paused, _}, 5_000
+    assert {:ok, snapshot} = AgentRunService.state(run)
+    source = snapshot.final_turn_result
+    [entry | _] = source.adoption_state.pending
+
+    if mode != :notification_only do
+      action =
+        Enum.find(
+          source.available_actions,
+          &(&1.action_type == "accept" and &1.target_ref == entry.artifact_id)
+        )
+
+      actor_input = %AuthorActionInput{
+        input_id: "m0-input",
+        source_turn_ref: source.turn_id,
+        action_type: "accept",
+        action_id: action.action_id,
+        target_ref: entry.artifact_id,
+        idempotency_key: action.idempotency_key
+      }
+
+      assert {:ok, %{status: "accepted"}, _} =
+               AuthorActionCommit.execute(actor_input, %{work_id: work, session_id: session.id})
+    end
+
+    assert :ok = AgentRunService.notify_artifact_resolved(run, entry.artifact_id)
+    assert_receive {:agent_event, :artifact_resolved, e}, 5_000
+    assert entry.artifact_id in e.refs
+
+    if mode == :single do
+      assert {:ok, accepted} = AgentRunService.state(run)
+      owner = accepted.run
+
+      assert :review ==
+               NovelApplication.ProseQualityDelivery.adopted_feedback_outcome(accepted, %{
+                 owner
+                 | run_id: "other-run"
+               })
+
+      assert :review ==
+               NovelApplication.ProseQualityDelivery.adopted_feedback_outcome(accepted, %{
+                 owner
+                 | goal: %{owner.goal | version: owner.goal.version + 1}
+               })
+
+      assert :review ==
+               NovelApplication.ProseQualityDelivery.adopted_feedback_outcome(
+                 %{accepted | observations: []},
+                 owner
+               )
+
+      assert :review ==
+               NovelApplication.ProseQualityDelivery.adopted_feedback_outcome(
+                 put_in(
+                   accepted,
+                   [:final_turn_result, :trace_summary, :quality_review_source],
+                   nil
+                 ),
+                 owner
+               )
+    end
+
+    assert :ok = AgentRunService.resume(run)
+
+    events =
+      NovelApplication.TestAgentEventRelay.collect_agent_events_until(:run_completed, 5_000)
+
+    assert {:ok, finished} = AgentRunService.state(run)
+
+    case mode do
+      done when done in [:single, :plan_done] ->
+        assert finished.run.consumed_budget.provider_calls ==
+                 snapshot.run.consumed_budget.provider_calls
+
+        refute_received {:feedback_called, _}
+
+        assert Enum.any?(events, fn {_type, e} -> "author_adopted_candidate" in e.reason_codes end)
+
+      :continuing ->
+        assert_received :continued_goal
+        refute_received {:feedback_called, _}
+
+      :plan_open ->
+        assert_received :remaining_world
+        assert_received :continued_goal
+        assert length(finished.run.pending_artifact_refs) == 1
+
+        assert finished.run.consumed_budget.provider_calls ==
+                 snapshot.run.consumed_budget.provider_calls + 2
+
+      _ ->
+        assert_receive {:feedback_called, feedback}
+        refute feedback["revision_allowed"]
+
+        assert finished.run.consumed_budget.provider_calls ==
+                 snapshot.run.consumed_budget.provider_calls + 1
+    end
+  end
+
+  defp feedback_execution(parent, ref, mode) do
+    %Execution{
+      result_fn: fn req ->
+        feedback = TestProviderPrompt.scope_content(req)["operation"]["quality_feedback"]
+
+        calls =
+          for message <- req.messages,
+              block <- message.blocks,
+              block.type == "tool_call",
+              do: block.name
+
+        cond do
+          feedback ->
+            send(parent, {:feedback_called, feedback})
+            {:ok, TestAgenticLoopFixtures.judgment_response("当前运行已结束，保留此前候选。", [], "pc-feedback")}
+
+          mode in [:plan_open, :plan_done] and calls == [] ->
+            feedback_plan(ref, mode)
+
+          world_still_requested?(mode, calls) ->
+            assert Enum.any?(req.tools, &(&1.name == "world_building"))
+            send(parent, :remaining_world)
+
+            call =
+              TestAgenticLoopFixtures.judgment_call("world_building", %{
+                artifact_type: "world_setting",
+                items: [%{item_id: "world", title: "账页的规矩", body: "墨迹不会在雨里褪色。"}]
+              })
+
+            {:ok, TestAgenticLoopFixtures.judgment_response("", [call], "pc-m0-world")}
+
+          "prose_writing" in calls ->
+            send(parent, :continued_goal)
+            {:ok, TestAgenticLoopFixtures.judgment_response("此前要求已处理。", [], "pc-m0-finish")}
+
+          true ->
+            delivered_prose(req, ref, mode)
+        end
+      end
+    }
+  end
+
+  defp world_still_requested?(:plan_open, calls),
+    do: "prose_writing" in calls and "world_building" not in calls
+
+  defp world_still_requested?(_, _), do: false
+
+  defp feedback_plan(ref, mode) do
+    prose =
+      TestAgenticLoopFixtures.plan_step("prose", "prose_writing", "续写目标章",
+        kind: "act",
+        write_intent: "tentative",
+        authoring_intent: "continuation",
+        target_chapter_ref: ref
       )
 
-    item = %{item_id: "actual-item", title: "第01章：开端", body: "已交付正文。"}
+    world =
+      TestAgenticLoopFixtures.plan_step("world", "world_building", "生成相关设定",
+        kind: "act",
+        write_intent: "tentative"
+      )
+      |> Map.put("artifact_type", "world_setting")
 
-    result = %{
-      tool_result: %{
-        tool_result_id: "actual-tool",
-        tool_name: "prose_writing",
-        status: :succeeded,
-        output: %{artifact_type: :prose_fragment, items: [item]}
-      },
-      adoption_state: %{
-        pending: [
-          %{
-            artifact_id: "as_settled",
-            artifact_type: :prose_fragment,
-            source_tool_result_ref: "actual-tool",
-            authoring_intent: :continuation,
-            target_chapter: "第01章：开端",
-            payload: %{items: [item]}
-          }
-        ]
-      }
-    }
+    steps = if mode == :plan_done, do: [prose], else: [prose, world]
+    packet = TestAgenticLoopFixtures.plan_tool_call_result("先完成旧账正文。", steps)
+    {:ok, TestAgenticLoopFixtures.judgment_response("", packet.tool_calls, "pc-m0-plan")}
+  end
 
-    [receipt] =
-      NovelApplication.AgentObservationAssembler.from_turn_result(result, %{
-        run_id: run.run_id,
-        step_id: "runtime-delivery",
-        goal_version: 1,
-        plan_ref: plan.plan_id,
-        plan_step_ref: "s2"
-      })
+  defp delivered_prose(req, ref, mode) do
+    case RequestIR.usable_observations(req) do
+      [] ->
+        call =
+          TestAgenticLoopFixtures.judgment_call("judgment_decision", %{
+            action: "explore",
+            explore_request: %{tool: "chapter_read", query: Jason.encode!(%{chapter_ref: ref})}
+          })
 
-    snapshot = %{
-      stage_state: %{
-        agent_plan_cursor: 2,
-        author_adopted_refs: ["as_settled"]
-      },
-      observations: [receipt],
-      events: [],
-      stage_sink: fn _event -> :ok end
-    }
+        {:ok, TestAgenticLoopFixtures.judgment_response("", [call], "pc-m0-read")}
 
-    assert {:await_author, _, _} = spec.next_step_planner.(run, 3, %{snapshot | observations: []})
+      [read] ->
+        args = %{
+          authoring_intent: "continuation",
+          target_chapter_ref: ref,
+          items: [%{item_id: "m0-prose", title: "旧账", body: "他翻开账簿，灯一直亮着。"}],
+          self_report: %{used_context_refs: [read.content["observation_ref"]]},
+          continue_after_delivery: mode == :continuing
+        }
 
-    # 计划已走完 + 旗标在：原本会进判断②（1 次调用）；收束语义下 0 调用直接完成。
-    assert {:complete, decision, meta} = spec.next_step_planner.(run, 3, snapshot)
-    assert decision.decision_type == :goal_satisfied
-    assert "author_adopted_candidate" in decision.reason_codes
-    assert decision.observation_refs == [receipt.observation_id]
-    refute Map.has_key?(meta, :provider_call_count)
+        args =
+          if mode == :companions,
+            do:
+              Map.put(args, :companion_artifacts, [
+                %{
+                  item_id: "m0-rule",
+                  artifact_type: "world_rule_seed",
+                  title: "账页",
+                  body: "雨水不能漂洗这些墨迹。",
+                  rationale: "留作设定。"
+                }
+              ]),
+            else: args
+
+        call = TestAgenticLoopFixtures.judgment_call("prose_writing", args)
+        {:ok, TestAgenticLoopFixtures.judgment_response("", [call], "pc-m0-prose")}
+    end
   end
 
   test "continuation keeps supplied facts separate from linked plan and observation evidence" do
@@ -204,24 +442,13 @@ defmodule NovelApplication.AgentRunProseContinuationTest do
       end
     }
 
-    spec =
-      DialoguePlanningService.run_spec_for_profile(
-        :prose_drafting_with_quality,
-        %{
-          text: author_text,
-          workspace_id: "workspace-continuation-lineage",
-          work_id: @work,
-          session_id: "session-continuation-lineage",
-          turn_id: "turn-continuation-lineage"
-        },
-        TestAgenticLoopFixtures.prose_drafting_context(@work),
-        execution
-      )
+    input = TestAgenticLoopFixtures.judgment_input()
+    base_run = input.options[:plan_run]
 
     {:ok, plan} =
       NovelDomain.AgentPlan.new(%{
         plan_id: "plan-continuation-lineage",
-        run_ref: spec.run_id,
+        run_ref: base_run.run_id,
         steps: [
           %{
             step_id: "context-completed",
@@ -233,10 +460,13 @@ defmodule NovelApplication.AgentRunProseContinuationTest do
         ]
       })
 
-    {:ok, run} =
-      spec.run_attrs
-      |> Map.merge(%{plan: plan, plan_ref: plan.plan_id, plan_version: 1})
-      |> NovelDomain.AgentRun.new()
+    run = %{
+      base_run
+      | plan: plan,
+        plan_ref: plan.plan_id,
+        plan_version: 1,
+        goal: %{text: author_text, version: 1}
+    }
 
     previous =
       AuthoringTranscript.new(run,
@@ -281,16 +511,22 @@ defmodule NovelApplication.AgentRunProseContinuationTest do
         observation
       end)
 
-    snapshot = %{
-      stage_state: %{agent_plan_cursor: 1, judgment_transcript: previous},
-      observations: observations,
-      events: [],
-      stage_sink: fn _event -> :ok end
-    }
+    replay_input =
+      %{
+        input
+        | author_text: author_text,
+          source_input_ref: "turn-continuation-lineage",
+          options: [plan_run: run]
+      }
+      |> Map.merge(%{
+        transcript: previous,
+        observations: observations,
+        stage_state: %{agent_plan_cursor: 1}
+      })
 
-    assert {:await_author, decision, meta} = spec.next_step_planner.(run, 2, snapshot)
-    assert "plan_revision_await_author" in decision.reason_codes
-    refute Map.has_key?(meta, :provider_call_count)
+    assert {:halt, %{action: "await_author"}, meta} =
+             TestAgenticLoopFixtures.revision_exchange(replay_input, execution)
+
     assert_receive {:continuation_lineage_request, request}
     refute_receive {:continuation_lineage_request, _}, 10
 

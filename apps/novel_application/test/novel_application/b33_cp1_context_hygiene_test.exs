@@ -2,7 +2,6 @@ defmodule NovelApplication.B33CP1ContextHygieneTest do
   use ExUnit.Case, async: true
 
   alias Ecto.Adapters.SQL.Sandbox
-  alias NovelApplication.AgentRunFlows.ProseDraftingWithQuality
   alias NovelApplication.AuthoringSessionHistory
   alias NovelApplication.AuthoringTranscript
   alias NovelApplication.CharacterProfile
@@ -103,12 +102,6 @@ defmodule NovelApplication.B33CP1ContextHygieneTest do
       context,
       []
     )
-  end
-
-  defp prompt_content(protocol_input) do
-    protocol_input
-    |> JudgmentProtocol.request_for_production()
-    |> NovelApplication.TestAgenticLoopFixtures.prompt_text()
   end
 
   @tag :r03_scope
@@ -697,84 +690,30 @@ defmodule NovelApplication.B33CP1ContextHygieneTest do
     assert scope["context"]["interaction_state"]["resolved_adoption_count"] == 10
   end
 
-  test "写作判断只保留身份与运行事实，专业写作材料不在默认判断 Scope 预装" do
-    run = %{
-      run_id: "run-b33-prose",
-      profile_ref: ProseDraftingWithQuality.profile_ref(),
-      parent_turn_ref: "turn-b33",
-      work_id: "w-b33",
-      session_id: "s-b33",
-      goal: %{text: "第02章正文还没写，帮我写出来吧。", version: 1}
-    }
+  test "正文目标的主 Agent 只声明实际提供的材料段，章正文仍需读取" do
+    words = "第02章正文还没写，帮我写出来吧。"
+    run = scope_run("w-b33", words, "prose")
+    protocol = protocol_input(context(), run, words)
+    request = JudgmentProtocol.request_for_production(protocol)
+    diagnostics = DialoguePlanningService.judgment_prompt_diagnostics_for_test(protocol)
+    content = Enum.map_join(request.messages, "", &Projection.content_of(&1.blocks))
 
-    context = context()
-    protocol = protocol_input(context, run)
-    content = prompt_content(protocol)
-
-    # 写作判断不渲染历史消息处置段（按 keep-list 省略）
-    assert protocol.scope.context == %{}
     assert protocol.scope.facts.work.title == "灯楼夜雨"
-    assert protocol.scope.coverage.interaction.status == "not_read"
-    assert Enum.any?(protocol.scope.omissions, &(&1.reason == "profile_not_supplied"))
     refute Map.has_key?(protocol.scope.facts, :chapters)
     assert protocol.scope.coverage.chapters.status == "not_read"
     refute content =~ "第七盏灯自亮"
-    refute content =~ "下井"
-    assert content =~ "第02章正文还没写，帮我写出来吧。"
-    request = JudgmentProtocol.request_for_production(protocol)
+    assert content =~ words
+    assert Map.has_key?(protocol.scope.context, :interaction_state)
+    assert diagnostics.prompt_chars == String.length(content)
+    assert diagnostics.prompt_tokens == div(String.length(content), 4)
 
-    assert NovelTest.TestProviderPrompt.scope_content(request)["operation"][
-             "available_operations"
-           ] != []
-
-    refute content =~ "长会话摘要："
-    refute content =~ "开放行为摘要："
-  end
-
-  test "两种判断 profile 共用固定定义，诊断只声称实际提供的材料段" do
-    context = context()
-
-    default_run = %{
-      run_id: "run-b33-judgment",
-      profile_ref: "judgment_loop_v1",
-      parent_turn_ref: "turn-b33",
-      work_id: "w-b33",
-      session_id: "s-b33",
-      goal: %{text: "第02章正文还没写，帮我写出来吧。", version: 1}
-    }
-
-    write_run = %{
-      run_id: "run-b33-prose",
-      profile_ref: ProseDraftingWithQuality.profile_ref(),
-      parent_turn_ref: "turn-b33",
-      work_id: "w-b33",
-      session_id: "s-b33",
-      goal: %{text: "第02章正文还没写，帮我写出来吧。", version: 1}
-    }
-
-    default_protocol = protocol_input(context, default_run)
-    write_protocol = protocol_input(context, write_run)
-
-    diagnostics =
-      DialoguePlanningService.judgment_prompt_diagnostics_for_test(write_protocol, true)
-
-    production_chars =
-      write_protocol
-      |> JudgmentProtocol.request_for_production()
-      |> Map.fetch!(:messages)
-      |> Enum.map_join("", &Projection.content_of(&1.blocks))
-      |> String.length()
-
-    default_request = JudgmentProtocol.request_for_production(default_protocol)
-    write_request = JudgmentProtocol.request_for_production(write_protocol)
-    assert default_request.system == write_request.system
-    assert Map.keys(default_protocol.scope.facts) == [:work]
-    assert Map.keys(write_protocol.scope.facts) == [:work]
-    assert Map.has_key?(default_protocol.scope.context, :interaction_state)
-    assert write_protocol.scope.context == %{}
-    assert diagnostics.prompt_chars == production_chars
-    assert diagnostics.prompt_tokens == div(production_chars, 4)
-    assert diagnostics.cropped == true
-    assert diagnostics.selected_sections == ["work", "operations", "contracts"]
+    assert Enum.sort(diagnostics.selected_sections) ==
+             Enum.sort([
+               "work",
+               "open_behavior_summary",
+               "interaction_state",
+               "operations",
+               "contracts"
+             ])
   end
 end

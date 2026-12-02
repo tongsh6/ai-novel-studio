@@ -208,17 +208,21 @@ defmodule NovelApplication.ProseQualityDelivery do
   def evaluator_budget(quality), do: quality.provider_call_budget
 
   @doc "Continue the existing main loop only when the actual review leaves a decision to make."
-  def feedback_stage(turn_result, task, run, previous) do
+  def feedback_stage(turn_result, native, run, previous) do
     case turn_result[:quality_review] do
       %{policy_action: "proceed", review_status: "completed", findings: []} ->
         %{judgment_settled: "completed", quality_feedback: nil}
 
       %{review_status: _} ->
-        scope = feedback_revision_scope(task, run, previous)
+        scope = feedback_revision_scope(native.task, run, previous)
 
         %{
           judgment_settled: "quality_feedback",
-          quality_feedback: %{goal_version: run.goal.version, revision_scope: scope}
+          quality_feedback: %{
+            goal_version: run.goal.version,
+            revision_scope: scope,
+            continue_after_delivery: native[:continue_after_delivery] == true
+          }
         }
 
       _ ->
@@ -252,36 +256,113 @@ defmodule NovelApplication.ProseQualityDelivery do
 
   def feedback_active?(_snapshot, _run), do: false
 
+  @doc "当前质量候选已正式采纳时，按该目标仍有的义务决定是否收束。"
+  def adopted_feedback_outcome(
+        %{
+          stage_state: %{
+            quality_feedback: %{goal_version: version, continue_after_delivery: more?},
+            author_adopted_refs: [_ | _] = notified
+          },
+          final_turn_result: %{
+            trace_summary: %{
+              quality_review_source: %{artifact_ref: ref, source_tool_result_ref: tool}
+            },
+            turn_id: turn
+          },
+          observations: observations
+        },
+        %{goal: %{version: version}} = run
+      )
+      when is_binary(ref) and is_binary(tool) and is_binary(turn) do
+    deliveries = NovelApplication.AgentObservationAssembler.current_deliveries(run, observations)
+
+    with true <- ref in notified,
+         %{} = source <- Enum.find(deliveries, &review_delivery?(&1, turn, tool, ref)),
+         confirmed = accepted_refs(run, source),
+         true <- ref in confirmed do
+      plan =
+        run
+        |> NovelApplication.AgentObservationAssembler.refresh_main_plan(observations)
+        |> NovelApplication.AgenticPlanDraftPlanner.current_goal_plan()
+
+      cond do
+        more? or outstanding_steps?(plan) -> :continue
+        is_nil(plan) and Enum.flat_map(deliveries, & &1["artifact_refs"]) != [ref] -> :review
+        all_accepted?(run, deliveries, notified, source, confirmed) -> :complete
+        true -> :review
+      end
+    else
+      _ -> :review
+    end
+  end
+
+  def adopted_feedback_outcome(_snapshot, _run), do: :review
+
+  defp outstanding_steps?(nil), do: false
+  defp outstanding_steps?(plan), do: Enum.any?(plan.steps, &(Map.get(&1, :status) != "done"))
+
+  defp review_delivery?(delivery, turn, tool, ref) do
+    delivery["turn_ref"] == turn and delivery["tool_result_ref"] == tool and
+      ref in delivery["artifact_refs"]
+  end
+
+  defp all_accepted?(run, deliveries, notified, source, confirmed) do
+    Enum.all?(deliveries, fn delivery ->
+      refs = delivery["artifact_refs"]
+
+      accepted = if delivery == source, do: confirmed, else: accepted_refs(run, delivery)
+      Enum.all?(refs, &(&1 in notified and &1 in accepted))
+    end)
+  end
+
+  defp accepted_refs(run, %{"turn_ref" => turn}) when is_binary(turn) do
+    receipts =
+      NovelPersistence.AuthorActionReceiptRepo.list_by_source_turn(
+        run.work_id,
+        run.session_id,
+        turn
+      )
+
+    for %{action_type: type, result: %{"status" => "accepted", "target_artifact_ref" => ref}} <-
+          receipts,
+        type in ["accept", "edit_then_accept"],
+        do: ref
+  end
+
+  defp accepted_refs(_run, _delivery), do: []
+
   @doc """
   Project only the actually delivered review and current candidate. Read the
   session again: the model must not revise a disappeared, adopted or stale
   candidate, or any other candidate merely listed in the conversation.
   """
   def feedback_context(snapshot, run) do
-    if feedback_active?(snapshot, run) do
-      result = snapshot.final_turn_result || %{}
-      source = get_in(result, [:trace_summary, :quality_review_source])
-      ref = source && source[:artifact_ref]
-      entry = current_reviewed_candidate(run, ref, result)
+    if feedback_active?(snapshot, run) and adopted_feedback_outcome(snapshot, run) != :continue,
+      do: current_feedback_context(snapshot, run)
+  end
 
-      allowed? =
-        snapshot.stage_state.quality_feedback.revision_scope == :whole_candidate and
-          not is_nil(entry) and
-          not NovelDomain.AgentRun.pending_artifact_budget_reached?(run) and
-          (NovelApplication.AgentRunBudget.remaining_tool_calls(run) || 0) > 0
+  defp current_feedback_context(snapshot, run) do
+    result = snapshot.final_turn_result || %{}
+    source = get_in(result, [:trace_summary, :quality_review_source])
+    ref = source && source[:artifact_ref]
+    entry = current_reviewed_candidate(run, ref, result)
 
-      %{
-        source: source,
-        review: result[:quality_review],
-        evaluator_provider_call_ref:
-          get_in(result, [:trace_summary, :evaluator_provider_call_ref]),
-        candidate_available: not is_nil(entry),
-        revision_allowed: allowed?,
-        revision_scope: if(allowed?, do: "whole_candidate", else: "read_only"),
-        guidance:
-          "这是真实已交付的本轮候选及质量结果，不是新作者授权。根据发现和原目标决定：可审阅时直接回复，缺材料按需读取，仅在 revision_allowed 且当前目标允许时修订该候选；需要扩大范围或确认新事实时询问作者。不得修改其他候选或正式作品；预算不足或复核失败如实说明，不虚报已解决。"
-      }
-    end
+    allowed? =
+      snapshot.stage_state.quality_feedback.revision_scope == :whole_candidate and
+        not is_nil(entry) and
+        not NovelDomain.AgentRun.pending_artifact_budget_reached?(run) and
+        (NovelApplication.AgentRunBudget.remaining_tool_calls(run) || 0) > 0
+
+    %{
+      source: source,
+      review: result[:quality_review],
+      evaluator_provider_call_ref: get_in(result, [:trace_summary, :evaluator_provider_call_ref]),
+      candidate_available: not is_nil(entry),
+      revision_allowed: allowed?,
+      revision_scope: if(allowed?, do: "whole_candidate", else: "read_only"),
+      guidance:
+        "这是真实已交付的本轮候选及质量结果，不是新作者授权。根据发现和原目标决定：可审阅时直接回复，缺材料按需读取，仅在 revision_allowed 且当前目标允许时修订该候选；需要扩大范围或确认新事实时询问作者。不得修改其他候选或正式作品；预算不足或复核失败如实说明，不虚报已解决。"
+    }
   end
 
   defp current_reviewed_candidate(run, ref, result) when is_binary(ref) do

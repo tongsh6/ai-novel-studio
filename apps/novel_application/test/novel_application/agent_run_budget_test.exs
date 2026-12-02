@@ -7,7 +7,7 @@ defmodule NovelApplication.AgentRunBudgetTest do
     Map.merge(%{target_tool_ref: target, kind: kind}, attrs)
   end
 
-  test "role change retains cumulative grant and explicit author scope, tightening only profile restrictions" do
+  test "主入口按根额度准入，作者显式步数只可收紧" do
     grant = AgentRunBudget.entry(:profile_routing, %{max_steps: 1})
 
     assert grant == %{
@@ -19,29 +19,11 @@ defmodule NovelApplication.AgentRunBudgetTest do
              author_max_steps: 1
            }
 
-    routed = AgentRunBudget.restrict_for_profile(grant, :prose_drafting_with_quality)
-    assert routed == %{grant | max_pending_artifacts: 1}
-
-    # A later role change cannot lift an already tightened scope.
-    assert AgentRunBudget.restrict_for_profile(routed, :judgment_plan) == routed
-    explicit = %{routed | max_provider_calls: 40}
-    assert AgentRunBudget.restrict_for_profile(explicit, :prose_drafting_with_quality) == explicit
-  end
-
-  test "a role restriction cannot erase an already granted author replan allowance" do
-    grant = AgentRunBudget.entry(:profile_routing)
-    grant = %{grant | max_replans: 3}
-
-    grant_event = %{
-      event_type: :budget_expanded,
-      reason_codes: ["steer_budget_granted"],
-      payload: %{budget: grant}
-    }
-
-    assert AgentRunBudget.restrict_for_profile(grant, :judgment_plan, [grant_event]).max_replans ==
-             3
-
-    assert AgentRunBudget.restrict_for_profile(grant, :judgment_plan).max_replans < 3
+    default = AgentRunBudget.entry(:profile_routing)
+    wider = AgentRunBudget.entry(:profile_routing, %{max_steps: 99})
+    assert wider.max_steps == default.max_steps
+    assert wider.author_max_steps == 99
+    assert Map.drop(grant, [:max_steps, :author_max_steps]) == Map.delete(default, :max_steps)
   end
 
   test "real confirmation action has its own existing grant, not generic planning overhead" do

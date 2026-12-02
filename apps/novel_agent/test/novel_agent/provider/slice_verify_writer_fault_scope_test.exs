@@ -47,7 +47,7 @@ defmodule NovelAgent.Provider.SliceVerifyWriterFaultScopeTest do
           {"agent_plan_revision",
            %{
              operation: %{
-               profile_ref: "prose_drafting_with_quality_v1",
+               profile_ref: "judgment_plan_v1",
                revision_reason: "当前正文未完成。"
              }
            }},
@@ -96,6 +96,40 @@ defmodule NovelAgent.Provider.SliceVerifyWriterFaultScopeTest do
     assert {:ok, _result} = complete(%{prompt | tools: [], projection: %{tool_choice: nil}})
   end
 
+  test "主 Agent 只在实际选择原生正文调用后模拟中断，旧作者缩小范围不解除本轮故障" do
+    scope = %{
+      goal: %{source_input_ref: @current_ref},
+      operation: %{available_operations: ["prose_writing"]}
+    }
+
+    tools = Enum.map(["judgment_decision", "prose_writing"], &TestRequestIR.tool/1)
+
+    prompt = fn current ->
+      TestRequestIR.ir(
+        [
+          TestRequestIR.author(@scoped_author, "turn:history"),
+          TestRequestIR.scope(scope),
+          TestRequestIR.author(current, @current_ref)
+        ],
+        tools: tools,
+        projection: %{tool_choice: "auto"}
+      )
+    end
+
+    assert {:ok, reply} = complete(prompt.("先聊聊人物的选择，不写正文。"))
+    refute Enum.any?(reply.tool_calls, &(&1["name"] == "prose_writing"))
+
+    assert {:error, %{type: :timeout, details: %{observed_tool_call: identity}}} =
+             complete(prompt.("请写一段正文草稿。"))
+
+    assert %{id: id, name: "prose_writing"} = identity
+    assert is_binary(id) and id != ""
+    assert map_size(identity) == 2
+    assert {:ok, recovered} = complete(prompt.(@scoped_author <> "请生成正文草稿。"))
+    assert [%{"id" => recovered_id, "name" => "prose_writing"}] = recovered.tool_calls
+    refute recovered_id == id
+  end
+
   defp native_prompt(tool, scope, history \\ [], authors \\ []) do
     messages = authors ++ Enum.map(history ++ [scope], &TestRequestIR.scope/1)
 
@@ -107,4 +141,42 @@ defmodule NovelAgent.Provider.SliceVerifyWriterFaultScopeTest do
   end
 
   defp complete(prompt), do: SliceVerify.complete(nil, nil, prompt, %InferenceParams{})
+
+  test "真实缩小范围动作从本 run 上一目标解析唯一章号，缺少或冲突则询问" do
+    scoped = @scoped_author <> "不要一次写完整章，等我确认后再继续下一个场景。"
+
+    for {prior, owner, current, expected} <- [
+          {"先写第01章正文草稿，再做质量复核。", "run", scoped, "judgment_decision"},
+          {"先写第01章正文草稿。", "other", scoped, "ask_author"},
+          {"先写第01章与第02章正文。", "run", scoped, "ask_author"},
+          {"先写第01章正文。", "run", scoped <> "改为第02章。", "ask_author"}
+        ] do
+      messages =
+        for {message, run_id} <- [
+              {TestRequestIR.scope(%{goal: %{version: 1, source_input_ref: "parent"}}), owner},
+              {TestRequestIR.author(prior, "parent"), owner},
+              {TestRequestIR.author(current, @current_ref), "run"},
+              {TestRequestIR.scope(%{goal: %{version: 2, source_input_ref: @current_ref}}), "run"}
+            ] do
+          Map.put(message, :canonical_ref, %{run_id: run_id})
+        end
+
+      prompt =
+        TestRequestIR.ir(messages,
+          run: %{run_id: "run", parent_turn_ref: "parent"},
+          tools:
+            Enum.map(["judgment_decision", "ask_author", "prose_writing"], &TestRequestIR.tool/1)
+        )
+
+      assert {:ok, result} = complete(prompt)
+      assert [%{"name" => ^expected, "arguments" => args}] = result.tool_calls
+
+      if expected == "judgment_decision",
+        do:
+          assert(
+            %{action: "explore", explore_request: %{tool: "archive_read", query: "chapters"}} =
+              args
+          )
+    end
+  end
 end

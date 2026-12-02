@@ -154,7 +154,7 @@ defmodule NovelApplication.AgenticDeviationSignalTest do
             session_id: "session",
             parent_turn_ref: "turn",
             origin_frame_ref: "frame",
-            profile_ref: "prose_drafting_with_quality_v1",
+            profile_ref: "judgment_loop_v1",
             goal: %{text: "测试偏离信号", version: 1},
             authority_scope: %{allowed_tools: ["prose_writing", "context_assemble"]},
             budget: %{

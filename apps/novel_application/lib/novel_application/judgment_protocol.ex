@@ -451,6 +451,17 @@ defmodule NovelApplication.JudgmentProtocol do
       {:error, %{type: :provider_execution_not_admitted} = reason} ->
         failure(reason, transcript, attempt - 1)
 
+      {:error,
+       %{type: :timeout, details: %{observed_tool_call: %{id: id, name: "prose_writing"}}} =
+           reason}
+      when is_binary(id) and id != "" ->
+        # 只按本次真实响应片段归属；未收齐的工具调用不进入会话，也不触发执行。
+        if Enum.any?(request.tools, &(&1.name == "prose_writing")) do
+          failure({:prose_response_timeout, id}, transcript, attempt)
+        else
+          failure(reason, transcript, attempt)
+        end
+
       {:error, reason} ->
         handle_provider_error(exchange, transcript, input, profile, attempt, reason)
     end
@@ -1472,10 +1483,12 @@ defmodule NovelApplication.JudgmentProtocol do
     with :ok <- validate_native_arguments(result),
          %{mission: nil} = draft <- get_in(input, [:options, key]),
          true <- Enum.any?(request.tools, &(&1.name == name)),
+         sent_basis = ChapterMissionQualification.basis(request),
          :ok <-
            ChapterMissionQualification.qualify_returned_draft(
              prepare.(run, spec, nil, request, input.source_input_ref),
-             draft
+             draft,
+             sent_basis
            ),
          {:ok, mission, meta} <- accept_mission(result, request, kind, error_key) do
       judgment =
@@ -1492,7 +1505,7 @@ defmodule NovelApplication.JudgmentProtocol do
           key => draft,
           mission: mission,
           mission_meta: meta,
-          mission_basis: ChapterMissionQualification.basis(request)
+          mission_basis: sent_basis
         })
 
       {:ok, judgment}

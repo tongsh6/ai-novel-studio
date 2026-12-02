@@ -69,7 +69,13 @@ defmodule NovelApplication.AgentRunFlows.ChapterMissionStep do
           {:error, _} -> nil
         end
 
-      {:ok, %{chapter: chapter, inputs: inputs, mission: mission}}
+      {:ok,
+       %{
+         chapter: chapter,
+         inputs: inputs,
+         mission: mission,
+         usable_observations: ChapterMissionQualification.observation_fingerprints(qualified)
+       }}
     end
   end
 
@@ -111,6 +117,7 @@ defmodule NovelApplication.AgentRunFlows.ChapterMissionStep do
          kind: :planning,
          inputs: inputs,
          mission: mission,
+         usable_observations: ChapterMissionQualification.observation_fingerprints(qualified),
          volume_scope: volume_scope,
          work_skeleton: work_skeleton
        }}

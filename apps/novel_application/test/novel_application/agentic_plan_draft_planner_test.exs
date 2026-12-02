@@ -28,7 +28,7 @@ defmodule NovelApplication.AgenticPlanDraftPlannerTest do
         session_id: "session_plan_draft",
         parent_turn_ref: "turn_plan_draft",
         origin_frame_ref: "frame_plan_draft",
-        profile_ref: "prose_drafting_with_quality_v1",
+        profile_ref: "judgment_plan_v1",
         goal: %{text: "接着第01章往下写一段正文", version: 1},
         authority_scope: %{production_write: false, allowed_tools: ["prose_writing"]}
       })
@@ -412,13 +412,12 @@ defmodule NovelApplication.AgenticPlanDraftPlannerTest do
         session_id: "session_plan_target",
         parent_turn_ref: "turn_plan_target",
         origin_frame_ref: "frame_plan_target",
-        profile_ref: "prose_drafting_with_quality_v1",
-        # prose profile 的 authority_scope 允许 world_building 语汇出现，但它不在
-        # 该 profile 的起草步目录里——不是合法的独立 PlanStep 目标（通用目录校验）。
+        profile_ref: "judgment_loop_v1",
+        # 判断是现役根授权的一项能力；计划里的独立步骤须绑定具体读取或创作工具。
         goal: %{text: "写一段正文草稿", version: 1},
         authority_scope: %{
           production_write: false,
-          allowed_tools: ["world_building", "prose_writing"]
+          allowed_tools: ["judgment", "prose_writing"]
         }
       })
 
@@ -436,10 +435,9 @@ defmodule NovelApplication.AgenticPlanDraftPlannerTest do
           %{
             "step_id" => "s2",
             "kind" => "act",
-            "description" => "调用 world_building 推演设定",
+            "description" => "再次调用判断过程",
             "success_criteria" => [],
-            "target_tool_ref" => "world_building",
-            "artifact_type" => "world_setting"
+            "target_tool_ref" => "judgment"
           }
         ]
       },
@@ -453,7 +451,7 @@ defmodule NovelApplication.AgenticPlanDraftPlannerTest do
     end
 
     assert {:error,
-            {:agent_plan_protocol_violation, {:plan_step_target_not_allowed, ["world_building"]}},
+            {:agent_plan_protocol_violation, {:plan_step_target_not_allowed, ["judgment"]}},
             %{provider_call_count: 2}} =
              AgenticPlanDraftPlanner.draft_plan_with_meta(run, %Execution{result_fn: result_fn})
 
@@ -1248,7 +1246,7 @@ defmodule NovelApplication.AgenticPlanDraftPlannerTest do
 
   test "原生页面替身的全部计划 profile 在起草与修订时都满足同一固定 schema" do
     profiles =
-      ~w(prose_drafting_with_quality_v1 ledger_reconciliation_v1 fact_inventory_v1 judgment_plan_v1)
+      ~w(ledger_reconciliation_v1 fact_inventory_v1 judgment_plan_v1)
 
     for profile <- profiles,
         {title, tool} <- [

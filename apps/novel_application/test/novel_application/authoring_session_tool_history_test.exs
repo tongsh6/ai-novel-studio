@@ -187,6 +187,7 @@ defmodule NovelApplication.AgentRunFlows.AuthoringSessionToolHistoryTest do
       assert revision.parent_turn_id == source.turn_id
       [revision_pending] = revision.adoption_state.pending
       outside = original_body |> String.split("\n") |> Enum.drop(3) |> Enum.join("\n")
+      assert outside != ""
       assert String.ends_with?(prose_body(revision_pending), "\n" <> outside)
       assert prose_body(source_pending) == original_body
       refute revision.truthfulness.artifact_adopted
@@ -216,7 +217,7 @@ defmodule NovelApplication.AgentRunFlows.AuthoringSessionToolHistoryTest do
       [parent_call] =
         Enum.filter(
           tool_call_blocks(parent_transcript),
-          &(&1.name == "submit_tentative_artifact")
+          &(&1.name == "prose_writing")
         )
 
       child_run_id = "run-duplicate-child-#{System.unique_integer([:positive, :monotonic])}"

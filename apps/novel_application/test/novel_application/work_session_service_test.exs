@@ -639,7 +639,7 @@ defmodule NovelApplication.WorkSessionServiceTest do
         agent_run: %{
           run_id: "run-original-draft",
           run_mode: "bounded",
-          profile_ref: "prose_drafting_with_quality_v1",
+          profile_ref: "judgment_loop_v1",
           status: "completed"
         }
       })

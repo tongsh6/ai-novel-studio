@@ -318,9 +318,7 @@ confidence / provider_call_ref / degraded / degraded_reason
   （`ledger:information:foreshadow_*`，无预期只计数）、后续章保密信息
   （`ledger:information:plan_info_*`）、弧光（STALLED 优先）、主线、题材承诺、最近三章
   情绪曲线、全书进度（`skeleton:progress`）、在场角色。不新设阈值（VS00F 刀④口径）。
-- 模型推导（`NovelApplication.ChapterMissionService`）：以 native tool-call
-  `chapter_mission` 返回 statement / must_advance / must_avoid / author_reasoning；失败复用现
-  NativeToolExchange，最多两次调用，不另增纠错循环。
+- 主 Agent 在同一创作会话调用原生 `chapter_mission`，返回 statement、must_advance、must_avoid 和 author_reasoning。ChapterMissionService 按实际请求和响应校验材料及原文字节，纠错与降级由主 Agent 使用既有运行预算处理。
 - 依据绑定（I-M1）：`basis_ref ∉ 材料 ref 集合` 的条目进 `dropped`，不进简报、不进 prompt。
 - 接收与叙事绑定（I-M3，B87 R06 修订）：唯一作者说明为原工具参数 `author_reasoning`；
   `content` 只允许 nil/空串，非空（含仅空白）作为第二正文拒绝，不回退、不裁剪。
@@ -331,15 +329,11 @@ confidence / provider_call_ref / degraded / degraded_reason
 
 ### 16.3 运行形态（ADR-0023 N-PLAN 合规）
 
-`chapter_mission` 是 `prose_drafting_with_quality_v1` 的 flow 内模型步（`kind: explore`，
-`internal_observation_steps`），由模型排入计划；`prose_writing` 声明 D1 前置
-`step_preconditions: %{"prose_writing" => [:chapter_mission]}`——模型漏排时 replan 改道，
-不硬失败。作者显式一步预算（`max_steps: 1`）不声明前置。预算：正文 run `max_steps` 4→5、
-`max_provider_calls` 5→6。
+作者从章节卡准备并发送请求后，运行绑定实际章引用。主 Agent 在当前目标下读取作者定版或推导本章使命，再按需读取目标章、提交 `prose_writing` 并交由独立评审复核。正文仍是待采纳候选。普通聊天中提及章名由主 Agent 按真实目录和章页求证，写入章节使命须有作者明确选章的授权。工具调用及评审均沿同一运行的实际资源账结算。
 
 ### 16.4 进简报与 provider message
 
-`CreativeDecisionPacket["chapter_mission"]` → `ProseExecutionBriefBuilder` →
+主 Agent 的正文请求在 `operation.chapter_mission` 中携带当前有效使命。仍消费专业正文简报的执行入口通过 `CreativeDecisionPacket["chapter_mission"]` → `ProseExecutionBriefBuilder` →
 `chapter_context["mission"]`（不含 `dropped`）→ `ProseExecutionBrief.to_prompt_section/1`
 在章行之后渲染：
 
@@ -404,6 +398,8 @@ confidence / provider_call_ref / degraded / degraded_reason
 - **R08 目标身份收敛（B87 §39，2026-11-26）**：使命阶段与正文阶段消费同一计划 prose 步的 `target_chapter_ref`、目标标题、意图及真实作者输入，复用现目标章解析。真实 ref 优先；使命材料只从同作品当前上下文中精确匹配该 ref 的条目取得，不可因缺条目、同名、旧标题或未知 ref 回退到其他章。无 ref 的标题仅允许唯一匹配；没有确定既有章时按现 §16.6 仅作无目标章的材料/降级，不擅自选第一待写章或写入其他章。`ChapterMissionRepo.put_tentative/3` 改用与 confirm/rewrite/discard 同一个 work+chapter ID 端口，删除 seq 定位写入，不保留兼容；序号仅用于材料顺序/展示。原作者版保护、真实正文生成/采纳边界不变。本裁决只关闭已经选定目标后的确定性身份丢失，不把真实 ref 当作作者目标已消歧的证明，不强制新增确认步骤或改输出协议。
 
 作者结构化提交的 draft_chapter_ref 仅表示本章生成草稿，不是正文采纳或覆盖授权，不是模型返回的 target_chapter_ref；应用用现 UserMessageSubmission/outbox/InteractionLifecycle 保证重传同一身份，改变目标的重复提交拒收。U3-D2：固定明确操作直接进入统一主 Agent（judgment_loop_v1），不强制旧正文专属计划；实际 Scope 提供作者绑定及当前使命或真实使命材料，按需原生 chapter_mission / chapter_read / prose_writing，复用现结果事务及质量复核。作者版使命直接复用，模型可省略重复目标；若给出不同 ref，接收拒绝而非猜测/换章。模型意图仍只提出候选，未绑定自由文本保留现判断/探索/ask_author/采纳；新作者 steer 使初始绑定失效，不把旧绑定转授新目标。此纵切不把语言语义正确性变成字符串判断，不新建全局授权系统，不禁合法摘要/账本维护（只按已采纳来源的维护职责另核），不代签全部 R08。
+
+R08 D4-3 正文使命的返回资格按实际发出的请求核对。主 Agent 在接收使命时重读当前作者版、材料与卷章范围，同时核对原请求内当时有资格的观察是否仍有效。例如前章原本缺摘要，作者在模型返回前补入摘要，该次读取的覆盖已经改变。应用保留原始模型回执并等待作者确认。未供应的其他章节发生修改时可以继续；完成交付后质量复核期间发生的变化保留已交付候选的身份。
 
 ### 16.9 规划前推理：本轮规划使命（2026-08-24 WR02）
 

@@ -687,18 +687,6 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
     end
   end
 
-  # B39 CP1：检索步（共享 ExplorationStep，0 provider 调用）；不得为单一要素加专用分支。
-  defp plan_step_targets("prose_drafting_with_quality_v1"),
-    do: [
-      "context_assemble",
-      "chapter_mission",
-      "prose_search",
-      "chapter_read",
-      "archive_read",
-      "memory_recall",
-      "prose_writing"
-    ]
-
   # CP4（ADR-0025 决策 2 计划按需）：判断①判"复杂"时的跨能力真计划——
   # 能力目录为可选目标集，步序由模型按作者请求的实际阶段制定。
   # CP5b：计划内检索步（探索目录同源；执行为内联只读 0 调用）。
@@ -938,18 +926,6 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
     """
   end
 
-  defp step_catalog("prose_drafting_with_quality_v1") do
-    """
-    - context_assemble | explore | 读取正文写作上下文
-    - prose_search | explore | 检索已采纳正文；必须携带 exploration_query
-    - chapter_read | explore | 读取指定章节正文/摘要；必须携带 exploration_query
-    - archive_read | explore | 读取作品档案/统计；必须携带 exploration_query
-    - memory_recall | explore | 检索已确认记忆；必须携带 exploration_query
-    - chapter_mission | explore | 写前推理：按本章计划与作品脉络/进度推导本章使命（必排在 prose_writing 之前，prose_writing 依赖它）
-    - prose_writing | act | 生成正文草稿并触发质量复核
-    """
-  end
-
   defp step_catalog("ledger_reconciliation_v1") do
     """
     - ledger_reconcile | act | 机械执行全书审读并物化审读报告（对照设计与五条脉络；规则判定由系统机械完成，不得改写设定或正文）
@@ -957,9 +933,6 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
   end
 
   defp step_catalog(_profile_ref), do: "- allowed_tool | act | 执行一个允许能力"
-
-  defp internal_observation_steps("prose_drafting_with_quality_v1"),
-    do: ["context_assemble", "chapter_mission"]
 
   defp internal_observation_steps("judgment_loop_v1"), do: ["context_assemble"]
 

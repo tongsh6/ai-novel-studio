@@ -496,8 +496,8 @@ defmodule ModelContracts.PromptPrefixProbe do
     }
 
     text = "接着第02章往下写一段正文"
-    scope = DialoguePlanningService.judgment_scope(context, text)
     source_input_ref = "author-prefix:#{salt}:initial"
+    scope = DialoguePlanningService.judgment_scope(context, source_input_ref: source_input_ref)
 
     capabilities =
       ~w(character_design character_evolution prose_writing plot_outline world_building)
@@ -519,7 +519,7 @@ defmodule ModelContracts.PromptPrefixProbe do
       author_text: text,
       source_input_ref: source_input_ref,
       scope: scope,
-      supplied_context_refs: Enum.map([scope.facts.work | scope.facts.chapters], & &1.ref),
+      supplied_context_refs: [scope.facts.work.ref],
       options: [
         plan_run: run,
         explore: true,

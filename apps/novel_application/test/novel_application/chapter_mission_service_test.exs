@@ -5,24 +5,20 @@ defmodule NovelApplication.ChapterMissionServiceTest do
   alias NovelApplication.AgentNarrativeSource
   alias NovelApplication.AuthoringCheckpoint
   alias NovelApplication.AuthoringTranscript
-  alias NovelApplication.ChapterMissionService
+  alias NovelApplication.JudgmentProtocol
+  alias NovelApplication.TestAgenticLoopFixtures
   alias NovelCommon.Contracts.ProviderOutput
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.Projection
-  alias NovelDomain.ChapterMission
-  alias NovelDomain.ChapterMissionInputs
+  alias NovelDomain.{AgentRun, ChapterMission}
 
-  defp inputs do
-    ChapterMissionInputs.build(%{
-      chapter: %{
-        seq: 3,
-        title: "第03章：巡检收网",
-        plan_direction: %{"chapter_role" => "推进章", "plot_progress" => "带证据撤出黑市"}
-      },
-      entries: ledger_entries(),
-      written_progress: %{chapter_seq: 2, volume_seq: 1}
-    })
-  end
+  @chapter_id "37c7b835-160b-4654-b1d5-a2a20e6ef733"
+  @chapter %{
+    id: @chapter_id,
+    seq: 3,
+    title: "第03章：巡检收网",
+    plan_direction: %{"chapter_role" => "推进章", "plot_progress" => "带证据撤出黑市"}
+  }
 
   defp ledger_entries do
     [
@@ -80,17 +76,17 @@ defmodule NovelApplication.ChapterMissionServiceTest do
     end
 
     assert {:ok, %ChapterMission{} = mission, meta} =
-             ChapterMissionService.derive(inputs(), execution(result_fn),
+             exercise_mission(execution(result_fn),
                run: fixture_run(),
                author_text: "续写第三章",
                source_input_ref: "input:mission-author"
              )
 
     assert_receive {:prompt, prompt}
-    assert RequestIR.Tools.tool_choice(prompt) == "chapter_mission"
-    assert [%{name: "chapter_mission"}] = prompt.tools
-    content = text(prompt)
-    assert content =~ "写前推理器"
+    assert RequestIR.Tools.tool_choice(prompt) == "auto"
+    assert "chapter_mission" in Enum.map(prompt.tools, & &1.name)
+    refute "planning_mission" in Enum.map(prompt.tools, & &1.name)
+    assert prompt.run.profile_ref == "judgment_loop_v1"
 
     material_refs =
       prompt
@@ -142,46 +138,27 @@ defmodule NovelApplication.ChapterMissionServiceTest do
     end
 
     assert {:ok, mission, meta} =
-             ChapterMissionService.derive(inputs(), execution(result_fn), run: fixture_run())
+             exercise_mission(execution(result_fn), run: fixture_run())
 
     assert mission.statement == "按计划推进。"
     assert meta.narrative == "本章按计划推进，没有到期压力。"
     assert meta.narrative_source.source_type == "provider_output_tool_narrative"
   end
 
-  test "坏结构携带原因重试一次；第二次仍失败返回 error 且 provider_call_count=2" do
-    {:ok, counter} = Agent.start_link(fn -> 0 end)
+  test "未调用使命工具的普通说明只作回复，不产生使命或伪造纠错次数" do
+    text = "先和我确认想要的开篇方向。"
+    input = mission_input(:prose, fixture_run(), "和我讨论第三章。", "turn-mission")
 
-    result_fn = fn prompt ->
-      attempt = Agent.get_and_update(counter, &{&1 + 1, &1 + 1})
+    provider =
+      execution(fn _ ->
+        {:ok, TestAgenticLoopFixtures.judgment_response(text, [], "pc-mission-reply")}
+      end)
 
-      if attempt == 2 do
-        assert Enum.any?(prompt.messages, fn
-                 %{
-                   role: "application_notice",
-                   blocks: [%{type: "validation_result", status: "failed", detail: detail}]
-                 } ->
-                   detail["message"] =~ "上一次输出无法使用"
-
-                 _message ->
-                   false
-               end)
-      end
-
-      {:ok,
-       %{
-         content: "我直接写正文了。",
-         provider_call_id: "pc-bad-#{attempt}",
-         provider_call_ref: "pc-bad-#{attempt}",
-         provider_run_ref: "prun-mission-bad-#{attempt}",
-         tool_calls: []
-       }}
-    end
-
-    assert {:error, {:native_tool_call_required, "chapter_mission"}, %{provider_call_count: 2}} =
-             ChapterMissionService.derive(inputs(), execution(result_fn), run: fixture_run())
-
-    assert Agent.get(counter, & &1) == 2
+    assert {:ok, judgment} = JudgmentProtocol.request_judgment(provider, %{}, input)
+    assert judgment.action == "reply"
+    assert judgment.narrative == text
+    assert judgment.provider_call_count == 1
+    refute Map.has_key?(judgment, :mission)
   end
 
   test "空 statement 不满足工具契约；合法 statement 在场时仍保留原依据丢弃规则" do
@@ -197,7 +174,7 @@ defmodule NovelApplication.ChapterMissionServiceTest do
     end
 
     assert {:error, :invalid_mission_tool_arguments, %{provider_call_count: 2}} =
-             ChapterMissionService.derive(inputs(), execution(result_fn), run: fixture_run())
+             exercise_mission(execution(result_fn), run: fixture_run())
 
     ok_fn = fn _prompt ->
       {:ok,
@@ -211,20 +188,20 @@ defmodule NovelApplication.ChapterMissionServiceTest do
     end
 
     assert {:ok, mission, %{provider_call_count: 1}} =
-             ChapterMissionService.derive(inputs(), execution(ok_fn), run: fixture_run())
+             exercise_mission(execution(ok_fn), run: fixture_run())
 
     assert mission.must_advance == []
     assert length(mission.dropped) == 1
   end
 
   test "provider 缺席或调用失败诚实返回 error" do
-    assert {:error, :provider_execution_missing, %{provider_call_count: 0}} =
-             ChapterMissionService.derive(inputs(), nil, run: fixture_run())
+    assert {:error, :provider_execution_required} =
+             exercise_mission(nil, run: fixture_run())
 
-    failing = execution(fn _prompt -> {:error, :timeout} end)
+    failing = execution(fn _prompt -> {:error, %{type: :timeout, retryable: false}} end)
 
     assert {:error, _reason, %{provider_call_count: 1}} =
-             ChapterMissionService.derive(inputs(), failing, run: fixture_run())
+             exercise_mission(failing, run: fixture_run())
   end
 
   test "R05: 规划使命保留卷级目标，不把所有大纲请求改成下一批章节" do
@@ -288,7 +265,7 @@ defmodule NovelApplication.ChapterMissionServiceTest do
       end)
 
     assert {:ok, _mission, _meta} =
-             ChapterMissionService.derive(inputs(), provider,
+             exercise_mission(provider,
                run: fixture_run(),
                author_text: author_text,
                source_input_ref: "input:mission-raw-author"
@@ -308,45 +285,40 @@ defmodule NovelApplication.ChapterMissionServiceTest do
     system_text = Projection.system_text(prompt.system)
     material = Enum.find(prompt.messages, &(&1.role == "scope_update"))
     assert system_text =~ "author_reasoning"
-    assert system_text =~ "调用 chapter_mission 工具"
+    assert system_text =~ "chapter_mission"
     assert material.provenance == "application"
     assert [%{type: "scope", content: scope}] = material.blocks
     mission_inputs = scope["operation"]["mission_inputs"]
     assert mission_inputs["mode"] == "prose"
 
-    assert mission_inputs["items"] ==
-             RequestIR.json_value(
-               Enum.map(
-                 inputs().items,
-                 &Map.update!(&1, :group, fn group -> Atom.to_string(group) end)
-               )
-             )
+    assert mission_inputs["chapter"]["chapter_ref"] == "chapter:" <> @chapter_id
 
-    assert Enum.any?(mission_inputs["items"], &(&1["ref"] == "plan:3:chapter_role"))
+    assert Enum.any?(
+             mission_inputs["items"],
+             &(&1["ref"] == "plan:3:chapter_role" and &1["text"] =~ "推进章")
+           )
 
-    assert Enum.map(material.source_refs, & &1.ref) ==
-             inputs() |> ChapterMissionInputs.refs() |> Enum.sort()
+    assert "ledger:information:foreshadow_a" in Enum.map(mission_inputs["items"], & &1["ref"])
+
+    assert Enum.sort(Enum.map(material.base_refs, & &1.ref)) ==
+             Enum.sort(Enum.map(mission_inputs["items"], & &1["ref"]))
 
     refute system_text == author_text
     refute Map.has_key?(scope, "author_words")
   end
 
-  test "缺少真实 run 或明确作者来源时不补造事实，也不调用 Provider" do
-    provider = execution(fn _ -> flunk("缺 run 或作者来源不得调用模型") end)
+  test "真实使命请求缺有效的作者来源，不能调用 Provider" do
+    input = mission_input(:prose, fixture_run(), "续写第三章", "turn-mission")
+    provider = execution(fn _ -> flunk("无作者来源不得调用模型") end)
 
-    assert {:error, :missing_run_envelope, %{provider_call_count: 0}} =
-             ChapterMissionService.derive(inputs(), provider)
+    assert {:error, :invalid_author_input} =
+             JudgmentProtocol.request_judgment(provider, %{}, %{input | source_input_ref: nil})
 
-    assert {:error, :missing_run_envelope, %{provider_call_count: 0}} =
-             ChapterMissionService.derive(inputs(), provider,
-               author_text: "续写第三章",
-               source_input_ref: "input:mission-without-run"
-             )
-
-    assert {:error, :invalid_author_input, %{provider_call_count: 0}} =
-             ChapterMissionService.derive(inputs(), provider,
-               run: fixture_run(),
-               author_text: "续写第三章"
+    assert {:error, :missing_run_envelope} =
+             JudgmentProtocol.request_judgment(
+               provider,
+               %{},
+               put_in(input.options[:plan_run], %{})
              )
   end
 
@@ -354,7 +326,6 @@ defmodule NovelApplication.ChapterMissionServiceTest do
   test "使命请求保留真实前序会话，独立作者原话不重复，成功后可恢复" do
     parent = self()
     {run, transcript} = mission_conversation()
-    run = %{run | goal: %{text: "只补第三章结尾，保留已写正文", version: 2}}
     {:ok, before_ir} = AuthoringTranscript.to_request_ir(transcript)
 
     provider =
@@ -364,7 +335,7 @@ defmodule NovelApplication.ChapterMissionServiceTest do
       end)
 
     assert {:ok, mission, meta} =
-             ChapterMissionService.derive(inputs(), provider,
+             exercise_mission(provider,
                run: run,
                snapshot: %{stage_state: %{judgment_transcript: transcript}}
              )
@@ -382,19 +353,14 @@ defmodule NovelApplication.ChapterMissionServiceTest do
              &(&1.role == "user" and text(&1) == run.goal.text)
            )
 
-    assert Enum.map(prompt.tools, & &1.name) == ["chapter_mission"]
+    assert "chapter_mission" in Enum.map(prompt.tools, & &1.name)
     latest_scope = Enum.find(Enum.reverse(prompt.messages), &(&1.role == "scope_update"))
     assert latest_scope
     assert [%{type: "scope", content: scope}] = latest_scope.blocks
-    assert scope["goal"]["text"] == "只补第三章结尾，保留已写正文"
-    assert scope["goal"]["version"] == 2
-
-    # 目标版本是 canonical scope 的结构化事实；投影文本（provider 实际可读）同源携带。
-    assert latest_scope.versions["goal_version"] == 2
-
-    assert Projection.scope_update_text(latest_scope) =~
-             ~s("goal_version":2)
-
+    assert prompt.run.goal["text"] == run.goal.text
+    assert scope["goal"]["version"] == run.goal.version
+    assert scope["goal"]["source_input_ref"] == run.goal.source_ref
+    assert latest_scope.versions["goal"] == run.goal.version
     assert mission.statement == "本章回收旧账牌。"
     assert meta.provider_call_count == 1
     assert {:ok, ir} = AuthoringTranscript.to_request_ir(meta.judgment_transcript)
@@ -452,7 +418,7 @@ defmodule NovelApplication.ChapterMissionServiceTest do
       end)
 
     assert {:ok, _mission, meta} =
-             ChapterMissionService.derive(inputs(), provider,
+             exercise_mission(provider,
                run: run,
                snapshot: %{stage_state: %{judgment_transcript: transcript}}
              )
@@ -464,8 +430,7 @@ defmodule NovelApplication.ChapterMissionServiceTest do
     feedback =
       Enum.find(second.messages, fn message ->
         Enum.any?(message.blocks, fn block ->
-          block.type == "validation_result" and
-            block.reason_code == "invalid_mission_tool_arguments"
+          block.type == "validation_result" and block.status == "failed"
         end)
       end)
 
@@ -494,14 +459,14 @@ defmodule NovelApplication.ChapterMissionServiceTest do
       end)
 
     assert {:error, :invalid_mission_tool_arguments, invalid_meta} =
-             ChapterMissionService.derive(inputs(), invalid, opts)
+             exercise_mission(invalid, opts)
 
     assert invalid_meta.provider_call_count == 2
     assert {:ok, invalid_ir} = AuthoringTranscript.to_request_ir(invalid_meta.judgment_transcript)
     assert {:ok, []} = RequestIR.pending_call_ids(invalid_ir)
 
-    failed = execution(fn _ -> {:error, :timeout} end)
-    assert {:error, _, failed_meta} = ChapterMissionService.derive(inputs(), failed, opts)
+    failed = execution(fn _ -> {:error, %{type: :timeout, retryable: false}} end)
+    assert {:error, _, failed_meta} = exercise_mission(failed, opts)
     assert failed_meta.provider_call_count == 1
 
     assert Enum.take(failed_meta.judgment_transcript.messages, length(transcript.messages)) ==
@@ -724,37 +689,40 @@ defmodule NovelApplication.ChapterMissionServiceTest do
   end
 
   defp exercise_mission(execution, opts) do
-    case Keyword.fetch!(opts, :kind) do
-      :prose ->
-        ChapterMissionService.derive(inputs(), execution, opts)
+    run = Keyword.fetch!(opts, :run)
+    transcript = get_in(opts, [:snapshot, :stage_state, :judgment_transcript])
+    author = Keyword.get(opts, :author_text, if(transcript, do: "  续写第三章\n", else: "推进第三章。"))
+    source = Keyword.get(opts, :source_input_ref, run.parent_turn_ref)
+    input = mission_input(Keyword.get(opts, :kind, :prose), run, author, source, transcript)
 
-      :planning ->
-        input =
-          NovelApplication.TestAgenticLoopFixtures.planning_mission_input(
-            Keyword.fetch!(opts, :run),
-            Keyword.get(opts, :author_text, "推进第三章。"),
-            Keyword.get(opts, :source_input_ref, "turn-mission"),
-            entries: ledger_entries(),
-            written_progress: %{chapter_seq: 2, volume_seq: 1}
-          )
+    case JudgmentProtocol.request_judgment(execution, %{}, input) do
+      {:ok, %{mission: mission} = judgment} ->
+        {:ok, mission,
+         Map.merge(judgment.mission_meta, %{
+           provider_call_count: judgment.provider_call_count,
+           judgment_transcript: judgment.transcript
+         })}
 
-        case NovelApplication.JudgmentProtocol.request_judgment(execution, %{}, input) do
-          {:ok, judgment} ->
-            {:ok, judgment.mission,
-             Map.merge(
-               judgment.mission_meta,
-               %{
-                 provider_call_count: judgment.provider_call_count,
-                 judgment_transcript: judgment.transcript
-               }
-             )}
+      {:error, {family, reason}, state}
+      when family in [:planning_mission_invalid, :chapter_mission_invalid] ->
+        {:error, reason, state}
 
-          {:error, {:planning_mission_invalid, reason}, state} ->
-            {:error, reason, state}
+      result ->
+        result
+    end
+  end
 
-          error ->
-            error
-        end
+  defp mission_input(kind, run, author, source, transcript \\ nil) do
+    opts = [
+      chapters: [@chapter],
+      entries: ledger_entries(),
+      written_progress: %{chapter_seq: 2, volume_seq: 1},
+      transcript: transcript
+    ]
+
+    case kind do
+      :prose -> TestAgenticLoopFixtures.prose_mission_input(run, author, source, opts)
+      :planning -> TestAgenticLoopFixtures.planning_mission_input(run, author, source, opts)
     end
   end
 
@@ -797,27 +765,34 @@ defmodule NovelApplication.ChapterMissionServiceTest do
   defp text(text) when is_binary(text), do: text
 
   defp fixture_run do
-    %{
-      run_id: "run-mission",
-      work_id: "work-mission",
-      workspace_id: "workspace-mission",
-      session_id: "session-mission",
-      parent_turn_ref: "turn-mission",
-      profile_ref: "judgment_loop_v1",
-      authority_scope: %{production_write: false, allowed_tools: ["plot_outline"]},
-      goal: %{text: "续写第三章", version: 1}
-    }
+    {:ok, run} =
+      AgentRun.new(%{
+        run_id: "run-mission",
+        work_id: "work-mission",
+        workspace_id: "workspace-mission",
+        session_id: "session-mission",
+        origin_frame_ref: "frame-mission",
+        trigger: %{kind: "user_message"},
+        parent_turn_ref: "turn-mission",
+        profile_ref: "judgment_loop_v1",
+        authority_scope: %{
+          production_write: false,
+          draft_chapter_ref: "chapter:" <> @chapter_id,
+          allowed_tools: ["prose_writing", "plot_outline"]
+        },
+        goal: %{text: "续写第三章", version: 1, source_ref: "turn-mission"}
+      })
+
+    run
   end
 
   defp mission_conversation do
-    run = %{run_id: "run-mission", work_id: "work-mission", goal: %{text: "续写第三章"}}
+    run = fixture_run()
+    input = mission_input(:prose, run, "  续写第三章\n", run.parent_turn_ref)
+    {:ok, initial} = JudgmentProtocol.transcript_for_production(input)
 
     transcript =
-      AuthoringTranscript.new(run,
-        base_text: "作者保留采纳权",
-        author_text: "  续写第三章\n",
-        author_turn_ref: "input:mission-conversation"
-      )
+      initial
       |> AuthoringTranscript.append_assistant("先核对已读材料。", [
         RequestIR.tool_call_block("archive_read", %{}, "prior-read")
       ])

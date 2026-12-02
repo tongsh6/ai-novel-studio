@@ -447,7 +447,7 @@ defmodule NovelApplication.DialoguePlanningServiceTest do
              DialoguePlanningService.plan_agent_run(
                %{
                  text: "随便聊聊今天的创作节奏",
-                 profile_ref: "prose_drafting_with_quality_v1",
+                 profile_ref: "ledger_reconciliation_v1",
                  agent_profile: "fact_inventory_v1",
                  workspace_id: "ws-profile-causal",
                  work_id: "work-profile-causal",
@@ -511,7 +511,6 @@ defmodule NovelApplication.DialoguePlanningServiceTest do
     # CP0 已封存的实际入场数值；独立期望不由 AgentRunBudget 反推。
     grants = [
       {:profile_routing, {28, 6, 33, 1, 3}},
-      {:prose_drafting_with_quality, {6, 3, 11, 1, 1}},
       {:judgment_plan, {7, 6, 17, 1, 3}},
       {:tool_confirmation, {4, 1, 15, 0, 3}},
       {:ledger_reconciliation, {4, 4, 6, 1, 1}},

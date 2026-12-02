@@ -88,13 +88,6 @@
       "kind": "prod",
       "class": "watched"
     },
-    "apps/novel_application/lib/novel_application/agent_run_flows/prose_drafting_with_quality.ex": {
-      "lines": 2195,
-      "max_lines": 2190,
-      "scope": "novel_application",
-      "kind": "prod",
-      "class": "watched"
-    },
     "apps/novel_application/lib/novel_application/agent_run_flows/prose_revision_from_findings.ex": {
       "lines": 898,
       "max_lines": 898,

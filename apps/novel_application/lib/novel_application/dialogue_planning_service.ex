@@ -19,7 +19,6 @@ defmodule NovelApplication.DialoguePlanningService do
   alias NovelApplication.AgentRunFlows.FactInventory
   alias NovelApplication.AgentRunFlows.JudgmentPlan
   alias NovelApplication.AgentRunFlows.LedgerReconciliation
-  alias NovelApplication.AgentRunFlows.ProseDraftingWithQuality
   alias NovelApplication.AgentRunFlows.ToolConfirmation
   alias NovelApplication.AgentRunFlows.ToolConfirmationRun
   alias NovelApplication.AgentRunFlows.TurnBinding
@@ -57,10 +56,6 @@ defmodule NovelApplication.DialoguePlanningService do
     "prose_writing"
   ]
   @profile_routing_profile_ref "judgment_loop_v1"
-  @prose_allowed_tools ["prose_writing"]
-  @prose_profile_ref ProseDraftingWithQuality.profile_ref()
-  # B33 CP1：写作判断裁剪选择器（只按真实路由 profile_ref；不含隐藏意图判断）。
-  @write_judgment_profiles [@prose_profile_ref]
   @judgment_plan_profile_ref JudgmentPlan.profile_ref()
   @revision_allowed_tools ["prose_writing"]
   @ledger_reconciliation_profile_ref LedgerReconciliation.profile_ref()
@@ -133,10 +128,9 @@ defmodule NovelApplication.DialoguePlanningService do
     end
   end
 
-  @typedoc "AgentRun profile；user_message 默认进入 conversation_turn，显式 flow 测试可直建特定 profile。"
+  @typedoc "普通作者输入使用主 Agent；显式维护、确认和计划入口使用各自的运行规格。"
   @type profile ::
           :profile_routing
-          | :prose_drafting_with_quality
           | :tool_confirmation
           | :ledger_reconciliation
           | :fact_inventory
@@ -206,9 +200,6 @@ defmodule NovelApplication.DialoguePlanningService do
   # 机械准备（上下文组装）与判断①由 next_step_planner 按循环推进，不排 app 步骤。
   # 计划形状复用 pending_model_plan（与创作 profile"计划待模型产生"同一语义）。
   defp agent_run_agent_plan(run_id, :profile_routing),
-    do: {:ok, pending_model_plan(run_id)}
-
-  defp agent_run_agent_plan(run_id, :prose_drafting_with_quality),
     do: {:ok, pending_model_plan(run_id)}
 
   defp agent_run_agent_plan(run_id, :judgment_plan),
@@ -287,7 +278,7 @@ defmodule NovelApplication.DialoguePlanningService do
     |> maybe_put_fact(:target_revision, map_get(input, :target_revision))
     |> maybe_put_fact(
       :draft_chapter_ref,
-      if(profile in [:profile_routing, :prose_drafting_with_quality],
+      if(profile == :profile_routing,
         do: map_get(input, :draft_chapter_ref)
       )
     )
@@ -354,18 +345,8 @@ defmodule NovelApplication.DialoguePlanningService do
     end
   end
 
-  # ── 判断①循环（ADR-0025：机械准备 → 判断① → reply 终结 / 切能力 profile / 探索回环 / 停等） ──
-  #
-  # 路由语义并入判断①：action=execute/plan + capability 等价旧路由选 profile；
-  # action=reply 回复内联终结（简单对话 2 次调用）；action=await_author 停等作者。
-  # CP5a 内部翼：action=explore 按 explore_request 跑只读检索（ExplorationService，
-  # 0 提供者调用），观察写进 stage_state 回环再判断；回合硬上限后判断不再开放
-  # explore 选项（被迫四选一收束）。
-
-  # 探索配额与计划内联资格由 ExplorationService 同源派生；这里只执行已验证读取。
-  # 判断①能力目录（prompt 目录 + schema enum + 解析校验三处同源；dispatch 表
-  # @judgment_capability_profiles 是按能力分派 profile 的超集，作者可选目录仍以本列表为准）。
-
+  # 普通作者输入始终由同一主 Agent 消费已提交的观察、计划和交付回执。
+  # 只有实际读取产生探索观察。计划、内容生成和正式采纳各自遵循现有的授权边界。
   defp judgment_loop_next_step(run, sequence, snapshot, provider_execution, input) do
     state = judgment_stage_state(snapshot)
 
@@ -375,6 +356,9 @@ defmodule NovelApplication.DialoguePlanningService do
 
       judgment_settled(state) == "awaiting_author" ->
         judgment_terminal(run, sequence, :await_author, "等待作者说明后继续。")
+
+      ProseQualityDelivery.adopted_feedback_outcome(snapshot, run) == :complete ->
+        judgment_terminal(run, sequence, :complete, "作者已采纳本轮候选。", ["author_adopted_candidate"])
 
       judgment_context(state) == nil ->
         judgment_context_next_step(run, sequence, input)
@@ -538,10 +522,10 @@ defmodule NovelApplication.DialoguePlanningService do
     end
   end
 
-  defp judgment_terminal(run, sequence, kind, summary) do
+  defp judgment_terminal(run, sequence, kind, summary, reasons \\ []) do
     decision =
       judgment_mech_decision(run, sequence, "judgment_settle", summary, [
-        "judgment_" <> Atom.to_string(kind)
+        "judgment_" <> Atom.to_string(kind) | reasons
       ])
 
     with {:ok, decision} <- decision do
@@ -765,6 +749,9 @@ defmodule NovelApplication.DialoguePlanningService do
         summary = NovelApplication.ChapterMissionQualification.wait_message(reason)
         {:ok, material_wait(run, sequence, to_string(reason), summary, state)}
 
+      {:error, {:prose_response_timeout, call_id}, state} ->
+        {:ok, await_interrupted_prose(run, sequence, call_id, state)}
+
       {:error, reason, state} when is_map(state) ->
         {:error, reason, state}
 
@@ -875,13 +862,7 @@ defmodule NovelApplication.DialoguePlanningService do
         else: TurnInteractionService.author_input(input, run)
 
     author_text = author_input.text
-    write_judgment? = write_judgment_profile?(run)
-
-    scope =
-      judgment_scope(context,
-        write_judgment?: write_judgment?,
-        source_input_ref: author_input.turn_id
-      )
+    scope = judgment_scope(context, source_input_ref: author_input.turn_id)
 
     materials = context_materials(context, scope)
 
@@ -930,7 +911,7 @@ defmodule NovelApplication.DialoguePlanningService do
       )
       |> restrict_quality_feedback(Keyword.get(opts, :quality_feedback))
 
-    emit_judgment_prompt_diagnostics(protocol_input, write_judgment?)
+    emit_judgment_prompt_diagnostics(protocol_input)
     protocol_input
   end
 
@@ -1025,32 +1006,23 @@ defmodule NovelApplication.DialoguePlanningService do
   defp scope_change_reason(_budget, _explorations), do: "exploration_budget_exhausted"
 
   @doc false
-  # 判断 profile 裁剪选择器（确定性；只按真实路由 profile_ref，不猜作者意图）。
-  @spec write_judgment_profile?(map()) :: boolean()
-  def write_judgment_profile?(run) when is_map(run) do
-    Map.get(run, :profile_ref) in @write_judgment_profiles
-  end
-
-  def write_judgment_profile?(_run), do: false
-
-  @doc false
   def judgment_protocol_input_for_test(input, run, context, explorations),
     do: judgment_protocol_input(input, run, context, explorations)
 
   @doc false
-  def judgment_prompt_diagnostics_for_test(protocol_input, write_judgment?),
-    do: judgment_prompt_diagnostics(protocol_input, write_judgment?)
+  def judgment_prompt_diagnostics_for_test(protocol_input),
+    do: judgment_prompt_diagnostics(protocol_input)
 
-  defp emit_judgment_prompt_diagnostics(protocol_input, write_judgment?) do
+  defp emit_judgment_prompt_diagnostics(protocol_input) do
     LogEmit.emit(
       :judgment,
       :prompt_diagnostics,
       :done,
-      judgment_prompt_diagnostics(protocol_input, write_judgment?)
+      judgment_prompt_diagnostics(protocol_input)
     )
   end
 
-  defp judgment_prompt_diagnostics(protocol_input, write_judgment?) do
+  defp judgment_prompt_diagnostics(protocol_input) do
     request = JudgmentProtocol.request_for_production(protocol_input)
     content = canonical_request_text(request.messages)
 
@@ -1058,8 +1030,7 @@ defmodule NovelApplication.DialoguePlanningService do
       prompt_chars: String.length(content),
       prompt_tokens: div(String.length(content), 4),
       selected_sections:
-        Enum.uniq(protocol_input.rendered_context_sections ++ ["operations", "contracts"]),
-      cropped: write_judgment?
+        Enum.uniq(protocol_input.rendered_context_sections ++ ["operations", "contracts"])
     }
   end
 
@@ -1208,10 +1179,7 @@ defmodule NovelApplication.DialoguePlanningService do
            )
          ],
          stage_state: %{pending_artifact_request: judgment, pending_artifact_tool: tool},
-         run_patch: %{
-           authority_scope:
-             Map.put(run.authority_scope, :allowed_tools, Enum.uniq(["judgment", tool]))
-         },
+         run_patch: %{allowed_tools: Enum.uniq(["judgment", tool])},
          provider_call_count: judgment.provider_call_count,
          progress_signature:
            "#{run.run_id}:pending:#{judgment.pending_artifact_ref || judgment.adopted_content_ref}"
@@ -1527,7 +1495,7 @@ defmodule NovelApplication.DialoguePlanningService do
     feedback =
       ProseQualityDelivery.feedback_stage(
         turn_result,
-        native.task,
+        native,
         run,
         snapshot.stage_state[:quality_feedback]
       )
@@ -1579,21 +1547,60 @@ defmodule NovelApplication.DialoguePlanningService do
   end
 
   defp material_wait(run, sequence, reason, summary, state) do
+    wait_step(run, sequence, state, %{
+      kind: "material",
+      label: "等待确认创作材料",
+      summary: summary,
+      reasons: [reason],
+      observations: []
+    })
+  end
+
+  defp await_interrupted_prose(run, sequence, call_id, state) do
+    summary = "正文写作调用超时，本次未生成草稿。可以缩小范围后继续。"
+
+    observation =
+      judgment_observation(
+        run,
+        sequence,
+        summary,
+        call_id,
+        %{
+          stage: :provider_response_interrupted,
+          tool_name: "prose_writing",
+          tool_executed: false
+        },
+        "interrupted_prose"
+      )
+
+    wait_step(run, sequence, state, %{
+      kind: "writer_timeout",
+      label: "等待作者调整正文范围",
+      summary: summary,
+      reasons: ["writer_timeout", "writer_timeout_retry_recommended"],
+      observations: [observation]
+    })
+  end
+
+  defp wait_step(run, sequence, state, facts) do
+    refs = Enum.map(facts.observations, & &1.observation_id)
+
     {:ok, wait} =
       AgentNextStepDecision.new(%{
-        decision_id: "and_#{run.run_id}_#{sequence}_material",
+        decision_id: "and_#{run.run_id}_#{sequence}_#{facts.kind}",
         run_ref: run.run_id,
         sequence: sequence,
         decision_type: :await_author,
-        summary: summary,
-        reason_codes: [reason]
+        summary: facts.summary,
+        reason_codes: facts.reasons,
+        observation_refs: refs
       })
 
-    step = judgment_agent_step(run, sequence, "等待确认创作材料")
+    step = judgment_agent_step(run, sequence, facts.label)
 
     %{
-      step: %{step | status: :skipped, failure_ref: reason},
-      observations: [],
+      step: %{step | status: :skipped, failure_ref: hd(facts.reasons), observation_refs: refs},
+      observations: facts.observations,
       artifact_refs: [],
       tool_call_count: 0,
       provider_call_count: state.provider_call_count,
@@ -2118,7 +2125,6 @@ defmodule NovelApplication.DialoguePlanningService do
 
   @doc "判断阶段必要的身份、状态与可操作坐标；作品正文与目录由实际探索提供。"
   def judgment_scope(%DialogueContext{} = context, opts \\ []) do
-    write? = Keyword.get(opts, :write_judgment?, false)
     facts = put_scope_fact(%{}, :work, supplied_work(context))
 
     coverage = %{
@@ -2128,40 +2134,36 @@ defmodule NovelApplication.DialoguePlanningService do
       characters: %{status: "not_read"},
       chapter_prose: %{status: "not_read"},
       behavior: %{
-        status: if(write?, do: "not_read", else: scope_source_status(context, :behavior))
+        status: scope_source_status(context, :behavior)
       },
       interaction: %{
-        status: if(write?, do: "not_read", else: scope_source_status(context, :interaction))
+        status: scope_source_status(context, :interaction)
       }
     }
 
     derived =
-      if write? do
-        %{}
-      else
-        %{provenance: "application", derived: true}
-        |> put_scope_fact(
-          :open_behavior_summary,
-          if(source_read?(context, :behavior), do: context.open_behavior_summary)
+      %{provenance: "application", derived: true}
+      |> put_scope_fact(
+        :open_behavior_summary,
+        if(source_read?(context, :behavior), do: context.open_behavior_summary)
+      )
+      |> put_scope_fact(
+        :interaction_state,
+        if(source_read?(context, :interaction),
+          do:
+            TurnInteractionService.context_payload(
+              context.interaction_state,
+              Keyword.get(opts, :source_input_ref)
+            )
         )
-        |> put_scope_fact(
-          :interaction_state,
-          if(source_read?(context, :interaction),
-            do:
-              TurnInteractionService.context_payload(
-                context.interaction_state,
-                Keyword.get(opts, :source_input_ref)
-              )
-          )
-        )
-      end
+      )
 
     %{
       work_id: context.work_id,
       facts: facts,
       context: derived,
       coverage: coverage,
-      omissions: scope_omissions(context, write?)
+      omissions: scope_omissions(context)
     }
   end
 
@@ -2223,16 +2225,10 @@ defmodule NovelApplication.DialoguePlanningService do
     end
   end
 
-  defp scope_omissions(context, write?) do
-    supplied_sources = if write?, do: ["work"], else: ["work", "behavior", "interaction"]
-
-    notes =
-      context.omission_notes
-      |> Enum.filter(&(&1.source in supplied_sources))
-      |> Enum.map(&Map.from_struct/1)
-
-    profile = if write?, do: [%{source: "interaction", reason: "profile_not_supplied"}], else: []
-    notes ++ profile
+  defp scope_omissions(context) do
+    context.omission_notes
+    |> Enum.filter(&(&1.source in ["work", "behavior", "interaction"]))
+    |> Enum.map(&Map.from_struct/1)
   end
 
   defp emit_judgment_decided(snapshot, judgment) do
@@ -2381,29 +2377,6 @@ defmodule NovelApplication.DialoguePlanningService do
     observation
   end
 
-  defp prose_drafting_next_step_planner(context, context_fetcher, provider_execution, input) do
-    ProseDraftingWithQuality.next_step_planner(%{
-      author_input: Map.take(input, [:text, :interaction_store]),
-      context: context,
-      context_fetcher:
-        context_fetcher_or_default(map_get(input, :context_fetcher) || context_fetcher),
-      provider_execution: provider_execution,
-      planner_provider_execution: map_get(input, :planner_provider_execution),
-      quality_provider_execution: map_get(input, :quality_provider_execution),
-      trace_persister: map_get(input, :trace_persister),
-      memory_recorder: map_get(input, :memory_recorder),
-      chapter_prose_reader: map_get(input, :chapter_prose_reader),
-      chapter_index_reader: map_get(input, :chapter_index_reader),
-      chapter_summary_reader: map_get(input, :chapter_summary_reader),
-      character_reader: map_get(input, :character_reader),
-      assumption_reader: map_get(input, :assumption_reader),
-      # WR01/WR01b：写前推理的账面/进度读端口与暂定使命写端口（测试可注入，生产走 persistence）。
-      ledger_reader: map_get(input, :ledger_reader),
-      written_progress_reader: map_get(input, :written_progress_reader),
-      chapter_mission_writer: map_get(input, :chapter_mission_writer)
-    })
-  end
-
   defp agent_next_step_planner(
          :profile_routing,
          _text,
@@ -2415,17 +2388,6 @@ defmodule NovelApplication.DialoguePlanningService do
     fn run, sequence, snapshot ->
       judgment_loop_next_step(run, sequence, snapshot, provider_execution, input)
     end
-  end
-
-  defp agent_next_step_planner(
-         :prose_drafting_with_quality,
-         _text,
-         context,
-         context_fetcher,
-         provider_execution,
-         input
-       ) do
-    prose_drafting_next_step_planner(context, context_fetcher, provider_execution, input)
   end
 
   defp agent_next_step_planner(
@@ -2519,14 +2481,12 @@ defmodule NovelApplication.DialoguePlanningService do
        do: nil
 
   defp profile_ref(:profile_routing), do: @profile_routing_profile_ref
-  defp profile_ref(:prose_drafting_with_quality), do: @prose_profile_ref
   defp profile_ref(:judgment_plan), do: @judgment_plan_profile_ref
   defp profile_ref(:tool_confirmation), do: @tool_confirmation_profile_ref
   defp profile_ref(:ledger_reconciliation), do: @ledger_reconciliation_profile_ref
   defp profile_ref(:fact_inventory), do: @fact_inventory_profile_ref
 
   defp allowed_tools(:profile_routing), do: @profile_routing_allowed_tools
-  defp allowed_tools(:prose_drafting_with_quality), do: @prose_allowed_tools
 
   defp allowed_tools(:judgment_plan),
     do:

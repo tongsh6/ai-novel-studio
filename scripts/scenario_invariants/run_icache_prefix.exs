@@ -25,13 +25,13 @@ defmodule ICachePrefixDriver do
   alias NovelApplication.{
     AgenticPlanDraftPlanner,
     AuthoringTaskBuilder,
-    ChapterMissionService,
+    AgentRunFlows.ChapterMissionStep,
     DialoguePlanningService,
     JudgmentProtocol
   }
 
-  alias NovelCommon.Contracts.{CreativeRequest, QualityEvaluationRequest}
-  alias NovelDomain.{AgentRun, ChapterMissionInputs, DialogueContext}
+  alias NovelCommon.Contracts.{CreativeRequest, ProviderOutput, QualityEvaluationRequest}
+  alias NovelDomain.{AgentRun, DialogueContext}
   alias NovelAgent.ProseQualityEvaluator
 
   @chapter_titles [
@@ -164,10 +164,13 @@ defmodule ICachePrefixDriver do
     revision_reason_a = "质量复核发现第01章段落节奏偏慢，需要补一个推进步骤。"
     revision_reason_b = "执行观察显示上下文读取完成但缺少质量复核步骤，需要补足。"
 
-    mission_a = mission_inputs(3, "第03章：巡检收网", "伏笔：旧账牌")
-    mission_b = mission_inputs(4, "第04章：霓虹地牢试炼", "伏笔：断链标记")
-    mission_run_a = agent_run("run_icache_mission_a", "把这一章写得更紧凑", 1)
-    mission_run_b = agent_run("run_icache_mission_b", "保持文风继续推进", 1)
+    mission_a = mission_ir(3, "第03章：巡检收网", "伏笔：旧账牌", "把这一章写得更紧凑")
+    mission_b = mission_ir(4, "第04章：霓虹地牢试炼", "伏笔：断链标记", "保持文风继续推进")
+    {main, _} = judgment_consecutive_irs()
+
+    unless mission_a.system == main.system and mission_b.system == main.system do
+      raise "I-CACHE chapter mission must use the main Agent System"
+    end
 
     draft_a = draft_ir(run_a, snapshot_a)
     draft_b = draft_ir(run_b, snapshot_b)
@@ -207,10 +210,10 @@ defmodule ICachePrefixDriver do
       shared_prefix_row(
         "chapter_mission",
         "cross_run",
-        mission_ir(mission_a, mission_run_a, "把这一章写得更紧凑", "author-icache-mission-one"),
-        mission_ir(mission_b, mission_run_b, "保持文风继续推进", "author-icache-mission-two"),
-        "把这一章写得更紧凑",
-        ["- must_avoid：0 到 3 条，后续章计划信息的保密与全书进度守则优先，basis_ref 同上。"],
+        mission_a,
+        mission_b,
+        "【应用数据 · scope_update",
+        ["依据真实 mission_inputs 推导", "所有动作均须经系统门禁放行。"],
         true
       )
     ]
@@ -430,30 +433,101 @@ defmodule ICachePrefixDriver do
     )
   end
 
-  defp mission_ir(inputs, run, author_text, source_input_ref) do
-    basis_ref = inputs |> ChapterMissionInputs.refs() |> Enum.sort() |> List.first()
+  defp mission_ir(seq, title, label, author_text) do
+    source = "author-icache-mission-#{seq}"
+    id = "icache_chapter_#{seq}"
+    chapter_ref = "chapter:#{id}"
 
-    arguments = %{
-      "author_reasoning" => "受控最小使命：只使用材料中已列出的依据。",
+    run =
+      agent_run("run_icache_mission_#{seq}", author_text, 1,
+        parent_turn_ref: source,
+        profile_ref: "judgment_loop_v1",
+        trigger: %{kind: "user_message"},
+        goal: %{text: author_text, version: 1, source_ref: source},
+        authority_scope: %{
+          production_write: false,
+          allowed_tools: ["judgment", "prose_writing"],
+          draft_chapter_ref: chapter_ref
+        }
+      )
+
+    chapter = %{
+      id: id,
+      seq: seq,
+      title: title,
+      has_prose: false,
+      plan_direction: %{"chapter_role" => "推进章", "plot_progress" => "推进当前卷主线"}
+    }
+
+    entry = %{
+      ledger: "information",
+      subject_ref: "foreshadow_#{seq}",
+      subject_label: label,
+      status: "HIDDEN",
+      payload: %{"planned_reveal" => %{"kind" => "chapter", "seq" => seq - 1}}
+    }
+
+    context = %{dialogue_context(nil) | structured_chapters: [chapter]}
+
+    spec = %{
+      context_fetcher: fn _, _, _ -> {:ok, context} end,
+      character_reader: fn _ -> [] end,
+      ledger_reader: fn _ -> [entry] end,
+      written_progress_reader: fn _ -> %{chapter_seq: seq - 1, volume_seq: 1} end
+    }
+
+    {:ok, %{mission: nil} = draft} = ChapterMissionStep.prepare_draft(run, spec, nil, nil, source)
+    refs = ChapterMissionStep.scope_refs(draft)
+
+    input = %{
+      author_text: author_text,
+      source_input_ref: source,
+      scope: DialoguePlanningService.judgment_scope(context),
+      supplied_context_refs: dialogue_refs(context) ++ refs,
+      options: [
+        plan_run: run,
+        capabilities: ["prose_writing"],
+        chapter_draft: draft,
+        chapter_draft_spec: spec
+      ]
+    }
+
+    basis_ref = "ledger:information:foreshadow_#{seq}"
+
+    args = %{
+      "author_reasoning" => "根据已供给的伏笔推导使命。",
       "statement" => "按材料推进本章。",
       "must_advance" => [%{"text" => "推进当前已列出的伏笔。", "basis_ref" => basis_ref}],
       "must_avoid" => [],
       "confidence" => 0.5
     }
 
-    capture_entry_ir(
-      run.run_id,
-      fn execution ->
-        ChapterMissionService.derive(inputs, execution,
-          run: run,
-          author_text: author_text,
-          source_input_ref: source_input_ref,
-          kind: :prose
-        )
-      end,
-      "chapter_mission",
-      arguments
-    )
+    ir =
+      capture_entry_ir(
+        run.run_id,
+        fn execution ->
+          {:ok, %{action: "derive_chapter_mission", mission: mission}} =
+            JudgmentProtocol.request_judgment(execution, %{}, input)
+
+          unless Enum.any?(mission.must_advance, &(&1["basis_ref"] == basis_ref)),
+            do: raise("I-CACHE mission material missing")
+        end,
+        "chapter_mission",
+        args
+      )
+
+    names = Enum.map(ir.tools, & &1.name)
+
+    unless "chapter_mission" in names and "planning_mission" not in names and
+             "prose_writing" not in names and
+             Enum.all?(
+               [chapter_ref, title, label, author_text],
+               &String.contains?(ir_text(ir), &1)
+             ) do
+      raise "I-CACHE chapter mission source or authorized tools differ"
+    end
+
+    ir
   end
 
   defp capture_entry_ir(label, entry, tool_name, arguments) do
@@ -464,12 +538,22 @@ defmodule ICachePrefixDriver do
       result_fn: fn %RequestIR{} = ir ->
         send(parent, {ref, ir})
 
+        calls = [%{id: "#{label}-capture", name: tool_name, arguments: arguments}]
+
+        {:ok, output} =
+          ProviderOutput.new(%{
+            provider_run_ref: "#{label}-provider",
+            provider_call_ref: "#{label}-request",
+            status: :ok,
+            output_type: :text,
+            content: %{text: "", tool_calls: calls}
+          })
+
         {:ok,
          %{
            content: "",
-           tool_calls: [
-             %{id: "#{label}-capture", name: tool_name, arguments: arguments}
-           ]
+           tool_calls: calls,
+           provider_output: output
          }}
       end
     }
@@ -765,7 +849,6 @@ defmodule ICachePrefixDriver do
 
   defp native_tool_choice("writer"), do: "submit_tentative_artifact"
   defp native_tool_choice("evaluator"), do: "report_quality_findings"
-  defp native_tool_choice("chapter_mission"), do: "chapter_mission"
   defp native_tool_choice(_call_site), do: "auto"
 
   defp marker_offset!(text, marker, call_site) do
@@ -806,7 +889,7 @@ defmodule ICachePrefixDriver do
         session_id: "session_icache_prefix",
         parent_turn_ref: "turn_icache_prefix",
         origin_frame_ref: "frame_icache_prefix",
-        profile_ref: "prose_drafting_with_quality_v1",
+        profile_ref: "judgment_plan_v1",
         goal: %{text: goal_text, version: goal_version},
         authority_scope: %{production_write: false, allowed_tools: ["prose_writing"]}
       })
@@ -844,26 +927,6 @@ defmodule ICachePrefixDriver do
         }
       ]
     }
-  end
-
-  defp mission_inputs(seq, title, subject_label) do
-    ChapterMissionInputs.build(%{
-      chapter: %{
-        seq: seq,
-        title: title,
-        plan_direction: %{"chapter_role" => "推进章", "plot_progress" => "推进当前卷主线"}
-      },
-      entries: [
-        %{
-          ledger: "information",
-          subject_ref: "foreshadow_#{seq}",
-          subject_label: subject_label,
-          status: "HIDDEN",
-          payload: %{"planned_reveal" => %{"kind" => "chapter", "seq" => seq - 1}}
-        }
-      ],
-      written_progress: %{chapter_seq: seq - 1, volume_seq: 1}
-    })
   end
 
   defp dialogue_context(conversation_summary) do

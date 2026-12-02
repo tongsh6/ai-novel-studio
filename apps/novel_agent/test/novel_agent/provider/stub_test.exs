@@ -184,7 +184,7 @@ defmodule NovelAgent.Provider.StubTest do
         [
           TestRequestIR.scope(%{
             goal: %{text: "继续写作"},
-            operation: %{profile_ref: "prose_drafting_with_quality_v1"}
+            operation: %{profile_ref: "judgment_plan_v1"}
           })
         ],
         tools:
@@ -217,7 +217,7 @@ defmodule NovelAgent.Provider.StubTest do
 
       scope = %{
         goal: %{text: "按当前使命生成章节正文", version: 2},
-        operation: %{profile_ref: "prose_drafting_with_quality_v1"}
+        operation: %{profile_ref: "judgment_plan_v1"}
       }
 
       assert {:ok, result} =

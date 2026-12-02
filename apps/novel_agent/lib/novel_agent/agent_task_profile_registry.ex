@@ -25,16 +25,6 @@ defmodule NovelAgent.AgentTaskProfileRegistry do
     durable_eligible: false
   }
 
-  @prose_drafting_profile %{
-    profile_id: "prose_drafting_with_quality_v1",
-    allowed_tools: ["prose_writing"],
-    required_observations: [],
-    completion_conditions: ["tentative_prose_fragment_created", "quality_review_recorded"],
-    pause_conditions: ["target_work_missing", "run_budget_exhausted", "no_progress"],
-    run_policy_ref: "bounded_small_v1",
-    durable_eligible: false
-  }
-
   # 非采纳工具确认子运行（VS-00L §16.14）：只执行源动作已授权的创作能力，
   # 不继承源 run 的剩余预算；实际范围仍由本次操作 authority_scope 给出。
   @tool_confirmation_profile %{
@@ -99,7 +89,6 @@ defmodule NovelAgent.AgentTaskProfileRegistry do
   @spec get(String.t()) :: map() | nil
   def get("judgment_loop_v1"), do: @judgment_loop_profile
   def get("judgment_plan_v1"), do: @judgment_plan_profile
-  def get("prose_drafting_with_quality_v1"), do: @prose_drafting_profile
   def get("tool_confirmation_v1"), do: @tool_confirmation_profile
   def get("ledger_reconciliation_v1"), do: @ledger_reconciliation_profile
   def get("fact_inventory_v1"), do: @fact_inventory_profile
