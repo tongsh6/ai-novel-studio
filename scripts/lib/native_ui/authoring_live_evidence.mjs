@@ -1090,7 +1090,7 @@ export function verifyMissionBatch(dir) {
   if (config.scenario_id === "wr02-planning-mission-before-outline") {
     const items = artifacts[0].payload?.items ?? [];
     checks.outline_exactly_next_three = items.length === 3 && items.every((item, index) =>
-      typeof item.title === "string" && new RegExp(`^第0?${index + 4}章[：:]`).test(item.title) &&
+      typeof item.title === "string" && Number(item.title.match(/^第(0?[456])章[：:]/)?.[1]) === index + 4 &&
       item.chapter_ref == null && nonBlank(item.body));
   }
   const report = { ok: Object.values(checks).every(value => value === true), scenario_id: config.scenario_id,
