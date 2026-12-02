@@ -87,7 +87,7 @@ defmodule NovelApplication.AgentRunFormalTraceCommitTest do
        c do
     Repo.query!("""
     CREATE TEMP TRIGGER rp10_reject_writer_trace BEFORE INSERT ON decision_traces
-    WHEN NEW.turn_id LIKE '%:agent:2'
+    WHEN NEW.turn_id LIKE '%:agent:3'
     BEGIN SELECT RAISE(ABORT, 'RP10 trace failure'); END
     """)
 
@@ -362,8 +362,41 @@ defmodule NovelApplication.AgentRunFormalTraceCommitTest do
     )
   end
 
-  defp provider_result(_ir, _params, ctx) do
-    args = %{
+  defp provider_result(ir, _params, ctx) do
+    {id, name, args} =
+      case NovelCommon.RequestIR.visible_observations(ir) do
+        [] ->
+          {"rp10-roster", "judgment_decision",
+           %{
+             "action" => "explore",
+             "explore_request" => %{"tool" => "archive_read", "query" => "characters"}
+           }}
+
+        [
+          %{
+            coverage: %{"kind" => "directory"},
+            content: %{"facts" => %{"characters" => [%{"name" => "林烬"}]}}
+          }
+        ] ->
+          {"rp10-design", "character_design", character_args()}
+      end
+
+    calls = [
+      %{
+        "id" => id,
+        "name" => name,
+        "arguments" => args,
+        "raw_arguments" => Jason.encode!(args)
+      }
+    ]
+
+    AdapterExecution.materialize_result({:ok, Result.new("", nil, tool_calls: calls)}, ctx,
+      initial_events: AdapterExecution.initial_events(ctx)
+    )
+  end
+
+  defp character_args do
+    %{
       "items" => [
         %{
           "item_id" => "antagonist",
@@ -373,19 +406,6 @@ defmodule NovelApplication.AgentRunFormalTraceCommitTest do
         }
       ]
     }
-
-    calls = [
-      %{
-        "id" => "rp10-design",
-        "name" => "submit_tentative_artifact",
-        "arguments" => args,
-        "raw_arguments" => Jason.encode!(args)
-      }
-    ]
-
-    AdapterExecution.materialize_result({:ok, Result.new("", nil, tool_calls: calls)}, ctx,
-      initial_events: AdapterExecution.initial_events(ctx)
-    )
   end
 
   defp execute(c, failure) do
@@ -409,22 +429,21 @@ defmodule NovelApplication.AgentRunFormalTraceCommitTest do
         purpose: :conversation
       )
 
-    spec =
-      DialoguePlanningService.run_spec_for_profile(
-        :character_design_with_context,
-        %{
-          text: "请先读取角色阵容，再设计一个与主角形成镜像冲突的主要反派。",
-          workspace_id: c.work.id,
-          work_id: c.work.id,
-          session_id: c.session.id,
-          turn_id: source,
-          trigger: %{kind: "user_message"},
-          interaction_store: store,
-          trace_persister: WorkspaceContext.trace_persister()
-        },
-        nil,
-        dependency
-      )
+    assert {:ok, spec} =
+             DialoguePlanningService.plan_agent_run(
+               %{
+                 text: "请先读取角色阵容，再设计一个与主角形成镜像冲突的主要反派。",
+                 workspace_id: c.work.id,
+                 work_id: c.work.id,
+                 session_id: c.session.id,
+                 turn_id: source,
+                 trigger: %{kind: "user_message"},
+                 interaction_store: store,
+                 trace_persister: WorkspaceContext.trace_persister()
+               },
+               WorkspaceContext.context_fetcher_with_query(),
+               dependency
+             )
 
     {:ok, rid} =
       AgentRunService.start_bounded(spec.run_attrs,
@@ -435,7 +454,7 @@ defmodule NovelApplication.AgentRunFormalTraceCommitTest do
       )
 
     NovelApplication.TestAgentRunCleanup.register_run(rid)
-    {await_terminal(rid, System.monotonic_time(:millisecond) + 10_000), source <> ":agent:2"}
+    {await_terminal(rid, System.monotonic_time(:millisecond) + 10_000), source <> ":agent:3"}
   end
 
   defp await_terminal(rid, deadline) do
@@ -466,15 +485,24 @@ defmodule NovelApplication.AgentRunFormalTraceCommitTest do
       )
 
   defp assert_physical_facts(c, run) do
-    assert length(ProviderRunLog.list_runs(run.id)) == 1
-    assert ProviderRunLog.budget_usage(run.id) == %{consumed: 1, reserved: 0}
+    assert run.profile_ref == "judgment_loop_v1"
+    assert length(ProviderRunLog.list_runs(run.id)) == 2
+    assert ProviderRunLog.budget_usage(run.id) == %{consumed: 2, reserved: 0}
 
     assert Repo.aggregate(
              from(m in Mutation, where: m.target_scope == ^("work:" <> c.work.id)),
              :count
            ) == 0
 
-    assert [_] = result_rows(c, run.parent_turn_ref <> ":agent:1")
-    assert [_] = trace_rows(c, run.parent_turn_ref <> ":agent:1")
+    assert [observation] =
+             Enum.filter(AgentRunLog.list_events(run.id), fn event ->
+               event.event_type == "exploration_observed" and
+                 event.visibility == "author" and event.payload["tool"] == "archive_read"
+             end)
+
+    assert observation.payload["query"] == "characters"
+    assert observation.payload["coverage"]["work_id"] == c.work.id
+    assert [%{"name" => "林烬"}] = observation.payload["facts"]["characters"]
+    assert is_binary(observation.payload["observation_ref"])
   end
 end
