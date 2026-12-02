@@ -276,7 +276,7 @@ defmodule NovelAgent.Provider.HTTPTest do
     end
   end
 
-  defp run_sse(url, decoder, token, source, log, sink \\ fn _ -> :ok end) do
+  defp run_sse(url, decoder, token, source, log, sink \\ fn _ -> :ok end, timeout \\ 30_000) do
     ctx = %{
       provider_name: :openai,
       model_name: "fixture",
@@ -290,11 +290,11 @@ defmodule NovelAgent.Provider.HTTPTest do
 
     SSEStream.execute(
       %{
-        state: %{model: "fixture", log_fn: log, eventsource_fn: source},
+        state: %{model: "fixture", log_fn: log, eventsource_fn: source, timeout: timeout},
         ctx: ctx,
         body: %{"messages" => [%{"role" => "user", "content" => "原请求"}], "stream" => true},
         url: url,
-        request_opts: [receive_timeout: 30_000],
+        request_opts: [receive_timeout: timeout],
         provider: "openai",
         label: "fixture",
         log_vendor: "openai"
@@ -343,6 +343,127 @@ defmodule NovelAgent.Provider.HTTPTest do
 
     assert ProviderRun.retry_evidence(facts.error, facts.events) ==
              {"connection_not_established", "connection_refused"}
+  end
+
+  for {decoder, label} <- [
+        {ChatDecoder, "Chat"},
+        {ResponsesDecoder, "Responses"},
+        {AnthropicDecoder, "Anthropic"}
+      ] do
+    @tag :interrupted_tool
+    test "#{label} 真实 HTTP 静默超时只归因已观察的原生调用身份" do
+      decoder = unquote(decoder)
+      frame = tool_start_frame(decoder, 0, "wire-call-1", "prose_writing")
+      server = silent_server(frame)
+      owner = self()
+
+      try do
+        assert {:error, facts} =
+                 run_sse(
+                   server.url,
+                   decoder,
+                   nil,
+                   nil,
+                   fn _, _, _, result, _ -> send(owner, {:wire_log, result}) end,
+                   fn _ -> :ok end,
+                   300
+                 )
+
+        assert facts.provider_run.status == :failed
+        assert facts.output.status == :error
+        assert facts.error.type == :timeout
+
+        assert facts.error.details.observed_tool_call == %{
+                 id: "wire-call-1",
+                 name: "prose_writing"
+               }
+
+        assert_receive {:wire_log, {:error, _, attrs}}
+
+        assert attrs.resp_body.diagnostics.observed_tool_call ==
+                 facts.error.details.observed_tool_call
+
+        assert facts.output.output_type == :empty
+        refute Map.has_key?(facts.output.content, :tool_calls)
+        assert is_nil(ProviderRun.retry_evidence(facts.error, facts.events))
+      after
+        stop_server(server)
+      end
+    end
+
+    @tag :interrupted_tool
+    test "#{label} 超时保留其他能力真实身份，缺少唯一可信身份则不归因" do
+      decoder = unquote(decoder)
+      read = tool_start_frame(decoder, 0, "call-r", "chapter_read")
+      other = tool_start_frame(decoder, 1, "call-w", "prose_writing")
+      conflict = tool_start_frame(decoder, 0, "call-x", "prose_writing")
+
+      for {frames, expected} <- [
+            {[read], %{id: "call-r", name: "chapter_read"}},
+            {[], nil},
+            {[tool_start_frame(decoder, 0, nil, "prose_writing")], nil},
+            {[tool_start_frame(decoder, 0, "call", nil)], nil},
+            {[read, other], nil},
+            {[read, conflict], nil},
+            {[read, "data: bad\n\n"], nil},
+            {[String.trim_trailing(read)], nil}
+          ] do
+        source = fn _, _, _, on_data ->
+          Enum.each(frames, on_data)
+          {:error, :timeout, 0, "transport timeout"}
+        end
+
+        assert {:error, facts} = run_sse("unused", decoder, nil, source, nil)
+        assert facts.error.details[:observed_tool_call] == expected
+        assert facts.output.status == :error
+      end
+    end
+  end
+
+  defp tool_start_frame(decoder, index, id, name) do
+    event =
+      case decoder do
+        ChatDecoder ->
+          %{
+            choices: [
+              %{
+                index: 0,
+                delta: %{
+                  tool_calls: [
+                    %{
+                      index: index,
+                      id: id,
+                      type: "function",
+                      function: %{name: name, arguments: "{private"}
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+
+        ResponsesDecoder ->
+          %{
+            type: "response.output_item.added",
+            output_index: index,
+            item: %{
+              type: "function_call",
+              id: "item-#{index}",
+              call_id: id,
+              name: name,
+              arguments: ""
+            }
+          }
+
+        AnthropicDecoder ->
+          %{
+            type: "content_block_start",
+            index: index,
+            content_block: %{type: "tool_use", id: id, name: name, input: %{}}
+          }
+      end
+
+    "data: #{Jason.encode!(event)}\n\n"
   end
 
   test "failed transport retains observed usage while timeout diagnostics stay separate" do

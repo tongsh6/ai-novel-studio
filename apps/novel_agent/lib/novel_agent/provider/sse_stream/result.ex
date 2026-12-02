@@ -75,7 +75,7 @@ defmodule NovelAgent.Provider.SSEStream.Result do
 
       Map.get(acc, :deadline_exceeded?, false) ->
         provider_result =
-          timeout_error(opts, acc, :deadline, duration, timeouts)
+          timeout_error(opts, acc, finalized, :deadline, duration, timeouts)
           |> with_observed_usage(usage)
           |> with_termination(termination)
 
@@ -187,13 +187,13 @@ defmodule NovelAgent.Provider.SSEStream.Result do
   # deadline 分支。诊断必须区分"从未出字"与"出字后中断"。
   defp provider_result(
          opts,
-         _decoder,
+         {_decoder, finalized},
          acc,
          {:error, :timeout, _status, _message},
          duration,
          timeouts
        ) do
-    timeout_error(opts, acc, timeout_kind(acc), duration, timeouts)
+    timeout_error(opts, acc, finalized, timeout_kind(acc), duration, timeouts)
   end
 
   defp provider_result(
@@ -345,8 +345,8 @@ defmodule NovelAgent.Provider.SSEStream.Result do
 
   # ── 超时诊断 ───────────────────────────────────────────────────────────────
 
-  defp timeout_error(opts, acc, kind, duration, timeouts) do
-    details = diagnostics(acc, kind, duration, timeouts)
+  defp timeout_error(opts, acc, finalized, kind, duration, timeouts) do
+    details = diagnostics(acc, kind, duration, timeouts) |> put_observed_tool_call(acc, finalized)
     message = timeout_message(opts, acc, kind, timeouts)
 
     result = error_result(opts, :timeout, message, 0, %{}, duration, details)
@@ -358,6 +358,24 @@ defmodule NovelAgent.Provider.SSEStream.Result do
           {:error, error, %{attrs | resp_body: %{source: "event_stream", diagnostics: details}}}
     }
   end
+
+  # 仅记录中断前真实帧已给出的唯一身份。工具参数和未完成的响应不具备执行资格。
+  defp put_observed_tool_call(
+         details,
+         %{parse_error?: false, decoder_state: %{error: nil}},
+         %{
+           native_group_error: nil,
+           termination: %{event: nil},
+           tool_calls: [%{"id" => id, "name" => name}]
+         }
+       )
+       when is_binary(id) and is_binary(name) do
+    if String.trim(id) != "" and String.trim(name) != "",
+      do: Map.put(details, :observed_tool_call, %{id: id, name: name}),
+      else: details
+  end
+
+  defp put_observed_tool_call(details, _acc, _finalized), do: details
 
   defp timeout_kind(acc) do
     if acc.ttft_ms == nil and acc.accumulated_content_length == 0,
