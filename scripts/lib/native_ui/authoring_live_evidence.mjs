@@ -16,6 +16,7 @@ import { assistantCalls, sourceMissionEvents, sourceMissionNarrativeContext, val
 import { canonicalRequestBindingsForProviderCall, readProviderRuns, scopeForProviderCall } from "./authoring_call_evidence.mjs";
 import { actionLabelsFor, locatePendingItem, locateScopedButton, selectPendingAction, writerArtifactMatch } from "./authoring_pending_evidence.mjs";
 import { chapterSummaryRepairEvidence, summaryCompletionReadOnlyEvidence } from "./chapter_summary_maintenance_evidence.mjs";
+import { bodyToolNames } from "./authoring_scenario_evidence.mjs";
 import { providerFreeInterval } from "./authoring_planning_evidence.mjs";
 import {
   all,
@@ -898,55 +899,110 @@ function missionNativeExchange(history, calls, mission, kind, correction) {
     attempts: attempts.length, rejected_call_id: first?.call_id ?? null, inherited_failure: Boolean(inheritedFailure) };
 }
 
+// 只比较当前合同拥有的字段。缺少的证据不能通过两侧都为 undefined 得到匹配。
+function matchesEvidenceFields(actual, expected) {
+  if (!isObject(actual)) return false;
+  return Object.entries(expected).every(([key, value]) =>
+    value !== undefined && Object.hasOwn(actual, key) && isDeepStrictEqual(actual[key], value));
+}
+
+const missionOperations = {
+  chapter: { capability: "prose_writing", field: "chapter_mission" },
+  planning: { capability: "plot_outline", field: "planning_mission" },
+};
+const missionMaterialFields = ["mission_id", "provider_call_ref", "statement", "confidence", "must_advance", "must_avoid"];
+
+function recordForMissionCall(records, call) {
+  if (!nonBlank(call?.pcall) || !nonBlank(call.prun)) return null;
+  const matches = records.filter(record => matchesEvidenceFields(record, {
+    provider_call_ref: call.pcall, provider_run_ref: call.prun,
+  }));
+  return matches.length === 1 ? matches[0] : null;
+}
+
+function missionReceiptBeforeWriter(transcript, bindings, accepted, writer) {
+  if (!accepted || !bindings) return false;
+  const receipt = { call_id: accepted.call_id, status: "passed" };
+  const passed = validations(transcript).filter(result => matchesEvidenceFields(result, receipt));
+  if (passed.length !== 1) return false;
+  if (!(accepted.messageIndex < passed[0].messageIndex && passed[0].messageIndex < writer.messageIndex)) return false;
+  return bindings.some(({canonical}) => canonical.role === "tool" &&
+    canonical.blocks.some(block => matchesEvidenceFields(block, { ...receipt, type: "validation_result" })));
+}
+
+// 主 Agent 的两个物理请求必须使用同一 System，且都属于这次持久 run 的当前目标。
+function mainMissionWriterRequest(history, writerRecord, missionRecord) {
+  const { id: run_id, work_id, session_id, parent_turn_ref } = history.record;
+  const ids = { run_id, work_id, session_id, parent_turn_ref };
+  const goal = history.transcript.run?.goal;
+  if (!Object.values(ids).every(nonBlank) || !isObject(goal)) return null;
+  const expected = { ...ids, profile_ref: "judgment_loop_v1", goal };
+  const pair = [writerRecord, missionRecord].map(requestFactsFromRecord);
+  if (!pair.every(facts => facts.ok && matchesEvidenceFields(facts.run, expected))) return null;
+  const [writer, source] = pair;
+  if (!isObject(source.system) || !isDeepStrictEqual(writer.system, source.system)) return null;
+  return writer;
+}
+
+function nativeMissionMaterialMatches(writer, scope, mission, {field, capability}) {
+  if (!writer || !scope || !mission) return false;
+  const goal = writer.run.goal;
+  const expectedMaterial = Object.fromEntries(missionMaterialFields.map(key => [key, mission[key]]));
+  return matchesEvidenceFields(scope.goal, { version: goal.version, source_input_ref: goal.source_ref }) &&
+    matchesEvidenceFields(scope.operation?.runtime?.authority_scope, { production_write: false }) &&
+    bodyToolNames(writer).filter(name => name === capability).length === 1 &&
+    matchesEvidenceFields(scope.operation[field], { ...expectedMaterial, degraded: false });
+}
+
+function missionTargetMatches(scope, workId, call, kind, target) {
+  if (!matchesEvidenceFields(scope, {work_id: workId})) return false;
+  if (kind === "planning") return true;
+  return nonBlank(target) &&
+    matchesEvidenceFields(scope.operation?.runtime?.authority_scope, { draft_chapter_ref: target }) &&
+    matchesEvidenceFields(call.arguments, { target_chapter_ref: target });
+}
+
 export function missionWriterMaterial(history, calls, mission, kind, writer, targetChapterRef = null) {
-  const planning = kind === "planning";
-  const capability = planning ? "plot_outline" : "prose_writing";
-  const field = planning ? "planning_mission" : "chapter_mission";
-  const candidates = assistantCalls(history.transcript).filter(call => call.pcall === writer.provider_call_ref &&
-    call.name === capability);
+  const operation = missionOperations[kind];
+  if (!operation || !mission) return { ok: false };
+  const tools = assistantCalls(history.transcript);
+  const candidates = tools.filter(call => matchesEvidenceFields(call, {
+    pcall: writer.provider_call_ref, name: operation.capability,
+  }));
   if (candidates.length !== 1) return { ok: false };
   const call = candidates[0];
-  const record = calls.records.find(record => record.provider_call_ref === call.pcall && record.provider_run_ref === call.prun);
-  const content = scopeForProviderCall(record, { messages: history.sessionMessages })?.scopeContent;
-  const operation = content?.operation;
-  const material = operation?.[field];
-  const targetMatches = content?.work_id === history.record.work_id && (planning ||
-    (nonBlank(targetChapterRef) && operation?.runtime?.authority_scope?.draft_chapter_ref === targetChapterRef &&
-      call.arguments?.target_chapter_ref === targetChapterRef));
-  const missionCalls = assistantCalls(history.transcript).filter(item => item.pcall === mission?.provider_call_ref &&
-    item.name === (kind === "planning" ? "planning_mission" : "chapter_mission"));
-  const accepted = missionCalls[0];
-  const passed = validations(history.transcript).filter(result => result.call_id === accepted?.call_id && result.status === "passed");
+  const record = recordForMissionCall(calls.records, call);
   const bindings = canonicalRequestBindingsForProviderCall(record, { messages: history.sessionMessages });
-  const inheritedAcceptance = bindings?.some(binding => binding.canonical.role === "tool" &&
-    binding.canonical.blocks?.some(block => block.type === "validation_result" &&
-      block.call_id === accepted?.call_id && block.status === "passed"));
-  const acceptedBeforeWriter = missionCalls.length === 1 && passed.length === 1 &&
-    accepted.messageIndex < passed[0].messageIndex && passed[0].messageIndex < call.messageIndex &&
-    Boolean(inheritedAcceptance);
-  const missionRecord = calls.records.find(item =>
-    item.provider_call_ref === accepted?.pcall && item.provider_run_ref === accepted?.prun);
-  const materialMatches = nativeMissionMaterialMatches(history, record, missionRecord, content, material, mission, capability);
-  return { ok: targetMatches && acceptedBeforeWriter && materialMatches,
+  const scope = bindings?.findLast(binding => binding.canonical.role === "scope_update")?.actual.scopeContent;
+  const targetMatches = missionTargetMatches(scope, history.record.work_id, call, kind, targetChapterRef);
+  const missionCalls = tools.filter(item => matchesEvidenceFields(item, {
+    pcall: mission.provider_call_ref, name: operation.field,
+  }));
+  const accepted = missionCalls.length === 1 ? missionCalls[0] : null;
+  const acceptedBeforeWriter = missionReceiptBeforeWriter(history.transcript, bindings, accepted, call);
+  const actual = mainMissionWriterRequest(history, record, recordForMissionCall(calls.records, accepted));
+  return {
+    ok: targetMatches && acceptedBeforeWriter && nativeMissionMaterialMatches(actual, scope, mission, operation),
     target_matches: targetMatches, accepted_before_writer: acceptedBeforeWriter,
-    provider_call_ref: call.pcall, provider_run_ref: call.prun,
-    material_field: field };
+    provider_call_ref: call.pcall, provider_run_ref: call.prun, material_field: operation.field,
+  };
 }
-function nativeMissionMaterialMatches(history, record, sourceRecord, scope, material, mission, capability) {
-  const facts = requestFactsFromRecord(record), source = requestFactsFromRecord(sourceRecord);
-  const run = history.transcript?.run;
-  const sameRun = (value) => value?.run_id === history.record.id &&
-    value.work_id === history.record.work_id && value.session_id === history.record.session_id &&
-    value.profile_ref === "judgment_loop_v1" && value.parent_turn_ref === history.record.parent_turn_ref &&
-    isDeepStrictEqual(value.goal, run?.goal);
-  return facts.ok && source.ok && sameRun(facts.run) && sameRun(source.run) &&
-    facts.system != null && isDeepStrictEqual(facts.system, source.system) &&
-    scope?.goal?.version === run?.goal?.version && scope.goal.source_input_ref === run?.goal?.source_ref &&
-    scope.operation?.runtime?.authority_scope?.production_write === false &&
-    facts.tools.filter(tool => (tool.name ?? tool.function?.name) === capability).length === 1 &&
-    material?.degraded === false &&
-    ["mission_id", "provider_call_ref", "statement", "confidence", "must_advance", "must_avoid"]
-      .every(key => mission != null && Object.hasOwn(mission, key) && isDeepStrictEqual(material?.[key], mission[key]));
+
+function missionDraftReviewMatches(history, records, body, artifact, item, target) {
+  const trace = body.trace_summary;
+  if (!matchesEvidenceFields(body.quality_review, { review_status: "completed" }) || !trace) return false;
+  const reviews = assistantCalls(history.transcript).filter(call => matchesEvidenceFields(call, {
+    name: "report_quality_findings", pcall: trace.evaluator_provider_call_ref,
+  }));
+  if (reviews.length !== 1) return false;
+  const record = recordForMissionCall(records, reviews[0]);
+  const scope = scopeForProviderCall(record, { messages: history.sessionMessages });
+  const prose = item?.body;
+  if (!nonBlank(prose) || !matchesEvidenceFields(scope?.scopeContent?.operation, { prose_text: prose })) return false;
+  return matchesEvidenceFields(trace.quality_review_source, {
+    artifact_ref: artifact.artifact_id, source_tool_result_ref: artifact.source_tool_result_ref,
+    target_chapter_ref: target, prose_sha256: sha256(prose),
+  });
 }
 
 // 真实 native 批次的 IO 适配；独立维护证明与原始 HTTP 对账由共享 owner 完成。
@@ -1031,7 +1087,9 @@ export function verifyMissionBatch(dir) {
   const artifacts = pending.filter(artifact => artifact.artifact_type === (planning ? "outline_draft" : "prose_fragment") &&
     artifact.adoption_status === "TENTATIVE");
   assert.equal(artifacts.length, 1, "使命消费者必须真实产生对应 tentative 候选");
-  const writer = writerArtifactMatch({ artifact: artifacts[0], records: calls.records });
+  const [artifact] = artifacts;
+  const items = artifact.payload?.items ?? [];
+  const writer = writerArtifactMatch({ artifact, records: calls.records });
   const material = missionWriterMaterial(history, calls, mission, config.mission_kind, writer,
     planning ? null : `chapter:${target}`);
   const exchange = missionNativeExchange(history, calls, mission, config.mission_kind,
@@ -1066,30 +1124,19 @@ export function verifyMissionBatch(dir) {
     mission_design_only: Object.values(canon.checks).every(value => value === true),
     no_adoption: body.truthfulness?.artifact_adopted === false && body.truthfulness?.production_write_performed === false,
     narrative_visible_and_restored: views.initial && views.restored,
-    candidate_visible_and_restored: missionCandidateViews(dir, common, driver, artifacts[0], body,
+    candidate_visible_and_restored: missionCandidateViews(dir, common, driver, artifact, body,
       config.message, observation.baselineAuthorCount),
     why_and_restore_read_only: Boolean(driver.mission?.why?.opened && !driver.mission.why.close_error && readOnly.ok),
     author_visible_no_internal_tokens: scan.ok,
     production_source_unchanged: fingerprintUnchanged(dir),
   };
   if (!planning) {
-    const artifact = artifacts[0], reviewed = body.trace_summary?.quality_review_source;
-    const evaluatorRef = body.trace_summary?.evaluator_provider_call_ref;
-    const reviews = assistantCalls(history.transcript).filter(call =>
-      call.name === "report_quality_findings" && call.pcall === evaluatorRef);
-    const evaluator = calls.records.find(record => record.provider_call_ref === evaluatorRef &&
-      record.provider_run_ref === reviews[0]?.prun);
-    const reviewedText = scopeForProviderCall(evaluator, { messages: history.sessionMessages })?.scopeContent?.operation?.prose_text;
-    checks.quality_review_bound_to_draft = body.quality_review?.review_status === "completed" &&
-      reviews.length === 1 && reviewed?.artifact_ref === artifact.artifact_id &&
-      reviewed.source_tool_result_ref === artifact.source_tool_result_ref &&
-      reviewed.target_chapter_ref === authorTarget && nonBlank(reviewedText) &&
-      reviewed.prose_sha256 === sha256(reviewedText) && reviewedText === artifact.payload?.items?.[0]?.body;
+    checks.quality_review_bound_to_draft =
+      missionDraftReviewMatches(history, calls.records, body, artifact, items[0], authorTarget);
   }
   // WR02's frozen author message explicitly asks for the three chapters after the
   // existing three. Count/sequence is a scenario assertion, not a product routing rule.
   if (config.scenario_id === "wr02-planning-mission-before-outline") {
-    const items = artifacts[0].payload?.items ?? [];
     checks.outline_exactly_next_three = items.length === 3 && items.every((item, index) =>
       typeof item.title === "string" && Number(item.title.match(/^第(0?[456])章[：:]/)?.[1]) === index + 4 &&
       item.chapter_ref == null && nonBlank(item.body));

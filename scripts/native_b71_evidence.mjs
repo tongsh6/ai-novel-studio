@@ -38,7 +38,7 @@ import {
   characterRequestChecks,
   characterOutcomeChecks,
   continuationOutcomeChecks,
-  recoveredProseMatches,
+  continuationDeliveryChecks,
   continuationRecoveryChecks,
   continuationRequestChecks,
   fullReadOutcomeChecks,
@@ -180,14 +180,10 @@ export function verifyContinuation(dir) {
   const run = collectAuthoringRun(dir, CONTINUATION_SPEC);
   const recovery = continuationRecovery(dir, run);
   const request = continuationRequestChecks(run.calls.records, run.history.transcript, recovery.steer, readProviderRuns(dir, run.scope));
-  const timeout = recovery.errors.filter(row => row.provider_call_ref === request.measured.failed_provider_call_ref);
   const start = readCheckpoint(dir, "start");
   const final = readCheckpoint(dir, "final");
   const canon = compareAuthoringCanonSnapshots(start.authoring_canon, final.authoring_canon);
   const driver = JSON.parse(readTextFile(dir, "native-b71-driver-log.json"));
-  const [artifact] = run.completed.adoption_state?.pending ?? [];
-  const deliveries = run.results.flatMap(result => result.adoption_state?.pending ?? []);
-  const matched = recoveredProseMatches(artifact, run.calls.records, request.measured.prose_provider_call_ref);
   const gap = nativeCallFailureSummary(run.calls);
   const checks = {
     ...continuationOutcomeChecks({
@@ -200,13 +196,7 @@ export function verifyContinuation(dir) {
     }),
     ...canon.checks,
     ...recovery.checks,
-    failed_provider_output_is_same_native_timeout: timeout.length === 1 && timeout[0].id === request.measured.failed_provider_run_ref &&
-      timeout[0].output_status === "error" && JSON.parse(timeout[0].error_summary)?.type === "timeout",
-    terminal_result_matches_native_driver: driver.run_id === run.runId && driver.turn_id === run.completed.turn_id &&
-      driver.parent_turn_id === run.facts.turnId,
-    exactly_one_persisted_prose_delivery: deliveries.length === 1 && run.history.pending?.length === 1 &&
-      run.history.pending[0] === artifact?.artifact_id && matched &&
-      run.completed.truthfulness?.artifact_adopted === false && run.completed.truthfulness?.production_write_performed === false,
+    ...continuationDeliveryChecks(run, request.measured, recovery.errors, driver),
     ...request.checks,
     ...run.calls.checks,
   };

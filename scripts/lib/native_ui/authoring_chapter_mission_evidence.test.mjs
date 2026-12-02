@@ -885,6 +885,19 @@ function syncWriterRequest(value) {
   const index = value.history.sessionMessages.findIndex(message => message.provider_call_ref === "pcall-writer");
   value.calls.records[0].request_body.messages = structuredClone(value.history.sessionMessages.slice(0, index));
 }
+
+test("同一使命或 Writer 的 pcall/prun 重复和使命证据双侧缺值均不能签收", () => {
+  for (const index of [0, 1]) {
+    const value = writerMissionInput();
+    value.calls.records.push(structuredClone(value.calls.records[index]));
+    assert.equal(checkWriter(value).ok, false);
+  }
+  const missing = writerMissionInput();
+  delete missing.mission.confidence;
+  delete missing.writerScope.blocks[0].content.operation.chapter_mission.confidence;
+  syncWriterRequest(missing);
+  assert.equal(checkWriter(missing).ok, false);
+});
 test("R06 使命真实请求和 Writer 的目标/接受因果分别完整绑定", () => {
   for (const kind of ["chapter", "planning"]) {
     const value = writerMissionInput(kind);

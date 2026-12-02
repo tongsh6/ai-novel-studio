@@ -9,6 +9,7 @@ import {
   observation,
   nativeRequestChecks,
   continuationRequestChecks,
+  continuationDeliveryChecks,
   continuationRecoveryChecks,
   recoveredProseMatches,
   characterRequestChecks,
@@ -450,6 +451,7 @@ test("真实 Chat wire 的恢复原话与来源由同次持久消息证明，伪
 
 test("同一次真实运行的 System 逐次绑定已持久角色规则和 ProviderRun 身份", () => {
   for (const change of [
+    f => {f.records[1] = null;},
     f => {for (const r of f.records) r.request_body.system = {};},
     f => {for (const r of f.records) r.request_body.system.instructions = "另一套规则";},
     f => {for (const r of f.records) r.request_body.system.constitution_version = "c2";},
@@ -458,6 +460,10 @@ test("同一次真实运行的 System 逐次绑定已持久角色规则和 Provi
     f => {f.providerRuns[0].provider_call_ref = "foreign-call";},
     f => {f.providerRuns[1].agent_run_id = "foreign-run";},
     f => {f.providerRuns.pop();}, f => {f.providerRuns.push(f.providerRuns[0]);},
+    f => {
+      f.records.unshift(structuredClone(f.records[0]));
+      f.providerRuns.push({ ...f.providerRuns[0], id: "unobserved-run", provider_call_ref: "unobserved-call" });
+    },
     f => {f.providerRuns[0].metadata = "{}";}, f => {f.providerRuns[0].metadata = "invalid";},
   ]) {
     const f = continuationFixture();
@@ -502,6 +508,34 @@ test("正文条目的顺序、类型、待采纳状态和原生创作工具必�
   assert.equal(recoveredProseMatches({ ...artifact, adoption_status: "ACCEPTED" }, records, "pc-3"), false);
   call.name = "world_building";
   assert.equal(recoveredProseMatches(artifact, records, "pc-3"), false);
+});
+
+test("超时、候选与真实窗口分属三条证据，任何错绑均单独失败", () => {
+  const {records} = continuationFixture();
+  const item = records[2].response.body.tool_calls[0].arguments.items[0];
+  const artifact = {artifact_id:"candidate",artifact_type:"prose_fragment",adoption_status:"TENTATIVE",
+    payload:{items:[{...item,rationale:null,provider_call_ref:"pc-3"}]}};
+  const completed = {turn_id:"result",adoption_state:{pending:[artifact]},
+    truthfulness:{artifact_adopted:false,production_write_performed:false}};
+  const base = {runId:"run",completed,results:[completed],history:{pending:["candidate"]},calls:{records},facts:{turnId:"author"}};
+  const driver = {run_id:"run",turn_id:"result",parent_turn_id:"author"};
+  const measured = {failed_provider_call_ref:"pc-2", failed_provider_run_ref:"pr-2", prose_provider_call_ref:"pc-3"};
+  const error = {provider_call_ref:"pc-2",id:"pr-2",output_status:"error", error_summary:'{"type":"timeout"}'};
+  const checks = (run=base, errors=[error], observation=driver) => continuationDeliveryChecks(run, measured, errors, observation);
+  assert.ok(Object.values(checks()).every(Boolean));
+  for (const changed of [[],[error,error],[{...error,id:"wrong"}],[{...error,output_status:"ok"}],
+    [{...error,provider_call_ref:"wrong"}],[{...error,error_summary:'{"type":"cancelled"}'}]]) {
+    assert.equal(checks(base,changed).failed_provider_output_is_same_native_timeout,false);
+  }
+  for (const key of ["run_id","turn_id","parent_turn_id"]) {
+    assert.equal(checks(base,[error],{...driver,[key]:"other"}).terminal_result_matches_native_driver,false);
+  }
+  for (const mutate of [r=>{r.history.pending=["other"];},r=>{r.results=[];},r=>{r.results.push(r.completed);},
+    r=>{r.completed.truthfulness.artifact_adopted=true;},r=>{r.completed.truthfulness.production_write_performed=true;},
+    r=>{r.completed.adoption_state.pending=[];}]) {
+    const changed=structuredClone(base);mutate(changed);
+    assert.equal(checks(changed).exactly_one_persisted_prose_delivery,false);
+  }
 });
 
 test("真实作者操作只准许同作品会话的单次有界恢复，ACK 或授额越界均不能签字", () => {

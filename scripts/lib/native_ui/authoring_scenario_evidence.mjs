@@ -420,24 +420,59 @@ function timeoutIdentity(record) {
   return partial?.name === "prose_writing" && nonBlankId(partial.id) ? partial : null;
 }
 
-function responseCalls(facts) {
-  const response = facts.record?.response;
+function responseCalls(record) {
+  const response = record?.response;
   if (!response || !(response.status === "ok" || (response.status >= 200 && response.status < 300))) return [];
   return list(response.body?.tool_calls).filter(isObject).map(call => typeof call.arguments === "string"
     ? { ...call, arguments: parseJson(call.arguments) } : call);
+}
+
+function nativeProseItemOrder(record) {
+  const call = single(responseCalls(record));
+  if (call?.name !== "prose_writing") return null;
+  const items = list(call.arguments?.items);
+  const valid = items.every(item =>
+    nonBlankId(item.item_id) && typeof item.title === "string" && typeof item.body === "string");
+  return valid ? items.map(item => item.item_id) : null;
 }
 
 export function recoveredProseMatches(artifact, records, providerCallRef) {
   if (artifact?.artifact_type !== "prose_fragment" || artifact.adoption_status !== "TENTATIVE") return false;
   const match = writerArtifactMatch({artifact, records});
   if (!match.ok || match.provider_call_ref !== providerCallRef) return false;
-  const source = records.find(record => record.provider_call_ref === providerCallRef);
-  const call = single(responseCalls(requestFactsFromRecord(source)));
-  if (call?.name !== "prose_writing") return false;
-  const original = list(call.arguments?.items);
-  const validItem = item => nonBlankId(item.item_id) && typeof item.title === "string" && typeof item.body === "string";
-  return original.every(validItem) &&
-    isDeepStrictEqual(original.map(item => item.item_id), artifact.payload.items.map(item => item.item_id));
+
+  const record = records.find(entry => entry.provider_call_ref === providerCallRef);
+  const deliveredOrder = artifact.payload.items.map(item => item.item_id);
+  return isDeepStrictEqual(nativeProseItemOrder(record), deliveredOrder);
+}
+
+function failedOutputMatches(errors, measured) {
+  const failed = single(errors.filter(row => row.provider_call_ref === measured.failed_provider_call_ref));
+  if (!failed || !nonBlankId(measured.failed_provider_run_ref)) return false;
+  const reason = parseJson(failed.error_summary);
+  return isDeepStrictEqual([failed.id, failed.output_status, reason?.type],
+    [measured.failed_provider_run_ref, "error", "timeout"]);
+}
+
+function recoveredDeliveryPersisted(run, measured) {
+  const artifact = single(pendingArtifacts(run.completed));
+  if (!artifact || !nonBlankId(artifact.artifact_id)) return false;
+  const deliveries = run.results.flatMap(pendingArtifacts).map(candidate => candidate.artifact_id);
+  const expected = [artifact.artifact_id];
+  const truth = run.completed.truthfulness ?? {};
+  return isDeepStrictEqual(deliveries, expected) && isDeepStrictEqual(run.history.pending, expected) &&
+    truth.artifact_adopted === false && truth.production_write_performed === false &&
+    recoveredProseMatches(artifact, run.calls.records, measured.prose_provider_call_ref);
+}
+
+export function continuationDeliveryChecks(run, measured, errors, driver) {
+  return {
+    failed_provider_output_is_same_native_timeout: failedOutputMatches(errors, measured),
+    terminal_result_matches_native_driver: isDeepStrictEqual(
+      [driver.run_id, driver.turn_id, driver.parent_turn_id],
+      [run.runId, run.completed.turn_id, run.facts.turnId]),
+    exactly_one_persisted_prose_delivery: recoveredDeliveryPersisted(run, measured),
+  };
 }
 
 // 响应的 id 可能由供应商跨轮复用。按 pcall/prun 找到所属 assistant，再关联真实原生 id。
@@ -470,14 +505,17 @@ function scopedAckMatches(ack, steer, runId) {
 }
 
 function boundedGrantBetweenWaitAndCompletion(events) {
-  const waiting = single(events.filter(e => e.event_type === "awaiting_author" && e.reasons.includes("writer_timeout")));
-  const grant = single(events.filter(e => e.event_type === "budget_expanded" && e.reasons.includes("steer_budget_granted")));
-  const completed = single(events.filter(e => e.event_type === "run_completed"));
-  if (!waiting || !grant || !completed) return false;
+  const byReason = (type, reason) =>
+    single(events.filter(event => event.event_type === type && event.reasons.includes(reason)));
+  const waiting = byReason("awaiting_author", "writer_timeout");
+  const grant = byReason("budget_expanded", "steer_budget_granted");
+  const completed = single(events.filter(event => event.event_type === "run_completed"));
+  if ([waiting, grant, completed].includes(null)) return false;
   if (!(waiting.sequence < grant.sequence && grant.sequence < completed.sequence)) return false;
-  const authorized = {max_replans: 1, max_provider_calls: 3, max_tool_calls: 1};
-  return grant.visibility === "developer" && grant.data.retry_reason === "writer_timeout" &&
-    grant.reasons.includes("writer_timeout") && isDeepStrictEqual(grant.data.added, authorized);
+
+  const expected = ["developer", "writer_timeout", {max_replans: 1, max_provider_calls: 3, max_tool_calls: 1}];
+  return grant.reasons.includes("writer_timeout") &&
+    isDeepStrictEqual([grant.visibility, grant.data.retry_reason, grant.data.added], expected);
 }
 
 export function continuationRecoveryChecks({commands, reply, runId, parent, events, timeoutUi}) {
@@ -489,14 +527,27 @@ export function continuationRecoveryChecks({commands, reply, runId, parent, even
   };
 }
 
+function requestGoalVersion(request) {
+  const goal = request.run ? request.run.goal : request.scopeMessages.at(-1)?.scopeContent?.goal;
+  return goal?.version ?? null;
+}
+
+function continuationExchange(request, index, durable) {
+  const record = request.record ?? {};
+  const returned = responseCalls(record);
+  const call = single(returned);
+  const block = canonicalCallFor(durable, request, call);
+  const partial = timeoutIdentity(record);
+  const bindings = request.ok && !request.run && !partial ? canonicalRequestBindingsForProviderCall(record, durable) : null;
+
+  return { index, request, call, returned, block, partial, bindings,
+    callId: block?.call_id, providerCallRef: record.provider_call_ref, providerRunRef: record.provider_run_ref,
+    goalVersion: requestGoalVersion(request), offered: bodyToolNames(request),
+    observations: requestResults(request, "observation"), validations: requestResults(request, "validation_result") };
+}
+
 function continuationStages(records, durable) {
-  const exchanges = requestFactsOf(records).map((request, index) => {
-    const returned = responseCalls(request);
-    const call = single(returned);
-    return { index, request, call, returned, block: canonicalCallFor(durable, request, call),
-      partial: timeoutIdentity(request.record), offered: bodyToolNames(request),
-      observations: requestResults(request, "observation"), validations: requestResults(request, "validation_result") };
-  });
+  const exchanges = requestFactsOf(records).map((request, index) => continuationExchange(request, index, durable));
   const timed = single(exchanges.filter(exchange => exchange.partial));
   const writer = single(exchanges.filter(exchange => exchange.call?.name === "prose_writing"));
   const quality = single(exchanges.filter(exchange => exchange.call?.name === "report_quality_findings"));
@@ -547,16 +598,27 @@ function optionalPlanningReceipts({exchanges, quality}) {
   return true;
 }
 
-function identitiesForRun(rows, runId) {
-  const identities = new Map();
-  for (const row of rows) {
-    const metadata = typeof row.metadata === "string" ? parseJson(row.metadata) : row.metadata;
-    const identity = metadata?.system_identity_ref;
-    if (row.agent_run_id !== runId || !nonBlankId(row.id) || identities.has(row.id) || !nonBlankId(row.provider_call_ref)) return null;
-    if (!nonBlankId(identity?.version) || !/^[a-f0-9]{64}$/u.test(identity.content_hash)) return null;
-    identities.set(row.id, {call: row.provider_call_ref, identity});
+function identityForExchange(row, exchange, runId) {
+  if (!row || ![exchange.providerRunRef, exchange.providerCallRef].every(nonBlankId)) return null;
+  if (!isDeepStrictEqual([row.agent_run_id, row.provider_call_ref], [runId, exchange.providerCallRef])) return null;
+  const metadata = typeof row.metadata === "string" ? parseJson(row.metadata) : row.metadata;
+  const identity = metadata?.system_identity_ref;
+  if (!nonBlankId(identity?.version) || !/^[a-f0-9]{64}$/u.test(identity.content_hash)) return null;
+  return identity;
+}
+
+function identityForRun(exchanges, rows, run) {
+  if (run?.profile_ref !== "judgment_loop_v1" || !nonBlankId(run.run_id)) return null;
+  if (rows.length !== exchanges.length) return null;
+  const remaining = new Map(rows.map(row => [row.id, row]));
+  let identity = null;
+  for (const exchange of exchanges) {
+    const current = identityForExchange(remaining.get(exchange.providerRunRef), exchange, run.run_id);
+    if (!current || (identity && !isDeepStrictEqual(current, identity))) return null;
+    remaining.delete(exchange.providerRunRef);
+    identity = current;
   }
-  return identities;
+  return identity;
 }
 
 // Chat 首条 System 来自身份原文、版本行及角色规则；DB 只持久身份摘要，逐字核对其余部分。
@@ -572,39 +634,35 @@ function wireSystemMatches(request, rules, identity) {
   return nonBlankId(productIdentity) && createHash("sha256").update(productIdentity).digest("hex") === identity.content_hash;
 }
 
-function mainAgentRequestMatches(request, durable, identity, timed) {
-  if (!request.ok || !identity || identity.call !== request.record.provider_call_ref) return false;
+function mainAgentRequestMatches(exchange, durable, identity) {
+  const {request, partial, bindings} = exchange;
+  if (!request.ok) return false;
   if (!request.run) {
-    return wireSystemMatches(request, durable.system, identity.identity) &&
-      (request === timed || canonicalRequestBindingsForProviderCall(request.record, durable) !== null);
+    return Boolean(partial || bindings) && wireSystemMatches(request, durable.system, identity);
   }
-  if (request.run.run_id !== durable.run.run_id || request.run.profile_ref !== durable.run.profile_ref) return false;
-  if (!isObject(request.system)) return false;
+  const owner = [request.run.run_id, request.run.profile_ref];
+  if (!isDeepStrictEqual(owner, [durable.run.run_id, durable.run.profile_ref]) || !isObject(request.system)) return false;
   const {identity_ref, ...rules} = request.system;
-  return isDeepStrictEqual(identity_ref, identity.identity) && isDeepStrictEqual(rules, durable.system);
+  return isDeepStrictEqual(identity_ref, identity) && isDeepStrictEqual(rules, durable.system);
 }
 
-function mainRequestHistory({exchanges, timed}, durable, providerRuns) {
-  if (durable?.run?.profile_ref !== "judgment_loop_v1" || durable.system?.run_role !== "judgment") return false;
-  if (!nonBlankId(durable.run.run_id) || !nonBlankId(durable.system.instructions) || !exchanges.length) return false;
-  const identities = identitiesForRun(providerRuns, durable.run.run_id);
-  if (!identities || identities.size !== exchanges.length) return false;
-  const first = exchanges[0].request;
-  const common = identities.get(first.record.provider_run_ref)?.identity;
-  return exchanges.every(({request}, index) => {
-    const source = identities.get(request.record.provider_run_ref);
-    return request.format === first.format && isDeepStrictEqual(source?.identity, common) &&
-      mainAgentRequestMatches(request, durable, source, timed?.request) &&
-      (index === 0 || strictPrefix(exchanges[index - 1].request, request));
-  });
+function mainRequestHistory({exchanges}, durable, providerRuns) {
+  const rules = durable?.system;
+  if (rules?.run_role !== "judgment" || !nonBlankId(rules.instructions)) return false;
+
+  const identity = identityForRun(exchanges, providerRuns, durable.run);
+  if (!identity) return false;
+  const format = exchanges[0].request.format;
+  return exchanges.every((exchange, index) => exchange.request.format === format &&
+    mainAgentRequestMatches(exchange, durable, identity) &&
+    (index === 0 || strictPrefix(exchanges[index - 1].request, exchange.request)));
 }
 
 function boundAuthorMessage(message, steer) {
   return message.text === steer.text && message.sourceRefs.some(source => source.ref === steer.source_turn_ref);
 }
 
-function nativeWireGoal(request, durable, steer) {
-  const bindings = canonicalRequestBindingsForProviderCall(request.record, durable);
+function nativeWireGoal(bindings, steer) {
   if (!bindings) return false;
   const scope = bindings.findLast(entry => entry.canonical.role === "scope_update")?.actual.scopeContent;
   const goal = scope?.goal;
@@ -613,29 +671,24 @@ function nativeWireGoal(request, durable, steer) {
       boundAuthorMessage({text: actual.text, sourceRefs: canonical.sourceRefs}, steer));
 }
 
-function authorGoalInRequest(request, durable, steer) {
-  if (!request.run) return nativeWireGoal(request, durable, steer);
+function authorGoalInRequest({request, bindings}, steer) {
+  if (!request.run) return nativeWireGoal(bindings, steer);
   const goal = request.run.goal;
   return goal?.version === steer.expected_goal_version + 1 && goal.text === steer.text &&
     goal.source_ref === steer.source_turn_ref && request.authorMessages.some(message => boundAuthorMessage(message, steer));
 }
 
-function currentGoalVersion(exchange) {
-  const request = exchange?.request;
-  return request?.run?.goal?.version ?? request?.scopeMessages?.at(-1)?.scopeContent?.goal?.version ?? null;
-}
-
 function scopedRecoveryChecks(stages, durable, steer, providerRuns) {
   const {ordered, timed, exchanges} = stages;
   const startsAtExpectedVersion = ordered && Number.isSafeInteger(steer.expected_goal_version) &&
-    currentGoalVersion(timed) === steer.expected_goal_version;
+    timed.goalVersion === steer.expected_goal_version;
   const hasAuthorSource = nonBlankId(steer.text) && nonBlankId(steer.source_turn_ref);
   return {
     same_main_agent_request_history: mainRequestHistory(stages, durable, providerRuns),
     chapter_read_reaches_timeout_and_recovered_draft: chapterReadReachesRecovery(stages),
     interrupted_native_prose_is_not_a_completed_call: timeoutWithoutDelivery(stages, durable),
     recovered_request_consumes_exact_author_goal: startsAtExpectedVersion && hasAuthorSource &&
-      exchanges.slice(timed.index + 1).every(({request}) => authorGoalInRequest(request, durable, steer)),
+      exchanges.slice(timed.index + 1).every(exchange => authorGoalInRequest(exchange, steer)),
   };
 }
 
@@ -648,8 +701,8 @@ function deliveryReceiptChecks(stages, durable) {
   const {writer, quality} = stages;
   const messages = list(durable?.messages);
   const validations = canonicalValidations(messages);
-  const proseId = writer?.block?.call_id;
-  const reviewId = quality?.block?.call_id;
+  const proseId = writer?.callId;
+  const reviewId = quality?.callId;
   return {
     observed_plan_and_mission_receipts_reach_quality: optionalPlanningReceipts(stages),
     recovered_main_uses_native_prose_tool: submissionMatchesStages(stages),
@@ -662,13 +715,15 @@ function deliveryReceiptChecks(stages, durable) {
 }
 
 function continuationMeasurements({exchanges, timed, writer, quality}, durable) {
-  const failure = timed?.request.record ?? {};
+  const {partial = null, providerCallRef: failedCall = null, providerRunRef: failedRun = null} = timed ?? {};
+  const {providerCallRef: proseCall = null, goalVersion = null} = writer ?? {};
+  const {providerCallRef: reviewCall = null} = quality ?? {};
   return {
-    request_count: exchanges.length, unreadable_request_count: exchanges.filter(exchange => !exchange.request.ok).length,
-    partial_call: timed?.partial ?? null, failed_provider_call_ref: failure.provider_call_ref ?? null,
-    failed_provider_run_ref: failure.provider_run_ref ?? null, prose_provider_call_ref: writer?.request.record.provider_call_ref ?? null,
-    quality_provider_call_ref: quality?.request.record.provider_call_ref ?? null,
-    recovered_goal_version: currentGoalVersion(writer), native_tool_history: canonicalCalls(durable?.messages),
+    request_count: exchanges.length,
+    unreadable_request_count: exchanges.filter(exchange => !exchange.request.ok).length,
+    partial_call: partial, failed_provider_call_ref: failedCall, failed_provider_run_ref: failedRun,
+    prose_provider_call_ref: proseCall, quality_provider_call_ref: reviewCall,
+    recovered_goal_version: goalVersion, native_tool_history: canonicalCalls(durable?.messages),
   };
 }
 
