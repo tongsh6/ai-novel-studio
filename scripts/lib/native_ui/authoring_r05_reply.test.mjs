@@ -78,6 +78,33 @@ test("R06 完整使命复用 Markdown 单元匹配，原叙述按当前过程组
   assert.equal(options.narratives[2], narrative);
   assert.equal(r05.r05ReplyEdgeVisible(nodes, result.matches[0], "start"), true);
 });
+test("U3 叙述与终态状态组分开时完整使命仍须唯一归属同一作者回合", () => {
+  const options = { message: MESSAGE, targetIndex: 1,
+    narratives: ["先核对材料。", "本轮使命：保留伏笔Ω。"] };
+  const nodes = processPage(options.narratives).filter(node => node.path !== ROOT + "/80/90");
+  nodes.push(
+    { path: ROOT + "/81", role: "AXGroup", title: "本轮创作过程" },
+    { path: ROOT + "/81/0", role: "AXStaticText", value: "已完成" },
+    { path: ROOT + "/81/1", role: "AXStaticText", value: "创作" },
+    { path: ROOT + "/81/2", role: "AXStaticText", value: "第 5/5 步 · 1 份草稿待采纳 · 约 2,991 字" },
+  );
+  const result = r05.renderedNarrativeNodes(nodes, options);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(result.process_path, ROOT + "/80");
+  assert.equal(result.matches[0].first.path, ROOT + "/80/1/0");
+  for (const mutate of [
+    copy => copy.push({ path: ROOT + "/81/3", role: "AXStaticText", value: "无来源叙述" }),
+    copy => copy.push({ path: ROOT + "/81/3", role: "AXGroup" },
+      { path: ROOT + "/81/3/0", role: "AXStaticText", value: options.narratives[1] }),
+    copy => { copy.find(node => node.path === ROOT + "/81/0").value = "进行中"; },
+    copy => { copy.find(node => node.path === ROOT + "/80/1/0").value = "本轮使命：保留"; },
+  ]) {
+    const changed = structuredClone(nodes);
+    mutate(changed);
+    assert.equal(r05.renderedNarrativeNodes(changed, options).ok, false);
+  }
+});
+
 test("R06 使命页面缺段、夹段、额外无来源段、子串和另一过程组均拒绝", () => {
   const options = { message: MESSAGE, targetIndex: 1,
     narratives: ["先读材料。", "**先核对已有计划。**\n\n本章只推进这条线索Ω。", "随后产生候选。"] };

@@ -551,6 +551,25 @@ function replyUnitMatches(parts, unit) {
   }
   return positions.some(({ at }) => at === end);
 }
+// U3 将模型叙述与运行终态元数据分段展示。只排除本轮实际终态、纯骨架词的
+// 独立尾组，不能以任意另一个同名组补齐或隐藏叙述。
+function completedStatusOnly(entries, group, options) {
+  const terminal = axTurnOutcome(entries, options);
+  if (terminal.kind !== "completed" || terminal.group_path !== group.path) return false;
+  const leaves = entries.filter(node => replyDescendant(node.path, group.path)).sort(replyPathOrder);
+  if (leaves.some(node => replyParent(node.path) !== group.path ||
+      node.role !== "AXStaticText" || !nonBlank(node.value))) return false;
+  const values = leaves.map(node => node.value.trim());
+  if (values[0] !== "已完成" || !["创作", "修订原稿"].includes(values[1])) return false;
+  const extras = values.slice(2);
+  if (["可恢复长任务", "已恢复检查点"].includes(extras[0])) extras.shift();
+  if (extras.length === 0) return true;
+  if (extras.length !== 1) return false;
+  const parts = extras[0].split(" · ");
+  const progress = [/^(?:第 \d+\/\d+ 步|已完成 \d+ 步)$/u, /^\d+ 份草稿待采纳$/u, /^约 \d[\d,]* 字$/u];
+  const kinds = parts.map(part => progress.findIndex(pattern => pattern.test(part)));
+  return kinds.every((kind, i) => kind >= 0 && (i === 0 || kind > kinds[i - 1]));
+}
 // 映射当前作者回合的完整过程叙述。复用上方 Markdown 单元解析/匹配，
 // 每个实际段落必须由一个完整的已发布叙述解释；已在主回复交付的其它叙述可缺席。
 // 目标叙述必须连续、完整且位置唯一，不允许局部子串、漏段或无来源的额外段落。
@@ -570,7 +589,11 @@ export function renderedNarrativeNodes(nodes, {
     [node.title, node.desc].includes("本轮创作过程") && withinAuthorBoundary(node, {
       container: boundary.container, afterPath: boundary.authorGroup, beforePath: null,
     }));
-  if (groups.length !== 1) return failure("narrative_process_ambiguous");
+  groups.sort(replyPathOrder);
+  if (groups.length !== 1 &&
+      !(groups.length === 2 && completedStatusOnly(entries, groups[1], { message, baselineAuthorCount }))) {
+    return failure("narrative_process_ambiguous");
+  }
   const container = groups[0].path;
   const children = entries.filter(node => replyParent(node.path) === container).sort(replyPathOrder);
   const isBlock = node => ["AXGroup", "AXHeading", "AXList", "AXTable"].includes(node.role) &&
