@@ -75,6 +75,8 @@ defmodule NovelApplication.AgentRunToolAdmissionTest do
     assert {:ok, state} = AgentRunService.state(run.run_id)
     assert state.run.consumed_budget.tool_calls == 2
     assert Enum.flat_map(tool_events(run), & &1.refs) == ["first", "second"]
+    assert state.run.consumed_budget.execution_steps == 1
+    assert [_] = unit_events(run)
   end
 
   test "invalid registry options and authorization consume no tool slots", %{run: run} do
@@ -130,6 +132,65 @@ defmodule NovelApplication.AgentRunToolAdmissionTest do
       assert tool_events(run) == []
     after
       Repo.query!("DROP TRIGGER reject_tool_admission")
+    end
+  end
+
+  test "unreserved judgment admits one unit with multiple actual tools", %{run: run} do
+    parent = self()
+    run = %{run | budget: %{run.budget | max_steps: 1, max_tool_calls: 2}}
+
+    start_run(run, fn current, sequence, snapshot ->
+      step = fn active, _, _ ->
+        results = Enum.map(["first", "second"], &invoke(active, snapshot, &1).status)
+        send(parent, {:statuses, results})
+        {:ok, %{loop_status: :completed}}
+      end
+
+      {:execute, step, decision(current, sequence), %{execution_unit?: false}}
+    end)
+
+    assert_receive {:statuses, [:succeeded, :succeeded]}, 2_000
+    assert_receive {:event, :run_completed}, 2_000
+    assert {:ok, state} = AgentRunService.state(run.run_id)
+    assert state.run.consumed_budget.execution_steps == 1
+    assert state.run.consumed_budget.tool_calls == 2
+    assert [unit] = unit_events(run)
+    assert [first, second] = tool_events(run)
+    assert unit.step_id == first.step_id
+    assert unit.step_id == second.step_id
+    assert unit.sequence < first.sequence
+  end
+
+  test "unreserved judgment rolls back unit when tool admission fails to persist", %{run: run} do
+    parent = self()
+
+    Repo.query!("""
+    CREATE TRIGGER reject_native_tool_admission BEFORE INSERT ON agent_events
+    WHEN NEW.event_type = 'tool_admitted'
+    BEGIN SELECT RAISE(ABORT, 'tool admission unavailable'); END
+    """)
+
+    try do
+      start_run(run, fn current, sequence, snapshot ->
+        step = fn active, _, _ ->
+          result = invoke(active, snapshot, "blocked-native")
+          send(parent, {:status, result.status})
+          {:error, :tool_execution_stopped}
+        end
+
+        {:execute, step, decision(current, sequence), %{execution_unit?: false}}
+      end)
+
+      assert_receive {:status, :failed}, 2_000
+      assert_receive {:event, :run_failed}, 2_000
+      assert {:ok, state} = AgentRunService.state(run.run_id)
+      assert state.run.consumed_budget.execution_steps == 0
+      assert state.run.consumed_budget.tool_calls == 0
+      assert AgentRunLog.get_run(run.run_id).consumed_budget["execution_steps"] == 0
+      assert unit_events(run) == []
+      assert tool_events(run) == []
+    after
+      Repo.query!("DROP TRIGGER reject_native_tool_admission")
     end
   end
 
@@ -321,6 +382,13 @@ defmodule NovelApplication.AgentRunToolAdmissionTest do
     assert {:ok, id} = AgentRunService.start_bounded(attrs, next_step_planner: planner)
     TestAgentRunCleanup.register_run(id)
   end
+
+  defp unit_events(run),
+    do:
+      Enum.filter(
+        AgentRunLog.list_events(run.run_id),
+        &(&1.event_type == "execution_unit_admitted")
+      )
 
   defp tool_events(run),
     do: Enum.filter(AgentRunLog.list_events(run.run_id), &(&1.event_type == "tool_admitted"))

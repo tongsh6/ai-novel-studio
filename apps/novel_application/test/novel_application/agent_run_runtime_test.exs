@@ -2759,132 +2759,68 @@ defmodule NovelApplication.AgentRunRuntimeTest do
     assert completed_run.interrupt_state.status == :none
   end
 
-  test "character design flow reads roster then emits tentative artifact event" do
-    parent = self()
+  test "主 Agent 真实读取空角色目录后交付候选，不机械起草计划" do
+    run_id = start_native_roster_case("agent-antagonist")
 
-    spec =
-      DialoguePlanningService.run_spec_for_profile(
-        :character_design_with_context,
-        %{
-          text: "先看看现有角色阵容，然后设计一个反派",
-          workspace_id: "ws-flow",
-          work_id: "work-flow",
-          session_id: "session-flow",
-          turn_id: "turn-flow",
-          character_reader: fn "work-flow" -> [] end
-        },
-        nil,
-        native_artifact_provider([single_item("agent-antagonist")])
-      )
+    assert_receive {:agent_event_full, :exploration_observed,
+                    %{
+                      visibility: :author,
+                      payload: %{tool: "archive_read", query: "characters", facts: facts}
+                    }},
+                   5_000
 
-    assert {:ok, run_id} =
-             AgentRunService.start_bounded(
-               NovelApplication.TestAgentEventRelay.observe(
-                 spec.run_attrs,
-                 event_forward_with_payload(parent)
-               ),
-               next_step_planner: spec.next_step_planner,
-               interaction_input: spec.interaction_input
-             )
+    assert facts.characters == []
+    assert facts.total_count == 0
 
-    _run_pid = NovelApplication.TestAgentRunCleanup.register_run(run_id)
+    assert_receive {:agent_event_full, :artifact_created, %{payload: %{turn_result: result}}},
+                   5_000
 
-    assert_receive {:agent_event, :exploration_observed, "当前作品暂未读取到已确认角色。", _payload},
-                   500
+    assert %{pending: [%{artifact_id: artifact_id, adoption_status: "TENTATIVE"}]} =
+             result.adoption_state
 
-    assert_receive {:agent_event, :artifact_created, "已生成待采纳候选。", payload}, 500
-
-    turn_result = payload.turn_result
-    assert %{pending: [%{artifact_id: artifact_id}]} = turn_result.adoption_state
     assert is_binary(artifact_id)
-
-    assert_receive {:agent_event, :run_completed, "AgentRun 已完成。", %{}}, 500
+    assert_receive {:agent_event_full, :run_completed, _}, 5_000
+    refute_received {:agent_event_full, :plan_drafted, _}
 
     assert {:ok, %{run: run}} = AgentRunService.state(run_id)
     assert run.status == :completed
+    assert run.profile_ref == "judgment_loop_v1"
     assert run.pending_artifact_refs == [artifact_id]
-    # CP2b：机械计划 0 调用，仅 design writer 1 调用。
-    assert run.consumed_budget.provider_calls == 1
+    assert run.consumed_budget.execution_steps == 2
+    assert run.consumed_budget.provider_calls == 2
+    assert run.consumed_budget.tool_calls == 2
+
+    assert_receive {:native_roster_provider, :read}
+    assert_receive {:native_roster_provider, :design}
+    refute_received {:native_roster_provider, _}
   end
 
-  test "one-step budget in author request stops after roster observation" do
-    parent = self()
-
-    spec =
-      DialoguePlanningService.run_spec_for_profile(
-        :character_design_with_context,
-        %{
-          text: "先看看现有角色阵容，然后设计一个反派",
-          author_limits: %{max_steps: 1},
-          workspace_id: "ws-budget",
-          work_id: "work-budget",
-          session_id: "session-budget",
-          turn_id: "turn-budget",
-          character_reader: fn "work-budget" -> [] end
-        },
-        nil,
-        native_artifact_provider([single_item("budget-antagonist")])
-      )
-
-    assert spec.run_attrs.budget.max_steps == 1
-
-    assert {:ok, run_id} =
-             AgentRunService.start_bounded(
-               NovelApplication.TestAgentEventRelay.observe(
-                 spec.run_attrs,
-                 event_forward(parent)
-               ),
-               next_step_planner: spec.next_step_planner,
-               interaction_input: spec.interaction_input
-             )
-
-    _run_pid = NovelApplication.TestAgentRunCleanup.register_run(run_id)
-
-    assert_receive {:agent_event, :awaiting_author, summary}, 500
-    assert summary =~ "预算不足"
-    assert summary =~ "计划 2 步"
+  test "明确的一步作者预算在真实目录读取后停等，不交付候选" do
+    run_id = start_native_roster_case("budget-antagonist", %{max_steps: 1})
+    assert_receive {:native_roster_provider, :read}, 5_000
+    assert_receive {:agent_event_full, :awaiting_author, awaiting}, 5_000
+    assert "budget_exhausted" in awaiting.reason_codes
 
     assert {:ok, %{run: run}} = AgentRunService.state(run_id)
     assert run.status == :awaiting_author
-    assert run.completed_step_refs == ["step_#{run_id}_1"]
-    refute_receive {:agent_event, :artifact_created, _}, 80
+    assert run.budget.max_steps == 1
+    assert run.consumed_budget.execution_steps == 1
+    # Judgment may propose another action; only actual execution needs a unit.
+    assert run.consumed_budget.provider_calls == 2
+    assert run.consumed_budget.tool_calls == 1
+    assert run.pending_artifact_refs == []
+    assert_receive {:native_roster_provider, :design}
+    refute_received {:native_roster_provider, _}
+    refute_received {:agent_event_full, :artifact_created, _}
   end
 
-  test "budget shortfall exposes author recovery actions and next-step authorization resumes one step" do
-    parent = self()
-
-    spec =
-      DialoguePlanningService.run_spec_for_profile(
-        :character_design_with_context,
-        %{
-          text: "先看看现有角色阵容，然后设计一个反派",
-          author_limits: %{max_steps: 1},
-          workspace_id: "ws-budget",
-          work_id: "work-budget",
-          session_id: "session-budget",
-          turn_id: "turn-budget-recovery",
-          character_reader: fn "work-budget" -> [] end
-        },
-        nil,
-        native_artifact_provider([single_item("budget-recovery-antagonist")])
-      )
-
-    assert {:ok, run_id} =
-             AgentRunService.start_bounded(
-               NovelApplication.TestAgentEventRelay.observe(
-                 spec.run_attrs,
-                 event_forward_full(parent)
-               ),
-               next_step_planner: spec.next_step_planner,
-               interaction_input: spec.interaction_input
-             )
-
-    _run_pid = NovelApplication.TestAgentRunCleanup.register_run(run_id)
-
-    assert_receive {:agent_event_full, :awaiting_author, awaiting}, 1_000
+  test "主 Agent 预算停等由作者授权下一步后恢复同一运行并交付候选" do
+    run_id = start_native_roster_case("budget-recovery-antagonist", %{max_steps: 1})
+    assert_receive {:native_roster_provider, :read}, 5_000
+    assert_receive {:agent_event_full, :awaiting_author, awaiting}, 5_000
     turn_result = awaiting.payload.turn_result
-
     assert to_string(turn_result.status) == "awaiting_author"
+    assert "budget_exhausted" in awaiting.reason_codes
 
     action_types =
       Enum.map(turn_result.available_actions, fn action ->
@@ -2896,82 +2832,30 @@ defmodule NovelApplication.AgentRunRuntimeTest do
     assert {:ok, %{run: budget_run}} = AgentRunService.state(run_id)
     assert budget_run.consumed_budget.execution_steps == 1
     assert budget_run.consumed_budget.steps >= budget_run.consumed_budget.execution_steps
+    assert budget_run.pending_artifact_refs == []
+    assert budget_run.consumed_budget.tool_calls == 1
+    assert budget_run.consumed_budget.provider_calls == 2
+    assert_receive {:native_roster_provider, :design}
+    refute_received {:native_roster_provider, _}
+    refute_received {:agent_event_full, :artifact_created, _}
 
     assert {:ok, %{run_id: ^run_id, status: "running"}} =
              TestAgenticLoopFixtures.continue_budget(budget_run, :next_step)
 
-    assert_receive {:agent_event_full, :budget_expanded, expanded}, 1_000
+    assert_receive {:agent_event_full, :budget_expanded, expanded}, 5_000
     assert to_string(expanded.payload.mode) == "next_step"
-
+    assert_receive {:native_roster_provider, :design}, 5_000
     assert_receive {:agent_event_full, :run_completed, _}, 5_000
 
     assert {:ok, %{run: completed_run}} = AgentRunService.state(run_id)
     assert completed_run.status == :completed
     assert completed_run.budget.author_budget_override == true
     assert completed_run.budget.max_steps >= 2
-  end
-
-  test "character design runs mechanical plan without draft calls or plan events" do
-    parent = self()
-
-    # CP2b（ADR-0025）：单候选 flow 步序机械恒定——不发起计划起草调用。
-    result_fn = fn prompt ->
-      if agent_plan_draft_prompt?(prompt) do
-        send(parent, :plan_draft_called)
-        {:ok, character_design_plan_draft()}
-      else
-        send(parent, :provider_called)
-
-        {:ok,
-         %{
-           content: "",
-           tool_calls:
-             TestAgenticLoopFixtures.native_tool_calls(
-               "submit_tentative_artifact",
-               %{items: [single_item("repeat-antagonist")]}
-             )
-         }}
-      end
-    end
-
-    spec =
-      DialoguePlanningService.run_spec_for_profile(
-        :character_design_with_context,
-        %{
-          text: "先重复读取角色阵容，直到没有新信息，然后再设计一个反派",
-          workspace_id: "ws-progress",
-          work_id: "work-progress",
-          session_id: "session-progress",
-          turn_id: "turn-progress",
-          character_reader: fn "work-progress" -> [] end
-        },
-        nil,
-        %Execution{result_fn: result_fn}
-      )
-
-    assert {:ok, run_id} =
-             AgentRunService.start_bounded(
-               NovelApplication.TestAgentEventRelay.observe(
-                 spec.run_attrs,
-                 event_forward(parent)
-               ),
-               next_step_planner: spec.next_step_planner,
-               interaction_input: spec.interaction_input
-             )
-
-    _run_pid = NovelApplication.TestAgentRunCleanup.register_run(run_id)
-
-    assert_receive :provider_called, 500
-    assert_receive {:agent_event, :run_completed, "AgentRun 已完成。"}, 500
-
-    refute_receive :plan_draft_called, 80
-    refute_receive {:agent_event, :plan_drafted, _}, 10
-
-    assert {:ok, %{run: run}} = AgentRunService.state(run_id)
-    assert run.status == :completed
-    assert run.completed_step_refs == ["step_#{run_id}_1", "step_#{run_id}_2"]
-    # CP2b：机械计划 0 调用，仅 design writer 1 调用。
-    assert run.consumed_budget.provider_calls == 1
+    assert completed_run.consumed_budget.execution_steps == 2
+    assert completed_run.consumed_budget.provider_calls == 3
+    assert completed_run.consumed_budget.tool_calls == 2
+    assert [_] = completed_run.pending_artifact_refs
+    refute_received {:native_roster_provider, _}
   end
 
   test "bounded terminal run keeps real canonical history in the session store only" do
@@ -3490,60 +3374,63 @@ defmodule NovelApplication.AgentRunRuntimeTest do
      }}
   end
 
-  defp native_artifact_provider(items) do
-    %Execution{
-      result_fn: fn prompt ->
-        result =
-          if agent_plan_draft_prompt?(prompt),
-            do: character_design_plan_draft(),
-            else: TestAgenticLoopFixtures.native_artifact_result(items)
+  defp start_native_roster_case(item_id, limits \\ %{}) do
+    parent = self()
+    {:ok, work} = NovelApplication.WorkService.create(%{title: "空角色目录预算验收"})
+    {:ok, session} = NovelPersistence.WorkSessionRepo.ensure_active_for_work(work.id)
 
-        provider_result(result)
+    execution = %Execution{result_fn: &native_roster_provider(parent, item_id, &1)}
+
+    assert {:ok, spec} =
+             DialoguePlanningService.plan_agent_run(
+               %{
+                 text: "先看看现有角色阵容，然后设计一个反派",
+                 author_limits: limits,
+                 workspace_id: work.id,
+                 work_id: work.id,
+                 session_id: session.id,
+                 turn_id: "turn-" <> item_id,
+                 interaction_store: &NovelPersistence.InteractionLifecycle.call/2
+               },
+               NovelPersistence.WorkspaceContext.context_fetcher_with_query(),
+               execution
+             )
+
+    assert {:ok, run_id} =
+             AgentRunService.start_bounded(
+               NovelApplication.TestAgentEventRelay.observe(
+                 spec.run_attrs,
+                 event_forward_full(parent)
+               ),
+               next_step_planner: spec.next_step_planner,
+               interaction_input: spec.interaction_input,
+               interaction_store: spec.interaction_store
+             )
+
+    NovelApplication.TestAgentRunCleanup.register_run(run_id)
+    run_id
+  end
+
+  defp native_roster_provider(parent, item_id, request) do
+    assert request.run.profile_ref == "judgment_loop_v1"
+    refute "submit_tentative_artifact" in Enum.map(request.tools, & &1.name)
+
+    {kind, name, arguments} =
+      case RequestIR.visible_observations(request) do
+        [] ->
+          {:read, "judgment_decision",
+           %{action: "explore", explore_request: %{tool: "archive_read", query: "characters"}}}
+
+        [%{content: %{"facts" => %{"characters" => [], "total_count" => 0}}}] ->
+          {:design, "character_design",
+           %{items: [%{item_id: item_id, title: "反派", body: "基于空目录设计的候选。"}]}}
       end
-    }
+
+    send(parent, {:native_roster_provider, kind})
+    ref = TestAgenticLoopFixtures.unique_provider_call_id("runtime-character")
+    call = %{id: ref <> "-call", name: name, arguments: arguments}
+    {:ok, TestAgenticLoopFixtures.judgment_response("", [call], ref)}
   end
-
-  defp agent_plan_draft_prompt?(prompt),
-    do:
-      Enum.any?(
-        RequestIR.Tools.tool_specs(prompt),
-        &(&1.name == "agent_plan_draft")
-      )
-
-  defp single_item(id) do
-    %{
-      "item_id" => id,
-      "title" => "title-#{id}",
-      "body" => "body-#{id}",
-      "rationale" => nil
-    }
-  end
-
-  defp character_design_plan_draft do
-    TestAgenticLoopFixtures.plan_tool_call_result(
-      "先读取角色阵容，再基于阵容设计新的角色候选。",
-      [
-        TestAgenticLoopFixtures.plan_step(
-          "character_roster",
-          "character_roster",
-          "读取当前作品已确认角色阵容。",
-          success_criteria: ["character_roster_observation_exists"]
-        ),
-        TestAgenticLoopFixtures.plan_step(
-          "character_design",
-          "character_design",
-          "基于已读取的角色阵容设计新的角色候选。",
-          kind: "act",
-          write_intent: "tentative",
-          success_criteria: ["tentative_character_seed_created"]
-        )
-      ],
-      reason_codes: ["agent_plan_drafted", "character_design_plan_drafted"]
-    )
-  end
-
-  defp provider_result(%{content: _content, tool_calls: _tool_calls} = result), do: {:ok, result}
-  defp provider_result(content), do: {:ok, %{content: content}}
 
   defp sequential_steps(steps) when is_list(steps) do
     fn run, sequence, _snapshot ->

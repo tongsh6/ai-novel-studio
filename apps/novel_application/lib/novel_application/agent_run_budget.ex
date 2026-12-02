@@ -39,10 +39,7 @@ defmodule NovelApplication.AgentRunBudget do
     run = state.run
 
     cond do
-      Enum.any?(
-        state.events,
-        &(&1.event_type == :execution_unit_admitted and &1.step_ref == run.current_step_ref)
-      ) ->
+      unit_admitted?(state) ->
         {:error, :execution_unit_already_admitted}
 
       AgentRun.execution_scope_exhausted?(run) ->
@@ -58,10 +55,23 @@ defmodule NovelApplication.AgentRunBudget do
     with :ok <- require_execution_owner(state, caller, expected),
          {:ok, refs} <- tool_action_refs(actions),
          :ok <- require_new_tool_refs(state.events, refs),
-         :ok <- require_tool_capacity(state.run, length(refs)) do
-      run = state.run
+         :ok <- require_tool_capacity(state.run, length(refs)),
+         {:ok, run} <- ensure_tool_unit(state) do
       {:ok, update_in(run.consumed_budget.tool_calls, &(&1 + length(refs)))}
     end
+  end
+
+  # Native judgment does not reserve an execution unit for a possible action.
+  # The first actual tool admission owns the unit; planned steps already own theirs.
+  defp ensure_tool_unit(state) do
+    if unit_admitted?(state), do: {:ok, state.run}, else: admit_unit(state)
+  end
+
+  defp unit_admitted?(state) do
+    Enum.any?(
+      state.events,
+      &(&1.event_type == :execution_unit_admitted and &1.step_ref == state.run.current_step_ref)
+    )
   end
 
   defp tool_action_refs(actions) when is_list(actions) and actions != [] do

@@ -356,6 +356,9 @@ defmodule NovelApplication.AgentRunServer do
       {:ok, run} ->
         commit_tool_admission(state, run, actions)
 
+      {:error, :execution_budget_exhausted} = error ->
+        {:reply, error, %{state | current_task_budget_block: :execution_budget_exhausted}}
+
       {:error, {:tool_budget_exhausted, demand}} = error ->
         {:reply, error, %{state | current_task_budget_block: {:tool_budget_exhausted, demand}}}
 
@@ -1102,6 +1105,13 @@ defmodule NovelApplication.AgentRunServer do
   end
 
   defp handle_step_result(
+         %{current_task_budget_block: :execution_budget_exhausted} = state,
+         result
+       ) do
+    state |> receive_step_facts(result) |> settle_step_error(:execution_budget_exhausted)
+  end
+
+  defp handle_step_result(
          %{current_task_budget_block: {:tool_budget_exhausted, demand}} = state,
          result
        ) do
@@ -1479,22 +1489,10 @@ defmodule NovelApplication.AgentRunServer do
     plan_step = Enum.at(plan_steps_from_plan(next.run.plan), cursor)
 
     next =
-      emit(
-        next,
-        :execution_unit_admitted,
-        :internal,
-        "执行单位已准入。",
-        ["execution_unit_admitted"],
-        [decision.decision_id],
-        %{
-          execution_steps: AgentRun.execution_steps(next.run),
-          goal_version: next.run.goal.version,
-          plan_ref: next.run.plan_ref,
-          plan_version: next.run.plan_version,
-          plan_step_ref: plan_step_ref(plan_step),
-          agent_plan_cursor: cursor
-        }
-      )
+      emit_execution_admission(next, [decision.decision_id], %{
+        plan_step_ref: plan_step_ref(plan_step),
+        agent_plan_cursor: cursor
+      })
 
     case commit_units(next, []) do
       {:ok, committed} ->
@@ -1506,11 +1504,40 @@ defmodule NovelApplication.AgentRunServer do
     end
   end
 
+  defp emit_execution_admission(state, refs, extra) do
+    run = state.run
+
+    emit(
+      state,
+      :execution_unit_admitted,
+      :internal,
+      "执行单位已准入。",
+      ["execution_unit_admitted"],
+      refs,
+      Map.merge(
+        %{
+          execution_steps: AgentRun.execution_steps(run),
+          goal_version: run.goal.version,
+          plan_ref: run.plan_ref,
+          plan_version: run.plan_version
+        },
+        extra
+      )
+    )
+  end
+
   defp commit_tool_admission(state, run, actions) do
     refs = Enum.map(actions, & &1.ref)
 
+    next = %{state | run: run, defer_delivery: true}
+
     next =
-      %{state | run: run, defer_delivery: true}
+      if AgentRun.execution_steps(run) > AgentRun.execution_steps(state.run),
+        do: emit_execution_admission(next, refs, %{}),
+        else: next
+
+    next =
+      next
       |> emit(:tool_admitted, :internal, "工具动作已准入。", ["tool_admitted"], refs, %{
         actions: actions,
         tool_calls: run.consumed_budget.tool_calls,
