@@ -65,6 +65,18 @@ export function activationConfirmed(payload) {
   return payload?.confirmed === true || payload?.activation?.confirmed === true;
 }
 
+// The submit control must belong to the unique main composer, not a question panel.
+export function findMainSendButton(nodes) {
+  const composers = nodes.filter((node) => isMainComposer(node));
+  if (composers.length !== 1 || !composers[0].path) return null;
+  const parent = composers[0].path.slice(0, composers[0].path.lastIndexOf("/"));
+  const matches = nodes.filter((node) => node.role === "AXButton" &&
+    ["发送", "开始新讨论"].some((label) => node.title === label || node.value === label) &&
+    typeof node.path === "string" &&
+    node.path.slice(0, node.path.lastIndexOf("/")) === parent);
+  return matches.length === 1 ? matches[0] : null;
+}
+
 // 证据文本格式化：title/desc 自然拼接，value 单独标注为 `(value=…)`。
 // 不能用裸拼接（title + desc + value 用空格拼）——AX 折叠控件的 `Value: 0` 会与
 // 邻近标题拼成「会话 0」这类伪泄漏串，干扰人工/AI 阅读证据（产品 UI 本身无泄漏）。
@@ -502,16 +514,7 @@ export class NativeScenarioHarness {
   }
 
   findSendButton(nodes) {
-    // Both labels are current product semantics. Do not click the equally named
-    // navigation action in a question panel; the submit control owns this composer row.
-    const composer = this.findComposer(nodes);
-    if (!composer?.path) return null;
-    const parent = composer.path.slice(0, composer.path.lastIndexOf("/"));
-    const matches = nodes.filter((node) => node.role === "AXButton" &&
-      ["发送", "开始新讨论"].some((label) => node.title === label || node.value === label) &&
-      typeof node.path === "string" &&
-      node.path.slice(0, node.path.lastIndexOf("/")) === parent);
-    return matches.length === 1 ? matches[0] : null;
+    return findMainSendButton(nodes);
   }
 
   // 真实启动入口：只 open 本批精确 app_path。测试覆盖该方法以验证启动观测的

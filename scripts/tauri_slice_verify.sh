@@ -685,7 +685,7 @@ spawn_managed_native_driver() {
       NATIVE_CUA_PID=$!
       ;;
     b30-chapter-renumber-roundtrip | b30-volume-blueprint-kind-boundary)
-      node "$PROJECT_ROOT/scripts/native_b30_drive.mjs" "$ARTIFACT_DIR" >"$ARTIFACT_DIR/native-driver.log" 2>&1 &
+      node "$PROJECT_ROOT/scripts/native_b30_drive.mjs" "$ARTIFACT_DIR" "$SLICE_ID" >"$ARTIFACT_DIR/native-driver.log" 2>&1 &
       NATIVE_CUA_PID=$!
       ;;
     b33-authoring-intent-judgment-reliability)

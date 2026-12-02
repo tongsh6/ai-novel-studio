@@ -45,7 +45,7 @@ export const slices = Object.freeze({
   },
   "b30-volume-blueprint-kind-boundary": {
     title: "B30 卷蓝图/卷章类型边界（原生）",
-    checkpoints: ["seed", "b-before", "b-after-plan", "b-after-next", "final"],
+    checkpoints: ["seed", "b-before", "b-plan-pending", "b-after-plan", "b-next-pending", "b-after-next", "final"],
     initialWork: "work_b_id",
   },
 });
@@ -1074,7 +1074,9 @@ function verifyRenumber(dir, config) {
 function blueprintChecks(dir, config, wire, appRecords, production) {
   const snap = (name) => read(dir, `${name}.json`);
   const before = snap("b-before");
+  const planWaiting = snap("b-plan-pending");
   const afterPlan = snap("b-after-plan");
+  const nextWaiting = snap("b-next-pending");
   const afterNext = snap("b-after-next");
   const final = snap("final");
 
@@ -1091,6 +1093,9 @@ function blueprintChecks(dir, config, wire, appRecords, production) {
   const blueprintChapterRows = (facts) => facts.chapters.filter((row) => /卷蓝图|蓝图/u.test(String(row.title ?? "")));
   const blueprintVolumeCount = (facts) => facts.volumes.filter((row) => row.has_blueprint).length;
   const nextVolumeRecorded = Boolean(nextAdoption) || typeof next.recorded_reason === "string";
+  const denseChapters = (facts, count) => facts.chapters.length === count &&
+    facts.chapters.every((chapter, index) => chapter.seq === index + 1 && chapter.title_number === chapter.seq);
+  const thirdVolume = afterNext.work_b.volumes.find((volume) => volume.seq === 3);
   const harness = {
     reason: config.seed.type_mismatch_reason,
     chapter_count: config.seed.type_mismatch_chapter_count,
@@ -1101,15 +1106,21 @@ function blueprintChecks(dir, config, wire, appRecords, production) {
 
   const checks = {
     real_plan_adopted: Boolean(planReceipt),
-    plan_carried_volume_blueprint_lines: blueprintLines.length > 0,
-    blueprint_stored_on_volumes_after_plan: blueprintVolumeCount(afterPlan.work_b) > 0,
+    plan_carried_volume_blueprint_lines: blueprintLines.length === 2,
+    blueprint_stored_on_volumes_after_plan: afterPlan.work_b.volumes.length === 2 && blueprintVolumeCount(afterPlan.work_b) === 2,
     no_blueprint_chapter_after_plan: blueprintChapterRows(afterPlan.work_b).length === 0,
-    no_blueprint_seq_after_plan: blueprintChapterRows(afterPlan.work_b).length === 0,
-    next_volume_action_visibility_recorded: nextVolumeRecorded,
-    next_volume_plan_adopted_or_recorded_boundary:
-      Boolean(nextAdoption) || next.recorded_reason === "next_volume_button_not_visible",
+    no_blueprint_seq_after_plan: denseChapters(afterPlan.work_b, 12),
+    initial_candidates_no_structure_write: same(before.work_b, planWaiting.work_b),
+    next_volume_action_visibility_recorded: nextVolumeRecorded && next.recorded_reason === null,
+    next_volume_plan_adopted: Boolean(nextAdoption),
+    next_candidates_no_structure_write: same(afterPlan.work_b, nextWaiting.work_b),
     no_blueprint_chapter_after_next_volume: blueprintChapterRows(afterNext.work_b).length === 0,
-    blueprint_count_grew_or_kept: blueprintVolumeCount(afterNext.work_b) >= blueprintVolumeCount(afterPlan.work_b),
+    next_volume_and_blueprint_added: afterNext.work_b.volumes.length === 3 && blueprintVolumeCount(afterNext.work_b) === 3 && thirdVolume?.has_blueprint === true,
+    next_chapters_exactly_13_to_15: denseChapters(afterNext.work_b, 15) && Boolean(thirdVolume) &&
+      afterNext.work_b.chapters.slice(12).every((chapter) => chapter.volume_id === thirdVolume.id),
+    existing_volumes_and_chapters_unchanged: same(afterPlan.work_b.volumes, afterNext.work_b.volumes.slice(0, 2)) &&
+      same(afterPlan.work_b.chapters, afterNext.work_b.chapters.slice(0, 12)) &&
+      same(afterPlan.work_b.drafts, afterNext.work_b.drafts) && same(afterPlan.work_b.summaries, afterNext.work_b.summaries),
     harness_type_mismatch_rejected_zero_rows:
       harness.reason === "type_mismatch" &&
       Number(harness.chapter_count) === 0 &&
@@ -1171,7 +1182,7 @@ function verifyBlueprint(dir, config) {
     failed,
     measured,
     evidence: {
-      source: "既有B30浏览器矩阵 12 项 checks（frontend/slice-verify/external-ui-driver.mjs driveB30VolumeBlueprintKindBoundary）",
+      source: "B30 现役契约：保留既有卷章类型判据，独立核对 2→3 卷、12→15 章、采纳前零结构写入与已有内容不变",
       browser_surface: false,
       native_driver: "ax-native-system-ui",
       checks_passed: Object.values(checks).filter(Boolean).length,
@@ -1188,7 +1199,7 @@ function verifyBlueprint(dir, config) {
     driver: ui.driver,
     provider: config.provider,
     evidence_boundary:
-      "原生 macOS Tauri 窗口 + AX/CGEvent 外部驱动真实工作台规划卷章/规划下一卷；非法混排走 seed harness 持久层；判据沿用浏览器 canonical 12 项。",
+      "原生 macOS Tauri 窗口 + AX/CGEvent 外部驱动真实工作台规划卷章/规划下一卷；非法混排走 seed harness 持久层；判据按 B30 manifest 精确核对两阶段采纳和原结构保护。",
     trials: ["B1_real_volume_planning_boundary", "B2_harness_type_mismatch"],
     checks,
     measured,

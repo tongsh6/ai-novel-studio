@@ -28,6 +28,7 @@ import {
   writeAX,
 } from "./lib/native_ui/driver.mjs";
 import { flatText, writeUiComplete } from "./lib/native_ui/workbench.mjs";
+import { findMainSendButton } from "./lib/native_ui/scenario_driver.mjs";
 import { Step } from "./lib/native_ui/driver.mjs";
 import { cleanupNativeApp } from "./lib/native_app_ownership.mjs";
 import { unloadStrataModel } from "./native_b30_evidence.mjs";
@@ -587,15 +588,19 @@ async function fillComposer(text, label) {
   }
 }
 
-async function sendAuthorInput(text, label) {
+async function sendAuthorInput(text, label, prepared = false) {
   const startedAt = nowIso();
   const message = await runStep("input", `type_send:${label}`, async () => {
-    await fillComposer(text, label);
+    if (prepared) {
+      assert.equal(composerDomValue(), text, "prepared author draft must remain exact before send");
+    } else {
+      await fillComposer(text, label);
+    }
     let afterType = dumpNodes();
     const clickSend = (current) => {
-      const button = current.find((node) => node.role === "AXButton" && node.title === "发送");
-      if (button) safeClick(button, `${label}:send`);
-      else pressKey(APP, "return");
+      const button = findMainSendButton(current);
+      if (button && button.enabled !== false) safeClick(button, `${label}:send`);
+      else throw new Error(`main_composer_submit_unavailable:${label}`);
     };
     clickSend(afterType);
     const predicate = (wire) => sentUserMessageSince(wire, startedAt, text);
@@ -795,28 +800,18 @@ async function closeReadingMode(label) {
 // ── 规划入口（真实按钮，无输入框路径）────────────────────────────────────────
 async function clickPlanVolumes(label) {
   const startedAt = nowIso();
-  const message = await runStep("input", `plan_click:${label}`, async () => {
-    const nodes = dumpNodes();
-    const button = nodes.find((node) => node.role === "AXButton" && node.title === "规划卷章结构");
+  const text = "请基于当前作品规划卷章结构，并生成章节大纲。";
+  await runStep("input", `plan_prepare:${label}`, async () => {
+    assert.equal(composerDomValue(), "", "planning preparation requires the author's empty composer");
+    const button = dumpNodes().find((node) => node.role === "AXButton" && node.title === "规划卷章结构");
     if (!button) throw new Error("plan_volumes_button_not_found");
-    const predicate = (wire) =>
-      sentUserMessageSince(wire, startedAt, "请基于当前作品规划卷章结构，并生成章节大纲。");
     safeClick(button, `${label}:plan-volumes`);
-    let sent = await tryPollWire(predicate, 12_000);
-    if (!sent) {
-      const retryNodes = dumpNodes();
-      const retryButton = retryNodes.find((node) => node.role === "AXButton" && node.title === "规划卷章结构");
-      if (retryButton) safeClick(retryButton, `${label}:plan-volumes-retry`);
-      sent = await pollWire(predicate, 12_000, `${label}:planning_message`);
-    }
-    return sent;
+    await pollAx((_text, nodes) => findComposer(nodes)?.value === text, 12_000, `${label}:prepared_draft`);
+    assert.equal(sentUserMessageSince(transport(), startedAt, text), null,
+      "archive preparation must not submit the author message");
+    log.push({ op: "planning_draft_prepared", label, at: nowIso(), no_author_send: true });
   });
-  const turnId = String(message.frame[4]?.turn_id ?? "");
-  await runStep("ack", `ack:${label}`, () => pollWire((wire) => ackFor(wire, message), T.ack, `${label}:ack`));
-  const resultRecord = await runStep("turn", `turn:${label}`, () =>
-    pollWire((wire) => turnResultFor(wire, turnId, startedAt), T.turn, `${label}:turn_result`),
-  );
-  return { turnId, turnResult: resultRecord.frame[4] };
+  return sendAuthorInput(text, label, true);
 }
 
 async function clickPlanNextVolume(label) {
@@ -1030,6 +1025,7 @@ async function runBlueprintScenario() {
   await capture("B-plan-candidate");
   await openArchiveTab("大纲与结构", /待保存大纲/u, "B1:pending");
   await capture("B-archive-pending-plan");
+  evidence("capture", "b-plan-pending");
   await adoptCandidate(planPending.artifact_id, "保存到大纲", "B1:first");
   evidence("capture", "b-after-plan");
   await capture("B-after-plan");
@@ -1056,6 +1052,7 @@ async function runBlueprintScenario() {
     if (!pending) throw new Error("next_volume_candidate_missing");
     return pending;
   });
+  evidence("capture", "b-next-pending");
   await adoptCandidate(nextPending.artifact_id, "保存到大纲", "B1:next");
   evidence("capture", "b-after-next");
   await capture("B-after-next");
