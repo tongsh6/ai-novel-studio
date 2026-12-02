@@ -549,7 +549,7 @@ defmodule NovelApplication.ChapterRevisionRequestTest do
         observations: state.snapshot.observations ++ Map.get(result, :observations, [])
     }
 
-    run = struct!(state.run, Map.get(result, :run_patch, %{}))
+    run = AgentRun.apply_step_patch(state.run, result[:run_patch])
     {%{state | run: run, snapshot: snapshot, sequence: state.sequence + 1}, result}
   end
 

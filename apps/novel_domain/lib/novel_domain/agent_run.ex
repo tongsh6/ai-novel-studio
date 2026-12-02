@@ -163,6 +163,40 @@ defmodule NovelDomain.AgentRun do
     |> validate_bounded_long_run(run)
   end
 
+  @doc "应用已受理步骤带来的计划版本及可调用工具变更。"
+  @spec apply_step_patch(t(), map() | nil) :: t()
+  def apply_step_patch(%__MODULE__{} = run, patch) when is_map(patch) do
+    version = positive_int(value(patch, :plan_version), run.plan_version)
+
+    run =
+      case value(patch, :plan) do
+        plan when is_map(plan) ->
+          %{
+            run
+            | plan: plan,
+              plan_ref: value(patch, :plan_ref) || run.plan_ref,
+              plan_version: version
+          }
+
+        _ ->
+          %{run | plan_version: version}
+      end
+
+    case patch do
+      %{allowed_tools: tools} ->
+        %{
+          run
+          | authority_scope: Map.put(run.authority_scope, :allowed_tools, tools),
+            policy: %{run.policy | allowed_tool_refs: tools}
+        }
+
+      _ ->
+        run
+    end
+  end
+
+  def apply_step_patch(%__MODULE__{} = run, _patch), do: run
+
   @doc "执行单位边界；其他资源只在各自实际动作准入时判定。"
   @spec execution_scope_exhausted?(t()) :: boolean()
   def execution_scope_exhausted?(%__MODULE__{} = run),

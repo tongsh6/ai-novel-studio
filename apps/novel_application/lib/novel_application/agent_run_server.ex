@@ -1307,8 +1307,7 @@ defmodule NovelApplication.AgentRunServer do
       |> NovelApplication.AgentObservationAssembler.confirm_plan_delivery(turn_result)
 
     common =
-      state
-      |> apply_run_patch(Map.get(result, :run_patch))
+      %{state | run: AgentRun.apply_step_patch(state.run, result[:run_patch])}
       |> maybe_mark_step_completed(step)
       |> add_observations(observations)
       |> refresh_main_plan_progress()
@@ -1974,56 +1973,6 @@ defmodule NovelApplication.AgentRunServer do
   end
 
   defp maybe_apply_loop_status(state, _status, _decision), do: state
-
-  defp apply_run_patch(state, patch) when is_map(patch) do
-    run = state.run |> patch_plan(patch) |> patch_allowed_tools(patch)
-    %{state | run: run}
-  end
-
-  defp apply_run_patch(state, _patch), do: state
-
-  defp patch_allowed_tools(run, %{allowed_tools: tools}) do
-    %{
-      run
-      | authority_scope: Map.put(run.authority_scope, :allowed_tools, tools),
-        policy: %{run.policy | allowed_tool_refs: tools}
-    }
-  end
-
-  defp patch_allowed_tools(run, _patch), do: run
-
-  defp patch_plan(%AgentRun{} = run, patch) do
-    case plan_from_patch(patch) do
-      plan when is_map(plan) -> patch_plan_map(run, patch, plan)
-      _ -> patch_plan_version(run, patch)
-    end
-  end
-
-  defp patch_plan_map(%AgentRun{} = run, patch, plan) do
-    %{
-      run
-      | plan: plan,
-        plan_ref: plan_ref_from_patch(patch) || run.plan_ref,
-        plan_version: plan_version_from_patch(patch) || run.plan_version
-    }
-  end
-
-  defp patch_plan_version(%AgentRun{} = run, patch) do
-    case plan_version_from_patch(patch) do
-      nil -> run
-      plan_version -> %{run | plan_version: plan_version}
-    end
-  end
-
-  defp plan_from_patch(patch), do: Map.get(patch, :plan) || Map.get(patch, "plan")
-  defp plan_ref_from_patch(patch), do: Map.get(patch, :plan_ref) || Map.get(patch, "plan_ref")
-
-  defp plan_version_from_patch(patch) do
-    positive_int(Map.get(patch, :plan_version) || Map.get(patch, "plan_version"))
-  end
-
-  defp positive_int(value) when is_integer(value) and value > 0, do: value
-  defp positive_int(_value), do: nil
 
   defp maybe_mark_step_completed(state, %AgentStep{} = step) do
     consumed = state.run.consumed_budget

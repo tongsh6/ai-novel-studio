@@ -697,8 +697,7 @@ defmodule NovelApplication.JudgmentPlanMaterialTest do
             observations: snapshot.observations ++ Map.get(result, :observations, [])
         }
 
-        # The server handles budget_profile separately from AgentRun fields.
-        run = struct(run, Map.get(result, :run_patch, %{}))
+        run = AgentRun.apply_step_patch(run, result[:run_patch])
 
         reads =
           Enum.filter(
