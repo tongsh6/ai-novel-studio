@@ -15,7 +15,7 @@ import { CANON_TABLES, compareAuthoringCanonSnapshots } from "./lib/native_ui/au
 import { actionAck, actionFrame, actionResult, actionTurnResult, resolvedEntry, selectPendingAction, writerArtifactMatch } from "./lib/native_ui/authoring_pending_evidence.mjs";
 import { requestFactsFromRecord } from "./lib/native_ui/authoring_request_facts.mjs";
 import { assertProgressWaitLedger } from "./native_ui_wait.mjs";
-import { sessionShowCapture } from "./lib/native_ui/native_http_evidence.mjs";
+import { resumeCapture, sessionShowCapture } from "./lib/native_ui/native_http_evidence.mjs";
 import { scopeForProviderCall } from "./lib/native_ui/authoring_call_evidence.mjs";
 import {
   LAST_PAGE_ANCHOR,
@@ -43,6 +43,7 @@ import {
   nativeRequestChecks,
   nativeStageHistoryPreserved,
   planningOutcomeChecks,
+  planningRestoreChecks,
   requestBodiesOf,
 } from "./lib/native_ui/authoring_scenario_evidence.mjs";
 import { planningProtocolEvidence } from "./lib/native_ui/authoring_planning_evidence.mjs";
@@ -354,7 +355,21 @@ export function verifyPlanning(dir) {
     llmRecords: run.evidence.llmRecords,
     fingerprintUnchanged: fingerprintUnchanged(dir),
   });
-  const checks = { ...outcome.checks, ...protocol.checks, ...run.calls.checks };
+  const beforeRestore = readCheckpoint(dir, "before-restore");
+  const afterRestore = readCheckpoint(dir, "after-restore");
+  const restored = resumeCapture(run.evidence.wire, { workId: run.workId,
+    from: beforeRestore.at, to: afterRestore.at });
+  const planNarratives = run.wire.filter(entry => entry.direction === "received" &&
+    entry.event === "agent_event" && entry.body?.run_ref === run.runId &&
+    ["plan_drafted", "plan_revised"].includes(entry.body.event_type));
+  const restoration = planningRestoreChecks({
+    resume: restored, results: run.results, durable: run.history,
+    restoredVisible: authoringVisibleText(dir, "04-restored"),
+    planNarratives: [...new Map(planNarratives.map(entry => [entry.body.event_id, entry.body.payload?.author_narrative])).values()],
+    before: beforeRestore, after: afterRestore,
+    appRecords: run.evidence.appRecords, llmRecords: run.evidence.llmRecords,
+  });
+  const checks = { ...outcome.checks, ...protocol.checks, ...run.calls.checks, ...restoration };
   const gap = nativeCallFailureSummary(run.calls);
   const measured = {
     parent_turn_id: run.facts.turnId,

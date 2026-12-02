@@ -17,6 +17,7 @@ invariants:
   - current-stage-tools-do-not-rewrite-canonical-history
   - durable-plan-version-and-replan-budget-match-real-events
   - why-reads-persisted-facts-without-provider-calls
+  - relaunch-preserves-exact-plan-and-pending-delivery-identity-without-provider-calls
   - tentative-artifacts-require-author-adoption
 
 setup:
@@ -30,6 +31,8 @@ user_flow:
   - verify: 页面显示角色设定草稿、世界设定草稿和保存入口，均未采纳
   - click: 最后一条结果的为什么按钮
   - verify: 真实持久回放说明可读，打开面板前后无新增Provider调用
+  - relaunch: 关闭并重新打开真实 Tauri 应用，恢复同作品原会话
+  - verify: 原计划说明、两份原候选和保存入口仍可见，恢复前后无新增模型调用
 
 evidence:
   required:
@@ -51,10 +54,12 @@ assertions:
     - 每个后续请求保留前次messages的严格字节前缀，当前阶段工具目录和tool_choice匹配
     - 原生tool结果按原call_id闭合，计划校验不授予执行或采纳权限
     - 为什么触发同作品同会话的真实replay查询，观察窗无Provider启动或请求
+    - 重开窗口实际 resume HTTP 响应绑定原作品、会话、run 和两次独立候选原始身份，恢复窗口无 Provider 调用
   data:
     - agent_runs与同一long_run_task及canonical run_id相互绑定，状态completed且run_mode为durable
     - plan_version为2且replans为1，与唯一plan_revised事件和实际请求预算一致；未发生自动采纳
     - 两类创作结果均为TENTATIVE，持久pending引用精确覆盖两次创作的全部候选
+    - 重开后 pending 和 inbox 两种实际投影均保留两份原候选 payload、真实交付 turn/tool_result 来源，未重复、未采纳，原计划说明可见
     - canon表（含作品档案works与正文drafts）前后计数和canon hash一致，未发生canon更新或隐式采纳
     - start/final使用同一producer的versioned快照，含snapshot at、9表行数/全行hash/canon hash及每个memory的引用统计
     - memory_items的canon hash仅排除reference_count与last_referenced_at，content/status/version/updated_at及未知新增列仍纳入

@@ -896,6 +896,16 @@ export function capture(dir, checkpoint, { sessionCapture = null, sessionCapture
   }
   const mission = journey === "mission";
   const planning = journey === "planning";
+  if (planning && ["before-restore", "after-restore"].includes(checkpoint)) {
+    const previous = checkpoint === "before-restore" ? "after-why" : "before-restore";
+    assert(fs.existsSync(path.join(dir, `b71-${previous}.json`)),
+      "planning restore checkpoints must follow the completed run and Why");
+    return write(dir, `b71-${checkpoint}.json`, {
+      checkpoint,
+      at: new Date().toISOString(),
+      provider_facts: readProviderReadOnlySnapshot(dir),
+    });
+  }
   const revision = journey === "revision";
   // live/behavior/confirmation 实模需要未采纳零写入的 canon 内容快照。
   const confirmation = journey === "confirmation";

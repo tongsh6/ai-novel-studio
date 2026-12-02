@@ -189,8 +189,8 @@ async function awaitRecoveredCandidate(identity) {
   return result;
 }
 
-function completeContinuation(config, parentTurnId, runId, result) {
-  harness.capture("03-final");
+function completeContinuation(config, parentTurnId, runId, result, finalCapture = "03-final") {
+  harness.capture(finalCapture);
   runEvidenceMode(evidence, "capture", dir, ["final"]);
   harness.writeDriverLog("native-b71-driver-log.json", {
     slice_id: config.slice_id,
@@ -285,7 +285,18 @@ async function drivePlanning(config) {
   runEvidenceMode(evidence, "capture", dir, ["before-why"]);
   await showWhyEvidence();
   runEvidenceMode(evidence, "capture", dir, ["after-why"]);
-  completeContinuation(config, parentTurnId, runId, result);
+  harness.capture("03-final");
+  runEvidenceMode(evidence, "capture", dir, ["before-restore"]);
+  await harness.runStep("restore", "close_app_and_relaunch", () => harness.rawCloseAppAndRelaunch());
+  await harness.runStep("maintenance", "planning_workbench_restored", () =>
+    harness.rawWaitWorkbenchSettled("b71:planning:restored"));
+  await ensureWorkSelected(harness, config.target.work_title, "b71:planning:restored");
+  await harness.runStep("maintenance", "planning_candidates_restored", () =>
+    harness.pollAx(text => ["角色设定草稿", "世界设定草稿"].every(label => text.includes(label)) &&
+      text.split("\n").filter(line => line.startsWith("保存到作品档案")).length >= 2,
+      45_000, "b71:planning:restored-candidates"));
+  runEvidenceMode(evidence, "capture", dir, ["after-restore"]);
+  completeContinuation(config, parentTurnId, runId, result, "04-restored");
 }
 
 async function showWhyEvidence() {

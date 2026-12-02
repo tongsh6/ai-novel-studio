@@ -699,6 +699,77 @@ export function planningUiChecks({ visible, why }) {
   };
 }
 
+// A completed durable run must recover the exact already-delivered candidates,
+// not regenerate them or silently attach another work's pending projection.
+export function planningRestoreChecks({ resume, results, durable, restoredVisible, planNarratives,
+  before, after, appRecords, llmRecords }) {
+  const record = durable?.record;
+  const body = resume?.body;
+  const expected = new Map();
+  for (const result of list(results)) {
+    for (const artifact of pendingArtifacts(result)) {
+      if (artifact?.artifact_id && !expected.has(artifact.artifact_id))
+        expected.set(artifact.artifact_id, { artifact, turn: result.turn_id });
+    }
+  }
+  const exactArtifact = (entry) => {
+    const source = expected.get(entry?.artifact_id);
+    return !!source && entry.adoption_status === "TENTATIVE" &&
+      entry.artifact_type === source.artifact.artifact_type &&
+      entry.source_session_id === record?.session_id &&
+      entry.source_turn_ref === source.turn &&
+      entry.source_tool_result_ref === source.artifact.source_tool_result_ref &&
+      isDeepStrictEqual(entry.payload, source.artifact.payload);
+  };
+  const exactPending = (entries) => Array.isArray(entries) &&
+    entries.length === expected.size && new Set(entries.map(entry => entry?.artifact_id)).size === expected.size &&
+    entries.every(exactArtifact);
+  const sameDelivery = (entry, source) => entry?.artifact_id === source.artifact.artifact_id &&
+    entry.adoption_status === "TENTATIVE" &&
+    entry.artifact_type === source.artifact.artifact_type &&
+    entry.source_tool_result_ref === source.artifact.source_tool_result_ref &&
+    isDeepStrictEqual(entry.payload, source.artifact.payload);
+  const exactTurns = (turns) => Array.isArray(turns) && turns.length === expected.size &&
+    new Set(turns.map(turn => turn?.turn_id)).size === expected.size &&
+    [...expected.values()].every(source => turns.some(turn =>
+      turn?.turn_id === source.turn && turn.work_id === record?.work_id &&
+      turn.session_id === record?.session_id && turn.agent_run?.run_id === record?.id &&
+      pendingArtifacts(turn).length === 1 && sameDelivery(pendingArtifacts(turn)[0], source)));
+  const visible = text(restoredVisible);
+  const identitiesPresent = (facts) => Array.isArray(facts?.identities?.completed_calls) &&
+    facts.identities.completed_calls.length > 0 &&
+    Array.isArray(facts.identities.provider_run_ids) && facts.identities.provider_run_ids.length > 0;
+
+  return {
+    restore_actual_scoped_resume: resume?.ok === true &&
+      resume.record?.body_state?.truncated === false &&
+      typeof resume.record?.request_id === "string" &&
+      body?.work?.id === record?.work_id &&
+      body?.active_session?.id === record?.session_id &&
+      body?.active_session?.work_id === record?.work_id,
+    restore_exact_pending_and_turns: expected.size === 2 &&
+      planningPendingResults(results, durable?.pending) &&
+      exactPending(body?.pending_adoptions) && exactPending(body?.inbox_pending_adoptions) &&
+      exactTurns(body?.pending_adoption_turn_results) &&
+      exactTurns(body?.inbox_pending_adoption_turn_results) &&
+      [body?.resolved_adoptions, body?.inbox_resolved_adoptions].every(entries =>
+        Array.isArray(entries) && entries.every(entry => !expected.has(entry?.artifact_id))),
+    restore_both_candidates_visible: planningUiChecks({ visible, why: "" }).real_native_window_shows_both_candidates &&
+      [...expected.values()].every(({ artifact }) => Array.isArray(artifact.payload?.items) &&
+        artifact.payload.items.length > 0 && artifact.payload.items.every(item =>
+          typeof item?.title === "string" && item.title.trim().length > 0 && visible.includes(item.title.trim()))),
+    restore_plan_narrative_visible: Array.isArray(planNarratives) && planNarratives.length === 2 &&
+      planNarratives.every(narrative => typeof narrative === "string" && narrative.trim().length > 0 &&
+        visible.includes(narrative.trim())),
+    restore_no_provider: identitiesPresent(before?.provider_facts) &&
+      identitiesPresent(after?.provider_facts) &&
+      isDeepStrictEqual(before.provider_facts, after.provider_facts) &&
+      providerFreeInterval({ appRecords: list(appRecords), llmRecords: list(llmRecords),
+        start: before.at, end: after.at }),
+    restore_author_safe_copy: authorVisibleCopySafe([visible]),
+  };
+}
+
 export function completedDurableRun(ackBody, record) {
   if (!ackBody || !record || !ackBody.response) return false;
   return ackBody.response.run_mode === "durable" &&

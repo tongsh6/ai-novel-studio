@@ -18,6 +18,7 @@ import {
   singleRevisionEvent,
   planningWhyChecks,
   planningOutcomeChecks,
+  planningRestoreChecks,
   fullReadOutcomeChecks,
   bodyToolNames,
   nativeCalls,
@@ -691,6 +692,63 @@ test("计划结果把 UI、run、Why、canon 与来源指纹合成为同一套�
   assert.equal(planningOutcomeChecks(write).checks.no_canon_write, false);
   assert.equal(planningOutcomeChecks({ ...fixture, fingerprintUnchanged: false }).checks.production_sources_unchanged, false);
   assert.equal(planningOutcomeChecks({ ...fixture, ackBody: null }).checks.planning_run_is_durable_and_completed, false);
+});
+
+test("D4 计划重开必须恢复同一作品会话的精确原候选与真实来源，不允许重生成", () => {
+  const original = planningOutcomeFixture();
+  const record = original.durable.record;
+  const results = original.results[0].adoption_state.pending.map((artifact, index) => ({
+    turn_id: `turn-${index + 1}`,
+    work_id: record.work_id,
+    session_id: record.session_id,
+    agent_run: { run_id: record.id },
+    adoption_state: { pending: [{
+      ...artifact,
+      payload: { items: [{ title: `候选${index + 1}`, body: `原始内容${index + 1}` }] },
+    }] },
+  }));
+  const pending = results.flatMap(result => result.adoption_state.pending.map(artifact => ({
+    ...artifact, source_turn_ref: result.turn_id, source_session_id: record.session_id,
+  })));
+  const body = { work: { id: record.work_id },
+    active_session: { id: record.session_id, work_id: record.work_id },
+    pending_adoptions: pending, inbox_pending_adoptions: structuredClone(pending),
+    pending_adoption_turn_results: results, inbox_pending_adoption_turn_results: structuredClone(results),
+    resolved_adoptions: [], inbox_resolved_adoptions: [],
+  };
+  const provider_facts = { counts: { llm_records: 1, provider_runs: 1 },
+    identities: { completed_calls: [{ provider_call_ref: "pc-1", provider_run_ref: "pr-1" }],
+      provider_run_ids: ["pr-1"] } };
+  const fixture = { resume: { ok: true, body, record: { request_id: "resume-1", body_state: { truncated: false } } },
+    results, durable: original.durable,
+    restoredVisible: original.visible + "\n候选1\n候选2\n核对已有角色。\n按结果补齐计划。",
+    planNarratives: ["核对已有角色。", "按结果补齐计划。"],
+    before: { at: "2026-11-01T08:00:04.000Z", provider_facts },
+    after: { at: "2026-11-01T08:00:09.000Z", provider_facts: structuredClone(provider_facts) },
+    appRecords: original.appRecords, llmRecords: original.llmRecords,
+  };
+  const good = planningRestoreChecks(fixture);
+  assert.equal(Object.values(good).every(Boolean), true, JSON.stringify(good));
+  for (const [check, mutate] of [
+    ["restore_actual_scoped_resume", f => { f.resume.body.work.id = "other-work"; }],
+    ["restore_actual_scoped_resume", f => { f.resume.ok = false; }],
+    ["restore_actual_scoped_resume", f => { f.resume.record.body_state.truncated = true; }],
+    ["restore_exact_pending_and_turns", f => { f.resume.body.pending_adoptions.pop(); }],
+    ["restore_exact_pending_and_turns", f => { f.resume.body.inbox_pending_adoptions[1].artifact_id = "id-1"; }],
+    ["restore_exact_pending_and_turns", f => { f.resume.body.pending_adoptions[0].source_session_id = "other-session"; }],
+    ["restore_exact_pending_and_turns", f => { f.resume.body.pending_adoptions[0].source_tool_result_ref = "other-result"; }],
+    ["restore_exact_pending_and_turns", f => { f.resume.body.pending_adoptions[0].payload = { items: [{ title: "伪造", body: "替换内容" }] }; }],
+    ["restore_exact_pending_and_turns", f => { f.resume.body.inbox_pending_adoption_turn_results[0].agent_run.run_id = "other-run"; }],
+    ["restore_exact_pending_and_turns", f => { f.resume.body.resolved_adoptions.push({ artifact_id: "id-1" }); }],
+    ["restore_both_candidates_visible", f => { f.restoredVisible = f.restoredVisible.replace("候选2", ""); }],
+    ["restore_plan_narrative_visible", f => { f.restoredVisible = f.restoredVisible.replace("按结果补齐计划。", ""); }],
+    ["restore_no_provider", f => { f.after.provider_facts.identities.completed_calls[0].provider_call_ref = "pc-other"; }],
+    ["restore_no_provider", f => { f.llmRecords.push({ ts: "2026-11-01T08:00:06.000Z" }); }],
+  ]) {
+    const changed = structuredClone(fixture);
+    mutate(changed);
+    assert.equal(planningRestoreChecks(changed)[check], false, check);
+  }
 });
 
 test("全章核对只认目录、首页、续页的真实调用与观察闭环，保留零写入等原门", async (t) => {
