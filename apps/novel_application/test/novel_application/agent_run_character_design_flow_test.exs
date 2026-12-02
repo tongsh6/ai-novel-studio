@@ -114,98 +114,198 @@ defmodule NovelApplication.AgentRunCharacterDesignFlowTest do
     assert {:ok, []} = RequestIR.pending_call_ids(transcript)
   end
 
-  test "bounded roster-to-character-design run executes two re-gated steps and keeps artifact tentative" do
+  test "主 Agent 按真实角色目录和详情创作，保留原话、来源和作品隔离" do
     parent = self()
-    {:ok, prompts} = Agent.start_link(fn -> [] end)
+    {:ok, work} = NovelApplication.WorkService.create(%{"title" => "按需角色创作"})
+    {:ok, other} = NovelApplication.WorkService.create(%{"title" => "另一作品"})
+    {:ok, session} = NovelPersistence.WorkSessionRepo.ensure_active_for_work(work.id)
 
-    result_fn = agentic_result_fn(parent, prompts)
-    provider_execution = %Execution{result_fn: result_fn}
+    source = seed_roster_character(work.id, "林烬", "R05ROSTERFACT91", "ACCEPTED")
+    seed_roster_character(work.id, "待采纳人物", "R05PENDINGFACT91", "TENTATIVE")
+    seed_roster_character(other.id, "外作品人物", "R05FOREIGNFACT91", "ACCEPTED")
+    before = NovelPersistence.Repo.all(NovelPersistence.Schemas.Character)
+    text = "  先看看当前已有角色，再帮我设计一个与主角形成镜像冲突的主要反派。R05ROSTERAUTHOR91\r\n"
+    item = Map.put(character_seed_item(), "narrative_role", "ANTAGONIST")
 
-    input = %{
-      text: "  先看看当前已有角色，再帮我设计一个与主角形成镜像冲突的主要反派。R05ROSTERAUTHOR91\r\n",
-      workspace_id: "work-agent-flow",
-      work_id: "work-agent-flow",
-      session_id: "11111111-1111-4111-8111-111111111118",
-      turn_id: "turn-agent-flow",
-      # RP10: observe trace in the same result registration, not an early write.
-      interaction_store: TestAgenticLoopFixtures.observe_result_trace(parent)
+    execution = %Execution{
+      result_fn: fn request ->
+        send(parent, {:native_roster_ir, request})
+        native_roster_response(RequestIR.visible_observations(request), item)
+      end
     }
 
-    planned =
-      DialoguePlanningService.run_spec_for_profile(
-        :character_design_with_context,
-        input,
-        nil,
-        provider_execution
-      )
+    input = %{
+      text: text,
+      workspace_id: work.id,
+      work_id: work.id,
+      session_id: session.id,
+      turn_id: "turn-native-roster-character",
+      interaction_store: &NovelPersistence.InteractionLifecycle.call/2
+    }
 
-    next_step_planner =
-      DialoguePlanningService.run_spec_for_profile(
-        :character_design_with_context,
-        Map.put(input, :character_reader, fn _work_id -> characters() end),
-        nil,
-        provider_execution
-      ).next_step_planner
-
-    assert {:ok, run_id} =
-             AgentRunService.start_bounded(
-               NovelApplication.TestAgentEventRelay.observe(planned.run_attrs, fn event ->
-                 send(parent, {:agent_event, event.event_type, event})
-               end),
-               interaction_input: planned.interaction_input,
-               interaction_store: planned.interaction_store,
-               next_step_planner: next_step_planner
+    assert {:ok, spec} =
+             DialoguePlanningService.plan_agent_run(
+               input,
+               NovelPersistence.WorkspaceContext.context_fetcher_with_query(),
+               execution
              )
 
-    _run_pid = NovelApplication.TestAgentRunCleanup.register_run(run_id)
+    attrs =
+      NovelApplication.TestAgentEventRelay.observe(spec.run_attrs, fn event ->
+        send(parent, {:native_roster_event, event})
+      end)
 
-    assert_receive {:agent_event, :run_started, _}
+    assert {:ok, run_id} =
+             AgentRunService.start_bounded(attrs,
+               next_step_planner: spec.next_step_planner,
+               interaction_input: spec.interaction_input,
+               interaction_store: spec.interaction_store
+             )
 
-    assert_receive {:agent_event, :exploration_observed, roster_event}
-    assert roster_event.summary =~ "林烬"
-    assert_receive {:provider_prompt, provider_prompt}, 500
+    NovelApplication.TestAgentRunCleanup.register_run(run_id)
 
-    assert_roster_request(
-      provider_prompt,
-      input.work_id,
-      "turn-agent-flow",
-      input.text,
-      "R05ROSTERAUTHOR91"
-    )
-
-    assert_receive {:agent_event, :artifact_created, artifact_event}, 500
-    assert_receive {:agent_event, :run_completed, _}, 500
-
-    # B59 CP1：两个内部工具步各持久化一条 DecisionTrace（step turn_id + tool_trace_refs）。
-    assert_receive {:step_trace, "work-agent-flow", trace_attrs}, 500
-    assert trace_attrs.turn_id =~ ":agent:"
-    assert trace_attrs.workspace_id == "work-agent-flow"
-    assert trace_attrs.session_id == "11111111-1111-4111-8111-111111111118"
-    assert is_list(trace_attrs.tool_trace_refs) and trace_attrs.tool_trace_refs != []
-    assert_receive {:step_trace, "work-agent-flow", _}, 500
-
-    # CP2b：机械步序不发 plan_drafted（无计划 run 的轨道 = judgment 事件链）。
-    refute_receive {:agent_event, :plan_drafted, _}, 10
-
+    assert_receive {:native_roster_event, %{event_type: :run_completed}}, 5_000
     assert {:ok, state} = AgentRunService.state(run_id)
-    assert state.run.status == :completed
-    assert length(state.run.completed_step_refs) == 2
-    assert state.run.consumed_budget.steps == 2
-    assert state.run.consumed_budget.tool_calls == 2
+    assert state.run.profile_ref == "judgment_loop_v1"
+    assert state.run.consumed_budget.provider_calls == 3
+    assert state.run.consumed_budget.tool_calls == 3
+    refute_received {:native_roster_event, %{event_type: :plan_drafted}}
 
-    # CP2b：机械计划 0 调用（付费伪计划已消灭），只剩 design writer 1 调用。
-    assert state.run.consumed_budget.provider_calls == 1
-    TestAgenticLoopFixtures.assert_authoring_transcript(state, run_id)
+    assert_receive {:native_roster_ir, first}
+    assert_receive {:native_roster_ir, second}
+    assert_receive {:native_roster_ir, third}
+    refute_received {:native_roster_ir, _}
 
-    assert Enum.any?(state.observations, &(&1.observation_type == :character_roster))
-    assert Enum.any?(state.observations, &(&1.observation_type == :artifact_created))
+    ref = "character:#{source.id}"
+    observation_ref = assert_native_roster_requests([first, second, third], text, ref, run_id)
+    result = state.final_turn_result
 
-    turn_result = artifact_event.payload.turn_result
-    assert turn_result.agent_run.run_id == run_id
-    assert turn_result.tool_result.tool_name == "character_design"
-    assert turn_result.truthfulness.artifact_adopted == false
-    assert turn_result.truthfulness.production_write_performed == false
-    assert [%{adoption_status: "TENTATIVE"}] = turn_result.adoption_state.pending
+    assert result.tool_result.tool_name == "character_design"
+    assert result.tool_result.status == :succeeded
+    assert result.trace_summary.used_context_refs == [observation_ref]
+    assert result.trace_summary.used_context_refs_validation == "ok"
+    assert result.trace_summary.used_context_refs_provider_call_ref == "pc-native-roster-design"
+    assert_native_roster_trace(result, run_id, work.id, session.id, ref)
+    assert result.truthfulness.artifact_adopted == false
+    assert result.truthfulness.production_write_performed == false
+
+    assert [actual] = result.tool_result.output.items
+
+    assert Map.take(actual, [:item_id, :title, :body, :rationale, :narrative_role]) ==
+             Map.new(item, fn {key, value} -> {String.to_existing_atom(key), value} end)
+
+    assert [%{artifact_type: :character_seed, adoption_status: "TENTATIVE"}] =
+             result.adoption_state.pending
+
+    assert {:ok, restored} = NovelApplication.WorkSessionService.show(work.id, session.id)
+    assert length(restored.pending_adoptions) == 1
+    assert NovelPersistence.Repo.all(NovelPersistence.Schemas.Character) == before
+
+    assert {:ok, final} =
+             AuthoringTranscript.to_request_ir(state.stage_state.judgment_transcript)
+
+    assert final.system == first.system
+    assert {:ok, []} = RequestIR.pending_call_ids(final)
+  end
+
+  defp assert_native_roster_trace(result, run_id, work_id, session_id, ref) do
+    assert result.agent_run.run_id == run_id
+
+    assert trace =
+             NovelPersistence.TraceRepository.get_by_trace_id(result.trace_summary.trace_ref)
+
+    assert trace.workspace_id == work_id
+    assert trace.session_id == session_id
+    assert trace.turn_id == result.turn_id
+    assert trace.tool_trace_refs != []
+
+    events = NovelPersistence.AgentRunLog.list_events(run_id)
+
+    assert [directory, detail] =
+             Enum.filter(
+               events,
+               &(&1.event_type == "exploration_observed" and &1.visibility == "author")
+             )
+
+    assert directory.payload["tool"] == "archive_read"
+    assert directory.payload["query"] == "characters"
+    assert detail.payload["tool"] == "archive_read"
+    assert detail.payload["refs"] == [ref]
+    assert detail.payload["coverage"]["kind"] == "detail"
+    assert directory.sequence < detail.sequence
+  end
+
+  defp seed_roster_character(work_id, name, summary, status) do
+    NovelPersistence.Repo.insert!(%NovelPersistence.Schemas.Character{
+      work_id: work_id,
+      name: name,
+      aliases: ["旧称"],
+      role: "主角",
+      narrative_role: "PROTAGONIST",
+      summary: summary,
+      status: status
+    })
+  end
+
+  defp native_roster_response([], _item), do: native_roster_read("characters", "directory")
+
+  defp native_roster_response([directory], _item) do
+    assert directory.coverage["kind"] == "directory"
+    assert [%{"ref" => ref, "name" => "林烬"}] = directory.content["facts"]["characters"]
+    native_roster_read(Jason.encode!(%{facet: "characters", ref: ref, offset: 0}), "detail")
+  end
+
+  defp native_roster_response([_, detail], item) do
+    assert detail.coverage["kind"] == "detail"
+    assert detail.content["summary"] == "R05ROSTERFACT91"
+
+    call = %{
+      id: "native-roster-design",
+      name: "character_design",
+      arguments: %{
+        items: [item],
+        self_report: %{used_context_refs: [detail.content["observation_ref"]]}
+      }
+    }
+
+    {:ok, TestAgenticLoopFixtures.judgment_response("", [call], "pc-native-roster-design")}
+  end
+
+  defp native_roster_read(query, suffix) do
+    call = %{
+      id: "native-roster-#{suffix}",
+      name: "judgment_decision",
+      arguments: %{action: "explore", explore_request: %{tool: "archive_read", query: query}}
+    }
+
+    {:ok, TestAgenticLoopFixtures.judgment_response("", [call], "pc-native-roster-#{suffix}")}
+  end
+
+  defp assert_native_roster_requests([first, second, third] = requests, text, ref, run_id) do
+    assert RequestIR.visible_observations(first) == []
+    assert [directory] = RequestIR.visible_observations(second)
+    assert [^directory, detail] = RequestIR.visible_observations(third)
+    assert detail.content["facts"]["character"]["character_ref"] == ref
+    assert detail.coverage["ref"] == ref
+
+    for {request, index} <- Enum.with_index(requests) do
+      assert :ok = RequestIR.validate(request)
+      assert request.run.run_id == run_id
+      assert request.system == first.system
+      assert TestProviderPrompt.author_text(request) == text
+      refute "submit_tentative_artifact" in Enum.map(request.tools, & &1.name)
+
+      for wire <- ~w(chat_completions responses_api anthropic_messages) do
+        assert {:ok, body} = RequestIR.Projection.project(request, wire)
+        encoded = Jason.encode!(body)
+        assert length(String.split(encoded, "R05ROSTERAUTHOR91")) == 2
+        assert String.contains?(encoded, "R05ROSTERFACT91") == (index == 2)
+        refute encoded =~ "R05PENDINGFACT91"
+        refute encoded =~ "R05FOREIGNFACT91"
+      end
+    end
+
+    detail.content["observation_ref"]
   end
 
   test "角色创作调用失败仍计入工具预算并保留原生失败历史" do
