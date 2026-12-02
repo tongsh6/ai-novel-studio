@@ -72,7 +72,7 @@ defmodule NovelApplication.AgentRunOrchestratorTest do
           action_id: "act_agent_run",
           action_type: :agent_run_start,
           summary: "启动角色设计 AgentRun",
-          target_ref: "character_design_with_context_v1",
+          target_ref: "judgment_loop_v1",
           write_intent: :tentative,
           risk_hint: :low
         }

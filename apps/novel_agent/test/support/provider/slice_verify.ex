@@ -2179,21 +2179,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
   defp agent_plan_draft_packet_for_profile(profile_ref, _prompt),
     do: agent_plan_draft_packet_for_profile(profile_ref)
 
-  defp agent_plan_draft_packet_for_profile("character_design_with_context_v1") do
-    %{
-      reasoning: "先读取当前角色阵容，再基于阵容设计待采纳角色候选。",
-      steps: [
-        plan_step("character_roster", "explore", "读取当前作品已确认角色阵容。", [
-          "character_roster_observation_exists"
-        ]),
-        plan_step("character_design", "act", "基于已读取的角色阵容设计新的角色候选。", [
-          "tentative_character_seed_created"
-        ])
-      ],
-      reason_codes: ["agent_plan_drafted", "character_design_plan_drafted"]
-    }
-  end
-
   defp agent_plan_draft_packet_for_profile("plot_outline_with_context_v1") do
     %{
       reasoning: "先读取章节大纲规划上下文，再基于该上下文生成章节大纲草稿。",
@@ -3573,7 +3558,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
   defp judgment_prompt?(_prompt, text), do: String.contains?(text, "创作判断器")
 
   @judgment_capability_for_profile %{
-    "character_design_with_context_v1" => "character_design",
+    "character_design" => "character_design",
     "prose_drafting_with_quality_v1" => "prose_writing",
     "plot_outline_with_context_v1" => "plot_outline",
     "character_evolution" => "character_evolution",
@@ -5676,8 +5661,8 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
        {"world_building", "模型选择世界设定能力。", ["model_profile_selected", "world_building_text_match"]}},
       {:conversation_only, default_profile_route()},
       {:contains, ["角色阵容", "现有角色", "已有角色", "反派"],
-       {"character_design_with_context_v1", "模型选择角色设计工作流。",
-        ["model_profile_selected", "character_design_context_text_match"]}}
+       {"character_design", "模型选择角色设计能力。",
+        ["model_profile_selected", "character_design_text_match"]}}
     ]
   end
 

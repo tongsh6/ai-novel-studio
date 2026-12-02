@@ -19,9 +19,9 @@ defmodule NovelDomain.AgentRunContractTest do
         session_id: "sess_1",
         parent_turn_ref: "turn_1",
         origin_frame_ref: "frame_1",
-        profile_ref: "character_design_with_context_v1",
+        profile_ref: "judgment_loop_v1",
         goal: %{text: "先看角色阵容，再设计反派", version: 1},
-        authority_scope: %{production_write: false, allowed_tools: ["read_character"]},
+        authority_scope: %{production_write: false, allowed_tools: ["judgment"]},
         author_turn: %{origin: "author_choice", question_ref: "question:run_1:q1"}
       })
 
@@ -36,9 +36,9 @@ defmodule NovelDomain.AgentRunContractTest do
         session_id: "sess_1",
         parent_turn_ref: "turn_1",
         origin_frame_ref: "frame_1",
-        profile_ref: "character_design_with_context_v1",
+        profile_ref: "judgment_loop_v1",
         goal: %{text: "先看角色阵容，再设计反派", version: 1},
-        authority_scope: %{production_write: false, allowed_tools: ["read_character"]}
+        authority_scope: %{production_write: false, allowed_tools: ["judgment"]}
       })
 
     assert plain.author_turn == nil
@@ -52,8 +52,8 @@ defmodule NovelDomain.AgentRunContractTest do
       session_id: "session",
       parent_turn_ref: "execution-parent",
       origin_turn_ref: "author-origin",
-      profile_ref: "character_design_with_context_v1",
-      authority_scope: %{production_write: false, allowed_tools: ["read_character"]},
+      profile_ref: "judgment_loop_v1",
+      authority_scope: %{production_write: false, allowed_tools: ["judgment"]},
       goal: %{text: "真实来源", version: 1}
     }
 
@@ -78,8 +78,8 @@ defmodule NovelDomain.AgentRunContractTest do
       session_id: "sess_1",
       parent_turn_ref: "turn_original",
       origin_frame_ref: "frame_1",
-      profile_ref: "character_design_with_context_v1",
-      authority_scope: %{production_write: false, allowed_tools: ["read_character"]},
+      profile_ref: "judgment_loop_v1",
+      authority_scope: %{production_write: false, allowed_tools: ["judgment"]},
       goal: %{
         "text" => "  保留当前目标边界  ",
         "version" => 2,
@@ -108,18 +108,18 @@ defmodule NovelDomain.AgentRunContractTest do
         session_id: "sess_1",
         parent_turn_ref: "turn_1",
         origin_frame_ref: "frame_1",
-        profile_ref: "character_design_with_context_v1",
+        profile_ref: "judgment_loop_v1",
         goal: %{text: "先看角色阵容，再设计反派", version: 1},
         status: :running,
         phase: :executing,
         authority_scope: %{
           production_write: false,
-          allowed_tools: ["character_roster", "character_design"],
+          allowed_tools: ["judgment", "character_design"],
           profile_selection: %{
-            profile_ref: "character_design_with_context_v1",
-            source: "author_text",
-            reason_codes: ["character_design_context_text_match"],
-            matched_terms: ["角色阵容", "设计", "反派"]
+            profile_ref: "judgment_loop_v1",
+            source: "agent_run_entry",
+            reason_codes: ["profile_routing_required"],
+            matched_terms: []
           }
         },
         budget: %{
@@ -145,9 +145,12 @@ defmodule NovelDomain.AgentRunContractTest do
     assert AgentRunPolicy.tool_allowed?(run.policy, "character_design")
     assert run.policy.max_pending_artifacts == 1
     assert AgentRun.pending_artifact_budget_reached?(run)
-    assert run.authority_scope.profile_selection.profile_ref == "character_design_with_context_v1"
-    assert run.authority_scope.profile_selection.source == "author_text"
-    assert run.authority_scope.profile_selection.matched_terms == ["角色阵容", "设计", "反派"]
+
+    assert run.authority_scope.profile_selection == %{
+             profile_ref: "judgment_loop_v1",
+             source: "agent_run_entry",
+             reason_codes: ["profile_routing_required"]
+           }
   end
 
   test "runtime steps do not imply admitted execution units" do
@@ -158,11 +161,11 @@ defmodule NovelDomain.AgentRunContractTest do
       session_id: "sess_1",
       parent_turn_ref: "turn_1",
       origin_frame_ref: "frame_1",
-      profile_ref: "character_design_with_context_v1",
+      profile_ref: "judgment_loop_v1",
       goal: %{text: "分账测试", version: 1},
       authority_scope: %{
         production_write: false,
-        allowed_tools: ["character_roster", "character_design"]
+        allowed_tools: ["judgment", "character_design"]
       },
       budget: %{
         max_steps: 2,
@@ -248,7 +251,7 @@ defmodule NovelDomain.AgentRunContractTest do
                session_id: "sess_1",
                parent_turn_ref: "turn_1",
                origin_frame_ref: "frame_1",
-               profile_ref: "character_design_with_context_v1",
+               profile_ref: "judgment_loop_v1",
                goal: "设计角色",
                authority_scope: %{allowed_tools: ["character_design"]},
                long_run_task_ref: "task_1"
@@ -320,7 +323,7 @@ defmodule NovelDomain.AgentRunContractTest do
             "action_id" => "act_agent",
             "action_type" => "agent_run_start",
             "summary" => "启动角色设计 AgentRun",
-            "target_ref" => "character_design_with_context_v1",
+            "target_ref" => "judgment_loop_v1",
             "write_intent" => "tentative",
             "risk_hint" => "low"
           }

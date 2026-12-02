@@ -303,7 +303,6 @@ defmodule NovelApplication.AgentRunBudget do
   # tuple: {execution units, tools, providers, replans, pending artifacts}
   @entry_grants %{
     profile_routing: {28, 6, 33, 1, 3},
-    character_design_with_context: {5, 5, 8, 1, 1},
     prose_drafting_with_quality: {6, 3, 11, 1, 1},
     judgment_plan: {7, 6, 17, 1, 3},
     plot_outline_with_context: {5, 3, 10, 1, 1},

@@ -361,7 +361,7 @@ defmodule NovelApplication.TraceReplayServiceTest do
         parent_turn_ref: turn_id,
         origin_frame_ref: "frame-checkpoint",
         run_mode: "durable",
-        profile_ref: "character_design_with_context_v1",
+        profile_ref: "judgment_loop_v1",
         status: "awaiting_author",
         phase: "stopped",
         long_run_task_ref: task.id
@@ -759,7 +759,7 @@ defmodule NovelApplication.TraceReplayServiceTest do
         parent_turn_ref: turn_id,
         origin_frame_ref: "frame-history",
         run_mode: "durable",
-        profile_ref: "character_design_with_context_v1",
+        profile_ref: "judgment_loop_v1",
         status: "awaiting_author",
         phase: "stopped",
         long_run_task_ref: task.id

@@ -75,7 +75,7 @@ defmodule NovelPersistence.AgentRunAuthoringTranscriptTest do
                  parent_turn_ref: parent_turn(run_id),
                  origin_frame_ref: "frame",
                  run_mode: "bounded",
-                 profile_ref: "character_design_with_context_v1",
+                 profile_ref: "judgment_loop_v1",
                  status: "completed",
                  phase: "stopped"
                },
@@ -413,7 +413,7 @@ defmodule NovelPersistence.AgentRunAuthoringTranscriptTest do
       parent_turn_ref: parent_turn(run_id),
       origin_frame_ref: "frame",
       run_mode: "durable",
-      profile_ref: "character_design_with_context_v1",
+      profile_ref: "judgment_loop_v1",
       status: "running",
       phase: "executing",
       long_run_task_ref: task.id
@@ -646,7 +646,7 @@ defmodule NovelPersistence.AgentRunAuthoringTranscriptTest do
         parent_turn_ref: parent_turn(run_id),
         origin_frame_ref: "frame",
         run_mode: "bounded",
-        profile_ref: "character_design_with_context_v1",
+        profile_ref: "judgment_loop_v1",
         status: "running",
         phase: "executing",
         goal: %{"text" => "goal", "version" => 1},

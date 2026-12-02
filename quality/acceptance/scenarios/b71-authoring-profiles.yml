@@ -43,8 +43,8 @@ assertions:
   ui:
     - 页面显示角色设定草稿与保存动作，不显示工具 code、call_id、Request IR、作品内部 ref 或原始推理
   network:
-    - 创作请求保留先前 messages 的严格前缀，只开放当前阶段原生候选工具
-    - 前序 judgment_decision 与创作 submit_tentative_artifact 都保留；创作校验通过不等于作者采纳
+    - 同一主 Agent 的创作请求保留前次请求的消息前缀，并收到本作品角色目录读取的实际回执
+    - 持久历史保留发起读取的 judgment_decision、原生 character_design 调用和对应校验回执；候选等待作者采纳
   data:
     - 角色候选保持 tentative，未采纳前无角色或正文生产写入
     - durable checkpoint 保留真实工具调用、应用校验与恢复所需 canonical transcript

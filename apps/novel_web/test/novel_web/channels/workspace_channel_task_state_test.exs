@@ -285,15 +285,15 @@ defmodule NovelWeb.WorkspaceChannelTaskStateTest do
                parent_turn_ref: "turn-durable-channel",
                origin_frame_ref: "frame-durable-channel",
                run_mode: "durable",
-               profile_ref: "character_design_with_context_v1",
+               profile_ref: "judgment_loop_v1",
                status: "running",
                phase: "executing",
                goal: %{"text" => "作为可恢复长任务设计角色", "version" => 1},
                goal_version: 1,
-               run_policy: %{"allowed_tool_refs" => ["character_roster"]},
+               run_policy: %{"allowed_tool_refs" => ["judgment"]},
                authority_scope: %{
                  "production_write" => false,
-                 "allowed_tools" => ["character_roster"]
+                 "allowed_tools" => ["judgment"]
                },
                budget: %{
                  "max_steps" => 8,
@@ -404,15 +404,15 @@ defmodule NovelWeb.WorkspaceChannelTaskStateTest do
                parent_turn_ref: "turn-private-checkpoint",
                origin_frame_ref: "frame-private-checkpoint",
                run_mode: "durable",
-               profile_ref: "character_design_with_context_v1",
+               profile_ref: "judgment_loop_v1",
                status: "running",
                phase: "executing",
                goal: %{"text" => "作为隐私边界长任务设计角色", "version" => 1},
                goal_version: 1,
-               run_policy: %{"allowed_tool_refs" => ["character_roster"]},
+               run_policy: %{"allowed_tool_refs" => ["judgment"]},
                authority_scope: %{
                  "production_write" => false,
-                 "allowed_tools" => ["character_roster"]
+                 "allowed_tools" => ["judgment"]
                },
                budget: %{
                  "max_steps" => 2,
@@ -552,15 +552,15 @@ defmodule NovelWeb.WorkspaceChannelTaskStateTest do
                parent_turn_ref: "turn-dead-bounded",
                origin_frame_ref: "frame-dead-bounded",
                run_mode: "bounded",
-               profile_ref: "character_design_with_context_v1",
+               profile_ref: "judgment_loop_v1",
                status: "awaiting_author",
                phase: "stopped",
                goal: %{"text" => "在现有基础上扩写第一章", "version" => 1},
                goal_version: 1,
-               run_policy: %{"allowed_tool_refs" => ["character_roster"]},
+               run_policy: %{"allowed_tool_refs" => ["judgment"]},
                authority_scope: %{
                  "production_write" => false,
-                 "allowed_tools" => ["character_roster"]
+                 "allowed_tools" => ["judgment"]
                },
                budget: %{
                  "max_steps" => 2,
@@ -846,15 +846,15 @@ defmodule NovelWeb.WorkspaceChannelTaskStateTest do
                parent_turn_ref: "turn-durable-work-revision",
                origin_frame_ref: "frame-durable-work-revision",
                run_mode: "durable",
-               profile_ref: "character_design_with_context_v1",
+               profile_ref: "judgment_loop_v1",
                status: "running",
                phase: "executing",
                goal: %{"text" => "作为可恢复长任务设计角色", "version" => 1},
                goal_version: 1,
-               run_policy: %{"allowed_tool_refs" => ["character_roster"]},
+               run_policy: %{"allowed_tool_refs" => ["judgment"]},
                authority_scope: %{
                  "production_write" => false,
-                 "allowed_tools" => ["character_roster"],
+                 "allowed_tools" => ["judgment"],
                  "work_revision" => work.revision
                },
                budget: %{
@@ -947,15 +947,15 @@ defmodule NovelWeb.WorkspaceChannelTaskStateTest do
                parent_turn_ref: "turn-durable-session-change",
                origin_frame_ref: "frame-durable-session-change",
                run_mode: "durable",
-               profile_ref: "character_design_with_context_v1",
+               profile_ref: "judgment_loop_v1",
                status: "awaiting_author",
                phase: "stopped",
                goal: %{"text" => "作为可恢复长任务设计角色", "version" => 1},
                goal_version: 1,
-               run_policy: %{"allowed_tool_refs" => ["character_roster"]},
+               run_policy: %{"allowed_tool_refs" => ["judgment"]},
                authority_scope: %{
                  "production_write" => false,
-                 "allowed_tools" => ["character_roster"]
+                 "allowed_tools" => ["judgment"]
                },
                budget: %{
                  "max_steps" => 2,

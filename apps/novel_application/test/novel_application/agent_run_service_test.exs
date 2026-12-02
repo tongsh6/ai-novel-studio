@@ -200,11 +200,11 @@ defmodule NovelApplication.AgentRunServiceTest do
       session_id: session_id,
       parent_turn_ref: "turn-cp4-live",
       origin_frame_ref: "frame-cp4-live",
-      profile_ref: "character_design_with_context_v1",
+      profile_ref: "judgment_loop_v1",
       goal: %{text: "先看角色阵容，再设计反派", version: 1},
       authority_scope: %{
         production_write: false,
-        allowed_tools: ["character_roster", "character_design"]
+        allowed_tools: ["judgment", "character_design"]
       }
     }
 
@@ -452,15 +452,15 @@ defmodule NovelApplication.AgentRunServiceTest do
                origin_frame_ref: "frame-#{run_id}",
                run_mode: run_mode,
                long_run_task_ref: if(run_mode == "durable", do: "task-#{run_id}", else: nil),
-               profile_ref: "character_design_with_context_v1",
+               profile_ref: "judgment_loop_v1",
                status: status,
                phase: "stopped",
                goal: %{"text" => "在现有基础上扩写第一章", "version" => 1},
                goal_version: 1,
-               run_policy: %{"allowed_tool_refs" => ["character_roster"]},
+               run_policy: %{"allowed_tool_refs" => ["judgment"]},
                authority_scope: %{
                  "production_write" => false,
-                 "allowed_tools" => ["character_roster"]
+                 "allowed_tools" => ["judgment"]
                },
                budget: %{
                  "max_steps" => 2,

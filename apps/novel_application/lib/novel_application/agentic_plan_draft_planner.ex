@@ -699,9 +699,6 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
       "prose_writing"
     ]
 
-  defp plan_step_targets("character_design_with_context_v1"),
-    do: ["character_roster", "character_design"]
-
   defp plan_step_targets("plot_outline_with_context_v1"),
     do: ["context_assemble", "plot_outline"]
 
@@ -953,13 +950,6 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
     - memory_recall | explore | 检索已确认记忆；必须携带 exploration_query
     - chapter_mission | explore | 写前推理：按本章计划与作品脉络/进度推导本章使命（必排在 prose_writing 之前，prose_writing 依赖它）
     - prose_writing | act | 生成正文草稿并触发质量复核
-    """
-  end
-
-  defp step_catalog("character_design_with_context_v1") do
-    """
-    - character_roster | explore | 读取当前角色阵容
-    - character_design | act | 基于角色阵容生成待采纳角色候选
     """
   end
 

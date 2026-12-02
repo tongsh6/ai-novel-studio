@@ -216,8 +216,8 @@ defmodule NovelAgent.Provider.StubTest do
       tool = unquote(tool)
 
       scope = %{
-        goal: %{text: "设计当前角色", version: 2},
-        operation: %{profile_ref: "character_design_with_context_v1"}
+        goal: %{text: "按当前使命生成章节正文", version: 2},
+        operation: %{profile_ref: "prose_drafting_with_quality_v1"}
       }
 
       assert {:ok, result} =
@@ -226,7 +226,7 @@ defmodule NovelAgent.Provider.StubTest do
       assert [%{"name" => ^tool, "arguments" => arguments}] = result.tool_calls
       assert result.content == ""
       assert arguments["author_reasoning"] != ""
-      assert Enum.any?(arguments["plan"]["steps"], &(&1["target_tool_ref"] == "character_design"))
+      assert Enum.any?(arguments["plan"]["steps"], &(&1["target_tool_ref"] == "prose_writing"))
       refute Enum.any?(arguments["plan"]["steps"], &(&1["target_tool_ref"] == "fact_inventory"))
 
       if tool == "agent_plan_revision",

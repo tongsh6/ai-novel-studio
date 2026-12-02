@@ -710,21 +710,6 @@ defmodule NovelAgent.Provider.Stub do
   defp agent_plan_draft_response_for_profile(profile_ref, _prompt_text),
     do: agent_plan_draft_response_for_profile(profile_ref)
 
-  defp agent_plan_draft_response_for_profile("character_design_with_context_v1") do
-    %{
-      reasoning: "先读取当前角色阵容，再基于阵容设计待采纳角色候选。",
-      steps: [
-        plan_step("character_roster", "explore", "读取当前作品已确认角色阵容。", [
-          "character_roster_observation_exists"
-        ]),
-        plan_step("character_design", "act", "基于已读取的角色阵容设计新的角色候选。", [
-          "tentative_character_seed_created"
-        ])
-      ],
-      reason_codes: ["agent_plan_drafted", "character_design_plan_drafted"]
-    }
-  end
-
   defp agent_plan_draft_response_for_profile("plot_outline_with_context_v1") do
     %{
       reasoning: "先读取章节大纲规划上下文，再基于该上下文生成章节大纲草稿。",

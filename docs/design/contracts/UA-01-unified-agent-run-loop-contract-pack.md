@@ -55,7 +55,7 @@ work_id: work_xxx
 session_id: session_xxx
 parent_turn_ref: turn_xxx
 origin_frame_ref: frame_xxx
-profile_ref: character_design_with_context_v1
+profile_ref: judgment_loop_v1
 goal: { text, version }
 status: running
 phase: executing
@@ -64,9 +64,9 @@ plan_ref: agent_plan_xxx
 plan_version: 1
 current_step_ref: step_2
 completed_step_refs: [step_1]
-authority_scope: { production_write: false, allowed_tools: [character_roster, character_design] }
-budget: { max_steps: 5, max_tool_calls: 4, max_provider_calls: 3, max_replans: 1 }
-consumed_budget: { steps: 1, tool_calls: 1, provider_calls: 0, replans: 0 }
+authority_scope: { production_write: false, allowed_tools: [judgment, world_building, character_design, character_evolution, plot_outline, prose_writing] }
+budget: { max_steps: 28, max_tool_calls: 6, max_provider_calls: 33, max_replans: 1, max_pending_artifacts: 3 }
+consumed_budget: { steps: 1, execution_steps: 1, tool_calls: 1, provider_calls: 1, replans: 0 }
 interrupt_state: { status: none, requested_at: null }
 pending_artifact_refs: []
 active_behavior_ref: null
@@ -164,6 +164,8 @@ author_action Tauri 口径为 4 steps / 1 tool / 2 provider calls。不能把旧
 planner 口径反推到已迁移 profile。
 
 U3-D1 前向裁决（2026-12-02）：普通新角色任务不再路由 `character_design_with_context_v1` 接管创作。`judgment_loop_v1` 直接接收 `character_design` 候选；复合先读后设计任务仍由主 Agent 实际请求角色目录、消费观察、提交候选，保持同一运行与 System、工具门、预算、候选/采纳职责及可恢复记录。上段旧 profile 步数和调用数属于历史批次；不能作为现普通角色任务的验收条件。现有计划及其他真实消费者的迁移与退役仍按 U3 逐项闭合。
+
+U3-D4 角色设计退役（2026-12-03）。角色创作沿用上述主 Agent 入口及其实际预算。专属角色设计 Flow、注册、预制计划与单候选配额已退役。现役桌面场景为 `b71-authoring-profiles`。
 
 ADR-0023 CP2 已补 D1-D7 偏离后的修订语义：已迁移 profile 在 PlanStep 全部走完但完成条件仍缺失、工具失败、质量行动 finding、Orchestrator gate deny/require_confirmation、预算不足、作者 steer 或确定性缺口命中时，不直接完成或失败；runtime 先按 `max_replans` 做确定性预算核对，有预算则调用计划修订器产出修订版 AgentPlan，并通过既有 `plan_revised` 事件携带 `evaluation_of_last.plan_holds=false`、`plan_revision.revision_reason`、`plan_version+1` 和 N-NARR 绑定的作者叙事。修订后的下一步仍只是 `AgentNextStepDecision`，不批准工具执行；act step 必须继续重建单动作 `MicroPlan` 并经过 `ExecutionOrchestrator` gate。
 
@@ -589,7 +591,7 @@ durable_promotion_policy: disabled
 planner 仍提议 `execute_step`，runtime 必须记录该模型提议，然后不执行新的
 step/tool，改由系统裁决以 `goal_satisfied` 完成 run。该裁决必须留下
 `candidate_budget_exhausted` 与 `model_requested_extra_candidate` reason code。
-当前单候选创作 profile（`character_design_with_context_v1`、
+原批次的单候选创作 profile（`character_design_with_context_v1`、
 `prose_drafting_with_quality_v1`、`plot_outline_with_context_v1`、
 `character_evolution_with_context_v1`、`world_building_with_context_v1`）预算为 1；
 `prose_revision_from_findings_v1`、conversation、readonly 与 provider progress
@@ -643,7 +645,7 @@ Planner 可建议一个 primary action：
 ```yaml
 action_type: agent_run_start
 run_mode: bounded
-profile_ref: character_design_with_context_v1
+profile_ref: judgment_loop_v1
 goal: 先读取角色阵容，再设计主要反派
 write_intent: tentative
 risk_hint: low

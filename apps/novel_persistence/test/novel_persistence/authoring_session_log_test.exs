@@ -577,7 +577,7 @@ defmodule NovelPersistence.AuthoringSessionLogTest do
         parent_turn_ref: parent_turn(run_id),
         origin_frame_ref: "frame-#{run_id}",
         run_mode: "bounded",
-        profile_ref: "character_design_with_context_v1",
+        profile_ref: "judgment_loop_v1",
         status: "running",
         phase: "executing",
         goal: %{"text" => "goal", "version" => 1},

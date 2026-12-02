@@ -16,7 +16,6 @@ defmodule NovelApplication.DialoguePlanningService do
   alias NovelApplication.AgentRunBudget
   alias NovelApplication.AgentRunFlows.AuthoringSession
   alias NovelApplication.AgentRunFlows.ChapterMissionStep
-  alias NovelApplication.AgentRunFlows.CharacterDesignWithContext
   alias NovelApplication.AgentRunFlows.FactInventory
   alias NovelApplication.AgentRunFlows.JudgmentPlan
   alias NovelApplication.AgentRunFlows.LedgerReconciliation
@@ -59,8 +58,6 @@ defmodule NovelApplication.DialoguePlanningService do
     "prose_writing"
   ]
   @profile_routing_profile_ref "judgment_loop_v1"
-  @character_allowed_tools ["character_roster", "character_design"]
-  @character_profile_ref CharacterDesignWithContext.profile_ref()
   @prose_allowed_tools ["prose_writing"]
   @prose_profile_ref ProseDraftingWithQuality.profile_ref()
   # B33 CP1：写作判断裁剪选择器（只按真实路由 profile_ref；不含隐藏意图判断）。
@@ -142,7 +139,6 @@ defmodule NovelApplication.DialoguePlanningService do
   @typedoc "AgentRun profile；user_message 默认进入 conversation_turn，显式 flow 测试可直建特定 profile。"
   @type profile ::
           :profile_routing
-          | :character_design_with_context
           | :prose_drafting_with_quality
           | :plot_outline_with_context
           | :tool_confirmation
@@ -214,9 +210,6 @@ defmodule NovelApplication.DialoguePlanningService do
   # 机械准备（上下文组装）与判断①由 next_step_planner 按循环推进，不排 app 步骤。
   # 计划形状复用 pending_model_plan（与创作 profile"计划待模型产生"同一语义）。
   defp agent_run_agent_plan(run_id, :profile_routing),
-    do: {:ok, pending_model_plan(run_id)}
-
-  defp agent_run_agent_plan(run_id, :character_design_with_context),
     do: {:ok, pending_model_plan(run_id)}
 
   defp agent_run_agent_plan(run_id, :prose_drafting_with_quality),
@@ -2451,25 +2444,6 @@ defmodule NovelApplication.DialoguePlanningService do
   end
 
   defp agent_next_step_planner(
-         :character_design_with_context,
-         _text,
-         context,
-         _context_fetcher,
-         provider_execution,
-         input
-       ) do
-    CharacterDesignWithContext.next_step_planner(%{
-      author_input: Map.take(input, [:text, :interaction_store]),
-      trace_persister: map_get(input, :trace_persister),
-      context: context,
-      provider_execution: provider_execution,
-      planner_provider_execution: map_get(input, :planner_provider_execution),
-      character_reader: map_get(input, :character_reader),
-      assumption_reader: map_get(input, :assumption_reader)
-    })
-  end
-
-  defp agent_next_step_planner(
          :prose_drafting_with_quality,
          _text,
          context,
@@ -2604,7 +2578,6 @@ defmodule NovelApplication.DialoguePlanningService do
        do: nil
 
   defp profile_ref(:profile_routing), do: @profile_routing_profile_ref
-  defp profile_ref(:character_design_with_context), do: @character_profile_ref
   defp profile_ref(:prose_drafting_with_quality), do: @prose_profile_ref
   defp profile_ref(:judgment_plan), do: @judgment_plan_profile_ref
   defp profile_ref(:plot_outline_with_context), do: @plot_outline_profile_ref
@@ -2613,7 +2586,6 @@ defmodule NovelApplication.DialoguePlanningService do
   defp profile_ref(:fact_inventory), do: @fact_inventory_profile_ref
 
   defp allowed_tools(:profile_routing), do: @profile_routing_allowed_tools
-  defp allowed_tools(:character_design_with_context), do: @character_allowed_tools
   defp allowed_tools(:prose_drafting_with_quality), do: @prose_allowed_tools
 
   defp allowed_tools(:judgment_plan),

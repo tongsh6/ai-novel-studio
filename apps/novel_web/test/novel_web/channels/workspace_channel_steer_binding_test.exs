@@ -38,11 +38,11 @@ defmodule NovelWeb.WorkspaceChannelSteerBindingTest do
       session_id: session.id,
       parent_turn_ref: "turn-b31-steer",
       origin_frame_ref: "frame-b31-steer",
-      profile_ref: "character_design_with_context_v1",
+      profile_ref: "judgment_loop_v1",
       goal: %{text: "先看角色阵容，再设计反派", version: 1},
       authority_scope: %{
         production_write: false,
-        allowed_tools: ["character_roster", "character_design"]
+        allowed_tools: ["judgment", "character_design"]
       }
     }
 

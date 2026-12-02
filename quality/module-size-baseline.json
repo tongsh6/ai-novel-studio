@@ -74,13 +74,6 @@
       "kind": "prod",
       "class": "watched"
     },
-    "apps/novel_application/lib/novel_application/agent_run_flows/character_design_with_context.ex": {
-      "lines": 633,
-      "max_lines": 633,
-      "scope": "novel_application",
-      "kind": "prod",
-      "class": "watched"
-    },
     "apps/novel_application/lib/novel_application/agent_run_flows/fact_inventory.ex": {
       "lines": 644,
       "max_lines": 644,

@@ -933,7 +933,7 @@ defmodule NovelApplication.AgentRunRuntimeTest do
 
     step = fn _run, sequence, snapshot ->
       assert :ok =
-               snapshot.tool_admission.([%{ref: "tq_#{sequence}", tool_name: "character_roster"}])
+               snapshot.tool_admission.([%{ref: "tq_#{sequence}", tool_name: "character_design"}])
 
       send(parent, {:step_started, sequence})
 
@@ -2015,16 +2015,16 @@ defmodule NovelApplication.AgentRunRuntimeTest do
                parent_turn_ref: "turn_stale",
                origin_frame_ref: "frame_stale",
                run_mode: "durable",
-               profile_ref: "character_design_with_context_v1",
+               profile_ref: "judgment_loop_v1",
                status: "running",
                phase: "executing",
                goal: %{"text" => "恢复长任务", "version" => 1},
                goal_version: 1,
                plan: %{},
-               run_policy: %{"allowed_tool_refs" => ["character_roster"]},
+               run_policy: %{"allowed_tool_refs" => ["judgment"]},
                authority_scope: %{
                  "production_write" => false,
-                 "allowed_tools" => ["character_roster"]
+                 "allowed_tools" => ["judgment"]
                },
                budget: %{
                  "max_steps" => 2,
@@ -2329,16 +2329,16 @@ defmodule NovelApplication.AgentRunRuntimeTest do
                parent_turn_ref: "turn_session_changed",
                origin_frame_ref: "frame_session_changed",
                run_mode: "durable",
-               profile_ref: "character_design_with_context_v1",
+               profile_ref: "judgment_loop_v1",
                status: "awaiting_author",
                phase: "stopped",
                goal: %{"text" => "恢复长任务", "version" => 1},
                goal_version: 1,
                plan: %{},
-               run_policy: %{"allowed_tool_refs" => ["character_roster"]},
+               run_policy: %{"allowed_tool_refs" => ["judgment"]},
                authority_scope: %{
                  "production_write" => false,
-                 "allowed_tools" => ["character_roster"]
+                 "allowed_tools" => ["judgment"]
                },
                budget: %{
                  "max_steps" => 2,
@@ -3160,11 +3160,11 @@ defmodule NovelApplication.AgentRunRuntimeTest do
       session_id: "sess_1",
       parent_turn_ref: "turn_1",
       origin_frame_ref: "frame_1",
-      profile_ref: "character_design_with_context_v1",
+      profile_ref: "judgment_loop_v1",
       goal: %{text: @author_text, version: 1},
       authority_scope: %{
         production_write: false,
-        allowed_tools: ["character_roster", "character_design"]
+        allowed_tools: ["judgment", "character_design"]
       }
     }
   end
@@ -3577,16 +3577,16 @@ defmodule NovelApplication.AgentRunRuntimeTest do
         parent_turn_ref: parent_turn_ref,
         origin_frame_ref: Map.get(attrs, :origin_frame_ref, "frame_#{parent_turn_ref}"),
         run_mode: "durable",
-        profile_ref: Map.get(attrs, :profile_ref, "character_design_with_context_v1"),
+        profile_ref: Map.get(attrs, :profile_ref, "judgment_loop_v1"),
         status: Map.get(attrs, :status, "running"),
         phase: Map.get(attrs, :phase, "executing"),
         goal: %{"text" => Map.get(attrs, :goal_text, "恢复长任务"), "version" => 1},
         goal_version: 1,
         plan: %{},
-        run_policy: %{"allowed_tool_refs" => ["character_roster"]},
+        run_policy: %{"allowed_tool_refs" => ["judgment"]},
         authority_scope: %{
           "production_write" => false,
-          "allowed_tools" => ["character_roster"]
+          "allowed_tools" => ["judgment"]
         },
         budget: %{
           "max_steps" => 2,

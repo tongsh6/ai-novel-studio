@@ -284,11 +284,11 @@ defmodule NovelApplication.AgentRunCompactionEventTest do
       session_id: "sess_1",
       parent_turn_ref: "turn_1",
       origin_frame_ref: "frame_1",
-      profile_ref: "character_design_with_context_v1",
+      profile_ref: "judgment_loop_v1",
       goal: %{text: "先看角色阵容，再设计反派", version: 1},
       authority_scope: %{
         production_write: false,
-        allowed_tools: ["character_roster", "character_design"]
+        allowed_tools: ["judgment", "character_design"]
       }
     }
   end
