@@ -88,8 +88,6 @@ defmodule NovelApplication.JudgmentPlanCompletionTest do
 
   # All professional planners must honor the same evidence boundary as JudgmentPlan.
   for {flow, tool, type} <- [
-        {NovelApplication.AgentRunFlows.CharacterDesignWithContext, "character_design",
-         :character_seed},
         {NovelApplication.AgentRunFlows.PlotOutlineWithContext, "plot_outline", :outline_draft},
         {NovelApplication.AgentRunFlows.ProseDraftingWithQuality, "prose_writing",
          :prose_fragment}
@@ -133,7 +131,8 @@ defmodule NovelApplication.JudgmentPlanCompletionTest do
 
   for {tool, type} <- [
         {"world_building", :world_setting},
-        {"character_evolution", :character_evolution_seed}
+        {"character_evolution", :character_evolution_seed},
+        {"character_design", :character_seed}
       ] do
     test "主 Agent 的 #{tool} 计划只能由已提交的当前精确交付收束" do
       assert_native_delivery(unquote(tool), unquote(type))
