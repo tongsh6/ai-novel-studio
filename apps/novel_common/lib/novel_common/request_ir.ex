@@ -119,6 +119,34 @@ defmodule NovelCommon.RequestIR do
 
   def run_envelope(_run), do: %{}
 
+  @doc "Refresh the current run envelope without changing the owning run or its history."
+  @spec continue_run_envelope(map(), map() | nil) :: {:ok, map()} | {:error, atom()}
+  def continue_run_envelope(previous, nil), do: {:ok, previous}
+
+  def continue_run_envelope(previous, run) do
+    envelope = run |> run_envelope() |> Map.reject(fn {_key, value} -> is_nil(value) end)
+
+    cond do
+      envelope == %{} ->
+        {:error, :missing_run_envelope}
+
+      Enum.any?(
+        ~w(run_id work_id workspace_id session_id parent_turn_ref)a,
+        &identity_changed?(previous, envelope, &1)
+      ) ->
+        {:error, :authoring_run_mismatch}
+
+      true ->
+        {:ok, Map.merge(previous, envelope)}
+    end
+  end
+
+  defp identity_changed?(previous, current, key) do
+    old = Map.get(previous, key)
+    new = Map.get(current, key)
+    not is_nil(old) and not is_nil(new) and old != new
+  end
+
   defp goal_envelope(goal) when is_map(goal),
     do: goal |> envelope_fields(@goal_fields) |> json_value()
 

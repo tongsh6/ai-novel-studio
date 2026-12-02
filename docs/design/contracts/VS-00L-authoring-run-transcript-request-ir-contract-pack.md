@@ -137,6 +137,7 @@ AuthoringRequestIR v1 = {
 - **2026-11-12 字段收口（未发布、不保留预留字段）**：早期目标字段 `projection.cache_hints` / `projection.reasoning_options` 落地时未实现（全仓零消费者），`provider_session` 已由 B71 删除（provider 私有回放只经 assistant 消息 opaque `provider_state`），三者从冻结结构移除；需要时按 minor/additive 规则重新提交契约 + 投影 + 黄金请求。
 - provider 私有字段只允许出现在 assistant 消息的 opaque `provider_state`（或 `projection` 中显式声明的传输选项）；`provider_state` 绑定来源 provider/model，只供同源 adapter 回投，不进入作品事实、ProviderOutput/作者事件或 Why 文案。默认及跨 Provider/model 投影不输出这些私有字段。
 - `RunEnvelope` 只保存运行身份与目标快照（run_id/work_id/workspace_id/session_id/parent_turn_ref/profile_ref/goal）；运行进程、策略 struct、执行函数与热状态不进入 IR。统一构造边界解析一次，保证 durable JSON 可恢复。
+- 同一 run 续行时，`RequestIR.continue_run_envelope/2` 统一核定 run/work/workspace/session/parent 归属并用实际当前 AgentRun 更新运行目标快照（含 goal.version/source_ref）及有效 profile；Judgment 与 Operation 共用，不从历史 transcript 推定当前目标，不改写已登记的历史请求、作者原话及工具结果。空运行事实和身份冲突须拒绝；Scope 仍独立消费当前权限与真实材料，不因 envelope 更新授予授权。
 - legacy 输入（旧 giant prompt 组装结果）可在 CP2 迁移期经 `legacy_adapter` 转成 v1 IR；`legacy_adapter` 必须有显式标记并在 CP4 前退役（§8）。
 
 ## 5. 消息/工具/观察/校验/候选/作者出口/checkpoint 语义规则

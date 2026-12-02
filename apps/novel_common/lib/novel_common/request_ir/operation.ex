@@ -10,8 +10,6 @@ defmodule NovelCommon.RequestIR.Operation do
 
   alias NovelCommon.RequestIR
 
-  @identity_fields ~w(run_id work_id workspace_id session_id)a
-
   @type specification :: %{
           required(:role) => String.t(),
           required(:instructions) => String.t() | nil,
@@ -145,7 +143,7 @@ defmodule NovelCommon.RequestIR.Operation do
 
   defp initial_ir(%RequestIR{} = previous, run, spec, _author_messages) do
     with :ok <- RequestIR.validate(previous),
-         {:ok, envelope} <- continued_run(previous.run, run) do
+         {:ok, envelope} <- RequestIR.continue_run_envelope(previous.run, run) do
       {:ok,
        %{
          previous
@@ -158,30 +156,6 @@ defmodule NovelCommon.RequestIR.Operation do
   end
 
   defp initial_ir(_previous, _run, _spec, _author_messages), do: {:error, :invalid_ir}
-
-  defp continued_run(previous, nil), do: {:ok, previous}
-
-  defp continued_run(previous, run) do
-    envelope =
-      run |> RequestIR.run_envelope() |> Map.reject(fn {_key, value} -> is_nil(value) end)
-
-    cond do
-      envelope == %{} ->
-        {:error, :missing_run_envelope}
-
-      Enum.any?(@identity_fields, &identity_changed?(previous, envelope, &1)) ->
-        {:error, :authoring_run_mismatch}
-
-      true ->
-        {:ok, Map.merge(previous, envelope)}
-    end
-  end
-
-  defp identity_changed?(previous, current, key) do
-    old = Map.get(previous, key)
-    new = Map.get(current, key)
-    not is_nil(old) and not is_nil(new) and old != new
-  end
 
   defp append_operation(ir, spec) do
     refs = Map.get(spec, :source_refs, [])

@@ -13,6 +13,8 @@ contract:
   - tasks/slices/B71-provider-message-fidelity.md
 
 invariants:
+  - selected-chapter-source-uses-one-main-agent-system-and-real-native-mission-read-prose-quality-feedback
+  - selected-chapter-source-binds-author-grant-actual-materials-and-original-candidate-bytes
   - quality-finding-revision-creates-a-new-bounded-run
   - source-and-child-runs-keep-distinct-canonical-history
   - native-validation-and-application-revision-scope-share-one-exchange
@@ -32,6 +34,8 @@ user_flow:
   - open: 真实 Tauri 工作台并选择隔离作品
   - open: 打开作品档案并切到「大纲与结构」
   - click: 在明确「第02章：矿区追击战」的行内点击「生成正文草稿」
+  - verify: 主输入区显示可编辑的精确章目标，准备阶段不发送 user_message
+  - click: 作者确认「开始新讨论」，发送原话与真实 draft_chapter_ref
   - wait_for: 真实 source run 生成待采纳正文候选，并出现带原句/位置/判断理由/影响范围/置信度与「局部修订所选问题」的质量卡
   - click: 「局部修订所选问题」
   - verify: author_action 获得唯一 ACK，创建新的 bounded 修订 run；来源候选与 finding refs 绑定原结果
@@ -58,13 +62,16 @@ assertions:
     - 修订动作只产生 author_action 回执，不产生第二条 user_message；一个 child run 只有一个 assistant 工作回合
     - 为什么面板显示持久回放说明，不泄漏工具名、call_id、Request IR 或 Provider 私有引用
   network:
-    - source 正文由明确章标题行的真实按钮触发；source run 身份来自该用户输入 ACK 与同 run 质量结果，不按最新结果猜取
+    - source 正文由明确章标题行准备目标后经作者确认触发；source run 身份来自该用户输入 ACK 与同 run 质量结果，绑定 judgment_loop_v1、初始 goal 与精确章授权，不按最新结果猜取
+    - 真实 source 调用逐一与持久 canonical 请求前缀、同次 pcall/prun、同一主 System 绑定；按 chapter_mission（作者版在场跳过）、真实空章 chapter_read、prose_writing、report_quality_findings、主 Agent 质量反馈回复的实际顺序核验，不开放旧计划或 Writer 工具
+    - 使命真实材料必须属于当前 Scope 来源与 base_refs；正文实际消费同次选章读页及使命，正文/质量校验均有通过回执，质量反馈绑定真实候选及复核调用
     - author_action 的 ACK 按同 join_ref/request_ref/topic 唯一绑定；payload.source_turn_ref 指向 source 结果、target_ref 指向原候选，quality_finding_refs 等于实际 source finding
     - child ACK/action_result/agent_run_state 都绑定同一 receipt、新 run、source、target，且 child run != source run、run_mode=bounded、profile=prose_revision_from_findings_v1
     - child 私有 canonical 按明确 run 读取；两次真实 pcall/prun 与同次请求/响应配对，第一轮 submit_tentative_artifact arguments={} 产生 provider_response_invalid failed validation，第二轮在该历史后追加原生结果并 passed
     - 第二请求严格保留第一请求 messages 前缀，只追加 assistant tool_call 与 tool validation_result，不出现伪 user 纠错
     - 为什么只触发同作品/同会话/同 child turn 的 replay HTTP，观察窗内无新的 Provider 启动或请求
   data:
+    - source 原生正文候选与同次 Provider item 字节及持久 Interaction 原稿一致；质量复核的实际输入是该候选原字节，真实 finding 和质量结果反馈同一候选及章节，不接受单边篡改范围或复核来源
     - child 修订 artifact item 的 item_id/title/body/rationale 与最后合法 Provider 响应同 item_id 字段逐字相等
     - 原稿 item 原字节与 TENTATIVE 状态保留；local finding 命中句段之外的原文原字节不变；无自动 adopt/discard/supersede
     - child turn_result 与已提交 assistant Interaction、decision trace 相互绑定；receipt 持久且 source/child 同 work/session

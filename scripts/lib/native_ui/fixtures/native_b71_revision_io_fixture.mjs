@@ -35,6 +35,7 @@ import {
   readyPayload,
   revisionText,
   seedLog,
+  sourceAuthority,
   transcripts,
   uiCompletePayload,
   waitEvents,
@@ -223,10 +224,10 @@ function seedDatabase(file, data) {
       id: SOURCE_RUN,
       parent_turn_ref: USER_TURN,
       run_mode: "bounded",
-      profile_ref: "prose_drafting_with_quality_v1",
+      profile_ref: "judgment_loop_v1",
       status: "completed",
-      authority_scope: JSON.stringify({ allowed_tools: ["prose_writing", "chapter_read"] }),
-      consumed_budget: JSON.stringify({ provider_calls: 1 }),
+      authority_scope: JSON.stringify(sourceAuthority()),
+      consumed_budget: JSON.stringify({ provider_calls: 5 }),
     }));
     insertCanonicalSegment(db, SOURCE_RUN, data.sourceTranscript);
     insert("agent_runs", run({
@@ -239,11 +240,13 @@ function seedDatabase(file, data) {
       consumed_budget: JSON.stringify({ provider_calls: 3, tool_calls: 1, steps: 4 }),
     }));
     insertCanonicalSegment(db, CHILD_RUN, data.childTranscript);
-    insert("provider_runs", {
-      id: "prun-source", provider_call_ref: "pcall-source", agent_run_id: SOURCE_RUN,
-      workspace_id: WORKSPACE, work_id: WORK, session_id: SESSION, parent_turn_ref: USER_TURN,
-      status: "completed",
-    });
+    for (const suffix of ["mission", "read", "source", "source-review", "feedback"]) {
+      insert("provider_runs", {
+        id: "prun-" + suffix, provider_call_ref: "pcall-" + suffix, agent_run_id: SOURCE_RUN,
+        workspace_id: WORKSPACE, work_id: WORK, session_id: SESSION, parent_turn_ref: USER_TURN,
+        status: "completed",
+      });
+    }
     insert("provider_runs", {
       id: "prun-1", provider_call_ref: "pcall-1", agent_run_id: CHILD_RUN,
       workspace_id: WORKSPACE, work_id: WORK, session_id: SESSION, parent_turn_ref: SOURCE_TURN,

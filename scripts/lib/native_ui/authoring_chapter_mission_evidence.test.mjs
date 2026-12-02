@@ -1045,6 +1045,54 @@ test("真实 producer 形状：records 无 agent_run_id，由 pcall+prun 与真�
   );
 });
 
+// U3-D2: main Agent 的真实初始范围含作品上下文与使命材料；不靠专用阶段名称。
+function mainMissionFixture(change = () => {}) {
+  const scope = scopeMessage();
+  const authority = { production_write: false, draft_chapter_ref: TARGET_REF };
+  scope.versions = { change_reason: "initial_scope", scope_revision: 1, goal: 1, work: 1, plan: 1 };
+  scope.blocks[0].content.goal = { text: MISSION_AUTHOR, source_input_ref: PARENT, version: 1, provenance: "application" };
+  scope.blocks[0].content.operation.runtime = { authority_scope: structuredClone(authority) };
+  scope.source_refs.unshift({ ref: "work:" + WORK });
+  scope.base_refs.unshift({ ref: "work:" + WORK });
+  change(scope, authority);
+  const t = transcriptWithScope(scope);
+  t.run.profile_ref = "judgment_loop_v1";
+  t.run.goal = { version: 1, source_ref: PARENT };
+  const value = input({ transcript: t, records: records({ scope }) });
+  value.sourceRunRecord.profile_ref = "judgment_loop_v1";
+  value.sourceRunRecord.goal_version = 1;
+  value.sourceRunRecord.authority_scope = JSON.stringify(authority);
+  value.records[0].request_body.run = structuredClone(t.run);
+  value.records[0].request_body.tools = [{ name: "chapter_mission", input_schema: { type: "object" } }];
+  return value;
+}
+
+test("U3-D2 主 Agent 使命材料以真实当前授权和请求绑定，不要求旧专用 scope", () => {
+  const result = missionSourceChecks(mainMissionFixture());
+  assert.ok(Object.values(result.checks).every(Boolean), JSON.stringify(result.checks));
+  assert.equal(result.measured.input_ref_count, 3);
+  assert.equal(result.measured.dropped_basis_count, 1);
+});
+
+test("U3-D2 额外作品引用不能替代使命材料、作者目标或工具开放资格", () => {
+  for (const change of [
+    scope => { scope.source_refs = scope.source_refs.filter(ref => ref.ref !== "plan:2:scene:1"); },
+    scope => { scope.base_refs = scope.base_refs.filter(ref => ref.ref !== "plan:2:scene:1"); },
+    scope => { scope.blocks[0].content.operation.runtime.authority_scope.draft_chapter_ref = "chapter:other"; },
+    scope => { scope.blocks[0].content.goal.version = 2; },
+    (_scope, authority) => { delete authority.draft_chapter_ref; },
+    (_scope, authority) => { authority.production_write = true; },
+  ]) {
+    assert.equal(missionSourceChecks(mainMissionFixture(change)).checks.mission_call_is_fully_joined, false);
+  }
+  const noTool = mainMissionFixture();
+  noTool.records[0].request_body.tools = [];
+  assert.equal(missionSourceChecks(noTool).checks.mission_call_is_fully_joined, false);
+  const wrongRun = mainMissionFixture();
+  wrongRun.records[0].request_body.run.run_id = "other-run";
+  assert.equal(missionSourceChecks(wrongRun).checks.mission_call_is_fully_joined, false);
+});
+
 test("canonical 仍保留材料但实际请求删掉 scope 投影时必须失败", () => {
   const recs = records();
   recs[0].request_body = {

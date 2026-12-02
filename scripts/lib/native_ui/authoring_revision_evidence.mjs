@@ -10,7 +10,8 @@
 import { wireTerminal } from "./live_run_wait.mjs";
 import { scanAuthorVisibleTexts } from "../author_visible/leak_scan.mjs";
 import { isDeepStrictEqual } from "node:util";
-import { scopeForProviderCall, providerResponseForCanonicalCall } from "./authoring_call_evidence.mjs";
+import { scopeForProviderCall, providerResponseForCanonicalCall, canonicalRequestBindingsForProviderCall } from "./authoring_call_evidence.mjs";
+import { createHash } from "node:crypto";
 import {
   broadcastFrames,
   frameBody,
@@ -49,7 +50,7 @@ function stringLength(value) {
 }
 
 export const REVISION_PROFILE = "prose_revision_from_findings_v1";
-export const SOURCE_PROFILE = "prose_drafting_with_quality_v1";
+export const SOURCE_PROFILE = "judgment_loop_v1";
 export const REVISION_CHAPTER_TITLE = "第02章：矿区追击战";
 export const REVISION_BUTTON = "局部修订所选问题";
 
@@ -1071,6 +1072,181 @@ export function revisionUiChecks({ qualityVisible, revisionVisible, why, userMes
       whyText.includes("基于本轮已保存的推理记录生成回放") &&
       authorSafeTexts([whyText]),
     no_second_user_message_after_action: list(userMessages).length === 1,
+  };
+}
+
+// The revision journey starts from a real selected, initially empty chapter.
+// Match the actual calls in persisted assistant order, not stage names or a
+// provider log timestamp. The shared call verifier owns the full pair count,
+// response comparison and current session history binding.
+function sourceExchangeFacts(history, records) {
+  const transcript = history?.transcript;
+  const messages = list(transcript?.messages);
+  const model = messages.filter(message => message?.role === "assistant" && message.provenance === "model");
+  return model.map(message => {
+    const matches = list(records).filter(record => record.provider_call_ref === message.provider_call_ref &&
+      record.provider_run_ref === message.provider_run_ref);
+    const record = matches.length === 1 ? matches[0] : null;
+    const facts = requestFactsFromRecord(record);
+    const bindings = record && canonicalRequestBindingsForProviderCall(record, { messages: history.sessionMessages });
+    const calls = list(message.blocks).flatMap((block, index) => block.type === "tool_call" ?
+      [{ ...block, response: providerResponseForCanonicalCall(record, message, index) }] : []);
+    return { record, facts, bindings, calls, scope: facts.scopeMessages?.at(-1)?.scopeContent };
+  });
+}
+
+function sourceRequestIdentity(exchange, run) {
+  const { record, facts, bindings } = exchange;
+  const actual = facts.run;
+  return Boolean(record && facts.ok && facts.format === AUTHORING_REQUEST_IR && bindings &&
+    actual?.profile_ref === SOURCE_PROFILE && actual.run_id === run.run_id &&
+    actual.work_id === run.work_id && actual.workspace_id === run.workspace_id &&
+    actual.session_id === run.session_id && actual.parent_turn_ref === run.parent_turn_ref &&
+    isDeepStrictEqual(actual.goal, run.goal) &&
+    record.work_id === run.work_id && record.session_id === run.session_id);
+}
+
+function exactSourceTool(exchange, name) {
+  return exchange?.calls.length === 1 && exchange.calls[0].name === name &&
+    Boolean(exchange.calls[0].response) &&
+    exchange.facts.tools.filter(tool => tool.name === name).length === 1;
+}
+
+function sourceNativeReceipt(transcript, call, reason) {
+  const receipts = validations(transcript).filter(receipt => receipt.call_id === call?.call_id);
+  const calls = assistantCalls(transcript).filter(entry => entry.call_id === call?.call_id);
+  return receipts.length === 1 && calls.length === 1 &&
+    receipts[0].status === "passed" && receipts[0].reason_code === reason &&
+    receipts[0].messageIndex > calls[0].messageIndex;
+}
+
+function sourceChapterRead(read, prose, target, workId) {
+  const call = read?.calls[0];
+  if (call?.arguments?.action !== "explore" || call.arguments.explore_request?.tool !== "chapter_read") return false;
+  let query;
+  try { query = JSON.parse(call.arguments.explore_request.query); } catch { return false; }
+  const observation = list(prose?.facts?.toolResults).filter(result => result.callId === call.call_id &&
+    result.payload?.type === "observation");
+  const leaf = observation[0]?.payload;
+  return isObject(query) && query.chapter_ref === target && query.offset === 0 &&
+    observation.length === 1 && leaf?.status === "ok" && leaf.content?.tool === "chapter_read" &&
+    leaf.coverage?.chapter_ref === target && leaf.coverage?.work_id === workId &&
+    leaf.content?.facts?.prose_chars === 0 && leaf.next_offset == null &&
+    nonBlank(leaf.content?.observation_ref) &&
+    list(prose.calls[0]?.arguments?.self_report?.used_context_refs).includes(leaf.content.observation_ref);
+}
+
+function sourceCandidateMatches(prose, result, artifact, persisted) {
+  const call = prose?.calls[0], args = call?.response?.arguments;
+  const ref = prose?.record?.provider_call_ref;
+  // Optional rationale is represented as null by the persisted candidate.
+  const items = list(args?.items).map(item => ({ ...item, rationale: item.rationale ?? null }));
+  return Boolean(args && args.authoring_intent === "none" &&
+    (args.target_chapter_ref === undefined || args.target_chapter_ref === artifact.target_chapter_ref) &&
+    artifact.adoption_status === "TENTATIVE" && artifact.requires_adoption === true &&
+    artifact.artifact_type === "prose_fragment" && artifactItemsMatch(items, artifact) &&
+    originalPreserved(persisted, artifact) &&
+    artifactItems(artifact).every(item => item.provider_call_ref === ref) &&
+    result.trace_summary?.writer_provider_call_ref === ref &&
+    result.truthfulness?.production_write_performed === false &&
+    result.truthfulness?.artifact_adopted === false);
+}
+
+function sourceQualityMatches(quality, feedback, result, artifact) {
+  const scope = quality?.scope, next = feedback?.scope?.operation?.quality_feedback;
+  const ref = quality?.record?.provider_call_ref;
+  const review = result.quality_review, source = result.trace_summary?.quality_review_source;
+  const body = firstItem(artifact)?.body;
+  const findings = list(quality?.calls[0]?.response?.arguments?.findings);
+  const accepted = list(review?.findings);
+  return typeof body === "string" && artifactItems(artifact).length === 1 &&
+    scope?.operation?.prose_text === body &&
+    isDeepStrictEqual(scope.authoring_task?.scope?.refs, [artifact.artifact_id]) &&
+    scope.authoring_task?.scope?.target_chapter_ref === artifact.target_chapter_ref &&
+    review?.review_status === "completed" && accepted.length > 0 &&
+    findings.length === accepted.length && findings.every(f => nonBlank(f?.quality_finding_id)) &&
+    new Set(findings.map(f => f.quality_finding_id)).size === findings.length &&
+    sameRefSet(findings.map(f => f.quality_finding_id), accepted.map(f => f?.quality_finding_id)) &&
+    source?.artifact_ref === artifact.artifact_id && source.source_tool_result_ref === artifact.source_tool_result_ref &&
+    source.target_chapter_ref === artifact.target_chapter_ref &&
+    source.prose_sha256 === createHash("sha256").update(body, "utf8").digest("hex") &&
+    result.trace_summary?.evaluator_provider_call_ref === ref &&
+    next?.candidate_available === true && next.evaluator_provider_call_ref === ref &&
+    isDeepStrictEqual(next.source, source) && isDeepStrictEqual(next.review, review);
+}
+
+function sourceAuthorityMatches(history, run, target, exchanges) {
+  const record = history?.record;
+  let authority;
+  try { authority = typeof record?.authority_scope === "string" ? JSON.parse(record.authority_scope) : record?.authority_scope; }
+  catch { return false; }
+  if (!record || record.id !== run.run_id || record.profile_ref !== SOURCE_PROFILE ||
+      record.work_id !== run.work_id || record.session_id !== run.session_id ||
+      record.workspace_id !== run.workspace_id || record.parent_turn_ref !== run.parent_turn_ref ||
+      record.goal_version !== 1 || authority?.draft_chapter_ref !== target || authority.production_write !== false) return false;
+  // The source read and candidate exchanges must still hold the original goal's exact chapter grant.
+  return exchanges.filter(exchange => exchange.calls.some(call => ["chapter_mission", "judgment_decision", "prose_writing"].includes(call.name)))
+    .every(exchange => {
+      const scope = exchange.scope, grant = scope?.operation?.runtime?.authority_scope;
+      return scope?.goal?.source_input_ref === run.parent_turn_ref && scope.goal.version === 1 &&
+        scope.goal.provenance === "application" && scope.work_id === run.work_id &&
+        grant?.draft_chapter_ref === target && grant.production_write === false;
+    });
+}
+
+function sourceSystemMatches(exchanges, persistedRules) {
+  // AuthoringTranscript.system_run_rules/1 persists the run's role rules and
+  // protocol versions; RequestIR.SystemEnvelope adds the runtime product identity.
+  const first = exchanges[0]?.facts.system;
+  if (!isObject(first) || !isObject(persistedRules)) return false;
+  const { identity_ref: identity, ...rules } = first;
+  return isObject(identity) && nonBlank(identity.version) &&
+    typeof identity.content_hash === "string" && /^[a-f0-9]{64}$/u.test(identity.content_hash) &&
+    rules.run_role === "judgment" && nonBlank(rules.instructions) &&
+    isDeepStrictEqual(rules, persistedRules) &&
+    exchanges.every(exchange => isDeepStrictEqual(exchange.facts.system, first));
+}
+
+export function sourceMainAgentChecks({ history, records, authorTarget, result, artifact, persisted, mission }) {
+  const run = history?.transcript?.run;
+  const exchanges = sourceExchangeFacts(history, records);
+  const authorMission = mission?.source === "author";
+  const [derive, read, prose, quality, feedback] = authorMission ? [null, ...exchanges] : exchanges;
+  const target = artifact?.target_chapter_ref;
+  const identity = Boolean(run?.profile_ref === SOURCE_PROFILE && run.goal?.version === 1 &&
+    run.goal.source_ref === run.parent_turn_ref && target === authorTarget && nonBlank(target) &&
+    exchanges.length === (authorMission ? 4 : 5) &&
+    sourceAuthorityMatches(history, run, target, exchanges) &&
+    sourceSystemMatches(exchanges, history.transcript.system) &&
+    exchanges.every(exchange => sourceRequestIdentity(exchange, run) &&
+      !exchange.facts.tools.some(tool => ["submit_tentative_artifact", "agent_plan_draft", "agent_plan_revision"].includes(tool.name))) &&
+    result?.agent_run?.run_id === run.run_id && result.agent_run.profile_ref === SOURCE_PROFILE &&
+    result.work_id === run.work_id && result.session_id === run.session_id);
+  const missionUsed = Boolean(mission && !mission.degraded && prose?.scope?.operation?.chapter_mission &&
+    ["mission_id", "statement", "must_advance", "must_avoid", "provider_call_ref"].every(key =>
+      isDeepStrictEqual(prose.scope.operation.chapter_mission[key], mission[key])) &&
+    result?.trace_summary?.chapter_mission_statement === mission.statement);
+  const missionCall = authorMission ? derive === null :
+    exactSourceTool(derive, "chapter_mission") &&
+    sourceNativeReceipt(history.transcript, derive.calls[0], "chapter_mission_validated") &&
+    mission?.provider_call_ref === derive.record.provider_call_ref;
+  const native = identity && Boolean(missionCall) && exactSourceTool(read, "judgment_decision") &&
+    exactSourceTool(prose, "prose_writing") && exactSourceTool(quality, "report_quality_findings") &&
+    feedback?.calls.length === 0 && feedback.facts.tools.some(tool => tool.name === "revise_pending_artifact");
+  return {
+    checks: {
+      source_main_agent_owns_all_exchanges: identity,
+      source_native_mission_read_prose_quality_order: Boolean(native),
+      source_native_mission_is_consumed: Boolean(native && missionUsed),
+      source_native_prose_uses_actual_chapter_read: Boolean(native && sourceChapterRead(read, prose, target, run.work_id)),
+      source_native_candidate_matches_provider_bytes: Boolean(native && sourceCandidateMatches(prose, result, artifact, persisted)),
+      source_native_prose_and_review_are_closed: Boolean(native &&
+        sourceNativeReceipt(history.transcript, prose.calls[0], "tentative_artifact_validated") &&
+        sourceNativeReceipt(history.transcript, quality.calls[0], "quality_findings_validated")),
+      source_main_agent_consumes_real_quality_feedback: Boolean(native && sourceQualityMatches(quality, feedback, result, artifact)),
+    },
+    measured: { profile_ref: run?.profile_ref ?? null, provider_call_refs: exchanges.map(exchange => exchange.record?.provider_call_ref ?? null),
+      calls: exchanges.map(exchange => exchange.calls.map(call => call.name)), target_chapter_ref: target ?? null },
   };
 }
 

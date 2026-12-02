@@ -3,6 +3,7 @@
 // 测试与 IO fixture 共享同一组事实，避免各自复制期望。本模块不 import 被测 SUT
 // （canon 快照由消费者用既有纯函数合成后作为规格输入传入）。
 import { TRACE as COPY_TRACE } from "../../../../frontend/src/lib/copy.ts";
+import { createHash } from "node:crypto";
 import { irBodyFromWire } from "./authoring_request_ir.mjs";
 
 export const WORK = "11111111-1111-4111-8111-111111111111";
@@ -33,10 +34,10 @@ export function iso(offsetMs) {
   return new Date(BASE_AT + offsetMs).toISOString();
 }
 
-function transcript(run, messages) {
+function transcript(run, messages, system = { identity_ref: "identity:fixture-revision" }) {
   return {
     run,
-    system: { identity_ref: "identity:fixture-revision" },
+    system,
     projection: {},
     messages,
     tools: [],
@@ -101,21 +102,121 @@ export function revisionItem() {
 }
 
 export function artifacts() {
-  const source = pendingArtifact("as-original", sourceItem());
+  const source = pendingArtifact("as-original", { ...sourceItem(), provider_call_ref: "pcall-source" });
   const revision = pendingArtifact("as-revision", revisionItem(), { revision_of: "as-original" });
   return { sourceArtifact: source, revisionArtifact: revision };
 }
 
-export function transcripts({ includeReview = false } = {}) {
-  const { sourceArtifact } = artifacts();
-  const sourceMessages = [
+// Current selected-chapter source contract. These are independent fixture facts,
+// not a replay of the verifier or a frozen old writer implementation.
+const SOURCE_CHAPTER = "chapter:chapter-2";
+const SOURCE_SYSTEM_RULES = { run_role: "judgment", instructions: "在作者明确授权内创作待采纳正文。",
+  constitution_version: "fixture-constitution-v1", output_protocol_version: "fixture-tools-v1" };
+const SOURCE_SYSTEM_IDENTITY = { version: "fixture-identity-v1", content_hash: createHash("sha256").update("测试产品身份").digest("hex") };
+const SOURCE_AUTHORITY = { production_write: false, draft_chapter_ref: SOURCE_CHAPTER,
+  allowed_tools: ["judgment", "prose_writing"] };
+const SOURCE_MISSION_LABEL = "章功能定位：动作章";
+const SOURCE_MISSION_REASONING = "本章集中写短促的追击，不提前揭示黑账。";
+const SOURCE_MISSION = {
+  mission_id: "cm-source", statement: "完成追击并保留悬念。", confidence: 0.9,
+  must_advance: [{ text: "完成追击。", basis_ref: "plan:2:chapter_role", basis_label: SOURCE_MISSION_LABEL }],
+  must_avoid: [], provider_call_ref: "pcall-mission",
+};
+const SOURCE_MISSION_REF = "mission:cm-source";
+const SOURCE_OBSERVATION = "observation:source-empty-chapter";
+const SOURCE_READ_QUERY = JSON.stringify({ chapter_ref: SOURCE_CHAPTER, offset: 0 });
+
+export function sourceAuthority() { return structuredClone(SOURCE_AUTHORITY); }
+
+function sourceReview() {
+  return { review_status: "completed", findings: [finding()] };
+}
+
+function sourceQualitySource() {
+  return { artifact_ref: "as-original", source_tool_result_ref: "tool-result-1",
+    target_chapter_ref: SOURCE_CHAPTER, prose_sha256: createHash("sha256").update(ORIGINAL_BODY).digest("hex") };
+}
+
+function sourceScope(revision, reason, operation, refs = [], extra = {}) {
+  const sources = refs.map(ref => ({ ref }));
+  return {
+    role: "scope_update", provenance: "application",
+    versions: { change_reason: reason, scope_revision: revision, goal: 1 },
+    source_refs: sources, base_refs: structuredClone(sources),
+    blocks: [{ type: "scope", content: {
+      work_id: WORK, goal: { text: SOURCE_MESSAGE, source_input_ref: USER_TURN, version: 1, provenance: "application" },
+      operation: { runtime: { authority_scope: sourceAuthority() }, ...operation }, ...extra,
+    } }],
+  };
+}
+
+function sourceMessagesFor() {
+  return [
     { role: "application_base", provenance: "application", blocks: [{ type: "text", text: "source" }], source_refs: [], versions: {} },
+    sourceScope(1, "initial_scope", { mission_inputs: {
+      mode: "prose", chapter: { chapter_ref: SOURCE_CHAPTER, seq: 2, title: CHAPTER_TITLE },
+      items: [{ ref: "plan:2:chapter_role", group: "plan", text: SOURCE_MISSION_LABEL }],
+    } }, ["work:" + WORK, "plan:2:chapter_role"]),
     { role: "user", provenance: "author", blocks: [{ type: "text", text: SOURCE_MESSAGE }], source_refs: [{ ref: USER_TURN }], versions: {} },
-    assistant("pcall-source", "prun-source", "call-source", "submit_tentative_artifact", {
-      items: [sourceItem()],
+    assistant("pcall-mission", "prun-mission", "call-mission", "chapter_mission", {
+      author_reasoning: SOURCE_MISSION_REASONING, statement: SOURCE_MISSION.statement, confidence: 0.9,
+      must_advance: [{ text: "完成追击。", basis_ref: "plan:2:chapter_role" }], must_avoid: [],
+    }),
+    validation("call-mission", "passed", "chapter_mission_validated"),
+    sourceScope(2, "run_scope_refreshed", { chapter_mission: structuredClone(SOURCE_MISSION) }, [SOURCE_MISSION_REF]),
+    assistant("pcall-read", "prun-read", "call-read", "judgment_decision", {
+      action: "explore", explore_request: { tool: "chapter_read", query: SOURCE_READ_QUERY },
+    }),
+    { role: "tool", provenance: "tool_result", source_refs: [], versions: {}, blocks: [{
+      type: "observation", call_id: "call-read", status: "ok",
+      content: { tool: "chapter_read", query: SOURCE_READ_QUERY, observation_ref: SOURCE_OBSERVATION,
+        facts: { prose_chars: 0 }, summary: "【正文】还没有已采纳正文。" },
+      coverage: { chapter_ref: SOURCE_CHAPTER, work_id: WORK }, source_refs: [SOURCE_CHAPTER],
+      versions: {}, omissions: [], next_offset: null,
+    }] },
+    sourceScope(3, "observation_qualification_changed", { chapter_mission: structuredClone(SOURCE_MISSION) }, [SOURCE_MISSION_REF]),
+    assistant("pcall-source", "prun-source", "call-source", "prose_writing", {
+      authoring_intent: "none", target_chapter_ref: SOURCE_CHAPTER,
+      items: [sourceItem()], self_report: { used_context_refs: [SOURCE_OBSERVATION] },
     }),
     validation("call-source", "passed", "tentative_artifact_validated"),
+    sourceScope(4, "quality_evaluation", { prose_text: ORIGINAL_BODY }, ["as-original"], {
+      authoring_task: { kind: "quality_evaluation", scope: { refs: ["as-original"], target_chapter_ref: SOURCE_CHAPTER } },
+    }),
+    assistant("pcall-source-review", "prun-source-review", "call-source-review", "report_quality_findings", {
+      findings: [finding()],
+    }),
+    validation("call-source-review", "passed", "quality_findings_validated"),
+    sourceScope(5, "quality_feedback", { quality_feedback: {
+      candidate_available: true, evaluator_provider_call_ref: "pcall-source-review",
+      source: sourceQualitySource(), review: sourceReview(),
+    } }, ["as-original"]),
+    { role: "assistant", provenance: "model", provider_call_ref: "pcall-feedback", provider_run_ref: "prun-feedback",
+      blocks: [{ type: "text", text: "正文草稿已完成，保留待采纳。" }] },
   ];
+}
+
+function sourceMissionEvent() {
+  const hash = createHash("sha256").update(SOURCE_MISSION_REASONING).digest("hex");
+  return { event_type: "mission_derived", run_ref: SOURCE_RUN, emitted_at: iso(2500),
+    refs: [SOURCE_MISSION_REF], payload: {
+      stage: "mission_derived", mission_ref: SOURCE_MISSION_REF, basis_refs: ["plan:2:chapter_role"],
+      dropped_unbound_count: 0, input_ref_count: 1, must_advance_count: 1, must_avoid_count: 0,
+      author_narrative: SOURCE_MISSION_REASONING,
+      author_narrative_source: {
+        source_type: "provider_output_tool_narrative", provider_call_ref: "pcall-mission",
+        provider_run_ref: "prun-mission", provider_output_ref: "prun-mission",
+        tool_call_name: "chapter_mission", tool_call_narrative_field: "author_reasoning",
+        source_hash: hash, narrative_hash: hash,
+        source_byte_range: { start: 0, length: Buffer.byteLength(SOURCE_MISSION_REASONING, "utf8") },
+      },
+    },
+  };
+}
+
+export function transcripts({ includeReview = false } = {}) {
+  const { sourceArtifact } = artifacts();
+  const sourceMessages = sourceMessagesFor();
   const childMessages = [
     { role: "application_base", provenance: "application", blocks: [{ type: "text", text: "revision" }], source_refs: [], versions: {} },
     {
@@ -153,8 +254,11 @@ export function transcripts({ includeReview = false } = {}) {
         work_id: WORK,
         session_id: SESSION,
         parent_turn_ref: USER_TURN,
+        profile_ref: "judgment_loop_v1",
+        goal: { text: SOURCE_MESSAGE, source_ref: USER_TURN, version: 1 },
       },
       sourceMessages,
+      structuredClone(SOURCE_SYSTEM_RULES),
     ),
     childTranscript: transcript(
       {
@@ -282,35 +386,34 @@ function firstRequest() {
   };
 }
 
+function sourceLlmRecords(sourceTranscript) {
+  const catalogs = [["judgment_decision", "chapter_mission"], ["judgment_decision", "prose_writing"],
+    ["judgment_decision", "prose_writing"], ["report_quality_findings"], ["judgment_decision", "revise_pending_artifact"]];
+  let index = 0;
+  return sourceTranscript.messages.flatMap((message, messageIndex) => {
+    if (message.role !== "assistant") return [];
+    const calls = message.blocks.filter(block => block.type === "tool_call").map(block =>
+      ({ id: block.call_id, name: block.name, arguments: block.arguments }));
+    const content = message.blocks.filter(block => block.type === "text").map(block => block.text).join("");
+    const tools = catalogs[index++].map(name => ({ name, input_schema: { type: "object" } }));
+    return [{ provider: "slice_verify", ts: iso(1),
+      provider_call_ref: message.provider_call_ref, provider_run_ref: message.provider_run_ref,
+      work_id: WORK, session_id: SESSION, turn_id: USER_TURN,
+      request_format: "authoring-request-ir/v1", response_format: "fixture_provider_result/v1",
+      request_body: {
+        ...irBodyFromWire({ run: sourceTranscript.run, system: { ...sourceTranscript.system, identity_ref: SOURCE_SYSTEM_IDENTITY } }),
+        messages: structuredClone(sourceTranscript.messages.slice(0, messageIndex)), tools,
+      },
+      response: { status: "ok", body: { content, tool_calls: calls } },
+    }];
+  });
+}
+
 function llmRecords() {
   const request = firstRequest();
   const { sourceTranscript } = transcripts();
-  const sourceRequest = {
-    ...irBodyFromWire({ run: sourceTranscript.run, system: sourceTranscript.system }),
-    messages: structuredClone(sourceTranscript.messages.slice(0, 2)),
-  };
   return [
-    {
-      provider: "slice_verify",
-      ts: iso(1),
-      provider_call_ref: "pcall-source",
-      provider_run_ref: "prun-source",
-      work_id: WORK,
-      session_id: SESSION,
-      turn_id: USER_TURN,
-      request_format: "authoring-request-ir/v1",
-      response_format: "fixture_provider_result/v1",
-      request_body: sourceRequest,
-      response: {
-        status: "ok",
-        body: {
-          content: "",
-          tool_calls: [
-            { id: "call-source", name: "submit_tentative_artifact", arguments: { items: [sourceItem()] } },
-          ],
-        },
-      },
-    },
+    ...sourceLlmRecords(sourceTranscript),
     {
       provider: "slice_verify",
       ts: iso(2),
@@ -392,11 +495,13 @@ function sourceResult() {
       run_id: SOURCE_RUN,
       status: "running",
       run_mode: "bounded",
-      profile_ref: "prose_drafting_with_quality_v1",
+      profile_ref: "judgment_loop_v1",
       parent_turn_ref: USER_TURN,
     },
     adoption_state: { pending: [sourceArtifact], resolved: [] },
-    quality_review: { review_status: "completed", findings: [finding()] },
+    quality_review: sourceReview(),
+    trace_summary: { writer_provider_call_ref: "pcall-source", evaluator_provider_call_ref: "pcall-source-review",
+      chapter_mission_statement: SOURCE_MISSION.statement, quality_review_source: sourceQualitySource() },
     available_actions: [
       {
         action_type: "revise_from_findings",
@@ -521,6 +626,7 @@ export function wireRecords() {
       status: "ok",
       response: { turn_id: USER_TURN, run_id: SOURCE_RUN },
     }]),
+    wireFrame("received", iso(2500), [null, null, topic, "agent_event", sourceMissionEvent()]),
     wireFrame("received", iso(3000), [null, null, topic, "turn_result", source]),
     wireFrame("sent", iso(4000), ["join-1", "req-action", topic, "author_action", { action: action() }]),
     wireFrame("received", iso(5000), [null, null, topic, "action_result", actionResult()]),
@@ -576,7 +682,7 @@ export function dbProductionCounts(receipts) {
 }
 
 // 9 张 canon 表当前行的纯数据；消费者用既有纯函数合成快照后作为规格输入传入。
-export function canonTables({ withReceipt = false } = {}) {
+export function canonTables({ withReceipt = false, withMission = false } = {}) {
   return {
     works: [{ id: WORK }],
     drafts: [],
@@ -589,9 +695,11 @@ export function canonTables({ withReceipt = false } = {}) {
         seq: 2,
         status: "PLANNED",
         inserted_at: iso(0),
-        updated_at: iso(0),
+        updated_at: iso(withMission ? 2500 : 0),
         summary: "本章方向：短促的动作追击。",
-        plan_direction: JSON.stringify({ chapter_role: "动作章" }),
+        plan_direction: JSON.stringify({ chapter_role: "动作章", ...(withMission ? {
+          chapter_mission: { ...structuredClone(SOURCE_MISSION), status: "TENTATIVE", source: "model", derived_at: iso(2500) },
+        } : {}) }),
       },
     ],
     volumes: [],

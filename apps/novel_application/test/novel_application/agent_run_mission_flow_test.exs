@@ -64,7 +64,7 @@ defmodule NovelApplication.AgentRunMissionFlowTest do
     {:ok, context} =
       NovelPersistence.WorkspaceContext.context_fetcher_with_query().(work.id, text, session.id)
 
-    writer = mission_boundary_writer(parent, target_ref, outcome)
+    writer = mission_boundary_writer(parent, target_ref, "chapter:#{first.id}", outcome)
 
     evaluator = fn _prompt ->
       {:ok,
@@ -83,6 +83,7 @@ defmodule NovelApplication.AgentRunMissionFlowTest do
         turn_id: "turn-r08-target-identity",
         trigger: %{kind: "user_message"},
         draft_chapter_ref: if(bound?, do: target_ref),
+        interaction_store: if(bound?, do: &NovelPersistence.InteractionLifecycle.call/2),
         chapter_index_reader: NovelPersistence.WorkspaceContext.chapter_index_reader(),
         chapter_mission_writer: fn work_id, chapter_id, mission ->
           result =
@@ -142,11 +143,7 @@ defmodule NovelApplication.AgentRunMissionFlowTest do
                  send(parent, {:agent_event, event.event_type, event})
                end),
                interaction_input: planned.interaction_input,
-               interaction_store:
-                 if(bound?,
-                   do: &NovelPersistence.InteractionLifecycle.call/2,
-                   else: planned.interaction_store
-                 ),
+               interaction_store: planned.interaction_store,
                next_step_planner: planned.next_step_planner
              )
 
@@ -175,9 +172,12 @@ defmodule NovelApplication.AgentRunMissionFlowTest do
     end
   end
 
-  defp mission_boundary_writer(parent, target_ref, outcome) do
+  defp mission_boundary_writer(parent, target_ref, first_ref, outcome) do
     fn prompt ->
       cond do
+        prompt.run[:profile_ref] == "judgment_loop_v1" and prompt.run.goal["version"] == 2 ->
+          steered_chapter_discussion(parent, prompt, first_ref)
+
         Enum.any?(RequestIR.Tools.tool_specs(prompt), &(&1.name == "agent_plan_draft")) ->
           {:ok,
            Map.put(
@@ -238,41 +238,56 @@ defmodule NovelApplication.AgentRunMissionFlowTest do
       )
       |> Enum.map(& &1.content["observation_ref"])
 
-    cond do
-      prompt.run.goal["version"] != 1 ->
-        send(parent, {:mission_in_flight, self()})
+    if refs == [] do
+      call =
+        TestAgenticLoopFixtures.judgment_call("judgment_decision", %{
+          action: "explore",
+          explore_request: %{
+            tool: "chapter_read",
+            query: Jason.encode!(%{chapter_ref: target_ref, offset: 0})
+          }
+        })
 
-        receive do
-          :release_mission ->
-            {:ok, TestAgenticLoopFixtures.judgment_response("已改目标。", [], "pc-steer")}
-        after
-          5_000 -> {:ok, TestAgenticLoopFixtures.judgment_response("已改目标。", [], "pc-steer")}
-        end
+      {:ok, TestAgenticLoopFixtures.judgment_response("", [call], "pc-r08-target-read")}
+    else
+      send(parent, {:identity_writer_prompt, prompt})
 
-      refs == [] ->
-        call =
-          TestAgenticLoopFixtures.judgment_call("judgment_decision", %{
-            action: "explore",
-            explore_request: %{
-              tool: "chapter_read",
-              query: Jason.encode!(%{chapter_ref: target_ref, offset: 0})
-            }
-          })
+      call =
+        TestAgenticLoopFixtures.judgment_call("prose_writing", %{
+          authoring_intent: "none",
+          target_chapter_ref: target_ref,
+          items: [%{item_id: "identity-target-draft", title: "潮声", body: "她沿着南岸的石阶走下去。"}],
+          self_report: %{used_context_refs: refs}
+        })
 
-        {:ok, TestAgenticLoopFixtures.judgment_response("", [call], "pc-r08-target-read")}
+      {:ok, TestAgenticLoopFixtures.judgment_response("", [call], "pc-r08-target-writer")}
+    end
+  end
 
-      true ->
-        send(parent, {:identity_writer_prompt, prompt})
+  defp steered_chapter_discussion(parent, prompt, first_ref) do
+    send(parent, {:steered_chapter_prompt, prompt})
 
-        call =
-          TestAgenticLoopFixtures.judgment_call("prose_writing", %{
-            authoring_intent: "none",
-            target_chapter_ref: target_ref,
-            items: [%{item_id: "identity-target-draft", title: "潮声", body: "她沿着南岸的石阶走下去。"}],
-            self_report: %{used_context_refs: refs}
-          })
+    read =
+      prompt
+      |> RequestIR.usable_observations()
+      |> Enum.find(
+        &(&1.content["tool"] == "chapter_read" and &1.coverage["chapter_ref"] == first_ref)
+      )
 
-        {:ok, TestAgenticLoopFixtures.judgment_response("", [call], "pc-r08-target-writer")}
+    if read do
+      {:ok,
+       TestAgenticLoopFixtures.judgment_response("第一章的设计材料是北岸独有的设计材料。", [], "pc-steer-reply")}
+    else
+      call =
+        TestAgenticLoopFixtures.judgment_call("judgment_decision", %{
+          action: "explore",
+          explore_request: %{
+            tool: "chapter_read",
+            query: Jason.encode!(%{chapter_ref: first_ref, offset: 0})
+          }
+        })
+
+      {:ok, TestAgenticLoopFixtures.judgment_response("", [call], "pc-steer-read")}
     end
   end
 
@@ -299,11 +314,12 @@ defmodule NovelApplication.AgentRunMissionFlowTest do
     refute_received {:identity_writer_prompt, _}
   end
 
-  defp assert_mission_outcome!(:steered, run_id, _target_ref) do
+  defp assert_mission_outcome!(:steered, run_id, target_ref) do
     assert_receive {:mission_in_flight, worker}, 5_000
 
-    assert {:ok, %{goal_version: 2}} =
-             AgentRunService.steer(run_id, "换一个方向，重新考虑第一章。", 1)
+    new_goal = "换一个方向，先告诉我第一章的设计材料，不要写正文。"
+
+    assert {:ok, %{goal_version: 2}} = AgentRunService.steer(run_id, new_goal, 1)
 
     assert {:ok, current} = AgentRunService.state(run_id)
     assert current.run.goal.version == 2
@@ -314,16 +330,50 @@ defmodule NovelApplication.AgentRunMissionFlowTest do
     assert_receive {:agent_event, :evaluation_made, %{reason_codes: ["goal_version_superseded"]}},
                    5_000
 
-    assert :ok = AgentRunService.cancel(run_id)
+    NovelApplication.TestAgentEventRelay.collect_agent_events_until(:run_completed, 5_000)
 
-    receive do
-      {:mission_in_flight, new_worker} -> send(new_worker, :release_mission)
-    after
-      100 -> :ok
+    assert {:ok, finished} = AgentRunService.state(run_id)
+    assert finished.run.status == :completed
+    assert finished.run.goal.version == 2
+    assert finished.run.profile_ref == "judgment_loop_v1"
+    assert finished.run.pending_artifact_refs == []
+
+    assert Map.get(finished.final_turn_result, :adoption_state, %{}) |> Map.get(:pending, []) ==
+             []
+
+    assert finished.final_turn_result.assistant_message.text == "第一章的设计材料是北岸独有的设计材料。"
+    assert finished.final_turn_result.truthfulness.production_write_performed == false
+
+    assert_receive {:steered_chapter_prompt, first_request}
+    assert_receive {:steered_chapter_prompt, second_request}
+    refute_received {:steered_chapter_prompt, _}
+
+    expected_ref = "#{finished.run.parent_turn_ref}:steer:2"
+
+    for request <- [first_request, second_request] do
+      assert request.run.run_id == run_id
+      assert request.run.goal["source_ref"] == expected_ref
+      assert request.run.goal["version"] == 2
+      assert request.run.goal["text"] == new_goal
+      assert NovelTest.TestProviderPrompt.author_text(request, expected_ref) == new_goal
+      refute Enum.any?(request.tools, &(&1.name == "chapter_mission"))
+      scope = NovelTest.TestProviderPrompt.scope_content(request)
+      refute get_in(scope, ["operation", "runtime", "authority_scope", "draft_chapter_ref"])
     end
 
-    NovelApplication.TestAgentEventRelay.collect_agent_events_until(:run_cancelled, 5_000)
+    assert Enum.take(second_request.messages, length(first_request.messages)) ==
+             first_request.messages
+
+    assert Enum.any?(RequestIR.usable_observations(second_request), fn observation ->
+             observation.content["tool"] == "chapter_read" and
+               observation.coverage["chapter_ref"] != target_ref and
+               observation.content["summary"] =~ "北岸独有的设计材料"
+           end)
+
+    assert {:ok, ir} = AuthoringTranscript.to_request_ir(finished.stage_state.judgment_transcript)
+    assert {:ok, []} = RequestIR.pending_call_ids(ir)
     refute_received {:mission_write_attempt, _}
+    refute_received {:identity_writer_prompt, _}
   end
 
   defp assert_mission_outcome!(:commit_failed, run_id, _target_ref) do

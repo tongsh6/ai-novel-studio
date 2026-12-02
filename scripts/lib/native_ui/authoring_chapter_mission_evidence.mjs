@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { parseUtcTimestamp } from "./authoring_canon_evidence.mjs";
 import { assistantCalls } from "./authoring_revision_evidence.mjs";
 import { canonicalRequestBindingsForProviderCall, providerResponseForCanonicalCall } from "./authoring_call_evidence.mjs";
-import { observationFacts, usableObservationFact } from "./authoring_request_facts.mjs";
+import { AUTHORING_REQUEST_IR, observationFacts, requestFactsFromRecord, usableObservationFact } from "./authoring_request_facts.mjs";
 
 const toolName = (input) => input.missionKind === "planning" ? "planning_mission" : "chapter_mission";
 const TENTATIVE = "TENTATIVE";
@@ -89,6 +89,8 @@ function scopeMessageFor(transcript, call, input) {
   const previous = list(transcript.messages).slice(0, call.messageIndex)
     .findLast(message => message?.role === "scope_update");
   if (previous?.provenance !== "application") return null;
+  // 主 Agent 的使命是当前目标材料，不再由专用 scope 阶段命名。
+  if (input.sourceRunRecord?.profile_ref === "judgment_loop_v1") return previous;
   return previous.versions?.change_reason === toolName(input) ? previous : null;
 }
 
@@ -227,6 +229,34 @@ function suppliedMissionMaterials(bindings, initial) {
       [ref, parts.every(nonBlank) ? parts.join("\n") : null])) };
 }
 
+function mainAgentMissionScope(input, record, content, scope) {
+  const run = input.sourceRunRecord;
+  const canonical = input.transcript?.run;
+  const facts = requestFactsFromRecord(record);
+  let authority;
+  try {
+    authority = typeof run.authority_scope === "string" ? JSON.parse(run.authority_scope) : run.authority_scope;
+  } catch { return false; }
+  const runtime = content.operation?.runtime?.authority_scope;
+  const goal = content.goal;
+  return input.missionKind !== "planning" &&
+    canonical?.profile_ref === "judgment_loop_v1" && canonical.run_id === run.id &&
+    canonical.work_id === run.work_id && canonical.session_id === run.session_id &&
+    canonical.parent_turn_ref === run.parent_turn_ref &&
+    canonical.goal?.version === 1 && canonical.goal?.source_ref === run.parent_turn_ref &&
+    run.goal_version === 1 && scope.versions?.goal === 1 &&
+    goal?.version === 1 && goal?.provenance === "application" && goal?.source_input_ref === run.parent_turn_ref &&
+    authority?.production_write === false && runtime?.production_write === false &&
+    authority.draft_chapter_ref === input.targetChapterRef && runtime.draft_chapter_ref === input.targetChapterRef &&
+    facts.ok && facts.tools.filter(tool => (tool.name ?? tool.function?.name) === "chapter_mission").length === 1 &&
+    (facts.format !== AUTHORING_REQUEST_IR || (
+      facts.run?.run_id === run.id && facts.run.profile_ref === "judgment_loop_v1" &&
+      facts.run.work_id === run.work_id && facts.run.session_id === run.session_id &&
+      facts.run.parent_turn_ref === run.parent_turn_ref &&
+      facts.run.goal?.version === 1 && facts.run.goal?.source_ref === run.parent_turn_ref
+    ));
+}
+
 function operationRequest(scope, record, sessionMessages, input) {
   const bindings = canonicalRequestBindingsForProviderCall(record, { messages: sessionMessages });
   const projected = bindings?.findLast(binding => binding.canonical.role === "scope_update" &&
@@ -238,7 +268,12 @@ function operationRequest(scope, record, sessionMessages, input) {
       (planning ? inputs.chapter !== null : inputs.chapter?.chapter_ref !== input.targetChapterRef)) return null;
   const metadata = sourceRefsOf(scope);
   const materials = missionMaterials(content);
-  if (!metadata || !materials || !sameRefSet(metadata, materials.refs)) return null;
+  if (!metadata || !materials) return null;
+  if (input.sourceRunRecord?.profile_ref === "judgment_loop_v1") {
+    const bases = list(scope.base_refs).map(ref => typeof ref === "string" ? ref : ref?.ref);
+    if (!mainAgentMissionScope(input, record, content, scope) ||
+        !materials.refs.every(ref => metadata.includes(ref) && bases.includes(ref))) return null;
+  } else if (!sameRefSet(metadata, materials.refs)) return null;
   return suppliedMissionMaterials(bindings, materials);
 }
 

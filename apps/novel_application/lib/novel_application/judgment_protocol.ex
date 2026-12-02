@@ -4,6 +4,7 @@ defmodule NovelApplication.JudgmentProtocol do
   alias NovelAgent.Provider.InferenceParams
   alias NovelAgent.Provider.NativeToolExchange
   alias NovelApplication.AgentRunFlows.AuthoringSession
+  alias NovelApplication.AgentRunFlows.ChapterMissionStep
   alias NovelCommon.AuthoringSemantics
   alias NovelCommon.AuthorVisible.Text
   alias NovelCommon.Contracts.{CreativeProviderResult, CreativeRequest}
@@ -968,8 +969,12 @@ defmodule NovelApplication.JudgmentProtocol do
         end
 
       transcript ->
-        # 角色切换只替换有效 system；历史消息、来源和回执不变。
-        {:ok, %{transcript | system: profile_system(profile)}}
+        # 真实运行目标由当前 AgentRun 提供；刷新 envelope 不重写历史消息或回执。
+        run = get_in(input, [:options, :plan_run]) || %{}
+
+        with {:ok, envelope} <- RequestIR.continue_run_envelope(transcript.run, run) do
+          {:ok, %{transcript | run: envelope, system: profile_system(profile)}}
+        end
     end
   end
 
@@ -1046,9 +1051,7 @@ defmodule NovelApplication.JudgmentProtocol do
       [:operation],
       &Map.merge(
         &1,
-        NovelApplication.AgentRunFlows.ChapterMissionStep.scope_fields(
-          Keyword.get(options, :chapter_draft)
-        )
+        ChapterMissionStep.scope_fields(Keyword.get(options, :chapter_draft))
       )
     )
     |> put_quality_feedback_scope(Keyword.get(options, :quality_feedback))
@@ -1246,7 +1249,6 @@ defmodule NovelApplication.JudgmentProtocol do
   end
 
   defp decode_chapter_mission(result, call, input, request) do
-    alias NovelApplication.AgentRunFlows.ChapterMissionStep
     run = get_in(input, [:options, :plan_run])
     spec = get_in(input, [:options, :chapter_draft_spec])
 
@@ -1303,26 +1305,25 @@ defmodule NovelApplication.JudgmentProtocol do
         |> Map.put(:capability, "prose_writing")
         |> Map.put(:target_chapter_ref, task.scope[:target_chapter_ref])
 
-      with {:ok, judgment} <-
-             accept_creation(result, call, input, request, task, attrs, source_refs) do
-        case get_in(input, [:options, :chapter_draft, :mission]) do
-          nil ->
-            {:ok, judgment}
-
-          mission ->
-            {:ok,
-             put_in(
-               judgment,
-               [:native_candidate, :chapter_mission],
-               NovelDomain.ChapterMission.to_map(mission)
-             )}
-        end
-      end
+      result
+      |> accept_creation(call, input, request, task, attrs, source_refs)
+      |> attach_native_chapter_mission(get_in(input, [:options, :chapter_draft, :mission]))
     else
       false -> {:error, :capability_not_available}
       error -> error
     end
   end
+
+  defp attach_native_chapter_mission({:ok, judgment}, mission) when not is_nil(mission) do
+    {:ok,
+     put_in(
+       judgment,
+       [:native_candidate, :chapter_mission],
+       NovelDomain.ChapterMission.to_map(mission)
+     )}
+  end
+
+  defp attach_native_chapter_mission(result, _mission), do: result
 
   defp accept_creation(result, call, input, request, task, attrs, source_refs \\ nil) do
     creative = %CreativeRequest{

@@ -61,9 +61,9 @@ test.after(() => {
   runScope?.close();
 });
 
-function canonSnapshot(at, withReceipt) {
+function canonSnapshot(at, withReceipt, withMission = false) {
   return buildAuthoringCanonSnapshot({
-    tables: canonTables({ withReceipt }),
+    tables: canonTables({ withReceipt, withMission }),
     referenceLogs: [],
     at,
   });
@@ -74,8 +74,8 @@ function fixture() {
     b71RevisionFixtureSpec({
       canon: {
         start: canonSnapshot(iso(500), false),
-        before: canonSnapshot(iso(3500), false),
-        final: canonSnapshot(iso(20_000), true),
+        before: canonSnapshot(iso(3500), false, true),
+        final: canonSnapshot(iso(20_000), true, true),
       },
       production: productionSources(),
     }),
@@ -160,6 +160,9 @@ test("完整修订批次通过 runner 入口", async (t) => {
   assert.equal(summary.slice_id, "b71-authoring-revision");
   assert.ok(summary.checks.revision_exchange_has_expected_calls);
   assert.ok(summary.checks.revision_review_matches_new_candidate);
+  assert.ok(summary.checks.source_main_agent_owns_all_exchanges);
+  assert.ok(summary.checks.source_native_prose_uses_actual_chapter_read);
+  assert.ok(summary.checks.source_main_agent_consumes_real_quality_feedback);
   assert.equal(summary.measured.why.before, iso(9000));
   assert.equal(summary.measured.why.after, iso(11_000));
 });
@@ -425,7 +428,7 @@ test("canon 额外写入必须失败", async (t) => {
   await assert.rejects(() => main(["verify", dir]), /revision_canon_unchanged_except_action_receipt/);
 });
 
-test("source finding 只有 impact_scope local 时仍按 local 验证", async (t) => {
+test("source 已归一化的 revision_scope 从 WS 结果消失时，不得以 impact_scope 代签真实反馈", async (t) => {
   const dir = writableBatch(t);
   mutateTransport(dir, (rows) => {
     for (const row of rows) {
@@ -434,7 +437,7 @@ test("source finding 只有 impact_scope local 时仍按 local 验证", async (t
       }
     }
   });
-  await main(["verify", dir]);
+  await assert.rejects(() => main(["verify", dir]), /source_main_agent_consumes_real_quality_feedback/);
 });
 
 test("source finding 缺 quality_finding_id 时必须失败", async (t) => {

@@ -51,6 +51,7 @@ import {
   revisionWhyChecks,
   retryExchangeChecks,
   sourceGenerationMessage,
+  sourceMainAgentChecks,
   sourceMissionEvents,
 } from "./authoring_revision_evidence.mjs";
 
@@ -491,6 +492,7 @@ function batchChecks({ source, child, artifact, run, why, canon, mission, uiChec
     ...child.retry.checks,
     ...artifact.artifact.checks,
     ...run.runChecks,
+    ...source.mainAgent.checks,
     ...why.checks,
     production_counts_unchanged_through_source: canon.sourceCountsUnchanged,
     production_counts_change_only_action_receipt: canon.countsOnlyReceipt,
@@ -518,6 +520,7 @@ function batchMeasured({ source, action, child, artifact, canon, mission, why })
     ...child.retry.measured,
     ...artifact.artifact.measured,
     source_native_call: source.calls.measured,
+    source_main_agent: source.mainAgent.measured,
     child_native_call: child.calls.measured,
     source_chapter_mission: mission.measured,
     authoring_canon: {
@@ -550,6 +553,15 @@ export function verifyRevisionBatch(dir) {
   const run = collectRun(dir, evidence.wire, source, action, child);
   const canon = collectCanon(dir, source);
   const mission = collectMission(evidence.wire, source, canon);
+  source.mainAgent = sourceMainAgentChecks({
+    history: source.history,
+    records: source.calls.records,
+    authorTarget: frameBody(source.sent)?.draft_chapter_ref,
+    result: source.result,
+    artifact: source.original,
+    persisted: artifact.sourceDbOriginal,
+    mission: canon.before.authoring_canon.chapters[targetChapterId(source)]?.mission,
+  });
   const why = collectWhy(dir, evidence.wire, evidence, source, child);
   const uiChecks = revisionUiChecks({
     qualityVisible: authoringVisibleText(dir, "02-quality"),

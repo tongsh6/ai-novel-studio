@@ -19,13 +19,97 @@ import {
   revisionWhyChecks,
   sourceGenerationMessage,
   sourceMissionEvents,
+  sourceMainAgentChecks,
 } from "./authoring_revision_evidence.mjs";
 
 import { irBodyFromWire, scopeWireMessage, toolResultContent } from "./fixtures/authoring_request_ir.mjs";
 import {
   transcripts as revisionFixtureTranscripts,
   llmFixtureRecords as revisionFixtureRecords,
+  canonTables as revisionCanonTables,
+  wireRecords as revisionWireRecords,
+  sourceAuthority as revisionSourceAuthority,
 } from "./fixtures/native_b71_revision_facts.mjs";
+// These cases deliberately change semantic facts on both sides of the exact
+// request/canonical join, so a pair mismatch alone cannot pass the negative.
+function sourceAgentFixture() {
+  const { sourceTranscript } = revisionFixtureTranscripts();
+  const run = sourceTranscript.run;
+  const result = revisionWireRecords().find(row => row.frame?.[3] === "turn_result" &&
+    row.frame[4].agent_run.run_id === run.run_id).frame[4];
+  const artifact = result.adoption_state.pending[0];
+  const chapter = revisionCanonTables({ withMission: true }).chapters[0];
+  return structuredClone({
+    history: { transcript: sourceTranscript, sessionMessages: sourceTranscript.messages,
+      record: { id: run.run_id, profile_ref: run.profile_ref, workspace_id: run.workspace_id,
+        work_id: run.work_id, session_id: run.session_id, parent_turn_ref: run.parent_turn_ref,
+        goal_version: 1, authority_scope: revisionSourceAuthority() } },
+    records: revisionFixtureRecords().filter(record => record.request_body.run.run_id === run.run_id),
+    authorTarget: artifact.target_chapter_ref, result, artifact, persisted: structuredClone(artifact),
+    mission: JSON.parse(chapter.plan_direction).chapter_mission,
+  });
+}
+
+function mutateSourceBlocks(value, change) {
+  const messages = [...value.history.transcript.messages, ...value.history.sessionMessages];
+  // transcript and session view can share the same objects.
+  for (const message of new Set(messages)) for (const block of message.blocks ?? []) change(block);
+  for (const record of value.records) {
+    for (const message of record.request_body.messages) for (const block of message.blocks ?? []) change(block);
+    for (const call of record.response.body.tool_calls) change({ ...call, type: "tool_call" });
+  }
+}
+
+test("D2 source 全部真实调用、授权、正文和质量反馈共同成立", () => {
+  const checks = sourceMainAgentChecks(sourceAgentFixture()).checks;
+  assert.ok(Object.values(checks).every(Boolean), JSON.stringify(checks));
+});
+
+for (const [label, key, mutate] of [
+  ["旧Writer工具重新开放", "source_main_agent_owns_all_exchanges", value =>
+    value.records[2].request_body.tools.push({ name: "submit_tentative_artifact", input_schema: { type: "object" } })],
+  ["持久章授权缺失", "source_main_agent_owns_all_exchanges", value => { delete value.history.record.authority_scope.draft_chapter_ref; }],
+  ["作者选择被替换", "source_main_agent_owns_all_exchanges", value => { value.authorTarget = "chapter:other"; }],
+  ["质量复核切换System", "source_main_agent_owns_all_exchanges", value => {
+    value.records[3].request_body.system = { identity_ref: "identity:other" };
+  }],
+  ["未使用真实读页", "source_native_prose_uses_actual_chapter_read", value => {
+    mutateSourceBlocks(value, block => { if (block.name === "prose_writing") block.arguments.self_report.used_context_refs = []; });
+  }],
+  ["真实读页错作品", "source_native_prose_uses_actual_chapter_read", value => {
+    mutateSourceBlocks(value, block => { if (block.type === "observation") block.coverage.work_id = "wrong-work"; });
+  }],
+  ["真实读页已有正文不能冒充首稿", "source_native_prose_uses_actual_chapter_read", value => {
+    mutateSourceBlocks(value, block => { if (block.type === "observation") block.content.facts.prose_chars = 8; });
+  }],
+  ["使命未进入正文Scope", "source_native_mission_is_consumed", value => {
+    mutateSourceBlocks(value, block => { if (block.type === "scope" && block.content.operation?.chapter_mission)
+      block.content.operation.chapter_mission.statement = "其他使命"; });
+  }],
+  ["交付正文不等于Provider原字节", "source_native_candidate_matches_provider_bytes", value => {
+    value.artifact.payload.items[0].body += "篡改";
+    value.persisted.payload.items[0].body += "篡改";
+  }],
+  ["候选拒收却被交付", "source_native_prose_and_review_are_closed", value => {
+    mutateSourceBlocks(value, block => { if (block.type === "validation_result" && block.call_id === "call-source") block.status = "failed"; });
+  }],
+  ["质量输入错候选", "source_main_agent_consumes_real_quality_feedback", value => {
+    mutateSourceBlocks(value, block => { if (block.type === "scope" && block.content.authoring_task?.kind === "quality_evaluation")
+      block.content.authoring_task.scope.refs = ["as-other"]; });
+  }],
+  ["反馈错评价调用", "source_main_agent_consumes_real_quality_feedback", value => {
+    mutateSourceBlocks(value, block => { if (block.type === "scope" && block.content.operation?.quality_feedback)
+      block.content.operation.quality_feedback.evaluator_provider_call_ref = "pcall-other"; });
+  }],
+]) {
+  test("D2 source 拒绝 " + label, () => {
+    const value = sourceAgentFixture();
+    mutate(value);
+    const checks = sourceMainAgentChecks(value).checks;
+    assert.equal(checks[key], false, JSON.stringify(checks));
+  });
+}
+
 const TOPIC = "workspace:owned";
 const FOREIGN = "workspace:foreign";
 const AT = "2026-11-02T03:40:01.000Z";

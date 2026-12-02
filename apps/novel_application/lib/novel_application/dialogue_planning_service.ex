@@ -15,6 +15,7 @@ defmodule NovelApplication.DialoguePlanningService do
   alias NovelApplication.AgentNarrativeSource
   alias NovelApplication.AgentRunBudget
   alias NovelApplication.AgentRunFlows.AuthoringSession
+  alias NovelApplication.AgentRunFlows.ChapterMissionStep
   alias NovelApplication.AgentRunFlows.CharacterDesignWithContext
   alias NovelApplication.AgentRunFlows.CharacterEvolutionWithContext
   alias NovelApplication.AgentRunFlows.FactInventory
@@ -818,7 +819,7 @@ defmodule NovelApplication.DialoguePlanningService do
        do: {:ok, nil}
 
   defp prepare_chapter_draft(input, run, snapshot, sequence, nil) do
-    NovelApplication.AgentRunFlows.ChapterMissionStep.prepare_draft(
+    ChapterMissionStep.prepare_draft(
       run,
       input,
       snapshot.stage_state[:chapter_mission],
@@ -878,7 +879,7 @@ defmodule NovelApplication.DialoguePlanningService do
 
     with %{mission: nil, inputs: inputs} <- draft,
          {:ok, result} <-
-           NovelApplication.AgentRunFlows.ChapterMissionStep.mission_failure(
+           ChapterMissionStep.mission_failure(
              run,
              sequence,
              TurnBinding.turn_id(run, sequence),
@@ -1037,7 +1038,7 @@ defmodule NovelApplication.DialoguePlanningService do
       |> Keyword.put(:adopted_content_targets, %{})
       |> Keyword.put(:registered_sources, [])
 
-    refs = NovelApplication.AgentRunFlows.ChapterMissionStep.scope_refs(draft)
+    refs = ChapterMissionStep.scope_refs(draft)
 
     %{
       protocol_input
@@ -1140,7 +1141,6 @@ defmodule NovelApplication.DialoguePlanningService do
          _context,
          snapshot
        ) do
-    alias NovelApplication.AgentRunFlows.ChapterMissionStep
     draft = judgment.chapter_draft
     mission = judgment.mission
     meta = Map.put(judgment.mission_meta, :provider_call_count, judgment.provider_call_count)

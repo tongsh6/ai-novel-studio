@@ -9,6 +9,37 @@ defmodule NovelCommon.RequestIR.OperationTest do
   @author "  请先给计划，保留我的原话。\r\nΩ é 雪。\n"
   @run %{run_id: "run-operation", work_id: "work-operation", goal: %{text: "先计划后创作", version: 1}}
 
+  test "同一运行续行只刷新真实目标与当前角色，不接受另一运行身份" do
+    previous =
+      RequestIR.run_envelope(
+        Map.merge(@run, %{
+          workspace_id: "ws",
+          session_id: "session",
+          parent_turn_ref: "turn:original"
+        })
+      )
+
+    next =
+      Map.merge(previous, %{goal: %{text: "新方向", version: 2, source_ref: "turn:original:steer:2"}})
+
+    assert {:ok, refreshed} = RequestIR.continue_run_envelope(previous, next)
+
+    assert refreshed.goal == %{
+             "text" => "新方向",
+             "version" => 2,
+             "source_ref" => "turn:original:steer:2"
+           }
+
+    assert Map.delete(refreshed, :goal) == Map.delete(previous, :goal)
+
+    for field <- [:run_id, :work_id, :workspace_id, :session_id, :parent_turn_ref] do
+      assert {:error, :authoring_run_mismatch} =
+               RequestIR.continue_run_envelope(previous, Map.put(next, field, "other"))
+    end
+
+    assert {:error, :missing_run_envelope} = RequestIR.continue_run_envelope(previous, %{})
+  end
+
   describe "独立文本操作的显式作者来源" do
     test "真实原文与引用独立保留，应用材料与 Base 不混入作者来源" do
       raw = "  请说明这次工具结果。\r\n保留我的原字节。\n"

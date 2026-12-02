@@ -13,6 +13,7 @@ defmodule NovelApplication.TurnExecutionService do
   alias NovelAgent.Provider.Execution
   alias NovelAgent.Provider.NativeToolExchange
   alias NovelApplication.AgentRunFlows.AuthoringSession
+  alias NovelApplication.AgentRunFlows.ChapterMissionStep
   alias NovelApplication.ArtifactAssembler
   alias NovelApplication.AuthoringOperation
   alias NovelApplication.AuthoringTaskBuilder
@@ -342,7 +343,7 @@ defmodule NovelApplication.TurnExecutionService do
 
   defp current_native_mission?(input, frame) do
     is_nil(NovelDomain.AgentRun.author_draft_chapter_ref(input.agent_run)) or
-      NovelApplication.AgentRunFlows.ChapterMissionStep.native_mission_current?(
+      ChapterMissionStep.native_mission_current?(
         input.agent_run,
         input[:mission_input_spec],
         input[:chapter_mission],
