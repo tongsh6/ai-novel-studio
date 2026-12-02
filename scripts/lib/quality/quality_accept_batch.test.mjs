@@ -151,9 +151,10 @@ if (id.endsWith("-missing")) {
   process.exit(0);
 }
 const suffix = provider && provider !== "slice_verify" ? "-tauri-" + provider : "-tauri";
-const dir = native && process.env.TAURI_NATIVE_ARTIFACT_DIR
-  ? process.env.TAURI_NATIVE_ARTIFACT_DIR
-  : path.join(root, "artifacts/slice-verify", id + suffix);
+const tag = process.env.TAURI_NATIVE_ARTIFACT_TAG;
+const dir = process.env.TAURI_NATIVE_ARTIFACT_DIR ||
+  path.join(root, "artifacts/slice-verify", id + suffix + (tag ? "-native-" + tag : ""));
+if ((tag || process.env.TAURI_NATIVE_ARTIFACT_DIR) && fs.existsSync(dir)) process.exit(64);
 fs.writeFileSync(path.join(root, "tauri-environment.json"), JSON.stringify({
   native, provider, dir, seed: process.env.TAURI_NATIVE_SEED_SCRIPT,
   input_timeout_ms: process.env.B71_LIVE_INPUT_TIMEOUT_MS,
@@ -162,6 +163,9 @@ fs.writeFileSync(path.join(root, "tauri-environment.json"), JSON.stringify({
   run_dir: process.env.NOVEL_TEST_RUN_DIR,
 }));
 fs.mkdirSync(dir, { recursive: true });
+if (process.env.TAURI_NATIVE_ARTIFACT_RECEIPT) {
+  fs.writeFileSync(process.env.TAURI_NATIVE_ARTIFACT_RECEIPT, dir + "\\n");
+}
 fs.writeFileSync(path.join(dir, "summary.json"), JSON.stringify({
   slice_id: id, status: "passed", surface: "tauri", driver: "ax-native-system-ui",
 }));
@@ -298,6 +302,35 @@ test("单场景：verdict.surface/driver 取证据 summary 的实际原生桌面
   const verdict = JSON.parse(fs.readFileSync(verdictPath, "utf8"));
   assert.equal(verdict.surface, "tauri");
   assert.equal(verdict.driver, "ax-native-system-ui");
+});
+
+test("Tauri 只在本次 runner 实际创建的证据目录签收，旧批与准入失败的目录保持原样", () => {
+  const id = "alpha-native";
+  const root = buildFixture([{ id }]);
+  const evidence = path.join(root, "artifacts/slice-verify");
+  const old = path.join(evidence, id + "-tauri");
+  fs.mkdirSync(old, { recursive: true });
+  fs.writeFileSync(path.join(old, "summary.json"), JSON.stringify({
+    slice_id: id, status: "passed", surface: "tauri", driver: "ax-native-system-ui",
+  }));
+  fs.writeFileSync(path.join(old, "verdict.json"), "previous-run");
+  const tag = "owned";
+  const tagged = path.join(evidence, id + "-tauri-native-" + tag);
+  const explicit = path.join(evidence, "current desktop output");
+  for (const [env, expected] of [
+    [{ TAURI_NATIVE_ARTIFACT_TAG: tag }, tagged],
+    [{ TAURI_NATIVE_ARTIFACT_DIR: explicit }, explicit],
+  ]) {
+    const result = runBatch(root, [id], env);
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(result.stdout.includes(`[quality-accept] artifacts: ${expected}`), result.stdout);
+    const verdict = fs.readFileSync(path.join(expected, "verdict.json"), "utf8");
+    assert.equal(JSON.parse(verdict).status, "pass");
+    const rejected = runBatch(root, [id], env);
+    assert.equal(rejected.status, 1, rejected.stderr);
+    assert.equal(fs.readFileSync(path.join(expected, "verdict.json"), "utf8"), verdict);
+  }
+  assert.equal(fs.readFileSync(path.join(old, "verdict.json"), "utf8"), "previous-run");
 });
 
 test("使命登记透明委派原生批次，保留 scope、合法 tag 与实际动态证据目录", () => {

@@ -343,6 +343,12 @@ else
   novel_artifact_archive "$ARTIFACT_DIR" "$PROJECT_ROOT/artifacts/slice-verify" || exit $?
 fi
 
+mkdir -p "$(dirname "$ARTIFACT_DIR")"
+mkdir "$ARTIFACT_DIR"
+if [[ -n "${TAURI_NATIVE_ARTIFACT_RECEIPT:-}" ]]; then
+  # mkdir 成功才拥有本次目录；前置失败不能把既有批次回报给签收方。
+  printf '%s\n' "$ARTIFACT_DIR" > "$TAURI_NATIVE_ARTIFACT_RECEIPT"
+fi
 export NOVEL_TEST_DB_DIR="$ARTIFACT_DIR/database"
 APP_LOG_DIR="$ARTIFACT_DIR/app-log"
 LLM_LOG_DIR="$ARTIFACT_DIR/llm-calls"

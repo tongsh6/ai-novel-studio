@@ -87,6 +87,7 @@ case "$id" in
   *-missing) echo "[fixture-runner] success without evidence for $id"; exit 0 ;;
   *)
     mkdir -p "$dir"
+    printf '%s\\n' "$dir" > "$TAURI_NATIVE_ARTIFACT_RECEIPT"
     printf '{"slice_id":"%s","status":"passed","surface":"tauri","driver":"ax-native-system-ui"}\\n' "$id" > "$dir/summary.json"
     echo "[fixture-runner] pass $id"
     ;;

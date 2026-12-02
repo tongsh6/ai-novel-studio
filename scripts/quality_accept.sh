@@ -132,7 +132,7 @@ run_scenario() {
   local scenario_status
   local blocked_reason
   local manifest
-  local artifact_dir
+  local artifact_dir=""
   local scenario_runner
   local scenario_default_provider
   local scenario_provider="$PROVIDER"
@@ -217,26 +217,6 @@ NODE
     scenario_runner="native_b71_batch"
   fi
 
-  case "$scenario_runner" in
-    native_b71_batch)
-      # 实际目录由原生批次回执提供（含实模预登记指定的目录），不能推算旧固定路径。
-      artifact_dir=""
-      ;;
-    tauri_slice_verify)
-      if [[ -n "$native_desktop_tag" ]]; then
-        artifact_dir="$PROJECT_ROOT/artifacts/slice-verify/${scenario_id}-tauri-native-${native_desktop_tag}"
-      elif [[ "$scenario_provider" == "slice_verify" ]]; then
-        artifact_dir="$PROJECT_ROOT/artifacts/slice-verify/${scenario_id}-tauri"
-      else
-        artifact_dir="$PROJECT_ROOT/artifacts/slice-verify/${scenario_id}-tauri-${scenario_provider}"
-      fi
-      ;;
-    *)
-      echo "[quality-accept] Unsupported runner: $scenario_runner" >&2
-      exit 64
-      ;;
-  esac
-
   cat <<EOF
 [quality-accept] scenario: $scenario_id
 [quality-accept] surface: $scenario_surface
@@ -245,9 +225,6 @@ NODE
 [quality-accept] entrypoint: $entrypoint
 [quality-accept] manifest: $manifest
 EOF
-  if [[ -n "$artifact_dir" ]]; then
-    echo "[quality-accept] artifacts: $artifact_dir"
-  fi
 
   case "$scenario_runner" in
     native_b71_batch)
@@ -280,21 +257,35 @@ EOF
         echo "[quality-accept] runner tauri_slice_verify requires surface=tauri, got $scenario_surface" >&2
         exit 64
       fi
-      local desktop_rc=0
+      local desktop_rc=0 receipt
+      receipt="$(mktemp "${TMPDIR%/}/tauri-artifacts.XXXXXX")"
       if [[ -n "$native_desktop_tag" ]]; then
-        echo "[quality-accept] native artifacts: $artifact_dir"
-        TAURI_NATIVE_SYSTEM_DRIVER=1 TAURI_NATIVE_TRANSPORT_PROXY=1 \
-          TAURI_NATIVE_ARTIFACT_TAG="$native_desktop_tag" TAURI_NATIVE_ARTIFACT_DIR="$artifact_dir" \
-          bash "$PROJECT_ROOT/scripts/tauri_slice_verify.sh" --provider "$scenario_provider" "$scenario_id" || desktop_rc=$?
-      else
+        local -x TAURI_NATIVE_SYSTEM_DRIVER=1 TAURI_NATIVE_TRANSPORT_PROXY=1
+        local -x TAURI_NATIVE_ARTIFACT_TAG="$native_desktop_tag" TAURI_NATIVE_ARTIFACT_DIR=""
+      fi
+      TAURI_NATIVE_ARTIFACT_RECEIPT="$receipt" \
         bash "$PROJECT_ROOT/scripts/tauri_slice_verify.sh" --provider "$scenario_provider" "$scenario_id" || desktop_rc=$?
+      IFS= read -r artifact_dir < "$receipt" || artifact_dir=""
+      rm -f "$receipt"
+      if [[ -n "$artifact_dir" ]]; then
+        echo "[quality-accept] artifacts: $artifact_dir"
       fi
       if (( desktop_rc != 0 )); then
         echo "[quality-accept] failed: $scenario_id" >&2
-        record_verdict fail "runner_failed" quality_accept_runner_failed || true
-        echo "[quality-accept] inspect artifacts: $artifact_dir" >&2
+        if [[ -n "$artifact_dir" ]]; then
+          record_verdict fail "runner_failed" quality_accept_runner_failed || true
+          echo "[quality-accept] inspect artifacts: $artifact_dir" >&2
+        fi
         exit 1
       fi
+      if [[ -z "$artifact_dir" ]]; then
+        echo "[quality-accept] evidence_missing: ${scenario_id}（原生驱动未返回本次证据目录）" >&2
+        exit 67
+      fi
+      ;;
+    *)
+      echo "[quality-accept] Unsupported runner: $scenario_runner" >&2
+      exit 64
       ;;
   esac
 
