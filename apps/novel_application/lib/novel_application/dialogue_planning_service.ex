@@ -26,7 +26,6 @@ defmodule NovelApplication.DialoguePlanningService do
   alias NovelApplication.AgentRunFlows.ToolConfirmation
   alias NovelApplication.AgentRunFlows.ToolConfirmationRun
   alias NovelApplication.AgentRunFlows.TurnBinding
-  alias NovelApplication.AgentRunFlows.WorldBuildingWithContext
   alias NovelApplication.AuthorActionAdmission
   alias NovelApplication.AuthorContentRegistration
   alias NovelApplication.AuthoringTaskPolicy
@@ -72,8 +71,6 @@ defmodule NovelApplication.DialoguePlanningService do
   @plot_outline_profile_ref PlotOutlineWithContext.profile_ref()
   @character_evolution_allowed_tools ["character_evolution"]
   @character_evolution_profile_ref CharacterEvolutionWithContext.profile_ref()
-  @world_building_allowed_tools ["world_building"]
-  @world_building_profile_ref WorldBuildingWithContext.profile_ref()
   @revision_allowed_tools ["prose_writing"]
   @ledger_reconciliation_profile_ref LedgerReconciliation.profile_ref()
   @ledger_reconciliation_allowed_tools ["ledger_reconcile"]
@@ -152,7 +149,6 @@ defmodule NovelApplication.DialoguePlanningService do
           | :prose_drafting_with_quality
           | :plot_outline_with_context
           | :character_evolution_with_context
-          | :world_building_with_context
           | :tool_confirmation
           | :ledger_reconciliation
           | :fact_inventory
@@ -183,14 +179,7 @@ defmodule NovelApplication.DialoguePlanningService do
 
     run_id = NovelFoundation.ID.unique("run")
 
-    {:ok, agent_plan} =
-      case {profile, map_get(input, :artifact_type)} do
-        {:world_building_with_context, type} when not is_nil(type) ->
-          WorldBuildingWithContext.plan_for_artifact(run_id, 1, type)
-
-        _ ->
-          agent_run_agent_plan(run_id, profile)
-      end
+    {:ok, agent_plan} = agent_run_agent_plan(run_id, profile)
 
     attrs =
       run_attrs(%{
@@ -291,9 +280,6 @@ defmodule NovelApplication.DialoguePlanningService do
       ]
     })
   end
-
-  defp agent_run_agent_plan(run_id, :world_building_with_context),
-    do: {:ok, pending_model_plan(run_id)}
 
   defp agent_run_agent_plan(run_id, :tool_confirmation),
     do: {:ok, ToolConfirmationRun.pending_plan(run_id)}
@@ -2611,29 +2597,6 @@ defmodule NovelApplication.DialoguePlanningService do
   end
 
   defp agent_next_step_planner(
-         :world_building_with_context,
-         _text,
-         context,
-         context_fetcher,
-         provider_execution,
-         input
-       ) do
-    WorldBuildingWithContext.next_step_planner(%{
-      author_input: Map.take(input, [:text, :interaction_store]),
-      trace_persister: map_get(input, :trace_persister),
-      context: context,
-      context_fetcher:
-        context_fetcher_or_default(map_get(input, :context_fetcher) || context_fetcher),
-      provider_execution: provider_execution,
-      planner_provider_execution: map_get(input, :planner_provider_execution),
-      chapter_prose_reader: map_get(input, :chapter_prose_reader),
-      chapter_summary_reader: map_get(input, :chapter_summary_reader),
-      character_reader: map_get(input, :character_reader),
-      assumption_reader: map_get(input, :assumption_reader)
-    })
-  end
-
-  defp agent_next_step_planner(
          :tool_confirmation,
          _text,
          _context,
@@ -2702,7 +2665,6 @@ defmodule NovelApplication.DialoguePlanningService do
   defp profile_ref(:judgment_plan), do: @judgment_plan_profile_ref
   defp profile_ref(:plot_outline_with_context), do: @plot_outline_profile_ref
   defp profile_ref(:character_evolution_with_context), do: @character_evolution_profile_ref
-  defp profile_ref(:world_building_with_context), do: @world_building_profile_ref
   defp profile_ref(:tool_confirmation), do: @tool_confirmation_profile_ref
   defp profile_ref(:ledger_reconciliation), do: @ledger_reconciliation_profile_ref
   defp profile_ref(:fact_inventory), do: @fact_inventory_profile_ref
@@ -2717,7 +2679,6 @@ defmodule NovelApplication.DialoguePlanningService do
 
   defp allowed_tools(:plot_outline_with_context), do: @plot_outline_allowed_tools
   defp allowed_tools(:character_evolution_with_context), do: @character_evolution_allowed_tools
-  defp allowed_tools(:world_building_with_context), do: @world_building_allowed_tools
   defp allowed_tools(:tool_confirmation), do: ToolConfirmationRun.allowed_tools()
   defp allowed_tools(:ledger_reconciliation), do: @ledger_reconciliation_allowed_tools
   defp allowed_tools(:fact_inventory), do: @fact_inventory_allowed_tools

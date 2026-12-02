@@ -94,9 +94,7 @@ defmodule NovelApplication.JudgmentPlanCompletionTest do
          :character_evolution_seed},
         {NovelApplication.AgentRunFlows.PlotOutlineWithContext, "plot_outline", :outline_draft},
         {NovelApplication.AgentRunFlows.ProseDraftingWithQuality, "prose_writing",
-         :prose_fragment},
-        {NovelApplication.AgentRunFlows.WorldBuildingWithContext, "world_building",
-         :world_setting}
+         :prose_fragment}
       ] do
     test "#{inspect(flow)} requires a committed, current, exact planned delivery" do
       flow = unquote(flow)
@@ -133,6 +131,36 @@ defmodule NovelApplication.JudgmentPlanCompletionTest do
       changed = %{run | plan: %{run.plan | plan_id: "new-plan"}}
       assert {:await_author, _, _} = decide.(changed, [receipt])
     end
+  end
+
+  test "主 Agent 的世界设定计划只能由已提交的当前精确交付收束" do
+    planned = Map.put(step("p1", "world_building"), :artifact_type, :world_setting)
+    run = %{run([planned]) | profile_ref: "judgment_loop_v1"}
+    delivered = result(%{tool: "world_building", type: :world_setting})
+    [receipt] = observe(run, "p1", "runtime-1", delivered)
+
+    assert AgentObservationAssembler.completion_evidence(run, %{observations: [receipt]}) ==
+             [receipt.observation_id]
+
+    refute AgentObservationAssembler.incomplete_plan_delivery?(run, [receipt])
+
+    for invalid <- [
+          AgentObservationAssembler.confirm_plan_delivery([receipt], nil),
+          observe(run, "other-step", "runtime-1", delivered),
+          observe(run, "p1", "uncommitted-step", delivered),
+          observe(%{run | run_id: "foreign-run"}, "p1", "runtime-1", delivered)
+        ] do
+      assert AgentObservationAssembler.incomplete_plan_delivery?(run, invalid)
+      assert AgentObservationAssembler.completion_evidence(run, %{observations: invalid}) == []
+    end
+
+    current = %{run | goal: %{run.goal | version: 2}}
+
+    assert AgentObservationAssembler.completion_evidence(current, %{observations: [receipt]}) ==
+             []
+
+    changed = %{run | plan: %{run.plan | plan_id: "new-plan"}, plan_ref: "new-plan"}
+    assert AgentObservationAssembler.incomplete_plan_delivery?(changed, [receipt])
   end
 
   defp assert_wait(run, observations) do

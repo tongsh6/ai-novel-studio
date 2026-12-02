@@ -298,7 +298,6 @@ defmodule NovelApplication.AgentRunBudget do
     judgment_plan: {7, 6, 17, 1, 3},
     plot_outline_with_context: {5, 3, 10, 1, 1},
     character_evolution_with_context: {5, 3, 10, 1, 1},
-    world_building_with_context: {5, 3, 10, 1, 1},
     tool_confirmation: {4, 1, 15, 0, 3},
     tool_confirmation_action: {4, 1, 14, 0, 3},
     ledger_reconciliation: {4, 4, 6, 1, 1},

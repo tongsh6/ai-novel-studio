@@ -755,22 +755,6 @@ defmodule NovelAgent.Provider.Stub do
     }
   end
 
-  defp agent_plan_draft_response_for_profile("world_building_with_context_v1") do
-    %{
-      reasoning: "先读取世界设定上下文，再基于该上下文生成世界设定、伏笔或规则草稿。",
-      steps: [
-        plan_step("context_assemble", "explore", "先读取世界设定上下文。", [
-          "world_building_context_observation_created"
-        ]),
-        plan_step("world_building", "act", "基于已读取的世界设定上下文生成世界设定草稿。", [
-          "tentative_world_building_seed_created"
-        ])
-        |> Map.put("artifact_type", "world_setting")
-      ],
-      reason_codes: ["agent_plan_drafted", "world_building_plan_drafted"]
-    }
-  end
-
   defp agent_plan_draft_response_for_profile("ledger_reconciliation_v1") do
     %{
       reasoning: "机械执行一次全书审读并物化审读报告；规则判定由系统完成，不改设定或正文。",

@@ -2224,22 +2224,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     }
   end
 
-  defp agent_plan_draft_packet_for_profile("world_building_with_context_v1") do
-    %{
-      reasoning: "先读取世界设定上下文，再基于该上下文生成世界设定、伏笔或规则草稿。",
-      steps: [
-        plan_step("context_assemble", "explore", "先读取世界设定上下文。", [
-          "world_building_context_observation_created"
-        ]),
-        plan_step("world_building", "act", "基于已读取的世界设定上下文生成世界设定草稿。", [
-          "tentative_world_building_seed_created"
-        ])
-        |> Map.put(:artifact_type, "world_setting")
-      ],
-      reason_codes: ["agent_plan_drafted", "world_building_plan_drafted"]
-    }
-  end
-
   defp agent_plan_draft_packet_for_profile("ledger_reconciliation_v1") do
     %{
       reasoning: "机械执行一次全书审读并物化审读报告；规则判定由系统完成，不改设定或正文。",
@@ -3608,7 +3592,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     "prose_drafting_with_quality_v1" => "prose_writing",
     "plot_outline_with_context_v1" => "plot_outline",
     "character_evolution_with_context_v1" => "character_evolution",
-    "world_building_with_context_v1" => "world_building"
+    "world_building" => "world_building"
   }
 
   # B71/G5：作者资料/候选处置是同一类“当前材料意图”，优先于内容里的角色/设定
@@ -5704,8 +5688,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
        {"character_evolution_with_context_v1", "模型选择角色演化工作流。",
         ["model_profile_selected", "character_evolution_text_match"]}},
       {:contains, ["世界观", "世界设定", "世界规则", "伏笔", "悬念", "线索", "写作规则", "风格规则", "文风"],
-       {"world_building_with_context_v1", "模型选择世界设定工作流。",
-        ["model_profile_selected", "world_building_text_match"]}},
+       {"world_building", "模型选择世界设定能力。", ["model_profile_selected", "world_building_text_match"]}},
       {:conversation_only, default_profile_route()},
       {:contains, ["角色阵容", "现有角色", "已有角色", "反派"],
        {"character_design_with_context_v1", "模型选择角色设计工作流。",

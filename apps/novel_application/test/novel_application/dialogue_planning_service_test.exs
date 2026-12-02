@@ -507,7 +507,7 @@ defmodule NovelApplication.DialoguePlanningServiceTest do
     assert "plot_outline" in run.authority_scope.allowed_tools
   end
 
-  test "B91 十二种真实入场规格保留核定的既有 grant 和结构化作者限额" do
+  test "B91 现役真实入场规格保留核定的既有 grant 和结构化作者限额" do
     # CP0 已封存的实际入场数值；独立期望不由 AgentRunBudget 反推。
     grants = [
       {:profile_routing, {28, 6, 33, 1, 3}},
@@ -516,7 +516,6 @@ defmodule NovelApplication.DialoguePlanningServiceTest do
       {:judgment_plan, {7, 6, 17, 1, 3}},
       {:plot_outline_with_context, {5, 3, 10, 1, 1}},
       {:character_evolution_with_context, {5, 3, 10, 1, 1}},
-      {:world_building_with_context, {5, 3, 10, 1, 1}},
       {:tool_confirmation, {4, 1, 15, 0, 3}},
       {:ledger_reconciliation, {4, 4, 6, 1, 1}},
       {:fact_inventory, {4, 2, 7, 1, 60}}
