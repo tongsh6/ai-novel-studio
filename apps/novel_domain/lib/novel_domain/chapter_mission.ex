@@ -132,11 +132,15 @@ defmodule NovelDomain.ChapterMission do
   @spec persisted_map(t()) :: map()
   def persisted_map(%__MODULE__{} = mission) do
     mission
-    |> to_map()
-    |> Map.drop(["dropped", "degraded", "degraded_reason"])
+    |> execution_material()
+    |> Map.drop(["degraded", "degraded_reason"])
     |> Enum.reject(fn {_k, v} -> is_nil(v) end)
     |> Map.new()
   end
+
+  @doc "供创作请求消费的使命，只包含已接收条目并保留降级事实。"
+  @spec execution_material(t()) :: map()
+  def execution_material(%__MODULE__{} = mission), do: Map.delete(to_map(mission), "dropped")
 
   @doc "是否有可用内容（非降级且至少一句使命或一条条目）。"
   @spec present?(t() | map() | nil) :: boolean()

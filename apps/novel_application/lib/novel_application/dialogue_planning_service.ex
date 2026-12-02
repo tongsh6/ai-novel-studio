@@ -19,7 +19,6 @@ defmodule NovelApplication.DialoguePlanningService do
   alias NovelApplication.AgentRunFlows.FactInventory
   alias NovelApplication.AgentRunFlows.JudgmentPlan
   alias NovelApplication.AgentRunFlows.LedgerReconciliation
-  alias NovelApplication.AgentRunFlows.PlotOutlineWithContext
   alias NovelApplication.AgentRunFlows.ProseDraftingWithQuality
   alias NovelApplication.AgentRunFlows.ToolConfirmation
   alias NovelApplication.AgentRunFlows.ToolConfirmationRun
@@ -38,7 +37,7 @@ defmodule NovelApplication.DialoguePlanningService do
   alias NovelApplication.TurnInteractionService
   alias NovelApplication.TurnResultBuilder
   alias NovelCommon.RequestIR.Projection
-  alias NovelDomain.{AgentNextStepDecision, AgentObservation, AgentPlan, AgentStep}
+  alias NovelDomain.{AgentNextStepDecision, AgentObservation, AgentStep}
 
   alias NovelDomain.{
     CandidateDirection,
@@ -62,9 +61,7 @@ defmodule NovelApplication.DialoguePlanningService do
   @prose_profile_ref ProseDraftingWithQuality.profile_ref()
   # B33 CP1：写作判断裁剪选择器（只按真实路由 profile_ref；不含隐藏意图判断）。
   @write_judgment_profiles [@prose_profile_ref]
-  @plot_outline_allowed_tools ["plot_outline"]
   @judgment_plan_profile_ref JudgmentPlan.profile_ref()
-  @plot_outline_profile_ref PlotOutlineWithContext.profile_ref()
   @revision_allowed_tools ["prose_writing"]
   @ledger_reconciliation_profile_ref LedgerReconciliation.profile_ref()
   @ledger_reconciliation_allowed_tools ["ledger_reconcile"]
@@ -140,7 +137,6 @@ defmodule NovelApplication.DialoguePlanningService do
   @type profile ::
           :profile_routing
           | :prose_drafting_with_quality
-          | :plot_outline_with_context
           | :tool_confirmation
           | :ledger_reconciliation
           | :fact_inventory
@@ -218,29 +214,6 @@ defmodule NovelApplication.DialoguePlanningService do
   defp agent_run_agent_plan(run_id, :judgment_plan),
     do: {:ok, pending_model_plan(run_id)}
 
-  defp agent_run_agent_plan(run_id, :plot_outline_with_context) do
-    AgentPlan.new(%{
-      plan_id: "ap_#{run_id}",
-      run_ref: run_id,
-      version: 1,
-      goal_version: 1,
-      steps: [
-        plan_step("assemble_outline_context", :explore, "planner 可按观察读取章节大纲规划上下文", [
-          "dialogue_context_attached"
-        ]),
-        plan_step(
-          "plan_gate_and_generate_outline",
-          :act,
-          "planner 可选择 plot_outline，并重新经过 Orchestrator 后生成草稿",
-          ["outline_micro_plan_exists", "allow_tool_decision_exists"]
-        ),
-        plan_step("confirm_outline_goal", :explore, "由 goal_satisfied 或 awaiting_author 裁决收束", [
-          "turn_result_emitted"
-        ])
-      ]
-    })
-  end
-
   defp agent_run_agent_plan(run_id, :tool_confirmation),
     do: {:ok, ToolConfirmationRun.pending_plan(run_id)}
 
@@ -265,17 +238,6 @@ defmodule NovelApplication.DialoguePlanningService do
   defp plan_id(plan), do: Map.get(plan, :plan_id) || Map.get(plan, "plan_id")
 
   defp plan_version(plan), do: Map.get(plan, :version) || Map.get(plan, "version") || 1
-
-  defp plan_step(step_id, kind, description, success_criteria) do
-    %{
-      step_id: step_id,
-      kind: kind,
-      status: :pending,
-      description: description,
-      success_criteria: success_criteria,
-      depends_on: []
-    }
-  end
 
   defp run_attrs(%{
          run_id: run_id,
@@ -798,6 +760,10 @@ defmodule NovelApplication.DialoguePlanningService do
       {:error, {family, reason}, state}
       when family in [:chapter_mission_invalid, :planning_mission_invalid] ->
         degrade_mission(protocol_input, run, sequence, reason, state, family)
+
+      {:error, reason, state} when reason in [:mission_basis_stale, :mission_basis_unavailable] ->
+        summary = NovelApplication.ChapterMissionQualification.wait_message(reason)
+        {:ok, material_wait(run, sequence, to_string(reason), summary, state)}
 
       {:error, reason, state} when is_map(state) ->
         {:error, reason, state}
@@ -1601,32 +1567,40 @@ defmodule NovelApplication.DialoguePlanningService do
       |> scope_judgment_turn_result(input, run)
       |> AgentFinalizer.attach_run_summary(run)
 
+    state = %{judgment_transcript: transcript, provider_call_count: judgment.provider_call_count}
+    wait = material_wait(run, sequence, reason, turn_result.assistant_message.text, state)
+
+    {:ok,
+     Map.merge(wait, %{
+       turn_result: turn_result,
+       decision_trace: trace,
+       progress_signature: "#{run.run_id}:candidate_blocked:#{judgment.tool_call_id}"
+     })}
+  end
+
+  defp material_wait(run, sequence, reason, summary, state) do
     {:ok, wait} =
       AgentNextStepDecision.new(%{
         decision_id: "and_#{run.run_id}_#{sequence}_material",
         run_ref: run.run_id,
         sequence: sequence,
         decision_type: :await_author,
-        summary: turn_result.assistant_message.text,
+        summary: summary,
         reason_codes: [reason]
       })
 
-    step = judgment_agent_step(run, sequence, "材料资格变化，候选未交付")
+    step = judgment_agent_step(run, sequence, "等待确认创作材料")
 
-    {:ok,
-     %{
-       step: %{step | status: :skipped, failure_ref: reason},
-       observations: [],
-       artifact_refs: [],
-       turn_result: turn_result,
-       decision_trace: trace,
-       tool_call_count: 0,
-       provider_call_count: judgment.provider_call_count,
-       loop_status: :awaiting_author,
-       loop_decision: wait,
-       stage_state: %{judgment_transcript: transcript},
-       progress_signature: "#{run.run_id}:candidate_blocked:#{judgment.tool_call_id}"
-     }}
+    %{
+      step: %{step | status: :skipped, failure_ref: reason},
+      observations: [],
+      artifact_refs: [],
+      tool_call_count: 0,
+      provider_call_count: state.provider_call_count,
+      loop_status: :awaiting_author,
+      loop_decision: wait,
+      stage_state: Map.take(state, [:judgment_transcript])
+    }
   end
 
   defp native_candidate_stage("world_building", :started), do: :world_building_started
@@ -2482,39 +2456,6 @@ defmodule NovelApplication.DialoguePlanningService do
   end
 
   defp agent_next_step_planner(
-         :plot_outline_with_context,
-         _text,
-         context,
-         context_fetcher,
-         provider_execution,
-         input
-       ) do
-    PlotOutlineWithContext.next_step_planner(%{
-      author_input: Map.take(input, [:text, :interaction_store]),
-      trace_persister: map_get(input, :trace_persister),
-      context: context,
-      context_fetcher:
-        context_fetcher_or_default(map_get(input, :context_fetcher) || context_fetcher),
-      provider_execution: provider_execution,
-      planner_provider_execution: map_get(input, :planner_provider_execution),
-      chapter_prose_reader: map_get(input, :chapter_prose_reader),
-      chapter_summary_reader: map_get(input, :chapter_summary_reader),
-      character_reader: map_get(input, :character_reader),
-      assumption_reader: map_get(input, :assumption_reader),
-      # B11A CP3：开新卷动作的机械规划范围（scope-aware prompt/分卷指令）。
-      volume_scope: map_get(input, :volume_scope),
-      # WR02：规划前推理的账面/进度读端口（测试可注入）。
-      ledger_reader: map_get(input, :ledger_reader),
-      written_progress_reader: map_get(input, :written_progress_reader),
-      # CA04 G2：规划带作品事实/风格。
-      memory_reader: map_get(input, :memory_reader),
-      # WR01c：规划使命的作者版读端口与暂定写端口（测试可注入）。
-      planning_mission_reader: map_get(input, :planning_mission_reader),
-      planning_mission_writer: map_get(input, :planning_mission_writer)
-    })
-  end
-
-  defp agent_next_step_planner(
          :tool_confirmation,
          _text,
          _context,
@@ -2580,7 +2521,6 @@ defmodule NovelApplication.DialoguePlanningService do
   defp profile_ref(:profile_routing), do: @profile_routing_profile_ref
   defp profile_ref(:prose_drafting_with_quality), do: @prose_profile_ref
   defp profile_ref(:judgment_plan), do: @judgment_plan_profile_ref
-  defp profile_ref(:plot_outline_with_context), do: @plot_outline_profile_ref
   defp profile_ref(:tool_confirmation), do: @tool_confirmation_profile_ref
   defp profile_ref(:ledger_reconciliation), do: @ledger_reconciliation_profile_ref
   defp profile_ref(:fact_inventory), do: @fact_inventory_profile_ref
@@ -2592,7 +2532,6 @@ defmodule NovelApplication.DialoguePlanningService do
     do:
       ~w(character_roster character_design character_evolution plot_outline world_building prose_writing)
 
-  defp allowed_tools(:plot_outline_with_context), do: @plot_outline_allowed_tools
   defp allowed_tools(:tool_confirmation), do: ToolConfirmationRun.allowed_tools()
   defp allowed_tools(:ledger_reconciliation), do: @ledger_reconciliation_allowed_tools
   defp allowed_tools(:fact_inventory), do: @fact_inventory_allowed_tools

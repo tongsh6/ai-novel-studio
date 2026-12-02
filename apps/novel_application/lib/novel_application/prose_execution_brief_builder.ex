@@ -210,8 +210,7 @@ defmodule NovelApplication.ProseExecutionBriefBuilder do
 
       %ChapterMission{} = present ->
         if ChapterMission.present?(present) do
-          {%{"mission" => present |> ChapterMission.to_map() |> Map.drop(["dropped"])},
-           ["chapter_mission"]}
+          {%{"mission" => ChapterMission.execution_material(present)}, ["chapter_mission"]}
         else
           {%{}, []}
         end

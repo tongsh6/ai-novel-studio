@@ -101,7 +101,7 @@ describe("WorkspaceChat AgentRun message anchoring", () => {
         run_id: "run_1",
         run_mode: "bounded",
         parent_turn_ref: "turn_parent_1",
-        profile_ref: "plot_outline_with_context_v1",
+        profile_ref: "judgment_loop_v1",
         status: "completed",
       },
     });

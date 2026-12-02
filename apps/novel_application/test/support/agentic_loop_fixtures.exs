@@ -3,7 +3,7 @@ defmodule NovelApplication.TestAgenticLoopFixtures do
 
   import ExUnit.Assertions
 
-  alias NovelApplication.AgentRunFlows.AuthoringSession
+  alias NovelApplication.AgentRunFlows.{AuthoringSession, ChapterMissionStep}
 
   @doc "Observe the result registration port in nonpersistent flow tests."
   def observe_result_trace(parent) do
@@ -145,6 +145,46 @@ defmodule NovelApplication.TestAgenticLoopFixtures do
       source_input_ref: "author-turn",
       supplied_context_refs: ["work:#{run.work_id}"],
       options: Keyword.put_new(opts, :plan_run, run)
+    }
+  end
+
+  @doc "用给定作品、会话和材料进入主 Agent 已准备的规划使命阶段。"
+  def planning_mission_input(run, author_text, source_ref, opts \\ []) do
+    spec = %{
+      context_fetcher: fn work_id, _, _ ->
+        {:ok,
+         %NovelDomain.DialogueContext{
+           work_id: work_id,
+           structured_chapters: Keyword.get(opts, :chapters, [])
+         }}
+      end,
+      ledger_reader: fn _ -> Keyword.get(opts, :entries, []) end,
+      character_reader: fn _ -> [] end,
+      written_progress_reader: fn _ -> Keyword.get(opts, :written_progress) end,
+      planning_mission_reader: fn _ -> nil end
+    }
+
+    {:ok, draft} =
+      ChapterMissionStep.prepare_planning(
+        run,
+        spec,
+        nil,
+        nil,
+        source_ref
+      )
+
+    %{
+      author_text: author_text,
+      source_input_ref: source_ref,
+      scope: %{work_id: run.work_id, facts: %{}, context: %{}, coverage: %{}},
+      transcript: Keyword.get(opts, :transcript),
+      supplied_context_refs: ChapterMissionStep.scope_refs(draft),
+      options: [
+        plan_run: run,
+        capabilities: ["plot_outline"],
+        planning_draft: draft,
+        planning_draft_spec: spec
+      ]
     }
   end
 

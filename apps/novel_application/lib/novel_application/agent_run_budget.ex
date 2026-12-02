@@ -305,7 +305,6 @@ defmodule NovelApplication.AgentRunBudget do
     profile_routing: {28, 6, 33, 1, 3},
     prose_drafting_with_quality: {6, 3, 11, 1, 1},
     judgment_plan: {7, 6, 17, 1, 3},
-    plot_outline_with_context: {5, 3, 10, 1, 1},
     tool_confirmation: {4, 1, 15, 0, 3},
     tool_confirmation_action: {4, 1, 14, 0, 3},
     ledger_reconciliation: {4, 4, 6, 1, 1},

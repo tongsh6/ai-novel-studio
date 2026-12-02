@@ -86,53 +86,48 @@ defmodule NovelApplication.JudgmentPlanCompletionTest do
     assert_wait(run, AgentObservationAssembler.confirm_plan_delivery(observations, changed))
   end
 
-  # All professional planners must honor the same evidence boundary as JudgmentPlan.
-  for {flow, tool, type} <- [
-        {NovelApplication.AgentRunFlows.PlotOutlineWithContext, "plot_outline", :outline_draft},
-        {NovelApplication.AgentRunFlows.ProseDraftingWithQuality, "prose_writing",
-         :prose_fragment}
-      ] do
-    test "#{inspect(flow)} requires a committed, current, exact planned delivery" do
-      flow = unquote(flow)
-      tool = unquote(tool)
-      type = unquote(type)
-      planned = Map.put(step("p1", tool), :artifact_type, type)
-      run = run([planned])
-      run = %{run | profile_ref: flow.profile_ref()}
-      delivered = result(%{tool: tool, type: type})
-      [receipt] = observe(run, "p1", "runtime-1", delivered)
+  test "正文计划只能由当前步骤的已提交交付收束" do
+    alias NovelApplication.AgentRunFlows.ProseDraftingWithQuality
 
-      decide = fn current, observations ->
-        flow.next_step_planner(%{}).(current, 5, %{
-          stage_state: %{agent_plan_cursor: length(current.plan.steps)},
-          observations: observations
-        })
-      end
+    tool = "prose_writing"
+    type = :prose_fragment
+    planned = Map.put(step("p1", tool), :artifact_type, type)
+    run = run([planned])
+    run = %{run | profile_ref: ProseDraftingWithQuality.profile_ref()}
+    delivered = result(%{tool: tool, type: type})
+    [receipt] = observe(run, "p1", "runtime-1", delivered)
 
-      assert {:complete, decision, _} = decide.(run, [receipt])
-      assert decision.observation_refs == [receipt.observation_id]
-
-      for invalid <- [
-            AgentObservationAssembler.confirm_plan_delivery([receipt], nil),
-            observe(run, "other-step", "runtime-1", delivered),
-            observe(run, "p1", "uncommitted-step", delivered),
-            observe(%{run | run_id: "foreign-run"}, "p1", "runtime-1", delivered)
-          ] do
-        assert {:await_author, _, _} = decide.(run, invalid)
-      end
-
-      current = %{run | goal: %{run.goal | version: 2}}
-      assert {:await_author, _, _} = decide.(current, [receipt])
-
-      changed = %{run | plan: %{run.plan | plan_id: "new-plan"}}
-      assert {:await_author, _, _} = decide.(changed, [receipt])
+    decide = fn current, observations ->
+      ProseDraftingWithQuality.next_step_planner(%{}).(current, 5, %{
+        stage_state: %{agent_plan_cursor: length(current.plan.steps)},
+        observations: observations
+      })
     end
+
+    assert {:complete, decision, _} = decide.(run, [receipt])
+    assert decision.observation_refs == [receipt.observation_id]
+
+    for invalid <- [
+          AgentObservationAssembler.confirm_plan_delivery([receipt], nil),
+          observe(run, "other-step", "runtime-1", delivered),
+          observe(run, "p1", "uncommitted-step", delivered),
+          observe(%{run | run_id: "foreign-run"}, "p1", "runtime-1", delivered)
+        ] do
+      assert {:await_author, _, _} = decide.(run, invalid)
+    end
+
+    current = %{run | goal: %{run.goal | version: 2}}
+    assert {:await_author, _, _} = decide.(current, [receipt])
+
+    changed = %{run | plan: %{run.plan | plan_id: "new-plan"}}
+    assert {:await_author, _, _} = decide.(changed, [receipt])
   end
 
   for {tool, type} <- [
         {"world_building", :world_setting},
         {"character_evolution", :character_evolution_seed},
-        {"character_design", :character_seed}
+        {"character_design", :character_seed},
+        {"plot_outline", :outline_draft}
       ] do
     test "主 Agent 的 #{tool} 计划只能由已提交的当前精确交付收束" do
       assert_native_delivery(unquote(tool), unquote(type))

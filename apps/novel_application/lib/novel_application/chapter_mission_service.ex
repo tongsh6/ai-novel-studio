@@ -26,10 +26,7 @@ defmodule NovelApplication.ChapterMissionService do
   alias NovelDomain.ChapterMission
   alias NovelDomain.ChapterMissionInputs
 
-  # kind（WR02）：:prose 写某章前 / :planning 按目标规划大纲前——两类调用点（prompt 目录
-  # SSOT），工具名与锚点独立，值对象与绑定机制复用。
   @tool_names %{prose: "chapter_mission", planning: "planning_mission"}
-  @prompt_anchors %{prose: "写前推理器", planning: "规划前推理器"}
 
   @type meta :: %{
           required(:provider_call_count) => non_neg_integer(),
@@ -42,10 +39,6 @@ defmodule NovelApplication.ChapterMissionService do
   @spec tool_name(:prose | :planning) :: String.t()
   def tool_name(kind \\ :prose), do: Map.fetch!(@tool_names, kind)
 
-  @doc "真实使命阶段的角色锚点，供请求诊断识别当前推理职责。"
-  @spec prompt_anchor(:prose | :planning) :: String.t()
-  def prompt_anchor(kind \\ :prose), do: Map.fetch!(@prompt_anchors, kind)
-
   @doc """
   推导本章使命。`opts[:run]` 或 `opts[:snapshot]` 必须提供真实运行来源。
   `opts[:author_text]` 由应用会话边界按真实来源幂等记录为独立作者原话；
@@ -54,31 +47,30 @@ defmodule NovelApplication.ChapterMissionService do
   @spec derive(ChapterMissionInputs.t(), Execution.dependency() | nil, keyword()) ::
           {:ok, ChapterMission.t(), meta()} | {:error, term(), meta()}
   def derive(%ChapterMissionInputs{} = inputs, provider_execution, opts \\ []) do
-    kind = if Keyword.get(opts, :kind) == :planning, do: :planning, else: :prose
-
-    case prepare_mission_request(inputs, kind, opts) do
-      {:ok, ir} ->
-        derive_with_execution(ir, provider_execution, kind)
-
-      {:error, reason} ->
-        {:error, reason, %{provider_call_count: 0}}
+    with :prose <- inputs.mode,
+         :prose <- Keyword.get(opts, :kind, :prose),
+         {:ok, ir} <- prepare_mission_request(inputs, opts) do
+      derive_with_execution(ir, provider_execution)
+    else
+      {:error, reason} -> {:error, reason, %{provider_call_count: 0}}
+      _kind -> {:error, :chapter_mission_requires_prose, %{provider_call_count: 0}}
     end
   end
 
-  defp prepare_mission_request(inputs, kind, opts) do
+  defp prepare_mission_request(inputs, opts) do
     if Enum.any?(inputs.source_coverage, fn {_key, coverage} ->
          coverage["status"] == "unavailable"
        end),
        do: {:error, :mission_material_unavailable},
-       else: request_ir(inputs, kind, opts)
+       else: request_ir(inputs, opts)
   end
 
-  defp derive_with_execution(ir, provider_execution, kind) do
+  defp derive_with_execution(ir, provider_execution) do
     provider_execution = Execution.with_content_visibility(provider_execution, :developer)
 
     case Execution.result_fn(provider_execution) do
       result_fn when is_function(result_fn, 1) ->
-        derive_from_exchange(ir, provider_execution, kind)
+        derive_from_exchange(ir, provider_execution)
 
       _ ->
         {:error, :provider_execution_missing,
@@ -86,7 +78,7 @@ defmodule NovelApplication.ChapterMissionService do
     end
   end
 
-  defp request_ir(inputs, kind, opts) do
+  defp request_ir(inputs, opts) do
     run = operation_run(opts)
     goal = map_get(run, :goal)
 
@@ -98,10 +90,10 @@ defmodule NovelApplication.ChapterMissionService do
     material_refs = inputs |> ChapterMissionInputs.refs() |> Enum.sort() |> Enum.map(&%{ref: &1})
 
     AuthoringOperation.prepare(run, Keyword.get(opts, :snapshot), %{
-      role: tool_name(kind),
-      instructions: instructions(kind),
+      role: tool_name(),
+      instructions: instructions(),
       scope: mission_scope(inputs, goal),
-      tool: mission_tool(kind),
+      tool: mission_tool(),
       source_refs: material_refs,
       base_refs: material_refs,
       versions: versions,
@@ -129,64 +121,28 @@ defmodule NovelApplication.ChapterMissionService do
     }
   end
 
-  defp instructions(kind) do
+  defp instructions do
     """
-    #{intro_line(kind)}
+    本次你承担写前推理器的角色。正文尚未开始写，请只根据下面列出的材料，
+    推导「本章使命」：这一章现在必须推进什么、不得做什么。
 
     #{AuthoringSemantics.shared_rules()}
     #{AuthoringSemantics.author_narrative_rules()}
 
     要求：
-    #{requirement_lines(kind)}
+    - statement：一两句话说清这一章现在该干什么。优先处理已超期或本章到期的伏笔、停滞的
+      弧光、沉寂的主线、偏离的题材承诺；没有这些压力就按本章计划推进。
+    - must_advance：1 到 4 条，每条 text 具体可执行，basis_ref 必须精确复制 mission_inputs.items
+      的 ref 或本次可见读取材料的 source_refs；仅有引用而没有可见内容的不构成依据。
+    - must_avoid：0 到 3 条，后续章计划信息的保密与全书进度守则优先，basis_ref 同上。
 
     - author_reasoning：唯一作者说明（第一人称，120 字以内）：核清了什么、判断是什么、
       只动哪里。content 必须为空，不另写解释。
     - statement 与条目 text 直接叙述创作内容；内部依据标识只放在 basis_ref。
     - 不要写正文；不要发明材料里没有的事实；不要引用材料之外的 ref。
 
-    调用 #{tool_name(kind)} 工具返回结构，只调用这一个工具。
+    调用 #{tool_name()} 工具返回结构，只调用这一个工具。
     """
-  end
-
-  defp intro_line(:prose) do
-    """
-    本次你承担#{prompt_anchor(:prose)}的角色。正文尚未开始写，请只根据下面列出的材料，
-    推导「本章使命」：这一章现在必须推进什么、不得做什么。
-    """
-    |> String.trim()
-  end
-
-  defp intro_line(:planning) do
-    """
-    本次你承担#{prompt_anchor(:planning)}的角色。本轮大纲尚未起草，请根据当前目标的
-    规划层级与下面列出的材料，推导「本轮规划使命」：本轮必须安排什么、不得安排什么。
-    目标要求卷级规划时，使命停留在卷级；目标要求章计划时，才具体安排章节。
-    """
-    |> String.trim()
-  end
-
-  defp requirement_lines(:prose) do
-    """
-    - statement：一两句话说清这一章现在该干什么。优先处理已超期或本章到期的伏笔、停滞的
-      弧光、沉寂的主线、偏离的题材承诺；没有这些压力就按本章计划推进。
-    - must_advance：1 到 4 条，每条 text 具体可执行，basis_ref 必须精确复制 mission_inputs.items
-      的 ref 或本次可见读取材料的 source_refs；仅有引用而没有可见内容的不构成依据。
-    - must_avoid：0 到 3 条，后续章计划信息的保密与全书进度守则优先，basis_ref 同上。
-    """
-    |> String.trim()
-  end
-
-  defp requirement_lines(:planning) do
-    """
-    - statement：一两句话说清当前目标范围内要完成什么。优先给已超期或临近的伏笔安排回收、
-      给停滞角色安排回归、让沉寂主线重新推进、守住题材承诺；并按全书进度控制节奏。
-    - must_advance：1 到 4 条「本轮必须安排的事」，每条 text 在目标要求的卷级或章级范围内
-      具体可执行，basis_ref 必须精确复制 mission_inputs.items 的 ref 或本次可见读取材料的
-      source_refs；仅有引用而没有可见内容的不构成依据。
-    - must_avoid：0 到 3 条「本轮不得安排的事」（不得超出作者要求的规划层级、距目标尚远
-      不得提前收官、不得另立主导角色、不得提前揭示保密的计划信息等），basis_ref 同上。
-    """
-    |> String.trim()
   end
 
   @doc false
@@ -221,32 +177,32 @@ defmodule NovelApplication.ChapterMissionService do
   end
 
   # 调用、失败回流与会话状态都由共享原生交换维护；本模块只解释使命契约。
-  defp derive_from_exchange(ir, provider_execution, kind) do
+  defp derive_from_exchange(ir, provider_execution) do
     {parsed, session} =
       NativeToolExchange.run(
         ir,
         provider_execution,
-        tool_name(kind),
-        fn result, _attempt, actual_request -> parse_mission(result, actual_request, kind) end,
-        &exchange_error(&1, &2, tool_name(kind)),
+        tool_name(),
+        fn result, _attempt, actual_request -> parse_mission(result, actual_request, :prose) end,
+        &exchange_error(&1, &2, tool_name()),
         retry_transport: false,
-        feedback: &mission_feedback(&1, kind)
+        feedback: &mission_feedback/1
       )
 
     case parsed do
       %{status: :ok} ->
-        complete_mission(parsed, session, kind)
+        complete_mission(parsed, session)
 
       %{status: :error, reason: reason} ->
         {:error, reason, AuthoringOperation.metadata(session)}
     end
   end
 
-  defp complete_mission(parsed, session, kind) do
+  defp complete_mission(parsed, session) do
     case bound_mission(parsed.arguments, parsed.narrative_source, parsed.actual_request) do
       {:ok, mission} ->
         meta =
-          AuthoringOperation.complete(session, "#{tool_name(kind)}_validated", %{
+          AuthoringOperation.complete(session, "#{tool_name()}_validated", %{
             mission_ref: ChapterMission.ref(mission),
             mission_basis: ChapterMissionQualification.basis(parsed.actual_request),
             dropped_basis_count: length(mission.dropped),
@@ -262,12 +218,7 @@ defmodule NovelApplication.ChapterMissionService do
           |> AuthoringSession.validate_provider_result(
             "failed",
             "mission_material_label_missing",
-            %{
-              basis_ref: ref,
-              production_write_performed: false,
-              execution_authorized: false,
-              canon_written: false
-            }
+            ChapterMissionQualification.missing_label_detail(ref)
           )
           |> AuthoringOperation.metadata()
 
@@ -349,9 +300,9 @@ defmodule NovelApplication.ChapterMissionService do
   defp reason_code({code, _}) when is_atom(code), do: Atom.to_string(code)
   defp reason_code(code) when is_atom(code), do: Atom.to_string(code)
 
-  defp mission_feedback(parsed, kind) do
+  defp mission_feedback(parsed) do
     message = """
-    上一次输出无法使用（#{inspect(parsed.reason)}）。请重新调用 #{tool_name(kind)} 工具，且只调用这一个工具：
+    上一次输出无法使用（#{inspect(parsed.reason)}）。请重新调用 #{tool_name()} 工具，且只调用这一个工具：
     - author_reasoning 是唯一作者说明；content 必须为空，不得另写解释或正文；
     - 严格使用工具字段，不得包裹调用信封或添加 basis_label 等额外字段；
     - author_reasoning、statement 与条目 text 应直接说明创作判断，不携带内部标识或协议；
@@ -363,7 +314,7 @@ defmodule NovelApplication.ChapterMissionService do
     %{
       reason_code: parsed.error.code,
       message: message,
-      detail: %{expected_tool: tool_name(kind), correction: message}
+      detail: %{expected_tool: tool_name(), correction: message}
     }
   end
 

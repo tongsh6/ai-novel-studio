@@ -1670,7 +1670,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
   # ── WR01 写前推理替身 ──
   # 按真实 prompt 材料中列名的 [ref] 产本章使命（不发明依据；材料为空时只给 statement）。
   defp chapter_mission_prompt?(text),
-    do: String.contains?(text, "写前推理器") or String.contains?(text, "规划前推理器")
+    do: String.contains?(text, "写前推理器")
 
   defp mission_result(tool, text) do
     refs =
@@ -2178,21 +2178,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
 
   defp agent_plan_draft_packet_for_profile(profile_ref, _prompt),
     do: agent_plan_draft_packet_for_profile(profile_ref)
-
-  defp agent_plan_draft_packet_for_profile("plot_outline_with_context_v1") do
-    %{
-      reasoning: "先读取章节大纲规划上下文，再基于该上下文生成章节大纲草稿。",
-      steps: [
-        plan_step("context_assemble", "explore", "先读取章节大纲规划上下文。", [
-          "outline_context_observation_created"
-        ]),
-        plan_step("plot_outline", "act", "基于已读取的章节上下文生成章节大纲草稿。", [
-          "tentative_outline_draft_created"
-        ])
-      ],
-      reason_codes: ["agent_plan_drafted", "plot_outline_plan_drafted"]
-    }
-  end
 
   defp agent_plan_draft_packet_for_profile("ledger_reconciliation_v1") do
     %{
@@ -3560,7 +3545,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
   @judgment_capability_for_profile %{
     "character_design" => "character_design",
     "prose_drafting_with_quality_v1" => "prose_writing",
-    "plot_outline_with_context_v1" => "plot_outline",
+    "plot_outline" => "plot_outline",
     "character_evolution" => "character_evolution",
     "world_building" => "world_building"
   }
@@ -5643,17 +5628,15 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
   defp profile_route_rules do
     [
       # B11A CP3：开新卷动作（plan_next_volume）由服务端生成的真实作者文本——
-      # 「请规划下一卷（第N卷）的卷蓝图与该卷开篇章节大纲。」→ 必定进入章节大纲 profile。
+      # 「请规划下一卷（第N卷）的卷蓝图与该卷开篇章节大纲。」→ 选择原生大纲能力。
       # 只认产品文本，不认 slice id / 环境变量。
       {:contains, ["规划下一卷", "下一卷的卷蓝图"],
-       {"plot_outline_with_context_v1", "模型选择章节大纲工作流。",
-        ["model_profile_selected", "plot_outline_text_match"]}},
+       {"plot_outline", "模型选择章节大纲能力。", ["model_profile_selected", "plot_outline_text_match"]}},
       {:contains, ["正文草稿", "写下一章", "续写", "正文"],
        {"prose_drafting_with_quality_v1", "模型选择正文写作工作流。",
         ["model_profile_selected", "prose_drafting_text_match"]}},
       {:contains, ["章节大纲", "章节计划", "分章大纲", "卷纲", "outline"],
-       {"plot_outline_with_context_v1", "模型选择章节大纲工作流。",
-        ["model_profile_selected", "plot_outline_text_match"]}},
+       {"plot_outline", "模型选择章节大纲能力。", ["model_profile_selected", "plot_outline_text_match"]}},
       {:contains, ["角色演化", "角色成长", "当前状态", "关系变化", "受伤", "黑化"],
        {"character_evolution", "模型选择角色演化能力。",
         ["model_profile_selected", "character_evolution_text_match"]}},

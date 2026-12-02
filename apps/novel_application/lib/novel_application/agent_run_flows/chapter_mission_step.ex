@@ -167,7 +167,7 @@ defmodule NovelApplication.AgentRunFlows.ChapterMissionStep do
 
   def scope_fields(%{kind: :planning, mission: %ChapterMission{} = mission} = draft) do
     %{
-      planning_mission: ChapterMission.to_map(mission),
+      planning_mission: ChapterMission.execution_material(mission),
       volume_scope: draft.volume_scope,
       work_skeleton: draft.work_skeleton
     }
@@ -184,7 +184,7 @@ defmodule NovelApplication.AgentRunFlows.ChapterMissionStep do
   def scope_fields(nil), do: %{}
 
   def scope_fields(%{mission: %ChapterMission{} = mission}),
-    do: %{chapter_mission: ChapterMission.to_map(mission)}
+    do: %{chapter_mission: ChapterMission.execution_material(mission)}
 
   def scope_fields(%{inputs: %ChapterMissionInputs{} = inputs}),
     do: %{mission_inputs: ChapterMissionQualification.inputs_payload(inputs)}

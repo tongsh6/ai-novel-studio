@@ -88,13 +88,6 @@
       "kind": "prod",
       "class": "watched"
     },
-    "apps/novel_application/lib/novel_application/agent_run_flows/plot_outline_with_context.ex": {
-      "lines": 1198,
-      "max_lines": 1198,
-      "scope": "novel_application",
-      "kind": "prod",
-      "class": "watched"
-    },
     "apps/novel_application/lib/novel_application/agent_run_flows/prose_drafting_with_quality.ex": {
       "lines": 2195,
       "max_lines": 2190,

@@ -10,7 +10,6 @@ defmodule NovelApplication.AgentRunMissionFlowTest do
   alias NovelPersistence.Schemas.Chapter
 
   @prose_work "work-agent-prose-flow"
-  @planning_work "work-agent-outline-flow"
 
   for {bound?, outcome} <- [
         {false, :completed},
@@ -579,101 +578,152 @@ defmodule NovelApplication.AgentRunMissionFlowTest do
       expected_statuses = unquote(expected_statuses)
       parent = self()
       {:ok, attempts} = Agent.start_link(fn -> 0 end)
-      {:ok, observed_events} = Agent.start_link(fn -> [] end)
       reasoning = " \n先收束当前支线，再安排人物承担选择的代价。Ω\r\n"
       statement = "\t本轮先收束既有支线。\r\n"
       advance = "  延续矿区旧债的压力。\n"
       avoid = "\n暂不引入新的主导冲突。\t"
 
+      {:ok, work} = NovelApplication.WorkService.create(%{title: "矿区旧债"})
+      {:ok, session} = NovelPersistence.WorkSessionRepo.ensure_active_for_work(work.id)
+
+      volume =
+        Repo.insert!(%NovelPersistence.Schemas.Volume{work_id: work.id, seq: 1, title: "矿区"})
+
+      chapter =
+        Repo.insert!(%Chapter{
+          work_id: work.id,
+          volume_id: volume.id,
+          seq: 1,
+          title: "旧债",
+          summary: "矿区欠款即将到期。"
+        })
+
+      item = %{item_id: "r06-outline", title: "第02章：代价", body: "主角为矿区旧债承担第一次选择的代价。"}
+
+      mission_arguments = %{
+        statement: statement,
+        must_advance: [%{text: advance, basis_ref: "plan:1:summary"}],
+        must_avoid: [%{text: avoid, basis_ref: "plan:1:summary"}],
+        confidence: 0.9
+      }
+
       provider = %Execution{
-        result_fn: fn prompt ->
-          if Enum.any?(RequestIR.Tools.tool_specs(prompt), &(&1.name == "planning_mission")) do
-            attempt = Agent.get_and_update(attempts, &{&1 + 1, &1 + 1})
-            assert attempt <= 2
-            response = Enum.fetch!(response_sequence, attempt - 1)
+        result_fn: fn request ->
+          tools = Enum.map(RequestIR.Tools.tool_specs(request), & &1.name)
 
-            {:ok,
-             %{
-               content: "",
-               provider_call_id: "pc-r06-planning-mission-#{attempt}",
-               tool_calls:
-                 TestAgenticLoopFixtures.native_tool_calls("planning_mission", %{
-                   author_reasoning:
-                     Map.fetch!(
-                       %{accepted: reasoning, rejected: "先读取 chapter:22660419。"},
-                       response
-                     ),
-                   statement: statement,
-                   must_advance: [%{text: advance, basis_ref: "plan:0:summary"}],
-                   must_avoid: [%{text: avoid, basis_ref: "plan:0:summary"}],
-                   confidence: 0.9
-                 })
-             }}
-          else
-            send(parent, {:r06_planning_writer_prompt, prompt})
+          {tool, args, call_ref} =
+            cond do
+              "planning_mission" in tools ->
+                attempt = Agent.get_and_update(attempts, &{&1 + 1, &1 + 1})
+                response = Enum.fetch!(response_sequence, attempt - 1)
+                narrative = if response == :accepted, do: reasoning, else: "先读取 chapter:22660419。"
 
-            {:ok,
-             TestAgenticLoopFixtures.native_artifact_result(
-               [
-                 %{
-                   item_id: "r06-outline",
-                   title: "第01章：旧债",
-                   body: "主角在矿区旧债里承担第一次选择的代价。",
-                   rationale: nil
-                 }
-               ],
-               provider_call_id: "pc-r06-planning-writer"
-             )}
-          end
+                {"planning_mission", Map.put(mission_arguments, :author_reasoning, narrative),
+                 "pc-r06-planning-mission-#{attempt}"}
+
+              "plot_outline" in tools ->
+                {"plot_outline", %{items: [item]}, "pc-r06-outline"}
+
+              true ->
+                {"judgment_decision",
+                 %{action: "execute", capability: "plot_outline", dialogue_goal: "请继续规划后续章节。"},
+                 "pc-r06-decision"}
+            end
+
+          send(parent, {:r06_planning_request, tool, request})
+
+          {:ok,
+           TestAgenticLoopFixtures.judgment_response(
+             "",
+             TestAgenticLoopFixtures.native_tool_calls(tool, args),
+             call_ref
+           )}
         end
       }
 
       input = %{
         text: "请继续规划后续章节。",
-        workspace_id: @planning_work,
-        work_id: @planning_work,
-        session_id: "11111111-1111-4111-8111-111111111118",
+        workspace_id: work.id,
+        work_id: work.id,
+        session_id: session.id,
         turn_id: "turn-r06-planning-#{correction}",
-        ledger_reader: fn _ -> [] end,
-        written_progress_reader: fn _ -> nil end,
-        character_reader: fn _ -> [] end,
-        planning_mission_reader: fn _ -> nil end,
-        planning_mission_writer: fn _, mission ->
+        interaction_store: &NovelPersistence.InteractionLifecycle.call/2,
+        ledger_reader: &NovelPersistence.LedgerRepository.list_all/1,
+        written_progress_reader: &NovelPersistence.LedgerRepository.written_progress/1,
+        character_reader: &NovelPersistence.WorkArchiveRepo.characters/1,
+        planning_mission_reader: &NovelPersistence.PlanningMissionRepo.get_mission/1,
+        planning_mission_writer: fn work_id, mission ->
           send(parent, {:r06_planning_persisted, mission})
-          {:ok, :stored, mission}
+          NovelPersistence.PlanningMissionRepo.put_tentative(work_id, mission)
         end
       }
 
-      planned =
-        DialoguePlanningService.run_spec_for_profile(
-          :plot_outline_with_context,
-          input,
-          TestAgenticLoopFixtures.plot_outline_context(@planning_work),
-          provider
-        )
+      assert {:ok, planned} =
+               DialoguePlanningService.plan_agent_run(
+                 input,
+                 NovelPersistence.WorkspaceContext.context_fetcher_with_query(),
+                 provider
+               )
 
       assert {:ok, run_id} =
                AgentRunService.start_bounded(
                  NovelApplication.TestAgentEventRelay.observe(planned.run_attrs, fn event ->
-                   Agent.update(observed_events, &[event | &1])
-                   send(parent, {:r06_planning_event, event.event_type})
+                   send(parent, {:agent_event, event.event_type, event})
                  end),
                  interaction_input: planned.interaction_input,
+                 interaction_store: planned.interaction_store,
                  next_step_planner: planned.next_step_planner
                )
 
       NovelApplication.TestAgentRunCleanup.register_run(run_id)
-      assert_receive {:r06_planning_event, :run_completed}, 5_000
-      events = Agent.get(observed_events, &Enum.reverse/1)
+
+      events =
+        NovelApplication.TestAgentEventRelay.collect_agent_events_until(:run_completed, 5_000)
+
+      for expected_tool <- [
+            "judgment_decision",
+            "planning_mission",
+            "planning_mission",
+            "plot_outline"
+          ] do
+        assert_received {:r06_planning_request, actual_tool, request}
+        assert actual_tool == expected_tool
+        assert request.run.run_id == run_id
+        assert request.run.profile_ref == "judgment_loop_v1"
+        assert expected_tool in Enum.map(request.tools, & &1.name)
+      end
+
+      refute_received {:r06_planning_request, _, _}
       assert Agent.get(attempts, & &1) == 2
-      assert_received {:r06_planning_writer_prompt, _}
-      assert Enum.any?(events, &(&1.event_type == :artifact_created))
+      assert NovelApplication.TestAssertions.find_event!(events, :artifact_created)
       assert {:ok, state} = AgentRunService.state(run_id)
       assert state.run.status == :completed
-      assert state.run.consumed_budget.provider_calls == 3
-      assert length(state.final_turn_result.adoption_state.pending) == 1
+      assert state.run.consumed_budget.provider_calls == 4
+      assert state.run.consumed_budget.tool_calls == 1
 
-      mission_events = Enum.filter(events, &(&1.event_type == :mission_derived))
+      assert [%{artifact_type: :outline_draft, adoption_status: "TENTATIVE"} = candidate] =
+               state.final_turn_result.adoption_state.pending
+
+      assert [delivered] = candidate.payload.items
+      assert Map.take(delivered, [:item_id, :title, :body]) == item
+      refute state.final_turn_result.truthfulness.production_write_performed
+      refute state.final_turn_result.truthfulness.artifact_adopted
+      assert [^chapter] = Repo.all(from(c in Chapter, where: c.work_id == ^work.id))
+      assert {:ok, restored} = NovelApplication.WorkSessionService.show(work.id, session.id)
+      assert [pending] = restored.pending_adoptions
+      assert pending.artifact_id == candidate.artifact_id
+
+      trace =
+        NovelPersistence.TraceRepository.get_by_trace_id(
+          state.final_turn_result.trace_summary.trace_ref
+        )
+
+      assert trace.turn_id == state.final_turn_result.turn_id
+      assert trace.workspace_id == work.id
+      assert trace.session_id == session.id
+      assert trace.tool_trace_refs != []
+
+      mission_events = for {:mission_derived, event} <- events, do: event
       mission = state.stage_state.planning_mission
 
       assert length(mission_events) == expected_missions
@@ -700,8 +750,19 @@ defmodule NovelApplication.AgentRunMissionFlowTest do
       end
 
       refute_received {:r06_planning_persisted, _}
-      assert !!mission["degraded"] == expected_degraded?
-      assert mission["statement"] == List.first(Enum.take([statement], expected_missions))
+
+      stored = NovelPersistence.PlanningMissionRepo.get_mission(work.id)
+
+      if expected_degraded? do
+        assert is_nil(stored)
+        assert mission["degraded"]
+        assert is_nil(mission["statement"])
+      else
+        assert stored["statement"] == statement
+        assert stored["provider_call_ref"] == "pc-r06-planning-mission-2"
+        refute mission["degraded"]
+        assert mission["statement"] == statement
+      end
 
       assert Enum.any?(state.observations, fn observation ->
                observation.structured_payload[:stage] == :mission_degraded

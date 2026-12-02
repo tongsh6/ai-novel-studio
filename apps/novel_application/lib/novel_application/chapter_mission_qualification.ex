@@ -12,6 +12,41 @@ defmodule NovelApplication.ChapterMissionQualification do
   alias NovelDomain.ChapterMissionInputs
   alias NovelDomain.ChapterPlanDirection
 
+  def wait_message(:mission_basis_stale),
+    do: "此前推导的使命依据已经变化。本次没有生成候选，请重新确认或推导使命后继续。"
+
+  def wait_message(:mission_basis_unavailable),
+    do: "当前无法核实此前使命的依据。本次没有生成候选，请重新读取材料或确认使命后继续。"
+
+  def missing_label_detail(ref) do
+    %{
+      basis_ref: ref,
+      production_write_performed: false,
+      execution_authorized: false,
+      canon_written: false
+    }
+  end
+
+  @doc "使命响应到达时按当前作者版本、材料和规划范围重验原请求。"
+  def qualify_returned_draft({:ok, %{mission: nil} = fresh}, draft) do
+    fields = [:inputs, :volume_scope, :work_skeleton]
+
+    if Map.take(fresh, fields) == Map.take(draft, fields),
+      do: :ok,
+      else: {:error, :mission_basis_stale}
+  end
+
+  def qualify_returned_draft({:ok, _changed}, _draft), do: {:error, :mission_basis_stale}
+
+  def qualify_returned_draft({:error, reason}, _draft)
+      when reason in [:invalid_author_draft_target, :planning_volume_scope_stale],
+      do: {:error, :mission_basis_stale}
+
+  def qualify_returned_draft({:error, :mission_material_unavailable}, _draft),
+    do: {:error, :mission_basis_unavailable}
+
+  def qualify_returned_draft({:error, _} = error, _draft), do: error
+
   def inputs_payload(inputs) do
     %{
       mode: Atom.to_string(inputs.mode),

@@ -409,13 +409,11 @@ confidence / provider_call_ref / degraded / degraded_reason
 
 写前推理层的第三刀：把「先想一步」接到规划路径。复用 `ChapterMissionV1` 值对象与
 I-M1（依据 ⊆ 材料，越界机器丢弃）/ I-M3（按 §16.2 同一原文字段接收与 source-bound）/ I-M4（失败降级继续）；
-两类调用点独立登记（prompt 目录 SSOT）：
+R08 D4-3 的现役规划链如下。
 
-- **工具名 / 锚点**：`planning_mission` /「规划前推理器」（`ChapterMissionService`
-  `kind: :planning`）；材料选取 `ChapterMissionInputs` `mode: :planning`——无目标章，
-  新增「已规划待写的章」材料组（`plan:<seq>:summary`），保密清单不豁免任何章。
-- **运行形态（D4-1b 普通入口）**：主 Agent 的 `judgment_decision.execute(plot_outline)` 只选择准备规划材料，在当前 run、goal version、System 内开放原生 `planning_mission`，接受并重验使命后开放原生 `plot_outline`。不预制 AgentPlan，不切换专用 Writer，不把准备结果当作候选。当前作者定版优先，无作者版才推导；材料无法核定不是技术降级。求证缺口与补充探索仍按 §16.11 处理。旧显式 AgentPlan 消费链仍有现役调用者，按 R08 D4-3 退役，不新增兼容轨道。
-- **使命供给**：主 Agent 的 `operation.planning_mission` 是已接受且当前材料资格仍成立的结构化使命；实际 `plot_outline` 原生调用消费该使命。旧显式计划消费者仍使用共享 `CreativeRequest.planning_mission` 渲染段，随旧 Flow 退役。
+- 主 Agent 的 `judgment_decision.execute(plot_outline)` 准备本轮材料，并在同一运行、目标版本和 System 下使用原生 `planning_mission`、`plot_outline`。作品已有作者定版时直接使用定版。规划材料由 `ChapterMissionInputs` 的 `:planning` 模式选取，包含已规划待写章的 `plan:<seq>:summary`，各章均遵守材料可见范围。
+- 使命回执到达时重新核对作者版本、实际材料及卷范围。依据改变或读取失败时，保留调用及拒收回执，停等作者。应用供应的依据缺少必要标签时记录该引用和失败事实。可由模型纠正的无效使命仍沿原限定次数纠错、降级。
+- `operation.planning_mission` 只供应当前适用的使命条目。越界条目保留在原始模型响应，丢弃数量可回查。实际大纲请求及作者 Why 消费已接收条目。
 - **留痕**：`planning_mission.derived.done|error` 业务日志（basis_refs/dropped_unbound_count/
   input_ref_count/provider_call_count/narrative_bound）；`mission_derived` 事件（推理区）；
   `trace_summary.planning_mission_ref` + `planning_mission_statement`（why 面板
@@ -446,9 +444,7 @@ I-M1（依据 ⊆ 材料，越界机器丢弃）/ I-M3（按 §16.2 同一原文
   rewrite 换 id 归作者 / discard 删键）+ `get_mission` 直取入口；
   `PlanningMissionDecisionService` 用例层；channel author_action 三分支
   `confirm|rewrite|discard_planning_mission`（work 级，payload 无 ref，ADR-0024 S9）。
-- 主 Agent 原生规划准备与尚未退役的显式计划消费者共用使命读取及事务 owner，先查作者版（`planning_mission_reader`）——
-  CONFIRMED/AUTHOR_EDITED 直接用（**0 调用**，日志 `source=author`，prompt 渲染带
-  「（作者已定）」后缀）；模型推导成功且当前运行接受该结果后，沿既有 AgentRun 结果提交事务落暂定（`planning_mission_writer`，提交后日志 `persisted=`）。与章使命共用事务 owner；取消、目标换代迟到结果或提交失败不写入/不遗留暂定使命，不能继续派发大纲。模型推导成功本身不代表已持久化。
+- 主 Agent 经 `planning_mission_reader` 先查作者版，CONFIRMED/AUTHOR_EDITED 直接使用，使命推导调用数为零。模型使命经核定后沿 AgentRun 结果事务由 `planning_mission_writer` 提交暂定版本。章使命与规划使命共用事务边界，取消、目标换代和提交失败时均保护作者当前版本。
 - 投影：`get_toc` 顶层 `planning_direction`（档案「大纲与结构」顶部裁决块，43 §5.0.4）；
   `archive_read` profile facet 增「当前规划使命」行（探索面同步律）。
 - 场景：`wr01c-planning-mission-decision`（规划 run 落暂定 → 档案块裁决 → 改写后再规划

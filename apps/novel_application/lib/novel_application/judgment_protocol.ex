@@ -20,6 +20,7 @@ defmodule NovelApplication.JudgmentProtocol do
     AuthoringTaskBuilder,
     AuthoringTaskPolicy,
     AuthoringTranscript,
+    ChapterMissionQualification,
     ChapterRevisionScope,
     CharacterProfile,
     ExplorationPolicy,
@@ -514,6 +515,23 @@ defmodule NovelApplication.JudgmentProtocol do
          validated_transcript(transcript, judgment, receipt_context(exchange, attempt, false))
        )}
     else
+      {:error, {:mission_material_label_missing, ref} = reason} ->
+        closed =
+          close_calls(
+            transcript,
+            pending_call_ids(transcript),
+            "failed",
+            "mission_material_label_missing",
+            ChapterMissionQualification.missing_label_detail(ref),
+            receipt_context(exchange, attempt, false)
+          )
+
+        failure(reason, closed, attempt)
+
+      {:error, reason} when reason in [:mission_basis_stale, :mission_basis_unavailable] ->
+        log_output_validation(attempt, reason, reason)
+        reject(reason, reason, transcript, exchange, attempt, reason)
+
       {:error, reason} ->
         input =
           if reason == {:character_profile_invalid, :display_identity_ambiguous},
@@ -803,6 +821,10 @@ defmodule NovelApplication.JudgmentProtocol do
       ].description <>
       "保留同一作者输入、来源、目标、范围与权限，只纠正目标选择。"
   end
+
+  defp correction_content(reason)
+       when reason in [:mission_basis_stale, :mission_basis_unavailable],
+       do: ChapterMissionQualification.wait_message(reason)
 
   defp correction_content(reason) do
     "本次响应未通过契约校验：#{inspect(reason) |> String.slice(0, @error_excerpt_chars)}。" <>
@@ -1448,13 +1470,13 @@ defmodule NovelApplication.JudgmentProtocol do
     spec = get_in(input, [:options, spec_key])
 
     with :ok <- validate_native_arguments(result),
-         %{mission: nil, inputs: inputs} = draft <- get_in(input, [:options, key]),
+         %{mission: nil} = draft <- get_in(input, [:options, key]),
          true <- Enum.any?(request.tools, &(&1.name == name)),
-         {:ok, %{mission: nil, inputs: ^inputs} = fresh} <-
-           prepare.(run, spec, nil, request, input.source_input_ref),
-         true <-
-           Map.take(fresh, [:volume_scope, :work_skeleton]) ==
-             Map.take(draft, [:volume_scope, :work_skeleton]),
+         :ok <-
+           ChapterMissionQualification.qualify_returned_draft(
+             prepare.(run, spec, nil, request, input.source_input_ref),
+             draft
+           ),
          {:ok, mission, meta} <- accept_mission(result, request, kind, error_key) do
       judgment =
         normalized(
@@ -1470,7 +1492,7 @@ defmodule NovelApplication.JudgmentProtocol do
           key => draft,
           mission: mission,
           mission_meta: meta,
-          mission_basis: NovelApplication.ChapterMissionQualification.basis(request)
+          mission_basis: ChapterMissionQualification.basis(request)
         })
 
       {:ok, judgment}
@@ -1493,6 +1515,7 @@ defmodule NovelApplication.JudgmentProtocol do
   defp accept_mission(result, request, kind, error_key) do
     case NovelApplication.ChapterMissionService.accept_native(result, request, kind) do
       {:ok, _, _} = accepted -> accepted
+      {:error, {:mission_material_label_missing, _}} = missing -> missing
       {:error, reason} -> {:error, {error_key, reason}}
     end
   end

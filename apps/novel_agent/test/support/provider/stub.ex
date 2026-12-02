@@ -198,7 +198,7 @@ defmodule NovelAgent.Provider.Stub do
   # ── WR01 写前推理替身 ──
   # 按真实 prompt 材料中列名的 [ref] 产本章使命（不发明依据；材料为空时只给 statement）。
   defp chapter_mission_prompt?(text),
-    do: String.contains?(text, "写前推理器") or String.contains?(text, "规划前推理器")
+    do: String.contains?(text, "写前推理器")
 
   defp chapter_mission_result(tool, text) do
     refs =
@@ -709,21 +709,6 @@ defmodule NovelAgent.Provider.Stub do
 
   defp agent_plan_draft_response_for_profile(profile_ref, _prompt_text),
     do: agent_plan_draft_response_for_profile(profile_ref)
-
-  defp agent_plan_draft_response_for_profile("plot_outline_with_context_v1") do
-    %{
-      reasoning: "先读取章节大纲规划上下文，再基于该上下文生成章节大纲草稿。",
-      steps: [
-        plan_step("context_assemble", "explore", "先读取章节大纲规划上下文。", [
-          "outline_context_observation_created"
-        ]),
-        plan_step("plot_outline", "act", "基于已读取的章节上下文生成章节大纲草稿。", [
-          "tentative_outline_draft_created"
-        ])
-      ],
-      reason_codes: ["agent_plan_drafted", "plot_outline_plan_drafted"]
-    }
-  end
 
   defp agent_plan_draft_response_for_profile("ledger_reconciliation_v1") do
     %{

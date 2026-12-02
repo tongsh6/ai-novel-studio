@@ -4,7 +4,8 @@ defmodule NovelApplication.ChapterMissionBindingTest do
   alias NovelAgent.Provider.Execution
   alias NovelApplication.AuthoringTranscript
   alias NovelApplication.ChapterMissionQualification
-  alias NovelApplication.ChapterMissionService
+  alias NovelApplication.JudgmentProtocol
+  alias NovelApplication.TestAgenticLoopFixtures
   alias NovelApplication.TurnExecutionService
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.Compaction
@@ -22,6 +23,7 @@ defmodule NovelApplication.ChapterMissionBindingTest do
     workspace_id: "workspace-binding",
     session_id: "session-binding",
     parent_turn_ref: "turn-binding",
+    profile_ref: "judgment_loop_v1",
     goal: %{text: @author_text, version: 1},
     authority_scope: %{production_write: false, allowed_tools: ["plot_outline"]},
     budget: %{max_tool_calls: 1, max_provider_calls: 3, max_steps: 1},
@@ -35,20 +37,16 @@ defmodule NovelApplication.ChapterMissionBindingTest do
   @body "WR02BODY91：" <> String.duplicate("雨", 67)
 
   test "使命按实际输入和当时观察资格复核，不能借同 ref 的新内容或旧回执执行" do
-    inputs =
-      ChapterMissionInputs.build(%{
-        mode: :planning,
-        planned_chapters: [%{seq: 1, title: "海港", summary: "东门会合"}]
-      })
+    chapters = [%{seq: 1, title: "海港", summary: "东门会合"}]
 
     observation =
       put_in(directory(), [:content, :observation_ref], "observation:mission-directory")
 
-    {result, _request} =
-      derive(arguments(["plan:1:summary", @first]), transcript([observation]), inputs)
-
-    assert {:ok, mission, meta} = result
-    assert {:ok, ir} = AuthoringTranscript.to_request_ir(meta.judgment_transcript)
+    input = planning_input(transcript([observation]), chapters)
+    inputs = input.options[:planning_draft].inputs
+    {result, _request} = derive(arguments(["plan:1:summary", @first]), input)
+    assert {:ok, %{mission: mission} = judgment} = result
+    assert {:ok, ir} = AuthoringTranscript.to_request_ir(judgment.transcript)
 
     read = fn current -> fn -> {nil, fn -> current end} end end
 
@@ -61,10 +59,9 @@ defmodule NovelApplication.ChapterMissionBindingTest do
              )
 
     changed =
-      ChapterMissionInputs.build(%{
-        mode: :planning,
-        planned_chapters: [%{seq: 1, title: "海港", summary: "西门会合"}]
-      })
+      planning_input(input.transcript, [%{hd(chapters) | summary: "西门会合"}]).options[
+        :planning_draft
+      ].inputs
 
     assert ChapterMissionInputs.refs(inputs) == ChapterMissionInputs.refs(changed)
 
@@ -184,7 +181,7 @@ defmodule NovelApplication.ChapterMissionBindingTest do
   test "WR02 三个真实读取 ref 同源绑定具体依据，正文不再复制成材料标签" do
     args = arguments([@first, @second, @third])
     {result, request} = derive(args, transcript([directory(), chapter_page()]))
-    assert {:ok, mission, meta} = result
+    assert {:ok, %{mission: mission} = judgment} = result
 
     assert Enum.map(mission.must_advance, & &1["basis_ref"]) == [@first, @second, @third]
     assert mission.dropped == []
@@ -202,11 +199,11 @@ defmodule NovelApplication.ChapterMissionBindingTest do
 
     scope = NovelTest.TestProviderPrompt.scope_content(request)
     assert get_in(scope, ["operation", "mission_inputs", "items"]) == []
-    assert meta.provider_call_count == 1
-    assert meta.narrative == args["author_reasoning"]
+    assert judgment.provider_call_count == 1
+    assert judgment.mission_meta.narrative == args["author_reasoning"]
     assert mission.statement == args["statement"]
 
-    assert {:ok, restored} = AuthoringTranscript.to_request_ir(meta.judgment_transcript)
+    assert {:ok, restored} = AuthoringTranscript.to_request_ir(judgment.transcript)
     assert {:ok, []} = RequestIR.pending_call_ids(restored)
 
     assert Enum.any?(restored.messages, fn message ->
@@ -300,11 +297,12 @@ defmodule NovelApplication.ChapterMissionBindingTest do
       |> append_read("index-read", index)
 
     {result, request} = derive(arguments([@first, hidden_ref, index_ref]), transcript)
-    assert {:ok, mission, meta} = result
+    assert {:ok, %{mission: mission} = judgment} = result
     assert [%{"basis_ref" => @first}] = mission.must_advance
     assert Enum.map(mission.dropped, & &1["basis_ref"]) == [hidden_ref, index_ref]
-    assert meta.provider_call_count == 1
-    assert RequestIR.Tools.tool_choice(request) == "planning_mission"
+    assert judgment.provider_call_count == 1
+    assert "planning_mission" in Enum.map(request.tools, & &1.name)
+    refute "plot_outline" in Enum.map(request.tools, & &1.name)
 
     visible_refs =
       request
@@ -332,8 +330,8 @@ defmodule NovelApplication.ChapterMissionBindingTest do
     {result, _request} =
       derive(arguments([@first]), transcript([directory, chapter_page(), later_page]))
 
-    assert {:ok, mission, meta} = result
-    assert {:ok, ir} = AuthoringTranscript.to_request_ir(meta.judgment_transcript)
+    assert {:ok, %{mission: mission} = judgment} = result
+    assert {:ok, ir} = AuthoringTranscript.to_request_ir(judgment.transcript)
     writer = writer_request(mission, ir)
     scope = NovelTest.TestProviderPrompt.scope_content(writer)
     mission_text = get_in(scope, ["operation", "planning_mission"])
@@ -382,7 +380,7 @@ defmodule NovelApplication.ChapterMissionBindingTest do
       })
 
     {result, _request} = derive(arguments([summary_ref]), transcript([directory(), page]))
-    assert {:ok, mission, meta} = result
+    assert {:ok, %{mission: mission} = judgment} = result
     assert [%{"basis_ref" => ^summary_ref, "basis_label" => label}] = mission.must_advance
     assert label =~ "章摘要预览"
     assert label =~ "12"
@@ -392,7 +390,7 @@ defmodule NovelApplication.ChapterMissionBindingTest do
     refute label =~ "78"
     refute label =~ @body
 
-    assert {:ok, ir} = AuthoringTranscript.to_request_ir(meta.judgment_transcript)
+    assert {:ok, ir} = AuthoringTranscript.to_request_ir(judgment.transcript)
     writer = writer_request(mission, ir)
 
     summary_material =
@@ -421,11 +419,11 @@ defmodule NovelApplication.ChapterMissionBindingTest do
       end
 
     {result, _request} = derive(arguments([ref]), transcript(observations))
-    assert {:ok, mission, meta} = result
+    assert {:ok, %{mission: mission} = judgment} = result
     label = hd(mission.must_advance)["basis_label"]
     assert label =~ "账本仍在书架后。"
     assert label =~ "账本已移到抽屉。"
-    assert {:ok, ir} = AuthoringTranscript.to_request_ir(meta.judgment_transcript)
+    assert {:ok, ir} = AuthoringTranscript.to_request_ir(judgment.transcript)
 
     materials =
       mission
@@ -465,7 +463,7 @@ defmodule NovelApplication.ChapterMissionBindingTest do
     }
 
     {result, _request} = derive(arguments([first, second]), transcript([observation]))
-    assert {:ok, mission, _meta} = result
+    assert {:ok, %{mission: mission}} = result
     [first_item, second_item] = mission.must_advance
     assert first_item["basis_label"] =~ "账牌已经兑现。"
     refute first_item["basis_label"] =~ "巡检仍在追查。"
@@ -484,9 +482,9 @@ defmodule NovelApplication.ChapterMissionBindingTest do
     {observation, blueprint_ref} = archive_design_page()
     args = arguments([@first, blueprint_ref])
     {result, request} = derive(args, transcript([observation]))
-    assert {:ok, mission, meta} = result
-    assert meta.provider_call_count == 1
-    assert meta.narrative == args["author_reasoning"]
+    assert {:ok, %{mission: mission} = judgment} = result
+    assert judgment.provider_call_count == 1
+    assert judgment.mission_meta.narrative == args["author_reasoning"]
     [plan, blueprint] = mission.must_advance
 
     assert plan["basis_label"] ==
@@ -502,7 +500,7 @@ defmodule NovelApplication.ChapterMissionBindingTest do
     assert actual_read["coverage"]["sources"] ==
              RequestIR.json_value(observation.coverage.sources)
 
-    assert {:ok, ir} = AuthoringTranscript.to_request_ir(meta.judgment_transcript)
+    assert {:ok, ir} = AuthoringTranscript.to_request_ir(judgment.transcript)
     scope = mission |> writer_request(ir) |> NovelTest.TestProviderPrompt.scope_content()
     mission_text = get_in(scope, ["operation", "planning_mission"])
     assert mission_text =~ plan["basis_label"]
@@ -558,15 +556,15 @@ defmodule NovelApplication.ChapterMissionBindingTest do
       |> Map.put("must_avoid", [%{"text" => "不宣称已有已采纳正文。", "basis_ref" => ref}])
 
     {result, _request} = derive(args, transcript([observation]))
-    assert {:ok, mission, meta} = result
+    assert {:ok, %{mission: mission} = judgment} = result
 
     for item <- mission.must_advance ++ mission.must_avoid do
       assert item["basis_label"] ==
                "【仅表示本次可见读取；未声明完整覆盖】档案条目原文第 1–37 字符 / 共 37 字符"
     end
 
-    assert meta.narrative == args["author_reasoning"]
-    assert {:ok, ir} = AuthoringTranscript.to_request_ir(meta.judgment_transcript)
+    assert judgment.mission_meta.narrative == args["author_reasoning"]
+    assert {:ok, ir} = AuthoringTranscript.to_request_ir(judgment.transcript)
     writer = writer_request(mission, ir)
     scope = NovelTest.TestProviderPrompt.scope_content(writer)
     refute scope["operation"]["planning_mission"] =~ observation.content.summary
@@ -612,7 +610,17 @@ defmodule NovelApplication.ChapterMissionBindingTest do
     }
   end
 
-  defp derive(args, transcript, inputs \\ ChapterMissionInputs.build(%{mode: :planning})) do
+  defp planning_input(transcript, chapters \\ []),
+    do:
+      TestAgenticLoopFixtures.planning_mission_input(@run, @author_text, "turn-binding",
+        transcript: transcript,
+        chapters: chapters
+      )
+
+  defp derive(args, %{messages: _} = transcript),
+    do: derive(args, planning_input(transcript))
+
+  defp derive(args, input) do
     parent = self()
 
     provider =
@@ -634,14 +642,7 @@ defmodule NovelApplication.ChapterMissionBindingTest do
         fn _ -> :ok end
       )
 
-    result =
-      ChapterMissionService.derive(inputs, provider,
-        kind: :planning,
-        run: @run,
-        snapshot: %{stage_state: %{judgment_transcript: transcript}},
-        author_text: @author_text,
-        source_input_ref: "turn-binding"
-      )
+    result = JudgmentProtocol.request_judgment(provider, %{}, input)
 
     assert_receive {:binding_request, request}
     {result, request}
@@ -876,7 +877,7 @@ defmodule NovelApplication.ChapterMissionBindingTest do
         request_ir: ir,
         planning_mission: ChapterMission.to_map(mission),
         mission_inputs_reader: fn _, _ ->
-          {nil, fn -> ChapterMissionInputs.build(%{mode: :planning}) end}
+          {nil, fn -> planning_input(nil).options[:planning_draft].inputs end}
         end
       })
 

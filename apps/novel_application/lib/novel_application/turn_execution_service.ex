@@ -1009,10 +1009,10 @@ defmodule NovelApplication.TurnExecutionService do
         "当前无法确认本次执行所需材料的资格，没有生成候选。请核实材料后继续。"
 
       %{what: :mission_basis, reason: :stale} ->
-        "此前推导的使命依据已经变化。本次没有生成候选，请重新确认或推导使命后继续。"
+        ChapterMissionQualification.wait_message(:mission_basis_stale)
 
       %{what: :mission_basis, reason: :unavailable} ->
-        "当前无法核实此前使命的依据。本次没有生成候选，请重新读取材料或确认使命后继续。"
+        ChapterMissionQualification.wait_message(:mission_basis_unavailable)
 
       %{what: :prior_prose} ->
         "当前无法核实目标章的已采纳正文基线。本次没有生成候选，请重新读取本章正文后继续。"

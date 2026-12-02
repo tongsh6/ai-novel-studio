@@ -877,7 +877,19 @@ defmodule NovelApplication.ProfessionalWriterRequestTest do
   test "R05: 写前使命只绑定本次可见读叶，隐藏和纯引用不成为依据" do
     parent = self()
     {:ok, transcript} = NovelApplication.AuthoringTranscript.from_request_ir(observation_ir())
-    inputs = NovelDomain.ChapterMissionInputs.build(%{mode: :planning})
+
+    run =
+      @run
+      |> Map.put(:profile_ref, "judgment_loop_v1")
+      |> put_in([:authority_scope, :allowed_tools], ["plot_outline"])
+
+    input =
+      NovelApplication.TestAgenticLoopFixtures.planning_mission_input(
+        run,
+        @author_text,
+        "turn-session",
+        transcript: transcript
+      )
 
     provider = %Execution{
       result_fn: fn prompt ->
@@ -906,14 +918,8 @@ defmodule NovelApplication.ProfessionalWriterRequestTest do
 
     provider = Execution.with_event_sink(provider, fn _ -> :ok end)
 
-    assert {:ok, mission, meta} =
-             NovelApplication.ChapterMissionService.derive(inputs, provider,
-               kind: :planning,
-               run: @run,
-               snapshot: %{stage_state: %{judgment_transcript: transcript}},
-               author_text: @author_text,
-               source_input_ref: "turn-session"
-             )
+    assert {:ok, %{mission: mission} = judgment} =
+             NovelApplication.JudgmentProtocol.request_judgment(provider, %{}, input)
 
     assert Enum.map(mission.must_advance, & &1["basis_ref"]) ==
              ["chapter:visible-page", "memory:application-read"]
@@ -925,7 +931,7 @@ defmodule NovelApplication.ProfessionalWriterRequestTest do
     assert application["basis_label"] =~ "APPLICATIONPAGE91"
 
     assert length(mission.dropped) == 2
-    assert meta.provider_call_count == 1
+    assert judgment.provider_call_count == 1
     assert_receive {:r05_visible_mission, prompt}
     scope = NovelTest.TestProviderPrompt.scope_content(prompt)
     assert get_in(scope, ["operation", "mission_inputs", "items"]) == []
