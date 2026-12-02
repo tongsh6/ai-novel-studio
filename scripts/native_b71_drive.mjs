@@ -21,6 +21,7 @@ import {
 import { driveCharacterEvolution, drivePending, driveRestoredPending } from "./lib/native_ui/authoring_pending_driver.mjs";
 import { restoredPendingInput, captureRestoredPending } from "./lib/native_ui/authoring_pending_run_evidence.mjs";
 import { wireTerminal } from "./lib/native_ui/live_run_wait.mjs";
+import { resumeCapture } from "./lib/native_ui/native_http_evidence.mjs";
 
 const dir = path.resolve(process.argv[2] ?? "");
 if (!dir) {
@@ -295,8 +296,34 @@ async function drivePlanning(config) {
     harness.pollAx(text => ["角色设定草稿", "世界设定草稿"].every(label => text.includes(label)) &&
       text.split("\n").filter(line => line.startsWith("保存到作品档案")).length >= 2,
       45_000, "b71:planning:restored-candidates"));
+  harness.capture("04-restored");
   runEvidenceMode(evidence, "capture", dir, ["after-restore"]);
-  completeContinuation(config, parentTurnId, runId, result, "04-restored");
+
+  async function switchAndObserve(target, previous, label) {
+    const { at } = readJson(path.join(dir, `b71-${previous}.json`));
+    await ensureWorkSelected(harness, target.work_title, label);
+    await harness.runStep("maintenance", `${label}:resume`, () =>
+      harness.pollWire(wire => {
+        const observed = resumeCapture(wire, { workId: target.work_id, from: at });
+        return observed.ok ? observed : null;
+      }, 45_000, `${label}:resume`));
+  }
+
+  await switchAndObserve(config.isolation_target, "after-restore", "b71:planning:isolation");
+  await harness.runStep("maintenance", "planning_other_work_empty", () =>
+    harness.pollAx((text, nodes) => harness.visibleWorkTitle(nodes) === config.isolation_target.work_title &&
+      !["角色设定草稿", "世界设定草稿", "保存到作品档案"].some(label => text.includes(label)),
+    45_000, "b71:planning:no-leaked-candidates"));
+  harness.capture("05-isolated-work");
+  runEvidenceMode(evidence, "capture", dir, ["after-isolation"]);
+
+  await switchAndObserve(config.target, "after-isolation", "b71:planning:return");
+  await harness.runStep("maintenance", "planning_original_candidates_returned", () =>
+    harness.pollAx(text => ["角色设定草稿", "世界设定草稿"].every(label => text.includes(label)) &&
+      text.split("\n").filter(line => line.startsWith("保存到作品档案")).length >= 2,
+    45_000, "b71:planning:returned-candidates"));
+  runEvidenceMode(evidence, "capture", dir, ["after-return"]);
+  completeContinuation(config, parentTurnId, runId, result, "06-returned");
 }
 
 async function showWhyEvidence() {

@@ -24,7 +24,7 @@ b71_route() {
       echo "journey=character-evolution slice=au09-character-evolution-roundtrip seed=scripts/seed_au09_character_evolution.exs quality_revision_retry=0"
       ;;
     b71-authoring-planning)
-      echo "journey=planning slice=b71-authoring-planning seed=scripts/seed_p1_chapter_draft_generation.exs quality_revision_retry=0"
+      echo "journey=planning slice=b71-authoring-planning seed=scripts/seed_b71_authoring_planning.exs quality_revision_retry=0"
       ;;
     b71-authoring-revision)
       local retry=1

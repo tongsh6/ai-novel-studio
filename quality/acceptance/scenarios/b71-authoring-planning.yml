@@ -18,10 +18,11 @@ invariants:
   - durable-plan-version-and-replan-budget-match-real-events
   - why-reads-persisted-facts-without-provider-calls
   - relaunch-preserves-exact-plan-and-pending-delivery-identity-without-provider-calls
+  - switch-work-isolates-plan-and-pending-deliveries-and-return-preserves-original-identities
   - tentative-artifacts-require-author-adoption
 
 setup:
-  seed: scripts/seed_p1_chapter_draft_generation.exs
+  seed: scripts/seed_b71_authoring_planning.exs
   provider: slice_verify
 
 user_flow:
@@ -33,6 +34,10 @@ user_flow:
   - verify: 真实持久回放说明可读，打开面板前后无新增Provider调用
   - relaunch: 关闭并重新打开真实 Tauri 应用，恢复同作品原会话
   - verify: 原计划说明、两份原候选和保存入口仍可见，恢复前后无新增模型调用
+  - switch: 切换到独立种子的另一部空作品
+  - verify: 真实 resume 的 work/session 绑定对照作品，pending/inbox 为空，原计划及候选不可见
+  - switch: 切回原作品
+  - verify: 原计划、两份候选与来源精确恢复，整个切换观察窗无 Provider 调用
 
 evidence:
   required:
@@ -60,6 +65,7 @@ assertions:
     - plan_version为2且replans为1，与唯一plan_revised事件和实际请求预算一致；未发生自动采纳
     - 两类创作结果均为TENTATIVE，持久pending引用精确覆盖两次创作的全部候选
     - 重开后 pending 和 inbox 两种实际投影均保留两份原候选 payload、真实交付 turn/tool_result 来源，未重复、未采纳，原计划说明可见
+    - 跨作品切换前后实际 resume 独立绑定，空作品不泄漏待采纳或计划，返回原作品保持原两份候选与交付来源，零额外模型调用
     - canon表（含作品档案works与正文drafts）前后计数和canon hash一致，未发生canon更新或隐式采纳
     - start/final使用同一producer的versioned快照，含snapshot at、9表行数/全行hash/canon hash及每个memory的引用统计
     - memory_items的canon hash仅排除reference_count与last_referenced_at，content/status/version/updated_at及未知新增列仍纳入

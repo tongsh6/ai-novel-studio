@@ -643,12 +643,12 @@ function readyFor(dir) {
   };
 }
 
-function targetFor(dir, { includeSession = false } = {}) {
+function targetFor(dir, { includeSession = false, prefix = "" } = {}) {
   const fields = seedFields(dir);
-  const workId = fields("work_id");
-  assert(workId, "seed 缺少 work_id");
-  const sessionId = includeSession ? fields("session_id") : null;
-  if (includeSession) assert(sessionId, "seed 缺少 session_id");
+  const workId = fields(`${prefix}work_id`);
+  assert(workId, `seed 缺少 ${prefix}work_id`);
+  const sessionId = includeSession ? fields(`${prefix}session_id`) : null;
+  if (includeSession) assert(sessionId, `seed 缺少 ${prefix}session_id`);
   return withDb(dir, (db) => {
     const rows = all(db, "SELECT title FROM works WHERE id = ?", [workId]);
     assert.equal(rows.length, 1, "seed 作品不存在");
@@ -705,7 +705,15 @@ export function prepare(dir) {
   // B82 的场景目标只取封存的作者可见目标，不依赖种子日志或数据库。
   const target = visibleTarget
     ? null
-    : targetFor(dir, { includeSession: pending || live || confirmation || autoMaintenance || answerMode || ready.journey === "character-evolution" });
+    : targetFor(dir, { includeSession: pending || live || confirmation || autoMaintenance || answerMode ||
+      ["character-evolution", "planning"].includes(ready.journey) });
+  const isolationTarget = ready.journey === "planning"
+    ? targetFor(dir, { includeSession: true, prefix: "isolation_" })
+    : null;
+  if (isolationTarget) {
+    assert(target.work_id !== isolationTarget.work_id && target.session_id !== isolationTarget.session_id &&
+      target.work_title !== isolationTarget.work_title, "planning requires distinct seeded work, session and visible title");
+  }
   const nonce = pending ? preregistration?.nonce ?? randomBytes(8).toString("hex") : null;
   // 作者行为覆盖：输入必须是 B70 冻结 case 的 expression 原文（禁止现场造输入）。
   const behaviorSteps = behavior ? preregistration?.steps : null;
@@ -719,6 +727,7 @@ export function prepare(dir) {
     ...(ready.journey === "revision" && process.env.B91_NATIVE_MULTI_FEEDBACK === "1"
       ? { revision_feedback_case: "transport_then_two_rejections" } : {}),
     ...(target ? { target } : {}),
+    ...(isolationTarget ? { isolation_target: isolationTarget } : {}),
     ...(visibleTarget ? { author_visible_target: visibleTarget } : {}),
     ...(preregistration?.seed ? { seed: preregistration.seed, budget: preregistration.budget } : {}),
     ...(mission && ready.provider === "slice_verify" ? { mission_correction: "reject_then_valid",
@@ -896,8 +905,10 @@ export function capture(dir, checkpoint, { sessionCapture = null, sessionCapture
   }
   const mission = journey === "mission";
   const planning = journey === "planning";
-  if (planning && ["before-restore", "after-restore"].includes(checkpoint)) {
-    const previous = checkpoint === "before-restore" ? "after-why" : "before-restore";
+  const planningCheckpoints = ["after-why", "before-restore", "after-restore", "after-isolation", "after-return"];
+  const planningIndex = planningCheckpoints.indexOf(checkpoint);
+  if (planning && planningIndex > 0) {
+    const previous = planningCheckpoints[planningIndex - 1];
     assert(fs.existsSync(path.join(dir, `b71-${previous}.json`)),
       "planning restore checkpoints must follow the completed run and Why");
     return write(dir, `b71-${checkpoint}.json`, {

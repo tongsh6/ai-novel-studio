@@ -217,9 +217,24 @@ test("prepare 为其它 journey 写各自真实聊天文案且不带修订章标
     withWorkingCopy(template(), (copy) => {
       ready(copy.dir, sliceId);
       seed(copy.dir);
+      if (journey === "planning") {
+        const db = new DatabaseSync(path.join(copy.dir, CAPTURE_DB_REL));
+        try {
+          db.prepare("INSERT INTO works (id, title) VALUES (?, ?)").run("other-work", "隔离对照");
+        } finally {
+          db.close();
+        }
+        fs.appendFileSync(path.join(copy.dir, "seed.log"),
+          `session_id=${SESSION} isolation_work_id=other-work isolation_session_id=other-session\n`);
+      }
       prepare(copy.dir);
       const config = readConfig(copy.dir);
       assert.equal(config.journey, journey);
+      if (journey === "planning") {
+        assert.equal(config.target.session_id, SESSION);
+        assert.deepEqual(config.isolation_target,
+          { work_id: "other-work", session_id: "other-session", work_title: "隔离对照" });
+      }
       assert.equal(config.message, message);
       assert.equal(Object.hasOwn(config, "chapter_title"), false);
     });

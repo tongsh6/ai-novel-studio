@@ -770,6 +770,36 @@ export function planningRestoreChecks({ resume, results, durable, restoredVisibl
   };
 }
 
+// A seeded empty work must not expose the completed run's pending deliveries or plan.
+export function planningIsolationChecks({ resume, target, durable, results, planNarratives, visible }) {
+  const record = durable?.record;
+  const body = resume?.body;
+  const pendingKeys = ["pending_adoptions", "inbox_pending_adoptions",
+    "pending_adoption_turn_results", "inbox_pending_adoption_turn_results",
+    "resolved_adoptions", "inbox_resolved_adoptions"];
+  const titles = list(results).flatMap(result => pendingArtifacts(result))
+    .flatMap(artifact => list(artifact.payload?.items)).map(item => item?.title?.trim());
+  const ax = text(visible);
+  return {
+    isolation_actual_scoped_resume: resume?.ok === true &&
+      resume.record?.body_state?.truncated === false &&
+      typeof resume.record?.request_id === "string" && resume.record.request_id.length > 0 &&
+      typeof target?.work_id === "string" && target.work_id.length > 0 &&
+      typeof target?.session_id === "string" && target.session_id.length > 0 &&
+      !!record && target.work_id !== record.work_id && target.session_id !== record.session_id &&
+      body?.work?.id === target.work_id && body?.active_session?.id === target.session_id &&
+      body?.active_session?.work_id === target.work_id,
+    isolation_empty_pending_and_inbox: pendingKeys.every(key =>
+      Array.isArray(body?.[key]) && body[key].length === 0),
+    isolation_no_original_plan_or_candidates_visible:
+      typeof target?.work_title === "string" && target.work_title.length > 0 && ax.includes(target.work_title) &&
+      titles.length >= 2 && Array.isArray(planNarratives) && planNarratives.length === 2 &&
+      [...titles, ...planNarratives].every(value => typeof value === "string" && value.trim().length > 0 &&
+        !ax.includes(value.trim())) &&
+      !["角色设定草稿", "世界设定草稿", "保存到作品档案"].some(label => ax.includes(label)),
+  };
+}
+
 export function completedDurableRun(ackBody, record) {
   if (!ackBody || !record || !ackBody.response) return false;
   return ackBody.response.run_mode === "durable" &&

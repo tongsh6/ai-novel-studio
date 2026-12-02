@@ -19,6 +19,7 @@ import {
   planningWhyChecks,
   planningOutcomeChecks,
   planningRestoreChecks,
+  planningIsolationChecks,
   fullReadOutcomeChecks,
   bodyToolNames,
   nativeCalls,
@@ -727,6 +728,29 @@ test("D4 计划重开必须恢复同一作品会话的精确原候选与真实�
     after: { at: "2026-11-01T08:00:09.000Z", provider_facts: structuredClone(provider_facts) },
     appRecords: original.appRecords, llmRecords: original.llmRecords,
   };
+  const isolation = {
+    target: { work_id: "other-work", session_id: "other-session", work_title: "隔离对照" },
+    durable: fixture.durable, results, planNarratives: fixture.planNarratives, visible: "隔离对照",
+    resume: { ok: true, record: { request_id: "resume-other", body_state: { truncated: false } },
+      body: { work: { id: "other-work" }, active_session: { id: "other-session", work_id: "other-work" },
+        pending_adoptions: [], inbox_pending_adoptions: [], pending_adoption_turn_results: [],
+        inbox_pending_adoption_turn_results: [], resolved_adoptions: [], inbox_resolved_adoptions: [] } },
+  };
+  assert.equal(Object.values(planningIsolationChecks(isolation)).every(Boolean), true);
+  for (const [check, mutate] of [
+    ["isolation_actual_scoped_resume", f => { f.resume.body.work.id = record.work_id; }],
+    ["isolation_actual_scoped_resume", f => { f.resume.body.active_session.id = record.session_id; }],
+    ["isolation_actual_scoped_resume", f => { f.target.work_id = record.work_id; }],
+    ["isolation_actual_scoped_resume", f => { f.resume.record.body_state.truncated = true; }],
+    ["isolation_empty_pending_and_inbox", f => { f.resume.body.inbox_pending_adoptions = pending; }],
+    ["isolation_empty_pending_and_inbox", f => { delete f.resume.body.pending_adoption_turn_results; }],
+    ["isolation_no_original_plan_or_candidates_visible", f => { f.visible += "\n候选2"; }],
+    ["isolation_no_original_plan_or_candidates_visible", f => { f.visible += "\n核对已有角色。"; }],
+  ]) {
+    const changed = structuredClone(isolation);
+    mutate(changed);
+    assert.equal(planningIsolationChecks(changed)[check], false, check);
+  }
   const good = planningRestoreChecks(fixture);
   assert.equal(Object.values(good).every(Boolean), true, JSON.stringify(good));
   for (const [check, mutate] of [

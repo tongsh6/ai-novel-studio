@@ -44,6 +44,7 @@ import {
   nativeStageHistoryPreserved,
   planningOutcomeChecks,
   planningRestoreChecks,
+  planningIsolationChecks,
   requestBodiesOf,
 } from "./lib/native_ui/authoring_scenario_evidence.mjs";
 import { planningProtocolEvidence } from "./lib/native_ui/authoring_planning_evidence.mjs";
@@ -362,14 +363,26 @@ export function verifyPlanning(dir) {
   const planNarratives = run.wire.filter(entry => entry.direction === "received" &&
     entry.event === "agent_event" && entry.body?.run_ref === run.runId &&
     ["plan_drafted", "plan_revised"].includes(entry.body.event_type));
-  const restoration = planningRestoreChecks({
-    resume: restored, results: run.results, durable: run.history,
-    restoredVisible: authoringVisibleText(dir, "04-restored"),
-    planNarratives: [...new Map(planNarratives.map(entry => [entry.body.event_id, entry.body.payload?.author_narrative])).values()],
-    before: beforeRestore, after: afterRestore,
-    appRecords: run.evidence.appRecords, llmRecords: run.evidence.llmRecords,
-  });
-  const checks = { ...outcome.checks, ...protocol.checks, ...run.calls.checks, ...restoration };
+  const narratives = [...new Map(planNarratives.map(entry => [entry.body.event_id, entry.body.payload?.author_narrative])).values()];
+  const restorationInput = { results: run.results, durable: run.history, planNarratives: narratives,
+    appRecords: run.evidence.appRecords, llmRecords: run.evidence.llmRecords };
+  const restoration = planningRestoreChecks({ ...restorationInput,
+    resume: restored, restoredVisible: authoringVisibleText(dir, "04-restored"),
+    before: beforeRestore, after: afterRestore });
+  const afterIsolation = readCheckpoint(dir, "after-isolation");
+  const afterReturn = readCheckpoint(dir, "after-return");
+  const isolationTarget = readConfig(dir).isolation_target;
+  const isolation = planningIsolationChecks({ ...restorationInput, target: isolationTarget,
+    resume: resumeCapture(run.evidence.wire, { workId: isolationTarget?.work_id,
+      from: afterRestore.at, to: afterIsolation.at }),
+    visible: authoringVisibleText(dir, "05-isolated-work") });
+  const returned = planningRestoreChecks({ ...restorationInput,
+    resume: resumeCapture(run.evidence.wire, { workId: run.workId,
+      from: afterIsolation.at, to: afterReturn.at }),
+    restoredVisible: authoringVisibleText(dir, "06-returned"),
+    before: afterRestore, after: afterReturn });
+  const checks = { ...outcome.checks, ...protocol.checks, ...run.calls.checks, ...restoration, ...isolation,
+    ...Object.fromEntries(Object.entries(returned).map(([key, value]) => [`return_${key}`, value])) };
   const gap = nativeCallFailureSummary(run.calls);
   const measured = {
     parent_turn_id: run.facts.turnId,

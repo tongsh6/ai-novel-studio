@@ -647,8 +647,18 @@ export class NativeScenarioHarness {
       );
       if (!trigger) throw new Error("work_menu_trigger_not_found");
       const before = frontmost();
-      clickAt(this.APP, trigger.frame[0] + trigger.frame[2] / 2, trigger.frame[1] + trigger.frame[3] / 2);
-      const clickResult = { ok: true, method: "cgevent", label: `${label}:menu-open:${attempt}` };
+      // Radix dropdown triggers open on ArrowDown as well as pointer input.
+      // The keyboard route binds focus to the actual accessible work selector.
+      let clickResult;
+      if (attempt === 1) {
+        const expectedFocus = { role: trigger.role, path: trigger.path };
+        this.ensureInput().focus(trigger.path, expectedFocus);
+        clickResult = { ...pressKey(this.APP, "down", { focusRequired: true, expectedFocus }),
+          method: "keyboard", label: `${label}:menu-open:${attempt}` };
+      } else {
+        clickResult = { ...clickAt(this.APP, trigger.frame[0] + trigger.frame[2] / 2, trigger.frame[1] + trigger.frame[3] / 2),
+          method: "cgevent", label: `${label}:menu-open:${attempt}` };
+      }
       this.log.push({
         op: "work_menu_open",
         attempt,
