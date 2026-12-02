@@ -705,9 +705,6 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
   defp plan_step_targets("plot_outline_with_context_v1"),
     do: ["context_assemble", "plot_outline"]
 
-  defp plan_step_targets("character_evolution_with_context_v1"),
-    do: ["context_assemble", "character_evolution"]
-
   # CP4（ADR-0025 决策 2 计划按需）：判断①判"复杂"时的跨能力真计划——
   # 能力目录为可选目标集，步序由模型按作者请求的实际阶段制定。
   # CP5b：计划内检索步（探索目录同源；执行为内联只读 0 调用）。
@@ -973,13 +970,6 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
     """
   end
 
-  defp step_catalog("character_evolution_with_context_v1") do
-    """
-    - context_assemble | explore | 读取角色演化上下文
-    - character_evolution | act | 生成角色演化记忆草稿
-    """
-  end
-
   defp step_catalog("ledger_reconciliation_v1") do
     """
     - ledger_reconcile | act | 机械执行全书审读并物化审读报告（对照设计与五条脉络；规则判定由系统机械完成，不得改写设定或正文）
@@ -997,7 +987,6 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
     do: ["context_assemble"]
 
   defp internal_observation_steps("plot_outline_with_context_v1"), do: ["context_assemble"]
-  defp internal_observation_steps("character_evolution_with_context_v1"), do: ["context_assemble"]
   defp internal_observation_steps(_profile_ref), do: []
 
   # P1 可达性：真实模型常把 arguments 只写成 {"plan":{...}}，漏掉另三个顶层必填字段。

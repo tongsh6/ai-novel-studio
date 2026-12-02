@@ -90,8 +90,6 @@ defmodule NovelApplication.JudgmentPlanCompletionTest do
   for {flow, tool, type} <- [
         {NovelApplication.AgentRunFlows.CharacterDesignWithContext, "character_design",
          :character_seed},
-        {NovelApplication.AgentRunFlows.CharacterEvolutionWithContext, "character_evolution",
-         :character_evolution_seed},
         {NovelApplication.AgentRunFlows.PlotOutlineWithContext, "plot_outline", :outline_draft},
         {NovelApplication.AgentRunFlows.ProseDraftingWithQuality, "prose_writing",
          :prose_fragment}
@@ -133,10 +131,19 @@ defmodule NovelApplication.JudgmentPlanCompletionTest do
     end
   end
 
-  test "主 Agent 的世界设定计划只能由已提交的当前精确交付收束" do
-    planned = Map.put(step("p1", "world_building"), :artifact_type, :world_setting)
+  for {tool, type} <- [
+        {"world_building", :world_setting},
+        {"character_evolution", :character_evolution_seed}
+      ] do
+    test "主 Agent 的 #{tool} 计划只能由已提交的当前精确交付收束" do
+      assert_native_delivery(unquote(tool), unquote(type))
+    end
+  end
+
+  defp assert_native_delivery(tool, type) do
+    planned = Map.put(step("p1", tool), :artifact_type, type)
     run = %{run([planned]) | profile_ref: "judgment_loop_v1"}
-    delivered = result(%{tool: "world_building", type: :world_setting})
+    delivered = result(%{tool: tool, type: type})
     [receipt] = observe(run, "p1", "runtime-1", delivered)
 
     assert AgentObservationAssembler.completion_evidence(run, %{observations: [receipt]}) ==

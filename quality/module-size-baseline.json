@@ -81,13 +81,6 @@
       "kind": "prod",
       "class": "watched"
     },
-    "apps/novel_application/lib/novel_application/agent_run_flows/character_evolution_with_context.ex": {
-      "lines": 835,
-      "max_lines": 835,
-      "scope": "novel_application",
-      "kind": "prod",
-      "class": "watched"
-    },
     "apps/novel_application/lib/novel_application/agent_run_flows/fact_inventory.ex": {
       "lines": 644,
       "max_lines": 644,

@@ -740,21 +740,6 @@ defmodule NovelAgent.Provider.Stub do
     }
   end
 
-  defp agent_plan_draft_response_for_profile("character_evolution_with_context_v1") do
-    %{
-      reasoning: "先读取角色演化上下文，再基于该上下文生成角色演化记忆草稿。",
-      steps: [
-        plan_step("context_assemble", "explore", "先读取角色演化上下文。", [
-          "character_evolution_context_observation_created"
-        ]),
-        plan_step("character_evolution", "act", "基于已读取的角色上下文生成角色演化记忆草稿。", [
-          "tentative_character_evolution_seed_created"
-        ])
-      ],
-      reason_codes: ["agent_plan_drafted", "character_evolution_plan_drafted"]
-    }
-  end
-
   defp agent_plan_draft_response_for_profile("ledger_reconciliation_v1") do
     %{
       reasoning: "机械执行一次全书审读并物化审读报告；规则判定由系统完成，不改设定或正文。",

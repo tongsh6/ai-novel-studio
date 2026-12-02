@@ -17,7 +17,6 @@ defmodule NovelApplication.DialoguePlanningService do
   alias NovelApplication.AgentRunFlows.AuthoringSession
   alias NovelApplication.AgentRunFlows.ChapterMissionStep
   alias NovelApplication.AgentRunFlows.CharacterDesignWithContext
-  alias NovelApplication.AgentRunFlows.CharacterEvolutionWithContext
   alias NovelApplication.AgentRunFlows.FactInventory
   alias NovelApplication.AgentRunFlows.JudgmentPlan
   alias NovelApplication.AgentRunFlows.LedgerReconciliation
@@ -69,8 +68,6 @@ defmodule NovelApplication.DialoguePlanningService do
   @plot_outline_allowed_tools ["plot_outline"]
   @judgment_plan_profile_ref JudgmentPlan.profile_ref()
   @plot_outline_profile_ref PlotOutlineWithContext.profile_ref()
-  @character_evolution_allowed_tools ["character_evolution"]
-  @character_evolution_profile_ref CharacterEvolutionWithContext.profile_ref()
   @revision_allowed_tools ["prose_writing"]
   @ledger_reconciliation_profile_ref LedgerReconciliation.profile_ref()
   @ledger_reconciliation_allowed_tools ["ledger_reconcile"]
@@ -148,7 +145,6 @@ defmodule NovelApplication.DialoguePlanningService do
           | :character_design_with_context
           | :prose_drafting_with_quality
           | :plot_outline_with_context
-          | :character_evolution_with_context
           | :tool_confirmation
           | :ledger_reconciliation
           | :fact_inventory
@@ -248,35 +244,6 @@ defmodule NovelApplication.DialoguePlanningService do
         plan_step("confirm_outline_goal", :explore, "由 goal_satisfied 或 awaiting_author 裁决收束", [
           "turn_result_emitted"
         ])
-      ]
-    })
-  end
-
-  defp agent_run_agent_plan(run_id, :character_evolution_with_context) do
-    AgentPlan.new(%{
-      plan_id: "ap_#{run_id}",
-      run_ref: run_id,
-      version: 1,
-      goal_version: 1,
-      steps: [
-        plan_step(
-          "assemble_character_evolution_context",
-          :explore,
-          "planner 可按观察读取角色演化上下文",
-          ["dialogue_context_attached"]
-        ),
-        plan_step(
-          "plan_gate_and_generate_character_evolution",
-          :act,
-          "planner 可选择 character_evolution，并重新经过 Orchestrator 后生成草稿",
-          ["character_evolution_micro_plan_exists", "allow_tool_decision_exists"]
-        ),
-        plan_step(
-          "confirm_character_evolution_goal",
-          :explore,
-          "由 goal_satisfied 或 awaiting_author 裁决收束",
-          ["turn_result_emitted"]
-        )
       ]
     })
   end
@@ -2574,29 +2541,6 @@ defmodule NovelApplication.DialoguePlanningService do
   end
 
   defp agent_next_step_planner(
-         :character_evolution_with_context,
-         _text,
-         context,
-         context_fetcher,
-         provider_execution,
-         input
-       ) do
-    CharacterEvolutionWithContext.next_step_planner(%{
-      author_input: Map.take(input, [:text, :interaction_store]),
-      trace_persister: map_get(input, :trace_persister),
-      context: context,
-      context_fetcher:
-        context_fetcher_or_default(map_get(input, :context_fetcher) || context_fetcher),
-      provider_execution: provider_execution,
-      planner_provider_execution: map_get(input, :planner_provider_execution),
-      chapter_prose_reader: map_get(input, :chapter_prose_reader),
-      chapter_summary_reader: map_get(input, :chapter_summary_reader),
-      character_reader: map_get(input, :character_reader),
-      assumption_reader: map_get(input, :assumption_reader)
-    })
-  end
-
-  defp agent_next_step_planner(
          :tool_confirmation,
          _text,
          _context,
@@ -2664,7 +2608,6 @@ defmodule NovelApplication.DialoguePlanningService do
   defp profile_ref(:prose_drafting_with_quality), do: @prose_profile_ref
   defp profile_ref(:judgment_plan), do: @judgment_plan_profile_ref
   defp profile_ref(:plot_outline_with_context), do: @plot_outline_profile_ref
-  defp profile_ref(:character_evolution_with_context), do: @character_evolution_profile_ref
   defp profile_ref(:tool_confirmation), do: @tool_confirmation_profile_ref
   defp profile_ref(:ledger_reconciliation), do: @ledger_reconciliation_profile_ref
   defp profile_ref(:fact_inventory), do: @fact_inventory_profile_ref
@@ -2678,7 +2621,6 @@ defmodule NovelApplication.DialoguePlanningService do
       ~w(character_roster character_design character_evolution plot_outline world_building prose_writing)
 
   defp allowed_tools(:plot_outline_with_context), do: @plot_outline_allowed_tools
-  defp allowed_tools(:character_evolution_with_context), do: @character_evolution_allowed_tools
   defp allowed_tools(:tool_confirmation), do: ToolConfirmationRun.allowed_tools()
   defp allowed_tools(:ledger_reconciliation), do: @ledger_reconciliation_allowed_tools
   defp allowed_tools(:fact_inventory), do: @fact_inventory_allowed_tools
