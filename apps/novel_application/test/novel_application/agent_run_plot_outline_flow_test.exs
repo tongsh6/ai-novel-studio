@@ -12,6 +12,117 @@ defmodule NovelApplication.AgentRunPlotOutlineFlowTest do
 
   @work "work-agent-outline-flow"
 
+  for outcome <- [:cancelled, :commit_failed] do
+    test "planning mission delivery is atomic with the run (#{outcome})" do
+      assert_planning_mission_transaction!(unquote(outcome))
+    end
+  end
+
+  defp assert_planning_mission_transaction!(outcome) do
+    alias NovelPersistence.PlanningMissionRepo
+    alias NovelPersistence.Repo
+    alias NovelPersistence.Schemas.{Chapter, Volume, Work}
+
+    parent = self()
+    work = Repo.insert!(%Work{title: "规划使命事务边界"})
+    volume = Repo.insert!(%Volume{work_id: work.id, seq: 1, title: "第一卷"})
+
+    Repo.insert!(%Chapter{
+      work_id: work.id,
+      volume_id: volume.id,
+      seq: 1,
+      title: "海港",
+      summary: "东门会合"
+    })
+
+    {:ok, session} = NovelPersistence.WorkSessionRepo.ensure_active_for_work(work.id)
+
+    provider = %Execution{
+      result_fn: fn request ->
+        if planning_mission_prompt?(request) do
+          send(parent, {:planning_mission_in_flight, self()})
+
+          if outcome == :cancelled do
+            receive do
+              :release_planning_mission -> :ok
+            after
+              5_000 -> flunk("test did not release planning mission")
+            end
+          end
+
+          {:ok,
+           TestAgenticLoopFixtures.judgment_response(
+             "",
+             TestAgenticLoopFixtures.native_tool_calls("planning_mission", %{
+               author_reasoning: "我先核对待写章节。",
+               statement: "安排东门会合。",
+               must_advance: [%{text: "承接东门会合", basis_ref: "plan:1:summary"}],
+               must_avoid: [],
+               confidence: 0.9
+             }),
+             TestAgenticLoopFixtures.unique_provider_call_id("pc-planning-transaction")
+           )}
+        else
+          send(parent, :unexpected_outline_writer)
+          {:error, %{type: :provider_error, message: "must not generate outline"}}
+        end
+      end
+    }
+
+    planned =
+      DialoguePlanningService.run_spec_for_profile(
+        :plot_outline_with_context,
+        %{
+          text: "继续规划后续章节。",
+          work_id: work.id,
+          workspace_id: work.id,
+          session_id: session.id,
+          turn_id: "turn-planning-transaction",
+          context_fetcher: NovelPersistence.WorkspaceContext.context_fetcher_with_query(),
+          interaction_store: &NovelPersistence.InteractionLifecycle.call/2,
+          ledger_reader: fn _ -> [] end,
+          character_reader: fn _ -> [] end,
+          written_progress_reader: fn _ -> nil end,
+          planning_mission_writer: fn work_id, mission ->
+            result = PlanningMissionRepo.put_tentative(work_id, mission)
+            send(parent, {:planning_write_attempt, result})
+            if outcome == :commit_failed, do: {:error, :injected_commit_failure}, else: result
+          end
+        },
+        nil,
+        provider
+      )
+
+    assert {:ok, run_id} =
+             AgentRunService.start_bounded(
+               NovelApplication.TestAgentEventRelay.observe(planned.run_attrs, fn event ->
+                 send(parent, {:agent_event, event.event_type, event})
+               end),
+               interaction_input: planned.interaction_input,
+               interaction_store: planned.interaction_store,
+               next_step_planner: planned.next_step_planner
+             )
+
+    NovelApplication.TestAgentRunCleanup.register_run(run_id)
+    assert_receive {:planning_mission_in_flight, worker}, 5_000
+
+    if outcome == :cancelled do
+      assert :ok = AgentRunService.cancel(run_id)
+      send(worker, :release_planning_mission)
+      NovelApplication.TestAgentEventRelay.collect_agent_events_until(:run_cancelled, 5_000)
+      refute_received {:planning_write_attempt, _}
+    else
+      NovelApplication.TestAgentEventRelay.collect_agent_events_until(:run_failed, 5_000)
+      assert_received {:planning_write_attempt, {:ok, :stored, _}}
+    end
+
+    assert {:ok, state} = AgentRunService.state(run_id)
+    assert state.run.status == if(outcome == :cancelled, do: :cancelled, else: :failed)
+    assert PlanningMissionRepo.get_mission(work.id) == nil
+    refute_received :unexpected_outline_writer
+    assert state.run.pending_artifact_refs == []
+  end
+
   test "规划使命生成后真实待写章材料变化，大纲同样在实际 Writer 前等待作者" do
     alias NovelPersistence.Repo
     alias NovelPersistence.Schemas.{Chapter, Volume, Work}

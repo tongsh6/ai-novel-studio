@@ -9,6 +9,7 @@ defmodule NovelApplication.AgentRunFlows.PlotOutlineWithContext do
   alias NovelApplication.AgenticNextStepPlanner
   alias NovelApplication.AgentObservationAssembler
   alias NovelApplication.AgentRunFlows.AuthoringSession
+  alias NovelApplication.AgentRunFlows.ChapterMissionStep
   alias NovelApplication.AgentRunFlows.TurnBinding
   alias NovelApplication.ChapterMissionQualification
   alias NovelApplication.ChapterMissionService
@@ -302,7 +303,7 @@ defmodule NovelApplication.AgentRunFlows.PlotOutlineWithContext do
     turn_id = "#{run.parent_turn_ref}:agent:#{sequence}"
 
     # WR01c：作者已定版（CONFIRMED/AUTHOR_EDITED）直接用，不再调模型（0 调用，I-M6）。
-    case author_planning_mission(spec, run) do
+    case ChapterMissionStep.author_planning_mission(spec, run) do
       %ChapterMission{} = mission ->
         planning_mission_author_success(run, sequence, turn_id, mission)
 
@@ -313,7 +314,7 @@ defmodule NovelApplication.AgentRunFlows.PlotOutlineWithContext do
 
   defp derive_planning_mission(run, sequence, spec, snapshot, turn_id) do
     context = context_for_run(spec, run, turn_id)
-    inputs = planning_mission_inputs(run, spec, context)
+    inputs = ChapterMissionStep.planning_inputs(run, spec, context)
 
     provider_execution =
       (Map.get(spec, :planner_provider_execution) || Map.get(spec, :provider_execution) ||
@@ -331,7 +332,7 @@ defmodule NovelApplication.AgentRunFlows.PlotOutlineWithContext do
            kind: :planning
          ) do
       {:ok, mission, meta} ->
-        persisted = persist_tentative_planning_mission(spec, run, mission)
+        write = ChapterMissionStep.tentative_planning_mission_write(spec, run, mission)
 
         planning_mission_success(
           run,
@@ -341,7 +342,7 @@ defmodule NovelApplication.AgentRunFlows.PlotOutlineWithContext do
           mission,
           meta,
           snapshot,
-          persisted
+          write
         )
         |> AuthoringSession.inherit_result(meta)
 
@@ -349,34 +350,6 @@ defmodule NovelApplication.AgentRunFlows.PlotOutlineWithContext do
         planning_mission_failure(run, sequence, turn_id, inputs, reason, meta)
         |> AuthoringSession.inherit_result(meta)
     end
-  end
-
-  # WR01c：作者版读端口（works.planning_direction["planning_mission"]，测试可注入）。
-  defp author_planning_mission(spec, run, read \\ &safe_read/3) do
-    reader =
-      Map.get(spec, :planning_mission_reader) ||
-        NovelApplication.persistence_planning_mission_reader()
-
-    mission = read.(reader, run.work_id || run.workspace_id, nil) |> ChapterMission.from_map()
-    if ChapterMission.author_version?(mission), do: mission
-  end
-
-  # WR01c：推理成功即落暂定（作者版在场时 repo 端保持不覆盖，I-M6）。
-  defp persist_tentative_planning_mission(spec, run, %ChapterMission{} = mission) do
-    writer =
-      Map.get(spec, :planning_mission_writer) ||
-        NovelApplication.persistence_planning_mission_writer()
-
-    if is_function(writer, 2) do
-      case writer.(run.work_id || run.workspace_id, ChapterMission.persisted_map(mission)) do
-        {:ok, outcome, _mission} -> to_string(outcome)
-        {:error, reason} -> "failed:#{inspect(reason)}"
-      end
-    else
-      "skipped"
-    end
-  rescue
-    error -> "failed:#{inspect(error)}"
   end
 
   defp planning_mission_author_success(run, sequence, turn_id, mission) do
@@ -425,63 +398,6 @@ defmodule NovelApplication.AgentRunFlows.PlotOutlineWithContext do
      }}
   end
 
-  defp planning_mission_inputs(run, spec, context, sources \\ nil) do
-    work_id = run.work_id || run.workspace_id
-
-    read_progress =
-      if is_nil(sources), do: &safe_read/3, else: &ChapterMissionQualification.read_current/3
-
-    sources =
-      sources ||
-        ContextAssembler.creative_list_sources(work_id, "plot_outline", reader_deps(spec))
-
-    ChapterMissionInputs.build(%{
-      mode: :planning,
-      chapter: nil,
-      planned_chapters: planned_unwritten_chapters(context),
-      entries: ContextAssembler.list_source_rows(sources[:progress_state]),
-      written_progress:
-        read_progress.(
-          Map.get(spec, :written_progress_reader) ||
-            NovelApplication.persistence_written_progress_reader(),
-          work_id,
-          nil
-        ),
-      work_snapshot: context_work_snapshot(context),
-      written_chapters: written_chapter_count(context),
-      roster: ContextAssembler.list_source_rows(sources[:character_roster]),
-      source_coverage: ContextAssembler.list_source_coverage(sources)
-    })
-  end
-
-  defp planned_unwritten_chapters(%DialogueContext{structured_chapters: chapters})
-       when is_list(chapters),
-       do: Enum.reject(chapters, &(Map.get(&1, :has_prose) == true))
-
-  defp planned_unwritten_chapters(_context), do: []
-
-  defp context_work_snapshot(%DialogueContext{current_work_snapshot: %{} = snapshot}),
-    do: snapshot
-
-  defp context_work_snapshot(_context), do: %{}
-
-  defp written_chapter_count(%DialogueContext{structured_chapters: chapters})
-       when is_list(chapters),
-       do: Enum.count(chapters, &(Map.get(&1, :has_prose) == true))
-
-  defp written_chapter_count(_context), do: 0
-
-  defp safe_read(reader, work_id, default) when is_function(reader, 1) and is_binary(work_id) do
-    case reader.(work_id) do
-      nil -> default
-      value -> value
-    end
-  rescue
-    _error -> default
-  end
-
-  defp safe_read(_reader, _work_id, default), do: default
-
   defp planning_mission_success(
          run,
          sequence,
@@ -490,7 +406,7 @@ defmodule NovelApplication.AgentRunFlows.PlotOutlineWithContext do
          mission,
          meta,
          snapshot,
-         persisted
+         write
        ) do
     mission_ref = ChapterMission.ref(mission) || "mission:#{turn_id}"
 
@@ -502,10 +418,7 @@ defmodule NovelApplication.AgentRunFlows.PlotOutlineWithContext do
       input_ref_count: MapSet.size(ChapterMissionInputs.refs(inputs))
     }
 
-    LogEmit.emit(
-      :planning_mission,
-      :derived,
-      :done,
+    log_attrs =
       Map.merge(counts, %{
         turn_id: turn_id,
         run_id: run.run_id,
@@ -513,10 +426,8 @@ defmodule NovelApplication.AgentRunFlows.PlotOutlineWithContext do
         source: "model",
         provider_call_ref: meta.provider_call_ref,
         provider_call_count: meta.provider_call_count,
-        narrative_bound: true,
-        persisted: persisted
+        narrative_bound: true
       })
-    )
 
     emit_stage(
       snapshot,
@@ -552,6 +463,7 @@ defmodule NovelApplication.AgentRunFlows.PlotOutlineWithContext do
        step: planning_mission_step(run, sequence, "规划前推理：推导本轮规划使命"),
        observations: [observation],
        stage_state: %{planning_mission: ChapterMission.to_map(mission)},
+       mission_write: Map.put(write, :log_attrs, log_attrs),
        provider_call_count: meta.provider_call_count,
        progress_signature: "#{run.run_id}:planning_mission:#{turn_id}"
      }}
@@ -706,11 +618,15 @@ defmodule NovelApplication.AgentRunFlows.PlotOutlineWithContext do
       provider_execution: provider_execution(spec, snapshot),
       planning_mission: Map.get(stage_state(snapshot), :planning_mission),
       mission_inputs_reader: fn _identity, sources ->
-        {author_planning_mission(spec, run, &ChapterMissionQualification.read_current/3),
+        {ChapterMissionStep.author_planning_mission(
+           spec,
+           run,
+           &ChapterMissionQualification.read_current/3
+         ),
          fn ->
            ChapterMissionQualification.require_current_context!(execution_context)
 
-           planning_mission_inputs(
+           ChapterMissionStep.planning_inputs(
              run,
              spec,
              execution_context,

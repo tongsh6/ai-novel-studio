@@ -6,10 +6,18 @@ defmodule ScenarioInvariants.MainChain do
 
   alias NovelApplication.AgentRunService
   alias NovelApplication.DialoguePlanningService
+  alias NovelPersistence.PlanningMissionRepo
 
   @timeout_ms 120_000
 
   def run(input, provider_execution) do
+    # These scenarios create real isolated works. The accepted mission belongs
+    # to the same run transaction, so use the real work-level read/write ports.
+    input =
+      input
+      |> Map.put_new(:planning_mission_reader, &PlanningMissionRepo.get_mission/1)
+      |> Map.put_new(:planning_mission_writer, &PlanningMissionRepo.put_tentative/2)
+
     with {:ok, spec} <-
            DialoguePlanningService.plan_agent_run(
              input,

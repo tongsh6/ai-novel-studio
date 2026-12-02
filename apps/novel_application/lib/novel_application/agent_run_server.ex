@@ -1194,7 +1194,7 @@ defmodule NovelApplication.AgentRunServer do
            result[:decision_trace],
            prepare,
            baseline,
-           if(no_progress_stopped?, do: nil, else: result[:chapter_mission_write]),
+           if(no_progress_stopped?, do: nil, else: result[:mission_write]),
            if(no_progress_stopped?, do: nil, else: result[:quality_revision_guard])
          ) do
       {:ok, committed} ->

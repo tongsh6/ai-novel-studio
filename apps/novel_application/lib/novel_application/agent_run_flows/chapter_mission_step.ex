@@ -107,6 +107,36 @@ defmodule NovelApplication.AgentRunFlows.ChapterMissionStep do
 
   def author_mission(_chapter), do: nil
 
+  @doc "Read the current work-level author-approved planning mission."
+  def author_planning_mission(spec, run, read \\ &safe_read/3) do
+    reader =
+      reader_dep(
+        spec,
+        :planning_mission_reader,
+        &NovelApplication.persistence_planning_mission_reader/0
+      )
+
+    mission = read.(reader, run.work_id || run.workspace_id, nil) |> ChapterMission.from_map()
+    if ChapterMission.author_version?(mission), do: mission
+  end
+
+  @doc "Stage the planning mission for the existing run result transaction, never write in a step worker."
+  def tentative_planning_mission_write(spec, run, %ChapterMission{} = mission) do
+    writer =
+      reader_dep(
+        spec,
+        :planning_mission_writer,
+        &NovelApplication.persistence_planning_mission_writer/0
+      )
+
+    %{
+      work_id: run.work_id || run.workspace_id,
+      mission: ChapterMission.persisted_map(mission),
+      writer: writer,
+      kind: :planning
+    }
+  end
+
   def tentative_mission_write(spec, run, %{id: chapter_id}, %ChapterMission{} = mission)
       when is_binary(chapter_id) and chapter_id != "" do
     if NovelDomain.AgentRun.author_draft_chapter_ref(run) == "chapter:#{chapter_id}" do
@@ -118,7 +148,12 @@ defmodule NovelApplication.AgentRunFlows.ChapterMissionStep do
         )
 
       if is_function(writer, 3) do
-        %{chapter_id: chapter_id, mission: ChapterMission.persisted_map(mission), writer: writer}
+        %{
+          chapter_id: chapter_id,
+          mission: ChapterMission.persisted_map(mission),
+          writer: writer,
+          kind: :prose
+        }
       end
     end
   end
@@ -127,6 +162,24 @@ defmodule NovelApplication.AgentRunFlows.ChapterMissionStep do
 
   @doc false
   def commit_mission_write(_run, nil), do: {:ok, nil}
+
+  def commit_mission_write(run, %{
+        kind: :planning,
+        work_id: work_id,
+        mission: mission,
+        writer: writer
+      })
+      when is_function(writer, 2) do
+    if (run.work_id || run.workspace_id) == work_id do
+      case writer.(work_id, mission) do
+        {:ok, outcome, _mission} -> {:ok, outcome}
+        {:error, reason} -> {:error, reason}
+        _ -> {:error, :invalid_mission_write_result}
+      end
+    else
+      {:error, :planning_mission_work_mismatch}
+    end
+  end
 
   def commit_mission_write(run, %{chapter_id: id, mission: mission, writer: writer}) do
     if NovelDomain.AgentRun.author_draft_chapter_ref(run) == "chapter:#{id}" do
@@ -140,12 +193,14 @@ defmodule NovelApplication.AgentRunFlows.ChapterMissionStep do
     end
   end
 
+  def commit_mission_write(_run, _write), do: {:error, :invalid_mission_write}
+
   @doc false
   def log_committed_mission(nil, nil), do: :ok
 
-  def log_committed_mission(%{log_attrs: attrs}, outcome) do
+  def log_committed_mission(%{log_attrs: attrs, kind: kind}, outcome) do
     LogEmit.emit(
-      :chapter_mission,
+      if(kind == :planning, do: :planning_mission, else: :chapter_mission),
       :derived,
       :done,
       Map.put(attrs, :persisted, to_string(outcome))
@@ -200,15 +255,36 @@ defmodule NovelApplication.AgentRunFlows.ChapterMissionStep do
   end
 
   def mission_inputs(run, spec, context, chapter, sources \\ nil) do
-    work_id = run.work_id
+    build_inputs(run, spec, context, %{chapter: chapter}, sources, "prose_writing")
+  end
+
+  def planning_inputs(run, spec, context, sources \\ nil) do
+    planned =
+      Enum.reject(
+        List.wrap(context && context.structured_chapters),
+        &(Map.get(&1, :has_prose) == true)
+      )
+
+    build_inputs(
+      run,
+      spec,
+      context,
+      %{mode: :planning, planned_chapters: planned},
+      sources,
+      "plot_outline"
+    )
+  end
+
+  defp build_inputs(run, spec, context, attrs, sources, capability) do
+    work_id = run.work_id || run.workspace_id
 
     read_progress =
       if is_nil(sources), do: &safe_read/3, else: &ChapterMissionQualification.read_current/3
 
-    sources = sources || mission_sources(work_id, spec)
+    sources = sources || mission_sources(work_id, spec, capability)
 
-    ChapterMissionInputs.build(%{
-      chapter: chapter,
+    attrs
+    |> Map.merge(%{
       entries: ContextAssembler.list_source_rows(sources[:progress_state]),
       written_progress:
         read_progress.(
@@ -225,10 +301,11 @@ defmodule NovelApplication.AgentRunFlows.ChapterMissionStep do
       roster: ContextAssembler.list_source_rows(sources[:character_roster]),
       source_coverage: ContextAssembler.list_source_coverage(sources)
     })
+    |> ChapterMissionInputs.build()
   end
 
-  defp mission_sources(work_id, spec) do
-    ContextAssembler.creative_list_sources(work_id, "prose_writing", %{
+  defp mission_sources(work_id, spec, capability \\ "prose_writing") do
+    ContextAssembler.creative_list_sources(work_id, capability, %{
       character_reader:
         reader_dep(spec, :character_reader, &NovelApplication.persistence_character_reader/0),
       ledger_reader:
@@ -314,7 +391,7 @@ defmodule NovelApplication.AgentRunFlows.ChapterMissionStep do
        step: mission_step(run, sequence, "写前推理：推导本章使命"),
        observations: [mission_observation(run, sequence, turn_id, mission_ref, counts)],
        stage_state: %{chapter_mission: ChapterMission.to_map(mission)},
-       chapter_mission_write: write,
+       mission_write: write,
        provider_call_count: meta.provider_call_count,
        progress_signature: "#{run.run_id}:chapter_mission:#{turn_id}"
      }}

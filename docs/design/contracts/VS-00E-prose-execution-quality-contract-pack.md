@@ -450,7 +450,7 @@ I-M1（依据 ⊆ 材料，越界机器丢弃）/ I-M3（按 §16.2 同一原文
   `confirm|rewrite|discard_planning_mission`（work 级，payload 无 ref，ADR-0024 S9）。
 - flow：`plot_outline_with_context` 规划推理步先查作者版（`planning_mission_reader`）——
   CONFIRMED/AUTHOR_EDITED 直接用（**0 调用**，日志 `source=author`，prompt 渲染带
-  「（作者已定）」后缀）；模型推导成功即落暂定（`planning_mission_writer`，日志 `persisted=`）。
+  「（作者已定）」后缀）；模型推导成功且当前运行接受该结果后，沿既有 AgentRun 结果提交事务落暂定（`planning_mission_writer`，提交后日志 `persisted=`）。与章使命共用事务 owner；取消、目标换代迟到结果或提交失败不写入/不遗留暂定使命，不能继续派发大纲。模型推导成功本身不代表已持久化。
 - 投影：`get_toc` 顶层 `planning_direction`（档案「大纲与结构」顶部裁决块，43 §5.0.4）；
   `archive_read` profile facet 增「当前规划使命」行（探索面同步律）。
 - 场景：`wr01c-planning-mission-decision`（规划 run 落暂定 → 档案块裁决 → 改写后再规划
