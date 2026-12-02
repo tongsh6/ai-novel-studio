@@ -6,7 +6,7 @@
 // - author_action 的 ACK 只按同 join_ref/request_ref/topic 的唯一 phx_reply 绑定。
 // - 修订 child 的两次原生调用按 canonical assistant 顺序定位；第二请求必须严格
 //   继承第一请求并只追加 assistant+tool(native result)，不允许伪 user 纠错。
-// - artifact 字节只与 child 最后合法响应的同 item_id 字段逐字比较。
+// - artifact 字节由当前授权原文与最后合法 native patch 独立重组验证。
 import { wireTerminal } from "./live_run_wait.mjs";
 import { scanAuthorVisibleTexts } from "../author_visible/leak_scan.mjs";
 import { isDeepStrictEqual } from "node:util";
@@ -49,7 +49,6 @@ function stringLength(value) {
   return typeof value === "string" ? value.length : null;
 }
 
-export const REVISION_PROFILE = "prose_revision_from_findings_v1";
 export const SOURCE_PROFILE = "judgment_loop_v1";
 export const REVISION_CHAPTER_TITLE = "第02章：矿区追击战";
 export const REVISION_BUTTON = "局部修订所选问题";
@@ -383,7 +382,7 @@ function exchangeShape(calls, validationBlocks, bound, expected, transportErrors
   return allTrue(
     calls.length === total,
     validationBlocks.length === total,
-    calls.slice(0, expected).every((call) => call.name === "submit_tentative_artifact"),
+    calls.slice(0, expected).every((call) => call.name === "revise_pending_artifact"),
     !reviewed || calls[expected]?.name === "report_quality_findings",
     new Set(calls.map((call) => call.pcall)).size === total,
     new Set(calls.map((call) => call.prun)).size === total,
@@ -397,7 +396,7 @@ function rejectedResponse(call, argumentsValue, validation, expectedArguments) {
   return allTrue(
     sameJson(argumentsValue, expectedArguments),
     validation?.status === "failed",
-    validation?.reason_code === "provider_response_invalid",
+    validation?.reason_code === "capability_not_available",
     validation?.call_id === call.call_id,
   );
 }
@@ -474,11 +473,11 @@ function appendedValidationMatches(toolFact, failedPayload, first, expectedId, f
     get(result?.payload, "type") === "validation_result",
     get(result?.payload, "call_id") === first.call_id,
     get(result?.payload, "status") === "failed",
-    get(result?.payload, "reason_code") === "provider_response_invalid",
+    get(result?.payload, "reason_code") === "capability_not_available",
     get(failedPayload, "type") === "validation_result",
     get(failedPayload, "call_id") === first.call_id,
     get(failedPayload, "status") === "failed",
-    get(failedPayload, "reason_code") === "provider_response_invalid",
+    get(failedPayload, "reason_code") === "capability_not_available",
   );
 }
 
@@ -500,13 +499,12 @@ function appendedNativeResult(appendedFacts, first, firstResponseCall, format) {
 
 function requestCarries(scope, originalBody, findingInstruction) {
   const operation = scope?.scopeContent?.operation;
-  if (typeof operation?.context_text !== "string" || typeof operation.revision !== "string") {
-    return false;
-  }
+  const grant = operation?.quality_revision;
   return allTrue(
     nonBlank(originalBody),
-    operation.context_text.includes(originalBody),
-    !nonBlank(findingInstruction) || operation.revision.includes(findingInstruction),
+    grant?.base_body === originalBody,
+    grant?.base_hash === (nonBlank(originalBody) ? createHash("sha256").update(originalBody, "utf8").digest("hex") : null),
+    !nonBlank(findingInstruction) || list(grant?.findings).some(f => f?.suggested_revision?.instruction === findingInstruction),
   );
 }
 
@@ -516,7 +514,7 @@ function itemHasRevisionBytes(item) {
     nonBlank(item.item_id),
     typeof item.title === "string",
     typeof item.body === "string",
-    typeof item.rationale === "string",
+    item.rationale == null || typeof item.rationale === "string",
   );
 }
 
@@ -568,6 +566,9 @@ function reviewedRevisionMatches(review, last, turn, sessionMessages) {
     nonBlank(source?.artifact_ref),
     nonBlank(body),
     candidate?.source_tool_result_ref === source?.source_tool_result_ref,
+    candidate?.target_chapter_ref === source?.target_chapter_ref,
+    source?.prose_sha256 === (nonBlank(body) ? createHash("sha256").update(body, "utf8").digest("hex") : null),
+    same(turn?.quality_review?.findings, review.arguments?.findings),
     review.call?.name === "report_quality_findings",
     review.call?.pcall === turn?.trace_summary?.evaluator_provider_call_ref,
     review.call?.messageIndex > last.validation?.messageIndex,
@@ -580,6 +581,7 @@ function reviewedRevisionMatches(review, last, turn, sessionMessages) {
     Array.isArray(review.arguments?.findings),
     scope?.authoring_task?.kind === "quality_evaluation",
     same(scope?.authoring_task?.scope?.refs, [source?.artifact_ref]),
+    scope?.authoring_task?.scope?.target_chapter_ref === source?.target_chapter_ref,
     scope?.operation?.prose_text === body,
   );
 }
@@ -611,6 +613,7 @@ export function retryExchangeChecks({
   return {
     lastLegalResponse: last.record,
     lastLegalArguments: last.arguments,
+    lastGrant: scopeForProviderCall(last.record, { messages: sessionMessages })?.scopeContent?.operation?.quality_revision,
     checks: {
       revision_exchange_has_expected_calls: exchangeShape(calls, validationBlocks, bound, expected, expectedTransportErrors, reviewed),
       ...(reviewed ? { revision_review_matches_new_candidate: reviewedRevisionMatches(review, last, reviewedTurn, sessionMessages) } : {}),
@@ -622,7 +625,7 @@ export function retryExchangeChecks({
         isObject(last.call),
         isObject(last.arguments),
         legalItems(last.arguments),
-        get(last.responseCall, "name") === "submit_tentative_artifact",
+        get(last.responseCall, "name") === "revise_pending_artifact",
         lastClosed,
       ),
       last_validation_is_closed: lastClosed,
@@ -680,129 +683,98 @@ function evidenceSpans(finding) {
   return list(finding?.evidence_spans);
 }
 
-const SENTENCE_END = /[。！？!?]/gu;
+// Independent D3 proof: rebuild the sibling from exact persisted source bytes,
+// bound finding intervals and the actual native response, not from the generated
+// candidate or the application's segment allocator.
+export function mappedLocalRevisionMatches({ originalItem, revisedItem, spans, scope, argumentsValue }) {
+  const original = originalItem?.body;
+  const segments = list(scope?.target_segments);
+  const items = list(argumentsValue?.items);
+  if (!nonBlank(original) || !nonBlank(revisedItem?.body) || !segments.length || !items.length) return false;
+  const bytes = Buffer.from(original, "utf8");
+  const hash = value => createHash("sha256").update(value).digest("hex");
+  const read = (start, end) => {
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end <= start || end > bytes.length) return null;
+    const raw = bytes.subarray(start, end);
+    const value = raw.toString("utf8");
+    return Buffer.from(value, "utf8").equals(raw) ? value : null;
+  };
+  if (scope.base_body !== original || scope.base_hash !== hash(bytes) ||
+      scope.modification_scope !== "target_segments" ||
+      argumentsValue?.modification_scope !== "target_segments" ||
+      !nonBlank(scope.target_artifact_ref) ||
+      argumentsValue.pending_artifact_ref !== scope.target_artifact_ref) return false;
 
-// 原字节句位：每句从首个非空白字符开始，终止符本身属于该句；
-// 句前/句间/句后空白都留在未选片段里，不纳入 selected 区间。
-function firstNonSpace(body, start, end) {
-  const slice = body.slice(start, end);
-  return start + slice.length - slice.trimStart().length;
-}
-
-function sentenceBounds(body) {
-  const bounds = [];
-  let start = 0;
-  for (const match of body.matchAll(SENTENCE_END)) {
-    const end = match.index + 1;
-    bounds.push({ start: firstNonSpace(body, start, end), end });
-    start = end;
-  }
-  const tailStart = firstNonSpace(body, start, body.length);
-  const tail = body.slice(tailStart).trimEnd();
-  if (tail !== "") {
-    bounds.push({ start: tailStart, end: tailStart + tail.length });
-  }
-  return bounds;
-}
-
-function flattenQuote(value) {
-  return value.replace(/\s+/gu, "");
-}
-
-function spanCoordinates(span) {
-  if (!isObject(span) || !nonBlank(span.text)) return null;
-  const start = get(span, "sentence_start");
-  const end = get(span, "sentence_end");
-  // 1-based 越界由 spanBounds 对 bounds 的实际索引统一拒绝。
-  const valid = allTrue(Number.isInteger(start), Number.isInteger(end), end >= start);
-  return valid ? { start, end, quote: span.text } : null;
-}
-
-function spanBounds(coordinates, bounds) {
-  const first = bounds[coordinates.start - 1];
-  const last = bounds[coordinates.end - 1];
-  return allTrue(
-    coordinates.end <= bounds.length,
-    isObject(first),
-    isObject(last),
-  )
-    ? { first, last }
-    : null;
-}
-
-function spanInterval(span, body, bounds) {
-  const coordinates = spanCoordinates(span);
-  if (!coordinates) return null;
-  const locatedBounds = spanBounds(coordinates, bounds);
-  if (!locatedBounds) return null;
-  const located = body.slice(locatedBounds.first.start, locatedBounds.last.end);
-  // quote 只校验句位定位到的内容；空白差异来自 producer 的扁平句，不用于定位。
-  if (flattenQuote(located) !== flattenQuote(coordinates.quote)) return null;
-  return { start: locatedBounds.first.start, end: locatedBounds.last.end };
-}
-
-function orderedIntervals(spans, body, bounds) {
-  const intervals = [];
+  const merge = ranges => {
+    const merged = [];
+    for (const [start, end] of [...ranges].sort((a, b) => a[0] - b[0] || a[1] - b[1])) {
+      const prior = merged.at(-1);
+      if (prior && start <= prior[1]) prior[1] = Math.max(prior[1], end);
+      else merged.push([start, end]);
+    }
+    return merged;
+  };
+  const evidence = [];
   for (const span of list(spans)) {
-    const interval = spanInterval(span, body, bounds);
-    if (!interval) return null;
-    intervals.push(interval);
+    const start = span?.start_offset, end = span?.end_offset;
+    if (!nonBlank(span?.text) || read(start, end) !== span.text) return false;
+    evidence.push([start, end]);
   }
-  if (intervals.length === 0) return null;
-  // 合法区间非空；相同 start 必被下方 overlap 拒绝，无需 end tie-breaker。
-  intervals.sort((left, right) => left.start - right.start);
-  for (let index = 1; index < intervals.length; index += 1) {
-    if (intervals[index].start < intervals[index - 1].end) return null;
-  }
-  return intervals;
-}
+  if (!evidence.length) return false;
 
-function unselectedGaps(original, intervals) {
-  const gaps = [];
-  for (let index = 1; index < intervals.length; index += 1) {
-    const start = intervals[index - 1].end;
-    const end = intervals[index].start;
-    // 相邻区间产生空串；indexOf("") 不移动游标，保留空串无需分支。
-    gaps.push(original.slice(start, end));
+  const byId = new Map();
+  let priorEnd = -1, priorIndex = -1;
+  for (const segment of segments) {
+    const start = segment?.byte_start, end = segment?.byte_end;
+    const raw = read(start, end);
+    if (raw === null || raw !== segment.raw || hash(raw) !== segment.sha256 ||
+        !nonBlank(segment.segment_id) || byId.has(segment.segment_id) ||
+        !Number.isInteger(segment.index) || segment.index <= priorIndex || start < priorEnd) return false;
+    byId.set(segment.segment_id, segment);
+    priorEnd = end;
+    priorIndex = segment.index;
   }
-  return gaps;
-}
-
-// 未选片段必须按原字节、原顺序留在修订正文里；句间空白/换行也属于未选字节。
-function outsideBytesKept(original, revised, intervals) {
-  const first = intervals[0];
-  const last = intervals[intervals.length - 1];
-  const prefix = original.slice(0, first.start);
-  const suffix = original.slice(last.end);
-  const selectedLength = intervals.reduce(
-    (total, interval) => total + (interval.end - interval.start),
-    0,
-  );
-  if (revised.length <= original.length - selectedLength) return false;
-  if (!revised.startsWith(prefix) || !revised.endsWith(suffix)) return false;
-  let cursor = prefix.length;
-  const limit = revised.length - suffix.length;
-  for (const gap of unselectedGaps(original, intervals)) {
-    const index = revised.indexOf(gap, cursor);
-    if (index < 0 || index + gap.length > limit) return false;
-    cursor = index + gap.length;
+  if (!same(merge(segments.map(s => [s.byte_start, s.byte_end])), merge(evidence))) return false;
+  const ids = list(argumentsValue.target_segment_ids);
+  if (ids.length !== byId.size || new Set(ids).size !== ids.length || ids.some(id => !byId.has(id))) return false;
+  const consumed = new Set(), itemIds = new Set(), patches = [];
+  for (const item of items) {
+    const mapped = list(item?.target_segment_ids);
+    if (!itemHasRevisionBytes(item) || !nonBlank(item.body) || !mapped.length || itemIds.has(item.item_id)) return false;
+    itemIds.add(item.item_id);
+    const region = [];
+    for (const id of mapped) {
+      const segment = byId.get(id), prior = region.at(-1);
+      if (!segment || consumed.has(id) ||
+          (prior && (segment.index !== prior.index + 1 || segment.byte_start !== prior.byte_end))) return false;
+      consumed.add(id);
+      region.push(segment);
+    }
+    // The existing mapping contract keeps a region's original trailing paragraph separator.
+    const last = region.at(-1);
+    const separator = last.raw.match(/(?:(?:\r\n|\n|\r)[ \t]*){2,}$/u)?.[0] ?? "";
+    patches.push({ start: region[0].byte_start, end: last.byte_end, body: item.body + separator });
   }
-  // 选中文可保留原句或出现重复句；只要求本次修订确有改动。
-  return revised !== original;
-}
-
-// 局部修订：按 finding 的完整句位定位原字节区间，只替换命中句段；
-// 未选片段（含所有空白与换行）必须逐字节保留。无法证明范围时失败。
-export function outsideEvidencePreserved(originalBody, revisedBody, spans) {
-  const original = text(originalBody);
-  const revised = text(revisedBody);
-  const intervals = orderedIntervals(spans, original, sentenceBounds(original));
-  if (intervals === null) return false;
-  return outsideBytesKept(original, revised, intervals);
+  if (consumed.size !== byId.size) return false;
+  patches.sort((a, b) => a.start - b.start);
+  const output = [];
+  let cursor = 0;
+  for (const patch of patches) {
+    if (patch.start < cursor) return false;
+    output.push(bytes.subarray(cursor, patch.start), Buffer.from(patch.body, "utf8"));
+    cursor = patch.end;
+  }
+  output.push(bytes.subarray(cursor));
+  const reconstructed = Buffer.concat(output);
+  return !reconstructed.equals(bytes) &&
+    reconstructed.equals(Buffer.from(revisedItem.body, "utf8")) &&
+    revisedItem.title === originalItem.title &&
+    revisedItem.item_id === items[0].item_id && revisedItem.rationale === (items[0].rationale ?? null) &&
+    !Object.hasOwn(revisedItem, "target_segment_ids");
 }
 
 function referencedRevisionArtifact(childTurnResult) {
-  const referenced = getIn(childTurnResult, ["trace_summary", "revision_artifact_ref"]);
+  const referenced = getIn(childTurnResult, ["trace_summary", "quality_review_source", "artifact_ref"]);
   if (!referenced) return null;
   return artifactById(childTurnResult, referenced);
 }
@@ -817,6 +789,7 @@ function siblingTentative(revisionArtifact, sourceArtifactId, childTurnResult) {
     revisionArtifact?.artifact_type === "prose_fragment",
     revisionArtifact?.adoption_status === "TENTATIVE",
     revisionArtifact?.artifact_id !== sourceArtifactId,
+    pendingOf(childTurnResult).length === 1,
     !pendingIdSet(childTurnResult).has(sourceArtifactId),
   );
 }
@@ -827,10 +800,15 @@ function provenanceBound({
   selectedRefs,
   sourceTurnId,
   sourceArtifactId,
+  sourceOriginal,
+  revisionArtifact,
 }) {
   if (!isObject(childTurnResult)) return false;
   return allTrue(
-    getIn(childTurnResult, ["trace_summary", "revision_base"]) === sourceArtifactId,
+    getIn(revisionArtifact, ["payload", "revision_of"]) === sourceArtifactId,
+    nonBlank(sourceOriginal?.source_tool_result_ref),
+    getIn(revisionArtifact, ["payload", "registration_source_ref"]) === sourceOriginal?.source_tool_result_ref,
+    revisionArtifact?.target_chapter_ref === sourceOriginal?.target_chapter_ref,
     sameRefSet(selectedFindingRefs(actionPayload), selectedRefs),
     sameRefSet(list(getIn(childTurnResult, ["agent_run", "trigger", "quality_finding_refs"])), selectedRefs),
     getIn(childTurnResult, ["agent_run", "trigger", "target_artifact_ref"]) === sourceArtifactId,
@@ -847,19 +825,15 @@ function uniqueItemsById(items) {
   );
 }
 
-// 修订 artifact 的完整 item 集合必须与最后合法响应一一绑定；
-// 数量/缺项/额外项/重复 ID 任一不成立都失败，不按首项放行。
-function artifactItemsMatch(responseItems, revisionArtifact) {
-  const revisionItems = artifactItems(revisionArtifact);
+// Ordinary source prose still binds its complete provider items one to one.
+function artifactItemsMatch(responseItems, artifact) {
+  const items = artifactItems(artifact);
   const responses = list(responseItems);
-  if (!uniqueItemsById(responses) || !uniqueItemsById(revisionItems)) return false;
-  if (revisionItems.length !== responses.length) return false;
-  return revisionItems.every((revisionItem) => {
-    const matches = responses.filter(
-      (responseItem) => itemIdOf(responseItem) === itemIdOf(revisionItem),
-    );
-    return matches.length === 1 && sameItemBytes(revisionItem, matches[0]);
-  });
+  return uniqueItemsById(items) && uniqueItemsById(responses) && items.length === responses.length &&
+    items.every(item => {
+      const matches = responses.filter(response => itemIdOf(response) === itemIdOf(item));
+      return matches.length === 1 && sameItemBytes(item, matches[0]);
+    });
 }
 
 // 原稿保留同样核验完整 item 集合，不能只核首项。
@@ -914,26 +888,21 @@ function revisionScopeOf(finding) {
   return text(scope).toLowerCase();
 }
 
-function localBytesPreserved(scope, sourceOriginal, revisionArtifact, spans) {
-  if (scope !== "local") return true;
-  const sourceItems = artifactItems(sourceOriginal);
-  const revisionItems = artifactItems(revisionArtifact);
-  if (sourceItems.length !== 1 || revisionItems.length !== 1) return false;
-  return outsideEvidencePreserved(
-    get(sourceItems[0], "body"),
-    get(revisionItems[0], "body"),
-    spans,
-  );
-}
-
 function artifactFacts(input) {
   const revisionArtifact = revisionArtifactOf(input.childTurnResult);
+  const exactMapping = artifactItems(input.sourceOriginal).length === 1 &&
+    artifactItems(revisionArtifact).length === 1 && list(input.sourceFindings).length > 0 &&
+    list(input.sourceFindings).every(finding => revisionScopeOf(finding) === "local") &&
+    nonBlank(input.lastLegalResponse?.provider_call_ref) &&
+    firstItem(revisionArtifact)?.provider_call_ref === input.lastLegalResponse.provider_call_ref &&
+    mappedLocalRevisionMatches({ originalItem: firstItem(input.sourceOriginal), revisedItem: firstItem(revisionArtifact),
+      spans: list(input.sourceFindings).flatMap(evidenceSpans), scope: input.lastGrant, argumentsValue: input.lastLegalArguments });
   return {
+    exactMapping,
     revisionArtifact,
     revisionItem: firstItem(revisionArtifact),
     responseItems: list(get(input.lastLegalArguments, "items")),
-    spans: evidenceSpans(input.sourceFinding),
-    scope: revisionScopeOf(input.sourceFinding),
+    scope: revisionScopeOf(list(input.sourceFindings)[0] || input.sourceFinding),
   };
 }
 
@@ -948,18 +917,15 @@ function artifactChecksFor(input, facts) {
         selectedRefs: input.selectedRefs,
         sourceTurnId: input.sourceTurnId,
         sourceArtifactId: input.sourceArtifactId,
+        sourceOriginal: input.sourceOriginal,
+        revisionArtifact: facts.revisionArtifact,
       }),
     artifact_items_match_last_legal_response_bytes:
-      artifactItemsMatch(facts.responseItems, facts.revisionArtifact),
+      facts.exactMapping,
     original_artifact_unchanged_and_tentative:
       originalPreserved(input.sourceOriginal, input.sourceWireOriginal),
     out_of_scope_bytes_preserved:
-      localBytesPreserved(
-        facts.scope,
-        input.sourceOriginal,
-        facts.revisionArtifact,
-        facts.spans,
-      ),
+      facts.exactMapping,
     no_auto_adopt_discard_supersede: noAutoDecision(input.childTurnResult),
     revision_actions_target_revision_only:
       actionsTargetRevision(input.childTurnResult, facts.revisionArtifact),
@@ -1250,6 +1216,67 @@ export function sourceMainAgentChecks({ history, records, authorTarget, result, 
   };
 }
 
+// The action's real receipt, not invented user text, grants one exact native revision.
+// Source and child share the same main System; only current tool catalog is narrowed.
+export function childMainAgentChecks({ history, records, sourceHistory, sourceRecords, receiptId, sourceTurnId, sourceArtifact, sourceFindings, selectedRefs }) {
+  const run = history?.transcript?.run;
+  const exchanges = sourceExchangeFacts(history, records);
+  const sourceExchanges = sourceExchangeFacts(sourceHistory, sourceRecords);
+  const actionRef = "author_action:" + receiptId;
+  const findings = list(sourceFindings);
+  const selected = list(selectedRefs);
+  const original = firstItem(sourceArtifact);
+  const patchExchanges = exchanges.filter(e => e.calls.some(c => c.name === "revise_pending_artifact"));
+  const reviewExchanges = exchanges.filter(e => e.calls.some(c => c.name === "report_quality_findings"));
+  const allowed = new Set(["judgment_decision", "ask_author", "report_capability_gap", "revise_pending_artifact"]);
+  const grantMatches = e => {
+    const scope = e.scope, op = scope?.operation, grant = op?.quality_revision;
+    const current = e.facts.scopeMessages?.at(-1);
+    const sourceRefs = list(current?.sourceRefs).map(v => v?.ref ?? v);
+    const baseRefs = list(current?.baseRefs).map(v => v?.ref ?? v);
+    return Boolean(scope?.work_id === run?.work_id && scope?.goal?.version === 1 &&
+      scope.goal.source_input_ref === actionRef && scope.goal.provenance === "application" &&
+      op?.author_action?.kind === "revise_from_findings" && op.author_action.ref === actionRef &&
+      grant?.source?.kind === "author_action" && grant.source.ref === actionRef &&
+      grant.target_artifact_ref === sourceArtifact?.artifact_id &&
+      grant.target_chapter_ref === sourceArtifact?.target_chapter_ref && grant.source_turn_ref === sourceTurnId &&
+      selected.length > 0 && new Set(selected).size === selected.length &&
+      findings.length === selected.length && findings.every(f => selected.includes(f.quality_finding_id)) &&
+      sameRefSet(list(grant.quality_finding_refs), selected) &&
+      list(grant.findings).length === findings.length &&
+      findings.every(f => list(grant.findings).some(g => isDeepStrictEqual(g, f))) &&
+      nonBlank(original?.body) && grant.base_body === original.body &&
+      grant.base_hash === createHash("sha256").update(original.body, "utf8").digest("hex") &&
+      grant.modification_scope === "target_segments" &&
+      sourceRefs.includes(actionRef) && !baseRefs.includes(actionRef) &&
+      [sourceArtifact?.artifact_id, ...selected].every(ref => sourceRefs.includes(ref) && baseRefs.includes(ref)) &&
+      e.facts.tools.some(t => t.name === "revise_pending_artifact") &&
+      e.facts.tools.every(t => allowed.has(t.name)));
+  };
+  const lastPatch = patchExchanges.at(-1);
+  const used = list(lastPatch?.calls[0]?.response?.arguments?.self_report?.used_context_refs);
+  const usedMatches = used.length === selected.length + 1 && new Set(used).size === used.length &&
+    [sourceArtifact?.artifact_id, ...selected].every(ref => nonBlank(ref) && used.includes(ref));
+  const system = Boolean(run?.profile_ref === SOURCE_PROFILE && run?.goal?.version === 1 &&
+    run.goal.source_ref === sourceTurnId && run.parent_turn_ref === sourceTurnId &&
+    history.record?.goal_version === 1 && exchanges.length > 0 && sourceExchanges.length > 0 &&
+    sourceSystemMatches(exchanges, history.transcript.system) &&
+    sourceSystemMatches(sourceExchanges, sourceHistory.transcript.system) &&
+    isDeepStrictEqual(exchanges[0].facts.system, sourceExchanges[0].facts.system) &&
+    exchanges.every(e => sourceRequestIdentity(e, run)));
+  return {
+    child_main_agent_owns_all_exchanges: system,
+    child_action_has_no_fabricated_user_message: Boolean(run && !list(history.transcript.messages).some(m => m.role === "user")),
+    child_native_revision_consumes_exact_grant: Boolean(system && patchExchanges.length >= 2 &&
+      patchExchanges.every(grantMatches) && usedMatches),
+    child_review_is_read_only_and_terminal: Boolean(system && reviewExchanges.length === 1 &&
+      exchanges.at(-1) === reviewExchanges[0] && reviewExchanges[0].facts.tools.length === 1 &&
+      reviewExchanges[0].facts.tools[0].name === "report_quality_findings" &&
+      exactSourceTool(reviewExchanges[0], "report_quality_findings") &&
+      list(reviewExchanges[0].calls[0].response.arguments.findings).length === 0),
+  };
+}
+
 function sourceRunBound(sourceRecord, sourceRunId, sourceUserTurnId) {
   if (!isObject(sourceRecord)) return false;
   return allTrue(
@@ -1267,7 +1294,7 @@ function childRunBound(childRecord, { childRunId, sourceRunId, sourceTurnId, sou
     childRunId !== sourceRunId,
     childRecord.id === childRunId,
     childRecord.run_mode === "bounded",
-    childRecord.profile_ref === REVISION_PROFILE,
+    childRecord.profile_ref === SOURCE_PROFILE,
     childRecord.status === "completed",
     childRecord.parent_turn_ref === sourceTurnId,
     childRecord.workspace_id === get(sourceRecord, "workspace_id"),
@@ -1295,7 +1322,7 @@ function actionResultBound(actionResult, { childRunId, receiptId, sourceTurnId }
     actionResult.receipt_id === receiptId,
     actionResult.source_turn_ref === sourceTurnId,
     actionResult.run_mode === "bounded",
-    actionResult.profile_ref === REVISION_PROFILE,
+    actionResult.profile_ref === SOURCE_PROFILE,
   );
 }
 
@@ -1309,7 +1336,7 @@ function childStateBound(childState, { childRunId, sourceRecord, sourceTurnId, r
     childState.session_id === get(sourceRecord, "session_id"),
     childState.parent_turn_ref === sourceTurnId,
     childState.run_mode === "bounded",
-    childState.profile_ref === REVISION_PROFILE,
+    childState.profile_ref === SOURCE_PROFILE,
     getIn(childState, ["trigger", "kind"]) === "author_action",
     getIn(childState, ["trigger", "receipt_id"]) === receiptId,
     getIn(childState, ["trigger", "source_turn_ref"]) === sourceTurnId,

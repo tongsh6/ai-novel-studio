@@ -95,7 +95,7 @@ export function sourceItem() {
 export function revisionItem() {
   return {
     item_id: ITEM_ID,
-    title: `${CHAPTER_TITLE}修订稿`,
+    title: `${CHAPTER_TITLE}正文草稿`,
     body: REVISED_BODY,
     rationale: "按质量发现只调整动作句段，原稿保留。",
   };
@@ -103,7 +103,9 @@ export function revisionItem() {
 
 export function artifacts() {
   const source = pendingArtifact("as-original", { ...sourceItem(), provider_call_ref: "pcall-source" });
-  const revision = pendingArtifact("as-revision", revisionItem(), { revision_of: "as-original" });
+  const revision = pendingArtifact("as-revision", { ...revisionItem(), provider_call_ref: "pcall-2" }, { source_tool_result_ref: "tool-result-child" });
+  revision.payload.revision_of = source.artifact_id;
+  revision.payload.registration_source_ref = source.source_tool_result_ref;
   return { sourceArtifact: source, revisionArtifact: revision };
 }
 
@@ -223,13 +225,14 @@ export function transcripts({ includeReview = false } = {}) {
       role: "scope_update",
       provenance: "application",
       versions: {},
-      source_refs: [],
+      source_refs: [{ ref: "author_action:" + RECEIPT }, { ref: "as-original" }, { ref: FINDING_ID }],
+      base_refs: [{ ref: "as-original" }, { ref: FINDING_ID }],
       blocks: [{ type: "scope", content: revisionScopeContent() }],
     },
-    assistant("pcall-1", "prun-1", "call-1", "submit_tentative_artifact", {}),
-    validation("call-1", "failed", "provider_response_invalid"),
-    assistant("pcall-2", "prun-2", "call-2", "submit_tentative_artifact", {
-      items: [revisionItem()],
+    assistant("pcall-1", "prun-1", "call-1", "revise_pending_artifact", {}),
+    validation("call-1", "failed", "capability_not_available"),
+    assistant("pcall-2", "prun-2", "call-2", "revise_pending_artifact", {
+      ...revisionPatchArguments(),
     }),
     validation("call-2", "passed", "tentative_artifact_validated"),
   ];
@@ -238,7 +241,7 @@ export function transcripts({ includeReview = false } = {}) {
       {
         role: "scope_update", provenance: "application", versions: {}, source_refs: [],
         blocks: [{ type: "scope", content: {
-          authoring_task: { kind: "quality_evaluation", scope: { refs: ["as-revision"] } },
+          authoring_task: { kind: "quality_evaluation", scope: { refs: ["as-revision"], target_chapter_ref: SOURCE_CHAPTER } },
           operation: { prose_text: REVISED_BODY },
         } }],
       },
@@ -267,8 +270,11 @@ export function transcripts({ includeReview = false } = {}) {
         work_id: WORK,
         session_id: SESSION,
         parent_turn_ref: SOURCE_TURN,
+        profile_ref: "judgment_loop_v1",
+        goal: { text: "按所选质量发现修订原候选", source_ref: SOURCE_TURN, version: 1 },
       },
       childMessages,
+      structuredClone(SOURCE_SYSTEM_RULES),
     ),
     sourceArtifact,
   };
@@ -364,11 +370,35 @@ export function appLogRecords() {
   }));
 }
 
-function revisionScopeContent() {
+function revisionPatchArguments() {
   return {
+    pending_artifact_ref: "as-original",
+    modification_scope: "target_segments",
+    target_segment_ids: ["segment-fixture-1"],
+    items: [{ ...revisionItem(), body: REVISED_BODY.split("\n他迈步逼近。")[0], target_segment_ids: ["segment-fixture-1"] }],
+    self_report: { used_context_refs: ["as-original", FINDING_ID] },
+  };
+}
+
+function revisionScopeContent() {
+  const evidence = finding().evidence_spans[0];
+  const ref = "author_action:" + RECEIPT;
+  return {
+    work_id: WORK,
+    goal: { text: "按所选质量发现修订原候选", source_input_ref: ref, version: 1, provenance: "application" },
     operation: {
-      context_text: `原正文：\n${ORIGINAL_BODY}`,
-      revision: "只改命中句段，让动作在风险、后果或视角上形成递进。",
+      runtime: { authority_scope: { production_write: false, allowed_tools: ["prose_writing"] } },
+      author_action: { kind: "revise_from_findings", ref },
+      quality_revision: {
+        source: { kind: "author_action", ref },
+        target_artifact_ref: "as-original", target_chapter_ref: SOURCE_CHAPTER, source_turn_ref: SOURCE_TURN,
+        quality_finding_refs: [FINDING_ID], findings: [finding()],
+        base_body: ORIGINAL_BODY, base_hash: createHash("sha256").update(ORIGINAL_BODY).digest("hex"),
+        modification_scope: "target_segments",
+        target_segments: [{ segment_id: "segment-fixture-1", index: 0, byte_start: 0, byte_end: evidence.end_offset,
+          raw: evidence.text, sha256: createHash("sha256").update(evidence.text).digest("hex"), occurrence: 1 }],
+        revision_reason: "只改命中句段，让动作在风险、后果或视角上形成递进。",
+      },
     },
   };
 }
@@ -377,7 +407,8 @@ function firstRequest() {
   const { sourceTranscript, childTranscript } = transcripts();
   const [base, currentScope] = childTranscript.messages;
   return {
-    ...irBodyFromWire({ run: childTranscript.run, system: childTranscript.system }),
+    ...irBodyFromWire({ run: childTranscript.run, system: { ...childTranscript.system, identity_ref: SOURCE_SYSTEM_IDENTITY } }),
+    tools: ["judgment_decision", "revise_pending_artifact"].map(name => ({ name, input_schema: { type: "object" } })),
     messages: structuredClone([
       base,
       ...sourceTranscript.messages.filter(message => message.role !== "application_base"),
@@ -429,7 +460,7 @@ function llmRecords() {
         status: "ok",
         body: {
           content: "",
-          tool_calls: [{ id: "call-1", name: "submit_tentative_artifact", arguments: {} }],
+          tool_calls: [{ id: "call-1", name: "revise_pending_artifact", arguments: {} }],
         },
       },
     },
@@ -447,11 +478,11 @@ function llmRecords() {
         ...structuredClone(request),
         messages: [
           ...structuredClone(request.messages),
-          assistant("pcall-1", "prun-1", "call-1", "submit_tentative_artifact", {}),
-          validation("call-1", "failed", "provider_response_invalid"),
+          assistant("pcall-1", "prun-1", "call-1", "revise_pending_artifact", {}),
+          validation("call-1", "failed", "capability_not_available"),
         ],
         projection: {
-          tool_choice: { type: "function", function: { name: "submit_tentative_artifact" } },
+          tool_choice: { type: "function", function: { name: "revise_pending_artifact" } },
         },
       },
       response: {
@@ -459,7 +490,7 @@ function llmRecords() {
         body: {
           content: "",
           tool_calls: [
-            { id: "call-2", name: "submit_tentative_artifact", arguments: { items: [revisionItem()] } },
+            { id: "call-2", name: "revise_pending_artifact", arguments: revisionPatchArguments() },
           ],
         },
       },
@@ -477,6 +508,8 @@ function finding() {
         text: "他猛地侧身。\n他一刀劈下。\n他反手格挡。",
         sentence_start: 1,
         sentence_end: 3,
+        start_offset: 0,
+        end_offset: Buffer.byteLength("他猛地侧身。\n他一刀劈下。\n他反手格挡。", "utf8"),
       },
     ],
     suggested_revision: { instruction: "只改命中句段，让动作在风险、后果或视角上形成递进。" },
@@ -525,7 +558,7 @@ function childResult() {
       run_id: CHILD_RUN,
       status: "running",
       run_mode: "bounded",
-      profile_ref: "prose_revision_from_findings_v1",
+      profile_ref: "judgment_loop_v1",
       parent_turn_ref: SOURCE_TURN,
       trigger: {
         kind: "author_action",
@@ -545,11 +578,9 @@ function childResult() {
       trace_ref: TRACE,
       decision_ref: "decision-child",
       tool_result_id: "tool-result-child",
-      revision_base: "as-original",
-      revision_artifact_ref: "as-revision",
-      revision_provider_call_ref: "pcall-2",
       evaluator_provider_call_ref: "pcall-review",
-      quality_review_source: { artifact_ref: "as-revision", source_tool_result_ref: revisionArtifact.source_tool_result_ref },
+      quality_review_source: { artifact_ref: "as-revision", source_tool_result_ref: revisionArtifact.source_tool_result_ref,
+        target_chapter_ref: SOURCE_CHAPTER, prose_sha256: createHash("sha256").update(REVISED_BODY).digest("hex") },
       quality_finding_refs: [FINDING_ID],
     },
     truthfulness: { artifact_adopted: false, production_write_performed: false },
@@ -567,7 +598,7 @@ function childState() {
     session_id: SESSION,
     parent_turn_ref: SOURCE_TURN,
     run_mode: "bounded",
-    profile_ref: "prose_revision_from_findings_v1",
+    profile_ref: "judgment_loop_v1",
     trigger: {
       kind: "author_action",
       receipt_id: RECEIPT,
@@ -586,7 +617,7 @@ function actionResult() {
     source_turn_ref: SOURCE_TURN,
     target_artifact_ref: "as-original",
     run_mode: "bounded",
-    profile_ref: "prose_revision_from_findings_v1",
+    profile_ref: "judgment_loop_v1",
   };
 }
 
@@ -640,7 +671,7 @@ export function wireRecords() {
         source_turn_ref: SOURCE_TURN,
         target_artifact_ref: "as-original",
         run_mode: "bounded",
-        profile_ref: "prose_revision_from_findings_v1",
+        profile_ref: "judgment_loop_v1",
       },
     }]),
     wireFrame("received", iso(7000), [null, null, topic, "agent_run_state", childState()]),
@@ -722,6 +753,7 @@ export function llmFixtureRecords({ includeReview = false } = {}) {
       request_body: {
         ...structuredClone(prior.request_body),
         messages: [...structuredClone(prior.request_body.messages), ...structuredClone(childTranscript.messages.slice(4, -2))],
+        tools: [{ name: "report_quality_findings", input_schema: { type: "object" } }],
         projection: { tool_choice: { type: "function", function: { name: "report_quality_findings" } } },
       },
       response: { status: "ok", body: { content: "", tool_calls: [{ id: "call-review", name: "report_quality_findings", arguments: { findings: [] } }] } },

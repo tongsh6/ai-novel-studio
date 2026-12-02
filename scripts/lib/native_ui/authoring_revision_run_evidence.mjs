@@ -45,6 +45,7 @@ import {
   childTurnResults,
   revisionActionFrame,
   revisionArtifactChecks,
+  childMainAgentChecks,
   revisionDecisionEvents,
   revisionRunChecks,
   revisionUiChecks,
@@ -322,6 +323,8 @@ function collectArtifact(dir, source, action, child) {
     childTurnResult: child.result,
     lastLegalResponse: child.retry.lastLegalResponse,
     lastLegalArguments: child.retry.lastLegalArguments,
+    lastGrant: child.retry.lastGrant,
+    sourceFindings: list(source.result?.quality_review?.findings),
     sourceFinding: source.finding,
     actionPayload: get(action.action, "payload"),
     sourceTurnId: source.sourceTurnId,
@@ -484,12 +487,16 @@ function prefixedChecks(prefix, checks) {
   );
 }
 
-function batchChecks({ source, child, artifact, run, why, canon, mission, uiChecks }) {
+function batchChecks({ source, action, child, artifact, run, why, canon, mission, uiChecks }) {
   return {
     child_canonical_excludes_source_run_refs: child.sourceRefsDisjoint,
     child_authority_scope_is_revision_only:
       revisionOnlyAuthority(child.history.record),
     ...child.retry.checks,
+    ...childMainAgentChecks({ history: child.history, records: child.calls.records,
+      sourceHistory: source.history, sourceRecords: source.calls.records,
+      receiptId: action.receiptId, sourceTurnId: source.sourceTurnId, sourceArtifact: source.original,
+      sourceFindings: list(source.result?.quality_review?.findings), selectedRefs: source.refs }),
     ...artifact.artifact.checks,
     ...run.runChecks,
     ...source.mainAgent.checks,
@@ -570,6 +577,7 @@ export function verifyRevisionBatch(dir) {
     userMessages: evidence.userMessages,
   });
   const checks = batchChecks({
+    action,
     source,
     child,
     artifact,

@@ -2,14 +2,16 @@
 // 归属、child run 时窗。只构造真实帧形状，不读产品状态、不跑原生批次。
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createHash } from "node:crypto";
 import {
   REVISION_CHAPTER_TITLE,
   actionResultFor,
   authorActionAck,
   chapterDraftTarget,
+  childMainAgentChecks,
   childRunStates,
   childTurnResults,
-  outsideEvidencePreserved,
+  mappedLocalRevisionMatches,
   retryExchangeChecks,
   revisionActionFrame,
   revisionArtifactChecks,
@@ -109,6 +111,155 @@ for (const [label, key, mutate] of [
     assert.equal(checks[key], false, JSON.stringify(checks));
   });
 }
+
+function childAgentFixture() {
+  const source = sourceAgentFixture();
+  const { childTranscript } = revisionFixtureTranscripts({ includeReview: true });
+  const run = childTranscript.run;
+  const childResult = revisionWireRecords().find(row => row.frame?.[3] === "turn_result" &&
+    row.frame[4].agent_run.run_id === run.run_id).frame[4];
+  const sourceFindings = source.result.quality_review.findings;
+  const sessionMessages = [childTranscript.messages[0],
+    ...source.history.transcript.messages.filter(message => message.role !== "application_base"),
+    ...childTranscript.messages.slice(1)];
+  return structuredClone({
+    history: { transcript: childTranscript, sessionMessages, record: { goal_version: 1 } },
+    records: revisionFixtureRecords({ includeReview: true }).filter(record => record.request_body.run.run_id === run.run_id),
+    sourceHistory: source.history, sourceRecords: source.records,
+    receiptId: childResult.agent_run.trigger.receipt_id, sourceTurnId: source.result.turn_id,
+    sourceArtifact: source.artifact, sourceFindings, selectedRefs: sourceFindings.map(f => f.quality_finding_id),
+  });
+}
+
+test("D3 child 使用真实作者动作授权、同一主Agent及终态只读复核", () => {
+  const checks = childMainAgentChecks(childAgentFixture());
+  assert.ok(Object.values(checks).every(Boolean), JSON.stringify(checks));
+});
+
+for (const [label, key, mutate] of [
+  ["切换System", "child_main_agent_owns_all_exchanges", v => {
+    v.records[0].request_body.system = { identity_ref: "identity:other" };
+  }],
+  ["伪造作者消息", "child_action_has_no_fabricated_user_message", v => {
+    v.history.transcript.messages.push({ role: "user", blocks: [{ type: "text", text: "伪造修订指令" }] });
+  }],
+  ["错作者动作回执", "child_native_revision_consumes_exact_grant", v => {
+    v.receiptId = "other-receipt";
+  }],
+  ["篡改授权正文", "child_native_revision_consumes_exact_grant", v => {
+    mutateSourceBlocks(v, b => { if (b.type === "scope" && b.content.operation?.quality_revision)
+      b.content.operation.quality_revision.base_body = "其他正文"; });
+  }],
+  ["错发现来源", "child_native_revision_consumes_exact_grant", v => {
+    v.sourceFindings[0].quality_finding_id = "other-finding";
+  }],
+  ["重新开放旧Writer", "child_native_revision_consumes_exact_grant", v => {
+    v.records[0].request_body.tools.push({ name: "submit_tentative_artifact", input_schema: { type: "object" } });
+  }],
+  ["复核开放写工具", "child_review_is_read_only_and_terminal", v => {
+    v.records.at(-1).request_body.tools.push({ name: "revise_pending_artifact", input_schema: { type: "object" } });
+  }],
+]) {
+  test("D3 child 拒绝 " + label, () => {
+    const value = childAgentFixture();
+    mutate(value);
+    const checks = childMainAgentChecks(value);
+    assert.equal(checks[key], false, JSON.stringify(checks));
+  });
+}
+
+// D3: fixtures specify original UTF-8 offsets and the actual native patch,
+// independently of the producer's segment allocator or artifact assembler.
+function mappedRevisionFixture() {
+  const originalItem = { title: "章标题", body: "前缀🙂，旧句甲。\n保留。\n旧句乙，尾巴。" };
+  const first = Buffer.byteLength("前缀🙂，");
+  const second = Buffer.byteLength("前缀🙂，旧句甲。\n保留。\n");
+  const hash = value => createHash("sha256").update(value).digest("hex");
+  const spans = [
+    { text: "旧句甲", start_offset: first, end_offset: first + 9 },
+    { text: "旧句乙", start_offset: second, end_offset: second + 9 },
+  ];
+  const segments = spans.map((span, i) => ({
+    segment_id: "segment-" + i, index: i * 2 + 1,
+    byte_start: span.start_offset, byte_end: span.end_offset,
+    raw: span.text, sha256: hash(span.text), occurrence: 1,
+  }));
+  const scope = {
+    base_body: originalItem.body, base_hash: hash(originalItem.body),
+    target_artifact_ref: "original", modification_scope: "target_segments",
+    target_segments: segments,
+  };
+  const argumentsValue = {
+    pending_artifact_ref: "original", modification_scope: "target_segments",
+    target_segment_ids: ["segment-0", "segment-1"],
+    items: [
+      { item_id: "patch-1", title: "局部", body: "新甲", rationale: "精确替换", target_segment_ids: ["segment-0"] },
+      { item_id: "patch-2", title: "局部", body: "新乙", rationale: "精确替换", target_segment_ids: ["segment-1"] },
+    ],
+  };
+  const revisedItem = { item_id: "patch-1", title: "章标题", body: "前缀🙂，新甲。\n保留。\n新乙，尾巴。", rationale: "精确替换" };
+  return { originalItem, revisedItem, spans, scope, argumentsValue };
+}
+
+test("D3 原生局部修订按实际映射精确重组 UTF-8 句内字节", () => {
+  assert.equal(mappedLocalRevisionMatches(mappedRevisionFixture()), true);
+});
+
+for (const [label, mutate] of [
+  ["篡改范围外标点", f => { f.revisedItem.body = f.revisedItem.body.replace("，尾巴", "。尾巴"); }],
+  ["篡改范围外重复文本", f => { f.revisedItem.body = f.revisedItem.body.replace("保留。", "保留。保留。"); }],
+  ["篡改标题", f => { f.revisedItem.title = "另一章"; }],
+  ["假原文偏移", f => { f.spans[0].start_offset += 1; }],
+  ["伪造证据引文", f => { f.spans[0].text = "旧句乙"; }],
+  ["缺字节边界", f => { delete f.spans[0].end_offset; }],
+  ["伪造供给段字节", f => { f.scope.target_segments[0].raw = "其他"; }],
+  ["伪造供给段哈希", f => { f.scope.target_segments[0].sha256 = "a".repeat(64); }],
+  ["越授权区间", f => { f.scope.target_segments[0].byte_end += 3; }],
+  ["缺实际选择", f => { f.argumentsValue.target_segment_ids.pop(); }],
+  ["错目标", f => { f.argumentsValue.pending_artifact_ref = "other"; }],
+  ["升级为整章", f => { f.argumentsValue.modification_scope = "whole_candidate"; }],
+  ["重复映射", f => { f.argumentsValue.items[1].target_segment_ids = ["segment-0"]; }],
+  ["漏映射", f => { f.argumentsValue.items.pop(); }],
+  ["跨非连续段", f => { f.argumentsValue.items[0].target_segment_ids.push("segment-1"); f.argumentsValue.items.pop(); }],
+  ["模型未返回候选里的正文", f => { f.argumentsValue.items[1].body = "不同"; }],
+]) {
+  test("D3 原生局部修订拒绝 " + label, () => {
+    const fixture = mappedRevisionFixture();
+    mutate(fixture);
+    assert.equal(mappedLocalRevisionMatches(fixture), false);
+  });
+}
+
+// Explicit byte intervals replace the removed sentence-locator assertions.
+test("D3 映射保留句前空白、原换行、末尾空白与重复原文", () => {
+  const body = "  旧。\n\n保留。\n旧。  ";
+  const raw = "旧。", start = Buffer.byteLength("  "), end = start + Buffer.byteLength(raw);
+  const hash = text => createHash("sha256").update(text).digest("hex");
+  const f = {
+    originalItem: { title: "标题", body },
+    revisedItem: { item_id: "patch", title: "标题", body: "  新。\n\n保留。\n旧。  ", rationale: "替换" },
+    spans: [{ text: raw, start_offset: start, end_offset: end }],
+    scope: { base_body: body, base_hash: hash(body), target_artifact_ref: "base", modification_scope: "target_segments",
+      target_segments: [{ segment_id: "first", index: 0, raw, sha256: hash(raw), occurrence: 1, byte_start: start, byte_end: end }] },
+    argumentsValue: { pending_artifact_ref: "base", modification_scope: "target_segments", target_segment_ids: ["first"],
+      items: [{ item_id: "patch", title: "标题", body: "新。", rationale: "替换", target_segment_ids: ["first"] }] },
+  };
+  assert.equal(mappedLocalRevisionMatches(f), true);
+  for (const bad of ["新。\n\n保留。\n旧。  ", "  新。\n保留。\n旧。  ", "  新。\n\n保留。\n新。  ", "  新。\n\n保留。\n旧。", body]) {
+    assert.equal(mappedLocalRevisionMatches({ ...f, revisedItem: { ...f.revisedItem, body: bad } }), false);
+  }
+  for (const bad of ["", "  ", null]) {
+    const wrong = structuredClone(f);
+    wrong.argumentsValue.items[0].body = bad;
+    assert.equal(mappedLocalRevisionMatches(wrong), false);
+  }
+  for (const spans of [[], [null], [{ ...f.spans[0], text: "" }], [{ ...f.spans[0], start_offset: -1 }]]) {
+    assert.equal(mappedLocalRevisionMatches({ ...f, spans }), false);
+  }
+  // Multiple findings may cite overlapping original bytes; the explicit grant
+  // represents their union once rather than inventing two independent edits.
+  assert.equal(mappedLocalRevisionMatches({ ...f, spans: [...f.spans, { text: "旧", start_offset: start, end_offset: start + 3 }] }), true);
+});
 
 const TOPIC = "workspace:owned";
 const FOREIGN = "workspace:foreign";
@@ -401,80 +552,6 @@ test("chapterDraftTarget 在空输入、重复章题、前序按钮与下一章�
   assert.equal(chapterDraftTarget(targetFirst, REVISION_CHAPTER_TITLE)?.path, "first");
 });
 
-test("outsideEvidencePreserved 对空值、缺句位、错句位与未替换关闭", () => {
-  const original = "他猛地侧身。\n他一刀劈下。\n他反手格挡。\n尾。";
-  const span = {
-    text: "他猛地侧身。他一刀劈下。他反手格挡。",
-    sentence_start: 1,
-    sentence_end: 3,
-  };
-  assert.equal(outsideEvidencePreserved("", "改", [span]), false);
-  assert.equal(outsideEvidencePreserved(original, "", [span]), false);
-  assert.equal(outsideEvidencePreserved(original, "改", []), false);
-  assert.equal(outsideEvidencePreserved(original, "改", [null]), false);
-  assert.equal(outsideEvidencePreserved(original, "改", [{ ...span, sentence_start: 0 }]), false);
-  assert.equal(outsideEvidencePreserved(original, "改", [{ ...span, sentence_start: "1" }]), false);
-  assert.equal(outsideEvidencePreserved(original, "改", [{ ...span, sentence_end: 4 }]), false);
-  assert.equal(outsideEvidencePreserved(original, "改", [{ ...span, text: "别句。" }]), false);
-  assert.equal(outsideEvidencePreserved(original, "改", [{ ...span, text: "" }]), false);
-  const spanThree = {
-    text: "甲乙。丙丁。戊己。",
-    sentence_start: 1,
-    sentence_end: 3,
-  };
-  const originalThree = "甲乙。\n丙丁。\n戊己。\n尾。";
-  assert.equal(outsideEvidencePreserved(originalThree, "\n尾。", [spanThree]), false);
-  assert.equal(outsideEvidencePreserved(originalThree, originalThree, [spanThree]), false);
-});
-
-test("outsideEvidencePreserved 按 finding 句位保留未选换行与原文", () => {
-  const original = "他猛地侧身。\n他一刀劈下。\n他反手格挡。\n他迈步逼近。\n他咬住暗号KEEP继续逼近。";
-  const revised = "他猛地侧身让过刃锋，反手一刀劈在傀儡关节上；格挡的火星还没落下，退路已经被这一击撞开。\n他迈步逼近。\n他咬住暗号KEEP继续逼近。";
-  const span = {
-    text: "他猛地侧身。他一刀劈下。他反手格挡。",
-    sentence_start: 1,
-    sentence_end: 3,
-  };
-  assert.equal(outsideEvidencePreserved(original, revised, [span]), true);
-  assert.equal(
-    outsideEvidencePreserved(original, revised.replace("KEEP", "ALTERED"), [span]),
-    false,
-  );
-  assert.equal(
-    outsideEvidencePreserved(original, revised.replace("\n他迈步逼近。", "他迈步逼近。"), [span]),
-    false,
-  );
-  assert.equal(
-    outsideEvidencePreserved(original, revised, [{ ...span, sentence_end: 2 }]),
-    false,
-  );
-});
-
-test("outsideEvidencePreserved 不忽略其余 span，重叠或无法证明时关闭", () => {
-  const original = "甲乙。\n丙丁。\n戊己。\n庚辛。";
-  const spans = [
-    { text: "甲乙。", sentence_start: 1, sentence_end: 1 },
-    { text: "戊己。", sentence_start: 3, sentence_end: 3 },
-  ];
-  const revised = "甲改。\n丙丁。\n戊改。\n庚辛。";
-  assert.equal(outsideEvidencePreserved(original, revised, spans), true);
-  assert.equal(
-    outsideEvidencePreserved(original, revised.replace("\n丙丁。\n", "丙丁。"), spans),
-    false,
-  );
-  assert.equal(
-    outsideEvidencePreserved(original, revised, [spans[0], { ...spans[1], text: "别句。" }]),
-    false,
-  );
-  assert.equal(
-    outsideEvidencePreserved(original, revised, [
-      { text: "甲乙。丙丁。", sentence_start: 1, sentence_end: 2 },
-      { text: "丙丁。戊己。", sentence_start: 2, sentence_end: 3 },
-    ]),
-    false,
-  );
-});
-
 test("revisionDecisionEvents 只收 owning topic、since 后、接收方向的处置广播", () => {
   const wire = [
     frame("received", AFTER, [null, null, TOPIC, "agent_event", { event_type: "artifact_adopted" }]),
@@ -603,10 +680,7 @@ test("修订判据在空输入上 fail-closed，不把缺失事实当通过", ()
     if (key !== "no_auto_decision_events") assert.equal(value, false, key);
   }
   const artifact = revisionArtifactChecks({}).checks;
-  assert.equal(artifact.out_of_scope_bytes_preserved, true);
-  for (const [key, value] of Object.entries(artifact)) {
-    if (key !== "out_of_scope_bytes_preserved") assert.equal(value, false, key);
-  }
+  for (const [key, value] of Object.entries(artifact)) assert.equal(value, false, key);
   for (const [key, value] of Object.entries(retryExchangeChecks({}).checks)) {
     assert.equal(value, false, key);
   }
@@ -638,183 +712,9 @@ test("chapterDraftTarget 不把目标章之前的按钮当成目标章", () => {
   assert.equal(chapterDraftTarget(nodes, REVISION_CHAPTER_TITLE)?.path, "target");
 });
 
-test("outsideEvidencePreserved 支持末句、前缀、相邻与乱序 span", () => {
-  assert.equal(
-    outsideEvidencePreserved("甲。乙。", "甲改。乙改。", [
-      { text: "甲。乙。", sentence_start: 1, sentence_end: 2 },
-    ]),
-    true,
-  );
-  assert.equal(
-    outsideEvidencePreserved("甲。\n乙。\n丙。", "甲。\n乙改。\n丙。", [
-      { text: "乙。", sentence_start: 2, sentence_end: 2 },
-    ]),
-    true,
-  );
-  assert.equal(
-    outsideEvidencePreserved("甲。乙。丙。", "甲改。乙改。丙。", [
-      { text: "甲。", sentence_start: 1, sentence_end: 1 },
-      { text: "乙。", sentence_start: 2, sentence_end: 2 },
-    ]),
-    true,
-  );
-  assert.equal(
-    outsideEvidencePreserved(
-      "甲乙。\n丙丁。\n戊己。\n庚辛。",
-      "甲改。\n丙丁。\n戊改。\n庚辛。",
-      [
-        { text: "戊己。", sentence_start: 3, sentence_end: 3 },
-        { text: "甲乙。", sentence_start: 1, sentence_end: 1 },
-      ],
-    ),
-    true,
-  );
-});
-
-test("outsideEvidencePreserved 拒绝删除未选片段或把未选片段挪进后缀", () => {
-  assert.equal(
-    outsideEvidencePreserved("甲。\n乙。\n丙。", "甲。\n丙。", [
-      { text: "乙。", sentence_start: 2, sentence_end: 2 },
-    ]),
-    false,
-  );
-  const original = "甲。\n乙。\n丙。\n乙。\n";
-  const spans = [
-    { text: "甲。", sentence_start: 1, sentence_end: 1 },
-    { text: "丙。", sentence_start: 3, sentence_end: 3 },
-  ];
-  assert.equal(
-    outsideEvidencePreserved(original, "甲改。\n乙。\n丙改。\n乙。\n", spans),
-    true,
-  );
-  assert.equal(
-    outsideEvidencePreserved(original, "甲改。\n丙改。\n乙。\n", spans),
-    false,
-  );
-  assert.equal(
-    outsideEvidencePreserved("甲。\n乙。\n丙。\n乙。\n丁。", "甲改。\n乙。\n丙改。\n丁改。", [
-      { text: "甲。", sentence_start: 1, sentence_end: 1 },
-      { text: "丙。", sentence_start: 3, sentence_end: 3 },
-      { text: "丁。", sentence_start: 5, sentence_end: 5 },
-    ]),
-    false,
-  );
-  // 命中句段可整体替换为空，但与未选句之间的换行仍必须保留。
-  assert.equal(
-    outsideEvidencePreserved("甲。\n乙。\n丙。", "甲改改。\n乙。\n", [
-      { text: "甲。", sentence_start: 1, sentence_end: 1 },
-      { text: "丙。", sentence_start: 3, sentence_end: 3 },
-    ]),
-    true,
-  );
-  assert.equal(
-    outsideEvidencePreserved("甲。\n乙。\n丙。", "甲改改。\n乙。", [
-      { text: "甲。", sentence_start: 1, sentence_end: 1 },
-      { text: "丙。", sentence_start: 3, sentence_end: 3 },
-    ]),
-    false,
-  );
-});
-
-test("outsideEvidencePreserved 从首字符起计句位", () => {
-  assert.equal(
-    outsideEvidencePreserved("。甲。乙。", "。甲改。乙。", [
-      { text: "甲。", sentence_start: 2, sentence_end: 2 },
-    ]),
-    true,
-  );
-});
-
-test("outsideEvidencePreserved 在非空前缀下只替换命中 span", () => {
-  assert.equal(
-    outsideEvidencePreserved("甲乙原句。尾。", "甲乙新句。尾。", [
-      { text: "甲乙原句。", sentence_start: 1, sentence_end: 1 },
-    ]),
-    true,
-  );
-});
-
-test("outsideEvidencePreserved 将句前换行留在未选字节", () => {
-  const spans = [{ text: "旧句。", sentence_start: 2, sentence_end: 2 }];
-  const original = "前句。\n旧句。\n后句。";
-  assert.equal(outsideEvidencePreserved(original, "前句。\n新句。\n后句。", spans), true);
-  assert.equal(outsideEvidencePreserved(original, "前句。新句。\n后句。", spans), false);
-});
-
-test("outsideEvidencePreserved 将首句前导空格留在未选字节", () => {
-  const spans = [{ text: "旧句。", sentence_start: 1, sentence_end: 1 }];
-  const original = "  旧句。\n后句。";
-  assert.equal(outsideEvidencePreserved(original, "  新句。\n后句。", spans), true);
-  assert.equal(outsideEvidencePreserved(original, "新句。\n后句。", spans), false);
-});
-
-test("outsideEvidencePreserved 多个 span 共用同一句前空白边界", () => {
-  const original = "甲。\n 乙。\n丙。";
-  const spans = [
-    { text: "甲。", sentence_start: 1, sentence_end: 1 },
-    { text: "乙。", sentence_start: 2, sentence_end: 2 },
-    { text: "丙。", sentence_start: 3, sentence_end: 3 },
-  ];
-  assert.equal(outsideEvidencePreserved(original, "甲改。\n 乙改。\n丙改。", spans), true);
-  assert.equal(outsideEvidencePreserved(original, "甲改。\n乙改。\n丙改。", spans), false);
-  assert.equal(
-    outsideEvidencePreserved(original, "甲改。\n 乙改。丙改。", [
-      spans[0],
-      spans[1],
-      { text: "丙。", sentence_start: 3, sentence_end: 3 },
-    ]),
-    false,
-  );
-});
-
-test("outsideEvidencePreserved 将末句后的空白留在未选后缀", () => {
-  const spans = [{ text: "旧句。", sentence_start: 2, sentence_end: 2 }];
-  const original = "前句。\n旧句。  \n";
-  assert.equal(outsideEvidencePreserved(original, "前句。\n新句。  \n", spans), true);
-  assert.equal(outsideEvidencePreserved(original, "前句。\n新句。", spans), false);
-});
-
-test("outsideEvidencePreserved 单句可替换但删除命中段不留替换字节时关闭", () => {
-  assert.equal(
-    outsideEvidencePreserved("旧句。", "新句。", [{ text: "旧句。", sentence_start: 1, sentence_end: 1 }]),
-    true,
-  );
-  assert.equal(
-    outsideEvidencePreserved("甲。\n乙。", "\n乙。", [
-      { text: "甲。", sentence_start: 1, sentence_end: 1 },
-    ]),
-    false,
-  );
-});
-
-test("outsideEvidencePreserved 未选片段位于修订开头时仍按原顺序保留", () => {
-  assert.equal(
-    outsideEvidencePreserved("甲。\n乙。\n丙。", "\n乙。\n改", [
-      { text: "甲。", sentence_start: 1, sentence_end: 1 },
-      { text: "丙。", sentence_start: 3, sentence_end: 3 },
-    ]),
-    true,
-  );
-});
-
-test("outsideEvidencePreserved 末句无终止符时仍按句位定位", () => {
-  assert.equal(
-    outsideEvidencePreserved("甲。旧尾", "甲。新尾", [
-      { text: "旧尾", sentence_start: 2, sentence_end: 2 },
-    ]),
-    true,
-  );
-  assert.equal(
-    outsideEvidencePreserved("甲。旧尾", "新尾", [
-      { text: "旧尾", sentence_start: 2, sentence_end: 2 },
-    ]),
-    false,
-  );
-});
-
 test("retryExchangeChecks 只从 assistant tool_call 与 tool validation_result 取事实", () => {
   const userCall = retryExchangeChecks({
-    transcript: { messages: [{ role: "user", blocks: [{ type: "tool_call", name: "submit_tentative_artifact" }] }] },
+    transcript: { messages: [{ role: "user", blocks: [{ type: "tool_call", name: "revise_pending_artifact" }] }] },
     records: [],
   });
   assert.equal(userCall.measured.revision_call_count, 0);
@@ -835,7 +735,7 @@ test("retryExchangeChecks 只从 assistant tool_call 与 tool validation_result 
   assert.equal(toolText.checks.last_validation_is_closed, false);
   const nullRecord = retryExchangeChecks({ transcript: { messages: [] }, records: [null] });
   assert.equal(nullRecord.checks.revision_exchange_has_expected_calls, false);
-  const assistantCall = { role: "assistant", provider_call_ref: "pcall-1", provider_run_ref: "prun-1", blocks: [{ type: "tool_call", name: "submit_tentative_artifact" }] };
+  const assistantCall = { role: "assistant", provider_call_ref: "pcall-1", provider_run_ref: "prun-1", blocks: [{ type: "tool_call", name: "revise_pending_artifact" }] };
   const noResponse = retryExchangeChecks({
     transcript: { messages: [assistantCall] },
     records: [{ provider_call_ref: "pcall-1" }],
@@ -907,7 +807,7 @@ test("artifact 判据对 null pending/items/spans/payload 关闭而不崩溃", (
   };
   const childTurnResult = {
     adoption_state: { pending: [artifact] },
-    trace_summary: { revision_artifact_ref: "rev" },
+    trace_summary: { quality_review_source: { artifact_ref: "rev" } },
     available_actions: [{ target_ref: "rev" }],
   };
   const checks = revisionArtifactChecks({
@@ -926,7 +826,7 @@ test("artifact 判据对 null pending/items/spans/payload 关闭而不崩溃", (
   const nullPending = revisionArtifactChecks({
     childTurnResult: {
       adoption_state: { pending: [null] },
-      trace_summary: { revision_artifact_ref: "missing" },
+      trace_summary: { quality_review_source: { artifact_ref: "missing" } },
     },
     sourceArtifactId: "source",
   }).checks;
@@ -944,7 +844,7 @@ test("artifact 判据对 null pending/items/spans/payload 关闭而不崩溃", (
           },
         ],
       },
-      trace_summary: { revision_artifact_ref: "rev" },
+      trace_summary: { quality_review_source: { artifact_ref: "rev" } },
     },
     sourceArtifactId: "source",
     lastLegalArguments: { items: [null] },
@@ -989,15 +889,15 @@ test("retryExchangeChecks 接受 JSON 字符串 arguments 且缺 validation 时�
     role: "assistant",
     provider_call_ref: "pcall-1",
     provider_run_ref: "prun-1",
-    blocks: [{ type: "tool_call", call_id: "call-1", name: "submit_tentative_artifact" }],
+    blocks: [{ type: "tool_call", call_id: "call-1", name: "revise_pending_artifact" }],
   };
   const validation = {
     role: "tool",
-    blocks: [{ type: "validation_result", call_id: "call-1", status: "failed", reason_code: "provider_response_invalid" }],
+    blocks: [{ type: "validation_result", call_id: "call-1", status: "failed", reason_code: "capability_not_available" }],
   };
   const record = {
     provider_call_ref: "pcall-1",
-    response: { body: { tool_calls: [{ name: "submit_tentative_artifact", arguments: "{}" }] } },
+    response: { body: { tool_calls: [{ name: "revise_pending_artifact", arguments: "{}" }] } },
   };
   const accepted = retryExchangeChecks({ transcript: { messages: [call, validation] }, records: [record] });
   assert.equal(accepted.checks.rejected_responses_have_expected_invalid_arguments_and_receipts, true);
@@ -1010,7 +910,7 @@ test("retryExchangeChecks 对重复 pcall 与缺 request_body/空 message 关闭
     role: "assistant",
     provider_call_ref: pcall,
     provider_run_ref: `prun-${callId}`,
-    blocks: [{ type: "tool_call", call_id: callId, name: "submit_tentative_artifact" }],
+    blocks: [{ type: "tool_call", call_id: callId, name: "revise_pending_artifact" }],
   });
   const duplicate = retryExchangeChecks({
     transcript: { messages: [call("pcall-1", "call-1"), call("pcall-1", "call-2")] },
@@ -1049,7 +949,7 @@ test("artifact 判据对空 child、双候选 trace ref 与缺 payload 关闭", 
   const selected = revisionArtifactChecks({
     childTurnResult: {
       adoption_state: { pending: [first, second] },
-      trace_summary: { revision_artifact_ref: "second" },
+      trace_summary: { quality_review_source: { artifact_ref: "second" } },
     },
     sourceArtifactId: "source",
   }).revisionArtifact;
@@ -1066,7 +966,7 @@ test("artifact 判据对空 child、双候选 trace ref 与缺 payload 关闭", 
   const badRef = revisionArtifactChecks({
     childTurnResult: {
       adoption_state: { pending: [source, wrongType, valid] },
-      trace_summary: { revision_artifact_ref: "missing" },
+      trace_summary: { quality_review_source: { artifact_ref: "missing" } },
     },
     sourceArtifactId: "source",
   }).revisionArtifact;
@@ -1075,7 +975,7 @@ test("artifact 判据对空 child、双候选 trace ref 与缺 payload 关闭", 
   const noPayload = revisionArtifactChecks({
     childTurnResult: {
       adoption_state: { pending: [{ artifact_id: "rev", artifact_type: "prose_fragment" }] },
-      trace_summary: { revision_artifact_ref: "rev" },
+      trace_summary: { quality_review_source: { artifact_ref: "rev" } },
     },
     sourceArtifactId: "source",
     lastLegalArguments: { items: [null] },
@@ -1096,7 +996,7 @@ test("artifact 判据用 impact_scope 判定 local 并暴露 measured scope", ()
   const result = revisionArtifactChecks({
     childTurnResult: {
       adoption_state: { pending: [revisionArtifact] },
-      trace_summary: { revision_artifact_ref: "rev" },
+      trace_summary: { quality_review_source: { artifact_ref: "rev" } },
       available_actions: [{ target_ref: "rev" }],
     },
     sourceArtifactId: "source",
@@ -1116,7 +1016,7 @@ test("retryExchangeChecks 在 firstRequest 缺失而 secondRequest 存在时关�
     role: "assistant",
     provider_call_ref: pcall,
     provider_run_ref: `prun-${callId}`,
-    blocks: [{ type: "tool_call", call_id: callId, name: "submit_tentative_artifact" }],
+    blocks: [{ type: "tool_call", call_id: callId, name: "revise_pending_artifact" }],
   });
   const result = retryExchangeChecks({
     transcript: { messages: [call("pcall-1", "call-1"), call("pcall-2", "call-2")] },
@@ -1128,18 +1028,23 @@ test("retryExchangeChecks 在 firstRequest 缺失而 secondRequest 存在时关�
   assert.equal(result.checks.each_retry_request_preserves_strict_prefix, false);
 });
 
+function grantForTest(body, instruction = "") {
+  return { base_body: body, base_hash: createHash("sha256").update(body, "utf8").digest("hex"),
+    findings: [{ suggested_revision: { instruction } }] };
+}
+
 test("修订请求核验完整会话 Scope，调用计数保持当前 run", () => {
   const scope = (text, revision) => ({
     role: "scope_update", provenance: "application",
     source_refs: [], versions: { scope_revision: revision },
-    blocks: [{ type: "scope", content: { operation: { context_text: text, revision: "" } } }],
+    blocks: [{ type: "scope", content: { operation: { quality_revision: grantForTest(text) } } }],
   });
   const oldScope = scope("上一轮原文", 1);
   const currentScope = scope("当前原文", 2);
   const call = (suffix) => ({
     role: "assistant", provenance: "model",
     provider_call_ref: "pcall-" + suffix, provider_run_ref: "prun-" + suffix,
-    blocks: [{ type: "tool_call", call_id: "call-" + suffix, name: "submit_tentative_artifact", arguments: {} }],
+    blocks: [{ type: "tool_call", call_id: "call-" + suffix, name: "revise_pending_artifact", arguments: {} }],
   });
   const currentCall = call("current");
   const transcript = { messages: [currentScope, currentCall] };
@@ -1152,11 +1057,11 @@ test("修订请求核验完整会话 Scope，调用计数保持当前 run", () =
     request: { body: { messages: [
       scopeWireMessage(oldScope.blocks[0].content, { versions: oldScope.versions }),
       { role: "assistant", content: "", tool_calls: [{ id: "call-previous", type: "function",
-        function: { name: "submit_tentative_artifact", arguments: "{}" } }] },
+        function: { name: "revise_pending_artifact", arguments: "{}" } }] },
       { role: "tool", tool_call_id: "call-previous", content: toolResultContent(previousResult) },
       scopeWireMessage(currentScope.blocks[0].content, { versions: currentScope.versions }),
     ] } },
-    response: { body: { tool_calls: [{ name: "submit_tentative_artifact", arguments: {} }] } },
+    response: { body: { tool_calls: [{ name: "revise_pending_artifact", arguments: {} }] } },
   };
   const check = (messages) => retryExchangeChecks({
     transcript, sessionMessages: messages, records: [record], originalBody: "当前原文",
@@ -1178,7 +1083,7 @@ test("修订请求核验完整会话 Scope，调用计数保持当前 run", () =
 });
 
 test("requestCarries 把空白 findingInstruction 视为无要求，非空缺失时关闭", () => {
-  const content = { operation: { context_text: "原文", revision: "" } };
+  const content = { operation: { quality_revision: grantForTest("原文") } };
   const scope = {
     role: "scope_update",
     provenance: "application",
@@ -1191,13 +1096,13 @@ test("requestCarries 把空白 findingInstruction 视为无要求，非空缺失
     provenance: "model",
     provider_call_ref: "pcall-1",
     provider_run_ref: "prun-1",
-    blocks: [{ type: "tool_call", call_id: "call-1", name: "submit_tentative_artifact" }],
+    blocks: [{ type: "tool_call", call_id: "call-1", name: "revise_pending_artifact" }],
   };
   const record = {
     provider_call_ref: "pcall-1",
     provider_run_ref: "prun-1",
     request: { body: { messages: [scopeWireMessage(content)] } },
-    response: { body: { tool_calls: [{ name: "submit_tentative_artifact", arguments: {} }] } },
+    response: { body: { tool_calls: [{ name: "revise_pending_artifact", arguments: {} }] } },
   };
   const transcript = { messages: [scope, call] };
   const accepted = retryExchangeChecks({
@@ -1225,14 +1130,14 @@ test("retryExchangeChecks 拒绝 null 或空 items 的第二响应", () => {
         role: "assistant",
         provider_call_ref: "pcall-1",
         provider_run_ref: "prun-1",
-        blocks: [{ type: "tool_call", call_id: "call-1", name: "submit_tentative_artifact" }],
+        blocks: [{ type: "tool_call", call_id: "call-1", name: "revise_pending_artifact" }],
       },
-      { role: "tool", blocks: [{ type: "validation_result", call_id: "call-1", status: "failed", reason_code: "provider_response_invalid" }] },
+      { role: "tool", blocks: [{ type: "validation_result", call_id: "call-1", status: "failed", reason_code: "capability_not_available" }] },
       {
         role: "assistant",
         provider_call_ref: "pcall-2",
         provider_run_ref: "prun-2",
-        blocks: [{ type: "tool_call", call_id: "call-2", name: "submit_tentative_artifact" }],
+        blocks: [{ type: "tool_call", call_id: "call-2", name: "revise_pending_artifact" }],
       },
       { role: "tool", blocks: [{ type: "validation_result", call_id: "call-2", status: "passed", reason_code: "tentative_artifact_validated" }] },
     ],
@@ -1240,11 +1145,11 @@ test("retryExchangeChecks 拒绝 null 或空 items 的第二响应", () => {
   const records = [
     {
       provider_call_ref: "pcall-1",
-      response: { body: { tool_calls: [{ name: "submit_tentative_artifact", arguments: {} }] } },
+      response: { body: { tool_calls: [{ name: "revise_pending_artifact", arguments: {} }] } },
     },
     {
       provider_call_ref: "pcall-2",
-      response: { body: { tool_calls: [{ name: "submit_tentative_artifact", arguments: { items: [null] } }] } },
+      response: { body: { tool_calls: [{ name: "revise_pending_artifact", arguments: { items: [null] } }] } },
     },
   ];
   assert.equal(
@@ -1270,7 +1175,7 @@ test("artifact 字节判据对同长度不同字节关闭", () => {
   const checks = revisionArtifactChecks({
     childTurnResult: {
       adoption_state: { pending: [artifact] },
-      trace_summary: { revision_artifact_ref: "rev" },
+      trace_summary: { quality_review_source: { artifact_ref: "rev" } },
     },
     sourceArtifactId: "source",
     lastLegalArguments: { items: [responseItem] },
@@ -1278,62 +1183,33 @@ test("artifact 字节判据对同长度不同字节关闭", () => {
   assert.equal(checks.artifact_items_match_last_legal_response_bytes, false);
 });
 
-test("artifact 字节判据绑定完整 item 集合、数量与唯一 item_id", () => {
-  const item = (id, body) => ({ item_id: id, title: `标题-${id}`, body, rationale: `理由-${id}` });
-  const first = item("item-1", "正文甲");
-  const second = item("item-2", "正文乙乙");
-  const artifact = {
-    artifact_id: "rev",
-    artifact_type: "prose_fragment",
-    adoption_status: "TENTATIVE",
-    payload: { items: [first, second] },
+function mappedArtifactInput() {
+  const f = mappedRevisionFixture();
+  const source = { artifact_id: "source", adoption_status: "TENTATIVE", payload: { items: [f.originalItem] } };
+  const revision = { artifact_id: "rev", artifact_type: "prose_fragment", adoption_status: "TENTATIVE", payload: { items: [{ ...f.revisedItem, provider_call_ref: "pcall-patch" }] } };
+  return {
+    sourceOriginal: source, sourceWireOriginal: structuredClone(source), sourceArtifactId: "source",
+    sourceFinding: { revision_scope: "local", evidence_spans: f.spans },
+    sourceFindings: [{ revision_scope: "local", evidence_spans: f.spans }],
+    lastGrant: f.scope, lastLegalArguments: f.argumentsValue, lastLegalResponse: { provider_call_ref: "pcall-patch" },
+    childTurnResult: { adoption_state: { pending: [revision] }, trace_summary: { quality_review_source: { artifact_ref: "rev" } } },
   };
-  const input = {
-    childTurnResult: {
-      adoption_state: { pending: [artifact] },
-      trace_summary: { revision_artifact_ref: "rev" },
-    },
-    sourceArtifactId: "source",
-    lastLegalArguments: { items: [first, second] },
-  };
-  const check = (lastLegalArguments) =>
-    revisionArtifactChecks({ ...input, lastLegalArguments }).checks
-      .artifact_items_match_last_legal_response_bytes;
-  assert.equal(check({ items: [{ ...first }, { ...second }] }), true);
-  assert.equal(
-    revisionArtifactChecks({ ...input, lastLegalArguments: { items: [first, second] } })
-      .measured.revision_body_length,
-    first.body.length,
-  );
-  assert.equal(check({ items: [first, { ...second, body: "正文丙" }] }), false);
-  assert.equal(check({ items: [first] }), false);
-  assert.equal(check({ items: [first, second, item("item-3", "正文丙")] }), false);
-  assert.equal(check({ items: [first, { ...second, item_id: "item-1" }] }), false);
-  const duplicateRevision = {
-    ...artifact,
-    payload: { items: [first, { ...second, item_id: "item-1" }] },
-  };
-  assert.equal(
-    revisionArtifactChecks({
-      ...input,
-      childTurnResult: {
-        adoption_state: { pending: [duplicateRevision] },
-        trace_summary: { revision_artifact_ref: "rev" },
-      },
-    }).checks.artifact_items_match_last_legal_response_bytes,
-    false,
-  );
-  const identicalDuplicateRevision = { ...artifact, payload: { items: [first, first] } };
-  assert.equal(
-    revisionArtifactChecks({
-      ...input,
-      childTurnResult: {
-        adoption_state: { pending: [identicalDuplicateRevision] },
-        trace_summary: { revision_artifact_ref: "rev" },
-      },
-    }).checks.artifact_items_match_last_legal_response_bytes,
-    false,
-  );
+}
+
+test("D3 artifact 字节判据要求完整单候选与原生映射", () => {
+  const check = f => revisionArtifactChecks(f).checks.artifact_items_match_last_legal_response_bytes;
+  assert.equal(check(mappedArtifactInput()), true);
+  for (const mutate of [
+    f => { f.lastLegalArguments.items[1].body = "正文丙"; },
+    f => { f.lastLegalArguments.items.pop(); },
+    f => { f.lastLegalArguments.items.push(structuredClone(f.lastLegalArguments.items[0])); },
+    f => { f.childTurnResult.adoption_state.pending[0].payload.items.push({ item_id: "extra", body: "额外" }); },
+    f => { f.childTurnResult.adoption_state.pending[0].payload.items.push(structuredClone(f.childTurnResult.adoption_state.pending[0].payload.items[0])); },
+  ]) {
+    const f = mappedArtifactInput();
+    mutate(f);
+    assert.equal(check(f), false);
+  }
 });
 
 test("原稿保留核验完整 item 集合而非首项", () => {
@@ -1348,7 +1224,7 @@ test("原稿保留核验完整 item 集合而非首项", () => {
   const base = {
     childTurnResult: {
       adoption_state: { pending: [revision] },
-      trace_summary: { revision_artifact_ref: "rev" },
+      trace_summary: { quality_review_source: { artifact_ref: "rev" } },
     },
     sourceArtifactId: "source",
     sourceOriginal: {
@@ -1459,13 +1335,13 @@ test("v2 receipt 必须携带 run/receipt 身份且与 row/source/child 一致",
 test("第二请求必须逐字携带第一轮 assistant tool_calls 与关联 validation", () => {
   const originalBody = "他猛地侧身。";
   const legal = { items: [{ item_id: "item-1", title: "标题", body: "改后。", rationale: "理由" }] };
-  const firstRequest = [scopeWireMessage({ operation: { context_text: `原正文：${originalBody}`, revision: "" } })];
+  const firstRequest = [scopeWireMessage({ operation: { quality_revision: grantForTest(originalBody) } })];
   const call = (id, pcall, prun, args) => ({
     role: "assistant",
     provenance: "model",
     provider_call_ref: pcall,
     provider_run_ref: prun,
-    blocks: [{ type: "tool_call", call_id: id, name: "submit_tentative_artifact", arguments: args }],
+    blocks: [{ type: "tool_call", call_id: id, name: "revise_pending_artifact", arguments: args }],
   });
   const validation = (id, status, reason) => ({
     role: "tool",
@@ -1478,7 +1354,7 @@ test("第二请求必须逐字携带第一轮 assistant tool_calls 与关联 val
       {
         id: "call-1",
         type: "function",
-        function: { name: "submit_tentative_artifact", arguments: "{}" },
+        function: { name: "revise_pending_artifact", arguments: "{}" },
         ...over,
       },
     ],
@@ -1490,18 +1366,18 @@ test("第二请求必须逐字携带第一轮 assistant tool_calls 与关联 val
       type: "validation_result",
       call_id: "call-1",
       status: "failed",
-      reason_code: "provider_response_invalid",
+      reason_code: "capability_not_available",
       ...over,
     }),
   });
-  const firstResponseCall = { id: "call-1", name: "submit_tentative_artifact", arguments: {} };
+  const firstResponseCall = { id: "call-1", name: "revise_pending_artifact", arguments: {} };
   const run = ({ appendedMessage = appended(), failedMessage = failed(), responseCall = firstResponseCall } = {}) =>
     retryExchangeChecks({
       originalBody,
       transcript: {
         messages: [
           call("call-1", "pcall-1", "prun-1", {}),
-          validation("call-1", "failed", "provider_response_invalid"),
+          validation("call-1", "failed", "capability_not_available"),
           call("call-2", "pcall-2", "prun-2", legal),
           validation("call-2", "passed", "tentative_artifact_validated"),
         ],
@@ -1519,7 +1395,7 @@ test("第二请求必须逐字携带第一轮 assistant tool_calls 与关联 val
           },
           response: {
             body: {
-              tool_calls: [{ id: "call-2", name: "submit_tentative_artifact", arguments: legal }],
+              tool_calls: [{ id: "call-2", name: "revise_pending_artifact", arguments: legal }],
             },
           },
         },
@@ -1530,7 +1406,7 @@ test("第二请求必须逐字携带第一轮 assistant tool_calls 与关联 val
     run({
       responseCall: {
         id: "call-1",
-        name: "submit_tentative_artifact",
+        name: "revise_pending_artifact",
         arguments: "{ }",
       },
     }).checks.each_retry_request_appends_only_native_result,
@@ -1547,7 +1423,7 @@ test("第二请求必须逐字携带第一轮 assistant tool_calls 与关联 val
     false,
   );
   assert.equal(
-    run({ appendedMessage: appended({ function: { name: "submit_tentative_artifact", arguments: '{"fabricated":true}' } }) }).checks
+    run({ appendedMessage: appended({ function: { name: "revise_pending_artifact", arguments: '{"fabricated":true}' } }) }).checks
       .each_retry_request_appends_only_native_result,
     false,
   );
@@ -1561,7 +1437,7 @@ test("第二请求必须逐字携带第一轮 assistant tool_calls 与关联 val
       .each_retry_request_appends_only_native_result,
     false,
   );
-  const missingId = run({ responseCall: { name: "submit_tentative_artifact", arguments: {} } });
+  const missingId = run({ responseCall: { name: "revise_pending_artifact", arguments: {} } });
   assert.equal(missingId.checks.each_retry_request_appends_only_native_result, true);
   const twoCalls = appended();
   twoCalls.tool_calls.push(structuredClone(twoCalls.tool_calls[0]));
@@ -1572,47 +1448,14 @@ test("第二请求必须逐字携带第一轮 assistant tool_calls 与关联 val
 });
 
 test("local 修订在源/修订 item 数不唯一时关闭", () => {
-  const item = (id, body) => ({ item_id: id, title: id, body, rationale: id });
-  const original = item("source-item", "甲。\n乙。\n丙。");
-  const revised = item("rev-item", "甲改。\n乙。\n丙。");
-  const revisionArtifact = {
-    artifact_id: "rev",
-    artifact_type: "prose_fragment",
-    adoption_status: "TENTATIVE",
-    payload: { items: [revised] },
-  };
-  const base = {
-    childTurnResult: {
-      adoption_state: { pending: [revisionArtifact] },
-      trace_summary: { revision_artifact_ref: "rev" },
-    },
-    sourceArtifactId: "source",
-    lastLegalArguments: { items: [revised] },
-    sourceFinding: {
-      revision_scope: "local",
-      evidence_spans: [{ text: "甲。", sentence_start: 1, sentence_end: 1 }],
-    },
-    actionPayload: {},
-    sourceTurnId: "turn-source",
-  };
-  const check = (sourceItems, revisionItems) =>
-    revisionArtifactChecks({
-      ...base,
-      sourceOriginal: {
-        artifact_id: "source",
-        adoption_status: "TENTATIVE",
-        payload: { items: sourceItems },
-      },
-      childTurnResult: {
-        ...base.childTurnResult,
-        adoption_state: {
-          pending: [{ ...revisionArtifact, payload: { items: revisionItems } }],
-        },
-      },
-    }).checks.out_of_scope_bytes_preserved;
-  assert.equal(check([original], [revised]), true);
-  assert.equal(check([original, item("source-2", "甲。\n乙。\n丙。")], [revised]), false);
-  assert.equal(check([original], [revised, item("rev-2", "甲。\n乙。\n丙。")]), false);
+  const check = f => revisionArtifactChecks(f).checks.out_of_scope_bytes_preserved;
+  assert.equal(check(mappedArtifactInput()), true);
+  const source = mappedArtifactInput();
+  source.sourceOriginal.payload.items.push({ item_id: "source-2", body: "原文二" });
+  assert.equal(check(source), false);
+  const revision = mappedArtifactInput();
+  revision.childTurnResult.adoption_state.pending[0].payload.items.push({ item_id: "rev-2", body: "候选二" });
+  assert.equal(check(revision), false);
 });
 
 test("originalPreserved 在半缺失的 source 原稿上关闭而不崩溃", () => {
@@ -1664,12 +1507,12 @@ test("canonical IR 重试请求按 blocks 证明第一轮 tool_call/validation �
   const originalBody = "他猛地侧身。";
   const legal = { items: [{ item_id: "item-1", title: "标题", body: "改后。", rationale: "理由" }] };
   const firstBody = irBodyFromWire({
-    messages: [scopeWireMessage({ operation: { context_text: `原文：${originalBody}`, revision: "" } })],
+    messages: [scopeWireMessage({ operation: { quality_revision: grantForTest(originalBody) } })],
   });
   const appendedAssistant = {
     role: "assistant",
     provenance: "model",
-    blocks: [{ type: "tool_call", call_id: "call-1", name: "submit_tentative_artifact", arguments: {} }],
+    blocks: [{ type: "tool_call", call_id: "call-1", name: "revise_pending_artifact", arguments: {} }],
     source_refs: [],
     versions: {},
   };
@@ -1681,7 +1524,7 @@ test("canonical IR 重试请求按 blocks 证明第一轮 tool_call/validation �
         type: "validation_result",
         call_id: "call-1",
         status: "failed",
-        reason_code: "provider_response_invalid",
+        reason_code: "capability_not_available",
       },
     ],
     source_refs: [],
@@ -1696,7 +1539,7 @@ test("canonical IR 重试请求按 blocks 证明第一轮 tool_call/validation �
     provenance: "model",
     provider_call_ref: pcall,
     provider_run_ref: prun,
-    blocks: [{ type: "tool_call", call_id: id, name: "submit_tentative_artifact", arguments: args }],
+    blocks: [{ type: "tool_call", call_id: id, name: "revise_pending_artifact", arguments: args }],
   });
   const validation = (id, status, reason) => ({
     role: "tool",
@@ -1706,7 +1549,7 @@ test("canonical IR 重试请求按 blocks 证明第一轮 tool_call/validation �
     messages: [
       ...structuredClone(firstBody.messages),
       call("call-1", "pcall-1", "prun-1", {}),
-      validation("call-1", "failed", "provider_response_invalid"),
+      validation("call-1", "failed", "capability_not_available"),
       call("call-2", "pcall-2", "prun-2", legal),
       validation("call-2", "passed", "tentative_artifact_validated"),
     ],
@@ -1721,14 +1564,14 @@ test("canonical IR 重试请求按 blocks 证明第一轮 tool_call/validation �
         provider_run_ref: "prun-1",
         request_format: "authoring-request-ir/v1",
         request_body: firstBody,
-        response: { body: { tool_calls: [{ id: "call-1", name: "submit_tentative_artifact", arguments: {} }] } },
+        response: { body: { tool_calls: [{ id: "call-1", name: "revise_pending_artifact", arguments: {} }] } },
       },
       {
         provider_call_ref: "pcall-2",
         provider_run_ref: "prun-2",
         request_format: "authoring-request-ir/v1",
         request_body: secondBody,
-        response: { body: { tool_calls: [{ id: "call-2", name: "submit_tentative_artifact", arguments: legal }] } },
+        response: { body: { tool_calls: [{ id: "call-2", name: "revise_pending_artifact", arguments: legal }] } },
       },
     ],
   });
@@ -1738,7 +1581,7 @@ test("canonical IR 重试请求按 blocks 证明第一轮 tool_call/validation �
   assert.equal(result.checks.last_response_is_legal_local_revision, true);
 });
 
-test("R07 raw={} 的当前 provider_response_invalid 回执可证明两轮纠错", () => {
+test("R07 raw={} 的当前 capability_not_available 回执可证明两轮纠错", () => {
   const { childTranscript } = revisionFixtureTranscripts();
   const records = revisionFixtureRecords().filter(
     (record) => record.provider_call_ref === "pcall-1" || record.provider_call_ref === "pcall-2",
@@ -1749,10 +1592,10 @@ test("R07 raw={} 的当前 provider_response_invalid 回执可证明两轮纠错
     (message) => message.role === "tool" && message.blocks[0].call_id === "call-1",
   );
   assert.deepEqual(first.response.body.tool_calls[0].arguments, {});
-  rejected.blocks[0].reason_code = "provider_response_invalid";
-  second.request_body.messages.at(-1).blocks[0].reason_code = "provider_response_invalid";
+  rejected.blocks[0].reason_code = "capability_not_available";
+  second.request_body.messages.at(-1).blocks[0].reason_code = "capability_not_available";
   const result = retryExchangeChecks({ transcript: childTranscript, records });
-  assert.equal(result.measured.first_reason_code, "provider_response_invalid");
+  assert.equal(result.measured.first_reason_code, "capability_not_available");
   assert.equal(result.checks.revision_exchange_has_expected_calls, true);
   assert.deepEqual({
     rejected: result.checks.rejected_responses_have_expected_invalid_arguments_and_receipts,
@@ -1795,7 +1638,7 @@ test("three logical responses require both distinct rejection receipts and both 
   const receipt = structuredClone(childTranscript.messages[index + 1]);
   receipt.blocks[0].call_id = "call-intermediate";
   receipt.blocks[0].status = "failed";
-  receipt.blocks[0].reason_code = "provider_response_invalid";
+  receipt.blocks[0].reason_code = "capability_not_available";
   childTranscript.messages.splice(index, 0, failed, receipt);
 
   const intermediate = structuredClone(legal);

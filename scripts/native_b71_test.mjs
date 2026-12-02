@@ -17,7 +17,6 @@ import { buildAuthoringCanonSnapshot } from "./lib/native_ui/authoring_canon_evi
 import {
   authorActionAck,
   chapterDraftTarget,
-  outsideEvidencePreserved,
 } from "./lib/native_ui/authoring_revision_evidence.mjs";
 import { main } from "./native_b71_evidence.mjs";
 import {
@@ -142,16 +141,6 @@ test("author_action ACK 只接受同 join/request/topic 的唯一回复", () => 
   assert.throws(() => authorActionAck([actionFrame, reply("req-action", iso(1)), reply("req-action", iso(2))], actionFrame), /唯一/);
 });
 
-test("local 修订必须保留 evidence span 外原文前缀与后缀", () => {
-  const span = {
-    text: "他猛地侧身。他一刀劈下。他反手格挡。",
-    sentence_start: 1,
-    sentence_end: 3,
-  };
-  assert.equal(outsideEvidencePreserved(ORIGINAL_BODY, REVISED_BODY, [span]), true);
-  assert.equal(outsideEvidencePreserved(ORIGINAL_BODY, REVISED_BODY.replace("他迈步逼近。", "他退后。"), [span]), false);
-});
-
 test("完整修订批次通过 runner 入口", async (t) => {
   const dir = writableBatch(t);
   await main(["verify", dir]);
@@ -160,6 +149,11 @@ test("完整修订批次通过 runner 入口", async (t) => {
   assert.equal(summary.slice_id, "b71-authoring-revision");
   assert.ok(summary.checks.revision_exchange_has_expected_calls);
   assert.ok(summary.checks.revision_review_matches_new_candidate);
+  assert.ok(summary.checks.child_main_agent_owns_all_exchanges);
+  assert.ok(summary.checks.child_action_has_no_fabricated_user_message);
+  assert.ok(summary.checks.child_native_revision_consumes_exact_grant);
+  assert.ok(summary.checks.child_review_is_read_only_and_terminal);
+  assert.ok(summary.checks.out_of_scope_bytes_preserved);
   assert.ok(summary.checks.source_main_agent_owns_all_exchanges);
   assert.ok(summary.checks.source_native_prose_uses_actual_chapter_read);
   assert.ok(summary.checks.source_main_agent_consumes_real_quality_feedback);

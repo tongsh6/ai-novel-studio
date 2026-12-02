@@ -234,7 +234,7 @@ function seedDatabase(file, data) {
       id: CHILD_RUN,
       parent_turn_ref: SOURCE_TURN,
       run_mode: "bounded",
-      profile_ref: "prose_revision_from_findings_v1",
+      profile_ref: "judgment_loop_v1",
       status: "completed",
       authority_scope: JSON.stringify({ allowed_tools: ["prose_writing"] }),
       consumed_budget: JSON.stringify({ provider_calls: 3, tool_calls: 1, steps: 4 }),
