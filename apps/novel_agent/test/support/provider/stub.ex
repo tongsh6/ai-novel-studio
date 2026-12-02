@@ -275,9 +275,17 @@ defmodule NovelAgent.Provider.Stub do
   end
 
   defp judgment_decision_result(prompt, text) do
-    case PendingDialogueInput.quality_feedback_reply(prompt) do
-      nil -> ordinary_judgment_decision_result(prompt, text)
-      reply -> Result.new(reply)
+    cond do
+      args = PendingDialogueInput.quality_revision_args(prompt, &("修订后，" <> &1)) ->
+        Result.new("", nil,
+          tool_calls: [%{id: "native-revision", name: "revise_pending_artifact", arguments: args}]
+        )
+
+      reply = PendingDialogueInput.quality_feedback_reply(prompt) ->
+        Result.new(reply)
+
+      true ->
+        ordinary_judgment_decision_result(prompt, text)
     end
   end
 
@@ -738,28 +746,6 @@ defmodule NovelAgent.Provider.Stub do
         ])
       ],
       reason_codes: ["agent_plan_drafted", "ledger_reconcile_plan_drafted"]
-    }
-  end
-
-  defp agent_plan_draft_response_for_profile("prose_revision_from_findings_v1") do
-    %{
-      reasoning: "先读取待修订草稿和质量发现，再完成授权、生成并汇总修订候选。",
-      steps: [
-        plan_step("revision_prepare", "explore", "读取待修订草稿和质量发现。", [
-          "revision_source_loaded"
-        ]),
-        plan_step("revision_plan", "explore", "制定修订执行策略并重新经过系统裁决。", [
-          "revision_micro_plan_exists",
-          "allow_tool_decision_exists"
-        ]),
-        plan_step("prose_writing", "act", "基于修订计划生成正文修订候选。", [
-          "tentative_revision_fragment_created"
-        ]),
-        plan_step("revision_finalize", "explore", "汇总修订候选给作者确认。", [
-          "turn_result_emitted"
-        ])
-      ],
-      reason_codes: ["agent_plan_drafted", "prose_revision_plan_drafted"]
     }
   end
 

@@ -577,18 +577,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     String.contains?(prompt, "无需代价") and String.contains?(prompt, "违反既有规则")
   end
 
-  defp invalid_quality_revision_result(scope, arguments) do
-    Result.new("", usage_for(scope, ""),
-      tool_calls: [
-        %{
-          id: "native-submit_tentative_artifact",
-          name: "submit_tentative_artifact",
-          arguments: arguments
-        }
-      ]
-    )
-  end
-
   defp response_result(prompt, prompt_text) do
     case current_specialized_tool(prompt) do
       nil ->
@@ -620,29 +608,13 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     do: agent_plan_revision_result(prompt)
 
   defp specialized_response_result("submit_tentative_artifact", text, prompt) do
-    # 首操作保留 Base（其中可能有排版/修订纪律），但质量修订的材料必须取当前 scope；
-    # 首操作历史里可能还带着源 writer 的 scope，不能用更早的锚点取原正文。
-    #
-    # 2026-11-06 裁决 A：修订纪律/输出契约位于 canonical system 前缀，识别条件必须读
-    # 完整请求文本（text 只是当前操作材料）；内容生成仍以当前操作材料为准。
-    # 识别只看 system 规则 + 当前操作材料：完整历史 messages 里可能带着更早阶段的
-    # 计划/scope，不能被误认成本阶段请求。
     recognized = recognition_text(prompt, text)
 
-    case SliceVerifyQualityRevision.rejection(prompt) do
-      arguments when is_map(arguments) ->
-        invalid_quality_revision_result(text, arguments)
-
-      nil ->
-        content =
-          if SliceVerifyQualityRevision.matches?(prompt) do
-            quality_revision_items(prompt)
-          else
-            creative_items_response(recognized, prompt)
-          end
-
-        native_tool_result(text, "submit_tentative_artifact", content)
-    end
+    native_tool_result(
+      text,
+      "submit_tentative_artifact",
+      creative_items_response(recognized, prompt)
+    )
   end
 
   defp specialized_response_result("report_quality_findings", text, _prompt),
@@ -678,9 +650,25 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
   # `NovelAgent.Provider.StubChapterSummary`（stub 与 SliceVerify 共用，避免双份漂移）。
   # 判断①：无工具回复使用 content；工具回复的作者说明只在原生参数中。
   defp judgment_result(prompt, prompt_text) do
-    case PendingDialogueInput.quality_feedback_reply(prompt) do
-      nil -> ordinary_judgment_result(prompt, prompt_text)
-      reply -> Result.new(reply)
+    cond do
+      arguments = SliceVerifyQualityRevision.rejection(prompt) ->
+        Result.new("", nil,
+          tool_calls: [
+            %{id: "native-revision", name: "revise_pending_artifact", arguments: arguments}
+          ]
+        )
+
+      args =
+          PendingDialogueInput.quality_revision_args(prompt, fn _raw -> local_revision_text() end) ->
+        Result.new("", nil,
+          tool_calls: [%{id: "native-revision", name: "revise_pending_artifact", arguments: args}]
+        )
+
+      reply = PendingDialogueInput.quality_feedback_reply(prompt) ->
+        Result.new(reply)
+
+      true ->
+        ordinary_judgment_result(prompt, prompt_text)
     end
   end
 
@@ -2209,28 +2197,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     }
   end
 
-  defp agent_plan_draft_packet_for_profile("prose_revision_from_findings_v1") do
-    %{
-      reasoning: "先读取待修订草稿和质量发现，再完成授权、生成并汇总修订候选。",
-      steps: [
-        plan_step("revision_prepare", "explore", "读取待修订草稿和质量发现。", [
-          "revision_source_loaded"
-        ]),
-        plan_step("revision_plan", "explore", "制定修订执行策略并重新经过系统裁决。", [
-          "revision_micro_plan_exists",
-          "allow_tool_decision_exists"
-        ]),
-        plan_step("prose_writing", "act", "基于修订计划生成正文修订候选。", [
-          "tentative_revision_fragment_created"
-        ]),
-        plan_step("revision_finalize", "explore", "汇总修订候选给作者确认。", [
-          "turn_result_emitted"
-        ])
-      ],
-      reason_codes: ["agent_plan_drafted", "prose_revision_plan_drafted"]
-    }
-  end
-
   defp agent_plan_draft_packet_for_profile(_profile_ref) do
     %{
       reasoning: "为当前目标起草一条最小执行计划。",
@@ -2605,14 +2571,8 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
       else: creative_content_items(recognition, materials, brief, context)
   end
 
-  defp creative_content_items(recognition, materials, brief, context) do
-    if SliceVerifyQualityRevision.matches?(materials) do
-      # B71 质量卡修订：只改 finding 命中的句段，范围外逐字节保留；不输出普通首稿。
-      quality_revision_items(materials)
-    else
-      creative_content_items_cond(recognition, materials, brief, context)
-    end
-  end
+  defp creative_content_items(recognition, materials, brief, context),
+    do: creative_content_items_cond(recognition, materials, brief, context)
 
   defp creative_content_items_cond(recognition, materials, brief, context) do
     cond do
@@ -2854,117 +2814,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     |> Enum.reduce(text, fn
       [_, from, to], acc -> String.replace(acc, from, to)
       _, acc -> acc
-    end)
-  end
-
-  # B71：真实质量卡修订 fixture。原文取自当前 operation scope 的「上下文」精确字节，
-  # 范围只取修订要求里的「位置：第 N–M 句」；按句边界替换命中句段，命中范围前后的
-  # 字节（含换行与 nonce 行）原样拼接。本函数只在 test/support 使用，不复刻生产 ScopeGuard。
-  defp quality_revision_items(prompt) do
-    {_brief, context} = creative_prompt_parts(prompt)
-    original = context |> String.split("：\n", parts: 2) |> List.last()
-    revised = replace_sentence_ranges(original, quality_revision_ranges(prompt))
-
-    %{
-      items: [
-        %{
-          item_id: "quality_revision_#{:erlang.phash2(prompt)}",
-          title: quality_revision_title(context),
-          body: revised,
-          rationale: "仅改写质量发现命中的句段；范围外正文与原暗码逐字节保留。"
-        }
-      ],
-      self_report: %{
-        assumptions: ["按当前质量修订要求与命中范围做局部改写"],
-        intended_reader_effect: nil,
-        used_context_refs: [],
-        risk_flags: []
-      }
-    }
-  end
-
-  defp quality_revision_title(context) do
-    case Regex.run(~r/原正文(?:（(.+?)）)?：/u, context) do
-      [_, title | _] when is_binary(title) and title != "" -> "#{title}（修订）"
-      _ -> "局部修订稿"
-    end
-  end
-
-  defp quality_revision_ranges(prompt) do
-    ~r/位置：第\s*(\d+)(?:\s*[–—\-~至]\s*(\d+))?\s*句/u
-    |> Regex.scan(scope_operation(prompt)["revision"] || "")
-    |> Enum.flat_map(fn
-      [_, start, stop] when stop not in [nil, ""] ->
-        range(start, stop)
-
-      [_, start | _] ->
-        range(start, start)
-
-      _ ->
-        []
-    end)
-  end
-
-  defp range(start_digits, stop_digits) do
-    with start when is_integer(start) <- positive_integer(start_digits),
-         stop when is_integer(stop) and stop >= start <- positive_integer(stop_digits) do
-      [{start, stop}]
-    else
-      _ -> []
-    end
-  end
-
-  defp positive_integer(value) when is_binary(value) do
-    case Integer.parse(value) do
-      {integer, ""} when integer > 0 -> integer
-      _ -> nil
-    end
-  end
-
-  defp positive_integer(value) when is_integer(value) and value > 0, do: value
-  defp positive_integer(_value), do: nil
-
-  defp replace_sentence_ranges(body, []) when is_binary(body), do: body
-
-  defp replace_sentence_ranges(body, ranges) when is_binary(body) and is_list(ranges) do
-    spans = sentence_spans(body)
-
-    ranges
-    |> Enum.map(&range_span(&1, spans))
-    |> Enum.reject(&is_nil/1)
-    |> Enum.uniq()
-    |> Enum.sort_by(fn {start, _stop} -> -start end)
-    |> Enum.reduce(body, fn {start, stop}, acc ->
-      prefix = binary_part(acc, 0, start)
-      suffix = binary_part(acc, stop, byte_size(acc) - stop)
-      prefix <> local_revision_text() <> suffix
-    end)
-  end
-
-  defp replace_sentence_ranges(body, _ranges), do: body
-
-  defp range_span({start_index, end_index}, spans) when is_integer(start_index) do
-    with {first_start, _first_stop} <- Enum.at(spans, start_index - 1),
-         {_last_start, last_stop} <- Enum.at(spans, end_index - 1) do
-      {first_start, last_stop}
-    else
-      _ -> nil
-    end
-  end
-
-  defp range_span(_range, _spans), do: nil
-
-  # 单句 = 非终止标点片段 + 一个终止标点；行首空白不并入句段，从而保留在替换范围外。
-  defp sentence_spans(body) do
-    ~r/[^。！？!?]+[。！？!?]?/u
-    |> Regex.scan(body, return: :index)
-    |> Enum.map(fn [{start, length}] ->
-      text = binary_part(body, start, length)
-      leading = byte_size(text) - byte_size(String.trim_leading(text))
-      {start + leading, start + length}
-    end)
-    |> Enum.reject(fn {start, stop} ->
-      start >= stop or String.trim(binary_part(body, start, stop - start)) == ""
     end)
   end
 

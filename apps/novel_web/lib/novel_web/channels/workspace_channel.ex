@@ -2100,7 +2100,7 @@ defmodule NovelWeb.WorkspaceChannel do
 
     spec =
       NovelApplication.DialoguePlanningService.run_spec_for_profile(
-        :prose_revision_from_findings,
+        :profile_routing,
         input,
         nil
       )

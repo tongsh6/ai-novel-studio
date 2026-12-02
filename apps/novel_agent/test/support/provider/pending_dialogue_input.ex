@@ -7,6 +7,7 @@ defmodule NovelAgent.Test.Support.PendingDialogueInput do
   文本段落和普通 wire 文本都不升级为当前应用事实。这里只消费实际请求，不读 DB。
   """
 
+  alias NovelAgent.Test.WireToolFacts
   alias NovelTest.TestProviderPrompt
 
   @type candidate_state :: :parsed | :explicit_empty | :missing | :bad_format
@@ -58,6 +59,63 @@ defmodule NovelAgent.Test.Support.PendingDialogueInput do
         nil
     end
   end
+
+  @doc "Build a native revision fixture exclusively from the action's actual supplied scope."
+  def quality_revision_args(prompt, transform) when is_function(transform, 1) do
+    scope = TestProviderPrompt.scope_content(prompt) || %{}
+    grant = get_in(scope, ["operation", "quality_revision"])
+
+    if is_map(grant) and
+         Enum.any?(WireToolFacts.specs(prompt), &(&1.name == "revise_pending_artifact")) do
+      build_quality_revision_args(grant, transform)
+    end
+  end
+
+  defp build_quality_revision_args(grant, transform) do
+    ref = grant["target_artifact_ref"]
+
+    args = %{
+      pending_artifact_ref: ref,
+      modification_scope: grant["modification_scope"],
+      self_report: %{
+        assumptions: [],
+        intended_reader_effect: nil,
+        used_context_refs: [ref | grant["quality_finding_refs"]],
+        risk_flags: []
+      }
+    }
+
+    revision_items(grant, args, transform)
+  end
+
+  defp revision_items(%{"modification_scope" => "target_segments"} = grant, args, transform) do
+    segments = grant["target_segments"]
+
+    items =
+      segments
+      |> Enum.with_index(1)
+      |> Enum.map(fn {segment, index} ->
+        %{
+          item_id: "revision-#{index}",
+          title: "修订正文",
+          body: transform.(segment["raw"]),
+          target_segment_ids: [segment["segment_id"]]
+        }
+      end)
+
+    Map.merge(args, %{
+      items: items,
+      target_segment_ids: Enum.map(segments, & &1["segment_id"])
+    })
+  end
+
+  defp revision_items(%{"modification_scope" => "whole_candidate"} = grant, args, transform) do
+    Map.put(args, :items, [
+      %{item_id: "revision-1", title: "修订正文", body: transform.(grant["base_body"])}
+    ])
+  end
+
+  defp revision_items(_grant, _args, _transform), do: nil
 
   @spec material_state(prompt()) :: map()
   def material_state(prompt) do

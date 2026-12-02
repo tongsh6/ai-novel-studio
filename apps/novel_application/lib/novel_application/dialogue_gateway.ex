@@ -7,7 +7,6 @@ defmodule NovelApplication.DialogueGateway do
 
   alias NovelAgent.Provider.Execution
   alias NovelApplication.ActionValidator
-  alias NovelApplication.ProseRevisionService
   alias NovelDomain.AuthorActionInput
 
   def persist_turn_trace(result, ws_id, session_id, trace_persister) do
@@ -141,18 +140,8 @@ defmodule NovelApplication.DialogueGateway do
     {:error, :retired_synchronous_confirmation}
   end
 
-  def handle_action(
-        %AuthorActionInput{action_type: "revise_from_findings"} = action_input,
-        source_turn_result,
-        provider_execution
-      ) do
-    # VS-00E CP3：按质量发现重写——校验动作非 stale/invented 后，由 ProseRevisionService
-    # 调用 prose writer 产出新的 tentative 修订草稿（原草稿保留、不自动采纳，不自我递归评估）。
-    case ActionValidator.validate(action_input, source_turn_result) do
-      :ok -> ProseRevisionService.revise(source_turn_result, action_input, provider_execution)
-      {:error, reason} -> {:error, reason}
-    end
-  end
+  def handle_action(%AuthorActionInput{action_type: "revise_from_findings"}, _source, _provider),
+    do: {:error, :retired_synchronous_revision}
 
   # Validating an offered payload is not execution authority. This synchronous
   # helper cannot acknowledge an action without a dedicated implementation.

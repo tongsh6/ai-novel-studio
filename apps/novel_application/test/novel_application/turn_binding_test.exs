@@ -62,6 +62,28 @@ defmodule NovelApplication.AgentRunFlows.TurnBindingTest do
     assert Logger.metadata()[:turn_id] == "untouched"
   end
 
+  test "quality actions sharing a source have independent step and terminal identities" do
+    first =
+      Map.merge(run(), %{
+        run_id: "run_revision_a",
+        trigger: %{kind: "author_action", action_type: "revise_from_findings"}
+      })
+
+    second = %{first | run_id: "run_revision_b"}
+
+    for kind <- [1, :budget, :failure] do
+      ref = TurnBinding.turn_id(first, kind)
+      refute ref == first.parent_turn_ref
+      refute ref == TurnBinding.turn_id(second, kind)
+    end
+
+    assert TurnBinding.parse(TurnBinding.turn_id(first, 1)) == {:ok, first.parent_turn_ref, 1}
+    assert TurnBinding.checkpoint_turn_id(first, :failure) == TurnBinding.turn_id(first, :failure)
+    assert TurnBinding.checkpoint_turn_id(first, :budget) == TurnBinding.turn_id(first, :budget)
+    assert TurnBinding.checkpoint_turn_id(run(), :failure, "current-turn") == "current-turn"
+    assert TurnBinding.checkpoint_turn_id(run(), :budget) == run().parent_turn_ref
+  end
+
   test "parse/1 统一解析父轮次与步骤序号" do
     assert TurnBinding.parse("turn_b15:agent:3") == {:ok, "turn_b15", 3}
     assert TurnBinding.parse("turn:with:colon:agent:12") == {:ok, "turn:with:colon", 12}

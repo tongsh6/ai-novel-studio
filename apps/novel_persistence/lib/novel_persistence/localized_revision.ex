@@ -31,6 +31,13 @@ defmodule NovelPersistence.LocalizedRevision do
     text
     |> paragraph_chunks()
     |> Enum.flat_map(&split_overlong/1)
+    |> indexed_segments()
+  end
+
+  def segment(_text), do: []
+
+  defp indexed_segments(chunks) do
+    chunks
     |> Enum.with_index()
     |> Enum.reduce({[], 0}, fn {raw, index}, {acc, offset} ->
       segment = %{
@@ -50,7 +57,61 @@ defmodule NovelPersistence.LocalizedRevision do
     |> put_occurrences()
   end
 
-  def segment(_text), do: []
+  @doc """
+  Project exact authorized byte intervals onto the existing segment/replacement
+  contract. Local evidence must not inherit an entire storage paragraph.
+  The partition always reconstructs the original bytes; IDs remain scoped to
+  this baseline and interval partition.
+  """
+  def authorized_segments(text, ranges)
+      when is_binary(text) and is_list(ranges) and ranges != [] do
+    with true <- Enum.all?(ranges, &valid_range?(&1, text)),
+         chunks = authorized_partition(text, ranges),
+         true <- Enum.all?(chunks, &String.valid?/1) do
+      segments = indexed_segments(chunks)
+
+      target_ids =
+        for segment <- segments, authorized_segment?(segment, ranges), do: segment.segment_id
+
+      {:ok, %{segments: segments, target_segment_ids: target_ids}}
+    else
+      false -> {:error, :invalid_revision_scope}
+    end
+  end
+
+  def authorized_segments(_text, _ranges), do: {:error, :invalid_revision_scope}
+
+  defp authorized_partition(text, ranges) do
+    cuts = [0, byte_size(text) | Enum.flat_map(ranges, fn {from, to} -> [from, to] end)]
+
+    cuts
+    |> Enum.uniq()
+    |> Enum.sort()
+    |> Enum.chunk_every(2, 1, :discard)
+    |> Enum.map(fn [from, to] -> binary_part(text, from, to - from) end)
+  end
+
+  defp authorized_segment?(segment, ranges) do
+    Enum.any?(ranges, fn {from, to} ->
+      segment.byte_start >= from and segment.byte_end <= to
+    end)
+  end
+
+  @doc "Natural paragraph ranges before storage-size splitting, excluding the original separator."
+  def paragraph_ranges(text) when is_binary(text) do
+    {ranges, _} =
+      Enum.map_reduce(paragraph_chunks(text), 0, fn raw, offset ->
+        {body, _separator} = split_segment_raw(raw)
+        {{offset, offset + byte_size(body)}, offset + byte_size(raw)}
+      end)
+
+    Enum.filter(ranges, fn {from, to} -> from < to end)
+  end
+
+  defp valid_range?({from, to}, text),
+    do: is_integer(from) and is_integer(to) and from >= 0 and to > from and to <= byte_size(text)
+
+  defp valid_range?(_range, _text), do: false
 
   @doc """
   B82 G2：由既有分段派生页内可见段坐标（纯函数，不复制正文、不造新段 ID）。

@@ -5,6 +5,7 @@ defmodule NovelApplication.AgentRunRecoveryPolicy do
   """
 
   alias NovelApplication.ActionValidator
+  alias NovelApplication.AgentRunFlows.TurnBinding
   alias NovelCommon.Contracts.AgentEvent
   alias NovelDomain.AuthorActionInput
 
@@ -12,16 +13,17 @@ defmodule NovelApplication.AgentRunRecoveryPolicy do
   def budget_action(run, anchor, mode) when is_integer(anchor) and anchor > 0 do
     {type, label} = action_names(mode)
     id = "#{type}:#{run.run_id}:#{anchor}"
+    turn_ref = TurnBinding.checkpoint_turn_id(run, :budget)
 
     %{
       action_id: id,
       action_type: type,
       label_key: label,
-      source_turn_ref: run.parent_turn_ref,
+      source_turn_ref: turn_ref,
       target_ref: run.run_id,
       enabled: true,
-      idempotency_key: "idem:#{run.parent_turn_ref}:#{id}",
-      trace_ref: "decision_trace:#{run.parent_turn_ref}"
+      idempotency_key: "idem:#{turn_ref}:#{id}",
+      trace_ref: "decision_trace:#{turn_ref}"
     }
   end
 

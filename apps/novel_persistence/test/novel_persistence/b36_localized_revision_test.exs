@@ -5,6 +5,21 @@ defmodule NovelPersistence.B36LocalizedRevisionTest do
 
   @base "第一段：灯影。\n\n第二段：旧钱。\n\n第三段：名册。\n\n第四段：脚步。\n\n第五段：安静。\n\n第六段：闸门。"
 
+  test "quality evidence authorizes only its exact UTF-8 intervals, not surrounding paragraph bytes" do
+    base = "甲😀乙\r\n\r\n丙丁戊"
+    first = {byte_size("甲"), byte_size("甲😀")}
+    second = {byte_size("甲😀乙\r\n\r\n丙"), byte_size("甲😀乙\r\n\r\n丙丁")}
+
+    assert {:ok, %{segments: segments, target_segment_ids: ids}} =
+             LocalizedRevision.authorized_segments(base, [first, second])
+
+    assert Enum.map_join(segments, & &1.raw) == base
+    assert Enum.filter(segments, &(&1.segment_id in ids)) |> Enum.map(& &1.raw) == ["😀", "丁"]
+    assert {:error, _} = LocalizedRevision.authorized_segments(base, [{4, 5}])
+    assert {:error, _} = LocalizedRevision.authorized_segments(base, [{-1, 3}])
+    assert {:error, _} = LocalizedRevision.authorized_segments(base, [{0, byte_size(base) + 1}])
+  end
+
   test "分段确定/重建==原文/覆盖无重叠/重复段唯一 id" do
     segs = LocalizedRevision.segment(@base)
 

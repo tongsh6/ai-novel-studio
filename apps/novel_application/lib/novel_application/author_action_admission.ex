@@ -591,6 +591,54 @@ defmodule NovelApplication.AuthorActionAdmission do
 
   defp ensure_current_quality_target(_run, _input, _source), do: :ok
 
+  @doc "The original author action stays bound to its committed receipt and live candidate."
+  def current_quality_selection(
+        %{goal: %{version: 1}} = run,
+        %AuthorActionInput{action_type: "revise_from_findings"} = input
+      ) do
+    with {:ok, receipt} <- quality_action_receipt(run, input),
+         {:ok, source} <- load_source(run, input),
+         {:ok, %{read_only: false, inbox_pending_adoptions: pending}} <-
+           NovelApplication.WorkSessionService.show(run.work_id, run.session_id),
+         {:ok, selection} <-
+           ActionValidator.select_current_quality_findings(input, source, pending, run.session_id) do
+      {:ok, Map.put(selection, :receipt, receipt)}
+    else
+      {:error, _} = error -> error
+      _ -> {:error, :quality_revision_target_not_current}
+    end
+  end
+
+  def current_quality_selection(_run, _input), do: {:error, :quality_revision_target_not_current}
+
+  def quality_action_receipt(
+        %{goal: %{version: 1}, trigger: trigger} = run,
+        %AuthorActionInput{action_type: "revise_from_findings"} = input
+      ) do
+    with :ok <- ensure_context(run, input, %{}),
+         {:ok, keys} <- key_attrs(run, input),
+         %{id: id, status: "accepted", result: result} = receipt <-
+           AuthorActionReceiptRepo.get(keys),
+         true <- field(trigger, :kind) == "author_action" and field(trigger, :receipt_id) == id,
+         true <-
+           field(trigger, :action_id) == input.action_id and
+             field(trigger, :action_type) == input.action_type,
+         true <-
+           field(trigger, :source_turn_ref) == input.source_turn_ref and
+             field(trigger, :target_artifact_ref) == input.target_ref,
+         true <- result["run_id"] == run.run_id and result["receipt_id"] == id,
+         true <-
+           result["semantic_digest"] == ActionIdempotencyLedger.action_semantic_digest(input),
+         {:supported, _} <- ActionIdempotencyLedger.admission_version(result),
+         true <- result["trigger"] == AgentRunPersistence.json_safe(trigger) do
+      {:ok, receipt}
+    else
+      _ -> {:error, :quality_revision_receipt_mismatch}
+    end
+  end
+
+  def quality_action_receipt(_run, _input), do: {:error, :quality_revision_receipt_mismatch}
+
   defp load_source(run, input) do
     case source_turn_result(run.work_id, run.session_id, input.source_turn_ref) do
       {:ok, source} -> {:ok, source}

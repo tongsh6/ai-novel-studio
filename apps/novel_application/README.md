@@ -109,7 +109,7 @@ be found at <https://hexdocs.pm/novel_application>.
 
 ## B71 质量发现修订 fixture（VS-00E CP3 / VS-00L §16.7）
 
-- [agent_run_prose_revision_flow_test.exs](test/novel_application/agent_run_prose_revision_flow_test.exs)：真实 `Execution.dependency`/Gateway + `SliceVerify` 驱动 `prose_revision_from_findings`；正常 1 次调用、可选测试 env 下 2 次同工具交换，首轮 failed validation 与真实 pcall/prun 保留，local finding 范围外字节不变，原稿/修订各自 tentative。
+- [agent_run_prose_revision_flow_test.exs](test/novel_application/agent_run_prose_revision_flow_test.exs)：真实已受理质量动作进入 `judgment_loop_v1`，沿 `revise_pending_artifact` 与独立质量复核交付；原文精确范围外字节不变，原稿/修订各自 tentative。重试回执、真实预算不足与交付事务失败保留实际原生历史和费用。
 
 ## B71 作者动作原子受理（VS-00L §16.10）
 

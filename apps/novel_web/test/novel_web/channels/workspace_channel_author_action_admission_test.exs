@@ -802,8 +802,14 @@ defmodule NovelWeb.WorkspaceChannelAuthorActionAdmissionTest do
     assert ack.agent_run_state.status == "failed"
     refute ack.action_status == "running"
     assert ack.source_turn_ref == ctx.source
-    assert is_nil(Map.get(ack, :turn_id))
-    assert ack.turn_results == []
+    assert is_binary(ack.turn_id)
+    refute ack.turn_id == ctx.source
+    assert [failure_result] = ack.turn_results
+    assert failure_result["turn_id"] == ack.turn_id
+    assert get_in(failure_result, ["agent_run", "run_id"]) == ctx.run_id
+    assert get_in(failure_result, ["agent_run", "status"]) == "failed"
+    assert get_in(failure_result, ["agent_run", "parent_turn_ref"]) == ctx.source
+    assert get_in(failure_result, ["adoption_state", "pending"]) in [nil, []]
     assert_author_safe(ack)
     assert run_count(ctx.work) == 1
     assert receipt_count(ctx.work) == 1
@@ -886,7 +892,7 @@ defmodule NovelWeb.WorkspaceChannelAuthorActionAdmissionTest do
       trigger: trigger
     }
 
-    spec = DialoguePlanningService.run_spec_for_profile(:prose_revision_from_findings, input, nil)
+    spec = DialoguePlanningService.run_spec_for_profile(:profile_routing, input, nil)
 
     admission = %{
       action_input: action_input,

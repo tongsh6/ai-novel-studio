@@ -43,7 +43,25 @@ defmodule NovelApplication.AgentRunFlows.TurnBinding do
 
   @doc "只构造不绑定——仅供已在同一 step 内绑过的调用点复用，避免重复清空关联键。"
   @spec turn_id(struct(), sequence()) :: String.t()
+  def turn_id(
+        %{trigger: %{kind: "author_action", action_type: "revise_from_findings"}} = run,
+        sequence
+      ),
+      do: "#{run.parent_turn_ref}:action:#{run.run_id}:agent:#{sequence}"
+
   def turn_id(run, sequence), do: "#{run.parent_turn_ref}:agent:#{sequence}"
+
+  @doc "质量修订动作的交付/检查点独立于来源 turn；普通运行保持其既有出口身份。"
+  def checkpoint_turn_id(run, kind, fallback \\ nil)
+
+  def checkpoint_turn_id(
+        %{trigger: %{kind: "author_action", action_type: "revise_from_findings"}} = run,
+        kind,
+        _fallback
+      ),
+      do: turn_id(run, kind)
+
+  def checkpoint_turn_id(run, _kind, fallback), do: fallback || run.parent_turn_ref
 
   @doc """
   解析数值步骤 turn_id，返回父轮次与步骤序号。
@@ -52,7 +70,11 @@ defmodule NovelApplication.AgentRunFlows.TurnBinding do
   """
   @spec parse(String.t()) :: {:ok, String.t(), pos_integer()} | :error
   def parse(turn_id) when is_binary(turn_id) do
-    case Regex.run(~r/\A(.+):agent:([1-9][0-9]*)\z/u, turn_id) do
+    match =
+      Regex.run(~r/\A(.+):action:run_[^:]+:agent:([1-9][0-9]*)\z/u, turn_id) ||
+        Regex.run(~r/\A(.+):agent:([1-9][0-9]*)\z/u, turn_id)
+
+    case match do
       [_, parent, sequence] -> {:ok, parent, String.to_integer(sequence)}
       _ -> :error
     end

@@ -21,15 +21,14 @@ defmodule NovelAgent.Provider.SliceVerifyQualityRevisionFixtureTest do
   test "local quality revision rewrites only the finding sentence range and preserves bytes outside" do
     assert {:ok, result} = complete(quality_prompt())
 
-    assert [%{name: "submit_tentative_artifact"} = call] = result.tool_calls
-    assert call.id == "native-submit_tentative_artifact"
+    assert [%{name: "revise_pending_artifact"} = call] = result.tool_calls
+    assert call.id == "native-revision"
     assert [item] = call.arguments["items"]
-    assert [first, second, third | _tail] = String.split(@body, "\n")
-    assert [first, second, third] == ["他猛地侧身。", "他一刀劈下。", "他反手格挡。"]
-    outside = @body |> String.split("\n") |> Enum.drop(3) |> Enum.join("\n")
-    assert String.ends_with?(item["body"], "\n" <> outside)
-    assert String.contains?(item["body"], "他咬住暗号ABC123继续逼近。")
-    refute item["body"] == @body
+    assert item["target_segment_ids"] == ["seg-authorized"]
+    assert call.arguments["target_segment_ids"] == ["seg-authorized"]
+    assert call.arguments["pending_artifact_ref"] == "as-source"
+    assert item["body"] =~ "他猛地侧身让过刃锋"
+    refute item["body"] =~ "ABC123"
   end
 
   test "retry env only injects current quality revision after its own failed validation" do
@@ -37,11 +36,11 @@ defmodule NovelAgent.Provider.SliceVerifyQualityRevisionFixtureTest do
 
     for _attempt <- 1..2 do
       assert {:ok, invalid} = complete(quality_prompt())
-      assert [%{id: "native-submit_tentative_artifact", arguments: %{}}] = invalid.tool_calls
+      assert [%{id: "native-revision", arguments: %{}}] = invalid.tool_calls
     end
 
     assert {:ok, valid} = complete(retry_prompt())
-    assert [%{id: "native-submit_tentative_artifact"} = call] = valid.tool_calls
+    assert [%{id: "native-revision"} = call] = valid.tool_calls
     assert is_list(call.arguments["items"])
     assert hd(call.arguments["items"])["body"] != @body
   end
@@ -93,7 +92,7 @@ defmodule NovelAgent.Provider.SliceVerifyQualityRevisionFixtureTest do
     second_call =
       NovelTest.TestRequestIR.assistant("", [
         NovelTest.TestRequestIR.tool_call(
-          "submit_tentative_artifact",
+          "revise_pending_artifact",
           %{"items" => []},
           "second-native-call"
         )
@@ -103,7 +102,7 @@ defmodule NovelAgent.Provider.SliceVerifyQualityRevisionFixtureTest do
       NovelTest.TestRequestIR.validation(
         "second-native-call",
         "failed",
-        "provider_response_invalid"
+        "capability_not_available"
       )
 
     assert {:ok, third} =
@@ -114,7 +113,14 @@ defmodule NovelAgent.Provider.SliceVerifyQualityRevisionFixtureTest do
   end
 
   defp complete(prompt) do
-    SliceVerify.complete(%SliceVerify{}, nil, prompt, %InferenceParams{})
+    with {:ok, result} <- SliceVerify.complete(%SliceVerify{}, nil, prompt, %InferenceParams{}) do
+      calls =
+        Enum.map(result.tool_calls, fn call ->
+          Map.update!(call, :arguments, &Jason.decode!(Jason.encode!(&1)))
+        end)
+
+      {:ok, %{result | tool_calls: calls}}
+    end
   end
 
   defp quality_prompt(history \\ []) do
@@ -128,17 +134,17 @@ defmodule NovelAgent.Provider.SliceVerifyQualityRevisionFixtureTest do
   defp retry_history do
     failed =
       NovelTest.TestRequestIR.validation(
-        "native-submit_tentative_artifact",
+        "native-revision",
         "failed",
-        "provider_response_invalid"
+        "capability_not_available"
       )
 
     call =
       NovelTest.TestRequestIR.assistant("", [
         NovelTest.TestRequestIR.tool_call(
-          "submit_tentative_artifact",
+          "revise_pending_artifact",
           %{},
-          "native-submit_tentative_artifact"
+          "native-revision"
         )
       ])
 
@@ -146,7 +152,7 @@ defmodule NovelAgent.Provider.SliceVerifyQualityRevisionFixtureTest do
   end
 
   defp quality_prompt_with_earlier_failure do
-    earlier = prompt(source_writer_scope())
+    earlier = quality_prompt()
     [system, base, _earlier_scope] = earlier.messages
     [call, failed] = retry_history()
 
@@ -178,23 +184,12 @@ defmodule NovelAgent.Provider.SliceVerifyQualityRevisionFixtureTest do
   defp quality_scope do
     %{
       operation: %{
-        capability: "prose_writing",
-        artifact_type: "prose_fragment",
-        creative_brief: "请基于下文给出的原正文进行局部修订：保留原有情节走向、人物状态与作品设定，只修改证据位置命中的句段。",
-        context_text: "原正文（第02章：矿区追击战正文草稿，短促动作追击）：\n" <> @body,
-        revision: """
-        [质量修订要求]
-        本次修订范围：局部修订。
-        只修改证据位置命中的句段，命中范围外的文字应尽量逐字保持不变。
-        请仅针对以下质量问题修改上文「原正文」，逐项回应，不得改变情节走向或新增作品事实：
-        1. 连续动作句使用相同句首和标点骨架，且没有形成强度或后果递进。
-           位置：第 1–3 句
-           原句：他猛地侧身。他一刀劈下。他反手格挡。
-           判断理由：这些句子都只陈述一个动作；重复没有承担排比、仪式感或情绪升级功能。
-           修订策略：只改命中句段，让动作在风险、后果或视角上形成递进。
-        修订后保持与原正文相同的情节与人物状态，只解决上述问题；仍返回完整正文供作者对比。
-
-        """
+        quality_revision: %{
+          modification_scope: "target_segments",
+          target_artifact_ref: "as-source",
+          quality_finding_refs: ["finding-1"],
+          target_segments: [%{segment_id: "seg-authorized", raw: "他猛地侧身。\n他一刀劈下。\n他反手格挡。"}]
+        }
       }
     }
   end
@@ -206,13 +201,24 @@ defmodule NovelAgent.Provider.SliceVerifyQualityRevisionFixtureTest do
         NovelTest.TestRequestIR.base("【应用数据 · application_base · 非作者原话】\n输出契约。"),
         NovelTest.TestRequestIR.scope(scope)
       ] ++ history,
-      tools: [
-        NovelTest.TestRequestIR.tool("submit_tentative_artifact", %{
-          type: "object",
-          properties: %{items: %{type: "array"}}
-        })
-      ],
-      projection: %{tool_choice: "submit_tentative_artifact"}
+      tools:
+        if(scope.operation[:quality_revision],
+          do: [
+            NovelTest.TestRequestIR.tool("judgment_decision", %{type: "object"}),
+            NovelTest.TestRequestIR.tool("revise_pending_artifact", %{type: "object"})
+          ],
+          else: [
+            NovelTest.TestRequestIR.tool("submit_tentative_artifact", %{
+              type: "object",
+              properties: %{items: %{type: "array"}}
+            })
+          ]
+        ),
+      projection:
+        if(scope.operation[:quality_revision],
+          do: %{},
+          else: %{tool_choice: "submit_tentative_artifact"}
+        )
     )
   end
 end

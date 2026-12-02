@@ -226,6 +226,13 @@ defmodule NovelApplication.ProseQualityDelivery do
     end
   end
 
+  defp feedback_revision_scope(
+         _task,
+         %{goal: %{version: 1}, trigger: %{action_type: "revise_from_findings"}},
+         _previous
+       ),
+       do: :read_only
+
   defp feedback_revision_scope(task, run, previous) do
     case previous do
       %{goal_version: version, revision_scope: scope} when version == run.goal.version ->

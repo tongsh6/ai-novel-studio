@@ -528,7 +528,6 @@ defmodule NovelApplication.DialoguePlanningServiceTest do
       {:plot_outline_with_context, {5, 3, 10, 1, 1}},
       {:character_evolution_with_context, {5, 3, 10, 1, 1}},
       {:world_building_with_context, {5, 3, 10, 1, 1}},
-      {:prose_revision_from_findings, {6, 3, 8, 1, 3}},
       {:tool_confirmation, {4, 1, 15, 0, 3}},
       {:ledger_reconciliation, {4, 4, 6, 1, 1}},
       {:fact_inventory, {4, 2, 7, 1, 60}}

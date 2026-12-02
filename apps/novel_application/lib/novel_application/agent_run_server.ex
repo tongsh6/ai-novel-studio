@@ -16,6 +16,7 @@ defmodule NovelApplication.AgentRunServer do
   alias NovelApplication.AgentRunBudget
   alias NovelApplication.AgentRunFlows.AuthoringSession
   alias NovelApplication.AgentRunFlows.ChapterMissionStep
+  alias NovelApplication.AgentRunFlows.TurnBinding
   alias NovelApplication.AgentRunMaintenance
   alias NovelApplication.AgentRunPersistence
   alias NovelApplication.AgentRunRecovery
@@ -1193,7 +1194,8 @@ defmodule NovelApplication.AgentRunServer do
            result[:decision_trace],
            prepare,
            baseline,
-           if(no_progress_stopped?, do: nil, else: result[:chapter_mission_write])
+           if(no_progress_stopped?, do: nil, else: result[:chapter_mission_write]),
+           if(no_progress_stopped?, do: nil, else: result[:quality_revision_guard])
          ) do
       {:ok, committed} ->
         committed
@@ -1319,7 +1321,8 @@ defmodule NovelApplication.AgentRunServer do
          trace,
          prepare,
          publish_from \\ nil,
-         mission_write \\ nil
+         mission_write \\ nil,
+         quality_revision_guard \\ nil
        ) do
     before = %{state | run: run, defer_delivery: true}
     turn_result = TurnInteractionService.delivery_result(turn_result, run)
@@ -1327,7 +1330,12 @@ defmodule NovelApplication.AgentRunServer do
 
     result =
       AgentRunLog.transaction(fn ->
-        with {:ok, mission_outcome} <-
+        with :ok <-
+               NovelApplication.ProseRevisionService.revalidate_delivery(
+                 run,
+                 quality_revision_guard
+               ),
+             {:ok, mission_outcome} <-
                ChapterMissionStep.commit_mission_write(
                  run,
                  mission_write
@@ -1698,7 +1706,13 @@ defmodule NovelApplication.AgentRunServer do
       |> Enum.reject(&is_nil/1)
       |> Enum.uniq()
 
-    current = TurnInteractionService.input_ref(state.run)
+    current =
+      TurnBinding.checkpoint_turn_id(
+        state.run,
+        :failure,
+        TurnInteractionService.input_ref(state.run)
+      )
+
     result = Map.put(result, :turn_id, current)
     preserve_result_refs(result, state, refs)
   end
@@ -1808,7 +1822,7 @@ defmodule NovelApplication.AgentRunServer do
   defp safe_failure_turn_result(%AgentRun{} = run, reason) do
     %{
       schema_version: "3.0-draft",
-      turn_id: run.parent_turn_ref,
+      turn_id: TurnBinding.checkpoint_turn_id(run, :failure),
       assistant_message: %{text: failure_fallback_message(reason)},
       ui_cards: [],
       phase: "failed",
@@ -2567,7 +2581,10 @@ defmodule NovelApplication.AgentRunServer do
     turn_result =
       state
       |> budget_shortfall_turn_result(summary)
-      |> merge_checkpoint_artifacts(artifact_results, state.run.parent_turn_ref)
+      |> merge_checkpoint_artifacts(
+        artifact_results,
+        TurnBinding.checkpoint_turn_id(state.run, :budget)
+      )
 
     state
     |> put_run_status(:awaiting_author)
@@ -2652,7 +2669,7 @@ defmodule NovelApplication.AgentRunServer do
 
     %{
       schema_version: "3.0-draft",
-      turn_id: run.parent_turn_ref,
+      turn_id: TurnBinding.checkpoint_turn_id(run, :budget),
       assistant_message: %{text: summary},
       ui_cards: [],
       phase: "awaiting_author",

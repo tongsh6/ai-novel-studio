@@ -721,9 +721,6 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
 
   defp plan_step_targets("ledger_reconciliation_v1"), do: ["ledger_reconcile"]
 
-  defp plan_step_targets("prose_revision_from_findings_v1"),
-    do: ["revision_prepare", "revision_plan", "prose_writing", "revision_finalize"]
-
   defp plan_step_targets(_profile_ref), do: nil
 
   defp planner_scope(run, snapshot, chapters) do
@@ -984,15 +981,6 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
     """
   end
 
-  defp step_catalog("prose_revision_from_findings_v1") do
-    """
-    - revision_prepare | explore | 读取待修订草稿和质量发现
-    - revision_plan | explore | 构造修订 MicroPlan 并重新经过 Orchestrator gate
-    - prose_writing | act | 基于修订计划生成 sibling tentative 修订草稿
-    - revision_finalize | explore | 汇总修订候选给作者；不得自动采纳或写入作品事实
-    """
-  end
-
   defp step_catalog(_profile_ref), do: "- allowed_tool | act | 执行一个允许能力"
 
   defp internal_observation_steps("prose_drafting_with_quality_v1"),
@@ -1000,9 +988,6 @@ defmodule NovelApplication.AgenticPlanDraftPlanner do
 
   defp internal_observation_steps("judgment_plan_v1"),
     do: ["context_assemble"]
-
-  defp internal_observation_steps("prose_revision_from_findings_v1"),
-    do: ["revision_prepare", "revision_plan", "revision_finalize"]
 
   defp internal_observation_steps("plot_outline_with_context_v1"), do: ["context_assemble"]
   defp internal_observation_steps("character_evolution_with_context_v1"), do: ["context_assemble"]

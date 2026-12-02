@@ -24,6 +24,7 @@ defmodule NovelApplication.PendingArtifactWorkflow do
     DialogueGateway,
     ExecutionOrchestrator,
     ProseQualityDelivery,
+    ProseRevisionService,
     TraceWriter,
     TurnInteractionService,
     TurnResultBuilder,
@@ -1774,9 +1775,9 @@ defmodule NovelApplication.PendingArtifactWorkflow do
     with true <- is_binary(tool),
          false <- OrchestratorDecision.blocks_execution?(decision),
          :ok <- check_revision_content(entry),
-         {:ok, binding} <- pending_revision_binding(judgment, entry),
+         {:ok, binding} <- native_revision_binding(native_candidate, judgment, entry, input, run),
          {:ok, scope} <- ChapterRevisionScope.validate_judgment_scope(judgment),
-         author_input = TurnInteractionService.author_input(input, run),
+         author_input = revision_author_input(input, run, native_candidate),
          :ok <- validate_native_revision_task(native_candidate, entry, author_input, scope),
          {:ok, request} <-
            request(
@@ -1789,7 +1790,13 @@ defmodule NovelApplication.PendingArtifactWorkflow do
              {scope, binding},
              native_candidate
            ) do
-      request = AuthoringSession.bind_tool_request(request, run, snapshot, author_input)
+      request =
+        AuthoringSession.bind_tool_request(
+          request,
+          run,
+          snapshot,
+          if(native_candidate && native_candidate[:quality_revision], do: nil, else: author_input)
+        )
 
       execute_single_artifact_revision(
         Map.merge(ctx, %{
@@ -1805,6 +1812,23 @@ defmodule NovelApplication.PendingArtifactWorkflow do
       {:error, reason} -> {:error, {:authoring_task_invalid, reason}, step_state(%{}, snapshot)}
     end
   end
+
+  defp native_revision_binding(%{quality_revision: grant}, judgment, entry, input, run)
+       when is_map(grant) do
+    ProseRevisionService.current_binding(run, field(input, :action_input), grant, judgment, entry)
+  end
+
+  defp native_revision_binding(_native, judgment, entry, _input, run) do
+    if ProseRevisionService.action?(run),
+      do: {:error, {:pending_artifact_invalid, :quality_revision_scope_conflict}},
+      else: pending_revision_binding(judgment, entry)
+  end
+
+  defp revision_author_input(_input, _run, %{quality_revision: %{source: %{ref: ref}}}),
+    do: %{text: nil, turn_id: ref}
+
+  defp revision_author_input(input, run, _native),
+    do: TurnInteractionService.author_input(input, run)
 
   defp revision_failure(reason, snapshot),
     do: {:error, {:pending_artifact_invalid, reason}, step_state(%{}, snapshot)}
@@ -1892,7 +1916,7 @@ defmodule NovelApplication.PendingArtifactWorkflow do
            result,
            frame.turn_id,
            Map.put(
-             single_assembly_attrs(mode, entry, run),
+             single_assembly_attrs(mode, entry, run) |> quality_assembly_attrs(ctx),
              :localized_revision,
              Map.get(ctx, :localized_revision)
            )
@@ -1910,10 +1934,12 @@ defmodule NovelApplication.PendingArtifactWorkflow do
           )
 
         {trace, summary, decision} = revision_trace(ctx, result, session, quality)
+        summary = quality_revision_summary(summary, ctx, artifact, decision)
 
         turn_result =
           TurnResultBuilder.build(frame, summary, [], decision, result, artifact, ctx.behavior)
           |> link_single_revision(mode, entry)
+          |> quality_revision_lineage(ctx)
           |> ProseQualityDelivery.attach(quality)
 
         finish(
@@ -1924,7 +1950,7 @@ defmodule NovelApplication.PendingArtifactWorkflow do
           run,
           single_operation(mode),
           ref,
-          revision_metadata(session, snapshot)
+          quality_revision_metadata(ctx, revision_metadata(session, snapshot))
         )
 
       {:error, _reason} ->
@@ -1987,6 +2013,58 @@ defmodule NovelApplication.PendingArtifactWorkflow do
 
     {trace, summary, %{ctx.decision | decision_trace_ref: trace.trace_id}}
   end
+
+  defp quality_revision_metadata(
+         %{native_candidate: %{quality_revision: grant}, input: input},
+         metadata
+       )
+       when is_map(grant) do
+    Map.put(metadata, :quality_revision_guard, %{
+      action: field(input, :action_input),
+      grant: grant
+    })
+  end
+
+  defp quality_revision_metadata(_ctx, metadata), do: metadata
+
+  defp quality_assembly_attrs(attrs, %{native_candidate: %{quality_revision: grant}})
+       when is_map(grant) do
+    Map.merge(attrs, %{
+      revision_reason: grant.revision_reason,
+      quality_finding_refs: grant.quality_finding_refs
+    })
+  end
+
+  defp quality_assembly_attrs(attrs, _ctx), do: attrs
+
+  defp quality_revision_summary(
+         summary,
+         %{native_candidate: %{quality_revision: grant}},
+         artifact,
+         decision
+       )
+       when is_map(grant) do
+    Map.merge(summary, %{
+      source_turn_ref: grant.source_turn_ref,
+      revision_base: artifact.revision_base,
+      revision_artifact_ref: artifact.artifact_set_id,
+      quality_finding_refs: artifact.quality_finding_refs,
+      revision_provider_call_ref: field(List.first(artifact.items), :provider_call_ref),
+      orchestrator_decision: decision.decision_type
+    })
+  end
+
+  defp quality_revision_summary(summary, _ctx, _artifact, _decision), do: summary
+
+  defp quality_revision_lineage(result, %{native_candidate: %{quality_revision: grant}})
+       when is_map(grant) do
+    Map.merge(result, %{
+      parent_turn_id: grant.source_turn_ref,
+      source_turn_ref: grant.source_turn_ref
+    })
+  end
+
+  defp quality_revision_lineage(result, _ctx), do: result
 
   defp single_assembly_attrs(:pending, entry, run) do
     %{
@@ -2371,12 +2449,16 @@ defmodule NovelApplication.PendingArtifactWorkflow do
       })
       |> NovelApplication.AgentFinalizer.attach_run_summary(run)
 
-    DialogueGateway.persist_turn_trace(
-      {:ok, result, trace, [], context},
-      run.workspace_id,
-      run.session_id,
-      field(input, :trace_persister)
-    )
+    guard = Map.get(metadata || %{}, :quality_revision_guard)
+
+    unless guard do
+      DialogueGateway.persist_turn_trace(
+        {:ok, result, trace, [], context},
+        run.workspace_id,
+        run.session_id,
+        field(input, :trace_persister)
+      )
+    end
 
     LogEmit.emit(:pending_artifact, :completed, :done, %{
       operation: operation,
@@ -2393,7 +2475,9 @@ defmodule NovelApplication.PendingArtifactWorkflow do
        artifact_refs: refs,
        tool_call_count: counts.tool_call_count,
        provider_call_count: counts.provider_call_count,
-       stage_state: stage_state
+       stage_state: stage_state,
+       quality_revision_guard: guard,
+       decision_trace: if(guard, do: trace)
      }}
   end
 

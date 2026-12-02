@@ -5,6 +5,7 @@ defmodule NovelApplication.JudgmentProtocol do
   alias NovelAgent.Provider.NativeToolExchange
   alias NovelApplication.AgentRunFlows.AuthoringSession
   alias NovelApplication.AgentRunFlows.ChapterMissionStep
+  alias NovelApplication.ProseRevisionService
   alias NovelCommon.AuthoringSemantics
   alias NovelCommon.AuthorVisible.Text
   alias NovelCommon.Contracts.{CreativeProviderResult, CreativeRequest}
@@ -120,11 +121,11 @@ defmodule NovelApplication.JudgmentProtocol do
     base_refs = context_refs(input, :supplied_context_refs)
     scope_refs = Enum.uniq(base_refs ++ context_refs(input, :scope_source_refs))
     text = author_text(input, profile)
-    source_input_ref = Map.get(input, :source_input_ref)
+    source_input_ref = author_message_ref(input)
 
     with :ok <- validate_profile_capabilities(input, profile),
          {:ok, author_messages} <- RequestIR.author_input_messages(text, source_input_ref),
-         true <- author_messages != [],
+         true <- author_messages != [] or quality_action_source?(input),
          {:ok, transcript} <- new_transcript(input, profile, nil, [], []),
          transcript = append_request_author(transcript, input, profile),
          {view, strip_history?} = compose_session_history(transcript, input, snapshot),
@@ -141,6 +142,25 @@ defmodule NovelApplication.JudgmentProtocol do
       false -> {:error, :invalid_author_input}
       {:error, _reason} = error -> error
     end
+  end
+
+  defp quality_action_source?(input) do
+    run = get_in(input, [:options, :plan_run])
+    ref = get_in(input, [:options, :quality_action_ref])
+
+    ProseRevisionService.action?(run) and is_binary(ref) and
+      ref == ProseRevisionService.action_ref(run) and input.source_input_ref == ref and
+      match?(
+        {:ok, _},
+        NovelApplication.AuthorActionAdmission.quality_action_receipt(
+          run,
+          get_in(input, [:options, :quality_action_input])
+        )
+      )
+  end
+
+  defp author_message_ref(input) do
+    if quality_action_source?(input), do: nil, else: Map.get(input, :source_input_ref)
   end
 
   defp append_request_author(transcript, input, profile) do
@@ -288,10 +308,22 @@ defmodule NovelApplication.JudgmentProtocol do
       |> Enum.map(& &1.name)
       |> Enum.filter(
         &(profile_tool_available?(&1, input) and feedback_tool_available?(&1, input) and
-            chapter_draft_tool_available?(&1, input))
+            chapter_draft_tool_available?(&1, input) and quality_action_tool_available?(&1, input))
       )
 
     [tool_names: names, tool_choice: "auto"]
+  end
+
+  defp quality_action_tool_available?(name, input) do
+    case get_in(input, [:options, :quality_action_ref]) do
+      nil ->
+        true
+
+      _ ->
+        name in ~w(judgment_decision ask_author report_capability_gap) or
+          (name == "revise_pending_artifact" and
+             not is_nil(get_in(input, [:options, :quality_revision])))
+    end
   end
 
   defp feedback_tool_available?(name, input) do
@@ -431,6 +463,7 @@ defmodule NovelApplication.JudgmentProtocol do
     with :ok <- validate_feedback_tools(provider_result, input, request),
          {:ok, judgment} <- decode_current_response(provider_result, profile, input, request),
          :ok <- validate_feedback_action(judgment, input),
+         :ok <- validate_quality_action(judgment, input),
          {:ok, judgment} <-
            CharacterProfile.bind_judgment(
              judgment,
@@ -474,7 +507,7 @@ defmodule NovelApplication.JudgmentProtocol do
     feedback = get_in(input, [:options, :quality_feedback])
     draft = get_in(input, [:options, :chapter_draft])
 
-    if feedback || draft do
+    if feedback || draft || get_in(input, [:options, :quality_action_ref]) do
       names = Enum.map(request.tools, & &1.name)
 
       if Enum.all?(field(result, :tool_calls) || [], &(field(&1, :name) in names)),
@@ -508,6 +541,22 @@ defmodule NovelApplication.JudgmentProtocol do
        do: :ok
 
   defp feedback_action(_judgment, _feedback), do: {:error, :quality_feedback_scope_conflict}
+
+  defp validate_quality_action(judgment, input) do
+    case get_in(input, [:options, :quality_action_ref]) do
+      nil ->
+        :ok
+
+      _ ->
+        allowed =
+          judgment.action in ~w(explore await_author capability_gap) or
+            (judgment.action == "reply" and is_nil(get_in(input, [:options, :quality_revision]))) or
+            (judgment.action == "submit_candidate" and
+               judgment.capability == "revise_pending_artifact")
+
+        if allowed, do: :ok, else: {:error, :quality_revision_scope_conflict}
+    end
+  end
 
   # Native submission has already bound the actual observation before accepting the patch.
   defp bind_judgment_revision_scope(%{action: "submit_candidate"} = judgment, _request),
@@ -543,6 +592,10 @@ defmodule NovelApplication.JudgmentProtocol do
   defp correction_content(reason)
        when reason in [:author_question_content_conflict, :question_option_labels_invalid],
        do: JudgmentToolContract.question_response_guidance()
+
+  defp correction_content(:quality_revision_scope_conflict),
+    do:
+      "必须使用当前已受理质量动作的精确候选、所选发现、授权修改范围与段 ID；self_report.used_context_refs 只引用本次实际使用的原候选和所选发现。不要扩大范围、改写其他候选、生成伴生内容或用普通文本冒充已完成修订。"
 
   defp correction_content(:quality_feedback_scope_conflict),
     do: "质量反馈只允许当前作者目标内的真实候选修订、读取、回复或询问；不得转向其它候选、设定或正式作品。"
@@ -948,8 +1001,8 @@ defmodule NovelApplication.JudgmentProtocol do
             base_text: RequestIR.application_base_text(),
             system: profile_system(profile),
             author_text: author_text(input, profile),
-            allow_authorless: profile != :judgment,
-            author_turn_ref: Map.get(input, :source_input_ref),
+            allow_authorless: profile != :judgment or quality_action_source?(input),
+            author_turn_ref: author_message_ref(input),
             author_turn: Map.get(input, :author_turn),
             initial_scope: initial_scope,
             base_refs: base_refs,
@@ -1054,8 +1107,20 @@ defmodule NovelApplication.JudgmentProtocol do
         ChapterMissionStep.scope_fields(Keyword.get(options, :chapter_draft))
       )
     )
+    |> put_quality_action_scope(
+      Keyword.get(options, :quality_action_ref),
+      Keyword.get(options, :quality_revision)
+    )
     |> put_quality_feedback_scope(Keyword.get(options, :quality_feedback))
     |> AuthoringOperation.runtime_scope(run)
+  end
+
+  defp put_quality_action_scope(scope, nil, _grant), do: scope
+
+  defp put_quality_action_scope(scope, ref, grant) do
+    scope
+    |> put_in([:operation, :author_action], %{kind: "revise_from_findings", ref: ref})
+    |> put_in([:operation, :quality_revision], ProseRevisionService.scope_fields(grant))
   end
 
   defp put_quality_feedback_scope(scope, nil), do: scope
@@ -1071,7 +1136,7 @@ defmodule NovelApplication.JudgmentProtocol do
     #{JudgmentToolContract.legal_combination_guidance()}
     读取请求使用 judgment_decision.explore + explore_request{tool,query}，不能直接调用探索目录里的 native tool。
     作者明确选章写作时，operation 中的使命材料与正文目标同属真实选章。若已有 chapter_mission，直接使用该使命；否则使用本轮开放的 chapter_mission 工具依据真实 mission_inputs 推导，等待校验后再写。正文须通过实际 chapter_read 确认目标及已有正文，不得更换作者所选章节。
-    普通待采纳正文修订直接使用本轮开放的 revise_pending_artifact 工具；其他内容修订遵循 judgment_decision 工具契约。完整计划由 agent_plan_draft 的独立参数契约承载。
+    普通待采纳正文修订直接使用本轮开放的 revise_pending_artifact 工具；若当前 Scope 的 quality_revision 提供已受理质量动作、完整基线与授权区间，直接消费其材料引用和段 ID（不是额外读页），严格保持未授权字节，不另选对象或发现。一次作者质量动作只交付一个独立候选；复核反馈不授予再次修订。其他内容修订遵循 judgment_decision 工具契约。完整计划由 agent_plan_draft 的独立参数契约承载。
     #{JudgmentToolContract.question_response_guidance()}
     工具调用必须使用原生 tool_calls；不得把“<tool_call>/<function=...>”这类伪工具文本写进 content，
     也不得用伪工具文本代替作者可见答复。
@@ -1134,7 +1199,7 @@ defmodule NovelApplication.JudgmentProtocol do
          true <- ref in Keyword.get(input.options, :pending_prose_revision_targets, []),
          :ok <- AgentNarrativeSource.verify_tool_call(result, call),
          {:ok, {bound, task, binding, source_refs}} <-
-           PendingArtifactWorkflow.prepare_native_revision(judgment, run, author, request) do
+           prepare_pending_revision(input, judgment, run, author, args, request) do
       creative = %CreativeRequest{
         request_id: field(call, :id),
         tool_name: "prose_writing",
@@ -1152,12 +1217,30 @@ defmodule NovelApplication.JudgmentProtocol do
           task: task,
           actual_request: request,
           provider_result: result,
-          source_observation_refs: source_refs
+          source_observation_refs: source_refs,
+          quality_revision: get_in(input, [:options, :quality_revision])
         }
       )
     else
       false -> {:error, :capability_not_available}
       error -> error
+    end
+  end
+
+  defp prepare_pending_revision(input, judgment, run, author, args, request) do
+    case get_in(input, [:options, :quality_revision]) do
+      nil ->
+        PendingArtifactWorkflow.prepare_native_revision(judgment, run, author, request)
+
+      grant ->
+        ProseRevisionService.bind_native_grant(
+          run,
+          get_in(input, [:options, :quality_action_input]),
+          grant,
+          judgment,
+          args,
+          request
+        )
     end
   end
 

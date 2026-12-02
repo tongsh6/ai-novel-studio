@@ -23,11 +23,11 @@ defmodule NovelApplication.DialoguePlanningService do
   alias NovelApplication.AgentRunFlows.LedgerReconciliation
   alias NovelApplication.AgentRunFlows.PlotOutlineWithContext
   alias NovelApplication.AgentRunFlows.ProseDraftingWithQuality
-  alias NovelApplication.AgentRunFlows.ProseRevisionFromFindings
   alias NovelApplication.AgentRunFlows.ToolConfirmation
   alias NovelApplication.AgentRunFlows.ToolConfirmationRun
   alias NovelApplication.AgentRunFlows.TurnBinding
   alias NovelApplication.AgentRunFlows.WorldBuildingWithContext
+  alias NovelApplication.AuthorActionAdmission
   alias NovelApplication.AuthorContentRegistration
   alias NovelApplication.AuthoringTaskPolicy
   alias NovelApplication.ContextAssembler
@@ -35,6 +35,7 @@ defmodule NovelApplication.DialoguePlanningService do
   alias NovelApplication.ExplorationService
   alias NovelApplication.JudgmentProtocol
   alias NovelApplication.ProseQualityDelivery
+  alias NovelApplication.ProseRevisionService
   alias NovelApplication.TraceWriter
   alias NovelApplication.TurnInteractionService
   alias NovelApplication.TurnResultBuilder
@@ -71,7 +72,6 @@ defmodule NovelApplication.DialoguePlanningService do
   @world_building_allowed_tools ["world_building"]
   @world_building_profile_ref WorldBuildingWithContext.profile_ref()
   @revision_allowed_tools ["prose_writing"]
-  @revision_profile_ref ProseRevisionFromFindings.profile_ref()
   @ledger_reconciliation_profile_ref LedgerReconciliation.profile_ref()
   @ledger_reconciliation_allowed_tools ["ledger_reconcile"]
   @fact_inventory_profile_ref FactInventory.profile_ref()
@@ -150,7 +150,6 @@ defmodule NovelApplication.DialoguePlanningService do
           | :plot_outline_with_context
           | :character_evolution_with_context
           | :world_building_with_context
-          | :prose_revision_from_findings
           | :tool_confirmation
           | :ledger_reconciliation
           | :fact_inventory
@@ -293,9 +292,6 @@ defmodule NovelApplication.DialoguePlanningService do
   defp agent_run_agent_plan(run_id, :world_building_with_context),
     do: {:ok, pending_model_plan(run_id)}
 
-  defp agent_run_agent_plan(run_id, :prose_revision_from_findings),
-    do: {:ok, pending_model_plan(run_id)}
-
   defp agent_run_agent_plan(run_id, :tool_confirmation),
     do: {:ok, ToolConfirmationRun.pending_plan(run_id)}
 
@@ -368,7 +364,11 @@ defmodule NovelApplication.DialoguePlanningService do
   defp authority_scope(profile, input) do
     %{
       production_write: false,
-      allowed_tools: allowed_tools(profile),
+      allowed_tools:
+        if(map_get(map_get(input, :trigger) || %{}, :action_type) == "revise_from_findings",
+          do: @revision_allowed_tools,
+          else: allowed_tools(profile)
+        ),
       profile_selection: profile_selection(profile, input)
     }
     |> maybe_put_fact(:work_revision, map_get(input, :work_revision))
@@ -716,7 +716,11 @@ defmodule NovelApplication.DialoguePlanningService do
 
   defp judgment_context_step(input) do
     fn run, sequence, snapshot ->
-      text = TurnInteractionService.author_text(input, run)
+      text =
+        if ProseRevisionService.action?(run),
+          do: run.goal.text,
+          else: TurnInteractionService.author_text(input, run)
+
       ws_id = map_get(input, :workspace_id) || run.workspace_id
       work_id = run.work_id
       turn_id = map_get(input, :turn_id) || run.parent_turn_ref
@@ -789,7 +793,8 @@ defmodule NovelApplication.DialoguePlanningService do
 
     feedback = ProseQualityDelivery.feedback_context(snapshot, run)
 
-    with {:ok, draft} <- prepare_chapter_draft(input, run, snapshot, sequence, feedback) do
+    with {:ok, {action_ref, revision}} <- prepare_quality_action(input, run, feedback),
+         {:ok, draft} <- prepare_chapter_draft(input, run, snapshot, sequence, feedback) do
       protocol_input =
         judgment_protocol_input(
           input,
@@ -798,6 +803,8 @@ defmodule NovelApplication.DialoguePlanningService do
           explorations,
           native_observations_option(snapshot.stage_state)
           |> Keyword.put(:chapter_draft, draft)
+          |> Keyword.put(:quality_action_ref, action_ref)
+          |> Keyword.put(:quality_revision, revision)
           |> Keyword.put(:quality_feedback, feedback)
         )
 
@@ -811,6 +818,27 @@ defmodule NovelApplication.DialoguePlanningService do
         context,
         explorations
       )
+    end
+  end
+
+  defp prepare_quality_action(input, run, feedback) do
+    if ProseRevisionService.action?(run) do
+      prepare_admitted_quality_action(input, run, feedback)
+    else
+      {:ok, {nil, nil}}
+    end
+  end
+
+  defp prepare_admitted_quality_action(input, run, feedback) do
+    action = map_get(input, :action_input)
+
+    with {:ok, _receipt} <- AuthorActionAdmission.quality_action_receipt(run, action),
+         {:ok, grant} <-
+           if(feedback || run.pending_artifact_refs != [],
+             do: {:ok, nil},
+             else: ProseRevisionService.current_grant(run, action)
+           ) do
+      {:ok, {ProseRevisionService.action_ref(run), grant}}
     end
   end
 
@@ -967,7 +995,13 @@ defmodule NovelApplication.DialoguePlanningService do
 
   defp judgment_protocol_input(input, run, context, explorations, opts \\ []) do
     budget = ExplorationPolicy.budget(run, explorations)
-    author_input = TurnInteractionService.author_input(input, run)
+    action_ref = Keyword.get(opts, :quality_action_ref)
+
+    author_input =
+      if action_ref,
+        do: %{text: nil, turn_id: action_ref},
+        else: TurnInteractionService.author_input(input, run)
+
     author_text = author_input.text
     write_judgment? = write_judgment_profile?(run)
 
@@ -1018,6 +1052,11 @@ defmodule NovelApplication.DialoguePlanningService do
     protocol_input =
       protocol_input
       |> restrict_chapter_draft(Keyword.get(opts, :chapter_draft), input)
+      |> restrict_quality_action(
+        Keyword.get(opts, :quality_action_ref),
+        Keyword.get(opts, :quality_revision),
+        input
+      )
       |> restrict_quality_feedback(Keyword.get(opts, :quality_feedback))
 
     emit_judgment_prompt_diagnostics(protocol_input, write_judgment?)
@@ -1045,6 +1084,32 @@ defmodule NovelApplication.DialoguePlanningService do
       | options: options,
         supplied_context_refs: Enum.uniq(protocol_input.supplied_context_refs ++ refs)
     }
+  end
+
+  defp restrict_quality_action(protocol_input, nil, _grant, _input), do: protocol_input
+
+  defp restrict_quality_action(protocol_input, action_ref, grant, input) do
+    refs = if grant, do: [grant.target_artifact_ref], else: []
+
+    options =
+      protocol_input.options
+      |> Keyword.put(:quality_action_ref, action_ref)
+      |> Keyword.put(:quality_revision, grant)
+      |> Keyword.put(:quality_action_input, map_get(input, :action_input))
+      |> Keyword.put(:plan_proposal, nil)
+      |> Keyword.put(:capabilities, if(grant, do: ["revise_pending_artifact"], else: []))
+      |> Keyword.put(:pending_artifact_targets, Map.new(refs, &{&1, ["revise_pending_artifact"]}))
+      |> Keyword.put(:pending_prose_revision_targets, refs)
+      |> Keyword.put(:adopted_content_targets, %{})
+      |> Keyword.put(:registered_sources, [])
+
+    supplied = if grant, do: ProseRevisionService.scope_refs(grant), else: []
+
+    Map.merge(protocol_input, %{
+      options: options,
+      scope_source_refs: [action_ref],
+      supplied_context_refs: Enum.uniq(protocol_input.supplied_context_refs ++ supplied)
+    })
   end
 
   # The fresh persisted quality/candidate facts are the same source used
@@ -1621,9 +1686,16 @@ defmodule NovelApplication.DialoguePlanningService do
   # Trace / TurnResultBuilder 保持同源；结果与 trace 由运行时同事务提交，正文来自同一有效响应。
   defp finalize_judgment_reply(judgment, run, sequence, input, context, settle) do
     turn_id =
-      if judgment.action == "await_author",
-        do: NovelApplication.AuthorQuestion.turn_id(run, judgment),
-        else: TurnInteractionService.input_ref(run)
+      cond do
+        judgment.action == "await_author" ->
+          NovelApplication.AuthorQuestion.turn_id(run, judgment)
+
+        ProseRevisionService.action?(run) ->
+          TurnBinding.turn_id(run, sequence)
+
+        true ->
+          TurnInteractionService.input_ref(run)
+      end
 
     ws_id = map_get(input, :workspace_id) || run.workspace_id
     frame = judgment_frame(judgment, turn_id, ws_id, context)
@@ -2623,25 +2695,6 @@ defmodule NovelApplication.DialoguePlanningService do
   end
 
   defp agent_next_step_planner(
-         :prose_revision_from_findings,
-         text,
-         _context,
-         _context_fetcher,
-         provider_execution,
-         input
-       ) do
-    ProseRevisionFromFindings.next_step_planner(%{
-      source_turn_result: map_get(input, :source_turn_result),
-      action_input: map_get(input, :action_input),
-      provider_execution: provider_execution,
-      quality_provider_execution: map_get(input, :quality_provider_execution),
-      planner_provider_execution: map_get(input, :planner_provider_execution),
-      memory_recorder: map_get(input, :memory_recorder),
-      author_text: text
-    })
-  end
-
-  defp agent_next_step_planner(
          :tool_confirmation,
          _text,
          _context,
@@ -2735,7 +2788,6 @@ defmodule NovelApplication.DialoguePlanningService do
   defp profile_ref(:plot_outline_with_context), do: @plot_outline_profile_ref
   defp profile_ref(:character_evolution_with_context), do: @character_evolution_profile_ref
   defp profile_ref(:world_building_with_context), do: @world_building_profile_ref
-  defp profile_ref(:prose_revision_from_findings), do: @revision_profile_ref
   defp profile_ref(:tool_confirmation), do: @tool_confirmation_profile_ref
   defp profile_ref(:ledger_reconciliation), do: @ledger_reconciliation_profile_ref
   defp profile_ref(:fact_inventory), do: @fact_inventory_profile_ref
@@ -2751,7 +2803,6 @@ defmodule NovelApplication.DialoguePlanningService do
   defp allowed_tools(:plot_outline_with_context), do: @plot_outline_allowed_tools
   defp allowed_tools(:character_evolution_with_context), do: @character_evolution_allowed_tools
   defp allowed_tools(:world_building_with_context), do: @world_building_allowed_tools
-  defp allowed_tools(:prose_revision_from_findings), do: @revision_allowed_tools
   defp allowed_tools(:tool_confirmation), do: ToolConfirmationRun.allowed_tools()
   defp allowed_tools(:ledger_reconciliation), do: @ledger_reconciliation_allowed_tools
   defp allowed_tools(:fact_inventory), do: @fact_inventory_allowed_tools

@@ -95,8 +95,6 @@ defmodule NovelApplication.JudgmentPlanCompletionTest do
         {NovelApplication.AgentRunFlows.PlotOutlineWithContext, "plot_outline", :outline_draft},
         {NovelApplication.AgentRunFlows.ProseDraftingWithQuality, "prose_writing",
          :prose_fragment},
-        {NovelApplication.AgentRunFlows.ProseRevisionFromFindings, "prose_writing",
-         :prose_fragment},
         {NovelApplication.AgentRunFlows.WorldBuildingWithContext, "world_building",
          :world_setting}
       ] do

@@ -298,10 +298,10 @@ defmodule NovelApplication.DialogueRunSpecTest do
     assert "work_id is required" in errors
   end
 
-  test "修订动作显式 profile 构建 revision AgentRun spec" do
+  test "质量修订动作使用主 Agent 并保持真实作者权限" do
     spec =
       DialoguePlanningService.run_spec_for_profile(
-        :prose_revision_from_findings,
+        :profile_routing,
         %{
           text: "按质量发现重写正文草稿",
           workspace_id: "ws-revision",
@@ -321,12 +321,12 @@ defmodule NovelApplication.DialogueRunSpecTest do
         fn _ -> {:ok, %{content: "{}"}} end
       )
 
-    assert spec.run_attrs.profile_ref == "prose_revision_from_findings_v1"
+    assert spec.run_attrs.profile_ref == "judgment_loop_v1"
     assert spec.run_attrs.parent_turn_ref == "turn-source"
     assert spec.run_attrs.trigger.receipt_id == "receipt-revision"
     assert spec.run_attrs.trigger.action_type == "revise_from_findings"
-    assert spec.run_attrs.budget.max_steps == 6
-    assert spec.run_attrs.budget.max_provider_calls == 8
+    assert spec.run_attrs.budget.max_steps == 28
+    assert spec.run_attrs.budget.max_provider_calls == 33
     assert spec.run_attrs.authority_scope.allowed_tools == ["prose_writing"]
     assert is_function(spec.next_step_planner, 3)
     refute Map.has_key?(spec, :steps)

@@ -172,29 +172,35 @@ additive 的 `scene_index` / `scene_title`：来源只能是**执行简述 `scen
 
 ## 8. 修订候选如何保持 tentative/adoption 边界
 
-新增作者动作 `revise_from_findings`（§12）：基于选定 findings 调用正文 writer，产出
-**sibling tentative artifact**（新 artifact id），设置 `revision_base = 原 artifact id` /
-`revision_reason = findings` / `quality_finding_refs`。修订范围由所选 findings 的最高
-`revision_scope` 决定：
+作者动作 `revise_from_findings`（§12）经既有 admission/receipt 事务进入主 Agent 的
+`judgment_loop_v1`。新 bounded run 的 System 与主 Agent 一致；初始 goal v1 是应用目标，
+Scope 以真实 receipt 表达作者动作，已有真实质量材料作为主动供应的 Base，不伪造读页 Observation。
+每次交付前按当前持久候选重新核对原 receipt、所选 findings 与精确原字节范围；本轮只授予该候选的
+`revise_pending_artifact` 及实际可用的辅助读/问/回复能力，不得扩大至其他候选或整章权限。
+
+修订范围由每条所选 finding 的 `revision_scope` 及实际证据派生，再合并授权区间：
 
 ```text
-local      → 只改 evidence_spans 命中的句段，范围外文本尽量保持不变
-paragraph  → 只改命中段落
-chapter    → 允许章级重组，但仍不得改变已确认作品事实
+local      → 只授权 evidence_spans 绑定的原字节区间
+paragraph  → 只授权证据相交的原自然段正文
+chapter    → 授权章范围，仍不得改变已确认作品事实
 ```
 
-默认是 `local`；不得因为实现方便把局部问题升级成整章重写。writer 虽返回完整正文候选，
-但 scope 约束必须进入修订 prompt。B11D 补充：所选 finding 带合法场归因时，修订 prompt 另带
-「场级作用域：第 N 场（场名）；其他场的正文必须逐字节保留」约束；候选仍是整章 sibling 草稿、
-采纳仍按整章生效（不宣称只替换单场）。原稿继续保留、不被覆盖；修订稿不自动采纳、不自动进入
-阅读投影；原稿与修订稿都各自走现有 adoption 七态；一次动作最多一个候选；evaluator 不得
-自动递归触发下一次修订。修订调用必须重新经过 `ExecutionOrchestrator`，不得伪造
-`decision_ref` 或从 application 编排直接绕过 gate 调用 toolbox。
+默认是 `local`；合法场归因的 finding 仍受实际场范围约束。仅无场归因的明确章级授权可授予
+whole_candidate，其余通过既有 LocalizedRevision 生成授权区间和段 ID。模型直接返回与授权范围
+绑定的映射替换，应用复用原重组，严格保留范围外原字节。不得因为实现方便把局部问题升级成整章重写。
+
+产出一个完整的 **sibling tentative artifact**（新 artifact id），保留 `revision_base`、`revision_reason`
+与 `quality_finding_refs`；采纳仍按完整候选生效，不宣称只替换单场。原稿独立保留，修订稿不自动
+采纳、不自动进入阅读投影；两者各自走现有 adoption 七态。一次动作最多交付一个候选。独立质量复核
+绑定新候选，反馈只读，不自动递归修订。作者 steer 后撤销旧动作范围，新目标使用真实输入。修订执行
+须经现有 gate/ExecutionOrchestrator、预算及事务，不得伪造 `decision_ref` 或绕过授权调用 toolbox。
+专用质量修订 Writer/profile 不再是现役执行链。
 
 ### 8.1 作者动作、回执与 AgentRun 的绑定
 
-`revise_from_findings` 不创建第二条 `user_message`。Channel 在启动 bounded run 后返回并持久化
-同一份 author-action receipt；receipt 与 `AgentRun.trigger` 必须共享：
+`revise_from_findings` 不创建第二条 `user_message`；历史作者原话仅来自真实会话。Channel 经既有
+受理事务持久化 author-action receipt 并启动 bounded run，receipt 与 `AgentRun.trigger` 必须共享：
 
 ```text
 receipt_id / action_id / action_type
@@ -202,11 +208,12 @@ source_turn_ref / source_surface_ref
 target_artifact_ref / quality_finding_refs
 ```
 
-重复提交同一 `idempotency_key` 必须返回同一 `receipt_id/run_id`，不得重跑 provider。前端把
-receipt 放回来源质量卡下方，把运行过程渲染为来源 assistant turn 的唯一工作回合；固定控制坞
-只控制该 `run_id`，不得复制模型叙事。bounded run 刷新后只允许重连仍存活的 Supervisor 并
-替换 event sink，不允许从数据库重建或重放 provider；完成后的 TurnResult 继续携带 trigger，
-用于 transcript reload 后恢复 receipt/source 关系。
+重复提交同一 `idempotency_key` 必须返回同一 `receipt_id/run_id`，不得重跑 provider。来源 turn
+保留原有身份；由 TurnBinding 为各修订 run 派生独立 step、失败及预算检查点身份，不能覆盖来源质量卡。
+前端将 receipt 放回来源质量卡下方，把运行过程归入该动作的工作回合；固定控制坞只控制该 `run_id`，
+不得复制模型叙事。bounded run 刷新后只允许重连仍存活的 Supervisor 并替换 event sink，不允许从
+数据库重建或重放 provider；完成后的 TurnResult 继续携带 trigger，用于 transcript reload 后恢复
+receipt/source 关系。保留幂等、Why/replay 及真实调用证据义务。
 
 ## 9. evaluator 失败如何降级
 
