@@ -91,7 +91,7 @@ defmodule NovelApplication.DialogueRunSpecTest do
 
     spec =
       DialoguePlanningService.run_spec_for_profile(
-        :character_design_with_context,
+        :profile_routing,
         input,
         nil,
         execution
@@ -125,7 +125,7 @@ defmodule NovelApplication.DialogueRunSpecTest do
 
     spec =
       DialoguePlanningService.run_spec_for_profile(
-        :character_design_with_context,
+        :profile_routing,
         input,
         nil,
         execution
@@ -220,7 +220,7 @@ defmodule NovelApplication.DialogueRunSpecTest do
   test "legacy 最多一步 text no longer caps budget without structured author_limits" do
     spec =
       DialoguePlanningService.run_spec_for_profile(
-        :character_design_with_context,
+        :profile_routing,
         %{
           text: "先看看现有角色阵容，然后设计一个反派，最多一步",
           workspace_id: "ws-budget",
@@ -236,10 +236,10 @@ defmodule NovelApplication.DialogueRunSpecTest do
     refute Map.has_key?(spec.run_attrs.budget, :author_max_steps)
   end
 
-  test "one-step budget 收窄显式 profile 的 bounded run budget" do
+  test "one-step budget 收窄主 Agent 的 bounded run budget" do
     spec =
       DialoguePlanningService.run_spec_for_profile(
-        :character_design_with_context,
+        :profile_routing,
         %{
           text: "先看看现有角色阵容，然后设计一个反派",
           author_limits: %{max_steps: 1},
@@ -259,9 +259,9 @@ defmodule NovelApplication.DialogueRunSpecTest do
   test "run_spec_for_profile 直接为显式 profile 构建 spec（不经判帧）" do
     spec =
       DialoguePlanningService.run_spec_for_profile(
-        :character_design_with_context,
+        :ledger_reconciliation,
         %{
-          text: "设计一个反派",
+          text: "请审读全书",
           workspace_id: "ws-direct",
           work_id: "work-direct",
           session_id: "session-direct",
@@ -271,7 +271,7 @@ defmodule NovelApplication.DialogueRunSpecTest do
         fn _ -> {:ok, %{content: "[]"}} end
       )
 
-    assert spec.run_attrs.profile_ref == "character_design_with_context_v1"
+    assert spec.run_attrs.profile_ref == "ledger_reconciliation_v1"
     assert spec.run_attrs.workspace_id == "ws-direct"
     assert spec.run_attrs.work_id == "work-direct"
     assert is_function(spec.next_step_planner, 3)
@@ -281,7 +281,7 @@ defmodule NovelApplication.DialogueRunSpecTest do
   test "run_spec_for_profile leaves missing work_id for the Domain to reject" do
     spec =
       DialoguePlanningService.run_spec_for_profile(
-        :character_design_with_context,
+        :profile_routing,
         %{
           text: "设计一个反派",
           workspace_id: "workspace-without-work",
