@@ -105,6 +105,7 @@ defmodule NovelAgent.ToolAdapterRegistry do
             WorldBuildingAdapter,
             CharacterDesignAdapter,
             CharacterEvolutionAdapter,
+            PlotOutlineAdapter,
             ProseWritingAdapter
           ] ->
         {:error, "native_candidate_tool_not_supported",

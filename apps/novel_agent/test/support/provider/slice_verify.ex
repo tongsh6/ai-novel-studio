@@ -631,9 +631,17 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
   defp recognition_text(_prompt, text), do: text
 
   defp general_response_result(prompt, prompt_text) do
+    planning_tool = WireToolFacts.planning_tool(prompt)
+
     cond do
       native_creative_tool?(prompt, "agent_plan_revision") ->
         agent_plan_revision_result(prompt)
+
+      planning_tool == "planning_mission" ->
+        mission_result("planning_mission", prompt)
+
+      planning_tool == "plot_outline" ->
+        native_tool_result(prompt_text, "plot_outline", native_outline_items(prompt))
 
       judgment_prompt?(prompt, prompt_text) ->
         judgment_result(prompt, prompt_text)
@@ -3186,6 +3194,61 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
 
   # 章节计划生成具备增量感知（与真实 LLM 行为对称）：上下文里已有 N 章时，
   # 新计划从第 N+1 章接续编号（标题不与既有章相撞 → 采纳物化按 title 幂等追加）。
+  # The native outline fixture consumes the current scope and the actual author
+  # message; it never consults an acceptance oracle or an inferred slice id.
+  defp native_outline_items(prompt) do
+    brief = TestProviderPrompt.author_text(prompt)
+    scope = TestProviderPrompt.scope_content(prompt) || %{}
+    volume = get_in(scope, ["operation", "volume_scope"])
+
+    if is_map(volume) do
+      scoped_outline_chapter_items(brief, "", %{
+        next_seq: volume["next_seq"],
+        next_chapter_seq: volume["next_chapter_seq"],
+        volume_title: volume_title(volume["next_seq"] - 1)
+      })
+    else
+      count =
+        get_in(scope, ["facts", "work", "chapter_statistics", "structure_chapter_count"]) || 0
+
+      native_unscoped_outline_items(brief, count)
+    end
+  end
+
+  defp native_unscoped_outline_items(brief, count) do
+    fingerprint = brief |> :erlang.phash2() |> Integer.to_string(36)
+
+    if contains_any?(brief, ["只规划卷蓝图", "只生成卷蓝图", "不要生成章节", "不新增章节"]) do
+      [
+        %{
+          item_id: "slice_outline_#{fingerprint}_volume",
+          title: "卷蓝图",
+          body:
+            volume_blueprint_line(volume_title(0), 1, []) |> String.replace_prefix("卷蓝图：", ""),
+          rationale: nil
+        }
+      ]
+    else
+      themes =
+        if contains_any?(brief, ["接下来三章", "后续三章", "三个章节", "3章"]),
+          do: Enum.take(@outline_chapter_themes, 3),
+          else: @outline_chapter_themes
+
+      themes
+      |> Enum.with_index(count + 1)
+      |> Enum.map(fn {theme, n} ->
+        seq = n |> Integer.to_string() |> String.pad_leading(2, "0")
+
+        %{
+          item_id: "slice_outline_#{fingerprint}_#{n}",
+          title: "第#{seq}章：#{theme}",
+          body: outline_chapter_body(theme, n, nil),
+          rationale: nil
+        }
+      end)
+    end
+  end
+
   defp outline_chapter_items(brief, context) do
     case scoped_planning_scope(context) do
       nil -> unscoped_outline_chapter_items(brief, context)

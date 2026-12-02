@@ -237,7 +237,12 @@ function mainAgentMissionScope(input, record, content, scope) {
   } catch { return false; }
   const runtime = content.operation?.runtime?.authority_scope;
   const goal = content.goal;
-  return input.missionKind !== "planning" &&
+  const planning = input.missionKind === "planning";
+  const targetBound = planning
+    ? authority?.allowed_tools?.includes("plot_outline") && runtime?.allowed_tools?.includes("plot_outline") &&
+      authority.draft_chapter_ref == null && runtime.draft_chapter_ref == null
+    : authority?.draft_chapter_ref === input.targetChapterRef && runtime?.draft_chapter_ref === input.targetChapterRef;
+  return targetBound &&
     canonical?.profile_ref === "judgment_loop_v1" && canonical.run_id === run.id &&
     canonical.work_id === run.work_id && canonical.session_id === run.session_id &&
     canonical.parent_turn_ref === run.parent_turn_ref &&
@@ -245,8 +250,7 @@ function mainAgentMissionScope(input, record, content, scope) {
     run.goal_version === 1 && scope.versions?.goal === 1 &&
     goal?.version === 1 && goal?.provenance === "application" && goal?.source_input_ref === run.parent_turn_ref &&
     authority?.production_write === false && runtime?.production_write === false &&
-    authority.draft_chapter_ref === input.targetChapterRef && runtime.draft_chapter_ref === input.targetChapterRef &&
-    facts.ok && facts.tools.filter(tool => (tool.name ?? tool.function?.name) === "chapter_mission").length === 1 &&
+    facts.ok && facts.tools.filter(tool => (tool.name ?? tool.function?.name) === toolName(input)).length === 1 &&
     (facts.format !== AUTHORING_REQUEST_IR || (
       facts.run?.run_id === run.id && facts.run.profile_ref === "judgment_loop_v1" &&
       facts.run.work_id === run.work_id && facts.run.session_id === run.session_id &&

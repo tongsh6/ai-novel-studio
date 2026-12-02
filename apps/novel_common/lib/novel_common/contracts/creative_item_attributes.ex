@@ -9,6 +9,23 @@ defmodule NovelCommon.Contracts.CreativeItemAttributes do
 
   @chapter_ref_pattern ~r/^chapter:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
 
+  @doc "Canonical title/body text for non-prose candidate materialization."
+  def render_content(items) when is_list(items), do: Enum.map_join(items, "\n", &item_content/1)
+
+  defp item_content(item) when is_map(item) do
+    title = Map.get(item, :title) || Map.get(item, "title")
+
+    body =
+      Map.get(item, :body) || Map.get(item, "body") || Map.get(item, :content) ||
+        Map.get(item, "content")
+
+    [title, body]
+    |> Enum.reject(&(is_nil(&1) or &1 == ""))
+    |> Enum.join(": ")
+  end
+
+  defp item_content(other), do: to_string(other)
+
   @doc "The model-facing fields of one creative item; application provenance is excluded."
   def schema(type, target_segments? \\ false) do
     properties =

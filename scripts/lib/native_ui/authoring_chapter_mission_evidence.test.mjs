@@ -1093,6 +1093,80 @@ test("U3-D2 额外作品引用不能替代使命材料、作者目标或工具�
   assert.equal(missionSourceChecks(wrongRun).checks.mission_call_is_fully_joined, false);
 });
 
+function nativePlanningFixture() {
+  const value = mainMissionFixture((scope, authority) => {
+    delete authority.draft_chapter_ref;
+    authority.allowed_tools = ["judgment", "plot_outline"];
+    const op = scope.blocks[0].content.operation;
+    op.runtime.authority_scope = structuredClone(authority);
+    op.mission_inputs.mode = "planning";
+    op.mission_inputs.chapter = null;
+  });
+  value.missionKind = "planning";
+  value.requireDerivation = true;
+  value.startWork = { title: "规划目标作品", updated_at: START, mission: null };
+  value.beforeWork = { title: "规划目标作品", updated_at: BEFORE, mission: value.beforeChapter.mission };
+  value.targetWorkId = WORK;
+  value.artifactTargetWork = "规划目标作品";
+  value.transcript.messages[1].blocks[0].name = "planning_mission";
+  value.records[0].response.body.tool_calls[0].name = "planning_mission";
+  value.records[0].request_body.tools[0].name = "planning_mission";
+  value.missionEvents[0].payload.author_narrative_source.tool_call_name = "planning_mission";
+  return value;
+}
+
+test("D4 主 Agent 规划使命绑定工作级授权与实际原生调用", () => {
+  const value = nativePlanningFixture();
+  const good = missionSourceChecks(value);
+  assert.ok(Object.values(good.checks).every(Boolean), JSON.stringify(good.checks));
+  for (const mutate of [
+    v => { v.sourceRunRecord.authority_scope = JSON.stringify({ production_write: false, allowed_tools: ["judgment"] }); },
+    v => { v.records[0].request_body.tools[0].name = "chapter_mission"; },
+    v => { v.records[0].request_body.run.goal.version = 2; },
+    v => { v.targetWorkId = OTHER_WORK; },
+  ]) {
+    const bad = nativePlanningFixture();
+    mutate(bad);
+    assert.equal(Object.values(missionSourceChecks(bad).checks).every(Boolean), false);
+  }
+});
+
+test("D4 原生大纲消费同一 Agent 已接受的结构化使命，拒绝换 System、版本和依据", () => {
+  const v = nativePlanningFixture();
+  const mission = v.beforeWork.mission;
+  const writerScope = structuredClone(v.transcript.messages[0]);
+  writerScope.versions.scope_revision = 2;
+  const op = writerScope.blocks[0].content.operation;
+  delete op.mission_inputs;
+  op.planning_mission = { ...structuredClone(mission), degraded: false };
+  const writerCall = { role: "assistant", provenance: "model", provider_call_ref: "pcall-writer",
+    provider_run_ref: "prun-writer", blocks: [{ type: "tool_call", name: "plot_outline",
+      call_id: "call-writer", arguments: { items: [{ item_id: "outline-1", title: "第04章：启程", body: "继续剧情。", rationale: null }] } }] };
+  const writerRecord = structuredClone(v.records[0]);
+  writerRecord.provider_call_ref = "pcall-writer";
+  writerRecord.provider_run_ref = "prun-writer";
+  writerRecord.request_body.tools[0].name = "plot_outline";
+  writerRecord.response.body.tool_calls = [{ id: "call-writer", name: "plot_outline", arguments: writerCall.blocks[0].arguments }];
+  v.transcript.messages.push(writerScope, writerCall);
+  const history = { record: v.sourceRunRecord, transcript: v.transcript,
+    sessionMessages: [...v.sessionMessages.slice(0, 2), ...v.transcript.messages] };
+  writerRecord.request_body.messages = structuredClone(history.sessionMessages.slice(0, -1));
+  const calls = { records: [v.records[0], writerRecord] };
+  const writer = { provider_call_ref: "pcall-writer" };
+  const check = () => missionWriterMaterial(history, calls, mission, "planning", writer);
+  assert.equal(check().ok, true, JSON.stringify(check()));
+  const originalSystem = structuredClone(writerRecord.request_body.system);
+  writerRecord.request_body.system.identity_ref = "identity:other";
+  assert.equal(check().ok, false);
+  writerRecord.request_body.system = originalSystem;
+  writerRecord.request_body.run.goal.version = 2;
+  assert.equal(check().ok, false);
+  writerRecord.request_body.run.goal.version = 1;
+  writerScope.blocks[0].content.operation.planning_mission.must_advance[0].basis_ref = "unknown:ref";
+  writerRecord.request_body.messages = structuredClone(history.sessionMessages.slice(0, -1));
+  assert.equal(check().ok, false);
+});
+
 test("canonical 仍保留材料但实际请求删掉 scope 投影时必须失败", () => {
   const recs = records();
   recs[0].request_body = {

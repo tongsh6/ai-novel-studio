@@ -12,6 +12,173 @@ defmodule NovelApplication.AgentRunPlotOutlineFlowTest do
 
   @work "work-agent-outline-flow"
 
+  test "普通作者大纲由同一主 Agent 准备使命和交付三个章候选条目" do
+    alias NovelPersistence.PlanningMissionRepo
+    alias NovelPersistence.Repo
+    alias NovelPersistence.Schemas.{Chapter, Volume, Work}
+
+    parent = self()
+    work = Repo.insert!(%Work{title: "主 Agent 大纲"})
+    volume = Repo.insert!(%Volume{work_id: work.id, seq: 1, title: "第一卷"})
+
+    chapter =
+      Repo.insert!(%Chapter{
+        work_id: work.id,
+        volume_id: volume.id,
+        seq: 1,
+        title: "潮声",
+        summary: "东门会合"
+      })
+
+    {:ok, session} = NovelPersistence.WorkSessionRepo.ensure_active_for_work(work.id)
+    text = "保持已有第一章，请规划后续第二至第四章，仅三章，先给待采纳大纲。"
+
+    items =
+      for seq <- 2..4,
+          do: %{
+            item_id: "outline-#{seq}",
+            title: "第0#{seq}章：潮声之后#{seq}",
+            body: "承接东门会合，推进事件#{seq}。"
+          }
+
+    {:ok, calls} = Agent.start_link(fn -> 0 end)
+
+    execution = %Execution{
+      result_fn: fn request ->
+        send(parent, {:native_outline_request, request})
+        index = Agent.get_and_update(calls, &{&1, &1 + 1})
+
+        {tool, args} =
+          case index do
+            0 ->
+              {"judgment_decision",
+               %{action: "execute", capability: "plot_outline", dialogue_goal: "规划后续三个章节"}}
+
+            1 ->
+              {"planning_mission",
+               %{
+                 author_reasoning: "我先核对已有章。",
+                 statement: "承接东门会合。",
+                 must_advance: [%{text: "延续东门会合", basis_ref: "plan:1:summary"}],
+                 must_avoid: [],
+                 confidence: 0.9
+               }}
+
+            2 ->
+              {"plot_outline", %{items: items}}
+
+            _ ->
+              flunk("unexpected extra provider request")
+          end
+
+        {:ok,
+         TestAgenticLoopFixtures.judgment_response(
+           "",
+           TestAgenticLoopFixtures.native_tool_calls(tool, args),
+           TestAgenticLoopFixtures.unique_provider_call_id("pc-main-outline")
+         )}
+      end
+    }
+
+    input = %{
+      text: text,
+      workspace_id: work.id,
+      work_id: work.id,
+      session_id: session.id,
+      turn_id: "turn-main-outline",
+      interaction_store: &NovelPersistence.InteractionLifecycle.call/2,
+      character_reader: &NovelPersistence.WorkArchiveRepo.characters/1,
+      ledger_reader: &NovelPersistence.LedgerRepository.list_all/1,
+      written_progress_reader: &NovelPersistence.LedgerRepository.written_progress/1,
+      planning_mission_reader: &PlanningMissionRepo.get_mission/1,
+      planning_mission_writer: &PlanningMissionRepo.put_tentative/2
+    }
+
+    assert {:ok, spec} =
+             DialoguePlanningService.plan_agent_run(
+               input,
+               NovelPersistence.WorkspaceContext.context_fetcher_with_query(),
+               execution
+             )
+
+    assert {:ok, run_id} =
+             AgentRunService.start_bounded(
+               NovelApplication.TestAgentEventRelay.observe(spec.run_attrs, fn event ->
+                 send(parent, {:agent_event, event.event_type, event})
+               end),
+               interaction_input: spec.interaction_input,
+               interaction_store: spec.interaction_store,
+               next_step_planner: spec.next_step_planner
+             )
+
+    NovelApplication.TestAgentRunCleanup.register_run(run_id)
+
+    requests =
+      for _ <- 1..3 do
+        assert_receive {:native_outline_request, request}, 5_000
+        request
+      end
+
+    [first, mission, outline] = requests
+
+    for request <- requests do
+      assert request.system == first.system
+      assert request.run.run_id == run_id
+      assert request.run.profile_ref == "judgment_loop_v1"
+      assert NovelTest.TestProviderPrompt.author_text(request) == text
+    end
+
+    refute "planning_mission" in Enum.map(first.tools, & &1.name)
+    refute "plot_outline" in Enum.map(first.tools, & &1.name)
+    assert "planning_mission" in Enum.map(mission.tools, & &1.name)
+    refute "plot_outline" in Enum.map(mission.tools, & &1.name)
+
+    assert get_in(NovelTest.TestProviderPrompt.scope_content(mission), [
+             "operation",
+             "mission_inputs",
+             "mode"
+           ]) == "planning"
+
+    assert "plot_outline" in Enum.map(outline.tools, & &1.name)
+    refute "planning_mission" in Enum.map(outline.tools, & &1.name)
+
+    assert get_in(NovelTest.TestProviderPrompt.scope_content(outline), [
+             "operation",
+             "planning_mission",
+             "statement"
+           ]) == "承接东门会合。"
+
+    receive do
+      {:agent_event, terminal, event}
+      when terminal in [:run_completed, :run_failed, :awaiting_author, :run_cancelled] ->
+        assert terminal == :run_completed, inspect(event.reason_codes)
+    after
+      5_000 -> flunk("outline did not reach terminal state")
+    end
+
+    assert {:ok, state} = AgentRunService.state(run_id)
+    assert state.run.profile_ref == "judgment_loop_v1"
+    assert state.run.consumed_budget.provider_calls == 3
+    assert state.run.consumed_budget.tool_calls == 1
+
+    assert [%{artifact_type: :outline_draft, adoption_status: "TENTATIVE"} = candidate] =
+             state.final_turn_result.adoption_state.pending
+
+    assert Enum.map(candidate.payload.items, &Map.take(&1, [:item_id, :title, :body])) == items
+    refute state.final_turn_result.truthfulness.production_write_performed
+    refute state.final_turn_result.truthfulness.artifact_adopted
+    assert PlanningMissionRepo.get_mission(work.id)["statement"] == "承接东门会合。"
+    assert Repo.get!(Chapter, chapter.id) == chapter
+
+    assert {:ok, ir} =
+             NovelApplication.AuthoringTranscript.to_request_ir(
+               state.stage_state.judgment_transcript
+             )
+
+    assert {:ok, []} = RequestIR.pending_call_ids(ir)
+    refute_receive {:native_outline_request, _}, 20
+  end
+
   for outcome <- [:cancelled, :commit_failed] do
     test "planning mission delivery is atomic with the run (#{outcome})" do
       assert_planning_mission_transaction!(unquote(outcome))

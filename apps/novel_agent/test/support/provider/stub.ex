@@ -138,10 +138,23 @@ defmodule NovelAgent.Provider.Stub do
         do: Enum.map(WireToolFacts.specs(prompt), & &1.name),
         else: []
 
+    planning_tool = WireToolFacts.planning_tool(prompt)
+
     cond do
-      "agent_plan_revision" in names -> native_agent_plan_result("agent_plan_revision", prompt)
-      "judgment_decision" in names -> judgment_decision_result(prompt, text)
-      true -> nil
+      "agent_plan_revision" in names ->
+        native_agent_plan_result("agent_plan_revision", prompt)
+
+      planning_tool == "planning_mission" ->
+        chapter_mission_result("planning_mission", prompt)
+
+      planning_tool == "plot_outline" ->
+        native_tool_result("plot_outline", creative_items_json(prompt))
+
+      "judgment_decision" in names ->
+        judgment_decision_result(prompt, text)
+
+      true ->
+        nil
     end
   end
 

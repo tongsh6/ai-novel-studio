@@ -414,10 +414,8 @@ I-M1（依据 ⊆ 材料，越界机器丢弃）/ I-M3（按 §16.2 同一原文
 - **工具名 / 锚点**：`planning_mission` /「规划前推理器」（`ChapterMissionService`
   `kind: :planning`）；材料选取 `ChapterMissionInputs` `mode: :planning`——无目标章，
   新增「已规划待写的章」材料组（`plan:<seq>:summary`），保密清单不豁免任何章。
-- **运行形态**：以下为 WR02 当时的 CP2b 机械步序历史记录（`context_assemble → planning_mission → plot_outline`），不得据此复活 APP 预制轨道。现行规划沿 ADR-0023/0025 由模型制定和维护 AgentPlan，`planning_mission` 是可排入的模型步；求证缺口与补充探索按 §16.11 的候选契约处理。
-- **进 prompt**：`CreativeRequest.planning_mission`（默认 nil 向后兼容）——已渲染的
-  「## 本轮规划使命（写前推理，按账面与进度）」段，紧跟账面摘要段之后（摘要是材料、
-  使命是结论，决策点邻近）。降级/缺席时规划 prompt 逐字节不变。
+- **运行形态（D4-1b 普通入口）**：主 Agent 的 `judgment_decision.execute(plot_outline)` 只选择准备规划材料，在当前 run、goal version、System 内开放原生 `planning_mission`，接受并重验使命后开放原生 `plot_outline`。不预制 AgentPlan，不切换专用 Writer，不把准备结果当作候选。当前作者定版优先，无作者版才推导；材料无法核定不是技术降级。求证缺口与补充探索仍按 §16.11 处理。旧显式 AgentPlan 消费链仍有现役调用者，按 R08 D4-3 退役，不新增兼容轨道。
+- **使命供给**：主 Agent 的 `operation.planning_mission` 是已接受且当前材料资格仍成立的结构化使命；实际 `plot_outline` 原生调用消费该使命。旧显式计划消费者仍使用共享 `CreativeRequest.planning_mission` 渲染段，随旧 Flow 退役。
 - **留痕**：`planning_mission.derived.done|error` 业务日志（basis_refs/dropped_unbound_count/
   input_ref_count/provider_call_count/narrative_bound）；`mission_derived` 事件（推理区）；
   `trace_summary.planning_mission_ref` + `planning_mission_statement`（why 面板
@@ -448,7 +446,7 @@ I-M1（依据 ⊆ 材料，越界机器丢弃）/ I-M3（按 §16.2 同一原文
   rewrite 换 id 归作者 / discard 删键）+ `get_mission` 直取入口；
   `PlanningMissionDecisionService` 用例层；channel author_action 三分支
   `confirm|rewrite|discard_planning_mission`（work 级，payload 无 ref，ADR-0024 S9）。
-- flow：`plot_outline_with_context` 规划推理步先查作者版（`planning_mission_reader`）——
+- 主 Agent 原生规划准备与尚未退役的显式计划消费者共用使命读取及事务 owner，先查作者版（`planning_mission_reader`）——
   CONFIRMED/AUTHOR_EDITED 直接用（**0 调用**，日志 `source=author`，prompt 渲染带
   「（作者已定）」后缀）；模型推导成功且当前运行接受该结果后，沿既有 AgentRun 结果提交事务落暂定（`planning_mission_writer`，提交后日志 `persisted=`）。与章使命共用事务 owner；取消、目标换代迟到结果或提交失败不写入/不遗留暂定使命，不能继续派发大纲。模型推导成功本身不代表已持久化。
 - 投影：`get_toc` 顶层 `planning_direction`（档案「大纲与结构」顶部裁决块，43 §5.0.4）；

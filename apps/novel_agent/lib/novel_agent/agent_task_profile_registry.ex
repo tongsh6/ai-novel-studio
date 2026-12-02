@@ -126,6 +126,7 @@ defmodule NovelAgent.AgentTaskProfileRegistry do
       "world_building",
       "character_design",
       "character_evolution",
+      "plot_outline",
       "prose_writing"
     ],
     required_observations: [],

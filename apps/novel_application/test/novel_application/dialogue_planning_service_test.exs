@@ -5,7 +5,6 @@ defmodule NovelApplication.DialoguePlanningServiceTest do
 
   alias Ecto.Adapters.SQL.Sandbox
   alias NovelAgent.Provider.Execution
-  alias NovelApplication.AgentRunFlows.PlotOutlineWithContext
   alias NovelApplication.DialoguePlanningService
   alias NovelApplication.TestAgenticLoopFixtures, as: Fixtures
   alias NovelApplication.TurnInteractionService
@@ -89,6 +88,7 @@ defmodule NovelApplication.DialoguePlanningServiceTest do
              "world_building",
              "character_design",
              "character_evolution",
+             "plot_outline",
              "prose_writing"
            ]
 
@@ -469,53 +469,42 @@ defmodule NovelApplication.DialoguePlanningServiceTest do
     assert judgment_result.turn_result.assistant_message.text == narrative
   end
 
-  test "专业大纲路由保留根任务 grant" do
-    {_spec, routed_run, _route_result} =
-      assert_user_message_routes_to(
-        %{
-          text: "规划后续章节大纲",
-          workspace_id: "ws-prose",
-          work_id: "work-prose",
-          session_id: "session-prose",
-          turn_id: "turn-prose"
-        },
-        "plot_outline_with_context_v1"
-      )
+  test "大纲准备保持根任务 grant，不切换专业 profile 或机械计划" do
+    {_spec, run, result} =
+      assert_outline_preparation(%{
+        text: "规划后续章节大纲",
+        workspace_id: "ws-outline",
+        work_id: "work-outline",
+        session_id: "session-outline",
+        turn_id: "turn-outline"
+      })
 
-    # B91：入场 grant 保持；选定专业角色不重新授予或缩减根任务资源。
-    assert routed_run.budget.max_steps == 28
-    assert routed_run.budget.max_tool_calls == 6
-    assert routed_run.budget.max_provider_calls == 33
-    assert routed_run.budget.max_pending_artifacts == 1
-
-    assert Enum.map(routed_run.plan.steps, & &1.step_id) ==
-             [
-               "assemble_outline_context",
-               "plan_gate_and_generate_outline",
-               "confirm_outline_goal"
-             ]
+    assert run.budget.max_steps == 28
+    assert run.budget.max_tool_calls == 6
+    assert run.budget.max_provider_calls == 33
+    assert run.budget.max_pending_artifacts == 3
+    assert "plot_outline" in run.authority_scope.allowed_tools
+    assert run.plan.steps == []
+    assert result.stage_state.planning_goal_version == run.goal.version
   end
 
-  test "B91 路由保留作者明确限制和已准入 Provider 额度" do
-    {spec, routed, _} =
-      assert_user_message_routes_to(
-        %{
-          text: "规划后续章节大纲",
-          workspace_id: "ws-b91-author-cap",
-          work_id: "work-b91-author-cap",
-          session_id: "session-b91-author-cap",
-          turn_id: "turn-b91-author-cap",
-          author_limits: %{max_steps: 1}
-        },
-        "plot_outline_with_context_v1"
-      )
+  test "B91 大纲准备保留作者明确限制和已准入 Provider 额度" do
+    {spec, run, _} =
+      assert_outline_preparation(%{
+        text: "规划后续章节大纲",
+        workspace_id: "ws-b91-author-cap",
+        work_id: "work-b91-author-cap",
+        session_id: "session-b91-author-cap",
+        turn_id: "turn-b91-author-cap",
+        author_limits: %{max_steps: 1}
+      })
 
     assert spec.run_attrs.budget.max_provider_calls == 33
-    assert routed.budget.max_provider_calls == 33
-    assert routed.budget.max_steps == 1
-    assert routed.budget.author_max_steps == 1
-    assert routed.budget.max_pending_artifacts == 1
-    assert routed.authority_scope.allowed_tools == ["plot_outline"]
+    assert run.budget.max_provider_calls == 33
+    assert run.budget.max_steps == 1
+    assert run.budget.author_max_steps == 1
+    assert run.budget.max_pending_artifacts == 3
+    assert "plot_outline" in run.authority_scope.allowed_tools
   end
 
   test "B91 十二种真实入场规格保留核定的既有 grant 和结构化作者限额" do
@@ -561,32 +550,6 @@ defmodule NovelApplication.DialoguePlanningServiceTest do
     end
   end
 
-  test "章节大纲规划任务在 AgentRun 内路由到大纲 profile" do
-    {_spec, routed_run, _route_result} =
-      assert_user_message_routes_to(
-        %{
-          text: "请基于当前作品规划十二章章节大纲",
-          workspace_id: "ws-outline",
-          work_id: "work-outline",
-          session_id: "session-outline",
-          turn_id: "turn-outline"
-        },
-        PlotOutlineWithContext.profile_ref()
-      )
-
-    assert routed_run.authority_scope.allowed_tools == ["plot_outline"]
-    assert routed_run.budget.max_steps == 28
-    assert routed_run.budget.max_tool_calls == 6
-    assert routed_run.budget.max_provider_calls == 33
-    assert routed_run.budget.max_pending_artifacts == 1
-
-    assert [
-             %{step_id: "assemble_outline_context", kind: :explore},
-             %{step_id: "plan_gate_and_generate_outline", kind: :act},
-             %{step_id: "confirm_outline_goal", kind: :explore}
-           ] = routed_run.plan.steps
-  end
-
   test "角色演化旧 execute 路由被拒绝，不切换专用 profile" do
     input = %{
       text: "更新林烬的当前状态：他在这一章右臂重伤了",
@@ -626,6 +589,7 @@ defmodule NovelApplication.DialoguePlanningServiceTest do
              "world_building",
              "character_design",
              "character_evolution",
+             "plot_outline",
              "prose_writing"
            ]
 
@@ -653,6 +617,7 @@ defmodule NovelApplication.DialoguePlanningServiceTest do
              "world_building",
              "character_design",
              "character_evolution",
+             "plot_outline",
              "prose_writing"
            ]
 
@@ -666,38 +631,23 @@ defmodule NovelApplication.DialoguePlanningServiceTest do
     assert DialoguePlanningService.plan_agent_run(%{text: ""}) == {:error, :empty_text}
   end
 
-  # 判断循环（ADR-0025 CP1）：机械准备（0 调用）→ 判断①单调用（1 调用）→
-  # execute/plan 切换到能力 profile（等价旧路由语义）。
-  defp assert_user_message_routes_to(input, expected_profile_ref) do
-    capability = capability_for_profile_ref(expected_profile_ref)
-    opts = if capability == "world_building", do: [artifact_type: "foreshadowing_seed"], else: []
-    provider_execution = judgment_execution("execute", capability, opts)
-
+  defp assert_outline_preparation(input) do
+    provider_execution = judgment_execution("execute", "plot_outline", [])
     assert {:ok, spec} = DialoguePlanningService.plan_agent_run(input, nil, provider_execution)
     assert spec.run_attrs.profile_ref == "judgment_loop_v1"
     assert is_function(spec.next_step_planner, 3)
     refute Map.has_key?(spec, :steps)
 
     {:ok, run} = AgentRun.new(spec.run_attrs)
-    sink = fn _event -> :ok end
-    {_context_result, judgment_result} = drive_judgment(spec, run, sink)
+    {_context_result, result} = drive_judgment(spec, run, fn _ -> :ok end)
 
-    assert judgment_result.provider_call_count == 1
+    assert result.provider_call_count == 1
+    refute Map.has_key?(result, :run_patch)
+    refute Map.has_key?(result.stage_state, :routed_profile)
+    assert result.stage_state.planning_goal_version == run.goal.version
 
-    routed_run = apply_run_patch(run, judgment_result.run_patch)
-    assert routed_run.profile_ref == expected_profile_ref
-    assert routed_run.authority_scope.profile_selection.profile_ref == expected_profile_ref
-    assert routed_run.authority_scope.profile_selection.source == "judgment_loop"
-    assert "model_profile_selected" in routed_run.authority_scope.profile_selection.reason_codes
-
-    {spec, routed_run, judgment_result}
+    {spec, run, result}
   end
-
-  defp capability_for_profile_ref("character_design_with_context_v1"), do: "character_design"
-  defp capability_for_profile_ref("prose_drafting_with_quality_v1"), do: "prose_writing"
-  defp capability_for_profile_ref("plot_outline_with_context_v1"), do: "plot_outline"
-
-  defp capability_for_profile_ref("world_building_with_context_v1"), do: "world_building"
 
   # 判断①替身：正文按实际来源绑定；ask_author 仅在 question 中提供原文。
   defp judgment_execution(action, capability, opts) do
@@ -773,26 +723,6 @@ defmodule NovelApplication.DialoguePlanningServiceTest do
            }
          }}
       end
-    }
-  end
-
-  defp apply_run_patch(run, patch) do
-    %{
-      run
-      | profile_ref: Map.get(patch, :profile_ref) || run.profile_ref,
-        authority_scope: Map.get(patch, :authority_scope) || run.authority_scope,
-        plan: Map.get(patch, :plan) || run.plan,
-        plan_ref: Map.get(patch, :plan_ref) || run.plan_ref,
-        plan_version: Map.get(patch, :plan_version) || run.plan_version,
-        budget:
-          if(patch[:budget_profile],
-            do:
-              NovelApplication.AgentRunBudget.restrict_for_profile(
-                run.budget,
-                patch.budget_profile
-              ),
-            else: run.budget
-          )
     }
   end
 end

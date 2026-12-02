@@ -56,6 +56,7 @@ defmodule NovelApplication.DialoguePlanningService do
     "world_building",
     "character_design",
     "character_evolution",
+    "plot_outline",
     "prose_writing"
   ]
   @profile_routing_profile_ref "judgment_loop_v1"
@@ -456,10 +457,6 @@ defmodule NovelApplication.DialoguePlanningService do
   # 判断①能力目录（prompt 目录 + schema enum + 解析校验三处同源；dispatch 表
   # @judgment_capability_profiles 是按能力分派 profile 的超集，作者可选目录仍以本列表为准）。
 
-  @judgment_capability_profiles %{
-    "plot_outline" => :plot_outline_with_context
-  }
-
   defp judgment_loop_next_step(run, sequence, snapshot, provider_execution, input) do
     state = judgment_stage_state(snapshot)
 
@@ -794,7 +791,9 @@ defmodule NovelApplication.DialoguePlanningService do
     feedback = ProseQualityDelivery.feedback_context(snapshot, run)
 
     with {:ok, {action_ref, revision}} <- prepare_quality_action(input, run, feedback),
-         {:ok, draft} <- prepare_chapter_draft(input, run, snapshot, sequence, feedback) do
+         {:ok, draft} <- prepare_chapter_draft(input, run, snapshot, sequence, feedback),
+         {:ok, planning} <-
+           prepare_planning_draft(input, run, snapshot, sequence, draft || feedback || action_ref) do
       protocol_input =
         judgment_protocol_input(
           input,
@@ -803,6 +802,7 @@ defmodule NovelApplication.DialoguePlanningService do
           explorations,
           native_observations_option(snapshot.stage_state)
           |> Keyword.put(:chapter_draft, draft)
+          |> Keyword.put(:planning_draft, planning)
           |> Keyword.put(:quality_action_ref, action_ref)
           |> Keyword.put(:quality_revision, revision)
           |> Keyword.put(:quality_feedback, feedback)
@@ -856,6 +856,22 @@ defmodule NovelApplication.DialoguePlanningService do
     )
   end
 
+  defp prepare_planning_draft(input, run, snapshot, sequence, nil) do
+    if snapshot.stage_state[:planning_goal_version] == run.goal.version do
+      ChapterMissionStep.prepare_planning(
+        run,
+        input,
+        snapshot.stage_state[:planning_mission],
+        AuthoringSession.request_ir(snapshot),
+        TurnBinding.turn_id(run, sequence)
+      )
+    else
+      {:ok, nil}
+    end
+  end
+
+  defp prepare_planning_draft(_input, _run, _snapshot, _sequence, _exclusive), do: {:ok, nil}
+
   # LogContext 是进程本地的；判断步与 context 步在不同 step task 进程，
   # 必须各自设置 turn 关联（否则 judgment.decided.done 等业务日志失联）。
   defp put_judgment_log_context(input, run) do
@@ -891,8 +907,9 @@ defmodule NovelApplication.DialoguePlanningService do
           explorations
         )
 
-      {:error, {:chapter_mission_invalid, reason}, state} ->
-        degrade_chapter_mission(protocol_input, run, sequence, reason, state)
+      {:error, {family, reason}, state}
+      when family in [:chapter_mission_invalid, :planning_mission_invalid] ->
+        degrade_mission(protocol_input, run, sequence, reason, state, family)
 
       {:error, reason, state} when is_map(state) ->
         {:error, reason, state}
@@ -902,8 +919,9 @@ defmodule NovelApplication.DialoguePlanningService do
     end
   end
 
-  defp degrade_chapter_mission(protocol_input, run, sequence, reason, state) do
-    draft = get_in(protocol_input, [:options, :chapter_draft])
+  defp degrade_mission(protocol_input, run, sequence, reason, state, family) do
+    key = if family == :planning_mission_invalid, do: :planning_draft, else: :chapter_draft
+    draft = get_in(protocol_input, [:options, key])
 
     with %{mission: nil, inputs: inputs} <- draft,
          {:ok, result} <-
@@ -921,7 +939,7 @@ defmodule NovelApplication.DialoguePlanningService do
          &Map.put(&1, :judgment_transcript, state.judgment_transcript)
        )}
     else
-      _ -> {:error, {:chapter_mission_invalid, reason}, state}
+      _ -> {:error, {family, reason}, state}
     end
   end
 
@@ -930,7 +948,7 @@ defmodule NovelApplication.DialoguePlanningService do
       "explore" ->
         judgment_explore_result(judgment, run, sequence, snapshot, explorations)
 
-      "derive_chapter_mission" ->
+      action when action in ~w(derive_chapter_mission derive_planning_mission) ->
         dispatch_with_transcript(judgment, run, sequence, input, context, snapshot)
 
       _ ->
@@ -1052,6 +1070,7 @@ defmodule NovelApplication.DialoguePlanningService do
     protocol_input =
       protocol_input
       |> restrict_chapter_draft(Keyword.get(opts, :chapter_draft), input)
+      |> supply_planning_draft(Keyword.get(opts, :planning_draft), input)
       |> restrict_quality_action(
         Keyword.get(opts, :quality_action_ref),
         Keyword.get(opts, :quality_revision),
@@ -1083,6 +1102,22 @@ defmodule NovelApplication.DialoguePlanningService do
       protocol_input
       | options: options,
         supplied_context_refs: Enum.uniq(protocol_input.supplied_context_refs ++ refs)
+    }
+  end
+
+  defp supply_planning_draft(protocol_input, nil, _spec), do: protocol_input
+
+  defp supply_planning_draft(protocol_input, draft, spec) do
+    options =
+      protocol_input.options
+      |> Keyword.put(:planning_draft, draft)
+      |> Keyword.put(:planning_draft_spec, spec)
+
+    %{
+      protocol_input
+      | options: options,
+        supplied_context_refs:
+          Enum.uniq(protocol_input.supplied_context_refs ++ ChapterMissionStep.scope_refs(draft))
     }
   end
 
@@ -1223,6 +1258,29 @@ defmodule NovelApplication.DialoguePlanningService do
     )
   end
 
+  defp dispatch_judgment(
+         %{action: "derive_planning_mission"} = judgment,
+         run,
+         sequence,
+         input,
+         _context,
+         snapshot
+       ) do
+    meta = Map.put(judgment.mission_meta, :provider_call_count, judgment.provider_call_count)
+    write = ChapterMissionStep.tentative_planning_mission_write(input, run, judgment.mission)
+
+    ChapterMissionStep.mission_success(
+      run,
+      sequence,
+      TurnBinding.turn_id(run, sequence),
+      judgment.planning_draft.inputs,
+      judgment.mission,
+      meta,
+      snapshot,
+      write
+    )
+  end
+
   defp dispatch_judgment(%{action: action} = judgment, run, sequence, input, context, _snapshot)
        when action in [
               "reply",
@@ -1265,11 +1323,29 @@ defmodule NovelApplication.DialoguePlanningService do
     end
   end
 
+  # Model-selected outline preparation stays inside the existing judgment run.
+  defp dispatch_judgment(
+         %{action: "execute", capability: "plot_outline"} = judgment,
+         run,
+         sequence,
+         _input,
+         _context,
+         _snapshot
+       ) do
+    {:ok,
+     %{
+       step: judgment_agent_step(run, sequence, "已选择大纲规划材料准备"),
+       stage_state: %{planning_goal_version: run.goal.version, planning_mission: nil},
+       provider_call_count: judgment.provider_call_count,
+       progress_signature: "#{run.run_id}:outline-preparation:goal_v#{run.goal.version}"
+     }}
+  end
+
   defp dispatch_judgment(
          %{action: "execute"} = judgment,
          run,
          sequence,
-         input,
+         _input,
          context,
          _snapshot
        ) do
@@ -1299,13 +1375,7 @@ defmodule NovelApplication.DialoguePlanningService do
            "#{run.run_id}:pending:#{judgment.pending_artifact_ref || judgment.adopted_content_ref}"
        }}
     else
-      case Map.fetch(@judgment_capability_profiles, judgment.capability || "") do
-        {:ok, profile} ->
-          judgment_switch_result(profile, judgment, input, run, sequence)
-
-        :error ->
-          {:error, {:unknown_judgment_capability, judgment.capability}}
-      end
+      {:error, {:unknown_judgment_capability, judgment.capability}}
     end
   end
 
@@ -1450,6 +1520,8 @@ defmodule NovelApplication.DialoguePlanningService do
       },
       source_turn_ref: run.parent_turn_ref,
       chapter_mission: judgment.native_candidate[:chapter_mission],
+      planning_mission: judgment.native_candidate[:planning_mission],
+      volume_scope: judgment.native_candidate[:volume_scope],
       mission_input_spec: input,
       native_candidate:
         Map.put(judgment.native_candidate, :provider_call_count, judgment.provider_call_count)
@@ -1609,6 +1681,8 @@ defmodule NovelApplication.DialoguePlanningService do
   defp native_candidate_stage("character_evolution", :completed),
     do: :character_evolution_completed
 
+  defp native_candidate_stage("plot_outline", :started), do: :plot_outline_started
+  defp native_candidate_stage("plot_outline", :completed), do: :plot_outline_completed
   defp native_candidate_stage("prose_writing", :started), do: :prose_writing_started
   defp native_candidate_stage("prose_writing", :completed), do: :prose_writing_completed
 
@@ -2021,15 +2095,6 @@ defmodule NovelApplication.DialoguePlanningService do
     end)
   end
 
-  # execute/plan：切换到能力 profile（等价旧路由；计划起草→机械 cursor 沿用）。
-  defp judgment_switch_result(profile, judgment, input, run, sequence) do
-    log_judgment_decided(judgment, "judgment_" <> judgment.action, 0)
-
-    with {:ok, target_plan, inline_meta} <- selected_judgment_plan(run, profile, judgment) do
-      judgment_switch_payload(profile, judgment, input, run, sequence, target_plan, inline_meta)
-    end
-  end
-
   defp judgment_switch_payload(profile, judgment, input, run, sequence, target_plan, inline_meta) do
     selection = judgment_selection(judgment, profile)
 
@@ -2073,10 +2138,6 @@ defmodule NovelApplication.DialoguePlanningService do
 
   defp selected_judgment_plan(_run, :judgment_plan, _judgment),
     do: {:error, :validated_plan_required}
-
-  defp selected_judgment_plan(run, profile, _judgment) do
-    with {:ok, plan} <- agent_run_agent_plan(run.run_id, profile), do: {:ok, plan, nil}
-  end
 
   defp judgment_selection(judgment, profile) do
     %{

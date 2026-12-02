@@ -73,6 +73,87 @@ defmodule NovelApplication.AgentRunFlows.ChapterMissionStep do
     end
   end
 
+  @doc "Prepare work-level planning only after the main Agent selected that operation."
+  def prepare_planning(run, spec, staged, request, turn_id) do
+    with {:ok, volume_scope} <- current_volume_scope(run, spec),
+         {:ok, qualified} <- NovelApplication.AuthoringOperation.qualify_observations(request) do
+      author = author_planning_mission(spec, run, &ChapterMissionQualification.read_current/3)
+      inputs = current_planning_inputs(run, spec, turn_id, author)
+      read = fn -> {author, fn -> inputs end} end
+
+      mission =
+        case ChapterMissionQualification.current_for_execution(
+               author || staged,
+               read,
+               qualified,
+               "planning_mission"
+             ) do
+          {:ok, current} -> current
+          {:error, _} -> nil
+        end
+
+      {:ok, %{kind: :planning, inputs: inputs, mission: mission, volume_scope: volume_scope}}
+    end
+  rescue
+    _ -> {:error, :mission_material_unavailable}
+  end
+
+  defp current_planning_inputs(_run, _spec, _turn_id, %ChapterMission{}), do: nil
+
+  defp current_planning_inputs(run, spec, turn_id, nil) do
+    context =
+      spec
+      |> ContextAssembler.current_for_run(run, turn_id)
+      |> ChapterMissionQualification.require_current_context!()
+
+    sources =
+      mission_sources(run.work_id || run.workspace_id, spec, "plot_outline")
+      |> ChapterMissionQualification.require_current_sources!()
+
+    planning_inputs(run, spec, context, sources)
+  end
+
+  defp current_volume_scope(%{goal: %{version: 1}} = run, spec) do
+    case map_get(spec, :volume_scope) do
+      nil ->
+        {:ok, nil}
+
+      requested ->
+        with %{} = normalized <- NovelDomain.VolumeScope.normalize(requested),
+             {:ok, ^normalized} <-
+               run.work_id
+               |> NovelApplication.ReadingProjectionService.toc()
+               |> NovelDomain.VolumeScope.from_toc() do
+          {:ok, normalized}
+        else
+          _ -> {:error, :planning_volume_scope_stale}
+        end
+    end
+  end
+
+  defp current_volume_scope(_run, _spec), do: {:ok, nil}
+
+  def native_planning_current?(run, spec, staged, volume_scope, request, turn_id) do
+    case prepare_planning(run, spec, staged, request, turn_id) do
+      {:ok, %{mission: %ChapterMission{} = current, volume_scope: ^volume_scope}} ->
+        ChapterMission.to_map(current) == ChapterMission.to_map(ChapterMission.from_map(staged))
+
+      _ ->
+        false
+    end
+  end
+
+  def scope_fields(%{kind: :planning, mission: %ChapterMission{} = mission} = draft) do
+    %{planning_mission: ChapterMission.to_map(mission), volume_scope: draft.volume_scope}
+  end
+
+  def scope_fields(%{kind: :planning, inputs: %ChapterMissionInputs{} = inputs} = draft) do
+    %{
+      mission_inputs: ChapterMissionQualification.inputs_payload(inputs),
+      volume_scope: draft.volume_scope
+    }
+  end
+
   def scope_fields(nil), do: %{}
 
   def scope_fields(%{mission: %ChapterMission{} = mission}),
@@ -352,6 +433,7 @@ defmodule NovelApplication.AgentRunFlows.ChapterMissionStep do
   def mission_success(run, sequence, turn_id, inputs, mission, meta, snapshot, write) do
     mission_ref = ChapterMission.ref(mission) || "mission:#{turn_id}"
     counts = mission_counts(mission, inputs)
+    key = mission_key(inputs.mode)
 
     attrs =
       Map.merge(counts, %{
@@ -368,7 +450,7 @@ defmodule NovelApplication.AgentRunFlows.ChapterMissionStep do
       if write do
         Map.put(write, :log_attrs, attrs)
       else
-        LogEmit.emit(:chapter_mission, :derived, :done, Map.put(attrs, :persisted, "run_local"))
+        LogEmit.emit(key, :derived, :done, Map.put(attrs, :persisted, "run_local"))
         nil
       end
 
@@ -388,19 +470,20 @@ defmodule NovelApplication.AgentRunFlows.ChapterMissionStep do
 
     {:ok,
      %{
-       step: mission_step(run, sequence, "写前推理：推导本章使命"),
-       observations: [mission_observation(run, sequence, turn_id, mission_ref, counts)],
-       stage_state: %{chapter_mission: ChapterMission.to_map(mission)},
+       step: mission_step(run, sequence, mission_goal(key, :success), key),
+       observations: [mission_observation(run, sequence, turn_id, mission_ref, counts, key)],
+       stage_state: %{key => ChapterMission.to_map(mission)},
        mission_write: write,
        provider_call_count: meta.provider_call_count,
-       progress_signature: "#{run.run_id}:chapter_mission:#{turn_id}"
+       progress_signature: "#{run.run_id}:#{key}:#{turn_id}"
      }}
   end
 
   def mission_failure(run, sequence, turn_id, inputs, reason, meta) do
     reason_text = reason |> inspect() |> String.slice(0, 200)
+    key = mission_key(inputs.mode)
 
-    LogEmit.emit(:chapter_mission, :derived, :error, %{
+    LogEmit.emit(key, :derived, :error, %{
       turn_id: turn_id,
       run_id: run.run_id,
       reason: reason_text,
@@ -412,12 +495,12 @@ defmodule NovelApplication.AgentRunFlows.ChapterMissionStep do
 
     {:ok, observation} =
       AgentObservation.new(%{
-        observation_id: mission_observation_id(run, sequence),
+        observation_id: mission_observation_id(run, sequence, key),
         run_ref: run.run_id,
         step_ref: current_step_ref(run, sequence),
         observation_type: :custom,
         source_ref: "mission:#{turn_id}",
-        summary: "写前推理未完成，正文按既有执行简报继续。",
+        summary: mission_goal(key, :degraded),
         structured_payload: %{stage: :mission_degraded, reason: reason_text},
         evidence_refs: ["mission:#{turn_id}"],
         confidence: 1.0
@@ -425,11 +508,11 @@ defmodule NovelApplication.AgentRunFlows.ChapterMissionStep do
 
     {:ok,
      %{
-       step: mission_step(run, sequence, "写前推理：未完成，降级继续"),
+       step: mission_step(run, sequence, mission_goal(key, :failure), key),
        observations: [observation],
-       stage_state: %{chapter_mission: ChapterMission.to_map(degraded)},
+       stage_state: %{key => ChapterMission.to_map(degraded)},
        provider_call_count: Map.get(meta, :provider_call_count, 0),
-       progress_signature: "#{run.run_id}:chapter_mission:#{turn_id}"
+       progress_signature: "#{run.run_id}:#{key}:#{turn_id}"
      }}
   end
 
@@ -443,16 +526,16 @@ defmodule NovelApplication.AgentRunFlows.ChapterMissionStep do
     }
   end
 
-  defp mission_observation(run, sequence, turn_id, mission_ref, counts) do
+  defp mission_observation(run, sequence, turn_id, mission_ref, counts, key) do
     {:ok, observation} =
       AgentObservation.new(%{
-        observation_id: mission_observation_id(run, sequence),
+        observation_id: mission_observation_id(run, sequence, key),
         run_ref: run.run_id,
         step_ref: current_step_ref(run, sequence),
         observation_type: :custom,
         source_ref: mission_ref,
         summary:
-          "已完成写前推理：必须推进 #{counts.must_advance_count} 条、不得 #{counts.must_avoid_count} 条，" <>
+          "#{mission_goal(key, :summary)} #{counts.must_advance_count} 条、不得 #{counts.must_avoid_count} 条，" <>
             "依据 #{length(counts.basis_refs)} 条，越界丢弃 #{counts.dropped_unbound_count} 条。",
         structured_payload: Map.put(counts, :stage, :mission_derived),
         evidence_refs: [mission_ref, "mission:#{turn_id}"],
@@ -462,7 +545,7 @@ defmodule NovelApplication.AgentRunFlows.ChapterMissionStep do
     observation
   end
 
-  defp mission_step(run, sequence, goal) do
+  defp mission_step(run, sequence, goal, key \\ :chapter_mission) do
     {:ok, step} =
       AgentStep.new(%{
         step_id: current_step_ref(run, sequence),
@@ -470,15 +553,28 @@ defmodule NovelApplication.AgentRunFlows.ChapterMissionStep do
         sequence: sequence,
         status: :completed,
         goal: goal,
-        observation_refs: [mission_observation_id(run, sequence)],
-        state_snapshot_ref: state_snapshot_ref(run, sequence, "chapter_mission"),
-        idempotency_key: "#{run.run_id}:#{sequence}:chapter_mission:goal_v#{run.goal.version}"
+        observation_refs: [mission_observation_id(run, sequence, key)],
+        state_snapshot_ref: state_snapshot_ref(run, sequence, key),
+        idempotency_key: "#{run.run_id}:#{sequence}:#{key}:goal_v#{run.goal.version}"
       })
 
     step
   end
 
-  defp mission_observation_id(run, sequence), do: "obs_#{run.run_id}_#{sequence}_chapter_mission"
+  defp mission_observation_id(run, sequence, key \\ :chapter_mission),
+    do: "obs_#{run.run_id}_#{sequence}_#{key}"
+
+  defp mission_key(:planning), do: :planning_mission
+  defp mission_key(:prose), do: :chapter_mission
+
+  defp mission_goal(:chapter_mission, :success), do: "写前推理：推导本章使命"
+  defp mission_goal(:chapter_mission, :failure), do: "写前推理：未完成，降级继续"
+  defp mission_goal(:chapter_mission, :degraded), do: "写前推理未完成，正文按既有执行简报继续。"
+  defp mission_goal(:chapter_mission, :summary), do: "已完成写前推理：必须推进"
+  defp mission_goal(:planning_mission, :success), do: "规划前推理：推导本轮规划使命"
+  defp mission_goal(:planning_mission, :failure), do: "规划前推理：未完成，降级继续"
+  defp mission_goal(:planning_mission, :degraded), do: "规划前推理未完成，按既有账面摘要继续规划。"
+  defp mission_goal(:planning_mission, :summary), do: "已完成规划前推理：必须安排"
 
   defp state_snapshot_ref(run, sequence, tool_name) do
     [

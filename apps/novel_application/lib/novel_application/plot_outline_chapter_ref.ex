@@ -6,18 +6,25 @@ defmodule NovelApplication.PlotOutlineChapterRef do
   the original native exchange, before the candidate can be published.
   """
 
+  alias NovelApplication.ChapterDisplay
   alias NovelCommon.Contracts.CreativeItemAttributes
   alias NovelCommon.Contracts.ToolResult
+  alias NovelDomain.VolumeScope
+  alias NovelPersistence.ChapterPlanParser
 
-  @spec validate_result(ToolResult.t(), [map()] | nil) :: :ok | {:error, map()}
+  @spec validate_result(ToolResult.t(), [map()] | nil, {map(), map()} | nil) ::
+          :ok | {:error, map()}
+  def validate_result(result, known_chapters, next_volume \\ nil)
+
   def validate_result(
         %ToolResult{tool_name: "plot_outline", status: :succeeded, output: %{items: items}},
-        known_chapters
+        known_chapters,
+        next_volume
       ) do
-    case validate_work_scope(items, known_chapters) do
-      :ok ->
-        :ok
-
+    with :ok <- validate_work_scope(items, known_chapters),
+         :ok <- validate_next_volume(items, next_volume) do
+      :ok
+    else
       {:error, {code, ref}} ->
         {:error,
          %{
@@ -28,7 +35,46 @@ defmodule NovelApplication.PlotOutlineChapterRef do
     end
   end
 
-  def validate_result(_result, _known_chapters), do: :ok
+  def validate_result(_result, _known_chapters, _next_volume), do: :ok
+
+  @doc "Explicit next-volume action cannot rewrite existing objects or plan another volume."
+  def validate_next_volume(_items, nil), do: :ok
+
+  def validate_next_volume(items, {scope, toc}) do
+    with %{} = expected <- VolumeScope.normalize(scope),
+         {:ok, ^expected} <- VolumeScope.from_toc(toc),
+         [] <- chapter_refs(items),
+         %{chapters: chapters, volume_blueprints: [blueprint]} <-
+           items
+           |> CreativeItemAttributes.render_content()
+           |> ChapterPlanParser.parse_with_volumes(),
+         true <- blueprint.seq == expected.next_seq,
+         true <- new_volume_title?(blueprint.title, toc),
+         true <- new_volume_chapters?(chapters, blueprint.title, expected, toc) do
+      :ok
+    else
+      _ -> {:error, {:next_volume_scope_mismatch, scope}}
+    end
+  end
+
+  defp new_volume_title?(title, toc) do
+    Enum.all?(toc.volumes, &(&1.title != title))
+  end
+
+  defp new_volume_chapters?(chapters, volume_title, scope, toc) do
+    existing_titles =
+      toc.volumes |> Enum.flat_map(& &1.chapters) |> Enum.map(& &1.title) |> MapSet.new()
+
+    chapters != [] and
+      chapters
+      |> Enum.with_index(scope.next_chapter_seq)
+      |> Enum.all?(fn {chapter, seq} ->
+        is_nil(chapter.chapter_ref) and
+          chapter.volume_title == volume_title and
+          not MapSet.member?(existing_titles, chapter.title) and
+          ChapterDisplay.title_number(chapter.title) == seq
+      end)
+  end
 
   @doc "Validate existing chapter refs; nil means the work index was unavailable."
   @spec validate_work_scope([map()], [map()] | nil) :: :ok | {:error, {atom(), term()}}
@@ -78,6 +124,9 @@ defmodule NovelApplication.PlotOutlineChapterRef do
   end
 
   defp chapter_id("chapter:" <> id), do: id
+
+  defp rejection_message(:next_volume_scope_mismatch, _scope),
+    do: "本轮下一卷范围已变化或候选超出新卷、新章授权，已拒绝该候选。"
 
   defp rejection_message(:cross_work_chapter_ref, ref),
     do: "plot_outline chapter_ref 不属于当前作品索引，已拒绝该候选：#{ref}"

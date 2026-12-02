@@ -374,6 +374,8 @@ defmodule NovelApplication.JudgmentInitialSnapshotTest do
                    "world_building",
                    "character_design",
                    "character_evolution",
+                   "plot_outline",
+                   "planning_mission",
                    "prose_writing",
                    "chapter_mission",
                    "revise_pending_artifact"
@@ -420,6 +422,8 @@ defmodule NovelApplication.JudgmentInitialSnapshotTest do
                      "world_building",
                      "character_design",
                      "character_evolution",
+                     "plot_outline",
+                     "planning_mission",
                      "chapter_mission",
                      "revise_pending_artifact"
                    ])

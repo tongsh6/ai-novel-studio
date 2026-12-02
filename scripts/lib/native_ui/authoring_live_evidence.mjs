@@ -899,8 +899,9 @@ function missionNativeExchange(history, calls, mission, kind, correction) {
 }
 
 export function missionWriterMaterial(history, calls, mission, kind, writer, targetChapterRef = null) {
+  const nativePlanning = kind === "planning" && history.record.profile_ref === "judgment_loop_v1";
   const candidates = assistantCalls(history.transcript).filter(call => call.pcall === writer.provider_call_ref &&
-    call.name === "submit_tentative_artifact");
+    call.name === (nativePlanning ? "plot_outline" : "submit_tentative_artifact"));
   if (candidates.length !== 1) return { ok: false };
   const call = candidates[0];
   const record = calls.records.find(record => record.provider_call_ref === call.pcall && record.provider_run_ref === call.prun);
@@ -923,13 +924,34 @@ export function missionWriterMaterial(history, calls, mission, kind, writer, tar
     Boolean(inheritedAcceptance);
   const text = [mission?.statement, ...(mission?.must_advance ?? []).map(item => item.text),
     ...(mission?.must_avoid ?? []).map(item => item.text)];
-  return { ok: targetMatches && acceptedBeforeWriter && operation?.role === "creative_execution" &&
-    operation.capability === expectedCapability && typeof material === "string" &&
-    text.every(value => nonBlank(value) && material.includes(value)),
+  const nativeSourceRecord = nativePlanning && calls.records.find(item =>
+    item.provider_call_ref === accepted?.pcall && item.provider_run_ref === accepted?.prun);
+  const materialMatches = nativePlanning
+    ? nativePlanningWriterMatches(history, record, nativeSourceRecord, content, material, mission)
+    : operation?.role === "creative_execution" && operation.capability === expectedCapability &&
+      typeof material === "string" && text.every(value => nonBlank(value) && material.includes(value));
+  return { ok: targetMatches && acceptedBeforeWriter && materialMatches,
     target_matches: targetMatches, accepted_before_writer: acceptedBeforeWriter,
     provider_call_ref: call.pcall, provider_run_ref: call.prun,
     material_field: kind === "planning" ? "planning_mission" : "execution_brief" };
 }
+function nativePlanningWriterMatches(history, record, sourceRecord, scope, material, mission) {
+  const facts = requestFactsFromRecord(record), source = requestFactsFromRecord(sourceRecord);
+  const run = history.transcript?.run;
+  const sameRun = (value) => value?.run_id === history.record.id &&
+    value.work_id === history.record.work_id && value.session_id === history.record.session_id &&
+    value.profile_ref === "judgment_loop_v1" && value.parent_turn_ref === history.record.parent_turn_ref &&
+    isDeepStrictEqual(value.goal, run?.goal);
+  return facts.ok && source.ok && sameRun(facts.run) && sameRun(source.run) &&
+    facts.system != null && isDeepStrictEqual(facts.system, source.system) &&
+    scope?.goal?.version === run?.goal?.version && scope.goal.source_input_ref === run?.goal?.source_ref &&
+    scope.operation?.runtime?.authority_scope?.production_write === false &&
+    facts.tools.filter(tool => (tool.name ?? tool.function?.name) === "plot_outline").length === 1 &&
+    material?.degraded === false &&
+    ["mission_id", "provider_call_ref", "statement", "confidence", "must_advance", "must_avoid"]
+      .every(key => mission != null && Object.hasOwn(mission, key) && isDeepStrictEqual(material?.[key], mission[key]));
+}
+
 // 真实 native 批次的 IO 适配；独立维护证明与原始 HTTP 对账由共享 owner 完成。
 export function chapterSummaryRepairForBatch(dir, config, histories, evidence, snapshots,
   { workId, targetChapterId, checkpoints = null }) {
@@ -1063,6 +1085,14 @@ export function verifyMissionBatch(dir) {
     author_visible_no_internal_tokens: scan.ok,
     production_source_unchanged: fingerprintUnchanged(dir),
   };
+  // WR02's frozen author message explicitly asks for the three chapters after the
+  // existing three. Count/sequence is a scenario assertion, not a product routing rule.
+  if (config.scenario_id === "wr02-planning-mission-before-outline") {
+    const items = artifacts[0].payload?.items ?? [];
+    checks.outline_exactly_next_three = items.length === 3 && items.every((item, index) =>
+      typeof item.title === "string" && new RegExp(`^第0?${index + 4}章[：:]`).test(item.title) &&
+      item.chapter_ref == null && nonBlank(item.body));
+  }
   const report = { ok: Object.values(checks).every(value => value === true), scenario_id: config.scenario_id,
     checks, source, canon, maintenance, read_only: readOnly, exchange, writer_material: material, views, scan,
     semantic_review: "pending_independent_review_of_raw_narrative_and_captured_page",

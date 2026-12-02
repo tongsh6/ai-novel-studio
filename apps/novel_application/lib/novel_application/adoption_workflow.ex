@@ -12,6 +12,7 @@ defmodule NovelApplication.AdoptionWorkflow do
   alias NovelApplication.ChapterRevisionScope
   alias NovelApplication.ChapterStructureMaintenance
   alias NovelApplication.TraceSummaryRef
+  alias NovelCommon.Contracts.CreativeItemAttributes
   alias NovelCommon.Contracts.ToolOutputContract
   alias NovelDomain.AdoptionDecision
   alias NovelDomain.BehaviorState
@@ -2676,7 +2677,7 @@ defmodule NovelApplication.AdoptionWorkflow do
         {:error, _reason} -> ""
       end
     else
-      Enum.map_join(items, "\n", &item_content/1)
+      CreativeItemAttributes.render_content(items)
     end
   end
 
@@ -2754,20 +2755,6 @@ defmodule NovelApplication.AdoptionWorkflow do
 
     put_artifact_field(artifact, :payload, edited_payload)
   end
-
-  defp item_content(item) when is_map(item) do
-    title = Map.get(item, :title) || Map.get(item, "title")
-
-    body =
-      Map.get(item, :body) || Map.get(item, "body") || Map.get(item, :content) ||
-        Map.get(item, "content")
-
-    [title, body]
-    |> Enum.reject(&(is_nil(&1) or &1 == ""))
-    |> Enum.join(": ")
-  end
-
-  defp item_content(other), do: to_string(other)
 
   defp normalized_base_revision(nil), do: 1
   defp normalized_base_revision(value) when is_integer(value) and value > 0, do: value

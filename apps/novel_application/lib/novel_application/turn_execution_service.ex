@@ -318,6 +318,33 @@ defmodule NovelApplication.TurnExecutionService do
     end
   end
 
+  defp qualify_native_candidate(
+         %{native_candidate: %{task: %AuthoringTask{kind: :outline}}} = input,
+         frame,
+         _action,
+         _identity,
+         missing
+       ) do
+    if ChapterMissionStep.native_planning_current?(
+         input.agent_run,
+         input[:mission_input_spec],
+         input[:planning_mission],
+         input[:volume_scope],
+         input.native_candidate.actual_request,
+         frame.turn_id
+       ) do
+      {input, missing}
+    else
+      {input,
+       MissingPolicyResult.mission_missing(
+         :stale,
+         NovelDomain.ChapterMission.ref(
+           NovelDomain.ChapterMission.from_map(input[:planning_mission])
+         )
+       )}
+    end
+  end
+
   defp qualify_native_candidate(input, frame, action, identity, missing) do
     cond do
       not prose_writing_action?(action) ->
@@ -1188,6 +1215,25 @@ defmodule NovelApplication.TurnExecutionService do
          true <- task.author_words == author_words(input[:author_input]),
          true <- task.scope.refs == ["work:" <> frame.workspace_id],
          {:ok, :character_evolution_seed} <-
+           ToolOutputContract.normalize_artifact_type(
+             Map.get(task.output_contract, :artifact_type)
+           ) do
+      NovelCommon.AuthoringSemantics.validate(task)
+    else
+      _ -> {:error, {:authoring_task_invalid, :native_candidate_binding_conflict}}
+    end
+  end
+
+  defp creative_authoring_task(%{
+         input: %{native_candidate: %{task: %AuthoringTask{kind: :outline} = task}} = input,
+         action: action,
+         frame: frame
+       }) do
+    with "plot_outline" <- capability_name(action),
+         :create_candidate <- task.operation_effect,
+         true <- task.author_words == author_words(input[:author_input]),
+         true <- task.scope.refs == ["work:" <> frame.workspace_id],
+         {:ok, :outline_draft} <-
            ToolOutputContract.normalize_artifact_type(
              Map.get(task.output_contract, :artifact_type)
            ) do
@@ -3055,7 +3101,16 @@ defmodule NovelApplication.TurnExecutionService do
     reader = input[:chapter_index_reader] || NovelApplication.persistence_chapter_index_reader()
     chapters = outline_chapter_index(reader, input.frame.workspace_id)
 
-    [validate_result: &PlotOutlineChapterRef.validate_result(&1, chapters)]
+    next_volume =
+      case {input[:native_candidate], input[:volume_scope]} do
+        {%{}, %{} = scope} ->
+          {scope, NovelApplication.ReadingProjectionService.toc(input.frame.workspace_id)}
+
+        _ ->
+          nil
+      end
+
+    [validate_result: &PlotOutlineChapterRef.validate_result(&1, chapters, next_volume)]
   end
 
   defp authoring_execution_options(_request, _input), do: []

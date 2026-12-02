@@ -350,6 +350,14 @@ defmodule NovelApplication.JudgmentProtocol do
     end
   end
 
+  defp profile_tool_available?("plot_outline", input),
+    do: creation_available?("plot_outline", input)
+
+  defp profile_tool_available?("planning_mission", input) do
+    match?(%{mission: nil}, get_in(input, [:options, :planning_draft])) and
+      "plot_outline" in Keyword.get(input.options, :capabilities, [])
+  end
+
   defp profile_tool_available?(name, input)
        when name in ~w(world_building character_design character_evolution prose_writing),
        do: creation_available?(name, input)
@@ -364,6 +372,8 @@ defmodule NovelApplication.JudgmentProtocol do
     run = Keyword.get(options, :plan_run) || %{}
 
     chapter_draft_tool_available?(name, input) and
+      (name != "plot_outline" or
+         match?(%{mission: %NovelDomain.ChapterMission{}}, Keyword.get(options, :planning_draft))) and
       name in Keyword.get(options, :capabilities, []) and
       name in NovelDomain.AgentRun.allowed_tools(run) and
       (NovelApplication.AgentRunBudget.remaining_tool_calls(run) || 0) > 0
@@ -604,6 +614,13 @@ defmodule NovelApplication.JudgmentProtocol do
     do:
       "使命推导未通过校验（#{inspect(reason)}）。仅用真实 mission_inputs 的依据，重新提交 chapter_mission；作者说明只放在 author_reasoning，content 保持为空。"
 
+  defp correction_content({:planning_mission_invalid, reason}),
+    do:
+      "规划使命未通过校验（#{inspect(reason)}）。只引用当前 mission_inputs 的真实依据，使用 planning_mission 的 author_reasoning，不另写 content。"
+
+  defp correction_content(:planning_prepared),
+    do: "当前规划材料已准备。使用本轮开放的 planning_mission 或 plot_outline，不重复请求执行准备。"
+
   defp correction_content(:author_draft_target_mismatch),
     do: "作者已明确选章。保持该章节目标，不得另选章节；如需改目标请询问作者。"
 
@@ -784,7 +801,8 @@ defmodule NovelApplication.JudgmentProtocol do
        when family in [
               :author_content_registration_invalid,
               :pending_artifact_invalid,
-              :chapter_mission_invalid
+              :chapter_mission_invalid,
+              :planning_mission_invalid
             ],
        do: reason
 
@@ -856,14 +874,15 @@ defmodule NovelApplication.JudgmentProtocol do
 
   defp validated_transcript(
          transcript,
-         %{action: "derive_chapter_mission"} = judgment,
+         %{action: action} = judgment,
          receipt_context
-       ) do
+       )
+       when action in ~w(derive_chapter_mission derive_planning_mission) do
     AuthoringTranscript.append_validation(
       transcript,
       judgment.tool_call_id,
       "passed",
-      "chapter_mission_validated",
+      "#{String.replace_prefix(action, "derive_", "")}_validated",
       %{
         mission_ref: NovelDomain.ChapterMission.ref(judgment.mission),
         mission_basis: judgment.mission_basis,
@@ -1107,6 +1126,10 @@ defmodule NovelApplication.JudgmentProtocol do
         ChapterMissionStep.scope_fields(Keyword.get(options, :chapter_draft))
       )
     )
+    |> update_in(
+      [:operation],
+      &Map.merge(&1, ChapterMissionStep.scope_fields(Keyword.get(options, :planning_draft)))
+    )
     |> put_quality_action_scope(
       Keyword.get(options, :quality_action_ref),
       Keyword.get(options, :quality_revision)
@@ -1136,6 +1159,7 @@ defmodule NovelApplication.JudgmentProtocol do
     #{JudgmentToolContract.legal_combination_guidance()}
     读取请求使用 judgment_decision.explore + explore_request{tool,query}，不能直接调用探索目录里的 native tool。
     作者明确选章写作时，operation 中的使命材料与正文目标同属真实选章。若已有 chapter_mission，直接使用该使命；否则使用本轮开放的 chapter_mission 工具依据真实 mission_inputs 推导，等待校验后再写。正文须通过实际 chapter_read 确认目标及已有正文，不得更换作者所选章节。
+    需要大纲规划时先用 judgment_decision.execute(plot_outline) 选择规划材料准备，不表示已生成大纲，不切换角色。准备后若开放 planning_mission，依据真实 mission_inputs 推导；若 Scope 已提供 planning_mission，按该使命和作者目标直接调用开放的 plot_outline，严格遵守 volume_scope（如有），只生成要求的卷/章层级和数量。未读对象不得猜 ref。可继续求证或询问，不重复准备。
     普通待采纳正文修订直接使用本轮开放的 revise_pending_artifact 工具；若当前 Scope 的 quality_revision 提供已受理质量动作、完整基线与授权区间，直接消费其材料引用和段 ID（不是额外读页），严格保持未授权字节，不另选对象或发现。一次作者质量动作只交付一个独立候选；复核反馈不授予再次修订。其他内容修订遵循 judgment_decision 工具契约。完整计划由 agent_plan_draft 的独立参数契约承载。
     #{JudgmentToolContract.question_response_guidance()}
     工具调用必须使用原生 tool_calls；不得把“<tool_call>/<function=...>”这类伪工具文本写进 content，
@@ -1162,11 +1186,11 @@ defmodule NovelApplication.JudgmentProtocol do
       "world_building" ->
         decode_world_creation(result, call, input, request)
 
-      name when name in ~w(character_design character_evolution) ->
-        decode_character_creation(result, call, input, request)
+      name when name in ~w(character_design character_evolution plot_outline) ->
+        decode_work_creation(result, call, input, request)
 
-      "chapter_mission" ->
-        decode_chapter_mission(result, call, input, request)
+      name when name in ~w(chapter_mission planning_mission) ->
+        decode_mission(result, call, input, request, name)
 
       "prose_writing" ->
         decode_prose_creation(result, call, input, request)
@@ -1319,7 +1343,7 @@ defmodule NovelApplication.JudgmentProtocol do
     end
   end
 
-  defp decode_character_creation(result, call, input, request) do
+  defp decode_work_creation(result, call, input, request) do
     run = get_in(input, [:options, :plan_run])
 
     capability = field(call, :name)
@@ -1337,26 +1361,43 @@ defmodule NovelApplication.JudgmentProtocol do
              source_refs: [input.source_input_ref],
              native_request: request
            }) do
-      accept_creation(result, call, input, request, task, %{capability: capability})
+      result
+      |> accept_creation(call, input, request, task, %{capability: capability})
+      |> attach_planning_candidate(capability, get_in(input, [:options, :planning_draft]))
     else
       false -> {:error, :capability_not_available}
       error -> error
     end
   end
 
-  defp decode_chapter_mission(result, call, input, request) do
+  defp attach_planning_candidate({:ok, judgment}, "plot_outline", draft) do
+    {:ok,
+     update_in(
+       judgment.native_candidate,
+       &Map.merge(&1, %{
+         planning_mission: NovelDomain.ChapterMission.to_map(draft.mission),
+         volume_scope: draft.volume_scope
+       })
+     )}
+  end
+
+  defp attach_planning_candidate(result, _capability, _draft), do: result
+
+  defp decode_mission(result, call, input, request, name) do
+    {key, spec_key, kind, prepare, error_key} = mission_contract(name)
     run = get_in(input, [:options, :plan_run])
-    spec = get_in(input, [:options, :chapter_draft_spec])
+    spec = get_in(input, [:options, spec_key])
 
     with :ok <- validate_native_arguments(result),
-         %{mission: nil, inputs: inputs} = draft <- get_in(input, [:options, :chapter_draft]),
-         true <- Enum.any?(request.tools, &(&1.name == "chapter_mission")),
-         {:ok, %{mission: nil, inputs: ^inputs}} <-
-           ChapterMissionStep.prepare_draft(run, spec, nil, request, input.source_input_ref),
-         {:ok, mission, meta} <- accept_chapter_mission(result, request) do
+         %{mission: nil, inputs: inputs} = draft <- get_in(input, [:options, key]),
+         true <- Enum.any?(request.tools, &(&1.name == name)),
+         {:ok, %{mission: nil, inputs: ^inputs} = fresh} <-
+           prepare.(run, spec, nil, request, input.source_input_ref),
+         true <- Map.get(fresh, :volume_scope) == Map.get(draft, :volume_scope),
+         {:ok, mission, meta} <- accept_mission(result, request, kind, error_key) do
       judgment =
         normalized(
-          "derive_chapter_mission",
+          "derive_" <> name,
           %{},
           call,
           result,
@@ -1365,10 +1406,10 @@ defmodule NovelApplication.JudgmentProtocol do
           input
         )
         |> Map.merge(%{
+          key => draft,
           mission: mission,
           mission_meta: meta,
-          mission_basis: NovelApplication.ChapterMissionQualification.basis(request),
-          chapter_draft: draft
+          mission_basis: NovelApplication.ChapterMissionQualification.basis(request)
         })
 
       {:ok, judgment}
@@ -1378,10 +1419,20 @@ defmodule NovelApplication.JudgmentProtocol do
     end
   end
 
-  defp accept_chapter_mission(result, request) do
-    case NovelApplication.ChapterMissionService.accept_native(result, request) do
+  defp mission_contract("chapter_mission"),
+    do:
+      {:chapter_draft, :chapter_draft_spec, :prose, &ChapterMissionStep.prepare_draft/5,
+       :chapter_mission_invalid}
+
+  defp mission_contract("planning_mission"),
+    do:
+      {:planning_draft, :planning_draft_spec, :planning, &ChapterMissionStep.prepare_planning/5,
+       :planning_mission_invalid}
+
+  defp accept_mission(result, request, kind, error_key) do
+    case NovelApplication.ChapterMissionService.accept_native(result, request, kind) do
       {:ok, _, _} = accepted -> accepted
-      {:error, reason} -> {:error, {:chapter_mission_invalid, reason}}
+      {:error, reason} -> {:error, {error_key, reason}}
     end
   end
 
@@ -1620,6 +1671,12 @@ defmodule NovelApplication.JudgmentProtocol do
     if capability in Keyword.get(options, :capabilities, []),
       do: {:error, :direct_candidate_required},
       else: {:error, :capability_not_available}
+  end
+
+  defp validate_execute_capability("plot_outline" = capability, args, options) do
+    if Keyword.get(options, :planning_draft),
+      do: {:error, :planning_prepared},
+      else: validate_execute_available(capability, args, options)
   end
 
   defp validate_execute_capability("revise_pending_artifact" = capability, args, options) do

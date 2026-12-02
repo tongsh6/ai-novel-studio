@@ -1,5 +1,5 @@
 id: wr02-planning-mission-before-outline
-title: 大纲起草前由模型推导本轮规划使命并进入规划 prompt
+title: 同一主 Agent 原生推导规划使命并交付后续三章大纲
 tier: nightly
 surface: tauri
 entrypoint: scripts/quality_accept.sh wr02-planning-mission-before-outline --surface tauri
@@ -18,6 +18,8 @@ invariants:
   - planning-mission-enters-outline-input-before-writer-call
   - rejected-mission-narrative-is-not-published-or-persisted
   - other-design-fields-and-author-mission-versions-are-protected
+  - native-outline-consumes-same-main-agent-system-and-goal
+  - outline-contains-only-chapters-four-through-six
 
 setup:
   seed: scripts/seed_wr01_chapter_mission.exs
@@ -47,12 +49,13 @@ assertions:
     - rejected fixture narrative never appears in observed live AX
     - outline candidate entry and its save action are visible and remain pending
   network:
-    - one author send binds the native mission call, validation, mission_derived event and Writer to the same run
+    - one author send binds the native mission call, validation, mission_derived event and native plot_outline call to the same main Agent run, System and goal version
     - mission_derived preserves the full author_reasoning bytes and complete ProviderOutput source, hash and byte range
     - Why and restore add no provider calls or new author requests
   data:
     - the actual mission request targets the frozen work in planning mode and its retained basis labels come from supplied materials
-    - the later Writer request operation.planning_mission contains the accepted mission statement and retained items
+    - the actual native plot_outline request operation.planning_mission contains the accepted structured mission statement, identity, provider source and retained basis items
+    - exactly chapters four through six are delivered, with no existing chapter ref, as requested by the frozen author message
     - only the proven model TENTATIVE work planning mission may change, while other design fields, author versions and production tables stay protected
     - invalid mission attempts have no accepted mission event or mission persistence; bounded failure does not imply zero Writer candidates
 

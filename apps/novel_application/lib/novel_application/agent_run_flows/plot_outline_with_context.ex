@@ -22,7 +22,6 @@ defmodule NovelApplication.AgentRunFlows.PlotOutlineWithContext do
   alias NovelDomain.AgentObservation
   alias NovelDomain.AgentStep
   alias NovelDomain.ChapterMission
-  alias NovelDomain.ChapterMissionInputs
   alias NovelDomain.DialogueContext
   alias NovelDomain.DialogueFrame
 
@@ -334,7 +333,7 @@ defmodule NovelApplication.AgentRunFlows.PlotOutlineWithContext do
       {:ok, mission, meta} ->
         write = ChapterMissionStep.tentative_planning_mission_write(spec, run, mission)
 
-        planning_mission_success(
+        ChapterMissionStep.mission_success(
           run,
           sequence,
           turn_id,
@@ -347,7 +346,7 @@ defmodule NovelApplication.AgentRunFlows.PlotOutlineWithContext do
         |> AuthoringSession.inherit_result(meta)
 
       {:error, reason, meta} ->
-        planning_mission_failure(run, sequence, turn_id, inputs, reason, meta)
+        ChapterMissionStep.mission_failure(run, sequence, turn_id, inputs, reason, meta)
         |> AuthoringSession.inherit_result(meta)
     end
   end
@@ -394,113 +393,6 @@ defmodule NovelApplication.AgentRunFlows.PlotOutlineWithContext do
        observations: [observation],
        stage_state: %{planning_mission: ChapterMission.to_map(mission)},
        provider_call_count: 0,
-       progress_signature: "#{run.run_id}:planning_mission:#{turn_id}"
-     }}
-  end
-
-  defp planning_mission_success(
-         run,
-         sequence,
-         turn_id,
-         inputs,
-         mission,
-         meta,
-         snapshot,
-         write
-       ) do
-    mission_ref = ChapterMission.ref(mission) || "mission:#{turn_id}"
-
-    counts = %{
-      must_advance_count: length(mission.must_advance),
-      must_avoid_count: length(mission.must_avoid),
-      dropped_unbound_count: length(mission.dropped),
-      basis_refs: ChapterMission.basis_refs(mission),
-      input_ref_count: MapSet.size(ChapterMissionInputs.refs(inputs))
-    }
-
-    log_attrs =
-      Map.merge(counts, %{
-        turn_id: turn_id,
-        run_id: run.run_id,
-        mission_ref: mission_ref,
-        source: "model",
-        provider_call_ref: meta.provider_call_ref,
-        provider_call_count: meta.provider_call_count,
-        narrative_bound: true
-      })
-
-    emit_stage(
-      snapshot,
-      :mission_derived,
-      meta.narrative,
-      ["mission_derived"],
-      [mission_ref],
-      Map.merge(counts, %{
-        stage: :mission_derived,
-        mission_ref: mission_ref,
-        author_narrative: meta.narrative,
-        author_narrative_source: meta.narrative_source
-      })
-    )
-
-    {:ok, observation} =
-      AgentObservation.new(%{
-        observation_id: planning_mission_observation_id(run, sequence),
-        run_ref: run.run_id,
-        step_ref: current_step_ref(run, sequence),
-        observation_type: :custom,
-        source_ref: mission_ref,
-        summary:
-          "已完成规划前推理：必须安排 #{counts.must_advance_count} 条、不得 #{counts.must_avoid_count} 条，" <>
-            "依据 #{length(counts.basis_refs)} 条，越界丢弃 #{counts.dropped_unbound_count} 条。",
-        structured_payload: Map.put(counts, :stage, :mission_derived),
-        evidence_refs: [mission_ref, "mission:#{turn_id}"],
-        confidence: 1.0
-      })
-
-    {:ok,
-     %{
-       step: planning_mission_step(run, sequence, "规划前推理：推导本轮规划使命"),
-       observations: [observation],
-       stage_state: %{planning_mission: ChapterMission.to_map(mission)},
-       mission_write: Map.put(write, :log_attrs, log_attrs),
-       provider_call_count: meta.provider_call_count,
-       progress_signature: "#{run.run_id}:planning_mission:#{turn_id}"
-     }}
-  end
-
-  defp planning_mission_failure(run, sequence, turn_id, inputs, reason, meta) do
-    reason_text = reason |> inspect() |> String.slice(0, 200)
-
-    LogEmit.emit(:planning_mission, :derived, :error, %{
-      turn_id: turn_id,
-      run_id: run.run_id,
-      reason: reason_text,
-      input_ref_count: MapSet.size(ChapterMissionInputs.refs(inputs)),
-      provider_call_count: Map.get(meta, :provider_call_count, 0)
-    })
-
-    {:ok, observation} =
-      AgentObservation.new(%{
-        observation_id: planning_mission_observation_id(run, sequence),
-        run_ref: run.run_id,
-        step_ref: current_step_ref(run, sequence),
-        observation_type: :custom,
-        source_ref: "mission:#{turn_id}",
-        summary: "规划前推理未完成，按既有账面摘要继续规划。",
-        structured_payload: %{stage: :mission_degraded, reason: reason_text},
-        evidence_refs: ["mission:#{turn_id}"],
-        confidence: 1.0
-      })
-
-    {:ok,
-     %{
-       step: planning_mission_step(run, sequence, "规划前推理：未完成，降级继续"),
-       observations: [observation],
-       stage_state: %{
-         planning_mission: ChapterMission.to_map(ChapterMission.degraded(reason_text))
-       },
-       provider_call_count: Map.get(meta, :provider_call_count, 0),
        progress_signature: "#{run.run_id}:planning_mission:#{turn_id}"
      }}
   end

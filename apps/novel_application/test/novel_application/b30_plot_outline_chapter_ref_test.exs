@@ -70,6 +70,46 @@ defmodule NovelApplication.B30PlotOutlineChapterRefTest do
              )
   end
 
+  test "明确下一卷授权拒绝旧卷、错章号、已有章和夹带引用" do
+    toc = %{volumes: [%{seq: 1, title: "初卷", chapters: [%{seq: 1, title: "第01章：相逢"}]}]}
+    assert {:ok, scope} = NovelDomain.VolumeScope.from_toc(toc)
+
+    blueprint = %{title: "卷蓝图", body: "新卷｜序号：2｜目标冲突：追踪"}
+    chapter = %{title: "第02章：启程", body: "所属卷：新卷\n情节推进：启程"}
+    good = [blueprint, chapter]
+
+    assert :ok = PlotOutlineChapterRef.validate_next_volume(good, {scope, toc})
+
+    for invalid <- [
+          [%{blueprint | body: "初卷｜序号：2｜目标冲突：追踪"}, chapter],
+          [%{blueprint | body: "新卷｜序号：1｜目标冲突：追踪"}, chapter],
+          [blueprint, %{chapter | title: "第03章：启程"}],
+          [blueprint, %{chapter | body: "所属卷：初卷\n情节推进：启程"}],
+          [blueprint, Map.put(chapter, :chapter_ref, @valid_ref)],
+          [blueprint, %{chapter | body: chapter.body <> "\nchapter_ref: " <> @valid_ref}],
+          [blueprint, chapter, chapter],
+          [blueprint]
+        ] do
+      assert {:error, {:next_volume_scope_mismatch, ^scope}} =
+               PlotOutlineChapterRef.validate_next_volume(invalid, {scope, toc})
+    end
+
+    changed =
+      put_in(toc.volumes, [
+        %{
+          seq: 1,
+          title: "初卷",
+          chapters: [
+            %{seq: 1, title: "第01章：相逢"},
+            %{seq: 2, title: "第02章：另一个章节"}
+          ]
+        }
+      ])
+
+    assert {:error, {:next_volume_scope_mismatch, ^scope}} =
+             PlotOutlineChapterRef.validate_next_volume(good, {scope, changed})
+  end
+
   test "没有已有章引用的新大纲不依赖索引可用性" do
     items = [%{item_id: "new", title: "新章", body: "方向"}]
 

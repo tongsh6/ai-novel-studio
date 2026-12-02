@@ -50,6 +50,23 @@ defmodule NovelAgent.Test.WireToolFacts do
   @spec tool_call?(term()) :: boolean()
   def tool_call?(prompt), do: specs(prompt) != [] and choice(prompt) != "none"
 
+  @doc "Fixture planning phase must be selected by the current operation scope and advertised tool."
+  def planning_tool(prompt) do
+    names = if tool_call?(prompt), do: Enum.map(specs(prompt), & &1.name), else: []
+    operation = NovelTest.TestProviderPrompt.scope_content(prompt)["operation"] || %{}
+
+    cond do
+      "planning_mission" in names and get_in(operation, ["mission_inputs", "mode"]) == "planning" ->
+        "planning_mission"
+
+      "plot_outline" in names and is_map(operation["planning_mission"]) ->
+        "plot_outline"
+
+      true ->
+        nil
+    end
+  end
+
   defp single_tool_name([name]), do: name
   defp single_tool_name(_names), do: nil
 
