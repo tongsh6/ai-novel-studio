@@ -20,6 +20,9 @@ b71_route() {
     b71-authoring-profiles)
       echo "journey=character-design slice=b71-authoring-profiles seed=scripts/seed_p1_chapter_draft_generation.exs quality_revision_retry=0"
       ;;
+    au09-character-evolution-roundtrip)
+      echo "journey=character-evolution slice=au09-character-evolution-roundtrip seed=scripts/seed_au09_character_evolution.exs quality_revision_retry=0"
+      ;;
     b71-authoring-planning)
       echo "journey=planning slice=b71-authoring-planning seed=scripts/seed_p1_chapter_draft_generation.exs quality_revision_retry=0"
       ;;

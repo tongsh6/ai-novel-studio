@@ -78,7 +78,7 @@
 | `seed_au11_quality_diagnosis_message_envelope.exs` / `seed_au14_fact_inventory.exs` / `seed_au15_evidence_seeking.exs` | AU-11 / AU-14 / AU-15 原生验收与测试夹具 seed。 |
 | `seed_e2e_01_readonly_tool_trace.exs` | E2E-01 只读工具 trace 原生验收 seed。 |
 | `seed_p1_chapter_draft_generation.exs` / `seed_p1_prose_revision_candidate.exs` | P1 章节正文草稿生成与修订候选原生验收 seed。 |
-| `seed_b28_whole_chapter_revision.exs` / `seed_b28_scope_authorization.exs` / `seed_b29_character_role_revision.exs` / `seed_b30_chapter_structure.exs` / `seed_b33_authoring_intent.exs` / `seed_b71_authoring_pending.exs` / `seed_ca04_carry_gaps.exs` / `seed_judgment_explore_chapter_full_read.exs` / `seed_wr01_chapter_mission.exs` | 各原生桌面验收场景专属隔离测试库 seed。 |
+| `seed_b28_whole_chapter_revision.exs` / `seed_b28_scope_authorization.exs` / `seed_b29_character_role_revision.exs` / `seed_b30_chapter_structure.exs` / `seed_b33_authoring_intent.exs` / `seed_b71_authoring_pending.exs` / `seed_au09_character_evolution.exs` / `seed_ca04_carry_gaps.exs` / `seed_judgment_explore_chapter_full_read.exs` / `seed_wr01_chapter_mission.exs` | 各原生桌面验收场景专属隔离测试库 seed。 |
 | `seed_request_cost_work.exs` | B87 R01 完整副本的声明准备：通过现役 WorkService/WorkSessionService 为目标作品改可见名并建立新会话；独立 setup 对账由成本采集入口完成，不裁剪源数据。 |
 | `slice_verify_server.exs` | 原生桌面验收后端服务辅助入口；R01 可在同一进程写白名单 runtime facts（`SLICE_VERIFY_RUNTIME_FACTS_PATH`，不改产品/provider 行为）。 |
 | `request_cost_runtime_facts.exs` | B87 R01 白名单 runtime facts 观察模块：只读 Gateway 现有 `provider_metadata/0` 与 `provider_options/0` 及 Application 配置，输出实际 provider/model、脱敏 endpoint、ContextPressure.window、自动维护/摘要策略、pid/mix env；thinking/effort/max_tokens/timeout 在配置层标记为未观察（`settings_observed=false`），请求层事实由 `llm-calls` 的 `request.body` 单独记录，不冒充 raw HTTP/SSE 或模型内部思考；不读密钥、不 dump 全 env。 |

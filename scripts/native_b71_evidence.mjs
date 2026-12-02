@@ -9,6 +9,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+import { scanAuthorVisibleTexts } from "./lib/author_visible/leak_scan.mjs";
+import { CANON_TABLES, compareAuthoringCanonSnapshots } from "./lib/native_ui/authoring_canon_evidence.mjs";
+import { actionAck, actionFrame, actionResult, actionTurnResult, resolvedEntry, selectPendingAction, writerArtifactMatch } from "./lib/native_ui/authoring_pending_evidence.mjs";
+import { requestFactsFromRecord } from "./lib/native_ui/authoring_request_facts.mjs";
 import { assertProgressWaitLedger } from "./native_ui_wait.mjs";
 import { sessionShowCapture } from "./lib/native_ui/native_http_evidence.mjs";
 import { scopeForProviderCall } from "./lib/native_ui/authoring_call_evidence.mjs";
@@ -59,6 +64,7 @@ import {
 import {
   broadcastFrames,
   frameBody,
+  frameOf,
   requestIdentity,
   sentUserMessages,
   transport,
@@ -235,6 +241,93 @@ export function verifyCharacterDesign(dir) {
   });
 }
 
+// AU09/R08 uses the same canonical run/provider and actual author-action evidence.
+export function verifyCharacterEvolution(dir) {
+  const sliceId = "au09-character-evolution-roundtrip";
+  const message = "记录林烬的当前状态：矿区冲突后右臂重伤，只生成一个待采纳角色演化事件。";
+  assert.equal(readConfig(dir).message, message, "evolution author input differs from registered scenario");
+  const run = collectAuthoringRun(dir, {
+    common: { sliceId, minScreenshots: 3, minimumWaits: 9, allowVerificationFailureMarker: true },
+    wire: { minUserMessages: 1, minTurnResults: 1, minProviderStarts: 1 },
+    message, missingInput: "缺少角色演化作者输入", missingAck: "缺少实际 run",
+    missingCompleted: "缺少实际角色演化交付", completedTurn: "last", requireRunMode: "bounded",
+  });
+
+  const pending = run.completed.adoption_state?.pending;
+  assert.equal(pending?.length, 1, "演化只允许一个候选");
+  const artifact = pending[0], items = artifact.payload?.items;
+  assert.equal(items?.length, 1, "演化候选只允许一个事件");
+  const item = items[0];
+  const action = selectPendingAction(run.completed, { artifactId: artifact.artifact_id, actionType: "accept" });
+  const wire = run.evidence.wire;
+  const identity = { topic: frameOf(run.sent)[2], since: run.sent.at, action };
+  const sent = actionFrame(wire, identity);
+  actionAck(wire, sent, { actionStatus: "accepted" });
+  const receipt = frameBody(actionResult(wire, { ...identity, since: sent.at, actionStatus: "accepted" }));
+  const actionTurn = frameBody(actionTurnResult(wire, {
+    topic: identity.topic, since: sent.at, parentTurnRef: run.completed.turn_id,
+  }));
+  const resolved = resolvedEntry(actionTurn, artifact.artifact_id, "ACCEPTED");
+  const persisted = receipt.persistence;
+  const [start, candidate, afterWhy, final] = ["start", "after-source", "after-why", "final"]
+    .map(name => readCheckpoint(dir, name));
+  const canonical = run.history.transcript;
+  const calls = canonical.messages.flatMap(m => m.role === "assistant" && m.provenance === "model"
+    ? m.blocks.filter(b => b.type === "tool_call" && b.name === "character_evolution") : []);
+  const requests = run.calls.records.map(requestFactsFromRecord);
+  const memory = final.evolution_facts.memory_items[0];
+  const receipts = final.evolution_facts.action_receipts;
+  const candidateVisible = authoringVisibleText(dir, "after-source");
+  const whyVisible = authoringVisibleText(dir, "why");
+  const protectedTables = CANON_TABLES.filter(table => !["memory_items", "author_action_receipts"].includes(table));
+
+  const checks = {
+    actual_source_main_agent: run.history.record.profile_ref === "judgment_loop_v1" &&
+      requests.length > 0 && requests.every(f => f.ok && f.run?.run_id === run.runId &&
+        f.run.profile_ref === "judgment_loop_v1" && isDeepStrictEqual(f.system, requests[0].system)),
+    exactly_one_native_evolution_event: calls.length === 1 && calls[0].arguments?.items?.length === 1 &&
+      calls[0].arguments.items[0].memory_subtype === "CURRENT_STATE" &&
+      item.memory_subtype === "CURRENT_STATE" && artifact.artifact_type === "character_evolution_seed" &&
+      artifact.adoption_status === "TENTATIVE" && writerArtifactMatch({ artifact, records: run.calls.records }).ok,
+    actual_requested_event_preserved: item.title.includes("林烬") && item.body.includes("右臂重伤"),
+    no_automatic_adoption: run.completed.truthfulness?.production_write_performed === false &&
+      run.completed.truthfulness?.artifact_adopted === false,
+    ...compareAuthoringCanonSnapshots(start.authoring_canon, candidate.authoring_canon).checks,
+    candidate_and_why_visible: candidateVisible.includes("角色演化记忆草稿") &&
+      candidateVisible.includes(item.title) && candidateVisible.includes(item.body) &&
+      candidateVisible.includes("保存到作品档案") && whyVisible.includes("不会重新调用模型"),
+    author_safe_visible_copy: scanAuthorVisibleTexts([candidateVisible, whyVisible, authoringVisibleText(dir, "final")]).ok,
+    why_and_adoption_provider_free: isDeepStrictEqual(candidate.provider_facts, afterWhy.provider_facts) &&
+      isDeepStrictEqual(candidate.provider_facts, final.provider_facts),
+    why_canon_unchanged: compareAuthoringCanonSnapshots(candidate.authoring_canon, afterWhy.authoring_canon).checks.no_canon_write,
+    exactly_one_memory_after_author_accept: start.evolution_facts.memory_items.length === 0 &&
+      candidate.evolution_facts.memory_items.length === 0 && final.evolution_facts.memory_items.length === 1 &&
+      memory?.work_id === run.workId && memory.type === "CURRENT_STATE" && memory.status === "CONFIRMED" &&
+      memory.source_type === "AUTHOR_CONFIRMED" && memory.content === `${item.title}: ${item.body}` &&
+      memory.source_id === persisted?.mutation_id && persisted?.persisted === true &&
+      persisted.memory_item_id === memory.id && resolved.adopted_state_ref === memory.id,
+    original_character_and_protected_canon_unchanged: start.evolution_facts.characters.length === 1 &&
+      start.evolution_facts.characters[0].name === "林烬" &&
+      isDeepStrictEqual(start.evolution_facts.characters, final.evolution_facts.characters) &&
+      protectedTables.every(table => isDeepStrictEqual(start.authoring_canon.tables[table], final.authoring_canon.tables[table])),
+    explicit_adoption_receipt_bound: receipts.length === start.evolution_facts.action_receipts.length + 1 &&
+      receipts.some(row => row.work_id === run.workId && row.session_id === run.scope.session_id &&
+        row.action_id === action.action_id && row.idempotency_key === action.idempotency_key &&
+        row.source_turn_ref === action.source_turn_ref && row.status === "accepted"),
+    production_sources_unchanged: fingerprintUnchanged(dir),
+    ...run.calls.checks,
+  };
+  return finishVerification(dir, {
+    checks, sliceId, label: "AU09 原生角色演化",
+    successPrefix: "AU09 原生角色演化验收通过",
+    measured: { run_id: run.runId, artifact_id: artifact.artifact_id, memory_type: memory?.type,
+      memory_id: memory?.id, native_call: run.calls.measured },
+    extra: verificationExtra({ checks, common: run.common, turnId: run.completed.turn_id,
+      turnIds: [run.facts.turnId, run.completed.turn_id, actionTurn.turn_id],
+      behavior: { native_call: run.calls.measured } }),
+  });
+}
+
 export function verifyPlanning(dir) {
   const run = collectAuthoringRun(dir, PLANNING_SPEC);
   const protocol = planningProtocolEvidence({
@@ -347,6 +440,7 @@ function verifyFullRead(dir) {
 const JOURNEY_VERIFIERS = Object.freeze({
   continuation: verifyContinuation,
   "character-design": verifyCharacterDesign,
+  "character-evolution": verifyCharacterEvolution,
   planning: verifyPlanning,
   "full-read": verifyFullRead,
   revision: verifyRevisionBatch,

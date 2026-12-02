@@ -482,6 +482,51 @@ export async function driveRestoredPending(harness, restored, { capture }) {
   harness.writeUiComplete("b71-first-consumer");
 }
 
+// AU09/R08: one existing role's state event, through the same real pending/adoption path.
+export async function driveCharacterEvolution(harness, config, { capture }) {
+  const message = config.message;
+  const baselineAuthorCount = countAxAuthorMessages(harness.dumpNodes(), message);
+  const source = await sendMessage(harness, message, "evolution", config);
+  const result = await awaitCompleted(harness, {
+    topic: source.topic, since: source.sent.at, runId: source.runId, turnId: source.turnId,
+    workId: config.target.work_id, sessionId: config.target.session_id,
+  }, "evolution");
+  const turn = frameBody(result);
+  const artifact = pendingArtifact(turn, "evolution");
+  const item = itemOf(artifact, "evolution");
+  assert.equal(artifact.artifact_type, "character_evolution_seed");
+  assert.equal(item.memory_subtype, "CURRENT_STATE");
+  await awaitVisible(harness, ["角色演化记忆草稿", item.title, item.body], "evolution_candidate");
+  harness.capture("after-source");
+  capture("after-source");
+
+  const options = { itemTitle: item.title, itemBody: item.body, artifact, knownArtifacts: [artifact],
+    message, baselineAuthorCount };
+  await openRevisionWhy(harness, options);
+  harness.capture("why");
+  await closeWhy(harness);
+  capture("after-why");
+
+  const action = selectPendingAction(turn, { artifactId: artifact.artifact_id, actionType: "accept" });
+  const labels = actionLabelsFor(artifact, turn);
+  const since = harness.nowIso();
+  await clickScopedAction(harness, { ...options, label: labels.accept, step: "accept_evolution" });
+  const identity = { topic: source.topic, since, action, step: "evolution_accept" };
+  const sent = await awaitActionFrame(harness, identity);
+  await awaitActionAck(harness, sent, "accepted", "evolution_accept_ack");
+  await awaitActionResult(harness, { ...identity, actionStatus: "accepted" }, "evolution_accept_result");
+  await awaitActionTurn(harness, { topic: source.topic, since: sent.at, parentTurnRef: turn.turn_id },
+    "evolution_accept_turn");
+  await awaitVisible(harness, [item.title, item.body], "evolution_accepted");
+  harness.capture("final");
+  capture("final");
+  harness.writeDriverLog("native-b71-driver-log.json", {
+    slice_id: config.slice_id, provider: harness.provider, run_id: source.runId,
+    parent_turn_id: source.turnId, turn_id: turn.turn_id, artifact_id: artifact.artifact_id,
+  });
+  harness.writeUiComplete(config.slice_id);
+}
+
 export async function drivePending(harness, config, { capture }) {
   const sourceText = config.message;
   const revisionText = config.revision_message;

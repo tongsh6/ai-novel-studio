@@ -176,6 +176,7 @@ Implemented external UI driver slice ids:
   b71-first-consumer
   b71-authoring-transcript
   b71-authoring-profiles
+  au09-character-evolution-roundtrip
   b71-authoring-planning
   b71-authoring-revision
   b71-authoring-pending

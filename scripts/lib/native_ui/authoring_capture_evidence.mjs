@@ -13,6 +13,7 @@ import {
   all,
   productionFingerprint,
   productionTableCounts,
+  readProviderReadOnlySnapshot,
   read,
   seedFields,
   sha256,
@@ -56,6 +57,7 @@ const SLICE_JOURNEYS = Object.freeze({
   "b71-first-consumer": "full-read",
   "b71-authoring-transcript": "continuation",
   "b71-authoring-profiles": "character-design",
+  "au09-character-evolution-roundtrip": "character-evolution",
   "b71-authoring-planning": "planning",
   "b71-authoring-revision": "revision",
   "b71-authoring-pending": "pending",
@@ -66,6 +68,7 @@ const JOURNEY_MESSAGES = Object.freeze({
   revision: MESSAGE,
   continuation: CONTINUATION_MESSAGE,
   "character-design": CHARACTER_MESSAGE,
+  "character-evolution": "记录林烬的当前状态：矿区冲突后右臂重伤，只生成一个待采纳角色演化事件。",
   planning: PLANNING_MESSAGE,
 });
 
@@ -702,7 +705,7 @@ export function prepare(dir) {
   // B82 的场景目标只取封存的作者可见目标，不依赖种子日志或数据库。
   const target = visibleTarget
     ? null
-    : targetFor(dir, { includeSession: pending || live || confirmation || autoMaintenance || answerMode });
+    : targetFor(dir, { includeSession: pending || live || confirmation || autoMaintenance || answerMode || ready.journey === "character-evolution" });
   const nonce = pending ? preregistration?.nonce ?? randomBytes(8).toString("hex") : null;
   // 作者行为覆盖：输入必须是 B70 冻结 case 的 expression 原文（禁止现场造输入）。
   const behaviorSteps = behavior ? preregistration?.steps : null;
@@ -772,7 +775,7 @@ export function prepare(dir) {
 }
 
 function planningSnapshotData(dir,
-  { includeChapterFacts = true, includeWorkFacts = false, includeMaintenance = false } = {}) {
+  { includeChapterFacts = true, includeWorkFacts = false, includeMaintenance = false, includeEvolution = false } = {}) {
   return withDb(dir, db => {
     db.exec("BEGIN");
     try {
@@ -782,6 +785,14 @@ function planningSnapshotData(dir,
       const authoring_canon = buildAuthoringCanonSnapshot({
         tables, referenceLogs: referenceLogRows(db), at, includeChapterFacts, includeWorkFacts,
       });
+      if (includeEvolution) return {
+        authoring_canon,
+        evolution_facts: {
+          characters: tables.characters,
+          memory_items: tables.memory_items,
+          action_receipts: tables.author_action_receipts,
+        },
+      };
       if (!includeMaintenance) return { authoring_canon };
       const chapters = scopeRowValues("chapters", tables.chapters).map(row => ({
         chapter_id: row.id, work_id: row.work_id, seq: row.seq, title: row.title, status: row.status,
@@ -871,6 +882,18 @@ function assertRevisionCheckpointOrder(dir, checkpoint) {
 export function capture(dir, checkpoint, { sessionCapture = null, sessionCaptureWindow = null } = {}) {
   const config = readConfig(dir);
   const journey = config.journey;
+  if (journey === "character-evolution") {
+    const checkpoints = ["start", "after-source", "after-why", "final"];
+    const index = checkpoints.indexOf(checkpoint);
+    assert(index >= 0, "unknown evolution checkpoint");
+    if (index > 0) assert(fs.existsSync(path.join(dir, `b71-${checkpoints[index - 1]}.json`)),
+      "evolution checkpoint order is incomplete");
+    return write(dir, `b71-${checkpoint}.json`, {
+      checkpoint,
+      ...planningSnapshotData(dir, { includeEvolution: true }),
+      provider_facts: readProviderReadOnlySnapshot(dir),
+    });
+  }
   const mission = journey === "mission";
   const planning = journey === "planning";
   const revision = journey === "revision";

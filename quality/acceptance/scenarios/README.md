@@ -22,6 +22,7 @@
 | `b71-first-consumer.yml` | `nightly` | `scripts/native_b71_drive.mjs` | B71：AgentRun 原生多轮创作请求与观察回流 |
 | `b71-authoring-transcript.yml` | `nightly` | `scripts/native_b71_drive.mjs` | B71 CP4a：续行、原生创作与质量复核共享 canonical transcript |
 | `b71-authoring-profiles.yml` | `nightly` | `scripts/native_b71_drive.mjs` | B71 CP4b：角色设计与前序判断共享 canonical transcript |
+| `au09-character-evolution-roundtrip.yml` | `nightly` | `scripts/native_b71_drive.mjs` | AU09/R08：主 Agent 单事件、采纳前零 canon 写入与角色记忆物化 |
 | `b71-authoring-planning.yml` | `nightly` | `scripts/native_b71_drive.mjs` | B71 CP4b：独立计划与重规划进入双创作候选的同一原生会话 |
 | `b71-authoring-revision.yml` | `nightly` | `scripts/native_b71_drive.mjs` | B71：质量发现卡片触发局部修订的真实原生验收 |
 | `b71-authoring-pending.yml` | `nightly` | `scripts/native_b71_drive.mjs` | B71 CP4b：对话候选修订→作者采纳/放弃→恢复→新请求 |

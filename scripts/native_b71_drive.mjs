@@ -18,7 +18,7 @@ import {
   isSourceGenerationMessage,
   revisionActionFrame,
 } from "./lib/native_ui/authoring_revision_evidence.mjs";
-import { drivePending, driveRestoredPending } from "./lib/native_ui/authoring_pending_driver.mjs";
+import { driveCharacterEvolution, drivePending, driveRestoredPending } from "./lib/native_ui/authoring_pending_driver.mjs";
 import { restoredPendingInput, captureRestoredPending } from "./lib/native_ui/authoring_pending_run_evidence.mjs";
 import { wireTerminal } from "./lib/native_ui/live_run_wait.mjs";
 
@@ -56,6 +56,10 @@ async function run() {
   // SSE 发送写作正文；独立 journey 在 run 生成过程中从真实窗口 AX 采样
   // 「正文生成中」预览，再等待真实 turn_result（不读产品内部状态）。
   if (harness.provider === "streaming_slice_verify") return await driveStreamPreview(config);
+
+  if (config.journey === "character-evolution") return driveCharacterEvolution(harness, config, {
+    capture: checkpoint => runEvidenceMode(evidence, "capture", dir, [checkpoint]),
+  });
 
   const journey = { continuation: driveContinuation, "character-design": driveCharacterDesign, planning: drivePlanning, revision: driveRevision, pending: drivePendingJourney }[config.journey];
   if (journey) return await journey(config);
