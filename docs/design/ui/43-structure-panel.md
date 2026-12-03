@@ -248,7 +248,7 @@ work 级 payload 无 ref）。改写为就地三 textarea 编辑，语义与 §5
 - **准备而非发送**：点击只在现有主输入区准备可编辑文字和服务端给出的 `volume_scope`。显示下一卷号及开篇章号，已有草稿不被覆盖；作者可以取消卷目标并保留文字。准备不触发 AgentRun 或模型调用。
 - **明确授权**：作者发送时，原话和范围通过同一 `user_message`、Outbox 与接收记录进入主 Agent；服务端按当前作品、会话及 TOC 重验，不从关键词/模型计划推导新的授权。范围变化时诚实提示重新准备，不自动更换目标。
 - **交付与采纳**：仅产下一卷卷蓝图和该卷开篇章计划，候选仍经既有对话区/采纳管道确认；不新增卡型、执行状态机或独立卷管理入口。取消旧直发 Channel 事件及其专属 loading/错误状态。文案仍集中 `STRUCTURE_PANEL.planNextVolume` 与 `WORKBENCH`；输入行为由当前 composer 负责。
-- 原型：沿用 `43§5-structure-panel-expanded (ATnmR)` 与主工作台 `41§3 (ZOwOi)` 的既有输入区域；U3-B4 的卷目标文案及实际可见状态需通过 Pencil 编辑能力核对更新，不以实现通过代签原型差额。
+- 原型：`43§5-structure-panel-expanded (ATnmR)` 展示真实大纲与下一卷准备入口，`41§6.3-next-volume-prepared (HagPb)` 展示准备后的统一输入区；`43§5-9-threads-panel (uyZGw)` 展示修订回执的准备入口，`41§6.3-finding-revision-prepared (d2MFrG)` 与 `41§6.3-protected-draft (qis9H)` 展示准备及草稿保护。2026-12-03 Pencil 已编辑保存并导出对应 PNG，参见 UI41 §6.5 与 screen-to-doc-map；实际运行效果仍由原生验收证明。
 
 ### 5.0.8 记忆治理收口（2026-11-30，移除独立记忆页）
 

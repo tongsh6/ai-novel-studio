@@ -10,9 +10,13 @@
 
 | 文件 | Screen frame | 用途 |
 | --- | --- | --- |
-| `png/ZOwOi.png` | `41§3-main-workbench` | 主工作台默认态，结构入口为折叠窄栏 |
+| `png/ZOwOi.png` | `41§3-main-workbench` | 默认工作台及未选恢复/单步按钮（2026-12-03 更新） |
+| `png/HagPb.png` | `41§6.3-next-volume-prepared` | 下一卷目标准备与两项执行选择选中态 |
+| `png/d2MFrG.png` | `41§6.3-finding-revision-prepared` | 审读裁决来源与修订输入准备 |
+| `png/qis9H.png` | `41§6.3-protected-draft` | 保护已有作者草稿及原输入方式 |
 | `png/PZAVY.png` | `42§4-adoption-card-states` | 待采纳产物与采纳动作 |
-| `png/ATnmR.png` | `43§5-structure-panel-expanded` | 结构面板展开态 |
+| `png/ATnmR.png` | `43§5-structure-panel-expanded` | 展开态与下一卷准备入口（2026-12-03 更新） |
+| `png/uyZGw.png` | `43§5-9-threads-panel` | 脉络审读与修订回执 |
 | `png/hEGz0.png` | `44§3-reading-mode-stale` | 阅读模式与过期投影提示 |
 | `png/6NI2I.png` | `45§2-work-seed-guided-flow` | 立项引导流 |
 | `png/sEYft.png` | `45§3-new-volume-chapter-flow` | 新卷 / 新章规划流 |
@@ -25,7 +29,7 @@
 
 ## 待导出（2026-11-03）
 
-`46§9.9-transcript-compaction-inline`（fjkkm）、`46§9.9-transcript-compaction-expanded`（AYpEe）与改后的 `46§9-agentic-loop-reasoning-flow`（DM8gx）已在 `.pen` 中落地为 Draft；本机无 Pencil 导出链路，PNG 待导出。详见 [png/README.md](png/README.md)。
+`46§9.9-transcript-compaction-inline`（fjkkm）、`46§9.9-transcript-compaction-expanded`（AYpEe）与改后的 `46§9-agentic-loop-reasoning-flow`（DM8gx）已在 `.pen` 中落地为 Draft；当时 Pencil 导出链路缺失，PNG 待导出；2026-12-03 链路已恢复，本轮只更新 U3 相关六屏，未代签其他历史导出差额。详见 [png/README.md](png/README.md)。
 
 ## PDF 评审包
 

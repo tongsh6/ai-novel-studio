@@ -485,6 +485,7 @@
               "width": "fill_container",
               "height": "fill_container",
               "layout": "vertical",
+              "alignItems": "center",
               "children": [
                 {
                   "type": "frame",
@@ -750,18 +751,18 @@
                   "type": "frame",
                   "id": "o91dy",
                   "name": "inputArea",
-                  "width": "fill_container",
-                  "height": 72,
+                  "width": 880,
+                  "height": 112,
                   "stroke": {
                     "type": "color",
                     "color": "#EEEEEE",
                     "enabled": false
                   },
                   "strokeAlignment": "inner",
-                  "gap": 16,
+                  "gap": 12,
                   "padding": [
                     16,
-                    32
+                    0
                   ],
                   "alignItems": "center",
                   "children": [
@@ -770,23 +771,26 @@
                       "id": "zJH15",
                       "name": "inputBox",
                       "width": "fill_container",
+                      "height": 80,
                       "fill": "#FFFFFF",
                       "cornerRadius": 8,
                       "stroke": "$border.subtle",
                       "strokeWidth": 1,
                       "strokeAlignment": "inner",
+                      "layout": "vertical",
                       "padding": [
-                        12,
+                        10,
                         16
                       ],
-                      "alignItems": "center",
                       "children": [
                         {
                           "type": "text",
                           "id": "ZNhvC",
                           "name": "inputPlaceholder",
                           "fill": "$foreground.secondary",
-                          "content": "输入指令或继续创作...",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "content": "输入你的想法、问题或指令...",
                           "fontFamily": "Geist",
                           "fontSize": 14,
                           "fontWeight": "normal"
@@ -795,8 +799,67 @@
                     },
                     {
                       "type": "frame",
+                      "id": "gC69h",
+                      "name": "Recovery Mode",
+                      "height": 40,
+                      "fill": "$surface.primary",
+                      "cornerRadius": 6,
+                      "stroke": "$border.subtle",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "padding": [
+                        10,
+                        12
+                      ],
+                      "justifyContent": "center",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "esiQC",
+                          "name": "Recovery Mode Label",
+                          "fill": "$foreground.primary",
+                          "content": "可恢复运行",
+                          "fontFamily": "Geist",
+                          "fontSize": 13,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "lXto9",
+                      "name": "Execution Limit",
+                      "height": 40,
+                      "fill": "$surface.primary",
+                      "cornerRadius": 6,
+                      "stroke": "$border.subtle",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "padding": [
+                        10,
+                        12
+                      ],
+                      "justifyContent": "center",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "gobDq",
+                          "name": "Execution Limit Label",
+                          "fill": "$foreground.primary",
+                          "content": "本次只做一步",
+                          "fontFamily": "Geist",
+                          "fontSize": 13,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
                       "id": "0NwoS",
                       "name": "sendBtn",
+                      "height": 40,
                       "fill": "$foreground.primary",
                       "cornerRadius": 8,
                       "padding": [
@@ -974,7 +1037,7 @@
                   "id": "FZo1T",
                   "name": "volText",
                   "fill": "$foreground.secondary",
-                  "content": "第一卷",
+                  "content": "第二卷",
                   "fontFamily": "Geist",
                   "fontSize": 12,
                   "fontWeight": "normal",
@@ -1100,13 +1163,13 @@
                   "name": "inputAreaCopy",
                   "opacity": 0.4,
                   "width": "fill_container",
-                  "height": 72,
+                  "height": 112,
                   "stroke": "$border.subtle",
                   "strokeAlignment": "inner",
-                  "gap": 16,
+                  "gap": 12,
                   "padding": [
                     16,
-                    32
+                    24
                   ],
                   "alignItems": "center",
                   "children": [
@@ -1115,23 +1178,26 @@
                       "id": "aXazz",
                       "name": "inputBox",
                       "width": "fill_container",
+                      "height": 80,
                       "fill": "#FFFFFF",
                       "cornerRadius": 8,
                       "stroke": "$border.subtle",
                       "strokeWidth": 1,
                       "strokeAlignment": "inner",
+                      "layout": "vertical",
                       "padding": [
-                        12,
+                        10,
                         16
                       ],
-                      "alignItems": "center",
                       "children": [
                         {
                           "type": "text",
                           "id": "nOUeq",
                           "name": "inputPlaceholder",
                           "fill": "$foreground.secondary",
-                          "content": "输入指令或继续创作...",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "content": "输入你的想法、问题或指令...",
                           "fontFamily": "Geist",
                           "fontSize": 14,
                           "fontWeight": "normal"
@@ -1140,8 +1206,67 @@
                     },
                     {
                       "type": "frame",
+                      "id": "N3tW6",
+                      "name": "Recovery Mode",
+                      "height": 40,
+                      "fill": "$surface.primary",
+                      "cornerRadius": 6,
+                      "stroke": "$border.subtle",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "padding": [
+                        10,
+                        12
+                      ],
+                      "justifyContent": "center",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "Dfazj",
+                          "name": "Recovery Mode Label",
+                          "fill": "$foreground.primary",
+                          "content": "可恢复运行",
+                          "fontFamily": "Geist",
+                          "fontSize": 13,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "WJyaK",
+                      "name": "Execution Limit",
+                      "height": 40,
+                      "fill": "$surface.primary",
+                      "cornerRadius": 6,
+                      "stroke": "$border.subtle",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "padding": [
+                        10,
+                        12
+                      ],
+                      "justifyContent": "center",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "xcaYk",
+                          "name": "Execution Limit Label",
+                          "fill": "$foreground.primary",
+                          "content": "本次只做一步",
+                          "fontFamily": "Geist",
+                          "fontSize": 13,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
                       "id": "4jsE9",
                       "name": "sendBtn",
+                      "height": 40,
                       "fill": "$foreground.primary",
                       "cornerRadius": 8,
                       "padding": [
@@ -1355,7 +1480,7 @@
                   "width": "fill_container",
                   "height": "fill_container",
                   "layout": "vertical",
-                  "gap": 32,
+                  "gap": 24,
                   "padding": 24,
                   "children": [
                     {
@@ -1378,8 +1503,8 @@
                               "type": "text",
                               "id": "4YJUq",
                               "name": "spSec1Title",
-                              "fill": "$accent.primary",
-                              "content": "待采纳内容",
+                              "fill": "$foreground.secondary",
+                              "content": "本轮规划使命",
                               "fontFamily": "Geist",
                               "fontSize": 10,
                               "fontWeight": "normal",
@@ -1416,7 +1541,7 @@
                                   "id": "jZQWv",
                                   "name": "spCard1LabelText",
                                   "fill": "$surface.primary",
-                                  "content": "草稿产物",
+                                  "content": "【暂定】",
                                   "fontFamily": "Geist",
                                   "fontSize": 10,
                                   "fontWeight": "normal"
@@ -1428,7 +1553,7 @@
                               "id": "proLr",
                               "name": "spCard1Title",
                               "fill": "$foreground.primary",
-                              "content": "【伏笔】导师的怀表",
+                              "content": "规划章节大纲之前 AI 推导的本轮使命。",
                               "fontFamily": "Geist",
                               "fontSize": 16,
                               "fontWeight": "normal"
@@ -1440,7 +1565,7 @@
                               "fill": "$foreground.secondary",
                               "textGrowth": "fixed-width",
                               "width": "fill_container",
-                              "content": "主角在遗迹深处发现的怀表，是揭开遗迹能源运作真相的关键线索。这块表曾在十年前随导师一同消失。",
+                              "content": "接下来的章节按既有计划推进，不引入新的主导冲突。确认或改写后，下次规划直接按你的版本执行。",
                               "lineHeight": 1.5,
                               "fontFamily": "Geist",
                               "fontSize": 14,
@@ -1474,7 +1599,7 @@
                                       "id": "NMIUB",
                                       "name": "spCard1Btn1Text",
                                       "fill": "$surface.primary",
-                                      "content": "采纳",
+                                      "content": "确认规划使命",
                                       "fontFamily": "Geist",
                                       "fontSize": 12,
                                       "fontWeight": "normal"
@@ -1499,7 +1624,33 @@
                                       "id": "InYn3",
                                       "name": "spCard1Btn2Text",
                                       "fill": "$foreground.primary",
-                                      "content": "提出修改",
+                                      "content": "改写规划使命",
+                                      "fontFamily": "Geist",
+                                      "fontSize": 12,
+                                      "fontWeight": "normal"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "bgZGE",
+                                  "name": "Discard Mission",
+                                  "cornerRadius": "$rounded.sm",
+                                  "stroke": "$border.subtle",
+                                  "strokeWidth": 1,
+                                  "strokeAlignment": "inner",
+                                  "padding": [
+                                    8,
+                                    12
+                                  ],
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "AHZpH",
+                                      "name": "Discard Mission Label",
+                                      "fill": "$foreground.primary",
+                                      "content": "作废规划使命",
                                       "fontFamily": "Geist",
                                       "fontSize": 12,
                                       "fontWeight": "normal"
@@ -1519,12 +1670,6 @@
                       "width": "fill_container",
                       "layout": "vertical",
                       "gap": 16,
-                      "padding": [
-                        16,
-                        0,
-                        0,
-                        0
-                      ],
                       "children": [
                         {
                           "type": "frame",
@@ -1539,7 +1684,7 @@
                               "id": "Yp69k",
                               "name": "spSec2Title",
                               "fill": "$foreground.secondary",
-                              "content": "已归档伏笔",
+                              "content": "全书规划",
                               "fontFamily": "Geist Mono",
                               "fontSize": 10,
                               "fontWeight": "normal",
@@ -1576,7 +1721,7 @@
                                   "id": "iekvI",
                                   "name": "spCard2LabelText",
                                   "fill": "$foreground.inverse",
-                                  "content": "已采纳",
+                                  "content": "规划进度",
                                   "fontFamily": "Geist",
                                   "fontSize": 10,
                                   "fontWeight": "normal"
@@ -1588,7 +1733,7 @@
                               "id": "kdYft",
                               "name": "spCard2Title",
                               "fill": "$foreground.primary",
-                              "content": "【伏笔】失踪的导师（已回收）",
+                              "content": "计划 2 卷 · 当前 2 卷",
                               "fontFamily": "Geist",
                               "fontSize": 16,
                               "fontWeight": "normal"
@@ -1600,7 +1745,7 @@
                               "fill": "$foreground.secondary",
                               "textGrowth": "fixed-width",
                               "width": "fill_container",
-                              "content": "新历40年，主角的导师在探索核心区时失联，只留下最后一条模糊的通讯记录。第一章已提及。",
+                              "content": "目标 60,000 字 · 当前 0 字（0%）",
                               "lineHeight": 1.5,
                               "fontFamily": "Geist",
                               "fontSize": 14,
@@ -1623,7 +1768,7 @@
                                   "id": "MLUkk",
                                   "name": "spCard2Meta1",
                                   "fill": "$foreground.secondary",
-                                  "content": "来源：第一卷 / 第一章",
+                                  "content": "第1卷 · 觉醒",
                                   "fontFamily": "Geist Mono",
                                   "fontSize": 12,
                                   "fontWeight": "normal"
@@ -1633,7 +1778,7 @@
                                   "id": "xrMhs",
                                   "name": "spCard2Meta2",
                                   "fill": "$foreground.secondary",
-                                  "content": "修订：第 2 版",
+                                  "content": "第2卷 · 裂变",
                                   "fontFamily": "Geist Mono",
                                   "fontSize": 12,
                                   "fontWeight": "normal"
@@ -1641,6 +1786,75 @@
                               ]
                             }
                           ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "AMhts",
+                      "name": "Next Volume Section",
+                      "width": "fill_container",
+                      "layout": "vertical",
+                      "gap": 10,
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "UEKPg",
+                          "name": "Next Volume Header",
+                          "width": "fill_container",
+                          "justifyContent": "space_between",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "vLTBc",
+                              "name": "Next Volume Title",
+                              "fill": "$foreground.secondary",
+                              "content": "后续卷规划",
+                              "fontFamily": "Geist",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "RvyZP",
+                              "name": "Prepare Next Volume",
+                              "fill": "$surface.primary",
+                              "cornerRadius": 6,
+                              "stroke": "$border.subtle",
+                              "strokeWidth": 1,
+                              "strokeAlignment": "inner",
+                              "padding": [
+                                10,
+                                14
+                              ],
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "OHu8H",
+                                  "name": "Prepare Next Volume Label",
+                                  "fill": "$foreground.primary",
+                                  "content": "规划下一卷",
+                                  "fontFamily": "Geist",
+                                  "fontSize": 13,
+                                  "fontWeight": "normal"
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "type": "text",
+                          "id": "d5350",
+                          "name": "Next Volume Preparation Hint",
+                          "fill": "$foreground.secondary",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "content": "将下一卷目标准备到输入框，确认发送后才开始规划。采纳前不改动档案。",
+                          "fontFamily": "Geist",
+                          "fontSize": 13,
+                          "fontWeight": "normal"
                         }
                       ]
                     }
@@ -1680,7 +1894,7 @@
                           "id": "S1DUt",
                           "name": "spActionsText",
                           "fill": "$foreground.primary",
-                          "content": "发起伏笔调整",
+                          "content": "发起大纲调整",
                           "fontFamily": "Geist",
                           "fontSize": 14,
                           "fontWeight": "normal"
@@ -1694,7 +1908,7 @@
                       "fill": "$foreground.secondary",
                       "textGrowth": "fixed-width",
                       "width": 200,
-                      "content": "如需深度修改，请在工作台对话中提出。",
+                      "content": "新增、重排或修改卷章，转到对话区确认。",
                       "textAlign": "right",
                       "fontFamily": "Geist",
                       "fontSize": 12,
@@ -7587,11 +7801,12 @@
                   "type": "frame",
                   "id": "lPaou",
                   "name": "inputBar",
+                  "opacity": 0.4,
                   "width": 760,
-                  "height": 72,
+                  "height": 112,
                   "gap": 12,
                   "padding": [
-                    0,
+                    16,
                     24
                   ],
                   "alignItems": "center",
@@ -7601,24 +7816,84 @@
                       "id": "Sa5Oc",
                       "name": "inputBox",
                       "width": "fill_container",
-                      "height": 44,
+                      "height": 80,
                       "fill": "#FFFFFF",
                       "cornerRadius": 4,
                       "stroke": "$border.subtle",
                       "strokeWidth": 1,
                       "strokeAlignment": "inner",
+                      "layout": "vertical",
                       "padding": [
-                        0,
+                        10,
                         16
                       ],
-                      "alignItems": "center",
                       "children": [
                         {
                           "type": "text",
                           "id": "l8DHP",
-                          "fill": "#AAAAAA",
+                          "fill": "$foreground.primary",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
                           "content": "想保留这段草稿，稍后再修改。",
                           "fontFamily": "$font.body",
+                          "fontSize": 14,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "vu5eZ",
+                      "name": "Recovery Mode",
+                      "height": 40,
+                      "fill": "$surface.primary",
+                      "cornerRadius": 6,
+                      "stroke": "$border.subtle",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "padding": [
+                        10,
+                        12
+                      ],
+                      "justifyContent": "center",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "E94Ia",
+                          "name": "Recovery Mode Label",
+                          "fill": "$foreground.primary",
+                          "content": "可恢复运行",
+                          "fontFamily": "Geist",
+                          "fontSize": 13,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "BYszk",
+                      "name": "Execution Limit",
+                      "height": 40,
+                      "fill": "$surface.primary",
+                      "cornerRadius": 6,
+                      "stroke": "$border.subtle",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "padding": [
+                        10,
+                        12
+                      ],
+                      "justifyContent": "center",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "B8gtQv",
+                          "name": "Execution Limit Label",
+                          "fill": "$foreground.primary",
+                          "content": "本次只做一步",
+                          "fontFamily": "Geist",
                           "fontSize": 13,
                           "fontWeight": "normal"
                         }
@@ -7629,7 +7904,7 @@
                       "id": "X3PZw",
                       "name": "sendBtn",
                       "width": 88,
-                      "height": 44,
+                      "height": 40,
                       "fill": "$surface.inverse",
                       "cornerRadius": 4,
                       "justifyContent": "center",
@@ -7971,9 +8246,9 @@
                   "width": "fill_container",
                   "height": "fill_container",
                   "layout": "vertical",
-                  "gap": 14,
+                  "gap": 6,
                   "padding": [
-                    12,
+                    8,
                     24
                   ],
                   "children": [
@@ -16282,6 +16557,1372 @@
           "fontFamily": "Geist",
           "fontSize": 12,
           "fontWeight": "normal"
+        }
+      ]
+    },
+    {
+      "type": "frame",
+      "id": "HagPb",
+      "x": 10800,
+      "y": 1000,
+      "name": "41§6.3-next-volume-prepared",
+      "width": 1440,
+      "height": 900,
+      "fill": "$surface.primary",
+      "layout": "vertical",
+      "children": [
+        {
+          "type": "frame",
+          "id": "M7QIMU",
+          "name": "topBar",
+          "width": "fill_container",
+          "height": 64,
+          "stroke": "$border.subtle",
+          "strokeWidth": {
+            "bottom": 1
+          },
+          "strokeAlignment": "inner",
+          "strokeLinejoin": "round",
+          "padding": [
+            0,
+            32
+          ],
+          "justifyContent": "space_between",
+          "alignItems": "center",
+          "children": [
+            {
+              "type": "frame",
+              "id": "k2ECxO",
+              "name": "contextGroup",
+              "gap": 16,
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "oIZoi",
+                  "name": "titleText",
+                  "fill": "$foreground.primary",
+                  "content": "作品：最后的视界  [切换]",
+                  "fontFamily": "Geist",
+                  "fontSize": 20,
+                  "fontWeight": "normal"
+                },
+                {
+                  "type": "text",
+                  "id": "cLxnZ",
+                  "name": "divider1",
+                  "fill": "$border.subtle",
+                  "content": "/",
+                  "fontFamily": "Geist Mono",
+                  "fontSize": 14,
+                  "fontWeight": "normal"
+                },
+                {
+                  "type": "text",
+                  "id": "m55zE",
+                  "name": "volText",
+                  "fill": "$foreground.secondary",
+                  "content": "第二卷",
+                  "fontFamily": "Geist",
+                  "fontSize": 12,
+                  "fontWeight": "normal",
+                  "letterSpacing": 1
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "YZvyo",
+              "name": "statusGroup",
+              "gap": 24,
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "Ra3oS",
+                  "name": "budgetText",
+                  "fill": "$foreground.secondary",
+                  "content": "无任务",
+                  "fontFamily": "Geist",
+                  "fontSize": 12,
+                  "fontWeight": "normal"
+                },
+                {
+                  "type": "frame",
+                  "id": "ldpKm",
+                  "name": "riskBadge",
+                  "fill": "$accent.primary",
+                  "cornerRadius": "$rounded.sm",
+                  "padding": [
+                    4,
+                    8
+                  ],
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "V9hc8",
+                      "name": "riskText",
+                      "fill": "$surface.primary",
+                      "content": "1 项风险",
+                      "fontFamily": "Geist",
+                      "fontSize": 10,
+                      "fontWeight": "normal"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "dwvum",
+          "name": "mainArea",
+          "width": "fill_container",
+          "height": "fill_container",
+          "children": [
+            {
+              "type": "frame",
+              "id": "Xb5pU",
+              "name": "leftColumn",
+              "width": "fill_container",
+              "height": "fill_container",
+              "layout": "vertical",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "Cruoo",
+                  "name": "chatArea",
+                  "clip": true,
+                  "width": 880,
+                  "height": "fill_container",
+                  "layout": "vertical",
+                  "gap": 16,
+                  "padding": [
+                    24,
+                    0
+                  ],
+                  "children": [
+                    {
+                      "id": "duFSX",
+                      "type": "ref",
+                      "ref": "Z9Z4D",
+                      "name": "msg1",
+                      "descendants": {
+                        "rUaYr": {
+                          "content": "确认前两卷的卷章规划。",
+                          "fontFamily": "Geist"
+                        }
+                      }
+                    },
+                    {
+                      "id": "LPdLC",
+                      "type": "ref",
+                      "ref": "wFW8J",
+                      "name": "msg2",
+                      "descendants": {
+                        "UJ5PE": {
+                          "width": 700
+                        },
+                        "7I5rR": {
+                          "width": "fill_container",
+                          "content": "前两卷的卷蓝图与章节规划已保存，第三卷尚未开始规划。你可以在档案中准备下一卷目标，编辑后再发送。",
+                          "fontFamily": "Geist"
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "uvMeM",
+                  "name": "Composer Notice",
+                  "width": 880,
+                  "fill": "$surface.primary",
+                  "cornerRadius": 8,
+                  "stroke": "#D8CFC5",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "layout": "vertical",
+                  "gap": 6,
+                  "padding": 12,
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "EFqDm",
+                      "name": "New Discussion Notice",
+                      "fill": "$foreground.secondary",
+                      "textGrowth": "fixed-width",
+                      "width": "fill_container",
+                      "content": "新讨论：编辑并发送后才会开始，当前任务不会被调整。",
+                      "fontFamily": "Geist",
+                      "fontSize": 12,
+                      "fontWeight": "normal"
+                    },
+                    {
+                      "type": "text",
+                      "id": "wfon6",
+                      "name": "Bound Source",
+                      "fill": "$foreground.secondary",
+                      "textGrowth": "fixed-width",
+                      "width": "fill_container",
+                      "content": "目标卷：第 3 卷 · 从第 13 章开始",
+                      "fontFamily": "Geist",
+                      "fontSize": 12,
+                      "fontWeight": "normal"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "JeKsF",
+                      "name": "Remove Bound Source",
+                      "width": "fill_container",
+                      "height": 34,
+                      "fill": "$surface.primary",
+                      "cornerRadius": 4,
+                      "stroke": "$border.subtle",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "justifyContent": "center",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "WjvMc",
+                          "name": "Remove Source Label",
+                          "fill": "$foreground.primary",
+                          "content": "取消卷目标，保留文字",
+                          "fontFamily": "Geist",
+                          "fontSize": 13,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "kjbGb",
+                  "name": "inputArea",
+                  "width": 880,
+                  "height": 112,
+                  "stroke": {
+                    "type": "color",
+                    "color": "#EEEEEE",
+                    "enabled": false
+                  },
+                  "strokeAlignment": "inner",
+                  "gap": 12,
+                  "padding": [
+                    16,
+                    0
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "YIQo0",
+                      "name": "inputBox",
+                      "width": "fill_container",
+                      "height": 80,
+                      "fill": "#FFFFFF",
+                      "cornerRadius": 8,
+                      "stroke": "$border.subtle",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "layout": "vertical",
+                      "padding": [
+                        10,
+                        16
+                      ],
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "xVxhD",
+                          "name": "inputPlaceholder",
+                          "fill": "$foreground.primary",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "content": "请规划下一卷（第3卷）的卷蓝图与该卷开篇章节大纲。",
+                          "fontFamily": "Geist",
+                          "fontSize": 14,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "n7ehq",
+                      "name": "Recovery Mode",
+                      "height": 40,
+                      "fill": "$surface.primary",
+                      "cornerRadius": 6,
+                      "stroke": "$border.subtle",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "padding": [
+                        10,
+                        12
+                      ],
+                      "justifyContent": "center",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "zsQLq",
+                          "name": "Recovery Mode Label",
+                          "fill": "$foreground.primary",
+                          "content": "已选可恢复运行",
+                          "fontFamily": "Geist",
+                          "fontSize": 13,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "QBe7S",
+                      "name": "Execution Limit",
+                      "height": 40,
+                      "fill": "$surface.primary",
+                      "cornerRadius": 6,
+                      "stroke": "$border.subtle",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "padding": [
+                        10,
+                        12
+                      ],
+                      "justifyContent": "center",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "p1e6CQ",
+                          "name": "Execution Limit Label",
+                          "fill": "$foreground.primary",
+                          "content": "已设为只做一步",
+                          "fontFamily": "Geist",
+                          "fontSize": 13,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "JxZw5",
+                      "name": "sendBtn",
+                      "height": 40,
+                      "fill": "$foreground.primary",
+                      "cornerRadius": 8,
+                      "padding": [
+                        10,
+                        20
+                      ],
+                      "justifyContent": "center",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "Qq7Go",
+                          "name": "sendText",
+                          "fill": "$foreground.inverse",
+                          "content": "开始新讨论",
+                          "fontFamily": "Geist",
+                          "fontSize": 14,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "C37Yam",
+              "name": "structureRailCollapsed",
+              "width": 128,
+              "height": "fill_container",
+              "fill": "$surface.primary",
+              "stroke": {
+                "type": "color",
+                "color": "#EEEEEE",
+                "enabled": false
+              },
+              "strokeAlignment": "inner",
+              "layout": "vertical",
+              "gap": 20,
+              "padding": [
+                16,
+                12
+              ],
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "duRmO",
+                  "name": "spTitle",
+                  "fill": "$foreground.secondary",
+                  "content": "作品档案",
+                  "textAlign": "center",
+                  "fontFamily": "Geist Mono",
+                  "fontSize": 11,
+                  "fontWeight": "normal",
+                  "letterSpacing": 1.5
+                },
+                {
+                  "type": "frame",
+                  "id": "oxAV2",
+                  "name": "railSummary",
+                  "width": "fill_container",
+                  "layout": "vertical",
+                  "gap": 10,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "loQXS",
+                      "name": "spItem1Title",
+                      "fill": "$accent.primary",
+                      "content": "待采纳 1",
+                      "textAlign": "center",
+                      "fontFamily": "Geist",
+                      "fontSize": 12,
+                      "fontWeight": "normal"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "fKdWQ",
+                      "name": "openArchiveEntry",
+                      "width": "fill_container",
+                      "stroke": "$border.subtle",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "layout": "vertical",
+                      "gap": 6,
+                      "padding": 12,
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "zNBCK",
+                          "name": "spItem1CardText",
+                          "fill": "$foreground.primary",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "content": "打开档案\n风险 1 · 伏笔 2",
+                          "lineHeight": 1.5,
+                          "textAlign": "center",
+                          "fontFamily": "Geist",
+                          "fontSize": 12,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "frame",
+      "id": "d2MFrG",
+      "x": 13880,
+      "y": 1000,
+      "name": "41§6.3-finding-revision-prepared",
+      "width": 1440,
+      "height": 900,
+      "fill": "$surface.primary",
+      "layout": "vertical",
+      "children": [
+        {
+          "type": "frame",
+          "id": "VrJGY",
+          "name": "topBar",
+          "width": "fill_container",
+          "height": 64,
+          "stroke": "$border.subtle",
+          "strokeWidth": {
+            "bottom": 1
+          },
+          "strokeAlignment": "inner",
+          "strokeLinejoin": "round",
+          "padding": [
+            0,
+            32
+          ],
+          "justifyContent": "space_between",
+          "alignItems": "center",
+          "children": [
+            {
+              "type": "frame",
+              "id": "RvOZA",
+              "name": "contextGroup",
+              "gap": 16,
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "i5NbTc",
+                  "name": "titleText",
+                  "fill": "$foreground.primary",
+                  "content": "作品：最后的视界  [切换]",
+                  "fontFamily": "Geist",
+                  "fontSize": 20,
+                  "fontWeight": "normal"
+                },
+                {
+                  "type": "text",
+                  "id": "ZXJUs",
+                  "name": "divider1",
+                  "fill": "$border.subtle",
+                  "content": "/",
+                  "fontFamily": "Geist Mono",
+                  "fontSize": 14,
+                  "fontWeight": "normal"
+                },
+                {
+                  "type": "text",
+                  "id": "LzB19",
+                  "name": "volText",
+                  "fill": "$foreground.secondary",
+                  "content": "第一卷",
+                  "fontFamily": "Geist",
+                  "fontSize": 12,
+                  "fontWeight": "normal",
+                  "letterSpacing": 1
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "W1exxP",
+              "name": "statusGroup",
+              "gap": 24,
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "ocxtv",
+                  "name": "budgetText",
+                  "fill": "$foreground.secondary",
+                  "content": "无任务",
+                  "fontFamily": "Geist",
+                  "fontSize": 12,
+                  "fontWeight": "normal"
+                },
+                {
+                  "type": "frame",
+                  "id": "shglV",
+                  "name": "riskBadge",
+                  "fill": "$accent.primary",
+                  "cornerRadius": "$rounded.sm",
+                  "padding": [
+                    4,
+                    8
+                  ],
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "W6GQDX",
+                      "name": "riskText",
+                      "fill": "$surface.primary",
+                      "content": "1 项风险",
+                      "fontFamily": "Geist",
+                      "fontSize": 10,
+                      "fontWeight": "normal"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "c9lR7L",
+          "name": "mainArea",
+          "width": "fill_container",
+          "height": "fill_container",
+          "children": [
+            {
+              "type": "frame",
+              "id": "GB60D",
+              "name": "leftColumn",
+              "width": "fill_container",
+              "height": "fill_container",
+              "layout": "vertical",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "nGopC",
+                  "name": "chatArea",
+                  "clip": true,
+                  "width": 880,
+                  "height": "fill_container",
+                  "layout": "vertical",
+                  "gap": 16,
+                  "padding": [
+                    24,
+                    0
+                  ],
+                  "children": [
+                    {
+                      "id": "cf2bq",
+                      "type": "ref",
+                      "ref": "Z9Z4D",
+                      "name": "msg1",
+                      "descendants": {
+                        "rUaYr": {
+                          "content": "请审读全书，重点看看角色弧光和正文是否一致。",
+                          "fontFamily": "Geist"
+                        }
+                      }
+                    },
+                    {
+                      "id": "nCxml",
+                      "type": "ref",
+                      "ref": "wFW8J",
+                      "name": "msg2",
+                      "descendants": {
+                        "UJ5PE": {
+                          "width": 700
+                        },
+                        "7I5rR": {
+                          "width": "fill_container",
+                          "content": "全书审读已完成。发现凌渊超过 8 章未出场。你的修订正文裁决已保留在档案的修订回执中，尚未修改任何正文。",
+                          "fontFamily": "Geist"
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "QjMAT",
+                  "name": "Composer Notice",
+                  "width": 880,
+                  "fill": "$surface.primary",
+                  "cornerRadius": 8,
+                  "stroke": "#D8CFC5",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "layout": "vertical",
+                  "gap": 6,
+                  "padding": 12,
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "INAm7",
+                      "name": "New Discussion Notice",
+                      "fill": "$foreground.secondary",
+                      "textGrowth": "fixed-width",
+                      "width": "fill_container",
+                      "content": "新讨论：编辑并发送后才会开始，当前任务不会被调整。",
+                      "fontFamily": "Geist",
+                      "fontSize": 12,
+                      "fontWeight": "normal"
+                    },
+                    {
+                      "type": "text",
+                      "id": "nmlsa",
+                      "name": "Bound Source",
+                      "fill": "$foreground.secondary",
+                      "textGrowth": "fixed-width",
+                      "width": "fill_container",
+                      "content": "修订来源：凌渊超过 8 章未出场",
+                      "fontFamily": "Geist",
+                      "fontSize": 12,
+                      "fontWeight": "normal"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "nsMej",
+                      "name": "Remove Bound Source",
+                      "width": "fill_container",
+                      "height": 34,
+                      "fill": "$surface.primary",
+                      "cornerRadius": 4,
+                      "stroke": "$border.subtle",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "justifyContent": "center",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "qH6R7",
+                          "name": "Remove Source Label",
+                          "fill": "$foreground.primary",
+                          "content": "解除修订来源，返回原输入方式",
+                          "fontFamily": "Geist",
+                          "fontSize": 13,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "pGZ1f",
+                  "name": "inputArea",
+                  "width": 880,
+                  "height": 112,
+                  "stroke": {
+                    "type": "color",
+                    "color": "#EEEEEE",
+                    "enabled": false
+                  },
+                  "strokeAlignment": "inner",
+                  "gap": 12,
+                  "padding": [
+                    16,
+                    0
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "j167F",
+                      "name": "inputBox",
+                      "width": "fill_container",
+                      "height": 80,
+                      "fill": "#FFFFFF",
+                      "cornerRadius": 8,
+                      "stroke": "$border.subtle",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "layout": "vertical",
+                      "padding": [
+                        10,
+                        16
+                      ],
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "m24nb",
+                          "name": "inputPlaceholder",
+                          "fill": "$foreground.primary",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "content": "审读报告发现「凌渊超过 8 章未出场」，我选择修订正文：请改写相关章节的正文，生成待采纳的正文草稿作为修订候选，保留原稿不覆盖。",
+                          "fontFamily": "Geist",
+                          "fontSize": 14,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "nwRPh",
+                      "name": "Recovery Mode",
+                      "height": 40,
+                      "fill": "$surface.primary",
+                      "cornerRadius": 6,
+                      "stroke": "$border.subtle",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "padding": [
+                        10,
+                        12
+                      ],
+                      "justifyContent": "center",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "SWBmx",
+                          "name": "Recovery Mode Label",
+                          "fill": "$foreground.primary",
+                          "content": "可恢复运行",
+                          "fontFamily": "Geist",
+                          "fontSize": 13,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "WG79z",
+                      "name": "Execution Limit",
+                      "height": 40,
+                      "fill": "$surface.primary",
+                      "cornerRadius": 6,
+                      "stroke": "$border.subtle",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "padding": [
+                        10,
+                        12
+                      ],
+                      "justifyContent": "center",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "u0rDN5",
+                          "name": "Execution Limit Label",
+                          "fill": "$foreground.primary",
+                          "content": "本次只做一步",
+                          "fontFamily": "Geist",
+                          "fontSize": 13,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "WQEPH",
+                      "name": "sendBtn",
+                      "height": 40,
+                      "fill": "$foreground.primary",
+                      "cornerRadius": 8,
+                      "padding": [
+                        10,
+                        20
+                      ],
+                      "justifyContent": "center",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "q9Lso",
+                          "name": "sendText",
+                          "fill": "$foreground.inverse",
+                          "content": "开始新讨论",
+                          "fontFamily": "Geist",
+                          "fontSize": 14,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "qvzuC",
+              "name": "structureRailCollapsed",
+              "width": 128,
+              "height": "fill_container",
+              "fill": "$surface.primary",
+              "stroke": {
+                "type": "color",
+                "color": "#EEEEEE",
+                "enabled": false
+              },
+              "strokeAlignment": "inner",
+              "layout": "vertical",
+              "gap": 20,
+              "padding": [
+                16,
+                12
+              ],
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "Hsb9V",
+                  "name": "spTitle",
+                  "fill": "$foreground.secondary",
+                  "content": "作品档案",
+                  "textAlign": "center",
+                  "fontFamily": "Geist Mono",
+                  "fontSize": 11,
+                  "fontWeight": "normal",
+                  "letterSpacing": 1.5
+                },
+                {
+                  "type": "frame",
+                  "id": "y5MzP",
+                  "name": "railSummary",
+                  "width": "fill_container",
+                  "layout": "vertical",
+                  "gap": 10,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "Y8oN7",
+                      "name": "spItem1Title",
+                      "fill": "$accent.primary",
+                      "content": "待采纳 1",
+                      "textAlign": "center",
+                      "fontFamily": "Geist",
+                      "fontSize": 12,
+                      "fontWeight": "normal"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "Pox5p",
+                      "name": "openArchiveEntry",
+                      "width": "fill_container",
+                      "stroke": "$border.subtle",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "layout": "vertical",
+                      "gap": 6,
+                      "padding": 12,
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "uh9e0",
+                          "name": "spItem1CardText",
+                          "fill": "$foreground.primary",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "content": "打开档案\n风险 1 · 伏笔 2",
+                          "lineHeight": 1.5,
+                          "textAlign": "center",
+                          "fontFamily": "Geist",
+                          "fontSize": 12,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "frame",
+      "id": "qis9H",
+      "x": 15420,
+      "y": 1000,
+      "name": "41§6.3-protected-draft",
+      "width": 1440,
+      "height": 900,
+      "fill": "$surface.primary",
+      "layout": "vertical",
+      "children": [
+        {
+          "type": "frame",
+          "id": "y9oD1",
+          "name": "topBar",
+          "width": "fill_container",
+          "height": 64,
+          "stroke": "$border.subtle",
+          "strokeWidth": {
+            "bottom": 1
+          },
+          "strokeAlignment": "inner",
+          "strokeLinejoin": "round",
+          "padding": [
+            0,
+            32
+          ],
+          "justifyContent": "space_between",
+          "alignItems": "center",
+          "children": [
+            {
+              "type": "frame",
+              "id": "e8tpj",
+              "name": "contextGroup",
+              "gap": 16,
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "at1YO",
+                  "name": "titleText",
+                  "fill": "$foreground.primary",
+                  "content": "作品：最后的视界  [切换]",
+                  "fontFamily": "Geist",
+                  "fontSize": 20,
+                  "fontWeight": "normal"
+                },
+                {
+                  "type": "text",
+                  "id": "A2GUPE",
+                  "name": "divider1",
+                  "fill": "$border.subtle",
+                  "content": "/",
+                  "fontFamily": "Geist Mono",
+                  "fontSize": 14,
+                  "fontWeight": "normal"
+                },
+                {
+                  "type": "text",
+                  "id": "WAK7e",
+                  "name": "volText",
+                  "fill": "$foreground.secondary",
+                  "content": "第一卷",
+                  "fontFamily": "Geist",
+                  "fontSize": 12,
+                  "fontWeight": "normal",
+                  "letterSpacing": 1
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "imfCL",
+              "name": "statusGroup",
+              "gap": 24,
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "zXMUK",
+                  "name": "budgetText",
+                  "fill": "$foreground.secondary",
+                  "content": "无任务",
+                  "fontFamily": "Geist",
+                  "fontSize": 12,
+                  "fontWeight": "normal"
+                },
+                {
+                  "type": "frame",
+                  "id": "UKBTR",
+                  "name": "riskBadge",
+                  "fill": "$accent.primary",
+                  "cornerRadius": "$rounded.sm",
+                  "padding": [
+                    4,
+                    8
+                  ],
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "yLGeN",
+                      "name": "riskText",
+                      "fill": "$surface.primary",
+                      "content": "1 项风险",
+                      "fontFamily": "Geist",
+                      "fontSize": 10,
+                      "fontWeight": "normal"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "v5IVL",
+          "name": "mainArea",
+          "width": "fill_container",
+          "height": "fill_container",
+          "children": [
+            {
+              "type": "frame",
+              "id": "Cb5JK",
+              "name": "leftColumn",
+              "width": "fill_container",
+              "height": "fill_container",
+              "layout": "vertical",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "ycJ69",
+                  "name": "chatArea",
+                  "clip": true,
+                  "width": 880,
+                  "height": "fill_container",
+                  "layout": "vertical",
+                  "gap": 16,
+                  "padding": [
+                    24,
+                    0
+                  ],
+                  "children": [
+                    {
+                      "id": "wHOWX",
+                      "type": "ref",
+                      "ref": "Z9Z4D",
+                      "name": "msg1",
+                      "descendants": {
+                        "rUaYr": {
+                          "content": "请审读全书，重点看看角色弧光和正文是否一致。",
+                          "fontFamily": "Geist"
+                        }
+                      }
+                    },
+                    {
+                      "id": "edIK0",
+                      "type": "ref",
+                      "ref": "wFW8J",
+                      "name": "msg2",
+                      "descendants": {
+                        "UJ5PE": {
+                          "width": 700
+                        },
+                        "7I5rR": {
+                          "width": "fill_container",
+                          "content": "审读报告和裁决回执已保留，可以从档案重新准备修订。",
+                          "fontFamily": "Geist"
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "VLR2R",
+                  "name": "Composer Notice",
+                  "width": 880,
+                  "fill": "$surface.primary",
+                  "cornerRadius": 8,
+                  "stroke": "#D8CFC5",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "layout": "vertical",
+                  "gap": 6,
+                  "padding": 12,
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "iB6xW",
+                      "name": "Preserved Draft Notice",
+                      "fill": "$foreground.secondary",
+                      "textGrowth": "fixed-width",
+                      "width": "fill_container",
+                      "content": "已保留草稿和原发送方式。清空输入后，可在「作品档案 → 脉络 → 修订回执」重新准备。",
+                      "fontFamily": "Geist",
+                      "fontSize": 12,
+                      "fontWeight": "normal"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "gXvhm",
+                  "name": "inputArea",
+                  "width": 880,
+                  "height": 112,
+                  "stroke": {
+                    "type": "color",
+                    "color": "#EEEEEE",
+                    "enabled": false
+                  },
+                  "strokeAlignment": "inner",
+                  "gap": 12,
+                  "padding": [
+                    16,
+                    0
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "RMNHn",
+                      "name": "inputBox",
+                      "width": "fill_container",
+                      "height": 80,
+                      "fill": "#FFFFFF",
+                      "cornerRadius": 8,
+                      "stroke": "$border.subtle",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "layout": "vertical",
+                      "padding": [
+                        10,
+                        16
+                      ],
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "o549X",
+                          "name": "inputPlaceholder",
+                          "fill": "$foreground.primary",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "content": "想保留这段草稿，稍后再修改。",
+                          "fontFamily": "Geist",
+                          "fontSize": 14,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "R9jVw",
+                      "name": "Recovery Mode",
+                      "height": 40,
+                      "fill": "$surface.primary",
+                      "cornerRadius": 6,
+                      "stroke": "$border.subtle",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "padding": [
+                        10,
+                        12
+                      ],
+                      "justifyContent": "center",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "lIuGQ",
+                          "name": "Recovery Mode Label",
+                          "fill": "$foreground.primary",
+                          "content": "可恢复运行",
+                          "fontFamily": "Geist",
+                          "fontSize": 13,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "YUysB",
+                      "name": "Execution Limit",
+                      "height": 40,
+                      "fill": "$surface.primary",
+                      "cornerRadius": 6,
+                      "stroke": "$border.subtle",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "padding": [
+                        10,
+                        12
+                      ],
+                      "justifyContent": "center",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "AmIgI",
+                          "name": "Execution Limit Label",
+                          "fill": "$foreground.primary",
+                          "content": "本次只做一步",
+                          "fontFamily": "Geist",
+                          "fontSize": 13,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "bZp9i",
+                      "name": "sendBtn",
+                      "height": 40,
+                      "fill": "$foreground.primary",
+                      "cornerRadius": 8,
+                      "padding": [
+                        10,
+                        20
+                      ],
+                      "justifyContent": "center",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "FueP0",
+                          "name": "sendText",
+                          "fill": "$foreground.inverse",
+                          "content": "发送",
+                          "fontFamily": "Geist",
+                          "fontSize": 14,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "aN9gg",
+              "name": "structureRailCollapsed",
+              "width": 128,
+              "height": "fill_container",
+              "fill": "$surface.primary",
+              "stroke": {
+                "type": "color",
+                "color": "#EEEEEE",
+                "enabled": false
+              },
+              "strokeAlignment": "inner",
+              "layout": "vertical",
+              "gap": 20,
+              "padding": [
+                16,
+                12
+              ],
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "h5hCHG",
+                  "name": "spTitle",
+                  "fill": "$foreground.secondary",
+                  "content": "作品档案",
+                  "textAlign": "center",
+                  "fontFamily": "Geist Mono",
+                  "fontSize": 11,
+                  "fontWeight": "normal",
+                  "letterSpacing": 1.5
+                },
+                {
+                  "type": "frame",
+                  "id": "Nz3c4",
+                  "name": "railSummary",
+                  "width": "fill_container",
+                  "layout": "vertical",
+                  "gap": 10,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "qZY06",
+                      "name": "spItem1Title",
+                      "fill": "$accent.primary",
+                      "content": "待采纳 1",
+                      "textAlign": "center",
+                      "fontFamily": "Geist",
+                      "fontSize": 12,
+                      "fontWeight": "normal"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "RkmCZ",
+                      "name": "openArchiveEntry",
+                      "width": "fill_container",
+                      "stroke": "$border.subtle",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "layout": "vertical",
+                      "gap": 6,
+                      "padding": 12,
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "f9BOc",
+                          "name": "spItem1CardText",
+                          "fill": "$foreground.primary",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "content": "打开档案\n风险 1 · 伏笔 2",
+                          "lineHeight": 1.5,
+                          "textAlign": "center",
+                          "fontFamily": "Geist",
+                          "fontSize": 12,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
         }
       ]
     }

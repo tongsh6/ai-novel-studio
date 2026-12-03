@@ -8,10 +8,14 @@
 
 | Screen frame name (ID) | UI 文档章节 | 关键 contract 来源 | 状态 |
 | --- | --- | --- | --- |
-| `41§3-main-workbench` (ZOwOi) | `docs/design/ui/41-workbench-layout.md` §3 | `43-structure-panel.md` §4 / `07-workbench-ui-contract.md` / VS-05 / `ADR-0015` TurnResultViewModel | ✅ 已修订：用户/AI 双向文本轨道、128px 档案 rail、输入栏与档案 rail 无装饰分隔线；已导出 PNG |
+| `41§3-main-workbench` (ZOwOi) | `docs/design/ui/41-workbench-layout.md` §3 | `43-structure-panel.md` §4 / `07-workbench-ui-contract.md` / VS-05 / `ADR-0015` TurnResultViewModel | 已同步 U3：保留原布局，默认恢复/单步选择与唯一主输入行；PNG 已更新 |
+| `41§6.3-next-volume-prepared` (HagPb) | UI41 §6.3/§6.5、UI43 §5.0.7 | 07 §2.5 U3-B4/C/E、VS-00J | 已同步：真实下一卷范围、可编辑新目标、显式运行恢复及单步选择；PNG 已导出 |
+| `41§6.3-finding-revision-prepared` (d2MFrG) | UI41 §6.3/§6.5、UI43 §5.9 | 07 §2.5 U3-B3、VS-00G | 已同步：真实裁决来源、解除来源与主动发送；PNG 已导出 |
+| `41§6.3-protected-draft` (qis9H) | UI41 §6.3/§6.5 | 07 §2.5 U3-B2/B3/B4 | 已同步：已有作者草稿、原发送方式保留；PNG 已导出 |
 | `41§3.1-candidate-discussion-collapsed` (oFt1j) | `docs/design/ui/41-workbench-layout.md` §4.2 | `07-workbench-ui-contract.md` §8 / AU-02 / VS-05 | ✅ 已新增：候选继续讨论成功后的单行折叠摘要与展开入口；布局检查通过 |
 | `42§4-adoption-card-states` (PZAVY) | `docs/design/ui/42-card-system.md` §4 | `07-workbench-ui-contract.md` / VS-04 / VS-05 | ✅ 已修订：候选选择 / 修改 / 继续讨论文案对齐；已导出 PNG |
-| `43§5-structure-panel-expanded` (ATnmR) | `docs/design/ui/43-structure-panel.md` §5 | `domain/34-novel-element-field-priority.md` / VS-04 | ✅ 已修订：frame 已启用；已导出 PNG |
+| `43§5-structure-panel-expanded` (ATnmR) | `docs/design/ui/43-structure-panel.md` §5 | `domain/34-novel-element-field-priority.md` / VS-04 | 已同步 U3：真实大纲/规划使命及下一卷准备入口；PNG 已更新 |
+| `43§5-9-threads-panel` (uyZGw) | UI43 §5.9 | 07 §2.5 U3-B3、VS-00G | 已同步：审读裁决、修订回执与准备修订入口；PNG 已导出 |
 | `44§3-reading-mode-stale` (hEGz0) | `docs/design/ui/44-reading-mode.md` §3 | `domain/27-reading-projection.md` / `ADR-0016` | ✅ 已导出 PNG |
 | `45§2-work-seed-guided-flow` (6NI2I) | `docs/design/ui/45-guided-conversation-flows.md` §4.1 | `domain/24-novel-intent-catalog.md` / `03-capability-toolbox-contract.md` | ✅ 已修订：探索式方向候选已体现；已导出 PNG |
 | `45§3-new-volume-chapter-flow` (sEYft) | `docs/design/ui/45-guided-conversation-flows.md` §4.2 | `domain/24-novel-intent-catalog.md` / `05-turn-behavior-and-state-model.md` | ✅ 已修订：探索式推进方向候选已体现；已导出 PNG |

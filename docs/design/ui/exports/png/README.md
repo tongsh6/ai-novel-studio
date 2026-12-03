@@ -8,9 +8,13 @@
 
 | 文件 | Screen frame | 说明 |
 | --- | --- | --- |
-| `ZOwOi.png` | `41§3-main-workbench` | 主工作台默认态，右侧为折叠档案入口 |
+| `ZOwOi.png` | `41§3-main-workbench` | 默认工作台与两项新目标执行选择（2026-12-03 更新） |
+| `HagPb.png` | `41§6.3-next-volume-prepared` | 下一卷目标准备 |
+| `d2MFrG.png` | `41§6.3-finding-revision-prepared` | 修订来源准备 |
+| `qis9H.png` | `41§6.3-protected-draft` | 已有作者草稿保护 |
 | `PZAVY.png` | `42§4-adoption-card-states` | 待采纳产物卡片 |
-| `ATnmR.png` | `43§5-structure-panel-expanded` | 展开的结构面板 |
+| `ATnmR.png` | `43§5-structure-panel-expanded` | 下一卷准备入口（2026-12-03 更新） |
+| `uyZGw.png` | `43§5-9-threads-panel` | 脉络与修订回执 |
 | `hEGz0.png` | `44§3-reading-mode-stale` | 阅读模式过期投影提示 |
 | `6NI2I.png` | `45§2-work-seed-guided-flow` | 立项引导流 |
 | `sEYft.png` | `45§3-new-volume-chapter-flow` | 新卷 / 新章规划流 |
@@ -27,5 +31,5 @@
 | `46§9.9-transcript-compaction-expanded` (`AYpEe`) | ⏳ 待导出 | 整理细条展开态（原因 / 原文保留 / 来源 / 查看完整记录）；pen 节点已落地（Draft） |
 | `46§9-agentic-loop-reasoning-flow` (`DM8gx`) | ⏳ 待重导出 | 消息流样例加入整理细条位置；高度 2230→2290 |
 
-> 原因：本机无 Pencil.app / Pencil MCP 导出链路，无法从 `.pen` 生成 PNG。导出后请把文件放到本目录、更新上表，并同步 `../../traceability/screen-to-doc-map.md` 的状态。
+> 历史原因：当时无 Pencil 导出链路。2026-12-03 工具已恢复，U3 六屏已更新；下述历史导出不在本轮范围。导出后请把文件放到本目录、更新上表，并同步 `../../traceability/screen-to-doc-map.md` 的状态。
 
