@@ -8,7 +8,9 @@ import { b71LiveModelBehavior, chapterSummaryRepairForBatch, liveZeroWriteLayers
   reconcileNativeCalls } from "./authoring_live_evidence.mjs";
 import { assistantCalls, validations, continuationLineageEvidence } from "./authoring_revision_evidence.mjs";
 import { readAssistantInteraction } from "./authoring_run_evidence.mjs";
-import { canonicalReplyForProviderCall, canonicalRequestBindingsForProviderCall } from "./authoring_call_evidence.mjs";
+import { canonicalReplyForProviderCall, canonicalRequestBindingsForProviderCall,
+  scopeForProviderCall, providerTurnMatchesParent } from "./authoring_call_evidence.mjs";
+import { currentChapterReadRefs, requestFactsFromRecord } from "./authoring_request_facts.mjs";
 import { compareAuthoringCanonSnapshots } from "./authoring_canon_evidence.mjs";
 import { readConfig } from "./authoring_capture_evidence.mjs";
 import { liveRefsCheck } from "./authoring_live_refs.mjs";
@@ -334,6 +336,49 @@ export function readContinuationLineage(dir, { history, identity, records, turns
   return continuationLineageEvidence({ history, records, turns, pending, interactions, events, broadcasts, baseline });
 }
 
+// Source available in the frozen current chapter, not in a historical
+// author's message. Require actual original bytes in the conclusion's
+// physical request; the normal behavior verifier already binds all calls.
+export function historicalSourceReadEvidence({ history, records, turns, baseline } = {}) {
+  const fail = code => ({ ok: false, errors: [code] });
+  const transcript = history?.transcript, run = transcript?.run, turn = list(turns).at(-1);
+  if (!run || !turn || !baseline || turn.work_id !== run.work_id ||
+      turn.session_id !== run.session_id || turn.workspace_id !== run.workspace_id ||
+      turn.agent_run?.run_id !== run.run_id || turn.agent_run?.parent_turn_ref !== run.parent_turn_ref)
+    return fail("historical_source_scope_missing");
+  const question = turn.author_question, reply = turn.trace_summary?.reply_record;
+  const providerRef = question?.provider_call_ref ?? reply?.provider_call_ref;
+  const matching = list(records).filter(record => record.provider_call_ref === providerRef);
+  if (typeof providerRef !== "string" || !providerRef || matching.length !== 1)
+    return fail("historical_source_conclusion_unbound");
+  const record = matching[0], request = requestFactsFromRecord(record);
+  const canonical = canonicalReplyForProviderCall(record, transcript);
+  const scope = scopeForProviderCall(record, { messages: history.sessionMessages ?? transcript.messages });
+  const goal = scope?.scopeContent?.goal;
+  if (!request.ok || !canonical || record.work_id !== run.work_id || record.session_id !== run.session_id ||
+      !providerTurnMatchesParent(record.turn_id, run.parent_turn_ref, run.run_id) ||
+      scope?.scopeContent?.work_id !== run.work_id || goal?.provenance !== "application" ||
+      goal.source_input_ref !== run.goal?.source_ref || goal.version !== run.goal?.version ||
+      scope.versions?.goal !== run.goal?.version) return fail("historical_source_conclusion_unbound");
+
+  const calls = toolCallsOfRecords([record]);
+  if (question) {
+    const accepted = actionCalls(calls, transcript, [turn]);
+    if (question.goal_version !== run.goal.version || calls.length !== 1 || calls[0].name !== "ask_author" ||
+        accepted.calls.length !== 1 || !publishedAuthorQuestion(turn, { calls }))
+      return fail("historical_source_question_unbound");
+  } else if (calls.length !== 0 || reply?.source_input_ref !== run.goal.source_ref ||
+      typeof turn.assistant_message?.text !== "string" || !turn.assistant_message.text.trim() ||
+      list(canonical.blocks).filter(block => block.type === "text").map(block => block.text).join("") !== turn.assistant_message.text) {
+    return fail("historical_source_reply_unbound");
+  }
+  const refs = currentChapterReadRefs(request, baseline, run.work_id);
+  if (!refs.length) return fail("historical_source_current_prose_unproved");
+  return { ok: true, errors: [], source_kind: "accepted_prose", author_original_proved: false,
+    chapter_ref: baseline.chapter_ref, observation_refs: refs, provider_call_ref: providerRef,
+    conclusion: question ? "ask_author" : "reply" };
+}
+
 export function evaluateBehavior({ caseRecord, evidence = {} } = {}) {
   assert(isObject(caseRecord), "behavior verdict 需要 case record");
   const provider = evidence.provider ?? list(evidence.llmRecords)[0]?.provider;
@@ -628,8 +673,11 @@ export function verifyBehaviorBatch(dir) {
         ? readContinuationLineage(dir, { history, identity, records: calls.records, turns: turnResults,
           wire: evidence.wire, pending: after.session_capture.body.pending_adoptions,
           baseline: stateChecks.facts.current_chapter }) : null;
+      const caseProof = caseRecord.case_id === "M18r1"
+        ? historicalSourceReadEvidence({ history, records: calls.records, turns: turnResults,
+          baseline: stateChecks.facts.current_chapter }) : continuation;
       const outcome = checkB27TargetedOutcome(caseRecord, before.session_capture.body,
-        after.session_capture.body, verdict.observed, stateChecks.facts, continuation);
+        after.session_capture.body, verdict.observed, stateChecks.facts, caseProof);
       verdict.targeted_mechanical = outcome;
       if (!outcome.ok) {
         verdict.mechanism_pass = false;

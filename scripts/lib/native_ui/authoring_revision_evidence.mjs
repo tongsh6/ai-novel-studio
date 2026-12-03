@@ -24,7 +24,7 @@ import {
 import {
   AUTHORING_REQUEST_IR,
   requestFactsFromRecord,
-  observationFacts, usableObservationFact, observationRefOf, proseObservationBodyReason,
+  observationFacts, usableObservationFact, observationRefOf, completeProsePage, currentChapterReadRefs,
 } from "./authoring_request_facts.mjs";
 const isObject = (value) =>
   value !== null && typeof value === "object" && !Array.isArray(value);
@@ -1597,7 +1597,6 @@ export function revisionWhyChecks({ wire, workId, sessionId, childTurnId, before
 }
 // One current continuation obligation, not one physical draft. Only real,
 // independently evidenced quality descendants can extend its pending lineage.
-const continuationHash = value => createHash("sha256").update(value, "utf8").digest("hex");
 const continuationBody = artifact => artifactItems(artifact).map(item => item.body).join("\n\n");
 
 function continuationCall(input, call, reason, requireGoal = true) {
@@ -1628,38 +1627,23 @@ function continuationGoal(scope, run) {
     goal.version === run.goal.version && scope.versions?.goal === run.goal.version;
 }
 
-function completeContinuationPage(payload, body, workId) {
-  const chars = Array.from(new Intl.Segmenter("zh", { granularity: "grapheme" }).segment(body)).length;
-  return payload.status === "ok" && payload.next_offset == null &&
-    payload.coverage?.work_id === workId && payload.coverage.prose_total_chars === chars &&
-    isDeepStrictEqual(payload.coverage.prose_range, { start: 1, end: chars }) &&
-    isDeepStrictEqual(payload.coverage.prose_byte_range, { start: 0, end: Buffer.byteLength(body) }) &&
-    payload.content?.source_hash === continuationHash(body) && nonBlank(observationRefOf(payload));
-}
-
 function continuationRead(input, request, { artifact, sourceTurn, refs } = {}) {
   const { baseline, history } = input, run = history.transcript.run;
-  const body = artifact ? continuationBody(artifact) : baseline.prose;
+  if (!artifact) return currentChapterReadRefs(request, baseline, run.work_id, refs);
+  const body = continuationBody(artifact);
   const matching = observationFacts(request.messageFacts).filter(usableObservationFact).filter(unit => {
     const page = unit.payload;
-    if (!completeContinuationPage(page, body, run.work_id)) return false;
+    if (!completeProsePage(page, body, run.work_id)) return false;
     const ref = observationRefOf(page);
     if (refs && !refs.includes(ref)) return false;
-    if (artifact) {
-      const fact = page.content.facts?.artifact;
-      return page.content.tool === "session_adoptions" &&
-        page.coverage.session_id === run.session_id && page.coverage.artifact_ref === artifact.artifact_id &&
-        list(page.source_refs).includes(artifact.artifact_id) && isDeepStrictEqual(page.versions, {}) &&
-        page.content.summary === body && fact?.artifact_ref === artifact.artifact_id &&
-        fact.status === "TENTATIVE" && fact.artifact_type === "prose_fragment" &&
-        fact.source_turn_ref === sourceTurn && fact.content_source_ref === artifact.source_tool_result_ref &&
-        fact.target_chapter_ref === baseline.chapter_ref;
-    }
-    return page.content.tool === "chapter_read" && page.coverage.chapter_ref === baseline.chapter_ref &&
-      list(page.source_refs).includes(baseline.chapter_ref) &&
-      isDeepStrictEqual(page.versions, baseline.versions) &&
-      isDeepStrictEqual(page.content.draft_version_facts, baseline.draft_version_facts) &&
-      proseObservationBodyReason(page, body) === null && page.content.summary.endsWith(body);
+    const fact = page.content.facts?.artifact;
+    return page.content.tool === "session_adoptions" &&
+      page.coverage.session_id === run.session_id && page.coverage.artifact_ref === artifact.artifact_id &&
+      list(page.source_refs).includes(artifact.artifact_id) && isDeepStrictEqual(page.versions, {}) &&
+      page.content.summary === body && fact?.artifact_ref === artifact.artifact_id &&
+      fact.status === "TENTATIVE" && fact.artifact_type === "prose_fragment" &&
+      fact.source_turn_ref === sourceTurn && fact.content_source_ref === artifact.source_tool_result_ref &&
+      fact.target_chapter_ref === baseline.chapter_ref;
   }).map(unit => observationRefOf(unit.payload));
   return [...new Set(matching)];
 }

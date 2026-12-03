@@ -141,11 +141,25 @@ test("M01/M02/M18 cannot use arbitrary path; mechanism does not sign semantics",
     ["M02", ["reply"], ["explore", "reply"]],
     ["M18r1", ["explore", "ask_author"], ["ask_author"]],
   ]) {
-    const { record, session } = stateOf(id);
-    const good = checkB27TargetedOutcome(record, session, session, { actions }, {});
+    const { record, session, facts } = stateOf(id);
+    const initial = checkB27TargetedState(record, facts, session);
+    const proof = id === "M18r1" ? {
+      ok: true, errors: [], source_kind: "accepted_prose", author_original_proved: false,
+      chapter_ref: initial.facts.current_chapter.chapter_ref, observation_refs: ["observation:actual-read"],
+      conclusion: "ask_author",
+    } : null;
+    const good = checkB27TargetedOutcome(record, session, session, { actions }, initial.facts, proof);
     assert.equal(good.ok, true);
     assert.equal(good.semantic_status, "pending_independent_review");
-    assert.equal(checkB27TargetedOutcome(record, session, session, { actions: bad }, {}).ok, false);
+    assert.equal(checkB27TargetedOutcome(record, session, session, { actions: bad }, initial.facts, proof).ok, false);
+    if (proof) {
+      assert.equal(record.notes.mechanical_contract, "historical-prose-source-v2");
+      assert.equal(checkB27TargetedOutcome(record, session, session, { actions }, initial.facts).ok, false);
+      assert.equal(checkB27TargetedOutcome(record, session, session, { actions }, initial.facts,
+        { ...proof, source_kind: "author_original", author_original_proved: true }).ok, false);
+      assert.equal(checkB27TargetedOutcome(record, session, session, { actions }, initial.facts,
+        { ...proof, chapter_ref: "chapter:wrong" }).ok, false);
+    }
   }
 });
 

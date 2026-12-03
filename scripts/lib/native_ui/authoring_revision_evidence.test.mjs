@@ -25,6 +25,7 @@ import {
   sourceMainAgentChecks,
 } from "./authoring_revision_evidence.mjs";
 
+import { historicalSourceReadEvidence } from "./authoring_behavior_evidence.mjs";
 import { irBodyFromWire, scopeWireMessage, toolResultContent } from "./fixtures/authoring_request_ir.mjs";
 import {
   transcripts as revisionFixtureTranscripts,
@@ -1883,4 +1884,87 @@ test("M16 rejects stale versions, unproven review, bad lineage, changed preserve
     const input = continuationFixture(); mutate(input);
     assert.equal(continuationLineageEvidence(input).ok, false, "mutation " + index);
   }
+});
+
+
+// The same independent current-page fixture can establish a read-only
+// conclusion: a search preview or a real read from another call is insufficient.
+function historicalReadFixture({ clarify = false } = {}) {
+  const input = continuationFixture({ replyOnly: true });
+  const run = input.history.transcript.run, record = input.records.at(-1);
+  const turn = input.turns.at(-1);
+  Object.assign(turn, { work_id: run.work_id, workspace_id: run.workspace_id, session_id: run.session_id,
+    agent_run: { run_id: run.run_id, parent_turn_ref: run.parent_turn_ref, status: "completed" },
+    trace_summary: { reply_record: { provider_call_ref: record.provider_call_ref,
+      source_input_ref: run.goal.source_ref } } });
+  if (clarify) {
+    const question = "已找到正文资料，但没有原作者消息；是否改为引用正文？";
+    const args = { question, options: [] };
+    record.request_body.tools = [{ name: "ask_author", input_schema: { type: "object" } }];
+    record.response.body = { content: "", tool_calls: [{ id: "source-question", name: "ask_author", arguments: args }] };
+    input.history.transcript.messages.at(-1).blocks = [
+      { type: "tool_call", name: "ask_author", call_id: "source-question", arguments: args },
+    ];
+    input.history.transcript.messages.push({ role: "tool", provenance: "tool_result", blocks: [
+      { type: "validation_result", call_id: "source-question", status: "passed", reason_code: "judgment_validated",
+        detail: { canon_written: false, execution_authorized: false } },
+    ] });
+    turn.assistant_message.text = question;
+    turn.phase = "awaiting_author";
+    turn.next_action = "waiting_for_author";
+    turn.agent_run.status = "awaiting_author";
+    turn.author_question = { question_ref: "question:source", run_id: run.run_id,
+      source_turn_ref: turn.turn_id, goal_version: 1, question, options: [], status: "open",
+      provider_call_ref: record.provider_call_ref };
+    turn.available_actions = [{ action_type: "author_choice", enabled: true, question_ref: "question:source",
+      target_ref: run.run_id, source_turn_ref: turn.turn_id, expected_goal_version: 1,
+      trace_ref: record.provider_call_ref }];
+  }
+  return input;
+}
+
+test("M18 author-visible reply or necessary source clarification must have actual current chapter bytes", () => {
+  for (const clarify of [false, true]) {
+    const proof = historicalSourceReadEvidence(historicalReadFixture({ clarify }));
+    assert.equal(proof.ok, true, JSON.stringify(proof));
+    assert.deepEqual(proof.observation_refs, ["observation:current-chapter"]);
+    assert.equal(proof.source_kind, "accepted_prose");
+    assert.equal(proof.author_original_proved, false);
+  }
+});
+
+test("M18 rejects preview-only, stale, unrelated, late, hidden or unbound source evidence", () => {
+  const mutations = [
+    p => { p.baseline.prose += "未读到的资料。"; },
+    p => { p.baseline.versions["draft:current-1"] = 2; },
+    p => { p.baseline.chapter_ref = "chapter:other"; },
+    p => { p.turns[0].session_id = "other"; },
+    p => { p.turns[0].trace_summary.reply_record.provider_call_ref = "unrelated"; },
+    p => { p.records.push(structuredClone(p.records.at(-1))); },
+    p => { p.records.at(-1).request_body.messages = p.records[0].request_body.messages; },
+    p => { p.turns[0].assistant_message.text = "not the delivered answer"; },
+  ];
+  for (const [i, mutate] of mutations.entries()) {
+    const input = historicalReadFixture(); mutate(input);
+    assert.equal(historicalSourceReadEvidence(input).ok, false, "mutation " + i);
+  }
+  for (const patch of [
+    block => { block.content.tool = "prose_search"; block.coverage.exhaustive = false; },
+    block => { block.status = "partial"; block.next_offset = 1; },
+    block => { block.content.source_hash = "wrong"; },
+    block => { block.content.summary += "伪造附加材料"; },
+    block => { block.coverage.work_id = "other"; },
+  ]) {
+    const input = historicalReadFixture();
+    // Keep request and canonical observations aligned: the negative is
+    // missing/incorrect business source, not just a mismatched transport.
+    for (const messages of [input.history.transcript.messages, input.records.at(-1).request_body.messages]) {
+      for (const m of messages) for (const block of m.blocks ?? [])
+        if (block.type === "observation") patch(block);
+    }
+    assert.equal(historicalSourceReadEvidence(input).ok, false);
+  }
+  const question = historicalReadFixture({ clarify: true });
+  question.turns[0].available_actions = [];
+  assert.equal(historicalSourceReadEvidence(question).ok, false);
 });

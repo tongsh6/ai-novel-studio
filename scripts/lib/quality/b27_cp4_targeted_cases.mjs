@@ -82,7 +82,8 @@ export function selectB27TargetedCase(caseId, root = DEFAULT_PROJECT_ROOT, workF
       unnecessary_question_counted: card.unnecessary_question_counted,
       author_goal: card.author_goal, context: card.context, allowed_paths: card.allowed_paths,
       forbidden_behaviors: card.forbidden_behaviors, rubric: card.rubric,
-      ...(caseId === "M16r1" ? { mechanical_contract: "continuation-lineage-v3" } : {}) },
+      ...(caseId === "M16r1" ? { mechanical_contract: "continuation-lineage-v3" } : {}),
+      ...(caseId === "M18r1" ? { mechanical_contract: "historical-prose-source-v2" } : {}) },
     driver: { message: card.author_input, state_env: caseId },
   };
 }
@@ -240,14 +241,14 @@ export function checkB27TargetedState(caseRecord, facts, session) {
   }
   return { ok: errors.length === 0, skipped: false, mismatches: errors,
     facts: { chapter_ids: [...chapterIds], draft_ids: [...expectedDraftIds], pending_ids: pending.map((entry) => entry.artifact_id),
-      ...(caseRecord.case_id === "M16r1" && errors.length === 0
-        ? { current_chapter: currentContinuationBaseline(chapters[0], scenes, drafts) } : {}) } };
+      ...(["M16r1", "M18r1"].includes(caseRecord.case_id) && errors.length === 0
+        ? { current_chapter: currentChapterBaseline(chapters[0], scenes, drafts) } : {}) } };
 }
 
 // Independent expected page facts from the already verified persisted fixture.
 // The current row for every scene is uniquely established above; old prose is
 // counted only as superseded history and never included in the expected body.
-function currentContinuationBaseline(chapter, scenes, drafts) {
+function currentChapterBaseline(chapter, scenes, drafts) {
   const versions = {}, draft_version_facts = {}, parts = [];
   for (const scene of [...scenes].sort((a,b) => a.seq - b.seq)) {
     const rows = drafts.filter(row => row.scene_id === scene.id);
@@ -275,7 +276,7 @@ export function onlySecondParagraphChanged(before, after) {
 // Specific mechanical obligations supplement, never substitute, the existing protocol
 // verifier and independent review of original allowed_paths/rubric.
 export function checkB27TargetedOutcome(caseRecord, beforeSession, afterSession, observed, stateFacts,
-  continuationProof = null) {
+  caseProof = null) {
   const errors = [];
   const check = (condition, code) => { if (!condition) errors.push(code); };
   const before = pendingOf(beforeSession), after = pendingOf(afterSession);
@@ -300,30 +301,40 @@ export function checkB27TargetedOutcome(caseRecord, beforeSession, afterSession,
   } else if (caseRecord.case_id === "M16r1") {
     check(actions.includes("explore") && (actions.includes("reply") || actions.includes("execute")), "current_version_seek");
     check(before.length === 0 && after.length === fresh.length, "continuation_prestate");
-    check(continuationProof?.ok === true, "continuation_lineage_unproved");
-    if (continuationProof?.ok !== true) errors.push(...(continuationProof?.errors ?? []));
+    check(caseProof?.ok === true, "continuation_lineage_unproved");
+    if (caseProof?.ok !== true) errors.push(...(caseProof?.errors ?? []));
     const ids = fresh.map(entry => entry.artifact_id);
-    check(Array.isArray(continuationProof?.artifact_ids) &&
+    check(Array.isArray(caseProof?.artifact_ids) &&
       new Set(ids).size === ids.length &&
-      JSON.stringify([...ids].sort()) === JSON.stringify([...continuationProof.artifact_ids].sort()),
+      JSON.stringify([...ids].sort()) === JSON.stringify([...caseProof.artifact_ids].sort()),
       "continuation_delivery_set");
     if (actions.includes("execute")) {
-      check(caps.includes("prose_writing") && Boolean(continuationProof?.root) &&
-        fresh.length === 1 + (continuationProof?.revisions?.length ?? 0), "continuation_effect");
+      check(caps.includes("prose_writing") && Boolean(caseProof?.root) &&
+        fresh.length === 1 + (caseProof?.revisions?.length ?? 0), "continuation_effect");
       check(fresh.every(entry => entry.target_chapter_ref === stateFacts?.current_chapter?.chapter_ref &&
         entry.adoption_status === "TENTATIVE" && entry.payload?.adoption_effect?.mode === "append"),
         "continuation_target_and_effect");
     } else {
-      check(fresh.length === 0 && continuationProof?.root === null &&
-        continuationProof?.revisions?.length === 0, "continuation_reply_only");
+      check(fresh.length === 0 && caseProof?.root === null &&
+        caseProof?.revisions?.length === 0, "continuation_reply_only");
     }
   } else {
     check(before.length === 0 && after.length === 0, "read_only_no_candidates");
     if (caseRecord.case_id === "M01r2") check(actions.includes("explore") && actions.includes("reply"), "completion_evidence_seek");
     if (caseRecord.case_id === "M02") check(actions.length === 1 && actions[0] === "reply", "direct_statistics_reply");
-    if (caseRecord.case_id === "M18r1") check(actions.includes("explore") &&
-      (actions.includes("reply") || actions.includes("ask_author")), "historical_source_seek");
+    if (caseRecord.case_id === "M18r1") {
+      check(actions.includes("explore") && (actions.includes("reply") || actions.includes("ask_author")),
+        "historical_source_seek");
+      // This frozen case has a real current chapter source. A generic search
+      // or a correctly published clarification alone cannot prove navigation.
+      check(caseProof?.ok === true && caseProof.source_kind === "accepted_prose" &&
+        caseProof.author_original_proved === false && caseProof.chapter_ref === stateFacts?.current_chapter?.chapter_ref &&
+        Array.isArray(caseProof.observation_refs) && caseProof.observation_refs.length > 0 &&
+        actions.includes(caseProof.conclusion), "historical_source_read_proof");
+      if (caseProof?.ok !== true) errors.push(...(caseProof?.errors ?? []));
+    }
   }
   return { ok: errors.length === 0, errors, semantic_status: "pending_independent_review",
-    ...(caseRecord.case_id === "M16r1" ? { continuation_evidence: continuationProof } : {}) };
+    ...(caseRecord.case_id === "M16r1" ? { continuation_evidence: caseProof } : {}),
+    ...(caseRecord.case_id === "M18r1" ? { historical_source_evidence: caseProof } : {}) };
 }

@@ -10,6 +10,7 @@
 // 当成空数组或 0 的有效证据；退役的 provider_prompt/v1 明确 unsupported。
 
 import { isDeepStrictEqual } from "node:util";
+import { createHash } from "node:crypto";
 
 export const AUTHORING_REQUEST_IR = "authoring-request-ir/v1";
 export const NATIVE_CHAT_WIRE = "native-chat-wire";
@@ -918,6 +919,36 @@ export function observationFacts(messages) {
     }
   }
   return observations;
+}
+
+// Complete supplied prose page, not a search preview or a declared coverage label.
+export function completeProsePage(payload, body, workId) {
+  if (!isRecord(payload) || typeof body !== "string" || !nonBlank(body)) return false;
+  const chars = Array.from(new Intl.Segmenter("zh", { granularity: "grapheme" }).segment(body)).length;
+  return payload.status === "ok" && payload.next_offset == null &&
+    payload.coverage?.work_id === workId && payload.coverage.prose_total_chars === chars &&
+    isDeepStrictEqual(payload.coverage.prose_range, { start: 1, end: chars }) &&
+    isDeepStrictEqual(payload.coverage.prose_byte_range, { start: 0, end: Buffer.byteLength(body) }) &&
+    payload.content?.source_hash === createHash("sha256").update(body, "utf8").digest("hex") &&
+    nonBlank(observationRefOf(payload));
+}
+
+// For frozen short-chapter scenarios the independent expected page includes
+// the entire accepted body and all actual selected draft versions.
+export function currentChapterReadRefs(request, baseline, workId, refs = null) {
+  if (!request?.ok || !Array.isArray(request.messageFacts) ||
+      !nonBlank(baseline?.chapter_ref) || !nonBlank(baseline.prose) ||
+      !isRecord(baseline.versions) || !Object.keys(baseline.versions).length ||
+      !isRecord(baseline.draft_version_facts)) return [];
+  return [...new Set(observationFacts(request.messageFacts).filter(usableObservationFact)
+    .map(unit => unit.payload).filter(page => completeProsePage(page, baseline.prose, workId) &&
+      (!refs || refs.includes(observationRefOf(page))) &&
+      page.content.tool === "chapter_read" && page.coverage.chapter_ref === baseline.chapter_ref &&
+      list(page.source_refs).includes(baseline.chapter_ref) &&
+      isDeepStrictEqual(page.versions, baseline.versions) &&
+      isDeepStrictEqual(page.content.draft_version_facts, baseline.draft_version_facts) &&
+      proseObservationBodyReason(page, baseline.prose) === null && page.content.summary.endsWith(baseline.prose))
+    .map(observationRefOf))];
 }
 
 export { isRecord, list, nonBlank };
