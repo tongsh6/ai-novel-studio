@@ -372,6 +372,14 @@ defmodule NovelApplication.AgentRunPlotOutlineFlowTest do
     assert scope.next_seq == 2
     assert scope.next_chapter_seq == 2
 
+    assert {:error, :planning_volume_scope_stale} =
+             DialoguePlanningService.plan_agent_run(%{
+               text: "规划下一卷",
+               work_id: work.id,
+               session_id: session.id,
+               volume_scope: %{scope | next_chapter_seq: 3}
+             })
+
     items = [
       %{item_id: "steer-blueprint", title: "卷蓝图", body: "新卷｜序号：2｜目标冲突：追踪"},
       %{item_id: "steer-chapter", title: "第02章：启程", body: "所属卷：新卷\n情节推进：启程"}
@@ -393,7 +401,21 @@ defmodule NovelApplication.AgentRunPlotOutlineFlowTest do
       )
 
     assert_receive {:volume_in_flight, worker, previous}, 5_000
+    on_exit(fn -> send(worker, :release_volume_result) end)
     assert previous.run.run_id == run_id
+
+    assert {:ok, active} = AgentRunService.state(run_id)
+    assert active.run.authority_scope[:volume_scope] == scope
+
+    record = NovelPersistence.AgentRunLog.get_run(run_id)
+    assert {:ok, restored} = NovelApplication.AgentRunPersistence.restore_run(record)
+
+    assert NovelDomain.VolumeScope.normalize(NovelDomain.AgentRun.author_volume_scope(restored)) ==
+             scope
+
+    user = Enum.find(NovelPersistence.MemoryLog.transcript(session.id), &(&1.role == "user"))
+    assert user.turn_id == "turn-volume-steer"
+    assert user.content["volume_scope"] == Jason.decode!(Jason.encode!(scope))
 
     assert get_in(NovelTest.TestProviderPrompt.scope_content(previous), [
              "operation",
@@ -448,6 +470,14 @@ defmodule NovelApplication.AgentRunPlotOutlineFlowTest do
     assert {:ok, finished} = AgentRunService.state(run_id)
     assert finished.run.status == :completed
     assert finished.run.goal.version == 2
+    refute Map.has_key?(finished.run.authority_scope, :volume_scope)
+
+    assert {:ok, restored_after} =
+             run_id
+             |> NovelPersistence.AgentRunLog.get_run()
+             |> NovelApplication.AgentRunPersistence.restore_run()
+
+    assert is_nil(NovelDomain.AgentRun.author_volume_scope(restored_after))
     assert finished.run.profile_ref == "judgment_loop_v1"
     assert finished.run.pending_artifact_refs == []
     assert finished.final_turn_result.assistant_message.text == "保留第一卷，先讨论方向。"

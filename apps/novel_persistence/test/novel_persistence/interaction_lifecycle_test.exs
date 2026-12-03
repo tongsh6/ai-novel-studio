@@ -107,6 +107,29 @@ defmodule NovelPersistence.InteractionLifecycleTest do
     assert entry.content["draft_chapter_ref"] == ref
   end
 
+  test "同一作者提交的下一卷范围不可在重传时替换或省略", %{attrs: attrs} do
+    scope = %{
+      next_seq: 2,
+      current_volume_seq: 1,
+      current_volume_title: "第一卷",
+      next_chapter_seq: 4,
+      existing_volume_count: 1,
+      existing_chapter_count: 3
+    }
+
+    bound = Map.put(attrs, :volume_scope, scope)
+    assert {:ok, %{duplicate?: false}} = InteractionLifecycle.call(:receive, bound)
+    assert {:ok, "run-1"} = InteractionLifecycle.received_user_run(bound)
+
+    for other <- [attrs, Map.put(bound, :volume_scope, %{scope | next_chapter_seq: 5})] do
+      assert {:error, :input_identity_conflict} = InteractionLifecycle.received_user_run(other)
+      assert {:error, :input_identity_conflict} = InteractionLifecycle.call(:receive, other)
+    end
+
+    assert [entry] = MemoryLog.transcript(attrs.session_id)
+    assert entry.content["volume_scope"] == Jason.decode!(Jason.encode!(scope))
+  end
+
   test "结果去重与终态回填不覆盖作者原文", %{attrs: attrs} do
     assert {:ok, _} = InteractionLifecycle.call(:receive, attrs)
 

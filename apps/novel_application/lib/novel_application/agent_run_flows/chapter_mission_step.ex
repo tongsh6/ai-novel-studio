@@ -81,7 +81,7 @@ defmodule NovelApplication.AgentRunFlows.ChapterMissionStep do
 
   @doc "Prepare work-level planning only after the main Agent selected that operation."
   def prepare_planning(run, spec, staged, request, turn_id) do
-    with {:ok, volume_scope} <- current_volume_scope(run, spec),
+    with {:ok, volume_scope} <- current_volume_scope(run),
          {:ok, qualified} <- NovelApplication.AuthoringOperation.qualify_observations(request) do
       author = author_planning_mission(spec, run, &ChapterMissionQualification.read_current/3)
 
@@ -136,25 +136,12 @@ defmodule NovelApplication.AgentRunFlows.ChapterMissionStep do
     planning_inputs(run, spec, context, sources)
   end
 
-  defp current_volume_scope(%{goal: %{version: 1}} = run, spec) do
-    case map_get(spec, :volume_scope) do
-      nil ->
-        {:ok, nil}
-
-      requested ->
-        with %{} = normalized <- NovelDomain.VolumeScope.normalize(requested),
-             {:ok, ^normalized} <-
-               run.work_id
-               |> NovelApplication.ReadingProjectionService.toc()
-               |> NovelDomain.VolumeScope.from_toc() do
-          {:ok, normalized}
-        else
-          _ -> {:error, :planning_volume_scope_stale}
-        end
-    end
+  defp current_volume_scope(run) do
+    NovelApplication.ReadingProjectionService.qualify_next_volume_scope(
+      run.work_id,
+      NovelDomain.AgentRun.author_volume_scope(run)
+    )
   end
-
-  defp current_volume_scope(_run, _spec), do: {:ok, nil}
 
   def native_planning_current?(run, spec, staged, volume_scope, request, turn_id) do
     case prepare_planning(run, spec, staged, request, turn_id) do

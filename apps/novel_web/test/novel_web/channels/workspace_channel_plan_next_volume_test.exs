@@ -92,6 +92,24 @@ defmodule NovelWeb.WorkspaceChannelPlanNextVolumeTest do
     refute_push("agent_run_state", _, 50)
   end
 
+  test "下一卷动作不能引用当前会话以外的作品或会话" do
+    {work_id, socket} = join_work_with_volumes()
+    {:ok, foreign} = WorkService.create(%{title: "另一作品"})
+    {:ok, %{active_session: %{id: foreign_session}}} = WorkSessionService.resume(foreign.id)
+    volume = insert_volume(foreign.id, "另一作品首卷", 1)
+    insert_chapter(foreign.id, volume.id, "另一作品首章", 1)
+
+    for payload <- [
+          %{"work_id" => foreign.id},
+          %{"work_id" => work_id, "session_id" => foreign_session}
+        ] do
+      ref = push(socket, "plan_next_volume", payload)
+      assert_reply(ref, :error, %{reason: "message_scope_mismatch"})
+    end
+
+    refute_push("agent_run_state", _, 50)
+  end
+
   test "payload 非 map → invalid_payload（不崩）" do
     {:ok, _, socket} =
       UserSocket

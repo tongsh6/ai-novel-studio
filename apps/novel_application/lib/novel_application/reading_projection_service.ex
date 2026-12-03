@@ -36,6 +36,20 @@ defmodule NovelApplication.ReadingProjectionService do
     ReadingProjectionRepo.toc(work_id)
   end
 
+  @doc "Qualify the author's bound next-volume range against the current work directory."
+  def qualify_next_volume_scope(_work_id, nil), do: {:ok, nil}
+
+  def qualify_next_volume_scope(work_id, requested) when is_binary(work_id) do
+    with %{} = normalized <- NovelDomain.VolumeScope.normalize(requested),
+         {:ok, ^normalized} <- work_id |> toc() |> NovelDomain.VolumeScope.from_toc() do
+      {:ok, normalized}
+    else
+      _ -> {:error, :planning_volume_scope_stale}
+    end
+  end
+
+  def qualify_next_volume_scope(_work_id, _requested), do: {:error, :planning_volume_scope_stale}
+
   @doc "按本作品目录中的真实章节 ref 读取设计态及当前已采纳章摘要。"
   @spec chapter_design(String.t(), String.t()) :: {:ok, map()} | {:error, :chapter_not_found}
   def chapter_design(work_id, chapter_ref) do

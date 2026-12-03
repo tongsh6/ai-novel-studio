@@ -228,6 +228,7 @@ defmodule NovelPersistence.InteractionLifecycle do
       agent_run_id: attrs.run_id,
       candidate_selection: Map.get(attrs, :candidate_selection),
       draft_chapter_ref: Map.get(attrs, :draft_chapter_ref),
+      volume_scope: Map.get(attrs, :volume_scope),
       finding_receipt_ref: Map.get(attrs, :finding_receipt_ref),
       generate_micro_plan: Map.get(attrs, :generate_micro_plan, false),
       submission_id: Map.get(attrs, :submission_id, attrs.turn_id),
@@ -273,6 +274,7 @@ defmodule NovelPersistence.InteractionLifecycle do
     content["text"] == attrs.text and
       same_input_bindings?(content, attrs) and
       content["candidate_selection"] == jsonable(Map.get(attrs, :candidate_selection)) and
+      content["volume_scope"] == jsonable(Map.get(attrs, :volume_scope)) and
       Map.get(content, "message_kind", "user_message") ==
         Map.get(attrs, :message_kind, "user_message") and
       Map.get(content, "generate_micro_plan", false) ==

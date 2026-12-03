@@ -254,12 +254,20 @@ defmodule NovelWeb.WorkspaceChannel do
   def handle_in("plan_next_volume", payload, socket) when is_map(payload) do
     t0 = System.monotonic_time(:millisecond)
     requested_work_id = Map.get(payload, "work_id") || socket.assigns[:work_id]
+    turn_id = NovelFoundation.ID.unique("turn")
 
     LogEmit.emit(:channel, :plan_next_volume, :start, %{work_id: requested_work_id})
 
     with {:ok, work_id} <- plan_next_volume_work_id(requested_work_id),
+         :ok <-
+           validate_submission_identity(
+             payload,
+             socket.assigns[:work_id],
+             socket.assigns[:session_id],
+             turn_id
+           ),
          {:ok, scope} <- plan_next_volume_scope(work_id) do
-      submit_next_volume_plan(socket, work_id, scope, t0)
+      submit_next_volume_plan(socket, work_id, scope, turn_id, t0)
     else
       {:error, reason} ->
         duration = System.monotonic_time(:millisecond) - t0
@@ -2456,10 +2464,9 @@ defmodule NovelWeb.WorkspaceChannel do
     end
   end
 
-  defp submit_next_volume_plan(socket, work_id, scope, t0) do
+  defp submit_next_volume_plan(socket, work_id, scope, turn_id, t0) do
     ws_id = socket.assigns[:workspace_id] || "lobby"
     session_id = socket.assigns[:session_id]
-    turn_id = NovelFoundation.ID.unique("turn")
 
     params = %{
       text: "请规划下一卷（第#{scope.next_seq}卷）的卷蓝图与该卷开篇章节大纲。",
@@ -2467,8 +2474,8 @@ defmodule NovelWeb.WorkspaceChannel do
       workspace_id: ws_id,
       work_id: work_id,
       session_id: session_id,
-      generate_plan: true,
-      generate_micro_plan: true,
+      generate_plan: false,
+      generate_micro_plan: false,
       turn_id: turn_id,
       candidate_selection: nil,
       author_limits: nil,

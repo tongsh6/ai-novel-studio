@@ -89,12 +89,14 @@ defmodule NovelApplication.DialoguePlanningService do
       {:error, :empty_text}
     else
       with {:ok, profile} <- submission_profile(input),
-           {:ok, source} <- finding_source(input) do
+           {:ok, source} <- finding_source(input),
+           {:ok, volume_scope} <- qualify_author_volume_scope(input) do
         {:ok,
          run_spec_for_profile(
            profile,
            input
            |> Map.put(:finding_source, source)
+           |> Map.put(:volume_scope, volume_scope)
            |> Map.put(:context_fetcher, context_fetcher)
            |> Map.put_new(:trigger, %{kind: "user_message"}),
            nil,
@@ -116,6 +118,23 @@ defmodule NovelApplication.DialoguePlanningService do
       )
 
   defp finding_source(_input), do: {:ok, nil}
+
+  defp qualify_author_volume_scope(%{volume_scope: requested} = input)
+       when not is_nil(requested) do
+    if Enum.all?(
+         [:draft_chapter_ref, :finding_receipt_ref, :candidate_selection],
+         &is_nil(input[&1])
+       ) do
+      NovelApplication.ReadingProjectionService.qualify_next_volume_scope(
+        input[:work_id],
+        requested
+      )
+    else
+      {:error, :planning_volume_scope_stale}
+    end
+  end
+
+  defp qualify_author_volume_scope(_input), do: {:ok, nil}
 
   # A chapter-card draft is an explicit author operation, not a classification of prose.
   defp submission_profile(input) do
@@ -290,6 +309,7 @@ defmodule NovelApplication.DialoguePlanningService do
         do: map_get(input, :draft_chapter_ref)
       )
     )
+    |> maybe_put_fact(:volume_scope, if(profile == :profile_routing, do: input[:volume_scope]))
   end
 
   defp maybe_put_fact(scope, key, value) do

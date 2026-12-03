@@ -411,6 +411,17 @@ defmodule NovelDomain.AgentRun do
 
   def author_draft_chapter_ref(_run), do: nil
 
+  @doc "The next-volume range bound to the initial author goal, never an authorization from a model plan."
+  def author_volume_scope(%__MODULE__{
+        parent_turn_ref: ref,
+        goal: %{version: 1, source_ref: ref},
+        trigger: %{kind: "user_message"},
+        authority_scope: scope
+      }),
+      do: value(scope, :volume_scope)
+
+  def author_volume_scope(_run), do: nil
+
   defp normalize_authority(scope) when is_map(scope) do
     authority = %{
       production_write: value(scope, :production_write) == true,
@@ -425,6 +436,7 @@ defmodule NovelDomain.AgentRun do
     |> maybe_put_authority_fact(:target_revision_ref, value(scope, :target_revision_ref))
     |> maybe_put_authority_fact(:target_revision, value(scope, :target_revision))
     |> maybe_put_authority_fact(:draft_chapter_ref, value(scope, :draft_chapter_ref))
+    |> maybe_put_authority_fact(:volume_scope, value(scope, :volume_scope))
   end
 
   defp normalize_authority(_), do: %{production_write: false, allowed_tools: []}

@@ -568,7 +568,13 @@ defmodule NovelApplication.AgentRunServer do
   end
 
   defp put_author_goal(run, text, version) do
-    scope = Map.drop(run.authority_scope, [:draft_chapter_ref, "draft_chapter_ref"])
+    scope =
+      Map.drop(run.authority_scope, [
+        :draft_chapter_ref,
+        "draft_chapter_ref",
+        :volume_scope,
+        "volume_scope"
+      ])
 
     run = %{
       run
@@ -2634,7 +2640,8 @@ defmodule NovelApplication.AgentRunServer do
 
   defp merge_checkpoint_artifacts(turn_result, artifact_results) do
     pending =
-      for result <- artifact_results, entry <- get_in(result, [:adoption_state, :pending]) || [] do
+      for result <- artifact_results,
+          entry <- get_in(result, [:adoption_state, :pending]) || [] do
         Map.put(entry, :source_turn_ref, map_value(entry, :source_turn_ref) || result.turn_id)
       end
 
