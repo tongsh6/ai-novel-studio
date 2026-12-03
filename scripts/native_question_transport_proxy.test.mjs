@@ -85,7 +85,7 @@ async function listen(server) {
   return server.address().port;
 }
 
-async function proxyFixture(t) {
+async function proxyFixture(t, onFrame = null) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "au08-channel-proxy-"));
   const seen = [];
   const upstream = http.createServer();
@@ -95,6 +95,7 @@ async function proxyFixture(t) {
       client.on("message", (data) => {
         const received = JSON.parse(data.toString());
         seen.push(received);
+        if (onFrame) return onFrame(client);
         client.send(JSON.stringify([
           received[0],
           received[1],
@@ -129,6 +130,24 @@ async function proxyFixture(t) {
       fs.writeFileSync(controlPath, JSON.stringify(value));
     },
   };
+}
+
+for (const [name, expected, close] of [
+  ["abrupt", [1006, ""], peer => peer.terminate()],
+  ["empty close", [1005, ""], peer => peer.close(1005)],
+  ["restarting", [1012, "后端换代"], peer => peer.close(1012, "后端换代")],
+  ["normal", [1000, "完成"], peer => peer.close(1000, "完成")],
+]) {
+  test("真实上游 WebSocket 关闭事实到达客户端：" + name, {timeout:5000}, async t => {
+    const proxy = await proxyFixture(t,close);
+    const socket = new WebSocket(`ws://127.0.0.1:${proxy.proxyPort}/socket/websocket`);
+    const closed = new Promise((resolve,reject) => {
+      socket.once("error",reject);
+      socket.once("close",(code,reason)=>resolve([code,reason]));
+    });
+    socket.once("open",()=>socket.send(JSON.stringify(frame("close"))));
+    assert.deepEqual(await closed,expected);
+  });
 }
 
 function request(port, outbound) {

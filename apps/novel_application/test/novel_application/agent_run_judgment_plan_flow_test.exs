@@ -14,6 +14,144 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
   alias NovelCommon.Contracts.ProviderOutput
   alias NovelFoundation.Enums.AdoptionStatus
 
+  @budget_author_text "设计角色、大纲和正文改写计划，测试预算余量不足"
+
+  test "D5 桌面替身读取一次，等待实际授权后交付大纲和试写候选，仍留角色步骤" do
+    {:ok, work} = NovelApplication.WorkService.create(%{"title" => "预算验收起点"})
+    {:ok, session} = NovelPersistence.WorkSessionRepo.ensure_active_for_work(work.id)
+    parent = self()
+
+    provider = %Execution{
+      result_fn: fn ir ->
+        assert {:ok, response} = SliceVerify.complete(nil, nil, ir, %{})
+        ref = TestAgenticLoopFixtures.unique_provider_call_id("pc-budget")
+
+        {:ok,
+         TestAgenticLoopFixtures.judgment_response(response.content, response.tool_calls, ref)}
+      end
+    }
+
+    input = %{
+      text: @budget_author_text,
+      work_id: work.id,
+      workspace_id: work.id,
+      session_id: session.id,
+      turn_id: "budget-input",
+      author_limits: %{max_steps: 1},
+      quality_provider_execution: provider,
+      ledger_reader: &NovelPersistence.LedgerRepository.list_all/1,
+      character_reader: &NovelPersistence.WorkArchiveRepo.characters/1,
+      written_progress_reader: &NovelPersistence.LedgerRepository.written_progress/1,
+      planning_mission_reader: &NovelPersistence.PlanningMissionRepo.get_mission/1,
+      planning_mission_writer: &NovelPersistence.PlanningMissionRepo.put_tentative/2,
+      interaction_store: &NovelPersistence.InteractionLifecycle.call/2
+    }
+
+    assert {:ok, spec} =
+             DialoguePlanningService.plan_agent_run(
+               input,
+               NovelPersistence.WorkspaceContext.context_fetcher_with_query(),
+               provider
+             )
+
+    attrs =
+      NovelApplication.TestAgentEventRelay.observe(spec.run_attrs, fn event ->
+        send(parent, {:agent_event, event.event_type, event})
+      end)
+
+    assert {:ok, run} =
+             AgentRunService.start_bounded(attrs,
+               next_step_planner: spec.next_step_planner,
+               interaction_input: spec.interaction_input,
+               interaction_store: spec.interaction_store
+             )
+
+    NovelApplication.TestAgentRunCleanup.register_run(run)
+
+    first_events =
+      NovelApplication.TestAgentEventRelay.collect_agent_events_until(:awaiting_author, 5_000)
+
+    assert {:ok, first} = AgentRunService.state(run)
+    assert first.run.profile_ref == "judgment_loop_v1"
+    assert first.run.consumed_budget.execution_steps == 1
+    assert first.run.consumed_budget.tool_calls == 1
+    assert first.run.pending_artifact_refs == []
+
+    assert Enum.map(first.final_turn_result.plan_step_selection, & &1.step_ref) ==
+             ~w(plot_outline prose_writing character_evolution)
+
+    assert Enum.count(first_events, fn {kind, _} -> kind == :plan_drafted end) == 1
+
+    assert {:ok, grant} =
+             TestAgenticLoopFixtures.continue_budget(
+               first.run,
+               {:selected_steps, ~w(plot_outline prose_writing)}
+             )
+
+    assert grant.selected_step_refs == ~w(plot_outline prose_writing)
+
+    selected_events =
+      NovelApplication.TestAgentEventRelay.collect_agent_events_until(:awaiting_author, 5_000)
+
+    assert {:ok, second} = AgentRunService.state(run)
+    assert second.run.profile_ref == "judgment_loop_v1"
+    assert second.run.consumed_budget.execution_steps == 3
+    assert second.run.consumed_budget.tool_calls == 3
+    assert length(second.run.pending_artifact_refs) == 2
+
+    assert [:outline_draft, :prose_fragment] ==
+             for(
+               {:artifact_created, e} <- selected_events,
+               p <- e.payload.turn_result.adoption_state.pending,
+               do: p.artifact_type
+             )
+
+    assert Enum.map(second.final_turn_result.plan_step_selection, & &1.step_ref) == [
+             "character_evolution"
+           ]
+
+    assert {:ok, ir} =
+             NovelApplication.AuthoringTranscript.to_request_ir(
+               second.stage_state.judgment_transcript
+             )
+
+    assert {:ok, []} = RequestIR.pending_call_ids(ir)
+    assert %{status: :awaiting_author, plan_version: 1} = second.run
+    assert_budget_checkpoint_sources(selected_events, second.final_turn_result, work.id)
+  end
+
+  defp assert_budget_checkpoint_sources(events, checkpoint, work) do
+    inbox = NovelPersistence.WorkSessionRepo.adoption_inbox(work).pending_adoptions
+
+    for {:artifact_created, e} <- events do
+      child = e.payload.turn_result
+      [original] = child.adoption_state.pending
+      ref = original.artifact_id
+      assert [entry] = Enum.filter(checkpoint.adoption_state.pending, &(&1.artifact_id == ref))
+      assert [persisted] = Enum.filter(inbox, &(&1["artifact_id"] == ref))
+
+      for type <- ~w(accept discard edit_then_accept) do
+        assert [offer] =
+                 Enum.filter(
+                   child.available_actions,
+                   &(&1.target_ref == ref and &1.action_type == type)
+                 )
+
+        assert [copy] =
+                 Enum.filter(
+                   checkpoint.available_actions,
+                   &(&1.target_ref == ref and &1.action_type == type)
+                 )
+
+        assert copy == offer
+      end
+
+      assert entry.source_turn_ref == child.turn_id
+      assert persisted["source_turn_ref"] == child.turn_id
+      assert persisted["source_tool_result_ref"] == original.source_tool_result_ref
+    end
+  end
+
   test "D4-2 主 Agent 混合计划修订、读取与两次独立候选交付在同一运行收束" do
     {:ok, work} = NovelApplication.WorkService.create(%{"title" => "同一主 Agent 的混合创作"})
     {:ok, session} = NovelPersistence.WorkSessionRepo.ensure_active_for_work(work.id)

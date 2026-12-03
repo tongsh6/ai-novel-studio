@@ -326,11 +326,16 @@ export function createQuestionTransportProxy({ target, controlPath, logPath }) {
           client.send(data, { binary });
         }
       });
-      for (const [current, peer] of [[client, upstream], [upstream, client]]) {
+      for (const [current, peer, side] of [[client, upstream, "client"], [upstream, client, "upstream"]]) {
         current.on("error", (error) => log({ transport_error: error.message }));
-        current.on("close", () => {
+        current.on("close", (code, reason) => {
           sockets.delete(current);
-          if (peer.readyState === WebSocket.OPEN) peer.close();
+          log({ transport_close: side, code });
+          if (peer.readyState === WebSocket.CONNECTING) return peer.terminate();
+          if (peer.readyState !== WebSocket.OPEN) return;
+          // Abnormal loss has no close frame. Sending a normal close would suppress Phoenix reconnect.
+          if (code === 1006 || code === 1015) peer.terminate();
+          else peer.close(code, reason);
         });
       }
     });

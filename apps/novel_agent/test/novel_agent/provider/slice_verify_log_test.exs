@@ -90,69 +90,72 @@ defmodule NovelAgent.Provider.SliceVerifyLogTest do
     end
   end
 
-  @tag :planning_control
-  test "只有已 arm 的当前作品会话世界设定在途挂起；新目标的确认不再产出设定", %{dir: scratch} do
-    alias NovelTest.TestRequestIR, as: IR
-    dir = Path.join(scratch, "planning-world")
-    File.mkdir_p!(dir)
-    env = "B71_PLANNING_CONTROL_DIR"
-    previous = System.get_env(env)
-    System.put_env(env, dir)
+  for phase <- ["world", "owner-loss"] do
+    @tag :planning_control
+    test "只有已 arm 的当前作品会话世界设定在途挂起（#{phase}）；新目标不再产出设定", %{dir: scratch} do
+      phase = unquote(phase)
+      alias NovelTest.TestRequestIR, as: IR
+      dir = Path.join(scratch, "planning-world")
+      File.mkdir_p!(dir)
+      env = "B71_PLANNING_CONTROL_DIR"
+      previous = System.get_env(env)
+      System.put_env(env, dir)
 
-    on_exit(fn ->
-      if previous, do: System.put_env(env, previous), else: System.delete_env(env)
-    end)
+      on_exit(fn ->
+        if previous, do: System.put_env(env, previous), else: System.delete_env(env)
+      end)
 
-    author = "请给我一个世界设定。"
-    text = "取消尚未交付的世界设定，保留已给出的角色候选。只用一句话确认这次调整。"
-    run = %{work_id: "work", session_id: "session", run_id: "world-run"}
+      author = "请给我一个世界设定。"
+      text = "取消尚未交付的世界设定，保留已给出的角色候选。只用一句话确认这次调整。"
+      run = %{work_id: "work", session_id: "session", run_id: "world-run"}
 
-    result = fn work, version, author ->
-      prompt =
-        IR.ir(
-          [
-            IR.author(author, "bound"),
-            IR.scope(%{goal: %{source_input_ref: "bound", version: version}})
-          ],
-          run: Map.merge(run, %{work_id: work, goal: %{version: version}}),
-          tools: Enum.map(["judgment_decision", "world_building", "ask_author"], &IR.tool/1)
-        )
+      result = fn work, version, author ->
+        prompt =
+          IR.ir(
+            [
+              IR.author(author, "bound"),
+              IR.scope(%{goal: %{source_input_ref: "bound", version: version}})
+            ],
+            run: Map.merge(run, %{work_id: work, goal: %{version: version}}),
+            tools: Enum.map(["judgment_decision", "world_building", "ask_author"], &IR.tool/1)
+          )
 
-      SliceVerify.fixture_result(nil, nil, prompt, %{}, %{
-        provider_call_ref: "world-call",
-        provider_run_id: "world-transport"
-      })
-    end
+        SliceVerify.fixture_result(nil, nil, prompt, %{}, %{
+          provider_call_ref: "world-call",
+          provider_run_id: "world-transport"
+        })
+      end
 
-    ready = Path.join(dir, "planning-world-ready.json")
-    release = Path.join(dir, "planning-world-release")
-    assert {:ok, _} = result.("work", 1, author)
+      ready = Path.join(dir, "planning-#{phase}-ready.json")
+      release = Path.join(dir, "planning-#{phase}-release")
+      assert {:ok, _} = result.("work", 1, author)
 
-    File.write!(
-      Path.join(dir, "planning-world-arm.json"),
-      Jason.encode!(%{work_id: "work", session_id: "session"})
-    )
+      File.write!(
+        Path.join(dir, "planning-#{phase}-arm.json"),
+        Jason.encode!(%{work_id: "work", session_id: "session"})
+      )
 
-    assert {:ok, _} = result.("other", 1, author)
-    assert {:ok, _} = result.("work", 2, author)
-    refute File.exists?(ready)
-    task = Task.async(fn -> result.("work", 1, author) end)
+      assert {:ok, _} = result.("other", 1, author)
+      assert {:ok, _} = result.("work", 2, author)
+      refute File.exists?(ready)
+      task = Task.async(fn -> result.("work", 1, author) end)
 
-    try do
-      assert %{"tool_name" => "world_building", "run_id" => "world-run", "tool_call_id" => id} =
-               wait_for_planning_ready(ready, 100)
+      try do
+        assert %{"tool_name" => "world_building", "run_id" => "world-run", "tool_call_id" => id} =
+                 wait_for_planning_ready(ready, 100)
 
-      assert Task.yield(task, 0) == nil
-      assert {:ok, %{content: reply, tool_calls: []}} = result.("work", 2, text)
-      assert reply =~ "角色候选"
-      File.touch!(release)
-      assert {:ok, answer} = Task.await(task, 2_000)
+        assert Task.yield(task, 0) == nil
+        assert {:ok, %{content: reply, tool_calls: []}} = result.("work", 2, text)
+        assert reply =~ "角色候选"
+        File.touch!(release)
+        assert {:ok, answer} = Task.await(task, 2_000)
 
-      assert [%{"id" => ^id, "name" => "world_building"}] =
-               Jason.decode!(Jason.encode!(answer.tool_calls))
-    after
-      File.touch!(release)
-      Task.shutdown(task, :brutal_kill)
+        assert [%{"id" => ^id, "name" => "world_building"}] =
+                 Jason.decode!(Jason.encode!(answer.tool_calls))
+      after
+        File.touch!(release)
+        Task.shutdown(task, :brutal_kill)
+      end
     end
   end
 

@@ -176,7 +176,7 @@ function backendReady(dir) {
   const ready = readJson(path.join(dir, "native-driver-ready.json")), owner = ready.backend_owner;
   assert(
     (ready.slice_id === "b71-first-consumer" && ready.provider === "splash") ||
-    (ready.slice_id === "q3d-message-delivery-recovery" && ready.provider === "slice_verify"),
+    (["q3d-message-delivery-recovery", "b71-authoring-planning"].includes(ready.slice_id) && ready.provider === "slice_verify"),
     "backend_restart_not_enabled",
   );
   assert(typeof ready.run_ref === "string" && ready.run_ref !== "" && owner &&

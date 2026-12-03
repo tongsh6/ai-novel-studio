@@ -149,10 +149,19 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
          session_id: session,
          goal: %{"version" => 1}
        }) do
-    with {:ok, json} <- File.read(Path.join(dir, "planning-world-arm.json")),
+    case armed_world_phase(dir, "owner-loss", work, session) do
+      :continue -> armed_world_phase(dir, "world", work, session)
+      decision -> decision
+    end
+  end
+
+  defp planning_control_phase(_dir, _name, _run), do: :continue
+
+  defp armed_world_phase(dir, phase, work, session) do
+    with {:ok, json} <- File.read(Path.join(dir, "planning-#{phase}-arm.json")),
          {:ok, marker} <- Jason.decode(json) do
       case marker do
-        %{"work_id" => ^work, "session_id" => ^session} -> {:hold, "world"}
+        %{"work_id" => ^work, "session_id" => ^session} -> {:hold, phase}
         %{"work_id" => _, "session_id" => _} -> :continue
         _ -> control_error(:invalid_world_arm)
       end
@@ -161,8 +170,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
       {:error, _} -> control_error(:unreadable_world_arm)
     end
   end
-
-  defp planning_control_phase(_dir, _name, _run), do: :continue
 
   defp hold_planning_call(ready, release, metadata) do
     ids =
@@ -787,6 +794,9 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
       plan_exhaust_plan_verdict?(prompt) ->
         plan_exhaust_judgment_result(material, ir)
 
+      input == "设计角色、大纲和正文改写计划，测试预算余量不足" ->
+        budget_selection_judgment(input, ir)
+
       explicit_compound_plan?(input, prompt) ->
         main_plan_packet(prompt)
         |> native_plan_draft_result()
@@ -1045,6 +1055,46 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
   end
 
   # 明确复合计划使用既有多阶段裁决；不能被某个单领域的 fixture 抢占。
+  # D5 复用实际受理的计划、已读目录与真实候选回执。空作品的正文只作为待审片段。
+  defp budget_selection_judgment(input, ir) do
+    operation = scope_operation(ir)
+    plan = operation["current_plan"]
+    delivered = Enum.map(operation["delivered_candidates"] || [], & &1["tool_name"])
+
+    cond do
+      is_nil(plan) ->
+        native_plan_draft_result(compound_creation_plan())
+
+      not Enum.any?(
+        current_observations(ir),
+        &plan_read_returned?(&1, %{target_tool_ref: "archive_read", exploration_query: "chapters"})
+      ) ->
+        judgment_explore_decision_result(input, %{"tool" => "archive_read", "query" => "chapters"})
+
+      "plot_outline" not in delivered ->
+        Result.new("", nil,
+          tool_calls: [
+            %{
+              name: "judgment_decision",
+              arguments: %{
+                action: "execute",
+                capability: "plot_outline",
+                dialogue_goal: "先形成待审大纲。"
+              }
+            }
+          ]
+        )
+
+      "prose_writing" in List.wrap(operation["selected_plan_step_refs"]) and
+          "prose_writing" not in delivered ->
+        {name, args} = fixture_prose_candidate(ir, input, nil, "none")
+        native_tool_result(input, name, args)
+
+      true ->
+        Result.new("已交付本轮选中的待审候选。")
+    end
+  end
+
   defp explicit_compound_plan?(input, prompt) do
     String.contains?(input, "计划") and multi_stage_plan_text?(String.downcase(input)) and
       not registration_or_candidate_handling_request?(prompt) and

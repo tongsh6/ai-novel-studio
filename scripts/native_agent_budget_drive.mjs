@@ -48,8 +48,14 @@ async function run() {
   const ack = await h.runStep("ack", "budget_message_ack", () => h.pollWire((wire) => h.ackFor(wire, sent), 25_000, "ack"));
   const runId = frameBody(ack).response?.run_id;
   assert(runId);
-  const first = await h.runStep("turn", "first_wait", () => h.pollWire(
-    (wire) => budgetTurn(wire, sent, runId), 110_000, "first_wait"));
+  const first = await h.runStep("turn", "first_wait", () => h.pollWire((wire) => {
+    const checkpoint = budgetTurn(wire, sent, runId);
+    if (checkpoint) return checkpoint;
+    const terminal = runFrames(wire, sent, runId, "agent_event").map(frameBody)
+      .find(e => ["run_failed", "run_cancelled", "run_completed"].includes(e.event_type));
+    if (terminal) throw new Error(`budget_run_ended_before_checkpoint:${terminal.event_type}:${terminal.reason_codes.join(",")}`);
+    return null;
+  }, 110_000, "first_wait"));
   const firstBody = frameBody(first);
   const options = firstBody.plan_step_selection;
   assert(options.length >= 3, "original D5 requires two selected and one remaining step");
@@ -108,10 +114,13 @@ async function run() {
       frameBody(r)?.action?.action_type === "accept" &&
       frameBody(r)?.action?.target_ref === accept.target_ref), 20_000, "adoption_sent");
   });
-  await h.runStep("ack", "adoption_ack", () => h.pollWire((wire) => wire.find((r) =>
-    r.direction === "received" && r.at >= adoptSent.at && frameEvent(r) === "action_result" &&
-    ["accepted", "applied"].includes(frameBody(r)?.status) &&
-    actionResultBindsArtifact(frameBody(r), frameBody(adoptSent).action)), 25_000, "adoption_result"));
+  await h.runStep("ack", "adoption_ack", () => h.pollWire((wire) => {
+    const ack = requestReplies(wire, requestIdentity(adoptSent, "author_action"), adoptSent.at)
+      .map(frameBody).find(body => body?.status === "error");
+    if (ack) throw new Error(`budget_adoption_rejected:${ack.response?.reason ?? "unknown"}`);
+    return wire.find(r => r.direction === "received" && r.at >= adoptSent.at && frameEvent(r) === "action_result" &&
+      ["accepted", "applied"].includes(frameBody(r)?.status) && actionResultBindsArtifact(frameBody(r), frameBody(adoptSent).action));
+  }, 30_000, "adoption_ack"));
   h.capture("05-accepted");
   h.writeDriverLog("native-budget-report.json", { slice_id: SLICE, run_id: runId });
   h.writeUiComplete(SLICE);

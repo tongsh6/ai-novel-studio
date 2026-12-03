@@ -485,7 +485,8 @@ async function stopBackendProcess(processRecord) {
   await new Promise((resolve) => { child.once("exit", resolve); child.kill("SIGTERM"); });
 }
 
-test("owned backend 一次准入、监督握手、真实PID/HTTP换代与不可覆盖完成事实", async () => {
+for (const [slice, provider] of [["b71-first-consumer","splash"],["b71-authoring-planning","slice_verify"]]) {
+test(`owned backend 一次准入、监督握手、真实PID/HTTP换代与不可覆盖完成事实（${slice}）`, async () => {
   const dir = fs.mkdtempSync(path.join(runScope.workDir, "backend-lifecycle-"));
   let old, replacement, requested, claimed;
   const file = (kind) => path.join(dir, "native-backend-restart-" + kind + ".json");
@@ -495,14 +496,19 @@ test("owned backend 一次准入、监督握手、真实PID/HTTP换代与不可�
     const database = path.join(dir, "database", "ai_novel_studio_test.sqlite3");
     fs.writeFileSync(database, "protocol file identity only");
     const settings = { schema: "b87-r01-runtime-facts/v1", mix_env: "test",
-      provider: { selected: "splash", model: "local/Q4-PLE4", endpoint: "http://127.0.0.1:8000" },
-      context_pressure: { provider: "splash", window: 32000, maintenance_ratio: 0.70 },
+      provider: { selected: provider, model: "local/Q4-PLE4", endpoint: "http://127.0.0.1:8000" },
+      context_pressure: { provider, window: 32000, maintenance_ratio: 0.70 },
       auto_maintenance: { enabled: true, keep_recent_items: 4 }, sync_summary_maintenance: false };
     old = await backendProcess(path.join(dir, "runtime-facts.json"), settings);
     const initialBytes = fs.readFileSync(path.join(dir, "runtime-facts.json"));
-    const ready = { slice_id: "b71-first-consumer", provider: "splash", run_ref: "owned-run",
+    const ready = { slice_id: slice, provider, run_ref: "owned-run",
       ready_at: new Date().toISOString(), api_url: "http://127.0.0.1:" + old.port,
       backend_owner: { runner_pid: process.pid, backend_pid: old.pid, database_path: database } };
+    for (const unauthorized of [{slice_id:"b71-authoring-planning",provider:"splash"},
+      {slice_id:"b71-authoring-transcript",provider:"slice_verify"}]) {
+      json(path.join(dir,"native-driver-ready.json"),{...ready,...unauthorized});
+      await assert.rejects(requestBackendRestart(dir),/backend_restart_not_enabled/);
+    }
     json(path.join(dir, "native-driver-ready.json"), ready);
     const start = { op: "begin", id: "backend-restore", kind: "restore",
       label: BACKEND_RESTART_LABEL, at: Date.now() };
@@ -594,3 +600,4 @@ test("owned backend 一次准入、监督握手、真实PID/HTTP换代与不可�
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+}

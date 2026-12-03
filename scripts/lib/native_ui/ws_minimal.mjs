@@ -258,9 +258,12 @@ export class WebSocket extends EventEmitter {
     }
     this.readyState = WebSocket.CLOSING;
     const reasonBuf = reason ? Buffer.from(String(reason), "utf8") : Buffer.alloc(0);
-    const payload = Buffer.allocUnsafe(2 + reasonBuf.length);
-    payload.writeUInt16BE(code, 0);
-    reasonBuf.copy(payload, 2);
+    // A received empty close is reported as 1005 locally; 1005 itself cannot be sent on the wire.
+    const payload = code === 1005 ? Buffer.alloc(0) : Buffer.allocUnsafe(2 + reasonBuf.length);
+    if (payload.length) {
+      payload.writeUInt16BE(code, 0);
+      reasonBuf.copy(payload, 2);
+    }
     if (this._socket && !this._socket.destroyed) {
       this._socket.end(encodeFrame(0x08, payload, this._isClient));
     }
