@@ -174,22 +174,23 @@ export async function sendMessage(
   text: string,
   workId?: string | null,
   sessionId?: string | null,
-  generateMicroPlan = false,
   candidateSelection?: CandidateSelectionPayload | null,
   turnId = newUserMessageId(),
   authorLimits: { max_steps: number } | null = null,
   draftChapterRef?: string,
+  findingReceiptRef?: string,
 ): Promise<SendMessageResult> {
   const message = UserMessageSubmissionSchema.parse({
     text,
     work_id: workId,
     session_id: sessionId,
     turn_id: turnId,
-    generate_micro_plan: generateMicroPlan,
+    generate_micro_plan: false,
     created_at: new Date().toISOString(),
     ...(candidateSelection ? { candidate_selection: candidateSelection } : {}),
     ...(authorLimits ? { author_limits: authorLimits } : {}),
     ...(draftChapterRef ? { draft_chapter_ref: draftChapterRef } : {}),
+    ...(findingReceiptRef ? { finding_receipt_ref: findingReceiptRef } : {}),
   });
   await saveUserMessage(message);
   return transmitUserMessage(channel, message);
@@ -767,11 +768,31 @@ export function getLedgerThreads(channel: Channel, workId: string): Promise<Ledg
   });
 }
 
-export function getReviewReport(channel: Channel, workId: string): Promise<ReviewReport | null> {
+export interface RevisionFollowUp {
+  receipt_id: string;
+  report_id: string;
+  finding_index: number;
+  disposition: "revise_design" | "revise_prose";
+  signal: string;
+}
+
+export interface ReviewReportView {
+  report: ReviewReport | null;
+  revision_follow_ups: RevisionFollowUp[];
+}
+
+export function getReviewReport(
+  channel: Channel,
+  workId: string,
+  sessionId?: string | null,
+): Promise<ReviewReportView> {
   return new Promise((resolve, reject) => {
     channel
-      .push("get_review_report", { work_id: workId })
-      .receive("ok", (response) => resolve((response as { report: ReviewReport | null }).report))
+      .push("get_review_report", {
+        work_id: workId,
+        ...(sessionId ? { session_id: sessionId } : {}),
+      })
+      .receive("ok", (response: ReviewReportView) => resolve(response))
       .receive("error", (error) => reject(new Error(String(error))))
       .receive("timeout", () => reject(new Error("get_review_report timeout")));
   });

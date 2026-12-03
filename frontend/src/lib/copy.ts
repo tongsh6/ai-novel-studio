@@ -305,6 +305,12 @@ export const WORKBENCH = {
   authorQuestionAnswerModeHint: "也可以直接在下方输入回复。",
   authorQuestionAnswerModeNewDiscussion: "开始新讨论",
   archiveGoalDraftPreserved: "已保留未发送的内容，未填入快捷请求。",
+  revisionDraftPreserved:
+    "已保留草稿和原发送方式。清空输入后，可在「作品档案 → 脉络 → 修订回执」重新准备。",
+  findingRevisionSource: (signal: string) => `修订来源：${signal}`,
+  removeFindingRevision: "解除修订来源，返回原输入方式",
+  findingRevisionSourceUnavailable:
+    "这条修订回执已无法使用。可解除修订来源，或从作品档案重新准备。",
   newGoalDraftNotice: "新讨论：编辑并发送后才会开始，当前任务不会被调整。",
   newGoalReturnToDefault: "返回原输入方式",
   chapterDraftGoal: (title: string, summary: string | null | undefined) =>
@@ -1222,6 +1228,9 @@ export const STRUCTURE_PANEL = {
     },
     emptyThreads: "尚无脉络记录；采纳章节正文后系统会自动维护。",
     threadEmpty: "暂无记录",
+    revisionReceipts: "修订回执",
+    reviewReadFailed: "审读记录暂时无法读取，请重新打开作品档案。",
+    prepareRevision: "准备修订",
     adjudicateFailed: "处置失败，请重试。",
     reviewStartFailed: "发起全书审读失败，请重试。",
     jumpHint: "角色与伏笔的对象详情在「角色」「伏笔」页查看；此处只看进度。",

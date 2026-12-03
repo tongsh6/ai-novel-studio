@@ -88,11 +88,13 @@ defmodule NovelApplication.DialoguePlanningService do
     if String.trim(text) == "" do
       {:error, :empty_text}
     else
-      with {:ok, profile} <- submission_profile(input) do
+      with {:ok, profile} <- submission_profile(input),
+           {:ok, source} <- finding_source(input) do
         {:ok,
          run_spec_for_profile(
            profile,
            input
+           |> Map.put(:finding_source, source)
            |> Map.put(:context_fetcher, context_fetcher)
            |> Map.put_new(:trigger, %{kind: "user_message"}),
            nil,
@@ -104,6 +106,16 @@ defmodule NovelApplication.DialoguePlanningService do
 
   def plan_agent_run(_input, _context_fetcher, _provider_execution),
     do: {:error, :invalid_agent_run_input}
+
+  defp finding_source(%{finding_receipt_ref: ref} = input) when not is_nil(ref),
+    do:
+      NovelApplication.LedgerViewService.revision_follow_up(
+        input[:work_id],
+        input[:session_id],
+        ref
+      )
+
+  defp finding_source(_input), do: {:ok, nil}
 
   # A chapter-card draft is an explicit author operation, not a classification of prose.
   defp submission_profile(input) do
@@ -178,7 +190,8 @@ defmodule NovelApplication.DialoguePlanningService do
 
     %{
       interaction_store: Map.get(input, :interaction_store),
-      interaction_input: Map.take(input, [:text, :candidate_selection, :generate_micro_plan]),
+      interaction_input:
+        Map.take(input, [:text, :candidate_selection, :generate_micro_plan, :finding_receipt_ref]),
       route: :agent_run_start,
       run_id: run_id,
       run_attrs: attrs,
@@ -862,6 +875,7 @@ defmodule NovelApplication.DialoguePlanningService do
 
     author_text = author_input.text
     scope = judgment_scope(context, source_input_ref: author_input.turn_id)
+    finding = if run.goal.version == 1, do: Map.get(input, :finding_source)
 
     materials = context_materials(context, scope)
 
@@ -870,6 +884,8 @@ defmodule NovelApplication.DialoguePlanningService do
       author_turn: Map.get(run, :author_turn),
       source_input_ref: author_input.turn_id,
       scope: scope,
+      finding_source: finding,
+      scope_source_refs: List.wrap(finding && finding.receipt_id),
       supplied_context_refs: materials.supplied_context_refs,
       available_context_refs: materials.available_context_refs,
       unavailable_sources: materials.unavailable_sources,

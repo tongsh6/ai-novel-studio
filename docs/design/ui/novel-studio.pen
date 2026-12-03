@@ -1,5 +1,5 @@
 {
-  "version": "2.21",
+  "version": "2.25",
   "children": [
     {
       "type": "frame",
@@ -7518,28 +7518,6 @@
                   "padding": 32,
                   "children": [
                     {
-                      "type": "text",
-                      "id": "Syh3I",
-                      "fill": "$foreground.secondary",
-                      "content": "AI",
-                      "fontFamily": "$font.body",
-                      "fontSize": 12,
-                      "fontWeight": "normal"
-                    },
-                    {
-                      "type": "text",
-                      "id": "liree",
-                      "name": "aiMsg",
-                      "fill": "$foreground",
-                      "textGrowth": "fixed-width",
-                      "width": 620,
-                      "content": "已完成全书审读：截至第 20 章发现 2 处偏离，审读报告放在档案「脉络」页。你可以逐项处置；我不会替你改任何设定或正文。",
-                      "lineHeight": 1.6,
-                      "fontFamily": "$font.body",
-                      "fontSize": 14,
-                      "fontWeight": "normal"
-                    },
-                    {
                       "type": "frame",
                       "id": "Azmpi",
                       "name": "userRow",
@@ -7564,7 +7542,7 @@
                               "fill": "$foreground",
                               "textGrowth": "fixed-width",
                               "width": "fill_container",
-                              "content": "审读报告第 1 项按「修订正文」处理：生成凌渊回归的修订候选。",
+                              "content": "请审读全书，重点看看角色弧光和正文是否一致。",
                               "lineHeight": 1.6,
                               "fontFamily": "$font.body",
                               "fontSize": 14,
@@ -7573,6 +7551,28 @@
                           ]
                         }
                       ]
+                    },
+                    {
+                      "type": "text",
+                      "id": "Syh3I",
+                      "fill": "$foreground.secondary",
+                      "content": "AI",
+                      "fontFamily": "$font.body",
+                      "fontSize": 12,
+                      "fontWeight": "normal"
+                    },
+                    {
+                      "type": "text",
+                      "id": "liree",
+                      "name": "aiMsg",
+                      "fill": "$foreground",
+                      "textGrowth": "fixed-width",
+                      "width": 620,
+                      "content": "已完成全书审读：截至第 20 章发现 2 处偏离，审读报告放在档案「脉络」页。你可以逐项处置；我不会替你改任何设定或正文。",
+                      "lineHeight": 1.6,
+                      "fontFamily": "$font.body",
+                      "fontSize": 14,
+                      "fontWeight": "normal"
                     }
                   ]
                 },
@@ -7617,7 +7617,7 @@
                           "type": "text",
                           "id": "l8DHP",
                           "fill": "#AAAAAA",
-                          "content": "输入你的想法、问题或指令…",
+                          "content": "想保留这段草稿，稍后再修改。",
                           "fontFamily": "$font.body",
                           "fontSize": 13,
                           "fontWeight": "normal"
@@ -7947,7 +7947,7 @@
                           "type": "text",
                           "id": "DAb7P",
                           "fill": "$foreground",
-                          "content": "脉络 (3)",
+                          "content": "脉络 (1)",
                           "fontFamily": "$font.body",
                           "fontSize": 13,
                           "fontWeight": "600"
@@ -8441,7 +8441,7 @@
                               "id": "dwLYJ",
                               "name": "finding1Expand",
                               "fill": "#666666",
-                              "content": "展开 ▾",
+                              "content": "已裁决",
                               "fontFamily": "Geist",
                               "fontSize": 12,
                               "fontWeight": "normal"
@@ -8617,11 +8617,60 @@
                       "fill": "$foreground.secondary",
                       "textGrowth": "fixed-width",
                       "width": "fill_container",
-                      "content": "处置回对话区确认执行，不静默改写设定或正文；误报进入经验回路。",
+                      "content": "修订回执",
                       "lineHeight": 1.5,
                       "fontFamily": "$font.body",
                       "fontSize": 12,
                       "fontWeight": "normal"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "bov03",
+                      "name": "prepareReviewedFinding",
+                      "width": "fill_container",
+                      "justifyContent": "space_between",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "t5X2k9",
+                          "name": "finding1Summary",
+                          "layout": "vertical",
+                          "gap": 2,
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "n21VV",
+                              "name": "finding1Title",
+                              "fill": "#111111",
+                              "content": "修订正文 · 凌渊超过 8 章未出场",
+                              "fontFamily": "Geist",
+                              "fontSize": 13,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "text",
+                              "id": "S17v4",
+                              "name": "finding1Evidence",
+                              "fill": "#666666",
+                              "content": "证据：第 8 章 · 角色弧光·凌渊",
+                              "fontFamily": "Geist",
+                              "fontSize": 12,
+                              "fontWeight": "normal"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "text",
+                          "id": "o0bLQA",
+                          "name": "prepareReviewedFindingLabel",
+                          "fill": "#666666",
+                          "content": "准备修订",
+                          "fontFamily": "Geist",
+                          "fontSize": 12,
+                          "fontWeight": "normal"
+                        }
+                      ]
                     }
                   ]
                 },
@@ -14362,14 +14411,14 @@
             {
               "type": "text",
               "id": "Y0KXs",
-              "content": "46§9.7 等待即回答 · composer 内回答提示条（参考 46§9 问题卡，Draft）",
               "fill": "#151515",
+              "textGrowth": "fixed-width",
+              "width": "fill_container",
+              "content": "46§9.7 等待即回答 · composer 内回答提示条（参考 46§9 问题卡，Draft）",
+              "lineHeight": 1.5,
               "fontFamily": "Geist",
               "fontSize": 18,
-              "fontWeight": "normal",
-              "lineHeight": 1.5,
-              "width": "fill_container",
-              "textGrowth": "fixed-width"
+              "fontWeight": "normal"
             }
           ]
         },
@@ -14389,55 +14438,55 @@
             {
               "type": "text",
               "id": "RiZkc",
-              "content": "AI 编辑",
               "fill": "#8A8178",
+              "textGrowth": "fixed-width",
+              "width": "fill_container",
+              "content": "AI 编辑",
+              "lineHeight": 1.35,
               "fontFamily": "Geist",
               "fontSize": 12,
-              "fontWeight": "600",
-              "lineHeight": 1.35,
-              "width": "fill_container",
-              "textGrowth": "fixed-width"
+              "fontWeight": "600"
             },
             {
               "type": "text",
               "id": "hExSA",
-              "content": "问题记录（只读）：这一章按哪个方向写？",
               "fill": "#151515",
+              "textGrowth": "fixed-width",
+              "width": "fill_container",
+              "content": "问题记录（只读）：这一章按哪个方向写？",
+              "lineHeight": 1.5,
               "fontFamily": "Geist",
               "fontSize": 14,
-              "fontWeight": "normal",
-              "lineHeight": 1.5,
-              "width": "fill_container",
-              "textGrowth": "fixed-width"
+              "fontWeight": "normal"
             },
             {
               "type": "text",
               "id": "M0FuQ",
-              "content": "等待你的回答",
               "fill": "#8A8178",
+              "textGrowth": "fixed-width",
+              "width": "fill_container",
+              "content": "等待你的回答",
+              "lineHeight": 1.35,
               "fontFamily": "Geist",
               "fontSize": 12,
-              "fontWeight": "normal",
-              "lineHeight": 1.35,
-              "width": "fill_container",
-              "textGrowth": "fixed-width"
+              "fontWeight": "normal"
             },
             {
               "type": "frame",
               "id": "XjIbB",
               "name": "composerArea",
               "width": "fill_container",
+              "stroke": "#E6DED3",
+              "strokeWidth": {
+                "top": 1
+              },
+              "strokeAlignment": "inner",
               "layout": "vertical",
               "gap": 10,
               "padding": [
                 14,
                 0
               ],
-              "stroke": "#E6DED3",
-              "strokeWidth": {
-                "top": 1
-              },
-              "strokeAlignment": "inner",
               "children": [
                 {
                   "type": "frame",
@@ -14452,7 +14501,6 @@
                       "id": "VrkuR",
                       "name": "headRow",
                       "width": "fill_container",
-                      "layout": "horizontal",
                       "gap": 9,
                       "alignItems": "center",
                       "children": [
@@ -14460,38 +14508,38 @@
                           "type": "frame",
                           "id": "MUNPH",
                           "name": "labelChip",
+                          "fill": "#F7ECE6",
+                          "cornerRadius": 4,
                           "padding": [
                             2,
                             8
                           ],
-                          "cornerRadius": 4,
-                          "fill": "#F7ECE6",
                           "children": [
                             {
                               "type": "text",
                               "id": "9kTbJ",
-                              "content": "需要你决定",
                               "fill": "#B4552A",
+                              "textGrowth": "fixed-width",
+                              "width": "fit_content(0)",
+                              "content": "需要你决定",
+                              "lineHeight": 1.35,
                               "fontFamily": "Geist",
                               "fontSize": 12,
-                              "fontWeight": "600",
-                              "lineHeight": 1.35,
-                              "width": "fit_content",
-                              "textGrowth": "fixed-width"
+                              "fontWeight": "600"
                             }
                           ]
                         },
                         {
                           "type": "text",
                           "id": "wFAUn",
-                          "content": "开始新讨论",
                           "fill": "#8A8178",
+                          "textGrowth": "fixed-width",
+                          "width": "fit_content(0)",
+                          "content": "开始新讨论",
+                          "lineHeight": 1.35,
                           "fontFamily": "Geist",
                           "fontSize": 12,
-                          "fontWeight": "normal",
-                          "lineHeight": 1.35,
-                          "width": "fit_content",
-                          "textGrowth": "fixed-width"
+                          "fontWeight": "normal"
                         }
                       ]
                     },
@@ -14500,29 +14548,29 @@
                       "id": "a7C3x",
                       "name": "quote",
                       "width": "fill_container",
-                      "padding": [
-                        9,
-                        12
-                      ],
-                      "cornerRadius": 3,
                       "fill": "#F7F4EF",
+                      "cornerRadius": 3,
                       "stroke": "#FF9800",
                       "strokeWidth": {
                         "left": 2
                       },
                       "strokeAlignment": "inner",
+                      "padding": [
+                        9,
+                        12
+                      ],
                       "children": [
                         {
                           "type": "text",
                           "id": "VSMiD",
-                          "content": "这一章按哪个方向写？A 强化雨港灯楼的悬疑氛围；B 先铺垫人物伏笔。",
                           "fill": "#151515",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "content": "这一章按哪个方向写？A 强化雨港灯楼的悬疑氛围；B 先铺垫人物伏笔。",
+                          "lineHeight": 1.5,
                           "fontFamily": "Geist",
                           "fontSize": 14,
-                          "fontWeight": "500",
-                          "lineHeight": 1.5,
-                          "width": "fill_container",
-                          "textGrowth": "fixed-width"
+                          "fontWeight": "500"
                         }
                       ]
                     },
@@ -14550,14 +14598,14 @@
                             {
                               "type": "text",
                               "id": "p4bAS",
-                              "content": "选项A：强化雨港灯楼的悬疑氛围",
                               "fill": "#151515",
+                              "textGrowth": "fixed-width",
+                              "width": "fit_content(0)",
+                              "content": "选项A：强化雨港灯楼的悬疑氛围",
+                              "lineHeight": 1.35,
                               "fontFamily": "Geist",
                               "fontSize": 13,
-                              "fontWeight": "600",
-                              "lineHeight": 1.35,
-                              "width": "fit_content",
-                              "textGrowth": "fixed-width"
+                              "fontWeight": "600"
                             }
                           ]
                         },
@@ -14577,14 +14625,14 @@
                             {
                               "type": "text",
                               "id": "BBbsT",
-                              "content": "选项B：先铺垫人物伏笔",
                               "fill": "#151515",
+                              "textGrowth": "fixed-width",
+                              "width": "fit_content(0)",
+                              "content": "选项B：先铺垫人物伏笔",
+                              "lineHeight": 1.35,
                               "fontFamily": "Geist",
                               "fontSize": 13,
-                              "fontWeight": "600",
-                              "lineHeight": 1.35,
-                              "width": "fit_content",
-                              "textGrowth": "fixed-width"
+                              "fontWeight": "600"
                             }
                           ]
                         }
@@ -14593,14 +14641,14 @@
                     {
                       "type": "text",
                       "id": "W7XQh",
-                      "content": "回答后当前任务继续；要发起新任务请点「开始新讨论」。",
                       "fill": "#8A8178",
+                      "textGrowth": "fixed-width",
+                      "width": "fill_container",
+                      "content": "回答后当前任务继续；要发起新任务请点「开始新讨论」。",
+                      "lineHeight": 1.35,
                       "fontFamily": "Geist",
                       "fontSize": 12,
-                      "fontWeight": "normal",
-                      "lineHeight": 1.35,
-                      "width": "fill_container",
-                      "textGrowth": "fixed-width"
+                      "fontWeight": "normal"
                     }
                   ]
                 },
@@ -14609,7 +14657,6 @@
                   "id": "DHlgi",
                   "name": "composerRow",
                   "width": "fill_container",
-                  "layout": "horizontal",
                   "gap": 8,
                   "children": [
                     {
@@ -14618,8 +14665,8 @@
                       "name": "inputBox",
                       "width": "fill_container",
                       "height": 40,
-                      "cornerRadius": 4,
                       "fill": "#FFFFFF",
+                      "cornerRadius": 4,
                       "stroke": "#E6DED3",
                       "strokeWidth": 1,
                       "strokeAlignment": "inner",
@@ -14632,14 +14679,14 @@
                         {
                           "type": "text",
                           "id": "WOTpb",
-                          "content": "回答当前问题…",
                           "fill": "#8A8178",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "content": "回答当前问题…",
+                          "lineHeight": 1.5,
                           "fontFamily": "Geist",
                           "fontSize": 14,
-                          "fontWeight": "normal",
-                          "lineHeight": 1.5,
-                          "width": "fill_container",
-                          "textGrowth": "fixed-width"
+                          "fontWeight": "normal"
                         }
                       ]
                     },
@@ -14647,27 +14694,27 @@
                       "type": "frame",
                       "id": "Arb1O",
                       "name": "sendBtn",
+                      "height": 40,
+                      "fill": "#151515",
+                      "cornerRadius": 4,
                       "padding": [
                         0,
                         16
                       ],
-                      "height": 40,
-                      "cornerRadius": 4,
-                      "fill": "#151515",
                       "justifyContent": "center",
                       "alignItems": "center",
                       "children": [
                         {
                           "type": "text",
                           "id": "Mn3uG",
-                          "content": "回答并继续",
                           "fill": "#FFFFFF",
+                          "textGrowth": "fixed-width",
+                          "width": "fit_content(0)",
+                          "content": "回答并继续",
+                          "lineHeight": 1.35,
                           "fontFamily": "Geist",
                           "fontSize": 13,
-                          "fontWeight": "600",
-                          "lineHeight": 1.35,
-                          "width": "fit_content",
-                          "textGrowth": "fixed-width"
+                          "fontWeight": "600"
                         }
                       ]
                     }
@@ -14710,14 +14757,14 @@
             {
               "type": "text",
               "id": "E2mNw",
-              "content": "46§9.7 等待即回答 · 消息流问题记录（只读，Draft）",
               "fill": "#151515",
+              "textGrowth": "fixed-width",
+              "width": "fill_container",
+              "content": "46§9.7 等待即回答 · 消息流问题记录（只读，Draft）",
+              "lineHeight": 1.5,
               "fontFamily": "Geist",
               "fontSize": 18,
-              "fontWeight": "normal",
-              "lineHeight": 1.5,
-              "width": "fill_container",
-              "textGrowth": "fixed-width"
+              "fontWeight": "normal"
             }
           ]
         },
@@ -14737,74 +14784,74 @@
             {
               "type": "text",
               "id": "XqEKb",
-              "content": "AI 编辑",
               "fill": "#8A8178",
+              "textGrowth": "fixed-width",
+              "width": "fill_container",
+              "content": "AI 编辑",
+              "lineHeight": 1.35,
               "fontFamily": "Geist",
               "fontSize": 12,
-              "fontWeight": "600",
-              "lineHeight": 1.35,
-              "width": "fill_container",
-              "textGrowth": "fixed-width"
+              "fontWeight": "600"
             },
             {
               "type": "text",
               "id": "sz1iP",
-              "content": "问题：这一章按哪个方向写？",
               "fill": "#151515",
+              "textGrowth": "fixed-width",
+              "width": "fill_container",
+              "content": "问题：这一章按哪个方向写？",
+              "lineHeight": 1.5,
               "fontFamily": "Geist",
               "fontSize": 14,
-              "fontWeight": "normal",
-              "lineHeight": 1.5,
-              "width": "fill_container",
-              "textGrowth": "fixed-width"
+              "fontWeight": "normal"
             },
             {
               "type": "text",
               "id": "MDQ74",
-              "content": "等待你的回答",
               "fill": "#8A8178",
+              "textGrowth": "fixed-width",
+              "width": "fill_container",
+              "content": "等待你的回答",
+              "lineHeight": 1.35,
               "fontFamily": "Geist",
               "fontSize": 12,
-              "fontWeight": "normal",
-              "lineHeight": 1.35,
-              "width": "fill_container",
-              "textGrowth": "fixed-width"
+              "fontWeight": "normal"
             },
             {
               "type": "text",
               "id": "DM5XC",
-              "content": "AI 编辑",
               "fill": "#8A8178",
+              "textGrowth": "fixed-width",
+              "width": "fill_container",
+              "content": "AI 编辑",
+              "lineHeight": 1.35,
               "fontFamily": "Geist",
               "fontSize": 12,
-              "fontWeight": "600",
-              "lineHeight": 1.35,
-              "width": "fill_container",
-              "textGrowth": "fixed-width"
+              "fontWeight": "600"
             },
             {
               "type": "text",
               "id": "17jyn",
-              "content": "问题：第三章是否采纳「雨夜追捕」作为开篇场？",
               "fill": "#151515",
+              "textGrowth": "fixed-width",
+              "width": "fill_container",
+              "content": "问题：第三章是否采纳「雨夜追捕」作为开篇场？",
+              "lineHeight": 1.5,
               "fontFamily": "Geist",
               "fontSize": 14,
-              "fontWeight": "normal",
-              "lineHeight": 1.5,
-              "width": "fill_container",
-              "textGrowth": "fixed-width"
+              "fontWeight": "normal"
             },
             {
               "type": "text",
               "id": "6tpzg",
-              "content": "已收到回复",
               "fill": "#8A8178",
+              "textGrowth": "fixed-width",
+              "width": "fill_container",
+              "content": "已收到回复",
+              "lineHeight": 1.35,
               "fontFamily": "Geist",
               "fontSize": 12,
-              "fontWeight": "normal",
-              "lineHeight": 1.35,
-              "width": "fill_container",
-              "textGrowth": "fixed-width"
+              "fontWeight": "normal"
             }
           ]
         }
@@ -14813,1436 +14860,1430 @@
     {
       "type": "frame",
       "id": "B85A1",
+      "x": 0,
+      "y": 4700,
+      "name": "46§9.10-context-window-default",
+      "width": 960,
+      "height": 980,
+      "fill": "#E5E3DF",
       "layout": "vertical",
       "gap": 16,
-      "width": 960,
+      "padding": 32,
       "children": [
         {
           "type": "text",
           "id": "B8032",
-          "content": "B85 · 当前保守默认 / 未设置覆盖",
           "fill": "#222222",
-          "fontFamily": "Geist",
-          "fontSize": 18,
-          "fontWeight": "normal",
           "textGrowth": "fixed-width",
           "width": "fill_container",
-          "lineHeight": 1.5
+          "content": "B85 · 当前保守默认 / 未设置覆盖",
+          "lineHeight": 1.5,
+          "fontFamily": "Geist",
+          "fontSize": 18,
+          "fontWeight": "normal"
         },
         {
           "type": "frame",
           "id": "B8033",
+          "width": "fill_container",
+          "height": "fill_container",
           "layout": "vertical",
           "gap": 10,
-          "width": "fill_container",
+          "justifyContent": "center",
+          "alignItems": "center",
           "children": [
             {
               "type": "frame",
               "id": "B8031",
+              "width": 500,
+              "fill": "#FFFFFF",
+              "cornerRadius": 5,
               "layout": "vertical",
               "gap": 10,
-              "width": 500,
+              "padding": 24,
               "children": [
                 {
                   "type": "text",
                   "id": "B8001",
-                  "content": "模型供应商",
                   "fill": "#222222",
-                  "fontFamily": "Geist",
-                  "fontSize": 18,
-                  "fontWeight": "normal",
                   "textGrowth": "fixed-width",
                   "width": "fill_container",
-                  "lineHeight": 1.5
+                  "content": "模型供应商",
+                  "lineHeight": 1.5,
+                  "fontFamily": "Geist",
+                  "fontSize": 18,
+                  "fontWeight": "normal"
                 },
                 {
                   "type": "text",
                   "id": "B8002",
-                  "content": "供应商",
                   "fill": "#777777",
-                  "fontFamily": "Geist",
-                  "fontSize": 12,
-                  "fontWeight": "normal",
                   "textGrowth": "fixed-width",
                   "width": "fill_container",
-                  "lineHeight": 1.5
+                  "content": "供应商",
+                  "lineHeight": 1.5,
+                  "fontFamily": "Geist",
+                  "fontSize": 12,
+                  "fontWeight": "normal"
                 },
                 {
                   "type": "frame",
                   "id": "B8004",
+                  "width": "fill_container",
+                  "fill": "#FCFAF7",
+                  "cornerRadius": 4,
+                  "stroke": "#E5E5E5",
+                  "strokeWidth": 1,
                   "layout": "vertical",
                   "gap": 10,
-                  "width": "fill_container",
+                  "padding": [
+                    10,
+                    12
+                  ],
                   "children": [
                     {
                       "type": "text",
                       "id": "B8003",
-                      "content": "Splash  ▾",
                       "fill": "#222222",
-                      "fontFamily": "Geist",
-                      "fontSize": 14,
-                      "fontWeight": "normal",
                       "textGrowth": "fixed-width",
                       "width": "fill_container",
-                      "lineHeight": 1.5
+                      "content": "Splash  ▾",
+                      "lineHeight": 1.5,
+                      "fontFamily": "Geist",
+                      "fontSize": 14,
+                      "fontWeight": "normal"
                     }
-                  ],
-                  "fill": "#FCFAF7",
-                  "stroke": "#E5E5E5",
-                  "strokeWidth": 1,
-                  "cornerRadius": 4,
-                  "padding": [
-                    10,
-                    12
                   ]
                 },
                 {
                   "type": "text",
                   "id": "B8005",
-                  "content": "端点",
                   "fill": "#777777",
-                  "fontFamily": "Geist",
-                  "fontSize": 12,
-                  "fontWeight": "normal",
                   "textGrowth": "fixed-width",
                   "width": "fill_container",
-                  "lineHeight": 1.5
+                  "content": "端点",
+                  "lineHeight": 1.5,
+                  "fontFamily": "Geist",
+                  "fontSize": 12,
+                  "fontWeight": "normal"
                 },
                 {
                   "type": "frame",
                   "id": "B8007",
+                  "width": "fill_container",
+                  "fill": "#FCFAF7",
+                  "cornerRadius": 4,
+                  "stroke": "#E5E5E5",
+                  "strokeWidth": 1,
                   "layout": "vertical",
                   "gap": 10,
-                  "width": "fill_container",
+                  "padding": [
+                    10,
+                    12
+                  ],
                   "children": [
                     {
                       "type": "text",
                       "id": "B8006",
-                      "content": "http://127.0.0.1:8000/v1",
                       "fill": "#222222",
-                      "fontFamily": "Geist",
-                      "fontSize": 14,
-                      "fontWeight": "normal",
                       "textGrowth": "fixed-width",
                       "width": "fill_container",
-                      "lineHeight": 1.5
+                      "content": "http://127.0.0.1:8000/v1",
+                      "lineHeight": 1.5,
+                      "fontFamily": "Geist",
+                      "fontSize": 14,
+                      "fontWeight": "normal"
                     }
-                  ],
-                  "fill": "#FCFAF7",
-                  "stroke": "#E5E5E5",
-                  "strokeWidth": 1,
-                  "cornerRadius": 4,
-                  "padding": [
-                    10,
-                    12
                   ]
                 },
                 {
                   "type": "text",
                   "id": "B8008",
-                  "content": "模型",
                   "fill": "#777777",
-                  "fontFamily": "Geist",
-                  "fontSize": 12,
-                  "fontWeight": "normal",
                   "textGrowth": "fixed-width",
                   "width": "fill_container",
-                  "lineHeight": 1.5
+                  "content": "模型",
+                  "lineHeight": 1.5,
+                  "fontFamily": "Geist",
+                  "fontSize": 12,
+                  "fontWeight": "normal"
                 },
                 {
                   "type": "frame",
                   "id": "B8010",
+                  "width": "fill_container",
+                  "fill": "#FCFAF7",
+                  "cornerRadius": 4,
+                  "stroke": "#E5E5E5",
+                  "strokeWidth": 1,
                   "layout": "vertical",
                   "gap": 10,
-                  "width": "fill_container",
+                  "padding": [
+                    10,
+                    12
+                  ],
                   "children": [
                     {
                       "type": "text",
                       "id": "B8009",
-                      "content": "本地模型  ▾",
                       "fill": "#222222",
-                      "fontFamily": "Geist",
-                      "fontSize": 14,
-                      "fontWeight": "normal",
                       "textGrowth": "fixed-width",
                       "width": "fill_container",
-                      "lineHeight": 1.5
+                      "content": "本地模型  ▾",
+                      "lineHeight": 1.5,
+                      "fontFamily": "Geist",
+                      "fontSize": 14,
+                      "fontWeight": "normal"
                     }
-                  ],
-                  "fill": "#FCFAF7",
-                  "stroke": "#E5E5E5",
-                  "strokeWidth": 1,
-                  "cornerRadius": 4,
-                  "padding": [
-                    10,
-                    12
                   ]
                 },
                 {
                   "type": "frame",
                   "id": "B8023",
+                  "width": "fill_container",
+                  "stroke": "#E5E5E5",
+                  "strokeWidth": {
+                    "top": 1,
+                    "bottom": 1
+                  },
                   "layout": "vertical",
                   "gap": 8,
-                  "width": "fill_container",
+                  "padding": [
+                    16,
+                    0
+                  ],
                   "children": [
                     {
                       "type": "text",
                       "id": "B8011",
-                      "content": "上下文窗口",
                       "fill": "#222222",
-                      "fontFamily": "Geist",
-                      "fontSize": 16,
-                      "fontWeight": "normal",
                       "textGrowth": "fixed-width",
                       "width": "fill_container",
-                      "lineHeight": 1.5
+                      "content": "上下文窗口",
+                      "lineHeight": 1.5,
+                      "fontFamily": "Geist",
+                      "fontSize": 16,
+                      "fontWeight": "normal"
                     },
                     {
                       "type": "text",
                       "id": "B8012",
-                      "content": "当前生效：32,000 tokens",
                       "fill": "#222222",
-                      "fontFamily": "Geist",
-                      "fontSize": 14,
-                      "fontWeight": "normal",
                       "textGrowth": "fixed-width",
                       "width": "fill_container",
-                      "lineHeight": 1.5
+                      "content": "当前生效：32,000 tokens",
+                      "lineHeight": 1.5,
+                      "fontFamily": "Geist",
+                      "fontSize": 14,
+                      "fontWeight": "normal"
                     },
                     {
                       "type": "text",
                       "id": "B8013",
-                      "content": "来源：保守默认 · 不是模型能力上限",
                       "fill": "#777777",
-                      "fontFamily": "Geist",
-                      "fontSize": 12,
-                      "fontWeight": "normal",
                       "textGrowth": "fixed-width",
                       "width": "fill_container",
-                      "lineHeight": 1.5
+                      "content": "来源：保守默认 · 不是模型能力上限",
+                      "lineHeight": 1.5,
+                      "fontFamily": "Geist",
+                      "fontSize": 12,
+                      "fontWeight": "normal"
                     },
                     {
                       "type": "text",
                       "id": "B8014",
-                      "content": "应用覆盖（留空使用启动配置）",
                       "fill": "#777777",
-                      "fontFamily": "Geist",
-                      "fontSize": 12,
-                      "fontWeight": "normal",
                       "textGrowth": "fixed-width",
                       "width": "fill_container",
-                      "lineHeight": 1.5
+                      "content": "应用覆盖（留空使用启动配置）",
+                      "lineHeight": 1.5,
+                      "fontFamily": "Geist",
+                      "fontSize": 12,
+                      "fontWeight": "normal"
                     },
                     {
                       "type": "frame",
                       "id": "B8016",
+                      "width": "fill_container",
+                      "fill": "#FCFAF7",
+                      "cornerRadius": 4,
+                      "stroke": "#E5E5E5",
+                      "strokeWidth": 1,
                       "layout": "vertical",
                       "gap": 10,
-                      "width": "fill_container",
+                      "padding": [
+                        10,
+                        12
+                      ],
                       "children": [
                         {
                           "type": "text",
                           "id": "B8015",
-                          "content": "未设置覆盖",
                           "fill": "#222222",
-                          "fontFamily": "Geist",
-                          "fontSize": 14,
-                          "fontWeight": "normal",
                           "textGrowth": "fixed-width",
                           "width": "fill_container",
-                          "lineHeight": 1.5
+                          "content": "未设置覆盖",
+                          "lineHeight": 1.5,
+                          "fontFamily": "Geist",
+                          "fontSize": 14,
+                          "fontWeight": "normal"
                         }
-                      ],
-                      "fill": "#FCFAF7",
-                      "stroke": "#E5E5E5",
-                      "strokeWidth": 1,
-                      "cornerRadius": 4,
-                      "padding": [
-                        10,
-                        12
                       ]
                     },
                     {
                       "type": "text",
                       "id": "B8017",
-                      "content": "桌面应用下次启动时读取，不会切换供应商。\n清除应用覆盖后，实际值仍取决于启动配置。",
                       "fill": "#777777",
-                      "fontFamily": "Geist",
-                      "fontSize": 12,
-                      "fontWeight": "normal",
                       "textGrowth": "fixed-width",
                       "width": "fill_container",
-                      "lineHeight": 1.5
+                      "content": "桌面应用下次启动时读取，不会切换供应商。\n清除应用覆盖后，实际值仍取决于启动配置。",
+                      "lineHeight": 1.5,
+                      "fontFamily": "Geist",
+                      "fontSize": 12,
+                      "fontWeight": "normal"
                     },
                     {
                       "type": "frame",
                       "id": "B8022",
-                      "layout": "horizontal",
-                      "gap": 8,
                       "width": "fill_container",
+                      "gap": 8,
+                      "justifyContent": "end",
                       "children": [
                         {
                           "type": "frame",
                           "id": "B8019",
+                          "width": 124,
+                          "fill": "#FCFAF7",
+                          "cornerRadius": 4,
+                          "stroke": "#E5E5E5",
+                          "strokeWidth": 1,
                           "layout": "vertical",
                           "gap": 10,
-                          "width": 124,
+                          "padding": [
+                            10,
+                            14
+                          ],
                           "children": [
                             {
                               "type": "text",
                               "id": "B8018",
-                              "content": "清除应用覆盖",
                               "fill": "#222222",
-                              "fontFamily": "Geist",
-                              "fontSize": 13,
-                              "fontWeight": "normal",
                               "textGrowth": "fixed-width",
                               "width": "fill_container",
-                              "lineHeight": 1.5
+                              "content": "清除应用覆盖",
+                              "lineHeight": 1.5,
+                              "fontFamily": "Geist",
+                              "fontSize": 13,
+                              "fontWeight": "normal"
                             }
-                          ],
-                          "fill": "#FCFAF7",
-                          "stroke": "#E5E5E5",
-                          "strokeWidth": 1,
-                          "cornerRadius": 4,
-                          "padding": [
-                            10,
-                            14
                           ]
                         },
                         {
                           "type": "frame",
                           "id": "B8021",
+                          "width": 124,
+                          "fill": "#171717",
+                          "cornerRadius": 4,
+                          "stroke": "#E5E5E5",
+                          "strokeWidth": 1,
                           "layout": "vertical",
                           "gap": 10,
-                          "width": 124,
+                          "padding": [
+                            10,
+                            14
+                          ],
                           "children": [
                             {
                               "type": "text",
                               "id": "B8020",
-                              "content": "保存窗口",
                               "fill": "#FFFFFF",
-                              "fontFamily": "Geist",
-                              "fontSize": 13,
-                              "fontWeight": "normal",
                               "textGrowth": "fixed-width",
                               "width": "fill_container",
-                              "lineHeight": 1.5
+                              "content": "保存窗口",
+                              "lineHeight": 1.5,
+                              "fontFamily": "Geist",
+                              "fontSize": 13,
+                              "fontWeight": "normal"
                             }
-                          ],
-                          "fill": "#171717",
-                          "stroke": "#E5E5E5",
-                          "strokeWidth": 1,
-                          "cornerRadius": 4,
-                          "padding": [
-                            10,
-                            14
                           ]
                         }
-                      ],
-                      "justifyContent": "end"
+                      ]
                     }
-                  ],
-                  "padding": [
-                    16,
-                    0
-                  ],
-                  "stroke": "#E5E5E5",
-                  "strokeWidth": {
-                    "top": 1,
-                    "bottom": 1
-                  }
+                  ]
                 },
                 {
                   "type": "frame",
                   "id": "B8030",
-                  "layout": "horizontal",
-                  "gap": 8,
                   "width": "fill_container",
+                  "gap": 8,
+                  "justifyContent": "end",
                   "children": [
                     {
                       "type": "frame",
                       "id": "B8025",
+                      "width": 124,
+                      "fill": "#FCFAF7",
+                      "cornerRadius": 4,
+                      "stroke": "#E5E5E5",
+                      "strokeWidth": 1,
                       "layout": "vertical",
                       "gap": 10,
-                      "width": 124,
+                      "padding": [
+                        10,
+                        14
+                      ],
                       "children": [
                         {
                           "type": "text",
                           "id": "B8024",
-                          "content": "取消",
                           "fill": "#222222",
-                          "fontFamily": "Geist",
-                          "fontSize": 13,
-                          "fontWeight": "normal",
                           "textGrowth": "fixed-width",
                           "width": "fill_container",
-                          "lineHeight": 1.5
+                          "content": "取消",
+                          "lineHeight": 1.5,
+                          "fontFamily": "Geist",
+                          "fontSize": 13,
+                          "fontWeight": "normal"
                         }
-                      ],
-                      "fill": "#FCFAF7",
-                      "stroke": "#E5E5E5",
-                      "strokeWidth": 1,
-                      "cornerRadius": 4,
-                      "padding": [
-                        10,
-                        14
                       ]
                     },
                     {
                       "type": "frame",
                       "id": "B8027",
+                      "width": 124,
+                      "fill": "#FCFAF7",
+                      "cornerRadius": 4,
+                      "stroke": "#E5E5E5",
+                      "strokeWidth": 1,
                       "layout": "vertical",
                       "gap": 10,
-                      "width": 124,
+                      "padding": [
+                        10,
+                        14
+                      ],
                       "children": [
                         {
                           "type": "text",
                           "id": "B8026",
-                          "content": "测试连接",
                           "fill": "#222222",
-                          "fontFamily": "Geist",
-                          "fontSize": 13,
-                          "fontWeight": "normal",
                           "textGrowth": "fixed-width",
                           "width": "fill_container",
-                          "lineHeight": 1.5
+                          "content": "测试连接",
+                          "lineHeight": 1.5,
+                          "fontFamily": "Geist",
+                          "fontSize": 13,
+                          "fontWeight": "normal"
                         }
-                      ],
-                      "fill": "#FCFAF7",
-                      "stroke": "#E5E5E5",
-                      "strokeWidth": 1,
-                      "cornerRadius": 4,
-                      "padding": [
-                        10,
-                        14
                       ]
                     },
                     {
                       "type": "frame",
                       "id": "B8029",
+                      "width": 124,
+                      "fill": "#171717",
+                      "cornerRadius": 4,
+                      "stroke": "#E5E5E5",
+                      "strokeWidth": 1,
                       "layout": "vertical",
                       "gap": 10,
-                      "width": 124,
+                      "padding": [
+                        10,
+                        14
+                      ],
                       "children": [
                         {
                           "type": "text",
                           "id": "B8028",
-                          "content": "保存并切换",
                           "fill": "#FFFFFF",
-                          "fontFamily": "Geist",
-                          "fontSize": 13,
-                          "fontWeight": "normal",
                           "textGrowth": "fixed-width",
                           "width": "fill_container",
-                          "lineHeight": 1.5
+                          "content": "保存并切换",
+                          "lineHeight": 1.5,
+                          "fontFamily": "Geist",
+                          "fontSize": 13,
+                          "fontWeight": "normal"
                         }
-                      ],
-                      "fill": "#171717",
-                      "stroke": "#E5E5E5",
-                      "strokeWidth": 1,
-                      "cornerRadius": 4,
-                      "padding": [
-                        10,
-                        14
                       ]
                     }
-                  ],
-                  "justifyContent": "end"
+                  ]
                 }
-              ],
-              "fill": "#FFFFFF",
-              "cornerRadius": 5,
-              "padding": 24
+              ]
             }
-          ],
-          "height": "fill_container",
-          "alignItems": "center",
-          "justifyContent": "center"
+          ]
         },
         {
           "type": "text",
           "id": "B8034",
-          "content": "交互说明：窗口保存独立于供应商保存；保存中禁重复提交。浏览器不可写；外接服务提示仅供桌面服务下次启动。",
           "fill": "#666666",
-          "fontFamily": "Geist",
-          "fontSize": 12,
-          "fontWeight": "normal",
           "textGrowth": "fixed-width",
           "width": "fill_container",
-          "lineHeight": 1.5
+          "content": "交互说明：窗口保存独立于供应商保存；保存中禁重复提交。浏览器不可写；外接服务提示仅供桌面服务下次启动。",
+          "lineHeight": 1.5,
+          "fontFamily": "Geist",
+          "fontSize": 12,
+          "fontWeight": "normal"
         }
-      ],
-      "name": "46§9.10-context-window-default",
-      "x": 0,
-      "y": 4700,
-      "height": 980,
-      "fill": "#E5E3DF",
-      "padding": 32
+      ]
     },
     {
       "type": "frame",
       "id": "B85A2",
+      "x": 1060,
+      "y": 4700,
+      "name": "46§9.10-context-window-saved",
+      "width": 960,
+      "height": 980,
+      "fill": "#E5E3DF",
       "layout": "vertical",
       "gap": 16,
-      "width": 960,
+      "padding": 32,
       "children": [
         {
           "type": "text",
           "id": "B8068",
-          "content": "B85 · 已保存 / 当前尚未生效",
           "fill": "#222222",
-          "fontFamily": "Geist",
-          "fontSize": 18,
-          "fontWeight": "normal",
           "textGrowth": "fixed-width",
           "width": "fill_container",
-          "lineHeight": 1.5
+          "content": "B85 · 已保存 / 当前尚未生效",
+          "lineHeight": 1.5,
+          "fontFamily": "Geist",
+          "fontSize": 18,
+          "fontWeight": "normal"
         },
         {
           "type": "frame",
           "id": "B8069",
+          "width": "fill_container",
+          "height": "fill_container",
           "layout": "vertical",
           "gap": 10,
-          "width": "fill_container",
+          "justifyContent": "center",
+          "alignItems": "center",
           "children": [
             {
               "type": "frame",
               "id": "B8067",
+              "width": 500,
+              "fill": "#FFFFFF",
+              "cornerRadius": 5,
               "layout": "vertical",
               "gap": 10,
-              "width": 500,
+              "padding": 24,
               "children": [
                 {
                   "type": "text",
                   "id": "B8036",
-                  "content": "模型供应商",
                   "fill": "#222222",
-                  "fontFamily": "Geist",
-                  "fontSize": 18,
-                  "fontWeight": "normal",
                   "textGrowth": "fixed-width",
                   "width": "fill_container",
-                  "lineHeight": 1.5
+                  "content": "模型供应商",
+                  "lineHeight": 1.5,
+                  "fontFamily": "Geist",
+                  "fontSize": 18,
+                  "fontWeight": "normal"
                 },
                 {
                   "type": "text",
                   "id": "B8037",
-                  "content": "供应商",
                   "fill": "#777777",
-                  "fontFamily": "Geist",
-                  "fontSize": 12,
-                  "fontWeight": "normal",
                   "textGrowth": "fixed-width",
                   "width": "fill_container",
-                  "lineHeight": 1.5
+                  "content": "供应商",
+                  "lineHeight": 1.5,
+                  "fontFamily": "Geist",
+                  "fontSize": 12,
+                  "fontWeight": "normal"
                 },
                 {
                   "type": "frame",
                   "id": "B8039",
+                  "width": "fill_container",
+                  "fill": "#FCFAF7",
+                  "cornerRadius": 4,
+                  "stroke": "#E5E5E5",
+                  "strokeWidth": 1,
                   "layout": "vertical",
                   "gap": 10,
-                  "width": "fill_container",
+                  "padding": [
+                    10,
+                    12
+                  ],
                   "children": [
                     {
                       "type": "text",
                       "id": "B8038",
-                      "content": "Splash  ▾",
                       "fill": "#222222",
-                      "fontFamily": "Geist",
-                      "fontSize": 14,
-                      "fontWeight": "normal",
                       "textGrowth": "fixed-width",
                       "width": "fill_container",
-                      "lineHeight": 1.5
+                      "content": "Splash  ▾",
+                      "lineHeight": 1.5,
+                      "fontFamily": "Geist",
+                      "fontSize": 14,
+                      "fontWeight": "normal"
                     }
-                  ],
-                  "fill": "#FCFAF7",
-                  "stroke": "#E5E5E5",
-                  "strokeWidth": 1,
-                  "cornerRadius": 4,
-                  "padding": [
-                    10,
-                    12
                   ]
                 },
                 {
                   "type": "text",
                   "id": "B8040",
-                  "content": "端点",
                   "fill": "#777777",
-                  "fontFamily": "Geist",
-                  "fontSize": 12,
-                  "fontWeight": "normal",
                   "textGrowth": "fixed-width",
                   "width": "fill_container",
-                  "lineHeight": 1.5
+                  "content": "端点",
+                  "lineHeight": 1.5,
+                  "fontFamily": "Geist",
+                  "fontSize": 12,
+                  "fontWeight": "normal"
                 },
                 {
                   "type": "frame",
                   "id": "B8042",
+                  "width": "fill_container",
+                  "fill": "#FCFAF7",
+                  "cornerRadius": 4,
+                  "stroke": "#E5E5E5",
+                  "strokeWidth": 1,
                   "layout": "vertical",
                   "gap": 10,
-                  "width": "fill_container",
+                  "padding": [
+                    10,
+                    12
+                  ],
                   "children": [
                     {
                       "type": "text",
                       "id": "B8041",
-                      "content": "http://127.0.0.1:8000/v1",
                       "fill": "#222222",
-                      "fontFamily": "Geist",
-                      "fontSize": 14,
-                      "fontWeight": "normal",
                       "textGrowth": "fixed-width",
                       "width": "fill_container",
-                      "lineHeight": 1.5
+                      "content": "http://127.0.0.1:8000/v1",
+                      "lineHeight": 1.5,
+                      "fontFamily": "Geist",
+                      "fontSize": 14,
+                      "fontWeight": "normal"
                     }
-                  ],
-                  "fill": "#FCFAF7",
-                  "stroke": "#E5E5E5",
-                  "strokeWidth": 1,
-                  "cornerRadius": 4,
-                  "padding": [
-                    10,
-                    12
                   ]
                 },
                 {
                   "type": "text",
                   "id": "B8043",
-                  "content": "模型",
                   "fill": "#777777",
-                  "fontFamily": "Geist",
-                  "fontSize": 12,
-                  "fontWeight": "normal",
                   "textGrowth": "fixed-width",
                   "width": "fill_container",
-                  "lineHeight": 1.5
+                  "content": "模型",
+                  "lineHeight": 1.5,
+                  "fontFamily": "Geist",
+                  "fontSize": 12,
+                  "fontWeight": "normal"
                 },
                 {
                   "type": "frame",
                   "id": "B8045",
+                  "width": "fill_container",
+                  "fill": "#FCFAF7",
+                  "cornerRadius": 4,
+                  "stroke": "#E5E5E5",
+                  "strokeWidth": 1,
                   "layout": "vertical",
                   "gap": 10,
-                  "width": "fill_container",
+                  "padding": [
+                    10,
+                    12
+                  ],
                   "children": [
                     {
                       "type": "text",
                       "id": "B8044",
-                      "content": "本地模型  ▾",
                       "fill": "#222222",
-                      "fontFamily": "Geist",
-                      "fontSize": 14,
-                      "fontWeight": "normal",
                       "textGrowth": "fixed-width",
                       "width": "fill_container",
-                      "lineHeight": 1.5
+                      "content": "本地模型  ▾",
+                      "lineHeight": 1.5,
+                      "fontFamily": "Geist",
+                      "fontSize": 14,
+                      "fontWeight": "normal"
                     }
-                  ],
-                  "fill": "#FCFAF7",
-                  "stroke": "#E5E5E5",
-                  "strokeWidth": 1,
-                  "cornerRadius": 4,
-                  "padding": [
-                    10,
-                    12
                   ]
                 },
                 {
                   "type": "frame",
                   "id": "B8059",
+                  "width": "fill_container",
+                  "stroke": "#E5E5E5",
+                  "strokeWidth": {
+                    "top": 1,
+                    "bottom": 1
+                  },
                   "layout": "vertical",
                   "gap": 8,
-                  "width": "fill_container",
+                  "padding": [
+                    16,
+                    0
+                  ],
                   "children": [
                     {
                       "type": "text",
                       "id": "B8046",
-                      "content": "上下文窗口",
                       "fill": "#222222",
-                      "fontFamily": "Geist",
-                      "fontSize": 16,
-                      "fontWeight": "normal",
                       "textGrowth": "fixed-width",
                       "width": "fill_container",
-                      "lineHeight": 1.5
+                      "content": "上下文窗口",
+                      "lineHeight": 1.5,
+                      "fontFamily": "Geist",
+                      "fontSize": 16,
+                      "fontWeight": "normal"
                     },
                     {
                       "type": "text",
                       "id": "B8047",
-                      "content": "当前生效：32,000 tokens",
                       "fill": "#222222",
-                      "fontFamily": "Geist",
-                      "fontSize": 14,
-                      "fontWeight": "normal",
                       "textGrowth": "fixed-width",
                       "width": "fill_container",
-                      "lineHeight": 1.5
+                      "content": "当前生效：32,000 tokens",
+                      "lineHeight": 1.5,
+                      "fontFamily": "Geist",
+                      "fontSize": 14,
+                      "fontWeight": "normal"
                     },
                     {
                       "type": "text",
                       "id": "B8048",
-                      "content": "来源：保守默认 · 不是模型能力上限",
                       "fill": "#777777",
-                      "fontFamily": "Geist",
-                      "fontSize": 12,
-                      "fontWeight": "normal",
                       "textGrowth": "fixed-width",
                       "width": "fill_container",
-                      "lineHeight": 1.5
+                      "content": "来源：保守默认 · 不是模型能力上限",
+                      "lineHeight": 1.5,
+                      "fontFamily": "Geist",
+                      "fontSize": 12,
+                      "fontWeight": "normal"
                     },
                     {
                       "type": "text",
                       "id": "B8049",
-                      "content": "应用覆盖（留空使用启动配置）",
                       "fill": "#777777",
-                      "fontFamily": "Geist",
-                      "fontSize": 12,
-                      "fontWeight": "normal",
                       "textGrowth": "fixed-width",
                       "width": "fill_container",
-                      "lineHeight": 1.5
+                      "content": "应用覆盖（留空使用启动配置）",
+                      "lineHeight": 1.5,
+                      "fontFamily": "Geist",
+                      "fontSize": 12,
+                      "fontWeight": "normal"
                     },
                     {
                       "type": "frame",
                       "id": "B8051",
+                      "width": "fill_container",
+                      "fill": "#FCFAF7",
+                      "cornerRadius": 4,
+                      "stroke": "#E5E5E5",
+                      "strokeWidth": 1,
                       "layout": "vertical",
                       "gap": 10,
-                      "width": "fill_container",
+                      "padding": [
+                        10,
+                        12
+                      ],
                       "children": [
                         {
                           "type": "text",
                           "id": "B8050",
-                          "content": "64000",
                           "fill": "#222222",
-                          "fontFamily": "Geist",
-                          "fontSize": 14,
-                          "fontWeight": "normal",
                           "textGrowth": "fixed-width",
                           "width": "fill_container",
-                          "lineHeight": 1.5
+                          "content": "64000",
+                          "lineHeight": 1.5,
+                          "fontFamily": "Geist",
+                          "fontSize": 14,
+                          "fontWeight": "normal"
                         }
-                      ],
-                      "fill": "#FCFAF7",
-                      "stroke": "#E5E5E5",
-                      "strokeWidth": 1,
-                      "cornerRadius": 4,
-                      "padding": [
-                        10,
-                        12
                       ]
                     },
                     {
                       "type": "text",
                       "id": "B8052",
-                      "content": "已保存 64,000；当前仍为 32,000。",
                       "fill": "#8A4B00",
-                      "fontFamily": "Geist",
-                      "fontSize": 13,
-                      "fontWeight": "normal",
                       "textGrowth": "fixed-width",
                       "width": "fill_container",
-                      "lineHeight": 1.5
+                      "content": "已保存 64,000；当前仍为 32,000。",
+                      "lineHeight": 1.5,
+                      "fontFamily": "Geist",
+                      "fontSize": 13,
+                      "fontWeight": "normal"
                     },
                     {
                       "type": "text",
                       "id": "B8053",
-                      "content": "桌面应用下次启动时读取，不会切换供应商。\n清除应用覆盖后，实际值仍取决于启动配置。",
                       "fill": "#777777",
-                      "fontFamily": "Geist",
-                      "fontSize": 12,
-                      "fontWeight": "normal",
                       "textGrowth": "fixed-width",
                       "width": "fill_container",
-                      "lineHeight": 1.5
+                      "content": "桌面应用下次启动时读取，不会切换供应商。\n清除应用覆盖后，实际值仍取决于启动配置。",
+                      "lineHeight": 1.5,
+                      "fontFamily": "Geist",
+                      "fontSize": 12,
+                      "fontWeight": "normal"
                     },
                     {
                       "type": "frame",
                       "id": "B8058",
-                      "layout": "horizontal",
-                      "gap": 8,
                       "width": "fill_container",
+                      "gap": 8,
+                      "justifyContent": "end",
                       "children": [
                         {
                           "type": "frame",
                           "id": "B8055",
+                          "width": 124,
+                          "fill": "#FCFAF7",
+                          "cornerRadius": 4,
+                          "stroke": "#E5E5E5",
+                          "strokeWidth": 1,
                           "layout": "vertical",
                           "gap": 10,
-                          "width": 124,
+                          "padding": [
+                            10,
+                            14
+                          ],
                           "children": [
                             {
                               "type": "text",
                               "id": "B8054",
-                              "content": "清除应用覆盖",
                               "fill": "#222222",
-                              "fontFamily": "Geist",
-                              "fontSize": 13,
-                              "fontWeight": "normal",
                               "textGrowth": "fixed-width",
                               "width": "fill_container",
-                              "lineHeight": 1.5
+                              "content": "清除应用覆盖",
+                              "lineHeight": 1.5,
+                              "fontFamily": "Geist",
+                              "fontSize": 13,
+                              "fontWeight": "normal"
                             }
-                          ],
-                          "fill": "#FCFAF7",
-                          "stroke": "#E5E5E5",
-                          "strokeWidth": 1,
-                          "cornerRadius": 4,
-                          "padding": [
-                            10,
-                            14
                           ]
                         },
                         {
                           "type": "frame",
                           "id": "B8057",
+                          "width": 124,
+                          "fill": "#171717",
+                          "cornerRadius": 4,
+                          "stroke": "#E5E5E5",
+                          "strokeWidth": 1,
                           "layout": "vertical",
                           "gap": 10,
-                          "width": 124,
+                          "padding": [
+                            10,
+                            14
+                          ],
                           "children": [
                             {
                               "type": "text",
                               "id": "B8056",
-                              "content": "保存窗口",
                               "fill": "#FFFFFF",
-                              "fontFamily": "Geist",
-                              "fontSize": 13,
-                              "fontWeight": "normal",
                               "textGrowth": "fixed-width",
                               "width": "fill_container",
-                              "lineHeight": 1.5
+                              "content": "保存窗口",
+                              "lineHeight": 1.5,
+                              "fontFamily": "Geist",
+                              "fontSize": 13,
+                              "fontWeight": "normal"
                             }
-                          ],
-                          "fill": "#171717",
-                          "stroke": "#E5E5E5",
-                          "strokeWidth": 1,
-                          "cornerRadius": 4,
-                          "padding": [
-                            10,
-                            14
                           ]
                         }
-                      ],
-                      "justifyContent": "end"
+                      ]
                     }
-                  ],
-                  "padding": [
-                    16,
-                    0
-                  ],
-                  "stroke": "#E5E5E5",
-                  "strokeWidth": {
-                    "top": 1,
-                    "bottom": 1
-                  }
+                  ]
                 },
                 {
                   "type": "frame",
                   "id": "B8066",
-                  "layout": "horizontal",
-                  "gap": 8,
                   "width": "fill_container",
+                  "gap": 8,
+                  "justifyContent": "end",
                   "children": [
                     {
                       "type": "frame",
                       "id": "B8061",
+                      "width": 124,
+                      "fill": "#FCFAF7",
+                      "cornerRadius": 4,
+                      "stroke": "#E5E5E5",
+                      "strokeWidth": 1,
                       "layout": "vertical",
                       "gap": 10,
-                      "width": 124,
+                      "padding": [
+                        10,
+                        14
+                      ],
                       "children": [
                         {
                           "type": "text",
                           "id": "B8060",
-                          "content": "取消",
                           "fill": "#222222",
-                          "fontFamily": "Geist",
-                          "fontSize": 13,
-                          "fontWeight": "normal",
                           "textGrowth": "fixed-width",
                           "width": "fill_container",
-                          "lineHeight": 1.5
+                          "content": "取消",
+                          "lineHeight": 1.5,
+                          "fontFamily": "Geist",
+                          "fontSize": 13,
+                          "fontWeight": "normal"
                         }
-                      ],
-                      "fill": "#FCFAF7",
-                      "stroke": "#E5E5E5",
-                      "strokeWidth": 1,
-                      "cornerRadius": 4,
-                      "padding": [
-                        10,
-                        14
                       ]
                     },
                     {
                       "type": "frame",
                       "id": "B8063",
+                      "width": 124,
+                      "fill": "#FCFAF7",
+                      "cornerRadius": 4,
+                      "stroke": "#E5E5E5",
+                      "strokeWidth": 1,
                       "layout": "vertical",
                       "gap": 10,
-                      "width": 124,
+                      "padding": [
+                        10,
+                        14
+                      ],
                       "children": [
                         {
                           "type": "text",
                           "id": "B8062",
-                          "content": "测试连接",
                           "fill": "#222222",
-                          "fontFamily": "Geist",
-                          "fontSize": 13,
-                          "fontWeight": "normal",
                           "textGrowth": "fixed-width",
                           "width": "fill_container",
-                          "lineHeight": 1.5
+                          "content": "测试连接",
+                          "lineHeight": 1.5,
+                          "fontFamily": "Geist",
+                          "fontSize": 13,
+                          "fontWeight": "normal"
                         }
-                      ],
-                      "fill": "#FCFAF7",
-                      "stroke": "#E5E5E5",
-                      "strokeWidth": 1,
-                      "cornerRadius": 4,
-                      "padding": [
-                        10,
-                        14
                       ]
                     },
                     {
                       "type": "frame",
                       "id": "B8065",
+                      "width": 124,
+                      "fill": "#171717",
+                      "cornerRadius": 4,
+                      "stroke": "#E5E5E5",
+                      "strokeWidth": 1,
                       "layout": "vertical",
                       "gap": 10,
-                      "width": 124,
+                      "padding": [
+                        10,
+                        14
+                      ],
                       "children": [
                         {
                           "type": "text",
                           "id": "B8064",
-                          "content": "保存并切换",
                           "fill": "#FFFFFF",
-                          "fontFamily": "Geist",
-                          "fontSize": 13,
-                          "fontWeight": "normal",
                           "textGrowth": "fixed-width",
                           "width": "fill_container",
-                          "lineHeight": 1.5
+                          "content": "保存并切换",
+                          "lineHeight": 1.5,
+                          "fontFamily": "Geist",
+                          "fontSize": 13,
+                          "fontWeight": "normal"
                         }
-                      ],
-                      "fill": "#171717",
-                      "stroke": "#E5E5E5",
-                      "strokeWidth": 1,
-                      "cornerRadius": 4,
-                      "padding": [
-                        10,
-                        14
                       ]
                     }
-                  ],
-                  "justifyContent": "end"
+                  ]
                 }
-              ],
-              "fill": "#FFFFFF",
-              "cornerRadius": 5,
-              "padding": 24
+              ]
             }
-          ],
-          "height": "fill_container",
-          "alignItems": "center",
-          "justifyContent": "center"
+          ]
         },
         {
           "type": "text",
           "id": "B8070",
-          "content": "交互说明：窗口保存独立于供应商保存；保存中禁重复提交。浏览器不可写；外接服务提示仅供桌面服务下次启动。",
           "fill": "#666666",
-          "fontFamily": "Geist",
-          "fontSize": 12,
-          "fontWeight": "normal",
           "textGrowth": "fixed-width",
           "width": "fill_container",
-          "lineHeight": 1.5
+          "content": "交互说明：窗口保存独立于供应商保存；保存中禁重复提交。浏览器不可写；外接服务提示仅供桌面服务下次启动。",
+          "lineHeight": 1.5,
+          "fontFamily": "Geist",
+          "fontSize": 12,
+          "fontWeight": "normal"
         }
-      ],
-      "name": "46§9.10-context-window-saved",
-      "x": 1060,
-      "y": 4700,
-      "height": 980,
-      "fill": "#E5E3DF",
-      "padding": 32
+      ]
     },
     {
       "type": "frame",
       "id": "B85A3",
+      "x": 2120,
+      "y": 4700,
+      "name": "46§9.10-context-window-error",
+      "width": 960,
+      "height": 980,
+      "fill": "#E5E3DF",
       "layout": "vertical",
       "gap": 16,
-      "width": 960,
+      "padding": 32,
       "children": [
         {
           "type": "text",
           "id": "B8104",
-          "content": "B85 · 运行值未知 / 保存失败",
           "fill": "#222222",
-          "fontFamily": "Geist",
-          "fontSize": 18,
-          "fontWeight": "normal",
           "textGrowth": "fixed-width",
           "width": "fill_container",
-          "lineHeight": 1.5
+          "content": "B85 · 运行值未知 / 保存失败",
+          "lineHeight": 1.5,
+          "fontFamily": "Geist",
+          "fontSize": 18,
+          "fontWeight": "normal"
         },
         {
           "type": "frame",
           "id": "B8105",
+          "width": "fill_container",
+          "height": "fill_container",
           "layout": "vertical",
           "gap": 10,
-          "width": "fill_container",
+          "justifyContent": "center",
+          "alignItems": "center",
           "children": [
             {
               "type": "frame",
               "id": "B8103",
+              "width": 500,
+              "fill": "#FFFFFF",
+              "cornerRadius": 5,
               "layout": "vertical",
               "gap": 10,
-              "width": 500,
+              "padding": 24,
               "children": [
                 {
                   "type": "text",
                   "id": "B8072",
-                  "content": "模型供应商",
                   "fill": "#222222",
-                  "fontFamily": "Geist",
-                  "fontSize": 18,
-                  "fontWeight": "normal",
                   "textGrowth": "fixed-width",
                   "width": "fill_container",
-                  "lineHeight": 1.5
+                  "content": "模型供应商",
+                  "lineHeight": 1.5,
+                  "fontFamily": "Geist",
+                  "fontSize": 18,
+                  "fontWeight": "normal"
                 },
                 {
                   "type": "text",
                   "id": "B8073",
-                  "content": "供应商",
                   "fill": "#777777",
-                  "fontFamily": "Geist",
-                  "fontSize": 12,
-                  "fontWeight": "normal",
                   "textGrowth": "fixed-width",
                   "width": "fill_container",
-                  "lineHeight": 1.5
+                  "content": "供应商",
+                  "lineHeight": 1.5,
+                  "fontFamily": "Geist",
+                  "fontSize": 12,
+                  "fontWeight": "normal"
                 },
                 {
                   "type": "frame",
                   "id": "B8075",
+                  "width": "fill_container",
+                  "fill": "#FCFAF7",
+                  "cornerRadius": 4,
+                  "stroke": "#E5E5E5",
+                  "strokeWidth": 1,
                   "layout": "vertical",
                   "gap": 10,
-                  "width": "fill_container",
+                  "padding": [
+                    10,
+                    12
+                  ],
                   "children": [
                     {
                       "type": "text",
                       "id": "B8074",
-                      "content": "Splash  ▾",
                       "fill": "#222222",
-                      "fontFamily": "Geist",
-                      "fontSize": 14,
-                      "fontWeight": "normal",
                       "textGrowth": "fixed-width",
                       "width": "fill_container",
-                      "lineHeight": 1.5
+                      "content": "Splash  ▾",
+                      "lineHeight": 1.5,
+                      "fontFamily": "Geist",
+                      "fontSize": 14,
+                      "fontWeight": "normal"
                     }
-                  ],
-                  "fill": "#FCFAF7",
-                  "stroke": "#E5E5E5",
-                  "strokeWidth": 1,
-                  "cornerRadius": 4,
-                  "padding": [
-                    10,
-                    12
                   ]
                 },
                 {
                   "type": "text",
                   "id": "B8076",
-                  "content": "端点",
                   "fill": "#777777",
-                  "fontFamily": "Geist",
-                  "fontSize": 12,
-                  "fontWeight": "normal",
                   "textGrowth": "fixed-width",
                   "width": "fill_container",
-                  "lineHeight": 1.5
+                  "content": "端点",
+                  "lineHeight": 1.5,
+                  "fontFamily": "Geist",
+                  "fontSize": 12,
+                  "fontWeight": "normal"
                 },
                 {
                   "type": "frame",
                   "id": "B8078",
+                  "width": "fill_container",
+                  "fill": "#FCFAF7",
+                  "cornerRadius": 4,
+                  "stroke": "#E5E5E5",
+                  "strokeWidth": 1,
                   "layout": "vertical",
                   "gap": 10,
-                  "width": "fill_container",
+                  "padding": [
+                    10,
+                    12
+                  ],
                   "children": [
                     {
                       "type": "text",
                       "id": "B8077",
-                      "content": "http://127.0.0.1:8000/v1",
                       "fill": "#222222",
-                      "fontFamily": "Geist",
-                      "fontSize": 14,
-                      "fontWeight": "normal",
                       "textGrowth": "fixed-width",
                       "width": "fill_container",
-                      "lineHeight": 1.5
+                      "content": "http://127.0.0.1:8000/v1",
+                      "lineHeight": 1.5,
+                      "fontFamily": "Geist",
+                      "fontSize": 14,
+                      "fontWeight": "normal"
                     }
-                  ],
-                  "fill": "#FCFAF7",
-                  "stroke": "#E5E5E5",
-                  "strokeWidth": 1,
-                  "cornerRadius": 4,
-                  "padding": [
-                    10,
-                    12
                   ]
                 },
                 {
                   "type": "text",
                   "id": "B8079",
-                  "content": "模型",
                   "fill": "#777777",
-                  "fontFamily": "Geist",
-                  "fontSize": 12,
-                  "fontWeight": "normal",
                   "textGrowth": "fixed-width",
                   "width": "fill_container",
-                  "lineHeight": 1.5
+                  "content": "模型",
+                  "lineHeight": 1.5,
+                  "fontFamily": "Geist",
+                  "fontSize": 12,
+                  "fontWeight": "normal"
                 },
                 {
                   "type": "frame",
                   "id": "B8081",
+                  "width": "fill_container",
+                  "fill": "#FCFAF7",
+                  "cornerRadius": 4,
+                  "stroke": "#E5E5E5",
+                  "strokeWidth": 1,
                   "layout": "vertical",
                   "gap": 10,
-                  "width": "fill_container",
+                  "padding": [
+                    10,
+                    12
+                  ],
                   "children": [
                     {
                       "type": "text",
                       "id": "B8080",
-                      "content": "本地模型  ▾",
                       "fill": "#222222",
-                      "fontFamily": "Geist",
-                      "fontSize": 14,
-                      "fontWeight": "normal",
                       "textGrowth": "fixed-width",
                       "width": "fill_container",
-                      "lineHeight": 1.5
+                      "content": "本地模型  ▾",
+                      "lineHeight": 1.5,
+                      "fontFamily": "Geist",
+                      "fontSize": 14,
+                      "fontWeight": "normal"
                     }
-                  ],
-                  "fill": "#FCFAF7",
-                  "stroke": "#E5E5E5",
-                  "strokeWidth": 1,
-                  "cornerRadius": 4,
-                  "padding": [
-                    10,
-                    12
                   ]
                 },
                 {
                   "type": "frame",
                   "id": "B8095",
+                  "width": "fill_container",
+                  "stroke": "#E5E5E5",
+                  "strokeWidth": {
+                    "top": 1,
+                    "bottom": 1
+                  },
                   "layout": "vertical",
                   "gap": 8,
-                  "width": "fill_container",
+                  "padding": [
+                    16,
+                    0
+                  ],
                   "children": [
                     {
                       "type": "text",
                       "id": "B8082",
-                      "content": "上下文窗口",
                       "fill": "#222222",
-                      "fontFamily": "Geist",
-                      "fontSize": 16,
-                      "fontWeight": "normal",
                       "textGrowth": "fixed-width",
                       "width": "fill_container",
-                      "lineHeight": 1.5
+                      "content": "上下文窗口",
+                      "lineHeight": 1.5,
+                      "fontFamily": "Geist",
+                      "fontSize": 16,
+                      "fontWeight": "normal"
                     },
                     {
                       "type": "text",
                       "id": "B8083",
-                      "content": "当前生效：暂时无法读取",
                       "fill": "#A33A31",
-                      "fontFamily": "Geist",
-                      "fontSize": 14,
-                      "fontWeight": "normal",
                       "textGrowth": "fixed-width",
                       "width": "fill_container",
-                      "lineHeight": 1.5
+                      "content": "当前生效：暂时无法读取",
+                      "lineHeight": 1.5,
+                      "fontFamily": "Geist",
+                      "fontSize": 14,
+                      "fontWeight": "normal"
                     },
                     {
                       "type": "text",
                       "id": "B8084",
-                      "content": "运行服务未返回有效窗口，不能推定默认值。",
                       "fill": "#777777",
-                      "fontFamily": "Geist",
-                      "fontSize": 12,
-                      "fontWeight": "normal",
                       "textGrowth": "fixed-width",
                       "width": "fill_container",
-                      "lineHeight": 1.5
+                      "content": "运行服务未返回有效窗口，不能推定默认值。",
+                      "lineHeight": 1.5,
+                      "fontFamily": "Geist",
+                      "fontSize": 12,
+                      "fontWeight": "normal"
                     },
                     {
                       "type": "text",
                       "id": "B8085",
-                      "content": "应用覆盖（留空使用启动配置）",
                       "fill": "#777777",
-                      "fontFamily": "Geist",
-                      "fontSize": 12,
-                      "fontWeight": "normal",
                       "textGrowth": "fixed-width",
                       "width": "fill_container",
-                      "lineHeight": 1.5
+                      "content": "应用覆盖（留空使用启动配置）",
+                      "lineHeight": 1.5,
+                      "fontFamily": "Geist",
+                      "fontSize": 12,
+                      "fontWeight": "normal"
                     },
                     {
                       "type": "frame",
                       "id": "B8087",
+                      "width": "fill_container",
+                      "fill": "#FCFAF7",
+                      "cornerRadius": 4,
+                      "stroke": "#E5E5E5",
+                      "strokeWidth": 1,
                       "layout": "vertical",
                       "gap": 10,
-                      "width": "fill_container",
+                      "padding": [
+                        10,
+                        12
+                      ],
                       "children": [
                         {
                           "type": "text",
                           "id": "B8086",
-                          "content": "64000",
                           "fill": "#222222",
-                          "fontFamily": "Geist",
-                          "fontSize": 14,
-                          "fontWeight": "normal",
                           "textGrowth": "fixed-width",
                           "width": "fill_container",
-                          "lineHeight": 1.5
+                          "content": "64000",
+                          "lineHeight": 1.5,
+                          "fontFamily": "Geist",
+                          "fontSize": 14,
+                          "fontWeight": "normal"
                         }
-                      ],
-                      "fill": "#FCFAF7",
-                      "stroke": "#E5E5E5",
-                      "strokeWidth": 1,
-                      "cornerRadius": 4,
-                      "padding": [
-                        10,
-                        12
                       ]
                     },
                     {
                       "type": "text",
                       "id": "B8088",
-                      "content": "保存未确认，编辑内容已保留。请重新读取已保存状态。",
                       "fill": "#A33A31",
-                      "fontFamily": "Geist",
-                      "fontSize": 13,
-                      "fontWeight": "normal",
                       "textGrowth": "fixed-width",
                       "width": "fill_container",
-                      "lineHeight": 1.5
+                      "content": "保存未确认，编辑内容已保留。请重新读取已保存状态。",
+                      "lineHeight": 1.5,
+                      "fontFamily": "Geist",
+                      "fontSize": 13,
+                      "fontWeight": "normal"
                     },
                     {
                       "type": "text",
                       "id": "B8089",
-                      "content": "桌面应用下次启动时读取，不会切换供应商。\n清除应用覆盖后，实际值仍取决于启动配置。",
                       "fill": "#777777",
-                      "fontFamily": "Geist",
-                      "fontSize": 12,
-                      "fontWeight": "normal",
                       "textGrowth": "fixed-width",
                       "width": "fill_container",
-                      "lineHeight": 1.5
+                      "content": "桌面应用下次启动时读取，不会切换供应商。\n清除应用覆盖后，实际值仍取决于启动配置。",
+                      "lineHeight": 1.5,
+                      "fontFamily": "Geist",
+                      "fontSize": 12,
+                      "fontWeight": "normal"
                     },
                     {
                       "type": "frame",
                       "id": "B8094",
-                      "layout": "horizontal",
-                      "gap": 8,
                       "width": "fill_container",
+                      "gap": 8,
+                      "justifyContent": "end",
                       "children": [
                         {
                           "type": "frame",
                           "id": "B8091",
+                          "width": 124,
+                          "fill": "#FCFAF7",
+                          "cornerRadius": 4,
+                          "stroke": "#E5E5E5",
+                          "strokeWidth": 1,
                           "layout": "vertical",
                           "gap": 10,
-                          "width": 124,
+                          "padding": [
+                            10,
+                            14
+                          ],
                           "children": [
                             {
                               "type": "text",
                               "id": "B8090",
-                              "content": "清除应用覆盖",
                               "fill": "#222222",
-                              "fontFamily": "Geist",
-                              "fontSize": 13,
-                              "fontWeight": "normal",
                               "textGrowth": "fixed-width",
                               "width": "fill_container",
-                              "lineHeight": 1.5
+                              "content": "清除应用覆盖",
+                              "lineHeight": 1.5,
+                              "fontFamily": "Geist",
+                              "fontSize": 13,
+                              "fontWeight": "normal"
                             }
-                          ],
-                          "fill": "#FCFAF7",
-                          "stroke": "#E5E5E5",
-                          "strokeWidth": 1,
-                          "cornerRadius": 4,
-                          "padding": [
-                            10,
-                            14
                           ]
                         },
                         {
                           "type": "frame",
                           "id": "B8093",
+                          "width": 124,
+                          "fill": "#171717",
+                          "cornerRadius": 4,
+                          "stroke": "#E5E5E5",
+                          "strokeWidth": 1,
                           "layout": "vertical",
                           "gap": 10,
-                          "width": 124,
+                          "padding": [
+                            10,
+                            14
+                          ],
                           "children": [
                             {
                               "type": "text",
                               "id": "B8092",
-                              "content": "保存窗口",
                               "fill": "#FFFFFF",
-                              "fontFamily": "Geist",
-                              "fontSize": 13,
-                              "fontWeight": "normal",
                               "textGrowth": "fixed-width",
                               "width": "fill_container",
-                              "lineHeight": 1.5
+                              "content": "保存窗口",
+                              "lineHeight": 1.5,
+                              "fontFamily": "Geist",
+                              "fontSize": 13,
+                              "fontWeight": "normal"
                             }
-                          ],
-                          "fill": "#171717",
-                          "stroke": "#E5E5E5",
-                          "strokeWidth": 1,
-                          "cornerRadius": 4,
-                          "padding": [
-                            10,
-                            14
                           ]
                         }
-                      ],
-                      "justifyContent": "end"
+                      ]
                     }
-                  ],
-                  "padding": [
-                    16,
-                    0
-                  ],
-                  "stroke": "#E5E5E5",
-                  "strokeWidth": {
-                    "top": 1,
-                    "bottom": 1
-                  }
+                  ]
                 },
                 {
                   "type": "frame",
                   "id": "B8102",
-                  "layout": "horizontal",
-                  "gap": 8,
                   "width": "fill_container",
+                  "gap": 8,
+                  "justifyContent": "end",
                   "children": [
                     {
                       "type": "frame",
                       "id": "B8097",
+                      "width": 124,
+                      "fill": "#FCFAF7",
+                      "cornerRadius": 4,
+                      "stroke": "#E5E5E5",
+                      "strokeWidth": 1,
                       "layout": "vertical",
                       "gap": 10,
-                      "width": 124,
+                      "padding": [
+                        10,
+                        14
+                      ],
                       "children": [
                         {
                           "type": "text",
                           "id": "B8096",
-                          "content": "取消",
                           "fill": "#222222",
-                          "fontFamily": "Geist",
-                          "fontSize": 13,
-                          "fontWeight": "normal",
                           "textGrowth": "fixed-width",
                           "width": "fill_container",
-                          "lineHeight": 1.5
+                          "content": "取消",
+                          "lineHeight": 1.5,
+                          "fontFamily": "Geist",
+                          "fontSize": 13,
+                          "fontWeight": "normal"
                         }
-                      ],
-                      "fill": "#FCFAF7",
-                      "stroke": "#E5E5E5",
-                      "strokeWidth": 1,
-                      "cornerRadius": 4,
-                      "padding": [
-                        10,
-                        14
                       ]
                     },
                     {
                       "type": "frame",
                       "id": "B8099",
+                      "width": 124,
+                      "fill": "#FCFAF7",
+                      "cornerRadius": 4,
+                      "stroke": "#E5E5E5",
+                      "strokeWidth": 1,
                       "layout": "vertical",
                       "gap": 10,
-                      "width": 124,
+                      "padding": [
+                        10,
+                        14
+                      ],
                       "children": [
                         {
                           "type": "text",
                           "id": "B8098",
-                          "content": "测试连接",
                           "fill": "#222222",
-                          "fontFamily": "Geist",
-                          "fontSize": 13,
-                          "fontWeight": "normal",
                           "textGrowth": "fixed-width",
                           "width": "fill_container",
-                          "lineHeight": 1.5
+                          "content": "测试连接",
+                          "lineHeight": 1.5,
+                          "fontFamily": "Geist",
+                          "fontSize": 13,
+                          "fontWeight": "normal"
                         }
-                      ],
-                      "fill": "#FCFAF7",
-                      "stroke": "#E5E5E5",
-                      "strokeWidth": 1,
-                      "cornerRadius": 4,
-                      "padding": [
-                        10,
-                        14
                       ]
                     },
                     {
                       "type": "frame",
                       "id": "B8101",
+                      "width": 124,
+                      "fill": "#171717",
+                      "cornerRadius": 4,
+                      "stroke": "#E5E5E5",
+                      "strokeWidth": 1,
                       "layout": "vertical",
                       "gap": 10,
-                      "width": 124,
+                      "padding": [
+                        10,
+                        14
+                      ],
                       "children": [
                         {
                           "type": "text",
                           "id": "B8100",
-                          "content": "保存并切换",
                           "fill": "#FFFFFF",
-                          "fontFamily": "Geist",
-                          "fontSize": 13,
-                          "fontWeight": "normal",
                           "textGrowth": "fixed-width",
                           "width": "fill_container",
-                          "lineHeight": 1.5
+                          "content": "保存并切换",
+                          "lineHeight": 1.5,
+                          "fontFamily": "Geist",
+                          "fontSize": 13,
+                          "fontWeight": "normal"
                         }
-                      ],
-                      "fill": "#171717",
-                      "stroke": "#E5E5E5",
-                      "strokeWidth": 1,
-                      "cornerRadius": 4,
-                      "padding": [
-                        10,
-                        14
                       ]
                     }
-                  ],
-                  "justifyContent": "end"
+                  ]
                 }
-              ],
-              "fill": "#FFFFFF",
-              "cornerRadius": 5,
-              "padding": 24
+              ]
             }
-          ],
-          "height": "fill_container",
-          "alignItems": "center",
-          "justifyContent": "center"
+          ]
         },
         {
           "type": "text",
           "id": "B8106",
-          "content": "交互说明：窗口保存独立于供应商保存；保存中禁重复提交。浏览器不可写；外接服务提示仅供桌面服务下次启动。",
           "fill": "#666666",
-          "fontFamily": "Geist",
-          "fontSize": 12,
-          "fontWeight": "normal",
           "textGrowth": "fixed-width",
           "width": "fill_container",
-          "lineHeight": 1.5
+          "content": "交互说明：窗口保存独立于供应商保存；保存中禁重复提交。浏览器不可写；外接服务提示仅供桌面服务下次启动。",
+          "lineHeight": 1.5,
+          "fontFamily": "Geist",
+          "fontSize": 12,
+          "fontWeight": "normal"
         }
-      ],
-      "name": "46§9.10-context-window-error",
-      "x": 2120,
-      "y": 4700,
-      "height": 980,
-      "fill": "#E5E3DF",
-      "padding": 32
+      ]
     }
   ],
   "variables": {

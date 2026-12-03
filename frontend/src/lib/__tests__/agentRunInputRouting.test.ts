@@ -427,7 +427,7 @@ describe("作者准备档案新目标（U3-B1）", () => {
     const authored = "  回答当前问题：\r\n保留原话。 ";
     expect(prepareArchiveGoalDraft(authored, starter, scope, null)).toEqual({
       text: authored,
-      choice: { ...scope, explicitNewDiscussion: false, preservedDraft: true },
+      choice: { ...scope, explicitNewDiscussion: false, preservedDraft: "archive" },
     });
   });
 
@@ -435,7 +435,7 @@ describe("作者准备档案新目标（U3-B1）", () => {
     const first = prepareArchiveGoalDraft("", starter, scope, null);
     expect(prepareArchiveGoalDraft("作者修改后的目标", "另一目标", scope, first.choice)).toEqual({
       text: "作者修改后的目标",
-      choice: { ...scope, explicitNewDiscussion: true, preservedDraft: true },
+      choice: { ...scope, explicitNewDiscussion: true, preservedDraft: "archive" },
     });
   });
 
@@ -505,5 +505,26 @@ describe("作者准备档案新目标（U3-B1）", () => {
     const consumed = updateComposerDraft(drafts, scope, () => empty);
     expect(composerDraftForScope(consumed, scope)).toEqual(empty);
     expect(Object.keys(consumed)).toHaveLength(0);
+  });
+
+  it("只为当前空草稿绑定选中的裁决，已有草稿保留原目标和输入方式", () => {
+    const revision = { receiptId: "receipt-a", signal: "本章主线中断" };
+    const prepared = prepareArchiveGoalDraft("", "建议文字", scope, null, revision);
+    expect(prepared.choice.findingRevision).toEqual(revision);
+    expect(prepared.choice.explicitNewDiscussion).toBe(true);
+    const edited = { ...prepared, text: "  我的修订办法\n保留结尾  " };
+    const other = { receiptId: "receipt-b", signal: "另一条" };
+    const kept = prepareArchiveGoalDraft(edited.text, "第二项", scope, edited.choice, other);
+    expect(kept.text).toBe(edited.text);
+    expect(kept.choice.findingRevision).toEqual(revision);
+    const chapterChoice = prepareArchiveGoalDraft("", "写章", scope, null, chapter).choice;
+    const conflict = prepareArchiveGoalDraft(" 留下章目标 ", "第二项", scope, chapterChoice, other);
+    expect(conflict.choice.chapterTarget).toEqual(chapter);
+    expect(conflict.choice.findingRevision).toBeUndefined();
+    expect(
+      prepareArchiveGoalDraft("回答", "建议", scope, null, revision).choice.explicitNewDiscussion,
+    ).toBe(false);
+    expect(currentComposerChoice(prepared.choice, { ...scope, sessionId: "different" })).toBeNull();
+    expect(restoreUnsentComposerDraft({ text: "", choice: null }, edited)).toEqual(edited);
   });
 });

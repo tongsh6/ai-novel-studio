@@ -238,6 +238,7 @@ defmodule NovelWeb.WorkspaceChannel do
           turn_id: turn_id,
           candidate_selection: Map.get(msg, "candidate_selection"),
           draft_chapter_ref: Map.get(msg, "draft_chapter_ref"),
+          finding_receipt_ref: Map.get(msg, "finding_receipt_ref"),
           author_limits: author_limits
         })
 
@@ -725,17 +726,25 @@ defmodule NovelWeb.WorkspaceChannel do
     {:reply, {:ok, data}, socket}
   end
 
-  # CP4c：最新活跃审读报告（面板 L3 只读；无报告诚实回 nil）。
+  # 活跃报告属于当前作品；已裁决的修订来源只属于执行该动作的会话。
   def handle_in("get_review_report", payload, socket) do
-    work_id = archive_work_id(payload, socket)
-    report = NovelApplication.LedgerViewService.review_report(work_id)
+    work_id = socket.assigns.work_id
+    session_id = socket.assigns[:session_id]
 
-    LogEmit.emit(:channel, :get_review_report, :done, %{
-      work_id: work_id,
-      finding_count: (report && report.finding_count) || 0
-    })
+    if Map.get(payload, "work_id", work_id) == work_id and
+         Map.get(payload, "session_id", session_id) == session_id do
+      %{report: report} =
+        data = NovelApplication.LedgerViewService.review_report(work_id, session_id)
 
-    {:reply, {:ok, %{report: report}}, socket}
+      LogEmit.emit(:channel, :get_review_report, :done, %{
+        work_id: work_id,
+        finding_count: (report && report.finding_count) || 0
+      })
+
+      {:reply, {:ok, data}, socket}
+    else
+      {:reply, {:error, %{reason: "review_scope_mismatch"}}, socket}
+    end
   end
 
   # B13b §4.1 #11（WORKBENCH-CURRENT-VOLUME）：工作台头部当前写作坐标。
@@ -2561,6 +2570,7 @@ defmodule NovelWeb.WorkspaceChannel do
       generate_micro_plan: params.generate_plan,
       candidate_selection: params.candidate_selection,
       draft_chapter_ref: Map.get(params, :draft_chapter_ref),
+      finding_receipt_ref: Map.get(params, :finding_receipt_ref),
       author_limits: Map.get(params, :author_limits),
       # B11A CP3：开新卷动作的机械规划范围（普通 user_message 无此键 → nil）。
       volume_scope: Map.get(params, :volume_scope)

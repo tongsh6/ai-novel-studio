@@ -1,7 +1,20 @@
-import type { ReviewFinding } from "./socket";
+import type { ReviewFinding, ReviewReportView } from "./socket";
 import { STRUCTURE_PANEL } from "./copy";
 
+export const reviewReportQueryKey = (workId: string | null, sessionId: string | null) =>
+  ["archive-review-report", workId, sessionId] as const;
+
 const PROTAGONIST_UNDERMATERIALIZED_RULE = "protagonist_undermaterialized";
+
+export async function readAdjudicatedRevision(
+  receiptId: string | null | undefined,
+  isCurrentScope: () => boolean,
+  refresh: () => Promise<ReviewReportView>,
+) {
+  if (!isCurrentScope()) return;
+  const view = await refresh();
+  if (isCurrentScope()) return view.revision_follow_ups.find((row) => row.receipt_id === receiptId);
+}
 
 export function isFindingFactInventoryAction(finding: ReviewFinding, disposition: string): boolean {
   return (

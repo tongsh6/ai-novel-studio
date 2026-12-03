@@ -232,6 +232,26 @@ defmodule NovelApplication.JudgmentInitialSnapshotTest do
            }
   end
 
+  test "已裁决审读项保留在应用范围中，作者发出的修改意见逐字单独进入请求" do
+    source = %{
+      receipt_id: Ecto.UUID.generate(),
+      report_id: Ecto.UUID.generate(),
+      finding_index: 0,
+      signal: "卷数与计划不一致。",
+      disposition: "revise_design"
+    }
+
+    original = input(@author_a, "author-turn-a")
+    request = JudgmentProtocol.request_for_production(Map.put(original, :finding_source, source))
+    [_, scope, author] = request.messages
+    assert scope.provenance == "application"
+    assert hd(scope.blocks).content["goal"]["finding_source"] == RequestIR.json_value(source)
+    assert Projection.text_of(author.blocks) == @author_a
+    assert author.source_refs == [%{ref: "author-turn-a"}]
+    [_, plain_scope, _] = JudgmentProtocol.request_for_production(original).messages
+    refute Map.has_key?(hd(plain_scope.blocks).content["goal"], "finding_source")
+  end
+
   test "生产判断请求首次快照经 Gateway 捕获为 base → scope → author，且内容不多不少" do
     input =
       input(@author_a, "author-turn-a")

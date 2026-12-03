@@ -1253,11 +1253,7 @@ defmodule NovelApplication.JudgmentProtocol do
 
     input
     |> Map.fetch!(:scope)
-    |> Map.put(:goal, %{
-      provenance: "application",
-      version: field(goal, :version),
-      source_input_ref: source_input_ref
-    })
+    |> Map.put(:goal, goal_scope(goal, source_input_ref, Map.get(input, :finding_source)))
     |> Map.put(:operation, %{
       available_operations:
         Enum.reject(
@@ -1300,6 +1296,16 @@ defmodule NovelApplication.JudgmentProtocol do
     |> put_selected_plan_scope(Keyword.get(options, :budget_selection))
     |> put_delivery_feedback(run, Keyword.get(options, :runtime_observations, []))
     |> AuthoringOperation.runtime_scope(run)
+  end
+
+  defp goal_scope(goal, source_input_ref, finding) do
+    scope = %{
+      provenance: "application",
+      version: field(goal, :version),
+      source_input_ref: source_input_ref
+    }
+
+    if finding, do: Map.put(scope, :finding_source, finding), else: scope
   end
 
   defp put_selected_plan_scope(scope, nil), do: scope

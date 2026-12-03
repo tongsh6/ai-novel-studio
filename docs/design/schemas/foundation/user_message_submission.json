@@ -44,6 +44,11 @@
       "type": "string",
       "pattern": "^chapter:[0-9a-fA-F-]{36}$"
     },
+    "finding_receipt_ref": {
+      "type": "string",
+      "format": "uuid",
+      "description": "作者发送时在输入框保留的审读裁决回执。"
+    },
     "candidate_selection": {
       "type": "object",
       "additionalProperties": false,

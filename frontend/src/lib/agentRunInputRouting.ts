@@ -354,13 +354,19 @@ export interface ComposerChapterTarget {
   seq: number;
 }
 
+export interface ComposerFindingRevision {
+  receiptId: string;
+  signal: string;
+}
+
 /** Local author choice only; never a second run or permission state. */
 export interface ComposerChoice {
   workId: string;
   sessionId: string;
   explicitNewDiscussion: boolean;
-  preservedDraft: boolean;
+  preservedDraft: false | "archive" | "revision";
   chapterTarget?: ComposerChapterTarget;
+  findingRevision?: ComposerFindingRevision;
 }
 
 export interface ComposerDraft {
@@ -417,18 +423,28 @@ export function prepareArchiveGoalDraft(
   starter: string,
   scope: { workId: string; sessionId: string },
   choice: ComposerChoice | null,
-  chapterTarget?: ComposerChapterTarget,
+  target?: ComposerChapterTarget | ComposerFindingRevision,
 ): { text: string; choice: ComposerChoice } {
-  const preservedDraft = text.length > 0;
   const current = currentComposerChoice(choice, scope);
-  const target = preservedDraft ? current?.chapterTarget : chapterTarget;
+  if (text.length > 0) {
+    return {
+      text,
+      choice: {
+        explicitNewDiscussion: false,
+        ...current,
+        ...scope,
+        preservedDraft: target && "receiptId" in target ? "revision" : "archive",
+      },
+    };
+  }
   return {
-    text: preservedDraft ? text : starter,
+    text: starter,
     choice: {
       ...scope,
-      explicitNewDiscussion: preservedDraft ? current?.explicitNewDiscussion === true : true,
-      preservedDraft,
-      ...(target ? { chapterTarget: target } : {}),
+      explicitNewDiscussion: true,
+      preservedDraft: false,
+      ...(target &&
+        ("receiptId" in target ? { findingRevision: target } : { chapterTarget: target })),
     },
   };
 }

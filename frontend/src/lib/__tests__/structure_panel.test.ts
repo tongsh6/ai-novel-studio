@@ -1,11 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import React from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { StructurePanel } from "../../components/StructurePanel";
 import type { ArtifactEntry } from "../../components/WorkspaceChat";
 import { STRUCTURE_PANEL } from "../copy";
 import {
+  readAdjudicatedRevision,
   isFindingFactInventoryAction,
   reviewFindingDispositionLabel,
 } from "../reviewFindingActions";
@@ -117,20 +119,49 @@ function renderPanel(
   });
 
   return renderToStaticMarkup(
-    React.createElement(StructurePanel, {
-      isOpen: true,
-      onClose: () => undefined,
-      pendingAdoptions,
-      getArtifactActionState,
-      onArtifactAction: () => undefined,
-      onPrepareGoal: () => undefined,
-      onDraftChapter: () => undefined,
-      onFindingRevision: () => undefined,
-    }),
+    React.createElement(
+      QueryClientProvider,
+      { client: new QueryClient() },
+      React.createElement(StructurePanel, {
+        sessionId: "session-1",
+        readOnly: false,
+        isOpen: true,
+        onClose: () => undefined,
+        pendingAdoptions,
+        getArtifactActionState,
+        onArtifactAction: () => undefined,
+        onPrepareGoal: () => undefined,
+        onDraftChapter: () => undefined,
+        onFindingRevision: () => undefined,
+      }),
+    ),
   );
 }
 
 describe("StructurePanel available action contract", () => {
+  it("收回末项后仍按实际回执选取修订；迟到的裁决或读回包不得准备另一个会话", async () => {
+    const revision = {
+      receipt_id: "receipt-a",
+      report_id: "report",
+      finding_index: 0,
+      disposition: "revise_prose" as const,
+      signal: "夜航提前",
+    };
+    const another = { ...revision, receipt_id: "receipt-b", finding_index: 1, signal: "第二项" };
+    const view = { report: null, revision_follow_ups: [another, revision] };
+    const read = vi.fn(() => Promise.resolve(view));
+    let current = true;
+    const inScope = () => current;
+    expect(await readAdjudicatedRevision(revision.receipt_id, inScope, read)).toEqual(revision);
+    expect(await readAdjudicatedRevision("different", inScope, read)).toBeUndefined();
+    const pending = readAdjudicatedRevision(another.receipt_id, inScope, read);
+    current = false;
+    expect(await pending).toBeUndefined();
+    read.mockClear();
+    expect(await readAdjudicatedRevision(revision.receipt_id, inScope, read)).toBeUndefined();
+    expect(read).not.toHaveBeenCalled();
+  });
+
   it("turns only the protagonist missing revise_design action into the bound inventory entry", () => {
     const protagonistFinding = {
       rule: "protagonist_undermaterialized",

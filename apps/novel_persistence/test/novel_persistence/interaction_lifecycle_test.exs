@@ -47,6 +47,17 @@ defmodule NovelPersistence.InteractionLifecycleTest do
     end
   end
 
+  test "同一条作者原话重传时必须保留实际审读裁决来源", %{attrs: attrs} do
+    ref = Ecto.UUID.generate()
+    from_finding = Map.put(attrs, :finding_receipt_ref, ref)
+    assert {:ok, %{duplicate?: false}} = InteractionLifecycle.call(:receive, from_finding)
+    assert {:ok, %{duplicate?: true}} = InteractionLifecycle.call(:receive, from_finding)
+
+    for other <- [attrs, %{from_finding | finding_receipt_ref: Ecto.UUID.generate()}] do
+      assert {:error, :input_identity_conflict} = InteractionLifecycle.call(:receive, other)
+    end
+  end
+
   test "当前 receipt 读取不受最近 80 条历史窗口或 600 字预览影响", %{attrs: attrs} do
     raw = "  " <> String.duplicate("原文 Ω\n", 220) <> "尾部  "
     current = %{attrs | text: raw}

@@ -3,8 +3,9 @@
 // Prototype: novel-studio.pen → 43§5-9-threads-panel (uyZGw)
 import * as Dialog from "@radix-ui/react-dialog";
 import * as Tabs from "@radix-ui/react-tabs";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
   archiveDetailRows,
@@ -36,6 +37,8 @@ import {
 import { adoptionEffectNotice } from "../lib/workbenchActions";
 import {
   isFindingFactInventoryAction,
+  readAdjudicatedRevision,
+  reviewReportQueryKey,
   reviewFindingDispositionLabel,
 } from "../lib/reviewFindingActions";
 import { toScenePlansView } from "../lib/scenePlanView";
@@ -66,7 +69,7 @@ import type {
   WorkProfile,
   LedgerThreads,
   LedgerThreadEntry,
-  ReviewReport,
+  RevisionFollowUp,
   ReviewFinding,
 } from "../lib/socket";
 import styles from "./StructurePanel.module.css";
@@ -92,9 +95,9 @@ interface Props {
   onArtifactAction: (artifact: ArtifactEntry, actionType: StructurePanelArtifactAction) => void;
   onPrepareGoal: (prompt: string) => void;
   onDraftChapter: (chapter: TocChapter) => void;
-  onFindingRevision: (prompt: string) => void;
-  /** CP4c rail 同步：面板侧审读待处置数变化时通知父级（裁决无 turn_result 广播） */
-  onReviewPendingChange?: (count: number) => void;
+  sessionId: string | null;
+  readOnly: boolean;
+  onFindingRevision: (revision: RevisionFollowUp) => void;
 }
 
 type TabType =
@@ -378,7 +381,8 @@ export function StructurePanel({
   onPrepareGoal,
   onDraftChapter,
   onFindingRevision,
-  onReviewPendingChange,
+  sessionId,
+  readOnly,
 }: Props) {
   const [activeTab, setActiveTab] = useState<TabType>(
     () =>
@@ -393,8 +397,11 @@ export function StructurePanel({
   const [stats, setStats] = useState<WorkStats | null>(null);
   const [profile, setProfile] = useState<WorkProfile | null>(null);
   const [ledgerThreads, setLedgerThreads] = useState<LedgerThreads | null>(null);
-  const [reviewReport, setReviewReport] = useState<ReviewReport | null>(null);
-  const [ledgerActionError, setLedgerActionError] = useState<string | null>(null);
+  const [ledgerFailure, setLedgerFailure] = useState<{
+    workId: string | null;
+    sessionId: string | null;
+    message: string;
+  } | null>(null);
   const [factInventoryActionError, setFactInventoryActionError] = useState<string | null>(null);
   // VS-00G CP5d：「暂定设定」区（AI 工作假定的可见裁决面，OQ7）。
   const [assumptions, setAssumptions] = useState<AssumptionDto[]>([]);
@@ -404,12 +411,6 @@ export function StructurePanel({
   const [planNextVolumeBusy, setPlanNextVolumeBusy] = useState(false);
   const [planNextVolumeError, setPlanNextVolumeError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!onReviewPendingChange) return;
-    const pending = (reviewReport?.findings ?? []).filter((f) => !f.disposition).length;
-    onReviewPendingChange(pending);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reviewReport]);
   const [profileLoadFailed, setProfileLoadFailed] = useState(false);
   const [profileRetryNonce, setProfileRetryNonce] = useState(0);
   const [archiveLoading, setArchiveLoading] = useState(false);
@@ -424,6 +425,31 @@ export function StructurePanel({
   const [memoryActionError, setMemoryActionError] = useState<string | null>(null);
   const context = useAppStore((s) => s.context);
   const channel = useAppStore((s) => s.channel);
+
+  const queryClient = useQueryClient();
+  const reviewQuery = {
+    queryKey: reviewReportQueryKey(context.workId, sessionId),
+    queryFn: () => getReviewReport(channel!, context.workId!, sessionId),
+  };
+  const review = useQuery({
+    ...reviewQuery,
+    enabled: Boolean(isOpen && channel && context.workId && sessionId),
+  });
+  const reviewReport = review.data?.report;
+  const revisionFollowUps = readOnly ? [] : (review.data?.revision_follow_ups ?? []);
+  const ledgerActionError =
+    ledgerFailure?.workId === context.workId && ledgerFailure.sessionId === sessionId
+      ? ledgerFailure.message
+      : null;
+  const setLedgerActionError = (message: string | null) =>
+    setLedgerFailure(message ? { workId: context.workId, sessionId, message } : null);
+  const reviewScopeGeneration = useRef(0);
+  useLayoutEffect(
+    () => () => {
+      reviewScopeGeneration.current += 1;
+    },
+    [channel, context.workId, sessionId, isOpen, readOnly],
+  );
 
   // VS-00G CP5d 防护②：一键确认（就地转正进正式档案）/否决（停止使用）。
   const decideAssumption = (assumption: AssumptionDto, decision: "confirm" | "discard") => {
@@ -920,7 +946,6 @@ export function StructurePanel({
         setStats(null);
         setProfile(null);
         setLedgerThreads(null);
-        setReviewReport(null);
         setProfileLoadFailed(false);
       }
       setArchiveLoading(true);
@@ -984,11 +1009,6 @@ export function StructurePanel({
       // CP4c 脉络：五账进度态 + 最新审读报告（只读；读失败保留快照，与档案读同策略）
       getLedgerThreads(channel, workId)
         .then((data) => !cancelled && setLedgerThreads(data))
-        .catch(() => {
-          anyFailed = true;
-        }),
-      getReviewReport(channel, workId)
-        .then((data) => !cancelled && setReviewReport(data))
         .catch(() => {
           anyFailed = true;
         }),
@@ -1143,7 +1163,9 @@ export function StructurePanel({
     );
 
   const handleAdjudicate = (finding: ReviewFinding, index: number, disposition: string) => {
-    if (!channel || !reviewReport) return;
+    if (!channel || !reviewReport || !sessionId || readOnly) return;
+    const generation = reviewScopeGeneration.current;
+    const isCurrentScope = () => generation === reviewScopeGeneration.current;
     setLedgerActionError(null);
 
     if (isFindingFactInventoryAction(finding, disposition)) {
@@ -1162,20 +1184,13 @@ export function StructurePanel({
         },
       })
         .then(() => {
-          setReviewReport((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  findings: prev.findings.map((item, itemIndex) =>
-                    itemIndex === index ? { ...item, disposition: "revise_design" } : item,
-                  ),
-                }
-              : prev,
-          );
+          if (!isCurrentScope()) return;
+          void queryClient.invalidateQueries({ queryKey: reviewQuery.queryKey });
           onClose();
         })
         .catch(() => {
-          setLedgerActionError(STRUCTURE_PANEL.ledger.protagonistInventoryStartFailed);
+          if (isCurrentScope())
+            setLedgerActionError(STRUCTURE_PANEL.ledger.protagonistInventoryStartFailed);
         });
 
       return;
@@ -1188,25 +1203,23 @@ export function StructurePanel({
       idempotency_key: `adjudicate-${reviewReport.id}-${index}-${disposition}`,
       payload: { report_id: reviewReport.id, finding_index: index, disposition },
     })
-      .then(() => {
-        setReviewReport((prev) =>
-          prev
-            ? {
-                ...prev,
-                findings: prev.findings.map((f, i) => (i === index ? { ...f, disposition } : f)),
-              }
-            : prev,
-        );
-        if (disposition === "revise_design") {
-          onFindingRevision(STRUCTURE_PANEL.ledger.reviseDesignPrompt(finding.signal));
-        }
-        if (disposition === "revise_prose") {
-          onFindingRevision(STRUCTURE_PANEL.ledger.reviseProsePrompt(finding.signal));
-        }
-      })
-      .catch(() => {
-        setLedgerActionError(STRUCTURE_PANEL.ledger.adjudicateFailed);
-      });
+      .then(
+        async (ack) => {
+          const revision = await readAdjudicatedRevision(
+            ack.receipt_id,
+            isCurrentScope,
+            async () => {
+              await queryClient.cancelQueries({ queryKey: reviewQuery.queryKey });
+              return queryClient.fetchQuery(reviewQuery);
+            },
+          );
+          if (revision && isCurrentScope()) onFindingRevision(revision);
+        },
+        () => {
+          if (isCurrentScope()) setLedgerActionError(STRUCTURE_PANEL.ledger.adjudicateFailed);
+        },
+      )
+      .catch(() => {}); // The query exposes read failures and retries on reopen.
   };
 
   const selectedCharacter =
@@ -2144,6 +2157,11 @@ export function StructurePanel({
               })}
               <div className={styles.detailHint}>{STRUCTURE_PANEL.ledger.jumpHint}</div>
             </div>
+            {(ledgerActionError || review.isError) && (
+              <div role="status" className={styles.archiveStatusBannerError}>
+                {ledgerActionError ?? STRUCTURE_PANEL.ledger.reviewReadFailed}
+              </div>
+            )}
             {reviewReport ? (
               <div className={styles.section}>
                 <div className={styles.secHeader}>
@@ -2164,9 +2182,6 @@ export function StructurePanel({
                       : STRUCTURE_PANEL.ledger.reportResolvedChip}
                   </span>
                 </div>
-                {ledgerActionError && (
-                  <div className={styles.archiveStatusBannerError}>{ledgerActionError}</div>
-                )}
                 {reviewReport.findings.map((finding, index) => (
                   <div key={`${finding.rule}-${index}`} className={styles.cardItem}>
                     <div className={styles.cardTitle}>{finding.signal}</div>
@@ -2192,6 +2207,7 @@ export function StructurePanel({
                         ).map((disposition) => (
                           <button
                             key={disposition}
+                            disabled={readOnly || !sessionId}
                             className={
                               isFindingFactInventoryAction(finding, disposition)
                                 ? styles.btnPrimary
@@ -2213,6 +2229,26 @@ export function StructurePanel({
                 title={STRUCTURE_PANEL.ledger.reportTitle}
                 description={STRUCTURE_PANEL.ledger.reportEmpty}
               />
+            )}
+            {revisionFollowUps.length > 0 && (
+              <div className={styles.section}>
+                <h3 className={styles.secTitle}>{STRUCTURE_PANEL.ledger.revisionReceipts}</h3>
+                {revisionFollowUps.map((revision) => (
+                  <div key={revision.receipt_id} className={styles.cardItem}>
+                    <div className={styles.cardTitle}>{revision.signal}</div>
+                    <div className={styles.cardDesc}>
+                      {STRUCTURE_PANEL.ledger.dispositions[revision.disposition]}
+                    </div>
+                    <button
+                      type="button"
+                      className={styles.btnSecondary}
+                      onClick={() => onFindingRevision(revision)}
+                    >
+                      {STRUCTURE_PANEL.ledger.prepareRevision}
+                    </button>
+                  </div>
+                ))}
+              </div>
             )}
           </Tabs.Content>
         </div>

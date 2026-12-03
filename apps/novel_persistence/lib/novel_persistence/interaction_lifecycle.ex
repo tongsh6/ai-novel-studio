@@ -228,6 +228,7 @@ defmodule NovelPersistence.InteractionLifecycle do
       agent_run_id: attrs.run_id,
       candidate_selection: Map.get(attrs, :candidate_selection),
       draft_chapter_ref: Map.get(attrs, :draft_chapter_ref),
+      finding_receipt_ref: Map.get(attrs, :finding_receipt_ref),
       generate_micro_plan: Map.get(attrs, :generate_micro_plan, false),
       submission_id: Map.get(attrs, :submission_id, attrs.turn_id),
       message_kind: Map.get(attrs, :message_kind, "user_message"),
@@ -270,16 +271,26 @@ defmodule NovelPersistence.InteractionLifecycle do
 
   defp same_input?(content, attrs) do
     content["text"] == attrs.text and
-      content["author_question_ref"] == Map.get(attrs, :author_question_ref) and
-      content["author_action_ref"] == Map.get(attrs, :author_action_ref) and
-      content["author_choice_value"] == Map.get(attrs, :author_choice_value) and
-      content["source_question_turn_ref"] == Map.get(attrs, :source_question_turn_ref) and
+      same_input_bindings?(content, attrs) and
       content["candidate_selection"] == jsonable(Map.get(attrs, :candidate_selection)) and
-      content["draft_chapter_ref"] == Map.get(attrs, :draft_chapter_ref) and
       Map.get(content, "message_kind", "user_message") ==
         Map.get(attrs, :message_kind, "user_message") and
       Map.get(content, "generate_micro_plan", false) ==
         Map.get(attrs, :generate_micro_plan, false)
+  end
+
+  defp same_input_bindings?(content, attrs) do
+    Enum.all?(
+      [
+        :author_question_ref,
+        :author_action_ref,
+        :author_choice_value,
+        :source_question_turn_ref,
+        :draft_chapter_ref,
+        :finding_receipt_ref
+      ],
+      fn key -> content[Atom.to_string(key)] == Map.get(attrs, key) end
+    )
   end
 
   defp entry(attrs, turn_ref, role, content) do

@@ -215,18 +215,10 @@ defmodule NovelApplication.ActionIdempotencyService do
   defp project_finding_receipt(receipt, input, scope) do
     stored = receipt.result
 
-    with true <-
-           receipt.status == "applied" and stored["source_turn_ref"] == input.source_turn_ref,
-         index when is_integer(index) and index >= 0 <- stored["finding_index"],
+    with true <- receipt.source_turn_ref == input.source_turn_ref,
          id when is_binary(id) <- stored["report_id"],
-         %{findings: findings} <- ReconciliationReportRepo.get(scope.work_id, id),
-         finding when is_map(finding) <- Enum.at(findings, index),
-         disposition when is_binary(disposition) <- stored["disposition"],
-         actor when is_binary(actor) <- stored["dispositioned_by"],
-         at when is_binary(at) <- stored["dispositioned_at"],
-         true <-
-           finding["disposition"] == disposition and
-             finding["dispositioned_by"] == actor and finding["dispositioned_at"] == at do
+         {:ok, _finding} <-
+           committed_finding(receipt, ReconciliationReportRepo.get(scope.work_id, id)) do
       entry = receipt |> AuthorActionReceiptRepo.entry_from_record() |> sanitize_entry()
       result = entry.result |> atomize_map() |> Map.put(:receipt_id, receipt.id)
       {:duplicate, %{entry | result: result}}
@@ -234,6 +226,42 @@ defmodule NovelApplication.ActionIdempotencyService do
       _ -> {:error, :committed_finding_result_missing_or_misbound}
     end
   end
+
+  @doc "逐项裁决的回放与修订读取共用原报告上的处置事实。"
+  def committed_finding(
+        %{
+          work_id: work,
+          action_id: action,
+          action_type: "adjudicate_finding",
+          status: "applied",
+          source_turn_ref: source,
+          result: %{
+            "action_id" => action,
+            "action_type" => "adjudicate_finding",
+            "status" => "applied",
+            "source_turn_ref" => source,
+            "report_id" => report,
+            "finding_index" => index,
+            "disposition" => disposition,
+            "dispositioned_by" => actor,
+            "dispositioned_at" => at
+          }
+        },
+        %{work_id: work, id: report, findings: findings}
+      )
+      when is_integer(index) and index >= 0 and is_binary(disposition) and
+             is_binary(actor) and is_binary(at) do
+    case Enum.at(findings, index) do
+      %{"disposition" => ^disposition, "dispositioned_by" => ^actor, "dispositioned_at" => ^at} =
+          finding ->
+        {:ok, finding}
+
+      _ ->
+        :error
+    end
+  end
+
+  def committed_finding(_, _), do: :error
 
   defp project_short_action(receipt, input, scope) do
     case ShortAuthorActionReceipt.project(receipt, input, scope) do

@@ -17,7 +17,7 @@ defmodule NovelPersistence.ReconciliationReportRepo do
 
   alias Ecto.Multi
   alias NovelFoundation.Enums.AdoptionStatus
-  alias NovelPersistence.Repo
+  alias NovelPersistence.{AuthorActionReceiptRepo, Repo}
   alias NovelPersistence.Schemas.ReconciliationReport
 
   @doc "落盘新报告（TENTATIVE），并 SUPERSEDE 此前的 TENTATIVE 报告（逐行校验、事务回滚）。"
@@ -104,6 +104,36 @@ defmodule NovelPersistence.ReconciliationReportRepo do
       :error ->
         nil
     end
+  end
+
+  @doc "在同一读快照中恢复活跃报告与原会话各裁决所指的报告。"
+  def review_sources(work_id, session_id) do
+    case Ecto.UUID.cast(work_id) do
+      {:ok, work} ->
+        {:ok, sources} =
+          Repo.transaction(fn -> {do_latest(work), revision_sources(work, session_id)} end)
+
+        sources
+
+      :error ->
+        {nil, []}
+    end
+  end
+
+  defp revision_sources(work_id, session_id) do
+    receipts = AuthorActionReceiptRepo.finding_revision_receipts(work_id, session_id)
+    reports = by_ids(work_id, Enum.map(receipts, & &1.result["report_id"]))
+    Enum.map(receipts, &{&1, reports[&1.result["report_id"]]})
+  end
+
+  defp by_ids(_work_id, []), do: %{}
+
+  defp by_ids(work_id, report_ids) do
+    ids = for id <- Enum.uniq(report_ids), {:ok, uuid} <- [Ecto.UUID.cast(id)], do: uuid
+
+    from(r in ReconciliationReport, where: r.work_id == ^work_id and r.id in ^ids)
+    |> Repo.all()
+    |> Map.new(&{&1.id, to_map(&1)})
   end
 
   @doc "同作品同规则是否已有作者处置；包含历史报告，供对话提议持久去重。"

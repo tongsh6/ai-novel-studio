@@ -55,6 +55,7 @@ defmodule NovelApplication.TurnInteractionService do
             text: input.text,
             candidate_selection: Map.get(input, :candidate_selection),
             draft_chapter_ref: NovelDomain.AgentRun.author_draft_chapter_ref(run),
+            finding_receipt_ref: Map.get(input, :finding_receipt_ref),
             generate_micro_plan: Map.get(input, :generate_micro_plan, false)
           })
         )

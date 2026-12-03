@@ -22,6 +22,7 @@ import {
   useRef,
 } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { reviewReportQueryKey } from "../lib/reviewFindingActions";
 import { readingProjectionQueryKey } from "../lib/readingProjectionQuery";
 import type { Channel } from "phoenix";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -178,7 +179,14 @@ import {
   type ProviderId,
 } from "../lib/modelProvider";
 import { displayName } from "../lib/authorVisible";
-import { BUTTON, CARD, TRACE, WORKBENCH, candidateContinuationText } from "../lib/copy";
+import {
+  BUTTON,
+  CARD,
+  STRUCTURE_PANEL,
+  TRACE,
+  WORKBENCH,
+  candidateContinuationText,
+} from "../lib/copy";
 import { installDetailsDismiss } from "../lib/popoverDismiss";
 import {
   artifactIdsRenderedInCards,
@@ -199,6 +207,7 @@ import {
   updateComposerDraft,
   restoreUnsentComposerDraft,
   type ComposerChapterTarget,
+  type ComposerFindingRevision,
   type ComposerDraft,
   type ComposerDrafts,
   type ComposerChoice,
@@ -1237,7 +1246,6 @@ export function WorkspaceChat() {
   const [loading, setLoading] = useState(false);
   const [isPanelOpen, setIsPanelOpen] = useState(false);
   // CP4c rail：审读报告待处置数（TENTATIVE 报告的未处置偏离项；无报告为 0）
-  const [reviewPendingCount, setReviewPendingCount] = useState(0);
   const [llmConnected, setLlmConnected] = useState<boolean | null>(null);
   const [llmModel, setLlmModel] = useState<string>("");
   const [llmMessage, setLlmMessage] = useState<string>("");
@@ -1375,6 +1383,14 @@ export function WorkspaceChat() {
     updateCurrentComposerDraft((current) => restoreUnsentComposerDraft(current, submitted));
   }
   const queryClient = useQueryClient();
+  const archiveChannel = useAppStore((state) => state.channel);
+  const { data: reviewPendingCount = 0 } = useQuery({
+    queryKey: reviewReportQueryKey(context.workId, activeSessionId),
+    queryFn: () => getReviewReport(archiveChannel!, context.workId!, activeSessionId),
+    enabled: Boolean(socketConnected && archiveChannel && context.workId && activeSessionId),
+    select: (view) =>
+      (view.report?.findings ?? []).filter((finding) => !finding.disposition).length,
+  });
   const { data: pendingAdoptionTurns = [] } = useQuery({
     queryKey: pendingAdoptionQueryKey(context.workId, activeSessionId),
     queryFn: async () =>
@@ -1868,17 +1884,6 @@ export function WorkspaceChat() {
         setWorkSwitchingId(null);
       });
 
-    setReviewPendingCount(0);
-    void getReviewReport(channel, work.id)
-      .then((report) => {
-        if (!isCurrentWorkConnection(activeConnectionRef.current, { token, workId: work.id }))
-          return;
-        setReviewPendingCount(
-          (report?.findings ?? []).filter((finding) => !finding.disposition).length,
-        );
-      })
-      .catch(() => {});
-
     channel.on("turn_result", (result: unknown) => {
       if (!isCurrentWorkConnection(activeConnectionRef.current, { token, workId: work.id })) return;
       handleTurnResultRef.current(parseIncomingTurnResult(result));
@@ -1887,15 +1892,9 @@ export function WorkspaceChat() {
       void refreshWritingCoordinate(channel, work.id, token);
       // CP4c rail 待处置计数：turn 完成后刷新审读报告待处置数（章数节拍/全书审读
       // 都可能在 turn 内物化报告；轻量只读，读失败保留旧值不清零）。
-      void getReviewReport(channel, work.id)
-        .then((report) => {
-          if (!isCurrentWorkConnection(activeConnectionRef.current, { token, workId: work.id }))
-            return;
-          setReviewPendingCount(
-            (report?.findings ?? []).filter((finding) => !finding.disposition).length,
-          );
-        })
-        .catch(() => {});
+      void queryClient.invalidateQueries({
+        queryKey: reviewReportQueryKey(work.id, activeSessionIdRef.current),
+      });
     });
     onTaskState(channel, (state) => {
       if (!isCurrentWorkConnection(activeConnectionRef.current, { token, workId: work.id })) return;
@@ -2571,11 +2570,22 @@ export function WorkspaceChat() {
     });
   }
 
-  function prepareArchiveGoal(starter: string, chapterTarget?: ComposerChapterTarget) {
-    if (!context.workId || !activeSessionId || isReadOnlySessionView) return;
+  function prepareArchiveGoal(
+    starter: string,
+    target?: ComposerChapterTarget | ComposerFindingRevision,
+  ) {
+    if (
+      !context.workId ||
+      !activeSessionId ||
+      isReadOnlySessionView ||
+      activeConnectionRef.current.workId !== context.workId ||
+      activeSessionIdRef.current !== activeSessionId ||
+      visibleTranscriptSessionIdRef.current !== activeSessionId
+    )
+      return;
     const scope = { workId: context.workId, sessionId: activeSessionId };
     updateCurrentComposerDraft((current) =>
-      prepareArchiveGoalDraft(current.text, starter, scope, current.choice, chapterTarget),
+      prepareArchiveGoalDraft(current.text, starter, scope, current.choice, target),
     );
     setIsPanelOpen(false);
   }
@@ -2583,27 +2593,25 @@ export function WorkspaceChat() {
     return newUserMessageId();
   }
 
-  async function handleSend(messageText?: string, options: { generateMicroPlan?: boolean } = {}) {
-    const fromComposer = messageText === undefined;
-    const text = messageText ?? inputText;
+  async function handleSend() {
+    const text = inputText;
     if (!text.trim() || !channelRef.current || isReadOnlySessionView) return;
-    const explicitNewRequest = Boolean(options.generateMicroPlan);
-    if (!explicitNewRequest && !canSubmitMainInput) return;
-    if (!explicitNewRequest && inputMode.mode === "answer_question") {
+    if (!canSubmitMainInput) return;
+    if (inputMode.mode === "answer_question") {
       if (!activeModelQuestionResult || !answerFreeTextAction) return;
       const answered = await handleQuestionReply(
         activeModelQuestionResult,
         answerFreeTextAction,
         text,
       );
-      if (answered && fromComposer) consumeComposerDraft();
+      if (answered) consumeComposerDraft();
       return;
     }
 
-    if (!explicitNewRequest && inputMode.mode === "steer" && agentRunInputDecision.run) {
+    if (inputMode.mode === "steer" && agentRunInputDecision.run) {
       await submitAgentSteer(agentRunInputDecision.run, text, {
         optimistic: true,
-        clearInput: fromComposer,
+        clearInput: true,
       });
       return;
     }
@@ -2617,7 +2625,7 @@ export function WorkspaceChat() {
       ...prev,
       [clientMessageId]: { clientMessageId, text },
     }));
-    if (fromComposer) consumeComposerDraft();
+    consumeComposerDraft();
     setLoading(true);
 
     try {
@@ -2626,17 +2634,17 @@ export function WorkspaceChat() {
         text,
         context.workId,
         activeSessionId,
-        options.generateMicroPlan ?? false,
         null,
         clientMessageId,
         authorStepLimit ? { max_steps: 1 } : null,
-        fromComposer ? currentChoice?.chapterTarget?.ref : undefined,
+        currentChoice?.chapterTarget?.ref,
+        currentChoice?.findingRevision?.receiptId,
       );
       if (authorStepLimit) setAuthorStepLimit(false);
       rememberAgentRunAck(response, text, clientMessageId);
     } catch (error) {
       const uncertain = error instanceof MessageDeliveryError && error.kind === "transport";
-      if (!uncertain && fromComposer) restoreComposerDraft(composerDraft);
+      if (!uncertain) restoreComposerDraft(composerDraft);
       if (
         activeConnectionRef.current.workId !== context.workId ||
         activeSessionIdRef.current !== activeSessionId
@@ -2644,16 +2652,19 @@ export function WorkspaceChat() {
         return;
       setPendingAgentRunAnchors((prev) => removePendingAgentRunAnchor(prev, clientMessageId));
       const storage = error instanceof MessageDeliveryError && error.kind === "storage";
-      if (!uncertain && !fromComposer) restoreComposerDraft({ text, choice: null });
+      const sourceUnavailable =
+        agentCommandErrorReason(error) === "finding_revision_source_unavailable";
       setMessages((prev) => [
         ...prev,
         {
           role: "assistant",
-          text: uncertain
-            ? WORKBENCH.sendUnconfirmed
-            : storage
-              ? WORKBENCH.sendStorageFailure
-              : WORKBENCH.sendFailure,
+          text: sourceUnavailable
+            ? WORKBENCH.findingRevisionSourceUnavailable
+            : uncertain
+              ? WORKBENCH.sendUnconfirmed
+              : storage
+                ? WORKBENCH.sendStorageFailure
+                : WORKBENCH.sendFailure,
         },
       ]);
       setLoading(false);
@@ -2686,7 +2697,6 @@ export function WorkspaceChat() {
         text,
         context.workId,
         activeSessionId,
-        false,
         candidateSelection,
         clientMessageId,
       );
@@ -5907,12 +5917,19 @@ export function WorkspaceChat() {
               )}
               {!isReadOnlySessionView && currentChoice?.preservedDraft && (
                 <div className={styles.agentRunInputRoutingNotice} role="status">
-                  {WORKBENCH.archiveGoalDraftPreserved}
+                  {currentChoice.preservedDraft === "revision"
+                    ? WORKBENCH.revisionDraftPreserved
+                    : WORKBENCH.archiveGoalDraftPreserved}
                 </div>
               )}
               {!isReadOnlySessionView && explicitNewDiscussion && (
                 <div className={styles.agentRunInputRoutingNotice} role="status">
                   <span>{WORKBENCH.newGoalDraftNotice}</span>
+                  {currentChoice?.findingRevision && (
+                    <span>
+                      {WORKBENCH.findingRevisionSource(currentChoice.findingRevision.signal)}
+                    </span>
+                  )}
                   {currentChoice?.chapterTarget && (
                     <span>
                       {WORKBENCH.chapterDraftTarget(
@@ -5934,7 +5951,9 @@ export function WorkspaceChat() {
                   >
                     {currentChoice?.chapterTarget
                       ? WORKBENCH.chapterDraftRemoveTarget
-                      : WORKBENCH.newGoalReturnToDefault}
+                      : currentChoice?.findingRevision
+                        ? WORKBENCH.removeFindingRevision
+                        : WORKBENCH.newGoalReturnToDefault}
                   </button>
                 </div>
               )}
@@ -6118,9 +6137,14 @@ export function WorkspaceChat() {
               seq: chapter.seq,
             });
           }}
-          onFindingRevision={(prompt) => {
-            void handleSend(prompt, { generateMicroPlan: true });
-            setIsPanelOpen(false);
+          sessionId={activeSessionId}
+          readOnly={isReadOnlySessionView}
+          onFindingRevision={(revision) => {
+            const prompt =
+              revision.disposition === "revise_design"
+                ? STRUCTURE_PANEL.ledger.reviseDesignPrompt(revision.signal)
+                : STRUCTURE_PANEL.ledger.reviseProsePrompt(revision.signal);
+            prepareArchiveGoal(prompt, { receiptId: revision.receipt_id, signal: revision.signal });
           }}
         />
       </div>

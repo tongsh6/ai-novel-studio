@@ -128,6 +128,8 @@ LedgerEntry
 
 `reconciliation_report_artifact` 内容：偏离清单，每项 `ledger / entry_ref / signal / severity（info|warn|critical，与 25 §10.4 validator recommended_action 相邻但不同层：validator 面向单 artifact 采纳前校验，本 severity 面向跨章漂移分级）/ source_refs / proposed_disposition`。
 
+普通审读裁决与后续创作请求遵守 07 §2.5 U3-B3。裁决只记录作者处置。由作者审阅并发送的后续请求才进入主 Agent，若产生修订候选，仍需经过下列执行与采纳边界。
+
 处置枚举（作者逐项裁决）：
 
 - `revise_design`——改设计迁就正文（产设计态修订候选，走既有采纳）

@@ -130,6 +130,36 @@ defmodule NovelPersistence.AuthorActionReceiptRepo do
 
   defp maybe_filter_session(query, _session_id), do: query
 
+  @doc "当前作品会话已生效的审读修订回执，按裁决时间稳定排列。"
+  def finding_revision_receipts(work_id, session_id)
+      when is_binary(work_id) and is_binary(session_id) do
+    work_id
+    |> finding_revision_query(session_id)
+    |> order_by([r], asc: r.inserted_at, asc: r.id)
+    |> Repo.all()
+  end
+
+  def finding_revision_receipts(_, _), do: []
+
+  @doc "按同一作用域与回执主键取一项修订来源。"
+  def finding_revision_receipt(work_id, session_id, id)
+      when is_binary(work_id) and is_binary(session_id) do
+    case Ecto.UUID.cast(id) do
+      {:ok, uuid} -> Repo.get(finding_revision_query(work_id, session_id), uuid)
+      :error -> nil
+    end
+  end
+
+  def finding_revision_receipt(_, _, _), do: nil
+
+  defp finding_revision_query(work_id, session_id) do
+    from(r in AuthorActionReceipt,
+      where: r.work_id == ^work_id and r.session_id == ^session_id,
+      where: r.action_type == "adjudicate_finding" and r.status == "applied",
+      where: not is_nil(r.result["follow_up"])
+    )
+  end
+
   @spec entry_from_record(AuthorActionReceipt.t()) :: map()
   def entry_from_record(%AuthorActionReceipt{} = receipt) do
     %{

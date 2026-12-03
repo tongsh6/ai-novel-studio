@@ -61,6 +61,7 @@ import {
   createSocket,
   joinWorkspace,
   sendMessage,
+  getReviewReport,
   sendSteerMessage,
   pendingUserMessages,
   saveUserMessage,
@@ -129,6 +130,29 @@ describe("joinWorkspace", () => {
   });
 });
 
+it("读取原会话的多个修订回执，最后一项裁决后报告为空仍可重开", async () => {
+  const receipts = ["修订设定", "修订正文"].map((signal, index) => ({
+    receipt_id: "receipt-" + index,
+    report_id: "report-a",
+    finding_index: index,
+    disposition: index === 0 ? "revise_design" : "revise_prose",
+    signal,
+  }));
+  const view = { report: null, revision_follow_ups: receipts };
+  const channel = mockChannel();
+  vi.mocked(channel.push).mockReturnValue({
+    receive(event: string, callback: (payload: unknown) => void) {
+      if (event === "ok") callback(view);
+      return this;
+    },
+  } as unknown as Push);
+  await expect(getReviewReport(channel, "work-a", "session-a")).resolves.toEqual(view);
+  expect(channel.push).toHaveBeenCalledWith("get_review_report", {
+    work_id: "work-a",
+    session_id: "session-a",
+  });
+});
+
 describe("sendMessage", () => {
   beforeEach(() => {
     tauriOutboxState.store = new Map();
@@ -138,29 +162,48 @@ describe("sendMessage", () => {
 
   it("先持久原文，再把稳定身份与参数发上 wire", async () => {
     const ch = mockChannel();
-    void sendMessage(ch, "  原文\n第二行  ", "work-123", "session-123", true, null, "message-1");
+    void sendMessage(ch, "  原文\n第二行  ", "work-123", "session-123", null, "message-1");
     await vi.waitFor(() => expect(ch.push).toHaveBeenCalled());
     const [saved] = await pendingUserMessages("work-123", "session-123");
     expect(saved.text).toBe("  原文\n第二行  ");
     expect(ch.push).toHaveBeenCalledWith("user_message", saved, LLM_TURN_TIMEOUT_MS);
     expect(saved.turn_id).toBe("message-1");
-    expect(saved.generate_micro_plan).toBe(true);
+    expect(saved.generate_micro_plan).toBe(false);
+    expect(saved.finding_receipt_ref).toBeUndefined();
+  });
+
+  it("作者改写的字节与裁决来源一起保存和重传，作用域仍为原会话", async () => {
+    const ch = mockChannel();
+    const receipt = "44444444-4444-4444-8444-444444444444";
+    const edited = "  保留我的修订\n及空白  ";
+    void sendMessage(
+      ch,
+      edited,
+      "work-a",
+      "session-a",
+      null,
+      "message-revision",
+      null,
+      undefined,
+      receipt,
+    );
+    await vi.waitFor(() => expect(ch.push).toHaveBeenCalledTimes(1));
+    const [saved] = await pendingUserMessages("work-a", "session-a");
+    expect(saved).toMatchObject({
+      text: edited,
+      finding_receipt_ref: receipt,
+      generate_micro_plan: false,
+    });
+    expect(saved.draft_chapter_ref).toBeUndefined();
+    expect(await pendingUserMessages("work-a", "session-b")).toEqual([]);
+    void transmitUserMessage(ch, saved);
+    expect(ch.push).toHaveBeenLastCalledWith("user_message", saved, LLM_TURN_TIMEOUT_MS);
   });
 
   it("章节卡片的作者目标随原文入 outbox，重传不丢失", async () => {
     const ch = mockChannel();
     const ref = "chapter:44444444-4444-4444-8444-444444444444";
-    void sendMessage(
-      ch,
-      "生成正文草稿",
-      "work-123",
-      "session-123",
-      true,
-      null,
-      "draft-1",
-      null,
-      ref,
-    );
+    void sendMessage(ch, "生成正文草稿", "work-123", "session-123", null, "draft-1", null, ref);
     await vi.waitFor(() => expect(ch.push).toHaveBeenCalledTimes(1));
     const [saved] = await pendingUserMessages("work-123", "session-123");
     expect(saved.draft_chapter_ref).toBe(ref);
@@ -175,13 +218,13 @@ describe("sendMessage", () => {
       candidate_set_ref: "candidate_set:turn-1",
       candidate_ref: "dir-1",
     };
-    void sendMessage(ch, "继续", "work-123", "session-123", false, candidate);
+    void sendMessage(ch, "继续", "work-123", "session-123", candidate);
     await vi.waitFor(() => expect(ch.push).toHaveBeenCalledTimes(1));
     const [saved] = await pendingUserMessages("work-123", "session-123");
     expect(saved.candidate_selection).toEqual(candidate);
     void transmitUserMessage(ch, saved);
     expect(ch.push).toHaveBeenLastCalledWith("user_message", saved, LLM_TURN_TIMEOUT_MS);
-    void sendMessage(ch, "继续", "work-123", "session-123", false, candidate);
+    void sendMessage(ch, "继续", "work-123", "session-123", candidate);
     await vi.waitFor(() => expect(ch.push).toHaveBeenCalledTimes(3));
     expect(
       new Set((await pendingUserMessages("work-123", "session-123")).map((entry) => entry.turn_id))
@@ -251,7 +294,7 @@ describe("sendMessage", () => {
 
   it("本机保存失败或身份冲突不发送；待投递按作品和会话隔离", async () => {
     const ch = mockChannel();
-    void sendMessage(ch, "原文", "work-a", "session-a", false, null, "message-a");
+    void sendMessage(ch, "原文", "work-a", "session-a", null, "message-a");
     await vi.waitFor(() => expect(ch.push).toHaveBeenCalledTimes(1));
     const [saved] = await pendingUserMessages("work-a", "session-a");
     await expect(saveUserMessage({ ...saved, text: "覆盖" })).rejects.toMatchObject({
@@ -275,21 +318,26 @@ describe("sendMessage", () => {
       },
     };
     const ch = { push: vi.fn(() => push) } as unknown as Channel;
+    const receipt = "33333333-3333-4333-8333-333333333333";
     const result = sendMessage(
       ch,
       "未被接受的原文",
       "work-a",
       "session-a",
-      false,
       null,
       "message-rejected",
+      null,
+      undefined,
+      receipt,
     );
     const rejected = expect(result).rejects.toMatchObject({ kind: "rejected" });
     await vi.waitFor(() => expect(callbacks.has("error")).toBe(true));
-    callbacks.get("error")!({ reason: "not_found" });
+    callbacks.get("error")!({ reason: "finding_revision_source_unavailable" });
     await rejected;
     const [saved] = await pendingUserMessages("work-a", "session-a");
     expect(saved.text).toBe("未被接受的原文");
+    expect(saved.finding_receipt_ref).toBe(receipt);
+    expect(saved.rejection_reason).toBe("finding_revision_source_unavailable");
     expect(saved.delivery_status).toBe("rejected");
     await expect(transmitUserMessage(ch, saved)).rejects.toMatchObject({ kind: "rejected" });
     expect(ch.push).toHaveBeenCalledTimes(1);
@@ -304,7 +352,7 @@ describe("sendMessage", () => {
       },
     };
     const ch = { push: vi.fn(() => push) } as unknown as Channel;
-    const result = sendMessage(ch, "原文", "work-a", "session-a", false, null, "message-a");
+    const result = sendMessage(ch, "原文", "work-a", "session-a", null, "message-a");
     const rejected = expect(result).rejects.toMatchObject({ kind: "transport" });
     await vi.waitFor(() => expect(callbacks.has("timeout")).toBe(true));
     callbacks.get("timeout")!();

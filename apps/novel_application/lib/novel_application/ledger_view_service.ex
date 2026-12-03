@@ -7,7 +7,13 @@ defmodule NovelApplication.LedgerViewService do
   用户可见命名（脉络/审读/停滞）统一在前端 copy 层（ui43 §5.0.1）。
   """
 
-  alias NovelApplication.LedgerAdjudicationService
+  alias NovelApplication.{
+    ActionIdempotencyLedger,
+    ActionIdempotencyService,
+    LedgerAdjudicationService
+  }
+
+  alias NovelPersistence.{AuthorActionReceiptRepo, ReconciliationReportRepo}
 
   @ledgers ~w(arc conflict promise information emotion_curve)
 
@@ -21,11 +27,55 @@ defmodule NovelApplication.LedgerViewService do
     end)
   end
 
-  @doc "最新活跃审读报告（面板 L3；无报告返回 nil，诚实缺席）。"
-  @spec review_report(String.t()) :: map() | nil
-  def review_report(work_id) when is_binary(work_id) do
-    NovelPersistence.ReconciliationReportRepo.latest(work_id)
+  @doc "当前作品活跃报告及本会话已裁决的修订。报告结案后修订仍可读取。"
+  @spec review_report(String.t(), String.t() | nil) :: map()
+  def review_report(work_id, session_id) do
+    {active, sources} = ReconciliationReportRepo.review_sources(work_id, session_id)
+
+    items =
+      for {receipt, report} <- sources, {:ok, item} <- [follow_up(receipt, report)], do: item
+
+    %{report: active, revision_follow_ups: items}
   end
+
+  @doc "为作者显式发送的裁决来源定位同作品会话中的原条目。"
+  def revision_follow_up(work_id, session_id, receipt_id) do
+    with %{result: %{"report_id" => id}} = receipt when is_binary(id) <-
+           AuthorActionReceiptRepo.finding_revision_receipt(work_id, session_id, receipt_id),
+         {:ok, _} = verified <- follow_up(receipt, ReconciliationReportRepo.get(work_id, id)) do
+      verified
+    else
+      _ -> {:error, :finding_revision_source_unavailable}
+    end
+  end
+
+  defp follow_up(
+         %{
+           result:
+             %{"follow_up" => kind, "disposition" => kind, "dispositioned_by" => "author"} =
+               result
+         } = receipt,
+         report
+       )
+       when kind in ["revise_design", "revise_prose"] do
+    with {:supported, _} <- ActionIdempotencyLedger.admission_version(result),
+         {:ok, %{"signal" => signal}} when is_binary(signal) <-
+           ActionIdempotencyService.committed_finding(receipt, report),
+         true <- String.trim(signal) != "" do
+      {:ok,
+       %{
+         receipt_id: receipt.id,
+         report_id: report.id,
+         finding_index: result["finding_index"],
+         disposition: kind,
+         signal: signal
+       }}
+    else
+      _ -> :error
+    end
+  end
+
+  defp follow_up(_, _), do: :error
 
   @doc "逐项裁决（四处置；revise_* 返回 follow_up 供前端回对话流发起修订意图）。"
   @spec adjudicate(map()) :: {:ok, map()} | {:follow_up, atom(), map()} | {:error, term()}

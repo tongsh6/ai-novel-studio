@@ -194,6 +194,32 @@ defmodule NovelWeb.WorkspaceChannelLedgerAdjudicationCommitTest do
     end
   end
 
+  test "新讨论不能引用另一个会话的审读裁决", c do
+    action =
+      c.action
+      |> put_in(["action", "payload", "disposition"], "revise_design")
+      |> put_in(["action", "idempotency_key"], "adjudicate-#{c.report.id}-0-revise_design")
+
+    assert {:reply, {:ok, %{receipt_id: receipt}}, _} =
+             WorkspaceChannel.handle_in("author_action", action, c.socket)
+
+    {:ok, other} = WorkSessionRepo.create(%{work_id: c.work.id})
+    socket = join_scope(c.work, other)
+
+    submission = %{
+      "text" => "按这条意见修订",
+      "turn_id" => "wrong-session",
+      "finding_receipt_ref" => receipt
+    }
+
+    assert {:reply, {:error, %{reason: "finding_revision_source_unavailable"}}, _} =
+             WorkspaceChannel.handle_in("user_message", submission, socket)
+
+    refute Repo.exists?(
+             from(i in NovelPersistence.Schemas.Interaction, where: i.turn_id == "wrong-session")
+           )
+  end
+
   test "a receipt without its original committed finding cannot replay success", c do
     assert {:reply, {:ok, %{action_status: "applied"}}, _} =
              WorkspaceChannel.handle_in("author_action", c.action, c.socket)
@@ -210,6 +236,157 @@ defmodule NovelWeb.WorkspaceChannelLedgerAdjudicationCommitTest do
              WorkspaceChannel.handle_in("author_action", c.action, join_scope(c.work, c.session))
 
     assert snapshot(c) == before
+  end
+
+  @tag :finding_revision_read
+  test "重开时同一作品会话保留已裁决修订；末项关闭报告后仍可读取原 signal 和各自回执", c do
+    alias NovelApplication.LedgerViewService
+    original = "  守灯人的承诺尚未兑现。\r\n"
+
+    {:ok, report} =
+      ReconciliationReportRepo.insert_superseding(%{
+        work_id: c.work.id,
+        findings: %{
+          "items" =>
+            Enum.map([original, "新线索提前出现", "已记账"], fn text ->
+              %{
+                "rule" => "arc_stalled",
+                "ledger" => "arc",
+                "severity" => "warn",
+                "signal" => text
+              }
+            end)
+        },
+        finding_count: 3,
+        scanned_at_seq: 11
+      })
+
+    panel = fn socket, params ->
+      assert {:reply, {:ok, data}, _} =
+               WorkspaceChannel.handle_in("get_review_report", params, socket)
+
+      data
+    end
+
+    assert %{report: %{id: id}, revision_follow_ups: []} = panel.(c.socket, %{})
+    assert id == report.id
+
+    apply_action = fn index, disposition ->
+      action =
+        c.action
+        |> put_in(["action", "action_id"], "adjudicate-#{report.id}-#{index}")
+        |> put_in(
+          ["action", "idempotency_key"],
+          "adjudicate-#{report.id}-#{index}-#{disposition}"
+        )
+        |> put_in(["action", "payload"], %{
+          "report_id" => report.id,
+          "finding_index" => index,
+          "disposition" => disposition
+        })
+
+      assert {:reply, {:ok, %{action_status: "applied", receipt_id: receipt}}, _} =
+               WorkspaceChannel.handle_in("author_action", action, c.socket)
+
+      receipt
+    end
+
+    first = apply_action.(0, "revise_design")
+
+    expected = %{
+      receipt_id: first,
+      report_id: report.id,
+      finding_index: 0,
+      disposition: "revise_design",
+      signal: original
+    }
+
+    assert %{report: %{adoption_status: "TENTATIVE"}, revision_follow_ups: [^expected]} =
+             panel.(c.socket, %{})
+
+    assert {:reply, {:error, %{reason: "review_scope_mismatch"}}, _} =
+             WorkspaceChannel.handle_in(
+               "get_review_report",
+               %{"session_id" => Ecto.UUID.generate()},
+               c.socket
+             )
+
+    dismissed = apply_action.(2, "dismiss")
+    last = apply_action.(1, "revise_prose")
+    reopened = join_scope(c.work, c.session)
+
+    assert %{report: nil, revision_follow_ups: follow_ups} =
+             panel.(reopened, %{"work_id" => c.work.id, "session_id" => c.session.id})
+
+    final = %{
+      receipt_id: last,
+      report_id: report.id,
+      finding_index: 1,
+      disposition: "revise_prose",
+      signal: "新线索提前出现"
+    }
+
+    assert MapSet.new(follow_ups) == MapSet.new([expected, final])
+    assert length(follow_ups) == 2
+    assert {:ok, ^final} = LedgerViewService.revision_follow_up(c.work.id, c.session.id, last)
+
+    assert {:error, :finding_revision_source_unavailable} =
+             LedgerViewService.revision_follow_up(c.work.id, c.session.id, dismissed)
+
+    {:ok, other} = WorkRepo.create(%{title: "另一作品"})
+    {:ok, foreign_session} = WorkSessionRepo.create_active(%{work_id: other.id, title: "另一会话"})
+    {:ok, second} = WorkSessionRepo.create_active(%{work_id: c.work.id, title: "同作另一会话"})
+    assert %{revision_follow_ups: []} = panel.(join_scope(c.work, second), %{})
+    assert %{revision_follow_ups: []} = panel.(join_scope(other, foreign_session), %{})
+
+    for params <- [%{"work_id" => other.id}, %{"session_id" => second.id}] do
+      assert {:reply, {:error, %{reason: "review_scope_mismatch"}}, _} =
+               WorkspaceChannel.handle_in("get_review_report", params, reopened)
+    end
+
+    for {work, session, ref} <- [
+          {other.id, foreign_session.id, last},
+          {c.work.id, second.id, last},
+          {c.work.id, c.session.id, "bogus"}
+        ] do
+      assert {:error, :finding_revision_source_unavailable} =
+               LedgerViewService.revision_follow_up(work, session, ref)
+    end
+  end
+
+  @tag :finding_revision_read
+  test "读取和显式绑定都拒绝其它动作、已失配的回执及缺少裁决证据的历史记录", c do
+    action =
+      c.action
+      |> put_in(["action", "payload", "disposition"], "revise_design")
+      |> put_in(["action", "idempotency_key"], "revise-once")
+
+    assert {:reply, {:ok, %{receipt_id: id}}, _} =
+             WorkspaceChannel.handle_in("author_action", action, c.socket)
+
+    receipt = Repo.get!(AuthorActionReceipt, id)
+    stored = receipt.result
+
+    for {type, row} <- [
+          {"start_fact_inventory", stored},
+          {receipt.action_type, Map.put(stored, "follow_up", "revise_prose")},
+          {receipt.action_type, Map.put(stored, "action_type", "start_fact_inventory")},
+          {receipt.action_type, Map.put(stored, "dispositioned_by", "model")},
+          {receipt.action_type, Map.put(stored, "dispositioned_at", "unrelated")},
+          {receipt.action_type, Map.put(stored, "finding_index", 1)},
+          {receipt.action_type, Map.put(stored, "report_id", Ecto.UUID.generate())},
+          {receipt.action_type, Map.delete(stored, "admission_version")}
+        ] do
+      Repo.update_all(from(r in AuthorActionReceipt, where: r.id == ^id),
+        set: [action_type: type, result: row]
+      )
+
+      assert {:reply, {:ok, %{revision_follow_ups: []}}, _} =
+               WorkspaceChannel.handle_in("get_review_report", %{}, c.socket)
+
+      assert {:error, :finding_revision_source_unavailable} =
+               NovelApplication.LedgerViewService.revision_follow_up(c.work.id, c.session.id, id)
+    end
   end
 
   defp join_scope(work, session) do
