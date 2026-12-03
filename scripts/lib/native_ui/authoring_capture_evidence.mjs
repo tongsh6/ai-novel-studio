@@ -249,8 +249,8 @@ export function authorVisibleScenarioSpec(scenarioId) {
   return spec.seed_script ? { ...spec, budget: spec.budget ?? OWNED_SCENARIO_BUDGET } : spec;
 }
 
-function registeredBehaviorSteps(caseId, projectRoot = ROOT) {
-  return isB27TargetedCase(caseId) ? [selectB27TargetedCase(caseId, projectRoot)]
+function registeredBehaviorSteps(caseId, projectRoot = ROOT, workFixture = undefined) {
+  return isB27TargetedCase(caseId) ? [selectB27TargetedCase(caseId, projectRoot, workFixture)]
     : selectLiveCaseSteps(loadLiveCaseCorpus(), caseId, { allowExplore: true });
 }
 
@@ -401,7 +401,7 @@ export function validatePreregistrationFile(
     assert.equal(behaviorCaseId, spec.case_id, "behavior 启动 case 与冻结场景不符");
   }
   const steps = behavior
-    ? registeredBehaviorSteps(spec.case_id, projectRoot)
+    ? registeredBehaviorSteps(spec.case_id, projectRoot, scenario.targeted_parent?.work_fixture)
     : null;
   const pending = spec?.mode === "pending";
   const owned = pending || behavior || spec?.goal || spec?.mission_kind ||
@@ -455,6 +455,7 @@ export function validatePreregistrationFile(
       total_ms: value.budget.scenario_seconds * 1000 } } : {}),
     ...(runtimeProfile ? { runtime_profile: runtimeProfile } : {}),
     ...(behavior ? { behavior_case_id: spec.case_id, steps } : {}),
+    ...(scenario.targeted_parent?.work_fixture ? { work_fixture: scenario.targeted_parent.work_fixture } : {}),
     ...(spec?.goal ? { r05_goal: spec.goal } : {}),
     ...(spec?.mission_kind ? { mission_kind: spec.mission_kind } : {}),
     ...(pending ? { nonce: scenario.nonce, revision_message: scenario.revision_message,
@@ -534,7 +535,7 @@ export function readConfig(dir) {
     if (sealed.journey === "pending") assert.equal(record.scenario_id, "b87-r08-pending", "pending 冻结场景不符");
   }
   if (sealed.journey === "behavior") {
-    const steps = registeredBehaviorSteps(sealed.behavior?.case_id);
+    const steps = registeredBehaviorSteps(sealed.behavior?.case_id, ROOT, record?.work_fixture);
     assert.deepEqual(sealed.steps, steps, "behavior steps 与冻结 corpus 不一致");
     assert.equal(sealed.message, steps[0].expression, "behavior 作者输入与冻结 case 不一致");
     assert(sealed.target?.work_id && sealed.target?.session_id, "behavior 缺少同一初态 work/session");
@@ -854,6 +855,11 @@ function behaviorStateFacts(dir, target, sessionCapture, sessionCaptureWindow, t
       ...(targeted ? {
         scenes_rows: all(db, "SELECT * FROM scenes WHERE work_id = ? ORDER BY id", [target.work_id]),
         chapter_summaries_rows: all(db, "SELECT * FROM chapter_summaries WHERE work_id = ? ORDER BY id", [target.work_id]),
+        author_baseline: {
+          work: all(db, "SELECT * FROM works WHERE id = ?", [target.work_id])[0],
+          characters: all(db, "SELECT * FROM characters WHERE work_id = ?", [target.work_id]),
+          memories: all(db, "SELECT * FROM memory_items WHERE work_id = ?", [target.work_id]),
+        },
       } : {}),
       memory_count: memoryCount,
       pending_artifact_count: observed.pending_artifact_ids.length,

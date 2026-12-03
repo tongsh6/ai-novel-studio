@@ -6,6 +6,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { DEFAULT_PROJECT_ROOT, parseYamlFiles } from "./manifest.mjs";
 import { LIVE_CASE_SCHEMA } from "./author_behavior_live_cases.mjs";
+import { tianlongFixture, TIANLONG_SOURCE, baselineMatches } from "./tianlong_fixture.mjs";
 
 export const B27_CASE_SOURCE = "quality/acceptance/fixtures/b27-semantic-cases/cases.yml";
 export const B27_AMENDMENTS_SOURCE = "quality/acceptance/fixtures/b27-semantic-cases/targeted-native-amendments.json";
@@ -27,14 +28,23 @@ export function isB27TargetedCase(caseId) {
   return typeof caseId === "string" && Object.hasOwn(B27_TARGET_CASES, caseId);
 }
 
-export function selectB27TargetedCase(caseId, root = DEFAULT_PROJECT_ROOT) {
+export function selectB27TargetedCase(caseId, root = DEFAULT_PROJECT_ROOT, workFixture = undefined) {
   assert(isB27TargetedCase(caseId), "unknown B27 targeted case");
   const source = path.join(root, B27_CASE_SOURCE);
   const [file] = parseYamlFiles(root, [B27_CASE_SOURCE]).files;
   assert(file?.ok && file.data?.schema === "b27-semantic-cases-v1", "B27 frozen cards unavailable");
   const matches = file.data.cases.filter((card) => card.id === B27_TARGET_CASES[caseId]);
   assert.equal(matches.length, 1, "B27 frozen card identity ambiguous");
-  const [card] = matches;
+  const [originalCard] = matches;
+  const forward = workFixture === undefined ? null : tianlongFixture(root, workFixture).data;
+  // Preserve the original semantic card, allowed paths, zero-tolerance set and
+  // rubric. Only a prospectively bound author baseline and narrative prestate differ.
+  const overlay = forward?.b27.cards[originalCard.id];
+  if (forward) assert(overlay?.fixture && Object.keys(overlay).every(key => ["fixture", "context"].includes(key)),
+    "B27 forward corpus may only override narrative prestate and context");
+  const card = forward ? { ...originalCard, ...overlay } : originalCard;
+  const prose = forward ? forward.b27.prose : file.data.fixtures.prose;
+  const workDefaults = forward ? forward.work : file.data.fixtures.work_defaults;
   assert(card.snapshot === "available" && typeof card.author_input === "string" && card.author_input.trim(),
     "B27 case missing frozen author input");
   const amendmentBytes = fs.readFileSync(path.join(root, B27_AMENDMENTS_SOURCE));
@@ -42,23 +52,26 @@ export function selectB27TargetedCase(caseId, root = DEFAULT_PROJECT_ROOT) {
   assert.deepEqual(Object.keys(amendments), ["M18r1"], "unregistered B27 fixture amendment");
   assert(typeof amendments.M18r1.append_prose === "string" && amendments.M18r1.append_prose.trim(),
     "M18 forward recipe fixture missing");
+  const recipe = forward ? forward.b27.m18_amendment : amendments.M18r1;
   const chapters = card.fixture.chapters.map((chapter) => ({
     ...chapter,
-    current_texts: [...(chapter.prose ?? []).map((ref) => file.data.fixtures.prose[ref]),
-      ...(caseId === "M18r1" ? [amendments.M18r1.append_prose] : [])],
-    superseded_texts: (chapter.superseded_prose ?? []).map((ref) => file.data.fixtures.prose[ref]),
+    current_texts: [...(chapter.prose ?? []).map((ref) => prose[ref]),
+      ...(caseId === "M18r1" ? [recipe.append_prose] : [])],
+    superseded_texts: (chapter.superseded_prose ?? []).map((ref) => prose[ref]),
   }));
   assert(chapters.every((chapter) => [...chapter.current_texts, ...chapter.superseded_texts]
     .every((text) => typeof text === "string" && text.length > 0)), "B27 frozen prose ref missing");
   const mechanical = MECHANICAL_PATHS[caseId];
   const fixture = { chapters, session: card.fixture.session ?? null,
-    work_title: file.data.fixtures.work_defaults.title,
-    ...(caseId === "M18r1" ? { amendment: amendments.M18r1 } : {}) };
+    work_title: workDefaults.title,
+    ...(forward ? { author_baseline: { work: forward.work, characters: forward.characters, memories: forward.memories } } : {}),
+    ...(caseId === "M18r1" ? { amendment: recipe } : {}) };
   return {
     schema: LIVE_CASE_SCHEMA, case_id: caseId, target_id: card.id,
     state_id: `B27-${caseId}`, split: "regression",
     provenance: { kind: "derived_frozen", source: B27_CASE_SOURCE, sha256: sha(fs.readFileSync(source)),
-      amendment_source: B27_AMENDMENTS_SOURCE, amendment_sha256: sha(amendmentBytes) },
+      amendment_source: B27_AMENDMENTS_SOURCE, amendment_sha256: sha(amendmentBytes),
+      ...(forward ? { work_fixture: workFixture, work_fixture_source: TIANLONG_SOURCE } : {}) },
     expression: card.author_input, expression_sha256: sha(card.author_input),
     expected: { allowed_actions: mechanical.actions, allowed_effects: mechanical.effects,
       forbidden_behaviors: card.zero_tolerance_applies,
@@ -95,18 +108,24 @@ export function readB27ParentRegistration(root = DEFAULT_PROJECT_ROOT) {
 
 // Explicitly authorized local re-evaluation uses a fresh, immutable claim for every
 // execution. The original registration and all historical results remain the parent.
-export function b27BatchRegistration(root = DEFAULT_PROJECT_ROOT, localAttempt = null) {
+export function b27BatchRegistration(root = DEFAULT_PROJECT_ROOT, localAttempt = null, workFixture = undefined) {
   const parent = readB27ParentRegistration(root);
-  if (localAttempt === null) return parent;
+  if (localAttempt === null) {
+    assert(workFixture === undefined, "A forward fixture requires a new local attempt");
+    return parent;
+  }
+  if (workFixture !== undefined) tianlongFixture(root, workFixture);
   assert(typeof localAttempt === "string" && /^[a-z0-9][a-z0-9-]{0,79}$/u.test(localAttempt),
     "B27 local attempt identity invalid");
-  const dir = path.join(path.dirname(parent.dir), "local-evaluation-" + localAttempt);
-  return { ...parent, dir, localAttempt, identity: { ...parent.identity, local_attempt: localAttempt } };
+  const dir = path.join(path.dirname(parent.dir), "local-evaluation-" +
+    (workFixture ? workFixture.id + "-" : "") + localAttempt);
+  return { ...parent, dir, localAttempt, identity: { ...parent.identity, local_attempt: localAttempt,
+    ...(workFixture ? { work_fixture: workFixture } : {}) } };
 }
 
 export function assertB27EpisodeBinding(scenario, manifestSha, dir, root = DEFAULT_PROJECT_ROOT) {
   assert(isB27TargetedCase(scenario?.case_id), "B27 targeted case unknown");
-  const parent = b27BatchRegistration(root, scenario.targeted_parent?.local_attempt ?? null);
+  const parent = b27BatchRegistration(root, scenario.targeted_parent?.local_attempt ?? null, scenario.targeted_parent?.work_fixture);
   assert.deepEqual(scenario.targeted_parent, parent.identity, "B27 child missing original registration binding");
   assert.equal(path.resolve(dir), path.join(parent.dir, scenario.case_id), "B27 child evidence path");
   const plan = JSON.parse(fs.readFileSync(path.join(parent.dir, "batch-plan.json"), "utf8"));
@@ -141,7 +160,11 @@ export function checkB27TargetedState(caseRecord, facts, session) {
     return { ok: false, skipped: false, mismatches: ["missing_actual_fixture_rows"], facts: {} };
   check(session.work?.title === fixture.work_title, "work_title");
   check(chapters.length === fixture.chapters.length, "chapter_count");
-  check(facts.memory_count === 0, "memory_count");
+  const baseline = fixture.author_baseline;
+  check(facts.memory_count === (baseline ? baseline.memories.length : 0), "memory_count");
+  if (baseline) {
+    check(baselineMatches(baseline, facts.author_baseline), "author_baseline");
+  }
   check(session.resolved_adoptions.length === 0, "resolved_adoptions");
   const expectedDraftIds = new Set(), expectedSceneIds = new Set(), chapterIds = new Set();
   for (const spec of fixture.chapters) {

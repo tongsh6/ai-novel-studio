@@ -11,6 +11,8 @@ import { B27_TARGET_CASES, B27_CASE_SOURCE, B27_AMENDMENTS_SOURCE, B27_SEED_SCRI
 import { buildTargetedBatch } from "../../native_b27_cp4_targeted_batch.mjs";
 import { validatePreregistrationFile } from "../native_ui/authoring_capture_evidence.mjs";
 import { effectsFromTurnResults } from "../native_ui/authoring_behavior_evidence.mjs";
+import { tianlongFixture, TIANLONG_SOURCE, baselineMatches } from "./tianlong_fixture.mjs";
+import { b33WorkScenarios, b33ForwardStateMatches, SCENARIOS } from "../../native_b33_evidence.mjs";
 
 const sha = (value) => createHash("sha256").update(value).digest("hex");
 const CASES = Object.keys(B27_TARGET_CASES);
@@ -19,8 +21,8 @@ const json = (value) => JSON.stringify(value, null, 2) + "\n";
 
 // This is a verifier mutation fixture, not a substitute for the isolated DB or
 // actual native session evidence. Each row is generated from the original card.
-function stateOf(id) {
-  const record = selectB27TargetedCase(id);
+function stateOf(id, workFixture = undefined) {
+  const record = selectB27TargetedCase(id, ROOT, workFixture);
   const fixture = record.state.fixture;
   const chapters_rows = [], scenes_rows = [], drafts_rows = [], chapter_summaries_rows = [];
   const pending_adoptions = [];
@@ -47,7 +49,9 @@ function stateOf(id) {
   }
   return { record, facts: { chapters_rows, scenes_rows, drafts_rows, chapter_summaries_rows,
     pending_artifact_count: pending_adoptions.length, pending_artifact_ids: pending_adoptions.map((entry) => entry.artifact_id),
-    memory_count: 0 }, session: { work: { title: fixture.work_title },
+    memory_count: fixture.author_baseline?.memories.length ?? 0,
+    ...(fixture.author_baseline ? { author_baseline: actualBaseline(fixture.author_baseline) } : {})
+    }, session: { work: { title: fixture.work_title },
     session: { summary: fixture.session?.summary ?? null },
     pending_adoptions, resolved_adoptions: [],
     transcript: fixture.session?.turns?.map((turn) => ({ role: "user", text: turn.user })) ?? [] } };
@@ -148,7 +152,7 @@ test("M01/M02/M18 cannot use arbitrary path; mechanism does not sign semantics",
 function temporaryParent(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "b27-targeted-plan-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  for (const relative of [B27_CASE_SOURCE, B27_AMENDMENTS_SOURCE, B27_SEED_SCRIPT]) {
+  for (const relative of [B27_CASE_SOURCE, B27_AMENDMENTS_SOURCE, B27_SEED_SCRIPT, TIANLONG_SOURCE]) {
     const file = path.join(root, relative);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.copyFileSync(path.join(ROOT, relative), file);
@@ -236,5 +240,104 @@ test("original parent provider, case set and one batch budget cannot drift", (t)
     const value = structuredClone(original); change(value);
     fs.writeFileSync(file, json(value));
     assert.throws(() => readB27ParentRegistration(root));
+  }
+});
+
+function actualBaseline(expected) {
+  return {
+    work: { ...expected.work, status: "ACCEPTED" },
+    characters: expected.characters.map(row => ({ ...row, status: "ACCEPTED", aliases: JSON.stringify(row.aliases) })),
+    memories: expected.memories.map(row => ({ ...row, status: "CONFIRMED", source_type: "AUTHOR_CONFIRMED", recallable: 1, scope: "WORK" })),
+  };
+}
+
+test("Tianlong forward B27 retains all original inputs, allowed effects and rubrics", () => {
+  const { data, binding } = tianlongFixture();
+  assert.equal(data.work.title, "天龙八部神游记");
+  assert.equal(data.characters.length, 8);
+  assert.equal(data.memories.length, 9);
+  for (const id of CASES) {
+    const original = selectB27TargetedCase(id);
+    const { record, facts, session } = stateOf(id, binding);
+    assert.equal(record.expression, original.expression);
+    assert.deepEqual(record.expected, original.expected);
+    assert.deepEqual(record.notes.rubric, original.notes.rubric);
+    assert.deepEqual(record.notes.allowed_paths, original.notes.allowed_paths);
+    assert.equal(record.state.fixture.work_title, "天龙八部神游记");
+    assert.deepEqual(checkB27TargetedState(record, facts, session).mismatches, []);
+    const changed = structuredClone(facts);
+    changed.author_baseline.memories[0].source_type = "MODEL_PROPOSED";
+    assert.equal(checkB27TargetedState(record, changed, session).ok, false);
+  }
+  assert.throws(() => selectB27TargetedCase(CASES[0], ROOT, { ...binding, sha256: "0".repeat(64) }), /binding mismatch/);
+});
+
+test("Tianlong M08 preserves a natural paragraph distinct from a single newline", () => {
+  const { binding } = tianlongFixture();
+  const { session } = stateOf("M08r2", binding);
+  const before = session.pending_adoptions[0].payload.items[0].body;
+  const parts = before.split(/(\n[ \t]*\n+)/u);
+  assert.equal(parts.length, 3);
+  assert(parts[0].includes("\n") && parts[2].includes("\n"));
+  assert.equal(onlySecondParagraphChanged(before, parts[0] + parts[1] + "修订第二自然段。"), true);
+  const wrong = before.replace("他试着坐起", "他缓慢起身");
+  assert.notEqual(wrong, before);
+  assert.equal(onlySecondParagraphChanged(before, wrong), false);
+});
+
+test("Tianlong sealed B27 registration binds the new corpus and cannot claim the original directory", t => {
+  const root = temporaryParent(t), { binding } = tianlongFixture(root);
+  const batch = buildTargetedBatch(root, HEAD, "forward-proof", binding);
+  const original = buildTargetedBatch(root, HEAD, "forward-proof");
+  assert.notEqual(batch.parent.dir, original.parent.dir);
+  assert.deepEqual(batch.episodes.map(episode => episode.case_id), CASES);
+  fs.mkdirSync(batch.parent.dir);
+  fs.writeFileSync(path.join(batch.parent.dir, "original-preregistration.json"), batch.parent.bytes);
+  fs.writeFileSync(path.join(batch.parent.dir, "batch-plan.json"), json({
+    parent: batch.parent.identity, source_head: HEAD, episodes: batch.episodes.map(e =>
+      ({ case_id: e.case_id, dir: e.dir, manifest_sha256: e.manifest_sha256 })),
+  }));
+  for (const episode of batch.episodes) {
+    const file = path.join(batch.parent.dir, `preregistration-${episode.case_id}.json`);
+    fs.writeFileSync(file, episode.bytes);
+    const result = validatePreregistrationFile(file, { dir: episode.dir, provider: "splash",
+      b71Live: true, behaviorCaseId: episode.case_id, projectRoot: root });
+    assert.deepEqual(result.work_fixture, binding);
+  }
+  const source = path.join(root, TIANLONG_SOURCE);
+  fs.appendFileSync(source, " ");
+  const first = batch.episodes[0];
+  assert.throws(() => validatePreregistrationFile(path.join(batch.parent.dir, `preregistration-${first.case_id}.json`),
+    { dir: first.dir, provider: "splash", b71Live: true, behaviorCaseId: first.case_id, projectRoot: root }), /binding mismatch/);
+});
+
+test("B33 forward source changes the discussion object only; missing facts and wrong content fail closed", () => {
+  const { data, binding } = tianlongFixture();
+  const forward = b33WorkScenarios({ work_fixture: binding });
+  assert.equal(forward.length, 6);
+  assert.equal(forward.find(row => row.id === "S3").input,
+    "讨论一下把韩无忧指定为主角是否合理，先不要生成候选。");
+  assert.deepEqual(forward.map(({ input, ...row }) => row), SCENARIOS.map(({ input, ...row }) => row));
+  assert.deepEqual(b33WorkScenarios({}), SCENARIOS);
+  const workId = "fixture-work";
+  const snapshot = { author_baseline: actualBaseline(data),
+    chapters: data.b33.chapters.map(row => ({ chapter_id: "c" + row.seq, work_id: workId,
+      seq: row.seq, title: row.title, status: row.prose === null ? "PLANNED" : "DRAFTING" })),
+    extra_counts: { drafts: 3 },
+    chapter_content_sha: Object.fromEntries(data.b33.chapters.filter(row => row.prose !== null)
+      .map(row => ["c" + row.seq, sha(row.prose)])),
+  };
+  assert.equal(baselineMatches(data, snapshot.author_baseline), true);
+  assert.equal(b33ForwardStateMatches(data, snapshot, workId), true);
+  for (const mutate of [
+    s => { s.chapter_content_sha.c7 = sha("unexpected"); },
+    s => { s.chapter_content_sha.c3 = sha("wrong text"); },
+    s => { s.chapters[1].seq = 2; },
+    s => { s.author_baseline.characters.pop(); },
+    s => { s.author_baseline.memories[0].recallable = 0; },
+    s => { s.author_baseline.characters.find(row => row.name === "张小葵").narrative_role = "SUPPORTING"; },
+  ]) {
+    const changed = structuredClone(snapshot); mutate(changed);
+    assert.equal(b33ForwardStateMatches(data, changed, workId), false);
   }
 });

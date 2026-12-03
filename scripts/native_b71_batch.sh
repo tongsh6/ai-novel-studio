@@ -470,6 +470,9 @@ if [[ "$BEHAVIOR" == "1" ]]; then
       exit 64
     fi
     export B27_TARGET_CASE="$BEHAVIOR_STATE"
+    # Use only the already validated, sealed registration to select a forward fixture.
+    B27_TARGETED_WORK_FIXTURE="$(node -e 'const record=JSON.parse(process.argv[1]);console.log(record.work_fixture ? JSON.stringify(record.work_fixture) : "")' "$PREREG_RECORD")"
+    export B27_TARGETED_WORK_FIXTURE
   else
     export B70_AUTHOR_BEHAVIOR_STATE="$BEHAVIOR_STATE"
   fi

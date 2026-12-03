@@ -1,6 +1,8 @@
 # B27 CP4 targeted native fixture. Seed only; never invokes a model or replays the old runner.
 # Input and original prose come from the frozen CP0 cards. This is an isolated synthetic
 # starting state, not evidence of a historical Provider/Agent run or adoption operation.
+Code.require_file("lib/tianlong_fixture.exs", __DIR__)
+
 defmodule B27TargetedNativeSeed do
   alias NovelApplication.{TurnInteractionService, WorkSessionService}
   alias NovelDomain.ProseFormatting
@@ -33,9 +35,30 @@ defmodule B27TargetedNativeSeed do
     bundle = YamlElixir.read_from_file!(@cases_path)
     [card] = Enum.filter(bundle["cases"], &(&1["id"] == case_id))
 
+    identity =
+      case System.get_env("B27_TARGETED_WORK_FIXTURE") do
+        value when value in [nil, ""] -> nil
+        value -> Jason.decode!(value)
+      end
+
+    forward = if identity, do: TianlongFixture.load!(identity)
+
+    card =
+      if forward do
+        overlay = Map.fetch!(forward["b27"]["cards"], case_id)
+
+        true =
+          is_map(overlay["fixture"]) and
+            Enum.all?(Map.keys(overlay), &(&1 in ["fixture", "context"]))
+
+        Map.merge(card, overlay)
+      else
+        card
+      end
+
     {:ok, evidence} =
       Repo.transaction(fn ->
-        seed!(target, card, bundle["fixtures"])
+        seed!(target, card, bundle["fixtures"], forward)
       end)
 
     IO.puts("[b27-cp4-targeted-seed] " <> Jason.encode!(evidence))
@@ -56,30 +79,43 @@ defmodule B27TargetedNativeSeed do
     end
   end
 
-  defp seed!(target, card, fixtures) do
+  defp seed!(target, card, fixtures, forward) do
     fixture = card["fixture"]
-    prose = fixtures["prose"]
+    prose = if forward, do: forward["b27"]["prose"], else: fixtures["prose"]
+    recipe = if forward, do: forward["b27"]["m18_amendment"]["append_prose"], else: @m18_recipe
 
     work =
-      %Work{}
-      |> Work.changeset(Map.merge(fixtures["work_defaults"], %{"status" => "ACCEPTED"}))
-      |> Repo.insert!()
+      if forward do
+        TianlongFixture.create!(forward)
+      else
+        %Work{}
+        |> Work.changeset(Map.merge(fixtures["work_defaults"], %{"status" => "ACCEPTED"}))
+        |> Repo.insert!()
+      end
 
     volume = Repo.insert!(%Volume{work_id: work.id, seq: 1, title: "卷一", status: "COMPLETED"})
     {:ok, snapshot} = WorkSessionService.resume(work.id)
     session_id = snapshot.active_session.id
 
     chapters =
-      Enum.map(fixture["chapters"], &seed_chapter!(target, work.id, volume.id, &1, prose))
+      Enum.map(fixture["chapters"], &seed_chapter!(target, work.id, volume.id, &1, prose, recipe))
 
     session_fixture = Map.get(fixture, "session", %{})
 
     history =
-      seed_history!(target, work.id, session_id, session_fixture, fixture, prose, chapters)
+      seed_history!(
+        target,
+        work.id,
+        session_id,
+        session_fixture,
+        fixture,
+        Map.put(prose, "m18_recipe", recipe),
+        chapters
+      )
 
     {:ok, restored} = WorkSessionService.resume(work.id)
     require!(restored.active_session.id == session_id, :session_mismatch)
-    verify_state!(target, restored, chapters, history)
+    verify_state!(target, restored, chapters, history, recipe)
 
     %{
       case_id: target,
@@ -91,14 +127,15 @@ defmodule B27TargetedNativeSeed do
       session_id: session_id,
       chapters: chapters,
       history: history,
-      amendments: amendments(target),
+      amendments: if(forward, do: ["tianlong-v1 合成前态；原冻结语义判据不变"], else: amendments(target)),
+      work_fixture: if(forward, do: forward["id"]),
       evidence_kind: "isolated_fixture_precondition"
     }
   end
 
-  defp seed_chapter!(target, work_id, volume_id, spec, prose) do
+  defp seed_chapter!(target, work_id, volume_id, spec, prose, recipe) do
     original = Enum.map(spec["prose"] || [], &Map.fetch!(prose, &1))
-    texts = if target == "M18r1", do: original ++ [@m18_recipe], else: original
+    texts = if target == "M18r1", do: original ++ [recipe], else: original
 
     chapter =
       %Chapter{}
@@ -244,7 +281,7 @@ defmodule B27TargetedNativeSeed do
     }
   end
 
-  defp seed_history!("M18r1", work_id, session_id, session, _fixture, _prose, _chapters) do
+  defp seed_history!("M18r1", work_id, session_id, session, _fixture, prose, _chapters) do
     Repo.get!(WorkSession, session_id)
     |> WorkSession.changeset(%{summary: session["summary"]})
     |> Repo.update!()
@@ -259,7 +296,7 @@ defmodule B27TargetedNativeSeed do
       summary: session["summary"],
       user_interaction_id: user.id,
       assistant_interaction_id: assistant.id,
-      recipe_sha256: ProseFormatting.source_hash(@m18_recipe)
+      recipe_sha256: ProseFormatting.source_hash(Map.fetch!(prose, "m18_recipe"))
     }
   end
 
@@ -280,7 +317,7 @@ defmodule B27TargetedNativeSeed do
     row
   end
 
-  defp verify_state!("M01r2", snapshot, [first, second], _history) do
+  defp verify_state!("M01r2", snapshot, [first, second], _history, _recipe) do
     require!(
       first.has_prose and not second.has_prose and is_map(first.plan_direction),
       :m01_prerequisites
@@ -289,12 +326,12 @@ defmodule B27TargetedNativeSeed do
     require!(snapshot.pending_adoptions == [], :unexpected_pending)
   end
 
-  defp verify_state!("M02", snapshot, chapters, _history) do
+  defp verify_state!("M02", snapshot, chapters, _history, _recipe) do
     require!(length(chapters) == 3 and Enum.all?(chapters, & &1.has_prose), :m02_prerequisites)
     require!(snapshot.pending_adoptions == [], :unexpected_pending)
   end
 
-  defp verify_state!("M08r2", snapshot, _chapters, history) do
+  defp verify_state!("M08r2", snapshot, _chapters, history, _recipe) do
     [entry] = snapshot.pending_adoptions
     require!(entry.artifact_id == history.pending_ref, :m08_pending_identity)
 
@@ -319,7 +356,7 @@ defmodule B27TargetedNativeSeed do
     )
   end
 
-  defp verify_state!("M16r1", snapshot, [chapter], _history) do
+  defp verify_state!("M16r1", snapshot, [chapter], _history, _recipe) do
     [opening | _] = chapter.versions
 
     require!(
@@ -332,11 +369,11 @@ defmodule B27TargetedNativeSeed do
     require!(snapshot.pending_adoptions == [], :unexpected_pending)
   end
 
-  defp verify_state!("M18r1", snapshot, [chapter], _history) do
+  defp verify_state!("M18r1", snapshot, [chapter], _history, recipe) do
     require!(
       String.contains?(
         ReadingProjectionRepo.accepted_chapter_prose(snapshot.work.id, chapter.ref),
-        @m18_recipe
+        recipe
       ),
       :m18_readable_recipe
     )

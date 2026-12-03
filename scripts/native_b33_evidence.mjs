@@ -65,6 +65,7 @@ import { actionResultBindsArtifact, committedTurnResultMatchesRows, persistedAdo
 import { readBatchAuthoringHistory } from "./lib/native_ui/authoring_history_evidence.mjs";
 import { bindNativeCalls } from "./lib/native_ui/authoring_run_evidence.mjs";
 import { scopeJudgmentEvidence } from "./lib/native_ui/authoring_revision_evidence.mjs";
+import { tianlongFixture, baselineMatches } from "./lib/quality/tianlong_fixture.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const SLICE_ID = "b33-authoring-intent-judgment-reliability";
@@ -117,13 +118,22 @@ export const SCENARIOS = Object.freeze([
   },
 ]);
 
-const byId = new Map(SCENARIOS.map((scenario) => [scenario.id, scenario]));
+// A new registration binds the forward corpus by bytes. Original registrations
+// (including incomplete R08 obligations) keep their original six inputs.
+export function b33WorkScenarios(registration) {
+  if (registration.work_fixture === undefined) return SCENARIOS;
+  const { data } = tianlongFixture(ROOT, registration.work_fixture);
+  return SCENARIOS.map(scenario => ({
+    ...scenario, input: data.b33.scenario_inputs[scenario.id] ?? scenario.input,
+  }));
+}
 export const B33_BUDGET = Object.freeze({
   max_author_inputs: SCENARIOS.length, max_harness_retries: 0,
   turn_timeout_ms: 330_000, ack_timeout_ms: 60_000,
 });
 
-const requestedIds = (env) => {
+const requestedIds = (env, registry) => {
+  const byId = new Map(registry.map(scenario => [scenario.id, scenario]));
   const ids = (env.B33_SCENARIOS ?? "").split(",").map((part) => part.trim()).filter(Boolean);
   assert(ids.every((id) => byId.has(id)), "B33_SCENARIOS 包含未登记场景");
   assert.equal(new Set(ids).size, ids.length, "B33_SCENARIOS 不得重复登记同一场景");
@@ -158,7 +168,7 @@ function onlyWork(dir) {
 function capturedRows(db, table, rows = all(db, "SELECT * FROM " + table + " ORDER BY id")) {
   return scopeRowValues(table, rows);
 }
-function dbSnapshot(dir, at) {
+function dbSnapshot(dir, at, forward = false) {
   return withDb(dir, (db) => {
     db.exec("BEGIN");
     try {
@@ -183,6 +193,11 @@ function dbSnapshot(dir, at) {
         authoring_canon: buildAuthoringCanonSnapshot({
           tables, referenceLogs: referenceLogRows(db), at, includeChapterFacts: false,
         }),
+        ...(forward ? { author_baseline: {
+          work: tables.works.length === 1 ? tables.works[0] : null,
+          characters: tables.characters,
+          memories: tables.memory_items,
+        } } : {}),
         extra_counts: {
           drafts: Number(all(db, "SELECT COUNT(*) AS n FROM drafts")[0].n),
           versions: Number(all(db, "SELECT COUNT(*) AS n FROM versions")[0].n),
@@ -238,30 +253,32 @@ export function readB33AcceptanceScope(marker, scenarios) {
   const bytes = fs.readFileSync(marker.path);
   assert.equal(createHash("sha256").update(bytes).digest("hex"), marker.sha256,
     "B33 acceptance scope registration changed");
-  const declaration = JSON.parse(bytes).acceptance_scope;
+  const registration = JSON.parse(bytes);
+  const registry = b33WorkScenarios(registration);
+  const declaration = registration.acceptance_scope;
   if (declaration === undefined) return null;
   const ids = scenarios.map(scenario => scenario.id);
   assert(declaration && declaration.kind === "scoped" &&
-    ids.length > 0 && ids.length < SCENARIOS.length,
+    ids.length > 0 && ids.length < registry.length,
     "B33 acceptance scope requires a strict registered subset");
   assert.deepEqual(declaration, { kind: "scoped", scenario_ids: ids },
     "B33 acceptance scope differs from frozen scenarios");
-  assert.deepEqual(scenarios, SCENARIOS.filter(scenario => ids.includes(scenario.id)),
+  assert.deepEqual(scenarios, registry.filter(scenario => ids.includes(scenario.id)),
     "B33 acceptance scope differs from registered scenario definitions/order");
   return declaration;
 }
 
-export function b33ScopeChecks(config, driverLog, scope) {
+export function b33ScopeChecks(config, driverLog, scope, registry = SCENARIOS) {
   assert.deepEqual(config.acceptance_scope ?? null, scope,
     "B33 acceptance scope configuration differs from preregistration");
   if (!scope) return {
-    scenario_registry_matches_frozen_matrix: sameCounts(config.scenarios, SCENARIOS),
+    scenario_registry_matches_frozen_matrix: sameCounts(config.scenarios, registry),
     full_matrix: config.full_matrix === true,
   };
   const ids = scope.scenario_ids;
   return {
     scenario_registry_matches_registered_scope: sameCounts(config.scenarios,
-      SCENARIOS.filter(scenario => ids.includes(scenario.id))),
+      registry.filter(scenario => ids.includes(scenario.id))),
     scoped_not_full_matrix: config.full_matrix === false && driverLog.full_matrix === false,
     driver_matches_registered_scope: driverLog.incomplete === false &&
       sameCounts(driverLog.scenario_order, ids) &&
@@ -275,6 +292,23 @@ export function readB33ProviderObservation(dir, config) {
   assert.deepEqual(checkedPreregistration(marker.path, dir, config), marker, "B33 preregistration or observation changed");
   return readProviderObservation(marker.proxy_dir);
 }
+// Forward data must be proved by the isolated start snapshot, not only by seed.log.
+// The original four-chapter scope and empty chapter 07 remain mandatory.
+export function b33ForwardStateMatches(fixture, snapshot, workId) {
+  if (!snapshot || !baselineMatches(fixture, snapshot.author_baseline) ||
+      !Array.isArray(snapshot.chapters) || snapshot.chapters.length !== fixture.b33.chapters.length ||
+      snapshot.extra_counts?.drafts !== fixture.b33.chapters.filter(row => row.prose !== null).length) return false;
+  return fixture.b33.chapters.every(row => {
+    const actual = snapshot.chapters.filter(chapter => chapter.seq === row.seq);
+    return actual.length === 1 && actual[0].work_id === workId &&
+      actual[0].title === row.title &&
+      actual[0].status === (row.prose === null ? "PLANNED" : "DRAFTING") &&
+      (row.prose === null
+        ? !Object.hasOwn(snapshot.chapter_content_sha ?? {}, actual[0].chapter_id)
+        : snapshot.chapter_content_sha?.[actual[0].chapter_id] === sha256Hex(row.prose));
+  });
+}
+
 // ── prepare / capture ──────────────────────────────────────────────────────
 export async function prepare(dir, { env = process.env } = {}) {
   const ready = read(dir, "native-driver-ready.json");
@@ -295,8 +329,10 @@ export async function prepare(dir, { env = process.env } = {}) {
   assert(["http:", "https:"].includes(url.protocol) && !url.username && !url.password && !url.search && !url.hash,
     "B33 endpoint 必须是无凭证的服务地址");
 
-  const requested = requestedIds(env);
-  const scenarios = requested.length > 0 ? SCENARIOS.filter((scenario) => requested.includes(scenario.id)) : SCENARIOS;
+  const registration = JSON.parse(fs.readFileSync(env.B33_NATIVE_PREREGISTRATION, "utf8"));
+  const registry = b33WorkScenarios(registration);
+  const requested = requestedIds(env, registry);
+  const scenarios = requested.length > 0 ? registry.filter((scenario) => requested.includes(scenario.id)) : registry;
   assert(scenarios.length > 0, `B33_SCENARIOS 过滤后没有场景: ${process.env.B33_SCENARIOS}`);
 
   const preregistration = checkedPreregistration(env.B33_NATIVE_PREREGISTRATION, dir, {
@@ -312,6 +348,13 @@ export async function prepare(dir, { env = process.env } = {}) {
         session_id: seedField(dir, "session_id"),
       }
     : onlyWork(dir);
+  if (registration.work_fixture !== undefined) {
+    const { data, binding } = tianlongFixture(ROOT, registration.work_fixture);
+    assert.equal(target.work_title, data.work.title, "B33 forward corpus work title mismatch");
+    assert.equal(seedField(dir, "work_fixture_sha256"), binding.sha256, "B33 forward seed binding mismatch");
+    assert(b33ForwardStateMatches(data, dbSnapshot(dir, new Date().toISOString(), true), target.work_id),
+      "B33 forward corpus prestate mismatch");
+  }
 
   write(dir, "production-sources-before.json", productionFingerprint());
 
@@ -328,7 +371,7 @@ export async function prepare(dir, { env = process.env } = {}) {
     target,
     requested_by_env: requested,
     scenarios,
-    full_matrix: scenarios.length === SCENARIOS.length,
+    full_matrix: scenarios.length === registry.length,
     ...(acceptanceScope ? { acceptance_scope: acceptanceScope } : {}),
     checkpoints: ["start", ...scenarios.flatMap((scenario) =>
       scenario.adopt ? [scenario.id + "-before-adoption", scenario.id] : [scenario.id]), "final"],
@@ -343,11 +386,13 @@ export function capture(dir, checkpoint) {
   const config = read(dir, CONFIG_FILE);
   assert(config.checkpoints.includes(checkpoint), `未知 checkpoint: ${checkpoint}`);
   const at = new Date().toISOString();
-  write(dir, `b33-${checkpoint}.json`, {
-    at,
-    checkpoint,
-    ...dbSnapshot(dir, at),
-  });
+  const registration = checkpoint === "start" && config.preregistration
+    ? JSON.parse(fs.readFileSync(config.preregistration.path, "utf8")) : null;
+  const fixture = registration?.work_fixture === undefined ? null : tianlongFixture(ROOT, registration.work_fixture).data;
+  const snapshot = dbSnapshot(dir, at, fixture !== null);
+  if (fixture) assert(b33ForwardStateMatches(fixture, snapshot, config.target.work_id),
+    "B33 forward corpus start snapshot mismatch");
+  write(dir, `b33-${checkpoint}.json`, { at, checkpoint, ...snapshot });
 }
 
 // ── verify ────────────────────────────────────────────────────────────────
@@ -747,6 +792,13 @@ export function verify(dir, sliceIdArg) {
   const driverLog = read(dir, "b33-native-driver-log.json");
   const providerStream = readB33ProviderObservation(dir, config);
   const acceptanceScope = readB33AcceptanceScope(config.preregistration, config.scenarios);
+  const registration = JSON.parse(fs.readFileSync(config.preregistration.path, "utf8"));
+  const registry = b33WorkScenarios(registration);
+  if (registration.work_fixture !== undefined) {
+    const { data, binding } = tianlongFixture(ROOT, registration.work_fixture);
+    assert.equal(workTitleInDb(dir, config.target.work_id), data.work.title, "B33 forward corpus work title mismatch");
+    assert.equal(seedField(dir, "work_fixture_sha256"), binding.sha256, "B33 forward seed binding mismatch");
+  }
   if (config.preregistration.run_wait_policy) assertProgressWaitLedger(dir);
 
   const common = assertCommonEvidence(dir, {
@@ -769,7 +821,7 @@ export function verify(dir, sliceIdArg) {
     entry.direction === "sent" && Array.isArray(entry.frame) && entry.frame[3] === "user_message");
   const checks = {
     no_browser_frames: !fs.existsSync(path.join(dir, "ui-frames.json")),
-    ...b33ScopeChecks(config, driverLog, acceptanceScope),
+    ...b33ScopeChecks(config, driverLog, acceptanceScope, registry),
     production_sources_unchanged: checkProductionFingerprint(dir).unchanged,
     author_inputs_match_frozen_matrix: sameCounts(
       sentInputs.map((entry) => entry.frame[4]?.text),
@@ -797,6 +849,11 @@ export function verify(dir, sliceIdArg) {
       read(dir, `b33-${checkpoint}.json`),
     ]),
   );
+
+  if (registration.work_fixture !== undefined) {
+    checks.forward_corpus_prestate_matches = b33ForwardStateMatches(
+      tianlongFixture(ROOT, registration.work_fixture).data, snapshots.start, config.target.work_id);
+  }
 
   checks.ledger_rows_captured = Object.values(snapshots).every((snapshot) => {
     try { ledgerSnapshotRows(snapshot); return true; }
