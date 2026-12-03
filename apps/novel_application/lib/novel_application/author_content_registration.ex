@@ -8,6 +8,186 @@ defmodule NovelApplication.AuthorContentRegistration do
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.{Compaction, MessageCoverage}
 
+  @resolution_tools ~w(judgment_decision register_author_content ask_author report_capability_gap)
+  @source_rejection_codes ~w(source_required source_not_available source_identity_conflict)
+
+  @doc """
+  由同一实际目标下的原生调用和已闭合读/来源拒收事实派生直接登记的寻源约束。
+  该事实不是来源资格或新授权，也不由模型自报的任务标签生成。保留原 canonical 历史，
+  不随读页是否有效或投影是否省略而改变已经选择的操作。
+  """
+  @spec source_resolution(RequestIR.t()) :: map() | nil
+  def source_resolution(%RequestIR{} = request) do
+    case resolution_goal(request.run) do
+      nil ->
+        nil
+
+      goal ->
+        initial = %{active?: false, calls: %{}, binding: nil}
+
+        state =
+          request.messages
+          |> Enum.filter(&same_run_message?(&1, request.run))
+          |> Enum.reduce(initial, &resolution_message(&1, &2, goal))
+
+        if state.binding, do: Map.merge(goal, state.binding)
+    end
+  end
+
+  defp resolution_goal(run) do
+    goal = value(run, :goal)
+    ref = value(goal, :source_ref)
+    version = value(goal, :version)
+
+    if nonblank?(ref) and is_integer(version) and version > 0,
+      do: %{source_input_ref: ref, goal_version: version}
+  end
+
+  defp same_run_message?(message, run) do
+    run_id = value(run, :run_id)
+
+    nonblank?(run_id) and match?(%{run_id: ^run_id}, MessageCoverage.identity(message)) and
+      same_scope?(value(message, :canonical_ref), run)
+  end
+
+  defp resolution_message(
+         %{
+           role: "scope_update",
+           provenance: "application",
+           blocks: [%{type: "scope", content: content}]
+         },
+         state,
+         goal
+       ) do
+    case value(content, :goal) do
+      nil ->
+        state
+
+      supplied ->
+        active? =
+          value(supplied, :provenance) == "application" and
+            value(supplied, :source_input_ref) == goal.source_input_ref and
+            value(supplied, :version) == goal.goal_version and
+            is_nil(value(value(content, :operation), :current_plan))
+
+        if active?,
+          do: %{state | active?: true},
+          else: %{active?: false, calls: %{}, binding: nil}
+    end
+  end
+
+  defp resolution_message(
+         %{role: "assistant", provenance: "model", blocks: blocks},
+         %{active?: true} = state,
+         _goal
+       ) do
+    %{state | calls: Enum.reduce(blocks, state.calls, &remember_source_call/2)}
+  end
+
+  defp resolution_message(
+         %{role: "tool", provenance: "tool_result", blocks: blocks},
+         %{active?: true, binding: nil} = state,
+         _goal
+       ) do
+    binding = Enum.find_value(blocks, &source_receipt(&1, state.calls))
+    %{state | binding: binding}
+  end
+
+  defp resolution_message(_message, state, _goal), do: state
+
+  defp remember_source_call(
+         %{type: "tool_call", call_id: id, name: "judgment_decision", arguments: args},
+         calls
+       ) do
+    if source_seek_arguments?(args) do
+      Map.put(calls, id, {:exploration, value(value(args, :explore_request), :tool)})
+    else
+      calls
+    end
+  end
+
+  defp remember_source_call(
+         %{type: "tool_call", call_id: id, name: "register_author_content"},
+         calls
+       ),
+       do: Map.put(calls, id, :registration)
+
+  defp remember_source_call(_block, calls), do: calls
+
+  defp source_receipt(%{type: "observation", call_id: id, content: content}, calls) do
+    case Map.get(calls, id) do
+      {:exploration, tool} when is_binary(tool) ->
+        if value(content, :tool) == tool, do: %{initiated_by_call_ref: id, cause: "exploration"}
+
+      _ ->
+        nil
+    end
+  end
+
+  defp source_receipt(
+         %{type: "validation_result", call_id: id, status: "failed", reason_code: code},
+         calls
+       )
+       when code in @source_rejection_codes do
+    if Map.get(calls, id) == :registration,
+      do: %{initiated_by_call_ref: id, cause: "source_rejected"}
+  end
+
+  defp source_receipt(_block, _calls), do: nil
+
+  defp source_seek_arguments?(args),
+    do:
+      value(args, :action) == "explore" and
+        value(args, :for_operation) == "register_author_content"
+
+  @doc "当前登记寻源是业务操作约束，不扩大底层能力白名单。"
+  def resolution_tool_available?(_name, nil), do: true
+  def resolution_tool_available?(name, _resolution), do: name in @resolution_tools
+
+  @doc "Scope 与实际请求工具集消费同一派生事实；不制造作者意图或来源。"
+  def project_resolution(scope, nil), do: scope
+
+  def project_resolution(scope, resolution) do
+    scope
+    |> put_in(["operation", "available_operations"], [])
+    |> put_in(
+      ["operation", "source_registration"],
+      RequestIR.json_value(
+        Map.merge(resolution, %{state: "resolving", operation: "register_author_content"})
+      )
+    )
+  end
+
+  @doc "同源接收约束；即使供应商提交未开放工具或 execute 分支，也不能回退创作。"
+  def validate_resolution(result, %RequestIR{} = request, current_plan?) do
+    calls = List.wrap(value(result, :tool_calls))
+
+    cond do
+      source_resolution(request) != nil and
+          not Enum.all?(calls, &resolution_call_available?/1) ->
+        invalid(:operation_conflict)
+
+      Enum.any?(calls, &source_seek_call?/1) and
+          (is_nil(resolution_goal(request.run)) or current_plan?) ->
+        invalid(:source_seek_scope_unavailable)
+
+      true ->
+        :ok
+    end
+  end
+
+  defp source_seek_call?(call),
+    do:
+      value(call, :name) == "judgment_decision" and
+        source_seek_arguments?(value(call, :arguments))
+
+  defp resolution_call_available?(call) do
+    name = value(call, :name)
+
+    name in @resolution_tools and
+      (name != "judgment_decision" or value(value(call, :arguments), :action) == "explore")
+  end
+
   @doc "从当前真实请求派生作者来源资格；目录、摘要和未读完整的页不授信。"
   @spec author_sources(RequestIR.t()) :: {:ok, [map()]} | {:error, term()}
   def author_sources(%RequestIR{} = request) do
@@ -278,8 +458,11 @@ defmodule NovelApplication.AuthorContentRegistration do
     - 来源选择依据是作者真实意图和完整原文，不由某个指代词、句长或标点决定。
     - 历史来源必须是实际供应的完整作者消息，其原文本身就是作者要登记的具体内容；
       目录、摘要、同名提及或模型答复不能替代该原文，也不能将本轮保存指令冒充历史资料。
-      需要补足来源时，可用 session_message_read 按真实消息坐标读取；部分页需继续读取直到来源完整。
-      无法确定指代对象或缺少定位事实时，用 ask_author 具体澄清，不猜来源。
+      直接登记已有资料而来源尚未确定时，在 judgment_decision.explore 提供 for_operation=register_author_content，沿真实坐标查找；
+      普通创作取材及已有计划不使用该寻源标记。需要补足历史作者来源时用 session_message_read，部分页继续读取直到原文完整。
+      Scope.operation.source_registration 表示已选择的登记操作仍在寻源，只继续探索、登记真实作者原话、如实回复、必要澄清或报告能力缺口。
+      若已找到相关已采纳正文但缺少真实历史作者消息，指出实际原文和出处、说明来源不同；不能擅自将正文替换为作者原话，也不能改用创作工具扩写设定。
+      只有确实无法消解来源且影响原任务时，才用 ask_author 具体澄清，不猜来源。
     - 同一来源已有待采纳候选时，引导作者采纳；已经采纳时据实际事实回答，不重复生成。
       状态追问不重开创作，运行完成不等于已保存，只有采纳/实际写入事实支持已入档的说法。
       不要建议重新登记已有待采纳/已采纳来源；需要修改时修订实际对象，不以重新登记代替修改。

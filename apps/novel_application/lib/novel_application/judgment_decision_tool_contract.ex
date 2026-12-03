@@ -109,7 +109,8 @@ defmodule NovelApplication.JudgmentDecisionToolContract do
   def specific_guidance(_detail), do: ""
 
   defp decision_example(%{action: "explore"}, example) do
-    {"explore 只表达本次实际读取请求；不提供 dialogue_goal 或 author_reasoning，包括 null。", example}
+    {"explore 表达本次实际读取请求；直接原文登记寻源用 for_operation=register_author_content，普通读取不提供；不提供 dialogue_goal 或 author_reasoning，包括 null。",
+     example}
   end
 
   defp decision_example(%{action: "execute"} = detail, example) do
@@ -202,6 +203,12 @@ defmodule NovelApplication.JudgmentDecisionToolContract do
       object(
         %{
           action: %{type: "string", enum: ["explore"]},
+          for_operation: %{
+            type: "string",
+            enum: ["register_author_content"],
+            description:
+              "直接单一原文登记目标需要查找原资料时使用 register_author_content。标记这次真实读取服务于已有资料的保真登记，不是生成设定；其余普通查询、创作取材或已接收计划不提供本字段。已选择登记的来源不能由创作替换；只在实际作者改变目标后重新选择操作。"
+          },
           explore_request:
             object(%{tool: @text, query: %{type: "string"}}, ~w(tool query))
             |> Map.put(:description, "仅 explore 时必填的实际读取请求；execute 不提供。")

@@ -10,7 +10,7 @@ defmodule NovelApplication.AuthoringTaskPolicy do
   alias NovelCommon.AuthoringSemantics
   alias NovelCommon.AuthorVisible.Display
 
-  @version "b27-task-v12"
+  @version "b27-task-v13"
   @judgment_capabilities ~w(character_design character_evolution prose_writing plot_outline world_building)
   @pending_capabilities ~w(revise_pending_artifact discard_pending_artifact)
   @adopted_capabilities ~w(revise_adopted_content)

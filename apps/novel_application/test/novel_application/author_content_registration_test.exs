@@ -15,6 +15,7 @@ defmodule NovelApplication.AuthorContentRegistrationTest do
   alias NovelApplication.TestAuthoringSessionFixtures
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.MessageCoverage
+  alias NovelCommon.RequestIR.Projection
   alias NovelDomain.AgentRun
   alias NovelDomain.DialogueContext
   alias NovelPersistence.{InteractionLifecycle, Repo, WorkRepo, WorkSessionRepo, WorkspaceContext}
@@ -64,6 +65,270 @@ defmodule NovelApplication.AuthorContentRegistrationTest do
 
     assert {:error, {:author_content_registration_invalid, :source_not_available}, _state} =
              JudgmentProtocol.request_judgment(execution, %{}, input)
+  end
+
+  test "已选择登记的真实寻源保持操作约束，禁止生成回退；普通读取不增加创作门槛" do
+    input = registration_seek_input()
+    ordinary = registration_read_call(false)
+    selected = registration_read_call(true)
+
+    for {call, constrained?} <- [{ordinary, false}, {selected, true}] do
+      assert {:ok, read} = request_once(input, "", [call])
+      assert read.action == "explore"
+      transcript = close_registration_read(read, input)
+      input_with_read = Map.put(input, :transcript, transcript)
+      parent = self()
+
+      result =
+        request_once(input_with_read, "", [world_creation_call()], fn request ->
+          send(parent, {:source_seek_request, request})
+        end)
+
+      assert_receive {:source_seek_request, request}
+      tools = Enum.map(request.tools, & &1.name)
+
+      if constrained? do
+        refute "world_building" in tools
+        assert "register_author_content" in tools
+        assert "judgment_decision" in tools
+        assert "ask_author" in tools
+
+        assert {:error, {:author_content_registration_invalid, :operation_conflict}, _} =
+                 result
+
+        assert %{
+                 goal_version: 1,
+                 source_input_ref: "seek-author-turn",
+                 initiated_by_call_ref: "seek-read",
+                 cause: "exploration"
+               } =
+                 AuthorContentRegistration.source_resolution(request)
+
+        assert_registration_resolution_wire(request)
+
+        assert {:ok, reply} =
+                 request_once(input_with_read, "正文有相关资料，但原作者消息尚未找到。", [])
+
+        assert reply.action == "reply"
+
+        assert {:error, {:author_content_registration_invalid, :operation_conflict}, _} =
+                 request_once(input_with_read, "", [
+                   TestAgenticLoopFixtures.judgment_call("judgment_decision", %{
+                     action: "execute",
+                     capability: "revise_adopted_content",
+                     dialogue_goal: "改写已有设定。",
+                     adopted_content_ref: "unrelated"
+                   })
+                 ])
+
+        assert {:ok, continued} =
+                 request_once(input_with_read, "", [registration_read_call(false)])
+
+        assert continued.action == "explore"
+      else
+        assert "world_building" in tools
+        assert {:ok, %{action: "submit_candidate"}} = result
+      end
+    end
+  end
+
+  test "已选择登记但来源被拒，纠错不得切换为创作；新作者目标不继承旧操作约束" do
+    input = registration_seek_input()
+    parent = self()
+
+    invalid =
+      TestAgenticLoopFixtures.judgment_call("register_author_content", %{
+        author_content_source_ref: "unavailable-original",
+        dialogue_goal: "登记之前的真实原文"
+      })
+
+    execution = %Execution{
+      result_fn: fn request ->
+        send(parent, {:registration_attempt, request})
+
+        calls =
+          if Enum.any?(request.messages, fn message ->
+               Enum.any?(
+                 message.blocks,
+                 &(&1.type == "validation_result" and
+                     Map.get(&1, :reason_code) == "source_not_available")
+               )
+             end), do: [world_creation_call()], else: [invalid]
+
+        {:ok,
+         TestAgenticLoopFixtures.judgment_response(
+           if(calls == [invalid], do: "尝试登记原资料。", else: ""),
+           calls,
+           TestAgenticLoopFixtures.unique_provider_call_id("seek-retry")
+         )}
+      end
+    }
+
+    assert {:error, {:author_content_registration_invalid, :operation_conflict}, _} =
+             JudgmentProtocol.request_judgment(execution, %{}, input)
+
+    assert_receive {:registration_attempt, first}
+    assert "world_building" in Enum.map(first.tools, & &1.name)
+    assert_receive {:registration_attempt, correction}
+    refute "world_building" in Enum.map(correction.tools, & &1.name)
+    assert %{cause: "source_rejected"} = AuthorContentRegistration.source_resolution(correction)
+
+    assert {:ok, read} = request_once(input, "", [registration_read_call(true)])
+    transcript = close_registration_read(read, input)
+    {:ok, request} = AuthoringTranscript.to_request_ir(transcript)
+    assert %{goal_version: 1} = AuthorContentRegistration.source_resolution(request)
+
+    run = input.options[:plan_run]
+    next_goal = %{text: "现在设计一条新的世界规则。", version: 2, source_ref: "seek-author-next"}
+    next_run = %{run | goal: next_goal}
+
+    next_input =
+      input
+      |> Map.merge(%{
+        author_text: next_goal.text,
+        source_input_ref: next_goal.source_ref,
+        transcript: transcript
+      })
+      |> Map.update!(:options, &Keyword.put(&1, :plan_run, next_run))
+
+    assert {:ok, %{action: "submit_candidate"}} =
+             request_once(next_input, "", [world_creation_call()], fn request ->
+               assert is_nil(AuthorContentRegistration.source_resolution(request))
+               assert "world_building" in Enum.map(request.tools, & &1.name)
+             end)
+  end
+
+  test "寻源约束只绑定真实当前目标的已闭合读取，不信任孤立标记或伪造范围" do
+    input = registration_seek_input()
+    assert {:ok, read} = request_once(input, "", [registration_read_call(true)])
+    assert {:ok, open} = AuthoringTranscript.to_request_ir(read.transcript)
+    assert is_nil(AuthorContentRegistration.source_resolution(open))
+
+    transcript = close_registration_read(read, input)
+    assert {:ok, request} = AuthoringTranscript.to_request_ir(transcript)
+
+    assert %{goal_version: 1, source_input_ref: "seek-author-turn"} =
+             AuthorContentRegistration.source_resolution(request)
+
+    # A different run or goal must not inherit a prior operation selection,
+    # even if the old transcript still contains the real read.
+    assert is_nil(
+             AuthorContentRegistration.source_resolution(%{
+               request
+               | run: Map.put(request.run, :run_id, "foreign-run")
+             })
+           )
+
+    assert is_nil(
+             AuthorContentRegistration.source_resolution(%{
+               request
+               | run: put_in(request.run, [:goal, "version"], 2)
+             })
+           )
+
+    foreign_receipt =
+      Enum.map(request.messages, fn message ->
+        if message.role == "tool",
+          do: put_in(message, [:canonical_ref, :session_id], "other-session"),
+          else: message
+      end)
+
+    assert is_nil(
+             AuthorContentRegistration.source_resolution(%{request | messages: foreign_receipt})
+           )
+
+    wrong_read =
+      Enum.map(request.messages, fn message ->
+        if message.role == "tool" do
+          Map.update!(message, :blocks, fn blocks ->
+            Enum.map(blocks, fn block ->
+              if block.type == "observation",
+                do: put_in(block, [:content, "tool"], "chapter_read"),
+                else: block
+            end)
+          end)
+        else
+          message
+        end
+      end)
+
+    assert is_nil(AuthorContentRegistration.source_resolution(%{request | messages: wrong_read}))
+
+    restored =
+      transcript
+      |> NovelApplication.AuthoringCheckpoint.checkpoint()
+      |> Jason.encode!()
+      |> Jason.decode!()
+
+    assert {:ok, recovered} = AuthoringTranscript.restore(restored)
+    assert {:ok, recovered_request} = AuthoringTranscript.to_request_ir(recovered)
+
+    assert AuthorContentRegistration.source_resolution(recovered_request) ==
+             AuthorContentRegistration.source_resolution(request)
+
+    # A real empty lookup does not resolve the source obligation.
+    empty_call =
+      put_in(registration_read_call(true), [:arguments, :explore_request, :query], "没有的资料")
+
+    assert {:ok, empty_read} = request_once(input, "", [empty_call])
+    empty_transcript = close_registration_read(empty_read, input)
+    assert {:ok, empty_request} = AuthoringTranscript.to_request_ir(empty_transcript)
+    assert %{cause: "exploration"} = AuthorContentRegistration.source_resolution(empty_request)
+  end
+
+  test "寻源期间完整作者来源仍可逐字登记，正文ref没有作者来源资格" do
+    input = registration_seek_input()
+    original = "完整作者资料：谷中物资按原账核对。"
+    run = input.options[:plan_run]
+    original_ref = "actual-original"
+    earlier_goal = %{text: original, version: 1, source_ref: original_ref}
+
+    earlier =
+      input
+      |> Map.merge(%{author_text: original, source_input_ref: original_ref})
+      |> Map.update!(:options, &Keyword.put(&1, :plan_run, %{run | goal: earlier_goal}))
+
+    assert {:ok, prior} = request_once(earlier, "已收到资料。", [])
+    current_goal = %{run.goal | version: 2}
+
+    seeking =
+      input
+      |> Map.put(:transcript, prior.transcript)
+      |> Map.update!(:options, &Keyword.put(&1, :plan_run, %{run | goal: current_goal}))
+
+    assert {:ok, read} = request_once(seeking, "", [registration_read_call(true)])
+    transcript = close_registration_read(read, seeking)
+    assert {:ok, request} = AuthoringTranscript.to_request_ir(transcript)
+    [page] = RequestIR.usable_observations(request)
+    [chapter_ref] = page.source_refs
+    assert %{goal_version: 2} = AuthorContentRegistration.source_resolution(request)
+
+    assert {:error, {:author_content_registration_invalid, :source_not_available}} =
+             AuthorContentRegistration.bind_judgment(registration(chapter_ref), request)
+
+    call =
+      TestAgenticLoopFixtures.judgment_call("register_author_content", %{
+        author_content_source_ref: original_ref,
+        dialogue_goal: "登记此前完整作者资料"
+      })
+
+    assert {:ok, bound} =
+             request_once(
+               Map.put(seeking, :transcript, transcript),
+               "已找到原资料，形成待采纳候选。",
+               [call],
+               &assert_registration_resolution_wire/1
+             )
+
+    assert bound.action == "author_content_registration"
+    assert bound.author_content_source == %{ref: original_ref, source_hash: sha256(original)}
+
+    assert {:ok, ^original_ref, ^original} =
+             AuthorContentRegistration.source_text(
+               bound.author_content_source,
+               original_ref,
+               original
+             )
   end
 
   test "只有明确登记操作绑定来源；缺失和未供应来源保持失败" do
@@ -562,6 +827,126 @@ defmodule NovelApplication.AuthorContentRegistrationTest do
 
     # 采纳动作在场（AU-09 组装复用）；未采纳零写入由采纳链既有边界保证
     assert Enum.any?(turn_result.available_actions, &(&1.action_type == "accept"))
+  end
+
+  defp assert_registration_resolution_wire(request) do
+    expected = Enum.sort(Enum.map(request.tools, & &1.name))
+
+    assert expected ==
+             Enum.sort(
+               ~w(judgment_decision register_author_content ask_author report_capability_gap)
+             )
+
+    for target <- ~w(chat_completions anthropic_messages responses_api) do
+      assert {:ok, projected} = Projection.project(request, target)
+
+      tools =
+        Enum.map(projected.tools, fn tool ->
+          Map.get(tool, :name) || get_in(tool, [:function, :name])
+        end)
+
+      assert Enum.sort(tools) == expected
+      messages = Map.get(projected, :messages) || Map.fetch!(projected, :input)
+
+      scopes =
+        for %{role: "user", content: content} <- messages,
+            text <- wire_content_texts(content),
+            is_binary(text),
+            String.starts_with?(text, "【应用数据 · scope_update ·"),
+            [_header, _version, _sources, json] = String.split(text, "\n", parts: 4),
+            do: Jason.decode!(json)
+
+      scope = List.last(scopes)
+      assert get_in(scope, ["operation", "available_operations"]) == []
+
+      assert %{
+               "state" => "resolving",
+               "operation" => "register_author_content",
+               "goal_version" => version
+             } = get_in(scope, ["operation", "source_registration"])
+
+      assert version == request.run.goal["version"]
+    end
+  end
+
+  defp wire_content_texts(content) when is_binary(content), do: [content]
+  defp wire_content_texts(content), do: Enum.map(content, &Map.get(&1, :text))
+
+  defp registration_seek_input do
+    {work_id, _chapter_id} =
+      NovelApplication.TestChapterReadFixtures.seed_work_with_chapter("旧账", "旧账记载某种配方。")
+
+    {:ok, session} = WorkSessionRepo.ensure_active_for_work(work_id)
+    ref = "seek-author-turn"
+
+    {:ok, run} =
+      AgentRun.new(%{
+        run_id: "registration-seek-run",
+        work_id: work_id,
+        workspace_id: work_id,
+        session_id: session.id,
+        parent_turn_ref: ref,
+        profile_ref: "judgment_loop_v1",
+        goal: %{text: "请将之前那份原资料保存到档案。", version: 1, source_ref: ref},
+        authority_scope: %{production_write: false, allowed_tools: ["world_building"]},
+        budget: %{
+          max_steps: 8,
+          max_tool_calls: 8,
+          max_provider_calls: 12,
+          max_replans: 1,
+          max_pending_artifacts: 4
+        }
+      })
+
+    TestAgenticLoopFixtures.judgment_input(
+      plan_run: run,
+      capabilities: ["world_building"],
+      explore: true,
+      explore_tools: ["prose_search"]
+    )
+  end
+
+  defp registration_read_call(marked?) do
+    args = %{action: "explore", explore_request: %{tool: "prose_search", query: "旧账"}}
+    args = if marked?, do: Map.put(args, :for_operation, "register_author_content"), else: args
+    %{id: "seek-read", name: "judgment_decision", arguments: args}
+  end
+
+  defp world_creation_call do
+    TestAgenticLoopFixtures.judgment_call("world_building", %{
+      artifact_type: "world_setting",
+      items: [%{item_id: "new-setting", title: "新设定", body: "新生成的内容。"}]
+    })
+  end
+
+  defp request_once(input, text, calls, inspect_request \\ fn _ -> :ok end) do
+    execution = %Execution{
+      result_fn: fn request ->
+        inspect_request.(request)
+
+        {:ok,
+         TestAgenticLoopFixtures.judgment_response(
+           text,
+           calls,
+           TestAgenticLoopFixtures.unique_provider_call_id("source-operation")
+         )}
+      end
+    }
+
+    JudgmentProtocol.request_judgment(execution, %{}, input)
+  end
+
+  defp close_registration_read(read, input) do
+    [request] = read.explore_requests
+
+    assert {:ok, observation} =
+             NovelApplication.ExplorationService.run(
+               input.scope.work_id,
+               request.tool,
+               request.query
+             )
+
+    JudgmentProtocol.observation_transcript(read.transcript, request, observation)
   end
 
   defp registration_execution(source_ref, opts) do

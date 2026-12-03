@@ -297,20 +297,59 @@ defmodule NovelApplication.JudgmentProtocol do
              do: {:ok, transcript},
              else: AuthoringTranscript.from_request_ir(qualified)
            ),
-         ir = qualified,
-         {:ok, request} <- RequestIR.prepare_request(ir, profile_tool_options(profile, input)) do
+         {:ok, ir, transcript} <- refresh_registration_resolution(qualified, transcript),
+         {:ok, request} <-
+           RequestIR.prepare_request(ir, profile_tool_options(profile, input, ir)) do
       {:ok, request, transcript}
     end
   end
 
-  defp profile_tool_options(profile, input) do
+  # The correction path can establish the same source constraint after a
+  # real rejected registration; append its scope, never rewrite earlier input.
+  defp refresh_registration_resolution(ir, transcript) do
+    case AuthorContentRegistration.source_resolution(ir) do
+      nil -> {:ok, ir, transcript}
+      resolution -> append_registration_scope(ir, transcript, resolution)
+    end
+  end
+
+  defp append_registration_scope(ir, transcript, resolution) do
+    previous = AuthoringTranscript.current_scope(transcript)
+    content = AuthorContentRegistration.project_resolution(previous.content, resolution)
+
+    if content == previous.content do
+      {:ok, ir, transcript}
+    else
+      versions =
+        previous.versions
+        |> Map.put("scope_revision", RequestIR.next_scope_revision(ir))
+        |> Map.put("change_reason", "source_registration_resolution")
+
+      updated =
+        AuthoringTranscript.append_scope_update(
+          transcript,
+          content,
+          versions,
+          previous.source_refs,
+          previous.base_refs
+        )
+
+      with {:ok, next} <- AuthoringTranscript.to_request_ir(updated),
+           do: {:ok, next, updated}
+    end
+  end
+
+  defp profile_tool_options(profile, input, request) do
+    resolution = AuthorContentRegistration.source_resolution(request)
+
     names =
       JudgmentToolContract.tools(profile)
       |> Enum.map(& &1.name)
       |> Enum.filter(
         &(selection_tool_available?(&1, input) and profile_tool_available?(&1, input) and
             feedback_tool_available?(&1, input) and
-            chapter_draft_tool_available?(&1, input) and quality_action_tool_available?(&1, input))
+            chapter_draft_tool_available?(&1, input) and quality_action_tool_available?(&1, input) and
+            AuthorContentRegistration.resolution_tool_available?(&1, resolution))
       )
 
     [tool_names: names, tool_choice: "auto"]
@@ -517,7 +556,16 @@ defmodule NovelApplication.JudgmentProtocol do
          provider_result,
          request
        ) do
-    with :ok <- validate_feedback_tools(provider_result, input, request),
+    current_plan? =
+      not is_nil(
+        NovelApplication.AgenticPlanDraftPlanner.current_goal_plan(
+          get_in(input, [:options, :plan_run])
+        )
+      )
+
+    with :ok <-
+           AuthorContentRegistration.validate_resolution(provider_result, request, current_plan?),
+         :ok <- validate_feedback_tools(provider_result, input, request),
          {:ok, judgment} <- decode_current_response(provider_result, profile, input, request),
          :ok <- validate_budget_selection(judgment, input),
          :ok <- validate_plan_completion(judgment, input),
@@ -741,6 +789,14 @@ defmodule NovelApplication.JudgmentProtocol do
   defp correction_content(reason)
        when reason in [:author_question_content_conflict, :question_option_labels_invalid],
        do: JudgmentToolContract.question_response_guidance()
+
+  defp correction_content({:author_content_registration_invalid, :operation_conflict}),
+    do:
+      "当前作者目标下已选择原文登记并正在寻找真实来源，本次创作或改写操作未执行。" <>
+        "继续实际只读探索、登记已完整核实的作者原文，或如实指出找到的材料、来源差异及缺口；确有歧义才具体澄清。不要转换为创作候选。"
+
+  defp correction_content({:author_content_registration_invalid, :source_seek_scope_unavailable}),
+    do: "直接登记寻源标记需要真实当前作者目标且无已接收计划。当前计划按原有规划与只读能力推进；不猜目标版本或来源。"
 
   defp correction_content(:quality_revision_scope_conflict),
     do:
@@ -1296,6 +1352,9 @@ defmodule NovelApplication.JudgmentProtocol do
     |> put_selected_plan_scope(Keyword.get(options, :budget_selection))
     |> put_delivery_feedback(run, Keyword.get(options, :runtime_observations, []))
     |> AuthoringOperation.runtime_scope(run)
+    |> AuthorContentRegistration.project_resolution(
+      AuthorContentRegistration.source_resolution(request)
+    )
   end
 
   defp goal_scope(goal, source_input_ref, finding) do
