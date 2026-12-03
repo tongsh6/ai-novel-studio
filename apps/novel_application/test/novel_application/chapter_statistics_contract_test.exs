@@ -102,6 +102,75 @@ defmodule NovelApplication.ChapterStatisticsContractTest do
     refute Map.has_key?(missing.facts, :word_count_basis)
   end
 
+  test "R08 同一汇总不能证明某个章号存在；当前目录与统计证据分离" do
+    works =
+      for seqs <- [[1, 2, 3], [1, 3, 5]] do
+        {work_id, _} = seed_work_with_chapter("第01章", "甲。")
+
+        for seq <- tl(seqs) do
+          {^work_id, _} =
+            seed_work_with_chapter("第#{seq}章", "乙。", work_id: work_id, seq: seq)
+        end
+
+        context =
+          NovelApplication.ContextAssembler.assemble_for_input(
+            work_id,
+            "第二章写完了吗？",
+            NovelPersistence.WorkspaceContext.context_fetcher_with_query()
+          )
+
+        scope = NovelApplication.DialoguePlanningService.judgment_scope(context)
+        assert scope.coverage.chapter_statistics == %{status: "complete"}
+        assert scope.coverage.chapters == %{status: "not_read"}
+        assert scope.coverage.chapter_prose == %{status: "not_read"}
+        refute Map.has_key?(scope.facts, :chapters)
+        refute Map.has_key?(scope.facts.work, :chapters)
+
+        request =
+          JudgmentProtocol.request_for_production(
+            %{
+              author_text: "第二章写完了吗？",
+              scope: scope,
+              source_input_ref: "r08-chapter-identity",
+              supplied_context_refs: ["work:#{work_id}"],
+              options: [plan_run: %{run_id: "r08-chapter-identity-#{work_id}"}]
+            },
+            :judgment
+          )
+
+        for target <- ["chat_completions", "anthropic_messages", "responses_api"] do
+          assert {:ok, projected} = Projection.project(request, target)
+          wire = Jason.encode!(projected)
+          assert wire =~ "structure_chapter_count"
+          assert wire =~ "written_chapter_count"
+          refute wire =~ "第1章"
+          refute wire =~ "第2章"
+          refute wire =~ "第3章"
+          refute wire =~ "第5章"
+        end
+
+        assert {:ok, directory} = ExplorationService.run(work_id, "archive_read", "chapters")
+        assert directory.facts.total_count == 3
+        assert directory.facts.returned_count == 3
+        assert directory.next_offset == nil
+        assert Enum.map(directory.facts.chapters, & &1.seq) == seqs
+        assert Enum.all?(directory.facts.chapters, & &1.has_prose)
+        {scope.facts.work.chapter_statistics, directory.facts.chapters}
+      end
+
+    assert [{stats, dense}, {stats, sparse}] = works
+
+    assert %{
+             structure_chapter_count: 3,
+             written_chapter_count: 3,
+             empty_chapter_count: 0,
+             total_effective_word_count: 3
+           } = stats
+
+    assert Enum.any?(dense, &(&1.seq == 2))
+    refute Enum.any?(sparse, &(&1.seq == 2))
+  end
+
   test "R08 分页统计来自整章，而非页面或双 LF 的原始长度" do
     # 5999 个甲、一个标点、一个空格、一个乙：总 6002 字符，6000 有效字。
     {work_id, chapter_id} = seed_work_with_chapter("统计长章", String.duplicate("甲", 5999) <> "， 乙")
