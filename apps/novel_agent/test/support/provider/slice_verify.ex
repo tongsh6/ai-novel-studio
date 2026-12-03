@@ -794,12 +794,8 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
       plan_exhaust_plan_verdict?(prompt) ->
         plan_exhaust_judgment_result(material, ir)
 
-      input == "设计角色、大纲和正文改写计划，测试预算余量不足" ->
-        budget_selection_judgment(input, ir)
-
-      explicit_compound_plan?(input, prompt) ->
-        main_plan_packet(prompt)
-        |> native_plan_draft_result()
+      result = compound_plan_result(input, prompt, ir) ->
+        result
 
       chapter_directory_request?(prompt) ->
         judgment_explore_decision_result(material, %{
@@ -1054,9 +1050,8 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     end
   end
 
-  # 明确复合计划使用既有多阶段裁决；不能被某个单领域的 fixture 抢占。
   # D5 复用实际受理的计划、已读目录与真实候选回执。空作品的正文只作为待审片段。
-  defp budget_selection_judgment(input, ir) do
+  defp compound_plan_result("设计角色、大纲和正文改写计划，测试预算余量不足" = input, _prompt, ir) do
     operation = scope_operation(ir)
     plan = operation["current_plan"]
     delivered = Enum.map(operation["delivered_candidates"] || [], & &1["tool_name"])
@@ -1095,10 +1090,12 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     end
   end
 
-  defp explicit_compound_plan?(input, prompt) do
-    String.contains?(input, "计划") and multi_stage_plan_text?(String.downcase(input)) and
-      not registration_or_candidate_handling_request?(prompt) and
-      match?({"plan", nil, false}, judgment_verdict(prompt, prompt))
+  defp compound_plan_result(input, prompt, _ir) do
+    if String.contains?(input, "计划") and multi_stage_plan_text?(String.downcase(input)) and
+         not registration_or_candidate_handling_request?(prompt) and
+         match?({"plan", nil, false}, judgment_verdict(prompt, prompt)) do
+      native_plan_draft_result(main_plan_packet(prompt))
+    end
   end
 
   defp native_plan_draft_result(packet, usage \\ nil),
