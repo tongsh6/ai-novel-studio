@@ -205,6 +205,13 @@ export async function waitAdoptionMaintenance(
     deadline, label: scenario.id, readRecords, now,
   });
 }
+// The progress policy has the same registered root deadline after adoption.
+export function adoptionMaintenanceDeadline(config, policy, messageAt, now = Date.now()) {
+  if (!policy) return Date.parse(messageAt) + config.budget.turn_timeout_ms;
+  const remaining = remainingRunWaitMs(policy, config.ready_at, config.budget.turn_timeout_ms, now);
+  return now + Math.min(remaining, budgetsFor(config.provider).maintenance);
+}
+
 async function runScenario(config, scenario) {
   const label = scenario.id;
   const policy = scenarioRunWaitPolicy(dir, config);
@@ -229,9 +236,7 @@ async function runScenario(config, scenario) {
       adoptPending(turnResult, identity, scenario, baselineAuthorCount, config.budget.ack_timeout_ms),
     );
     if (scenario.id === "S4") await waitAdoptionMaintenance(
-      turnResult, identity, scenario, policy
-        ? Math.min(hardDeadline, Date.now() + budgetsFor(config.provider).maintenance)
-        : Date.parse(message.at) + config.budget.turn_timeout_ms,
+      turnResult, identity, scenario, adoptionMaintenanceDeadline(config, policy, message.at),
     );
   }
   harness.capture(`${label}-after`);

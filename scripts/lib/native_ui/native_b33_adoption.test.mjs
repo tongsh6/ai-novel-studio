@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { adoptionEvidenceChecks, selectB33PendingArtifact } from "../../native_b33_evidence.mjs";
-import { adoptPending, waitAdoptionMaintenance } from "../../native_b33_drive.mjs";
+import { adoptPending, waitAdoptionMaintenance, adoptionMaintenanceDeadline } from "../../native_b33_drive.mjs";
 import { buildAuthoringCanonSnapshot } from "./authoring_canon_evidence.mjs";
 import { canonTables } from "./fixtures/native_b71_revision_facts.mjs";
 import { authorBoundary } from "./authoring_g2_evidence.mjs";
@@ -559,6 +559,17 @@ for (const [name, corrupt] of [
     assert(fixture.trace.dumps.includes("after-reveal"));
   });
 }
+
+test("B33 post-adoption wait shares the registered root deadline and does not reset it", () => {
+  const start = Date.parse(B33_AT);
+  const config = { provider: "splash", ready_at: B33_AT, budget: { turn_timeout_ms: 330000 } };
+  const policy = { total_ms: 900000, silence_ms: 330000 };
+  assert.equal(adoptionMaintenanceDeadline(config, policy, B33_ACCEPT, start + 100000), start + 400000);
+  assert.equal(adoptionMaintenanceDeadline(config, policy, B33_ACCEPT, start + 800000), start + 900000);
+  assert.throws(() => adoptionMaintenanceDeadline(config, policy, B33_ACCEPT, start + 900000), /turn_total_timeout/);
+  assert.equal(adoptionMaintenanceDeadline(config, null, B33_ACCEPT, start + 800000),
+    Date.parse(B33_ACCEPT) + 330000);
+});
 
 test("B33 maintenance wrapper retains the frozen S4 selection and delegates the observed terminal pair", async () => {
   const proof = scopedAdoptionProof(), at = Date.parse(B33_ACCEPT), polls = [];
