@@ -203,7 +203,7 @@ import { WorkspaceSessionList } from "./WorkspaceSessionList";
 import {
   buildAgentRunInputPresentation,
   currentComposerChoice,
-  chooseComposerRunMode,
+  chooseComposerExecution,
   prepareArchiveGoalDraft,
   composerDraftForScope,
   updateComposerDraft,
@@ -1243,7 +1243,6 @@ async function resolveInitialWorkBootstrap(): Promise<InitialWorkBootstrap> {
 export function WorkspaceChat() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [composerDrafts, setComposerDrafts] = useState<ComposerDrafts>({});
-  const [authorStepLimit, setAuthorStepLimit] = useState(false);
   const [selectedPlanSteps, setSelectedPlanSteps] = useState<Record<string, string[]>>({});
   const [loading, setLoading] = useState(false);
   const [isPanelOpen, setIsPanelOpen] = useState(false);
@@ -2638,13 +2637,12 @@ export function WorkspaceChat() {
         activeSessionId,
         null,
         clientMessageId,
-        authorStepLimit ? { max_steps: 1 } : null,
+        currentChoice?.authorLimits ?? null,
         currentChoice?.chapterTarget?.ref,
         currentChoice?.findingRevision?.receiptId,
         currentChoice?.volumeScope,
         currentChoice?.runMode,
       );
-      if (authorStepLimit) setAuthorStepLimit(false);
       rememberAgentRunAck(response, text, clientMessageId);
     } catch (error) {
       const uncertain = error instanceof MessageDeliveryError && error.kind === "transport";
@@ -5961,7 +5959,9 @@ export function WorkspaceChat() {
                           ? { ...currentChoice, chapterTarget: undefined }
                           : currentChoice?.volumeScope
                             ? { ...currentChoice, volumeScope: undefined }
-                            : null,
+                            : currentChoice?.findingRevision
+                              ? { ...currentChoice, findingRevision: undefined }
+                              : null,
                       )
                     }
                   >
@@ -6084,11 +6084,9 @@ export function WorkspaceChat() {
                         const scope = { workId: context.workId, sessionId: activeSessionId };
                         updateCurrentComposerDraft((current) => ({
                           ...current,
-                          choice: chooseComposerRunMode(
-                            current.choice,
-                            scope,
-                            current.choice?.runMode === "durable" ? "bounded" : "durable",
-                          ),
+                          choice: chooseComposerExecution(current.choice, scope, {
+                            runMode: current.choice?.runMode === "durable" ? "bounded" : "durable",
+                          }),
                         }));
                       }}
                     >
@@ -6097,14 +6095,30 @@ export function WorkspaceChat() {
                         : WORKBENCH.authorDurableRun}
                     </button>
                   )}
-                  {!hasActiveAgentRun && (
+                  {!isReadOnlySessionView && inputMode.mode === "new_discussion" && (
                     <button
                       type="button"
                       className={styles.btnSecondary}
-                      aria-pressed={authorStepLimit}
-                      onClick={() => setAuthorStepLimit((value) => !value)}
+                      aria-pressed={currentChoice?.authorLimits?.max_steps === 1}
+                      disabled={
+                        !socketConnected || !context.workId || !activeSessionId || isPanelOpen
+                      }
+                      onClick={() => {
+                        if (!context.workId || !activeSessionId) return;
+                        const scope = { workId: context.workId, sessionId: activeSessionId };
+                        updateCurrentComposerDraft((current) => ({
+                          ...current,
+                          choice: chooseComposerExecution(current.choice, scope, {
+                            authorLimits: current.choice?.authorLimits
+                              ? undefined
+                              : { max_steps: 1 },
+                          }),
+                        }));
+                      }}
                     >
-                      {authorStepLimit ? WORKBENCH.authorStepLimitOn : WORKBENCH.authorStepLimit}
+                      {currentChoice?.authorLimits?.max_steps === 1
+                        ? WORKBENCH.authorStepLimitOn
+                        : WORKBENCH.authorStepLimit}
                     </button>
                   )}
                   <button

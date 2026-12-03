@@ -183,7 +183,7 @@ describe("sendMessage", () => {
       "session-a",
       null,
       "mode-message",
-      null,
+      { max_steps: 1 },
       undefined,
       undefined,
       undefined,
@@ -191,11 +191,17 @@ describe("sendMessage", () => {
     );
     await vi.waitFor(() => expect(ch.push).toHaveBeenCalledTimes(1));
     const [saved] = await pendingUserMessages("work-a", "session-a");
-    expect(saved).toMatchObject({ text, run_mode: "durable" });
+    expect(saved).toMatchObject({ text, run_mode: "durable", author_limits: { max_steps: 1 } });
     expect(await pendingUserMessages("work-a", "session-b")).toEqual([]);
     void transmitUserMessage(ch, saved);
     expect(ch.push).toHaveBeenLastCalledWith("user_message", saved, LLM_TURN_TIMEOUT_MS);
     await expect(saveUserMessage({ ...saved, run_mode: "bounded" })).rejects.toMatchObject({
+      kind: "storage",
+    });
+    await expect(
+      saveUserMessage({ ...saved, author_limits: { max_steps: 2 } }),
+    ).rejects.toMatchObject({ kind: "storage" });
+    await expect(saveUserMessage({ ...saved, author_limits: undefined })).rejects.toMatchObject({
       kind: "storage",
     });
   });

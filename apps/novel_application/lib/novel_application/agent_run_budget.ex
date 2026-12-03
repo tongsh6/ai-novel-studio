@@ -309,6 +309,18 @@ defmodule NovelApplication.AgentRunBudget do
     fact_inventory: {4, 2, 7, 1, 60}
   }
 
+  @doc "Validate the actual author restriction; malformed limits must not silently grant defaults."
+  def qualify_author_limits(nil), do: {:ok, nil}
+
+  def qualify_author_limits(limits) when is_map(limits) and map_size(limits) == 1 do
+    case map_get(limits, :max_steps) do
+      value when is_integer(value) and value > 0 -> {:ok, %{max_steps: value}}
+      _ -> {:error, :invalid_author_limits}
+    end
+  end
+
+  def qualify_author_limits(_), do: {:error, :invalid_author_limits}
+
   @doc "根任务已准入额度；作者显式执行单位限制可以收紧，不由自然语言猜测。"
   @spec entry(atom(), map() | nil) :: map()
   def entry(profile, author_limits \\ nil) do

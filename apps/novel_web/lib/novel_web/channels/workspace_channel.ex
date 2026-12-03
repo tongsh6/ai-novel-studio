@@ -221,10 +221,11 @@ defmodule NovelWeb.WorkspaceChannel do
     ws_id = socket.assigns[:workspace_id] || "lobby"
     work_id = socket.assigns[:work_id] || ws_id
     session_id = socket.assigns[:session_id] || Map.get(msg, "session_id")
-    author_limits = Map.get(msg, "author_limits")
     turn_id = Map.get(msg, "turn_id") || NovelFoundation.ID.unique("turn")
 
     with {:ok, run_mode} <- DialoguePlanningService.qualify_run_mode(Map.get(msg, "run_mode")),
+         {:ok, author_limits} <-
+           NovelApplication.AgentRunBudget.qualify_author_limits(Map.get(msg, "author_limits")),
          :ok <- validate_submission_identity(msg, work_id, session_id, turn_id) do
       route_user_submission(socket, %{
         text: text,

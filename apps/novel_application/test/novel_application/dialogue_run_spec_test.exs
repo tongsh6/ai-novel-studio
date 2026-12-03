@@ -297,6 +297,37 @@ defmodule NovelApplication.DialogueRunSpecTest do
     assert spec.run_attrs.budget.author_max_steps == 1
   end
 
+  test "明确执行单位限制非法时拒绝，不静默恢复到默认额度" do
+    input = %{text: "核对作品", work_id: "work-budget", session_id: "session-budget"}
+    execution = %Execution{result_fn: fn _ -> flunk("构造 spec 不得调用模型") end}
+
+    for limits <- [
+          %{},
+          %{"max_steps" => 0},
+          %{max_steps: -1},
+          %{max_steps: "1"},
+          %{max_steps: 1, max_tool_calls: 999},
+          false
+        ] do
+      assert {:error, :invalid_author_limits} =
+               DialoguePlanningService.plan_agent_run(
+                 Map.put(input, :author_limits, limits),
+                 nil,
+                 execution
+               )
+    end
+
+    assert {:ok, spec} =
+             DialoguePlanningService.plan_agent_run(
+               Map.put(input, :author_limits, %{"max_steps" => 1}),
+               nil,
+               execution
+             )
+
+    assert spec.run_attrs.budget.max_steps == 1
+    assert spec.run_attrs.budget.author_max_steps == 1
+  end
+
   test "run_spec_for_profile 直接为显式 profile 构建 spec（不经判帧）" do
     spec =
       DialoguePlanningService.run_spec_for_profile(

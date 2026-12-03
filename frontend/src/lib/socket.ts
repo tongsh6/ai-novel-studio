@@ -8,6 +8,7 @@ import type { AuthorActionResult } from "../generated/foundation/author_action_r
 export type { UserMessageSubmission } from "../generated/foundation/user_message_submission";
 export type VolumeScope = NonNullable<UserMessageSubmission["volume_scope"]>;
 export type RunMode = NonNullable<UserMessageSubmission["run_mode"]>;
+export type AuthorLimits = NonNullable<UserMessageSubmission["author_limits"]>;
 export type { AuthorActionResult } from "../generated/foundation/author_action_result";
 
 const DEFAULT_ENDPOINT: string = wsBaseUrl;
@@ -178,7 +179,7 @@ export async function sendMessage(
   sessionId?: string | null,
   candidateSelection?: CandidateSelectionPayload | null,
   turnId = newUserMessageId(),
-  authorLimits: { max_steps: number } | null = null,
+  authorLimits: AuthorLimits | null = null,
   draftChapterRef?: string,
   findingReceiptRef?: string,
   volumeScope?: VolumeScope,

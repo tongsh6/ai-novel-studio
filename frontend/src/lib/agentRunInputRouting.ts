@@ -1,4 +1,4 @@
-import type { AgentRunStateData, RunMode, VolumeScope } from "./socket";
+import type { AgentRunStateData, AuthorLimits, RunMode, VolumeScope } from "./socket";
 import { agentRunRuntimeAuthority } from "./agentRunStateWire.ts";
 
 const TERMINAL_AGENT_RUN_STATUSES = new Set(["completed", "cancelled", "failed"]);
@@ -369,6 +369,7 @@ export interface ComposerChoice {
   findingRevision?: ComposerFindingRevision;
   volumeScope?: VolumeScope;
   runMode?: RunMode;
+  authorLimits?: AuthorLimits;
 }
 
 export interface ComposerDraft {
@@ -420,18 +421,18 @@ export function currentComposerChoice(
   return choice?.workId === scope.workId && choice.sessionId === scope.sessionId ? choice : null;
 }
 
-/** An explicit recovery choice belongs to this new request, not the active run. */
-export function chooseComposerRunMode(
+/** Execution choices belong to this new request, not a running task. */
+export function chooseComposerExecution(
   choice: ComposerChoice | null,
   scope: { workId: string; sessionId: string },
-  runMode: RunMode,
+  execution: Partial<Pick<ComposerChoice, "runMode" | "authorLimits">>,
 ): ComposerChoice {
   return {
     ...currentComposerChoice(choice, scope),
     ...scope,
     explicitNewDiscussion: true,
     preservedDraft: false,
-    runMode,
+    ...execution,
   };
 }
 
@@ -461,6 +462,7 @@ export function prepareArchiveGoalDraft(
       explicitNewDiscussion: true,
       preservedDraft: false,
       ...(current?.runMode ? { runMode: current.runMode } : {}),
+      ...(current?.authorLimits ? { authorLimits: current.authorLimits } : {}),
       ...(target &&
         ("receiptId" in target
           ? { findingRevision: target }

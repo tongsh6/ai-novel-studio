@@ -54,6 +54,7 @@ defmodule NovelApplication.TurnInteractionService do
             turn_id: run.parent_turn_ref,
             text: input.text,
             run_mode: run.run_mode,
+            author_limits: author_entry_limits(run),
             candidate_selection: Map.get(input, :candidate_selection),
             draft_chapter_ref: NovelDomain.AgentRun.author_draft_chapter_ref(run),
             volume_scope: NovelDomain.AgentRun.author_volume_scope(run),
@@ -377,6 +378,13 @@ defmodule NovelApplication.TurnInteractionService do
   defp first_title(payload) do
     case value(payload, :items) do
       [item | _] -> value(item, :title)
+      _ -> nil
+    end
+  end
+
+  defp author_entry_limits(run) do
+    case run.budget[:author_max_steps] do
+      steps when is_integer(steps) and steps > 0 -> %{max_steps: steps}
       _ -> nil
     end
   end

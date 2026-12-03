@@ -184,6 +184,7 @@ export function verify(dir) {
     memory: all(db, "SELECT id,work_id,status FROM memory_items WHERE id=?", [frameBody(adoptResult).persistence?.memory_item_id])[0],
     events: all(db, "SELECT sequence,event_type,reason_codes,refs,payload FROM agent_events WHERE run_id=? ORDER BY sequence", [runId])
       .map((r) => ({ ...r, payload: json(r.payload) })),
+    authorInput: one(all(db, "SELECT content FROM interactions WHERE workspace_id=? AND session_id=? AND turn_id=? AND role='user'", [input.work_id,input.session_id,input.turn_id]), "author input receipt"),
     receipt: one(all(db, "SELECT id,action_id,action_type,idempotency_key,source_turn_ref,result FROM author_action_receipts WHERE work_id=? AND session_id=? AND source_turn_ref=? AND action_type=?", [input.work_id,input.session_id,offer.source_turn_ref,SELECTED_ACTION]), "budget receipt"),
   }));
   const fromWire = (record) => {
@@ -196,7 +197,10 @@ export function verify(dir) {
   const checks = {
     native_window_and_screenshots: ui.driver === "ax-native-system-ui" && ledger.waits >= 10,
     explicit_author_step_limit: input.author_limits?.max_steps === 1 && ack.run_mode === "bounded" &&
-      before.budget.max_steps === 1 && before.consumed_budget.execution_steps === 1,
+      before.budget.max_steps === 1 && before.consumed_budget.execution_steps === 1 &&
+      json(facts.authorInput.content).text === input.text &&
+      json(facts.authorInput.content).agent_run_id === runId &&
+      json(facts.authorInput.content).author_limits?.max_steps === 1,
     multi_step_plan: plan.payload.plan_steps.length > 1 && first.plan_step_selection.length >= 3 &&
       before.consumed_budget.steps >= before.consumed_budget.execution_steps,
     no_early_dispatch_or_completion: beforeEvents.filter((r) => frameBody(r).event_type === "tool_started").length <= 1 &&

@@ -471,6 +471,45 @@ defmodule NovelWeb.WorkspaceChannelContractTest do
     refute_push("agent_run_state", _, 50)
   end
 
+  test "作者单步限制随真实接收持久化，重传冲突或非法限制拒绝" do
+    enable_real_persistence()
+    {work, session_id, socket} = create_work_and_socket("执行授权")
+
+    base = %{
+      "work_id" => work.id,
+      "session_id" => session_id,
+      "turn_id" => "limited-entry",
+      "text" => "讨论故事方向"
+    }
+
+    for invalid <- [%{}, %{"max_steps" => 0}, %{"max_steps" => 1, "max_tool_calls" => 999}] do
+      ref = push(socket, "user_message", Map.put(base, "author_limits", invalid))
+      assert_reply(ref, :error, %{reason: "invalid_author_limits"})
+    end
+
+    assert [] == NovelPersistence.MemoryLog.transcript(session_id)
+
+    limited = Map.put(base, "author_limits", %{"max_steps" => 1})
+    ref = push(socket, "user_message", limited)
+    assert_reply(ref, :ok, %{run_id: run_id, run_mode: "bounded"}, @agent_run_timeout)
+    NovelApplication.TestAgentRunCleanup.register_run(run_id)
+    assert_agent_run_stopped(run_id)
+
+    assert %{budget: %{"max_steps" => 1, "author_max_steps" => 1}} =
+             NovelPersistence.AgentRunLog.get_run(run_id)
+
+    assert %{content: %{"author_limits" => %{"max_steps" => 1}}} =
+             Enum.find(NovelPersistence.MemoryLog.transcript(session_id), &(&1.role == "user"))
+
+    ref = push(socket, "user_message", limited)
+    assert_reply(ref, :ok, %{run_id: ^run_id})
+
+    for changed <- [base, Map.put(base, "author_limits", %{"max_steps" => 2})] do
+      ref = push(socket, "user_message", changed)
+      assert_reply(ref, :error, %{reason: "input_identity_conflict"})
+    end
+  end
+
   # ── VS-07 Proof: author_action roundtrip ──
 
   describe "author_action roundtrip" do

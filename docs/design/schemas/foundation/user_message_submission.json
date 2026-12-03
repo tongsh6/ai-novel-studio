@@ -108,6 +108,7 @@
     "author_limits": {
       "type": "object",
       "additionalProperties": false,
+      "required": ["max_steps"],
       "properties": {
         "max_steps": {
           "type": "integer",

@@ -128,6 +128,27 @@ defmodule NovelPersistence.InteractionLifecycleTest do
     assert entry.content["agent_run_id"] == attrs.run_id
   end
 
+  test "作者执行限制与同次接收身份绑定，不能省略或替换", %{attrs: attrs} do
+    restricted = Map.put(attrs, :author_limits, %{max_steps: 1})
+    assert {:ok, %{duplicate?: false}} = InteractionLifecycle.call(:receive, restricted)
+    assert {:ok, "run-1"} = InteractionLifecycle.received_user_run(restricted)
+
+    assert {:ok, %{duplicate?: true}} =
+             InteractionLifecycle.call(
+               :receive,
+               Map.put(restricted, :author_limits, %{"max_steps" => 1})
+             )
+
+    for changed <- [attrs, Map.put(attrs, :author_limits, %{max_steps: 2})] do
+      assert {:error, :input_identity_conflict} = InteractionLifecycle.received_user_run(changed)
+      assert {:error, :input_identity_conflict} = InteractionLifecycle.call(:receive, changed)
+    end
+
+    assert [entry] = MemoryLog.transcript(attrs.session_id)
+    assert entry.content["author_limits"] == %{"max_steps" => 1}
+    assert entry.content["text"] == attrs.text
+  end
+
   test "同一作者提交的章节选择不可在重传时替换或省略", %{attrs: attrs} do
     ref = "chapter:#{Ecto.UUID.generate()}"
     bound = Map.put(attrs, :draft_chapter_ref, ref)

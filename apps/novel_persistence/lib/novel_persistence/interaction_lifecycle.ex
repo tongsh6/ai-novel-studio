@@ -227,6 +227,7 @@ defmodule NovelPersistence.InteractionLifecycle do
       text: attrs.text,
       agent_run_id: attrs.run_id,
       run_mode: submitted_run_mode(attrs),
+      author_limits: Map.get(attrs, :author_limits),
       candidate_selection: Map.get(attrs, :candidate_selection),
       draft_chapter_ref: Map.get(attrs, :draft_chapter_ref),
       volume_scope: Map.get(attrs, :volume_scope),
@@ -273,6 +274,7 @@ defmodule NovelPersistence.InteractionLifecycle do
   defp same_input?(content, attrs) do
     content["text"] == attrs.text and
       content["run_mode"] == submitted_run_mode(attrs) and
+      content["author_limits"] == jsonable(Map.get(attrs, :author_limits)) and
       same_input_bindings?(content, attrs) and
       content["candidate_selection"] == jsonable(Map.get(attrs, :candidate_selection)) and
       content["volume_scope"] == jsonable(Map.get(attrs, :volume_scope)) and

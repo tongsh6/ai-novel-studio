@@ -3398,7 +3398,7 @@ defmodule NovelApplication.AgentRunRuntimeTest do
      }}
   end
 
-  defp start_native_roster_case(item_id, limits \\ %{}) do
+  defp start_native_roster_case(item_id, limits \\ nil) do
     parent = self()
     {:ok, work} = NovelApplication.WorkService.create(%{title: "空角色目录预算验收"})
     {:ok, session} = NovelPersistence.WorkSessionRepo.ensure_active_for_work(work.id)

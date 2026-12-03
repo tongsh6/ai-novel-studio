@@ -8,7 +8,7 @@ import {
   openQuestionRunIdsForRuns,
   prepareArchiveGoalDraft,
   currentComposerChoice,
-  chooseComposerRunMode,
+  chooseComposerExecution,
   composerDraftForScope,
   updateComposerDraft,
   restoreUnsentComposerDraft,
@@ -474,10 +474,14 @@ describe("作者准备档案新目标（U3-B1）", () => {
 
   it("可恢复选择仅属于当前新目标草稿，保持章绑定、原文及跨会话隔离", () => {
     const chapterDraft = prepareArchiveGoalDraft("", starter, scope, null, chapter);
-    const choice = chooseComposerRunMode(chapterDraft.choice, scope, "durable");
+    const choice = chooseComposerExecution(chapterDraft.choice, scope, {
+      runMode: "durable",
+      authorLimits: { max_steps: 1 },
+    });
     expect(choice.chapterTarget).toEqual(chapter);
     expect(choice.explicitNewDiscussion).toBe(true);
     expect(choice.runMode).toBe("durable");
+    expect(choice.authorLimits).toEqual({ max_steps: 1 });
     const draft = { text: "  不要改原文\n ", choice };
     const drafts = updateComposerDraft({}, scope, () => draft);
     const foreign = { ...scope, sessionId: "other" };
@@ -487,8 +491,28 @@ describe("作者准备档案新目标（U3-B1）", () => {
       "durable",
     );
     expect(prepareArchiveGoalDraft("", starter, scope, choice).choice.runMode).toBe("durable");
-    expect(chooseComposerRunMode(choice, foreign, "bounded").chapterTarget).toBeUndefined();
-    expect(chooseComposerRunMode(choice, scope, "bounded").runMode).toBe("bounded");
+    expect(prepareArchiveGoalDraft("", starter, scope, choice).choice.authorLimits).toEqual({
+      max_steps: 1,
+    });
+    expect(
+      chooseComposerExecution(choice, foreign, { runMode: "bounded" }).authorLimits,
+    ).toBeUndefined();
+    expect(chooseComposerExecution(choice, scope, { runMode: "bounded" }).authorLimits).toEqual({
+      max_steps: 1,
+    });
+    expect(chooseComposerExecution(choice, scope, { authorLimits: undefined }).runMode).toBe(
+      "durable",
+    );
+    expect(
+      composerDraftForScope(
+        updateComposerDraft(drafts, scope, () => ({ text: "", choice: null })),
+        scope,
+      ).choice,
+    ).toBeNull();
+    expect(
+      chooseComposerExecution(choice, foreign, { runMode: "bounded" }).chapterTarget,
+    ).toBeUndefined();
+    expect(chooseComposerExecution(choice, scope, { runMode: "bounded" }).runMode).toBe("bounded");
     expect(restoreUnsentComposerDraft({ text: "", choice: null }, draft)).toEqual(draft);
   });
 

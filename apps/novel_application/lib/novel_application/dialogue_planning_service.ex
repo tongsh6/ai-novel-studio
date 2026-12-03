@@ -90,6 +90,10 @@ defmodule NovelApplication.DialoguePlanningService do
     else
       with {:ok, run_mode} <-
              qualify_run_mode(Map.get(input, :run_mode, Map.get(input, "run_mode"))),
+           {:ok, author_limits} <-
+             AgentRunBudget.qualify_author_limits(
+               Map.get(input, :author_limits, Map.get(input, "author_limits"))
+             ),
            {:ok, profile} <- submission_profile(input),
            {:ok, source} <- finding_source(input),
            {:ok, volume_scope} <- qualify_author_volume_scope(input) do
@@ -100,6 +104,7 @@ defmodule NovelApplication.DialoguePlanningService do
            |> Map.put(:finding_source, source)
            |> Map.put(:volume_scope, volume_scope)
            |> Map.put(:run_mode, run_mode)
+           |> Map.put(:author_limits, author_limits)
            |> Map.put(:context_fetcher, context_fetcher)
            |> Map.put_new(:trigger, %{kind: "user_message"}),
            nil,
