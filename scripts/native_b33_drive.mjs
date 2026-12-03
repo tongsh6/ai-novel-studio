@@ -141,18 +141,17 @@ export async function adoptPending(
     readBeforeAdoption = () => readJson(path.join(dir, `b33-${scenario.id}-before-adoption.json`)) } = {},
 ) {
   const label = scenario.id;
-  const pending = pendingOf(turnResult);
-  const { unique, artifact, reason } = selectB33PendingArtifact(turnResult, {
+  const { unique, artifact, reason, pending, delivery } = selectB33PendingArtifact(turnResult, {
     wire: driver.transport(), identity, scenario, start: readStart(), before: readBeforeAdoption(),
   });
-  if (!unique) throw new Error(`pending_target_not_unique:${label}:${pending.length}:${reason}`);
+  if (!unique) throw new Error(`pending_target_not_unique:${label}:${reason}`);
   const artifactId = artifact.artifact_id;
-  const action = selectPendingAction(turnResult, { artifactId, actionType: "accept" });
+  const action = selectPendingAction(delivery, { artifactId, actionType: "accept" });
   const item = artifact.payload?.items?.[0];
   if (!item) throw new Error(`pending_item_missing:${label}`);
   const buttonLabel = artifact.artifact_type === "chapter_structure_change_plan"
     ? CARD.tentativeArtifact.acceptLabel
-    : actionLabelsFor(artifact, turnResult).accept;
+    : actionLabelsFor(artifact, delivery).accept;
   await revealItem(driver, item.title, item.body);
   const nodes = driver.dumpNodes();
   const boundary = authorBoundary(nodes, scenario.input, baselineAuthorCount);
@@ -181,7 +180,7 @@ export async function adoptPending(
       topic: identity.topic, since: send.at, action, actionStatus: "accepted",
     }), "action_result");
   await waitFor((wire) => actionTurnResult(wire, {
-    topic: identity.topic, since: send.at, parentTurnRef: turnResult.turn_id,
+    topic: identity.topic, since: send.at, parentTurnRef: delivery.turn_id,
   }), "adoption_turn_result");
   return {
     artifact_id: artifactId, button: chosen.label, clicked_at: startedAt,
@@ -202,7 +201,7 @@ export async function waitAdoptionMaintenance(
     throw new Error("maintenance_source_not_selected:" + scenario.id);
   }
   return waitPendingAdoptionMaintenance({
-    driver, turnResult, identity, artifact: selection.artifact, since: selection.terminal.record.at,
+    driver, turnResult: selection.delivery, identity, artifact: selection.artifact, since: selection.terminal.record.at,
     deadline, label: scenario.id, readRecords, now,
   });
 }
@@ -215,10 +214,17 @@ async function runScenario(config, scenario) {
   if (policy && (!runScope || runScope.runId !== identity.runId)) throw new Error("run_wait_identity_mismatch");
   const timeoutMs = remainingRunWaitMs(policy, config.ready_at, config.budget.turn_timeout_ms);
   const { turnResult, finalKind, questions, terminal } = await waitScenarioTurn(identity, label, timeoutMs, runScope);
-  const pending = pendingOf(turnResult);
+  let pending = pendingOf(turnResult);
   let adoption = null;
   if (scenario.adopt && finalKind === "turn_result") {
     runEvidenceMode(EVIDENCE, "capture", dir, [label + "-before-adoption"]);
+    const selection = selectB33PendingArtifact(turnResult, {
+      wire: harness.transport(), identity, scenario,
+      start: readJson(path.join(dir, "b33-start.json")),
+      before: readJson(path.join(dir, `b33-${label}-before-adoption.json`)),
+    });
+    if (!selection.unique) throw new Error(`pending_target_not_unique:${label}:${selection.reason}`);
+    pending = selection.pending;
     adoption = await harness.runStep("adoption", `adopt:${label}`, () =>
       adoptPending(turnResult, identity, scenario, baselineAuthorCount, config.budget.ack_timeout_ms),
     );

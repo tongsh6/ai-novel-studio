@@ -55,6 +55,58 @@ function b33Selection(proof) {
   return selectB33PendingArtifact(proof.turnResult, proof);
 }
 
+function splitDeliveryProof(proof = scopedCandidateProof({ companion: false })) {
+  const delivery = proof.turnResult;
+  const reply = {
+    status: "conversational", interaction_id: "interaction-final",
+    work_id: proof.identity.workId, session_id: proof.identity.sessionId,
+    turn_id: proof.identity.turnId, agent_run: structuredClone(delivery.agent_run),
+    assistant_message: { text: "已经完成草稿和质量复核，请审阅。" },
+    available_actions: [],
+  };
+  proof.wire.splice(1, 0, { at: B33_AT, direction: "received",
+    frame: [null, null, proof.identity.topic, "turn_result", reply] });
+  proof.before.scope_rows.interactions.push({
+    id: reply.interaction_id, role: "assistant", workspace_id: proof.identity.workspaceId,
+    session_id: proof.identity.sessionId, turn_id: reply.turn_id,
+    content: { agent_run_id: proof.identity.runId, turn_result: structuredClone(reply) },
+  });
+  proof.turnResult = reply;
+  return { proof, delivery };
+}
+
+test("B33 selects committed child delivery separately from the final assistant reply", () => {
+  const { proof, delivery } = splitDeliveryProof();
+  const selected = b33Selection(proof);
+  assert.equal(selected.unique, true);
+  assert.equal(selected.artifact.artifact_id, "as-prose");
+  assert.deepEqual(selected.delivery, delivery);
+  assert.deepEqual(selected.terminal.body, proof.turnResult);
+  assert.equal(selected.delivery.turn_id, "message-b33:agent:2");
+  assert.equal(selectB33PendingArtifact(delivery, proof).unique, true);
+});
+
+for (const [name, mutate] of [
+  ["missing child commit", (p) => p.before.scope_rows.interactions.shift()],
+  ["missing final commit", (p) => p.before.scope_rows.interactions.pop()],
+  ["duplicate delivery", (p) => p.wire.unshift(structuredClone(p.wire[0]))],
+  ["different child session", (p) => { p.wire[0].frame[4].session_id = "foreign"; }],
+  ["different child parent", (p) => { p.wire[0].frame[4].agent_run.parent_turn_ref = "foreign"; }],
+  ["missing terminal pending ref", (p) => { p.state.pending_artifact_refs = []; }],
+  ["another child's pending ref", (p) => { p.state.pending_artifact_refs = ["foreign-artifact"]; }],
+  ["nonterminal state", (p) => { p.state.status = "running"; }],
+  ["author action before completed run", (p, delivery) => p.wire.splice(1, 0, {
+    at: B33_AT, direction: "sent",
+    frame: [null, "accept-early", p.identity.topic, "author_action", { action: { source_turn_ref: delivery.turn_id } }],
+  })],
+]) {
+  test("B33 split delivery rejects " + name, () => {
+    const { proof, delivery } = splitDeliveryProof();
+    mutate(proof, delivery);
+    assert.equal(b33Selection(proof).unique, false);
+  });
+}
+
 for (const reversed of [false, true]) {
   test("B33 scoped adoption selects the frozen prose with one companion, order " + reversed, () => {
     const proof = scopedCandidateProof();
@@ -422,7 +474,9 @@ for (const [name, corrupt] of [
 
 // The existing driver is called directly. This spy supplies only AX and the already handwritten wire facts.
 function b33DriverBoundary(proof, before, after = before) {
-  const wire = proof.wire.slice(0, 2);
+  const actionIndex = proof.wire.findIndex((row) => row.direction === "sent" && row.frame[3] === "author_action");
+  assert.ok(actionIndex > 0);
+  const wire = proof.wire.slice(0, actionIndex);
   const trace = { dumps: [], scrolls: [], clicks: [], revealed: false };
   const driver = {
     transport: () => wire,
@@ -437,7 +491,7 @@ function b33DriverBoundary(proof, before, after = before) {
     safeClick(button) {
       trace.clicks.push(structuredClone(button));
       const at = new Date(Date.now() + 1).toISOString();
-      wire.push(...proof.wire.slice(2).map((row) => ({ ...structuredClone(row), at })));
+      wire.push(...proof.wire.slice(actionIndex).map((row) => ({ ...structuredClone(row), at })));
     },
     async pollWire(read, _timeout, label) {
       const observed = read(wire);
@@ -449,6 +503,20 @@ function b33DriverBoundary(proof, before, after = before) {
     { driver, readStart: () => proof.start, readBeforeAdoption: () => proof.before });
   return { trace, run };
 }
+
+test("B33 driver adopts the child candidate even when the final reply contains no actions", async () => {
+  const proof = scopedAdoptionProof();
+  proof.turnResult.quality_review = { findings: [{ summary: "节奏需要调整" }] };
+  proof.before.scope_rows.interactions[0].content.turn_result = structuredClone(proof.turnResult);
+  const nodes = b33AdoptionNodes(proof, { label: "保存原稿" });
+  const { delivery } = splitDeliveryProof(proof);
+  const fixture = b33DriverBoundary(proof, nodes);
+  const result = await fixture.run();
+  assert.equal(result.button, "保存原稿");
+  assert.equal(result.artifact_id, "as-prose");
+  assert.equal(result.send.action.source_turn_ref, delivery.turn_id);
+  assert.deepEqual(fixture.trace.clicks.map((n) => n.path), ["0/2/2"]);
+});
 
 test("B33 driver uses the actual quality original action label", async () => {
   const proof = scopedAdoptionProof();

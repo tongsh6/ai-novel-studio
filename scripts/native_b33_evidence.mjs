@@ -362,10 +362,11 @@ export function selectB33PendingArtifact(turnResult, { wire, identity, scenario,
   if (!identity || !Array.isArray(wire) || ![identity.runId, identity.turnId,
     identity.workspaceId, identity.workId, identity.sessionId, identity.since].every(nonEmpty) ||
     identity.topic !== "workspace:" + identity.workspaceId) return reject("identity_missing");
-  // 离线 verify 也使用点击前的真实 run 终态；动作增量不能替换原候选清单。
+  // 终态回复与候选交付可以来自不同回合；动作之后的结果不得反向替换原交付。
   const actionIndex = wire.findIndex((record) => record.direction === "sent" &&
     record.frame?.[2] === identity.topic && record.frame?.[3] === "author_action" &&
-    frameBody(record)?.action?.source_turn_ref === turnResult?.turn_id);
+    record.at >= identity.since &&
+    providerTurnMatchesParent(frameBody(record)?.action?.source_turn_ref, identity.turnId, identity.runId));
   const beforeAction = actionIndex < 0 ? wire : wire.slice(0, actionIndex);
   const terminal = wireTerminal(beforeAction, { ...identity, resultPosition: "last", requireWireTerminal: true });
   const sameScope = (body) => body?.workspace_id === identity.workspaceId &&
@@ -376,12 +377,19 @@ export function selectB33PendingArtifact(turnResult, { wire, identity, scenario,
     frameBody(record)?.run_id === identity.runId && frameBody(record)?.parent_turn_ref === identity.turnId);
   const state = frameBody(states.at(-1));
   if (terminal?.kind !== "completed" || state?.status !== "completed" ||
-    !isDeepStrictEqual(terminal.body, turnResult) ||
-    turnResult.status === "failed" || turnResult.author_question != null) return reject("run_not_bound");
-  if (!committedTurnResultMatchesRows(turnResult, before?.scope_rows?.interactions, identity)) {
-    return reject("committed_source_not_bound");
-  }
-  const pending = turnResult.adoption_state?.pending;
+    terminal.body?.status === "failed" || terminal.body?.author_question != null) return reject("run_not_bound");
+  const deliveries = terminal.results.map(frameBody).filter((body) =>
+    Array.isArray(body?.adoption_state?.pending) && body.adoption_state.pending.length > 0);
+  // B33 的冻结创作义务只允许一个独立交付组；不能拼接多个候选清单猜测来源。
+  if (deliveries.length !== 1) return reject("pending_refs_mismatch");
+  const delivery = deliveries[0];
+  if ((!isDeepStrictEqual(terminal.body, turnResult) && !isDeepStrictEqual(delivery, turnResult)) ||
+    delivery.status === "failed" || delivery.author_question != null ||
+    !providerTurnMatchesParent(delivery.turn_id, identity.turnId, identity.runId)) return reject("run_not_bound");
+  const rows = before?.scope_rows?.interactions;
+  if (!committedTurnResultMatchesRows(terminal.body, rows, identity) ||
+    !committedTurnResultMatchesRows(delivery, rows, identity)) return reject("committed_source_not_bound");
+  const pending = delivery.adoption_state.pending;
   const refs = state.pending_artifact_refs;
   if (!Array.isArray(pending) || !Array.isArray(refs) ||
     refs.length !== pending.length || new Set(refs).size !== refs.length ||
@@ -392,7 +400,7 @@ export function selectB33PendingArtifact(turnResult, { wire, identity, scenario,
   if (scenario?.id === "S5") {
     const artifact = pending[0];
     return pending.length === 1 && artifact?.artifact_type === "chapter_structure_change_plan"
-      ? { unique: true, artifact, pending, terminal } : reject("structure_target_not_unique");
+      ? { unique: true, artifact, pending, terminal, delivery } : reject("structure_target_not_unique");
   }
   if (scenario?.id !== "S4") return reject("scenario_not_adoptable");
   const chapters = (start?.chapters ?? []).filter((row) => row.seq === 7 && nonEmpty(row.chapter_id));
@@ -405,7 +413,7 @@ export function selectB33PendingArtifact(turnResult, { wire, identity, scenario,
     pending.some((entry) => entry !== prose[0] &&
       (!companionTypes.has(entry.artifact_type) ||
         entry.source_tool_result_ref !== prose[0].source_tool_result_ref))) return reject("prose_target_not_unique");
-  return { unique: true, artifact: prose[0], pending, chapterRef, terminal };
+  return { unique: true, artifact: prose[0], pending, chapterRef, terminal, delivery };
 }
 
 
@@ -631,7 +639,8 @@ function adoptedSummarySource({ config, wire, scenarioScopes, driverLog, snapsho
   const selection = selectB33PendingArtifact(source, {
     wire, identity, scenario: scenarios[0], start: snapshots.start, before,
   });
-  assert(selection.unique && selection.artifact?.artifact_type === "prose_fragment",
+  assert(selection.unique && selection.artifact?.artifact_type === "prose_fragment" &&
+    isDeepStrictEqual(selection.delivery, source),
     "B33 adopted summary is not the selected prose candidate");
   const checks = adoptionEvidenceChecks({
     ...selection, turnResult: source, identity, driverEntry: entries[0], wire, before, after, appRecords,
@@ -885,19 +894,19 @@ export function verify(dir, sliceIdArg) {
     } else if (scenario.expect_action === "execute") {
       const action = String(judgment?.action ?? "");
       const capability = String(judgment?.capability ?? "");
-      const pending = pendingOf(turnResult);
       scenarioChecks.judgment_execute = action === "execute";
       scenarioChecks.judgment_capability_expected = capability === scenario.expect_capability;
       const beforeAdoption = snapshots[scenario.id + "-before-adoption"];
       const selection = selectB33PendingArtifact(turnResult, {
         wire, identity, scenario, start: snapshots.start, before: beforeAdoption,
       });
+      const pending = selection.pending ?? [];
       scenarioChecks.pending_target_unique = selection.unique;
       scenarioChecks.generation_memory_reference_updates_accounted = compareAuthoringCanonSnapshots(
         snapshots[previousCheckpoint].authoring_canon, beforeAdoption.authoring_canon,
       ).checks.memory_reference_updates_accounted;
       Object.assign(scenarioChecks, adoptionEvidenceChecks({
-        ...selection, turnResult, identity, terminal, driverEntry, wire, appRecords: wireCommon.appRecords,
+        ...selection, turnResult: selection.delivery, identity, driverEntry, wire, appRecords: wireCommon.appRecords,
         before: beforeAdoption, after: snapshots[scenario.id],
       }));
       const afterSnap = snapshots[scenario.id];
