@@ -1015,7 +1015,8 @@ write_tauri_dev_config \
 
 case "$SLICE_ID" in
   b87-r01-request-cost) SEED_SCRIPT="scripts/seed_request_cost_work.exs" ;;
-  au12-correction-intent-roundtrip | q1c-adopted-content-revision | b31-author-reply-run-binding | q3d-message-delivery-recovery | au11-missing-workstate-policy | au01-ordinary-chat-two-turn-roundtrip | agent-step-regate | agentic-loop-budget-deviation-replan)
+  au12-correction-intent-roundtrip) SEED_SCRIPT="scripts/seed_ca04_carry_gaps.exs" ;;
+  q1c-adopted-content-revision | b31-author-reply-run-binding | q3d-message-delivery-recovery | au11-missing-workstate-policy | au01-ordinary-chat-two-turn-roundtrip | agent-step-regate | agentic-loop-budget-deviation-replan)
     SEED_SCRIPT=""
     ;;
   r17-auxiliary-inventory) SEED_SCRIPT="scripts/seed_au14_fact_inventory.exs" ;;

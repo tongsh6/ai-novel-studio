@@ -16,14 +16,21 @@ import { isMainComposer } from "./lib/native_ui/input_target.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import assert from "node:assert/strict";
+import { isDeepStrictEqual } from "node:util";
 import {
   all,
+  broadcastFrames,
   assertCommonEvidence,
   assertProviderAndWire,
   axText,
   evidenceBoundary,
   productionTableCounts,
   read,
+  seedFields,
+  requestIdentity,
+  requestReplies,
+  readProviderReadOnlySnapshot,
+  turnFacts,
   rewrite,
   write,
   writeNativeSummary,
@@ -65,11 +72,19 @@ export async function prepare(dir) {
   assert.equal(ready.provider, "slice_verify", "AU12 原生批次必须使用 slice_verify");
 
   const created = await createWork(dir, ready);
+  const seed = seedFields(dir);
+  const findingWork = withDb(dir, db => all(db,"SELECT id,title,planned_volumes FROM works WHERE id=?",[seed("work_id")])[0]);
+  assert(findingWork?.planned_volumes===2 && seed("session_id"),"审读作品缺少已立计划与会话");
+  const actualVolumes = withDb(dir,db=>all(db,"SELECT count(*) AS count FROM volumes WHERE work_id=?",[findingWork.id])[0].count);
+  assert.equal(actualVolumes,1,"普通审读以计划两卷/实有一卷为来源");
 
   const config = {
     slice_id: SLICE,
     provider: ready.provider,
     target: { work_id: created.workId, work_title: created.workTitle },
+    finding: {work_id:findingWork.id, work_title:findingWork.title, session_id:seed("session_id"),
+      draft:"保留这段没有发送的原文。\n第二行暂不提交。",
+      edited:"我想修订当前作品的立项设定。先保留两卷，请给我一份能承接两卷的主线目标修订草稿，等我采纳。"},
     user_text: USER_TEXT,
     expected: { field: FIELD, value: VALUE, title: TITLE, body: BODY },
     captures: ["01-workbench", "01b-goal-draft", "02-pending", "03-adopted-overview", "03b-fresh-session", "04-followup"],
@@ -81,6 +96,17 @@ export async function prepare(dir) {
 
 export function capture(dir, checkpoint) {
   const config = read(dir, "native-au12-config.json");
+  if (["finding-before","finding-restored","finding-after"].includes(checkpoint)) {
+    const {work_id,session_id} = config.finding;
+    const snapshot = withDb(dir,db=>({
+      reports: all(db,"SELECT id,work_id,adoption_status,findings FROM reconciliation_reports WHERE work_id=? ORDER BY id",[work_id]),
+      receipts: all(db,"SELECT id,work_id,session_id,source_turn_ref,action_id,action_type,idempotency_key,status,result FROM author_action_receipts WHERE work_id=? AND session_id=? AND action_type='adjudicate_finding' ORDER BY id",[work_id,session_id]),
+      work:all(db,"SELECT revision,main_goal,planned_volumes FROM works WHERE id=?",[work_id]),
+      volumes:all(db,"SELECT * FROM volumes WHERE work_id=? ORDER BY id",[work_id]),
+      drafts:all(db,"SELECT * FROM drafts WHERE work_id=? ORDER BY id",[work_id]),
+    }));
+    return write(dir,"au12-"+checkpoint+".json",{...snapshot,at:new Date().toISOString(),provider:readProviderReadOnlySnapshot(dir)});
+  }
   assert(checkpoint === "start" || checkpoint === "final" || config.captures.includes(checkpoint),
     `未知 AU12 原生 capture checkpoint: ${checkpoint}`);
   const counts = productionTableCounts(dir);
@@ -162,6 +188,205 @@ export function verifyCurrentProfileRead(records, { workId, sessionId, turnId, t
   return { runId, ...observed.at(-1) };
 }
 
+function successfulReply(wire, sent, until) {
+  const replies = requestReplies(wire, requestIdentity(sent), sent.at);
+  if (replies.length !== 1) return null;
+  const [reply] = replies;
+  const payload = frameOf(reply)[4];
+  if (until && reply.at > until) return null;
+  return payload.status === "ok" ? payload.response : null;
+}
+
+// 前一次连接的 join_ref 即使随后又出现在传输记录里，也不能证明当前会话的审读范围。
+function ownsReviewRead(wire, request, target) {
+  const preceding = wire.slice(0, wire.indexOf(request));
+  const join = preceding.findLast(row => row.direction === "sent" && frameOf(row)?.[3] === "phx_join");
+  if (!join) return false;
+  const [joinRef, joinRequest, topic, , body] = frameOf(join);
+  const identity = requestIdentity(request);
+  const scope = [target.work_id, target.session_id];
+  if (!isDeepStrictEqual([joinRef, joinRequest, topic, body.work_id, body.session_id],
+    [identity.joinRef, identity.joinRef, identity.topic, ...scope])) return false;
+  const accepted = successfulReply(preceding, join, request.at);
+  return isDeepStrictEqual([accepted?.joined, accepted?.work_id, accepted?.session_id], [true, ...scope]);
+}
+
+export function reviewView(wire, target, since, until = null) {
+  const topic = "workspace:" + target.work_id;
+  const reads = broadcastFrames(wire, {topic, at:since, event:"get_review_report", direction:"sent"});
+  const request = reads.findLast(row => !until || row.at <= until);
+  if (!request || !ownsReviewRead(wire, request, target)) return null;
+  const query = frameOf(request)[4];
+  if (!isDeepStrictEqual([query.work_id,query.session_id], [target.work_id,target.session_id])) return null;
+  const view = successfulReply(wire, request, until);
+  return Array.isArray(view?.revision_follow_ups) ? view : null;
+}
+
+export function verifyFindingGoalRequests(records, rows, owner, source) {
+  assert(records.length>0,"修订来源缺本次物理调用");
+  assert.deepEqual(records.map(r=>[r.provider_run_ref,r.provider_call_ref]).sort(),rows.map(r=>[r.id,r.provider_call_ref]).sort(),
+    "实际请求与持久物理调用不匹配");
+  for (const record of records) {
+    const facts=requestFactsFromRecord(record);
+    assert(facts.ok && facts.format===AUTHORING_REQUEST_IR,"实际请求缺少合法作者会话");
+    const run=facts.run;
+    assert.deepEqual([record.work_id,record.session_id,run.run_id,run.work_id,run.session_id,run.parent_turn_ref],
+      [owner.work_id,owner.session_id,owner.run_id,owner.work_id,owner.session_id,owner.turn_id]);
+    const author=facts.authorMessages.findLast(m=>!m.raw.session_history_run_id);
+    assert.deepEqual([author?.text,author?.sourceRefs.map(r=>r.ref)],[owner.text,[owner.turn_id]],"来源文字不得混入作者原话");
+    const scope=facts.scopeMessages.findLast(m=>!m.raw.session_history_run_id)?.scopeContent;
+    assert.deepEqual([scope?.work_id,scope?.goal?.source_input_ref,scope?.goal?.finding_source],
+      [owner.work_id,owner.turn_id,source],"当前应用 scope 没有原裁决来源");
+  }
+  return records.map(r=>r.provider_call_ref);
+}
+
+function only(rows, message) {
+  assert.equal(rows.length,1,message);
+  return rows[0];
+}
+
+function findingViews(wire,driver,config) {
+  function viewed(label,target) {
+    const step="open_ledger:"+label;
+    const from=only(driver.log.filter(e=>e.op==="step_begin" && e.label===step),"缺档案打开动作");
+    const to=only(driver.log.filter(e=>e.op==="step_end" && e.label===step),"缺档案结果");
+    const view=reviewView(wire,target,from.at,to.at);
+    assert(view,"缺同连接/会话的真实审读视图："+label);
+    return view;
+  }
+  const target=config.finding;
+  const initial=viewed("review_start",target);
+  assert.deepEqual([initial.report,initial.revision_follow_ups],[null,[]]);
+  const active=viewed("adjudicate",target);
+  const ready=active.report;
+  assert.deepEqual([ready.work_id,ready.adoption_status,active.revision_follow_ups],[target.work_id,"TENTATIVE",[]]);
+  const finding=only(ready.findings,"本案须裁决唯一的普通偏离");
+  assert.equal(finding.rule,"volume_plan_mismatch");
+  assert.deepEqual(finding.source_refs,["work:planned_volumes=2","volumes:actual=1"]);
+  const restored=viewed("restored_receipt",target);
+  assert.equal(restored.report,null,"末项裁决后仍有活动报告");
+  const source=only(restored.revision_follow_ups,"重开后缺少原裁决或出现重复");
+  assert.deepEqual(source,{receipt_id:driver.finding.receipt_id,report_id:ready.id,finding_index:0,
+    disposition:"revise_design",signal:finding.signal});
+  assert.deepEqual(viewed("reopen_receipt",target).revision_follow_ups,[source],"解除来源后原裁决不可重新准备");
+  const remote=viewed("foreign_work",{...config.target,session_id:driver.followup_session_id});
+  const fresh=viewed("foreign_session",{...target,session_id:driver.finding.fresh_session});
+  assert.notEqual(driver.finding.fresh_session,target.session_id);
+  assert.notEqual(config.target.work_id,target.work_id);
+  assert.deepEqual([remote.revision_follow_ups,fresh.revision_follow_ups],[[],[]],"裁决超出所属作品或会话");
+  return source;
+}
+
+function findingReceiptSources(wire,config,source,before,restored,after) {
+  const target=config.finding, topic="workspace:"+target.work_id;
+  const actionFrames=wire.filter(r=>r.direction==="sent" && frameOf(r)?.[2]===topic && frameOf(r)[3]==="author_action");
+  const action=only(actionFrames.filter(r=>frameOf(r)[4].action.action_type==="adjudicate_finding"),"普通修订应只裁决一次");
+  const scan=only(actionFrames.filter(r=>frameOf(r)[4].action.action_type==="start_full_review"),"须从工作台发起一次真实审读");
+  const scanAck=only(requestReplies(wire,requestIdentity(scan),scan.at),"全书审读缺所属回执");
+  const scanRun=frameOf(scanAck)[4].response.run_id;
+  assert(scanRun && wire.some(r=>r.direction==="received" && r.at>=scan.at && r.at<=before.at &&
+    frameOf(r)?.[3]==="turn_result" && frameOf(r)[4].agent_run?.run_id===scanRun &&
+    frameOf(r)[4].agent_run.profile_ref==="ledger_reconciliation_v1" && frameOf(r)[4].status==="completed"),"扫描没有同 run 的真实完成结果");
+  const command=frameOf(action)[4].action;
+  assert.deepEqual([command.payload.report_id,command.payload.finding_index,command.payload.disposition],
+    [source.report_id,0,source.disposition]);
+  const ack=only(requestReplies(wire,requestIdentity(action),action.at),"裁决缺同连接的唯一 ACK");
+  assert.equal(frameOf(ack)[4].status,"ok");
+  const response=frameOf(ack)[4].response;
+  assert.deepEqual([response.received,response.action_status,response.receipt_id,response.report_status,response.follow_up],
+    [true,"applied",source.receipt_id,"ACCEPTED",source.disposition]);
+  const broadcast=only(wire.filter(r=>r.direction==="received" && r.at>=action.at && frameOf(r)?.[2]===topic &&
+    frameOf(r)[3]==="action_result" && frameOf(r)[4].action_id===command.action_id),"裁决缺唯一广播");
+  const applied=frameOf(broadcast)[4];
+  assert.deepEqual([applied.receipt_id,applied.report_id,applied.finding_index,applied.dispositioned_by],
+    [source.receipt_id,source.report_id,0,"author"]);
+  assert.deepEqual(before.receipts,[]);
+  const entry=only(restored.receipts,"缺持久裁决回执"), content=JSON.parse(entry.result);
+  assert.deepEqual([entry.id,entry.work_id,entry.session_id,entry.action_id,entry.idempotency_key,entry.status],
+    [source.receipt_id,target.work_id,target.session_id,command.action_id,command.idempotency_key,"applied"]);
+  assert.deepEqual([content.report_id,content.finding_index,content.disposition,content.follow_up,content.dispositioned_at],
+    [source.report_id,0,source.disposition,source.disposition,applied.dispositioned_at]);
+  const report=only(before.reports,"扫描须生成独立报告"), closed=only(restored.reports,"接受后缺原报告");
+  const prior=only(JSON.parse(report.findings).items,"原报告条目不唯一"), last=only(JSON.parse(closed.findings).items,"末项消失");
+  assert.deepEqual([report.id,closed.id,report.adoption_status,closed.adoption_status,prior.signal,last.signal,last.disposition,last.dispositioned_at],
+    [source.report_id,source.report_id,"TENTATIVE","ACCEPTED",source.signal,source.signal,source.disposition,applied.dispositioned_at]);
+  assert.deepEqual(restored.provider,before.provider,"裁决、恢复、准备期间发生了模型调用");
+  assert.deepEqual(after.receipts,restored.receipts);
+  assert.deepEqual(after.reports,restored.reports);
+  for(const table of ["work","volumes","drafts"]) {
+    assert.deepEqual(restored[table],before[table],"准备阶段改写了 "+table);
+    assert.deepEqual(after[table],before[table],"未采纳的修订改写了 "+table);
+  }
+  return {scan_run:scanRun,action_id:command.action_id,adjudicated_at:applied.dispositioned_at};
+}
+
+function findingGoalOutcome(dir,evidence,config,source,driver) {
+  const target=config.finding, topic="workspace:"+target.work_id;
+  const messages=evidence.wire.filter(r=>r.direction==="sent" && frameOf(r)?.[2]===topic && frameOf(r)[3]==="user_message");
+  const sent=only(messages,"此作品只允许显式提交的一次作者消息");
+  const body=frameOf(sent)[4], turn=turnFacts(evidence.wire,sent);
+  assert.equal(frameOf(turn.ack)?.[4].status,"ok");
+  const ack=frameOf(turn.ack)[4].response;
+  assert.deepEqual([body.work_id,body.session_id,body.text,body.finding_receipt_ref,body.turn_id,body.generate_micro_plan,ack.received],
+    [target.work_id,target.session_id,target.edited,source.receipt_id,driver.finding.sent_turn,false,true]);
+  const owner={...target,text:body.text,turn_id:turn.turnId,run_id:ack.run_id};
+  assert(owner.run_id,"修订缺执行身份");
+  const stored=withDb(dir,db=>all(db,"SELECT role,content FROM interactions WHERE workspace_id=? AND session_id=? AND turn_id=? AND role IN ('user','assistant')",
+    [owner.work_id,owner.session_id,owner.turn_id]));
+  const author=JSON.parse(only(stored.filter(r=>r.role==="user"),"缺唯一作者消息").content);
+  assert.deepEqual([author.text,author.finding_receipt_ref,author.agent_run_id],[owner.text,source.receipt_id,owner.run_id]);
+  const calls=evidence.llmRecords.filter(r=>r.request_body?.run?.run_id===owner.run_id);
+  const rows=withDb(dir,db=>all(db,"SELECT id,provider_call_ref FROM provider_runs WHERE agent_run_id=?",[owner.run_id]));
+  const refs=verifyFindingGoalRequests(calls,rows,owner,source);
+  assert(calls.every(r=>Date.parse(r.ts)>=Date.parse(sent.at)),"发送前发生修订调用");
+  const result=only(turn.results.map(r=>frameOf(r)[4]).filter(b=>b.turn_id===owner.turn_id &&
+    b.adoption_state?.pending?.length),"缺来源作者的真实修订候选");
+  const saved=JSON.parse(only(stored.filter(r=>r.role==="assistant"),"缺唯一落盘交付").content).turn_result;
+  const [candidate]=result.adoption_state.pending;
+  assert.deepEqual(saved.adoption_state.pending,result.adoption_state.pending);
+  assert.deepEqual([result.agent_run.run_id,result.work_id,result.session_id,result.truthfulness.production_write_performed,
+    result.truthfulness.artifact_adopted,candidate.artifact_type,candidate.adoption_status],
+    [owner.run_id,owner.work_id,owner.session_id,false,false,"work_skeleton_suggestion","TENTATIVE"]);
+  const item=only(candidate.payload.items,"修订候选条目必须唯一");
+  const model=only(calls.filter(c=>c.provider_call_ref===item.provider_call_ref),"候选缺同源真实调用");
+  const proposal=only(model.response.body.tool_calls.filter(c=>c.name==="propose_work_profile_revision"),"模型未提出立项调整");
+  assert.equal(candidate.source_tool_result_ref,"judgment_tool:"+proposal.id);
+  assert.deepEqual([item.title,item.body,item.skeleton_field,item.skeleton_value],
+    [proposal.arguments.title,proposal.arguments.body,proposal.arguments.field,proposal.arguments.value]);
+  return {run_id:owner.run_id,turn_id:turn.turnId,provider_calls:refs,artifact_id:candidate.artifact_id,body:item.body,sent_at:sent.at};
+}
+
+function verifyFindingRevision(dir,evidence,config,driver,common) {
+  const source=findingViews(evidence.wire,driver,config);
+  const snapshots=["before","restored","after"].map(tag=>read(dir,"au12-finding-"+tag+".json"));
+  const receipt=findingReceiptSources(evidence.wire,config,source,...snapshots);
+  const outcome=findingGoalOutcome(dir,evidence,config,source,driver);
+  const captures=name=>{
+    const nodes=read(dir,name+".ax.json");
+    const capture=assertCapturedNodes(dir,name,nodes,driver,common);
+    return {at:capture.at,text:axText(dir,name),composer:nodes.find(n=>isMainComposer(n))};
+  };
+  const draft=captures("05-original-draft"), other=captures("06-other-work"), detached=captures("07-detached");
+  const prepared=captures("08-finding-goal"), edited=captures("09-edited-finding"), candidate=captures("10-review-candidate");
+  const fresh=captures("11-other-session");
+  const submit=only(driver.log.filter(e=>e.op==="step_begin" && e.label==="submit_finding_goal"),"缺显式发送");
+  const relaunch=only(driver.log.filter(e=>e.op==="step_end" && e.label==="relaunch_finding_work"),"缺真实重开");
+  assert(draft.at<other.at && other.at<relaunch.at && relaunch.at<detached.at && detached.at<prepared.at &&
+    prepared.at<edited.at && edited.at<submit.at && submit.at<=outcome.sent_at && outcome.sent_at<candidate.at && candidate.at<fresh.at);
+  assert.equal(draft.composer.value,config.finding.draft);
+  const badge="修订来源："+source.signal;
+  assert(!draft.text.includes(badge) && !draft.text.includes("解除修订来源，返回原输入方式"),"已存在草稿被套用新的修订目标");
+  assert(!other.text.includes("准备修订") && !fresh.text.includes("准备修订"),"其它作用域出现准备修订动作");
+  assert(prepared.text.includes(badge) && prepared.composer.value.includes(source.signal));
+  assert.equal(detached.composer.value,prepared.composer.value);
+  assert(!detached.text.includes(badge) && edited.text.includes(badge));
+  assert.equal(edited.composer.value,config.finding.edited);
+  assert.notEqual(prepared.composer.value,config.finding.edited);
+  assert(candidate.text.includes(outcome.body) && candidate.text.includes("采纳为全书规划"));
+  return {...source,...receipt,...outcome};
+}
+
 export function verify(dir) {
   const config = read(dir, "native-au12-config.json");
   const { ready, ui } = assertCommonEvidence(dir, {
@@ -197,7 +422,8 @@ export function verify(dir) {
   const turnResult = wire.turnResults.find((record) => {
     const body = frameOf(record)?.[4] ?? {};
     const pending = body.adoption_state?.pending ?? [];
-    return pending.some((entry) => entry.artifact_type === "work_skeleton_suggestion");
+    return body.turn_id === frameOf(userMessage)[4].turn_id &&
+      pending.some((entry) => entry.artifact_type === "work_skeleton_suggestion");
   });
   assert(turnResult, "未收到 pending work_skeleton_suggestion 的 turn_result");
   const turnBody = frameOf(turnResult)[4];
@@ -278,6 +504,10 @@ export function verify(dir) {
     "后续读档回复未实际交付或发生意外写入");
   assert(axText(dir, "04-followup").includes(consumed.reply), "真实窗口未呈现已求证的回复");
 
+  const finding=verifyFindingRevision(dir,wire,config,driver,{ready,ui});
+  for(const record of wire.llmRecords.filter(r=>r.work_id===config.target.work_id)) {
+    assert(!requestFactsFromRecord(record).scopeMessages.some(s=>s.scopeContent?.goal?.finding_source),"普通讨论携带了别的裁决");
+  }
   const baseline = config.baseline ?? {};
   const finalCounts = productionTableCounts(dir);
   const newTabes = Object.keys(baseline).filter((table) =>
@@ -285,6 +515,7 @@ export function verify(dir) {
   assert.equal(newTabes.length, 0, `生产表计数回退: ${newTabes.join(",")}`);
 
   const checks = {
+    last_finding_receipt_recovered_and_sent_explicitly: Boolean(finding.receipt_id && finding.artifact_id),
     real_tauri_window_launched: ui.driver === "ax-native-system-ui" && ready.browser_driver_started === false,
     profile_correction_sent_from_visible_action: Boolean(userMessage),
     explicit_field_proposal_pending: Boolean(pending && item),
@@ -312,6 +543,7 @@ export function verify(dir) {
       works_main_goal: work.main_goal,
       works_revision: Number(work.revision),
       current_profile_read: consumed,
+      finding_revision: finding,
       driver: ui.driver,
       surface: "tauri",
     },
