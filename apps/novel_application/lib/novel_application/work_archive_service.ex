@@ -191,7 +191,36 @@ defmodule NovelApplication.WorkArchiveService do
         }
       end)
 
-    sourced_material(work_id, selector, sources, %{})
+    coverage = %{
+      memory_selection: WorkArchiveRepo.memory_selection(facet),
+      total_matching_items: length(sources)
+    }
+
+    with {:ok, result} <- sourced_material(work_id, selector, sources, coverage) do
+      {:ok,
+       Map.update!(result, :omissions, fn omissions ->
+         omissions ++ ["本次仅供应该类型且符合筛选条件的记忆页，未供应其他档案内容、正文或历史会话原文。"]
+       end)}
+    end
+  end
+
+  defp read_selected(work_id, %{facet: "stats", offset: offset}) do
+    with {:ok, page} <- text_page(render_stats(stats(work_id)), offset) do
+      coverage = %{
+        kind: "facet",
+        facet: "stats",
+        work_id: work_id,
+        summary: page.range,
+        memory_selection: WorkArchiveRepo.memory_selection("stats")
+      }
+
+      result = material(page, ["archive:stats"], %{}, coverage, %{})
+
+      {:ok,
+       Map.update!(result, :omissions, fn omissions ->
+         omissions ++ ["本次仅供应条目计数与字数，未供应记忆内容、其他档案内容、正文或历史会话原文。"]
+       end)}
+    end
   end
 
   defp read_selected(work_id, %{facet: facet, offset: offset}) do
@@ -349,8 +378,6 @@ defmodule NovelApplication.WorkArchiveService do
 
   defp facet_summary("profile", work_id), do: render_profile(profile(work_id))
 
-  defp facet_summary("stats", work_id), do: render_stats(stats(work_id))
-
   defp facet_summary("ledgers", work_id) do
     render_ledgers(ledgers(work_id)) <>
       render_reconciliation_report(latest_reconciliation_report(work_id))
@@ -484,6 +511,6 @@ defmodule NovelApplication.WorkArchiveService do
   defp render_stats(stats) do
     "已采纳正文总字数 #{stats[:words_total] || 0}；卷数 #{stats[:volumes] || 0}；" <>
       "章节数 #{stats[:chapters] || 0}；" <>
-      "已采纳角色 #{stats[:characters] || 0}；确认记忆 #{stats[:memory_items] || 0}。"
+      "已采纳角色 #{stats[:characters] || 0}；已确认或稳定且标记可召回的记忆条目数 #{stats[:memory_items] || 0}。"
   end
 end

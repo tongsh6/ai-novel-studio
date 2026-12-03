@@ -560,7 +560,7 @@ defmodule NovelApplication.ChapterMissionBindingTest do
 
     for item <- mission.must_advance ++ mission.must_avoid do
       assert item["basis_label"] ==
-               "【仅表示本次可见读取；未声明完整覆盖】档案条目原文第 1–37 字符 / 共 37 字符"
+               "【本次仅供应条目计数与字数，未供应记忆内容、其他档案内容、正文或历史会话原文。】档案条目原文第 1–51 字符 / 共 51 字符"
     end
 
     assert judgment.mission_meta.narrative == args["author_reasoning"]
@@ -736,18 +736,23 @@ defmodule NovelApplication.ChapterMissionBindingTest do
         kind: "facet",
         facet: "stats",
         work_id: @run.work_id,
+        memory_selection: %{
+          status_in: ["CONFIRMED", "STABILIZED"],
+          recallable: true,
+          chapter_validity_filter: "not_applied"
+        },
         summary: %{
           offset: 0,
-          returned_graphemes: 37,
-          total_graphemes: 37,
+          returned_graphemes: 51,
+          total_graphemes: 51,
           offset_unit: "unicode_grapheme"
         }
       },
-      omissions: [],
+      omissions: ["本次仅供应条目计数与字数，未供应记忆内容、其他档案内容、正文或历史会话原文。"],
       next_offset: nil,
       content: %{
         tool: "archive_read",
-        summary: "已采纳正文总字数 0；卷数 0；章节数 0；已采纳角色 0；确认记忆 0。",
+        summary: "已采纳正文总字数 0；卷数 0；章节数 0；已采纳角色 0；已确认或稳定且标记可召回的记忆条目数 0。",
         facts: %{}
       }
     }

@@ -99,6 +99,87 @@ defmodule NovelApplication.WorkArchiveServiceTest do
     assert word_count > 0
   end
 
+  test "统计零匹配与规则空结果只证明实际筛选范围，不暴露未供应材料" do
+    {:ok, work} = WorkService.create(%{"title" => "统计选择边界", "premise" => "井水不可在白昼饮用"})
+    {:ok, foreign} = WorkService.create(%{"title" => "他作"})
+    %{scene: scene} = insert_structure(work.id)
+    insert_draft(work.id, scene.id, "夜里必须避开井口。", AdoptionStatus.accepted())
+
+    excluded = insert_memory(work.id, MemoryType.world_rule(), "不召回的已确认约定", [], false)
+    draft = insert_memory(work.id, MemoryType.constraint(), "尚未确认的约定", [])
+    draft |> Ecto.Changeset.change(status: MemoryStatus.draft()) |> Repo.update!()
+    insert_memory(foreign.id, MemoryType.world_rule(), "他作唯一约定", [])
+
+    assert WorkArchiveService.stats(work.id).memory_items == 0
+    assert Repo.get!(MemoryItem, excluded.id).status == MemoryStatus.confirmed()
+
+    assert {:ok, stats} = ExplorationService.run(work.id, "archive_read", "stats")
+    assert stats.refs == ["archive:stats"]
+    assert stats.summary =~ "已确认或稳定且标记可召回的记忆条目数 0"
+
+    assert stats.coverage.memory_selection == %{
+             status_in: ["CONFIRMED", "STABILIZED"],
+             recallable: true,
+             chapter_validity_filter: "not_applied"
+           }
+
+    assert stats.omissions == ["本次仅供应条目计数与字数，未供应记忆内容、其他档案内容、正文或历史会话原文。"]
+    assert stats.outcome == :observed
+    assert {:ok, empty} = ExplorationService.run(work.id, "archive_read", "rules")
+    assert empty.outcome == :empty_result
+    assert empty.refs == []
+    assert empty.versions == %{}
+    assert empty.coverage.total_matching_items == 0
+
+    assert empty.coverage.memory_selection ==
+             Map.put(stats.coverage.memory_selection, :type_in, [
+               "WORLD_RULE",
+               "CONSTRAINT",
+               "STYLE_RULE"
+             ])
+
+    assert empty.omissions == ["本次仅供应该类型且符合筛选条件的记忆页，未供应其他档案内容、正文或历史会话原文。"]
+
+    for observation <- [stats, empty] do
+      request = material_identity_request(work.id, observation.query, observation)
+      assert [leaf] = RequestIR.visible_observations(request)
+
+      assert leaf.coverage["memory_selection"] ==
+               RequestIR.json_value(observation.coverage.memory_selection)
+
+      assert leaf.omissions == observation.omissions
+
+      for target <- ~w(chat_completions responses_api anthropic_messages) do
+        assert {:ok, wire} = Projection.project(request, target)
+        bytes = Jason.encode!(wire)
+        assert bytes =~ "memory_selection"
+        assert bytes =~ "chapter_validity_filter"
+        assert bytes =~ "CONFIRMED"
+        assert bytes =~ "STABILIZED"
+        assert bytes =~ hd(observation.omissions)
+        refute bytes =~ "不召回的已确认约定"
+        refute bytes =~ "尚未确认的约定"
+        refute bytes =~ "他作唯一约定"
+        refute bytes =~ "井水不可在白昼饮用"
+        refute bytes =~ "夜里必须避开井口。"
+      end
+    end
+
+    rule =
+      insert_memory(work.id, MemoryType.style_rule(), "作者确认风格", [])
+      |> Ecto.Changeset.change(status: MemoryStatus.stabilized())
+      |> Repo.update!()
+
+    insert_memory(work.id, MemoryType.foreshadowing(), "伏笔不属于规则面", [])
+    assert WorkArchiveService.stats(work.id).memory_items == 2
+    assert {:ok, rules} = ExplorationService.run(work.id, "archive_read", "rules")
+    assert rules.outcome == :observed
+    assert rules.coverage.total_matching_items == 1
+    assert rules.coverage.memory_selection == empty.coverage.memory_selection
+    assert rules.refs == ["memory:#{rule.id}"]
+    assert rules.summary == "作者确认风格"
+  end
+
   test "profile exposes work seed fields without internal ids" do
     {:ok, work} =
       WorkService.create(%{
@@ -930,7 +1011,7 @@ defmodule NovelApplication.WorkArchiveServiceTest do
       |> AuthoringTranscript.append_assistant("", [
         RequestIR.tool_call_block(
           "judgment_decision",
-          %{action: "explore", explore_request: %{tool: "chapter_read", query: ref}},
+          %{action: "explore", explore_request: %{tool: observation.tool, query: ref}},
           "material-identity-read"
         )
       ])
@@ -1103,6 +1184,17 @@ defmodule NovelApplication.WorkArchiveServiceTest do
     for page <- pages do
       assert Enum.sort(Map.keys(page.versions)) == Enum.sort(page.refs)
       assert page.versions == Map.take(expected_versions, page.refs)
+      assert page.coverage.total_matching_items == 2
+      assert page.coverage.memory_selection.type_in == ["AUTHOR_PREFERENCE"]
+      assert Enum.map(page.coverage.sources, & &1.ref) == page.refs
+
+      for range <- page.coverage.sources do
+        assert range.offset >= 0
+        assert range.returned_graphemes > 0
+        assert range.offset + range.returned_graphemes <= range.total_graphemes
+      end
+
+      assert page.outcome == :partial
       refute "archive:preferences" in page.refs
       assert String.length(page.summary) <= 6_000
     end

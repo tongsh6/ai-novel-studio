@@ -25,6 +25,22 @@ defmodule NovelPersistence.WorkArchiveRepo do
   @confirmed_memory_statuses [MemoryStatus.confirmed(), MemoryStatus.stabilized()]
   @foreshadowing_types [MemoryType.foreshadowing(), MemoryType.plot_fact()]
   @rule_types [MemoryType.world_rule(), MemoryType.constraint(), MemoryType.style_rule()]
+  @memory_facet_types %{
+    "foreshadowing" => @foreshadowing_types,
+    "rules" => @rule_types,
+    "current_state" => [MemoryType.current_state()],
+    "relationships" => [MemoryType.relationship()],
+    "preferences" => [MemoryType.author_preference()]
+  }
+  @memory_selection %{status_in: @confirmed_memory_statuses, recallable: true}
+
+  @doc "Actual filter of the archive statistic or memory facet (without a target chapter)."
+  def memory_selection("stats"),
+    do: Map.put(@memory_selection, :chapter_validity_filter, "not_applied")
+
+  def memory_selection(facet) when is_map_key(@memory_facet_types, facet) do
+    Map.put(memory_selection("stats"), :type_in, Map.fetch!(@memory_facet_types, facet))
+  end
 
   @spec profile(String.t()) :: map()
   def profile(work_id) when is_binary(work_id) do
@@ -76,27 +92,27 @@ defmodule NovelPersistence.WorkArchiveRepo do
 
   @spec foreshadowing(String.t()) :: [map()]
   def foreshadowing(work_id) when is_binary(work_id) do
-    memory_items(work_id, @foreshadowing_types)
+    memory_items(work_id, memory_selection("foreshadowing").type_in)
   end
 
   @spec rules(String.t()) :: [map()]
   def rules(work_id) when is_binary(work_id) do
-    memory_items(work_id, @rule_types)
+    memory_items(work_id, memory_selection("rules").type_in)
   end
 
   @spec current_states(String.t()) :: [map()]
   def current_states(work_id) when is_binary(work_id) do
-    memory_items(work_id, [MemoryType.current_state()])
+    memory_items(work_id, memory_selection("current_state").type_in)
   end
 
   @spec relationships(String.t()) :: [map()]
   def relationships(work_id) when is_binary(work_id) do
-    memory_items(work_id, [MemoryType.relationship()])
+    memory_items(work_id, memory_selection("relationships").type_in)
   end
 
   @spec preferences(String.t()) :: [map()]
   def preferences(work_id) when is_binary(work_id) do
-    memory_items(work_id, [MemoryType.author_preference()])
+    memory_items(work_id, memory_selection("preferences").type_in)
   end
 
   @creative_fact_types [
@@ -167,12 +183,8 @@ defmodule NovelPersistence.WorkArchiveRepo do
   defp memory_items(work_id, types, opts \\ []) do
     with_uuid(work_id, [], fn uuid ->
       items =
-        MemoryItem
-        |> where(
-          [m],
-          m.work_id == ^uuid and m.status in ^@confirmed_memory_statuses and
-            m.recallable == true and m.type in ^types
-        )
+        confirmed_recallable_memory_query(uuid)
+        |> where([m], m.type in ^types)
         |> order_by([m], desc: m.updated_at, desc: m.inserted_at)
         |> select([m], %{
           id: m.id,
@@ -241,12 +253,16 @@ defmodule NovelPersistence.WorkArchiveRepo do
   end
 
   defp count_confirmed_memory_items(work_id) do
+    work_id |> confirmed_recallable_memory_query() |> Repo.aggregate(:count)
+  end
+
+  defp confirmed_recallable_memory_query(work_id) do
     MemoryItem
     |> where(
       [m],
-      m.work_id == ^work_id and m.status in ^@confirmed_memory_statuses and m.recallable == true
+      m.work_id == ^work_id and m.status in ^@memory_selection.status_in and
+        m.recallable == ^@memory_selection.recallable
     )
-    |> Repo.aggregate(:count)
   end
 
   defp with_uuid(work_id, fallback, fun) do

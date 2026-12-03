@@ -628,14 +628,17 @@ for (const [name, change] of [
   });
 }
 
-const STATS_TEXT = "已采纳正文总字数 0；卷数 0；章节数 0；已采纳角色 0；确认记忆 0。";
-const STATS_LABEL = "【仅表示本次可见读取；未声明完整覆盖】档案条目原文第 1–37 字符 / 共 37 字符";
+const STATS_TEXT = "已采纳正文总字数 0；卷数 0；章节数 0；已采纳角色 0；已确认或稳定且标记可召回的记忆条目数 0。";
+const STATS_OMISSION = "本次仅供应条目计数与字数，未供应记忆内容、其他档案内容、正文或历史会话原文。";
+const STATS_LABEL = "【本次仅供应条目计数与字数，未供应记忆内容、其他档案内容、正文或历史会话原文。】档案条目原文第 1–51 字符 / 共 51 字符";
 
 function archiveStatsRead() {
   return directoryRead({
-    source_refs: ["archive:stats"], versions: {}, omissions: [],
+    source_refs: ["archive:stats"], versions: {}, omissions: [STATS_OMISSION],
     coverage: { kind: "facet", facet: "stats", work_id: WORK,
-      summary: { offset: 0, returned_graphemes: 37, total_graphemes: 37,
+      memory_selection: { status_in: ["CONFIRMED", "STABILIZED"], recallable: true,
+        chapter_validity_filter: "not_applied" },
+      summary: { offset: 0, returned_graphemes: 51, total_graphemes: 51,
         offset_unit: "unicode_grapheme" } },
     content: { tool: "archive_read", summary: STATS_TEXT, facts: {} },
   });
@@ -650,7 +653,7 @@ function archiveStatsMission(leaf = archiveStatsRead(), label = STATS_LABEL) {
 
 test("R06 单来源档案：真实stats无sources或coverage.ref，两个使命项只绑定typed范围", () => {
   const value = archiveStatsMission();
-  assert.equal([...STATS_TEXT].length, 37);
+  assert.equal([...STATS_TEXT].length, 51);
   assert.ok(missionReadPasses(value), JSON.stringify(missionReadChecks(value)));
   assert.ok(value.beforeWork.mission.must_advance.every(item => !item.basis_label.includes(STATS_TEXT)));
 });
@@ -661,17 +664,18 @@ test("R06 单来源档案：保留实际分页偏移、版本及全叶遗漏", (
   leaf.versions = { "archive:stats": 4 };
   leaf.next_offset = 20;
   leaf.omissions = ["只返回本页，其余统计原文未读"];
-  leaf.coverage.summary = { offset: 4, returned_graphemes: 16, total_graphemes: 37,
+  leaf.coverage.summary = { offset: 4, returned_graphemes: 16, total_graphemes: 51,
     offset_unit: "unicode_grapheme" };
   leaf.content.summary = STATS_TEXT.slice(4, 20);
   const value = archiveStatsMission(leaf,
-    "【版本 4；只返回本页，其余统计原文未读】档案条目原文第 5–20 字符 / 共 37 字符");
+    "【版本 4；只返回本页，其余统计原文未读】档案条目原文第 5–20 字符 / 共 51 字符");
   assert.ok(missionReadPasses(value), JSON.stringify(missionReadChecks(value)));
 });
 
 test("R06 单来源档案：明确facts名称优先，既有角色详情不降为汇总正文", () => {
   const leaf = archiveStatsRead();
   leaf.source_refs = ["character:archive-person"];
+  leaf.omissions = [];
   leaf.coverage = { kind: "detail", summary: leaf.coverage.summary };
   leaf.content.facts = { character: { character_ref: "character:archive-person", name: "陆沉" } };
   const value = missionReadFixture([leaf], [{
@@ -683,20 +687,20 @@ test("R06 单来源档案：明确facts名称优先，既有角色详情不降�
 
 test("R06 单来源档案：不能把统计整段正文复制到两个使命依据", () => {
   const value = archiveStatsMission(archiveStatsRead(),
-    "【仅表示本次可见读取；未声明完整覆盖】" + STATS_TEXT);
+    "【" + STATS_OMISSION + "】" + STATS_TEXT);
   assert.equal(missionReadPasses(value), false);
 });
 
 test("R06 单来源档案：缺失或非法summary范围必须失败，不回退复制正文", () => {
-  const changes = [null, {}, { offset: -1, returned_graphemes: 10, total_graphemes: 37,
-    offset_unit: "unicode_grapheme" }, { offset: 0, returned_graphemes: 0, total_graphemes: 37,
-    offset_unit: "unicode_grapheme" }, { offset: 30, returned_graphemes: 10, total_graphemes: 37,
-    offset_unit: "unicode_grapheme" }, { offset: 0, returned_graphemes: 37, total_graphemes: 37,
+  const changes = [null, {}, { offset: -1, returned_graphemes: 10, total_graphemes: 51,
+    offset_unit: "unicode_grapheme" }, { offset: 0, returned_graphemes: 0, total_graphemes: 51,
+    offset_unit: "unicode_grapheme" }, { offset: 44, returned_graphemes: 10, total_graphemes: 51,
+    offset_unit: "unicode_grapheme" }, { offset: 0, returned_graphemes: 51, total_graphemes: 51,
     offset_unit: "bytes" }];
   for (const summary of changes) {
     const leaf = archiveStatsRead();
     leaf.coverage.summary = summary;
-    const value = archiveStatsMission(leaf, "【仅表示本次可见读取；未声明完整覆盖】" + STATS_TEXT);
+    const value = archiveStatsMission(leaf, "【" + STATS_OMISSION + "】" + STATS_TEXT);
     assert.doesNotThrow(() => missionSourceChecks(value));
     assert.equal(missionReadPasses(value), false, JSON.stringify(summary));
   }
