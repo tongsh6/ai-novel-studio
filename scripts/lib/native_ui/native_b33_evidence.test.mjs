@@ -176,6 +176,25 @@ test("B33 prepares current Splash from observed runtime before any author input"
   assert.equal(config.budget.max_author_inputs, 6);
 });
 
+test("B33 explicit unlimited local registration preserves proxy binding and rejects missing authorization", async (t) => {
+  const fixture = providerFixture(t);
+  const record = JSON.parse(fs.readFileSync(fixture.env.B33_NATIVE_PREREGISTRATION));
+  const ready = JSON.parse(fs.readFileSync(path.join(fixture.dir, "proxy-01/provider-stream-ready.json")));
+  record.budget.max_upstream_requests = null;
+  ready.max_upstream_requests = null;
+  fixture.write("proxy-01/provider-stream-ready.json", ready);
+  fixture.write("preregistration.json", record);
+  await assert.rejects(prepare(fixture.dir, { env: fixture.env }), /budget missing/);
+  record.local_evaluation = "unlimited";
+  record.upstream_endpoint = "https://remote.example/v1";
+  fixture.write("preregistration.json", record);
+  await assert.rejects(prepare(fixture.dir, { env: fixture.env }), /budget missing/);
+  record.upstream_endpoint = ready.upstream_endpoint;
+  fixture.write("preregistration.json", record);
+  await prepare(fixture.dir, { env: fixture.env });
+  assert.equal(fixture.config().preregistration.max_upstream_requests, null);
+});
+
 // An explicitly preregistered strict subset has its own evidence scope.
 // Historical subset registrations without this declaration remain full-matrix failures.
 test("B33 freezes a scoped discussion batch without granting full-matrix evidence", async (t) => {

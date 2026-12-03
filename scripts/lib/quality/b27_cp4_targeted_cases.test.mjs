@@ -193,6 +193,36 @@ test("B27 parent plan retains all five, B71 accepts exact child only and rejects
   assert.throws(() => assertB27EpisodeBinding(scenario, first.manifest_sha256, first.dir, root), /all five/);
 });
 
+test("B27 fresh local attempts preserve original claim and exact sealed child scope", (t) => {
+  const root = temporaryParent(t), original = buildTargetedBatch(root, HEAD);
+  fs.mkdirSync(original.parent.dir);
+  fs.writeFileSync(path.join(original.parent.dir, "original-preregistration.json"), original.parent.bytes);
+  fs.writeFileSync(path.join(original.parent.dir, "batch-summary.json"), "original failure retained");
+  const batch = buildTargetedBatch(root, HEAD, "u4-local-01");
+  assert.notEqual(batch.parent.dir, original.parent.dir);
+  assert.equal(batch.parent.identity.sha256, original.parent.identity.sha256);
+  assert.deepEqual(batch.episodes.map(e => e.case_id), CASES);
+  const first = batch.episodes[0], scenario = first.manifest.scenarios[0];
+  assert.throws(() => assertB27EpisodeBinding(scenario, first.manifest_sha256, first.dir, root));
+  fs.mkdirSync(batch.parent.dir);
+  fs.writeFileSync(path.join(batch.parent.dir, "original-preregistration.json"), batch.parent.bytes);
+  fs.writeFileSync(path.join(batch.parent.dir, "batch-plan.json"), json({
+    parent: batch.parent.identity, source_head: HEAD, episodes: batch.episodes.map(e =>
+      ({ case_id: e.case_id, dir: e.dir, manifest_sha256: e.manifest_sha256 })),
+  }));
+  const file = path.join(batch.parent.dir, "preregistration-M01r2.json");
+  fs.writeFileSync(file, first.bytes);
+  assert.equal(validatePreregistrationFile(file, { dir: first.dir, provider: "splash",
+    b71Live: true, behaviorCaseId: first.case_id, projectRoot: root }).message, scenario.message);
+  assert.throws(() => assertB27EpisodeBinding(scenario, first.manifest_sha256, original.episodes[0].dir, root));
+  assert.throws(() => assertB27EpisodeBinding(scenario, "0".repeat(64), first.dir, root));
+  assert.throws(() => buildTargetedBatch(root, HEAD, "u4-local-01"), /already claimed/);
+  assert.throws(() => buildTargetedBatch(root, HEAD, "../escape"), /identity invalid/);
+  assert.equal(fs.readFileSync(path.join(original.parent.dir, "batch-summary.json"), "utf8"),
+    "original failure retained");
+  assert.notEqual(buildTargetedBatch(root, HEAD, "u4-local-02").parent.dir, batch.parent.dir);
+});
+
 test("original parent provider, case set and one batch budget cannot drift", (t) => {
   const root = temporaryParent(t), file = path.join(root, B27_PARENT_REGISTRATION);
   const original = JSON.parse(fs.readFileSync(file));

@@ -93,9 +93,20 @@ export function readB27ParentRegistration(root = DEFAULT_PROJECT_ROOT) {
   return { value, bytes, dir, identity: { id: value.id, source: B27_PARENT_REGISTRATION, sha256: sha(bytes) } };
 }
 
+// Explicitly authorized local re-evaluation uses a fresh, immutable claim for every
+// execution. The original registration and all historical results remain the parent.
+export function b27BatchRegistration(root = DEFAULT_PROJECT_ROOT, localAttempt = null) {
+  const parent = readB27ParentRegistration(root);
+  if (localAttempt === null) return parent;
+  assert(typeof localAttempt === "string" && /^[a-z0-9][a-z0-9-]{0,79}$/u.test(localAttempt),
+    "B27 local attempt identity invalid");
+  const dir = path.join(path.dirname(parent.dir), "local-evaluation-" + localAttempt);
+  return { ...parent, dir, localAttempt, identity: { ...parent.identity, local_attempt: localAttempt } };
+}
+
 export function assertB27EpisodeBinding(scenario, manifestSha, dir, root = DEFAULT_PROJECT_ROOT) {
   assert(isB27TargetedCase(scenario?.case_id), "B27 targeted case unknown");
-  const parent = readB27ParentRegistration(root);
+  const parent = b27BatchRegistration(root, scenario.targeted_parent?.local_attempt ?? null);
   assert.deepEqual(scenario.targeted_parent, parent.identity, "B27 child missing original registration binding");
   assert.equal(path.resolve(dir), path.join(parent.dir, scenario.case_id), "B27 child evidence path");
   const plan = JSON.parse(fs.readFileSync(path.join(parent.dir, "batch-plan.json"), "utf8"));

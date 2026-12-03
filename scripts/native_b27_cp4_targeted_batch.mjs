@@ -7,7 +7,7 @@ import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
-import { B27_TARGET_CASES, B27_SEED_SCRIPT, readB27ParentRegistration, selectB27TargetedCase } from "./lib/quality/b27_cp4_targeted_cases.mjs";
+import { B27_TARGET_CASES, B27_SEED_SCRIPT, b27BatchRegistration, selectB27TargetedCase } from "./lib/quality/b27_cp4_targeted_cases.mjs";
 import { authorVisibleScenarioSpec } from "./lib/native_ui/authoring_capture_evidence.mjs";
 import { ROOT, shaFile } from "./lib/native_ui/scenario_evidence.mjs";
 import { getRuntimeProfile, expectedRuntimeFacts } from "./lib/native_ui/request_cost_runtime_recipe.mjs";
@@ -17,10 +17,10 @@ const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const writeNew = (file, value) => fs.writeFileSync(file, jsonBytes(value), { flag: "wx" });
 const git = (...args) => execFileSync("git", args, { cwd: ROOT, encoding: "utf8" }).trim();
 
-export function buildTargetedBatch(root = ROOT, head) {
+export function buildTargetedBatch(root = ROOT, head, localAttempt = null) {
   assert(/^[a-f0-9]{40}$/u.test(head), "B27 exact source HEAD required");
-  const parent = readB27ParentRegistration(root);
-  assert(!fs.existsSync(parent.dir), "B27 original batch already claimed; no rerun");
+  const parent = b27BatchRegistration(root, localAttempt);
+  assert(!fs.existsSync(parent.dir), "B27 batch already claimed; use a fresh local attempt");
   const episodes = Object.keys(B27_TARGET_CASES).map((caseId) => {
     const spec = authorVisibleScenarioSpec(caseId);
     const step = selectB27TargetedCase(caseId, root);
@@ -28,7 +28,7 @@ export function buildTargetedBatch(root = ROOT, head) {
     const pressure = expectedRuntimeFacts(profile.id).context_pressure;
     const dir = path.join(parent.dir, caseId);
     const manifest = {
-      id: `${parent.identity.id}-${caseId}`,
+      id: `${parent.identity.id}-${parent.localAttempt ? parent.localAttempt + "-" : ""}${caseId}`,
       model: Object.fromEntries(["provider", "model", "thinking", "reasoning_effort", "max_tokens", "timeout_ms", "context_window"]
         .map((key) => [key, profile[key]])),
       runtime: { profile: profile.id,
@@ -71,7 +71,8 @@ async function runBatch(batch) {
   });
   writeNew(path.join(batch.parent.dir, "batch-plan.json"), {
     parent: batch.parent.identity, source_head: batch.head, episodes,
-    budget: { batches: 1, same_cause_retries: 0 }, semantic_status: "pending_independent_review",
+    budget: { batches: 1, same_cause_retries: 0, ...(batch.parent.localAttempt ? { local_evaluation: "unlimited" } : {}) },
+    semantic_status: "pending_independent_review",
   });
   const results = [];
   let stop = null;
@@ -89,7 +90,7 @@ async function runBatch(batch) {
     try {
       result = spawnSync(process.execPath, ["scripts/lib/test_env.mjs", "run",
         "--timeout-ms", String(episode.manifest.budget.scenario_seconds * 1000), "--archive", archive, "--",
-        "bash", "scripts/native_b71_batch.sh", `b27-cp4-20261113-${episode.case_id.toLowerCase()}`],
+        "bash", "scripts/native_b71_batch.sh", `b27-cp4-${batch.parent.localAttempt ?? "20261113"}-${episode.case_id.toLowerCase()}`],
         { cwd: ROOT, stdio: ["ignore", fd, fd], env: { ...process.env,
           B71_SLICE: "b71-first-consumer", B71_PROVIDER: "splash", B71_BEHAVIOR_CASE: episode.case_id,
           B71_LIVE_PREREGISTRATION: registered.file, B71_BEHAVIOR_ARTIFACT_DIR: episode.dir,
@@ -118,14 +119,16 @@ async function runBatch(batch) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const mode = process.argv[2];
-  assert(["--plan", "--run"].includes(mode) && process.argv.length === 3,
-    "usage: node scripts/native_b27_cp4_targeted_batch.mjs --plan|--run");
-  const batch = buildTargetedBatch(ROOT, git("rev-parse", "HEAD"));
+  assert(["--plan", "--run"].includes(mode) &&
+    (process.argv.length === 3 || (process.argv.length === 5 && process.argv[3] === "--local-attempt")),
+    "usage: node scripts/native_b27_cp4_targeted_batch.mjs --plan|--run [--local-attempt ID]");
+  const batch = buildTargetedBatch(ROOT, git("rev-parse", "HEAD"), process.argv[4] ?? null);
   if (mode === "--plan") {
     console.log(jsonBytes({ parent: batch.parent.identity, source_head: batch.head, source_clean: git("status", "--porcelain") === "",
       evidence_dir: batch.parent.dir, episodes: batch.episodes.map(({ case_id, dir, manifest_sha256, manifest }) =>
         ({ case_id, dir, manifest_sha256, input: manifest.scenarios[0].message })),
-      budget: { batches: 1, same_cause_retries: 0 }, status: "plan_only_not_consumed" }));
+      budget: { batches: 1, same_cause_retries: 0, ...(batch.parent.localAttempt ? { local_evaluation: "unlimited" } : {}) },
+      status: "plan_only_not_consumed" }));
   } else {
     const result = await runBatch(batch);
     console.log(jsonBytes(result));

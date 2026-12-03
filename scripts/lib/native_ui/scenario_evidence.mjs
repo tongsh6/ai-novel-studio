@@ -66,7 +66,12 @@ export function checkedScenarioPreregistration(file, dir, { provider, model, end
   for (const [key, value] of Object.entries(budget)) assert.equal(record.budget?.[key], value, "frozen budget mismatch");
   assert.equal(record.budget?.max_manual_retries, 0, "manual retries are not authorized");
   const limit = record.budget?.max_upstream_requests;
-  assert(Number.isSafeInteger(limit) && limit > 0, "frozen positive HTTP budget missing");
+  // A null cap is an explicit preregistered local evaluation decision, never a missing cap.
+  const unlimitedLocal = limit === null && record.local_evaluation === "unlimited" &&
+    provider === "splash" && typeof model === "string" && model.startsWith("local/") &&
+    ["127.0.0.1", "localhost", "[::1]"].includes(new URL(record.upstream_endpoint).hostname);
+  assert(unlimitedLocal || (Number.isSafeInteger(limit) && limit > 0),
+    "frozen positive HTTP budget missing or local unlimited evaluation not authorized");
   assert(typeof record.proxy_dir === "string" && record.proxy_dir.trim() !== "", "preregistration proxy_dir missing");
   const proxyDir = regularEvidencePath(path.resolve(ROOT, record.proxy_dir), "directory");
   const readyFile = regularEvidencePath(path.join(proxyDir, "provider-stream-ready.json"), "file");
