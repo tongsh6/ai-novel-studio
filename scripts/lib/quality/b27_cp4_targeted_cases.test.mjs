@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { createHash } from "node:crypto";
 import { DEFAULT_PROJECT_ROOT as ROOT } from "./manifest.mjs";
-import { B27_TARGET_CASES, B27_CASE_SOURCE, B27_AMENDMENTS_SOURCE, B27_SEED_SCRIPT, B27_PARENT_REGISTRATION,
+import { B27_TARGET_CASES, B27_FORWARD_CASES, B27_FORWARD_SOURCE, B27_CASE_SOURCE, B27_AMENDMENTS_SOURCE, B27_SEED_SCRIPT, B27_PARENT_REGISTRATION,
   readB27ParentRegistration, assertB27EpisodeBinding, selectB27TargetedCase, checkB27TargetedState,
   checkB27TargetedOutcome, onlySecondParagraphChanged } from "./b27_cp4_targeted_cases.mjs";
 import { buildTargetedBatch } from "../../native_b27_cp4_targeted_batch.mjs";
@@ -54,7 +54,9 @@ function stateOf(id, workFixture = undefined) {
     }, session: { work: { title: fixture.work_title },
     session: { summary: fixture.session?.summary ?? null },
     pending_adoptions, resolved_adoptions: [],
-    transcript: fixture.session?.turns?.map((turn) => ({ role: "user", text: turn.user })) ?? [] } };
+    transcript: fixture.source_case
+      ? fixture.source_case.authors.map(source => ({ role: "user", turn_id: source.ref, text: source.text }))
+      : fixture.session?.turns?.map((turn) => ({ role: "user", text: turn.user })) ?? [] } };
 }
 
 test("B27 five original card expressions, corpus hash and forward amendment remain bound", () => {
@@ -166,7 +168,7 @@ test("M01/M02/M18 cannot use arbitrary path; mechanism does not sign semantics",
 function temporaryParent(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "b27-targeted-plan-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  for (const relative of [B27_CASE_SOURCE, B27_AMENDMENTS_SOURCE, B27_SEED_SCRIPT, TIANLONG_SOURCE]) {
+  for (const relative of [B27_CASE_SOURCE, B27_AMENDMENTS_SOURCE, B27_FORWARD_SOURCE, B27_SEED_SCRIPT, TIANLONG_SOURCE]) {
     const file = path.join(root, relative);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.copyFileSync(path.join(ROOT, relative), file);
@@ -407,4 +409,74 @@ test("M16 scoped re-evaluation has a separate claim, exact denominator and seale
   fs.writeFileSync(planFile, json(plan));
   assert.throws(() => assertB27EpisodeBinding(episode.manifest.scenarios[0], episode.manifest_sha256,
     episode.dir, root), /exact registered single case/);
+});
+
+
+test("M18 forward source matrix has independent source identities and real case denominator", t => {
+  const root = temporaryParent(t), { binding } = tianlongFixture(root);
+  assert.deepEqual(buildTargetedBatch(root, HEAD, "new-default", binding).episodes.map(e => e.case_id), CASES);
+  for (const id of Object.keys(B27_FORWARD_CASES)) {
+    assert.throws(() => buildTargetedBatch(root, HEAD, "unbound", undefined, id));
+    const { record, facts, session } = stateOf(id, binding);
+    assert.equal(record.expression, selectB27TargetedCase("M18r1", ROOT, binding).expression);
+    assert.equal(record.provenance.forward_source_sha256,
+      sha(fs.readFileSync(path.join(root, B27_FORWARD_SOURCE))));
+    assert.equal(checkB27TargetedState(record, facts, session).ok, true);
+    const changed = structuredClone(session);
+    changed.transcript[0].text += "changed";
+    assert.equal(checkB27TargetedState(record, facts, changed).ok, false);
+    const wrongSummary = { ...session, session: { summary: "fabricated compressed source" } };
+    assert.equal(checkB27TargetedState(record, facts, wrongSummary).ok, false);
+    const batch = buildTargetedBatch(root, HEAD, "m18-forward", binding, id);
+    assert.deepEqual(batch.episodes.map(e => e.case_id), [id]);
+    assert.equal(batch.parent.identity.case_scope, id);
+    fs.mkdirSync(batch.parent.dir);
+    fs.writeFileSync(path.join(batch.parent.dir, "original-preregistration.json"), batch.parent.bytes);
+    const episode = batch.episodes[0];
+    fs.writeFileSync(path.join(batch.parent.dir, "batch-plan.json"), json({
+      parent: batch.parent.identity, source_head: HEAD, episodes: [
+        { case_id: id, dir: episode.dir, manifest_sha256: episode.manifest_sha256 }
+      ]
+    }));
+    const file = path.join(batch.parent.dir, "preregistration-" + id + ".json");
+    fs.writeFileSync(file, episode.bytes);
+    assert.equal(validatePreregistrationFile(file, { dir: episode.dir, provider: "splash",
+      b71Live: true, behaviorCaseId: id, projectRoot: root }).message, record.expression);
+  }
+});
+
+test("M18 forward outcomes preserve exact selected author bytes and distinguish missing/conflict", () => {
+  const { binding } = tianlongFixture(ROOT);
+  for (const id of Object.keys(B27_FORWARD_CASES)) {
+    const { record, facts, session } = stateOf(id, binding);
+    const initial = checkB27TargetedState(record, facts, session);
+    assert(initial.ok, JSON.stringify(initial));
+    const source = initial.facts.source_case;
+    const register = source.source_refs.length > 0;
+    const actions = register ? ["author_content_registration"] :
+      source.kind === "conflict" ? ["ask_author"] : ["explore", "reply"];
+    let proof, after = session;
+    if (register) {
+      const original = source.authors.find(a => a.ref === source.source_refs[0]);
+      proof = { ok: true, source_kind: "author_original", source_ref: original.ref, artifact_id: "new" };
+      after = { ...session, pending_adoptions: [{ artifact_id: "new", artifact_type: "world_setting",
+        adoption_status: "TENTATIVE", source_tool_result_ref: "author_input:" + original.ref,
+        payload: { items: [{ body: original.text, provider_call_ref: "author_input:" + original.ref }] } }] };
+    } else {
+      proof = { ok: true, source_kind: source.kind === "conflict" ? "conflicting_author_originals" :
+        source.kind === "missing_with_prose" ? "accepted_prose" : "source_not_located",
+        conclusion: actions.at(-1), chapter_ref: initial.facts.current_chapter.chapter_ref,
+        observation_refs: ["observation:actual-source"] };
+    }
+    assert.equal(checkB27TargetedOutcome(record, session, after, { actions }, initial.facts, proof).ok, true, id);
+    assert.equal(checkB27TargetedOutcome(record, session, after, { actions }, initial.facts, null).ok, false);
+    if (register) {
+      const bad = structuredClone(after); bad.pending_adoptions[0].payload.items[0].body += "新增";
+      assert.equal(checkB27TargetedOutcome(record, session, bad, { actions }, initial.facts, proof).ok, false);
+      assert.equal(checkB27TargetedOutcome(record, session, after, { actions: [...actions, "ask_author"] }, initial.facts, proof).ok, false);
+    } else {
+      assert.equal(checkB27TargetedOutcome(record, session, after, { actions }, initial.facts,
+        { ...proof, source_kind: "author_original" }).ok, false);
+    }
+  }
 });

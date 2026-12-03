@@ -26,6 +26,7 @@ import {
 } from "./authoring_revision_evidence.mjs";
 
 import { historicalSourceReadEvidence } from "./authoring_behavior_evidence.mjs";
+import { currentProseExcerptEvidence, requestFactsFromRecord } from "./authoring_request_facts.mjs";
 import { irBodyFromWire, scopeWireMessage, toolResultContent } from "./fixtures/authoring_request_ir.mjs";
 import {
   transcripts as revisionFixtureTranscripts,
@@ -1967,4 +1968,67 @@ test("M18 rejects preview-only, stale, unrelated, late, hidden or unbound source
   const question = historicalReadFixture({ clarify: true });
   question.turns[0].available_actions = [];
   assert.equal(historicalSourceReadEvidence(question).ok, false);
+});
+
+
+function localSourceFixture() {
+  const input = historicalReadFixture();
+  const body = input.baseline.prose;
+  const bytes = Buffer.from(body, "utf8");
+  const text = "韩岳勋推开窗。";
+  const start = bytes.indexOf(Buffer.from(text));
+  assert(start >= 0);
+  const end = start + Buffer.byteLength(text);
+  const ref = "observation:current-chapter";
+  const source = { chapter_ref: input.baseline.chapter_ref, source_kind: "accepted_prose",
+    source_hash: createHash("sha256").update(body).digest("hex"),
+    prose_total_chars: [...body].length,
+    literal_match_count: 1, literal_matches_truncated: false,
+    literal_match_ranges: [{ start, end }],
+    excerpts: [{ byte_range: { start, end }, text }] };
+  const finalRecord = input.records.at(-1);
+  for (const message of finalRecord.request_body.messages) {
+    for (const block of message.blocks ?? []) {
+      if (block.type === "observation") {
+        block.content.tool = "prose_search";
+        block.content.query = text;
+        block.content.summary = "局部原文";
+        block.coverage = { kind: "search", work_id: input.history.transcript.run.work_id,
+          exhaustive: false, count_unit: "chapter", returned_items: 1, more_chapters: false, items: [source] };
+        block.versions = { [source.chapter_ref]: "index-version" };
+      }
+    }
+  }
+  const scope = finalRecord.request_body.messages.findLast(m => m.role === "scope_update");
+  scope.blocks[0].content.coverage = { [ref]: { status: "partial" } };
+  return { input, record: finalRecord, source, text, start, end, ref };
+}
+
+test("M18 forward local evidence supports exact source bytes without reading the entire chapter", () => {
+  const f = localSourceFixture();
+  const proof = currentProseExcerptEvidence(requestFactsFromRecord(f.record),
+    f.input.baseline, f.input.history.transcript.run.work_id, f.text);
+  assert.deepEqual(proof, [{ observation_ref: f.ref, byte_range: { start: f.start, end: f.end } }]);
+});
+
+test("M18 forward local evidence rejects preview-only, false positions, incorrect bytes, stale or foreign source", () => {
+  const mutations = [
+    f => { delete f.source.excerpts; },
+    f => { f.source.excerpts[0].text = "伪造" + f.text; },
+    f => { f.source.excerpts[0].byte_range.start -= 1; },
+    f => { f.source.excerpts[0].byte_range.end -= 1; },
+    f => { f.source.source_kind = "author_original"; },
+    f => { f.source.source_hash = "0".repeat(64); },
+    f => { f.source.chapter_ref = "chapter:other"; },
+    f => { f.input.baseline.prose += "另一版本"; },
+    f => { f.record.request_body.messages.findLast(m => m.role === "scope_update").blocks[0].content.coverage[f.ref].status = "stale"; },
+    f => { delete f.record.request_body.messages.findLast(m => m.role === "scope_update").blocks[0].content.coverage; },
+    f => { f.source.literal_match_ranges = []; },
+    f => { f.source.excerpts[0].byte_range = { start: 0, end: 1 }; },
+  ];
+  for (const [i, mutate] of mutations.entries()) {
+    const f = localSourceFixture(); mutate(f);
+    assert.deepEqual(currentProseExcerptEvidence(requestFactsFromRecord(f.record), f.input.baseline,
+      f.input.history.transcript.run.work_id, f.text), [], "mutation " + i);
+  }
 });

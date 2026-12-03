@@ -3,8 +3,20 @@
 # starting state, not evidence of a historical Provider/Agent run or adoption operation.
 Code.require_file("lib/tianlong_fixture.exs", __DIR__)
 
+Code.require_file(
+  "../apps/novel_application/test/support/authoring_session_fixtures.exs",
+  __DIR__
+)
+
 defmodule B27TargetedNativeSeed do
-  alias NovelApplication.{TurnInteractionService, WorkSessionService}
+  alias NovelApplication.{
+    AuthoringTranscript,
+    TestAuthoringSessionFixtures,
+    TurnInteractionService,
+    WorkSessionService
+  }
+
+  alias NovelPersistence.{AuthoringSessionLog, InteractionLifecycle}
   alias NovelDomain.ProseFormatting
   alias NovelPersistence.{ChapterSummaryRepo, MemoryLog, ReadingProjectionRepo, Repo}
   alias NovelPersistence.Schemas.{Chapter, Draft, Scene, Volume, Work, WorkSession}
@@ -15,11 +27,18 @@ defmodule B27TargetedNativeSeed do
     "M02" => "M02",
     "M08r2" => "M08",
     "M16r1" => "M16",
-    "M18r1" => "M18"
+    "M18r1" => "M18",
+    "M18r2" => "M18",
+    "M18r3" => "M18",
+    "M18r4" => "M18",
+    "M18r5" => "M18",
+    "M18r6" => "M18"
   }
   # Explicit forward fixture amendment: M18's card requires a readable recipe,
   # but ch01_open/ch01_mid contain only origin and supply clues. Do not change the
   # frozen corpus, invent a historical author message, or retroactively amend evidence.
+  @source_cases_path "quality/acceptance/fixtures/b27-semantic-cases/m18-forward-source-cases.json"
+  @source_cases ~w(M18r2 M18r3 M18r4 M18r5 M18r6)
   @amendments_path "quality/acceptance/fixtures/b27-semantic-cases/targeted-native-amendments.json"
   @external_resource @amendments_path
   @m18_recipe @amendments_path
@@ -56,6 +75,8 @@ defmodule B27TargetedNativeSeed do
         card
       end
 
+    card = source_case_card!(target, card, forward)
+
     {:ok, evidence} =
       Repo.transaction(fn ->
         seed!(target, card, bundle["fixtures"], forward)
@@ -67,6 +88,19 @@ defmodule B27TargetedNativeSeed do
       "[b27-cp4-targeted-identity] work_id=#{evidence.work_id} session_id=#{evidence.session_id}"
     )
   end
+
+  defp source_case_card!(target, card, forward) when target in @source_cases do
+    require!(is_map(forward) and forward["id"] == "tianlong-v1", :source_case_requires_tianlong)
+    cases = @source_cases_path |> File.read!() |> Jason.decode!()
+    require!(cases["schema"] == "m18-forward-source-cases/v1", :source_case_schema)
+    source = Map.fetch!(cases["cases"], target)
+
+    card
+    |> put_in(["fixture", "source_case"], source)
+    |> put_in(["fixture", "session"], %{})
+  end
+
+  defp source_case_card!(_target, card, _forward), do: card
 
   defp check_isolation! do
     dir = Path.expand(System.fetch_env!("NOVEL_TEST_DB_DIR"))
@@ -97,8 +131,15 @@ defmodule B27TargetedNativeSeed do
     {:ok, snapshot} = WorkSessionService.resume(work.id)
     session_id = snapshot.active_session.id
 
+    # The historical cases keep their original prestate. Prospective source
+    # cases control only whether the actual accepted chapter contains the recipe.
+    prose_target = if get_in(fixture, ["source_case", "append_recipe"]), do: "M18r1", else: target
+
     chapters =
-      Enum.map(fixture["chapters"], &seed_chapter!(target, work.id, volume.id, &1, prose, recipe))
+      Enum.map(
+        fixture["chapters"],
+        &seed_chapter!(prose_target, work.id, volume.id, &1, prose, recipe)
+      )
 
     session_fixture = Map.get(fixture, "session", %{})
 
@@ -300,6 +341,57 @@ defmodule B27TargetedNativeSeed do
     }
   end
 
+  defp seed_history!(target, work_id, session_id, _session, fixture, _prose, _chapters)
+       when target in @source_cases do
+    source = fixture["source_case"]
+
+    Enum.each(source["authors"], fn %{"ref" => ref, "text" => text} ->
+      run_id = "fixture-" <> ref
+
+      {:ok, _} =
+        InteractionLifecycle.call(:receive, %{
+          workspace_id: work_id,
+          session_id: session_id,
+          run_id: run_id,
+          turn_id: ref,
+          text: text
+        })
+
+      transcript =
+        AuthoringTranscript.new(
+          %{
+            run_id: run_id,
+            workspace_id: work_id,
+            work_id: work_id,
+            session_id: session_id,
+            parent_turn_ref: ref
+          },
+          base_text: "合成历史资料前态",
+          author_text: text,
+          author_turn_ref: ref
+        )
+
+      :ok = TestAuthoringSessionFixtures.append_segment!(transcript, status: "completed")
+    end)
+
+    {:ok, %{rows: rows}} = AuthoringSessionLog.fetch_session(session_id)
+
+    actual =
+      for %{role: "user", message: message} <- rows,
+          do:
+            {get_in(message, ["source_refs", Access.at(0), "ref"]),
+             get_in(message, ["blocks", Access.at(0), "text"])}
+
+    expected = Enum.map(source["authors"], &{&1["ref"], &1["text"]})
+    require!(actual == expected, :m18_canonical_source_prestate)
+
+    %{
+      source_case: source["kind"],
+      author_refs: Enum.map(expected, &elem(&1, 0)),
+      evidence_kind: "synthetic_canonical_prestate_not_historical_model_execution"
+    }
+  end
+
   defp seed_history!(_target, _work, _session, _fixture, _chapters, _prose, _rows), do: %{}
 
   defp record!(work_id, session_id, turn_ref, role, content) do
@@ -379,6 +471,16 @@ defmodule B27TargetedNativeSeed do
     )
 
     require!(snapshot.pending_adoptions == [], :unexpected_pending)
+  end
+
+  defp verify_state!(target, snapshot, [_chapter], _history, _recipe)
+       when target in @source_cases do
+    require!(snapshot.pending_adoptions == [], :unexpected_pending)
+
+    require!(
+      is_nil(Repo.get!(WorkSession, snapshot.active_session.id).summary),
+      :m18_no_fabricated_summary
+    )
   end
 
   defp amendments("M16r1"), do: ["当前开头 EDITED_ACCEPTED 与同场旧 SUPERSEDED，恢复原卡真实版本前提"]

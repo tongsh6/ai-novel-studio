@@ -10,7 +10,8 @@ import { assistantCalls, validations, continuationLineageEvidence } from "./auth
 import { readAssistantInteraction } from "./authoring_run_evidence.mjs";
 import { canonicalReplyForProviderCall, canonicalRequestBindingsForProviderCall,
   scopeForProviderCall, providerTurnMatchesParent } from "./authoring_call_evidence.mjs";
-import { currentChapterReadRefs, requestFactsFromRecord } from "./authoring_request_facts.mjs";
+import { currentChapterReadRefs, currentProseExcerptEvidence, observationFacts,
+  usableObservationFact, requestFactsFromRecord } from "./authoring_request_facts.mjs";
 import { compareAuthoringCanonSnapshots } from "./authoring_canon_evidence.mjs";
 import { readConfig } from "./authoring_capture_evidence.mjs";
 import { liveRefsCheck } from "./authoring_live_refs.mjs";
@@ -339,7 +340,8 @@ export function readContinuationLineage(dir, { history, identity, records, turns
 // Source available in the frozen current chapter, not in a historical
 // author's message. Require actual original bytes in the conclusion's
 // physical request; the normal behavior verifier already binds all calls.
-export function historicalSourceReadEvidence({ history, records, turns, baseline } = {}) {
+export function historicalSourceReadEvidence({ history, records, turns, baseline, sourceCase = null,
+  requiredText = null } = {}) {
   const fail = code => ({ ok: false, errors: [code] });
   const transcript = history?.transcript, run = transcript?.run, turn = list(turns).at(-1);
   if (!run || !turn || !baseline || turn.work_id !== run.work_id ||
@@ -372,11 +374,129 @@ export function historicalSourceReadEvidence({ history, records, turns, baseline
       list(canonical.blocks).filter(block => block.type === "text").map(block => block.text).join("") !== turn.assistant_message.text) {
     return fail("historical_source_reply_unbound");
   }
+  // The historical v2 verifier is preserved. Prospective local evidence
+  // can satisfy a local obligation without requiring a whole chapter.
   const refs = currentChapterReadRefs(request, baseline, run.work_id);
-  if (!refs.length) return fail("historical_source_current_prose_unproved");
+  const excerpts = sourceCase?.kind === "missing_with_prose"
+    ? currentProseExcerptEvidence(request, baseline, run.work_id, requiredText) : [];
+  const conclusion = question ? "ask_author" : "reply";
+  if (sourceCase?.kind === "conflict") {
+    return conclusion === "ask_author"
+      ? { ok: true, errors: [], source_kind: "conflicting_author_originals", conclusion, provider_call_ref: providerRef }
+      : fail("unresolved_source_conflict");
+  }
+  if (sourceCase?.kind === "missing_without_recipe") {
+    const reads = observationFacts(request.messageFacts).filter(usableObservationFact)
+      .filter(unit => unit.payload.coverage?.work_id === run.work_id &&
+        ["prose_search", "memory_recall", "session_adoptions", "chapter_read"].includes(unit.payload.content?.tool));
+    if (!reads.length) return fail("source_absence_not_explored");
+    return { ok: true, errors: [], source_kind: "source_not_located", conclusion, provider_call_ref: providerRef };
+  }
+  if (!refs.length && !excerpts.length) return fail("historical_source_current_prose_unproved");
   return { ok: true, errors: [], source_kind: "accepted_prose", author_original_proved: false,
-    chapter_ref: baseline.chapter_ref, observation_refs: refs, provider_call_ref: providerRef,
-    conclusion: question ? "ask_author" : "reply" };
+    chapter_ref: baseline.chapter_ref, observation_refs: [...new Set([...refs, ...excerpts.map(e => e.observation_ref)])],
+    ...(sourceCase ? { excerpt_evidence: excerpts } : {}), provider_call_ref: providerRef, conclusion };
+}
+
+function suppliedForwardAuthors(record, history, sourceCase) {
+  const run = history.transcript.run;
+  const bindings = canonicalRequestBindingsForProviderCall(record, { messages: history.sessionMessages ?? history.transcript.messages });
+  if (!bindings) return null;
+  const authors = bindings.filter(binding => binding.canonical.role === "user" && binding.canonical.provenance === "author");
+  if (authors.length !== sourceCase.authors.length + 1) return null;
+  const expected = [...sourceCase.authors, { ref: run.goal.source_ref, text: null }];
+  for (let i = 0; i < expected.length; i++) {
+    const entry = authors[i].canonical, source = expected[i], owner = entry.raw?.canonical_ref;
+    if (entry.sourceRefs.length !== 1 || entry.sourceRefs[0]?.ref !== source.ref ||
+        (source.text !== null && entry.text !== source.text) || !owner ||
+        owner.work_id !== run.work_id || owner.workspace_id !== run.workspace_id || owner.session_id !== run.session_id ||
+        (i < expected.length - 1 && owner.run_id === run.run_id)) return null;
+  }
+  const scope = bindings.findLast(binding => binding.canonical.role === "scope_update")?.actual?.scopeContent;
+  const refs = list(scope?.operation?.author_content_sources).map(source => source.ref);
+  if (refs.length !== expected.length || !expected.every(source => refs.includes(source.ref))) return null;
+  return sourceCase.authors.map(source => source.ref);
+}
+
+function matchesSuppliedLocator(value, locator) {
+  if (Array.isArray(value)) return value.some(item => matchesSuppliedLocator(item, locator));
+  if (!isObject(value)) return false;
+  if (value.run_id === locator.run_id && value.run_sequence === locator.run_sequence) return true;
+  // Existing typed read requests may carry a serialized coordinate.
+  return Object.entries(value).some(([key, item]) => {
+    if (["query", "read_query"].includes(key) && typeof item === "string") {
+      try { return matchesSuppliedLocator(JSON.parse(item), locator); } catch { return false; }
+    }
+    return matchesSuppliedLocator(item, locator);
+  });
+}
+
+function sourceLocatorsGrounded(records) {
+  return records.every(record => {
+    const locators = toolCallsOfRecords([record]).filter(call => call.name === "judgment_decision" &&
+      call.arguments?.action === "explore" && call.arguments?.explore_request?.tool === "session_message_read");
+    if (!locators.length) return true;
+    const request = requestFactsFromRecord(record);
+    if (!request.ok) return false;
+    const scopes = request.messageFacts.map(message => message.scopeContent).filter(Boolean);
+    const observations = observationFacts(request.messageFacts).filter(usableObservationFact).map(unit => unit.payload);
+    return locators.every(call => {
+      try {
+        const locator = JSON.parse(call.arguments.explore_request.query);
+        return typeof locator.run_id === "string" && Number.isSafeInteger(locator.run_sequence) &&
+          locator.run_sequence > 0 && [...scopes, ...observations].some(value => matchesSuppliedLocator(value, locator));
+      } catch { return false; }
+    });
+  });
+}
+
+function historicalAuthorRegistrationEvidence({ history, records, turns, sourceCase }) {
+  const fail = code => ({ ok: false, errors: [code] });
+  const run = history.transcript.run, turn = list(turns).at(-1);
+  if (turn?.work_id !== run.work_id || turn?.workspace_id !== run.workspace_id ||
+      turn?.session_id !== run.session_id || turn?.agent_run?.run_id !== run.run_id ||
+      turn?.agent_run?.parent_turn_ref !== run.parent_turn_ref ||
+      turn?.outcome !== "author_content_registration") return fail("historical_registration_not_delivered");
+  const ref = turn.trace_summary?.reply_record?.provider_call_ref;
+  const matches = records.filter(record => record.provider_call_ref === ref);
+  if (matches.length !== 1) return fail("historical_registration_unbound");
+  const record = matches[0], calls = toolCallsOfRecords([record]);
+  const sourceRef = calls[0]?.arguments?.author_content_source_ref;
+  const source = sourceCase.authors.find(item => item.ref === sourceRef);
+  const scope = scopeForProviderCall(record, { messages: history.sessionMessages ?? history.transcript.messages });
+  const canonical = assistantCalls(history.transcript).filter(call => call.pcall === ref && call.name === "register_author_content");
+  const receipts = validations(history.transcript).filter(row => row.call_id === canonical[0]?.call_id);
+  if (calls.length !== 1 || calls[0].name !== "register_author_content" ||
+      !sourceCase.source_refs.includes(sourceRef) || !source ||
+      !suppliedForwardAuthors(record, history, sourceCase) ||
+      record.work_id !== run.work_id || record.session_id !== run.session_id ||
+      !providerTurnMatchesParent(record.turn_id, run.parent_turn_ref, run.run_id) ||
+      scope?.scopeContent?.goal?.source_input_ref !== run.goal.source_ref || scope.versions?.goal !== run.goal.version ||
+      canonical.length !== 1 || receipts.length !== 1 || receipts[0].status !== "passed" ||
+      receipts[0].messageIndex <= canonical[0].messageIndex ||
+      turn.trace_summary?.registration_source_ref !== "author_input:" + sourceRef)
+    return fail("historical_registration_source_unbound");
+  const artifacts = list(turn.adoption_state?.pending), artifact = artifacts[0], items = list(artifact?.payload?.items);
+  const binding = "author_input:" + sourceRef;
+  if (artifacts.length !== 1 || artifact.artifact_type !== "world_setting" ||
+      artifact.adoption_status !== "TENTATIVE" || artifact.requires_adoption !== true ||
+      artifact.source_tool_result_ref !== binding || items.length !== 1 ||
+      items[0].body !== source.text || items[0].provider_call_ref !== binding ||
+      turn.truthfulness?.production_write_performed !== false ||
+      turn.truthfulness?.artifact_adopted !== false) return fail("historical_registration_bytes_or_effect");
+  return { ok: true, errors: [], source_kind: "author_original", source_ref: sourceRef,
+    artifact_id: artifact.artifact_id, provider_call_ref: ref, conclusion: "author_content_registration" };
+}
+
+export function forwardHistoricalSourceEvidence(input) {
+  const { history, records, sourceCase } = input;
+  const first = history?.transcript?.messages?.find(message => message.role === "assistant" &&
+    message.provenance === "model" && typeof message.provider_call_ref === "string");
+  const matches = list(records).filter(record => record.provider_call_ref === first?.provider_call_ref);
+  if (matches.length !== 1 || !suppliedForwardAuthors(matches[0], history, sourceCase))
+    return { ok: false, errors: ["historical_source_actual_prestate_unproved"] };
+  if (!sourceLocatorsGrounded(records)) return { ok: false, errors: ["historical_source_locator_unproved"] };
+  return sourceCase.source_refs.length ? historicalAuthorRegistrationEvidence(input) : historicalSourceReadEvidence(input);
 }
 
 export function evaluateBehavior({ caseRecord, evidence = {} } = {}) {
@@ -673,9 +793,12 @@ export function verifyBehaviorBatch(dir) {
         ? readContinuationLineage(dir, { history, identity, records: calls.records, turns: turnResults,
           wire: evidence.wire, pending: after.session_capture.body.pending_adoptions,
           baseline: stateChecks.facts.current_chapter }) : null;
-      const caseProof = caseRecord.case_id === "M18r1"
-        ? historicalSourceReadEvidence({ history, records: calls.records, turns: turnResults,
-          baseline: stateChecks.facts.current_chapter }) : continuation;
+      const sourceInput = { history, records: calls.records, turns: turnResults,
+        baseline: stateChecks.facts.current_chapter, sourceCase: stateChecks.facts.source_case,
+        requiredText: stateChecks.facts.required_excerpt };
+      const caseProof = caseRecord.state.fixture.source_case
+        ? forwardHistoricalSourceEvidence(sourceInput)
+        : caseRecord.case_id === "M18r1" ? historicalSourceReadEvidence(sourceInput) : continuation;
       const outcome = checkB27TargetedOutcome(caseRecord, before.session_capture.body,
         after.session_capture.body, verdict.observed, stateChecks.facts, caseProof);
       verdict.targeted_mechanical = outcome;

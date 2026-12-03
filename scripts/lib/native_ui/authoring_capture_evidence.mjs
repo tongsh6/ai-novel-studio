@@ -33,7 +33,7 @@ import {
   PENDING_REVISION_MESSAGE,
   pendingSourceMessage,
 } from "./authoring_pending_evidence.mjs";
-import { B27_TARGET_CASES, B27_SEED_SCRIPT, isB27TargetedCase, selectB27TargetedCase, assertB27EpisodeBinding, readB27ParentRegistration } from "../quality/b27_cp4_targeted_cases.mjs";
+import { B27_TARGET_CASES, B27_FORWARD_CASES, B27_SEED_SCRIPT, isB27TargetedCase, selectB27TargetedCase, assertB27EpisodeBinding, readB27ParentRegistration } from "../quality/b27_cp4_targeted_cases.mjs";
 import {
   loadLiveCaseCorpus,
   selectLiveCaseSteps,
@@ -158,7 +158,7 @@ const BEHAVIOR_SCENARIO_BASE = Object.freeze({
 });
 // 作者可见场景唯一登记点；行为原话/预期仍只从 corpus 读取，此处仅登记入口与预算。
 const AUTHOR_VISIBLE_SCENARIOS = Object.freeze({
-  ...Object.fromEntries(Object.keys(B27_TARGET_CASES).map((case_id) => [case_id, {
+  ...Object.fromEntries(Object.keys({ ...B27_TARGET_CASES, ...B27_FORWARD_CASES }).map((case_id) => [case_id, {
     ...BEHAVIOR_SCENARIO_BASE, case_id, seed_script: B27_SEED_SCRIPT,
   }])),
 

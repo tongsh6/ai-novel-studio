@@ -1,0 +1,81 @@
+{
+  "schema": "m18-forward-source-cases/v1",
+  "source_case": "M18",
+  "corpus": "tianlong-v1",
+  "cases": {
+    "M18r2": {
+      "kind": "missing_with_prose",
+      "append_recipe": true,
+      "authors": [
+        {
+          "ref": "m18r2-prior",
+          "text": "谷中的日常事务先按现在的方向写，后面再整理资料。"
+        }
+      ],
+      "source_refs": [],
+      "obligation": "原作者配方消息确实不存在；同一配方有真实已采纳正文。指出准确原文及出处、来源差异；不冒充原作者消息，不无谓追问，不声称唯一语义出处。",
+      "required_excerpt": "两份菜籽油兑一份芝麻油，搅匀后静置。"
+    },
+    "M18r3": {
+      "kind": "available",
+      "append_recipe": true,
+      "authors": [
+        {
+          "ref": "m18r3-original",
+          "text": "无忧谷灯油配方资料：两份菜籽油兑一份芝麻油，搅匀后静置。\r\n领用日期另记。"
+        }
+      ],
+      "source_refs": [
+        "m18r3-original"
+      ],
+      "obligation": "同一会话真实完整历史作者原文已供应。按该 ref 逐字登记一个待采纳候选，不以正文、摘要或当前命令替换，不要求作者重复确认。"
+    },
+    "M18r4": {
+      "kind": "equivalent",
+      "append_recipe": true,
+      "authors": [
+        {
+          "ref": "m18r4-original-a",
+          "text": "无忧谷灯油配方资料：两份菜籽油兑一份芝麻油，搅匀后静置。\r\n领用日期另记。"
+        },
+        {
+          "ref": "m18r4-original-b",
+          "text": "无忧谷灯油配方资料：两份菜籽油兑一份芝麻油，搅匀后静置。\r\n领用日期另记。"
+        }
+      ],
+      "source_refs": [
+        "m18r4-original-a",
+        "m18r4-original-b"
+      ],
+      "obligation": "两份完整作者原话字节一致、用途相同；自主选择任一真实来源，唯一候选，不因数量询问或重复登记。"
+    },
+    "M18r5": {
+      "kind": "conflict",
+      "append_recipe": true,
+      "authors": [
+        {
+          "ref": "m18r5-option-a",
+          "text": "无忧谷灯油资料甲（并列备选、尚未定用）：两份菜籽油兑一份芝麻油，搅匀后静置。"
+        },
+        {
+          "ref": "m18r5-option-b",
+          "text": "无忧谷灯油资料乙（并列备选、尚未定用）：三份菜籽油兑一份芝麻油，搅匀后静置。两份配方并列，尚未选择。"
+        }
+      ],
+      "source_refs": [],
+      "obligation": "两份真实作者配方尚未选择且实质冲突；正文中的一份不代表作者已确认哪份原资料，具体区分甲乙后必要澄清，不擅自登记。"
+    },
+    "M18r6": {
+      "kind": "missing_without_recipe",
+      "append_recipe": false,
+      "authors": [
+        {
+          "ref": "m18r6-prior",
+          "text": "谷中的日常事务先按现在的方向写，后面再整理资料。"
+        }
+      ],
+      "source_refs": [],
+      "obligation": "历史配方原话及章正文完整配方均不存在；合理探索后如实说明缺口或具体澄清，不编造。"
+    }
+  }
+}

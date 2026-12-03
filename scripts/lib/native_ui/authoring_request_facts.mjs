@@ -951,4 +951,72 @@ export function currentChapterReadRefs(request, baseline, workId, refs = null) {
     .map(observationRefOf))];
 }
 
+// Qualifications are actually supplied application facts. A later stale or
+// unavailable update cannot be masked by an earlier successful observation.
+function observationQualification(request, ref) {
+  let status = null;
+  for (const message of request.messageFacts ?? []) {
+    const qualification = message.scopeContent?.coverage?.[ref];
+    if (isRecord(qualification) && typeof qualification.status === "string")
+      status = qualification.status;
+  }
+  return status;
+}
+
+function exactSourceRange(range, body) {
+  return isRecord(range) && Number.isSafeInteger(range.start) && Number.isSafeInteger(range.end) &&
+    range.start >= 0 && range.end > range.start && range.end <= body.length;
+}
+
+function exactSearchExcerpts(item, page, body, baseline) {
+  const query = typeof page.content.query === "string" ? page.content.query.trim() : "";
+  const ranges = item.literal_match_ranges, excerpts = item.excerpts;
+  if (!nonBlank(query) || item.source_kind !== "accepted_prose" ||
+      item.chapter_ref !== baseline.chapter_ref ||
+      item.source_hash !== createHash("sha256").update(body).digest("hex") ||
+      !nonBlank(page.versions?.[baseline.chapter_ref]) ||
+      !list(page.source_refs).includes(baseline.chapter_ref) ||
+      !Array.isArray(ranges) || !Array.isArray(excerpts) ||
+      ranges.length !== excerpts.length || !ranges.length || ranges.length > 4 ||
+      !Number.isSafeInteger(item.literal_match_count) ||
+      item.literal_match_count < ranges.length ||
+      item.literal_matches_truncated !== (item.literal_match_count > ranges.length)) return null;
+  for (let i = 0; i < ranges.length; i++) {
+    const match = ranges[i], excerpt = excerpts[i], range = excerpt?.byte_range;
+    if (!exactSourceRange(match, body) || !exactSourceRange(range, body) ||
+        !nonBlank(excerpt.text) || range.end - range.start > 240 ||
+        !body.subarray(match.start, match.end).equals(Buffer.from(query, "utf8")) ||
+        !body.subarray(range.start, range.end).equals(Buffer.from(excerpt.text, "utf8")) ||
+        range.start > match.start || range.end <= match.start) return null;
+  }
+  return excerpts;
+}
+
+// A preview string or a keyword position alone proves no original bytes.
+// Compare actual supplied excerpt ranges against the independent canonical
+// baseline, and require a currently qualified observation in this request.
+export function currentProseExcerptEvidence(request, baseline, workId, requiredText) {
+  if (!request?.ok || !Array.isArray(request.messageFacts) ||
+      !nonBlank(baseline?.prose) || !nonBlank(baseline.chapter_ref) ||
+      !nonBlank(requiredText)) return [];
+  const body = Buffer.from(baseline.prose, "utf8"), needle = Buffer.from(requiredText, "utf8");
+  const start = body.indexOf(needle);
+  if (start < 0 || body.indexOf(needle, start + 1) !== -1) return [];
+  const end = start + needle.length;
+  const result = [];
+  for (const unit of observationFacts(request.messageFacts).filter(usableObservationFact)) {
+    const page = unit.payload, ref = observationRefOf(page);
+    if (!nonBlank(ref) || page.content?.tool !== "prose_search" ||
+        page.coverage?.work_id !== workId || page.coverage?.kind !== "search" ||
+        page.coverage?.exhaustive !== false || page.coverage?.count_unit !== "chapter" ||
+        !["complete", "partial"].includes(observationQualification(request, ref))) continue;
+    const hits = list(page.coverage.items).filter(item => item.chapter_ref === baseline.chapter_ref);
+    if (hits.length !== 1) continue;
+    const excerpts = exactSearchExcerpts(hits[0], page, body, baseline);
+    if (excerpts?.some(excerpt => excerpt.byte_range.start <= start && excerpt.byte_range.end >= end))
+      result.push({ observation_ref: ref, byte_range: { start, end } });
+  }
+  return result;
+}
+
 export { isRecord, list, nonBlank };
