@@ -382,6 +382,15 @@ defmodule NovelApplication.ExplorationServiceTest do
     assert page1.prose_range == %{start: 1, end: 6000}
     assert page1.next_offset == 6000
     assert page1.versions == %{"draft:#{first_draft.id}" => first_draft.revision}
+
+    assert page1.draft_version_facts == %{
+             "draft:#{first_draft.id}" => %{
+               scene_seq: 1,
+               status: "ACCEPTED",
+               superseded_draft_count: 0
+             }
+           }
+
     assert page1.facts.prose_chars == 6010
     assert page1.facts.effective_word_count == 6008
 
@@ -394,6 +403,15 @@ defmodule NovelApplication.ExplorationServiceTest do
     assert page2.prose_range == %{start: 6001, end: 6010}
     assert page2.next_offset == nil
     assert page2.versions == %{"draft:#{second_draft.id}" => second_draft.revision}
+
+    assert page2.draft_version_facts == %{
+             "draft:#{second_draft.id}" => %{
+               scene_seq: 2,
+               status: "ACCEPTED",
+               superseded_draft_count: 0
+             }
+           }
+
     assert page2.facts == page1.facts
     assert page_body(page2) |> String.graphemes() |> hd() == "\n"
     assert page_body(page2) == "\n" <> second_draft.content
@@ -402,6 +420,86 @@ defmodule NovelApplication.ExplorationServiceTest do
     assert restored == canonical
     assert restored == context.base_text
     assert restored == ReadingProjectionRepo.accepted_chapter_prose(work_id, chapter_ref)
+  end
+
+  test "章读实际供应当前采纳状态与同场历史替换数，不把历史正文或候选当当前版本" do
+    {work_id, chapter_id} = seed_work_with_chapter("谷中初醒", "旧版开头")
+    scene = Repo.get_by!(Scene, chapter_id: chapter_id)
+    old = Repo.get_by!(Draft, scene_id: scene.id)
+    old = old |> Draft.supersede_changeset() |> Repo.update!()
+
+    current =
+      %Draft{}
+      |> Draft.changeset(%{
+        work_id: work_id,
+        scene_id: scene.id,
+        content: "新版开头：张小葵合上武学札记。",
+        status: AdoptionStatus.edited_accepted(),
+        revision: old.revision + 1
+      })
+      |> Repo.insert!()
+
+    %Draft{}
+    |> Draft.changeset(%{
+      work_id: work_id,
+      scene_id: scene.id,
+      content: "尚未采纳的新稿",
+      status: AdoptionStatus.tentative(),
+      revision: current.revision + 1
+    })
+    |> Repo.insert!()
+
+    ref = "chapter:#{chapter_id}"
+    draft_ref = "draft:#{current.id}"
+    {:ok, read} = ExplorationService.run(work_id, "chapter_read", ref)
+    assert read.versions == %{draft_ref => current.revision}
+
+    assert read.draft_version_facts == %{
+             draft_ref => %{scene_seq: 1, status: "EDITED_ACCEPTED", superseded_draft_count: 1}
+           }
+
+    assert page_body(read) == current.content
+    refute inspect(read) =~ "旧版开头"
+    refute inspect(read) =~ "尚未采纳的新稿"
+    refute Map.has_key?(read.versions, "draft:#{old.id}")
+
+    projected = projected_observation(work_id, read)
+
+    assert projected["content"]["draft_version_facts"] == %{
+             draft_ref => %{
+               "scene_seq" => 1,
+               "status" => "EDITED_ACCEPTED",
+               "superseded_draft_count" => 1
+             }
+           }
+
+    assert projected["versions"] == read.versions
+
+    observed =
+      NovelCommon.RequestIR.observation_block(
+        "read-current",
+        ExplorationService.request_observation(
+          Map.put(read, :observation_ref, "observation:current")
+        )
+      )
+
+    assert ObservationQualification.coverage(work_id, [observed]) ==
+             %{"observation:current" => %{"status" => "complete"}}
+
+    # 同场历史元数据变化（没有改变当前正文、版本或其 hash）也不能继续沿用旧版本事实。
+    historical = %Draft{
+      work_id: work_id,
+      scene_id: scene.id,
+      status: AdoptionStatus.superseded(),
+      content: "另一份历史草稿",
+      revision: 1
+    }
+
+    Repo.insert!(historical)
+    assert ReadingProjectionRepo.accepted_chapter_prose(work_id, ref) == current.content
+
+    assert ObservationQualification.coverage(work_id, [observed]) ==
+             %{"observation:current" => %{"status" => "stale"}}
   end
 
   test "chapter_read v2：长章两页覆盖——首页 6000 + 续读页余量，首尾相接无重叠无缺口" do

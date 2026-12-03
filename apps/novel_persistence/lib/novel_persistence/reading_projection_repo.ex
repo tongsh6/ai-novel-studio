@@ -124,31 +124,67 @@ defmodule NovelPersistence.ReadingProjectionRepo do
   def chapter_content(chapter_id, work_id) when is_binary(chapter_id) and is_binary(work_id) do
     with {:ok, chapter_id} <- Ecto.UUID.cast(chapter_id),
          {:ok, work_id} <- Ecto.UUID.cast(work_id),
-         %Chapter{} = chapter <- get_chapter(chapter_id, work_id) do
-      {scenes, drafts_by_scene} = chapter_scenes_and_drafts(chapter.id, work_id)
-
-      scene_views =
-        Enum.map(scenes, fn scene ->
-          draft = Map.get(drafts_by_scene, scene.id)
-
-          %{
-            id: scene.id,
-            title: scene.title,
-            content: draft_content(draft),
-            draft_version: draft && {"draft:#{draft.id}", draft.revision}
-          }
-        end)
-
-      {:ok,
-       %{
-         id: chapter.id,
-         title: chapter.title,
-         word_count: scene_views |> Enum.map(& &1.content) |> ProseWordCount.sum(),
-         scenes: scene_views
-       }}
+         {:ok, result} <-
+           Repo.transaction(fn -> chapter_content_snapshot(chapter_id, work_id) end) do
+      result
     else
       _ -> {:error, :not_found}
     end
+  end
+
+  # Current bytes and status must describe the same selected draft; history
+  # counts are scoped to its scene and read in the same snapshot. No old body.
+  defp chapter_content_snapshot(chapter_id, work_id) do
+    case get_chapter(chapter_id, work_id) do
+      %Chapter{} = chapter ->
+        {scenes, drafts_by_scene} = chapter_scenes_and_drafts(chapter.id, work_id)
+        history_counts = superseded_counts_by_scene(Map.keys(drafts_by_scene), work_id)
+
+        scene_views =
+          Enum.map(scenes, fn scene ->
+            draft = Map.get(drafts_by_scene, scene.id)
+
+            %{
+              id: scene.id,
+              title: scene.title,
+              content: draft_content(draft),
+              draft_version: draft && {"draft:#{draft.id}", draft.revision},
+              draft_version_facts:
+                draft &&
+                  %{
+                    scene_seq: scene.seq,
+                    status: draft.status,
+                    superseded_draft_count: Map.get(history_counts, scene.id, 0)
+                  }
+            }
+          end)
+
+        {:ok,
+         %{
+           id: chapter.id,
+           title: chapter.title,
+           word_count: scene_views |> Enum.map(& &1.content) |> ProseWordCount.sum(),
+           scenes: scene_views
+         }}
+
+      _ ->
+        {:error, :not_found}
+    end
+  end
+
+  defp superseded_counts_by_scene([], _work_id), do: %{}
+
+  defp superseded_counts_by_scene(scene_ids, work_id) do
+    Draft
+    |> where(
+      [d],
+      d.work_id == ^work_id and d.scene_id in ^scene_ids and
+        d.status == ^AdoptionStatus.superseded()
+    )
+    |> group_by([d], d.scene_id)
+    |> select([d], {d.scene_id, count(d.id)})
+    |> Repo.all()
+    |> Map.new()
   end
 
   @doc """

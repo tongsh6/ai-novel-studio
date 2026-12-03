@@ -116,6 +116,50 @@ defmodule NovelApplication.CandidateAdoptionEffectTest do
     end
   end
 
+  test "普通待采纳续写修订只继承真实同源追加效果，不推断或扩大未知效果" do
+    source = %{
+      artifact_id: "as-original",
+      artifact_type: "prose_fragment",
+      adoption_status: "TENTATIVE",
+      authoring_intent: "continuation",
+      target_chapter_ref: @chapter_ref,
+      payload: %{"adoption_effect" => %{"mode" => "append"}}
+    }
+
+    revision =
+      artifact_set(%{
+        artifact_type: :prose_fragment,
+        authoring_intent: :continuation,
+        target_chapter_ref: @chapter_ref,
+        revision_base: "as-original"
+      })
+
+    assert CandidateAdoptionEffect.pending_prose_revision_payload(source, revision) ==
+             %{adoption_effect: %{mode: "append"}}
+
+    for invalid <- [
+          Map.put(source, :artifact_id, "as-other"),
+          Map.put(source, :artifact_type, "world_setting"),
+          Map.put(source, :target_chapter_ref, "chapter:other"),
+          Map.put(source, :adoption_status, "ACCEPTED"),
+          Map.put(source, :authoring_intent, "rewrite"),
+          Map.put(source, :payload, %{}),
+          Map.put(source, :payload, %{"adoption_effect" => %{"mode" => "replace_scope"}})
+        ] do
+      assert CandidateAdoptionEffect.pending_prose_revision_payload(invalid, revision) == %{}
+    end
+
+    assert CandidateAdoptionEffect.pending_prose_revision_payload(source, %{
+             revision
+             | authoring_intent: :rewrite
+           }) == %{}
+
+    assert CandidateAdoptionEffect.pending_prose_revision_payload(source, %{
+             revision
+             | target_chapter_ref: nil
+           }) == %{}
+  end
+
   describe "TurnResultBuilder pending payload（创建链路）" do
     test "世界设定候选 pending payload 含 adoption_effect append，items 不变" do
       as = assemble_world_setting()

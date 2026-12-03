@@ -1119,113 +1119,29 @@ defmodule NovelApplication.AgentRunNativeProseFlowTest do
   end
 
   test "真实质量发现回到同一主 Agent，多次自主修订已登记候选" do
-    {work, nil} = seed(:unbound)
-    parent = self()
-    attempts = :counters.new(1, [])
-    quality_calls = :counters.new(1, [])
+    verify_quality_loop(:unbound)
+  end
+
+  test "章节续写质量反馈修订保留同源追加效果" do
+    verify_quality_loop(:continuation)
+  end
+
+  defp verify_quality_loop(kind) do
+    {work, chapter} = seed(kind)
+    chapter_ref = chapter && "chapter:#{chapter}"
+    initial_drafts = Repo.aggregate(Draft, :count)
+
+    initial_canon =
+      if chapter_ref, do: AdoptionRepository.canon_snapshot(work, {:chapter_prose, chapter_ref})
+
     revised_once = "雨停了。顾青听见门外的脚步，压住账册。"
     revised = "雨停了。顾青压住账册，等脚步声远去。"
 
-    execution = %Execution{
-      result_fn: fn prompt ->
-        send(parent, {:quality_loop_ir, prompt})
-        :counters.add(attempts, 1, 1)
-        attempt = :counters.get(attempts, 1)
-
-        case attempt do
-          1 ->
-            proposal(nil, :unbound, "pc-feedback-first")
-
-          n when n in [2, 4] ->
-            feedback = TestProviderPrompt.scope_content(prompt)["operation"]["quality_feedback"]
-            assert feedback["review"]["policy_action"] == "proceed_with_warning"
-            ref = feedback["source"]["artifact_ref"]
-            pending = WorkSessionRepo.adoption_inbox(work).pending_adoptions
-            assert length(pending) == div(n, 2)
-            persisted = Enum.find(pending, &(&1["artifact_id"] == ref))
-            assert persisted["adoption_status"] == "TENTATIVE"
-            expected = if n == 2, do: @new_body, else: revised_once
-            assert NovelApplication.TurnInteractionService.artifact_body(persisted) == expected
-            assert feedback["candidate_available"] == true
-            assert feedback["revision_allowed"] == true
-            assert "revise_pending_artifact" in Enum.map(prompt.tools, & &1.name)
-            refute "world_building" in Enum.map(prompt.tools, & &1.name)
-            send(parent, {:reviewed_candidate, ref})
-
-            call = %{
-              id: "feedback-read-#{n}",
-              name: "judgment_decision",
-              arguments: %{
-                action: "explore",
-                explore_request: %{
-                  tool: "session_adoptions",
-                  query: Jason.encode!(%{artifact_ref: ref, offset: 0})
-                }
-              }
-            }
-
-            {:ok, TestAgenticLoopFixtures.judgment_response("", [call], "pc-feedback-read-#{n}")}
-
-          n when n in [3, 5] ->
-            [ref] =
-              TestProviderPrompt.scope_content(prompt)["operation"][
-                "pending_prose_revision_targets"
-              ]
-
-            page =
-              Enum.find(
-                RequestIR.Observation.current_turn_observations(prompt),
-                &(&1.coverage["artifact_ref"] == ref)
-              )
-
-            assert page.content["summary"] == if(n == 3, do: @new_body, else: revised_once)
-
-            call = %{
-              id: "feedback-revision-#{n}",
-              name: "revise_pending_artifact",
-              arguments: %{
-                pending_artifact_ref: ref,
-                modification_scope: "whole_candidate",
-                items: [
-                  %{
-                    item_id: "feedback-revision-item-#{n}",
-                    title: "灯楼修订稿",
-                    body: if(n == 3, do: revised_once, else: revised)
-                  }
-                ],
-                self_report: %{used_context_refs: [page.content["observation_ref"]]}
-              }
-            }
-
-            {:ok,
-             TestAgenticLoopFixtures.judgment_response("", [call], "pc-feedback-revision-#{n}")}
-
-          _ ->
-            flunk("无待处理发现时不应追加无意义模型回合")
-        end
-      end
-    }
-
-    evaluator = %Execution{
-      result_fn: fn prompt ->
-        send(parent, {:quality_loop_ir, prompt})
-        :counters.add(quality_calls, 1, 1)
-        count = :counters.get(quality_calls, 1)
-        findings = if count < 3, do: [feedback_finding()], else: []
-
-        call = %{
-          id: "feedback-review-#{count}",
-          name: "report_quality_findings",
-          arguments: %{findings: findings}
-        }
-
-        {:ok,
-         TestAgenticLoopFixtures.judgment_response("", [call], "pc-feedback-review-#{count}")}
-      end
-    }
+    execution = quality_loop_execution(kind, chapter_ref, work, revised_once, revised)
+    evaluator = quality_loop_evaluator()
 
     run_id =
-      start_run(work, author_words(:unbound), execution, evaluator,
+      start_run(work, author_words(kind), execution, evaluator,
         interaction_store: &NovelPersistence.InteractionLifecycle.call/2
       )
 
@@ -1234,8 +1150,8 @@ defmodule NovelApplication.AgentRunNativeProseFlowTest do
 
     assert {:ok, state} = AgentRunService.state(run_id)
     assert state.run.status == :completed
-    assert state.run.consumed_budget.provider_calls == 8
-    assert state.run.consumed_budget.tool_calls == 5
+    assert state.run.consumed_budget.provider_calls == if(chapter_ref, do: 9, else: 8)
+    assert state.run.consumed_budget.tool_calls == if(chapter_ref, do: 6, else: 5)
     assert_receive {:reviewed_candidate, source}
     assert_receive {:reviewed_candidate, middle}
     [entry] = state.final_turn_result.adoption_state.pending
@@ -1247,7 +1163,11 @@ defmodule NovelApplication.AgentRunNativeProseFlowTest do
     original = Enum.find(session.pending_adoptions, &(&1.artifact_id == source))
     intermediate = Enum.find(session.pending_adoptions, &(&1.artifact_id == middle))
     final = Enum.find(session.pending_adoptions, &(&1.artifact_id == entry.artifact_id))
-    assert length(Enum.uniq(Enum.map([original, intermediate, final], & &1.source_turn_ref))) == 3
+
+    assert length(Enum.uniq(Enum.map([original, intermediate, final], & &1.source_turn_ref))) ==
+             3
+
+    assert_revision_effects([original, intermediate, final], chapter_ref)
 
     deliveries =
       for {:artifact_created, event} <- events do
@@ -1275,10 +1195,11 @@ defmodule NovelApplication.AgentRunNativeProseFlowTest do
     assert Enum.sort(state.run.pending_artifact_refs) ==
              Enum.sort([source, middle, entry.artifact_id])
 
-    assert Repo.aggregate(Draft, :count) == 0
+    assert_canon_unchanged(work, chapter_ref, initial_drafts, initial_canon)
+
     assert_receive {:quality_loop_ir, initial}
 
-    for _ <- 1..7 do
+    for _ <- 1..if(chapter_ref, do: 8, else: 7) do
       assert_receive {:quality_loop_ir, next}
       assert next.system == initial.system
       assert Enum.take(next.messages, length(initial.messages)) == initial.messages
@@ -1286,6 +1207,154 @@ defmodule NovelApplication.AgentRunNativeProseFlowTest do
 
     assert {:ok, ir} = AuthoringTranscript.to_request_ir(state.stage_state.judgment_transcript)
     assert {:ok, []} = RequestIR.pending_call_ids(ir)
+  end
+
+  defp quality_loop_execution(kind, chapter_ref, work, revised_once, revised) do
+    parent = self()
+    attempts = :counters.new(1, [])
+
+    %Execution{
+      result_fn: fn prompt ->
+        send(parent, {:quality_loop_ir, prompt})
+        :counters.add(attempts, 1, 1)
+        attempt = :counters.get(attempts, 1) - if(chapter_ref, do: 1, else: 0)
+
+        case attempt do
+          0 ->
+            read_chapter(chapter_ref)
+
+          1 ->
+            proposal(
+              chapter_ref,
+              kind,
+              "pc-feedback-first",
+              declared_read_refs(prompt, chapter_ref)
+            )
+
+          n when n in [2, 4] ->
+            quality_loop_read(prompt, n, work, parent, revised_once)
+
+          n when n in [3, 5] ->
+            quality_loop_revision(prompt, n, revised_once, revised)
+
+          _ ->
+            flunk("无待处理发现时不应追加无意义模型回合")
+        end
+      end
+    }
+  end
+
+  defp quality_loop_read(prompt, n, work, parent, revised_once) do
+    feedback = TestProviderPrompt.scope_content(prompt)["operation"]["quality_feedback"]
+    assert feedback["review"]["policy_action"] == "proceed_with_warning"
+    ref = feedback["source"]["artifact_ref"]
+    pending = WorkSessionRepo.adoption_inbox(work).pending_adoptions
+    assert length(pending) == div(n, 2)
+    persisted = Enum.find(pending, &(&1["artifact_id"] == ref))
+    assert persisted["adoption_status"] == "TENTATIVE"
+    expected = if n == 2, do: @new_body, else: revised_once
+    assert NovelApplication.TurnInteractionService.artifact_body(persisted) == expected
+    assert feedback["candidate_available"] == true
+    assert feedback["revision_allowed"] == true
+    assert "revise_pending_artifact" in Enum.map(prompt.tools, & &1.name)
+    refute "world_building" in Enum.map(prompt.tools, & &1.name)
+    send(parent, {:reviewed_candidate, ref})
+
+    call = %{
+      id: "feedback-read-#{n}",
+      name: "judgment_decision",
+      arguments: %{
+        action: "explore",
+        explore_request: %{
+          tool: "session_adoptions",
+          query: Jason.encode!(%{artifact_ref: ref, offset: 0})
+        }
+      }
+    }
+
+    {:ok, TestAgenticLoopFixtures.judgment_response("", [call], "pc-feedback-read-#{n}")}
+  end
+
+  defp quality_loop_revision(prompt, n, revised_once, revised) do
+    [ref] =
+      TestProviderPrompt.scope_content(prompt)["operation"][
+        "pending_prose_revision_targets"
+      ]
+
+    page =
+      Enum.find(
+        RequestIR.Observation.current_turn_observations(prompt),
+        &(&1.coverage["artifact_ref"] == ref)
+      )
+
+    assert page.content["summary"] == if(n == 3, do: @new_body, else: revised_once)
+
+    call = %{
+      id: "feedback-revision-#{n}",
+      name: "revise_pending_artifact",
+      arguments: %{
+        pending_artifact_ref: ref,
+        modification_scope: "whole_candidate",
+        items: [
+          %{
+            item_id: "feedback-revision-item-#{n}",
+            title: "灯楼修订稿",
+            body: if(n == 3, do: revised_once, else: revised)
+          }
+        ],
+        self_report: %{used_context_refs: [page.content["observation_ref"]]}
+      }
+    }
+
+    {:ok, TestAgenticLoopFixtures.judgment_response("", [call], "pc-feedback-revision-#{n}")}
+  end
+
+  defp quality_loop_evaluator do
+    parent = self()
+    quality_calls = :counters.new(1, [])
+
+    %Execution{
+      result_fn: fn prompt ->
+        send(parent, {:quality_loop_ir, prompt})
+        :counters.add(quality_calls, 1, 1)
+        count = :counters.get(quality_calls, 1)
+        findings = if count < 3, do: [feedback_finding()], else: []
+
+        call = %{
+          id: "feedback-review-#{count}",
+          name: "report_quality_findings",
+          arguments: %{findings: findings}
+        }
+
+        {:ok,
+         TestAgenticLoopFixtures.judgment_response("", [call], "pc-feedback-review-#{count}")}
+      end
+    }
+  end
+
+  defp assert_revision_effects(candidates, chapter_ref) do
+    for candidate <- candidates do
+      normalized = RequestIR.json_value(candidate)
+      payload = normalized["payload"]
+      assert normalized["target_chapter_ref"] == chapter_ref
+
+      if chapter_ref do
+        assert payload["adoption_effect"] == %{"mode" => "append"}
+        assert normalized["authoring_intent"] == "continuation"
+        assert :ok = NovelApplication.AdoptionWorkflow.validate_b28_contract(candidate)
+      else
+        refute Map.has_key?(payload, "adoption_effect")
+      end
+    end
+  end
+
+  defp assert_canon_unchanged(work, chapter_ref, initial_drafts, initial_canon) do
+    assert Repo.aggregate(Draft, :count) == initial_drafts
+
+    if chapter_ref do
+      assert AdoptionRepository.canon_snapshot(work, {:chapter_prose, chapter_ref}) ==
+               initial_canon
+    end
   end
 
   test "质量发现不能授予另起正文的权限，主 Agent 可以直接说明并结束" do

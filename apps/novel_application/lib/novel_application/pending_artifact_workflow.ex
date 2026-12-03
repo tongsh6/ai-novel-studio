@@ -1936,8 +1936,19 @@ defmodule NovelApplication.PendingArtifactWorkflow do
         {trace, summary, decision} = revision_trace(ctx, result, session, quality)
         summary = quality_revision_summary(summary, ctx, artifact, decision)
 
+        pending_payload =
+          if mode == :pending and plain_pending_prose?(entry),
+            do:
+              NovelApplication.CandidateAdoptionEffect.pending_prose_revision_payload(
+                entry,
+                artifact
+              ),
+            else: %{}
+
         turn_result =
-          TurnResultBuilder.build(frame, summary, [], decision, result, artifact, ctx.behavior)
+          TurnResultBuilder.build(frame, summary, [], decision, result, artifact, ctx.behavior, %{
+            pending_payload: pending_payload
+          })
           |> link_single_revision(mode, entry)
           |> quality_revision_lineage(ctx)
           |> ProseQualityDelivery.attach(quality)

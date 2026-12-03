@@ -11,7 +11,8 @@ defmodule NovelApplication.CandidateAdoptionEffect do
   - 记忆/档案类候选（world_setting / character_seed / ...）：采纳=向作品档案追加事实；
   - 章节正文（prose_fragment / scene_draft）仅在非 rewrite 且目标章 ref 已解析时 append。
 
-  rewrite / 修订 / 排版 / 大纲等场景由各自 B28/B36 流程或后续 Phase 2 负责；
+  普通待采纳正文修订可沿真实原候选继承经核实的 append 效果，不改正式正文。
+  rewrite / 其他修订 / 排版 / 大纲等场景由各自 B28/B36 流程或后续 Phase 2 负责；
   这里缺失即 unknown，不猜、不伪造。
   """
 
@@ -37,6 +38,38 @@ defmodule NovelApplication.CandidateAdoptionEffect do
       nil -> payload
       effect -> Map.put(payload, :adoption_effect, effect)
     end
+  end
+
+  @doc """
+  Revising an already qualified ordinary pending prose candidate preserves its
+  proved append effect, not a replacement of canon. The actual source and the
+  newly assembled candidate must agree. Missing or conflicting effect stays unknown.
+  """
+  def pending_prose_revision_payload(source, %TentativeArtifactSet{} = revision) do
+    with true <- append_revision_source?(source),
+         true <- same_prose_revision?(source, revision),
+         %{mode: "append"} = effect <- prose_effect(revision) do
+      %{adoption_effect: effect}
+    else
+      _ -> %{}
+    end
+  end
+
+  defp append_revision_source?(source) do
+    source_ref = field(source, :artifact_id)
+    source_effect = field(field(source, :payload), :adoption_effect)
+
+    is_binary(source_ref) and source_ref != "" and
+      field(source, :adoption_status) == AdoptionStatus.tentative() and
+      to_string(field(source, :artifact_type)) == "prose_fragment" and
+      field(source_effect, :mode) == "append"
+  end
+
+  defp same_prose_revision?(source, revision) do
+    revision.revision_base == field(source, :artifact_id) and
+      to_string(revision.artifact_type) == "prose_fragment" and
+      field(source, :target_chapter_ref) == revision.target_chapter_ref and
+      to_string(field(source, :authoring_intent)) == to_string(revision.authoring_intent)
   end
 
   @doc "Q1c's existing memory-backed revision types."

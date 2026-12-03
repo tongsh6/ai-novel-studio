@@ -323,6 +323,19 @@ defmodule NovelPersistence.ReadingProjectionRepoTest do
 
     assert ReadingProjectionRepo.accepted_chapter_prose(work_id, ref) == body
 
+    assert {:ok, %{scenes: [view]}} = ReadingProjectionRepo.chapter_content(chapter.id, work_id)
+    assert view.draft_version == {draft_ref, current.revision}
+
+    assert view.draft_version_facts == %{
+             scene_seq: scene.seq,
+             status: AdoptionStatus.edited_accepted(),
+             superseded_draft_count: 1
+           }
+
+    assert view.content == body
+    refute inspect(view) =~ "旧版线索"
+    refute inspect(view) =~ "未采纳线索"
+
     assert {:ok, %{text: ^body, spans: [{0, 12, {^draft_ref, revision}}]}} =
              ReadingProjectionRepo.accepted_chapter_material(work_id, ref)
 

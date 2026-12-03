@@ -60,6 +60,7 @@ defmodule NovelApplication.ExplorationService do
           required(:summary) => String.t(),
           required(:refs) => [String.t()],
           optional(:versions) => %{String.t() => pos_integer() | String.t()},
+          optional(:draft_version_facts) => map(),
           optional(:coverage) => map(),
           optional(:omissions) => [String.t()],
           required(:outcome) => observation_outcome(),
@@ -725,7 +726,8 @@ defmodule NovelApplication.ExplorationService do
     case ReadingProjectionService.chapter_content(chapter.id, work_id) do
       {:ok, content} ->
         # 与阅读投影/B28/B36 同一 canonical 正文（双 LF、剔除未写/空场），
-        # 分页与版本选择都基于这份正文及其字节区间，不新增 DB 查询。
+        # 分页与版本选择都基于同一正文快照及其字节区间；当前稿状态与同场
+        # 历史替换数也取该快照，分页不再查询 DB。
         {prose, spans} = ReadingProjectionRepo.assemble_chapter_prose(content.scenes)
         total = String.length(prose)
 
@@ -752,7 +754,7 @@ defmodule NovelApplication.ExplorationService do
               volume,
               query,
               offset,
-              {prose, spans},
+              {prose, spans, content.scenes},
               facts
             )
         end
@@ -820,7 +822,7 @@ defmodule NovelApplication.ExplorationService do
          volume,
          query,
          offset,
-         {prose, spans},
+         {prose, spans, scenes},
          %{prose_chars: total, effective_word_count: word_count} = facts
        ) do
     {page_text, page_end, next_offset} = chapter_page(prose, offset, total)
@@ -848,6 +850,7 @@ defmodule NovelApplication.ExplorationService do
          chapter_identity_keys(chapter)
          |> Map.merge(%{
            versions: versions,
+           draft_version_facts: chapter_page_version_facts(scenes, versions),
            coverage: header.coverage,
            omissions: header.omissions,
            next_offset: next_offset
@@ -867,6 +870,15 @@ defmodule NovelApplication.ExplorationService do
       _no_version_or_outside_page, versions ->
         versions
     end)
+  end
+
+  # Only the draft versions actually intersecting this page carry status
+  # facts. Historical counts do not supply historical prose or authorize reads.
+  defp chapter_page_version_facts(scenes, versions) do
+    for %{draft_version: {ref, revision}, draft_version_facts: facts} <- scenes,
+        Map.get(versions, ref) == revision,
+        into: %{},
+        do: {ref, facts}
   end
 
   # 【计划】【摘要】只在首页（offset=0）返回；续读页不重复（I-EXPLORE-READ-3 的
@@ -1146,6 +1158,7 @@ defmodule NovelApplication.ExplorationService do
     |> Map.merge(
       Map.take(observation, [
         :versions,
+        :draft_version_facts,
         :coverage,
         :omissions,
         :next_offset,
@@ -1185,6 +1198,7 @@ defmodule NovelApplication.ExplorationService do
         |> put_present(:observation_ref, observation_field(observation, :observation_ref))
         |> put_present(:source_hash, observation_field(observation, :source_hash))
         |> put_present(:target_segments, observation_field(observation, :target_segments))
+        |> put_present(:draft_version_facts, observation_field(observation, :draft_version_facts))
     }
   end
 
