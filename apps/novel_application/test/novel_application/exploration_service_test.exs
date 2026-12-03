@@ -94,6 +94,16 @@ defmodule NovelApplication.ExplorationServiceTest do
     assert item["literal_match_count"] == 2
     assert item["literal_matches_truncated"] == false
     assert item["literal_match_ranges"] |> length() == 2
+    assert length(item["excerpts"]) == 2
+    assert Enum.any?(item["excerpts"], &String.contains?(&1["text"], "两份菜籽油兑一份芝麻油"))
+
+    assert Enum.all?(item["excerpts"], fn %{
+                                            "byte_range" => %{"start" => start, "end" => stop},
+                                            "text" => text
+                                          } ->
+             String.valid?(text) and text == binary_part(first, start, stop - start)
+           end)
+
     assert item["read_request"]["tool"] == "chapter_read"
 
     assert Jason.decode!(item["read_request"]["query"]) ==

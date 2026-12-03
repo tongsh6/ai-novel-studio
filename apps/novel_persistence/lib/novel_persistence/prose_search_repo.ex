@@ -190,17 +190,33 @@ defmodule NovelPersistence.ProseSearchRepo do
   end
 
   defp literal_match(body, {start, length}) do
-    from = max(start - @preview_before_bytes, 0)
-    size = min(byte_size(body) - from, @preview_max_bytes)
-    window = binary_part(body, from, size)
+    from = body |> align_forward(max(start - @preview_before_bytes, 0))
+    stop = body |> align_backward(min(byte_size(body), from + @preview_max_bytes))
+    text = binary_part(body, from, stop - from)
     prefix = if from > 0, do: "…", else: ""
-    suffix = if from + size < byte_size(body), do: "…", else: ""
+    suffix = if stop < byte_size(body), do: "…", else: ""
 
     %{
       byte_range: %{start: start, end: start + length},
-      preview: prefix <> sanitize_utf8(window) <> suffix
+      excerpt: %{byte_range: %{start: from, end: stop}, text: text},
+      preview: prefix <> text <> suffix
     }
   end
+
+  # Align only the window edges; keep every actual source byte between them.
+  # The display ellipses are never part of the source excerpt.
+  defp align_forward(body, offset) do
+    if continuation_byte?(body, offset), do: align_forward(body, offset + 1), else: offset
+  end
+
+  defp align_backward(body, offset) do
+    if continuation_byte?(body, offset), do: align_backward(body, offset - 1), else: offset
+  end
+
+  defp continuation_byte?(body, offset) when offset >= 0 and offset < byte_size(body),
+    do: :binary.at(body, offset) in 128..191
+
+  defp continuation_byte?(_body, _offset), do: false
 
   # ── 查询整形 ──
 

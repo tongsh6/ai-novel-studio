@@ -404,7 +404,9 @@ defmodule NovelApplication.ExplorationService do
            extra: %{
              versions: Map.new(hits, &{"chapter:#{&1.chapter_id}", &1.version}),
              coverage: prose_search_coverage(work_id, result),
-             omissions: ["仅返回有界命中片段，不代表已读整章或完整命中集合；按各章 read_request 读取实际正文。"]
+             omissions: [
+               "仅供应有界 excerpts 原文范围，不代表已读整章或完整命中集合；已有原文足够支持当前局部结论时不必重复全文读取，否则按各章 read_request 补足。"
+             ]
            }
          )}
 
@@ -444,6 +446,7 @@ defmodule NovelApplication.ExplorationService do
       literal_match_count: hit.literal_match_count,
       literal_matches_truncated: hit.literal_match_count > length(hit.literal_matches),
       literal_match_ranges: Enum.map(hit.literal_matches, & &1.byte_range),
+      excerpts: Enum.map(hit.literal_matches, & &1.excerpt),
       read_request: %{tool: "chapter_read", query: Jason.encode!(%{chapter_ref: ref, offset: 0})}
     }
   end
@@ -1290,7 +1293,7 @@ defmodule NovelApplication.ExplorationService do
          _note
        ),
        do:
-         "本次仅证明该字面查询词在已采纳正文索引中的非穷尽返回结果；未命中不证明对象或情节不存在。未通读相关章节正文前，零命中不能证明人物未出场、无戏份或正文中看不到该人物（含代称、职务称谓或未命中文本）；命中片段不是全文。 returned_items 按章计；more_chapters 指本次还有未返回的索引命中章；literal_match_count 是章内精确字面非重叠匹配数，literal_match_ranges 为有界 UTF-8 半开区间，索引折叠命中可能无精确位置。使用各章 read_request 读取原文，再按实际 next_offset 续读。"
+         "本次仅证明该字面查询词在已采纳正文索引中的非穷尽返回结果；未命中不证明对象或情节不存在。未通读相关章节正文前，零命中不能证明人物未出场、无戏份或正文中看不到该人物（含代称、职务称谓或未命中文本）；命中片段不是全文。 returned_items 按章计；more_chapters 指本次还有未返回的索引命中章；literal_match_count 是章内精确字面非重叠匹配数，literal_match_ranges 为有界 UTF-8 半开区间，索引折叠命中可能无精确位置。excerpts 中 text 为该 UTF-8 byte_range 的真实未加工原文字节；局部结论只在实际供应范围内成立。需要更多材料时使用各章 read_request 读取正文，再按实际 next_offset 续读。"
 
   defp observation_coverage_note(
          "memory_recall",

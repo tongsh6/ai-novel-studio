@@ -78,10 +78,37 @@ defmodule NovelPersistence.ProseSearchRepoTest do
       assert later.byte_range == %{start: second, end: second + byte_size("灯油")}
       assert later.preview =~ "两份菜籽油兑一份芝麻油"
 
+      for hit <- [early, later] do
+        assert %{byte_range: %{start: from, end: stop}, text: text} = hit.excerpt
+        assert String.valid?(text)
+        assert text == binary_part(body, from, stop - from)
+        assert from <= hit.byte_range.start and stop >= hit.byte_range.end
+      end
+
+      assert later.excerpt.text =~ "两份菜籽油兑一份芝麻油"
+
       assert [[^body]] =
                Repo.query!("SELECT content FROM prose_search_index WHERE chapter_id = ?", [
                  chapter.id
                ]).rows
+    end
+
+    test "UTF-8 预览切边保持原字节，省略号只用于展示" do
+      work_id = Ecto.UUID.generate()
+      body = String.duplicate("竹🍃", 20) <> "配方" <> String.duplicate("叶🍂", 70)
+      seed_chapter(work_id, "长章", body, 1)
+
+      assert {:ok, %{hits: [hit]}} = ProseSearchRepo.search(work_id, "配方")
+
+      assert [%{excerpt: %{byte_range: %{start: from, end: stop}, text: text}} = match] =
+               hit.literal_matches
+
+      assert from > 0 and stop < byte_size(body)
+      assert byte_size(text) <= 240
+      assert String.valid?(text)
+      assert binary_part(body, from, stop - from) == text
+      assert match.preview == "…" <> text <> "…"
+      refute String.contains?(text, "…")
     end
 
     test "章集合与章内匹配独立受限，不把返回数量伪装成完整结果" do
