@@ -64,7 +64,7 @@ import {
 import { actionResultBindsArtifact, committedTurnResultMatchesRows, persistedAdoptionReceiptMatchesWire } from "./lib/native_ui/adoption_contract.mjs";
 import { readBatchAuthoringHistory } from "./lib/native_ui/authoring_history_evidence.mjs";
 import { bindNativeCalls } from "./lib/native_ui/authoring_run_evidence.mjs";
-import { scopeJudgmentEvidence } from "./lib/native_ui/authoring_revision_evidence.mjs";
+import { scopeJudgmentEvidence, nativeProseExecutionEvidence } from "./lib/native_ui/authoring_revision_evidence.mjs";
 import { tianlongFixture, baselineMatches } from "./lib/quality/tianlong_fixture.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -461,6 +461,20 @@ export function selectB33PendingArtifact(turnResult, { wire, identity, scenario,
   return { unique: true, artifact: prose[0], pending, chapterRef, terminal, delivery };
 }
 
+// S4 uses the actual native prose call and persisted candidate delivery. Its
+// final reply is independent of the operation proof and cannot replace it.
+export function readB33NativeProseExecution(dir, { wire, identity, selection, history, records }) {
+  if (!selection?.unique || !identity) return null;
+  const events = withDb(dir, db => all(db,
+    "SELECT id, run_id, step_id, sequence, event_type, visibility, payload FROM agent_events WHERE run_id = ? AND event_type IN ('gate_decided','tool_started','tool_completed','artifact_created') ORDER BY sequence",
+    [identity.runId])).map(row => ({ ...row, payload: JSON.parse(row.payload) }));
+  const broadcasts = broadcastFrames(wire, {
+    topic: identity.topic, at: identity.since, runRef: identity.runId, event: "agent_event",
+  }).map(frameBody);
+  return nativeProseExecutionEvidence({
+    events, broadcasts, history, records, result: selection.delivery, artifact: selection.artifact,
+  });
+}
 
 function rowDelta(before, after, table) {
   const oldRows = requiredRows(before, table);
@@ -878,6 +892,8 @@ export function verify(dir, sliceIdArg) {
     let terminal = null;
     let judgment = null;
     let silentExecute = false;
+    let selection = null;
+    let nativeExecution = null;
     scenarioChecks.author_ack_accepted = false;
     scenarioChecks.user_message_scope_matches = false;
     if (messages.length === 1) {
@@ -915,9 +931,20 @@ export function verify(dir, sliceIdArg) {
             [identity.runId])).map(row => ({ ...row, payload: JSON.parse(row.payload) }));
           const broadcasts = judgmentEvents.map(entry => frameBody(entry).payload);
           scenarioChecks.native_judgment_calls_bound = Object.values(calls.checks).every(value => value === true);
-          judgment = scopeJudgmentEvidence({ events, broadcasts, history, records: calls.records, result: turnResult });
-          silentExecute = scenarioChecks.native_judgment_calls_bound && judgment?.action === "execute" &&
-            broadcasts.length === 0 && events.length === 1 && events[0].visibility === "developer";
+          if (scenario.id === "S4") {
+            selection = selectB33PendingArtifact(turnResult, {
+              wire, identity, scenario, start: snapshots.start, before: snapshots[scenario.id + "-before-adoption"],
+            });
+            if (scenarioChecks.native_judgment_calls_bound) {
+              nativeExecution = readB33NativeProseExecution(dir, {
+                wire, identity, selection, history, records: calls.records,
+              });
+            }
+          } else {
+            judgment = scopeJudgmentEvidence({ events, broadcasts, history, records: calls.records, result: turnResult });
+            silentExecute = scenarioChecks.native_judgment_calls_bound && judgment?.action === "execute" &&
+              broadcasts.length === 0 && events.length === 1 && events[0].visibility === "developer";
+          }
         } else {
           judgment = frameBody(judgmentEvents.at(-1))?.payload ?? null;
         }
@@ -931,7 +958,8 @@ export function verify(dir, sliceIdArg) {
       (scenario.expect_action === "execute" && silentExecute);
     scenarioChecks.no_failed_or_question_result = Boolean(turnResult) &&
       turnResult.status !== "failed" && turnResult.author_question == null;
-    scenarioChecks.judgment_event_present = Boolean(judgment);
+    if (scenario.id === "S4") scenarioChecks.native_execution_evidence_present = Boolean(nativeExecution);
+    else scenarioChecks.judgment_event_present = Boolean(judgment);
     measured.scenarios[scenario.id] = {
       ...(measured.scenarios[scenario.id] ?? {}),
       final_kind: finalKind,
@@ -949,12 +977,18 @@ export function verify(dir, sliceIdArg) {
         driverEntry,
       }));
     } else if (scenario.expect_action === "execute") {
-      const action = String(judgment?.action ?? "");
-      const capability = String(judgment?.capability ?? "");
-      scenarioChecks.judgment_execute = action === "execute";
-      scenarioChecks.judgment_capability_expected = capability === scenario.expect_capability;
+      const execution = scenario.id === "S4" ? nativeExecution : judgment;
+      const action = String(execution?.action ?? "");
+      const capability = String(execution?.capability ?? "");
+      if (scenario.id === "S4") {
+        scenarioChecks.native_execution_action_expected = action === "execute";
+        scenarioChecks.native_execution_capability_expected = capability === scenario.expect_capability;
+      } else {
+        scenarioChecks.judgment_execute = action === "execute";
+        scenarioChecks.judgment_capability_expected = capability === scenario.expect_capability;
+      }
       const beforeAdoption = snapshots[scenario.id + "-before-adoption"];
-      const selection = selectB33PendingArtifact(turnResult, {
+      selection ??= selectB33PendingArtifact(turnResult, {
         wire, identity, scenario, start: snapshots.start, before: beforeAdoption,
       });
       const pending = selection.pending ?? [];
@@ -996,8 +1030,9 @@ export function verify(dir, sliceIdArg) {
       }
       measured.scenarios[scenario.id] = {
         kind: scenario.kind,
-        judgment_action: action,
-        judgment_capability: capability,
+        ...(scenario.id === "S4"
+          ? { native_execution: nativeExecution }
+          : { judgment_action: action, judgment_capability: capability }),
         silent_execute_evidenced: silentExecute,
         pending_count: pending.length,
         pending_kinds: pending.map((entry) => entry?.artifact_type ?? entry?.payload?.object_kind ?? null),

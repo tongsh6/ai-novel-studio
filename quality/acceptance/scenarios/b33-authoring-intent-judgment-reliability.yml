@@ -61,7 +61,7 @@ assertions:
     - 讨论/条件性 no-op 的可见回复为自然语言说明，无候选卡/采纳按钮；S6 正常给出结尾讨论。
     - 重编号/写章对照正例出现对应候选卡；采纳按钮可达并经作者点击后写入。
   network:
-    - judgment.decided.done 记录 action=reply 与 action=execute/capability（重编号/写章轮），无 APP 词法强制纠正。
+    - 讨论与重编号核对实际判断事件及 action/capability；写章核对同次原生 prose_writing 调用、验证回执、门禁、执行步、候选原文和持久交付，不要求已退役的 execute 判断事件。无 APP 词法强制纠正。
     - 作者输入与冻结矩阵严格一致；业务结果绑定同一实际 run/turn/owning topic，采纳绑定唯一真实动作、ACK 与回执。
     - provider 全部为 strata 真实模型调用；llm-calls 记录真实请求/响应。
   data:

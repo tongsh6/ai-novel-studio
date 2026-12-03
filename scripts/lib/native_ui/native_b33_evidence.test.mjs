@@ -15,6 +15,116 @@ import { buildAuthoringCanonSnapshot } from "./authoring_canon_evidence.mjs";
 import { chapterSummaryMaterial } from "./chapter_summary_maintenance_evidence.mjs";
 import { canonTables } from "./fixtures/native_b71_revision_facts.mjs";
 
+import { nativeProseExecutionEvidence } from "./authoring_revision_evidence.mjs";
+import { scopeWireMessage } from "./fixtures/authoring_request_ir.mjs";
+import { sseBase } from "./fixtures/authoring_call_fixture.mjs";
+
+function nativeProseProof() {
+  const { transcript, records } = sseBase();
+  const run = transcript.run;
+  run.goal = { version: 1, source_ref: run.parent_turn_ref };
+  const scopeContent = { work_id: run.work_id, goal: {
+    provenance: "application", source_input_ref: run.goal.source_ref, version: 1 } };
+  const versions = { goal: 1, scope_revision: 1 }, sourceRefs = [{ ref: "work:" + run.work_id }];
+  const item = { item_id: "prose-item", title: "雨夜", body: "灯亮了。", rationale: "承接前文。" };
+  const args = { authoring_intent: "none", target_chapter_ref: "chapter:c", items: [item] };
+  transcript.messages[0] = { role: "user", provenance: "author", blocks: [{ type: "text", text: "原作者输入" }], source_refs: [], versions: {} };
+  transcript.messages[1].blocks = [{ type: "tool_call", name: "prose_writing", call_id: "native-judgment", arguments: args }];
+  transcript.messages.splice(1, 0, { role: "scope_update", provenance: "application",
+    blocks: [{ type: "scope", content: scopeContent }], source_refs: sourceRefs, versions });
+  const record = records[0];
+  record.request.body.messages = [{ role: "user", content: "原作者输入" }, scopeWireMessage(scopeContent, { versions, sourceRefs })];
+  record.request.body.tools = [{ type: "function", function: { name: "prose_writing", parameters: { type: "object" } } }];
+  record.response.body.tool_calls[0].name = "prose_writing";
+  record.response.body.tool_calls[0].arguments = args;
+  transcript.messages.push({ role: "tool", provenance: "tool_result", blocks: [
+    { type: "validation_result", call_id: "native-judgment", status: "passed", reason_code: "tentative_artifact_validated",
+      detail: { adoption_required: true, artifact_refs: ["prose-item"], canon_written: false } },
+  ] });
+  const artifact = { artifact_id: "as-prose", artifact_type: "prose_fragment", adoption_status: "TENTATIVE",
+    requires_adoption: true, target_chapter_ref: "chapter:c", source_tool_result_ref: "tr-prose",
+    payload: { items: [{ ...item, provider_call_ref: "pcall-1" }] } };
+  const gateResults = [{ gate: "authority", outcome: "pass" }, { gate: "write_boundary", outcome: "pass" }];
+  const result = { workspace_id: run.workspace_id, work_id: run.work_id, session_id: run.session_id,
+    turn_id: run.parent_turn_ref + ":agent:2", interaction_id: "interaction-prose",
+    agent_run: { run_id: run.run_id, parent_turn_ref: run.parent_turn_ref },
+    adoption_state: { pending: [artifact] },
+    trace_summary: { decision_type: "tool_dispatched", decision_ref: "decision-prose", plan_ref: "plan-prose",
+      tool_name: "prose_writing", tool_status: "succeeded", tool_request_id: "tq-prose",
+      tool_result_id: "tr-prose", writer_provider_call_ref: "pcall-1", gate_order_version: "adr-0005-v2", gate_results: gateResults },
+    orchestrator_decision: { decision_id: "decision-prose", decision_type: "allow_tool", first_blocking_gate: null },
+    tool_result: { tool_name: "prose_writing", status: "succeeded", tool_request_ref: "tq-prose", tool_result_id: "tr-prose",
+      output: { items: [{ ...item, provider_call_ref: "pcall-1" }] } },
+    truthfulness: { tool_called: true, tool_name: "prose_writing", tool_status: "succeeded",
+      production_write_performed: false, artifact_adopted: false, decision_type: "allow_tool" } };
+  const events = [
+    { event_type: "gate_decided", payload: { stage: "orchestrator_decided", goal_version: 1, decision_ref: "decision-prose",
+      decision_type: "allow_tool", first_blocking_gate: null, gate_order_version: "adr-0005-v2", gate_results: gateResults } },
+    { event_type: "tool_started", payload: { stage: "prose_writing_started", goal_version: 1, decision_ref: "decision-prose", plan_ref: "plan-prose", tool_name: "prose_writing" } },
+    { event_type: "tool_completed", payload: { stage: "prose_writing_completed", goal_version: 1, tool_name: "prose_writing", tool_result_ref: "tr-prose", artifact_refs: ["as-prose"] } },
+    { event_type: "artifact_created", payload: { interaction_id: "interaction-prose" } },
+  ].map((event, index) => ({ ...event, id: "event-" + index, run_id: run.run_id, visibility: "author", sequence: index + 1, step_id: index === 3 ? null : "step-prose" }));
+  const broadcasts = events.map(event => ({ ...structuredClone(event), event_id: event.id, step_ref: event.step_id,
+    workspace_id: run.workspace_id, work_id: run.work_id, session_id: run.session_id }));
+  return { history: { transcript }, records, result, artifact, events, broadcasts };
+}
+
+test("B33 native prose execution requires actual candidate, gate, tool completion and delivery, not the retired execute judgment", () => {
+  assert.equal(nativeProseExecutionEvidence(nativeProseProof())?.capability, "prose_writing");
+});
+
+test("B33 native prose execution binds every companion item to the same call, receipt and delivery", () => {
+  const p = nativeProseProof();
+  const item = { item_id: "clue", title: "伏笔", body: "纸角的泥。", rationale: "呼应正文。" };
+  const args = p.history.transcript.messages[2].blocks[0].arguments;
+  args.companion_artifacts = [{ ...item, artifact_type: "foreshadowing_seed" }];
+  const delivered = { ...item, provider_call_ref: "pcall-1" };
+  p.result.tool_result.output.companion_artifacts = [{ artifact_type: "foreshadowing_seed", items: [structuredClone(delivered)] }];
+  p.result.adoption_state.pending.push({
+    artifact_id: "as-clue", artifact_type: "foreshadowing_seed", adoption_status: "TENTATIVE",
+    requires_adoption: true, source_tool_result_ref: "tr-prose", payload: { items: [delivered] },
+  });
+  p.history.transcript.messages[3].blocks[0].detail.artifact_refs.push("clue");
+  p.events[2].payload.artifact_refs.push("as-clue");
+  p.broadcasts[2].payload.artifact_refs.push("as-clue");
+  assert.equal(nativeProseExecutionEvidence(p)?.capability, "prose_writing");
+  p.result.tool_result.output.companion_artifacts[0].items[0].body = "不同的伏笔";
+  assert.equal(nativeProseExecutionEvidence(p), null);
+});
+
+test("B33 native prose execution rejects missing, mismatched or fabricated facts", () => {
+  for (const mutate of [
+    p => { p.records.pop(); },
+    p => { p.records.push(structuredClone(p.records[0])); },
+    p => { p.records[0].response.body.tool_calls[0].arguments.target_chapter_ref = "chapter:other"; },
+    p => { p.history.transcript.messages[3].blocks[0].status = "failed"; },
+    p => { p.history.transcript.messages[3].blocks[0].detail.canon_written = true; },
+    p => { p.events[0].payload.decision_type = "deny"; },
+    p => { p.events[1].payload.decision_ref = "other"; },
+    p => { p.events[2].payload.artifact_refs = ["other"]; },
+    p => { p.broadcasts.pop(); },
+    p => { p.broadcasts[0].event_id = "other"; },
+    p => { p.events[2].sequence = 1; },
+    p => { p.events[2].step_id = "other"; p.broadcasts[2].step_ref = "other"; },
+    p => { p.result.turn_id = "other-parent:agent:2"; },
+    p => { p.records[0].turn_id = "other-parent"; },
+    p => { p.result.trace_summary.gate_order_version = "wrong"; },
+    p => { p.result.trace_summary.writer_provider_call_ref = "other"; },
+    p => { p.result.truthfulness.production_write_performed = true; },
+    p => { p.result.tool_result.tool_result_id = "other"; },
+    p => { p.artifact.payload.items[0].body = "伪造正文"; },
+    p => { p.result.session_id = "other"; },
+    p => { p.history.transcript.messages[3].blocks[0].detail.artifact_refs = []; },
+    p => { p.records[0].request.body.tools = []; },
+    p => { p.broadcasts[2].payload.tool_name = "other"; },
+    p => { p.result.tool_result.output.items[0].body = "不同的正文"; },
+  ]) {
+    const proof = nativeProseProof(); mutate(proof);
+    assert.equal(nativeProseExecutionEvidence(proof), null, String(mutate));
+  }
+});
+
+
 function fixture() {
   const tables = canonTables();
   const snapshot = (rows, at) => ({
