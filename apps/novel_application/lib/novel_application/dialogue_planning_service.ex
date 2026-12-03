@@ -1248,7 +1248,7 @@ defmodule NovelApplication.DialoguePlanningService do
     frame = %DialogueFrame{
       schema_version: "3.0-draft",
       frame_id: "frame_#{run.run_id}_#{sequence}",
-      turn_id: TurnBinding.turn_id(run, sequence),
+      turn_id: TurnBinding.bind(run, sequence),
       workspace_id: run.work_id,
       primary: false,
       frame_type: :execution_candidate,

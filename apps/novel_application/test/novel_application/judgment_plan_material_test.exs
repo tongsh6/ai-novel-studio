@@ -277,8 +277,41 @@ defmodule NovelApplication.JudgmentPlanMaterialTest do
     assert state.final_turn_result.assistant_message.text =~ "两份候选的真实差异"
     assert state.final_turn_result.assistant_message.text =~ @long_tail_anchor
 
+    assert Enum.map(state.run.plan.steps, &{&1.step_id, &1.status}) == [
+             {"s1", :done},
+             {"s2", :done}
+           ]
+
     assert [initial_prompt, plan_prompt, continuation_prompt, final_prompt] =
              drain_prompt_maps([])
+
+    # 首页返还后便兑现指定的页查询；后继请求仍须依真实 next_offset 取尾页。
+    current_plan =
+      TestProviderPrompt.scope_content(continuation_prompt)["operation"]["current_plan"]
+
+    assert Enum.find(current_plan["steps"], &(&1["step_id"] == "s2"))["status"] == "done"
+
+    [receipt] =
+      Enum.filter(
+        state.observations,
+        &(get_in(&1.structured_payload, [:plan_read, :plan_step_ref]) == "s2")
+      )
+
+    payload = receipt.structured_payload
+
+    for invalid <- [
+          Map.put(payload, :outcome, "failed"),
+          Map.merge(payload, %{outcome: "partial", prose_range: %{start: 1, end: 0}}),
+          Map.merge(payload, %{outcome: "partial", source_refs: []}),
+          Map.merge(payload, %{outcome: "partial", prose_range: nil, coverage: %{}})
+        ] do
+      checked =
+        NovelApplication.AgentObservationAssembler.refresh_main_plan(state.run, [
+          %{receipt | structured_payload: invalid}
+        ])
+
+      assert Enum.find(checked.plan.steps, &(&1.step_id == "s2")).status == :pending
+    end
 
     assert RequestIR.visible_observations(initial_prompt) == []
     assert RequestIR.visible_observations(plan_prompt) == []

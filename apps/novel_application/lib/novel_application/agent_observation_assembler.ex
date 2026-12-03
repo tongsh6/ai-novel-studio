@@ -203,13 +203,15 @@ defmodule NovelApplication.AgentObservationAssembler do
   end
 
   @doc "一次真实读取至多履行一个当前计划项；绑定随观察一起提交。"
-  def bind_plan_reads(observations, run) do
+  def bind_plan_reads(observations, run, stage_state) do
     case NovelApplication.AgenticPlanDraftPlanner.current_goal_plan(run) do
       nil ->
         observations
 
       plan ->
-        pending = Enum.reject(field(plan, :steps), &(field(&1, :status) in [:done, "done"]))
+        pending =
+          budget_selection(run, stage_state) || Enum.reject(plan.steps, &(&1.status == "done"))
+
         {bound, _remaining} = Enum.map_reduce(observations, pending, &bind_plan_read(&1, &2, run))
         bound
     end
@@ -229,19 +231,57 @@ defmodule NovelApplication.AgentObservationAssembler do
          run_id: id,
          goal: %{version: version}
        }) do
-    case {field(payload, :goal_version), field(payload, :stage), field(payload, :outcome),
-          field(payload, :next_offset)} do
-      {^version, stage, outcome, nil}
-      when stage in [:exploration_observed, "exploration_observed"] and
-             outcome in ~w(observed empty_result) ->
-        {field(payload, :tool), field(payload, :query)}
-
-      _ ->
-        nil
+    if field(payload, :goal_version) == version and
+         field(payload, :stage) in [:exploration_observed, "exploration_observed"] and
+         read_query_fulfilled?(payload) do
+      {field(payload, :tool), field(payload, :query)}
     end
   end
 
   defp read_operation(_, _), do: nil
+
+  # 计划步骤绑定本次明确请求的页；后续材料资格仍由观察本身的范围、版本和 next_offset 决定。
+  defp read_query_fulfilled?(payload) do
+    case {field(payload, :outcome), field(payload, :next_offset)} do
+      {outcome, nil} when outcome in ~w(observed empty_result) -> true
+      {outcome, _} when outcome in ~w(observed partial) -> returned_read_page?(payload)
+      _ -> false
+    end
+  end
+
+  defp returned_read_page?(payload) do
+    coverage = field(payload, :coverage)
+
+    match?([_ | _], field(payload, :source_refs)) and
+      case {field(payload, :prose_range), field(coverage, :range)} do
+        {prose, _} when is_map(prose) ->
+          nonempty_page_range?(:one_based_inclusive, field(prose, :start), field(prose, :end))
+
+        {_, message} when is_map(message) ->
+          nonempty_page_range?(
+            :zero_based_exclusive,
+            field(message, :start),
+            field(message, :end_exclusive)
+          )
+
+        _ ->
+          count =
+            field(coverage, :returned_items) ||
+              field(field(coverage, :summary), :returned_graphemes)
+
+          is_integer(count) and count > 0
+      end
+  end
+
+  defp nonempty_page_range?(:one_based_inclusive, first, last)
+       when is_integer(first) and is_integer(last),
+       do: first >= 1 and last >= first
+
+  defp nonempty_page_range?(:zero_based_exclusive, start, stop)
+       when is_integer(start) and is_integer(stop),
+       do: start >= 0 and stop > start
+
+  defp nonempty_page_range?(_, _, _), do: false
 
   defp plan_read_operation(step) do
     if field(step, :kind) in [:explore, "explore"],

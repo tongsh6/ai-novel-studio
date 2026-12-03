@@ -171,21 +171,23 @@ defmodule NovelApplication.AuthoringTranscript do
   end
 
   @doc "以真实来源追加作者原文；相同身份的不同字节返回冲突。"
+  @spec record_author_turn(t(), String.t(), String.t(), keyword()) ::
+          {:ok, t()} | {:error, :author_input_conflict | :invalid_author_input}
   def record_author_turn(transcript, author_text, turn_ref, opts) do
-    with {:ok, [raw]} <- RequestIR.author_input_messages(author_text, turn_ref) do
-      message = put_author_turn_origin(raw, Keyword.get(opts, :author_turn))
+    existing = Enum.find(transcript.messages, &(&1.role == "user" and author_ref(&1) == turn_ref))
 
-      case Enum.find(transcript.messages, &(&1.role == "user" and author_ref(&1) == turn_ref)) do
-        nil ->
-          {:ok, %{transcript | messages: transcript.messages ++ [message]}}
+    case {RequestIR.author_input_messages(author_text, turn_ref), existing} do
+      {{:ok, [raw]}, nil} ->
+        message = put_author_turn_origin(raw, Keyword.get(opts, :author_turn))
+        {:ok, %{transcript | messages: transcript.messages ++ [message]}}
 
-        existing ->
-          if Projection.text_of(existing.blocks) == author_text,
-            do: {:ok, transcript},
-            else: {:error, :author_input_conflict}
-      end
-    else
-      _ -> {:error, :invalid_author_input}
+      {{:ok, [_]}, previous} ->
+        if Projection.text_of(previous.blocks) == author_text,
+          do: {:ok, transcript},
+          else: {:error, :author_input_conflict}
+
+      _ ->
+        {:error, :invalid_author_input}
     end
   end
 

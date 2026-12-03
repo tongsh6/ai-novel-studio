@@ -1324,7 +1324,7 @@ defmodule NovelApplication.AgentRunServer do
       result
       |> Map.get(:observations, [])
       |> NovelApplication.AgentObservationAssembler.confirm_plan_delivery(turn_result)
-      |> NovelApplication.AgentObservationAssembler.bind_plan_reads(state.run)
+      |> NovelApplication.AgentObservationAssembler.bind_plan_reads(state.run, state.stage_state)
 
     common =
       %{state | run: AgentRun.apply_step_patch(state.run, result[:run_patch])}
@@ -2619,10 +2619,7 @@ defmodule NovelApplication.AgentRunServer do
     turn_result =
       state
       |> budget_shortfall_turn_result(summary)
-      |> merge_checkpoint_artifacts(
-        artifact_results,
-        TurnBinding.checkpoint_turn_id(state.run, :budget)
-      )
+      |> merge_checkpoint_artifacts(artifact_results)
 
     state
     |> put_run_status(:awaiting_author)
@@ -2633,13 +2630,13 @@ defmodule NovelApplication.AgentRunServer do
     })
   end
 
-  defp merge_checkpoint_artifacts(turn_result, [], _parent_turn_ref), do: turn_result
+  defp merge_checkpoint_artifacts(turn_result, []), do: turn_result
 
-  defp merge_checkpoint_artifacts(turn_result, artifact_results, parent_turn_ref) do
+  defp merge_checkpoint_artifacts(turn_result, artifact_results) do
     pending =
-      Enum.flat_map(artifact_results, fn result ->
-        get_in(result, [:adoption_state, :pending]) || []
-      end)
+      for result <- artifact_results, entry <- get_in(result, [:adoption_state, :pending]) || [] do
+        Map.put(entry, :source_turn_ref, map_value(entry, :source_turn_ref) || result.turn_id)
+      end
 
     cards = Enum.flat_map(artifact_results, fn result -> Map.get(result, :ui_cards, []) end)
 
@@ -2647,14 +2644,6 @@ defmodule NovelApplication.AgentRunServer do
       artifact_results
       |> Enum.flat_map(fn result -> Map.get(result, :available_actions, []) end)
       |> Enum.filter(&(Map.get(&1, :action_type) in ["accept", "discard", "edit_then_accept"]))
-      |> Enum.map(fn action ->
-        action
-        |> Map.put(:source_turn_ref, parent_turn_ref)
-        |> Map.put(
-          :idempotency_key,
-          "idem:#{parent_turn_ref}:#{Map.get(action, :action_type)}:#{Map.get(action, :target_ref)}"
-        )
-      end)
 
     message =
       if pending == [] do

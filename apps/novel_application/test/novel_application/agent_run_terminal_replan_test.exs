@@ -312,6 +312,97 @@ defmodule NovelApplication.AgentRunTerminalReplanTest do
     assert {:ok, []} = RequestIR.pending_call_ids(ir)
   end
 
+  for {lookup, selected_done?} <- [{"characters", true}, {"chapters", false}] do
+    @tag :selected_read_binding
+    test "作者只选第二个查角色步骤时，实际读取 #{lookup} 的回执只兑现授权范围", %{test: label} do
+      {:ok, work} = NovelApplication.WorkService.create(%{title: Atom.to_string(label)})
+      {:ok, session} = NovelPersistence.WorkSessionRepo.ensure_active_for_work(work.id)
+
+      steps =
+        Enum.map(
+          [
+            {"stats", "stats", "核对作品统计"},
+            {"names", "characters", "此前待核对角色命名"},
+            {"chosen", "characters", "本轮核对角色阵容"},
+            {"chapters", "chapters", "下一轮再整理章节目录"}
+          ],
+          fn {id, facet, description} ->
+            TestAgenticLoopFixtures.plan_step(id, "archive_read", description)
+            |> Map.put("exploration_query", facet)
+          end
+        )
+
+      world =
+        TestAgenticLoopFixtures.plan_step("world", "world_building", "待审设定",
+          kind: "act",
+          write_intent: "tentative"
+        )
+        |> Map.put("artifact_type", "world_setting")
+
+      plan = TestAgenticLoopFixtures.plan_tool_call_result("先核资料，再据此起草设定。", steps ++ [world])
+
+      read = fn facet ->
+        [
+          TestAgenticLoopFixtures.judgment_call("judgment_decision", %{
+            action: "explore",
+            explore_request: %{tool: "archive_read", query: facet}
+          })
+        ]
+      end
+
+      propose = [
+        TestAgenticLoopFixtures.judgment_call("world_building", %{
+          artifact_type: "world_setting",
+          items: [%{item_id: "setting", title: "规则", body: "尚待核对。"}]
+        })
+      ]
+
+      ask = [
+        TestAgenticLoopFixtures.judgment_call("ask_author", %{
+          question: "请确认下一次查档范围。",
+          options: []
+        })
+      ]
+
+      run =
+        start!(
+          work,
+          session,
+          [plan.tool_calls, read.("stats"), propose, read.(unquote(lookup)), ask],
+          "先做统计；之后分别核对命名、角色阵容和章节，再给设定候选。", author_limits: %{max_steps: 1})
+
+      NovelApplication.TestAgentEventRelay.collect_agent_events_until(:awaiting_author, 5_000)
+      assert {:ok, before} = AgentRunService.state(run)
+
+      assert Enum.map(before.final_turn_result.plan_step_selection, & &1.step_ref) ==
+               ~w(names chosen chapters world)
+
+      assert {:ok, %{selected_step_refs: ["chosen"]}} =
+               TestAgenticLoopFixtures.continue_budget(before.run, {:selected_steps, ["chosen"]})
+
+      NovelApplication.TestAgentEventRelay.collect_agent_events_until(:awaiting_author, 5_000)
+      assert {:ok, after_read} = AgentRunService.state(run)
+      assert after_read.run.consumed_budget.tool_calls == 2
+
+      assert [%{structured_payload: actual}] =
+               Enum.filter(
+                 after_read.observations,
+                 &(&1.structured_payload[:query] == unquote(lookup))
+               )
+
+      expected = if unquote(selected_done?), do: "chosen", else: nil
+      assert get_in(actual, [:plan_read, :plan_step_ref]) == expected
+
+      assert Enum.map(after_read.run.plan.steps, &{&1.step_id, &1.status}) == [
+               {"stats", :done},
+               {"names", :pending},
+               {"chosen", if(unquote(selected_done?), do: :done, else: :pending)},
+               {"chapters", :pending},
+               {"world", :pending}
+             ]
+    end
+  end
+
   defp start!(work, session, calls, goal, opts \\ []) do
     {:ok, seq} = Agent.start_link(fn -> calls end)
 
