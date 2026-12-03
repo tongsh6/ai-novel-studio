@@ -120,27 +120,47 @@ defmodule NovelPersistence.LocalizedRevision do
   `byte_start/byte_end` 是整段正文（去尾分隔符，`split_segment_raw/1`），
   `page_range` 是该段在本页可见部分的 1-based 字素闭区间。部分段照常列出，
   跨页完整性由消费者按各页实际范围合并验证。
+  `natural_paragraph` 从 paragraph_ranges/1 派生全正文 1-based 自然段序号及正文
+  字节半开区间；长自然段的多个存储片段共享同一坐标，单换行不另编号。
+  坐标不是读页覆盖或执行授权；未与自然段正文相交的存储片段为 nil。
   """
   @spec page_segments(binary(), non_neg_integer(), non_neg_integer()) :: [map()]
   def page_segments(text, page_byte_start, page_byte_end)
       when is_binary(text) and is_integer(page_byte_start) and is_integer(page_byte_end) do
-    text
-    |> segment()
-    |> Enum.flat_map(fn seg ->
-      {content, _separator} = split_segment_raw(seg.raw)
-      content_end = seg.byte_start + byte_size(content)
-      from = max(seg.byte_start, page_byte_start)
-      to = min(content_end, page_byte_end)
+    paragraphs = Enum.with_index(paragraph_ranges(text), 1)
 
-      if content_end > seg.byte_start and from < to do
-        [page_segment(seg, content_end, text, page_byte_start, from, to)]
-      else
-        []
-      end
-    end)
+    {visible, _remaining} =
+      Enum.reduce(segment(text), {[], paragraphs}, fn seg, {acc, remaining} ->
+        {content, _separator} = split_segment_raw(seg.raw)
+        content_end = seg.byte_start + byte_size(content)
+        from = max(seg.byte_start, page_byte_start)
+        to = min(content_end, page_byte_end)
+
+        remaining =
+          Enum.drop_while(remaining, fn {{_start, stop}, _ordinal} ->
+            stop <= seg.byte_start
+          end)
+
+        if content_end > seg.byte_start and from < to do
+          page = page_segment(seg, content_end, text, page_byte_start, from, to)
+          paragraph = natural_paragraph(remaining, seg.byte_start, content_end)
+          {[Map.put(page, :natural_paragraph, paragraph) | acc], remaining}
+        else
+          {acc, remaining}
+        end
+      end)
+
+    Enum.reverse(visible)
   end
 
   def page_segments(_text, _page_byte_start, _page_byte_end), do: []
+
+  defp natural_paragraph([{{start, stop}, ordinal} | _], segment_start, segment_end)
+       when start < segment_end and stop > segment_start do
+    %{ordinal: ordinal, byte_start: start, byte_end: stop}
+  end
+
+  defp natural_paragraph(_ranges, _segment_start, _segment_end), do: nil
 
   defp page_segment(seg, content_end, text, page_byte_start, from, to) do
     %{

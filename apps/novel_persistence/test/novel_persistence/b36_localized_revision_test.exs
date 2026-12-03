@@ -416,6 +416,64 @@ defmodule NovelPersistence.B36LocalizedRevisionTest do
     refute Enum.any?([first, second], &(&1.segment_id == third_base.segment_id))
   end
 
+  test "自然段坐标与段内单换行、存储片段编号和页内位置相互独立" do
+    first = "甲段第一行。\n甲段第二行。"
+    second = "乙段第一行。\r\n乙段第二行。"
+    text = first <> "\n\n" <> second <> "\r\n\r\n" <> "丙段。"
+    offset = byte_size(first <> "\n\n")
+
+    assert [a, b, c] = LocalizedRevision.page_segments(text, 0, byte_size(text))
+    assert a.natural_paragraph == %{ordinal: 1, byte_start: 0, byte_end: byte_size(first)}
+
+    assert b.natural_paragraph == %{
+             ordinal: 2,
+             byte_start: offset,
+             byte_end: offset + byte_size(second)
+           }
+
+    assert c.natural_paragraph.ordinal == 3
+
+    # 只读取第二自然段的尾行，序号依旧是全正文第二段，不能按页内行数重新编号。
+    from = offset + byte_size("乙段第一行。\r\n")
+    assert [partial] = LocalizedRevision.page_segments(text, from, offset + byte_size(second))
+    assert partial.segment_id == b.segment_id
+    assert partial.natural_paragraph == b.natural_paragraph
+    assert partial.page_range.start == 1
+  end
+
+  test "超长自然段拆成多个存储片段，跨页仍绑定同一个自然段" do
+    first = String.duplicate("甲", 1_500) <> "\n" <> String.duplicate("乙", 1_500)
+    text = first <> "\n\n" <> "第二自然段。"
+    last_start = byte_size(first <> "\n\n")
+    pages = LocalizedRevision.page_segments(text, 0, byte_size(text))
+    {parts, [last]} = Enum.split_while(pages, &(&1.byte_start < last_start))
+
+    assert length(parts) > 1
+    assert length(Enum.uniq_by(parts, & &1.segment_id)) == length(parts)
+
+    assert Enum.all?(
+             parts,
+             &(&1.natural_paragraph == %{ordinal: 1, byte_start: 0, byte_end: byte_size(first)})
+           )
+
+    assert last.natural_paragraph == %{
+             ordinal: 2,
+             byte_start: last_start,
+             byte_end: byte_size(text)
+           }
+
+    assert LocalizedRevision.page_segments(text, 0, byte_size(String.duplicate("甲", 1_400)))
+           |> Enum.all?(&(&1.natural_paragraph.ordinal == 1))
+
+    assert LocalizedRevision.page_segments(
+             text,
+             byte_size(String.duplicate("甲", 1_400)),
+             last_start
+           )
+           |> Enum.filter(&(&1.natural_paragraph != nil))
+           |> Enum.all?(&(&1.natural_paragraph.ordinal == 1))
+  end
+
   test "B82 G2 页坐标：无正文页/非法范围不造段" do
     text = "甲\n\n乙"
     assert LocalizedRevision.page_segments(text, 0, 0) == []

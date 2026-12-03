@@ -239,7 +239,7 @@ defmodule NovelApplication.SessionAdoptionsReadTest do
 
     {:ok, work} = WorkService.create(%{title: "待采纳正文段坐标"})
     {:ok, session} = NovelPersistence.WorkSessionRepo.ensure_active_for_work(work.id)
-    body = "首段原文。\r\n\r\n第二段原文。\n\n第三段原文。"
+    body = "首段原文。\n首段第二行。\r\n\r\n第二段原文。\n第二段第二行。\n\n第三段原文。"
     [_first, second, _last] = LocalizedRevision.segment(body)
 
     for ref <- ["candidate-a", "candidate-b"] do
@@ -269,12 +269,39 @@ defmodule NovelApplication.SessionAdoptionsReadTest do
     assert Enum.map(detail.target_segments, & &1.segment_id) ==
              Enum.map(LocalizedRevision.segment(body), & &1.segment_id)
 
+    assert Enum.map(detail.target_segments, & &1.natural_paragraph.ordinal) == [1, 2, 3]
+    second_start = byte_size("首段原文。\n首段第二行。\r\n\r\n")
+
+    assert Enum.at(detail.target_segments, 1).natural_paragraph == %{
+             ordinal: 2,
+             byte_start: second_start,
+             byte_end: second_start + byte_size("第二段原文。\n第二段第二行。")
+           }
+
+    observed = ExplorationService.request_observation(detail) |> RequestIR.json_value()
+
+    assert Enum.map(observed["content"]["target_segments"], & &1["natural_paragraph"]["ordinal"]) ==
+             [1, 2, 3]
+
     request =
       RequestIR.new(%{
         run: %{run_id: "pending-read", work_id: work.id, session_id: session.id},
         system: RequestIR.system_envelope(instructions: "主 Agent"),
         messages: [
           RequestIR.message(:user, :author, [RequestIR.text_block("把第二段改一下。")]),
+          RequestIR.message(:assistant, :model, [
+            RequestIR.tool_call_block(
+              "judgment_decision",
+              %{
+                action: "explore",
+                explore_request: %{
+                  tool: "session_adoptions",
+                  query: Jason.encode!(%{artifact_ref: "candidate-a", offset: 0})
+                }
+              },
+              "read-pending"
+            )
+          ]),
           RequestIR.message(:tool, :tool_result, [
             RequestIR.observation_block(
               "read-pending",
@@ -283,6 +310,33 @@ defmodule NovelApplication.SessionAdoptionsReadTest do
           ])
         ]
       })
+
+    for target <- ~w(chat_completions responses_api anthropic_messages) do
+      assert {:ok, wire} = RequestIR.Projection.project(request, target)
+
+      [payload] =
+        case target do
+          "chat_completions" ->
+            for %{role: "tool", tool_call_id: "read-pending", content: content} <- wire.messages,
+                do: content
+
+          "responses_api" ->
+            for %{type: "function_call_output", call_id: "read-pending", output: output} <-
+                  wire.input,
+                do: output
+
+          "anthropic_messages" ->
+            for message <- wire.messages,
+                %{type: "tool_result", tool_use_id: "read-pending", content: content} <-
+                  message.content,
+                do: content
+        end
+
+      actual = Jason.decode!(payload)["data"]
+      assert actual["content"]["target_segments"] == observed["content"]["target_segments"]
+      assert actual["content"]["summary"] == body
+      assert actual["coverage"]["prose_byte_range"] == observed["coverage"]["prose_byte_range"]
+    end
 
     assert {:ok, binding} =
              ChapterReadEvidence.bind_target_segments(

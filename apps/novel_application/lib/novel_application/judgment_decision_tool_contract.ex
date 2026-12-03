@@ -167,7 +167,7 @@ defmodule NovelApplication.JudgmentDecisionToolContract do
               uniqueItems: true,
               items: @text,
               description:
-                "modification_scope=target_segments 时必填；其他范围均不提供。已采纳章须从本轮 chapter_read 定位；普通待采纳正文在独立的 revise_pending_artifact 工具内从本轮 session_adoptions 目标候选详情页定位。原样复制真实非空唯一 segment_id；目标不存在或有歧义不得改选其他对象。所选片段须同一对象、同源 hash、相容版本且连续页完整覆盖。存储片段不等于自然段或首句；片段内需保留的锚句必须在替换正文中保留，未选片段全部字节保持不变。不要向作者索要内部编号。"
+                "modification_scope=target_segments 时必填；其他范围均不提供。已采纳章须从本轮 chapter_read 定位；普通待采纳正文在独立的 revise_pending_artifact 工具内从本轮 session_adoptions 目标候选详情页定位。原样复制真实非空唯一 segment_id；目标不存在或有歧义不得改选其他对象。所选片段须同一对象、同源 hash、相容版本且连续页完整覆盖。存储片段不等于自然段或首句；自然段位置按读页 natural_paragraph.ordinal（全正文从1起）确定，多个存储片段可属同一自然段，仍需真实完整覆盖；片段内需保留的锚句必须在替换正文中保留，未选片段全部字节保持不变。不要向作者索要内部编号。"
             },
             character_ref:
               Map.put(

@@ -315,7 +315,7 @@ defmodule NovelCommon.Contracts.ToolOutputContract do
     %{
       name: "revise_pending_artifact",
       description:
-        "修订普通待采纳正文候选（不是已采纳章的范围替换或排版计划）。先读取同一候选的 session_adoptions 详情；局部修订用 target_segments，填写本轮实际读页中的目标段 ID，items 仅提交授权段的映射替换；整份修订用 whole_candidate，须已读全份候选，items 提交完整正文。self_report.used_context_refs 如实声明实际使用的目标读页 observation_ref；仅目录或无关材料不成立。不要改变未选区间或新建伴生候选。候选仍待作者采纳；content 必须为 null 或空字符串。",
+        "修订普通待采纳正文候选（不是已采纳章的范围替换或排版计划）。先读取同一候选的 session_adoptions 详情；局部修订用 target_segments，填写本轮实际读页中的目标存储片段 ID，items 仅提交授权段的映射替换。自然段定位使用读页 target_segments[].natural_paragraph.ordinal（全正文从1起），不是行号或 segment_id 数字；长段可对应多个存储片段，按真实范围取得完整读页后再选段；整份修订用 whole_candidate，须已读全份候选，items 提交完整正文。self_report.used_context_refs 如实声明实际使用的目标读页 observation_ref；仅目录或无关材料不成立。不要改变未选区间或新建伴生候选。候选仍待作者采纳；content 必须为 null 或空字符串。",
       input_schema: pending_prose_revision_schema(nil)
     }
   end

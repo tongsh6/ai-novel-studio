@@ -190,5 +190,19 @@
     "updated_at": "2026-11-21",
     "handling": "B87 R05 full-static-08对当前430行重新复核：originalText是本测试预置且仅含一个换行的模型原文字面量；相同原文进入历史记录与下一请求时先断言通过，再只把下一请求的换行改为空格，故意制造回放字节不一致并断言model_execute_matches_source为false。表达式不承担清洗/转义职责，没有不受信任输入流入安全输出。与full-static-07已审428行逐字比对，前方会话region fixture增加两行导致定位变化，表达式、输入和拒绝断言未改；更新本条精确指纹，07通过与08未处置失败原件均保留。",
     "recommendation": "保留原Semgrep规则与真实原文字节拒绝测试，不重写历史或为了告警更改反例；后续行号或输入来源变化时按实际表达式重新登记，不据此豁免产品文本处理。"
+  },
+  "semgrep|javascript.lang.security.insecure-object-assign.insecure-object-assign|scripts/native_b33_evidence.mjs|1046|javascript.lang.security.insecure-object-assign.insecure-object-assign": {
+    "status": "false_positive",
+    "owner": "codex",
+    "updated_at": "2026-12-03",
+    "handling": "B87 R08 S4/M08 工程门禁复核：1046 行仅把代码内构造的 scenarioChecks 布尔检查结果按 scenario.id 加点号前缀汇总到本地验收报告。键由显式属性和固定检查函数生成，不接收模型或日志提供的任意对象键；前缀键不可能是 __proto__。 两处表达式与 2fe0a621 的旧表达式一致；目标 checks 是验收脚本内存中的检查汇总，不进入 Web 响应、权限或产品写入。",
+    "recommendation": "保留原 Semgrep 规则、全部检查断言与首次失败报告；后续定位、数据来源或用途改变时重新核定，不豁免其他 Object.assign。"
+  },
+  "semgrep|javascript.lang.security.insecure-object-assign.insecure-object-assign|scripts/native_b33_evidence.mjs|1065|javascript.lang.security.insecure-object-assign.insecure-object-assign": {
+    "status": "false_positive",
+    "owner": "codex",
+    "updated_at": "2026-12-03",
+    "handling": "B87 R08 S4/M08 工程门禁复核：1065 行的 provider.checks 来自本模块 providerEvidence，逐项使用固定属性名和布尔表达式，含 splash 分支的两个显式属性；provider、请求、日志、数据库行只参与比较，不提供属性名。 两处表达式与 2fe0a621 的旧表达式一致；目标 checks 是验收脚本内存中的检查汇总，不进入 Web 响应、权限或产品写入。",
+    "recommendation": "保留原 Semgrep 规则、全部检查断言与首次失败报告；后续定位、数据来源或用途改变时重新核定，不豁免其他 Object.assign。"
   }
 }
