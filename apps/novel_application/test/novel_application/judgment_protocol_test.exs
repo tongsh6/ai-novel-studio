@@ -499,6 +499,31 @@ defmodule NovelApplication.JudgmentProtocolTest do
     assert {:error, {:author_content_registration_invalid, :source_not_available}, _state} =
              JudgmentProtocol.request_judgment(execution([result]), %{}, judgment_input())
 
+    for content <- [nil, ""] do
+      without_narrative =
+        judgment_response(content, [judgment_call("register_author_content", args)])
+
+      assert {:ok,
+              %{action: "author_content_registration", narrative: nil, narrative_source: nil}} =
+               JudgmentProtocol.request_judgment(execution([without_narrative]), %{}, input)
+
+      assert {:error, {:author_content_registration_invalid, :source_not_available}, _state} =
+               JudgmentProtocol.request_judgment(
+                 execution([without_narrative]),
+                 %{},
+                 judgment_input()
+               )
+    end
+
+    assert {:error, {:judgment_protocol_violation, :judgment_narrative_required}, _state} =
+             JudgmentProtocol.request_judgment(
+               execution([
+                 judgment_response("   ", [judgment_call("register_author_content", args)])
+               ]),
+               %{},
+               input
+             )
+
     bad =
       judgment_response("说明", [
         judgment_call("register_author_content", Map.put(args, :body, "替代正文"))

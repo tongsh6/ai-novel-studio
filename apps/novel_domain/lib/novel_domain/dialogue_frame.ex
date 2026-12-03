@@ -93,17 +93,28 @@ defmodule NovelDomain.DialogueFrame do
     end
   end
 
-  @doc "执行候选的过程正文可缺失；其他会话帧保留实际正文义务。"
+  @doc "执行候选和来源明确的原文登记可省略过程正文；其它会话帧仍需正文。"
   def valid_author_visible_draft?(%__MODULE__{author_visible_draft: draft} = frame)
       when is_map(draft) do
     case Map.fetch(draft, :message) do
-      {:ok, nil} -> frame.frame_type == :execution_candidate
+      {:ok, nil} -> frame.frame_type == :execution_candidate or registration_frame?(frame)
       {:ok, message} -> is_binary(message) and message != ""
       :error -> false
     end
   end
 
   def valid_author_visible_draft?(%__MODULE__{}), do: false
+
+  defp registration_frame?(%__MODULE__{
+         evidence_summary: %{
+           action: "author_content_registration",
+           frame_origin: "model_tool",
+           reply_record: %{response_kind: "structured_tool", provider_call_ref: ref}
+         }
+       }),
+       do: is_binary(ref) and ref != ""
+
+  defp registration_frame?(_), do: false
 
   defp check_required(errors, frame) do
     required = [

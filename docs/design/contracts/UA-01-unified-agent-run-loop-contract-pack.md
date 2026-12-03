@@ -359,7 +359,7 @@ properties:
 | 对话判断：[]，content 非空 | reply | 整段 content 即回复；reply_included 由非空内容判定；仍建立 primary DialogueFrame，按 VS-00D §11.4 标明 casual_reply 展示默认及未知模型判断；candidate_directions=[]，无默认业务动作 |
 | [propose_creative_directions] + 非空白原生 content | creative_directions | 原工具参数投影真实方向卡，原生 content 仅作同源作者说明，不从自然文本猜方向 |
 | [propose_work_profile_revision] + 非空白原生 content | work_profile_revision | 校验显式 field/value→pending work_skeleton_suggestion 候选，rationale 取同源原生 content，不直接写 works |
-| [register_author_content] + 非空白原生 content | author_content_registration | 来源验证→保真候选或返回已有对象→completed/stopped；原生 content 仅作说明，不充当作者源原文；等采纳的是候选，不是 awaiting_author 的 run |
+| [register_author_content] + 可选原生 content | author_content_registration | 来源验证→保真候选或返回已有对象→completed/stopped；原生 content 仅作说明，不充当作者源原文；等采纳的是候选，不是 awaiting_author 的 run |
 | [report_capability_gap] + 非空白原生 content | capability_gap | 初始/续行均 completed/stopped，原生 content 说明缺口；明确 goal_unfulfilled，零新业务写，不自动续行或隐式等作者 |
 | [ask_author]（对话/续行） | await_author | 按 2.2.2 A 投影、绑定、回传 |
 | [judgment_decision{action: execute, capability}] + 非空白原生 content | execute | 原生 content 仅作判断说明；既有 dispatch 的能力/对象/权限/预算重新校验 |
@@ -416,6 +416,7 @@ judgment_decision 的完整闭合分支由JudgmentDecisionToolContract持有：e
 
 #### 2.2.4 叙事绑定与结果判断
 
+- **2026-12-04 R08 M18 实模前向裁决**：独立 M18r3 已实际供应历史作者原文，模型两次选择正确来源的原生登记调用，仅因没有另写过程说明遭拒。登记的业务交付是同源保真候选或既有来源的真实复用结果，不是模型说明。沿 execute 的现有 optional_content 机制，register_author_content 的原生 content 可缺失（nil/空字符串），若提供仍按原正文合同校验并保留；禁止空白占位、伪造模型说明、改写来源、跳过来源与持久物化校验。应用事件只记录真实判断事实，frame 绑定同一次 provider_call_ref，非空正文义务继续适用于普通回复、问答及其它原必填说明操作。无说明不授予采纳；旧失败原件不变，须重新冻结实模验证。
 - **2026-11-25 R06 前向通道裁决**：普通无工具reply仍消费原生content；judgment_decision.execute、register_author_content、propose_creative_directions、propose_work_profile_revision、report_capability_gap的唯一作者正文固定为同响应原生content，工具schema移除并拒绝旧author_reasoning字段，包括null。通道由工具职责静态确定，不能按哪份更完整、自然或干净动态选择，也不提供旧字段回退。
 - ask_author仍仅以question交付完整问题；agent_plan_draft/agent_plan_revision（包括判断内的计划及独立计划）与chapter_mission/planning_mission仍仅以原工件author_reasoning交付说明。上述保留工具的content只能为nil/空串，非空含纯空白仍拒绝；不因控制工具迁移而改变强制使命工具或引入第二模型调用。直接explore的无正文边界见下一条。
 - 控制工具的原生content须为非空白字符串，完整原字节经现AgentNarrativeSource绑定同次真实ProviderOutput，并另核原工具名、真实call_id映射及完整arguments与该响应一致；不能借另一响应同文替代、裁剪前后空白、清理占位行、拼接或补写，也不能复用普通reply的占位清理路径。未知或不合格来源整体拒绝。判断事件、reply_record与候选rationale消费这份已验证narrative；有工具的响应仍是structured_tool，不因正文来源为content而冒充无工具plain_text。通过完整接收前不向作者发布。

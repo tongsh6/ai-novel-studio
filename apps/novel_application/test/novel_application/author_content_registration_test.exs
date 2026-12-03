@@ -829,6 +829,42 @@ defmodule NovelApplication.AuthorContentRegistrationTest do
     assert Enum.any?(turn_result.available_actions, &(&1.action_type == "accept"))
   end
 
+  test "原文登记不依赖模型额外过程说明，候选仍保留作者原字节" do
+    author_text = "请登记原文：灯油按两份菜籽油、一份芝麻油调配。\r\n保留领用记录。"
+
+    for narrative <- [nil, ""] do
+      provider_execution = registration_execution("turn-acr-no-narrative", narrative: narrative)
+
+      assert {:ok, spec} =
+               DialoguePlanningService.plan_agent_run(
+                 %{
+                   text: author_text,
+                   workspace_id: "ws-acr",
+                   work_id: "work-acr",
+                   session_id: "session-acr",
+                   turn_id: "turn-acr-no-narrative"
+                 },
+                 nil,
+                 provider_execution
+               )
+
+      {:ok, run} = AgentRun.new(spec.run_attrs)
+      {_context, result} = drive_judgment(spec, run, fn _ -> :ok end)
+      turn = result.turn_result
+      assert turn.outcome == "author_content_registration"
+      assert turn.assistant_message.text == ""
+      assert turn.trace_summary.reply_record.author_narrative_source == nil
+      assert turn.trace_summary.reply_record.response_kind == "structured_tool"
+      assert [pending] = turn.adoption_state.pending
+      assert pending.requires_adoption
+
+      assert [%{body: ^author_text, provider_call_ref: "author_input:turn-acr-no-narrative"}] =
+               pending.payload.items
+
+      assert Enum.any?(turn.available_actions, &(&1.action_type == "accept"))
+    end
+  end
+
   defp assert_registration_resolution_wire(request) do
     expected = Enum.sort(Enum.map(request.tools, & &1.name))
 

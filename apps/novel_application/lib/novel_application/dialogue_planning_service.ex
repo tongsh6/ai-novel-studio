@@ -1781,10 +1781,16 @@ defmodule NovelApplication.DialoguePlanningService do
        %{
          step: judgment_agent_step(run, sequence, "判断并生成本轮回应"),
          observations: [
-           judgment_observation(run, sequence, judgment.narrative, "judgment:#{turn_id}", %{
-             stage: :judgment_decided,
-             action: judgment.action
-           })
+           judgment_observation(
+             run,
+             sequence,
+             judgment_summary(judgment),
+             "judgment:#{turn_id}",
+             %{
+               stage: :judgment_decided,
+               action: judgment.action
+             }
+           )
          ],
          turn_result: turn_result,
          decision_trace: trace,
@@ -2079,9 +2085,7 @@ defmodule NovelApplication.DialoguePlanningService do
       schema_version: "3.0-draft",
       frame_id:
         "frame_" <>
-          NovelApplication.AuthorQuestion.hash(
-            {turn_id, judgment.narrative_source.provider_call_ref}
-          ),
+          NovelApplication.AuthorQuestion.hash({turn_id, judgment.reply_record.provider_call_ref}),
       turn_id: turn_id,
       workspace_id: ws_id,
       primary: true,
@@ -2289,6 +2293,10 @@ defmodule NovelApplication.DialoguePlanningService do
   # 机械摘要只记录真实判定事件，不替模型补写作者说明或伪造来源。
   defp judgment_summary(%{action: "submit_candidate"}), do: "已提出候选，等待系统校验。"
   defp judgment_summary(%{action: "execute", narrative: nil}), do: "已形成执行判断。"
+
+  defp judgment_summary(%{action: "author_content_registration", narrative: nil}),
+    do: "已形成原文登记判断。"
+
   defp judgment_summary(%{narrative: narrative}), do: narrative
 
   defp judgment_event_visibility(%{narrative_source: source}) do

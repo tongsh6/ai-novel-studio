@@ -49,6 +49,26 @@ defmodule NovelDomain.DialogueFrameTest do
                DialogueFrame.validate(%{@valid_frame | author_visible_draft: %{message: nil}})
     end
 
+    test "bound registration tool can omit process narrative; ordinary reply cannot" do
+      frame = %DialogueFrame{
+        @valid_frame
+        | author_visible_draft: %{message: nil},
+          evidence_summary: %{
+            action: "author_content_registration",
+            frame_origin: "model_tool",
+            reply_record: %{response_kind: "structured_tool", provider_call_ref: "actual-call"}
+          }
+      }
+
+      assert DialogueFrame.validate(frame) == :ok
+      assert {:error, _} = DialogueFrame.validate(put_in(frame.evidence_summary.action, "reply"))
+
+      assert {:error, _} =
+               DialogueFrame.validate(
+                 put_in(frame.evidence_summary.reply_record.provider_call_ref, nil)
+               )
+    end
+
     test "returns error if required fields are missing" do
       frame = %DialogueFrame{@valid_frame | frame_id: nil, turn_id: ""}
       assert {:error, errors} = DialogueFrame.validate(frame)
