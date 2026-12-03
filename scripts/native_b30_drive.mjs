@@ -8,10 +8,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import {
-  appPid,
   activate,
-  bindRunningTarget,
-  buildTarget,
   click,
   clickAt,
   dump,
@@ -30,9 +27,8 @@ import {
   writeAX,
 } from "./lib/native_ui/driver.mjs";
 import { flatText, writeUiComplete } from "./lib/native_ui/workbench.mjs";
-import { findMainSendButton } from "./lib/native_ui/scenario_driver.mjs";
+import { NativeScenarioHarness, findMainSendButton } from "./lib/native_ui/scenario_driver.mjs";
 import { Step } from "./lib/native_ui/driver.mjs";
-import { cleanupNativeApp } from "./lib/native_app_ownership.mjs";
 import { unloadStrataModel } from "./native_b30_evidence.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -43,7 +39,8 @@ if (!dir || !sliceId) {
   process.exit(64);
 }
 const ready = readJson(path.join(dir, "native-driver-ready.json"));
-let APP = buildTarget(ready, dir);
+const lifecycle = new NativeScenarioHarness(dir);
+let APP = lifecycle.APP;
 const EVIDENCE = path.join(ROOT, "scripts/native_b30_evidence.mjs");
 const STRATA = ready.provider === "strata";
 // B37 分型预算：确定性 provider 用默认；真实模型走 strata 预算
@@ -58,6 +55,7 @@ const step = new Step(dir);
 const screenshots = [];
 const captures = [];
 const log = [];
+lifecycle.log = log;
 let currentPhase = "init";
 let failing = false;
 
@@ -275,16 +273,8 @@ function ackFor(wire, messageRecord) {
 
 // ── 高层工作台动作 ──────────────────────────────────────────────────────────
 async function launchEmbeddedApp() {
-  execFileSync("open", [ready.app_path]);
-  const deadline = Date.now() + 90_000;
-  while (Date.now() < deadline) {
-    checkSupervisor();
-    if (appPid(APP)) break;
-    await sleep(500);
-  }
-  if (!appPid(APP)) throw new Error("native_app_did_not_launch");
-  APP = bindRunningTarget(APP);
-  activate(APP);
+  await lifecycle.rawLaunchApp();
+  APP = lifecycle.APP;
 }
 
 async function pollWorkbench(timeoutMs, label) {
@@ -344,31 +334,7 @@ async function clickByText(nodes, text, label, options = {}) {
   return safeClick(node, label);
 }
 
-// 工作台作品切换：Radix DropdownMenu 在 pointerdown 打开，AXPress 合成 click 不足以触发，
-// 用真实鼠标事件点 trigger/menuitem（仍是作者可见入口，不改产品）。
-async function openWorkMenu(trigger, label) {
-  const menuOpen = (_text, nodes) => nodes.some((node) => node.role === "AXMenuItem");
-  if (Array.isArray(trigger.frame) && trigger.frame.length >= 4) {
-    clickAt(APP, trigger.frame[0] + trigger.frame[2] / 2, trigger.frame[1] + trigger.frame[3] / 2);
-  } else {
-    safeClick(trigger, `${label}:menu-trigger`);
-  }
-  let opened = await tryPollAx(menuOpen, 6_000);
-  if (!opened) {
-    safeClick(trigger, `${label}:menu-trigger-axpress`);
-    opened = await tryPollAx(menuOpen, 6_000);
-  }
-  return opened;
-}
-
-function clickMenuItemByMouse(item, label) {
-  if (Array.isArray(item.frame) && item.frame.length >= 4) {
-    clickAt(APP, item.frame[0] + item.frame[2] / 2, item.frame[1] + item.frame[3] / 2);
-    return true;
-  }
-  return false;
-}
-
+// Reuse the same owned native lifecycle and visible work selector as the current B71 driver.
 function focusedNode() {
   try {
     return focused(APP);
@@ -377,119 +343,22 @@ function focusedNode() {
   }
 }
 
-// WKWebView 自定义下拉：trigger 用真实鼠标点开；菜单项优先 AXPress，失败再试键盘方向键选择。
-async function selectWorkMenuItem(title, label, attempt) {
-  const opened = await openWorkMenu(
-    dumpNodes().find((node) => node.role === "AXPopUpButton" && String(node.desc ?? "") === "作品"),
-    `${label}:attempt${attempt}`,
-  );
-  if (!opened) return { switched: null, opened: false };
-  const items = opened.nodes.filter((node) => node.role === "AXMenuItem");
-  const item = items.find((node) => node.title === title) ?? items.find((node) => textOf(node).includes(title));
-  if (!item) return { switched: null, opened: true, items };
-  if (attempt === 1) {
-    writeAX(opened.nodes, path.join(dir, `${label}-work-menu.ax.txt`), APP);
-    fs.writeFileSync(path.join(dir, `${label}-work-menu.text.txt`), axText(opened.nodes));
-    log.push({ op: "work_menu_items", label, items: items.map((node) => node.title || textOf(node)).slice(0, 20) });
-  }
-  if (attempt === 1) {
-    // AXPress 触发菜单项选中
-    try {
-      safeClick(item, `${label}:menuitem-axpress`);
-    } catch (error) {
-      log.push({ op: "work_menu_axpress_failed", label, error: error.message });
-    }
-  } else if (attempt === 2) {
-    clickMenuItemByMouse(item, `${label}:menuitem-mouse`);
-  } else {
-    // 键盘：方向键在菜单内移动焦点，命中目标标题后回车选中。
-    for (let step = 0; step < 10; step += 1) {
-      pressKey(APP, "down");
-      await sleep(250);
-      const focused = focusedNode();
-      const focusedText = textOf(focused ?? {});
-      if (focusedText.includes(title)) {
-        pressKey(APP, "return");
-        break;
-      }
-    }
-  }
-  const switched = await tryPollAx((_text, current) => visibleWorkTitle(current) === title, 12_000);
-  if (!switched) log.push({ op: "work_menu_item_clicked_without_switch", label, attempt, item_title: item.title });
-  return { switched: switched?.nodes ?? null, opened: true, item };
-}
-
-async function switchWorkViaMenu(title, label) {
-  for (let attempt = 1; attempt <= 3; attempt += 1) {
-    const nodes = dumpNodes();
-    if (visibleWorkTitle(nodes) === title) return nodes;
-    const result = await selectWorkMenuItem(title, label, attempt);
-    if (result.switched) {
-      await tryPollAx((text) => /同步已连接/u.test(text) || /已连接/u.test(text), 60_000).catch(() => null);
-      return result.switched;
-    }
-    const stillOpen = dumpNodes().some((node) => node.role === "AXMenuItem");
-    if (stillOpen) {
-      pressKey(APP, "escape");
-      await sleep(400);
-    }
-  }
-  throw new Error(`work_switch_failed:${title}`);
-}
-
 async function ensureWork(title, label) {
   const nodes = await waitWorkbenchReady(label);
   if (visibleWorkTitle(nodes) === title) return nodes;
-  let switched = null;
-  try {
-    switched = await runStep("maintenance", `switch_work:${label}`, () => switchWorkViaMenu(title, label));
-  } catch (error) {
-    log.push({ op: "work_menu_failed", label, error: error.message });
-  }
-  if (switched) return switched;
-  // 兜底：经隔离副本测试数据准备（works.updated_at）后重开应用，等价于作者上一次打开目标作品后重开。
-  await markWorkNewest(workIdForTitle(title));
-  const restarted = await restartApp(`${label}:work-fallback`);
-  if (visibleWorkTitle(restarted) === title) return restarted;
-  return runStep("maintenance", `switch_work_menu:${label}`, () => switchWorkViaMenu(title, label));
+  return runStep("maintenance", `switch_work:${label}`, () => lifecycle.rawSwitchWork(title, label));
 }
 
-function workIdForTitle(title) {
-  const config = readJson(path.join(dir, "b30-native-config.json"));
-  if (title === WORK_A_TITLE) return config.seed.work_a_id;
-  if (title === WORK_B_TITLE) return config.seed.work_b_id;
-  throw new Error(`unknown_work_title:${title}`);
-}
-
-function markWorkNewest(workId) {
-  execFileSync("python3", ["-c", [
-    "import sqlite3,sys,datetime",
-    "db=sqlite3.connect(sys.argv[1], timeout=10)",
-    "ts=datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.%f')+'Z'",
-    "db.execute('update works set updated_at=? where id=?',(ts,sys.argv[2]))",
-    "db.commit(); db.close()",
-  ].join("\n"), path.join(dir, "database", "ai_novel_studio_test.sqlite3"), workId], { stdio: "ignore" });
-}
-
-// 刷新（关闭重开）语义：只关本批独立可执行路径的原生窗口，再打开同一 app bundle。
 async function restartApp(label) {
   await runStep("restore", `restore:${label}`, async () => {
-    await cleanupNativeApp(dir);
-    await sleep(400);
-    execFileSync("open", [ready.app_path]);
-    const deadline = Date.now() + 12_000;
-    while (Date.now() < deadline) {
-      checkSupervisor();
-      if (appPid({ ...APP, pid: null })) break;
-      await sleep(400);
+    try {
+      await lifecycle.rawCloseAppAndRelaunch();
+    } finally {
+      APP = lifecycle.APP;
     }
-    if (!appPid({ ...APP, pid: null })) throw new Error("native_app_did_not_relaunch");
-    APP = bindRunningTarget(APP, { relaunch: true });
-    activate(APP);
   });
   return waitWorkbenchReady(`${label}:restored`);
 }
-
 // ── 输入/发送/回合 ──────────────────────────────────────────────────────────
 function findComposer(nodes) {
   return nodes.find((node) => isMainComposer(node)) ?? null;
@@ -598,6 +467,15 @@ async function sendAuthorInput(text, label, prepared = false) {
     if (prepared) {
       assert.equal(composerDomValue(), text, "prepared author draft must remain exact before send");
     } else {
+      // Each independent request starts from the current author-visible input mode.
+      const ordinary = (nodes) => Boolean(findComposer(nodes) && findMainSendButton(nodes));
+      const newDiscussion = (nodes) => nodes.find((node) => node.role === "AXButton" && node.title === "开始新讨论");
+      let observed = await pollAx((_text, nodes) => ordinary(nodes) || Boolean(newDiscussion(nodes)), 30_000, `${label}:input_mode`);
+      if (!ordinary(observed.nodes)) {
+        safeClick(newDiscussion(observed.nodes), `${label}:new_discussion`);
+        observed = await pollAx((_text, nodes) => ordinary(nodes), 30_000, `${label}:new_discussion_ready`);
+        log.push({ op: "new_discussion", label, at: nowIso() });
+      }
       await fillComposer(text, label);
     }
     let afterType = dumpNodes();
@@ -780,14 +658,24 @@ async function openReadingMode(label) {
 
 async function clickReadingChapter(title, marker, label) {
   return runStep("maintenance", `reading_chapter:${label}`, async () => {
-    const nodes = dumpNodes();
-    const candidates = nodes.filter(
-      (node) => (node.value === title || node.title === title) && Array.isArray(node.frame) && node.frame[1] > 0,
-    );
-    if (candidates.length === 0) throw new Error(`reading_toc_title_not_found:${title}`);
-    const target = candidates.sort((a, b) => a.frame[0] - b.frame[0])[0];
+    const { nodes } = await pollAx((_text, current) => current.some(
+      (node) => node.role === "AXStaticText" && node.value === title &&
+        node.actions?.includes("AXPress") && Array.isArray(node.frame) && node.frame[1] > 0,
+    ), 30_000, `${label}:directory_entry`);
+    const candidates = nodes.filter((node) => node.role === "AXStaticText" &&
+      node.value === title && node.actions?.includes("AXPress") && Array.isArray(node.frame));
+    assert.equal(candidates.length, 1, "目录条目必须可见且唯一");
+    const target = candidates[0];
     safeClick(target, `${label}:chapter`);
-    return pollAx((text) => matchText(text, marker), 45_000, `${label}:chapter_content`);
+    const result = await pollAx((_text, current) => {
+      const headingIndex = current.findIndex((node) => node.role === "AXHeading" && node.title === title);
+      if (headingIndex < 0) return false;
+      const end = current.findIndex((node, index) => index > headingIndex && node.role === "AXHeading" && String(node.value) === "1");
+      return current.slice(headingIndex + 1, end < 0 ? undefined : end)
+        .some((node) => matchText(textOf(node), marker));
+    }, 45_000, `${label}:chapter_content`);
+    log.push({ op: "reading_chapter_selected", label, title, target_path: target.path, at: nowIso() });
+    return result;
   });
 }
 
@@ -866,14 +754,15 @@ const WORK_A_TITLE = "B30 章节重编号复现作品";
 const WORK_B_TITLE = "B30 卷蓝图复现作品";
 const TEXTS = {
   t1: "把第2卷章节编号理顺，内容不要动",
-  t2: "把第2卷第11章和第12章的编号对调",
+  t2: "把第2卷第2章和第3章的编号对调",
   t3: "把第2卷章节编号理顺，内容不要动",
   t5: [
     { id: "no_volume_named_multi_volume", text: "把章节编号理顺，内容不要动" },
     { id: "out_of_range_ninth_volume", text: "把第九卷章节编号理顺，内容不要动" },
-    { id: "duplicate_chapter_numbers", text: "把第2卷第11章和第11章的编号对调" },
+    { id: "duplicate_chapter_numbers", text: "把第2卷第2章和第2章的编号对调" },
+    { id: "stale_title_numbers", text: "把第2卷第11章和第12章的编号对调" },
   ],
-  t8: "把第12章正文整章通读修订一遍，让行文更通顺，情节不要改。",
+  t8: "把第2章正文整章通读修订一遍，让行文更通顺，情节不要改。",
 };
 
 function requirePending(turnResult, type, label) {
@@ -932,10 +821,10 @@ async function runRenumberScenario() {
   await capture("T4-archive-toc");
   await closeArchive("T4");
   await openReadingMode("T4");
-  await clickReadingChapter("第12章：旧钱与旧名", /旧钱锚点/u, "T4-ch12");
-  await capture("T4-reading-12");
-  await clickReadingChapter("第11章：外门名册上的空白", /门册空白锚点/u, "T4-ch11");
-  await capture("T4-reading-11");
+  await clickReadingChapter("第2章：旧钱与旧名", /旧钱锚点/u, "T4-ch2");
+  await capture("T4-reading-2");
+  await clickReadingChapter("第3章：外门名册上的空白", /门册空白锚点/u, "T4-ch3");
+  await capture("T4-reading-3");
   await closeReadingMode("T4");
   await capture("T4-back-to-workbench");
 
@@ -944,7 +833,8 @@ async function runRenumberScenario() {
     evidence("capture", `t5-before-${negative.id}`);
     const turn = await sendAuthorInput(negative.text, `T5:${negative.id}`);
     const assistantText = String(turn.turnResult?.assistant_message?.text ?? "");
-    await waitVisible(/无法确定|没有找到|超出当前作品结构|多个候选|请指出/u, 60_000, `T5:${negative.id}:refusal`);
+    assert(assistantText.trim(), `negative_reply_missing:${negative.id}`);
+    await waitVisible(assistantText, 60_000, `T5:${negative.id}:refusal`);
     await capture(`T5-${negative.id}`);
     if (assistantText) log.push({ op: "negative_assistant_text", id: negative.id, text: assistantText });
     evidence("capture", `t5-after-${negative.id}`);

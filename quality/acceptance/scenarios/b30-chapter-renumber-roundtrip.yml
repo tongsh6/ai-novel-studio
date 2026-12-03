@@ -31,10 +31,10 @@ setup:
   env_note: 隔离 test DB；确定性 provider 驱动判断绑定（维护能力本身零 provider）；真实模型意图归 CP4。
   trial_matrix:
     - T1 正例：真实输入「把第2卷章节编号理顺，内容不要动」→ judgment maintain_chapter_structure → 候选可见 old→new 映射（display_number_only）→ 保存到作品 → seq 原子更新；回执 committed_mapping/object_count/warnings；id/章数/归卷/正文 hash/title 文本/摘要引用不变。
-    - T2 对调：「把第2卷的第11章和第12章的编号对调」→ 两阶段交换唯一冲突处理，id/正文不变。
+    - T2 对调：「把第2卷第2章和第3章的编号对调」→ 两阶段交换唯一冲突处理，id/正文不变。
     - T3 再次 dense：无重复移动/幂等（重复确认不再次移动）。
     - T4 刷新/消费者：刷新后新 seq 稳定、无重复采纳入口；TOC 顺序与 seq 一致；阅读按章点选可见对应正文。
-    - T5 负例矩阵：多卷未点名/越界第九卷/重复编号 → 澄清或作者可见拒绝、零写入、不新增章、不回退 plot_outline/prose_writing。
+    - T5 负例矩阵：多卷未点名/越界第九卷/重复当前编号/历史标题编号 → 澄清或作者可见拒绝、零写入、不新增章、不回退 plot_outline/prose_writing。
     - T6 卷蓝图/类型边界：骨架作品真实规划卷章+规划下一卷采纳后蓝图只存 volumes.blueprint、Chapter 无蓝图行/不占 seq；seed harness 混排蓝图章块 type_mismatch 整体回滚零行。
 user_flow:
   - open: 真实 Tauri runner（原生窗口 + 真实前后端）打开 seed 作品 A（两卷；第二卷 3 章标题第11/12/13章但 seq 3/4/5，各带 accepted 正文+摘要）。
@@ -42,10 +42,10 @@ user_flow:
   - observe: 候选卡「章节重编号变更计划（3 章）」+ old→new 映射行 + title_number_mismatch warnings。
   - click: 「保存到作品」。
   - verify: seq 按映射原子更新；chapter id/章数/归卷/正文 hash/title 文本/摘要引用不变；回执 committed_mapping/object_count/warnings。
-  - send: 「把第2卷的第11章和第12章的编号对调。」→ 保存到作品 → 两章 seq 交换、id/正文不变。
+  - send: 「把第2卷第2章和第3章的编号对调。」→ 保存到作品 → 两章 seq 交换、id/正文不变。
   - send: 再次「把第2卷章节编号理顺，内容不要动。」→ 保存到作品 → 无重复移动（幂等）。
-  - refresh: 刷新页面 → 新 seq/正文 hash/章数稳定；无重复采纳入口；档案 TOC 顺序与 seq 一致；阅读按章点选可见对应正文。
-  - send: 负例「把章节编号理顺，内容不要动」/「把第九卷章节编号理顺，内容不要动」/「把第2卷第11章和第11章的编号对调」→ 澄清/作者可见拒绝、零写入。
+  - refresh: 刷新页面 → 新 seq/正文 hash/章数稳定；无重复采纳入口；档案/阅读 TOC 完整 ID、seq、当前显示标题与独立预期一致；按当前第2/3章点选，对应稳定 ID 的正文读回与原字节一致。
+  - send: 负例「把章节编号理顺，内容不要动」/「把第九卷章节编号理顺，内容不要动」/「把第2卷第2章和第2章的编号对调」/「把第2卷第11章和第12章的编号对调」→ 澄清/作者可见拒绝、零写入。
   - open: 作品 B（骨架）→ 规划卷章结构 → 保存到大纲 → 规划下一卷（先保护草稿、准备范围、作者编辑发送）→ 保存到大纲 → 蓝图只在 volumes.blueprint、无蓝图 Chapter/不占 seq；seed harness type_mismatch 证据。
 evidence:
   required:

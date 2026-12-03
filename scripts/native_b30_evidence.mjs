@@ -11,6 +11,7 @@ import { createHash } from "node:crypto";
 import os from "node:os";
 import { execFileSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
+import { requestIdentity, requestReplies } from "./lib/native_ui/scenario_evidence.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -33,6 +34,8 @@ export const slices = Object.freeze({
       "t5-after-out_of_range_ninth_volume",
       "t5-before-duplicate_chapter_numbers",
       "t5-after-duplicate_chapter_numbers",
+      "t5-before-stale_title_numbers",
+      "t5-after-stale_title_numbers",
       "t8-before",
       "t8-after",
       "t6-before",
@@ -628,14 +631,15 @@ function checkProductionFingerprint(dir) {
 
 // ── 场景 1：章节重编号 roundtrip（T1–T6）+ T8 档案类型边界 ──────────────────────
 const T1_TEXT = "把第2卷章节编号理顺，内容不要动";
-const T2_TEXT = "把第2卷第11章和第12章的编号对调";
+const T2_TEXT = "把第2卷第2章和第3章的编号对调";
 const T5_NEGATIVES = [
   { id: "no_volume_named_multi_volume", text: "把章节编号理顺，内容不要动" },
   { id: "out_of_range_ninth_volume", text: "把第九卷章节编号理顺，内容不要动" },
-  { id: "duplicate_chapter_numbers", text: "把第2卷第11章和第11章的编号对调" },
+  { id: "duplicate_chapter_numbers", text: "把第2卷第2章和第2章的编号对调" },
+  { id: "stale_title_numbers", text: "把第2卷第11章和第12章的编号对调" },
 ];
 const T6_PLAN_TEXT = "请基于当前作品规划卷章结构，并生成章节大纲。";
-const T8_REVISION_TEXT = "把第12章正文整章通读修订一遍，让行文更通顺，情节不要改。";
+const T8_REVISION_TEXT = "把第2章正文整章通读修订一遍，让行文更通顺，情节不要改。";
 
 function renumberChecks(dir, config, wire, appRecords, production) {
   const snap = (name) => read(dir, `${name}.json`);
@@ -692,16 +696,20 @@ function renumberChecks(dir, config, wire, appRecords, production) {
   const acceptButtonsAfterRefresh =
     countButtons(refreshedAx, "保存到作品") + countButtons(refreshedAx, "保存到大纲") +
     countButtons(refreshedAx, "应用分段方案") + countButtons(refreshedAx, "保存为章节正文");
-  const tocAfterRefresh = latestToc(wire, t4After.at);
-  const tocTitles = tocAfterRefresh.chapters.map((row) => row.title);
-  const expectedTitles = [...t4After.work_a.chapters].sort((a, b) => a.seq - b.seq).map((row) => row.title);
-  const tocOrderMatchesSeq =
-    JSON.stringify(tocTitles.filter((title) => expectedTitles.includes(title))) ===
-    JSON.stringify(expectedTitles.filter((title) => tocTitles.includes(title)));
-  const reading12 = axText(dir, "T4-reading-12");
-  const reading11 = axText(dir, "T4-reading-11");
-  const readingQueriesVisible =
-    /阅读模式/u.test(reading12 + reading11) && /旧钱锚点/u.test(reading12) && /门册空白锚点/u.test(reading11);
+  const expected = expectedRenumberChapters(seed.work_a.chapters);
+  const t4Window = wire.filter((row) => row.at >= t4After.at &&
+    row.at < snap("t5-before-no_volume_named_multi_volume").at);
+  const reading = renumberReadingFacts(t4Window, config.seed.work_a_id, expected);
+  const tocAfterRefresh = reading.toc;
+  const tocOrderMatchesSeq = reading.toc_matches && same(
+    t4After.work_a.chapters.map(({ id, seq, title, volume_id, content_sha256 }) =>
+      ({ id, seq, title, volume_id, content_sha256 })),
+    expected.map(({ id, seq, title, volume_id, content_sha256 }) =>
+      ({ id, seq, title, volume_id, content_sha256 })),
+  );
+  const readingQueriesVisible = reading.contents_match &&
+    readingSelectionVisible(dir, "T4-reading-2", "T4-ch2", expected[1].display_title, "旧钱锚点") &&
+    readingSelectionVisible(dir, "T4-reading-3", "T4-ch3", expected[2].display_title, "门册空白锚点");
 
   // T5：负例矩阵
   const negativeResults = T5_NEGATIVES.map((negative) => {
@@ -779,7 +787,9 @@ function renumberChecks(dir, config, wire, appRecords, production) {
     swap_two_phase_applied:
       t2State.seq_matches_committed_mapping &&
       (t2Plan.mapping ?? []).length === 2 &&
-      t2State.chapter_identity_content_volume_unchanged,
+      t2State.chapter_identity_content_volume_unchanged &&
+      t2After.work_a.chapters.every((row) => expected.find((item) => item.id === row.id)?.seq === row.seq) &&
+      t2After.work_a.chapters.length === expected.length,
     reapply_idempotent_no_move: t3SeqsUnchanged && t3NoNewChapters,
     refresh_stable_and_consumers:
       refreshedStable && acceptButtonsAfterRefresh === 0 && tocOrderMatchesSeq && readingQueriesVisible,
@@ -886,18 +896,63 @@ function applyStateChecks(before, after, plan) {
   };
 }
 
-function latestToc(wire, afterAt) {
-  const replies = wire
-    .filter((record) => record.direction === "received" && isFrame(record) && record.at >= afterAt)
-    .map((record) => record.frame[4]?.response ?? record.frame[4])
-    .filter((response) => Array.isArray(response?.volumes));
-  const latest = replies.at(-1) ?? null;
-  return {
-    volumes: latest?.volumes ?? [],
-    chapters: (latest?.volumes ?? []).flatMap((volume) =>
-      (volume.chapters ?? []).map((chapter) => ({ title: chapter.title, seq: chapter.seq ?? null, volume_title: volume.title })),
-    ),
-  };
+// Independent expectation from the frozen seed + the author operations T1 dense, T2 swap, T3 no-op.
+export function expectedRenumberChapters(seedChapters) {
+  const ordered = [
+    [1, 1, "第01章：潮声之前"],
+    [4, 2, "第2章：旧钱与旧名"],
+    [3, 3, "第3章：外门名册上的空白"],
+    [5, 4, "第4章：账外的名字"],
+  ];
+  assert.equal(seedChapters.length, ordered.length, "seed chapter count drift");
+  return ordered.map(([originalSeq, seq, display_title]) => {
+    const original = seedChapters.filter((row) => row.seq === originalSeq);
+    assert.equal(original.length, 1, "seed chapter identity must be unique");
+    return { ...original[0], seq, display_title };
+  });
+}
+
+// TOC and chapter-content replies must bind to their actual request on the owning work topic.
+export function renumberReadingFacts(wire, workId, expected) {
+  const replies = (event, predicate) => wire.filter((row) => row.direction === "sent" &&
+    isFrame(row) && row.frame[2] === `workspace:${workId}` && row.frame[3] === event && predicate(row.frame[4]))
+    .map((request) => {
+      const matches = requestReplies(wire, requestIdentity(request, event), request.at);
+      return matches.length === 1 && matches[0].frame[4]?.status === "ok"
+        ? matches[0].frame[4].response : null;
+    });
+  const tocReplies = replies("get_toc", (body) => body?.work_id === workId);
+  const toChapters = (toc) => (toc?.volumes ?? []).flatMap((volume) =>
+    (volume.chapters ?? []).map((chapter) => ({
+      id: chapter.id, seq: chapter.seq, title: chapter.title, volume_id: volume.id,
+    })));
+  const expectedToc = expected.map(({ id, seq, display_title, volume_id }) =>
+    ({ id, seq, title: display_title, volume_id }));
+  const toc_matches = tocReplies.length > 0 && tocReplies.every((toc) =>
+    toc?.work_id === workId && same(toChapters(toc), expectedToc));
+  const contents_match = expected.every((chapter) => {
+    const contents = replies("get_chapter_content", (body) => body?.chapter_id === chapter.id);
+    return contents.length > 0 && contents.every((content) => {
+      if (content?.id !== chapter.id || !Array.isArray(content.scenes)) return false;
+      const actual = content.scenes.map((scene) => scene.content).filter((text) => typeof text === "string" && text !== "");
+      return chapter.content_sha256 === null
+        ? actual.length === 0
+        : actual.length === 1 && sha256(actual[0]) === chapter.content_sha256;
+    });
+  });
+  const latest = tocReplies.at(-1);
+  return { toc_matches, contents_match, toc: { volumes: latest?.volumes ?? [], chapters: toChapters(latest) } };
+}
+
+function readingSelectionVisible(dir, capture, label, title, marker) {
+  const ax = axDump(dir, capture);
+  const log = read(dir, "b30-native-driver-log.json").captures;
+  const selection = log.find((row) => row.op === "reading_chapter_selected" && row.label === label && row.title === title);
+  const heading = ax.indexOf("AXHeading, " + title);
+  const nextHeading = ax.indexOf("AXHeading, ", heading + 1);
+  return Boolean(selection) && heading >= 0 &&
+    ax.includes("AXStaticText, Value: " + title) &&
+    ax.slice(heading, nextHeading < 0 ? undefined : nextHeading).includes(marker);
 }
 
 function planNextVolumeTurn(wire, dir, prefix) {
@@ -1007,8 +1062,8 @@ function verifyRenumber(dir, config) {
   for (const name of [
     "T1-candidate",
     "T4-refreshed",
-    "T4-reading-12",
-    "T4-reading-11",
+    "T4-reading-2",
+    "T4-reading-3",
     "T8-workspace-card",
     "T8-archive-outline",
     "T8-archive-outline-positive",

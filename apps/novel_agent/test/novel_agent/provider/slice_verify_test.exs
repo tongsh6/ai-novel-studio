@@ -904,6 +904,21 @@ defmodule NovelAgent.Provider.SliceVerifyChapterStructureMaintenanceTest do
     refute args["capability"] in ["plot_outline", "prose_writing"]
   end
 
+  test "B30 对调只认当前目录 seq，历史标题编号不能充当目标身份" do
+    current = judgment_prompt("把第2卷第3章和第4章的编号对调", planned_volumes: 2)
+
+    assert %{mode: :execute, change_plan: %{"mode" => "explicit", "mapping" => mapping}} =
+             SliceVerifyChapterStructure.arguments(current)
+
+    assert mapping == [
+             %{"chapter_ref" => "chapter:22222222-2222-2222-2222-222222222222", "to_seq" => 4},
+             %{"chapter_ref" => "chapter:33333333-3333-3333-3333-333333333333", "to_seq" => 3}
+           ]
+
+    stale = judgment_prompt("把第2卷第11章和第12章的编号对调", planned_volumes: 2)
+    assert %{mode: :clarify} = SliceVerifyChapterStructure.arguments(stale)
+  end
+
   test "B30 负例：不存在卷/多卷未点名 → ask_author 澄清，不猜、不生成大纲" do
     out_of_range = judgment_prompt("把不存在的第九卷章节编号理顺，内容不要动", planned_volumes: 2)
 

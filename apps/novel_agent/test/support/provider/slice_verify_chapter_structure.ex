@@ -105,17 +105,8 @@ defmodule NovelAgent.Test.Provider.SliceVerifyChapterStructure do
     end
   end
 
-  defp fixture_chapter_number_matches(scoped, number) do
-    Enum.filter(scoped, fn chapter ->
-      title_no =
-        case Regex.run(~r/第\s*(\d+)\s*章/u, chapter["title"] || "") do
-          [_, raw] -> String.to_integer(raw)
-          _ -> nil
-        end
-
-      chapter["seq"] == number or title_no == number
-    end)
-  end
+  defp fixture_chapter_number_matches(scoped, number),
+    do: Enum.filter(scoped, &(&1["seq"] == number))
 
   defp structure_execute(author_text, proposal) do
     %{
