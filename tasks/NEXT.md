@@ -6,7 +6,7 @@
 
 | 任务 | 说明 | 状态来源 |
 |---|---|---|
-| B87 | **R08 doing / NOT PASS（正式 9/12）**。主 Agent 已接管创作与计划，旧专属 Flow 和机械语义游标已退役。计划、预算选步、在途改目标与后台恢复已通过同提交真实桌面验收，见 [D4-3c / D4-4c](slices/B87-model-interaction-request-projection/R08.md#d4-3c--d4-4c-主-agent-执行完整计划预算选步与在途调整2026-12-03)。[U3-B3 审读裁决与修订输入](slices/B87-model-interaction-request-projection/R08.md#u3-b3-普通审读裁决与修订输入2026-12-03) 已签收。U3-B/C 下一卷范围持久授权检查点已签收（`2ab7d13f`，B30 原生 16/16）；下一步收口 composer 明确作者发送、退役旧直发动作与旧规划标记，再核 durable 持久选择和 U3-E，U3/U4 后进入 R18/R19。 | [B87](slices/B87-model-interaction-request-projection.md) |
+| B87 | **R08 doing / NOT PASS（正式 9/12）**。主 Agent 已接管创作与计划，旧专属 Flow 和机械语义游标已退役。计划、预算选步、在途改目标与后台恢复已通过同提交真实桌面验收，见 [D4-3c / D4-4c](slices/B87-model-interaction-request-projection/R08.md#d4-3c--d4-4c-主-agent-执行完整计划预算选步与在途调整2026-12-03)。[U3-B3 审读裁决与修订输入](slices/B87-model-interaction-request-projection/R08.md#u3-b3-普通审读裁决与修订输入2026-12-03) 已签收。下一卷范围持久授权及统一输入工程检查点已提交（`2ab7d13f`、`39f5e6ae`，卷蓝图原生16/16），旧直发事件退役；[U3-B4](slices/B87-model-interaction-request-projection/R08.md#u3-b4-下一卷统一输入开工2026-12-03) 仍缺章节重编号T4独立回归及Pencil同步，不代签U3-E。下一步核B30显示/稳定身份判据并补验、退役 `generate_micro_plan`、核durable显式选择；U3/U4后进入R18/R19。 | [B87](slices/B87-model-interaction-request-projection.md) |
 ## 后续候选
 
 | 任务 | 承接结果 / 依赖 | 状态来源 |
