@@ -196,6 +196,63 @@ WritingCoordinate
 
 **验收义务**：不仅证明生成成功，还分别证明系统位置计算正确、实际模型请求提供同源位置及相关材料、模型据此改变创作/评审行为、作者在生成前真实可见并能走现有裁决/调整入口，且未虚构未实现事实、未忽略已知后文、未越权改章。稳定身份、结构更新、素材资格、旧历史及作者主权保持。真实桌面证据与独立语义审读不可由标签、模型自报、单测或历史 PASS 代签。B87 原退出条件、预注册、既有运行证据不改变；本目标由独立 B93 受控实现。
 
+##### 3.0.1.2 目标绑定与坐标消费
+
+> 2026-12-04 前向设计评审稿，承接 [08 §7.2](../08-novel-element-model.md#72-创作坐标体系) 及 §3.0.1.1 已确认的共同位置感知目标。保留上方原 CP0 结构及其历史执行证据作为现阶段对照；本节提出语义契约与迁移终态，不将旧字段表直接扩展成万能 DTO。B93 CP0 核定具体字段、owner 和生产路径后才实施/替换现役契约，不新增 B87 退出前置。
+
+**目标绑定的单位是实际操作及其当前作者目标版本，而不是作品全局游标。** 作者真实输入及合法选择确立约束；模型理解目标、提出操作和需要的读取对象；APP 核实对象的真实身份、归属、当前事实、材料资格与操作授权。讨论、规划和求证可以处于未定目标状态；模型可自由提出相对位置或新对象，只有承重操作才要求其必要范围已解析。新建合法对象可没有既存目标 ID，但必须有现有创建义务及真实可用父级/规划范围；不得将已指定却未找到的章节回退成新建、最新章节或同名章。
+
+**字段与事实所有权（语义对照，不是新 JSON schema）**：
+
+| 信息 | 生产者 / 权威来源 | 消费与约束 |
+|---|---|---|
+| work/workspace/session、run、当前作者来源、goal version | 现有作者接收记录、AgentRun、TurnInteractionService、RequestIR；沿其各自真实 ID/引用 | 绑定实际作用域；作者原文由现 user/author 消息唯一供应，不复制到坐标中，不从 parent/ref 或最新会话猜测 |
+| 作者选择、模型提出的操作与目标 | 已有 draft_chapter_ref、volume_scope、审读来源、AgentPlan/工具参数及 AuthoringTask.kind 等 | 明确作者选择与模型建议分开；模型计划不是授权；后续 steer 不继承失效初始授权。浏览/引用仅为材料，不能扩大目标 |
+| 已绑定对象身份/范围 | 现目标解析、实际作品索引/ReadingProjection 与真实对象 owner；章用稳定 chapter_ref；已有 scene/volume/其他对象 ref 按适用操作核实 | AuthoringTask.scope、当前 operation 及相关事实沿现 owner 消费；标题/章序是展示或解析输入，不是稳定身份。显式 ref 失败不按标题回退；唯一精确标题匹配仅在现合法规则内使用，歧义/缺失/不可用沿既有 MissingPolicyResult/ask_author 表达 |
+| 创作行为与目标粒度 | 现合法 capability、action、AuthoringTask.kind/scope/operation_effect 等 | 动作与目标粒度一致，但不由一个全局 lifecycle 或 max seq 推断；未证目标时保留未知，不为了输出坐标虚构对象；生命周期仅为必要指导信息 |
+| 结构顺序及关系、前后实现位置 | Work/Volume/Chapter/Scene 当前结构及 Draft/Adoption 当前正文，沿实际读取 owner 派生 | 完整结构和当前正文事实先计算，再按预算供应相关关系；需实际来源、可用版本/新鲜度和覆盖；存在未写/部分/完整完成/候选/不存在/未知分别表达，不用 has_prose 或状态代替完成证明 |
+| 正文基线及操作区间 | 现 ReadingProjectionRepo、ChapterReadEvidence、LocalizedRevision、ChapterRevisionScope；真实稿件/场/版本及实际读取的原文、hash、segment/自然段/页范围 | 复用既有 scope.refs、target_chapter_ref、base_ref、base_hash、expected_base_versions、target_segment_ids 等适用字段，不要求每项操作都具备全套；版本值是相应 owner 的并发/身份令牌，不当作者版本序号；多场正文保留其实际版本集合 |
+| 故事时间、记忆与其他位置适用事实 | 现连续性/记忆/账本 owner；B54/B64/B67 分别承担真实时间关系、窗口适用性、修订派生一致性 | 沿现事实与真实 Observation，未知不标当前确认，不把过滤通过当适用性证明。读取后文是求证/约束，不是目标时点已发生剧情；不要求为 B93 新建故事时间对象 |
+| 权限、预算、实际材料与覆盖 | AgentRun authority、现执行/采纳门、RequestIR.Scope、Observation、现读取回执 | 绑定身份不授予额外权限；读目标不扩大写范围。source_refs 仅说明来源；base_refs/真实 Observation 才证明实际供应；已供应不等于完整读取或已正确使用 |
+
+**绑定与更新机制**（逻辑状态关系，不引入新状态机或必经工具阶段）：
+
+- 未定目标：可提供真实作品身份、现有作者约束与可探索入口；不把目录末尾/历史目标标成活动目标。模型提议目标仍为提议；APP 从真实目录/对象/授权建立当前合法绑定，失败按现门/提问/缺口处理。
+- 已绑定目标：用于该作者目标版本下的适用操作；当前请求投影的事实、作者可见位置及后续受理引用同一绑定和事实来源。模型可以读取不同对象形成约束，不能由读取结果自动变更写目标。
+- 在需要目标位置事实的正文生成前，应让真实模型请求和作者可见状态取得该事实，而不是在模型已产生正文后才解析 ref 并事后补上 Scope/日志。当前原生候选可由同一模型响应提出目标并产正文，受理时 bind_native_prose 的成功只证明受理绑定，不证明生成前模型或作者已感知位置。B93 CP0/CP2 需核实际先行来源（作者已选目标、计划、现有章使命、探索或可见的当前事实），优先复用既有调用与动作，不增加固定规划门或纯判断轮。若任务确实缺少承重位置依据，沿原求证/澄清边界取得，不能以事后拒收/重写代替生成前义务；正常简单创作和合法新建不为坐标而强制加步骤。
+- 目标调整、结构/正文/授权变化：比较真实目标版本、对象归属及相应材料当前资格，在下一次受影响的读取、生成、修订或采纳前按现机制更新或拒绝失效基线。作品 revision 不是章序/正文/材料全部新鲜度的替身；使用实际来源已有版本/完整性/必要新鲜读证，不编造全局坐标版本。目标改变不使所有旧观察自动失效；仍适用且通过当前资格校验的可复用，旧目标授权及过期基线不能恢复。已产生候选继续保留其原目标和血缘，不自动重定向或覆盖。
+- 请求及恢复：沿 [VS-00M §5.2/§5.2.1](VS-00M-model-interaction-request-response-contract-pack.md#52-base--history--scope--author--tool-责任)、VS-00L/UA-01 的原 scope_update、AuthoringTask、真实观察、会话历史和版本化目标恢复。现行静态 System/原始 application_base 与历史 canonical 不因坐标变化重写；当前动态事实由已有 Scope/operation/Observation 承载，保留遗漏/覆盖，禁止重复拼接第二份坐标包或将未读材料注册为已供应。UI 与模型可采用不同投影体积，但活动目标和事实应同源；恢复后区分历史证据与当前资格，不从旧 TurnResult 或裁剪目录恢复新授权。
+
+**位置派生最小义务**：复用 §3.0.1.1，不新增持久 is_jump_chapter 或进度表。先从真实目录与当前已采纳正文建立目标章前后关系，区分结构缺口（对象不存在）与实现缺口（对象存在但尚未实现）；当前正文数量、连续有正文范围、最远有正文位置和经证明整章/计划完成范围各有语义。完整性未知时不能断言整章完成；仅有未采纳候选不计为已实现。实际前序、最近有正文的前序、前序未实现、已有后文可同时成立；位置计算不推断故事内时间或角色知道什么。读者、角色、模型的知识位置分别由现有相关事实 owner 与模型求证处理。
+
+**迁移及退役判据**：
+
+| 现有职责 | 前向处理 |
+|---|---|
+| WritingCoordinate / derive / MissingPolicyResult | 先审 TurnExecutionService.prepare_execution、resolve_target_chapter_identity、bind_native_prose、AuthoringTask.scope 与现执行复核的真实调用关系。优先共享现目标解析和真实绑定，MissingPolicyResult 保留必要缺失/歧义/不可用及材料资格结果；不把旧标题配对作为第二身份判断。若 WritingCoordinate 无独立必要职责且全部消费者被现绑定/投影承接，连同旧生产者退役；若有独立必要纯值语义则收窄为同源派生，不保留重复真源。不能因旧类名称消失而删真实业务判据。 |
+| 当前 UI 位置与进度 | 按 [07 §2.2](../07-workbench-ui-contract.md#22-ui-消费-contract不发明-contract) 迁移现 ReadingProjectionService/get_writing_coordinate/前端读者，保留真实历史/浏览/默认建议用途而不冒认活动目标。实际进度从结构及正文事实派生，Ledger/MemoryRecall 等消费按各自语义核对，不能简单把最大非 PLANNED 与最大采纳正文章互相替换。 |
+| 原合同/schema/测试/日志 | 由 B93 CP0 列出全体生产者、消费者、schema/codegen、缺失门、实际日志/Why/replay、UI 及真实 Tauri 义务，先按上位目标冻结独立正反例，再同批迁移当前调用/测试及退役无真实职责资产。保存真实作者内容、原请求/候选/执行证据及历史解释，不建无消费者兼容层、不修改历史 PASS/FAIL，不自动迁移真实作品数据。 |
+
+验收继续由 B93 §6 和相邻责任任务承接：真实目标与材料先于适用生成的请求证据、作者生成前可见、可调整、读写权限分离、前后约束、版本/目标变化恢复、未知诚实；模型实际创作和评审的文学语义另证。代码字段或受理成功、旧日志及普通测试不能替代当次真实模型和桌面产品的义务。现有 B87 必要问题按其真实因果链处理，独立 B93/B54/B64/B67 不自动提前或互相代签。
+
+##### 3.0.1.3 现役实现收敛方案（B93 CP0 评审候选）
+
+2026-12-04，基线 `407d6b4f`。本节是 §3.0.1.2 的技术选型建议，不新增独立 contract/ADR 真源，不宣称已批准字段或已经实现。B93 §4/§5 负责开工核定与交付；现行 B87 义务不缩减。
+
+**A. 结构与正文事实读口**。默认以现 `ReadingProjectionRepo` 为读取 owner：复用 `structure_chapters/1`、`chapter_directory/1`、`chapter_facts/1` 和当前 canon 稿选择规则；在同一实际数据库快照内读取目标与正式目录的身份、卷序/章序、结构状态、正文存在与覆盖所需最小元数据。现 `toc/1` 会读正文计算审计，`chapter_facts/1` 会计算有效字数、扫描历史及只供最多五条当前稿 ref，且多次独立查询，不能直接把两次返回拼成完整且新鲜的坐标证据。复用原查询及 canon 选择语义，按真实消费者收敛元数据读口；不为位置计算读取全书正文、历史稿全文或建立第二仓储。需要独立纯派生函数时先在现 owner 内实现；职责/消费者证明有必要才抽取。
+
+- 正式目录目标沿 VS-00J/B93：按合法卷序及章序组织的现役非归档章，全书显示章号连续 1..N。以真实目录判断前后关系，当前缺号、卷序与章序冲突属于结构问题而非虚构空章。`Chapter.sequence_rules/0`、`AdoptionRepository.renumber_chapters/4`（B30 两阶段事务）及所有创建/物化/重排入口须同一约束，核最终全集，不只验正整数/唯一。现 B30 仅改 seq、不改归卷/正文，不将其宣称已支持跨卷移动或删除；核合法入口后确定最小迁移。现 `structure_chapters/1` 排除 ARCHIVED，唯一索引 (work_id,seq) 却约束全表；归档章占号/恢复的真实数据与使用入口须核，不能自动改索引或移号。真实作者数据修复须另行获授权，读路径不静默写入。
+- 正文存在以当前 canonical 正文中实际非空片段为依据（`ReadingProjectionRepo.present_segments/1`、`accepted_chapter_material/2`）；有效字数是另外的阅读统计口径，不能以字数阈值或 draft 条数推断整章完成。仅待采纳、已撤回/替换稿或空正文不贡献当前正文；缺材料或读取失败不等于零。已知场有正文的覆盖范围与计划/章节完成分离；现 `insert_chapter/2` 可默认 COMPLETED，规划章采纳后可进入 DRAFTING，因此未证完成只展示“有正文”/“覆盖已知场”及未知完成度，不能把结构状态当文学完成证明。是否需要作者完成事实，须 CP0 核实已有明确入口及必要消费者，不默认增完成表/流程。
+- 同一完整目录下计算实际前序/后序、最近有正文前序、目标前无正文集合、目标后有正文集合、有正文章数、最远有正文章及从目录开头连续有正文范围。前序缺口与后文同时成立；另行标识真实结构缺号及未知覆盖；不能从预算裁剪子集或最大 seq 计算全局完整结果。若采用有界 ref 列表，完整计数必须先由可信事实得出，供应列表标明真实覆盖与省略；无完整证据则计数未知。完整目录与正文覆盖/新鲜度分别核，不用单一 work.revision 或 B30 最大 draft version 代替实际相关集合。无必要不新增结构 revision 表：先用现真实 ref/父归属/seq/当前状态与版本事实集合和受影响范围的重读比较；若不能满足可靠性再论证最小字段。
+
+**B. 一套章目标解析，不新增坐标中心**。以 `TurnExecutionService.resolve_target_chapter_identity/4` 的实际作品索引解析责任作为默认收敛起点，统一 `prepare_execution/1` 与 `bind_native_prose/4` 的已有目标核实，保持后者真实请求、当前正文及 `ChapterReadEvidence` 校验；不把旧标题推断带入原生协议。模型显式 ref 优先且须属于当前作品及允许范围；作者已绑定目标由现 `AgentRun.author_draft_chapter_ref/1` 和 goal/source 关系核验，冲突不自行修正。无 ref 不等于合法新建：区分作者/模型尚未选定、既存目标缺失/歧义、真实可新建任务；原生首次新稿 nil 路径须保留现作品来源/合法动作与后续受理，不用猜最新章补位。读取和写入目标仍分离。解析结果采用现真实 ref/title/status/has_prose 的语义，不以新 DTO 强制设计；必要字段缺口在现结果 owner 内补充。最终推荐退役 `WritingCoordinate` 的重复归一及标题缺失判断，由真实解析结果、现动作参数和 AuthoringTask 承接；MissingPolicyResult 保留受理缺失及材料资格职责。先完成所有生产/历史/UI/日志/有效断言接续才删除，不保持双轨，也不把收敛扩大成 TurnExecutionService 全模块拆分（B78）。
+
+**C. 生成前同源供给与受理复核**。优先扩展现 `DialoguePlanningService.judgment_scope/2`（当前仅基本 work/statistics 等）、`JudgmentProtocol.judgment_scope`、`refresh_transcript`、`ChapterMissionStep/Qualification` 与已有探索响应。明确作者选章时直接从真实当前 goal 授权和读取 owner 派生位置；无需为此额外调用模型。自由输入的章目标可由现计划/使命或按需读取产生真实可核目标提议；模型先读章不等于选择写目标，不为所有探索都改活动目标。已知适用目标后，让同一次派生进入真实后续请求与现活动面；现 `chapter_read` 首页/空章观察、目录以及原计划提供已有语义入口，核实际材料与覆盖，避免在每个分页重复位置/全书知识。原生 tool response 同时提出目标并产正文的路径若此前没有必要位置事实，事后绑定不是生成前证明；沿已存在工具、合法提议/求证路径使有承重位置依赖的生成在下一次实际调用前取得真实事实；只有证明确无可复用途径才论证最小能力调整，不给每轮增加强制计划、目标确认或固定额外调用。作者未明确授权共享章使命写入时仍限于原 Run 内使命/待采纳候选（VS-00E），不将绑定升级为写入许可。
+
+投影字段候选（**语义示例，非已冻结 wire schema**）：沿现 `facts.chapters` 使用实际 chapter ref、work_id、已知 seq/父卷与正文存在性；位置关系和完整性属于有明确来源的 derived context，关联实际 `target_chapter_ref`；操作绑定沿现 `operation`/AuthoringTask.scope；goal 只用现目标版本及真实作者来源；按需供应最近前序/前序无正文及后文已实现的 refs 或有界摘要和 count，沿现 coverage/omissions 表达实际供应。内部计算结果与对模型供应的事实分别记录；关系中未提供的 ref 不能冒充 base_refs 或实际读证。具体键名由 CP0 与当前 schema/renderer/实际消费者查重后定，不新建 request root、持久坐标包或新全局版本号。现 `JudgmentProtocol.refresh_transcript/6` 比较 content、sources 和 versions，已有 Scope 更新边界；在相关目标/事实变动时重派生后复用该机制，保留旧 canonical，不能仅追加“坐标变了”的文字。受理阶段 `bind_native_prose`、当前基线/观察校验及采纳门仍验证目标、实际材料和权限，旧候选不改归属。
+
+**D. 作者侧同源投影**。现 `AgentRunState.project/2` 是实时 Channel 与持久 activity 查询共用纯投影，优先在真实 run state/活动的现有承载中供应调用方已核验且与请求同源的必要位置事实，不让纯投影直接查库；当前 payload 还没有完整的目标位置事实，不能宣称直接支持。核 `WorkspaceChannel.agent_run_state_payload`、`ProviderActivityService`、现事件发布、恢复及前端 `agentRunStateWire/workspaceRuntimeState/WorkspaceChat` 的可见语义；使用 work/session/run/goal version/实际当前材料资格，不将旧 run 的最后结果作为当前目标。在生成前现 UI 能显示明确目标与前序/后文情况，未知就表达未定，不增加阻断确认。是否需要补现活动事件或 state wire 字段取决于实际恢复与实时消费者；不另建状态中心，不暴露私有证据。退役旧 `get_writing_coordinate` 的活动目标职责前，迁移其真实消费者、TurnResult.writing_coordinate schema/codegen 与对应日志/Why/replay 义务；历史结果仍可审阅，不为历史兼容保留旧现役生产者。
+
 #### 3.0.2 ReaderEffectBrief
 
 `ReaderEffectBrief` 是从小说创作第一性原理补上的"读者侧目标"，来源于章级方向（E18-E22）、作者意图（v2 23）和质量门（v2 31）：

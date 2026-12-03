@@ -24,6 +24,35 @@
 
 S4 的实际目录是 1/3/5/7 四个章对象，不能据此认定 2/4/6 是待写章或证明真正跳章创作。保留原夹具、原失败和已验证记录；B93 自建/复用适格隔离夹具，必须包含实际存在且未实现正文的章节。
 
+### 2.1 2026-12-04 全局创作坐标职责复核（开工前分析，不启动 CP0）
+
+作者总体认同“基础寻址/创作上下文/位置派生事实”分层组合方向，并要求继续核对实体、字段、生产者、消费者与事实来源。以下仅记录本地静态证据及 CP0 需核事项；具体字段、删除、迁移及实施方案仍待核定，不替代 VS-00C/08/VS-00L/M 等权威契约，不改变 B87/B91/B93 的当前排期及验收。核查起点 `3d5efb16`（干净），期间至 `407d6b4f` 仅 R08 记录更新，相关源码未变；未运行新模型/桌面验收。
+
+| 核查面 | 现役事实与定位 | 待核处理方向 / owner |
+|---|---|---|
+| 目标绑定与坐标值对象 | `TurnExecutionService.prepare_execution/1` 先调用 `resolve_target_chapter_identity/4`，得到真实 ref/title/status 后再派生 `WritingCoordinate`，由 `MissingPolicyResult.evaluate/1` 消费；坐标本身不持章 ref。原生路径 `JudgmentProtocol.decode_prose_creation` → `TurnExecutionService.bind_native_prose/4` 已从实际作者/Run/RequestIR/章正文基线生成 `AuthoringTask.scope`；后续仍有执行复核，不是可直接删除的独立旧链。 | CP0 核统一语义目标的解析与受理是否能共享现 owner，标题只作输入或展示；`WritingCoordinate` 是职责收敛/潜在退役候选，不直接扩字段。保留缺失/歧义/版本/作者授权/日志、真实候选受理与历史解释义务；如实证是 B87 必要缺口，按 §7 处理。 |
+| 作者位置展示 | `ReadingProjectionService.current_writing_coordinate/2` 从最近非空 TurnResult 取卷/章标题，缺失回退 TOC 末有章卷；`WorkspaceChannel.get_writing_coordinate` 与前端 `WorkspaceChat.refreshWritingCoordinate` 消费。不是当前活动目标的同源投影。 | CP0/CP3 核活动目标、历史结果、浏览选择、建议默认位置是否被混称“当前”；先做真实原生改目标/新会话/重排反例，目标未定时不得冒认历史或末卷。保留有价值的历史/默认语义，不预设全部删除。 |
+| 结构、正文和实现进度 | B25/B30 已有稳定章 ref 与重编号。现 `ReadingProjectionRepo.toc/1`、`chapter_content/2` 及作品统计提供目录、已采纳正文/场/版本和审计事实；`LedgerRepository.written_progress/1` 取最大非 PLANNED 章，`MemoryRecallRepo.current_chapter_position/1` 取最大有采纳稿章，两个口径并不等同。前者实际被章使命、账本对账读取。 | CP1/CP2 核完整结构与正文事实源；存在/有正文/完整完成/最大/连续位置分开表达，勿靠状态或最大章号推断；按真实消费者收敛派生读口，不机械合并不同语义，复用 B67，不建全局进度真源。 |
+| 记忆、故事时间与信息边界 | `NarrativePosition` 多字段结构，`MemoryValidity.within_window?/4` 实际仅按章 UUID→seq 判定；目标/边界未解析当前不约束。显式目标在 `MemoryRecallRepo` 优先于最大已采纳章。`timeline_node_id` 尚无生产时间关系消费者（B54）；VS-00F §2.4 的角色/读者知情与窗口有效性不同。 | B93 仅核当前真实目标如何接入现有效窗与账面；B64 保持实际适用性与实模验收，未知不约束不等于确认有效，不能擅改 AU09 既有策略；B54/B67 仍各自承接时间/旧贡献；信息账与 B92/既有质量合同沿现 owner 核证。 |
+| 正文/执行寻址 | `ChapterReadEvidence`、`ChapterRevisionScope`、`LocalizedRevision` 及 RequestIR.Scope/Observation 已有实际读页、范围、版本、源 hash、当前作者轮与权限语义；`AgentRun` 已有 work/session/goal version/step/authority，初始作者章节与下一卷授权按真实来源绑定。 | 复用 B87/B91，读取对象可多于写入对象；读取资格、坐标、授权、实际操作互不替代。坐标不证明材料已经供应或模型理解；禁止另建坐标中心、全局游标、独立授权/证据层。 |
+
+上述为 §2/§4 的前置补证与待核前提，既有 B93 各 CP 未开始；不把字段缺失、代码可达或历史记录直接当成现产品已复现缺陷，不回签原验收。若已有机制满足独立目标则保留，若无独立消费者且现机制承接义务则迁移并退役。具体全局原则确认后归入 08 §7 及各自合同，B93 不成为第二设计真源。
+
+### 2.2 2026-12-04 前向设计收敛记录（开工前评审）
+
+作者总体认同全局分层方向并要求进入正式设计收敛。权威设计已归入 [08 §7.2 创作坐标体系](../../docs/design/08-novel-element-model.md#72-创作坐标体系)、[VS-00C §3.0.1.2 目标绑定与坐标消费](../../docs/design/contracts/VS-00C-creative-context-assembly-contract-pack.md#3012-目标绑定与坐标消费)，并在 21/22/28、06、07、VS-00M 各原责任合同补充衔接边界。详细方案仍为前向评审稿，不将总体认可解释为字段冻结、数据迁移或启动实施的授权。现任务 CP 均未签收，不更改 NEXT、原 §6 分母或已有独立任务范围。
+
+CP0 在上述权威设计与 §4 开放项内收敛以下工作，复用已登记 checkpoint，不增新批次：
+
+| 核定顺序 | 必须产出的结果（非新增持久实体） | 归属 |
+|---|---|---|
+| 1. 现役目标链与责任复核 | 真实作者输入/目标版本、模型提议、章身份/基线与受理门的实际链路；逐个核 WritingCoordinate、AuthoringTask、MissingPolicyResult 及现 Scope/Observation 的职责、字段来源和消费者，确定一套绑定及适用性机制 | CP0 → CP2；复用 B87/B91，当前必要缺陷按 §7 处理 |
+| 2. 结构及实现事实 | 复用 B25/B30 与实际 ReadingProjection，核连续章序、稳定引用、合法结构变化、已采纳/候选/完成证据、前后关系及数据处置边界；不为未知编造完整性或章号 | CP0 → CP1/CP2；B64/B67/B54 保持其独立责任 |
+| 3. 生成前真实消费 | 核当前统一 Agent 原生候选与绑定时点：bind_native_prose 在模型响应后验证 ref/基线，并不证明生成前共同感知。以 §6 的真实作者入口、实际模型请求/观察及原生 UI 为判据，核现先行目标/计划/章使命/探索和可见位置是否足够；能复用则不增调用，无必要机制则不建新对象 | CP0 → CP2/CP3 |
+| 4. 迁移与退役清单 | 逐一查现 WritingCoordinate 生产/缺失策略、TurnResult 字段、get_writing_coordinate/阅读投影、schema/codegen、真实日志/Why/replay、原 CP0/前端/原生验收消费者；确认移除条件与现职责接续。禁止双轨、保留无主实现、倒签旧验收、毁损真实作者内容；不因删旧结构删有效业务判据 | CP0 → CP4，原真实桌面/独立语义证据仍需完成 |
+
+评审未决：B93 CP0 仍需冻结实际完成语义、合法新建与目标缺失边界的必要字段、当前有效版本/投影及现目标绑定 owner 去留；真实作品缺号处理与模型预算须按原任务另行授权。静态方案不声明原生模型或 UI 已达到新目标。本次工作仅设计文档，无产品代码、schema、任务状态、数据或验收变更。
+
 ## 3. 开工七问与范围
 
 - **Contract**：上节三份目标契约及既有稳定章身份、作者裁决、材料资格、实际请求与原生 UI 合同。CP0 对承重合同形成必要 ADR/字段设计，明确新旧边界，不以现实现妥协。
@@ -44,6 +73,20 @@ S4 的实际目录是 1/3/5/7 四个章对象，不能据此认定 2/4/6 是待�
 4. 实际目标时点的使命、伏笔、人物/记忆、账面和评审消费者，识别已支持机制及真正缺口。先复用 B64/B67/B39 原路径，不为未证价值重做。检查前后材料变动、目标 steer、候选/采纳变化后的旧位置资格和历史回放。
 5. 作者在真正生成前如何看到位置、影响与现有可调整动作：优先非阻断式提示，不制造确认门；材料确实不足时仍走既有提问或诚实缺口。具体文案/交互、最小代表性实模矩阵、成本上限由 CP0 定稿并确认。
 
+### 4.1 第四阶段技术方案与任务核定（2026-12-04，开工前评审）
+
+技术方案归 [VS-00C §3.0.1.3](../../docs/design/contracts/VS-00C-creative-context-assembly-contract-pack.md#3013-现役实现收敛方案b93-cp0-评审候选)。核查基线 `407d6b4f`，本地只有前两轮设计/任务文档改动；本轮仍为静态核查，无新运行、真实作品读写、模型调用、代码或 schema 变更。不签 CP0、不改变 NEXT。新增可定位证据：`ReadingProjectionRepo.chapter_directory/1` 为卷序后章序，`structure_chapters/1` 排除归档而唯一索引全表约束；`chapter_facts/1` 最多五条 current_draft_refs 且非整体事务；`AdoptionRepository.insert_chapter/2` 默认 COMPLETED 与现规划章采纳 DRAFTING 路径不同；`renumber_chapters/4` 只修改 seq；`AgentRunState.project/2` 为现实时/持久活动共享纯投影。详见上述设计，问题已归本任务原开放项，不新增台账。
+
+| 决策 | 推荐技术结论 | 核定/阻塞 |
+|---|---|---|
+| T1 事实读口 | ReadingProjectionRepo 为首选读 owner，共享当前 canon 稿选择，统一快照下计算结构、正文存在、前后关系和覆盖；不直接拼 TOC/截断 facts，不建坐标库 | CP0/CP1 确定最小元数据和受影响范围新鲜度 |
+| T2 结构写口 | B30 事务与 Chapter 规则收敛现有创建/物化/结构修改的最终目录不变量；保留稳定 ref | 归档占号/恢复、缺号旧数据及卷章冲突先查真实数据与入口，需作者数据处置授权；不自动改卷归属/补章 |
+| T3 真实目标 | 复用 TurnExecutionService 真实目标解析与 native 受理，目标/动作由现 AgentRun/AuthoringTask/Scope 表达，推荐 WritingCoordinate 在消费者迁移后退役，MissingPolicyResult 保留必要义务 | CP0/CP2 核实际调用、独立缺失/歧义/基线/授权及生成前来源，若有独立必要语义需实证后收窄 |
+| T4 实际供给 | 现 judgment_scope/refresh_transcript/章使命/探索；真实目标确定后按需提供当前位置，模型生成后再校验不得倒充事前事实 | CP2 核已明确选择及自由输入两类真实请求，不为所有任务增加新工具/计划/确认 |
+| T5 作者投影 | 复用 AgentRunState、现活动事件/恢复、Channel/前端状态，当前/历史/浏览/建议分离 | CP3 核真实生成前可见性、恢复和目标版本；确认最小 wire 字段，旧活动坐标入口同批退役 |
+| T6 完成语义 | 现 canonical 非空正文存在与已知场覆盖作为可证进度，未证完整不显示整章完成；保留现结构状态的独立语义 | CP0 核已有作者完成事实/实际消费者，不能凭 COMPLETED 自动认定完成，也不默认增加新完成动作或存储 |
+| T7 独立验收与退役 | 现真实桌面和模型证据分工；源 schema/生成文件、旧生产者/测试/日志/Why/replay 消费同步收口 | CP4，保留有效义务及历史原件；另行确认实模预算与样本 |
+
 ## 5. 有限实施计划（CP 均未开始）
 
 | CP | 内容 | 退出判据 |
@@ -53,6 +96,24 @@ S4 的实际目录是 1/3/5/7 四个章对象，不能据此认定 2/4/6 是待�
 | CP2 | 同源创作位置：完整结构元数据派生并绑定目标及版本，贯通当前计划与后续实际模型角色；消费真实前文、未实现计划、已有后文，核既有记忆与账面适用。 | 目标/结构改变、裁剪/未知、部分正文、跳章及补写、重写的同源请求和资格证据；无旧位置代签、无额外纯判断调用；只整改本任务承重缺口。 |
 | CP3 | 作者可感知：沿现计划/活动、结构面与说明消费 CP2 事实，现目标调整、提问/缺口、采纳与恢复。 | 真正生成前能看见目标及异常位置，作者可定位并通过现动作调整；不把明确跳章变成强制二次确认，不显示技术 ref；同源内容和刷新/恢复反例。 |
 | CP4 | 受控端到端验证、消费者清理、文档与真实桌面/独立语义收口。 | 确定性矩阵、真实 Tauri 及有限实模语义分别达标，完整现役门禁与同源证据通过；无旧协议/失效 UI 双轨，无无主承重缺口，失败保留不刷分。 |
+
+### 5.1 分组交付与具体核查矩阵（第四阶段候选）
+
+以下细化原 CP，不是新 task 或新的排期；每组完成其独立证据后按可 review 粒度提交，CP3 必须和 CP2 有效消费同步，不允许后端标完成而 UI 长期落后。
+
+| 组 | 涉及现有 owner / 资产 | 交付和独立验证 |
+|---|---|---|
+| CP0-A | 08 §7.2、VS-00C §3.0.1.2–3、VS-00J、B25/B30、AgentRun/AuthoringTask/Scope、现任务与 schema | 核实际 ref/授权、创建与结构变更入口、归档和完成语义、真实数据处置边界、Scope/Observation/作者投影的必要字段与预算。补独立正反例和必要 ADR/现合同修订，未确认处不写产品。 |
+| CP1-A | Chapter.sequence_rules/next_sequence、AdoptionRepository.renumber_chapters 与现物化入口、SQLite chapter index | 独立反例：跨卷正式顺序、1/3/5 缺号、插入/合法删除/重排、归档占号及事务失败；核最后实际结构连续、身份不变、无无据新章、作者内容不变。复用 b30_renumber_test、b30_renumber_adoption_test、b30_chapter_structure_maintenance_test；未证真实数据不执行迁移。 |
+| CP1-B | ReadingProjectionRepo/Service、WorkspaceContext、原进度读口；现 reading_projection_repo_test、ledger_repository_test、B30 消费回归 | 同快照正式目录＋当前 canon 正文元数据，独立 fixture 区分空章、候选、历史稿、部分场、非 PLANNED 无稿、未知与归档；证明前后位置、最远/连续有正文结果，不把完整完成标错。查询不把整书正文作为位置计算必需材料；实际成本随现元数据量评估，不增缓存或新表。 |
+| CP2-A | TurnExecutionService.resolve_target_chapter_identity/bind_native_prose/prepare_execution、MissingPolicyResult、AuthoringTaskBuilder、AgentRun/AgentPlanToolContract | 现唯一解析责任，明确作者选择、模型提议、未定/缺失/歧义、跨作品、合法新建与受理资格；复用 cp0_writing_coordinate_test、agent_run_native_prose_flow_test、missing_policy_result_test 的业务断言；核相邻修订/规划目标不被错误归一。 |
+| CP2-B | DialoguePlanningService.judgment_scope、JudgmentProtocol.refresh_transcript、ChapterMissionStep/Qualification、ExplorationService、RequestIR/ObservationQualification | 同源真实目标与位置 facts 先于承重生成；既有 scope_revision/goal 和实际材料资格更新；检查模型自由选择与作者显式选择、补写/跳写、read≠write、旧 scope/错误 ref/裁剪/版本变化。复用 judgment_initial_snapshot_test、chapter_mission_binding_test、现 native prose flow 和 chapter read 测试；不可用时不伪造事实，不新增固定轮次。B64/B67/B54 只按各自已登记边界衔接。 |
+| CP3 | AgentRunState、ProviderActivityService、WorkspaceChannel、AgentEvent、前端 agentRunStateWire/workspaceRuntimeState/WorkspaceChat、现结构面、Pencil 及 UI 设计 | 真实目标在生成前可见，目标变更/跨会话/恢复按正确版本显示，浏览不改权限，历史和建议不冒认当前；复用现状态 wire/WorkspaceChat 运行测试、原生 Tauri 驱动，先核原型及实际入口，保留可用作者动作。必要的产品/原型截图按 AGENTS 随实现交付。 |
+| CP4 | 写作坐标旧域对象、TurnResult schema/codegen、get_writing_coordinate、旧前端接口、日志、Why/replay、原 CP0/VS00E/Channel 验收资产 | 按实际引用迁移/退役，不将旧测试 PASS 作为新义务；查 `git grep WritingCoordinate/writing_coordinate/get_writing_coordinate` 的现役消费者，历史原件不重写。复用现 B30/WR01/B71 等注册原生 driver 的适格部分，B93 真实语义分母仍为 §6；确定性与独立实模分别记录，工程门禁、桌面证据及清理完整才签收。 |
+
+补充反例（细化 §6，不改变其既有分母）：① 目录含归档第2章、活动第1/3章：不能把隐藏归档冒充未写章；真实数据修复前诚实报告结构缺口，不补造数据。② 只有已采纳第1场及计划第2场，或自动 COMPLETED 但未证章使命完整：显示已有正文及已知覆盖，不显示写完。③ 读取第1/7章、目标第3章：真实材料不授权其他章；实际生成前的位置证明绑定第3章，不能用同轮工具输出事后补证。④ 合法 steer、重编号/正文变化和候选旧版本：下一受影响操作重核，历史原件及其他仍合格观察可留。⑤ 无绑定目标、查询失败、只读到截断目录：不把未知当空，不能从 UI 或 max seq 伪造目标。⑥ 正常顺序/讨论/规划/合法新建：没有位置依赖时不为统一坐标增加模型调用或确认门。
+
+实际模型/桌面运行前由 CP0 冻结同源可观测结果、原 §6 有限样本（至少真跳写与真补写/回改）、真实 Provider/预算及失败保留规则；本轮只完成方案与任务分组，不宣称这些测试已运行或 B93 已实施。
 
 ## 6. 独立验收场景与失败判据
 

@@ -201,6 +201,8 @@ RequestIR（已存在，生产中立契约）：
 - **Writer / Reviewer**：按目标读需要的全章/目标段/章计划/角色状态/作者风格样本；范围、覆盖、未读、当前 accepted 基线与 tentative 明示，不能以省 Token 代替完整基线。
 
 
+**创作坐标投影边界（2026-12-04，前向设计评审）**：作品及实际目标的寻址、创作上下文和位置派生事实由 [08 §7.2](../08-novel-element-model.md#72-创作坐标体系) / [VS-00C §3.0.1.2](VS-00C-creative-context-assembly-contract-pack.md#3012-目标绑定与坐标消费) 定义。静态 system/application_base、已保存 canonical 原件不因目标变化重写；当前动态目标、版本、事实及适用操作沿现 Scope/AuthoringTask/Observation owner 供应和更新。目标未定、已绑定、材料未读/未知、授权和实际执行分别表达；模型提出的目标不能当真实作品事实或作者授权。继续遵循真实来源、版本、覆盖、遗漏及已供应引用契约，不为坐标另建请求根字段、嵌套对象白名单、第二套 IR/renderer/协议或固定 prompt。具体物理字段和受影响生产者/消费者由 B93 CP0 与实际 B87/B91 现契约核定；不增加 R08/R18/R19 的独立验收前置。
+
 ### 5.2.1 R02 当前 Scope 纯值契约（2026-11-14）
 
 R02 沿用现有 `RequestIR`、`AuthoringTranscript`、`DialogueContext`、`ContextSourceRef` 与 `AuthoringTask`；不新增持久实体、仓库、通用 ContextBlock 或第二份 Provider JSON 真源。新生产的 Scope 唯一形状为 `scope_update/application` 消息中的一个 `{type: "scope", content: {...}}` 块。外层 `source_refs/versions` 仍是该消息的来源与版本；`content` 使用既有 JSON payload codec，不增加 nested-key 白名单。

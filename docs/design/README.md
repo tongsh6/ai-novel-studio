@@ -1,5 +1,7 @@
 # 当前设计文档入口
 
+> 2026-12-04 创作坐标体系前向设计评审：[08 §7.2 全局语义与不变量](08-novel-element-model.md#72-创作坐标体系) → [VS-00C §3.0.1.2 目标绑定与坐标消费](contracts/VS-00C-creative-context-assembly-contract-pack.md#3012-目标绑定与坐标消费) → [B93 既有任务](../../tasks/slices/B93-nonlinear-authoring-coordinate.md)。沿原领域、记忆、UI 和模型交互合同衔接；总体方向已获作者认可，具体字段及迁移待核定，不新增实施批次或改变主线排期。
+
 > 模型交互协议候选的完整阅读入口：[VS-00M 配套规范与样例](contracts/model-interaction/README.md)。该附件保留源基线和草案状态；[候选 Schema](schemas/model-interaction/README.md)、[覆盖矩阵](acceptance/model-interaction-coverage.md) 与 [B87](../../tasks/slices/B87-model-interaction-request-projection.md) 相互关联，不另建协议/任务真源。
 
 > 2026-11-24 当前范围裁决：作者将原 R09–R16 独立为 [B89 · 作者授权治理与可控自动工作](../../tasks/slices/B89-author-controlled-execution.md)，现编号 A01–A08，明确重新排期后才恢复；[B87](../../tasks/slices/B87-model-interaction-request-projection.md) 保留 R00–R08、R17–R19，B89 不作为其完成前置。[VS-00M](contracts/VS-00M-model-interaction-request-response-contract-pack.md) 仍为共同设计入口，执行状态分别只在两份原任务维护；既有失败与未验收结论不变。以下日期记录保留原决策背景，当前范围以本条及原任务为准。
