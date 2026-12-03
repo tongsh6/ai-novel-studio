@@ -1,5 +1,5 @@
 id: b71-authoring-planning
-title: B71 CP4b：主 Agent 的计划、暂停恢复、多候选交付与在途目标调整
+title: B71 CP4b：主 Agent 的计划、暂停恢复、多候选交付、目标调整与运行进程丢失
 tier: nightly
 surface: tauri
 entrypoint: scripts/quality_accept.sh b71-authoring-planning --surface tauri
@@ -22,6 +22,7 @@ invariants:
   - why-reads-persisted-facts-without-provider-calls
   - relaunch-preserves-exact-plan-and-pending-delivery-identity-without-provider-calls
   - switch-work-isolates-plan-and-pending-deliveries-and-return-preserves-original-identities
+  - durable-owner-loss-rejoins-the-same-checkpoint-without-replaying-execution
   - tentative-artifacts-require-author-adoption
 
 setup:
@@ -53,6 +54,12 @@ user_flow:
   - send: 通过同一工作台的调整当前任务入口发送“取消尚未交付的世界设定，保留已给出的角色候选。只用一句话确认这次调整。”
   - verify: 同一运行目标版本递增；角色保留原结果与字节，旧世界返回留原生拒收记录，新目标获得真实回复
 
+
+  - send: 请按同批计划设计一个角色，再设计相关世界设定；这是一项可恢复的长任务。
+  - wait_for: 第四个独立运行已提交计划、档案读取和一个角色候选，世界设定请求已派发、尚无返回
+  - restart: 外部监督器终止该隔离后端并用原数据库启动新进程，保持桌面窗口打开
+  - verify: 工作台自动重新加入原作品会话，显示检查点已恢复、实时控制不可用与重新发起任务入口
+
 evidence:
   required:
     - screenshot
@@ -69,6 +76,7 @@ assertions:
     - 真实窗口显示角色与世界设定两类草稿及保存入口，未执行采纳
     - 为什么面板显示不调用模型的持久回放说明，不泄漏工具名、call_id、Request IR或私有推理
   network:
+    - 后台换代的监督回执绑定实际前后 PID、同一数据库身份和健康检查；工作台重新加入同一作品会话，同一作者输入的传输重试有原 turn 和 run 的回执
     - 三条原始作者路径各有独立的输入/ACK、执行 run、真实模型起草来源和同源结果。未中断的完整计划与在途调整的完整计划均从第一个原生计划起草开始
     - 每个计划步骤对应实际 Provider 工具参数的原始定义；所有可见计划说明与字节范围核对生成它的同一 Provider 调用
     - 世界调用在途时的显式 steer 与同一连接 ACK 绑定；更新后的请求含作者逐字原话、来源与版本，保留旧调用的拒收回执，未继承旧计划的执行资格
@@ -79,6 +87,8 @@ assertions:
     - 为什么触发同作品同会话的真实replay查询，观察窗无Provider启动或请求
     - 重开窗口实际 resume HTTP 响应绑定原作品、会话、run 和两次独立候选原始身份，恢复窗口无 Provider 调用
   data:
+    - 后台失活后原 run 等作者确认，原 long_run_task 停在检查点。四个已完成步骤、计划与角色候选完整保留，原生工具调用与结果、候选字节及已读观察均可追溯；后端不重放读取或交付
+    - 丢失前的三次实际返回与一次已派发且无输出的世界请求分开计数，恢复后实耗对上四次派发，预留归零，候选未采纳，检查点无机械计划游标
     - 原有角色候选在目标更新前已交付，更新后仍有相同的待采纳 id、来源 turn、工具回执和逐字内容；两个目标下都未自动采纳
     - 每一实际交付有自己的 gate_decided、tool_admitted、tool_completed 与 artifact_created；世界迟到提议未获得实际工具准入
     - agent_runs与同一long_run_task及canonical run_id相互绑定，状态completed且run_mode为durable

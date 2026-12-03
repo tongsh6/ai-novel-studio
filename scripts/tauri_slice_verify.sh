@@ -1162,6 +1162,7 @@ restart_owned_backend() {
 
 RUNTIME_FACTS_PATH=""
 if [[ "$SLICE_ID" == "b87-r01-request-cost" || "$SLICE_ID" == "q3d-message-delivery-recovery" || "${B29_NATIVE_MODE:-}" == "r03-candidate" ]] ||
+   [[ "$SLICE_ID" == "b71-authoring-planning" && "$SLICE_VERIFY_PROVIDER" == "slice_verify" ]] ||
    [[ ( "$SLICE_ID" == "b33-authoring-intent-judgment-reliability" || "$SLICE_ID" == "b28-scope-authorization" || "$SLICE_ID" == "r17-auxiliary-inventory" ) && "$SLICE_VERIFY_PROVIDER" == "splash" ]] ||
    { [[ "$SLICE_VERIFY_PROVIDER" == "splash" ]] && is_b71_family_slice "$SLICE_ID"; }; then
   RUNTIME_FACTS_PATH="$ARTIFACT_DIR/runtime-facts.json"

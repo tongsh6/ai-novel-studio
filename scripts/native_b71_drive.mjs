@@ -20,7 +20,8 @@ import {
 import { prepareChapterDraft, driveCharacterEvolution, drivePending, driveRestoredPending } from "./lib/native_ui/authoring_pending_driver.mjs";
 import { restoredPendingInput, captureRestoredPending } from "./lib/native_ui/authoring_pending_run_evidence.mjs";
 import { wireTerminal } from "./lib/native_ui/live_run_wait.mjs";
-import { COMPLETE_PLAN_MESSAGE, STEER_PLAN_MESSAGE, STOP_WORLD_MESSAGE } from "./lib/native_ui/authoring_planning_evidence.mjs";
+import { COMPLETE_PLAN_MESSAGE, STEER_PLAN_MESSAGE, STOP_WORLD_MESSAGE, OWNER_LOSS_MESSAGE } from "./lib/native_ui/authoring_planning_evidence.mjs";
+import { BACKEND_RESTART_LABEL, requestBackendRestart } from "./native_ui_wait.mjs";
 import { resumeCapture } from "./lib/native_ui/native_http_evidence.mjs";
 
 const dir = path.resolve(process.argv[2] ?? "");
@@ -390,6 +391,29 @@ async function drivePlanningVariants(config, controlDir) {
     steer_turn:adjustment.turn,steer_source:adjustment.source});
 }
 
+async function driveDurableOwnerLoss(config, controlDir) {
+  const target = config.isolation_target;
+  fs.writeFileSync(path.join(controlDir,"planning-owner-loss-arm.json"),JSON.stringify({
+    work_id:target.work_id,session_id:target.session_id
+  })+"\n",{flag:"wx"});
+  const {identity, runId, parentTurnId} = await sendBoundedRun({message:OWNER_LOSS_MESSAGE});
+  await heldPlanningCall(controlDir,identity,"owner-loss","world_building");
+  runEvidenceMode(evidence,"capture",dir,["plan-before-owner-loss"]);
+  const restart = await harness.runStep("restore",BACKEND_RESTART_LABEL,()=>requestBackendRestart(dir));
+  const recovered = await harness.runStep("restore","recover_durable_checkpoint",() =>
+    harness.pollWire(wire => broadcastFrames(wire,{topic:identity.topic, at:restart.requested_at, event:"agent_run_state"})
+      .find(row=>frameBody(row).run_id===runId && frameBody(row).runtime_live===false && frameBody(row).recovered===true),
+    60_000,"planning:dead-durable-checkpoint"));
+  runEvidenceMode(evidence,"capture",dir,["plan-recovered-owner-loss"]);
+  await harness.runStep("maintenance","lost_owner_checkpoint_visible",() =>
+    harness.pollAx((text,nodes)=>text.includes("已从检查点恢复，实时控制不可用。") && nodes.some(n=>
+      n.role==="AXButton" && [n.title,n.desc,n.value].includes("重新发起任务")),45_000,"planning:checkpoint-ui"));
+  harness.capture("09-inactive-checkpoint");
+  runEvidenceMode(evidence,"capture",dir,["plan-after-owner-loss"]);
+  harness.writeDriverLog("planning-owner-loss.json",{run_id:runId,parent_turn_id:parentTurnId,
+    checkpoint_frame_at:recovered.at,restart_request_id:restart.request_id});
+}
+
 async function drivePlanning(config) {
   const controlDir = path.join(dir, "planning-control");
   fs.mkdirSync(controlDir);
@@ -444,6 +468,7 @@ async function drivePlanning(config) {
   runEvidenceMode(evidence, "capture", dir, ["after-return"]);
   harness.capture("06-returned");
   await drivePlanningVariants(config, controlDir);
+  await driveDurableOwnerLoss(config, controlDir);
   completeContinuation(config, parentTurnId, runId, result, null);
 }
 

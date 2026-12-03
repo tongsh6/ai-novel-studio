@@ -87,7 +87,11 @@ test("mainchain distinguishes a rejected admission attempt from dispatched child
     start("prose_writing", "r2", "child2", at("1.300")), done("prose_writing", "r2", "child2", at("1.400"))];
   const children = ["plot_outline", "prose_writing"].map((tool, i) => ({turn_id: "child" + (i+1),
     tool_result: {status: "succeeded", tool_name: tool, tool_request_ref: "r" + (i+1)}}));
-  const f = {records, input, runId: "run", actionAt: at("1.000"), childTurns: children};
+  const selectedAdmissions = [
+    {ref: "r1", decision_ref: "d-r1", tool_name: "plot_outline"},
+    {ref: "r2", decision_ref: "d-r2", tool_name: "prose_writing"},
+  ];
+  const f = {records, input, runId: "run", actionAt: at("1.000"), childTurns: children, selectedAdmissions};
   assert.equal(verifyMainchain(f), true);
   assert.equal(verifyMainchain({...f, records: [records[0], ...records.slice(3)]}), true);
   const replace = (index, extra) => records.map((row, i) => i === index ? {...row, ...extra} : row);
@@ -98,6 +102,13 @@ test("mainchain distinguishes a rejected admission attempt from dispatched child
     replace(4, {session_id: "another"}), replace(6, {tool_outcome: "failed"}), records.slice(0,-1),
   ]) assert.equal(verifyMainchain({...f, records: broken}), false);
   assert.equal(verifyMainchain({...f, childTurns: children.slice(0,1)}), false);
+  const [outline, prose] = selectedAdmissions;
+  for (const changed of [
+    [outline, {...prose, ref: "another-request"}],
+    [outline, {...prose, decision_ref: "another-decision"}],
+    [outline, {...prose, tool_name: "character_evolution"}],
+    [prose, outline], [outline], [outline, prose, prose],
+  ]) assert.equal(verifyMainchain({...f, selectedAdmissions: changed}), false);
 });
 
 test("selection binds the two authorized effects to one plan version and its actual admissions", () => {

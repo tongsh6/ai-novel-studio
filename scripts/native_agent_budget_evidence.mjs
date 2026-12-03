@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { all, assertCommonEvidence, assertProviderAndWire, axText, broadcastFrames, frameBody,
   frameEvent, requestIdentity, requestReplies, withDb, writeNativeSummary, evidenceBoundary } from "./lib/native_ui/scenario_evidence.mjs";
 import { actionResultBindsArtifact } from "./lib/native_ui/adoption_contract.mjs";
@@ -42,7 +43,7 @@ export function verifyAdoptionBinding({ checkpoint, sourceTurn, input, ack, resu
     result.persistence.mutation_status === "APPLIED";
 }
 
-export function verifyMainchain({ records, input, runId, actionAt, childTurns }) {
+export function verifyMainchain({ records, input, runId, actionAt, childTurns, selectedAdmissions }) {
   const inScope = row => row.work_id === input.work_id && row.session_id === input.session_id;
   if (!records.some(row => row.event === "channel.user_message.done" && inScope(row) &&
       row.run_id === runId && row.turn_id === input.turn_id) ||
@@ -77,7 +78,10 @@ export function verifyMainchain({ records, input, runId, actionAt, childTurns })
     dispatched.push(start);
   }
 
-  return sameList(dispatched.map(row => row.tool_name), ["plot_outline", "prose_writing"]) &&
+  const executed = dispatched.map(row => [row.tool_name, row.tool_request_id, row.decision_id]);
+  const admitted = selectedAdmissions.map(action => [action.tool_name, action.ref, action.decision_ref]);
+  return isDeepStrictEqual(executed, admitted) &&
+    sameList(dispatched.map(row => row.tool_name), ["plot_outline", "prose_writing"]) &&
     new Set(dispatched.map(row => row.turn_id)).size === 2;
 }
 
@@ -123,9 +127,9 @@ export function verifySelectionProof({ run, granted, receipt, stages, first, sec
     sameList(admitted.after, expected.slice(1, 3)) && bound;
 }
 
-function admittedTools(events) {
+function admittedActions(events) {
   return events.filter(event => event.event_type === "tool_admitted")
-    .flatMap(event => event.payload.actions.map(action => action.tool_name));
+    .flatMap(event => event.payload.actions);
 }
 
 export function verify(dir) {
@@ -188,6 +192,7 @@ export function verify(dir) {
   };
   const source = fromWire(awaiting), grant = fromWire(grantWire), next = fromWire(secondWire);
   const expectedRefs = first.plan_step_selection.slice(0, 2).map((step) => step.step_ref);
+  const selectedAdmissions = admittedActions(facts.events.filter(e => e.sequence > grant.sequence && e.sequence < next.sequence));
   const checks = {
     native_window_and_screenshots: ui.driver === "ax-native-system-ui" && ledger.waits >= 10,
     explicit_author_step_limit: input.author_limits?.max_steps === 1 && ack.run_mode === "bounded" &&
@@ -218,8 +223,8 @@ export function verify(dir) {
       run: facts.run, granted: grant.payload, receipt: json(facts.receipt.result), stages: plan.payload.plan_steps,
       first: first.plan_step_selection.map(step => step.step_ref), second: second.plan_step_selection.map(step => step.step_ref),
       selected: actionInput.payload.step_refs, admitted: {
-        before: admittedTools(facts.events.filter(e => e.sequence < source.sequence)),
-        after: admittedTools(facts.events.filter(e => e.sequence > grant.sequence && e.sequence < next.sequence)),
+        before: admittedActions(facts.events.filter(e => e.sequence < source.sequence)).map(action => action.tool_name),
+        after: selectedAdmissions.map(action => action.tool_name),
       },
     }),
     persisted_adoption_effect: facts.mutation?.actor_ref === "author" &&
@@ -232,7 +237,7 @@ export function verify(dir) {
     checkpoint_adoption: axText(dir, "04-second-wait").includes("保存到大纲") &&
       verifyAdoptionBinding({ checkpoint: second, sourceTurn: adoptionSource,
         input: adoptedInput, ack: adoptAck, result: frameBody(adoptResult) }),
-    existing_mainchain: verifyMainchain({ records: appRecords, input, runId, actionAt: action.at, childTurns }),
+    existing_mainchain: verifyMainchain({ records: appRecords, input, runId, actionAt: action.at, childTurns, selectedAdmissions }),
   };
   const summary = writeNativeSummary(dir, { sliceId: SLICE, checks, measured: {
     work_id: input.work_id, session_id: input.session_id, run_id: runId, turn_id: input.turn_id,

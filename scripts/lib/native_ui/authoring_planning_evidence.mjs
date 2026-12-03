@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import { canonicalToolResult, requestFactsFromBody, responseRejectionsOf } from "./authoring_request_facts.mjs";
 export const COMPLETE_PLAN_MESSAGE = "请按另行起草计划设计一个角色，再设计相关世界设定。";
 export const STEER_PLAN_MESSAGE = "请按同批计划设计一个角色，再设计相关世界设定。";
+export const OWNER_LOSS_MESSAGE = "请按同批计划设计一个角色，再设计相关世界设定；这是一项可恢复的长任务。";
 export const STOP_WORLD_MESSAGE = "取消尚未交付的世界设定，保留已给出的角色候选。只用一句话确认这次调整。";
 
 const CALLS = Object.freeze([
@@ -561,4 +562,100 @@ export function planningSteerEvidence({run, pendingIds, records, events, results
   };
   return {checks,measured:{run_id:run.id,source_turn:delivered?.result.turn_id,retained_artifact:pendingIds[0],goal_version:run.goal_version,
     superseded_call_ref:held?.provider_call_ref,final_provider_call_ref:current?.provider_call_ref}};
+}
+
+// 失活可更新状态、恢复说明及已发出的物理调用用量。其余持久身份、字节和货架内容均保留。
+function committedWork(snapshot) {
+  const {status,phase,failure_ref,updated_at,consumed_budget,...run} = snapshot.run;
+  const {status:taskStatus,phase:taskPhase,consumed_budget:usage,updated_at:time,checkpoint_data,...task} = snapshot.task;
+  const {status:checkpointStatus,phase:checkpointPhase,consumed_budget:checkpointUsage,stale_reason,stale_resume,...checkpoint} =
+    JSON.parse(checkpoint_data).agent_run;
+  const {steps,canonical,deliveries,provider_runs,provider_outputs,dispatches,provider_facts} = snapshot;
+  return {run,task,checkpoint,steps,canonical,deliveries,provider_runs,provider_outputs,dispatches,provider_facts};
+}
+
+export function planningOwnerLossStability(before, recovered, after) {
+  const initial = committedWork(before);
+  const {at,checkpoint,...recoveryRows} = recovered;
+  const {at:lastAt,checkpoint:lastCheckpoint,...lastRows} = after;
+  return !Object.hasOwn(initial.checkpoint,"agent_plan_cursor") &&
+    isDeepStrictEqual(initial,committedWork(recovered)) && isDeepStrictEqual(recoveryRows,lastRows);
+}
+
+function dispatchedWorld(snapshot, marker, records) {
+  const {provider_runs:runs,dispatches,provider_outputs:outputs} = snapshot;
+  const pairs = runs.map(row => ({provider_run_id:row.id,provider_call_ref:row.provider_call_ref}));
+  const held = exactlyOne(runs.filter(row => row.status === "running"));
+  const completed = runs.filter(row => row.status === "completed");
+  const completedPairs = completed.map(row => [row.id,row.provider_call_ref]);
+  return isDeepStrictEqual(pairs,dispatches) && runs.length === 4 && completed.length === 3 &&
+    isDeepStrictEqual([held?.id,held?.provider_call_ref,held?.step_id,marker.tool_name],
+      [marker.provider_run_ref,marker.provider_call_ref,snapshot.run.current_step_ref,"world_building"]) &&
+    typeof marker.tool_call_id === "string" && marker.tool_call_id.length > 0 &&
+    isDeepStrictEqual(outputs,completedPairs.map(([provider_run_id,provider_call_ref])=>({provider_run_id,provider_call_ref,status:"ok"}))) &&
+    isDeepStrictEqual(records.map(r=>[r.provider_run_ref,r.provider_call_ref]),completedPairs);
+}
+
+function durableStateMatches(snapshot, state, source) {
+  const {run,task} = snapshot;
+  const checkpoint = JSON.parse(task.checkpoint_data);
+  const saved = checkpoint.agent_run;
+  const pending = JSON.parse(run.pending_artifact_refs), completed = snapshot.steps.map(step=>step.id);
+  const identity = [source.run_id,source.work_id,source.session_id,source.parent_turn_ref];
+  const expected = [task.id,"PAUSED","CHECKPOINT",run.current_step_ref,completed,pending];
+  const units = state.long_run_task ?? {};
+  return isDeepStrictEqual([run.id,run.work_id,run.session_id,run.parent_turn_ref],identity) &&
+    isDeepStrictEqual([state.run_id,state.work_id,state.session_id,state.parent_turn_ref],identity) &&
+    isDeepStrictEqual([state.recovered,state.runtime_live,state.current_task,state.remaining_steps],[true,false,false,0]) &&
+    isDeepStrictEqual([state.status,state.phase,state.run_mode,state.goal,state.plan_ref,state.plan_version],
+      ["awaiting_author","stopped","durable",JSON.parse(run.goal),run.plan_ref,run.plan_version]) &&
+    isDeepStrictEqual([run.status,run.phase,run.failure_ref,checkpoint.stale_reason,checkpoint.stale_resume],
+      ["awaiting_author","stopped","durable_runtime_not_live","durable_runtime_not_live",true]) &&
+    run.long_run_task_ref === task.id && state.long_run_task_ref === task.id &&
+    isDeepStrictEqual([task.id,task.status,task.phase,task.current_unit_ref,JSON.parse(task.completed_unit_refs),JSON.parse(task.pending_artifact_refs)],expected) &&
+    isDeepStrictEqual([units.task_id,units.status,units.phase,units.current_unit_ref,units.completed_unit_refs,units.pending_artifact_refs],expected) &&
+    isDeepStrictEqual([saved.run_id,saved.current_step_ref,saved.completed_step_refs,saved.pending_artifact_refs,saved.status,saved.stale_reason,saved.stale_resume],
+      [run.id,run.current_step_ref,completed,pending,run.status,run.failure_ref,true]) &&
+    isDeepStrictEqual([state.current_step_ref,state.completed_step_refs,state.pending_artifact_refs],[run.current_step_ref,completed,pending]);
+}
+
+function durableUsageMatches(before, recovered, state) {
+  const prior = JSON.parse(before.run.consumed_budget);
+  const expected = {...prior,provider_calls:before.dispatches.length};
+  const charged = [JSON.parse(recovered.run.consumed_budget),JSON.parse(recovered.task.consumed_budget),
+    JSON.parse(recovered.task.checkpoint_data).agent_run.consumed_budget,state.consumed_budget];
+  const limit = JSON.parse(before.run.budget).max_provider_calls;
+  return prior.provider_calls === before.provider_outputs.length && charged.every(usage=>isDeepStrictEqual(usage,expected)) &&
+    isDeepStrictEqual(state.provider_usage,{consumed:expected.provider_calls,available:limit-expected.provider_calls,reserved:0});
+}
+
+export function planningOwnerLossState({before,recovered,after,marker,source,state,records}) {
+  const {run,task} = before;
+  const plan = JSON.parse(run.plan);
+  const added = recovered.events.slice(before.events.length);
+  const turn = exactlyOne(before.deliveries.map(row=>JSON.parse(row.content).turn_result));
+  const messages = before.canonical.map(row=>JSON.parse(row.message));
+  const calls = canonicalCalls(messages), observation = exactlyOne(canonicalResults(messages).filter(b=>b.type==="observation"));
+  const completedTools = ["agent_plan_draft","judgment_decision","character_design"];
+  return {
+    existing_durable_work_owned_by_author: isDeepStrictEqual([marker.run_id,marker.work_id,marker.session_id,marker.goal_version],
+      [source.run_id,source.work_id,source.session_id,1]) &&
+      isDeepStrictEqual([run.status,run.phase,run.run_mode,run.profile_ref,task.id,task.status,JSON.parse(run.goal)],
+        ["running","executing","durable","judgment_loop_v1",run.long_run_task_ref,"RUNNING",{source_ref:source.parent_turn_ref,text:OWNER_LOSS_MESSAGE,version:1}]) &&
+      isDeepStrictEqual([plan.run_ref,plan.plan_id,plan.version,plan.goal_version],[run.id,run.plan_ref,1,1]) &&
+      isDeepStrictEqual(plan.steps.map(s=>[s.target_tool_ref,s.status]),[["archive_read","done"],["character_design","done"],["world_building","pending"]]) &&
+      isDeepStrictEqual(JSON.parse(run.completed_step_refs),before.steps.map(s=>s.id)) && before.steps.every(s=>s.status==="completed") &&
+      isDeepStrictEqual(JSON.parse(run.pending_artifact_refs),[exactlyOne(turn?.adoption_state.pending ?? [])?.artifact_id]),
+    submitted_archive_read_and_character_have_closed_native_receipts: exchangesClosed(messages,completedTools,null) &&
+      isDeepStrictEqual(calls.map(call=>call.name),completedTools) && calls.every(call=>call.id!==marker.tool_call_id) &&
+      isDeepStrictEqual([observation?.call_id,observation?.content?.tool,observation?.content?.query,observation?.coverage?.work_id],
+        [calls[1]?.id,"archive_read","characters",source.work_id]),
+    loss_during_dispatched_world_without_an_output: dispatchedWorld(before,marker,records),
+    recovered_same_task_waits_for_author: durableStateMatches(recovered,state,source),
+    reconciled_only_the_inflight_physical_call: durableUsageMatches(before,recovered,state),
+    preserved_committed_rows_and_no_replay: planningOwnerLossStability(before,recovered,after),
+    only_stale_recovery_recorded: isDeepStrictEqual(recovered.events.slice(0,before.events.length),before.events) &&
+      isDeepStrictEqual(added.map(e=>e.event_type),["awaiting_author","run_resumed"]) &&
+      added.every(e=>JSON.parse(e.refs).includes(task.id) && JSON.parse(e.reason_codes).includes("durable_runtime_not_live")),
+  };
 }

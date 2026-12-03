@@ -888,6 +888,33 @@ function assertRevisionCheckpointOrder(dir, checkpoint) {
   }
 }
 
+function planningOwnerLossSnapshot(dir, name) {
+  const marker = read(dir, "planning-control/planning-owner-loss-ready.json");
+  const captured = withDb(dir, db => {
+    db.exec("BEGIN");
+    try {
+      const [run] = all(db, "SELECT * FROM agent_runs WHERE id=? AND work_id=? AND session_id=?",
+        [marker.run_id,marker.work_id,marker.session_id]);
+      assert(run?.long_run_task_ref,"durable owner loss requires persisted task");
+      const [task] = all(db,"SELECT * FROM long_run_tasks WHERE id=?",[run.long_run_task_ref]);
+      assert(task,"durable checkpoint missing");
+      const providerRuns = all(db,"SELECT id,provider_call_ref,status,step_id FROM provider_runs WHERE agent_run_id=? ORDER BY id",[run.id]);
+      const providerOutputs = all(db,"SELECT provider_run_id,provider_call_ref,status FROM provider_outputs WHERE agent_run_id=? ORDER BY provider_run_id",[run.id]);
+      const dispatches = all(db,"SELECT provider_run_id,provider_call_ref FROM provider_events WHERE agent_run_id=? AND json_extract(payload,'$.phase')='request_dispatched' ORDER BY provider_run_id",[run.id]);
+      const steps = all(db,"SELECT id,status,sequence,tool_result_ref FROM agent_run_steps WHERE run_id=? ORDER BY sequence",[run.id]);
+      const interactions = all(db,`SELECT i.id,i.turn_id,i.content FROM agent_events e JOIN interactions i
+        ON i.id=json_extract(e.payload,'$.interaction_id') WHERE e.run_id=? AND e.event_type='artifact_created' AND
+        i.role='assistant' AND i.workspace_id=? AND i.session_id=? ORDER BY e.sequence`,[run.id,run.workspace_id,run.session_id]);
+      const canon = all(db,"SELECT run_sequence,role,message FROM authoring_session_messages WHERE run_id=? AND session_id=? ORDER BY run_sequence",[run.id,run.session_id]);
+      const events = all(db,"SELECT sequence,event_type,refs,reason_codes FROM agent_events WHERE run_id=? ORDER BY sequence",[run.id]);
+      return {run,task,steps,provider_runs:providerRuns,provider_outputs:providerOutputs,dispatches,
+        deliveries:interactions,canonical:canon,events};
+    } finally {db.exec("ROLLBACK");}
+  });
+  return write(dir,`b71-${name}.json`,{checkpoint:name,at:new Date().toISOString(),...captured,
+    provider_facts:readProviderReadOnlySnapshot(dir)});
+}
+
 export function capture(dir, checkpoint, { sessionCapture = null, sessionCaptureWindow = null } = {}) {
   const config = readConfig(dir);
   const journey = config.journey;
@@ -902,6 +929,9 @@ export function capture(dir, checkpoint, { sessionCapture = null, sessionCapture
       ...planningSnapshotData(dir, { includeEvolution: true }),
       provider_facts: readProviderReadOnlySnapshot(dir),
     });
+  }
+  if (journey === "planning" && ["plan-before-owner-loss", "plan-recovered-owner-loss", "plan-after-owner-loss"].includes(checkpoint)) {
+    return planningOwnerLossSnapshot(dir, checkpoint);
   }
   const planningGate = {
     "plan-paused":"character", "plan-before-resume":"character", "plan-before-steer":"world", "plan-after-steer":"world"

@@ -14,7 +14,7 @@ import { scanAuthorVisibleTexts } from "./lib/author_visible/leak_scan.mjs";
 import { CANON_TABLES, compareAuthoringCanonSnapshots } from "./lib/native_ui/authoring_canon_evidence.mjs";
 import { actionAck, actionFrame, actionResult, actionTurnResult, resolvedEntry, selectPendingAction, writerArtifactMatch } from "./lib/native_ui/authoring_pending_evidence.mjs";
 import { requestFactsFromRecord } from "./lib/native_ui/authoring_request_facts.mjs";
-import { assertProgressWaitLedger } from "./native_ui_wait.mjs";
+import { assertProgressWaitLedger, readBackendRestartReceipt } from "./native_ui_wait.mjs";
 import { resumeCapture, sessionShowCapture } from "./lib/native_ui/native_http_evidence.mjs";
 import { readProviderRuns, scopeForProviderCall } from "./lib/native_ui/authoring_call_evidence.mjs";
 import {
@@ -50,7 +50,8 @@ import {
   planningIsolationChecks,
   requestBodiesOf,
 } from "./lib/native_ui/authoring_scenario_evidence.mjs";
-import { COMPLETE_PLAN_MESSAGE, STEER_PLAN_MESSAGE, planningSteerEvidence, planningCreativeDeliveryChecks, planningPauseEvidence, planningProtocolEvidence } from "./lib/native_ui/authoring_planning_evidence.mjs";
+import { authoringScope, readAuthoringHistory } from "./lib/native_ui/authoring_history_evidence.mjs";
+import { COMPLETE_PLAN_MESSAGE, OWNER_LOSS_MESSAGE, STEER_PLAN_MESSAGE, providerFreeInterval, planningOwnerLossState, planningSteerEvidence, planningCreativeDeliveryChecks, planningPauseEvidence, planningProtocolEvidence } from "./lib/native_ui/authoring_planning_evidence.mjs";
 import {
   capture,
   planningCanonSnapshot,
@@ -69,6 +70,7 @@ import {
 } from "./lib/native_ui/authoring_run_evidence.mjs";
 import {
   all,
+  assertProviderAndWire,
   withDb,
   broadcastFrames,
   frameBody,
@@ -442,6 +444,76 @@ function verifyAdjustedPlan(dir, evidence, target, driver) {
     measured:outcome.measured};
 }
 
+// 用原 socket 的输入和 ACK 锚定任务；自动重连后，Outbox 可能重送同一个 turn。
+function ownerLossChannel(wire, sent, restart, driver, taskId) {
+  const input = frameBody(sent), topic = requestIdentity(sent).topic;
+  const actions = broadcastFrames(wire,{topic,at:restart.accepted_at,direction:"sent"});
+  const responseFor = row => {
+    const replies = requestReplies(wire,requestIdentity(row),row.at);
+    if (replies.length === 1 && frameBody(replies[0]).status === "ok") return replies[0];
+  };
+  const joined = actions.filter(row=>frameOf(row)[3]==="phx_join").map(responseFor).filter(Boolean);
+  const restored = broadcastFrames(wire,{topic,at:restart.accepted_at,event:"agent_run_state"})
+    .find(row=>row.at===driver.checkpoint_frame_at && frameBody(row).run_id===driver.run_id);
+  const expected = [true,input.turn_id,driver.run_id,"durable",taskId];
+  function ackBound(row,live) {
+    const ack = frameBody(responseFor(row))?.response ?? {};
+    return isDeepStrictEqual([ack.received,ack.turn_id,ack.run_id,ack.run_mode,ack.long_run_task_ref,ack.runtime_live],[...expected,live]);
+  }
+  const changes = actions.filter(row=>["user_message","agent_command","author_action"].includes(frameOf(row)[3]));
+  const join = joined.find(row=>{
+    const body = frameBody(row).response;
+    return row.at <= restored?.at && isDeepStrictEqual([body.joined,body.work_id,body.session_id],[true,input.work_id,input.session_id]);
+  });
+  return {state:frameBody(restored) ?? {},checks:{
+    same_window_rejoined_owning_channel: Boolean(join) && !driver.log.some(e=>e.at>=restart.accepted_at && e.op==="target_bound"),
+    original_input_acknowledged_and_only_idempotent_resends: ackBound(sent,true) && changes.every(row=>
+      frameOf(row)[3]==="user_message" && isDeepStrictEqual(frameBody(row),input) && ackBound(row,false)),
+  }};
+}
+
+export function verifyPlanningOwnerLoss(dir, evidence=assertProviderAndWire(dir), target=readConfig(dir).isolation_target) {
+  const driver = JSON.parse(readTextFile(dir,"planning-owner-loss.json"));
+  const marker = JSON.parse(readTextFile(path.join(dir,"planning-control"),"planning-owner-loss-ready.json"));
+  const restart = readBackendRestartReceipt(dir);
+  const [before,recovered,after] = ["before","recovered","after"].map(key=>readCheckpoint(dir,`plan-${key}-owner-loss`));
+  const messages = sentUserMessages(evidence.wire,OWNER_LOSS_MESSAGE);
+  assert.equal(messages.length,1,"后台重启场景的原始作者输入必须唯一");
+  const [sent] = messages;
+  const source = {...authoringScope(evidence.wire,sent,{workId:target.work_id,parentTurnId:driver.parent_turn_id}),run_id:driver.run_id};
+  assert.equal(source.session_id,target.session_id,"后台重启场景必须绑定隔离会话");
+  const channel = ownerLossChannel(evidence.wire,sent,restart,driver,before.task.id);
+  const history = readAuthoringHistory(dir,source,{requireMode:"durable"});
+  const rows = readProviderRuns(dir,source);
+  const refs = new Set(rows.map(row=>row.provider_call_ref));
+  const records = evidence.llmRecords.filter(r=>refs.has(r.provider_call_ref) || r.request_body?.run?.run_id===source.run_id);
+  const result = before.deliveries.map(row=>{
+    const interaction = JSON.parse(row.content);
+    const result = interaction.turn_result;
+    assert.deepEqual([interaction.agent_run_id,result.interaction_id,result.turn_id,result.work_id,result.session_id],
+      [source.run_id,row.id,row.turn_id,source.work_id,source.session_id],"已提交候选须属于原作者输入的同一活动");
+    return result;
+  });
+  const events = planningEvents(dir,source.run_id);
+  const ownership = planningRequestOwnership(records,history,rows.filter(row=>row.status==="completed"),
+    [{version:1,source:source.parent_turn_ref,text:OWNER_LOSS_MESSAGE}]);
+  const delivery = planningCreativeDeliveryChecks({events,records,results:result,expectedTools:["character_design"]});
+  const screen = "09-inactive-checkpoint";
+  const buttons = JSON.parse(readTextFile(dir,screen+".ax.json")).filter(n=>n.role==="AXButton" && n.enabled).map(n=>n.title);
+  return {checks:{
+    owned_backend_replaced_under_held_call: restart.request_id===driver.restart_request_id &&
+      before.at<restart.requested_at && sent.at<before.at && restart.completed_at<=recovered.at && driver.checkpoint_frame_at<=recovered.at && recovered.at<after.at &&
+      !fs.existsSync(path.join(dir,"planning-control/planning-owner-loss-release")),
+    provider_free_during_reconnect: providerFreeInterval({...evidence,start:restart.accepted_at,end:after.at}),
+    ...channel.checks, ...planningOwnerLossState({before,recovered,after,marker,source,state:channel.state,records}),
+    ...ownership,...delivery,
+    inactive_checkpoint_visible: authoringVisibleText(dir,screen).includes("已从检查点恢复，实时控制不可用。") &&
+      buttons.includes("重新发起任务") && !buttons.some(title=>["暂停","继续","发送调整"].includes(title)),
+  },measured:{run_id:source.run_id,long_run_task_ref:before.task.id,previous_pid:restart.previous_backend_pid,new_pid:restart.backend_pid,
+    checkpoint_at:driver.checkpoint_frame_at,completed_provider_calls:records.length,dispatched_calls:before.dispatches.length,
+    held_provider_call:marker.provider_call_ref,committed_steps:before.steps.length,pending_ids:JSON.parse(before.run.pending_artifact_refs)}};
+}
+
 export function verifyPlanning(dir) {
   const run = collectAuthoringRun(dir, PLANNING_SPEC);
   const pauseFacts = planningPauseFacts(dir, run);
@@ -498,12 +570,14 @@ export function verifyPlanning(dir) {
     before: afterRestore, after: afterReturn });
   const driver = JSON.parse(readTextFile(dir,"planning-variants.json"));
   const target = readConfig(dir).isolation_target;
+  const ownerLoss = verifyPlanningOwnerLoss(dir,run.evidence,target);
   const full = verifyCompletePlan(dir,run.evidence,target,driver);
   const adjusted = verifyAdjustedPlan(dir,run.evidence,target,driver);
   const delivery = planningCreativeDeliveryChecks({events:pauseFacts.events,records:run.calls.records,results:run.results,
     expectedTools:["character_design","world_building"]});
   const checks = { ...outcome.checks, ...protocol.checks, ...run.calls.checks, ...restoration, ...isolation, ...pause.checks, ...delivery, ...planRequestOwners(dir,run),
     ...Object.fromEntries(Object.entries(full.checks).map(([key,value])=>["upfront_"+key,value])),
+    ...Object.fromEntries(Object.entries(ownerLoss.checks).map(([key,value])=>["owner_loss_"+key,value])),
     ...Object.fromEntries(Object.entries(adjusted.checks).map(([key,value])=>["steer_"+key,value])),
 
     ...Object.fromEntries(Object.entries(returned).map(([key, value]) => [`return_${key}`, value])) };
@@ -512,7 +586,7 @@ export function verifyPlanning(dir) {
     parent_turn_id: run.facts.turnId,
     run_id: run.runId,
     completed_turn_id: run.completed.turn_id,
-    pause:pause.measured, complete_plan:full.measured, adjusted_plan:adjusted.measured,
+    pause:pause.measured, complete_plan:full.measured, adjusted_plan:adjusted.measured, owner_loss:ownerLoss.measured,
     ...outcome.measured,
     ...protocol.measured,
     native_call: run.calls.measured,

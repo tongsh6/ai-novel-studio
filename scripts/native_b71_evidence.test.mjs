@@ -15,7 +15,7 @@ import {
   CANON_TABLES,
   buildAuthoringCanonSnapshot,
 } from "./lib/native_ui/authoring_canon_evidence.mjs";
-import { STOP_WORLD_MESSAGE, planningCreativeDeliveryChecks, planningSteerEvidence, planningPauseEvidence, planningProtocolEvidence, providerFreeInterval } from "./lib/native_ui/authoring_planning_evidence.mjs";
+import { STOP_WORLD_MESSAGE, planningOwnerLossStability, planningCreativeDeliveryChecks, planningSteerEvidence, planningPauseEvidence, planningProtocolEvidence, providerFreeInterval } from "./lib/native_ui/authoring_planning_evidence.mjs";
 import { evaluateAnswerMode } from "./lib/native_ui/authoring_answer_mode_evidence.mjs";
 import { irBodyFromWire, toolResultContent } from "./lib/native_ui/fixtures/authoring_request_ir.mjs";
 import {
@@ -109,6 +109,84 @@ function planningFixture(mode = "short") {
     providerCalls: names.length+1, planCase:mode,
     ...(mode === "pause" ? {interruptedCall:{provider_call_ref:"pc-3", provider_run_ref:"pr-3", tool_call_id:"call-3"}} : {}) };
 }
+
+// 列的序列化形状与隔离 SQLite 原件一致；确认旧调用用量后，再次只读恢复不能重放。
+function ownerLossSnapshots() {
+  const completed = { provider_run_id: "pr-character", provider_call_ref: "pc-character" };
+  const held = { provider_run_id: "pr-world", provider_call_ref: "pc-world" };
+  const plan = { plan_id: "plan", run_ref: "run", version: 1, goal_version: 1,
+    steps: [{ step_id: "character", status: "done" }, { step_id: "world", status: "pending" }] };
+  const item = { item_id: "one", provider_call_ref: completed.provider_call_ref, body: "  潮汐来时，点灯。\r\n" };
+  const pending = { artifact_id: "draft", source_tool_result_ref: "tool-result", payload: { items: [item] } };
+  const budget = { steps: 4, execution_steps: 2, provider_calls: 3, tool_calls: 2, replans: 0 };
+  const checkpoint = { run_id: "run", plan_ref: "plan", plan_version: 1, completed_step_refs: ["s1"],
+    pending_artifact_refs: ["draft"], consumed_budget: budget, status: "running", phase: "executing" };
+  const before = {
+    checkpoint: "plan-before-owner-loss", at: "2030-01-01T00:00:00Z",
+    run: { id: "run", goal_version: 1, plan: JSON.stringify(plan), plan_ref: "plan", plan_version: 1,
+      consumed_budget: JSON.stringify(budget), status: "running", phase: "executing", failure_ref: null },
+    task: { id: "task", plan_ref: "plan", checkpoint_data: JSON.stringify({ agent_run: checkpoint }),
+      consumed_budget: JSON.stringify(budget), status: "RUNNING", phase: "RUNNING" },
+    steps: [{ id: "s1", status: "completed", sequence: 1, tool_result_ref: "tool-result" }],
+    canonical: [{ run_sequence: 1, role: "assistant", message: JSON.stringify({
+      ...completed, blocks: [{ type: "tool_call", call_id: "create", name: "character_design", arguments: { items: [item] } }]
+    }) }],
+    deliveries: [{ id: "delivery", turn_id: "turn", content: JSON.stringify({
+      agent_run_id: "run", turn_result: { adoption_state: { pending: [pending] } }
+    }) }],
+    provider_runs: [completed, held].map((p, i) => ({ id: p.provider_run_id, provider_call_ref: p.provider_call_ref,
+      status: i === 0 ? "completed" : "running", step_id: i === 0 ? "s1" : "s2" })),
+    provider_outputs: [{ ...completed, status: "ok" }], dispatches: [completed, held],
+    events: [{ sequence: 1, event_type: "artifact_created" }],
+    provider_facts: { counts: { provider_runs: 4, llm_records: 3 }, identities: { completed_calls: [completed] } },
+  };
+  const recovered = structuredClone(before);
+  const accounted = { ...budget, provider_calls: 4 };
+  Object.assign(recovered.run, { status: "awaiting_author", phase: "stopped", failure_ref: "durable_runtime_not_live", consumed_budget: JSON.stringify(accounted) });
+  Object.assign(recovered.task, { status: "PAUSED", phase: "CHECKPOINT", consumed_budget: JSON.stringify(accounted),
+    checkpoint_data: JSON.stringify({ agent_run: { ...checkpoint, status: "awaiting_author", phase: "stopped",
+      consumed_budget: accounted, stale_resume: true, stale_reason: "durable_runtime_not_live" } }) });
+  recovered.events.push({ sequence: 2, event_type: "awaiting_author" });
+  recovered.checkpoint = "plan-recovered-owner-loss";
+  const after = { ...structuredClone(recovered), checkpoint: "plan-after-owner-loss", at: "2030-01-01T00:00:02Z" };
+  return { before, recovered, after };
+}
+
+test("后台丢失只结算已派发的调用，交付字节、来源和静止后的证据保持同一份", () => {
+  const { before, recovered, after } = ownerLossSnapshots();
+  assert.equal(planningOwnerLossStability(before, recovered, after), true);
+  const changes = [
+    ["候选原字节被去空白", s => { s.deliveries[0].content = s.deliveries[0].content.replace("  潮", "潮"); }],
+    ["候选冒用另一份工具结果", s => { s.deliveries[0].content = s.deliveries[0].content.replace("tool-result", "other-result"); }],
+    ["旧请求换了 Provider 来源", s => { s.canonical[0].message = s.canonical[0].message.replace("pc-character", "pc-foreign"); }],
+    ["自动派发一次", s => { s.dispatches.push({ provider_run_id: "pr-replay", provider_call_ref: "pc-replay" }); }],
+    ["未返回的调用多出输出", s => { s.provider_outputs.push({ ...s.dispatches[1], status: "ok" }); }],
+    ["回放新增已完成步骤", s => { s.steps.push({ ...s.steps[0], id: "s2" }); }],
+    ["替换已签收的计划", s => { s.run.plan = s.run.plan.replace('"version":1', '"version":2'); }],
+  ];
+  for (const [label, change] of changes) {
+    const snapshots = ownerLossSnapshots();
+    change(snapshots.recovered);
+    change(snapshots.after);
+    assert.equal(planningOwnerLossStability(snapshots.before, snapshots.recovered, snapshots.after), false, label);
+  }
+  for (const key of ["run", "task"]) {
+    const s = ownerLossSnapshots();
+    const budget = JSON.parse(s.after[key].consumed_budget);
+    s.after[key].consumed_budget = JSON.stringify({ ...budget, provider_calls: budget.provider_calls + 1 });
+    assert.equal(planningOwnerLossStability(s.before, s.recovered, s.after), false, `只读后重复计费 ${key}`);
+  }
+  const replayed = ownerLossSnapshots();
+  replayed.after.events.push({ sequence: 3, event_type: "run_resumed" });
+  assert.equal(planningOwnerLossStability(replayed.before, replayed.recovered, replayed.after), false, "静止期间再次续行");
+  const cursor = ownerLossSnapshots();
+  for (const s of Object.values(cursor)) {
+    const checkpoint = JSON.parse(s.task.checkpoint_data);
+    checkpoint.agent_run.agent_plan_cursor = 2;
+    s.task.checkpoint_data = JSON.stringify(checkpoint);
+  }
+  assert.equal(planningOwnerLossStability(cursor.before, cursor.recovered, cursor.after), false, "三份共同伪造游标");
+});
 
 function planningPauseFixture() {
   const at = s => new Date(Date.UTC(2026, 11, 3, 2, 0, s)).toISOString();
