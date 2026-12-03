@@ -7,7 +7,7 @@ import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
-import { B27_TARGET_CASES, B27_SEED_SCRIPT, b27BatchRegistration, selectB27TargetedCase } from "./lib/quality/b27_cp4_targeted_cases.mjs";
+import { B27_SEED_SCRIPT, b27BatchRegistration, selectB27TargetedCase } from "./lib/quality/b27_cp4_targeted_cases.mjs";
 import { authorVisibleScenarioSpec } from "./lib/native_ui/authoring_capture_evidence.mjs";
 import { tianlongFixture } from "./lib/quality/tianlong_fixture.mjs";
 import { ROOT, shaFile } from "./lib/native_ui/scenario_evidence.mjs";
@@ -18,11 +18,12 @@ const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const writeNew = (file, value) => fs.writeFileSync(file, jsonBytes(value), { flag: "wx" });
 const git = (...args) => execFileSync("git", args, { cwd: ROOT, encoding: "utf8" }).trim();
 
-export function buildTargetedBatch(root = ROOT, head, localAttempt = null, workFixture = undefined) {
+export function buildTargetedBatch(root = ROOT, head, localAttempt = null, workFixture = undefined,
+  selectedCase = undefined) {
   assert(/^[a-f0-9]{40}$/u.test(head), "B27 exact source HEAD required");
-  const parent = b27BatchRegistration(root, localAttempt, workFixture);
+  const parent = b27BatchRegistration(root, localAttempt, workFixture, selectedCase);
   assert(!fs.existsSync(parent.dir), "B27 batch already claimed; use a fresh local attempt");
-  const episodes = Object.keys(B27_TARGET_CASES).map((caseId) => {
+  const episodes = parent.cases.map((caseId) => {
     const spec = authorVisibleScenarioSpec(caseId);
     const step = selectB27TargetedCase(caseId, root, workFixture);
     const profile = getRuntimeProfile(spec.runtime_profile);
@@ -112,6 +113,8 @@ async function runBatch(batch) {
     if (!cleaned) stop = "previous episode process ownership not closed";
   }
   const outcome = { parent: batch.parent.identity, source_head: batch.head, results,
+    scope: batch.parent.identity.case_scope ? "single_case" : "five_case_matrix",
+    full_matrix: !batch.parent.identity.case_scope,
     mechanism_pass: results.every((entry) => entry.status === "mechanism_pass"),
     semantic_status: "pending_independent_review", pass: false };
   writeNew(path.join(batch.parent.dir, "batch-summary.json"), outcome);
@@ -119,18 +122,24 @@ async function runBatch(batch) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const mode = process.argv[2];
-  assert(["--plan", "--run"].includes(mode) &&
-    (process.argv.length === 3 ||
-      (process.argv.length === 5 && process.argv[3] === "--local-attempt") ||
-      (process.argv.length === 7 && process.argv[3] === "--local-attempt" &&
-        process.argv[5] === "--corpus" && ["tianlong-v1", "original"].includes(process.argv[6]))),
-    "usage: node scripts/native_b27_cp4_targeted_batch.mjs --plan|--run [--local-attempt ID [--corpus tianlong-v1|original]]");
-  const workFixture = process.argv[4] && process.argv[6] !== "original" ? tianlongFixture(ROOT).binding : undefined;
-  const batch = buildTargetedBatch(ROOT, git("rev-parse", "HEAD"), process.argv[4] ?? null, workFixture);
+  const mode = process.argv[2], args = process.argv.slice(3);
+  const usage = "usage: node scripts/native_b27_cp4_targeted_batch.mjs --plan|--run [--local-attempt ID [--corpus tianlong-v1|original] [--case CASE]]";
+  assert(["--plan", "--run"].includes(mode) && args.length % 2 === 0, usage);
+  const options = new Map();
+  for (let i = 0; i < args.length; i += 2) {
+    assert(["--local-attempt", "--corpus", "--case"].includes(args[i]) &&
+      !options.has(args[i]) && !args[i + 1].startsWith("--"), usage);
+    options.set(args[i], args[i + 1]);
+  }
+  const attempt = options.get("--local-attempt") ?? null;
+  const corpus = options.get("--corpus") ?? "tianlong-v1";
+  assert((attempt !== null || options.size === 0) && ["tianlong-v1", "original"].includes(corpus), usage);
+  const workFixture = attempt !== null && corpus !== "original" ? tianlongFixture(ROOT).binding : undefined;
+  const batch = buildTargetedBatch(ROOT, git("rev-parse", "HEAD"), attempt, workFixture, options.get("--case"));
   if (mode === "--plan") {
     console.log(jsonBytes({ parent: batch.parent.identity, source_head: batch.head, source_clean: git("status", "--porcelain") === "",
-      evidence_dir: batch.parent.dir, episodes: batch.episodes.map(({ case_id, dir, manifest_sha256, manifest }) =>
+      evidence_dir: batch.parent.dir, scope: batch.parent.identity.case_scope ? "single_case" : "five_case_matrix",
+      full_matrix: !batch.parent.identity.case_scope, episodes: batch.episodes.map(({ case_id, dir, manifest_sha256, manifest }) =>
         ({ case_id, dir, manifest_sha256, input: manifest.scenarios[0].message })),
       budget: { batches: 1, same_cause_retries: 0, ...(batch.parent.localAttempt ? { local_evaluation: "unlimited" } : {}) },
       status: "plan_only_not_consumed" }));

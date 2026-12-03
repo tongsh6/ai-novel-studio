@@ -341,3 +341,55 @@ test("B33 forward source changes the discussion object only; missing facts and w
     assert.equal(b33ForwardStateMatches(data, changed, workId), false);
   }
 });
+
+
+test("M16 proof uses independently verified current draft status and bytes, never a physical count alone", () => {
+  const { record, facts, session } = stateOf("M16r1");
+  const initial = checkB27TargetedState(record, facts, session);
+  assert.equal(initial.ok, true);
+  const baseline = initial.facts.current_chapter;
+  assert.equal(baseline.prose, record.state.fixture.chapters[0].current_texts.join("\n\n"));
+  assert.deepEqual(baseline.draft_version_facts["draft:draft-scene-1-1"], {
+    scene_seq: 1, status: "EDITED_ACCEPTED", superseded_draft_count: 1 });
+  assert.equal(record.notes.mechanical_contract, "continuation-lineage-v2");
+  const candidate = { artifact_id: "new", artifact_type: "prose_fragment",
+    target_chapter_ref: baseline.chapter_ref, adoption_status: "TENTATIVE",
+    payload: { adoption_effect: { mode: "append" }, items: [{ body: "续段" }] } };
+  const after = { ...session, pending_adoptions: [candidate] };
+  const observed = { actions: ["explore", "execute"], capabilities: ["prose_writing"] };
+  assert.equal(checkB27TargetedOutcome(record, session, after, observed, initial.facts).ok, false);
+  const proof = { ok: true, errors: [], artifact_ids: ["new"], root: { artifact_ref: "new" }, revisions: [] };
+  assert.equal(checkB27TargetedOutcome(record, session, after, observed, initial.facts, proof).ok, true);
+  assert.equal(checkB27TargetedOutcome(record, session, after, observed, initial.facts,
+    { ...proof, artifact_ids: ["unrelated"] }).ok, false);
+  const child = { ...candidate, artifact_id: "revised", payload: { ...candidate.payload, revision_of: "new" } };
+  const multi = { ...after, pending_adoptions: [candidate, child] };
+  assert.equal(checkB27TargetedOutcome(record, session, multi, observed, initial.facts, proof).ok, false);
+  assert.equal(checkB27TargetedOutcome(record, session, multi, observed, initial.facts,
+    { ...proof, artifact_ids: ["new", "revised"], revisions: [{ artifact_ref: "revised", revision_of: "new" }] }).ok, true);
+});
+
+test("M16 scoped re-evaluation has a separate claim, exact denominator and sealed manifest", t => {
+  const root = temporaryParent(t), { binding } = tianlongFixture(root);
+  assert.throws(() => buildTargetedBatch(root, HEAD, null, undefined, "M16r1"), /scoped B27/);
+  assert.throws(() => buildTargetedBatch(root, HEAD, "scoped-proof", binding, "unknown"), /registered case/);
+  const batch = buildTargetedBatch(root, HEAD, "scoped-proof", binding, "M16r1");
+  assert.deepEqual(batch.episodes.map(e => e.case_id), ["M16r1"]);
+  assert.equal(batch.parent.identity.case_scope, "M16r1");
+  assert.notEqual(batch.parent.dir, buildTargetedBatch(root, HEAD, "scoped-proof", binding).parent.dir);
+  fs.mkdirSync(batch.parent.dir);
+  fs.writeFileSync(path.join(batch.parent.dir, "original-preregistration.json"), batch.parent.bytes);
+  const episode = batch.episodes[0];
+  const file = path.join(batch.parent.dir, "preregistration-M16r1.json");
+  const planFile = path.join(batch.parent.dir, "batch-plan.json");
+  const plan = { parent: batch.parent.identity, source_head: HEAD, episodes: [
+    { case_id: episode.case_id, dir: episode.dir, manifest_sha256: episode.manifest_sha256 }] };
+  fs.writeFileSync(planFile, json(plan));
+  fs.writeFileSync(file, episode.bytes);
+  assert.equal(validatePreregistrationFile(file, { dir: episode.dir, provider: "splash",
+    b71Live: true, behaviorCaseId: "M16r1", projectRoot: root }).message, episode.manifest.scenarios[0].message);
+  plan.episodes.push({ ...plan.episodes[0], case_id: "M08r2" });
+  fs.writeFileSync(planFile, json(plan));
+  assert.throws(() => assertB27EpisodeBinding(episode.manifest.scenarios[0], episode.manifest_sha256,
+    episode.dir, root), /exact registered single case/);
+});

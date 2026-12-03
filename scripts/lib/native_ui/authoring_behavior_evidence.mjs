@@ -2,11 +2,12 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { all, assertCommonEvidence, assertProviderAndWire, frameBody, frameEvent, frameOf,
+import { all, assertCommonEvidence, assertProviderAndWire, broadcastFrames, frameBody, frameEvent, frameOf,
   read, withDb, writeNativeFrames } from "./scenario_evidence.mjs";
 import { b71LiveModelBehavior, chapterSummaryRepairForBatch, liveZeroWriteLayers, publishedAuthorQuestion,
   reconcileNativeCalls } from "./authoring_live_evidence.mjs";
-import { assistantCalls, validations } from "./authoring_revision_evidence.mjs";
+import { assistantCalls, validations, continuationLineageEvidence } from "./authoring_revision_evidence.mjs";
+import { readAssistantInteraction } from "./authoring_run_evidence.mjs";
 import { canonicalReplyForProviderCall, canonicalRequestBindingsForProviderCall } from "./authoring_call_evidence.mjs";
 import { compareAuthoringCanonSnapshots } from "./authoring_canon_evidence.mjs";
 import { readConfig } from "./authoring_capture_evidence.mjs";
@@ -318,6 +319,21 @@ function actionCalls(toolCalls, transcript, turns) {
   return { calls, rejected, unclosed };
 }
 
+// Pure lineage checks consume only the already bound real run, physical calls,
+// actual checkpoint, unique persisted delivery rows and same-topic wire.
+export function readContinuationLineage(dir, { history, identity, records, turns, wire, pending, baseline }) {
+  const run = history.transcript.run;
+  const interactions = turns.filter(turn => list(turn.adoption_state?.pending).length > 0)
+    .map(turn => readAssistantInteraction(dir, { workId: run.workspace_id,
+      sessionId: run.session_id, turnId: turn.turn_id }));
+  const events = withDb(dir, db => all(db,
+    "SELECT id, run_id, step_id, sequence, event_type, visibility, payload FROM agent_events WHERE run_id = ? AND event_type IN ('gate_decided','tool_started','tool_completed','artifact_created') ORDER BY sequence",
+    [run.run_id])).map(row => ({ ...row, payload: JSON.parse(row.payload) }));
+  const broadcasts = broadcastFrames(wire, { topic: identity.topic, at: identity.since,
+    runRef: run.run_id, event: "agent_event" }).map(frameBody);
+  return continuationLineageEvidence({ history, records, turns, pending, interactions, events, broadcasts, baseline });
+}
+
 export function evaluateBehavior({ caseRecord, evidence = {} } = {}) {
   assert(isObject(caseRecord), "behavior verdict 需要 case record");
   const provider = evidence.provider ?? list(evidence.llmRecords)[0]?.provider;
@@ -550,7 +566,7 @@ export function verifyBehaviorBatch(dir) {
     const nextSent = evidence.userMessages[index + 1];
     if (nextSent) assert(after.session_capture_window.completed_at <= nextSent.at,
       `step ${index} 后态采集跨越下一作者输入`);
-    contexts.push({ index, caseRecord, history, before, after, logged, turnResults, sentBody });
+    contexts.push({ index, caseRecord, history, identity, before, after, logged, turnResults, sentBody });
   }
 
   // 完整原始流与全批持久调用先核账；作者步骤仍各自沿真实 canonical join。
@@ -566,7 +582,7 @@ export function verifyBehaviorBatch(dir) {
   const windowProof = index => maintenance?.checkpointEvidence[index] ?? null;
   const steps = [], boundRecords = [];
   let priorPending = [], previous = start;
-  for (const { index, caseRecord, history, before, after, logged, turnResults, sentBody } of contexts) {
+  for (const { index, caseRecord, history, identity, before, after, logged, turnResults, sentBody } of contexts) {
     checkpointContinuity(previous, before, `step-${index} 前态`, windowProof(index * 2), config.target.work_id);
     const maintenanceEvidence = windowProof(index * 2 + 1);
     const targeted = isB27TargetedCase(caseRecord.case_id);
@@ -608,8 +624,12 @@ export function verifyBehaviorBatch(dir) {
         record.turn_id === sentBody.turn_id),
     } });
     if (targeted) {
+      const continuation = caseRecord.case_id === "M16r1"
+        ? readContinuationLineage(dir, { history, identity, records: calls.records, turns: turnResults,
+          wire: evidence.wire, pending: after.session_capture.body.pending_adoptions,
+          baseline: stateChecks.facts.current_chapter }) : null;
       const outcome = checkB27TargetedOutcome(caseRecord, before.session_capture.body,
-        after.session_capture.body, verdict.observed, stateChecks.facts);
+        after.session_capture.body, verdict.observed, stateChecks.facts, continuation);
       verdict.targeted_mechanical = outcome;
       if (!outcome.ok) {
         verdict.mechanism_pass = false;

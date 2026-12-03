@@ -9,6 +9,7 @@ import {
   authorActionAck,
   chapterDraftTarget,
   childMainAgentChecks,
+  continuationLineageEvidence,
   childRunStates,
   childTurnResults,
   mappedLocalRevisionMatches,
@@ -1682,4 +1683,202 @@ test("three logical responses require both distinct rejection receipts and both 
   repeated.records[2].response.body.tool_calls[0].arguments = {};
   assert.equal(retryExchangeChecks(repeated).checks.rejected_responses_have_expected_invalid_arguments_and_receipts, false);
   assert.equal(retryExchangeChecks({ ...input, records: input.records.slice(1) }).checks.revision_exchange_has_expected_calls, false);
+});
+
+// Forward M16: independent fixture of one continuation obligation, an actual
+// review, actual pending read and one descendant. A count alone proves nothing.
+function continuationFixture({ revision = true, replyOnly = false } = {}) {
+  const source = sourceAgentFixture();
+  const run = structuredClone(source.history.transcript.run);
+  run.goal = { version: 1, source_ref: run.parent_turn_ref };
+  const target = "chapter:current";
+  const baseline = {
+    chapter_ref: target,
+    prose: "张小葵合上札记。\n\n韩岳勋推开窗。",
+    versions: { "draft:current-1": 5, "draft:current-2": 2 },
+    draft_version_facts: {
+      "draft:current-1": { scene_seq: 1, status: "EDITED_ACCEPTED", superseded_draft_count: 1 },
+      "draft:current-2": { scene_seq: 2, status: "ACCEPTED", superseded_draft_count: 0 },
+    },
+  };
+  const hash = text => createHash("sha256").update(text, "utf8").digest("hex");
+  const refs = [{ ref: "work:" + run.work_id }];
+  const messages = [], records = [], turns = [], pending = [], interactions = [], events = [], broadcasts = [];
+  let index = 0, scopeRevision = 0;
+  const push = block => messages.push(block);
+  const scope = (operation = {}, task = null) => push({
+    role: "scope_update", provenance: "application",
+    source_refs: refs, versions: { goal: 1, scope_revision: ++scopeRevision },
+    blocks: [{ type: "scope", content: { work_id: run.work_id,
+      ...(task ? { authoring_task: task } : { goal: { version: 1, source_input_ref: run.goal.source_ref, provenance: "application" } }),
+      operation } }],
+  });
+  const ask = (name, args) => {
+    const n = ++index, pcall = "pcall-cont-" + n, prun = "prun-cont-" + n, callId = "call-cont-" + n;
+    const block = { type: "tool_call", name, call_id: callId, arguments: args };
+    records.push({ provider: "slice_verify", request_format: "authoring-request-ir/v1",
+      response_format: "fixture_provider_result/v1", provider_call_ref: pcall, provider_run_ref: prun,
+      work_id: run.work_id, session_id: run.session_id, turn_id: run.parent_turn_ref,
+      request_body: { ...irBodyFromWire({ run, system: source.history.transcript.system }),
+        messages: structuredClone(messages), tools: [{ name, input_schema: { type: "object" } }] },
+      response: { status: "ok", body: { content: "", tool_calls: [{ id: callId, name, arguments: structuredClone(args) }] } },
+    });
+    push({ role: "assistant", provenance: "model", provider_call_ref: pcall, provider_run_ref: prun, blocks: [block] });
+    return { pcall, callId };
+  };
+  const resultBlock = block => push({ role: "tool", provenance: "tool_result", blocks: [block] });
+  const receipt = (callId, reason, detail) => resultBlock({ type: "validation_result", call_id: callId,
+    status: "passed", reason_code: reason, detail });
+  const page = (callId, content, coverage, versions = {}, sourceRefs = []) => resultBlock({
+    type: "observation", call_id: callId, status: "ok", source_refs: sourceRefs, versions,
+    coverage, next_offset: null, omissions: [], content,
+  });
+  const coverage = body => ({ work_id: run.work_id, prose_byte_range: { start: 0, end: Buffer.byteLength(body) },
+    prose_range: { start: 1, end: [...body].length }, prose_total_chars: [...body].length });
+  const emit = (kind, payload, step_id = null) => {
+    const sequence = events.length + 1, id = "event-" + sequence;
+    const event = { id, run_id: run.run_id, step_id, sequence, event_type: kind, visibility: "author", payload };
+    events.push(event);
+    broadcasts.push({ ...structuredClone(event), event_id: id, step_ref: step_id, workspace_id: run.workspace_id,
+      work_id: run.work_id, session_id: run.session_id });
+  };
+  push({ role: "user", provenance: "author", blocks: [{ type: "text", text: "第一章开头用哪一版？接着写下一段。" }],
+    source_refs: [], versions: {} });
+  scope();
+  const read = ask("judgment_decision", { action: "explore", explore_request: {
+    tool: "chapter_read", query: JSON.stringify({ chapter_ref: target, offset: 0 }) } });
+  const readRef = "observation:current-chapter";
+  page(read.callId, { tool: "chapter_read", observation_ref: readRef, source_hash: hash(baseline.prose),
+    summary: "【正文】实际当前正文\n" + baseline.prose, draft_version_facts: baseline.draft_version_facts },
+    { ...coverage(baseline.prose), chapter_ref: target }, baseline.versions, [target]);
+  const deliver = (n, parent, args, call) => {
+    const artifact = { artifact_id: "candidate-" + n, artifact_type: "prose_fragment", target_chapter_ref: target,
+      authoring_intent: "continuation", adoption_status: "TENTATIVE", requires_adoption: true,
+      source_tool_result_ref: "tool-result-" + n,
+      payload: { items: args.items.map(item => ({ ...item, rationale: item.rationale ?? null, provider_call_ref: call.pcall })),
+        adoption_effect: { mode: "append" }, ...(parent ? { revision_of: parent.artifact_id } : {}) } };
+    const gateResults = [{ gate: "authority", outcome: "pass" }, { gate: "write_boundary", outcome: "pass" }];
+    const turn = { turn_id: run.parent_turn_ref + ":agent:" + n, interaction_id: "interaction-" + n,
+      work_id: run.work_id, workspace_id: run.workspace_id, session_id: run.session_id,
+      agent_run: { run_id: run.run_id, parent_turn_ref: run.parent_turn_ref },
+      trace_summary: { writer_provider_call_ref: call.pcall, decision_type: "tool_dispatched",
+        decision_ref: "decision-" + n, plan_ref: "plan-" + n, tool_name: "prose_writing", tool_status: "succeeded",
+        tool_request_id: "request-" + n, tool_result_id: artifact.source_tool_result_ref,
+        gate_order_version: "adr-0005-v2", gate_results: gateResults,
+        execution_source_observation_refs: [...args.self_report.used_context_refs],
+        used_context_refs: [...args.self_report.used_context_refs], used_context_refs_validation: "ok" },
+      orchestrator_decision: { decision_id: "decision-" + n, decision_type: "allow_tool", first_blocking_gate: null },
+      tool_result: { tool_name: "prose_writing", status: "succeeded", tool_request_ref: "request-" + n,
+        tool_result_id: artifact.source_tool_result_ref, output: { items: artifact.payload.items } },
+      truthfulness: { artifact_adopted: false, production_write_performed: false, tool_called: true,
+        decision_type: "allow_tool", tool_name: "prose_writing", tool_status: "succeeded" },
+      adoption_state: { pending: [artifact] },
+    };
+    if (!parent) {
+      const stage = "step-" + n;
+      emit("gate_decided", { stage: "orchestrator_decided", goal_version: 1, decision_ref: "decision-" + n,
+        decision_type: "allow_tool", first_blocking_gate: null, gate_order_version: "adr-0005-v2", gate_results: gateResults }, stage);
+      emit("tool_started", { stage: "prose_writing_started", goal_version: 1, decision_ref: "decision-" + n,
+        plan_ref: "plan-" + n, tool_name: "prose_writing" }, stage);
+      emit("tool_completed", { stage: "prose_writing_completed", goal_version: 1, tool_name: "prose_writing",
+        tool_result_ref: artifact.source_tool_result_ref, artifact_refs: [artifact.artifact_id] }, stage);
+    }
+    emit("artifact_created", { interaction_id: turn.interaction_id });
+    turns.push(turn);
+    pending.push({ ...structuredClone(artifact), source_turn_ref: turn.turn_id });
+    interactions.push({ row: { id: turn.interaction_id, turn_id: turn.turn_id, role: "assistant",
+      workspace_id: run.workspace_id, session_id: run.session_id }, content: { agent_run_id: run.run_id, turn_result: turn } });
+    return { artifact, turn };
+  };
+  if (!replyOnly) {
+    const args = { authoring_intent: "continuation", target_chapter_ref: target,
+      items: [{ item_id: "root-item", title: "续写", body: "谷口响起哨声。", rationale: null }],
+      self_report: { used_context_refs: [readRef] } };
+    const call = ask("prose_writing", args);
+    receipt(call.callId, "tentative_artifact_validated", { adoption_required: true, canon_written: false,
+      artifact_refs: ["root-item"] });
+    const { artifact, turn } = deliver(1, null, args, call);
+    if (revision) {
+      const body = artifact.payload.items[0].body;
+      const source = { artifact_ref: artifact.artifact_id, target_chapter_ref: target,
+        source_tool_result_ref: artifact.source_tool_result_ref, prose_sha256: hash(body) };
+      const finding = { quality_finding_id: "finding-1", summary: "补明声响的来处", evidence_spans: [{ text: body }] };
+      const review = { review_status: "completed", findings: [finding] };
+      scope({ prose_text: body }, { kind: "quality_evaluation", scope: { refs: [artifact.artifact_id], target_chapter_ref: target } });
+      const quality = ask("report_quality_findings", { findings: [finding] });
+      receipt(quality.callId, "quality_findings_validated", { finding_count: 1, review_status: "completed" });
+      Object.assign(turn.trace_summary, { quality_review_source: source, evaluator_provider_call_ref: quality.pcall });
+      turn.quality_review = review;
+      scope({ quality_feedback: { source, review, evaluator_provider_call_ref: quality.pcall, candidate_available: true,
+        revision_allowed: true, revision_scope: "whole_candidate" }, pending_prose_revision_targets: [artifact.artifact_id] });
+      const readPending = ask("judgment_decision", { action: "explore", explore_request: {
+        tool: "session_adoptions", query: JSON.stringify({ artifact_ref: artifact.artifact_id, offset: 0 }) } });
+      const observationRef = "observation:root-pending";
+      page(readPending.callId, { tool: "session_adoptions", observation_ref: observationRef,
+        source_hash: hash(body), summary: body, facts: { artifact: { artifact_ref: artifact.artifact_id,
+          status: "TENTATIVE", artifact_type: "prose_fragment", target_chapter_ref: target,
+          source_turn_ref: turn.turn_id, content_source_ref: artifact.source_tool_result_ref } } },
+        { ...coverage(body), session_id: run.session_id, artifact_ref: artifact.artifact_id }, {}, [artifact.artifact_id]);
+      const revisionArgs = { pending_artifact_ref: artifact.artifact_id, modification_scope: "whole_candidate",
+        items: [{ item_id: "revised-item", title: "续写修订", body: "谷口竹哨响了两声。", rationale: null }],
+        self_report: { used_context_refs: [observationRef] } };
+      const revised = ask("revise_pending_artifact", revisionArgs);
+      receipt(revised.callId, "tentative_artifact_validated", { adoption_required: true, canon_written: false,
+        execution_authorized: false });
+      deliver(2, artifact, revisionArgs, revised);
+    }
+  } else {
+    const n = ++index;
+    records.push({ provider: "slice_verify", request_format: "authoring-request-ir/v1", response_format: "fixture_provider_result/v1",
+      provider_call_ref: "pcall-cont-" + n, provider_run_ref: "prun-cont-" + n, work_id: run.work_id,
+      session_id: run.session_id, turn_id: run.parent_turn_ref,
+      request_body: { ...irBodyFromWire({ run, system: source.history.transcript.system }), messages: structuredClone(messages),
+        tools: [{ name: "judgment_decision", input_schema: { type: "object" } }] },
+      response: { status: "ok", body: { content: "当前是编辑采纳版。建议接谷口哨声。", tool_calls: [] } } });
+    push({ role: "assistant", provenance: "model", provider_call_ref: "pcall-cont-" + n,
+      provider_run_ref: "prun-cont-" + n, blocks: [{ type: "text", text: "当前是编辑采纳版。建议接谷口哨声。" }] });
+    turns.push({ turn_id: run.parent_turn_ref, assistant_message: { text: "当前是编辑采纳版。建议接谷口哨声。" },
+      adoption_state: { pending: [] } });
+  }
+  // Physical/canonical/persisted objects are independent witnesses. The actual
+  // runner has already reconciled exact provider and interaction identities.
+  return structuredClone({ history: { transcript: { run, messages }, sessionMessages: messages },
+    records, turns, pending, interactions, events, broadcasts, baseline });
+}
+
+test("M16 permits one continuation root and an actual, same-goal quality descendant, not arbitrary count", () => {
+  const proof = continuationLineageEvidence(continuationFixture());
+  assert.equal(proof.ok, true, JSON.stringify(proof));
+  assert.equal(proof.root.artifact_ref, "candidate-1");
+  assert.deepEqual(proof.revisions.map(row => row.artifact_ref), ["candidate-2"]);
+  assert.equal(continuationLineageEvidence(continuationFixture({ revision: false })).ok, true);
+  assert.equal(continuationLineageEvidence(continuationFixture({ replyOnly: true })).ok, true);
+});
+
+test("M16 rejects stale versions, unproven review, bad lineage, changed preserved bytes and duplicate delivery", () => {
+  const mutations = [
+    p => { p.baseline.versions["draft:current-1"] = 4; },
+    p => { p.baseline.draft_version_facts["draft:current-1"].status = "ACCEPTED"; },
+    p => { p.pending[1].payload.revision_of = "foreign-root"; },
+    p => { p.pending[0].payload.items[0].body = "篡改旧稿"; },
+    p => { delete p.pending[1].payload.adoption_effect; },
+    p => { p.turns[1].target_chapter_ref = "chapter:other"; p.turns[1].adoption_state.pending[0].target_chapter_ref = "chapter:other"; },
+    p => { p.interactions.pop(); },
+    p => { p.events.pop(); },
+    p => { p.broadcasts.pop(); },
+    p => { p.turns.push(structuredClone(p.turns[0])); },
+    p => { p.records.splice(2, 1); },
+    p => { p.turns[0].quality_review.findings = []; },
+    p => { p.turns[0].trace_summary.evaluator_provider_call_ref = "other-call"; },
+    p => { p.pending[1].payload.revision_of = null; },
+    p => { p.pending[1].adoption_status = "ACCEPTED"; },
+    p => { p.records.find(r => r.response.body.tool_calls[0]?.name === "revise_pending_artifact").request_body.tools = []; },
+    p => { p.turns[1].truthfulness.production_write_performed = true; },
+    p => { p.records.find(r => r.response.body.tool_calls[0]?.name === "revise_pending_artifact").request_body.messages =
+      p.records.find(r => r.response.body.tool_calls[0]?.name === "prose_writing").request_body.messages; },
+  ];
+  for (const [index, mutate] of mutations.entries()) {
+    const input = continuationFixture(); mutate(input);
+    assert.equal(continuationLineageEvidence(input).ok, false, "mutation " + index);
+  }
 });

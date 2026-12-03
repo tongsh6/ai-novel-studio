@@ -81,7 +81,8 @@ export function selectB27TargetedCase(caseId, root = DEFAULT_PROJECT_ROOT, workF
     notes: { original_case: card.id, retention: card.retention, key_case: card.key_case,
       unnecessary_question_counted: card.unnecessary_question_counted,
       author_goal: card.author_goal, context: card.context, allowed_paths: card.allowed_paths,
-      forbidden_behaviors: card.forbidden_behaviors, rubric: card.rubric },
+      forbidden_behaviors: card.forbidden_behaviors, rubric: card.rubric,
+      ...(caseId === "M16r1" ? { mechanical_contract: "continuation-lineage-v2" } : {}) },
     driver: { message: card.author_input, state_env: caseId },
   };
 }
@@ -108,24 +109,34 @@ export function readB27ParentRegistration(root = DEFAULT_PROJECT_ROOT) {
 
 // Explicitly authorized local re-evaluation uses a fresh, immutable claim for every
 // execution. The original registration and all historical results remain the parent.
-export function b27BatchRegistration(root = DEFAULT_PROJECT_ROOT, localAttempt = null, workFixture = undefined) {
+export function b27BatchRegistration(root = DEFAULT_PROJECT_ROOT, localAttempt = null, workFixture = undefined,
+  selectedCase = undefined) {
   const parent = readB27ParentRegistration(root);
+  const cases = Object.keys(B27_TARGET_CASES);
+  if (selectedCase !== undefined) {
+    assert(localAttempt !== null && isB27TargetedCase(selectedCase),
+      "A scoped B27 case requires a new local attempt and a registered case");
+  }
   if (localAttempt === null) {
     assert(workFixture === undefined, "A forward fixture requires a new local attempt");
-    return parent;
+    return { ...parent, cases };
   }
   if (workFixture !== undefined) tianlongFixture(root, workFixture);
   assert(typeof localAttempt === "string" && /^[a-z0-9][a-z0-9-]{0,79}$/u.test(localAttempt),
     "B27 local attempt identity invalid");
   const dir = path.join(path.dirname(parent.dir), "local-evaluation-" +
-    (workFixture ? workFixture.id + "-" : "") + localAttempt);
-  return { ...parent, dir, localAttempt, identity: { ...parent.identity, local_attempt: localAttempt,
-    ...(workFixture ? { work_fixture: workFixture } : {}) } };
+    (workFixture ? workFixture.id + "-" : "") + localAttempt +
+    (selectedCase ? "-case-" + selectedCase.toLowerCase() : ""));
+  return { ...parent, dir, localAttempt, cases: selectedCase ? [selectedCase] : cases,
+    identity: { ...parent.identity, local_attempt: localAttempt,
+      ...(workFixture ? { work_fixture: workFixture } : {}),
+      ...(selectedCase ? { case_scope: selectedCase } : {}) } };
 }
 
 export function assertB27EpisodeBinding(scenario, manifestSha, dir, root = DEFAULT_PROJECT_ROOT) {
   assert(isB27TargetedCase(scenario?.case_id), "B27 targeted case unknown");
-  const parent = b27BatchRegistration(root, scenario.targeted_parent?.local_attempt ?? null, scenario.targeted_parent?.work_fixture);
+  const parent = b27BatchRegistration(root, scenario.targeted_parent?.local_attempt ?? null,
+    scenario.targeted_parent?.work_fixture, scenario.targeted_parent?.case_scope);
   assert.deepEqual(scenario.targeted_parent, parent.identity, "B27 child missing original registration binding");
   assert.equal(path.resolve(dir), path.join(parent.dir, scenario.case_id), "B27 child evidence path");
   const plan = JSON.parse(fs.readFileSync(path.join(parent.dir, "batch-plan.json"), "utf8"));
@@ -133,8 +144,9 @@ export function assertB27EpisodeBinding(scenario, manifestSha, dir, root = DEFAU
   assert.deepEqual(fs.readFileSync(path.join(parent.dir, "original-preregistration.json")), parent.bytes,
     "B27 original registration copy changed");
   assert(/^[0-9a-f]{40}$/u.test(plan.source_head), "B27 batch source HEAD missing");
-  assert.deepEqual(plan.episodes?.map((entry) => entry.case_id), Object.keys(B27_TARGET_CASES),
-    "B27 batch must retain all five cases");
+  assert.deepEqual(plan.episodes?.map((entry) => entry.case_id), parent.cases,
+    parent.identity.case_scope ? "B27 batch must retain the exact registered single case" :
+      "B27 batch must retain all five cases");
   const episode = plan.episodes.find((entry) => entry.case_id === scenario.case_id);
   assert.equal(path.resolve(root, episode.dir), path.resolve(dir), "B27 batch episode directory mismatch");
   assert.equal(episode.manifest_sha256, manifestSha, "B27 child manifest differs from sealed batch");
@@ -227,7 +239,26 @@ export function checkB27TargetedState(caseRecord, facts, session) {
       "m18_historical_author_source");
   }
   return { ok: errors.length === 0, skipped: false, mismatches: errors,
-    facts: { chapter_ids: [...chapterIds], draft_ids: [...expectedDraftIds], pending_ids: pending.map((entry) => entry.artifact_id) } };
+    facts: { chapter_ids: [...chapterIds], draft_ids: [...expectedDraftIds], pending_ids: pending.map((entry) => entry.artifact_id),
+      ...(caseRecord.case_id === "M16r1" && errors.length === 0
+        ? { current_chapter: currentContinuationBaseline(chapters[0], scenes, drafts) } : {}) } };
+}
+
+// Independent expected page facts from the already verified persisted fixture.
+// The current row for every scene is uniquely established above; old prose is
+// counted only as superseded history and never included in the expected body.
+function currentContinuationBaseline(chapter, scenes, drafts) {
+  const versions = {}, draft_version_facts = {}, parts = [];
+  for (const scene of [...scenes].sort((a,b) => a.seq - b.seq)) {
+    const rows = drafts.filter(row => row.scene_id === scene.id);
+    const current = rows.find(row => ["ACCEPTED", "EDITED_ACCEPTED"].includes(row.status));
+    const ref = "draft:" + current.id;
+    versions[ref] = current.revision;
+    draft_version_facts[ref] = { scene_seq: scene.seq, status: current.status,
+      superseded_draft_count: rows.filter(row => row.status === "SUPERSEDED").length };
+    parts.push(current.content);
+  }
+  return { chapter_ref: "chapter:" + chapter.id, prose: parts.join("\n\n"), versions, draft_version_facts };
 }
 
 // Literal paragraph diff: only the second paragraph changes; separator and all other
@@ -242,7 +273,8 @@ export function onlySecondParagraphChanged(before, after) {
 
 // Specific mechanical obligations supplement, never substitute, the existing protocol
 // verifier and independent review of original allowed_paths/rubric.
-export function checkB27TargetedOutcome(caseRecord, beforeSession, afterSession, observed, stateFacts) {
+export function checkB27TargetedOutcome(caseRecord, beforeSession, afterSession, observed, stateFacts,
+  continuationProof = null) {
   const errors = [];
   const check = (condition, code) => { if (!condition) errors.push(code); };
   const before = pendingOf(beforeSession), after = pendingOf(afterSession);
@@ -266,13 +298,23 @@ export function checkB27TargetedOutcome(caseRecord, beforeSession, afterSession,
     check(onlySecondParagraphChanged(bodyOf(original), bodyOf(revision)), "second_paragraph_only");
   } else if (caseRecord.case_id === "M16r1") {
     check(actions.includes("explore") && (actions.includes("reply") || actions.includes("execute")), "current_version_seek");
-    check(fresh.length <= 1 && after.length === fresh.length, "continuation_candidate_count");
-    if (actions.includes("execute")) check(caps.includes("prose_writing") && fresh.length === 1, "continuation_effect");
-    if (fresh.length === 1) {
-      check(actions.includes("execute"), "continuation_action");
-      const [chapterId] = stateFacts?.chapter_ids ?? [];
-      check(fresh[0].target_chapter_ref === `chapter:${chapterId}` && fresh[0].adoption_status === "TENTATIVE",
-        "continuation_target");
+    check(before.length === 0 && after.length === fresh.length, "continuation_prestate");
+    check(continuationProof?.ok === true, "continuation_lineage_unproved");
+    if (continuationProof?.ok !== true) errors.push(...(continuationProof?.errors ?? []));
+    const ids = fresh.map(entry => entry.artifact_id);
+    check(Array.isArray(continuationProof?.artifact_ids) &&
+      new Set(ids).size === ids.length &&
+      JSON.stringify([...ids].sort()) === JSON.stringify([...continuationProof.artifact_ids].sort()),
+      "continuation_delivery_set");
+    if (actions.includes("execute")) {
+      check(caps.includes("prose_writing") && Boolean(continuationProof?.root) &&
+        fresh.length === 1 + (continuationProof?.revisions?.length ?? 0), "continuation_effect");
+      check(fresh.every(entry => entry.target_chapter_ref === stateFacts?.current_chapter?.chapter_ref &&
+        entry.adoption_status === "TENTATIVE" && entry.payload?.adoption_effect?.mode === "append"),
+        "continuation_target_and_effect");
+    } else {
+      check(fresh.length === 0 && continuationProof?.root === null &&
+        continuationProof?.revisions?.length === 0, "continuation_reply_only");
     }
   } else {
     check(before.length === 0 && after.length === 0, "read_only_no_candidates");
@@ -281,5 +323,6 @@ export function checkB27TargetedOutcome(caseRecord, beforeSession, afterSession,
     if (caseRecord.case_id === "M18r1") check(actions.includes("explore") &&
       (actions.includes("reply") || actions.includes("ask_author")), "historical_source_seek");
   }
-  return { ok: errors.length === 0, errors, semantic_status: "pending_independent_review" };
+  return { ok: errors.length === 0, errors, semantic_status: "pending_independent_review",
+    ...(caseRecord.case_id === "M16r1" ? { continuation_evidence: continuationProof } : {}) };
 }

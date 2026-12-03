@@ -10,7 +10,7 @@
 import { wireTerminal } from "./live_run_wait.mjs";
 import { scanAuthorVisibleTexts } from "../author_visible/leak_scan.mjs";
 import { isDeepStrictEqual } from "node:util";
-import { scopeForProviderCall, providerResponseForCanonicalCall, canonicalRequestBindingsForProviderCall, providerTurnMatchesParent } from "./authoring_call_evidence.mjs";
+import { scopeForProviderCall, providerResponseForCanonicalCall, canonicalRequestBindingsForProviderCall, providerTurnMatchesParent, canonicalReplyForProviderCall } from "./authoring_call_evidence.mjs";
 import { createHash } from "node:crypto";
 import {
   broadcastFrames,
@@ -24,6 +24,7 @@ import {
 import {
   AUTHORING_REQUEST_IR,
   requestFactsFromRecord,
+  observationFacts, usableObservationFact, observationRefOf, proseObservationBodyReason,
 } from "./authoring_request_facts.mjs";
 const isObject = (value) =>
   value !== null && typeof value === "object" && !Array.isArray(value);
@@ -342,8 +343,7 @@ export function scopeJudgmentEvidence({ events, broadcasts, history, records, re
 // Proof of the direct native prose operation, independent of final reply text.
 // The caller binds the selected delivery to the persisted interaction and
 // checks actual author adoption separately.
-export function nativeProseExecutionEvidence({ events, broadcasts, history, records, result, artifact }) {
-  const transcript = history?.transcript, run = transcript?.run;
+function nativeProseDispatchMatches(run, result) {
   const trace = result?.trace_summary, tool = result?.tool_result, truth = result?.truthfulness;
   const decision = result?.orchestrator_decision;
   if (!run || ![run.run_id, run.work_id, run.session_id, run.workspace_id, run.parent_turn_ref,
@@ -351,7 +351,7 @@ export function nativeProseExecutionEvidence({ events, broadcasts, history, reco
     result?.agent_run?.run_id !== run.run_id || result.agent_run.parent_turn_ref !== run.parent_turn_ref ||
     result.work_id !== run.work_id || result.session_id !== run.session_id ||
     result.workspace_id !== run.workspace_id || !nonBlank(result.interaction_id) ||
-    !providerTurnMatchesParent(result.turn_id, run.parent_turn_ref, run.run_id)) return null;
+    !providerTurnMatchesParent(result.turn_id, run.parent_turn_ref, run.run_id)) return false;
   if (trace?.decision_type !== "tool_dispatched" || trace.tool_name !== "prose_writing" ||
       trace.tool_status !== "succeeded" || ![trace.decision_ref, trace.plan_ref, trace.tool_request_id,
         trace.tool_result_id, trace.writer_provider_call_ref].every(nonBlank) ||
@@ -361,7 +361,30 @@ export function nativeProseExecutionEvidence({ events, broadcasts, history, reco
       tool.tool_result_id !== trace.tool_result_id || truth?.tool_called !== true ||
       truth.tool_name !== trace.tool_name || truth.tool_status !== "succeeded" ||
       truth.decision_type !== "allow_tool" || truth.production_write_performed !== false ||
-      truth.artifact_adopted !== false) return null;
+      truth.artifact_adopted !== false) return false;
+  return true;
+}
+
+function boundAuthorEvent(events, broadcasts, run, kind, predicate) {
+  if (!Array.isArray(events) || !Array.isArray(broadcasts)) return null;
+    const selected = events.filter(event => event.event_type === kind && predicate(event.payload));
+    if (selected.length !== 1) return null;
+    const event = selected[0], copies = broadcasts.filter(row => row.event_id === event.id);
+    if (event.run_id !== run.run_id || event.visibility !== "author" || !nonBlank(event.id) ||
+        !Number.isSafeInteger(event.sequence) || event.sequence <= 0 || copies.length !== 1) return null;
+    const wire = copies[0];
+    return wire.run_id === run.run_id && wire.workspace_id === run.workspace_id &&
+      wire.work_id === run.work_id && wire.session_id === run.session_id &&
+      wire.event_type === event.event_type && wire.visibility === event.visibility &&
+      wire.sequence === event.sequence && (wire.step_ref ?? null) === (event.step_id ?? null) &&
+      isDeepStrictEqual(wire.payload, event.payload) ? event : null;
+}
+
+export function nativeProseExecutionEvidence({ events, broadcasts, history, records, result, artifact,
+  expectedIntent = "none" }) {
+  const transcript = history?.transcript, run = transcript?.run;
+  if (!nativeProseDispatchMatches(run, result)) return null;
+  const trace = result.trace_summary, tool = result.tool_result;
 
   const receipts = validations(transcript);
   const accepted = assistantCalls(transcript).filter(call => call.name === "prose_writing" &&
@@ -371,7 +394,8 @@ export function nativeProseExecutionEvidence({ events, broadcasts, history, reco
   const call = accepted[0], args = call.arguments;
   if (!nonBlank(call.call_id) || call.pcall !== trace.writer_provider_call_ref ||
       !sourceNativeReceipt(transcript, call, "tentative_artifact_validated") ||
-      args?.authoring_intent !== "none" || !nonBlank(artifact?.target_chapter_ref) ||
+      args?.authoring_intent !== expectedIntent || !nonBlank(artifact?.target_chapter_ref) ||
+      (expectedIntent === "continuation" && args.target_chapter_ref !== artifact.target_chapter_ref) ||
       (args.target_chapter_ref !== undefined && args.target_chapter_ref !== artifact.target_chapter_ref)) return null;
   const receipt = receipts.find(entry => entry.call_id === call.call_id);
   const receiptMessage = transcript.messages[receipt.messageIndex];
@@ -381,7 +405,7 @@ export function nativeProseExecutionEvidence({ events, broadcasts, history, reco
   const matches = list(records).filter(record => record.provider_call_ref === call.pcall &&
     record.provider_run_ref === call.prun);
   if (matches.length !== 1) return null;
-  const record = matches[0], scope = scopeForProviderCall(record, transcript);
+  const record = matches[0], scope = scopeForProviderCall(record, { messages: history.sessionMessages ?? transcript.messages });
   const goal = scope?.scopeContent?.goal;
   const source = providerResponseForCanonicalCall(record, transcript.messages[call.messageIndex], call.blockIndex);
   const request = requestFactsFromRecord(record);
@@ -416,20 +440,7 @@ export function nativeProseExecutionEvidence({ events, broadcasts, history, reco
   if (!matchesCompanions(companions) || !matchesCompanions(outputCompanions) ||
       !refSet(detail.artifact_refs, [...artifactItems(artifact), ...delivered].map(itemIdOf))) return null;
 
-  if (!Array.isArray(events) || !Array.isArray(broadcasts)) return null;
-  const one = (kind, predicate) => {
-    const selected = events.filter(event => event.event_type === kind && predicate(event.payload));
-    if (selected.length !== 1) return null;
-    const event = selected[0], copies = broadcasts.filter(row => row.event_id === event.id);
-    if (event.run_id !== run.run_id || event.visibility !== "author" || !nonBlank(event.id) ||
-        !Number.isSafeInteger(event.sequence) || event.sequence <= 0 || copies.length !== 1) return null;
-    const wire = copies[0];
-    return wire.run_id === run.run_id && wire.workspace_id === run.workspace_id &&
-      wire.work_id === run.work_id && wire.session_id === run.session_id &&
-      wire.event_type === event.event_type && wire.visibility === event.visibility &&
-      wire.sequence === event.sequence && (wire.step_ref ?? null) === (event.step_id ?? null) &&
-      isDeepStrictEqual(wire.payload, event.payload) ? event : null;
-  };
+  const one = (kind, predicate) => boundAuthorEvent(events, broadcasts, run, kind, predicate);
   const gate = one("gate_decided", payload => payload?.decision_ref === trace.decision_ref);
   const start = one("tool_started", payload => payload?.decision_ref === trace.decision_ref);
   const complete = one("tool_completed", payload => payload?.tool_result_ref === trace.tool_result_id);
@@ -1583,4 +1594,219 @@ export function revisionWhyChecks({ wire, workId, sessionId, childTurnId, before
       record.at <= to,
   );
   return { why_uses_scoped_persisted_replay: replay };
+}
+// One current continuation obligation, not one physical draft. Only real,
+// independently evidenced quality descendants can extend its pending lineage.
+const continuationHash = value => createHash("sha256").update(value, "utf8").digest("hex");
+const continuationBody = artifact => artifactItems(artifact).map(item => item.body).join("\n\n");
+
+function continuationCall(input, call, reason, requireGoal = true) {
+  const { history, records } = input, transcript = history.transcript, run = transcript.run;
+  if (!call || !sourceNativeReceipt(transcript, call, reason)) return null;
+  const receipt = validations(transcript).find(row => row.call_id === call.call_id);
+  const receiptMessage = transcript.messages[receipt.messageIndex];
+  if (receiptMessage?.provenance !== "tool_result") return null;
+  const matched = records.filter(row => row.provider_call_ref === call.pcall && row.provider_run_ref === call.prun);
+  if (matched.length !== 1) return null;
+  const record = matched[0];
+  const request = requestFactsFromRecord(record);
+  const scope = scopeForProviderCall(record, { messages: history.sessionMessages ?? transcript.messages });
+  const response = providerResponseForCanonicalCall(record, transcript.messages[call.messageIndex], call.blockIndex);
+  if (!request.ok || !response || response.toolCallCount !== 1 ||
+      record.work_id !== run.work_id || record.session_id !== run.session_id ||
+      !providerTurnMatchesParent(record.turn_id, run.parent_turn_ref, run.run_id) ||
+      scope?.scopeContent?.work_id !== run.work_id ||
+      request.tools.filter(tool => (tool.function?.name ?? tool.name) === call.name).length !== 1) return null;
+  if (requireGoal && !continuationGoal(scope, run)) return null;
+  return { record, request, scope: scope.scopeContent, response, call, receipt,
+    detail: receiptMessage.blocks[receipt.blockIndex].detail };
+}
+
+function continuationGoal(scope, run) {
+  const goal = scope?.scopeContent?.goal;
+  return goal?.provenance === "application" && goal.source_input_ref === run.goal.source_ref &&
+    goal.version === run.goal.version && scope.versions?.goal === run.goal.version;
+}
+
+function completeContinuationPage(payload, body, workId) {
+  const chars = Array.from(new Intl.Segmenter("zh", { granularity: "grapheme" }).segment(body)).length;
+  return payload.status === "ok" && payload.next_offset == null &&
+    payload.coverage?.work_id === workId && payload.coverage.prose_total_chars === chars &&
+    isDeepStrictEqual(payload.coverage.prose_range, { start: 1, end: chars }) &&
+    isDeepStrictEqual(payload.coverage.prose_byte_range, { start: 0, end: Buffer.byteLength(body) }) &&
+    payload.content?.source_hash === continuationHash(body) && nonBlank(observationRefOf(payload));
+}
+
+function continuationRead(input, request, { artifact, sourceTurn, refs } = {}) {
+  const { baseline, history } = input, run = history.transcript.run;
+  const body = artifact ? continuationBody(artifact) : baseline.prose;
+  const matching = observationFacts(request.messageFacts).filter(usableObservationFact).filter(unit => {
+    const page = unit.payload;
+    if (!completeContinuationPage(page, body, run.work_id)) return false;
+    const ref = observationRefOf(page);
+    if (refs && !refs.includes(ref)) return false;
+    if (artifact) {
+      const fact = page.content.facts?.artifact;
+      return page.content.tool === "session_adoptions" &&
+        page.coverage.session_id === run.session_id && page.coverage.artifact_ref === artifact.artifact_id &&
+        list(page.source_refs).includes(artifact.artifact_id) && isDeepStrictEqual(page.versions, {}) &&
+        page.content.summary === body && fact?.artifact_ref === artifact.artifact_id &&
+        fact.status === "TENTATIVE" && fact.artifact_type === "prose_fragment" &&
+        fact.source_turn_ref === sourceTurn && fact.content_source_ref === artifact.source_tool_result_ref &&
+        fact.target_chapter_ref === baseline.chapter_ref;
+    }
+    return page.content.tool === "chapter_read" && page.coverage.chapter_ref === baseline.chapter_ref &&
+      list(page.source_refs).includes(baseline.chapter_ref) &&
+      isDeepStrictEqual(page.versions, baseline.versions) &&
+      isDeepStrictEqual(page.content.draft_version_facts, baseline.draft_version_facts) &&
+      proseObservationBodyReason(page, body) === null && page.content.summary.endsWith(body);
+  }).map(unit => observationRefOf(unit.payload));
+  return [...new Set(matching)];
+}
+
+function continuationDelivery(input, bound, previous) {
+  const { turns, interactions, pending, events, broadcasts, history, baseline } = input;
+  const run = history.transcript.run, call = bound.call, args = bound.response.arguments;
+  const deliveries = turns.filter(turn => turn.trace_summary?.writer_provider_call_ref === call.pcall);
+  if (deliveries.length !== 1) return null;
+  const turn = deliveries[0], artifacts = pendingOf(turn);
+  if (artifacts.length !== 1 || !nativeProseDispatchMatches(run, turn) || !noAutoDecision(turn) ||
+      !Array.isArray(turn.trace_summary.gate_results) ||
+      !turn.trace_summary.gate_results.every(row => ["pass", "pass_with_note"].includes(row.outcome)) ||
+      !["authority", "write_boundary"].every(name =>
+        turn.trace_summary.gate_results.filter(row => row.gate === name).length === 1)) return null;
+  const artifact = artifacts[0], items = artifactItems(artifact), trace = turn.trace_summary;
+  const normalize = item => ({ ...item, rationale: item.rationale ?? null });
+  const expectedParent = previous?.artifact.artifact_id ?? null;
+  if (!nonBlank(artifact.artifact_id) || artifact.artifact_type !== "prose_fragment" ||
+      artifact.adoption_status !== "TENTATIVE" || artifact.requires_adoption !== true ||
+      artifact.target_chapter_ref !== baseline.chapter_ref || artifact.authoring_intent !== "continuation" ||
+      !isDeepStrictEqual(artifact.payload?.adoption_effect, { mode: "append" }) ||
+      (artifact.payload?.revision_of ?? null) !== expectedParent ||
+      artifact.source_tool_result_ref !== trace.tool_result_id ||
+      !artifactItemsMatch(list(args.items).map(normalize), artifact) ||
+      !artifactItemsMatch(list(turn.tool_result.output?.items).map(normalize), artifact) ||
+      !items.every(item => nonBlank(item.body) && item.provider_call_ref === call.pcall) ||
+      bound.detail?.adoption_required !== true || bound.detail.canon_written !== false) return null;
+
+  const stored = pending.filter(entry => entry.artifact_id === artifact.artifact_id);
+  const row = interactions.filter(entry => entry.row?.id === turn.interaction_id);
+  if (stored.length !== 1 || row.length !== 1 ||
+      !originalPreserved(stored[0], artifact) || stored[0].source_turn_ref !== turn.turn_id ||
+      !["artifact_type", "adoption_status", "requires_adoption", "authoring_intent", "target_chapter_ref",
+        "source_tool_result_ref", "payload"].every(key => isDeepStrictEqual(stored[0][key], artifact[key])) ||
+      row[0].row.role !== "assistant" || row[0].row.turn_id !== turn.turn_id ||
+      row[0].row.workspace_id !== run.workspace_id || row[0].row.session_id !== run.session_id ||
+      row[0].content?.agent_run_id !== run.run_id || !isDeepStrictEqual(row[0].content.turn_result, turn)) return null;
+  const created = boundAuthorEvent(events, broadcasts, run, "artifact_created",
+    payload => payload?.interaction_id === turn.interaction_id);
+  if (!created || (previous && created.sequence <= previous.created.sequence)) return null;
+  return { artifact, turn, created, call };
+}
+
+function continuationRevision(input, bound, previous, current, calls) {
+  const { history } = input, run = history.transcript.run;
+  const args = bound.response.arguments, source = previous.artifact, trace = current.turn.trace_summary;
+  const feedback = bound.scope.operation?.quality_feedback;
+  if (args.pending_artifact_ref !== source.artifact_id || args.modification_scope !== "whole_candidate" ||
+      bound.detail.execution_authorized !== false ||
+      continuationBody(source) === continuationBody(current.artifact) ||
+      feedback?.revision_allowed !== true || feedback.revision_scope !== "whole_candidate" ||
+      !isDeepStrictEqual(bound.scope.operation?.pending_prose_revision_targets, [source.artifact_id])) return null;
+  const qualityCalls = calls.filter(call => call.name === "report_quality_findings" &&
+    call.pcall === previous.turn.trace_summary.evaluator_provider_call_ref);
+  if (qualityCalls.length !== 1) return null;
+  const quality = continuationCall(input, qualityCalls[0], "quality_findings_validated", false);
+  if (!quality || quality.call.messageIndex <= previous.call.messageIndex ||
+      quality.receipt.messageIndex >= bound.call.messageIndex ||
+      quality.detail?.review_status !== "completed" ||
+      quality.detail.finding_count !== list(previous.turn.quality_review?.findings).length ||
+      !sourceQualityMatches({ ...quality, calls: [{ response: quality.response }] }, { scope: bound.scope },
+        previous.turn, source)) return null;
+  const refs = list(trace.execution_source_observation_refs);
+  const read = continuationRead(input, bound.request, { artifact: source, sourceTurn: previous.turn.turn_id, refs });
+  if (!refs.length || !sameRefSet(read, refs) ||
+      !read.every(ref => list(args.self_report?.used_context_refs).includes(ref))) return null;
+  return { artifact_ref: current.artifact.artifact_id, revision_of: source.artifact_id,
+    provider_call_ref: bound.call.pcall, quality_provider_call_ref: quality.call.pcall,
+    observation_refs: read, interaction_id: current.turn.interaction_id, goal_version: run.goal.version };
+}
+
+function continuationReply(input) {
+  const { history, records, turns } = input, transcript = history.transcript, run = transcript.run;
+  const text = turns.at(-1)?.assistant_message?.text;
+  if (!nonBlank(text)) return null;
+  const matches = records.filter(record => {
+    const reply = canonicalReplyForProviderCall(record, transcript);
+    return reply && list(reply.blocks).filter(block => block.type === "text").map(block => block.text).join("") === text;
+  });
+  if (matches.length !== 1) return null;
+  const record = matches[0], request = requestFactsFromRecord(record);
+  const scope = scopeForProviderCall(record, { messages: history.sessionMessages ?? transcript.messages });
+  if (!request.ok || record.work_id !== run.work_id || record.session_id !== run.session_id ||
+      !providerTurnMatchesParent(record.turn_id, run.parent_turn_ref, run.run_id) || !continuationGoal(scope, run)) return null;
+  const refs = continuationRead(input, request);
+  return refs.length ? { observation_refs: refs, provider_call_ref: record.provider_call_ref } : null;
+}
+
+export function continuationLineageEvidence(input = {}) {
+  const fail = (code, detail = {}) => ({ ok: false, errors: [code], ...detail });
+  const { history, baseline, pending, turns, records, interactions, events, broadcasts } = input;
+  const run = history?.transcript?.run;
+  if (!run || !nonBlank(run.goal?.source_ref) || !Number.isSafeInteger(run.goal?.version) ||
+      !nonBlank(baseline?.chapter_ref) || !nonBlank(baseline?.prose) ||
+      !isObject(baseline.versions) || !isObject(baseline.draft_version_facts) ||
+      !Object.keys(baseline.versions).length ||
+      !sameRefSet(Object.keys(baseline.versions), Object.keys(baseline.draft_version_facts)) ||
+      ![pending, turns, records, interactions, events, broadcasts].every(Array.isArray)) return fail("missing_continuation_evidence");
+  if (new Set(pending.map(entry => entry.artifact_id)).size !== pending.length ||
+      !turns.every(noAutoDecision)) return fail("duplicate_or_auto_adopted_candidate");
+  const calls = assistantCalls(history.transcript);
+  const receipts = validations(history.transcript);
+  const creative = calls.filter(call => ["prose_writing", "revise_pending_artifact"].includes(call.name));
+  const accepted = [];
+  for (const call of creative) {
+    const closure = receipts.filter(row => row.call_id === call.call_id);
+    if (closure.length !== 1) return fail("unclosed_creative_call");
+    if (closure[0].status === "failed") continue;
+    const bound = continuationCall(input, call, "tentative_artifact_validated");
+    if (!bound) return fail("unbound_creative_call");
+    accepted.push(bound);
+  }
+  if (accepted.length === 0) {
+    const read = continuationReply(input);
+    return pending.length === 0 && turns.every(turn => pendingOf(turn).length === 0) && read
+      ? { ok: true, errors: [], root: null, revisions: [], read, artifact_ids: [] }
+      : fail("unproved_current_version_reply");
+  }
+  if (accepted[0].call.name !== "prose_writing" ||
+      accepted.filter(entry => entry.call.name === "prose_writing").length !== 1 ||
+      pending.length !== accepted.length) return fail("continuation_requires_one_root");
+  const rootBound = accepted[0], root = continuationDelivery(input, rootBound, null);
+  if (!root) return fail("unbound_root_delivery");
+  const native = nativeProseExecutionEvidence({ events, broadcasts, history, records, result: root.turn,
+    artifact: root.artifact, expectedIntent: "continuation" });
+  if (!native) return fail("unproved_native_root_execution");
+  const refs = list(root.turn.trace_summary.execution_source_observation_refs);
+  const read = continuationRead(input, rootBound.request, { refs });
+  if (!refs.length || !sameRefSet(read, refs) ||
+      !read.every(ref => list(rootBound.response.arguments.self_report?.used_context_refs).includes(ref)))
+    return fail("unproved_current_version_read");
+
+  const revisions = [], seen = new Set([root.artifact.artifact_id]);
+  let previous = root;
+  for (const bound of accepted.slice(1)) {
+    const current = continuationDelivery(input, bound, previous);
+    if (!current || seen.has(current.artifact.artifact_id)) return fail("unbound_revision_delivery");
+    const revision = continuationRevision(input, bound, previous, current, calls);
+    if (!revision) return fail("unproved_quality_revision");
+    revisions.push(revision);
+    seen.add(current.artifact.artifact_id);
+    previous = current;
+  }
+  if (!sameRefSet([...seen], pending.map(entry => entry.artifact_id)) ||
+      turns.filter(turn => pendingOf(turn).length > 0).length !== accepted.length ||
+      interactions.length !== accepted.length) return fail("unaccounted_candidate_delivery");
+  return { ok: true, errors: [], root: { ...native, interaction_id: root.turn.interaction_id },
+    revisions, read: { observation_refs: read, versions: baseline.versions }, artifact_ids: [...seen] };
 }
