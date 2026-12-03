@@ -650,7 +650,6 @@ export function wireRecords() {
       turn_id: USER_TURN,
       work_id: WORK,
       session_id: SESSION,
-      generate_micro_plan: false,
       draft_chapter_ref: "chapter:chapter-2",
     }]),
     wireFrame("received", iso(2000), ["join-1", "req-user", topic, "phx_reply", {

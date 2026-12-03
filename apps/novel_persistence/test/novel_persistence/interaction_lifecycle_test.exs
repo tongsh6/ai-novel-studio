@@ -88,7 +88,25 @@ defmodule NovelPersistence.InteractionLifecycleTest do
 
     assert [entry] = MemoryLog.transcript(attrs.session_id)
     assert entry.content["text"] == attrs.text
+    refute Map.has_key?(entry.content, "generate_micro_plan")
     assert entry.content["message_handling"]["status"] == "created"
+  end
+
+  test "历史接收记录的旧规划元数据不改变作者消息身份且不改写原件", %{attrs: attrs} do
+    assert {:ok, %{duplicate?: false}} = InteractionLifecycle.call(:receive, attrs)
+    assert [entry] = MemoryLog.transcript(attrs.session_id)
+
+    original = Map.put(entry.content, "generate_micro_plan", true)
+    entry |> Ecto.Changeset.change(content: original) |> Repo.update!()
+
+    assert {:ok, "run-1"} = InteractionLifecycle.received_user_run(attrs)
+    assert {:ok, %{duplicate?: true}} = InteractionLifecycle.call(:receive, attrs)
+
+    assert {:error, :input_identity_conflict} =
+             InteractionLifecycle.call(:receive, %{attrs | text: "不同原文"})
+
+    assert [restored] = MemoryLog.transcript(attrs.session_id)
+    assert restored.content == original
   end
 
   test "同一作者提交的章节选择不可在重传时替换或省略", %{attrs: attrs} do

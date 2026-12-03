@@ -117,7 +117,10 @@ defmodule NovelApplication.AgentRunRuntimeTest do
                attrs,
                Keyword.put(opts, :interaction_input, %{
                  text: @author_text,
-                 generate_micro_plan: true
+                 candidate_selection: %{
+                   source_turn_ref: "another-turn",
+                   candidate_ref: "another-direction"
+                 }
                })
              )
 

@@ -113,7 +113,7 @@ function sourceBriefMatches(brief, chapterTitle) {
 function sourceMessageMatches(record, chapterTitle, since) {
   if (!sourceEnvelopeMatches(record, since)) return false;
   const body = frameBody(record);
-  if (body?.generate_micro_plan !== false) return false;
+  if (!isObject(body) || Object.hasOwn(body, "generate_micro_plan")) return false;
   const message = text(body.text);
   if (!message.startsWith(SOURCE_REQUEST_PREFIX) || !message.endsWith(SOURCE_REQUEST_SUFFIX)) {
     return false;

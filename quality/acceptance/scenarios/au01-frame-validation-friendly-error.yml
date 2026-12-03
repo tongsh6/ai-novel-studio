@@ -45,9 +45,9 @@ assertions:
     - input remains enabled after fallback
     - following normal chat message completes visibly
   network:
-    - invalid-frame-triggering chat sends user_message with generate_micro_plan=false
+    - invalid-frame-triggering chat sends ordinary user_message without any retired planning flag
     - websocket turn_result does not expose internal validation reason
-    - following normal chat sends user_message with generate_micro_plan=false
+    - following normal chat sends ordinary user_message without any retired planning flag
   data:
     - invalid judgment structure settles as a safe failure without a judgment.decided.done record
     - following recovery turn completes the judgment-era reply chain with judgment.decided.done

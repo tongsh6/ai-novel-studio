@@ -54,7 +54,7 @@ assertions:
     - mechanical slot form is not visible
     - execution or confirmation card is not visible
   network:
-    - source user_message uses generate_micro_plan false
+    - source user_message carries author input without any retired planning flag
     - judgment.decided.done records frame_type creative_exploration
     - author_action is not sent
     - action_result is not received

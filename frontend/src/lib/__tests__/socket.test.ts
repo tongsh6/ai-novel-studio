@@ -168,7 +168,7 @@ describe("sendMessage", () => {
     expect(saved.text).toBe("  原文\n第二行  ");
     expect(ch.push).toHaveBeenCalledWith("user_message", saved, LLM_TURN_TIMEOUT_MS);
     expect(saved.turn_id).toBe("message-1");
-    expect(saved.generate_micro_plan).toBe(false);
+    expect(saved).not.toHaveProperty("generate_micro_plan");
     expect(saved.finding_receipt_ref).toBeUndefined();
   });
 
@@ -192,7 +192,6 @@ describe("sendMessage", () => {
     expect(saved).toMatchObject({
       text: edited,
       finding_receipt_ref: receipt,
-      generate_micro_plan: false,
     });
     expect(saved.draft_chapter_ref).toBeUndefined();
     expect(await pendingUserMessages("work-a", "session-b")).toEqual([]);
@@ -310,7 +309,6 @@ describe("sendMessage", () => {
       command: "author_choice",
       run_id: "run:question",
       author_action: action,
-      generate_micro_plan: false,
       created_at: "2026-10-24T00:00:00Z",
     });
     const [saved] = await pendingUserMessages("work-a", "session-a");

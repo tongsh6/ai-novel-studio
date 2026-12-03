@@ -55,7 +55,7 @@ async function seed(trial, ordered) {
     for (const [index, kind] of ordered.entries()) {
       const ref = String(index + 2);
       push(ref, "user_message", { work_id: trial.work_id, session_id: trial.session_id, text: trial.inputs[kind],
-        turn_id: `message_${randomUUID()}`, generate_micro_plan: false });
+        turn_id: `message_${randomUUID()}` });
       const ack = await wait((f) => f[3] === "phx_reply" && f[1] === ref); assert.equal(ack[4].status, "ok");
       const runId = ack[4].response.run_id;
       const state = await wait((f) => f[3] === "agent_run_state" && f[4].run_id === runId && f[4].status === "awaiting_author", 120_000, runId);

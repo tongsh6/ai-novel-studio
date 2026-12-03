@@ -28,7 +28,9 @@ defmodule NovelWeb.WorkspaceChannelLoggingTest do
     {:ok, log_dir: log_dir}
   end
 
-  test "user_message start log preserves generate_micro_plan contract", %{log_dir: log_dir} do
+  test "user_message start log preserves actual message identity without retired planner flag", %{
+    log_dir: log_dir
+  } do
     {:ok, _, socket} =
       UserSocket
       |> socket("user_id", %{})
@@ -39,7 +41,7 @@ defmodule NovelWeb.WorkspaceChannelLoggingTest do
     ref =
       push(socket, "user_message", %{
         "text" => "我想调整或新增伏笔",
-        "generate_micro_plan" => true
+        "turn_id" => "author-message-log"
       })
 
     assert_receive %Phoenix.Socket.Reply{
@@ -55,7 +57,9 @@ defmodule NovelWeb.WorkspaceChannelLoggingTest do
     records = eventually_read_records(log_dir)
     record = Enum.find(records, &(&1["event"] == "channel.user_message.start"))
 
-    assert record["generate_micro_plan"] == true
+    assert record["text_len"] == byte_size("我想调整或新增伏笔")
+    assert record["turn_id"] == "author-message-log"
+    refute Map.has_key?(record, "generate_micro_plan")
   end
 
   defp eventually_read_records(log_dir, attempts \\ 40)

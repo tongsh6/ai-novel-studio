@@ -328,8 +328,9 @@ function findingGoalOutcome(dir,evidence,config,source,driver) {
   const body=frameOf(sent)[4], turn=turnFacts(evidence.wire,sent);
   assert.equal(frameOf(turn.ack)?.[4].status,"ok");
   const ack=frameOf(turn.ack)[4].response;
-  assert.deepEqual([body.work_id,body.session_id,body.text,body.finding_receipt_ref,body.turn_id,body.generate_micro_plan,ack.received],
-    [target.work_id,target.session_id,target.edited,source.receipt_id,driver.finding.sent_turn,false,true]);
+  assert.deepEqual([body.work_id,body.session_id,body.text,body.finding_receipt_ref,body.turn_id,ack.received],
+    [target.work_id,target.session_id,target.edited,source.receipt_id,driver.finding.sent_turn,true]);
+  assert(!Object.hasOwn(body,"generate_micro_plan"),"修订提交不携带退役规划标记");
   const owner={...target,text:body.text,turn_id:turn.turnId,run_id:ack.run_id};
   assert(owner.run_id,"修订缺执行身份");
   const stored=withDb(dir,db=>all(db,"SELECT role,content FROM interactions WHERE workspace_id=? AND session_id=? AND turn_id=? AND role IN ('user','assistant')",
@@ -417,7 +418,7 @@ export function verify(dir) {
   assert.equal(goalMessages.length, 1, "目标只允许显式提交一次");
   const userMessage = goalMessages[0];
   assert(userMessage.at >= submit.at, "档案准备阶段错误发送了请求");
-  assert.equal(frameOf(userMessage)[4].generate_micro_plan, false, "目标提交不得强制旧规划流程");
+  assert(!Object.hasOwn(frameOf(userMessage)[4], "generate_micro_plan"), "目标提交不携带退役规划标记");
 
   const turnResult = wire.turnResults.find((record) => {
     const body = frameOf(record)?.[4] ?? {};

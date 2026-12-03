@@ -279,7 +279,7 @@ const sourceRecord = ({
   text = SOURCE_TEXT,
   at = AT,
   topic = TOPIC,
-  generate = false,
+  retiredFlag,
   requestRef = "req-source",
 } = {}) =>
   frame("sent", at, [
@@ -291,7 +291,7 @@ const sourceRecord = ({
       work_id: "work-1",
       session_id: "session-1",
       turn_id: "turn-source",
-      generate_micro_plan: generate,
+      ...(retiredFlag === undefined ? {} : { generate_micro_plan: retiredFlag }),
       text,
     },
   ]);
@@ -319,11 +319,13 @@ test("sourceGenerationMessage 拒绝只有章标题或更长章名的旁路文�
   }
 });
 
-test("sourceGenerationMessage 禁止强制生成计划并要求 since 时窗", () => {
-  assert.throws(
-    () => sourceGenerationMessage([sourceRecord({ generate: true })], sourceOptions),
-    /revision_source_message/,
-  );
+test("sourceGenerationMessage 不接受退役标记并要求 since 时窗", () => {
+  for (const retiredFlag of [true, false]) {
+    assert.throws(
+      () => sourceGenerationMessage([sourceRecord({ retiredFlag })], sourceOptions),
+      /revision_source_message/,
+    );
+  }
   assert.throws(
     () => sourceGenerationMessage([sourceRecord({ at: BEFORE })], { ...sourceOptions, since: AT }),
     /revision_source_message/,

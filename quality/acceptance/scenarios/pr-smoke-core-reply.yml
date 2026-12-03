@@ -44,7 +44,7 @@ assertions:
     - input remains usable for the second turn
     - no action, candidate, adoption, or confirmation card appears
   network:
-    - each user_message is sent from the real workbench with generate_micro_plan=false
+    - each user_message is sent from the real workbench without any retired planning flag
     - each turn receives a turn_result
   data:
     - each turn records judgment.decided.done and completes the judgment-era reply chain

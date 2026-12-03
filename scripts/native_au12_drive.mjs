@@ -251,7 +251,7 @@ async function run() {
           const body = frame?.[4] ?? {};
           return record.direction === "sent" && frame?.[3] === "user_message" &&
             body.work_id === config.target.work_id &&
-            body.text === config.user_text && body.generate_micro_plan === false;
+            body.text === config.user_text;
         }) ?? null,
       30_000,
       "profile_revise_user_message",

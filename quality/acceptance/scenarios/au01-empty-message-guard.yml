@@ -46,7 +46,7 @@ assertions:
     - following normal chat message completes visibly
   network:
     - blank submit sends no user_message frame
-    - following normal chat sends user_message with generate_micro_plan=false
+    - following normal chat sends ordinary user_message without any retired planning flag
     - following normal chat receives turn_result
   data:
     - following normal chat completes the judgment-era reply chain

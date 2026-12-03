@@ -379,6 +379,12 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     initial_events = AdapterExecution.initial_events(ctx)
     AdapterExecution.emit_events(ctx, initial_events, :running)
 
+    # Test-only controlled latency gives the external UI sampler a real in-flight window.
+    case Integer.parse(System.get_env("SLICE_VERIFY_PROVIDER_LATENCY_MS", "")) do
+      {ms, ""} when ms > 0 and ms <= 5_000 -> Process.sleep(ms)
+      _ -> :ok
+    end
+
     case run_fixture(state, model, prompt, params, ctx) do
       {:ok, %Result{content: content} = result} ->
         chunk_events =

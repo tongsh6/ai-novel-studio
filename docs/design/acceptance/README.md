@@ -1,5 +1,7 @@
 # v3 验收场景全景
 
+> 2026-12-03 R08 U3-B/C：现役 user_message 已退役 `generate_micro_plan`。本目录历史证据中的 true/false 只描述当时协议；现役传输检查要求旧字段缺席，实际普通回复、探索、修订、计划及执行边界由真实 Agent 事件、结果及业务状态判定，不能用字段值代签。当前完成状态以 R08 的同源证据为准。
+
 ## 模型交互协议候选的验收输入
 
 [场景/反例覆盖矩阵](model-interaction-coverage.md) 第 1–4 节与 [VS-00M 设计材料](../contracts/model-interaction/README.md) 的候选归档对应；第 5 节为现役 R03 的真实讨论、交错待答、取消与恢复验收设计，引用 VS-00L/VS-00M 和 B87 §14。设计与离线覆盖均不等于已通过原生页面/实模验收；现役 R03 的执行状态仍只见 [B87](../../../tasks/slices/B87-model-interaction-request-projection.md)。当前任务范围为 B87 R00–R08、R17–R19；原 R09–R16 的新增授权治理与可控自动工作验收归 [B89 A01–A08](../../../tasks/slices/B89-author-controlled-execution.md)，作者明确重新排期后才恢复，不阻塞 B87。

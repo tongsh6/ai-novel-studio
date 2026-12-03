@@ -53,7 +53,7 @@ assertions:
     - no action, candidate, adoption, or confirmation card appears
   network:
     - each user_message is sent from the real workbench
-    - each user_message preserves generate_micro_plan=false
+    - each user_message preserves author input and carries no retired planning flag
     - each turn receives a turn_result
   data:
     - each turn records judgment.decided.done and completes the judgment-era reply chain

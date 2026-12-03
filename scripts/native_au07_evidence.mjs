@@ -364,7 +364,7 @@ export function verify(dir, sliceIdArg) {
   assert.equal(sent.length, 1, `真实工作台必须发送一次角色阵容请求，实测 ${sent.length}`);
   const sentBody = sent[0].frame[4];
   assert.equal(String(sentBody?.work_id ?? ""), target.work_id, "user_message 未发往 seed 作品");
-  assert.equal(sentBody?.generate_micro_plan, false, "只读请求不得进入 micro plan");
+  assert(!Object.hasOwn(sentBody, "generate_micro_plan"), "只读请求不得携带已退役的规划标记");
 
   const rosterFrames = wire
     .filter(

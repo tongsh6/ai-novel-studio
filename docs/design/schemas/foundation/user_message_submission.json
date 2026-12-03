@@ -8,7 +8,6 @@
     "work_id",
     "session_id",
     "text",
-    "generate_micro_plan",
     "created_at"
   ],
   "properties": {
@@ -27,9 +26,6 @@
     "text": {
       "type": "string",
       "minLength": 1
-    },
-    "generate_micro_plan": {
-      "type": "boolean"
     },
     "created_at": {
       "type": "string"

@@ -299,7 +299,7 @@ defmodule I2VariationDriver do
 
     case 失败（error 或 item_count=0）：#{names}
 
-    1. 检查主链是否走到 tool dispatch（generate_micro_plan 是否 true？plan 是否触发 allow_tool？）
+    1. 检查主 Agent 是否按真实作者目标选择工具并通过执行门（实际 tool call / allow_tool 与交付来源）
     2. 检查 stub provider 是否在该 prompt 上返回合法 JSON（用 I3 driver 报告交叉验证）
     3. case 无 items 时 pairwise 判定无意义，driver 主动 fail 以避免误判 ok\
     """

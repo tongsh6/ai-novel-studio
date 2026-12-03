@@ -274,11 +274,12 @@ export function verify(dir, sliceIdArg) {
     // 真实工作台发送
     message_sent_from_real_workbench: sent.length === 1,
     sent_to_target_work: String(sentBody?.work_id ?? "") === target.work_id && String(contextDone?.work_id ?? "") === target.work_id,
-    ordinary_chat_without_plan_request: sentBody?.generate_micro_plan === false,
+    ordinary_chat_without_plan_request: Boolean(sentBody) && !Object.hasOwn(sentBody, "generate_micro_plan"),
     // 判断纪元普通回复字段
     turn_result_frame_type_casual_reply: frameSummary.frame_type === "casual_reply",
     trace_decision_type_reply_only: traceSummary.decision_type === "reply_only",
-    no_tool_reason_no_tool_requested: String(traceSummary.no_tool_reason ?? "") === "no_tool_requested",
+    no_tool_reason_reply_only_no_execution: traceSummary.no_tool_reason === "reply_only_no_execution" &&
+      traceSummary.reason_codes?.includes("reply_only_no_execution") && traceSummary.execution_counts?.tool_calls === 0,
     dialogue_goal_recorded: String(traceSummary.dialogue_goal ?? "").trim().length > 0,
     reply_record_response_kind_plain_text: replyRecord.response_kind === "plain_text",
     reply_record_records_task_policy_and_protocol_versions:

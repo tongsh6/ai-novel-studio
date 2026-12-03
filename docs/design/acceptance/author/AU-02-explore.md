@@ -1,5 +1,7 @@
 # AU-02 探索创作方向
 
+> 2026-12-03 R08：旧 `generate_micro_plan` 已从现役协议退役。普通探索不以客户端字段判定执行；自然探索、候选身份、不自动采纳、零写入的独立义务不变。旧字段值和历史 summary 保留原记录，不作为当前执行依据。
+
 > 作者视角：我有一个模糊的创作想法但还没想清楚，AI 应该像创作伙伴一样帮我展开思路、给出几个可能方向，并允许我选择某个方向继续探索。候选方向是灵感入口，不应自动写入作品事实；若要采纳为正式方向，必须经过明确的 adoption boundary。
 >
 > 2026-06-21 对账结论：后端 creative exploration、candidate fallback、malformed candidate 修复已有较强证据；真实 `WorkspaceChat` 已能渲染候选卡，并区分“继续讨论”“自由追问”和“设为后续方向”。`au02-natural-exploration-no-slot-form` 证明模糊创意从真实工作台进入 `creative_exploration`，自然回复和候选卡可见，且没有机械 slot form、MicroPlan、工具/确认/采纳卡或 production write；同一 driver 的 `--real-lmstudio` 变体进一步证明真实 LM Studio 请求成功，用户可见回复是中文自然语言、没有 JSON/代码块形态，候选方向语义贴合“赛博修仙”。`au02-candidate-fallback-ui` 证明上游候选坏格式时 Planner fallback 候选会以真实候选卡渲染，字段非空、`not_adopted`，且无 action/adoption/write；`au02-candidate-continuation` 证明继续讨论发送 `user_message.candidate_selection`，不提交 `author_action`、不触发 adoption、不写作品事实；`au02-candidate-multiturn-context` 证明点击继续讨论后，再发送不带候选引用的普通追问时，会话上下文仍能沿着已选候选方向继续，且无 action/adoption/write；`au02-freeform-followup-after-candidate` 证明候选卡出现后作者不点候选按钮也能直接手输自由追问，发送无 `candidate_selection` 的普通 `user_message`；`au02-candidate-adoption-bridge` 证明明确采纳才提交服务端授权 `author_action.choose_candidate` 并进入 `AdoptionBoundary`；`au02-unadopted-candidate-no-reading-fact` 证明未点击候选动作时阅读模式仍为空 TOC，候选标题/简介不进入阅读内容，且无 action/adoption/projection/write；7 个 AU-02 默认 quality acceptance 入口和 `au02-natural-exploration-no-slot-form --provider lmstudio` 均已复跑通过；`AU02-candidate-schema-codegen` 固化候选方向 schema/codegen，防止 `not_adopted` 再与 artifact adoption 7 态或旧 fixture 混淆。历史旁路工作台已退役删除，不再作为当前证据。
@@ -52,7 +54,7 @@
 | `WorkspaceChat.tsx` candidate panel | 当前真实入口渲染候选方向；继续讨论走 `user_message.candidate_selection`，自由追问走普通 `user_message`，明确采纳走授权 `author_action.choose_candidate`；未采纳候选不进入阅读模式 | `au02-candidate-continuation` / `au02-candidate-multiturn-context` / `au02-freeform-followup-after-candidate` / `au02-candidate-adoption-bridge` / `au02-unadopted-candidate-no-reading-fact` Tauri 证据 |
 | `turn_result_candidates.test.ts` | 前端候选字段契约测试 | 样例已使用 `adoption_status: "not_adopted"` |
 | `AdoptionBoundary.evaluate/3` | 候选采纳边界 | 已接入 AU-02 候选卡授权采纳闭环；后续需补高风险/stale/conflict/cross-work |
-| `frontend/src/lib/socket.ts` `sendMessage` | 当前真实入口发送 user_message | 普通探索默认 `generate_micro_plan=false`；候选继续探索携带 `candidate_selection` 且不请求 MicroPlan；候选卡后自由追问不携带 `candidate_selection` |
+| `frontend/src/lib/socket.ts` `sendMessage` | 当前真实入口发送 user_message | 普通消息不含强制规划标记；候选继续探索携带 `candidate_selection`；候选卡后自由追问不携带该选择；实际行为由主 Agent 决定 |
 
 ---
 
@@ -240,12 +242,12 @@
 **触发**：在真实工作台发送模糊探索消息。
 
 **期望结果**：
-- 普通探索默认 `generate_micro_plan: false` 或由 intent 明确控制；
+- 普通探索发送实际作者原话及合法候选选择，不含退役规划标记；
 - 后端不生成 MicroPlan；
 - 不出现工具/确认/采纳卡；
 - truthfulness 仍显示未调用工具、未写入。
 
-**当前证据**：`frontend/src/lib/socket.ts` 默认 `generate_micro_plan=false`，`socket.test.ts` 覆盖默认 no-MicroPlan 和 candidate continuation no-MicroPlan；`au02-candidate-continuation` 证明真实候选继续路径发送 `generate_micro_plan=false` 且没有 planner micro plan 事件；`au02-freeform-followup-after-candidate` 证明候选卡后自由追问同样保持 `generate_micro_plan=false` 且没有 MicroPlan / action / adoption 事件。
+**历史证据（旧字段契约）**：`frontend/src/lib/socket.ts` 曾默认 `generate_micro_plan=false`，`socket.test.ts` 覆盖默认 no-MicroPlan 和 candidate continuation no-MicroPlan；`au02-candidate-continuation` 证明真实候选继续路径发送 `generate_micro_plan=false` 且没有 planner micro plan 事件；`au02-freeform-followup-after-candidate` 证明候选卡后自由追问同样保持 `generate_micro_plan=false` 且没有 MicroPlan / action / adoption 事件。
 
 **当前状态**：入口偏差已修正并有最小 Tauri 证据；D1 已补真实 LM Studio provider 质量复验。
 

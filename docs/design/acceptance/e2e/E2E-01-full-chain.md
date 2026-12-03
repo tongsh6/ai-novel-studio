@@ -6,6 +6,8 @@
 
 > 2026-10-27 对账注记：E4 当前因生产多步 MicroPlan 路径不可达而 blocked，其他旧事件/证据也需按当前判断纪元复核，不能把本文 12/13 或旧 summary 直接当 current-HEAD PASS。E2E 聚合器必须先增加 blocked/freshness 检查（B41），旧场景再按当前生产链重锚或退役（B40）；旧 E4 的 allow 或其他 gate 证据不能替代 blocked 证明。
 
+> 2026-12-03 R08 U3-B/C：本文 E4/E5 的旧 `generate_micro_plan` 请求参数和 Planner/Orchestrator 路径仅保留历史验收记录，不构成现役协议。当前执行与计划决定由统一主 Agent 承接；验证实际计划/权限/交付及确认边界，不从旧参数推断通过。
+
 ## 1. 什么是端到端验收
 
 与 AU 文档的区别：

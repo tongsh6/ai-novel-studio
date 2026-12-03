@@ -2780,7 +2780,6 @@ export function WorkspaceChat() {
           work_id: context.workId,
           session_id: activeSessionId,
           text,
-          generate_micro_plan: false,
           created_at: new Date().toISOString(),
           command: "author_choice",
           run_id: action.target_ref,

@@ -329,14 +329,13 @@ test("source 旁路假文本必须失败", async (t) => {
   await assert.rejects(() => main(["verify", dir]), /revision_source_message/);
 });
 
-test("source 缺显式非强制标记或强制生成计划时必须失败", async (t) => {
-  for (const generate of [undefined, true]) {
+test("source 携带任意退役规划标记必须失败", async (t) => {
+  for (const generate of [false, true]) {
     const dir = writableBatch(t);
     mutateTransport(dir, (rows) => {
       for (const row of rows) {
         if (row.direction === "sent" && row.frame?.[3] === "user_message") {
-          if (generate === undefined) delete row.frame[4].generate_micro_plan;
-          else row.frame[4].generate_micro_plan = generate;
+          row.frame[4].generate_micro_plan = generate;
         }
       }
     });

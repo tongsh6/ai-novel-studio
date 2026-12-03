@@ -347,9 +347,9 @@ defmodule NovelWeb.WorkspaceChannelContractTest do
     end
   end
 
-  # ── VS-07 Proof: generate_micro_plan roundtrip ──
+  # ── VS-07 Proof: unified author submission roundtrip ──
 
-  describe "generate_micro_plan roundtrip" do
+  describe "ordinary author submission roundtrip" do
     test "responds with turn_result containing phase/status" do
       {:ok, _, socket} =
         UserSocket
@@ -359,7 +359,7 @@ defmodule NovelWeb.WorkspaceChannelContractTest do
       NovelApplication.TestAgentRunCleanup.register_task_caller(socket.channel_pid)
 
       ref =
-        push(socket, "user_message", %{"text" => "帮我创作角色设定", "generate_micro_plan" => true})
+        push(socket, "user_message", %{"text" => "帮我创作角色设定"})
 
       assert_reply(ref, :ok, %{run_id: run_id, turn_id: turn_id}, @agent_run_timeout)
       NovelApplication.TestAgentRunCleanup.register_run(run_id)

@@ -209,8 +209,7 @@ defmodule NovelApplication.DialoguePlanningService do
 
     %{
       interaction_store: Map.get(input, :interaction_store),
-      interaction_input:
-        Map.take(input, [:text, :candidate_selection, :generate_micro_plan, :finding_receipt_ref]),
+      interaction_input: Map.take(input, [:text, :candidate_selection, :finding_receipt_ref]),
       route: :agent_run_start,
       run_id: run_id,
       run_attrs: attrs,

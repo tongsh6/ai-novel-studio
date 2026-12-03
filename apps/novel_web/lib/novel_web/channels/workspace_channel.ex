@@ -221,7 +221,6 @@ defmodule NovelWeb.WorkspaceChannel do
     ws_id = socket.assigns[:workspace_id] || "lobby"
     work_id = socket.assigns[:work_id] || ws_id
     session_id = socket.assigns[:session_id] || Map.get(msg, "session_id")
-    generate_plan = Map.get(msg, "generate_micro_plan", false)
     author_limits = Map.get(msg, "author_limits")
     turn_id = Map.get(msg, "turn_id") || NovelFoundation.ID.unique("turn")
 
@@ -233,8 +232,6 @@ defmodule NovelWeb.WorkspaceChannel do
           workspace_id: ws_id,
           work_id: work_id,
           session_id: session_id,
-          generate_plan: generate_plan,
-          generate_micro_plan: generate_plan,
           turn_id: turn_id,
           candidate_selection: Map.get(msg, "candidate_selection"),
           draft_chapter_ref: Map.get(msg, "draft_chapter_ref"),
@@ -2459,7 +2456,6 @@ defmodule NovelWeb.WorkspaceChannel do
       work_revision: current_work_revision(params.work_id),
       session_id: params.session_id,
       turn_id: params.turn_id,
-      generate_micro_plan: params.generate_plan,
       candidate_selection: params.candidate_selection,
       draft_chapter_ref: Map.get(params, :draft_chapter_ref),
       finding_receipt_ref: Map.get(params, :finding_receipt_ref),
@@ -2474,7 +2470,6 @@ defmodule NovelWeb.WorkspaceChannel do
       workspace_id: params.ws_id,
       work_id: params.work_id,
       session_id: params.session_id,
-      generate_micro_plan: params.generate_plan,
       candidate_ref: candidate_ref(params.candidate_selection),
       candidate_source_turn_ref: candidate_source_turn_ref(params.candidate_selection),
       text_len: byte_size(params.text)

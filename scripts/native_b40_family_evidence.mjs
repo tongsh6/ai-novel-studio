@@ -374,11 +374,42 @@ const assistantBubbleCount = (text) =>
 
 const visibleMessageCount = (text) => userBubbleCount(text) + assistantBubbleCount(text);
 
-function orderAnchored(text, tokens) {
-  const indexes = tokens.map((token) => String(text).indexOf(token));
-  if (indexes.some((index) => index < 0)) return { ok: false, indexes };
-  const ordered = indexes.every((index, position) => position === 0 || index > indexes[position - 1]);
-  return { ok: ordered, indexes };
+// AX exposes separate paragraphs, not the source Markdown newline layout. Keep every
+// nonempty paragraph in its actual author/assistant bubble, not a tail-only substring.
+export function orderAnchored(text, tokens) {
+  const lines = String(text).split("\n").map((line) => {
+    const value = line.match(/^\(value=(.*)\)$/u);
+    return value ? value[1] : line;
+  });
+  const role = (line) => line === "你" || line === "AI 助手";
+  let cursor = 0;
+  const indexes = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    const expectedRole = i % 2 === 0 ? "你" : "AI 助手";
+    const paragraphs = String(tokens[i]).split(/\n+/u).map((line) => line.trim()).filter(Boolean);
+    if (!paragraphs.length) return { ok: false, indexes };
+    let matched = false;
+    for (let start = cursor; start < lines.length; start += 1) {
+      if (lines[start] !== expectedRole) continue;
+      let end = lines.findIndex((line, index) => index > start && role(line));
+      if (end < 0) end = lines.length;
+      let next = start + 1;
+      let matchedParagraphs = 0;
+      for (const paragraph of paragraphs) {
+        const found = lines.findIndex((line, index) => index >= next && index < end && line === paragraph);
+        if (found < 0) break;
+        next = found + 1;
+        matchedParagraphs += 1;
+      }
+      if (matchedParagraphs !== paragraphs.length) continue;
+      indexes.push(start);
+      cursor = end;
+      matched = true;
+      break;
+    }
+    if (!matched) return { ok: false, indexes: [...indexes, -1] };
+  }
+  return { ok: true, indexes };
 }
 
 const replyAnchor = (assistantText) => {
@@ -513,7 +544,13 @@ function verifyOrdinaryChat({ dir, slice, config }) {
   const driverTurns = Array.isArray(ordinaryDriverLog?.turns) ? ordinaryDriverLog.turns : [];
   const activityFor = (turnId) => {
     const driverTurn = driverTurns.find((entry) => String(entry.turn_id ?? "") === turnId);
-    return driverTurn?.activity_observed === true;
+    const turn = turns.find((entry) => entry.turnId === turnId);
+    const result = wire.find((row) => row.direction === "received" &&
+      row.frame?.[3] === "turn_result" && row.frame[4]?.turn_id === turnId);
+    return driverTurn?.activity_observed === true && Boolean(turn && result) &&
+      (driverTurn.activity_probes ?? []).some((probe) => probe.at >= turn.sentRecord.at &&
+        probe.at <= result.at && /正在推理|正在启动创作|正在执行|进行中|准备中/u.test(String(probe.activity ?? "")) &&
+        String(driverTurn.activity_text ?? "").includes(probe.activity));
   };
   const activityObservedEveryTurn =
     driverTurns.length === turns.length && turns.every((turn) => activityFor(turn.turnId));
@@ -554,7 +591,7 @@ function verifyOrdinaryChat({ dir, slice, config }) {
     each_turn_received_ack: turns.every((turn) => Boolean(turn.ack)),
     each_turn_received_turn_result: turns.every((turn) => Boolean(turn.turnResult)),
     micro_plan_not_requested:
-      turns.every((turn) => turn.sentBody?.generate_micro_plan === false) &&
+      turns.every((turn) => Boolean(turn.sentBody) && !Object.hasOwn(turn.sentBody, "generate_micro_plan")) &&
       !framesPlanDrafted(wire) &&
       plannerEvents.length === 0,
     no_retired_planner_form_event: plannerEvents.length === 0,
@@ -569,8 +606,10 @@ function verifyOrdinaryChat({ dir, slice, config }) {
     trace_decision_type_reply_only: turns.every(
       (turn) => turn.traceSummary.decision_type === "reply_only",
     ),
-    no_tool_reason_no_tool_requested: turns.every(
-      (turn) => String(turn.traceSummary.no_tool_reason ?? "") === "no_tool_requested",
+    no_tool_reason_reply_only_no_execution: turns.every(
+      (turn) => turn.traceSummary.no_tool_reason === "reply_only_no_execution" &&
+        turn.traceSummary.reason_codes?.includes("reply_only_no_execution") &&
+        turn.traceSummary.execution_counts?.tool_calls === 0,
     ),
     reply_record_response_kind_plain_text: turns.every(
       (turn) => turn.replyRecord.response_kind === "plain_text",
@@ -717,7 +756,7 @@ function verifyEmptyMessageGuard({ dir, slice, config }) {
     blank_send_button_disabled: blankSendDisabled === true,
     following_valid_chat_completed_without_micro_plan:
       recoveryMessages.length === 1 &&
-      recoveryMessages[0].frame[4]?.generate_micro_plan === false &&
+      !Object.hasOwn(recoveryMessages[0].frame[4], "generate_micro_plan") &&
       plannerEvents.length === 0 &&
       !framesPlanDrafted(wire),
     // ── manifest network/data：恢复轮判断纪元链 ────────────────────────────────
@@ -863,12 +902,12 @@ function verifyFrameValidation({ dir, slice, config }) {
       recoveryComposerDisabled === false && recoveryMessages.length === 1,
     thinking_cleared_after_fallback: !fallbackText.includes("思考中"),
     invalid_frame_turn_sent_user_message_without_micro_plan:
-      invalidMessages[0].frame[4]?.generate_micro_plan === false,
+      !Object.hasOwn(invalidMessages[0].frame[4], "generate_micro_plan"),
     recovery_turn_sent_user_message_without_micro_plan:
-      recoveryMessages[0].frame[4]?.generate_micro_plan === false,
+      !Object.hasOwn(recoveryMessages[0].frame[4], "generate_micro_plan"),
     following_valid_chat_completed_without_micro_plan:
       recoveryMessages.length === 1 &&
-      recoveryMessages[0].frame[4]?.generate_micro_plan === false &&
+      !Object.hasOwn(recoveryMessages[0].frame[4], "generate_micro_plan") &&
       plannerEvents.length === 0 &&
       !framesPlanDrafted(wire),
     recovery_turn_received_ack: Boolean(recoveryFacts.ack),
@@ -982,7 +1021,7 @@ function verifyNaturalExploration({ dir, slice, config }) {
       sent.length === 1 && String(sent[0].frame[4]?.text ?? "") === config.message,
     sent_to_target_work: String(sent[0].frame[4]?.work_id ?? "") === config.target.work_id,
     micro_plan_not_requested:
-      sent[0].frame[4]?.generate_micro_plan === false &&
+      !Object.hasOwn(sent[0].frame[4], "generate_micro_plan") &&
       plannerEvents.length === 0 &&
       !framesPlanDrafted(wire),
     judgment_returns_creative_exploration_frame: Boolean(judgmentDone),
@@ -1212,7 +1251,7 @@ function verifyAgentStepRegate({ dir, slice, config }) {
     ...commonChecks({ dir, slice, common, ready }),
     message_sent_from_real_workbench: sent.length === 1,
     sent_to_target_work: String(sentBody?.work_id ?? "") === config.target.work_id,
-    micro_plan_not_requested: sentBody?.generate_micro_plan === false,
+    micro_plan_not_requested: Boolean(sentBody) && !Object.hasOwn(sentBody, "generate_micro_plan"),
     // ── manifest data：bounded run ack + 两步 allow_tool + 13 门 lineage ──────────
     parent_user_message_returned_bounded_run_id_without_sync_turn_fallback:
       Boolean(runId) && String(ackBody?.response?.run_mode ?? "") === "bounded",

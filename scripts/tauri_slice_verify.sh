@@ -1140,6 +1140,7 @@ start_owned_backend() {
       SLICE_VERIFY_LLM_LOG_DIR="$LLM_LOG_DIR" \
       SLICE_VERIFY_PROVIDER="$SLICE_VERIFY_PROVIDER" \
       SLICE_VERIFY_RUNTIME_FACTS_PATH="$runtime_facts" \
+      SLICE_VERIFY_PROVIDER_LATENCY_MS="$([[ "$SLICE_ID" == "au01-ordinary-chat-two-turn-roundtrip" || "$SLICE_ID" == "pr-smoke-core-reply" ]] && echo 2500 || echo 0)" \
       SLICE_VERIFY_QUALITY_REVISION_RETRY="$B71_QUALITY_REVISION_RETRY" \
       SLICE_VERIFY_DEEPSEEK_HTTP_FIXTURE="$([[ "$SLICE_ID" == "su01-local-secret-file-roundtrip" ]] && echo 1 || echo 0)" \
       SLICE_VERIFY_WRITER_TIMEOUT="$([[ "$SLICE_ID" == "b71-authoring-transcript" && "$SLICE_VERIFY_PROVIDER" != "streaming_slice_verify" ]] && echo 1 || echo 0)" \

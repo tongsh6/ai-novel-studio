@@ -187,7 +187,6 @@ export async function sendMessage(
     work_id: workId,
     session_id: sessionId,
     turn_id: turnId,
-    generate_micro_plan: false,
     created_at: new Date().toISOString(),
     ...(candidateSelection ? { candidate_selection: candidateSelection } : {}),
     ...(authorLimits ? { author_limits: authorLimits } : {}),
@@ -216,7 +215,6 @@ export async function sendSteerMessage(
     command: "steer",
     run_id: runId,
     expected_goal_version: expectedGoalVersion,
-    generate_micro_plan: false,
     created_at: new Date().toISOString(),
   });
   await saveUserMessage(message);

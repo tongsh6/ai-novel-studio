@@ -28,7 +28,7 @@ const harness = new NativeScenarioHarness(dir);
 // 判断纪元普通聊天在确定性 provider 下约 300ms 完成；活动条只在运行窗口内渲染。
 // 文案来自产品 copy（正在推理…/正在执行… 等），且完成后不应残留。
 const AX_ACTIVITY =
-  /当前创作请求的工作过程|创作执行|思考中|正在推理|正在执行|正在起草|正在查阅|正在生成|AI 正在/;
+  /正在启动创作|正在推理|正在执行|正在起草|正在查阅|正在生成|进行中|准备中/;
 
 const sentCount = (wire) =>
   wire.filter(
@@ -181,18 +181,6 @@ async function rawTypeSendWithProbe(message, label) {
   let activityObserved = false;
   let activityText = "";
   const probes = [];
-  for (let attempt = 0; attempt < 4 && !activityObserved; attempt += 1) {
-    try {
-      const text = harness.axText(harness.dumpNodes());
-      probes.push({ at: harness.nowIso(), chars: text.length });
-      if (AX_ACTIVITY.test(text)) {
-        activityObserved = true;
-        activityText = text.slice(-1200);
-      }
-    } catch {
-      probes.push({ at: harness.nowIso(), error: "dump_failed" });
-    }
-  }
   let sent = await harness.tryPollWire(
     (wire) => harness.sentUserMessageSince(wire, startedAt, message),
     8_000,
@@ -207,6 +195,23 @@ async function rawTypeSendWithProbe(message, label) {
       10_000,
       `${label}:user_message_sent`,
     );
+  }
+  // Read only the actual window, after the exact message was sent and before its result.
+  const turnId = String(frameBody(sent)?.turn_id ?? "");
+  const deadline = Date.now() + 4_000;
+  while (!activityObserved && Date.now() < deadline && !findTurnResult(harness.transport(), turnId)) {
+    try {
+      const text = harness.axText(harness.dumpNodes());
+      const activity = text.match(AX_ACTIVITY)?.[0] ?? null;
+      probes.push({ at: harness.nowIso(), chars: text.length, activity });
+      if (activity) {
+        activityObserved = true;
+        activityText = text;
+      }
+    } catch {
+      probes.push({ at: harness.nowIso(), error: "dump_failed" });
+    }
+    if (!activityObserved) await sleep(100);
   }
   return { sent, activityObserved, activityText, probes };
 }
