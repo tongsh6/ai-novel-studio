@@ -40,6 +40,47 @@ defmodule NovelApplication.DialogueRunSpecTest do
     assert spec.run_attrs.origin_frame_ref == nil
   end
 
+  test "运行恢复方式只由明确选择决定，不由作者原话预分类" do
+    execution = %Execution{result_fn: fn _ -> flunk("构造spec不得调用模型") end}
+    input = %{work_id: "mode-work", session_id: "mode-session", turn_id: "mode-turn"}
+
+    for text <- [
+          "不要后台执行，也不是可恢复的长任务。",
+          "角色说：\"重启后恢复，断点续跑\"。",
+          "Discuss the word durable; do not resume after reconnect.",
+          "只回复一句话。"
+        ] do
+      authored = Map.put(input, :text, text)
+      assert {:ok, ordinary} = DialoguePlanningService.plan_agent_run(authored, nil, execution)
+
+      assert {:ok, durable} =
+               DialoguePlanningService.plan_agent_run(
+                 Map.put(authored, :run_mode, "durable"),
+                 nil,
+                 execution
+               )
+
+      assert ordinary.run_attrs.run_mode == :bounded
+      assert durable.run_attrs.run_mode == :durable
+      assert ordinary.run_attrs.goal.text == text
+      assert durable.run_attrs.goal.text == text
+      assert ordinary.run_attrs.profile_ref == durable.run_attrs.profile_ref
+      assert ordinary.run_attrs.budget == durable.run_attrs.budget
+      assert ordinary.run_attrs.authority_scope == durable.run_attrs.authority_scope
+      assert ordinary.run_attrs.plan.steps == []
+      assert durable.run_attrs.plan.steps == []
+    end
+
+    for invalid <- [false, 1, "background", %{}] do
+      assert {:error, :invalid_run_mode} =
+               DialoguePlanningService.plan_agent_run(
+                 Map.merge(input, %{text: "讨论", run_mode: invalid}),
+                 nil,
+                 execution
+               )
+    end
+  end
+
   @tag :r05_goal_source
   test "tool_confirmation profile的目标绑定显式作者turn" do
     spec =

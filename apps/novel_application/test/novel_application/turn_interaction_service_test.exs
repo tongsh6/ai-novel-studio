@@ -714,6 +714,11 @@ defmodule NovelApplication.TurnInteractionServiceTest do
              AgentRunService.start_durable(%{attrs | run_id: run_id <> "-retry"}, opts)
 
     assert [_] = NovelPersistence.LongRunTaskLog.recent(attrs.workspace_id)
+
+    assert {:error, :input_identity_conflict} =
+             AgentRunService.start_bounded(%{attrs | run_id: run_id <> "-downgrade"}, opts)
+
+    assert [_] = NovelPersistence.LongRunTaskLog.recent(attrs.workspace_id)
     refute_receive {:executed, _}, 25
     assert {:ok, _} = AgentRunService.state(run_id)
   end

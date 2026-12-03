@@ -224,22 +224,23 @@ defmodule NovelWeb.WorkspaceChannel do
     author_limits = Map.get(msg, "author_limits")
     turn_id = Map.get(msg, "turn_id") || NovelFoundation.ID.unique("turn")
 
-    case validate_submission_identity(msg, work_id, session_id, turn_id) do
-      :ok ->
-        route_user_submission(socket, %{
-          text: text,
-          ws_id: ws_id,
-          workspace_id: ws_id,
-          work_id: work_id,
-          session_id: session_id,
-          turn_id: turn_id,
-          candidate_selection: Map.get(msg, "candidate_selection"),
-          draft_chapter_ref: Map.get(msg, "draft_chapter_ref"),
-          finding_receipt_ref: Map.get(msg, "finding_receipt_ref"),
-          volume_scope: Map.get(msg, "volume_scope"),
-          author_limits: author_limits
-        })
-
+    with {:ok, run_mode} <- DialoguePlanningService.qualify_run_mode(Map.get(msg, "run_mode")),
+         :ok <- validate_submission_identity(msg, work_id, session_id, turn_id) do
+      route_user_submission(socket, %{
+        text: text,
+        ws_id: ws_id,
+        workspace_id: ws_id,
+        work_id: work_id,
+        session_id: session_id,
+        turn_id: turn_id,
+        candidate_selection: Map.get(msg, "candidate_selection"),
+        run_mode: run_mode,
+        draft_chapter_ref: Map.get(msg, "draft_chapter_ref"),
+        finding_receipt_ref: Map.get(msg, "finding_receipt_ref"),
+        volume_scope: Map.get(msg, "volume_scope"),
+        author_limits: author_limits
+      })
+    else
       {:error, reason} ->
         {:reply, {:error, %{reason: error_reason(reason)}}, socket}
     end
@@ -2457,6 +2458,7 @@ defmodule NovelWeb.WorkspaceChannel do
       session_id: params.session_id,
       turn_id: params.turn_id,
       candidate_selection: params.candidate_selection,
+      run_mode: params.run_mode,
       draft_chapter_ref: Map.get(params, :draft_chapter_ref),
       finding_receipt_ref: Map.get(params, :finding_receipt_ref),
       author_limits: Map.get(params, :author_limits),
@@ -2650,7 +2652,7 @@ defmodule NovelWeb.WorkspaceChannel do
       not is_binary(turn_id) or byte_size(turn_id) == 0 or byte_size(turn_id) > 128 ->
         {:error, :invalid_message_identity}
 
-      not valid_volume_scope_identity?(msg, work_id, session_id) ->
+      not valid_explicit_scope_identity?(msg, work_id, session_id) ->
         {:error, :message_scope_mismatch}
 
       Map.get(msg, "work_id") not in [nil, work_id] ->
@@ -2664,13 +2666,17 @@ defmodule NovelWeb.WorkspaceChannel do
     end
   end
 
-  defp valid_volume_scope_identity?(%{"volume_scope" => scope} = msg, work_id, session_id)
-       when not is_nil(scope) do
-    valid_uuid?(work_id) and valid_uuid?(session_id) and
-      msg["work_id"] == work_id and msg["session_id"] == session_id
-  end
+  defp valid_explicit_scope_identity?(msg, work_id, session_id) do
+    durable? = msg["run_mode"] in ["durable", :durable]
 
-  defp valid_volume_scope_identity?(_msg, _work_id, _session_id), do: true
+    if not is_nil(msg["volume_scope"]) or durable? do
+      valid_uuid?(work_id) and valid_uuid?(session_id) and
+        msg["work_id"] == work_id and msg["session_id"] == session_id and
+        (not durable? or is_binary(msg["turn_id"]))
+    else
+      true
+    end
+  end
 
   defp validate_candidate_selection(_socket, nil), do: {:ok, nil}
 

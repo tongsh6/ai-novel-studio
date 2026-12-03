@@ -226,6 +226,7 @@ defmodule NovelPersistence.InteractionLifecycle do
     content = %{
       text: attrs.text,
       agent_run_id: attrs.run_id,
+      run_mode: submitted_run_mode(attrs),
       candidate_selection: Map.get(attrs, :candidate_selection),
       draft_chapter_ref: Map.get(attrs, :draft_chapter_ref),
       volume_scope: Map.get(attrs, :volume_scope),
@@ -271,11 +272,20 @@ defmodule NovelPersistence.InteractionLifecycle do
 
   defp same_input?(content, attrs) do
     content["text"] == attrs.text and
+      content["run_mode"] == submitted_run_mode(attrs) and
       same_input_bindings?(content, attrs) and
       content["candidate_selection"] == jsonable(Map.get(attrs, :candidate_selection)) and
       content["volume_scope"] == jsonable(Map.get(attrs, :volume_scope)) and
       Map.get(content, "message_kind", "user_message") ==
         Map.get(attrs, :message_kind, "user_message")
+  end
+
+  # Only initial author submissions choose a run recovery policy. A steer or
+  # answer changes an existing goal, not the run's recovery mode.
+  defp submitted_run_mode(attrs) do
+    if Map.get(attrs, :message_kind, "user_message") == "user_message",
+      do: jsonable(Map.get(attrs, :run_mode) || :bounded),
+      else: nil
   end
 
   defp same_input_bindings?(content, attrs) do

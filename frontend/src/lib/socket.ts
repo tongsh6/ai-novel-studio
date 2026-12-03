@@ -7,6 +7,7 @@ import {
 import type { AuthorActionResult } from "../generated/foundation/author_action_result";
 export type { UserMessageSubmission } from "../generated/foundation/user_message_submission";
 export type VolumeScope = NonNullable<UserMessageSubmission["volume_scope"]>;
+export type RunMode = NonNullable<UserMessageSubmission["run_mode"]>;
 export type { AuthorActionResult } from "../generated/foundation/author_action_result";
 
 const DEFAULT_ENDPOINT: string = wsBaseUrl;
@@ -181,6 +182,7 @@ export async function sendMessage(
   draftChapterRef?: string,
   findingReceiptRef?: string,
   volumeScope?: VolumeScope,
+  runMode: RunMode = "bounded",
 ): Promise<SendMessageResult> {
   const message = UserMessageSubmissionSchema.parse({
     text,
@@ -193,6 +195,7 @@ export async function sendMessage(
     ...(draftChapterRef ? { draft_chapter_ref: draftChapterRef } : {}),
     ...(findingReceiptRef ? { finding_receipt_ref: findingReceiptRef } : {}),
     ...(volumeScope ? { volume_scope: volumeScope } : {}),
+    run_mode: runMode,
   });
   await saveUserMessage(message);
   return transmitUserMessage(channel, message);

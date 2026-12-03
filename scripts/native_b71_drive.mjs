@@ -99,16 +99,42 @@ function completionIdentity(sent, runId, turnId = frameBody(sent)?.turn_id) {
     workId: frameBody(sent)?.work_id, sessionId: frameBody(sent)?.session_id };
 }
 
-async function sendBoundedRun(config) {
+async function sendRun(config, runMode = "bounded") {
+  await harness.runStep("maintenance", "new_run_input_ready", () => harness.rawWaitInputReady("b71:new-run"));
+  const modeLabel = runMode === "durable" ? "已选可恢复运行" : "可恢复运行";
+  const modeControl = (nodes, label, pressed) => nodes.find(node =>
+    node.role === "AXCheckBox" && node.title === label && String(node.value) === String(pressed ? 1 : 0));
+  const choice = await harness.runStep("input", "choose_run_recovery_policy", async () => {
+    const before = await harness.pollAx((_text, nodes) => Boolean(modeControl(nodes, "可恢复运行", false)), 15_000, "b71:default-bounded");
+    const startedAt = harness.nowIso();
+    if (runMode === "durable") {
+      const button = modeControl(before.nodes, "可恢复运行", false);
+      harness.safeClick(button, "b71:select-durable");
+    }
+    await harness.pollAx((_text, nodes) => Boolean(modeControl(nodes, modeLabel, runMode === "durable")), 12_000, "b71:chosen-mode");
+    const capture = `mode-${harness.screenshots.length}-${runMode}`;
+    harness.capture(capture);
+    if (harness.transport().some(row => row.direction === "sent" && row.at >= startedAt &&
+      ["user_message","agent_command","author_action"].includes(frameEvent(row)))) {
+      throw new Error("recovery_choice_must_not_submit");
+    }
+    return { startedAt, capture };
+  });
   const sent = await harness.runStep("input", "prose_draft", () =>
     harness.rawTypeAndSend(config.message, "b71"),
   );
   const parentTurnId = String(frameBody(sent)?.turn_id ?? "");
-  const ack = await harness.runStep("ack", "bounded_run_ack", () =>
+  const ack = await harness.runStep("ack", "run_ack", () =>
     harness.pollWire((wire) => harness.ackFor(wire, sent), 25_000, "b71:ack"),
   );
-  const runId = String(frameBody(ack)?.response?.run_id ?? "");
-  if (!parentTurnId || !runId) throw new Error("bounded_run_identity_missing");
+  const response = frameBody(ack)?.response;
+  const runId = String(response?.run_id ?? "");
+  if (!parentTurnId || !runId || frameBody(sent)?.run_mode !== runMode ||
+      response?.run_mode !== runMode) throw new Error("run_mode_identity_mismatch");
+  harness.writeDriverLog(`run-mode-${parentTurnId}.json`, {
+    message: config.message, turn_id: parentTurnId, mode: runMode, choice_at: choice.startedAt,
+    mode_capture: choice.capture, sent_at: sent.at,
+  });
   return { parentTurnId, runId, identity: completionIdentity(sent, runId) };
 }
 
@@ -254,14 +280,14 @@ async function driveStreamPreview(config) {
 }
 
 async function driveContinuation(config) {
-  const { parentTurnId, runId, identity } = await sendBoundedRun(config);
+  const { parentTurnId, runId, identity } = await sendRun(config, "durable");
   await retryTimedOutWriter(runId);
   const result = await awaitRecoveredCandidate(identity);
   completeContinuation(config, parentTurnId, runId, result);
 }
 
 async function driveCharacterDesign(config) {
-  const { parentTurnId, runId, identity } = await sendBoundedRun(config);
+  const { parentTurnId, runId, identity } = await sendRun(config, "durable");
   const result = await pollRecoveredResult(identity);
   await harness.runStep("maintenance", "character_candidate_visible", () =>
     harness.pollAx(
@@ -365,7 +391,7 @@ async function submitWorldSteer(commandRun) {
 async function drivePlanningVariants(config, controlDir) {
   const target = config.isolation_target;
   await ensureWorkSelected(harness, target.work_title, "b71:planning:complete-plan-work");
-  const complete = await sendBoundedRun({message:COMPLETE_PLAN_MESSAGE});
+  const complete = await sendRun({message:COMPLETE_PLAN_MESSAGE});
   const fullResult = await pollRecoveredResult(complete.identity);
   await harness.runStep("maintenance","upfront_plan_delivery_visible", () =>
     harness.pollAx(text => text.includes("角色设定草稿") && text.includes("世界设定草稿"), 30_000, "planning:complete-plan"));
@@ -374,7 +400,7 @@ async function drivePlanningVariants(config, controlDir) {
   fs.writeFileSync(path.join(controlDir,"planning-world-arm.json"), JSON.stringify({
     work_id: target.work_id, session_id: target.session_id
   })+"\n", {flag:"wx"});
-  const controlled = await sendBoundedRun({message:STEER_PLAN_MESSAGE});
+  const controlled = await sendRun({message:STEER_PLAN_MESSAGE});
   const held = await heldPlanningCall(controlDir, controlled.identity, "world", "world_building");
   runEvidenceMode(evidence, "capture", dir, ["plan-before-steer"]);
   const adjustment = await submitWorldSteer(controlled);
@@ -396,7 +422,7 @@ async function driveDurableOwnerLoss(config, controlDir) {
   fs.writeFileSync(path.join(controlDir,"planning-owner-loss-arm.json"),JSON.stringify({
     work_id:target.work_id,session_id:target.session_id
   })+"\n",{flag:"wx"});
-  const {identity, runId, parentTurnId} = await sendBoundedRun({message:OWNER_LOSS_MESSAGE});
+  const {identity, runId, parentTurnId} = await sendRun({message:OWNER_LOSS_MESSAGE}, "durable");
   await heldPlanningCall(controlDir,identity,"owner-loss","world_building");
   runEvidenceMode(evidence,"capture",dir,["plan-before-owner-loss"]);
   const restart = await harness.runStep("restore",BACKEND_RESTART_LABEL,()=>requestBackendRestart(dir));
@@ -417,7 +443,7 @@ async function driveDurableOwnerLoss(config, controlDir) {
 async function drivePlanning(config) {
   const controlDir = path.join(dir, "planning-control");
   fs.mkdirSync(controlDir);
-  const { parentTurnId, runId, identity } = await sendBoundedRun(config);
+  const { parentTurnId, runId, identity } = await sendRun(config, "durable");
   await pauseAndResumePlan(controlDir, identity);
   const result = await pollRecoveredResult(identity);
   await harness.runStep("maintenance", "planning_candidates_visible", () =>

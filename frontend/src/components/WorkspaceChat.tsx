@@ -203,6 +203,7 @@ import { WorkspaceSessionList } from "./WorkspaceSessionList";
 import {
   buildAgentRunInputPresentation,
   currentComposerChoice,
+  chooseComposerRunMode,
   prepareArchiveGoalDraft,
   composerDraftForScope,
   updateComposerDraft,
@@ -2641,6 +2642,7 @@ export function WorkspaceChat() {
         currentChoice?.chapterTarget?.ref,
         currentChoice?.findingRevision?.receiptId,
         currentChoice?.volumeScope,
+        currentChoice?.runMode,
       );
       if (authorStepLimit) setAuthorStepLimit(false);
       rememberAgentRunAck(response, text, clientMessageId);
@@ -6068,6 +6070,33 @@ export function WorkspaceChat() {
                     }
                     disabled={!socketConnected || isPanelOpen || isReadOnlySessionView}
                   />
+                  {!isReadOnlySessionView && inputMode.mode === "new_discussion" && (
+                    <button
+                      type="button"
+                      className={styles.btnSecondary}
+                      aria-pressed={currentChoice?.runMode === "durable"}
+                      title={WORKBENCH.authorDurableRunHint}
+                      disabled={
+                        !socketConnected || !context.workId || !activeSessionId || isPanelOpen
+                      }
+                      onClick={() => {
+                        if (!context.workId || !activeSessionId) return;
+                        const scope = { workId: context.workId, sessionId: activeSessionId };
+                        updateCurrentComposerDraft((current) => ({
+                          ...current,
+                          choice: chooseComposerRunMode(
+                            current.choice,
+                            scope,
+                            current.choice?.runMode === "durable" ? "bounded" : "durable",
+                          ),
+                        }));
+                      }}
+                    >
+                      {currentChoice?.runMode === "durable"
+                        ? WORKBENCH.authorDurableRunOn
+                        : WORKBENCH.authorDurableRun}
+                    </button>
+                  )}
                   {!hasActiveAgentRun && (
                     <button
                       type="button"

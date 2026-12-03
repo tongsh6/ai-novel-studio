@@ -88,7 +88,9 @@ defmodule NovelApplication.DialoguePlanningService do
     if String.trim(text) == "" do
       {:error, :empty_text}
     else
-      with {:ok, profile} <- submission_profile(input),
+      with {:ok, run_mode} <-
+             qualify_run_mode(Map.get(input, :run_mode, Map.get(input, "run_mode"))),
+           {:ok, profile} <- submission_profile(input),
            {:ok, source} <- finding_source(input),
            {:ok, volume_scope} <- qualify_author_volume_scope(input) do
         {:ok,
@@ -97,6 +99,7 @@ defmodule NovelApplication.DialoguePlanningService do
            input
            |> Map.put(:finding_source, source)
            |> Map.put(:volume_scope, volume_scope)
+           |> Map.put(:run_mode, run_mode)
            |> Map.put(:context_fetcher, context_fetcher)
            |> Map.put_new(:trigger, %{kind: "user_message"}),
            nil,
@@ -354,22 +357,15 @@ defmodule NovelApplication.DialoguePlanningService do
     }
   end
 
+  @doc "Run recovery policy is an explicit submission fact, never inferred from author prose."
+  def qualify_run_mode(nil), do: {:ok, :bounded}
+  def qualify_run_mode(mode) when mode in [:bounded, "bounded"], do: {:ok, :bounded}
+  def qualify_run_mode(mode) when mode in [:durable, "durable"], do: {:ok, :durable}
+  def qualify_run_mode(_), do: {:error, :invalid_run_mode}
+
   defp run_mode_for_input(input) do
-    explicit = map_get(input, :run_mode)
-
-    cond do
-      explicit in [:durable, "durable"] ->
-        :durable
-
-      explicit in [:bounded, "bounded"] ->
-        :bounded
-
-      durable_request?(map_get(input, :text)) ->
-        :durable
-
-      true ->
-        :bounded
-    end
+    {:ok, mode} = qualify_run_mode(Map.get(input, :run_mode, Map.get(input, "run_mode")))
+    mode
   end
 
   # 普通作者输入始终由同一主 Agent 消费已提交的观察、计划和交付回执。
@@ -2499,22 +2495,6 @@ defmodule NovelApplication.DialoguePlanningService do
   defp allowed_tools(:ledger_reconciliation), do: @ledger_reconciliation_allowed_tools
   defp allowed_tools(:fact_inventory), do: @fact_inventory_allowed_tools
 
-  defp durable_request?(text) do
-    text
-    |> normalize_text()
-    |> contains_any?([
-      "长任务",
-      "可恢复",
-      "断点续跑",
-      "断点恢复",
-      "重启后恢复",
-      "后台执行",
-      "持久运行",
-      "durable",
-      "resume after reconnect"
-    ])
-  end
-
   defp context_fetcher_or_default(nil), do: nil
   defp context_fetcher_or_default(fetcher) when is_function(fetcher), do: fetcher
 
@@ -2522,9 +2502,4 @@ defmodule NovelApplication.DialoguePlanningService do
     do: Map.get(map, key) || Map.get(map, Atom.to_string(key))
 
   defp map_get(_map, _key), do: nil
-
-  defp contains_any?(text, needles), do: Enum.any?(needles, &String.contains?(text, &1))
-
-  defp normalize_text(text) when is_binary(text), do: String.downcase(text)
-  defp normalize_text(_), do: ""
 end

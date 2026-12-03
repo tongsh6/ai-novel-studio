@@ -112,10 +112,39 @@ function collectBatchEvidence(dir, spec) {
   };
 }
 
+export function assertExplicitRunMode(dir, wire, sent, expected, runId) {
+  const body = frameBody(sent);
+  const choice = read(dir, `run-mode-${body.turn_id}.json`);
+  assert.deepEqual([choice.turn_id, choice.message, choice.mode, choice.sent_at, body.run_mode],
+    [body.turn_id, body.text, expected, sent.at, expected], "恢复选择须绑定实际作者提交");
+  assert(choice.choice_at < sent.at && typeof choice.mode_capture === "string", "恢复选择须先于实际发送");
+  const label = expected === "durable" ? "已选可恢复运行" : "可恢复运行";
+  const visible = axText(dir, choice.mode_capture);
+  const value = expected === "durable" ? "1" : "0";
+  assert(visible.split("\n").some(line => line.startsWith(label + " ") && line.includes(`(value=${value})`)),
+    "缺少原生可见恢复选择及真实选中值");
+  assert(!wire.some(row => row.direction === "sent" && row.at >= choice.choice_at &&
+    row.at < sent.at && ["user_message", "agent_command", "author_action"].includes(frameEvent(row))),
+    "准备恢复策略不产生执行请求");
+  const ack = ackResponse(turnFacts(wire, sent).ack);
+  assert.deepEqual([ack?.received, ack?.turn_id, ack?.run_id, ack?.run_mode],
+    [true, body.turn_id, runId, expected], "真实ACK须绑定同次恢复选择");
+  assert(expected === "durable" ? Boolean(ack.long_run_task_ref) : ack.long_run_task_ref == null,
+    "LongRunTask 必须与实际恢复策略相符");
+  const receipts = withDb(dir, db => all(db,
+    "SELECT content FROM interactions WHERE workspace_id=? AND session_id=? AND turn_id=? AND role='user'",
+    [body.work_id, body.session_id, body.turn_id]));
+  assert.equal(receipts.length, 1, "同身份只能有一条真实作者接收记录");
+  const receipt = decodeInteractionContent(receipts[0].content);
+  assert.deepEqual([receipt.text, receipt.run_mode, receipt.agent_run_id],
+    [body.text, expected, runId], "实际接收记录保留作者原话和恢复策略");
+}
+
 export function authoringRunFacts(dir, evidence, spec) {
   const sent = authoringInput(evidence.userMessages, spec);
   const facts = turnFacts(evidence.wire, sent);
   const runId = ackRunId(facts.ack, spec);
+  if (spec.requireSubmissionMode) assertExplicitRunMode(dir, evidence.wire, sent, spec.requireSubmissionMode, runId);
   const topic = frameOf(sent)[2];
   // turn_result 是 broadcast：join_ref/request_ref 为 null，按同 topic/方向/实际
   // agent_run.run_id 绑定；allResults 仍保留同 topic 的原始广播视图。

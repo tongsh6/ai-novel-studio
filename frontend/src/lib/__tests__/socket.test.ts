@@ -168,8 +168,36 @@ describe("sendMessage", () => {
     expect(saved.text).toBe("  原文\n第二行  ");
     expect(ch.push).toHaveBeenCalledWith("user_message", saved, LLM_TURN_TIMEOUT_MS);
     expect(saved.turn_id).toBe("message-1");
+    expect(saved.run_mode).toBe("bounded");
     expect(saved).not.toHaveProperty("generate_micro_plan");
     expect(saved.finding_receipt_ref).toBeUndefined();
+  });
+
+  it("显式恢复选择与原话同一持久提交，重传不丢失且不可换模式", async () => {
+    const ch = mockChannel();
+    const text = "  请讨论持久运行，不自动执行。 ";
+    void sendMessage(
+      ch,
+      text,
+      "work-a",
+      "session-a",
+      null,
+      "mode-message",
+      null,
+      undefined,
+      undefined,
+      undefined,
+      "durable",
+    );
+    await vi.waitFor(() => expect(ch.push).toHaveBeenCalledTimes(1));
+    const [saved] = await pendingUserMessages("work-a", "session-a");
+    expect(saved).toMatchObject({ text, run_mode: "durable" });
+    expect(await pendingUserMessages("work-a", "session-b")).toEqual([]);
+    void transmitUserMessage(ch, saved);
+    expect(ch.push).toHaveBeenLastCalledWith("user_message", saved, LLM_TURN_TIMEOUT_MS);
+    await expect(saveUserMessage({ ...saved, run_mode: "bounded" })).rejects.toMatchObject({
+      kind: "storage",
+    });
   });
 
   it("作者改写的字节与裁决来源一起保存和重传，作用域仍为原会话", async () => {

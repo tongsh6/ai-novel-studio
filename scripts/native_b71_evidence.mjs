@@ -60,6 +60,7 @@ import {
 } from "./lib/native_ui/authoring_capture_evidence.mjs";
 import {
   authoringRunFacts,
+  assertExplicitRunMode,
   authoringVisibleText,
   collectAuthoringRun,
   explorationFacts,
@@ -110,6 +111,7 @@ const CONTINUATION_SPEC = Object.freeze({
   missingCompleted: "缺少同一 run 的完成结果",
   completedTurn: "last",
   requireRunMode: "durable",
+  requireSubmissionMode: "durable",
 });
 
 const CHARACTER_SPEC = Object.freeze({
@@ -126,6 +128,7 @@ const CHARACTER_SPEC = Object.freeze({
   missingCompleted: "缺少角色设计同一 run 的完成结果",
   completedTurn: "last",
   requireRunMode: "durable",
+  requireSubmissionMode: "durable",
 });
 
 const PLANNING_SPEC = Object.freeze({
@@ -142,6 +145,7 @@ const PLANNING_SPEC = Object.freeze({
   missingCompleted: "缺少同一计划 run 的完成结果",
   completedTurn: "last",
   requireRunMode: "durable",
+  requireSubmissionMode: "durable",
 });
 
 const FULL_READ_SPEC = Object.freeze({
@@ -396,7 +400,7 @@ function planningPauseFacts(dir, run) {
 }
 
 function secondaryPlan(dir, evidence, target, message) {
-  const source = authoringRunFacts(dir, evidence, {...PLANNING_SPEC, workId:target.work_id, message, requireRunMode:null});
+  const source = authoringRunFacts(dir, evidence, {...PLANNING_SPEC, workId:target.work_id, message, requireRunMode:"bounded", requireSubmissionMode:"bounded"});
   assert.equal(source.scope.session_id, target.session_id, "计划须属于实际发送的隔离作品会话");
   return {...source, events:planningEvents(dir, source.runId)};
 }
@@ -481,6 +485,7 @@ export function verifyPlanningOwnerLoss(dir, evidence=assertProviderAndWire(dir)
   assert.equal(messages.length,1,"后台重启场景的原始作者输入必须唯一");
   const [sent] = messages;
   const source = {...authoringScope(evidence.wire,sent,{workId:target.work_id,parentTurnId:driver.parent_turn_id}),run_id:driver.run_id};
+  assertExplicitRunMode(dir, evidence.wire, sent, "durable", driver.run_id);
   assert.equal(source.session_id,target.session_id,"后台重启场景必须绑定隔离会话");
   const channel = ownerLossChannel(evidence.wire,sent,restart,driver,before.task.id);
   const history = readAuthoringHistory(dir,source,{requireMode:"durable"});

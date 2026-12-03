@@ -8,6 +8,7 @@ import {
   openQuestionRunIdsForRuns,
   prepareArchiveGoalDraft,
   currentComposerChoice,
+  chooseComposerRunMode,
   composerDraftForScope,
   updateComposerDraft,
   restoreUnsentComposerDraft,
@@ -469,6 +470,26 @@ describe("作者准备档案新目标（U3-B1）", () => {
     const unbound = prepareArchiveGoalDraft("回答当前问题", "写第二章", scope, null, chapter);
     expect(unbound.choice.chapterTarget).toBeUndefined();
     expect(unbound.choice.explicitNewDiscussion).toBe(false);
+  });
+
+  it("可恢复选择仅属于当前新目标草稿，保持章绑定、原文及跨会话隔离", () => {
+    const chapterDraft = prepareArchiveGoalDraft("", starter, scope, null, chapter);
+    const choice = chooseComposerRunMode(chapterDraft.choice, scope, "durable");
+    expect(choice.chapterTarget).toEqual(chapter);
+    expect(choice.explicitNewDiscussion).toBe(true);
+    expect(choice.runMode).toBe("durable");
+    const draft = { text: "  不要改原文\n ", choice };
+    const drafts = updateComposerDraft({}, scope, () => draft);
+    const foreign = { ...scope, sessionId: "other" };
+    expect(composerDraftForScope(drafts, foreign).choice).toBeNull();
+    expect(composerDraftForScope(drafts, scope)).toEqual(draft);
+    expect(prepareArchiveGoalDraft(draft.text, starter, scope, choice).choice.runMode).toBe(
+      "durable",
+    );
+    expect(prepareArchiveGoalDraft("", starter, scope, choice).choice.runMode).toBe("durable");
+    expect(chooseComposerRunMode(choice, foreign, "bounded").chapterTarget).toBeUndefined();
+    expect(chooseComposerRunMode(choice, scope, "bounded").runMode).toBe("bounded");
+    expect(restoreUnsentComposerDraft({ text: "", choice: null }, draft)).toEqual(draft);
   });
 
   it("下一卷范围只绑定空草稿，原作者文字和既有选章保持，切换会话不串台", () => {

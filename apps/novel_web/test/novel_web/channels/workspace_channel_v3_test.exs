@@ -372,6 +372,105 @@ defmodule NovelWeb.WorkspaceChannelContractTest do
     end
   end
 
+  test "恢复策略是同一作者消息的明确选择，原话不触发持久任务" do
+    enable_real_persistence()
+    {work, session_id, socket} = create_work_and_socket("恢复策略事实")
+    text = "  不要后台执行，先聊聊可恢复的长任务。  "
+    base = %{"work_id" => work.id, "session_id" => session_id, "text" => text}
+
+    ordinary = Map.put(base, "turn_id", "ordinary-mode")
+    ref = push(socket, "user_message", ordinary)
+
+    assert_reply(
+      ref,
+      :ok,
+      %{run_id: bounded_id, run_mode: "bounded", long_run_task_ref: nil},
+      @agent_run_timeout
+    )
+
+    NovelApplication.TestAgentRunCleanup.register_run(bounded_id)
+    assert_agent_run_stopped(bounded_id)
+    assert [] == NovelPersistence.LongRunTaskLog.recent(work.id)
+
+    # Reusing a bounded submission cannot upgrade its policy.
+    ref = push(socket, "user_message", Map.put(ordinary, "run_mode", "durable"))
+    assert_reply(ref, :error, %{reason: "input_identity_conflict"})
+
+    durable = Map.merge(base, %{"turn_id" => "durable-mode", "run_mode" => "durable"})
+    ref = push(socket, "user_message", durable)
+
+    assert_reply(
+      ref,
+      :ok,
+      %{run_id: durable_id, run_mode: "durable", long_run_task_ref: task_id},
+      @agent_run_timeout
+    )
+
+    assert is_binary(task_id)
+    NovelApplication.TestAgentRunCleanup.register_run(durable_id)
+    assert_agent_run_stopped(durable_id)
+
+    assert %{run_mode: "bounded", long_run_task_ref: nil} =
+             NovelPersistence.AgentRunLog.get_run(bounded_id)
+
+    assert %{run_mode: "durable", long_run_task_ref: ^task_id} =
+             NovelPersistence.AgentRunLog.get_run(durable_id)
+
+    assert [%{id: ^task_id}] = NovelPersistence.LongRunTaskLog.recent(work.id)
+    users = Enum.filter(NovelPersistence.MemoryLog.transcript(session_id), &(&1.role == "user"))
+
+    assert Enum.map(users, &{&1.turn_id, &1.content["text"], &1.content["run_mode"]}) ==
+             [{"ordinary-mode", text, "bounded"}, {"durable-mode", text, "durable"}]
+
+    ref = push(socket, "user_message", durable)
+
+    assert_reply(
+      ref,
+      :ok,
+      %{run_id: ^durable_id, run_mode: "durable", long_run_task_ref: ^task_id},
+      @agent_run_timeout
+    )
+
+    for changed <- [Map.delete(durable, "run_mode"), Map.put(durable, "run_mode", "bounded")] do
+      ref = push(socket, "user_message", changed)
+      assert_reply(ref, :error, %{reason: "input_identity_conflict"})
+    end
+
+    assert [%{id: ^task_id}] = NovelPersistence.LongRunTaskLog.recent(work.id)
+  end
+
+  test "非法或未明确绑定真实作品会话的 durable 不启动运行" do
+    enable_real_persistence()
+    {work, session_id, socket} = create_work_and_socket("持久选择越界")
+
+    base = %{
+      "work_id" => work.id,
+      "session_id" => session_id,
+      "turn_id" => "invalid-mode",
+      "text" => "讨论"
+    }
+
+    for invalid <- ["automatic", false, 1] do
+      ref = push(socket, "user_message", Map.put(base, "run_mode", invalid))
+      assert_reply(ref, :error, %{reason: "invalid_run_mode"})
+    end
+
+    durable = Map.put(base, "run_mode", "durable")
+
+    for invalid <- [
+          Map.delete(durable, "work_id"),
+          Map.delete(durable, "session_id"),
+          Map.delete(durable, "turn_id")
+        ] do
+      ref = push(socket, "user_message", invalid)
+      assert_reply(ref, :error, %{reason: "message_scope_mismatch"})
+    end
+
+    assert [] == NovelPersistence.MemoryLog.transcript(session_id)
+    assert [] == NovelPersistence.LongRunTaskLog.recent(work.id)
+    refute_push("agent_run_state", _, 50)
+  end
+
   # ── VS-07 Proof: author_action roundtrip ──
 
   describe "author_action roundtrip" do

@@ -30,6 +30,10 @@
     "created_at": {
       "type": "string"
     },
+    "run_mode": {
+      "description": "Explicit new-run recovery choice; omitted means bounded. Not a planning or write authorization.",
+      "enum": ["bounded", "durable"]
+    },
     "behavior_id": {
       "type": [
         "string",

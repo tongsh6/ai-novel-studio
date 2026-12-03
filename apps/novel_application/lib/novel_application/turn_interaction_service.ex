@@ -53,6 +53,7 @@ defmodule NovelApplication.TurnInteractionService do
           Map.merge(scope(run), %{
             turn_id: run.parent_turn_ref,
             text: input.text,
+            run_mode: run.run_mode,
             candidate_selection: Map.get(input, :candidate_selection),
             draft_chapter_ref: NovelDomain.AgentRun.author_draft_chapter_ref(run),
             volume_scope: NovelDomain.AgentRun.author_volume_scope(run),

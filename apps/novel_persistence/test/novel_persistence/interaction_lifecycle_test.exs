@@ -109,6 +109,25 @@ defmodule NovelPersistence.InteractionLifecycleTest do
     assert restored.content == original
   end
 
+  test "新请求的恢复方式随原话接收，重传不能改变或隐去持久选择", %{attrs: attrs} do
+    durable = Map.put(attrs, :run_mode, :durable)
+    assert {:ok, %{duplicate?: false}} = InteractionLifecycle.call(:receive, durable)
+    assert {:ok, "run-1"} = InteractionLifecycle.received_user_run(durable)
+
+    assert {:ok, %{duplicate?: true}} =
+             InteractionLifecycle.call(:receive, %{durable | run_id: "other-run"})
+
+    for other <- [attrs, Map.put(attrs, :run_mode, "bounded")] do
+      assert {:error, :input_identity_conflict} = InteractionLifecycle.received_user_run(other)
+      assert {:error, :input_identity_conflict} = InteractionLifecycle.call(:receive, other)
+    end
+
+    assert [entry] = MemoryLog.transcript(attrs.session_id)
+    assert entry.content["text"] == attrs.text
+    assert entry.content["run_mode"] == "durable"
+    assert entry.content["agent_run_id"] == attrs.run_id
+  end
+
   test "同一作者提交的章节选择不可在重传时替换或省略", %{attrs: attrs} do
     ref = "chapter:#{Ecto.UUID.generate()}"
     bound = Map.put(attrs, :draft_chapter_ref, ref)
