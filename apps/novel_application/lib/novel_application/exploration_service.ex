@@ -93,14 +93,15 @@ defmodule NovelApplication.ExplorationService do
     %{
       tool: "prose_search",
       query_help: "检索词（人物、物件、事件等正文用语）",
-      description: "全文检索已采纳正文，返回命中章节与原文片段"
+      description:
+        "全文检索已采纳正文，返回有界命中章节集合及字面匹配位置、片段、more_chapters 和 read_request；不是完整正文或作者历史原话。按实际 read_request 读取相关章节，比较来源、内容及版本后自主判断；无须按命中数量确认，仅确有未决歧义或合法来源缺失才澄清。"
     },
     %{
       tool: "chapter_read",
       # I-EXPLORE-READ-7：章标识作品无关——query 是作品目录里的真实章标题，不假设
       # 任何编号格式；长章分页，续读用 JSON offset（I-EXPLORE-READ-3）。
       query_help:
-        ~s(先经 archive_read 的 chapters 目录发现章节；复制真实标题，或 JSON {"chapter_ref":"<ref>","offset":0}；续读采用 next_offset),
+        ~s(从 prose_search 的 read_request 或 archive_read 的 chapters 目录取得真实章身份；复制真实标题，或 JSON {"chapter_ref":"<ref>","offset":0}；续读采用 next_offset),
       description:
         "读取某一章的设计计划、章摘要与当前已采纳正文（长章分页，按观察内【续读】继续）。draft_version_facts 给出当前稿的采纳状态；versions 是一致性核验用的乐观锁令牌，并非作者版本序号；author_version_ordinal 为 null 表示没有已记录的作者版本序号，不应把技术修订号或历史稿数换算成第几版。"
     },
@@ -120,7 +121,8 @@ defmodule NovelApplication.ExplorationService do
       tool: "session_message_read",
       query_help:
         ~s(JSON {"run_id":"<来源 run_id>","run_sequence":<来源消息序号>,"offset":0}；续读采用 next_offset，offset 单位为 Unicode grapheme),
-      description: "按整理记录中的消息来源回查当前会话的作者原话或模型纯文本答复；保留原文、来源与分页范围"
+      description:
+        "按实际供应的 source/locator 回查当前会话的作者原话或模型纯文本答复；run_id/run_sequence 必须来自真实消息坐标，不能把 turn_id 或摘要当定位；保留原文、来源与分页范围"
     },
     %{
       tool: "memory_recall",
@@ -379,46 +381,71 @@ defmodule NovelApplication.ExplorationService do
 
   defp prose_search(work_id, query, opts) do
     case ProseSearchRepo.search(work_id, query, opts) do
-      {:ok, []} ->
+      {:ok, %{hits: []} = result} ->
         {:ok,
          observation("prose_search", query, "正文中未检索到「#{query}」。", [],
            outcome: :empty_result,
            facts: %{hit_count: 0},
-           extra: %{
-             coverage: %{kind: "search", work_id: work_id, returned_items: 0, exhaustive: false}
-           },
+           extra: %{coverage: prose_search_coverage(work_id, result)},
            activity_summary: "已检索正文「#{query}」：没有命中任何章节。"
          )}
 
-      {:ok, hits} ->
-        summary =
-          Enum.map_join(hits, "\n", fn hit ->
-            "「#{hit.chapter_title}」#{hit.snippet}"
-          end)
+      {:ok, %{hits: hits} = result} ->
+        summary = Enum.map_join(hits, "\n", &prose_search_preview/1)
 
         {:ok,
          observation(
            "prose_search",
            query,
-           "正文检索「#{query}」命中 #{length(hits)} 章：\n" <> summary,
+           "正文检索「#{query}」本次返回 #{length(hits)} 个命中章节（不是命中次数）：\n" <> summary,
            Enum.map(hits, &"chapter:#{&1.chapter_id}"),
            clip: false,
            facts: %{hit_count: length(hits)},
            extra: %{
              versions: Map.new(hits, &{"chapter:#{&1.chapter_id}", &1.version}),
-             coverage: %{
-               kind: "search",
-               work_id: work_id,
-               returned_items: length(hits),
-               exhaustive: false
-             },
-             omissions: ["仅返回有界命中片段，不代表已读整章或完整命中集合。"]
+             coverage: prose_search_coverage(work_id, result),
+             omissions: ["仅返回有界命中片段，不代表已读整章或完整命中集合；按各章 read_request 读取实际正文。"]
            }
          )}
 
       {:error, reason} ->
         {:error, reason}
     end
+  end
+
+  defp prose_search_preview(hit) do
+    previews = Enum.map_join(hit.literal_matches, "\n", & &1.preview)
+    preview = if previews == "", do: hit.snippet, else: previews
+    "「#{hit.chapter_title}」字面匹配 #{hit.literal_match_count} 处（非重叠）：\n" <> preview
+  end
+
+  defp prose_search_coverage(work_id, %{hits: hits, more_chapters: more}) do
+    %{
+      kind: "search",
+      work_id: work_id,
+      count_unit: "chapter",
+      returned_items: length(hits),
+      more_chapters: more,
+      exhaustive: false,
+      items: Enum.map(hits, &prose_search_locator/1)
+    }
+  end
+
+  # Read request uses the actual chapter identity; no title/ordinal guessing
+  # and no permission to skip the existing sequential-page gate.
+  defp prose_search_locator(hit) do
+    ref = "chapter:#{hit.chapter_id}"
+
+    %{
+      chapter_ref: ref,
+      source_kind: "accepted_prose",
+      source_hash: hit.source_hash,
+      prose_total_chars: hit.prose_total_chars,
+      literal_match_count: hit.literal_match_count,
+      literal_matches_truncated: hit.literal_match_count > length(hit.literal_matches),
+      literal_match_ranges: Enum.map(hit.literal_matches, & &1.byte_range),
+      read_request: %{tool: "chapter_read", query: Jason.encode!(%{chapter_ref: ref, offset: 0})}
+    }
   end
 
   # ── chapter_read（B24 观察 v2：分段预算 + JSON offset 续读） ──
@@ -1263,7 +1290,7 @@ defmodule NovelApplication.ExplorationService do
          _note
        ),
        do:
-         "本次仅证明该字面查询词在已采纳正文索引中的非穷尽返回结果；未命中不证明对象或情节不存在。未通读相关章节正文前，零命中不能证明人物未出场、无戏份或正文中看不到该人物（含代称、职务称谓或未命中文本）；命中片段不是全文。"
+         "本次仅证明该字面查询词在已采纳正文索引中的非穷尽返回结果；未命中不证明对象或情节不存在。未通读相关章节正文前，零命中不能证明人物未出场、无戏份或正文中看不到该人物（含代称、职务称谓或未命中文本）；命中片段不是全文。 returned_items 按章计；more_chapters 指本次还有未返回的索引命中章；literal_match_count 是章内精确字面非重叠匹配数，literal_match_ranges 为有界 UTF-8 半开区间，索引折叠命中可能无精确位置。使用各章 read_request 读取原文，再按实际 next_offset 续读。"
 
   defp observation_coverage_note(
          "memory_recall",

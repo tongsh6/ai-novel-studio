@@ -353,10 +353,10 @@ defmodule NovelPersistence.ReadingProjectionRepoTest do
            } =
              ReadingProjectionRepo.chapter_facts(work_id)[chapter.id]
 
-    assert {:ok, [%{chapter_id: id}]} = ProseSearchRepo.search(work_id, "新版灯焰")
+    assert {:ok, %{hits: [%{chapter_id: id}]}} = ProseSearchRepo.search(work_id, "新版灯焰")
     assert id == chapter.id
-    assert {:ok, []} = ProseSearchRepo.search(work_id, "旧版线索")
-    assert {:ok, []} = ProseSearchRepo.search(work_id, "未采纳线索")
+    assert {:ok, %{hits: []}} = ProseSearchRepo.search(work_id, "旧版线索")
+    assert {:ok, %{hits: []}} = ProseSearchRepo.search(work_id, "未采纳线索")
 
     assert AdoptionRepository.has_accepted_chapter_identity?(work_id, ref)
 

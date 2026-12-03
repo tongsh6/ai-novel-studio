@@ -183,6 +183,69 @@ defmodule NovelApplication.AuthorContentRegistrationTest do
     end
   end
 
+  test "实际正文导航和完整读页不能取得历史作者原话登记资格" do
+    {work_id, chapter_id} =
+      NovelApplication.TestChapterReadFixtures.seed_work_with_chapter(
+        "谷中旧账",
+        "旧账记载：两份菜籽油兑一份芝麻油。"
+      )
+
+    {:ok, session} = WorkSessionRepo.ensure_active_for_work(work_id)
+    author_ref = "source-request-not-original"
+    author_text = "把之前的资料存进设定。"
+
+    transcript =
+      AuthoringTranscript.new(
+        %{
+          run_id: "source-navigation",
+          work_id: work_id,
+          workspace_id: work_id,
+          session_id: session.id,
+          parent_turn_ref: author_ref
+        },
+        base_text: "依据真实来源判断。",
+        author_text: author_text,
+        author_turn_ref: author_ref
+      )
+
+    assert {:ok, search} = NovelApplication.ExplorationService.run(work_id, "prose_search", "旧账")
+    [hit] = search.coverage.items
+
+    assert {:ok, page} =
+             NovelApplication.ExplorationService.run(
+               work_id,
+               "chapter_read",
+               hit.read_request.query
+             )
+
+    transcript =
+      Enum.reduce([search, page], transcript, fn observation, acc ->
+        call_id = "read-" <> observation.tool
+
+        acc
+        |> AuthoringTranscript.append_assistant("", [
+          RequestIR.tool_call_block(
+            "judgment_decision",
+            %{
+              action: "explore",
+              explore_request: %{tool: observation.tool, query: observation.query}
+            },
+            call_id
+          )
+        ])
+        |> JudgmentProtocol.observation_transcript(%{tool_call_id: call_id}, observation)
+      end)
+
+    assert {:ok, request} = AuthoringTranscript.to_request_ir(transcript)
+    assert {:ok, sources} = AuthorContentRegistration.author_sources(request)
+    assert Enum.map(sources, & &1.ref) == [author_ref]
+
+    for ref <- ["chapter:#{chapter_id}", "turn_m18_prev", hit.source_hash] do
+      assert {:error, {:author_content_registration_invalid, :source_not_available}} =
+               AuthorContentRegistration.bind_judgment(registration(ref), request)
+    end
+  end
+
   test "同 ref 的不同原文显式冲突，不能覆盖较早来源" do
     request =
       source_request()

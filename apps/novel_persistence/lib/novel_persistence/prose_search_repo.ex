@@ -12,28 +12,37 @@ defmodule NovelPersistence.ProseSearchRepo do
 
   import Ecto.Query
 
-  alias NovelDomain.AdoptionStatus
-  alias NovelPersistence.Repo
+  alias NovelDomain.{AdoptionStatus, ProseFormatting}
+  alias NovelPersistence.{ReadingProjectionRepo, Repo}
   alias NovelPersistence.Schemas.{Chapter, Draft, Scene}
 
   @default_limit 5
   @snippet_tokens 24
   @like_excerpt_chars 36
+  @literal_preview_limit 4
+  @preview_before_bytes 72
+  @preview_max_bytes 240
 
   @type hit :: %{
           chapter_id: String.t(),
           chapter_title: String.t(),
           snippet: String.t(),
-          version: String.t()
+          version: String.t(),
+          source_hash: String.t(),
+          prose_total_chars: non_neg_integer(),
+          literal_match_count: non_neg_integer(),
+          literal_matches: [map()]
         }
 
-  @spec search(String.t(), String.t(), keyword()) :: {:ok, [hit()]} | {:error, term()}
+  @type result :: %{hits: [hit()], more_chapters: boolean()}
+  @spec search(String.t(), String.t(), keyword()) :: {:ok, result()} | {:error, term()}
   def search(work_id, query, opts \\ []) do
     limit = Keyword.get(opts, :limit, @default_limit)
     query = String.trim(query || "")
 
     with {:ok, work_uuid} <- cast_work_id(work_id),
-         :ok <- validate_query(query) do
+         :ok <- validate_query(query),
+         :ok <- validate_limit(limit) do
       # One database snapshot for the source, derived index and result. The
       # qualification mode must not write even the rebuildable search index.
       Repo.transaction(fn ->
@@ -47,9 +56,14 @@ defmodule NovelPersistence.ProseSearchRepo do
     fingerprint = fingerprint(rows)
 
     with :ok <- ensure_fresh(work_uuid, rows, fingerprint, qualification?),
-         {:ok, hits} <- indexed_search(work_uuid, query, limit) do
-      versions = Map.new(rows, fn {id, _title, _body, version} -> {id, version} end)
-      Enum.map(hits, &Map.put(&1, :version, Map.fetch!(versions, &1.chapter_id)))
+         {:ok, hits} <- indexed_search(work_uuid, query, limit + 1) do
+      sources = Map.new(rows, fn {id, _title, body, version} -> {id, {body, version}} end)
+      selected = Enum.take(hits, limit)
+
+      %{
+        hits: Enum.map(selected, &with_navigation(&1, sources, query)),
+        more_chapters: length(hits) > length(selected)
+      }
     else
       {:error, reason} -> Repo.rollback(reason)
     end
@@ -66,6 +80,9 @@ defmodule NovelPersistence.ProseSearchRepo do
 
   defp validate_query(""), do: {:error, :empty_query}
   defp validate_query(_query), do: :ok
+
+  defp validate_limit(limit) when is_integer(limit) and limit > 0, do: :ok
+  defp validate_limit(_limit), do: {:error, :invalid_search_limit}
 
   # ── 派生索引来源指纹 ──
 
@@ -148,11 +165,41 @@ defmodule NovelPersistence.ProseSearchRepo do
     |> Enum.uniq_by(& &1.scene_id)
     |> Enum.group_by(&{&1.chapter_id, &1.chapter_title})
     |> Enum.map(fn {{chapter_id, chapter_title}, scene_rows} ->
-      body = Enum.map_join(scene_rows, "\n", & &1.content)
-      version = fingerprint({chapter_id, chapter_title, scene_rows})
+      body = ReadingProjectionRepo.chapter_prose_text(scene_rows)
+      version = fingerprint({chapter_id, chapter_title, body, scene_rows})
       {chapter_id, chapter_title, body, version}
     end)
     |> Enum.sort_by(&elem(&1, 0))
+  end
+
+  # Index ranking/case folding discovers a chapter; exact byte coordinates
+  # come only from its actual canonical body in the same snapshot. Count is
+  # literal, case-sensitive, non-overlapping; a case-folded hit may have zero.
+  defp with_navigation(hit, sources, query) do
+    {body, version} = Map.fetch!(sources, hit.chapter_id)
+    matches = :binary.matches(body, query)
+
+    Map.merge(hit, %{
+      version: version,
+      source_hash: ProseFormatting.source_hash(body),
+      prose_total_chars: String.length(body),
+      literal_match_count: length(matches),
+      literal_matches:
+        matches |> Enum.take(@literal_preview_limit) |> Enum.map(&literal_match(body, &1))
+    })
+  end
+
+  defp literal_match(body, {start, length}) do
+    from = max(start - @preview_before_bytes, 0)
+    size = min(byte_size(body) - from, @preview_max_bytes)
+    window = binary_part(body, from, size)
+    prefix = if from > 0, do: "…", else: ""
+    suffix = if from + size < byte_size(body), do: "…", else: ""
+
+    %{
+      byte_range: %{start: start, end: start + length},
+      preview: prefix <> sanitize_utf8(window) <> suffix
+    }
   end
 
   # ── 查询整形 ──

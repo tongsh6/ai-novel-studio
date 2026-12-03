@@ -65,6 +65,92 @@ defmodule NovelApplication.ExplorationServiceTest do
     assert hit_payload["content"]["summary"] == observation.summary
   end
 
+  test "搜索返回可直接调用的真实章读坐标、多处命中及完整性边界" do
+    first = "灯油气味刺鼻。\n" <> String.duplicate("竹", 90) <> "\n灯油配方：两份菜籽油兑一份芝麻油。"
+    {work_id, first_id} = seed_work_with_chapter("同名章", first)
+
+    {_work_id, second_id} =
+      seed_work_with_chapter("同名章", "账本写着另一种灯油配方。", work_id: work_id, seq: 2)
+
+    {_other_work, other_id} = seed_work_with_chapter("别的作品", "灯油配方：无关。")
+
+    assert {:ok, found} = ExplorationService.run(work_id, "prose_search", "灯油")
+    assert found.facts.hit_count == 2
+    payload = projected_observation(work_id, found)
+    assert payload["coverage"]["count_unit"] == "chapter"
+    assert payload["coverage"]["more_chapters"] == false
+    assert payload["coverage"]["exhaustive"] == false
+    assert payload["content"]["summary"] =~ "两份菜籽油兑一份芝麻油"
+
+    entries = payload["coverage"]["items"]
+
+    assert Enum.sort(Enum.map(entries, & &1["chapter_ref"])) ==
+             Enum.sort(["chapter:#{first_id}", "chapter:#{second_id}"])
+
+    refute "chapter:#{other_id}" in payload["source_refs"]
+
+    item = Enum.find(entries, &(&1["chapter_ref"] == "chapter:#{first_id}"))
+    assert item["source_kind"] == "accepted_prose"
+    assert item["literal_match_count"] == 2
+    assert item["literal_matches_truncated"] == false
+    assert item["literal_match_ranges"] |> length() == 2
+    assert item["read_request"]["tool"] == "chapter_read"
+
+    assert Jason.decode!(item["read_request"]["query"]) ==
+             %{"chapter_ref" => "chapter:#{first_id}", "offset" => 0}
+
+    assert {:ok, page} =
+             ExplorationService.run(
+               work_id,
+               item["read_request"]["tool"],
+               item["read_request"]["query"]
+             )
+
+    assert page_body(page) == first
+    assert page.source_hash == item["source_hash"]
+    assert page.prose_total_chars == item["prose_total_chars"]
+
+    assert Enum.all?(item["literal_match_ranges"], fn %{"start" => start, "end" => stop} ->
+             binary_part(page_body(page), start, stop - start) == "灯油"
+           end)
+
+    assert {:ok, miss} = ExplorationService.run(work_id, "prose_search", "找不到")
+    assert miss.coverage.items == []
+    assert miss.coverage.more_chapters == false
+  end
+
+  test "后置命中位于长章第二页，来源入口只供应真实首读，不越过续读门禁" do
+    prefix = String.duplicate("竹", 6_001)
+    ending = "史料：旧账记载某种配方。"
+    body = prefix <> ending
+    {work_id, chapter_id} = seed_work_with_chapter("旧账", body)
+    assert {:ok, search} = ExplorationService.run(work_id, "prose_search", "配方")
+    [hit] = search.coverage.items
+    assert hit.chapter_ref == "chapter:#{chapter_id}"
+    assert hit.literal_match_count == 1
+    assert hd(hit.literal_match_ranges).start > byte_size(String.slice(body, 0, 6_000))
+    assert Jason.decode!(hit.read_request.query)["offset"] == 0
+
+    assert {:ok, page1} = ExplorationService.run(work_id, "chapter_read", hit.read_request.query)
+    assert page_body(page1) == String.slice(body, 0, 6_000)
+    assert page1.source_hash == hit.source_hash
+    assert page1.next_offset == 6_000
+
+    assert {:ok, page2} =
+             ExplorationService.run(
+               work_id,
+               "chapter_read",
+               Jason.encode!(%{
+                 chapter_ref: hit.chapter_ref,
+                 offset: page1.next_offset
+               })
+             )
+
+    assert page_body(page1) <> page_body(page2) == body
+    assert page2.source_hash == hit.source_hash
+    assert page2.next_offset == nil
+  end
+
   test "有界正文搜索/记忆列表当前资格：真实空、未变、新事实和失效版本" do
     work_id = seed_work_with_prose()
 
@@ -1034,16 +1120,15 @@ defmodule NovelApplication.ExplorationServiceTest do
              facts: %{hit_count: length(hit.refs)},
              source_refs: hit.refs,
              versions: hit.versions,
-             coverage: %{
-               kind: "search",
-               work_id: work_id,
-               returned_items: length(hit.refs),
-               exhaustive: false
-             },
+             coverage: hit.coverage,
              omissions: hit.omissions
            }
 
     assert Map.keys(hit.versions) == hit.refs
+    assert hit.coverage.kind == "search"
+    assert hit.coverage.work_id == work_id
+    assert hit.coverage.returned_items == length(hit.refs)
+    assert hit.coverage.exhaustive == false
     assert hit.omissions != []
 
     assert {:ok, chapter} = ExplorationService.run(work_id, "chapter_read", "第01章")

@@ -13,7 +13,7 @@ defmodule NovelPersistence.ProseSearchRepoTest do
       work_id = Ecto.UUID.generate()
       %{chapter: chapter} = seed_chapter(work_id, "第01章：底层灵气账单", @prose_01, 1)
 
-      assert {:ok, [hit]} = ProseSearchRepo.search(work_id, "灵气账单")
+      assert {:ok, %{hits: [hit]}} = ProseSearchRepo.search(work_id, "灵气账单")
       assert hit.chapter_id == chapter.id
       assert hit.chapter_title == "第01章：底层灵气账单"
       assert hit.snippet =~ "「灵气账单」"
@@ -24,7 +24,7 @@ defmodule NovelPersistence.ProseSearchRepoTest do
       seed_chapter(work_id, "第01章", @prose_01, 1)
       seed_chapter(work_id, "第02章", @prose_02, 2)
 
-      assert {:ok, hits} = ProseSearchRepo.search(work_id, "矿区")
+      assert {:ok, %{hits: hits}} = ProseSearchRepo.search(work_id, "矿区")
       assert length(hits) == 2
       assert Enum.all?(hits, &(&1.snippet =~ "矿区"))
     end
@@ -33,8 +33,9 @@ defmodule NovelPersistence.ProseSearchRepoTest do
       work_id = Ecto.UUID.generate()
       seed_chapter(work_id, "第01章", @prose_01, 1)
 
-      assert {:ok, []} = ProseSearchRepo.search(work_id, "剑冢秘藏")
+      assert {:ok, %{hits: []}} = ProseSearchRepo.search(work_id, "剑冢秘藏")
       assert {:error, :empty_query} = ProseSearchRepo.search(work_id, "  ")
+      assert {:error, :invalid_search_limit} = ProseSearchRepo.search(work_id, "资料", limit: 0)
       assert {:error, :invalid_work_id} = ProseSearchRepo.search("not-a-uuid", "灵气账单")
     end
 
@@ -44,7 +45,76 @@ defmodule NovelPersistence.ProseSearchRepoTest do
       seed_chapter(work_id, "第01章", @prose_01, 1, AdoptionStatus.tentative())
       seed_chapter(other_work, "串线章", @prose_01, 1)
 
-      assert {:ok, []} = ProseSearchRepo.search(work_id, "灵气账单")
+      assert {:ok, %{hits: []}} = ProseSearchRepo.search(work_id, "灵气账单")
+    end
+  end
+
+  describe "搜索导航与结果集合" do
+    test "同章多处命中按阅读 canonical 字节定位，包含后置匹配而不是首片段代替全文" do
+      work_id = Ecto.UUID.generate()
+      first = "竹叶🍃\r\n灯油尚有余量。"
+      last = "灯油配方：两份菜籽油兑一份芝麻油，搅匀后静置。"
+      %{chapter: chapter} = seed_chapter(work_id, "谷中初醒", first, 1)
+
+      scene =
+        %Scene{}
+        |> Scene.changeset(%{work_id: work_id, chapter_id: chapter.id, title: "场2", seq: 2})
+        |> Repo.insert!()
+
+      insert_draft(work_id, scene.id, last, AdoptionStatus.edited_accepted(), 2)
+      body = first <> "\n\n" <> last
+      second = byte_size(first <> "\n\n")
+      first_offset = byte_size("竹叶🍃\r\n")
+
+      assert {:ok, %{hits: [hit], more_chapters: false}} =
+               ProseSearchRepo.search(work_id, "灯油")
+
+      assert hit.chapter_id == chapter.id
+      assert hit.literal_match_count == 2
+      assert hit.prose_total_chars == String.length(body)
+      assert hit.source_hash == :crypto.hash(:sha256, body) |> Base.encode16(case: :lower)
+      assert [early, later] = hit.literal_matches
+      assert early.byte_range == %{start: first_offset, end: first_offset + byte_size("灯油")}
+      assert later.byte_range == %{start: second, end: second + byte_size("灯油")}
+      assert later.preview =~ "两份菜籽油兑一份芝麻油"
+
+      assert [[^body]] =
+               Repo.query!("SELECT content FROM prose_search_index WHERE chapter_id = ?", [
+                 chapter.id
+               ]).rows
+    end
+
+    test "章集合与章内匹配独立受限，不把返回数量伪装成完整结果" do
+      work_id = Ecto.UUID.generate()
+
+      for seq <- 1..3 do
+        seed_chapter(work_id, "章#{seq}", String.duplicate("资料。", 9), seq)
+      end
+
+      assert {:ok, %{hits: hits, more_chapters: true}} =
+               ProseSearchRepo.search(work_id, "资料", limit: 2)
+
+      assert length(hits) == 2
+      assert Enum.all?(hits, &(&1.literal_match_count == 9 and length(&1.literal_matches) == 4))
+
+      assert Enum.all?(hits, fn hit ->
+               Enum.map(hit.literal_matches, & &1.byte_range.start) == [0, 9, 18, 27]
+             end)
+
+      assert {:ok, %{hits: [], more_chapters: false}} =
+               ProseSearchRepo.search(work_id, "未出现")
+    end
+
+    test "索引大小写折叠命中不伪造精确字面坐标" do
+      work_id = Ecto.UUID.generate()
+      seed_chapter(work_id, "字母记录", "abc", 1)
+
+      assert {:ok, %{hits: [hit], more_chapters: false}} =
+               ProseSearchRepo.search(work_id, "ABC")
+
+      assert hit.literal_match_count == 0
+      assert hit.literal_matches == []
+      assert hit.snippet =~ "abc"
     end
   end
 
@@ -53,12 +123,12 @@ defmodule NovelPersistence.ProseSearchRepoTest do
       work_id = Ecto.UUID.generate()
       seed_chapter(work_id, "第01章", @prose_01, 1)
 
-      assert {:ok, [_]} = ProseSearchRepo.search(work_id, "灵气账单")
-      assert {:ok, []} = ProseSearchRepo.search(work_id, "旧巷尽头")
+      assert {:ok, %{hits: [_]}} = ProseSearchRepo.search(work_id, "灵气账单")
+      assert {:ok, %{hits: []}} = ProseSearchRepo.search(work_id, "旧巷尽头")
 
       seed_chapter(work_id, "第02章", @prose_02, 2)
 
-      assert {:ok, [hit]} = ProseSearchRepo.search(work_id, "废弃的出气口")
+      assert {:ok, %{hits: [hit]}} = ProseSearchRepo.search(work_id, "废弃的出气口")
       assert hit.chapter_title == "第02章"
     end
 
@@ -67,9 +137,9 @@ defmodule NovelPersistence.ProseSearchRepoTest do
       %{chapter: chapter, draft: draft, scene: scene} = seed_chapter(work_id, "旧章名", @prose_01, 1)
       seed_chapter(work_id, "第二章", @prose_02, 2)
 
-      assert {:ok, [old]} = ProseSearchRepo.search(work_id, "灵气账单")
+      assert {:ok, %{hits: [old]}} = ProseSearchRepo.search(work_id, "灵气账单")
       assert old.chapter_title == "旧章名"
-      assert {:ok, [^old]} = ProseSearchRepo.search(work_id, "灵气账单", qualification: true)
+      assert {:ok, %{hits: [^old]}} = ProseSearchRepo.search(work_id, "灵气账单", qualification: true)
 
       watermark = fn ->
         Repo.query!(
@@ -92,10 +162,12 @@ defmodule NovelPersistence.ProseSearchRepoTest do
                  chapter.id
                ]).rows
 
-      assert {:ok, [renamed]} = ProseSearchRepo.search(work_id, "灵气账单")
+      assert {:ok, %{hits: [renamed]}} = ProseSearchRepo.search(work_id, "灵气账单")
       assert renamed.chapter_title == "新章名"
       refute renamed.version == old.version
-      assert {:ok, [^renamed]} = ProseSearchRepo.search(work_id, "灵气账单", qualification: true)
+
+      assert {:ok, %{hits: [^renamed]}} =
+               ProseSearchRepo.search(work_id, "灵气账单", qualification: true)
 
       current = insert_draft(work_id, scene.id, @prose_01, AdoptionStatus.accepted(), 2)
       assert current.revision > draft.revision
@@ -103,7 +175,7 @@ defmodule NovelPersistence.ProseSearchRepoTest do
       assert {:error, :stale_search_index} =
                ProseSearchRepo.search(work_id, "灵气账单", qualification: true)
 
-      assert {:ok, [versioned]} = ProseSearchRepo.search(work_id, "灵气账单")
+      assert {:ok, %{hits: [versioned]}} = ProseSearchRepo.search(work_id, "灵气账单")
       assert versioned.snippet == renamed.snippet
       refute versioned.version == renamed.version
 
@@ -122,8 +194,8 @@ defmodule NovelPersistence.ProseSearchRepoTest do
                ProseSearchRepo.search(work_id, "灵气账单", qualification: true)
 
       assert watermark.() == original
-      assert {:ok, []} = ProseSearchRepo.search(work_id, "灵气账单")
-      assert {:ok, [fresh]} = ProseSearchRepo.search(work_id, "通行证")
+      assert {:ok, %{hits: []}} = ProseSearchRepo.search(work_id, "灵气账单")
+      assert {:ok, %{hits: [fresh]}} = ProseSearchRepo.search(work_id, "通行证")
       assert fresh.chapter_id == chapter.id
     end
 
@@ -132,8 +204,8 @@ defmodule NovelPersistence.ProseSearchRepoTest do
       %{scene: scene} = seed_chapter(work_id, "第01章", @prose_01, 1)
       insert_draft(work_id, scene.id, "重写后的正文：他把账单折成了纸船。", AdoptionStatus.accepted(), 2)
 
-      assert {:ok, []} = ProseSearchRepo.search(work_id, "灵气账单")
-      assert {:ok, [hit]} = ProseSearchRepo.search(work_id, "折成了纸船")
+      assert {:ok, %{hits: []}} = ProseSearchRepo.search(work_id, "灵气账单")
+      assert {:ok, %{hits: [hit]}} = ProseSearchRepo.search(work_id, "折成了纸船")
       assert hit.snippet =~ "纸船"
     end
   end
