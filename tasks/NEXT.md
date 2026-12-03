@@ -6,7 +6,7 @@
 
 | 任务 | 说明 | 状态来源 |
 |---|---|---|
-| B87 | **R08 doing / NOT PASS（正式 9/12）**。主 Agent 已接管创作与计划，旧专属 Flow 和机械语义游标已退役。当前核对预算选步和在途目标调整的最终桌面证据，见 [D4-3c / D4-4c](slices/B87-model-interaction-request-projection/R08.md#d4-3c--d4-4c-主-agent-执行完整计划预算选步与在途调整2026-12-03)。随后回收 U3-B/C 的审读修订输入、下一卷授权与持久选择，U3/U4 后进入 R18/R19。 | [B87](slices/B87-model-interaction-request-projection.md) |
+| B87 | **R08 doing / NOT PASS（正式 9/12）**。主 Agent 已接管创作与计划，旧专属 Flow 和机械语义游标已退役。计划、预算选步、在途改目标与后台恢复已通过同提交真实桌面验收，见 [D4-3c / D4-4c](slices/B87-model-interaction-request-projection/R08.md#d4-3c--d4-4c-主-agent-执行完整计划预算选步与在途调整2026-12-03)。当前转入 U3-B/C，先处理审读裁决后的修订意图进入输入框，再核下一卷授权与持久选择，U3/U4 后进入 R18/R19。 | [B87](slices/B87-model-interaction-request-projection.md) |
 ## 后续候选
 
 | 任务 | 承接结果 / 依赖 | 状态来源 |
