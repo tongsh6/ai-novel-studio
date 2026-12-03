@@ -154,7 +154,9 @@ defmodule NovelPersistence.ReadingProjectionRepo do
                   %{
                     scene_seq: scene.seq,
                     status: draft.status,
-                    superseded_draft_count: Map.get(history_counts, scene.id, 0)
+                    superseded_draft_count: Map.get(history_counts, scene.id, 0),
+                    revision_kind: "optimistic_lock_token",
+                    author_version_ordinal: nil
                   }
             }
           end)

@@ -387,7 +387,9 @@ defmodule NovelApplication.ExplorationServiceTest do
              "draft:#{first_draft.id}" => %{
                scene_seq: 1,
                status: "ACCEPTED",
-               superseded_draft_count: 0
+               superseded_draft_count: 0,
+               revision_kind: "optimistic_lock_token",
+               author_version_ordinal: nil
              }
            }
 
@@ -408,7 +410,9 @@ defmodule NovelApplication.ExplorationServiceTest do
              "draft:#{second_draft.id}" => %{
                scene_seq: 2,
                status: "ACCEPTED",
-               superseded_draft_count: 0
+               superseded_draft_count: 0,
+               revision_kind: "optimistic_lock_token",
+               author_version_ordinal: nil
              }
            }
 
@@ -455,7 +459,13 @@ defmodule NovelApplication.ExplorationServiceTest do
     assert read.versions == %{draft_ref => current.revision}
 
     assert read.draft_version_facts == %{
-             draft_ref => %{scene_seq: 1, status: "EDITED_ACCEPTED", superseded_draft_count: 1}
+             draft_ref => %{
+               scene_seq: 1,
+               status: "EDITED_ACCEPTED",
+               superseded_draft_count: 1,
+               revision_kind: "optimistic_lock_token",
+               author_version_ordinal: nil
+             }
            }
 
     assert page_body(read) == current.content
@@ -469,7 +479,9 @@ defmodule NovelApplication.ExplorationServiceTest do
              draft_ref => %{
                "scene_seq" => 1,
                "status" => "EDITED_ACCEPTED",
-               "superseded_draft_count" => 1
+               "superseded_draft_count" => 1,
+               "revision_kind" => "optimistic_lock_token",
+               "author_version_ordinal" => nil
              }
            }
 

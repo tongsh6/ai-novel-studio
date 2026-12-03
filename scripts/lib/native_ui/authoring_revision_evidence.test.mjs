@@ -1697,8 +1697,8 @@ function continuationFixture({ revision = true, replyOnly = false } = {}) {
     prose: "张小葵合上札记。\n\n韩岳勋推开窗。",
     versions: { "draft:current-1": 5, "draft:current-2": 2 },
     draft_version_facts: {
-      "draft:current-1": { scene_seq: 1, status: "EDITED_ACCEPTED", superseded_draft_count: 1 },
-      "draft:current-2": { scene_seq: 2, status: "ACCEPTED", superseded_draft_count: 0 },
+      "draft:current-1": { scene_seq: 1, status: "EDITED_ACCEPTED", superseded_draft_count: 1, revision_kind: "optimistic_lock_token", author_version_ordinal: null },
+      "draft:current-2": { scene_seq: 2, status: "ACCEPTED", superseded_draft_count: 0, revision_kind: "optimistic_lock_token", author_version_ordinal: null },
     },
   };
   const hash = text => createHash("sha256").update(text, "utf8").digest("hex");
@@ -1859,6 +1859,8 @@ test("M16 rejects stale versions, unproven review, bad lineage, changed preserve
   const mutations = [
     p => { p.baseline.versions["draft:current-1"] = 4; },
     p => { p.baseline.draft_version_facts["draft:current-1"].status = "ACCEPTED"; },
+    p => { p.baseline.draft_version_facts["draft:current-1"].author_version_ordinal = 5; },
+    p => { delete p.baseline.draft_version_facts["draft:current-1"].revision_kind; },
     p => { p.pending[1].payload.revision_of = "foreign-root"; },
     p => { p.pending[0].payload.items[0].body = "篡改旧稿"; },
     p => { delete p.pending[1].payload.adoption_effect; },

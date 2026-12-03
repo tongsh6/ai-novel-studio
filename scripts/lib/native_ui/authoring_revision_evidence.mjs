@@ -1758,6 +1758,8 @@ export function continuationLineageEvidence(input = {}) {
       !isObject(baseline.versions) || !isObject(baseline.draft_version_facts) ||
       !Object.keys(baseline.versions).length ||
       !sameRefSet(Object.keys(baseline.versions), Object.keys(baseline.draft_version_facts)) ||
+      !Object.values(baseline.draft_version_facts).every(fact => isObject(fact) &&
+        fact.revision_kind === "optimistic_lock_token" && fact.author_version_ordinal === null) ||
       ![pending, turns, records, interactions, events, broadcasts].every(Array.isArray)) return fail("missing_continuation_evidence");
   if (new Set(pending.map(entry => entry.artifact_id)).size !== pending.length ||
       !turns.every(noAutoDecision)) return fail("duplicate_or_auto_adopted_candidate");

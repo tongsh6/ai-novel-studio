@@ -350,8 +350,9 @@ test("M16 proof uses independently verified current draft status and bytes, neve
   const baseline = initial.facts.current_chapter;
   assert.equal(baseline.prose, record.state.fixture.chapters[0].current_texts.join("\n\n"));
   assert.deepEqual(baseline.draft_version_facts["draft:draft-scene-1-1"], {
-    scene_seq: 1, status: "EDITED_ACCEPTED", superseded_draft_count: 1 });
-  assert.equal(record.notes.mechanical_contract, "continuation-lineage-v2");
+    scene_seq: 1, status: "EDITED_ACCEPTED", superseded_draft_count: 1,
+    revision_kind: "optimistic_lock_token", author_version_ordinal: null });
+  assert.equal(record.notes.mechanical_contract, "continuation-lineage-v3");
   const candidate = { artifact_id: "new", artifact_type: "prose_fragment",
     target_chapter_ref: baseline.chapter_ref, adoption_status: "TENTATIVE",
     payload: { adoption_effect: { mode: "append" }, items: [{ body: "续段" }] } };

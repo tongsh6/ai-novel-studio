@@ -101,7 +101,8 @@ defmodule NovelApplication.ExplorationService do
       # 任何编号格式；长章分页，续读用 JSON offset（I-EXPLORE-READ-3）。
       query_help:
         ~s(先经 archive_read 的 chapters 目录发现章节；复制真实标题，或 JSON {"chapter_ref":"<ref>","offset":0}；续读采用 next_offset),
-      description: "读取某一章的设计计划、章摘要与已采纳正文（长章分页，按观察内【续读】继续）"
+      description:
+        "读取某一章的设计计划、章摘要与当前已采纳正文（长章分页，按观察内【续读】继续）。draft_version_facts 给出当前稿的采纳状态；versions 是一致性核验用的乐观锁令牌，并非作者版本序号；author_version_ordinal 为 null 表示没有已记录的作者版本序号，不应把技术修订号或历史稿数换算成第几版。"
     },
     %{
       tool: "archive_read",

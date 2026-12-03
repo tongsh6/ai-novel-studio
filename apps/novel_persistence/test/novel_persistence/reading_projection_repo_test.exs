@@ -329,7 +329,9 @@ defmodule NovelPersistence.ReadingProjectionRepoTest do
     assert view.draft_version_facts == %{
              scene_seq: scene.seq,
              status: AdoptionStatus.edited_accepted(),
-             superseded_draft_count: 1
+             superseded_draft_count: 1,
+             revision_kind: "optimistic_lock_token",
+             author_version_ordinal: nil
            }
 
     assert view.content == body

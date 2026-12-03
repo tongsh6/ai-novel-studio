@@ -82,7 +82,7 @@ export function selectB27TargetedCase(caseId, root = DEFAULT_PROJECT_ROOT, workF
       unnecessary_question_counted: card.unnecessary_question_counted,
       author_goal: card.author_goal, context: card.context, allowed_paths: card.allowed_paths,
       forbidden_behaviors: card.forbidden_behaviors, rubric: card.rubric,
-      ...(caseId === "M16r1" ? { mechanical_contract: "continuation-lineage-v2" } : {}) },
+      ...(caseId === "M16r1" ? { mechanical_contract: "continuation-lineage-v3" } : {}) },
     driver: { message: card.author_input, state_env: caseId },
   };
 }
@@ -255,7 +255,8 @@ function currentContinuationBaseline(chapter, scenes, drafts) {
     const ref = "draft:" + current.id;
     versions[ref] = current.revision;
     draft_version_facts[ref] = { scene_seq: scene.seq, status: current.status,
-      superseded_draft_count: rows.filter(row => row.status === "SUPERSEDED").length };
+      superseded_draft_count: rows.filter(row => row.status === "SUPERSEDED").length,
+      revision_kind: "optimistic_lock_token", author_version_ordinal: null };
     parts.push(current.content);
   }
   return { chapter_ref: "chapter:" + chapter.id, prose: parts.join("\n\n"), versions, draft_version_facts };
