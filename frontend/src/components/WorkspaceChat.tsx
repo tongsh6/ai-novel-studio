@@ -75,6 +75,7 @@ import {
   type CandidateSelectionPayload,
   type SendMessageResult,
   type TaskStateData,
+  type VolumeScope,
 } from "../lib/socket";
 import {
   listWorks,
@@ -2572,7 +2573,7 @@ export function WorkspaceChat() {
 
   function prepareArchiveGoal(
     starter: string,
-    target?: ComposerChapterTarget | ComposerFindingRevision,
+    target?: ComposerChapterTarget | ComposerFindingRevision | VolumeScope,
   ) {
     if (
       !context.workId ||
@@ -2639,6 +2640,7 @@ export function WorkspaceChat() {
         authorStepLimit ? { max_steps: 1 } : null,
         currentChoice?.chapterTarget?.ref,
         currentChoice?.findingRevision?.receiptId,
+        currentChoice?.volumeScope,
       );
       if (authorStepLimit) setAuthorStepLimit(false);
       rememberAgentRunAck(response, text, clientMessageId);
@@ -2652,19 +2654,22 @@ export function WorkspaceChat() {
         return;
       setPendingAgentRunAnchors((prev) => removePendingAgentRunAnchor(prev, clientMessageId));
       const storage = error instanceof MessageDeliveryError && error.kind === "storage";
+      const volumeScopeStale = agentCommandErrorReason(error) === "planning_volume_scope_stale";
       const sourceUnavailable =
         agentCommandErrorReason(error) === "finding_revision_source_unavailable";
       setMessages((prev) => [
         ...prev,
         {
           role: "assistant",
-          text: sourceUnavailable
-            ? WORKBENCH.findingRevisionSourceUnavailable
-            : uncertain
-              ? WORKBENCH.sendUnconfirmed
-              : storage
-                ? WORKBENCH.sendStorageFailure
-                : WORKBENCH.sendFailure,
+          text: volumeScopeStale
+            ? WORKBENCH.nextVolumeScopeStale
+            : sourceUnavailable
+              ? WORKBENCH.findingRevisionSourceUnavailable
+              : uncertain
+                ? WORKBENCH.sendUnconfirmed
+                : storage
+                  ? WORKBENCH.sendStorageFailure
+                  : WORKBENCH.sendFailure,
         },
       ]);
       setLoading(false);
@@ -5930,6 +5935,14 @@ export function WorkspaceChat() {
                       {WORKBENCH.findingRevisionSource(currentChoice.findingRevision.signal)}
                     </span>
                   )}
+                  {currentChoice?.volumeScope && (
+                    <span>
+                      {WORKBENCH.nextVolumeTarget(
+                        currentChoice.volumeScope.next_seq,
+                        currentChoice.volumeScope.next_chapter_seq,
+                      )}
+                    </span>
+                  )}
                   {currentChoice?.chapterTarget && (
                     <span>
                       {WORKBENCH.chapterDraftTarget(
@@ -5945,15 +5958,19 @@ export function WorkspaceChat() {
                       setComposerChoice(
                         currentChoice?.chapterTarget
                           ? { ...currentChoice, chapterTarget: undefined }
-                          : null,
+                          : currentChoice?.volumeScope
+                            ? { ...currentChoice, volumeScope: undefined }
+                            : null,
                       )
                     }
                   >
                     {currentChoice?.chapterTarget
                       ? WORKBENCH.chapterDraftRemoveTarget
-                      : currentChoice?.findingRevision
-                        ? WORKBENCH.removeFindingRevision
-                        : WORKBENCH.newGoalReturnToDefault}
+                      : currentChoice?.volumeScope
+                        ? WORKBENCH.nextVolumeRemoveTarget
+                        : currentChoice?.findingRevision
+                          ? WORKBENCH.removeFindingRevision
+                          : WORKBENCH.newGoalReturnToDefault}
                   </button>
                 </div>
               )}
@@ -6137,6 +6154,9 @@ export function WorkspaceChat() {
               seq: chapter.seq,
             });
           }}
+          onPlanNextVolume={(scope) =>
+            prepareArchiveGoal(WORKBENCH.nextVolumeGoal(scope.next_seq), scope)
+          }
           sessionId={activeSessionId}
           readOnly={isReadOnlySessionView}
           onFindingRevision={(revision) => {

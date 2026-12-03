@@ -317,6 +317,11 @@ export const WORKBENCH = {
     `请根据已采纳章节计划生成${title}：${summary ?? ""}正文草稿，保持为待采纳草稿。`,
   chapterDraftTarget: (seq: number, title: string) => `目标章节：第 ${seq} 章 · ${title}`,
   chapterDraftRemoveTarget: "取消选章，保留文字",
+  nextVolumeGoal: (seq: number) => `请规划下一卷（第${seq}卷）的卷蓝图与该卷开篇章节大纲。`,
+  nextVolumeTarget: (seq: number, chapter: number) =>
+    `目标卷：第 ${seq} 卷 · 从第 ${chapter} 章开始`,
+  nextVolumeRemoveTarget: "取消卷目标，保留文字",
+  nextVolumeScopeStale: "卷章结构已经变化。原话已保留，可取消卷目标或从作品档案重新准备。",
   authorQuestionAbandon: "放弃此问题",
   // 正文流式预览（B71：正文 token 流开放显示；生成中未保存）
   agentRunProseStreamLabel: "正文生成中",
@@ -1320,19 +1325,11 @@ export const STRUCTURE_PANEL = {
     actionFailed: "并入失败，角色状态可能已变化，请刷新后重试",
     noTargets: "没有可并入的其他角色",
   },
-  // B11A CP3（43 §5.0.7 / VS-00J §3.2 形态 A）：开新卷动作入口文案。入口仅在已有已采纳
-  // 卷结构（get_toc.volumes 非空）时渲染；只触发规划、不改事实，规划范围由服务端机械推导。
-  // 失败按服务端 reason 映射为诚实文案，未知 reason 收敛到通用失败（不暴露内部原因码）。
+  // U3-B4（43 §5.0.7）：只准备可编辑的下一卷目标，发送仍由主输入框负责。
   planNextVolume: {
     sectionTitle: "后续卷规划",
     label: "规划下一卷",
-    loadingLabel: "正在规划下一卷…",
-    hint: "按当前卷结构机械推导本轮规划范围（只规划下一卷，不重规划已有卷章）；方向候选进入对话区，采纳前不改动档案。",
-    actionFailed: "规划下一卷失败，请重试。",
-    failureReasons: {
-      no_volume_to_extend: "当前没有可接续的卷结构，先完成卷章规划后再规划下一卷。",
-      invalid_work: "作品状态不可用，无法规划下一卷；请刷新后重试。",
-    } as Record<string, string>,
+    hint: "将下一卷目标准备到输入框，确认发送后才开始规划。采纳前不改动档案。",
   },
 } as const;
 

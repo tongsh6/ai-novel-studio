@@ -740,7 +740,7 @@ function renumberChecks(dir, config, wire, appRecords, production) {
     .flatMap((item) => String(item?.body ?? "").split("\n"))
     .map((line) => line.trim())
     .filter((line) => line.startsWith("卷蓝图："));
-  const t6Next = planNextVolumeTurn(wire);
+  const t6Next = planNextVolumeTurn(wire, dir, "T6");
   const nextPending = t6Next.pending;
   const nextAdoption = nextPending ? adoptionFor(wire, nextPending.artifact_id) : null;
   const blueprintChapters = (facts) => facts.chapters.filter((row) => /卷蓝图|蓝图/u.test(String(row.title ?? "")));
@@ -900,26 +900,43 @@ function latestToc(wire, afterAt) {
   };
 }
 
-function planNextVolumeTurn(wire) {
-  const sends = wire.filter(
-    (record) => record.direction === "sent" && isFrame(record) && record.frame[3] === "plan_next_volume",
-  );
-  if (sends.length === 0) return { turnId: null, pending: null, recorded_reason: "next_volume_button_not_visible" };
-  const send = sends.at(-1);
-  const results = wire.filter(
-    (record) =>
-      record.direction === "received" &&
-      isFrame(record) &&
-      record.at >= send.at &&
-      record.frame[3] === "turn_result" &&
-      record.frame[4]?.tool_result?.tool_name === "plot_outline" &&
-      record.frame[4]?.tool_result?.output?.artifact_type === "outline_draft",
-  );
-  if (results.length === 0) return { turnId: null, pending: null, recorded_reason: "no_next_volume_turn_result" };
-  const result = results.at(-1).frame[4];
+function planNextVolumeTurn(wire, dir, prefix) {
+  const starter = "请规划下一卷（第3卷）的卷蓝图与该卷开篇章节大纲。";
+  const edited = starter + " 请保留前两卷的现有内容。";
+  const messages = sentUserMessages(wire, edited);
+  assert.equal(messages.length, 1, "下一卷必须由作者明确发送一次编辑后的原话");
+  const send = messages[0];
+  const turn = turnFacts(wire, send);
+  assert(turn.ack && turn.ack.frame[0] === send.frame[0] && turn.ack.frame[2] === send.frame[2],
+    "下一卷提交须有同连接、同主题、同回合 ACK");
+  const body = send.frame[4];
+  const range = body.volume_scope;
+  assert(range && range.next_seq === 3 && range.next_chapter_seq === 13 &&
+    range.existing_volume_count === 2 && range.existing_chapter_count === 12 &&
+    range.current_volume_seq === 2 && typeof range.current_volume_title === "string",
+    "实际下一卷范围须匹配前两卷十二章");
+  const priorToc = wire.find((row) => row.direction === "received" && isFrame(row) &&
+    row.at < send.at && row.frame[3] === "phx_reply" && row.frame[4]?.status === "ok" &&
+    row.frame[4]?.response?.work_id === body.work_id &&
+    Object.keys(range).every((key) => row.frame[4]?.response?.next_volume_scope?.[key] === range[key]));
+  assert(priorToc, "发送范围须与真实目录回包一致");
+  const window = read(dir, "b30-native-driver-log.json").captures.find(
+    (row) => row.op === "next_volume_prepared" && row.label === (prefix === "B" ? "B1:next" : "T6:next"));
+  assert(window && window.started_at <= window.at && window.at <= send.at, "缺少独立准备窗口");
+  assert(!wire.some((row) => row.direction === "sent" && row.at >= window.started_at && row.at <= window.at &&
+    isFrame(row) && ["user_message", "plan_next_volume", "agent_command", "author_action"].includes(row.frame[3])),
+    "准备和编辑期间不得发送");
+  assert(axText(dir, `${prefix}-next-protected`).includes("作者尚未发送的其他构思") &&
+    axText(dir, `${prefix}-next-protected`).includes("已保留未发送的内容"), "非空草稿须保留");
+  assert(axText(dir, `${prefix}-next-prepared`).includes(starter) &&
+    axText(dir, `${prefix}-next-prepared`).includes("目标卷：第 3 卷") &&
+    axText(dir, `${prefix}-next-edited`).includes(edited), "准备目标与编辑必须真实可见");
+  assert(!wire.some((row) => row.direction === "sent" && isFrame(row) && row.frame[3] === "plan_next_volume"),
+    "旧直发入口不再出现");
+  assert.equal(turn.result.tool_result?.tool_name, "plot_outline");
   return {
-    turnId: result.turn_id,
-    pending: (result.adoption_state?.pending ?? []).find((entry) => entry.artifact_type === "outline_draft") ?? null,
+    turnId: turn.result.turn_id,
+    pending: pendingOf(turn).find((entry) => entry.artifact_type === "outline_draft") ?? null,
     recorded_reason: null,
   };
 }
@@ -1088,7 +1105,7 @@ function blueprintChecks(dir, config, wire, appRecords, production) {
     .flatMap((item) => String(item?.body ?? "").split("\n"))
     .map((line) => line.trim())
     .filter((line) => line.startsWith("卷蓝图："));
-  const next = planNextVolumeTurn(wire);
+  const next = planNextVolumeTurn(wire, dir, "B");
   const nextAdoption = next.pending ? adoptionFor(wire, next.pending.artifact_id) : null;
   const blueprintChapterRows = (facts) => facts.chapters.filter((row) => /卷蓝图|蓝图/u.test(String(row.title ?? "")));
   const blueprintVolumeCount = (facts) => facts.volumes.filter((row) => row.has_blueprint).length;

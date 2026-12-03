@@ -56,7 +56,7 @@ be found at <https://hexdocs.pm/novel_web>.
 | [workspace_channel_agent_events_test.exs](test/novel_web/channels/workspace_channel_agent_events_test.exs) | 断线重连按 run 补拉作者可见事件 |
 | [workspace_channel_chapter_mission_test.exs](test/novel_web/channels/workspace_channel_chapter_mission_test.exs) | 本章使命确认/改写/作废的 Channel 投影 |
 | [workspace_channel_planning_mission_test.exs](test/novel_web/channels/workspace_channel_planning_mission_test.exs) | 规划使命确认/改写/作废的 Channel 投影 |
-| [workspace_channel_plan_next_volume_test.exs](test/novel_web/channels/workspace_channel_plan_next_volume_test.exs) | 开新卷动作的机械 scope 推导与 AgentRun 提交 |
+| [workspace_channel_plan_next_volume_test.exs](test/novel_web/channels/workspace_channel_plan_next_volume_test.exs) | 下一卷目录范围、普通作者提交、持久原话与范围、重传及错误作用域拒收 |
 | [workspace_channel_steer_binding_test.exs](test/novel_web/channels/workspace_channel_steer_binding_test.exs) | steer 目标版本冲突、域校验与 additive 绑定字段 |
 | [workspace_channel_task_state_test.exs](test/novel_web/channels/workspace_channel_task_state_test.exs) | 会话恢复、导出 task_state、durable 恢复与 assumption 面 |
 | [workspace_channel_work_profile_test.exs](test/novel_web/channels/workspace_channel_work_profile_test.exs) | 作品档案读投影与内部 id 不泄露 |

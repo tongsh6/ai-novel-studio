@@ -471,6 +471,37 @@ describe("作者准备档案新目标（U3-B1）", () => {
     expect(unbound.choice.explicitNewDiscussion).toBe(false);
   });
 
+  it("下一卷范围只绑定空草稿，原作者文字和既有选章保持，切换会话不串台", () => {
+    const range = {
+      next_seq: 3,
+      current_volume_seq: 2,
+      current_volume_title: "第二卷",
+      next_chapter_seq: 13,
+      existing_volume_count: 2,
+      existing_chapter_count: 12,
+    };
+    const prepared = prepareArchiveGoalDraft("", "规划第三卷", scope, null, range);
+    expect(prepared.choice.volumeScope).toEqual(range);
+    expect(prepared.choice.explicitNewDiscussion).toBe(true);
+    const original = prepareArchiveGoalDraft("", "写章", scope, null, chapter);
+    const preserved = prepareArchiveGoalDraft(
+      " 作者原话 ",
+      "规划第三卷",
+      scope,
+      original.choice,
+      range,
+    );
+    expect(preserved.text).toBe(" 作者原话 ");
+    expect(preserved.choice.chapterTarget).toEqual(chapter);
+    expect(preserved.choice.volumeScope).toBeUndefined();
+    const drafts = updateComposerDraft({}, scope, () => prepared);
+    expect(composerDraftForScope(drafts, { ...scope, sessionId: "other" })).toEqual({
+      text: "",
+      choice: null,
+    });
+    expect(composerDraftForScope(drafts, scope)).toEqual(prepared);
+  });
+
   it("未发送的文字和选章身份同一作用域保留；切换后不继承，也不丢原稿", () => {
     const prepared = prepareArchiveGoalDraft("", "第一行\n第二行", scope, null, chapter);
     const other = { ...scope, sessionId: "session-2" };

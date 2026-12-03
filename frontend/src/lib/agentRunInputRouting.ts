@@ -1,4 +1,4 @@
-import type { AgentRunStateData } from "./socket";
+import type { AgentRunStateData, VolumeScope } from "./socket";
 import { agentRunRuntimeAuthority } from "./agentRunStateWire.ts";
 
 const TERMINAL_AGENT_RUN_STATUSES = new Set(["completed", "cancelled", "failed"]);
@@ -367,6 +367,7 @@ export interface ComposerChoice {
   preservedDraft: false | "archive" | "revision";
   chapterTarget?: ComposerChapterTarget;
   findingRevision?: ComposerFindingRevision;
+  volumeScope?: VolumeScope;
 }
 
 export interface ComposerDraft {
@@ -423,7 +424,7 @@ export function prepareArchiveGoalDraft(
   starter: string,
   scope: { workId: string; sessionId: string },
   choice: ComposerChoice | null,
-  target?: ComposerChapterTarget | ComposerFindingRevision,
+  target?: ComposerChapterTarget | ComposerFindingRevision | VolumeScope,
 ): { text: string; choice: ComposerChoice } {
   const current = currentComposerChoice(choice, scope);
   if (text.length > 0) {
@@ -444,7 +445,11 @@ export function prepareArchiveGoalDraft(
       explicitNewDiscussion: true,
       preservedDraft: false,
       ...(target &&
-        ("receiptId" in target ? { findingRevision: target } : { chapterTarget: target })),
+        ("receiptId" in target
+          ? { findingRevision: target }
+          : "next_seq" in target
+            ? { volumeScope: target }
+            : { chapterTarget: target })),
     },
   };
 }

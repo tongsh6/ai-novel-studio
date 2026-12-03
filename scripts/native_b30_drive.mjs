@@ -16,6 +16,8 @@ import {
   clickAt,
   dump,
   focused,
+  focus,
+  scrollToPath,
   pressKey,
   setValue,
   readJson,
@@ -531,11 +533,13 @@ async function fillComposer(text, label) {
   if (!composer) throw new Error("composer_not_found");
   const originalClipboard = readClipboard();
   const focusComposer = async () => {
-    if (Array.isArray(composer.frame)) {
-      clickAt(APP, composer.frame[0] + composer.frame[2] / 2, composer.frame[1] + composer.frame[3] / 2);
-    } else {
-      safeClick(composer, `${label}:composer`);
-    }
+    const current = findComposer(dumpNodes());
+    if (!current) throw new Error("composer_not_found");
+    scrollToPath(APP, current.path);
+    await sleep(250);
+    const visible = findComposer(dumpNodes());
+    if (!visible) throw new Error("composer_not_found_after_scroll");
+    focus(visible, APP);
     await sleep(250);
   };
   const clearComposer = async () => {
@@ -559,13 +563,13 @@ async function fillComposer(text, label) {
   try {
     await focusComposer();
     await clearComposer();
-    typeText(APP, text);
+    if (text.length) typeText(APP, text);
     await sleep(450);
     let verifiedBy = await readBack();
     if (!verifiedBy) {
       await focusComposer();
       await clearComposer();
-      typeText(APP, text);
+      if (text.length) typeText(APP, text);
       await sleep(450);
       verifiedBy = await readBack();
     }
@@ -816,44 +820,43 @@ async function clickPlanVolumes(label) {
 
 async function clickPlanNextVolume(label) {
   const startedAt = nowIso();
-  await runStep("input", `plan_next_click:${label}`, async () => {
-    const nodes = dumpNodes();
-    const button = nodes.find((node) => node.role === "AXButton" && node.title === "规划下一卷");
-    if (!button) throw new Error("plan_next_volume_button_not_found");
-    const predicate = (wire) =>
-      wire.find(
-        (entry) =>
-          entry.direction === "sent" &&
-          frameOf(entry) &&
-          entry.at >= startedAt &&
-          entry.frame[3] === "plan_next_volume",
-      ) ?? null;
-    safeClick(button, `${label}:plan-next-volume`);
-    let sent = await tryPollWire(predicate, 12_000);
-    if (!sent) {
-      const retryNodes = dumpNodes();
-      const retryButton = retryNodes.find((node) => node.role === "AXButton" && node.title === "规划下一卷");
-      if (retryButton) safeClick(retryButton, `${label}:plan-next-volume-retry`);
-      sent = await pollWire(predicate, 12_000, `${label}:plan_next_sent`);
-    }
-    return sent;
-  });
-  return runStep("turn", `turn:${label}`, () =>
-    pollWire(
-      (wire) =>
-        wire.find(
-          (entry) =>
-            entry.direction === "received" &&
-            frameOf(entry) &&
-            entry.at >= startedAt &&
-            entry.frame[3] === "turn_result" &&
-            entry.frame[4]?.tool_result?.tool_name === "plot_outline" &&
-            entry.frame[4]?.tool_result?.output?.artifact_type === "outline_draft",
-        ) ?? null,
-      T.turn,
-      `${label}:turn_result`,
-    ),
+  const prefix = label.startsWith("B1") ? "B" : "T6";
+  const starter = "请规划下一卷（第3卷）的卷蓝图与该卷开篇章节大纲。";
+  const edited = starter + " 请保留前两卷的现有内容。";
+  const original = "作者尚未发送的其他构思";
+  const noSubmit = () => !transport().some((row) =>
+    row.direction === "sent" && row.at >= startedAt &&
+    ["user_message", "plan_next_volume", "agent_command", "author_action"].includes(frameOf(row)?.[3]),
   );
+  const selectNext = () => {
+    const button = dumpNodes().find((node) => node.role === "AXButton" && node.title === "规划下一卷");
+    if (!button) throw new Error("next_volume_button_not_found");
+    safeClick(button, `${label}:prepare-next-volume`);
+  };
+  await closeArchive(`${label}:protect-draft`);
+  await runStep("input", `plan_next_original:${label}`, () => fillComposer(original, `${label}:original`));
+  await openArchiveTab("大纲与结构", /规划下一卷/u, `${label}:protect-draft`);
+  await runStep("input", `plan_next_protect:${label}`, async () => {
+    selectNext();
+    await pollAx((text, nodes) => findComposer(nodes)?.value === original &&
+      text.includes("已保留未发送的内容"), 12_000, `${label}:protected_draft`);
+    assert(noSubmit(), "next-volume preparation must not submit an existing draft");
+    await capture(`${prefix}-next-protected`);
+    await fillComposer("", `${label}:clear-original`);
+  });
+  await openArchiveTab("大纲与结构", /规划下一卷/u, `${label}:new-draft`);
+  await runStep("input", `plan_next_prepare:${label}`, async () => {
+    selectNext();
+    await pollAx((text, nodes) => findComposer(nodes)?.value === starter &&
+      text.includes("目标卷：第 3 卷") && text.includes("第 13 章"), 12_000, `${label}:bound_draft`);
+    await capture(`${prefix}-next-prepared`);
+    await fillComposer(edited, `${label}:edit-draft`);
+    assert.equal(composerDomValue(), edited, "edited author input must remain exact");
+    await capture(`${prefix}-next-edited`);
+    assert(noSubmit(), "preparing or editing the next volume must not invoke a run");
+    log.push({ op: "next_volume_prepared", label, started_at: startedAt, at: nowIso() });
+  });
+  return sendAuthorInput(edited, label, true);
 }
 
 // ── 场景 1：T1–T6 + T8 ──────────────────────────────────────────────────────
@@ -981,24 +984,10 @@ async function runRenumberScenario() {
   await closeArchive("T6:after-plan");
   await openArchiveTab("大纲与结构", /规划下一卷/u, "T6:next-button");
   await capture("T6-next-volume-button");
-  await clickPlanNextVolume("T6:next");
+  const t6Next = await clickPlanNextVolume("T6:next");
   await waitCandidateVisible({ textPattern: /大纲/u, label: "T6:next", buttonLabel: "保存到大纲" });
   await capture("T6-next-candidate");
-  const nextPending = await runStep("maintenance", "T6:next_pending", () => {
-    const wire = transport();
-    const results = wire.filter(
-      (entry) =>
-        entry.direction === "received" &&
-        Array.isArray(entry.frame) &&
-        entry.frame[3] === "turn_result" &&
-        entry.frame[4]?.tool_result?.tool_name === "plot_outline" &&
-        entry.frame[4]?.tool_result?.output?.artifact_type === "outline_draft",
-    );
-    const result = results.at(-1)?.frame?.[4];
-    const pending = (result?.adoption_state?.pending ?? []).find((entry) => entry.artifact_type === "outline_draft");
-    if (!pending) throw new Error("next_volume_candidate_missing");
-    return pending;
-  });
+  const nextPending = requirePending(t6Next.turnResult, "outline_draft", "T6:next");
   await adoptCandidate(nextPending.artifact_id, "保存到大纲", "T6:next");
   evidence("capture", "t6-after-next");
   await capture("T6-after-next");
@@ -1034,24 +1023,10 @@ async function runBlueprintScenario() {
   await closeArchive("B1:after-plan");
   await openArchiveTab("大纲与结构", /规划下一卷/u, "B1:next-button");
   await capture("B-next-volume-button");
-  await clickPlanNextVolume("B1:next");
+  const next = await clickPlanNextVolume("B1:next");
   await waitCandidateVisible({ textPattern: /大纲/u, label: "B1:next", buttonLabel: "保存到大纲" });
   await capture("B-next-candidate");
-  const nextPending = await runStep("maintenance", "B1:next_pending", () => {
-    const wire = transport();
-    const results = wire.filter(
-      (entry) =>
-        entry.direction === "received" &&
-        Array.isArray(entry.frame) &&
-        entry.frame[3] === "turn_result" &&
-        entry.frame[4]?.tool_result?.tool_name === "plot_outline" &&
-        entry.frame[4]?.tool_result?.output?.artifact_type === "outline_draft",
-    );
-    const result = results.at(-1)?.frame?.[4];
-    const pending = (result?.adoption_state?.pending ?? []).find((entry) => entry.artifact_type === "outline_draft");
-    if (!pending) throw new Error("next_volume_candidate_missing");
-    return pending;
-  });
+  const nextPending = requirePending(next.turnResult, "outline_draft", "B1:next");
   evidence("capture", "b-next-pending");
   await adoptCandidate(nextPending.artifact_id, "保存到大纲", "B1:next");
   evidence("capture", "b-after-next");

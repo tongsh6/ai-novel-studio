@@ -132,6 +132,7 @@ function renderPanel(
         onArtifactAction: () => undefined,
         onPrepareGoal: () => undefined,
         onDraftChapter: () => undefined,
+        onPlanNextVolume: () => undefined,
         onFindingRevision: () => undefined,
       }),
     ),

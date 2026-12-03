@@ -1,10 +1,6 @@
 defmodule NovelWeb.WorkspaceChannelPlanNextVolumeTest do
   @moduledoc """
-  B11A CP3（VS-00J §3.2 形态 A / ADR-0028）：开新卷动作的真 Channel 入口。
-
-  作者在工作台触发「规划下一卷」→ 服务端机械读 TOC 推导 volume_scope（不让模型/前端猜）
-  → 复用既有 user_message AgentRun 提交路径 → reply 带 turn_id + volume_scope；
-  无卷/未知作品给出明确 reason。只走真实产品链路，不新增 artifact/卡型/写路径。
+  U3-B4：下一卷范围随 TOC 只读提供；作者原话与范围通过普通 user_message 提交。
   """
   use NovelPersistence.DataCase, async: false
 
@@ -20,44 +16,77 @@ defmodule NovelWeb.WorkspaceChannelPlanNextVolumeTest do
   @run_stopped_events ["run_completed", "awaiting_author", "run_failed", "run_cancelled"]
   @agent_run_timeout 45_000
 
-  test "已有两卷 → 机械推导下一卷 scope，reply 带 turn_id + volume_scope，并起 AgentRun" do
-    {work_id, socket} = join_work_with_volumes()
+  setup do
+    previous = Application.get_env(:novel_web, :persistence, [])
 
-    ref = push(socket, "plan_next_volume", %{"work_id" => work_id})
+    Application.put_env(
+      :novel_web,
+      :persistence,
+      Keyword.put(previous, :inject_real_persistence, true)
+    )
+
+    on_exit(fn -> Application.put_env(:novel_web, :persistence, previous) end)
+    :ok
+  end
+
+  @scope %{
+    next_seq: 3,
+    current_volume_seq: 2,
+    current_volume_title: "第二卷·裂变",
+    next_chapter_seq: 5,
+    existing_volume_count: 2,
+    existing_chapter_count: 4
+  }
+
+  test "目录只提供范围，作者发送原话与范围才启动主 Agent；重传不可改变授权" do
+    {work_id, session_id, socket} = join_work_with_volumes()
+    ref = push(socket, "get_toc", %{"work_id" => work_id})
+    assert_reply(ref, :ok, %{work_id: ^work_id, next_volume_scope: @scope})
+    refute_push("agent_run_state", _, 50)
+    assert [] == NovelPersistence.MemoryLog.transcript(session_id)
+
+    text = "  请规划第三卷，保留悬念。\n不要重写前两卷。  "
+
+    submission = %{
+      "work_id" => work_id,
+      "session_id" => session_id,
+      "turn_id" => "author-volume-target",
+      "text" => text,
+      "volume_scope" => Jason.decode!(Jason.encode!(@scope))
+    }
+
+    ref = push(socket, "user_message", submission)
+    assert_reply(ref, :ok, %{turn_id: "author-volume-target", run_id: run_id}, @agent_run_timeout)
+    NovelApplication.TestAgentRunCleanup.register_run(run_id)
+    assert_push("agent_event", %{run_id: ^run_id, event_type: "run_started"}, @agent_run_timeout)
+
+    assert %{content: content} =
+             Enum.find(NovelPersistence.MemoryLog.transcript(session_id), &(&1.role == "user"))
+
+    assert content["text"] == text
+    assert content["volume_scope"] == submission["volume_scope"]
+
+    ref = push(socket, "user_message", submission)
 
     assert_reply(
       ref,
       :ok,
-      %{
-        turn_id: turn_id,
-        volume_scope: %{
-          next_seq: 3,
-          current_volume_seq: 2,
-          current_volume_title: "第二卷·裂变",
-          next_chapter_seq: 5,
-          existing_volume_count: 2,
-          existing_chapter_count: 4
-        },
-        run_id: run_id
-      },
+      %{run_id: ^run_id, turn_id: "author-volume-target"},
       @agent_run_timeout
     )
 
-    assert is_binary(turn_id)
-    assert is_binary(run_id)
-    NovelApplication.TestAgentRunCleanup.register_run(run_id)
-
-    # reply 后 AgentRun 已经在既有提交路径上跑起来（run_started 是既有事件流的证明）。
-    assert_push(
-      "agent_event",
-      %{run_id: ^run_id, event_type: "run_started"},
-      @agent_run_timeout
-    )
+    for changed <- [
+          Map.delete(submission, "volume_scope"),
+          put_in(submission["volume_scope"]["next_seq"], 4)
+        ] do
+      ref = push(socket, "user_message", changed)
+      assert_reply(ref, :error, %{reason: "input_identity_conflict"})
+    end
 
     await_run_stopped(run_id, System.monotonic_time(:millisecond) + @agent_run_timeout)
   end
 
-  test "作品无任何已采纳卷 → 明确 :no_volume_to_extend，不起 run" do
+  test "无已采纳卷时目录没有下一卷范围，伪造范围拒收且不启动 run" do
     {:ok, work} = WorkService.create(%{title: "尚无卷的作品"})
     {:ok, %{active_session: %{id: session_id}}} = WorkSessionService.resume(work.id)
 
@@ -70,56 +99,54 @@ defmodule NovelWeb.WorkspaceChannelPlanNextVolumeTest do
       })
 
     NovelApplication.TestAgentRunCleanup.register_task_caller(socket.channel_pid)
-    ref = push(socket, "plan_next_volume", %{"work_id" => work.id})
+    ref = push(socket, "get_toc", %{"work_id" => work.id})
+    assert_reply(ref, :ok, %{next_volume_scope: nil})
 
-    assert_reply(ref, :error, %{reason: "no_volume_to_extend"})
+    ref =
+      push(socket, "user_message", %{
+        "work_id" => work.id,
+        "session_id" => session_id,
+        "text" => "规划下一卷",
+        "volume_scope" => @scope
+      })
+
+    assert_reply(ref, :error, %{reason: "planning_volume_scope_stale"})
     refute_push("agent_run_state", _, 50)
+    assert [] == NovelPersistence.MemoryLog.transcript(session_id)
   end
 
-  test "未知作品 / 非法 work_id → 明确 :invalid_work" do
-    {:ok, _, socket} =
-      UserSocket
-      |> socket("user_id", %{})
-      |> subscribe_and_join(WorkspaceChannel, "workspace:lobby")
-
-    NovelApplication.TestAgentRunCleanup.register_task_caller(socket.channel_pid)
-
-    for work_id <- [Ecto.UUID.generate(), "lobby", "", nil] do
-      ref = push(socket, "plan_next_volume", %{"work_id" => work_id})
-      assert_reply(ref, :error, %{reason: "invalid_work"})
-    end
-
-    refute_push("agent_run_state", _, 50)
-  end
-
-  test "下一卷动作不能引用当前会话以外的作品或会话" do
-    {work_id, socket} = join_work_with_volumes()
+  test "范围过期、错误作品/会话和无真实作品的提交不得授权" do
+    {work_id, session_id, socket} = join_work_with_volumes()
     {:ok, foreign} = WorkService.create(%{title: "另一作品"})
     {:ok, %{active_session: %{id: foreign_session}}} = WorkSessionService.resume(foreign.id)
-    volume = insert_volume(foreign.id, "另一作品首卷", 1)
-    insert_chapter(foreign.id, volume.id, "另一作品首章", 1)
 
-    for payload <- [
-          %{"work_id" => foreign.id},
-          %{"work_id" => work_id, "session_id" => foreign_session}
+    base = %{
+      "work_id" => work_id,
+      "session_id" => session_id,
+      "text" => "规划下一卷",
+      "volume_scope" => @scope
+    }
+
+    for wrong <- [
+          Map.put(base, "work_id", foreign.id),
+          Map.put(base, "session_id", foreign_session)
         ] do
-      ref = push(socket, "plan_next_volume", payload)
+      ref = push(socket, "user_message", wrong)
       assert_reply(ref, :error, %{reason: "message_scope_mismatch"})
     end
 
+    ref = push(socket, "user_message", put_in(base["volume_scope"][:next_chapter_seq], 6))
+    assert_reply(ref, :error, %{reason: "planning_volume_scope_stale"})
     refute_push("agent_run_state", _, 50)
-  end
+    assert [] == NovelPersistence.MemoryLog.transcript(session_id)
 
-  test "payload 非 map → invalid_payload（不崩）" do
-    {:ok, _, socket} =
+    {:ok, _, lobby} =
       UserSocket
       |> socket("user_id", %{})
       |> subscribe_and_join(WorkspaceChannel, "workspace:lobby")
 
-    NovelApplication.TestAgentRunCleanup.register_task_caller(socket.channel_pid)
-
-    ref = push(socket, "plan_next_volume", ["bad"])
-    assert_reply(ref, :error, %{reason: "invalid_payload"})
+    ref = push(lobby, "user_message", %{"text" => "规划下一卷", "volume_scope" => @scope})
+    assert_reply(ref, :error, %{reason: "message_scope_mismatch"})
   end
 
   defp join_work_with_volumes do
@@ -143,7 +170,7 @@ defmodule NovelWeb.WorkspaceChannelPlanNextVolumeTest do
       })
 
     NovelApplication.TestAgentRunCleanup.register_task_caller(socket.channel_pid)
-    {work.id, socket}
+    {work.id, session_id, socket}
   end
 
   defp insert_volume(work_id, title, seq) do

@@ -29,7 +29,7 @@ React Query 负责服务端状态；Zustand 管 UI state；Socket 单 Channel（
 
 ### 1.2 WorkspaceChannel 真实消息（`apps/novel_web/lib/novel_web/channels/workspace_channel.ex`）
 
-- **前端 → 后端**（frontend push）：`user_message`、`author_action`、`agent_command`、`agent_events_since`、`plan_next_volume`、`export_work`、`get_toc`、`get_work_profile`、`get_chapter_content`、`get_characters`、`get_assumptions`、`get_foreshadowing`、`get_rules`、`get_ledger_threads`、`get_review_report`、`get_writing_coordinate`、`get_work_stats`、`ping`。
+- **前端 → 后端**（frontend push）：`user_message`、`author_action`、`agent_command`、`agent_events_since`、`export_work`、`get_toc`、`get_work_profile`、`get_chapter_content`、`get_characters`、`get_assumptions`、`get_foreshadowing`、`get_rules`、`get_ledger_threads`、`get_review_report`、`get_writing_coordinate`、`get_work_stats`、`ping`。
 - **后端 → 前端**（broadcast/push）：`agent_event`、`agent_run_state`、`turn_result`、`action_result`、`task_state`。
 - ~~无前端消费者的旧 handler：`adopt`、`discard`、`modify_draft`~~ → **已于 2026-11-08 退役**（通道只保留 `author_action`；见 §5 P1-C）。
 

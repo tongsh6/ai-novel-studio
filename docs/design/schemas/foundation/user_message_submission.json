@@ -49,6 +49,20 @@
       "format": "uuid",
       "description": "作者发送时在输入框保留的审读裁决回执。"
     },
+    "volume_scope": {
+      "description": "作者发送时绑定当前目录中的下一卷范围；服务端按作品及当前目录核验。",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["next_seq", "current_volume_seq", "current_volume_title", "next_chapter_seq", "existing_volume_count", "existing_chapter_count"],
+      "properties": {
+        "next_seq": {"type": "integer", "minimum": 1},
+        "current_volume_seq": {"type": "integer", "minimum": 1},
+        "current_volume_title": {"type": "string", "minLength": 1},
+        "next_chapter_seq": {"type": "integer", "minimum": 1},
+        "existing_volume_count": {"type": "integer", "minimum": 0},
+        "existing_chapter_count": {"type": "integer", "minimum": 0}
+      }
+    },
     "candidate_selection": {
       "type": "object",
       "additionalProperties": false,

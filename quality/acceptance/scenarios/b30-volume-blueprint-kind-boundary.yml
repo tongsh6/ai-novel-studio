@@ -26,13 +26,13 @@ setup:
     「规划下一卷」；work C 为 harness：直接持久层 outline 采纳章块标题含「卷蓝图」，
     期望 `{:error, :type_mismatch}` 且零章/零卷。
   trial_matrix:
-    - B1 真实页面：规划卷章结构（准备草稿）→ 作者发送 → 保存到大纲（12 章 + 2 条卷蓝图行）；关闭/重开档案 → 规划下一卷 → 保存到大纲（3 章 + 1 条卷蓝图）；每步 DB 断言 blueprint 只在 volumes、Chapter 无蓝图行/不占 seq。
+    - B1 真实页面：规划卷章结构（准备草稿）→ 作者发送 → 保存到大纲（12 章 + 2 条卷蓝图行）；关闭/重开档案 → 规划下一卷（保护原草稿、准备范围、编辑后发送）→ 保存到大纲（3 章 + 1 条卷蓝图）；每步 DB 断言 blueprint 只在 volumes、Chapter 无蓝图行/不占 seq。
     - B2 harness：seed 混排 outline 采纳 → type_mismatch 整体回滚，章/卷行数 0。
 user_flow:
   - open: 真实 Tauri runner 打开 work B（只有全书骨架，无卷/章行）。
   - click: 打开档案 → 大纲与结构 → 规划卷章结构，核对主输入区准备的原文且未自动提交 → 作者点击发送 → 保存到大纲。
   - verify: volumes=2 且 blueprint 存在；chapters=12 全为真实章节标题；无蓝图 Chapter/无蓝图占 seq。
-  - click: 关闭档案 → 重开 → 规划下一卷 → 保存到大纲。
+  - click: 关闭档案 → 重开 → 规划下一卷；已有草稿不覆盖，空输入准备真实卷目标；核无自动提交，编辑并发送后保存到大纲。
   - verify: volumes=3（第三卷 blueprint）；chapters=15；仍无蓝图 Chapter/无蓝图占 seq。
   - read: seed.log 的 harness 结果 type_mismatch 且 DB work C 章/卷行 0。
 evidence:
@@ -51,6 +51,7 @@ assertions:
     - 档案大纲按卷头分组显示章节卡片；卷头后可见只读卷蓝图块；无「卷蓝图」章节卡片。
     - 阅读目录卷头/章节顺序与 volumes/chapters 行一致。
   network:
+    - 下一卷仅通过 user_message 发送真实编辑原文与当前 TOC 范围，准备期间零创作请求，不出现旧直发事件。
     - plot_outline outline_draft turn_result 携带卷蓝图行与逐章所属卷；author_action accept 后 action_result accepted。
   data:
     - volumes.blueprint 非空；chapters 无标题含「卷蓝图/蓝图」的行；蓝图不占 seq。

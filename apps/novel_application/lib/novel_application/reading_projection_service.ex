@@ -295,7 +295,15 @@ defmodule NovelApplication.ReadingProjectionService do
   def toc_for_display(work_id) when is_binary(work_id) do
     data = toc(work_id)
 
-    %{data | volumes: Enum.map(data.volumes, &display_volume/1)}
+    scope =
+      case NovelDomain.VolumeScope.from_toc(data) do
+        {:ok, range} -> range
+        {:error, :no_volume_to_extend} -> nil
+      end
+
+    data
+    |> Map.put(:volumes, Enum.map(data.volumes, &display_volume/1))
+    |> Map.put(:next_volume_scope, scope)
   end
 
   defp display_volume(volume) do

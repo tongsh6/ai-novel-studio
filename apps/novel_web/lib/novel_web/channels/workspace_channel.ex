@@ -239,50 +239,13 @@ defmodule NovelWeb.WorkspaceChannel do
           candidate_selection: Map.get(msg, "candidate_selection"),
           draft_chapter_ref: Map.get(msg, "draft_chapter_ref"),
           finding_receipt_ref: Map.get(msg, "finding_receipt_ref"),
+          volume_scope: Map.get(msg, "volume_scope"),
           author_limits: author_limits
         })
 
       {:error, reason} ->
         {:reply, {:error, %{reason: error_reason(reason)}}, socket}
     end
-  end
-
-  # B11A CP3（VS-00J §3.2 形态 A）：开新卷动作——服务端机械读 TOC 推导 volume_scope，
-  # 复用既有 user_message AgentRun 提交路径（不新增 artifact 类型/卡型/写路径）。
-  # 作者动作只触发「规划下一卷」；采纳仍走既有候选/采纳/物化链路。
-  @impl true
-  def handle_in("plan_next_volume", payload, socket) when is_map(payload) do
-    t0 = System.monotonic_time(:millisecond)
-    requested_work_id = Map.get(payload, "work_id") || socket.assigns[:work_id]
-    turn_id = NovelFoundation.ID.unique("turn")
-
-    LogEmit.emit(:channel, :plan_next_volume, :start, %{work_id: requested_work_id})
-
-    with {:ok, work_id} <- plan_next_volume_work_id(requested_work_id),
-         :ok <-
-           validate_submission_identity(
-             payload,
-             socket.assigns[:work_id],
-             socket.assigns[:session_id],
-             turn_id
-           ),
-         {:ok, scope} <- plan_next_volume_scope(work_id) do
-      submit_next_volume_plan(socket, work_id, scope, turn_id, t0)
-    else
-      {:error, reason} ->
-        duration = System.monotonic_time(:millisecond) - t0
-
-        LogEmit.emit(:channel, :plan_next_volume, :error, %{
-          duration_ms: duration,
-          reason_code: reason
-        })
-
-        {:reply, {:error, %{reason: error_reason(reason)}}, socket}
-    end
-  end
-
-  def handle_in("plan_next_volume", _payload, socket) do
-    {:reply, {:error, %{reason: "invalid_payload"}}, socket}
   end
 
   @impl true
@@ -2464,84 +2427,6 @@ defmodule NovelWeb.WorkspaceChannel do
     end
   end
 
-  defp submit_next_volume_plan(socket, work_id, scope, turn_id, t0) do
-    ws_id = socket.assigns[:workspace_id] || "lobby"
-    session_id = socket.assigns[:session_id]
-
-    params = %{
-      text: "请规划下一卷（第#{scope.next_seq}卷）的卷蓝图与该卷开篇章节大纲。",
-      ws_id: ws_id,
-      workspace_id: ws_id,
-      work_id: work_id,
-      session_id: session_id,
-      generate_plan: false,
-      generate_micro_plan: false,
-      turn_id: turn_id,
-      candidate_selection: nil,
-      author_limits: nil,
-      volume_scope: scope
-    }
-
-    case route_user_submission(socket, params) do
-      {:reply, {:ok, reply_payload}, socket} ->
-        duration = System.monotonic_time(:millisecond) - t0
-
-        LogEmit.emit(
-          :channel,
-          :plan_next_volume,
-          :done,
-          Map.merge(%{duration_ms: duration}, volume_scope_log_fields(scope))
-        )
-
-        {:reply,
-         {:ok,
-          reply_payload
-          |> Map.put(:volume_scope, scope)
-          |> Map.put_new_lazy(:turn_id, fn -> turn_id end)}, socket}
-
-      {:reply, {:error, %{reason: reason}}, socket} ->
-        duration = System.monotonic_time(:millisecond) - t0
-
-        LogEmit.emit(:channel, :plan_next_volume, :error, %{
-          duration_ms: duration,
-          reason_code: :agent_run_not_allowed
-        })
-
-        {:reply, {:error, %{reason: reason}}, socket}
-    end
-  end
-
-  # work_id 必须指向真实存在的作品（payload 显式优先，其次 socket 当前作品）。
-  defp plan_next_volume_work_id(work_id) when is_binary(work_id) do
-    if valid_uuid?(work_id) do
-      case NovelApplication.WorkService.get(work_id) do
-        %{id: id} -> {:ok, id}
-        _ -> {:error, :invalid_work}
-      end
-    else
-      {:error, :invalid_work}
-    end
-  end
-
-  defp plan_next_volume_work_id(_work_id), do: {:error, :invalid_work}
-
-  defp plan_next_volume_scope(work_id) do
-    work_id
-    |> NovelApplication.ReadingProjectionService.toc()
-    |> NovelDomain.VolumeScope.from_toc()
-  end
-
-  # 只落机械字段，不落 scope 全文（observability 口径同其它 channel 事件）。
-  defp volume_scope_log_fields(scope) do
-    %{
-      next_seq: scope.next_seq,
-      current_volume_seq: scope.current_volume_seq,
-      next_chapter_seq: scope.next_chapter_seq,
-      volume_count: scope.existing_volume_count,
-      chapter_count: scope.existing_chapter_count
-    }
-  end
-
   defp route_user_submission(socket, params) do
     case AgentRunService.received_user_run(params) do
       {:ok, run_id} ->
@@ -2770,6 +2655,9 @@ defmodule NovelWeb.WorkspaceChannel do
       not is_binary(turn_id) or byte_size(turn_id) == 0 or byte_size(turn_id) > 128 ->
         {:error, :invalid_message_identity}
 
+      not valid_volume_scope_identity?(msg, work_id, session_id) ->
+        {:error, :message_scope_mismatch}
+
       Map.get(msg, "work_id") not in [nil, work_id] ->
         {:error, :message_scope_mismatch}
 
@@ -2780,6 +2668,14 @@ defmodule NovelWeb.WorkspaceChannel do
         :ok
     end
   end
+
+  defp valid_volume_scope_identity?(%{"volume_scope" => scope} = msg, work_id, session_id)
+       when not is_nil(scope) do
+    valid_uuid?(work_id) and valid_uuid?(session_id) and
+      msg["work_id"] == work_id and msg["session_id"] == session_id
+  end
+
+  defp valid_volume_scope_identity?(_msg, _work_id, _session_id), do: true
 
   defp validate_candidate_selection(_socket, nil), do: {:ok, nil}
 

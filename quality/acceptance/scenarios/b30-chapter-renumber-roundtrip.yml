@@ -46,7 +46,7 @@ user_flow:
   - send: 再次「把第2卷章节编号理顺，内容不要动。」→ 保存到作品 → 无重复移动（幂等）。
   - refresh: 刷新页面 → 新 seq/正文 hash/章数稳定；无重复采纳入口；档案 TOC 顺序与 seq 一致；阅读按章点选可见对应正文。
   - send: 负例「把章节编号理顺，内容不要动」/「把第九卷章节编号理顺，内容不要动」/「把第2卷第11章和第11章的编号对调」→ 澄清/作者可见拒绝、零写入。
-  - open: 作品 B（骨架）→ 规划卷章结构 → 保存到大纲 → 规划下一卷 → 保存到大纲 → 蓝图只在 volumes.blueprint、无蓝图 Chapter/不占 seq；seed harness type_mismatch 证据。
+  - open: 作品 B（骨架）→ 规划卷章结构 → 保存到大纲 → 规划下一卷（先保护草稿、准备范围、作者编辑发送）→ 保存到大纲 → 蓝图只在 volumes.blueprint、无蓝图 Chapter/不占 seq；seed harness type_mismatch 证据。
 evidence:
   required:
     - screenshot

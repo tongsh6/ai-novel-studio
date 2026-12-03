@@ -211,6 +211,40 @@ describe("sendMessage", () => {
     expect(ch.push).toHaveBeenLastCalledWith("user_message", saved, LLM_TURN_TIMEOUT_MS);
   });
 
+  it("下一卷实际范围随作者编辑原话持久投递，重传不得替换", async () => {
+    const ch = mockChannel();
+    const range = {
+      next_seq: 3,
+      current_volume_seq: 2,
+      current_volume_title: "第二卷",
+      next_chapter_seq: 13,
+      existing_volume_count: 2,
+      existing_chapter_count: 12,
+    };
+    const text = "  我的第三卷构思\n原话保留  ";
+    void sendMessage(
+      ch,
+      text,
+      "work-a",
+      "session-a",
+      null,
+      "volume-msg",
+      null,
+      undefined,
+      undefined,
+      range,
+    );
+    await vi.waitFor(() => expect(ch.push).toHaveBeenCalledTimes(1));
+    const [saved] = await pendingUserMessages("work-a", "session-a");
+    expect(saved).toMatchObject({ text, volume_scope: range });
+    expect(await pendingUserMessages("work-a", "session-b")).toEqual([]);
+    void transmitUserMessage(ch, saved);
+    expect(ch.push).toHaveBeenLastCalledWith("user_message", saved, LLM_TURN_TIMEOUT_MS);
+    await expect(
+      saveUserMessage({ ...saved, volume_scope: { ...range, next_seq: 4 } }),
+    ).rejects.toMatchObject({ kind: "storage" });
+  });
+
   it("候选继续的引用原样保存，刷新/重传复用身份，作者新发送另建身份", async () => {
     const ch = mockChannel();
     const candidate = {
