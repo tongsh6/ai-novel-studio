@@ -142,14 +142,24 @@ defmodule NovelAgent.Provider.StubTest do
   test "复杂判断直接给一个完整计划，作者说明只有 author_reasoning", %{stub: stub} do
     author = "梳理伏笔并重写第01章正文"
 
+    chapter = %{ref: "chapter:one", title: "第01章：开端"}
+
+    read =
+      TestRequestIR.observation("directory", %{
+        status: "ok",
+        source_refs: [chapter.ref],
+        content: %{tool: "archive_read", query: "chapters", facts: %{chapters: [chapter]}}
+      })
+
     prompt =
       TestRequestIR.ir(
         [
-          TestRequestIR.author(author),
-          TestRequestIR.scope(%{
-            goal: %{text: author, version: 1},
-            facts: %{chapters: [%{id: "chapter-one", title: "第01章：开端"}]}
-          })
+          TestRequestIR.author(author, "goal-author"),
+          TestRequestIR.scope(%{goal: %{source_input_ref: "goal-author", version: 1}}),
+          TestRequestIR.assistant("", [
+            TestRequestIR.tool_call("judgment_decision", %{action: "explore"}, "directory")
+          ]),
+          read
         ],
         tools: [
           TestRequestIR.tool("judgment_decision"),
@@ -172,30 +182,34 @@ defmodule NovelAgent.Provider.StubTest do
 
     assert arguments["author_reasoning"] != ""
     assert [read, write] = arguments["plan"]["steps"]
-    assert read["target_tool_ref"] == "context_assemble"
+    assert read["target_tool_ref"] == "archive_read"
+    assert read["exploration_query"] == "chapters"
     assert write["target_tool_ref"] == "prose_writing"
     assert write["authoring_intent"] == "rewrite"
     assert write["target_chapter"] == "第01章：开端"
   end
 
   test "计划修订使用完整计划参数，普通回复使用原生 content", %{stub: stub} do
+    author = "先梳理伏笔并重写第01章正文，修订已有计划。"
+
     revision =
       TestRequestIR.ir(
         [
+          TestRequestIR.author(author, "bound"),
           TestRequestIR.scope(%{
-            goal: %{text: "继续写作"},
-            operation: %{profile_ref: "judgment_plan_v1"}
+            goal: %{source_input_ref: "bound"},
+            operation: %{current_plan: %{plan_version: 1}}
           })
         ],
         tools:
           Enum.map(
-            ~w(agent_plan_revision ask_author report_capability_gap),
+            ~w(judgment_decision agent_plan_revision ask_author report_capability_gap),
             &TestRequestIR.tool/1
           )
       )
 
     assert {:ok, result} = Stub.complete(stub, nil, revision, %InferenceParams{})
-    assert [%{"name" => "agent_plan_revision", "arguments" => arguments}] = result.tool_calls
+    assert [%{name: "agent_plan_revision", arguments: arguments}] = result.tool_calls
     assert result.content == ""
     assert arguments["author_reasoning"] != ""
     assert arguments["plan"]["steps"] != []
@@ -209,29 +223,6 @@ defmodule NovelAgent.Provider.StubTest do
     assert {:ok, result} = Stub.complete(stub, nil, reply, %InferenceParams{})
     assert result.tool_calls == []
     assert result.content != ""
-  end
-
-  for tool <- ["agent_plan_draft", "agent_plan_revision"] do
-    test "#{tool} 按当前单工具进入专业阶段，不被旧判断与续行历史覆盖", %{stub: stub} do
-      tool = unquote(tool)
-
-      scope = %{
-        goal: %{text: "按当前使命生成章节正文", version: 2},
-        operation: %{profile_ref: "judgment_plan_v1"}
-      }
-
-      assert {:ok, result} =
-               Stub.complete(stub, nil, operation_prompt(tool, scope), %InferenceParams{})
-
-      assert [%{"name" => ^tool, "arguments" => arguments}] = result.tool_calls
-      assert result.content == ""
-      assert arguments["author_reasoning"] != ""
-      assert Enum.any?(arguments["plan"]["steps"], &(&1["target_tool_ref"] == "prose_writing"))
-      refute Enum.any?(arguments["plan"]["steps"], &(&1["target_tool_ref"] == "fact_inventory"))
-
-      if tool == "agent_plan_revision",
-        do: assert("agent_plan_revised" in arguments["reason_codes"])
-    end
   end
 
   for tool <- ["chapter_mission", "planning_mission"] do

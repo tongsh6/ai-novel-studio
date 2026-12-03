@@ -189,7 +189,7 @@ defmodule ModelContracts.JudgmentProtocol do
         session_id: "session_protocol_probe",
         parent_turn_ref: source_input_ref,
         origin_frame_ref: "frame-protocol:#{battery_case.id}",
-        profile_ref: "judgment_plan_v1",
+        profile_ref: "judgment_loop_v1",
         goal: %{text: battery_case.text, version: 1},
         authority_scope: %{production_write: false, allowed_tools: capabilities}
       })

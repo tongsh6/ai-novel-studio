@@ -64,20 +64,18 @@ defmodule NovelApplication.R17CurrentRoleRequestTest do
       assert {:ok, ^body} = Projection.project(restored_ir, target)
     end
 
-    continuation_input =
-      Map.merge(input, %{
-        transcript: restored,
-        deviation_summary: "已有正文，尚需核对结尾",
-        observation_block: "本次只继续既有目标"
-      })
-
     continuation =
-      NovelApplication.TestAgenticLoopFixtures.revision_request(
-        Map.put(continuation_input, :revision_reason, "已有正文，尚需核对结尾")
-      )
+      input
+      |> Map.put(:transcript, restored)
+      |> NovelApplication.TestAgenticLoopFixtures.main_plan_input(:revision)
+      |> JudgmentProtocol.request_for_production()
 
-    assert continuation.system.run_role == "agent_plan_revision"
-    assert continuation.system.instructions =~ "agent_plan_revision"
+    assert continuation.system == judgment.system
+
+    assert Enum.any?(
+             RequestIR.Tools.tool_specs(continuation),
+             &(&1.name == "agent_plan_revision")
+           )
 
     refute "continuation_decision" in Enum.map(
              RequestIR.Tools.tool_specs(continuation),
@@ -85,7 +83,7 @@ defmodule NovelApplication.R17CurrentRoleRequestTest do
            )
 
     refute continuation.system.instructions =~ professional_only
-    refute continuation.system.instructions =~ judgment_only
+    assert continuation.system.instructions =~ judgment_only
     refute continuation.system.instructions =~ "不能以 reply / propose_creative_directions"
 
     assert {:ok, continuation_transcript} = AuthoringTranscript.from_request_ir(continuation)

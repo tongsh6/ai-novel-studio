@@ -82,7 +82,7 @@ rows =
         session_id: "session_single_call",
         parent_turn_ref: source_input_ref,
         origin_frame_ref: "frame-single-call:#{id}",
-        profile_ref: "judgment_plan_v1",
+        profile_ref: "judgment_loop_v1",
         goal: %{text: author_text, version: 1},
         authority_scope: %{
           production_write: false,

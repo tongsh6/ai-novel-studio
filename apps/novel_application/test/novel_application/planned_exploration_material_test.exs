@@ -1,22 +1,16 @@
 defmodule NovelApplication.PlannedExplorationMaterialTest do
   use ExUnit.Case, async: true
 
-  alias NovelApplication.AgentRunFlows.AuthoringSession
+  alias NovelApplication.AuthoringCheckpoint
   alias NovelApplication.AuthoringTranscript
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.MessageCoverage
   alias NovelCommon.RequestIR.Operation
   alias NovelCommon.RequestIR.Projection
 
-  test "已闭合计划的真实部分读取进入下一请求，保持应用来源且不追加第二个工具结果" do
+  test "已存计划的应用读取恢复到后续请求，保持应用来源且不追加第二个工具结果" do
     run = run()
-    initial = transcript(run)
-    snapshot = %{run: run, stage_state: %{judgment_transcript: initial}}
-
-    assert {:ok, result} =
-             AuthoringSession.record_exploration_result(read_result(), run, snapshot)
-
-    request = AuthoringSession.request_ir(result)
+    request = restored_read(run, transcript(run), %{plan_call_id: "actual-plan-call"})
     assert :ok = RequestIR.validate(request)
     assert RequestIR.call_ids(request.messages) == ["actual-plan-call"]
 
@@ -63,13 +57,7 @@ defmodule NovelApplication.PlannedExplorationMaterialTest do
   end
 
   test "旧计划读被撤销时累计 Base 登记与历史保留，但不可再作为本轮实际材料" do
-    assert {:ok, result} =
-             AuthoringSession.record_exploration_result(read_result(), run(), %{
-               run: run(),
-               stage_state: %{}
-             })
-
-    request = AuthoringSession.request_ir(result)
+    request = restored_read(run())
     assert [old] = RequestIR.visible_observations(request)
     assert RequestIR.usable_base_refs(request) == ["draft:actual"]
 
@@ -102,47 +90,28 @@ defmodule NovelApplication.PlannedExplorationMaterialTest do
   end
 
   @tag :r05_base_bindings
-  test "真实 failed 读取映射为 unavailable，保留来源记录但不能登记 Base" do
-    assert_unbound_application_read("failed", "本次未能取得正文。", "unavailable")
+  test "已存 unavailable 读取保留来源记录，恢复后不能用作 Base" do
+    assert_unbound_application_read("本次未能取得正文。", "unavailable")
   end
 
   @tag :r05_base_bindings
   test "stale 应用读取不因仍带正文摘要而登记 Base" do
-    assert_unbound_application_read("stale", "材料版本已经失效。", "stale")
+    assert_unbound_application_read("材料版本已经失效。", "stale")
   end
 
   @tag :r05_base_bindings
   test "observed 读取只有关联元数据时不能登记 Base" do
-    assert_unbound_application_read("observed", "", "ok")
+    assert_unbound_application_read("", "ok")
   end
 
   @tag :r05_base_bindings
-  test "真实成功空读取的摘要或零事实计数仍可供应 Base，不提升原覆盖范围" do
+  test "已存成功空读取的摘要或零事实计数仍可供应 Base，不提升原覆盖范围" do
     for {summary, facts} <- [
           {"本次查询没有匹配到正文。", %{}},
           {"", %{returned_items: 0}}
         ] do
-      {:ok, result} = read_result()
-      [observation] = result.observations
-
-      observation = %{
-        observation
-        | summary: summary,
-          structured_payload: %{
-            observation.structured_payload
-            | outcome: "empty_result",
-              facts: facts
-          }
-      }
-
-      assert {:ok, recorded} =
-               AuthoringSession.record_exploration_result(
-                 {:ok, %{result | observations: [observation]}},
-                 run(),
-                 %{run: run(), stage_state: %{}}
-               )
-
-      request = AuthoringSession.request_ir(recorded)
+      read = read_payload("ok", summary, facts)
+      request = restored_read(run(), nil, %{}, read, ["draft:actual"])
       assert :ok = RequestIR.validate_used_refs(request, ["draft:actual"])
       assert RequestIR.usable_base_refs(request) == ["draft:actual"]
       assert [read] = RequestIR.usable_observations(request)
@@ -157,13 +126,7 @@ defmodule NovelApplication.PlannedExplorationMaterialTest do
 
   test "普通Scope的关联引用不生成读叶，固定计划不虚构原生调用" do
     run = run()
-    snapshot = %{run: run, stage_state: %{}}
-
-    assert {:ok, result} =
-             AuthoringSession.record_exploration_result(read_result(), run, snapshot)
-
-    request = AuthoringSession.request_ir(result)
-
+    request = restored_read(run)
     assert :ok = RequestIR.validate(request)
     assert RequestIR.call_ids(request.messages) == []
     [scope] = Enum.filter(request.messages, &(&1.role == "scope_update"))
@@ -183,12 +146,7 @@ defmodule NovelApplication.PlannedExplorationMaterialTest do
 
   test "被合法覆盖的计划读取不因累计Base引用复活，未覆盖材料与作者原文仍可见" do
     old_run = Map.put(run(), :status, "completed")
-    snapshot = %{run: old_run, stage_state: %{judgment_transcript: transcript(old_run)}}
-
-    assert {:ok, result} =
-             AuthoringSession.record_exploration_result(read_result(), old_run, snapshot)
-
-    old_request = AuthoringSession.request_ir(result)
+    old_request = restored_read(old_run, transcript(old_run), %{plan_call_id: "actual-plan-call"})
     # 持久段不保存派生坐标；会话视图按真实已完成状态重新标注。
     old_messages =
       old_request.messages
@@ -295,24 +253,8 @@ defmodule NovelApplication.PlannedExplorationMaterialTest do
     end
   end
 
-  defp assert_unbound_application_read(outcome, summary, status) do
-    {:ok, result} = read_result()
-    [observation] = result.observations
-
-    observation = %{
-      observation
-      | summary: summary,
-        structured_payload: %{observation.structured_payload | outcome: outcome, facts: %{}}
-    }
-
-    assert {:ok, recorded} =
-             AuthoringSession.record_exploration_result(
-               {:ok, %{result | observations: [observation]}},
-               run(),
-               %{run: run(), stage_state: %{}}
-             )
-
-    request = AuthoringSession.request_ir(recorded)
+  defp assert_unbound_application_read(summary, status) do
+    request = restored_read(run(), nil, %{}, read_payload(status, summary, %{}), [])
     assert :ok = RequestIR.validate(request)
     assert [scope] = Enum.filter(request.messages, &(&1.role == "scope_update"))
     assert [read] = RequestIR.visible_observations(request)
@@ -369,31 +311,67 @@ defmodule NovelApplication.PlannedExplorationMaterialTest do
     transcript
   end
 
-  defp read_result do
-    {:ok,
-     %{
-       step: %{step_id: "step:actual-read"},
-       observations: [
-         %{
-           observation_id: "obs_actual_execution",
-           summary: "实际读取的片段 R05READONCE73",
-           structured_payload: %{
-             stage: :exploration_observed,
-             tool: "chapter_read",
-             query: ~s({"chapter_ref":"chapter:actual","offset":0}),
-             outcome: "partial",
-             source_refs: ["draft:actual"],
-             versions: %{"draft:actual" => 3},
-             coverage: %{prose: %{status: "partial", start: 0, end: 6000}},
-             omissions: ["6000 字之后尚未读取"],
-             next_offset: 6000,
-             observation_ref: "observation:actual-page",
-             source_hash: "actual-version-fingerprint",
-             facts: %{}
-           }
-         }
-       ],
-       provider_call_count: 0
-     }}
+  # 只构造已知历史记录的输入，不调用已经退役的计划执行器或推断 plan_call_id。
+  defp restored_read(
+         run,
+         initial \\ nil,
+         binding \\ %{},
+         payload \\ nil,
+         base_refs \\ ["draft:actual"]
+       ) do
+    initial =
+      initial ||
+        AuthoringTranscript.new(run,
+          base_text: RequestIR.application_base_text(),
+          allow_authorless: true,
+          system: RequestIR.system_envelope(run_role: "creation_run", instructions: "依据已供应材料。")
+        )
+
+    operation =
+      Map.merge(
+        %{
+          role: "planned_exploration",
+          plan_ref: "plan:actual",
+          plan_version: 2,
+          step_ref: "step:actual-read",
+          observation_ref: "obs_actual_execution"
+        },
+        binding
+      )
+
+    read = payload || read_payload("partial", "实际读取的片段 R05READONCE73", %{})
+    scope = %{work_id: run.work_id, operation: operation, facts: %{exploration_result: read}}
+
+    stored =
+      AuthoringTranscript.append_scope_update(
+        initial,
+        scope,
+        %{"scope_revision" => 1},
+        read.source_refs,
+        base_refs
+      )
+
+    checkpoint = stored |> AuthoringCheckpoint.checkpoint() |> Jason.encode!() |> Jason.decode!()
+    assert {:ok, restored} = AuthoringCheckpoint.restore_segment(checkpoint)
+    assert {:ok, ir} = AuthoringTranscript.to_request_ir(restored)
+    ir
+  end
+
+  defp read_payload(status, summary, facts) do
+    %{
+      status: status,
+      source_refs: ["draft:actual"],
+      versions: %{"draft:actual" => 3},
+      coverage: %{prose: %{status: "partial", start: 0, end: 6000}},
+      omissions: ["6000 字之后尚未读取"],
+      next_offset: 6000,
+      content: %{
+        summary: summary,
+        tool: "chapter_read",
+        query: ~s({"chapter_ref":"chapter:actual","offset":0}),
+        facts: facts,
+        observation_ref: "observation:obs_actual_execution"
+      }
+    }
   end
 end

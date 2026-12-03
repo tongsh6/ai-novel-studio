@@ -227,7 +227,6 @@ defmodule NovelApplication.AgentRunPersistence do
           "profile_ref" => run.profile_ref,
           "goal_version" => run.goal.version,
           "plan_version" => run.plan_version,
-          "agent_plan_cursor" => AgenticNextStepPlanner.plan_cursor(state.stage_state),
           "current_step_ref" => run.current_step_ref,
           "completed_step_refs" => run.completed_step_refs,
           "pending_artifact_refs" => run.pending_artifact_refs,
@@ -236,6 +235,10 @@ defmodule NovelApplication.AgentRunPersistence do
           "checkpoint_version" => checkpoint_version()
         },
         durable_fact_checkpoint_data(run.authority_scope)
+      )
+      |> maybe_put_fact(
+        "agent_plan_cursor",
+        AgenticNextStepPlanner.checkpoint_cursor(run, state.stage_state)
       )
       |> maybe_put_segment_ref(run, segment)
 

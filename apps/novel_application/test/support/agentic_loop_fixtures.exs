@@ -127,13 +127,15 @@ defmodule NovelApplication.TestAgenticLoopFixtures do
         session_id: "session-judgment-fixture",
         parent_turn_ref: "author-turn",
         origin_frame_ref: "frame-judgment-fixture",
-        profile_ref: "judgment_plan_v1",
+        profile_ref: "judgment_loop_v1",
         goal: %{text: "根据本章实际内容判断", version: 1},
         authority_scope: %{production_write: false, allowed_tools: ["prose_writing"]}
       })
 
+    run = Keyword.get(opts, :plan_run, run)
+
     %{
-      author_text: "根据本章实际内容判断",
+      author_text: run.goal.text,
       scope: %{
         work_id: run.work_id,
         facts: %{
@@ -142,7 +144,7 @@ defmodule NovelApplication.TestAgenticLoopFixtures do
         context: %{},
         coverage: %{}
       },
-      source_input_ref: "author-turn",
+      source_input_ref: run.parent_turn_ref,
       supplied_context_refs: ["work:#{run.work_id}"],
       options: Keyword.put_new(opts, :plan_run, run)
     }
@@ -201,43 +203,50 @@ defmodule NovelApplication.TestAgenticLoopFixtures do
     }
   end
 
-  @doc "Use the actual plan-revision entry in request/response contract tests."
-  def revision_exchange(input, execution) do
+  @doc "为现行主 Agent 准备可起草或可修订计划的测试输入；显式已有计划优先。"
+  def main_plan_input(input, operation) when operation in [:draft, :revision] do
     run = input.options[:plan_run]
-    run = if input[:author_turn], do: Map.put(run, :author_turn, input.author_turn), else: run
 
-    snapshot = %{
-      stage_state: Map.put(input[:stage_state] || %{}, :judgment_transcript, input[:transcript]),
-      observations: input[:observations] || []
-    }
+    run =
+      if operation == :revision and is_nil(run.plan),
+        do: fixture_current_plan(run),
+        else: run
 
-    NovelApplication.AgenticPlanDraftPlanner.revise_plan_with_meta(run, execution, snapshot,
-      author_text: input[:author_text],
-      source_input_ref: input[:source_input_ref],
-      revision_reason: input[:revision_reason] || "核对当前目标未完成义务。",
-      chapter_index_reader: fn _ -> [] end
-    )
+    options =
+      input.options
+      |> Keyword.put(:plan_run, run)
+      |> Keyword.put(:plan_proposal, {run.profile_ref, NovelDomain.AgentRun.allowed_tools(run)})
+
+    %{input | options: options}
   end
 
-  @doc "Capture the physical revision request without admitting a provider call."
-  def revision_request(input) do
-    ref = make_ref()
-    parent = self()
-
-    execution = %NovelAgent.Provider.Execution{
-      result_fn: fn request ->
-        send(parent, {ref, request})
-        {:error, %{type: :provider_execution_not_admitted, reason: :test_capture}}
-      end
+  defp fixture_current_plan(run) do
+    step = %{
+      step_id: "draft",
+      kind: :act,
+      status: :pending,
+      description: "提交正文候选",
+      target_tool_ref: "prose_writing",
+      write_intent: :tentative,
+      authoring_intent: :none
     }
 
-    _result = revision_exchange(input, execution)
+    {:ok, plan} =
+      NovelDomain.AgentPlan.new(%{
+        plan_id: "plan_#{run.run_id}",
+        run_ref: run.run_id,
+        version: 1,
+        goal_version: run.goal.version,
+        steps: [step]
+      })
 
-    receive do
-      {^ref, request} -> request
-    after
-      1000 -> flunk("revision request not constructed")
-    end
+    %{
+      run
+      | plan: plan,
+        plan_ref: plan.plan_id,
+        plan_version: plan.version,
+        budget: %{run.budget | max_replans: max(run.budget.max_replans, 1)}
+    }
   end
 
   # CP4 与会话原文读取共同使用的现役判断回环夹具；不启动服务器/第二执行循环。

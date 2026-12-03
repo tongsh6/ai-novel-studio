@@ -162,7 +162,6 @@ B11 台账、08 §8 序位 6、VS-00G 非目标共同约定：卷级蓝图随"�
 - apps/novel_web/lib/novel_web/channels/workspace_channel.ex
 - apps/novel_web/test/novel_web/channels/workspace_channel_plan_next_volume_test.exs
 - apps/novel_application/lib/novel_application/dialogue_planning_service.ex
-- apps/novel_application/lib/novel_application/agent_run_flows/judgment_plan.ex
 - apps/novel_application/lib/novel_application/agent_run_flows/chapter_mission_step.ex
 - apps/novel_application/test/novel_application/b11a_cp3_volume_scope_test.exs
 - frontend/src/lib/socket.ts

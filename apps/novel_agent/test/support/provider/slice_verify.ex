@@ -52,14 +52,12 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
   @pending_invalid_ref_env "SLICE_VERIFY_PENDING_INVALID_REF"
   @pending_invalid_ref_marker "B71_INVALID_PENDING_REF"
   @pending_invalid_ref "artifact:b71-explicit-invalid-target"
-  @specialized_tools ~w(submit_tentative_artifact report_quality_findings agent_plan_draft agent_plan_revision chapter_mission planning_mission)
+  @specialized_tools ~w(submit_tentative_artifact report_quality_findings chapter_mission planning_mission)
   # B23/B31 只读计划场景：仅测试替身读取 harness env 和作者标记。
   # 判断入口发出只读计划；同轮真实查询结果返回后询问下一步，不重复计划。
-  # 独立计划运行时仍可用只读起草/修订测试耗尽边界，作者补充后才追加产出步。
   # 不读取脚本进度或 slice id；env 关闭时不进入该分支。
   @plan_exhaust_env "SLICE_VERIFY_PLAN_EXHAUST"
   @plan_exhaust_marker "UA01PLANEXHAUST"
-  @plan_exhaust_steer_marker "按已核对结果先出方案"
   # B24 CP3 真实页面场景（判断循环内部翼全章可读）：仅当作者请求同时点名本场景
   # 章标题与「全章/核对/重复」措辞时启用。寻址必须复制判断 prompt 章节索引里的
   # 唯一 chapter_ref（seed 故意放了一章同名标题——标题查询只会歧义）；续读 query
@@ -97,9 +95,137 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
 
     # 仅 test/support：所有分支统一留同次 prompt 字节与真实结果，author-behavior 的
     # supplied 判定不能只看页面输入或产品自报。日志目录只由外部 harness 注入。
+    result =
+      control_planning_response(System.get_env("B71_PLANNING_CONTROL_DIR"), result, prompt, ctx)
+
     record_exchange(prompt_text, prompt, model, params, ctx, result)
     result
   end
+
+  # 仅外部桌面验收：选定的真实响应已产生，先原子发布身份，放行后返回原始结果。
+  defp control_planning_response(
+         dir,
+         {:ok, %Result{tool_calls: [call]}} = result,
+         %RequestIR{run: run},
+         ctx
+       )
+       when is_binary(dir) and dir != "" do
+    name = call[:name] || call["name"]
+
+    case planning_control_phase(dir, name, run) do
+      {:hold, phase} ->
+        refs = execution_refs(ctx)
+
+        metadata = %{
+          schema: "b71-planning-control/v1",
+          run_id: run[:run_id],
+          work_id: run[:work_id],
+          session_id: run[:session_id],
+          goal_version: get_in(run, [:goal, "version"]),
+          tool_name: name,
+          tool_call_id: call[:id] || call["id"],
+          provider_call_ref: refs.call,
+          provider_run_ref: refs.run
+        }
+
+        ready = Path.join(dir, "planning-#{phase}-ready.json")
+        release = Path.join(dir, "planning-#{phase}-release")
+        with :ok <- hold_planning_call(ready, release, metadata), do: result
+
+      :continue ->
+        result
+
+      {:error, _reason} = error ->
+        error
+    end
+  end
+
+  defp control_planning_response(_dir, result, _prompt, _ctx), do: result
+
+  defp planning_control_phase(_dir, "character_design", _run), do: {:hold, "character"}
+
+  defp planning_control_phase(dir, "world_building", %{
+         work_id: work,
+         session_id: session,
+         goal: %{"version" => 1}
+       }) do
+    with {:ok, json} <- File.read(Path.join(dir, "planning-world-arm.json")),
+         {:ok, marker} <- Jason.decode(json) do
+      case marker do
+        %{"work_id" => ^work, "session_id" => ^session} -> {:hold, "world"}
+        %{"work_id" => _, "session_id" => _} -> :continue
+        _ -> control_error(:invalid_world_arm)
+      end
+    else
+      {:error, :enoent} -> :continue
+      {:error, _} -> control_error(:unreadable_world_arm)
+    end
+  end
+
+  defp planning_control_phase(_dir, _name, _run), do: :continue
+
+  defp hold_planning_call(ready, release, metadata) do
+    ids =
+      Map.take(metadata, [
+        :run_id,
+        :work_id,
+        :session_id,
+        :tool_call_id,
+        :provider_call_ref,
+        :provider_run_ref
+      ])
+
+    cond do
+      File.regular?(ready) and File.regular?(release) ->
+        :ok
+
+      File.exists?(release) ->
+        control_error(:release_without_ready)
+
+      not Enum.all?(Map.values(ids), &(is_binary(&1) and &1 != "")) ->
+        control_error(:missing_call_identity)
+
+      not is_integer(metadata.goal_version) ->
+        control_error(:missing_goal_version)
+
+      true ->
+        with :ok <- publish_planning_ready(ready, metadata),
+             do: wait_planning_release(release, System.monotonic_time(:millisecond) + 120_000)
+    end
+  end
+
+  defp publish_planning_ready(ready, metadata) do
+    staging = ready <> "." <> NovelFoundation.ID.unique("pending")
+
+    try do
+      with :ok <- File.write(staging, Jason.encode!(metadata), [:exclusive]),
+           :ok <- File.ln(staging, ready) do
+        :ok
+      else
+        {:error, reason} -> control_error(reason)
+      end
+    after
+      File.rm(staging)
+    end
+  end
+
+  defp wait_planning_release(release, deadline) do
+    cond do
+      File.regular?(release) ->
+        :ok
+
+      System.monotonic_time(:millisecond) >= deadline ->
+        control_error(:release_timeout)
+
+      true ->
+        Process.sleep(50)
+        wait_planning_release(release, deadline)
+    end
+  end
+
+  defp control_error(reason),
+    do:
+      {:error, %{type: :provider_error, message: "planning fixture: #{reason}", retryable: false}}
 
   # B70/B73：corpus-aware 确定性分支（仅当 harness 设置 AUTHOR_BEHAVIOR_CORPUS_JSON）。
   # 命中冻结表达时只返回 fixture 声明的 reply/ask_author/execute 刺激；
@@ -113,14 +239,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
          :ok <- maybe_fail_tool_failure_prompt(prompt),
          :ok <- maybe_fail_summary_prompt(prompt_text),
          :ok <- maybe_fail_writer_timeout_prompt(prompt) do
-      maybe_fail_plan_draft_prompt(prompt_text)
-    end
-    |> case do
-      :ok ->
-        response_result(prompt, prompt_text) |> native_prose_result(prompt)
-
-      {:error, reason} ->
-        {:error, reason}
+      response_result(prompt, prompt_text) |> native_prose_result(prompt)
     end
   end
 
@@ -330,14 +449,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     end
   end
 
-  defp agent_plan_draft_prompt?(prompt) do
-    String.contains?(prompt, "AgentRun 计划起草器")
-  end
-
-  defp agent_plan_revision_prompt?(prompt) do
-    String.contains?(prompt, "AgentRun 计划修订器")
-  end
-
   defp fact_inventory_prompt?(prompt) do
     String.contains?(prompt, "小说设定盘点助手") and
       String.contains?(prompt, "\"artifact_type\"") and
@@ -379,22 +490,8 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     end
   end
 
-  # D4：计划起草定向一次性失败（瞬态语义，D3 判例）——用户消息带 D4PLANFAIL 时
-  # agent_plan_draft 首调失败、重试成功；其余调用族不受影响。
-  defp maybe_fail_plan_draft_prompt(prompt_text) do
-    if agent_plan_draft_prompt?(prompt_text) and String.contains?(prompt_text, "D4PLANFAIL") and
-         not :persistent_term.get({__MODULE__, :d4_plan_failed_once}, false) do
-      :persistent_term.put({__MODULE__, :d4_plan_failed_once}, true)
-      {:error, %{type: :timeout, message: "D4PLANFAIL transient planner failure"}}
-    else
-      :ok
-    end
-  end
-
   defp maybe_fail_provider_execution_prompt(prompt_text) do
-    if String.contains?(prompt_text, @provider_failure_marker) and
-         not agent_plan_draft_prompt?(prompt_text) and
-         not agent_plan_revision_prompt?(prompt_text) do
+    if String.contains?(prompt_text, @provider_failure_marker) do
       {:error,
        %{
          type: :provider_error,
@@ -601,12 +698,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
 
   defp specialized_response_result(tool, text, prompt)
 
-  defp specialized_response_result("agent_plan_draft", _text, prompt),
-    do: agent_plan_draft_result(prompt)
-
-  defp specialized_response_result("agent_plan_revision", _text, prompt),
-    do: agent_plan_revision_result(prompt)
-
   defp specialized_response_result("submit_tentative_artifact", text, prompt) do
     recognized = recognition_text(prompt, text)
 
@@ -634,10 +725,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     planning_tool = WireToolFacts.planning_tool(prompt)
 
     cond do
-      native_creative_tool?(prompt, "agent_plan_revision") and
-          not native_creative_tool?(prompt, "judgment_decision") ->
-        agent_plan_revision_result(prompt)
-
       planning_tool == "planning_mission" ->
         mission_result("planning_mission", prompt)
 
@@ -686,7 +773,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     # 不再把扁平历史传给后续意图/目标逻辑，避免旧 scope 或作者引用 JSON 被当授权。
     #
     material = PendingDialogueInput.material_text(prompt, prompt_text)
-    input = PendingDialogueInput.author_text(prompt)
+    input = current_planning_author(prompt)
     ir = request_ir(prompt)
 
     cond do
@@ -701,8 +788,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
         plan_exhaust_judgment_result(material, ir)
 
       explicit_compound_plan?(input, prompt) ->
-        "judgment_plan_v1"
-        |> agent_plan_draft_packet_for_fixture(prompt)
+        main_plan_packet(prompt)
         |> native_plan_draft_result()
 
       chapter_directory_request?(prompt) ->
@@ -765,7 +851,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
 
   defp plan_exhaust_reads_returned?(ir) do
     reads =
-      plan_exhaust_readonly_packet(:draft).steps
+      plan_exhaust_readonly_packet().steps
       |> Enum.filter(&Map.has_key?(&1, :exploration_query))
 
     observations = current_observations(ir)
@@ -785,6 +871,9 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
         false
     end
   end
+
+  defp judgment_result_cond(_prompt_text, "取消尚未交付的世界设定，保留已给出的角色候选。" <> _rest, _ir),
+    do: Result.new("已按你的调整保留角色候选，并停止生成世界设定。")
 
   defp judgment_result_cond(prompt_text, input, ir) do
     # B71：先识别“登记作者原文/处理现有候选”这类明确操作，再识别内容里的
@@ -904,7 +993,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     cond do
       is_nil(plan) ->
         stage = if plan_protocol_mode(input) == "先核对再补齐计划", do: :short, else: :complete
-        stage |> main_plan_protocol_packet(read) |> native_plan_draft_result()
+        stage |> plan_protocol_packet() |> native_plan_draft_result()
 
       not Enum.any?(current_observations(ir), &plan_read_returned?(&1, read)) ->
         Result.new("", nil,
@@ -924,7 +1013,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
           tool_calls: [
             agent_plan_tool_call(
               "agent_plan_revision",
-              main_plan_protocol_packet(:revision, read)
+              plan_protocol_packet(:revision)
             )
           ]
         )
@@ -955,11 +1044,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     end
   end
 
-  defp main_plan_protocol_packet(stage, read) do
-    packet = plan_protocol_packet(stage)
-    %{packet | steps: [read | Enum.drop(packet.steps, 1)]}
-  end
-
   # 明确复合计划使用既有多阶段裁决；不能被某个单领域的 fixture 抢占。
   defp explicit_compound_plan?(input, prompt) do
     String.contains?(input, "计划") and multi_stage_plan_text?(String.downcase(input)) and
@@ -972,7 +1056,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
 
   defp plan_protocol_packet(stage) do
     context =
-      plan_step("context_assemble", "explore", "核对已有作品材料。", ["context_observation_created"])
+      exploration_plan_step("archive_read", "核对已有角色。", "characters")
 
     creative = [
       plan_step("character_design", "act", "提出角色设计候选。", ["tentative_character_created"]),
@@ -1281,13 +1365,14 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
   end
 
   defp fixture_operation_call(name, payload) do
-    id =
-      if name == "prose_writing",
-        do: NovelFoundation.ID.unique("call_prose"),
-        else: "call_#{name}"
-
-    %{"id" => id, "name" => name, "arguments" => payload}
+    %{"id" => fixture_call_id("call_", name), "name" => name, "arguments" => payload}
   end
+
+  defp fixture_call_id(prefix, name)
+       when name in ["character_design", "world_building", "prose_writing"],
+       do: NovelFoundation.ID.unique(prefix <> name)
+
+  defp fixture_call_id(prefix, name), do: prefix <> name
 
   defp fixture_conflicting_calls(
          calls,
@@ -1323,8 +1408,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
 
       args["action"] == "plan" ->
         packet =
-          "judgment_plan_v1"
-          |> agent_plan_draft_packet_for_fixture(source)
+          main_plan_packet(source)
           |> Map.put(:reasoning, text)
 
         {"agent_plan_draft", agent_plan_tool_arguments(packet)}
@@ -1674,7 +1758,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
           end
 
         Result.new("", usage_for(prompt_text, ""),
-          tool_calls: [%{id: "native-#{name}", name: name, arguments: arguments}]
+          tool_calls: [%{id: fixture_call_id("native-", name), name: name, arguments: arguments}]
         )
 
       _ ->
@@ -1697,12 +1781,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
           TestProviderPrompt.operation_text(prompt),
           prompt
         )
-
-      agent_plan_revision_prompt?(prompt_text) and WireToolFacts.tool_call?(prompt) ->
-        agent_plan_revision_result(prompt_text)
-
-      agent_plan_draft_prompt?(prompt_text) and WireToolFacts.tool_call?(prompt) ->
-        agent_plan_draft_result(prompt_text)
 
       true ->
         content = response_content(prompt, prompt_text)
@@ -1986,95 +2064,19 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     ]
   end
 
-  defp agent_plan_draft_result(prompt) do
-    packet = agent_plan_draft_packet(prompt)
-    reasoning = Map.fetch!(packet, :reasoning)
-
-    native_plan_draft_result(packet, usage_for(prompt, reasoning))
+  defp main_plan_packet(prompt) do
+    if plan_exhaust_fixture?() and
+         String.contains?(judgment_author_input(prompt), @plan_exhaust_marker),
+       do: plan_exhaust_readonly_packet(),
+       else: compound_creation_plan()
   end
 
-  defp agent_plan_revision_result(prompt) do
-    packet = agent_plan_revision_packet(prompt)
-    reasoning = Map.fetch!(packet, :reasoning)
-
-    Result.new("", usage_for(prompt, reasoning),
-      tool_calls: [agent_plan_tool_call("agent_plan_revision", packet)]
-    )
-  end
-
-  defp agent_plan_revision_packet(prompt) do
-    profile_ref = agent_plan_profile_ref(prompt)
-
-    cond do
-      plan_protocol_mode(scope_goal_text(prompt)) != nil ->
-        plan_protocol_packet(:revision)
-
-      plan_exhaust_request?(profile_ref, prompt) ->
-        plan_exhaust_revision_packet(prompt)
-
-      true ->
-        agent_plan_draft_packet_for_profile(profile_ref)
-        |> Map.update!(:reasoning, &String.replace(&1, "起草", "修订"))
-        |> Map.update!(:reason_codes, fn codes ->
-          ["agent_plan_revised" | Enum.reject(codes, &(&1 == "agent_plan_drafted"))]
-          |> Enum.uniq()
-        end)
-    end
-  end
-
-  # B23 CP5 fixture：判断循环计划修订的两个确定性样本（同一 env+marker 门的两种
-  # 形态）——首轮修订仍全只读；作者 steer（目标里带补充标记）后保留只读前缀并
-  # 追加产出步，让 cursor 从 3 继续到产出步并真正完成（仍是同一 run）。
-  defp plan_exhaust_request?(profile_ref, prompt) do
-    profile_ref == "judgment_plan_v1" and plan_exhaust_fixture?() and
-      String.contains?(scope_goal_text(prompt), @plan_exhaust_marker)
-  end
-
-  defp plan_exhaust_revision_packet(prompt) do
-    if String.contains?(scope_goal_text(prompt), @plan_exhaust_steer_marker) do
-      plan_exhaust_resume_packet()
-    else
-      plan_exhaust_readonly_packet(:revision)
-    end
-  end
-
-  defp agent_plan_draft_packet(prompt) do
-    profile_ref = agent_plan_profile_ref(prompt)
-
-    case plan_protocol_mode(scope_goal_text(prompt)) do
-      "先核对再补齐计划" -> plan_protocol_packet(:short)
-      nil -> agent_plan_draft_packet_for_fixture(profile_ref, prompt)
-      _ -> plan_protocol_packet(:complete)
-    end
-  end
-
-  # fixture 分支拆出主函数，避免协议模式判断与夹具判定混在一个 cond 里（复杂度门禁）。
-  defp agent_plan_draft_packet_for_fixture(profile_ref, prompt) do
-    if plan_exhaust_request?(profile_ref, prompt),
-      do: plan_exhaust_readonly_packet(:draft),
-      else: agent_plan_draft_packet_for_profile(profile_ref)
-  end
-
-  # B23 CP5：只读计划（context_assemble + 2 个探索步，无产出步）。计划走完后
-  # completion_ready? 为假 → 修订一次（仍只读）→ 修订预算耗尽 → 机械停等作者。
-  defp plan_exhaust_readonly_packet(stage) do
-    {reasoning, reason_codes} =
-      case stage do
-        :draft ->
-          {"先把第01章正文、章节大纲与主角状态相关的材料读一遍，核对清楚再决定产出。",
-           ["agent_plan_drafted", "judgment_plan_drafted"]}
-
-        :revision ->
-          {"上一轮只完成只读核对，目标产出还未生成；我再核对一遍目标章节的材料，避免在信息不足时产出。",
-           ["agent_plan_revised", "judgment_plan_drafted"]}
-      end
-
+  # 两个真实只读操作都已返回后，主 Agent 向作者说明尚无创作交付。
+  defp plan_exhaust_readonly_packet do
     %{
-      reasoning: reasoning,
+      reasoning: "核对第01章的正文与设计，再请作者确认后续创作目标。",
+      reason_codes: ["agent_plan_drafted"],
       steps: [
-        plan_step("context_assemble", "explore", "读取当前作品上下文与第01章正文线索。", [
-          "context_observation_created"
-        ]),
         exploration_plan_step(
           "prose_search",
           "检索第01章正文的既有内容。",
@@ -2085,83 +2087,25 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
           "读取第01章的设计计划、摘要与正文。",
           "第01章"
         )
-      ],
-      reason_codes: reason_codes
+      ]
     }
   end
 
   # B23 CP5：作者 steer 后的修订计划——保留已完成的 3 个只读前缀步（cursor=3 已
   # 越过），追加 1 个产出步（plot_outline）让同一 run 继续并完成；不重新读取、不
   # 新建 run、不自动采纳。
-  defp plan_exhaust_resume_packet do
-    %{
-      reasoning: "按已核对结果先出方案：保留已完成的只读核对，追加章节大纲产出步。",
-      steps: [
-        plan_step("context_assemble", "explore", "读取当前作品上下文与第01章正文线索。", [
-          "context_observation_created"
-        ]),
-        exploration_plan_step(
-          "prose_search",
-          "检索第01章正文的既有内容。",
-          "第01章"
-        ),
-        exploration_plan_step(
-          "chapter_read",
-          "读取第01章的设计计划、摘要与正文。",
-          "第01章"
-        ),
-        plan_step("plot_outline", "act", "按已核对结果先出章节大纲方案。", [
-          "tentative_outline_draft_created"
-        ])
-      ],
-      reason_codes: ["agent_plan_revised", "judgment_plan_drafted"]
-    }
-  end
-
   defp exploration_plan_step(target_tool_ref, description, query) do
     target_tool_ref
     |> plan_step("explore", description, ["exploration_observation_created"])
     |> Map.put(:exploration_query, query)
   end
 
-  defp agent_plan_profile_ref(prompt), do: scope_operation(prompt)["profile_ref"]
-
-  defp agent_plan_draft_packet_for_profile("ledger_reconciliation_v1") do
-    %{
-      reasoning: "机械执行一次全书审读并物化审读报告；规则判定由系统完成，不改设定或正文。",
-      steps: [
-        plan_step("ledger_reconcile", "act", "机械执行全书审读并物化审读报告。", [
-          "ledger_reconcile_observation_exists"
-        ]),
-        plan_step("ledger_reconcile", "act", "汇总审读结论并声明未改动设定或正文。", [
-          "ledger_reconcile_turn_result_emitted",
-          "production_write_false"
-        ])
-      ],
-      reason_codes: ["agent_plan_drafted", "ledger_reconcile_plan_drafted"]
-    }
-  end
-
-  defp agent_plan_draft_packet_for_profile("fact_inventory_v1") do
-    %{
-      reasoning: "读取当前作品已采纳材料，提炼事实上已经存在的角色、规则和伏笔候选。",
-      steps: [
-        plan_step("fact_inventory", "act", "读取作品材料并整理待采纳设定提案。", [
-          "fact_inventory_artifacts_created"
-        ])
-      ],
-      reason_codes: ["agent_plan_drafted", "fact_inventory_plan_drafted"]
-    }
-  end
-
   # CP4：跨能力真计划样本（判断①判"复杂"后的模型自产计划）。
-  defp agent_plan_draft_packet_for_profile("judgment_plan_v1") do
+  defp compound_creation_plan do
     %{
       reasoning: "先读取作品上下文，再依次完成大纲调整、正文重写与角色演化更新。",
       steps: [
-        plan_step("context_assemble", "explore", "读取当前作品上下文与伏笔线索。", [
-          "context_observation_created"
-        ]),
+        exploration_plan_step("archive_read", "核对当前作品的章节目录。", "chapters"),
         plan_step("plot_outline", "act", "按伏笔梳理结果调整章节大纲。", [
           "tentative_outline_draft_created"
         ]),
@@ -2172,17 +2116,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
           "tentative_character_evolution_seed_created"
         ])
       ],
-      reason_codes: ["agent_plan_drafted", "judgment_plan_drafted"]
-    }
-  end
-
-  defp agent_plan_draft_packet_for_profile(_profile_ref) do
-    %{
-      reasoning: "为当前目标起草一条最小执行计划。",
-      steps: [
-        plan_step("allowed_tool", "act", "执行一个允许能力。", ["goal_progress"])
-      ],
-      reason_codes: ["agent_plan_drafted"]
+      reason_codes: ["agent_plan_drafted", "main_plan_drafted"]
     }
   end
 
@@ -2245,11 +2179,10 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     end
   end
 
-  defp scope_goal_text(prompt) do
-    case Map.get(TestProviderPrompt.scope_content(prompt) || %{}, "goal") do
-      %{"source_input_ref" => ref} -> TestProviderPrompt.author_text(prompt, ref)
-      %{"text" => text} when is_binary(text) -> text
-      _ -> ""
+  defp current_planning_author(prompt) do
+    case get_in(TestProviderPrompt.scope_content(prompt), ["goal", "source_input_ref"]) do
+      nil -> PendingDialogueInput.author_text(prompt)
+      ref -> TestProviderPrompt.author_text(prompt, ref)
     end
   end
 
@@ -3549,7 +3482,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
         {"await_author", nil, false}
 
       # B23 CP5 fixture：仅 test-support env 开启且作者请求带标记时，判断①判 plan
-      # → judgment_plan_v1（全只读计划起草/修订由下方 packet 分支给出）。
+      # → 主 Agent 计划工具（全只读计划起草/修订由下方 packet 分支给出）。
       plan_exhaust_plan_verdict?(prompt) ->
         {"plan", nil, false}
 
@@ -4441,11 +4374,9 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
 
     Result.new("", nil,
       tool_calls: [
-        %{
-          "id" => "call_character_design",
-          "name" => "character_design",
-          "arguments" => %{items: character_creation_items(brief, context)}
-        }
+        fixture_operation_call("character_design", %{
+          items: character_creation_items(brief, context)
+        })
       ]
     )
   end

@@ -1,10 +1,7 @@
 defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
   @moduledoc """
-  CP4（ADR-0025 决策 2 计划按需）：跨能力真计划执行 flow 的 focused runtime 证明。
-
-  计划由模型基于能力目录制定（plan_drafted 照发——真计划）；机械 cursor 逐步、
-  每步过 Orchestrator gate；多产物逐个进待采纳区；完成收束停 S1/S2。
-  外部页面级验收由场景 `judgment-plan-multi-step` 驱动。
+  主 Agent 的按需计划、真实读取、修订和独立交付。正文用例同时验证已有内容、
+  最新卷章材料与作者采纳边界。外部桌面证据由 b71-authoring-planning 承接。
   """
   use NovelPersistence.DataCase, async: false
   alias NovelCommon.RequestIR
@@ -14,7 +11,6 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
   alias NovelApplication.AgentRunService
   alias NovelApplication.DialoguePlanningService
   alias NovelApplication.TestAgenticLoopFixtures
-  alias NovelApplication.TestProviderFactFixtures
   alias NovelCommon.Contracts.ProviderOutput
   alias NovelFoundation.Enums.AdoptionStatus
 
@@ -23,7 +19,7 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
     {:ok, session} = NovelPersistence.WorkSessionRepo.ensure_active_for_work(work.id)
     parent = self()
     {:ok, calls} = Agent.start_link(fn -> 0 end)
-    text = "先查看已有角色，按实际材料调整方案，设计一个新角色和与他相关的世界设定，只交付待审候选。"
+    text = "先查看已有角色，按实际材料调整方案，设计一个新角色和一条与他相关的叙事风格规则，只交付待审候选。"
 
     read =
       Map.put(
@@ -36,9 +32,9 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
 
     world =
       Map.put(
-        plan_step("world", "world_building", "act", "设计相关世界设定"),
+        plan_step("world", "world_building", "act", "设计相关风格候选"),
         "artifact_type",
-        "world_setting"
+        "style_rule_seed"
       )
 
     execution = %Execution{
@@ -113,7 +109,7 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
 
     assert Enum.sort(Enum.map(restored.pending_adoptions, &to_string(&1.artifact_type))) == [
              "character_seed",
-             "world_setting"
+             "style_rule_seed"
            ]
 
     assert_main_delivery_boundaries!(state, run_id, read, role, world)
@@ -154,7 +150,7 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
                run,
                observations,
                "world_building",
-               "world_setting",
+               "style_rule_seed",
                "unknown-step"
              )
 
@@ -244,7 +240,7 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
         TestAgenticLoopFixtures.native_tool_calls(
           "world_building",
           %{
-            artifact_type: "world_setting",
+            artifact_type: "style_rule_seed",
             items: [%{item_id: "mixed-world", title: "沉没城", body: "潮水退去时显现旧城航路。"}]
           }
         )
@@ -540,176 +536,6 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
     end
   end
 
-  @tag :s4_k09
-  test "judgment plan run drafts a model plan and executes capability steps into pending artifacts" do
-    parent = self()
-    target = seed_prose_target("混合计划")
-
-    result_fn = fn prompt ->
-      text = prompt_text(prompt)
-
-      if plan_draft_prompt?(prompt) do
-        send(parent, :plan_draft_called)
-
-        {:ok,
-         %{
-           content: "",
-           provider_call_id: "pc-jp-plan",
-           tool_calls: [
-             %{
-               "name" => "agent_plan_draft",
-               "arguments" => %{
-                 "author_reasoning" => "先读取上下文，再完成大纲与正文两步产出。",
-                 "plan" => %{
-                   "steps" => [
-                     plan_step("s1", "context_assemble", "explore", "读取当前作品上下文。"),
-                     plan_step("s2", "plot_outline", "act", "调整章节大纲。"),
-                     plan_step("s3", "prose_writing", "act", "重写目标章节正文。")
-                     |> Map.merge(prose_target_parameters(target, "rewrite"))
-                   ]
-                 },
-                 "reason_codes" => ["agent_plan_drafted", "judgment_plan_drafted"],
-                 "confidence" => 1.0
-               }
-             }
-           ]
-         }}
-      else
-        send(parent, {:tool_prompt, text})
-
-        {:ok,
-         %{
-           provider_call_id: TestAgenticLoopFixtures.unique_provider_call_id("pc-jp-tool"),
-           content: "",
-           tool_calls:
-             TestAgenticLoopFixtures.native_tool_calls(
-               "submit_tentative_artifact",
-               %{
-                 items: [
-                   %{
-                     item_id: "jp-item-#{System.unique_integer([:positive])}",
-                     title: "计划步骤产出",
-                     body: "按计划步骤生成的候选内容。",
-                     rationale: "多步计划产出。"
-                   }
-                 ]
-               }
-             )
-         }}
-      end
-    end
-
-    spec =
-      DialoguePlanningService.run_spec_for_profile(
-        :judgment_plan,
-        %{
-          text: "把前两章的伏笔梳理一遍，按结果调整大纲并重写第02章结尾。",
-          workspace_id: target.work_id,
-          work_id: target.work_id,
-          session_id: target.session_id,
-          turn_id: "turn-jp",
-          chapter_index_reader: NovelPersistence.WorkspaceContext.chapter_index_reader(),
-          chapter_prose_reader: target.reader,
-          chapter_summary_reader: %{},
-          character_reader: fn _work_id -> [] end,
-          quality_provider_execution: %Execution{
-            result_fn: fn ir ->
-              send(parent, {:actual_evaluator_request, ir})
-
-              {:ok,
-               %{
-                 provider_call_ref: "pc-jp-quality",
-                 content: "",
-                 tool_calls:
-                   TestAgenticLoopFixtures.native_tool_calls("report_quality_findings", %{
-                     "findings" => []
-                   })
-               }}
-            end
-          },
-          # RP10: observe trace in the same result registration, not an early write.
-          interaction_store: TestAgenticLoopFixtures.observe_result_trace(parent)
-        },
-        nil,
-        %Execution{result_fn: result_fn}
-      )
-
-    assert spec.run_attrs.profile_ref == "judgment_plan_v1"
-
-    assert {:ok, run_id} =
-             AgentRunService.start_bounded(
-               NovelApplication.TestAgentEventRelay.observe(spec.run_attrs, fn event ->
-                 send(parent, {:agent_event, event.event_type, event})
-               end),
-               interaction_input: spec.interaction_input,
-               interaction_store: spec.interaction_store,
-               next_step_planner: spec.next_step_planner
-             )
-
-    _run_pid = NovelApplication.TestAgentRunCleanup.register_run(run_id)
-
-    assert_receive :plan_draft_called, 500
-
-    # 真计划：plan_drafted 照发（模型自产步序，非 app 预制轨道）。
-    assert_receive {:agent_event, :plan_drafted, plan_event}, 500
-
-    assert [
-             %{target_tool_ref: "context_assemble"},
-             %{target_tool_ref: "plot_outline"},
-             %{target_tool_ref: "prose_writing"}
-           ] = plan_event.payload.plan_steps
-
-    assert_receive {:agent_event, :run_completed, terminal}, 3_000
-    assert "goal_satisfied" in terminal.reason_codes
-
-    # B59 CP1：两个 act 步的 trace 各落库（step turn_id + tool_trace_refs）。
-    work_id = target.work_id
-    assert_receive {:step_trace, ^work_id, first_trace}, 1_000
-    assert first_trace.turn_id =~ ":agent:"
-    assert first_trace.workspace_id == work_id
-    assert first_trace.session_id == target.session_id
-    assert is_list(first_trace.tool_trace_refs) and first_trace.tool_trace_refs != []
-    assert_receive {:step_trace, ^work_id, _second_trace}, 1_000
-
-    assert {:ok, state} = AgentRunService.state(run_id)
-    assert state.run.status == :completed
-    # 多产物：两个 act 步各产一个待采纳候选。
-    assert length(state.run.pending_artifact_refs) == 2
-    assert state.run.consumed_budget.steps == 3
-    assert state.run.consumed_budget.tool_calls == 2
-
-    # One planner, two writers, one independent evaluator. Only the prose step reviews.
-    assert state.run.consumed_budget.provider_calls == 4
-    assert_receive {:actual_evaluator_request, evaluator_ir}, 500
-    refute_receive {:actual_evaluator_request, _}, 30
-    assert state.final_turn_result.quality_review.review_status == "completed"
-    assert state.final_turn_result.quality_review.status == "passed"
-    assert state.final_turn_result.trace_summary.evaluator_provider_call_ref == "pc-jp-quality"
-    [pending] = state.final_turn_result.adoption_state.pending
-    [item] = pending.payload.items
-    evaluation_scope = NovelTest.TestProviderPrompt.scope_content(evaluator_ir)
-    assert evaluation_scope["operation"]["prose_text"] == item.body
-    assert pending.artifact_id in evaluation_scope["authoring_task"]["scope"]["refs"]
-
-    assert state.final_turn_result.trace_summary.quality_review_source.artifact_ref ==
-             pending.artifact_id
-
-    assert state.final_turn_result.trace_summary.quality_review_source.prose_sha256 ==
-             :crypto.hash(:sha256, item.body) |> Base.encode16(case: :lower)
-
-    assert Enum.count(
-             TestProviderFactFixtures.assert_provider_fact_pairs(run_id),
-             &(&1.purpose == "evaluator")
-           ) == 1
-
-    # EX07: the actual committed step records, delivery observations and terminal
-    # decision must join on their identities, not just candidate count.
-    assert_plan_delivery_evidence(state, run_id, terminal)
-
-    # 每次实际调用必须有独立身份，并真实落成 run/event/output 配对事实。
-    assert TestProviderFactFixtures.assert_provider_fact_pairs(run_id) != []
-  end
-
   test "shared execution conversion preserves risk, exact parameters and permission across restoration" do
     alias NovelApplication.AgenticNextStepPlanner
     alias NovelDomain.{AgentNextStepDecision, MicroPlan}
@@ -726,15 +552,18 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
     }
 
     assert {:ok, decision} =
-             AgentNextStepDecision.from_plan_step(step, %{
-               decision_id: "decision-jp03",
-               run_ref: "run-jp03",
-               sequence: 2,
-               decision_type: :execute_step,
-               summary: "改写第二章",
-               target_tool_ref: "prose_writing",
-               write_intent: :tentative
-             })
+             AgentNextStepDecision.new(
+               Map.merge(AgentNextStepDecision.execution_parameters(step), %{
+                 decision_id: "decision-jp03",
+                 run_ref: "run-jp03",
+                 sequence: 2,
+                 decision_type: :execute_step,
+                 summary: "改写第二章",
+                 target_tool_ref: "prose_writing",
+                 write_intent: :tentative,
+                 risk_hint: :high
+               })
+             )
 
     expected = %{
       authoring_intent: :rewrite,
@@ -748,7 +577,7 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
     assert decision.risk_hint == :high
 
     frame = %{turn_id: "actual-step-turn", frame_id: "actual-step-frame"}
-    run = %{run_id: "run-jp03", profile_ref: "judgment_plan_v1"}
+    run = %{run_id: "run-jp03", profile_ref: "judgment_loop_v1"}
     assert {:ok, plan} = AgenticNextStepPlanner.micro_plan(run, 2, decision, frame)
     assert plan.turn_id == frame.turn_id
     assert plan.frame_ref == frame.frame_id
@@ -989,6 +818,7 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
   end
 
   @tag :jp03_native_prose
+  @tag :s4_k09
   test "主 Agent 续写同名章：未见末页拒收，作者修改后按当前卷章材料交付与采纳" do
     alias NovelApplication.TestChapterReadFixtures, as: Chapters
 
@@ -1230,705 +1060,6 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
          self_report: %{used_context_refs: claim}
        }}
 
-  test "JP03 mixed plan preserves the chosen chapter, continuation and length into actual Writer and candidate" do
-    parent = self()
-    alias NovelPersistence.Repo
-    alias NovelPersistence.Schemas.{Chapter, Draft, Scene, Volume, Work}
-
-    work = Repo.insert!(%Work{title: "JP03 同源"})
-
-    volume =
-      Repo.insert!(%Volume{
-        work_id: work.id,
-        title: "卷一",
-        seq: 1,
-        blueprint: %{
-          "goal_conflict" => "第一卷专属蓝图",
-          "status" => "CONFIRMED",
-          "source_ref" => "artifact:volume-one"
-        }
-      })
-
-    target_volume =
-      Repo.insert!(%Volume{
-        work_id: work.id,
-        title: "卷二",
-        seq: 2,
-        blueprint: %{
-          "goal_conflict" => "第二卷专属蓝图",
-          "status" => "CONFIRMED",
-          "source_ref" => "artifact:volume-two"
-        }
-      })
-
-    other =
-      Repo.insert!(%Chapter{
-        work_id: work.id,
-        volume_id: volume.id,
-        title: "海港",
-        seq: 1,
-        summary: "第一章专属结构材料"
-      })
-
-    chapter =
-      Repo.insert!(%Chapter{
-        work_id: work.id,
-        volume_id: target_volume.id,
-        title: "海港",
-        seq: 2,
-        summary: "第二章专属结构材料"
-      })
-
-    chapter_ref = "chapter:#{chapter.id}"
-    prior_prose = "海港的第二盏灯亮起，守夜人把钥匙放回原处。"
-
-    for {target, prose} <- [{other, "第一章独有内容，不是续写目标。"}, {chapter, prior_prose}] do
-      scene = Repo.insert!(%Scene{work_id: work.id, chapter_id: target.id, title: "场景", seq: 1})
-
-      Repo.insert!(%Draft{
-        work_id: work.id,
-        scene_id: scene.id,
-        content: prose,
-        status: AdoptionStatus.accepted(),
-        revision: 1
-      })
-    end
-
-    author = "调整大纲，再接着第二章写约900字，第一章只作参考。"
-
-    parameters = %{
-      "authoring_intent" => "continuation",
-      "target_chapter" => "海港",
-      "target_chapter_ref" => chapter_ref,
-      "requested_chapter_raw" => "第二章",
-      "target_word_count" => 900
-    }
-
-    {:ok, session} = NovelPersistence.WorkSessionRepo.ensure_active_for_work(work.id)
-    index_reader = NovelPersistence.WorkspaceContext.chapter_index_reader()
-
-    result_fn = fn prompt ->
-      if plan_draft_prompt?(prompt) do
-        step = plan_step("s3", "prose_writing", "act", "续写选定正文。") |> Map.merge(parameters)
-
-        {:ok,
-         %{
-           content: "",
-           provider_call_id: "pc-jp03-plan",
-           tool_calls: [
-             %{
-               "name" => "agent_plan_draft",
-               "arguments" => %{
-                 "author_reasoning" => "先整理大纲，再续写第二章。",
-                 "plan" => %{
-                   "steps" => [
-                     plan_step("s1", "context_assemble", "explore", "读取上下文。"),
-                     plan_step("s2", "plot_outline", "act", "调整大纲。"),
-                     step
-                   ]
-                 },
-                 "reason_codes" => ["agent_plan_drafted"],
-                 "confidence" => 1.0
-               }
-             }
-           ]
-         }}
-      else
-        task = NovelTest.TestProviderPrompt.scope_content(prompt)["authoring_task"]
-        send(parent, {:jp03_writer, task["kind"], prompt})
-
-        if task["kind"] != "continuation" do
-          # Simulate a real author edit between the first actual writer and
-          # the next planned step, not a manufactured alternate context.
-          target_volume
-          |> Ecto.Changeset.change(
-            blueprint: Map.put(target_volume.blueprint, "goal_conflict", "第二卷作者更新蓝图")
-          )
-          |> Repo.update!()
-
-          chapter |> Ecto.Changeset.change(summary: "第二章作者更新结构") |> Repo.update!()
-        end
-
-        {:ok,
-         %{
-           content: "",
-           provider_call_id: TestAgenticLoopFixtures.unique_provider_call_id("pc-jp03-writer"),
-           tool_calls:
-             TestAgenticLoopFixtures.native_tool_calls("submit_tentative_artifact", %{
-               items: [
-                 %{item_id: "jp03-item", title: "海港", body: "守夜人沿堤岸继续巡查。", rationale: "待采纳候选。"}
-               ]
-             })
-         }}
-      end
-    end
-
-    spec =
-      DialoguePlanningService.run_spec_for_profile(
-        :judgment_plan,
-        %{
-          text: author,
-          workspace_id: work.id,
-          work_id: work.id,
-          session_id: session.id,
-          turn_id: "turn-jp03",
-          chapter_index_reader: index_reader,
-          context_fetcher: NovelPersistence.WorkspaceContext.context_fetcher_with_query(),
-          chapter_prose_reader:
-            NovelApplication.TestAgenticLoopFixtures.prose_reader(fn _work_id, ref ->
-              send(parent, {:jp03_prose_read, ref})
-              if ref == chapter_ref, do: prior_prose, else: ""
-            end),
-          chapter_summary_reader: %{},
-          character_reader: fn _ -> [] end
-        },
-        nil,
-        %Execution{result_fn: result_fn}
-      )
-
-    assert {:ok, run_id} =
-             AgentRunService.start_bounded(
-               NovelApplication.TestAgentEventRelay.observe(spec.run_attrs, fn event ->
-                 send(parent, {:jp03_event, event.event_type, event})
-               end),
-               interaction_input: spec.interaction_input,
-               next_step_planner: spec.next_step_planner
-             )
-
-    NovelApplication.TestAgentRunCleanup.register_run(run_id)
-
-    assert_receive {:jp03_writer, first_kind, earlier_prompt}, 3_000
-    refute first_kind == "continuation"
-    earlier_scope = NovelTest.TestProviderPrompt.scope_content(earlier_prompt)
-    assert earlier_scope["operation"]["context_text"] =~ "第二卷专属蓝图"
-    refute earlier_scope["operation"]["context_text"] =~ "第二卷作者更新蓝图"
-
-    assert_receive {:jp03_writer, "continuation", prompt}, 3_000
-    scope = NovelTest.TestProviderPrompt.scope_content(prompt)
-    assert scope["authoring_task"]["scope"]["target_chapter_ref"] == chapter_ref
-    assert scope["authoring_task"]["output_contract"]["target_word_count"] == 900
-    assert NovelTest.TestProviderPrompt.author_text(prompt) == author
-    assert scope["operation"]["creative_brief"] =~ "900"
-    material = scope["operation"]["context_text"]
-    assert material =~ "第二章作者更新结构"
-    refute material =~ "第二章专属结构材料"
-    refute material =~ "第一章专属结构材料"
-    assert material =~ "第二卷作者更新蓝图"
-    refute material =~ "第二卷专属蓝图"
-    refute material =~ "第一卷专属蓝图"
-
-    [old_blueprint] =
-      Enum.filter(
-        earlier_scope["authoring_task"]["materials"],
-        &(&1["kind"] == "current_volume_blueprint")
-      )
-
-    [new_blueprint] =
-      Enum.filter(
-        scope["authoring_task"]["materials"],
-        &(&1["kind"] == "current_volume_blueprint")
-      )
-
-    refute old_blueprint["ref"] == new_blueprint["ref"]
-
-    assert %{ref: old_blueprint["ref"], version: old_blueprint["version"]} in prompt.refs.base_refs
-
-    assert %{ref: new_blueprint["ref"], version: new_blueprint["version"]} in NovelCommon.RequestIR.usable_base_refs(
-             prompt
-           )
-
-    assert {:error, _} = NovelCommon.RequestIR.validate_used_refs(prompt, [old_blueprint["ref"]])
-    assert :ok = NovelCommon.RequestIR.validate_used_refs(prompt, [new_blueprint["ref"]])
-    assert prompt_text(prompt) =~ prior_prose
-    refute prompt_text(prompt) =~ "第一章独有内容"
-    assert_receive {:jp03_prose_read, ^chapter_ref}, 1_000
-
-    assert_receive {:jp03_event, :artifact_created,
-                    %{
-                      payload: %{
-                        turn_result: %{tool_result: %{tool_name: "prose_writing"}} = result
-                      }
-                    }},
-                   3_000
-
-    assert [pending] = result.adoption_state.pending
-    assert pending.target_chapter_ref == chapter_ref
-    assert pending.authoring_intent == :continuation
-    assert result.writing_coordinate.volume_ref == target_volume.id
-
-    assert_receive {:jp03_event, :run_completed, _}, 3_000
-    assert {:ok, state} = AgentRunService.state(run_id)
-    assert state.run.status == :completed
-    assert length(state.run.pending_artifact_refs) == 2
-    assert state.run.consumed_budget.provider_calls == 4
-    assert result.quality_review.review_status == "completed"
-    assert Repo.aggregate(Draft, :count) == 2
-  end
-
-  test "world_building in a real model plan preserves explicit artifact type into the pending result" do
-    parent = self()
-
-    result_fn = fn prompt ->
-      if plan_draft_prompt?(prompt) do
-        step =
-          plan_step("s2", "world_building", "act", "生成世界观候选。")
-          |> Map.put("artifact_type", "style_rule_seed")
-
-        {:ok,
-         %{
-           content: "",
-           provider_call_id: "pc-jp-world-plan",
-           tool_calls: [
-             %{
-               "name" => "agent_plan_draft",
-               "arguments" => %{
-                 "author_reasoning" => "先读取上下文，再生成设定候选。",
-                 "plan" => %{
-                   "steps" => [plan_step("s1", "context_assemble", "explore", "读取上下文。"), step]
-                 },
-                 "reason_codes" => ["agent_plan_drafted"],
-                 "confidence" => 1.0
-               }
-             }
-           ]
-         }}
-      else
-        send(parent, :world_writer_called)
-
-        {:ok,
-         %{
-           content: "",
-           provider_call_id: TestAgenticLoopFixtures.unique_provider_call_id("pc-jp-world-write"),
-           tool_calls:
-             TestAgenticLoopFixtures.native_tool_calls("submit_tentative_artifact", %{
-               items: [
-                 %{
-                   item_id: "jp-world-item",
-                   title: "叙述风格",
-                   body: "以克制的叙述表达世界观。",
-                   rationale: "作者需要风格候选。"
-                 }
-               ]
-             })
-         }}
-      end
-    end
-
-    spec =
-      DialoguePlanningService.run_spec_for_profile(
-        :judgment_plan,
-        %{
-          text: "设计一个世界设定。",
-          workspace_id: "ws-jp-world",
-          work_id: "work-jp-world",
-          session_id: "session-jp-world",
-          turn_id: "turn-jp-world"
-        },
-        nil,
-        %Execution{result_fn: result_fn}
-      )
-
-    assert {:ok, run_id} =
-             AgentRunService.start_bounded(
-               NovelApplication.TestAgentEventRelay.observe(spec.run_attrs, fn event ->
-                 send(parent, {:agent_event, event.event_type, event})
-               end),
-               interaction_input: spec.interaction_input,
-               next_step_planner: spec.next_step_planner
-             )
-
-    _run_pid = NovelApplication.TestAgentRunCleanup.register_run(run_id)
-    assert_receive {:agent_event, :plan_drafted, event}, 1_000
-
-    assert [_, %{target_tool_ref: "world_building", artifact_type: "style_rule_seed"}] =
-             event.payload.plan_steps
-
-    assert_receive :world_writer_called, 1_000
-    assert_receive {:agent_event, :artifact_created, artifact_event}, 1_000
-    assert artifact_event.payload.turn_result.tool_result.output.artifact_type == :style_rule_seed
-    assert_receive {:agent_event, :run_completed, _}, 3_000
-    assert {:ok, state} = AgentRunService.state(run_id)
-    assert length(state.run.pending_artifact_refs) == 1
-    assert state.run.consumed_budget.provider_calls == 2
-  end
-
-  test "judgment plan executes an in-plan retrieval step inline with zero provider calls (CP5b)" do
-    parent = self()
-    target = seed_prose_target("检索后补写")
-
-    result_fn = fn prompt ->
-      if plan_draft_prompt?(prompt) do
-        {:ok,
-         %{
-           content: "",
-           provider_call_id: "pc-jp-explore-plan",
-           tool_calls: [
-             %{
-               "name" => "agent_plan_draft",
-               "arguments" => %{
-                 "author_reasoning" => "先看作品统计，再补写正文。",
-                 "plan" => %{
-                   "steps" => [
-                     plan_step("s1", "context_assemble", "explore", "读取当前作品上下文。"),
-                     %{
-                       "step_id" => "s2",
-                       "kind" => "explore",
-                       "description" => "读取作品统计确认现状。",
-                       "success_criteria" => ["统计观察"],
-                       "target_tool_ref" => "archive_read",
-                       "exploration_query" => "stats"
-                     },
-                     plan_step("s3", "prose_writing", "act", "补写目标章节正文。")
-                     |> Map.merge(prose_target_parameters(target, "continuation"))
-                   ]
-                 },
-                 "reason_codes" => ["agent_plan_drafted", "judgment_plan_drafted"],
-                 "confidence" => 1.0
-               }
-             }
-           ]
-         }}
-      else
-        {:ok,
-         %{
-           provider_call_id: "pc-jp-explore-tool",
-           content: "",
-           tool_calls:
-             TestAgenticLoopFixtures.native_tool_calls(
-               "submit_tentative_artifact",
-               %{
-                 items: [
-                   %{
-                     item_id: "jp-explore-item-#{System.unique_integer([:positive])}",
-                     title: "计划步骤产出",
-                     body: "按计划步骤生成的候选内容。",
-                     rationale: "检索步之后的产出。"
-                   }
-                 ]
-               }
-             )
-         }}
-      end
-    end
-
-    spec =
-      DialoguePlanningService.run_spec_for_profile(
-        :judgment_plan,
-        %{
-          text: "先确认写作现状，然后补写第02章结尾。",
-          workspace_id: target.work_id,
-          work_id: target.work_id,
-          session_id: target.session_id,
-          turn_id: "turn-jp-explore",
-          chapter_index_reader: NovelPersistence.WorkspaceContext.chapter_index_reader(),
-          chapter_prose_reader: target.reader,
-          chapter_summary_reader: %{},
-          character_reader: fn _work_id -> [] end
-        },
-        nil,
-        %Execution{result_fn: result_fn}
-      )
-
-    assert {:ok, run_id} =
-             AgentRunService.start_bounded(
-               NovelApplication.TestAgentEventRelay.observe(spec.run_attrs, fn event ->
-                 send(parent, {:agent_event, event.event_type, event})
-               end),
-               interaction_input: spec.interaction_input,
-               next_step_planner: spec.next_step_planner
-             )
-
-    _run_pid = NovelApplication.TestAgentRunCleanup.register_run(run_id)
-
-    # 计划带检索步（模型自产，exploration_query 随步）
-    assert_receive {:agent_event, :plan_drafted, plan_event}, 500
-
-    assert [
-             %{target_tool_ref: "context_assemble"},
-             %{target_tool_ref: "archive_read"},
-             %{target_tool_ref: "prose_writing"}
-           ] = plan_event.payload.plan_steps
-
-    # 检索步内联执行：author 侧 exploration_observed 阶段事件带 tool/query/观察摘要
-    # stats 读取隔离库真实作品，仍保持零提供者调用。
-    # 注：runtime 另有 developer 侧同名观察事实回显（agent_observation_fact），按载荷区分。
-    explore_event = await_exploration_stage_event()
-    assert explore_event.payload.tool == "archive_read"
-    assert explore_event.payload.query == "stats"
-    assert explore_event.payload.summary =~ "总字数"
-
-    # B28 T4 R10：计划内检索步同样携带结构化观察分类（no_progress 澄清派生同源）
-    assert explore_event.payload.outcome == "observed"
-    assert is_map(explore_event.payload.facts)
-
-    assert_receive {:agent_event, :run_completed, _}, 3_000
-
-    assert {:ok, state} = AgentRunService.state(run_id)
-    assert state.run.status == :completed
-    assert length(state.run.pending_artifact_refs) == 1
-
-    # 3 steps: context + retrieval + prose. Provider calls: planner + writer + evaluator.
-    # Retrieval itself still consumes zero provider calls.
-    assert state.run.consumed_budget.steps == 3
-    assert state.run.consumed_budget.tool_calls == 2
-    assert state.run.consumed_budget.provider_calls == 3
-  end
-
-  test "judgment plan revises its own plan when exhausted before the goal is met" do
-    parent = self()
-    target = seed_prose_target("计划修订")
-
-    result_fn = fn prompt ->
-      cond do
-        revision_prompt?(prompt) ->
-          send(parent, :plan_revision_called)
-
-          {:ok,
-           %{
-             content: "",
-             provider_call_id: "pc-jp-revise",
-             tool_calls: [
-               %{
-                 "name" => "agent_plan_revision",
-                 "arguments" => %{
-                   "author_reasoning" => "计划走完但正文还没产出，我补上正文步继续完成。",
-                   "plan" => %{
-                     "steps" => [
-                       plan_step("s1", "context_assemble", "explore", "读取当前作品上下文。"),
-                       plan_step("s2", "prose_writing", "act", "重写目标章节正文。")
-                       |> Map.merge(prose_target_parameters(target, "rewrite"))
-                     ]
-                   },
-                   "reason_codes" => ["agent_plan_revised"],
-                   "confidence" => 1.0
-                 }
-               }
-             ]
-           }}
-
-        plan_draft_prompt?(prompt) ->
-          # CP4b 诱导：起草短计划（只读上下文，漏产出步）。
-          {:ok,
-           %{
-             content: "",
-             provider_call_id: "pc-jp-short-plan",
-             tool_calls: [
-               %{
-                 "name" => "agent_plan_draft",
-                 "arguments" => %{
-                   "author_reasoning" => "先读取上下文再看下一步。",
-                   "plan" => %{
-                     "steps" => [
-                       plan_step("s1", "context_assemble", "explore", "读取当前作品上下文。")
-                     ]
-                   },
-                   "reason_codes" => ["agent_plan_drafted"],
-                   "confidence" => 1.0
-                 }
-               }
-             ]
-           }}
-
-        true ->
-          {:ok,
-           %{
-             provider_call_id: "pc-jp-tool2",
-             content: "",
-             tool_calls:
-               TestAgenticLoopFixtures.native_tool_calls(
-                 "submit_tentative_artifact",
-                 %{
-                   items: [
-                     %{
-                       item_id: "jp-rev-item-#{System.unique_integer([:positive])}",
-                       title: "修订后计划产出",
-                       body: "按修订后计划生成的正文候选。",
-                       rationale: "真计划修订闭环。"
-                     }
-                   ]
-                 }
-               )
-           }}
-      end
-    end
-
-    spec =
-      DialoguePlanningService.run_spec_for_profile(
-        :judgment_plan,
-        %{
-          text: "把伏笔梳理后重写第02章结尾。",
-          workspace_id: target.work_id,
-          work_id: target.work_id,
-          session_id: target.session_id,
-          turn_id: "turn-jp2",
-          chapter_index_reader: NovelPersistence.WorkspaceContext.chapter_index_reader(),
-          chapter_prose_reader: target.reader,
-          chapter_summary_reader: %{},
-          character_reader: fn _work_id -> [] end
-        },
-        nil,
-        %Execution{result_fn: result_fn}
-      )
-
-    assert {:ok, run_id} =
-             AgentRunService.start_bounded(
-               NovelApplication.TestAgentEventRelay.observe(spec.run_attrs, fn event ->
-                 send(parent, {:agent_event, event.event_type, event})
-               end),
-               interaction_input: spec.interaction_input,
-               next_step_planner: spec.next_step_planner
-             )
-
-    _run_pid = NovelApplication.TestAgentRunCleanup.register_run(run_id)
-
-    assert_receive {:agent_event, :plan_drafted, _}, 500
-    assert_receive :plan_revision_called, 2_000
-
-    # 真计划修订：plan_revised 照发（模型修订自己的计划——D 系真计划形态）。
-    assert_receive {:agent_event, :plan_revised, revised_event}, 500
-
-    assert Enum.any?(
-             revised_event.payload.plan_steps,
-             &(&1.target_tool_ref == "prose_writing")
-           )
-
-    assert_receive {:agent_event, :run_completed, _}, 3_000
-
-    assert {:ok, state} = AgentRunService.state(run_id)
-    assert state.run.status == :completed
-    assert state.run.consumed_budget.replans == 1
-    assert length(state.run.pending_artifact_refs) == 1
-
-    assert TestProviderFactFixtures.assert_provider_fact_pairs(run_id) != []
-  end
-
-  test "plan exhaustion surfaces structural author reasons without provider raw payload (B23 CP3)" do
-    parent = self()
-    raw_sentinel = "RAW-JP-CP3-#{System.unique_integer([:positive])}"
-
-    result_fn = fn prompt ->
-      text = prompt_text(prompt)
-
-      cond do
-        revision_prompt?(prompt) ->
-          send(parent, :plan_revision_called)
-
-          {:ok,
-           %{
-             content: "",
-             provider_call_id: "pc-b23-cp3-revise",
-             tool_calls: [
-               %{
-                 "name" => "agent_plan_revision",
-                 "arguments" => %{
-                   "author_reasoning" => "修订后仍需核对上下文，#{raw_sentinel}-revision。",
-                   "plan" => %{
-                     "steps" => [
-                       plan_step("s1", "context_assemble", "explore", "读取当前作品上下文。"),
-                       plan_step("s2", "context_assemble", "explore", "复核目标章节上下文。")
-                     ]
-                   },
-                   "reason_codes" => ["agent_plan_revised"],
-                   "confidence" => 1.0
-                 }
-               }
-             ]
-           }}
-
-        plan_draft_prompt?(prompt) ->
-          {:ok,
-           %{
-             content: "",
-             provider_call_id: "pc-b23-cp3-plan",
-             tool_calls: [
-               %{
-                 "name" => "agent_plan_draft",
-                 "arguments" => %{
-                   "author_reasoning" => "先只读核对，必要时再修订计划，#{raw_sentinel}-draft。",
-                   "plan" => %{
-                     "steps" => [
-                       plan_step("s1", "context_assemble", "explore", "读取当前作品上下文。"),
-                       plan_step("s2", "context_assemble", "explore", "复核目标章节上下文。")
-                     ]
-                   },
-                   "reason_codes" => ["agent_plan_drafted", "judgment_plan_drafted"],
-                   "confidence" => 1.0
-                 }
-               }
-             ]
-           }}
-
-        true ->
-          flunk("unexpected provider call in plan-exhausted CP3 fixture: #{text}")
-      end
-    end
-
-    spec =
-      DialoguePlanningService.run_spec_for_profile(
-        :judgment_plan,
-        %{
-          text: "先梳理前两章伏笔再重写第02章结尾，但这次只做只读核对。",
-          workspace_id: "ws-jp-cp3",
-          work_id: "work-jp-cp3",
-          session_id: "session-jp-cp3",
-          turn_id: "turn-jp-cp3",
-          chapter_prose_reader:
-            NovelApplication.TestAgenticLoopFixtures.prose_reader(fn _work_id, _chapter -> "" end),
-          chapter_summary_reader: %{},
-          character_reader: fn _work_id -> [] end
-        },
-        nil,
-        %Execution{result_fn: result_fn}
-      )
-
-    assert {:ok, run_id} =
-             AgentRunService.start_bounded(
-               NovelApplication.TestAgentEventRelay.observe(spec.run_attrs, fn event ->
-                 send(parent, {:agent_event, event.event_type, event})
-               end),
-               interaction_input: spec.interaction_input,
-               next_step_planner: spec.next_step_planner
-             )
-
-    _run_pid = NovelApplication.TestAgentRunCleanup.register_run(run_id)
-
-    assert_receive {:agent_event, :plan_drafted, _}, 500
-    assert_receive :plan_revision_called, 2_000
-    assert_receive {:agent_event, :awaiting_author, awaiting}, 2_000
-
-    assert "plan_exhausted_without_completion" in awaiting.reason_codes
-
-    summary = awaiting.summary
-    # 五个骨架事实（外部 driver 按同一字面断言页面可见文本）。
-    assert summary =~ "计划共 2 步，已完成 2 步"
-    assert summary =~ "目标产出尚未完成"
-    assert summary =~ "已核对："
-    assert summary =~ "下一步："
-    # 已核对步骤用模型 plan description 原话（限量），不是机械句。
-    assert summary =~ "读取当前作品上下文"
-    assert summary =~ "复核目标章节上下文"
-    # 缺口：计划里没有产出步。
-    assert summary =~ "计划中没有产出步"
-
-    # 零 provider 原文：只有 app 结构词 + plan description；不含模型正文/占位载荷。
-    refute summary =~ raw_sentinel
-    refute summary =~ "assistant_message"
-    refute summary =~ "raw_prompt"
-    refute summary =~ "{"
-
-    assert {:ok, %{run: run}} = AgentRunService.state(run_id)
-    assert run.status == :awaiting_author
-  end
-
-  defp await_exploration_stage_event do
-    receive do
-      {:agent_event, :exploration_observed, %{payload: %{tool: _}} = event} -> event
-      {:agent_event, _type, _event} -> await_exploration_stage_event()
-    after
-      3_000 -> flunk("no exploration stage event with tool payload received")
-    end
-  end
-
   defp seed_prose_target(title) do
     alias NovelPersistence.Repo
     alias NovelPersistence.Schemas.{Chapter, Draft, Scene, Volume, Work}
@@ -1963,50 +1094,6 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
     }
   end
 
-  defp prose_target_parameters(target, intent) do
-    %{
-      "authoring_intent" => intent,
-      "target_chapter_ref" => target.ref,
-      "target_chapter" => target.title,
-      "requested_chapter_raw" => "第02章"
-    }
-  end
-
-  defp assert_plan_delivery_evidence(state, run_id, terminal) do
-    deliveries =
-      for %{structured_payload: %{plan_delivery: delivery}} = observation <- state.observations,
-          do: {observation, delivery}
-
-    assert Enum.sort(Enum.map(deliveries, fn {_, delivery} -> delivery.tool_name end)) ==
-             ["plot_outline", "prose_writing"]
-
-    refs = Enum.map(deliveries, fn {observation, _} -> observation.observation_id end)
-    [decision_ref] = terminal.refs
-
-    evaluation =
-      Enum.find(state.events, &(&1.event_type == :evaluation_made and decision_ref in &1.refs))
-
-    assert MapSet.new(evaluation.payload.observation_refs) == MapSet.new(refs)
-
-    steps = NovelPersistence.AgentRunLog.list_steps(run_id)
-
-    Enum.each(deliveries, fn {observation, delivery} ->
-      step = Enum.find(steps, &(&1.id == observation.step_ref))
-      assert step.tool_result_ref == delivery.tool_result_ref
-      assert observation.observation_id in step.observation_refs
-
-      record =
-        Enum.find(
-          step.observation["items"],
-          &(&1["observation_id"] == observation.observation_id)
-        )
-
-      assert record["plan_delivery"]["plan_step_ref"] == delivery.plan_step_ref
-      assert record["plan_delivery"]["goal_version"] == state.run.goal.version
-      assert record["plan_delivery"]["tool_result_ref"] == step.tool_result_ref
-    end)
-  end
-
   defp plan_step(id, target, kind, description) do
     step = %{
       "step_id" => id,
@@ -2022,20 +1109,4 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
     # 写作步由各场景明确提供 intent/目标字段，不能在通用 fixture 默认 rewrite。
     step
   end
-
-  defp plan_draft_prompt?(prompt),
-    do:
-      Enum.any?(
-        RequestIR.Tools.tool_specs(prompt),
-        &(&1.name == "agent_plan_draft")
-      )
-
-  defp revision_prompt?(prompt),
-    do:
-      Enum.any?(
-        RequestIR.Tools.tool_specs(prompt),
-        &(&1.name == "agent_plan_revision")
-      )
-
-  defp prompt_text(prompt), do: TestAgenticLoopFixtures.prompt_text(prompt)
 end

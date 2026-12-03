@@ -2,13 +2,12 @@ defmodule NovelApplication.ChapterRevisionRequestTest do
   use NovelPersistence.DataCase, async: false
 
   alias NovelAgent.Provider.Execution
-  alias NovelApplication.AgentRunFlows.AuthoringSession
-  alias NovelApplication.AgentRunFlows.ExplorationStep
   alias NovelApplication.AuthoringCheckpoint
   alias NovelApplication.AuthoringTranscript
   alias NovelApplication.ChapterReadEvidence
   alias NovelApplication.ChapterRevisionScope
   alias NovelApplication.DialoguePlanningService
+  alias NovelApplication.ExplorationService
   alias NovelApplication.PendingArtifactWorkflow
   alias NovelApplication.TestAgenticLoopFixtures
   alias NovelApplication.TranscriptCompaction
@@ -16,7 +15,6 @@ defmodule NovelApplication.ChapterRevisionRequestTest do
   alias NovelCommon.Contracts.ProviderOutput
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.Projection
-  alias NovelDomain.AgentPlan
   alias NovelDomain.AgentRun
   alias NovelDomain.DialogueContext
   alias NovelFoundation.Enums.AdoptionStatus
@@ -399,9 +397,9 @@ defmodule NovelApplication.ChapterRevisionRequestTest do
   end
 
   @tag :r05_whole_visible_baseline
-  test "R05: 真实计划两页复用保留 application Base 来源，不能伪升成原生 Observation", c do
+  test "R05: 恢复历史 application 两个实读页并复用，不授予模型工具调用来源", c do
     source = paged_chapter(c)
-    state = planned_chapter_pages(c, source)
+    state = restored_application_pages(c, source)
     before = request_ir(state.snapshot)
     pages = RequestIR.visible_observations(before)
 
@@ -443,65 +441,59 @@ defmodule NovelApplication.ChapterRevisionRequestTest do
     assert_whole_candidate(result, source)
   end
 
-  defp planned_chapter_pages(c, source) do
-    steps =
-      for {offset, sequence} <- [{0, 1}, {6_000, 2}] do
-        %{
-          step_id: "r05-plan-page-#{sequence}",
-          kind: :explore,
-          description: "读取第二章第#{sequence}页正文",
-          success_criteria: ["page_read"],
-          depends_on: [],
-          target_tool_ref: "chapter_read",
-          exploration_query: Jason.encode!(%{chapter_ref: source.chapter_ref, offset: offset}),
-          write_intent: :none,
-          risk_hint: :low
-        }
-      end
-
-    assert {:ok, plan} =
-             AgentPlan.new(%{
-               plan_id: "r05-fixed-chapter-read-plan",
-               run_ref: c.run.run_id,
-               steps: steps
-             })
-
+  defp restored_application_pages(c, source) do
     input = %{c.author_input | text: "读取第二章后修订整章正文，生成一份待采纳修订稿。"}
+    run = %{c.run | goal: %{text: input.text, version: 1, source_ref: input.turn_id}}
 
-    run = %{
-      c.run
-      | plan: plan,
-        plan_ref: plan.plan_id,
-        plan_version: plan.version,
-        goal: %{text: input.text, version: 1, source_ref: input.turn_id}
-    }
-
-    transcript =
+    base =
       AuthoringTranscript.new(run,
         base_text: RequestIR.application_base_text(),
         author_text: input.text,
         author_turn_ref: input.turn_id
       )
 
-    initial = %{
-      run: run,
-      stage_state: %{judgment_transcript: transcript},
-      stage_sink: fn _event -> :ok end
-    }
+    # 以旧 canonical 数据形状播种会话段；真实分页、正文与版本来自隔离作品的当前读取。
+    stored =
+      Enum.reduce(Enum.with_index([0, 6_000], 1), base, fn {offset, sequence}, transcript ->
+        query = Jason.encode!(%{chapter_ref: source.chapter_ref, offset: offset})
+        assert {:ok, page} = ExplorationService.run(run.work_id, "chapter_read", query)
+        observation_id = "r05-archived-page-#{sequence}"
 
-    snapshot =
-      plan.steps
-      |> Enum.with_index(1)
-      |> Enum.reduce(initial, fn {step, sequence}, snapshot ->
-        current_run = %{run | current_step_ref: step.step_id}
+        payload =
+          page
+          |> Map.put(:observation_ref, "observation:" <> observation_id)
+          |> ExplorationService.request_observation()
 
-        assert {:ok, result} =
-                 current_run
-                 |> ExplorationStep.execute(sequence, step, snapshot)
-                 |> AuthoringSession.record_exploration_result(current_run, snapshot)
+        scope = %{
+          work_id: run.work_id,
+          operation: %{
+            role: "planned_exploration",
+            plan_ref: "r05-archived-plan",
+            plan_version: 1,
+            step_ref: "r05-step-#{sequence}",
+            observation_ref: observation_id
+          },
+          facts: %{exploration_result: payload}
+        }
 
-        %{snapshot | stage_state: Map.merge(snapshot.stage_state, result.stage_state)}
+        AuthoringTranscript.append_scope_update(
+          transcript,
+          scope,
+          %{"scope_revision" => sequence},
+          page.refs,
+          page.refs
+        )
       end)
+
+    NovelApplication.TestAuthoringSessionFixtures.append_segment!(stored, status: "running")
+    record = NovelPersistence.AgentRunLog.get_run(run.run_id)
+    assert {:ok, restored, :session_segment} = AuthoringCheckpoint.restore(record, nil)
+
+    snapshot = %{
+      run: run,
+      stage_state: %{judgment_transcript: restored},
+      stage_sink: fn _ -> :ok end
+    }
 
     %{run: run, input: input, snapshot: snapshot}
   end

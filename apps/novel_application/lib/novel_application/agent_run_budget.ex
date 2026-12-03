@@ -303,7 +303,6 @@ defmodule NovelApplication.AgentRunBudget do
   # tuple: {execution units, tools, providers, replans, pending artifacts}
   @entry_grants %{
     profile_routing: {28, 6, 33, 1, 3},
-    judgment_plan: {7, 6, 17, 1, 3},
     tool_confirmation: {4, 1, 15, 0, 3},
     tool_confirmation_action: {4, 1, 14, 0, 3},
     ledger_reconciliation: {4, 4, 6, 1, 1},

@@ -23,7 +23,7 @@ defmodule ICachePrefixDriver do
   alias NovelAgent.Provider.Execution
 
   alias NovelApplication.{
-    AgenticPlanDraftPlanner,
+    AuthoringTranscript,
     AuthoringTaskBuilder,
     AgentRunFlows.ChapterMissionStep,
     DialoguePlanningService,
@@ -124,8 +124,8 @@ defmodule ICachePrefixDriver do
   defp single_call_rows do
     run = agent_run("run_icache_revision", "写第一章", 1)
     revised = %{run | goal: %{text: "写第二章", version: 2}}
-    a = revision_ir(run, revision_snapshot("已有前半章"), "尚缺结尾")
-    b = revision_ir(revised, revision_snapshot("新观察"), "作者调整目标")
+    a = plan_ir(run, :revision, "已有前半章，尚缺结尾")
+    b = plan_ir(revised, :revision, "新观察，作者调整目标")
 
     [
       shared_prefix_row(
@@ -134,7 +134,7 @@ defmodule ICachePrefixDriver do
         a,
         b,
         "【应用数据 · scope_update",
-        ["本次只选择一个工具"],
+        ["当前计划是工作组织，不是执行授权"],
         true
       )
     ]
@@ -145,9 +145,6 @@ defmodule ICachePrefixDriver do
   defp cp_d_rows do
     run_a = agent_run("run_icache_cp_d_a", "接着第01章往下写一段正文", 1)
     run_b = agent_run("run_icache_cp_d_b", "接着第02章往下写，并保持既有文风", 2)
-
-    snapshot_a = %{stage_state: %{"planning" => %{}}}
-    snapshot_b = %{stage_state: %{"planning" => %{}, "quality" => %{}}}
 
     revision_a =
       agent_run("run_icache_cp_d_rev_a", "接着第01章往下写一段正文", 1,
@@ -172,10 +169,10 @@ defmodule ICachePrefixDriver do
       raise "I-CACHE chapter mission must use the main Agent System"
     end
 
-    draft_a = draft_ir(run_a, snapshot_a)
-    draft_b = draft_ir(run_b, snapshot_b)
-    revised_a = revision_ir(revision_a, revision_snapshot(revision_reason_a), revision_reason_a)
-    revised_b = revision_ir(revision_b, revision_snapshot(revision_reason_b), revision_reason_b)
+    draft_a = plan_ir(run_a, :draft, "请先起草计划。")
+    draft_b = plan_ir(run_b, :draft, "请基于已读章节起草计划。")
+    revised_a = plan_ir(revision_a, :revision, revision_reason_a)
+    revised_b = plan_ir(revision_b, :revision, revision_reason_b)
 
     # CP-D 比较完整 L1；章节材料位于带版本的动态 scope，逐请求检查真实携带。
     # 不把不同目标/计划版本放进静态层，也不为共享前缀删除章节材料。
@@ -195,7 +192,7 @@ defmodule ICachePrefixDriver do
         draft_a,
         draft_b,
         "【应用数据 · scope_update",
-        ["普通路径应覆盖完成目标所需最少步骤；不要添加纯收束模型调用。"],
+        ["真实结果返回后自主选择下一行动"],
         true
       ),
       shared_prefix_row(
@@ -204,7 +201,7 @@ defmodule ICachePrefixDriver do
         revised_a,
         revised_b,
         "【应用数据 · scope_update",
-        ["如果计划已走完但完成条件未满足，必须补足能够让运行继续取得真实进展的最少步骤。"],
+        ["当前计划有未交付义务时不得声称完成。"],
         true
       ),
       shared_prefix_row(
@@ -234,7 +231,7 @@ defmodule ICachePrefixDriver do
       options: [
         plan_run:
           agent_run("run_icache_judgment_a", author_a, 1,
-            profile_ref: "judgment_plan_v1",
+            profile_ref: "judgment_loop_v1",
             parent_turn_ref: "author-icache-judgment-one"
           )
       ]
@@ -248,7 +245,7 @@ defmodule ICachePrefixDriver do
       options: [
         plan_run:
           agent_run("run_icache_judgment_b", author_b, 1,
-            profile_ref: "judgment_plan_v1",
+            profile_ref: "judgment_loop_v1",
             parent_turn_ref: "author-icache-judgment-two"
           )
       ]
@@ -400,37 +397,91 @@ defmodule ICachePrefixDriver do
 
   defp judgment_ir(input), do: JudgmentProtocol.request_for_production(input)
 
-  defp draft_ir(run, snapshot) do
-    capture_entry_ir(
-      run.run_id,
-      fn execution ->
-        AgenticPlanDraftPlanner.draft_plan_with_meta(
-          run,
-          execution,
-          snapshot,
-          chapter_index_reader: fn _work_id -> chapter_entries() end
+  defp plan_ir(run, operation, context_note) do
+    tool = if operation == :draft, do: "agent_plan_draft", else: "agent_plan_revision"
+    run = if operation == :revision, do: with_current_plan(run, context_note), else: run
+    context = dialogue_context(nil)
+
+    input = %{
+      author_text: run.goal.text,
+      source_input_ref: run.parent_turn_ref,
+      scope: DialoguePlanningService.judgment_scope(context),
+      supplied_context_refs: dialogue_refs(context),
+      options: [
+        plan_run: run,
+        capabilities: ["prose_writing"],
+        explore: true,
+        explore_tools: ["archive_read"],
+        plan_proposal: {run.profile_ref, ["prose_writing"]}
+      ]
+    }
+
+    {:ok, initial} = JudgmentProtocol.transcript_for_production(input)
+    query = "chapters"
+    call = "read-directory-#{run.run_id}"
+
+    transcript =
+      initial
+      |> AuthoringTranscript.append_assistant("", [
+        RequestIR.tool_call_block(
+          "judgment_decision",
+          %{action: "explore", explore_request: %{tool: "archive_read", query: query}},
+          call
         )
-      end,
-      "agent_plan_draft",
-      plan_arguments()
-    )
+      ])
+      |> JudgmentProtocol.observation_transcript(
+        %{tool_call_id: call},
+        %{
+          tool: "archive_read",
+          query: query,
+          outcome: :observed,
+          summary: "受控章节目录返回 #{length(chapter_entries())} 章。",
+          facts: %{chapters: chapter_entries()},
+          refs: Enum.map(chapter_entries(), &("chapter:" <> &1.id))
+        }
+      )
+
+    options = Map.put(input, :transcript, transcript)
+
+    ir =
+      capture_entry_ir(
+        run.run_id,
+        fn execution ->
+          {:ok, %{action: "plan", plan_result: %{meta: %{tool_name: ^tool}}}} =
+            JudgmentProtocol.request_judgment(execution, %{}, options)
+        end,
+        tool,
+        plan_arguments()
+      )
+
+    names = Enum.map(RequestIR.Tools.tool_specs(ir), & &1.name)
+    other = if operation == :draft, do: "agent_plan_revision", else: "agent_plan_draft"
+    scope = AuthoringTranscript.current_scope(ir).content
+    plan = get_in(scope, ["operation", "current_plan"])
+
+    expected =
+      if operation == :revision,
+        do: RequestIR.json_value(NovelApplication.AgenticPlanDraftPlanner.current_goal_plan(run))
+
+    unless tool in names and other not in names and ir.system == judgment_ir(input).system and
+             plan == expected and scope["goal"]["version"] == run.goal.version and
+             Enum.any?(ir.messages, fn m ->
+               Enum.any?(m.blocks, &(&1.type == "observation" and &1.call_id == call))
+             end),
+           do: raise("I-CACHE main planning request lacks its stage, goal or actual read receipt")
+
+    ir
   end
 
-  defp revision_ir(run, snapshot, revision_reason) do
-    capture_entry_ir(
-      run.run_id,
-      fn execution ->
-        AgenticPlanDraftPlanner.revise_plan_with_meta(
-          run,
-          execution,
-          snapshot,
-          revision_reason: revision_reason,
-          chapter_index_reader: fn _work_id -> chapter_entries() end
-        )
-      end,
-      "agent_plan_revision",
-      plan_arguments()
-    )
+  defp with_current_plan(run, reason) do
+    version = max(run.plan_version || 1, 1)
+
+    plan =
+      Map.merge(plan_fixture(version), %{run_ref: run.run_id, goal_version: run.goal.version})
+
+    [step] = plan.steps
+    plan = %{plan | steps: [%{step | description: reason}]}
+    %{run | plan: plan, plan_version: version, plan_ref: plan.plan_id}
   end
 
   defp mission_ir(seq, title, label, author_text) do
@@ -574,12 +625,12 @@ defmodule ICachePrefixDriver do
         "steps" => [
           %{
             "step_id" => "s1",
-            "kind" => "explore",
-            "description" => "读取正文写作上下文",
-            "success_criteria" => ["上下文观察"],
+            "kind" => "act",
+            "description" => "提交待审续写候选",
+            "success_criteria" => ["待审正文"],
             "depends_on" => [],
-            "target_tool_ref" => "context_assemble",
-            "write_intent" => "none",
+            "target_tool_ref" => "prose_writing",
+            "write_intent" => "tentative",
             "risk_hint" => "low"
           }
         ]
@@ -889,7 +940,7 @@ defmodule ICachePrefixDriver do
         session_id: "session_icache_prefix",
         parent_turn_ref: "turn_icache_prefix",
         origin_frame_ref: "frame_icache_prefix",
-        profile_ref: "judgment_plan_v1",
+        profile_ref: "judgment_loop_v1",
         goal: %{text: goal_text, version: goal_version},
         authority_scope: %{production_write: false, allowed_tools: ["prose_writing"]}
       })
@@ -911,19 +962,6 @@ defmodule ICachePrefixDriver do
           target_tool_ref: "context_assemble",
           write_intent: "none",
           risk_hint: "low"
-        }
-      ]
-    }
-  end
-
-  defp revision_snapshot(observation_summary) do
-    %{
-      stage_state: %{"planning" => %{}, "quality" => %{}},
-      observations: [
-        %{
-          observation_id: "obs_icache",
-          observation_type: "quality_review",
-          summary: observation_summary
         }
       ]
     }

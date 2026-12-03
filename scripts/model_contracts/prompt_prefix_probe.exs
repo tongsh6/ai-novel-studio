@@ -510,7 +510,7 @@ defmodule ModelContracts.PromptPrefixProbe do
         session_id: "session-prefix:#{salt}",
         parent_turn_ref: source_input_ref,
         origin_frame_ref: "frame-prefix:#{salt}",
-        profile_ref: "judgment_plan_v1",
+        profile_ref: "judgment_loop_v1",
         goal: %{text: text, version: 1},
         authority_scope: %{production_write: false, allowed_tools: capabilities}
       })

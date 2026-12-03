@@ -45,7 +45,7 @@ defmodule NovelApplication.B34AuthorIntentFixtureTest do
         session_id: "session-b34",
         parent_turn_ref: author_turn_ref,
         origin_frame_ref: "frame-b34-#{fixture_id}",
-        profile_ref: "judgment_plan_v1",
+        profile_ref: "judgment_loop_v1",
         goal: %{text: author_text, version: 1},
         authority_scope: %{
           production_write: false,

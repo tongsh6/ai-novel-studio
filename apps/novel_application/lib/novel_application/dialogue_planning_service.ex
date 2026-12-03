@@ -17,7 +17,6 @@ defmodule NovelApplication.DialoguePlanningService do
   alias NovelApplication.AgentRunFlows.AuthoringSession
   alias NovelApplication.AgentRunFlows.ChapterMissionStep
   alias NovelApplication.AgentRunFlows.FactInventory
-  alias NovelApplication.AgentRunFlows.JudgmentPlan
   alias NovelApplication.AgentRunFlows.LedgerReconciliation
   alias NovelApplication.AgentRunFlows.ToolConfirmation
   alias NovelApplication.AgentRunFlows.ToolConfirmationRun
@@ -56,7 +55,6 @@ defmodule NovelApplication.DialoguePlanningService do
     "prose_writing"
   ]
   @profile_routing_profile_ref "judgment_loop_v1"
-  @judgment_plan_profile_ref JudgmentPlan.profile_ref()
   @revision_allowed_tools ["prose_writing"]
   @ledger_reconciliation_profile_ref LedgerReconciliation.profile_ref()
   @ledger_reconciliation_allowed_tools ["ledger_reconcile"]
@@ -200,9 +198,6 @@ defmodule NovelApplication.DialoguePlanningService do
   # 机械准备（上下文组装）与判断①由 next_step_planner 按循环推进，不排 app 步骤。
   # 计划形状复用 pending_model_plan（与创作 profile"计划待模型产生"同一语义）。
   defp agent_run_agent_plan(run_id, :profile_routing),
-    do: {:ok, pending_model_plan(run_id)}
-
-  defp agent_run_agent_plan(run_id, :judgment_plan),
     do: {:ok, pending_model_plan(run_id)}
 
   defp agent_run_agent_plan(run_id, :tool_confirmation),
@@ -639,6 +634,10 @@ defmodule NovelApplication.DialoguePlanningService do
           |> Keyword.put(:quality_action_ref, action_ref)
           |> Keyword.put(:quality_revision, revision)
           |> Keyword.put(:quality_feedback, feedback)
+          |> Keyword.put(
+            :budget_selection,
+            NovelApplication.AgentObservationAssembler.budget_selection(run, snapshot.stage_state)
+          )
           |> Keyword.put(:runtime_observations, snapshot.observations)
         )
 
@@ -880,6 +879,7 @@ defmodule NovelApplication.DialoguePlanningService do
       options: [
         plan_run: run,
         plan_proposal: {run.profile_ref, NovelDomain.AgentRun.allowed_tools(run)},
+        budget_selection: Keyword.get(opts, :budget_selection),
         runtime_observations: Keyword.get(opts, :runtime_observations, []),
         capabilities: AuthoringTaskPolicy.judgment_capabilities(),
         pending_artifact_targets: NovelApplication.PendingArtifactWorkflow.targets(context),
@@ -2391,33 +2391,6 @@ defmodule NovelApplication.DialoguePlanningService do
   end
 
   defp agent_next_step_planner(
-         :judgment_plan,
-         _text,
-         context,
-         context_fetcher,
-         provider_execution,
-         input
-       ) do
-    JudgmentPlan.next_step_planner(%{
-      author_input: Map.take(input, [:text, :interaction_store]),
-      trace_persister: map_get(input, :trace_persister),
-      context: context,
-      context_fetcher:
-        context_fetcher_or_default(map_get(input, :context_fetcher) || context_fetcher),
-      provider_execution: provider_execution,
-      planner_provider_execution: map_get(input, :planner_provider_execution),
-      quality_provider_execution: map_get(input, :quality_provider_execution),
-      chapter_prose_reader: map_get(input, :chapter_prose_reader),
-      chapter_index_reader: map_get(input, :chapter_index_reader),
-      chapter_summary_reader: map_get(input, :chapter_summary_reader),
-      character_reader: map_get(input, :character_reader),
-      assumption_reader: map_get(input, :assumption_reader),
-      # B11A CP3：开新卷动作的机械规划范围（judgment 阶段透传，plot_outline 步消费）。
-      volume_scope: map_get(input, :volume_scope)
-    })
-  end
-
-  defp agent_next_step_planner(
          :tool_confirmation,
          _text,
          _context,
@@ -2481,16 +2454,11 @@ defmodule NovelApplication.DialoguePlanningService do
        do: nil
 
   defp profile_ref(:profile_routing), do: @profile_routing_profile_ref
-  defp profile_ref(:judgment_plan), do: @judgment_plan_profile_ref
   defp profile_ref(:tool_confirmation), do: @tool_confirmation_profile_ref
   defp profile_ref(:ledger_reconciliation), do: @ledger_reconciliation_profile_ref
   defp profile_ref(:fact_inventory), do: @fact_inventory_profile_ref
 
   defp allowed_tools(:profile_routing), do: @profile_routing_allowed_tools
-
-  defp allowed_tools(:judgment_plan),
-    do:
-      ~w(character_roster character_design character_evolution plot_outline world_building prose_writing)
 
   defp allowed_tools(:tool_confirmation), do: ToolConfirmationRun.allowed_tools()
   defp allowed_tools(:ledger_reconciliation), do: @ledger_reconciliation_allowed_tools

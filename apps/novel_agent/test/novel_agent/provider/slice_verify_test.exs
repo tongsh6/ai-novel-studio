@@ -86,27 +86,6 @@ defmodule NovelAgent.Provider.SliceVerifyTest do
     end
   end
 
-  test "SC-AU14-B1 fact_inventory profile 只起草一个允许的盘点步骤" do
-    prompt =
-      NovelTest.TestRequestIR.ir(
-        [
-          NovelTest.TestRequestIR.base("你是小说创作系统的 AgentRun 计划起草器。"),
-          NovelTest.TestRequestIR.scope(%{
-            goal: %{text: "", version: 1},
-            operation: %{profile_ref: "fact_inventory_v1", plan_step_targets: ["fact_inventory"]},
-            facts: %{chapters: []}
-          })
-        ],
-        tools: [NovelTest.TestRequestIR.tool("agent_plan_draft")],
-        projection: %{tool_choice: "agent_plan_draft"}
-      )
-
-    assert {:ok, result} = SliceVerify.complete(%SliceVerify{}, nil, prompt, %InferenceParams{})
-    [%{"arguments" => arguments}] = result.tool_calls
-
-    assert [%{target_tool_ref: "fact_inventory"}] = get_in(arguments, [:plan, :steps])
-  end
-
   describe "AU09 角色类型/主角语义路由" do
     test "设计主角的 character_seed 携带结构化 narrative_role=PROTAGONIST" do
       creative_prompt = creative_prompt("character_seed", "帮我设计一个主角，名字就叫林烬，是灵气稽查官。", "当前作品背景。")
@@ -241,21 +220,19 @@ defmodule NovelAgent.Provider.SliceVerifyTest do
   end
 
   test "AU04FAILTOOL marker fails only at creative tool provider stage" do
+    author = "AU04FAILTOOL 请按同批计划设计角色与世界设定。"
+
     plan_prompt =
       NovelTest.TestRequestIR.ir(
         [
-          NovelTest.TestRequestIR.base("你是小说创作系统的 AgentRun 计划起草器。"),
-          NovelTest.TestRequestIR.scope(%{
-            goal: %{text: "AU04FAILTOOL 请推翻重写第01章正文草稿。", version: 1},
-            operation: %{
-              profile_ref: "judgment_plan_v1",
-              plan_step_targets: ["context_assemble", "prose_writing"]
-            },
-            facts: %{chapters: [%{ref: "chapter:test-01", seq: 1, title: "第01章：开端"}]}
-          })
+          NovelTest.TestRequestIR.author(author, "bound"),
+          NovelTest.TestRequestIR.scope(%{goal: %{source_input_ref: "bound"}})
         ],
-        tools: [NovelTest.TestRequestIR.tool("agent_plan_draft")],
-        projection: %{tool_choice: "agent_plan_draft"}
+        tools:
+          Enum.map(
+            ~w(judgment_decision agent_plan_draft character_design world_building ask_author),
+            &NovelTest.TestRequestIR.tool/1
+          )
       )
 
     assert {:ok, plan_result} =
@@ -311,21 +288,6 @@ defmodule NovelAgent.Provider.SliceVerifyOperationScopeTest do
     }
   }
 
-  @plan_scope %{
-    goal: %{text: "请续写第02章：当前码头。", version: 2},
-    operation: %{
-      profile_ref: "judgment_plan_v1",
-      plan_step_targets: [
-        "context_assemble",
-        "chapter_mission",
-        "prose_writing",
-        "quality_review"
-      ],
-      current_plan_version: 1
-    },
-    facts: %{chapters: [%{ref: "chapter:current", seq: 2, title: "第02章：当前码头"}]}
-  }
-
   @mission_scope %{
     goal: %{text: "推进当前码头的线索。", version: 2},
     operation: %{
@@ -338,21 +300,6 @@ defmodule NovelAgent.Provider.SliceVerifyOperationScopeTest do
       }
     }
   }
-
-  for tool <- ["agent_plan_draft", "agent_plan_revision"] do
-    test "#{tool} 由当前工具决定，只按本阶段的跨能力计划响应" do
-      tool = unquote(tool)
-      assert {:ok, result} = complete(native_prompt(tool, @plan_scope))
-      assert [%{"name" => ^tool, "arguments" => arguments}] = result.tool_calls
-      assert result.content == ""
-      assert is_binary(arguments.author_reasoning)
-      refute Map.has_key?(arguments, :reason)
-      steps = arguments.plan.steps
-      assert Enum.any?(steps, &(&1.target_tool_ref == "prose_writing"))
-      assert Enum.any?(steps, &(&1.target_tool_ref == "plot_outline"))
-      refute Enum.any?(steps, &(&1.target_tool_ref == "fact_inventory"))
-    end
-  end
 
   for tool <- ["chapter_mission", "planning_mission"] do
     test "#{tool} 不被旧判断或其它使命污染，引用只来自最新 scope" do

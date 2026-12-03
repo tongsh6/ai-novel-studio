@@ -123,9 +123,6 @@ defmodule NovelAgent.Provider.Stub do
     )
   end
 
-  defp native_stage_result(tool, text) when tool in ["agent_plan_draft", "agent_plan_revision"],
-    do: native_agent_plan_result(tool, text)
-
   defp native_stage_result(tool, text) when tool in ["chapter_mission", "planning_mission"],
     do: chapter_mission_result(tool, text)
 
@@ -141,9 +138,6 @@ defmodule NovelAgent.Provider.Stub do
     planning_tool = WireToolFacts.planning_tool(prompt)
 
     cond do
-      "agent_plan_revision" in names ->
-        native_agent_plan_result("agent_plan_revision", prompt)
-
       planning_tool == "planning_mission" ->
         chapter_mission_result("planning_mission", prompt)
 
@@ -172,19 +166,10 @@ defmodule NovelAgent.Provider.Stub do
     end
   end
 
-  defp infer_non_judgment_result(prompt, text) do
-    cond do
-      WireToolFacts.tool_call?(prompt) and agent_plan_prompt?(text) ->
-        tool = WireToolFacts.specs(prompt) |> hd() |> Map.fetch!(:name)
-        native_agent_plan_result(tool, text)
-
-      # B27 CP3c/CP3d：章摘要确定性四栏（stub 与 SliceVerify 共用单一 fixture 真源）。
-      StubChapterSummary.prompt?(text) ->
-        Result.new(StubChapterSummary.body(text))
-
-      true ->
-        Result.new("echo: " <> text)
-    end
+  defp infer_non_judgment_result(_prompt, text) do
+    if StubChapterSummary.prompt?(text),
+      do: Result.new(StubChapterSummary.body(text)),
+      else: Result.new("echo: " <> text)
   end
 
   # ── 判断①（ADR-0025 方案 B 回复内联）契约样本 ──
@@ -328,8 +313,19 @@ defmodule NovelAgent.Provider.Stub do
           {judgment_narrative_content(action, text), []}
 
         action == "plan" ->
-          packet = agent_plan_draft_response_for_profile("judgment_plan_v1", prompt)
-          {"", [%{name: "agent_plan_draft", arguments: plan_tool_arguments(packet)}]}
+          packet = main_plan_response(prompt)
+
+          if get_in(TestProviderPrompt.scope_content(prompt), ["operation", "current_plan"]) do
+            {"",
+             [
+               %{
+                 name: "agent_plan_revision",
+                 arguments: plan_tool_arguments(%{packet | reason_codes: ["agent_plan_revised"]})
+               }
+             ]}
+          else
+            {"", [%{name: "agent_plan_draft", arguments: plan_tool_arguments(packet)}]}
+          end
 
         action == "await_author" ->
           {"",
@@ -622,90 +618,13 @@ defmodule NovelAgent.Provider.Stub do
       "你可以基于它继续推进创作方向。"
   end
 
-  defp agent_plan_prompt?(text),
-    do: agent_plan_draft_prompt?(text) or agent_plan_revision_prompt?(text)
-
-  defp agent_plan_draft_prompt?(text) do
-    String.contains?(text, "AgentRun 计划起草器")
-  end
-
-  defp agent_plan_revision_prompt?(text) do
-    String.contains?(text, "AgentRun 计划修订器")
-  end
-
-  defp native_agent_plan_result(tool, prompt_text) do
-    response =
-      if tool == "agent_plan_revision" do
-        agent_plan_revision_response(prompt_text)
-      else
-        agent_plan_draft_response(prompt_text)
-      end
-
-    Result.new("", nil,
-      tool_calls: [
-        %{
-          "name" => tool,
-          "arguments" => plan_tool_arguments(response)
-        }
-      ]
-    )
-  end
-
-  defp agent_plan_revision_response(prompt_text) do
-    prompt_text
-    |> agent_plan_draft_response()
-    |> Map.update!(:reasoning, &String.replace(&1, "起草", "修订"))
-    |> Map.update!(:reason_codes, fn codes ->
-      ["agent_plan_revised" | Enum.reject(codes, &(&1 == "agent_plan_drafted"))]
-      |> Enum.uniq()
-    end)
-  end
-
-  defp agent_plan_draft_response(prompt_text) do
-    prompt_text
-    |> agent_plan_profile_ref()
-    |> agent_plan_draft_response_for_profile(prompt_text)
-  end
-
-  defp agent_plan_profile_ref(prompt) do
-    get_in(TestProviderPrompt.scope_content(prompt) || %{}, ["operation", "profile_ref"])
-  end
-
-  defp agent_plan_draft_response_for_profile("judgment_plan_v1", prompt) do
+  defp main_plan_response(prompt) do
     %{
       reasoning: judgment_narrative("plan"),
       steps: [
-        plan_step("context_assemble", "explore", "先核对已有作品材料。", ["context_observation_created"]),
+        plan_step("archive_read", "explore", "先核对章节目录。", ["exploration_observation_created"])
+        |> Map.put("exploration_query", "chapters"),
         prose_writing_plan_step(prompt)
-      ],
-      reason_codes: ["agent_plan_drafted"]
-    }
-  end
-
-  defp agent_plan_draft_response_for_profile(profile_ref, _prompt_text),
-    do: agent_plan_draft_response_for_profile(profile_ref)
-
-  defp agent_plan_draft_response_for_profile("ledger_reconciliation_v1") do
-    %{
-      reasoning: "机械执行一次全书审读并物化审读报告；规则判定由系统完成，不改设定或正文。",
-      steps: [
-        plan_step("ledger_reconcile", "act", "机械执行全书审读并物化审读报告。", [
-          "ledger_reconcile_observation_exists"
-        ]),
-        plan_step("ledger_reconcile", "act", "汇总审读结论并声明未改动设定或正文。", [
-          "ledger_reconcile_turn_result_emitted",
-          "production_write_false"
-        ])
-      ],
-      reason_codes: ["agent_plan_drafted", "ledger_reconcile_plan_drafted"]
-    }
-  end
-
-  defp agent_plan_draft_response_for_profile(_profile_ref) do
-    %{
-      reasoning: "为当前目标起草一条最小执行计划。",
-      steps: [
-        plan_step("allowed_tool", "act", "执行一个允许能力。", ["goal_progress"])
       ],
       reason_codes: ["agent_plan_drafted"]
     }
@@ -762,14 +681,30 @@ defmodule NovelAgent.Provider.Stub do
   defp listed_chapter_title(_prompt_text, nil), do: nil
 
   defp listed_chapter_title(prompt, requested_chapter_raw) do
-    (get_in(TestProviderPrompt.scope_content(prompt) || %{}, ["facts", "chapters"]) || [])
-    |> Enum.find_value(fn chapter ->
-      if String.contains?(chapter["title"], requested_chapter_raw), do: chapter["title"]
-    end)
+    page =
+      prompt
+      |> NovelCommon.RequestIR.usable_observations()
+      |> Enum.filter(fn page ->
+        page.status == "ok" and page.content["tool"] == "archive_read" and
+          page.content["query"] == "chapters"
+      end)
+      |> List.last()
+
+    titles =
+      for %{"title" => title} <- List.wrap(get_in(page, [:content, "facts", "chapters"])),
+          is_binary(title),
+          named_chapter_token(title) == requested_chapter_raw,
+          do: title
+
+    case titles do
+      [title] -> title
+      _ -> nil
+    end
   end
 
   defp agent_plan_author_goal(prompt) do
-    get_in(TestProviderPrompt.scope_content(prompt) || %{}, ["goal", "text"]) || ""
+    ref = get_in(TestProviderPrompt.scope_content(prompt), ["goal", "source_input_ref"])
+    TestProviderPrompt.author_text(prompt, ref)
   end
 
   defp prose_authoring_coordinate(author_goal) do

@@ -169,6 +169,11 @@ U3-D4 角色设计退役（2026-12-03）。角色创作沿用上述主 Agent 入
 
 U3-D4 正文与大纲迁移后，普通作者请求使用主 Agent 的根预算。运行内接收计划只更新当前计划及其版本。已受理的候选细化可按该动作调整实际工具范围，作者明确续行仍由已有预算和恢复机制处理。正文传输途中已观察到唯一原生工具身份时，失败回执保留其归属，未完成的参数不会成为创作结果。工作台按 UI 46 §9.7.2 提供缩小范围的作者动作。
 
+U3-D4 主计划执行（2026-12-03）。主 Agent 在同一运行用原生 `agent_plan_draft`、`agent_plan_revision` 提交计划，模型根据实际回执提出下一操作。独立计划角色及其按位置执行的语义游标已退役。一次已提交的读取至多结算一个匹配的计划项。修订保留当前目标中已完成项的身份、内容和相对顺序；其余步骤可以调整。预算面板仅列当前目标尚待执行的步骤，作者选定的步骤限制本次交付。盘点、审读等固定应用步骤继续使用实际程序导航位置。
+
+协作暂停在下一次准入前生效；已收到的模型响应与拒收回执保留在该运行。暂停期间尚未获准的业务工具不会产生交付。已发生的真实失败仍按失败结算；恢复后重新核对当前目标、预算和候选。作者在途改目标后原目标的迟到结果保留实际消费及来源，不能为新目标授权。失活的 durable 运行继续按 §6.1 返回真实检查点并停等。
+
+
 ADR-0023 CP2 已补 D1-D7 偏离后的修订语义：已迁移 profile 在 PlanStep 全部走完但完成条件仍缺失、工具失败、质量行动 finding、Orchestrator gate deny/require_confirmation、预算不足、作者 steer 或确定性缺口命中时，不直接完成或失败；runtime 先按 `max_replans` 做确定性预算核对，有预算则调用计划修订器产出修订版 AgentPlan，并通过既有 `plan_revised` 事件携带 `evaluation_of_last.plan_holds=false`、`plan_revision.revision_reason`、`plan_version+1` 和 N-NARR 绑定的作者叙事。修订后的下一步仍只是 `AgentNextStepDecision`，不批准工具执行；act step 必须继续重建单动作 `MicroPlan` 并经过 `ExecutionOrchestrator` gate。
 
 当前真实 Tauri summary 口径：D1 `agentic-loop-tool-failure-replan` 记录 2 steps / 1 tool / 5 provider calls / 1 replan；D2 `agentic-loop-quality-deviation-replan` 记录 2 / 1 / 5 / 1，且 quality confirm 只暴露 pending candidate TurnResult，AgentRun 仍等待作者；D3 `agent-natural-language-steer` 记录 `command=steer` / `command_source=main_input` / `adjusted_goal_version=2` / `consumed_replans=0`（2026-11-04 按现存 artifact 校准；原文“1”与 evidence 不符，steer 走 `plan_adjusted` 不必然消耗 replan）/ `no_second_user_message_for_steer=true`；D4 `agentic-loop-gate-deviation-replan` 记录 2 / 0 / 3 / 1，`gate_decision_type=require_confirmation`、`gate_first_blocking_gate=authority`，writer 未 dispatch；D5 `agentic-loop-budget-deviation-replan` 记录规划总账 3 步、执行 1 步、0 tool；作者选择“接下来 2 步”触发 `budget_expanded` steps/2 并恢复同一 run；D5 `plan_revised` 属旧 conversation 路径，当前不可达；D6 `agentic-loop-plan-replan-reasoning` 记录 4 / 0 / 4 / 1 并证明修订计划恢复 `dialogue_frame` / `strategy_gate` / `response_finalize` 后继续完成；D7 `agentic-loop-deterministic-gap-replan` 记录 2 / 0 / 3 / 1，`tool_completed_event_count=0`、`log_toolbox_execute_count=0`，writer/toolbox 未执行。无偏离直通 `agentic-loop-no-deviation-direct` 记录 `initial_plan_step_count=4`、`plan_revised_event_count=0`、`consumed_replans=0`、`consumed_provider_calls=3`，证明普通路径只消费起草计划且不重规划。

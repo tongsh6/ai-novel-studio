@@ -174,8 +174,8 @@ defmodule NovelApplication.ProviderActivityProjectorTest do
   end
 
   for {operation, tool_name} <- [
-        {:draft_plan_with_meta, "agent_plan_draft"},
-        {:revise_plan_with_meta, "agent_plan_revision"}
+        {:draft, "agent_plan_draft"},
+        {:revision, "agent_plan_revision"}
       ] do
     @plan_operation operation
     @plan_tool_name tool_name
@@ -183,7 +183,7 @@ defmodule NovelApplication.ProviderActivityProjectorTest do
     test "#{tool_name} 冲突正文中的跨片段内部身份不公开，原始 Provider 证据仍完整持久" do
       run = %{
         agent_run(unique("run-plan-narrative"))
-        | profile_ref: "judgment_plan_v1",
+        | profile_ref: "judgment_loop_v1",
           authority_scope: %{production_write: false, allowed_tools: ["archive_read"]}
       }
 
@@ -250,12 +250,11 @@ defmodule NovelApplication.ProviderActivityProjectorTest do
         end
       }
 
-      result =
-        apply(NovelApplication.AgenticPlanDraftPlanner, @plan_operation, [
-          run,
-          execution,
-          snapshot
-        ])
+      input =
+        NovelApplication.TestAgenticLoopFixtures.judgment_input(plan_run: run)
+        |> NovelApplication.TestAgenticLoopFixtures.main_plan_input(@plan_operation)
+
+      result = NovelApplication.JudgmentProtocol.request_judgment(execution, snapshot, input)
 
       for _attempt <- 1..2, _chunk <- chunks do
         assert_receive {:plan_progress, event, stored, output}
@@ -269,7 +268,7 @@ defmodule NovelApplication.ProviderActivityProjectorTest do
 
       refute_receive {:plan_progress, _, _, _}, 10
 
-      assert {:error, {:agent_plan_protocol_violation, :author_narrative_content_conflict}, meta} =
+      assert {:error, {:judgment_protocol_violation, :author_narrative_content_conflict}, meta} =
                result
 
       assert meta.provider_call_count == 2

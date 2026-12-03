@@ -1,7 +1,7 @@
 # MBC 模型行为契约探针：tool-call-compliance
 #
 # 验证「计划起草的单调用 auto 原生工具协议」在指定 provider 上真实可用：
-# 穿过生产 AgenticPlanDraftPlanner（真实 prompt + schema + 解析）与真实 adapter
+# 穿过生产 JudgmentProtocol（同一主 Agent 的原生计划工具与校验）与真实 adapter
 # 请求整形（含 DeepSeek thinking×tool_choice 能力约束降级），不走 UI、秒级。
 #
 # 事故来源：2026-07-05 DeepSeek thinking 模式 HTTP 400
@@ -17,7 +17,8 @@
 # 退出码：0 通过；1 低于阈值；65 凭据/环境阻塞（全部试验均为连接/凭据类失败）。
 
 alias NovelAgent.Provider.{DeepSeek, Execution}
-alias NovelApplication.AgenticPlanDraftPlanner
+alias NovelApplication.{AuthoringTranscript, JudgmentProtocol}
+alias NovelCommon.RequestIR
 alias NovelDomain.AgentRun
 
 defmodule ModelContracts.ToolCallCompliance do
@@ -123,20 +124,61 @@ defmodule ModelContracts.ToolCallCompliance do
     # 生产同款依赖构造器：Gateway 路由 + ProviderExecution 物化 + execution refs 附回
     execution = Execution.dependency(provider: variant.provider, purpose: :author_reasoning)
 
-    case AgenticPlanDraftPlanner.draft_plan_with_meta(
-           probe_run(variant.name, index),
-           execution,
-           %{},
-           chapter_index_reader: fn _work_id ->
-             [%{id: "mbc_probe_chapter_1", seq: 1, title: "第01章：底层灵气账单"}]
-           end
-         ) do
-      {:ok, plan, meta} ->
+    run = probe_run(variant.name, index)
+
+    case JudgmentProtocol.request_judgment(execution, %{}, probe_input(run)) do
+      {:ok, %{action: "plan", plan_result: %{plan: plan, meta: meta}}} ->
         classify_success(plan, meta)
+
+      {:ok, %{action: action}} ->
+        %{outcome: :fail, detail: "expected_plan_got_#{action}"}
+
+      {:error, reason, _state} ->
+        classify_error(reason)
 
       {:error, reason} ->
         classify_error(reason)
     end
+  end
+
+  defp probe_input(run) do
+    input = %{
+      author_text: run.goal.text,
+      source_input_ref: run.parent_turn_ref,
+      scope: %{work_id: run.work_id, facts: %{}, context: %{}, coverage: %{}},
+      supplied_context_refs: [],
+      options: [
+        plan_run: run,
+        capabilities: ["prose_writing"],
+        explore: true,
+        explore_tools: ["archive_read"],
+        plan_proposal: {run.profile_ref, ["prose_writing"]}
+      ]
+    }
+
+    {:ok, transcript} = JudgmentProtocol.transcript_for_production(input)
+    call = "probe-chapter-directory"
+    read = %{action: "explore", explore_request: %{tool: "archive_read", query: "chapters"}}
+    chapter = %{ref: "chapter:mbc_probe_chapter_1", title: "第01章：底层灵气账单"}
+
+    history =
+      transcript
+      |> AuthoringTranscript.append_assistant("", [
+        RequestIR.tool_call_block("judgment_decision", read, call)
+      ])
+      |> JudgmentProtocol.observation_transcript(
+        %{tool_call_id: call},
+        %{
+          tool: "archive_read",
+          query: "chapters",
+          outcome: :observed,
+          summary: "已读取章节目录。",
+          facts: %{chapters: [chapter]},
+          refs: [chapter.ref]
+        }
+      )
+
+    Map.put(input, :transcript, history)
   end
 
   defp classify_success(plan, meta) do
@@ -179,8 +221,7 @@ defmodule ModelContracts.ToolCallCompliance do
     end
   end
 
-  # 真实生产 prompt 形状由 AgenticPlanDraftPlanner 按 profile 生成；这里只提供
-  # 一个合法的 prose profile AgentRun。探针不写库、不建 run 进程。
+  # 探针提供独立作者输入及受控的章节目录观察，主 Agent 实际接收原生计划。
   defp probe_run(variant_name, index) do
     {:ok, run} =
       AgentRun.new(%{
@@ -190,8 +231,8 @@ defmodule ModelContracts.ToolCallCompliance do
         session_id: "session_mbc_probe",
         parent_turn_ref: "turn_mbc_probe",
         origin_frame_ref: "frame_mbc_probe",
-        profile_ref: "judgment_plan_v1",
-        goal: %{text: "接着第01章往下写一段正文，自然衔接前文，推进本章情节。", version: 1},
+        profile_ref: "judgment_loop_v1",
+        goal: %{text: "先梳理并更新续写计划：接着第01章《底层灵气账单》往下写一段正文，自然衔接前文。请先给计划。", version: 1},
         authority_scope: %{production_write: false, allowed_tools: ["prose_writing"]}
       })
 

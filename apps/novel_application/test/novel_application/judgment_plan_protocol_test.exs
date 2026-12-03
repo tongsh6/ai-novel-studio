@@ -42,7 +42,7 @@ defmodule NovelApplication.JudgmentPlanProtocolTest do
         session_id: "session-judgment-fixture",
         parent_turn_ref: "author-turn",
         origin_frame_ref: "frame-judgment-fixture",
-        profile_ref: "judgment_plan_v1",
+        profile_ref: "judgment_loop_v1",
         goal: %{text: "根据本章实际内容判断", version: 1},
         authority_scope: %{production_write: false, allowed_tools: ["prose_writing"]}
       })
@@ -340,9 +340,9 @@ defmodule NovelApplication.JudgmentPlanProtocolTest do
     assert {:ok, []} = RequestIR.pending_call_ids(ir)
   end
 
-  test "已准备的上下文和阵容不占用只读计划的实际读取额度" do
+  test "当前请求实际开放的章节和档案读取合计两项，不预占额外读取" do
     steps =
-      for target <- ["context_assemble", "character_roster", "chapter_read", "archive_read"] do
+      for target <- ["chapter_read", "archive_read"] do
         Map.merge(Map.delete(hd(plan_args()["plan"]["steps"]), "authoring_intent"), %{
           "step_id" => target,
           "kind" => "explore",
@@ -367,7 +367,7 @@ defmodule NovelApplication.JudgmentPlanProtocolTest do
 
     assert judgment.action == "plan"
     assert judgment.provider_call_count == 1
-    assert length(judgment.plan_result.plan.steps) == 4
+    assert length(judgment.plan_result.plan.steps) == 2
 
     assert [%{status: "passed", reason_code: "agent_plan_validated"}] =
              validation_blocks(judgment.transcript)

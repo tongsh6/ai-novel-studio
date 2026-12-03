@@ -8,8 +8,7 @@ defmodule NovelApplication.JudgmentProtocolTest do
       judgment_call: 2,
       judgment_input: 0,
       judgment_input: 1,
-      revision_exchange: 2,
-      revision_request: 1
+      main_plan_input: 2
     ]
 
   import NovelApplication.TestAssertions,
@@ -918,26 +917,27 @@ defmodule NovelApplication.JudgmentProtocolTest do
     assert state.provider_call_count == 2
   end
 
-  test "修订拒绝旧续行工具、纯文本及混合调用，合法作者问题保持原文" do
-    input = Map.put(judgment_input(), :revision_reason, "尚缺结尾")
+  test "计划运行拒绝旧工具和混合调用，合法提问保留作者可见原文" do
+    input = main_plan_input(judgment_input(), :revision)
     ask = judgment_call("ask_author", %{question: "先改哪一段？", options: []})
     valid = judgment_response("", [ask], "revision-good")
     retired = judgment_call("continuation_decision", %{action: "continue", guidance: "补足结尾"})
 
     for invalid <- [
           judgment_response("按原目标继续。", [retired], "revision-retired"),
-          response_with_execution_refs("继续", [], "revision-text", "run-revision-text"),
           judgment_response("", [ask, retired], "revision-mixed")
         ] do
-      assert {:halt, judgment, meta} = revision_exchange(input, execution([invalid, valid]))
+      assert {:ok, judgment} =
+               JudgmentProtocol.request_judgment(execution([invalid, valid]), %{}, input)
+
       assert judgment.action == "await_author"
       assert judgment.narrative == "先改哪一段？"
-      assert meta.provider_call_count == 2
-      validations = validation_blocks(meta.judgment_transcript)
+      assert judgment.provider_call_count == 2
+      validations = validation_blocks(judgment.transcript)
       assert length(validations) == max(1, length(invalid.tool_calls)) + 1
       assert Enum.all?(Enum.drop(validations, -1), &(&1.status == "failed"))
       assert List.last(validations).status == "passed"
-      refute Map.has_key?(meta, :plan_revision)
+      assert is_nil(Map.get(judgment, :plan_result))
     end
   end
 
@@ -1019,7 +1019,7 @@ defmodule NovelApplication.JudgmentProtocolTest do
 
   test "判断入口拒绝缺失输入配对或运行身份，已有历史与父回合也不能补来源" do
     run = %{run_id: "run-explicit-judgment", parent_turn_ref: "turn:old-parent"}
-    valid = judgment_input(plan_run: run)
+    valid = %{judgment_input() | options: [plan_run: run]}
     assert {:ok, previous} = JudgmentProtocol.transcript_for_production(valid)
     provider = %Execution{result_fn: fn _ -> flunk("缺身份或作者来源不得调用 Provider") end}
 
@@ -1051,12 +1051,16 @@ defmodule NovelApplication.JudgmentProtocolTest do
     end
   end
 
-  test "没有作者输入的内部计划修订可用真实 run 建新段，不制造作者身份" do
-    input = judgment_input() |> Map.drop([:author_text, :source_input_ref])
-    ir = revision_request(input)
-    assert ir.run.run_id == input.options[:plan_run].run_id
-    refute Enum.any?(ir.messages, &(&1.role == "user"))
-    assert ir.system.run_role == "agent_plan_revision"
+  test "缺少作者来源的计划修订不能冒充作者新输入" do
+    input =
+      judgment_input()
+      |> main_plan_input(:revision)
+      |> Map.drop([:author_text, :source_input_ref])
+
+    provider = %Execution{result_fn: fn _ -> flunk("没有来源时不应派发") end}
+
+    assert {:error, :invalid_author_input} =
+             JudgmentProtocol.request_judgment(provider, %{}, input)
   end
 
   test "已有 transcript 续行严格前缀不变，重复构造与 JSON restore 三类投影一致" do
@@ -1164,16 +1168,18 @@ defmodule NovelApplication.JudgmentProtocolTest do
     raw = "  先重试 Ω\n只改第二段。\t "
     run = judgment_input().options[:plan_run]
 
-    input = %{
-      transcript: transcript,
-      author_text: raw,
-      source_input_ref: "author-turn:steer:2",
-      author_turn: %{origin: "author_choice", question_ref: "question:retry"},
-      revision_reason: "正文执行失败",
-      options: [plan_run: %{run | goal: %{text: "应用归纳的续行目标", version: 2}}]
-    }
+    input =
+      Map.merge(judgment_input(), %{
+        transcript: transcript,
+        author_text: raw,
+        source_input_ref: "author-turn:steer:2",
+        author_turn: %{origin: "author_choice", question_ref: "question:retry"},
+        revision_reason: "正文执行失败",
+        options: [plan_run: %{run | goal: %{text: "应用归纳的续行目标", version: 2}}]
+      })
+      |> main_plan_input(:revision)
 
-    request = revision_request(input)
+    request = JudgmentProtocol.request_for_production(input)
     assert Enum.take(request.messages, length(initial.messages)) == initial.messages
     author = request.messages |> Enum.filter(&(&1.role == "user")) |> List.last()
     assert author.blocks == [%{type: "text", text: raw}]
@@ -1182,17 +1188,18 @@ defmodule NovelApplication.JudgmentProtocolTest do
 
     {:ok, continued} = AuthoringTranscript.from_request_ir(request)
     repeated_input = %{input | transcript: continued}
-    repeated = revision_request(repeated_input)
+    repeated = JudgmentProtocol.request_for_production(repeated_input)
     assert {:ok, canonical} = AuthoringTranscript.to_request_ir(continued)
     assert Enum.take(repeated.messages, length(canonical.messages)) == canonical.messages
 
     assert Enum.filter(repeated.messages, &(&1.role == "user")) ==
              Enum.filter(canonical.messages, &(&1.role == "user"))
 
-    assert {:error, :author_input_conflict, _meta} =
-             revision_exchange(
-               %{repeated_input | author_text: String.trim(raw)},
-               %Execution{result_fn: fn _ -> flunk("conflicting author input dispatched") end}
+    assert {:error, :author_input_conflict} =
+             JudgmentProtocol.request_judgment(
+               %Execution{result_fn: fn _ -> flunk("conflicting author input dispatched") end},
+               %{},
+               %{repeated_input | author_text: String.trim(raw)}
              )
   end
 
@@ -1339,12 +1346,12 @@ defmodule NovelApplication.JudgmentProtocolTest do
     input =
       judgment_input()
       |> Map.put(:transcript, first.transcript)
-      |> Map.put(:revision_reason, "尚缺结尾")
+      |> main_plan_input(:revision)
 
     invalid = judgment_response("坏响应", [judgment_call("not_registered", %{})], "bad-revision")
 
-    assert {:error, {:agent_plan_protocol_violation, _}, meta} =
-             revision_exchange(input, execution([invalid, invalid]))
+    assert {:error, {:judgment_protocol_violation, _}, meta} =
+             JudgmentProtocol.request_judgment(execution([invalid, invalid]), %{}, input)
 
     assert meta.provider_call_count == 2
     assert length(assistant_messages(meta.judgment_transcript)) == 3

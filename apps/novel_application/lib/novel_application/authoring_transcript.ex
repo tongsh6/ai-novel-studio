@@ -164,23 +164,28 @@ defmodule NovelApplication.AuthoringTranscript do
   @doc "追加新的作者 turn；同一 turn 重复构造保持幂等，作者字节不被改写。"
   @spec append_author_turn(t(), String.t(), String.t()) :: t()
   def append_author_turn(transcript, author_text, turn_ref, opts \\ []) do
-    message =
-      case RequestIR.author_input_messages(author_text, turn_ref) do
-        {:ok, [message]} -> put_author_turn_origin(message, Keyword.get(opts, :author_turn))
-        _ -> raise ArgumentError, "invalid_author_input"
+    case record_author_turn(transcript, author_text, turn_ref, opts) do
+      {:ok, updated} -> updated
+      {:error, reason} -> raise ArgumentError, Atom.to_string(reason)
+    end
+  end
+
+  @doc "以真实来源追加作者原文；相同身份的不同字节返回冲突。"
+  def record_author_turn(transcript, author_text, turn_ref, opts) do
+    with {:ok, [raw]} <- RequestIR.author_input_messages(author_text, turn_ref) do
+      message = put_author_turn_origin(raw, Keyword.get(opts, :author_turn))
+
+      case Enum.find(transcript.messages, &(&1.role == "user" and author_ref(&1) == turn_ref)) do
+        nil ->
+          {:ok, %{transcript | messages: transcript.messages ++ [message]}}
+
+        existing ->
+          if Projection.text_of(existing.blocks) == author_text,
+            do: {:ok, transcript},
+            else: {:error, :author_input_conflict}
       end
-
-    existing = Enum.find(transcript.messages, &(&1.role == "user" and author_ref(&1) == turn_ref))
-
-    cond do
-      existing && Projection.text_of(existing.blocks) == author_text ->
-        transcript
-
-      existing ->
-        raise ArgumentError, "author_input_conflict"
-
-      true ->
-        %{transcript | messages: transcript.messages ++ [message]}
+    else
+      _ -> {:error, :invalid_author_input}
     end
   end
 

@@ -128,7 +128,7 @@ defmodule NovelApplication.JudgmentProtocol do
          {:ok, author_messages} <- RequestIR.author_input_messages(text, source_input_ref),
          true <- author_messages != [] or quality_action_source?(input),
          {:ok, transcript} <- new_transcript(input, profile, nil, [], []),
-         transcript = append_request_author(transcript, input, profile),
+         {:ok, transcript} <- append_request_author(transcript, input, profile),
          {view, strip_history?} = compose_session_history(transcript, input, snapshot),
          {:ok, scope} <- profile_scope(input, profile, view) do
       case Map.get(input, :transcript) do
@@ -167,7 +167,7 @@ defmodule NovelApplication.JudgmentProtocol do
   defp append_request_author(transcript, input, profile) do
     case author_text(input, profile) do
       text when is_binary(text) ->
-        AuthoringTranscript.append_author_turn(
+        AuthoringTranscript.record_author_turn(
           transcript,
           text,
           Map.get(input, :source_input_ref),
@@ -175,7 +175,7 @@ defmodule NovelApplication.JudgmentProtocol do
         )
 
       nil ->
-        transcript
+        {:ok, transcript}
     end
   end
 
@@ -308,12 +308,28 @@ defmodule NovelApplication.JudgmentProtocol do
       JudgmentToolContract.tools(profile)
       |> Enum.map(& &1.name)
       |> Enum.filter(
-        &(profile_tool_available?(&1, input) and feedback_tool_available?(&1, input) and
+        &(selection_tool_available?(&1, input) and profile_tool_available?(&1, input) and
+            feedback_tool_available?(&1, input) and
             chapter_draft_tool_available?(&1, input) and quality_action_tool_available?(&1, input))
       )
 
     [tool_names: names, tool_choice: "auto"]
   end
+
+  defp selection_tool_available?(name, input) do
+    case get_in(input, [:options, :budget_selection]) do
+      nil ->
+        true
+
+      selected ->
+        name in ~w(judgment_decision ask_author report_capability_gap) or
+          Enum.any?(selected, &(name in selection_tools(&1.target_tool_ref)))
+    end
+  end
+
+  defp selection_tools("plot_outline"), do: ["planning_mission", "plot_outline"]
+  defp selection_tools("prose_writing"), do: ["chapter_mission", "prose_writing"]
+  defp selection_tools(tool), do: [tool]
 
   defp quality_action_tool_available?(name, input) do
     case get_in(input, [:options, :quality_action_ref]) do
@@ -422,7 +438,10 @@ defmodule NovelApplication.JudgmentProtocol do
 
         input =
           input
-          |> Map.put(:options, options)
+          |> Map.put(
+            :options,
+            Keyword.put(options, :offered_tools, Enum.map(request.tools, &field(&1, :name)))
+          )
           |> Map.put(:supplied_observations, supplied_observations)
 
         invoke_prompt(exchange, request, transcript, input, profile, attempt)
@@ -500,6 +519,7 @@ defmodule NovelApplication.JudgmentProtocol do
        ) do
     with :ok <- validate_feedback_tools(provider_result, input, request),
          {:ok, judgment} <- decode_current_response(provider_result, profile, input, request),
+         :ok <- validate_budget_selection(judgment, input),
          :ok <- validate_plan_completion(judgment, input),
          :ok <- validate_feedback_action(judgment, input),
          :ok <- validate_quality_action(judgment, input),
@@ -563,18 +583,80 @@ defmodule NovelApplication.JudgmentProtocol do
     feedback = get_in(input, [:options, :quality_feedback])
     draft = get_in(input, [:options, :chapter_draft])
 
-    if feedback || draft || get_in(input, [:options, :quality_action_ref]) do
+    selected = get_in(input, [:options, :budget_selection])
+
+    if feedback || draft || selected || get_in(input, [:options, :quality_action_ref]) do
       names = Enum.map(request.tools, & &1.name)
 
       if Enum.all?(field(result, :tool_calls) || [], &(field(&1, :name) in names)),
         do: :ok,
-        else:
-          {:error,
-           if(feedback, do: :quality_feedback_scope_conflict, else: :capability_not_available)}
+        else: {:error, unavailable_tool_reason(feedback, selected)}
     else
       :ok
     end
   end
+
+  defp unavailable_tool_reason(_feedback, selected) when is_list(selected),
+    do: :budget_selection_scope_conflict
+
+  defp unavailable_tool_reason(nil, _), do: :capability_not_available
+  defp unavailable_tool_reason(_, _), do: :quality_feedback_scope_conflict
+
+  defp validate_budget_selection(judgment, input) do
+    case get_in(input, [:options, :budget_selection]) do
+      nil ->
+        :ok
+
+      selected ->
+        if selected_action?(judgment, selected),
+          do: :ok,
+          else: {:error, :budget_selection_scope_conflict}
+    end
+  end
+
+  defp selected_action?(%{action: action}, _)
+       when action in ~w(explore await_author capability_gap), do: true
+
+  defp selected_action?(%{action: "reply"}, selected), do: selected == []
+
+  defp selected_action?(%{action: "execute", capability: "plot_outline"}, selected),
+    do: Enum.any?(selected, &(&1.target_tool_ref == "plot_outline"))
+
+  defp selected_action?(%{action: action}, _)
+       when action in ~w(derive_planning_mission derive_chapter_mission), do: true
+
+  defp selected_action?(
+         %{
+           action: "submit_candidate",
+           native_candidate: %{plan_step_ref: ref, task: task},
+           capability: capability
+         } = judgment,
+         selected
+       ) do
+    Enum.any?(selected, fn step ->
+      step.step_id == ref and step.target_tool_ref == capability and
+        selected_prose_parameters?(step, judgment, task)
+    end)
+  end
+
+  defp selected_action?(_, _), do: false
+
+  defp selected_prose_parameters?(%{target_tool_ref: "prose_writing"} = step, judgment, task) do
+    Enum.all?([:target_chapter_ref, :authoring_intent, :target_word_count], fn key ->
+      expected = Map.get(step, key)
+
+      actual =
+        case key do
+          :target_chapter_ref -> task.scope[:target_chapter_ref]
+          :target_word_count -> task.output_contract[:target_word_count]
+          :authoring_intent -> Map.get(judgment, :authoring_intent)
+        end
+
+      is_nil(expected) or to_string(actual) == to_string(expected)
+    end)
+  end
+
+  defp selected_prose_parameters?(_, _, _), do: true
 
   defp validate_plan_completion(%{action: "reply"}, input) do
     run = get_in(input, [:options, :plan_run])
@@ -674,6 +756,9 @@ defmodule NovelApplication.JudgmentProtocol do
   defp correction_content({:planning_mission_invalid, reason}),
     do:
       "规划使命未通过校验（#{inspect(reason)}）。只引用当前 mission_inputs 的真实依据，使用 planning_mission 的 author_reasoning，不另写 content。"
+
+  defp correction_content(:budget_selection_scope_conflict),
+    do: "该操作不在作者本轮选定的计划步骤内。按当前 Scope 的 selected_plan_step_refs 交付对应目标，必要时读取材料或询问作者。"
 
   defp correction_content(:plan_step_ref_invalid),
     do: "计划引用必须来自当前计划中相同产物类型、尚未交付的真实步骤；不要重复交付已完成步骤，需新增义务时修订计划。"
@@ -1212,9 +1297,15 @@ defmodule NovelApplication.JudgmentProtocol do
     )
     |> put_quality_feedback_scope(Keyword.get(options, :quality_feedback))
     |> put_current_plan_scope(run)
+    |> put_selected_plan_scope(Keyword.get(options, :budget_selection))
     |> put_delivery_feedback(run, Keyword.get(options, :runtime_observations, []))
     |> AuthoringOperation.runtime_scope(run)
   end
+
+  defp put_selected_plan_scope(scope, nil), do: scope
+
+  defp put_selected_plan_scope(scope, selected),
+    do: put_in(scope, [:operation, :selected_plan_step_refs], Enum.map(selected, & &1.step_id))
 
   defp put_current_plan_scope(scope, run) do
     case NovelApplication.AgenticPlanDraftPlanner.current_goal_plan(run) do
@@ -1257,20 +1348,6 @@ defmodule NovelApplication.JudgmentProtocol do
     工具调用必须使用原生 tool_calls；不得把“<tool_call>/<function=...>”这类伪工具文本写进 content，
     也不得用伪工具文本代替作者可见答复。
     """
-  end
-
-  @doc "Decode existing author-question/gap tools in the actual plan-revision request."
-  def decode_revision_stop(result, request, input) do
-    input =
-      Map.put(input, :supplied_observations, RequestIR.visible_observations(request))
-
-    with {:ok, %{action: action} = judgment} <- decode(result, :plan_revision, input),
-         true <- action in ["await_author", "capability_gap"] do
-      {:ok, judgment}
-    else
-      false -> {:error, :invalid_tool_combination}
-      error -> error
-    end
   end
 
   defp decode_current_response(%{tool_calls: [call]} = result, :judgment, input, request) do
@@ -1618,10 +1695,7 @@ defmodule NovelApplication.JudgmentProtocol do
   defp decode(result, profile, input) when is_map(result) do
     calls = field(result, :tool_calls) || []
 
-    options =
-      input
-      |> Map.get(:options, [])
-      |> Keyword.put(:profile, profile)
+    options = Map.get(input, :options, [])
 
     with :ok <- validate_native_arguments(result),
          :ok <- validate_tools(calls, profile) do
@@ -1804,7 +1878,7 @@ defmodule NovelApplication.JudgmentProtocol do
     allowed =
       Keyword.get(options, :capabilities, []) ++
         exploration ++
-        Enum.map(JudgmentToolContract.tools(Keyword.fetch!(options, :profile)), & &1.name)
+        Keyword.fetch!(options, :offered_tools)
 
     invalid = Enum.reject(field(args, :alternative_operation_refs) || [], &(&1 in allowed))
 

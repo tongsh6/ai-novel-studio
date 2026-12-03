@@ -449,6 +449,8 @@ defmodule NovelApplication.AgentRunProseContinuationTest do
       NovelDomain.AgentPlan.new(%{
         plan_id: "plan-continuation-lineage",
         run_ref: base_run.run_id,
+        version: 1,
+        goal_version: 1,
         steps: [
           %{
             step_id: "context-completed",
@@ -516,31 +518,25 @@ defmodule NovelApplication.AgentRunProseContinuationTest do
         input
         | author_text: author_text,
           source_input_ref: "turn-continuation-lineage",
-          options: [plan_run: run]
+          options: [plan_run: run, runtime_observations: observations]
       }
-      |> Map.merge(%{
-        transcript: previous,
-        observations: observations,
-        stage_state: %{agent_plan_cursor: 1}
-      })
+      |> Map.put(:transcript, previous)
+      |> TestAgenticLoopFixtures.main_plan_input(:revision)
 
-    assert {:halt, %{action: "await_author"}, meta} =
-             TestAgenticLoopFixtures.revision_exchange(replay_input, execution)
+    assert {:ok, %{action: "await_author"} = received} =
+             NovelApplication.JudgmentProtocol.request_judgment(execution, %{}, replay_input)
 
     assert_receive {:continuation_lineage_request, request}
     refute_receive {:continuation_lineage_request, _}, 10
 
-    assert request.refs.base_refs == previous_ir.refs.base_refs
+    assert Enum.all?(previous_ir.refs.base_refs, &(&1 in request.refs.base_refs))
     assert request.refs.observation_refs == previous_ir.refs.observation_refs
     assert Enum.take(request.messages, length(previous_ir.messages)) == previous_ir.messages
 
     scope = TestProviderPrompt.scope_content(request)
 
-    assert Enum.map(scope["context"]["observations"], & &1["summary"]) ==
-             Enum.map(1..8, &"观察摘要 #{&1}")
-
-    scope_message = request.messages |> Enum.filter(&(&1.role == "scope_update")) |> List.last()
-    scope_refs = Enum.map(scope_message.source_refs, & &1.ref)
+    refute Jason.encode!(scope) =~ "观察摘要 1"
+    assert scope["operation"]["current_plan"]["plan_ref"] == run.plan_ref
     base_refs = Enum.map(request.refs.base_refs, & &1.ref)
     observed_refs = Enum.map(request.refs.observation_refs, & &1.ref)
 
@@ -548,12 +544,11 @@ defmodule NovelApplication.AgentRunProseContinuationTest do
       [run.plan_ref | Enum.flat_map(observations, &[&1.observation_id | &1.evidence_refs])]
 
     for ref <- linked_refs do
-      assert ref in scope_refs
       refute ref in base_refs
       refute ref in observed_refs
     end
 
-    transcript = meta.judgment_transcript
+    transcript = received.transcript
 
     assert {:ok, _} =
              transcript

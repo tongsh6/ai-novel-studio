@@ -2,7 +2,6 @@ defmodule NovelApplication.JudgmentPlanCompletionTest do
   use ExUnit.Case, async: true
 
   alias NovelApplication.AgentObservationAssembler
-  alias NovelApplication.AgentRunFlows.JudgmentPlan
   alias NovelDomain.{AgentPlan, AgentRun}
 
   @chapter "chapter:11111111-1111-4111-8111-111111111111"
@@ -11,9 +10,11 @@ defmodule NovelApplication.JudgmentPlanCompletionTest do
   test "EX07: a matching delivered prose result satisfies the current goal with evidence" do
     run = run([prose_step("p1")])
     [observation] = observe(run, "p1", "runtime-1", prose_result())
-    assert {:complete, decision, _} = decide(run, [observation])
-    assert decision.decision_type == :goal_satisfied
-    assert decision.observation_refs == [observation.observation_id]
+
+    assert [{%{step_id: "p1"}, ^observation}] =
+             AgentObservationAssembler.delivery_matches(run, %{observations: [observation]})
+
+    refute AgentObservationAssembler.incomplete_plan_delivery?(run, [observation])
   end
 
   for {name, changes} <- [
@@ -29,26 +30,29 @@ defmodule NovelApplication.JudgmentPlanCompletionTest do
     test "EX07: #{name} cannot satisfy the prose goal" do
       run = run([prose_step("p1")])
       observations = observe(run, "p1", "runtime-1", prose_result(unquote(Macro.escape(changes))))
-      assert_wait(run, observations)
+      assert_incomplete(run, observations)
     end
   end
 
   test "EX07: a different runtime step or run cannot donate a completion receipt" do
     run = run([prose_step("p1")])
-    assert_wait(run, observe(run, "p1", "uncommitted-runtime", prose_result()))
+    assert_incomplete(run, observe(run, "p1", "uncommitted-runtime", prose_result()))
 
     foreign = %{run | run_id: "foreign-run"}
-    assert_wait(run, observe(foreign, "p1", "runtime-1", prose_result()))
+    assert_incomplete(run, observe(foreign, "p1", "runtime-1", prose_result()))
   end
 
   test "EX07: old goal evidence does not become current after a steer" do
     previous = run([prose_step("p1")])
     observations = observe(previous, "p1", "runtime-1", prose_result())
     current = %{previous | goal: %{previous.goal | version: 2}}
-    assert_wait(current, observations)
+    assert AgentObservationAssembler.current_deliveries(current, observations) == []
 
-    revised = %{current | plan: %{current.plan | goal_version: 2, version: 2}}
-    assert_wait(revised, observations)
+    assert [{_, nil}] =
+             AgentObservationAssembler.delivery_matches(current, %{observations: observations})
+
+    revised = %{current | plan: %{current.plan | goal_version: 2, version: 2}, plan_version: 2}
+    assert_incomplete(revised, observations)
   end
 
   test "EX07: each planned delivery needs its own result; revised prefix keeps its contribution" do
@@ -56,20 +60,20 @@ defmodule NovelApplication.JudgmentPlanCompletionTest do
     [outline] = observe(first, "o1", "runtime-1", outline_result())
 
     revised = run([outline_step("o1"), prose_step("p1")], version: 2)
-    assert_wait(revised, [outline])
-    assert_wait(revised, observe(revised, "o1", "runtime-1", prose_result()))
+    assert_incomplete(revised, [outline])
+    assert_incomplete(revised, observe(revised, "o1", "runtime-1", prose_result()))
 
     [prose] = observe(revised, "p1", "runtime-2", prose_result())
-    assert {:complete, decision, _} = decide(revised, [outline, prose])
+    refute AgentObservationAssembler.incomplete_plan_delivery?(revised, [outline, prose])
 
-    assert MapSet.new(decision.observation_refs) ==
-             MapSet.new([outline.observation_id, prose.observation_id])
+    assert [{%{step_id: "o1"}, ^outline}, {%{step_id: "p1"}, ^prose}] =
+             AgentObservationAssembler.delivery_matches(revised, %{observations: [outline, prose]})
   end
 
   test "EX07: an old candidate does not satisfy a different plan step with identical capability" do
     run = run([prose_step("p1"), prose_step("p2")])
     observations = observe(run, "p1", "runtime-1", prose_result())
-    assert_wait(run, observations)
+    assert_incomplete(run, observations)
   end
 
   test "EX07: evidence must survive the real delivery selection" do
@@ -77,13 +81,15 @@ defmodule NovelApplication.JudgmentPlanCompletionTest do
     result = prose_result()
     observations = observe(run, "p1", "runtime-1", result)
 
-    assert {:complete, _, _} =
-             decide(run, AgentObservationAssembler.confirm_plan_delivery(observations, result))
+    refute AgentObservationAssembler.incomplete_plan_delivery?(
+             run,
+             AgentObservationAssembler.confirm_plan_delivery(observations, result)
+           )
 
-    assert_wait(run, AgentObservationAssembler.confirm_plan_delivery(observations, nil))
+    assert_incomplete(run, AgentObservationAssembler.confirm_plan_delivery(observations, nil))
 
     changed = put_in(result, [:adoption_state, :pending], [])
-    assert_wait(run, AgentObservationAssembler.confirm_plan_delivery(observations, changed))
+    assert_incomplete(run, AgentObservationAssembler.confirm_plan_delivery(observations, changed))
   end
 
   for {tool, type} <- [
@@ -100,12 +106,12 @@ defmodule NovelApplication.JudgmentPlanCompletionTest do
 
   defp assert_native_delivery(tool, type) do
     planned = Map.put(step("p1", tool), :artifact_type, type)
-    run = %{run([planned]) | profile_ref: "judgment_loop_v1"}
+    run = run([planned])
     delivered = result(%{tool: tool, type: type})
     [receipt] = observe(run, "p1", "runtime-1", delivered)
 
-    assert AgentObservationAssembler.completion_evidence(run, %{observations: [receipt]}) ==
-             [receipt.observation_id]
+    assert [{_, ^receipt}] =
+             AgentObservationAssembler.delivery_matches(run, %{observations: [receipt]})
 
     refute AgentObservationAssembler.incomplete_plan_delivery?(run, [receipt])
 
@@ -116,28 +122,19 @@ defmodule NovelApplication.JudgmentPlanCompletionTest do
           observe(%{run | run_id: "foreign-run"}, "p1", "runtime-1", delivered)
         ] do
       assert AgentObservationAssembler.incomplete_plan_delivery?(run, invalid)
-      assert AgentObservationAssembler.completion_evidence(run, %{observations: invalid}) == []
     end
 
     current = %{run | goal: %{run.goal | version: 2}}
 
-    assert AgentObservationAssembler.completion_evidence(current, %{observations: [receipt]}) ==
-             []
+    assert [{_, nil}] =
+             AgentObservationAssembler.delivery_matches(current, %{observations: [receipt]})
 
     changed = %{run | plan: %{run.plan | plan_id: "new-plan"}, plan_ref: "new-plan"}
     assert AgentObservationAssembler.incomplete_plan_delivery?(changed, [receipt])
   end
 
-  defp assert_wait(run, observations) do
-    assert {:await_author, decision, _} = decide(run, observations)
-    assert "plan_exhausted_without_completion" in decision.reason_codes
-  end
-
-  defp decide(run, observations) do
-    JudgmentPlan.next_step_planner(%{}).(run, 5, %{
-      stage_state: %{agent_plan_cursor: length(run.plan.steps)},
-      observations: observations
-    })
+  defp assert_incomplete(run, observations) do
+    assert AgentObservationAssembler.incomplete_plan_delivery?(run, observations)
   end
 
   defp observe(run, plan_step_ref, runtime_step_ref, result) do
@@ -169,7 +166,7 @@ defmodule NovelApplication.JudgmentPlanCompletionTest do
         work_id: "work-1",
         session_id: "session-1",
         parent_turn_ref: "author-turn",
-        profile_ref: "judgment_plan_v1",
+        profile_ref: "judgment_loop_v1",
         goal: %{text: "完成当前正文及计划要求的交付", version: 1},
         plan: plan,
         plan_ref: plan.plan_id,

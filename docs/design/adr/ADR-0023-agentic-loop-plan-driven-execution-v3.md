@@ -354,9 +354,8 @@ draft/revision fallback。
 
 - apps/novel_domain/lib/novel_domain/agent_plan.ex
 - apps/novel_application/lib/novel_application/agentic_plan_draft_planner.ex
-- apps/novel_application/lib/novel_application/agentic_deviation_signal.ex
 - apps/novel_application/lib/novel_application/agent_run_server.ex
-- apps/novel_application/test/novel_application/agentic_deviation_signal_test.exs
+- apps/novel_application/test/novel_application/agent_run_terminal_replan_test.exs
 - quality/acceptance/scenarios/b71-authoring-planning.yml
 - quality/acceptance/scenarios/b71-authoring-transcript.yml
 - quality/acceptance/scenarios/wr02-planning-mission-before-outline.yml

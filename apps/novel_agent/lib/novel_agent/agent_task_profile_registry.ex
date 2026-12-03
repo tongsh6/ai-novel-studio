@@ -6,25 +6,6 @@ defmodule NovelAgent.AgentTaskProfileRegistry do
   narrower than the global capability registry.
   """
 
-  # CP4（ADR-0025 决策 2）：判断①判"复杂"时的跨能力真计划 profile——
-  # 能力目录为可选目标集，计划由模型制定并维护（N-PLAN）。
-  @judgment_plan_profile %{
-    profile_id: "judgment_plan_v1",
-    allowed_tools: [
-      "character_roster",
-      "character_design",
-      "character_evolution",
-      "plot_outline",
-      "world_building",
-      "prose_writing"
-    ],
-    required_observations: [],
-    completion_conditions: ["planned_steps_completed"],
-    pause_conditions: ["target_work_missing", "run_budget_exhausted", "no_progress"],
-    run_policy_ref: "bounded_small_v1",
-    durable_eligible: false
-  }
-
   # 非采纳工具确认子运行（VS-00L §16.14）：只执行源动作已授权的创作能力，
   # 不继承源 run 的剩余预算；实际范围仍由本次操作 authority_scope 给出。
   @tool_confirmation_profile %{
@@ -88,7 +69,6 @@ defmodule NovelAgent.AgentTaskProfileRegistry do
 
   @spec get(String.t()) :: map() | nil
   def get("judgment_loop_v1"), do: @judgment_loop_profile
-  def get("judgment_plan_v1"), do: @judgment_plan_profile
   def get("tool_confirmation_v1"), do: @tool_confirmation_profile
   def get("ledger_reconciliation_v1"), do: @ledger_reconciliation_profile
   def get("fact_inventory_v1"), do: @fact_inventory_profile

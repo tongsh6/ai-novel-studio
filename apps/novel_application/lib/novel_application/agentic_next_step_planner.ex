@@ -1,10 +1,7 @@
 defmodule NovelApplication.AgenticNextStepPlanner do
   @moduledoc """
-  AgentRun next-step 结果的计划元数据挂载工具。
-
-  帧纪元退役（2026-07-18 回顾 B-2）：原"模型逐步选步"决策器（`next_decision` 族，
-  ADR-0023 逐步选步模式）随判断纪元被机械 cursor + 判断②取代，生产零消费后删除；
-  本模块持有计划导航读取及各 flow next_step_planner 出口的共用元数据挂载。
+  将主 Agent 的实际工具决策转换为受限 MicroPlan。固定维护流程使用本模块挂载计划元数据，
+  保存真实程序导航位置；创作计划按已提交的读取与交付回执投影进度。
   """
 
   alias NovelAgent.AgentTaskProfileRegistry
@@ -50,7 +47,19 @@ defmodule NovelApplication.AgenticNextStepPlanner do
 
   def micro_plan(_run, _sequence, _decision, _frame), do: {:error, :execution_decision_required}
 
-  @doc "当前计划导航位置。独立于 run 的累计资源消费。"
+  @doc "仅机械流程实际提供导航位置时写入/恢复游标。"
+  def checkpoint_cursor(%{profile_ref: "judgment_loop_v1"}, _stage), do: nil
+
+  def checkpoint_cursor(_run, stage) when is_map(stage) do
+    case Map.get(stage, :agent_plan_cursor, Map.get(stage, "agent_plan_cursor")) do
+      cursor when is_integer(cursor) and cursor >= 0 -> cursor
+      _ -> nil
+    end
+  end
+
+  def checkpoint_cursor(_run, _stage), do: nil
+
+  @doc "当前机械计划导航位置。"
   @spec plan_cursor(map() | nil) :: non_neg_integer()
   def plan_cursor(stage_state) when is_map(stage_state) do
     case Map.get(stage_state, :agent_plan_cursor) || Map.get(stage_state, "agent_plan_cursor") do
@@ -70,42 +79,6 @@ defmodule NovelApplication.AgenticNextStepPlanner do
 
   def plan_cursor(_stage_state), do: 0
 
-  @doc "A genuine model question or capability gap ends the revision exchange, not a plan revision."
-  def revision_terminal(run, sequence, judgment, meta) do
-    gap? = judgment.action == "capability_gap"
-    {result, trace} = NovelApplication.AuthorQuestion.turn_result(run, judgment)
-
-    codes =
-      if(gap?, do: ["goal_unfulfilled", "capability_gap"], else: ["plan_revision_await_author"]) ++
-        Map.get(meta, :reason_codes, []) ++ judgment.reason_codes
-
-    with {:ok, decision} <-
-           AgentNextStepDecision.new(%{
-             decision_id: "and_#{run.run_id}_#{sequence}_revision_terminal",
-             run_ref: run.run_id,
-             sequence: sequence,
-             decision_type: if(gap?, do: :no_progress, else: :await_author),
-             summary: judgment.narrative,
-             target_tool_ref: nil,
-             write_intent: :none,
-             risk_hint: :medium,
-             reason_codes: Enum.uniq(Enum.reject(codes, &(&1 == "agent_plan_revised"))),
-             observation_refs: [],
-             evaluation_of_last: %{advanced: false, plan_holds: false, new_constraint: nil},
-             confidence: 1.0
-           }) do
-      meta =
-        Map.merge(meta, %{
-          turn_result: result,
-          decision_trace: trace,
-          author_narrative_source: judgment.narrative_source
-        })
-
-      {if(gap?, do: :complete, else: :await_author), decision, planner_meta(meta)}
-    end
-  end
-
-  @spec with_plan_meta(term(), map() | nil) :: term()
   def with_plan_meta({:execute, step_fun, decision}, meta),
     do: {:execute, step_fun, decision, planner_meta(meta)}
 

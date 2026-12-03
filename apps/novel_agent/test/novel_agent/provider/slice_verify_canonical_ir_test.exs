@@ -161,7 +161,7 @@ defmodule NovelAgent.Provider.SliceVerifyCanonicalFullReadTest do
       args = args |> Jason.encode!() |> Jason.decode!()
 
       assert Enum.map(args["plan"]["steps"], & &1["target_tool_ref"]) ==
-               ["context_assemble", "plot_outline", "prose_writing", "character_evolution"]
+               ["archive_read", "plot_outline", "prose_writing", "character_evolution"]
     end
   end
 
@@ -194,21 +194,29 @@ defmodule NovelAgent.Provider.SliceVerifyCanonicalFullReadTest do
 
   @tag :r05_response_protocol
   test "真实计划修订只以 author_reasoning 交付计划说明" do
+    alias NovelTest.TestRequestIR, as: IR
+    author = "请先核对再补齐计划，设计角色与世界设定。"
+
+    scope = %{
+      goal: %{source_input_ref: "author"},
+      operation: %{current_plan: %{steps: [%{step_id: "read"}]}}
+    }
+
     prompt =
-      NovelTest.TestRequestIR.ir(
+      IR.ir(
         [
-          NovelTest.TestRequestIR.scope(%{
-            goal: %{text: "完成当前正文"},
-            operation: %{
-              profile_ref: "judgment_plan_v1",
-              revision_reason: "计划步骤已走完，但尚无正文产出"
-            }
-          })
+          IR.author(author, "author"),
+          IR.assistant("", [IR.tool_call("judgment_decision", %{action: "explore"}, "read-call")]),
+          IR.observation("read-call", %{
+            status: "ok",
+            content: %{tool: "archive_read", query: "characters"}
+          }),
+          IR.scope(scope)
         ],
         tools:
           Enum.map(
-            ~w(agent_plan_revision ask_author report_capability_gap),
-            &NovelTest.TestRequestIR.tool/1
+            ~w(judgment_decision agent_plan_revision ask_author report_capability_gap),
+            &IR.tool/1
           )
       )
 
@@ -367,11 +375,14 @@ defmodule NovelAgent.Provider.SliceVerifyCanonicalFullReadTest do
           NovelTest.TestRequestIR.author(raw, "goal-author"),
           NovelTest.TestRequestIR.author("较晚但不属于该目标的消息", "other-author"),
           NovelTest.TestRequestIR.scope(%{
-            goal: %{source_input_ref: "goal-author", version: 1},
-            operation: %{profile_ref: "judgment_plan_v1"}
+            goal: %{source_input_ref: "goal-author", version: 1}
           })
         ],
-        tools: [NovelTest.TestRequestIR.tool("agent_plan_draft")]
+        tools:
+          Enum.map(
+            ~w(judgment_decision agent_plan_draft ask_author),
+            &NovelTest.TestRequestIR.tool/1
+          )
       )
 
     assert {:ok, result} = SliceVerify.complete(nil, nil, prompt, %{})
@@ -380,7 +391,7 @@ defmodule NovelAgent.Provider.SliceVerifyCanonicalFullReadTest do
       result.tool_calls |> hd() |> Map.fetch!("arguments") |> Jason.encode!() |> Jason.decode!()
 
     assert Enum.map(args["plan"]["steps"], & &1["target_tool_ref"]) ==
-             ["context_assemble", "character_design", "world_building"]
+             ["archive_read", "character_design", "world_building"]
 
     assert NovelTest.TestProviderPrompt.author_text(prompt, "goal-author") ==
              "  请按另行起草计划设计角色和世界设定。 Ω\n  "

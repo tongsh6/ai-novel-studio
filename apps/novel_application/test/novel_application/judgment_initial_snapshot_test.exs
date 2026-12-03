@@ -507,7 +507,8 @@ defmodule NovelApplication.JudgmentInitialSnapshotTest do
 
     test "实际修订请求产出 canonical IR，作者输入与内部目标不混同" do
       input = input()
-      ir = TestAgenticLoopFixtures.revision_request(input)
+      current = TestAgenticLoopFixtures.main_plan_input(input, :revision)
+      ir = JudgmentProtocol.request_for_production(current)
 
       assert Enum.any?(
                ir.messages,
@@ -515,19 +516,16 @@ defmodule NovelApplication.JudgmentInitialSnapshotTest do
                    TestAgenticLoopFixtures.message_text(&1) == input.author_text)
              )
 
-      assert Enum.sort(Enum.map(ir.tools, & &1.name)) ==
-               ~w(agent_plan_revision ask_author report_capability_gap)
-
+      names = Enum.map(ir.tools, & &1.name)
+      assert "agent_plan_revision" in names
+      refute "agent_plan_draft" in names
       assert :ok = RequestIR.validate(ir)
       assert capture(ir).tools != []
 
-      internal =
-        TestAgenticLoopFixtures.revision_request(
-          Map.drop(input, [:author_text, :source_input_ref])
-        )
-
-      refute Enum.any?(internal.messages, &(&1.role == "user"))
-      assert NovelTest.TestProviderPrompt.scope_content(internal)["goal"]["version"] == 1
+      assert {:error, :invalid_author_input} =
+               JudgmentProtocol.transcript_for_production(
+                 Map.drop(current, [:author_text, :source_input_ref])
+               )
     end
 
     test "新建与刷新均只登记显式供应材料，不提升普通 Scope 来源" do
@@ -644,53 +642,37 @@ defmodule NovelApplication.JudgmentInitialSnapshotTest do
       {creative, transcript} =
         production_request(input(capabilities: ["prose_writing"], plan_run: run))
 
-      {:ok, observation} =
-        NovelDomain.AgentObservation.new(%{
-          observation_id: "observation:timeout",
-          run_ref: run.run_id,
-          step_ref: "step:failed",
-          observation_type: :custom,
-          source_ref: "evidence:timeout",
-          summary: "已有章节计划，尚无本轮正文",
-          evidence_refs: ["evidence:unread"]
-        })
+      revision_input =
+        input(plan_run: run)
+        |> TestAgenticLoopFixtures.main_plan_input(:revision)
+        |> Map.put(:scope_source_refs, ["evidence:unread"])
+        |> Map.put(:transcript, transcript)
 
-      revision_input = %{
-        transcript: transcript,
-        revision_reason: "正文调用超时，尚未形成候选",
-        observations: [observation],
-        options: [plan_run: %{run | goal: %{run.goal | version: 3}, plan_version: 2}]
-      }
-
-      continued = TestAgenticLoopFixtures.revision_request(revision_input)
+      continued = JudgmentProtocol.request_for_production(revision_input)
       assert Enum.take(continued.messages, length(creative.messages)) == creative.messages
       assert continued.refs.base_refs == creative.refs.base_refs
       assert continued.refs.observation_refs == creative.refs.observation_refs
       assert {:ok, continued_transcript} = AuthoringTranscript.from_request_ir(continued)
       scope = AuthoringTranscript.current_scope(continued_transcript)
-      assert scope.content["goal"]["version"] == 3
-      assert scope.content["operation"]["revision_reason"] == revision_input.revision_reason
-
-      assert scope.content["context"]["observations"] |> Enum.map(& &1["summary"]) ==
-               ["已有章节计划，尚无本轮正文"]
-
-      assert scope.versions["goal_version"] == 3
-      assert scope.versions["plan_version"] == 2
+      assert scope.versions["goal"] == run.goal.version
+      assert scope.versions["plan"] == revision_input.options[:plan_run].plan_version
       assert Enum.any?(scope.source_refs, &(&1.ref == "evidence:unread"))
       refute %{ref: "evidence:unread"} in continued.refs.base_refs
+      plan = scope.content["operation"]["current_plan"]
+      assert plan["goal_version"] == run.goal.version
+      assert [step] = plan["steps"]
 
       for target <- ~w(chat_completions responses_api anthropic_messages) do
         assert {:ok, wire} = Projection.project(continued, target)
         bytes = Jason.encode!(wire)
         assert occurrences(bytes, "根据本章实际内容判断") == 1
-        assert bytes =~ "正文调用超时，尚未形成候选"
-        assert bytes =~ "已有章节计划，尚无本轮正文"
+        assert bytes =~ step["description"]
       end
 
       assert {:ok, restored} = restore(continued_transcript)
 
       replayed =
-        TestAgenticLoopFixtures.revision_request(%{revision_input | transcript: restored})
+        JudgmentProtocol.request_for_production(%{revision_input | transcript: restored})
 
       assert {:ok, canonical} = AuthoringTranscript.to_request_ir(restored)
       assert Enum.take(replayed.messages, length(canonical.messages)) == canonical.messages
@@ -711,7 +693,7 @@ defmodule NovelApplication.JudgmentInitialSnapshotTest do
         session_id: "session-judgment-fixture",
         parent_turn_ref: "author-turn",
         origin_frame_ref: "frame-judgment-fixture",
-        profile_ref: "judgment_plan_v1",
+        profile_ref: "judgment_loop_v1",
         goal: %{text: author_text, version: 1},
         authority_scope: %{production_write: false, allowed_tools: ["prose_writing"]}
       })

@@ -285,28 +285,44 @@ defmodule NovelApplication.AgentRunProviderSettlementTest do
   end
 
   test "selected-step recovery retains the actual blocked tool-group demand", %{run: run} do
-    assert_read_group_admission(run, 3, {:selected_steps, ["read", "finalize"]})
+    assert_read_group_admission(run, 3, {:selected_steps, ["characters", "rules"]})
   end
 
-  # This is a runtime admission test, not a product archive workflow. The model can
-  # choose arbitrary independent reads; the four references here exercise a group.
+  # 只验证同一运行的原子工具准入，从真实作品读回结果；本例不调用模型。
   defp assert_read_group_admission(run, tool_limit, mode \\ :next_step) do
     parent = self()
     refs = ["profile", "characters", "rules", "stats"]
+    {:ok, work} = NovelApplication.WorkService.create(%{"title" => "按真实额度读取档案组"})
+    {:ok, session} = NovelPersistence.WorkSessionRepo.ensure_active_for_work(work.id)
 
-    plan = %{
-      plan_id: "read-group",
-      steps: [
-        %{step_id: "read", target_tool_ref: "archive_read", description: "read"},
-        %{step_id: "finalize", target_tool_ref: "archive_read", description: "finish read goal"}
-      ]
-    }
+    {:ok, plan} =
+      NovelDomain.AgentPlan.new(%{
+        plan_id: "plan-#{run.run_id}",
+        run_ref: run.run_id,
+        version: 1,
+        goal_version: run.goal.version,
+        steps:
+          for(
+            query <- ["characters", "rules"],
+            do: %{
+              step_id: query,
+              kind: :explore,
+              target_tool_ref: "archive_read",
+              exploration_query: query,
+              description: "读取档案 #{query}"
+            }
+          )
+      })
 
     run = %{
       run
-      | profile_ref: "judgment_plan_v1",
+      | profile_ref: "judgment_loop_v1",
+        work_id: work.id,
+        workspace_id: work.id,
+        session_id: session.id,
         plan: plan,
         plan_ref: plan.plan_id,
+        plan_version: plan.version,
         authority_scope: %{production_write: false, allowed_tools: ["archive_read"]},
         budget: %{run.budget | max_provider_calls: 0, max_tool_calls: tool_limit, max_steps: 4}
     }
@@ -332,6 +348,12 @@ defmodule NovelApplication.AgentRunProviderSettlementTest do
     assert_receive {:terminal, :run_completed}, 2_000
     assert {:ok, state} = AgentRunService.state(run.run_id)
     assert state.run.consumed_budget.tool_calls == 4
+
+    assert Enum.map(state.run.plan.steps, &{&1.step_id, &1.status}) == [
+             {"characters", :done},
+             {"rules", :done}
+           ]
+
     assert state.provider_usage.consumed == 0
     assert state.provider_usage.reserved == 0
     assert ProviderRunLog.list_runs(run.run_id) == []
@@ -359,22 +381,66 @@ defmodule NovelApplication.AgentRunProviderSettlementTest do
         risk_hint: :low
       })
 
-    step = fn current, _sequence, snapshot ->
-      execute_read_group(current, snapshot, parent, refs)
+    step = fn current, seq, snapshot ->
+      execute_read_group(current, seq, snapshot, parent, refs)
     end
 
     {:execute, step, decision}
   end
 
-  defp execute_read_group(run, snapshot, parent, refs) do
+  defp execute_read_group(run, sequence, snapshot, parent, refs) do
     actions = Enum.map(refs, &%{ref: "#{run.current_step_ref}:#{&1}", tool_name: "archive_read"})
 
     with :ok <- AgentRunBudget.admit_tools(snapshot, actions) do
-      Enum.each(refs, &send(parent, {:read, &1}))
+      observations =
+        Enum.map(refs, fn query ->
+          {:ok, actual} =
+            NovelApplication.ExplorationService.run(
+              run.work_id,
+              "archive_read",
+              query,
+              run.session_id
+            )
+
+          send(parent, {:read, query})
+
+          {:ok, obs} =
+            NovelDomain.AgentObservation.new(%{
+              observation_id: "#{run.current_step_ref}:observation:#{query}",
+              run_ref: run.run_id,
+              step_ref: run.current_step_ref,
+              observation_type: :custom,
+              summary: actual.summary,
+              source_ref: "#{run.current_step_ref}:#{query}",
+              evidence_refs: ["#{run.current_step_ref}:#{query}" | actual.refs],
+              structured_payload: %{
+                stage: :exploration_observed,
+                tool: actual.tool,
+                query: actual.query,
+                outcome: to_string(actual.outcome),
+                goal_version: run.goal.version,
+                next_offset: Map.get(actual, :next_offset)
+              }
+            })
+
+          obs
+        end)
+
+      {:ok, step} =
+        NovelDomain.AgentStep.new(%{
+          step_id: run.current_step_ref,
+          run_ref: run.run_id,
+          sequence: sequence,
+          goal: run.goal.text,
+          status: :completed,
+          idempotency_key: run.current_step_ref
+        })
 
       {:ok,
        %{
-         stage_state: %{read_group_completed: true, agent_plan_cursor: 1},
+         step: step,
+         observations: observations,
+         stage_state: %{read_group_completed: true},
          progress_signature: "read-group-completed"
        }}
     end

@@ -222,13 +222,14 @@ defmodule NovelApplication.AgentRunRecovery do
 
   defp checkpoint_plan_navigation(run, task, stale_reason)
        when stale_reason in [nil, "durable_runtime_not_live"] do
-    case get_in(task.checkpoint_data || %{}, ["agent_run"]) do
-      %{"plan_version" => version, "agent_plan_cursor" => cursor}
-      when version == run.plan_version and is_integer(cursor) and cursor >= 0 ->
-        %{agent_plan_cursor: cursor}
+    checkpoint = get_in(task.checkpoint_data || %{}, ["agent_run"]) || %{}
 
-      _ ->
-        %{}
+    with %{"plan_version" => version} when version == run.plan_version <- checkpoint,
+         cursor when is_integer(cursor) <-
+           NovelApplication.AgenticNextStepPlanner.checkpoint_cursor(run, checkpoint) do
+      %{agent_plan_cursor: cursor}
+    else
+      _ -> %{}
     end
   end
 

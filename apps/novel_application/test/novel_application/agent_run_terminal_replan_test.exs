@@ -1,162 +1,380 @@
 defmodule NovelApplication.AgentRunTerminalReplanTest do
-  use ExUnit.Case, async: false
+  use NovelPersistence.DataCase, async: false
 
-  alias Ecto.Adapters.SQL.Sandbox
-  alias NovelAgent.Provider.Execution
-  alias NovelApplication.AgentRunFlows.JudgmentPlan
-  alias NovelApplication.AgentRunService
-  alias NovelApplication.AuthoringTranscript
-  alias NovelApplication.TestAgenticLoopFixtures
-  alias NovelCommon.Contracts.ProviderOutput
+  alias NovelApplication.{
+    AgentRunService,
+    AuthoringTranscript,
+    DialoguePlanningService,
+    TestAgenticLoopFixtures
+  }
+
   alias NovelCommon.RequestIR
-  alias NovelDomain.AgentPlan
-  alias NovelPersistence.Repo
 
-  setup do
-    :ok = Sandbox.checkout(Repo)
-    :ok = Sandbox.mode(Repo, {:shared, self()})
-    :ok
-  end
+  test "修订到只剩已完成的读取，主 Agent 可以询问作者并保留已接收的版本和历史" do
+    {:ok, work} = NovelApplication.WorkService.create(%{"title" => "读完再计划"})
+    {:ok, session} = NovelPersistence.WorkSessionRepo.ensure_active_for_work(work.id)
 
-  test "judgment_plan_v1 修订没有剩余步骤时保留计划历史和开销，并诚实等待作者" do
-    parent = self()
-    run_id = "terminal-replan-#{System.unique_integer([:positive, :monotonic])}"
-    attrs = run_attrs(run_id, "judgment_plan_v1", "context_assemble")
-    prior = prior_transcript(attrs)
-    execution = revision_provider(parent, "context_assemble")
-    flow_planner = JudgmentPlan.next_step_planner(%{planner_provider_execution: execution})
+    read =
+      TestAgenticLoopFixtures.plan_step("read", "archive_read", "核查角色")
+      |> Map.put("exploration_query", "characters")
 
-    planner = fn run, sequence, snapshot ->
-      snapshot =
-        Map.put(snapshot, :stage_state, %{
-          agent_plan_cursor: 1,
-          judgment_transcript: prior
+    draft =
+      TestAgenticLoopFixtures.plan_step("make", "character_design", "创建待审角色",
+        kind: "act",
+        write_intent: "tentative"
+      )
+
+    start = TestAgenticLoopFixtures.plan_tool_call_result("先查角色，有依据再做候选。", [read, draft])
+
+    revision =
+      TestAgenticLoopFixtures.plan_tool_call_result("本次先保留已经完成的查档，设定由作者决定。", [read],
+        tool_name: "agent_plan_revision"
+      )
+
+    question = "作品还没有已采纳的角色。希望我从哪种人物开始？"
+
+    calls = [
+      start.tool_calls,
+      [
+        TestAgenticLoopFixtures.judgment_call("judgment_decision", %{
+          action: "explore",
+          explore_request: %{tool: "archive_read", query: "characters"}
         })
+      ],
+      revision.tool_calls,
+      [TestAgenticLoopFixtures.judgment_call("ask_author", %{question: question, options: []})]
+    ]
 
-      result = flow_planner.(run, sequence, snapshot)
-      send(parent, {:terminal_plan_result, result})
-      result
-    end
+    run = start!(work, session, calls, "先看看我的角色，在没有依据时允许改计划并停下来问我。")
 
-    assert {:ok, ^run_id} =
-             AgentRunService.start_bounded(
-               NovelApplication.TestAgentEventRelay.observe(attrs, fn event ->
-                 send(parent, {:run_event, event.event_type, event})
-               end),
-               next_step_planner: planner
-             )
+    events =
+      NovelApplication.TestAgentEventRelay.collect_agent_events_until(:awaiting_author, 5_000)
 
-    _run_pid = NovelApplication.TestAgentRunCleanup.register_run(run_id)
-
-    on_exit(fn -> AgentRunService.cancel(run_id) end)
-    assert_receive {:revision_request, _prompt}, 2_000
-    assert_receive {:terminal_plan_result, {:await_author, decision, meta}}, 2_000
-    assert decision.decision_type == :await_author
-    assert %{plan_version: 2} = decision.plan_revision
-    refute Map.has_key?(meta, :provider_call_count)
-    assert meta.agent_plan.version == 2
-
-    assert meta.judgment_transcript.messages |> Enum.take(length(prior.messages)) ==
-             prior.messages
-
-    assert_receive {:run_event, :awaiting_author, event}, 2_000
-    assert "plan_exhausted_without_completion" in event.reason_codes
-    refute event.summary =~ "模型内部计划说明"
-
-    assert {:ok, state} = AgentRunService.state(run_id)
+    assert [{:plan_revised, revised}] = Enum.filter(events, fn {t, _} -> t == :plan_revised end)
+    assert revised.payload.plan_version == 2
+    assert Enum.any?(events, fn {t, e} -> t == :awaiting_author and e.summary == question end)
+    assert {:ok, state} = AgentRunService.state(run)
     assert state.run.status == :awaiting_author
+    assert state.run.profile_ref == "judgment_loop_v1"
     assert state.run.plan_version == 2
-    assert state.run.plan.version == 2
-    assert state.run.consumed_budget.provider_calls == 1
     assert state.run.consumed_budget.replans == 1
-    assert state.stage_state.judgment_transcript == meta.judgment_transcript
+    assert state.run.consumed_budget.provider_calls == 4
+    assert state.run.consumed_budget.tool_calls == 1
+    assert state.run.pending_artifact_refs == []
     assert {:ok, ir} = AuthoringTranscript.to_request_ir(state.stage_state.judgment_transcript)
     assert {:ok, []} = RequestIR.pending_call_ids(ir)
-    refute_receive {:revision_request, _}, 20
-    refute_receive {:run_event, :run_completed, _}, 20
+
+    assert ["agent_plan_draft", "judgment_decision", "agent_plan_revision", "ask_author"] ==
+             for(m <- ir.messages, b <- m.blocks, b.type == "tool_call", do: b.name)
   end
 
-  defp run_attrs(run_id, profile, target) do
-    {:ok, plan} =
-      AgentPlan.new(%{
-        plan_id: "plan-#{run_id}",
-        run_ref: run_id,
-        version: 1,
-        goal_version: 1,
-        steps: [plan_step(target)]
+  test "主 Agent 用完最后一个执行名额时，只提供尚未兑现的步骤" do
+    {:ok, work} = NovelApplication.WorkService.create(%{"title" => "读完再计划"})
+    {:ok, session} = NovelPersistence.WorkSessionRepo.ensure_active_for_work(work.id)
+
+    read =
+      TestAgenticLoopFixtures.plan_step("read", "archive_read", "查现有角色")
+      |> Map.put("exploration_query", "characters")
+
+    world =
+      TestAgenticLoopFixtures.plan_step("world", "world_building", "创建设定",
+        kind: "act",
+        write_intent: "tentative"
+      )
+      |> Map.put("artifact_type", "world_setting")
+
+    plan = TestAgenticLoopFixtures.plan_tool_call_result("先查角色再创建设定。", [read, world])
+
+    archive =
+      TestAgenticLoopFixtures.judgment_call("judgment_decision", %{
+        action: "explore",
+        explore_request: %{tool: "archive_read", query: "characters"}
       })
 
-    work_id = Ecto.UUID.generate()
+    create =
+      TestAgenticLoopFixtures.judgment_call("world_building", %{
+        artifact_type: "world_setting",
+        items: [%{item_id: "setting", title: "店规", body: "日落后关店。"}]
+      })
 
-    %{
-      run_id: run_id,
-      workspace_id: work_id,
-      work_id: work_id,
-      session_id: Ecto.UUID.generate(),
-      parent_turn_ref: "turn-#{run_id}",
-      origin_frame_ref: "frame-#{run_id}",
-      profile_ref: profile,
-      goal: %{text: "已有核查尚未满足目标，请调整计划后继续。", version: 1},
-      authority_scope: %{production_write: false, allowed_tools: [target]},
-      plan: plan,
-      plan_ref: plan.plan_id,
-      plan_version: 1,
-      completed_step_refs: ["step-1"],
-      budget: %{
-        max_steps: 5,
-        max_provider_calls: 5,
-        max_tool_calls: 5,
-        max_replans: 1,
-        max_pending_artifacts: 3
-      }
-    }
+    run =
+      start!(work, session, [plan.tool_calls, [archive], [create]], "先查角色，再设计一个世界设定。",
+        author_limits: %{max_steps: 1},
+        run_mode: :durable
+      )
+
+    events =
+      NovelApplication.TestAgentEventRelay.collect_agent_events_until(:awaiting_author, 5_000)
+
+    assert {:ok, state} = AgentRunService.state(run)
+    assert state.run.profile_ref == "judgment_loop_v1"
+    assert state.run.budget.max_steps == 1
+    assert state.run.consumed_budget.execution_steps == 1
+    assert state.run.consumed_budget.tool_calls == 1
+
+    assert Enum.any?(events, fn {type, e} ->
+             type == :exploration_observed and e.payload[:tool] == "archive_read"
+           end)
+
+    current = NovelApplication.AgenticPlanDraftPlanner.current_goal_plan(state.run)
+
+    assert Enum.map(current.steps, &{&1.step_id, &1.status}) == [
+             {"read", "done"},
+             {"world", "pending"}
+           ]
+
+    assert state.run.pending_artifact_refs == []
+    assert Enum.map(state.final_turn_result.plan_step_selection, & &1.step_ref) == ["world"]
+    task = NovelPersistence.LongRunTaskLog.get(state.run.long_run_task_ref)
+    checkpoint = task.checkpoint_data["agent_run"]
+    refute Map.has_key?(checkpoint, "agent_plan_cursor")
+    assert checkpoint["plan_version"] == state.run.plan_version
+    assert checkpoint["consumed_budget"]["execution_steps"] == 1
+
+    # 同一隔离库旧记录携带的机械游标既不能变更实际计划，也不能授予离线继续执行。
+    [{owner, _}] = Registry.lookup(NovelApplication.AgentRunRegistry, run)
+    assert :ok = DynamicSupervisor.terminate_child(NovelApplication.AgentRunSupervisor, owner)
+    legacy = put_in(task.checkpoint_data, ["agent_run", "agent_plan_cursor"], 2)
+    assert {:ok, _task} = NovelPersistence.LongRunTaskLog.update(task, %{checkpoint_data: legacy})
+    assert {:ok, [recovered]} = AgentRunService.recover_durable(work.id, session.id)
+    refute recovered.runtime_live?
+    refute Map.has_key?(recovered.stage_state, :agent_plan_cursor)
+    assert recovered.run.consumed_budget.execution_steps == 1
+    assert recovered.run.plan_version == state.run.plan_version
+    assert recovered.run.pending_artifact_refs == []
+
+    assert {:ok, []} =
+             RequestIR.pending_call_ids(
+               elem(AuthoringTranscript.to_request_ir(recovered.authoring_transcript), 1)
+             )
   end
 
-  defp prior_transcript(attrs) do
-    AuthoringTranscript.new(attrs,
-      base_text: "计划是建议，实际操作仍需应用逐步授权。",
-      author_text: attrs.goal.text,
-      author_turn_ref: attrs.parent_turn_ref
-    )
+  for fault <- [:other_capability, :other_step, :replan] do
+    test "作者选步拒绝 #{fault}，完成后由下一次授权继续剩余目标" do
+      assert_selected_delivery!(unquote(fault))
+    end
   end
 
-  defp revision_provider(parent, target) do
-    %Execution{
-      result_fn: fn prompt ->
-        send(parent, {:revision_request, prompt})
-        narrative = "模型内部计划说明：当前没有可继续执行的新增步骤。"
+  defp assert_selected_delivery!(fault) do
+    {:ok, work} = NovelApplication.WorkService.create(%{"title" => "作者选定的交付范围"})
+    {:ok, session} = NovelPersistence.WorkSessionRepo.ensure_active_for_work(work.id)
 
-        calls =
-          TestAgenticLoopFixtures.native_tool_calls("agent_plan_revision", %{
-            "plan" => %{"steps" => [plan_step(target)]},
-            "author_reasoning" => narrative,
-            "reason_codes" => ["agent_plan_revised"],
-            "confidence" => 0.9
-          })
+    read =
+      TestAgenticLoopFixtures.plan_step("read", "archive_read", "读取作品角色")
+      |> Map.put("exploration_query", "characters")
+
+    role =
+      TestAgenticLoopFixtures.plan_step("role", "character_design", "待审角色",
+        kind: "act",
+        write_intent: "tentative"
+      )
+
+    world =
+      TestAgenticLoopFixtures.plan_step("world", "world_building", "待审设定",
+        kind: "act",
+        write_intent: "tentative"
+      )
+      |> Map.merge(%{"artifact_type" => "world_setting", "depends_on" => ["read"]})
+
+    remaining =
+      if fault == :other_step,
+        do: %{world | "step_id" => "second-world", "description" => "另一份独立的设定"},
+        else: role
+
+    plan =
+      TestAgenticLoopFixtures.plan_tool_call_result("先核角色，随后创建设定和角色。", [read, world, remaining])
+
+    lookup =
+      TestAgenticLoopFixtures.judgment_call("judgment_decision", %{
+        action: "explore",
+        explore_request: %{tool: "archive_read", query: "characters"}
+      })
+
+    create_world =
+      TestAgenticLoopFixtures.judgment_call("world_building", %{
+        artifact_type: "world_setting",
+        items: [%{item_id: "chosen-world", title: "鸽塔", body: "夜间由信鸽传信。"}]
+      })
+
+    create_role =
+      TestAgenticLoopFixtures.judgment_call("character_design", %{
+        items: [
+          %{item_id: "other-role", title: "钟十三", body: "看守鸽塔的信使。", narrative_role: "PROTAGONIST"}
+        ]
+      })
+
+    create_world = put_in(create_world, [:arguments, :plan_step_ref], "world")
+
+    other =
+      if fault == :other_step do
+        put_in(create_world, [:arguments, :plan_step_ref], "second-world")
+        |> put_in([:arguments, :items], [
+          %{item_id: "second-setting", title: "塔楼", body: "塔楼底层封闭。"}
+        ])
+      else
+        put_in(create_role, [:arguments, :plan_step_ref], "role")
+      end
+
+    bad =
+      if fault == :replan do
+        TestAgenticLoopFixtures.plan_tool_call_result("扩大到现在所有目标。", [read, world, remaining],
+          tool_name: "agent_plan_revision"
+        ).tool_calls
+      else
+        [other]
+      end
+
+    run =
+      start!(
+        work,
+        session,
+        [
+          plan.tool_calls,
+          [lookup],
+          [create_world],
+          bad,
+          [create_world],
+          [other],
+          {:reply, "设定与剩余候选已经交付。"}
+        ],
+        "先核角色再起草设定与人物，等我选择下一步。",
+        author_limits: %{max_steps: 1}
+      )
+
+    NovelApplication.TestAgentEventRelay.collect_agent_events_until(:awaiting_author, 5_000)
+    assert {:ok, first} = AgentRunService.state(run)
+
+    assert {:error, :step_selection_invalid} =
+             TestAgenticLoopFixtures.continue_budget(first.run, {:selected_steps, ["read"]})
+
+    assert {:ok, receipt} =
+             TestAgenticLoopFixtures.continue_budget(first.run, {:selected_steps, ["world"]})
+
+    assert receipt.selected_step_refs == ["world"]
+
+    events =
+      NovelApplication.TestAgentEventRelay.collect_agent_events_until(:awaiting_author, 5_000)
+
+    assert {:ok, stopped} = AgentRunService.state(run)
+
+    new_candidates =
+      for {:artifact_created, e} <- events,
+          p <- e.payload.turn_result.adoption_state.pending,
+          do: p.artifact_type
+
+    assert new_candidates == [:world_setting]
+
+    assert Enum.map(stopped.final_turn_result.plan_step_selection, & &1.step_ref) == [
+             remaining["step_id"]
+           ]
+
+    assert stopped.run.consumed_budget.tool_calls == 2
+    assert {:ok, ir} = AuthoringTranscript.to_request_ir(stopped.stage_state.judgment_transcript)
+
+    assert [%{call_id: rejected}] =
+             for(
+               m <- ir.messages,
+               b <- m.blocks,
+               b.type == "validation_result" and
+                 b.reason_code == "budget_selection_scope_conflict",
+               do: b
+             )
+
+    assert Enum.any?(ir.messages, fn m ->
+             Enum.any?(m.blocks, &(&1.type == "tool_call" and &1.call_id == rejected))
+           end)
+
+    assert stopped.run.plan_version == first.run.plan_version
+
+    assert Enum.map(stopped.run.plan.steps, & &1.step_id) == [
+             "read",
+             "world",
+             remaining["step_id"]
+           ]
+
+    assert {:ok, _} = TestAgenticLoopFixtures.continue_budget(stopped.run, :next_step)
+
+    final_events =
+      NovelApplication.TestAgentEventRelay.collect_agent_events_until(:run_completed, 5_000)
+
+    assert [{:artifact_created, last}] =
+             Enum.filter(final_events, fn {t, _} -> t == :artifact_created end)
+
+    [last_pending] = last.payload.turn_result.adoption_state.pending
+
+    assert last_pending.artifact_type ==
+             if(fault == :other_step, do: :world_setting, else: :character_seed)
+
+    assert {:ok, final} = AgentRunService.state(run)
+    assert final.run.consumed_budget.tool_calls == 3
+    assert length(final.run.pending_artifact_refs) == 2
+    assert length(NovelPersistence.WorkSessionRepo.adoption_inbox(work.id).pending_adoptions) == 2
+    assert {:ok, []} = RequestIR.pending_call_ids(ir)
+  end
+
+  defp start!(work, session, calls, goal, opts \\ []) do
+    {:ok, seq} = Agent.start_link(fn -> calls end)
+
+    execution = %NovelAgent.Provider.Execution{
+      result_fn: fn _ ->
+        action = Agent.get_and_update(seq, fn [now | rest] -> {now, rest} end)
+
+        {content, calls} =
+          case action do
+            {:reply, text} -> {text, []}
+            tools -> {"", tools}
+          end
 
         {:ok,
-         %{
-           content: "",
-           tool_calls: calls,
-           provider_output: %ProviderOutput{
-             provider_run_ref: "terminal-replan-provider-run",
-             provider_call_ref: "terminal-replan-provider-call",
-             status: :ok,
-             content: %{text: "", tool_calls: calls}
-           }
-         }}
+         TestAgenticLoopFixtures.judgment_response(
+           content,
+           calls,
+           TestAgenticLoopFixtures.unique_provider_call_id("pc-revise-terminal")
+         )}
       end
     }
-  end
 
-  defp plan_step(target) do
-    %{
-      "step_id" => "step-1",
-      "kind" => "explore",
-      "description" => "核对当前范围。",
-      "success_criteria" => ["完成核对"],
-      "target_tool_ref" => target,
-      "write_intent" => "none"
-    }
+    parent = self()
+
+    input =
+      Map.merge(
+        %{
+          text: goal,
+          work_id: work.id,
+          workspace_id: work.id,
+          session_id: session.id,
+          turn_id: "turn-terminal-plan",
+          interaction_store: &NovelPersistence.InteractionLifecycle.call/2
+        },
+        Map.new(opts)
+      )
+
+    assert {:ok, spec} =
+             DialoguePlanningService.plan_agent_run(
+               input,
+               NovelPersistence.WorkspaceContext.context_fetcher_with_query(),
+               execution
+             )
+
+    attrs =
+      NovelApplication.TestAgentEventRelay.observe(spec.run_attrs, fn e ->
+        send(parent, {:agent_event, e.event_type, e})
+      end)
+
+    start =
+      if spec.run_attrs.run_mode == :durable,
+        do: &AgentRunService.start_durable/2,
+        else: &AgentRunService.start_bounded/2
+
+    assert {:ok, run} =
+             start.(attrs,
+               next_step_planner: spec.next_step_planner,
+               interaction_store: spec.interaction_store,
+               interaction_input: spec.interaction_input
+             )
+
+    NovelApplication.TestAgentRunCleanup.register_run(run)
+
+    run
   end
 end

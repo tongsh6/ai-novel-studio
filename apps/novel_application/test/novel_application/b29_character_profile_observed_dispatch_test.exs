@@ -560,7 +560,7 @@ defmodule NovelApplication.B29CharacterProfileObservedDispatchTest do
         session_id: "session-role-display",
         parent_turn_ref: "role-author-turn",
         origin_frame_ref: "frame-role-display",
-        profile_ref: "judgment_plan_v1",
+        profile_ref: "judgment_loop_v1",
         goal: %{text: author_text, version: 1},
         authority_scope: %{production_write: false, allowed_tools: ["revise_character_profile"]}
       })

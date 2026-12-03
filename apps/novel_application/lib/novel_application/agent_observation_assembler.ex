@@ -62,6 +62,31 @@ defmodule NovelApplication.AgentObservationAssembler do
     end)
   end
 
+  @doc "当前主 Agent 的预算选择只绑定原目标及原计划版本，已执行义务以真实回执为准。"
+  def budget_selection(
+        %{
+          profile_ref: "judgment_loop_v1",
+          goal: %{version: goal},
+          plan_ref: ref,
+          plan_version: version
+        } = run,
+        %{
+          selection_scope: %{
+            goal_version: goal,
+            plan_ref: ref,
+            plan_version: version,
+            selected_step_refs: selected
+          }
+        }
+      ) do
+    case NovelApplication.AgenticPlanDraftPlanner.current_goal_plan(run) do
+      %{steps: steps} -> Enum.filter(steps, &(&1.step_id in selected and &1.status != "done"))
+      nil -> nil
+    end
+  end
+
+  def budget_selection(_, _), do: nil
+
   @doc "Current plan obligations are settled only by real committed delivery observations."
   def incomplete_plan_delivery?(run, observations) do
     if NovelApplication.AgenticPlanDraftPlanner.current_goal_plan(run) do
@@ -73,17 +98,16 @@ defmodule NovelApplication.AgentObservationAssembler do
     end
   end
 
-  @doc "A model may reorganize unfinished work, not rewrite already delivered obligations."
+  @doc "修订可以调整剩余计划，已经实际完成的步骤保留内容、身份与相对顺序。"
   def validate_delivered_plan_revision(run, plan, observations) do
-    delivered = delivery_matches(run, %{observations: observations})
+    current = refresh_main_plan(run, observations)
+    completed = Enum.filter(field(current.plan, :steps), &(field(&1, :status) in [:done, "done"]))
+    ids = MapSet.new(completed, &field(&1, :step_id))
+    retained = Enum.filter(plan.steps, &MapSet.member?(ids, field(&1, :step_id)))
 
-    if Enum.all?(delivered, fn
-         {_step, nil} ->
-           true
-
-         {step, _} ->
-           Enum.any?(plan.steps, &(step_identity(&1) == step_identity(step)))
-       end), do: :ok, else: {:error, :completed_plan_delivery_changed}
+    if Enum.map(retained, &step_identity/1) == Enum.map(completed, &step_identity/1),
+      do: :ok,
+      else: {:error, :completed_plan_delivery_changed}
   end
 
   defp step_identity(step), do: step |> NovelCommon.RequestIR.json_value() |> Map.delete("status")
@@ -178,17 +202,62 @@ defmodule NovelApplication.AgentObservationAssembler do
     put_field(step, :status, if(done, do: :done, else: :pending))
   end
 
-  defp current_read_completed?(run, observations, step) do
-    Enum.any?(observations, fn observation ->
-      payload = observation.structured_payload
+  @doc "一次真实读取至多履行一个当前计划项；绑定随观察一起提交。"
+  def bind_plan_reads(observations, run) do
+    case NovelApplication.AgenticPlanDraftPlanner.current_goal_plan(run) do
+      nil ->
+        observations
 
-      observation.run_ref == run.run_id and observation.step_ref in run.completed_step_refs and
-        field(payload, :goal_version) == run.goal.version and
-        field(payload, :stage) in [:exploration_observed, "exploration_observed"] and
-        field(payload, :tool) == field(step, :target_tool_ref) and
-        field(payload, :query) == field(step, :exploration_query) and
-        field(payload, :outcome) in ~w(observed empty_result) and
-        is_nil(field(payload, :next_offset))
+      plan ->
+        pending = Enum.reject(field(plan, :steps), &(field(&1, :status) in [:done, "done"]))
+        {bound, _remaining} = Enum.map_reduce(observations, pending, &bind_plan_read(&1, &2, run))
+        bound
+    end
+  end
+
+  defp bind_plan_read(observation, steps, run) do
+    with {_, _} = read <- read_operation(observation, run),
+         step when not is_nil(step) <- Enum.find(steps, &(plan_read_operation(&1) == read)) do
+      binding = %{plan_ref: run.plan_ref, plan_step_ref: field(step, :step_id)}
+      {put_in(observation.structured_payload[:plan_read], binding), List.delete(steps, step)}
+    else
+      _ -> {observation, steps}
+    end
+  end
+
+  defp read_operation(%AgentObservation{run_ref: id, structured_payload: payload}, %{
+         run_id: id,
+         goal: %{version: version}
+       }) do
+    case {field(payload, :goal_version), field(payload, :stage), field(payload, :outcome),
+          field(payload, :next_offset)} do
+      {^version, stage, outcome, nil}
+      when stage in [:exploration_observed, "exploration_observed"] and
+             outcome in ~w(observed empty_result) ->
+        {field(payload, :tool), field(payload, :query)}
+
+      _ ->
+        nil
+    end
+  end
+
+  defp read_operation(_, _), do: nil
+
+  defp plan_read_operation(step) do
+    if field(step, :kind) in [:explore, "explore"],
+      do: {field(step, :target_tool_ref), field(step, :exploration_query)}
+  end
+
+  defp current_read_completed?(run, observations, step) do
+    operation = plan_read_operation(step)
+
+    Enum.any?(observations, fn observation ->
+      binding = field(observation.structured_payload, :plan_read)
+
+      is_tuple(operation) and read_operation(observation, run) == operation and
+        observation.step_ref in run.completed_step_refs and
+        field(binding, :plan_ref) == run.plan_ref and
+        field(binding, :plan_step_ref) == field(step, :step_id)
     end)
   end
 

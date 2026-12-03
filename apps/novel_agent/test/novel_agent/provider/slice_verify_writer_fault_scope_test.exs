@@ -42,19 +42,9 @@ defmodule NovelAgent.Provider.SliceVerifyWriterFaultScopeTest do
              complete(native_prompt("submit_tentative_artifact", @prose_scope, [], [current]))
   end
 
-  test "历史正文不得让续行或质量工具误超时" do
-    for {tool, scope} <- [
-          {"agent_plan_revision",
-           %{
-             operation: %{
-               profile_ref: "judgment_plan_v1",
-               revision_reason: "当前正文未完成。"
-             }
-           }},
-          {"report_quality_findings", %{operation: %{prose_text: "夜色落在城门上。"}}}
-        ] do
-      assert {:ok, _result} = complete(native_prompt(tool, scope, [@prose_scope]))
-    end
+  test "历史正文不得让质量工具误超时" do
+    scope = %{operation: %{prose_text: "夜色落在城门上。"}}
+    assert {:ok, _} = complete(native_prompt("report_quality_findings", scope, [@prose_scope]))
   end
 
   test "后续角色创作只按最新 scope 判定，不受历史正文或正文内容字段污染" do

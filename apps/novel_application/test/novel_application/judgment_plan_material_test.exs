@@ -503,7 +503,7 @@ defmodule NovelApplication.JudgmentPlanMaterialTest do
   end
 
   @tag :r05_mixed_plan_material
-  test "单调用混合计划的只读结果进入后续Writer并与原计划调用和持久段绑定" do
+  test "同一主 Agent 的混合计划实读后生成原生世界设定，绑定计划调用与持久记录" do
     parent = self()
     {:ok, work} = WorkService.create(%{title: "混合计划材料"})
     {:ok, session} = WorkSessionRepo.ensure_active_for_work(work.id)
@@ -639,7 +639,7 @@ defmodule NovelApplication.JudgmentPlanMaterialTest do
     refute_receive {:mixed_plan_request, _, _}, 100
   end
 
-  test "计划实读后记忆更新，下一实际 Writer 撤销旧观察与 Base，不重读注入新正文" do
+  test "计划实读后记忆更新，主 Agent 撤销旧观察资格，未重读的新字节不能进入创作请求" do
     parent = self()
     {:ok, work} = WorkService.create(%{title: "计划材料版本变更"})
     {:ok, session} = WorkSessionRepo.ensure_active_for_work(work.id)
@@ -761,7 +761,6 @@ defmodule NovelApplication.JudgmentPlanMaterialTest do
                     author_reasoning: "先核对已确认规则，创作产出保持待采纳。",
                     plan: %{
                       steps: [
-                        plan_step("context", "context_assemble", "explore", "组装当前作品上下文。"),
                         plan_step("read", "memory_recall", "explore", "读取指定规则。")
                         |> Map.put(
                           :exploration_query,

@@ -122,25 +122,24 @@ defmodule NovelApplication.JudgmentOperationContractTest do
     for invalid_ref <- ["agent_plan_draft", "continuation_decision"] do
       invalid = gap_call([invalid_ref])
       corrected = %{gap_call(["agent_plan_revision"]) | id: "tool-gap-revision"}
-      input = Map.put(judgment_input(), :revision_reason, "还没有可逐字登记的原文")
+
+      input =
+        NovelApplication.TestAgenticLoopFixtures.main_plan_input(judgment_input(), :revision)
 
       responses = [
         judgment_response("请提供需要保留的原文。", [invalid], "revision-invalid"),
         judgment_response("请提供需要保留的原文。", [corrected], "revision-corrected")
       ]
 
-      assert {:halt, judgment, meta} =
-               NovelApplication.TestAgenticLoopFixtures.revision_exchange(
-                 input,
-                 execution(responses)
-               )
+      assert {:ok, judgment} =
+               JudgmentProtocol.request_judgment(execution(responses), %{}, input)
 
       assert judgment.action == "capability_gap"
-      assert meta.provider_call_count == 2
-      assert [failed, passed] = blocks(meta.judgment_transcript, "validation_result")
+      assert judgment.provider_call_count == 2
+      assert [failed, passed] = blocks(judgment.transcript, "validation_result")
       assert failed.status == "failed"
       assert passed.status == "passed"
-      refute Map.has_key?(meta, :plan_revision)
+      assert is_nil(Map.get(judgment, :plan_result))
     end
   end
 

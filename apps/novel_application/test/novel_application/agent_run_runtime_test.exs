@@ -3224,8 +3224,7 @@ defmodule NovelApplication.AgentRunRuntimeTest do
     observation
   end
 
-  # 探索观察的 production 形状（DialoguePlanningService.judgment_explore_result /
-  # JudgmentPlan.execute_exploration_decision_step 同源结构化载荷）。
+  # DialoguePlanningService.judgment_explore_result 产生的结构化探索观察。
   defp exploration_observation(run_id, query, outcome, facts) do
     {:ok, observation} =
       AgentObservation.new(%{

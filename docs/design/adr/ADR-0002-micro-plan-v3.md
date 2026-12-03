@@ -385,7 +385,7 @@ v3 不继承 v2 Router-first 拓扑，也不把 v2 intent routing 结果直接�
 - apps/novel_application/lib/novel_application/trace_writer.ex
 - apps/novel_domain/test/novel_domain/micro_plan_test.exs
 - apps/novel_application/test/novel_application/execution_authority_test.exs
-- quality/acceptance/scenarios/judgment-plan-multi-step.yml
+- quality/acceptance/scenarios/b71-authoring-planning.yml
 - quality/acceptance/scenarios/wr02-planning-mission-before-outline.yml
 - pending: 原p1-chapter-plan-minimum.yml（2c34c706前版保留）原章节计划生成的因果绑定、输入差异与显式采纳待同源核证；大纲使命不能代签完整章节计划采纳。
 

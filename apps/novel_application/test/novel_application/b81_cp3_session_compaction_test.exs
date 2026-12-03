@@ -488,7 +488,7 @@ defmodule NovelApplication.B81Cp3SessionCompactionTest do
         segment.run
         |> Map.merge(%{
           origin_frame_ref: "frame-#{segment.run.run_id}",
-          profile_ref: "judgment_plan_v1",
+          profile_ref: "judgment_loop_v1",
           goal: %{text: author_text, version: 1},
           authority_scope: %{production_write: false, allowed_tools: ["prose_writing"]}
         })

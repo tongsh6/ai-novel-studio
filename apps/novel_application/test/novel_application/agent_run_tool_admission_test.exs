@@ -194,6 +194,150 @@ defmodule NovelApplication.AgentRunToolAdmissionTest do
     end
   end
 
+  for {outcome, terminal} <- [{:candidate, :run_paused}, {:transport_failure, :run_failed}] do
+    @tag :pause_admission
+    test "Provider 已准入后作者暂停：#{outcome} 按真实结果收口为 #{terminal}", %{dependency: dependency} do
+      assert_pause_during_provider(unquote(outcome), unquote(terminal), dependency)
+    end
+  end
+
+  defp assert_pause_during_provider(outcome, terminal, dependency) do
+    alias NovelAgent.Provider.{AdapterExecution, Result}
+    alias NovelApplication.{AuthoringCheckpoint, DialoguePlanningService, WorkService}
+    alias NovelPersistence.{InteractionLifecycle, WorkSessionRepo, WorkspaceContext}
+    parent = self()
+    {:ok, work} = WorkService.create(%{title: "暂停新工具准入"})
+    {:ok, session} = WorkSessionRepo.ensure_active_for_work(work.id)
+
+    Application.put_env(:novel_application, :compaction_summary_test_provider, fn _request,
+                                                                                  _params,
+                                                                                  ctx ->
+      send(parent, {:provider_in_flight, self(), ctx.provider_call_ref})
+
+      receive do
+        :finish ->
+          result =
+            case outcome do
+              :candidate ->
+                {:ok,
+                 Result.new("", nil,
+                   tool_calls: [
+                     %{
+                       id: "native-before-pause",
+                       name: "character_design",
+                       arguments: %{
+                         items: [%{item_id: "before-pause", title: "守灯人", body: "他负责夜巡。"}]
+                       }
+                     }
+                   ]
+                 )}
+
+              :transport_failure ->
+                {:error,
+                 %{
+                   type: :provider_internal,
+                   message: "transport failed after admission",
+                   retryable: false
+                 }}
+            end
+
+          AdapterExecution.materialize_result(result, ctx,
+            initial_events: AdapterExecution.initial_events(ctx)
+          )
+      end
+    end)
+
+    input = %{
+      text: "设计一个待我采纳的守灯人。",
+      work_id: work.id,
+      workspace_id: work.id,
+      session_id: session.id,
+      turn_id: "pause-author",
+      interaction_store: &InteractionLifecycle.call/2
+    }
+
+    assert {:ok, spec} =
+             DialoguePlanningService.plan_agent_run(
+               input,
+               WorkspaceContext.context_fetcher_with_query(),
+               dependency
+             )
+
+    attrs =
+      TestAgentEventRelay.observe(spec.run_attrs, fn event ->
+        send(parent, {:pause_event, event.event_type})
+      end)
+
+    assert {:ok, run_id} =
+             AgentRunService.start_bounded(attrs,
+               next_step_planner: spec.next_step_planner,
+               provider_execution: dependency,
+               interaction_store: spec.interaction_store,
+               interaction_input: spec.interaction_input
+             )
+
+    TestAgentRunCleanup.register_run(run_id)
+
+    assert_receive {:provider_in_flight, worker, pcall}, 3_000
+
+    try do
+      assert :ok = AgentRunService.pause(run_id)
+      assert_receive {:pause_event, :interrupt_requested}, 2_000
+    after
+      send(worker, :finish)
+    end
+
+    assert_receive {:pause_event, ^terminal}, 3_000
+    assert {:ok, state} = AgentRunService.state(run_id)
+    assert state.run.consumed_budget.provider_calls == 1
+    assert state.run.consumed_budget.tool_calls == 0
+    assert state.run.pending_artifact_refs == []
+    record = AgentRunLog.get_run(run_id)
+    assert record.consumed_budget["provider_calls"] == 1
+    assert record.consumed_budget["tool_calls"] == 0
+    events = AgentRunLog.list_events(run_id)
+
+    assert Enum.filter(Enum.map(events, & &1.event_type), &(&1 in ~w(run_failed run_paused))) ==
+             [Atom.to_string(terminal)]
+
+    refute Enum.any?(events, &(&1.event_type in ["artifact_created", "tool_admitted"]))
+
+    if outcome == :candidate do
+      assert state.run.status == :paused
+      assert {:ok, segment, :session_segment} = AuthoringCheckpoint.restore(record, nil)
+
+      assert [%{call_id: "native-before-pause"}] =
+               for(
+                 m <- segment.messages,
+                 m[:provider_call_ref] == pcall,
+                 b <- m.blocks,
+                 b.type == "tool_call" and b.name == "character_design",
+                 do: b
+               )
+
+      assert [
+               %{
+                 status: "failed",
+                 reason_code: "creative_result_rejected",
+                 detail: %{
+                   "artifact_refs" => [],
+                   "adoption_required" => true,
+                   "canon_written" => false
+                 }
+               }
+             ] =
+               for(
+                 m <- segment.messages,
+                 b <- m.blocks,
+                 b.type == "validation_result" and b.call_id == "native-before-pause",
+                 do: b
+               )
+    else
+      assert state.run.status == :failed
+      assert record.status == "failed"
+    end
+  end
+
   test "a goal change supersedes late completion even without another tool admission", %{run: run} do
     assert_goal_supersedes(run, :completed)
   end

@@ -41,7 +41,7 @@ defmodule NovelApplication.TurnInteractionServiceTest do
       session_id: session.id,
       parent_turn_ref: "turn_#{run_id}",
       origin_frame_ref: "frame_#{run_id}",
-      profile_ref: "judgment_plan_v1",
+      profile_ref: "judgment_loop_v1",
       goal: %{text: "查看作品档案", version: 1},
       trigger: %{kind: "user_message"},
       authority_scope: %{production_write: false, allowed_tools: ["archive_read"]}

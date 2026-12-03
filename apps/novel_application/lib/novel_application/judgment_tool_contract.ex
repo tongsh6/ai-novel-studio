@@ -47,9 +47,6 @@ defmodule NovelApplication.JudgmentToolContract do
     ]
   end
 
-  def tools(:plan_revision),
-    do: [NovelApplication.AgentPlanToolContract.tool("agent_plan_revision"), question(), gap()]
-
   @doc "判断调用合法工具组合的唯一文案真源（prompt 与纠错回执共用）。"
   def legal_combination_guidance, do: @legal_combination_guidance
 
@@ -116,8 +113,11 @@ defmodule NovelApplication.JudgmentToolContract do
     missing = format_fields(Map.get(detail, :missing, []))
     allowed = format_fields(Map.get(detail, :allowed, []))
 
+    fields = Enum.map_join(Map.get(detail, :field_errors, []), "", &"字段错误：#{&1}。")
+
     "本次响应的工具参数未通过 schema 校验：只填该工具当前分支声明的字段。参数类型和非空要求也须符合契约。" <>
       "上次未允许字段：#{disallowed}；缺少必填字段：#{missing}；#{Map.get(detail, :tool)} 允许字段：#{allowed}。" <>
+      fields <>
       JudgmentDecisionToolContract.specific_guidance(detail) <>
       "保留原任务、目标、来源与范围，只纠正工具参数结构。"
   end
@@ -318,6 +318,14 @@ defmodule NovelApplication.JudgmentToolContract do
       case wire_schema do
         %{properties: %{action: %{enum: actions}}} -> Map.put(detail, :allowed_actions, actions)
         _ -> detail
+      end
+
+    detail =
+      if name in ~w(agent_plan_draft agent_plan_revision) do
+        errors = NovelApplication.AgentPlanToolContract.validation_errors(args)
+        Map.put(detail, :field_errors, Enum.take(errors, 12))
+      else
+        detail
       end
 
     {:error, {:invalid_tool_arguments, detail}}

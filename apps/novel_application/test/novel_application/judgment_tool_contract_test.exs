@@ -54,8 +54,7 @@ defmodule NovelApplication.JudgmentToolContractTest do
       {:judgment, "propose_work_profile_revision",
        %{title: "主线", body: "主动追查", field: "main_goal", value: "查清旧账"}},
       {:judgment, "report_capability_gap", %{dialogue_goal: "核对材料", missing_effect: "尚无可用操作"}},
-      {:plan_revision, "report_capability_gap",
-       %{dialogue_goal: "核对材料", missing_effect: "尚无可用操作"}}
+      {:judgment, "report_capability_gap", %{dialogue_goal: "核对材料", missing_effect: "尚无可用操作"}}
     ]
 
     for {profile, name, arguments} <- cases do
@@ -210,7 +209,7 @@ defmodule NovelApplication.JudgmentToolContractTest do
   end
 
   @tag :r08_gap_contract
-  test "R08 两个生产判断 profile 的规则与缺口工具两处说明供应同一有据替代边界" do
+  test "R08 起草与修订时同一主 Agent 的规则和缺口工具说明都给出有据替代边界" do
     clauses = [
       "仅提供本轮可用操作目录或已供应材料证实可行的替代路径",
       "没有可确认的替代路径时如实说明",
@@ -224,7 +223,9 @@ defmodule NovelApplication.JudgmentToolContractTest do
 
     for ir <- [
           JudgmentProtocol.request_for_production(judgment_input),
-          Fixtures.revision_request(continuation_input)
+          JudgmentProtocol.request_for_production(
+            Fixtures.main_plan_input(continuation_input, :revision)
+          )
         ] do
       gap = Enum.find(RequestIR.Tools.tool_specs(ir), &(&1.name == "report_capability_gap"))
       schema = RequestIR.json_value(gap.input_schema)
@@ -253,19 +254,17 @@ defmodule NovelApplication.JudgmentToolContractTest do
     }
 
     for arguments <- [base, Map.put(base, :alternative_operation_refs, [])] do
-      for profile <- [:judgment, :plan_revision] do
-        gap =
-          Enum.find(JudgmentToolContract.tools(profile), &(&1.name == "report_capability_gap"))
+      gap =
+        Enum.find(JudgmentToolContract.tools(:judgment), &(&1.name == "report_capability_gap"))
 
-        refute "alternative_operation_refs" in gap.input_schema.required
-        assert ToolArgumentSchema.valid?(arguments, gap.input_schema)
+      refute "alternative_operation_refs" in gap.input_schema.required
+      assert ToolArgumentSchema.valid?(arguments, gap.input_schema)
 
-        assert :ok =
-                 JudgmentToolContract.validate(
-                   [%{name: "report_capability_gap", arguments: arguments}],
-                   profile
-                 )
-      end
+      assert :ok =
+               JudgmentToolContract.validate(
+                 [%{name: "report_capability_gap", arguments: arguments}],
+                 :judgment
+               )
 
       call = Fixtures.judgment_call("report_capability_gap", arguments)
       ref = "gap-empty-#{System.unique_integer([:positive])}"
@@ -403,7 +402,7 @@ defmodule NovelApplication.JudgmentToolContractTest do
         session_id: "scope-contract-session",
         parent_turn_ref: "scope-contract-author",
         origin_frame_ref: "scope-contract-frame",
-        profile_ref: "judgment_plan_v1",
+        profile_ref: "judgment_loop_v1",
         goal: %{text: "请按已读材料提出修订候选。", version: 1},
         authority_scope: %{production_write: false, allowed_tools: ["prose_writing"]}
       })

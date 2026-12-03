@@ -299,7 +299,6 @@ R5=B 已分项确认，作者选择与边界见 [B49 R5](../../../tasks/slices/B
 
 - apps/novel_application/lib/novel_application/dialogue_planning_service.ex
 - apps/novel_application/lib/novel_application/trace_writer.ex
-- apps/novel_application/lib/novel_application/agent_run_flows/judgment_plan.ex
 - apps/novel_application/lib/novel_application/execution_orchestrator.ex
 - apps/novel_application/lib/novel_application/blocked_decision_trace.ex
 - apps/novel_domain/lib/novel_domain/orchestrator_decision.ex
@@ -308,7 +307,7 @@ R5=B 已分项确认，作者选择与边界见 [B49 R5](../../../tasks/slices/B
 - apps/novel_application/lib/novel_application/replay_service.ex
 - apps/novel_application/lib/novel_application/trace_replay_service.ex
 - apps/novel_application/lib/novel_application/available_action_builder.ex
-- apps/novel_application/lib/novel_application/agentic_deviation_signal.ex
+- apps/novel_application/lib/novel_application/agent_run_server.ex
 - apps/novel_application/lib/novel_application/agent_narrative_source.ex
 - apps/novel_agent/lib/novel_agent/tools/creative_tool_adapter.ex
 - apps/novel_agent/lib/novel_agent/tools/text_analysis_adapter.ex

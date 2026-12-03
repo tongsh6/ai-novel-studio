@@ -139,8 +139,8 @@ defmodule NovelApplication.TurnExecutionService do
 
     case {decision.decision_type, decision.first_blocking_gate, facts[:prepared_execution]} do
       {:allow_tool, _, %{input: input} = prepared} ->
-        notify(opts, :on_admitted, decision)
-        {:result, input[:context], execute_prepared(prepared, decision)}
+        admitted = after_tool_admission(prepared, opts[:on_admitted], decision)
+        {:result, input[:context], execute_prepared(admitted, decision)}
 
       {_, "missing_policy", %{input: input, coordinate: coordinate, missing: missing}} ->
         {:result, input[:context],
@@ -153,6 +153,19 @@ defmodule NovelApplication.TurnExecutionService do
 
   defp notify(opts, key, decision) do
     if callback = Keyword.get(opts, key), do: callback.(decision)
+  end
+
+  defp after_tool_admission(prepared, nil, _decision), do: prepared
+
+  defp after_tool_admission(%{input: input} = prepared, notify, decision) do
+    admit = fn actions ->
+      with :ok <- NovelApplication.AgentRunBudget.admit_tools(input, actions) do
+        notify.(decision)
+        :ok
+      end
+    end
+
+    %{prepared | input: Map.put(input, :tool_admission, admit)}
   end
 
   @doc "Bind native prose to the actual sent material and current chapter, without generating or granting a write."

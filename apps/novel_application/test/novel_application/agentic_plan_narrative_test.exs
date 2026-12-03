@@ -19,7 +19,7 @@ defmodule NovelApplication.AgenticPlanNarrativeTest do
         session_id: "session_plan_narrative",
         parent_turn_ref: "turn_plan_narrative",
         origin_frame_ref: "frame_plan_narrative",
-        profile_ref: "judgment_plan_v1",
+        profile_ref: "judgment_loop_v1",
         goal: %{text: "只读取第一章并分析人物选择，不生成候选、不修改作品", version: 1},
         authority_scope: %{production_write: false, allowed_tools: ["context_assemble"]}
       })
@@ -28,8 +28,8 @@ defmodule NovelApplication.AgenticPlanNarrativeTest do
   end
 
   for {operation, tool_name} <- [
-        {:draft_plan_with_meta, "agent_plan_draft"},
-        {:revise_plan_with_meta, "agent_plan_revision"}
+        {:draft, "agent_plan_draft"},
+        {:revision, "agent_plan_revision"}
       ] do
     @operation operation
     @tool_name tool_name
@@ -57,8 +57,8 @@ defmodule NovelApplication.AgenticPlanNarrativeTest do
             do: :author_narrative_content_conflict,
             else: :author_visible_narrative_invalid
 
-        assert {:error, {:agent_plan_protocol_violation, ^reason}, meta} =
-                 apply(AgenticPlanDraftPlanner, @operation, [run, execution(calls), %{}])
+        assert {:error, {:judgment_protocol_violation, ^reason}, meta} =
+                 run_operation(@operation, run, execution(calls))
 
         assert meta.provider_call_count == 2
         assert validation_statuses(meta.judgment_transcript) == ["failed", "failed"]
@@ -98,7 +98,7 @@ defmodule NovelApplication.AgenticPlanNarrativeTest do
         ])
 
       assert {:ok, _plan, meta} =
-               apply(AgenticPlanDraftPlanner, @operation, [run, provider, %{}])
+               run_operation(@operation, run, provider)
 
       assert meta.summary == accepted
       assert meta.provider_call_count == 2
@@ -128,13 +128,9 @@ defmodule NovelApplication.AgenticPlanNarrativeTest do
 
       result = %{original | tool_calls: [changed]}
 
-      assert {:error, {:agent_plan_protocol_violation, :tool_call_not_bound_to_provider_output},
+      assert {:error, {:judgment_protocol_violation, :tool_call_not_bound_to_provider_output},
               meta} =
-               apply(AgenticPlanDraftPlanner, @operation, [
-                 run,
-                 execution(List.duplicate({:ok, result}, 2)),
-                 %{}
-               ])
+               run_operation(@operation, run, execution(List.duplicate({:ok, result}, 2)))
 
       assert meta.provider_call_count == 2
       assert validation_statuses(meta.judgment_transcript) == ["failed", "failed"]
@@ -147,9 +143,8 @@ defmodule NovelApplication.AgenticPlanNarrativeTest do
         results =
           for _ <- 1..2, do: {:ok, response(content, @tool_name, author_reasoning: accepted)}
 
-        assert {:error, {:agent_plan_protocol_violation, :author_narrative_content_conflict},
-                meta} =
-                 apply(AgenticPlanDraftPlanner, @operation, [run, execution(results), %{}])
+        assert {:error, {:judgment_protocol_violation, :author_narrative_content_conflict}, meta} =
+                 run_operation(@operation, run, execution(results))
 
         assert meta.provider_call_count == 2
         assert validation_statuses(meta.judgment_transcript) == ["failed", "failed"]
@@ -158,7 +153,7 @@ defmodule NovelApplication.AgenticPlanNarrativeTest do
       result = response("", @tool_name, author_reasoning: accepted)
 
       assert {:ok, _plan, meta} =
-               apply(AgenticPlanDraftPlanner, @operation, [run, execution([{:ok, result}]), %{}])
+               run_operation(@operation, run, execution([{:ok, result}]))
 
       assert meta.summary == accepted
       assert meta.author_narrative_source.source_type == "provider_output_tool_narrative"
@@ -166,7 +161,7 @@ defmodule NovelApplication.AgenticPlanNarrativeTest do
     end
   end
 
-  test "inline plan 与独立计划共用唯一作者正文，缺失或冲突都不执行", %{run: run} do
+  test "原生计划接收只接受同一次调用的唯一作者说明", %{run: run} do
     leaked = "内部目标 chapter:550e8400-e29b-41d4-a716-446655440000"
     accepted = "  先核对第一章的线索。\n\n随后说明判断。\n"
 
@@ -216,6 +211,23 @@ defmodule NovelApplication.AgenticPlanNarrativeTest do
 
     %{result | content: content, tool_calls: tool_calls}
     |> Map.put(:provider_output, output)
+  end
+
+  defp run_operation(mode, run, execution) do
+    alias NovelApplication.TestAgenticLoopFixtures, as: Fixtures
+    input = Fixtures.judgment_input(plan_run: run) |> Fixtures.main_plan_input(mode)
+
+    case NovelApplication.JudgmentProtocol.request_judgment(execution, %{}, input) do
+      {:ok, %{plan_result: %{plan: plan, meta: meta}} = received} ->
+        {:ok, plan,
+         Map.merge(meta, %{
+           provider_call_count: received.provider_call_count,
+           judgment_transcript: received.transcript
+         })}
+
+      error ->
+        error
+    end
   end
 
   defp execution(responses) do
