@@ -90,13 +90,6 @@ scenarios:
     manifest: quality/acceptance/scenarios/q3d-message-delivery-recovery.yml
     driver: scripts/native_q3d_delivery.mjs
     entrypoint: scripts/quality_accept.sh q3d-message-delivery-recovery --surface tauri
-  - id: judgment-plan-multi-step
-    title: "判断①判复杂 → 模型自产多能力计划 → 多产物停待采纳（ADR-0025 CP4）"
-    tier: nightly
-    surface: tauri
-    manifest: quality/acceptance/scenarios/judgment-plan-multi-step.yml
-    driver: scripts/macos_cgevent_plan_matrix_driver.swift
-    entrypoint: scripts/quality_accept.sh judgment-plan-multi-step --surface tauri
   - id: b71-first-consumer
     title: "B71：AgentRun 原生多轮创作请求与观察回流"
     tier: nightly
@@ -126,7 +119,7 @@ scenarios:
     driver: scripts/native_b71_drive.mjs
     entrypoint: scripts/quality_accept.sh au09-character-evolution-roundtrip --surface tauri
   - id: b71-authoring-planning
-    title: "B71 CP4b：独立计划与重规划进入双创作候选的同一原生会话"
+    title: "B71 CP4b：主 Agent 的计划、暂停恢复、多候选交付与在途目标调整"
     tier: nightly
     surface: tauri
     manifest: quality/acceptance/scenarios/b71-authoring-planning.yml

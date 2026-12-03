@@ -903,6 +903,18 @@ export function capture(dir, checkpoint, { sessionCapture = null, sessionCapture
       provider_facts: readProviderReadOnlySnapshot(dir),
     });
   }
+  const planningGate = {
+    "plan-paused":"character", "plan-before-resume":"character", "plan-before-steer":"world", "plan-after-steer":"world"
+  }[checkpoint];
+  if (journey === "planning" && planningGate) {
+    const marker = read(dir, `planning-control/planning-${planningGate}-ready.json`);
+    const [run] = withDb(dir, db => all(db,
+      "SELECT id,work_id,session_id,status,goal_version,plan_version,pending_artifact_refs FROM agent_runs WHERE id=? AND work_id=? AND session_id=?",
+      [marker.run_id, marker.work_id, marker.session_id]));
+    assert(run, "暂停快照缺同作品会话运行行");
+    return write(dir, `b71-${checkpoint}.json`, {checkpoint, at: new Date().toISOString(),
+      run: {...run, pending_artifact_refs: JSON.parse(run.pending_artifact_refs)}, provider_facts: readProviderReadOnlySnapshot(dir)});
+  }
   const mission = journey === "mission";
   const planning = journey === "planning";
   const planningCheckpoints = ["after-why", "before-restore", "after-restore", "after-isolation", "after-return"];

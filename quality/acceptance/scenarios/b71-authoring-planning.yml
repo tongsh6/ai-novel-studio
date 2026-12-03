@@ -1,5 +1,5 @@
 id: b71-authoring-planning
-title: B71 CP4b：主 Agent 计划、读取、重规划与双候选连续交付
+title: B71 CP4b：主 Agent 的计划、暂停恢复、多候选交付与在途目标调整
 tier: nightly
 surface: tauri
 entrypoint: scripts/quality_accept.sh b71-authoring-planning --surface tauri
@@ -12,6 +12,9 @@ contract:
 
 invariants:
   - main-agent-plan-read-revision-and-two-deliveries-share-one-system-and-canonical-transcript
+  - complete-plan-delivers-two-candidates-without-unnecessary-replanning
+  - goal-change-preserves-earlier-delivery-and-rejects-late-output
+  - cooperative-pause-stops-new-tools-and-resumes-the-same-plan
   - each-original-tool-call-has-one-ordered-native-result
   - plan-validation-is-not-execution-or-adoption-authorization
   - current-stage-tools-do-not-rewrite-canonical-history
@@ -28,6 +31,9 @@ setup:
 user_flow:
   - open: 当前真实 Tauri 工作台并选择隔离作品
   - send: 请按先核对再补齐计划设计一个角色，再设计相关世界设定；这是一项可恢复的长任务。
+  - click: 角色候选的真实模型响应在途时在当前工作台点暂停
+  - verify: 暂停命令收到同一运行回执，停在原计划版本，未准入的新创作不写入
+  - click: 在已暂停的工作台点继续
   - wait_for: 同一运行完成独立起草、一次重规划、角色和世界设定两个创作步骤
   - verify: 页面显示角色设定草稿、世界设定草稿和保存入口，均未采纳
   - click: 最后一条结果的为什么按钮
@@ -38,6 +44,14 @@ user_flow:
   - verify: 真实 resume 的 work/session 绑定对照作品，pending/inbox 为空，原计划及候选不可见
   - switch: 切回原作品
   - verify: 原计划、两份候选与来源精确恢复，整个切换观察窗无 Provider 调用
+
+  - switch: 再进入已验证为空的隔离作品
+  - send: 请按另行起草计划设计一个角色，再设计相关世界设定。
+  - verify: 本次起草完整计划，真实读取、两个独立候选和终局回复按五次真实调用对账，无重规划
+  - send: 请按同批计划设计一个角色，再设计相关世界设定。
+  - wait_for: 该新运行已单独交付角色候选，世界设定模型调用仍在途
+  - send: 通过同一工作台的调整当前任务入口发送“取消尚未交付的世界设定，保留已给出的角色候选。只用一句话确认这次调整。”
+  - verify: 同一运行目标版本递增；角色保留原结果与字节，旧世界返回留原生拒收记录，新目标获得真实回复
 
 evidence:
   required:
@@ -55,12 +69,18 @@ assertions:
     - 真实窗口显示角色与世界设定两类草稿及保存入口，未执行采纳
     - 为什么面板显示不调用模型的持久回放说明，不泄漏工具名、call_id、Request IR或私有推理
   network:
-    - 同一主 Agent 自主起草计划、读取真实角色目录、修订计划、交付角色与世界设定候选，最终回复；当前确定性替身预期6次请求，不由旧 Writer 或游标接管
+    - 三条原始作者路径各有独立的输入/ACK、执行 run、真实模型起草来源和同源结果。未中断的完整计划与在途调整的完整计划均从第一个原生计划起草开始
+    - 每个计划步骤对应实际 Provider 工具参数的原始定义；所有可见计划说明与字节范围核对生成它的同一 Provider 调用
+    - 世界调用在途时的显式 steer 与同一连接 ACK 绑定；更新后的请求含作者逐字原话、来源与版本，保留旧调用的拒收回执，未继承旧计划的执行资格
+    - 同一主 Agent 自主起草计划、读取真实角色目录、修订计划、交付角色与世界设定候选，最终回复；原任务六次请求，加上在角色工具准入前暂停所拒收的一次实际请求；这次完整返回与拒收回执保留，恢复后另有新请求，七次均按真实身份计入预算
+    - 两个作者命令分别绑定到自己的 WS 回执；暂停和继续有独立持久事件、原目标和计划版本，暂停期间新增模型调用为零，继续时两项创作各有自己的实际 gate 与工具准入
     - 每个后续请求保留前次messages的严格字节前缀，当前阶段工具目录和tool_choice匹配
     - 原生tool结果按原call_id闭合，计划校验不授予执行或采纳权限
     - 为什么触发同作品同会话的真实replay查询，观察窗无Provider启动或请求
     - 重开窗口实际 resume HTTP 响应绑定原作品、会话、run 和两次独立候选原始身份，恢复窗口无 Provider 调用
   data:
+    - 原有角色候选在目标更新前已交付，更新后仍有相同的待采纳 id、来源 turn、工具回执和逐字内容；两个目标下都未自动采纳
+    - 每一实际交付有自己的 gate_decided、tool_admitted、tool_completed 与 artifact_created；世界迟到提议未获得实际工具准入
     - agent_runs与同一long_run_task及canonical run_id相互绑定，状态completed且run_mode为durable
     - plan_version为2且replans为1，与唯一plan_revised事件和实际请求预算一致；未发生自动采纳
     - 两类创作结果均为TENTATIVE，持久pending引用精确覆盖两次创作的全部候选

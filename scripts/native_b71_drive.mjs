@@ -10,7 +10,7 @@ import {
   frameEvent,
   runEvidenceMode,
 } from "./lib/native_ui/scenario_driver.mjs";
-import { broadcastFrames, frameOf } from "./lib/native_ui/scenario_evidence.mjs";
+import { broadcastFrames, frameOf, requestIdentity, requestReplies } from "./lib/native_ui/scenario_evidence.mjs";
 import {
   actionResultFor,
   authorActionAck,
@@ -20,6 +20,7 @@ import {
 import { prepareChapterDraft, driveCharacterEvolution, drivePending, driveRestoredPending } from "./lib/native_ui/authoring_pending_driver.mjs";
 import { restoredPendingInput, captureRestoredPending } from "./lib/native_ui/authoring_pending_run_evidence.mjs";
 import { wireTerminal } from "./lib/native_ui/live_run_wait.mjs";
+import { COMPLETE_PLAN_MESSAGE, STEER_PLAN_MESSAGE, STOP_WORLD_MESSAGE } from "./lib/native_ui/authoring_planning_evidence.mjs";
 import { resumeCapture } from "./lib/native_ui/native_http_evidence.mjs";
 
 const dir = path.resolve(process.argv[2] ?? "");
@@ -190,7 +191,7 @@ async function awaitRecoveredCandidate(identity) {
 }
 
 function completeContinuation(config, parentTurnId, runId, result, finalCapture = "03-final") {
-  harness.capture(finalCapture);
+  if (finalCapture) harness.capture(finalCapture);
   runEvidenceMode(evidence, "capture", dir, ["final"]);
   harness.writeDriverLog("native-b71-driver-log.json", {
     slice_id: config.slice_id,
@@ -273,8 +274,127 @@ async function driveCharacterDesign(config) {
   completeContinuation(config, parentTurnId, runId, result);
 }
 
+async function clickPlanningControl(label, identity, command) {
+  const nodesFor = nodes => nodes.filter(node => node.role === "AXButton" &&
+    node.enabled !== false && [node.title, node.desc, node.value].includes(label));
+  const view = await harness.pollAx((_text, nodes) => nodesFor(nodes).length === 1, 30_000, "planning:" + command);
+  harness.safeClick(nodesFor(view.nodes)[0], "planning:" + command);
+  return harness.pollWire(wire => {
+    const sent = broadcastFrames(wire, {topic: identity.topic, at: identity.since, direction: "sent", event: "agent_command"})
+      .filter(row => frameBody(row).command === command && frameBody(row).run_id === identity.runId);
+    if (sent.length > 1) throw new Error("duplicate_planning_command:" + command);
+    if (!sent.length) return null;
+    const replies = requestReplies(wire, requestIdentity(sent[0], command), sent[0].at);
+    if (!replies.length) return null;
+    const ack = frameBody(replies[0]);
+    if (replies.length !== 1 || ack.status !== "ok" || ack.response?.run_id !== identity.runId ||
+        ack.response.command !== command || ack.response.received !== true) throw new Error("planning_command_rejected:" + command);
+    return sent[0];
+  }, 30_000, "planning:" + command + ":ack");
+}
+
+function waitForPlanEvent(identity, type, reason, from) {
+  return harness.pollWire(runWirePredicate(identity.runId, wire =>
+    broadcastFrames(wire, {topic: identity.topic, runRef: identity.runId, event: "agent_event", at: from})
+      .find(row => frameBody(row).event_type === type && frameBody(row).reason_codes?.includes(reason)),
+    {topic: identity.topic, at: from}), 45_000, "planning:" + type);
+}
+
+async function heldPlanningCall(controlDir, identity, stage, toolName) {
+  return harness.runStep("turn", stage + "_call_in_flight", () =>
+    harness.pollWire(runWirePredicate(identity.runId, () => {
+      const file = path.join(controlDir, `planning-${stage}-ready.json`);
+      if (!fs.existsSync(file)) return null;
+      const call = readJson(file);
+      if (call.run_id !== identity.runId || call.tool_name !== toolName) throw new Error("planning_control_identity_mismatch");
+      return call;
+    }, {topic: identity.topic, at: identity.since}), 90_000, "planning:" + stage + "-call"));
+}
+
+function releasePlanningCall(controlDir, stage, call) {
+  fs.writeFileSync(path.join(controlDir, `planning-${stage}-release`), JSON.stringify({
+    run_id: call.run_id, provider_call_ref: call.provider_call_ref, provider_run_ref: call.provider_run_ref,
+    tool_call_id: call.tool_call_id, released_at: new Date().toISOString()
+  }) + "\n", {flag: "wx"});
+}
+
+async function pauseAndResumePlan(controlDir, identity) {
+  const ready = await heldPlanningCall(controlDir, identity, "character", "character_design");
+  const pause = await harness.runStep("input", "planning_pause", () => clickPlanningControl("暂停", identity, "pause"));
+  await harness.runStep("turn", "planning_pause_requested", () =>
+    waitForPlanEvent(identity, "interrupt_requested", "pause_requested", pause.at));
+  releasePlanningCall(controlDir, "character", ready);
+  await harness.runStep("turn", "planning_paused", () => waitForPlanEvent(identity, "run_paused", "pause_completed", pause.at));
+  runEvidenceMode(evidence, "capture", dir, ["plan-paused"]);
+  await harness.runStep("maintenance", "paused_control_visible", () =>
+    harness.pollAx((_text, nodes) => nodes.some(node => node.role === "AXButton" && node.enabled !== false &&
+      [node.title,node.desc,node.value].includes("继续")), 30_000, "planning:paused"));
+  harness.capture("02-plan-paused");
+  runEvidenceMode(evidence, "capture", dir, ["plan-before-resume"]);
+  const resume = await harness.runStep("input", "planning_resume", () => clickPlanningControl("继续", identity, "resume"));
+  await harness.runStep("turn", "planning_resumed", () =>
+    waitForPlanEvent(identity, "run_resumed", "resume_requested", resume.at));
+}
+
+async function submitWorldSteer(commandRun) {
+  const {identity} = commandRun;
+  const sent = await harness.runStep("input", "adjust_in_flight_plan", async () => {
+    const since = await harness.rawSubmitAuthorText(STOP_WORLD_MESSAGE, "planning:steer", {
+      composerLabel:"调整当前任务", sendLabel:"发送调整"
+    });
+    return harness.pollWire(wire => broadcastFrames(wire, {topic:identity.topic, direction:"sent", event:"agent_command", at:since})
+      .find(row => frameBody(row).command === "steer" && frameBody(row).text === STOP_WORLD_MESSAGE),
+      30_000, "planning:steer:sent");
+  });
+  if (frameBody(sent).run_id !== identity.runId) throw new Error("planning_steer_went_to_wrong_run");
+  const ack = await harness.runStep("ack", "adjusted_plan_target", () =>
+    harness.pollWire(wire => {
+      const replies = requestReplies(wire,requestIdentity(sent,"steer"),sent.at);
+      if (!replies.length) return null;
+      const body = frameBody(replies[0]);
+      if (replies.length !== 1 || body.status !== "ok" || body.response?.run_id !== identity.runId ||
+          body.response.turn_id !== frameBody(sent).turn_id || body.response.goal_version !== 2) {
+        throw new Error("planning_steer_ack_mismatch");
+      }
+      return body.response;
+    }, 30_000, "planning:steer:ack"));
+  return {source:ack.source_turn_ref, turn:ack.turn_id};
+}
+
+async function drivePlanningVariants(config, controlDir) {
+  const target = config.isolation_target;
+  await ensureWorkSelected(harness, target.work_title, "b71:planning:complete-plan-work");
+  const complete = await sendBoundedRun({message:COMPLETE_PLAN_MESSAGE});
+  const fullResult = await pollRecoveredResult(complete.identity);
+  await harness.runStep("maintenance","upfront_plan_delivery_visible", () =>
+    harness.pollAx(text => text.includes("角色设定草稿") && text.includes("世界设定草稿"), 30_000, "planning:complete-plan"));
+  harness.capture("07-complete-plan");
+
+  fs.writeFileSync(path.join(controlDir,"planning-world-arm.json"), JSON.stringify({
+    work_id: target.work_id, session_id: target.session_id
+  })+"\n", {flag:"wx"});
+  const controlled = await sendBoundedRun({message:STEER_PLAN_MESSAGE});
+  const held = await heldPlanningCall(controlDir, controlled.identity, "world", "world_building");
+  runEvidenceMode(evidence, "capture", dir, ["plan-before-steer"]);
+  const adjustment = await submitWorldSteer(controlled);
+  releasePlanningCall(controlDir, "world", held);
+  const adjustedResult = await pollRecoveredResult(controlled.identity);
+  runEvidenceMode(evidence, "capture", dir, ["plan-after-steer"]);
+  const reply = frameBody(adjustedResult)?.assistant_message?.text;
+  if (typeof reply !== "string" || reply.trim() === "") throw new Error("planning_adjustment_has_no_visible_reply");
+  await harness.runStep("maintenance","adjusted_plan_delivery_visible", () =>
+    harness.pollAx(text => text.includes(reply.trim().split("\n")[0]) && text.includes("角色设定草稿"), 30_000, "planning:adjusted-plan"));
+  harness.capture("08-adjusted-plan");
+  harness.writeDriverLog("planning-variants.json", {complete_run:complete.runId,complete_turn:frameBody(fullResult).turn_id,
+    adjusted_run:controlled.runId,adjusted_turn:frameBody(adjustedResult).turn_id,
+    steer_turn:adjustment.turn,steer_source:adjustment.source});
+}
+
 async function drivePlanning(config) {
+  const controlDir = path.join(dir, "planning-control");
+  fs.mkdirSync(controlDir);
   const { parentTurnId, runId, identity } = await sendBoundedRun(config);
+  await pauseAndResumePlan(controlDir, identity);
   const result = await pollRecoveredResult(identity);
   await harness.runStep("maintenance", "planning_candidates_visible", () =>
     harness.pollAx((text) => ["角色设定草稿", "世界设定草稿"].every(label => text.includes(label)) &&
@@ -322,7 +442,9 @@ async function drivePlanning(config) {
       text.split("\n").filter(line => line.startsWith("保存到作品档案")).length >= 2,
     45_000, "b71:planning:returned-candidates"));
   runEvidenceMode(evidence, "capture", dir, ["after-return"]);
-  completeContinuation(config, parentTurnId, runId, result, "06-returned");
+  harness.capture("06-returned");
+  await drivePlanningVariants(config, controlDir);
+  completeContinuation(config, parentTurnId, runId, result, null);
 }
 
 async function showWhyEvidence() {

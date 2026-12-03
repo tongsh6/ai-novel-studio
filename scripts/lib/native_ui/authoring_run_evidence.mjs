@@ -126,7 +126,7 @@ export function authoringRunFacts(dir, evidence, spec) {
     agentRunId: runId,
   }).map(frameBody);
   const allResults = facts.results.map(frameBody);
-  const workId = readConfig(dir).target.work_id;
+  const workId = spec.workId ?? readConfig(dir).target.work_id;
   const scope = {
     ...authoringScope(evidence.wire, sent, { workId, parentTurnId: facts.turnId }),
     run_id: runId,

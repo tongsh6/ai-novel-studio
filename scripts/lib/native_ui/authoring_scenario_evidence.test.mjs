@@ -8,6 +8,7 @@ import {
   requestBodiesOf,
   observation,
   nativeRequestChecks,
+  planningRequestOwnership,
   continuationRequestChecks,
   continuationDeliveryChecks,
   continuationRecoveryChecks,
@@ -478,6 +479,47 @@ test("同一次真实运行的 System 逐次绑定已持久角色规则和 Provi
     const f = retryWireFixture();
     for (const r of f.records) r.request.body.messages[0].content = changed;
     assert.equal(continuationChecks(f).same_main_agent_request_history, false);
+  }
+});
+
+function planningOwnersFixture() {
+  const {records,durable,steer,providerRuns} = continuationFixture();
+  const owner = { workspace_id:"ws",work_id:"work",session_id:"session",parent_turn_ref:"input" };
+  Object.assign(durable.run,owner);
+  const history = {transcript:durable,sessionMessages:durable.messages};
+  const complete = records.filter(record=>record.response.status === "ok");
+  function supplyWork(messages) {
+    for(const message of messages.filter(message=>message.role==="scope_update")) message.blocks[0].content.work_id=owner.work_id;
+  }
+  supplyWork(durable.messages);
+  for(const record of complete) {
+    Object.assign(record.request_body.run,owner);
+    supplyWork(record.request_body.messages);
+  }
+  const rows = providerRuns.flatMap(row => {
+    const record = complete.find(rec=>rec.provider_run_ref===row.id);
+    return record ? [{...row,owner_refs:JSON.stringify({...owner,goal_version:record.request_body.run.goal.version})}] : [];
+  });
+  const authors = [{version:1,text:"先写第01章。",source:"input"},{version:2,text:steer.text,source:steer.source_turn_ref}];
+  return {records:complete,history,rows,authors};
+}
+
+test("三个计划入口均须把真实作品会话、System 和该目标版本的作者原话交给模型", () => {
+  const check = f=>planningRequestOwnership(f.records,f.history,f.rows,f.authors);
+  const positive = planningOwnersFixture();
+  assert.ok(Object.values(check(positive)).every(Boolean),JSON.stringify(check(positive)));
+  for(const [expected,mutate] of [
+    ["main_identity_preserved",f=>{for(const r of f.records) r.request_body.system.instructions="未授权的外来角色";}],
+    ["main_identity_preserved",f=>{f.rows[1].metadata="{}";}],
+    ["actual_requests_match_committed_session_messages",f=>{for(const r of f.records) r.request_body.messages[0].blocks[0].text="篡改作者";}],
+    ["actual_requests_match_committed_session_messages",f=>{f.records.at(-1).request_body.messages.pop();}],
+    ["each_request_preserves_author_goal_and_ownership",f=>{for(const r of f.records) r.request_body.run.session_id="foreign";}],
+    ["each_request_preserves_author_goal_and_ownership",f=>{f.records[0].request_body.run.goal.text="另一目的";}],
+    ["each_request_preserves_author_goal_and_ownership",f=>{f.records[0].request_body.run.goal.source_ref="other-turn";}],
+    ["each_request_preserves_author_goal_and_ownership",f=>{f.rows[0].owner_refs='{"goal_version":1}';}],
+    ["each_request_preserves_author_goal_and_ownership",f=>{f.authors[1].source="other-steer";}],
+  ]) {
+    const f=planningOwnersFixture();mutate(f);assert.equal(check(f)[expected],false,expected);
   }
 });
 

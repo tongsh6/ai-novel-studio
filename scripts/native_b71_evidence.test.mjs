@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -14,7 +15,7 @@ import {
   CANON_TABLES,
   buildAuthoringCanonSnapshot,
 } from "./lib/native_ui/authoring_canon_evidence.mjs";
-import { planningProtocolEvidence, providerFreeInterval } from "./lib/native_ui/authoring_planning_evidence.mjs";
+import { STOP_WORLD_MESSAGE, planningCreativeDeliveryChecks, planningSteerEvidence, planningPauseEvidence, planningProtocolEvidence, providerFreeInterval } from "./lib/native_ui/authoring_planning_evidence.mjs";
 import { evaluateAnswerMode } from "./lib/native_ui/authoring_answer_mode_evidence.mjs";
 import { irBodyFromWire, toolResultContent } from "./lib/native_ui/fixtures/authoring_request_ir.mjs";
 import {
@@ -80,8 +81,10 @@ test("缺少最终质量调用或把工具阶段顺序颠倒时拒绝", () => {
 
 // 以下固定夹具表达真实单槽请求顺序；负例只改一项已观察事实。
 
-function planningFixture() {
+function planningFixture(mode = "short") {
   const names = ["agent_plan_draft", "judgment_decision", "agent_plan_revision", "character_design", "world_building"];
+  if (mode === "pause") names.splice(3, 0, "character_design");
+  if (mode === "complete") names.splice(2, 1);
   const messages = [{ role: "user", blocks: [{ type: "text", text: "设计角色和相关世界设定" }] }];
   const projected = [{ role: "user", content: "设计角色和相关世界设定" }];
   const bodies = [];
@@ -93,15 +96,192 @@ function planningFixture() {
         .map((toolName) => ({ type: "function", function: { name: toolName } })),
       tool_choice: "auto",
     }));
-    messages.push({ role: "assistant", blocks: [{ type: "tool_call", name, call_id: id, arguments: {} }] });
+    messages.push({ role: "assistant", provider_call_ref:"pc-"+index,provider_run_ref:"pr-"+index,blocks: [{ type: "tool_call", name, call_id: id, arguments: {} }] });
     const result = { type: "validation_result", call_id: id, status: "passed", reason_code: name.startsWith("agent_plan_") ? "agent_plan_validated" : "tentative_artifact_validated", detail: { execution_authorized: false, canon_written: false } };
+    if (mode === "pause" && index === 3) Object.assign(result, {status:"failed", retryable:false,
+      reason_code:"creative_result_rejected", detail:{adoption_required:true,artifact_refs:[],canon_written:false}});
     messages.push({ role: "tool", blocks: [result] });
     projected.push({ role: "assistant", content: "", tool_calls: [{ id, function: { name, arguments: "{}" } }] });
     projected.push({ role: "tool", tool_call_id: id, content: toolResultContent(result) });
   }
   bodies.push(structuredClone({ messages: projected, tools: bodies.at(-1).tools, tool_choice: "auto" }));
-  return { bodies, messages, planVersion: 2, replans: 1, providerCalls: 6 };
+  return { bodies, messages, planVersion: mode === "complete" ? 1 : 2, replans:mode === "complete" ? 0 : 1,
+    providerCalls: names.length+1, planCase:mode,
+    ...(mode === "pause" ? {interruptedCall:{provider_call_ref:"pc-3", provider_run_ref:"pr-3", tool_call_id:"call-3"}} : {}) };
 }
+
+function planningPauseFixture() {
+  const at = s => new Date(Date.UTC(2026, 11, 3, 2, 0, s)).toISOString();
+  const run = {id:"run", work_id:"work", session_id:"session", goal_version:1, plan_version:2};
+  const marker = {schema:"b71-planning-control/v1",run_id:"run",work_id:"work",session_id:"session",goal_version:1,
+    provider_call_ref:"pc",provider_run_ref:"pr",tool_name:"character_design",tool_call_id:"held"};
+  const snapshot = {run:{...run,status:"paused",pending_artifact_refs:[]},
+    provider_facts:{counts:{provider_runs:4,llm_records:4},identities:{provider_run_ids:["p1","p2","p3","pr"]}}};
+  const command = (name,t) => ({sentAt:at(t),ackAt:at(t+1),sent:{command:name,run_id:run.id},
+    ack:{received:true,command:name,run_id:run.id,resolved_run_id:run.id,binding_source:"active_run"}});
+  const read = {kind:"explore",status:"pending",step_ref:"read",target_tool_ref:"archive_read",description:"核对已有角色。"};
+  const events = [
+    {event_type:"plan_drafted",data:{plan_ref:"plan",plan_version:1,plan_steps:[read]}},
+    {event_type:"plan_revised",data:{plan_ref:"plan",plan_version:2,plan_steps:[{...read,status:"done"},
+      {kind:"act",target_tool_ref:"character_design"},{kind:"act",target_tool_ref:"world_building"}]}},
+    {event_type:"interrupt_requested",reasons:["pause_requested"]},
+    {event_type:"run_paused"}, {event_type:"run_resumed"}
+  ];
+  for(const name of ["character_design","world_building"]) {
+    events.push({event_type:"gate_decided",step_id:name,data:{decision_type:"allow_tool",decision_ref:"d-"+name,first_blocking_gate:null}},
+      {event_type:"tool_admitted",step_id:name,refs:["req-"+name],data:{actions:[{tool_name:name,decision_ref:"d-"+name,ref:"req-"+name}] }});
+  }
+  events.push({event_type:"run_completed"});
+  return {run,marker,release:{...marker,released_at:at(5)},commands:{pause:command("pause",2),resume:command("resume",11)},
+    events:events.map((e,index)=>({sequence:index+1,reasons:[],refs:[],data:{},...e})),
+    records:[{provider_call_ref:"pc",provider_run_ref:"pr",ts:at(6),response:{status:"ok",
+      body:{tool_calls:[{id:"held",name:"character_design"}]}}}],
+    appRecords:[{event:"provider_gateway.complete.start",timestamp:at(1)}],
+    paused:{...structuredClone(snapshot),at:at(8)},beforeResume:{...structuredClone(snapshot),at:at(10)},visible:"已暂停\n继续"};
+}
+
+test("计划的暂停与继续须绑定在途真实调用、同 run 回执、停等快照与两次实际工具准入", () => {
+  const evaluate = input => planningPauseEvidence(input).checks;
+  assert.ok(Object.values(evaluate(planningPauseFixture())).every(Boolean));
+  for(const [key,mutate] of [
+    ["planning_native_pause_resume_ack", f=>{f.commands.resume.ack.resolved_run_id="foreign";}],
+    ["planning_native_pause_resume_ack", f=>{f.commands.pause=null;}],
+    ["held_character_call_released_after_pause", f=>{f.marker.provider_call_ref="foreign";}],
+    ["held_character_call_released_after_pause", f=>{f.release.tool_call_id="foreign";}],
+    ["held_character_call_released_after_pause", f=>{f.records[0].response.body.tool_calls[0].name="world_building";}],
+    ["held_character_call_released_after_pause", f=>{f.release.released_at=f.commands.pause.sentAt;}],
+    ["cooperative_pause_resumes_without_false_terminal", f=>{f.events.splice(3,0,{event_type:"run_failed",sequence:3.5});}],
+    ["cooperative_pause_resumes_without_false_terminal", f=>{f.events[4].sequence=3;}],
+    ["paused_plan_checkpoint_preserved", f=>{f.paused.run.goal_version=2;}],
+    ["paused_plan_checkpoint_preserved", f=>{f.beforeResume.run.pending_artifact_refs=["invented"];}],
+    ["paused_interval_has_no_provider_activity", f=>{f.beforeResume.provider_facts.counts.provider_runs++;}],
+    ["paused_interval_has_no_provider_activity", f=>{f.appRecords[0].timestamp=f.paused.at;}],
+    ["completed_read_prefix_survives_plan_revision", f=>{f.events[1].data.plan_steps[0].description="另一个步骤";}],
+    ["resumed_creative_tools_pass_their_own_gates", f=>{f.events[6].data.actions[0].decision_ref="unrelated";}],
+    ["resumed_creative_tools_pass_their_own_gates", f=>{f.events[6].sequence=3;}],
+  ]) {
+    const fixture=planningPauseFixture();mutate(fixture);
+    assert.equal(evaluate(fixture)[key],false,key);
+  }
+});
+
+test("暂停前已返回但尚未准入的原生候选只记一次拒收和实际调用", () => {
+  const check = fixture => planningProtocolEvidence(fixture).checks;
+  const fixture = planningFixture("pause");
+  const accepted = check(fixture);
+  assert.equal(accepted.canonical_exchanges_closed, true);
+  assert.equal(accepted.planning_stage_order, true);
+  assert.equal(accepted.provider_budget_matches_requests, true);
+  for (const change of [
+    f=>{f.interruptedCall.provider_run_ref="other";},f=>{f.interruptedCall.tool_call_id="call-4";},
+    f=>{f.messages.find(m=>m.blocks[0].status==="failed").blocks[0].status="passed";},
+    f=>{f.messages.find(m=>m.blocks[0].status==="failed").blocks[0].detail.artifact_refs=["invented"];},
+  ]) {
+    const f=structuredClone(fixture);change(f);assert.equal(check(f).canonical_exchanges_closed,false);
+  }
+  assert.equal(check({...fixture,providerCalls:6}).provider_budget_matches_requests,false);
+  const complete = planningFixture("complete");
+  assert.equal(check(complete).complete_plan_needs_no_revision, true);
+  assert.equal(check({...complete,replans:1}).complete_plan_needs_no_revision,false);
+});
+
+test("计划说明与定义和模型来自同一响应，候选的真实 gate、工具回执和字节逐件对应", () => {
+  const narrative="先查，再设计。";
+  const step={step_id:"character",kind:"act",description:"设计角色",target_tool_ref:"character_design"};
+  const source={provider_call_ref:"pc-plan",provider_run_ref:"pr-plan",provider_output_ref:"pr-plan",
+    tool_call_name:"agent_plan_draft",narrative_hash:createHash("sha256").update(narrative).digest("hex"),
+    source_byte_range:{start:0,length:Buffer.byteLength(narrative)}};
+  const item={item_id:"item",title:"角色",body:"原文",rationale:null};
+  const artifact={artifact_id:"candidate",artifact_type:"character_seed",adoption_status:"TENTATIVE",
+    source_tool_result_ref:"tr",payload:{items:[{...item,provider_call_ref:"pc-character"}]}};
+  const {step_id,...definition}=step;
+  const f={expectedTools:["character_design"],events:[
+    {sequence:1,event_type:"plan_drafted",data:{author_narrative_source:source,author_narrative:narrative,
+      plan_steps:[{...definition,step_ref:step_id,status:"pending"}]}},
+    {sequence:2,event_type:"gate_decided",step_id:"s",data:{decision_ref:"d",decision_type:"allow_tool",first_blocking_gate:null}},
+    {sequence:3,event_type:"tool_admitted",step_id:"s",refs:["tq"],data:{actions:[{ref:"tq",decision_ref:"d",tool_name:"character_design"}]}},
+    {sequence:4,event_type:"tool_completed",step_id:"s",data:{tool_result_ref:"tr",tool_name:"character_design"}},
+    {sequence:5,event_type:"artifact_created",refs:["candidate"]}],
+    records:[{provider_call_ref:"pc-plan",provider_run_ref:"pr-plan",response:{status:"ok",body:{tool_calls:[{
+      name:"agent_plan_draft",arguments:{author_reasoning:narrative,plan:{steps:[step]}}}]}}},
+      {provider_call_ref:"pc-character",response:{status:"ok",body:{tool_calls:[{name:"character_design",arguments:{items:[item]}}]}}}],
+    results:[{adoption_state:{pending:[artifact]},trace_summary:{decision_ref:"d"},
+      tool_result:{status:"succeeded",tool_name:"character_design",tool_result_id:"tr"},
+      truthfulness:{production_write_performed:false,artifact_adopted:false}}]};
+  assert.ok(Object.values(planningCreativeDeliveryChecks(f)).every(Boolean));
+  for(const [key,mutate] of [
+    ["all_plan_narratives_are_actual_native_responses", a=>{a.events[0].data.author_narrative+=" ";}],
+    ["all_plan_narratives_are_actual_native_responses", a=>{a.events[0].data.author_narrative_source.provider_output_ref="foreign";}],
+    ["all_plan_narratives_are_actual_native_responses", a=>{a.events[0].data.plan_steps[0].description="替换";}],
+    ["each_plan_delivery_has_gate_tool_result_and_exact_native_bytes", a=>{a.events[1].data.first_blocking_gate="denied";}],
+    ["each_plan_delivery_has_gate_tool_result_and_exact_native_bytes", a=>{a.events[3].step_id="other";}],
+    ["each_plan_delivery_has_gate_tool_result_and_exact_native_bytes", a=>{a.events[4].refs=["other"]; }],
+    ["each_plan_delivery_has_gate_tool_result_and_exact_native_bytes", a=>{a.results[0].truthfulness.artifact_adopted=true;}],
+    ["each_plan_delivery_has_gate_tool_result_and_exact_native_bytes", a=>{a.records[1].response.body.tool_calls[0].arguments.items[0].body+=" ";}],
+  ]) {const a=structuredClone(f);mutate(a);assert.equal(planningCreativeDeliveryChecks(a)[key],false,key);}
+});
+
+function planSteerFixture() {
+  const f=planningPauseFixture();
+  const at=n=>new Date(Date.UTC(2026,11,3,2,0,n)).toISOString();
+  const run={...f.run,goal_version:2,plan_version:1,status:"completed",consumed_budget:'{"provider_calls":5}'};
+  const marker={...f.marker,tool_name:"world_building",provider_call_ref:"pc3",provider_run_ref:"pr3",tool_call_id:"c3"};
+  const release={...marker,released_at:at(7)};
+  const command={sentAt:at(5),ackAt:at(6),sent:{command:"steer",run_id:"run",work_id:"work",session_id:"session",
+    text:STOP_WORLD_MESSAGE,turn_id:"steer-msg",expected_goal_version:1},
+    ack:{command:"steer",received:true,run_id:"run",resolved_run_id:"run",binding_source:"explicit_steer",
+      goal_version:2,turn_id:"steer-msg",source_turn_ref:"new-goal"}};
+  const role={artifact_id:"role",artifact_type:"character_seed",adoption_status:"TENTATIVE",
+    source_tool_result_ref:"tr-role",payload:{items:[{body:"保留的角色。"}]}};
+  const delivered={turn_id:"role-turn",adoption_state:{pending:[role]}};
+  const completed={turn_id:"new-goal",assistant_message:{text:"已按调整保留角色并停止世界设定。"}};
+  const records=["agent_plan_draft","judgment_decision","character_design","world_building",null].map((name,i)=>({
+    provider_call_ref:"pc"+i,provider_run_ref:"pr"+i,ts:at(i===3?8:i+1),request_body:{run:{
+      run_id:"run",profile_ref:"judgment_loop_v1",goal:{version:i===4?2:1}},messages:[]},
+    response:{status:"ok",body:{content:name?"":completed.assistant_message.text,tool_calls:name?[{id:"c"+i,name}]:[]}}}));
+  const current=records[4].request_body;
+  Object.assign(current.run.goal,{source_ref:"new-goal",text:STOP_WORLD_MESSAGE});
+  current.messages=[
+    {role:"assistant",provider_call_ref:"pc3",provider_run_ref:"pr3",blocks:[{type:"tool_call",name:"world_building",call_id:"c3"}]},
+    {role:"tool",blocks:[{type:"validation_result",call_id:"c3",status:"failed",reason_code:"creative_result_rejected",
+      retryable:false,detail:{canon_written:false,artifact_refs:[]}}]},
+    {role:"user",provenance:"author",source_refs:[{ref:"new-goal"}],blocks:[{text:STOP_WORLD_MESSAGE}]},
+    {role:"scope_update",blocks:[{content:{goal:{source_input_ref:"new-goal",version:2},operation:{}}}]}
+  ];
+  return {run,pendingIds:["role"],records,results:[delivered,completed],completed,marker,release,command,
+    events:[{event_type:"artifact_created",sequence:5,reasons:[],data:{}},
+      {event_type:"plan_adjusted",sequence:6,reasons:["steer_requested"],data:{}},
+      {event_type:"evaluation_made",sequence:7,reasons:["goal_version_superseded"],data:{goal_version:1,current_goal_version:2}},
+      {event_type:"run_completed",sequence:8,reasons:[],data:{goal_version:2}}],
+    before:{at:at(4),run:{...run,status:"running",goal_version:1,pending_artifact_refs:["role"]}},
+    after:{at:at(10),run:{...run,pending_artifact_refs:["role"]}},storedCandidate:{turn_result:structuredClone(delivered)},
+    visible:STOP_WORLD_MESSAGE+"\n"+completed.assistant_message.text};
+}
+
+test("目标在途换代必须保住原候选字节，迟到世界设定只能留下失败的原生回执", () => {
+  const checks=f=>planningSteerEvidence(f).checks;
+  assert.ok(Object.values(checks(planSteerFixture())).every(Boolean));
+  for(const [key,change] of [
+    ["explicit_steer_reaches_held_world_call", f=>{f.command.ack.run_id="foreign";}],
+    ["explicit_steer_reaches_held_world_call", f=>{f.marker.tool_call_id="foreign";}],
+    ["source_character_survives_goal_change", f=>{f.storedCandidate=null;}],
+    ["source_character_survives_goal_change", f=>{f.pendingIds=[];}],
+    ["source_character_survives_goal_change", f=>{f.results[0].adoption_state.pending=[];}],
+    ["source_character_survives_goal_change", f=>{f.storedCandidate.turn_result.adoption_state.pending[0].artifact_type="world_setting";}],
+    ["source_character_survives_goal_change", f=>{f.before.run.pending_artifact_refs=[];}],
+    ["source_character_survives_goal_change", f=>{f.before.run.work_id="other";}],
+    ["source_character_survives_goal_change", f=>{f.after.run.session_id="other";}],
+    ["source_character_survives_goal_change", f=>{f.storedCandidate.turn_result.adoption_state.pending[0].payload.items[0].body+=" ";}],
+    ["superseded_world_has_no_business_effect", f=>{f.events.push({event_type:"tool_admitted",data:{actions:[{tool_name:"world_building"}]}});}],
+    ["superseded_world_has_no_business_effect", f=>{f.events[2].data.current_goal_version=1;}],
+    ["late_native_world_preserved_as_rejected_in_next_request", f=>{f.records[4].request_body.messages[1].blocks[0].status="passed";}],
+    ["late_native_world_preserved_as_rejected_in_next_request", f=>{f.records[4].request_body.messages[1].blocks[0].call_id="other";}],
+    ["current_goal_replies_to_exact_author_text", f=>{f.records[4].request_body.messages[3].blocks[0].content.operation.current_plan={version:1};}],
+    ["current_goal_replies_to_exact_author_text", f=>{f.records[4].request_body.messages[2].blocks[0].text="另一请求";}],
+    ["current_goal_replies_to_exact_author_text", f=>{f.completed.assistant_message.text="改写的答复";}],
+    ["all_observed_calls_match_goal_versions_and_budget", f=>{f.run.consumed_budget='{"provider_calls":4}';}],
+  ]) {const f=planSteerFixture();change(f);assert.equal(checks(f)[key],false,key);}
+});
 
 function planningResponseRejectionFixture() {
   const fixture = planningFixture();

@@ -64,7 +64,7 @@
 | `au07-gate-reason-why` | **retired** | 同上；持久 replay summary 无 gate-blocking why 文本来源 | 同上 |
 | `gap-wt04-non-exploration-frame-badges` | **retired** | B26（`5ce6261d`）起 `JudgmentProtocol.frame_type/1` 只产 `creative_exploration/capability_gap/casual_reply`，`question_answer/meta_discussion` 无生产者（前端 badge 文案残留但无消费者）。历史 07-24 证据早于该收窄，不能作为当前证据。 | `au01-ordinary-chat-two-turn-roundtrip`、`au01-turnresult-recorder-ui-consistency`（frame 展示一致性）current-HEAD browser-surface 复跑；B26 决策为语义收窄真源 |
 | `agent-provider-streaming-progress` | **retired** | `provider_progress_v1` profile/计划目录/预算已退役（B27 CP3c/F10） | `agent-provider-execution-stream-unified`、`agent-provider-execution-error-author-safe` |
-| `au10-micro-plan-entry` | **retired** | F14 legacy MicroPlan 入口语义已退役 | `pr-smoke-core-reply`（新增当前可执行 pr-smoke 场景，判断纪元普通回复链）+ `p1-chapter-plan-minimum`/`judgment-plan-multi-step` 规划链证据 |
+| `au10-micro-plan-entry` | **retired** | F14 legacy MicroPlan 入口语义已退役 | `pr-smoke-core-reply`（新增当前可执行 pr-smoke 场景，判断纪元普通回复链）+ `p1-chapter-plan-minimum`/`b71-authoring-planning` 规划链证据 |
 
 | `au02-candidate-fallback-ui` | blocked（`implementation_missing`/契约演进） | 判断纪元候选帧只能由 `propose_creative_directions` 工具产生；坏/空候选 payload 在协议校验层安全失败或落为 `casual_reply`（候选被丢弃），到不了应用 `Planner.fallback_candidates`；应用兜底代码仍在但无当前可达生产者 | 触发=协议/产品裁决允许 creative_exploration 空候选进入应用兜底，或真实模型产出该路径；不得用旧帧纪元证据代签 |
 | `au01-garbage-json-recovery` | **retired** | 判断纪元 provider 契约=自然语言 content+可选原生工具调用，不再要求可解析 JSON 结构；旧「乱码 JSON 降级」无当前生产者 | `au01-frame-validation-friendly-error`（协议损坏安全终局）+ `agent-provider-execution-error-author-safe` |

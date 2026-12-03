@@ -45,11 +45,12 @@ import {
   nativeRequestChecks,
   nativeStageHistoryPreserved,
   planningOutcomeChecks,
+  planningRequestOwnership,
   planningRestoreChecks,
   planningIsolationChecks,
   requestBodiesOf,
 } from "./lib/native_ui/authoring_scenario_evidence.mjs";
-import { planningProtocolEvidence } from "./lib/native_ui/authoring_planning_evidence.mjs";
+import { COMPLETE_PLAN_MESSAGE, STEER_PLAN_MESSAGE, planningSteerEvidence, planningCreativeDeliveryChecks, planningPauseEvidence, planningProtocolEvidence } from "./lib/native_ui/authoring_planning_evidence.mjs";
 import {
   capture,
   planningCanonSnapshot,
@@ -57,6 +58,7 @@ import {
   readConfig,
 } from "./lib/native_ui/authoring_capture_evidence.mjs";
 import {
+  authoringRunFacts,
   authoringVisibleText,
   collectAuthoringRun,
   explorationFacts,
@@ -72,6 +74,7 @@ import {
   frameBody,
   frameOf,
   requestIdentity,
+  requestReplies,
   sentUserMessages,
   transport,
   turnFacts,
@@ -361,12 +364,93 @@ export function verifyCharacterEvolution(dir) {
   });
 }
 
+function planningCommand(wire, scope, command) {
+  const rows = broadcastFrames(wire, {topic:scope.topic, event:"agent_command", direction:"sent"})
+    .filter(row => frameBody(row).run_id === scope.run_id && frameBody(row).command === command);
+  if (rows.length !== 1) return null;
+  const [sent] = rows;
+  const replies = requestReplies(wire, requestIdentity(sent, command), sent.at);
+  if (replies.length !== 1 || frameBody(replies[0]).status !== "ok") return null;
+  return {sent:frameBody(sent), sentAt:sent.at, ack:frameBody(replies[0]).response, ackAt:replies[0].at};
+}
+
+function planningEvents(dir, runId) {
+  return withDb(dir, db => all(db,
+    "SELECT sequence,event_type,step_id,refs,reason_codes,payload FROM agent_events WHERE run_id=? ORDER BY sequence",
+    [runId]).map(row => ({...row,refs:JSON.parse(row.refs), reasons:JSON.parse(row.reason_codes),data:JSON.parse(row.payload)})));
+}
+
+function planningPauseFacts(dir, run) {
+  const events = planningEvents(dir, run.runId);
+  const wire=run.evidence.wire;
+  return {
+    run:run.history.record, records:run.calls.records, appRecords:run.evidence.appRecords, events,
+    commands:{pause:planningCommand(wire,run.scope,"pause"), resume:planningCommand(wire,run.scope,"resume")},
+    marker:JSON.parse(readTextFile(path.join(dir,"planning-control"),"planning-character-ready.json")),
+    release:JSON.parse(readTextFile(path.join(dir,"planning-control"),"planning-character-release")),
+    visible:authoringVisibleText(dir,"02-plan-paused"),
+    paused:readCheckpoint(dir,"plan-paused"), beforeResume:readCheckpoint(dir,"plan-before-resume"),
+  };
+}
+
+function secondaryPlan(dir, evidence, target, message) {
+  const source = authoringRunFacts(dir, evidence, {...PLANNING_SPEC, workId:target.work_id, message, requireRunMode:null});
+  assert.equal(source.scope.session_id, target.session_id, "计划须属于实际发送的隔离作品会话");
+  return {...source, events:planningEvents(dir, source.runId)};
+}
+
+function planRequestOwners(dir, run, adjustment = null) {
+  const source = frameBody(run.sent);
+  const authors = [{version:1,source:source.turn_id,text:source.text}];
+  if (adjustment) authors.push({version:adjustment.ack.goal_version,source:adjustment.ack.source_turn_ref,text:adjustment.sent.text});
+  return planningRequestOwnership(run.calls.records,run.history,readProviderRuns(dir,run.scope),authors);
+}
+
+function verifyCompletePlan(dir, evidence, target, driver) {
+  const full = secondaryPlan(dir, evidence, target, COMPLETE_PLAN_MESSAGE);
+  const outcome = planningProtocolEvidence({
+    planCase:"complete", bodies:requestBodiesOf(full.calls.records), messages:full.history.transcript.messages,
+    run:full.history.transcript.run, planVersion:full.history.record.plan_version,
+    replans:full.history.budget.replans, providerCalls:full.history.budget.provider_calls
+  });
+  const delivery = planningCreativeDeliveryChecks({events:full.events,records:full.calls.records,results:full.results,
+    expectedTools:["character_design","world_building"]});
+  const visible = authoringVisibleText(dir,"07-complete-plan");
+  return {checks:{...outcome.checks,...delivery,...full.calls.checks,...planRequestOwners(dir,full),
+    complete_plan_bound_to_its_native_input: full.runId === driver.complete_run && full.completed.turn_id === driver.complete_turn &&
+      full.history.record.status === "completed" && full.history.record.goal_version === 1 &&
+      full.history.pending.length === 2 && visible.includes("角色设定草稿") && visible.includes("世界设定草稿")},
+    measured:{run_id:full.runId,...outcome.measured}};
+}
+
+function verifyAdjustedPlan(dir, evidence, target, driver) {
+  const adjusted = secondaryPlan(dir, evidence, target, STEER_PLAN_MESSAGE);
+  const stored = withDb(dir, db => all(db, "SELECT content FROM interactions WHERE workspace_id=? AND session_id=? AND role='assistant' AND turn_id=?",
+    [target.work_id,target.session_id,adjusted.results.find(r=>r.adoption_state?.pending?.length)?.turn_id]));
+  const capture = name => JSON.parse(readTextFile(path.join(dir,"planning-control"),name));
+  const command = planningCommand(evidence.wire, adjusted.scope, "steer");
+  const outcome = planningSteerEvidence({
+    run:adjusted.history.record,pendingIds:adjusted.history.pending,records:adjusted.calls.records,events:adjusted.events,
+    results:adjusted.results, completed:adjusted.completed,marker:capture("planning-world-ready.json"),release:capture("planning-world-release"),
+    command, before:readCheckpoint(dir,"plan-before-steer"),after:readCheckpoint(dir,"plan-after-steer"),
+    storedCandidate:stored.length===1 ? JSON.parse(stored[0].content) : null,visible:authoringVisibleText(dir,"08-adjusted-plan")
+  });
+  const delivery = planningCreativeDeliveryChecks({events:adjusted.events,records:adjusted.calls.records,results:adjusted.results,expectedTools:["character_design"]});
+  return {checks:{...outcome.checks,...delivery,...adjusted.calls.checks,...planRequestOwners(dir,adjusted,command),
+    adjusted_run_bound_to_its_native_input: adjusted.runId === driver.adjusted_run && adjusted.completed.turn_id === driver.adjusted_turn &&
+      command?.sent.turn_id === driver.steer_turn && command.ack.source_turn_ref === driver.steer_source},
+    measured:outcome.measured};
+}
+
 export function verifyPlanning(dir) {
   const run = collectAuthoringRun(dir, PLANNING_SPEC);
+  const pauseFacts = planningPauseFacts(dir, run);
+  const pause = planningPauseEvidence(pauseFacts);
   const protocol = planningProtocolEvidence({
     bodies: requestBodiesOf(run.calls.records),
     messages: run.history.transcript.messages,
     run: run.history.transcript.run,
+    interruptedCall: pauseFacts.marker,
     planVersion: run.history.record.plan_version,
     replans: run.history.budget.replans,
     providerCalls: run.history.budget.provider_calls,
@@ -412,13 +496,23 @@ export function verifyPlanning(dir) {
       from: afterIsolation.at, to: afterReturn.at }),
     restoredVisible: authoringVisibleText(dir, "06-returned"),
     before: afterRestore, after: afterReturn });
-  const checks = { ...outcome.checks, ...protocol.checks, ...run.calls.checks, ...restoration, ...isolation,
+  const driver = JSON.parse(readTextFile(dir,"planning-variants.json"));
+  const target = readConfig(dir).isolation_target;
+  const full = verifyCompletePlan(dir,run.evidence,target,driver);
+  const adjusted = verifyAdjustedPlan(dir,run.evidence,target,driver);
+  const delivery = planningCreativeDeliveryChecks({events:pauseFacts.events,records:run.calls.records,results:run.results,
+    expectedTools:["character_design","world_building"]});
+  const checks = { ...outcome.checks, ...protocol.checks, ...run.calls.checks, ...restoration, ...isolation, ...pause.checks, ...delivery, ...planRequestOwners(dir,run),
+    ...Object.fromEntries(Object.entries(full.checks).map(([key,value])=>["upfront_"+key,value])),
+    ...Object.fromEntries(Object.entries(adjusted.checks).map(([key,value])=>["steer_"+key,value])),
+
     ...Object.fromEntries(Object.entries(returned).map(([key, value]) => [`return_${key}`, value])) };
   const gap = nativeCallFailureSummary(run.calls);
   const measured = {
     parent_turn_id: run.facts.turnId,
     run_id: run.runId,
     completed_turn_id: run.completed.turn_id,
+    pause:pause.measured, complete_plan:full.measured, adjusted_plan:adjusted.measured,
     ...outcome.measured,
     ...protocol.measured,
     native_call: run.calls.measured,

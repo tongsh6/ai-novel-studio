@@ -85,7 +85,6 @@ is_registered_native_slice() {
       b26-business-output-roundtrip | \
       b31-author-reply-run-binding | \
       q3d-message-delivery-recovery | \
-      judgment-plan-multi-step | \
       au07-tooltrace-registry-redacted-io | \
       e2e-01-readonly-tool-trace | \
       e2e-01-replay-report | \
@@ -172,7 +171,6 @@ Implemented external UI driver slice ids:
   b26-business-output-roundtrip
   b31-author-reply-run-binding
   q3d-message-delivery-recovery
-  judgment-plan-multi-step
   b71-first-consumer
   b71-authoring-transcript
   b71-authoring-profiles
@@ -642,11 +640,6 @@ spawn_managed_native_driver() {
       node "$PROJECT_ROOT/scripts/native_b31_evidence.mjs" drive "$ARTIFACT_DIR" >"$ARTIFACT_DIR/native-driver.log" 2>&1 &
       NATIVE_CUA_PID=$!
       ;;
-    judgment-plan-multi-step)
-      CLANG_MODULE_CACHE_PATH=/private/tmp/ans-plan-matrix-clang \
-        swift "$PROJECT_ROOT/scripts/macos_cgevent_plan_matrix_driver.swift" "$ARTIFACT_DIR" >"$ARTIFACT_DIR/native-driver.log" 2>&1 &
-      NATIVE_CUA_PID=$!
-      ;;
     au11-quality-diagnosis-message-envelope | au11-missing-workstate-policy)
       node "$PROJECT_ROOT/scripts/native_au11_drive.mjs" "$ARTIFACT_DIR" >"$ARTIFACT_DIR/native-driver.log" 2>&1 &
       NATIVE_CUA_PID=$!
@@ -893,8 +886,6 @@ fs.writeFileSync(
 SECRET_VERIFY
   elif [[ "$SLICE_ID" == "b26-business-output-roundtrip" ]]; then
     node "$PROJECT_ROOT/scripts/native_business_evidence_check.mjs" "$ARTIFACT_DIR" "$APP_LOG_DIR"
-  elif [[ "$SLICE_ID" == "judgment-plan-multi-step" ]]; then
-    node "$PROJECT_ROOT/scripts/native_plan_evidence_check.mjs" "$ARTIFACT_DIR" "$APP_LOG_DIR" "$LLM_LOG_DIR"
   elif [[ "$SLICE_ID" == "au02-candidate-adoption-bridge" ]]; then
     node "$PROJECT_ROOT/scripts/native_au02_direction.mjs" verify "$ARTIFACT_DIR"
   elif [[ "$SLICE_ID" == "q3d-message-delivery-recovery" ]]; then
@@ -1030,7 +1021,7 @@ case "$SLICE_ID" in
   r17-auxiliary-inventory) SEED_SCRIPT="scripts/seed_au14_fact_inventory.exs" ;;
   r17-auxiliary-summary | b28-scope-authorization) SEED_SCRIPT="scripts/seed_b28_scope_authorization.exs" ;;
   vs00g-trigger-c) SEED_SCRIPT="scripts/seed_vs00g_trigger_c.exs" ;;
-  p1-chapter-draft-generation | b26-business-output-roundtrip | judgment-plan-multi-step | ua01-agent-run-failed-log-join | au08-reading-projection-failure-recovery)
+  p1-chapter-draft-generation | b26-business-output-roundtrip | ua01-agent-run-failed-log-join | au08-reading-projection-failure-recovery)
     SEED_SCRIPT="scripts/seed_p1_chapter_draft_generation.exs"
     ;;
   b27-request-source-native) SEED_SCRIPT="scripts/seed_b27_request_source.exs" ;;
@@ -1135,6 +1126,11 @@ start_owned_backend() {
   (
     cd "$PROJECT_ROOT"
     if [[ -n "$PROVIDER_STREAM_ENDPOINT" ]]; then export NOVEL_SPLASH_ENDPOINT="$PROVIDER_STREAM_ENDPOINT"; fi
+    if [[ "$SLICE_ID" == "b71-authoring-planning" && "$SLICE_VERIFY_PROVIDER" == "slice_verify" ]]; then
+      export B71_PLANNING_CONTROL_DIR="$ARTIFACT_DIR/planning-control"
+    else
+      unset B71_PLANNING_CONTROL_DIR
+    fi
     MIX_ENV=test \
       PHOENIX_TEST_PORT="$PHOENIX_PORT" \
       PHOENIX_PORT="$PHOENIX_PORT" \

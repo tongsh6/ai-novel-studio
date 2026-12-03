@@ -646,16 +646,54 @@ function mainAgentRequestMatches(exchange, durable, identity) {
   return isDeepStrictEqual(identity_ref, identity) && isDeepStrictEqual(rules, durable.system);
 }
 
-function mainRequestHistory({exchanges}, durable, providerRuns) {
+function mainSystemsMatch(exchanges, durable, providerRuns) {
   const rules = durable?.system;
   if (rules?.run_role !== "judgment" || !nonBlankId(rules.instructions)) return false;
 
   const identity = identityForRun(exchanges, providerRuns, durable.run);
   if (!identity) return false;
   const format = exchanges[0].request.format;
-  return exchanges.every((exchange, index) => exchange.request.format === format &&
-    mainAgentRequestMatches(exchange, durable, identity) &&
-    (index === 0 || strictPrefix(exchanges[index - 1].request, exchange.request)));
+  return exchanges.every(exchange => exchange.request.format === format &&
+    mainAgentRequestMatches(exchange, durable, identity));
+}
+
+function mainRequestHistory({exchanges}, durable, providerRuns) {
+  return mainSystemsMatch(exchanges, durable, providerRuns) &&
+    exchanges.slice(1).every((exchange, i) => strictPrefix(exchanges[i].request, exchange.request));
+}
+
+function planningGoalBound(exchange, physical, durable, authors) {
+  const owner = typeof physical?.owner_refs === "string" ? parseJson(physical.owner_refs) : physical?.owner_refs;
+  const author = authors.find(input => input.version === owner?.goal_version);
+  if (!author || !nonBlankId(author.text) || !nonBlankId(author.source) || !exchange.bindings) return false;
+  const keys = ["workspace_id", "work_id", "session_id", "parent_turn_ref"];
+  const expected = keys.map(key => durable.run[key]);
+  if (!expected.every(nonBlankId) || !isDeepStrictEqual(keys.map(key => owner[key]), expected)) return false;
+
+  const run = exchange.request.run;
+  if (run && (!isDeepStrictEqual(keys.map(key => run[key]), expected) ||
+      !isDeepStrictEqual([run.goal?.source_ref, run.goal?.version, run.goal?.text], [author.source, author.version, author.text]))) return false;
+  const scope = exchange.bindings.findLast(binding => binding.canonical.role === "scope_update")?.actual.scopeContent;
+  const message = single(exchange.bindings.filter(binding => binding.canonical.role === "user" &&
+    binding.canonical.provenance === "author" && binding.canonical.sourceRefs.some(ref => ref.ref === author.source)));
+  return scope?.work_id === durable.run.work_id && scope.goal?.version === author.version &&
+    scope.goal.source_input_ref === author.source && message?.actual.text === author.text;
+}
+
+// 计划的每次物理调用都已真实返回；即使候选在暂停或换目标时被拒收，也按原 pcall/prun 核全会话请求。
+export function planningRequestOwnership(records, history, providerRuns, authors) {
+  const durable = {...history.transcript, messages:history.sessionMessages};
+  const exchanges = requestFactsOf(records).map(request => ({
+    request, providerRunRef:request.record?.provider_run_ref, providerCallRef:request.record?.provider_call_ref,
+    bindings:canonicalRequestBindingsForProviderCall(request.record,durable)
+  }));
+  const providers = new Map(providerRuns.map(row => [row.id,row]));
+  return {
+    main_identity_preserved: mainSystemsMatch(exchanges,durable,providerRuns),
+    actual_requests_match_committed_session_messages: exchanges.length > 0 && exchanges.every(exchange => exchange.bindings !== null),
+    each_request_preserves_author_goal_and_ownership: exchanges.length > 0 &&
+      exchanges.every(exchange => planningGoalBound(exchange,providers.get(exchange.providerRunRef),durable,authors)),
+  };
 }
 
 function boundAuthorMessage(message, steer) {
