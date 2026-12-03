@@ -56,6 +56,8 @@ AI Novel Studio 是 **Dialogue-first / Agent-native 的小说创作伙伴**，�
 
 依据作者已确认的 [愿景 §2.1](../00-vision-and-engineering-roadmap.md) 和 [VS-00L §3.2](VS-00L-authoring-run-transcript-request-ir-contract-pack.md) 前向裁决，本节优先于本 pack 及历史任务中仍按语义阶段切换 System/Task Profile 的实现性描述。目标方向已确认；本节为基于现役源码的迁移设计，具体原生工具参数、接收协议、质量必经约束与独立调用清单尚须在承重纵切面开工前核定。不能把目标写成已实现。
 
+**U3-E 前向 owner 核定（2026-12-03）**：下表是开工历史差额，不作现役目录清单。五类创作专属 Flow、普通查档专属 profile、JudgmentPlan 机械语义推进和旧消息开关已退役。当前 profile registry 仅提供身份与允许工具边界，保留实际 MicroPlan 授权与独立维护/确认职责。required_observations、completion_conditions、pause_conditions、durable_eligible 无现役消费者，run_policy_ref 仅曾被 trace 透传固定值而非真实策略，均退役；新 trace 保留真实 profile_snapshot 的身份/白名单、实际 run/step/decision/observation/工具 refs，恢复、预算与完成沿实际运行事实读取，不增加第二份配置或改写旧审计。当前执行选择、作者来源及预算限制见 07 §2.5，当前状态及证据见 R08。
+
 **实际差额（HEAD 35f0de0351ad2bc9d8078e103056423a64afc286）**：
 
 | 当前 owner / 证据 | 实际职责与差距 | 前向决定 |

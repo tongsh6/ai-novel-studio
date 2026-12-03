@@ -1,5 +1,7 @@
 # UA-01 — 统一 AgentRun 循环与可打断创作对话流 Contract Pack
 
+> **2026-12-03 B87 R08 U3-E 现役解释入口**：本 pack 的真实运行、事件、预算、授权、打断和恢复合同保留；§0 及下文 UA/ADR-0023 checkpoint、旧角色 profile/机械语义 cursor、固定调用数与旧验收名称描述历史基线，不再提供现役执行规则。主链以 [VS-00M §2](VS-00M-model-interaction-request-response-contract-pack.md)、[07 §2.5](../07-workbench-ui-contract.md#25-统一主-agent-产品交互2026-12-02作者确认-u3) 的已裁决边界为准：普通作者目标进入同一 judgment_loop_v1，主 Agent 自主选择读取、规划、原生创作、修订、回复或停等；同一主 System，实际接收/拒收、目标版本与交付事实驱动后续行动。合法的工具确认、全书审读、事实盘点仍有独立权限/事务义务，不是旧语义角色接管。现 AgentTaskProfileRegistry 仅持有 profile_id 和 allowed_tools，MicroPlan 仍核白名单及真实执行门；不从 profile 元数据决定完成、停等、预算或恢复资格，不用固定策略名冒充真实执行证据。预算与恢复策略来自现 AgentRunBudget、AgentRun、明确作者提交/后续授权及持久 checkpoint。`profile_snapshot` 只记录工具授权目录事实，真实运行由 run/step/event refs 回查，不改写旧 trace。原生验收以现注册场景及 R08 同源证据为准；本注不代签 R08/U4 或提前启动 B89/B91 其余范围。
+
 > **2026-12-01 B87 统一 Agent 前向裁决**：本 pack 的运行状态、权限、预算、真实步骤、事件、打断/恢复合同继续有效；按 [VS-00M §2.1–2.2](VS-00M-model-interaction-request-response-contract-pack.md)，语义推进不再以 profile 切换和机械计划 cursor 为目标。U1-A 退役普通查档的 `readonly_batch_context_v1`，以主循环已有 `archive_read` 与合法只读计划承接；下文旧 profile 的历史证据不再构成现役入口要求。独立审读、采纳与运行门禁不因此取消。
 
 > **2026-10-24 联合修订已接受**：作者确认“确定 开工”，接受 B26/B27 联合设计及 ADR-0001 普通回复来源修订，并授权共享入口实现与验证。下文历史“待 Accepted / 本轮只改文档”描述保留当时语境，不再构成本次实施阻塞；实现和验收仍按各 slice 逐项留证。
@@ -15,7 +17,7 @@
 
 ---
 
-## 0. 当前基线
+## 0. UA/ADR-0023 历史实施基线（现役解释见文件顶部）
 
 已存在并必须复用：
 
@@ -576,7 +578,7 @@ emitted_at: ...
 
 ## 6. AgentRunPolicy 与预算
 
-首个 profile 使用 `bounded_small_v1`：
+**历史初始策略示例（非现役配置或审计字段）**：首个 profile 曾使用 `bounded_small_v1`。现役入场预算以 `AgentRunBudget.entry` 与作者明确限制为准，恢复策略为实际 `AgentRun.run_mode`，不再维护该旧策略名：
 
 ```yaml
 max_steps: 5

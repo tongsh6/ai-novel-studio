@@ -258,7 +258,7 @@ defmodule NovelApplication.TraceWriter do
 
     %{
       trace_status: :profile_execution,
-      profile_snapshot: Map.take(profile, [:profile_id, :allowed_tools, :run_policy_ref]),
+      profile_snapshot: Map.take(profile, [:profile_id, :allowed_tools]),
       run_ref: run.run_id,
       step_ref: step.step_id,
       decision_ref: step.decision_ref,

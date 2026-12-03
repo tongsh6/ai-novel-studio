@@ -25,7 +25,8 @@ setup:
 
 user_flow:
   - open: real Tauri workbench
-  - send: 通过真实入口生成正文草稿并明确这是可恢复的长任务，外部测试替身令写作超时
+  - click: 新目标输入区实际选择「可恢复运行」，选择期间零创作提交
+  - send: 通过真实入口生成正文草稿，保留原作者输入，外部测试替身令写作超时
   - wait_for: 页面出现真实超时原因与缩小范围重试动作
   - click: 「先写第一场（500 字）」
   - verify: 同一 run 续行后生成待审正文候选并完成质量复核
@@ -52,6 +53,7 @@ assertions:
     - 后续请求保留先前 messages 的严格前缀，并按阶段追加 scope、assistant tool_call 与 validation_result
     - 当前请求 tools 只包含当前阶段允许的工具；正文交付与质量复核分别由真实调用及回执证明
     - durable checkpoint 可恢复同一 canonical transcript，不依赖 provider 私有会话
+    - 可见恢复选择、同次 user_message、ACK、持久作者原话及 run_mode 与 LongRunTask 一致
   data:
     - recovered_run_id 与初始 run_id 相同，仅交付一个同源待采纳正文，未采纳前逐表核对作品内容签名
 

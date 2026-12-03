@@ -247,8 +247,12 @@ defmodule NovelApplication.AgentRunFormalTraceCommitTest do
     assert [execution] = trace.tool_trace_refs
     assert execution["trace_status"] == "profile_execution"
     assert execution["tool_name"] == tool_name
-    assert execution["profile_snapshot"]["profile_id"] == run.profile_ref
-    assert tool_name in execution["profile_snapshot"]["allowed_tools"]
+
+    assert execution["profile_snapshot"] == %{
+             "profile_id" => run.profile_ref,
+             "allowed_tools" => [tool_name]
+           }
+
     refute Map.has_key?(execution, "registry_snapshot")
     refute Map.has_key?(execution, "grant_summary")
 

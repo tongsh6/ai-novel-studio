@@ -23,7 +23,8 @@ setup:
 
 user_flow:
   - open: real Tauri workbench
-  - send: 通过真实入口先核对角色阵容，再设计与主角冲突的反派，并明确这是可恢复的长任务
+  - click: 新目标输入区实际选择「可恢复运行」，选择期间零创作提交
+  - send: 通过真实入口先核对角色阵容，再设计与主角冲突的反派，原作者输入保持不变
   - wait_for: 同一 run 产出待审角色候选
   - verify: 原生判断与创作调用保留在同一 canonical transcript，创作结果由应用校验闭合
   - verify: durable checkpoint 可恢复真实历史，页面只显示作者可读名称与说明
@@ -48,6 +49,7 @@ assertions:
   data:
     - 角色候选保持 tentative，未采纳前无角色或正文生产写入
     - durable checkpoint 保留真实工具调用、应用校验与恢复所需 canonical transcript
+    - 可见恢复选择、同次 user_message、ACK、持久作者原话及 run_mode 与 LongRunTask 一致
 
 anti_hooks:
   product_acceptance_logic_added: false

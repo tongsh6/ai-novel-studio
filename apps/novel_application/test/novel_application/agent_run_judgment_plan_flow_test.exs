@@ -735,6 +735,14 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
                frame
              )
 
+    assert {:error, {:tool_not_allowed_by_profile, "prose_writing"}} =
+             AgenticNextStepPlanner.micro_plan(
+               %{run | profile_ref: "unknown-profile"},
+               2,
+               decision,
+               frame
+             )
+
     assert {:error, :execution_decision_required} =
              AgenticNextStepPlanner.micro_plan(
                run,
