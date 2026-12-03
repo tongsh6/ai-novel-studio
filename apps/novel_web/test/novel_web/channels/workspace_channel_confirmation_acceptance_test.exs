@@ -884,7 +884,6 @@ defmodule NovelWeb.WorkspaceChannelConfirmationAcceptanceTest do
         plan_ref: plan["plan_id"],
         plan_version: 1,
         authority_scope: Map.get(opts, :source_authority_scope, %{}),
-        run_policy: %{},
         budget: Map.get(opts, :source_budget, %{}),
         consumed_budget: Map.get(opts, :source_consumed_budget, %{})
       })

@@ -290,7 +290,6 @@ defmodule NovelWeb.WorkspaceChannelTaskStateTest do
                phase: "executing",
                goal: %{"text" => "作为可恢复长任务设计角色", "version" => 1},
                goal_version: 1,
-               run_policy: %{"allowed_tool_refs" => ["judgment"]},
                authority_scope: %{
                  "production_write" => false,
                  "allowed_tools" => ["judgment"]
@@ -409,7 +408,6 @@ defmodule NovelWeb.WorkspaceChannelTaskStateTest do
                phase: "executing",
                goal: %{"text" => "作为隐私边界长任务设计角色", "version" => 1},
                goal_version: 1,
-               run_policy: %{"allowed_tool_refs" => ["judgment"]},
                authority_scope: %{
                  "production_write" => false,
                  "allowed_tools" => ["judgment"]
@@ -557,7 +555,6 @@ defmodule NovelWeb.WorkspaceChannelTaskStateTest do
                phase: "stopped",
                goal: %{"text" => "在现有基础上扩写第一章", "version" => 1},
                goal_version: 1,
-               run_policy: %{"allowed_tool_refs" => ["judgment"]},
                authority_scope: %{
                  "production_write" => false,
                  "allowed_tools" => ["judgment"]
@@ -851,7 +848,6 @@ defmodule NovelWeb.WorkspaceChannelTaskStateTest do
                phase: "executing",
                goal: %{"text" => "作为可恢复长任务设计角色", "version" => 1},
                goal_version: 1,
-               run_policy: %{"allowed_tool_refs" => ["judgment"]},
                authority_scope: %{
                  "production_write" => false,
                  "allowed_tools" => ["judgment"],
@@ -952,7 +948,6 @@ defmodule NovelWeb.WorkspaceChannelTaskStateTest do
                phase: "stopped",
                goal: %{"text" => "作为可恢复长任务设计角色", "version" => 1},
                goal_version: 1,
-               run_policy: %{"allowed_tool_refs" => ["judgment"]},
                authority_scope: %{
                  "production_write" => false,
                  "allowed_tools" => ["judgment"]

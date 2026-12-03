@@ -547,7 +547,6 @@ defmodule NovelWeb.WorkspaceChannelConfirmationHandoffTest do
         plan_ref: plan["plan_id"],
         plan_version: 1,
         authority_scope: %{},
-        run_policy: %{},
         budget: %{},
         consumed_budget: %{}
       })

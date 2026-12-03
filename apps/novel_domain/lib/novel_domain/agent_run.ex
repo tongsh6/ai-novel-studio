@@ -6,8 +6,6 @@ defmodule NovelDomain.AgentRun do
   step still needs a MicroPlan and ExecutionOrchestrator decision.
   """
 
-  alias NovelDomain.AgentRunPolicy
-
   @type run_mode :: :bounded | :durable
   @type status ::
           :created
@@ -79,7 +77,6 @@ defmodule NovelDomain.AgentRun do
           current_step_ref: String.t() | nil,
           completed_step_refs: [String.t()],
           authority_scope: map(),
-          policy: AgentRunPolicy.t(),
           budget: budget(),
           consumed_budget: consumed_budget(),
           interrupt_state: %{status: interrupt_status(), requested_at: String.t() | nil},
@@ -114,7 +111,6 @@ defmodule NovelDomain.AgentRun do
     plan_version: 1,
     completed_step_refs: [],
     authority_scope: %{production_write: false, allowed_tools: []},
-    policy: nil,
     budget: %{
       max_steps: 5,
       max_tool_calls: 4,
@@ -139,15 +135,11 @@ defmodule NovelDomain.AgentRun do
 
   @spec new(map() | keyword()) :: {:ok, t()} | {:error, [String.t()]}
   def new(attrs) do
-    attrs = normalize(attrs)
+    run = struct(__MODULE__, normalize(attrs))
 
-    with {:ok, policy} <- AgentRunPolicy.from_run_attributes(attrs) do
-      run = struct(__MODULE__, Map.put(attrs, :policy, policy))
-
-      case validate(run) do
-        [] -> {:ok, run}
-        errors -> {:error, errors}
-      end
+    case validate(run) do
+      [] -> {:ok, run}
+      errors -> {:error, errors}
     end
   end
 
@@ -160,6 +152,7 @@ defmodule NovelDomain.AgentRun do
     |> validate_mode(run.run_mode)
     |> validate_status(run.status)
     |> validate_phase(run.phase)
+    |> validate_authority(run)
     |> validate_bounded_long_run(run)
   end
 
@@ -186,8 +179,7 @@ defmodule NovelDomain.AgentRun do
       %{allowed_tools: tools} ->
         %{
           run
-          | authority_scope: Map.put(run.authority_scope, :allowed_tools, tools),
-            policy: %{run.policy | allowed_tool_refs: tools}
+          | authority_scope: Map.put(run.authority_scope, :allowed_tools, tools)
         }
 
       _ ->
@@ -287,7 +279,6 @@ defmodule NovelDomain.AgentRun do
   defp known_key("current_step_ref"), do: :current_step_ref
   defp known_key("completed_step_refs"), do: :completed_step_refs
   defp known_key("authority_scope"), do: :authority_scope
-  defp known_key("policy"), do: :policy
   defp known_key("budget"), do: :budget
   defp known_key("consumed_budget"), do: :consumed_budget
   defp known_key("interrupt_state"), do: :interrupt_state
@@ -531,6 +522,12 @@ defmodule NovelDomain.AgentRun do
     Enum.reduce(@required, errors, fn key, acc ->
       if present?(Map.get(run, key)), do: acc, else: ["#{key} is required" | acc]
     end)
+  end
+
+  defp validate_authority(errors, run) do
+    if allowed_tools(run) == [],
+      do: ["authority_scope.allowed_tools must not be empty" | errors],
+      else: errors
   end
 
   defp validate_origin(errors, run) do

@@ -549,10 +549,8 @@ defmodule NovelApplication.GateOrderClosureTest do
       run = %NovelDomain.AgentRun{
         run_id: "run-gate",
         authority_scope: %{production_write: false, allowed_tools: ["prose_writing"]},
-        budget: %{max_tool_calls: 0},
-        policy: %NovelDomain.AgentRunPolicy{
-          allowed_tool_refs: ["prose_writing", "world_building"]
-        }
+        profile_ref: "judgment_loop_v1",
+        budget: %{max_tool_calls: 0}
       }
 
       plan =

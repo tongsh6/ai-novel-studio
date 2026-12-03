@@ -4,6 +4,8 @@
 
 **源基线**：`f13ff6406a002eff54397b906872255048c31763`；**本次归档核对基线**：`04492ea3b7a08cd4ce363110c099c6b4446a7488`。两者不混用；最新输出通道/envelope/SSE 变更见 [归档说明与差异](integration-notes.md)，未将旧草案假定为已符合当前合同。
 
+> 2026-12-03 U3-E：候选 Schema/字段字典与存在性审计中的 `AgentRunPolicy` / 固定策略来源是冻结历史快照，保留原件与哈希；实际 run 预算、权限与恢复以当前 VS-00M、UA-01 及 B87 R08 为准，旧重复实体与持久列已退役，禁止作为现役实现依据。
+
 ## 阅读顺序
 
 1. [完整局部修订请求／响应／系统结果](../../../../quality/acceptance/fixtures/model-interaction/exchanges/05-full-local-revision.json)：唯一完整主样例，合成数据，不是线上日志。

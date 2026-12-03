@@ -923,7 +923,6 @@ defmodule NovelApplication.AgentRunService do
   defp known_key("budget"), do: :budget
   defp known_key("consumed_budget"), do: :consumed_budget
   defp known_key("authority_scope"), do: :authority_scope
-  defp known_key("policy"), do: :policy
   defp known_key("work_revision"), do: :work_revision
   defp known_key("target_revision_ref"), do: :target_revision_ref
   defp known_key("target_revision"), do: :target_revision

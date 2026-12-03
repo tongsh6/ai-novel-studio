@@ -10,6 +10,9 @@ defmodule NovelPersistence.Schemas.AgentRunRecord do
   `authoring_session_messages`）维护；本表只保留 run 的运行状态、计划、预算、
   权限与恢复事实。
 
+  权限和预算只来自 authority_scope、budget、consumed_budget；旧重复 run_policy 列
+  已退役，不再作为恢复前提。
+
   项目未发布：旧 run 级私有 `authoring_transcript` 列已随历史迁移退役，不做
   兼容读取。
   """
@@ -37,7 +40,6 @@ defmodule NovelPersistence.Schemas.AgentRunRecord do
     field(:plan, :map)
     field(:plan_ref, :string)
     field(:plan_version, :integer, default: 1)
-    field(:run_policy, :map)
     field(:authority_scope, :map)
     field(:budget, :map)
     field(:consumed_budget, :map)
@@ -76,7 +78,6 @@ defmodule NovelPersistence.Schemas.AgentRunRecord do
     :plan,
     :plan_ref,
     :plan_version,
-    :run_policy,
     :authority_scope,
     :budget,
     :consumed_budget,

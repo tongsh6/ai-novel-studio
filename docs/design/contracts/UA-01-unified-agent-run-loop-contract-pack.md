@@ -576,7 +576,9 @@ emitted_at: ...
 
 46§9工作详情运行中先显示同一assistant turn的结构性工作态骨架；该骨架只能由状态、阶段轨道和工作详情入口等结构UI组成，不得代写模型推理。作者正文按§2.2.4与B87 §16.23/16.27先完成接收及实际来源校验后发布，早期“chunk到达即显示作者正文”的口径不能绕过现边界，也不允许先展示后清洗。直接读取的exploration_observed保留真实系统阅读事实，不要求每次读取制造模型说明；合法plan_drafted/plan_revised及其他作者交付保留原模型说明和来源。普通ProviderRun/ProviderEvent/ProviderOutput事实继续归developer detail；作者面不泄漏raw prompt、chain-of-thought、provider private reasoning/thinking、密钥、未脱敏memory、完整ToolRequest或native工具参数。历史CP6采集事实按原源码保留，本段不将其改签为现役正文接收证明。
 
-## 6. AgentRunPolicy 与预算
+## 6. AgentRun 资源与授权事实（旧 AgentRunPolicy 已退役）
+
+**U3-E 现役 owner（2026-12-03）**：重复 `AgentRunPolicy` 及 `agent_runs.run_policy` 退役；构造与恢复直接验证 `AgentRun.authority_scope`，资源仍由 `AgentRunBudget` 准入，`budget` / `consumed_budget` 是唯一 run 额度事实，步骤 patch 只更新实际允许工具与计划版本，不从模型计划重授额度或写权限。历史 migration/审计与作者内容保留原件，前向 migration 仅删除无权威职责的重复列；不重新启用旧 wall-clock/retry/no-progress 固定配置，不扩大 B91。
 
 **历史初始策略示例（非现役配置或审计字段）**：首个 profile 曾使用 `bounded_small_v1`。现役入场预算以 `AgentRunBudget.entry` 与作者明确限制为准，恢复策略为实际 `AgentRun.run_mode`，不再维护该旧策略名：
 

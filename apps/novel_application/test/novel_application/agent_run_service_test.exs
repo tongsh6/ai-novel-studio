@@ -457,7 +457,6 @@ defmodule NovelApplication.AgentRunServiceTest do
                phase: "stopped",
                goal: %{"text" => "在现有基础上扩写第一章", "version" => 1},
                goal_version: 1,
-               run_policy: %{"allowed_tool_refs" => ["judgment"]},
                authority_scope: %{
                  "production_write" => false,
                  "allowed_tools" => ["judgment"]

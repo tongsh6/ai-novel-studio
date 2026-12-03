@@ -41,7 +41,7 @@ AI Novel Studio 是 **Dialogue-first / Agent-native 的小说创作伙伴**，�
 
 | 层 / 归属 | 已存在的事实与模块 | 唯一责任；禁止重复 |
 |---|---|---|
-| 运行与权限事实（domain/application） | `NovelDomain.AgentRun` / `AgentRunPolicy`、`ExecutionOrchestrator`、`GateOrder` | run 目标、预算、工具权限、风险与重门；不得由 Prompt 或 Provider 持有权威执行状态 |
+| 运行与权限事实（domain/application） | `NovelDomain.AgentRun`、`AgentRunBudget`、`ExecutionOrchestrator`、`GateOrder` | run 目标、预算、工具权限、风险与重门；不得由 Prompt 或 Provider 持有权威执行状态 |
 | Canonical 历史（application/persistence） | `AuthoringTranscript`、`AuthoringSessionHistory`、`AuthoringCheckpoint`、`TranscriptCompaction`、`AuthoringSessionLog`、`AuthoringReplay` | 会话唯一追加事实，checkpoint 与作用域投影，run 只为执行段；不能引入新 ModelInteraction 表 |
 | 模型请求/协议（common/application） | `NovelCommon.RequestIR`、`RequestIR.Projection`、`JudgmentProtocol`、`ContextAssembler`、`AuthoringTaskBuilder` | common 纯契约与 wire，application 组装可信领域事实；不复制工具 Schema，不把写作任务简化成判断器 |
 | Provider 传输（agent） | `Gateway`、`AdapterExecution`、三类 adapter、流式归一化 | 原生工具请求、响应、usage/TTFT、有限模式；不得创造领域事实或自我授权 |
@@ -57,6 +57,8 @@ AI Novel Studio 是 **Dialogue-first / Agent-native 的小说创作伙伴**，�
 依据作者已确认的 [愿景 §2.1](../00-vision-and-engineering-roadmap.md) 和 [VS-00L §3.2](VS-00L-authoring-run-transcript-request-ir-contract-pack.md) 前向裁决，本节优先于本 pack 及历史任务中仍按语义阶段切换 System/Task Profile 的实现性描述。目标方向已确认；本节为基于现役源码的迁移设计，具体原生工具参数、接收协议、质量必经约束与独立调用清单尚须在承重纵切面开工前核定。不能把目标写成已实现。
 
 **U3-E 前向 owner 核定（2026-12-03）**：下表是开工历史差额，不作现役目录清单。五类创作专属 Flow、普通查档专属 profile、JudgmentPlan 机械语义推进和旧消息开关已退役。当前 profile registry 仅提供身份与允许工具边界，保留实际 MicroPlan 授权与独立维护/确认职责。required_observations、completion_conditions、pause_conditions、durable_eligible 无现役消费者，run_policy_ref 仅曾被 trace 透传固定值而非真实策略，均退役；新 trace 保留真实 profile_snapshot 的身份/白名单、实际 run/step/decision/observation/工具 refs，恢复、预算与完成沿实际运行事实读取，不增加第二份配置或改写旧审计。当前执行选择、作者来源及预算限制见 07 §2.5，当前状态及证据见 R08。
+
+**U3-E 运行策略 owner 收敛**：旧 `AgentRunPolicy` 只维护重复配置，实际执行门与预算准入不读取它；移除该实体及重复持久列。现役授权以 `AgentRun.authority_scope` 为准，实际额度与累计消费分别归 `AgentRunBudget` 和 run 的 `budget` / `consumed_budget`；恢复以真实持久事实为准。原包冻结字典/旧 ADR 中的 AgentRunPolicy 名称属于历史设计快照，不改写其哈希原件。
 
 **实际差额（HEAD 35f0de0351ad2bc9d8078e103056423a64afc286）**：
 
@@ -166,7 +168,7 @@ AI Novel Studio 是 **Dialogue-first / Agent-native 的小说创作伙伴**，�
 | 新 Provider Wire、工具 Schema 管理器 | `RequestIR.Projection`、`JudgmentToolContract`、Gateway/Adapter | **REUSE**：同源校验与失败结构化，不建立外壳 |
 | `CapabilityCatalog` 第二表、`capability_lookup` 新工具 | common+application registry 和已有 explore 工具；`capability_lookup` 当前尚无核实的生产入口 | **先审查真实调用价值**；不足则在既有探索面/注册表加只读端口，绝不直接新增第二 registry 或预先要求第八个判断工具 |
 | `RiskPolicy` 新服务、风险主表 | `CapabilityRegistryEntry.risk_class`、`MicroPlan.risk_hint`、`GateOrder`、`ApprovalAudit.risk_class` | **REFACTOR**：registry 为能力基准，应用统一派生实际效果风险；淘汰互相矛盾的风险副本 |
-| `AuthorizationMode`、`DelegationRecord`、新偏好表 | `AgentRun.authority_scope`、`AgentRunPolicy`、WorkSession/作品配置、author action/receipt/trace 已有 | **存在性审查未完结**：若现有模型不能安全表达继承、到期、撤销、范围绑定，才允许新增最小值/持久字段；先于代码有专门审查表 |
+| `AuthorizationMode`、`DelegationRecord`、新偏好表 | `AgentRun.authority_scope`、`AgentRunBudget`、WorkSession/作品配置、author action/receipt/trace 已有 | **存在性审查未完结**：若现有模型不能安全表达继承、到期、撤销、范围绑定，才允许新增最小值/持久字段；先于代码有专门审查表 |
 | `ApprovalRecord`、`AutoAdoptionService` | ConfirmationBinding、AuthorActionAdmission/Confirmation、ApprovalAudit、AdoptionWorkflow、ReceiptRepo | **REUSE/REFACTOR**：复用已存在的决策与事务，不再建第二采纳服务 |
 | `AuthorVisibleFilter` | AuthorVisible.Text、AgentNarrativeSource、JudgmentToolContract | **REFACTOR**：模型内容拒绝+纠错，不做展示文本后处理/替换，保护 I1/N-NARR |
 
@@ -721,7 +723,7 @@ B71 checkpoint 的全会话 pending 权威沿现只读 GET /api/works/:work_id/s
 
 ### 7.4 持久化/授权实体红线
 
-`AgentRun.authority_scope`、`AgentRunPolicy.allowed_tool_refs`、`ConfirmationBinding`、`AuthorActionReceiptRepo`、`ApprovalAudit`、作品/会话配置是已经存在的起点，**不等于它们已经支持长期委托的授权生命周期**。
+`AgentRun.authority_scope`、`ConfirmationBinding`、`AuthorActionReceiptRepo`、`ApprovalAudit`、作品/会话配置是已经存在的起点，**不等于它们已经支持长期委托的授权生命周期**。
 
 R00 的历史存在性审计继续保留；B89 A03/A05/A06 按“现存表/列/状态/消费者/事务”复核模式、确认与委托的现役承载能力。只有可机械证明无法在现存语义中正确表达授权范围、撤销/并发和审计时，允许**最小必要新实体**，并附替代方案比较、唯一生命周期、消费链和退役清单。禁止先创建“通用 Authorization 服务表集”。
 

@@ -131,6 +131,69 @@ defmodule NovelApplication.AgentRunPersistenceTest do
     assert attrs.checkpoint_data["step"] == "AgentRun 检查点"
   end
 
+  test "恢复读取实际运行授权和累计预算，不需要第二份策略" do
+    budget = %{
+      max_steps: 4,
+      author_max_steps: 4,
+      max_tool_calls: 2,
+      max_provider_calls: 7,
+      max_replans: 1,
+      max_pending_artifacts: 1
+    }
+
+    consumed = %{steps: 3, execution_steps: 2, tool_calls: 1, provider_calls: 5, replans: 1}
+    scope = %{production_write: false, allowed_tools: ["judgment"], work_revision: 8}
+
+    attrs =
+      run()
+      |> Map.from_struct()
+      |> Map.merge(%{
+        run_mode: :durable,
+        long_run_task_ref: "task-restore",
+        origin_turn_ref: "original-author-turn",
+        goal: %{text: "按作者修改后的目标继续", version: 2, source_ref: "turn-steer-2"},
+        status: :paused,
+        phase: :stopped,
+        authority_scope: scope,
+        budget: budget,
+        consumed_budget: consumed,
+        plan_ref: "plan-2",
+        plan_version: 2,
+        plan: %{"plan_id" => "plan-2", "steps" => []},
+        completed_step_refs: ["step-1"],
+        pending_artifact_refs: ["candidate-1"]
+      })
+
+    assert {:ok, original} = AgentRun.new(attrs)
+    assert {:ok, snapshot} = snapshot(original, [], :delivery)
+    refute Map.has_key?(snapshot.run_record, :run_policy)
+
+    record =
+      struct!(
+        NovelPersistence.Schemas.AgentRunRecord,
+        Map.drop(snapshot.run_record, [:author_turn])
+      )
+
+    assert {:ok, restored} = AgentRunPersistence.restore_run(record)
+    assert restored.run_id == original.run_id
+    assert restored.run_mode == :durable
+    assert restored.long_run_task_ref == "task-restore"
+    assert restored.origin_turn_ref == "original-author-turn"
+    assert restored.goal == original.goal
+    assert restored.authority_scope == scope
+    assert restored.budget == budget
+    assert restored.consumed_budget == consumed
+    assert restored.plan == original.plan
+    assert restored.plan_version == 2
+    assert restored.completed_step_refs == ["step-1"]
+    assert restored.pending_artifact_refs == ["candidate-1"]
+    assert restored.status == :paused
+    refute Map.has_key?(restored, :policy)
+
+    assert {:error, ["authority_scope.allowed_tools must not be empty"]} =
+             AgentRunPersistence.restore_run(%{record | authority_scope: %{}})
+  end
+
   test "durable checkpoint 版本唯一真源在持久层契约（写入侧与恢复校验侧同源）" do
     # AuthoringCheckpoint 的恢复校验与 AgentRunPersistence 的写入都读
     # AuthoringSessionLog.task_checkpoint_version/0；任一侧独立升版会让所有恢复

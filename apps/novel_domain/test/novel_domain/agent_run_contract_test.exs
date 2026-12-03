@@ -5,7 +5,6 @@ defmodule NovelDomain.AgentRunContractTest do
   alias NovelDomain.AgentObservation
   alias NovelDomain.AgentPlan
   alias NovelDomain.AgentRun
-  alias NovelDomain.AgentRunPolicy
   alias NovelDomain.AgentStep
   alias NovelDomain.MicroPlan
   alias NovelDomain.OrchestratorDecision
@@ -142,8 +141,9 @@ defmodule NovelDomain.AgentRunContractTest do
     assert run.run_mode == :bounded
     assert AgentRun.execution_scope_exhausted?(run)
     refute AgentRun.interrupt_requested?(run)
-    assert AgentRunPolicy.tool_allowed?(run.policy, "character_design")
-    assert run.policy.max_pending_artifacts == 1
+    assert "character_design" in AgentRun.allowed_tools(run)
+    assert run.budget.max_pending_artifacts == 1
+    refute Map.has_key?(run, :policy)
     assert AgentRun.pending_artifact_budget_reached?(run)
 
     assert run.authority_scope.profile_selection == %{
@@ -151,6 +151,49 @@ defmodule NovelDomain.AgentRunContractTest do
              source: "agent_run_entry",
              reason_codes: ["profile_routing_required"]
            }
+  end
+
+  test "actual authority and budget are the only execution grant; no duplicate policy" do
+    attrs = %{
+      run_id: "run-authority-only",
+      workspace_id: "work-1",
+      work_id: "work-1",
+      session_id: "session-1",
+      parent_turn_ref: "turn-1",
+      profile_ref: "judgment_loop_v1",
+      goal: %{text: "核对角色", version: 1},
+      authority_scope: %{production_write: false, allowed_tools: ["judgment", "character_design"]},
+      budget: %{
+        max_steps: 1,
+        max_tool_calls: 1,
+        max_provider_calls: 2,
+        max_replans: 0,
+        max_pending_artifacts: 1
+      }
+    }
+
+    assert {:ok, run} = AgentRun.new(attrs)
+
+    assert {:error, ["authority_scope.allowed_tools must not be empty"]} =
+             AgentRun.new(Map.delete(attrs, :authority_scope))
+
+    assert {:error, ["authority_scope.allowed_tools must not be empty"]} =
+             AgentRun.new(put_in(attrs, [:authority_scope, :allowed_tools], []))
+
+    narrowed =
+      AgentRun.apply_step_patch(run, %{
+        allowed_tools: ["judgment"],
+        plan_version: 2,
+        budget: %{max_steps: 999},
+        authority_scope: %{production_write: true, allowed_tools: ["world_building"]}
+      })
+
+    assert AgentRun.allowed_tools(narrowed) == ["judgment"]
+    assert narrowed.authority_scope.production_write == false
+    assert narrowed.budget == attrs.budget
+    assert narrowed.consumed_budget == run.consumed_budget
+    assert narrowed.plan_version == 2
+    refute Map.has_key?(narrowed, :policy)
   end
 
   test "runtime steps do not imply admitted execution units" do
