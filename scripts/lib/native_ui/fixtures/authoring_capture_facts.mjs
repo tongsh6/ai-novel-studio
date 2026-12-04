@@ -55,6 +55,12 @@ export const R05_CASES = Object.freeze([
     target: R05_FULL_READ_TARGET,
   },
   {
+    id: "b87-r18-long-style", mode: "candidate",
+    seed_script: "scripts/seed_r18_long_style.exs",
+    message: "请先把第03章《谷口残纸》已保存的正文从头到尾读完，再查看本作品已经确认的风格规则。给我一份整章修订候选，保留开头和结尾的线索、每个关键事件和人物掌握信息的边界，减少重复的心理解释，用对白和行动推进试探。不要把长章缩成情节摘要，先不要保存。",
+    target: {"work_title": "天龙八部神游记", "chapter_title": "第3章：谷口残纸", "reading_excerpt": "韩岳勋在谷口捡到一张被雨水打湿的纸。"},
+  },
+  {
     id: "b87-r05-style-material", mode: "candidate",
     seed_script: "scripts/seed_ca04_carry_gaps.exs",
     message: "请先查看本作品已经确认的风格规则，并阅读第01章《黑市对账夜》已保存的正文。据此把这一章改写成一份修订候选，突出人物之间的试探；先不要保存。",
