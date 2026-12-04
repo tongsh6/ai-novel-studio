@@ -1,0 +1,63 @@
+# B94 · 有界会话工作上下文与压缩治理
+
+**状态**：**todo（2026-12-05，作者确认方案 B；CP0 设计与任务登记完成，待 CP1 实施核定）**。排期见 [NEXT](../NEXT.md)。本文件只负责执行/证据，不复制产品契约；B87/R19 保持 doing / NOT PASS，B94 不等待 B87 整体关闭。
+
+## 1. 来源与裁决
+
+作者确认方案 B：完整历史永久保存、当前上下文有界供给、模型按需读取、应用负责容量和事实治理；先正式设计与实施规划，不另建长期记忆系统/第二 Agent loop。上位 [愿景 §2.1/2.4](../../docs/design/00-vision-and-engineering-roadmap.md)、[ADR-0035 前向裁决](../../docs/design/adr/ADR-0035-session-scoped-canonical-authoring-context-v3.md#2026-12-05-有界上下文前向裁决)，唯一详细契约 [VS-00L §20](../../docs/design/contracts/VS-00L-authoring-run-transcript-request-ir-contract-pack.md#20-有界会话工作上下文2026-12-05作者确认方案-b前向重构契约)，[VS-00M §13](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#13-有界会话工作上下文的模型交互边界2026-12-05)。
+
+基线主工作树 `deac48aa849a052e0728a2ce3cc760e2d155b7c8`，未发布系统重构、clean、ahead153。原 G6 `artifacts/slice-verify/r19-g6-deac48aa-01/` 冻结原20+5输入及原模型，32K维护窗口/0.70/keep4；exit1/source_unchanged=true/tree_finalized=true，无完整 summary，FAIL 原件保留。16/25普通消息发送与 ACK 对应，15 run 正常完成、1按预期取消；20业务 ProviderRun、11完成摘要、1取消摘要、11 checkpoint。实际观察交错答复、在途取消、客户端重开；第16轮业务完成、日志 checkpoint_persistence_failed、checkpoint 11→11，无新摘要，driver failure_summary_admission_missing，BEAM重启/原摘要恢复未执行。第15轮取消来源已有 claim 无可用 response_text；现 TranscriptCompactionSummary.prepare/3 对空 discussion_sources 直接返回 plan，AgentRunMaintenance 支持确定性整理，不能恢复本次失败 plan 的具体覆盖，不假称已取得原摘要。强制第16轮产生新摘要的随机前置不成立。
+
+真实用量 `native/r03-after-failure-db.json` ProviderOutput 与 `native/llm-calls/`：业务 input 16382→59381，末次11份 checkpoint、6份 Scope；32K 是维护预算非实际模型上限。已证旧维护策略未控制总体规模；无同源未压缩对照不推导零收益。现役9个后端文件104/104（`artifacts/slice-verify/r19-g6-deac48aa-mechanism-audit-01/focused.log`）包含真实 DB 回滚/原响应恢复、取消、方向、预算；不能代签 BEAM 真重启、桌面或模型语义。前次 Node 3212/3212 是原验收资产工程证据，不是 B94 实现证据。
+
+## 2. 存在性审查与职责
+
+| 目标 | 现役 owner 与消费者 | 迁移方向 |
+|---|---|---|
+| 容量与准备体 | ContextPressure、Gateway.execution_route/execute_admitted、adapter 三 wire、InferenceParams、B85 配置 | 核实际路由计量/输出能力，统一准备/计量/发送身份；未发现可信通用 tokenizer，MemoryManagementService 文本估计不等价完整请求计量；不造配置表或第二 gateway。 |
+| 编排 | AgentRunMaintenance/Server 安全点、AgentRunBudget、Provider.Execution | 请求前实际判定、确定性先行、复量/有界停止；迁移并删除无消费者旧 hard_due 路径。 |
+| 历史及供给 | AuthoringSessionHistory、AuthoringTranscript、RequestIR.Compaction/MessageCoverage/Projection | 事实资格与供给分离；核 Scope/Observation、章使命、作者注册、Planner/Writer 等真实消费者，不能按 token 裁剪资格 owner。 |
+| 历史发现/读取 | SessionMessageRead、ExplorationService/Policy、AuthoringSessionLog、ObservationQualification | 现 read 要已知 locator；查重现探索能力后最小扩展有界发现与真实回流，不造历史服务/向量库。 |
+| 作者决定/权限 | 现 goal、作者动作/DecisionTrace、采纳、ContextAssembler/CarryRegistry/memory | 复用权威 owner，不新建权威当前状态摘要，不以模型自报解除责任。 |
+| 执行与恢复 | TranscriptCompactionSummary、CompactionRecord、ProviderRunLog、ProviderFactMerge、AgentRunPersistence | 分离物理准入与未来整理资格，保留原响应、取消、计费、事务、排他提交、跨 run/重启。 |
+| 验收与成本 | context_pressure、auto_maintenance、transcript_compaction 系列、authoring_checkpoint、agent_run_compaction_event；native_b71_batch/driver/evidence、R01 request_cost* | 复用现后端机制测试；R01 有共享 evaluator/DB reader，answer-mode 共用 driver/scanAuthorVisibleFiles；迁移直接消费者后退役旧串行专属资产，不整文件盲删。 |
+
+七问：Contract=VS-00L §20/VS-00M §13；Invariant=原历史、当前责任、资格/来源/容量/真实身份、事务预算；Boundary=application 编排、common 纯规则/投影、agent route/wire/执行、persistence 原事务、web/frontend 消费；Consumer=实际规划/创作/工具续行/恢复/桌面；Proof=真实准备/发送/DB/HTTP/WS/AX/日志与原文核对；Acceptance Driver=现 Tauri/native、R01 证据；查重见表。CP1–5 具体字段/值对象经真实消费者核定再冻结，不预造 schema、服务、表、缓存索引或兼容双轨。
+
+## 3. 实施批次与退出条件
+
+| CP | 状态 | 交付与独立判据 |
+|---|---|---|
+| CP0 设计/排期 | **done（仅设计）** | 作者确认方向，既有权威契约/ADR、任务及独立反例可达，原 FAIL/B87 责任不变；无生产实现。 |
+| CP1 真实容量与计量 | todo | 核实际 route/model/wire、tokenizer/可证明上界、输出预留、窗口和 B85 维护配置；冻结准备体同源身份、精确/上界/估算/unknown、硬界/主动线/低目标/滞回及未知政策。证明换模型、增大工具或预留、取消/变化不误派发/计费；本地 Splash 若无法可信计量，先最小独立实证确定支持能力，明示阻塞/待裁决，不能假装发送前硬保证。禁止重复路由/第二 gateway。 |
+| CP2 请求前维护 | todo | CP1 可消费后迁移旧触发及无效 hard_due；优先恢复原响应→测量当前准备体→确定性整理→复量→必要有界摘要。超硬界/无材料/无收益/预算/取消/steer/未知各明确，保护底座超限安全停等；摘要不递归，同源实际预算、原子提交，低压零额外调用；旧触发消费者迁完退役。此批不代签长历史容量目标。 |
+| CP3 有界历史供给 | todo | 先证明无预给 locator 的历史发现/分页原文/真实观察回流；收敛供给与资格、checkpoint/旧 Scope/较早作者原话。保留原历史、当前原话、活动/未闭合责任、撤销/版本及实际 used_refs；100/500轮合成历史有界、超保护底座停等、早期细节可回查、旧决定不复活、三 wire 真请求/受影响桌面。同源净收益，不用跨轮 token 差；迁完现资格/章使命/作者注册/R01 消费者再删旧投影。不先删保护再补发现。 |
+| CP4 执行权/原响应恢复 | todo | 现 ProviderRun/来源/事务 owner 中区分原调用与未来合法整理；零新模型原响应恢复、明确终止与 unknown 区分、并发/取消/迟到/重复/跨会话/错版本/已覆盖负例，合法新计划有准入/预算才选；保留真实审计。复用真实 DB/运行时测试，补必要独立进程重启，不留双轨、不把未知当确定终止。 |
+| CP5 集成、退役 | todo | 按 §4 独立义务替换旧 G6 串行入口与无消费者资产；真实 Tauri 主链、受控实模摘要及后继、发现原文回流、真实交错/取消/重开、独立 BEAM 重启恢复、长历史容量及成本/语义保真；适用工程门禁/三 wire/源码/资源收尾。向 R19 回交必要 G6 同源证据，不代签 A/B 或其它任务。 |
+
+各 CP 冻结实际契约细节、源码与反例，实施、验收、分组 commit；不得用兼容双轨延后必要消费者迁移。真实模型/桌面仅在必要场景/明确前态/有界预算预注册后执行，不新 worktree、不触碰真实作者数据，不假定 provider 能力。
+
+## 4. 原 G6 义务交接及退役计划
+
+保留 B81 §8.6.2/G6-1..6 与 R03/R19 的原始失败和未闭合义务。前向替换执行方式，不降低产品结果：
+
+| 原义务 | 承接 | 必要证据 |
+|---|---|---|
+| C1/G6-1 自然压力与触发 | CP1/2/5 | 当前真实准备体/usage，低压/单大观察/换模型、容量/收益，实际长会话，不以有 checkpoint 为标准。 |
+| C2/C5/C6/G6-2/4/6 覆盖、后继请求、原文/保护 | CP3/5 | 独立 canonical/实际三 wire、容量/资格/字节，活动/未闭合、原文回查及真实模型消费。 |
+| C3/C4/C9/G6-5 整理细条/展开及安全 | CP5 | 真实 Tauri 外部 AX/截图/实际导航，旧控件断言按作者效果迁移，不能用文案代签事实或浏览器代签。 |
+| C7/G6-3 刷新/幂等 | CP2/4/5 | DB 事务不重复、真实客户端重开前后对账。 |
+| C8 故障/原摘要恢复 | CP4/5 | 现确定性真实 DB 故障/待提交原响应；明确独立前态下 BEAM 实际换代、同 plan/response/hash/唯一 canonical、零新同源调用。无需随机第16轮自然生成摘要。 |
+| A/B 交错、C 在途取消、D 后端重启 | CP3/4/5 | 各自独立合法前态，复用真实 native/Provider transport；A 问题/版本/答复与 B 独立进展，C 实派发/流/命令/终态/无迟到写，D 如上。 |
+| C10 资源/序列身份 | 各相关 CP | 预注册实际场景分母、源码绑定、owned cleanup；原25发送/26 canonical/25run 是旧冻结判据，保留原未达结果，不再强制串行所有故障。 |
+| R01 成本、实模摘要/原文回流 | CP1/3/5；B87 A/B 仍原责任 | 复用现计量 owner，同源前后、有限实模；新素材服从天龙统一裁决，旧雨港成绩不冒充新 A/B。 |
+
+退役时核 native_b71_auto_maintenance_drive.mjs#runRecoveryProbes、native_b71_batch.sh、authoring_auto_maintenance_evidence.mjs、capture/manifest/fixtures/Node 与共享 R01/answer-mode。不得只删 assert(failure.admission) 或将缺证变 optional；先有独立现役入口与正反例，再退役串行/无消费者测试及索引，保留真实共享证据读口，无平行框架。登记阶段仅暂停原长串行重跑，未实际删除。
+
+## 5. DoD 与依赖
+
+VS-00L §20.7 真实容量/保护/三 wire/原生/实模证据完整、旧实现清理、源码与工程门禁闭环；原文/作者权限不降级，未知诚实，无法缩减有可理解结果。R19 必要 G6 同源替代证据未取得时仍不能 PASS；B87 独立 C9/ref、3/10/20 同源 A/B、B27/B82/I10、原有安全保持，不能用 B94 登记关闭 B87。B94 新扩展100/500轮等由本任务自己验收，不将全部新功能隐性倒挂为 B87 新前置；B87 独立事项先推进、穷尽后按 NEXT 切 B94，不等待 B87 完成形成循环依赖。历史 A/B 仍不得擅自切换 checkout/worktree。
+
+最强反例：第1轮自由文本伏笔在第100轮使用且未预给 locator；旧摘要把假设当作者决定；已撤销观察/授权复活；巨大保护底座无法容纳。禁止用漂亮 token 曲线掩盖信息/权限缺失。CP1 计量可行性/未知政策、B85 实际设置迁移、CP3 发现能力/全历史读性能/非 wire 消费者、CP4 未知终态的资格仍需实证，先核定再冻结必要字段，不预造基础设施。
+
+本次仅 CP0 文档及登记，scope `artifacts/slice-verify/b94-design-deac48aa-01/scope.json`。生产/测试/驱动未改，不运行实模/桌面；设计门禁与提交以实际记录为准。

@@ -811,3 +811,11 @@ R00 的历史存在性审计继续保留；B89 A03/A05/A06 按“现存表/列/�
 2026-11-13 核对 [OpenAI Chat 创建接口](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)、[OpenAI 流式响应指南](https://developers.openai.com/api/docs/guides/streaming-responses) 与 [Anthropic 流式消息文档](https://platform.claude.com/docs/en/build-with-claude/streaming)。Chat 的 usage chunk 在启用时位于 `[DONE]` 之前，中断可能缺失；Responses 使用类型事件；Anthropic 使用 message/content-block 事件和 `message_stop`。这些只是协议事实，不证明任一本地 vendor 或当前 decoder 已通过全部实测。
 
 现役实现核对入口：`apps/novel_agent/lib/novel_agent/provider/sse_stream.ex` 及其 `chat_decoder.ex`、`responses_decoder.ex`、`anthropic_decoder.ex`。无原始 SSE 捕获的旧响应 JSON 只能用于已说明的重组层分析，不补造网络事件。
+
+## 13. 有界会话工作上下文的模型交互边界（2026-12-05）
+
+作者确认方案 B，详细契约统一见 [VS-00L §20](VS-00L-authoring-run-transcript-request-ir-contract-pack.md#20-有界会话工作上下文2026-12-05作者确认方案-b前向重构契约) 与 [ADR-0035 前向裁决](../adr/ADR-0035-session-scoped-canonical-authoring-context-v3.md#2026-12-05-有界上下文前向裁决)，本节不另造工作上下文协议或事实源。与旧完整历史默认供给冲突处前向迁移，不改签既有实现。
+
+- **请求身份**：容量校验绑定实际 route/model/最终 wire/有效参数与输出预留；准备计量不是 dispatch/计费，实际 body/目标/版本/取消变化重新核定。application 复用 AgentRunMaintenance 编排，Gateway/adapter 拥有实际准备与发送，common 拥有纯规则，不反向依赖、不造第二 loop。
+- **资格独立于供给**：canonical 合法/撤销/已采纳事实不因未发送改变；used_refs 必须绑定本次实际供应/观察。S2 主动 Base、R08 ref/版本/coverage、旧 Scope 资格、章使命/Writer/作者注册消费者同源；未读/partial/过期/跨作品不授信，不复活旧权限。三 wire 按 §6.1 对实际请求核来源/字节/工具配对与保留责任。
+- **证据**：复用 R01 request_cost/ProviderRun/Trace，记录真实使用、估算、unknown、同源净收益与业务/摘要成本；不另造评测。真实 Tauri 与实模分层，实施和原 G6 交接见 [B94](../../../tasks/slices/B94-bounded-authoring-context.md)，B87 原 R19/Issue #4 其它责任保持，历史失败不销账。

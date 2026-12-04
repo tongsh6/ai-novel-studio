@@ -6,11 +6,12 @@
 
 | 任务 | 说明 | 状态来源 |
 |---|---|---|
-| B87 | **R19 doing / NOT PASS（正式 11/12）**。作者确认[R18 限域结案](slices/B87-model-interaction-request-projection/R18.md#2026-12-04-作者确认-r18-限域结案并进入-r19)，原CP1/CP2 native FAIL/缺证、文学残余及I10人工未评保留，原scope工程4226/4226+3258/3258。R08 M02/M18仍归B27，Responses/Anthropic实模缺证归B82。R19六类ref均有实际证据：首批98/98，第二批62/62，未读/已读/partial/跨作品定向PASS；R18原真实stale→当前读取/模型使用定向成立，原正常终局缺证保留；合法技术讨论语义PARTIAL。下一步核C9/G6及原安全保护；真实R01 before基线465b1a3f可达但无天龙统一素材，独立有效3/10/20 A/B尚未取得合规历史执行与等价前态方案，禁额外worktree。保留文学/I10与provider缺证，不能提前关闭B87。 | [B87](slices/B87-model-interaction-request-projection.md) |
+| B87 | **R19 doing / NOT PASS（正式 11/12）**。R18 限域结案与保留缺口见原任务。原 G6 当前 FAIL，作者确认暂停旧长串行重跑，必要 G6 回归由 [B94](slices/B94-bounded-authoring-context.md) 承接当前同源证据；先推进其他独立 R19 事项（C9/ref剩余语义、原安全保护、合规同源 A/B 前提），B27/B82/I10与文学/原生缺证保持，不能提前关闭。历史源 A/B 仍禁额外 worktree/擅自切换历史。独立项穷尽时按依赖切 B94，不等待 B87 关闭；回交必要 G6 证据再作 R19 裁决。 | [B87](slices/B87-model-interaction-request-projection.md) |
 ## 后续候选
 
 | 任务 | 承接结果 / 依赖 | 状态来源 |
 |---|---|---|
+| B94 | 有界会话工作上下文（作者确认方案 B）：CP0 设计登记完成，CP1 核实际路由/容量计量/真实准备体；优先承接 R19 G6 必要依赖，B87 其他独立工作保持当前，不等待 B87 整体关闭。旧 G6 FAIL 保留，独立义务与共享消费者迁移后才退役。 | [B94](slices/B94-bounded-authoring-context.md) |
 | B91 | **CP2 doing，CP1a/b/c 已验，跨轮预算原生 D5 已验**：§13.7–13.8 保留适用 durable 继续、真实逐轮统计与 UI/Why/Replay 消费迁移（含 WR01 正文预览重复拼接及终态残留的已观察缺口）、CP2/CP3 原生及实模完整验收；R17原范围已签，非直接依赖不反向阻塞R08。 | [B91](slices/B91-agent-turn-step-execution.md) |
 | B90 | 应用侧排版能力的后续完善：CP0 复用 ADR-0029/B28 核工具易用性和交付链，完整排版产品验收独立承接；优先级低于 B91，不反向阻塞 B87。 | [B90](slices/B90-application-formatting-capability.md) |
 | B92 | 创作能力有效性审计：先 CP0 复用 08 的 E01–E37、现有差距与证据，核生产/作者入口/模型消费/维护及创作价值；按作者独立排期，不阻塞 B87，不在登记时启动。 | [B92](slices/B92-creative-capability-effectiveness-audit.md) |

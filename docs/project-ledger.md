@@ -1,5 +1,8 @@
 # Project Ledger / 项目事实台账
 
+> 2026-12-05 **G6 实模失败与有界上下文裁决**：`deac48aa` 原20+5 Tauri/Splash 批16/25发送、16 ACK、15完成/1取消、11 checkpoint，业务 input16382→59381（32K维护预算，非模型硬限），第16轮 checkpoint 持久化故障后无新摘要，`failure_summary_admission_missing` exit1，未执行 BEAM 重启恢复；原 FAIL 保留。作者确认方案 B：完整历史、有界本次供给、真实容量计量、确定性优先、原文按需发现/回查；契约 [VS-00L §20](design/contracts/VS-00L-authoring-run-transcript-request-ir-contract-pack.md#20-有界会话工作上下文2026-12-05作者确认方案-b前向重构契约)，实施/验收归 [B94](../tasks/slices/B94-bounded-authoring-context.md)，原 R19 不改签。仅设计裁决，未实现。
+
+
 > 2026-11-11 **B81 实模复验**。`b81-c5-c6-resume-02` 的两次 checkpoint 均取得首个后续 Strata wire 与 canonical 原交换配对证据，C5/C6 通过。真实 Tauri 展开了整理条，C3 经现行 AX 名称只读复评通过，C9 仍有内部词泄漏。`b81-two-questions-01` 从同一 run 的两道真实问题取得两次页面选择和 accepted ACK，run 以 `goal_version=3` 完成。原批次报告与证据保留，剩余工作见 [B81 §12](../tasks/slices/B81-session-canonical-authoring-history.md#12-2026-11-11-完成度复核)。
 
 > 2026-11-11 **B81 复核重开 CP5**：`cp5-answer-13` 回答模式和 `cp5-g6-det-04` 整理细条/展开、checkpoint 提交证据有效。旧 G6 探针误读空的请求字段，无法证明 wire 折叠。实模 `cp5-real-06/07` 的 C5/C7/C8 为 null，C3/C4/C9 为 false。下面的旧「六项全绿」「C5/C7/C8 通过」记录由本条更正。执行状态和剩余断点见 [B81 §12](../tasks/slices/B81-session-canonical-authoring-history.md#12-2026-11-11-完成度复核)。
