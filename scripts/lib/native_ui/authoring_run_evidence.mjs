@@ -331,11 +331,11 @@ export function readR05Inputs(dir, { config, history, records, wire }) {
   }) };
   if (config.r05_goal === "style") {
     source.style = withDb(dir, (db) => {
-      const rows = all(db, "SELECT id, version, content FROM memory_items " +
+      const rows = all(db, "SELECT id, version, summary, content FROM memory_items " +
         "WHERE work_id = ? AND type = 'STYLE_RULE' AND status = 'CONFIRMED'", [run.work_id]);
       assert.equal(rows.length, 1, "R05 冻结作品必须唯一命中已确认风格原文");
       assert.equal(rows[0].content, "多用对白推进情节，少用心理独白。", "R05 风格 seed 原文不符");
-      return { ref: `memory:${rows[0].id}`, version: Number(rows[0].version), body: rows[0].content };
+      return { ref: `memory:${rows[0].id}`, version: Number(rows[0].version), summary: rows[0].summary ?? "", body: rows[0].content };
     });
   }
   const body = lastCompletedTurn(wire, {

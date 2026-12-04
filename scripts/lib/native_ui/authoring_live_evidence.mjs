@@ -1323,7 +1323,7 @@ export function auditR05Batch(dir) {
     pendingArtifacts: input.candidate ? [input.candidate] : [],
   });
   const canon = compareAuthoringCanonSnapshots(startCanon, finalCanon);
-  const goal = r05GoalEvidence({ ...input, goal: config.r05_goal, refs,
+  const goal = r05GoalEvidence({ ...input, goal: config.r05_goal, refs, transcript: history.transcript,
     zero_write: { ...zeroWrite, ok: zeroWrite.ok && Object.values(canon.checks).every((value) => value === true) } });
   const visible = r05VisibleEvidence({
     ...visibleTurnObservation(dir, config, common),

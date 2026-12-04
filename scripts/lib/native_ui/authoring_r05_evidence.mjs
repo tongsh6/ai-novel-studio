@@ -5,8 +5,9 @@ import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { authorBoundary, axTurnOutcome, conversationRegion, visiblePageSurface, withinAuthorBoundary } from "./authoring_g2_evidence.mjs";
-import { observationRefOf, proseObservationBodyReason, singleDraftVersionReason } from "./authoring_request_facts.mjs";
+import { observationRefOf, proseObservationBodyReason, singleDraftVersionReason, usableObservationFact } from "./authoring_request_facts.mjs";
 import { sha256Hex } from "./request_cost_evidence.mjs";
+import { assistantCalls, validations } from "./authoring_revision_evidence.mjs";
 import { actionLabelsFor, locatePendingItem, locateScopedButton, selectPendingAction } from "./authoring_pending_evidence.mjs";
 
 const GOALS = new Set(["count", "quality", "whole", "style"]);
@@ -91,26 +92,51 @@ function wholeRange(range, size = null) {
     range.returned_graphemes === range.total_graphemes &&
     (size === null || range.total_graphemes === size);
 }
-function styleCoverage(coverage, source) {
-  const style = source.style;
-  if (coverage?.work_id !== source.work_id) return false;
+// The archive owner supplies ordered, per-source grapheme ranges over rendered rows.
+// Check the target row itself, not a substring anywhere in the page or the absence
+// of a note about other unread material. Partial pages may contain a complete row.
+function styleBodyMatches(payload, source) {
+  const { coverage, content } = payload, style = source.style;
+  if (coverage?.work_id !== source.work_id || typeof content?.summary !== "string") return false;
   if (coverage.kind === "detail" && coverage.memory_ref === style.ref) {
-    return wholeRange(coverage.summary, chars(style.body));
+    return content.tool === "memory_recall" && wholeRange(coverage.summary, chars(style.body)) &&
+      payload.next_offset == null && content.summary === style.body;
   }
-  if (!["facet", "detail"].includes(coverage.kind)) return false;
-  const sources = list(coverage.sources).filter((entry) => entry.ref === style.ref);
-  return sources.length === 1 && sources[0].version === style.version &&
-    sources[0].status === "CONFIRMED" && sources[0].version_status === "known" &&
-    wholeRange(sources[0]) && sources[0].total_graphemes >= chars(style.body);
+  if (content.tool !== "archive_read" || !["facet", "detail"].includes(coverage.kind) ||
+    typeof style.summary !== "string") return false;
+  const rows = list(coverage.sources), units = graphemes(content.summary), page = coverage.summary;
+  if (rows.length === 0 || !same(rows.map(row => row?.ref), payload.source_refs) ||
+    new Set(rows.map(row => row?.ref)).size !== rows.length ||
+    page?.offset_unit !== "unicode_grapheme" || !Number.isInteger(page.offset) || page.offset < 0 ||
+    !Number.isInteger(page.total_graphemes) || page.returned_graphemes !== units.length ||
+    page.offset + units.length > page.total_graphemes ||
+    (page.offset + units.length < page.total_graphemes
+      ? payload.next_offset !== page.offset + units.length : payload.next_offset != null)) return false;
+  const rendered = style.summary === "" ? style.body : style.summary + "：" + style.body;
+  let cursor = 0, matched = false;
+  for (const [index, row] of rows.entries()) {
+    if (row?.offset_unit !== "unicode_grapheme" || !Number.isInteger(row.offset) || row.offset < 0 ||
+      !Number.isInteger(row.returned_graphemes) || row.returned_graphemes <= 0 ||
+      !Number.isInteger(row.total_graphemes) || row.offset + row.returned_graphemes > row.total_graphemes) return false;
+    if (index > 0 && units[cursor++] !== "\n") return false;
+    const end = cursor + row.returned_graphemes;
+    if (end > units.length) return false;
+    if (row.ref === style.ref) {
+      matched = row.version === style.version && row.status === "CONFIRMED" &&
+        row.version_status === "known" && wholeRange(row, chars(rendered)) &&
+        units.slice(cursor, end).join("") === rendered;
+    }
+    cursor = end;
+  }
+  return matched && cursor === units.length;
 }
 function styleMaterial(request, source) {
   const style = source.style;
-  if (!nonBlank(style?.body) || !nonBlank(style?.ref) || !Number.isInteger(style?.version)) return null;
-  const unit = usableLeaves(request).find(({ payload }) =>
+  if (!boundRequest(request) || !nonBlank(style?.body) || !nonBlank(style?.ref) ||
+    !Number.isInteger(style?.version)) return null;
+  const unit = list(request.facts.observations).filter(usableObservationFact).find(({ payload }) =>
     list(payload.source_refs).includes(style.ref) && payload.versions?.[style.ref] === style.version &&
-    styleCoverage(payload.coverage, source) && payload.next_offset == null &&
-    list(payload.omissions).length === 0 &&
-    typeof payload.content?.summary === "string" && payload.content.summary.includes(style.body));
+    styleBodyMatches(payload, source));
   return materialFact(unit, style.ref);
 }
 function occurrences(value, body) {
@@ -201,14 +227,56 @@ function baselineFacts(request, source) {
   return { supplied, once: supplied && actual.covered === total && actual.duplicated === 0, scope, pages,
     total_bytes: total, covered_bytes: suppliedBytes.covered, duplicate_bytes: actual.duplicated };
 }
-function usageFor(request, refs, source, baseline, style) {
-  if (!request || refs?.ok !== true) return false;
-  const reports = list(refs.reports).filter((report) =>
-    report.provider_call_ref === request.provider_call_ref &&
-    report.provider_run_ref === request.provider_run_ref);
-  if (reports.length !== 1 || reports[0].status !== "verified") return false;
-  const used = list(reports[0].matched_refs).map((match) => match.ref);
-  const citedPages = baseline.pages.filter((page) => used.includes(observationRefOf(page.unit.payload)));
+function boundReceipt(report, transcript, calls, receipts, status, code) {
+  if (list(report.call_ids).length !== 1 || list(report.message_indexes).length !== 1) return null;
+  const callId = report.call_ids[0], found = calls.filter(call => call.call_id === callId);
+  const closed = receipts.filter(receipt => receipt.call_id === callId);
+  if (found.length !== 1 || closed.length !== 1) return null;
+  const [call] = found, [receipt] = closed;
+  if (call.pcall !== report.provider_call_ref || call.prun !== report.provider_run_ref ||
+    call.messageIndex !== report.message_indexes[0] || call.name !== "submit_tentative_artifact" ||
+    transcript.messages[call.messageIndex]?.provenance !== "model" ||
+    transcript.messages[receipt.messageIndex]?.provenance !== "tool_result" ||
+    receipt.messageIndex <= call.messageIndex || receipt.status !== status || receipt.reason_code !== code) return null;
+  return { call, receipt };
+}
+function deliveryReferenceEvidence(request, refs, transcript) {
+  const fail = { ok: false, global_status: refs?.ok ?? null, report: null, rejected: [] };
+  if (!request || !refs) return fail;
+  const reports = list(refs.reports);
+  const selected = reports.filter(report =>
+    report.provider_call_ref === request.provider_call_ref && report.provider_run_ref === request.provider_run_ref);
+  if (selected.length !== 1 || selected[0].status !== "verified") return fail;
+  const [report] = selected;
+  if (refs.ok === true) return { ...fail, ok: true, report };
+  // Preserve every unknown or unclosed violation as a failure. The accepted
+  // writer is independently bound to the persisted candidate by writerArtifactMatch.
+  if (refs.ok !== false || !Array.isArray(transcript?.messages) ||
+    !Array.isArray(refs.issues) || refs.issues.length !== 0 ||
+    !Array.isArray(refs.violations) || refs.violations.length === 0 ||
+    reports.some(entry => !["verified", "empty", "violation"].includes(entry.status))) return fail;
+  const calls = assistantCalls(transcript), receipts = validations(transcript);
+  const accepted = boundReceipt(report, transcript, calls, receipts, "passed", "tentative_artifact_validated");
+  if (accepted === null) return fail;
+  const rejected = [];
+  for (const violation of reports.filter(entry => entry.status === "violation")) {
+    const denied = boundReceipt(violation, transcript, calls, receipts, "failed", "used_context_refs_invalid");
+    const used = list(denied?.call.arguments?.self_report?.used_context_refs);
+    if (denied === null || denied.receipt.messageIndex >= accepted.call.messageIndex ||
+      list(violation.violations).length === 0 ||
+      !violation.violations.every(item => used.includes(item.ref))) return fail;
+    rejected.push({ provider_call_ref: violation.provider_call_ref, provider_run_ref: violation.provider_run_ref,
+      call_id: denied.call.call_id, receipt: denied.receipt, violations: violation.violations });
+  }
+  if (rejected.length === 0 || !refs.violations.every(item => rejected.some(entry =>
+    entry.provider_call_ref === item.provider_call_ref && entry.provider_run_ref === item.provider_run_ref &&
+    entry.violations.some(v => v.ref === item.ref)))) return fail;
+  return { ...fail, ok: true, report, rejected, accepted_receipt: accepted.receipt };
+}
+function usageFor(admission, source, baseline, style) {
+  if (!admission?.ok) return false;
+  const used = list(admission.report.matched_refs).map(match => match.ref);
+  const citedPages = baseline.pages.filter(page => used.includes(observationRefOf(page.unit.payload)));
   const pagesComplete = baseline.total_bytes > 0 &&
     byteCoverage(citedPages, baseline.total_bytes).covered === baseline.total_bytes;
   const proseUsed = used.includes(source.chapter_ref) || used.includes(source.draft_ref) || pagesComplete;
@@ -313,6 +381,7 @@ export function r05CandidateOnlyDelivery(goal, turn, candidate = null) {
 export function r05GoalEvidence({
   goal, source = {}, requests = [], consumer_call_ref, reply, candidate = null,
   pending_count, writer = null, refs = null, zero_write = null, run_id, reply_source = null, turn_result = null,
+  transcript = null,
 } = {}) {
   const all = list(requests);
   const consumer = selectedRequest(all, consumer_call_ref);
@@ -320,6 +389,7 @@ export function r05GoalEvidence({
   const prose = fullProse(source, baseline.pages);
   const style = goal === "style" ? styleMaterial(consumer, source) : null;
   const pending = candidateFacts(candidate, writer, consumer, source);
+  const admission = ["whole", "style"].includes(goal) ? deliveryReferenceEvidence(consumer, refs, transcript) : null;
   const checks = {
     known_goal: GOALS.has(goal), consumer_request_bound: consumer !== null,
     canon_unchanged: zero_write?.ok === true,
@@ -336,18 +406,19 @@ export function r05GoalEvidence({
   if (goal === "whole") Object.assign(checks, {
     full_prose_supplied: baseline.supplied, baseline_once: baseline.once,
     whole_scope: baseline.scope?.modification_scope === "whole_chapter" && pending.whole,
-    used_refs_bound: usageFor(consumer, refs, source, baseline, null),
+    used_refs_bound: usageFor(admission, source, baseline, null),
   });
   if (goal === "style") Object.assign(checks, {
     full_prose_supplied: baseline.supplied || prose !== null,
     style_body_supplied: style !== null, tentative_candidate: pending.revision,
-    used_refs_bound: style !== null && usageFor(consumer, refs, source, baseline, style),
+    used_refs_bound: style !== null && usageFor(admission, source, baseline, style),
   });
   const failed = Object.entries(checks).filter(([, ok]) => ok !== true).map(([name]) => name);
   return { ok: failed.length === 0, goal, signed_scope: "request_materials_and_scope", checks, failed,
     provider_call_ref: consumer?.provider_call_ref ?? null,
     provider_run_ref: consumer?.provider_run_ref ?? null,
     materials: { prose, style, baseline: { supplied: baseline.supplied, once: baseline.once } },
+    ...(admission === null ? {} : { reference_admission: admission }),
     semantic_review: { status: "pending_independent_review", reply,
       ...(goal === "count" ? { expected: { structure: 2, written: 1, empty: 1 } } : {}) },
     not_signed: ["literary_quality", "model_semantic_correctness"] };

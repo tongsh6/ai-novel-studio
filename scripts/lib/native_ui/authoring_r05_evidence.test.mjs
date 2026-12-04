@@ -13,7 +13,7 @@ const CHAPTER = "chapter:r05-source";
 const DRAFT = "draft:r05-accepted";
 const SOURCE = Object.freeze({ work_id: "work-r05", chapter_ref: CHAPTER, draft_ref: DRAFT, revision: 7,
   prose: "开头保留铜铃。" + "灰".repeat(6986) + "结尾保留手印。",
-  style: { ref: "memory:style-real-id", version: 4, body: "多用对白推进情节，少用心理独白。" } });
+  style: { ref: "memory:style-real-id", version: 4, summary: "对白优先", body: "多用对白推进情节，少用心理独白。" } });
 const EXPECTED_VERSIONS = [{ ref: DRAFT, version: 7 }];
 const countScope = () => ({
   work_id: "work-r05", facts: { work: { work_id: "work-r05", chapter_statistics: {
@@ -435,12 +435,14 @@ test("R05 风格必须用实际 writer 请求中的真实 memory 身份/版本/�
 test("R05 Archive facet只用真实目标memory条目的完整范围，目录/他条/跨版不能补证", () => {
   const input = goalInput("style"), leaf = styleLeaf();
   leaf.content.tool = "archive_read";
-  leaf.content.summary = "风格：对白优先：" + SOURCE.style.body;
+  leaf.content.summary = SOURCE.style.summary + "：" + SOURCE.style.body;
+  const size = [...leaf.content.summary].length;
   leaf.coverage = { kind: "facet", facet: "preferences", ref: "archive:preferences",
-    work_id: SOURCE.work_id, summary: { offset: 0, returned_graphemes: 60, total_graphemes: 60 },
+    work_id: SOURCE.work_id, summary: { offset: 0, returned_graphemes: size, total_graphemes: size,
+      offset_unit: "unicode_grapheme" },
     sources: [{ ref: SOURCE.style.ref, version: 4, status: "CONFIRMED", source_type: "AUTHOR_CONFIRMED",
-      offset: 0, returned_graphemes: [...SOURCE.style.body].length,
-      total_graphemes: [...SOURCE.style.body].length, offset_unit: "unicode_grapheme", version_status: "known" }] };
+      offset: 0, returned_graphemes: size,
+      total_graphemes: size, offset_unit: "unicode_grapheme", version_status: "known" }] };
   input.requests[1] = request(writerScope(), { leaves: [leaf] });
   assert.equal(r05GoalEvidence(input).ok, true);
   for (const change of [
@@ -882,5 +884,115 @@ test("R18 候选交付无独立说明时仍须真实空回复区域、完整候�
     const bad = structuredClone(input);
     change(bad);
     assert.equal(r05VisibleEvidence(bad).ok, false);
+  }
+});
+
+// R18: archive_read supplies ordered, source-qualified slices of rendered memory rows.
+// Unrelated scope omissions never stand in for target bytes or target version.
+function archiveStylePage() {
+  const leaf = styleLeaf(), target = SOURCE.style.summary + "：" + SOURCE.style.body;
+  const other = "别条规则：" + "甲".repeat([...target].length - [..."别条规则："].length);
+  assert.equal([...other].length, [...target].length);
+  leaf.content.tool = "archive_read";
+  leaf.content.summary = target + "\n" + other;
+  const row = (ref, text) => ({ ref, version: 4, status: "CONFIRMED",
+    source_type: "AUTHOR_CONFIRMED", offset: 0, returned_graphemes: [...text].length,
+    total_graphemes: [...text].length, offset_unit: "unicode_grapheme", version_status: "known" });
+  const size = [...leaf.content.summary].length;
+  leaf.source_refs = [SOURCE.style.ref, "memory:other"];
+  leaf.versions = { [SOURCE.style.ref]: 4, "memory:other": 4 };
+  leaf.coverage = { kind: "facet", facet: "rules", work_id: SOURCE.work_id,
+    summary: { offset: 0, returned_graphemes: size, total_graphemes: size, offset_unit: "unicode_grapheme" },
+    sources: [row(SOURCE.style.ref, target), row("memory:other", other)] };
+  leaf.omissions = ["本次仅供应所列规则，其它档案未读取。"];
+  return { leaf, target, other };
+}
+test("R18 档案范围说明不否定已完整供应的具体风格条目", () => {
+  const input = goalInput("style"), { leaf, target, other } = archiveStylePage();
+  input.requests[1] = request(writerScope(), { leaves: [leaf] });
+  assert.equal(r05GoalEvidence(input).checks.style_body_supplied, true);
+  assert.equal(r05GoalEvidence(input).ok, true);
+  // Another entry may continue beyond this page. The selected entry is complete.
+  leaf.status = "partial";
+  leaf.content.summary = target + "\n" + other.slice(0, -2);
+  leaf.coverage.sources[1].returned_graphemes -= 2;
+  leaf.coverage.summary.returned_graphemes -= 2;
+  leaf.next_offset = leaf.coverage.summary.returned_graphemes;
+  input.requests[1] = request(writerScope(), { leaves: [leaf] });
+  assert.equal(r05GoalEvidence(input).checks.style_body_supplied, true);
+});
+test("R18 同一档案页的他条同文、截断、错范围/版本/作品均不能证明目标完整", () => {
+  const { leaf, target, other } = archiveStylePage();
+  // Keep the old global omission check from making the negative tests trivial.
+  leaf.omissions = [];
+  for (const [label, change] of [
+    ["same text belongs to another row", x => { x.content.summary = other + "\n" + target; }],
+    ["target truncated", x => { x.coverage.sources[0].returned_graphemes -= 1; }],
+    ["wrong row version", x => { x.coverage.sources[0].version = 3; }],
+    ["wrong work", x => { x.coverage.work_id = "work:other"; }],
+    ["wrong source identity", x => { x.coverage.sources[0].ref = "memory:not-target"; }],
+    ["unconfirmed", x => { x.coverage.sources[0].status = "PROPOSED"; }],
+    ["wrong page size", x => { x.coverage.summary.returned_graphemes += 1; }],
+    ["missing ordered range", x => { delete x.coverage.summary; }],
+    ["wrong separator", x => { x.content.summary = target + "。" + other; }],
+  ]) {
+    const input = goalInput("style"), bad = structuredClone(leaf);
+    change(bad);
+    input.requests[1] = request(writerScope(), { leaves: [bad] });
+    assert.equal(r05GoalEvidence(input).checks.style_body_supplied, false, label);
+  }
+});
+function correctedReferenceInput() {
+  const input = goalInput("whole"), writerReport = input.refs.reports[0];
+  writerReport.call_ids = ["call:accepted"];
+  writerReport.message_indexes = [2];
+  writerReport.violations = [];
+  const denied = { provider_call_ref: "pcall:rejected", provider_run_ref: "prun:rejected",
+    status: "violation", call_ids: ["call:rejected"], message_indexes: [0],
+    used_refs: ["message:author"], violations: [{ ref: "message:author" }], matched_refs: [] };
+  input.refs = { ok: false, reports: [denied, writerReport], issues: [],
+    violations: [{ ref: "message:author", provider_call_ref: denied.provider_call_ref,
+      provider_run_ref: denied.provider_run_ref, message_indexes: [0] }] };
+  const output = (pcall, prun, call, used) => ({ role: "assistant", provenance: "model",
+    provider_call_ref: pcall, provider_run_ref: prun,
+    blocks: [{ type: "tool_call", name: "submit_tentative_artifact", call_id: call,
+      arguments: { self_report: { used_context_refs: used } } }] });
+  const receipt = (call, status, code) => ({ role: "tool", provenance: "tool_result",
+    blocks: [{ type: "validation_result", call_id: call, status, reason_code: code }] });
+  input.transcript = { messages: [
+    output("pcall:rejected", "prun:rejected", "call:rejected", ["message:author"]),
+    receipt("call:rejected", "failed", "used_context_refs_invalid"),
+    output(writerReport.provider_call_ref, writerReport.provider_run_ref, "call:accepted", [CHAPTER]),
+    receipt("call:accepted", "passed", "tentative_artifact_validated"),
+  ] };
+  return input;
+}
+test("R18 真实拒收后合法 writer 的交付引用可独立核定，整轮违规仍保留", () => {
+  const input = correctedReferenceInput();
+  const report = r05GoalEvidence(input);
+  assert.equal(report.checks.used_refs_bound, true);
+  assert.equal(input.refs.ok, false);
+  assert.equal(input.refs.violations.length, 1);
+});
+test("R18 不能忽略未闭合、错绑或实际接收的违规，也不能借别次合法声明", () => {
+  for (const [label, change] of [
+    ["missing receipt", x => { x.transcript.messages[1].blocks = []; }],
+    ["wrong receipt id", x => { x.transcript.messages[1].blocks[0].call_id = "call:other"; }],
+    ["wrong receipt reason", x => { x.transcript.messages[1].blocks[0].reason_code = "other"; }],
+    ["accepted violation", x => { x.transcript.messages[1].blocks[0].status = "passed"; }],
+    ["non-tool receipt", x => { x.transcript.messages[1].provenance = "author"; }],
+    ["late rejection", x => { const receipt = x.transcript.messages[1]; x.transcript.messages[1] = { role: "user", blocks: [] }; x.transcript.messages.push(receipt); }],
+    ["duplicate receipt", x => { x.transcript.messages.push(structuredClone(x.transcript.messages[1])); }],
+    ["wrong provider owner", x => { x.transcript.messages[0].provider_run_ref = "prun:other"; }],
+    ["wrong rejected ref", x => { x.transcript.messages[0].blocks[0].arguments.self_report.used_context_refs = ["chapter:valid"]; }],
+    ["missing final admission", x => { x.transcript.messages[3].blocks = []; }],
+    ["final ref violation", x => { x.refs.reports[1].status = "violation"; }],
+    ["unknown claim", x => { x.refs.issues = [{ status: "unknown" }]; }],
+    ["unaccounted violation", x => { x.refs.violations.push({ ref: "memory:other", provider_call_ref: "pcall:unknown", provider_run_ref: "prun:unknown" }); }],
+    ["no canonical transcript", x => { delete x.transcript; }],
+  ]) {
+    const bad = correctedReferenceInput();
+    change(bad);
+    assert.equal(r05GoalEvidence(bad).checks.used_refs_bound, false, label);
   }
 });
