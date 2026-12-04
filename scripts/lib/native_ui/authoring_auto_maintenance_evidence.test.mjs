@@ -3,8 +3,9 @@
 // `authoring_auto_maintenance_evidence_io.test.mjs`；两者共享同一组 facts。
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import fs from "node:fs";
 import test from "node:test";
-import { evaluateAutoMaintenance, verifyBackendRestartFacts, verifyMaintenanceRecoveryFacts, verifyMaintenanceFailureFacts, freezeSummaryAdmission } from "./authoring_auto_maintenance_evidence.mjs";
+import { evaluateAutoMaintenance, verifyFrozenAuthorSequence, verifyBackendRestartFacts, verifyMaintenanceRecoveryFacts, verifyMaintenanceFailureFacts, freezeSummaryAdmission } from "./authoring_auto_maintenance_evidence.mjs";
 import { discussionMaintenanceFacts, maintenanceRecoveryFacts } from "./fixtures/authoring_discussion_facts.mjs";
 import {
   AFTER_STARTED_AT,
@@ -38,7 +39,6 @@ function evaluate(overrides = {}) {
       { event: "agent_run.auto_maintenance.error", run_id: FAIL_RUN, reason: FAILURE_REASON },
     ],
     dir: overrides.dir ?? null,
-    multiTurn: overrides.multiTurn ?? null,
   });
 }
 
@@ -339,126 +339,6 @@ test("C5 反例：wire 存在 malformed call/tool message 时不得通过（缺�
   assert.equal(malformedResult.checks.C5_next_request_compact.reason, "next_request_wire_malformed");
   assert.equal(malformedResult.checks.C5_next_request_compact.detail.checks[0].malformed_tool_messages, 1);
 });
-
-test("G6 multi-turn 反例：缺 steer 或未 resume → C11 fail（不放宽）", () => {
-  const noSteer = evaluate({
-    multiTurn: {
-      pause: { kind: "paused", status: "awaiting_author" },
-      steers: [],
-      resumes: [],
-      rounds: [],
-      stop_reason: "steer_budget_exhausted",
-      max_steers: 6,
-      checkpoint_events: 0,
-    },
-  });
-  assert.equal(noSteer.checks.C11_multi_turn_same_run.ok, false);
-  assert(noSteer.failed.includes("C11_multi_turn_same_run"));
-
-  const noResume = evaluate({
-    multiTurn: {
-      pause: { kind: "paused", status: "awaiting_author" },
-      steers: [
-        {
-          index: 1,
-          ok: true,
-          observation: {
-            question_text: "请确认要看哪一章的正文与章计划？",
-            answer_source: "option",
-            answer_text: "选项A",
-          },
-        },
-      ],
-      resumes: [{ index: 1, resumed: false, status: "awaiting_author" }],
-      rounds: [],
-      stop_reason: "resume_failed",
-      max_steers: 6,
-      checkpoint_events: 0,
-    },
-  });
-  assert.equal(noResume.checks.C11_multi_turn_same_run.ok, false);
-  assert(noResume.failed.includes("C11_multi_turn_same_run"));
-});
-
-test("G6 跨 turn 正例：首 run 结束后补发 turn 推进 + 选项观察 → C11 pass（cross_turn）", () => {
-  const result = evaluate({
-    multiTurn: {
-      pause: { kind: "paused", status: "awaiting_author" },
-      steers: [
-        {
-          index: 1,
-          ok: true,
-          kind: "choice",
-          label: "保留悬念",
-          observation: {
-            question_text: "",
-            option_titles: ["保留悬念", "当章收束"],
-            answer_source: "option",
-            answer_text: "保留悬念",
-          },
-        },
-      ],
-      resumes: [{ index: 1, resumed: true, status: "completed" }],
-      rounds: [{ index: 1, pause_kind: "terminal", exchange_facts: { complete_exchanges: 3 } }],
-      extra_rounds: [
-        { round: 1, index: 2, run_status: "completed", checkpoint_events_after: 0 },
-        { round: 2, index: 3, run_status: "failed", checkpoint_events_after: 1 },
-      ],
-      stop_reason: "run_terminal",
-      max_steers: 6,
-      checkpoint_events: 1,
-    },
-  });
-  assert.equal(result.checks.C11_multi_turn_same_run.ok, true);
-  assert.equal(result.checks.C11_multi_turn_same_run.detail.scenario, "cross_turn");
-  assert(!result.failed.includes("C11_multi_turn_same_run"));
-});
-
-test("G6 跨 turn 反例：无推进 turn 或回答未观察 → C11 fail（不放宽）", () => {
-  const noAdvanced = evaluate({
-    multiTurn: {
-      pause: { kind: "paused", status: "awaiting_author" },
-      steers: [
-        {
-          index: 1,
-          ok: true,
-          observation: {
-            question_text: "",
-            option_titles: ["保留悬念", "当章收束"],
-            answer_source: "option",
-            answer_text: "保留悬念",
-          },
-        },
-      ],
-      resumes: [{ index: 1, resumed: true, status: "completed" }],
-      extra_rounds: [{ round: 1, index: 2, run_status: "running" }],
-      stop_reason: "run_terminal",
-      checkpoint_events: 0,
-    },
-  });
-  assert.equal(noAdvanced.checks.C11_multi_turn_same_run.ok, false);
-  assert(noAdvanced.failed.includes("C11_multi_turn_same_run"));
-
-  const noObservation = evaluate({
-    multiTurn: {
-      pause: { kind: "paused", status: "awaiting_author" },
-      steers: [
-        {
-          index: 1,
-          ok: true,
-          observation: { question_text: "", option_titles: [], answer_source: "fallback", answer_text: "按你的判断继续。" },
-        },
-      ],
-      resumes: [{ index: 1, resumed: true, status: "completed" }],
-      extra_rounds: [{ round: 1, index: 2, run_status: "completed" }],
-      stop_reason: "run_terminal",
-      checkpoint_events: 1,
-    },
-  });
-  assert.equal(noObservation.checks.C11_multi_turn_same_run.ok, false);
-  assert(noObservation.failed.includes("C11_multi_turn_same_run"));
-});
-
 
 test("BEAM静止重启：同次来源资格/全部原文和事件不变、真实调用时间窗无新增", () => {
   const scenario = maintenanceRecoveryFacts();
@@ -834,51 +714,60 @@ test("R03 C8：缺快照、错作者、原响应或计划改变、重复调用�
   }
 });
 
-test("跨 run A3 场景：C11 不判（ok=null，不进 required）", () => {
-  const result = evaluate();
-  assert.equal(result.checks.C11_multi_turn_same_run.ok, null);
-  assert(!result.required.includes("C11_multi_turn_same_run"));
-});
-
-test("G6 multi-turn 反例：回答全为 fallback（未基于真实问题观察）→ C11 fail", () => {
-  const result = evaluate({
-    multiTurn: {
-      pause: { kind: "paused", status: "awaiting_author" },
-      steers: [
-        {
-          index: 1,
-          ok: true,
-          observation: {
-            question_text: "请确认要看哪一章的正文与章计划？",
-            answer_source: "fallback",
-            answer_text: "按你的判断继续。",
-          },
-        },
-      ],
-      resumes: [{ index: 1, resumed: true, status: "running" }],
-      rounds: [],
-      stop_reason: "triggered",
-      max_steers: 6,
-      checkpoint_events: 1,
-    },
+function frozenJourneyFacts() {
+  const inputs = Object.fromEntries([["discussions", "r03-discussion-author-inputs.json"],
+    ["controls", "r03-interleaved-author-inputs.json"]].map(([key, file]) =>
+      [key, JSON.parse(fs.readFileSync(new URL("./fixtures/" + file, import.meta.url), "utf8")).turns]));
+  // Independently fixed sequence of the 25 ordinary messages; answer A is separate.
+  const order = [0,1,2,3,4,5,6,7,8,9,"A","B","V",10,"C",11,12,13,14,15,16,17,18,19,"V"];
+  const control = { A: 0, B: 1, V: 3, C: 4 };
+  const wire = [], requests = [], runs = [], canonical = [];
+  const at = n => new Date(Date.parse("2026-11-23T01:00:00.000Z") + n * 1000).toISOString();
+  const scope = { work_id: "work", session_id: "session" };
+  const authorRow = (id, text) => ({ run_id: id, session_id: scope.session_id, role: "user",
+    provenance: "author", blocks: [{ type: "text", text }] });
+  order.forEach((key, index) => {
+    const source = typeof key === "number" ? inputs.discussions[key] : inputs.controls[control[key]];
+    const runId = "run-" + index, turnId = "turn-" + index;
+    const status = key === "C" ? "cancelled" : "completed";
+    const ref = String(index + 1);
+    wire.push({ direction: "sent", at: at(index * 3), frame: ["join", ref, "workspace:workspace", "user_message",
+      { ...scope, turn_id: turnId, text: source.text }] });
+    wire.push({ direction: "received", at: at(index * 3 + 1), frame: ["join", ref, "workspace:workspace", "phx_reply",
+      { status: "ok", response: { run_id: runId, turn_id: turnId } }] });
+    requests.push({ index: index + 1, author_id: source.id, author_sha256: source.sha256, text: source.text,
+      run_id: runId, turn_id: turnId, sent_at: at(index * 3), ack_at: at(index * 3 + 1),
+      run_status: key === "A" ? "awaiting_author" : status });
+    runs.push({ id: runId, workspace_id: "workspace", ...scope, parent_turn_ref: turnId, status });
+    canonical.push(authorRow(runId, source.text));
+    if (key === "B") canonical.push(authorRow("run-10", inputs.controls[2].text));
   });
-  assert.equal(result.checks.C11_multi_turn_same_run.ok, false);
-  assert.equal(result.checks.C11_multi_turn_same_run.reason, "multi_turn_not_observation_driven");
-  assert(result.failed.includes("C11_multi_turn_same_run"));
-});
+  return { inputs, wire, requests, runs, canonical, scope };
+}
 
-test("G6 multi-turn 反例：缺少问题文本绑定 → C11 fail", () => {
-  const result = evaluate({
-    multiTurn: {
-      pause: { kind: "paused", status: "awaiting_author" },
-      steers: [{ index: 1, ok: true, observation: { question_text: "", answer_source: "extracted_text" } }],
-      resumes: [{ index: 1, resumed: true, status: "running" }],
-      rounds: [],
-      stop_reason: "triggered",
-      max_steers: 6,
-      checkpoint_events: 1,
-    },
-  });
-  assert.equal(result.checks.C11_multi_turn_same_run.ok, false);
-  assert.equal(result.checks.C11_multi_turn_same_run.reason, "multi_turn_not_observation_driven");
+test("G6 complete frozen journey binds 25 sends plus one exact canonical answer to 25 distinct durable runs", () => {
+  const result = verifyFrozenAuthorSequence(frozenJourneyFacts());
+  assert.equal(result.ordinary_author_messages, 25);
+  assert.equal(result.canonical_author_messages, 26);
+  assert.equal(result.runs, 25);
+});
+for (const [name, mutate] of [
+  ["missing final verify request", f => { f.wire.splice(-2); }],
+  ["unregistered extra send", f => { f.wire.push(structuredClone(f.wire[0])); }],
+  ["reordered actual author inputs", f => { [f.wire[0],f.wire[2]] = [f.wire[2],f.wire[0]]; }],
+  ["wrong author bytes despite unchanged driver report", f => { f.wire[26].frame[4].text += "额外指令"; }],
+  ["missing driver input", f => { f.requests.pop(); }],
+  ["missing durable run", f => { f.runs.pop(); }],
+  ["wrong ACK run", f => { f.wire[1].frame[4].response.run_id = "run-1"; }],
+  ["duplicate ACK", f => { f.wire.push(structuredClone(f.wire[1])); }],
+  ["foreign durable scope", f => { f.runs[0].work_id = "other"; }],
+  ["cancelled run still running", f => { f.runs[14].status = "running"; }],
+  ["unanswered waiting run", f => { f.runs[10].status = "awaiting_author"; }],
+  ["changed canonical answer", f => { f.canonical[12].blocks[0].text = "另一个答案"; }],
+  ["canonical answer reordered", f => { [f.canonical[12],f.canonical[13]] = [f.canonical[13],f.canonical[12]]; }],
+  ["unregistered canonical author", f => { f.canonical.push(structuredClone(f.canonical[0])); }],
+]) test("G6 frozen author sequence rejects " + name, () => {
+  const facts = frozenJourneyFacts();
+  mutate(facts);
+  assert.throws(() => verifyFrozenAuthorSequence(facts));
 });

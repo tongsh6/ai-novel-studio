@@ -673,3 +673,8 @@ CP5 依赖 CP2（请求由会话派生）+ CP3（压缩作用域/触发）+ CP4�
 **专业入口与 canonical 收敛。** 两条回归从 SQLite 读取前一 run 的 canonical 段，经 `AuthoringSession.with_request_view/2` 调用实际规划草案和规划前使命入口。Provider 边界收到历史作者原话、原工具调用、同一调用 ID 的观察与来源引用，以及当前 base 和 scope。返回的本 run 执行段只保留本次工具及校验结果。`initial_session_history` 由步骤视图在无当前段时生成，专业操作直接消费这一契约。纯 `turn_range` 的红灯原先返回有效 IR，收紧后由现有 `Compaction.require_call_ids/1` 拒绝。三类 Provider 投影依照 canonical 的 `call_ids` 折叠，不重复校验形状。事务内的闭合、来源、版本及重复覆盖核对继续以实际提交时的会话为准。定向回归共 112 项通过，日志在 `artifacts/b81-review/checkpoint-professional-targeted-final.log`。
 
 **收口验证。** 最终后端全量 3145 项、前端全量 491 项、原生驱动脚本全量 637 项，均为零失败。后端默认排除 `integration` 和 `real_llm`。格式、零警告编译、生成契约、依赖循环、Umbrella 边界、ADR 追溯、I1/I2/I3、N-NARR 和 I-CACHE 均通过。`bash scripts/ai_static_scan.sh --top 10` 的唯一扫描器红灯来自已处置的 6 项 gitleaks 历史发现，5 项为误报，1 项为已接受风险，阻断项为 0。最终代码的真实 Tauri 规划复验 `b81-professional-final` 通过 24 项。后端、脚本和静态扫描日志在 `artifacts/b81-review/{full-mix,node-native,static-scan}-checkpoint-professional.log`。AU09 质量入口的 6 项证据来自外部 Chromium 产品页及确定性 Provider，交错压缩和重启路径的真实 AX/Strata 证据见上文。
+
+
+### G6 现役验收结构收敛（R19，2026-12-04）
+
+上文 C11 为历史验收记录，不再作为现役 auto-maintenance 分支。现役路径为冻结 20+5 输入的交错/取消/重启恢复；C11 的 same-run/cross-turn 合成分支及专属测试退役，真实 answer-mode 独立消费者不变。保留 C1–C10、真实交错恢复、取消、后端重启与原摘要响应持久恢复判据。完整批次必须精确绑定 25 条普通发送、26 条 canonical 作者消息（含 A 回答）、25 个唯一 durable run、冻结原文字节、ACK、时序与终态；缺证不得签完整批次。独立 R01 compaction evaluator 不承担 G6 完整分母。既有 G6-1/6 记录与历史失败不改写，本轮仅补现役输入绑定并清理死分支，不代替当前源码下的真实模型/原生 G6 验收。

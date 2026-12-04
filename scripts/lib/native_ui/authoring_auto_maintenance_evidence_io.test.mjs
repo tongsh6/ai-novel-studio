@@ -60,7 +60,6 @@ function evaluateIn(dir, overrides = {}) {
     appLog: overrides.appLog ?? logs(path.join(dir, "app-log")),
     failureFacts: readAutoMaintenanceRecoveryFacts(dir, config, driverLog.failure_injection),
     dir,
-    multiTurn: overrides.multiTurn ?? null,
   });
 }
 
@@ -174,11 +173,11 @@ test("完整 R03 verify：C1–C10 合成证据仍不能代签缺失的交错/�
     assert.equal(summary.surface, "tauri-native");
     assert.equal(summary.all_checks_passed, false);
     assert.equal(summary.schema, "b71-auto-maintenance-summary/v1");
-    assert.equal(summary.checks.C11_multi_turn_same_run, null);
+    assert.equal(summary.checks.G6_frozen_author_sequence, false, "缺完整冻结输入证据不得通过");
     assert.equal(summary.verdict.mechanism, "fail");
     assert.equal(summary.verdict.auto_maintenance_loop_closed, true);
     assert.equal(summary.verdict.r03_control_flow_closed, false);
-    assert.deepEqual(summary.failed, ["G6_interleaved_resume", "R03_cancelled_run", "R03_backend_restart"]);
+    assert.deepEqual(summary.failed, ["G6_frozen_author_sequence", "G6_interleaved_resume", "R03_cancelled_run", "R03_backend_restart"]);
   });
   withWorkingCopy(template, (copy) => {
     fs.writeFileSync(path.join(copy.dir, "after-maintenance.ax.txt"), "\t\t0/0/0/0/0/10 AXButton, 普通消息\n");
@@ -201,69 +200,15 @@ test("verify 前有界等待 finally 证据：延迟落盘的 native-app-cleanup
   assert.equal(waitForEvidenceFile(missing, "native-app-cleanup.json", 600), false);
 });
 
-test("G6 multi-turn 正例：同 run pause/steer/resume 成立 → C11 pass，C7/C8 一并判", () => {
-  const template = fixture();
-  const result = evaluateIn(template.dir, {
-    multiTurn: {
-      pause: { kind: "paused", status: "awaiting_author" },
-      steers: [
-        {
-          index: 1,
-          ok: true,
-          kind: "choice",
-          label: "保留悬念",
-          observation: {
-            question_text: "请确认要看哪一章的正文与章计划？",
-            answer_source: "extracted_text",
-            answer_text: "继续核对正文与章计划的一致性：先给出依据再继续；不要提前结束。",
-          },
-        },
-      ],
-      resumes: [{ index: 1, resumed: true, status: "running" }],
-      rounds: [{ index: 1, pause_kind: "paused", exchange_facts: { complete_exchanges: 0 } }],
-      stop_reason: "triggered",
-      max_steers: 6,
-      checkpoint_events: 1,
-    },
-  });
-  assert.equal(result.checks.C11_multi_turn_same_run.ok, true);
-  assert.equal(result.checks.C7_refresh_idempotent.ok, true);
-  assert.equal(result.checks.C8_failure_silent.ok, true);
-  assert(result.required.includes("C7_refresh_idempotent"));
-  assert(result.required.includes("C8_failure_silent"));
-  assert(result.required.includes("C11_multi_turn_same_run"));
-  assert(!result.failed.includes("C11_multi_turn_same_run"));
-  assert(!result.failed.includes("C7_refresh_idempotent"));
-  assert(!result.failed.includes("C8_failure_silent"));
-  assert.deepEqual(result.failed, [], JSON.stringify(result.checks.C8_failure_silent));
-  assert(!result.not_signed.some((item) => item.includes("not_in_scope_multi_turn")));
-});
-
-test("G6 multi-turn：C7/C8 不再豁免，缺刷新/失败证据即失败", () => {
+test("G6 缺刷新或失败恢复证据仍失败", () => {
   const template = fixture();
   const result = evaluateIn(template.dir, {
     driverLog: { ...driverLogFor(), refresh: null, failure_injection: null },
-    multiTurn: {
-      pause: { kind: "paused", status: "awaiting_author" },
-      steers: [
-        {
-          index: 1,
-          ok: true,
-          observation: { question_text: "请确认要看哪一章？", answer_source: "option", answer_text: "选项A" },
-        },
-      ],
-      resumes: [{ index: 1, resumed: true, status: "running" }],
-      rounds: [{ index: 1, pause_kind: "paused" }],
-      stop_reason: "triggered",
-      max_steers: 6,
-      checkpoint_events: 1,
-    },
   });
   assert.equal(result.checks.C7_refresh_idempotent.ok, false);
   assert.equal(result.checks.C8_failure_silent.ok, false);
   assert(result.failed.includes("C7_refresh_idempotent"));
   assert(result.failed.includes("C8_failure_silent"));
-  assert(!result.not_signed.some((item) => item.includes("not_in_scope_multi_turn")));
 });
 
 test("C7 反例：刷新计数为 null/字符串/负数时不得通过", () => {
@@ -279,15 +224,6 @@ test("C7 反例：刷新计数为 null/字符串/负数时不得通过", () => {
     });
     assert.equal(result.checks.C7_refresh_idempotent.ok, false, label);
   }
-});
-
-test("跨 run A3 场景：C11 不判，C7/C8 仍判", () => {
-  const template = fixture();
-  const result = evaluateIn(template.dir);
-  assert.equal(result.checks.C11_multi_turn_same_run.ok, null);
-  assert(!result.required.includes("C11_multi_turn_same_run"));
-  assert.equal(result.checks.C7_refresh_idempotent.ok, true);
-  assert.equal(result.checks.C8_failure_silent.ok, true);
 });
 
 test("C5 正例（真实目录下 C5 与 wire 覆盖）", () => {

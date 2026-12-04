@@ -1,6 +1,6 @@
 // B71 §16.16 第 2 类入口（安全点自动维护）原生验收证据与判据 C1–C10。
 //
-// 场景：真实 Splash + 显式产品维护预算（32000 / 0.70）+ ≥2 次
+// 场景：真实 Splash + 现役 runtime recipe + 冻结 20+5 作者输入及交错/取消/恢复。
 // 真实续行 → 安全点自动整理（checkpoint_created 事件 + role=checkpoint 消息同事务）→
 // 行内细条 → 展开（原因/原文保留/来源/完整记录入口）→ 下一请求精简且 canonical 完整 →
 // 刷新幂等 → 失败静默（隔离 DB 持久 trigger）→ 全类别无技术词 → 清理。
@@ -15,7 +15,7 @@ import {
   assertCommonEvidence,
   assertProviderAndWire,
   read,
-  transport,
+  frameBody, requestIdentity, requestReplies,
   withDb,
   writeNativeFrames,
   writeNativeSummary,
@@ -54,8 +54,8 @@ import {
 const list = (value) => (Array.isArray(value) ? value : []);
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const nonBlank = (value) => typeof value === "string" && value.trim() !== "";
-// 正式 auto-maintenance 中 C5 缺证（ok=null）不是「不适用」，而是验收未通过；
-// C7/C8 在 direct A3 与正式 live multi-turn 两个场景都必须判；仅 C11 按场景保持 null=不判。
+// C5 缺证不能代签；C7/C8 始终核对实际刷新与恢复。
+// 完整原生批次另核冻结作者序列和实际交错/取消/重启，不以局部评估代签。
 const EVIDENCE_REQUIRED_CHECKS = new Set(["C5_next_request_compact"]);
 
 function parseJson(value) {
@@ -350,19 +350,6 @@ function readLogs(logDir) {
     );
 }
 
-// 独立验证交错续行。原 C1–C11 仍用于普通批次，末尾 A 的整理也不冒充有后续请求。
-export function verifyInterleavedResume(dir) {
-  const trace = readJsonIfExists(path.join(dir, "native-b71-driver-log.json"))?.interleaved_resume;
-  const config = readConfig(dir);
-  const inputs = readAutoMaintenanceInputs(dir, config);
-  return verifyInterleavedResumeFacts(trace, readAutoMaintenanceDbFacts(dir), transport(dir), readLogs(path.join(dir, "llm-calls")), {
-    provider: config.provider,
-    waitingSnapshot: readMaintenanceSnapshot(dir, trace?.waiting_snapshot),
-    beforeAnswerSnapshot: readMaintenanceSnapshot(dir, trace?.before_answer_snapshot),
-    warmupAuthors: inputs.discussions.slice(0, 10), controls: inputs.controls,
-  });
-}
-
 function readMaintenanceSnapshot(dir, name) {
   assert(typeof name === "string" && path.basename(name) === name && name.endsWith(".json"), "缺本批精确 snapshot 文件名");
   const snapshot = readJsonIfExists(path.join(dir, name));
@@ -636,7 +623,6 @@ export function evaluateAutoMaintenance({
   llmRecords = [],
   appLog = [],
   dir = null,
-  multiTurn = null,
   failureFacts = null,
 }) {
   const db = dbFacts ?? {};
@@ -921,75 +907,6 @@ export function evaluateAutoMaintenance({
   if (c10.ok === false) c10.reason = "cleanup_unverified_or_runtime_not_stopped";
 
 
-  const multiTurnSteers = list(multiTurn?.steers);
-  const multiTurnResumes = list(multiTurn?.resumes);
-  const multiTurnPause = multiTurn?.pause ?? null;
-  const extraRounds = list(multiTurn?.extra_rounds);
-  // 观察驱动多轮（2026-11-08 审核）：每轮回答必须来自真实问题文本的观察，
-  // 且至少一轮回答来源是选项/对象词提取（fallback 单独凑轮不算观察驱动）。
-  // 观察驱动证据：问题文本 或 真实选项标题（选项文字本身来自页面观察——真实 strata
-  // 批次里问题文本节点有时读不到，但选项标题可读，且 answer_source=option 已记录来源）。
-  const hasObservation = (steer) => {
-    const observation = steer?.observation ?? null;
-    return (
-      String(observation?.question_text ?? "").trim() !== "" ||
-      list(observation?.option_titles).length > 0
-    );
-  };
-  const observationRounds = multiTurnSteers.filter((steer) => {
-    const source = String(steer?.observation?.answer_source ?? "");
-    return hasObservation(steer) && ["option", "extracted_text"].includes(source);
-  });
-  const questionBoundRounds = multiTurnSteers.filter(hasObservation);
-  // G6 实模场景是「跨 turn」：首 run 询问回答后 driver 补发新 turn（extra_rounds），
-  // 压缩发生在后续 turn 的安全点。A3 原始 C11「同 run 多轮」判据在该场景不成立——
-  // 按场景区分判据（不放宽任何不变量）：跨 turn 仍要求观察驱动回答 + 补发 turn 真实推进；
-  // 若存在 checkpoint 则 C2 另行判定（不在此处放宽）。
-  const crossTurnScenario = extraRounds.length > 0;
-  const crossTurnOk =
-    crossTurnScenario &&
-    multiTurnSteers.length >= 1 &&
-    multiTurnSteers.every((steer) => steer?.ok === true) &&
-    questionBoundRounds.length === multiTurnSteers.length &&
-    observationRounds.length >= 1 &&
-    extraRounds.filter((round) => ["completed", "failed"].includes(String(round?.run_status ?? ""))).length >= 1;
-
-  const c11 = multiTurn
-    ? {
-        ok: crossTurnScenario
-          ? crossTurnOk
-          : multiTurnPause?.kind === "paused" &&
-          multiTurnSteers.length >= 1 &&
-          multiTurnSteers.every((steer) => steer?.ok === true) &&
-          multiTurnResumes.length >= multiTurnSteers.length &&
-          multiTurnResumes.every((resume) => resume?.resumed === true) &&
-          questionBoundRounds.length === multiTurnSteers.length &&
-          observationRounds.length >= 1,
-        reason: null,
-        detail: {
-          pause: multiTurnPause,
-          steers: multiTurnSteers.length,
-          resumes: multiTurnResumes.length,
-          rounds: list(multiTurn?.rounds).length,
-          stop_reason: multiTurn?.stop_reason ?? null,
-          max_steers: multiTurn?.max_steers ?? null,
-          checkpoint_events: multiTurn?.checkpoint_events ?? null,
-          observation_driven_rounds: observationRounds.length,
-          question_bound_rounds: questionBoundRounds.length,
-          answer_sources: multiTurnSteers.map((steer) => steer?.observation?.answer_source ?? null),
-          scenario: crossTurnScenario ? "cross_turn" : "same_run",
-          extra_rounds: extraRounds.length,
-          questions: multiTurnSteers.map((steer) => steer?.observation?.question_text ?? null),
-        },
-      }
-    : { ok: null, reason: "not_multi_turn_scenario", detail: {} };
-  if (c11.ok === false) {
-    c11.reason =
-      questionBoundRounds.length !== multiTurnSteers.length || observationRounds.length < 1
-        ? "multi_turn_not_observation_driven"
-        : "multi_turn_same_run_not_established";
-  }
-
   const checks = {
     C1_real_pressure: c1,
     C2_auto_maintenance_committed: c2,
@@ -1001,7 +918,6 @@ export function evaluateAutoMaintenance({
     C8_failure_silent: c8,
     C9_author_visible_no_internal_tokens: c9,
     C10_cleanup: c10,
-    C11_multi_turn_same_run: c11,
   };
   const required = Object.entries(checks)
     .filter(([key, value]) => value.ok !== null || EVIDENCE_REQUIRED_CHECKS.has(key))
@@ -1011,7 +927,7 @@ export function evaluateAutoMaintenance({
     .map(([key]) => key);
   return {
     schema: AUTO_MAINTENANCE_SCHEMA,
-    case: "auto-maintenance-a3",
+    case: "auto-maintenance-mechanism",
     checks,
     required,
     failed,
@@ -1061,6 +977,59 @@ export function waitForEvidenceFile(dir, name, timeoutMs = 20_000) {
   return fs.existsSync(file);
 }
 
+// The single current journey uses 25 ordinary author messages and one bound
+// answer to A. Validate the complete real transport and durable author history;
+// the independent interleaved/cancel/recovery owners still prove those actions.
+export function verifyFrozenAuthorSequence({ inputs, wire, requests, runs, canonical, scope }) {
+  const { discussions, controls } = inputs;
+  assert(discussions.length === 20 && controls.length === 5, "frozen_input_count_mismatch");
+  const expected = [...discussions.slice(0, 10), controls[0], controls[1], controls[3],
+    discussions[10], controls[4], ...discussions.slice(11), controls[3]];
+  const sent = wire.filter(record => record.direction === "sent" && record.frame?.[3] === "user_message");
+  assert.equal(sent.length, expected.length, "frozen_author_send_count_mismatch");
+  assert(Array.isArray(requests) && requests.length === expected.length, "frozen_driver_request_count_mismatch");
+  const ownedRuns = runs.filter(run => run.work_id === scope.work_id && run.session_id === scope.session_id);
+  assert.equal(ownedRuns.length, expected.length, "frozen_durable_run_count_mismatch");
+  assert.equal(new Set(ownedRuns.map(run => run.id)).size, expected.length, "frozen_durable_run_identity_duplicate");
+  const byRun = new Map(ownedRuns.map(run => [run.id, run]));
+  const seen = new Set(), authors = canonical.filter(row => row.session_id === scope.session_id &&
+    row.role === "user" && row.provenance === "author");
+  const textOf = row => row.blocks.filter(block => block.type === "text").map(block => block.text).join("");
+  const expectedAuthors = [];
+  for (const [index, input] of expected.entries()) {
+    const message = sent[index], body = frameBody(message), request = requests[index];
+    assert(body?.work_id === scope.work_id && body.session_id === scope.session_id &&
+      nonBlank(body.turn_id) && body.text === input.text, "frozen_author_send_mismatch:" + index);
+    assert(request.index === index + 1 && request.author_id === input.id && request.author_sha256 === input.sha256 &&
+      request.text === input.text && request.turn_id === body.turn_id && request.sent_at === message.at,
+      "frozen_driver_request_mismatch:" + index);
+    const identity = requestIdentity(message), replies = requestReplies(wire, identity, message.at);
+    assert.equal(replies.length, 1, "frozen_author_ack_not_unique:" + index);
+    const ack = frameBody(replies[0]);
+    assert(ack?.status === "ok" && ack.response?.turn_id === body.turn_id &&
+      ack.response.run_id === request.run_id && replies[0].at === request.ack_at,
+      "frozen_author_ack_mismatch:" + index);
+    const run = byRun.get(request.run_id);
+    assert(run && !seen.has(run.id) && run.parent_turn_ref === body.turn_id &&
+      identity.topic === "workspace:" + run.workspace_id, "frozen_author_run_mismatch:" + index);
+    seen.add(run.id);
+    const waiting = input.id === controls[0].id, cancelled = input.id === controls[4].id;
+    assert.equal(request.run_status, waiting ? "awaiting_author" : cancelled ? "cancelled" : "completed",
+      "frozen_driver_terminal_mismatch:" + index);
+    assert.equal(run.status, cancelled ? "cancelled" : "completed", "frozen_durable_terminal_mismatch:" + index);
+    const exact = authors.filter(row => row.run_id === run.id);
+    assert.deepEqual(exact.map(textOf), waiting ? [input.text, controls[2].text] : [input.text],
+      "frozen_canonical_author_mismatch:" + index);
+    expectedAuthors.push({ run_id: run.id, text: input.text });
+  }
+  // A's reply is chronologically after B's original message, before the first verification request.
+  expectedAuthors.splice(12, 0, { run_id: requests[10].run_id, text: controls[2].text });
+  assert.deepEqual(authors.map(row => ({ run_id: row.run_id, text: textOf(row) })), expectedAuthors,
+    "frozen_canonical_author_order_mismatch");
+  return { ok: true, ordinary_author_messages: expected.length, canonical_author_messages: expectedAuthors.length,
+    runs: seen.size, frozen_input_ids: expected.map(input => input.id) };
+}
+
 export function verifyAutoMaintenanceBatch(dir, { observeRuntime = runtimeAfterBatch } = {}) {
   const config = readConfig(dir);
   assert.equal(config.journey, "auto-maintenance", "auto-maintenance verifier 只接受 journey=auto-maintenance");
@@ -1068,8 +1037,6 @@ export function verifyAutoMaintenanceBatch(dir, { observeRuntime = runtimeAfterB
   const profile = getRuntimeProfile(config.runtime.profile);
   assert.equal(config.provider, profile.provider, "auto-maintenance provider与显式runtime profile不符");
   assertRuntimeFacts(config.runtime.observed, profile.id);
-  const driverLogForMode = readJsonIfExists(path.join(dir, "native-b71-driver-log.json"));
-  const multiTurn = driverLogForMode?.multi_turn ?? null;
   const common = assertCommonEvidence(dir, {
     sliceId: config.slice_id,
     minScreenshots: 3,
@@ -1077,11 +1044,9 @@ export function verifyAutoMaintenanceBatch(dir, { observeRuntime = runtimeAfterB
     requiredKinds: ["input", "ack", "turn", "maintenance"],
   });
   const evidence = assertProviderAndWire(dir, {
-    // G6-multi-turn 同 run steer 不产生额外的 user_message 帧；同 run 多回合由
-    // C11 基于 driver 的 pause/steer/resume 事实判定，wire 只要求首轮输入与最终
-    // turn_result（至少各 1 次真实帧），不把判据放宽到无事件。
-    minUserMessages: multiTurn ? 1 : 2,
-    minTurnResults: multiTurn ? 1 : 2,
+    // 最低取证前提不是通过标准；完整批次在 G6_frozen_author_sequence 核精确分母。
+    minUserMessages: 2,
+    minTurnResults: 2,
     minProviderStarts: 1,
     expectProviders: [profile.provider],
   });
@@ -1111,11 +1076,13 @@ export function verifyAutoMaintenanceBatch(dir, { observeRuntime = runtimeAfterB
     llmRecords,
     appLog,
     dir,
-    multiTurn,
   });
   const inputs = readAutoMaintenanceInputs(dir, config);
   const scope = { work_id: config.target.work_id, session_id: config.target.session_id };
   const controlChecks = [
+    ["G6_frozen_author_sequence", "frozen_author_sequence", () =>
+      verifyFrozenAuthorSequence({ inputs, wire: evidence.wire, requests: driverLog?.requests,
+        runs: dbFacts.agent_runs, canonical: transcriptMessages(dbFacts.authoring_session_messages, dbFacts.agent_runs), scope })],
     ["G6_interleaved_resume", "interleaved_resume", () => {
       const trace = driverLog?.interleaved_resume;
       return verifyInterleavedResumeFacts(trace, dbFacts, evidence.wire, llmRecords, {
@@ -1186,8 +1153,7 @@ export function verifyAutoMaintenanceBatch(dir, { observeRuntime = runtimeAfterB
       schema: "b71-auto-maintenance-summary/v1",
       surface: "tauri-native",
       journey: "auto-maintenance",
-      scenario: multiTurn ? "g6-multi-turn" : "auto-maintenance-a3",
-      multi_turn: multiTurn,
+      scenario: "r03-interleaved-cancel-recovery",
       ...(result.interleaved_resume ? { interleaved_resume: result.interleaved_resume } : {}),
       cancel_probe: result.cancel_probe,
       backend_restart: result.backend_restart,
