@@ -19,6 +19,7 @@ import { turnIdMatches } from "./scenario_driver.mjs";
 import {
   actionAck,
   adoptionMaintenanceOutcome,
+  adoptionDecisionWire,
   actionFrame,
   actionLabelsFor,
   actionResult,
@@ -77,13 +78,9 @@ export async function waitAdoptionMaintenance({
     ["prose_fragment", "prose_formatting_plan"].includes(artifact?.artifact_type),
     "maintenance_source_not_selected:" + label);
   assert.deepEqual(pending[0], artifact, "maintenance_source_not_selected:" + label);
-  const action = selectPendingAction(turnResult, { artifactId: artifact.artifact_id, actionType: "accept" });
-  const wire = driver.transport();
-  const sent = actionFrame(wire, { topic: identity.topic, since, action });
-  actionAck(wire, sent, { actionStatus: "accepted" });
-  const receipt = frameBody(actionResult(wire, {
-    topic: identity.topic, since: sent.at, action, actionStatus: "accepted",
-  }));
+  const { send: sent, receipt } = adoptionDecisionWire(driver.transport(), {
+    topic: identity.topic, since, turnResult, artifact,
+  });
   const projection = receipt.persistence?.reading_projection;
   if (!projection || !nonBlank(projection.chapter_id) ||
       artifact.target_chapter_ref !== "chapter:" + projection.chapter_id ||

@@ -316,15 +316,15 @@ defmodule NovelApplication.AdoptionWorkflow do
     end
   end
 
-  # 续写（append）是追加新场景，不是覆盖，不需确认；只有重写/默认覆盖才查目标章已有正文。
-  defp overwrite_existing?(reader, work_id, artifact)
-       when is_function(reader, 2) and is_binary(work_id) do
-    adoption_mode(artifact) == :overwrite and
-      reading_projection_artifact_type?(artifact_field(artifact, :artifact_type)) and
-      reader.(work_id, adoption_chapter_identity(artifact))
+  # 已绑定范围的正文替换自身就是覆盖效果；实际基线仍由 freshness 与事务复核。
+  # 普通重写才需要查询目标是否已有正文；追加不因目标章存在而升级为覆盖。
+  defp overwrite_existing?(reader, work_id, artifact) do
+    reading_projection_artifact_type?(artifact_field(artifact, :artifact_type)) and
+      adoption_mode(artifact) == :overwrite and
+      (structured_prose?(artifact) or
+         (is_function(reader, 2) and is_binary(work_id) and
+            reader.(work_id, adoption_chapter_identity(artifact))))
   end
-
-  defp overwrite_existing?(_reader, _work_id, _artifact), do: false
 
   # Q1c：修订已采纳设定的候选必须走覆盖确认，即使目标不是正文。
   defp adopted_revision?(artifact) do
@@ -2247,7 +2247,20 @@ defmodule NovelApplication.AdoptionWorkflow do
 
     label = if title == "", do: "当前已采纳版本", else: "「#{title}」的当前已采纳版本"
 
-    "这份修订稿会替代#{label}。旧版本会保留为历史版本（SUPERSEDED），不会删除；" <>
+    effect_description =
+      case b28_value(b28_effect_attrs(artifact).adoption_effect, :mode) do
+        "replace_scope" ->
+          "这份修订稿会替换#{label}的全部正文（新正文 #{String.length(artifact_content(artifact))} 字符）。"
+
+        "replace_segments" ->
+          "这份修订稿只替换#{label}中的指定正文片段，未选片段原样保留。"
+
+        _ ->
+          "这份修订稿会替代#{label}。"
+      end
+
+    effect_description <>
+      "旧版本会保留为历史版本（SUPERSEDED），不会删除；" <>
       "确认后才会写入新版本，当前未改变作品事实。"
   end
 
@@ -2484,22 +2497,21 @@ defmodule NovelApplication.AdoptionWorkflow do
     }
   end
 
-  # 采纳 provenance → 持久化分流：**只有显式 rewrite 才覆盖**，其余（continuation /
-  # 新章 null / 字段缺失）一律 append。
-  #
-  # D7（2026-08-26）：原实现是 `continuation -> :append; _ -> :overwrite`，把「模型
-  # 没填 authoring_intent」等同于「作者要推翻重写」——覆盖已采纳正文是不可逆动作，
-  # 缺信息时默认执行它，方向错了。M6/M9 对照实锤：qwen3.8 推理完全正确（原文
-  # 「保留既有内容接着往下写」）但省略该可选字段（gpt-oss 14 次全填 vs qwen 1 次），
-  # 于是每次续写都被判成覆盖并弹确认卡。M0（2026-07-19）踩过孪生坑（填错→吞成 nil
-  # →748→432 字数倒退）时只补了「填错」半边，「不填」这半边留到现在。
-  # 安全性论证：新章（intent=null/none）目标章无已采纳正文，append 等价于首次写入；
-  # 续写 append 是本意；只有作者明确要重写才走破坏性分支。
+  # B28/B36 的结构化 effect 决定实际写入分支，不受 authoring_intent 缺省影响。
+  # 普通正文仍保留 D7 的现役语义：明确 rewrite 才覆盖，缺省及续写追加。
+  # 风险裁决和持久化 attrs 消费同一 mode；范围合法性由原合同及事务复核。
   defp adoption_mode(artifact) do
-    case artifact_field(artifact, :authoring_intent) do
-      :rewrite -> :overwrite
-      "rewrite" -> :overwrite
-      _ -> :append
+    case b28_value(b28_effect_attrs(artifact).adoption_effect, :mode) do
+      mode when mode in ["replace_scope", "replace_segments"] ->
+        :overwrite
+
+      "append" ->
+        :append
+
+      _ ->
+        if artifact_field(artifact, :authoring_intent) in [:rewrite, "rewrite"],
+          do: :overwrite,
+          else: :append
     end
   end
 

@@ -784,10 +784,24 @@ defmodule NovelApplication.B28ChapterRevisionWiringTest do
                  &1.status == "failed")
            )
 
+    params = %{"artifact_id" => pending.artifact_id, "work_id" => c.work.id}
+
+    assert {:ok, %{status: "needs_confirmation"}, opened} =
+             AdoptionWorkflow.handle_adopt(result.turn_result, params, fn _ ->
+               flunk("unconfirmed chapter replacement entered persistence")
+             end)
+
+    refute opened.truthfulness.production_write_performed
+    assert ReadingProjectionRepo.accepted_chapter_prose(c.work.id, c.chapter_ref) == c.base_text
+
     assert {:ok, %{status: "accepted"}, _} =
              AdoptionWorkflow.handle_adopt(
                result.turn_result,
-               %{"artifact_id" => pending.artifact_id, "work_id" => c.work.id},
+               Map.put(
+                 params,
+                 "confirmed_risks",
+                 opened.behavior_state.active.constraints.confirmation_risks
+               ),
                &AdoptionRepository.persist/1,
                nil,
                fn _ -> :ok end

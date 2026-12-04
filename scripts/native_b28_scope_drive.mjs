@@ -16,10 +16,11 @@ import { authorBoundary, countAxAuthorMessages } from "./lib/native_ui/authoring
 import {
   actionAck, actionFrame, actionLabelsFor, actionResult, isPendingWaitMiss,
   locateScopedButton, selectPendingAction,
+  scopedReplacement, adoptionOpeningWire, adoptionDecisionWire, locateAdoptionConfirmationButton,
 } from "./lib/native_ui/authoring_pending_evidence.mjs";
 import { capturePendingItemViews, waitAdoptionMaintenance } from "./lib/native_ui/authoring_pending_driver.mjs";
 import { committedTurnResultMatchesRows } from "./lib/native_ui/adoption_contract.mjs";
-import { scopePendingArtifacts } from "./native_b28_scope_evidence.mjs";
+import { scopePendingArtifacts, adoptionOpeningCheckpointChecks, cancelledCandidateView } from "./native_b28_scope_evidence.mjs";
 
 const EVIDENCE = path.join(ROOT, "scripts/native_b28_scope_evidence.mjs");
 const CONFIG = "native-b28-scope-config.json";
@@ -82,10 +83,23 @@ async function waitScopeTurn(harness, identity, scenario, budget) {
   return { terminal, result, kind, openQuestion };
 }
 
+async function waitCancelledCandidate(harness, config, scenario, adoption, baselineAuthorCount = 0) {
+  await harness.pollAx((_text, nodes) => {
+    const view = cancelledCandidateView(nodes, { cancelled: adoption.confirmation.committed,
+      artifactId: adoption.artifact_id, input: scenario.input, baselineAuthorCount });
+    if (view.ok) return true;
+    if (view.scroll_target) {
+      try { harness.ensureInput().scrollTo(view.scroll_target.path); } catch { /* verify actual view */ }
+    }
+    return false;
+  }, config.budget.ack_timeout_ms, scenario.id + ":cancelled_candidate_visible");
+}
+
 async function adoptPending(harness, config, scenario, turnResult, identity, baselineAuthorCount, captureEvidence) {
   const pending = scopePendingArtifacts(harness.transport(), identity, turnResult);
   assert(Array.isArray(pending) && pending.length === 1, `pending_target_not_unique:${scenario.id}`);
   const artifact = pending[0];
+  assert.equal(artifact.payload?.adoption_effect?.mode, scenario.expect.effect, `adoption_effect_not_registered:${scenario.id}`);
   const action = selectPendingAction(turnResult, { artifactId: artifact.artifact_id, actionType: "accept" });
   const item = artifact.payload?.items?.[0];
   assert(item && nonBlank(item.title) && nonBlank(item.body), `pending_item_missing:${scenario.id}`);
@@ -111,13 +125,54 @@ async function adoptPending(harness, config, scenario, turnResult, identity, bas
   }, config.budget.ack_timeout_ms, `${scenario.id}:${suffix}`);
   const send = await waitFor((wire) =>
     actionFrame(wire, { topic: identity.topic, since: clickedAt, action }), "author_action");
-  const ack = await waitFor((wire) => actionAck(wire, send, { actionStatus: "accepted" }), "author_action_ack");
+  const needsConfirmation = scopedReplacement(artifact);
+  const actionStatus = needsConfirmation ? "needs_confirmation" : "accepted";
+  const ack = await waitFor((wire) => actionAck(wire, send, { actionStatus }), "author_action_ack");
   const result = await waitFor((wire) =>
-    actionResult(wire, { topic: identity.topic, since: send.at, action, actionStatus: "accepted" }), "action_result");
-  return {
+    actionResult(wire, { topic: identity.topic, since: send.at, action, actionStatus }), "action_result");
+  const evidence = {
     artifact_id: artifact.artifact_id, button: label, clicked_at: clickedAt, views,
     send: frameBody(send), ack: frameBody(ack.reply), receipt: frameBody(result),
   };
+  if (!needsConfirmation) return evidence;
+  const opening = await waitFor(wire => adoptionOpeningWire(wire, {
+    topic: identity.topic, since: clickedAt, turnResult, artifact,
+  }), "confirmation_opened");
+  const preConfirmation = await captureEvidence(scenario.id + "-before-confirmation");
+  const checks = adoptionOpeningCheckpointChecks(before, preConfirmation, opening, identity);
+  assert(Object.values(checks).every(Boolean), "confirmation_before_write:" + JSON.stringify(checks));
+  const confirmationAction = scenario.expect.confirmation_action ?? "confirm_before_execute";
+  const cancel = confirmationAction === "reject_or_cancel_confirmation";
+  const confirmLabel = cancel ? "拒绝" : "确认执行";
+  const locate = nodes => locateAdoptionConfirmationButton(nodes, {
+    opened: opening.opened, artifact, label: confirmLabel,
+    authorBoundary: authorBoundary(nodes, scenario.input, baselineAuthorCount),
+  });
+  await harness.pollAx((_text, nodes) => {
+    const target = locate(nodes);
+    if (target.ok) return true;
+    if (target.scroll_target) {
+      try { harness.ensureInput().scrollTo(target.scroll_target.path); } catch { /* recheck actual visibility */ }
+    }
+    if (["confirmation_notice_ambiguous", "item_ambiguous", "action_ambiguous"].includes(target.reason)) {
+      throw new Error("confirmation_button_ambiguous:" + target.reason);
+    }
+    return false;
+  }, config.budget.ack_timeout_ms, scenario.id + ":confirmation_visible");
+  harness.capture(scenario.id + "-confirmation");
+  const confirmButton = locate(harness.dumpNodes());
+  assert(confirmButton.ok, "confirmation_button_not_owned:" + confirmButton.reason);
+  const confirmationClickedAt = nowIso();
+  harness.safeClick(confirmButton.button, scenario.id + (cancel ? ":cancel" : ":confirm"));
+  const committed = await waitFor(wire => adoptionDecisionWire(wire, {
+    topic: identity.topic, since: clickedAt, turnResult, artifact, confirmationAction,
+  }), cancel ? "confirmation_cancelled" : "confirmation_commit");
+  evidence.confirmation = {
+    button: confirmLabel, clicked_at: confirmationClickedAt, opened: opening.opened,
+    send: frameBody(committed.send), ack: frameBody(committed.ack.reply),
+    receipt: committed.receipt, committed: frameBody(committed.committedRecord),
+  };
+  return evidence;
 }
 
 // 真实 main 直接使用这一消费者；测试注入内存 harness 和只记录的 checkpoint 回调。
@@ -132,12 +187,18 @@ export async function runScopeScenario(harness, config, scenario, { captureEvide
   if (outcome.kind === "turn_result" && scenario.expect.adopt === true && pending.length > 0) {
     adoption = await harness.runStep("adoption", `adopt:${scenario.id}`, () =>
       adoptPending(harness, config, scenario, outcome.result, sent.identity, sent.baselineAuthorCount, captureEvidence));
-    // 保存回执不是后台维护终态；沿原作者回合期限结算后再采样、重开。
-    adoption.maintenance = await waitAdoptionMaintenance({
-      driver: harness, turnResult: outcome.result, identity: sent.identity, artifact: pending[0],
-      since: adoption.clicked_at, deadline: Date.parse(sent.message.at) + config.budget.turn_timeout_ms,
-      label: scenario.id, readRecords: readMaintenanceRecords, now,
-    });
+    // 只有实际采纳才触发后台维护；取消没有正文写入或摘要维护授权。
+    if (scenario.expect.confirmation_action !== "reject_or_cancel_confirmation") {
+      adoption.maintenance = await waitAdoptionMaintenance({
+        driver: harness, turnResult: outcome.result, identity: sent.identity, artifact: pending[0],
+        since: adoption.clicked_at, deadline: Date.parse(sent.message.at) + config.budget.turn_timeout_ms,
+        label: scenario.id, readRecords: readMaintenanceRecords, now,
+      });
+    }
+  }
+  if (scenario.expect.confirmation_action === "reject_or_cancel_confirmation") {
+    assert(adoption?.confirmation, "registered cancellation did not execute");
+    await waitCancelledCandidate(harness, config, scenario, adoption, sent.baselineAuthorCount);
   }
   harness.capture(`${scenario.id}-after`);
   await captureEvidence(scenario.id);
@@ -202,6 +263,10 @@ export async function main(artifact) {
     await harness.runStep("restore", "close_relaunch_after_adoptions", () => harness.rawCloseAppAndRelaunch());
     await harness.runStep("maintenance", "workbench_ready:final", () => harness.rawWaitWorkbenchSettled("final"));
     await ensureWorkSelected(harness, config.target.work_title, "final");
+    if (config.scenarios.length === 1 &&
+        config.scenarios[0].expect.confirmation_action === "reject_or_cancel_confirmation") {
+      await waitCancelledCandidate(harness, config, config.scenarios[0], results[0].adoption);
+    }
     harness.capture("02-final");
     runEvidenceMode(EVIDENCE, "capture", dir, ["final"]);
     writeDriverLog();

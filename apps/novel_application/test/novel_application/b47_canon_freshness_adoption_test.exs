@@ -340,7 +340,7 @@ defmodule NovelApplication.B47CanonFreshnessAdoptionTest do
         )
 
       assert {:ok, action_result, turn_result} =
-               adopt(ctx, candidate, real_canon_reader(), &AdoptionRepository.persist/1)
+               confirm_chapter(ctx, candidate, real_canon_reader(), &AdoptionRepository.persist/1)
 
       assert action_result.status == "accepted"
       assert action_result.decision.decision_type == :adopt_tentative
@@ -373,7 +373,7 @@ defmodule NovelApplication.B47CanonFreshnessAdoptionTest do
         )
 
       assert {:ok, first_action, _first_turn} =
-               adopt(ctx, candidate, real_canon_reader(), &AdoptionRepository.persist/1)
+               confirm_chapter(ctx, candidate, real_canon_reader(), &AdoptionRepository.persist/1)
 
       assert first_action.status == "accepted"
       written = chapter_rows(ctx)
@@ -415,7 +415,7 @@ defmodule NovelApplication.B47CanonFreshnessAdoptionTest do
       end
 
       assert {:ok, action_result, turn_result} =
-               adopt(ctx, candidate, racing_reader, &AdoptionRepository.persist/1)
+               confirm_chapter(ctx, candidate, racing_reader, &AdoptionRepository.persist/1)
 
       assert action_result.status == "failed"
       assert action_result.persistence.reason_code == "stale_base_version"
@@ -721,6 +721,21 @@ defmodule NovelApplication.B47CanonFreshnessAdoptionTest do
       Keyword.get(opts, :summary_maintainer),
       nil,
       canon_reader
+    )
+  end
+
+  defp confirm_chapter(ctx, candidate, reader, writer) do
+    before = chapter_rows(ctx)
+
+    assert {:ok, %{status: "needs_confirmation"}, opened} =
+             adopt(ctx, candidate, real_canon_reader(), flunk_writer())
+
+    assert opened.assistant_message.text =~ "全部正文"
+    refute opened.truthfulness.production_write_performed
+    assert chapter_rows(ctx) == before
+
+    adopt(ctx, candidate, reader, writer,
+      params: %{"confirmed_risks" => opened.behavior_state.active.constraints.confirmation_risks}
     )
   end
 

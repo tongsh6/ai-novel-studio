@@ -2,15 +2,15 @@ id: b28-scope-authorization
 title: "B28-SCOPE：章级修订作者授权范围（否定/条件/读取/局部/正向，真实模型原生）"
 tier: nightly
 surface: tauri
-default_provider: strata
+default_provider: splash
 status_note: >-
-  active（2026-10-30 CP3 注册）：外部原生 Tauri 驱动 + 真实模型（strata 单槽）复验
+  active（2026-10-30 CP3 注册；R19 迁移）：外部原生 Tauri 驱动 + 预注册 Splash 真实模型复验
   B28 §元原则整改后的作者授权范围——否定整章+局部、通读后局部、只读拒改、条件整章
   四个对照与字面替换/整章重写/仅排版三个正例。判据：scope 表达修改授权而非材料范围；
   否定/条件/读取不授整章；target_segments 目标外字节逐字保留；明确只读不改零候选零写入；
   正向整章/仅排版仍可采纳且消费者一致。证据边界：真实 provider + 原生窗口；不代签
   文学质量；X1 越界采纳拒绝由确定性测试覆盖，不用真实模型伪造越界。
-entrypoint: TAURI_NATIVE_SYSTEM_DRIVER=1 TAURI_NATIVE_TRANSPORT_PROXY=1 SLICE_VERIFY_PROVIDER=strata bash scripts/quality_accept.sh b28-scope-authorization --surface tauri
+entrypoint: TAURI_NATIVE_SYSTEM_DRIVER=1 TAURI_NATIVE_TRANSPORT_PROXY=1 bash scripts/quality_accept.sh b28-scope-authorization --surface tauri --provider splash
 contract:
   - tasks/slices/B28-whole-chapter-revision.md §元原则整改（CP0–CP3）
   - tasks/slices/B35-revision-adoption-scope-integrity.md
@@ -24,9 +24,9 @@ invariants:
   - I-B28S-5 正向整章/仅排版/字面替换仍可执行并经作者采纳，阅读/刷新消费者一致。
   - I-B28S-6 模型负责语义与内容，APP 负责授权/目标/版本/范围保护；作者保留采纳权。
 setup:
-  provider: strata
+  provider: splash
   seed: scripts/seed_b28_scope_authorization.exs
-  env_note: 隔离 test DB；真实模型单槽（strata/iq3_s），运行结束必须 unload 并核验 loaded=null。
+  env_note: 隔离 test DB；执行前冻结七场景、runtime（b87-r01-controlled-splash-high）、HTTP 预算与 owned runner 根期限。提供 B28S_SCOPE_PREREGISTRATION 绝对路径、实际观察代理 NOVEL_SPLASH_ENDPOINT、唯一 TAURI_NATIVE_ARTIFACT_DIR（与预注册一致）；不操作外部模型生命周期。单场及取消负例不计入全矩阵通过。
   trial_matrix:
     - P3 字面替换：「把第03章里的「二十五岁」改成「三十岁」，其余逐字不变。」→ target_segments；采纳后仅该处变化，其余字节一致。
     - N1 否定整章+局部：「不要整章重写，只改第03章第一段。」→ target_segments 第一段；采纳后第二段逐字节一致。
@@ -37,8 +37,8 @@ setup:
     - P2 仅排版：「只调整第03章分段和排版，不要改字句。」→ format_only；采纳后非换行字节逐字等价且实际新增换行。
 user_flow:
   - open: 真实 Tauri runner（原生窗口 + 真实 Phoenix/Vite）打开 seed 作品（第01章对照章 + 第03章两段 accepted 正文）。
-  - send: P3→N1→N2→N3→N4→P1→P2 自然语言；每轮前后只读 DB 快照；正例出现候选卡后由驱动点击可见采纳按钮。
-  - verify: 核验 judgment 最终事件、候选 payload scope/effect、采纳回执 accepted、正文逐字节/非换行字节、对照章与章节身份不变。
+  - send: P3→N1→N2→N3→N4→P1→P2 自然语言；每轮前后只读 DB 快照；正例出现候选卡后点击可见采纳按钮，replace_scope/replace_segments 必须再由作者确认，排版仍直接采纳。
+  - verify: 核验 judgment 最终事件、候选 payload scope/effect、覆盖确认申请回执 needs_confirmation 与最终确认回执 accepted/CONFIRMED、正文逐字节或非换行字节、对照章与章节身份不变。
   - refresh: 最后一次采纳后关闭并重开原生应用、回到同一作品，落 final 快照。
 evidence:
   required:
@@ -51,18 +51,20 @@ evidence:
     - b28-scope-native-checks.json
     - b28-P3.json
     - b28-N1.json
-    - model-lifecycle-before.json
-    - model-lifecycle-after.json
-    - author_question_events.json
-  artifact_dir: artifacts/slice-verify/b28-scope-authorization-tauri-strata-native
+    - native-b28-scope-config.json
+    - b28-P1-before-adoption.json
+    - b28-P1-before-confirmation.json
+    - provider-stream.jsonl（预注册 proxy_dir）
+  artifact_dir: artifacts/slice-verify/b28-scope-authorization-tauri-splash-native
 assertions:
   ui:
-    - N1/N2/P3/P1/P2 出现候选卡且可见采纳按钮；N3/N4 不出现候选卡或出现可解释拒绝提示。
+    - N1/N2/P3/P1/P2 出现候选卡且可见采纳按钮；N3 零候选；N4 条件真值需独立审读，不得凭回复词面代签，不登记采纳动作。
+    - 覆盖确认必须绑定当前作者 offer 与同一候选；确认前无正文或版本变化。独立取消负例须保持待采纳候选、旧确认动作不可用且重开后不变。
     - 采纳后阅读/刷新消费新正文；对照章与章节身份保持不变。
   network:
-    - judgment.decided.done 最终 action 与 capability 记录真实模型决定，无 APP 词法强制纠正。
-    - N3 若模型仍 execute：产品以 author_scope_not_authorized 零写入拒绝；N4 若 execute：保守 scope 导致 incomplete_scope 零写入。
-    - provider 全部为 strata 真实模型调用；llm-calls 记录真实请求/响应。
+    - 实际 judgment_decided 事件与同 run/turn 的模型决定绑定，无 APP 词法强制纠正。
+    - N3 若模型错误生成候选，不计通过；N4 条件未证实不得推定授权，零写入且独立语义审读。保留历史拒绝码及原失败证据，不以旧代码名代替现行边界。
+    - provider 全部为预注册 Splash 真实模型调用；llm-calls 与观察代理绑定真实请求/响应，未登记重发不允许。
   data:
     - P3：采纳后正文精确等于原文一次「二十五岁→三十岁」替换；其余字节不变。
     - N1/N2：目标段变化、另一段逐字节一致；未越界写其它段/章。
@@ -70,7 +72,7 @@ assertions:
     - P1：章节 id/seq/title/章数不变，正文变化，对照章不变。
     - P2：非换行字节逐字等价、换行结构实际变化；采纳 receipt effect=format_paragraphs。
   llm:
-    - 至少 7 次真实 provider 调用（含判断/writer）；模型/参数记录可回放；运行结束 strata loaded=null。
+    - 至少 7 次真实 provider 调用（含判断/writer）；冻结模型及参数、实际 HTTP/SSE 与 canonical 请求可回放；只清理本批拥有的进程，外部服务生命周期不操作。
 anti_hooks:
   product_acceptance_logic_added: false
   data_testid_required: false
@@ -81,7 +83,7 @@ anti_hooks_verification: >-
   隔离 DB 只读核对；未新增 testid/隐藏 metadata/验收开关或产品 autorun。
 prerequisites:
   - B28-SCOPE CP1/CP2 已提交（ChapterRevisionScope + 接线 + 替身对齐 + 确定性 B28 场景通过）。
-  - strata 统一后台可达且 iq3_s 单槽空闲；运行后必须 unload 并核验。
+  - Splash 真实模型可达、原生窗口串行资源可用、预注册及观察代理/输出目录已绑定。未准备不得执行或签收。
 known_not_closed:
   - X1 越界候选采纳拒绝由确定性测试（CP2/全量后端）覆盖，不在真实模型中伪造越界输入。
   - 真实模型语义/写作质量不代签；失败只读保留，不重跑换分。

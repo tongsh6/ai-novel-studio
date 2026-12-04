@@ -250,10 +250,10 @@ scenarios:
     title: "B28-SCOPE 章级修订作者授权范围（否定/条件/读取/局部/正向，真实模型原生）"
     tier: nightly
     surface: tauri
-    default_provider: strata
+    default_provider: splash
     manifest: quality/acceptance/scenarios/b28-scope-authorization.yml
     driver: scripts/native_b28_scope_drive.mjs
-    entrypoint: TAURI_NATIVE_SYSTEM_DRIVER=1 TAURI_NATIVE_TRANSPORT_PROXY=1 SLICE_VERIFY_PROVIDER=strata bash scripts/quality_accept.sh b28-scope-authorization --surface tauri
+    entrypoint: TAURI_NATIVE_SYSTEM_DRIVER=1 TAURI_NATIVE_TRANSPORT_PROXY=1 bash scripts/quality_accept.sh b28-scope-authorization --surface tauri --provider splash
   - id: b29-existing-character-role-revision
     title: "B29 已有角色叙事身份修订（真实工作台 roundtrip + 多主角/同名/负例）"
     tier: nightly

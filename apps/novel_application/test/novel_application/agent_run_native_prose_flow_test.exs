@@ -956,21 +956,42 @@ defmodule NovelApplication.AgentRunNativeProseFlowTest do
                  &AdoptionRepository.canon_snapshot/2
                )
 
+      assert attempted.status == "needs_confirmation"
+      refute attempted.persistence.persisted
+      assert "overwrite_existing_canon" in attempted.decision.reason_codes
+      assert saved.phase == "awaiting_author"
+      assert saved.adoption_decision.decision_type == :require_confirmation
+      refute saved.truthfulness.production_write_performed
+      assert saved.assistant_message.text =~ "全部正文"
+      actions = Enum.map(saved.available_actions, & &1.action_type)
+      assert "confirm_before_execute" in actions
+      assert "reject_or_cancel_confirmation" in actions
+      assert AdoptionRepository.canon_snapshot(work, {:chapter_prose, ref}) == before
+
       if meta_risk? do
-        assert attempted.status == "needs_confirmation"
-        assert attempted.persistence.persisted == false
         assert "meta_leak_detected" in attempted.decision.reason_codes
-        assert saved.phase == "awaiting_author"
-        assert saved.adoption_decision.decision_type == :require_confirmation
-        assert saved.truthfulness.production_write_performed == false
         assert saved.assistant_message.text =~ "待采纳"
-        actions = Enum.map(saved.available_actions, & &1.action_type)
-        assert "confirm_before_execute" in actions
-        assert "reject_or_cancel_confirmation" in actions
-        assert AdoptionRepository.canon_snapshot(work, {:chapter_prose, ref}) == before
       else
-        assert attempted.status == "accepted"
-        assert saved.truthfulness.production_write_performed
+        refute "meta_leak_detected" in attempted.decision.reason_codes
+
+        assert {:ok, %{status: "accepted"}, confirmed} =
+                 NovelApplication.AdoptionWorkflow.handle_adopt(
+                   result,
+                   %{
+                     "artifact_id" => pending.artifact_id,
+                     "work_id" => work,
+                     "session_id" => state.run.session_id,
+                     "confirmed_risks" =>
+                       saved.behavior_state.active.constraints.confirmation_risks
+                   },
+                   &AdoptionRepository.persist/1,
+                   AdoptionRepository.overwrite_reader(),
+                   fn _ -> :ok end,
+                   nil,
+                   &AdoptionRepository.canon_snapshot/2
+                 )
+
+        assert confirmed.truthfulness.production_write_performed
 
         assert NovelPersistence.ReadingProjectionRepo.accepted_chapter_prose(work, ref) ==
                  candidate_body

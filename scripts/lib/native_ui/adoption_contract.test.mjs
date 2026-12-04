@@ -67,6 +67,22 @@ test("短事务正式回执的 wire receipt_id 绑定数据库行身份，其他
   ]) assert.equal(persistedAdoptionReceiptMatchesWire(r, w), false);
 });
 
+test("独立覆盖确认要求实际 CONFIRMED 决策，不得将 ACCEPTED 当成确认", () => {
+  const wire = { receipt_id: "receipt-confirmed", decision: "CONFIRMED", decided_by: "author",
+    status: "accepted", action_type: "confirm_before_execute", action_id: "confirm:b",
+    persistence: { persisted: true, mutation_id: "m" } };
+  const row = { id: wire.receipt_id, action_type: wire.action_type, status: wire.status,
+    result: Object.fromEntries(Object.entries(wire).filter(([key]) => key !== "receipt_id")) };
+  assert.equal(persistedAdoptionReceiptMatchesWire(row, wire), true);
+  for (const [r, w] of [
+    [{ ...row, result: { ...row.result, decision: "ACCEPTED" } }, wire],
+    [row, { ...wire, decision: "ACCEPTED" }],
+    [{ ...row, action_type: "accept" }, wire],
+    [{ ...row, status: "cancelled" }, wire],
+    [row, { ...wire, action_type: "adopt" }],
+  ]) assert.equal(persistedAdoptionReceiptMatchesWire(r, w), false);
+});
+
 test("pendingText 合并 payload/top-level items 与正文，忽略空值", () => {
   assert.equal(
     pendingText({

@@ -246,9 +246,30 @@ test("B28 one frozen P1 records partial coverage without upgrading the full matr
   await evidence.prepare(f.dir, { env: f.env });
   const config = f.config();
   assert.deepEqual(config.scenarios.map(scenario => scenario.id), ["P1"]);
-  assert.deepEqual(config.checkpoints, ["start", "P1-before-adoption", "P1", "final"]);
+  assert.deepEqual(config.checkpoints, ["start", "P1-before-adoption", "P1-before-confirmation", "P1", "final"]);
   assert.deepEqual(config.budget, budget(1));
   assert.equal(config.full_matrix, false);
+});
+
+test("R19 cancellation registration keeps P1 input and the original seven-case denominator", async t => {
+  const f = preparedFixture(t);
+  const scenario = evidence.CANCELLATION_SCENARIO;
+  assert.equal(scenario.input, evidence.SCENARIOS.find(s => s.id === "P1").input);
+  assert.equal(evidence.SCENARIOS.length, 7);
+  f.env.B28S_SCOPE_SCENARIOS = scenario.id;
+  f.preregistration.scenarios = [{ ...structuredClone(scenario), input_sha256: sha(scenario.input) }];
+  f.preregistration.budget.max_author_inputs = 1;
+  f.write("preregistration.json", f.preregistration);
+  await evidence.prepare(f.dir, { env: f.env });
+  const config = f.config();
+  assert.deepEqual(config.scenarios, [scenario]);
+  assert.equal(config.full_matrix, false);
+  assert.deepEqual(config.checkpoints, ["start", "P1-cancel-before-adoption", "P1-cancel-before-confirmation", "P1-cancel", "final"]);
+});
+test("R19 cannot mix a repeated P1 cancellation input into the original matrix", async t => {
+  const f = preparedFixture(t);
+  f.env.B28S_SCOPE_SCENARIOS = "P1,P1-cancel";
+  await assert.rejects(evidence.prepare(f.dir, { env: f.env }), /取消验收必须隔离/u);
 });
 
 test("B28 preserves the conditional N4 utterance without declaring its premise false", () => {
@@ -777,8 +798,7 @@ function rebuildAdoptionCanon(p, snapshot, tableOverrides = {}) {
 
 // P3 的持久化合同：两旧稿 revision 1 -> SUPERSEDED/2，新稿 4；记忆只存候选片段。
 // P2 走同一采纳事实入口，但 formatting_plan 不创建 memory。
-function adoptionProof({ formatOnly = false, whole = false, existingMemory = false, recall = false } = {}) {
-  const p = formatOnly ? formattingCandidateProof() : whole ? wholeCandidateProof() : localCandidateProof();
+function adoptionProof({ formatOnly = false, whole = false, existingMemory = false, recall = false, unconfirmed = false } = {}) {  const p = formatOnly ? formattingCandidateProof() : whole ? wholeCandidateProof() : localCandidateProof();
   p.identity.workId = p.target.work_id = ADOPTION_WORK;
   p.history.transcript.run.work_id = p.records[0].work_id = ADOPTION_WORK;
   for (const entry of p.wire) if (Object.hasOwn(entry.frame[4], "work_id")) entry.frame[4].work_id = ADOPTION_WORK;
@@ -912,10 +932,203 @@ function adoptionProof({ formatOnly = false, whole = false, existingMemory = fal
   p.after.extra_counts.drafts += 1;
   p.after.extra_counts.author_action_receipts += 1;
   rebuildAdoptionCanon(p, p.after);
+  if (!formatOnly && !unconfirmed) addConfirmationProof(p);
   return p;
 }
+// Contract fixture: independent author confirmation must have its own persisted
+// behavior, receipt and pre-write canon snapshot. The final receipt keeps its
+// own source identity; it is not an accepted copy of the initial click.
+function addConfirmationProof(p) {
+  const result = p.wire[2].frame[4];
+  const [sent, ack, broadcast] = p.wire.splice(-3);
+  const action = sent.frame[4].action;
+  const target = p.artifact.artifact_id;
+  const behaviorId = "confirmation-behavior";
+  const openedId = "turn-adoption-confirmation";
+  const committedId = "turn-adoption-committed";
+  const offer = (actionType, id) => ({ action_type: actionType, action_id: id,
+    behavior_ref: behaviorId, target_ref: target, enabled: true, idempotency_key: id + "-once" });
+  const confirm = offer("confirm_before_execute", "confirm-action");
+  const reject = offer("reject_or_cancel_confirmation", "reject-action");
+  const active = { behavior_id: behaviorId, behavior_type: "confirmation", lifecycle_status: "awaiting_author",
+    opened_at_turn_ref: openedId, target_ref: target, constraints: { adoption_action_type: "accept",
+      confirmation_risks: { overwrite: true } }, available_actions: [confirm, reject] };
+  const opened = { turn_id: openedId, interaction_id: "interaction-confirmation", parent_turn_id: result.turn_id,
+    work_id: p.identity.workId, session_id: p.identity.sessionId, status: "needs_confirmation",
+    assistant_message: { text: "本次采纳将替换已保存正文，是否确认？" },
+    adoption_decision: { decision_type: "require_confirmation", reason_codes: ["overwrite_existing_canon"] },
+    adoption_state: { pending: [{ ...structuredClone(p.artifact), adoption_status: "TENTATIVE", source_turn_ref: openedId }] },
+    truthfulness: { production_write_performed: false, artifact_adopted: false },
+    behavior_state: { active, history: [] }, available_actions: [confirm, reject] };
+  const openingReceipt = { receipt_id: "receipt-opening", action_id: "adopt:" + target, action_type: "adopt",
+    artifact_id: target, artifact_type: p.artifact.artifact_type, source_turn_ref: result.turn_id,
+    turn_id: openedId, status: "needs_confirmation", persistence: { persisted: false },
+    decision: { candidate_ref: target, decision_type: "require_confirmation" } };
+  const initial = [
+    { at: "2026-11-23T01:00:00.760Z", direction: "sent",
+      frame: ["join-1", "opening-request", TOPIC, "author_action", { action }] },
+    { at: "2026-11-23T01:00:00.780Z", direction: "received",
+      frame: ["join-1", "opening-request", TOPIC, "phx_reply", { status: "ok", response: {
+        received: true, action_status: "needs_confirmation", turn_id: openedId, receipt_id: openingReceipt.receipt_id } }] },
+    { at: "2026-11-23T01:00:00.790Z", direction: "received",
+      frame: [null, null, TOPIC, "action_result", openingReceipt] },
+    { at: "2026-11-23T01:00:00.800Z", direction: "received",
+      frame: [null, null, TOPIC, "turn_result", opened] },
+  ];
+  const finalAction = { ...confirm, source_turn_ref: openedId };
+  sent.frame[4].action = finalAction;
+  Object.assign(ack.frame[4].response, { turn_id: committedId, receipt_id: "receipt-local" });
+  Object.assign(broadcast.frame[4], { action_id: confirm.action_id, action_type: confirm.action_type,
+    source_turn_ref: openedId, turn_id: committedId, decision: "CONFIRMED", decided_by: "author" });
+  const committed = { turn_id: committedId, interaction_id: "interaction-committed", parent_turn_id: openedId,
+    work_id: p.identity.workId, session_id: p.identity.sessionId, status: "conversational",
+    truthfulness: { production_write_performed: true, artifact_adopted: true },
+    adoption_state: { resolved: [{ ...structuredClone(p.artifact), adoption_status: "ACCEPTED" }] },
+    behavior_state: { active: null, history: [{ ...active, status: "RESOLVED",
+      resolution: { action_id: confirm.action_id } }] } };
+  p.wire.push(...initial, sent, { at: "2026-11-23T01:00:01.050Z", direction: "received",
+    frame: [null, null, TOPIC, "turn_result", committed] }, ack, broadcast);
+  const openingRow = { id: openingReceipt.receipt_id, work_id: ADOPTION_WORK, session_id: p.identity.sessionId,
+    source_turn_ref: result.turn_id, action_id: action.action_id, action_type: action.action_type,
+    idempotency_key: action.idempotency_key, status: "needs_confirmation",
+    result: Object.fromEntries(Object.entries(openingReceipt).filter(([key]) => key !== "receipt_id")) };
+  const interaction = turn => ({ id: turn.interaction_id, role: "assistant", work_id: p.identity.workId,
+    workspace_id: p.identity.topic.slice("workspace:".length), session_id: p.identity.sessionId,
+    turn_id: turn.turn_id, content: { turn_result: structuredClone(turn) } });
+  p.beforeConfirmation = structuredClone(p.beforeAdoption);
+  p.beforeConfirmation.at = "2026-11-23T01:00:00.850Z";
+  p.beforeConfirmation.checkpoint = p.scenario.id + "-before-confirmation";
+  p.beforeConfirmation.action_receipts.push(structuredClone(openingRow));
+  p.beforeConfirmation.extra_counts.author_action_receipts++;
+  p.beforeConfirmation.scope_rows.interactions.push(interaction(opened));
+  rebuildAdoptionCanon(p, p.beforeConfirmation);
+  const row = p.after.action_receipts[0];
+  Object.assign(row, { source_turn_ref: openedId, action_id: confirm.action_id, action_type: confirm.action_type,
+    idempotency_key: confirm.idempotency_key });
+  row.result = { ...structuredClone(broadcast.frame[4]), decision: "CONFIRMED", decided_by: "author",
+    payload_digest: "frozen-confirmation" };
+  delete row.result.receipt_id;
+  p.after.action_receipts.push(structuredClone(openingRow));
+  p.after.extra_counts.author_action_receipts++;
+  p.after.scope_rows.mutations[0].source_turn_ref = openedId;
+  p.after.scope_rows.interactions.push(interaction(opened), interaction(committed));
+  rebuildAdoptionCanon(p, p.after);
+  Object.assign(p.driverEntry.adoption, { send: structuredClone(initial[0].frame[4]),
+    ack: structuredClone(initial[1].frame[4]), receipt: structuredClone(openingReceipt),
+    confirmation: { button: "确认执行", clicked_at: "2026-11-23T01:00:00.900Z", opened: structuredClone(opened),
+      send: structuredClone(sent.frame[4]), ack: structuredClone(ack.frame[4]),
+      receipt: structuredClone(broadcast.frame[4]), committed: structuredClone(committed) } });
+}
 const adoptionChecks = (p) => evidence.adoptionEvidenceChecks(
-  p.wire, p.identity, p.wire[2].frame[4], p.artifact, p.before, p.after, p.driverEntry, p.beforeAdoption);
+  p.wire, p.identity, p.wire[2].frame[4], p.artifact, p.before, p.after, p.driverEntry, p.beforeAdoption, {}, p.beforeConfirmation);
+test("R19 rejects a replacement with only a direct accept receipt and no author confirmation", () => {
+  rejectsProof(adoptionChecks, adoptionProof({ unconfirmed: true }));
+});
+for (const [name, corrupt] of [
+  ["missing confirmation checkpoint", p => { delete p.beforeConfirmation; }],
+  ["write before confirmation", p => { p.beforeConfirmation.scope_rows.mutations.push(structuredClone(p.after.scope_rows.mutations[0])); }],
+  ["wrong behavior on confirmation", p => { p.wire.find(r => r.frame[4]?.action?.action_type === "confirm_before_execute").frame[4].action.behavior_ref = "other-behavior"; }],
+  ["changed material after the author request", p => { p.wire.find(r => r.frame[4]?.status === "needs_confirmation" && r.frame[3] === "turn_result").frame[4].adoption_state.pending[0].payload.items[0].body = "wrong material"; }],
+  ["lost initial persisted receipt", p => { p.after.action_receipts.pop(); }],
+  ["confirmation snapshot substituted for final snapshot", p => { p.after = structuredClone(p.beforeConfirmation); }],
+]) {
+  test("R19 rejects " + name, () => {
+    const p = adoptionProof();
+    corrupt(p);
+    rejectsProof(adoptionChecks, p);
+  });
+}
+function cancellationProof() {
+  const p = adoptionProof({ whole: true });
+  p.scenario = structuredClone(evidence.CANCELLATION_SCENARIO);
+  p.driverEntry.id = p.scenario.id;
+  p.beforeAdoption.checkpoint = p.scenario.id + "-before-adoption";
+  p.beforeConfirmation.checkpoint = p.scenario.id + "-before-confirmation";
+  const opening = p.driverEntry.adoption.confirmation.opened;
+  const action = { ...opening.available_actions.find(a => a.action_type === "reject_or_cancel_confirmation"),
+    source_turn_ref: opening.turn_id };
+  const final = p.wire.findIndex(r => r.direction === "sent" && r.frame[4]?.action?.action_type === "confirm_before_execute");
+  const [send, turnFrame, ack, broadcast] = p.wire.splice(final);
+  send.frame[4].action = action;
+  const cancelled = turnFrame.frame[4];
+  const turnId = cancelled.turn_id;
+  const pending = { ...structuredClone(p.artifact), adoption_status: "TENTATIVE", source_turn_ref: turnId };
+  Object.assign(cancelled, {
+    status: "cancelled", assistant_message: { text: "已取消采纳；当前草稿仍保留为待采纳，作品事实未改变。" },
+    truthfulness: { production_write_performed: false, artifact_adopted: false, mutation_ref: null },
+    adoption_state: { pending: [pending], resolved: [] },
+    available_actions: ["accept", "discard", "edit_then_accept"].map(type => ({
+      action_type: type, action_id: type + ":" + p.artifact.artifact_id, target_ref: p.artifact.artifact_id,
+      enabled: true, source_turn_ref: turnId, idempotency_key: type + "-new-turn",
+    })),
+    behavior_state: { active: null, history: [{ ...opening.behavior_state.active, status: "CANCELLED",
+      lifecycle_status: "cancelled", closed_at_turn_ref: turnId, available_actions: [],
+      resolution: { action_id: action.action_id, action_type: action.action_type,
+        source_turn_ref: action.source_turn_ref, idempotency_key: action.idempotency_key,
+        artifact_id: p.artifact.artifact_id, status: "cancelled" } }] },
+  });
+  const receipt = { receipt_id: "receipt-cancelled", action_id: action.action_id, action_type: action.action_type,
+    artifact_id: p.artifact.artifact_id, artifact_type: p.artifact.artifact_type, source_turn_ref: opening.turn_id,
+    target_artifact_ref: p.artifact.artifact_id, turn_id: turnId, status: "cancelled", persistence: { persisted: false },
+    decision: "CANCELLED", decided_by: "author" };
+  Object.assign(ack.frame[4].response, { action_status: "cancelled", receipt_id: receipt.receipt_id });
+  broadcast.frame[4] = receipt;
+  p.wire.push(send, turnFrame, ack, broadcast);
+  p.after = structuredClone(p.beforeConfirmation);
+  p.after.at = AFTER_ADOPTION_AT;
+  p.after.checkpoint = p.scenario.id;
+  p.after.action_receipts.push({
+    id: receipt.receipt_id, work_id: p.identity.workId, session_id: p.identity.sessionId,
+    source_turn_ref: action.source_turn_ref, action_id: action.action_id, action_type: action.action_type,
+    idempotency_key: action.idempotency_key, behavior_ref: action.behavior_ref, status: "cancelled",
+    result: Object.fromEntries(Object.entries(receipt).filter(([key]) => key !== "receipt_id")),
+  });
+  p.after.extra_counts.author_action_receipts++;
+  p.after.scope_rows.interactions.push({
+    id: cancelled.interaction_id, role: "assistant", work_id: p.identity.workId,
+    workspace_id: p.identity.topic.slice("workspace:".length), session_id: p.identity.sessionId,
+    turn_id: turnId, content: { turn_result: structuredClone(cancelled) },
+  });
+  rebuildAdoptionCanon(p, p.after);
+  Object.assign(p.driverEntry.adoption.confirmation, { button: "拒绝", send: structuredClone(send.frame[4]),
+    ack: structuredClone(ack.frame[4]), receipt: structuredClone(receipt), committed: structuredClone(cancelled) });
+  return p;
+}
+
+const cancellationChecks = p => evidence.adoptionCancellationChecks(p.wire, p.identity, p.wire[2].frame[4],
+  p.artifact, p.before, p.after, p.driverEntry, p.beforeAdoption, {}, p.beforeConfirmation);
+test("R19 cancellation preserves the exact candidate and every canon row, with exactly two bound action receipts", () => {
+  const p = cancellationProof();
+  allPass(cancellationChecks(p));
+  allPass(evidence.scopeEvidenceChecks(p));
+});
+for (const [name, corrupt] of [
+  ["missing cancellation receipt", p => p.after.action_receipts.pop()],
+  ["foreign cancellation behavior", p => { p.after.action_receipts.at(-1).behavior_ref = "foreign"; }],
+  ["changed original draft", p => { p.after.scope_rows.drafts[0].content += "越界改写"; }],
+  ["changed original version", p => { p.after.accepted_drafts["chapter-target"][0].revision++; }],
+  ["unexpected mutation", p => p.after.scope_rows.mutations.push({ id: "unexpected" })],
+  ["unexpected memory", p => p.after.scope_rows.memory_items.push({ id: "unexpected" })],
+  ["unexpected summary", p => p.after.scope_rows.chapter_summaries.push({ id: "unexpected" })],
+  ["unbound cancellation delivery", p => { p.after.scope_rows.interactions.pop(); }],
+  ["candidate discarded rather than cancelled", p => {
+    p.wire.find(r => r.frame[3] === "turn_result" && r.frame[4].status === "cancelled").frame[4].adoption_state.pending = [];
+  }],
+  ["extra author action", p => p.wire.push(structuredClone(p.wire.find(r => r.direction === "sent" && r.frame[3] === "author_action")))],
+]) {
+  test("R19 cancellation rejects " + name, () => {
+    const p = cancellationProof();
+    corrupt(p);
+    rejectsProof(cancellationChecks, p);
+  });
+}
+
+test("R19 cancellation is not satisfied by an accepted replacement", () => {
+  const p = adoptionProof({ whole: true });
+  p.scenario = { ...p.scenario, expect: { ...p.scenario.expect, confirmation_action: "reject_or_cancel_confirmation" } };
+  rejectsProof(evidence.scopeEvidenceChecks, p);
+});
+
 test("B28 adoption source retains the exact committed Interaction across the click", () => {
   for (const corrupt of [
     p => { p.beforeAdoption.scope_rows.interactions = []; },
@@ -951,8 +1164,7 @@ function maintainedAdoptionProof(options = { whole: true }) {
       { status: "ok", response: { joined: true, work_id: scope.work_id, session_id: scope.session_id } }] },
   );
   p.after.at = "2026-11-23T01:00:02.500Z";
-  const source = p.wire[2].frame[4].turn_id, chapterId = "chapter-target";
-  const summaryMaterial = options.formatOnly ? p.expectedText : p.artifact.payload.items.map(item => item.body).join("\n\n");
+  const source = p.driverEntry.adoption.confirmation?.opened.turn_id ?? p.wire[2].frame[4].turn_id, chapterId = "chapter-target";  const summaryMaterial = options.formatOnly ? p.expectedText : p.artifact.payload.items.map(item => item.body).join("\n\n");
   p.after.scope_rows.chapter_summaries.push({ id: "summary-adopted", work_id: scope.work_id, chapter_id: chapterId,
     source_ref: source, revision_base: "draft:draft-new:4", material_scope: options.formatOnly ? "chapter" : "fragment", status: "ACCEPTED", summary_text: MAINTENANCE_TEXT,
     inserted_at: "2026-11-23T01:00:02.100Z", updated_at: "2026-11-23T01:00:02.100Z" });
@@ -980,6 +1192,7 @@ function maintainedAdoptionProof(options = { whole: true }) {
   provider.driverLog.scenarios = [p.driverEntry];
   provider.snapshots = { start: p.before, [p.scenario.id + "-before-adoption"]: p.beforeAdoption,
     [p.scenario.id]: p.after, final: p.after };
+  if (p.beforeConfirmation) provider.snapshots[p.scenario.id + "-before-confirmation"] = p.beforeConfirmation;
   provider.wire = p.wire;
   provider.appRecords = [
     { event: "chapter_summary_maintenance.run.done", outcome: "ok", status: "ACCEPTED", four_column: true,
@@ -1061,7 +1274,7 @@ for (const [name, mutate] of [
 test("B28 P1 accounts the accepted summary and its ledger without relaxing other canon", () => {
   const p = maintainedAdoptionProof();
   const checks = evidence.adoptionEvidenceChecks(p.wire, p.identity, p.wire[2].frame[4], p.artifact,
-    p.before, p.after, p.driverEntry, p.beforeAdoption, evidence.providerEvidence(p.provider));
+    p.before, p.after, p.driverEntry, p.beforeAdoption, evidence.providerEvidence(p.provider), p.beforeConfirmation);
   assert.equal(checks.adoption_canon_changes_accounted, true);
   assert.equal(checks.auxiliary_rows_accounted, true);
   allPass(checks);
@@ -1146,12 +1359,12 @@ for (const [name, mutate] of [
     const p = maintainedAdoptionProof();
     mutate(p);
     const checks = evidence.adoptionEvidenceChecks(p.wire, p.identity, p.wire[2].frame[4], p.artifact,
-      p.before, p.after, p.driverEntry, p.beforeAdoption, evidence.providerEvidence(p.provider));
+      p.before, p.after, p.driverEntry, p.beforeAdoption, evidence.providerEvidence(p.provider), p.beforeConfirmation);
     assert(Object.values(checks).some(value => value === false));
   });
 }
 
-test("B28 adoption binds the original action result to one stored receipt, one mutation and one new draft", () => {
+test("B28 adoption binds both action receipts to one mutation and one new draft", () => {
   allPass(adoptionChecks(adoptionProof()));
 });
 for (const [check, purpose] of [
@@ -1322,14 +1535,12 @@ test("B28 driver leaves a conditional N4 candidate for review without inventing 
 
 function adoptionDriverFixture(t, { terminal = true } = {}) {
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse(AT) + 500 });
-  const proof = adoptionProof();
-  proof.scenario = structuredClone(evidence.SCENARIOS.find(({ id }) => id === "P1"));
-  Object.assign(proof.artifact.payload, structuredClone(wholeCandidateProof().artifact.payload));
-  proof.wire[0].frame[4].text = proof.scenario.input;
-  // The synthetic whole-chapter delivery and its pre-click persisted row agree.
-  proof.beforeAdoption.scope_rows.interactions[0].content.turn_result = structuredClone(proof.wire[2].frame[4]);
-  const actionFrames = proof.wire.splice(-3);
-  const harness = memoryHarness(proof);
+  const proof = adoptionProof({ whole: true });
+  const actionFrames = proof.wire.splice(proof.wire.findIndex(record => record.frame[3] === "author_action"));
+  const finalIndex = actionFrames.findIndex(record => record.frame[4]?.action?.action_type === "confirm_before_execute");
+  const initialFrames = actionFrames.slice(0, finalIndex);
+  const finalFrames = actionFrames.slice(finalIndex);
+  const opened = proof.driverEntry.adoption.confirmation.opened;  const harness = memoryHarness(proof);
   const events = [], checkpoints = [];
   const chat = "0/0/10", itemPath = chat + "/4";
   const node = (path, role, fields = {}) => ({ path, role, frame: [10, 10, 200, 20], ...fields });
@@ -1345,12 +1556,24 @@ function adoptionDriverFixture(t, { terminal = true } = {}) {
     node(itemPath + "/1", "AXStaticText", { value: item.body }),
     node(itemPath + "/2", "AXButton", { title: "保存为章节正文", enabled: true }),
   ];
-  harness.dumpNodes = () => harness.sent.length ? nodes : [];
-  harness.pollAx = async (check) => { assert(check("", nodes)); return { nodes }; };
+  const confirmationNodes = [
+    ...text(chat + "/5", opened.assistant_message.text),
+    node(chat + "/6", "AXGroup", { subrole: "AXDocumentArticle" }),
+    node(chat + "/6/0", "AXStaticText", { value: item.title }),
+    node(chat + "/6/1", "AXStaticText", { value: item.body }),
+    node(chat + "/6/2", "AXButton", { title: "确认执行", enabled: true }),
+  ];
+  harness.dumpNodes = () => harness.sent.length ? [...nodes, ...(harness.clicked.length ? confirmationNodes : [])] : [];
+  harness.pollAx = async (check) => { const current = harness.dumpNodes(); const value = check("", current); assert(value); return value; };
   harness.ensureInput = () => ({ scrollTo() { throw Object.assign(new Error("not scrollable"), { reason: "ax_action_unsupported" }); } });
-  harness.safeClick = (...args) => { harness.clicked.push(args); proof.wire.push(...actionFrames); };
-  harness.capture = (label) => { harness.captured.push(label); events.push(label); return nodes; };
-  const summary = { event: "chapter_summary_maintenance.run.done", outcome: "ok", status: "ACCEPTED",
+  harness.safeClick = (...args) => {
+    harness.clicked.push(args);
+    if (harness.clicked.length === 1) {
+      proof.wire.push(...initialFrames);
+      t.mock.timers.setTime(Date.parse(AT) + 900);
+    } else proof.wire.push(...finalFrames);
+  };
+  harness.capture = (label) => { harness.captured.push(label); events.push(label); return harness.dumpNodes(); };  const summary = { event: "chapter_summary_maintenance.run.done", outcome: "ok", status: "ACCEPTED",
     four_column: true, timestamp: "2026-11-23T01:00:02.000Z", work_id: ADOPTION_WORK, chapter_id: "chapter-target" };
   const ledger = { event: "ledger.update.done", outcome: "ok", timestamp: "2026-11-23T01:00:02.100Z",
     work_id: ADOPTION_WORK, chapter_id: "chapter-target" };
@@ -1377,7 +1600,7 @@ function adoptionDriverFixture(t, { terminal = true } = {}) {
     captureEvidence: async (id) => {
       if (id === "P1") assert(observed, "最终快照必须晚于真实维护终态");
       checkpoints.push(id);
-      return id === "P1-before-adoption" ? proof.beforeAdoption : proof.after;
+      return id === "P1-before-adoption" ? proof.beforeAdoption : id === "P1-before-confirmation" ? proof.beforeConfirmation : proof.after;
     },
   };
   return { proof, harness, options, events, checkpoints, summary, ledger };
@@ -1387,8 +1610,8 @@ test("B28 P1 waits for both adoption maintenance terminals before final capture"
   const f = adoptionDriverFixture(t);
   const result = await runScopeScenario(f.harness, { target: f.proof.target, budget: budget(1) }, f.proof.scenario, f.options);
   assert.deepEqual(f.harness.sent, ["把第03章整章重写一遍，情节不变。"]);
-  assert.equal(f.harness.clicked.length, 1);
-  assert.deepEqual(f.checkpoints, ["P1-before-adoption", "P1"]);
+  assert.equal(f.harness.clicked.length, 2);
+  assert.deepEqual(f.checkpoints, ["P1-before-adoption", "P1-before-confirmation", "P1"]);
   assert(f.events.indexOf("maintenance-settled") < f.events.indexOf("P1-after"));
   assert.deepEqual(result.adoption.maintenance, { summary: f.summary, ledger: f.ledger });
 });
@@ -1412,8 +1635,8 @@ test("B28 P1 preserves an incomplete maintenance timeout without final capture o
     /poll_timeout:summary_ledger:P1/,
   );
   assert.deepEqual(f.harness.sent, ["把第03章整章重写一遍，情节不变。"]);
-  assert.equal(f.harness.clicked.length, 1);
-  assert.deepEqual(f.checkpoints, ["P1-before-adoption"]);
+  assert.equal(f.harness.clicked.length, 2);
+  assert.deepEqual(f.checkpoints, ["P1-before-adoption", "P1-before-confirmation"]);
   assert(!f.harness.captured.includes("P1-after"));
 });
 test("B28 uses current run pending refs and retains a byte-identical historical N4 candidate separately", () => {

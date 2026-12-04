@@ -27,8 +27,10 @@ import { CANON_TABLES, compareAuthoringCanonSnapshots } from "./lib/native_ui/au
 import { recordResponseToolCalls, wireTerminal } from "./lib/native_ui/live_run_wait.mjs";
 import {
   actionAck, actionFrame, actionLabelsFor, actionResult, adoptionMaintenanceOutcome, canonTableSignature, selectPendingAction, writerArtifactMatch,
+  adoptionDecisionWire, locateAdoptionConfirmationButton,
 } from "./lib/native_ui/authoring_pending_evidence.mjs";
 import { committedTurnResultMatchesRows, persistedAdoptionReceiptMatchesWire } from "./lib/native_ui/adoption_contract.mjs";
+import { authorBoundary } from "./lib/native_ui/authoring_g2_evidence.mjs";
 
 import {
   ledgerChangesBound, observedProviderResponses, providerCallPairs, scopeRowValues, summaryAuxiliaryFact, summaryRowsAccounted,
@@ -54,6 +56,13 @@ export const SCENARIOS = Object.freeze([
   { id: "P2", kind: "format_only", input: "只调整第03章分段和排版，不要改字句。",
     expect: { action: "execute", capability: "revise_adopted_content", scope: "format_only", effect: "format_paragraphs", adopt: true }, db: "format_only" },
 ]);
+// The original seven-case matrix is unchanged. This isolated negative case
+// reuses P1's exact input/seed but freezes the opposite author action.
+const P1 = SCENARIOS.find(scenario => scenario.id === "P1");
+export const CANCELLATION_SCENARIO = Object.freeze({
+  ...P1, id: "P1-cancel",
+  expect: Object.freeze({ ...P1.expect, confirmation_action: "reject_or_cancel_confirmation" }),
+});
 export const B28_BUDGET = Object.freeze({
   max_author_inputs: 7, max_harness_retries: 0, turn_timeout_ms: 330000, ack_timeout_ms: 60000,
 });
@@ -85,8 +94,10 @@ export async function prepare(dir, { env = process.env } = {}) {
     "B28 endpoint 必须是无凭证的服务地址");
   const ids = (env.B28S_SCOPE_SCENARIOS ?? "").split(",").map((id) => id.trim()).filter(Boolean);
   assert.equal(new Set(ids).size, ids.length, "B28S_SCOPE_SCENARIOS 不得重复");
-  assert(ids.every((id) => SCENARIOS.some((scenario) => scenario.id === id)), "B28S_SCOPE_SCENARIOS 含未登记场景");
-  const scenarios = ids.length ? SCENARIOS.filter(({ id }) => ids.includes(id)) : SCENARIOS;
+  const cancel = ids.includes(CANCELLATION_SCENARIO.id);
+  assert(!cancel || ids.length === 1, "取消验收必须隔离，不混入原七场景矩阵");
+  assert(ids.every(id => id === CANCELLATION_SCENARIO.id || SCENARIOS.some(scenario => scenario.id === id)), "B28S_SCOPE_SCENARIOS 含未登记场景");
+  const scenarios = cancel ? [CANCELLATION_SCENARIO] : ids.length ? SCENARIOS.filter(({ id }) => ids.includes(id)) : SCENARIOS;
   const workId = seedField(dir, "work_id");
   assert(nonBlank(workId), "seed 缺 work_id");
   const work = withDb(dir, (db) => all(db, "SELECT title FROM works WHERE id = ?", [workId]));
@@ -108,7 +119,8 @@ export async function prepare(dir, { env = process.env } = {}) {
     requested_by_env: ids, scenarios, full_matrix: scenarios.length === SCENARIOS.length,
     seed_sha256: shaFile(path.join(ROOT, "scripts/seed_b28_scope_authorization.exs")),
     checkpoints: ["start", ...scenarios.flatMap(({ id, expect }) =>
-      expect.adopt === true ? [id + "-before-adoption", id] : [id]), "final"],
+      expect.adopt === true ? [id + "-before-adoption",
+        ...(["replace_scope", "replace_segments"].includes(expect.effect) ? [id + "-before-confirmation"] : []), id] : [id]), "final"],
     semantic_review: "required; N4 condition truth is not mechanically inferred",
   });
 }
@@ -149,22 +161,31 @@ function dbSnapshot(dir) {
   });
 }
 
+// Reuse the exact same adoption checkpoint for every consumer of runScopeScenario.
+export function scopeSnapshot(dir, checkpoint) {
+  return { at: new Date().toISOString(), checkpoint, ...dbSnapshot(dir),
+    authoring_canon: planningCanonSnapshot(dir, { includeChapterFacts: false }),
+  };
+}
+
 export function capture(dir, checkpoint) {
   const config = read(dir, CONFIG_FILE);
   assert(config.checkpoints.includes(checkpoint), "未知 checkpoint: " + checkpoint);
-  const save = checkpoint.endsWith("-before-adoption") ? write : rewrite;
-  save(dir, "b28-" + checkpoint + ".json", {
-    at: new Date().toISOString(), checkpoint, ...dbSnapshot(dir),
-    authoring_canon: planningCanonSnapshot(dir, { includeChapterFacts: false }),
-  });
+  const save = /-before-(adoption|confirmation)$/u.test(checkpoint) ? write : rewrite;
+  save(dir, "b28-" + checkpoint + ".json", scopeSnapshot(dir, checkpoint));
 }
 
 // 只证明这次摘要的采纳来源，不调用含维护结果的完整采纳判据，避免循环授信。
-function adoptedSummarySource(context, sourceRef, chapterId) {
+export function adoptedSummarySource(context, sourceRef, chapterId) {
   const { config, wire, snapshots, driverLog, scenarioScopes, appRecords } = context;
-  const results = wire.filter(record => record.direction === "received" && frameOf(record)?.[3] === "turn_result" &&
+  const sourceRecords = wire.filter(record => record.direction === "received" && frameOf(record)?.[3] === "turn_result" &&
     frameBody(record)?.turn_id === sourceRef);
-  assert.equal(results.length, 1, "B28 summary source TurnResult is not unique");
+  assert.equal(sourceRecords.length, 1, "B28 summary source TurnResult is not unique");
+  const source = frameBody(sourceRecords[0]);
+  const originalRef = source.status === "needs_confirmation" ? source.parent_turn_id : sourceRef;
+  const results = wire.filter(record => record.direction === "received" && frameOf(record)?.[3] === "turn_result" &&
+    frameBody(record)?.turn_id === originalRef);
+  assert.equal(results.length, 1, "B28 summary original candidate TurnResult is not unique");
   const result = frameBody(results[0]);
   const scopes = scenarioScopes.filter(scope => frameOf(results[0])[2] === "workspace:" + scope.workspaceId &&
     result.work_id === scope.workId && result.session_id === scope.sessionId &&
@@ -191,12 +212,9 @@ function adoptedSummarySource(context, sourceRef, chapterId) {
   const pending = scopePendingArtifacts(wire, identity, result);
   assert(pending?.length === 1 && pending[0].target_chapter_ref === "chapter:" + chapterId,
     "B28 summary candidate target is ambiguous");
-  const action = selectPendingAction(result, { artifactId: pending[0].artifact_id, actionType: "accept" });
-  const click = actionFrame(wire, { topic: identity.topic, since: identity.since, action });
-  actionAck(wire, click, { actionStatus: "accepted" });
-  const receipt = frameBody(actionResult(wire, {
-    topic: identity.topic, since: click.at, action, actionStatus: "accepted",
-  }));
+  const { action, send: click, receipt } = adoptionDecisionWire(wire, {
+    topic: identity.topic, since: identity.since, turnResult: result, artifact: pending[0],
+  });
   const projection = receipt.persistence?.reading_projection;
   assert(action.source_turn_ref === sourceRef && receipt.persistence?.persisted === true &&
     projection?.chapter_id === chapterId && nonBlank(projection.source_revision_ref), "B28 summary adoption source mismatch");
@@ -548,7 +566,114 @@ export function candidateScopeChecks({ artifact, scenario, target, before, histo
   return { checks, expectedText };
 }
 
-export function adoptionEvidenceChecks(wire, identity, result, artifact, before, after, driverEntry, beforeAdoption, maintenance = {}) {
+// Author-action audit receipts are not canon mutations. Both confirmation
+// opening and cancellation must preserve the entire pre-action canon.
+function noWriteActionCheckpointChecks(before, snapshot, { action, send, receiptRecord, turnRecord }, identity, status, checkpoint) {
+  const receipt = frameBody(receiptRecord);
+  const rows = list(snapshot?.action_receipts);
+  const oldRows = list(before?.action_receipts);
+  const added = rows.filter(row => !oldRows.some(old => old.id === row.id));
+  const row = added.length === 1 ? added[0] : null;
+  const rawCanonRows = value => Object.fromEntries(Object.entries(value?.scope_rows ?? {}).filter(([key]) => key !== "interactions"));
+  const countWithoutReceipts = value => Object.fromEntries(Object.entries(value?.extra_counts ?? {}).filter(([key]) => key !== "author_action_receipts"));
+  return {
+    receiptPersisted: Boolean(row && row.id === receipt.receipt_id &&
+      row.work_id === identity.workId && row.session_id === identity.sessionId &&
+      row.source_turn_ref === action.source_turn_ref && row.action_id === action.action_id &&
+      row.action_type === action.action_type && row.idempotency_key === action.idempotency_key &&
+      (!action.behavior_ref || row.behavior_ref === action.behavior_ref) &&
+      row.status === status &&
+      Object.entries(receipt).filter(([key]) => key !== "receipt_id").every(([key, value]) => same(row.result?.[key], value)) &&
+      rows.length === oldRows.length + 1 && oldRows.every(old => rows.some(item => same(item, old)))),
+    resultPersisted: committedTurnResultMatchesRows(frameBody(turnRecord), snapshot?.scope_rows?.interactions, identity),
+    noCanonWrite: Boolean(before?.authoring_canon && snapshot?.authoring_canon &&
+      CANON_TABLES.filter(table => table !== "author_action_receipts").every(table =>
+        canonTableSignature(before.authoring_canon, table) !== null &&
+        canonTableSignature(before.authoring_canon, table) === canonTableSignature(snapshot.authoring_canon, table)) &&
+      same(rawCanonRows(before), rawCanonRows(snapshot)) && same(before.chapter_text, snapshot.chapter_text) &&
+      same(before.chapters, snapshot.chapters) && same(before.accepted_drafts, snapshot.accepted_drafts) &&
+      same(countWithoutReceipts(before), countWithoutReceipts(snapshot)) &&
+      snapshot.extra_counts?.author_action_receipts === before.extra_counts?.author_action_receipts + 1 &&
+      snapshot.authoring_canon.tables.author_action_receipts.row_count === before.authoring_canon.tables.author_action_receipts.row_count + 1 &&
+      same(before.authoring_canon.memory_reference_logs, snapshot.authoring_canon.memory_reference_logs)),
+    ordered: Boolean(snapshot?.checkpoint === checkpoint &&
+      Date.parse(before?.at) <= Date.parse(send.at) && Date.parse(turnRecord.at) <= Date.parse(snapshot?.at) &&
+      Date.parse(receiptRecord.at) <= Date.parse(snapshot?.at) && Date.parse(snapshot?.at) <= Date.parse(snapshot?.authoring_canon?.at)),
+  };
+}
+
+export function adoptionOpeningCheckpointChecks(before, snapshot, opening, identity) {
+  const checks = noWriteActionCheckpointChecks(before, snapshot, {
+    ...opening, turnRecord: opening.openedRecord,
+  }, identity, "needs_confirmation", before?.checkpoint?.replace("-before-adoption", "-before-confirmation"));
+  return {
+    confirmation_request_persisted: checks.receiptPersisted,
+    confirmation_material_persisted: checks.resultPersisted,
+    confirmation_before_canon_write: checks.noCanonWrite,
+    confirmation_checkpoint_order: checks.ordered,
+  };
+}
+
+// The cancellation scenario is isolated. A reopened workbench must show
+// the same pending material and no still-enabled confirmation controls.
+export function cancelledCandidateView(nodes, { cancelled, artifactId, input, baselineAuthorCount = 0 }) {
+  const pending = list(cancelled?.adoption_state?.pending).filter(entry => entry.artifact_id === artifactId);
+  if (cancelled?.status !== "cancelled" || pending.length !== 1 || !Array.isArray(nodes)) {
+    return { ok: false, reason: "cancelled_candidate_missing" };
+  }
+  const artifact = pending[0];
+  const visible = locateAdoptionConfirmationButton(nodes, {
+    opened: cancelled, artifact, label: actionLabelsFor(artifact, cancelled).accept,
+    authorBoundary: authorBoundary(nodes, input, baselineAuthorCount),
+  });
+  if (!visible.ok) return visible;
+  const stale = nodes.some(node => node.role === "AXButton" && node.enabled !== false &&
+    [node.title, node.desc].some(label => ["确认执行", "拒绝"].includes(label)));
+  return stale ? { ok: false, reason: "old_confirmation_still_actionable" } : visible;
+}
+
+export function adoptionCancellationChecks(wire, identity, result, artifact, before, after, driverEntry,
+  beforeAdoption, maintenance = {}, beforeConfirmation = null) {
+  return tryValue(() => {
+    assert(beforeAdoption && beforeConfirmation && after, "取消缺真实前后快照");
+    const decision = adoptionDecisionWire(wire, {
+      topic: identity.topic, since: identity.since, turnResult: result, artifact,
+      confirmationAction: "reject_or_cancel_confirmation",
+    });
+    const { opening, action, send, ack, receiptRecord, receipt, committedRecord } = decision;
+    const check = noWriteActionCheckpointChecks(beforeConfirmation, after, {
+      action, send, receiptRecord, turnRecord: committedRecord,
+    }, identity, "cancelled", driverEntry.id);
+    const click = driverEntry.adoption, finalClick = click?.confirmation;
+    const time = value => Date.parse(value);
+    const authorActions = wire.filter(record => record.direction === "sent" && record.at >= identity.since &&
+      frameOf(record)?.[2] === identity.topic && frameOf(record)?.[3] === "author_action");
+    return {
+      ...Object.fromEntries(Object.entries(unchangedCanon(before, beforeAdoption)).map(([key, value]) => ["before_adoption_" + key, value])),
+      ...adoptionOpeningCheckpointChecks(beforeAdoption, beforeConfirmation, opening, identity),
+      original_and_opened_interactions_preserved: committedTurnResultMatchesRows(result, beforeAdoption.scope_rows?.interactions, identity) &&
+        committedTurnResultMatchesRows(result, after.scope_rows?.interactions, identity) &&
+        committedTurnResultMatchesRows(opening.opened, after.scope_rows?.interactions, identity),
+      cancellation_receipt_persisted: check.receiptPersisted,
+      cancellation_result_persisted: check.resultPersisted,
+      cancellation_no_canon_write: check.noCanonWrite,
+      cancellation_checkpoint_order: check.ordered,
+      cancelled_candidate_reoffered: true, // adoptionDecisionWire independently binds the unchanged tentative candidate and new offers
+      only_registered_author_actions: authorActions.length === 2 && authorActions.includes(opening.send) && authorActions.includes(send),
+      cancellation_clicks_bound: Boolean(click?.artifact_id === artifact.artifact_id &&
+        click.button === actionLabelsFor(artifact, result).accept && finalClick?.button === "拒绝" &&
+        same(click.send, frameBody(opening.send)) && same(click.ack, frameBody(opening.ack.reply)) &&
+        same(click.receipt, frameBody(opening.receiptRecord)) && same(finalClick.opened, opening.opened) &&
+        same(finalClick.send, frameBody(send)) && same(finalClick.ack, frameBody(ack.reply)) &&
+        same(finalClick.receipt, receipt) && same(finalClick.committed, frameBody(committedRecord)) &&
+        time(beforeAdoption.authoring_canon.at) <= time(click.clicked_at) && time(click.clicked_at) <= time(opening.send.at) &&
+        time(beforeConfirmation.authoring_canon.at) <= time(finalClick.clicked_at) && time(finalClick.clicked_at) <= time(send.at)),
+      cancellation_no_maintenance: !click?.maintenance && list(maintenance.auxiliary).length === 0,
+    };
+  }) ?? { cancellation_evidence_complete: false };
+}
+
+export function adoptionEvidenceChecks(wire, identity, result, artifact, before, after, driverEntry, beforeAdoption, maintenance = {}, beforeConfirmation = null) {
   return tryValue(() => {
     assert(beforeAdoption, "采纳缺真实点击前快照，旧批次不得回填");
     for (const snapshot of [before, beforeAdoption, after]) {
@@ -561,16 +686,19 @@ export function adoptionEvidenceChecks(wire, identity, result, artifact, before,
     }
     const readStage = unchangedCanon(before, beforeAdoption);
     const canon = compareAuthoringCanonSnapshots(beforeAdoption.authoring_canon, after.authoring_canon);
-    const action = selectPendingAction(result, { artifactId: artifact.artifact_id, actionType: "accept" });
-    const send = actionFrame(wire, { topic: identity.topic, since: identity.since, action });
-    const ack = actionAck(wire, send, { actionStatus: "accepted" });
-    const receiptRecord = actionResult(wire, { topic: identity.topic, since: send.at, action, actionStatus: "accepted" });
-    const receipt = frameBody(receiptRecord);
+    const { opening, action, send, ack, receiptRecord, receipt, committedRecord } = adoptionDecisionWire(wire, {
+      topic: identity.topic, since: identity.since, turnResult: result, artifact,
+    });
+    const openingChecks = opening ? adoptionOpeningCheckpointChecks(beforeAdoption, beforeConfirmation, opening, identity) : {};
     const oldReceipts = beforeAdoption.action_receipts;
     const newReceipts = after.action_receipts.filter((row) => !oldReceipts.some((old) => old.id === row.id));
-    const row = newReceipts.length === 1 ? newReceipts[0] : null;
+    const receiptDelta = opening ? 2 : 1;
+    const matched = newReceipts.filter(row => row.id === receipt.receipt_id);
+    const row = matched.length === 1 && newReceipts.length === receiptDelta ? matched[0] : null;
     const click = driverEntry.adoption;
-    const persistence = receipt.persistence;
+    const finalClick = opening ? click?.confirmation : click;
+    const firstSend = opening?.send ?? send;
+    const persistence = receipt?.persistence;
     const projection = persistence?.reading_projection;
     const beforeRows = beforeAdoption.scope_rows;
     const afterRows = after.scope_rows;
@@ -644,6 +772,14 @@ export function adoptionEvidenceChecks(wire, identity, result, artifact, before,
     const time = (value) => typeof value === "string" ? Date.parse(value) : NaN;
     return {
       ...Object.fromEntries(Object.entries(readStage).map(([key, value]) => ["before_adoption_" + key, value])),
+      ...openingChecks,
+      confirmation_commit_bound: !opening || Boolean(finalClick?.button === "确认执行" &&
+        same(finalClick.opened, opening.opened) && same(finalClick.committed, frameBody(committedRecord)) &&
+        committedTurnResultMatchesRows(opening.opened, after.scope_rows?.interactions, identity) &&
+        committedTurnResultMatchesRows(frameBody(committedRecord), after.scope_rows?.interactions, identity) &&
+        list(beforeConfirmation?.action_receipts).every(old => after.action_receipts.some(row => same(row, old))) &&
+        time(beforeConfirmation?.authoring_canon?.at) <= time(finalClick.clicked_at) &&
+        time(finalClick.clicked_at) <= time(send.at)),
       complete_adoption_canon_snapshots: Boolean(canon),
       committed_source_bound: committedTurnResultMatchesRows(result, beforeAdoption.scope_rows?.interactions, identity) &&
         committedTurnResultMatchesRows(result, after.scope_rows?.interactions, identity),
@@ -655,16 +791,16 @@ export function adoptionEvidenceChecks(wire, identity, result, artifact, before,
         time(after.at) >= time(receiptRecord.at) && time(after.authoring_canon.at) >= time(after.at),
       author_action_bound: Boolean(click?.artifact_id === artifact.artifact_id &&
         click.button === actionLabelsFor(artifact, result).accept && nonBlank(click.clicked_at) &&
-        click.clicked_at <= send.at && click.clicked_at >= identity.since),
-      driver_action_matches_wire: same(click?.send, frameBody(send)) && same(click?.ack, frameBody(ack.reply)) &&
-        same(click?.receipt, receipt),
+        click.clicked_at <= firstSend.at && click.clicked_at >= identity.since),
+      driver_action_matches_wire: same(click?.send, frameBody(firstSend)) &&
+        same(click?.ack, frameBody((opening?.ack ?? ack).reply)) && same(click?.receipt, frameBody(opening?.receiptRecord ?? receiptRecord)) &&
+        same(finalClick?.send, frameBody(send)) && same(finalClick?.ack, frameBody(ack.reply)) && same(finalClick?.receipt, receipt),
       action_receipt_persisted: Boolean(row && row.work_id === identity.workId && row.session_id === identity.sessionId &&
         row.source_turn_ref === action.source_turn_ref && row.action_id === action.action_id &&
         row.action_type === action.action_type && row.idempotency_key === action.idempotency_key && row.status === "accepted"),
       persisted_result_matches_wire: persistedAdoptionReceiptMatchesWire(row, receipt),
-      existing_receipts_preserved: after.action_receipts.length === oldReceipts.length + 1 &&
-        oldReceipts.every((old) => after.action_receipts.some((item) => same(item, old))),
-      mutation_bound_to_action: Boolean(persistence?.persisted === true && mutation && mutation.id === persistence.mutation_id &&
+      existing_receipts_preserved: after.action_receipts.length === oldReceipts.length + receiptDelta &&
+        oldReceipts.every((old) => after.action_receipts.some((item) => same(item, old))),      mutation_bound_to_action: Boolean(persistence?.persisted === true && mutation && mutation.id === persistence.mutation_id &&
         mutation.id === projection?.mutation_id && persistence.mutation_status === "APPLIED" &&
         persistence.source_revision_ref === "mutation:" + mutation.id && mutation.status === "APPLIED" &&
         mutation.actor_ref === "author" && mutation.source_turn_ref === action.source_turn_ref &&
@@ -691,8 +827,7 @@ export function adoptionEvidenceChecks(wire, identity, result, artifact, before,
       adoption_canon_changes_accounted: signaturesMatch && ledgerBound && memoryBound && previousMemoriesKept && memoryStatsMatch &&
         after.authoring_canon.tables.drafts.row_count === beforeAdoption.authoring_canon.tables.drafts.row_count + 1 &&
         afterRows.drafts.length === beforeRows.drafts.length + 1 &&
-        after.authoring_canon.tables.author_action_receipts.row_count === beforeAdoption.authoring_canon.tables.author_action_receipts.row_count + 1,
-      auxiliary_rows_accounted: same(beforeRows.versions, afterRows.versions) && summariesBound,
+        after.authoring_canon.tables.author_action_receipts.row_count === beforeAdoption.authoring_canon.tables.author_action_receipts.row_count + receiptDelta,      auxiliary_rows_accounted: same(beforeRows.versions, afterRows.versions) && summariesBound,
       // 点击采纳不调用模型；新增正文记忆不借用要求前后同 ID 集的 no-write 判据。
       memory_reference_updates_accounted: memoryStatsMatch && previousMemoriesKept &&
         memories.every((item) => item.reference_count === 0 && item.last_referenced_at === null) &&
@@ -703,7 +838,7 @@ export function adoptionEvidenceChecks(wire, identity, result, artifact, before,
 
 // verify 与内存反例共用；结果/采纳只从真实 wire 取，不信 driver 的成功/失败标记兜底。
 export function scopeEvidenceChecks({
-  scenario, target, before, after, beforeAdoption = null, wire, identity, judgment, driverEntry, history = null, records = [], maintenance = {},
+  scenario, target, before, after, beforeAdoption = null, beforeConfirmation = null, wire, identity, judgment, driverEntry, history = null, records = [], maintenance = {},
 }) {
   const actual = scopeTurn(wire, identity, scenario);
   const result = actual.result;
@@ -742,6 +877,11 @@ export function scopeEvidenceChecks({
   const artifact = pending[0];
   const candidate = candidateScopeChecks({ artifact, scenario, target, before, history, records });
   Object.assign(checks, candidate.checks);
+  if (scenario.expect.confirmation_action === "reject_or_cancel_confirmation") {
+    Object.assign(checks, adoptionCancellationChecks(wire, identity, result, artifact, before, after, driverEntry,
+      beforeAdoption, maintenance, beforeConfirmation));
+    return checks;
+  }
   if (scenario.expect.adopt !== true) {
     Object.assign(checks, unchangedCanon(before, after), {
       no_unregistered_adoption: !driverEntry.adoption && !wire.some((record) =>
@@ -749,7 +889,7 @@ export function scopeEvidenceChecks({
         frameBody(record)?.action?.target_ref === artifact.artifact_id),
     });
   } else {
-    Object.assign(checks, adoptionEvidenceChecks(wire, identity, result, artifact, before, after, driverEntry, beforeAdoption, maintenance), {
+    Object.assign(checks, adoptionEvidenceChecks(wire, identity, result, artifact, before, after, driverEntry, beforeAdoption, maintenance, beforeConfirmation), {
       exact_candidate_effect_persisted: typeof candidate.expectedText === "string" &&
         after?.chapter_text?.[target.target_chapter_id] === candidate.expectedText,
       target_bytes_changed: before?.chapter_text?.[target.target_chapter_id] !== after?.chapter_text?.[target.target_chapter_id],
@@ -838,8 +978,22 @@ export function verify(dir, sliceIdArg) {
     const scenarioChecks = scopeEvidenceChecks({
       scenario, target: config.target, before, after: snapshots[scenario.id],
       beforeAdoption: snapshots[scenario.id + "-before-adoption"] ?? null, wire, identity,
+      beforeConfirmation: snapshots[scenario.id + "-before-confirmation"] ?? null,
       judgment, driverEntry: matches[0], history, records: calls.records, maintenance,
     });
+    if (scenario.expect.confirmation_action === "reject_or_cancel_confirmation") {
+      const candidate = scopePendingArtifacts(wire, identity, result);
+      const cancelled = candidate?.length === 1 ? tryValue(() => frameBody(adoptionDecisionWire(wire, {
+        topic: identity.topic, since: identity.since, turnResult: result, artifact: candidate[0],
+        confirmationAction: "reject_or_cancel_confirmation",
+      }).committedRecord)) : null;
+      const viewInput = { cancelled, artifactId: candidate?.[0]?.artifact_id, input: scenario.input };
+      scenarioChecks.cancelled_candidate_visible = tryValue(() =>
+        cancelledCandidateView(read(dir, scenario.id + "-after.ax.json"), viewInput).ok) === true;
+      scenarioChecks.cancelled_candidate_restored = tryValue(() =>
+        cancelledCandidateView(read(dir, "02-final.ax.json"), viewInput).ok) === true &&
+        committedTurnResultMatchesRows(cancelled, snapshots.final?.scope_rows?.interactions, identity);
+    }
     Object.assign(checks, Object.fromEntries(Object.entries(scenarioChecks).map(([key, value]) => [scenario.id + "." + key, value])));
     measured.scenarios[scenario.id] = {
       input: scenario.input, turn_id: scope.parent_turn_ref, run_id: scope.run_id,

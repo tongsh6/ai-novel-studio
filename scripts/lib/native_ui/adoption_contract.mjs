@@ -57,8 +57,8 @@ export function actionMatchesArtifact(body, artifactId, actionId = null) {
   ].some((value) => value === artifactId || value === `artifact:${artifactId}`);
 }
 
-// 作者动作请求与广播回执是两种现有身份：只有 accept:<artifact> → adopt:<artifact>
-// 这一条映射；discard 保持 discard:<artifact>。这里不提供别名/前缀猜测。
+// 作者动作请求与广播回执按现行契约绑定：accept -> adopt；discard、独立确认与取消保留其动作身份。
+// 这里不提供别名或前缀猜测。
 export function actionResultIdentityFor(action) {
   const artifactId = action?.target_ref;
   if (typeof artifactId !== "string" || artifactId.trim() === "") return null;
@@ -67,6 +67,11 @@ export function actionResultIdentityFor(action) {
   }
   if (action?.action_type === "discard") {
     return { action_id: `discard:${artifactId}`, action_type: "discard" };
+  }
+  if (["confirm_before_execute", "reject_or_cancel_confirmation"].includes(action?.action_type) &&
+      typeof action.action_id === "string" && action.action_id.length > 0 &&
+      typeof action.behavior_ref === "string" && action.behavior_ref.length > 0) {
+    return { action_id: action.action_id, action_type: action.action_type };
   }
   return null;
 }
@@ -112,9 +117,13 @@ export function committedTurnResultMatchesRows(body, rows, identity) {
 export function persistedAdoptionReceiptMatchesWire(row, receipt) {
   const persisted = row?.result;
   const id = receipt?.receipt_id;
+  const confirmed = receipt?.action_type === "confirm_before_execute";
+  const expectedDecision = confirmed ? "CONFIRMED" : "ACCEPTED";
   return Boolean(
     typeof id === "string" && id.trim() !== "" && row?.id === id &&
-      persisted?.decision === "ACCEPTED" && persisted.decided_by === "author" &&
+      persisted?.decision === expectedDecision && persisted.decided_by === "author" &&
+      (!confirmed || (receipt.decision === expectedDecision && row.action_type === receipt.action_type &&
+        receipt.status === "accepted" && row.status === "accepted")) &&
       (!Object.hasOwn(persisted, "receipt_id") || persisted.receipt_id === id) &&
       Object.entries(receipt).filter(([key]) => !["decision", "receipt_id"].includes(key))
         .every(([key, value]) => Object.hasOwn(persisted, key) && isDeepStrictEqual(persisted[key], value)),

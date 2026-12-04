@@ -379,6 +379,29 @@ export function locateScopedButton(nodes, options = {}) {
   return locateArtifactButton(nodes, options, exactButtonLabel);
 }
 
+// Adoption confirmation reoffers the same candidate. Select the card after the
+// actual confirmation notice, never the historical copy with identical prose.
+export function locateAdoptionConfirmationButton(nodes, { opened, artifact, authorBoundary, label }) {
+  const notice = opened?.assistant_message?.text;
+  if (!nonBlank(notice) || !nonBlank(label)) return { ok: false, reason: "confirmation_notice_missing" };
+  const notices = list(nodes).filter(node => node.role === "AXStaticText" && nodeText(node) === notice &&
+    itemMessageBlock(nodes, node.path, authorBoundary).ok);
+  if (notices.length !== 1) return { ok: false, reason: notices.length ? "confirmation_notice_ambiguous" : "confirmation_notice_missing" };
+  const { block } = itemMessageBlock(nodes, notices[0].path, authorBoundary);
+  const rootOf = node => ancestors(node.path).find(part => parentPath(part) === block.level);
+  const start = block.paths.indexOf(rootOf(notices[0]));
+  const span = { level: block.level, paths: block.paths.slice(start) };
+  const local = nodes.filter(node => inMessageBlock(node, span));
+  const item = artifact.payload.items[0];
+  const found = locatePendingItem(local, { itemTitle: item.title, itemBody: item.body });
+  if (!found.ok) return found;
+  const itemIndex = span.paths.indexOf(rootOf(found.scope));
+  if (itemIndex < 0) return { ok: false, reason: "confirmation_item_outside_notice" };
+  return selectedButton(local.filter(node => node.role === "AXButton" &&
+    exactButtonLabel(nodeText(node), label, node) && span.paths.indexOf(rootOf(node)) >= itemIndex),
+    span.paths[0], found.scope.path);
+}
+
 export function locateWhyButton(nodes, options = {}) {
   return locateArtifactButton(nodes, { ...options, label: "为什么" }, (text) => text.includes("为什么"));
 }
@@ -514,6 +537,7 @@ function actionFields(action) {
     idempotency_key: get(action, "idempotency_key"),
     source_turn_ref: get(action, "source_turn_ref"),
     target_ref: get(action, "target_ref"),
+    behavior_ref: get(action, "behavior_ref") ?? null,
   };
 }
 
@@ -608,11 +632,16 @@ export function actionAck(wire, frame, { actionStatus } = {}) {
   return { reply: replies[0], response };
 }
 
-const RESULT_STATUS = Object.freeze({ accept: "accepted", discard: "discarded" });
+const RESULT_STATUS = Object.freeze({
+  accept: ["accepted", "needs_confirmation"],
+  discard: ["discarded"],
+  confirm_before_execute: ["accepted"],
+  reject_or_cancel_confirmation: ["cancelled"],
+});
 
 function actionResultMatches(body, action, actionStatus) {
   return allOf(
-    RESULT_STATUS[action?.action_type] === actionStatus,
+    RESULT_STATUS[action?.action_type]?.includes(actionStatus),
     actionResultBindsArtifact(body, action),
     get(body, "status") === actionStatus,
   );
@@ -631,7 +660,7 @@ function resultClaimsAction(body, action) {
 
 export function actionResult(wire, { topic, since, action, actionStatus } = {}) {
   requireWindow({ topic, since }, "pending_action_result");
-  if (!actionResultIdentityFor(action) || RESULT_STATUS[action.action_type] !== actionStatus) {
+  if (!actionResultIdentityFor(action) || !RESULT_STATUS[action.action_type]?.includes(actionStatus)) {
     throw new Error("pending_action_result: 未知动作类型/状态");
   }
   const candidates = list(wire).filter((record) =>
@@ -643,6 +672,123 @@ export function actionResult(wire, { topic, since, action, actionStatus } = {}) 
   if (conflicts.length > 0) throw conflict("pending_action_result: 同一动作的回执冲突");
   if (matches.length !== 1) throw waitMiss(`pending_action_result: 回执广播必须恰好一条，实测 ${matches.length}`);
   return matches[0];
+}
+
+// 已知正文替换必须经独立覆盖确认。只消费实际 offer、行为及传输事实；不猜模型意图。
+export function scopedReplacement(artifact) {
+  return ["replace_scope", "replace_segments"].includes(artifact?.payload?.adoption_effect?.mode);
+}
+
+export function adoptionConfirmationOffer(opened, artifact, actionType = "confirm_before_execute") {
+  const active = opened?.behavior_state?.active;
+  assert(opened?.status === "needs_confirmation" && active?.behavior_type === "confirmation" &&
+    active.lifecycle_status === "awaiting_author" && active.opened_at_turn_ref === opened.turn_id &&
+    active.target_ref === artifact.artifact_id && nonBlank(active.behavior_id) &&
+    active.constraints?.adoption_action_type === "accept" &&
+    active.constraints?.confirmation_risks?.overwrite === true,
+    "adoption_confirmation_not_bound");
+  const matches = list(opened.available_actions).filter(action =>
+    action?.action_type === actionType && action.target_ref === artifact.artifact_id);
+  assert.equal(matches.length, 1, "adoption_confirmation_offer_not_unique");
+  const offer = matches[0];
+  assert(offer.enabled === true && offer.behavior_ref === active.behavior_id &&
+    (!offer.source_turn_ref || offer.source_turn_ref === opened.turn_id) &&
+    list(active.available_actions).filter(action => same(action, offer)).length === 1,
+    "adoption_confirmation_offer_not_owned");
+  return actionFieldsValid({ ...offer, source_turn_ref: opened.turn_id }, opened.turn_id);
+}
+
+export function adoptionOpeningWire(wire, { topic, since, turnResult, artifact }) {
+  const action = selectPendingAction(turnResult, { artifactId: artifact.artifact_id, actionType: "accept" });
+  const send = actionFrame(wire, { topic, since, action });
+  const openedRecord = actionTurnResult(wire, { topic, since: send.at, parentTurnRef: action.source_turn_ref });
+  const opened = openedRecord.frame[4];
+  const followup = adoptionConfirmationOffer(opened, artifact);
+  adoptionConfirmationOffer(opened, artifact, "reject_or_cancel_confirmation");
+  // Do not mistake the later, distinct confirmation receipt for a conflicting first receipt.
+  const nextIndex = wire.findIndex(record => record.direction === "sent" &&
+    record.frame?.[2] === topic && record.frame?.[3] === "author_action" &&
+    record.frame[4]?.action?.source_turn_ref === opened.turn_id);
+  const stageWire = nextIndex < 0 ? wire : wire.slice(0, nextIndex);
+  assert(stageWire.includes(openedRecord), "adoption_confirmation_precedes_opening");
+  const ack = actionAck(stageWire, send, { actionStatus: "needs_confirmation" });
+  const receiptRecord = actionResult(stageWire, { topic, since: send.at, action, actionStatus: "needs_confirmation" });
+  const receipt = receiptRecord.frame[4];
+  const pending = list(opened.adoption_state?.pending);
+  const matching = pending.filter(entry => entry.artifact_id === artifact.artifact_id);
+  assert(opened.work_id === turnResult.work_id && opened.session_id === turnResult.session_id &&
+    opened.adoption_decision?.decision_type === "require_confirmation" &&
+    list(opened.adoption_decision?.reason_codes).includes("overwrite_existing_canon") &&
+    opened.truthfulness?.production_write_performed === false && opened.truthfulness?.artifact_adopted === false &&
+    matching.length === 1 && matching[0].target_chapter_ref === artifact.target_chapter_ref &&
+    same(matching[0].payload, artifact.payload) && matching[0].adoption_status === "TENTATIVE" &&
+    receipt.persistence?.persisted === false && receipt.turn_id === opened.turn_id &&
+    receipt.source_turn_ref === action.source_turn_ref && nonBlank(receipt.receipt_id) &&
+    ack.response.turn_id === opened.turn_id && ack.response.receipt_id === receipt.receipt_id,
+    "adoption_confirmation_material_or_receipt_not_bound");
+  return { action, send, ack, receiptRecord, openedRecord, opened, followup };
+}
+
+// Commit and cancel share the same author offer/ack/receipt/interaction binding.
+export function adoptionDecisionWire(wire, { topic, since, turnResult, artifact,
+  confirmationAction = "confirm_before_execute" }) {
+  assert(["confirm_before_execute", "reject_or_cancel_confirmation"].includes(confirmationAction),
+    "unknown_adoption_confirmation_action");
+  const cancel = confirmationAction === "reject_or_cancel_confirmation";
+  const opening = scopedReplacement(artifact)
+    ? adoptionOpeningWire(wire, { topic, since, turnResult, artifact }) : null;
+  assert(!cancel || opening, "cancellation_requires_confirmation");
+  const action = opening
+    ? adoptionConfirmationOffer(opening.opened, artifact, confirmationAction)
+    : selectPendingAction(turnResult, { artifactId: artifact.artifact_id, actionType: "accept" });
+  const send = actionFrame(wire, { topic, since: opening?.openedRecord.at ?? since, action });
+  const actionStatus = cancel ? "cancelled" : "accepted";
+  const ack = actionAck(wire, send, { actionStatus });
+  const receiptRecord = actionResult(wire, { topic, since: send.at, action, actionStatus });
+  const receipt = receiptRecord.frame[4];
+  let committedRecord = null;
+  if (opening) {
+    committedRecord = actionTurnResult(wire, { topic, since: send.at, parentTurnRef: action.source_turn_ref });
+    const committed = committedRecord.frame[4];
+    const closed = list(committed.behavior_state?.history).filter(behavior =>
+      behavior.behavior_id === action.behavior_ref);
+    assert(committed.work_id === turnResult.work_id && committed.session_id === turnResult.session_id &&
+      receipt.source_turn_ref === action.source_turn_ref && receipt.turn_id === committed.turn_id &&
+      ack.response.turn_id === committed.turn_id && ack.response.receipt_id === receipt.receipt_id &&
+      closed.length === 1 && closed[0].status === (cancel ? "CANCELLED" : "RESOLVED") &&
+      closed[0].resolution?.action_id === action.action_id,
+      "adoption_decision_not_bound_to_confirmation");
+    if (cancel) {
+      const kept = list(committed.adoption_state?.pending).filter(entry => entry.artifact_id === artifact.artifact_id);
+      const resolution = closed[0].resolution;
+      assert(committed.status === "cancelled" && committed.behavior_state.active === null &&
+        closed[0].lifecycle_status === "cancelled" && closed[0].closed_at_turn_ref === committed.turn_id &&
+        resolution.action_type === action.action_type && resolution.source_turn_ref === action.source_turn_ref &&
+        resolution.idempotency_key === action.idempotency_key && resolution.artifact_id === artifact.artifact_id &&
+        committed.truthfulness?.production_write_performed === false &&
+        committed.truthfulness?.artifact_adopted === false && committed.truthfulness?.mutation_ref === null &&
+        receipt.decision === "CANCELLED" && receipt.decided_by === "author" &&
+        same(receipt.persistence, { persisted: false }) &&
+        kept.length === 1 && kept[0].adoption_status === "TENTATIVE" &&
+        kept[0].source_turn_ref === committed.turn_id &&
+        kept[0].artifact_type === artifact.artifact_type && kept[0].target_chapter_ref === artifact.target_chapter_ref &&
+        same(kept[0].payload, artifact.payload) &&
+        !list(committed.adoption_state?.resolved).some(entry => entry.artifact_id === artifact.artifact_id) &&
+        !list(committed.available_actions).some(offer => ["confirm_before_execute", "reject_or_cancel_confirmation"].includes(offer.action_type)),
+        "adoption_cancellation_not_bound_to_preserved_candidate");
+      for (const type of ["accept", "discard", "edit_then_accept"]) {
+        const offer = selectPendingAction(committed, { artifactId: artifact.artifact_id, actionType: type });
+        assert(offer.enabled === true, "cancelled_candidate_action_disabled");
+      }
+    } else {
+      const resolved = resolvedEntry(committed, artifact.artifact_id, "ACCEPTED");
+      assert(committed.truthfulness?.production_write_performed === true &&
+        committed.truthfulness?.artifact_adopted === true &&
+        same(resolved.payload, artifact.payload) && receipt.persistence?.persisted === true,
+        "adoption_commit_not_bound_to_confirmation");
+    }
+  }
+  return { opening, action, send, ack, receiptRecord, receipt, committedRecord };
 }
 
 // 只观察同作品/章/时间窗内的业务结算；source_ref/revision_base 与原始响应仍由后验原件核定。

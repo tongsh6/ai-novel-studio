@@ -4,8 +4,20 @@ defmodule NovelWeb.WorkspaceChannelAdoptionConfirmationCommitTest do
   import Phoenix.ChannelTest
   alias NovelApplication.{ArtifactAssembler, TurnResultBuilder, WorkSessionService}
   alias NovelCommon.Contracts.ToolResult
-  alias NovelPersistence.{MemoryLog, TraceRepository, WorkSessionRepo}
-  alias NovelPersistence.Schemas.{AuthorActionReceipt, Character, MemoryItem, Mutation, Work}
+  alias NovelPersistence.{LocalizedRevision, MemoryLog, TraceRepository, WorkSessionRepo}
+
+  alias NovelPersistence.Schemas.{
+    AuthorActionReceipt,
+    Chapter,
+    Character,
+    Draft,
+    MemoryItem,
+    Mutation,
+    Scene,
+    Volume,
+    Work
+  }
+
   alias NovelWeb.{UserSocket, WorkspaceChannel}
   @endpoint NovelWeb.Endpoint
 
@@ -125,6 +137,56 @@ defmodule NovelWeb.WorkspaceChannelAdoptionConfirmationCommitTest do
     assert character_count(c) == 2
     assert mutation_count(c) == 1
     assert %{} = TraceRepository.get_by_trace_id(result["trace_summary"]["trace_ref"])
+  end
+
+  test "scoped edit confirms the persisted edited items, preserves unselected bytes and commits only once" do
+    base = "旧开篇。\n\n未授权的中段。\n\n旧结尾。"
+    c = seed(:prose_fragment, "第一章", "模型建议。", base)
+    [artifact] = c.source["adoption_state"]["pending"]
+    [first, last] = artifact["payload"]["items"]
+    first_body = "  作者开篇。\r\n\r\n另起一段。\t "
+    last_body = "\r\n作者结尾。🌧️ "
+
+    edits = [
+      %{"item_id" => last["item_id"], "body" => last_body},
+      %{"item_id" => first["item_id"], "body" => first_body}
+    ]
+
+    expected_items = [Map.put(first, "body", first_body), Map.put(last, "body", last_body)]
+    edit = Map.put(offered(c.source, "edit_then_accept"), "payload", %{"edited_items" => edits})
+    {opening, socket} = accepted(c.socket, edit, "needs_confirmation")
+    opened = turn(c, opening.turn_id)
+    assert "overwrite_existing_canon" in opened["adoption_decision"]["reason_codes"]
+    assert mutation_count(c) == 0
+    assert Repo.get!(Draft, c.base_draft.id).content == base
+    assert Repo.get!(Draft, c.base_draft.id).status == "ACCEPTED"
+    assert [pending] = opened["adoption_state"]["pending"]
+    assert pending["payload"]["items"] == expected_items
+    assert pending["payload"]["scope"] == artifact["payload"]["scope"]
+    assert pending["payload"]["adoption_effect"] == artifact["payload"]["adoption_effect"]
+    refute Map.has_key?(pending["payload"], "content")
+
+    confirm = offered(opened, "confirm_before_execute")
+    {committed, socket} = accepted(socket, confirm, "accepted")
+    result = turn(c, committed.turn_id)
+
+    assert [%{"adoption_status" => "EDITED_ACCEPTED", "payload" => payload}] =
+             result["adoption_state"]["resolved"]
+
+    assert payload["items"] == expected_items
+    assert payload["scope"] == artifact["payload"]["scope"]
+    assert payload["adoption_effect"] == artifact["payload"]["adoption_effect"]
+    refute Map.has_key?(payload, "content")
+    assert Repo.get!(Draft, c.base_draft.id).content == base
+    assert Repo.get!(Draft, c.base_draft.id).status == "SUPERSEDED"
+
+    assert [draft] =
+             Repo.all(from(d in Draft, where: d.work_id == ^c.work.id and d.status == "ACCEPTED"))
+
+    assert draft.content == first_body <> "\n\n未授权的中段。\n\n" <> last_body
+    assert mutation_count(c) == 1
+    assert {:reply, {:ok, %{duplicate: true}}, _} = submit(socket, confirm)
+    assert mutation_count(c) == 1
   end
 
   test "switching to a new active session retains actionable pending material, not the old confirmation" do
@@ -322,7 +384,7 @@ defmodule NovelWeb.WorkspaceChannelAdoptionConfirmationCommitTest do
     source
   end
 
-  defp seed(type, title, body) do
+  defp seed(type, title, body, base \\ nil) do
     work = Repo.insert!(%Work{title: "AC01"})
     {:ok, session} = WorkSessionRepo.create_active(%{work_id: work.id, title: "创作"})
     tid = NovelFoundation.ID.unique("turn_ac01")
@@ -356,6 +418,10 @@ defmodule NovelWeb.WorkspaceChannelAdoptionConfirmationCommitTest do
       )
 
     source = Jason.decode!(Jason.encode!(source))
+
+    {source, base_draft} =
+      if base, do: bind_scoped_chapter(source, work, base), else: {source, nil}
+
     [artifact] = source["adoption_state"]["pending"]
 
     {:ok, _} =
@@ -384,8 +450,81 @@ defmodule NovelWeb.WorkspaceChannelAdoptionConfirmationCommitTest do
       session: session,
       source: source,
       artifact_id: artifact["artifact_id"],
+      base_draft: base_draft,
       socket: socket
     }
+  end
+
+  defp bind_scoped_chapter(source, work, base) do
+    volume = Repo.insert!(%Volume{work_id: work.id, title: "第一卷", seq: 1})
+    chapter = Repo.insert!(%Chapter{work_id: work.id, volume_id: volume.id, title: "第一章", seq: 1})
+    scene = Repo.insert!(%Scene{work_id: work.id, chapter_id: chapter.id, title: "场景", seq: 1})
+
+    draft =
+      Repo.insert!(%Draft{
+        work_id: work.id,
+        scene_id: scene.id,
+        content: base,
+        revision: 5,
+        status: "ACCEPTED"
+      })
+
+    ref = "draft:#{draft.id}"
+    chapter_ref = "chapter:#{chapter.id}"
+    [first, _middle, last] = LocalizedRevision.segment(base)
+    targets = [first, last]
+    ids = Enum.map(targets, & &1.segment_id)
+    hashes = Enum.map(targets, &%{"segment_id" => &1.segment_id, "sha256" => &1.sha256})
+
+    binding = %{
+      "covered" => ["#{ref}:#{draft.revision}"],
+      "base_versions" => [%{"ref" => ref, "version" => draft.revision}],
+      "base_draft_ref" => ref,
+      "base_version" => draft.revision,
+      "target_segment_ids" => ids,
+      "expected_segment_hashes" => hashes
+    }
+
+    source =
+      update_in(source["adoption_state"]["pending"], fn [artifact] ->
+        payload =
+          Map.merge(artifact["payload"], %{
+            "target_chapter_ref" => chapter_ref,
+            "modification_scope" => "target_segments",
+            "scope" =>
+              Map.merge(binding, %{
+                "kind" => "target_segments",
+                "target_chapter_ref" => chapter_ref,
+                "covered_refs" => binding["covered"],
+                "preserve_unmentioned_verbatim" => true
+              }),
+            "adoption_effect" => Map.put(binding, "mode", "replace_segments"),
+            "items" => [
+              %{
+                "item_id" => "first",
+                "title" => "开篇",
+                "body" => "建议开篇。",
+                "target_segment_ids" => [first.segment_id]
+              },
+              %{
+                "item_id" => "last",
+                "title" => "结尾",
+                "body" => "建议结尾。",
+                "target_segment_ids" => [last.segment_id]
+              }
+            ]
+          })
+          |> Map.delete("content")
+
+        [
+          artifact
+          |> Map.put("payload", payload)
+          |> Map.put("target_chapter_ref", chapter_ref)
+          |> Map.put("authoring_intent", nil)
+        ]
+      end)
+
+    {source, draft}
   end
 
   defp offered(source, type) do

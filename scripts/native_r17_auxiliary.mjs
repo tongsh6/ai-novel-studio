@@ -13,7 +13,8 @@ import { all, withDb, read, write, seedFields, productionFingerprint,
 import { scopeRowValues, chapterSummaryMaterial, observedProviderResponses } from "./lib/native_ui/chapter_summary_maintenance_evidence.mjs";
 import { assertRuntimeFacts, RUNTIME_PROFILE_ID } from "./lib/native_ui/request_cost_runtime_recipe.mjs";
 import { runScopeScenario } from "./native_b28_scope_drive.mjs";
-import { SCENARIOS, B28_BUDGET } from "./native_b28_scope_evidence.mjs";
+import { SCENARIOS, B28_BUDGET, scopeSnapshot, adoptedSummarySource } from "./native_b28_scope_evidence.mjs";
+import { readBatchAuthoringHistory } from "./lib/native_ui/authoring_history_evidence.mjs";
 
 const INVENTORY = "r17-auxiliary-inventory";
 const SUMMARY = "r17-auxiliary-summary";
@@ -132,7 +133,11 @@ async function drive(dir, sliceId) {
     write(dir, "start-db.json", snapshot(dir));
     const result = sliceId === INVENTORY ? await inventory(harness, c, dir)
       : await runScopeScenario(harness, c, P1, {
-          captureEvidence: checkpoint => write(dir, `db-${checkpoint}.json`, snapshot(dir)),
+          captureEvidence: checkpoint => {
+            const evidence = scopeSnapshot(dir, checkpoint);
+            write(dir, `db-${checkpoint}.json`, evidence);
+            return evidence;
+          },
           readMaintenanceRecords: () => logs(path.join(dir, "app-log"))
         });
     if (sliceId === SUMMARY) {
@@ -277,12 +282,13 @@ function verify(dir, sliceId) {
     Object.assign(checks,{ explicit_inventory_action_bound: true, tentative_seed_families_visible: true,
       accepted_prose_and_authoritative_settings_unchanged: true });
   } else {
-    const adopted = driver.result.adoption;
-    const projection = adopted.receipt.persistence?.reading_projection;
-    assert(adopted.receipt.persistence?.persisted === true && projection?.chapter_id === c.target.chapter_id);
     const before = read(dir,"db-P1-before-adoption.json");
-    sameRows(a.drafts,before.drafts);
-    sameRows(a.chapter_summaries,before.chapter_summaries);
+    const preConfirmation = read(dir,"db-P1-before-confirmation.json");
+    const after = read(dir,"db-P1.json");
+    for (const checkpoint of [before, preConfirmation]) {
+      sameRows(a.drafts, scopeRowValues("drafts", checkpoint.scope_rows.drafts));
+      sameRows(a.chapter_summaries, scopeRowValues("chapter_summaries", checkpoint.scope_rows.chapter_summaries));
+    }
     sameRows(chapterDrafts(a,c.target.control_chapter_id),chapterDrafts(b,c.target.control_chapter_id));
     const nowDrafts=chapterDrafts(b,c.target.chapter_id), oldDrafts=chapterDrafts(a,c.target.chapter_id);
     assert.notDeepEqual(nowDrafts,oldDrafts);
@@ -290,15 +296,25 @@ function verify(dir, sliceId) {
     assert.equal(added.length,1);
     const row=added[0];
     assert.equal(row.status,"ACCEPTED"); assert.equal(row.chapter_id,c.target.chapter_id);
-    assert.equal(adopted.receipt.artifact_type,"prose_fragment");
-    assert.equal(row.material_scope,"fragment");
-    assert.equal(row.revision_base,projection.source_revision_ref);
-    assert.equal(row.source_ref,driver.result.turn_id);
+    const { transcript } = readBatchAuthoringHistory(dir, { wire, messageText: P1.input, workId });
+    const run = transcript.run;
+    const source = adoptedSummarySource({
+      config: { target: c.target, scenarios: [P1] }, wire, appRecords,
+      snapshots: { "P1-before-adoption": before, "P1-before-confirmation": preConfirmation, P1: after },
+      driverLog: { scenarios: [driver.result] },
+      scenarioScopes: [{ runId: run.run_id, workspaceId: run.workspace_id, workId: run.work_id,
+        sessionId: run.session_id, turnId: run.parent_turn_ref }],
+    }, row.source_ref, row.chapter_id);
+    assert.equal(source.materialScope,"fragment");
+    assert.equal(row.material_scope,source.materialScope);
+    assert.equal(row.revision_base,source.revisionBase);
+    assert.equal(row.source_ref,driver.result.adoption.confirmation.opened.turn_id);
     assert.deepEqual(ir.refs.base_refs,[row.source_ref,"chapter:"+row.chapter_id]);
-    const draft=nowDrafts.find(d=>d.id===projection.draft_id);
+    const draft=nowDrafts.find(d=>`draft:${d.id}:${d.revision}`===source.revisionBase);
     assert(draft && nonBlank(draft.content) && !a.drafts.some(d=>d.id===draft.id),"new adopted draft missing");
+    assert.equal(source.text,draft.content.trim());
     assert.equal(material,chapterSummaryMaterial({chapterId:row.chapter_id,revisionBase:row.revision_base,
-      materialScope:"fragment",text:draft.content.trim()}));
+      materialScope:source.materialScope,text:source.text}));
     assert(!rules.includes(draft.content.trim()));
     const response=call.response.body?.content;
     assert(nonBlank(response) && row.summary_text===response.trim(),"persisted summary differs from response");

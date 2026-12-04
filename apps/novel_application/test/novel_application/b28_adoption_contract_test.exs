@@ -246,6 +246,61 @@ defmodule NovelApplication.B28AdoptionContractTest do
     assert action_result.persistence.mutation_id == "mutation-1"
   end
 
+  test "R19 actual scoped replacement effects require confirmation despite missing authoring_intent" do
+    source = scoped_source()
+    [original] = source.adoption_state.pending
+
+    whole_payload =
+      original.payload
+      |> Map.put(:modification_scope, "whole_chapter")
+      |> put_in([:scope, "kind"], "whole_chapter")
+      |> put_in([:adoption_effect, "mode"], "replace_scope")
+      |> Map.put(:items, [%{item_id: "whole-1", title: "整章压缩", body: "短稿。"}])
+
+    whole = %{original | payload: whole_payload}
+
+    for candidate <- [original, whole],
+        source <- [
+          put_in(source.adoption_state.pending, [candidate]),
+          source
+          |> put_in([:adoption_state, :pending], [candidate])
+          |> Jason.encode!()
+          |> Jason.decode!()
+        ] do
+      params = %{
+        "artifact_id" => original.artifact_id,
+        "work_id" => "00000000-0000-0000-0000-000000000002"
+      }
+
+      writer = fn _ -> flunk("unconfirmed replacement must not reach persistence") end
+
+      assert {:ok, %{status: "needs_confirmation"} = action, turn} =
+               AdoptionWorkflow.handle_adopt(source, params, writer)
+
+      assert "overwrite_existing_canon" in action.decision.reason_codes
+      refute turn.truthfulness.production_write_performed
+      assert turn.behavior_state.active.constraints.confirmation_risks["overwrite"]
+      assert Enum.any?(turn.available_actions, &(&1.action_type == "confirm_before_execute"))
+
+      edits =
+        Enum.map(candidate.payload.items, fn item ->
+          %{"item_id" => item.item_id, "body" => "作者修改后的正文。"}
+        end)
+
+      assert {:ok, %{status: "needs_confirmation"}, edit_turn} =
+               AdoptionWorkflow.handle_modify_draft(
+                 source,
+                 Map.put(params, "edited_items", edits),
+                 writer
+               )
+
+      refute edit_turn.truthfulness.production_write_performed
+      [pending] = edit_turn.adoption_state.pending
+      assert Enum.all?(pending["payload"]["items"], &(&1["body"] == "作者修改后的正文。"))
+      assert pending["payload"]["adoption_effect"] == candidate.payload.adoption_effect
+    end
+  end
+
   test "R05 structured prose adoption forwards the original item bindings and body bytes" do
     source = scoped_source()
     [original] = source.adoption_state.pending
@@ -260,12 +315,15 @@ defmodule NovelApplication.B28AdoptionContractTest do
       {:ok, %{mutation_id: "region-mutation", persisted: true}}
     end
 
+    params = %{"artifact_id" => original.artifact_id, "work_id" => source.work_id}
+
+    assert {:ok, %{status: "needs_confirmation"}, opened} =
+             AdoptionWorkflow.handle_adopt(source, params, reject_unconfirmed_writer())
+
+    refute opened.truthfulness.production_write_performed
+
     assert {:ok, %{status: "accepted"}, _result} =
-             AdoptionWorkflow.handle_adopt(
-               source,
-               %{"artifact_id" => original.artifact_id, "work_id" => source.work_id},
-               writer
-             )
+             AdoptionWorkflow.handle_adopt(source, confirmed_params(params, opened), writer)
 
     assert source.adoption_state.pending == [original]
   end
@@ -309,16 +367,22 @@ defmodule NovelApplication.B28AdoptionContractTest do
         {:ok, %{mutation_id: "edited-region-mutation", persisted: true}}
       end
 
-      assert {:ok, %{status: "accepted"}, result} =
+      params = %{
+        "artifact_id" => "scoped-proposal",
+        "work_id" => "00000000-0000-0000-0000-000000000002"
+      }
+
+      assert {:ok, %{status: "needs_confirmation"}, opened} =
                AdoptionWorkflow.handle_modify_draft(
                  source,
-                 %{
-                   "artifact_id" => "scoped-proposal",
-                   "work_id" => "00000000-0000-0000-0000-000000000002",
-                   "edited_items" => edits
-                 },
-                 writer
+                 Map.put(params, "edited_items", edits),
+                 reject_unconfirmed_writer()
                )
+
+      refute opened.truthfulness.production_write_performed
+
+      assert {:ok, %{status: "accepted"}, result} =
+               AdoptionWorkflow.handle_adopt(opened, confirmed_params(params, opened), writer)
 
       assert [%{adoption_status: "EDITED_ACCEPTED"}] = result.adoption_state.resolved
       assert Jason.decode!(Jason.encode!(source)) == Jason.decode!(Jason.encode!(original_source))
@@ -461,12 +525,17 @@ defmodule NovelApplication.B28AdoptionContractTest do
                reject_writer
              )
 
+    params = %{"artifact_id" => "scoped-proposal", "work_id" => source.work_id}
+
+    assert {:ok, %{status: "needs_confirmation"}, opened} =
+             AdoptionWorkflow.handle_adopt(source, params, reject_unconfirmed_writer())
+
+    refute opened.truthfulness.production_write_performed
+    assert opened.assistant_message.text =~ "全部正文"
+    assert opened.assistant_message.text =~ "新正文 #{String.length(hd(items).body)} 字符"
+
     assert {:ok, %{status: "accepted"}, _} =
-             AdoptionWorkflow.handle_adopt(
-               source,
-               %{"artifact_id" => "scoped-proposal", "work_id" => source.work_id},
-               writer
-             )
+             AdoptionWorkflow.handle_adopt(source, confirmed_params(params, opened), writer)
   end
 
   test "不存在的 chapter ref / 非法 work 返回 :target_missing（不 crash）" do
@@ -580,6 +649,18 @@ defmodule NovelApplication.B28AdoptionContractTest do
     refute Map.has_key?(pending.payload, "adoption_effect")
     refute Map.has_key?(pending.payload, "base_text")
     assert :ok = AdoptionWorkflow.validate_b28_contract(pending)
+  end
+
+  defp reject_unconfirmed_writer,
+    do: fn _ -> flunk("unconfirmed overwrite entered persistence") end
+
+  defp confirmed_params(params, opened) do
+    constraints = opened.behavior_state.active.constraints
+
+    Map.merge(params, %{
+      "confirmed_risks" => constraints.confirmation_risks,
+      "adoption_action_type" => constraints.adoption_action_type
+    })
   end
 
   defp scoped_source do

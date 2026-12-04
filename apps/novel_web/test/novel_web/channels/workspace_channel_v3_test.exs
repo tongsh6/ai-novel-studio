@@ -1218,7 +1218,7 @@ defmodule NovelWeb.WorkspaceChannelContractTest do
       })
     end
 
-    test "edit_then_accept preserves structured bodies and original bindings through the real action payload" do
+    test "edit_then_accept preserves structured bodies and original bindings when opening confirmation through the action payload" do
       {:ok, _, socket} =
         UserSocket
         |> socket("user_id", %{})
@@ -1264,7 +1264,7 @@ defmodule NovelWeb.WorkspaceChannelContractTest do
       last = "\r\n作者结尾。🌧️ "
       edits = [%{"item_id" => "last", "body" => last}, %{"item_id" => "first", "body" => first}]
 
-      assert {:reply, {:ok, %{action_status: "accepted"}}, _socket} =
+      assert {:reply, {:ok, %{action_status: "needs_confirmation"}}, _socket} =
                WorkspaceChannel.handle_in(
                  "author_action",
                  %{
@@ -1279,16 +1279,22 @@ defmodule NovelWeb.WorkspaceChannelContractTest do
                  socket
                )
 
-      assert_broadcast("turn_result", result)
+      assert_broadcast("turn_result", opened)
+      refute opened.truthfulness.production_write_performed
+      assert "overwrite_existing_canon" in opened.adoption_decision.reason_codes
+      assert [pending] = opened.adoption_state.pending
 
-      assert [%{adoption_status: "EDITED_ACCEPTED", payload: edited}] =
-               result.adoption_state.resolved
+      expected =
+        Jason.decode!(
+          Jason.encode!([%{hd(items) | body: first}, %{List.last(items) | body: last}])
+        )
 
-      assert edited.items == [%{hd(items) | body: first}, %{List.last(items) | body: last}]
-      assert edited.scope == payload.scope
-      assert edited.adoption_effect == payload.adoption_effect
-      refute Map.has_key?(edited, :content)
-      refute result.truthfulness.production_write_performed
+      assert pending["payload"]["items"] == expected
+      assert pending["payload"]["scope"] == payload.scope
+      assert pending["payload"]["adoption_effect"] == payload.adoption_effect
+      refute Map.has_key?(pending["payload"], "content")
+
+      assert Enum.any?(opened.available_actions, &(&1.action_type == "confirm_before_execute"))
     end
 
     test "confirm_before_execute on a pending artifact re-gates adoption and adopts" do
