@@ -8,7 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import {
   adoptionEvidenceChecks, discussionEvidenceChecks, prepare, providerEvidenceChecks,
   readB33AcceptanceScope, b33ScopeChecks, SCENARIOS, R18_CONTINUITY_SCENARIOS, R19_REF_SCENARIOS,
-  b33WorkScenarios, b33FixtureData, b33ProseTarget, proseContinuityChecks,
+  b33WorkScenarios, b33FixtureData, b33ProseTarget, proseContinuityChecks, b33ControlBaselineMatches,
 } from "../../native_b33_evidence.mjs";
 import { observeExternalModelService } from "../../native_b33_drive.mjs";
 import { assertProgressWaitLedger } from "../../native_ui_wait.mjs";
@@ -1476,4 +1476,46 @@ test("R19 ref discussion keeps old registries and requires frozen ordered scope"
     assert.throws(()=>readB33AcceptanceScope(frozen,[{...R19_REF_SCENARIOS[0],input:"不同输入"},...R19_REF_SCENARIOS.slice(1)]), /complete ordered/);
     assert.throws(()=>readB33AcceptanceScope(marker({...registration,acceptance_scope:undefined}),R19_REF_SCENARIOS), /scope must be explicit/);
   } finally {fs.rmSync(tmp,{recursive:true,force:true});}
+});
+
+// The control must be an actual separate work, not a guessed UUID or a same-name
+// target in the current archive. R18 source and all original scopes remain fixed.
+test("R19 partial and foreign boundary requires both original inputs and exact fixtures", () => {
+  const file = "quality/acceptance/fixtures/tianlong-r19-boundaries.json";
+  const bytes = fs.readFileSync(file), fixture = JSON.parse(bytes);
+  const registration = { work_fixture: fixture.base, r18_long_fixture: fixture.long_fixture,
+    r19_ref_scope: "partial-cross-work-v1", r19_boundary_fixture: { path: file,
+      sha256: createHash("sha256").update(bytes).digest("hex") },
+    acceptance_scope: { kind: "scoped", scenario_ids: ["R19R3", "R19R5"] } };
+  assert.deepEqual(b33WorkScenarios(registration).slice(6), fixture.scenarios);
+  assert.deepEqual(b33FixtureData(registration).r19_control, fixture.control);
+  for (const invalid of [
+    { ...registration, r19_boundary_fixture: undefined },
+    { ...registration, r19_ref_scope: undefined },
+    { ...registration, r18_long_fixture: undefined },
+    { ...registration, r19_boundary_fixture: { ...registration.r19_boundary_fixture, sha256: "0".repeat(64) } },
+  ]) assert.throws(() => b33WorkScenarios(invalid), /R19 boundary/);
+  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"b33-r19-boundary-"));
+  try {
+    const file=path.join(tmp,"preregistration.json"), raw=JSON.stringify(registration);
+    fs.writeFileSync(file,raw);
+    const marker={path:file,sha256:createHash("sha256").update(raw).digest("hex")};
+    assert.deepEqual(readB33AcceptanceScope(marker,fixture.scenarios),registration.acceptance_scope);
+    assert.throws(()=>readB33AcceptanceScope(marker,fixture.scenarios.slice(0,1)), /complete ordered/);
+    assert.throws(()=>readB33AcceptanceScope(marker,[...fixture.scenarios].reverse()), /complete ordered/);
+  } finally { fs.rmSync(tmp,{recursive:true,force:true}); }
+  const current = "current-work", other = "foreign-work";
+  const snapshot = { author_baseline: { characters: [{ id:"local-han",name:"韩无忧" }] },
+    control_baseline: { works:[{id:other,title:fixture.control.title,status:"ACCEPTED"}],
+      characters:[{...fixture.control.character,work_id:other}], memories:[] } };
+  assert(b33ControlBaselineMatches(fixture.control,snapshot,current));
+  for(const change of [
+    x=>{x.control_baseline.works[0].id=current;},
+    x=>{x.control_baseline.characters[0].id="local-han";},
+    x=>{x.control_baseline.characters[0].work_id=current;},
+    x=>{x.control_baseline.characters[0].summary="错误同名档案";},
+    x=>{x.control_baseline.works.push({id:"unexpected"});},
+    x=>{x.control_baseline.memories.push({id:"unexpected"});},
+    x=>{x.author_baseline.characters[0].id=fixture.control.character.id;},
+  ]) {const bad=structuredClone(snapshot);change(bad);assert.equal(b33ControlBaselineMatches(fixture.control,bad,current),false);}
 });

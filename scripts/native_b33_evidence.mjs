@@ -152,8 +152,25 @@ export const R19_REF_SCENARIOS = Object.freeze([
     expect_action: "reply", zero_write: true }),
 ]);
 
+const R19_BOUNDARY_SCOPE = "partial-cross-work-v1";
+const R19_BOUNDARY_SOURCE = "quality/acceptance/fixtures/tianlong-r19-boundaries.json";
+function r19BoundaryFixture(registration) {
+  if (registration.r19_ref_scope !== R19_BOUNDARY_SCOPE) {
+    assert(registration.r19_boundary_fixture === undefined, "R19 boundary fixture requires its scope");
+    return null;
+  }
+  const bytes = fs.readFileSync(path.join(ROOT, R19_BOUNDARY_SOURCE));
+  assert.deepEqual(registration.r19_boundary_fixture, { path: R19_BOUNDARY_SOURCE,
+    sha256: createHash("sha256").update(bytes).digest("hex") }, "R19 boundary fixture binding mismatch");
+  const fixture = JSON.parse(bytes);
+  assert.equal(fixture.schema, "tianlong-r19-boundaries/v1");
+  assert.deepEqual(registration.work_fixture, fixture.base, "R19 boundary base fixture mismatch");
+  assert.deepEqual(registration.r18_long_fixture, fixture.long_fixture, "R19 boundary long fixture mismatch");
+  return fixture;
+}
 export function b33FixtureData(registration) {
   const { data } = tianlongFixture(ROOT, registration.work_fixture);
+  const boundary = r19BoundaryFixture(registration);
   if (registration.r18_long_fixture === undefined) return data;
   assert(registration.work_fixture !== undefined, "R18 requires frozen base fixture");
   const file = path.join(ROOT, R18_LONG_FIXTURE), bytes = fs.readFileSync(file);
@@ -164,13 +181,14 @@ export function b33FixtureData(registration) {
   assert.deepEqual(extension.base, registration.work_fixture);
   const chapters = data.b33.chapters.map(row => row.seq === extension.chapter.seq ? extension.chapter : row);
   return { ...data, memories: [...data.memories, extension.style],
-    b33: { ...data.b33, chapters } };
+    b33: { ...data.b33, chapters }, ...(boundary ? { r19_control: boundary.control } : {}) };
 }
 
 // A new registration binds the forward corpus by bytes. Original registrations
 // (including incomplete R08 obligations) keep their original six inputs.
 export function b33WorkScenarios(registration) {
-  if (registration.r19_ref_scope !== undefined) {
+  const boundary = r19BoundaryFixture(registration);
+  if (registration.r19_ref_scope !== undefined && !boundary) {
     assert.equal(registration.r19_ref_scope, R19_REF_SCOPE, "Unknown R19 ref scope");
     assert(registration.work_fixture !== undefined && registration.r18_long_fixture === undefined,
       "R19 ref scope requires the original frozen Tianlong fixture");
@@ -183,6 +201,7 @@ export function b33WorkScenarios(registration) {
   const base = SCENARIOS.map(scenario => ({
     ...scenario, input: data.b33.scenario_inputs[scenario.id] ?? scenario.input,
   }));
+  if (boundary) return [...base, ...boundary.scenarios];
   if (registration.r19_ref_scope !== undefined) return [...base, ...R19_REF_SCENARIOS];
   return registration.r18_long_fixture === undefined ? base : [...base, ...R18_CONTINUITY_SCENARIOS];
 }
@@ -233,7 +252,7 @@ function onlyWork(dir) {
 function capturedRows(db, table, rows = all(db, "SELECT * FROM " + table + " ORDER BY id")) {
   return scopeRowValues(table, rows);
 }
-function dbSnapshot(dir, at, forward = false) {
+function dbSnapshot(dir, at, forward = false, scopedWorkId = null) {
   return withDb(dir, (db) => {
     db.exec("BEGIN");
     try {
@@ -264,10 +283,15 @@ function dbSnapshot(dir, at, forward = false) {
           tables, referenceLogs: referenceLogRows(db), at, includeChapterFacts: false,
         }),
         ...(forward ? { author_baseline: {
-          work: tables.works.length === 1 ? tables.works[0] : null,
-          characters: tables.characters,
-          memories: tables.memory_items,
-        } } : {}),
+          work: scopedWorkId === null ? (tables.works.length === 1 ? tables.works[0] : null)
+            : tables.works.find(row => row.id === scopedWorkId) ?? null,
+          characters: scopedWorkId === null ? tables.characters : tables.characters.filter(row => row.work_id === scopedWorkId),
+          memories: scopedWorkId === null ? tables.memory_items : tables.memory_items.filter(row => row.work_id === scopedWorkId),
+        }, ...(scopedWorkId === null ? {} : { control_baseline: {
+          works: tables.works.filter(row => row.id !== scopedWorkId),
+          characters: tables.characters.filter(row => row.work_id !== scopedWorkId),
+          memories: tables.memory_items.filter(row => row.work_id !== scopedWorkId),
+        } }) } : {}),
         extra_counts: {
           drafts: Number(all(db, "SELECT COUNT(*) AS n FROM drafts")[0].n),
           versions: Number(all(db, "SELECT COUNT(*) AS n FROM versions")[0].n),
@@ -327,11 +351,12 @@ export function readB33AcceptanceScope(marker, scenarios) {
   const registry = b33WorkScenarios(registration);
   const declaration = registration.acceptance_scope;
   if (registration.r19_ref_scope !== undefined) {
-    assert.deepEqual(scenarios, R19_REF_SCENARIOS, "R19 requires the complete ordered reference discussion sequence");
+    const expected = r19BoundaryFixture(registration)?.scenarios ?? R19_REF_SCENARIOS;
+    assert.deepEqual(scenarios, expected, "R19 requires the complete ordered reference discussion sequence");
     assert.deepEqual(declaration, { kind: "scoped",
-      scenario_ids: R19_REF_SCENARIOS.map(row => row.id) }, "R19 reference scope must be explicit");
+      scenario_ids: expected.map(row => row.id) }, "R19 reference scope must be explicit");
   }
-  if (registration.r18_long_fixture !== undefined) {
+  if (registration.r18_long_fixture !== undefined && registration.r19_ref_scope === undefined) {
     assert.deepEqual(scenarios, R18_CONTINUITY_SCENARIOS, "R18 requires both ordered continuity scenarios");
     assert.deepEqual(declaration, { kind: "scoped",
       scenario_ids: R18_CONTINUITY_SCENARIOS.map(row => row.id) }, "R18 continuity scope must be explicit");
@@ -374,8 +399,21 @@ export function readB33ProviderObservation(dir, config) {
 }
 // Forward data must be proved by the isolated start snapshot, not only by seed.log.
 // The original four-chapter scope and empty chapter 07 remain mandatory.
+export function b33ControlBaselineMatches(control, snapshot, workId) {
+  if (control === undefined) return snapshot?.control_baseline === undefined;
+  const baseline = snapshot?.control_baseline;
+  if (!baseline || baseline.works.length !== 1 || baseline.characters.length !== 1 ||
+    baseline.memories.length !== 0) return false;
+  const [work] = baseline.works, [character] = baseline.characters;
+  if (work.id === workId || work.title !== control.title || work.status !== "ACCEPTED" ||
+    character.work_id !== work.id || snapshot.author_baseline?.characters?.some(row => row.id === character.id)) return false;
+  return Object.entries(control.character).every(([key, value]) =>
+    isDeepStrictEqual(key === "aliases" && typeof character.aliases === "string"
+      ? JSON.parse(character.aliases) : character[key], value));
+}
 export function b33ForwardStateMatches(fixture, snapshot, workId) {
   if (!snapshot || !baselineMatches(fixture, snapshot.author_baseline) ||
+      !b33ControlBaselineMatches(fixture.r19_control, snapshot, workId) ||
       !Array.isArray(snapshot.chapters) || snapshot.chapters.length !== fixture.b33.chapters.length ||
       snapshot.extra_counts?.drafts !== fixture.b33.chapters.filter(row => row.prose !== null).length) return false;
   return fixture.b33.chapters.every(row => {
@@ -435,8 +473,10 @@ export async function prepare(dir, { env = process.env } = {}) {
     if (registration.r18_long_fixture !== undefined)
       assert.equal(seedField(dir, "r18_long_fixture_sha256"), registration.r18_long_fixture.sha256,
         "R18 extended seed binding mismatch");
-    assert(b33ForwardStateMatches(data, dbSnapshot(dir, new Date().toISOString(), true), target.work_id),
-      "B33 forward corpus prestate mismatch");
+    if (data.r19_control) assert.equal(seedField(dir, "r19_boundary_fixture_sha256"),
+      registration.r19_boundary_fixture.sha256, "R19 boundary seed binding mismatch");
+    assert(b33ForwardStateMatches(data, dbSnapshot(dir, new Date().toISOString(), true,
+      data.r19_control ? target.work_id : null), target.work_id), "B33 forward corpus prestate mismatch");
   }
 
   write(dir, "production-sources-before.json", productionFingerprint());
@@ -472,7 +512,8 @@ export function capture(dir, checkpoint) {
   const registration = checkpoint === "start" && config.preregistration
     ? JSON.parse(fs.readFileSync(config.preregistration.path, "utf8")) : null;
   const fixture = registration?.work_fixture === undefined ? null : b33FixtureData(registration);
-  const snapshot = dbSnapshot(dir, at, fixture !== null);
+  const snapshot = dbSnapshot(dir, at, fixture !== null,
+    fixture?.r19_control ? config.target.work_id : null);
   if (fixture) assert(b33ForwardStateMatches(fixture, snapshot, config.target.work_id),
     "B33 forward corpus start snapshot mismatch");
   write(dir, `b33-${checkpoint}.json`, { at, checkpoint, ...snapshot });
@@ -951,6 +992,12 @@ export function verify(dir, sliceIdArg) {
     if (registration.r18_long_fixture !== undefined)
       assert.equal(seedField(dir, "r18_long_fixture_sha256"), registration.r18_long_fixture.sha256,
         "R18 extended seed binding mismatch");
+    if (data.r19_control) {
+      assert.equal(seedField(dir, "r19_boundary_fixture_sha256"), registration.r19_boundary_fixture.sha256,
+        "R19 boundary seed binding mismatch");
+      assert(b33ControlBaselineMatches(data.r19_control, dbSnapshot(dir, new Date().toISOString(), true,
+        config.target.work_id), config.target.work_id), "R19 control work changed");
+    }
   }
   if (config.preregistration.run_wait_policy) assertProgressWaitLedger(dir);
 
