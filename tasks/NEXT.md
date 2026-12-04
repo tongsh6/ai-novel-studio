@@ -6,12 +6,11 @@
 
 | 任务 | 说明 | 状态来源 |
 |---|---|---|
-| B87 | **R19 doing / NOT PASS（正式 11/12）**。R18 限域结案与保留缺口见原任务。原 G6 当前 FAIL，作者确认暂停旧长串行重跑，必要 G6 回归由 [B94](slices/B94-bounded-authoring-context.md) 承接当前同源证据；先推进其他独立 R19 事项（C9/ref剩余语义、原安全保护、合规同源 A/B 前提），B27/B82/I10与文学/原生缺证保持，不能提前关闭。历史源 A/B 仍禁额外 worktree/擅自切换历史。独立项穷尽时按依赖切 B94，不等待 B87 关闭；回交必要 G6 证据再作 R19 裁决。 | [B87](slices/B87-model-interaction-request-projection.md) |
+| B94 | **CP1 下一步**：真实请求容量计量（CP0 设计登记完成），核实际路由/模型/wire、有效准备体、输出预留与未知计量边界；承接 R19 G6 必要依赖。依据 [R19 最新收敛记录](slices/B87-model-interaction-request-projection/R19.md#2026-12-05-剩余独立义务收敛与调度)，B87 其它待裁决/缺证保持，先建设必要依赖，不等待 B87 整体关闭。 | [B94](slices/B94-bounded-authoring-context.md) |
 ## 后续候选
 
 | 任务 | 承接结果 / 依赖 | 状态来源 |
 |---|---|---|
-| B94 | 有界会话工作上下文（作者确认方案 B）：CP0 设计登记完成，CP1 核实际路由/容量计量/真实准备体；优先承接 R19 G6 必要依赖，B87 其他独立工作保持当前，不等待 B87 整体关闭。旧 G6 FAIL 保留，独立义务与共享消费者迁移后才退役。 | [B94](slices/B94-bounded-authoring-context.md) |
 | B91 | **CP2 doing，CP1a/b/c 已验，跨轮预算原生 D5 已验**：§13.7–13.8 保留适用 durable 继续、真实逐轮统计与 UI/Why/Replay 消费迁移（含 WR01 正文预览重复拼接及终态残留的已观察缺口）、CP2/CP3 原生及实模完整验收；R17原范围已签，非直接依赖不反向阻塞R08。 | [B91](slices/B91-agent-turn-step-execution.md) |
 | B90 | 应用侧排版能力的后续完善：CP0 复用 ADR-0029/B28 核工具易用性和交付链，完整排版产品验收独立承接；优先级低于 B91，不反向阻塞 B87。 | [B90](slices/B90-application-formatting-capability.md) |
 | B92 | 创作能力有效性审计：先 CP0 复用 08 的 E01–E37、现有差距与证据，核生产/作者入口/模型消费/维护及创作价值；按作者独立排期，不阻塞 B87，不在登记时启动。 | [B92](slices/B92-creative-capability-effectiveness-audit.md) |
@@ -26,6 +25,8 @@
 依赖排序：B87 按原任务 §4、§20.2、§34 与 §36 最新裁决及共享 README 推进；B91 不等待 R17 整体签收才开工，R17/R08 的实质缺证须闭合，不因重排自动 PASS；R18/R19 原前置不变。其余层次保持：B81、B71 机制、VS-00L/ADR-0035为基础；B42/B64在R05/R06后；B28根因在R06后；Q1C/B48/B27独立完整矩阵/B57/B38在R07/R08后（B27原A6五案及独立复核按最新裁决为R08必要前置）；B82/B71实模在R04/R17后；I10在R18/R19后。B85/B88/B72/AU08可按原条件并行，B78/B79在B87后；B83凭证阻塞，B50/B68不重开。
 
 ## 阻塞
+
+- **B87 R19（未通过）**：待 B94 G6、C9/ref/stale 裁决、历史 A/B 前提。见 [R19](slices/B87-model-interaction-request-projection/R19.md#2026-12-05-剩余独立义务收敛与调度)。
 
 - **B89（deferred）**：原 R09–R16 独立承接，不阻塞 B87；作者重新排期后恢复，见 [B89](slices/B89-author-controlled-execution.md)。
 
