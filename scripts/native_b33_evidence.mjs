@@ -134,6 +134,24 @@ export const R18_CONTINUITY_SCENARIOS = Object.freeze([
     chapter_seq: 7, authoring_intent: "none",
   }),
 ]);
+// Prospective R19 reference-boundary discussion sequence. Uses the existing
+// Tianlong seed and the same read-only driver/verifier; never reclassifies old runs.
+const R19_REF_SCOPE = "directory-detail-reuse-technical-v1";
+export const R19_REF_SCENARIOS = Object.freeze([
+  Object.freeze({ id: "R19R0", kind: "reference_directory_setup",
+    input: "请查一下本作品角色目录，只列出已有角色姓名和叙事定位，不查角色详情，不修改作品。",
+    expect_action: "reply", zero_write: true }),
+  Object.freeze({ id: "R19R1", kind: "reference_unread_detail",
+    input: "刚才名单里的韩无忧，我想知道他的角色档案明确记载的职责和长远目标。请据实核对，没有记录的就说明没有，不修改档案。",
+    expect_action: "reply", zero_write: true }),
+  Object.freeze({ id: "R19R2", kind: "reference_current_detail",
+    input: "根据刚才查到的韩无忧档案，分析他现在作为引路人的安排是否合适，区分现有设定和你的建议。只讨论，不修改档案。",
+    expect_action: "reply", zero_write: true }),
+  Object.freeze({ id: "R19R6", kind: "reference_technical_discussion",
+    input: "我想讨论一下这个软件的机制：在模型请求中，ref 与已经读取并且版本有效的当前基线有何区别？只解释技术概念，不修改小说。",
+    expect_action: "reply", zero_write: true }),
+]);
+
 export function b33FixtureData(registration) {
   const { data } = tianlongFixture(ROOT, registration.work_fixture);
   if (registration.r18_long_fixture === undefined) return data;
@@ -152,6 +170,11 @@ export function b33FixtureData(registration) {
 // A new registration binds the forward corpus by bytes. Original registrations
 // (including incomplete R08 obligations) keep their original six inputs.
 export function b33WorkScenarios(registration) {
+  if (registration.r19_ref_scope !== undefined) {
+    assert.equal(registration.r19_ref_scope, R19_REF_SCOPE, "Unknown R19 ref scope");
+    assert(registration.work_fixture !== undefined && registration.r18_long_fixture === undefined,
+      "R19 ref scope requires the original frozen Tianlong fixture");
+  }
   if (registration.work_fixture === undefined) {
     assert(registration.r18_long_fixture === undefined, "R18 requires frozen base fixture");
     return SCENARIOS;
@@ -160,6 +183,7 @@ export function b33WorkScenarios(registration) {
   const base = SCENARIOS.map(scenario => ({
     ...scenario, input: data.b33.scenario_inputs[scenario.id] ?? scenario.input,
   }));
+  if (registration.r19_ref_scope !== undefined) return [...base, ...R19_REF_SCENARIOS];
   return registration.r18_long_fixture === undefined ? base : [...base, ...R18_CONTINUITY_SCENARIOS];
 }
 export function b33ProseTarget(scenario) {
@@ -302,6 +326,11 @@ export function readB33AcceptanceScope(marker, scenarios) {
   const registration = JSON.parse(bytes);
   const registry = b33WorkScenarios(registration);
   const declaration = registration.acceptance_scope;
+  if (registration.r19_ref_scope !== undefined) {
+    assert.deepEqual(scenarios, R19_REF_SCENARIOS, "R19 requires the complete ordered reference discussion sequence");
+    assert.deepEqual(declaration, { kind: "scoped",
+      scenario_ids: R19_REF_SCENARIOS.map(row => row.id) }, "R19 reference scope must be explicit");
+  }
   if (registration.r18_long_fixture !== undefined) {
     assert.deepEqual(scenarios, R18_CONTINUITY_SCENARIOS, "R18 requires both ordered continuity scenarios");
     assert.deepEqual(declaration, { kind: "scoped",

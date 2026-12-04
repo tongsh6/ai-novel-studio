@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import {
   adoptionEvidenceChecks, discussionEvidenceChecks, prepare, providerEvidenceChecks,
-  readB33AcceptanceScope, b33ScopeChecks, SCENARIOS, R18_CONTINUITY_SCENARIOS,
+  readB33AcceptanceScope, b33ScopeChecks, SCENARIOS, R18_CONTINUITY_SCENARIOS, R19_REF_SCENARIOS,
   b33WorkScenarios, b33FixtureData, b33ProseTarget, proseContinuityChecks,
 } from "../../native_b33_evidence.mjs";
 import { observeExternalModelService } from "../../native_b33_drive.mjs";
@@ -1448,4 +1448,32 @@ test("R18 same candidate text does not prove old opening preserved, proper appen
     const p=continuitySnapshots();mutate(p);
     assert(Object.values(proseContinuityChecks(p)).some(value=>value===false),String(mutate));
   }
+});
+
+// A new R19 scope is prospective and cannot mutate the older six-case or R18
+// obligations. Exact input bytes and complete ordered scope are mandatory.
+test("R19 ref discussion keeps old registries and requires frozen ordered scope", () => {
+  const extension = JSON.parse(fs.readFileSync("quality/acceptance/fixtures/tianlong-r18-cp1.json", "utf8"));
+  const declaration = { kind: "scoped", scenario_ids: R19_REF_SCENARIOS.map(row => row.id) };
+  const registration = { work_fixture: extension.base, r19_ref_scope: "directory-detail-reuse-technical-v1",
+    acceptance_scope: declaration };
+  const original = b33WorkScenarios({ work_fixture: extension.base });
+  assert.equal(original.length, 6);
+  assert.deepEqual(b33WorkScenarios(registration), [...original, ...R19_REF_SCENARIOS]);
+  assert(R19_REF_SCENARIOS.every(row => row.zero_write === true && row.expect_action === "reply"));
+  assert.throws(() => b33WorkScenarios({ r19_ref_scope: registration.r19_ref_scope }), /original frozen Tianlong/);
+  assert.throws(() => b33WorkScenarios({...registration,r19_ref_scope:"unknown"}), /Unknown R19/);
+  assert.throws(() => b33WorkScenarios({...registration,r18_long_fixture:{}}), /original frozen Tianlong/);
+  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"b33-r19-scope-"));
+  try {
+    const file=path.join(tmp,"preregistration.json");
+    const marker=value=>{const bytes=JSON.stringify(value);fs.writeFileSync(file,bytes);
+      return {path:file,sha256:createHash("sha256").update(bytes).digest("hex")};};
+    const frozen=marker(registration);
+    assert.deepEqual(readB33AcceptanceScope(frozen,R19_REF_SCENARIOS),declaration);
+    assert.throws(()=>readB33AcceptanceScope(frozen,R19_REF_SCENARIOS.slice(1)), /complete ordered/);
+    assert.throws(()=>readB33AcceptanceScope(frozen,[...R19_REF_SCENARIOS].reverse()), /complete ordered/);
+    assert.throws(()=>readB33AcceptanceScope(frozen,[{...R19_REF_SCENARIOS[0],input:"不同输入"},...R19_REF_SCENARIOS.slice(1)]), /complete ordered/);
+    assert.throws(()=>readB33AcceptanceScope(marker({...registration,acceptance_scope:undefined}),R19_REF_SCENARIOS), /scope must be explicit/);
+  } finally {fs.rmSync(tmp,{recursive:true,force:true});}
 });
