@@ -6,7 +6,7 @@
 
 | 任务 | 说明 | 状态来源 |
 |---|---|---|
-| B87 | **R19 doing / NOT PASS（正式 11/12）**。作者确认[R18 限域结案](slices/B87-model-interaction-request-projection/R18.md#2026-12-04-作者确认-r18-限域结案并进入-r19)，原CP1/CP2 native FAIL/缺证、文学残余及I10人工未评保留，原scope工程4226/4226+3258/3258。R08 M02/M18仍归B27，Responses/Anthropic实模缺证归B82。R19首批原生ref专项98/98、关联261/261，未读详情/当前有效详情复用两类定向通过、合法技术讨论机制通过但语义PARTIAL；目录准备不计六类分母，partial/stale/跨作品尚未执行。下一步核三类真实前提、C9/G6及原安全保护；同源有效3/10/20 A/B两臂仍待合规历史基线执行方案，禁额外worktree。保留文学/I10与provider缺证，不能提前关闭B87。 | [B87](slices/B87-model-interaction-request-projection.md) |
+| B87 | **R19 doing / NOT PASS（正式 11/12）**。作者确认[R18 限域结案](slices/B87-model-interaction-request-projection/R18.md#2026-12-04-作者确认-r18-限域结案并进入-r19)，原CP1/CP2 native FAIL/缺证、文学残余及I10人工未评保留，原scope工程4226/4226+3258/3258。R08 M02/M18仍归B27，Responses/Anthropic实模缺证归B82。R19六类ref均有实际证据：首批98/98，第二批62/62，未读/已读/partial/跨作品定向PASS；R18原真实stale→当前读取/模型使用定向成立，原正常终局缺证保留；合法技术讨论语义PARTIAL。下一步核C9/G6及原安全保护；真实R01 before基线465b1a3f可达但无天龙统一素材，独立有效3/10/20 A/B尚未取得合规历史执行与等价前态方案，禁额外worktree。保留文学/I10与provider缺证，不能提前关闭B87。 | [B87](slices/B87-model-interaction-request-projection.md) |
 ## 后续候选
 
 | 任务 | 承接结果 / 依赖 | 状态来源 |
