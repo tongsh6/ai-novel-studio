@@ -115,6 +115,9 @@ defmodule NovelAgent.Provider.OpenAICompatible do
       def name, do: @oac_vendor
 
       @impl true
+      def prepared_request_admission?, do: true
+
+      @impl true
       def execute(state, model, prompt, params, ctx),
         do: OpenAICompatible.execute(oac_meta(), state, model, prompt, params, ctx)
 

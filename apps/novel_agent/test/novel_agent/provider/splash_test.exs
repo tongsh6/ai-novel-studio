@@ -266,7 +266,12 @@ defmodule NovelAgent.Provider.SplashTest do
       {:ok, 200, ""}
     end
 
-    state = %{state | eventsource_fn: eventsource}
+    state = %{
+      state
+      | eventsource_fn: eventsource,
+        get_fn: fn _, _ -> {:ok, 200, %{"data" => []}} end
+    }
+
     prompt = prompt || ir("prompt")
 
     assert {:ok, _} = Splash.execute(state, nil, prompt, %InferenceParams{}, provider_ctx())

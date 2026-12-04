@@ -5,6 +5,9 @@ defmodule NovelAgent.Provider.LMStudio do
 
   @behaviour NovelAgent.Provider
 
+  @impl true
+  def prepared_request_admission?, do: true
+
   alias NovelAgent.Provider.AdapterExecution
   alias NovelAgent.Provider.HTTP
   alias NovelAgent.Provider.OpenAICompatibleStream

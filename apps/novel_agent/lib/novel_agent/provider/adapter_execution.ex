@@ -53,6 +53,45 @@ defmodule NovelAgent.Provider.AdapterExecution do
   @spec initialized_run(context()) :: ProviderRun.t()
   def initialized_run(ctx), do: provider_run!(ctx, :initialized)
 
+  @doc "Consume the execution admission once, after the adapter has bound its actual request."
+  def admit(ctx) do
+    {admission, ctx} = Map.pop(ctx, :execution_admission)
+
+    if is_function(admission, 1) do
+      run = initialized_run(ctx)
+
+      case admission.(run) do
+        :ok -> {:ok, ctx}
+        {:error, reason} -> reject_admission(run, reason)
+      end
+    else
+      {:ok, ctx}
+    end
+  end
+
+  def reject_admission(run, reason, details \\ %{}),
+    do:
+      {:error,
+       %{
+         provider_run: run,
+         events: [],
+         output: nil,
+         error: Map.merge(details, %{type: :provider_execution_not_admitted, reason: reason})
+       }}
+
+  def check_cancelled(ctx) do
+    cond do
+      not cancelled?(ctx) ->
+        :ok
+
+      is_function(ctx[:execution_admission], 1) ->
+        reject_admission(initialized_run(ctx), :provider_run_interrupted)
+
+      true ->
+        materialize_cancelled(ctx, initial_events: not_dispatched_events(ctx))
+    end
+  end
+
   @doc "Initial provider execution facts shared by all adapters."
   @spec initial_events(map()) :: [ProviderEvent.t()]
   def initial_events(ctx) do
@@ -76,8 +115,10 @@ defmodule NovelAgent.Provider.AdapterExecution do
         "Provider transport attempt did not start."
       )
 
-  def materialize_not_dispatched(result, ctx),
-    do: materialize_result(result, ctx, initial_events: not_dispatched_events(ctx))
+  def materialize_not_dispatched(result, ctx) do
+    with {:ok, ctx} <- admit(ctx),
+         do: materialize_result(result, ctx, initial_events: not_dispatched_events(ctx))
+  end
 
   @doc "The transport has admitted this local request attempt, not proved vendor receipt."
   def request_dispatched_event(ctx, sequence),
@@ -335,6 +376,7 @@ defmodule NovelAgent.Provider.AdapterExecution do
       ctx
       |> identity_metadata()
       |> put_finite_mode(Map.get(ctx, :finite_mode))
+      |> maybe_put(:request_capacity, Map.get(ctx, :request_capacity))
 
     case Map.get(ctx, :tool_constancy) do
       :degraded -> Map.put(metadata, :tool_constancy, :degraded)

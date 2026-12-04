@@ -28,6 +28,7 @@ defmodule NovelAgent.Provider.ResponsesStream do
         state: state,
         url: url,
         body: body,
+        wire: "responses_api",
         request_opts: request_opts,
         ctx: ctx
       },

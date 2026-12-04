@@ -46,6 +46,7 @@ defmodule NovelAgent.Provider.OpenAICompatibleStream do
         state: state,
         url: url,
         body: body,
+        wire: "chat_completions",
         request_opts: request_opts,
         ctx: ctx,
         provider_state_fun: Keyword.get(opts, :provider_state_fun)

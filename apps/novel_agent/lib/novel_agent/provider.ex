@@ -81,8 +81,17 @@ defmodule NovelAgent.Provider do
   """
   @callback projection_target(state :: term()) :: String.t()
 
-  @optional_callbacks list_models: 1, capabilities: 1, projection_target: 1
+  @doc "是否在真实请求准备完成后由 adapter 的共享传输边界消费准入。"
+  @callback prepared_request_admission?() :: boolean()
 
+  @doc "可选的同 wire 请求计量；只返回容量/计数事实，不生成内容或消费执行准入。"
+  @callback request_capacity(term(), String.t(), map(), keyword()) :: map()
+
+  @optional_callbacks list_models: 1,
+                      capabilities: 1,
+                      projection_target: 1,
+                      prepared_request_admission?: 0,
+                      request_capacity: 4
   @doc "逐项归一原生调用，不过滤非法成员、不伪造身份；原始参数字符串逐字保留。"
   def native_tool_call(id, name, arguments) do
     call = %{"id" => id, "name" => name, "arguments" => decode_tool_arguments(arguments)}

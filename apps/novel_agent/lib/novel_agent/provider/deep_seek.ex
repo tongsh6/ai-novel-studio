@@ -9,6 +9,9 @@ defmodule NovelAgent.Provider.DeepSeek do
 
   @behaviour NovelAgent.Provider
 
+  @impl true
+  def prepared_request_admission?, do: true
+
   require Logger
 
   alias NovelAgent.Provider.AdapterExecution

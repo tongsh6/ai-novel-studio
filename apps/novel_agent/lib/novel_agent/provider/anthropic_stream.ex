@@ -30,6 +30,7 @@ defmodule NovelAgent.Provider.AnthropicStream do
         state: state,
         url: url,
         body: body,
+        wire: "anthropic_messages",
         request_opts: request_opts,
         ctx: ctx
       },

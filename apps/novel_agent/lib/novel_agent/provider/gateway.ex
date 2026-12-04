@@ -477,31 +477,25 @@ defmodule NovelAgent.Provider.Gateway do
   defp route_model_name({:ok, route}), do: route.model_name
   defp route_model_name({:error, _error}), do: "unconfigured"
 
-  # 准入只使用本次实际 route/refs，不另做路由、不触发 adapter。拒绝时没有
-  # dispatch、输出或 stream 事件；initialized 不能冒充一次已发生的模型调用。
+  # Native adapters bind admission at the prepared SSE body, without resolving a second route.
+  # Extensions without that contract retain entry admission, using the same admission owner.
   defp execute_admitted(route, ir, params, ctx, opts) do
-    case Keyword.get(opts, :execution_admission) do
-      admission when is_function(admission, 1) ->
-        initialized = AdapterExecution.initialized_run(ctx)
+    ctx = Map.put(ctx, :execution_admission, Keyword.get(opts, :execution_admission))
 
-        case admission.(initialized) do
-          :ok ->
-            execute_provider(route, ir, params, ctx)
-
-          {:error, reason} ->
-            {:error,
-             %{
-               provider_run: initialized,
-               events: [],
-               output: nil,
-               error: %{type: :provider_execution_not_admitted, reason: reason}
-             }}
-        end
-
-      nil ->
-        execute_provider(route, ir, params, ctx)
+    if prepared_request_admission?(route) do
+      execute_provider(route, ir, params, ctx)
+    else
+      with {:ok, ctx} <- AdapterExecution.admit(ctx),
+           do: execute_provider(route, ir, params, ctx)
     end
   end
+
+  defp prepared_request_admission?({:ok, %{module: module}}),
+    do:
+      function_exported?(module, :prepared_request_admission?, 0) and
+        module.prepared_request_admission?()
+
+  defp prepared_request_admission?(_route), do: false
 
   defp execute_provider({:ok, route}, %RequestIR{} = ir, params, ctx) do
     case ir_capability_gate(route, ir) do

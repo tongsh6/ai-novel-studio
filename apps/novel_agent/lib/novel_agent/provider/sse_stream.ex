@@ -23,6 +23,7 @@ defmodule NovelAgent.Provider.SSEStream do
   alias NovelAgent.Provider.AdapterExecution
   alias NovelAgent.Provider.AuthorProseStream
   alias NovelAgent.Provider.HTTP
+  alias NovelAgent.Provider.RequestCapacity
   alias NovelAgent.Provider.SSEStream.Result
   alias NovelAgent.Provider.TimeoutPolicy
 
@@ -74,15 +75,14 @@ defmodule NovelAgent.Provider.SSEStream do
 
   @doc false
   @spec execute(map(), module()) :: AdapterExecution.execution_result()
-  def execute(opts, decoder) do
-    %{state: state, ctx: ctx} = opts
-
-    if AdapterExecution.cancelled?(ctx) do
-      AdapterExecution.materialize_cancelled(ctx,
-        initial_events: AdapterExecution.not_dispatched_events(ctx)
-      )
-    else
-      execute_uncancelled(opts, decoder, state)
+  def execute(%{state: state, ctx: ctx} = opts, decoder) do
+    with :ok <- AdapterExecution.check_cancelled(ctx),
+         ctx = RequestCapacity.attach(opts),
+         :ok <- AdapterExecution.check_cancelled(ctx),
+         :ok <- RequestCapacity.check(ctx),
+         {:ok, ctx} <- AdapterExecution.admit(ctx),
+         :ok <- AdapterExecution.check_cancelled(ctx) do
+      execute_uncancelled(%{opts | ctx: ctx}, decoder, state)
     end
   end
 
