@@ -150,3 +150,7 @@ G3 和 G5 的后续场景继续按同一边界迁移。现有普通 live 和行�
 
 - 2026-11-08：立项（承接 B71 后续候选；G6 明确移交 B81 CP5）。
 - 2026-11-11：按 VS-00L §7 更正 G3 范围，复用 B81 实模报文对账，并登记各批次预注册准备。
+
+### 2026-12-04 R08 三 wire 证据责任确认
+
+作者接受 [R08 最终工程与业务差额的限域裁决](B87-model-interaction-request-projection/R08.md)：Chat Completions 的真实模型/Tauri 证据与三 wire 的真实 Gateway 投影、受控接收/拒收/回流证据组合，足以签收 R08 系统机制；未将 Responses/Anthropic 的真实模型覆盖签 PASS。当前同源工程专项 508/508、原生证据判据 498/498，Chat 主链 44/44、独立摘要 1/1；原件 `artifacts/slice-verify/r08-u4-final-audit-8230ecc6-01/`。Responses/Anthropic 的官方模型请求、原生工具/响应、流式终止、usage 与实际页面闭环继续由本任务既有 provider 实模矩阵承接，官方凭证/合法授权具备才冻结执行。原 G2/G3/G5 义务不减，未获得凭证不造 PASS、不冒充 Chat 转译等同官方模型。B87/R19 的三 wire 工程回归与全局报告保留该缺证；不要求 R18 为独立 provider 环境暂停。
