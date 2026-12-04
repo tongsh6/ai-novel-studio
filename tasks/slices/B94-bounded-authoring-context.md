@@ -1,7 +1,6 @@
 # B94 · 有界会话工作上下文与压缩治理
 
-**状态**：**todo（2026-12-05，作者确认方案 B；CP0 设计与任务登记完成，待 CP1 实施核定）**。排期见 [NEXT](../NEXT.md)。本文件只负责执行/证据，不复制产品契约；B87/R19 保持 doing / NOT PASS，B94 不等待 B87 整体关闭。
-
+**状态**：**doing（2026-12-05，CP0 设计登记完成；CP1 已开工，实际路由与跨模型计量能力核查中，尚未实施生产机制）**。排期见 [NEXT](../NEXT.md)。本文件只负责执行/证据，不复制产品契约；B87/R19 保持 doing / NOT PASS，B94 不等待 B87 整体关闭。
 ## 1. 来源与裁决
 
 作者确认方案 B：完整历史永久保存、当前上下文有界供给、模型按需读取、应用负责容量和事实治理；先正式设计与实施规划，不另建长期记忆系统/第二 Agent loop。上位 [愿景 §2.1/2.4](../../docs/design/00-vision-and-engineering-roadmap.md)、[ADR-0035 前向裁决](../../docs/design/adr/ADR-0035-session-scoped-canonical-authoring-context-v3.md#2026-12-05-有界上下文前向裁决)，唯一详细契约 [VS-00L §20](../../docs/design/contracts/VS-00L-authoring-run-transcript-request-ir-contract-pack.md#20-有界会话工作上下文2026-12-05作者确认方案-b前向重构契约)，[VS-00M §13](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#13-有界会话工作上下文的模型交互边界2026-12-05)。
@@ -29,7 +28,7 @@
 | CP | 状态 | 交付与独立判据 |
 |---|---|---|
 | CP0 设计/排期 | **done（仅设计）** | 作者确认方向，既有权威契约/ADR、任务及独立反例可达，原 FAIL/B87 责任不变；无生产实现。 |
-| CP1 真实容量与计量 | todo | 核实际 route/model/wire、tokenizer/可证明上界、输出预留、窗口和 B85 维护配置；冻结准备体同源身份、精确/上界/估算/unknown、硬界/主动线/低目标/滞回及未知政策。证明换模型、增大工具或预留、取消/变化不误派发/计费；本地 Splash 若无法可信计量，先最小独立实证确定支持能力，明示阻塞/待裁决，不能假装发送前硬保证。禁止重复路由/第二 gateway。 |
+| CP1 真实容量与计量 | **doing（能力核查）** | 核实际 route/model/wire、tokenizer/可证明上界、输出预留、窗口和 B85 维护配置；冻结准备体同源身份、精确/上界/估算/unknown、硬界/主动线/低目标/滞回及未知政策。证明换模型、增大工具或预留、取消/变化不误派发/计费；Splash 当前路由已有真实计量证据，其他路由及实现待核（§6），不能假装全部支持发送前硬保证。禁止重复路由/第二 gateway。 |
 | CP2 请求前维护 | todo | CP1 可消费后迁移旧触发及无效 hard_due；优先恢复原响应→测量当前准备体→确定性整理→复量→必要有界摘要。超硬界/无材料/无收益/预算/取消/steer/未知各明确，保护底座超限安全停等；摘要不递归，同源实际预算、原子提交，低压零额外调用；旧触发消费者迁完退役。此批不代签长历史容量目标。 |
 | CP3 有界历史供给 | todo | 先证明无预给 locator 的历史发现/分页原文/真实观察回流；收敛供给与资格、checkpoint/旧 Scope/较早作者原话。保留原历史、当前原话、活动/未闭合责任、撤销/版本及实际 used_refs；100/500轮合成历史有界、超保护底座停等、早期细节可回查、旧决定不复活、三 wire 真请求/受影响桌面。同源净收益，不用跨轮 token 差；迁完现资格/章使命/作者注册/R01 消费者再删旧投影。不先删保护再补发现。 |
 | CP4 执行权/原响应恢复 | todo | 现 ProviderRun/来源/事务 owner 中区分原调用与未来合法整理；零新模型原响应恢复、明确终止与 unknown 区分、并发/取消/迟到/重复/跨会话/错版本/已覆盖负例，合法新计划有准入/预算才选；保留真实审计。复用真实 DB/运行时测试，补必要独立进程重启，不留双轨、不把未知当确定终止。 |
@@ -61,3 +60,20 @@ VS-00L §20.7 真实容量/保护/三 wire/原生/实模证据完整、旧实现
 最强反例：第1轮自由文本伏笔在第100轮使用且未预给 locator；旧摘要把假设当作者决定；已撤销观察/授权复活；巨大保护底座无法容纳。禁止用漂亮 token 曲线掩盖信息/权限缺失。CP1 计量可行性/未知政策、B85 实际设置迁移、CP3 发现能力/全历史读性能/非 wire 消费者、CP4 未知终态的资格仍需实证，先核定再冻结必要字段，不预造基础设施。
 
 本次仅 CP0 文档及登记，scope `artifacts/slice-verify/b94-design-deac48aa-01/scope.json`。生产/测试/驱动未改，不运行实模/桌面；设计门禁与提交以实际记录为准。
+
+## 6. CP1 开工：跨模型计量前提核查（2026-12-05）
+
+基线 `d58beffe`，本次仅能力核查及前向设计细化，未修改生产代码、未实施 CP1 机制、未运行生成/桌面验收。scope `artifacts/slice-verify/b94-cp1-capability-d58beffe-01/scope.json`，原件 `splash-count-probe.json`。本机 Splash 1.6.1 的 GET /v1/models 对 local/Q4-PLE4 返回 context_length/max_model_len=262144；POST /v1/chat/completions/count_tokens 对两份合成请求（无/有工具）返回 66/325，对原 G6 三份隔离测试请求的完整 body 分别返回 16382/43962/59381，与各自历史实际 usage 一致，计数耗时8–10ms。仅本机只读元数据与 count-only，无生成、无云端调用、无作者库或模型配置变更。三对证据不外推为所有部署、别名、未来请求或模型切换的精确性证明。
+
+作者特别关注切换 DeepSeek、GPT、Opus 后的机制。按 VS-00L §20.2，CP1 的承重目标是**跨实际 Provider/模型/wire 的统一计量语义**，Splash 只是已取得真实接口证据的首个路由，不是通用前提。官方接口核查：
+
+| 路由 | 可信能力来源及限制 |
+|---|---|
+| Splash Chat | 当前本机实测上述接口；输出预留来自实际 body，未指定模型时服务端管理模型身份，不可从列表第一项猜实际选择或擅自改成固定模型。 |
+| OpenAI Responses | [input_tokens API](https://developers.openai.com/api/reference/resources/responses/subresources/input_tokens/methods/count)、[模型规格](https://developers.openai.com/api/docs/models)；计数请求需对应实际 Responses 输入与参数，不能把 Chat Completions 重投影为 Responses 后宣称原 wire 精确。具体账号/网关/版本能力尚未实测。 |
+| Anthropic Messages | [count_tokens](https://platform.claude.com/docs/en/build-with-claude/token-counting)、[Models API](https://platform.claude.com/docs/en/models/overview)；官方计数可能与实际 usage 有少量差异，不能称绝对精确；分别解释 max_input_tokens、max_tokens 和适用上下文窗口，不重复扣减输出预算。当前凭证/兼容网关未实测。 |
+| DeepSeek | [官方 tokenizer 与 usage](https://api-docs.deepseek.com/quick_start/token_usage/)、[Models API](https://api-docs.deepseek.com/api/list-models/) 的 context_window/max_output_tokens 等字段；字段可缺省。文本 tokenizer 并不证明完整 wire（chat template、工具 schema 等）精确；当前未确认适用原生请求计数能力，也未进行实际云端验证。 |
+
+**实施前细化方向**：复用现 Gateway 路由、各 adapter 请求准备及 ContextPressure；按实际 Provider、endpoint、模型身份/版本、wire、准备体及有效推理参数绑定容量/计量事实，禁止跨路由复用旧 usage/计数，禁止另造 provider 注册表。各 adapter 只承担适用接口与字段映射，业务层仅消费统一的容量、输出预留、计量值及可信等级（精确/可证明上界/估算/未知）。当计数 API 形状与生成 API 不同，必须核对所有影响 token 的内容/模板/工具/参数语义一致，计量请求不是业务生成、准入或计费事实；不同 wire 的结果不得混用。换路由或模型/配置/输入变化后重新准备、计量；服务端动态选模、别名无法绑定或元数据缺失，明确 unknown，不伪造硬容量保证。维持现未知路由生产行为直到有证据及明确降级裁决；已知硬超界不得靠发生成请求试错，受保护材料不得静默截断。CP1 的未知降级政策、可信上界、安全余量和低目标仍需核定，不因本次文档记录冻结未验证常数。
+
+下一实施动作：先核原三 wire adapter 真实准备/派发唯一边界及现 ProviderRun/配置消费者，再写跨路由与同源计量正反例、决定最小契约及实现；不先把 Splash 特殊逻辑植入 application，也不凭官方文档把云端计量标已实现/验收。
