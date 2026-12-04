@@ -9,7 +9,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { selectB33PendingArtifact } from "./native_b33_evidence.mjs";
+import { selectB33PendingArtifact, b33ProseTarget } from "./native_b33_evidence.mjs";
 import { readJson } from "./lib/native_ui/driver.mjs";
 import { readStrataState } from "./lib/native_ui/strata_lifecycle.mjs";
 import { CARD } from "../frontend/src/lib/copy.ts";
@@ -235,7 +235,7 @@ async function runScenario(config, scenario) {
     adoption = await harness.runStep("adoption", `adopt:${label}`, () =>
       adoptPending(turnResult, identity, scenario, baselineAuthorCount, config.budget.ack_timeout_ms),
     );
-    if (scenario.id === "S4") await waitAdoptionMaintenance(
+    if (b33ProseTarget(scenario)) await waitAdoptionMaintenance(
       turnResult, identity, scenario, adoptionMaintenanceDeadline(config, policy, message.at),
     );
   }

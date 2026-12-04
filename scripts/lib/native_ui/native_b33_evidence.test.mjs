@@ -7,7 +7,8 @@ import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import {
   adoptionEvidenceChecks, discussionEvidenceChecks, prepare, providerEvidenceChecks,
-  readB33AcceptanceScope, b33ScopeChecks,
+  readB33AcceptanceScope, b33ScopeChecks, SCENARIOS, R18_CONTINUITY_SCENARIOS,
+  b33WorkScenarios, b33FixtureData, b33ProseTarget, proseContinuityChecks,
 } from "../../native_b33_evidence.mjs";
 import { observeExternalModelService } from "../../native_b33_drive.mjs";
 import { assertProgressWaitLedger } from "../../native_ui_wait.mjs";
@@ -999,7 +1000,7 @@ function adoptionSummaryProviderProof({ auxiliaryBeforeAck = false } = {}) {
     received(ackAt, "turn_result", actionResult),
   ];
   proof.driverLog.scenarios = [{
-    id: "S4", turn_id: scope.turnId, final_kind: "turn_result", questions: 0,
+    id: "S4", turn_id: scope.turnId, run_id: scope.runId, final_kind: "turn_result", questions: 0,
     adoption: { artifact_id: artifact.artifact_id, button: "保存为章节正文",
       clicked_at: "2026-11-23T01:00:01.900Z",
       send: structuredClone(sendBody), ack: structuredClone(ackBody), receipt: structuredClone(receipt) },
@@ -1339,3 +1340,79 @@ for (const [name, change] of [
     assert.equal(Object.values(s4AdoptionLedgerChecks(proof)).every(Boolean), false);
   });
 }
+
+// R18 real sequential writing obligations: keep the old six-case registry,
+// bind the actual existing CP1 source by hash, require both inputs in order.
+test("R18 prospective corpus and continuation scope cannot alter old B33 or reorder new author inputs", () => {
+  const base = JSON.parse(fs.readFileSync("quality/acceptance/fixtures/tianlong-r18-cp1.json", "utf8"));
+  const binding = { path: "quality/acceptance/fixtures/tianlong-r18-cp1.json",
+    sha256: createHash("sha256").update(fs.readFileSync("quality/acceptance/fixtures/tianlong-r18-cp1.json")).digest("hex") };
+  const original = b33WorkScenarios({work_fixture: base.base});
+  assert.equal(original.length, 6);
+  assert.deepEqual(b33WorkScenarios({}), SCENARIOS);
+  const registration = {work_fixture: base.base, r18_long_fixture: binding,
+    acceptance_scope: {kind:"scoped", scenario_ids:["R18C2A","R18C2B"]}};
+  assert.deepEqual(b33WorkScenarios(registration).slice(0, 6), original);
+  assert.deepEqual(b33WorkScenarios(registration).slice(6), R18_CONTINUITY_SCENARIOS);
+  assert.equal(b33FixtureData(registration).b33.chapters.find(row=>row.seq===3).prose, base.chapter.prose);
+  assert.equal(b33FixtureData(registration).b33.chapters.find(row=>row.seq===7).prose, null);
+  assert(b33FixtureData(registration).memories.some(row=>row.type==="STYLE_RULE" && row.content===base.style.content));
+  assert.deepEqual(b33ProseTarget(R18_CONTINUITY_SCENARIOS[0]), {seq:5, intent:"continuation"});
+  assert.deepEqual(b33ProseTarget(R18_CONTINUITY_SCENARIOS[1]), {seq:7, intent:"none"});
+  assert.equal(b33ProseTarget({...R18_CONTINUITY_SCENARIOS[0],chapter_seq:7}),null);
+  assert.throws(()=>b33WorkScenarios({...registration,r18_long_fixture:{...binding,sha256:"0".repeat(64)}}), /binding mismatch/);
+  assert.throws(()=>b33WorkScenarios({r18_long_fixture:binding}), /frozen base fixture/);
+  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"b33-r18-scope-"));
+  try {
+    const file=path.join(tmp,"preregistration.json"), bytes=JSON.stringify(registration);
+    fs.writeFileSync(file,bytes);
+    const marker={path:file,sha256:createHash("sha256").update(bytes).digest("hex")};
+    assert.deepEqual(readB33AcceptanceScope(marker,R18_CONTINUITY_SCENARIOS),registration.acceptance_scope);
+    assert.throws(()=>readB33AcceptanceScope(marker,[R18_CONTINUITY_SCENARIOS[0]]),/both ordered/);
+    assert.throws(()=>readB33AcceptanceScope(marker,[...R18_CONTINUITY_SCENARIOS].reverse()),/both ordered/);
+  } finally {fs.rmSync(tmp,{recursive:true,force:true});}
+});
+
+function continuitySnapshots({fresh=false}={}) {
+  const scenario=R18_CONTINUITY_SCENARIOS[fresh?1:0], chapterId="chapter-target", work="work", otherId="chapter-other";
+  const initial="原开头。", fragment="新发生的事。", old=fresh?"":initial;
+  const chapters=[{chapter_id:chapterId,work_id:work,seq:scenario.chapter_seq,title:"目标章"},
+    {chapter_id:otherId,work_id:work,seq:1,title:"对照章"}];
+  const tables=canonTables();
+  const sourceScene={id:"scene-old",work_id:work,chapter_id:chapterId,seq:1};
+  const sourceDraft={id:"draft-old",work_id:work,scene_id:sourceScene.id,status:"ACCEPTED",revision:1,content:initial};
+  const scene={id:"scene-new",work_id:work,chapter_id:chapterId,seq:fresh?1:2};
+  const draft={id:"draft-new",work_id:work,scene_id:scene.id,status:"ACCEPTED",revision:1,content:fragment};
+  if(!fresh){tables.scenes.push(sourceScene);tables.drafts.push(sourceDraft);}
+  const beforeRows={scenes:fresh?[]:[sourceScene],drafts:fresh?[]:[sourceDraft]};
+  const digest=value=>createHash("sha256").update(value).digest("hex");
+  const previous={chapters,chapter_content_sha:fresh?{}:{[chapterId]:digest(initial)},scope_rows:beforeRows,
+    authoring_canon:buildAuthoringCanonSnapshot({tables,referenceLogs:[],at:"2026-12-04T00:00:00Z",includeChapterFacts:false})};
+  const before=structuredClone(previous), after=structuredClone(previous);
+  after.scope_rows.scenes.push(scene);after.scope_rows.drafts.push(draft);
+  after.chapter_content_sha[chapterId]=digest(old?old+"\n\n"+fragment:fragment);
+  const artifact={target_chapter_ref:"chapter:"+chapterId,authoring_intent:fresh?null:"continuation",
+    payload:{items:[{body:fragment}],adoption_effect:{mode:"append"}}};
+  return {scenario,chapterId,previous,before,after,artifact};
+}
+test("R18 accepted chapter is old opening plus actual adopted fragment; empty chapter is new prose",()=>{
+  for(const fresh of [false,true]){
+    const p=continuitySnapshots({fresh});
+    assert(Object.values(proseContinuityChecks(p)).every(Boolean),JSON.stringify(proseContinuityChecks(p)));
+  }
+});
+test("R18 same candidate text does not prove old opening preserved, proper append or current target identity",()=>{
+  for(const mutate of [
+    p=>{p.after.scope_rows.drafts[0].content="覆盖了旧开头。";},
+    p=>{p.before.scope_rows.drafts[0].content="写入发生在采纳前。";},
+    p=>{p.after.scope_rows.scenes.reverse();p.after.scope_rows.scenes[0].seq=0;},
+    p=>{p.after.chapter_content_sha[p.chapterId]="0".repeat(64);},
+    p=>{p.artifact.payload.adoption_effect.mode="replace_scope";},
+    p=>{p.artifact.authoring_intent=null;},
+    p=>{p.artifact.target_chapter_ref="chapter:other";},
+    p=>{p.after.chapters[0].seq=9;},
+  ]) {
+    const p=continuitySnapshots();mutate(p);
+    assert(Object.values(proseContinuityChecks(p)).some(value=>value===false),String(mutate));
+  }
+});

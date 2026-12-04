@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { adoptionEvidenceChecks, selectB33PendingArtifact } from "../../native_b33_evidence.mjs";
+import { adoptionEvidenceChecks, selectB33PendingArtifact, R18_CONTINUITY_SCENARIOS } from "../../native_b33_evidence.mjs";
 import { adoptPending, waitAdoptionMaintenance, adoptionMaintenanceDeadline } from "../../native_b33_drive.mjs";
 import { buildAuthoringCanonSnapshot } from "./authoring_canon_evidence.mjs";
 import { canonTables } from "./fixtures/native_b71_revision_facts.mjs";
@@ -600,5 +600,28 @@ test("B33 driver does not guess an unknown or ambiguous visible action", async (
     const fixture = b33DriverBoundary(proof, nodes);
     await assert.rejects(fixture.run());
     assert.deepEqual(fixture.trace.clicks, []);
+  }
+});
+
+test("R18 select the actual existing target for continuation, not the initially empty new chapter",()=>{
+  const p=scopedCandidateProof({companion:false});
+  p.scenario=R18_CONTINUITY_SCENARIOS[0];
+  p.start.chapters=[{chapter_id:S4_CHAPTER,seq:5,title:"第05章：边地来客",status:"DRAFTING",work_id:p.identity.workId}];
+  p.before.chapters=structuredClone(p.start.chapters);
+  p.before.chapter_content_sha={[S4_CHAPTER]:"existing"};
+  p.prose.authoring_intent="continuation";
+  p.before.scope_rows.interactions[0].content.turn_result=structuredClone(p.turnResult);
+  assert.equal(b33Selection(p).unique,true);
+  for(const change of [
+    q=>{q.before.chapter_content_sha={};},
+    q=>{q.before.chapters[0].work_id="foreign";},
+    q=>{q.prose.authoring_intent=null;},
+    q=>{q.prose.payload.adoption_effect.mode="replace_scope";},
+    q=>{q.prose.target_chapter_ref="chapter:other";},
+  ]){
+    const q=structuredClone(p);change(q);
+    // Keep persisted source identical to the actual wire; exercise target guard.
+    q.before.scope_rows.interactions[0].content.turn_result=structuredClone(q.turnResult);
+    assert.equal(b33Selection(q).unique,false,String(change));
   }
 });

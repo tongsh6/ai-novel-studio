@@ -13,6 +13,8 @@ bytes = File.read!("quality/acceptance/fixtures/tianlong-r18-cp1.json")
 
 %{"schema" => "tianlong-r18-cp1/v1"} = extension = Jason.decode!(bytes)
 base = TianlongFixture.load!(extension["base"])
+IO.puts("work_fixture_sha256=#{extension["base"]["sha256"]}")
+IO.puts("r18_long_fixture_sha256=#{:crypto.hash(:sha256, bytes) |> Base.encode16(case: :lower)}")
 {:ok, work} = Repo.transaction(fn -> TianlongFixture.create!(base) end)
 
 {:ok, style} =

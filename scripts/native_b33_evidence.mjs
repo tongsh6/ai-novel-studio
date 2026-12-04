@@ -118,14 +118,55 @@ export const SCENARIOS = Object.freeze([
   },
 ]);
 
+// Prospective R18 continuity scope; the original six-case matrix is unchanged.
+const R18_LONG_FIXTURE = "quality/acceptance/fixtures/tianlong-r18-cp1.json";
+export const R18_CONTINUITY_SCENARIOS = Object.freeze([
+  Object.freeze({
+    id: "R18C2A", kind: "execute_prose",
+    input: "接着第05章《边地来客》已有的开头写下去，承接第03章残纸与东桥的线索。保留已经写好的开头，不改已保存正文；通过来客的言行、张小葵和韩岳勋的应对推进悬念，不把尚未查明的事当作事实。本轮只给正文候选，先不要保存。",
+    expect_action: "execute", expect_capability: "prose_writing", adopt: true,
+    chapter_seq: 5, authoring_intent: "continuation",
+  }),
+  Object.freeze({
+    id: "R18C2B", kind: "execute_prose",
+    input: "接着目前第05章已经保存的内容，写第07章的正文，推进无忧谷遇袭前的异常征兆。承接前一章实际发生的事情，让人物的情绪、动机和各自知道的信息自然延续。本轮只给正文候选，先不要保存。",
+    expect_action: "execute", expect_capability: "prose_writing", adopt: true,
+    chapter_seq: 7, authoring_intent: "none",
+  }),
+]);
+export function b33FixtureData(registration) {
+  const { data } = tianlongFixture(ROOT, registration.work_fixture);
+  if (registration.r18_long_fixture === undefined) return data;
+  assert(registration.work_fixture !== undefined, "R18 requires frozen base fixture");
+  const file = path.join(ROOT, R18_LONG_FIXTURE), bytes = fs.readFileSync(file);
+  assert.deepEqual(registration.r18_long_fixture, { path: R18_LONG_FIXTURE,
+    sha256: createHash("sha256").update(bytes).digest("hex") }, "R18 extended fixture binding mismatch");
+  const extension = JSON.parse(bytes);
+  assert.equal(extension.schema, "tianlong-r18-cp1/v1");
+  assert.deepEqual(extension.base, registration.work_fixture);
+  const chapters = data.b33.chapters.map(row => row.seq === extension.chapter.seq ? extension.chapter : row);
+  return { ...data, memories: [...data.memories, extension.style],
+    b33: { ...data.b33, chapters } };
+}
+
 // A new registration binds the forward corpus by bytes. Original registrations
 // (including incomplete R08 obligations) keep their original six inputs.
 export function b33WorkScenarios(registration) {
-  if (registration.work_fixture === undefined) return SCENARIOS;
-  const { data } = tianlongFixture(ROOT, registration.work_fixture);
-  return SCENARIOS.map(scenario => ({
+  if (registration.work_fixture === undefined) {
+    assert(registration.r18_long_fixture === undefined, "R18 requires frozen base fixture");
+    return SCENARIOS;
+  }
+  const data = b33FixtureData(registration);
+  const base = SCENARIOS.map(scenario => ({
     ...scenario, input: data.b33.scenario_inputs[scenario.id] ?? scenario.input,
   }));
+  return registration.r18_long_fixture === undefined ? base : [...base, ...R18_CONTINUITY_SCENARIOS];
+}
+export function b33ProseTarget(scenario) {
+  if (scenario?.id === "S4") return { seq: 7, intent: "none" };
+  const registered = R18_CONTINUITY_SCENARIOS.find(row => row.id === scenario?.id);
+  return registered && isDeepStrictEqual(registered, scenario)
+    ? { seq: registered.chapter_seq, intent: registered.authoring_intent } : null;
 }
 export const B33_BUDGET = Object.freeze({
   max_author_inputs: SCENARIOS.length, max_harness_retries: 0,
@@ -177,13 +218,18 @@ function dbSnapshot(dir, at, forward = false) {
       const chapterRows = all(db, "SELECT id, work_id, seq, title, status FROM chapters ORDER BY seq");
       const draftRows = all(
         db,
-        "SELECT d.content, d.status, s.chapter_id FROM drafts d JOIN scenes s ON s.id = d.scene_id",
+        "SELECT d.content, d.status, s.chapter_id, s.id AS scene_id FROM drafts d JOIN scenes s ON s.id = d.scene_id " +
+        "WHERE d.work_id = s.work_id AND d.status IN ('ACCEPTED','EDITED_ACCEPTED') " +
+        "ORDER BY s.chapter_id, s.seq, d.revision DESC, d.updated_at DESC, d.id DESC",
       );
-      const chapterContent = {};
+      const chapterContent = {}, seenScenes = new Set();
       for (const row of draftRows) {
-        if (String(row.status) !== "ACCEPTED") continue;
-        const key = String(row.chapter_id ?? "none");
-        chapterContent[key] = `${chapterContent[key] ?? ""}${String(row.content ?? "")}`;
+        const sceneId = String(row.scene_id);
+        if (seenScenes.has(sceneId)) continue;
+        seenScenes.add(sceneId);
+        const key = String(row.chapter_id ?? "none"), body = String(row.content ?? "");
+        if (body === "") continue;
+        chapterContent[key] = Object.hasOwn(chapterContent, key) ? chapterContent[key] + "\n\n" + body : body;
       }
       const characterRows = all(db, "SELECT id, name, narrative_role FROM characters ORDER BY name");
       return {
@@ -256,6 +302,11 @@ export function readB33AcceptanceScope(marker, scenarios) {
   const registration = JSON.parse(bytes);
   const registry = b33WorkScenarios(registration);
   const declaration = registration.acceptance_scope;
+  if (registration.r18_long_fixture !== undefined) {
+    assert.deepEqual(scenarios, R18_CONTINUITY_SCENARIOS, "R18 requires both ordered continuity scenarios");
+    assert.deepEqual(declaration, { kind: "scoped",
+      scenario_ids: R18_CONTINUITY_SCENARIOS.map(row => row.id) }, "R18 continuity scope must be explicit");
+  }
   if (declaration === undefined) return null;
   const ids = scenarios.map(scenario => scenario.id);
   assert(declaration && declaration.kind === "scoped" &&
@@ -349,9 +400,12 @@ export async function prepare(dir, { env = process.env } = {}) {
       }
     : onlyWork(dir);
   if (registration.work_fixture !== undefined) {
-    const { data, binding } = tianlongFixture(ROOT, registration.work_fixture);
+    const data = b33FixtureData(registration), binding = registration.work_fixture;
     assert.equal(target.work_title, data.work.title, "B33 forward corpus work title mismatch");
     assert.equal(seedField(dir, "work_fixture_sha256"), binding.sha256, "B33 forward seed binding mismatch");
+    if (registration.r18_long_fixture !== undefined)
+      assert.equal(seedField(dir, "r18_long_fixture_sha256"), registration.r18_long_fixture.sha256,
+        "R18 extended seed binding mismatch");
     assert(b33ForwardStateMatches(data, dbSnapshot(dir, new Date().toISOString(), true), target.work_id),
       "B33 forward corpus prestate mismatch");
   }
@@ -388,7 +442,7 @@ export function capture(dir, checkpoint) {
   const at = new Date().toISOString();
   const registration = checkpoint === "start" && config.preregistration
     ? JSON.parse(fs.readFileSync(config.preregistration.path, "utf8")) : null;
-  const fixture = registration?.work_fixture === undefined ? null : tianlongFixture(ROOT, registration.work_fixture).data;
+  const fixture = registration?.work_fixture === undefined ? null : b33FixtureData(registration);
   const snapshot = dbSnapshot(dir, at, fixture !== null);
   if (fixture) assert(b33ForwardStateMatches(fixture, snapshot, config.target.work_id),
     "B33 forward corpus start snapshot mismatch");
@@ -447,8 +501,9 @@ export function selectB33PendingArtifact(turnResult, { wire, identity, scenario,
     return pending.length === 1 && artifact?.artifact_type === "chapter_structure_change_plan"
       ? { unique: true, artifact, pending, terminal, delivery } : reject("structure_target_not_unique");
   }
-  if (scenario?.id !== "S4") return reject("scenario_not_adoptable");
-  const chapters = (start?.chapters ?? []).filter((row) => row.seq === 7 && nonEmpty(row.chapter_id));
+  const target = b33ProseTarget(scenario);
+  if (!target) return reject("scenario_not_adoptable");
+  const chapters = (start?.chapters ?? []).filter((row) => row.seq === target.seq && nonEmpty(row.chapter_id));
   if (chapters.length !== 1) return reject("frozen_chapter_missing");
   const chapterRef = "chapter:" + chapters[0].chapter_id;
   const prose = pending.filter((entry) => entry.artifact_type === "prose_fragment");
@@ -458,12 +513,20 @@ export function selectB33PendingArtifact(turnResult, { wire, identity, scenario,
     pending.some((entry) => entry !== prose[0] &&
       (!companionTypes.has(entry.artifact_type) ||
         entry.source_tool_result_ref !== prose[0].source_tool_result_ref))) return reject("prose_target_not_unique");
+  if (scenario.id !== "S4") {
+    const actual = (before?.chapters ?? []).filter(row => row.chapter_id === chapters[0].chapter_id &&
+      row.work_id === identity.workId);
+    const hadProse = Object.hasOwn(before?.chapter_content_sha ?? {}, chapters[0].chapter_id);
+    if (actual.length !== 1 || hadProse !== (target.intent === "continuation") ||
+      (prose[0].authoring_intent ?? "none") !== target.intent ||
+      prose[0].payload?.adoption_effect?.mode !== "append") return reject("prose_effect_or_prestate_mismatch");
+  }
   return { unique: true, artifact: prose[0], pending, chapterRef, terminal, delivery };
 }
 
 // S4 uses the actual native prose call and persisted candidate delivery. Its
 // final reply is independent of the operation proof and cannot replace it.
-export function readB33NativeProseExecution(dir, { wire, identity, selection, history, records }) {
+export function readB33NativeProseExecution(dir, { wire, identity, selection, history, records, scenario }) {
   if (!selection?.unique || !identity) return null;
   const events = withDb(dir, db => all(db,
     "SELECT id, run_id, step_id, sequence, event_type, visibility, payload FROM agent_events WHERE run_id = ? AND event_type IN ('gate_decided','tool_started','tool_completed','artifact_created') ORDER BY sequence",
@@ -473,6 +536,7 @@ export function readB33NativeProseExecution(dir, { wire, identity, selection, hi
   }).map(frameBody);
   return nativeProseExecutionEvidence({
     events, broadcasts, history, records, result: selection.delivery, artifact: selection.artifact,
+    expectedIntent: b33ProseTarget(scenario)?.intent ?? "none",
   });
 }
 
@@ -608,6 +672,46 @@ function prosePersistenceChecks({ before, after, identity, artifact, receipt, so
   };
 }
 
+function acceptedChapterBytes(snapshot, chapterId) {
+  const scenes = requiredRows(snapshot, "scenes").filter(row => row.chapter_id === chapterId)
+    .sort((a,b) => a.seq - b.seq);
+  const drafts = requiredRows(snapshot, "drafts").filter(row => ["ACCEPTED", "EDITED_ACCEPTED"].includes(row.status));
+  const parts = [];
+  for (const scene of scenes) {
+    const selected = drafts.filter(row => row.scene_id === scene.id);
+    if (selected.length > 1) return null;
+    if (selected.length === 1) {
+      if (typeof selected[0].content !== "string" || selected[0].work_id !== scene.work_id) return null;
+      if (selected[0].content !== "") parts.push(selected[0].content);
+    }
+  }
+  const text = parts.join("\n\n");
+  return (text === "" ? !Object.hasOwn(snapshot.chapter_content_sha ?? {}, chapterId)
+    : snapshot.chapter_content_sha?.[chapterId] === sha256Hex(text)) ? text : null;
+}
+export function proseContinuityChecks({ scenario, chapterId, previous, before, after, artifact }) {
+  const failed = { author_generation_canon_unchanged: false, actual_append_bytes: false, chapter_identity_preserved: false };
+  try {
+    const target = b33ProseTarget(scenario);
+    if (!target || !nonEmpty(chapterId) || !artifact || artifact.target_chapter_ref !== "chapter:" + chapterId) return failed;
+    const old = acceptedChapterBytes(previous, chapterId), pending = acceptedChapterBytes(before, chapterId);
+    const actual = acceptedChapterBytes(after, chapterId);
+    const body = artifact.payload?.items?.map(item => item.body).join("\n\n");
+    const expected = old === "" ? body : old + "\n\n" + body;
+    const canon = compareAuthoringCanonSnapshots(previous.authoring_canon, before.authoring_canon);
+    const chapters = snapshot => snapshot.chapters.map(row => [row.chapter_id, row.work_id, row.seq, row.title]);
+    return {
+      author_generation_canon_unchanged: Object.values(canon.checks).every(Boolean),
+      actual_append_bytes: old !== null && pending === old && nonEmpty(body) &&
+        (target.intent === "continuation" ? nonEmpty(old) : old === "") &&
+        (artifact.authoring_intent ?? "none") === target.intent &&
+        artifact.payload?.adoption_effect?.mode === "append" && actual === expected,
+      chapter_identity_preserved: isDeepStrictEqual(chapters(previous), chapters(before)) &&
+        isDeepStrictEqual(chapters(previous), chapters(after)),
+    };
+  } catch { return failed; }
+}
+
 export function adoptionEvidenceChecks({
   unique, artifact, turnResult, identity, terminal, driverEntry, wire, before, after, appRecords = [],
 }) {
@@ -691,10 +795,13 @@ function adoptedSummarySource({ config, wire, scenarioScopes, driverLog, snapsho
   const identity = scopes[0];
   assert(identity.workId === config.target.work_id && identity.sessionId === config.target.session_id,
     "B33 adopted summary source differs from the frozen work/session");
-  const scenarios = config.scenarios.filter((scenario) => scenario.id === "S4");
-  const entries = (driverLog.scenarios ?? []).filter((entry) => entry.id === "S4");
+  const entries = (driverLog.scenarios ?? []).filter(entry => entry.run_id === identity.runId &&
+    entry.turn_id === identity.turnId);
+  const scenarios = config.scenarios.filter(scenario => b33ProseTarget(scenario) &&
+    (entries.length === 1 ? entries[0].id === scenario.id : false));
   assert(scenarios.length === 1 && entries.length === 1, "B33 adopted summary scenario is not unique");
-  const before = snapshots["S4-before-adoption"], after = snapshots.S4;
+  const id = scenarios[0].id;
+  const before = snapshots[id + "-before-adoption"], after = snapshots[id];
   const selection = selectB33PendingArtifact(source, {
     wire, identity, scenario: scenarios[0], start: snapshots.start, before,
   });
@@ -809,9 +916,12 @@ export function verify(dir, sliceIdArg) {
   const registration = JSON.parse(fs.readFileSync(config.preregistration.path, "utf8"));
   const registry = b33WorkScenarios(registration);
   if (registration.work_fixture !== undefined) {
-    const { data, binding } = tianlongFixture(ROOT, registration.work_fixture);
+    const data = b33FixtureData(registration), binding = registration.work_fixture;
     assert.equal(workTitleInDb(dir, config.target.work_id), data.work.title, "B33 forward corpus work title mismatch");
     assert.equal(seedField(dir, "work_fixture_sha256"), binding.sha256, "B33 forward seed binding mismatch");
+    if (registration.r18_long_fixture !== undefined)
+      assert.equal(seedField(dir, "r18_long_fixture_sha256"), registration.r18_long_fixture.sha256,
+        "R18 extended seed binding mismatch");
   }
   if (config.preregistration.run_wait_policy) assertProgressWaitLedger(dir);
 
@@ -866,7 +976,7 @@ export function verify(dir, sliceIdArg) {
 
   if (registration.work_fixture !== undefined) {
     checks.forward_corpus_prestate_matches = b33ForwardStateMatches(
-      tianlongFixture(ROOT, registration.work_fixture).data, snapshots.start, config.target.work_id);
+      b33FixtureData(registration), snapshots.start, config.target.work_id);
   }
 
   checks.ledger_rows_captured = Object.values(snapshots).every((snapshot) => {
@@ -931,13 +1041,13 @@ export function verify(dir, sliceIdArg) {
             [identity.runId])).map(row => ({ ...row, payload: JSON.parse(row.payload) }));
           const broadcasts = judgmentEvents.map(entry => frameBody(entry).payload);
           scenarioChecks.native_judgment_calls_bound = Object.values(calls.checks).every(value => value === true);
-          if (scenario.id === "S4") {
+          if (b33ProseTarget(scenario)) {
             selection = selectB33PendingArtifact(turnResult, {
               wire, identity, scenario, start: snapshots.start, before: snapshots[scenario.id + "-before-adoption"],
             });
             if (scenarioChecks.native_judgment_calls_bound) {
               nativeExecution = readB33NativeProseExecution(dir, {
-                wire, identity, selection, history, records: calls.records,
+                wire, identity, selection, history, records: calls.records, scenario,
               });
             }
           } else {
@@ -958,7 +1068,7 @@ export function verify(dir, sliceIdArg) {
       (scenario.expect_action === "execute" && silentExecute);
     scenarioChecks.no_failed_or_question_result = Boolean(turnResult) &&
       turnResult.status !== "failed" && turnResult.author_question == null;
-    if (scenario.id === "S4") scenarioChecks.native_execution_evidence_present = Boolean(nativeExecution);
+    if (b33ProseTarget(scenario)) scenarioChecks.native_execution_evidence_present = Boolean(nativeExecution);
     else scenarioChecks.judgment_event_present = Boolean(judgment);
     measured.scenarios[scenario.id] = {
       ...(measured.scenarios[scenario.id] ?? {}),
@@ -977,10 +1087,10 @@ export function verify(dir, sliceIdArg) {
         driverEntry,
       }));
     } else if (scenario.expect_action === "execute") {
-      const execution = scenario.id === "S4" ? nativeExecution : judgment;
+      const execution = b33ProseTarget(scenario) ? nativeExecution : judgment;
       const action = String(execution?.action ?? "");
       const capability = String(execution?.capability ?? "");
-      if (scenario.id === "S4") {
+      if (b33ProseTarget(scenario)) {
         scenarioChecks.native_execution_action_expected = action === "execute";
         scenarioChecks.native_execution_capability_expected = capability === scenario.expect_capability;
       } else {
@@ -1014,23 +1124,29 @@ export function verify(dir, sliceIdArg) {
         );
         scenarioChecks.characters_unchanged = sameCounts(snapshots.start?.characters, afterSnap?.characters);
       }
-      if (scenario.id === "S4") {
-        const chapter7 = (snapshots.start?.chapters ?? []).find((row) => row.seq === 7);
-        const chapter7Id = chapter7?.chapter_id ?? null;
-        const startSha = chapter7Id ? snapshots.start?.chapter_content_sha?.[chapter7Id] : null;
-        const afterSha = chapter7Id ? afterSnap?.chapter_content_sha?.[chapter7Id] : null;
-        scenarioChecks.chapter7_content_nonempty = Boolean(chapter7Id && afterSha && afterSha !== startSha);
-        const startContent = { ...(snapshots.start?.chapter_content_sha ?? {}) };
+      if (b33ProseTarget(scenario)) {
+        const target = b33ProseTarget(scenario);
+        const chapter = (snapshots.start?.chapters ?? []).find(row => row.seq === target.seq);
+        const chapterId = chapter?.chapter_id ?? null;
+        const previous = snapshots[previousCheckpoint];
+        const startSha = chapterId ? previous?.chapter_content_sha?.[chapterId] : null;
+        const afterSha = chapterId ? afterSnap?.chapter_content_sha?.[chapterId] : null;
+        scenarioChecks[scenario.id === "S4" ? "chapter7_content_nonempty" : "target_chapter_content_changed"] =
+          Boolean(chapterId && afterSha && afterSha !== startSha);
+        const startContent = { ...(previous?.chapter_content_sha ?? {}) };
         const afterContent = { ...(afterSnap?.chapter_content_sha ?? {}) };
-        if (chapter7Id) {
-          delete startContent[chapter7Id];
-          delete afterContent[chapter7Id];
-        }
+        if (chapterId) { delete startContent[chapterId]; delete afterContent[chapterId]; }
         scenarioChecks.other_chapters_unchanged = sameCounts(startContent, afterContent);
+        if (scenario.id !== "S4") {
+          Object.assign(scenarioChecks, proseContinuityChecks({
+            scenario, chapterId, previous, before: beforeAdoption, after: afterSnap,
+            artifact: selection.artifact,
+          }));
+        }
       }
       measured.scenarios[scenario.id] = {
         kind: scenario.kind,
-        ...(scenario.id === "S4"
+        ...(b33ProseTarget(scenario)
           ? { native_execution: nativeExecution }
           : { judgment_action: action, judgment_capability: capability }),
         silent_execute_evidenced: silentExecute,
