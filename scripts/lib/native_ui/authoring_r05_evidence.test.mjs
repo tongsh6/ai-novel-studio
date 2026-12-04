@@ -822,3 +822,65 @@ test("R05 页面仍拒绝旧作者回合、只剩状态徽标、错误当前候�
     assert.equal(r05VisibleEvidence(input).ok, false);
   }
 });
+
+// Existing execute contract: an actual candidate may be the entire delivery.
+function candidateOnlyTurn(artifact) {
+  const delivery = { ...artifact, adoption_status: "TENTATIVE", requires_adoption: true,
+    source_tool_result_ref: "tool:r18" };
+  return { phase: "completed", assistant_message: { text: "" },
+    trace_summary: { reply_record: { response_kind: "structured_tool", raw_content: null,
+      author_narrative_source: null, provider_call_ref: "pcall:execute", source_input_ref: "message:author",
+      model_interpretation: { action: "execute" } } },
+    truthfulness: { tool_called: true, tool_status: "succeeded",
+      production_write_performed: false, artifact_adopted: false },
+    tool_result: { status: "succeeded", tool_result_id: "tool:r18",
+      output: { artifact_type: "prose_fragment", items: structuredClone(delivery.payload.items) } },
+    adoption_state: { pending: [delivery] } };
+}
+test("R18 可选说明不替代候选交付与接收证据", () => {
+  const input = goalInput();
+  input.turn_result = candidateOnlyTurn(input.candidate);
+  input.candidate = input.turn_result.adoption_state.pending[0];
+  input.reply = "";
+  assert.equal(r05GoalEvidence(input).ok, true);
+  for (const change of [
+    (turn) => { turn.phase = "running"; },
+    (turn) => { turn.trace_summary.reply_record.raw_content = "被隐藏的正文"; },
+    (turn) => { turn.trace_summary.reply_record.model_interpretation.action = "reply"; },
+    (turn) => { turn.truthfulness.production_write_performed = true; },
+    (turn) => { turn.tool_result.tool_result_id = "tool:other"; },
+    (turn) => { turn.tool_result.output.items[0].body = "不同正文"; },
+    (turn) => { turn.adoption_state.pending = []; },
+  ]) {
+    const bad = structuredClone(input);
+    change(bad.turn_result);
+    assert.equal(r05GoalEvidence(bad).checks.actual_delivery, false);
+  }
+  const count = countInput();
+  count.reply = "";
+  count.turn_result = input.turn_result;
+  assert.equal(r05GoalEvidence(count).ok, false);
+});
+test("R18 候选交付无独立说明时仍须真实空回复区域、完整候选入口和动作", () => {
+  const input = visibleInput("whole", { candidate: true });
+  const actions = input.turn_result.available_actions;
+  input.turn_result = { ...candidateOnlyTurn(input.candidate), turn_id: input.turn_result.turn_id,
+    available_actions: actions };
+  input.candidate = input.turn_result.adoption_state.pending[0];
+  input.reply = "";
+  input.finalNodes = visibleReplyNodes(input.message, "", "已完成");
+  input.reply_views = [];
+  assert.equal(r05VisibleEvidence(input).ok, true, JSON.stringify(r05VisibleEvidence(input).failures));
+  assert.equal(r05VisibleEvidence(input).observed.reply_required, false);
+  for (const change of [
+    (bad) => { bad.candidate_views = []; },
+    (bad) => { bad.finalNodes = visibleReplyNodes(bad.message, "被隐藏的正文", "已完成"); },
+    (bad) => { bad.finalNodes = visibleReplyNodes(bad.message, "", "进行中"); },
+    (bad) => { bad.finalNodes = bad.finalNodes.filter((n) => n.title !== "为什么"); },
+    (bad) => { bad.turn_result.trace_summary.reply_record.raw_content = "有说明"; },
+  ]) {
+    const bad = structuredClone(input);
+    change(bad);
+    assert.equal(r05VisibleEvidence(bad).ok, false);
+  }
+});

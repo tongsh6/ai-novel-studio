@@ -285,9 +285,34 @@ function countChecks(initial, source, pendingCount) {
   };
 }
 
+// execute may omit process narration; only a completed, same-result tentative
+// delivery qualifies. This is not a substitute for candidate/byte/action evidence.
+export function r05CandidateOnlyDelivery(goal, turn, candidate = null) {
+  if (!["whole", "style"].includes(goal) || turn?.phase !== "completed" ||
+    turn.assistant_message?.text !== "") return false;
+  const record = turn.trace_summary?.reply_record;
+  const result = turn.tool_result, truth = turn.truthfulness;
+  if (record?.response_kind !== "structured_tool" || record.model_interpretation?.action !== "execute" ||
+    !nonBlank(record.provider_call_ref) || !nonBlank(record.source_input_ref) ||
+    record.author_narrative_source !== null || ![null, ""].includes(record.raw_content) ||
+    truth?.tool_called !== true || truth.tool_status !== "succeeded" ||
+    truth.production_write_performed !== false || truth.artifact_adopted !== false ||
+    result?.status !== "succeeded" || !nonBlank(result.tool_result_id) ||
+    result.output?.artifact_type !== "prose_fragment") return false;
+  const pending = list(turn.adoption_state?.pending).filter((item) =>
+    item.artifact_type === "prose_fragment" && item.source_tool_result_ref === result.tool_result_id);
+  if (pending.length !== 1) return false;
+  const [delivery] = pending;
+  const items = list(delivery.payload?.items);
+  return nonBlank(delivery.artifact_id) && delivery.adoption_status === "TENTATIVE" &&
+    delivery.requires_adoption === true && items.length > 0 &&
+    items.every((item) => nonBlank(item.body)) && same(items, result.output.items) &&
+    (candidate === null || same(candidate, delivery));
+}
+
 export function r05GoalEvidence({
   goal, source = {}, requests = [], consumer_call_ref, reply, candidate = null,
-  pending_count, writer = null, refs = null, zero_write = null, run_id, reply_source = null,
+  pending_count, writer = null, refs = null, zero_write = null, run_id, reply_source = null, turn_result = null,
 } = {}) {
   const all = list(requests);
   const consumer = selectedRequest(all, consumer_call_ref);
@@ -297,7 +322,9 @@ export function r05GoalEvidence({
   const pending = candidateFacts(candidate, writer, consumer, source);
   const checks = {
     known_goal: GOALS.has(goal), consumer_request_bound: consumer !== null,
-    canon_unchanged: zero_write?.ok === true, actual_reply: nonBlank(reply),
+    canon_unchanged: zero_write?.ok === true,
+    actual_delivery: nonBlank(reply) || (reply === "" && candidate !== null &&
+      r05CandidateOnlyDelivery(goal, turn_result, candidate)),
   };
   if (goal === "count" || goal === "quality") {
     checks.reply_source_bound = judgmentNarrativeSourceBound(reply_source, consumer, run_id, reply);
@@ -395,12 +422,12 @@ export function r05ReplySurface(nodes, { message = "", baselineAuthorCount = 0 }
   const inReply = entries.filter((node) => blocks.some((block) =>
     node.path === block.path || replyDescendant(node.path, block.path)));
   const texts = inReply.filter((node) => node.role === "AXStaticText");
-  if (texts.some((node) => typeof node.value !== "string")) return replySurfaceFailure("reply_text_missing");
+  if (texts.some((node) => typeof node.value !== "string")) return replySurfaceFailure("reply_text_invalid");
   // 只按父子关系去掉汇总节点；不同路径的同文段落逐份保留。
   const leaves = texts.filter((node) => node.value !== "" &&
     !texts.some((child) => replyDescendant(child.path, node.path))).sort(replyPathOrder);
   const content = leaves.filter((node) => nonBlank(node.value));
-  if (content.length === 0) return replySurfaceFailure("reply_text_missing");
+  if (content.length === 0) return replySurfaceFailure("reply_empty");
   return { ok: true, reason: null, leaves, first: content[0], last: content.at(-1),
     assistant_path: assistant.path, why_path: why.path,
     author_path: boundary.author.path, author_count: boundary.authors.length,
@@ -767,20 +794,25 @@ export function r05VisibleEvidence({
   const outcome = axTurnOutcome(input.finalNodes, options);
   const matched = r05ReplyMatch({ reply, nodes: input.finalNodes, ...options });
   const replyViews = replyViewFacts(reply, reply_views, input, matched);
+  const replyOptional = reply === "" && candidate !== null &&
+    r05CandidateOnlyDelivery(goal, turn_result, candidate);
+  const noReplyProved = replyOptional && matched.reason === "reply_empty" && reply_views.length === 0;
   const views = candidateViews(candidate, turn_result, candidate_views, input);
   const entryVisible = needsCandidate && views.length > 0 && views.every((view) => view.entry !== null);
   const actionVisible = needsCandidate && views.length > 0 && views.every((view) => view.action !== null);
   const observed = { ...surface.observed, outcome: outcome.kind,
-    reply_visible: matched.ok, reply_reason: matched.reason,
+    reply_visible: matched.ok, reply_required: !replyOptional, reply_reason: matched.reason,
     reply_start_visible: replyViews.start !== null, reply_end_visible: replyViews.end !== null,
     reply_views: replyViews,
     candidate_entry_visible: entryVisible, candidate_action_visible: actionVisible,
     candidate_visible: entryVisible && actionVisible, candidate_views: views,
     author_visible_clean: surface.scan.ok };
   if (!GOALS.has(goal)) failures.push("unknown_r05_goal");
-  if (!observed.reply_visible) failures.push("author_reply_missing");
-  if (!observed.reply_start_visible) failures.push("author_reply_start_not_visible");
-  if (!observed.reply_end_visible) failures.push("author_reply_end_not_visible");
+  if (!noReplyProved) {
+    if (!observed.reply_visible) failures.push("author_reply_missing");
+    if (!observed.reply_start_visible) failures.push("author_reply_start_not_visible");
+    if (!observed.reply_end_visible) failures.push("author_reply_end_not_visible");
+  }
   if (outcome.kind !== "completed") failures.push("author_visible_outcome_not_completed");
   if (needsCandidate && !observed.candidate_visible) failures.push("candidate_visible_missing");
   if (!surface.scan.ok) failures.push("author_visible_internal_token_leak");

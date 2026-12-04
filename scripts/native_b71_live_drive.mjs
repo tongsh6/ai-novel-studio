@@ -24,7 +24,7 @@ import { lastCompletedTurn } from "./lib/native_ui/authoring_run_evidence.mjs";
 import { sourceMissionEvents, sourceMissionNarrativeContext } from "./lib/native_ui/authoring_revision_evidence.mjs";
 import { capturePendingItemViews, isScrollUnsupported, prepareChapterDraft } from "./lib/native_ui/authoring_pending_driver.mjs";
 import { actionLabelsFor, selectPendingAction } from "./lib/native_ui/authoring_pending_evidence.mjs";
-import { clippedViewport, r05ReplySurface, r05ReplyEdgeVisible, renderedNarrativeNodes } from "./lib/native_ui/authoring_r05_evidence.mjs";
+import { clippedViewport, r05ReplySurface, r05ReplyEdgeVisible, renderedNarrativeNodes, r05CandidateOnlyDelivery } from "./lib/native_ui/authoring_r05_evidence.mjs";
 import {
   classifyTurnBody,
   runWaitIdentity,
@@ -556,7 +556,10 @@ async function run() {
         { terminal: true });
       observation.finalize({ capture: "final", terminal: true });
       assertRecordFresh(dir, "final", harness.ready.ready_at);
-      const replyViews = config.r05_goal ? await captureR05ReplyViews(config, baselineAuthorCount) : [];
+      const candidateOnly = config.r05_goal && ["whole", "style"].includes(config.r05_goal) &&
+        r05CandidateOnlyDelivery(config.r05_goal, completedAuthorTurn(config).body);
+      const replyViews = config.r05_goal && !candidateOnly
+        ? await captureR05ReplyViews(config, baselineAuthorCount) : [];
       if (!mission) {
         await captureReadingPage("03-reading-after", visibleTarget);
         await closeReadingPage("after");
