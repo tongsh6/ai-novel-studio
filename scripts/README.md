@@ -110,8 +110,8 @@
 | `native_b30_evidence.mjs` | B30 原生证据核验：场景1 30 项 + 类型边界 T8 6 项、场景2 12 项；strata scoped 模式 26 项（不冒充全矩阵）；只读 DB/transport/app-log/llm-calls/AX/生产指纹。 |
 | `native_b33_drive.mjs` | B33 / R08 外部原生 Tauri 真实模型驱动：冻结场景串行执行，不补话、不重发或自动代答；S4 专属选稿后复用共同采纳维护结算，在原回合期限内观察摘要 / ledger 终态；外部模型生命周期只读记录。 |
 | `native_b33_evidence.mjs` | B33 CP3 证据 prepare/capture/verify（strata provider、零写入差分、seq/正文/角色不变断言、模型 unload 核验、summary）。 |
-| `native_b28_scope_drive.mjs` | B28-SCOPE / R08 外部原生 Tauri 真实模型驱动：冻结七场及显式子集，不补话、不重发或自动代答；真实采纳后在原回合期限内等待摘要 / ledger 明确结算，再采最终快照和重开，保留错误 / 超时；外部模型服务不加载或卸载。 |
-| `native_b28_scope_evidence.mjs` | B28-SCOPE CP3 证据 prepare/capture/verify（strata provider、候选 scope/effect、采纳回执、目标段外字节逐字、零写入差分、对照章/章节身份不变、模型 unload 核验、summary）。 |
+| `native_b28_scope_drive.mjs` | B28-SCOPE 外部原生 Tauri 独立真实模型场景驱动：每次显式预登记一个 ID 和全新隔离 seed，不补话、不重发或代答；真实采纳后等待摘要 / ledger 明确结算，再采最终快照和重开；外部模型服务不加载或卸载。 |
+| `native_b28_scope_evidence.mjs` | B28-SCOPE 独立场景 prepare/capture/verify：绑定 Splash runtime、冻结输入和 seed、原始模型证据、scope/effect、明确目标及范围外字节、确认及采纳回执、零写入与重开；仅报告本场景机械证据，不汇总为七场景通过。 |
 | `native_au03_drive.mjs` | AU03-CONTEXT CP3 外部原生 Tauri 真实模型驱动（H3 baseline→外部注入投影表故障→H1 fault→解除→H2 recovery；故障仅外部 harness 执行 DDL，产品无感知；strata 单槽生命周期/卸载）。 |
 | `native_au03_evidence.mjs` | AU03-CONTEXT CP3 证据 prepare/capture/verify（同一 turn provider 请求可用性段、context.assemble source_status、trace unavailable_sources、零 canon 写入、投影表恢复与 unload 核验、summary）。 |
 | `native_b29_drive.mjs` | B29 原生外部系统 UI 驱动（AX/CGEvent）：确定性 T1–T5 + Strata T1/T2；R03 `r03-candidate` 复用 T1 生成步骤，在同 run 业务结果与真实运行完成后停止于采纳前。发送前捕获作者基线，复用共享 capture writer 保存原始 AX/文本/窗口图；当前作者边界内只接受真实单候选的完整标题、正文及所属可见保存按钮。T5-repeat 等待同轮无候选/动作的系统 `result_card` 与独立模型说明；只用页面可见语义操作。 |

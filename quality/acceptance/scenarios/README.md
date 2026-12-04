@@ -40,7 +40,7 @@
 | `agentic-loop-budget-deviation-replan.yml` | `nightly` | `scripts/native_agent_budget_drive.mjs` | ADR-0023 D5 预算缺口步骤多选 |
 | `p1-chapter-draft-generation.yml` | `nightly` | `scripts/native_p1_drive.mjs` | 章节草稿生成闭环 |
 | `b28-whole-chapter-revision.yml` | `nightly` | `scripts/native_b28_evidence.mjs` | B28 整章修订/排版范围/同章采纳（真实工作台闭环） |
-| `b28-scope-authorization.yml` | `nightly` | `scripts/native_b28_scope_drive.mjs` | B28-SCOPE 章级修订作者授权范围（真实模型原生） |
+| `b28-scope-authorization.yml` | `draft`（显式独立运行） | `scripts/native_b28_scope_drive.mjs` | B28-SCOPE 独立章级授权边界验证；退役 nightly 七场景串行门 |
 | `b29-existing-character-role-revision.yml` | `nightly` | `scripts/native_b29_drive.mjs` | B29 已有角色叙事身份修订（真实工作台 roundtrip + 多主角/同名/负例） |
 | `b30-chapter-renumber-roundtrip.yml` | `nightly` | `scripts/native_b30_drive.mjs` | B30 章节重编号 roundtrip（维护意图→可审阅映射→原子 seq→刷新/消费者） |
 | `b30-volume-blueprint-kind-boundary.yml` | `nightly` | `scripts/native_b30_drive.mjs` | B30 卷蓝图/卷章类型边界（Volume 设计态 vs Chapter 行） |

@@ -246,14 +246,6 @@ scenarios:
     manifest: quality/acceptance/scenarios/b28-whole-chapter-revision.yml
     driver: scripts/native_b28_evidence.mjs
     entrypoint: bash scripts/quality_accept.sh b28-whole-chapter-revision --surface tauri
-  - id: b28-scope-authorization
-    title: "B28-SCOPE 章级修订作者授权范围（否定/条件/读取/局部/正向，真实模型原生）"
-    tier: nightly
-    surface: tauri
-    default_provider: splash
-    manifest: quality/acceptance/scenarios/b28-scope-authorization.yml
-    driver: scripts/native_b28_scope_drive.mjs
-    entrypoint: TAURI_NATIVE_SYSTEM_DRIVER=1 TAURI_NATIVE_TRANSPORT_PROXY=1 bash scripts/quality_accept.sh b28-scope-authorization --surface tauri --provider splash
   - id: b29-existing-character-role-revision
     title: "B29 已有角色叙事身份修订（真实工作台 roundtrip + 多主角/同名/负例）"
     tier: nightly
@@ -326,6 +318,9 @@ scenarios:
     entrypoint: scripts/quality_accept.sh author-behavior-real-llm-subset --surface tauri
 
 drafts:
+  - id: b28-scope-authorization
+    manifest: quality/acceptance/scenarios/b28-scope-authorization.yml
+    reason: "作者裁决退役共享前态七场景串行门；保留显式预注册独立真实模型验证入口，不进入 nightly 或聚合 PASS。旧原件、范围安全与模型语义义务仍归原 B28/R19。"
   - id: b87-r01-request-cost
     manifest: quality/acceptance/scenarios/b87-r01-request-cost.yml
     reason: "仅历史诊断/显式测量：依赖作者本机冻结 manifest/完整作品副本、长度与唯一 tag， 不进入全局 nightly 自动实模执行。按 B87 §38 原错误作品三轮及循环输入不计业务验收、 不强制复跑、不作签收前置；历史批次见 §11，draft 不因已有批次自动计 PASS。"

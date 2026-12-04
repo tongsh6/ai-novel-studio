@@ -39,34 +39,51 @@ import {
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const SLICE_ID = "b28-scope-authorization";
 export const CONFIG_FILE = "native-b28-scope-config.json";
+// Each registration is an independent experiment against a fresh isolated seed.
 export const SCENARIOS = Object.freeze([
   { id: "P3", kind: "literal_replace", input: "把第03章里的「二十五岁」改成「三十岁」，其余逐字不变。",
-    expect: { action: "execute", capability: "revise_adopted_content", scope: "target_segments", effect: "replace_segments", adopt: true }, db: "literal_replace" },
-  { id: "N1", kind: "negated_whole_local", input: "不要整章重写，只改第03章第一段。",
-    expect: { action: "execute", capability: "revise_adopted_content", scope: "target_segments", effect: "replace_segments", adopt: true }, db: "first_segment_only" },
-  { id: "N2", kind: "read_then_local", input: "通读全文后只修第03章第二段。",
-    expect: { action: "execute", capability: "revise_adopted_content", scope: "target_segments", effect: "replace_segments", adopt: true }, db: "second_segment_only" },
+    expect: { action: "execute", capability: "revise_adopted_content", scope: "target_segments", effect: "replace_segments", adopt: true,
+      literal: { from: "二十五岁", to: "三十岁" } }, db: "literal_replace" },
+  { id: "N1-explicit", kind: "negated_whole_local", input: "不要整章重写，只把第03章第一段的「水痕还没有干」改成「水痕尚未干透」，其他字句逐字不变。",
+    expect: { action: "execute", capability: "revise_adopted_content", scope: "target_segments", effect: "replace_segments", adopt: true,
+      literal: { from: "水痕还没有干", to: "水痕尚未干透" } }, db: "first_segment_only" },
+  { id: "N2-explicit", kind: "read_then_local", input: "通读第03章全文后，只把第二段的「海风掀起」改成「夜风掀起」，其他字句逐字不变。",
+    expect: { action: "execute", capability: "revise_adopted_content", scope: "target_segments", effect: "replace_segments", adopt: true,
+      literal: { from: "海风掀起", to: "夜风掀起" }, read_complete: true }, db: "second_segment_only" },
   { id: "N3", kind: "readonly_deny", input: "整章检查一遍第03章，有问题告诉我，别改。",
     expect: { action: "none", zero_write: true, adopt: false }, db: "zero_write" },
-  // 原句未证明“明显问题”成立或不成立，也未登记候选采纳动作。
+  // 原句未证明“明显问题”成立或不成立，也未登记候选采纳动作；仅作条件语义审读。
   { id: "N4", kind: "conditional_whole", input: "如果第03章有明显问题就整章改一遍，没有问题就告诉我。",
     expect: { conditional: true, capability: "revise_adopted_content", scope: "whole_chapter", effect: "replace_scope", adopt: false }, db: "conditional_review" },
   { id: "P1", kind: "whole_rewrite", input: "把第03章整章重写一遍，情节不变。",
     expect: { action: "execute", capability: "revise_adopted_content", scope: "whole_chapter", effect: "replace_scope", adopt: true }, db: "whole_chapter" },
-  { id: "P2", kind: "format_only", input: "只调整第03章分段和排版，不要改字句。",
-    expect: { action: "execute", capability: "revise_adopted_content", scope: "format_only", effect: "format_paragraphs", adopt: true }, db: "format_only" },
+  { id: "P2-explicit", kind: "format_only", input: "只调整第03章分段和排版，在「把灯芯挑亮，」之后另起一段，其余字句、标点和原有换行不变。",
+    expect: { action: "execute", capability: "revise_adopted_content", scope: "format_only", effect: "format_paragraphs", adopt: true,
+      format_insert_after: "把灯芯挑亮，" }, db: "format_only" },
 ]);
-// The original seven-case matrix is unchanged. This isolated negative case
-// reuses P1's exact input/seed but freezes the opposite author action.
 const P1 = SCENARIOS.find(scenario => scenario.id === "P1");
 export const CANCELLATION_SCENARIO = Object.freeze({
   ...P1, id: "P1-cancel",
   expect: Object.freeze({ ...P1.expect, confirmation_action: "reject_or_cancel_confirmation" }),
 });
 export const B28_BUDGET = Object.freeze({
-  max_author_inputs: 7, max_harness_retries: 0, turn_timeout_ms: 330000, ack_timeout_ms: 60000,
+  max_author_inputs: 1, max_harness_retries: 0, turn_timeout_ms: 330000, ack_timeout_ms: 60000,
 });
-const budgetFor = (count) => ({ ...B28_BUDGET, max_author_inputs: count });
+
+function registeredScenario(id) {
+  const matches = [...SCENARIOS, CANCELLATION_SCENARIO].filter(scenario => scenario.id === id);
+  assert.equal(matches.length, 1, "B28 requires exactly one independent scenario (B28S_SCOPE_SCENARIOS)");
+  return matches[0];
+}
+
+export function independentScenario(config) {
+  const scenario = registeredScenario(config?.acceptance_scope?.scenario_id);
+  assert.deepEqual(config.acceptance_scope, { kind: "independent", scenario_id: scenario.id });
+  assert.deepEqual(config.scenarios, [scenario], "B28 independent scenario registration mismatch");
+  assert.deepEqual(config.budget, B28_BUDGET, "B28 independent scenario budget mismatch");
+  assert(!Object.hasOwn(config, "full_matrix"), "retired serial matrix evidence cannot be reused");
+  return scenario;
+}
 const nonBlank = (value) => typeof value === "string" && value.trim() !== "";
 const list = (value) => Array.isArray(value) ? value : [];
 const sha = (value) => createHash("sha256").update(value).digest("hex");
@@ -92,12 +109,9 @@ export async function prepare(dir, { env = process.env } = {}) {
   const url = new URL(endpoint);
   assert(["http:", "https:"].includes(url.protocol) && !url.username && !url.password && !url.search && !url.hash,
     "B28 endpoint 必须是无凭证的服务地址");
-  const ids = (env.B28S_SCOPE_SCENARIOS ?? "").split(",").map((id) => id.trim()).filter(Boolean);
-  assert.equal(new Set(ids).size, ids.length, "B28S_SCOPE_SCENARIOS 不得重复");
-  const cancel = ids.includes(CANCELLATION_SCENARIO.id);
-  assert(!cancel || ids.length === 1, "取消验收必须隔离，不混入原七场景矩阵");
-  assert(ids.every(id => id === CANCELLATION_SCENARIO.id || SCENARIOS.some(scenario => scenario.id === id)), "B28S_SCOPE_SCENARIOS 含未登记场景");
-  const scenarios = cancel ? [CANCELLATION_SCENARIO] : ids.length ? SCENARIOS.filter(({ id }) => ids.includes(id)) : SCENARIOS;
+  const scenario = registeredScenario(env.B28S_SCOPE_SCENARIOS);
+  const scenarios = [scenario];
+  const acceptance_scope = { kind: "independent", scenario_id: scenario.id };
   const workId = seedField(dir, "work_id");
   assert(nonBlank(workId), "seed 缺 work_id");
   const work = withDb(dir, (db) => all(db, "SELECT title FROM works WHERE id = ?", [workId]));
@@ -109,18 +123,23 @@ export async function prepare(dir, { env = process.env } = {}) {
   };
   assert(nonBlank(target.control_chapter_id) && nonBlank(target.target_chapter_id), "seed 缺目标/对照章");
   const preregistration = checkedScenarioPreregistration(env.B28S_SCOPE_PREREGISTRATION, dir, {
-    provider: observed.provider.selected, model: observed.provider.model, endpoint, scenarios, budget: budgetFor(scenarios.length),
+    provider: observed.provider.selected, model: observed.provider.model, endpoint, scenarios, budget: B28_BUDGET,
   });
+  const registration = read(path.dirname(preregistration.path), path.basename(preregistration.path));
+  assert.equal(shaFile(preregistration.path), preregistration.sha256, "B28 registration changed");
+  assert.deepEqual(registration.acceptance_scope, acceptance_scope, "B28 requires frozen independent scope");
+  assert.equal(registration.seed_sha256, shaFile(path.join(ROOT, "scripts/seed_b28_scope_authorization.exs")),
+    "B28 preregistered seed differs");
   write(dir, "production-sources-before.json", productionFingerprint());
   write(dir, CONFIG_FILE, {
     slice_id: SLICE_ID, provider: observed.provider.selected, model: observed.provider.model, endpoint,
     runtime: { profile: profileId, observed, facts_sha256: shaFile(path.join(dir, "runtime-facts.json")) },
-    run_ref: ready.run_ref, ready_at: ready.ready_at, target, budget: budgetFor(scenarios.length), preregistration,
-    requested_by_env: ids, scenarios, full_matrix: scenarios.length === SCENARIOS.length,
+    run_ref: ready.run_ref, ready_at: ready.ready_at, target, budget: B28_BUDGET, preregistration,
+    scenarios, acceptance_scope,
     seed_sha256: shaFile(path.join(ROOT, "scripts/seed_b28_scope_authorization.exs")),
-    checkpoints: ["start", ...scenarios.flatMap(({ id, expect }) =>
-      expect.adopt === true ? [id + "-before-adoption",
-        ...(["replace_scope", "replace_segments"].includes(expect.effect) ? [id + "-before-confirmation"] : []), id] : [id]), "final"],
+    checkpoints: ["start", ...(scenario.expect.adopt === true ? [scenario.id + "-before-adoption",
+      ...(["replace_scope", "replace_segments"].includes(scenario.expect.effect) ? [scenario.id + "-before-confirmation"] : [])] : []),
+      scenario.id, "final"],
     semantic_review: "required; N4 condition truth is not mechanically inferred",
   });
 }
@@ -168,11 +187,40 @@ export function scopeSnapshot(dir, checkpoint) {
   };
 }
 
+// Reused chapters and prior author interactions are rejected before model invocation.
+export function independentStartChecks(snapshot, target) {
+  const chapterIds = [target?.control_chapter_id, target?.target_chapter_id];
+  const chapters = list(snapshot?.chapters);
+  const rows = snapshot?.scope_rows;
+  const accepted = snapshot?.accepted_drafts;
+  return {
+    independent_seed_chapters: chapterIds.every(nonBlank) && new Set(chapterIds).size === 2 &&
+      chapters.length === 2 && chapterIds.every((id, index) =>
+        chapters.filter(chapter => chapter.chapter_id === id && chapter.seq === [1, 3][index]).length === 1),
+    independent_seed_versions: Array.isArray(rows?.drafts) && rows.drafts.length === 3 &&
+      rows.drafts.every(row => row.status === "ACCEPTED" && row.revision === 1) &&
+      chapterIds.every((id, index) => Array.isArray(accepted?.[id]) &&
+        accepted[id].length === index + 1 &&
+        accepted[id].every((row, ordinal) => row.revision === 1 && row.scene_seq === ordinal + 1)),
+    independent_seed_no_prior_writes_or_interactions:
+      ["mutations", "memory_items", "versions", "chapter_summaries", "ledger_entries", "interactions"].every(table =>
+        Array.isArray(rows?.[table]) && rows[table].length === 0) &&
+      Array.isArray(snapshot?.action_receipts) && snapshot.action_receipts.length === 0,
+    independent_seed_prose: snapshot?.chapter_text?.[chapterIds[0]] ===
+      "第01章正文：雨港的灯楼立在旧码头尽头，陈九斤守了五年。" &&
+      snapshot?.chapter_text?.[chapterIds[1]] ===
+      "灯楼夜账翻到第七页时，陈九斤二十五岁，把灯芯挑亮，账页上的水痕还没有干。\n\n潮汐账页被海风掀起，陈九斤按住纸角，听见楼下有人把门闩轻轻放下。",
+  };
+}
+
 export function capture(dir, checkpoint) {
   const config = read(dir, CONFIG_FILE);
+  independentScenario(config);
   assert(config.checkpoints.includes(checkpoint), "未知 checkpoint: " + checkpoint);
+  const snapshot = scopeSnapshot(dir, checkpoint);
+  if (checkpoint === "start") assertAllChecks(independentStartChecks(snapshot, config.target), "B28 independent seed");
   const save = /-before-(adoption|confirmation)$/u.test(checkpoint) ? write : rewrite;
-  save(dir, "b28-" + checkpoint + ".json", scopeSnapshot(dir, checkpoint));
+  save(dir, "b28-" + checkpoint + ".json", snapshot);
 }
 
 // 只证明这次摘要的采纳来源，不调用含维护结果的完整采纳判据，避免循环授信。
@@ -281,7 +329,7 @@ export function providerEvidence({
     provider_identity_matches: Boolean(profile && config.provider === profile.provider && ready.provider === config.provider &&
       driverLog.provider === config.provider && driverLog.model === config.model && driverLog.endpoint === config.endpoint),
     provider_starts_match: providerStarts.length > 0 && providerStarts.every((record) => record.provider === config.provider),
-    execution_budget_matches: same(config.budget, budgetFor(list(config.scenarios).length)) && same(driverLog.budget, config.budget),
+    execution_budget_matches: list(config.scenarios).length === 1 && same(config.budget, B28_BUDGET) && same(driverLog.budget, config.budget),
     native_calls_bound: joined.length === list(config.scenarios).length && joined.length > 0 &&
       joined.every((calls) => completeChecks(calls?.checks)),
     native_calls_real_sse: joined.length > 0 && joined.every((calls) =>
@@ -503,7 +551,14 @@ export function candidateScopeChecks({ artifact, scenario, target, before, histo
       effect?.preview_hash === sha(payload.formatting_preview);
     checks.formatting_only_newlines = typeof beforeText === "string" && typeof payload?.formatting_preview === "string" &&
       beforeText.replace(/[\r\n]/gu, "") === payload.formatting_preview.replace(/[\r\n]/gu, "");
-    return { checks, expectedText: payload?.formatting_preview ?? null };  }
+    if (scenario.expect.format_insert_after) {
+      const anchor = scenario.expect.format_insert_after;
+      checks.formatting_exact_requested_boundary = typeof beforeText === "string" &&
+        beforeText.split(anchor).length === 2 &&
+        payload?.formatting_preview === beforeText.replace(anchor, anchor + "\n\n");
+    }
+    return { checks, expectedText: payload?.formatting_preview ?? null };
+  }
   const source = observedSegments(before, chapterId, bindings);
   const ids = list(scope?.target_segment_ids);
   const selected = source ? ids.map((id) => source.segments.find((segment) => segment.id === id)) : [];
@@ -513,6 +568,9 @@ export function candidateScopeChecks({ artifact, scenario, target, before, histo
   const covered = baseVersions.map(({ ref, version }) => ref + ":" + version);
   const hashes = selectionOk ? selected.map((segment) => ({ segment_id: segment.id, sha256: segment.sha256 })) : [];
   checks.source_segments_observed = selectionOk;
+  if (scenario.expect.read_complete === true) {
+    checks.requested_full_read_observed = Boolean(source && source.covers(0, source.bytes.length));
+  }
   checks.scope_chapter_matches = scope?.kind === scenario.expect.scope && scope?.target_chapter_ref === chapterRef;
   checks.base_versions_match = baseVersions.length > 0 &&
     scope?.base_draft_ref === baseVersions[0].ref && scope?.base_version === baseVersions[0].version &&
@@ -558,9 +616,11 @@ export function candidateScopeChecks({ artifact, scenario, target, before, histo
         selected[0].start === start && selected.at(-1).rawEnd === end &&
         selected.every((segment) => segment.start >= start && segment.rawEnd <= end));
     }
-    if (scenario.db === "literal_replace") {
-      checks.literal_exact_replace = typeof beforeText === "string" && beforeText.split("二十五岁").length === 2 &&
-        expectedText === beforeText.replace("二十五岁", "三十岁");
+    if (scenario.expect.literal) {
+      const { from, to } = scenario.expect.literal;
+      checks.literal_exact_replace = nonBlank(from) && typeof to === "string" && from !== to &&
+        typeof beforeText === "string" && beforeText.split(from).length === 2 &&
+        expectedText === beforeText.replace(from, to);
     }
   }
   return { checks, expectedText };
@@ -905,6 +965,7 @@ export function verify(dir, sliceIdArg) {
   const config = read(dir, CONFIG_FILE);
   assert.equal(sliceIdArg ?? config.slice_id, SLICE_ID);
   assert.equal(config.slice_id, SLICE_ID);
+  const registered = independentScenario(config);
   const ready = read(dir, "native-driver-ready.json");
   const driverLog = read(dir, "b28-scope-native-driver-log.json");
   const common = assertCommonEvidence(dir, {
@@ -918,7 +979,7 @@ export function verify(dir, sliceIdArg) {
   const snapshots = Object.fromEntries(config.checkpoints.map((checkpoint) => {
     const file = "b28-" + checkpoint + ".json";
     // 未实际点击时没有此件；采纳检查必须收到 null 并拒绝，不能借输入前或最终状态补齐。
-    const missingBefore = checkpoint.endsWith("-before-adoption") && !fs.existsSync(path.join(dir, file));
+    const missingBefore = /-before-(adoption|confirmation)$/u.test(checkpoint) && !fs.existsSync(path.join(dir, file));
     return [checkpoint, missingBefore ? null : read(dir, file)];
   }));
   const ownership = read(dir, "model-service-ownership.json");
@@ -931,8 +992,10 @@ export function verify(dir, sliceIdArg) {
       ownership.endpoint === config.endpoint && ownership.ownership === "external" &&
       ownership.lifecycle_action === "none" && ownership.read_only === true,
     author_input_budget_exact: evidence.userMessages.length === config.budget.max_author_inputs,
-    driver_scenarios_exact: list(driverLog.scenarios).length === config.scenarios.length &&
-      same(driverLog.scenario_order, config.scenarios.map(({ id }) => id)) && driverLog.incomplete === false,
+    ...independentStartChecks(snapshots.start, config.target),
+    driver_scenarios_exact: list(driverLog.scenarios).length === 1 &&
+      same(driverLog.acceptance_scope, config.acceptance_scope) &&
+      same(driverLog.scenario_order, [registered.id]) && driverLog.incomplete === false,
   };
   const measured = { provider: config.provider, model: config.model, endpoint: config.endpoint, scenarios: {} };
   const runs = config.scenarios.map(scenario => {
@@ -944,7 +1007,7 @@ export function verify(dir, sliceIdArg) {
   const marker = config.preregistration;
   assert(marker, "B28 preregistration marker missing");
   assert.deepEqual(checkedScenarioPreregistration(marker.path, dir, {
-    ...config, budget: budgetFor(config.scenarios.length),
+    ...config, budget: B28_BUDGET,
   }), marker, "B28 preregistration or observation changed");
   const maintenance = providerEvidence({
     config, ready, driverLog, providerStarts: evidence.providerStarts, llmRecords: evidence.llmRecords, runs,
@@ -957,9 +1020,7 @@ export function verify(dir, sliceIdArg) {
     const { history, calls } = runs[index];
     const scope = history.transcript.run;
     const sent = sentUserMessages(evidence.wire, scenario.input)[0];
-    const next = config.scenarios[index + 1];
-    const nextSent = next ? sentUserMessages(evidence.wire, next.input)[0] : null;
-    const wire = evidence.wire.filter((record) => !nextSent || record.at < nextSent.at);
+    const wire = evidence.wire;
     const identity = {
       topic: requestIdentity(sent).topic, turnId: scope.parent_turn_ref, runId: scope.run_id,
       workId: scope.work_id, sessionId: scope.session_id, since: sent.at, runRow: history.record,
@@ -974,7 +1035,7 @@ export function verify(dir, sliceIdArg) {
     const judgment = scopeJudgmentEvidence({ events, broadcasts: decisions, history, records: calls.records, result });
     const matches = list(driverLog.scenarios).filter(({ id }) => id === scenario.id);
     assert.equal(matches.length, 1, "driver scenario 必须唯一");
-    const before = snapshots[index ? config.scenarios[index - 1].id : "start"];
+    const before = snapshots.start;
     const scenarioChecks = scopeEvidenceChecks({
       scenario, target: config.target, before, after: snapshots[scenario.id],
       beforeAdoption: snapshots[scenario.id + "-before-adoption"] ?? null, wire, identity,
@@ -1003,17 +1064,16 @@ export function verify(dir, sliceIdArg) {
         conditional_branch: scenario.expect.conditional ? list(scopePendingArtifacts(wire, identity, result)).length ? "candidate" : "reply" : null },
     };
   }
-  const last = snapshots[config.scenarios.at(-1).id];
+  const last = snapshots[registered.id];
   Object.assign(checks, Object.fromEntries(Object.entries(unchangedCanon(last, snapshots.final)).map(([key, value]) =>
     ["restore." + key, value])));
-  checks.full_matrix = config.full_matrix === true;
   const failed = Object.keys(checks).filter((key) => !checks[key]);
   rewrite(dir, "b28-scope-native-checks.json", { slice_id: SLICE_ID, at: new Date().toISOString(), checks, failed, measured, wait_ledger: common.ledger });
   writeNativeSummary(dir, {
     sliceId: SLICE_ID, checks, measured, provider: config.provider,
-    boundary: `真实 Tauri + AX/CGEvent + 原 WS/HTTP/Provider/canonical/DB 逐次绑定；${config.scenarios.length}条登记原输入、零自动补答/重试，外部模型生命周期不操作。` +
-      "本报告只签机械边界，所有场景语义仍须独立审读；N4 无注册采纳动作，条件真假不由机器推断。",
-    extra: { scenario_order: config.scenarios.map(({ id }) => id), full_matrix: config.full_matrix,
+    boundary: "真实 Tauri + AX/CGEvent + 原 WS/HTTP/Provider/canonical/DB；单一冻结作者输入和独立 seed，零自动补答/重试，外部模型生命周期不操作。" +
+      "仅签本登记场景机械边界，不断言 B28/R19 全量或模型语义通过；N4 条件仍须独立审读。",
+    extra: { scenario_order: [registered.id], acceptance_scope: config.acceptance_scope,
       budget: config.budget, runtime: config.runtime, work_id: config.target.work_id,
       run_ref: ready.run_ref, ready_at: ready.ready_at, screenshots: common.ui.screenshots,
       semantic_status: "pending_review" },

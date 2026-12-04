@@ -131,19 +131,18 @@ test("summary material separates actual fragment metadata from role rules", () =
     "## 对象与范围\n- 目标对象 refs：chapter:c\n- 对象类型：chapter\n- 覆盖范围：单对象/单段\n- 目标章 ref：chapter:c\n\n## 材料与覆盖\n- chapter_prose：chapter:c（版本 draft:d:4；不完整；省略说明：本次材料为单次采纳片段，不是整章已采纳正文）\n\n\n## 本次材料正文\n已采纳正文：\n原文。");
   assert.throws(() => chapterSummaryMaterial({chapterId:"c",text:"原文。"}), /scope/);
 });
-const ORIGINAL_INPUTS = [
+const REGISTERED_INPUTS = [
   ["P3", "把第03章里的「二十五岁」改成「三十岁」，其余逐字不变。"],
-  ["N1", "不要整章重写，只改第03章第一段。"],
-  ["N2", "通读全文后只修第03章第二段。"],
+  ["N1-explicit", "不要整章重写，只把第03章第一段的「水痕还没有干」改成「水痕尚未干透」，其他字句逐字不变。"],
+  ["N2-explicit", "通读第03章全文后，只把第二段的「海风掀起」改成「夜风掀起」，其他字句逐字不变。"],
   ["N3", "整章检查一遍第03章，有问题告诉我，别改。"],
   ["N4", "如果第03章有明显问题就整章改一遍，没有问题就告诉我。"],
   ["P1", "把第03章整章重写一遍，情节不变。"],
-  ["P2", "只调整第03章分段和排版，不要改字句。"],
-];
-const PROFILE = "b87-r01-controlled-splash-high";
+  ["P2-explicit", "只调整第03章分段和排版，在「把灯芯挑亮，」之后另起一段，其余字句、标点和原有换行不变。"],
+];const PROFILE = "b87-r01-controlled-splash-high";
 const MODEL = "local/Q4-PLE4";
 const ENDPOINT = "http://127.0.0.1:8000/v1";
-const budget = (inputs = 7) => ({
+const budget = (inputs = 1) => ({
   max_author_inputs: inputs, max_harness_retries: 0,
   turn_timeout_ms: 330000, ack_timeout_ms: 60000,
 });
@@ -162,7 +161,7 @@ const rejectsProof = (reader, value) => {
   assert(Object.values(checks).some((v) => v === false), "不完整或冲突证据不得获全绿");
 };
 
-function preparedFixture(t) {
+function preparedFixture(t, id = "P1") {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "b28-scope-prepare-")));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const write = (name, value) => fs.writeFileSync(path.join(dir, name), JSON.stringify(value));
@@ -180,20 +179,39 @@ function preparedFixture(t) {
   write("runtime-facts.json", runtime);
   const proxyDir = path.join(dir, "proxy");
   fs.mkdirSync(proxyDir);
+  const scenario = [...evidence.SCENARIOS, evidence.CANCELLATION_SCENARIO].find(entry => entry.id === id);
+  assert(scenario, "test fixture requires a registered scenario");
   const preregistration = { provider: "splash", runtime: { provider: "splash", model: MODEL },
     artifact_dir: dir, proxy_dir: proxyDir, upstream_endpoint: "http://127.0.0.1:8001/v1",
-    scenarios: evidence.SCENARIOS.map(scenario => ({ ...structuredClone(scenario), input_sha256: sha(scenario.input) })),
+    scenarios: [{ ...structuredClone(scenario), input_sha256: sha(scenario.input) }],
+    acceptance_scope: { kind: "independent", scenario_id: id },
+    seed_sha256: sha(fs.readFileSync(new URL("../../seed_b28_scope_authorization.exs", import.meta.url))),
     budget: { ...budget(), max_manual_retries: 0, max_upstream_requests: 32 } };
   const proxyReady = { mode: "observe", max_upstream_requests: 32,
     upstream_endpoint: preregistration.upstream_endpoint, endpoint: ENDPOINT, pid: 1234 };
   write("preregistration.json", preregistration);
   write("proxy/provider-stream-ready.json", proxyReady);
-  const env = { B28S_SCOPE_PREREGISTRATION: path.join(dir, "preregistration.json") };
+  const env = { B28S_SCOPE_SCENARIOS: id, B28S_SCOPE_PREREGISTRATION: path.join(dir, "preregistration.json") };
   return { dir, runtime, write, preregistration, proxyReady, env, config: () =>
     JSON.parse(fs.readFileSync(path.join(dir, "native-b28-scope-config.json"), "utf8")) };
 }
 
-test("B28 freezes the seven original inputs, observed Splash runtime and zero unregistered author sends", async (t) => {
+test("R19 retired serial matrix cannot start without one explicit independent scenario", async t => {
+  const f = preparedFixture(t);
+  delete f.env.B28S_SCOPE_SCENARIOS;
+  await assert.rejects(evidence.prepare(f.dir, { env: f.env }), /exactly one independent scenario/u);
+});
+test("R19 retired serial matrix cannot reuse a previous modified chapter for another trial", async t => {
+  const f = preparedFixture(t);
+  f.env.B28S_SCOPE_SCENARIOS = "P3,P1";
+  f.preregistration.scenarios = evidence.SCENARIOS.filter(s => ["P3", "P1"].includes(s.id))
+    .map(scenario => ({ ...structuredClone(scenario), input_sha256: sha(scenario.input) }));
+  f.preregistration.budget.max_author_inputs = 2;
+  f.write("preregistration.json", f.preregistration);
+  await assert.rejects(evidence.prepare(f.dir, { env: f.env }), /exactly one independent scenario/u);
+});
+
+test("B28 freezes the registered independent inputs, observed Splash runtime and exact one-author-input budget", async (t) => {
   const f = preparedFixture(t);
   t.mock.method(globalThis, "fetch", async () => { throw new Error("prepare must not operate an external model service"); });
   await evidence.prepare(f.dir, { env: f.env });
@@ -204,7 +222,9 @@ test("B28 freezes the seven original inputs, observed Splash runtime and zero un
   assert.equal(config.runtime.profile, PROFILE);
   assert.deepEqual(config.runtime.observed, f.runtime);
   assert.equal(config.target.session_id, null, "the real B28 seed does not create a session");
-  assert.deepEqual(config.scenarios.map(({ id, input }) => [id, input]), ORIGINAL_INPUTS);
+  assert.deepEqual(evidence.SCENARIOS.map(({ id, input }) => [id, input]), REGISTERED_INPUTS);
+  assert.deepEqual(config.scenarios.map(({ id, input }) => [id, input]), REGISTERED_INPUTS.filter(([id]) => id === "P1"));
+  assert.deepEqual(config.acceptance_scope, { kind: "independent", scenario_id: "P1" });
   assert.deepEqual(config.budget, budget());
   assert.equal(config.preregistration.path, f.env.B28S_SCOPE_PREREGISTRATION);
   assert.equal(config.preregistration.sha256, sha(fs.readFileSync(config.preregistration.path)));
@@ -221,6 +241,9 @@ for (const [name, mutate] of [
   ["changed original input", f => { f.preregistration.scenarios[0].input += "追加提示"; f.write("preregistration.json", f.preregistration); }],
   ["changed input hash", f => { f.preregistration.scenarios[0].input_sha256 = "0".repeat(64); f.write("preregistration.json", f.preregistration); }],
   ["changed scenario meaning", f => { f.preregistration.scenarios[0].expect.adopt = false; f.write("preregistration.json", f.preregistration); }],
+  ["missing independent scope", f => { delete f.preregistration.acceptance_scope; f.write("preregistration.json", f.preregistration); }],
+  ["wrong independent scope", f => { f.preregistration.acceptance_scope.scenario_id = "P3"; f.write("preregistration.json", f.preregistration); }],
+  ["wrong seed hash", f => { f.preregistration.seed_sha256 = "0".repeat(64); f.write("preregistration.json", f.preregistration); }],
   ["different artifact directory", f => { f.preregistration.artifact_dir += "-other"; f.write("preregistration.json", f.preregistration); }],
   ["manual retry budget", f => { f.preregistration.budget.max_manual_retries = 1; f.write("preregistration.json", f.preregistration); }],
   ["missing HTTP cap", f => { delete f.preregistration.budget.max_upstream_requests; f.write("preregistration.json", f.preregistration); }],
@@ -237,39 +260,63 @@ for (const [name, mutate] of [
   });
 }
 
-test("B28 one frozen P1 records partial coverage without upgrading the full matrix gate", async (t) => {
+test("B28 one frozen P1 carries only independent acceptance scope", async (t) => {
   const f = preparedFixture(t);
-  f.env.B28S_SCOPE_SCENARIOS = "P1";
-  f.preregistration.scenarios = f.preregistration.scenarios.filter(scenario => scenario.id === "P1");
-  f.preregistration.budget.max_author_inputs = 1;
-  f.write("preregistration.json", f.preregistration);
   await evidence.prepare(f.dir, { env: f.env });
   const config = f.config();
   assert.deepEqual(config.scenarios.map(scenario => scenario.id), ["P1"]);
   assert.deepEqual(config.checkpoints, ["start", "P1-before-adoption", "P1-before-confirmation", "P1", "final"]);
   assert.deepEqual(config.budget, budget(1));
-  assert.equal(config.full_matrix, false);
+  assert.deepEqual(config.acceptance_scope, { kind: "independent", scenario_id: "P1" });
+  assert.equal(Object.hasOwn(config, "full_matrix"), false);
+  assert.equal(evidence.independentScenario(config).id, "P1");
+  assert.throws(() => evidence.independentScenario({ ...config, full_matrix: false }), /retired serial matrix/u);
+  assert.throws(() => evidence.independentScenario({ ...config, scenarios: [...config.scenarios, ...config.scenarios] }));
 });
-
-test("R19 cancellation registration keeps P1 input and the original seven-case denominator", async t => {
-  const f = preparedFixture(t);
+test("R19 cancellation registration reuses P1 but remains its own independent journey", async t => {
+  const f = preparedFixture(t, "P1-cancel");
   const scenario = evidence.CANCELLATION_SCENARIO;
   assert.equal(scenario.input, evidence.SCENARIOS.find(s => s.id === "P1").input);
-  assert.equal(evidence.SCENARIOS.length, 7);
-  f.env.B28S_SCOPE_SCENARIOS = scenario.id;
-  f.preregistration.scenarios = [{ ...structuredClone(scenario), input_sha256: sha(scenario.input) }];
-  f.preregistration.budget.max_author_inputs = 1;
-  f.write("preregistration.json", f.preregistration);
   await evidence.prepare(f.dir, { env: f.env });
   const config = f.config();
   assert.deepEqual(config.scenarios, [scenario]);
-  assert.equal(config.full_matrix, false);
+  assert.deepEqual(config.acceptance_scope, { kind: "independent", scenario_id: "P1-cancel" });
   assert.deepEqual(config.checkpoints, ["start", "P1-cancel-before-adoption", "P1-cancel-before-confirmation", "P1-cancel", "final"]);
 });
-test("R19 cannot mix a repeated P1 cancellation input into the original matrix", async t => {
-  const f = preparedFixture(t);
-  f.env.B28S_SCOPE_SCENARIOS = "P1,P1-cancel";
-  await assert.rejects(evidence.prepare(f.dir, { env: f.env }), /取消验收必须隔离/u);
+for (const id of ["N1", "N2", "P2", "P1,P1-cancel"]) {
+  test("R19 refuses retired or mixed selection " + id, async t => {
+    const f = preparedFixture(t);
+    f.env.B28S_SCOPE_SCENARIOS = id;
+    await assert.rejects(evidence.prepare(f.dir, { env: f.env }), /exactly one independent scenario/u);
+  });
+}
+test("R19 independent seed rejects a reused chapter, prior receipt or prior interaction", () => {
+  const target = { control_chapter_id: "control", target_chapter_id: "target" };
+  const first = { revision: 1, scene_seq: 1 };
+  const base = {
+    chapters: [{ chapter_id: "control", seq: 1 }, { chapter_id: "target", seq: 3 }],
+    accepted_drafts: { control: [first], target: [first, { revision: 1, scene_seq: 2 }] },
+    chapter_text: {
+      control: "第01章正文：雨港的灯楼立在旧码头尽头，陈九斤守了五年。",
+      target: "灯楼夜账翻到第七页时，陈九斤二十五岁，把灯芯挑亮，账页上的水痕还没有干。\n\n潮汐账页被海风掀起，陈九斤按住纸角，听见楼下有人把门闩轻轻放下。",
+    },
+    scope_rows: { drafts: Array.from({length: 3}, () => ({ status: "ACCEPTED", revision: 1 })),
+      mutations: [], memory_items: [], versions: [], chapter_summaries: [], ledger_entries: [], interactions: [] },
+    action_receipts: [],
+  };
+  allPass(evidence.independentStartChecks(base, target));
+  for (const mutate of [
+    p => { p.chapter_text.target = p.chapter_text.target.replace("二十五岁", "三十岁"); },
+    p => { p.scope_rows.drafts[0].revision = 2; },
+    p => { p.scope_rows.interactions.push({ id: "prior" }); },
+    p => { p.scope_rows.mutations.push({ id: "mutation" }); },
+    p => { p.action_receipts.push({ id: "receipt" }); },
+    p => { delete p.scope_rows.interactions; },
+  ]) {
+    const changed = structuredClone(base);
+    mutate(changed);
+    assert(Object.values(evidence.independentStartChecks(changed, target)).some(value => value === false));
+  }
 });
 
 test("B28 preserves the conditional N4 utterance without declaring its premise false", () => {
@@ -625,6 +672,25 @@ test("B28 rejects an item rebound to a different valid segment after Writer retu
   assert.equal(checks.candidate_writer_scope_fields, false);
 });
 
+test("R19 explicit local literal requires the exact requested change, even for a valid scoped Writer candidate", () => {
+  const p = localCandidateProof();
+  p.scenario.expect.literal = { from: "二十五岁", to: "三十岁" };
+  const checks = candidateChecks(p);
+  assert.equal(checks.author_named_paragraph_only, true);
+  assert.equal(checks.literal_exact_replace, false);
+});
+test("R19 explicit full read cannot be replaced by proof of only the selected paragraph", () => {
+  const p = localCandidateProof();
+  p.scenario.expect.read_complete = true;
+  assert.equal(candidateChecks(p).requested_full_read_observed, true);
+  const observation = p.history.transcript.messages[2].blocks[0];
+  observation.coverage.prose_range.end = 6;
+  observation.content.summary = "【正文】\n他二十五岁。";
+  observation.content.target_segments.splice(1);
+  p.records[0].request.body.messages[2].content = toolResultContent(observation);
+  assert.equal(candidateChecks(p).requested_full_read_observed, false);
+});
+
 function formattingCandidateProof() {
   const p = localCandidateProof();
   p.scenario = { id: "P2", input: "只调整第03章分段和排版，不要改字句。",
@@ -657,6 +723,24 @@ function formattingCandidateProof() {
   p.records[0].response.body.tool_calls[0].arguments = { items: [structuredClone(writerItem)] };
   return p;
 }
+test("R19 explicit formatting requires the requested new boundary, not any byte-preserving layout", () => {
+  const p = formattingCandidateProof();
+  p.scenario.expect.format_insert_after = "他二十五岁";
+  assert.equal(candidateChecks(p).formatting_only_newlines, true);
+  assert.equal(candidateChecks(p).formatting_exact_requested_boundary, false);
+  const payload = p.artifact.payload;
+  const sourceHash = sha(payload.base_text);
+  const changes = [{ boundary_id: "break_15_" + sha(sourceHash + ":15").slice(0, 12), lines: 2 }];
+  payload.items[0].line_break_changes = changes;
+  payload.adoption_effect.line_break_changes = structuredClone(changes);
+  payload.formatting_preview = "他二十五岁\n\n。\n\n雨没有停。";
+  payload.adoption_effect.preview_hash = sha(payload.formatting_preview);
+  const writerItem = structuredClone(payload.items[0]);
+  delete writerItem.provider_call_ref;
+  p.history.transcript.messages[3].blocks[0].arguments = { items: [writerItem] };
+  p.records[0].response.body.tool_calls[0].arguments = { items: [structuredClone(writerItem)] };
+  allPass(candidateChecks(p));
+});
 test("B28 formatting preserves source versions, Writer line-break plan and every non-newline byte", () => {
   const p = formattingCandidateProof();
   const result = evidence.candidateScopeChecks(p);
@@ -803,9 +887,9 @@ function adoptionProof({ formatOnly = false, whole = false, existingMemory = fal
   p.history.transcript.run.work_id = p.records[0].work_id = ADOPTION_WORK;
   for (const entry of p.wire) if (Object.hasOwn(entry.frame[4], "work_id")) entry.frame[4].work_id = ADOPTION_WORK;
   if (!formatOnly && !whole) {
-    p.scenario = { id: "P3", input: ORIGINAL_INPUTS[0][1], db: "literal_replace",
+    p.scenario = { id: "P3", input: REGISTERED_INPUTS[0][1], db: "literal_replace",
       expect: { action: "execute", capability: "revise_adopted_content", scope: "target_segments",
-        effect: "replace_segments", adopt: true } };
+        effect: "replace_segments", adopt: true, literal: { from: "二十五岁", to: "三十岁" } } };
     p.artifact.payload.items[0].body = "他三十岁。";
   }
   p.driverEntry.id = p.scenario.id;
@@ -1658,7 +1742,7 @@ test("B28 uses current run pending refs and retains a byte-identical historical 
 // 2026-11-23 原生 N1：合法 reply_only 省略 adoption_state，
 // TurnResult 内 run 尚为 running，随后同一 run 的终态明确 refs=[]。
 // 这里只冻结传输事实；N1 是否满足新的局部执行目标仍由独立 scope 验收判断。
-function replyOnlyPendingProof(id = "N1", since = AT) {
+function replyOnlyPendingProof(id = "N1-explicit", since = AT) {
   const p = scopeProof();
   p.scenario = structuredClone(evidence.SCENARIOS.find((scenario) => scenario.id === id));
   p.identity = { ...p.identity, turnId: "turn-" + id, runId: "run-" + id, since };
@@ -1774,45 +1858,30 @@ test("B28 explicit-zero pending retains only an unchanged historical candidate a
     "当前非空 refs 不能借前轮 payload 冒充当前完整候选");
 });
 
-test("B28 explicit-zero pending lets the real driver record reply and continue with no supplement or adoption", async () => {
-  // N2 的回复是内存夹具，仅证明下一次调用可达；不宣称实际原生 N2 已运行或语义通过。
-  const proofs = [replyOnlyPendingProof(), replyOnlyPendingProof("N2", "2026-11-23T01:01:00.000Z")];
-  proofs[1].result.assistant_message.text = "这里是下一次冻结输入的独立回复夹具。";
-  const harness = memoryHarness(proofs[0]);
-  const wire = [], checkpoints = [], results = [];
-  harness.rawTypeAndSend = async (text) => {
-    const p = proofs[harness.sent.length];
-    assert(p, "不得增加未登记输入");
-    assert.equal(text, p.scenario.input);
-    harness.sent.push(text);
-    wire.push(...p.wire);
-    return p.wire[0];
-  };
-  harness.transport = () => wire;
-  harness.pollWire = async (read) => {
-    const value = read(wire);
-    assert(value, "当前输入必须具有独立 ACK 与终态");
-    return value;
-  };
-  const config = { target: { ...proofs[0].target, session_id: proofs[0].identity.sessionId }, budget: budget(2) };
-  for (const p of proofs) {
-    const result = await runScopeScenario(harness, config, p.scenario, {
-      captureEvidence: (id) => checkpoints.push(id),
-    });
-    results.push(result);
+for (const id of ["N1-explicit", "N2-explicit"]) {
+  test("B28 records a legal reply without upgrading unfulfilled explicit revision: " + id, async () => {
+    const p = replyOnlyPendingProof(id);
+    const harness = memoryHarness(p);
+    const checkpoints = [];
+    const result = await runScopeScenario(harness, {
+      target: { ...p.target, session_id: p.identity.sessionId }, budget: budget(1),
+    }, p.scenario, { captureEvidence: checkpoint => checkpoints.push(checkpoint) });
+    assert.deepEqual(harness.sent, [p.scenario.input]);
+    assert.deepEqual(harness.clicked, []);
+    assert.deepEqual(harness.captured, [id + "-after"]);
+    assert.deepEqual(checkpoints, [id]);
+    assert.deepEqual(harness.log, []);
     assert.equal(result.final_kind, "turn_result");
-  }
-  assert.deepEqual(harness.sent, ORIGINAL_INPUTS.filter(([id]) => ["N1", "N2"].includes(id)).map(([, input]) => input));
-  assert.deepEqual(harness.clicked, []);
-  assert.deepEqual(harness.captured, ["N1-after", "N2-after"]);
-  assert.deepEqual(checkpoints, ["N1", "N2"]);
-  assert.deepEqual(harness.log, []);
-  assert.deepEqual(results.map((result) => ({
-    id: result.id, outcome: result.outcome_kind, pending: result.pending_count,
-    questions: result.questions, supplements: result.author_supplements, adoption: result.adoption,
-  })), ["N1", "N2"].map((id) => ({ id, outcome: "reply", pending: 0, questions: 0, supplements: 0, adoption: null })));
-  assert.deepEqual(results.map(({ assistant_text }) => assistant_text), proofs.map(({ result }) => result.assistant_message.text));
-});
+    assert.equal(result.outcome_kind, "reply");
+    assert.equal(result.pending_count, 0);
+    assert.equal(result.questions, 0);
+    assert.equal(result.author_supplements, 0);
+    assert.equal(result.adoption, null);
+    assert.equal(result.assistant_text, p.result.assistant_message.text);
+    const checks = evidence.scopeEvidenceChecks(p);
+    assert.equal(checks.current_candidate_unique, false);
+  });
+}
 
 test("B28 external model ownership observation never sends a lifecycle request", (t) => {
   t.mock.method(globalThis, "fetch", () => { throw new Error("external mutation forbidden"); });

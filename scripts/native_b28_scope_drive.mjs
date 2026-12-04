@@ -21,6 +21,7 @@ import {
 import { capturePendingItemViews, waitAdoptionMaintenance } from "./lib/native_ui/authoring_pending_driver.mjs";
 import { committedTurnResultMatchesRows } from "./lib/native_ui/adoption_contract.mjs";
 import { scopePendingArtifacts, adoptionOpeningCheckpointChecks, cancelledCandidateView } from "./native_b28_scope_evidence.mjs";
+import { independentScenario } from "./native_b28_scope_evidence.mjs";
 
 const EVIDENCE = path.join(ROOT, "scripts/native_b28_scope_evidence.mjs");
 const CONFIG = "native-b28-scope-config.json";
@@ -232,7 +233,7 @@ export async function main(artifact) {
     slice_id: config.slice_id, provider: config.provider, model: config.model, endpoint: config.endpoint,
     budget: config.budget, runtime: config.runtime, work_id: config.target.work_id,
     work_title: config.target.work_title, scenario_order: config.scenarios.map(({ id }) => id),
-    full_matrix: config.full_matrix, scenarios: results,
+    acceptance_scope: config.acceptance_scope, scenarios: results,
     incomplete: Boolean(failure), failure_reason: failure?.message ?? null,
     transport_frames: harness.transport().length,
   });
@@ -240,7 +241,7 @@ export async function main(artifact) {
     runEvidenceMode(EVIDENCE, "prepare", dir);
     config = readJson(path.join(dir, CONFIG));
     assert.equal(config.budget.max_harness_retries, 0, "本批禁止 harness 重试");
-    assert.equal(config.budget.max_author_inputs, config.scenarios.length, "本批作者输入预算不一致");
+    const scenario = independentScenario(config);
     fs.writeFileSync(path.join(dir, "model-service-ownership.json"),
       JSON.stringify(observeExternalModelService(config), null, 2));
     await harness.runStep("maintenance", "launch_app", () => harness.rawLaunchApp());
@@ -248,24 +249,21 @@ export async function main(artifact) {
     await ensureWorkSelected(harness, config.target.work_title, "initial");
     harness.capture("01-workbench");
     runEvidenceMode(EVIDENCE, "capture", dir, ["start"]);
-    for (const scenario of config.scenarios) {
-      const result = await runScopeScenario(harness, config, scenario, {
-        captureEvidence: (checkpoint) => {
-          runEvidenceMode(EVIDENCE, "capture", dir, [checkpoint]);
-          return readJson(path.join(dir, `b28-${checkpoint}.json`));
-        },
-        readMaintenanceRecords: () => logs(path.join(dir, "app-log")),
-      });
-      results.push(result);
-      writeDriverLog();
-      assert.equal(result.final_kind, "turn_result", `scenario_incomplete:${scenario.id}:${result.final_kind}`);
-    }
+    const result = await runScopeScenario(harness, config, scenario, {
+      captureEvidence: (checkpoint) => {
+        runEvidenceMode(EVIDENCE, "capture", dir, [checkpoint]);
+        return readJson(path.join(dir, `b28-${checkpoint}.json`));
+      },
+      readMaintenanceRecords: () => logs(path.join(dir, "app-log")),
+    });
+    results.push(result);
+    writeDriverLog();
+    assert.equal(result.final_kind, "turn_result", `scenario_incomplete:${scenario.id}:${result.final_kind}`);
     await harness.runStep("restore", "close_relaunch_after_adoptions", () => harness.rawCloseAppAndRelaunch());
     await harness.runStep("maintenance", "workbench_ready:final", () => harness.rawWaitWorkbenchSettled("final"));
     await ensureWorkSelected(harness, config.target.work_title, "final");
-    if (config.scenarios.length === 1 &&
-        config.scenarios[0].expect.confirmation_action === "reject_or_cancel_confirmation") {
-      await waitCancelledCandidate(harness, config, config.scenarios[0], results[0].adoption);
+    if (scenario.expect.confirmation_action === "reject_or_cancel_confirmation") {
+      await waitCancelledCandidate(harness, config, scenario, result.adoption);
     }
     harness.capture("02-final");
     runEvidenceMode(EVIDENCE, "capture", dir, ["final"]);
