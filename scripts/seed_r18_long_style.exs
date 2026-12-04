@@ -8,7 +8,7 @@ Code.require_file("lib/tianlong_fixture.exs", __DIR__)
 
 bytes = File.read!("quality/acceptance/fixtures/tianlong-r18-cp1.json")
 
-"cf8b467e12bebca0cb0effe9941c61b56f8119d80bf58e57d8139cd7d87d0281" =
+"abfbbb0c8cc2545895e09ebd7549b27f1a1b44062e6b483f5301a2e1a9093614" =
   :crypto.hash(:sha256, bytes) |> Base.encode16(case: :lower)
 
 %{"schema" => "tianlong-r18-cp1/v1"} = extension = Jason.decode!(bytes)
