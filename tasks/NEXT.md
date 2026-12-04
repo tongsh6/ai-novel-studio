@@ -6,7 +6,7 @@
 
 | 任务 | 说明 | 状态来源 |
 |---|---|---|
-| B87 | **R18 doing / NOT PASS（正式 10/12）**。作者确认 [R08 限域结案](slices/B87-model-interaction-request-projection/R08.md#2026-12-04-作者确认限域结案与-r18-调度)：系统机制、真实主链44+1、三wire确定性与原F工程已证；M02/M18 未PASS由B27保留模型语义义务，Responses/Anthropic未测归B82。现进入长篇专业创作全链回归：核当前原生创作/修订/质量/采纳证据，沿天龙统一语料补真实长篇与风格、完整正文和I10盲评；复用已有有效证据，不打磨单次模型行为。R19仍待R18。 | [B87](slices/B87-model-interaction-request-projection.md) |
+| B87 | **R18 doing / NOT PASS（正式 10/12）**。作者确认 [R08 限域结案](slices/B87-model-interaction-request-projection/R08.md#2026-12-04-作者确认限域结案与-r18-调度)：系统机制、真实主链44+1、三wire确定性与原F工程已证；M02/M18 未PASS由B27保留模型语义义务，Responses/Anthropic未测归B82。[R18 CP0](slices/B87-model-interaction-request-projection/R18.md#2026-12-04-开工核定有限专业创作回归) 已核既有适格证据及差额，专业链128/128、真实Tauri受控质量修订76/76；下一CP1冻结天龙真实长章完整材料、局部/整章修订及风格消费样本，后续连续创作和I10盲评，不以替身代实模，不重复已证机制。R19仍待R18。 | [B87](slices/B87-model-interaction-request-projection.md) |
 ## 后续候选
 
 | 任务 | 承接结果 / 依赖 | 状态来源 |
