@@ -128,7 +128,12 @@ test("frozen multi-run progress wait binds each actual send exactly once to one 
   const wire = [sent, ack, milestone(1, 340_000), secondSent, secondAck,
     milestone(1, 750_000, { run_id: "run-two", run_ref: "run-two", event_id: "evt-second" })];
   const observation = { policy: () => ({ kind: "run_progress_v1", silence_ms: 360_000,
-    total_ms: 900_000, author_sends: 2 }), wire: () => wire };
+    total_ms: 900_000, author_sends: 2, author_inputs: ["first author input", "second author input"] }),
+    wire: () => [
+      { ...wire[0], frame: [...wire[0].frame.slice(0, 4), { ...wire[0].frame[4], text: "first author input" }] },
+      ...wire.slice(1, 3), secondSent, ...wire.slice(4),
+    ] };
+  secondSent.frame[4].text = "second author input";
   const ledger = () => new WaitLedger(clock, budgetsFor("splash"), observation);
   const begin = (id, at, run_scope) => ({ op: "begin", id, at: clock + at, kind: "turn", label: id, run_scope });
   const end = (id, at) => ({ op: "finish", id, at: clock + at });
@@ -150,6 +155,11 @@ test("frozen multi-run progress wait binds each actual send exactly once to one 
     skipped.accept(end(id, finish));
   }
   assert.throws(() => skipped.accept(second), /run_wait_send_order/);
+  const incorrectInput = ledger();
+  commands.slice(0, 2).forEach(command => incorrectInput.accept(command));
+  secondSent.frame[4].text = "a different author input";
+  assert.throws(() => incorrectInput.accept(second), /run_wait_input_mismatch/);
+  secondSent.frame[4].text = "second author input";
   const root = ledger();
   commands.slice(0, 3).forEach(command => root.accept(command));
   assert.throws(() => root.check(clock + 900_000), /turn_total_timeout/);

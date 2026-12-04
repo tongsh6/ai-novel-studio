@@ -402,6 +402,39 @@ test("B33 binds progress waiting to one frozen input and the original owned root
   });
 });
 
+test("B33 admits a prospectively scoped ordered sequence to the existing shared progress wait", async (t) => {
+  const fixture = providerFixture(t);
+  const frozen = JSON.parse(fs.readFileSync(fixture.env.B33_NATIVE_PREREGISTRATION));
+  const ids = ["S2", "S3", "S6"];
+  frozen.scenarios = frozen.scenarios.filter(s => ids.includes(s.id));
+  frozen.acceptance_scope = { kind: "scoped", scenario_ids: ids };
+  frozen.budget.root_timeout_ms = 2_400_000;
+  frozen.run_wait_policy = "run_progress_v1";
+  fixture.write("preregistration.json", frozen);
+  await prepare(fixture.dir, { env: { ...fixture.env, B33_SCENARIOS: ids.join(",") } });
+  const config = fixture.config();
+  assert.deepEqual(config.scenarios.map(s => s.id), ids);
+  assert.deepEqual(config.preregistration.run_wait_policy, {
+    kind: "run_progress_v1", silence_ms: 330_000, total_ms: 2_400_000,
+  });
+  assert.equal(config.full_matrix, false);
+});
+
+for (const [name, declare] of [
+  ["unregistered multi-input wait", undefined],
+  ["out-of-order multi-input wait", { kind: "scoped", scenario_ids: ["S3", "S2"] }],
+  ["incomplete multi-input wait", { kind: "scoped", scenario_ids: ["S2"] }],
+]) test("B33 rejects " + name, async (t) => {
+  const fixture = providerFixture(t);
+  const frozen = JSON.parse(fs.readFileSync(fixture.env.B33_NATIVE_PREREGISTRATION));
+  frozen.scenarios = frozen.scenarios.filter(s => ["S2", "S3"].includes(s.id));
+  frozen.acceptance_scope = declare;
+  frozen.budget.root_timeout_ms = 2_400_000;
+  frozen.run_wait_policy = "run_progress_v1";
+  fixture.write("preregistration.json", frozen);
+  await assert.rejects(prepare(fixture.dir, { env: { ...fixture.env, B33_SCENARIOS: "S2,S3" } }), /run_progress_v1/);
+});
+
 test("B33 supervisor and verifier read the sealed single-run policy and independently recompute the wait", async (t) => {
   const fixture = providerFixture(t);
   const frozen = JSON.parse(fs.readFileSync(fixture.env.B33_NATIVE_PREREGISTRATION));

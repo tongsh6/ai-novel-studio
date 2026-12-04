@@ -62,6 +62,11 @@ export class WaitLedger {
       assert(sends.length === this.runScopes.length + 1 &&
         sends.at(-1).at === scope.since && frameBody(sends.at(-1))?.turn_id === scope.turnId,
       "run_wait_send_order");
+      if (policy.author_inputs !== undefined) {
+        assert(Array.isArray(policy.author_inputs) && policy.author_inputs.length === policy.author_sends &&
+          frameBody(sends.at(-1))?.text === policy.author_inputs[this.runScopes.length],
+        "run_wait_input_mismatch");
+      }
     }
     this.active = command;
     try { this.check(command.at); } catch (error) { this.active = null; throw error; }
@@ -200,7 +205,8 @@ function registeredRunWaitPolicy(dir, ready) {
     assert.equal(config.run_ref, ready.run_ref, "wait_policy_run_mismatch");
     assert.equal(config.provider, ready.provider, "wait_policy_provider_mismatch");
     const policy = scenarioRunWaitPolicy(dir, config);
-    return policy && { ...policy, author_sends: config.scenarios.length };
+    return policy && { ...policy, author_sends: config.scenarios.length,
+      author_inputs: config.scenarios.map(scenario => scenario.input) };
   }
   const config = readConfig(dir), policy = config.run_wait_policy;
   return policy ? { ...policy, author_sends: config.budget.author_sends } : null;

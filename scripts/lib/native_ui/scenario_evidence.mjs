@@ -85,10 +85,19 @@ export function checkedScenarioPreregistration(file, dir, { provider, model, end
   let runWaitPolicy;
   if (waitKind !== undefined) {
     const silence = record.budget.turn_timeout_ms, total = record.budget.root_timeout_ms;
-    assert(waitKind === "run_progress_v1" && scenarios.length === 1 &&
+    assert(waitKind === "run_progress_v1" &&
       record.budget.max_harness_retries === 0 && Number.isSafeInteger(silence) && silence > 0 &&
       Number.isSafeInteger(total) && total > silence,
-      "run_progress_v1 requires a frozen single input, silence deadline and owned root budget");
+      "run_progress_v1 requires frozen inputs, silence deadline and owned root budget");
+    if (scenarios.length > 1) {
+      const ids = scenarios.map(scenario => scenario.id), inputs = scenarios.map(scenario => scenario.input);
+      assert(Number.isSafeInteger(budget.max_author_inputs) && scenarios.length <= budget.max_author_inputs &&
+        [...ids, ...inputs].every(value => typeof value === "string" && value.trim() !== "") &&
+        new Set(ids).size === ids.length && new Set(inputs).size === inputs.length,
+        "run_progress_v1 requires a bounded unique input sequence");
+      assert.deepEqual(record.acceptance_scope, { kind: "scoped", scenario_ids: ids },
+        "run_progress_v1 requires an explicitly frozen ordered scope");
+    }
     runWaitPolicy = { kind: waitKind, silence_ms: silence, total_ms: total };
   }
   return { path: file, sha256: shaFile(file), proxy_dir: proxyDir, max_upstream_requests: limit,
