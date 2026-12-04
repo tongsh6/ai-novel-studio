@@ -2,7 +2,7 @@
 
 > **补充评审输入（不改变任务状态）**：[完整 JSON 协议候选包](../../docs/design/contracts/model-interaction/README.md) 已按现有 SSOT 目录归档；Schema、合成正反例、字段/状态说明和离线验证互相可达。它保持源基线 `f13ff640`，与 `04492ea3` 的增量差异见 [归档说明](../../docs/design/contracts/model-interaction/integration-notes.md)。R00/R07/R08 先对账，不将离线 PASS 当作本任务任何批次完成。
 
-**状态**：**doing / NOT PASS（2026-12-04 作者确认 R18 限域结案）**。R00–R08、R17–R18 各自范围签收；保留 R00–R08、R17–R19，R09–R16 转 B89 deferred。R08/R18 未通过模型语义、provider实模、原生缺证和人工质量义务保留原件及原责任。当前进入 [R19](B87-model-interaction-request-projection/R19.md) 最终验收，尚未关闭 B87/Issue #4。§38 原三轮仅诊断。
+**状态**：**doing / NOT PASS（2026-12-04 作者确认 R18 限域结案）**。R00–R08、R17–R18 各自范围签收；保留 R00–R08、R17–R19，R09–R16 转 B89 deferred。R08/R18 未通过模型语义、provider实模、原生缺证和人工质量义务保留原件及原责任。当前进入 [R19](B87-model-interaction-request-projection/R19.md) 最终验收，尚未关闭 B87/Issue #4。§38 原三轮仅诊断。 2026-12-04 作者后续裁决：B28-SCOPE 专属七场景及其独立入口彻底退役，现役业务不变量归原责任测试，R17 直接消费确认后的摘要来源；不再把退役入口列作本批前置，原失败和 R19 C9/G6/A/B 义务保留。详见 [R19 退役记录](B87-model-interaction-request-projection/R19.md#2026-12-04-作者后续裁决彻底退役-b28-scope)。
 
 | 批次 | 当前核定 | 已成立的交付 / 尚缺内容 | 依据 |
 |---|---|---|---|

@@ -139,7 +139,6 @@ U3-D2：B71 revision 的 source 为真实 `judgment_loop_v1`。`sourceMainAgentC
 
 ## 本批行为测试
 
-- `native_b28_scope_evidence.test.mjs`：B28 原生独立场景消费者正反例；单一显式 ID、预登记 acceptance_scope/输入/seed、全新隔离正文及版本、Splash runtime、真实调用/canonical/SSE、唯一 ACK/终态、真实作者采纳及 canon。明确目标核逐字变化、全读要求及排版边界，范围外字节不变；拒绝自动补答、伪回执、条件强制降为只读、旧前态复用及仅凭行数签收。当前 run 零候选须同 work/session/turn/run 终态显式 refs=[] 证明；合法 reply_only 可省略 adoption_state，但不得代签明确修改。原始流/新 draft/采纳回执/摘要与 ledger 的来源、版本及窗口均独立核账；未知操作、额外行、错配置或跨 run/session 拒绝。`B28S_SCOPE_PREREGISTRATION` 为绝对路径，`B28S_SCOPE_SCENARIOS` 必须为一个现役 ID；旧默认七场景串行、逗号多选及 full_matrix 门已退役，历史原件不回填重签。P1-cancel 独立登记取消动作，核双回执、各 checkpoint、零写及 AX/重开；R17 summary 继续复用 scopeSnapshot/adoptedSummarySource，不消费未确认申请为已采纳。普通 Node 测试不启动模型或窗口。
 - `native_b33_evidence.test.mjs`：B33 正常讨论与 Provider 调用的独立证据正反例；核完整 canon 内容不变与 memory 引用核账、零候选、冻结作者输入和真实完成结果，拒绝同表行数下的正文变更、补话/追问、探索或失败冒充讨论。
 
 - `native_b33_adoption.test.mjs`：原 scoped candidate/adoption 整组及局部 fixture 按职责原样迁入，S4 按当前 run 与冻结目标 chapter_ref 选择唯一正文；伴生伏笔保留待采纳，双正文、错章、历史对象、错动作及回执仍拒绝。新增真实候选标签、同级 AX 多卡局部动作范围、滚动后重新读取 AX 与歧义/离屏拒绝的独立反例；测试直接调用现 `adoptPending`，第六参数只注入 driver/readStart，生产五参调用不变。两文件沿现 `scripts/lib/native_ui/*.test.mjs` 普通 Node 入口发现，不启动模型或窗口。

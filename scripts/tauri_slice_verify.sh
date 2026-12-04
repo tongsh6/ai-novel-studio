@@ -98,7 +98,6 @@ is_registered_native_slice() {
       agentic-loop-budget-deviation-replan | \
       p1-chapter-draft-generation | \
       b28-whole-chapter-revision | \
-      b28-scope-authorization | \
       b29-existing-character-role-revision | \
       b30-chapter-renumber-roundtrip | \
       b30-volume-blueprint-kind-boundary | \
@@ -193,7 +192,6 @@ Implemented external UI driver slice ids:
   agentic-loop-budget-deviation-replan
   p1-chapter-draft-generation
   b28-whole-chapter-revision
-  b28-scope-authorization
   b29-existing-character-role-revision
   b30-chapter-renumber-roundtrip
   b30-volume-blueprint-kind-boundary
@@ -676,10 +674,6 @@ spawn_managed_native_driver() {
       node "$PROJECT_ROOT/scripts/native_p1_drive.mjs" "$ARTIFACT_DIR" >"$ARTIFACT_DIR/native-driver.log" 2>&1 &
       NATIVE_CUA_PID=$!
       ;;
-    b28-scope-authorization)
-      node "$PROJECT_ROOT/scripts/native_b28_scope_drive.mjs" "$ARTIFACT_DIR" >"$ARTIFACT_DIR/native-driver.log" 2>&1 &
-      NATIVE_CUA_PID=$!
-      ;;
     b29-existing-character-role-revision)
       node "$PROJECT_ROOT/scripts/native_b29_drive.mjs" "$ARTIFACT_DIR" >"$ARTIFACT_DIR/native-driver.log" 2>&1 &
       NATIVE_CUA_PID=$!
@@ -900,8 +894,6 @@ SECRET_VERIFY
     node "$PROJECT_ROOT/scripts/native_b29_evidence.mjs" verify "$ARTIFACT_DIR"
   elif [[ "$SLICE_ID" == "b33-authoring-intent-judgment-reliability" ]]; then
     node "$PROJECT_ROOT/scripts/native_b33_evidence.mjs" verify "$ARTIFACT_DIR"
-  elif [[ "$SLICE_ID" == "b28-scope-authorization" ]]; then
-    node "$PROJECT_ROOT/scripts/native_b28_scope_evidence.mjs" verify "$ARTIFACT_DIR"
   elif [[ "$SLICE_ID" == "au03-context-read-failure" ]]; then
     node "$PROJECT_ROOT/scripts/native_au03_evidence.mjs" verify "$ARTIFACT_DIR"
   elif [[ "$SLICE_ID" == "b27-request-source-native" ]]; then
@@ -1020,7 +1012,7 @@ case "$SLICE_ID" in
     SEED_SCRIPT=""
     ;;
   r17-auxiliary-inventory) SEED_SCRIPT="scripts/seed_au14_fact_inventory.exs" ;;
-  r17-auxiliary-summary | b28-scope-authorization) SEED_SCRIPT="scripts/seed_b28_scope_authorization.exs" ;;
+  r17-auxiliary-summary) SEED_SCRIPT="scripts/seed_r17_auxiliary_summary.exs" ;;
   vs00g-trigger-c) SEED_SCRIPT="scripts/seed_vs00g_trigger_c.exs" ;;
   p1-chapter-draft-generation | b26-business-output-roundtrip | ua01-agent-run-failed-log-join | au08-reading-projection-failure-recovery)
     SEED_SCRIPT="scripts/seed_p1_chapter_draft_generation.exs"
@@ -1165,7 +1157,7 @@ restart_owned_backend() {
 RUNTIME_FACTS_PATH=""
 if [[ "$SLICE_ID" == "b87-r01-request-cost" || "$SLICE_ID" == "q3d-message-delivery-recovery" || "${B29_NATIVE_MODE:-}" == "r03-candidate" ]] ||
    [[ "$SLICE_ID" == "b71-authoring-planning" && "$SLICE_VERIFY_PROVIDER" == "slice_verify" ]] ||
-   [[ ( "$SLICE_ID" == "b33-authoring-intent-judgment-reliability" || "$SLICE_ID" == "b28-scope-authorization" || "$SLICE_ID" == "r17-auxiliary-inventory" ) && "$SLICE_VERIFY_PROVIDER" == "splash" ]] ||
+   [[ ( "$SLICE_ID" == "b33-authoring-intent-judgment-reliability" || "$SLICE_ID" == "r17-auxiliary-inventory" ) && "$SLICE_VERIFY_PROVIDER" == "splash" ]] ||
    { [[ "$SLICE_VERIFY_PROVIDER" == "splash" ]] && is_b71_family_slice "$SLICE_ID"; }; then
   RUNTIME_FACTS_PATH="$ARTIFACT_DIR/runtime-facts.json"
 fi

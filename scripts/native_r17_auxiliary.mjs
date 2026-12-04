@@ -1,5 +1,5 @@
 // R17 CP2 scoped mechanism acceptance. Two independent single-work journeys;
-// existing AX/CGEvent harness, B28 adoption, seeds and evidence owners are reused.
+// Use existing AX/CGEvent, author-action and maintenance evidence owners.
 import assert from "node:assert/strict";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,18 +7,27 @@ import { NativeScenarioHarness } from "./lib/native_ui/scenario_driver.mjs";
 import { textOf } from "./lib/native_ui/driver.mjs";
 import { all, withDb, read, write, seedFields, productionFingerprint,
   checkProductionFingerprint, assertCommonEvidence, assertProviderAndWire,
-  requestIdentity, requestReplies, frameBody, logs, writeNativeSummary, evidenceBoundary,
+  requestIdentity, requestReplies, frameBody, frameOf, logs, sentUserMessages, writeNativeSummary, evidenceBoundary,
   checkedScenarioPreregistration, readProviderObservation
 } from "./lib/native_ui/scenario_evidence.mjs";
 import { scopeRowValues, chapterSummaryMaterial, observedProviderResponses } from "./lib/native_ui/chapter_summary_maintenance_evidence.mjs";
 import { assertRuntimeFacts, RUNTIME_PROFILE_ID } from "./lib/native_ui/request_cost_runtime_recipe.mjs";
-import { runScopeScenario } from "./native_b28_scope_drive.mjs";
-import { SCENARIOS, B28_BUDGET, scopeSnapshot, adoptedSummarySource } from "./native_b28_scope_evidence.mjs";
-import { readBatchAuthoringHistory } from "./lib/native_ui/authoring_history_evidence.mjs";
+import { authoringScope, readBatchAuthoringHistory } from "./lib/native_ui/authoring_history_evidence.mjs";
+import { wireTerminal } from "./lib/native_ui/live_run_wait.mjs";
+import { authorBoundary, countAxAuthorMessages } from "./lib/native_ui/authoring_g2_evidence.mjs";
+import { capturePendingItemViews, waitAdoptionMaintenance } from "./lib/native_ui/authoring_pending_driver.mjs";
+import { actionLabelsFor, adoptionOpeningWire, adoptionDecisionWire, adoptionMaintenanceOutcome,
+  canonTableSignature, isPendingWaitMiss, locateScopedButton, locateAdoptionConfirmationButton
+} from "./lib/native_ui/authoring_pending_evidence.mjs";
+import { committedTurnResultMatchesRows, persistedAdoptionReceiptMatchesWire } from "./lib/native_ui/adoption_contract.mjs";
+import { planningCanonSnapshot } from "./lib/native_ui/authoring_capture_evidence.mjs";
+import { CANON_TABLES } from "./lib/native_ui/authoring_canon_evidence.mjs";
 
 const INVENTORY = "r17-auxiliary-inventory";
 const SUMMARY = "r17-auxiliary-summary";
-const P1 = SCENARIOS.find(s => s.id === "P1");
+const SUMMARY_INPUT = "把第03章整章重写一遍，情节不变。";
+const SUMMARY_BUDGET = Object.freeze({ max_author_inputs: 1, max_harness_retries: 0,
+  turn_timeout_ms: 330000, ack_timeout_ms: 60000 });
 export const INVENTORY_SCENARIO = Object.freeze({ id: "inventory", kind: "explicit_inventory", input: "发起设定盘点", action_type: "start_fact_inventory" });
 export const INVENTORY_BUDGET = Object.freeze({ max_author_inputs: 1, max_harness_retries: 0, turn_timeout_ms: 120000, ack_timeout_ms: 30000, input_timeout_ms: 30000 });
 const APP_BASE = "【应用数据 · application_base · 非作者原话】\n";
@@ -32,13 +41,15 @@ const text = message => list(message.blocks).filter(b => b.type === "text").map(
 const frames = (wire, direction, event) => wire.filter(r => r.direction === direction && r.frame?.[3] === event);
 const nonBlank = value => typeof value === "string" && value.trim() !== "";
 
-function snapshot(dir) {
-  return withDb(dir, db => ({
+function snapshot(dir, { summary = false } = {}) {
+  const rows = withDb(dir, db => ({
     at: stamp(),
     ...Object.fromEntries(["works", "chapters", "volumes", "scenes", "drafts",
-      "characters", "memory_items", "ledger_entries", "chapter_summaries", "author_action_receipts"]
+      "characters", "memory_items", "ledger_entries", "chapter_summaries", "author_action_receipts",
+      ...(summary ? ["mutations", "versions", "interactions"] : [])]
       .map(table => [table, scopeRowValues(table, all(db, `SELECT * FROM ${table} ORDER BY id`))]))
   }));
+  return summary ? { ...rows, authoring_canon: planningCanonSnapshot(dir, { includeChapterFacts: false }) } : rows;
 }
 
 function config(dir, sliceId) {
@@ -47,7 +58,7 @@ function config(dir, sliceId) {
   assert.equal(ready.slice_id, sliceId);
   let live = null;
   if (ready.provider === "splash") {
-    assert.equal(sliceId, INVENTORY, "live summary must use the registered B28 driver");
+    assert.equal(sliceId, INVENTORY, "R17 live registration covers inventory only");
     const runtime = read(dir, "runtime-facts.json");
     assertRuntimeFacts(runtime, RUNTIME_PROFILE_ID);
     assert.equal(Number(runtime.pid), ready.backend_owner.backend_pid);
@@ -64,7 +75,7 @@ function config(dir, sliceId) {
   return { sliceId, provider: ready.provider, live, target: { work_id: workId, work_title: work.title,
     session_id: seed("session_id"), chapter_id: seed("target_chapter_id"),
     control_chapter_id: seed("control_chapter_id") },
-    budget: { ...B28_BUDGET, max_author_inputs: 1 } };
+    budget: sliceId === SUMMARY ? SUMMARY_BUDGET : INVENTORY_BUDGET };
 }
 
 function click(harness, name, label) {
@@ -120,6 +131,158 @@ async function inventory(harness, c, dir) {
     action_id: frameBody(sent).action.action_id, candidate_title: title };
 }
 
+// R17 needs one actual confirmed replacement as the summary's source.
+function summaryIdentity(wire, sent, target) {
+  const author = frameBody(sent);
+  const request = requestIdentity(sent);
+  assert(author?.text === SUMMARY_INPUT && author.work_id === target.work_id && nonBlank(author.session_id) &&
+    (!target.session_id || target.session_id === author.session_id) && nonBlank(author.turn_id),
+    "summary author input/scope mismatch");
+  const replies = requestReplies(wire, request, sent.at);
+  assert(replies.length <= 1, "summary author ACK ambiguous");
+  if (replies.length === 0) return null;
+  const reply = frameBody(replies[0]);
+  assert(reply.status === "ok" && reply.response?.turn_id === author.turn_id && nonBlank(reply.response.run_id),
+    "summary author ACK invalid");
+  return { topic: request.topic, turnId: author.turn_id, runId: reply.response.run_id,
+    workId: author.work_id, sessionId: author.session_id, since: sent.at };
+}
+
+export function summaryCandidate(wire, identity, target) {
+  const terminal = wireTerminal(wire, { ...identity, resultPosition: "last", requireWireTerminal: true });
+  if (!terminal) return null;
+  assert.equal(terminal.kind, "completed", "summary author run did not complete");
+  const result = terminal.body;
+  assert(!["failed", "cancelled"].includes(result.status) &&
+    (!result.author_question || ["answered", "closed"].includes(result.author_question.status)),
+    "summary author run requires an unregistered decision");
+  const pending = result.adoption_state?.pending;
+  const states = frames(wire, "received", "agent_run_state").filter(record => {
+    const state = frameBody(record);
+    return frameOf(record)[2] === identity.topic && record.at >= identity.since &&
+      state.run_id === identity.runId && state.workspace_id === identity.topic.slice("workspace:".length) &&
+      state.work_id === identity.workId && state.session_id === identity.sessionId && state.parent_turn_ref === identity.turnId;
+  });
+  const state = frameBody(states.at(-1));
+  assert(Array.isArray(pending) && pending.length === 1 && state?.status === "completed", "summary candidate not unique/current");
+  const artifact = pending[0];
+  assert(nonBlank(artifact.artifact_id) && artifact.artifact_type === "prose_fragment" &&
+    artifact.adoption_status === "TENTATIVE" && artifact.target_chapter_ref === "chapter:" + target.chapter_id &&
+    artifact.payload?.modification_scope === "whole_chapter" && artifact.payload?.adoption_effect?.mode === "replace_scope" &&
+    artifact.payload?.items?.length === 1 && artifact.payload.items.every(item => nonBlank(item.title) && nonBlank(item.body)),
+    "summary replacement target/material mismatch");
+  assert.deepEqual(state.pending_artifact_refs, [artifact.artifact_id], "summary candidate differs from completed run");
+  return { result, artifact };
+}
+
+function newReceipt(before, after, action, receipt, identity, status) {
+  assert(Array.isArray(before.author_action_receipts) && Array.isArray(after.author_action_receipts));
+  const added = after.author_action_receipts.filter(row => !before.author_action_receipts.some(old => old.id === row.id));
+  assert.equal(added.length, 1, "summary action requires exactly one new persisted receipt");
+  assert.equal(after.author_action_receipts.length, before.author_action_receipts.length + 1);
+  for (const old of before.author_action_receipts)
+    assert.deepEqual(after.author_action_receipts.find(row => row.id === old.id), old);
+  const row = added[0];
+  assert(row.id === receipt.receipt_id && row.work_id === identity.workId && row.session_id === identity.sessionId &&
+    row.source_turn_ref === action.source_turn_ref && row.action_id === action.action_id &&
+    row.action_type === action.action_type && row.idempotency_key === action.idempotency_key &&
+    (!action.behavior_ref || row.behavior_ref === action.behavior_ref) && row.status === status,
+    "summary action receipt identity mismatch");
+  for (const [key, value] of Object.entries(receipt)) {
+    if (key !== "receipt_id") assert.deepEqual(row.result?.[key], value, "summary persisted receipt mismatch: " + key);
+  }
+  return row;
+}
+
+export function assertSummaryConfirmationBeforeWrite(before, after, opening, identity) {
+  const receipt = frameBody(opening.receiptRecord);
+  newReceipt(before, after, opening.action, receipt, identity, "needs_confirmation");
+  assert(committedTurnResultMatchesRows(opening.opened, after.interactions, identity),
+    "summary confirmation differs from committed Interaction");
+  for (const table of CANON_TABLES.filter(table => table !== "author_action_receipts")) {
+    const signature = canonTableSignature(before.authoring_canon, table);
+    assert(signature !== null && signature === canonTableSignature(after.authoring_canon, table),
+      "canon changed before summary confirmation: " + table);
+  }
+  for (const table of ["drafts", "mutations", "memory_items", "versions", "chapter_summaries", "ledger_entries"]) {
+    assert(Array.isArray(before[table]) && Array.isArray(after[table]), "summary checkpoint lacks " + table);
+    sameRows(before[table], after[table]);
+  }
+  assert.deepEqual(before.authoring_canon.memory_reference_logs, after.authoring_canon.memory_reference_logs);
+  assert.equal(after.authoring_canon.tables.author_action_receipts.row_count,
+    before.authoring_canon.tables.author_action_receipts.row_count + 1);
+  assert(Date.parse(before.at) <= Date.parse(opening.send.at) &&
+    Date.parse(opening.openedRecord.at) <= Date.parse(after.at) &&
+    Date.parse(opening.receiptRecord.at) <= Date.parse(after.at) &&
+    Date.parse(after.at) <= Date.parse(after.authoring_canon.at), "summary confirmation checkpoint order mismatch");
+}
+
+async function summary(harness, c, dir) {
+  const capture = name => {
+    const evidence = snapshot(dir, { summary: true });
+    write(dir, name + ".json", evidence);
+    return evidence;
+  };
+  await harness.runStep("maintenance", "summary_input_ready", () => harness.rawWaitInputReady("summary"));
+  const baselineAuthorCount = countAxAuthorMessages(harness.dumpNodes(), SUMMARY_INPUT);
+  const sent = await harness.runStep("input", "summary_send", () => harness.rawTypeAndSend(SUMMARY_INPUT, "summary"));
+  const identity = await harness.runStep("ack", "summary_ack", () =>
+    harness.pollWire(wire => summaryIdentity(wire, sent, c.target), c.budget.ack_timeout_ms, "summary:ack"));
+  const { result, artifact } = await harness.runStep("turn", "summary_candidate", () =>
+    harness.pollWire(wire => summaryCandidate(wire, identity, c.target), c.budget.turn_timeout_ms, "summary:candidate"));
+  const item = artifact.payload.items[0], label = actionLabelsFor(artifact, result).accept;
+  await capturePendingItemViews(harness, { itemTitle: item.title, itemBody: item.body, artifact,
+    knownArtifacts: result.adoption_state.pending, message: SUMMARY_INPUT, baselineAuthorCount,
+    prefix: "summary-pending", buttonLabel: label });
+  const node = locateScopedButton(harness.dumpNodes(), {
+    itemTitle: item.title, itemBody: item.body, artifact, knownArtifacts: result.adoption_state.pending,
+    authorBoundary: authorBoundary(harness.dumpNodes(), SUMMARY_INPUT, baselineAuthorCount), label,
+  });
+  assert(node.ok, "summary adoption button not uniquely owned: " + node.reason);
+  const before = capture("before-adoption");
+  assert(committedTurnResultMatchesRows(result, before.interactions, identity), "summary candidate Interaction not persisted");
+  const clickedAt = stamp();
+  const waitFor = (reader, suffix) => harness.pollWire(wire => {
+    try { return reader(wire); }
+    catch (error) { if (isPendingWaitMiss(error)) return null; throw error; }
+  }, c.budget.ack_timeout_ms, "summary:" + suffix);
+  const args = { topic: identity.topic, since: clickedAt, turnResult: result, artifact };
+  const decision = await harness.runStep("adoption", "summary_confirmed_adoption", async () => {
+    harness.safeClick(node.button, "summary:adopt");
+    const opening = await waitFor(wire => adoptionOpeningWire(wire, args), "confirmation_opened");
+    const preConfirmation = capture("before-confirmation");
+    assertSummaryConfirmationBeforeWrite(before, preConfirmation, opening, identity);
+    const locate = nodes => locateAdoptionConfirmationButton(nodes, { opened: opening.opened, artifact,
+      label: "确认执行", authorBoundary: authorBoundary(nodes, SUMMARY_INPUT, baselineAuthorCount) });
+    await harness.pollAx((_text, nodes) => {
+      const found = locate(nodes);
+      if (found.ok) return true;
+      if (found.scroll_target) {
+        try { harness.ensureInput().scrollTo(found.scroll_target.path); } catch { /* verify actual view */ }
+      }
+      if (["confirmation_notice_ambiguous", "item_ambiguous", "action_ambiguous"].includes(found.reason))
+        throw new Error("summary confirmation button ambiguous: " + found.reason);
+      return false;
+    }, c.budget.ack_timeout_ms, "summary:confirmation_visible");
+    harness.capture("summary-confirmation");
+    const button = locate(harness.dumpNodes());
+    assert(button.ok, "summary confirmation button not owned: " + button.reason);
+    const confirmationClickedAt = stamp();
+    harness.safeClick(button.button, "summary:confirm");
+    const committed = await waitFor(wire => adoptionDecisionWire(wire, args), "confirmation_committed");
+    return { confirmationClickedAt, committed };
+  });
+  const maintenance = await waitAdoptionMaintenance({ driver: harness, turnResult: result, identity, artifact,
+    since: clickedAt, deadline: Date.parse(sent.at) + c.budget.turn_timeout_ms, label: "summary",
+    readRecords: () => logs(path.join(dir, "app-log")) });
+  harness.capture("summary-after");
+  capture("after-adoption");
+  return { turn_id: identity.turnId, run_id: identity.runId, artifact_id: artifact.artifact_id,
+    clicked_at: clickedAt, confirmation_clicked_at: decision.confirmationClickedAt,
+    confirmation_turn_id: decision.committed.opening.opened.turn_id,
+    committed_turn_id: frameBody(decision.committed.committedRecord).turn_id, maintenance };
+}
+
 async function drive(dir, sliceId) {
   const harness = new NativeScenarioHarness(dir);
   try {
@@ -131,18 +294,9 @@ async function drive(dir, sliceId) {
       "target work not selected at startup; no menu switch attempted");
     harness.capture("01-workbench");
     write(dir, "start-db.json", snapshot(dir));
-    const result = sliceId === INVENTORY ? await inventory(harness, c, dir)
-      : await runScopeScenario(harness, c, P1, {
-          captureEvidence: checkpoint => {
-            const evidence = scopeSnapshot(dir, checkpoint);
-            write(dir, `db-${checkpoint}.json`, evidence);
-            return evidence;
-          },
-          readMaintenanceRecords: () => logs(path.join(dir, "app-log"))
-        });
+    const result = sliceId === INVENTORY ? await inventory(harness, c, dir) : await summary(harness, c, dir);
     if (sliceId === SUMMARY) {
-      assert.equal(result.final_kind, "turn_result");
-      assert(result.adoption?.maintenance, "summary maintenance not reached");
+      assert(result.maintenance, "summary maintenance not reached");
       write(dir, "final-db.json", snapshot(dir));
     }
     harness.writeDriverLog(RECORD, { slice_id: sliceId, provider: c.provider, target: c.target, result });
@@ -215,6 +369,58 @@ function chapterDrafts(db, chapterId) {
 }
 function sameRows(a,b) { assert.deepEqual(a,b); return true; }
 
+function confirmedSummarySource({ target, wire, appRecords, before, preConfirmation, after, run, driver }, row) {
+  const sends = frames(wire, "sent", "user_message");
+  assert.equal(sends.length, 1, "summary requires exactly one author input");
+  assert.deepEqual(sentUserMessages(wire, SUMMARY_INPUT), sends);
+  const sent = sends[0], identity = summaryIdentity(wire, sent, target);
+  assert(identity, "summary author ACK missing");
+  assert.deepEqual(authoringScope(wire, sent, { workId: run.work_id, parentTurnId: run.parent_turn_ref }),
+    { workspace_id: run.workspace_id, work_id: run.work_id, session_id: run.session_id, parent_turn_ref: run.parent_turn_ref });
+  assert(identity.topic === "workspace:" + run.workspace_id && identity.workId === run.work_id &&
+    identity.sessionId === run.session_id && identity.turnId === run.parent_turn_ref && identity.runId === run.run_id &&
+    driver.turn_id === identity.turnId && driver.run_id === identity.runId, "summary run binding mismatch");
+  const { result, artifact } = summaryCandidate(wire, identity, target);
+  const decision = adoptionDecisionWire(wire, { topic: identity.topic, since: identity.since, turnResult: result, artifact });
+  const { opening, action, send, receipt, committedRecord } = decision;
+  assert(opening && committedRecord && action.action_type === "confirm_before_execute", "summary requires actual confirmation");
+  assertSummaryConfirmationBeforeWrite(before, preConfirmation, opening, identity);
+  assert(committedTurnResultMatchesRows(result, before.interactions, identity) &&
+    committedTurnResultMatchesRows(result, after.interactions, identity) &&
+    committedTurnResultMatchesRows(opening.opened, after.interactions, identity) &&
+    committedTurnResultMatchesRows(frameBody(committedRecord), after.interactions, identity),
+    "summary source or confirmation differs from committed Interaction");
+  const stored = newReceipt(preConfirmation, after, action, receipt, identity, "accepted");
+  assert(persistedAdoptionReceiptMatchesWire(stored, receipt), "summary confirmation receipt mismatch");
+  const authorActions = frames(wire, "sent", "author_action");
+  assert(authorActions.length === 2 && authorActions.includes(opening.send) && authorActions.includes(send),
+    "summary author actions differ from the registered journey");
+  assert(driver.artifact_id === artifact.artifact_id && driver.confirmation_turn_id === opening.opened.turn_id &&
+    driver.committed_turn_id === frameBody(committedRecord).turn_id &&
+    Date.parse(before.at) <= Date.parse(driver.clicked_at) && Date.parse(driver.clicked_at) <= Date.parse(opening.send.at) &&
+    Date.parse(preConfirmation.at) <= Date.parse(driver.confirmation_clicked_at) &&
+    Date.parse(driver.confirmation_clicked_at) <= Date.parse(send.at) &&
+    Date.parse(decision.receiptRecord.at) <= Date.parse(after.at),
+    "summary actual action/driver/checkpoint mismatch");
+  const projection = receipt.persistence?.reading_projection;
+  assert(row.source_ref === action.source_turn_ref && receipt.persistence?.persisted === true &&
+    projection?.chapter_id === row.chapter_id && nonBlank(projection.source_revision_ref),
+    "summary adoption source mismatch");
+  const drafts = chapterDrafts(after, row.chapter_id);
+  assert.equal(drafts.length, 1, "summary replacement must have one current draft");
+  const draft = drafts[0];
+  assert(draft.id === projection.draft_id && draft.work_id === identity.workId && draft.scene_id === projection.scene_id &&
+    Number.isSafeInteger(draft.revision) && draft.revision > 0 &&
+    projection.source_revision_ref === "draft:" + draft.id + ":" + draft.revision &&
+    !before.drafts.some(old => old.id === draft.id), "summary source is not the actual new draft");
+  const content = artifact.payload.items[0].body;
+  assert.equal(draft.content, content, "summary adopted prose differs from candidate");
+  assert(adoptionMaintenanceOutcome(appRecords, {
+    workId: identity.workId, chapterId: row.chapter_id, since: send.at, until: after.at,
+  }), "summary/ledger terminal pair missing");
+  return { revisionBase: projection.source_revision_ref, materialScope: "fragment", text: content.trim() };
+}
+
 function verify(dir, sliceId) {
   const { ready, ui } = assertCommonEvidence(dir, { sliceId, minScreenshots: 2, minimumWaits: 4,
     requiredKinds: ["input","ack","turn","maintenance"] });
@@ -282,13 +488,15 @@ function verify(dir, sliceId) {
     Object.assign(checks,{ explicit_inventory_action_bound: true, tentative_seed_families_visible: true,
       accepted_prose_and_authoritative_settings_unchanged: true });
   } else {
-    const before = read(dir,"db-P1-before-adoption.json");
-    const preConfirmation = read(dir,"db-P1-before-confirmation.json");
-    const after = read(dir,"db-P1.json");
+    const before = read(dir,"before-adoption.json");
+    const preConfirmation = read(dir,"before-confirmation.json");
+    const after = read(dir,"after-adoption.json");
     for (const checkpoint of [before, preConfirmation]) {
-      sameRows(a.drafts, scopeRowValues("drafts", checkpoint.scope_rows.drafts));
-      sameRows(a.chapter_summaries, scopeRowValues("chapter_summaries", checkpoint.scope_rows.chapter_summaries));
+      sameRows(a.drafts, checkpoint.drafts);
+      sameRows(a.chapter_summaries, checkpoint.chapter_summaries);
     }
+    for (const table of ["drafts", "chapter_summaries", "author_action_receipts"])
+      sameRows(after[table], b[table]);
     sameRows(chapterDrafts(a,c.target.control_chapter_id),chapterDrafts(b,c.target.control_chapter_id));
     const nowDrafts=chapterDrafts(b,c.target.chapter_id), oldDrafts=chapterDrafts(a,c.target.chapter_id);
     assert.notDeepEqual(nowDrafts,oldDrafts);
@@ -296,19 +504,13 @@ function verify(dir, sliceId) {
     assert.equal(added.length,1);
     const row=added[0];
     assert.equal(row.status,"ACCEPTED"); assert.equal(row.chapter_id,c.target.chapter_id);
-    const { transcript } = readBatchAuthoringHistory(dir, { wire, messageText: P1.input, workId });
-    const run = transcript.run;
-    const source = adoptedSummarySource({
-      config: { target: c.target, scenarios: [P1] }, wire, appRecords,
-      snapshots: { "P1-before-adoption": before, "P1-before-confirmation": preConfirmation, P1: after },
-      driverLog: { scenarios: [driver.result] },
-      scenarioScopes: [{ runId: run.run_id, workspaceId: run.workspace_id, workId: run.work_id,
-        sessionId: run.session_id, turnId: run.parent_turn_ref }],
-    }, row.source_ref, row.chapter_id);
+    const { transcript } = readBatchAuthoringHistory(dir, { wire, messageText: SUMMARY_INPUT, workId });
+    const source = confirmedSummarySource({ target: c.target, wire, appRecords, before, preConfirmation, after,
+      run: transcript.run, driver: driver.result }, row);
     assert.equal(source.materialScope,"fragment");
     assert.equal(row.material_scope,source.materialScope);
     assert.equal(row.revision_base,source.revisionBase);
-    assert.equal(row.source_ref,driver.result.adoption.confirmation.opened.turn_id);
+    assert.equal(row.source_ref,driver.result.confirmation_turn_id);
     assert.deepEqual(ir.refs.base_refs,[row.source_ref,"chapter:"+row.chapter_id]);
     const draft=nowDrafts.find(d=>`draft:${d.id}:${d.revision}`===source.revisionBase);
     assert(draft && nonBlank(draft.content) && !a.drafts.some(d=>d.id===draft.id),"new adopted draft missing");

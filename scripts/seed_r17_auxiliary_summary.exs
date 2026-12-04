@@ -2,16 +2,14 @@ alias NovelApplication.WorkService
 alias NovelPersistence.Repo
 alias NovelPersistence.Schemas.{Chapter, Draft, Scene, Volume}
 
-# B28-SCOPE CP3：作者授权范围原生真实模型验收隔离种子。
-# - 作品：两章；第01章为对照章（不得被改），第03章为目标章（两段 accepted 正文，可按段修订）；
-#   「二十五岁」只出现在第03章第一段（字面替换正例可精确定位）。
+# R17 章节摘要真实桌面验收隔离种子：对照章与目标章，目标章两份 accepted 正文。
 # - 只写测试库；不预置判断/候选/范围/验收感知字段。由 tauri_slice_verify.sh reset_test_db 后执行。
 {:ok, work} =
   WorkService.create(%{
-    "title" => "B28 范围授权复现作品",
+    "title" => "R17 章节摘要复现作品",
     "genre" => "雨港悬疑",
-    "core_selling_point" => "否定/条件/局部限制下的章级修订授权范围",
-    "target_reader" => "关注作者范围约束的读者",
+    "core_selling_point" => "确认采纳后维护当前章节摘要",
+    "target_reader" => "关注连贯叙事的读者",
     "tone_preference" => "克制、潮湿",
     "target_length" => 40_000,
     "planned_volumes" => 1,
@@ -75,6 +73,6 @@ target =
   )
 
 IO.puts(
-  "[b28-scope-authorization-seed] work_id=#{work.id} control_chapter_id=#{control.id} " <>
+  "[r17-auxiliary-summary-seed] work_id=#{work.id} control_chapter_id=#{control.id} " <>
     "target_chapter_id=#{target.id} target_title=#{target.title} chapter_count=2"
 )

@@ -318,9 +318,6 @@ scenarios:
     entrypoint: scripts/quality_accept.sh author-behavior-real-llm-subset --surface tauri
 
 drafts:
-  - id: b28-scope-authorization
-    manifest: quality/acceptance/scenarios/b28-scope-authorization.yml
-    reason: "作者裁决退役共享前态七场景串行门；保留显式预注册独立真实模型验证入口，不进入 nightly 或聚合 PASS。旧原件、范围安全与模型语义义务仍归原 B28/R19。"
   - id: b87-r01-request-cost
     manifest: quality/acceptance/scenarios/b87-r01-request-cost.yml
     reason: "仅历史诊断/显式测量：依赖作者本机冻结 manifest/完整作品副本、长度与唯一 tag， 不进入全局 nightly 自动实模执行。按 B87 §38 原错误作品三轮及循环输入不计业务验收、 不强制复跑、不作签收前置；历史批次见 §11，draft 不因已有批次自动计 PASS。"

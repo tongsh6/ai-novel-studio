@@ -729,22 +729,15 @@ export function adoptionOpeningWire(wire, { topic, since, turnResult, artifact }
   return { action, send, ack, receiptRecord, openedRecord, opened, followup };
 }
 
-// Commit and cancel share the same author offer/ack/receipt/interaction binding.
-export function adoptionDecisionWire(wire, { topic, since, turnResult, artifact,
-  confirmationAction = "confirm_before_execute" }) {
-  assert(["confirm_before_execute", "reject_or_cancel_confirmation"].includes(confirmationAction),
-    "unknown_adoption_confirmation_action");
-  const cancel = confirmationAction === "reject_or_cancel_confirmation";
+// Bind a committed adoption to the actual author offer, ACK, receipt and Interaction.
+export function adoptionDecisionWire(wire, { topic, since, turnResult, artifact }) {
   const opening = scopedReplacement(artifact)
     ? adoptionOpeningWire(wire, { topic, since, turnResult, artifact }) : null;
-  assert(!cancel || opening, "cancellation_requires_confirmation");
-  const action = opening
-    ? adoptionConfirmationOffer(opening.opened, artifact, confirmationAction)
-    : selectPendingAction(turnResult, { artifactId: artifact.artifact_id, actionType: "accept" });
+  const action = opening?.followup ??
+    selectPendingAction(turnResult, { artifactId: artifact.artifact_id, actionType: "accept" });
   const send = actionFrame(wire, { topic, since: opening?.openedRecord.at ?? since, action });
-  const actionStatus = cancel ? "cancelled" : "accepted";
-  const ack = actionAck(wire, send, { actionStatus });
-  const receiptRecord = actionResult(wire, { topic, since: send.at, action, actionStatus });
+  const ack = actionAck(wire, send, { actionStatus: "accepted" });
+  const receiptRecord = actionResult(wire, { topic, since: send.at, action, actionStatus: "accepted" });
   const receipt = receiptRecord.frame[4];
   let committedRecord = null;
   if (opening) {
@@ -755,38 +748,14 @@ export function adoptionDecisionWire(wire, { topic, since, turnResult, artifact,
     assert(committed.work_id === turnResult.work_id && committed.session_id === turnResult.session_id &&
       receipt.source_turn_ref === action.source_turn_ref && receipt.turn_id === committed.turn_id &&
       ack.response.turn_id === committed.turn_id && ack.response.receipt_id === receipt.receipt_id &&
-      closed.length === 1 && closed[0].status === (cancel ? "CANCELLED" : "RESOLVED") &&
+      closed.length === 1 && closed[0].status === "RESOLVED" &&
       closed[0].resolution?.action_id === action.action_id,
       "adoption_decision_not_bound_to_confirmation");
-    if (cancel) {
-      const kept = list(committed.adoption_state?.pending).filter(entry => entry.artifact_id === artifact.artifact_id);
-      const resolution = closed[0].resolution;
-      assert(committed.status === "cancelled" && committed.behavior_state.active === null &&
-        closed[0].lifecycle_status === "cancelled" && closed[0].closed_at_turn_ref === committed.turn_id &&
-        resolution.action_type === action.action_type && resolution.source_turn_ref === action.source_turn_ref &&
-        resolution.idempotency_key === action.idempotency_key && resolution.artifact_id === artifact.artifact_id &&
-        committed.truthfulness?.production_write_performed === false &&
-        committed.truthfulness?.artifact_adopted === false && committed.truthfulness?.mutation_ref === null &&
-        receipt.decision === "CANCELLED" && receipt.decided_by === "author" &&
-        same(receipt.persistence, { persisted: false }) &&
-        kept.length === 1 && kept[0].adoption_status === "TENTATIVE" &&
-        kept[0].source_turn_ref === committed.turn_id &&
-        kept[0].artifact_type === artifact.artifact_type && kept[0].target_chapter_ref === artifact.target_chapter_ref &&
-        same(kept[0].payload, artifact.payload) &&
-        !list(committed.adoption_state?.resolved).some(entry => entry.artifact_id === artifact.artifact_id) &&
-        !list(committed.available_actions).some(offer => ["confirm_before_execute", "reject_or_cancel_confirmation"].includes(offer.action_type)),
-        "adoption_cancellation_not_bound_to_preserved_candidate");
-      for (const type of ["accept", "discard", "edit_then_accept"]) {
-        const offer = selectPendingAction(committed, { artifactId: artifact.artifact_id, actionType: type });
-        assert(offer.enabled === true, "cancelled_candidate_action_disabled");
-      }
-    } else {
-      const resolved = resolvedEntry(committed, artifact.artifact_id, "ACCEPTED");
-      assert(committed.truthfulness?.production_write_performed === true &&
-        committed.truthfulness?.artifact_adopted === true &&
-        same(resolved.payload, artifact.payload) && receipt.persistence?.persisted === true,
-        "adoption_commit_not_bound_to_confirmation");
-    }
+    const resolved = resolvedEntry(committed, artifact.artifact_id, "ACCEPTED");
+    assert(committed.truthfulness?.production_write_performed === true &&
+      committed.truthfulness?.artifact_adopted === true &&
+      same(resolved.payload, artifact.payload) && receipt.persistence?.persisted === true,
+      "adoption_commit_not_bound_to_confirmation");
   }
   return { opening, action, send, ack, receiptRecord, receipt, committedRecord };
 }

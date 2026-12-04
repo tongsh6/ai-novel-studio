@@ -5,7 +5,7 @@
 - 登记日期：2026-10-23；来源：stage“整理第1章正文”只处理初稿、采纳后新增第17章。
 - 上游：[Q1c](Q1C-adopted-content-revision.md)、[B24](B24-exploration-chapter-full-read.md)、[B25](B25-chapter-identity-unification.md)、[Q1Cb](Q1CB-ADOPTION-TRANSITION-ENFORCEMENT.md)。提示词统一归 [B27](B27-systematic-prompt-and-intent-integration.md)，不在此追加局部提示词补丁。
 - 初始登记阶段只授权文档；后续实施依各节作者裁决推进。stage历史数据未修改。
-- 2026-11-25 后续职责：排版能力易调用与稳定交付由 [B90](B90-application-formatting-capability.md) 独立承接，复用本任务和 ADR-0029；通用多轮多步与纠错预算由 [B91](B91-agent-turn-step-execution.md) 承接。本任务历史完成及旧失败均保留。B87 §21.3 来自 P1 的共享摘要/ledger 核账问题继续归原 `native_b28_scope_evidence.mjs`，不能整体转成排版债务。
+- 2026-11-25 后续职责：排版能力易调用与稳定交付由 [B90](B90-application-formatting-capability.md) 独立承接，复用本任务和 ADR-0029；通用多轮多步与纠错预算由 [B91](B91-agent-turn-step-execution.md) 承接。本任务历史完成及旧失败均保留。B87 §21.3 来自 P1 的共享摘要/ledger 核账问题按 2026-12-04 彻底退役裁决归 R17 现役摘要消费者与共享维护证据 owner，不能整体转成排版债务。旧专属入口和历史证据见末尾退役记录。
 
 ## 1. 问题与证据
 
@@ -605,3 +605,9 @@ CP1/CP2 是执行检查点，不缩小完整闭环；CP3/CP4 未完成不能标 
 | 原 N1/N2 歧义、跨轮语义与完整读后目标 C9 | 原失败/澄清证据保留，B27/B33/B71 负责模型语义和真实问答机制，R19 保留 C9/G2 语义 FAIL、G6、A/B，不以新明确输入代签旧语义。 |
 
 前向设计：复用现 B28-SCOPE runner/原生驱动、候选证据、R17 摘要消费者与唯一 seed。旧七案默认/多选执行和 `full_matrix` 判据从现役入口退役；改为每次明确一个登记 ID、单次原话/独立 reset test DB、冻结输入/预算/真实观察代理、明确 `acceptance_scope`，单场成功只证明该场机械边界。初态须实际具备两个目标段与对照章的三个 revision 1 稿、无旧 mutation/回执/候选会话；校正隔离 seed 的年龄/任职年限冲突（守楼五年），不涉及作者库。原明确执行的零候选/问答仍不通过执行场景，不改模型输出、不补答、不为追分复跑。仅移出 nightly 自动矩阵并按现有 drafts 约定保留显式单场诊断入口，不建立新 registry/评测引擎。真实模型语义结果独立保留，单场不签 B28 或 R19 整体；旧证据只读。
+
+### 2026-12-04 作者后续裁决：彻底删除 B28-SCOPE 专属验收体系（覆盖上节独立入口设计）
+
+不保留七场景默认、单场、draft、兼容入口或替代框架。删除专属 manifest/注册、driver、verifier、专属测试及 runner 分支；独用 seed 删除旧名，R17 唯一真实消费者的两章素材归入现 R17 摘要 seed。历史输入、原始批次、失败和未覆盖结论保留，独立 N2 的机械证据不升格为语义全绿。
+
+现役业务义务不删除：B28 原业务链与真实 Channel 持久化测试保留整章/片段/排版执行边界；B35/B36 范围外字节与覆盖；B47 版本、过期及事务内重验；确认前、拒绝及取消零写、真实编辑、回执及幂等由既有采纳事务测试承担。B27/B33/B71 的作者澄清与模型语义、B82 G2 和 R19 C9/G6/A/B 仍各归原责任，不用新确定性素材倒签旧语义。R17 只直接执行一条当前真实确认采纳→摘要/ledger→对应持久化版本的机制链，复用现有 author-action、原生 AX 与维护核验，不建立 B28 替代场景。R19 状态不因此变化。
