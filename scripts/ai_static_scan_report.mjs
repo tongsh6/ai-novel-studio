@@ -10,6 +10,11 @@ const topN = Number.parseInt(args.top ?? "10", 10);
 const baselinePath = args.baseline ? path.resolve(args.baseline) : path.join(scanDir, "baseline.json");
 const dispositionsPath = args.dispositions ? path.resolve(args.dispositions) : null;
 const writeBaseline = Boolean(args["write-baseline"]);
+const scanScope = args.scope ?? "full";
+if (!["full", "static-only"].includes(scanScope)) throw new Error("invalid scan scope");
+const quick = Boolean(args.quick);
+const unexecuted = run => ["skipped", "blocked", "not_selected"].includes(run.status);
+
 const rawDir = path.join(scanDir, "raw");
 const manifestPath = path.join(scanDir, "manifest.tsv");
 
@@ -40,7 +45,7 @@ for (const finding of findings) {
 findings.sort((left, right) => right.score - left.score || left.tool.localeCompare(right.tool));
 
 const moduleSizeObservations = runs
-  .filter((run) => run.id === "module-size" && run.status !== "skipped")
+  .filter((run) => run.id === "module-size" && !unexecuted(run))
   .flatMap((run) =>
     readRaw(run.raw_file)
       .split("\n")
@@ -55,14 +60,19 @@ const topFindings = findings.slice(0, topN);
 const summary = {
   generated_at: new Date().toISOString(),
   scan_dir: scanDir,
+  scan_scope: scanScope,
+  quick,
+
   baseline: existsSync(baselinePath) ? baselinePath : null,
   top: topN,
   module_size_observations: moduleSizeObservations.length,
   runs: {
     total: runs.length,
     passed: runs.filter((run) => run.status === "0").length,
-    failed: runs.filter((run) => run.status !== "0" && run.status !== "skipped").length,
+    failed: runs.filter((run) => run.status !== "0" && !unexecuted(run)).length,
     skipped: runs.filter((run) => run.status === "skipped").length,
+    blocked: runs.filter((run) => run.status === "blocked").length,
+    not_selected: runs.filter((run) => run.status === "not_selected").length,
   },
   findings: {
     total: findings.length,
@@ -88,6 +98,13 @@ writeFileSync(path.join(scanDir, "report.json"), `${JSON.stringify(report, null,
 writeFileSync(path.join(scanDir, "top10.md"), renderMarkdown(report));
 writeFileSync(path.join(scanDir, "disposition.md"), renderDispositionMarkdown(report, dispositionsPath));
 
+const blocked = runs.some(run => run.status === "blocked");
+const invalidSelection = scanScope === "full" && runs.some(run => run.status === "not_selected");
+if (writeBaseline && (scanScope !== "full" || quick || blocked || invalidSelection)) {
+  console.error("Incomplete scan cannot replace the full finding baseline.");
+  process.exit(1);
+}
+
 if (writeBaseline) {
   mkdirSync(path.dirname(baselinePath), { recursive: true });
   writeFileSync(
@@ -107,10 +124,12 @@ const failedRunsWithFindings = new Set(
     .filter(Boolean),
 );
 const hasUnparsedRequiredFailures = runs.some((run) => {
-  return run.status !== "0" && run.status !== "skipped" && !failedRunsWithFindings.has(run.id);
+  return run.status !== "0" && !unexecuted(run) && !failedRunsWithFindings.has(run.id);
 });
-
-process.exit(hasUnparsedRequiredFailures || hasBlockingFindings ? 1 : 0);
+const hasInvariantFailure = runs.some(run =>
+  run.id.startsWith("scenario-invariants-") && !unexecuted(run) && run.status !== "0");
+process.exit(hasUnparsedRequiredFailures || hasBlockingFindings || hasInvariantFailure || invalidSelection
+  ? 1 : blocked ? 65 : 0);
 
 function parseArgs(argv) {
   const parsed = {};
@@ -228,7 +247,7 @@ function getTouchedFiles() {
 }
 
 function findingsForRun(run, rawDirPath) {
-  if (run.status === "skipped") {
+  if (unexecuted(run)) {
     return [];
   }
 
@@ -601,12 +620,14 @@ function countBy(items, key) {
 
 function renderMarkdown(report) {
   const skipped = report.runs.filter((run) => run.status === "skipped");
-  const failed = report.runs.filter((run) => run.status !== "0" && run.status !== "skipped");
+  const unavailable = report.runs.filter(run => ["blocked", "not_selected"].includes(run.status));
+  const failed = report.runs.filter((run) => run.status !== "0" && !unexecuted(run));
   const lines = [
     "# AI Static Scan Top 10",
     "",
     `Generated: ${report.summary.generated_at}`,
-    `Runs: ${report.summary.runs.passed} passed, ${report.summary.runs.failed} failed, ${report.summary.runs.skipped} skipped`,
+    `Scope: ${report.summary.scan_scope}${report.summary.quick ? " (quick)" : ""}`,
+    `Runs: ${report.summary.runs.passed} passed, ${report.summary.runs.failed} failed, ${report.summary.runs.skipped} skipped, ${report.summary.runs.blocked} blocked, ${report.summary.runs.not_selected} not selected`,
     `Findings: ${report.summary.findings.total} total, ${report.summary.findings.touched} in touched files`,
   ];
 
@@ -626,6 +647,11 @@ function renderMarkdown(report) {
     for (const run of skipped) {
       lines.push(`- ${run.name}: ${run.command}`);
     }
+  }
+
+  if (unavailable.length > 0) {
+    lines.push("", "## Blocked / Not Selected Checks");
+    for (const run of unavailable) lines.push(`- ${run.name}: ${run.status} (${run.command})`);
   }
 
   lines.push("", "## Module Size Responsibility Review");

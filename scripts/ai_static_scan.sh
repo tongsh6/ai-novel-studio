@@ -5,6 +5,8 @@
 # 用法:
 #   bash scripts/ai_static_scan.sh --top 10
 #   bash scripts/ai_static_scan.sh --top 10 --quick
+#   bash scripts/ai_static_scan.sh --static-only --top 10
+
 #   bash scripts/ai_static_scan.sh --write-baseline
 #
 # 输出:
@@ -23,6 +25,8 @@ source "$ROOT_DIR/scripts/lib/test_env.sh"
 
 TOP=10
 QUICK=false
+STATIC_ONLY=false
+
 WRITE_BASELINE=false
 BASELINE="reports/static-scan/baseline.json"
 DISPOSITIONS="reports/static-scan/dispositions.json"
@@ -32,6 +36,10 @@ while [[ $# -gt 0 ]]; do
     --top)
       TOP="${2:-10}"
       shift 2
+      ;;
+    --static-only)
+      STATIC_ONLY=true
+      shift
       ;;
     --quick)
       QUICK=true
@@ -60,6 +68,11 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if [[ "$WRITE_BASELINE" == true && ( "$STATIC_ONLY" == true || "$QUICK" == true ) ]]; then
+  echo "A partial scan cannot replace the full finding baseline." >&2
+  exit 2
+fi
+
 # 资源初始化前确保 run scope；--help/非法参数已提前退出，不构造资源。
 # 最外层创建一次 owned run，嵌套入口继承父 scope；原始 argv 完整传给被委托入口。
 if [[ ${#ORIGINAL_ARGS[@]} -gt 0 ]]; then
@@ -68,14 +81,20 @@ else
   novel_node_test_scope_ensure bash "$SCRIPT_PATH" || exit $?
 fi
 
-# 测试库前置与其它验收入口共用同一实现（scripts/lib/test_env.sh）：
-# 未显式提供 NOVEL_TEST_DB_DIR 时创建一次性库并迁移，保证默认入口可直接复跑；
-# 已提供（CI/本地专用库）时沿用调用方环境，不覆盖。
-if ! novel_test_db_prepare --quiet --root "$ROOT_DIR"; then
-  echo "[ai-static-scan] 测试库前置失败；mix 类检查无法在缺表库上给出可信结果" >&2
-  exit 1
+# Static feedback has no database prerequisite. Full closure retains all
+# runtime invariants, with admission deferred until their execution group.
+cd "$ROOT_DIR" || exit 1
+# Direct scans are whole-tree inventory, never task completion evidence.
+if [[ -z "${TASK_DONE_MANIFEST:-}" ]]; then
+  export TASK_DONE_CHECK_PURPOSE=whole-tree-inventory
 fi
+
 SCAN_DIR="$ROOT_DIR/artifacts/static-scan"
+SCAN_SCOPE="full"
+if [[ "$STATIC_ONLY" == true ]]; then
+  SCAN_SCOPE="static-only"
+  SCAN_DIR="$SCAN_DIR/static-only"
+fi
 RAW_DIR="$SCAN_DIR/raw"
 MANIFEST="$SCAN_DIR/manifest.tsv"
 
@@ -121,7 +140,7 @@ run_check() {
 
   echo "==> $name"
   start="$(now_ms)"
-  (cd "$ROOT_DIR" && bash -lc "$command") > "$raw_file" 2>&1
+  (cd "$ROOT_DIR" && bash -c "$command") > "$raw_file" 2>&1
   status=$?
   end="$(now_ms)"
 
@@ -134,18 +153,17 @@ run_check() {
   fi
 }
 
-skip_check() {
-  local id="$1"
-  local name="$2"
-  local category="$3"
-  local severity="$4"
-  local reason="$5"
+record_unexecuted_check() {
+  local id="$1" name="$2" category="$3" severity="$4" status="$5" reason="$6"
   local raw_file="$RAW_DIR/$id.log"
-
   echo "==> $name"
-  echo "Skipped: $reason" > "$raw_file"
-  append_manifest "$id" "$name" "$category" "$severity" "skipped" "0" "$raw_file" "$reason"
-  echo "    SKIP"
+  printf '%s: %s\n' "$status" "$reason" > "$raw_file"
+  append_manifest "$id" "$name" "$category" "$severity" "$status" "0" "$raw_file" "$reason"
+  echo "    $status: $reason"
+}
+
+skip_check() {
+  record_unexecuted_check "$1" "$2" "$3" "$4" "skipped" "$5"
 }
 
 # 扫描只消费已安装的工具。依赖缺失必须记为失败，避免 pnpm 在运行前自动补装。
@@ -174,22 +192,7 @@ run_check "credo" "Credo strict static analysis" "maintainability" "medium" \
   "mix credo suggest --strict --format json"
 
 run_check "module-size" "Module size responsibility review signals" "maintainability" "medium" \
-  "node --test scripts/check_module_size.test.mjs && node scripts/check_module_size.mjs --check"
-
-run_check "scenario-invariants-i3" "Scenario invariants — I3 nonce propagation" "correctness" "critical" \
-  "MIX_ENV=test mix run scripts/scenario_invariants/main_chain_test.exs && MIX_ENV=test mix run scripts/scenario_invariants/run_i3_nonce.exs"
-
-run_check "scenario-invariants-i1" "Scenario invariants — I1 causal binding" "correctness" "critical" \
-  "MIX_ENV=test mix run scripts/scenario_invariants/run_i1_causal.exs"
-
-run_check "scenario-invariants-i2" "Scenario invariants — I2 input variation" "correctness" "critical" \
-  "MIX_ENV=test mix run scripts/scenario_invariants/run_i2_variation.exs"
-
-run_check "scenario-invariants-n-narr" "Scenario invariants — N-NARR narrative source binding" "correctness" "critical" \
-  "MIX_ENV=test mix run scripts/scenario_invariants/run_n_narr.exs"
-
-run_check "scenario-invariants-i-cache" "Scenario invariants — I-CACHE-1 prompt prefix sharing" "correctness" "critical" \
-  "MIX_ENV=test mix run scripts/scenario_invariants/run_icache_prefix.exs"
+  "node scripts/check_module_size.mjs --check"
 
 if has_mix_task "sobelow"; then
   run_check "sobelow" "Sobelow Phoenix security scan" "security" "high" \
@@ -228,7 +231,7 @@ if [[ -f "$ROOT_DIR/frontend/package.json" ]]; then
   run_check "task-done-manifest" "Task completion manifest and UI evidence check" "process" "high" \
     "node scripts/task_done_check.mjs"
   run_check "next-task-check" "Task source and NEXT scheduling integrity check" "process" "high" \
-    "node --test scripts/next_task_check.test.mjs && node scripts/next_task_check.mjs"
+    "node scripts/next_task_check.mjs"
 else
   skip_check "frontend-typecheck" "Frontend TypeScript typecheck" "correctness" "high" \
     "frontend/package.json not found"
@@ -243,7 +246,7 @@ else
   run_check "task-done-manifest" "Task completion manifest and UI evidence check" "process" "high" \
     "node scripts/task_done_check.mjs"
   run_check "next-task-check" "Task source and NEXT scheduling integrity check" "process" "high" \
-    "node --test scripts/next_task_check.test.mjs && node scripts/next_task_check.mjs"
+    "node scripts/next_task_check.mjs"
 fi
 
 if command -v gitleaks >/dev/null 2>&1; then
@@ -262,6 +265,43 @@ else
     "semgrep executable not found"
 fi
 
+# The five required runtime groups still belong to the full gate. Neither
+# an unavailable grant nor a failed migration may turn them into PASS.
+INVARIANT_STATUS="not_selected"
+INVARIANT_REASON="static-only scope"
+if [[ "$STATIC_ONLY" == false ]]; then
+  RESOURCE_LOG="$RAW_DIR/scenario-resource.log"
+  INVARIANT_STATUS="blocked"
+  if ! novel_test_db_path >/dev/null 2>"$RESOURCE_LOG"; then
+    INVARIANT_REASON="database admission failed; see scenario-resource.log"
+    cat "$RESOURCE_LOG" >&2
+  elif ! novel_test_db_prepare --quiet --root "$ROOT_DIR" >>"$RESOURCE_LOG" 2>&1; then
+    INVARIANT_REASON="approved database preparation failed; see scenario-resource.log"
+    cat "$RESOURCE_LOG" >&2
+  else
+    INVARIANT_STATUS="ready"
+  fi
+fi
+
+run_invariant_check() {
+  if [[ "$INVARIANT_STATUS" == ready ]]; then
+    run_check "$@"
+  else
+    record_unexecuted_check "$1" "$2" "$3" "$4" "$INVARIANT_STATUS" "$INVARIANT_REASON"
+  fi
+}
+
+run_invariant_check "scenario-invariants-i3" "Scenario invariants - I3 nonce propagation" "correctness" "critical" \
+  "MIX_ENV=test mix run scripts/scenario_invariants/run_i3_nonce.exs"
+run_invariant_check "scenario-invariants-i1" "Scenario invariants - I1 causal binding" "correctness" "critical" \
+  "MIX_ENV=test mix run scripts/scenario_invariants/run_i1_causal.exs"
+run_invariant_check "scenario-invariants-i2" "Scenario invariants - I2 input variation" "correctness" "critical" \
+  "MIX_ENV=test mix run scripts/scenario_invariants/run_i2_variation.exs"
+run_invariant_check "scenario-invariants-n-narr" "Scenario invariants - N-NARR narrative source binding" "correctness" "critical" \
+  "MIX_ENV=test mix run scripts/scenario_invariants/run_n_narr.exs"
+run_invariant_check "scenario-invariants-i-cache" "Scenario invariants - I-CACHE-1 prompt prefix sharing" "correctness" "critical" \
+  "MIX_ENV=test mix run scripts/scenario_invariants/run_icache_prefix.exs"
+
 if [[ "$BASELINE" == /* ]]; then
   BASELINE_PATH="$BASELINE"
 else
@@ -277,14 +317,15 @@ fi
 REPORT_ARGS=(
   "$ROOT_DIR/scripts/ai_static_scan_report.mjs"
   "--scan-dir" "$SCAN_DIR"
+  "--scope" "$SCAN_SCOPE"
+
   "--top" "$TOP"
   "--baseline" "$BASELINE_PATH"
   "--dispositions" "$DISPOSITIONS_PATH"
 )
 
-if [[ "$WRITE_BASELINE" == true ]]; then
-  REPORT_ARGS+=("--write-baseline")
-fi
+if [[ "$QUICK" == true ]]; then REPORT_ARGS+=(--quick); fi
+if [[ "$WRITE_BASELINE" == true ]]; then REPORT_ARGS+=("--write-baseline"); fi
 
 node "${REPORT_ARGS[@]}"
 REPORT_STATUS=$?

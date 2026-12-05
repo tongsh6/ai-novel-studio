@@ -21,6 +21,11 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
 
+      - name: Setup Node for test resource owner
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "24"
+
       - name: Setup Beam
         uses: erlef/setup-beam@0f75c29430f34bb5af4cce5e3b7f6a8860fca236
         with:
@@ -39,12 +44,13 @@ jobs:
 
       - run: mix deps.get
 
-      - name: Prepare test database (mix test)
-        run: source scripts/lib/test_env.sh && novel_test_db_prepare --quiet
-        env:
-          NOVEL_TEST_DB_DIR: ${{ github.workspace }}/tmp/nightly-test-db
-
-      - name: Test (full suite, includes @tag :slow)
-        run: mix test
-        env:
-          NOVEL_TEST_DB_DIR: ${{ github.workspace }}/tmp/nightly-test-db
+      # No implicit CI approval: allocation and test execution share one
+      # owner, and missing authorization remains a real gate failure.
+      - name: Test (full suite, approved database run required)
+        run: |
+          node scripts/lib/test_env.mjs run -- bash -ec '
+            source scripts/lib/test_env.sh
+            novel_test_db_path >/dev/null || { echo "BLOCKED: explicit database approval required" >&2; exit 65; }
+            novel_test_db_prepare --quiet
+            MIX_ENV=test mix test apps/novel_agent/test apps/novel_application/test apps/novel_common/test apps/novel_domain/test apps/novel_foundation/test apps/novel_persistence/test apps/novel_telemetry/test apps/novel_web/test
+          '

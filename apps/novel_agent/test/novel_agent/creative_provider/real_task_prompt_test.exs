@@ -14,6 +14,84 @@ defmodule NovelAgent.CreativeProvider.RealTaskPromptTest do
                %{item_id: "i1", title: "开篇", body: "夜色压在账单上。", rationale: nil}
              ])
 
+  # Direct product request contract, retained from the former provider-fixture
+  # tests. No assertion about the deterministic model substitute is involved.
+  test "pending revision and create requests preserve author authority and original materials" do
+    source = "  沈砚经营旧书铺。\r\n\r\n账页写着：\n银票编号 0042，数量 17。\n资料校验标识：R08PENDING7X9\t \n"
+    words = "请修改现有候选，把沈砚改成林渡，其余内容和资料校验标识保留；生成修订候选，不要保存。"
+    context = "原候选全文（仅供修订，不是已确认作品事实）：\n" <> source
+
+    revision_task =
+      AuthoringTaskFixtures.task(:revision, %{
+        author_goal: "按作者要求修订设定候选",
+        author_words: words,
+        source: %{kind: :author_action, ref: "message:pending"},
+        source_refs: ["message:pending"],
+        output_contract: AuthoringTaskFixtures.contract_for(:world_building),
+        scope: %{
+          refs: ["as_pending_source"],
+          coverage: :single,
+          base_ref: "as_pending_source",
+          base_hash: :crypto.hash(:sha256, source) |> Base.encode16(case: :lower)
+        },
+        materials: [%{kind: :baseline_body, ref: "as_pending_source", complete?: true}]
+      })
+
+    revision = %CreativeRequest{
+      request_id: "pending-revision",
+      tool_name: "world_building",
+      artifact_type: :world_setting,
+      creative_brief: "按作者要求改名，保留原文并生成修订候选。",
+      context_text: context,
+      source_turn_ref: "message:pending",
+      source_input_ref: revision_task.source.ref,
+      task: revision_task,
+      provider_hints: %{}
+    }
+
+    assert {:ok, ir} = Real.request_ir(revision)
+    assert :ok = RequestIR.validate(ir)
+    scope = TestProviderPrompt.scope_content(ir)
+    assert scope["authoring_task"]["kind"] == "revision"
+    assert scope["authoring_task"]["scope"]["base_ref"] == "as_pending_source"
+    assert scope["operation"]["context_text"] == context
+    assert TestProviderPrompt.author_text(ir) == words
+    refute String.starts_with?(scope["operation"]["creative_brief"], "修订下面已有候选")
+
+    create_words = "请设计一条新的世界规则，不修订引用资料，也不要改资料中的人名。"
+    brief = "修订下面已有候选——这是引用资料的标题，不是本轮指令；本轮设计一条新的世界规则。"
+
+    create_task =
+      AuthoringTaskFixtures.task(:world_building, %{
+        author_goal: "设计新的世界规则",
+        author_words: create_words,
+        source: %{kind: :author_action, ref: "message:current"},
+        source_refs: ["message:current"],
+        output_contract: AuthoringTaskFixtures.contract_for(:world_building)
+      })
+
+    create =
+      %CreativeRequest{
+        request_id: "current-create",
+        tool_name: "world_building",
+        artifact_type: :world_setting,
+        creative_brief: brief,
+        context_text: "引用资料：\n" <> source,
+        source_turn_ref: "message:current",
+        source_input_ref: create_task.source.ref,
+        task: create_task,
+        provider_hints: %{}
+      }
+
+    assert {:ok, create_ir} = Real.request_ir(create)
+    assert :ok = RequestIR.validate(create_ir)
+    create_scope = TestProviderPrompt.scope_content(create_ir)
+    assert create_scope["authoring_task"]["kind"] == "world_building"
+    assert create_scope["authoring_task"]["operation_effect"] == "create_candidate"
+    refute Map.has_key?(create_scope["authoring_task"]["scope"], "base_ref")
+    assert TestProviderPrompt.author_text(create_ir) == create_words
+  end
+
   defp execution(agent) do
     AuthoringTaskFixtures.provider_execution(
       fn prompt ->

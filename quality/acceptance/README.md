@@ -74,7 +74,7 @@ bash scripts/quality_accept.sh --tier <tier> [--surface tauri] [--provider <p>]
 - **读取规则（硬约束）**：缺 `verdict.json`、缺 `status` 或结构无效一律 `evidence_missing`（CLI exit 67），**绝不默认 PASS**；旧 `summary.json` 只算 artifact，读取时 `legacy_summary=true` 且 `status=evidence_missing`。
 - **PASS 反假绿**：`status=pass` 时 `evidence_required` 每项必须出现在 `evidence_present`（显式空 `evidence_missing` 不能绕过）、`evidence_missing` 为空、`mechanism`/`model_behavior` 必须显式且 ∈ `pass|not_applicable`（unknown/fail 不能 PASS）。
 - **B41 入口接线**：`scripts/quality_accept.sh` 在每次运行后经 `scripts/lib/quality/accept_verdict.mjs` 写 verdict：确定性 provider（`slice_verify`）的 pass 记 `mechanism=pass` + `model_behavior=not_applicable`；真实 provider 的 pass 需 B42 的模型行为证据，B41 不写 PASS verdict（读方为 evidence_missing，不冒充）。runner 成功但必需证据缺失时 verdict 降级 `evidence_missing` 且入口 exit 67。
-- **生成/读取同源**：唯一实现 `scripts/lib/quality/verdict.mjs`；CLI `node scripts/lib/quality/verdict_cli.mjs read <artifact_dir> | write <artifact_dir> <json> | validate <file>`。`read` 退出码：0 pass / 1 fail / 65 skipped / 67 evidence_missing / 69 not_run；`validate` 有效 0、无效 1；用法错误 64。测试 `node --test scripts/lib/quality/verdict.test.mjs`。
+- **生成/读取同源**：唯一实现 `scripts/lib/quality/verdict.mjs`；CLI `node scripts/lib/quality/verdict_cli.mjs read <artifact_dir> | write <artifact_dir> <json> | validate <file>`。`read` 退出码：0 pass / 1 fail / 65 skipped / 67 evidence_missing / 69 not_run；`validate` 有效 0、无效 1；用法错误 64。
 
 ## B42 CP0：机制证据 / 模型行为证据冻结（2026-10-27）
 
@@ -89,7 +89,7 @@ node scripts/lib/quality/release_layer_cli.mjs summarize --tier release [--batch
 node scripts/lib/quality/release_layer_cli.mjs summarize --tier release-real-llm [--out <dir>]
 ```
 
-- **接线（B42 CP1，Lead 批准）**：`bash scripts/quality_accept.sh --tier release|release-real-llm` 在写完 `batch.json` 后自动调用 `release_layer_cli summarize`，写 `artifacts/quality-accept/batches/<batch>/release-layer.json`（+ `release-layer.log`）；**不改变既有批次退出码与既有 tier 行为**，release 层错误只告警。fixture 集成测试：`scripts/lib/quality/release_layer_accept.test.mjs`。
+- **接线（B42 CP1，Lead 批准）**：`bash scripts/quality_accept.sh --tier release|release-real-llm` 在写完 `batch.json` 后自动调用 `release_layer_cli summarize`，写 `artifacts/quality-accept/batches/<batch>/release-layer.json`（+ `release-layer.log`）；**不改变既有批次退出码与既有 tier 行为**，release 层错误只告警。
 - 读 registry + B41 `batch.json` + 每场景 verdict + CP2 证据链 + CP3 原生 run，输出 `quality-release-layer/v1`：counts / layers{mechanism, model_behavior} / separation（`single_verdict_allowed=false`）/ replay 身份 / failure_denominator / blocked·not_run·evidence_missing 列表 / 空 tier 已知事实。
 - 退出码：pass `0`、fail `1`、blocked/skipped `65`、evidence_missing `67`、not_run `69`、usage `64`、config（非法 tier/跨 tier batch）`66`。
 - **真实 provider passthrough（K5，Lead 裁决）**：runner 成功但 `record_verdict pass` 返回 2（无 B42 模型行为证据）时，单场景 exit `67`、批量记 `evidence_missing`，不写 `passed`、不计 batch PASS（B41 CP4「真实 provider PASS 需模型行为证据」的入口一致化）。
@@ -102,7 +102,7 @@ node scripts/lib/quality/release_layer_cli.mjs summarize --tier release-real-llm
 - **集合关系**：`used_context_refs ⊆ Base refs ∪ 实际观察 refs`（`observed/empty/ambiguous/conflict` 可获信用；`error`=未读取、`stale`=过期、缺 outcome=unknown 均不获信用）；Base 未记录时非法 ref 记 `unresolved`（unknown）而非越界；Base 已记录时越界 → `unbound_ref` 违规。
 - **包含与顺序（B42 §13）**：inclusion 只由请求侧同源记录（`provider_calls[].request_observation_refs`，`request_observation_refs_status=recorded`）授予；`time_order` 只证明先后、不授包含信用（`includes_observation=null`）。`observed_in_calls` 只作交叉核对（与请求记录矛盾 → `observation_link_conflict` 违规）。缺失（unknown）与显式空数组（recorded）分开：缺失只算 evidence_missing；显式未包含且场景 required → fail（`observation_not_linked`）。观察晚于后续真实请求 → 违规。used refs 只从产生该自报告的调用（`used_context_refs_provider_call_ref`）请求中实际包含的观察授信，不能借整 run 并集补证；无法定位报告调用 → `used_context_refs_call_unknown`（evidence_missing）。判定从原始字段重算，序列化 links/blockers/violations 缓存不一致 → `evidence_chain_derived_mismatch`（不 PASS）。
 - **诚实未知**：未返回 used refs → `used_context_refs=null` + `status=unknown`，不得由 supplied/Base 推导；`preparation_outcome`/`stale_on_restore`/`replay_provider_called` 显式记录，replay 重调 provider 不得作为 replay 信用。
-- 历史 artifact（ws frames / native-transport / app-log / llm-calls）可只读读取作验证资产；历史证据缺 Base/outcome/coverage → binding 只能是 unknown/partial（不得冒充 evidence-bound PASS）。测试：`node --test scripts/lib/quality/evidence_chain.test.mjs`。
+- 历史 artifact（ws frames / native-transport / app-log / llm-calls）可只读读取作验证资产；历史证据缺 Base/outcome/coverage → binding 只能是 unknown/partial（不得冒充 evidence-bound PASS）。
 
 ## B42 CP3：原生 run manifest（quality-native-run/v1）
 
@@ -112,4 +112,4 @@ node scripts/lib/quality/release_layer_cli.mjs summarize --tier release-real-llm
   - termination 非 0/非 EXIT → fail；checks 失败 → fail；跨来源 identity 冲突 → fail；
   - 无 final 且无 failure（旧 summary 存在）→ evidence_missing；
   - `scope_class=scoped` 可 pass 但 `pass_scope=scoped_scope_only`、`full_matrix_established=false`。
-- 测试：`node --test scripts/lib/quality/native_run_manifest.test.mjs`（真实历史目录在 artifacts 缺失时自动跳过）。
+- 直接核对真实原生批次及原始证据；缺证不补造数据库或模拟通过结果。

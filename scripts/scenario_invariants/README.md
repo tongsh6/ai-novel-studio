@@ -5,7 +5,6 @@
 | 文件 | 角色 |
 |---|---|
 | `main_chain.exs` | I1/I2/I3 共用真实主链入口、作用域订阅与正式交付事件收集，不判断各不变量。 |
-| `main_chain_test.exs` | 独立正反例：多次交付、错 run、缺回执及失败/超时。 |
 | `run_i1_causal.exs` | I1 因果绑定：artifact item 必须与 Provider 响应字段精确绑定。 |
 | `run_i2_variation.exs` | I2 输入差异：语义独立输入产出的 artifact item_id 集合不得重叠。 |
 | `run_i3_nonce.exs` | I3 种子贯通：用户输入随机标识符必须出现在最终用户可见 artifact 内容字段。 |

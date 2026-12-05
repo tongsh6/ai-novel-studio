@@ -193,8 +193,7 @@ function main() {
 
   // B61：verdict 的 surface/driver 以「证据自身」为准（summary.json 是 runner 对本次
   // 实际驱动面的如实声明），manifest/registry 字段只在证据缺省时回退。这样
-  // TAURI_NATIVE_SYSTEM_DRIVER=1 的原生批次不会被写回 driver=外部 Chromium，
-  // browser-surface 也不会被冒充为原生；B41 CP4 冻结的 verdict schema 不变。
+  // 原生批次不会被写回旧浏览器驱动；历史 browser-surface 证据也不冒充原生。
   let actualSurface = scenario.surface;
   let actualDriver = scenario.driver ?? null;
   try {

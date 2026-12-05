@@ -38,8 +38,7 @@ novel_web            (only: :test) → novel_test
   替身请求材料唯一语义读取 helper。`%NovelCommon.RequestIR{}` 直接读 canonical
   `role/provenance/blocks`；普通 binary / 真实 system/user list 只读实际
   `role/content` 文本，不解释旧桥标记、不解析工具历史字符串、不合成 canonical。
-- [test/novel_test_app_smoke_test.exs](test/novel_test_app_smoke_test.exs)：app 可加载
-  smoke test（保证 umbrella 根 `mix test` 信号不因空测试面退化）。
+- 本 app 仅是测试支撑依赖，由真实产品测试编译/消费，不设置自测或空 app smoke。正式门禁直接运行八个产品 app 的测试路径。
 
 ## 相关设计/契约
 

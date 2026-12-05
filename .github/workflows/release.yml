@@ -52,8 +52,14 @@ jobs:
       - name: Mix compile (warnings as errors)
         run: mix compile --warnings-as-errors
 
-      - name: Mix test
-        run: mix test
+      - name: Mix test (approved database run required)
+        run: |
+          node scripts/lib/test_env.mjs run -- bash -ec '
+            source scripts/lib/test_env.sh
+            novel_test_db_path >/dev/null || { echo "BLOCKED: explicit database approval required" >&2; exit 65; }
+            novel_test_db_prepare --quiet
+            MIX_ENV=test mix test apps/novel_agent/test apps/novel_application/test apps/novel_common/test apps/novel_domain/test apps/novel_foundation/test apps/novel_persistence/test apps/novel_telemetry/test apps/novel_web/test
+          '
 
   build:
     name: Build (${{ matrix.target }})

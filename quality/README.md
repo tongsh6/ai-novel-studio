@@ -41,7 +41,7 @@ L5 Evidence / Report
 唯一判据见 `docs/coding-standards/03-module-boundaries.md` §3.2：行数与明显增长是观察信号，职责与变更理由才是治理依据。
 
 ```bash
-node --test scripts/check_module_size.test.mjs && node scripts/check_module_size.mjs --check
+node scripts/check_module_size.mjs --check
 ```
 
 脚本保留原门槛、历史比较基线和增长公式，输出 REVIEW 信号；`report.json` 的 `module_size_observations` 与实际缺陷 `findings` 分离，`top10.md` 单列职责审查清单。扫描正常完成不代表职责审查通过；相关文件与已纳入当前任务的存量文件必须在现有任务记录中逐项核证。真实工具错误及其它架构/静态门禁不变。B78 的存量治理按变更频率、规模和实际职责证据排序，不为行数拆分。

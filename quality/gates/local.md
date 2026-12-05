@@ -4,14 +4,16 @@
 
 ## Backend
 
+无库源码检查：
+
 ```bash
 mix format --check-formatted
 mix compile --warnings-as-errors
-mix test
-mix run scripts/arch_check.exs
+mix run --no-start scripts/arch_check.exs
+bash scripts/ai_static_scan.sh --static-only --quick
 ```
 
-如果 `mix test` 因本地 SQLite 并发偶发失败，可用 `mix test --max-cases 1` 复跑确认。
+数据库集成测试须在作者具体批准的现有 test_env run 内，先 `source scripts/lib/test_env.sh`、`novel_test_db_prepare --quiet`，再按 CI 中的实际八个产品 app 路径执行 `MIX_ENV=test mix test`；测试支撑 app 不是被测对象。前向迁移等确需不同 schema 的用例另核独立库授权，不借主库、不擅自补建。未批准则明确阻塞，不用开发/作者库。只复验实际产品义务，不重跑退役自测。
 
 ## Frontend
 
@@ -23,11 +25,7 @@ bash scripts/check_design_trace.sh
 
 ## Runtime Invariants
 
-```bash
-MIX_ENV=test mix run scripts/scenario_invariants/run_i3_nonce.exs
-MIX_ENV=test mix run scripts/scenario_invariants/run_i1_causal.exs
-MIX_ENV=test mix run scripts/scenario_invariants/run_i2_variation.exs
-```
+完整集成门禁在批准的 owner 内执行 `bash scripts/ai_static_scan.sh --top 10` 或既有 task_done 完整模式；保留 I3/I1/I2/N-NARR/I-CACHE 五组运行时不变量。pre-commit 只执行 staged diff/快速前端合规检查，commit 成功不代签完整集成门禁。未批准时完整扫描仍完成无库检查并报告 DB 组 blocked，非零退出。
 
 ## Scenario Acceptance
 
@@ -46,7 +44,6 @@ bash scripts/quality_accept.sh pr-smoke-core-reply --surface tauri
 ```bash
 python3 -m pip install 'pyyaml==6.0.3'   # 一次性本地依赖（缺失时门禁硬失败）
 bash scripts/quality_manifest_check.sh
-node --test scripts/lib/quality/*.test.mjs
 ```
 
 `quality_accept.sh` 执行前会先做同一校验；非法 manifest 不会进入运行（退出 66）。

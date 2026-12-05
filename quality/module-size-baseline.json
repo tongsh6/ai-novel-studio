@@ -46,13 +46,6 @@
       "kind": "test",
       "class": "watched"
     },
-    "apps/novel_agent/test/novel_agent/provider/slice_verify_test.exs": {
-      "lines": 2455,
-      "max_lines": 2347,
-      "scope": "novel_agent",
-      "kind": "test",
-      "class": "watched"
-    },
     "apps/novel_agent/test/support/provider/slice_verify.ex": {
       "lines": 6884,
       "max_lines": 6665,

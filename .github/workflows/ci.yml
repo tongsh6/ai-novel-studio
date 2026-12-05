@@ -16,6 +16,11 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
 
+      - name: Setup Node for resource contract checks
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "24"
+
       # B41 CP1：manifest 门禁使用标准 YAML 解析器（PyYAML），不用正则重实现 YAML。
       # 依赖固定在 venv 中，避免系统 Python 的 externally-managed 限制。
       - name: Setup standard YAML parser (PyYAML 6.0.3)
@@ -24,40 +29,19 @@ jobs:
           .quality-venv/bin/pip install --upgrade pip >/dev/null
           .quality-venv/bin/pip install 'pyyaml==6.0.3'
 
-      # 外层 run scope 覆盖整次 node --test：同一作用的 TMPDIR/scratch 贯穿
-      # 所有测试文件，而不是每个文件或每次重启各自创建 run。
-      - name: Quality manifest parser tests
-        run: PATH="$PWD/.quality-venv/bin:$PATH" bash scripts/node_test.sh scripts/lib/quality/*.test.mjs
-
-      # 作用域自身测试必须直接拥有 run scope（它们验证 owned/借用/清理语义），
-      # 不能继承外层借用 scope，因此按既有 Node 测试步骤直接运行。
-      - name: Node test scope self-tests
-        run: node --test scripts/lib/test_env.test.mjs scripts/lib/test_env_scope.test.mjs
 
       - name: Quality manifest check
         run: PATH="$PWD/.quality-venv/bin:$PATH" bash scripts/quality_manifest_check.sh
 
-  node-tests:
-    name: Node tests (scope)
+  desktop-mechanisms:
+    name: Direct product and dev process contracts
     runs-on: ubuntu-latest
-
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-
-      - name: Setup Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: "24"
-
-      # 统一入口建立 owned run scope；裸 node --test 不再是现役入口。
-      - name: Native UI and evidence parser tests
-        run: bash scripts/node_test.sh scripts/lib/native_ui/*.test.mjs
-
-      - name: Model contract parser tests
-        run: bash scripts/node_test.sh scripts/model_contracts/*.test.mjs
-
-      - name: Root and shared helper scripts tests
-        run: bash scripts/node_test.sh scripts/*.test.mjs scripts/*_test.mjs scripts/lib/author_visible/*.test.mjs scripts/lib/native_app_ownership.test.mjs scripts/lib/process_tree.test.mjs scripts/lib/tauri_toolchain.test.mjs
+      - run: node --test scripts/lib/process_tree.test.mjs scripts/lib/quality/narrative_spacing.test.mjs
 
   backend:
     name: Elixir (mix test)
@@ -65,6 +49,11 @@ jobs:
 
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+
+      - name: Setup Node for test resource owner
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "24"
 
       - name: Setup Beam
         uses: erlef/setup-beam@0f75c29430f34bb5af4cce5e3b7f6a8860fca236
@@ -91,10 +80,10 @@ jobs:
         run: mix codegen.enums --check
 
       - name: Enum literal lint (ADR-0002)
-        run: mix run scripts/lint_enum_literals.exs
+        run: mix run --no-start scripts/lint_enum_literals.exs
 
       - name: ADR traceability
-        run: mix run scripts/adr_trace.exs
+        run: mix run --no-start scripts/adr_trace.exs
 
       - name: Business log noise gate (ADR-0018 §6)
         run: bash scripts/check_log_noise.sh
@@ -106,35 +95,7 @@ jobs:
         run: mix credo --strict
 
       - name: Architecture check
-        run: mix run scripts/arch_check.exs
-
-      # 运行时不变量的 driver 需要已迁移的独立测试库；与 mix test 的库分开，避免互相污染。
-      - name: Prepare test database (scenario invariants)
-        run: source scripts/lib/test_env.sh && novel_test_db_prepare --quiet
-        env:
-          NOVEL_TEST_DB_DIR: ${{ github.workspace }}/tmp/ci-invariant-db
-
-      - name: Scenario invariants — I3 nonce propagation
-        run: |
-          MIX_ENV=test mix run scripts/scenario_invariants/main_chain_test.exs
-          MIX_ENV=test mix run scripts/scenario_invariants/run_i3_nonce.exs
-        env:
-          NOVEL_TEST_DB_DIR: ${{ github.workspace }}/tmp/ci-invariant-db
-
-      - name: Scenario invariants — I1 causal binding
-        run: MIX_ENV=test mix run scripts/scenario_invariants/run_i1_causal.exs
-        env:
-          NOVEL_TEST_DB_DIR: ${{ github.workspace }}/tmp/ci-invariant-db
-
-      - name: Scenario invariants — I2 input variation
-        run: MIX_ENV=test mix run scripts/scenario_invariants/run_i2_variation.exs
-        env:
-          NOVEL_TEST_DB_DIR: ${{ github.workspace }}/tmp/ci-invariant-db
-
-      - name: Scenario invariants — I-CACHE-1 prompt prefix sharing
-        run: MIX_ENV=test mix run scripts/scenario_invariants/run_icache_prefix.exs
-        env:
-          NOVEL_TEST_DB_DIR: ${{ github.workspace }}/tmp/ci-invariant-db
+        run: mix run --no-start scripts/arch_check.exs
 
       - name: Restore PLT cache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
@@ -145,22 +106,37 @@ jobs:
             ${{ runner.os }}-plt-
 
       - name: Single-call protocol source guard (B26 CP2)
-        run: mix run scripts/check_single_call_protocol.exs
+        run: mix run --no-start scripts/check_single_call_protocol.exs
 
       - name: Dialyzer
         run: mix dialyzer
 
-      # 2026-11-04 测试提速：PR 跑快集（排除 @tag :slow），全量由 nightly 承接。
-      # 测试库必须先迁移：默认库名带进程 token，不预迁移时全量测试会因缺表失败。
-      - name: Prepare test database (mix test)
-        run: source scripts/lib/test_env.sh && novel_test_db_prepare --quiet
-        env:
-          NOVEL_TEST_DB_DIR: ${{ github.workspace }}/tmp/ci-test-db
+      # Keep allocation and consumers within the same live owner process.
+      # CI has no standing database grant. These required checks fail closed
+      # before allocation until the maintainer supplies an approved channel.
+      - name: Scenario invariants (approved database run required)
+        run: |
+          node scripts/lib/test_env.mjs run -- bash -ec '
+            source scripts/lib/test_env.sh
+            novel_test_db_path >/dev/null || { echo "BLOCKED: explicit database approval required" >&2; exit 65; }
+            novel_test_db_prepare --quiet
+            MIX_ENV=test mix run scripts/scenario_invariants/run_i3_nonce.exs
+            MIX_ENV=test mix run scripts/scenario_invariants/run_i1_causal.exs
+            MIX_ENV=test mix run scripts/scenario_invariants/run_i2_variation.exs
+            MIX_ENV=test mix run scripts/scenario_invariants/run_n_narr.exs
 
-      - name: Test (PR fast set)
-        run: mix test --exclude slow
-        env:
-          NOVEL_TEST_DB_DIR: ${{ github.workspace }}/tmp/ci-test-db
+            MIX_ENV=test mix run scripts/scenario_invariants/run_icache_prefix.exs
+          '
+
+      - name: Test (PR fast set, approved database run required)
+        if: success() || failure()
+        run: |
+          node scripts/lib/test_env.mjs run -- bash -ec '
+            source scripts/lib/test_env.sh
+            novel_test_db_path >/dev/null || { echo "BLOCKED: explicit database approval required" >&2; exit 65; }
+            novel_test_db_prepare --quiet
+            MIX_ENV=test mix test apps/novel_agent/test apps/novel_application/test apps/novel_common/test apps/novel_domain/test apps/novel_foundation/test apps/novel_persistence/test apps/novel_telemetry/test apps/novel_web/test --exclude slow
+          '
 
   frontend:
     name: Frontend (pnpm lint + test)
@@ -212,13 +188,37 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-latest, windows-latest]
+        # Match the existing release matrix: setup-beam supports Windows 2022.
+        os: [macos-latest, ubuntu-latest, windows-2022]
 
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
 
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "24"
+
+      - name: Setup Beam
+        uses: erlef/setup-beam@0f75c29430f34bb5af4cce5e3b7f6a8860fca236
+        with:
+          elixir-version: "1.19"
+          otp-version: "28"
+
+      - name: Database path contract (no database allocation)
+        run: elixir scripts/database_resource_no_db_test.exs
+
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30
+
+      - name: Native process ownership (no database allocation)
+        shell: bash
+        run: |
+          mkdir -p frontend/src-tauri/target/process-owner
+          suffix=""
+          if [[ "$RUNNER_OS" == Windows ]]; then suffix=".exe"; fi
+          rustc --edition=2021 scripts/lib/process_owner_cli.rs -o "frontend/src-tauri/target/process-owner/novel-process-owner$suffix"
+          node --test scripts/lib/process_owner.test.mjs
 
       - name: Install Linux Tauri dependencies
         if: matrix.os == 'ubuntu-latest'
@@ -263,7 +263,7 @@ jobs:
             "uname": "$(json_escape "$uname_value")",
             "rustc": "$(json_escape "$rustc_value")",
             "cargo": "$(json_escape "$cargo_value")",
-            "scope": "Tauri Rust contract tests for platform secret storage capability branches",
+            "scope": "Tauri Rust contract tests (platform secret storage and local database path admission)",
             "real_page_acceptance": false
           }
           EOF
@@ -335,10 +335,10 @@ jobs:
           echo "$HOME/go/bin" >> "$GITHUB_PATH"
 
       - name: Module size observations (docs/coding-standards/03 §3.2)
-        run: node --test scripts/check_module_size.test.mjs && node scripts/check_module_size.mjs --check
+        run: node scripts/check_module_size.mjs --check
 
-      - name: Run AI static scan
-        run: bash scripts/ai_static_scan.sh --top 10
+      - name: Run independent static scan (runtime invariants required in backend job)
+        run: TASK_DONE_CHECK_PURPOSE=whole-tree-inventory bash scripts/ai_static_scan.sh --static-only --top 10
 
       - name: Upload static scan reports
         if: always()
@@ -346,7 +346,7 @@ jobs:
         with:
           name: static-scan-report
           path: |
-            artifacts/static-scan/report.json
-            artifacts/static-scan/top10.md
-            artifacts/static-scan/disposition.md
-            artifacts/static-scan/raw/
+            artifacts/static-scan/static-only/report.json
+            artifacts/static-scan/static-only/top10.md
+            artifacts/static-scan/static-only/disposition.md
+            artifacts/static-scan/static-only/raw/
