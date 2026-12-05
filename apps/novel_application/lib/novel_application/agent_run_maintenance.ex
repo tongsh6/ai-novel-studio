@@ -68,9 +68,12 @@ defmodule NovelApplication.AgentRunMaintenance do
        do: {:ok, preflight_metadata(initialized, policy, %{status: :not_applicable})}
 
   defp preflight_context(initialized, policy, ir, source, snapshot) do
-    receipt = preflight_candidate(policy, ir)
+    receipt = request_candidate(initialized, policy, ir, snapshot)
 
     case {receipt, Map.get(snapshot, :maintenance_commit)} do
+      {{:error, _reason} = error, _commit} ->
+        error
+
       {%{plan: _}, commit} when is_function(commit, 3) ->
         with {:ok, transcript} <- AuthoringTranscript.from_request_ir(source) do
           prepare_candidate(initialized, policy, receipt, ir, transcript, commit)
@@ -83,6 +86,86 @@ defmodule NovelApplication.AgentRunMaintenance do
         {:ok, preflight_metadata(initialized, policy, receipt)}
     end
   end
+
+  # Pending immutable responses take precedence over any new summary execution.
+  # Only a real current owner with comparable measurements may attempt either.
+  defp request_candidate(
+         %{metadata: %{request_capacity: %{quality: :exact}}},
+         policy,
+         ir,
+         snapshot
+       ) do
+    if enabled?() and is_function(Map.get(snapshot, :maintenance_commit), 3) do
+      case TranscriptCompactionSummary.pending_plan(snapshot.run, :request_preflight) do
+        {:ok, %{discussion: _} = plan} ->
+          summary_receipt(plan, :recovered)
+
+        {:ok, nil} ->
+          new_candidate(policy, ir, snapshot)
+
+        {:error, reason} ->
+          summary_failure(reason)
+      end
+    else
+      preflight_candidate(policy, ir)
+    end
+  end
+
+  defp request_candidate(_initialized, policy, ir, _snapshot), do: preflight_candidate(policy, ir)
+
+  defp new_candidate(policy, ir, snapshot) do
+    case preflight_candidate(policy, ir) do
+      %{status: :no_deterministic_candidate} -> necessary_summary(ir, snapshot)
+      receipt -> receipt
+    end
+  end
+
+  defp necessary_summary(ir, snapshot) do
+    with {:ok, %{discussion_sources: [_ | _]} = plan} <-
+           plan_sources(ir, maintenance_options(), snapshot.run),
+         :ok <- require_preflight_capacity(snapshot.run),
+         {:ok, prepared} <-
+           TranscriptCompactionSummary.prepare(plan, snapshot, snapshot.maintenance_dependency) do
+      summary_receipt(prepared, :summary)
+    else
+      {:ok, :nothing_to_compact} -> %{status: :no_deterministic_candidate}
+      {:ok, _plan} -> %{status: :no_deterministic_candidate}
+      {:error, reason} -> summary_failure(reason)
+    end
+  end
+
+  defp require_preflight_capacity(run) do
+    case AgentRunBudget.provider_usage(run.run_id, run.budget) do
+      {:ok, %{available: available}} when is_integer(available) and available > 1 -> :ok
+      {:ok, _usage} -> {:error, :maintenance_provider_budget_exhausted}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp summary_failure(reason)
+       when reason in [
+              :discussion_summary_source_mismatch,
+              :discussion_summary_recovery_mismatch,
+              :provider_scope_stale,
+              :provider_task_not_current,
+              :provider_run_interrupted,
+              :provider_round_uncommitted,
+              :cancelled
+            ],
+       do: {:error, reason}
+
+  defp summary_failure(:maintenance_provider_budget_exhausted),
+    do: %{status: :maintenance_provider_budget_exhausted}
+
+  defp summary_failure(_reason), do: %{status: :summary_unavailable}
+
+  defp summary_receipt(plan, kind),
+    do: %{
+      status: :summary_candidate,
+      kind: kind,
+      covered_counts: TranscriptCompaction.counts(plan.covers),
+      plan: plan
+    }
 
   defp prepare_candidate(
          %{metadata: %{request_capacity: %{quality: quality}}} = initialized,
@@ -261,7 +344,7 @@ defmodule NovelApplication.AgentRunMaintenance do
     with :ok <- AgentRunBudget.require_execution_owner(state, caller, expected),
          true <- enabled?() and state.run.phase == :executing,
          {:ok, ir} <- AuthoringTranscript.to_request_ir(transcript),
-         {:ok, ^plan} <- deterministic_plan(ir),
+         :ok <- verify_prepared_plan(ir, plan, state.run),
          {:ok, compacted} <- AuthoringSession.compact(transcript, plan),
          {:ok, view} <- AuthoringTranscript.to_request_ir(compacted),
          true <- view.messages == candidate.messages and view.refs == candidate.refs,
@@ -277,6 +360,31 @@ defmodule NovelApplication.AgentRunMaintenance do
     else
       {:error, reason} -> {{:error, reason}, state}
       _ -> {{:error, :maintenance_stale}, state}
+    end
+  end
+
+  # Discussion plans have already obtained a verified immutable response.
+  # The same response/plan must still be the eligible pending owner at commit.
+  defp verify_prepared_plan(_ir, %{discussion: _} = plan, run) do
+    case TranscriptCompactionSummary.pending_plan(run, :request_preflight) do
+      {:ok, %{} = pending} ->
+        if RequestIR.json_value(plan) == RequestIR.json_value(pending),
+          do: :ok,
+          else: {:error, :maintenance_stale}
+
+      {:ok, nil} ->
+        {:error, :maintenance_stale}
+
+      {:error, _reason} = error ->
+        error
+    end
+  end
+
+  defp verify_prepared_plan(ir, plan, _run) do
+    case deterministic_plan(ir) do
+      {:ok, ^plan} -> :ok
+      {:error, _reason} = error -> error
+      _ -> {:error, :maintenance_stale}
     end
   end
 

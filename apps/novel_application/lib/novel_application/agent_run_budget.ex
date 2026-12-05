@@ -200,6 +200,23 @@ defmodule NovelApplication.AgentRunBudget do
     end
   end
 
+  # A source-owned summary may execute inside the current business worker,
+  # but never takes that worker's physical call identity or its last grant.
+  defp admit_current_task(%{type: :step}, run, expected, initialized, context, source_check)
+       when is_function(source_check, 0) do
+    refs = initialized.owner_refs
+
+    if run.status == :running and run.phase == :executing and
+         expected.current_step_ref == run.current_step_ref and
+         is_nil(context[:step_id]) and
+         refs[:operation] == "transcript_compaction" and
+         refs[:maintenance_origin] == "request_preflight" do
+      admit_preflight_summary(run, initialized, context, source_check)
+    else
+      {:error, :provider_task_not_current}
+    end
+  end
+
   defp admit_current_task(
          %{type: :transcript_maintenance} = task,
          run,
@@ -224,6 +241,20 @@ defmodule NovelApplication.AgentRunBudget do
 
   defp admit_current_task(_kind, _run, _expected, _initialized, _context, _source_check),
     do: {:error, :provider_task_not_current}
+
+  defp admit_preflight_summary(run, initialized, context, source_check) do
+    # The source claim and budget ceiling are checked in the same write
+    # transaction. The current ordinary request keeps one actual slot.
+    case ProviderRunLog.admit_operation(
+           initialized,
+           context,
+           max(run.budget.max_provider_calls - 1, 0),
+           source_check
+         ) do
+      {:error, :provider_budget_exhausted} -> {:error, :maintenance_provider_budget_exhausted}
+      result -> result
+    end
+  end
 
   defp same_run_goal?(run, expected, context) do
     same_run_scope?(run, expected) and context[:agent_run_id] == run.run_id and

@@ -64,6 +64,7 @@ defmodule NovelApplication.ProviderActivityProjector do
        when is_list(gateway_opts) and is_binary(step) and is_function(admit, 3) do
     context = provider_run_context(snapshot, opts)
     owners = Map.merge(context, %{goal_version: run.goal.version, runtime_admission: "agent_run"})
+    snapshot = Map.put(snapshot, :maintenance_dependency, dependency)
 
     {:ok, bound} =
       dependency
