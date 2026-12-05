@@ -22,6 +22,7 @@ defmodule NovelAgent.Provider.Anthropic do
   alias NovelAgent.Provider.AdapterExecution
   alias NovelAgent.Provider.AnthropicStream
   alias NovelAgent.Provider.HTTP
+  alias NovelAgent.Provider.RequestCapacity
   alias NovelAgent.Provider.TimeoutPolicy
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.Projection
@@ -147,6 +148,57 @@ defmodule NovelAgent.Provider.Anthropic do
 
   @impl true
   def projection_target(_state), do: "anthropic_messages"
+
+  @count_fields [
+    :model,
+    :messages,
+    :system,
+    :tools,
+    :tool_choice,
+    :thinking,
+    :output_config,
+    :speed,
+    :cache_control
+  ]
+  @generation_fields [:stream, :max_tokens, :temperature, :top_p, :top_k, :stop_sequences]
+
+  @impl true
+  def request_capacity(
+        %__MODULE__{model: model, get_fn: get, http_fn: post} = state,
+        "anthropic_messages",
+        %{model: model} = body,
+        opts
+      )
+      when is_binary(model) and model != "" and is_function(get, 2) and is_function(post, 3) do
+    probe_opts = RequestCapacity.probe_options(state, opts)
+    url = @api_base <> "/models/" <> URI.encode(model, &URI.char_unreserved?/1)
+
+    limits = model_limits(get.(url, probe_opts), model)
+
+    count =
+      case RequestCapacity.count_body(body, @generation_fields, @count_fields) do
+        {:ok, input} ->
+          post.(@api_base <> "/messages/count_tokens", input, probe_opts)
+          |> RequestCapacity.reported_count(:estimate)
+
+        {:error, reason} ->
+          %{quality: :unknown, reason: reason}
+      end
+
+    Map.merge(count, limits)
+  end
+
+  def request_capacity(_state, _wire, _body, _opts),
+    do: %{quality: :unknown, reason: :unsupported}
+
+  defp model_limits({:ok, status, %{"id" => model} = entry}, model) when status in 200..299,
+    do: %{
+      input_limit: entry["max_input_tokens"],
+      output_limit: entry["max_tokens"],
+      capacity_source: :provider_model_metadata
+    }
+
+  defp model_limits(_result, _model), do: %{}
 
   @impl true
   def health_check(%__MODULE__{api_key: key}) when is_binary(key) and key != "", do: :ok

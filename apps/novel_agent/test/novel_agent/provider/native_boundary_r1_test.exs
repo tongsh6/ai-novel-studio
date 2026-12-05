@@ -272,6 +272,8 @@ defmodule NovelAgent.Provider.NativeBoundaryR1Test do
         api_key: "anthropic-key",
         model: "claude-native-model",
         log_fn: nil,
+        get_fn: fn _, _ -> {:error, :http_error, 404, "metadata unavailable in wire fixture"} end,
+        http_fn: fn _, _, _ -> {:error, :http_error, 404, "count unavailable in wire fixture"} end,
         eventsource_fn: anthropic_stream_mock(test_pid)
       )
 
@@ -345,6 +347,8 @@ defmodule NovelAgent.Provider.NativeBoundaryR1Test do
         api_key: "anthropic-key",
         model: "claude-native-model",
         log_fn: nil,
+        get_fn: fn _, _ -> {:error, :http_error, 404, "metadata unavailable in wire fixture"} end,
+        http_fn: fn _, _, _ -> {:error, :http_error, 404, "count unavailable in wire fixture"} end,
         eventsource_fn: anthropic_stream_mock(test_pid)
       )
 
@@ -406,6 +410,7 @@ defmodule NovelAgent.Provider.NativeBoundaryR1Test do
         model: "gpt-responses-model",
         wire_api: :responses,
         log_fn: nil,
+        http_fn: fn _, _, _ -> {:error, :http_error, 404, "count unavailable in wire fixture"} end,
         eventsource_fn: responses_stream_mock(test_pid)
       )
 

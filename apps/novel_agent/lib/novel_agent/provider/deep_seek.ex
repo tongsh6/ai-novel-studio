@@ -17,6 +17,7 @@ defmodule NovelAgent.Provider.DeepSeek do
   alias NovelAgent.Provider.AdapterExecution
   alias NovelAgent.Provider.HTTP
   alias NovelAgent.Provider.OpenAICompatibleStream
+  alias NovelAgent.Provider.RequestCapacity
   alias NovelAgent.Provider.TimeoutPolicy
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.Projection
@@ -192,6 +193,36 @@ defmodule NovelAgent.Provider.DeepSeek do
 
   @impl true
   def projection_target(_state), do: "chat_completions"
+
+  @impl true
+  def request_capacity(
+        %__MODULE__{endpoint: endpoint, model: model, get_fn: get} = state,
+        "chat_completions",
+        %{model: model},
+        opts
+      )
+      when is_binary(endpoint) and is_binary(model) and model != "" and is_function(get, 2) do
+    base = String.trim_trailing(endpoint, "/")
+
+    if base in ["https://api.deepseek.com", "https://api.deepseek.com/v1"] do
+      entry =
+        get.(models_url(base), RequestCapacity.probe_options(state, opts))
+        |> RequestCapacity.model_entry(model)
+
+      %{
+        quality: :unknown,
+        reason: :full_request_count_unavailable,
+        context_window: entry["context_window"],
+        output_limit: entry["max_output_tokens"],
+        capacity_source: if(map_size(entry) > 0, do: :provider_model_metadata)
+      }
+    else
+      %{quality: :unknown, reason: :unverified_endpoint}
+    end
+  end
+
+  def request_capacity(_state, _wire, _body, _opts),
+    do: %{quality: :unknown, reason: :unsupported}
 
   @impl true
   def health_check(%__MODULE__{api_key: key}) when is_binary(key) and key != "", do: :ok

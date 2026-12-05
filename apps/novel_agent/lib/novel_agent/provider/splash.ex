@@ -45,7 +45,7 @@ defmodule NovelAgent.Provider.Splash do
     api_key_required: false,
     thinking_style: :reasoning_effort
 
-  alias NovelAgent.Provider.TimeoutPolicy
+  alias NovelAgent.Provider.RequestCapacity
 
   @impl true
   def request_capacity(
@@ -56,54 +56,30 @@ defmodule NovelAgent.Provider.Splash do
       )
       when is_binary(model) and model != "" and is_function(get, 2) and is_function(post, 3) do
     base = String.trim_trailing(endpoint, "/")
-    timeout = TimeoutPolicy.probe_timeout(state.timeout)
+    opts = RequestCapacity.probe_options(state, request_opts)
 
-    opts = [
-      headers: Keyword.get(request_opts, :headers, []),
-      receive_timeout: timeout,
-      connect_timeout: timeout
-    ]
+    entry = get.(base <> "/models", opts) |> RequestCapacity.model_entry(model)
 
-    case model_window(get.(base <> "/models", opts), model) do
+    case model_window(entry) do
       nil ->
         %{quality: :unknown, reason: :model_capacity_unavailable}
 
       window ->
-        count = post.(base <> "/chat/completions/count_tokens", body, opts)
-        count_facts(count, window)
+        post.(base <> "/chat/completions/count_tokens", body, opts)
+        |> RequestCapacity.reported_count(:exact)
+        |> Map.merge(%{context_window: window, capacity_source: :provider_model_metadata})
     end
   end
 
   def request_capacity(_state, _wire, _body, _opts),
     do: %{quality: :unknown, reason: :unbound_or_unsupported_request}
 
-  defp model_window({:ok, status, %{"data" => models}}, model)
-       when status in 200..299 and is_list(models) do
-    case Enum.filter(models, &match?(%{"id" => ^model}, &1)) do
-      [entry] ->
-        values = Map.take(entry, ["context_length", "max_model_len"]) |> Map.values()
+  defp model_window(entry) do
+    values = Map.take(entry, ["context_length", "max_model_len"]) |> Map.values()
 
-        case Enum.uniq(values) do
-          [window] when is_integer(window) and window > 0 -> window
-          _ -> nil
-        end
-
-      _ ->
-        nil
+    case Enum.uniq(values) do
+      [window] when is_integer(window) and window > 0 -> window
+      _ -> nil
     end
   end
-
-  defp model_window(_result, _model), do: nil
-
-  defp count_facts({:ok, status, %{"input_tokens" => tokens}}, window)
-       when status in 200..299 and is_integer(tokens) and tokens >= 0,
-       do: %{
-         quality: :exact,
-         input_tokens: tokens,
-         context_window: window,
-         source: :provider_count
-       }
-
-  defp count_facts(_result, window),
-    do: %{quality: :unknown, context_window: window, reason: :count_unavailable}
 end

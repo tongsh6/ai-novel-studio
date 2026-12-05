@@ -21,7 +21,13 @@ defmodule NovelAgent.Provider.OpenAIResponsesWireTest do
       model: "gpt-5-fixture",
       timeout: 100,
       log_fn: nil,
-      http_fn: fn _url, _body, _opts -> raise "responses execute must stream" end,
+      http_fn: fn
+        "https://api.openai.com/v1/responses/input_tokens", _body, _opts ->
+          {:error, :http_error, 404, "count unavailable in wire fixture"}
+
+        _url, _body, _opts ->
+          raise "responses execute must stream"
+      end,
       eventsource_fn: eventsource
     }
     |> Map.put(:wire_api, :responses)
