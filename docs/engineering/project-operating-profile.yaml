@@ -53,6 +53,15 @@ project:
     - id: worktree-explicit-approval-and-cleanup
       statement: "Highest-priority engineering constraint: creating any additional Git worktree requires explicit prior maintainer approval; remove it promptly after its authorized purpose ends, after reconciling useful changes and preserving required evidence. See the normative worktree rules in AGENTS.md."
       scope: project_wide
+    - id: database-explicit-approval-and-data-minimization
+      statement: "Highest-priority engineering constraint: minimize new data; keep one resident development database; every new database (including temporary, test, in-memory, copied, restored, or implicitly created databases) requires explicit prior maintainer approval with a bounded purpose and cleanup conditions. Reclaim historical test and verification databases, regardless of old report references; any persistent test exception requires separate explicit maintainer approval. Preserve real author data and borrowed resources. See AGENTS.md."
+      scope: project_wide
+    - id: no-tests-of-tests
+      statement: "Highest-priority engineering constraint: prohibit recursive tests of test code, acceptance drivers/verifiers, fixtures, stubs, test-only orchestration and evidence processors. Retain direct validation of product behavior and independently used non-test engineering capabilities; retire obsolete meta-tests, their exclusive fixtures and gate registrations without weakening real product obligations or deleting historical evidence. See AGENTS.md."
+      scope: project_wide
+    - id: no-speculative-defenses-or-tests
+      statement: "Highest-priority engineering constraint: remove speculative tests and defensive code for scenarios that have no credible reachable producer, consumer, failure mechanism or material current risk. Prefer structural invariants and single authoritative boundaries over repeated internal guards. Retain real external-input, concurrency, security, integrity and author-data protections when credible and consequential. See AGENTS.md."
+      scope: project_wide
     - id: no-historical-product-compatibility
       statement: The product has not been released; do not retain historical product compatibility layers without an actual consumer or explicit commitment.
       scope: project_wide
@@ -207,6 +216,24 @@ governance:
         type: user_instruction
         reference: "2026-12-02 explicit maintainer instruction; AGENTS.md, 最高优先级工程约束：Git 工作树"
       confirmedAt: "2026-12-02"
+    /project/constraints/@database-explicit-approval-and-data-minimization:
+      status: confirmed
+      source:
+        type: user_instruction
+        reference: '2026-12-05 作者明确：数据库创建是重要动作，列为项目最高原则之一；非必要不要创建数据，需要创建数据库时必须经作者同意，并清理历史数据库。'
+      confirmedAt: "2026-12-05"
+    /project/constraints/@no-tests-of-tests:
+      status: confirmed
+      source:
+        type: user_instruction
+        reference: '2026-12-06 作者明确：测试的测试代码需要删除，不能套娃式存在，设为项目最高原则之一。'
+      confirmedAt: "2026-12-06"
+    /project/constraints/@no-speculative-defenses-or-tests:
+      status: confirmed
+      source:
+        type: user_instruction
+        reference: '2026-12-06 作者明确：过度假设的测试也要移除，仅仅逻辑存在但实际项目运行几乎不可能存在的测试和防御性代码也要移除。'
+      confirmedAt: "2026-12-06"
     /project/constraints/@no-historical-product-compatibility:
       status: confirmed
       source:
