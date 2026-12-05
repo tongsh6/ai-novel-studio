@@ -31,7 +31,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-novel_test_db_prepare --dir "$TMP/db" --reset --quiet
+novel_test_db_prepare --quiet
 
 PORT=""
 for candidate in $(seq 4790 4820); do
@@ -56,7 +56,6 @@ done <<< "$RUNTIME_ENV"
 export MIX_ENV=test
 export PHOENIX_TEST_PORT="$PORT"
 export PHOENIX_PORT="$PORT"
-export NOVEL_TEST_DB_DIR="$TMP/db"
 export SLICE_VERIFY_SKIP_DEFAULT_WORK_SEED="1"
 export SLICE_VERIFY_RUNTIME_FACTS_PATH="$EVID/runtime-facts.json"
 export SLICE_VERIFY_LLM_LOG_DIR="$TMP/llm-calls"
@@ -114,14 +113,13 @@ if (fs.existsSync(dir)) {
 process.stdout.write(JSON.stringify({ files, llm_call_lines: lines }) + "\n");
 ' "$TMP/llm-calls" >"$EVID/llm-calls.json"
 
-node -e '
-const { DatabaseSync } = require("node:sqlite");
-const path = require("node:path");
-const db = new DatabaseSync(path.join(process.argv[1], "ai_novel_studio_test.sqlite3"), { readOnly: true });
+node --input-type=module -e '
+const { DatabaseSync } = await import(process.argv[2]);
+const db = new DatabaseSync(process.argv[1], { readOnly: true });
 const count = (table) => db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n;
 process.stdout.write(JSON.stringify({ provider_runs: count("provider_runs"), agent_runs: count("agent_runs") }) + "\n");
 db.close();
-' "$TMP/db" >"$EVID/db-counts.json"
+' "$NOVEL_DB_PATH" "$ROOT/scripts/lib/database_resource.mjs" >"$EVID/db-counts.json"
 
 MODEL_CALLS="$(cat "$EVID/llm-calls.json")"
 cat >"$EVID/summary.json" <<EOF

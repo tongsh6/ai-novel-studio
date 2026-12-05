@@ -10,7 +10,6 @@
 #   bash scripts/tauri_slice_verify.sh q3d-message-delivery-recovery
 #   bash scripts/tauri_slice_verify.sh p1-chapter-draft-generation --provider strata
 #   bash scripts/tauri_slice_verify.sh b33-authoring-intent-judgment-reliability --provider splash
-#   bash scripts/tauri_slice_verify.sh desktop-stage-process-ownership
 #
 # Starts an isolated slice backend and a real Tauri macOS desktop application.
 # UI actions are driven exclusively by external macOS Accessibility / CGEvent native
@@ -79,7 +78,6 @@ is_registered_native_slice() {
   case "$id" in
     su01-local-secret-file-roundtrip | \
       su01-keychain-webview-capability | \
-      desktop-stage-process-ownership | \
       au02-candidate-adoption-bridge | \
       b26-author-question-roundtrip | \
       b26-business-output-roundtrip | \
@@ -117,7 +115,6 @@ is_registered_native_slice() {
 
 SLICE_ID=""
 B71_QUALITY_REVISION_RETRY=0
-NATIVE_SYSTEM_DRIVER="${TAURI_NATIVE_SYSTEM_DRIVER:-1}"
 SLICE_VERIFY_PROVIDER="${SLICE_VERIFY_PROVIDER:-slice_verify}"
 PHOENIX_PORT="${PHOENIX_PORT:-4657}"
 VITE_PORT="${VITE_DEV_PORT:-5769}"
@@ -203,7 +200,6 @@ Implemented external UI driver slice ids:
   r17-auxiliary-inventory
   r17-auxiliary-summary
   b87-r01-request-cost
-  desktop-stage-process-ownership
 
 Native capability probes:
   su01-keychain-webview-capability
@@ -220,7 +216,9 @@ if [[ -z "$SLICE_ID" || "$SLICE_ID" == "-h" || "$SLICE_ID" == "--help" || "$SLIC
   exit 0
 fi
 
-if [[ "$NATIVE_SYSTEM_DRIVER" != "1" ]]; then
+# The native desktop is the only execution surface. Reject a stale request
+# for browser mode before any resource or provider activity.
+if [[ "${TAURI_NATIVE_SYSTEM_DRIVER:-1}" != "1" ]]; then
   echo "Non-native browser/Chromium mode is retired; tauri_slice_verify.sh runs native Tauri only." >&2
   exit 64
 fi
@@ -228,6 +226,17 @@ fi
 if ! is_registered_native_slice "$SLICE_ID"; then
   echo "Unknown native Tauri slice verification id: $SLICE_ID" >&2
   usage >&2
+  exit 64
+fi
+
+# Historical database replay is no longer a native execution mode.
+# Reject before provider requests, artifact allocation or resource binding.
+if [[ -n "${TAURI_NATIVE_REPLAY_SOURCE_DIR:-}" ]]; then
+  echo "Historical database replay is retired; reanchor recovery within one approved live run." >&2
+  exit 64
+fi
+if [[ "$SLICE_ID" == "b87-r01-request-cost" && -z "${REQUEST_COST_SNAPSHOT:-}" ]]; then
+  echo "R01 requires an explicitly approved, existing source snapshot; old retained DBs are retired." >&2
   exit 64
 fi
 
@@ -295,18 +304,19 @@ if [[ "$SLICE_VERIFY_PROVIDER" == "splash" ]]; then
   fi
 fi
 
-if [[ "$SLICE_ID" == "desktop-stage-process-ownership" ]]; then
-  bash "$PROJECT_ROOT/scripts/verify_stage_process_ownership.sh"
-  exit 0
-fi
-
 # Tauri dev/native build 启动前的必要工具链预检。必须在创建/清理 artifact 目录、
-# 安装 EXIT cleanup、DB 重置、seed、Phoenix/proxy 之前完成；失败直接退出。
+# 安装 EXIT cleanup、数据库授权准入及准备、seed、Phoenix/proxy 之前完成；失败直接退出。
 if [[ "$SLICE_ID" != "su01-keychain-webview-capability" ]]; then
   if ! tauri_toolchain_ensure "$ORIGINAL_HOME" "${CARGO_HOME:-}"; then
     echo "[tauri-slice-verify] Rust toolchain unavailable; Tauri dev/build was not started." >&2
     exit 1
   fi
+fi
+
+# Fail before artifact allocation if a database-dependent scenario lacks
+# a live, human-approved run. Pure keychain capability needs no database.
+if [[ "$SLICE_ID" != "su01-keychain-webview-capability" ]]; then
+  novel_test_db_path >/dev/null || exit $?
 fi
 
 ARTIFACT_SUFFIX="-tauri"
@@ -345,11 +355,14 @@ if [[ -n "${TAURI_NATIVE_ARTIFACT_RECEIPT:-}" ]]; then
   # mkdir 成功才拥有本次目录；前置失败不能把既有批次回报给签收方。
   printf '%s\n' "$ARTIFACT_DIR" > "$TAURI_NATIVE_ARTIFACT_RECEIPT"
 fi
-export NOVEL_TEST_DB_DIR="$ARTIFACT_DIR/database"
 APP_LOG_DIR="$ARTIFACT_DIR/app-log"
 LLM_LOG_DIR="$ARTIFACT_DIR/llm-calls"
 TAURI_SLICE_HOME="$ARTIFACT_DIR/tauri-home"
-mkdir -p "$APP_LOG_DIR" "$LLM_LOG_DIR" "$TAURI_SLICE_HOME" "$NOVEL_TEST_DB_DIR"
+mkdir -p "$APP_LOG_DIR" "$LLM_LOG_DIR" "$TAURI_SLICE_HOME"
+if [[ "$SLICE_ID" != "su01-keychain-webview-capability" ]]; then
+  NOVEL_DB_PATH="$(node "$PROJECT_ROOT/scripts/lib/database_resource.mjs" bind-native "$ARTIFACT_DIR")" || exit $?
+  export NOVEL_DB_PATH
+fi
 
 if [[ "${B29_NATIVE_MODE:-}" == "r03-candidate" ]]; then
   if [[ -z "${B29_NATIVE_PREREGISTRATION:-}" || ! -f "$B29_NATIVE_PREREGISTRATION" ]]; then
@@ -489,16 +502,16 @@ PROVIDER_STREAM_PORT=""
 PROVIDER_STREAM_CONTROL_PORT=""
 TAURI_CONFIG_OVERRIDE=""
 
-reset_test_db() {
+prepare_test_db() {
   cd "$PROJECT_ROOT"
-  novel_test_db_prepare --reset --quiet --root "$PROJECT_ROOT"
+  novel_test_db_prepare --quiet --root "$PROJECT_ROOT" --artifact "$ARTIFACT_DIR"
 }
 
 cleanup() {
   local original=$?
   # EXIT清理必须完整执行；监督已失败后再次stop不能用TERM打断剩余资源回收。
   trap '' TERM INT
-  if (( original != 0 )) && [[ "$NATIVE_SYSTEM_DRIVER" == "1" && "$SLICE_ID" == "b87-r01-request-cost" ]]; then
+  if (( original != 0 )) && [[ "$SLICE_ID" == "b87-r01-request-cost" ]]; then
     node "$PROJECT_ROOT/scripts/native_request_cost_drive.mjs" "$ARTIFACT_DIR" --failure-evidence >"$ARTIFACT_DIR/failure-capture-cleanup.log" 2>&1 || true
   fi
   if ! stop_owned_runtime; then
@@ -514,7 +527,7 @@ stop_owned_runtime() {
   local cleanup_failed=0
   reap_process_tree "${UI_DRIVER_PID:-}" 3 3 || cleanup_failed=1
   reap_process_tree "${NATIVE_CUA_PID:-}" 3 3 || cleanup_failed=1
-  if [[ "$NATIVE_SYSTEM_DRIVER" == "1" && "${USE_EMBEDDED_BUNDLE:-1}" == "1" ]]; then
+  if [[ "${USE_EMBEDDED_BUNDLE:-1}" == "1" ]]; then
     # macOS重开可能归launchd；独立包路径维持本批归属，不对同名作者实例发信号。
     node "$PROJECT_ROOT/scripts/lib/native_app_ownership.mjs" "$ARTIFACT_DIR" >"$ARTIFACT_DIR/native-app-cleanup.log" 2>&1 || cleanup_failed=1
   fi
@@ -525,7 +538,7 @@ stop_owned_runtime() {
   if [[ -n "${TAURI_CONFIG_OVERRIDE:-}" ]]; then
     rm -f "$TAURI_CONFIG_OVERRIDE" 2>/dev/null || cleanup_failed=1
   fi
-  if [[ "$NATIVE_SYSTEM_DRIVER" != "1" ]]; then reset_test_db >/dev/null 2>&1 || cleanup_failed=1; fi
+  # Database and sidecars belong to outer test_env; exit must never recreate them.
   if (( cleanup_failed == 0 )); then OWNED_RUNTIME_STOPPED=1; fi
   return "$cleanup_failed"
 }
@@ -762,11 +775,11 @@ drive_external_ui() {
     return
   fi
 
-  node --input-type=module - "$ARTIFACT_DIR" "$API_URL" "$TAURI_SLICE_HOME" "$SLICE_VERIFY_PROVIDER" "$SLICE_ID" "$PHOENIX_PORT" "${NATIVE_PROXY_PID:+$NATIVE_PROXY_PORT}" "$$" "$PHX_PID" "$NOVEL_TEST_DB_DIR" "$PROVIDER_STREAM_PORT" "$PROVIDER_STREAM_CONTROL_PORT" <<'READY'
+  node --input-type=module - "$ARTIFACT_DIR" "$API_URL" "$TAURI_SLICE_HOME" "$SLICE_VERIFY_PROVIDER" "$SLICE_ID" "$PHOENIX_PORT" "${NATIVE_PROXY_PID:+$NATIVE_PROXY_PORT}" "$$" "$PHX_PID" "$NOVEL_DB_PATH" "$PROVIDER_STREAM_PORT" "$PROVIDER_STREAM_CONTROL_PORT" <<'READY'
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-const [dir, api, home, provider, sliceId, backendPort, transportPort, runnerPid, backendPid, databaseDir, providerStreamPort, providerStreamControlPort] = process.argv.slice(2);
+const [dir, api, home, provider, sliceId, backendPort, transportPort, runnerPid, backendPid, databasePath, providerStreamPort, providerStreamControlPort] = process.argv.slice(2);
 const ownedPorts = { backend: Number(backendPort), transport: transportPort ? Number(transportPort) : null,
   provider_stream: providerStreamPort ? Number(providerStreamPort) : null,
   provider_stream_control: providerStreamControlPort ? Number(providerStreamControlPort) : null };
@@ -792,7 +805,7 @@ fs.writeFileSync(path.join(dir, "native-driver-ready.json"), JSON.stringify({ ru
   slice_id: sliceId, ready_at: new Date().toISOString(), api_url: api, tauri_home: home, driver: "external-system-ui",
   browser_driver_started: false, owned_ports: ownedPorts,
   backend_owner: { runner_pid: Number(runnerPid), backend_pid: Number(backendPid),
-    database_path: fs.realpathSync(path.join(databaseDir, "ai_novel_studio_test.sqlite3")) } }, null, 2));
+    database_path: fs.realpathSync(databasePath) } }, null, 2));
 READY
   echo "[tauri-slice-verify] Native driver bundle/resources ready for external system UI driver (app window not observed yet)."
   local native_watch_pids=("$PHX_PID")
@@ -977,26 +990,12 @@ if [[ "$USE_EMBEDDED_BUNDLE" == "0" ]] && curl -s --max-time 1 "http://127.0.0.1
   exit 1
 fi
 
-if [[ -n "${TAURI_NATIVE_REPLAY_SOURCE_DIR:-}" ]]; then
-  if [[ "$SLICE_ID" == "b71-first-consumer" && -n "${B71_RESTORED_PENDING_PLAN:-}" && "$SLICE_VERIFY_PROVIDER" == "slice_verify" ]]; then
-    node "$PROJECT_ROOT/scripts/native_b71_evidence.mjs" restore-pending "$ARTIFACT_DIR" "$TAURI_NATIVE_REPLAY_SOURCE_DIR" "$B71_RESTORED_PENDING_PLAN"
-  elif [[ "$SLICE_ID" == "b28-whole-chapter-revision" ]]; then
-    node "$PROJECT_ROOT/scripts/native_b28_evidence.mjs" copy-source "$ARTIFACT_DIR" "$TAURI_NATIVE_REPLAY_SOURCE_DIR"
-  else
-    echo "Scoped source copy requires a registered native verification and frozen source" >&2
-    exit 64
-  fi
-elif [[ "$SLICE_ID" == "b87-r01-request-cost" ]]; then
-  if [[ -z "${REQUEST_COST_SNAPSHOT:-}" ]]; then
-    echo "R01 native batch requires REQUEST_COST_SNAPSHOT" >&2
-    exit 64
-  fi
+if [[ "$SLICE_ID" == "b87-r01-request-cost" ]]; then
   node "$PROJECT_ROOT/scripts/model_contracts/request_cost_baseline.mjs" \
     restore-snapshot "$ARTIFACT_DIR" "$REQUEST_COST_SNAPSHOT"
-  (cd "$PROJECT_ROOT" && MIX_ENV=test NOVEL_TEST_DB_DIR="$NOVEL_TEST_DB_DIR" mix ecto.migrate --quiet)
-else
-  reset_test_db
 fi
+# Both fresh and explicitly restored resources use the same approved primary path.
+prepare_test_db
 
 TAURI_CONFIG_OVERRIDE="$(mktemp -t ai-novel-tauri-slice-conf.XXXXXX.json)"
 write_tauri_dev_config \
@@ -1042,9 +1041,7 @@ if [[ -n "${TAURI_NATIVE_SEED_SCRIPT:-}" ]]; then
   SEED_SCRIPT="$TAURI_NATIVE_SEED_SCRIPT"
 fi
 
-if [[ -n "${TAURI_NATIVE_REPLAY_SOURCE_DIR:-}" ]]; then
-  echo "[tauri-slice-verify] scoped replay uses copied test data; original source remains read-only"
-elif [[ -n "$SEED_SCRIPT" ]]; then
+if [[ -n "$SEED_SCRIPT" ]]; then
   MIX_ENV=test \
     P1_SCENE_PLAN_SEED=0 \
     mix run --eval ':ok = :io.setopts(:standard_io, encoding: :unicode)' \
@@ -1057,7 +1054,6 @@ LMSTUDIO_TIMEOUT_MS="${NOVEL_LMSTUDIO_TIMEOUT_MS:-300000}"
 
 # C8 只临时路由隔离后端；上游 Splash 不属于本 runner，绝不停止或改配置。
 start_owned_provider_stream_proxy() {
-  if [[ "$NATIVE_SYSTEM_DRIVER" != "1" ]]; then return 0; fi
   local mode="gate"
   if [[ "$SLICE_ID" == "b87-r01-request-cost" && ( "${REQUEST_COST_LENGTH:-}" == "10" || "${REQUEST_COST_LENGTH:-}" == "20" ) ]]; then
     if [[ "${B71_AUTO_MAINTENANCE:-0}" == "1" ]]; then return 1; fi

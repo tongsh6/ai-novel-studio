@@ -1,11 +1,10 @@
-// B87 R01 快照/恢复 IO 边界：只做冻结 full 的路径与 SHA 防护、SQLite 一致性完整复制、
-// 副本字节镜像、canon 内容签名、运行清单与恢复。不做作品裁剪/keep-set，不实现通用
-// 备份框架；其它作品与真实引用关系是背景数据，必须原样保留。
+// R01 冻结基线与批次运行资源：冻结已有 owner 数据库，仅记录路径、字节与业务事实。
+// 预检只读；仅需要独立写入的 batch 才通过共享资源契约复制一次，不裁剪源。
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, databasePathForEvidence, copyDatabaseFile, approvedDatabaseTarget, assertExistingDatabase, checkpointedCopyFacts } from "../database_resource.mjs";
 import { sha256Hex, stableJson } from "./request_cost_evidence.mjs";
 import {
   CANON_TABLES,
@@ -14,10 +13,7 @@ import {
 } from "./authoring_canon_evidence.mjs";
 import { referenceLogRows } from "./reference_log_evidence.mjs";
 
-export const SNAPSHOT_SCHEMA = "b87-r01-source-snapshot/v2";
-export const FROZEN_FULL = "artifacts/model-contracts/b87-r01/20261113/source-snapshot/20261113-real-v2/full.sqlite3";
-export const FROZEN_FULL_SHA256 = "c5732f99ca320ad526069d8b578162265eac1e481ba8d15e24760e8657a559db";
-const SNAPSHOT_PREFIX = "artifacts/model-contracts/b87-r01/20261113/source-snapshot/";
+export const SNAPSHOT_SCHEMA = "b87-r01-frozen-baseline/v1";
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../../..");
 
 // 运营时间不是作品内容：打开作品会 touch works.updated_at，批次间也没有同一时刻。
@@ -131,38 +127,23 @@ export function sha256File(file) {
   return createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 }
 
-// 冻结 full 的唯一路径准入规则：只做规范化与路径等值，不触达文件系统。完整校验
-// （存在性/符号链接/SHA/WAL）与 rebuildSnapshot 的读前拒绝共用这一处，避免复制判断。
-export function assertFrozenFullPath(fullPath, frozenPath = FROZEN_FULL) {
-  const full = path.resolve(fullPath);
-  assert.equal(full, path.resolve(ROOT, frozenPath), "快照源固定为 v2 只读 full.sqlite3");
-  return full;
+// Freezing is evidence capture, never an implicit allocation. A mutable or
+// external source must first be isolated by the explicit resource owner.
+function assertBaselineInput(databasePath, expectedSha256) {
+  assert(typeof databasePath === "string" && path.isAbsolute(databasePath) &&
+    path.normalize(databasePath) === databasePath, "必须明确指定规范化绝对基线路径");
+  assert(typeof expectedSha256 === "string" && /^[a-f0-9]{64}$/u.test(expectedSha256),
+    "必须明确指定基线 SHA256");
 }
 
-function assertFrozenFull(fullPath, expectedSha256, frozenPath = FROZEN_FULL) {
-  const full = assertFrozenFullPath(fullPath, frozenPath);
-  assert(fs.existsSync(full), "快照源不存在");
-  assert(!fs.lstatSync(full).isSymbolicLink(), "快照源不能是符号链接");
-  assert.equal(sha256File(full), expectedSha256, "快照源 full hash 不符");
-  const wal = `${full}-wal`;
-  const walSize = fs.existsSync(wal) ? fs.statSync(wal).size : 0;
-  assert.equal(walSize, 0, "快照源存在未 checkpoint 的 WAL，拒绝复制不一致状态");
-  return full;
-}
-
-function snapshotPaths({ outDir, allowedPrefix }) {
+function snapshotDirectory({ outDir, allowedPrefix }) {
+  assert(typeof allowedPrefix === "string" && allowedPrefix.length > 0, "必须明确指定本次快照输出范围");
   const target = path.resolve(outDir);
-  assert(
-    target.startsWith(`${path.resolve(ROOT, allowedPrefix)}${path.sep}`),
-    `快照目录必须在 ${allowedPrefix} 下`,
-  );
+  assert(target.startsWith(`${path.resolve(ROOT, allowedPrefix)}${path.sep}`),
+    `快照目录必须在 ${allowedPrefix} 下`);
   assert(!fs.existsSync(target), "快照目录必须不存在，拒绝覆盖");
-  fs.mkdirSync(target, { recursive: true, mode: 0o700 });
-  return {
-    target,
-    full: path.join(target, "full.sqlite3"),
-    work: path.join(target, "work.sqlite3"),
-  };
+  approvedDatabaseTarget(path.join(target, "manifest.json"));
+  return target;
 }
 
 // 实际运行清单的唯一 SQL 读取入口：agent_runs/long_run_tasks/provider_runs 是当前
@@ -252,26 +233,15 @@ export function assertSnapshotRunInventory(inventory) {
   };
 }
 
-export function createCompleteSnapshot({
-  outDir,
-  fullPath = FROZEN_FULL,
-  frozenPath = FROZEN_FULL,
-  expectedSha256 = FROZEN_FULL_SHA256,
-  allowedPrefix = SNAPSHOT_PREFIX,
-  provenance = null,
+export function freezeBaseline({
+  outDir, databasePath, expectedSha256, allowedPrefix, provenance = null,
 } = {}) {
-  const full = assertFrozenFull(fullPath, expectedSha256, frozenPath);
-  const paths = snapshotPaths({ outDir, allowedPrefix });
-  // 源 WAL 已确认 checkpoint 且只读；字节复制是完整副本最直接的证明，任何裁剪/漏行
-  // 都会让 source/full/work 三者 hash 分离。
-  fs.copyFileSync(full, paths.full, fs.constants.COPYFILE_EXCL);
-  fs.chmodSync(paths.full, 0o600);
-  fs.copyFileSync(paths.full, paths.work, fs.constants.COPYFILE_EXCL);
-  fs.chmodSync(paths.work, 0o600);
-  assert.equal(sha256File(paths.full), sha256File(paths.work), "快照 full/work 不是字节一致镜像");
-  assert.equal(sha256File(paths.full), expectedSha256, "快照 full 与冻结源不是字节一致副本");
-
-  const db = new DatabaseSync(paths.full, { readOnly: true });
+  assertBaselineInput(databasePath, expectedSha256);
+  const baseline = assertExistingDatabase(databasePath);
+  checkpointedCopyFacts(baseline);
+  assert.equal(sha256File(baseline), expectedSha256, "基线 hash 不符");
+  const target = snapshotDirectory({ outDir, allowedPrefix });
+  const db = new DatabaseSync(baseline, { readOnly: true });
   let canon;
   let inventory;
   let tableCounts;
@@ -286,18 +256,15 @@ export function createCompleteSnapshot({
   } finally {
     db.close();
   }
+  checkpointedCopyFacts(baseline);
+  assert.equal(sha256File(baseline), expectedSha256, "基线在冻结期间被改写");
   const manifest = {
     schema: SNAPSHOT_SCHEMA,
-    source: {
-      path: path.relative(ROOT, full),
-      sha256: expectedSha256,
-      captured_at: new Date().toISOString(),
-    },
     provenance,
     snapshot: {
-      dir: path.relative(ROOT, paths.target),
-      full_sha256: sha256File(paths.full),
-      work_sha256: sha256File(paths.work),
+      dir: target,
+      path: baseline,
+      sha256: expectedSha256,
       content_sha256: canonicalContentSha(canon),
       business_content_sha256: businessContentSha(canon),
       reference_logs: referenceLogs,
@@ -307,8 +274,9 @@ export function createCompleteSnapshot({
     },
     captured_at: new Date().toISOString(),
   };
-  fs.writeFileSync(path.join(paths.target, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`, {
-    mode: 0o600,
+  fs.mkdirSync(target, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(target, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`, {
+    mode: 0o600, flag: "wx",
   });
   return manifest;
 }
@@ -320,6 +288,8 @@ function readSnapshotJson(file, label) {
   assert(fs.existsSync(file), `${label} 缺失`);
   const payload = JSON.parse(fs.readFileSync(file, "utf8"));
   assert.equal(payload.schema, SNAPSHOT_SCHEMA, `${label} schema 不符`);
+  assertBaselineInput(payload.snapshot?.path, payload.snapshot?.sha256);
+
   assertRunInventoryDeclaration(payload.snapshot?.run_inventory);
   return payload;
 }
@@ -332,31 +302,22 @@ export function readSnapshotManifest(snapshotDir) {
   );
 }
 
-function walSize(file) {
-  const wal = `${file}-wal`;
-  return fs.existsSync(wal) ? fs.statSync(wal).size : 0;
-}
-
-function verifySnapshotFiles(snapshotDir, manifest) {
+// Both preflight and restore verify the same existing frozen resource.
+export function verifyBaseline(snapshotDir, manifest) {
   const dir = path.resolve(snapshotDir);
-  const fullFile = path.join(dir, "full.sqlite3");
-  const workFile = path.join(dir, "work.sqlite3");
-  for (const file of [fullFile, workFile]) {
-    assert(fs.existsSync(file), `快照文件缺失: ${path.basename(file)}`);
-    assert(!fs.lstatSync(file).isSymbolicLink(), "快照文件不能是符号链接");
-    assert.equal(walSize(file), 0, `快照文件存在未 checkpoint 的 WAL: ${path.basename(file)}`);
-  }
-  assert.equal(sha256File(workFile), manifest.snapshot.work_sha256, "快照 work hash 不符");
-  assert.equal(sha256File(fullFile), manifest.snapshot.full_sha256, "快照 full hash 不符");
-  assert.equal(manifest.snapshot.full_sha256, manifest.snapshot.work_sha256, "快照 full/work 不是字节一致镜像");
-  return { fullFile, workFile };
+  assert.equal(manifest.snapshot.dir, dir, "快照 manifest 与实际目录绑定不一致");
+  assertBaselineInput(manifest.snapshot.path, manifest.snapshot.sha256);
+  const baseline = assertExistingDatabase(manifest.snapshot.path);
+  checkpointedCopyFacts(baseline);
+  assert.equal(sha256File(baseline), manifest.snapshot.sha256, "基线 hash 不符");
+  return baseline;
 }
 
 export function restoreSnapshot({ batchDir, snapshotDir }) {
   const manifest = readSnapshotManifest(snapshotDir);
   const declaredInventory = manifest.snapshot.run_inventory;
-  const { workFile } = verifySnapshotFiles(snapshotDir, manifest);
-  const db = new DatabaseSync(workFile, { readOnly: true });
+  const baseline = verifyBaseline(snapshotDir, manifest);
+  const db = new DatabaseSync(baseline, { readOnly: true });
   let canonSha;
   let businessSha;
   let referenceLogs;
@@ -365,9 +326,7 @@ export function restoreSnapshot({ batchDir, snapshotDir }) {
     canonSha = contentCanonSha(db);
     businessSha = businessContentCanonSha(db);
     referenceLogs = referenceLogsSignature(db);
-    // restore 到 batch DB 是现有运行入口：复制前同时核对实际清单安全与 metadata
-    // 一致。createCompleteSnapshot 则是完整备份，允许原样包含危险任务、不改状态；
-    // 两者职责分开，不靠裁剪源制造安全。
+    // 冻结只记录真实前态；可写 batch 的复制前还须核对实际运行清单安全及声明一致。
     const actualInventory = readRunInventory(db);
     assertSnapshotRunInventory(actualInventory);
     assertRunInventoryMatches(actualInventory, declaredInventory);
@@ -378,51 +337,39 @@ export function restoreSnapshot({ batchDir, snapshotDir }) {
     db.close();
   }
   assert.equal(canonSha, manifest.snapshot.content_sha256, "快照 canon 内容 hash 不符");
-  if (manifest.snapshot.business_content_sha256) {
-    assert.equal(
-      businessSha,
-      manifest.snapshot.business_content_sha256,
-      "快照业务内容 hash 不符",
-    );
-  }
-  if (manifest.snapshot.reference_logs) {
-    assert.deepEqual(referenceLogs, manifest.snapshot.reference_logs, "快照引用日志原始行签名不符");
-  }
+  assert.equal(
+    businessSha,
+    manifest.snapshot.business_content_sha256,
+    "快照业务内容 hash 不符",
+  );
+  assert.deepEqual(referenceLogs, manifest.snapshot.reference_logs, "快照引用日志原始行签名不符");
   assert.deepEqual(counts, manifest.snapshot.table_counts, "快照表行数不符");
-  const targetDb = path.join(batchDir, "database", "ai_novel_studio_test.sqlite3");
+  const targetDb = databasePathForEvidence(batchDir);
   assert(!fs.existsSync(targetDb), "批次数据库已存在，拒绝覆盖");
-  fs.mkdirSync(path.dirname(targetDb), { recursive: true });
-  fs.copyFileSync(workFile, targetDb, fs.constants.COPYFILE_EXCL);
-  fs.chmodSync(targetDb, 0o600);
-  // 旧快照 manifest 可能没有业务内容签名；记录里必须补上当前完整副本的实际值，
-  // 供 prepare 与冻结候选对账，但不改写旧快照 manifest 本身。
-  const restoredManifest = {
-    ...manifest,
-    snapshot: {
-      ...manifest.snapshot,
-      business_content_sha256: businessSha,
-      reference_logs: referenceLogs,
-    },
-  };
-  writeSnapshotRecord({ batchDir, manifest: restoredManifest, restoredDb: targetDb });
-  return restoredManifest;
+  verifyBaseline(snapshotDir, manifest);
+  copyDatabaseFile(baseline, targetDb);
+  const restoredSha256 = sha256File(targetDb);
+  assert.equal(restoredSha256, manifest.snapshot.sha256, "恢复初始字节与基线不一致");
+  writeSnapshotRecord({ batchDir, manifest, restoredSha256 });
+  return manifest;
 }
 
-function writeSnapshotRecord({ batchDir, manifest, restoredDb }) {
+function writeSnapshotRecord({ batchDir, manifest, restoredSha256 }) {
   fs.writeFileSync(
     path.join(batchDir, "request-cost-snapshot.json"),
     `${JSON.stringify(
       {
         schema: SNAPSHOT_SCHEMA,
-        source: manifest.source,
+        provenance: manifest.provenance,
+        captured_at: manifest.captured_at,
         snapshot: manifest.snapshot,
         restored_at: new Date().toISOString(),
-        restored_sha256: sha256File(restoredDb),
+        restored_sha256: restoredSha256,
       },
       null,
       2,
     )}\n`,
-    { mode: 0o600 },
+    { mode: 0o600, flag: "wx" },
   );
 }
 

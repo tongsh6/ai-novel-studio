@@ -1,3 +1,4 @@
+import { databasePathForEvidence } from "../database_resource.mjs";
 // B61：AU11/AU07 原生验收外部驱动的共用运行时。
 //
 // 只被外部驱动脚本（scripts/native_au11_drive.mjs、scripts/native_au07_drive.mjs）使用；
@@ -117,7 +118,7 @@ export class NativeScenarioHarness {
     this.APP = this.target;
     this.input = null;
     this.provider = this.ready.provider ?? "slice_verify";
-    this.dbFile = path.join(this.dir, "database", "ai_novel_studio_test.sqlite3");
+    this.dbFile = databasePathForEvidence(this.dir);
     this.step = new Step(this.dir);
     this.log = [];
     this.captures = [];

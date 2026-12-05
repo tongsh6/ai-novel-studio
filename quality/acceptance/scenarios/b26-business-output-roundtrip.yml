@@ -3,7 +3,7 @@ title: B26 原生业务结果与续行问题回环
 tier: nightly
 surface: tauri
 driver: cua-native-system-ui
-entrypoint: TAURI_NATIVE_SYSTEM_DRIVER=1 TAURI_NATIVE_TRANSPORT_PROXY=1 bash scripts/quality_accept.sh b26-business-output-roundtrip --surface tauri
+entrypoint: TAURI_NATIVE_TRANSPORT_PROXY=1 bash scripts/quality_accept.sh b26-business-output-roundtrip --surface tauri
 # 原生 UI 由本机外部系统 CUA 操作真实 app_path；transport proxy 追加外部 WS 代理，
 # 用于丢失回执/断线恢复证据。仓库内落地证据检查器 scripts/native_business_evidence_check.mjs，
 # 产品代码不含验收感知逻辑。

@@ -1,16 +1,7 @@
 // 测试/验收入口统一运行时作用域的 Node 侧薄适配（与 test_env.sh 同一契约）。
 //
-// 只负责三件事：
-//   1. 一次外层 run 拥有 scratch：创建或借用已有运行目录，给子进程传
-//      NOVEL_TEST_RUN_DIR 与进程局部 TMPDIR/TMP/TEMP（不改全局）；
-//   2. 只读文件 fixture：规格是「相对路径 + 内容」的普通 JS 数据，同一 run 内
-//      按内容指纹由唯一 owner 构建并发布一次，其余消费者等待其完整结果；
-//      模板只读，需要写入的 case 另取隔离工作副本；
-//   3. 结束收口：先等/停止本 run 拥有的子进程，再归档简明结果、回收 owned scratch。
-//
-// 它不是测试发现器、断言库、fixture DSL 或服务/数据库管理器；不建库、不启动
-// 服务、不扫描全仓。嵌套入口（已有合法 NOVEL_TEST_RUN_DIR）只借用，不重复
-// 创建也不删除父 scope。
+// 一次运行的资源归属、显式数据库批准、进程监督、退出与证据归档。
+// 嵌套入口只借用既有作用域；不构造测试夹具或重复初始化框架。
 //
 // 用法（由 test_env.sh 的 novel_node_test_scope 委托）：
 //   node scripts/lib/test_env.mjs run [--timeout-ms N] [--archive DIR] [--base DIR] -- CMD [ARGS...]
@@ -21,6 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { approveDatabaseRun, primaryDatabasePath, inheritedDatabasePath } from "./database_resource.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -31,7 +23,15 @@ export const RUN_MARKER = ".novel-test-run-owner.json";
 const RUN_KIND = "ai-novel-test-run";
 const RUN_DIR_PREFIX = "ai-novel-test-run.";
 const PROCESS_TREE = path.join(HERE, "process_tree.sh");
-const FIXTURE_NAME_RE = /^[a-z0-9][a-z0-9-]*$/u;
+const NATIVE_OWNER = path.resolve(HERE, "../../frontend/src-tauri/target/process-owner/novel-process-owner" + (process.platform === "win32" ? ".exe" : ""));
+const ownerControlDir = (dir, id) => path.join(dir, ".process-owners", id);
+function jobDrained(dir, pid) {
+  try {
+    return fs.readFileSync(path.join(dir, "drained"), "utf8") ===
+      `novel-process-owner/v1\npid=${pid}\nstate=drained\n`;
+  } catch { return false; }
+}
+
 
 // 运行作用域错误类型由本 owner 保留为标准 Error 子类；名称/消息/instanceof 契约稳定。
 export class TestEnvError extends Error {
@@ -76,18 +76,27 @@ function resolveArchiveDir(options) {
 }
 
 // 只生成子进程环境，不改本进程或系统全局变量。
-function scopeEnv(scope, extra = {}) {
+function scopeEnv(scope) {
   const env = { ...process.env };
-  for (const [key, value] of Object.entries(extra)) {
-    if (value === undefined) delete env[key];
-    else env[key] = String(value);
-  }
-  // 作用域身份与 scratch 路径由 owner 最终派生：普通 extra 可补其他变量，
-  // 但不能覆盖或删除 RUN_DIR/TMPDIR/TMP/TEMP（完整转发 process.env 是正常用法）。
+  // 子进程直接继承当前环境；实际资源身份由唯一 owner 派生。
   env[RUN_DIR_ENV] = scope.dir;
   env.TMPDIR = scope.tmpDir;
   env.TMP = scope.tmpDir;
   env.TEMP = scope.tmpDir;
+  // A fresh scope never inherits another run's supervisor identity.
+  for (const key of ["NOVEL_TEST_SUPERVISOR_PID", "NOVEL_TEST_SUPERVISOR_ID"]) {
+    if (scope.borrowed && process.env[key]) env[key] = process.env[key];
+    else delete env[key];
+  }
+
+  // The outer human-approved owner supplies the path, not arbitrary caller env.
+  delete env.NOVEL_DB_PATH;
+  delete env.NOVEL_TEST_DB_DIR;
+  if (fs.existsSync(path.join(scope.dir, ".novel-test-db-grant.json"))) {
+    env.NOVEL_DB_PATH = scope.borrowed
+      ? inheritedDatabasePath(scope.dir, process.env.NOVEL_DB_PATH)
+      : primaryDatabasePath(scope.dir);
+  }
   // owned archive 同样由 owner 派生；借用 scope 不携带归档位置，
   // 避免嵌套入口把结果写到父 run 之外。
   if (scope.archiveDir) env.NOVEL_TEST_RUN_ARCHIVE = scope.archiveDir;
@@ -144,6 +153,22 @@ function closeScope(scope, state) {
     state.closeResult = { dir: scope.dir, borrowed: true, removed: false };
     return state.closeResult;
   }
+  // DB-backed scopes may outlive the direct child (desktop sidecars or
+  // external borrowers). Do not unlink a live SQLite file just because the
+  // command returned. Keep an honest failed cleanup for the existing reaper.
+  if (process.platform === "win32" || fs.existsSync(path.join(scope.dir, ".process-owners"))) {
+    const children = scopeChildrenState(scope.dir);
+    if (!children.verified || children.live.length) {
+      throw new TestEnvError("scope cleanup blocked: native supervisor/borrow not drained");
+    }
+  }
+  if (fs.existsSync(path.join(scope.dir, ".novel-test-db-grant.json"))) {
+    const children = scopeChildrenState(scope.dir);
+    const handles = openHandlesInScope(scope.dir);
+    if (!children.verified || children.live.length || !handles.verified || handles.lines.length) {
+      throw new TestEnvError("database scope cleanup blocked: child/handle ownership is not closed");
+    }
+  }
   fs.rmSync(scope.dir, { recursive: true, force: true });
   if (fs.existsSync(scope.dir)) {
     throw new TestEnvError(`owned scratch 回收后仍然存在: ${scope.dir}`);
@@ -162,11 +187,8 @@ function makeScope({ dir, marker, borrowed, archiveDir, borrowId = "" }) {
     owned: !borrowed,
     borrowId,
     tmpDir: path.join(dir, "tmp"),
-    fixturesDir: path.join(dir, "fixtures"),
-    workDir: path.join(dir, "work"),
     archiveDir: borrowed ? "" : archiveDir,
   };
-  scope.env = (extra) => scopeEnv(scope, extra);
   scope.archiveResult = (summary) => writeArchive(scope, state, summary);
   scope.close = () => closeScope(scope, state);
   return scope;
@@ -187,8 +209,43 @@ function scopeOwnerAlive(marker) {
   }
 }
 
+// An interrupted nested borrow is covered by a native drain only when its
+// actual Unix ancestry and process group establish that ownership at attach.
+// Environment values alone are not evidence; unrelated borrowers stay open.
+function supervisingGroup(dir) {
+  if (process.platform === "win32") return undefined;
+  const id = process.env.NOVEL_TEST_SUPERVISOR_ID;
+  const pid = Number(process.env.NOVEL_TEST_SUPERVISOR_PID);
+  if (!/^[a-f0-9]{16}$/u.test(id ?? "") || !Number.isSafeInteger(pid) || pid <= 1) return undefined;
+  try {
+    const entries = fs.readFileSync(scopeChildrenJournal(dir), "utf8").trim().split("\n").map(JSON.parse);
+    if (!entries.some(e => e.kind === "spawn_registered" && e.group === "job" && e.id === id && e.pid === pid) ||
+        jobDrained(ownerControlDir(dir, id), pid)) return undefined;
+    const result = spawnSync("ps", ["-axo", "pid=,ppid=,pgid="], { encoding: "utf8", timeout: 2_000 });
+    if (result.error || result.status !== 0) return undefined;
+    const processes = new Map(result.stdout.trim().split("\n").map(line => {
+      const [child, parent, group] = line.trim().split(/\s+/u).map(Number);
+      return [child, { parent, group }];
+    }));
+    const group = processes.get(process.pid)?.group;
+    if (!Number.isSafeInteger(group) || group <= 1) return undefined;
+    let child = process.pid;
+    const seen = new Set();
+    while (!seen.has(child)) {
+      seen.add(child);
+      const record = processes.get(child);
+      if (!record || record.group !== group) return undefined;
+      if (record.parent === pid) return child === group ? { id, pid } : undefined;
+      if (record.parent <= 1) return undefined;
+      child = record.parent;
+    }
+  } catch { /* Unverifiable borrow remains a normal external lease. */ }
+  return undefined;
+}
+
 function borrowRunScope(borrowedDir) {
-  const dir = path.resolve(borrowedDir);
+  const resolved = path.resolve(borrowedDir);
+  const dir = fs.existsSync(resolved) ? fs.realpathSync(resolved) : resolved;
   const marker = readRunMarker(dir);
   if (!marker) {
     throw new TestEnvError(`借用运行作用域缺少合法 ${RUN_MARKER}: ${dir}`);
@@ -211,6 +268,8 @@ function borrowRunScope(borrowedDir) {
         kind: "borrow_attached",
         id: borrowId,
         pid: process.pid,
+        supervised_by: supervisingGroup(dir),
+
         at: new Date().toISOString(),
       })}\n`,
     );
@@ -326,49 +385,50 @@ function registerScopeChildFailure(scope, intentId) {
 }
 
 function registerScopeChild(scope, child, intentId) {
-  if (!intentId) return;
+  if (!intentId) return false;
   if (!Number.isInteger(child?.pid) || child.pid <= 0) {
     registerScopeChildFailure(scope, intentId);
-    return;
+    return false;
   }
-  // owned 子进程在 POSIX 上 detached 启动（setsid），组身份天然等于 PID；
-  // ps 查询失败时不能用 null 冒充“身份充分”，回退到这个已建立的事实。
-  // borrowed 子进程共享外层组，组身份不单独代表该子进程，只按 PID 判活。
   const owned = !scope.borrowed;
-  const queried = owned ? processGroupId(child.pid) : null;
-  const pgid = owned ? (queried ?? (process.platform === "win32" ? null : child.pid)) : null;
+  const job = Boolean(child.ownedProcessControl);
+  const queried = owned && !job ? processGroupId(child.pid) : null;
+  const pgid = owned && !job ? (queried ?? child.pid) : null;
   try {
     appendChildrenJournal(scope, {
       kind: "spawn_registered",
       id: intentId,
-      group: owned ? "owned" : "shared",
+      group: job ? "job" : owned ? "owned" : "shared",
       pid: child.pid,
       pgid,
-      pgid_source: owned ? (queried ? "ps" : "detached_pid") : "shared_group",
+      pgid_source: job ? "native_supervisor" : owned ? (queried ? "ps" : "detached_pid") : "shared_group",
       started_at: new Date().toISOString(),
     });
+    return true;
   } catch (error) {
-    // 子进程已经启动但身份未登记：保留未闭合意图，让 reap 拒绝自动归档。
+    // Unclosed intent prevents the reaper from claiming that the scope is idle.
     process.stderr.write(
       `[test-env] 子进程身份登记失败（宿主失联后该 scope 将保留现场）: ${error.message}\n`,
     );
+    return false;
   }
 }
 
 function pidAlive(pid) {
-  const result = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], {
-    encoding: "utf8",
-    timeout: 2_000,
-  });
-  if (!result.error && result.status === 0) {
-    const stat = (result.stdout || "").trim();
-    return stat !== "" && !stat.startsWith("Z");
+  if (process.platform !== "win32") {
+    const result = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], {
+      encoding: "utf8", timeout: 2_000,
+    });
+    if (!result.error && result.status === 0) {
+      const stat = (result.stdout || "").trim();
+      return stat !== "" && !stat.startsWith("Z");
+    }
   }
   try {
     process.kill(pid, 0);
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    return error?.code !== "ESRCH";
   }
 }
 
@@ -384,21 +444,24 @@ function processGroupAlive(pgid) {
 function scopeEntryIdentity(entry) {
   const pid = Number.isInteger(entry?.pid) && entry.pid > 0 ? entry.pid : null;
   const pgid = Number.isInteger(entry?.pgid) && entry.pgid > 0 ? entry.pgid : null;
+  if (entry?.group === "job") {
+    return pid !== null && /^[a-f0-9]{16}$/u.test(entry.id) ? { pid, pgid: null, group: "job" } : null;
+  }
   const group = entry?.group === "shared" ? "shared" : "owned";
   if (group === "shared") return pid === null ? null : { pid, pgid: null, group };
-  // owned detached 子进程必须有真实组身份；只有 PID 不足以证明同组后代已结束。
   if (pid === null || pgid === null) return null;
   return { pid, pgid, group };
 }
 
-function liveChildren(entries) {
+function liveChildren(entries, dir) {
   return entries.filter((entry) => {
     const identity = scopeEntryIdentity(entry);
     if (!identity) return false;
-    return (
-      (identity.pid !== null && pidAlive(identity.pid)) ||
-      (identity.pgid !== null && processGroupAlive(identity.pgid))
-    );
+    if (identity.group === "job") {
+      return !dir || !jobDrained(ownerControlDir(dir, entry.id), identity.pid) || pidAlive(identity.pid);
+    }
+    return (identity.pid !== null && pidAlive(identity.pid)) ||
+      (identity.pgid !== null && processGroupAlive(identity.pgid));
   });
 }
 
@@ -462,7 +525,7 @@ function scopeChildrenState(dir) {
     }
     if (entry.kind === "spawn_registered") {
       const group = entry.group ?? "owned";
-      if (group !== "owned" && group !== "shared") {
+      if (group !== "owned" && group !== "shared" && group !== "job") {
         return childrenStateFailure("corrupt", "registered_group_unknown");
       }
       if (!nonEmptyString(entry.id) || !scopeEntryIdentity(entry)) {
@@ -498,16 +561,24 @@ function scopeChildrenState(dir) {
     }
     return childrenStateFailure("corrupt", `unknown_record:${String(entry.kind)}`);
   }
-  const live = liveChildren(registered);
-  const liveBorrowers = [...openBorrows.values()].filter((entry) => pidAlive(entry.pid));
+  const live = liveChildren(registered, dir);
+  const unresolvedBorrows = [...openBorrows.values()].filter(entry => {
+    const supervisor = entry.supervised_by;
+    if (!supervisor || pidAlive(entry.pid)) return true;
+    const registeredOwner = registered.find(r => r.group === "job" &&
+      r.id === supervisor.id && r.pid === supervisor.pid);
+    return !registeredOwner || pidAlive(registeredOwner.pid) ||
+      !jobDrained(ownerControlDir(dir, registeredOwner.id), registeredOwner.pid);
+  });
+  const liveBorrowers = unresolvedBorrows.filter(entry => pidAlive(entry.pid));
   const allLive = [...live, ...liveBorrowers];
-  if (openIntents.size > 0 || openBorrows.size > 0) {
+  if (openIntents.size > 0 || unresolvedBorrows.length > 0) {
     return {
       verified: false,
       live: allLive,
       state: "incomplete",
       ...(openIntents.size > 0 ? { open_intents: [...openIntents] } : {}),
-      ...(openBorrows.size > 0 ? { open_borrows: [...openBorrows.keys()] } : {}),
+      ...(unresolvedBorrows.length ? { open_borrows: unresolvedBorrows.map(e => e.id) } : {}),
     };
   }
   return { verified: true, live: allLive, state: "complete" };
@@ -516,10 +587,10 @@ function scopeChildrenState(dir) {
 export function reapOrphanScopes({
   baseDir,
   olderThanMs = 60 * 60_000,
-  allowUnverifiedChildren = false,
 } = {}) {
-  const base = path.resolve(baseDir || resolveRunBase({}));
-  if (!fs.existsSync(base)) return { base, reaped: [], kept: [] };
+  const resolvedBase = path.resolve(baseDir || resolveRunBase({}));
+  if (!fs.existsSync(resolvedBase)) return { base: resolvedBase, reaped: [], kept: [] };
+  const base = fs.realpathSync(resolvedBase);
   const now = Date.now();
   const orphanDir = path.join(base, ".orphaned");
   const reaped = [];
@@ -527,7 +598,7 @@ export function reapOrphanScopes({
   for (const name of fs.readdirSync(base)) {
     if (!name.startsWith(RUN_DIR_PREFIX)) continue;
     const dir = path.join(base, name);
-    if (!fs.statSync(dir).isDirectory()) continue;
+    if (!fs.lstatSync(dir).isDirectory()) continue;
     const marker = readRunMarker(dir);
     const modifiedAt = fs.statSync(dir).mtimeMs;
     const ageMs = now - modifiedAt;
@@ -554,7 +625,8 @@ export function reapOrphanScopes({
       });
       continue;
     }
-    if (!children.verified && !allowUnverifiedChildren) {
+    const hasDatabaseGrant = fs.existsSync(path.join(dir, ".novel-test-db-grant.json"));
+    if (!children.verified) {
       const reason =
         children.state === "incomplete"
           ? "children_incomplete"
@@ -598,6 +670,13 @@ export function reapOrphanScopes({
       kept.push({ dir, reason: "process_reference", evidence: reference.refs });
       continue;
     }
+    if (hasDatabaseGrant) {
+      // Approved scratch contains no durable author data. After the existing
+      // ownership/liveness checks, remove it instead of archiving databases.
+      fs.rmSync(dir, { recursive: true, force: false });
+      reaped.push({ dir, target: null, removed: true, runId: marker.runId, pid: marker.pid, ageMs });
+      continue;
+    }
     fs.mkdirSync(orphanDir, { recursive: true });
     const target = path.join(orphanDir, `${name}-${Date.now()}`);
     fs.renameSync(dir, target);
@@ -618,8 +697,7 @@ function resolveRunBase(options) {
 
 function createRunScope(baseDir, archiveDir) {
   fs.mkdirSync(baseDir, { recursive: true });
-  const dir = fs.mkdtempSync(path.join(baseDir, RUN_DIR_PREFIX));
-  const marker = {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(baseDir, RUN_DIR_PREFIX)));  const marker = {
     kind: RUN_KIND,
     owner: "test-env",
     runId: crypto.randomBytes(8).toString("hex"),
@@ -629,8 +707,6 @@ function createRunScope(baseDir, archiveDir) {
   };
   try {
     fs.mkdirSync(path.join(dir, "tmp"));
-    fs.mkdirSync(path.join(dir, "fixtures"));
-    fs.mkdirSync(path.join(dir, "work"));
     fs.writeFileSync(path.join(dir, RUN_MARKER), `${JSON.stringify(marker, null, 2)}\n`, {
       flag: "wx",
     });
@@ -711,49 +787,66 @@ function finalizeProcessTree(pid, { groupCheck }) {
  *
  * @returns {Promise<{command: string, args: string[], exitCode: number, child_exit_code?: number|null,
  *   timed_out: boolean, stopped_by?: string, signal?: string|null, tree_owner: string,
- *   tree_finalized?: boolean, tree_error?: string, duration_ms: number, stdout?: string,
- *   stderr?: string}>}
+ *   tree_finalized?: boolean, tree_error?: string, duration_ms: number}>}
  */
-function spawnScoped(scope, command, args, options, stdio) {
+function spawnScoped(scope, command, args) {
   const intentId = registerScopeChildIntent(scope);
   let child;
   try {
-    child = spawn(command, args, {
-      cwd: options.cwd,
-      env: scope.env(options.env),
-      stdio,
-      // 只有 scope owner 建立可收口的独立进程组；嵌套借用入口保持在外层组内，
-      // 由外层 owner 统一收口，避免创建父级无法回收的脱离组。
-      detached: process.platform !== "win32" && !scope.borrowed,
-    });
+    const env = scopeEnv(scope);
+    // DB-bearing outer runs require parent-death supervision. Pure Unix
+    // checks keep the lightweight process-group adapter.
+    const native = process.platform === "win32" || (!scope.borrowed &&
+      fs.existsSync(path.join(scope.dir, ".novel-test-db-grant.json")));
+    if (native) {
+      if (!fs.existsSync(NATIVE_OWNER)) {
+        throw new TestEnvError("native process owner has not been built; build process_owner_cli.rs explicitly");
+      }
+      const control = ownerControlDir(scope.dir, intentId);
+      fs.mkdirSync(path.dirname(control), { recursive: true });
+      fs.mkdirSync(control);
+      env.NOVEL_TEST_SUPERVISOR_ID = intentId;
+      child = spawn(NATIVE_OWNER, ["--supervise", String(process.pid), control, "--", command, ...args], {
+        env, stdio: "inherit", windowsHide: true,
+        detached: process.platform !== "win32",
+      });
+      child.ownedProcessControl = control;
+    } else {
+      child = spawn(command, args, {
+        env, stdio: "inherit",
+        detached: !scope.borrowed,
+      });
+    }
   } catch (error) {
     registerScopeChildFailure(scope, intentId);
     throw error;
   }
-  // 持久登记本次 run 的真实子进程/进程组：宿主被 SIGKILL 后，reap 必须能据此
-  // 判断静默存活的 payload，而不是把“没有可见活动迹象”当成已结束。
-  registerScopeChild(scope, child, intentId);
+  const registered = registerScopeChild(scope, child, intentId);
+  if (child.ownedProcessControl) {
+    if (registered) {
+      try {
+        fs.writeFileSync(path.join(child.ownedProcessControl, "start"), "registered\n", { flag: "wx" });
+      } catch (error) {
+        child.ownedProcessStartError = error.message;
+      }
+    } else {
+      child.ownedProcessStartError = "native supervisor registration failed";
+    }
+  }
   return child;
 }
 
-function unsupportedOwnedTree() {
-  return {
-    attempted: false,
-    ok: false,
-    group_checked: false,
-    unsupported: true,
-    owner: "this-run",
-    finalized: false,
-    error: "win32 进程树收口未实现（本批显式不支持，不按成功处理）",
-  };
-}
-
-function finalizeOwnedTree(scope, pid) {
-  // parent-scope 借用由真正的外层 owner 统一收口，与“平台未实现”不是同一事实。
+function finalizeOwnedTree(scope, pid, control) {
+  if (control || process.platform === "win32") {
+    const ok = Boolean(control && jobDrained(control, pid));
+    return {
+      attempted: true, ok, group_checked: true, owner: "this-run", finalized: ok,
+      error: ok ? undefined : "native supervisor drain receipt is missing or invalid",
+    };
+  }
   if (scope.borrowed) {
     return { attempted: false, ok: true, group_checked: false, owner: "parent-scope" };
   }
-  if (process.platform === "win32") return unsupportedOwnedTree();
   const tree = finalizeProcessTree(pid, { groupCheck: true });
   return { ...tree, owner: "this-run", finalized: tree.ok };
 }
@@ -789,41 +882,43 @@ function completionSummary(facts) {
   return summary;
 }
 
-function makeRunState({ scope, command, args, startedAt, startedMs, capture, timeoutMs }) {
+function makeRunState({ scope, command, args, startedAt, startedMs, timeoutMs }) {
   return {
     scope,
     command,
     args,
     startedAt,
     startedMs,
-    capture,
     timeoutMs,
-    stdout: "",
-    stderr: "",
     timedOut: false,
     stoppedBy: undefined,
     treeError: "",
     treeFacts: null,
-    exitInfo: null,
     settled: false,
     timer: null,
-    drainTimer: null,
+    stopTimer: null,
+
     cleanup: () => {},
   };
 }
 
-function captureOutput(child, state) {
-  if (!state.capture) return;
-  child.stdout?.on("data", (chunk) => {
-    state.stdout += chunk;
-  });
-  child.stderr?.on("data", (chunk) => {
-    state.stderr += chunk;
-  });
-}
-
 function stopForSignal(child, state, signal) {
   state.stoppedBy = state.stoppedBy || signal;
+  if (child.ownedProcessControl) {
+    try {
+      fs.writeFileSync(path.join(child.ownedProcessControl, "stop"), "stop\n", { flag: "wx" });
+    } catch (error) {
+      if (error.code !== "EEXIST") state.treeError = error.message;
+    }
+    if (!state.stopTimer) state.stopTimer = setTimeout(() => {
+      state.treeError = "native supervisor did not finish the stop request";
+      // Killing the Unix supervisor would abandon its separate owned group.
+      // Windows Job close itself stops members; a missing receipt still fails.
+      if (process.platform === "win32") child.kill("SIGKILL");
+    }, 8_000);
+    return;
+  }
+
   const tree = finalizeProcessTree(child.pid, { groupCheck: false });
   if (!tree.ok) state.treeError = tree.error || `process_tree status=${tree.status}`;
 }
@@ -848,7 +943,8 @@ function scheduleTimeout(state, stop) {
 
 function cleanupStopHandlers(state, handlers) {
   if (state.timer) clearTimeout(state.timer);
-  if (state.drainTimer) clearTimeout(state.drainTimer);
+  if (state.stopTimer) clearTimeout(state.stopTimer);
+
   process.removeListener("SIGINT", handlers.onSigint);
   process.removeListener("SIGTERM", handlers.onSigterm);
 }
@@ -871,10 +967,6 @@ function finishRun(state, resolve, extra) {
     duration_ms: Date.now() - state.startedMs,
     ...extra,
   };
-  if (state.capture) {
-    summary.stdout = state.stdout;
-    summary.stderr = state.stderr;
-  }
   resolve(summary);
 }
 
@@ -882,7 +974,7 @@ function finalizeOnce(state) {
   if (!state.treeFacts) {
     // spawn 失败时没有可收口的子进程身份；这不是“已收口”，只是无可收口对象。
     state.treeFacts = state.childPid
-      ? finalizeOwnedTree(state.scope, state.childPid)
+      ? finalizeOwnedTree(state.scope, state.childPid, state.jobControl)
       : {
           attempted: false,
           ok: true,
@@ -931,788 +1023,49 @@ function wireChild(child, state, resolve) {
       error: error.message,
     });
   });
-  // 顶层进程一退出就收口进程组：后台孙进程可能继承 stdio 管道，
-  // 若只等 close 会被外部进程拖住。收口后最多再等 500ms 让管道排空。
-  child.on("exit", (code, signal) => {
-    state.exitInfo = { code, signal };
-    finalizeOnce(state);
-    state.drainTimer = setTimeout(() => completeRun(state, resolve, code, signal), 500);
-    state.drainTimer.unref?.();
-  });
-  child.on("close", (code, signal) => {
-    if (state.drainTimer) {
-      clearTimeout(state.drainTimer);
-      state.drainTimer = null;
-    }
-    const info = state.exitInfo ?? { code, signal };
-    completeRun(state, resolve, info.code, info.signal);
-  });
+  // stdio is inherited, not buffered by this owner. Exit is the real
+  // completion boundary; the existing finalize path drains the owned tree.
+  child.on("exit", (code, signal) => completeRun(state, resolve, code, signal));
 }
 
-// options.onSpawn(child) 在 spawn 成功后同步调用，供调用方在 PID 文件/输出可见前
-// 立即登记子进程归属；回调抛错时终止已启动子进程并按启动失败返回。
-export function runInScope(scope, command, args = [], options = {}) {
-  const stdio = options.stdio ?? "inherit";
-  const capture = Array.isArray(stdio) && stdio[1] === "pipe";
+function runInScope(scope, command, args, timeoutMs) {
   const state = makeRunState({
     scope,
     command,
     args,
     startedAt: new Date().toISOString(),
     startedMs: Date.now(),
-    capture,
-    timeoutMs: options.timeoutMs,
+    timeoutMs,
   });
 
   return new Promise((resolve) => {
     let child;
     try {
-      child = spawnScoped(scope, command, args, options, stdio);
+      child = spawnScoped(scope, command, args);
     } catch (error) {
       resolve(spawnFailureResult(state, error));
       return;
     }
     state.childPid = child.pid;
-    if (typeof options.onSpawn === "function") {
-      try {
-        options.onSpawn(child);
-      } catch (error) {
-        const failure = spawnFailureResult(
-          state,
-          new TestEnvError(`onSpawn 回调失败: ${error.message}`),
-        );
-        child.once("exit", () => resolve(failure));
-        child.kill("SIGKILL");
-        return;
-      }
-    }
-    captureOutput(child, state);
+    state.jobControl = child.ownedProcessControl;
+    if (child.ownedProcessStartError) state.treeError = child.ownedProcessStartError;
+
     state.cleanup = installStopHandlers(child, state);
+    if (child.ownedProcessStartError) stopForSignal(child, state, "SIGTERM");
+
     wireChild(child, state, resolve);
   });
-}
-
-// 发布事实控制记录是与 payload 同目录封存的私有文件名；不进入文件 Map/工作副本。
-const FIXTURE_CONTROL_FILE = ".fixture-control.json";
-
-function assertFixtureName(spec) {
-  if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
-    throw new TestEnvError("fixture 规格必须是普通对象");
-  }
-  if (!nonEmptyString(spec.name) || !FIXTURE_NAME_RE.test(spec.name)) {
-    throw new TestEnvError(`fixture name 必须是小写 kebab-case: ${JSON.stringify(spec.name)}`);
-  }
-}
-
-function assertFixtureFormExclusive(hasFiles, hasInputs, hasBuild) {
-  if (hasFiles && (hasInputs || hasBuild)) {
-    throw new TestEnvError("fixture 规格不能同时提供 files 与 inputs/build");
-  }
-}
-
-function assertFixtureBuildPair(hasInputs, hasBuild) {
-  if (hasInputs && !hasBuild) {
-    throw new TestEnvError("fixture inputs 必须与 build 一起提供");
-  }
-  if (hasBuild && !hasInputs) {
-    throw new TestEnvError("fixture 构造形式缺少 inputs");
-  }
-}
-
-function assertFixtureFormPresent(hasFiles, hasBuild) {
-  if (!hasFiles && !hasBuild) {
-    throw new TestEnvError("fixture 规格必须提供 files 或 inputs+build");
-  }
-}
-
-function assertFixtureShape(spec) {
-  assertFixtureName(spec);
-  const hasFiles = spec.files !== undefined;
-  const hasInputs = spec.inputs !== undefined;
-  const hasBuild = spec.build !== undefined;
-  assertFixtureFormExclusive(hasFiles, hasInputs, hasBuild);
-  assertFixtureBuildPair(hasInputs, hasBuild);
-  assertFixtureFormPresent(hasFiles, hasBuild);
-  return hasFiles ? "literal" : "built";
-}
-
-function normalizeFixturePath(rel) {
-  if (!nonEmptyString(rel) || path.isAbsolute(rel) || rel.includes("\\")) {
-    throw new TestEnvError(`fixture 路径必须是 repo 相对 POSIX 路径: ${JSON.stringify(rel)}`);
-  }
-  const parts = rel.split("/");
-  if (parts.some((part) => part === "" || part === "." || part === "..")) {
-    throw new TestEnvError(`fixture 路径不得包含空段/./..: ${rel}`);
-  }
-  if (rel === FIXTURE_CONTROL_FILE) {
-    throw new TestEnvError(`fixture 路径不得占用私有控制记录: ${rel}`);
-  }
-  return rel;
-}
-
-function normalizeFixtureFiles(files) {
-  if (!files || typeof files !== "object" || Array.isArray(files)) {
-    throw new TestEnvError("fixture 规格缺少 files 普通对象");
-  }
-  const normalized = {};
-  for (const rel of Object.keys(files).sort()) {
-    const content = files[rel];
-    if (typeof content !== "string") {
-      throw new TestEnvError(`fixture 内容必须是字符串: ${rel}`);
-    }
-    normalized[normalizeFixturePath(rel)] = content;
-  }
-  if (Object.keys(normalized).length === 0) {
-    throw new TestEnvError("fixture 至少需要一个文件");
-  }
-  return normalized;
-}
-
-function normalizeFixtureInputs(inputs) {
-  if (!inputs || typeof inputs !== "object" || Array.isArray(inputs)) {
-    throw new TestEnvError("fixture 构造形式缺少 inputs 普通对象");
-  }
-  const keys = Object.keys(inputs).sort();
-  if (keys.length === 0) {
-    throw new TestEnvError("fixture inputs 至少需要一个 input");
-  }
-  const normalized = {};
-  for (const key of keys) {
-    const value = inputs[key];
-    if (!nonEmptyString(key)) {
-      throw new TestEnvError(`fixture input 键必须是非空文本: ${JSON.stringify(key)}`);
-    }
-    // 空字符串是合法输入值（空 seed/空配置有意义）；缺键由 Object.keys 决定，不写占位。
-    if (typeof value !== "string") {
-      throw new TestEnvError(`fixture input 值必须是字符串: ${JSON.stringify(key)}`);
-    }
-    normalized[key] = value;
-  }
-  return normalized;
-}
-
-/**
- * 校验并规范化只读 fixture 规格：字面形式 {name, files: {相对路径: 内容}}，
- * 或构造形式 {name, inputs: {文本键: 文本值}, build(stagingDir, publicationDir) => 相对路径[]}。
- * publicationDir 是本 owner 已计算的最终发布位置，只读；builder 只能写 staging。
- * 规格是普通 JS 数据，不引入 DSL；不读取被测实现生成期望。
- */
-export function normalizeFixtureSpec(spec) {
-  const form = assertFixtureShape(spec);
-  if (form === "literal") {
-    return { name: spec.name, form, files: normalizeFixtureFiles(spec.files) };
-  }
-  if (typeof spec.build !== "function") {
-    throw new TestEnvError("fixture build 必须是函数");
-  }
-  return {
-    name: spec.name,
-    form,
-    inputs: normalizeFixtureInputs(spec.inputs),
-    build: spec.build,
-  };
-}
-
-function fixtureDigest(spec) {
-  const hash = crypto.createHash("sha256");
-  if (spec.form === "built") {
-    hash.update("form:built\n");
-    hash.update(`name:${spec.name}\n`);
-    for (const key of Object.keys(spec.inputs)) {
-      hash.update(`input:${key}\n`);
-      hash.update(`len:${Buffer.byteLength(spec.inputs[key])}\n`);
-      hash.update(spec.inputs[key]);
-    }
-    return hash.digest("hex");
-  }
-  for (const rel of Object.keys(spec.files)) {
-    hash.update(`file:${rel}\n`);
-    hash.update(`len:${Buffer.byteLength(spec.files[rel])}\n`);
-    hash.update(spec.files[rel]);
-  }
-  return hash.digest("hex");
-}
-
-// 只接受普通文件与真实目录：symlink/设备等不会被递归跟随，也不会被 chmod。
-function inspectTree(root) {
-  const files = [];
-  const dirs = [];
-  const invalid = [];
-  const walk = (dir, prefix) => {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
-      if (entry.isSymbolicLink()) {
-        invalid.push(rel);
-      } else if (entry.isDirectory()) {
-        dirs.push(rel);
-        walk(path.join(dir, entry.name), rel);
-      } else if (entry.isFile()) {
-        files.push(rel);
-      } else {
-        invalid.push(rel);
-      }
-    }
-  };
-  walk(root, "");
-  return { files: files.sort(), dirs: dirs.sort(), invalid: invalid.sort() };
-}
-
-function payloadDirs(paths) {
-  const dirs = new Set();
-  for (const rel of paths) {
-    let dir = path.posix.dirname(rel);
-    while (dir !== ".") {
-      dirs.add(dir);
-      dir = path.posix.dirname(dir);
-    }
-  }
-  return [...dirs].sort();
-}
-
-// 实际完整文件集合/目录集合必须与声明一致；控制记录是唯一允许额外存在的私有文件。
-function assertPayloadTree(dir, expected, label, allowControl) {
-  const tree = inspectTree(dir);
-  if (tree.invalid.length > 0) {
-    throw new TestEnvError(`${label} 含非普通文件/symlink: ${tree.invalid.join(", ")}`);
-  }
-  const actual = allowControl
-    ? tree.files.filter((rel) => rel !== FIXTURE_CONTROL_FILE)
-    : tree.files;
-  const missing = expected.filter((rel) => !actual.includes(rel));
-  if (missing.length > 0) {
-    throw new TestEnvError(`${label} 不完整，缺少 ${missing.join(", ")}`);
-  }
-  const extra = actual.filter((rel) => !expected.includes(rel));
-  if (extra.length > 0) {
-    throw new TestEnvError(`${label} 含规格外文件: ${extra.join(", ")}`);
-  }
-  const expectedDirs = payloadDirs(expected);
-  if (tree.dirs.length !== expectedDirs.length || tree.dirs.some((rel, index) => rel !== expectedDirs[index])) {
-    throw new TestEnvError(`${label} 含规格外目录: ${tree.dirs.join(", ")}`);
-  }
-}
-
-function sha256Bytes(content) {
-  return crypto.createHash("sha256").update(content).digest("hex");
-}
-
-// 读取声明文件的事实；调用前必须已通过集合校验，避免跟随 symlink 读借用目标。
-function payloadFacts(dir, expected, label) {
-  return expected.map((rel) => {
-    const absolute = path.join(dir, rel);
-    let content;
-    try {
-      content = fs.readFileSync(absolute);
-    } catch (error) {
-      throw new TestEnvError(`${label} 不完整，缺少 ${rel}: ${error.message}`);
-    }
-    return { path: rel, bytes: content.length, sha256: sha256Bytes(content), content };
-  });
-}
-
-function assertLiteralContent(facts, spec, label) {
-  for (const fact of facts) {
-    if (Buffer.compare(fact.content, Buffer.from(spec.files[fact.path], "utf8")) !== 0) {
-      throw new TestEnvError(`${label} 内容与规格不一致: ${fact.path}`);
-    }
-  }
-}
-
-function assertRecordFacts(record, facts, label) {
-  const expected = record.files;
-  for (let index = 0; index < expected.length; index += 1) {
-    const declared = expected[index];
-    const actual = facts[index];
-    if (declared.path !== actual.path || declared.bytes !== actual.bytes || declared.sha256 !== actual.sha256) {
-      throw new TestEnvError(`${label} 控制记录与payload字节哈希不一致: ${actual.path}`);
-    }
-  }
-}
-
-function freezePayload(dir, facts) {
-  for (const fact of facts) {
-    fs.chmodSync(path.join(dir, fact.path), 0o444);
-  }
-}
-
-function fixtureDescriptor(scope, spec, digest, dir, paths) {
-  const files = new Map();
-  for (const rel of paths) files.set(rel, path.join(dir, rel));
-  return { scope, name: spec.name, digest, dir, files };
-}
-
-// 每个 (run, fixture 内容指纹) 的初始化归属记录，只有两个消费者：
-//   - owner：用 claim 的原子独占创建取得唯一初始化权；
-//   - 等待者：用 claim/failed 得知 owner 是否仍在初始化，绝不自行构建。
-// 记录放在 run scope 的 fixtures/.claims 下，随 scope 回收；不是全局锁服务。
-// 发布事实不再外置：完整 payload 清单/字节哈希/规格 digest 与 payload 同目录，
-// 控制记录先写进 staging，再由一次 rename 整体发布。
-const FIXTURE_RECORD_KIND = "ai-novel-test-fixture-init/v1";
-const FIXTURE_CONTROL_KIND = "ai-novel-test-fixture-payload/v2";
-const FIXTURE_CLAIMS_DIR = ".claims";
-const FIXTURE_WAIT_MS = 30000;
-const FIXTURE_WAIT_POLL_MS = 20;
-
-function fixtureRecordPaths(scope, base) {
-  const dir = path.join(scope.fixturesDir, FIXTURE_CLAIMS_DIR);
-  return {
-    dir,
-    claim: path.join(dir, `${base}.claim`),
-    failed: path.join(dir, `${base}.failed`),
-  };
-}
-
-function readFixtureRecord(file, digest) {
-  try {
-    const record = JSON.parse(fs.readFileSync(file, "utf8"));
-    return record?.digest === digest ? record : null;
-  } catch {
-    // claim 可能刚创建、内容尚未写完；等待者按「尚无结果」继续等。
-    return null;
-  }
-}
-
-function writeFixtureRecord(finalPath, payload) {
-  const tmp = `${finalPath}.tmp.${process.pid}`;
-  fs.writeFileSync(tmp, `${JSON.stringify(payload, null, 2)}\n`);
-  fs.renameSync(tmp, finalPath);
-}
-
-// 文件系统级原子独占创建：并发进程里只有一个能成为 owner。
-function acquireFixtureClaim(paths, normalized, digest) {
-  const claim = {
-    kind: FIXTURE_RECORD_KIND,
-    name: normalized.name,
-    digest,
-    pid: process.pid,
-    startedAt: new Date().toISOString(),
-  };
-  let fd;
-  try {
-    fd = fs.openSync(paths.claim, "wx");
-  } catch (error) {
-    if (error.code === "EEXIST") return false;
-    throw new TestEnvError(`fixture ${normalized.name} 初始化归属记录失败: ${error.message}`);
-  }
-  try {
-    fs.writeSync(fd, `${JSON.stringify(claim)}\n`);
-  } finally {
-    fs.closeSync(fd);
-  }
-  return true;
-}
-
-function processAlive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function sleepSync(ms) {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
-
-function fixtureFailedMessage(normalized, failed) {
-  return `fixture ${normalized.name} 初始化已失败（owner pid=${failed.pid ?? "?"}）：${
-    failed.message ?? "unknown"
-  }；本 run 不再重建`;
-}
-
-function normalizeControlFileEntry(entry, name) {
-  if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
-    throw new TestEnvError(`fixture ${name} 控制记录文件条目必须是普通对象`);
-  }
-  const rel = normalizeFixturePath(entry.path);
-  if (!Number.isSafeInteger(entry.bytes) || entry.bytes < 0) {
-    throw new TestEnvError(`fixture ${name} 控制记录字节数非法: ${rel}`);
-  }
-  if (typeof entry.sha256 !== "string" || !/^[0-9a-f]{64}$/u.test(entry.sha256)) {
-    throw new TestEnvError(`fixture ${name} 控制记录字节哈希非法: ${rel}`);
-  }
-  return { path: rel, bytes: entry.bytes, sha256: entry.sha256 };
-}
-
-function normalizeControlFiles(files, name) {
-  if (!Array.isArray(files) || files.length === 0) {
-    throw new TestEnvError(`fixture ${name} 控制记录缺少非空payload清单`);
-  }
-  const normalized = files.map((entry) => normalizeControlFileEntry(entry, name));
-  const seen = new Set();
-  for (const entry of normalized) {
-    if (seen.has(entry.path)) {
-      throw new TestEnvError(`fixture ${name} 控制记录含重复路径: ${entry.path}`);
-    }
-    seen.add(entry.path);
-  }
-  // 控制记录顺序只描述它自己的 payload；接受判定与字节核对按记录路径逐项进行，
-  // 不依赖排序，因此不再引入第二套 locale/比较器次序。
-  return normalized;
-}
-
-function verifyControlRecord(record, normalized, digest) {
-  if (record.kind !== FIXTURE_CONTROL_KIND) {
-    throw new TestEnvError(`fixture ${normalized.name} 控制记录格式不受支持（旧格式不兼容）`);
-  }
-  if (record.name !== normalized.name || record.form !== normalized.form) {
-    throw new TestEnvError(`fixture ${normalized.name} 控制记录身份与规格不一致`);
-  }
-  if (record.digest !== digest) {
-    throw new TestEnvError(`fixture ${normalized.name} 控制记录规格 digest 不一致`);
-  }
-  const files = normalizeControlFiles(record.files, normalized.name);
-  if (normalized.form === "literal") {
-    const expected = Object.keys(normalized.files).sort();
-    const actual = files.map((entry) => entry.path).sort();
-    if (actual.length !== expected.length || actual.some((rel, index) => rel !== expected[index])) {
-      throw new TestEnvError(`fixture ${normalized.name} 控制记录路径与字面规格不一致`);
-    }
-  }
-  return { ...record, files };
-}
-
-function controlRecordPath(dir) {
-  return path.join(dir, FIXTURE_CONTROL_FILE);
-}
-
-// 目标目录存在时只接受同一 staging 目录内已封存的控制记录；旧 ready/裸目录不兼容。
-function readControlRecord(dir) {
-  const file = controlRecordPath(dir);
-  let stat;
-  try {
-    stat = fs.lstatSync(file);
-  } catch {
-    return null;
-  }
-  if (!stat.isFile()) {
-    throw new TestEnvError(`fixture 控制记录必须是普通文件: ${file}`);
-  }
-  let record;
-  try {
-    record = JSON.parse(fs.readFileSync(file, "utf8"));
-  } catch (error) {
-    throw new TestEnvError(`fixture 控制记录不可解析: ${error.message}`);
-  }
-  return record;
-}
-
-function controlRecordFromFacts(normalized, digest, facts) {
-  return {
-    kind: FIXTURE_CONTROL_KIND,
-    name: normalized.name,
-    form: normalized.form,
-    digest,
-    files: facts.map(({ path: rel, bytes, sha256 }) => ({ path: rel, bytes, sha256 })),
-    pid: process.pid,
-    finishedAt: new Date().toISOString(),
-  };
-}
-
-function writeControlRecord(dir, record) {
-  const file = controlRecordPath(dir);
-  fs.writeFileSync(file, `${JSON.stringify(record, null, 2)}\n`, { flag: "wx" });
-  fs.chmodSync(file, 0o444);
-}
-
-// 复用前先核规格与真实字节事实；任何漂移都失败，不静默修补。
-function publishedFixture(request, normalized) {
-  const { scope, digest, target } = request;
-  if (!fs.existsSync(target)) return null;
-  const stat = fs.lstatSync(target);
-  if (!stat.isDirectory()) {
-    throw new TestEnvError(`fixture ${normalized.name} 发布路径不是目录: ${target}`);
-  }
-  const record = readControlRecord(target);
-  if (!record) {
-    throw new TestEnvError(
-      `fixture ${normalized.name} 目标目录缺少控制记录（旧格式不兼容，不做 fallback）`,
-    );
-  }
-  const verified = verifyControlRecord(record, normalized, digest);
-  const expected = verified.files.map((entry) => entry.path);
-  assertPayloadTree(target, expected, target, true);
-  const facts = payloadFacts(target, expected, target);
-  if (normalized.form === "literal") assertLiteralContent(facts, normalized, target);
-  assertRecordFacts(verified, facts, target);
-  freezePayload(target, facts);
-  return fixtureDescriptor(scope, normalized, digest, target, expected);
-}
-
-// 调用边界只解析一次：作用域、等待期限、内容指纹与记录坐标。
-function resolveFixtureRequest(normalized, options) {
-  const scope = options.scope;
-  if (!scope || typeof scope.env !== "function" || !nonEmptyString(scope.fixturesDir)) {
-    throw new TestEnvError("materializeFixture 需要外层 run scope（openTestRunScope 的返回值）");
-  }
-  const waitMs = options.waitTimeoutMs ?? FIXTURE_WAIT_MS;
-  if (!Number.isFinite(waitMs) || waitMs <= 0) {
-    throw new TestEnvError("waitTimeoutMs 必须是正数");
-  }
-  const digest = fixtureDigest(normalized);
-  const base = `${normalized.name}-${digest}`;
-  const target = path.join(scope.fixturesDir, base);
-  fs.mkdirSync(scope.fixturesDir, { recursive: true });
-  const paths = fixtureRecordPaths(scope, base);
-  fs.mkdirSync(paths.dir, { recursive: true });
-  return { scope, digest, target, paths, waitMs };
-}
-
-function recordFixtureFailure(normalized, request, failure) {
-  try {
-    writeFixtureRecord(request.paths.failed, {
-      kind: FIXTURE_RECORD_KIND,
-      name: normalized.name,
-      digest: request.digest,
-      pid: process.pid,
-      message: failure.message,
-      failedAt: new Date().toISOString(),
-    });
-  } catch {
-    // 失败记录本身写不进去时保留原始错误；等待者会因无发布事实而超时失败。
-  }
-  const message = `fixture ${normalized.name} 初始化失败: ${failure.message}`;
-  if (failure instanceof AggregateError) {
-    // 双失败：保留 primary 与 cleanup 两段事实，调用者不只看 cleanup。
-    return new AggregateError(failure.errors, message);
-  }
-  const wrapped = new TestEnvError(message);
-  wrapped.cause = failure;
-  return wrapped;
-}
-
-function writeStagingFiles(staging, normalized) {
-  for (const [rel, content] of Object.entries(normalized.files)) {
-    const absolute = path.join(staging, rel);
-    fs.mkdirSync(path.dirname(absolute), { recursive: true });
-    fs.writeFileSync(absolute, content, { flag: "wx" });
-  }
-  return Object.keys(normalized.files).sort();
-}
-
-// 构造回调只在 claim 成功后运行；声明路径必须非空、唯一、留在 staging 内。
-// 第二个参数只是发布后位置的只读字符串定位：文件仍只能在 staging 构造，回调不得
-// 借它预建/写入目标目录，也不得把随机 staging 路径序列进可复用模板。
-function runFixtureBuilder(staging, normalized, publicationDir) {
-  let declared;
-  try {
-    declared = normalized.build(staging, publicationDir);
-  } catch (error) {
-    throw new TestEnvError(`fixture ${normalized.name} builder 执行失败: ${error.message}`);
-  }
-  if (!Array.isArray(declared) || declared.length === 0) {
-    throw new TestEnvError(`fixture ${normalized.name} builder 必须返回非空的相对payload路径数组`);
-  }
-  const paths = declared.map((rel) => normalizeFixturePath(rel));
-  const unique = new Set(paths);
-  if (unique.size !== paths.length) {
-    throw new TestEnvError(`fixture ${normalized.name} builder 声明了重复payload路径`);
-  }
-  return paths.sort();
-}
-
-function snapshotStaging(staging, expected, normalized, label) {
-  assertPayloadTree(staging, expected, label, false);
-  const facts = payloadFacts(staging, expected, label);
-  if (normalized.form === "literal") assertLiteralContent(facts, normalized, label);
-  return facts;
-}
-
-// 只回收本 owner 在失败路径上仍持有的 staging；借用资源不在此处触碰。
-function cleanupStaging(staging) {
-  try {
-    fs.rmSync(staging, { recursive: true, force: true });
-    return null;
-  } catch (error) {
-    return error;
-  }
-}
-
-// 同一失败边界同时保留 primary 与 cleanup：不吞 cleanup，也不让 cleanup 顶替 primary。
-// label 只决定消息里的资源名，调用者仍拿到同一个标准 AggregateError 形状。
-function failureWithCleanup(primary, cleanupError, label = "staging") {
-  if (!cleanupError) return primary;
-  return new AggregateError(
-    [primary, cleanupError],
-    `${primary.message}；${label} 清理失败: ${cleanupError.message}`,
-  );
-}
-
-// 只有 claim 的 owner 进入这里；完整构建 + 校验 + 控制记录后才 rename 整体发布。
-// 发布成功后 staging 路径已原子转移给 target，所有权结束；只有失败路径才回收 staging。
-function buildFixturePayload(request, normalized) {
-  const { scope, digest, target } = request;
-  const staging = fs.mkdtempSync(path.join(scope.fixturesDir, ".staging-"));
-  try {
-    const expected =
-      normalized.form === "literal"
-        ? writeStagingFiles(staging, normalized)
-        : runFixtureBuilder(staging, normalized, target);
-    const facts = snapshotStaging(staging, expected, normalized, staging);
-    freezePayload(staging, facts);
-    writeControlRecord(staging, controlRecordFromFacts(normalized, digest, facts));
-    const descriptor = fixtureDescriptor(scope, normalized, digest, target, expected);
-    fs.renameSync(staging, target);
-    return descriptor;
-  } catch (primary) {
-    const cleanupError = cleanupStaging(staging);
-    throw recordFixtureFailure(normalized, request, failureWithCleanup(primary, cleanupError));
-  }
-}
-
-// 等待者的单次判定：只接受 owner 已发布的事实，绝不自行构建。
-function ownerOutcome(request, normalized) {
-  const { digest, paths } = request;
-  const failed = readFixtureRecord(paths.failed, digest);
-  if (failed) throw new TestEnvError(fixtureFailedMessage(normalized, failed));
-  return publishedFixture(request, normalized);
-}
-
-function awaitFixtureOwner(request, normalized) {
-  const { digest, paths, waitMs } = request;
-  const deadline = Date.now() + waitMs;
-  while (Date.now() < deadline) {
-    const outcome = ownerOutcome(request, normalized);
-    if (outcome) return outcome;
-    // 每轮重读 claim：首次读取可能撞上 owner 刚创建、内容尚未写完的文件。
-    const claim = readFixtureRecord(paths.claim, digest);
-    if (claim?.pid && claim.pid !== process.pid && !processAlive(claim.pid)) {
-      // owner 可能在“读取发布状态”和“判断存活”之间完成原子 rename 并正常退出；
-      // 再核对一次最终事实，只有确实没有 published/failed 才按基础设施失败。
-      const finalOutcome = ownerOutcome(request, normalized);
-      if (finalOutcome) return finalOutcome;
-      throw new TestEnvError(
-        `fixture ${normalized.name} 初始化 owner(pid=${claim.pid}) 已退出且未发布完整模板/failed，` +
-          "本 run 按基础设施失败处理",
-      );
-    }
-    sleepSync(FIXTURE_WAIT_POLL_MS);
-  }
-  throw new TestEnvError(
-    `fixture ${normalized.name} 等待 fixture 初始化超时（${waitMs}ms），不自行构建`,
-  );
-}
-
-/**
- * 在同一 run scope 内只物化一次只读 fixture。
- *
- * 并发进程先原子取得该 (run, 规格指纹) 的唯一初始化权（claim），只有 owner
- * 在 staging 构建并校验完整后写控制记录、一次 rename 整体发布；其余进程等待
- * owner 的完整结果，绝不各自构建后竞争。初始化失败会写 failed，等待者在本 run
- * 明确失败而不是重建；owner 被杀或等待期限耗尽同样按基础设施失败处理。
- * 消费者拿到目录与文件路径，不能修改模板（文件只读；复用时校验规格 digest、
- * 完整文件集合与每文件字节哈希）。
- *
- * @param {{name: string, files: Record<string, string>}
- *   | {name: string, inputs: Record<string, string>,
- *      build: (stagingDir: string, publicationDir: string) => string[]}} spec
- *   构造形式的 build 只在获得唯一初始化权后同步运行；第二个参数是本次发布后的
- *   目标目录只读定位，只用于把将来真实路径序列进 payload，文件仍只能写 staging。
- *   既有一参 builder 照常忽略该参数。
- * @param {{scope: object, waitTimeoutMs?: number}} options
- */
-export function materializeFixture(spec, options = {}) {
-  const normalized = normalizeFixtureSpec(spec);
-  const request = resolveFixtureRequest(normalized, options);
-  const published = publishedFixture(request, normalized);
-  if (published) return published;
-  const failed = readFixtureRecord(request.paths.failed, request.digest);
-  if (failed) throw new TestEnvError(fixtureFailedMessage(normalized, failed));
-  if (!acquireFixtureClaim(request.paths, normalized, request.digest)) {
-    return awaitFixtureOwner(request, normalized);
-  }
-  return buildFixturePayload(request, normalized);
-}
-
-/** 重新读取模板内容计算哈希，供调用方核对消费者没有改坏模板。 */
-export function fixtureTemplateHash(fixture) {
-  const hash = crypto.createHash("sha256");
-  for (const rel of [...fixture.files.keys()].sort()) {
-    hash.update(`file:${rel}\n`);
-    hash.update(fs.readFileSync(fixture.files.get(rel)));
-  }
-  return hash.digest("hex");
-}
-
-function copyFixtureFiles(fixture, dir) {
-  const files = new Map();
-  for (const [rel, source] of fixture.files) {
-    const target = path.join(dir, rel);
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.copyFileSync(source, target);
-    fs.chmodSync(target, 0o644);
-    files.set(rel, target);
-  }
-  return files;
-}
-
-/**
- * 为确实需要写文件的 case 建立隔离工作副本；传入 node:test TestContext 时
- * 通过 t.after 绑定退出清理。工作副本不反向影响只读模板。
- */
-export function createWorkingCopy(fixture, options = {}) {
-  const scope = options.scope ?? fixture.scope;
-  if (!scope || !nonEmptyString(scope.workDir)) {
-    throw new TestEnvError("createWorkingCopy 需要 run scope");
-  }
-  fs.mkdirSync(scope.workDir, { recursive: true });
-  const dir = fs.mkdtempSync(path.join(scope.workDir, `${fixture.name}-`));
-  // 清理成功后才标记完成：重复 cleanup 不再触碰旧路径（宿主可能已在上面重建
-  // 资源）；清理失败保持未完成，后续仍可重试，不能提前放弃 owned 目录。
-  let cleaned = false;
-  const cleanup = () => {
-    if (cleaned) return;
-    fs.rmSync(dir, { recursive: true, force: true });
-    cleaned = true;
-  };
-  // 释放责任先于复制建立：复制中途失败时，除了本函数立即关闭，已注册的 after
-  // 也只能对同一目录做幂等收口。
-  try {
-    if (options.context && typeof options.context.after === "function") {
-      options.context.after(cleanup);
-    }
-    const files = copyFixtureFiles(fixture, dir);
-    return { dir, files, cleanup, fixture };
-  } catch (primary) {
-    let cleanupError = null;
-    try {
-      cleanup();
-    } catch (error) {
-      cleanupError = error;
-    }
-    // 复制失败是 primary；已创建目录的回收失败是附加事实，二者都不能被掩盖。
-    throw failureWithCleanup(primary, cleanupError, "工作副本");
-  }
-}
-
-/**
- * 同步组合 createWorkingCopy 与 use：正常结果在副本关闭后返回；use 抛错也关闭副本，
- * use 与 cleanup 同时失败时用 failureWithCleanup 同时保留两者，单错误原样抛出。
- * use 必须是同步函数；不在这里引入 Promise/async 回调协议。
- */
-export function withWorkingCopy(fixture, use, options = {}) {
-  const copy = createWorkingCopy(fixture, options);
-  let result;
-  try {
-    result = use(copy);
-  } catch (primary) {
-    let cleanupError = null;
-    try {
-      copy.cleanup();
-    } catch (error) {
-      cleanupError = error;
-    }
-    throw failureWithCleanup(primary, cleanupError, "工作副本");
-  }
-  copy.cleanup();
-  return result;
 }
 
 const RUN_OPTIONS = Object.freeze({
   "--timeout-ms": "timeoutMs",
   "--archive": "archiveDir",
   "--base": "baseDir",
+  "--database-limit": "databaseLimit",
+  "--database-purpose": "databasePurpose",
+  "--database-source": "databaseSource",
+  "--database-approval": "databaseApproval",
+
 });
 
 function applyRunOption(options, token, value) {
@@ -1754,6 +1107,9 @@ function usage() {
       "  --timeout-ms N   超时后只回收本 run 子进程树，退出码 124",
       "  --archive DIR    将简明运行结果写入该证据目录（借用，不删除）",
       "  --base DIR       新建 owned scratch 的父目录（默认系统临时目录）",
+      "  --database-limit N --database-purpose PURPOSE --database-source synthetic|PATH   人工确认后才允许本 run 创建最多 N 个数据库（含副本、内存库）",
+      "  --database-approval JSON   已真实取得的作者对话授权；完整绑定本次命令、用途、来源、数量、父目录与全新 --archive 证据目录。不可复用。",
+
       "  node scripts/lib/test_env.mjs reap [--base DIR] [--older-than-ms N]",
       "                    显式归档 owner 已失联且过期的 owned scratch 到 <base>/.orphaned（不删除）",
     ].join("\n"),
@@ -1833,10 +1189,6 @@ function parseReapArgs(argv) {
   const options = {};
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index];
-    if (token === "--allow-unverified-children") {
-      options.allowUnverifiedChildren = true;
-      continue;
-    }
     const value = argv[index + 1];
     if (!nonEmptyString(value)) throw new TestEnvError(`${token} 需要参数`);
     if (token === "--base") options.baseDir = value;
@@ -1867,14 +1219,39 @@ async function main(argv) {
   if (!parsed) return 64;
   const scope = openScopeOrReport(parsed.options);
   if (!scope) return 1;
-  const result = finalizeRun(
-    scope,
-    await runInScope(scope, parsed.command, parsed.args, {
-      timeoutMs: parsed.options.timeoutMs,
-    }),
-  );
-  console.error(`[test-env] ${describeRunResult(result, scope).join(" ")}`);
-  return result.exitCode;
+  let grant;
+  const databaseRequested = parsed.options.databaseLimit !== undefined ||
+    parsed.options.databasePurpose !== undefined || parsed.options.databaseSource !== undefined ||
+    parsed.options.databaseApproval !== undefined;
+  if (databaseRequested) {
+    try {
+      grant = await approveDatabaseRun(scope, Number(parsed.options.databaseLimit),
+        parsed.options.databasePurpose, parsed.options.databaseSource, parsed.command, parsed.args,
+        parsed.options.databaseApproval);
+    } catch (error) {
+      console.error("[test-env] " + error.message);
+      scope.close();
+      return 64;
+    }
+  }
+  const result = await runInScope(scope, parsed.command, parsed.args, parsed.options.timeoutMs);
+  if (grant) {
+    // Capture the consumed allocation count before closing the owned scope.
+    // No grant file survives as a reusable capability.
+    result.database_approval = grant.authorization;
+    try {
+      result.database_claims = fs.readdirSync(path.join(scope.dir, ".database-claims"))
+        .filter(name => /^\d+\.json$/u.test(name)).length;
+    } catch (error) {
+      // Missing accounting evidence must fail the run, not skip resource cleanup.
+      result.database_claims = null;
+      result.database_claim_error = error.message;
+      result.exitCode = result.exitCode || 1;
+    }
+  }
+  const final = finalizeRun(scope, result);
+  console.error(`[test-env] ${describeRunResult(final, scope).join(" ")}`);
+  return final.exitCode;
 }
 
 // 总结果身份：run/exit/耗时与原始子进程退出事实。

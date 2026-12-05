@@ -73,7 +73,7 @@ scenarios:
     surface: tauri
     manifest: quality/acceptance/scenarios/b26-business-output-roundtrip.yml
     driver: scripts/native_business_evidence_check.mjs
-    entrypoint: TAURI_NATIVE_SYSTEM_DRIVER=1 TAURI_NATIVE_TRANSPORT_PROXY=1 bash scripts/quality_accept.sh b26-business-output-roundtrip --surface tauri
+    entrypoint: TAURI_NATIVE_TRANSPORT_PROXY=1 bash scripts/quality_accept.sh b26-business-output-roundtrip --surface tauri
   - id: b31-author-reply-run-binding
     title: "B31 原生任务选择与不可变 steer 提交及桌面重传"
     tier: nightly
@@ -277,7 +277,7 @@ scenarios:
     default_provider: strata
     manifest: quality/acceptance/scenarios/b33-authoring-intent-judgment-reliability.yml
     driver: scripts/native_b33_drive.mjs
-    entrypoint: TAURI_NATIVE_SYSTEM_DRIVER=1 TAURI_NATIVE_TRANSPORT_PROXY=1 SLICE_VERIFY_PROVIDER=strata bash scripts/quality_accept.sh b33-authoring-intent-judgment-reliability --surface tauri
+    entrypoint: TAURI_NATIVE_TRANSPORT_PROXY=1 SLICE_VERIFY_PROVIDER=strata bash scripts/quality_accept.sh b33-authoring-intent-judgment-reliability --surface tauri
   - id: au03-context-read-failure
     title: "AU03-CONTEXT 读取失败/未知 vs 真实空（原生故障注入 + 真实模型）"
     tier: nightly
@@ -285,7 +285,7 @@ scenarios:
     default_provider: strata
     manifest: quality/acceptance/scenarios/au03-context-read-failure.yml
     driver: scripts/native_au03_drive.mjs
-    entrypoint: TAURI_NATIVE_SYSTEM_DRIVER=1 TAURI_NATIVE_TRANSPORT_PROXY=1 SLICE_VERIFY_PROVIDER=strata bash scripts/quality_accept.sh au03-context-read-failure --surface tauri
+    entrypoint: TAURI_NATIVE_TRANSPORT_PROXY=1 SLICE_VERIFY_PROVIDER=strata bash scripts/quality_accept.sh au03-context-read-failure --surface tauri
   - id: b27-request-source-native
     title: "B27 §9 CP3 外部原生 Tauri + 真实模型 M1/M2（供给声明与 memory 观察回流）"
     tier: release-real-llm

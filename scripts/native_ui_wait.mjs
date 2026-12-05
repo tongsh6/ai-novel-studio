@@ -1,3 +1,4 @@
+import { databasePathForEvidence } from "./lib/database_resource.mjs";
 // B37：外部原生驱动的分型等待账；产品不读取本文件或命令日志。
 import fs from "node:fs";
 import path from "node:path";
@@ -191,7 +192,7 @@ function backendReady(dir) {
 }
 
 function backendDatabase(dir, configuredPath) {
-  const expected = fs.realpathSync(path.join(dir, "database", "ai_novel_studio_test.sqlite3"));
+  const expected = fs.realpathSync(databasePathForEvidence(dir));
   assert.equal(fs.realpathSync(configuredPath), expected, "backend_restart_database_outside_batch");
   const stat = fs.statSync(expected);
   assert(stat.isFile(), "backend_restart_database_missing");

@@ -5,7 +5,7 @@
 # 目的：横向（ai_static_scan / mix 类不变量 / CI）与纵向（slice_verify /
 # tauri_slice_verify / native_*_batch / dogfood）入口共享同一套前置语义，
 # 不再各自实现「建库并迁移 / 等端口就绪 / 检查端口占用」：
-#   - 测试数据库目录与迁移：novel_test_db_dir / novel_test_db_prepare；
+#   - 已授权测试库路径与迁移：novel_test_db_path / novel_test_db_prepare。
 #   - HTTP 就绪等待：novel_wait_for_http；
 #   - 端口占用预检：novel_ports_precheck；
 #   - Node 测试运行作用域：novel_node_test_scope（委托 test_env.mjs，不建库）。
@@ -30,117 +30,42 @@ novel_project_root() {
   (cd "$helper_dir/../.." && pwd)
 }
 
-# 解析并创建测试数据库目录，导出 NOVEL_TEST_DB_DIR。
-# 用法：novel_test_db_dir [--dir DIR]
-# - 显式 --dir 优先；否则沿用调用方已导出的 NOVEL_TEST_DB_DIR；
-# - 都未提供时创建一次性 mktemp 目录（默认入口可直接复跑）；
-# - stdout 输出最终目录（绝对路径），日志走 stderr。
-novel_test_db_dir() {
-  local dir=""
-  while [[ $# -gt 0 ]]; do
-    case "$1" in
-      --dir)
-        dir="${2:-}"
-        shift 2
-        ;;
-      *)
-        test_env_log "novel_test_db_dir 未知参数: $1"
-        return 64
-        ;;
-    esac
-  done
-
-  if [[ -z "$dir" ]]; then
-    dir="${NOVEL_TEST_DB_DIR:-}"
-  fi
-  if [[ -z "$dir" ]]; then
-    dir="$(mktemp -d "${TMPDIR:-/tmp}/ai-novel-test-db.XXXXXX")" || {
-      test_env_log "无法创建临时测试数据库目录"
-      return 1
-    }
-  fi
-
-  if ! mkdir -p "$dir"; then
-    test_env_log "无法创建测试数据库目录: $dir"
-    return 1
-  fi
-  dir="$(cd "$dir" && pwd)" || {
-    test_env_log "无法解析测试数据库目录: $dir"
-    return 1
-  }
-
-  export NOVEL_TEST_DB_DIR="$dir"
-  printf '%s\n' "$dir"
+# Resolve the approved primary resource without creating a directory or database.
+novel_test_db_path() {
+  local helper_dir
+  helper_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" || return 1
+  node "$helper_dir/database_resource.mjs" primary-path
 }
 
-# 统一测试库前置：目录 + 可选重置 + create + migrate。
-# 用法：novel_test_db_prepare [--dir DIR] [--reset] [--root ROOT] [--quiet]
-# - create 失败不视为致命（库已存在是常态），migrate 失败才是失败；
-# - --reset 先 drop 再 create（dogfood/tauri 原生批次需要干净库）；
-# - 成功后导出 NOVEL_TEST_DB_DIR 并返回 0。
+# Allocate the primary file only within the human-approved live run; then
+# migrate the same resource. No reset, fallback directory or Ecto create/drop.
 novel_test_db_prepare() {
-  local dir=""
-  local reset=0
-  local quiet=0
-  local root=""
+  local quiet=0 root="" db_path="" helper_dir artifact=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --dir)
-        dir="${2:-}"
-        shift 2
-        ;;
-      --root)
-        root="${2:-}"
-        shift 2
-        ;;
-      --reset)
-        reset=1
-        shift
-        ;;
-      --quiet)
-        quiet=1
-        shift
-        ;;
-      *)
-        test_env_log "novel_test_db_prepare 未知参数: $1"
-        return 64
-        ;;
+      --root) root="${2:-}"; shift 2 ;;
+      --artifact) artifact="${2:?missing artifact directory}"; shift 2 ;;
+      --quiet) quiet=1; shift ;;
+      *) test_env_log "unsupported database option: $1 (new/reset paths require explicit approval)"; return 64 ;;
     esac
   done
-
-  if [[ -z "$root" ]]; then
-    root="$(novel_project_root)" || return 1
-  fi
-
-  # 注意：不要放进 `$(...)`——命令替换是子 shell，export 不会回到调用方。
-  # 直接调用让 NOVEL_TEST_DB_DIR 在当前 shell 生效；目录本身由 stdout 丢弃。
-  if [[ -n "$dir" ]]; then
-    novel_test_db_dir --dir "$dir" >/dev/null || return 1
+  [[ -n "$root" ]] || root="$(novel_project_root)" || return 1
+  helper_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" || return 1
+  if [[ -n "$artifact" ]]; then
+    db_path="$(node "$helper_dir/database_resource.mjs" prepare-native "$artifact")" || return $?
   else
-    novel_test_db_dir >/dev/null || return 1
+    db_path="$(node "$helper_dir/database_resource.mjs" prepare-primary)" || return $?
   fi
-  local db_dir="${NOVEL_TEST_DB_DIR:-}"
-  if [[ -z "$db_dir" ]]; then
-    test_env_log "测试库目录未导出"
+  export NOVEL_DB_PATH="$db_path"
+
+  if ! (cd "$root" && MIX_ENV=test mix ecto.migrate --quiet); then
+    test_env_log "migration failed: $NOVEL_DB_PATH"
     return 1
   fi
-
-  if (
-    cd "$root" || exit 1
-    if [[ "$reset" == "1" ]]; then
-      MIX_ENV=test mix ecto.drop --quiet >/dev/null 2>&1 || true
-    fi
-    MIX_ENV=test mix ecto.create --quiet >/dev/null 2>&1 || true
-    MIX_ENV=test mix ecto.migrate --quiet >/dev/null 2>&1
-  ); then
-    if [[ "$quiet" != "1" ]]; then
-      test_env_log "测试库已就绪: $db_dir"
-    fi
-    return 0
+  if [[ "$quiet" != "1" ]]; then
+    test_env_log "approved test database ready: $NOVEL_DB_PATH"
   fi
-
-  test_env_log "测试库迁移失败: ${db_dir}（root=${root}）"
-  return 1
+  return 0
 }
 
 # 等待 HTTP 端点就绪。

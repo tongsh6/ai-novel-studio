@@ -92,13 +92,12 @@ config :novel_agent, NovelAgent.Provider.DeepSeek,
   thinking: System.get_env("NOVEL_DEEPSEEK_THINKING", "disabled"),
   reasoning_effort: System.get_env("NOVEL_DEEPSEEK_REASONING_EFFORT")
 
-# Stage 1 桌面应用：SQLite 自包含数据库。
-# 数据库文件位于项目根目录 priv/ 下，生产环境将放在 OS 用户数据目录。
-db_path = Path.join(File.cwd!(), "priv/ai_novel_studio_dev.db")
+# 普通研发只消费唯一已存在的开发库；相对路径以配置文件所在项目为根。
+config :novel_persistence,
+  database_role: :development,
+  database_path: Path.expand("../priv/ai_novel_studio_dev.db", __DIR__)
 
 config :novel_persistence, NovelPersistence.Repo,
-  adapter: Ecto.Adapters.SQLite3,
-  database: db_path,
   pool_size: 1,
   show_sensitive_data_on_connection_error: true,
   stacktrace: true

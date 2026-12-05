@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
-# B27 §9 CP3：外部原生 Tauri + 真实模型 M1/M2 批次编排（detached 可运行）。
+# B27 §9 CP3：外部原生 Tauri + 真实模型 M1/M2 批次编排，由同一批准 owner 持有。
 # 前置：预注册已写入；Strata 单槽可用。批次结束/失败必须 unload 并核验 loaded=null。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-TAG="${1:-cp3}"
+if [[ $# -ne 1 || ! "${1:-}" =~ ^[a-z0-9-]+$ || ${#1} -gt 32 ]]; then
+  echo "usage: bash scripts/native_b27_request_source_batch.sh <tag>" >&2
+  exit 64
+fi
+TAG="$1"
+source "$ROOT/scripts/lib/test_env.sh"
+novel_test_db_path >/dev/null || { echo "BLOCKED: explicit database approval required" >&2; exit 65; }
 PREREG="$ROOT/artifacts/model-contracts/b27-cp3/preregistration.json"
 STATE_DIR="$ROOT/artifacts/model-contracts/b27-cp3"
 STATE="$STATE_DIR/batch-$TAG.state.json"
@@ -27,13 +33,12 @@ curl -s --max-time 3 "$STRATA_BASE/api/models" >/dev/null || fail "strata_unreac
 BEFORE="$(curl -s --max-time 3 "$STRATA_BASE/api/models")"
 echo "{\"status\":\"running\",\"tag\":\"$TAG\",\"dir\":\"$DIR\",\"preflight\":$BEFORE,\"started_at\":\"$(date -u +%FT%TZ)\"}" > "$STATE"
 
-export TAURI_NATIVE_SYSTEM_DRIVER=1 TAURI_NATIVE_TRANSPORT_PROXY=1 SLICE_VERIFY_PROVIDER=strata
+export TAURI_NATIVE_TRANSPORT_PROXY=1 SLICE_VERIFY_PROVIDER=strata
 export TAURI_NATIVE_ARTIFACT_TAG="$TAG"
 export NOVEL_STRATA_ENDPOINT="${STRATA%/}/v1"
 export TAURI_NATIVE_EXTERNAL_DRIVER=1
 bash "$ROOT/scripts/tauri_slice_verify.sh" b27-request-source-native > "$RUNNER_LOG" 2>&1 &
 RUNNER=$!
-echo "$RUNNER" > "$STATE_DIR/batch-$TAG.runner.pid"
 
 READY=0
 for _ in $(seq 1 180); do

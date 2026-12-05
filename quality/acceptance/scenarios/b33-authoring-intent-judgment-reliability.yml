@@ -10,7 +10,7 @@ status_note: >-
   S1/S2/S3/S6 必须正常讨论或说明无需修改，零候选、零作品内容写入。
   驱动严格使用六条冻结原话，不自动补话、替作者选择或把失败纠正为 PASS。
   证据来自本轮真实 provider、原生窗口与完整内容快照；不代签文学质量，不重跑换分。
-entrypoint: TAURI_NATIVE_SYSTEM_DRIVER=1 TAURI_NATIVE_TRANSPORT_PROXY=1 SLICE_VERIFY_PROVIDER=strata bash scripts/quality_accept.sh b33-authoring-intent-judgment-reliability --surface tauri
+entrypoint: TAURI_NATIVE_TRANSPORT_PROXY=1 SLICE_VERIFY_PROVIDER=strata bash scripts/quality_accept.sh b33-authoring-intent-judgment-reliability --surface tauri
 contract:
   - tasks/slices/B33-authoring-intent-judgment-reliability.md §元原则整改（CP0–CP3）
   - tasks/slices/B27-systematic-prompt-and-intent-integration.md

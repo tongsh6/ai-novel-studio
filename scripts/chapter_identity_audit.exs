@@ -11,14 +11,13 @@
 #
 # 用法：
 #   MIX_ENV=test mix run scripts/chapter_identity_audit.exs [db_path ...]
-# 缺省审计 artifacts/novel-output/p1-100k-dogfood/work-snapshot.sqlite3（若存在）。
+# 必须显式指定已有数据库；不依赖已清理的历史快照。
 # 报告：artifacts/chapter-identity/audit.md + audit.json
 
 defmodule B25.ChapterIdentityAudit do
   @moduledoc false
 
   @default_artifact_dir "artifacts/chapter-identity"
-  @default_db "artifacts/novel-output/p1-100k-dogfood/work-snapshot.sqlite3"
 
   def main(argv) do
     dbs = normalize_dbs(argv)
@@ -28,7 +27,7 @@ defmodule B25.ChapterIdentityAudit do
   end
 
   defp normalize_dbs([]) do
-    if File.exists?(@default_db), do: [@default_db], else: []
+    raise ArgumentError, "explicit existing database path required"
   end
 
   defp normalize_dbs(argv), do: Enum.map(argv, &String.trim/1)

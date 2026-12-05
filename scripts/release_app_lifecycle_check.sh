@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SU04/B85：真实 release 唯一生命周期 owner；UI 场景不拥有启动/退出/cleanup。
 # Design: tasks/slices/B85-model-context-window-settings.md §6
-# 无模型生成；保留完整隔离 HOME 与失败证据；只清理已核验的 owned PID。
+# 无模型生成；外层 owner 持有隔离 HOME，证据只保留非数据库事实；仅清理已核验的 owned PID。
 set -euo pipefail
 export LC_ALL=C
 # 同一 owner 的纯 phase 参数构造出口，供实际 phase() 与独立契约测试共同消费。
@@ -19,7 +19,8 @@ PORT="${SU04_SIDECAR_PORT:-4658}"
 PROFILE="${SU04_PROFILE:-release-verify}"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 DIR="$ROOT/artifacts/slice-verify/su04-release-app/${SCENARIO:-unknown}-$STAMP"
-HOME_DIR="$DIR/home"
+DB_RESOURCE="$ROOT/scripts/lib/database_resource.mjs"
+HOME_DIR=""
 GEN=0
 GEN_DIR=""
 OWN=""
@@ -31,7 +32,8 @@ OBS="$ROOT/scripts/lib/native_ui/process_observation.mjs"
 UI="$ROOT/scripts/native_b85_context_window_drive.mjs"
 case "$SCENARIO" in cold-start|exit-no-orphan|port-conflict|bad-archive|b85-context-window) ;; *)
   echo "usage: $0 <cold-start|exit-no-orphan|port-conflict|bad-archive|b85-context-window>" >&2; exit 64;; esac
-mkdir -p "$HOME_DIR"
+# Preflight evidence needs no database or isolated application HOME.
+mkdir -p "$DIR"
 log() { printf '[release] %s\n' "$*"; }
 json_event() {
   node -e 'const fs=require("fs"); fs.writeFileSync(process.argv[1],JSON.stringify({at:new Date().toISOString(),status:process.argv[2],reason:process.argv[3]},null,2))' "$1" "$2" "$3"
@@ -79,7 +81,7 @@ cleanup() {
     fi
     observe remaining "$OCCUPIER_OWN" all >"$DIR/occupier-cleanup-remaining.json" || failed=1
   fi
-  # 不删除 HOME、profile、快照、日志；失败现场本身也是需保留的用户证据。
+  # HOME/profile 由外层 run 回收；本层只留下非数据库进程与失败证据。
   json_event "$DIR/cleanup.json" "$([[ $failed == 0 ]] && echo pass || echo fail)" "owned_processes_only"
   return "$failed"
 }
@@ -88,7 +90,16 @@ trap 'cleanup || true' EXIT
 [[ "$PORT" == 4658 ]] || fail release_port_must_match_product_4658
 [[ -d "$APP" && -x "$APP/Contents/MacOS/app" ]] || fail missing_release_bundle
 [[ -f "$APP/Contents/Resources/sidecar.tar.gz" ]] || fail missing_bundled_sidecar
-[[ -z "$(port_pids)" ]] || fail port_already_in_use_before_start
+observed_ports="$(port_pids)" || fail port_observation_failed
+[[ -z "$observed_ports" ]] || fail port_already_in_use_before_start
+# Only a launchable scenario needs an admitted database owner and writable HOME.
+if ! node "$DB_RESOURCE" primary-path >/dev/null; then
+  json_event "$DIR/failure.json" blocked database_resource_not_approved
+  echo "[release] BLOCKED: explicit database approval required" >&2
+  exit 65
+fi
+HOME_DIR="$NOVEL_TEST_RUN_DIR/release-home/$SCENARIO-$STAMP"
+mkdir -p "$HOME_DIR"
 bash "$ROOT/scripts/lib/native_ui/build.sh" >"$DIR/native-helper-build.txt"
 shasum -a 256 "$APP/Contents/MacOS/app" "$APP/Contents/Resources/sidecar.tar.gz" >"$DIR/build-hashes.txt"
 git -C "$ROOT" rev-parse HEAD >"$DIR/head.txt"
@@ -123,9 +134,15 @@ start_app() {
   if [[ "$archive_fault" == yes ]]; then printf 'invalid-isolated-archive' >"$copy/Contents/Resources/sidecar.tar.gz"; fi
   OWN="$GEN_DIR/owned-processes.json"
   PROFILE="$profile"
+  local data_dir="$HOME_DIR/Library/Application Support/com.ai-novel-studio.app"
+  local release_db
+  [[ -z "$profile" ]] || data_dir="$data_dir/profiles/$profile"
+  # Even the corrupt-archive scenario must satisfy the path precondition,
+  # otherwise it would exercise the wrong failure boundary.
+  release_db="$(node "$DB_RESOURCE" provision "$data_dir/ai_novel_studio.db")" || fail database_resource_not_approved
   node -e 'const fs=require("fs");const [d,h,p,w]=process.argv.slice(1);fs.writeFileSync(d+"/launch-input.json",JSON.stringify({HOME:h,AI_NOVEL_DESKTOP_PROFILE:p||null,NOVEL_CONTEXT_WINDOW_OVERRIDES:w||null,note:"explicit_parent_input_not_child_env_observation"},null,2))' "$GEN_DIR" "$HOME_DIR" "$profile" "${B85_INHERITED_WINDOW:-}"
   local -a launch_env
-  launch_env=(env -u AI_NOVEL_DESKTOP_PROFILE -u NOVEL_CONTEXT_WINDOW_OVERRIDES "HOME=$HOME_DIR")
+  launch_env=(env -u AI_NOVEL_DESKTOP_PROFILE -u NOVEL_CONTEXT_WINDOW_OVERRIDES "HOME=$HOME_DIR" "NOVEL_DB_PATH=$release_db")
   [[ -z "$profile" ]] || launch_env+=("AI_NOVEL_DESKTOP_PROFILE=$profile")
   [[ -z "${B85_INHERITED_WINDOW:-}" ]] || launch_env+=("NOVEL_CONTEXT_WINDOW_OVERRIDES=$B85_INHERITED_WINDOW")
   "${launch_env[@]}" "$copy/Contents/MacOS/app" >"$GEN_DIR/app.out" 2>&1 &

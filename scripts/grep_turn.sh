@@ -73,15 +73,9 @@ fi
 if [[ "$ONLY" == "" || "$ONLY" == "trace" ]]; then
   echo "── 3. Decision Trace (SQLite decision_traces) ──"
 
-  DB=""
-  for candidate in \
-    "${ROOT}/priv/ai_novel_studio_dev.db" \
-    "${ROOT}/priv/ai_novel_studio_stage.db"; do
-    [[ -f "$candidate" ]] && DB="$candidate" && break
-  done
-
-  if [[ -n "$DB" ]]; then
-    sqlite3 "$DB" \
+  DB="${ROOT}/priv/ai_novel_studio_dev.db"
+  if [[ -f "$DB" ]]; then
+    sqlite3 -readonly "$DB" \
       "SELECT trace_id, turn_id, decision_type, no_tool_reason, event_order, inserted_at
        FROM decision_traces
        WHERE turn_id = '${TURN_ID}'

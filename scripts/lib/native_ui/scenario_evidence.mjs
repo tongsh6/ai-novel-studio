@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, databasePathForEvidence } from "../database_resource.mjs";
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 export const NATIVE_DRIVER = "ax-native-system-ui";
@@ -228,7 +228,7 @@ export const shaFile = (file) => createHash("sha256").update(fs.readFileSync(fil
 export const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 // ── seed.log / 只读 DB ───────────────────────────────────────────────────────
-export const dbPath = (dir) => path.join(dir, "database", "ai_novel_studio_test.sqlite3");
+export const dbPath = (dir) => databasePathForEvidence(dir);
 
 export function seedFields(dir) {
   const seedPath = path.join(dir, "seed.log");

@@ -22,17 +22,7 @@ import {
   productionTableCounts,
   read,
   requestReplies,
-  seedFields,
   sha256,
-  ROOT,
-  dbPath,
-  regularEvidencePath,
-  shaFile,
-  transport,
-  productionFingerprint,
-  readProviderReadOnlySnapshot,
-  assertAllChecks,
-  writeNativeSummary,
   withDb,
   write,
 } from "./scenario_evidence.mjs";
@@ -71,7 +61,6 @@ import {
   actionTurnResult,
   followupReplyChecks,
   pendingCanonChecks,
-  restoredPendingCanonChecks,
   resolvedEntry,
   scopeFactsChecks,
   scopeFactsFromRequest,
@@ -186,154 +175,6 @@ export function capturePending(dir, name) {
 }
 
 // 已结束的原生候选批次是事实来源；只复制完整、已封存的测试 DB，不再次 seed 或生成。
-const RESTORE_CHECKPOINTS = ["restored-before-why", "restored-after-why", "restored-after-accept"];
-const RESTORE_PLAN = "restored-pending.json";
-
-function checkedRestoreSource(plan) {
-  assert.equal(plan.schema, "b71-restored-pending/v1");
-  assert.deepEqual(plan.budget, { author_sends: 0, author_actions: 1, manual_retries: 0 });
-  const source = regularEvidencePath(plan.source_batch, "directory");
-  assert(source.startsWith(path.join(ROOT, "artifacts", "slice-verify") + path.sep));
-  const native = regularEvidencePath(path.join(source, "native"), "directory");
-  assert(/^owned-native\/[a-z0-9-]+\.json$/u.test(plan.termination_file));
-  const files = [
-    "batch-summary.json", plan.termination_file, "native/summary.json",
-    "native/native-driver-ready.json", "native/native-app-cleanup.json",
-    "native/native-ui-complete.json", "native/native-b71-config.json",
-    "native/native-transport.jsonl", "native/b71-step-0-after.json",
-    "native/database/ai_novel_studio_test.sqlite3",
-  ];
-  assert.deepEqual(Object.keys(plan.source_hashes).sort(), files.slice().sort());
-  for (const name of files) {
-    const file = regularEvidencePath(path.join(source, name), "file");
-    assert.equal(shaFile(file), plan.source_hashes[name], `restored source hash mismatch: ${name}`);
-  }
-  const batch = read(source, "batch-summary.json"), owned = read(source, plan.termination_file);
-  assert(batch.mechanism_pass === true && batch.source_match === true && batch.runner_exit === 0);
-  assert.equal(batch.summary_sha256, plan.source_hashes["native/summary.json"]);
-  assert(owned.tree_finalized === true && owned.exitCode === 0 && owned.scope_removed === true);
-  assert(read(native, "summary.json").mechanism_pass === true);
-  const ready = read(native, "native-driver-ready.json");
-  assert(ready.driver === "external-system-ui" && ready.browser_driver_started === false);
-  assert.equal(read(native, "native-ui-complete.json").harness_run_ref, ready.run_ref);
-  assert.deepEqual(read(native, "native-app-cleanup.json").remaining, []);
-  for (const suffix of ["-wal", "-shm"]) assert(!fs.existsSync(dbPath(native) + suffix), "source DB not fully closed");
-
-  const config = read(native, "native-b71-config.json");
-  assert.equal(config.journey, "behavior");
-  assert.deepEqual(config.target, plan.target);
-  const matches = transport(native).filter(r => r.direction === "received" &&
-    frameOf(r)?.[3] === "turn_result" && frameBody(r)?.turn_id === plan.turn_id);
-  assert.equal(matches.length, 1, "source delivered TurnResult must be unique");
-  const turn = frameBody(matches[0]);
-  assert.equal(turn.work_id, plan.target.work_id);
-  assert.equal(turn.session_id, plan.target.session_id);
-  assert.equal(turn.agent_run?.run_id, plan.run_id);
-  const pending = turn.adoption_state.pending;
-  assert.equal(pending.length, 1);
-  const [artifact] = pending;
-  assert(artifact.artifact_id === plan.artifact_id && artifact.adoption_status === "TENTATIVE");
-  assert.equal(artifact.artifact_type, "world_rule_seed");
-  assert.equal(artifact.payload.adoption_effect.mode, "append");
-  assert.equal(artifact.payload.items.length, 1);
-  const action = selectPendingAction(turn, { artifactId: artifact.artifact_id, actionType: "accept" });
-  const prior = read(native, "b71-step-0-after.json").session_capture.body;
-  assert.equal(prior.session.id, plan.target.session_id);
-  assert.equal(prior.pending_adoptions.length, 1);
-  assert.deepEqual(prior.pending_adoptions[0].payload.items, artifact.payload.items);
-  const offers = prior.pending_adoption_turn_results.filter(t => t.turn_id === turn.turn_id);
-  assert.equal(offers.length, 1);
-  assert.deepEqual(selectPendingAction(offers[0], { artifactId: artifact.artifact_id, actionType: "accept" }), action);
-  return { source, native, turn, artifact, action, message: config.message, topic: frameOf(matches[0])[2] };
-}
-
-export function restorePendingSource(dir, sourceDir, planFile) {
-  const plan = JSON.parse(fs.readFileSync(regularEvidencePath(path.resolve(planFile), "file"), "utf8"));
-  const source = checkedRestoreSource(plan);
-  assert.equal(fs.realpathSync(sourceDir), source.native);
-  assert(fs.realpathSync(dir).startsWith(path.join(ROOT, "artifacts") + path.sep));
-  assert(!fs.existsSync(dbPath(dir)) && !fs.existsSync(path.join(dir, RESTORE_PLAN)));
-  fs.copyFileSync(dbPath(source.native), dbPath(dir), fs.constants.COPYFILE_EXCL);
-  assert.equal(shaFile(dbPath(dir)), plan.source_hashes["native/database/ai_novel_studio_test.sqlite3"]);
-  const stored = readAssistantInteraction(dir, { workId: plan.target.work_id,
-    sessionId: plan.target.session_id, turnId: plan.turn_id });
-  assert.equal(stored.content.agent_run_id, plan.run_id);
-  assert.deepEqual(stored.content.turn_result.adoption_state.pending[0].payload.items, source.artifact.payload.items);
-  const [run] = withDb(dir, db => all(db, "SELECT * FROM agent_runs WHERE id = ?", [plan.run_id]));
-  assert(run?.status === "completed" && run.work_id === plan.target.work_id && run.session_id === plan.target.session_id);
-  assert.equal(JSON.parse(run.consumed_budget).provider_calls, plan.expected.run_provider_calls);
-  assert.equal(source.turn.trace_summary.execution_counts.provider_calls, plan.expected.step_provider_calls);
-  write(dir, RESTORE_PLAN, plan);
-  write(dir, "production-sources-before.json", productionFingerprint());
-}
-
-export function restoredPendingInput(dir) {
-  const plan = read(dir, RESTORE_PLAN);
-  return { plan, ...checkedRestoreSource(plan) };
-}
-
-export function captureRestoredPending(dir, name) {
-  const plan = read(dir, RESTORE_PLAN);
-  const index = RESTORE_CHECKPOINTS.indexOf(name);
-  assert(index >= 0 && !fs.existsSync(checkpointPath(dir, name)));
-  if (index > 0) assert(fs.existsSync(checkpointPath(dir, RESTORE_CHECKPOINTS[index - 1])));
-  const facts = readDbFacts(dir, plan.target.work_id, plan.target.session_id);
-  write(dir, `b71-${name}.json`, {
-    at: new Date().toISOString(), ...facts, ...logFacts(dir),
-    canon: planningCanonSnapshot(dir), provider_snapshot: readProviderReadOnlySnapshot(dir),
-  });
-}
-
-export function verifyRestoredPending(dir) {
-  const { plan, turn, artifact, action, topic } = restoredPendingInput(dir);
-  const scope = { workId: plan.target.work_id, sessionId: plan.target.session_id };
-  const { ready } = assertCommonEvidence(dir, { sliceId: "b71-first-consumer", minScreenshots: 3, minimumWaits: 8 });
-  assert.equal(ready.provider, "slice_verify");
-  const before = readPendingCheckpoint(dir, RESTORE_CHECKPOINTS[0]);
-  const why = readPendingCheckpoint(dir, RESTORE_CHECKPOINTS[1]);
-  const after = readPendingCheckpoint(dir, RESTORE_CHECKPOINTS[2]);
-  const wire = transport(dir);
-  const identity = { topic, since: why.at, action, actionStatus: "accepted" };
-  const sent = actionFrame(wire, identity);
-  const ack = actionAck(wire, sent, { actionStatus: "accepted" });
-  const accepted = frameBody(actionResult(wire, identity));
-  const delivered = frameBody(actionTurnResult(wire, { topic, since: sent.at, parentTurnRef: turn.turn_id }));
-  const resolved = resolvedEntry(delivered, artifact.artifact_id, "ACCEPTED");
-  const replay = replayCapture(wire, { ...scope, turnId: turn.turn_id, from: before.at, to: why.at });
-  const counts = replay.body?.trace_summary;
-  const whyText = fs.readFileSync(path.join(dir, "restored-why.text.txt"), "utf8");
-  const resultRows = readAssistantInteraction(dir, { ...scope, turnId: delivered.turn_id });
-  const checks = {
-    restored_candidate_why_scoped: replay.ok && replay.body.turn_id === turn.turn_id,
-    run_and_step_counts: counts?.run_execution_counts?.provider_calls === plan.expected.run_provider_calls &&
-      counts?.execution_counts?.provider_calls === plan.expected.step_provider_calls &&
-      counts?.execution_count_scope?.kind === "agent_step" &&
-      replay.body?.replay_report?.provider_called === false &&
-      whyText.includes(`该运行已记录累计调用模型 ${plan.expected.run_provider_calls} 次。`) &&
-      whyText.includes(`生成此结果的步骤实际调用模型 ${plan.expected.step_provider_calls} 次。`),
-    why_no_canon_writes: isDeepStrictEqual(whyCanonFacts(before), whyCanonFacts(why)),
-    only_one_action_no_generation: wire.filter(r => r.direction === "sent" && frameOf(r)?.[3] === "author_action").length === 1 &&
-      wire.every(r => r.direction !== "sent" || frameOf(r)?.[3] !== "user_message") &&
-      isDeepStrictEqual(before.provider_snapshot, why.provider_snapshot) &&
-      isDeepStrictEqual(why.provider_snapshot, after.provider_snapshot) &&
-      after.llm_count === 0 && after.provider_start_count === 0,
-    actual_action_bound: ack.response.action_status === "accepted" &&
-      accepted.artifact_id === artifact.artifact_id && accepted.persistence?.persisted === true &&
-      accepted.persistence?.memory_item_id === resolved.adopted_state_ref &&
-      delivered.work_id === scope.workId && delivered.session_id === scope.sessionId &&
-      delivered.truthfulness?.artifact_adopted === true && delivered.truthfulness?.production_write_performed === true &&
-      resultRows.content.turn_result.turn_id === delivered.turn_id,
-    ...restoredPendingCanonChecks(why, after, { ...scope, artifact, action, memoryType: "WORLD_RULE" }),
-    ui_resolved: read(dir, "native-b71-driver-log.json").resolved_non_actionable === true,
-    production_sources_unchanged: checkProductionFingerprint(dir).unchanged,
-  };
-  writeNativeSummary(dir, { sliceId: "b71-first-consumer", provider: ready.provider, checks,
-    measured: { source_turn: turn.turn_id, artifact_id: artifact.artifact_id,
-      action_turn: delivered.turn_id, memory_id: resolved.adopted_state_ref, provider_calls_delta: 0 },
-    boundary: "restored real candidate, native Why and accept; no generation" });
-  assertAllChecks(checks, "restored pending");
-}
-
 function oneUserMessage(wire, text, label) {
   const matches = list(wire).filter(
     (record) =>

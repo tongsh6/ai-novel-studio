@@ -7,8 +7,6 @@
 #
 # 用法：
 #   bash scripts/native_au15_evidence_seeking_batch.sh <tag>             # 前台执行
-#   bash scripts/native_au15_evidence_seeking_batch.sh --detach <tag>    # detached 执行
-#   bash scripts/native_au15_evidence_seeking_batch.sh --status <tag>    # 查看批次状态
 #
 # 产物：
 #   证据目录 artifacts/slice-verify/b39-au15-<tag>-native/（新目录，不覆盖既有批次）
@@ -16,28 +14,20 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-FIRST="${1:-}"
-case "$FIRST" in
-  --detach | --status)
-    MODE="$FIRST"
-    TAG="${2:-au15cp1a}"
-    ;;
-  run)
-    MODE="run"
-    TAG="${2:-au15cp1a}"
-    ;;
-  *)
-    MODE="run"
-    TAG="${1:-au15cp1a}"
-    ;;
-esac
+if [[ $# -ne 1 || ! "${1:-}" =~ ^[a-z0-9-]+$ || ${#1} -gt 32 ]]; then
+  echo "usage: bash scripts/native_au15_evidence_seeking_batch.sh <tag>" >&2
+  exit 64
+fi
+TAG="$1"
+# The caller's approved test_env owns the entire batch, not just its runner.
+source "$ROOT/scripts/lib/test_env.sh"
+novel_test_db_path >/dev/null || { echo "BLOCKED: explicit database approval required" >&2; exit 65; }
 STATE_DIR="$ROOT/artifacts/model-contracts/b39-cp1"
 PREREG="$STATE_DIR/au15-preregistration.json"
 STATE="$STATE_DIR/batch-$TAG.state.json"
 RUNNER_LOG="$STATE_DIR/batch-$TAG.runner.log"
 DRIVER_LOG="$STATE_DIR/batch-$TAG.driver.log"
 HEARTBEAT="$STATE_DIR/batch-$TAG.heartbeat.jsonl"
-PIDFILE="$STATE_DIR/batch-$TAG.pid"
 PREREG_CHECK="$STATE_DIR/batch-$TAG.prereg-check.json"
 # 证据目录 = 预注册 b39-au15-<batch>-native 前缀；内部 runs/<A0|A1|A2>-runN/ 分 run 保存。
 DIR="$ROOT/artifacts/slice-verify/b39-au15-$TAG-native"
@@ -68,23 +58,6 @@ fail() {
   exit 64
 }
 
-if [[ "$MODE" == "--status" ]]; then
-  cat "$STATE" 2>/dev/null || echo '{"status":"unknown"}'
-  exit 0
-fi
-
-if [[ "$MODE" == "--detach" ]]; then
-  if [[ -e "$DIR" ]]; then
-    echo "[au15-batch] artifact dir already exists (immutable): $DIR" >&2
-    exit 64
-  fi
-  nohup bash "$0" run "$TAG" >>"$STATE_DIR/batch-$TAG.detached.log" 2>&1 &
-  echo "$!" > "$PIDFILE"
-  echo "[au15-batch] detached pid=$(cat "$PIDFILE") tag=$TAG dir=$DIR"
-  exit 0
-fi
-
-[[ "$MODE" == "run" ]] || fail "unknown_mode:$MODE"
 [[ -f "$PREREG" ]] || fail "missing_preregistration"
 if [[ -e "$DIR" ]]; then
   fail "artifact_dir_exists:prior_batches_are_immutable"
@@ -158,7 +131,6 @@ PREFLIGHT="$(curl -s --max-time 3 "$STRATA_BASE/api/models" || echo '{}')"
 PREFLIGHT_LOADED="$(node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);process.stdout.write(JSON.stringify(j.loaded??null))}catch{process.stdout.write("unknown")}})' <<<"$PREFLIGHT")"
 write_state "running" "\"preregistration\":\"$PREREG\",\"preflight\":$PREFLIGHT,\"preflight_loaded\":$PREFLIGHT_LOADED,\"setup_mode\":\"$SETUP_MODE\",\"d6a_precondition\":\"$SETUP_PRECONDITION\",\"started_at\":\"$(date -u +%FT%TZ)\""
 
-export TAURI_NATIVE_SYSTEM_DRIVER=1
 export TAURI_NATIVE_TRANSPORT_PROXY=1
 export SLICE_VERIFY_PROVIDER=strata
 export TAURI_NATIVE_ARTIFACT_TAG="$TAG"
@@ -170,7 +142,6 @@ export AU15_SCENARIO_RUN_IDS="${AU15_SCENARIO_RUN_IDS:-}"
 export TAURI_NATIVE_EXTERNAL_DRIVER=1
 bash "$ROOT/scripts/tauri_slice_verify.sh" au15-evidence-seeking-native >"$RUNNER_LOG" 2>&1 &
 RUNNER=$!
-echo "$RUNNER" > "$STATE_DIR/batch-$TAG.runner.pid"
 write_state "runner_started" "\"preregistration\":\"$PREREG\",\"runner_pid\":$RUNNER,\"artifact_dir\":\"$DIR\""
 
 READY=0

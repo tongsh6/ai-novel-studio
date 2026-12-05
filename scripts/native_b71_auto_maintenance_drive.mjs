@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync } from "./lib/database_resource.mjs";
 import {
   NativeScenarioHarness, ROOT, ensureWorkSelected, frameBody, isVisibleNode, runEvidenceMode,
 } from "./lib/native_ui/scenario_driver.mjs";
@@ -246,10 +246,9 @@ function readProblemRecord() {
 
 // 沿用隔离 test DB 的事务故障注入；绝不写共享 DB 或伪造 Provider/usage/canonical。
 function withWritableTestDb(fn) {
-  const expectedDir = fs.realpathSync(path.join(dir, "database"));
-  const realFile = fs.realpathSync(dbPath(dir));
-  assert.equal(path.dirname(realFile), expectedDir, "refusing_to_write_outside_batch_database");
-  const db = new DatabaseSync(realFile);
+  // dbPath resolves the verified run/artifact binding; the connection
+  // independently requires an existing allocation owned by the active run.
+  const db = new DatabaseSync(dbPath(dir));
   try { db.exec("PRAGMA busy_timeout = 5000"); return fn(db); }
   finally { db.close(); }
 }

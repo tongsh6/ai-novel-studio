@@ -5,21 +5,18 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
-import { execFileSync } from "node:child_process";
+import { DatabaseSync, databasePathForEvidence } from "../database_resource.mjs";
 import { analyzeRequestCost } from "./request_cost_evidence.mjs";
 import { compareAuthoringCanonSnapshots } from "./authoring_canon_evidence.mjs";
 import {
-  FROZEN_FULL,
-  FROZEN_FULL_SHA256,
-  assertFrozenFullPath,
   assertRunInventoryMatches,
   assertSnapshotRunInventory,
   contentCanonSha,
-  createCompleteSnapshot,
   readRunInventory,
   readSnapshotManifest,
   readSnapshotRecord,
+  verifyBaseline,
+
   reconcileSetupDelta,
   restoreSnapshot as restoreCompleteSnapshot,
   sha256File,
@@ -71,7 +68,6 @@ import { readAutoMaintenanceDbFacts } from "./authoring_auto_maintenance_evidenc
 import { evaluatePreregisteredCompaction, auditSubjectWindowBoundary } from "./request_cost_compaction_evidence.mjs";
 import { verifyCompactionHistoryReport } from "./request_cost_history_drive.mjs";
 import {
-  joinNativeCallEvidence,
   providerOperation,
   readProviderRuns,
 } from "./authoring_call_evidence.mjs";
@@ -444,26 +440,6 @@ function readRuntimeFacts(batchDir) {
   return { facts: readJson(file), sha256: shaFile(file) };
 }
 
-export function rebuildSnapshot({ fullPath = FROZEN_FULL, outDir }) {
-  // 路径准入必须先于 provenance/private fs 读取：错误源不能依赖工作树恰有冻结 metadata
-  // （干净副本没有），合法源随后仍由 createCompleteSnapshot 做存在性/SHA/WAL 与完整复制。
-  assertFrozenFullPath(fullPath);
-  const v2Manifest = readJson(path.join(path.dirname(resolvePath(FROZEN_FULL)), "manifest.json"));
-  return createCompleteSnapshot({
-    fullPath,
-    outDir,
-    provenance: {
-      frozen_full: {
-        path: path.relative(ROOT, resolvePath(FROZEN_FULL)),
-        sha256: FROZEN_FULL_SHA256,
-        v2_manifest: path.relative(ROOT, path.join(path.dirname(resolvePath(FROZEN_FULL)), "manifest.json")),
-        v2_manifest_sha256: sha256File(path.join(path.dirname(resolvePath(FROZEN_FULL)), "manifest.json")),
-      },
-      original_stage: v2Manifest.source,
-    },
-  });
-}
-
 export function restoreSnapshot({ batchDir, snapshotDir }) {
   return restoreCompleteSnapshot({ batchDir, snapshotDir });
 }
@@ -474,31 +450,15 @@ export function preflightNative({ manifestPath, snapshotDir, outDir, length }) {
   assert(LENGTHS.includes(length), "length 必须是 3/10/20");
   assert(!fs.existsSync(path.resolve(outDir)), "输出目录已存在，拒绝覆盖");
   const dir = path.resolve(snapshotDir);
-  // 快照 manifest 的 schema/清单结构由 snapshot owner 的唯一入口解析一次；
-  // 这里不再重复 readJson/schema 校验。
+  assert.equal(loaded.manifest.snapshot.dir, dir, "冻结 manifest 与实际快照目录绑定不一致");
   const snapshot = readSnapshotManifest(dir);
-  assert.equal(snapshot.snapshot.work_sha256, sha256File(path.join(dir, "work.sqlite3")));
-  assert.equal(snapshot.snapshot.full_sha256, sha256File(path.join(dir, "full.sqlite3")));
-  assert.equal(
-    snapshot.snapshot.work_sha256,
-    loaded.manifest.snapshot.work_sha256,
-    "manifest 与快照 work hash 不符",
-  );
-  assert.equal(
-    snapshot.snapshot.content_sha256,
-    loaded.manifest.snapshot.content_sha256,
-    "manifest 与快照内容 hash 不符",
-  );
-  assert.equal(
-    snapshot.snapshot.full_sha256,
-    loaded.manifest.snapshot.source_sha256,
-    "manifest 与快照 full hash 不符",
-  );
-  // snapshot JSON 只提供声明；结构已在 readSnapshotManifest 边界校验，这里以实际
-  // work.sqlite3 的事实判断安全并与声明对账。JSON 伪空清单不能掩盖 DB 里的
-  // durable run/非终止 task。
+  assert.equal(snapshot.snapshot.path, loaded.manifest.snapshot.path, "基线物理路径与冻结 manifest 不一致");
+  const baseline = verifyBaseline(dir, snapshot);
+  assert.equal(snapshot.snapshot.sha256, loaded.manifest.snapshot.sha256, "manifest 与基线 hash 不符");
+  assert.equal(snapshot.snapshot.content_sha256, loaded.manifest.snapshot.content_sha256, "manifest 与快照内容 hash 不符");
+  // JSON 声明不能掩盖实际基线中的 durable run/非终止 task。
   const declaredInventory = snapshot.snapshot.run_inventory;
-  const db = new DatabaseSync(path.join(dir, "work.sqlite3"), { readOnly: true });
+  const db = new DatabaseSync(baseline, { readOnly: true });
   let inventory;
   let work;
   try {
@@ -514,6 +474,8 @@ export function preflightNative({ manifestPath, snapshotDir, outDir, length }) {
       loaded.manifest.snapshot.business_content_sha256,
       "快照 DB 实际业务内容 hash 与冻结 manifest 不符",
     );
+    assert.deepEqual(referenceLogsSignature(db), snapshot.snapshot.reference_logs,
+      "快照 DB 实际引用日志与快照声明不一致");
     if (loaded.manifest.snapshot.reference_logs) {
       assert.deepEqual(
         referenceLogsSignature(db),
@@ -534,32 +496,31 @@ export function prepareBatch({ manifestPath, batchDir, length }) {
   const source = loadSourceAuthors(loaded.manifest);
   const seed = readSeed(batchDir);
   const snapshot = readSnapshotRecord(batchDir);
-  assert.equal(loaded.manifest.snapshot.source_sha256, snapshot.source?.sha256, "快照恢复记录 source hash 与冻结 manifest 不一致");
-  const full = resolvePath(snapshot.source.path);
-  const frozenSha = sha256File(full);
-  assert.equal(frozenSha, loaded.manifest.snapshot.source_sha256, "冻结 full 在 prepare 前被改写");
+  assert.equal(snapshot.snapshot.dir, loaded.manifest.snapshot.dir, "恢复记录与冻结快照目录绑定不一致");
+  const actualSnapshot = readSnapshotManifest(loaded.manifest.snapshot.dir);
+  assert.equal(actualSnapshot.snapshot.path, loaded.manifest.snapshot.path, "基线物理路径与冻结 manifest 不一致");
+  const baseline = verifyBaseline(loaded.manifest.snapshot.dir, actualSnapshot);
+  assert.deepEqual(snapshot.snapshot, actualSnapshot.snapshot, "恢复记录与实际快照声明不一致");
+  assert.deepEqual(snapshot.provenance, actualSnapshot.provenance, "恢复记录与实际快照来源不一致");
+  assert.equal(snapshot.captured_at, actualSnapshot.captured_at, "恢复记录与基线冻结时间不一致");
+  assert.equal(snapshot.snapshot.sha256, loaded.manifest.snapshot.sha256, "基线 hash 与冻结 manifest 不一致");
+  assert.equal(snapshot.restored_sha256, snapshot.snapshot.sha256, "恢复初始字节与基线不一致");
   assert.equal(snapshot.snapshot.content_sha256, loaded.manifest.snapshot.content_sha256, "快照内容 hash 与冻结 manifest 不一致");
-  assert.equal(
-    snapshot.snapshot.business_content_sha256,
-    loaded.manifest.snapshot.business_content_sha256,
-    "快照业务内容 hash 与冻结 manifest 不一致",
-  );
-  assert.equal(snapshot.snapshot.work_sha256, loaded.manifest.snapshot.work_sha256, "快照 work hash 与冻结 manifest 不一致");
-  assert.equal(snapshot.snapshot.full_sha256, loaded.manifest.snapshot.source_sha256, "快照 full hash 与冻结 manifest 不一致");
+  assert.equal(snapshot.snapshot.business_content_sha256, loaded.manifest.snapshot.business_content_sha256, "快照业务内容 hash 与冻结 manifest 不一致");
   assert.equal(seed.workId, loaded.manifest.seed.work_id, "seed 作品与冻结目标作品不一致");
   assert.equal(seed.titleAfter, loaded.manifest.seed.title, "seed 可见名与冻结值不一致");
   assert.equal(seed.sessionTitle, loaded.manifest.seed.session_title, "seed session 标题与冻结值不一致");
   // 恢复记录的 schema/清单结构已在 readSnapshotRecord 边界解析一次。
   const declaredInventory = snapshot.snapshot.run_inventory;
   assert(!declaredInventory.provider_call_refs.includes(""), "冻结清单存在空 provider_call_ref");
-  const sourceDb = new DatabaseSync(full, { readOnly: true });
+  const sourceDb = new DatabaseSync(baseline, { readOnly: true });
   let delta;
   try {
-    const afterDb = new DatabaseSync(path.join(batchDir, "database", "ai_novel_studio_test.sqlite3"), {
+    const afterDb = new DatabaseSync(databasePathForEvidence(batchDir), {
       readOnly: true,
     });
     try {
-      // 恢复记录只是声明：实际 source 与实际 batch 的清单必须分别判断安全，且与
+      // 恢复记录只是声明：实际同 run 冻结副本与 batch 的清单必须分别判断安全，且与
       // 声明/彼此一致。setup 的 canon 对账不覆盖这些运行表，不能靠它漏过。
       const sourceInventory = readRunInventory(sourceDb);
       assertSnapshotRunInventory(sourceInventory);
@@ -577,7 +538,7 @@ export function prepareBatch({ manifestPath, batchDir, length }) {
           session_id: seed.sessionId,
           session_title: seed.sessionTitle,
         },
-        sourceAt: snapshot.source.captured_at,
+        sourceAt: snapshot.captured_at,
         afterAt: new Date().toISOString(),
       });
     } finally {
@@ -586,7 +547,7 @@ export function prepareBatch({ manifestPath, batchDir, length }) {
   } finally {
     sourceDb.close();
   }
-  assert.equal(sha256File(full), loaded.manifest.snapshot.source_sha256, "冻结 full 在 prepare 中被改写");
+  assert.equal(sha256File(baseline), loaded.manifest.snapshot.sha256, "基线在 prepare 中被改写");
   assert.equal(
     delta.projected_content_sha256,
     delta.source_content_sha256,
@@ -595,7 +556,7 @@ export function prepareBatch({ manifestPath, batchDir, length }) {
   assert.equal(
     delta.source_content_sha256,
     loaded.manifest.snapshot.business_content_sha256,
-    "冻结 full 业务内容 hash 与 manifest 不一致",
+    "冻结基线业务内容 hash 与 manifest 不一致",
   );
   const runtime = readRuntimeFacts(batchDir);
   assertRuntimeFacts(runtime.facts, loaded.manifest.runtime.profile);
@@ -671,8 +632,8 @@ export function prepareBatch({ manifestPath, batchDir, length }) {
     },
     snapshot: {
       dir: loaded.manifest.snapshot.dir,
-      source_sha256: loaded.manifest.snapshot.source_sha256,
-      work_sha256: loaded.manifest.snapshot.work_sha256,
+      path: loaded.manifest.snapshot.path,
+      sha256: loaded.manifest.snapshot.sha256,
       content_sha256: loaded.manifest.snapshot.content_sha256,
       business_content_sha256: loaded.manifest.snapshot.business_content_sha256,
       work_id: loaded.manifest.seed.work_id,

@@ -81,8 +81,7 @@ export function validateManifest(manifest) {
     assertNonBlank(manifest.runtime.profile, "manifest.runtime.profile");
     assertManifestRuntime(manifest);
     assert(isObject(manifest.snapshot), "native manifest 缺少 snapshot");
-    assertSha(manifest.snapshot.source_sha256, "manifest.snapshot.source_sha256");
-    assertSha(manifest.snapshot.work_sha256, "manifest.snapshot.work_sha256");
+    assertSha(manifest.snapshot.sha256, "manifest.snapshot.sha256");
     assertSha(manifest.snapshot.content_sha256, "manifest.snapshot.content_sha256");
     assertSha(
       manifest.snapshot.business_content_sha256,
@@ -90,24 +89,24 @@ export function validateManifest(manifest) {
     );
     if (manifest.snapshot.reference_logs !== undefined) {
       assert(isObject(manifest.snapshot.reference_logs), "manifest.snapshot.reference_logs 必须是对象");
-      assertPositiveInteger(
-        manifest.snapshot.reference_logs.count,
-        "manifest.snapshot.reference_logs.count",
-      );
+      assert(Number.isSafeInteger(manifest.snapshot.reference_logs.count) &&
+        manifest.snapshot.reference_logs.count >= 0,
+        "manifest.snapshot.reference_logs.count 必须是非负整数");
       assertSha(
         manifest.snapshot.reference_logs.sha256,
         "manifest.snapshot.reference_logs.sha256",
       );
     }
-    assertRelativePath(
-      manifest.snapshot.dir,
-      "manifest.snapshot.dir",
-      "artifacts/model-contracts/b87-r01/",
-    );
-    assert(
-      manifest.snapshot.dir.includes("/source-snapshot/"),
-      "manifest.snapshot.dir 必须指向 source-snapshot 完整副本",
-    );
+    // The manifest names the actual same-run snapshot, not a historical
+    // artifacts layout. IO admission verifies its identity and live owner.
+    assertFilePath(manifest.snapshot.dir, "manifest.snapshot.dir");
+    assert(path.isAbsolute(manifest.snapshot.dir) &&
+      path.normalize(manifest.snapshot.dir) === manifest.snapshot.dir,
+      "manifest.snapshot.dir 必须是规范化绝对路径");
+    assertFilePath(manifest.snapshot.path, "manifest.snapshot.path");
+    assert(path.isAbsolute(manifest.snapshot.path) && path.normalize(manifest.snapshot.path) === manifest.snapshot.path,
+      "manifest.snapshot.path 必须是规范化绝对路径");
+
   }
   assert(isObject(manifest.evidence), "manifest 缺少 evidence");
   assertRelativePath(manifest.evidence.root, "manifest.evidence.root", "artifacts/");

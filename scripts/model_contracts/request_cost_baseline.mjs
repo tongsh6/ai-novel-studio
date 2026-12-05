@@ -18,7 +18,6 @@ import {
   prepareBatch,
   preflightNative,
   readManifest,
-  rebuildSnapshot,
   restoreSnapshot,
   verifyBatch,
 } from "../lib/native_ui/request_cost_capture.mjs";
@@ -30,13 +29,6 @@ import {
 function argValue(args, name) {
   const index = args.indexOf(name);
   return index >= 0 ? args[index + 1] : null;
-}
-
-function rebuildSnapshotCommand(rest) {
-  const outDir = argValue(rest, "--out");
-  const fullPath = argValue(rest, "--full");
-  assert(outDir, "usage: rebuild-snapshot --out <new-dir> [--full <v2-full>]");
-  return rebuildSnapshot({ fullPath: fullPath ?? undefined, outDir });
 }
 
 function restoreSnapshotCommand(rest) {
@@ -139,7 +131,6 @@ const COMMANDS = Object.freeze({
   prepare: prepareCommand,
   capture: captureCommand,
   verify: verifyCommand,
-  "rebuild-snapshot": rebuildSnapshotCommand,
   "restore-snapshot": restoreSnapshotCommand,
   preflight: preflightCommand,
 });

@@ -1,3 +1,4 @@
+import { databasePathForEvidence } from "./lib/database_resource.mjs";
 // AU03-CONTEXT CP3：读取失败/未知的原生真实模型外部驱动。
 //
 // 用 macOS AX/CGEvent 操作真实 Tauri 窗口（原生窗口 + 真实 Phoenix 后端 + 嵌入真实前端），
@@ -616,7 +617,7 @@ function nonEmptyText(value) {
   return typeof value === "string" && value.trim() !== "";
 }
 
-const SQLITE_DB = () => path.join(dir, "database", "ai_novel_studio_test.sqlite3");
+const SQLITE_DB = () => databasePathForEvidence(dir);
 const FAULT_TABLE = "chapter_summaries";
 const FAULT_ALIAS = "chapter_summaries_fault";
 const faultEvents = [];
@@ -632,7 +633,7 @@ function sqliteExecWithRetry(statement, label) {
     "last = None",
     "for _ in range(20):",
     "    try:",
-    "        db = sqlite3.connect(path, timeout=10)",
+    "        db = sqlite3.connect(__import__('pathlib').Path(path).resolve().as_uri()+'?mode=rw', uri=True, timeout=10)",
     "        db.execute('PRAGMA busy_timeout=10000')",
     "        db.execute(statement)",
     "        db.commit(); db.close(); print('ok'); break",
@@ -652,7 +653,7 @@ function sqliteExecWithRetry(statement, label) {
 function sqliteTables(pattern) {
   const script = [
     "import sqlite3, sys, json",
-    "db = sqlite3.connect(sys.argv[1], timeout=10)",
+    "db = sqlite3.connect(__import__('pathlib').Path(sys.argv[1]).resolve().as_uri()+'?mode=ro', uri=True, timeout=10)",
     "rows = db.execute(\"SELECT name FROM sqlite_master WHERE type='table' AND name LIKE ?\", (sys.argv[2],)).fetchall()",
     "db.close()",
     "print(json.dumps(sorted(row[0] for row in rows)))",

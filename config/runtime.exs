@@ -32,19 +32,17 @@ end
 
 # ── 打包桌面 release（Tauri sidecar）运行时配置 ─────────────────────────────
 #
-# 只在「以 Mix release 形式启动」时生效——用 RELEASE_NAME 判定，而不是只看
-# config_env() == :prod。原因：本项目开发态用 `MIX_ENV=prod mix phx.server`
-# 起后端（见 scripts/dev.sh），它也是 :prod 但不是 release。若按 :prod 一刀切，
-# 会把开发态的 stage DB / 日志目录改写掉。release 启动时 BEAM 会注入 RELEASE_NAME。
-#
-# 打包后产物是只读的 .app bundle，cwd 不可写，因此 DB / 日志 / secret 必须落到
-# OS 用户数据目录：优先用 Tauri 通过 NOVEL_DATA_DIR 注入的 per-profile 目录，
-# 兜底用 :filename.basedir(:user_data, ...)。
+# 仅打包后的 Mix release 消费 Tauri 已确定的正式用户数据目录。
+# 非 release 的 prod 不允许隐式回退到历史 stage。
 if config_env() == :prod and System.get_env("RELEASE_NAME") do
   data_dir =
     case System.get_env("NOVEL_DATA_DIR") do
-      dir when is_binary(dir) and dir != "" -> dir
-      _ -> :filename.basedir(:user_data, "ai-novel-studio")
+      dir when is_binary(dir) and dir != "" ->
+        if Path.type(dir) != :absolute, do: raise("NOVEL_DATA_DIR 必须是绝对路径")
+        Path.expand(dir)
+
+      _ ->
+        raise "桌面 release 缺少 Tauri 数据目录 NOVEL_DATA_DIR"
     end
 
   File.mkdir_p!(data_dir)
@@ -73,13 +71,13 @@ if config_env() == :prod and System.get_env("RELEASE_NAME") do
         end
     end
 
-  # 数据库：写入用户数据目录下的单一 SQLite 文件。
-  config :novel_persistence, NovelPersistence.Repo,
-    database: Path.join(data_dir, "ai_novel_studio.db"),
-    pool_size: 1
+  # 路径先由 Tauri 确定；首次创建须由作者主动确认，不由 Repo/迁移隐式补库。
+  config :novel_persistence,
+    database_role: :user,
+    database_path: Path.join(data_dir, "ai_novel_studio.db"),
+    auto_migrate: true
 
-  # 首次启动数据库为空——release 没有 mix ecto.migrate，开启启动自动迁移。
-  config :novel_persistence, :auto_migrate, true
+  config :novel_persistence, NovelPersistence.Repo, pool_size: 1
 
   # LLM 调用日志 + 业务日志 JSONL → 用户数据目录。
   config :novel_telemetry, :llm_log_dir, Path.join([log_dir, "llm-calls"])

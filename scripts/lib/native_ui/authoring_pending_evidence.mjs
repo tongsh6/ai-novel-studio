@@ -1196,23 +1196,6 @@ function zeroAuthoringFacts(start) {
     .every((table) => start.canon?.tables?.[table]?.row_count === 0);
 }
 
-// 恢复既有单份 append 型档案候选：复用真实采纳段判据，并核精确存储投影。
-export function restoredPendingCanonChecks(before, after, { workId, artifact, action, memoryType }) {
-  const accept = acceptSegment(before, after, action, artifact, workId);
-  const item = list(artifact?.payload?.items)[0];
-  const row = rowsById(after.memory_items).get(accept.expectedMemoryId);
-  return {
-    accept_only_bound_memory_and_receipt: accept.check,
-    original_memory_rows_unchanged: before.memory_items.every(old =>
-      same(rowsById(after.memory_items).get(String(old.id)), old)),
-    accepted_memory_exact: Boolean(row && item && row.type === memoryType &&
-      row.status === "CONFIRMED" && row.source_type === "AUTHOR_CONFIRMED" &&
-      row.scope === "WORK" && row.version === 1 &&
-      row.summary === item.title && row.content === `${item.title}: ${item.body}`),
-    no_reference_log_delta: same(before.canon.memory_reference_logs, after.canon.memory_reference_logs),
-  };
-}
-
 export function pendingCanonChecks(checkpoints, { workId, sourceArtifact, revisionArtifact, acceptAction, discardAction } = {}) {
   const start = checkpoint(checkpoints, "start");
   const afterSource = checkpoint(checkpoints, "after-source");

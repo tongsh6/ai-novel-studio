@@ -399,7 +399,6 @@ if [[ -n "$LIVE_PREREGISTRATION" ]]; then
   fi
 fi
 
-export TAURI_NATIVE_SYSTEM_DRIVER=1
 export TAURI_NATIVE_TRANSPORT_PROXY=1
 export TAURI_NATIVE_ARTIFACT_TAG="$TAG"
 if [[ "$LIVE" == "1" || "$MISSION" == "1" ]]; then

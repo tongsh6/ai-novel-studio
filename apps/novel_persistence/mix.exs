@@ -23,10 +23,15 @@ defmodule NovelPersistence.MixProject do
 
   defp aliases do
     [
-      "ecto.setup": ["ecto.create", "ecto.migrate"],
-      "ecto.reset": ["ecto.drop", "ecto.setup"],
-      test: ["ecto.create --quiet", "ecto.migrate --quiet", "test"]
+      "ecto.create": [&reject_storage_mutation/1],
+      "ecto.drop": [&reject_storage_mutation/1],
+      "ecto.setup": [&reject_storage_mutation/1],
+      "ecto.reset": [&reject_storage_mutation/1]
     ]
+  end
+
+  defp reject_storage_mutation(_args) do
+    Mix.raise("Database creation/reset is not a Mix default. Use an explicitly approved resource owner.")
   end
 
   def application do

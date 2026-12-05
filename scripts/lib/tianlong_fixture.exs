@@ -15,10 +15,10 @@ defmodule TianlongFixture do
   end
 
   def create!(data) do
-    dir = Path.expand(System.fetch_env!("NOVEL_TEST_DB_DIR"))
-    database = Repo.config()[:database] |> to_string() |> Path.expand()
+    approved = Path.expand(System.fetch_env!("NOVEL_DB_PATH"))
+    database = Repo.config()[:database_path] |> to_string() |> Path.expand()
 
-    unless Mix.env() == :test and Path.dirname(database) == dir and
+    unless Mix.env() == :test and database == approved and
              String.starts_with?(Path.basename(database), "ai_novel_studio_test") and
              Repo.aggregate(Work, :count) == 0 do
       raise "Tianlong fixture requires an explicitly isolated, empty test DB"

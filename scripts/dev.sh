@@ -103,6 +103,13 @@ else
   export VITE_WS_ENDPOINT="${VITE_WS_ENDPOINT:-ws://127.0.0.1:${PHOENIX_PORT}/socket}"
 fi
 
+# Development never inherits a prod/test database selection from the caller.
+export MIX_ENV=dev
+if [[ ! -f "$PROJECT_ROOT/priv/ai_novel_studio_dev.db" ]]; then
+  echo "Existing development database required; creation needs maintainer approval." >&2
+  exit 64
+fi
+
 echo "=== AI Novel Studio ==="
 echo "  Desktop profile: ${AI_NOVEL_DESKTOP_PROFILE:-<shared>}"
 
@@ -136,7 +143,8 @@ write_tauri_dev_config \
 PHX_URL="http://localhost:${PHOENIX_PORT}"
 
 if curl -s "$PHX_URL/health" 2>/dev/null | grep -q "ok"; then
-  echo "[dev] Phoenix already running ($PHX_URL)"
+  echo "[dev] Refusing an unverified existing backend; stop it before starting the fixed development database." >&2
+  exit 65
 else
   echo "[dev] Starting Phoenix backend on port ${PHOENIX_PORT}..."
   cd "$PROJECT_ROOT"

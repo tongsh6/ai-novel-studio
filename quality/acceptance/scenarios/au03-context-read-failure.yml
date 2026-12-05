@@ -10,7 +10,7 @@ status_note: >-
   安全可用性段（读取失败/未知）；不得把失败渲染为“新对话/尚未创建作品/0 章”；作者可见
   回复与 trace 观测携带同一安全状态；故障期零 canon 写入；恢复后真实事实重新进入请求。
   产品代码不含验收/故障感知；故障由外部 harness 注入。
-entrypoint: TAURI_NATIVE_SYSTEM_DRIVER=1 TAURI_NATIVE_TRANSPORT_PROXY=1 SLICE_VERIFY_PROVIDER=strata bash scripts/quality_accept.sh au03-context-read-failure --surface tauri
+entrypoint: TAURI_NATIVE_TRANSPORT_PROXY=1 SLICE_VERIFY_PROVIDER=strata bash scripts/quality_accept.sh au03-context-read-failure --surface tauri
 contract:
   - tasks/slices/AU03-file-level-closure.md §当前上下文缺失与读取失败补验（CP0–CP3）
   - docs/design/acceptance/author/AU-03-context.md

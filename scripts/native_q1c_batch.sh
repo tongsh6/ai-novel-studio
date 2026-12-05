@@ -10,8 +10,6 @@
 #
 # 用法：
 #   bash scripts/native_q1c_batch.sh <tag>             # 前台执行
-#   bash scripts/native_q1c_batch.sh --detach <tag>    # detached 执行（pidfile/state）
-#   bash scripts/native_q1c_batch.sh --status <tag>    # 查看批次状态
 #
 # 产物：
 #   证据 artifacts/slice-verify/q1c-adopted-content-revision-tauri-native-<tag>/
@@ -20,37 +18,31 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SLICE="q1c-adopted-content-revision"
-MODE="run"
-TAG=""
-
-case "${1:-}" in
-  --detach | --status)
-    MODE="run"
-    [[ "$1" == "--detach" ]] && MODE="detach"
-    [[ "$1" == "--status" ]] && MODE="status"
-    TAG="${2:-}"
-    ;;
-  *)
-    TAG="${1:-}"
-    ;;
-esac
+if [[ $# -ne 1 ]]; then
+  echo "usage: bash scripts/native_q1c_batch.sh <tag>" >&2
+  exit 64
+fi
+TAG="$1"
 
 STATE_DIR="$ROOT/artifacts/q1c-native"
 PREREG="$ROOT/artifacts/model-contracts/q1c-native/preregistration-ac01-20261128.json"
 if [[ -z "$TAG" ]]; then
-  echo "usage: bash scripts/native_q1c_batch.sh [--detach|--status] <tag>" >&2
+  echo "usage: bash scripts/native_q1c_batch.sh <tag>" >&2
   exit 64
 fi
 if [[ ! "$TAG" =~ ^[a-z0-9-]+$ || ${#TAG} -gt 32 ]]; then
   echo "tag must be lowercase letters, digits or hyphens, at most 32 chars: $TAG" >&2
   exit 64
 fi
+# The caller's approved test_env owns the entire batch, not just its runner.
+source "$ROOT/scripts/lib/test_env.sh"
+novel_test_db_path >/dev/null || { echo "BLOCKED: explicit database approval required" >&2; exit 65; }
+
 
 DIR="$ROOT/artifacts/slice-verify/${SLICE}-tauri-native-$TAG"
 STATE="$STATE_DIR/batch-$TAG.state.json"
 RUNNER_LOG="$STATE_DIR/batch-$TAG.runner.log"
 DRIVER_LOG="$STATE_DIR/batch-$TAG.driver.log"
-PIDFILE="$STATE_DIR/batch-$TAG.pid"
 mkdir -p "$STATE_DIR"
 
 write_state() {
@@ -70,35 +62,21 @@ fail() {
   exit 64
 }
 
-if [[ "$MODE" == "status" ]]; then
-  cat "$STATE" 2>/dev/null || echo '{"status":"unknown"}'
-  exit 0
-fi
 
 [[ -f "$PREREG" ]] || fail "missing_preregistration"
 if [[ -e "$DIR" ]]; then
   fail "artifact_dir_exists:prior_batches_are_immutable"
 fi
 
-if [[ "$MODE" == "detach" ]]; then
-  nohup bash "$0" "$TAG" >>"$STATE_DIR/batch-$TAG.detached.log" 2>&1 &
-  echo "$!" > "$PIDFILE"
-  echo "[q1c-batch] detached pid=$(cat "$PIDFILE") tag=$TAG dir=$DIR"
-  exit 0
-fi
-
-[[ "$MODE" == "run" ]] || fail "unknown_mode:$MODE"
 node -e 'const p=require(process.argv[1]); if (p.criteria?.summary_surface !== "tauri") process.exit(64)' \
   "$PREREG" || fail "invalid_preregistration"
 write_state "starting"
 
-export TAURI_NATIVE_SYSTEM_DRIVER=1
 export TAURI_NATIVE_TRANSPORT_PROXY=1
 export TAURI_NATIVE_ARTIFACT_TAG="$TAG"
 export TAURI_NATIVE_EXTERNAL_DRIVER=1
 bash "$ROOT/scripts/tauri_slice_verify.sh" "$SLICE" > "$RUNNER_LOG" 2>&1 &
 RUNNER=$!
-echo "$RUNNER" > "$STATE_DIR/batch-$TAG.runner.pid"
 
 READY=0
 for _ in $(seq 1 180); do

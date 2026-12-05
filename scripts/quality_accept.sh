@@ -260,7 +260,7 @@ EOF
       local desktop_rc=0 receipt
       receipt="$(mktemp "${TMPDIR%/}/tauri-artifacts.XXXXXX")"
       if [[ -n "$native_desktop_tag" ]]; then
-        local -x TAURI_NATIVE_SYSTEM_DRIVER=1 TAURI_NATIVE_TRANSPORT_PROXY=1
+        local -x TAURI_NATIVE_TRANSPORT_PROXY=1
         local -x TAURI_NATIVE_ARTIFACT_TAG="$native_desktop_tag" TAURI_NATIVE_ARTIFACT_DIR=""
       fi
       TAURI_NATIVE_ARTIFACT_RECEIPT="$receipt" \

@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, databasePathForEvidence } from "./lib/database_resource.mjs";
 import {
   Step,
   activate,
@@ -43,7 +43,7 @@ const ready = readJson(path.join(dir, "native-driver-ready.json"));
 let APP = buildTarget(ready, dir);
 if (ready.provider !== "strata") throw new Error(`P1 真实模型批次 provider 必须是 strata，实测: ${ready.provider}`);
 const EVIDENCE = path.join(ROOT, "scripts/native_p1_evidence.mjs");
-const DB_FILE = path.join(dir, "database", "ai_novel_studio_test.sqlite3");
+const DB_FILE = databasePathForEvidence(dir);
 const step = new Step(dir);
 const screenshots = [];
 const captures = [];
@@ -442,7 +442,7 @@ function markWorkNewest(workId) {
       "-c",
       [
         "import sqlite3,sys,datetime",
-        "db=sqlite3.connect(sys.argv[1], timeout=10)",
+        "db=sqlite3.connect(__import__('pathlib').Path(sys.argv[1]).resolve().as_uri()+'?mode=rw', uri=True, timeout=10)",
         "ts=datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.%f')+'Z'",
         "db.execute('update works set updated_at=? where id=?',(ts,sys.argv[2]))",
         "db.commit(); db.close()",

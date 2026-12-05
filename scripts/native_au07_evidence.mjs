@@ -1,3 +1,4 @@
+import { databasePathForEvidence } from "./lib/database_resource.mjs";
 // B61 CP2：AU07×3（au07-tooltrace-registry-redacted-io、e2e-01-readonly-tool-trace、
 // e2e-01-replay-report）原生验收证据核验。
 //
@@ -218,7 +219,7 @@ export function queryTraceByTurn(dir, turnId) {
     env: {
       ...process.env,
       MIX_ENV: "test",
-      NOVEL_TEST_DB_DIR: path.join(dir, "database"),
+      NOVEL_DB_PATH: databasePathForEvidence(dir),
       TRACE_QUERY_TURN_ID: turnId,
       TRACE_QUERY_OUTPUT: outputPath,
     },

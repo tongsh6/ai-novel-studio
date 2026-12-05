@@ -2,15 +2,14 @@ id: b87-r01-request-cost
 title: B87 R01：历史交互结构诊断与可重算请求成本测量（3/10/20）
 tier: nightly
 surface: tauri
-# draft 注册用于排除全局自动运行；本场景依赖作者本机的冻结作品副本和显式采集参数。
-# 实际执行/验收状态只在 B87 原任务维护，不能由 draft/active 注册状态反推。
+# Draft registration excludes automatic execution. Fresh measurement requires an explicit owner.
 status_note: >-
-  仅历史诊断/显式测量：须提供作者本机冻结 manifest、完整源副本、长度与唯一 tag；
-  按 B87 §38，以下旧作品和原三轮循环只保留历史结构/成本诊断资格，不是业务验收、强制复跑或签收前置。
+  旧作品与原三轮循环只保留历史结构/成本诊断资格，不是业务验收、强制复跑或签收前置。
+  原历史库已退役。确需新测量时，先独立预注册适格素材、来源、模型与成本目标，并获作者具体建库授权；
+  冻结 manifest 与完整快照必须在当前批准 run 中实际绑定，不从历史路径恢复。
   不进入全局 nightly 自动实模执行，不因注册或代码就绪计 PASS。
-  实际批次、失败样本、独立语义审阅与工程门状态见 B87 原任务 §11，
-  不在场景注册表复制执行状态。启动观察、实际请求参数和产品目标效果分别举证。
-entrypoint: REQUEST_COST_MANIFEST=<frozen-native-manifest.json> REQUEST_COST_SNAPSHOT=<source-snapshot-dir> REQUEST_COST_LENGTH=3 bash scripts/native_request_cost_batch.sh <tag>
+  实际批次、失败样本和独立审阅见 B87 原任务；启动观察、实际请求和产品效果分别举证。
+entrypoint: REQUEST_COST_MANIFEST=<frozen-native-manifest.json> REQUEST_COST_SNAPSHOT=<approved-live-snapshot-dir> REQUEST_COST_LENGTH=3 bash scripts/native_request_cost_batch.sh <tag>
 
 contract:
   - docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md
@@ -37,11 +36,10 @@ invariants:
 
 setup:
   source: >-
-    artifacts/model-contracts/b87-r01/20261113/source-snapshot/20261113-real-v2/full.sqlite3
-    (SHA c5732f99ca320ad526069d8b578162265eac1e481ba8d15e24760e8657a559db; read-only, not modified)
+    当前单独批准的适格源库与素材，明确物理路径和 SHA；不使用已删除历史 stage/full 快照。
   snapshot: >-
-    complete full/work.sqlite3 copy under artifacts/model-contracts/b87-r01/20261113/source-snapshot/
-    (no work trimming; all 15 works and references preserved as background data)
+    同一已批准 test_env run 内仅冻结实际已有的只读基线（不复制），
+    manifest.snapshot.dir 绑定实际规范化绝对路径；结束后释放数据库，只保留非数据库证据。
   seed: >-
     scripts/seed_request_cost_work.exs (WorkService.rename to a frozen unique visible title,
     then WorkSessionService.create one new ACTIVE session; old ACTIVE session EXITED as declared delta)
@@ -51,7 +49,7 @@ setup:
 
 user_flow:
   - open: real Tauri workbench with the seeded isolated work selected by visible title
-  - send: only when explicitly collecting this diagnostic, cycle the frozen utterances for the frozen length; not a business acceptance requirement
+  - send: only when explicitly collecting a diagnostic, send preregistered author inputs at the frozen length; historical cycles are not mandatory
   - verify: each turn waits for a new author echo and a new visible terminal after it; old AX/old reply cannot advance
   - verify: model failed/waiting is recorded as Before behavior; continue next fixed input while input remains usable
   - verify: when the model asks, click visible 开始新讨论 for the next fixed input; never auto-answer or adopt
@@ -76,7 +74,7 @@ assertions:
   network:
     - 每条 llm-calls 记录按 session/turn/pcall/prun 严格绑定，重复或错绑失败
     - 请求 model/reasoning_effort 与冻结 manifest 一致
-    - 真实源 memory_reference_logs 240 条经唯一 16-byte SQLite 投影全部读取，不写空数组
+    - 当前批准源 memory_reference_logs 的实际行经唯一 16-byte SQLite 投影完整读取，按实际签名对账，不以历史240条作为当前前置
     - 独立核对运行期新增引用日志与 reference_count/last_referenced_at；
       无日志计数、内容变化、他作记账、旧日志改写须分别呈现，不能被计数不变掩盖
     - 原始行签名、业务 canon 签名、引用记账分开；业务签名排除 at 与引用运营列
@@ -92,7 +90,7 @@ assertions:
     - 每个调用的 System/Tools/Scope/History/Observation/CurrentAuthor 字节互斥且与稳定 JSON 守恒
     - 作者短语出现在 scope 不计为第二作者；application 头不能授予作者身份
     - 历史回放 tool_calls 与实际响应 tool_calls 分开计数
-    - 完整副本 full/work 字节一致；源 full SHA 不变；setup 只改目标 title/revision/updated_at + 新 session
+    - 冻结仅绑定唯一实际基线；独立运行库的真实恢复初始 SHA 等于基线，基线未改写；setup 只改目标 title/revision/updated_at + 新 session
     - 三批 setup 后业务 canon 内容一致；准备期未声明的正文/角色/记忆/别作内容变化即使行数不变也必须失败
     - start/final 计数、内容哈希、引用记账与状态变化分别记录；运行期真实变化交由独立目标审阅，
       不因行数相同声称未写入，也不把模型暂定设计态当成作者已采纳
@@ -107,9 +105,9 @@ known_limits:
   - 未冻结 manifest / history-only manifest 时批处理在启动 runner 前拒绝执行。
   - 262144 是本批受控实验窗口，不是产品默认值，也不是 Splash/模型原生窗口事实；真实模型窗口单独记录。
   - runtime facts 是同一后端进程的启动观察，不是第二配置真源；wire model/effort 仍以实际请求为准。
-  - 旧快照 manifest 的 canon.memory_reference_logs 为空是历史证据；恢复时从完整副本重算业务/引用签名，不改写旧 manifest。
+  - 缺当前实际业务内容/引用签名的旧快照不得进入恢复；不自动补写历史声明。
   - 运行清单只按“可能自动恢复”的危险边界判断，不把当前 bounded/任务数量写成通用正确性条件。
-  - 快照是完整库副本（含 15 部同标题作品与真实引用）；不删行、不裁剪、不改源 stage/full。
+  - 完整库副本不裁剪、不修改源，所有副本均消耗当轮批准额度并随 owner 回收。
   - 目标作品通过现役服务改名得到唯一可见名，GUI 仍按可见名选择，不按 DB/UUID 推动。
   - 现役服务副作用不假定正确：prepare 独立核对 title/revision/updated_at 与新 session；不符即失败。
   - 启动前已有模型调用或复用旧 provider_call_ref 会真实失败，不通过删任务/改记录变绿。

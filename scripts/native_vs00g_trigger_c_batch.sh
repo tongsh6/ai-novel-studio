@@ -1,33 +1,31 @@
 #!/usr/bin/env bash
-# VS00G 触发 C 原生批次：detached 进程归属、预注册与不可覆盖证据目录。
+# VS00G 触发 C 原生批次：统一运行 owner、预注册与不可覆盖证据目录。
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SLICE="vs00g-trigger-c"
-MODE="run"
-TAG=""
-case "${1:-}" in
-  --detach | --status)
-    [[ "$1" == "--detach" ]] && MODE="detach"
-    [[ "$1" == "--status" ]] && MODE="status"
-    TAG="${2:-}"
-    ;;
-  *) TAG="${1:-}" ;;
-esac
+if [[ $# -ne 1 ]]; then
+  echo "usage: bash scripts/native_vs00g_trigger_c_batch.sh <tag>" >&2
+  exit 64
+fi
+TAG="$1"
 STATE_DIR="$ROOT/artifacts/model-contracts/vs00g-trigger-c"
 PREREG="${VS00G_BATCH_PREREG:-$STATE_DIR/preregistration.json}"
 if [[ -z "$TAG" ]]; then
-  echo "usage: bash scripts/native_vs00g_trigger_c_batch.sh [--detach|--status] <tag>" >&2
+  echo "usage: bash scripts/native_vs00g_trigger_c_batch.sh <tag>" >&2
   exit 64
 fi
 if [[ ! "$TAG" =~ ^[a-z0-9-]+$ || ${#TAG} -gt 32 ]]; then
   echo "invalid tag: $TAG" >&2
   exit 64
 fi
+# The caller's approved test_env owns the entire batch, not just its runner.
+source "$ROOT/scripts/lib/test_env.sh"
+novel_test_db_path >/dev/null || { echo "BLOCKED: explicit database approval required" >&2; exit 65; }
+
 DIR="$ROOT/artifacts/slice-verify/${SLICE}-tauri-native-$TAG"
 STATE="$STATE_DIR/batch-$TAG.state.json"
 RUNNER_LOG="$STATE_DIR/batch-$TAG.runner.log"
 DRIVER_LOG="$STATE_DIR/batch-$TAG.driver.log"
-PIDFILE="$STATE_DIR/batch-$TAG.pid"
 mkdir -p "$STATE_DIR"
 write_state() {
   local status="$1" extra="${2:-}"
@@ -44,28 +42,16 @@ fail() {
   echo "[vs00g-batch] fail: $1" >&2
   exit 64
 }
-if [[ "$MODE" == "status" ]]; then
-  if [[ -f "$STATE" ]]; then /bin/cat "$STATE"; else echo '{"status":"unknown"}'; fi
-  exit 0
-fi
 [[ -f "$PREREG" ]] || fail "missing_preregistration"
 [[ ! -e "$DIR" ]] || fail "artifact_dir_exists:prior_batches_are_immutable"
-if [[ "$MODE" == "detach" ]]; then
-  nohup bash "$0" "$TAG" >>"$STATE_DIR/batch-$TAG.detached.log" 2>&1 &
-  echo "$!" > "$PIDFILE"
-  echo "[vs00g-batch] detached pid=$(/bin/cat "$PIDFILE") tag=$TAG dir=$DIR"
-  exit 0
-fi
 node -e 'const p=require(process.argv[1]); if (p.criteria?.summary_surface !== "tauri") process.exit(64)' \
   "$PREREG" || fail "invalid_preregistration"
 write_state "starting"
-export TAURI_NATIVE_SYSTEM_DRIVER=1
 export TAURI_NATIVE_TRANSPORT_PROXY=1
 export TAURI_NATIVE_ARTIFACT_TAG="$TAG"
 export TAURI_NATIVE_EXTERNAL_DRIVER=1
 bash "$ROOT/scripts/tauri_slice_verify.sh" "$SLICE" > "$RUNNER_LOG" 2>&1 &
 RUNNER=$!
-echo "$RUNNER" > "$STATE_DIR/batch-$TAG.runner.pid"
 READY=0
 for _ in $(seq 1 180); do
   if [[ -f "$DIR/native-driver-ready.json" ]]; then READY=1; break; fi

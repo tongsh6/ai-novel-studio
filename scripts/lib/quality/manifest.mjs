@@ -802,7 +802,6 @@ function checkRequiredTauriIds(tauriIds, scenariosById, errors) {
 function checkExtraTauriIds(tauriIds, scenariosById, errors, warnings) {
   for (const id of tauriIds) {
     if (
-      id === "desktop-stage-process-ownership" ||
       id === "r17-auxiliary-inventory" ||
       id === "r17-auxiliary-summary" ||
       id === "b87-r01-request-cost"

@@ -1,8 +1,13 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
+use std::process::{Command, Stdio};
+use std::sync::{atomic::{AtomicBool, Ordering}, Mutex};
+mod process_owner;
+use process_owner::OwnedProcess;
+
+#[doc(hidden)]
+pub use process_owner::bootstrap_exit_code;
 use tauri::Manager;
 
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -839,7 +844,10 @@ fn model_provider_secret_storage_status() -> ModelProviderSecretStorageStatus {
 
 const SIDECAR_PORT: &str = "4658";
 
-struct SidecarChild(Mutex<Option<Child>>);
+struct SidecarChild {
+    closing: AtomicBool,
+    owner: Mutex<Option<OwnedProcess>>,
+}
 
 // 桌面启动状态：author-visible 失败分类只暴露有限状态词，不把原始错误/路径塞进 UI。
 struct SidecarStatus(Mutex<String>);
@@ -957,9 +965,67 @@ fn ensure_sidecar_installed(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(install_dir)
 }
 
-fn spawn_sidecar(app: &tauri::AppHandle) -> Result<Child, String> {
-    let install_dir = ensure_sidecar_installed(app)?;
+// Normal release connections never implicitly create a database. First-use
+// initialization is a separate author-visible action; engineering profiles
+// require an existing approved resource rather than a product prompt.
+fn validate_local_database_path(db: &Path) -> Result<(), String> {
+    let physical = db
+        .to_str()
+        .ok_or_else(|| "database path must be valid UTF-8".to_string())?;
+    if physical.chars().any(|c| matches!(c, '?' | '#' | '%' | '\0')) {
+        return Err("database path contains unsupported URI delimiters".into());
+    }
+    if !db.is_absolute() {
+        return Err("database requires an absolute local filesystem path".into());
+    }
+    #[cfg(windows)]
+    {
+        use std::path::{Component, Prefix};
+        if !matches!(db.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_))) {
+            return Err("database requires a local Windows drive; UNC is not supported".into());
+        }
+    }
+    #[cfg(unix)]
+    if physical.starts_with("//") {
+        return Err("database requires an absolute local filesystem path".into());
+    }
+    Ok(())
+}
+
+fn ensure_user_database(app: &tauri::AppHandle, data_dir: &Path) -> Result<(), String> {
+    let db = data_dir.join("ai_novel_studio.db");
+    validate_local_database_path(&db)?;
+    match std::fs::symlink_metadata(&db) {
+        Ok(metadata) if metadata.file_type().is_file() => return Ok(()),
+        Ok(_) => return Err(format!("invalid database resource: {}", db.display())),
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            return Err(format!("cannot inspect database: {error}"));
+        }
+        Err(_) => {}
+    }
+
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+    let approved = app.dialog()
+        .message(format!("首次使用需要创建本地作品数据库：\n{}\n是否初始化工作区？", db.display()))
+        .title("创建本地工作区")
+        .buttons(MessageDialogButtons::OkCancel)
+        .blocking_show();
+    if !approved {
+        return Err("author declined initial database creation".into());
+    }
+
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&db)
+        .map_err(|error| format!("cannot initialize database {}: {error}", db.display()))?;
+    Ok(())
+}
+
+fn spawn_sidecar(app: &tauri::AppHandle) -> Result<(), String> {
     let data_dir = profiled_data_dir(app)?;
+    ensure_user_database(app, &data_dir)?;
+    let install_dir = ensure_sidecar_installed(app)?;
     let bin = sidecar_bin_path(&install_dir);
 
     // sidecar 输出落到数据目录日志文件——GUI（LaunchServices）启动时 stderr
@@ -974,12 +1040,6 @@ fn spawn_sidecar(app: &tauri::AppHandle) -> Result<Child, String> {
         .try_clone()
         .map_err(|error| format!("failed to clone sidecar log handle: {error}"))?;
 
-    // GUI 启动的进程 PATH 被精简，bin/sidecar 引导脚本依赖 awk/cut/readlink 等，
-    // 显式补上标准系统目录，保证脚本可用。
-    let path = match std::env::var("PATH") {
-        Ok(existing) => format!("/usr/bin:/bin:/usr/sbin:/sbin:{existing}"),
-        Err(_) => "/usr/bin:/bin:/usr/sbin:/sbin".to_string(),
-    };
 
     // 用户系统配置的模型上下文窗口：从 preferences.json 读取（profile 隔离），
     // 渲染成 provider:window,... 注入 sidecar。坏偏好/缺省时保持代码默认表。
@@ -991,49 +1051,63 @@ fn spawn_sidecar(app: &tauri::AppHandle) -> Result<Child, String> {
     // 本机单实例 sidecar，不需要 Erlang 分布式 / epmd。
     // cwd 设为可写数据目录：GUI（LaunchServices）启动时 cwd 是只读的 "/"，
     // 任何 cwd 相对路径写入都会 erofs 崩溃。
-    let mut command = Command::new(&bin);
-    command
-        .arg("start")
-        .current_dir(&data_dir)
-        .env("PATH", path)
-        .env("NOVEL_DATA_DIR", &data_dir)
-        .env("PHOENIX_PORT", SIDECAR_PORT)
-        .env("RELEASE_DISTRIBUTION", "none")
-        .stdout(Stdio::from(stdout))
-        .stderr(Stdio::from(stderr));
-
-    if let Some(value) = window_overrides.as_deref() {
-        command.env("NOVEL_CONTEXT_WINDOW_OVERRIDES", value);
+    let port: u16 = SIDECAR_PORT.parse().expect("valid sidecar port");
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    if std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(200)).is_ok() {
+        return Err(format!("sidecar port {port} is already occupied"));
     }
 
-    // Unix：独立进程组，退出时杀整组，避免 release 引导脚本派生的子进程成为孤儿。
-    #[cfg(unix)]
+    // Register the owned process before waiting for readiness. A window closed
+    // during startup must not leave the just-spawned backend outside ownership.
+    let state = app.state::<SidecarChild>();
     {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
+        let mut slot = state.owner.lock().map_err(|error| error.to_string())?;
+        if state.closing.load(Ordering::Acquire) || slot.is_some() {
+            return Err("sidecar owner is closed or already occupied".into());
+        }
+        let child = OwnedProcess::spawn_parent_watched(bin.as_os_str(), &["start".into()], |command| {
+            command
+                .current_dir(&data_dir)
+                .env("NOVEL_DATA_DIR", &data_dir)
+                .env("PHOENIX_PORT", SIDECAR_PORT)
+                .env("RELEASE_DISTRIBUTION", "none")
+                .stdin(Stdio::null())
+                .stdout(Stdio::from(stdout))
+                .stderr(Stdio::from(stderr));
+            // Windows inherits its native PATH. Unix GUI launchers may omit
+            // system utilities required by the Mix release shell script.
+            #[cfg(unix)]
+            {
+                let inherited = std::env::var_os("PATH").unwrap_or_default();
+                let paths = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+                    .into_iter().map(PathBuf::from).chain(std::env::split_paths(&inherited));
+                if let Ok(path) = std::env::join_paths(paths) { command.env("PATH", path); }
+            }
+            if let Some(value) = window_overrides.as_deref() {
+                command.env("NOVEL_CONTEXT_WINDOW_OVERRIDES", value);
+            }
+        }).map_err(|error| format!("failed to spawn owned sidecar: {error}"))?;
+        *slot = Some(child);
     }
 
-    let mut child = command
-        .spawn()
-        .map_err(|error| format!("failed to spawn sidecar: {error}"))?;
-
-    // 就绪分类：端口监听成功才算 ready；进程提前退出与超时都显式报错并回收子进程。
-    match wait_for_sidecar_port(
-        SIDECAR_PORT.parse().expect("valid sidecar port"),
-        std::time::Duration::from_secs(15),
-    ) {
-        Ok(()) => Ok(child),
-        Err(ready_error) => {
-            let early_exit = matches!(child.try_wait(), Ok(Some(_)));
-            // 启动失败同样必须杀整个进程组，否则引导脚本派生的 beam 会残留。
-            terminate_sidecar_group(&mut child);
-
-            if early_exit {
-                Err(format!("sidecar exited before ready: {ready_error}"))
-            } else {
-                Err(ready_error)
-            }
-        }
+    let ready = wait_for_sidecar_port(port, std::time::Duration::from_secs(15));
+    let mut slot = state.owner.lock().map_err(|error| error.to_string())?;
+    if state.closing.load(Ordering::Acquire) {
+        return Err("sidecar startup cancelled".into());
+    }
+    let child = slot.as_mut().ok_or_else(|| "sidecar owner disappeared".to_string())?;
+    let exited = child.try_wait().map_err(|error| error.to_string())?.is_some();
+    if ready.is_ok() && !exited {
+        return Ok(());
+    }
+    let failure = if exited {
+        "sidecar exited before ready".to_string()
+    } else {
+        ready.unwrap_err()
+    };
+    match child.stop() {
+        Ok(()) => { slot.take(); Err(failure) }
+        Err(error) => Err(format!("{failure}; process tree cleanup not confirmed: {error}")),
     }
 }
 
@@ -1058,31 +1132,16 @@ fn wait_for_sidecar_port(port: u16, timeout: std::time::Duration) -> Result<(), 
     ))
 }
 
-// CP1：统一终止 sidecar。正常退出与启动失败清理必须走同一路径——只 kill 直接
-// 子进程（release 引导脚本）会留下它派生的 beam 子进程成为孤儿。
-fn terminate_sidecar_group(child: &mut Child) {
-    #[cfg(unix)]
-    {
-        // 进程组 leader 的 pid 同时是组 id；负号向整组发 TERM，wait 超时再 KILL。
-        let group = format!("-{}", child.id());
-        let _ = Command::new("/bin/kill").arg("-TERM").arg(&group).status();
-        for _ in 0..20 {
-            if let Ok(Some(_)) = child.try_wait() {
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
-        let _ = Command::new("/bin/kill").arg("-KILL").arg(&group).status();
-    }
-    let _ = child.kill();
-    let _ = child.wait();
-}
-
+// Normal exit and startup failure use the same whole-tree ownership contract.
 fn shutdown_sidecar(app: &tauri::AppHandle) {
     if let Some(state) = app.try_state::<SidecarChild>() {
-        if let Ok(mut guard) = state.0.lock() {
-            if let Some(mut child) = guard.take() {
-                terminate_sidecar_group(&mut child);
+        state.closing.store(true, Ordering::Release);
+        if let Ok(mut guard) = state.owner.lock() {
+            if let Some(child) = guard.as_mut() {
+                match child.stop() {
+                    Ok(()) => { guard.take(); }
+                    Err(error) => eprintln!("[sidecar] process tree cleanup not confirmed: {error}"),
+                }
             }
         }
     }
@@ -1091,6 +1150,29 @@ fn shutdown_sidecar(app: &tauri::AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn database_local_path_contract() {
+        #[cfg(windows)]
+        let valid = Path::new(r"C:\Users\作者\AppData\Roaming\Novel Studio\novel.db");
+        #[cfg(unix)]
+        let valid = Path::new("/home/作者/Novel Studio/novel.db");
+        assert!(validate_local_database_path(valid).is_ok());
+        assert!(validate_local_database_path(Path::new("relative.db")).is_err());
+
+        #[cfg(windows)]
+        {
+            assert!(validate_local_database_path(Path::new(r"C:relative.db")).is_err());
+            assert!(validate_local_database_path(Path::new(r"\\server\share\novel.db")).is_err());
+            assert!(validate_local_database_path(Path::new(r"C:\A#B\novel.db")).is_err());
+        }
+        #[cfg(unix)]
+        {
+            assert!(validate_local_database_path(Path::new("//server/share/novel.db")).is_err());
+            assert!(validate_local_database_path(Path::new("/home/A#B/novel.db")).is_err());
+        }
+    }
+
 
     /// 测试拥有的系统临时目录：作用域结束（含断言失败/panic 展开）时删除。
     /// 用 RAII 而非在断言后手动清理，避免失败路径越过清理语句。
@@ -1718,11 +1800,12 @@ pub fn run() {
                 // 打包态：拉起自包含的 Phoenix sidecar 后端。启动/就绪等待放到后台线程，
                 // 不让窗口被 15s 探测阻塞；状态供前端在失败后给出恢复文案。
                 app.manage(SidecarStatus(Mutex::new("starting".to_string())));
+                app.manage(SidecarChild { closing: AtomicBool::new(false), owner: Mutex::new(None) });
+
                 let handle = app.handle().clone();
 
                 std::thread::spawn(move || match spawn_sidecar(&handle) {
-                    Ok(child) => {
-                        handle.manage(SidecarChild(Mutex::new(Some(child))));
+                    Ok(()) => {
                         set_sidecar_status(&handle, "ready");
                     }
                     Err(error) => {

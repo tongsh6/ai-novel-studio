@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, databasePathForEvidence } from "./lib/database_resource.mjs";
 import { NativeScenarioHarness, frameBody, frameEvent, isVisibleNode } from "./lib/native_ui/scenario_driver.mjs";
 import { assertScreenshots, requestIdentity, requestReplies, transport } from "./lib/native_ui/scenario_evidence.mjs";
 
@@ -18,7 +18,7 @@ assert.equal(ready.provider, "slice_verify");
 assert.equal(ready.app_mode, "embedded-native");
 assert.equal(ready.browser_driver_started, false);
 assert(ready.owned_ports.transport);
-assert.equal(fs.realpathSync(ready.backend_owner.database_path), fs.realpathSync(path.join(dir, "database", "ai_novel_studio_test.sqlite3")));
+assert.equal(fs.realpathSync(ready.backend_owner.database_path), fs.realpathSync(databasePathForEvidence(dir)));
 
 async function api(url, body) {
   const response = await fetch(ready.api_url + url, {

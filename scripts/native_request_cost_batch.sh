@@ -3,7 +3,7 @@
 # prepare/driver/verify；不复制 Phoenix/Tauri/DB/代理运行时。
 #
 # 用法：
-#   REQUEST_COST_MANIFEST=<frozen-manifest.json> REQUEST_COST_LENGTH=3|10|20 \
+#   REQUEST_COST_MANIFEST=<frozen-manifest.json> REQUEST_COST_SNAPSHOT=<approved-live-dir> REQUEST_COST_LENGTH=3|10|20 \
 #     bash scripts/native_request_cost_batch.sh <tag>
 #
 # 前置：manifest 必须 frozen=true；Splash 服务与 local/Q4-PLE4 由作者环境提供；
@@ -12,6 +12,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+source "$ROOT/scripts/lib/test_env.sh"
+
 BASELINE="$ROOT/scripts/model_contracts/request_cost_baseline.mjs"
 TAG="${1:-}"
 LENGTH="${REQUEST_COST_LENGTH:-}"
@@ -29,7 +31,7 @@ abspath() {
 }
 
 if [[ -z "$TAG" || ! "$TAG" =~ ^[a-z0-9-]+$ || ${#TAG} -gt 32 ]]; then
-  echo "usage: REQUEST_COST_MANIFEST=<file> REQUEST_COST_LENGTH=3|10|20 bash scripts/native_request_cost_batch.sh <lowercase-tag-at-most-32-chars>" >&2
+  echo "usage: REQUEST_COST_MANIFEST=<file> REQUEST_COST_SNAPSHOT=<approved-live-dir> REQUEST_COST_LENGTH=3|10|20 bash scripts/native_request_cost_batch.sh <lowercase-tag-at-most-32-chars>" >&2
   exit 64
 fi
 if [[ "$LENGTH" != "3" && "$LENGTH" != "10" && "$LENGTH" != "20" ]]; then
@@ -46,7 +48,7 @@ if [[ ! -f "$MANIFEST" ]]; then
   exit 64
 fi
 if [[ -z "$SNAPSHOT" ]]; then
-  echo "REQUEST_COST_SNAPSHOT 必须指向已核验 source-snapshot 目录: <empty>" >&2
+  echo "REQUEST_COST_SNAPSHOT 必须指向当前已批准 run 的实际快照目录: <empty>" >&2
   exit 64
 fi
 SNAPSHOT="$(abspath "$SNAPSHOT")"
@@ -61,6 +63,10 @@ if [[ "$DIR" != "$ROOT/artifacts/"* || -e "$DIR" ]]; then
   echo "R01 证据目录必须位于 artifacts/ 且不存在: $DIR" >&2
   exit 64
 fi
+
+# Reject before creating even the log directory. The existing owner is
+# also required by preflight/restore; this is not an independent DB owner.
+novel_test_db_path >/dev/null || exit $?
 
 STATE_DIR="$ROOT/artifacts/request-cost-native"
 mkdir -p "$STATE_DIR"
@@ -99,7 +105,6 @@ while IFS='=' read -r key value; do
   export "$key=$value"
 done <<< "$RUNTIME_ENV"
 
-export TAURI_NATIVE_SYSTEM_DRIVER=1
 export TAURI_NATIVE_TRANSPORT_PROXY=1
 export TAURI_NATIVE_ARTIFACT_TAG="$TAG"
 export TAURI_NATIVE_ARTIFACT_DIR="$DIR"

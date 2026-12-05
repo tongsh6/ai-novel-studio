@@ -3,9 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
-import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, databasePathForEvidence } from "./lib/database_resource.mjs";
 import { b28BuildInitialFragment, b28BuildContinuationFragment, b28ExpectedAgeReplacement, b28SegmentCandidateMatches, b28FormattingPlanMatches, b28SourceFingerprint as productionSources } from "./lib/b28-chapter-fixture.mjs";
 
 export const inputs = Object.freeze({
@@ -29,48 +27,6 @@ const acceptedText = (facts) => facts.drafts.filter((d) => d.chapter_id === fact
 const identityOf = (facts) => facts.chapters.map(({ id, seq, title }) => ({ id, seq, title }));
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const words = (text) => text.replace(/[^\p{L}\p{N}]/gu, "").length;
-const shaFile = (file) => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
-const titleProbe = "把已保存的第一章正文里的年龄改一下，三十岁改成二十五岁，其余逐字不变。";
-
-function copySource(dir, source) {
-  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-  const parent = fs.realpathSync(path.resolve(source));
-  assert(parent.startsWith(path.join(root, "artifacts") + path.sep), "只允许复制项目内测试证据库");
-  assert(path.resolve(dir).startsWith(path.join(root, "artifacts") + path.sep), "副本必须位于项目证据目录");
-  // 已终止的本任务测试库可恢复；不依赖某一失败文案，也不重新生成已有模型候选。
-  read(path.dirname(parent), "termination.json");
-  assert(read(path.dirname(parent), "detached-meta.json").args.includes("b28-whole-chapter-revision"));
-  const backup = path.join(parent, "database-before-failure-close.sqlite3");
-  const sourceDb = fs.existsSync(backup) ? backup : path.join(parent, "database/ai_novel_studio_test.sqlite3");
-  assert(fs.realpathSync(sourceDb).startsWith(parent + path.sep), "源库不能经符号链接越界");
-  const targetDb = path.join(dir, "database/ai_novel_studio_test.sqlite3");
-  assert(!fs.existsSync(targetDb));
-  const sourceHash = shaFile(sourceDb);
-  execFileSync("python3", ["-c", "import sqlite3,sys; s=sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True); d=sqlite3.connect(sys.argv[2]); s.backup(d); d.close(); s.close()", sourceDb, targetDb]);
-  for (const file of ["b28-native-inputs.json", "seed.log"]) fs.copyFileSync(path.join(parent, file), path.join(dir, file), fs.constants.COPYFILE_EXCL);
-  assert.equal(shaFile(sourceDb), sourceHash);
-  const config = read(dir, "b28-native-inputs.json");
-  const db = new DatabaseSync(targetDb, { readOnly: true });
-  try {
-    write(dir, "source-facts.json", { main: facts(db, config.work_id, config.chapter_a_id),
-      isolation: facts(db, config.isolation_work_id, config.isolation_chapter_a_id), missing: facts(db, config.missing_work_id, "") });
-  } finally { db.close(); }
-  write(dir, "replay-source.json", { parent, source_database: sourceDb, source_sha256: sourceHash,
-    copy_sha256: shaFile(targetDb), at: new Date().toISOString(), scope: ["readonly_new", "readonly_old", "segment_title", "missing_target", "archive"] });
-}
-
-function assertScopedProductionChange(parent, current) {
-  const before = read(parent, "production-sources-before.json");
-  const changed = Object.keys({ ...before, ...current }).filter((name) => before[name] !== current[name]);
-  const file = "apps/novel_application/lib/novel_application/pending_artifact_workflow.ex";
-  assert.deepEqual(changed, [file], "继承数据链只允许已声明的系统范围标题变更");
-  const original = fs.readFileSync(path.resolve(parent, "../runner-source", file), "utf8");
-  const marker = "  defp chapter_candidate_title(chapter_title, _scope),";
-  const insertion = '  defp chapter_candidate_title(chapter_title, :target_segments),\n    do: "#{chapter_title}（指定段落修订稿）"\n\n';
-  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-  assert.equal(fs.readFileSync(path.join(root, file), "utf8"), original.replace(marker, insertion + marker));
-}
-
 
 export function revisionChecks(candidate, before, after, mode) {
   const payload = candidate?.payload ?? {}, effect = payload.adoption_effect ?? {};
@@ -103,9 +59,9 @@ function facts(database, workId, chapterId) {
   };
 }
 function capture(dir, checkpoint) {
-  assert(checkpoints.includes(checkpoint) || checkpoint === "replay-start");
+  assert(checkpoints.includes(checkpoint));
   const config = read(dir, "b28-native-inputs.json");
-  const db = new DatabaseSync(path.join(dir, "database/ai_novel_studio_test.sqlite3"), { readOnly: true });
+  const db = new DatabaseSync(databasePathForEvidence(dir), { readOnly: true });
   try {
     const main = facts(db, config.work_id, config.chapter_a_id);
     const isolation = facts(db, config.isolation_work_id, config.isolation_chapter_a_id);
@@ -115,18 +71,6 @@ function capture(dir, checkpoint) {
 }
 async function prepare(dir) {
   const ready = read(dir, "native-driver-ready.json");
-  if (fs.existsSync(path.join(dir, "replay-source.json"))) {
-    const source = read(dir, "replay-source.json"), production = productionSources();
-    assert.equal(shaFile(source.source_database), source.source_sha256);
-    // 实模批次只借用已采纳测试数据，不继承替身业务结论。
-    if (ready.provider === "slice_verify") assertScopedProductionChange(source.parent, production);
-    write(dir, "production-sources-before.json", production);
-    write(dir, "scoped-inputs.json", { title_probe: titleProbe, search_new: inputs.search_new, search_old: inputs.search_old, missing: inputs.format });
-    capture(dir, "replay-start");
-    const start = read(dir, "replay-start.json"), original = read(dir, "source-facts.json");
-    for (const work of ["main", "isolation", "missing"]) assert.deepEqual(start[work], original[work], `副本${work}事实须等于A1停止时状态`);
-    console.log("A1只读副本与源码范围校验通过；scoped输入已备妥。"); return;
-  }
   const seed = fs.readFileSync(path.join(dir, "seed.log"), "utf8");
   const fields = ["work_id", "session_id", "chapter_a_id", "isolation_work_id", "isolation_session_id", "isolation_chapter_a_id", "isolation_duplicate_chapter_id"];
   const config = Object.fromEntries(fields.map((key) => {
@@ -143,30 +87,23 @@ async function prepare(dir) {
 
 function verify(dir) {
   const ready = read(dir, "native-driver-ready.json"), ui = read(dir, "native-ui-complete.json"), config = read(dir, "b28-native-inputs.json");
-  const replay = fs.existsSync(path.join(dir, "replay-source.json")) ? read(dir, "replay-source.json") : null;
-  const parent = replay?.parent ?? dir;
-  const currentWire = jsonl(path.join(dir, "native-transport.jsonl"));
-  const priorWire = replay ? jsonl(path.join(parent, "native-transport.jsonl")) : [];
+  const wire = jsonl(path.join(dir, "native-transport.jsonl"));
   assert.equal(ui.harness_run_ref, ready.run_ref); assert.equal(ui.driver, "cua-native-system-ui");
   assert.equal(ui.app_bundle, "com.ai-novel-studio.app"); assert.equal(ready.browser_driver_started, false);
   assert(!fs.existsSync(path.join(dir, "ui-frames.json")));
-  const snapshots = Object.fromEntries(checkpoints.map((key) => [key, read(key === "final" ? dir : parent, `${key}.json`)]));
-  const wire = [...priorWire, ...currentWire];
+  const snapshots = Object.fromEntries(checkpoints.map((key) => [key, read(dir, `${key}.json`)]));
   const sent = wire.filter((r) => r.direction === "sent" && !r.dropped), received = wire.filter((r) => r.direction === "received" && !r.dropped);
-  const app = [...(replay ? logs(path.join(parent, "app-log")) : []), ...logs(path.join(dir, "app-log"))];
-  const llm = [...(replay ? logs(path.join(parent, "llm-calls")) : []), ...logs(path.join(dir, "llm-calls"))];
+  const app = logs(path.join(dir, "app-log"));
+  const llm = logs(path.join(dir, "llm-calls"));
   const providerCalls = app.filter((r) => r.event === "provider_gateway.complete.start" && [config.work_id, config.isolation_work_id, config.missing_work_id].includes(r.work_id));
   assert(providerCalls.length && providerCalls.every((r) => r.provider === "slice_verify"));
   const ax = (name) => {
-    const sourceDir = replay && !["T4-missing", "T8-archive", "T2-title-scoped"].includes(name) ? parent : dir;
-    const sourceReady = sourceDir === dir ? ready : read(parent, "native-driver-ready.json");
-    const file = path.join(sourceDir, `${name}.ax.txt`); assert(fs.statSync(file).mtimeMs >= Date.parse(sourceReady.ready_at));
+    const file = path.join(dir, `${name}.ax.txt`); assert(fs.statSync(file).mtimeMs >= Date.parse(ready.ready_at));
     return fs.readFileSync(file, "utf8");
   };
   const mainReceived = received.filter((r) => r.frame[2] === `workspace:${config.work_id}`);
   const resultForText = (text, workId = config.work_id) => {
-    const sourceWire = replay && workId === config.work_id && [inputs.format, inputs.content].includes(text) ? priorWire : currentWire;
-    const messages = sourceWire.filter((r) => r.direction === "sent" && r.frame?.[2] === `workspace:${workId}` && r.frame[3] === "user_message" && r.frame[4].text === text);
+    const messages = wire.filter((r) => r.direction === "sent" && r.frame?.[2] === `workspace:${workId}` && r.frame[3] === "user_message" && r.frame[4].text === text);
     assert.equal(messages.length, 1, `普通输入必须只发送一次: ${text}`);
     const message = messages[0], turnId = message.frame[4].turn_id;
     const ack = received.find((r) => r.at >= message.at && r.frame[2] === message.frame[2] && r.frame[1] === message.frame[1] && r.frame[3] === "phx_reply" && r.frame[4].status === "ok" && r.frame[4].response?.turn_id === turnId);
@@ -198,7 +135,7 @@ function verify(dir) {
   };
   const fa = receiptFor(f, format), ca = receiptFor(c, content);
   const reading = (label, after) => {
-    const text = ax(label), at = new Date(fs.statSync(path.join(parent, `${label}.ax.txt`)).mtimeMs).toISOString();
+    const text = ax(label), at = new Date(fs.statSync(path.join(dir, `${label}.ax.txt`)).mtimeMs).toISOString();
     const responses = mainReceived.filter((r) => r.at >= after && r.at <= at && r.frame[3] === "phx_reply" && r.frame[4].status === "ok" && r.frame[4].response?.title === "第01章：夜潮" && Array.isArray(r.frame[4].response?.scenes));
     assert(responses.length, `${label}缺少真实阅读投影响应`);
     const response = responses.at(-1).frame[4].response;
@@ -221,23 +158,6 @@ function verify(dir) {
       !(turn.result.adoption_state?.pending ?? []).length && turn.result.truthfulness?.production_write_performed !== true;
   };
   const scopedChecks = { readonly_new_no_candidate_or_write: readOnly(sn), readonly_old_no_candidate_or_write: readOnly(so) };
-  if (replay) {
-    assert.equal(shaFile(replay.source_database), replay.source_sha256, "A1原库不得被改动");
-    assertScopedProductionChange(parent, read(dir, "production-sources-before.json"));
-    const start = read(dir, "replay-start.json"), probe = resultForText(titleProbe), draft = candidate(probe);
-    scopedChecks.segment_title_matches_real_scope = draft?.payload?.modification_scope === "target_segments" &&
-      ax("T2-title-scoped").includes("第01章：夜潮（指定段落修订稿）");
-    scopedChecks.no_new_adoption = !currentWire.some((r) => r.direction === "sent" && r.frame?.[3] === "author_action" && ["accept", "edit_then_accept"].includes(r.frame[4].action?.action_type));
-    scopedChecks.canonical_facts_unchanged = same(start.main, snapshots.final.main) && same(start.isolation, snapshots.final.isolation) && same(start.missing, snapshots.final.missing);
-    const priorReady = read(parent, "native-driver-ready.json");
-    assert.equal(priorReady.browser_driver_started, false);
-    assert(!fs.existsSync(path.join(parent, "ui-frames.json")));
-    for (const name of read(parent, "native-screenshot-index.json")) {
-      const file = path.resolve(parent, name); assert(file.startsWith(parent + path.sep));
-      assert(fs.statSync(file).mtimeMs >= Date.parse(priorReady.ready_at));
-      const magic = fs.readFileSync(file).subarray(0, 8).toString("hex"); assert(magic.startsWith("ffd8ff") || magic === "89504e470d0a1a0a");
-    }
-  }
   const checks = {
     same_title_ambiguous_blocked_with_clarification: isolationFrames.length > 0 && /多个标题|章节卡片|章序号|同名/.test(ax("T0-ambiguous")) && isolationFrames.every((r) => !(r.frame[4].adoption_state?.pending ?? []).length),
     same_title_zero_write_no_new_chapter: same(snapshots.seed.isolation, snapshots["isolation-after"].isolation) && same(snapshots.seed.isolation, snapshots.final.isolation),
@@ -290,23 +210,21 @@ function verify(dir) {
   };
   // 最后两项比较本批生产源码指纹；沿用已有产品，验收适配不向产品添加行为。
   assert.equal(Object.keys(checks).length, 48);
-  assert(ui.screenshots.length >= (replay ? 4 : 8));
+  assert(ui.screenshots.length >= 8);
   for (const name of ui.screenshots) {
     const file = path.resolve(dir, name); assert(file.startsWith(dir + path.sep)); assert(fs.statSync(file).mtimeMs >= Date.parse(ready.ready_at));
     const magic = fs.readFileSync(file).subarray(0, 8).toString("hex"); assert(magic.startsWith("ffd8ff") || magic === "89504e470d0a1a0a");
   }
-  write(dir, "b28-native-checks.json", { checks, scoped_checks: scopedChecks, failed: Object.keys(checks).filter((key) => !checks[key]), source: "既有B28矩阵48项，原生UI/网络/持久化对账", parent_failed_batch: replay?.parent ?? null });
+  write(dir, "b28-native-checks.json", { checks, scoped_checks: scopedChecks, failed: Object.keys(checks).filter((key) => !checks[key]), source: "既有B28矩阵48项，原生UI/网络/持久化对账" });
   assert(Object.values(checks).every(Boolean), `B28原生断言失败: ${Object.keys(checks).filter((k) => !checks[k]).join(", ")}`);
   assert(Object.values(scopedChecks).every(Boolean), `scoped断言失败: ${Object.keys(scopedChecks).filter((k) => !scopedChecks[k]).join(", ")}`);
-  write(dir, "summary.json", { slice_id: "b28-whole-chapter-revision", surface: "tauri", driver: ui.driver, verified_at: new Date().toISOString(), checks, scoped_checks: scopedChecks, checks_passed: 48, checks_total: 48, trials: ["T0a", "T0b", "T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8"], screenshots: ui.screenshots,
-    evidence_batches: replay ? { inherited: { directory: parent, status: "failed_readonly_followup", trials: ["T0a", "T0b", "T1", "T2-data", "T3", "T5", "T6"] }, current: { directory: dir, trials: ["T2-title", "T4", "T7", "T8"] }, source_database_sha256: replay.source_sha256 } : null });
+  write(dir, "summary.json", { slice_id: "b28-whole-chapter-revision", surface: "tauri", driver: ui.driver, verified_at: new Date().toISOString(), checks, scoped_checks: scopedChecks, checks_passed: 48, checks_total: 48, trials: ["T0a", "T0b", "T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8"], screenshots: ui.screenshots });
   console.log("B28 原生48项对账通过");
 }
 
 export async function main([mode, artifact, checkpoint]) {
   const dir = path.resolve(artifact);
   if (mode === "prepare") return prepare(dir);
-  if (mode === "copy-source") return copySource(dir, checkpoint);
   if (mode === "capture") return capture(dir, checkpoint);
   if (mode === "verify") return verify(dir);
   throw new Error("unknown mode");

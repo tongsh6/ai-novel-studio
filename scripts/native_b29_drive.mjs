@@ -1,3 +1,4 @@
+import { databasePathForEvidence } from "./lib/database_resource.mjs";
 // B29 原生验收外部驱动：用 macOS AX/CGEvent 操作真实 Tauri 窗口（原生 macOS 窗口 + 真实
 // Phoenix 后端 + 嵌入式真实前端），完成浏览器 canonical 场景的同一批 trials/checks（23 checks / 5 trials）。
 // 产品代码不读取本文件；驱动只用用户可见语义（按钮/标签/输入框/页面文本）操作真实窗口。
@@ -46,7 +47,7 @@ const TURN_TIMEOUT = REAL_MODEL ? 330_000 : 110_000;
 const CANDIDATE_TIMEOUT = REAL_MODEL ? 280_000 : 110_000;
 const MAINTENANCE_VISIBLE_TIMEOUT = REAL_MODEL ? 120_000 : 60_000;
 const EVIDENCE = path.join(ROOT, "scripts/native_b29_evidence.mjs");
-const DB_FILE = path.join(dir, "database", "ai_novel_studio_test.sqlite3");
+const DB_FILE = databasePathForEvidence(dir);
 const step = new Step(dir);
 const screenshots = [];
 const captures = [];
@@ -359,7 +360,7 @@ async function rawSwitchWork(title, label) {
 function markWorkNewest(workId) {
   execFileSync("python3", ["-c", [
     "import sqlite3,sys,datetime",
-    "db=sqlite3.connect(sys.argv[1], timeout=10)",
+    "db=sqlite3.connect(__import__('pathlib').Path(sys.argv[1]).resolve().as_uri()+'?mode=rw', uri=True, timeout=10)",
     "ts=datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.%f')+'Z'",
     "db.execute('update works set updated_at=? where id=?',(ts,sys.argv[2]))",
     "db.commit(); db.close()",

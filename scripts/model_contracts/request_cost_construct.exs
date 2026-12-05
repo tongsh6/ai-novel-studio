@@ -67,7 +67,7 @@ defmodule ModelContracts.RequestCostConstruct do
     identity = asset!(base, recipe["source_identities"][arm])
     seed = asset!(base, pair["seed"])
     author = asset!(base, pair["author"])
-    db = Repo.config() |> Keyword.fetch!(:database) |> Path.expand()
+    db = Repo.config() |> Keyword.fetch!(:database_path) |> Path.expand()
     database_sha = sha_file!(db)
     true = database_sha == pair["database_sha256"]
 

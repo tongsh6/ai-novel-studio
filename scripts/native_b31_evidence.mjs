@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { nativeOutboxPath } from "./lib/native_ui/workbench.mjs";
 import { WebSocket } from "./lib/native_ui/ws_minimal.mjs";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, databasePathForEvidence } from "./lib/database_resource.mjs";
 import { NativeScenarioHarness, frameBody, frameEvent, isVisibleNode } from "./lib/native_ui/scenario_driver.mjs";
 import { sleep, textOf } from "./lib/native_ui/driver.mjs";
 
@@ -79,7 +79,7 @@ function scope() {
   assert(ready.owned_ports.transport);
   assert(/^b26-native-\d+$/.test(ready.desktop_profile));
   assert.equal(fs.realpathSync(ready.backend_owner.database_path),
-    fs.realpathSync(path.join(dir, "database", "ai_novel_studio_test.sqlite3")));
+    fs.realpathSync(databasePathForEvidence(dir)));
 }
 
 function outbox(trial, turnId) {

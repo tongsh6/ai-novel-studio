@@ -190,7 +190,7 @@ async function cleanupStrata(stage) {
 function dbSnapshot() {
   const python = [
     "import sqlite3, sys, json, hashlib",
-    "db = sqlite3.connect(sys.argv[1], timeout=20)",
+    "db = sqlite3.connect(__import__('pathlib').Path(sys.argv[1]).resolve().as_uri()+'?mode=ro', uri=True, timeout=20)",
     "def n(table):",
     "    try:",
     "        return db.execute('SELECT COUNT(*) FROM %s' % table).fetchone()[0]",
@@ -218,7 +218,7 @@ const CANON_COUNT_KEYS = ["chapters", "volumes", "scenes", "memory_items", "char
 function dbAcceptedTexts() {
   const python = [
     "import sqlite3, sys, json",
-    "db = sqlite3.connect(sys.argv[1], timeout=20)",
+    "db = sqlite3.connect(__import__('pathlib').Path(sys.argv[1]).resolve().as_uri()+'?mode=ro', uri=True, timeout=20)",
     "rows = db.execute(\"SELECT id, content FROM drafts WHERE status='ACCEPTED' ORDER BY id\").fetchall()",
     "print(json.dumps([{'id': row[0], 'content': row[1]} for row in rows], ensure_ascii=False))",
   ];

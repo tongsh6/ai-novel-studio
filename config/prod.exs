@@ -80,24 +80,14 @@ config :novel_agent, NovelAgent.Provider.DeepSeek,
   thinking: System.get_env("NOVEL_DEEPSEEK_THINKING", "disabled"),
   reasoning_effort: System.get_env("NOVEL_DEEPSEEK_REASONING_EFFORT")
 
-# 数据库：DATABASE_URL 优先（PostgreSQL），否则用本地 SQLite
-if db_url = System.get_env("DATABASE_URL") do
-  config :novel_persistence, NovelPersistence.Repo,
-    url: db_url,
-    pool_size: String.to_integer(System.get_env("POOL_SIZE", "10")),
-    show_sensitive_data_on_connection_error: false,
-    stacktrace: false
-else
-  db_path =
-    System.get_env("STAGE_DB_PATH", Path.join(File.cwd!(), "priv/ai_novel_studio_stage.db"))
+# 打包 release 的正式用户路径仅由 runtime.exs 绑定。
+# 不再将非 release 的 prod 当作 stage 数据库的隐式启动入口。
+config :novel_persistence, database_role: :unconfigured, database_path: nil
 
-  config :novel_persistence, NovelPersistence.Repo,
-    adapter: Ecto.Adapters.SQLite3,
-    database: db_path,
-    pool_size: 1,
-    show_sensitive_data_on_connection_error: false,
-    stacktrace: false
-end
+config :novel_persistence, NovelPersistence.Repo,
+  pool_size: 1,
+  show_sensitive_data_on_connection_error: false,
+  stacktrace: false
 
 config :novel_web, :persistence, inject_real_persistence: true
 

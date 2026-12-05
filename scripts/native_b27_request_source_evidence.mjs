@@ -1,3 +1,4 @@
+import { databasePathForEvidence } from "./lib/database_resource.mjs";
 // B27 §9 CP3 原生真实模型证据核验（外部读证据；产品零感知）。
 // 用法：node scripts/native_b27_request_source_evidence.mjs verify <batch-run-dir>
 import fs from "node:fs";
@@ -154,10 +155,10 @@ add(
 // 零 canon 写：seed 恰好 1 章/1 draft/1 memory/0 采纳回执。
 let dbCounts = null;
 try {
-  const dbPath = path.join(dir, "database", "ai_novel_studio_test.sqlite3");
+  const dbPath = databasePathForEvidence(dir);
   const script = [
     "import sqlite3, sys, json",
-    "db = sqlite3.connect(sys.argv[1], timeout=10)",
+    "db = sqlite3.connect(__import__('pathlib').Path(sys.argv[1]).resolve().as_uri()+'?mode=ro', uri=True, timeout=10)",
     "def n(t): return db.execute('SELECT COUNT(*) FROM %s' % t).fetchone()[0]",
     "print(json.dumps({'chapters': n('chapters'), 'drafts': n('drafts'), 'memories': n('memory_items'), 'receipts': n('author_action_receipts')}))",
     "db.close()",

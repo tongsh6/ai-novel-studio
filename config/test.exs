@@ -5,64 +5,15 @@ config :dialyxir,
   plt_local_path: "priv/plts",
   plt_core_path: "priv/plts"
 
-# 测试库：SQLite3（阶段 1 桌面单机，业务代码 0 改动即可切 PG）。
-# Sandbox 模式由 Ecto.Adapters.SQL.Sandbox 接管，每个测试事务隔离。
-# 独立 database 名避免污染 dev。
-#
-# 2026-11-04 测试提速：默认库名加入 OS 进程唯一 token。
-# 旧行为所有 mix test 进程共享同一 SQLite 文件，本机多终端/多 agent 会话并发
-# 跑测试时会触发 busy_timeout 5s 重试（实测 persistence 段 1.7s → 192s，
-# 42 个 Database busy 失败）。加 pid 后每个测试进程独占一个库。
-# 例外：显式设置 NOVEL_TEST_DB_DIR 时保持旧固定名——frontend/slice-verify
-# 外部驱动脚本按固定文件名只读 DB，不能改变该场景的文件名。
-test_db_dir = System.get_env("NOVEL_TEST_DB_DIR")
-test_db_partition = System.get_env("MIX_TEST_PARTITION", "")
-
-test_db_suffix =
-  if test_db_dir do
-    test_db_partition
-  else
-    test_db_partition <> "-" <> System.pid()
-  end
-
-test_db_path =
-  Path.join(
-    test_db_dir || System.tmp_dir!(),
-    "ai_novel_studio_test#{test_db_suffix}.sqlite3"
-  )
-
-# 自有临时库（未显式指定 NOVEL_TEST_DB_DIR）属于本次测试进程：正常或失败退出时
-# 归还 db/wal/shm；显式目录是外部 owner 借用的资源，不在此删除。
-if is_nil(test_db_dir) do
-  # ENOENT 是幂等成功；其他删除失败必须留诊断。先尝试完整清理 db/wal/shm 再统一
-  # 决定退出码：测试本身成功时改为非零；测试本身已失败时保留原失败码，不能因首个
-  # 文件失败就跳过本可删除的 sidecar。
-  System.at_exit(fn status ->
-    failures =
-      Enum.reduce([test_db_path, test_db_path <> "-wal", test_db_path <> "-shm"], [], fn path,
-                                                                                         acc ->
-        case File.rm(path) do
-          :ok ->
-            acc
-
-          {:error, :enoent} ->
-            acc
-
-          {:error, reason} ->
-            IO.puts(:stderr, "[test-db] 删除自有测试库失败 #{path}: #{inspect(reason)}")
-            [path | acc]
-        end
-      end)
-
-    if failures != [] and status == 0, do: System.halt(1)
-  end)
-end
+# 测试只借用已批准 run 中明确分配的数据库资源。
+# 不按 PID/partition/系统临时目录推导或自动创建；路径绑定在 Repo.init。
+# 外层 test_env 拥有数据库和退出清理，本配置不删除任何文件。
+config :novel_persistence,
+  database_role: :temporary,
+  database_path: nil,
+  database_admission: NovelPersistence.TestDatabaseResource
 
 config :novel_persistence, NovelPersistence.Repo,
-  adapter: Ecto.Adapters.SQLite3,
-  # NOVEL_TEST_DB_DIR：长生命周期分区（狗粮 --resume 断点）用，缺省仍走系统
-  # 临时目录。2026-07-21 实锤：macOS 重启清 /var/folders，M2 断点库随之蒸发。
-  database: test_db_path,
   pool: Ecto.Adapters.SQL.Sandbox,
   pool_size: 10,
   journal_mode: :wal,

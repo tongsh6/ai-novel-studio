@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import os from "node:os";
 import { execFileSync } from "node:child_process";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, databasePathForEvidence } from "./lib/database_resource.mjs";
 import {
   candidateFacts, candidateChecks, rolesEqual, zeroWriteBetween, stateChecks, characterReadCandidateEvidence, b29RoleCandidateVisible, b29RoleNoChangeVisible,
 } from "./lib/native_ui/authoring_character_candidate_evidence.mjs";
@@ -136,7 +136,7 @@ function seedFields(dir) {
   return Object.fromEntries(required.map((name) => [name, field(name)]));
 }
 
-const dbPath = (dir) => path.join(dir, "database", "ai_novel_studio_test.sqlite3");
+const dbPath = (dir) => databasePathForEvidence(dir);
 
 function withDb(dir, fn) {
   const db = new DatabaseSync(dbPath(dir), { readOnly: true });
@@ -229,7 +229,7 @@ export function productionFingerprint() {
 function markWorkNewest(dir, workId) {
   execFileSync("python3", ["-c", [
     "import sqlite3,sys,datetime",
-    "db=sqlite3.connect(sys.argv[1], timeout=10)",
+    "db=sqlite3.connect(__import__('pathlib').Path(sys.argv[1]).resolve().as_uri()+'?mode=rw', uri=True, timeout=10)",
     "ts=datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.%f')+'Z'",
     "db.execute('update works set updated_at=? where id=?',(ts,sys.argv[2]))",
     "db.commit(); db.close()",

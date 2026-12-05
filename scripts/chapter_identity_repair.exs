@@ -32,8 +32,11 @@ defmodule B25.ChapterIdentityRepair do
       System.halt(2)
     end
 
-    {:ok, conn} = Exqlite.Sqlite3.open(db)
     fix? = Keyword.get(opts, :fix_dup_seq, false)
+    physical = NovelPersistence.DatabaseResource.existing_path!(Path.expand(db))
+    uri = NovelPersistence.DatabaseResource.connection_uri!(physical)
+    {:ok, conn} =
+      if fix?, do: Exqlite.Sqlite3.open(uri), else: Exqlite.Sqlite3.open(physical, mode: :readonly)
 
     try do
       report(conn, db)

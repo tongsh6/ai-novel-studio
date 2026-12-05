@@ -16,7 +16,7 @@ import os from "node:os";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, databasePathForEvidence } from "./lib/database_resource.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -84,7 +84,7 @@ function seedFields(dir) {
   return fields;
 }
 
-const dbPath = (dir) => path.join(dir, "database", "ai_novel_studio_test.sqlite3");
+const dbPath = (dir) => databasePathForEvidence(dir);
 
 function withDb(dir, fn) {
   const db = new DatabaseSync(dbPath(dir), { readOnly: true });
@@ -223,7 +223,7 @@ function markWorkNewest(dir, workId) {
       "-c",
       [
         "import sqlite3,sys,datetime",
-        "db=sqlite3.connect(sys.argv[1], timeout=10)",
+        "db=sqlite3.connect(__import__('pathlib').Path(sys.argv[1]).resolve().as_uri()+'?mode=rw', uri=True, timeout=10)",
         "ts=datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.%f')+'Z'",
         "db.execute('update works set updated_at=? where id=?',(ts,sys.argv[2]))",
         "db.commit(); db.close()",
