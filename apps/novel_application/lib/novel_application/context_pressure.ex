@@ -1,16 +1,14 @@
 defmodule NovelApplication.ContextPressure do
   @moduledoc """
-  B71 上下文压力的只读派生边界（阶段 4 基础设施）。
+  应用上下文容量与维护策略的唯一派生边界（VS-00L §20.2）。
 
-  只从真实 `ProviderRun` usage 读取最近一次请求的输入 token 规模，按保守模型窗口计算
-  压力；不写库、不触发压缩，窗口运行事实可供设置读取。VS-00L §18 变更提案已 Accepted（2026-11-04），
-  生产消费者是 `AgentRunServer` 的安全点自动维护（`maybe_auto_maintain/1`）。
-
-  阈值只决定后续维护的触发时机，不决定丢弃范围（VS-00L §16.2）。窗口配置保守偏小，
-  宁早整理不冒险；覆盖通过 `:novel_application, :context_window_overrides` 与
-  `:context_pressure` 应用配置；设置只展示窗口事实，不展示压力或维护开关。
+  B94：以本次准备完成的 ProviderRun 容量事实判定输入预算及维护线，
+  不把应用维护窗口或估算冒充供应商硬容量。当前准入在物理 grant 前记录判定。
+  B71 的最近业务 usage 安全点观察仍由 AgentRunMaintenance 消费，CP2 迁移时退役；
+  它不是本次发送前的容量证明。不在本模块写库、执行整理或丢弃历史。
   """
 
+  alias NovelCommon.Contracts.ProviderRun
   alias NovelPersistence.ProviderRunLog
 
   # 保守窗口（token）：真实模型窗口通常更大，这里取低于实际能力的值，让维护更早发生。
@@ -27,6 +25,8 @@ defmodule NovelApplication.ContextPressure do
   @conservative_window 32_000
   @default_maintenance_ratio 0.70
   @default_hard_ratio 0.90
+  @maintenance_hysteresis 0.10
+  @safety_margin_divisor 100
 
   @type signal :: %{
           input_tokens: pos_integer(),
@@ -207,6 +207,133 @@ defmodule NovelApplication.ContextPressure do
   @spec maintenance_due?(String.t()) :: boolean()
   def maintenance_due?(run_id) when is_binary(run_id), do: pressure(run_id).maintenance_due?
   def maintenance_due?(_run_id), do: false
+
+  @doc """
+  从当前实际准备请求派生容量政策，不查询历史 usage。
+  缺少容量事实的既有扩展 adapter 明确 unavailable；身份冲突不是未知计量。
+  """
+  def prepared(%ProviderRun{} = run) do
+    case Map.get(run.metadata, :request_capacity) do
+      nil ->
+        :unavailable
+
+      %{provider: provider, model: model} = facts ->
+        if provider == run.provider_id and model_bound?(model, run.model),
+          do: {:ok, prepared_policy(facts)},
+          else: {:error, :request_capacity_identity_mismatch}
+
+      _ ->
+        {:error, :request_capacity_identity_mismatch}
+    end
+  end
+
+  @doc """
+  AgentRun 物理准入消费同次准备事实；记录政策而不改变实际 usage。
+  CP2 前软压力与未知仍沿现有 grant 继续，已知超界不取得执行权。
+  """
+  def admit_prepared(%ProviderRun{} = run) do
+    case prepared(run) do
+      :unavailable ->
+        {:ok, run}
+
+      {:ok, %{hard_status: :exceeded}} ->
+        {:error, :context_capacity_exceeded}
+
+      {:ok, policy} ->
+        {:ok, %{run | metadata: Map.put(run.metadata, :context_pressure, policy)}}
+
+      {:error, _reason} = error ->
+        error
+    end
+  end
+
+  defp model_bound?(nil, model), do: model in [nil, "unconfigured"]
+  defp model_bound?(model, actual), do: model == actual
+
+  defp prepared_policy(facts) do
+    window =
+      case window_info(facts.provider) do
+        %{effective_tokens: value} -> value
+        nil -> nil
+      end
+
+    base = physical_input_limit(facts)
+    margin = safety_margin(base)
+    hard_limit = if is_integer(base), do: base - margin
+    {trigger, target} = maintenance_bounds(effective_window(window, hard_limit))
+    input = Map.get(facts, :input_tokens)
+    hard_status = hard_status(facts, hard_limit)
+    due? = if is_integer(input) and is_integer(trigger), do: input >= trigger
+
+    %{
+      window: window,
+      hard_input_limit: hard_limit,
+      safety_margin: margin,
+      maintenance_trigger: trigger,
+      maintenance_target: target,
+      maintenance_due?: due?,
+      hard_status: hard_status,
+      decision: prepared_decision(hard_status, due?)
+    }
+  end
+
+  # 供应商总窗口须扣实际输出；独立输入上限本身不再扣输出。
+  defp physical_input_limit(facts) do
+    total = Map.get(facts, :context_window)
+    reserve = Map.get(facts, :output_reserve)
+    remaining = if is_integer(total) and is_integer(reserve), do: total - reserve
+    smaller_limit(remaining, Map.get(facts, :input_limit))
+  end
+
+  # Invalid application policy cannot borrow the physical limit as its maintenance window.
+  defp effective_window(nil, _hard_limit), do: nil
+  defp effective_window(window, hard_limit), do: smaller_limit(window, hard_limit)
+
+  defp smaller_limit(nil, right), do: right
+  defp smaller_limit(left, nil), do: left
+  defp smaller_limit(left, right), do: min(left, right)
+
+  # 正余量是保守应用政策，不是估算计量误差的数学上界。
+  defp safety_margin(nil), do: nil
+
+  defp safety_margin(base),
+    do: max(1, div(max(0, base) + @safety_margin_divisor - 1, @safety_margin_divisor))
+
+  defp maintenance_bounds(window) when is_integer(window) and window > 0 do
+    {ratio, _legacy_hard_ratio} = ratios()
+
+    if is_number(ratio) and ratio > 0 and ratio <= 1 do
+      trigger = max(1, ceil(window * ratio))
+      target = min(trigger - 1, floor(window * max(0, ratio - @maintenance_hysteresis)))
+      {trigger, target}
+    else
+      {nil, nil}
+    end
+  end
+
+  defp maintenance_bounds(_window), do: {nil, nil}
+
+  defp hard_status(%{assessment: :exceeded}, _limit), do: :exceeded
+  defp hard_status(_facts, limit) when is_integer(limit) and limit <= 0, do: :exceeded
+
+  defp hard_status(%{quality: :exact, input_tokens: tokens}, limit)
+       when is_integer(tokens) and is_integer(limit) and tokens > limit,
+       do: :exceeded
+
+  defp hard_status(
+         %{assessment: :within_reported_limit, quality: quality, input_tokens: tokens},
+         limit
+       )
+       when quality in [:exact, :upper_bound] and is_integer(tokens) and is_integer(limit) and
+              tokens <= limit,
+       do: :within_reported_limit
+
+  defp hard_status(_facts, _limit), do: :unknown
+
+  defp prepared_decision(:exceeded, _due?), do: :blocked
+  defp prepared_decision(_status, true), do: :maintenance_due
+  defp prepared_decision(:within_reported_limit, _due?), do: :admit
+  defp prepared_decision(_status, _due?), do: :unverified
 
   defp ratios do
     config =

@@ -145,6 +145,170 @@ defmodule NovelApplication.ContextPressureTest do
     assert {:ok, %{input_tokens: 12_000}} = ContextPressure.latest_usage(run_id)
   end
 
+  describe "prepared request pressure (B94)" do
+    test "actual model capacity and output reserve are independent of the maintenance window" do
+      assert {:ok, policy} = ContextPressure.prepared(prepared_run(%{input_tokens: 16_382}))
+      assert policy.window == 32_000
+      assert policy.hard_input_limit == 227_842
+      assert policy.safety_margin == 2_302
+      assert policy.maintenance_trigger == 22_400
+      assert policy.maintenance_target == 19_200
+      assert policy.hard_status == :within_reported_limit
+      assert policy.decision == :admit
+
+      assert {:ok, larger} =
+               ContextPressure.prepared(prepared_run(%{output_reserve: 200_000}))
+
+      assert larger.hard_input_limit == 61_522
+      assert larger.safety_margin == 622
+      assert larger.maintenance_trigger == 22_400
+    end
+
+    test "smaller actual capacity clamps the maintenance policy, not the other way around" do
+      Application.put_env(:novel_application, :context_window_overrides, %{"splash" => 80_000})
+
+      assert {:ok, policy} =
+               ContextPressure.prepared(
+                 prepared_run(%{
+                   context_window: 10_000,
+                   output_reserve: 2_000,
+                   input_tokens: 5_600
+                 })
+               )
+
+      assert policy.window == 80_000
+      assert policy.hard_input_limit == 7_920
+      assert policy.maintenance_trigger == 5_544
+      assert policy.maintenance_target == 4_752
+      assert policy.decision == :maintenance_due
+    end
+
+    test "independent input and output limits do not subtract the output twice" do
+      assert {:ok, policy} =
+               ContextPressure.prepared(
+                 prepared_run(%{
+                   context_window: nil,
+                   input_limit: 10_000,
+                   output_limit: 2_000,
+                   output_reserve: 1_500,
+                   input_tokens: 6_000
+                 })
+               )
+
+      assert policy.hard_input_limit == 9_900
+      assert policy.safety_margin == 100
+      assert policy.maintenance_trigger == 6_930
+      assert policy.maintenance_target == 5_940
+      assert policy.decision == :admit
+    end
+
+    test "known overflow into safety margin and exhausted input capacity reject admission" do
+      for capacity <- [
+            %{context_window: 1_000, output_reserve: 100, input_tokens: 895},
+            %{context_window: 1_000, output_reserve: 1_000, input_tokens: 0}
+          ] do
+        initialized = prepared_run(capacity)
+
+        assert {:ok, %{hard_status: :exceeded, decision: :blocked}} =
+                 ContextPressure.prepared(initialized)
+
+        assert {:error, :context_capacity_exceeded} = ContextPressure.admit_prepared(initialized)
+      end
+    end
+
+    test "unverified estimates, upper bounds, and unknown do not falsely prove hard overflow or safety" do
+      for quality <- [:estimate, :upper_bound] do
+        run =
+          prepared_run(%{
+            quality: quality,
+            assessment: :unknown,
+            context_window: 10_000,
+            output_reserve: 1_000,
+            input_tokens: 9_100
+          })
+
+        assert {:ok, policy} = ContextPressure.prepared(run)
+        assert policy.hard_status == :unknown
+        assert policy.decision == :maintenance_due
+        assert {:ok, admitted} = ContextPressure.admit_prepared(run)
+        assert admitted.metadata.context_pressure == policy
+      end
+
+      run =
+        prepared_run(%{
+          quality: :unknown,
+          assessment: :unknown,
+          input_tokens: nil,
+          context_window: nil
+        })
+
+      assert {:ok, policy} = ContextPressure.prepared(run)
+      assert policy.hard_input_limit == nil
+      assert policy.safety_margin == nil
+      assert policy.maintenance_trigger == 22_400
+      assert policy.maintenance_due? == nil
+      assert policy.decision == :unverified
+      assert {:ok, _} = ContextPressure.admit_prepared(run)
+    end
+
+    test "identity mismatch fails closed and missing facts are not invented" do
+      run = prepared_run(%{model: "other-model"})
+      assert {:error, :request_capacity_identity_mismatch} = ContextPressure.admit_prepared(run)
+      no_facts = %{run | metadata: %{}}
+      assert :unavailable = ContextPressure.prepared(no_facts)
+      assert {:ok, ^no_facts} = ContextPressure.admit_prepared(no_facts)
+    end
+
+    test "unknown current count does not borrow a previous real usage" do
+      insert_provider_usage("same-run", 59_381, "splash", "fixture")
+      run = prepared_run(%{input_tokens: nil, quality: :unknown, assessment: :unknown})
+      assert {:ok, policy} = ContextPressure.prepared(run)
+      assert policy.decision == :unverified
+      assert policy.maintenance_due? == nil
+    end
+
+    test "invalid W is not silently replaced; hard proof remains independent" do
+      Application.put_env(:novel_application, :context_window_overrides, %{"splash" => 0})
+      assert {:ok, policy} = ContextPressure.prepared(prepared_run(%{input_tokens: 10_000}))
+      assert policy.window == nil
+      assert policy.maintenance_trigger == nil
+      assert policy.maintenance_target == nil
+      assert policy.hard_status == :within_reported_limit
+    end
+  end
+
+  defp prepared_run(overrides) do
+    facts =
+      Map.merge(
+        %{
+          provider: "splash",
+          model: "fixture",
+          wire: "chat_completions",
+          body_sha256: String.duplicate("a", 64),
+          endpoint_sha256: String.duplicate("b", 64),
+          quality: :exact,
+          assessment: :within_reported_limit,
+          context_window: 262_144,
+          input_tokens: 16_382,
+          output_reserve: 32_000,
+          input_limit: nil,
+          output_limit: nil
+        },
+        overrides
+      )
+
+    %NovelCommon.Contracts.ProviderRun{
+      provider_run_id: "fixture-prepared-run",
+      provider_call_ref: "fixture-prepared-call",
+      purpose: :planner,
+      execution_mode: :event_stream,
+      provider_id: "splash",
+      model: "fixture",
+      status: :initialized,
+      metadata: %{request_capacity: facts}
+    }
+  end
+
   defp unique_run_id do
     "run_pressure_#{System.unique_integer([:positive, :monotonic])}"
   end

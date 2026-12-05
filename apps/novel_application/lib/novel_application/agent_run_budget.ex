@@ -6,6 +6,7 @@ defmodule NovelApplication.AgentRunBudget do
   既有实际入口数值见 UA-01 §6.1 / B91 §10.3。
   """
 
+  alias NovelApplication.ContextPressure
   alias NovelApplication.ProviderActivityProjector
   alias NovelCommon.Contracts.ProviderRun
   alias NovelDomain.AgentRun
@@ -175,7 +176,8 @@ defmodule NovelApplication.AgentRunBudget do
         {:error, :provider_run_interrupted}
 
       true ->
-        with :ok <- ProviderActivityProjector.require_round_owner(state, initialized, context) do
+        with :ok <- ProviderActivityProjector.require_round_owner(state, initialized, context),
+             {:ok, initialized} <- ContextPressure.admit_prepared(initialized) do
           admit_current_task(
             state.current_task_kind,
             run,

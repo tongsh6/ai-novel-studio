@@ -24,6 +24,85 @@ defmodule NovelApplication.AgentRunProviderSettlementTest do
   # Reuse the existing deterministic Gateway adapter and shared sandbox fixture.
   setup do: TestTranscriptCompaction.setup()
 
+  test "prepared soft pressure is persisted with the actual call without an extra grant", %{
+    run: run
+  } do
+    dependency = capacity_dependency(65_536, 25_000)
+
+    start_run(run, fn active, sequence, snapshot ->
+      assert {:ok, _facts} = execute(active, snapshot, dependency)
+      {:complete, complete_decision(active, sequence), %{}}
+    end)
+
+    assert_receive {:terminal, :run_completed}, 2_000
+    assert_usage(run, 1, 0)
+    assert_receive {:capacity_dispatch, _body}
+    refute_received {:capacity_dispatch, _}
+    assert [record] = ProviderRunLog.list_runs(run.run_id)
+    assert record.metadata["request_capacity"]["input_tokens"] == 25_000
+    assert record.metadata["context_pressure"]["decision"] == "maintenance_due"
+    assert record.metadata["context_pressure"]["hard_status"] == "within_reported_limit"
+    assert record.metadata["context_pressure"]["maintenance_trigger"] == 22_400
+    assert record.metadata["context_pressure"]["maintenance_target"] == 19_200
+  end
+
+  test "application safety margin blocks the actual prepared request before physical admission",
+       %{run: run} do
+    dependency = capacity_dependency(1_000, 895)
+    parent = self()
+
+    start_run(run, fn active, _sequence, snapshot ->
+      assert {:error, facts} = execute(active, snapshot, dependency)
+      send(parent, {:capacity_rejection, facts.error})
+      {:error, :context_capacity_exceeded}
+    end)
+
+    assert_receive {:capacity_rejection,
+                    %{type: :provider_execution_not_admitted, reason: :context_capacity_exceeded}},
+                   2_000
+
+    assert_receive {:terminal, :run_failed}, 2_000
+    assert_usage(run, 0, 0)
+    assert ProviderRunLog.list_runs(run.run_id) == []
+    refute_received {:capacity_dispatch, _}
+  end
+
+  defp capacity_dependency(window, input_tokens) do
+    alias NovelAgent.Provider.{InferenceParams, RuntimeConfig}
+    prior = RuntimeConfig.provider_config(:splash)
+    on_exit(fn -> RuntimeConfig.put_provider_config(:splash, prior) end)
+    parent = self()
+
+    RuntimeConfig.put_provider_config(:splash,
+      endpoint: "http://fixture.invalid/v1",
+      model: "fixture",
+      timeout: 100,
+      max_tokens: 100,
+      log_fn: nil,
+      get_fn: fn _, _ ->
+        {:ok, 200, %{"data" => [%{"id" => "fixture", "context_length" => window}]}}
+      end,
+      http_fn: fn _, _, _ -> {:ok, 200, %{"input_tokens" => input_tokens}} end,
+      eventsource_fn: fn _, body, _, on_data ->
+        send(parent, {:capacity_dispatch, body})
+
+        on_data.(
+          "data: " <>
+            Jason.encode!(%{
+              "choices" => [%{"delta" => %{"content" => "ok"}}],
+              "model" => "fixture",
+              "usage" => %{"prompt_tokens" => input_tokens, "completion_tokens" => 1}
+            }) <> "\n\n"
+        )
+
+        on_data.("data: [DONE]\n\n")
+        {:ok, 200, ""}
+      end
+    )
+
+    Execution.dependency(provider: :splash, params: InferenceParams.new(max_tokens: 100))
+  end
+
   test "planning metadata does not invent or aggregate local request counts" do
     alias NovelApplication.AgenticNextStepPlanner
 
