@@ -16,6 +16,7 @@ defmodule NovelApplication.CompactionRecord do
   alias NovelApplication.{
     AgentEventPublisher,
     AgentRunPersistence,
+    AuthoringCheckpoint,
     AuthoringReplay,
     TranscriptCompaction
   }
@@ -30,18 +31,20 @@ defmodule NovelApplication.CompactionRecord do
   `{:ok, receipt, committed_state}`（committed 的 event_sequence/events 已含新事件）；
   失败返回 `{:error, :checkpoint_persistence_failed}`，不发布、不推进内存。
   """
-  @spec commit(map(), map(), map()) ::
+  @spec commit(map(), map(), map(), NovelCommon.RequestIR.t() | nil) ::
           {:ok, map(), map()} | {:error, :checkpoint_persistence_failed}
-  def commit(%{run: %AgentRun{} = run} = state, plan, compacted) do
+  def commit(state, plan, compacted, expected_request \\ nil)
+
+  def commit(%{run: %AgentRun{} = run} = state, plan, compacted, expected_request) do
     with {:ok, event} <- event(state, plan, compacted),
-         :ok <- persist(run, state, [event]) do
+         :ok <- persist(run, state, [event], expected_request) do
       {:ok, receipt(plan, compacted), publish(state, event)}
     else
       {:error, _reason} -> {:error, :checkpoint_persistence_failed}
     end
   end
 
-  def commit(_state, _plan, _compacted), do: {:error, :checkpoint_persistence_failed}
+  def commit(_state, _plan, _compacted, _expected), do: {:error, :checkpoint_persistence_failed}
 
   @doc "作者可见回执：整理项数 + 摘要/省略说明/来源显示名（AuthoringReplay 投影）。"
   @spec receipt(map(), map()) :: map()
@@ -54,8 +57,14 @@ defmodule NovelApplication.CompactionRecord do
   # 显式压缩承诺可恢复历史：bounded/durable 都用同一 snapshot 事务提交 run、
   # 私有 checkpoint 与新增 author-safe 事件；这里**不能**使用运行日志的
   # best-effort 写入语义（提交失败必须不广播、不推进内存）。
-  defp persist(%AgentRun{} = run, state, events) do
+  defp persist(%AgentRun{} = run, state, events, expected_request) do
     with {:ok, snapshot} <- AgentRunPersistence.snapshot(run, state, :compaction, events: events),
+         snapshot =
+           Map.put(
+             snapshot,
+             :authoring_validator,
+             &AuthoringCheckpoint.validate_segment(&1, &2, expected_request)
+           ),
          {:ok, _run} <- AgentRunPersistence.commit(snapshot) do
       :ok
     else

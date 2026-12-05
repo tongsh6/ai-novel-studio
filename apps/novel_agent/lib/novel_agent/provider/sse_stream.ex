@@ -75,12 +75,27 @@ defmodule NovelAgent.Provider.SSEStream do
 
   @doc false
   @spec execute(map(), module()) :: AdapterExecution.execution_result()
-  def execute(%{state: state, ctx: ctx} = opts, decoder) do
+  def execute(%{ctx: ctx} = opts, decoder) do
     with :ok <- AdapterExecution.check_cancelled(ctx),
          ctx = RequestCapacity.attach(opts),
-         :ok <- AdapterExecution.check_cancelled(ctx),
-         {:ok, ctx} <- AdapterExecution.preflight(ctx),
-         :ok <- AdapterExecution.check_cancelled(ctx),
+         :ok <- AdapterExecution.check_cancelled(ctx) do
+      dispatch = fn final -> dispatch_prepared(opts, decoder, final) end
+
+      if Map.get(ctx, :prepare_only, false),
+        do: {:prepared, Map.delete(ctx, :prepare_only), dispatch},
+        else: finish_preflight(AdapterExecution.preflight(ctx), dispatch)
+    end
+  end
+
+  defp finish_preflight({:ok, ctx}, dispatch), do: dispatch.(ctx)
+
+  defp finish_preflight({:reprepare, ctx, candidate, select}, dispatch),
+    do: {:reprepare, ctx, candidate, select, dispatch}
+
+  defp finish_preflight(error, _dispatch), do: error
+
+  defp dispatch_prepared(%{state: state} = opts, decoder, ctx) do
+    with :ok <- AdapterExecution.check_cancelled(ctx),
          :ok <- RequestCapacity.check(ctx),
          {:ok, ctx} <- AdapterExecution.admit(ctx),
          :ok <- AdapterExecution.check_cancelled(ctx) do

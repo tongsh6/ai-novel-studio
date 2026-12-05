@@ -14,6 +14,7 @@ defmodule NovelApplication.JudgmentProtocol do
 
   alias NovelApplication.{
     AgentNarrativeSource,
+    AgentRunMaintenance,
     AuthorContentRegistration,
     AuthoringOperation,
     AuthoringSessionHistory,
@@ -58,7 +59,8 @@ defmodule NovelApplication.JudgmentProtocol do
              request_transcript(input, profile, snapshot),
            {:ok, limit} <- NativeToolExchange.effective_limit(execution) do
         exchange = %{
-          fun: Execution.result_fn(execution),
+          execution: execution,
+          maintenance_commit: Map.get(snapshot, :maintenance_commit),
           runtime_owned?: Execution.admission_bound?(execution),
           limit: limit,
           rejected: MapSet.new()
@@ -464,25 +466,6 @@ defmodule NovelApplication.JudgmentProtocol do
   defp invoke(exchange, transcript, input, profile, attempt) do
     case prepare_request(transcript, profile, input) do
       {:ok, request, transcript} ->
-        supplied_observations = RequestIR.visible_observations(request)
-
-        options = Map.get(input, :options, [])
-
-        options =
-          Keyword.put(
-            options,
-            :exploration_budget,
-            ExplorationPolicy.request_budget(options, request)
-          )
-
-        input =
-          input
-          |> Map.put(
-            :options,
-            Keyword.put(options, :offered_tools, Enum.map(request.tools, &field(&1, :name)))
-          )
-          |> Map.put(:supplied_observations, supplied_observations)
-
         invoke_prompt(exchange, request, transcript, input, profile, attempt)
 
       {:error, reason} ->
@@ -490,8 +473,36 @@ defmodule NovelApplication.JudgmentProtocol do
     end
   end
 
+  defp input_for_request(input, request) do
+    options = Map.get(input, :options, [])
+
+    options =
+      Keyword.put(
+        options,
+        :exploration_budget,
+        ExplorationPolicy.request_budget(options, request)
+      )
+
+    input
+    |> Map.put(
+      :options,
+      Keyword.put(options, :offered_tools, Enum.map(request.tools, &field(&1, :name)))
+    )
+    |> Map.put(:supplied_observations, RequestIR.visible_observations(request))
+  end
+
   defp invoke_prompt(exchange, request, transcript, input, profile, attempt) do
-    case exchange.fun.(request) do
+    {result, request, transcript} =
+      AgentRunMaintenance.execute_request(
+        exchange.execution,
+        request,
+        transcript,
+        exchange.maintenance_commit
+      )
+
+    input = input_for_request(input, request)
+
+    case result do
       {:ok, provider_result} ->
         provider_result = ensure_provider_call_ids(transcript, provider_result)
         transcript = AuthoringTranscript.append_provider_result(transcript, provider_result)

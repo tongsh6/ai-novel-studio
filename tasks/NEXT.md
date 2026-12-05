@@ -6,7 +6,7 @@
 
 | 任务 | 说明 | 状态来源 |
 |---|---|---|
-| B94 | **CP2 doing**：CP1 核心容量计量/预算已实现，云端实际证据仍待补；CP2a 请求前维护裁决已完成，下一步 CP2b 同一实际请求内合法确定性整理、原子提交及复量，禁止重跑业务 step。承接 [R19](slices/B87-model-interaction-request-projection/R19.md#2026-12-05-剩余独立义务收敛与调度) G6 必要依赖，B87 其它缺证保持。 | [B94](slices/B94-bounded-authoring-context.md) |
+| B94 | **CP2 doing**：CP1 核心计量/预算已实现，云端实证待补；CP2b 创作判断链确定性整理/提交/复量已验，下一步迁移其余 canonical 消费者及必要摘要/恢复编排，再退役旧触发，禁止重跑业务 step。承接 [R19](slices/B87-model-interaction-request-projection/R19.md#2026-12-05-剩余独立义务收敛与调度) G6 必要依赖，B87 其它缺证保持。 | [B94](slices/B94-bounded-authoring-context.md) |
 ## 后续候选
 
 | 任务 | 承接结果 / 依赖 | 状态来源 |

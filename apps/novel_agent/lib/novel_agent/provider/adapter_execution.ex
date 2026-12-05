@@ -17,6 +17,7 @@ defmodule NovelAgent.Provider.AdapterExecution do
   alias NovelCommon.Contracts.ProviderEvent
   alias NovelCommon.Contracts.ProviderOutput
   alias NovelCommon.Contracts.ProviderRun
+  alias NovelCommon.RequestIR
 
   @author_reasoning_delta_chunk_size 8
 
@@ -68,6 +69,9 @@ defmodule NovelAgent.Provider.AdapterExecution do
              :preflight_metadata,
              Map.take(metadata, [:context_pressure, :maintenance_preflight])
            )}
+
+        {:reprepare, %RequestIR{} = request, select} when is_function(select, 1) ->
+          {:reprepare, ctx, request, select}
 
         {:error, reason} ->
           reject_admission(run, reason)
@@ -141,6 +145,9 @@ defmodule NovelAgent.Provider.AdapterExecution do
         :request_not_dispatched,
         "Provider transport attempt did not start."
       )
+
+  def materialize_not_dispatched(_result, %{prepare_only: true} = ctx),
+    do: reject_admission(initialized_run(ctx), :candidate_preparation_failed)
 
   def materialize_not_dispatched(result, ctx) do
     with {:ok, ctx} <- admit(ctx),

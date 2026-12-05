@@ -68,8 +68,9 @@ defmodule NovelAgent.Provider.Execution do
     execute_attempt(prompt, model, params, gateway_opts, MapSet.new())
   end
 
-  defp execute_attempt(prompt, model, params, opts, seen) do
-    execution = Gateway.execute(prompt, model, params, opts)
+  defp execute_attempt(prompt, model, params, opts, seen, maintained \\ nil) do
+    {status, facts} = execution = Gateway.execute(prompt, model, params, opts)
+    maintained = Map.get(facts, :actual_request, maintained)
 
     case retry_candidate(execution, opts, seen) do
       {:retry, owner_refs, evidence} ->
@@ -78,10 +79,22 @@ defmodule NovelAgent.Provider.Execution do
           |> Keyword.drop([:provider_run_id, :provider_call_ref])
           |> Keyword.put(:owner_refs, owner_refs)
 
-        execute_attempt(prompt, model, params, next_opts, MapSet.put(seen, evidence))
+        # A committed checkpoint is part of this logical request, including
+        # retries and failures. Do not replay its original maintenance callback.
+        next_opts =
+          if maintained, do: Keyword.delete(next_opts, :request_preflight), else: next_opts
+
+        execute_attempt(
+          maintained || prompt,
+          model,
+          params,
+          next_opts,
+          MapSet.put(seen, evidence),
+          maintained
+        )
 
       :stop ->
-        execution
+        if maintained, do: {status, Map.put(facts, :actual_request, maintained)}, else: execution
     end
   end
 

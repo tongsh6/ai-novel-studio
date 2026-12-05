@@ -171,15 +171,17 @@ defmodule NovelApplication.AuthoringCheckpoint do
   snapshot 变更前调用，传入实际将写入的 run_record 与 segment；构造 snapshot 时
   的历史可能已被其他写者推进，不能作为最终判定依据。
   """
-  @spec validate_segment(map(), map()) :: :ok | {:error, term()}
-  def validate_segment(record, %{header: header, messages: messages}) do
+  @spec validate_segment(map(), map(), RequestIR.t() | nil) :: :ok | {:error, term()}
+  def validate_segment(record, segment, expected_request \\ nil)
+
+  def validate_segment(record, %{header: header, messages: messages}, expected_request) do
     with {:ok, transcript} <- restore_from_parts(header, messages),
          :ok <- validate_identity(normalize(record), transcript.run) do
-      validate_in_session(transcript)
+      validate_in_session(transcript, expected_request)
     end
   end
 
-  def validate_segment(_record, _segment), do: {:error, :invalid_authoring_segment}
+  def validate_segment(_record, _segment, _expected), do: {:error, :invalid_authoring_segment}
 
   @doc """
   恢复本 run 的执行段 transcript；`checkpoint_data` 用于核对 durable 段引用。
@@ -285,20 +287,25 @@ defmodule NovelApplication.AuthoringCheckpoint do
   # 段 transcript 允许含跨段 checkpoint（covers 指向会话历史中的更早交换），因此
   # 完整 IR 校验必须放在「会话视图」上：历史（排除本 run 已提交消息）+ 本 run 段。
   # 首轮/无历史时视图就是段本身，与 CP1 校验强度一致。
-  defp validate_in_session(%{run: run} = transcript) do
-    # 用 canonical run envelope 的 run_id/session_id 读取历史：restore 的 record 是
-    # 归一化后的存储行（id/字段名可能与 envelope 不同），不能作为排除当前 run 的依据。
-    with {:ok, history} <- AuthoringSessionHistory.fetch(run) do
-      view = AuthoringSessionHistory.compose(transcript, history)
-
-      case AuthoringTranscript.to_request_ir(view) do
-        {:ok, ir} ->
-          NovelApplication.TranscriptCompactionSummary.validate_history(ir.messages, run)
-
-        error ->
-          error
-      end
+  defp validate_in_session(%{run: run} = transcript, expected_request \\ nil) do
+    # Recompose inside the write transaction, not from an earlier worker snapshot.
+    with {:ok, history} <- AuthoringSessionHistory.fetch(run),
+         view = AuthoringSessionHistory.compose(transcript, history),
+         {:ok, ir} <- AuthoringTranscript.to_request_ir(view),
+         :ok <- validate_measured_view(ir, expected_request) do
+      NovelApplication.TranscriptCompactionSummary.validate_history(ir.messages, run)
     end
+  end
+
+  defp validate_measured_view(_ir, nil), do: :ok
+
+  defp validate_measured_view(ir, %RequestIR{} = expected) do
+    # Prepared tool selection is narrower than the canonical transcript catalog;
+    # only the actual material/refs must match the measured session view.
+    actual = RequestIR.json_value(%{messages: ir.messages, refs: ir.refs})
+    measured = RequestIR.json_value(%{messages: expected.messages, refs: expected.refs})
+
+    if actual == measured, do: :ok, else: {:error, :maintenance_view_changed}
   end
 
   # 键集合由持久层契约单一来源提供；新增 data 键只改 AuthoringSessionLog。

@@ -7,11 +7,13 @@ defmodule NovelApplication.AgentRunMaintenance do
 
   require NovelTelemetry.LogEmit, as: LogEmit
 
+  alias NovelAgent.Provider.{Execution, Result}
   alias NovelApplication.AgentRunFlows.AuthoringSession
 
   alias NovelApplication.{
     AgentRunBudget,
     AuthoringSessionHistory,
+    AuthoringTranscript,
     CompactionRecord,
     ContextPressure,
     TranscriptCompaction,
@@ -29,24 +31,188 @@ defmodule NovelApplication.AgentRunMaintenance do
   not a committed checkpoint: this phase never writes history or calls a model.
   The current worker keeps ownership of the request and its uncommitted tail.
   """
-  def preflight(%ProviderRun{} = initialized, %RequestIR{} = ir) do
+  def preflight(%ProviderRun{} = initialized, %RequestIR{} = ir),
+    do: preflight(initialized, ir, nil, nil)
+
+  @doc "Execute the current business request and return the actual request and canonical view."
+  def execute_request(execution, request, transcript, commit) do
+    if is_function(commit, 3) and Execution.admission_bound?(execution) do
+      execution
+      |> Execution.with_request_preflight(&preflight(&1, &2, transcript, commit))
+      |> Execution.execute(request)
+      |> actual_request_result(request, transcript)
+    else
+      {Execution.result_fn(execution).(request), request, transcript}
+    end
+  end
+
+  defp actual_request_result({status, facts}, request, transcript) do
+    actual = Map.get(facts, :actual_request, request)
+
+    updated =
+      if actual == request do
+        transcript
+      else
+        {:ok, view} = AuthoringTranscript.from_request_ir(actual)
+        %{transcript | messages: view.messages}
+      end
+
+    result =
+      case {status, facts} do
+        {:ok, %{result: %Result{} = value}} -> {:ok, Result.with_execution(value, facts)}
+        {:error, %{error: error}} -> {:error, error}
+      end
+
+    {result, actual, updated}
+  end
+
+  defp preflight(initialized, ir, transcript, commit) do
     case ContextPressure.prepared(initialized) do
       :unavailable ->
         {:ok, %{}}
 
       {:ok, policy} ->
-        facts = initialized.metadata.request_capacity
         receipt = preflight_candidate(policy, ir)
-
-        {:ok,
-         %{
-           context_pressure: policy,
-           maintenance_preflight: Map.put(receipt, :body_sha256, facts.body_sha256)
-         }}
+        prepare_candidate(initialized, policy, receipt, ir, transcript, commit)
 
       {:error, _reason} = error ->
         error
     end
+  end
+
+  defp prepare_candidate(
+         %{metadata: %{request_capacity: %{quality: quality}}} = initialized,
+         policy,
+         %{plan: _},
+         _ir,
+         transcript,
+         commit
+       )
+       when quality != :exact and is_map(transcript) and is_function(commit, 3),
+       do: {:ok, preflight_metadata(initialized, policy, %{status: :unverified_reduction})}
+
+  defp prepare_candidate(initialized, policy, %{plan: plan} = receipt, ir, transcript, commit)
+       when is_map(transcript) and is_function(commit, 3) do
+    with {:ok, compacted} <- AuthoringSession.compact(transcript, plan),
+         {:ok, view} <- AuthoringTranscript.to_request_ir(compacted),
+         true <- Enum.drop(view.messages, -1) == ir.messages,
+         candidate = %{ir | messages: view.messages},
+         :ok <- RequestIR.validate(candidate) do
+      {:reprepare, candidate,
+       fn measured ->
+         select_candidate(initialized, measured, policy, receipt, transcript, candidate, commit)
+       end}
+    else
+      _ -> {:ok, preflight_metadata(initialized, policy, %{status: :candidate_unavailable})}
+    end
+  end
+
+  defp prepare_candidate(initialized, policy, receipt, _ir, _transcript, _commit),
+    do: {:ok, preflight_metadata(initialized, policy, receipt)}
+
+  defp select_candidate(original, measured, policy, receipt, transcript, candidate, commit) do
+    before = original.metadata.request_capacity
+    after_count = measured.metadata.request_capacity
+
+    case reduction(before, after_count) do
+      :reduced ->
+        case ContextPressure.prepared(measured) do
+          {:ok, %{hard_status: :within_reported_limit} = next_policy} ->
+            commit_candidate(
+              original,
+              measured,
+              policy,
+              next_policy,
+              receipt,
+              transcript,
+              candidate,
+              commit
+            )
+
+          _ ->
+            {:use_original,
+             preflight_metadata(original, policy, %{status: :insufficient_reduction})}
+        end
+
+      reason ->
+        {:use_original, preflight_metadata(original, policy, %{status: reason})}
+    end
+  end
+
+  defp reduction(before, after_count) do
+    identity = [
+      :provider,
+      :model,
+      :wire,
+      :endpoint_sha256,
+      :output_reserve,
+      :context_window,
+      :input_limit,
+      :output_limit
+    ]
+
+    cond do
+      before.quality != :exact or after_count.quality != :exact ->
+        :unverified_reduction
+
+      Map.take(before, identity) != Map.take(after_count, identity) ->
+        :unverified_reduction
+
+      before.body_sha256 == after_count.body_sha256 or
+          after_count.input_tokens >= before.input_tokens ->
+        :no_benefit
+
+      true ->
+        :reduced
+    end
+  end
+
+  defp commit_candidate(
+         original,
+         measured,
+         policy,
+         next_policy,
+         receipt,
+         transcript,
+         candidate,
+         commit
+       ) do
+    case commit.(transcript, receipt.plan, candidate) do
+      {:ok, _} ->
+        before = original.metadata.request_capacity
+        after_count = measured.metadata.request_capacity
+
+        status =
+          if is_integer(next_policy.maintenance_target) and
+               after_count.input_tokens <= next_policy.maintenance_target,
+             do: :compacted,
+             else: :partially_compacted
+
+        committed =
+          receipt
+          |> Map.put(:status, status)
+          |> Map.put(:before_input_tokens, before.input_tokens)
+          |> Map.put(:after_input_tokens, after_count.input_tokens)
+          |> Map.put(:before_body_sha256, before.body_sha256)
+
+        {:use_candidate, preflight_metadata(measured, next_policy, committed)}
+
+      {:error, :checkpoint_persistence_failed} ->
+        {:use_original, preflight_metadata(original, policy, %{status: :commit_failed})}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  defp preflight_metadata(initialized, policy, receipt) do
+    facts = initialized.metadata.request_capacity
+
+    %{
+      context_pressure: policy,
+      maintenance_preflight:
+        receipt |> Map.delete(:plan) |> Map.put(:body_sha256, facts.body_sha256)
+    }
   end
 
   defp preflight_candidate(policy, ir) do
@@ -65,19 +231,51 @@ defmodule NovelApplication.AgentRunMaintenance do
     end
   end
 
+  defp deterministic_plan(ir),
+    do:
+      TranscriptCompaction.plan_maintenance(
+        ir,
+        Keyword.put(maintenance_options(), :deterministic_only, true)
+      )
+
   defp deterministic_candidate(ir) do
-    case TranscriptCompaction.plan_maintenance(
-           ir,
-           Keyword.put(maintenance_options(), :deterministic_only, true)
-         ) do
+    case deterministic_plan(ir) do
       {:ok, :nothing_to_compact} ->
         %{status: :no_deterministic_candidate}
 
-      {:ok, %{covers: covers}} ->
-        %{status: :deterministic_candidate, covered_counts: TranscriptCompaction.counts(covers)}
+      {:ok, %{covers: covers} = plan} ->
+        %{
+          status: :deterministic_candidate,
+          covered_counts: TranscriptCompaction.counts(covers),
+          plan: plan
+        }
 
       {:error, _reason} ->
         %{status: :history_unavailable}
+    end
+  end
+
+  @doc "Commit only the measured candidate of the current worker, under the existing snapshot transaction."
+  def commit_prepared(state, caller, expected, transcript, plan, %RequestIR{} = candidate) do
+    with :ok <- AgentRunBudget.require_execution_owner(state, caller, expected),
+         true <- enabled?() and state.run.phase == :executing,
+         {:ok, ir} <- AuthoringTranscript.to_request_ir(transcript),
+         {:ok, ^plan} <- deterministic_plan(ir),
+         {:ok, compacted} <- AuthoringSession.compact(transcript, plan),
+         {:ok, view} <- AuthoringTranscript.to_request_ir(compacted),
+         true <- view.messages == candidate.messages and view.refs == candidate.refs,
+         {:ok, run, _usage} <- AgentRunBudget.reconcile_provider_usage(state.run),
+         segment = AuthoringSessionHistory.strip_request_history(compacted),
+         next = %{
+           state
+           | run: run,
+             stage_state: Map.merge(state.stage_state, AuthoringSession.transcript_state(segment))
+         },
+         {:ok, receipt, committed} <- CompactionRecord.commit(next, plan, segment, candidate) do
+      {{:ok, receipt}, committed}
+    else
+      {:error, reason} -> {{:error, reason}, state}
+      _ -> {{:error, :maintenance_stale}, state}
     end
   end
 

@@ -491,11 +491,41 @@ defmodule NovelAgent.Provider.Gateway do
 
     if prepared_request_admission?(route) do
       execute_provider(route, ir, params, ctx)
+      |> resolve_preflight(route, params)
     else
       with {:ok, ctx} <- AdapterExecution.admit(ctx),
            do: execute_provider(route, ir, params, ctx)
     end
   end
+
+  # Only an adapter-owned prepared continuation may dispatch the selected body.
+  # A candidate is measured on the frozen route and parameters, never admitted.
+  defp resolve_preflight({:reprepare, original, candidate, select, dispatch}, route, params) do
+    ctx =
+      original
+      |> Map.drop([:request_capacity, :preflight_metadata])
+      |> Map.put(:prepare_only, true)
+
+    with :ok <- AdapterExecution.check_cancelled(original),
+         {:prepared, measured, send_candidate} <- execute_provider(route, candidate, params, ctx),
+         :ok <- AdapterExecution.check_cancelled(measured) do
+      choice = select.(AdapterExecution.initialized_run(measured))
+      finish_reprepare(choice, {original, dispatch}, {measured, send_candidate}, candidate)
+    end
+  end
+
+  defp resolve_preflight(result, _route, _params), do: result
+
+  defp finish_reprepare({:use_candidate, metadata}, _original, {ctx, dispatch}, request) do
+    {status, facts} = dispatch.(Map.put(ctx, :preflight_metadata, metadata))
+    {status, Map.put(facts, :actual_request, request)}
+  end
+
+  defp finish_reprepare({:use_original, metadata}, {ctx, dispatch}, _candidate, _request),
+    do: dispatch.(Map.put(ctx, :preflight_metadata, metadata))
+
+  defp finish_reprepare({:error, reason}, {ctx, _dispatch}, _candidate, _request),
+    do: AdapterExecution.reject_admission(AdapterExecution.initialized_run(ctx), reason)
 
   defp prepared_request_admission?({:ok, %{module: module}}),
     do:

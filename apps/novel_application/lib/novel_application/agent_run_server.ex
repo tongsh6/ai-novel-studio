@@ -314,6 +314,17 @@ defmodule NovelApplication.AgentRunServer do
   end
 
   def handle_call(
+        {:commit_request_maintenance, expected, transcript, plan, candidate},
+        {caller, _},
+        state
+      ) do
+    {reply, next} =
+      AgentRunMaintenance.commit_prepared(state, caller, expected, transcript, plan, candidate)
+
+    {:reply, reply, next}
+  end
+
+  def handle_call(
         {:admit_provider, expected, initialized, context, source_check},
         {caller, _},
         state
@@ -3593,6 +3604,13 @@ defmodule NovelApplication.AgentRunServer do
       final_turn_result: state.final_turn_result,
       provider_cancellation_token: state.provider_cancellation_token,
       provider_admission: AgentRunBudget.admission_callback(server, run_for_step),
+      maintenance_commit: fn transcript, plan, candidate ->
+        GenServer.call(
+          server,
+          {:commit_request_maintenance, run_for_step, transcript, plan, candidate},
+          :infinity
+        )
+      end,
       tool_admission: fn actions ->
         GenServer.call(server, {:admit_tools, run_for_step, actions}, :infinity)
       end,
