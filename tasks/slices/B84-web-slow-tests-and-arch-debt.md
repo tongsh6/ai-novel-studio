@@ -788,6 +788,249 @@ Tauri surface：
 - **下一步**：在 allocation helper 获得 blocker PID 后立即登记兜底；ready 回执先于 shutdown 发起；补 helper 未返回时的断言失败回归。无需重新扩为全量模型/页面批次。
 - **其他状态与边界**：REV-01 第三轮整改及74/74记录保留、待另行独立复核，REV-02 继续按原条件处理；REV-03/06 和其他债务保持已有证据层级。macOS 范围；保留并行更新后的 B84 `deferred` 排期和恢复条件，整体未签收；本轮只改报告/任务/索引，未改实现、未 commit/push。
 
+## 2026-12-05 数据库创建审批与历史库治理（作者明确授权，独立紧急子范围）
+
+- 状态：**done**（仅本轮紧急数据库治理及工程收尾交付；原独立债务、环境补证仍 deferred；不代签整体 PASS）。
+
+作者将数据库创建审批、数据最小化与工作树红线并列为最高项目约束，并授权本次历史数据库清理。规范唯一入口 AGENTS.md、画像中已确认约束及 quality-gates §2.5。本次重启 **B84 的数据库治理子范围**，不重开原 deferred 的其它 A/REV 项。先只读归类与实际清理可证废弃资源，再收敛真实创建入口及退出生命周期。以读写连接与真实路径归属、现役引用、证据保留价值、源数据/合成数据区别为判据；不为清理建库，不删作者/未知/有效证据，不用全局按扩展名删除。普通测试已具 owned scratch 回收，但原生 runner 把库置于 artifacts、旧批次进入 .history，证明生命周期覆盖不完整。明确禁止未经作者审批再启动新库或复制恢复；已有独立验证及失败不销账。
+
+起始盘点（仓库内，未遍历用户数据目录或其它项目，非全机结论）：1344 个主数据库候选（1343 SQLite、1 零字节），1655 个 WAL/SHM/journal 等附属文件，逻辑字节 7,638,371,752；实际分配块统计约 8,306,327,552 字节（不代表 APFS 去重后独占）。原生/功能验收 1052、模型契约验收 125、tmp 61、其它 artifacts 96、其它 10。B94 已留合成原生尝试 01/02/04 三库；04 真实模型/原生失败原件属当前必要证据。核查活动连接、引用和来源前不做批量删除。B94/R19 仍保持未签收；新库审批与本治理子范围先于继续创建资源，之后恢复原 B94→R19。工程入口机器级门禁及全部历史清理结果需另以真实证据闭环，不以写规则代签实现。
+
+### 首批历史数据库清理（2026-12-05 已执行）
+
+实际盘点 2370 份版本化文本和 15427 份相关本地证据 manifest；检查已有 seed 来源、数据库头、真实前态表计数、当前引用、文件身份及打开连接。只读 SQLite 采用 mode=ro/immutable=1 且不对带非空 WAL/journal 的状态作删除推论；不得通过读取创建新库。运行中的 WebCodex 项目 Job 为 0，lsof 完整成功，仓库数据库打开数 0。冻结 25 个确定废弃测试库及 18 个同源附属文件；清理前逐文件校验真实路径、inode、大小、mtime、SHA256、Git 跟踪状态、附属文件集合与打开连接，不递归删除目录。实际删除 43/43 文件，14,434,304 逻辑字节，selected 无残留，创建数据库数 0。证据 `artifacts/b84-database-governance-20261205/cleanup-wave1-plan.json` 与 `cleanup-wave1-result.json`；plan SHA256 237311d178ebf0323cb6e8f8cfbba0d67c8ff165497080d5521fe0da13bf39c9。复查余 1319 主数据库候选（含此前零字节文件）和 1637 附属文件，逻辑 7,623,937,448 字节。B94 attempt 02 删除仅合成未输入库，保留 failure/seed/runtime/transport/owner 清理等原件；01 因直接引用暂保留，04 含真实模型与失败结果，保留。其他已有指向依赖或未证废弃/数据来源不明的库暂不删除。当前首批规模小，不宣称历史治理完成；按实际源/消费者/证据区分继续收敛存量，先复用已有机制，审批的执行入口强制收口仍未实现。禁止为验证门禁或清理生成新数据库；需要建库的验证须先取得作者明确批准，不绕开门禁。
+
+### 第二批历史数据库清理（2026-12-05 已执行）
+
+重新核实工作树、Job 和 lsof，无附加工作树、运行中的项目 Job 或打开的仓库数据库。基于现有 `artifacts`/ `tmp` 普通 SQLite 文件，排除带非空 WAL/journal 的候选，按文件长度和完整 SHA-256 进行只读重复盘点：56 组完全相同主库，84 份潜在冗余，逻辑 1,187,254,272 字节（不等于可立即删除或物理释放量）。保留 `request_cost_snapshot.mjs` 等实际消费的冻结源、R19 当前复核依赖、原始验收数据库。46 份可辨识临时/复核副本中，核同源原件、现役代码/配置及证据 manifest 引用后选定 37 份，另 9 份因外部引用或 R19 当前范围保留。历史报告对旧工作副本的记录不篡改；删除清单逐项登记相同哈希的现存原件路径，保留原报告、manifest、失败记录和原生传输证据。执行前逐文件核路径、inode、mtime、大小、完整 SHA-256、Git 跟踪、sidecar 集合、保留源与活跃连接；删除 37 主库、61 附属文件（98/98），378,306,560 逻辑字节，全部保留源复验 SHA-256 一致，无选中残留。证据 `artifacts/b84-database-governance-20261205/duplicate-inventory-wave2.json`、`cleanup-wave2-plan.json`、`cleanup-wave2-result.json`，plan SHA256 352b90551b5ce8182ef390378adf19aaef1876ee0ef55b9276044d245d911423。
+
+累计两批实际删除 62 主库、79 附属文件、392,740,864 逻辑字节；重新盘点剩 1282 主库候选、1576 附属文件、7,245,630,888 逻辑字节（model-contracts 120 主库、slice-verify 1004、tmp 53）。新建、复制、恢复、备份数据库数均 0；未删除作者库，未改产品行为、未提交或推送。剩余重复组/独立数据库需核定现役证据必要性，不能把同名、年龄或重复哈希直接当删除许可。继续优先处理已退役测试/可重建临时资产与不再依赖的历史副本；不宣称清理全部完成，B84 仍 doing，创建审批执行入口尚未强制收口，B94/R19 仍暂停新库验证。
+
+### 第三批历史数据库清理（2026-12-05 已执行）
+
+围绕旧 R01 快照版本、已移除 Before 工作树的遗留副本、重复 seed-check 和未进入实际业务执行的合成失败前态进行清理。逐项核对冻结源、保留副本、现役质量脚本、证据 manifest 引用；独立合成库核实 interaction/run/provider 调用记录为空，零字节空库不含业务数据。共核定 18 个主库（11 个字节相同的重复库、6 个废弃合成未执行前态、1 个零字节文件）及 22 个附属文件，3 个候选因外部证据引用继续保留。执行前重新核对路径、inode、mtime、大小、SHA-256、Git 跟踪、附属文件集合、保留源、活动连接及 Job；删除 40/40 文件、540,631,040 逻辑字节，保留源 SHA-256 复验一致，选中项无残留。保留全部旧报告、manifest、失败记录及原始冻结源；以清理回执记录历史快照缺失物理副本到保留原件的映射。证据 `artifacts/b84-database-governance-20261205/cleanup-wave3-plan.json` 与 `cleanup-wave3-result.json`，plan SHA-256 0e1d3bb4c8857d6fda3c6880b0361850c20d9734cc7ccd97f88565ea48f1a263。
+
+累计三批实际删除 80 主库、101 附属文件，933,371,904 逻辑字节。仓库重新盘点剩 1264 主库文件、1554 附属文件，合计 6,704,999,848 逻辑字节（model-contracts 112 主库、slice-verify 995、tmp 52）。本批新建、复制、恢复、备份数据库均为 0；未改作者库、产品行为或旧验收结论。剩余库继续按现役依赖和真实证据必要性核定；B84 数据库治理仍 doing，创建审批执行入口尚未强制收口。
+
+### 第四批历史数据库清理（2026-12-05 已执行）
+
+作者指出遗留规模明显不正常，纠正“默认保留、逐库证明无价值”的治理方向。AGENTS 与 quality-gates 已强化默认释放、例外保留；历史报告引用本身不再是永久保留理由。以同源合成 seed、确定性验收 Provider、批次终结及退出事实为组级依据，识别 317 个已结束合成验收库；保留 13 个实际现役注册、源/恢复或当前证据依赖，冻结 304 个可回收库及 304 个附属文件。执行前核对项目 Job、lsof、精确路径、Git 跟踪、文件身份与哈希，实际删除 608/608，252,612,608 逻辑字节，选中无残留，无失败。回执 `artifacts/b84-database-governance-20261205/cleanup-wave4-result.json`，plan SHA-256 7ac211f0b6a061f56112d2be666cd2381dc432fe7dd3dfe39ccc4987167839bf。累计四批删 384 主库、405 附属文件，1,185,984,512 逻辑字节；复查剩 960 主库、1250 附属文件、6,452,387,240 逻辑字节。所有清理新建数据库数 0，作者库与必要证据保护。上轮继续清理的工具调用被安全检查拦截，未发生删除；本次恢复后重新核已存在回执与实际运行状态，不重放旧清理。审批机制强制落地与存量治理仍开放。
+
+### 第五批历史数据库清理（2026-12-05 已执行）
+
+按默认回收原则处理已结束的合成实模验收及流式测试替身。确认本批 63 个主库（Strata 33、Splash 24、streaming_slice_verify 6）的合成 seed、终结与退出记录；其中真实模型测试保留 summary、已有持久化事实导出、模型调用或代理原始记录以及原生传输记录。排除 R19/B94/B91/R08/R18/R17/B82/AU15/B27/R01/R03 当前或源/恢复类范围，并核现役代码、注册入口和显式源/恢复依赖；不将单纯历史文档引用视为永久保留义务。执行前复核无运行中项目 Job、lsof、精确路径、Git 跟踪、文件身份、哈希和辅助文件集合。实际删除 159/159 文件（63 主库、96 附属文件），66,068,480 逻辑字节，无失败、无选中残留。证据 `artifacts/b84-database-governance-20261205/cleanup-wave5-plan.json` 和 `cleanup-wave5-result.json`，plan SHA-256 e7cf871df95a040de5ba722fac3dade74a80b3d3bf2c014dd63b56bedf59118f。全程不创建、复制、恢复、备份数据库。原生证据保留不等于重新签收原验收。
+
+累计五批实际删 447 主库、501 附属文件、1,252,052,992 逻辑字节。重新盘点余 897 主库、1154 附属文件、6,386,318,760 逻辑字节（model-contracts 112 主库、slice-verify 628、tmp 52）。剩余大量 R01/R03 等历史实模库来自较大的原始 stage 快照派生，未将未知归属或真实作者数据盲删；部分仅存数据库目录的历史批次含非空 WAL，不能用忽略 WAL 的只读结果直接推定无数据。下一步以已确定的旧实验所有权和必要证据/源依赖为边界成组收敛，不重新建库、不为删除重复制造资源；B84 仍 doing，建库审批入口强制实现尚未完成。
+
+### 第六至八批：单一常驻开发库裁决及历史库收口（2026-12-05 已执行）
+
+作者最新裁决：“不要保留 正常来说 只留一个开发库就是够的”。AGENTS、项目画像与 quality-gates 同步：常驻 dev 唯一入口 `priv/ai_novel_studio_dev.db`；历史测试库全部退出，旧报告或未完成复跑不构成永久保留许可；任何跨次持有特殊测试库另获作者批准。真实作品数据及非业务工具缓存不属于历史测试库，不擅自合并或删除。
+
+- 第六批：按已确认的历史测试、验收、dogfood、release-verify、隔离快照归属批量回收 871 主库、1120 辅助文件，5,781,126,008 逻辑字节，1991/1991 删除成功；dev/stage 主库及当时同源辅助文件哈希前后一致。plan/result 在 `artifacts/b84-database-governance-20261205/cleanup-wave6-{plan,result}.json`，plan SHA-256 9037039f90af100349828d515e384d9a92caabf9fb0f7bd969f1bacd50f3ec22。
+- 第七批：只读完整比较 stage 与冻结 full 的 schema 和 36 张表所有行（text_factory=bytes 保留 UUID 原始字节），全部一致；早期工作快照为测试派生。四个 dogfood 快照均为 P1 合成验证作品；历史 dev 备份中唯一未命名作品无作品字段、正文、记忆或作者会话原文，原 work/session/agent/step/event/provider ID 在现 dev 全部存在；两份 invariant 恢复备份仅在此基础上含三组 I3 合成测试作品（原恢复报告保留）。旧 test_patch02/03/04 均空表，final_verification 为最终验证 fixture，build sidecar dev 库为空 schema。回收 19 主库、26 附属文件，515,751,936 逻辑字节，45/45 删除成功；七个保留库及其 sidecar 哈希一致。plan/result 在同目录 `cleanup-wave7-{plan,result}.json`，plan SHA-256 68384a5cd9473d0073d88ac3da5beb4562563019b2c64aa35c3202a02ceadced。
+- 第八批：清理已无主库的历史 readonly-sqlite-side-effects 的空 WAL 和 SHM 两文件，共 32768 字节；回执 `cleanup-wave8-result.json`，无失败。
+
+累计八批删除 1337 主库、1649 辅助文件，7,548,963,704 逻辑字节；本次第六至八批删除 890 主库、1148 辅助文件。历史测试库和已识别测试 sidecar 均清零。最终余 7 个 SQLite 文件（3 个实际作品/开发数据库 + 4 个 pnpm index），6 个保留数据库自身 sidecar，逻辑 89,408,048 字节。唯一现役常驻开发库为 `priv/ai_novel_studio_dev.db`；`priv/ai_novel_studio_stage.db` 是含 15 个作品、40 章、20 草稿的原始数据源，`data/workbench.sqlite3` 有 4 个作品（含“天龙”等）、4 章、7 草稿，均不属于测试库，不擅自删除；3 个历史验收 home 内的 pnpm index 与主 .pnpm-store index 是工具缓存而非小说数据库，不作为产品库治理。未创建、复制、恢复或备份数据库；保留真实作品文件及日志/报告/传输证据；未变更产品或推送。
+
+历史测试库清理子目标完成，不等于 B84 全部 DoD。旧 R01 frozen full 路径、chapter_identity_audit 默认历史 dogfood DB、B94/R19 既有验收库等已回收，依赖旧文件的复核不能直接运行或宣称历史证据仍有完整 DB；保留报告与实际失败结果。后续依据现任务目标、天龙统一素材、单一常驻 dev 约束重锚验证设计，确需独立 DB 时先取得明确授权，禁止隐式重建或用 dev 作者数据承担破坏性测试。建库审批机器门禁及测试退出机制强制收口仍开放，B84 数据库治理继续 doing。
+
+### 第九批：V1 遗留库退役（2026-12-05 已执行）
+
+只读溯源确认 `data/workbench.sqlite3` 为 2026-04-21 的 V1 Python 工作台默认库（提交 `1d153ba24` 的 `server.py`），2026-04-24 后未修改，当前无运行入口依赖。作者明确确认其中旧作品与草稿不再需要，授权退役，无需迁移或备份。核文件身份、Git 跟踪及进程占用后删除主库及 WAL/SHM 共 3 个文件，372,736 逻辑字节，无残留、无失败；dev/stage 主库及同源附属文件哈希不变，新建库数 0。回执 `artifacts/b84-database-governance-20261205/cleanup-wave9-result.json`。累计删除 1338 主库、1651 附属文件、7,549,336,440 逻辑字节；在前次盘点基础上余 2 个业务库（唯一常驻开发库 dev 与保留原始作品的 stage）、4 个 pnpm index 及 4 个业务库附属文件。B84 强制审批/退出治理仍开放。
+
+### CP1–CP5 数据库资源契约实施（作者 2026-12-05 批准）
+
+状态：**done**（限定本轮实施交付）。设计锚点：数据库设计 §1.1、AGENTS 数据库最高约束、quality-gates §2.5。目标不是强迫作者 dev 承担所有测试，而是让路径与授权在打开前确定、普通连接不创建、临时库随已授权 owner 回收。
+
+| CP | 责任与独立验收判据 |
+|---|---|
+| CP1 | 统一角色和绝对路径绑定，dev 唯一固定、release 用户目录、临时库有效 owner；无 stage/PID/cwd/旧目录回退。 |
+| CP2 | 常规 Repo/SQLite 打开缺失路径失败，不自动创建；显式创建、复制、重置、测试入口只有具体授权才执行。人类确认由单独入口提供，不能由 AI 设置环境变量代签；同 OS 权限的外部任意命令不冒充安全隔离。 |
+| CP3 | 复用 test_env 的 run/scope/fixture/进程收口；限额内分配、借用不重置、同源 sidecars 随 owned scope 回收；失败/取消及子进程收口失败诚实报告。 |
+| CP4 | 原生 runner/证据读方、现役测试和 CI 入口消费同一物理路径，禁止 artifacts 持久化 DB 及整库历史归档；退役旧冻结库的自动恢复依赖，保持业务义务。 |
+| CP5 | 先运行不建库的配置、拒绝、路径/所有权反例和纯逻辑回归；真实新建/迁移/重连/异常退出/复制与原生端到端需要另获作者具体建库批准，不以静态检查代签。清理前后 dev/stage 数据保持。 |
+
+#### CP1–CP5 实施进度（2026-12-05）
+
+- CP1：角色/绝对路径、物理路径与 SQLite no-create URI 分离；dev 固定，stage 不再作为运行默认，test 无默认库，release 只消费显式用户目录。配置与 umbrella 编译已验证。真实桌面连接仍需正向运行证据。
+- CP2：复用 test_env 的显式人工授权，记录用途、来源、数量上限、run owner；普通 Mix create/drop/reset、Repo 路径缺失、Node/内存库/副本入口拒绝无授权操作。CLI 非交互环境不能代签；这不是隔离同 UID 任意命令的 OS 沙箱。正式 release 首次创建由真实用户确认，不属于工程测试授权。实际授权后建库及限额正向验收尚未执行。
+- CP3：临时库归现有 run owner，计数覆盖主库、独立 fixture 与复制，文件身份支持 staging 发布；正常/失败/取消复用 scope 退出，已授权孤儿 run 仅在原有归属、进程、句柄与引用安全检查成立后回收，不归档整库。借用方不拥有清理权。真实 SQLite 文件、连接/WAL/SHM 与异常退出联动仍待验。
+- CP4：主要 shell、Mix、Node、Python、原生验收路径已迁移；证据目录不再是常规 test DB 容器。旧 frozen DB 和跨次 replay 不再自动恢复；R01/R03 等须按当前业务义务重新锚定授权资源。现有无人值守 CI 尚无可信外部人工批准入口，DB 相关 gate 当前 fail-closed，不能签为已恢复 CI。涉及真实 DB 的测试族未复跑，兼容性仍待验证。
+- CP5：无建库验证已实跑：database_resource + test_env Node/Shell 19/19；独立 Elixir 配置/拒绝 6/6；umbrella MIX_ENV=test mix compile --warnings-as-errors exit 0；Tauri cargo check --offline exit 0；真实 mix ecto.create/drop exit 1（预期拒绝）；无资源 Repo.config exit 64（预期拒绝）。未启动应用、未执行实际建库、迁移、重连、恢复或桌面端到端验收。不以这些局部证据代签 CP1–CP5 全部完成。
+- 后续封闭条件：以作者另行批准的最小合成临时库数量和一次 run 为边界，实测创建/迁移/重连、资源限额、正常/异常退出、复制与隔离，再决定原生和 CI 的各自授权窗口；不得使用真实 dev/stage 承担破坏性测试，不得重建历史冻结库。
+
+状态继续 **doing**，无提交、无推送。
+
+#### CP1–CP5 继续实施与跨平台纠偏（2026-12-05）
+
+作者明确指出本应用不是只跑 Mac，故 CP1–CP5 的产品契约与生命周期目标覆盖 macOS、Windows、Linux；原 B84 的 Mac 原生验收历史边界不等于新数据库治理的设计边界。已收敛同轮不同原生场景的独立 DB 路径/双向 owner 绑定；证据读方与 runner 消费同一分配，非绑定或不在本 run 的路径拒绝；原生/Release 验收预置获批资源，正式用户首次建库与工程预置分开。复制前核验源归属、未 checkpoint WAL/journal 及外部源打开状态，复制后核验源稳定性，不把 sidecar 当普通复制 payload；owner 正常收尾前核验子进程/句柄，不能收口则非零并保留待安全回收资源。此处是工程边界，不是 OS 对同 UID 恶意任意命令的隔离。纯检查入口不启动 Repo。
+
+- CP1：修正 SQLite 本地 Windows 盘符 URI、Unix 路径、中文/空格及 Tauri 首次创建前路径校验；同时规范 owner 创建/借用/reap 的真实路径身份（Mac /var 与 /private/var）。当前明确拒绝 UNC、设备路径及 URI 歧义字符；正式用户目录仍由 Tauri 系统 API 决定。独立用例不再依赖仓库本地真实 DB。
+- CP2：场景绑定只登记路径，不自行分配；申请、分配、复制仍须人工授权。Windows 工程进程树 owner 当前不足以证明退出回收，明确在授权前拒绝，而非生成不可回收库。不能把此拒绝签为跨平台 CP2/CP3 全部完成。
+- CP3：修复不同批次误共享主库、复制一致性及收口条件；完整 Node/Shell 资源作用域回归第一次 88/96（8 项 Mac 路径身份不一致），统一 canonical path 后 96/96。Windows 原生 Job Object 等拥有者实现及真实 SQLite 回收、Windows 正式 sidecar 子孙回收仍开放；Linux 真实执行仍无证据。不能仅据代码分支/字符串测试签收。
+- CP4：既有三平台 CI matrix 已加入独立无 DB Elixir 路径契约及 Rust 路径用例；Windows runner 与现 release 保持 windows-2022。历史冻结库重锚、依赖 DB 的 CI 批次人工授权入口和真实验收仍开放；没有触发远端 CI，没有推送。
+- CP5：本轮 Mac 实跑 Node/Shell 96/96（包含完整 scope 原用例）、Elixir 7/7（含 Unix/Windows 路径规则），umbrella warnings-as-errors 编译通过；cargo check 通过，cargo test --offline --lib database_local_path_contract 1/1。独立三库正向 probe 已编写，尚未执行。普通继续不是建库授权；不运行任何可能隐式建库的验收，dev/stage 不用于破坏性测试。Windows/Linux 未实机验证。
+状态仍 doing；CP3–CP5 不完整，不为完成率伪造 PASS。后续先完成 Windows owner 的正确实现及无库进程生命周期验证，并按作者明确授权完成有界合成 DB 正向验收及跨平台证据。
+
+#### CP3 跨平台进程所有权实施与 CP4 无库门禁（2026-12-06）
+
+- 复用一个原生进程所有权模块 `frontend/src-tauri/src/process_owner.rs`：Unix 进程组有界 TERM/KILL 与整组退出核对，桌面 sidecar 由父进程生命周期管道监视；Windows 采用不可继承 Job Object handle、先分配后释放的 bootstrap、active-process 核对及 kill-on-close。Windows 工程 helper `scripts/lib/process_owner_cli.rs` 复用同一模块，不另建平行进程实现。
+- Tauri 在等待就绪之前登记 owner，退出与启动共享关闭门禁；移除正式产品中的验收专用环境识别/分支，Windows PATH 使用原生继承。test_env Windows 按已登记 job receipt 收口，缺 receipt 不报告成功；Unix 原有 process-group/borrow/reaper 契约保留。Windows 孤儿 scratch 的外部句柄核验与自动 reap 仍未闭合；Unix 工程 runner 的宿主硬退出仍依赖原有安全 reaper，不能把桌面 supervisor 的实测代签为工程 runner 即时回收。
+- CP4：新增 `scripts/lib/process_owner.test.mjs`，只使用普通临时文本文件及真实子孙进程；加入既有 macOS/Windows/Linux CI matrix，在显式 rustc 构建后运行，不由建库或启动 Repo 触发。Windows 工程建库仍拒绝，待实机及回收证明后处理。CI 可信人工批准与旧 DB 验收依赖重锚仍开放。
+- 本机实测：原 Node/Shell 回归 96/96；新增三组真实进程用例 3/3（根进程先退出、主动停止、宿主强杀，确认整树结束）；Rust process_owner 单测 1/1，Tauri cargo check --offline 与 git diff --check 通过。独立 rustc 工程 helper 编译有一条仅此入口未使用桌面 spawn_parent_watched 的 dead_code warning，不影响运行；Tauri 本身编译通过。Windows runner 当前离线，Linux 无实机结果，未触发远端 CI；Windows 代码尚未实际编译运行。
+- 当时状态（历史）：doing。CP3/CP4 未全闭环，CP5 正向建库仍需具体授权。未启动真实数据库应用、未新建数据库/工作树、未提交/推送；保留并行 WIP，不以局部证据签收 B84。
+
+#### CP3 跨平台执行环境核对与 Linux 局部验证（2026-12-06）
+
+- Mac 实机 M5 Max/arm64，Docker Desktop 当前 daemon 为 Linux arm64 29.4.1；实际只读隔离容器请求 `--device=/dev/kvm` 失败（no such file or directory）。Colima 0.10.1 已安装，支持 `--nested-virtualization`，现有 default 为停止的 VZ/ARM64、4 CPU/8GiB/60GiB，nestedVirtualization=false。候选 Windows ARM 路径是独立 Colima VZ + nested KVM + dockur/windows-arm，须先证明 /dev/kvm 与实际 Windows guest 可用；不修改现有 profile 或服务。现有 Windows runner 仍离线；未创建 Windows VM。ARM Windows 不代签 Windows x64 release 整体。
+- Linux 完整 Rust/Node 原生 owner 测试尚未运行：临时 `node:24-trixie-slim` 拉取先因非交互 PATH 缺 credential helper 失败，补齐现有 Docker helper PATH 后 registry blob 下载 EOF。Windows x86_64-pc-windows-msvc 目标 std 下载 TLS handshake EOF，rustup 已回滚，目标未安装（仅原 aarch64-apple-darwin），遗留 0 字节下载缓存。均不是代码测试失败。
+- Linux 局部实测：使用已缓存 gitlab/gitlab-ce:17.11.3-ce.0 的独立 linux/amd64 容器，覆盖 entrypoint，仅运行 Python/Bash，不启动 GitLab、不挂载其现用数据。网络关闭、根文件系统只读、临时 tmpfs，仅挂载本仓库 `scripts/lib/process_tree.sh`（SHA256 5df4c7d3709019545bbbbdadfe98f52c6908cc9fe6e92748c6a816e2f2c2eb2e）。两个真实进程场景 2/2：根进程已退出、根进程仍存活，子孙均忽略 TERM，确认 KILL 后整组无非僵尸存活进程且独立 sentinel 未受影响。退出码 0；这仅证明既有 Shell 进程组回收在本 Linux 容器有效，不代签新 Rust supervisor/Node scope/桌面 release。所有本轮临时容器已退出并移除，未安装新镜像、未创建项目数据库或工作树。dev/stage 主文件 SHA256 与此前一致。
+- 状态仍 doing：优先恢复可用 Windows 实机 runner，或在资源边界确定后建立独立 Windows ARM 验证环境；保留 Windows 工程建库关闭状态。CP4/CP5 未签，不因网络/环境受阻弱化验收。
+
+#### 作者最新裁决：收回跨平台验证支线（2026-12-06）
+
+多平台设计定下即可，当前不再推进 Windows/Linux 实机验证、交叉编译补证或 Docker/Colima/Windows VM 环境搭建。已完成的设计、代码和真实证据保留，Windows/Linux 未验证或未闭环项记为 deferred（不记 PASS）；既有平台验收义务留待对应平台发布前完成。此前“优先恢复 Windows runner/建立 VM”的下一步被本裁决取代。平台专属问题不再阻塞当前 B84 数据库治理子范围；但 Windows 工程建库仍 fail-closed，不放宽作者数据库最高约束。当前以 Mac 主工作树为本轮执行基线，先收口 CP4 现役路径/审批入口/生命周期消费及不建库验证，再执行独立授权的 CP5 最小合成临时库正向验收（已准备三库 probe，普通开工或继续仍非建库许可）。无人值守 CI 不自授建库权，依赖已删除历史库的业务验收须按其任务当前目标重锚，不为 B84 复活历史库或重跑所有 B87 业务场景。确认本轮资源治理闭环后恢复 B94，再完成 R19；不以平台延期替代数据库正向验收或抹去现有缺口。当前 B84 数据库治理子范围仍 doing，其余债务保持 deferred。
+
+#### CP4 入口收敛与 CP5 实际授权通道阻塞（2026-12-06）
+
+- 普通 Node SQLite 文件连接不再调用 provisionDatabase；读写/只读均绑定现有物理路径及 mode=rw/ro URI（Node 24.19.0 原生驱动支持 SQLITE_OPEN_URI），新增文件必须显式走现有分配/复制 owner。迁移 12 个 fixture builder 与 5 个测试构造入口，保留所有原业务断言；B71 故障注入改为消费现有场景资源绑定，不再推导 artifacts/database。CP5 probe 增加第四文件普通打开与显式分配拒绝断言，未实际执行正向建库。
+- CI/Nightly/Release 的数据库准备与测试消费合为同一 test_env run，移除 pre-commit 旧 --dir；无人值守无批准仍明确非零，不新增自授许可或削弱测试。修正 NEXT 超出说明预算及状态锚点问题，原 doing 状态不改。无 DB 回归 96/96 Node/Shell、7/7 Elixir、变更 JS/Shell 语法、4 个 workflow/hook YAML 解析、NEXT 与 git diff --check 均通过。数据库依赖测试族、全量 static scan 和提交门禁尚未通过真实运行；不代签 CP4 全量验收。
+- 作者针对上一轮限定最多 3 个合成临时库的验收方案回复“好开始”。CP5 实际入口仍要求维护者交互式终端，WebCodex 仅提供非 TTY 管道。本轮执行同一三库命令的无交互准入反例返回 64，空 scope 已回收、数据库创建 0；不模拟 TTY/代填人类确认，不伪造授权记录。真实终端以 node scripts/lib/test_env.mjs run --database-limit 3 --database-purpose 'B84 CP5 synthetic database lifecycle' --database-source synthetic -- node scripts/database_resource_lifecycle_check.mjs 进入，实际提示 CREATE 3；正向验收须另有真实执行及外层 scope_removed 证据。开发/历史 stage 主文件哈希与前次一致，存量 2 业务库+4 pnpm 索引，工作树仅原主树。未提交/推送（已安装 pre-commit 门禁依赖实际 DB，不借 CP5 三库范围扩大授权）。Windows/Linux 仍延期。B84 继续 doing，待 CP5 及最终复核后恢复 B94→R19。
+
+#### CP2 对话授权与 CP5 三库专项正向验收（2026-12-06）
+
+- 作者对本轮限定的三库方案及授权通道收口明确回复“同意”。授权入口现接受具体事前对话决策的调用方据实记录，匹配命令、用途、数据源、数量上限、受限父目录，再由唯一 test_env owner 生成当前 run grant；原人工终端路径仍消费同一 grant。无具体批准仍拒绝，不新增审批服务。记录是调用方对真实人类批准的证明陈述，不是 ChatGPT 签名或可信身份令牌；程序只能检查计划绑定及当前 run 额度/生命周期，不能验证调用者是否伪造批准内容或在另一次 run 重放同一陈述。此限制按同 UID 工程边界如实保留；不得用伪造记录或重放代替新批准。
+- 无库回归：Node/Shell 98/98（新增批准方案绑定的纯正反例及实际准入拒绝）、Elixir 7/7、Node 语法及 git diff --check 均通过。
+- CP5 一次真实正向 run `fc8933da48bf5717`，exit=0，实际分配 3/3（合成主库迁移、Ecto 物理路径连接、复制库独立写入、被 SIGKILL 子进程使用的 WAL 模式库；第四文件普通打开和显式分配均拒绝）。外层 receipt `tree_finalized=true`、`scope_removed=true`、`scratch_retained=false`；独立检查实际 scope 不存在。receipt：`artifacts/b84-database-governance-20261205/cp5-lifecycle/fc8933da48bf5717-57404-1.json`，SHA256 `aab8bd95516d6ab551d1a3b547c5775525f04fd62d128528119f9a032e8ebd2a`；不保留数据库。
+- 现有两业务库主文件 SHA256 与执行前一致；仓库仅原 2 业务库+4 pnpm 索引及原业务库 sidecars。原主工作树未变化；本轮批准的三次创建已经全部消费，不允许自动重跑或追加。
+- **CP5 最小真实生命周期专项已通过**。B84 当前仍 doing：本轮证据验证了实际核心机制，不覆盖全部现役 SQLite IO fixture/业务验收调用方，也不代签完整 static scan、pre-commit 或自动 CI。后者仍需核定必要测试及独立具体批准；跨平台发布补证继续 deferred。最终 Review 与分组提交尚未完成，未提交或推送，不能将 142 个混合 WIP 文件整体作为已验证改动。下一步只做范围内最终复核、处理确需的提交门禁与 B84 收尾，不重复 CP5 三库验收，不新建框架。
+
+#### 最终 Review：旧数据库执行路径退役（2026-12-06）
+
+作者要求彻查并删除已经失去职责的逻辑，不保留旧运行机制或兼容层。依据当前唯一常驻开发库、独立授权 run 资源契约和原生桌面验收边界，实施以下删除与收敛：
+
+- 彻底删除 `scripts/stage.sh`、`scripts/verify_stage_process_ownership.sh`（338+123 行），移除 native runner 场景注册及 manifest 特例；非 release prod 不再有历史 stage 启动方式。诊断脚本不再从 dev 自动回退 stage。保留真实 stage 作品数据，保留现役 Tauri sidecar/process_owner 进程生命周期义务；删除旧启动器不代签实际 release 验收。
+- B28 退役 `copy-source`、旧失败批次数据库副本恢复、特定历史源码变更校验及跨批次拼接 wire/AX/日志/报告分支；原生 48 项矩阵及两个只读 followup 判据仍保留，截图要求统一回 8 张。同一次真实 run 的采纳、刷新、阅读投影、缺目标、上下文与隔离义务不删除；原历史补测中的范围标题、零采纳及原数据保护仍须在需要时以现役同源场景重锚，不把旧分支删除当作语义 PASS。
+- B71 退役 `restore-pending`、restored-pending 旧整库来源验证/复制、专用驱动/核验及无消费者的旧纯判据；保留现役 pending/accept/discard/Why/同一运行内的 refresh/resume/backend restart 与持久业务检查。历史已交付候选恢复的验收义务按当前产品路径重锚，不恢复历史库。
+- R01 删除 `request_cost_reference_source_check.mjs`（135 行）及写死 2026-11-13 full 路径/SHA/provenance 的 `rebuild-snapshot`；完整副本 owner 不提供任何历史来源或输出范围默认值，必须显式输入来源及固定路径、SHA、输出范围，并由既有资源 owner 批准。保留实际行/引用日志、完整副本一致性、restore/preflight/prepare/capture/verify 等当前契约；R01/R19 真实来源须按其任务重新锚定，当前不自动生成历史副本。原旧路径测试改为无默认来源/错绑定在读取前拒绝的独立纯反例。
+- 现役 README、注册、CLI 和 import 同步删除相应引用；旧报告、历史验收原件和必要业务义务保留。旧 replay 环境输入只保留明确 fail-closed 拒绝，不再有执行分支；旧测试目录变量只在环境清理及拒绝/隔离反例出现，不作兼容路径。
+- 延续前一轮 Review：对话授权完整计划绑定新增明确的全新 archive 证据目录，执行前原子预留既有证据位置，防普通调用意外重复消费同一具体决定；同 UID 任意代码仍不是密码学可信审批。字面 fixture 不允许 DB/sidecar，构造 fixture 在发布前要求真实已分配库与一致性；计数证据读取失败不跳过外层收尾。原有 CP5 三库 run 已消费，不因改动而擅自重跑。
+- 验证：本机变更 JS/Shell 语法检查通过；12 个 Node 无库规则/作用域/现役 B28/B71/R01/manifest 测试文件共 299/299，Elixir 独立资源契约 7/7，NEXT、git diff --check 通过。此次删除路径的旧符号/入口无现役执行引用；未执行需要真实库的 IO/full suite、桌面业务回归及提交 hook。保留 CP5 原真实专项证据与新增纯反例，最新完整正向链及提交门禁尚未独立签收。B84 继续 doing，非 Mac 实机延期，未提交/推送，不混入并行 WIP。
+
+#### 最终 Review：R01 现役资源契约与历史路径脱钩（2026-12-06）
+
+- 彻查剩余 R01/R19 消费后，不删除仍承担现役请求成本、3/10/20 真实输入、原始引用日志/运行清单和同源 A/B 义务的通用测量 owner。删除 manifest 对 `artifacts/model-contracts/b87-r01/.../source-snapshot/` 的强制布局与合成路径占位；快照位置使用规范化绝对物理路径，创建、manifest、preflight、restore、prepare 同源。preflight/restore 复用 verifySnapshotFiles，要求两个副本实际属于本批准 run、目录绑定一致、无待 checkpoint WAL/journal、字节一致；prepare 消费同 run 冻结 full 而非再打开原作者源库，并核对恢复记录与实际 manifest。缺业务内容/引用签名的旧快照不再补写兼容；零条真实引用是合法非负计数。
+- 同步修改现役 fixture 的真实发布位置、独立目录错绑反例与原有字节篡改/缺表反例（缺表反例需保持两份快照字节相等才能到达原 SQL 判据），不改变真实成本/语义门槛。R01 批次入口在写日志/启动 runner 前要求已批准 owner；注册 YAML、R01 卡和 README 不再要求已删除的 2026-11-13 固定源、15 部作品、240 条引用或历史回放输入作为当前运行基线。历史记录保留，R19 最终同源素材与 B94 完整 DoD 不变。
+- 最新验证：8 个 Node 无库规则/作用域/成本测试文件共 186/186（含新目录错绑反例）；Elixir 7/7；73 个变更 JS 与 10 个 Shell 语法检查无错误；R01 YAML 解析、NEXT 与 git diff --check 通过。存量 dev/stage SHA256 不变。累计明确删除 3 个文件、596 行（stage 启动、stage 专用验收、历史 R01 固定源诊断），此前 B28/B71 跨批次 DB replay 与 R01 固定重建/兼容分支也已删除；对应现役引用已核查。实际 SQLite IO fixture 及新同 run 原生成本路径尚未实跑，不用纯回归代签。
+- 本轮未创建数据库、未重复 CP5、未使用真实作者库做测试、未新建工作树。B84 当前仍 doing：历史退役和现役资源绑定的代码收敛已推进，最终须依据当前实际 IO 消费及适用提交门禁完成最小有界验证（已有三库 CP5 证据仍有效于其执行版本，批准额度已消费），不为收尾重建历史库。没有提交/推送，不混入 B94 等其他 WIP。Windows/Linux 继续延期；不再扩展治理或平台范围。
+
+#### 最终 Review：最小 IO 复验与提交门禁准备（2026-12-06）
+
+- 核到 R01 preflight IO 用例复制了完整 source/full/work，但 native manifest 仍绑定原模板目录。已修改现役用例，仅复制必要 full/work 快照（少创建 1 个独立 source 副本），先分别证明冻结 manifest 错绑与 snapshot manifest 错绑被拒绝，再显式绑定实际副本；保留原 frozen/hash/内容/目标作品/运行清单/恢复不覆盖反例。现有 prepare 正例增加共享资源实际 preflight 通过断言，不新增平行 fixture 或测试脚本。语法通过，未执行 DB-dependent 用例。
+- 最新实际无库门禁：quality_manifest_check 通过（42 scenarios / 1 drafts / 43 manifests，B94 新 native 场景尚缺 manifest 的 warning 归 B94）；frontend_audit --quick 27 PASS/0 WARN/0 FAIL（快速模式不构建）；NEXT、git diff --check 通过；dev/stage 主文件 SHA256 不变。历史 b27 snapshots JSON 中旧 DB 路径是原始历史证据的声明，不改写历史事实；现役代码中旧变量只作清除与拒绝测试。
+- 最小后续批准计划（尚未获本次具体批准，未执行）：一个现有 test_env owned run，合成来源，最多 9 次 DB 分配。选取 request_cost_capture_io.test.mjs 两个现役用例（“冻结边界：history/frozen=false 不能 preflight；快照 hash/内容/运行清单/目标作品不符拒绝”与“prepare：冻结 manifest + 真实 seed/DB 生成不含作者文本的 config”）。同 run 共享 source/full/work 3 库；前一用例必要快照副本 2 + 恢复目标 1；后一用例初始 batch 模板 1 + 工作副本 1；另 1 库由 novel_test_db_prepare 迁移并供 I3 提交门禁与必要静态扫描中的现役场景不变量复用。只在系统临时目录的本 run 内分配；不使用任何作者数据、不调用真实模型、不启动真实桌面、不保留 DB。保留唯一批准与实际退出回执，额度耗尽或任何实质失败不自动重建/追加/绕 gate。计划仅证明上述变化边界，不代签全量业务套件或 R19。
+- 现有三库专项批准已耗尽；普通继续不构成另行批准，当前新增数据库 0，未创建工作树，未提交/推送。B84 继续 doing；最后必要的真实 IO 与提交门禁经明确批准后再执行，按实际验证证据及混合 WIP 边界独立分组收尾，不再拓展历史路径重构。
+
+#### 作者复核：预检不复制数据库（2026-12-06）
+
+作者质疑 R01 预检复制整套源夹具的合理性。确认预检职责仅为只读准入判断，不因修改 JSON 声明而复制 DB。上一节“只复制 full/work”的处理仍属不必要复制，9 库批准计划撤销（从未执行）。已删除 capture IO 预检中的 source/full/work 副本、额外 restore 及复制专用 import；预检只借用同 run 共享冻结资源，独立 JSON 副本验证未冻结、错路径、hash、目标作品、输出冲突，核共享模板哈希不变。快照自身声明错绑与两种实际运行清单不一致反例由已有独占 snapshot IO 用例持有；恢复的 hash 篡改测试直接改自己的可变快照，不再另复制 full/work，保留已存在目标拒绝、权限及无目标残留断言。prepare 复用已经恢复的 batch 验证不覆盖。不新建测试体系，不降低原有独立判据。两份 JS 语法与 git diff --check 通过；真实 IO 尚未执行，新增数据库 0，dev/stage SHA256 不变。
+
+仍需区分预检不额外分配，与上游 fixture 首次物化会生成 source/full/work 三份库的既有设计；不能把后者称为零建库。原 full/work 均为字节相同的只读基线这一重复职责应先核是否有现役必要性，再核最小验收额度；不再申请先前 9 库方案，也不因旧测试要求保留无用镜像。作者未批准新的建库范围。未提交、未推送，B84 保持 doing。
+
+#### 作者纠偏：按全项目架构与交付价值收口（2026-12-06）
+
+作者要求从整体软件工程与技术架构出发，不在局部测试不断钻细节。按项目画像（未发布、个人长期桌面应用、系统重构）、愿景与 AGENTS 现有设计原则，回到 quality-gates §2.5 的统一责任与独立性规则：
+
+- 产品层只承担正常作者操作、持久化、平台路径与进程生命周期，不感知验收；工程入口与既有 test_env/Repo 测试支撑承担资源选择、授权、隔离、回收。证据层消费已确定资源及其事实，不拥有第二套 DB 管理机制。按场景真实读写行为与独立状态需求选择纯验证、共享只读基线、Sandbox 事务或独立运行库；不以文件数量、测试数、历史结构或局部通过作为架构正确性的目标。
+- R01 full/work 的相同冻结职责及强制相等已核实；同 run 已冻结合成源可直接充当基线，外部可变作者源不能因此混入可写实验。此前预检重复复制已删除。后续若当前实际成本测量需要该链，按统一基线/运行状态分离原则删除冗余镜像及关联协议；不为历史诊断提前展开另一次大型局部重构。保留现役同源可比性、实际引用/清单与完整数据隔离义务，未验证不签 PASS。
+- B84 本轮完成判据是统一资源契约及其现役工程入口的安全、正确、可执行、可维护，而不是全面优化所有历史 IO fixture。优先核定共享机制及真正阻塞当前研发的门禁，避免重复的局部优化扩大收尾范围；只修当前必要根因，不增加审批服务、生命周期框架或任意特例。既有完整三库专项、退役清理和无库证据保留，但最新真实 IO 回归及提交门禁仍有缺证，普通 CI 无批准的 DB 检查仍 fail-closed；不借此宣称全部门禁恢复。
+- 当前混合工作树实查 164 个变更路径（其中 scripts 102），HEAD 1a294f28，index 空；不能将其整体归为 B84 或整批提交。按已确认边界收尾、核必要资源授权与验证，再隔离提交，恢复 B94 完整 DoD → R19。不另开工作树，不增加平台环境，不重复三库验收或恢复历史 DB。当前 R01 仅完成只读调用链职责核对，未实施新一轮镜像协议重构。本轮只调整工程设计中的过时接口及收口安排，未建库、未提交、未推送；B84 仍 doing。
+
+#### 方案 B：全项目工程运行体系收敛（2026-12-06 作者批准实施）
+
+沿用原 B84，不另建基础设施任务。既有 CP1–CP5 的路径、审批、资源生命周期、现役入口及独立验收义务保留；以下 C1–C5 为其最后架构收口的实施顺序，不因改名重跑已通过的专项。
+
+| 检查点 | 责任和退役范围 | 独立退出条件 | 状态 |
+|---|---|---|---|
+| C1 工程入口与门禁 | 现有扫描、Hook、CI/Nightly/Release 按实际资源需求分层；删除静态扫描前置建库与每次 commit 的 I3 强制建库；完整集成不变量保留。 | 无批准时无库检查仍执行，DB 组明确 blocked；有限报告不能签收 full；真实失败不豁免。 | doing |
+| C2 所有权 | 统一批次 owner，已删除旧 detached 监督器/重复 PID；复用原生 supervisor 承载 DB run 宿主退出，实际嵌套借用按可核身份收口。 | Mac 普通进程/文件正反例已验；真实 DB/原生退出链并入 C5，非 Mac 补证延期。 | doing |
+| C3 数据与证据 | 已迁移 R01 唯一冻结基线及独立可写批次，删除 full/work 双镜像和重复字段；保留独立事实判据。 | 无库回归及实际调用审计已验，必要 SQLite IO 实证并入 C5。 | doing |
+| C4 退役 | 已删除 stage 启动/专用验收/R01 固定源/独立 detached 监督器（4 文件909行）、无消费者 copyScopedTree、旧双镜像、原生模式选择、重复传参与归属豁免；旧请求仅明确拒绝。历史证据不改。 | 现役引用与无库回归已验，C5 复核集成不回退旧路径。 | doing（实现收口） |
+| C5 集成与交付 | 按下方最小批准计划实测现役资源/后端/原生链，独立 Review 并隔离混合 WIP 分组提交；再恢复 B94 完整 DoD → R19。 | 最新实际证据、资源回收、作者库不变；未授权/缺证不签收。 | doing（待具体建库批准） |
+
+作者数据库/工作树最高约束仍生效，既有三库批准已消费。本次同意方案不授权新的库或工作树；不改平台环境、不新增审批或资源服务。所有未知的人工消费者、远端 CI 审批机制与尚未执行的 DB/平台证据如实登记，不将暂时阻塞通过新增历史兼容代码解决。
+
+#### C1 实施与本机验证（2026-12-06）
+
+- 现役扫描入口按真实资源需求分层：静态组不准备数据库；完整组保留 I1/I2/I3/N-NARR/I-CACHE，未批准明确 blocked，退出 65（存在其他真实失败时仍非零）；static-only 独立报告、不得冒充完整签收或覆盖完整基线。
+- pre-commit 收敛为无库的 staged diff 检查及 frontend audit；CI/Nightly/Release 保留数据库准入和必要集成检查。CI 原有 87 个 Node 测试文件按真实 SQLite 依赖划分为 19 个 IO 文件及其 68 个无库补集，保留原测试集合；未获批准不执行 IO 组。远端真实授权通道尚未核实，不签远端 PASS。
+- 生产持久化路径校验与测试工程准入分离，测试 adapter 仅在 test 环境加载；release 参数、安装包及端口预检早于数据库准入和隔离 HOME 创建。工具链测试改为约束现役准入、绑定、恢复/准备顺序，而非已删除的 reset 函数。
+- C4 已确定无消费者的 copyScopedTree 删除，不增加兼容包装。C2/C3 尚未实施；后续优先收敛真实所有权消费者，不提前扩大 R01 局部重构。
+- 实际本机证据：CI 68 文件无库组 2109/2109；独立 helper 27/27（修正现役工具链断言后）；资源契约与 scope 测试 101/101；无库 Elixir 8/8；release 前置专项 8/8（已计入 2109）。CI IO 无批准实跑明确 blocked/65，未启动 SQLite 用例。MIX_ENV=test 编译及 warnings-as-errors 通过。真实 static-only 完整范围 21 项：14 pass、5 not_selected（数据库运行时组）、2 工具非零（Credo/Gitleaks）；处置后仅 B94 session_message_read.ex:78 nesting 为未解决阻塞，未改 B94 业务或放宽 disposition。静态报告先于最后一次工具链测试/注释调整，不作为最终全树签收证据。
+- C1 代码实现及本机资源分层机制验证已完成；完整 DB 集成、远端 CI 与全树门禁仍未签收，C1 保持 doing，B84 不标 done。既有三库批准已消费，本轮零新增数据库、零新增工作树；未提交、未推送，不混入并行 B94 WIP。
+
+#### C2 现役批次所有权迁移（2026-12-06）
+
+- C1 复验：最新实际无库 CI 补集 2109/2109、release 预检 8/8（已包含）、scope/授权初次 101/101、Elixir 8/8、前端 audit 27/27。真实 static-only --quick 扫描 13 pass、2 工具非零（Credo/Gitleaks）、1 quick skipped、5 not_selected；唯一未处置阻断是 B94 session_message_read.ex:78 Nesting，保留真实报告，归 B94，不降低门禁。期间 release 文件 revision 已变化，核读最新实现并复验，拒绝覆盖并行修改。C1 分层机制已验，完整 DB/远端集成证据待 C5。
+- 现役 `dogfood_run_detached.sh`（313 行）已整体删除；AU08/AU12/AU15/Q1C/UA01/VS00G 六个 native batch 删除 --detach/--status/nohup、自管 PID 文件和兼容执行模式；连同 B27 request-source batch 共七个入口改为严格单 tag、先核已批准外层 owner 再开始证据写入/进程/Provider 准备，去除无消费者的 runner.pid。场景业务驱动、预注册、typed wait、实际状态/日志、失败证据与模型卸载义务保留。长跑由现有受监督 Job 或前台终端持有完整 test_env run，不另建管理器。现役 README 已迁移；历史 B37 记录及 native_run_manifest 对旧终止/源指纹证据的只读消费保留。
+- 无库回归新增七入口的非法/旧参数（64）、未授权合法请求（65）与无 artifacts 副作用反例；scope/授权/入口 102/102。现役脚本静态核查未发现原 nohup/start_new_session=True 等独立脱离启动路径，不把 test_env 按明确 owner 创建进程组的机制误作旧 detached。宿主 owner 被 SIGKILL 等异常退出的工程整树回收仍需复核，不以本次入口退役代签 C2。
+- 历史 P1 原生证据读取旧断言要求数据库仍存在，实际 cleanup-wave6-result.json 已记录其主库及 WAL/SHM 回收。清除证据 fixture 中默认创建的假 SQLite 文本文件与旧持久 DB 存在断言；保留历史 pass/scoped、失败优先、原始 transport/AX/指纹和缺证义务，明确当前实际 DB inventory 为空，不复活已删库。native_run_manifest 21/21（含本机历史证据）；quality manifest 42 scenarios/1 draft（B94 新场景待登记 warning 保留）；NEXT、git diff --check 通过。
+- 本轮实际新增 DB=0，dev/stage 主文件 SHA256 不变，唯一原主工作树保留。未提交、未推送、未执行真实原生/模型或 IO 数据库回归。下一步只收口 C2 异常退出责任与必要普通进程验证，随后 C3 统一基线/运行状态、删除 R01 冗余镜像。C1/C2/C4 继续 doing，不扩大工程框架或复建历史数据。
+
+#### C2 宿主异常退出与 C3 冻结基线收敛（2026-12-06）
+
+- C2 复用已存在的 process_owner.rs/工程 CLI 控制协议，Unix 工程监督器以实际直接父子关系检测宿主退出，登记后才放行真实 owned group；获批准 DB 外层 run 必须消费 native owner，无自动构建，普通 Unix 无库检查保持轻量。监督器未确认时不擅自强杀 Unix supervisor 或删除仍可能有 writer 的目录。对已实际核实 Unix 祖先与同组关系的嵌套 borrow 记录，恢复时必须同时核对应 registered supervisor 已退出、有效 drain 和借用 PID 已结束，才能判定中断 lease 已收口；未证明外部借用与启动窗口仍 fail-closed。未新增资源管理服务。
+- 实际 Mac 无库 native tests 7/7，含桌面管道/工程控制协议各 root exit、stop、parent SIGKILL，以及真实 test_env owner 强杀且嵌套 borrow 无释放回调，实际普通文件句柄/父子退出、drain 与 reaper 回收（非 DB scope 归档）均通过。普通 scope/批准边界 102/102（既有未知/外部借用保护反例保持通过）。已显式构建 ignored target/process-owner 原生 helper；Rust standalone 有既有未消费产品 spawn_parent_watched 的 dead_code warning。Windows/Linux 实机延期，实际 DB scope 的删库回收及真实桌面特殊进程归属需 C5，不以纯实测代签。
+- C3 删除 createCompleteSnapshot / assertFrozenFullPath / verifySnapshotFiles 和 full/work 双镜像协议；freezeBaseline 只绑定已批准且已分配的 checkpointed 现有库，前后核 SHA，唯一 snapshot.path/sha256，元数据目录不创建数据库；verifyBaseline 复用实际资源身份。共享 20 表 capture fixture 由 source/full/work 三库收敛为直接使用同 run 已构造的一个只读基线；14 表 snapshot fixture 按独立查询职责保留且默认直接复用，只在真实破坏性 case 需要变异时显式隔离一个副本。restoreSnapshot 只为独立可写 batch 调用已有 copyDatabaseFile，恢复初始 SHA 必须实测等于基线才写不可覆盖回执；prepare/预检/manifest 同一基线，不重复源 SHA 或虚构位置。不改真实作者库，不为历史快照补字段或留双轨；schema b87-r01-frozen-baseline/v1。保留原运行清单、durable 拒绝、引用日志、逐表/业务 canon、setup 独立判据及同源 R19 义务。
+- 实际纯成本回归 86/86；最新 68 个独立 Node CI 文件 2109/2109，含迁移后的纯成本判定；最新 native owner 7/7、scope 102/102。变更 JS 77、Shell 16 语法通过；现役源码未发现旧双镜像函数/文件/字段执行引用。真实 SQLite IO 19 文件组未执行；不重跑已用完批准额度的 CP5，不代签新协议。最终只对当前实际必要 IO 核定最小资源计划，另获明确批准。
+- C1 已实测分层但完整门禁未签；C2/C3 主要实现与无库机制证据已具备，C4 只清理确认的剩余现役旧 runner/字段/文档与专属测试，C5 做必要真实 IO、门禁与分组提交。禁止扩展框架、恢复历史库或混入 B94 业务 WIP。本轮未提交、未推送，B84 保持 doing。
+
+#### C4 退役收口及 C5 最小验收计划（2026-12-06）
+
+- C4 已移除 tauri runner 内部无第二执行面的 NATIVE_SYSTEM_DRIVER 选择与判断、十个原生批次及 quality_accept 的旧传参，迁移现役 registry/manifest/README 和专属测试；仅入口明确拒绝遗留非原生命令和历史 replay 请求，防止旧命令误触发实际写入，不保留旧模式或历史数据库恢复实现。删除 reaper 的 allowUnverifiedChildren 参数、CLI 豁免与对应已无效的正向断言，保留无法证明归属时不回收的反例。发现两处实际质量测试 fixture 在复制 test_env 时缺真实 database_resource 依赖，修正依赖而非伪造 grant。工程验收/release-layer/原生代理/verdict 60/60、quality manifest 42 scenarios/1 draft/43 manifests（B94 待登记 warning）、NEXT、git diff --check 通过。已有 C1–C3 无库实证保留，不重跑以凑测试数。
+- **C5 计划尚未获本次具体建库批准，以下均未执行**。不重复原三库 CP5（其授权已消耗），以一个新的已批准 test_env run、同一系统临时父目录下唯一 owned scratch 为边界，合成数据，无外部真实作者数据、无真实模型生成、无新 worktree、无跨平台环境。拟新增最多 **7 个**数据库，其中前 6 个用于实际后端及必要 R01 IO，最后 1 个仅在真实 Mac release 启动路径确证隔离且当前源码包就绪时消费；条件不成立不创建，不以旧 release 代签。数量为累计分配（包括副本），不是峰值驻留数。
+  1. 主测试库 1：`novel_test_db_prepare` 一次迁移并绑定，先执行现有后端测试（正常测试环境 stub；禁止真实模型/额外分配）与 `ai_static_scan.sh --top 10` 的完整 I3/I1/I2/N-NARR/I-CACHE 门禁，串行复用此库及 SQL Sandbox，不 reset。实际失败归责任任务，不以改变断言、历史豁免或 quick 报告通过。
+  2. R01 20 表 capture IO 3：只选 `request_cost_capture_io.test.mjs` 的“预检只读共享快照”及“prepare：冻结 manifest”现役用例。唯一只读合成基线 1、初始 batch fixture 1、必要可写 case 副本 1；共同证据夹具不含 DB。实际验证 freeze 不建镜像、错绑/篡改/目标作品拒绝、恢复不覆盖、初始字节和 setup/引用/运行前态对账。不执行整套历史成本测量。
+  3. R01 14 表 snapshot IO 2：仅选“冻结防护”与“preflight 在关键运行表缺失时直接失败”两个现役用例。该独立 SQL 投影的合成模板 1、必要缺表破坏性反例的隔离副本 1；不为纯 metadata 反例复制库。共享模板不能被破坏性 case 修改。
+  4. Mac 当前正式桌面生命周期 0–1：仅在安全预检确认当前源码 release bundle、真实 Tauri 数据路径位于批准 scope 下（不依赖未经证明的 HOME 重定向）、端口可用、实际启动不会触碰作者 DB 后，运行既有 release_app_lifecycle_check.sh cold-start，一份新合成 profile DB；启动/实际连接/正常退出及 owner 回收，不运行模型或额外业务场景。无法确认隔离或当前包就绪即 blocked，不以消耗额度试错。
+- 受限实际位置：同一个 canonical 系统临时目录下 `ai-novel-test-run.*`，primary 为 `database/ai_novel_studio_test.sqlite3`，R01 fixtures/work 为现有 materializeFixture/createWorkingCopy 的 run-local 路径，release 可选为该 run 的 `release-home/.../Library/Application Support/com.ai-novel-studio.app/profiles/release-verify/ai_novel_studio.db`；证据写现有 `artifacts/b84-database-governance-20261205/` 下全新审批回执目录。事前再核实际命令与 source/路径/上限匹配，具体批准后执行一次；不自动追加、重试或建备份。完成/失败/取消后先收口进程和连接再回收全部实际新 DB 及 sidecars，核 scope/claims/回执、dev/stage 原 hash、唯一工作树。不批准不执行。7 是限额而非必须耗尽。真实整套 19 个 SQLite IO 文件及远端 CI 不在这次最小本机专项承诺内；是否必须补测据真实变更/缺证判断，不代签未跑集合；非 Mac 平台继续延期。
+- 当前没有 commit/push，混合工作树约 190 个变更路径，index 空；本次仅 C4 迁移与必要 fixture 依赖修正，不把全树视为 B84。B84 仍 doing，待真实验收证据及分组提交才签收。后续以已有 C5 计划为边界，不再扩大工程体系。
+
+#### 作者最高原则：禁止测试的测试，C5 批准与资源减量（2026-12-06）
+
+作者明确同意前述最多 7 个合成临时库的 C5 验收并要求删除测试的测试，列为最高原则。已更新 AGENTS、项目画像及 quality-gates，优先执行新原则。以真实产品/独立非测试工程能力为被测对象，区分直接产品断言与 verifier/driver/fixture/Stub/专用测试编排的二阶自测；后者应连同专属数据、门禁执行及现役索引一起删除，不改真实历史证据、不移除直接业务义务。不建立新元测试或自动检测框架。
+
+原计划的 R01 20 表 capture 验收器自测（3 库）及 14 表 snapshot 验收器自测（2 库）不再有充分的真实验收用途，**撤销这 5 个分配项**，不复跑其测试。新批准仍仅覆盖原范围内实际必要的主测试库 1 及条件成立才创建的 Mac 正式桌面生命周期库 0–1；当前目标 1，累计上限 2，未使用额度不改作其他用途。直接运行真实后端测试及现有完整工程门禁；新批准不免除原数据来源/路径/隔离/回收条件，不自动重试。R01/R19 的真实业务测量由实际原生场景承接，不以历史 verifier 自测代签产品验收。当前先清理真实元测试消费者，保留产品层测试与当前主线；按执行结果追加事实。
+
+#### C5 真实结果与作者进一步裁决（2026-12-06）
+
+- 作者要求禁止过度假设的测试与防御代码，与禁止测试的测试、数据库及 Git 工作树并列最高原则。AGENTS、项目画像、quality-gates 已同步；实际可达性依据现役 producer/consumer、状态不变量、依赖/故障机制及当前运行形态，不为逻辑上可想象却无实际触发依据的情况维持防御分支。真实外部输入、并发、故障、数据安全及权限风险不因低频而移除。按整体责任边界清理，不把审查变成无界新基础设施任务。
+- 已执行批准子集 C5 run 80fdccaf44995f6c：八个产品 app 共 4125 项，4124 通过；唯一失败为 NovelPersistence.RetireAgentRunPolicyMigrationTest 在申请独立旧 schema 数据库时被一库额度拒绝（未进入迁移业务断言）。保留该真实产品迁移保护，不能因失败或额外库需求归为套娃/过度假设。原一次批准已消耗；不得挪用取消的五库用途或原 Mac release 条件额度。完整门禁 19/21 检查通过，全部五组实际运行时不变量通过，前端通过；Credo 未处置阻断属 B94 session_message_read.ex:78，Gitleaks 命中已有处置。初次连接有 database is locked 日志，不把日志当另一个已证失败用例。实际回执 artifacts/b84-database-governance-20261205/c5-product-gates-20261206/80fdccaf44995f6c-18995-1.json，exit 2，database_claims=1，tree_finalized/scope_removed=true，scratch_retained=false；实际目录不存在，两份作者 DB 主文件 hash 不变。没有重建或复跑。
+- 本次在前次清理基础上删除仅供自测使用的 manifest_fixture、AX 行为自测 Swift、两份派生 AX/请求样本、PendingDialogueInput 自测；保留真实场景预注册作者输入及生产产品断言。B27 评分器内嵌 --self-test 路由、合成 episode/judgment 生成、判定矩阵整体退役，实际判卷与聚合仍保留。test_env 现役 CLI 唯一调用者只需命令、超时与继承 stdio；清除无消费者的注入 env/cwd/stdio capture、缓冲/管道 drain 等分支，保留实际 spawn、进程组/native supervisor、授权、退出和回收契约。同步清理现役脚本/fixture/质量/Provider README 与旧 Node 测试门禁指引；旧 fixture 缓存设计已退役，不恢复测试的测试。
+- R01 单基线 freezeBaseline 目前无正式 CLI 消费入口（其既有消费者为已退役的元测试夹具），真实测量登记为 draft。不得以自测复活该路径；等真实 R01/R19 测量明确时按现役素材和统一 owner 重锚，不能用这一缺口扩展本次 B84。产品层过度防御仍需逐真实职责审核，不能将本次有限清理宣称为全仓不可达路径已清空。
+- C5 仍待独立旧 schema 迁移验证的最小批准、最新必要集成证据与独立分组提交。当前不新增数据库/worktree、不改作者库、不真实模型/跨平台环境。后续优先收尾，不复跑退役用例、不增加递归门禁。
+
+- 本次实际无库检查：test_env JS 语法、B27 scorer 格式与真实 `mix run --no-start ... --help` 入口、NEXT、质量注册（42 scenarios/1 draft；B94 manifest warning）、Git diff --check 均通过。真实 quality manifest run 7a9a72f0c67d7036 exit0/tree_finalized=true；无新库，作者库主文件 hash 不变，仍唯一主工作树。最新 tracked 全文件删除 167（含 128 个测试文件及前次退役脚本/专属夹具；另有未跟踪元测试已删除），当前未提交；不将删除数当验收标准。
+
+#### C5 最终收口边界（2026-12-06，作者再次强调收尾 B84）
+
+- 停止扩展全仓治理。当前四条最高原则已实际独立提交 `accde257`（AGENTS 与画像约束及确认来源；其他任务 currentFocus 退役保持未暂存）；提交门禁分层已独立提交 `84671597`（lefthook.yml）。两次真实 pre-commit 均通过 staged-diff、frontend-audit 27/27。未绕 Hook、未推送；其他 B84/B94/B27/画像任务混合变更仍在工作树，不整批提交。
+- 原 C5 4124/4125 及 5/5 运行时不变量、19/21 完整检查证据保留。剩余唯一已定位的后端失败是独立旧 schema 迁移的资源准入，不是业务断言失败。已实际执行 `MIX_ENV=test mix run --no-start -e`，仅启动 ecto_sqlite3 与 jason 依赖、确认全局 NovelPersistence.Repo 未启动、现有 TestDatabaseResource adapter 可加载，exit 0。当前待补证只需要 **一个**旧 schema 合成库，无需分配或迁移主测试库。
+- 最后具体建库批准计划（本次尚未获批准，不执行）：当前主工作树，以既有 test_env 新 run、system canonical temp base `/private/var/folders/vn/ypp7jlgs71352w7tydbk49f00000gn/T` 下的 `ai-novel-test-run.*/work/policy-retirement-*.db` 为唯一受限用途，source synthetic，累计 limit=1；由现有 RetireAgentRunPolicyMigrationTest 的 allocator 先显式分配。外层环境 MIX_ENV=test；命令为 `mix run --no-start -e`，启动依赖（:ecto_sqlite3、:jason），核全局 Repo 未启动，ExUnit.start(autorun: false)，Code.require_file("apps/novel_persistence/test/novel_persistence/retire_agent_run_policy_migration_test.exs")，ExUnit.run()，要求 total=1/failures=0；不运行其他用例或新建测试。归档目录为当前 B84 artifacts 下全新 `c5-policy-migration-20261206`，对话批准须绑定实际命令/路径/数量，一次执行，不自动重试。验证真实旧 schema→现役 schema、保留行/索引/原文/预算、integrity_check 与迁移幂等；外层回执 claims=1、tree_finalized/scope_removed=true，临时目录实际不存在、原作者库 hash 不变。原一库批准已消费，取消的五库及可选 release 额度均不挪用。
+- 此后只核当前变更的必要集成证据和真实调用者，分组提交 B84 其余已确认改动、更新任务状态、恢复 B94。Mac 正式 release 缺当前构建/路径隔离实证仍明确缺证，非 Mac 实机延期；B94 Credo 与登记 warning 归 B94，不代签整仓全绿。B27 语义评估脚本出现其他工作会话的新退役改动，不覆盖或纳入 B84 分组。不得把 B84 收尾扩展为全项目过度防御的无界审查。
+
+#### 作者最终裁决：退役独立旧 schema 迁移测点（2026-12-06）
+
+- 作者明确要求「移除这个测点，继续收尾 B84」。删除 `apps/novel_persistence/test/novel_persistence/retire_agent_run_policy_migration_test.exs`，撤销上一节一库补验计划。该专项为历史 schema 升级验证，删除仅代表不再要求此独立测点，不代表迁移断言通过；保留生产迁移及作者数据保护，不改写既有 C5 4124/4125 实测记录。
+- 现役源码引用核对仅命中该测试自身，历史证据不改。禁止再申请或创建该测试库，禁止复跑历史测试或以删除测点声称新的全量 PASS。剩余 B84 仅做必要无库复核、分组提交与恢复 B94 排期；其余已延期债务和平台缺证仍明确未验收。
+
+#### 本轮交付收尾（2026-12-06）
+
+- 作者最终裁决已实施：`669deecc` 退役独立旧 schema 迁移测点；`dc1e6262` 统一数据库资源与工程运行生命周期；`63c83f27` 退役递归测试及专属夹具、收敛质量门禁。三个提交均经过实际 pre-commit 检查；未推送。
+- 当前无库复核：资源契约 8/8，质量清单检查 42 scenarios / 1 draft / 43 manifests（B94 prepared maintenance manifest 警告归 B94），54 个变更脚本语法检查通过，NEXT 及 Git diff 检查通过。历史 C5 原始实测仍为 4124/4125、运行不变量 5/5、完整门禁 19/21；唯一旧迁移专项未进入业务断言，现按作者裁决退役，不追溯改写为 PASS。未创建数据库、未新建工作树、未重新执行全量有库验收。
+- 本轮紧急治理交付退出当前队列。原 B84 独立债务、当前 Mac release 隔离运行证明、Windows/Linux 实机、远端 CI 受信授权通道仍未验收；R01 真实测量及 R19 业务义务不因本次退役而免除。B94 的 Credo / manifest 缺口归 B94，恢复 B94 主线，不再扩展 B84 治理范围。
+- C1–C5 当前实施交付状态以本节为准：C1 门禁与规则收敛已交付，C2 所有权机制已交付，C3 单基线与运行生命周期已交付，C4 递归测试及无消费者入口退役已交付，C5 依作者最新裁决关闭本轮交付；不以实施完成代替跨平台或全量验收。
+
 ## 变更记录
 
 - 2026-11-14：写回 REV-05/REV-04 独立复核（报告 §16）；REV-04 精确回归和旧逻辑对照通过，关闭；REV-05 正常16/16但helper内部ready断言前清理未登记，受控反例确认后继续开放。并行REV-01第三轮整改记录保留待复核，B84未签收。

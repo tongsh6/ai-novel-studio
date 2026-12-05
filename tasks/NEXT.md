@@ -6,7 +6,8 @@
 
 | 任务 | 说明 | 状态来源 |
 |---|---|---|
-| B94 | **CP2 doing**：CP1 核心计量/预算已实现，云端实证待补；CP2d1 请求前必要摘要/原响应复用纵切已验；下一步同一机制内完成确定性部分有效后的有限续行、恢复与旧触发退役。承接 [R19](slices/B87-model-interaction-request-projection/R19.md#2026-12-05-剩余独立义务收敛与调度) G6 必要依赖，B87 其它缺证保持。 | [B94](slices/B94-bounded-authoring-context.md) |
+| B94 | CP2d2 未签，CP3a 专项通过；恢复主线，任何新库需作者明确同意；完整 DoD 后恢复 R19。 | [B94](slices/B94-bounded-authoring-context.md) |
+
 ## 后续候选
 
 | 任务 | 承接结果 / 依赖 | 状态来源 |
@@ -22,15 +23,15 @@
 | B78 | 存量大模块拆分（P1：WorkspaceChat / dialogue_planning_service / agent_run_server / turn_execution_service / adoption_repository）；治理机制与 ratchet 门禁已落地，本任务只做结构化拆分，**B87 R17 后**按「一次一个文件、独立 refactor commit」排期 | [B78](slices/B78-module-size-debt.md) |
 | B79 | 存量书稿导入 + 导入后分析建档；**待作者确认启动**，且 **B87 R02/R05 后**（材料/来源结构化稳定）按 [B79](slices/B79-work-import-and-analysis.md) CP0 契约冻结 → CP1 确定性导入链推进；B80 前置梳理已完成（2026-11-08）。 | [B79](slices/B79-work-import-and-analysis.md) |
 
-依赖排序：B87 按原任务 §4、§20.2、§34 与 §36 最新裁决及共享 README 推进；B91 不等待 R17 整体签收才开工，R17/R08 的实质缺证须闭合，不因重排自动 PASS；R18/R19 原前置不变。其余层次保持：B81、B71 机制、VS-00L/ADR-0035为基础；B42/B64在R05/R06后；B28根因在R06后；Q1C/B48/B27独立完整矩阵/B57/B38在R07/R08后（B27原A6五案及独立复核按最新裁决为R08必要前置）；B82/B71实模在R04/R17后；I10在R18/R19后。B85/B88/B72/AU08可按原条件并行，B78/B79在B87后；B83凭证阻塞，B50/B68不重开。
+依赖排序：B87 按原任务 §4、§20.2、§34 与 §36 最新裁决及共享 README 推进；B91 不等待 R17 整体签收才开工，R17/R08 的实质缺证须闭合；R18 原前置不变，R19 新增 B94 完整 DoD 前置（无反向依赖）。其余层次保持：B81、B71 机制、VS-00L/ADR-0035为基础；B42/B64在R05/R06后；B28根因在R06后；Q1C/B48/B27独立完整矩阵/B57/B38在R07/R08后（B27原A6五案及独立复核按最新裁决为R08必要前置）；B82/B71实模在R04/R17后；I10在R18/R19后。B85/B88/B72/AU08可按原条件并行，B78/B79在B87后；B83凭证阻塞，B50/B68不重开。
 
 ## 阻塞
 
-- **B87 R19（未通过）**：待 B94 G6、C9/ref/stale 裁决、历史 A/B 前提。见 [R19](slices/B87-model-interaction-request-projection/R19.md#2026-12-05-剩余独立义务收敛与调度)。
+- **B87 R19（未通过）**：待 B94 完整 DoD 与 G6 同源证据、C9/ref/stale、历史 A/B；详见 [R19](slices/B87-model-interaction-request-projection/R19.md)。
 
 - **B89（deferred）**：原 R09–R16 独立承接，不阻塞 B87；作者重新排期后恢复，见 [B89](slices/B89-author-controlled-execution.md)。
 
-- **B84（deferred，2026-11-14 作者决定退出当前任务队列）**：scope 74/74；REV-01 待独立复核，REV-02 未闭环；A2/R01、b71-pending、driver/G2、dogfood、lefthook 等债务保留。恢复：作者重新排期或 B87 对应批次后；退出队列不等于销账。见 [B84](slices/B84-web-slow-tests-and-arch-debt.md)。
+- **B84 其余债务与平台补证（deferred）**：本轮紧急治理已交付；原独立债务、Mac release 隔离运行证明、Windows/Linux 实机及远端 CI 授权通道仍未验收，详见 B84，不阻塞当前主线。
 
 - **B83 vendor `stream_options.include_usage` 矩阵（2026-11-13 作者选 A）**：Splash 作为本地 vendor 补测 include_usage；OpenAI/Anthropic 官方凭证仍缺，未测项登记为未验证；矩阵结论不得用于伪造能力声明。见 [B83](slices/B83-vendor-stream-options-matrix.md)。
 - **B72 作者行为语料扩增（2026-11-13 作者选 D）**：放弃离线规则扩增（mutation known-gap 只读保留，不再阻塞），转真实 LLM 语料扩增；Splash 全局授权用于 CP1 ≤60 校准，待冻结预注册后执行；生成≠冻结≠PASS。见 [B72](slices/B72-author-behavior-offline-corpus-expansion.md)。
