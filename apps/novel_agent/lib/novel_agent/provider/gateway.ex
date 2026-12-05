@@ -260,6 +260,8 @@ defmodule NovelAgent.Provider.Gateway do
           finite_mode: Map.get(ir.projection, :finite_mode)
         }
 
+        ctx = bind_request_preflight(ctx, ir, Keyword.get(opts, :request_preflight))
+
         execution = execute_admitted(route, ir, params, ctx, opts)
 
         emit_provider_execution_result(provider_name, model_name, execution, started)
@@ -465,6 +467,11 @@ defmodule NovelAgent.Provider.Gateway do
          UpstreamError.new(:provider_internal, "unknown provider: #{provider_name}", "gateway")}
     end
   end
+
+  defp bind_request_preflight(ctx, ir, preflight) when is_function(preflight, 2),
+    do: Map.put(ctx, :request_preflight, fn initialized -> preflight.(initialized, ir) end)
+
+  defp bind_request_preflight(ctx, _ir, _preflight), do: ctx
 
   defp execution_model_config(config, nil) do
     # 显式 nil 是本地后台自行选择模型，不能把日志占位值写入 HTTP。

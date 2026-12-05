@@ -242,6 +242,14 @@ defmodule NovelAgent.Provider.Execution do
 
   def with_admission(_dependency, _admission), do: {:error, :provider_admission_unavailable}
 
+  @doc "Bind application maintenance inspection to the actual prepared request, before any physical grant."
+  def with_request_preflight(%__MODULE__{gateway_opts: opts} = dependency, preflight)
+      when is_list(opts) and is_function(preflight, 2) do
+    rebuild_gateway_execution(dependency, Keyword.put(opts, :request_preflight, preflight))
+  end
+
+  def with_request_preflight(dependency, _preflight), do: dependency
+
   @doc "Only an actual Gateway admission dependency may defer exchange limits to its owner."
   @spec admission_bound?(dependency() | term()) :: boolean()
   def admission_bound?(%__MODULE__{gateway_opts: opts}) when is_list(opts),

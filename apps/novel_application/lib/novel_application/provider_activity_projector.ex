@@ -10,6 +10,7 @@ defmodule NovelApplication.ProviderActivityProjector do
   """
 
   alias NovelAgent.Provider.Execution
+  alias NovelApplication.AgentRunMaintenance
   alias NovelCommon.Contracts.{AgentEvent, ProviderEvent, ProviderOutput, ProviderRun}
   alias NovelDomain.AgentRun
   alias NovelPersistence.{AgentRunLog, ProviderRunLog}
@@ -67,6 +68,7 @@ defmodule NovelApplication.ProviderActivityProjector do
     {:ok, bound} =
       dependency
       |> Execution.with_owner_refs(owners)
+      |> Execution.with_request_preflight(&AgentRunMaintenance.preflight/2)
       |> Execution.with_admission(&admit.(&1, context, nil))
 
     bound

@@ -53,6 +53,33 @@ defmodule NovelAgent.Provider.AdapterExecution do
   @spec initialized_run(context()) :: ProviderRun.t()
   def initialized_run(ctx), do: provider_run!(ctx, :initialized)
 
+  @doc "Inspect the actual measured request before the physical capacity gate or grant."
+  def preflight(ctx) do
+    {inspect_request, ctx} = Map.pop(ctx, :request_preflight)
+
+    if is_function(inspect_request, 1) do
+      run = initialized_run(ctx)
+
+      case inspect_request.(run) do
+        {:ok, metadata} when is_map(metadata) ->
+          {:ok,
+           Map.put(
+             ctx,
+             :preflight_metadata,
+             Map.take(metadata, [:context_pressure, :maintenance_preflight])
+           )}
+
+        {:error, reason} ->
+          reject_admission(run, reason)
+
+        _ ->
+          reject_admission(run, :invalid_request_preflight)
+      end
+    else
+      {:ok, ctx}
+    end
+  end
+
   @doc "Consume the execution admission once, after the adapter has bound its actual request."
   def admit(ctx) do
     {admission, ctx} = Map.pop(ctx, :execution_admission)
@@ -377,6 +404,7 @@ defmodule NovelAgent.Provider.AdapterExecution do
       |> identity_metadata()
       |> put_finite_mode(Map.get(ctx, :finite_mode))
       |> maybe_put(:request_capacity, Map.get(ctx, :request_capacity))
+      |> Map.merge(Map.get(ctx, :preflight_metadata, %{}))
 
     case Map.get(ctx, :tool_constancy) do
       :degraded -> Map.put(metadata, :tool_constancy, :degraded)

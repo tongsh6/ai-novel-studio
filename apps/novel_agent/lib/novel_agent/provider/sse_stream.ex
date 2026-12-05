@@ -79,6 +79,8 @@ defmodule NovelAgent.Provider.SSEStream do
     with :ok <- AdapterExecution.check_cancelled(ctx),
          ctx = RequestCapacity.attach(opts),
          :ok <- AdapterExecution.check_cancelled(ctx),
+         {:ok, ctx} <- AdapterExecution.preflight(ctx),
+         :ok <- AdapterExecution.check_cancelled(ctx),
          :ok <- RequestCapacity.check(ctx),
          {:ok, ctx} <- AdapterExecution.admit(ctx),
          :ok <- AdapterExecution.check_cancelled(ctx) do

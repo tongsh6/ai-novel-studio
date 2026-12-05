@@ -6,7 +6,7 @@
 
 | 任务 | 说明 | 状态来源 |
 |---|---|---|
-| B94 | **CP1 下一步**：真实请求容量计量（CP0 设计登记完成），核实际路由/模型/wire、有效准备体、输出预留与未知计量边界；承接 R19 G6 必要依赖。依据 [R19 最新收敛记录](slices/B87-model-interaction-request-projection/R19.md#2026-12-05-剩余独立义务收敛与调度)，B87 其它待裁决/缺证保持，先建设必要依赖，不等待 B87 整体关闭。 | [B94](slices/B94-bounded-authoring-context.md) |
+| B94 | **CP2 doing**：CP1 核心容量计量/预算已实现，云端实际证据仍待补；CP2a 请求前维护裁决已完成，下一步 CP2b 同一实际请求内合法确定性整理、原子提交及复量，禁止重跑业务 step。承接 [R19](slices/B87-model-interaction-request-projection/R19.md#2026-12-05-剩余独立义务收敛与调度) G6 必要依赖，B87 其它缺证保持。 | [B94](slices/B94-bounded-authoring-context.md) |
 ## 后续候选
 
 | 任务 | 承接结果 / 依赖 | 状态来源 |

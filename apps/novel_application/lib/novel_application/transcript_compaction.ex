@@ -7,6 +7,7 @@ defmodule NovelApplication.TranscriptCompaction do
   TranscriptCompactionSummary 作一次有界摘要，本模块不执行模型、不写存储。
   """
   alias NovelApplication.AuthoringTranscript
+  alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.Compaction
   alias NovelCommon.RequestIR.MessageCoverage
 
@@ -36,17 +37,22 @@ defmodule NovelApplication.TranscriptCompaction do
   def plan(transcript), do: plan_maintenance(transcript)
 
   @doc "保留当前工作回合与最近 K 项；并行工具调用按完整消息保留，纯讨论按一项计。"
-  @spec plan_maintenance(AuthoringTranscript.t() | nil, keyword()) ::
+  @spec plan_maintenance(AuthoringTranscript.t() | RequestIR.t() | nil, keyword()) ::
           {:ok, plan() | :nothing_to_compact} | {:error, term()}
   def plan_maintenance(transcript, opts \\ [])
 
-  def plan_maintenance(%{messages: messages} = transcript, opts)
-      when is_list(messages) and is_list(opts) do
-    with {:ok, ir} <- AuthoringTranscript.to_request_ir(transcript),
+  def plan_maintenance(%RequestIR{} = ir, opts) when is_list(opts) do
+    with :ok <- RequestIR.validate(ir),
          {:ok, {current_start, _}} <-
            MessageCoverage.current_turn_position(ir.messages, field(ir.run, :run_id)) do
       select_plan(ir, opts, current_start)
     end
+  end
+
+  def plan_maintenance(%{messages: messages} = transcript, opts)
+      when is_list(messages) and is_list(opts) do
+    with {:ok, ir} <- AuthoringTranscript.to_request_ir(transcript),
+         do: plan_maintenance(ir, opts)
   end
 
   def plan_maintenance(_transcript, _opts), do: {:error, :transcript_not_found}
@@ -63,6 +69,7 @@ defmodule NovelApplication.TranscriptCompaction do
     selected =
       older
       |> Enum.filter(&compactable?(&1, messages, owner))
+      |> deterministic_selection(opts)
       |> bound_discussions(messages, ir.run, owned)
 
     with {:ok, protected_turns} <- turn_indices(messages, kept ++ current),
@@ -76,6 +83,14 @@ defmodule NovelApplication.TranscriptCompaction do
            ) do
       build_plan(messages, selected, scopes, item_count(groups) - item_count(selected))
     end
+  end
+
+  # Keep the protection/recency calculation above unchanged. In deterministic
+  # mode pure discussion is not a candidate for a new model-free checkpoint.
+  defp deterministic_selection(groups, opts) do
+    if Keyword.get(opts, :deterministic_only, false),
+      do: Enum.reject(groups, &(&1.call_ids == [])),
+      else: groups
   end
 
   @doc "作者回执只包含真实覆盖类别数量；原文来源导航复用 Interaction。"

@@ -18,9 +18,68 @@ defmodule NovelApplication.AgentRunMaintenance do
     TranscriptCompactionSummary
   }
 
+  alias NovelCommon.Contracts.ProviderRun
+  alias NovelCommon.RequestIR
   alias NovelPersistence.ProviderRunLog
 
   @terminal_statuses [:completed, :cancelled, :failed]
+
+  @doc """
+  Inspect the actual prepared business request before admission. A candidate is
+  not a committed checkpoint: this phase never writes history or calls a model.
+  The current worker keeps ownership of the request and its uncommitted tail.
+  """
+  def preflight(%ProviderRun{} = initialized, %RequestIR{} = ir) do
+    case ContextPressure.prepared(initialized) do
+      :unavailable ->
+        {:ok, %{}}
+
+      {:ok, policy} ->
+        facts = initialized.metadata.request_capacity
+        receipt = preflight_candidate(policy, ir)
+
+        {:ok,
+         %{
+           context_pressure: policy,
+           maintenance_preflight: Map.put(receipt, :body_sha256, facts.body_sha256)
+         }}
+
+      {:error, _reason} = error ->
+        error
+    end
+  end
+
+  defp preflight_candidate(policy, ir) do
+    cond do
+      not enabled?() ->
+        %{status: :disabled}
+
+      policy.decision == :unverified ->
+        %{status: :unverified}
+
+      policy.decision in [:maintenance_due, :blocked] ->
+        deterministic_candidate(ir)
+
+      true ->
+        %{status: :not_due}
+    end
+  end
+
+  defp deterministic_candidate(ir) do
+    case TranscriptCompaction.plan_maintenance(
+           ir,
+           Keyword.put(maintenance_options(), :deterministic_only, true)
+         ) do
+      {:ok, :nothing_to_compact} ->
+        %{status: :no_deterministic_candidate}
+
+      {:ok, %{covers: covers}} ->
+        %{status: :deterministic_candidate, covered_counts: TranscriptCompaction.counts(covers)}
+
+      {:error, _reason} ->
+        %{status: :history_unavailable}
+    end
+  end
 
   @spec maybe_start(map()) :: map()
   def maybe_start(state) do

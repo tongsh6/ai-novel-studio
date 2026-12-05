@@ -44,6 +44,10 @@ defmodule NovelApplication.AgentRunProviderSettlementTest do
     assert record.metadata["context_pressure"]["hard_status"] == "within_reported_limit"
     assert record.metadata["context_pressure"]["maintenance_trigger"] == 22_400
     assert record.metadata["context_pressure"]["maintenance_target"] == 19_200
+    assert record.metadata["maintenance_preflight"]["status"] == "disabled"
+
+    assert record.metadata["maintenance_preflight"]["body_sha256"] ==
+             record.metadata["request_capacity"]["body_sha256"]
   end
 
   test "application safety margin blocks the actual prepared request before physical admission",
@@ -65,6 +69,93 @@ defmodule NovelApplication.AgentRunProviderSettlementTest do
     assert_usage(run, 0, 0)
     assert ProviderRunLog.list_runs(run.run_id) == []
     refute_received {:capacity_dispatch, _}
+  end
+
+  test "physical overflow reaches the application maintenance preflight before any grant", %{
+    run: run
+  } do
+    dependency = capacity_dependency(1_000, 950)
+    parent = self()
+
+    start_run(run, fn active, _sequence, snapshot ->
+      assert {:error, facts} = execute(active, snapshot, dependency)
+      send(parent, {:overflow_facts, facts})
+      {:error, :context_capacity_exceeded}
+    end)
+
+    assert_receive {:overflow_facts, facts}, 2_000
+    assert facts.error.reason == :context_capacity_exceeded
+    assert facts.provider_run.metadata.request_capacity.assessment == :exceeded
+    assert facts.provider_run.metadata.context_pressure.hard_status == :exceeded
+    assert facts.provider_run.metadata.maintenance_preflight.status == :disabled
+    assert facts.events == []
+    assert facts.output == nil
+    assert_receive {:terminal, :run_failed}, 2_000
+    assert_usage(run, 0, 0)
+    assert ProviderRunLog.list_runs(run.run_id) == []
+    refute_received {:capacity_dispatch, _}
+  end
+
+  test "active prepared maintenance identifies older complete material without claiming a checkpoint",
+       %{run: run} do
+    alias NovelApplication.AuthoringTranscript
+
+    Application.put_env(:novel_application, :auto_maintenance, %{
+      enabled: true,
+      keep_recent_items: 0
+    })
+
+    dependency = capacity_dependency(65_536, 25_000)
+
+    start_run(run, fn active, sequence, snapshot ->
+      transcript =
+        AuthoringTranscript.new(active,
+          base_text: "当前测试任务",
+          author_text: "旧作者原话",
+          author_turn_ref: "turn-old",
+          tools: [%{name: "read_character", description: "读取", input_schema: %{type: "object"}}]
+        )
+        |> AuthoringTranscript.append_assistant("旧操作", [
+          RequestIR.tool_call_block(
+            "read_character",
+            %{"character_ref" => "character:1"},
+            "old-exchange"
+          )
+        ])
+        |> AuthoringTranscript.append_observation("old-exchange", %{
+          status: "ok",
+          content: %{summary: "真实旧材料"},
+          source_refs: [%{ref: "character:1", version: 2}],
+          versions: %{"character:1" => 2}
+        })
+        |> AuthoringTranscript.append_author_turn("当前作者原话", active.parent_turn_ref)
+
+      assert {:ok, ir} = AuthoringTranscript.to_request_ir(transcript)
+
+      assert {:ok, facts} =
+               dependency
+               |> ProviderActivityProjector.with_stage_sink(snapshot, purpose: :planner)
+               |> Execution.execute(ir)
+
+      assert facts.provider_run.metadata.maintenance_preflight.status == :deterministic_candidate
+      assert facts.provider_run.metadata.maintenance_preflight.covered_counts.tool_exchanges == 1
+      {:complete, complete_decision(active, sequence), %{}}
+    end)
+
+    assert_receive {:terminal, :run_completed}, 2_000
+    assert_usage(run, 1, 0)
+    assert_receive {:capacity_dispatch, body}
+    assert Jason.encode!(body) =~ "真实旧材料"
+    assert Jason.encode!(body) =~ "当前作者原话"
+    refute_received {:capacity_dispatch, _}
+    assert [record] = ProviderRunLog.list_runs(run.run_id)
+    assert record.metadata["maintenance_preflight"]["status"] == "deterministic_candidate"
+    assert record.metadata["maintenance_preflight"]["covered_counts"]["tool_exchanges"] == 1
+
+    refute Enum.any?(
+             AgentRunLog.list_events(run.run_id),
+             &(&1.event_type in [:checkpoint_created, "checkpoint_created"])
+           )
   end
 
   defp capacity_dependency(window, input_tokens) do

@@ -70,6 +70,31 @@ defmodule NovelApplication.TranscriptCompactionTest do
     |> AuthoringTranscript.append_observation(call_id, payload)
   end
 
+  test "prepared deterministic planning uses the exact IR and keeps all recent/current material" do
+    transcript =
+      base_transcript()
+      |> append_exchange("old-1")
+      |> append_exchange("old-2")
+      |> append_exchange("recent-1")
+      |> begin_next_turn()
+      |> append_exchange("current-1")
+
+    assert {:ok, ir} = AuthoringTranscript.to_request_ir(transcript)
+    original = ir.messages
+
+    assert {:ok, plan} =
+             TranscriptCompaction.plan_maintenance(ir,
+               keep_recent_items: 2,
+               deterministic_only: true
+             )
+
+    assert plan.covers.call_ids == ["old-1", "old-2"]
+    assert plan.discussion_sources == []
+    assert plan.retained_items == 2
+    assert ir.messages == original
+    refute Enum.any?(ir.messages, &(&1.role == "checkpoint"))
+  end
+
   test "指定 K=0 时只选择更早完整交换，原始事实不变而 Provider 投影折叠" do
     transcript =
       base_transcript()
