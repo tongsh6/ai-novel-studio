@@ -68,7 +68,7 @@ defmodule NovelApplication.ProviderActivityProjector do
     {:ok, bound} =
       dependency
       |> Execution.with_owner_refs(owners)
-      |> Execution.with_request_preflight(&AgentRunMaintenance.preflight/2)
+      |> Execution.with_request_preflight(&AgentRunMaintenance.preflight(&1, &2, &3, snapshot))
       |> Execution.with_admission(&admit.(&1, context, nil))
 
     bound

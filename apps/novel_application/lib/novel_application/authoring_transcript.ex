@@ -377,6 +377,7 @@ defmodule NovelApplication.AuthoringTranscript do
       RequestIR.new(%{
         run: transcript.run,
         system: system_envelope(transcript.system),
+        context_scope: RequestIR.session_scope(transcript.run),
         messages: MessageCoverage.annotate(transcript.messages, transcript.run),
         tools: transcript.tools,
         projection: Map.merge(transcript.projection, Map.new(opts)),

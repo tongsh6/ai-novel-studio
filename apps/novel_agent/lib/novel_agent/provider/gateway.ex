@@ -175,15 +175,17 @@ defmodule NovelAgent.Provider.Gateway do
 
   @type result :: {:ok, Result.t()} | {:error, map()}
   @type execution_success :: %{
+          optional(:actual_request) => RequestIR.t(),
           provider_run: ProviderRun.t(),
           events: [ProviderEvent.t()],
           output: ProviderOutput.t(),
           result: Result.t()
         }
   @type execution_error :: %{
+          optional(:actual_request) => RequestIR.t(),
           provider_run: ProviderRun.t(),
           events: [ProviderEvent.t()],
-          output: ProviderOutput.t(),
+          output: ProviderOutput.t() | nil,
           error: map()
         }
   @type execution_result :: {:ok, execution_success()} | {:error, execution_error()}
@@ -260,7 +262,7 @@ defmodule NovelAgent.Provider.Gateway do
           finite_mode: Map.get(ir.projection, :finite_mode)
         }
 
-        ctx = bind_request_preflight(ctx, ir, Keyword.get(opts, :request_preflight))
+        ctx = bind_request_preflight(ctx, ir, opts)
 
         execution = execute_admitted(route, ir, params, ctx, opts)
 
@@ -468,10 +470,17 @@ defmodule NovelAgent.Provider.Gateway do
     end
   end
 
-  defp bind_request_preflight(ctx, ir, preflight) when is_function(preflight, 2),
-    do: Map.put(ctx, :request_preflight, fn initialized -> preflight.(initialized, ir) end)
+  defp bind_request_preflight(ctx, ir, opts) do
+    case Keyword.get(opts, :request_preflight) do
+      preflight when is_function(preflight, 3) ->
+        source = Keyword.get(opts, :request_source, ir)
 
-  defp bind_request_preflight(ctx, _ir, _preflight), do: ctx
+        Map.put(ctx, :request_preflight, fn initialized -> preflight.(initialized, ir, source) end)
+
+      _ ->
+        ctx
+    end
+  end
 
   defp execution_model_config(config, nil) do
     # 显式 nil 是本地后台自行选择模型，不能把日志占位值写入 HTTP。

@@ -48,7 +48,7 @@ defmodule NovelAgent.Provider.NativeToolExchange do
           {map(), map()}
   def run(ir, provider, tool_name, parse_result, error_result, opts \\ []) do
     operation = %{
-      provider: result_fn(provider),
+      provider: execution_dependency(provider),
       runtime_owned?: Execution.admission_bound?(provider),
       tool: tool_name,
       parse: parse_result,
@@ -96,8 +96,8 @@ defmodule NovelAgent.Provider.NativeToolExchange do
     end
   end
 
-  defp result_fn(fun) when is_function(fun, 1), do: fun
-  defp result_fn(provider), do: Execution.result_fn(provider)
+  defp execution_dependency(fun) when is_function(fun, 1), do: %Execution{result_fn: fun}
+  defp execution_dependency(provider), do: provider
 
   defp exchange(state, operation, retry_notice \\ nil)
 
@@ -116,8 +116,17 @@ defmodule NovelAgent.Provider.NativeToolExchange do
          ) do
       {:ok, ir} ->
         notify_retry(operation.on_retry, retry_notice)
-        next = %{state | count: state.count + 1, result: nil}
-        consume(operation.provider.(ir), next, operation, ir)
+        execution = Execution.execute(operation.provider, state.ir, ir)
+        actual = Execution.actual_request(execution, ir)
+
+        next = %{
+          state
+          | ir: RequestIR.inherit_execution_view(state.ir, actual),
+            count: state.count + 1,
+            result: nil
+        }
+
+        consume(Execution.result(execution), next, operation, actual)
 
       {:error, reason} ->
         finish(operation.error.("invalid_request_ir", reason), state)

@@ -817,5 +817,6 @@ R00 的历史存在性审计继续保留；B89 A03/A05/A06 按“现存表/列/�
 作者确认方案 B，详细契约统一见 [VS-00L §20](VS-00L-authoring-run-transcript-request-ir-contract-pack.md#20-有界会话工作上下文2026-12-05作者确认方案-b前向重构契约) 与 [ADR-0035 前向裁决](../adr/ADR-0035-session-scoped-canonical-authoring-context-v3.md#2026-12-05-有界上下文前向裁决)，本节不另造工作上下文协议或事实源。与旧完整历史默认供给冲突处前向迁移，不改签既有实现。
 
 - **请求身份**：容量校验绑定实际 route/model/最终 wire/有效参数与输出预留；准备计量不是 dispatch/计费，实际 body/目标/版本/取消变化重新核定。application 复用 AgentRunMaintenance 编排，Gateway/adapter 拥有实际准备与发送，common 拥有纯规则，不反向依赖、不造第二 loop。
+- **统一执行结果**：VS-00L §20.2 CP2c 的运行时内生维护裁决适用全部真实 session 请求。共享执行边界保留原 canonical 请求源、实际准备体和实际采用的请求语义；共享原生交换与判断链消费完整执行结果，按实际供应核响应，不允许以业务模块主动调用维护或 final-only 返回代替此契约。独立操作不递归维护会话；事务发现会话失效不得重用原请求。
 - **资格独立于供给**：canonical 合法/撤销/已采纳事实不因未发送改变；used_refs 必须绑定本次实际供应/观察。S2 主动 Base、R08 ref/版本/coverage、旧 Scope 资格、章使命/Writer/作者注册消费者同源；未读/partial/过期/跨作品不授信，不复活旧权限。三 wire 按 §6.1 对实际请求核来源/字节/工具配对与保留责任。
 - **证据**：复用 R01 request_cost/ProviderRun/Trace，记录真实使用、估算、unknown、同源净收益与业务/摘要成本；不另造评测。真实 Tauri 与实模分层，实施和原 G6 交接见 [B94](../../../tasks/slices/B94-bounded-authoring-context.md)，B87 原 R19/Issue #4 其它责任保持，历史失败不销账。

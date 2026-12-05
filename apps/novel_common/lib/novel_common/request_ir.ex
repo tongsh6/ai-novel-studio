@@ -41,6 +41,7 @@ defmodule NovelCommon.RequestIR do
   ]
 
   defstruct ir_version: @ir_version,
+            context_scope: :operation,
             run: %{},
             system: %{},
             messages: [],
@@ -50,6 +51,7 @@ defmodule NovelCommon.RequestIR do
 
   @type t :: %__MODULE__{
           ir_version: String.t(),
+          context_scope: :session | :operation,
           run: map(),
           system: map(),
           messages: [map()],
@@ -67,10 +69,31 @@ defmodule NovelCommon.RequestIR do
     struct(
       __MODULE__,
       attrs
-      |> Map.take([:run, :system, :messages, :tools, :projection, :refs])
+      |> Map.take([:run, :system, :messages, :tools, :projection, :refs, :context_scope])
       |> Map.update(:run, %{}, &run_envelope/1)
     )
   end
+
+  @doc "Context ownership comes from the authoring constructor, not a model purpose or a run_id alone."
+  def session_scope(run) do
+    envelope = run_envelope(run)
+    keys = [:workspace_id, :work_id, :session_id, :run_id, :parent_turn_ref]
+
+    if Enum.all?(keys, &(is_binary(envelope[&1]) and envelope[&1] != "")),
+      do: :session,
+      else: :operation
+  end
+
+  @doc "Bind a prepared request to its complete source; only tool selection may differ."
+  def prepared_from?(%__MODULE__{} = source, %__MODULE__{} = prepared) do
+    source == %{prepared | tools: source.tools, projection: source.projection} and
+      Map.drop(source.projection, [:tool_choice]) == Map.drop(prepared.projection, [:tool_choice]) and
+      Enum.all?(prepared.tools, &(&1 in source.tools))
+  end
+
+  @doc "Inherit the actual execution history, without narrowing the canonical tool catalog."
+  def inherit_execution_view(%__MODULE__{} = source, %__MODULE__{} = actual),
+    do: %{source | messages: actual.messages, refs: actual.refs}
 
   @doc """
   canonical system envelope（VS-00L §3.2/§4）。
@@ -330,6 +353,12 @@ defmodule NovelCommon.RequestIR do
 
       not is_map(ir.run) or ir.run == %{} ->
         {:error, :missing_run_envelope}
+
+      ir.context_scope not in [:session, :operation] ->
+        {:error, :invalid_context_scope}
+
+      ir.context_scope == :session and session_scope(ir.run) != :session ->
+        {:error, :invalid_session_context_owner}
 
       not is_map(ir.projection) ->
         {:error, :missing_projection}

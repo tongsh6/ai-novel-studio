@@ -2,10 +2,10 @@ defmodule NovelAgent.Provider.Execution do
   @moduledoc """
   Provider execution dependency boundary.
 
-  Callers pass a `%Provider.Execution{}` dependency instead of a raw final-result
-  callback. The dependency exposes a one-argument result callback only as an
-  internal final-result consumer; public dependency inputs stay on the unified
-  ProviderExecution runtime.
+  Callers use the same execution dependency for the canonical source and its
+  selected request. Full execution facts retain the actual adopted request;
+  the final-only projection is reserved for independent operations and
+  injected result seams that do not own session maintenance.
   """
 
   alias NovelAgent.Provider
@@ -14,6 +14,8 @@ defmodule NovelAgent.Provider.Execution do
   alias NovelAgent.Provider.InferenceParams
   alias NovelAgent.Provider.Result
   alias NovelCommon.Contracts.{ProviderEvent, ProviderOutput, ProviderRun}
+  alias NovelCommon.RequestIR
+  alias NovelCommon.RequestIR.MessageCoverage
 
   defstruct [
     :result_fn,
@@ -53,20 +55,88 @@ defmodule NovelAgent.Provider.Execution do
           execution_result()
   def execute(prompt_or_dependency, opts_or_request \\ [])
 
-  def execute(%__MODULE__{execute_fn: execute_fn}, request) when is_function(execute_fn, 1),
-    do: execute_fn.(request)
+  def execute(%__MODULE__{} = dependency, %RequestIR{} = request),
+    do: execute(dependency, request, request)
 
   def execute(%__MODULE__{}, _request),
     do: {:error, %{error: %{type: :provider_execution_missing}}}
 
   # 默认参数由实际 route 补齐；有界操作必须通过 with_params/2 显式给出输出预算。
-  def execute(prompt, opts) when is_list(opts) do
+  def execute(%RequestIR{} = prompt, opts) when is_list(opts) do
     model = Keyword.get(opts, :model)
     params = Keyword.get(opts, :params, InferenceParams.new())
-    gateway_opts = Keyword.drop(opts, [:model, :params])
+    source = Keyword.get(opts, :request_source, prompt)
 
-    execute_attempt(prompt, model, params, gateway_opts, MapSet.new())
+    if RequestIR.prepared_from?(source, prompt) do
+      {source, prompt} = align_session(source, prompt, opts)
+
+      gateway_opts =
+        opts |> Keyword.drop([:model, :params]) |> Keyword.put(:request_source, source)
+
+      execute_attempt(prompt, model, params, gateway_opts, MapSet.new())
+    else
+      source_mismatch()
+    end
   end
+
+  @doc "Execute one selected request from its complete canonical source, retaining the actual adopted IR."
+  def execute(
+        %__MODULE__{gateway_opts: opts, execute_fn: fun},
+        %RequestIR{} = source,
+        %RequestIR{} = prepared
+      )
+      when is_list(opts) and is_function(fun, 1),
+      do: execute(prepared, Keyword.put(opts, :request_source, source))
+
+  def execute(%__MODULE__{} = dependency, %RequestIR{} = source, %RequestIR{} = prepared) do
+    if RequestIR.prepared_from?(source, prepared),
+      do: invoke_injected(dependency, prepared),
+      else: source_mismatch()
+  end
+
+  defp align_session(%RequestIR{context_scope: :session} = source, prompt, opts) do
+    if is_function(Keyword.get(opts, :request_preflight), 3) do
+      messages = MessageCoverage.annotate(source.messages, source.run)
+      {%{source | messages: messages}, %{prompt | messages: messages}}
+    else
+      {source, prompt}
+    end
+  end
+
+  defp align_session(source, prompt, _opts), do: {source, prompt}
+
+  defp source_mismatch,
+    do:
+      {:error,
+       %{
+         error: %{
+           type: :provider_execution_not_admitted,
+           reason: :prepared_request_source_mismatch
+         }
+       }}
+
+  # Existing injected execution/result seams do not gain a physical grant by
+  # being normalized into the complete result shape.
+  defp invoke_injected(%__MODULE__{execute_fn: fun}, request) when is_function(fun, 1) do
+    case fun.(request) do
+      {status, facts} when status in [:ok, :error] and is_map(facts) ->
+        {status, Map.put_new(facts, :actual_request, request)}
+
+      other ->
+        other
+    end
+  end
+
+  defp invoke_injected(%__MODULE__{result_fn: fun}, request) when is_function(fun, 1) do
+    case fun.(request) do
+      {:ok, value} -> {:ok, %{result: value, actual_request: request}}
+      {:error, reason} -> {:error, %{error: reason, actual_request: request}}
+      other -> other
+    end
+  end
+
+  defp invoke_injected(_dependency, _request),
+    do: {:error, %{error: %{type: :provider_execution_missing}}}
 
   defp execute_attempt(prompt, model, params, opts, seen, maintained \\ nil) do
     {status, facts} = execution = Gateway.execute(prompt, model, params, opts)
@@ -94,7 +164,7 @@ defmodule NovelAgent.Provider.Execution do
         )
 
       :stop ->
-        if maintained, do: {status, Map.put(facts, :actual_request, maintained)}, else: execution
+        {status, Map.put(facts, :actual_request, maintained || prompt)}
     end
   end
 
@@ -128,12 +198,14 @@ defmodule NovelAgent.Provider.Execution do
   defp retry_candidate(_execution, _opts, _seen), do: :stop
   @spec complete(Provider.request_ir(), keyword()) :: result()
   def complete(prompt, opts \\ []) do
-    case execute(prompt, opts) do
-      {:ok, %{result: %Result{} = result} = execution} ->
-        {:ok, Result.with_execution(result, execution)}
-
-      {:error, %{error: error}} ->
-        {:error, error}
+    # A final-only projection cannot be the session execution contract: it
+    # would lose the committed request on failures as well as successes.
+    if match?(%RequestIR{context_scope: :session}, prompt) and
+         is_function(Keyword.get(opts, :execution_admission), 1) do
+      {:error,
+       %{type: :provider_execution_not_admitted, reason: :session_execution_result_required}}
+    else
+      prompt |> execute(opts) |> result()
     end
   end
 
@@ -257,7 +329,7 @@ defmodule NovelAgent.Provider.Execution do
 
   @doc "Bind application maintenance inspection to the actual prepared request, before any physical grant."
   def with_request_preflight(%__MODULE__{gateway_opts: opts} = dependency, preflight)
-      when is_list(opts) and is_function(preflight, 2) do
+      when is_list(opts) and is_function(preflight, 3) do
     rebuild_gateway_execution(dependency, Keyword.put(opts, :request_preflight, preflight))
   end
 
@@ -288,7 +360,7 @@ defmodule NovelAgent.Provider.Execution do
         %{
           dependency
           | execute_fn: wrapped_execute_fn,
-            result_fn: fn prompt -> complete_from_execution(wrapped_execute_fn.(prompt)) end
+            result_fn: fn prompt -> result(wrapped_execute_fn.(prompt)) end
         }
 
       _ ->
@@ -304,12 +376,18 @@ defmodule NovelAgent.Provider.Execution do
 
   def result_fn(_dependency), do: nil
 
-  defp complete_from_execution({:ok, %{result: %Result{} = result} = execution}) do
-    {:ok, Result.with_execution(result, execution)}
-  end
+  @doc "The actual selected request, including a committed maintenance change on failure."
+  def actual_request({_status, %{actual_request: %RequestIR{} = request}}, _original), do: request
+  def actual_request(_execution, original), do: original
 
-  defp complete_from_execution({:error, %{error: error}}), do: {:error, error}
-  defp complete_from_execution({:error, error}), do: {:error, error}
+  @doc "Project the final value only after the caller has consumed the full execution facts."
+  def result({:ok, %{result: %Result{} = result} = execution}),
+    do: {:ok, Result.with_execution(result, execution)}
+
+  def result({:ok, %{result: value}}), do: {:ok, value}
+  def result({:error, %{error: error}}), do: {:error, error}
+  def result({:error, error}), do: {:error, error}
+  def result(other), do: other
 
   defp rebuild_gateway_execution(%__MODULE__{} = dependency, gateway_opts) do
     wrapped_execute_fn = fn prompt -> execute(prompt, gateway_opts) end
@@ -319,7 +397,7 @@ defmodule NovelAgent.Provider.Execution do
       | gateway_opts: gateway_opts,
         cancellation_token: Keyword.get(gateway_opts, :cancellation_token),
         execute_fn: wrapped_execute_fn,
-        result_fn: fn prompt -> complete_from_execution(wrapped_execute_fn.(prompt)) end
+        result_fn: fn prompt -> complete(prompt, gateway_opts) end
     }
   end
 
@@ -337,7 +415,7 @@ defmodule NovelAgent.Provider.Execution do
       |> result_fn.()
       |> synthesize_execution_result(dependency)
       |> tap_event_sink(event_sink)
-      |> complete_from_execution()
+      |> result()
     end
 
     %{dependency | result_fn: wrapped_result_fn}

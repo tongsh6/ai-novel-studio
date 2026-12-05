@@ -132,6 +132,7 @@ defmodule NovelCommon.RequestIR.Operation do
       RequestIR.new(%{
         run: run,
         system: operation_system(spec),
+        context_scope: RequestIR.session_scope(run),
         messages: [base | author_messages],
         tools: [],
         projection: Map.merge(default_projection(), Map.get(spec, :projection, %{})),

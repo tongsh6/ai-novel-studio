@@ -22,6 +22,7 @@ defmodule NovelApplication.CompactionRecord do
   }
 
   alias NovelCommon.Contracts.AgentEvent
+  alias NovelCommon.RequestIR
   alias NovelDomain.AgentRun
 
   @doc """
@@ -31,8 +32,8 @@ defmodule NovelApplication.CompactionRecord do
   `{:ok, receipt, committed_state}`（committed 的 event_sequence/events 已含新事件）；
   失败返回 `{:error, :checkpoint_persistence_failed}`，不发布、不推进内存。
   """
-  @spec commit(map(), map(), map(), NovelCommon.RequestIR.t() | nil) ::
-          {:ok, map(), map()} | {:error, :checkpoint_persistence_failed}
+  @spec commit(map(), map(), map(), RequestIR.t() | nil) ::
+          {:ok, map(), map()} | {:error, atom()}
   def commit(state, plan, compacted, expected_request \\ nil)
 
   def commit(%{run: %AgentRun{} = run} = state, plan, compacted, expected_request) do
@@ -40,7 +41,7 @@ defmodule NovelApplication.CompactionRecord do
          :ok <- persist(run, state, [event], expected_request) do
       {:ok, receipt(plan, compacted), publish(state, event)}
     else
-      {:error, _reason} -> {:error, :checkpoint_persistence_failed}
+      {:error, reason} -> commit_error(reason, expected_request)
     end
   end
 
@@ -68,7 +69,7 @@ defmodule NovelApplication.CompactionRecord do
          {:ok, _run} <- AgentRunPersistence.commit(snapshot) do
       :ok
     else
-      {:error, _reason} -> {:error, :checkpoint_persistence_failed}
+      {:error, reason} -> commit_error(reason, expected_request)
     end
   rescue
     error ->
@@ -83,6 +84,21 @@ defmodule NovelApplication.CompactionRecord do
   end
 
   # ── 发布（commit 成功后）────────────────────────────────────────────────
+
+  # A prepared request that failed semantic/prefix validation is no longer an
+  # admissible fallback. Storage exceptions still use the established failure
+  # receipt; explicit/safe-point compaction keeps its original public contract.
+  defp commit_error(%module{}, _expected)
+       when module in [Exqlite.Error, DBConnection.ConnectionError, DBConnection.OwnershipError],
+       do: {:error, :checkpoint_persistence_failed}
+
+  defp commit_error(reason, %RequestIR{}) when is_atom(reason),
+    do: {:error, reason}
+
+  defp commit_error(_reason, %RequestIR{}),
+    do: {:error, :maintenance_candidate_invalid}
+
+  defp commit_error(_reason, nil), do: {:error, :checkpoint_persistence_failed}
 
   defp publish(state, event) do
     committed = %{state | event_sequence: event.sequence, events: state.events ++ [event]}

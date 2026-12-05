@@ -44,7 +44,7 @@ defmodule NovelApplication.AgentRunProviderSettlementTest do
     assert record.metadata["context_pressure"]["hard_status"] == "within_reported_limit"
     assert record.metadata["context_pressure"]["maintenance_trigger"] == 22_400
     assert record.metadata["context_pressure"]["maintenance_target"] == 19_200
-    assert record.metadata["maintenance_preflight"]["status"] == "disabled"
+    assert record.metadata["maintenance_preflight"]["status"] == "not_applicable"
 
     assert record.metadata["maintenance_preflight"]["body_sha256"] ==
              record.metadata["request_capacity"]["body_sha256"]
@@ -87,7 +87,7 @@ defmodule NovelApplication.AgentRunProviderSettlementTest do
     assert facts.error.reason == :context_capacity_exceeded
     assert facts.provider_run.metadata.request_capacity.assessment == :exceeded
     assert facts.provider_run.metadata.context_pressure.hard_status == :exceeded
-    assert facts.provider_run.metadata.maintenance_preflight.status == :disabled
+    assert facts.provider_run.metadata.maintenance_preflight.status == :not_applicable
     assert facts.events == []
     assert facts.output == nil
     assert_receive {:terminal, :run_failed}, 2_000
@@ -96,7 +96,7 @@ defmodule NovelApplication.AgentRunProviderSettlementTest do
     refute_received {:capacity_dispatch, _}
   end
 
-  test "active prepared maintenance identifies older complete material without claiming a checkpoint",
+  test "active prepared maintenance rejects a candidate without measured benefit",
        %{run: run} do
     alias NovelApplication.AuthoringTranscript
 
@@ -137,8 +137,8 @@ defmodule NovelApplication.AgentRunProviderSettlementTest do
                |> ProviderActivityProjector.with_stage_sink(snapshot, purpose: :planner)
                |> Execution.execute(ir)
 
-      assert facts.provider_run.metadata.maintenance_preflight.status == :deterministic_candidate
-      assert facts.provider_run.metadata.maintenance_preflight.covered_counts.tool_exchanges == 1
+      assert facts.provider_run.metadata.maintenance_preflight.status == :no_benefit
+      assert facts.actual_request == ir
       {:complete, complete_decision(active, sequence), %{}}
     end)
 
@@ -149,8 +149,7 @@ defmodule NovelApplication.AgentRunProviderSettlementTest do
     assert Jason.encode!(body) =~ "当前作者原话"
     refute_received {:capacity_dispatch, _}
     assert [record] = ProviderRunLog.list_runs(run.run_id)
-    assert record.metadata["maintenance_preflight"]["status"] == "deterministic_candidate"
-    assert record.metadata["maintenance_preflight"]["covered_counts"]["tool_exchanges"] == 1
+    assert record.metadata["maintenance_preflight"]["status"] == "no_benefit"
 
     refute Enum.any?(
              AgentRunLog.list_events(run.run_id),

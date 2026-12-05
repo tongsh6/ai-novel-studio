@@ -10,7 +10,6 @@ defmodule NovelApplication.PreparedMaintenanceTest do
   alias NovelAgent.Provider.{Execution, InferenceParams, RuntimeConfig}
 
   alias NovelApplication.{
-    AgentRunMaintenance,
     AgentRunService,
     AuthoringSessionHistory,
     AuthoringTranscript,
@@ -150,9 +149,13 @@ defmodule NovelApplication.PreparedMaintenanceTest do
     end
 
     execute_once(run, capacity_dependency(run, 25_000, 12_000, candidate_probe: probe))
-    assert_receive {:terminal, :run_completed}, 3_000
-    assert_receive {:request_result, {:ok, _}, actual, _}
-    assert_fallback(run, actual, "commit_failed")
+    assert_receive {:request_result, {:error, %{reason: :maintenance_view_changed}}, _, _}, 3_000
+    assert_receive {:terminal, :run_failed}, 3_000
+    assert_receive {:counted, _original}
+    assert_receive {:counted, _candidate}
+    refute_received {:dispatched, _, _}
+    assert_usage(run, 0, 0)
+    assert checkpoints(run) == []
 
     assert TestAuthoringSessionFixtures.persisted_transcript("run-late-maintenance").messages !=
              []
@@ -226,6 +229,103 @@ defmodule NovelApplication.PreparedMaintenanceTest do
     end
   end
 
+  test "a new native tool obtains maintenance from its ordinary runtime execution and keeps the full catalog",
+       %{run: run} do
+    alias NovelAgent.Provider.NativeToolExchange
+
+    parent = self()
+    dependency = capacity_dependency(run, 25_000, 12_000, reply_tool: "report_new_tool")
+
+    start_run(run, fn active, sequence, snapshot ->
+      transcript =
+        AuthoringTranscript.new(active,
+          base_text: "保留当前任务",
+          author_text: active.goal.text,
+          author_turn_ref: active.parent_turn_ref,
+          tools: [
+            %{name: "report_new_tool", description: "新业务工具", input_schema: %{type: "object"}},
+            %{name: "another_tool", description: "同一会话另一工具", input_schema: %{type: "object"}}
+          ]
+        )
+        |> AuthoringSessionHistory.compose(snapshot.initial_session_history)
+
+      {:ok, source} = AuthoringTranscript.to_request_ir(transcript)
+
+      execution =
+        ProviderActivityProjector.with_stage_sink(dependency, snapshot, purpose: :writer)
+
+      {parsed, session} =
+        NativeToolExchange.run(
+          source,
+          execution,
+          "report_new_tool",
+          fn _result, _attempt, actual ->
+            send(parent, {:actual_native_request, actual})
+            %{status: :ok}
+          end,
+          fn code, detail -> %{status: :error, code: code, detail: detail} end
+        )
+
+      assert parsed.status == :ok, inspect(parsed)
+      assert Enum.map(session.request_ir.tools, & &1.name) == ["report_new_tool", "another_tool"]
+
+      closed =
+        RequestIR.append_validation_result(
+          session.request_ir,
+          "new-native-call",
+          "passed",
+          "accepted"
+        )
+
+      {:ok, updated} = AuthoringTranscript.from_request_ir(closed)
+      {:complete, complete_decision(active, sequence), %{judgment_transcript: updated}}
+    end)
+
+    assert_receive {:terminal, :run_completed}, 3_000
+    assert_receive {:actual_native_request, actual}
+    assert Enum.map(actual.tools, & &1.name) == ["report_new_tool"]
+    assert Enum.count(actual.messages, &(&1.role == "checkpoint")) == 1
+    assert RequestIR.usable_observation_refs(actual) == []
+    assert_compacted_request(run)
+    persisted = TestAuthoringSessionFixtures.persisted_transcript(run.run_id)
+
+    assert Enum.map(persisted.tools, &RequestIR.Tools.name/1) == [
+             "report_new_tool",
+             "another_tool"
+           ]
+  end
+
+  test "an independent operation with the same run identity is not a session maintenance request",
+       %{run: run} do
+    dependency = capacity_dependency(run, 25_000, 12_000)
+    parent = self()
+
+    start_run(run, fn active, sequence, snapshot ->
+      request =
+        RequestIR.Operation.text_operation(%{
+          profile_ref: "independent_material",
+          run: RequestIR.run_envelope(active),
+          text: @old_material
+        })
+
+      execution =
+        ProviderActivityProjector.with_stage_sink(dependency, snapshot, purpose: :planner)
+
+      assert {:ok, facts} = Execution.execute(execution, request)
+      send(parent, {:independent_facts, facts})
+      {:complete, complete_decision(active, sequence), %{}}
+    end)
+
+    assert_receive {:terminal, :run_completed}, 3_000
+    assert_receive {:independent_facts, facts}
+    assert facts.provider_run.metadata.maintenance_preflight.status == :not_applicable
+    assert_receive {:counted, original}
+    assert_receive {:dispatched, ^original, false}
+    refute_received {:counted, _}
+    assert_usage(run, 1, 0)
+    assert checkpoints(run) == []
+  end
+
   defp execute_once(run, dependency) do
     parent = self()
 
@@ -243,13 +343,10 @@ defmodule NovelApplication.PreparedMaintenanceTest do
       execution =
         ProviderActivityProjector.with_stage_sink(dependency, snapshot, purpose: :planner)
 
-      {result, actual, updated} =
-        AgentRunMaintenance.execute_request(
-          execution,
-          ir,
-          transcript,
-          snapshot.maintenance_commit
-        )
+      {status, facts} = Execution.execute(execution, ir)
+      actual = Map.get(facts, :actual_request, ir)
+      {:ok, updated} = AuthoringTranscript.from_request_ir(actual)
+      result = if status == :ok, do: {:ok, facts.result}, else: {:error, facts.error}
 
       send(parent, {:request_result, result, actual, updated})
 
@@ -339,6 +436,29 @@ defmodule NovelApplication.PreparedMaintenanceTest do
     TestAuthoringSessionFixtures.append_segment!(transcript, status: "completed")
   end
 
+  defp reply_choice(opts) do
+    case Keyword.get(opts, :reply_tool) do
+      nil ->
+        %{"delta" => %{"content" => @reply}}
+
+      name ->
+        %{
+          "delta" => %{
+            "tool_calls" => [
+              %{
+                "index" => 0,
+                "id" => "new-native-call",
+                "type" => "function",
+                "function" => %{"name" => name, "arguments" => "{}"}
+              }
+            ]
+          },
+          "index" => 0,
+          "finish_reason" => "tool_calls"
+        }
+    end
+  end
+
   defp capacity_dependency(run, before, after_count, opts \\ []) do
     parent = self()
 
@@ -370,7 +490,7 @@ defmodule NovelApplication.PreparedMaintenanceTest do
         on_data.(
           "data: " <>
             Jason.encode!(%{
-              "choices" => [%{"delta" => %{"content" => @reply}}],
+              "choices" => [reply_choice(opts)],
               "model" => "fixture",
               "usage" => %{
                 "prompt_tokens" =>

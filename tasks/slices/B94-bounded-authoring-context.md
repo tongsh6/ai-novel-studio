@@ -1,6 +1,6 @@
 # B94 · 有界会话工作上下文与压缩治理
 
-**状态**：**doing（2026-12-05，CP0 设计完成；CP1 核心机制已实现，实测缺证保留；CP2a 裁决完成，CP2b 当前创作判断链的确定性整理/提交/复量已实现，待其它 canonical 消费者迁移与必要摘要编排）**。排期见 [NEXT](../NEXT.md)。本文件只负责执行/证据，不复制产品契约；B87/R19 保持 doing / NOT PASS，B94 不等待 B87 整体关闭。
+**状态**：**doing（2026-12-05，CP0 设计完成；CP1 核心机制已实现，实测缺证保留；CP2a/b/c 请求前确定性整理及统一执行契约已实现，待必要摘要、原响应恢复和旧触发退役）**。排期见 [NEXT](../NEXT.md)。本文件只负责执行/证据，不复制产品契约；B87/R19 保持 doing / NOT PASS，B94 不等待 B87 整体关闭。
 ## 1. 来源与裁决
 
 作者确认方案 B：完整历史永久保存、当前上下文有界供给、模型按需读取、应用负责容量和事实治理；先正式设计与实施规划，不另建长期记忆系统/第二 Agent loop。上位 [愿景 §2.1/2.4](../../docs/design/00-vision-and-engineering-roadmap.md)、[ADR-0035 前向裁决](../../docs/design/adr/ADR-0035-session-scoped-canonical-authoring-context-v3.md#2026-12-05-有界上下文前向裁决)，唯一详细契约 [VS-00L §20](../../docs/design/contracts/VS-00L-authoring-run-transcript-request-ir-contract-pack.md#20-有界会话工作上下文2026-12-05作者确认方案-b前向重构契约)，[VS-00M §13](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#13-有界会话工作上下文的模型交互边界2026-12-05)。
@@ -29,7 +29,7 @@
 |---|---|---|
 | CP0 设计/排期 | **done（仅设计）** | 作者确认方向，既有权威契约/ADR、任务及独立反例可达，原 FAIL/B87 责任不变；无生产实现。 |
 | CP1 真实容量与计量 | **doing（核心机制已实现，实测待补）** | 已有实际准备体/计量/硬界及维护策略（§6、CP1a/b1/b2a）；Splash 真实计数与原 usage 对照成立，三云端适配为确定性证据。OpenAI 窗口来源、动态模型身份、云端校准及远端取消缺证保留；未知不冒充硬保证。 |
-| CP2 请求前维护 | **doing（CP2a 完成，CP2b 创作判断纵切已验）** | CP1 可消费后迁移旧触发及无效 hard_due；优先恢复原响应→测量当前准备体→确定性整理→复量→必要有界摘要。超硬界/无材料/无收益/预算/取消/steer/未知各明确，保护底座超限安全停等；摘要不递归，同源实际预算、原子提交，低压零额外调用；旧触发消费者迁完退役。此批不代签长历史容量目标。 |
+| CP2 请求前维护 | **doing（CP2a/b/c 已验，摘要/恢复与旧触发退役待完成）** | CP1 可消费后迁移旧触发及无效 hard_due；优先恢复原响应→测量当前准备体→确定性整理→复量→必要有界摘要。超硬界/无材料/无收益/预算/取消/steer/未知各明确，保护底座超限安全停等；摘要不递归，同源实际预算、原子提交，低压零额外调用；旧触发消费者迁完退役。此批不代签长历史容量目标。 |
 | CP3 有界历史供给 | todo | 先证明无预给 locator 的历史发现/分页原文/真实观察回流；收敛供给与资格、checkpoint/旧 Scope/较早作者原话。保留原历史、当前原话、活动/未闭合责任、撤销/版本及实际 used_refs；100/500轮合成历史有界、超保护底座停等、早期细节可回查、旧决定不复活、三 wire 真请求/受影响桌面。同源净收益，不用跨轮 token 差；迁完现资格/章使命/作者注册/R01 消费者再删旧投影。不先删保护再补发现。 |
 | CP4 执行权/原响应恢复 | todo | 现 ProviderRun/来源/事务 owner 中区分原调用与未来合法整理；零新模型原响应恢复、明确终止与 unknown 区分、并发/取消/迟到/重复/跨会话/错版本/已覆盖负例，合法新计划有准入/预算才选；保留真实审计。复用真实 DB/运行时测试，补必要独立进程重启，不留双轨、不把未知当确定终止。 |
 | CP5 集成、退役 | todo | 按 §4 独立义务替换旧 G6 串行入口与无消费者资产；真实 Tauri 主链、受控实模摘要及后继、发现原文回流、真实交错/取消/重开、独立 BEAM 重启恢复、长历史容量及成本/语义保真；适用工程门禁/三 wire/源码/资源收尾。向 R19 回交必要 G6 同源证据，不代签 A/B 或其它任务。 |
@@ -117,3 +117,9 @@ VS-00L §20.7 真实容量/保护/三 wire/原生/实模证据完整、旧实现
 **CP2b 实施与证据**：原业务请求在现 SSE 准备/计量处暂停于 grant 之前；Gateway 沿同一已冻结 route/params/call身份复用 adapter 准备候选，不创建物理调用行；仅在同源 exact 计量严格缩减且候选硬界适格时，由当前 worker 经 Server owner 校验、既有 CompactionRecord 事务提交。事务内 AuthoringCheckpoint 重新 compose 并比对实际候选 messages/refs；失败保留原请求/原历史，适格原请求可继续，超界仍拒绝。JudgmentProtocol 消费实际 IR 与更新的 canonical 消息，再派生本次材料资格；已合法物理重试沿提交后的同一逻辑请求，不重跑维护/旧 IR。低压无额外计量，非 exact 无可证净收益不进行候选复量；没有真实提交不发布 checkpoint。4个冻结用例旧实现4失败（`red.log`），实现后4/4（`green.log`）；扩展9/9（`edge.log`）：真实 Judgment/跨 run 历史、硬超界救回、无收益、真实 DB 事务失败、低压、候选仍超界、同会话并发追加使候选失效、实际取消及探测 worker 回收、真实本机拒绝连接及合法重试只用已提交候选。计量为确定性替身，真实 adapter 生成体与候选计量体相等并有实际 JSON 缩减，不宣称实测 token 节省或真实模型语义。Provider493/493、Persistence522/522、Application2021/2021，共3036/3036（`regression.log`），隔离进程树回收。
 
 **下一步**：复用现执行接口将同样的 actual_request/原子前缀约束迁移至其余有 canonical 请求/响应校验责任的消费者；旧 safe-point 路径仅待完整替换，非 canonical 消费者不擅自改写。必要摘要与待提交原响应恢复仍须纳入同一当前 task/准入/有限收益循环；不可阻塞 Server 等待自身准入，不引入第二编排。不在 CP2b 纵切代签 CP2 整体、CP1 云端缺证、CP3 长历史/发现、CP4 恢复、CP5 真桌面和实模；B87 R19 NOT PASS 保持。无真实作者数据、真实模型生成/桌面、额外 worktree 或 push。
+
+### CP2c 统一执行机制重构冻结（7d4c50ad，作者确认方案 B）
+
+只读审查核实唯一直接业务维护调用 JudgmentProtocol，NativeToolExchange 是创作和质量评审共用边界，final-only 投影丢失 actual_request；独立 Operation.text_operation 即便带完整 run 身份也不拥有 canonical 会话维护职责。按 VS-00L §20.2/VS-00M §13 前向裁决，收归既有 runtime 执行依赖绑定，删除业务专用 execute_request；不要求业务逐个接入。完整 canonical IR 与工具选择后的实际准备 IR 是已有不同职责的值，由 Execution 同源绑定，完整结果在共享消费边界继承实际消息/资格而不缩窄源工具目录；内存上下文归属由既有构造边界派生并核实际 run owner，不进入 wire/持久第二事实源。旧 CompactionRecord 将 maintenance_view_changed 抹平为 checkpoint_persistence_failed，导致并发新增作者决定后发送原请求；保留失效原因，当前保守停止而不重发。普通事务失败且原请求有效仍按旧适格回退。独立正反例：新增原生工具只用 NativeToolExchange、无业务维护接入即获得压缩，实际解析收到压缩 IR，源工具目录/持久原文不丢；独立同 run 请求不压缩；会话失效零派发；既有 Judgment、低压、取消/重试、事务失败和恢复测试保持。scope `artifacts/slice-verify/b94-cp2c-unified-execution-7d4c50ad-01/scope.json`。
+
+**CP2c 实施与证据**：`ProviderActivityProjector` 是唯一生产维护绑定点；`JudgmentProtocol` 与 `NativeToolExchange` 同用 `Execution.execute` 完整执行事实，移除业务专用 `AgentRunMaintenance.execute_request`。RequestIR 的 `context_scope` 为构造边界派生的内存归属，不持久化/不进入 wire；完整 source 与实际工具选择同源核验，继承实际消息/refs 保留工具目录。独立 operation 不参与会话整理；已有 final-only 独立操作仍有合法消费者，会话运行时不允许使用其丢失实际 IR 的结果投影。事务内 `maintenance_view_changed` 等语义失效原因不再折叠成存储故障，失效时零 grant/零派发；真实存储失败保留原请求适格回退。现阶段对无法证明会话未失效的并发变化保守停止，不宣称无关变化重准备已经完成。红测11项9失败（`red.log`），定向最终47/47（`green-final.log`）；首次全量回归发现预览消费者旧返回形状及测试注入依赖分类缺陷，已停止失败运行并回收进程树（`regression.log`，exit143/tree_finalized=true），修复实际契约；独立操作和无收益候选的旧状态断言按新机制核定，不削弱原零 checkpoint/零多余 dispatch 断言。相关消费者71/71（`consumer-regression.log`），最终后端全量4266/4266（`regression-final.log`，exit0/tree_finalized=true）。新增普通原生工具无需维护接入即获候选复量/提交，解析消费实际 IR，完整工具目录及原文保留；同 run 独立操作不压缩；并发失效不发旧请求。仅确定性 adapter/计量及真实运行/DB 机制证据，不代签实模/桌面。下一步：在同一运行时维护路径中完成合法的原响应恢复及必要有界摘要、真实预算与停止条件，再退役旧事后 usage/hard_due 自动触发；不回到逐业务接入，不另建 loop。CP2/B94/B87 未整体 PASS。

@@ -7,7 +7,6 @@ defmodule NovelApplication.AgentRunMaintenance do
 
   require NovelTelemetry.LogEmit, as: LogEmit
 
-  alias NovelAgent.Provider.{Execution, Result}
   alias NovelApplication.AgentRunFlows.AuthoringSession
 
   alias NovelApplication.{
@@ -27,56 +26,61 @@ defmodule NovelApplication.AgentRunMaintenance do
   @terminal_statuses [:completed, :cancelled, :failed]
 
   @doc """
-  Inspect the actual prepared business request before admission. A candidate is
-  not a committed checkpoint: this phase never writes history or calls a model.
-  The current worker keeps ownership of the request and its uncommitted tail.
+  Runtime-owned preflight of the actual prepared request. Independent operations
+  share capacity governance but never acquire session-maintenance ownership.
   """
-  def preflight(%ProviderRun{} = initialized, %RequestIR{} = ir),
-    do: preflight(initialized, ir, nil, nil)
+  def preflight(%ProviderRun{} = initialized, %RequestIR{} = ir, %RequestIR{} = source, snapshot) do
+    with :ok <- require_context_owner(source, snapshot) do
+      case ContextPressure.prepared(initialized) do
+        :unavailable ->
+          {:ok, %{}}
 
-  @doc "Execute the current business request and return the actual request and canonical view."
-  def execute_request(execution, request, transcript, commit) do
-    if is_function(commit, 3) and Execution.admission_bound?(execution) do
-      execution
-      |> Execution.with_request_preflight(&preflight(&1, &2, transcript, commit))
-      |> Execution.execute(request)
-      |> actual_request_result(request, transcript)
-    else
-      {Execution.result_fn(execution).(request), request, transcript}
+        {:ok, policy} ->
+          preflight_context(initialized, policy, ir, source, snapshot)
+
+        {:error, _reason} = error ->
+          error
+      end
     end
   end
 
-  defp actual_request_result({status, facts}, request, transcript) do
-    actual = Map.get(facts, :actual_request, request)
+  defp require_context_owner(%RequestIR{context_scope: :operation}, _snapshot), do: :ok
 
-    updated =
-      if actual == request do
-        transcript
-      else
-        {:ok, view} = AuthoringTranscript.from_request_ir(actual)
-        %{transcript | messages: view.messages}
-      end
+  defp require_context_owner(%RequestIR{context_scope: :session, run: owner}, %{run: run}) do
+    expected = RequestIR.run_envelope(run)
+    keys = [:workspace_id, :work_id, :session_id, :run_id, :parent_turn_ref]
 
-    result =
-      case {status, facts} do
-        {:ok, %{result: %Result{} = value}} -> {:ok, Result.with_execution(value, facts)}
-        {:error, %{error: error}} -> {:error, error}
-      end
-
-    {result, actual, updated}
+    if Map.take(owner, keys) == Map.take(expected, keys) and
+         (is_nil(owner[:goal]) or owner[:goal] == expected[:goal]),
+       do: :ok,
+       else: {:error, :maintenance_owner_mismatch}
   end
 
-  defp preflight(initialized, ir, transcript, commit) do
-    case ContextPressure.prepared(initialized) do
-      :unavailable ->
-        {:ok, %{}}
+  defp require_context_owner(_source, _snapshot), do: {:error, :maintenance_owner_unavailable}
 
-      {:ok, policy} ->
-        receipt = preflight_candidate(policy, ir)
-        prepare_candidate(initialized, policy, receipt, ir, transcript, commit)
+  defp preflight_context(
+         initialized,
+         policy,
+         _ir,
+         %RequestIR{context_scope: :operation},
+         _snapshot
+       ),
+       do: {:ok, preflight_metadata(initialized, policy, %{status: :not_applicable})}
 
-      {:error, _reason} = error ->
-        error
+  defp preflight_context(initialized, policy, ir, source, snapshot) do
+    receipt = preflight_candidate(policy, ir)
+
+    case {receipt, Map.get(snapshot, :maintenance_commit)} do
+      {%{plan: _}, commit} when is_function(commit, 3) ->
+        with {:ok, transcript} <- AuthoringTranscript.from_request_ir(source) do
+          prepare_candidate(initialized, policy, receipt, ir, transcript, commit)
+        end
+
+      {%{plan: _}, _} ->
+        {:ok, preflight_metadata(initialized, policy, %{status: :owner_unavailable})}
+
+      _ ->
+        {:ok, preflight_metadata(initialized, policy, receipt)}
     end
   end
 
@@ -106,9 +110,6 @@ defmodule NovelApplication.AgentRunMaintenance do
       _ -> {:ok, preflight_metadata(initialized, policy, %{status: :candidate_unavailable})}
     end
   end
-
-  defp prepare_candidate(initialized, policy, receipt, _ir, _transcript, _commit),
-    do: {:ok, preflight_metadata(initialized, policy, receipt)}
 
   defp select_candidate(original, measured, policy, receipt, transcript, candidate, commit) do
     before = original.metadata.request_capacity

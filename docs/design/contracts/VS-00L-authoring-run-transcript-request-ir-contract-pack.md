@@ -826,6 +826,8 @@ checkpoint 的 `discussion` 只存 `response_text/response_sha256/provider_call_
 
 Gateway/adapter 拥有实际路由与最终请求准备，复用同一发送体进行计量；ContextPressure 消费当前请求/容量事实，application 决定整理；common 保持纯规则。预检不等于 ProviderRun 准入、计费或 HTTP dispatch。若实际 route/参数、历史、goal/Scope、取消变化，原预算结果不得为另一请求背书。发送必须绑定所测的实际准备体，不能另构相似 body；原始 HTTP/usage/估计偏差沿已有 ProviderRun/trace、R01 记录，不暴露秘密或新设计费台账。不得 agent→application 反向依赖。 AgentRun 的实际归属核验通过后，由 AgentRunBudget 调用 ContextPressure 消费本次 initialized ProviderRun 容量事实，在原准入事务中保留派生的 context_pressure 元数据；不改变请求或真实 usage、也不新增执行 grant。旧扩展 adapter 无准备事实时不补造。
 
+**统一执行职责裁决（CP2c）**：会话上下文维护是所属 AgentRun 的请求执行内生机制，不是创作工具可选择接入的业务能力。由现有运行时执行依赖绑定一次；创作判断与原生工具交换仅调用统一 Provider.Execution，业务解析器不调用维护组件。RequestIR 的内存上下文归属区分 session 与独立 operation，由既有 AuthoringTranscript / Operation 构造边界派生，不以 purpose、工具名或单有 run_id 猜测，不进入 wire 或新增持久权威。会话归属仍须核当前实际 run/goal/提交 owner；独立文本/事实提取/摘要操作只核其自身容量，不递归整理会话。执行边界同时持有已有完整 canonical 请求源与其本次 tool selection 后的实际准备请求，校验同源；不得因本次工具集合缩窄而缩窄持久工具目录。统一完整执行结果保留实际采用的 RequestIR（不代表已 dispatch）与物理事实，成功、错误、取消、合法重试均由共享消费者继承其真实会话消息和本次供给，原 canonical 工具目录/角色不变。只返回最终文本的独立操作投影不得作为会话执行接口。不存在第二份会话状态、执行 loop 或按业务模块开关。候选写入失败须区分普通事务故障与当前会话/来源已失效；后者必须重新核定或明确停止，不因原请求容量适格就继续派发旧事实。
+
 ### 20.3 保护集、容量选择与可发现的原始历史
 
 从可信 session history 与当前 run 构成候选。按身份/时序保护系统职责、实际权限、当前作者输入与工作回合的有效 Scope、活动/等待 run、未闭合工具配对、未解除的真实问题与承诺及当前任务所需有效材料。保持现机械保护，不能借后续消息倒推旧 checkpoint 合法。最近完整工作单元是连续性优先策略，K 不是容量证明；不拆并行工具组、不把部分观察当完整、不以旧权限或跨作品材料填补容量。

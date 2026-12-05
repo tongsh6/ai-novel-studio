@@ -14,7 +14,6 @@ defmodule NovelApplication.JudgmentProtocol do
 
   alias NovelApplication.{
     AgentNarrativeSource,
-    AgentRunMaintenance,
     AuthorContentRegistration,
     AuthoringOperation,
     AuthoringSessionHistory,
@@ -60,7 +59,6 @@ defmodule NovelApplication.JudgmentProtocol do
            {:ok, limit} <- NativeToolExchange.effective_limit(execution) do
         exchange = %{
           execution: execution,
-          maintenance_commit: Map.get(snapshot, :maintenance_commit),
           runtime_owned?: Execution.admission_bound?(execution),
           limit: limit,
           rejected: MapSet.new()
@@ -199,7 +197,7 @@ defmodule NovelApplication.JudgmentProtocol do
   @spec request_for_production(map(), atom()) :: RequestIR.t()
   def request_for_production(input, profile \\ :judgment) do
     with {:ok, transcript, _strip_history?} <- request_transcript(input, profile, %{}),
-         {:ok, request, _transcript} <- prepare_request(transcript, profile, input) do
+         {:ok, _source, request, _transcript} <- prepare_request(transcript, profile, input) do
       request
     else
       {:error, reason} -> raise ArgumentError, "invalid authoring transcript: #{inspect(reason)}"
@@ -302,7 +300,7 @@ defmodule NovelApplication.JudgmentProtocol do
          {:ok, ir, transcript} <- refresh_registration_resolution(qualified, transcript),
          {:ok, request} <-
            RequestIR.prepare_request(ir, profile_tool_options(profile, input, ir)) do
-      {:ok, request, transcript}
+      {:ok, ir, request, transcript}
     end
   end
 
@@ -465,8 +463,8 @@ defmodule NovelApplication.JudgmentProtocol do
 
   defp invoke(exchange, transcript, input, profile, attempt) do
     case prepare_request(transcript, profile, input) do
-      {:ok, request, transcript} ->
-        invoke_prompt(exchange, request, transcript, input, profile, attempt)
+      {:ok, source, request, transcript} ->
+        invoke_prompt(exchange, source, request, transcript, input, profile, attempt)
 
       {:error, reason} ->
         prompt_failure(reason, transcript, attempt)
@@ -491,18 +489,14 @@ defmodule NovelApplication.JudgmentProtocol do
     |> Map.put(:supplied_observations, RequestIR.visible_observations(request))
   end
 
-  defp invoke_prompt(exchange, request, transcript, input, profile, attempt) do
-    {result, request, transcript} =
-      AgentRunMaintenance.execute_request(
-        exchange.execution,
-        request,
-        transcript,
-        exchange.maintenance_commit
-      )
-
+  defp invoke_prompt(exchange, source, request, transcript, input, profile, attempt) do
+    execution = Execution.execute(exchange.execution, source, request)
+    actual = Execution.actual_request(execution, request)
+    transcript = inherit_execution_history(transcript, source, request, actual)
+    request = actual
     input = input_for_request(input, request)
 
-    case result do
+    case Execution.result(execution) do
       {:ok, provider_result} ->
         provider_result = ensure_provider_call_ids(transcript, provider_result)
         transcript = AuthoringTranscript.append_provider_result(transcript, provider_result)
@@ -534,6 +528,17 @@ defmodule NovelApplication.JudgmentProtocol do
       {:error, reason} ->
         handle_provider_error(exchange, transcript, input, profile, attempt, reason)
     end
+  end
+
+  defp inherit_execution_history(transcript, _source, request, request), do: transcript
+
+  defp inherit_execution_history(_transcript, source, _request, actual) do
+    {:ok, transcript} =
+      source
+      |> RequestIR.inherit_execution_view(actual)
+      |> AuthoringTranscript.from_request_ir()
+
+    transcript
   end
 
   defp handle_provider_error(exchange, transcript, input, profile, attempt, reason) do
