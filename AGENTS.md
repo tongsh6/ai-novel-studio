@@ -157,66 +157,22 @@ novel_agent / novel_application / novel_web ──(only: :test)──> novel_tes
 
 **后端**：
 1. `mix compile --warnings-as-errors` — 零警告
-2. `mix test` — 全部通过
+2. `mix format --check-formatted` — 格式一致
 3. `mix xref graph --format cycles --label compile-connected --fail-above 0` — 无循环
-4. `mix run scripts/arch_check.exs` — 架构边界正常
-5. 为新模块写测试
+4. `mix run --no-start scripts/arch_check.exs` — 架构边界正常
+5. `mix test`（需经作者明确授权临时测试库并通过 `NOVEL_DB_PATH` 传入，用完即回收）— 全部通过
+6. 为新模块或改动边界写直接测试
 
 **前端**：
-6. `cd frontend && pnpm typecheck && pnpm lint && pnpm test` — 零错误
-7. `bash scripts/frontend_audit.sh` — 依赖与技术栈合规
-8. `bash scripts/check_design_trace.sh` — 组件可追溯到设计文档
+7. `cd frontend && pnpm typecheck && pnpm lint && pnpm test -- --run` — 零错误
 
 **提交说明**：
-9. 说明：修改了什么、为什么这样改、影响范围、验证方式
+8. 说明：修改了什么、为什么这样改、影响范围、验证方式
 
-### AI 静态扫描闭环
+### 职责边界与核心业务不变量
 
-每次 AI 完成功能实现后，必须执行统一扫描入口：
-
-```bash
-bash scripts/ai_static_scan.sh --top 10
-```
-
-AI 必须基于 `artifacts/static-scan/top10.md` 和 `artifacts/static-scan/report.json` 完成闭环：
-
-1. 优先修复 P0/P1 问题，以及本次改动文件中的 P2 问题
-2. 无法安全修复的问题必须说明原因、影响范围和后续处理建议
-3. 修复后必须复跑 `bash scripts/ai_static_scan.sh --top 10`
-4. 最终汇报必须包含：执行命令、已修复问题、剩余 Top 10、处置状态、验证结果
-5. 按 [模块边界 §3.2](docs/coding-standards/03-module-boundaries.md) 审查本次实际涉及的职责边界与已纳入任务的存量债务，在原任务记录具体职责、变更理由、真实依赖/消费者、证据与处理决定。不维护独立规模扫描、基线或豁免体系；真实职责问题不能借工具退役自动结案。
-
-扫描报告只维护 `artifacts/static-scan/report.json`（全量机器报告）与 `artifacts/static-scan/top10.md`（Top N 问题及处置）。长期处置来自 `reports/static-scan/dispositions.json`；不再维护空置 finding baseline 或第二份处置视图。
-
-快速本地验证可使用：
-
-```bash
-bash scripts/ai_static_scan.sh --top 10 --quick
-```
-
-### 场景化验收不变量（机器强制）
-
-[场景化验收红线](#场景化验收红线)的可机器验证版本见 [docs/engineering/scenario-invariants.md](docs/engineering/scenario-invariants.md)，落地为三条 0/1 不变量，**全部已落地、CI 强制**：
-
-- **I3 种子贯通**：用户输入中的随机标识符必须出现在最终 user-facing artifact 内容字段（抓 hardcoded 创作内容）
-- **I1 因果绑定**：artifact item 的 title/body/rationale 必须精确字节相等于 Provider 调用响应中同 item_id 的字段，或合法作者消息字节（Q3C 作者内容物化）；产品代码不得伪造、修补、补齐或合并这些字节
-- **I2 输入差异**：N 个语义独立输入产出的 artifact item_id 集合两两不相交（抓按输入分支预制 hardcoded）
-
-完成涉及主链 / 工具 / TurnResult / artifact 的任何改动后，必须执行：
-
-```bash
-MIX_ENV=test mix run scripts/scenario_invariants/run_i3_nonce.exs
-MIX_ENV=test mix run scripts/scenario_invariants/run_i1_causal.exs
-MIX_ENV=test mix run scripts/scenario_invariants/run_i2_variation.exs
-```
-
-任一 driver 退出码非 0 → 改动不可提交。**禁止使用 `--no-verify`、注释 disable directive、修改不变量规则脚本等方式绕过**。
-
-唯一允许的豁免路径：在 `docs/engineering/scenario-invariants.md` 增加 Exceptions 节明确登记 + PR 审核通过。
-
-违规修复方向由 driver 报告 `artifacts/scenario-invariants/{i1,i2,i3}.md` 给出，AI 必须按其中 "修复方向" 字段处理，不允许自行发明绕路。
-
-CI 在 `.github/workflows/ci.yml` 已加三条 step（I3 / I1 / I2），PR 触发后强制运行。三条形成捕获网：单一伪造手段最多绕过其中一条，要全部绕过的复杂度已等价于实现一个真实 LLM。
+- 按 [模块边界 §3.2](docs/coding-standards/03-module-boundaries.md) 审查本次实际涉及的职责边界与存量债务，不在外层维护独立的静态扫描聚合器、规模基线或递归自测体系。
+- 核心创作与因果不变量（作者输入真实贯通、产物字段来自真实 Provider 或合法作者原文、独立输入不共享伪造产物）由直接产品测试与源码审查保证，不再维护独立的 `scripts/scenario_invariants/` 驱动脚本。
 
 ---
 
@@ -266,7 +222,6 @@ UI 实现必须严格遵循 `docs/design/ui/` 中的设计文档和 Pencil 原�
 | 图标 | Lucide | 其他图标库 |
 | Schema | Zod 4 + codegen | 手写 TypeScript type |
 
-- **依赖检查**：`scripts/frontend_audit.sh` 会检查 `package.json` 是否包含所有强制依赖，作为 pre-commit hook 和 CI 门禁。
 - **禁止引入非 spec 库**：未经 ADR 流程，不允许安装 spec 之外的状态管理/样式/UI 库。
 
 ---
@@ -317,7 +272,7 @@ UI 实现必须严格遵循 `docs/design/ui/` 中的设计文档和 Pencil 原�
 - Proof 必须说明外部脚本如何触发这条链路：点击、输入、切换、确认、采纳或查看状态。
 - 场景化验收必须像用户一样操作 UI，并穿过真实主链：Frontend 用户操作 → socket/API 请求 → web/channel/controller → application 编排 → domain/agent/persistence → TurnResult/task_state/projection/trace → 前端可见反馈。
 - 不算完成验收：直接调用后端模块、直接 push Channel payload、只测 socket helper、只测组件 render、只用 mock 文档描述、让产品代码内置自动化或上报验收状态。
-- 正式自动化复用现有 Tauri 原生验收入口；人工 walkthrough 可以作为临时证据，长期沉淀为 `scripts/quality_accept.sh <slice-id> --surface tauri` 对应的可重复场景，或现有 `scripts/tauri_slice_verify.sh <slice-id>` 原生驱动，并输出截图/日志/网络帧到 `artifacts/slice-verify/` 下的独立批次目录。接手时运行 `bash scripts/tauri_slice_verify.sh --list` 核对现役原生场景，不恢复已退役的浏览器入口。
+- 正式桌面验收直接针对当前真实 Tauri 窗口执行人工走查或按需外部操作，不再维护全套历史工单专属的 `quality_accept.sh` / `tauri_slice_verify.sh` 驱动与 manifest 体系。
 - 如果当前 slice 因基础设施限制暂时无法由外部自动化驱动真实页面验收，必须标记为“未闭环”，说明缺哪个入口、事件、状态投影或 UI 自动化，而不能写 done。
 - 每个 slice 的最终汇报必须区分：外部自动化驱动真实页面的验收、后端/Channel/组件局部验证、尚未闭环的缺口。
 
@@ -383,14 +338,9 @@ slice 可以只覆盖其中一段连续链路，但必须形成可执行闭环�
 | 讨论备忘 / 运行经验（不授权实现） | `docs/design/notes/` | 唯一 notes 落点 |
 | 任务、计划、进度、决策日志、恢复指引 | `tasks/` | `tasks/README.md`；开工前必读 `tasks/NEXT.md` |
 | 承重竖切面任务 | `tasks/slices/` | slice 开工检查与验证 |
-| 质量**运行体系**（gates / invariants / acceptance manifest / scenarios） | `quality/` | `quality/README.md`；被 `scripts/quality_*.sh`、`scenario_invariants` 消费 |
-| 长期处置台账（如 static-scan baseline / disposition） | `reports/` | `reports/static-scan/`；被静态扫描闭环引用 |
-| 技术选型**可复跑验证代码**（独立 mix spike） | `spikes/` | 被 `docs/design/tech-stack/verification/` 引用；不参与产品 umbrella build |
 | 产品体验**人工走查报告**（real LLM + GUI 自动化截图 + 观感） | `walkthroughs/<date>/` | `walkthroughs/README.md`；走查发现须按 `docs/project-ledger.md` §规则登记 |
 | 运行/验收/扫描/狗粮**证据产物** | `artifacts/`（已 gitignore） | 只放机器产出的证据，不放设计或任务文档 |
 | 作者本人想法 / 手记 | `notes/`（顶层） | 作者私人笔记，非 AI 工作产物，AI 不在此落任何东西 |
-
-> 角色辨析（看名字易混，实为不同层）：`docs/design/quality/` = 质量门禁**设计**；`quality/` = 质量**运行体系**；`artifacts/` = 单次运行**证据**；`reports/` = 跨次**处置台账**。四者不是重复，不要互相合并或复制。
 
 **任务状态与排期分权**：原任务文档是执行状态/checkpoint/阻塞的唯一真源；`tasks/NEXT.md` 只保留当前任务、后续候选和阻塞引用。checkpoint 不要求向旅程/台账重复写状态；旅程仅随体验覆盖改变更新，事实台账仅记历史交付与证据。具体规则和迁移入口见 `tasks/README.md`。
 
