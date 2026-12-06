@@ -365,10 +365,11 @@ defmodule ModelContracts.PromptPrefixProbe do
     IO.puts("[prefix-single] #{provider}: identical_control（同请求控制样本）")
     before = Agent.get(collector, &length(&1.requests))
     ir = JudgmentProtocol.request_for_production(input)
+    {:ok, selected} = NovelCommon.RequestIR.select_supply(ir)
 
     results =
       for _ <- 1..2 do
-        Gateway.execute(ir, nil, InferenceParams.new(temperature: 0.4),
+        Gateway.execute(selected, nil, InferenceParams.new(temperature: 0.4),
           provider: provider,
           purpose: :planner
         )

@@ -7,7 +7,7 @@
 | [tianlong-v1.json](tianlong-v1.json) | 作者确认的《天龙八部神游记》统一后续创作验收素材（作品、角色、确认记忆；B33/B27 独立合成前态） |
 | [b27-semantic-cases/](b27-semantic-cases/README.md) | B27 固定 20 例语义案例卡与输入快照 |
 | [prose-quality/](prose-quality/README.md) | VS-00E 质量基线坏样本 |
-| [model-interaction/](model-interaction/README.md) | VS-00M 设计候选的离线合成正反例与参考 wire；不替代正式质量场景 |
+| [model-interaction/](model-interaction/README.md) | VS-00M 原完整主样例与历史包引用映射；其余候选合成样例只从固定 Git 归档查阅，不参与现役执行。 |
 
 ## 后续创作验收素材（作者 2026-12-03 裁决）
 
