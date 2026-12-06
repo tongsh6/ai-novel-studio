@@ -5,6 +5,8 @@
 - 上游：[B27 CP5](B27-systematic-prompt-and-intent-integration.md)、[B13B §6](B13B-adr-enforcement-reconciliation.md)、[VS00D-G 对账](VS00D-G-GAP-RECONCILIATION.md)、[known-gaps](../../quality/acceptance/known-gaps.md)、[AU07](AU07-file-level-closure.md)。
 - 本任务只承接明确的验收重锚、证据重跑和状态修正；若发现真实产品缺口，另立 CP0 和产品 slice，不在验收脚本里掩盖。
 
+**2026-12-06 执行入口更新**：历史 `--tier` 批量执行命令已退役；原 §13 重锚及最终复验义务不变。恢复时以当前 registry、原场景判据及已登记的替代/阻塞证据选定具体原生场景，不复活过期 runner，不因旧聚合入口退役销账。
+
 ## 1. 问题与目标
 
 判断纪元与 B26/B27 已改变生产主链：旧 `planner.form_frame/form_micro_plan`、AIMessageEnvelope、固定多步 MicroPlan producer 等不再存在。多份场景仍要求旧事件，导致两类错误结论：

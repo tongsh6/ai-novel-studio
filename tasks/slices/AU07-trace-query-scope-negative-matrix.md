@@ -52,9 +52,8 @@ bash scripts/quality_accept.sh au07-trace-query-scope-negative-matrix --surface 
 最终收口还需在文档/ledger/quality 更新后运行：
 
 ```bash
-bash scripts/task_done.sh --slice au07-trace-query-scope-negative-matrix --skip-static-scan
+# 正式复验按 quality-gates §2.3.1 核同源 Git 和现役原生证据；原负向业务判据不变。
 bash scripts/ai_static_scan.sh --top 10
-node scripts/task_done_check.mjs
 ```
 
 ## 决策日志

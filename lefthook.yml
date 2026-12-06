@@ -1,4 +1,4 @@
-# Fast local checks only. Runtime invariants remain required in CI/task_done.
+# Fast local checks only. Runtime invariants remain required in approved full integration checks.
 pre-commit:
   commands:
     staged-diff:

@@ -1,6 +1,7 @@
 # AU02 Candidate Schema Codegen
 
 - 状态：done（checkpoint closed）
+- 2026-12-06 W3 前向裁决：下方原测试名/执行命令为历史证据；独立 `schemas.test.ts`、`turn_result_candidates.test.ts` 已归并到现役 `turnResultWire.test.ts`（实际入口检查候选字段及状态、空/缺失和漂移），保留 `candidateSelection.test.ts` 与真实组件/桌面操作义务。不再以测试自建数组证明渲染。旧测试名不再运行；本轮实际局部证据见 B80 W3-C。
 - 类型：Acceptance Slice / UI Contract Slice / Schema Slice
 - 启动日期：2026-06-20
 

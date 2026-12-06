@@ -33,9 +33,8 @@ bash -n scripts/tauri_slice_verify.sh
 pnpm --dir frontend exec vitest run src/lib/__tests__/structure_panel.test.ts slice-verify/native-tauri-verifier.test.mjs
 bash scripts/quality_accept.sh au12-correction-intent-roundtrip --surface tauri
 bash scripts/quality_manifest_check.sh
-bash scripts/task_done.sh --slice au12-correction-intent-roundtrip --skip-static-scan
+# 完整 AU12 专项直接由 quality_accept.sh → tauri_slice_verify.sh 管理 native driver（唯一标签、获具体资源批准后），按 quality-gates §2.3.1 核本次真实证据。
 bash scripts/ai_static_scan.sh --top 10
-node scripts/task_done_check.mjs
 ```
 
 ## 5. 验证结果

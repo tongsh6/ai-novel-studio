@@ -533,12 +533,12 @@ checkpoint 的 `discussion` 只存 `response_text/response_sha256/provider_call_
 
 - `author_action_receipts` 保存不可变的动作受理事实和原运行绑定；AgentRun 保存执行状态。不得用 receipt 中一次写入的 `running` 充当后续运行真相，也不新增与 AgentRun 并行的执行状态机。
 - 触发新 run 的作者动作必须先原子提交 receipt、初始 run 和启动事件，随后才发布启动消息并执行 planner/Provider。事务由拥有运行的进程执行；不得在一个进程的数据库事务内等待另一个进程写入同一事务。提交失败、重复或冲突的候选运行均不能开始执行，也不能广播已启动。
-- 幂等键仍使用既有作品/会话/源轮次/动作/客户端键。新受理记录须同时绑定完整动作语义（payload、target、behavior、candidate 等引用，不含每次重传重分配的 input_id），同键同语义返回原 receipt/run，同键异语义明确冲突。旧记录缺少完整摘要时保留其历史边界，不补造已验证事实。
+- 幂等键仍使用既有作品/会话/源轮次/动作/客户端键。当前受理记录必须绑定完整动作语义（payload、target、behavior、candidate 等引用，不含每次重传重分配的 input_id），同键同语义返回原 receipt/run 或已提交业务结果，同键异语义明确冲突。2026-12-06 前向收敛：缺少当前受理版本的旧回执及不支持的版本只保留原始历史证据，不授权成功回放或重新执行；不补造摘要、不修改原记录。不维护 Channel 本地幂等账本、payload-only 重放或事后补写回执路径。
 - 首次受理从当前作品/会话的持久 source Interaction 核验动作、目标、有效期与可用性，不把 socket 缓存或调用方传入的 source 当作授权真源；同次事务核验与提交。新 run 只消费自身 profile 的权限/预算，源 run 仅为来源。确认与拒绝同一确认行为的竞争还须原子消费该行为，不能只靠不同动作键分别去重。
 - 回放新 receipt 时，按 receipt 的作用域与 run/source/action 身份读取当前 AgentRun 和已经提交的结果。`source_turn_ref` 始终指向源轮次；`turn_id` 只能指向已存在的子结果，尚无结果时省略，不能用源轮次冒充。缺失或错绑运行返回明确错误，不能回退为固定 running。受理后的 bounded 进程丢失沿用既有 runtime-lost 收口规则，不重放模型；离线历史恢复不等于自动继续执行。
 - Channel 回执与前端均消费已有 AgentRun 状态投影及已提交 TurnResult，不根据“收到 run_id”合成 `running/executing/runtime_live=true`。动作来源用于锚定原卡片，子结果用于展示新候选，不能把子结果当作运行的 parent。跨作品/会话的迟到回执不得进入当前视图；修订受理不等于原候选被采纳或放弃。
 - 动作回执公开 wire 形状在现有 foundation schema/codegen 中维护，包含 `received/action_status`、稳定 receipt/run/source 引用及可选 `agent_run_state/turn_results`；运行与 TurnResult 仍引用各自现有契约，不复制状态枚举或整套手写 TS 类型。前端沿既有运行态漂移降权、结果校验与 upsert/merge 边界处理；缺运行事实不猜成 live，明确身份冲突不能进入当前视图。公开回执不携带私有受理摘要或 canonical 历史。
-- 首个迁移消费者为质量发现卡片修订；非采纳工具确认随后消费同一受理边界，并保留确认时重新裁决与独立作者动作 run。采纳仍归 AdoptionWorkflow。该分步实施不缩小 CP4b 的确认、拒绝零调用、source/child、持久化、Why 与真实页面验收范围。
+- 质量发现修订和非采纳工具确认消费同一持久受理边界，保留确认时重新裁决与独立作者动作 run。确定性采纳、编辑采纳、放弃、方向选择和采纳确认由现有 AuthorActionCommit 在持久事务内提交业务效果、TurnResult、DecisionTrace 与严格 receipt；持久能力不可用时不模拟成功。2026-12-06 退役 Channel 的非持久化执行分支，不缩小 CP4b 的确认、拒绝零调用、source/child、持久化、Why 与真实页面验收范围。
 - bounded 运行没有检查点执行恢复契约，异常退出不得用旧启动参数自动重建 owner；单个运行的失败不能消耗公共监督器的重启额度并连带终止其它运行。明确失活后沿既有持久 runtime-lost 边界关闭原 run，不新建 receipt、不重放 Provider。失活写入失败或运行记录消失必须明确失败，不能吞错误后返回旧 running；durable 的恢复能力仍须单独通过持久 checkpoint/历史/执行证据证明。
 
 ### 16.11 确认边界消费的行为快照保真
@@ -561,7 +561,7 @@ checkpoint 的 `discussion` 只存 `response_text/response_sha256/provider_call_
 ### 16.13 当前行为的统一读取（确认迁移实施细化，2026-11-02）
 
 - `Interaction.turn_result.behavior_state` 仍是行为事实来源。当前行为取同一作品、会话内按既有 transcript 顺序最后一份**明确携带**的行为快照；后续不携该字段的普通回复不表示行为已关闭。明确 `active: nil` 表示当前没有开放行为，不向前寻找旧 active。这两种含义来自现有 `TurnResultBuilder` 和 `BehaviorState.snapshot` 的真实生产契约。
-- 纯领域投影负责区分字段缺席、明确空状态和活动状态，并复用 §16.11 的既有 codec；持久层负责精确作品/会话查询。模型 Base 的行为摘要、Channel 重连和动作受理使用同一语义，不再分别以“最后 assistant”“最后 turn”推导权限。展示缓存不是受理真源；按 behavior_id 的受理仍须在事务中重新核验。人工构造的其它形状不据此新增一套状态或过滤策略。
+- 纯领域投影负责区分字段缺席、明确空状态和活动状态，并复用 §16.11 的既有 codec；持久层负责精确作品/会话查询。模型 Base 的行为摘要及动作受理消费同一持久语义。Channel 重连只读取及转发实际会话结果；2026-12-06 退役专用于旧非持久化采纳分支的 current_turn_id/active_behavior 镜像与候选授权缓存查找，不改变作者可见结果和只读候选继续讨论。按 behavior_id 的受理仍须在事务中重新核验，不根据最后 assistant/turn 推导权限。
 - 旧无 session 的上下文读取保留明确的只读兼容边界，不能用作新作者动作的权限回退。新代码不得将会话不匹配、读取失败或历史终态恢复成可提交行为。
 - 本步不新增行为状态表，不回写历史 Interaction，不提前声称同一行为的竞争受理、确认新 run、父子运行交接或结果事务已实现。上述后果继续按 §16.10 在统一 AgentRun 中实现并独立验证。
 - **实现纪律（2026-11-02 作者明确纠偏）**：新增校验或拦截前先追溯真实 producer、转换、持久化与 consumer，说明异常如何实际产生；源头不会产生的问题不增设拦截。优先修正源头数据结构、状态提交和单一所有权，内部消费已经确定的契约；不能因为人工构造的非法 map 或变异分数而持续叠加防御层。外部验收器保留真实证据身份、字节、时序与采集完整性判据，同时遵守一次解析、内部信任的边界。
@@ -864,7 +864,7 @@ SessionMessageRead 现按 work/session/run/sequence/offset 分页取原文，仅
 - 100/500 轮合成历史在保护集能装入的条件下保持工作上下文上界，不能用无限追加 checkpoint、locator 目录、旧原话绕过预算；巨大保护底座反例明确停等。容量、目标、计量误差、输入、预算和失败条件事前冻结。
 - 独立核原历史、作者动作、实际来源资格/撤销、当前 Scope、工具配对、原文发现读取、三 wire；并发/取消/原响应持久失败恢复零重复调用，迟到结果/旧权威不复活。不能以模型答对或 checkpoint 数代签。
 - 复用 R01 request_cost，绑定同一历史/当前输入/route/输出配置下整理前后准备体与实际 usage，分开记录业务/摘要 input/output/cached/unknown、TTFT/延迟、总成本与信息保真；不同轮 token 差不是同源缩减率。
-- 现役确定性测试、真实隔离 DB/Provider 替身承担机制与反例；承重作者场景保留真实 Tauri 外部验收、独立明确前态的 BEAM 重启/原响应恢复、真实交错/取消/原文回查与必要实模摘要及后继。旧 G6 随机串行路径须迁完真实共享消费者和独立义务才退役，不删有效保护或改写历史 FAIL。B94 按原任务验证，B87 只接受对应当前同源 G6 证据，不自动 PASS。
+- 现役确定性测试、真实隔离 DB/Provider 替身承担机制与反例；承重作者场景保留真实 Tauri 外部验收、独立明确前态的 BEAM 重启/原响应恢复、真实交错/取消/原文回查与必要实模摘要及后继。旧 G6 随机串行路径须迁完真实共享消费者和独立义务才退役，不删有效保护或改写历史 FAIL。B94 按原任务验证，B87 只接受对应当前同源 G6 证据，不自动 PASS。 2026-12-05 作者明确 R19 最终集成验收的执行前置为 [B94 完整 DoD](../../../tasks/slices/B94-bounded-authoring-context.md#5-dod-与依赖)，各自验收责任不变；除 G6 同源回交外，B94 全部现有逻辑及证据必须按本节闭环，R19 仍需自己的最终验收，不形成反向依赖。
 
 ### 20.8 统一工作集供给结构（2026-12-06）
 

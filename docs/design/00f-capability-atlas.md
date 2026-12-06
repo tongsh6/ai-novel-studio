@@ -68,7 +68,7 @@ React Query 负责服务端状态；Zustand 管 UI state；Socket 单 Channel（
 
 ## 3. 功能域矩阵（2026-11-08）
 
-> 「证据」列只写已核实来源：测试域（`mix test` 各 app）、验收场景族（`quality/acceptance/scenarios.yml`，233 项）、页面批次
+> 「证据」列只写已核实来源：测试域（`mix test` 各 app）、验收场景族（现役 `quality/acceptance/scenarios/`，本矩阵形成时为 233 项）、页面批次
 > （`artifacts/slice-verify/`，历史批次 ≠ 当前源码 PASS；最近确认 PASS 见 `docs/project-ledger.md`/B71）。
 
 | # | 功能域 | 真实入口 | 后端实现（摘要） | 前端消费（摘要） | 证据 | 状态 |
@@ -88,7 +88,7 @@ React Query 负责服务端状态；Zustand 管 UI state；Socket 单 Channel（
 | 13 | 作品导出 | Channel `export_work`、`task_state` | 导出任务（channel 内流程 + 服务） | `export.ts` | e2e/p1-export 场景 | M2 |
 | 14 | 桌面外壳与打包 | Tauri 窗口/菜单/sidecar | `desktopSidecar.ts` + Rust shell | 原生入口 | SU 场景族、原生页面批次 | M2（release 签名/多平台外部阻塞） |
 | 15 | 恢复与鲁棒性 | 断线/重启/超时/取消 | durable checkpoint、resume、`agent_run_startup`（启动事实唯一构造点）、取消 token | 控制坞/恢复 UI | au08/au10/b71 恢复场景、b71-a1-03、新增 `agent_run_startup_test`（3 例：唯一构造点/子 run 起始序列/authority_scope 缺省） | M2（部分实模未证） |
-| 16 | 质量与验收体系（工程） | 脚本/CI | quality/acceptance、scenario_invariants、static scan、arch/xref/module-size | 无（工程侧） | 233 场景 registry、五类不变量、CI | M3（工程层） |
+| 16 | 质量与验收体系（工程） | 脚本/CI | quality/acceptance、scenario_invariants、static scan、arch/xref | 无（工程侧） | 233 场景 registry、五类不变量、CI | M3（工程层） |
 
 ---
 

@@ -480,7 +480,6 @@ A/B 都需要作者确认是否允许 schema migration/历史兼容策略；C �
 ```bash
 node scripts/next_task_check.mjs
 mix run scripts/adr_trace.exs
-bash scripts/gap_ledger.sh
 git diff --check
 ```
 

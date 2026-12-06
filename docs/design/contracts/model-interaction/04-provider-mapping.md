@@ -4,7 +4,7 @@
 
 ## 1. 本包的参考投影，不是第二适配层
 
-`scripts/model_contracts/model_interaction/project_example.py`只供离线审查：读取派生request，输出三类**示意HTTP body**；不联网、不做认证、不写数据库。生产必须调用现有 `RequestIR.Projection` / Provider.Gateway，不能把本脚本接入产品形成平行adapter。
+原包曾使用 Python 参考投影读取派生 request，输出三类**示意 HTTP body**；不联网、不做认证、不写数据库。2026-12-06 参考执行器与工作树 wire 镜像退役，原始参考报文通过 [固定 Git 归档](integration-notes.md#2026-12-06-历史候选镜像移出工作树) 查阅。生产仍使用现有 `RequestIR.Projection` / Provider.Gateway，不建立平行 adapter。
 
 `fixture-model`、`fixture:SystemIdentity`、`fixture-policy-1`均是明确的合成标识，**不能原样发送生产**。投影代码中的system占位说明不替代真实SystemIdentity。真实模型参数/能力与供应商请求容忍度应由现役路由决定。
 
@@ -37,7 +37,7 @@
 
 参考投影把非tool-observation材料、task、最小权限/预算放在标明application provenance的数据区；真实观察只在它对应call_id的tool_result中展开。历史user/assistant/tool顺序不任意重排，当前作者消息按因果位置一次插入。
 
-Anthropic：一条assistant含多个tool_use时，所有对应结果放到紧接的下一条user内容内，tool_result先于额外文本；不能中间插入当前作者消息/Scope去切断交换。参考脚本验证这个结构关系，但并未调用远端API测试。
+Anthropic：一条assistant含多个tool_use时，所有对应结果放到紧接的下一条user内容内，tool_result先于额外文本；不能中间插入当前作者消息/Scope去切断交换。历史参考脚本曾验证这个结构关系，但并未调用远端API测试。
 
 Responses：保留function_call与function_call_output的call_id，不能把每一项当普通角色文本。涉及供应商私有推理/continuation对象时，必须由现役adapter保存必要opaque字段，绑定原provider/model，不给作者展示、不作为故事事实；本包不伪造这些私有字段。
 
@@ -55,10 +55,6 @@ Responses：保留function_call与function_call_output的call_id，不能把每�
 
 ProviderEvent已有started/progress/chunk/final_output/usage_recorded/error/cancel_requested/cancelled等[S14]。本包只允许作者明确可见的叙事delta、来源字段和安全摘要，原始Prompt/secret/私有推理严禁投影。终态之后可有usage补报，不可再有新正文/进度改变已完成事实。
 
-## 7. 验证命令与解释
+## 7. 历史验证边界
 
-```bash
-python scripts/model_contracts/model_interaction/project_example.py --export
-```
-
-检查3种wire的工具定义形状、调用与结果对应、消息邻接、作者原话一次插入、观察不伪装Base、模型/运行状态不误作API顶层参数、外部文本不升为system。通过表示**参考投影对自定义映射不变量一致**，不表示真实厂商接受、不表示现役Elixir投影与本脚本字节等价。
+原包离线验证检查三类 wire 的工具定义、调用与结果对应、消息邻接、作者原话和来源边界，仅证明参考投影自洽。原执行器已退役；实际供应商接受、原始请求字节及现役 Elixir 投影由真实产品链路验证。

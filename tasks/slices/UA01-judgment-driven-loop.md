@@ -395,10 +395,11 @@ au07-state-trace 两姊妹场景未在判断纪元重验（同 finder 族已前�
   治理记忆 `MemoryManagementService.recall(work_id, %{query, token_budget})`、
   阅读投影 `ReadingProjectionService.toc + chapter_content`（正文=scenes 的 accepted
   drafts 物化）、正文全文检索=**唯一新建**。
-- 检索选型 spike（`spikes/fts_chinese_search/`，可复跑）：SQLite 3.53.3 FTS5 编入；
+- 历史检索选型（2026-07-19；原独立 spike 已于 2026-12-06 退役，源码由 Git 历史追溯）：SQLite 3.53.3 FTS5 编入；
   **trigram 表 + 查询整形**——≥3 字 MATCH（bm25 + snippet 引用），<3 字 LIKE 回退
   （2 字仍走 trigram 索引，查询计划实证）；unigram 字切分弃（存储 ×2 / snippet 带
   空格 / rank 语义弱）。写入成本 0.03ms/章（可忽略）。
+  历史实测 1000 章 × 约 700 字插入 25ms；两字 LIKE 的查询计划为 `VIRTUAL TABLE INDEX 0:L1`。以上仅为当时技术选型证据，不是当前性能承诺。删除独立 `spikes/` 工程及其锁文件，实际检索实现与产品测试保留，不再复跑旧实验。
 - 同语义机制盘点：`ContextAssembler`（机械准备，固定注入摘要）与
   `readonly_batch_context` profile（execute 形态固定批量读档案四面）**都不动**——
   探索翼=模型按需选面多轮检索，与两者互补不平行。判断①协议 explore 钩子已预留

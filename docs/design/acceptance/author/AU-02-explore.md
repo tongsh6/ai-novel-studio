@@ -52,7 +52,7 @@
 | `CandidateDirection` | 候选方向结构：title / pitch / tone_tags / adoption_status | 已有后端构造和 fallback 测试 |
 | `TurnResultBuilder.maybe_add_candidates/3` | 把 candidates 写入 TurnResult，并为每个候选生成服务端授权 `choose_candidate` action | `au02-candidate-adoption-bridge` Tauri 证据 |
 | `WorkspaceChat.tsx` candidate panel | 当前真实入口渲染候选方向；继续讨论走 `user_message.candidate_selection`，自由追问走普通 `user_message`，明确采纳走授权 `author_action.choose_candidate`；未采纳候选不进入阅读模式 | `au02-candidate-continuation` / `au02-candidate-multiturn-context` / `au02-freeform-followup-after-candidate` / `au02-candidate-adoption-bridge` / `au02-unadopted-candidate-no-reading-fact` Tauri 证据 |
-| `turn_result_candidates.test.ts` | 前端候选字段契约测试 | 样例已使用 `adoption_status: "not_adopted"` |
+| `turnResultWire.test.ts` | 前端实际候选协议接收 | 当前候选状态 `not_adopted`、缺失/错误状态告警与原 payload 保留；页面由实际组件和 Tauri 验证 |
 | `AdoptionBoundary.evaluate/3` | 候选采纳边界 | 已接入 AU-02 候选卡授权采纳闭环；后续需补高风险/stale/conflict/cross-work |
 | `frontend/src/lib/socket.ts` `sendMessage` | 当前真实入口发送 user_message | 普通消息不含强制规划标记；候选继续探索携带 `candidate_selection`；候选卡后自由追问不携带该选择；实际行为由主 Agent 决定 |
 
@@ -115,7 +115,7 @@
 - 作者点击“继续讨论”并收到服务端接受后，来源候选组折叠成带候选标题的摘要；
 - 刷新后该摘要从同一 session transcript 的 `candidate_selection` 恢复，作者仍可手动展开查看原候选。
 
-**当前证据**：`WorkspaceChat.tsx` 渲染 `msg.turnResult.candidate_directions`；`turn_result_candidates.test.ts` 覆盖字段存在时可渲染；`au02-candidate-continuation` 和 `au02-candidate-adoption-bridge` 都从真实 Tauri 工作台观察到候选卡。2026-07-24 的 `au02-candidate-continuation` 还验证候选面板与 assistant 阅读轨同宽，并符合 Pencil 定义的面板表面、卡片边界和等权动作。
+**当前证据**：`WorkspaceChat.tsx` 渲染 `msg.turnResult.candidate_directions`；`turnResultWire.test.ts` 直接核候选数组、缺失/空集合与实际 wire 接收，不证明渲染。历史 `au02-candidate-continuation` 和 `au02-candidate-adoption-bridge` 在真实 Tauri 工作台观察到候选卡。2026-07-24 的 `au02-candidate-continuation` 还验证候选面板与 assistant 阅读轨同宽，并符合 Pencil 定义的面板表面、卡片边界和等权动作。
 
 **当前状态**：Tauri 已验收。
 
@@ -285,7 +285,7 @@
 - 前端卡片按这些字段渲染；
 - 测试样例不能使用与业务语义冲突的状态。
 
-**当前证据**：后端 `NovelDomain.CandidateDirection` / `TurnResultBuilder.format_candidates/1` 构造 `adoption_status: :not_adopted`；`docs/design/schemas/foundation/candidate_direction.json` 固化 `direction_id/title/pitch/tone_tags/adoption_status`，且 `adoption_status` 只能是 `not_adopted`；`frontend/src/generated/foundation/candidate_direction.ts` 由 `pnpm --dir frontend codegen:schemas` 生成；`WorkspaceChat` 消费 generated `CandidateDirection` 类型；`schemas.test.ts` 拒绝 artifact adoption 状态 `TENTATIVE` 和缺失 `adoption_status`；`turn_result_candidates.test.ts` 要求候选样例通过 `CandidateDirectionSchema`；`WorkspaceChat.availableActions.test.tsx` 区分 continuation 与 adoption 按钮，旧 fixture 已从 `"candidate"` 修为 `"not_adopted"`。
+**当前证据**：后端 `NovelDomain.CandidateDirection` / `TurnResultBuilder.format_candidates/1` 构造 `adoption_status: :not_adopted`；`docs/design/schemas/foundation/candidate_direction.json` 固化候选字段；现 generated `CandidateDirection` 由 WorkspaceChat 消费。`turnResultWire.test.ts` 通过真实 wire 校验入口核当前候选状态、缺失与误用 artifact adoption 状态的 issue，以及完整 payload 透传；`WorkspaceChat.availableActions.test.tsx` 区分 continuation 与 adoption 按钮。2026-12-06 前向退役旧独立 schema/候选数组测试，不变更产品协议或历史证据。
 
 **当前状态**：已测试。
 
@@ -321,11 +321,11 @@
 | AU02-GAP-03 — 真实入口默认 `generate_micro_plan: true` | 已修正：普通探索默认 no-MicroPlan，候选继续路径也不请求 MicroPlan | 证据：`socket.test.ts`、`artifacts/slice-verify/au02-candidate-continuation-tauri/summary.json` |
 | AU02-GAP-04 — 缺真实 UI walkthrough | 已闭环：真实工作台可见自然探索回复和候选卡、无机械表单、可点击继续讨论、可直接手输自由追问、可点击明确采纳 | 证据：`au02-natural-exploration-no-slot-form`、`au02-candidate-continuation`、`au02-freeform-followup-after-candidate`、`au02-candidate-adoption-bridge` |
 | AU02-GAP-05 — 多轮追问缺验收 | 已闭环：真实工作台从候选 source turn 点击继续讨论，再发送普通后续追问，context 仍带 session conversation，assistant reply 反映 prior candidate context，且无 action/adoption/write | 证据：`artifacts/slice-verify/au02-candidate-multiturn-context-tauri/summary.json`；真实 LMStudio 中文质量仍归 D1 |
-| AU02-GAP-06 — 候选状态契约测试样例偏差 | 已修正：前端候选契约样例为 `not_adopted`，继续/采纳按钮语义分离 | 证据：`turn_result_candidates.test.ts`、`WorkspaceChat.availableActions.test.tsx` |
+| AU02-GAP-06 — 候选状态契约测试样例偏差 | 已修正：候选状态为 `not_adopted`，继续/采纳按钮语义分离 | 现役：`turnResultWire.test.ts`、`WorkspaceChat.availableActions.test.tsx` |
 | AU02-GAP-07 — 未采纳候选不进入阅读/事实缺反证 | 已闭环：真实工作台生成候选后不点击候选动作，打开阅读模式读取空 TOC，候选标题/简介不可见，且无 action/adoption/projection/write | 证据：`artifacts/slice-verify/au02-unadopted-candidate-no-reading-fact-tauri/summary.json`；AU-05/AU-08 后续继续覆盖已采纳投影和高风险/stale/conflict/cross-work |
 | AU02-GAP-08 — candidate fallback UI 反证 | 已闭环：真实工作台触发 malformed provider candidate payload 后，Planner fallback 候选以候选卡渲染，字段非空、`not_adopted`、无 action/adoption/write | 证据：`artifacts/slice-verify/au02-candidate-fallback-ui-tauri/summary.json` |
 | AU02-GAP-09 — 真实 LM Studio 中文质量复验 | 已闭环：同一真实工作台自然探索 driver 在 `--real-lmstudio` provider 模式下验证中文自然回复、无 JSON/代码块形态、候选语义相关，且不触发执行/采纳/写入 | 证据：`artifacts/slice-verify/au02-natural-exploration-no-slot-form-tauri-lmstudio/summary.json` |
-| AU02-GAP-10 — D2 schema/codegen 统一回归 | 已闭环：候选方向独立 schema/codegen，前端类型和测试消费 generated schema，旧 `"candidate"` fixture 被 typecheck 阻断并修正 | 证据：`docs/design/schemas/foundation/candidate_direction.json`、`frontend/src/generated/foundation/candidate_direction.ts`、`schemas.test.ts`、`turn_result_candidates.test.ts`、`WorkspaceChat.availableActions.test.tsx` |
+| AU02-GAP-10 — D2 schema/codegen 统一回归 | 历史已闭环；现役候选 wire 直接验证而非另测生成物样例 | `docs/design/schemas/foundation/candidate_direction.json`、`frontend/src/generated/foundation/candidate_direction.ts`、`turnResultWire.test.ts`、`WorkspaceChat.availableActions.test.tsx` |
 
 ---
 
@@ -338,7 +338,7 @@
 | `creative_exploration_loop_test.exs` | partner-like exploration、available_actions 空 | 前端输入框和候选卡交互 |
 | `planner_real_llm_test.exs` | LM Studio 下可解析 exploration | 真实页面 UI 渲染和作者可见质量 |
 | `WorkspaceChat.tsx` | 候选卡渲染、继续讨论、授权采纳入口存在 | 多轮质量和异常恢复 |
-| `turn_result_candidates.test.ts` | TS 字段形状、`not_adopted` 状态与渲染门禁 | 真实工作台用户操作 |
+| `turnResultWire.test.ts` | 实际候选及结果线格式接收、明确漂移 issue、原始 payload 透传 | 真实工作台渲染、操作及模型语义 |
 | `AdoptionBoundaryTest` | 候选采纳规则 | AU-02 候选卡是否能进入采纳边界 |
 | `au02-candidate-continuation` | 真实工作台候选继续讨论不进入采纳边界 | 多轮质量 |
 | `au02-candidate-multiturn-context` | 真实工作台候选继续讨论后的普通后续追问会消费 prior candidate context，且不进入 action/adoption/write | 真实 LLM 中文体验 |
@@ -358,7 +358,7 @@ mix test apps/novel_application/test/novel_application/dialogue_gateway_test.exs
 mix test apps/novel_application/test/novel_application/creative_exploration_loop_test.exs
 
 # 前端候选字段契约
-cd frontend && pnpm test -- turn_result_candidates.test.ts
+pnpm --dir frontend exec vitest run src/lib/__tests__/turnResultWire.test.ts
 cd frontend && pnpm test -- socket WorkspaceChat.availableActions native-tauri-verifier
 
 # 真实 Tauri 外部验收
@@ -387,8 +387,7 @@ mix test --include real_llm apps/novel_application/test/novel_application/planne
 # schema/codegen 契约回归
 pnpm --dir frontend codegen:schemas
 pnpm --dir frontend typecheck
-pnpm --dir frontend exec vitest run src/lib/__tests__/schemas.test.ts src/lib/__tests__/turn_result_candidates.test.ts
-pnpm --dir frontend exec vitest run src/components/WorkspaceChat.availableActions.test.tsx src/lib/__tests__/schemas.test.ts src/lib/__tests__/turn_result_candidates.test.ts
+pnpm --dir frontend exec vitest run src/lib/__tests__/turnResultWire.test.ts src/lib/__tests__/candidateSelection.test.ts src/components/WorkspaceChat.availableActions.test.tsx
 mix codegen.enums --check
 ```
 

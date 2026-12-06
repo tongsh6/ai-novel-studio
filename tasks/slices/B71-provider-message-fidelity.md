@@ -1373,3 +1373,6 @@ Chat Completions 和 Anthropic 的确定性 adapter 测试逐项核对日志与�
 
 同轮直接续读回归使用现有 Tauri 工作台和外部 AX 驱动，确定性批次 `b71-first-consumer-tauri-native-planned-observation-reg-01` 通过 19/19。页面显示第 02 章末页范围与正文锚点，任务为「已完成」。输入控件就绪耗时 986 ms，ACK 等待 27 ms，等待账全部结束，隔离窗口进程已清理。该批覆盖直接续读的页面路径。证据见 `artifacts/slice-verify/b71-first-consumer-tauri-native-planned-observation-reg-01/summary.json`。
 
+### 2026-12-06 必要性收敛：退役独立记忆详情泄漏验收机制
+
+依据作者研发阶段保留方举证、整组默认退役的裁决，删除一次性 P0 整改产生的独立 `memory-detail` journey（driver/verifier 共 536 行）及其批次开关、准备/采集、验证、清理与索引接线。历史 `cp4b-memory-detail-ax3` 的 D1–D8 原始证据保持不变；当前真实记忆的读取权限、作者可见文案及治理行为不变，现役直接产品测试与已有作者可见扫描继续保留。未来实际界面复验直接使用真实产品入口，不恢复专属框架；原生记忆详情的当前实证尚未重取，不以历史证据或结构检查代签。R19 已明确要求保留的 answer-mode 独立同 run 问答不在本次退役范围。不建库、不创建工作树、不调用模型。

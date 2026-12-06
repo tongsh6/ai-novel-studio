@@ -157,7 +157,7 @@ bash scripts/quality_accept.sh au09-validity-window-recall --surface tauri
 bash scripts/quality_accept.sh au09-cross-work-memory-isolation --surface tauri
 bash scripts/quality_accept.sh au09-au03-session-memory-layering --surface tauri
 bash scripts/quality_manifest_check.sh
-bash scripts/task_done.sh --skip-static-scan && node scripts/task_done_check.mjs
+# 独立工程扫描；任务级收口须按 quality-gates §2.3.1 使用实施前真实 scope。
 bash scripts/ai_static_scan.sh --top 10
 ```
 

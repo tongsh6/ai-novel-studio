@@ -138,7 +138,7 @@ mix test apps/novel_web/test/novel_web/channels/workspace_channel_v3_test.exs
 mix test apps/novel_web/test/novel_web/channels/workspace_channel_action_idempotency_test.exs
 pnpm --dir frontend exec vitest run slice-verify/native-tauri-verifier.test.mjs
 bash scripts/quality_manifest_check.sh
-bash scripts/task_done.sh --skip-static-scan
+# 独立工程扫描；任务级收口须按 quality-gates §2.3.1 使用实施前真实 scope。
 bash scripts/ai_static_scan.sh --top 10
 ```
 

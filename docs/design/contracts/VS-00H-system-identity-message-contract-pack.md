@@ -237,3 +237,7 @@ CP1 是最小承重步：它已经穿过 调用点 → gateway → adapter → p
 - CP2 的 live MBC 探针（本轮只跑 stub；live 需模型运行且不作为结构门禁）。
 - `system_identity_ref` 在开发者 UI 的显式展示：CP-AB B3 已把它投影进 activity usage summary；开发者 UI 的显式展示仍未做。
 - 身份文本 v2 / 三层结构行：等 VS-00D G7 信封统一后再评估。
+
+### 2026-12-06 W3 前向裁决
+
+I-SYS-2 的真实义务不变：产品身份由唯一 SystemIdentity 提供，实际请求不得重复身份、不得把身份混作任务材料。旧 `system_identity_guard_test.exs` 仅扫描源码固定中文词面、无法证明实际出站，已退役；保留 SystemEnvelope / Gateway / native boundary 对真实 System 身份和前缀唯一性的直接验证，以及适用真实 wire 验收。原 CP2 记录仍为历史事实，不据本轮删除声明实模通过。

@@ -146,13 +146,13 @@
 - `apps/novel_application/lib/novel_application/agent_run_server.ex`
 - `apps/novel_application/test/novel_application/agent_run_budget_test.exs`
 
-B42 已交付的证据完整性/结果分层规则及反例测试；它们不替代产品证据生产：
+求证证据由现役真实场景与同次 Provider/观察关联核验承接；B42 独立二次报告设施已退役，不代签本 ADR 的真实模型及未闭环义务：
 
-- `scripts/lib/quality/evidence_chain.mjs`
-- `scripts/lib/quality/release_layer.mjs`
-- `scripts/lib/quality/evidence_chain.test.mjs`
-- `scripts/lib/quality/release_layer.test.mjs`
-
+- `scripts/lib/native_ui/authoring_live_refs.mjs`
+- `scripts/lib/native_ui/authoring_call_evidence.mjs`
+- pending: 原AU15专属验收执行器退役，正式真实前置创作采纳及独立模型求证语义证据按原任务核定，不能由局部测试代签。
+- `scripts/lib/native_ui/authoring_call_evidence.mjs`
+- `scripts/lib/native_ui/authoring_g2_evidence.mjs`
 ## enforcement_gaps
 
 本 ADR 已 Accepted，但下列新能力均未由本次设计接受关闭；不能把既有基础或局部通过当作 B39 全部完成。

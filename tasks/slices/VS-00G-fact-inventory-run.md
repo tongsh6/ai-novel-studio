@@ -174,6 +174,7 @@ lint、frontend audit、design trace、I1/I2/I3、Tauri release build 与 AI 静
 - **Acceptance Driver**：外部 AX/CGEvent 驱动真实 Tauri WorkspaceChat，记录提议、关闭、刷新与显式启动；产品验收感知 no。
 - **Exploration**：提议源自既有 R5 对账事实，不从作者文本猜关键词；启动后仍走同一作品事实读取与 tentative 采纳边界。
 - 预注册：`artifacts/model-contracts/vs00g-trigger-c/preregistration.json`（批次 ≤2、单批 ≤600s、slice_verify、失败只读）。CP1 实现与真实页面验收未做。
+- 2026-12-06 当前执行入口：已获具体资源批准且冻结原业务判据后，`TAURI_NATIVE_ARTIFACT_TAG=<唯一标签> node scripts/lib/test_env.mjs run --timeout-ms 600000 -- bash scripts/quality_accept.sh vs00g-trigger-c --surface tauri --provider slice_verify`。原单批 600 秒、批次数限制、真实输入及失败原件不变；不再独立复制 preregistration 副本或维护 batch state，原记录留存。
 
 ### 触发 C CP1 实现与原生未闭环（2026-10-31）
 

@@ -139,9 +139,8 @@ CP1 必须冻结：
 - `apps/novel_application/lib/novel_application/agent_run_server.ex`
 - `apps/novel_application/lib/novel_application/exploration_service.ex`
 - `apps/novel_application/test/novel_application/exploration_service_test.exs`
-- `scripts/lib/quality/evidence_chain.mjs`
-- `scripts/lib/quality/evidence_chain.test.mjs`
-
+- `scripts/lib/native_ui/authoring_call_evidence.mjs`
+- `scripts/lib/native_ui/authoring_g2_evidence.mjs`
 ## enforcement_gaps
 
 | 未实现 / 未验后果 | 承接与关闭证据 |

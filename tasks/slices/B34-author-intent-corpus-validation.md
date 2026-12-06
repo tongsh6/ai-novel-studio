@@ -148,3 +148,7 @@
   - INCONCLUSIVE：world_foreshadow_save（「保存为世界规则」）完整目录下仍无结构化 tool_calls，content 为畸形 `<tool_call><function=memory_recall>…` 文本；未执行 world_building、未写库。**单次调用未跑产品纠错 loop，不能据此定为产品缺口**；登记 **B38 候选**（世界规则保存的判断/协议，触发=真实产品链复现/作者真实请求）。
 - 证据：`artifacts/model-contracts/b34-cp3/{replay-summary.md,replay.json,replay-redo.json,calls/*}`；标注模型级不替代 Tauri 真实页面（产品链路由 CP1/CP2 确定性测试覆盖）。
 - 收尾：B34 done（CP3 残余/限制已登记；无模型加载，teardown 完成）。
+
+### 2026-12-06 W3 前向退役
+
+旧 `b34_author_intent_fixture_test.exs` 以关键词确定性替身的预设结果证明作者意图语义，删除该 152 行专属测试，不再维护替身语义矩阵。历史 CP1/2/3 真实记录及冻结语料、正式模型残余不改写；实际产品判断、条件/讨论、候选与零隐式写入义务继续由现役 JudgmentProtocol 等直接产品测试、B71/B33 真实场景与独立语义审阅承担。仍被现役原生场景消费的 SliceVerify 分支暂保留，不将其当模型语义证据。

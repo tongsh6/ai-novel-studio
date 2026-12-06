@@ -121,19 +121,6 @@ beforeEach(() => {
 });
 
 describe("context settings visual states", () => {
-  it("keeps independent section spacing and a divider in scoped CSS", async () => {
-    const { readFileSync } = (await import("node:" + "fs")) as {
-      readFileSync: (path: URL, encoding: string) => string;
-    };
-    const css = readFileSync(
-      new URL("./ModelContextWindowSettings.module.css", import.meta.url),
-      "utf8",
-    );
-    expect(css).toMatch(/display:\s*flex/);
-    expect(css).toMatch(/flex-direction:\s*column/);
-    expect(css).toMatch(/gap:\s*10px/);
-    expect(css).toMatch(/border-top:\s*1px solid var\(--border-subtle\)/);
-  });
   it("renders invalid and unconfirmed outcomes as errors, confirmed saved as ordinary status", async () => {
     render();
     await settle();

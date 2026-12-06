@@ -496,3 +496,7 @@ CP0 已经暴露的协议设计点（进 CP1 契约）：
 - B27 CP0 产物（`quality/acceptance/fixtures/b27-semantic-cases/`、`scripts/b27_case_freeze.exs`、`scripts/model_contracts/b27_semantic_eval.exs`）归属 B27 任务，提交时不得混入 B26 commit。
 
 ### CP0 记录（旧两段式 vs 单调用隔离对照）
+
+## 2026-12-06 前向退役：旧人工 CUA 业务回环矩阵
+
+`b26-business-output-roundtrip` 没有现役 managed driver，只有旧手工 `native-ui-complete` 形状与 `native_business_evidence_check.mjs`；manifest 还要求已实现的 B29 角色身份修改为能力缺口。按作者宏观裁撤原则删除此专属 manifest/verifier/runner 分派。原 OUT01–04/07、原文登记及重复/放弃后重登记、实际丢结果恢复、续行问题同 run、真实 Why 及零写不变量不撤销。普通回复/方向由 B40/AU02，答复与重传由 B26/Q3D，角色能力由 B29，候选/采纳与恢复由 B71/Q1c 及现役 application/web/persistence 测试承担；原登记来源和重复/放弃再登记等尚未取得当前同源完整页面证据的义务保留在本节，后续按独立真实业务链核定，不恢复旧矩阵、不声明所有 OUT 当前 PASS。既有历史证据和源版本保留。

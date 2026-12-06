@@ -25,6 +25,8 @@ AU-02 验收作者从模糊创意进入自然探索：AI 应给出自然语言�
 
 ## 3. 场景对账矩阵
 
+2026-12-06 W3 前向裁决：本节历史测试证据与其后原命令不重写。现役候选协议测试统一为 `turnResultWire.test.ts`，原 `schemas.test.ts`、`turn_result_candidates.test.ts` 退役；实际候选动作及渲染仍由 `candidateSelection.test.ts`、`WorkspaceChat.availableActions.test.tsx` 和现役 Tauri 入口承担。历史局部证据不代签本轮真实页面。
+
 | 场景 | 设计期望 | Contract / invariant | 相关实现入口 | 局部测试证据 | 真实页面外部自动化验收证据 | 当前状态 | 设计偏差 | 缺口类型 | 优先级 | 建议 checkpoint |
 |---|---|---|---|---|---|---|---|---|---|---|
 | SC-AU02-A1 模糊想法得到自然探索回应 | 自然创作讨论、`creative_exploration`、不出现执行/确认/工具卡 | AU02-I1 | `Planner.form_frame`、`DialogueGateway.handle_input`、`WorkspaceChat` | `dialogue_gateway_test.exs`、`creative_exploration_loop_test.exs` | `au02-natural-exploration-no-slot-form`、`--real-lmstudio` | 已验收 | 无 | 无 | P0 | 保持回归 |

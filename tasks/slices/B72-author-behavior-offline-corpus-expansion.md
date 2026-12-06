@@ -59,8 +59,8 @@ CP1 生成不等于冻结，CP2 冻结不等于全部执行，CP3 资产数量�
 ## 6. 验证与恢复
 
 - 文档/排期：`node scripts/next_task_check.mjs`。
-- 格式与工具：既有 `node scripts/author_behavior_check.mjs` 及相关 node:test；本机缺 PyYAML 时如实记阻塞，不绕过标准解析器。
-- 真实页面：既有 `bash scripts/quality_accept.sh author-behavior-corpus --surface browser` 或对应当前注册入口；证据写 `artifacts/slice-verify/` 与 `artifacts/author-behavior/`。
+- 格式与工具：复用现役 `loadAuthorBehaviorCorpus` / `validateAuthorBehaviorCorpus` 及原生输入选择；PyYAML 缺失记阻塞，不复活旧独立 CLI 或元测试。
+- 真实页面：使用现役 B71 原生作者行为入口，保留真实结果及独立语义审读，不复活浏览器验收；证据写既有 `artifacts/`。
 - 实现完成后执行覆盖范围内的项目门禁、I1/I2/I3 和静态扫描；不得用生成调用或 oracle 单测替代真实页面抽样。
 - 恢复时先读设计真源、CP 状态和 generation manifest；不得把原始候选当作已接受语料，不得从历史 verdict 推断当前 HEAD 通过。
 

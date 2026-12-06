@@ -569,7 +569,7 @@ bash scripts/quality_accept.sh au03-context-source-ui --surface tauri
 bash scripts/quality_accept.sh au03-long-session-compression --surface tauri
 bash scripts/quality_accept.sh au03-current-work-context-ssot --surface tauri --provider lmstudio
 bash scripts/quality_accept.sh au06-single-active-confirmation --surface tauri
-bash scripts/task_done.sh --skip-static-scan
+# 独立工程扫描；任务级收口须按 quality-gates §2.3.1 使用实施前真实 scope。
 bash scripts/ai_static_scan.sh --top 10
 ```
 

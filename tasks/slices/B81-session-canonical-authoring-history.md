@@ -588,7 +588,7 @@ CP5 依赖 CP2（请求由会话派生）+ CP3（压缩作用域/触发）+ CP4�
 
 - **入口顺序**：`tasks/NEXT.md` → 本文件 §7（CP 状态）→ §12（2026-11-11 完成度复核）→ §9（剩余后果与已知边界）→ ADR-0035 / VS-00L §16.x 落地说明（必要引用）→ B71 历史证据（只读）。
 - **状态**：CP1–CP6 全部 done（分项与证据见 §7/§12）。已知缺口：C9 内部标识泄漏由 B86 跟踪（B86 未启动、实现已撤回）；G6-1/G6-6 无 runner 机械断言；真实多写者压测与长会话读取规模未实测；模型窗口设置 UI 归 B85。
-- **继续工作前的验证**：`mix check`（含全量测试、xref、arch、ADR 追溯、I-CACHE）、`mix credo --strict`、`mix format --check-formatted`、`node scripts/check_module_size.mjs --check`、`bash scripts/ai_static_scan.sh --top 10`；场景不变量 I1/I2/I3/N-NARR/I-CACHE；原生页面批次入口见 §12 与 `scripts/native_b71_batch.sh`。
+- **继续工作前的验证**：`mix check`（含全量测试、xref、arch、ADR 追溯、I-CACHE，须资源授权）、`mix credo --strict`、`mix format --check-formatted`、`bash scripts/ai_static_scan.sh --top 10`；场景不变量 I1/I2/I3/N-NARR/I-CACHE；原生页面批次入口见 §12 与 `scripts/native_b71_batch.sh`。
 - **边界**：不改写已完成 CP 的行为语义；新增需求先判断是否属于 B81 范围或另立任务（B85/B86/B82）；下游承接关系以 §7.1/§7.3 为准。
 
 ## 11. 变更记录

@@ -2,7 +2,9 @@
 
 - 状态：**done（2026-10-27，CP0–CP5 完成）**。CP0 冻结契约（PyYAML 标准解析 + 单一 manifest 模块、draft 注册表、证据词表 v2+迁移映射、verdict v2/退出码/负例矩阵；ADR 判定不适用，属 quality 运营契约）；CP1–CP4 分别落地解析/校验、批次状态分层、E2E 可信聚合、verdict v2 生成/读取同源与真实消费者；CP5 完成全量回归、known-gaps 类型词表与 B40/B42 交接。**诚实边界**：B41 是证据地基，不含产品功能验收；真实模型 PASS 判定与场景重锚分别由 B42/B40 承接。
 - 登记日期：2026-10-27；来源：3 个 manifest 语法损坏、`ids-by-tier` 未排除 blocked、E2E 聚合器硬写已验收、evidence schema 不能表达真实结果。
-- 上游：[全量对账](../2026-10-27-design-to-execution-reconciliation.md)、[known-gaps](../../quality/acceptance/known-gaps.md)、[evidence-schema](../../quality/acceptance/evidence-schema.json)、[B40](B40-judgment-era-acceptance-reanchor.md)。
+- 上游：[全量对账](../2026-10-27-design-to-execution-reconciliation.md)、[known-gaps](../../quality/acceptance/known-gaps.md)、[现役 verdict schema](../../quality/acceptance/verdict-schema.json)、[B40](B40-judgment-era-acceptance-reanchor.md)。旧 evidence schema 已于 2026-12-06 退役，仅从 Git 历史追溯。
+
+**2026-12-06 前向退役**：通用 `quality_accept.sh --tier` 批量调度、`quality-batch/v1` 汇总及专属 manifest CLI 查询已删除；最近可见真实批次停留于 2026-10-27，独立 Nightly 工作流已退役，现役任务按明确场景执行。保留 YAML/manifest 校验、单场景 blocked/缺证阻断与 verdict、真实场景及任务专属执行责任。下文 CP2/CP5 记录及原始证据为历史事实，不再作为现役执行命令。
 
 ## 1. 为什么必须先做
 
@@ -186,3 +188,21 @@ B40 将 registry 从 212/2/214 变更为 **207 scenarios / 2 drafts / 209 manife
 - legacy `summary.json` 只作历史 artifact：其存在不构成 PASS；重锚后由 B40 重新生成绩效 verdict。
 - R5（无 draft-2020-12 独立校验器，使用 draft-07 兼容子集 + 单测交叉验证）与 R6（`git_head` 由调用方显式获取，缺失按 stale）保持登记。
 - 真实 provider 的 `accept_verdict` 分支在 B42 落地前保持不写 PASS（预期 evidence_missing），不得为让报告变绿而放宽。
+
+### 2026-12-06 前期审计整改
+
+删除 `accept_verdict.mjs` 的 runner 自动见证与成功时补齐全部证据逻辑；实际必需证据缺失保持 `evidence_missing`，从原生传输记录识别真实 WS/turn_result/action_result，文件存在性不代替场景业务判定。一次性执行现役 CLI：仅提供 summary 且传入 pass，实际 verdict 为 evidence_missing、present=1/5、missing=4、exit=3（外层既有转换为 67）。临时目录已回收，不新增元测试。真实 provider PASS 阻断不放宽；尚未复跑完整桌面场景，不宣称全部证据类型及其实际采集已验收。
+
+### 2026-12-06 通用 verdict CLI 退役
+
+按当前消费者倒查：原聚合/通用 tier 编排已退役，`verdict_cli.mjs` 无现役执行调用；退役整个独立读写/校验 CLI 及专属退出码映射、无消费者的 legacy summary 标记。现役 `quality_accept.sh → accept_verdict.mjs → verdict.mjs` 不变，保留合法 verdict 校验、缺证不 PASS、旧 PASS 归档和原始证据。历史 CP4/CP5 记录仅代表当时事实；不据此恢复退役入口，不代签产品验收。
+
+本轮局部验证：Node v24.19.0 下 `node --check`（verdict/accept_verdict）、schema JSON 解析、涉及路径 `git diff --check` 通过；现役 manifest validate 通过（38 scenarios / 1 drafts / 39 manifests），`quality_accept.sh --list` 正常；调用真实 `accept_verdict.mjs` 对现役 `pr-smoke-core-reply` 的空临时证据目录提交 pass 请求，实际结果为 `evidence_missing`、present=0/5、missing=5、exit=3，未运行模型或启动桌面应用，临时证据目录已回收。现役脚本/schema 不再引用退役 CLI/符号。未复跑完整真实桌面验收，不据此关闭 B94/B87 或其他产品义务。
+
+### 2026-12-06 场景双重登记退役
+
+删除 `quality/acceptance/scenarios.yml` 总表（295 行）及其专属比对、driver 路径登记、历史 token 迁移映射；`manifest.mjs` 从 788 行降为 403 行。目录下场景文件直接作为唯一事实源，显式 `active/blocked/draft`；不允许未声明状态默认启用，不新增 registry 或兼容入口。保留真实原生 runner 路由核对、五个核心场景义务、必要 evidence/anti_hooks 校验、blocked 原因及 draft 排除。实际 driver 仅从运行 summary 采集，缺失不以配置路径代填。迁移前用当前总表与全部 39 文件对比确认 id、tier、surface、entrypoint、default_provider、状态及集合完全一致；VS00G 去除旧总表未采用的 manifest default_provider，维持原有效选择逻辑。各场景原业务断言未删。现役门禁真实执行通过 38/1/39；`quality_accept.sh --list` 计数 active=35、blocked=3；blocked 查询正常、draft 查询 exit 66；空临时证据目录调用现役 writer 返回 exit 3、evidence_missing、driver=null、present=0/5、missing=5。Node 语法、schema JSON、现役源码引用及涉及路径 diff 检查通过。未启动桌面或模型、未建库/工作树、未做全产品验收；历史配置/原始证据不改写，现役入口规则见 quality/acceptance/README.md。
+
+### 2026-12-06 W2：通用 Verdict 体系整体退役
+
+再核实际消费者：旧通用 Verdict 仅由自己的 writer/reader 消费，不再有独立聚合、发布、任务完成或产品读取者；真实业务判据已由原生 verifier 直接输出。删除 `accept_verdict.mjs`（312 行）、`verdict.mjs`（408 行）、`quality/acceptance/verdict-schema.json`（278 行）。原必需证据检测直接归入现役 manifest CLI 的 evidence 命令，不生成二次文件。quality_accept 继续先拒绝非零 runner，再核本次同场景 Tauri summary/必需原始证据，真实 provider 一律不自动签收（exit 67）。原生 summary 的 surface 统一 tauri，历史证据不改写；没有新增报告或兼容层。实际运行证据完整性入口负例：空临时目录 pr-smoke 0/5、exit67、未写文件；旧原生 smoke 原件 4/5（缺 ui_state）仍 exit67；旧 browser 原件 3/5、summary 不合法，exit67。历史只读观测不作为当前产品验收。现役 Manifest 36/1/37，33 active、3 blocked，脚本语法、七个入口模块加载、NEXT、涉及路径 diff 检查通过；未运行真实桌面/全产品测试/实模，不代签。

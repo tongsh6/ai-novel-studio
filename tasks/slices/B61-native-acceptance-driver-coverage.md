@@ -118,3 +118,7 @@
 3. **E2E 聚合重算**：E6/E9（e2e-01-readonly-tool-trace / replay-report）在 native summary 上通过 `checkArtifactContent` + freshness（提交前 HEAD `5732b618`）；提交后按 B41 freshness 规则在最终 HEAD scoped 复跑刷新（记录见最终汇报与 artifacts），不把提交前 HEAD 证据冒充 current。
 4. **文档/台账同步**：known-gaps（5 场景移出 blocked、B61 native 关闭节）、B40 §8.4/§9.1a/§11.3、AU11/AU07 台账、B59 §8 追记、NEXT/slices README/事实台账、scripts/README 与 native_ui README。
 5. **边界**：未改产品 `apps/`；未改既有断言语义；真实模型语义仍归 B42 `release-real-llm`（本批 provider=slice_verify 确定性替身）；I10 不代签。
+
+### 2026-12-06 重复旅程收敛
+
+将 `e2e-01-readonly-tool-trace`、`e2e-01-replay-report` 的 manifest/配置/路由退役，合并到 `au07-tooltrace-registry-redacted-io`。此前三者执行同一原生 driver/verifier，全部真实只读工具、持久 Trace、授权/redaction、ReplayReport 六问、零 Provider 与零生产写入检查仍在唯一执行入口。历史原件与旧证据记录保留，ADR 现役引用更新，不冒充当前复跑通过。

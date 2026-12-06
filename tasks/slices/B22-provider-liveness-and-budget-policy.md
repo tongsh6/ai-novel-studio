@@ -108,7 +108,7 @@ MIX_ENV=test mix run scripts/scenario_invariants/run_n_narr.exs
 bash scripts/quality_accept.sh agent-provider-slow-stream-liveness --surface tauri
 
 PHOENIX_PORT=4661 VITE_DEV_PORT=5771 bash scripts/tauri_slice_verify.sh p1-prose-execution-brief
-bash scripts/task_done.sh --skip-static-scan
+# 任务级工程收口见 quality-gates §2.3.1，须使用实施前真实 scope。
 # 慢流场景 id 在 CP4 拍板后登记
 git diff --check
 ```

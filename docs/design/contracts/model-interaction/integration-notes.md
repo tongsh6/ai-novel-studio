@@ -14,9 +14,9 @@
 | JSON Schema | `docs/design/schemas/model-interaction/` | 候选 Schema；明确排除自动前端 codegen |
 | 任务/工具/要素快照、字段字典 | `docs/design/contracts/model-interaction/reference/` | 只读审查快照，非第二 registry/领域 SSOT |
 | 场景覆盖与反例设计 | `docs/design/acceptance/model-interaction-coverage.md` | 验收设计，不登记产品 PASS |
-| 合成正例、反例、拆分视图、wire 参考 | `quality/acceptance/fixtures/model-interaction/` | 离线 fixture，由现有 scripts 体系消费 |
-| 可运行验证/参考投影 | `scripts/model_contracts/model_interaction/` | 非产品代码、非正式 adapter |
-| 运行报告与临时 wire 再生成 | `artifacts/model-contracts/vs00m-design/<run>/` | 单次运行证据，gitignore，不提交 |
+| 合成正例、反例、拆分视图、wire 参考 | `quality/acceptance/fixtures/model-interaction/` | 固定源基线的只读设计样例，不作现役验收输入 |
+| 可运行验证/参考投影 | 原 `scripts/model_contracts/model_interaction/`（2026-12-06 退役） | 仅历史归档设施，不再执行 |
+| 历史运行报告与临时 wire | `artifacts/model-contracts/vs00m-design/<run>/` | 原始证据保留，不新增复跑义务 |
 
 没有创建顶层 specs/plans/tools/notes 平行项目。每个新增目录具有 README，父索引逐级可达；VS-00M、B87/R00、验收矩阵和脚本交叉引用。
 
@@ -38,14 +38,18 @@
 
 ## 去重和内容保真
 
-原包 `complete-request-response.json`、`examples/read-first/full-exchange.json` 与 `examples/exchanges/05-full-local-revision.json` 完全相同。本次只跟踪后者为唯一完整主样例，另外两条路径转换为导航别名；对照 SHA-256 保存在 [迁移清单](integration-manifest.json)。`read-first` 的请求/响应/结果仍是该主样例的只读教学视图，校验器检查相等。
+原包 `complete-request-response.json`、`examples/read-first/full-exchange.json` 与 `examples/exchanges/05-full-local-revision.json` 完全相同。归档时只跟踪后者为唯一完整主样例，另外两条路径转换为导航别名；对照 SHA-256 保存在 [迁移清单](integration-manifest.json)。`read-first` 的请求/响应/结果是该主样例的只读教学视图，历史校验已检查相等。
 
-Schema、正例、反例、wire JSON 与应用后正文保持原始字节；只有 Markdown 链接、目录/命令路径、元数据的文件定位和离线脚本的读写路径适配。原始运行报告不提交，后续重新运行写到 artifacts；完整原包仍可供历史复核。
+Schema、正例、反例、wire JSON 与应用后正文保持原始字节；归档时仅适配 Markdown 链接、目录/命令路径、元数据的文件定位和原离线脚本的读写路径。既有运行报告仍留在 artifacts，不再要求重新运行已退役工具；完整原包仍可供历史复核。
 
 ## 防止意外成为生产输入
 
 实际 `frontend/scripts/codegen-schemas.mjs` 会递归扫描 schemas 下所有 JSON。补丁只为 `model-interaction/` 草案新增明确排除项，与已有 author_visible 独立处理相似；不改变现役 Schema 的输入集合、不新增 TypeScript 生成类型、不让审查镜像成为生产 registry。将来正式批准时必须按消费者逐项接入，不可直接取消排除后宣称完成。
 
-## 运行与验证
+## 运行与验证（历史设施退役）
 
-统一命令见 [脚本 README](../../../../scripts/model_contracts/model_interaction/README.md)。新增文件导航与链接由 checker 检查；现有索引只增导航，不覆盖原规则、状态和最新 §6.1。本轮环境不含完整仓库/依赖，因此不能声称执行了 `mix check`、完整前端 codegen 或 `next_task_check`；完整 checkout 应补跑这些既有门禁。
+2026-12-06：原 Python 离线校验、参考投影、路径辅助、专属依赖及脚本索引整套退役。它们只验证固定旧样例与参考投影的内部一致性，没有生产或现役验收消费者；当前 B87/B94 以真实产品契约、实际请求/响应和桌面行为为准。B84 历史审计的保留建议不再适用于此执行设施，原审计记录仍保留。历史 `integration-manifest.json`、固定样例、Schema、来源哈希与已有报告不改写；清单中的原执行路径仅记录当时归档，不代表当前可执行文件。历史运行未证明现行契约，也不代替 `mix check`、现役 codegen 或原生验收。
+
+## 2026-12-06 历史候选镜像移出工作树
+
+原始交付固定在 Git `89b44a95e22f0c4902c5dfff5002838b3097b12d`：`quality/acceptance/fixtures/model-interaction` tree `40b54f86944d8325df4d34a575faff679de1c2e4`；`docs/design/schemas/model-interaction` tree `faa06b8269b7e14d01d16f0cb6a88403b9f6974c`。核对开工工作树与该提交的差异只有 README 状态说明，样例/Schema 原始字节没有变更。现移除无现役执行消费者的历史派生样例、参考 wire、拆分视图和候选 Schema 镜像；工作树保留原主样例与引用映射，以及现行设计/历史判据、源清单和本说明。历史清单中的原路径按固定提交解析，不修改原始 hash；真实运行报告、作者数据、原始源包及用户确认的完整设计事实均不删除。当前 Schema 目录不再放此候选镜像，也无需为它单独设置前端 codegen 排除。查看旧 Schema 示例：`git show 89b44a95e22f0c4902c5dfff5002838b3097b12d:docs/design/schemas/model-interaction/request.schema.json`。这里的退役不表示 B87/B89 产品义务已闭合，也不恢复旧校验体系。

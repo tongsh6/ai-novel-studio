@@ -1,8 +1,8 @@
 # 开发工作流
 
-> 状态：草案
+> 状态：历史工作流草案，当前执行以 AGENTS.md、quality/ 与实际 CI 为准。
 >
-> 目的：定义仓库结构、本地开发 setup、构建/测试/release 流程、CI/CD 思路。本文档在 Phase 0 第 1 周就要可用。
+> 2026-12-06：旧 Ecto JSON 镜像、漂移检查及其 Mix task 已退役；不再要求执行旧后端 schema codegen。任何建库操作仍须作者具体事前授权。
 
 ---
 
@@ -166,12 +166,8 @@ ai-novel-studio/
 │   │   │   ├── repo.ex
 │   │   │   ├── schemas/                 # DB 表 Ecto Schema
 │   │   │   │   └── workspace.ex
-│   │   │   ├── embedded/                # 嵌入式 Schema（JSON mirror）
-│   │   │   │   ├── artifact_adoption_entry.ex
-│   │   │   │   └── turn_result.ex
 │   │   │   ├── multi/                   # Ecto.Multi 函数集（adoption boundary）
 │   │   │   ├── mappers/                 # DB Schema ↔ Domain Model 映射
-│   │   │   └── schema_drift.ex          # Schema drift 检查
 │   │   ├── priv/repo/migrations/
 │   │   ├── test/
 │   │   └── mix.exs
@@ -343,7 +339,6 @@ mix ecto.create
 mix ecto.migrate
 
 # Schema codegen
-mix codegen.schemas
 pnpm --filter frontend codegen:schemas
 ```
 
@@ -560,10 +555,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: erlef/setup-beam@v1
       - uses: actions/setup-node@v4
-      - run: mix codegen.schemas
       - run: pnpm --filter frontend codegen:schemas
       - run: |
-          git diff --exit-code apps/novel_persistence/lib/persistence/schemas/
           git diff --exit-code frontend/src/generated/schemas/
   
   frontend:

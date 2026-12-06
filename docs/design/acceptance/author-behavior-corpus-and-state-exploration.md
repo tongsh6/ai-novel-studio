@@ -93,7 +93,7 @@ B41 verdict / B42 evidence / artifacts / 失败转回归
 | `author-behavior-cases/v1` | `quality/acceptance/author-behavior/cases.yml` | 目标 × 状态 × 冻结表达 × split × 期望 × oracle 引用 |
 | `author-behavior-oracles/v1` | `quality/acceptance/author-behavior/oracles.yml` | 违规词表、硬 oracle、目标允许路径和语义未知策略 |
 | `author-behavior-coverage-report/v1` | `quality/acceptance/author-behavior/schemas/coverage-report.schema.json` | 静态覆盖、运行结果、证据引用和缺口报告 |
-| 场景与 verdict | 既有 `quality/acceptance/` manifest 与 `quality-verdict/v2` | B70 不另建第二套场景执行状态或 verdict |
+| 场景与执行结果 | 既有 `quality/acceptance/` manifest、原生 summary、原始证据和实际退出码（2026-12-06 前向收敛） | B70 不另建第二套场景执行状态或报告；原业务/独立语义判据保留 |
 | 求证证据 | 既有 B42 `quality-evidence-chain/v1` 与 release layer | supplied/observation/used/replay 与证据完整性 |
 
 五类 B70 schema 已冻结的版本不得原地改变语义。可选字段可 additive，但读取方必须能区分“字段缺失”与“显式无”；破坏性变更必须建立新版本槽位并保留旧资产读取能力。

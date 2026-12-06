@@ -110,3 +110,7 @@
 3. **registry**：6 场景此前已 active，本批不改状态；`quality_manifest_check` 207/2/209 passed（唯一 blocked=au02-candidate-fallback-ui）。
 4. **提交后 freshness**：native 证据 git_head=提交前 HEAD；最终提交后由 Lead 排期在最终 HEAD 复跑 6 场景（quality_accept 写 fresh verdict），不把提交前证据冒充 current。
 5. **边界**：provider=slice_verify 确定性机制证据；真实模型语义仍归 B42 `release-real-llm`；未改产品 `apps/`、未 commit。
+
+### 2026-12-06 重复旅程收敛
+
+`au01-ordinary-chat-two-turn-roundtrip` 与 `pr-smoke-core-reply` 原实际配置、driver 及完整检查相同。退役重复 nightly manifest、执行路由与配置，唯一保留 `pr-smoke-core-reply`；合并原独立业务义务和 ADR 追溯，保留两轮输入、回复字节、活动状态、零工具/采纳/生产写入等检查。历史实模及原始运行证据不改签。

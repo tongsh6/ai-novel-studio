@@ -1,8 +1,8 @@
 # Schema Codegen：JSON Schema → Ecto + Zod
 
-> 状态：草案
+> 状态：历史设计草案，后端 Ecto 镜像/漂移方案已于 2026-12-06 退役。
 >
-> 目的：定义如何从 [`../adr/`](../adr/) ADR-0001 等 JSON Schema（位于 `docs/design/schemas/`）双端 codegen 出 Ecto schema（后端）和 Zod schema（前端），保证 single source of truth。
+> 当前保留实际消费的前端 Zod 与后端枚举生成，以及真实产品契约与持久化实现。下文后端镜像、双向生成及 reverse-check 示例仅供理解历史方案，不是当前执行要求；不得复活无消费者的 Ecto 镜像或 `mix codegen.schemas`。见 [B45 最新裁决](../../../tasks/slices/B45-schema-legacy-governance.md)。
 
 ---
 
@@ -464,11 +464,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Re-run codegen
         run: |
-          mix codegen.schemas
           pnpm --filter frontend codegen:schemas
       - name: Verify no diff
         run: |
-          git diff --exit-code apps/novel_persistence/lib/persistence/schemas/
           git diff --exit-code frontend/src/generated/schemas/
         # 如果 codegen 输出与已有不一致, CI 失败
       - name: Run contract tests

@@ -236,3 +236,7 @@ CP0 完成标准：清单无漏项，首批三链有可执行修改清单；每�
 ### 7.4 CP2/CP3 验证出口
 
 每条实际修改链都须证明合法数据可消费、非法数据按契约处理、旧数据仍按明确策略读取；无效结果不能变成成功空结果。codegen、局部边界负例与外部真实页面分别留证，联合验证裁决/恢复/脉络的当前入口及无额外写入。通用自动 migration 平台、无消费者的完整枚举能力不由本次排期自动启动；发现独立需求先回设计/任务流程登记。
+
+### 2026-12-06 代码必要性收敛：旧 v2 契约及镜像体系整体退役
+
+依据作者当前研发阶段的保留方举证、默认删除和从外到里/从大到小裁决，移除无生产消费者的 TurnResult v2 schema/validator、NextAction/TurnPhase 旧枚举及 phase 兼容矩阵、对应前端生成物和专属测试；删除重复的 NovelDomain.ToolRequest/ToolResult（现役以 NovelCommon 契约为准）。旧 Ecto embedded TurnResult/ArtifactAdoptionEntry 仅服务旧镜像及漂移门禁，整体删除 SchemaDrift、后端 `mix codegen.schemas`、CI 接线及专属测试。保留现役 v3 wire、前端采纳条目 schema、真实数据库 schema/migration/采纳事务、现役行为快照与权限校验；混合测试保留实际业务断言，不再调用旧 validator。旧源码由 Git 历史追溯，不维护兼容生成物或替代镜像框架。此次不读取/修改作者数据库，不用历史契约退役代签当前产品验收。

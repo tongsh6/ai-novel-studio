@@ -60,7 +60,7 @@ project:
       statement: "Highest-priority engineering constraint: prohibit recursive tests of test code, acceptance drivers/verifiers, fixtures, stubs, test-only orchestration and evidence processors. Retain direct validation of product behavior and independently used non-test engineering capabilities; retire obsolete meta-tests, their exclusive fixtures and gate registrations without weakening real product obligations or deleting historical evidence. See AGENTS.md."
       scope: project_wide
     - id: no-speculative-defenses-or-tests
-      statement: "Highest-priority engineering constraint: remove speculative tests and defensive code for scenarios that have no credible reachable producer, consumer, failure mechanism or material current risk. Prefer structural invariants and single authoritative boundaries over repeated internal guards. Retain real external-input, concurrency, security, integrity and author-data protections when credible and consequential. See AGENTS.md."
+      statement: "Highest-priority engineering constraint: remove speculative tests and defenses, and default to retiring code assets without a demonstrated current necessity. Audit outside-in and largest-first; the burden of justification is on retention, not deletion. Prefer structural invariants and a single authoritative boundary. Preserve confirmed product capabilities, credible consequential external-input, concurrency, security, integrity and author-data protections, and valid historical evidence. See AGENTS.md."
       scope: project_wide
     - id: no-historical-product-compatibility
       statement: The product has not been released; do not retain historical product compatibility layers without an actual consumer or explicit commitment.
@@ -74,10 +74,6 @@ project:
     - id: proportional-engineering
       statement: Match engineering complexity to real requirements, known risks, and confirmed evolution; avoid speculative complexity and under-design.
       scope: project_wide
-
-  currentFocus:
-    summary: B91 Agent execution CP0 and confirmed runtime dependencies; B87 R17 evidence completion and R08 semantic revalidation follow tasks/NEXT.md.
-    source: tasks/NEXT.md
 
 governance:
   provenance:
@@ -232,7 +228,7 @@ governance:
       status: confirmed
       source:
         type: user_instruction
-        reference: '2026-12-06 作者明确：过度假设的测试也要移除，仅仅逻辑存在但实际项目运行几乎不可能存在的测试和防御性代码也要移除。'
+        reference: '2026-12-06 作者明确：移除过度假设测试及防御；从外到里、从大到小；明确的要删，不确定的代码也默认删，保留方举证。保护真实作者数据、已确认能力及必要风险边界。'
       confirmedAt: "2026-12-06"
     /project/constraints/@no-historical-product-compatibility:
       status: confirmed
@@ -258,10 +254,4 @@ governance:
         type: user_instruction
         reference: Project-wide Proportional Engineering principle
       confirmedAt: "2026-11-13"
-    /project/currentFocus:
-      status: confirmed
-      source:
-        type: current_work_plan
-        reference: tasks/NEXT.md
-      updatedAt: "2026-11-26T01:40:58+08:00"
   pendingChanges: []

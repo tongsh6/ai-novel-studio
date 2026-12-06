@@ -114,4 +114,4 @@ v2 的日志和调试输出只能作为附属材料，不能作为 v3 DecisionTr
 - apps/novel_application/lib/novel_application/replay_service.ex
 - apps/novel_application/test/novel_application/trace_writer_test.exs
 - apps/novel_persistence/test/novel_persistence/trace_repository_test.exs
-- quality/acceptance/scenarios/e2e-01-readonly-tool-trace.yml
+- quality/acceptance/scenarios/au07-tooltrace-registry-redacted-io.yml

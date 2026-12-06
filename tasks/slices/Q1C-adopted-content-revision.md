@@ -6,6 +6,7 @@
   - 四条拒绝矩阵：歧义（application）、stale / 跨作品（persistence 事务 guard）、放弃（application）；AU-05/09/12 由既有 application/domain 测试覆盖。Tauri 页面回归尝试 AU-05/AU-09 失败（既有场景漂移，未作为 Q1c 证据）。
   - 诚实边界：Q1c-specific 真实页面证据是 browser surface（2026-10-21 收口时）；未跑通 Q1c 原生 Tauri 场景。
   - 更新（2026-10-31）：registry 已按原生入口登记（`surface: tauri`，driver `scripts/native_q1c_batch.sh`）；原生批次预算耗尽仍 blocked、无原生 summary，顶部 closed 仅指 2026-10-21 的 browser 收口。
+  - 2026-12-06：旧专属 batch 已退役；现 `TAURI_NATIVE_ARTIFACT_TAG=<唯一标签> bash scripts/quality_accept.sh q1c-adopted-content-revision --surface tauri --provider slice_verify` 由统一 runner 调用原 driver/verifier。历史原生未签事实不改写。
 - 类型：Journey D5 / Q1c；作者主权与 canon 修订边界
 - 上游：`tasks/slices/Q1B-live-archive-recheck.md` §9/§10（第十轮提出“保留或替代”，未执行）；`docs/product/user-journeys.md` D5；`docs/design/contracts/VS-04-adoption-boundary-contract-pack.md` §2/§4；`docs/design/adr/ADR-0019-adoption-status-transition-v3.md`；`docs/design/adr/ADR-0027-author-obligation-state-v3.md` D5；`docs/design/06-memory-context-and-trace.md` §4.4
 - 队列：`tasks/NEXT.md` Q1c（唯一 next）

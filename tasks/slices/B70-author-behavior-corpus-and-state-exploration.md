@@ -149,7 +149,7 @@ CP1 只是最小实现 checkpoint，不替代 CP2 状态探索和 CP3 覆盖/分
 
 ## 7. 验证与恢复
 
-- 文档/排期：`node scripts/next_task_check.mjs`；差距来源变化时按规则运行 `bash scripts/gap_ledger.sh`。
+- 文档/排期：`node scripts/next_task_check.mjs`；差距来源变化时按 `tasks/README.md` 直接核对源表、Git diff 与关闭证据。
 - 工具局部：`node --test scripts/lib/quality/*.test.mjs` 及新增格式的既有测试入口；本机 PyYAML/Bash 依赖问题必须如实记录，不能跳过 manifest 后声称全绿。
 - 真实页面：`bash scripts/quality_accept.sh <scenario-id>` 或 `bash scripts/tauri_slice_verify.sh <scenario-id>`，证据落 `artifacts/slice-verify/`。
 - 完成实现后执行项目规定的后端/前端门禁、I1/I2/I3、静态扫描闭环；只改验证工具也不能省略其覆盖范围内的检查。
@@ -158,3 +158,13 @@ CP1 只是最小实现 checkpoint，不替代 CP2 状态探索和 CP3 覆盖/分
 ## 8. 当前未闭环与下一步
 
 B70 已于 2026-10-30 按 CP0–CP3 的验证基础设施范围交付；§6.2 是 CP1 早期进行记录，完成事实以 §6.3–§6.5 为准。当前 corpus 为 5 目标族、3 合成状态、17 cases（dev 9/regression 4/holdout 4），扩展批次实际执行 11 cases，6 cases 未跑；10 个负例陷阱在该批次 evaluated=0，自动失败转回归台账为空。真实模型仅有 4 个 holdout 的 blocked 预注册，未运行模型；探索动作仍限切作品/发送，execute prose、采纳/编辑/断线恢复和完整 native 矩阵不属已完成覆盖。各 CP 证据绑定当时 HEAD，后续 B27/B39 等提交不得自动继承 PASS，按 PR 子集与分层入口复验。
+
+### 2026-12-06 退役离线规则生成、探索和旧语料替身
+
+删除已无现役调用者的 `author_behavior_generator.mjs`（82 行）、`author_behavior_explorer.mjs`（308 行），以及 SliceVerify 的 `AUTHOR_BEHAVIOR_CORPUS_JSON` 专属规则匹配和响应生成分支；不留旧浏览器语料运行入口，不建设替代生成/探索框架。历史冻结 corpus、真实运行结果、未闭环行为义务及现役原生/实模入口保持。B72 已裁决真实 LLM 语料扩增，后续按实际需要复用现有入口，不依赖旧规则生成器。
+
+继续整体退役旧离线判卷、PR 子集、失败转回归及独立格式/覆盖报告 CLI（七个专属文件共 870 行），删除共享 loader 中只服务旧报告的导出与实现。保留现役 `loadAuthorBehaviorCorpus` / `validateAuthorBehaviorCorpus`、B71 原生输入选择和实际业务证据，不新增替代工具；历史语料、覆盖分母、失败台账及未闭环责任不改签。
+
+### W2 后续：旧 Strata holdout 独立入口退役（2026-12-06）
+
+旧 blocked manifest `author-behavior-real-llm-subset`、专属 holdout 预注册生成器及 helper 与现役 Splash B71 入口重复且不符合现役执行约束（native_b71_batch 与 capture 已明确拒绝 Strata behavior，behavior 只能用 b71-first-consumer）。彻底删除旧登记及专属入口。保留冻结 corpus、holdout 的独立性、明确模型/输入/预算/资源授权、真实失败分母、语义独立审阅与 I10 不代签；未来 holdout 实测沿现役 B71 case/预注册，不混用 dev/regression 调词，不把已执行的其他 B71 语料代签原 holdout。历史原始预注册、未执行状态与真实批次不改写。

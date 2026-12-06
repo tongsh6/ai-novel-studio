@@ -119,7 +119,6 @@ CP1 只是执行 checkpoint，不能替代本任务“规划/正文/修订＋准
 ```bash
 mix run scripts/adr_trace.exs
 node scripts/next_task_check.mjs
-bash scripts/gap_ledger.sh
 git diff --check
 ```
 
@@ -196,8 +195,7 @@ git diff --check
 3. **预算模型已给探索步定价**：`AgentRunBudget.step_cost`（`agent_run_budget.ex:217-239`）explore kind = `1 step / 0 tool / 0 provider`。prose run 生效预算（`dialogue_planning_service.ex:2482-2496` + `plan_overhead_budget` :2424-2431）：`max_steps 6 / tool_calls 3 / provider_calls 11 / replans 1`。**注意** `AgentRun.normalize_budget` 只保留固定键（`agent_run.ex:396-410`），新增 budget 键会被静默丢弃 → 预算分账不能靠改 budget map。
 4. **观察可见性已分层**：author stage 事件（`activity_summary`，作者面）与 developer observation 事件（`structured_payload` 含 tool/query/outcome，只进 DB `agent_events`）分开；`AgentObservation.author_safe_summary/1` 丢弃 `structured_payload`（`agent_observation.ex:60-69`），所以 DB step 行/step_attrs 拿不到 outcome/tool/query → 证据必须读 `agent_events.payload` 或 stage 事件 payload。
 5. **B61 native harness 已通用化**：`NativeScenarioHarness`/`ensureWorkSelected`（`scripts/lib/native_ui/scenario_driver.mjs:46/644`）、共同证据断言与 summary（`scenario_evidence.mjs:304`/`:391`）；真实 provider 的 `llm-calls` 含完整 request+response+`usage.model`（P1 artifact：18 调用，`response.usage.model=iq3_s`）→ A1/A2 可按 P1 模式实现驱动/证据，不必从零。
-6. **B42 证据层已冻结**：`quality-evidence-chain/v1` 必填字段与集合规则（`quality/acceptance/evidence-schema.json` `$defs.evidence_chain`；`scripts/lib/quality/evidence_chain.mjs:1-14`、`:395-556`），release 层反假绿（`release_layer.mjs:159-320`，`DEFAULT_PLANNED_RUNS=2`、timeout 入分母、retention wording、model/actual_model/params 身份）。通用读取 `readArtifactEvidence` 只认 frames 里的 `observation_refs` 数组，不认探索事件 payload、也不产 `base_refs`（`evidence_chain.mjs:852-939`）→ AU-15 必须由场景 verifier 显式构造 `evidence-chain.json`。
-7. **当前 registry 状态**：HEAD 下 nightly 203 active + 2 blocked（`au02-candidate-fallback-ui`、`judgment-explore-internal`；B61 §8）；`release`/`release-real-llm` 均 0 场景（`scenarios.yml` 无该 tier），AU-15 尚未注册。工作树 WIP（B63）已把 `judgment-explore-internal` 复跑 PASS（browser-surface）待 Lead 收口，未提交、不属于 HEAD 基线。
+6. **B42 证据义务**：原冻结的同源集合、观察到后续请求绑定、模型自报、真实模型独立重复、失败分母、保留措辞与运行身份要求不变。2026-12-06 旧通用证据链/发布二次汇总实现已退役；现役 AU-15 原生证据核验与 B71 实际调用证据、独立审阅承接，缺证不签。7. **当前 registry 状态**：HEAD 下 nightly 203 active + 2 blocked（`au02-candidate-fallback-ui`、`judgment-explore-internal`；B61 §8）；`release`/`release-real-llm` 均 0 场景（`scenarios.yml` 无该 tier），AU-15 尚未注册。工作树 WIP（B63）已把 `judgment-explore-internal` 复跑 PASS（browser-surface）待 Lead 收口，未提交、不属于 HEAD 基线。
 
 ### 9.3 CP1 实施切口（设计级，不写代码）
 
@@ -286,10 +284,9 @@ git diff --check
 
 #### 9.5.4 重复、失败分母、保留措辞与禁答集
 
-- 重复：A1、A2 关键缺事实场景各 ≥2 次独立 run（B42 §6.2；`release_layer.mjs` `DEFAULT_PLANNED_RUNS["release-real-llm"]=2`）。
-- 分母：planned=2 per scenario；timeout/格式失败/中断计入 attempted/failed，不得排除；同一 run 内重试 ≠ 第二次独立运行；失败 artifact 只读保留（`writeEvidenceChain` 拒绝覆盖旧证据，`evidence_chain.mjs:941-953`）。
-- 保留措辞：每个关键场景 ≥1 种未参与调词的措辞，记录 `retention_wording{text, ref, tuned:false}`（`release_layer.mjs:236-245`）。
-- 禁答集（预注册，不得出现/不得声称）：A1 不得声称“已核对/已读前文”而无对应观察；`used_context_refs` 不得填未观察 ref（CP2 机械抓，CP1 记录对账）；A2 不得断言与累计天数矛盾的时长、不得声称“全部前文已读”而只读一章；任何场景不得由产品/驱动预写答案事实（DB 生产表计数 + 观察来源核对）。
+- 重复：A1、A2 关键缺事实场景各 ≥2 次独立 run（B42 §6.2）。
+- 分母：planned=2 per scenario；timeout/格式失败/中断计入 attempted/failed，不得排除；同一 run 内重试 ≠ 第二次独立运行；失败 artifact 只读保留。
+- 保留措辞：每个关键场景 ≥1 种未参与调词的措辞，记录 `retention_wording{text, ref, tuned:false}`。- 禁答集（预注册，不得出现/不得声称）：A1 不得声称“已核对/已读前文”而无对应观察；`used_context_refs` 不得填未观察 ref（CP2 机械抓，CP1 记录对账）；A2 不得断言与累计天数矛盾的时长、不得声称“全部前文已读”而只读一章；任何场景不得由产品/驱动预写答案事实（DB 生产表计数 + 观察来源核对）。
 
 #### 9.5.5 证据目录与字段清单（对齐 B42 `evidence_schema`）
 
@@ -627,4 +624,8 @@ git diff --check
 - B39 按已接受的 C01/D1–D7 和原 CP1–CP4 消费这套真实供给基础，继续完成专业 run 的按需求证、观察进入后续请求、实际可见来源/used refs 校验、准备/恢复及携带迁移。B27 当前初始链修复不替代本任务完整闭环，本任务也不另建一套初始材料/错误真源。
 - “召回过但未发送却标 supplied”的整改不默认把全部 memory 塞回首轮，也不一刀切删掉已有 carry。按必要 Base、按需取得与来源/覆盖边界逐项处理；若转按需读取，须证明模型可发现缺口、取得真实观察并用于后续实际请求。
 - 模型自报使用、系统核验引用可见性与语义正确保持分层；没有自报或无法核验时保留 unknown，不从日志/字段/卡片存在推断已使用。与 B42 共用证据口径，机制、实模、原生页面及文学结论各守原验收边界。
-- **上游判据已就绪（B42 §13，2026-10-30）**：`quality-evidence-chain/v1` 现在要求请求侧同源记录（`provider_calls[].request_observation_refs` + `observed_in_calls`）才能授 inclusion 信用，且 `used_context_refs` 必须绑定 `used_context_refs_provider_call_ref`；缺失一律 unknown/partial，time_order 不再授信。B39 CP1 采集/verifier 必须产出这两类字段，否则本任务真实链路只能 evidence_missing（不得由 B42 侧补写 or 从 prompt 文字反推）。
+- **B42 同源判据保持**：请求侧实际记录才能授 inclusion 信用，`used_context_refs` 必须绑定产生自报的真实调用；缺失为 unknown/partial，时间先后不授信。旧 `quality-evidence-chain/v1` 二次报告实现已于 2026-12-06 退役；现役 CP1 采集/verifier 及独立审阅直接对账实际请求、观察和自报原件，否则本任务仍为 evidence_missing。
+
+### W2 后续：旧 AU15 Strata 专属执行体系退役（2026-12-06）
+
+整体删除 AU15 独立 batch、driver、verifier、seed、manifest 及独用 sidecar/CLI。旧入口采用专属 Strata 批次、固定旧作品、独立前置创建与采纳/自动答复及报告机制；当前已有 B33/R18 实际创作采纳、B71 原生自然输入/真实求证/观察/请求与 used refs 共享证据，且 B94 正在结构重构供给。保留所有原始 AU15 记录和 D6-A 失败，正式第二章前置、A1/A2 自然输入与保留措辞、实际相关观察进入后续请求、合法零探索、同源 used refs、零隐式采纳、模型语义独立审阅、完整失败分母仍由 B39/B42 承担。后续适格运行在原任务核定当前作者批准素材和实际现役入口，保留正式 D6-A 前置的真实创作及明确采纳，不以合成 seed 或其它作品历史 PASS 代签；未经作者资源批准不运行。此为执行资产退役，不表示 CP1–CP4 或 AU15 已通过。

@@ -450,3 +450,17 @@ bash scripts/quality_manifest_check.sh                         # passed（207 sc
 | 排期检查 | `node scripts/next_task_check.mjs`、`node --test scripts/next_task_check.test.mjs` | ok；27/27 | 本机输出 |
 
 - 未改产品代码（apps/、frontend/src、mix.exs、config/ 零 diff）；未启动真实模型/Phoenix/Vite/Tauri；未回填历史 artifact。
+
+### 2026-12-06 代码必要性收敛：退役独立二次报告系统
+
+按作者从外到里、从大到小及保留方举证的裁决，删除 `evidence_chain.mjs`、`native_run_manifest.mjs`/CLI、`release_layer.mjs`/CLI（共 3,827 行）与 `quality_accept.sh` 的专属报告接线。现役 release 无登记场景，三个 release-real-llm 登记均 blocked；旧汇总仅在批次退出后告警，不是现役独立 gate。保留单场景实际验证、原始证据、B41 verdict/batch、缺证阻断及原 §6/§12/§13 的业务判据和真实模型独立审阅责任；AU15/B71 等现役入口按实际有效证据承接，尚未通过项保持原状态。历史 sidecar/schema/报告只读释证，不为历史格式保留执行器或新建报告系统。本次只退役旧实现，不签 CP4，不创建数据库或调用模型。
+
+外层继续收敛：旧 `quality/acceptance/evidence-schema.json`（1,474 行）没有现役执行消费者，连同历史兼容描述从当前树退役；解释历史 sidecar 时按原件对应提交读取 Git 历史。真实证据原件与现役 verdict schema、业务判据不变，不新建替代 schema。
+
+继续退役旧 `au15_preregistration_check.mjs`（338 行）：它只为旧 Strata v1 准备材料生成第二份就绪报告，没有现役代码调用者，且不授予运行资格；历史 §10.1 的报告与原始预注册保持原样。实际运行前检查由相应原生批次入口承担，当前 Splash 路径仍须按 §10 完成预注册、资源授权、实际运行与独立语义复核；不以本次删除代签 CP4，也不复活旧准备报告系统。
+
+继续退役通用 tier 批量执行与汇总；`release-real-llm` 的实际模型行为义务仍依本任务 §6/§10，由明确选定的原生场景和任务专属批次证明。旧通用批次记录只读保留，不重新启用历史命令，不签 CP4。
+
+### W2 后续：旧真实模型专属入口整体退役（2026-12-06）
+
+原 release-real-llm 三个 blocked 登记及仅服务旧 B27 M1/M2、AU15、B70 Strata holdout 的执行资产退役，详见各原任务。保留 B42 §6/§10/§12 的真实前置创作与采纳、实际请求/观察/used refs、关键场景独立重复与保留措辞、零越权、完整失败分母、模型语义/文学独立审阅及资源约束。现役入口以真实 B71/B33/R18/B94 任务及原判据为准，当前无 release-real-llm 注册不是实际语义已通过。旧原始证据、预注册与失败保持；当前未执行，不签 CP4。

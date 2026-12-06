@@ -681,7 +681,7 @@ Stage Startup Context Contract automation checkpoint（2026-05-15 12:38）：新
 | JSON Schema / 代码级 contract 如何生成 | 待定 | contract packs 手工维护中 | `docs/design/contracts/` 10 个 pack |
 | trace store / replay report 是否持久化 | 已解决 | SQLite3 decision_traces 表 + TraceRepository | `apps/novel_persistence/lib/novel_persistence/trace_repository.ex` |
 | 集成测试脚本质量 | 已修复 | `capturing_complete_fn` 校验 Prompt 内容 | `apps/novel_application/test/.../planner_*` |
-| 测试覆盖率基线 | 已达标 | 核心域 Domain 81.0% / Persistence 76.7% > 60% | 历史覆盖率报告（请执行 `bash scripts/check_coverage.sh` 复核）|
+| 测试覆盖率基线 | 历史已达标（机制已退役） | 核心域 Domain 81.0% / Persistence 76.7% > 60%（历史值） | 2026-12-06 退役固定覆盖率阈值与专用工具链；保留历史结果，现行质量以产品行为及系统不变量验证为准。 |
 | 长跑任务状态一致性（后端）| 已验证（后端）| TaskRunner + LongRunTaskLog 通过单测 | `apps/novel_application/test/.../task_runner_test.exs` |
 | 长跑任务状态指示（前后端集成）| **deferred（2026-05-25 纠偏）** | 同步创作工具不再输出 synthetic task lifecycle；正式 TaskState / Long-running Creative Job Contract 需后续单独冻结 queued / running / checkpointed / completed / failed / cancelled 生命周期 | `docs/design/contracts/VS-02A-tentative-creative-artifact-contract-pack.md`；`tasks/slices/v3/DAG.md` |
 | 创作认知透明度 | 已提升 | 支持"查看认知"+ Orchestrator 决策含风险摘要 | `历史旁路工作台` Frame Insight 面板 |

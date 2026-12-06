@@ -154,3 +154,7 @@ G3 和 G5 的后续场景继续按同一边界迁移。现有普通 live 和行�
 ### 2026-12-04 R08 三 wire 证据责任确认
 
 作者接受 [R08 最终工程与业务差额的限域裁决](B87-model-interaction-request-projection/R08.md)：Chat Completions 的真实模型/Tauri 证据与三 wire 的真实 Gateway 投影、受控接收/拒收/回流证据组合，足以签收 R08 系统机制；未将 Responses/Anthropic 的真实模型覆盖签 PASS。当前同源工程专项 508/508、原生证据判据 498/498，Chat 主链 44/44、独立摘要 1/1；原件 `artifacts/slice-verify/r08-u4-final-audit-8230ecc6-01/`。Responses/Anthropic 的官方模型请求、原生工具/响应、流式终止、usage 与实际页面闭环继续由本任务既有 provider 实模矩阵承接，官方凭证/合法授权具备才冻结执行。原 G2/G3/G5 义务不减，未获得凭证不造 PASS、不冒充 Chat 转译等同官方模型。B87/R19 的三 wire 工程回归与全局报告保留该缺证；不要求 R18 为独立 provider 环境暂停。
+
+### 2026-12-06 独立 G3 旧判定器退役
+
+按代码必要性收敛裁决，移除无现役调用者的 `authoring_g3_evidence.mjs`（519 行）及其索引，不留兼容入口。G3 对失败校验、真实后继请求、原 call ID、原因及权限的业务义务不取消，沿现有修订旅程和实际回执/请求证据核定；未完成项仍按 B82 原责任记录，不以源码退役代签实模证据。

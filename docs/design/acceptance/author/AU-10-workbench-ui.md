@@ -134,8 +134,7 @@ bash scripts/quality_accept.sh au10-workbench-recovery-reconnect --surface tauri
 bash scripts/quality_accept.sh au10-workbench-recovery-cancel-waiting --surface tauri
 
 bash scripts/quality_manifest_check.sh
-bash scripts/task_done.sh --skip-static-scan
-node scripts/task_done_check.mjs
+# 独立工程扫描；任务级收口须按 quality-gates §2.3.1 使用实施前真实 scope。
 bash scripts/ai_static_scan.sh --top 10
 git diff --check
 ```
