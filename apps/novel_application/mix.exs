@@ -10,7 +10,6 @@ defmodule NovelApplication.MixProject do
       deps_path: "../../deps",
       lockfile: "../../mix.lock",
       elixir: "~> 1.19",
-      test_coverage: [tool: ExCoveralls],
       test_ignore_filters: [~r{^test/support/}],
       start_permanent: Mix.env() == :prod,
       deps: deps()
@@ -32,8 +31,7 @@ defmodule NovelApplication.MixProject do
       {:novel_domain, in_umbrella: true},
       {:novel_agent, in_umbrella: true},
       {:novel_persistence, in_umbrella: true},
-      {:novel_test, in_umbrella: true, only: :test},
-      {:excoveralls, "~> 0.18", only: :test, runtime: false}
+      {:novel_test, in_umbrella: true, only: :test}
     ]
   end
 end

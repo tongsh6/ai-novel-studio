@@ -11,7 +11,6 @@ defmodule NovelAgent.MixProject do
       lockfile: "../../mix.lock",
       elixir: "~> 1.19",
       elixirc_paths: elixirc_paths(Mix.env()),
-      test_coverage: [tool: ExCoveralls],
       start_permanent: Mix.env() == :prod,
       deps: deps()
     ]
@@ -32,8 +31,7 @@ defmodule NovelAgent.MixProject do
       {:telemetry, "~> 1.3"},
       {:jason, "~> 1.4"},
       {:req, "~> 0.5"},
-      {:novel_test, in_umbrella: true, only: :test},
-      {:excoveralls, "~> 0.18", only: :test, runtime: false}
+      {:novel_test, in_umbrella: true, only: :test}
     ]
   end
 
