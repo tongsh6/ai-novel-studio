@@ -531,6 +531,75 @@ defmodule NovelCommon.RequestIRProjectionTest do
   end
 
   describe "G7 动态 scope（VS-00L §14）" do
+    test "资格更新在三种真实 wire 中只供给资格，不重复主动 Scope 或改变历史前缀" do
+      content = %{
+        work_id: "work-1",
+        facts: %{work: %{ref: "work:work-1", work_id: "work-1", version: 3}},
+        context: %{state: "当前创作范围"},
+        goal: %{text: "只读探索"},
+        operation: %{role: "judgment", runtime: %{consumed_budget: %{tool_calls: 1}}},
+        coverage: %{"observation:read-1" => %{status: "complete"}}
+      }
+
+      scope =
+        message(:scope_update, :application, [RequestIR.scope_block(content)], %{
+          versions: %{"scope_revision" => 1, "work" => 3, "change_reason" => "initial_scope"},
+          source_refs: base_refs()
+        })
+
+      # The qualification producer copies its previous full scope and merges
+      # coverage; this is the real current canonical shape, not a new Base.
+      qualifier =
+        message(
+          :scope_update,
+          :application,
+          [
+            RequestIR.scope_block(
+              put_in(content, [:coverage, "observation:read-1"], %{status: "stale"})
+            )
+          ],
+          %{
+            versions: %{
+              "scope_revision" => 2,
+              "work" => 3,
+              "change_reason" => "observation_qualification_changed"
+            },
+            source_refs: base_refs()
+          }
+        )
+
+      before = ir(g2_messages() ++ [scope])
+      after_update = ir(before.messages ++ [qualifier])
+      assert :ok = RequestIR.validate(after_update)
+
+      assert RequestIR.Scope.observation_coverage(after_update.messages)["observation:read-1"] ==
+               "stale"
+
+      for target <- ["chat_completions", "anthropic_messages", "responses_api"] do
+        assert {:ok, first} = Projection.project(before, target)
+        assert {:ok, second} = Projection.project(after_update, target)
+        key = if target == "responses_api", do: :input, else: :messages
+        previous = Map.fetch!(first, key)
+        current = Map.fetch!(second, key)
+        assert Enum.take(current, length(previous)) == previous
+
+        text = projected_text(List.last(current))
+        assert text =~ "仅更新观察资格"
+        assert text =~ ~s("scope_revision":2)
+        assert text =~ ~s("ref":"work:work-1")
+
+        assert Jason.decode!(text |> String.split("\n", parts: 4) |> List.last()) == %{
+                 "work_id" => "work-1",
+                 "coverage" => %{"observation:read-1" => %{"status" => "stale"}}
+               }
+      end
+
+      # All original facts and qualification history still belong to the IR.
+      assert List.last(after_update.messages) == qualifier
+      assert hd(qualifier.blocks).content["facts"] == hd(scope.blocks).content["facts"]
+      assert RequestIR.Scope.current_base_supply(after_update.messages, "run-g1") == scope
+    end
+
     test "三种投影无文本 scope 仍等价且保留历史证据、顺序和版本" do
       scope = fn state, revision ->
         content = %{

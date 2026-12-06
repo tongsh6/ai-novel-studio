@@ -850,6 +850,8 @@ SessionMessageRead 现按 work/session/run/sequence/offset 分页取原文，仅
 
 现 Compaction.project 同时被三 wire 与 Scope/Observation、章使命、AuthorContentRegistration 等消费。禁止直接按 token 截断此共用函数。分离完整 canonical 的资格与撤销派生、实际供给选择、最终 wire；省略本次材料不等于撤销其领域事实，合法但未实际供应/观察也不能成为本次 used_refs 证据。保持 VS-00M 的 S2 当前 Base、实际读口及 ref/coverage/版本约束；实际新读才取得新观察身份，不复活已撤销来源、旧授权、被拒收或未读材料。三 wire 消费同一合法供给语义，真实工具配对/原始字节/覆盖/资格/恢复一致。Provider 私有回放不能绕开选择。必须核真正发出的请求，不能只核 IR 结构。
 
+**CP3b 首个实证收敛点（2026-12-06）**：B94 dev-03 真实运行中，`observation_qualification_changed` 由 `AuthoringOperation` 复制前一 Scope 再合并观察资格；它不是主动 Base 供给（`Scope.current_base_supply/2` 已排除），重复携带 facts/context/goal/operation 不产生新的有效事实。三 wire 共用 `Projection.scope_update_text/1`：该现役单一结构化 Scope 形状仅投影 work_id 与 coverage，并明确它只更新资格、不替换主动范围或授予权限；保留原 versions/source_refs、时间位置及完整 canonical 快照。普通 Scope 仍完整投影，已有作者原话、调用配对、不可逆资格撤销和普通追加的前缀稳定不变。资格/授权/审计仍消费原始 canonical，不从缩减后的 wire 反推。该纵切只消除重复资格快照，不能代签 100/500 轮供给上界；当前回合大观察、旧普通 Scope 与 checkpoint 重复供给继续在 CP3 核定，不为此改变历史验收失败或调高预算。
+
 ### 20.6 物理执行权与后续整理资格
 
 在现 ProviderRunLog、ProviderFactMerge、TranscriptCompactionSummary、CompactionRecord 中分离物理执行/审计及未来合法材料选择。已提交覆盖不重复；已有完整持久可恢复原响应优先零新模型调用恢复原 plan/response、同一事务转移载荷、并发至多一次。确认取消/终止或未派发、无可用摘要时保留旧记录及原文，不使迟到响应恢复方向。未来新合法计划可再评估尚未覆盖材料，但必须确认旧执行不再能提交、无活动/unknown 竞争、无待恢复响应、来源与当前目标仍合格、有实际新准入/预算；不复用旧 call_id，不把恢复变新调用。未知 dispatch/终态不能凭超时/缺 response/usage 自动重发，保留原文与审计；格式/质量不合格不供给权威，新的合法整理须有明确新条件与有限预算，不盲重试。CP4 核定实际资格/事务负例，不另造执行台账。

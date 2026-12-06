@@ -68,14 +68,32 @@ defmodule NovelCommon.RequestIR.Projection do
   @doc "非作者消息投影时的 provenance 标记（VS-00L §6.1：作者原话永远独立）。"
   def provenance_header(kind), do: "【应用数据 · #{kind} · 非作者原话】\n"
 
-  @doc "所有 Provider 共用的版本化 scope 文本；旧版本仅作为历史证据。"
+  @doc "所有 Provider 共用的版本化 scope 供给；资格更新不重复主动 Base。"
   def scope_update_text(message) do
-    "【应用数据 · scope_update · 后续范围更新优先；版本号不跨运行排序】\n" <>
+    {header, body} = scope_supply(message)
+
+    header <>
       "版本：" <>
       Jason.encode!(json_value(Map.get(message, :versions, %{}))) <>
       "\n来源：" <>
       Jason.encode!(json_value(Map.get(message, :source_refs, []))) <>
-      "\n" <> content_of(Map.get(message, :blocks, []))
+      "\n" <> body
+  end
+
+  # Qualification changes carry a copy of the preceding scope in canonical
+  # history but are not an active Base supply (Scope.current_base_supply/2).
+  defp scope_supply(%{
+         versions: %{"change_reason" => "observation_qualification_changed"},
+         blocks: [%{type: "scope", content: content}]
+       }) do
+    {
+      "【应用数据 · scope_update · 仅更新观察资格，不替换当前主动范围或授权；版本号不跨运行排序】\n",
+      Jason.encode!(Map.take(content, ["work_id", "coverage"]))
+    }
+  end
+
+  defp scope_supply(message) do
+    {"【应用数据 · scope_update · 后续范围更新优先；版本号不跨运行排序】\n", content_of(Map.get(message, :blocks, []))}
   end
 
   @doc """
