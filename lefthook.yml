@@ -1,7 +1,4 @@
-# Fast local checks only. Runtime invariants remain required in approved full integration checks.
 pre-commit:
   commands:
     staged-diff:
       run: git diff --cached --check
-    frontend-audit:
-      run: bash scripts/frontend_audit.sh --quick

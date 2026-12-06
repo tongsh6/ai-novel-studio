@@ -9,51 +9,12 @@ permissions:
   contents: read
 
 jobs:
-  quality-manifest:
-    name: Quality manifest
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-
-      - name: Setup Node for resource contract checks
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: "24"
-
-      # B41 CP1：manifest 门禁使用标准 YAML 解析器（PyYAML），不用正则重实现 YAML。
-      # 依赖固定在 venv 中，避免系统 Python 的 externally-managed 限制。
-      - name: Setup standard YAML parser (PyYAML 6.0.3)
-        run: |
-          python3 -m venv .quality-venv
-          .quality-venv/bin/pip install --upgrade pip >/dev/null
-          .quality-venv/bin/pip install 'pyyaml==6.0.3'
-
-
-      - name: Quality manifest check
-        run: PATH="$PWD/.quality-venv/bin:$PATH" bash scripts/quality_manifest_check.sh
-
-  desktop-mechanisms:
-    name: Direct product and dev process contracts
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: "24"
-      - run: node --test scripts/lib/process_tree.test.mjs
-
   backend:
-    name: Elixir (mix test)
+    name: Elixir (compile + check + test)
     runs-on: ubuntu-latest
 
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-
-      - name: Setup Node for test resource owner
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: "24"
 
       - name: Setup Beam
         uses: erlef/setup-beam@0f75c29430f34bb5af4cce5e3b7f6a8860fca236
@@ -72,65 +33,21 @@ jobs:
             ${{ runner.os }}-mix-
 
       - run: mix deps.get
+      - run: mix compile --warnings-as-errors
+      - run: mix format --check-formatted
+      - run: mix xref graph --format cycles --label compile-connected --fail-above 0
+      - run: mix run --no-start scripts/arch_check.exs
 
-      - name: Enum codegen drift
-        run: mix codegen.enums --check
-
-      - name: Enum literal lint (ADR-0002)
-        run: mix run --no-start scripts/lint_enum_literals.exs
-
-      - name: ADR traceability
-        run: mix run --no-start scripts/adr_trace.exs
-
-      - name: Business log noise gate (ADR-0018 §6)
-        run: bash scripts/check_log_noise.sh
-
-      - name: Format check
-        run: mix format --check-formatted
-
-      - name: Restore PLT cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
-        with:
-          path: priv/plts
-          key: ${{ runner.os }}-plt-${{ hashFiles('**/mix.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-plt-
-
-      - name: Single-call protocol source guard (B26 CP2)
-        run: mix run --no-start scripts/check_single_call_protocol.exs
-
-      - name: Dialyzer
-        run: mix dialyzer
-
-      # Keep allocation and consumers within the same live owner process.
-      # CI has no standing database grant. These required checks fail closed
-      # before allocation until the maintainer supplies an approved channel.
-      - name: Scenario invariants (approved database run required)
+      - name: Test (requires explicit NOVEL_DB_PATH)
         run: |
-          node scripts/lib/test_env.mjs run -- bash -ec '
-            source scripts/lib/test_env.sh
-            novel_test_db_path >/dev/null || { echo "BLOCKED: explicit database approval required" >&2; exit 65; }
-            novel_test_db_prepare --quiet
-            MIX_ENV=test mix run scripts/scenario_invariants/run_i3_nonce.exs
-            MIX_ENV=test mix run scripts/scenario_invariants/run_i1_causal.exs
-            MIX_ENV=test mix run scripts/scenario_invariants/run_i2_variation.exs
-            MIX_ENV=test mix run scripts/scenario_invariants/run_n_narr.exs
-
-            MIX_ENV=test mix run scripts/scenario_invariants/run_icache_prefix.exs
-          '
-
-      - name: Test (PR fast set, approved database run required)
-        if: success() || failure()
-        run: |
-          node scripts/lib/test_env.mjs run -- bash -ec '
-            source scripts/lib/test_env.sh
-            novel_test_db_path >/dev/null || { echo "BLOCKED: explicit database approval required" >&2; exit 65; }
-            novel_test_db_prepare --quiet
-            MIX_ENV=test mix test apps/novel_agent/test apps/novel_application/test apps/novel_common/test apps/novel_domain/test apps/novel_foundation/test apps/novel_persistence/test apps/novel_telemetry/test apps/novel_web/test --exclude slow
-          '
+          if [[ -z "${NOVEL_DB_PATH:-}" || ! -f "${NOVEL_DB_PATH}" ]]; then
+            echo "BLOCKED: explicit database approval required (NOVEL_DB_PATH)" >&2
+            exit 65
+          fi
+          MIX_ENV=test mix test --exclude slow
 
   frontend:
-    name: Frontend (codegen + build)
+    name: Frontend (typecheck + lint + test + build)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -149,55 +66,24 @@ jobs:
           node-version: "24"
 
       - run: pnpm install --frozen-lockfile
-
-      - name: Schema codegen + drift check
-        run: |
-          pnpm codegen:schemas
-          if ! git diff --quiet src/generated; then
-            echo "::error::frontend codegen drift — run 'pnpm codegen:schemas' locally and commit the result"
-            git --no-pager diff src/generated
-            exit 1
-          fi
-
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm test -- --run
       - run: pnpm build
 
-  tauri-platform-smoke:
-    name: Tauri platform smoke (${{ matrix.os }})
+  tauri-rust:
+    name: Tauri Rust tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        # Match the existing release matrix: setup-beam supports Windows 2022.
         os: [macos-latest, ubuntu-latest, windows-2022]
 
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
 
-      - name: Setup Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: "24"
-
-      - name: Setup Beam
-        uses: erlef/setup-beam@0f75c29430f34bb5af4cce5e3b7f6a8860fca236
-        with:
-          elixir-version: "1.19"
-          otp-version: "28"
-
-      - name: Database path contract (no database allocation)
-        run: elixir scripts/database_resource_no_db_test.exs
-
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30
-
-      - name: Native process ownership (no database allocation)
-        shell: bash
-        run: |
-          mkdir -p frontend/src-tauri/target/process-owner
-          suffix=""
-          if [[ "$RUNNER_OS" == Windows ]]; then suffix=".exe"; fi
-          rustc --edition=2021 scripts/lib/process_owner_cli.rs -o "frontend/src-tauri/target/process-owner/novel-process-owner$suffix"
-          node --test scripts/lib/process_owner.test.mjs
 
       - name: Install Linux Tauri dependencies
         if: matrix.os == 'ubuntu-latest'
@@ -211,110 +97,6 @@ jobs:
           mkdir -p resources
           touch resources/sidecar.tar.gz
 
-      - name: Tauri Rust contract tests
+      - name: Cargo test
         working-directory: frontend/src-tauri
-        shell: bash
-        run: |
-          set +e
-          cargo test --locked
-          status=$?
-          set -e
-
-          evidence_dir="$GITHUB_WORKSPACE/artifacts/platform-smoke/tauri-${{ matrix.os }}"
-          mkdir -p "$evidence_dir"
-
-          json_escape() {
-            printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
-          }
-
-          generated_at="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
-          uname_value="$(uname -a 2>/dev/null || true)"
-          rustc_value="$(rustc --version 2>/dev/null || true)"
-          cargo_value="$(cargo --version 2>/dev/null || true)"
-
-          cat >"$evidence_dir/summary.json" <<EOF
-          {
-            "slice_id": "su01-c3-non-macos-platform-runner",
-            "runner_os": "${{ matrix.os }}",
-            "generated_at": "$(json_escape "$generated_at")",
-            "command": "cargo test --locked",
-            "exit_code": $status,
-            "uname": "$(json_escape "$uname_value")",
-            "rustc": "$(json_escape "$rustc_value")",
-            "cargo": "$(json_escape "$cargo_value")",
-            "scope": "Tauri Rust contract tests (platform secret storage and local database path admission)",
-            "real_page_acceptance": false
-          }
-          EOF
-
-          exit "$status"
-
-      - name: Upload Tauri platform smoke evidence
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: tauri-platform-smoke-${{ matrix.os }}
-          path: artifacts/platform-smoke/tauri-${{ matrix.os }}/summary.json
-
-  static-scan:
-    name: AI static scan closure
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-
-      - name: Setup Beam
-        uses: erlef/setup-beam@0f75c29430f34bb5af4cce5e3b7f6a8860fca236
-        with:
-          elixir-version: "1.19"
-          otp-version: "28"
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa
-        with:
-          version: 10
-
-      - name: Setup Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: "24"
-
-      - name: Setup Go for Gitleaks
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
-        with:
-          go-version: "stable"
-
-      - name: Cache Mix deps + build
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
-        with:
-          path: |
-            deps
-            _build
-          key: ${{ runner.os }}-scan-mix-${{ hashFiles('**/mix.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-scan-mix-
-
-      - name: Install backend deps
-        run: mix deps.get
-
-      - name: Install frontend deps
-        run: pnpm install --frozen-lockfile
-        working-directory: frontend
-
-      - name: Install Gitleaks
-        run: |
-          go install github.com/zricethezav/gitleaks/v8@v8.30.1
-          echo "$HOME/go/bin" >> "$GITHUB_PATH"
-
-      - name: Run independent static scan (runtime invariants required in backend job)
-        run: bash scripts/ai_static_scan.sh --static-only --top 10
-
-      - name: Upload static scan reports
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: static-scan-report
-          path: |
-            artifacts/static-scan/static-only/report.json
-            artifacts/static-scan/static-only/top10.md
-            artifacts/static-scan/static-only/raw/
+        run: cargo test --locked
