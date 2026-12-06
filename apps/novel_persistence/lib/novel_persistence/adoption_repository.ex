@@ -560,41 +560,26 @@ defmodule NovelPersistence.AdoptionRepository do
   end
 
   # D3: the transaction accepts only the declared canonical subtype, never a text guess.
+  @memory_type_by_artifact %{
+    "work_direction" => MemoryType.work_direction(),
+    "plot_direction" => MemoryType.plot_fact(),
+    "outline_draft" => MemoryType.draft_context(),
+    "foreshadowing_seed" => MemoryType.foreshadowing(),
+    "world_rule_seed" => MemoryType.world_rule(),
+    "style_rule_seed" => MemoryType.style_rule(),
+    "constraint_seed" => MemoryType.constraint()
+  }
+
   defp memory_type(%{artifact_type: type, memory_subtype: subtype})
        when type in [:character_evolution_seed, "character_evolution_seed"],
        do: subtype
 
-  defp memory_type(%{artifact_type: type})
-       when type in [:work_direction, "work_direction"],
-       do: MemoryType.work_direction()
-
-  defp memory_type(%{artifact_type: type})
-       when type in [:plot_direction, "plot_direction"],
-       do: MemoryType.plot_fact()
-
-  defp memory_type(%{artifact_type: type})
-       when type in [:outline_draft, "outline_draft"],
-       do: MemoryType.draft_context()
-
-  defp memory_type(%{artifact_type: type})
-       when type in [:foreshadowing_seed, "foreshadowing_seed"],
-       do: MemoryType.foreshadowing()
-
-  defp memory_type(%{artifact_type: type})
-       when type in [:world_rule_seed, "world_rule_seed"],
-       do: MemoryType.world_rule()
-
-  defp memory_type(%{artifact_type: type})
-       when type in [:style_rule_seed, "style_rule_seed"],
-       do: MemoryType.style_rule()
-
-  defp memory_type(%{artifact_type: type})
-       when type in [:constraint_seed, "constraint_seed"],
-       do: MemoryType.constraint()
-
   defp memory_type(%{artifact_type: type} = attrs)
        when type in [:world_setting, "world_setting"],
        do: world_setting_memory_type(attrs)
+
+  defp memory_type(%{artifact_type: type}) when is_atom(type) or is_binary(type),
+    do: Map.get(@memory_type_by_artifact, to_string(type), MemoryType.draft_context())
 
   defp memory_type(_attrs), do: MemoryType.draft_context()
 
@@ -633,12 +618,11 @@ defmodule NovelPersistence.AdoptionRepository do
     end
   end
 
-  defp reading_projection_artifact?(:scene_draft), do: true
-  defp reading_projection_artifact?("scene_draft"), do: true
-  defp reading_projection_artifact?(:prose_fragment), do: true
-  defp reading_projection_artifact?("prose_fragment"), do: true
-  defp reading_projection_artifact?(:prose_formatting_plan), do: true
-  defp reading_projection_artifact?("prose_formatting_plan"), do: true
+  @reading_projection_types ~w(scene_draft prose_fragment prose_formatting_plan)
+
+  defp reading_projection_artifact?(type) when is_atom(type) or is_binary(type),
+    do: to_string(type) in @reading_projection_types
+
   defp reading_projection_artifact?(_), do: false
 
   defp formatting_plan_artifact?(type),
@@ -1309,30 +1293,29 @@ defmodule NovelPersistence.AdoptionRepository do
   end
 
   defp ensure_ref_planned_chapter(repo, work_id, ref, chapter) do
-    summary = blank_to_nil(Map.get(chapter, :summary))
-    plan_direction = ChapterPlanDirection.to_storage(Map.get(chapter, :plan_direction))
-
     case find_chapter_by_ref(repo, work_id, ref) do
       {:ok, existing_chapter} ->
-        changes =
-          %{}
-          |> maybe_put_missing_summary(existing_chapter.summary, summary)
-          |> maybe_put_missing_direction(existing_chapter.plan_direction, plan_direction)
-
-        result =
-          if changes == %{} do
-            {:ok, existing_chapter}
-          else
-            existing_chapter |> Chapter.changeset(changes) |> repo.update()
-          end
-
-        with {:ok, chapter_row} <- result do
+        with {:ok, chapter_row} <- update_missing_chapter_fields(repo, existing_chapter, chapter) do
           maybe_seed_plan_info_entry(repo, work_id, chapter_row)
         end
 
       _ ->
         {:error, :target_missing}
     end
+  end
+
+  defp update_missing_chapter_fields(repo, existing_chapter, chapter) do
+    summary = blank_to_nil(Map.get(chapter, :summary))
+    plan_direction = ChapterPlanDirection.to_storage(Map.get(chapter, :plan_direction))
+
+    changes =
+      %{}
+      |> maybe_put_missing_summary(existing_chapter.summary, summary)
+      |> maybe_put_missing_direction(existing_chapter.plan_direction, plan_direction)
+
+    if changes == %{},
+      do: {:ok, existing_chapter},
+      else: existing_chapter |> Chapter.changeset(changes) |> repo.update()
   end
 
   defp ensure_legacy_planned_chapter(repo, work_id, chapter) do
@@ -1383,16 +1366,7 @@ defmodule NovelPersistence.AdoptionRepository do
           })
 
         %Chapter{} = existing_chapter ->
-          changes =
-            %{}
-            |> maybe_put_missing_summary(existing_chapter.summary, summary)
-            |> maybe_put_missing_direction(existing_chapter.plan_direction, plan_direction)
-
-          if changes == %{} do
-            {:ok, existing_chapter}
-          else
-            existing_chapter |> Chapter.changeset(changes) |> repo.update()
-          end
+          update_missing_chapter_fields(repo, existing_chapter, chapter)
       end
 
     with {:ok, chapter_row} <- result,

@@ -358,30 +358,25 @@ interface ModelProviderDraft {
   purposeModels: Record<string, string>;
 }
 
+const ARCHIVE_ARTIFACT_TYPES = new Set([
+  "character_seed",
+  "character_evolution_seed",
+  "world_setting",
+  "foreshadowing_seed",
+  "world_rule_seed",
+  "style_rule_seed",
+  "constraint_seed",
+]);
+
 function isProseArtifact(artifactType?: string): boolean {
   return artifactType === "prose_fragment" || artifactType === "scene_draft";
 }
 
-function isOutlineArtifact(artifactType?: string): boolean {
-  return artifactType === "outline_draft";
-}
-
-function isArchiveArtifact(artifactType?: string): boolean {
-  return (
-    artifactType === "character_seed" ||
-    artifactType === "character_evolution_seed" ||
-    artifactType === "world_setting" ||
-    artifactType === "foreshadowing_seed" ||
-    artifactType === "world_rule_seed" ||
-    artifactType === "style_rule_seed" ||
-    artifactType === "constraint_seed"
-  );
-}
-
 function acceptActionLabel(artifactType?: string): string {
   if (isProseArtifact(artifactType)) return CARD.tentativeArtifact.acceptProseLabel;
-  if (isOutlineArtifact(artifactType)) return CARD.tentativeArtifact.acceptOutlineLabel;
-  if (isArchiveArtifact(artifactType)) return CARD.tentativeArtifact.acceptArchiveLabel;
+  if (artifactType === "outline_draft") return CARD.tentativeArtifact.acceptOutlineLabel;
+  if (artifactType && ARCHIVE_ARTIFACT_TYPES.has(artifactType))
+    return CARD.tentativeArtifact.acceptArchiveLabel;
   // VS-00G CP4d：全书规划建议采纳=立项字段回写，不是档案对象写入。
   if (artifactType === "work_skeleton_suggestion")
     return CARD.tentativeArtifact.acceptWorkSkeletonLabel;
@@ -392,20 +387,23 @@ function acceptActionLabel(artifactType?: string): string {
 }
 
 function editThenAcceptActionLabel(artifactType?: string): string {
-  if (isProseArtifact(artifactType)) return CARD.tentativeArtifact.editProseThenAcceptLabel;
-  return CARD.tentativeArtifact.editThenAcceptLabel;
+  return isProseArtifact(artifactType)
+    ? CARD.tentativeArtifact.editProseThenAcceptLabel
+    : CARD.tentativeArtifact.editThenAcceptLabel;
 }
 
 function acceptActionTitle(artifactType?: string): string {
   if (isProseArtifact(artifactType)) return WORKBENCH.acceptProseActionTitle;
-  if (isOutlineArtifact(artifactType)) return WORKBENCH.acceptOutlineActionTitle;
-  if (isArchiveArtifact(artifactType)) return WORKBENCH.acceptArchiveActionTitle;
+  if (artifactType === "outline_draft") return WORKBENCH.acceptOutlineActionTitle;
+  if (artifactType && ARCHIVE_ARTIFACT_TYPES.has(artifactType))
+    return WORKBENCH.acceptArchiveActionTitle;
   return WORKBENCH.acceptGenericActionTitle;
 }
 
 function editThenAcceptActionTitle(artifactType?: string): string {
-  if (isProseArtifact(artifactType)) return WORKBENCH.editProseActionTitle;
-  return WORKBENCH.editGenericActionTitle;
+  return isProseArtifact(artifactType)
+    ? WORKBENCH.editProseActionTitle
+    : WORKBENCH.editGenericActionTitle;
 }
 
 function startupFailureMessage(detail: string): ChatMessage {
@@ -3905,13 +3903,13 @@ export function WorkspaceChat() {
     setAssistantNameDialogOpen(true);
   };
 
-  const applyAssistantDisplayName = async (value: string) => {
+  const saveAssistantDisplayName = async (persist: (workId: string) => Promise<string>) => {
     if (!context.workId || assistantNameSaving) return;
     setAssistantNameSaving(true);
     setAssistantNameError(null);
 
     try {
-      const savedName = await setAssistantDisplayName(context.workId, value);
+      const savedName = await persist(context.workId);
       setAssistantDisplayNameState(savedName);
       setAssistantNameDraft(savedName === DEFAULT_ASSISTANT_DISPLAY_NAME ? "" : savedName);
       setContext({ assistantDisplayName: savedName });
@@ -3923,23 +3921,11 @@ export function WorkspaceChat() {
     }
   };
 
-  const handleAssistantNameReset = async () => {
-    if (!context.workId || assistantNameSaving) return;
-    setAssistantNameSaving(true);
-    setAssistantNameError(null);
+  const applyAssistantDisplayName = (value: string) =>
+    saveAssistantDisplayName((workId) => setAssistantDisplayName(workId, value));
 
-    try {
-      const savedName = await resetAssistantDisplayName(context.workId);
-      setAssistantDisplayNameState(savedName);
-      setAssistantNameDraft("");
-      setContext({ assistantDisplayName: savedName });
-      setAssistantNameDialogOpen(false);
-    } catch {
-      setAssistantNameError(WORKBENCH.assistantDisplayNameFailure);
-    } finally {
-      setAssistantNameSaving(false);
-    }
-  };
+  const handleAssistantNameReset = () =>
+    saveAssistantDisplayName((workId) => resetAssistantDisplayName(workId));
 
   const openModelProviderDialog = async () => {
     setModelProviderMessage(null);
@@ -4195,32 +4181,29 @@ export function WorkspaceChat() {
       agentRunRuntimeAuthority(candidate) !== "dead",
   );
   const singleActiveRun = liveNonTerminalRuns.length === 1 ? liveNonTerminalRuns[0] : null;
+  const AGENT_RUN_STATUS_LABELS: Record<string, string> = {
+    paused: WORKBENCH.taskAgentRunPausedLabel,
+    awaiting_author: WORKBENCH.taskAgentRunAwaitingLabel,
+    pausing: WORKBENCH.taskAgentRunPausingLabel,
+    cancelling: WORKBENCH.taskAgentRunCancellingLabel,
+  };
   const activeAgentRunTaskLabel =
     liveNonTerminalRuns.length > 1
       ? WORKBENCH.taskMultiAgentRunLabel(liveNonTerminalRuns.length)
       : singleActiveRun
-        ? singleActiveRun.status === "paused"
-          ? WORKBENCH.taskAgentRunPausedLabel
-          : singleActiveRun.status === "awaiting_author"
-            ? WORKBENCH.taskAgentRunAwaitingLabel
-            : singleActiveRun.status === "pausing"
-              ? WORKBENCH.taskAgentRunPausingLabel
-              : singleActiveRun.status === "cancelling"
-                ? WORKBENCH.taskAgentRunCancellingLabel
-                : WORKBENCH.taskAgentRunRunningLabel
+        ? (AGENT_RUN_STATUS_LABELS[singleActiveRun.status] ?? WORKBENCH.taskAgentRunRunningLabel)
         : null;
+  const LONG_RUN_STATUS_LABELS: Record<string, string> = {
+    checkpoint: WORKBENCH.taskCheckpointLabel,
+    completed: WORKBENCH.taskCompletedLabel,
+    failed: WORKBENCH.taskFailedLabel,
+  };
   const taskStatusLabel = workSwitchingId
     ? WORKBENCH.taskSwitchingLabel
     : (activeAgentRunTaskLabel ??
       (longRun.status === "running"
         ? WORKBENCH.taskRunningLabel(longRun.budgetUsed)
-        : longRun.status === "checkpoint"
-          ? WORKBENCH.taskCheckpointLabel
-          : longRun.status === "completed"
-            ? WORKBENCH.taskCompletedLabel
-            : longRun.status === "failed"
-              ? WORKBENCH.taskFailedLabel
-              : WORKBENCH.taskIdleLabel));
+        : (LONG_RUN_STATUS_LABELS[longRun.status] ?? WORKBENCH.taskIdleLabel)));
   const modelStatusLabel =
     llmConnected === null
       ? WORKBENCH.modelCheckingLabel

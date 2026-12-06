@@ -3310,6 +3310,18 @@ defmodule NovelApplication.TurnExecutionService do
 
   defp narration_provider_call_ref(_tool_result), do: nil
 
+  @artifact_narration %{
+    "prose_fragment" => "已生成章节正文草稿。请先审阅，保存后会写入章节正文；未保存前不会进入阅读模式或作品事实。",
+    "outline_draft" => "已生成大纲草稿。请先审阅，保存后会进入作品档案的大纲与结构；未保存前只保留为本轮草稿。",
+    "character_seed" => "已生成角色设定草稿。请先审阅，保存后会进入作品档案；未保存前不会写入作品事实。",
+    "foreshadowing_seed" => "已生成伏笔草稿。请先审阅，保存后会进入作品档案的伏笔；未保存前不会写入作品事实。",
+    "world_rule_seed" => "已生成规则草稿。请先审阅，保存后会进入作品档案的经验规则；未保存前不会写入作品事实。",
+    "style_rule_seed" => "已生成规则草稿。请先审阅，保存后会进入作品档案的经验规则；未保存前不会写入作品事实。",
+    "constraint_seed" => "已生成规则草稿。请先审阅，保存后会进入作品档案的经验规则；未保存前不会写入作品事实。",
+    "world_setting" => "已生成世界设定草稿。请先审阅，保存后会进入作品档案；未保存前不会写入作品事实。"
+  }
+  @default_draft_narration "已生成待保存草稿。请先审阅，保存后才会进入作品档案；未保存前不会写入作品事实。"
+
   defp narrate(
          %ToolResult{status: :succeeded},
          %{artifact_type: type, target_chapter: chapter},
@@ -3320,55 +3332,17 @@ defmodule NovelApplication.TurnExecutionService do
     "已生成#{chapter}正文草稿。请先审阅，保存后会写入章节正文；未保存前不会进入阅读模式或作品事实。"
   end
 
-  defp narrate(%ToolResult{status: :succeeded}, %{artifact_type: type}, _result_fn, _task)
-       when type in [:prose_fragment, "prose_fragment"] do
-    "已生成章节正文草稿。请先审阅，保存后会写入章节正文；未保存前不会进入阅读模式或作品事实。"
-  end
-
-  defp narrate(%ToolResult{status: :succeeded}, %{artifact_type: type}, _result_fn, _task)
-       when type in [:outline_draft, "outline_draft"] do
-    "已生成大纲草稿。请先审阅，保存后会进入作品档案的大纲与结构；未保存前只保留为本轮草稿。"
-  end
-
-  defp narrate(%ToolResult{status: :succeeded}, %{artifact_type: type}, _result_fn, _task)
-       when type in [:character_seed, "character_seed"] do
-    "已生成角色设定草稿。请先审阅，保存后会进入作品档案；未保存前不会写入作品事实。"
-  end
-
-  defp narrate(%ToolResult{status: :succeeded}, %{artifact_type: type}, _result_fn, _task)
-       when type in [:foreshadowing_seed, "foreshadowing_seed"] do
-    "已生成伏笔草稿。请先审阅，保存后会进入作品档案的伏笔；未保存前不会写入作品事实。"
-  end
-
-  defp narrate(%ToolResult{status: :succeeded}, %{artifact_type: type}, _result_fn, _task)
-       when type in [
-              :world_rule_seed,
-              "world_rule_seed",
-              :style_rule_seed,
-              "style_rule_seed",
-              :constraint_seed,
-              "constraint_seed"
-            ] do
-    "已生成规则草稿。请先审阅，保存后会进入作品档案的经验规则；未保存前不会写入作品事实。"
-  end
-
-  defp narrate(%ToolResult{status: :succeeded}, %{artifact_type: type}, _result_fn, _task)
-       when type in [:world_setting, "world_setting"] do
-    "已生成世界设定草稿。请先审阅，保存后会进入作品档案；未保存前不会写入作品事实。"
-  end
-
   defp narrate(
          %ToolResult{status: :succeeded, tool_name: "character_roster"} = tool_result,
          nil,
          _result_fn,
          _task
        ) do
-    characters = get_in(tool_result.output, [:characters]) || []
-    CharacterRosterNarration.message(characters)
+    CharacterRosterNarration.message(get_in(tool_result.output, [:characters]) || [])
   end
 
-  defp narrate(%ToolResult{status: :succeeded}, %{artifact_type: _type}, _result_fn, _task) do
-    "已生成待保存草稿。请先审阅，保存后才会进入作品档案；未保存前不会写入作品事实。"
+  defp narrate(%ToolResult{status: :succeeded}, %{artifact_type: type}, _result_fn, _task) do
+    Map.get(@artifact_narration, to_string(type), @default_draft_narration)
   end
 
   defp narrate(
@@ -3382,7 +3356,7 @@ defmodule NovelApplication.TurnExecutionService do
         Planner.narrate_tool_result(tool_result, task, provider_execution)
 
       _ ->
-        "已生成待保存草稿。请先审阅，保存后才会进入作品档案；未保存前不会写入作品事实。"
+        @default_draft_narration
     end
   end
 
