@@ -6,7 +6,8 @@
 
 | 任务 | 说明 | 状态来源 |
 |---|---|---|
-| B87 R19 | **doing / NOT PASS，恢复主线最终集成核定**。B94 已按最新责任范围结案，现基线直接后端414/414、前端284/284，原 G6 对应真实本地实模/桌面及恢复证据已交付；B95 不阻塞。下一步核最终源码对应 G6/原 C9/ref 六类、已有 A/B 可比性及全仓工程门禁；历史 A/B 隔离资源、全量后端测试资源和其他既有缺证仍按原条件解除，不自动建库、不代签历史结果。 | [B87 / R19](slices/B87-model-interaction-request-projection/R19.md) |
+| 架构收敛后实窗/实模重锚 | **2026-12-06 已完成全仓 5 波代码必要性收敛（Wave 1–5）**：退役静态契约快照/codegen、未证重型业务与审计子系统及 Gen1/Gen2 叠层，收敛为统一单主 Agent 原生循环（`AuthoringAgent` + `AgentTools` + `SessionHistory` + `AdoptionService`）与精简前端工作台。当前机制层验证全绿（后端 8 app 409/409、前端 11 files 80/80、`tsc`/`eslint`/`vite build`/`arch_check`/`xref` 零告警零循环），历史 `artifacts/` 证据原样保留；**原 B87/R19 等历史验收项在收敛后架构上均未签 PASS，需按收敛后的真实 Tauri 桌面窗口与实模重新定锚验证**。 | [00f 实现态能力图谱](../docs/design/00f-capability-atlas.md) |
+| B87 R19 | **doing / NOT PASS（需按 2026-12-06 收敛后源码重锚）**。原基于 Gen2 多层编排的核定项不再代签；下一步针对收敛后的 `RequestIR` + `AuthoringAgent` 主链重新核定实模与桌面证据，不自动建库、不代签历史结果。 | [B87 / R19](slices/B87-model-interaction-request-projection/R19.md) |
 
 ## 后续候选
 

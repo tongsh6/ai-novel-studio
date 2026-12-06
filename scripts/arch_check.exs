@@ -83,13 +83,8 @@ defmodule ArchCheck do
   }
 
   @test_support_markers [
-    "NovelAgent.Provider.StubChapterSummary",
     "NovelAgent.Provider.Stub",
-    "NovelAgent.Provider.PendingDialogueInput",
-    "NovelAgent.Test.Support.",
-    "NovelAgent.Test.WireToolFacts",
-    "NovelAgent.TestProviderPrompt",
-    "NovelAgent.TestRequestIR"
+    "NovelAgent.Test."
   ]
 
   @app_rules %{
