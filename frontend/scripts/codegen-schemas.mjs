@@ -36,16 +36,15 @@ function pascalCase(s) {
 }
 
 function nameFromPath(jsonPath) {
-  // foundation/turn_result_v2.json -> TurnResultV2 (Schema)
+  // foundation/turn_result_v3.json -> TurnResultV3 (Schema)
   const rel = relative(schemasRoot, jsonPath).replace(/\.json$/, "");
   const base = rel.split("/").pop();
   return pascalCase(base);
 }
 
-// VS-00M is a Proposed review bundle, not a frontend contract/codegen input.
 const files = walk(schemasRoot).filter((file) => {
   const schemaPath = relative(schemasRoot, file).replaceAll("\\", "/");
-  return !schemaPath.startsWith("author_visible/") && !schemaPath.startsWith("model-interaction/");
+  return !schemaPath.startsWith("author_visible/");
 });
 if (files.length === 0) {
   console.error("no schema files found under", schemasRoot);
@@ -109,5 +108,5 @@ for (const json of files) {
   count++;
 }
 console.log(
-  `codegen.schemas: ok (${count} schemas generated to ${relative(root, generatedRoot)}/)`,
+  `frontend schema codegen: ok (${count} schemas generated to ${relative(root, generatedRoot)}/)`,
 );

@@ -7,8 +7,6 @@ defmodule LintEnumLiterals do
   扫描范围：apps/novel_*/lib/**/*.ex
   豁免：
     - apps/novel_foundation/lib/novel_foundation/enums/*.ex （生成产物）
-    - apps/novel_foundation/lib/novel_foundation/turn_result_validator.ex
-      （为可读性允许在错误消息列表里包含终态值字符串）
     - apps/novel_foundation/lib/mix/tasks/codegen.enums.ex （生成器自身）
     - 任何 *_test.exs / test/ 路径（测试可对照断言）
     - apps/novel_persistence/priv/repo/migrations/*.exs（数据迁移历史）
@@ -16,10 +14,8 @@ defmodule LintEnumLiterals do
 
   @enum_files [
     "docs/design/schemas/foundation/enums/status.json",
-    "docs/design/schemas/foundation/enums/turn_phase.json",
     "docs/design/schemas/foundation/enums/task_phase.json",
     "docs/design/schemas/foundation/enums/adoption_status.json",
-    "docs/design/schemas/foundation/enums/next_action.json",
     "docs/design/schemas/foundation/enums/behavior_status.json",
     "docs/design/schemas/foundation/enums/memory_class.json",
     "docs/design/schemas/foundation/enums/retention_tier.json",
@@ -36,8 +32,6 @@ defmodule LintEnumLiterals do
 
   @exempt_paths [
     "apps/novel_foundation/lib/novel_foundation/enums/",
-    "apps/novel_foundation/lib/novel_foundation/turn_result_validator.ex",
-    "apps/novel_foundation/lib/novel_foundation/phase_next_action_compat.ex",
     "apps/novel_foundation/lib/mix/tasks/codegen.enums.ex",
     "apps/novel_persistence/priv/repo/migrations/",
     "apps/novel_application/lib/novel_application/prose_execution_brief_builder.ex",
@@ -57,7 +51,6 @@ defmodule LintEnumLiterals do
     # OpenAI 兼容 /v1/models 响应的 JSON 字段名 "meta"，非 memory_class 枚举值。
     {"apps/novel_agent/lib/novel_agent/provider/openai_compatible.ex", "meta"},
     # turn id 前缀 ID.unique("turn")，非 source_type 枚举值。
-    {"apps/novel_application/lib/novel_application/dialogue_gateway.ex", "turn"},
     {"apps/novel_application/lib/novel_application/dialogue_planning_service.ex", "turn"},
     # 章计划场次子槽 key（"转折"/"turn"），非 source_type 枚举值。
     {"apps/novel_domain/lib/novel_domain/chapter_plan_direction.ex", "turn"},
@@ -68,7 +61,6 @@ defmodule LintEnumLiterals do
     {"apps/novel_application/lib/novel_application/approval_audit.ex", "CONFIRMED"},
     {"apps/novel_application/lib/novel_application/approval_audit.ex", "CANCELLED"},
     # direction_scope 的 "WORK" 是方向作用域标签，不是 memory_scope 枚举字段。
-    {"apps/novel_application/lib/novel_application/dialogue_gateway.ex", "WORK"},
     {"apps/novel_persistence/lib/novel_persistence/chapter_plan_parser.ex", "turn"},
     # trace/event ref 的命名空间前缀（同函数还有 revision_base/tool_result 前缀），非 source_type 枚举值。
     {"apps/novel_application/lib/novel_application/agent_run_flows/prose_revision_from_findings.ex",

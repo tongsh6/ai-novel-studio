@@ -1,8 +1,8 @@
 # Schemas — JSON Schema / enum SSOT 索引
 
-## model-interaction/（Proposed 审查候选）
+## 历史候选边界
 
-[模型交互候选 Schema 索引](model-interaction/README.md)：九个离线验证入口，由 `scripts/model_contracts/model_interaction/check_all.py` 消费；**显式排除前端 codegen**，不是生产 RequestIR 或枚举的新真源。审查镜像不放本目录，见 [设计参考](../contracts/model-interaction/reference/README.md)。
+旧 VS-00M 的九份候选 Schema 已移出当前 Schema 树，原件见 [固定 Git 归档](../contracts/model-interaction/integration-notes.md#2026-12-06-历史候选镜像移出工作树)。不再为它维护专用 codegen 排除；现役契约按真实消费者演进。
 
 > 当前 JSON Schema 与 enum 单一真源。消费者：`pnpm codegen:schemas`（Zod 生成）、schema 漂移检查、兼容层。
 >
@@ -16,11 +16,9 @@
 |---|---|
 | `foundation/user_message_submission.json` | 本地不可变用户消息投递记录；真实 Channel 身份与重传 |
 | `foundation/candidate_direction.json` | 探索候选方向 schema；`adoption_status` 固定为 `not_adopted`，不同于 artifact adoption 7 态 |
-| `foundation/turn_result_v2.json` | TurnResult v2 顶层 schema（ADR-0015 时代历史冻结；现行线格式见 v3） |
 | `foundation/turn_result_v3.json` | TurnResult v3 线格式（draft）；决策面驱动字段类型化（ADR-0024 决策 5），`ui_cards` / `candidate_directions` 条目收紧由前端 barrel 组合完成 |
 | `foundation/ui_card.json` | ui_cards 信息通告卡片 schema；card_type 三卡集合 + 禁 actions 字段（ADR-0024 决策 2/3，N-SURF） |
 | `foundation/artifact_adoption_entry.json` | 采纳条目 schema |
-| `foundation/phase_next_action_compat.json` | phase / next_action 兼容 schema |
 | `foundation/ledger_entry.json` | 五本账统一信封（VS-00F §2 / ADR-0026）；进度视图对象，source_refs 非空（I-L1），status 与采纳 7 态正交 |
 | `foundation/ledger_information_payload.json` | 信息账 payload 细则（VS-00F §2.4，五本账 payload 细则首份；伏笔/章计划信息两类条目，planned_reveal 预期归伏笔自己，留位字段刻意不填） |
 

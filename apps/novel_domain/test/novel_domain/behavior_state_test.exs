@@ -2,7 +2,6 @@ defmodule NovelDomain.BehaviorStateTest do
   use ExUnit.Case, async: true
 
   alias NovelDomain.BehaviorState
-  alias NovelFoundation.TurnResultValidator
 
   defp open_behavior(lifecycle \\ :awaiting_author) do
     %BehaviorState{
@@ -529,31 +528,6 @@ defmodule NovelDomain.BehaviorStateTest do
                  trace_ref: "trace_1"
                }
              ] = snapshot.history
-    end
-  end
-
-  describe "与 TurnResultValidator 契约对齐（防形状漂移）" do
-    test "open / closed / nil 三种快照都通过 validate_behavior_state/1" do
-      for behavior <- [
-            open_behavior(:open),
-            open_behavior(:awaiting_author),
-            %{open_behavior() | lifecycle_status: :resolved},
-            %{open_behavior() | lifecycle_status: :cancelled},
-            nil
-          ] do
-        assert :ok = TurnResultValidator.validate_behavior_state(BehaviorState.snapshot(behavior))
-      end
-    end
-
-    test "扁平形状（无 active/history）被 validator 拒绝——回归守卫" do
-      flat = %{
-        behavior_id: "bh_1",
-        behavior_type: "confirmation",
-        lifecycle_status: "awaiting_author"
-      }
-
-      assert {:error, violations} = TurnResultValidator.validate_behavior_state(flat)
-      assert Enum.any?(violations, &(&1 =~ "behavior_state.active missing"))
     end
   end
 

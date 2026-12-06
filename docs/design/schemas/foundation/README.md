@@ -10,8 +10,6 @@
 | [candidate_direction.json](candidate_direction.json) | 同名基础契约的 JSON Schema |
 | [ledger_entry.json](ledger_entry.json) | 同名基础契约的 JSON Schema |
 | [ledger_information_payload.json](ledger_information_payload.json) | 同名基础契约的 JSON Schema |
-| [phase_next_action_compat.json](phase_next_action_compat.json) | 同名基础契约的 JSON Schema |
-| [turn_result_v2.json](turn_result_v2.json) | 同名基础契约的 JSON Schema |
 | [turn_result_v3.json](turn_result_v3.json) | 同名基础契约的 JSON Schema |
 | [ui_card.json](ui_card.json) | 同名基础契约的 JSON Schema |
 | [user_message_submission.json](user_message_submission.json) | 不可变用户消息投递记录，ADR-0027 D1 |
