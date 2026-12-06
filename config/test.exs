@@ -13,9 +13,12 @@ config :novel_persistence,
   database_path: nil,
   database_admission: NovelPersistence.TestDatabaseResource
 
+# 桌面与开发环境均为 SQLite 单连接。Sandbox 也沿同一物理连接交接，
+# 避免前一用例回滚尚未释放写锁时，下一用例在另一连接升级 deferred 事务。
+# 不限制纯测试的并发，也不以此代替实际跨连接事务验证。
 config :novel_persistence, NovelPersistence.Repo,
   pool: Ecto.Adapters.SQL.Sandbox,
-  pool_size: 10,
+  pool_size: 1,
   journal_mode: :wal,
   busy_timeout: 5_000
 
