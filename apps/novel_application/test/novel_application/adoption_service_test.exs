@@ -1,0 +1,164 @@
+defmodule NovelApplication.AdoptionServiceTest do
+  use ExUnit.Case, async: false
+
+  alias Ecto.Adapters.SQL.Sandbox
+  alias NovelAgent.Provider.Stub
+
+  alias NovelApplication.{
+    AdoptionService,
+    AuthoringAgent,
+    ReadingProjectionService,
+    WorkService
+  }
+
+  alias NovelPersistence.{ChapterSummaryRepo, Repo}
+
+  setup do
+    pid = Sandbox.start_owner!(Repo, shared: true)
+    prev_provider = Application.get_env(:novel_agent, :provider)
+    prev_sync = Application.get_env(:novel_application, :sync_chapter_summary_maintenance)
+    Application.put_env(:novel_agent, :provider, default: :stub)
+    Application.put_env(:novel_application, :sync_chapter_summary_maintenance, true)
+    Stub.clear_handler()
+
+    on_exit(fn ->
+      Stub.clear_handler()
+      if prev_provider, do: Application.put_env(:novel_agent, :provider, prev_provider)
+      Application.put_env(:novel_application, :sync_chapter_summary_maintenance, prev_sync)
+      Sandbox.stop_owner(pid)
+    end)
+
+    {:ok, work} = WorkService.create(%{title: "采纳门禁验证"})
+    %{work: work}
+  end
+
+  test "accept adopts prose atomically, triggers chapter summary, and is idempotent", %{
+    work: work
+  } do
+    {:ok, step_counter} = Agent.start_link(fn -> 0 end)
+
+    Stub.set_handler(fn _ir ->
+      step = Agent.get_and_update(step_counter, fn n -> {n + 1, n + 1} end)
+
+      case step do
+        1 ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 id: "call-prose-1",
+                 name: "propose_prose",
+                 arguments: %{
+                   "chapter_seq" => 1,
+                   "chapter_title" => "初入雾港",
+                   "body" => "浓雾吞没了石阶，陆沉提灯走向码头的钟楼。"
+                 }
+               }
+             ]
+           }}
+
+        2 ->
+          {:ok, %{content: "请审阅第一章正文候选。", tool_calls: []}}
+
+        _ ->
+          {:ok, %{content: "陆沉在浓雾中提灯前往码头钟楼。", tool_calls: []}}
+      end
+    end)
+
+    {:ok, turn} = AuthoringAgent.start_turn(%{work_id: work.id, text: "写第一章", sync: true})
+    [pending] = turn.turn_result["adoption_state"]["pending"]
+    art_id = pending["artifact_id"]
+
+    assert {:ok, receipt} =
+             AdoptionService.handle_action(work.id, turn.session_id, %{
+               "action_type" => "accept",
+               "target_ref" => art_id,
+               "source_turn_ref" => turn.turn_id
+             })
+
+    assert receipt.action_status == "adopted"
+    assert receipt.duplicate == false
+    chapter_id = receipt.effect.chapter_id
+
+    assert {:ok, %{content: "浓雾吞没了石阶，陆沉提灯走向码头的钟楼。"}} =
+             ReadingProjectionService.chapter_content(chapter_id, work.id)
+
+    summary = ChapterSummaryRepo.current_accepted(work.id, chapter_id)
+    assert summary != nil
+    assert summary.summary_text =~ "陆沉"
+
+    # 幂等重放
+    assert {:ok, replay} =
+             AdoptionService.handle_action(work.id, turn.session_id, %{
+               "action_type" => "accept",
+               "target_ref" => art_id,
+               "source_turn_ref" => turn.turn_id
+             })
+
+    assert replay.action_status == "already_resolved"
+    assert replay.duplicate == true
+    Agent.stop(step_counter)
+  end
+
+  test "edit_then_accept saves author edited content and discard writes nothing to canon", %{
+    work: work
+  } do
+    {:ok, step_counter} = Agent.start_link(fn -> 0 end)
+
+    Stub.set_handler(fn _ir ->
+      step = Agent.get_and_update(step_counter, fn n -> {n + 1, n + 1} end)
+
+      case step do
+        1 ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 id: "call-p1",
+                 name: "propose_prose",
+                 arguments: %{"chapter_seq" => 1, "chapter_title" => "雨夜", "body" => "AI 原稿。"}
+               },
+               %{
+                 id: "call-c1",
+                 name: "propose_character",
+                 arguments: %{"name" => "舍弃角色", "summary" => "不会入库"}
+               }
+             ]
+           }}
+
+        2 ->
+          {:ok, %{content: "已生成两项候选。", tool_calls: []}}
+
+        _ ->
+          {:ok, %{content: "作者精修后的章节摘要。", tool_calls: []}}
+      end
+    end)
+
+    {:ok, turn} = AuthoringAgent.start_turn(%{work_id: work.id, text: "起草并建人物", sync: true})
+    [prose_art, char_art] = turn.turn_result["adoption_state"]["pending"]
+
+    assert {:ok, edited} =
+             AdoptionService.handle_action(work.id, turn.session_id, %{
+               "action_type" => "edit_then_accept",
+               "target_ref" => prose_art["artifact_id"],
+               "source_turn_ref" => turn.turn_id,
+               "payload" => %{"edited_content" => "作者亲手改写的定稿正文。"}
+             })
+
+    assert {:ok, %{content: "作者亲手改写的定稿正文。"}} =
+             ReadingProjectionService.chapter_content(edited.effect.chapter_id, work.id)
+
+    assert {:ok, discarded} =
+             AdoptionService.handle_action(work.id, turn.session_id, %{
+               "action_type" => "discard",
+               "target_ref" => char_art["artifact_id"],
+               "source_turn_ref" => turn.turn_id
+             })
+
+    assert discarded.action_status == "discarded"
+    assert NovelApplication.WorkArchiveService.characters(work.id) == []
+    Agent.stop(step_counter)
+  end
+end

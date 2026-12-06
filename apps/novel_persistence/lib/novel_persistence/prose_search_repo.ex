@@ -12,7 +12,7 @@ defmodule NovelPersistence.ProseSearchRepo do
 
   import Ecto.Query
 
-  alias NovelDomain.{AdoptionStatus, ProseFormatting}
+  alias NovelDomain.AdoptionStatus
   alias NovelPersistence.{ReadingProjectionRepo, Repo}
   alias NovelPersistence.Schemas.{Chapter, Draft, Scene}
 
@@ -181,7 +181,7 @@ defmodule NovelPersistence.ProseSearchRepo do
 
     Map.merge(hit, %{
       version: version,
-      source_hash: ProseFormatting.source_hash(body),
+      source_hash: :crypto.hash(:sha256, body) |> Base.encode16(case: :lower),
       prose_total_chars: String.length(body),
       literal_match_count: length(matches),
       literal_matches:

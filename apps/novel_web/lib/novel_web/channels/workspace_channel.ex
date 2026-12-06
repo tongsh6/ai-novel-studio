@@ -1,2387 +1,396 @@
 defmodule NovelWeb.WorkspaceChannel do
   @moduledoc """
-  Workspace Channel — v3 对话主通道。
-
-  负责将 user_message / author_action 路由到 NovelApplication 主链，
-  并注入真实 persistence 回调（context_fetcher + trace_persister + interaction_recorder）。
+  工作台实时通信通道：桥接桌面前端与 `NovelApplication`（统一主 Agent、采纳门禁、阅读投影、作品档案与导出）。
   """
 
   use Phoenix.Channel
 
-  require NovelTelemetry.LogEmit, as: LogEmit
+  alias NovelApplication.{
+    AdoptionService,
+    AuthoringAgent,
+    ExportService,
+    ReadingProjectionService,
+    WorkArchiveService,
+    WorkService,
+    WorkSessionService
+  }
 
-  alias NovelApplication.AgentRunEventQuery
-  alias NovelApplication.AgentRunService
-  alias NovelApplication.AgentRunState
-  alias NovelApplication.DialoguePlanningService
-  alias NovelApplication.WorkSessionService
-  alias NovelCommon.Contracts.AgentEvent
-  alias NovelDomain.AuthorActionInput
-  alias NovelTelemetry.LogContext
-  alias NovelWeb.WorkspaceChannelCommandAck
-
-  @agent_run_state_snapshot_timeout 5_000
+  alias NovelFoundation.ID
 
   @impl true
-  def join("workspace:" <> suffix, payload, socket) do
-    work_id = resolve_join_work_id(suffix, payload)
-    {session_id, restored_list} = restore_join_turn_results(work_id, payload)
+  def join("workspace:" <> topic_id, params, socket) do
+    work_id = resolve_join_work_id(topic_id, params)
+    session_id = Map.get(params, "session_id")
 
-    restored_map =
-      Map.new(restored_list, fn tr ->
-        {tr[:turn_id] || tr["turn_id"], tr}
-      end)
+    {effective_work_id, effective_session_id} =
+      if is_binary(work_id) and work_id != "" do
+        _ = WorkService.mark_opened(work_id)
+        _ = AuthoringAgent.subscribe(work_id)
 
-    LogContext.put_turn(suffix, work_id, nil, session_id)
+        resolved_session =
+          case session_id do
+            sid when is_binary(sid) and sid != "" ->
+              sid
+
+            _ ->
+              case WorkSessionService.ensure_active(work_id) do
+                {:ok, session} -> session.id
+                _ -> nil
+              end
+          end
+
+        {work_id, resolved_session}
+      else
+        {nil, nil}
+      end
 
     socket =
       socket
-      |> assign(:workspace_id, suffix)
-      |> assign(:work_id, work_id)
-      |> assign(:session_id, session_id)
-      |> assign(:turn_results_list, restored_list)
-      |> assign(:turn_results_by_id, restored_map)
+      |> assign(:work_id, effective_work_id)
+      |> assign(:session_id, effective_session_id)
 
-    # Best-effort touch so the most-recently-opened work surfaces first in
-    # GET /api/works (VS-09). Missing work_id is fine — pre-VS-09 clients
-    # still pass workspace id only. Failures (DB unavailable, sandbox not
-    # checked out, work_id is a non-uuid placeholder) must NOT abort join.
-    _ =
-      try do
-        NovelApplication.WorkService.mark_opened(work_id)
-      rescue
-        _ -> :skipped
-      catch
-        _, _ -> :skipped
-      end
-
-    LogEmit.emit(:channel, :join, :done, %{
-      workspace_id: suffix,
-      work_id: work_id,
-      session_id: session_id
-    })
-
-    subscribe_agent_events(work_id, session_id)
-
-    send(self(), :recover_durable_agent_runs)
-
-    questions =
-      if valid_uuid?(work_id) and valid_uuid?(session_id),
-        do: NovelApplication.AuthorQuestionService.open_results(work_id, session_id),
-        else: []
-
-    {:ok,
-     %{
-       joined: true,
-       work_id: work_id,
-       session_id: session_id,
-       open_author_question_turn_results: questions
-     }, socket}
+    send(self(), :after_join)
+    {:ok, %{work_id: effective_work_id, session_id: effective_session_id}, socket}
   end
 
-  defp restore_join_turn_results(work_id, payload) do
-    requested = is_map(payload) && Map.get(payload, "session_id")
-
-    cond do
-      valid_uuid?(requested) ->
-        case restore_requested_turn_results(work_id, requested) do
-          {:ok, turn_results} -> {requested, turn_results}
-          _ -> resume_join_turn_results(work_id)
-        end
-
-      valid_uuid?(work_id) ->
-        resume_join_turn_results(work_id)
-
-      true ->
-        {nil, []}
-    end
-  end
-
-  defp restore_requested_turn_results(work_id, session_id) do
-    t0 = System.monotonic_time(:millisecond)
-
-    case WorkSessionService.restore_channel_turn_results(work_id, session_id) do
-      {:ok, %{turn_results: turn_results, read_only: read_only?}} ->
-        LogEmit.emit(:channel, :join_restore, :done, %{
-          duration_ms: System.monotonic_time(:millisecond) - t0,
-          work_id: work_id,
-          session_id: session_id,
-          restore_source: :requested_session,
-          read_only: read_only?,
-          turn_result_count: length(turn_results),
-          pending_adoption_count: count_pending_adoptions_in_turn_results(turn_results)
-        })
-
-        {:ok, turn_results}
-
-      error ->
-        error
-    end
-  end
-
-  defp resume_join_turn_results(work_id) do
-    t0 = System.monotonic_time(:millisecond)
-
-    case WorkSessionService.resume(work_id) do
-      {:ok, %{active_session: %{id: id}, transcript: transcript}} ->
-        turn_results =
-          transcript
-          |> Enum.map(& &1.turn_result)
-          |> Enum.reject(&is_nil/1)
-
-        LogEmit.emit(:channel, :join_restore, :done, %{
-          duration_ms: System.monotonic_time(:millisecond) - t0,
-          work_id: work_id,
-          session_id: id,
-          restore_source: :active_session_resume,
-          turn_result_count: length(turn_results),
-          pending_adoption_count: count_pending_adoptions_in_turn_results(turn_results)
-        })
-
-        {id, turn_results}
-
-      _ ->
-        {nil, []}
-    end
-  end
-
-  defp count_pending_adoptions_in_turn_results(turn_results) do
-    turn_results
-    |> Enum.flat_map(fn entry ->
-      get_in(entry, [:adoption_state, :pending]) ||
-        get_in(entry, ["adoption_state", "pending"]) ||
-        []
-    end)
-    |> length()
-  end
-
-  defp resolve_join_work_id(suffix, payload) do
-    requested = (is_map(payload) && Map.get(payload, "work_id")) || suffix
-    if valid_uuid?(requested), do: requested, else: reuse_or_create_work_id(requested)
-  end
-
-  defp reuse_or_create_work_id(fallback) do
-    case NovelApplication.WorkService.list() do
-      [%{id: id} | _] ->
-        id
-
-      [] ->
-        case NovelApplication.WorkService.create(%{"title" => "未命名作品"}) do
-          {:ok, work} -> work.id
-          _ -> fallback
-        end
-    end
-  end
-
-  defp valid_uuid?(value) when is_binary(value) do
-    Regex.match?(
-      ~r/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/,
-      value
-    )
-  end
-
-  defp valid_uuid?(_), do: false
+  def join(_topic, _params, _socket), do: {:error, %{reason: "unauthorized"}}
 
   @impl true
-  def handle_in("user_message", %{"text" => text} = msg, socket) do
-    ws_id = socket.assigns[:workspace_id] || "lobby"
-    work_id = socket.assigns[:work_id] || ws_id
-    session_id = socket.assigns[:session_id] || Map.get(msg, "session_id")
-    turn_id = Map.get(msg, "turn_id") || NovelFoundation.ID.unique("turn")
-
-    with {:ok, run_mode} <- DialoguePlanningService.qualify_run_mode(Map.get(msg, "run_mode")),
-         {:ok, author_limits} <-
-           NovelApplication.AgentRunBudget.qualify_author_limits(Map.get(msg, "author_limits")),
-         :ok <- validate_submission_identity(msg, work_id, session_id, turn_id) do
-      route_user_submission(socket, %{
-        text: text,
-        ws_id: ws_id,
-        workspace_id: ws_id,
-        work_id: work_id,
-        session_id: session_id,
-        turn_id: turn_id,
-        candidate_selection: Map.get(msg, "candidate_selection"),
-        run_mode: run_mode,
-        draft_chapter_ref: Map.get(msg, "draft_chapter_ref"),
-        finding_receipt_ref: Map.get(msg, "finding_receipt_ref"),
-        volume_scope: Map.get(msg, "volume_scope"),
-        author_limits: author_limits
-      })
-    else
-      {:error, reason} ->
-        {:reply, {:error, %{reason: error_reason(reason)}}, socket}
+  def handle_info(:after_join, socket) do
+    if is_binary(socket.assigns[:work_id]) do
+      case AuthoringAgent.active_run_state(socket.assigns.work_id, socket.assigns[:session_id]) do
+        %{} = state -> push(socket, "agent_run_state", state)
+        nil -> :ok
+      end
     end
+
+    {:noreply, socket}
   end
+
+  def handle_info({:agent_event, event}, socket) do
+    push(socket, "agent_event", event)
+    {:noreply, socket}
+  end
+
+  def handle_info({:agent_run_state, state}, socket) do
+    push(socket, "agent_run_state", state)
+    {:noreply, socket}
+  end
+
+  def handle_info({:turn_result, turn_result}, socket) do
+    push(socket, "turn_result", turn_result)
+    {:noreply, socket}
+  end
+
+  def handle_info(_other, socket), do: {:noreply, socket}
 
   @impl true
-  def handle_in(
-        "author_action",
-        %{"action" => %{"action_type" => "author_choice"} = params},
-        socket
-      ) do
-    input = %AuthorActionInput{
-      input_id: NovelFoundation.ID.unique("in"),
-      source_turn_ref: params["source_turn_ref"],
-      action_id: params["action_id"],
-      action_type: "author_choice",
-      target_ref: params["target_ref"],
-      candidate_ref: params["candidate_ref"],
-      idempotency_key: params["idempotency_key"],
-      payload: if(is_map(params["payload"]), do: params["payload"], else: %{})
-    }
-
-    LogContext.put_turn(
-      socket.assigns[:workspace_id],
-      socket.assigns[:work_id],
-      input.source_turn_ref,
-      socket.assigns[:session_id]
-    )
-
-    LogEmit.emit(:channel, :author_action, :start, %{
-      action_type: "author_choice",
-      action_id: input.action_id,
-      target_ref: input.target_ref,
-      question_ref: input.payload["question_ref"]
-    })
-
-    case NovelApplication.AuthorQuestionService.reply(
-           socket.assigns[:work_id],
-           socket.assigns[:session_id],
-           input
-         ) do
-      {:ok, result} ->
-        result =
-          Map.merge(result, %{
-            action_id: input.action_id,
-            action_type: "author_choice",
-            source_turn_ref: input.source_turn_ref
-          })
-
-        result =
-          Map.merge(result, %{
-            received: true,
-            turn_id: result.submission_id,
-            action_status: result.status
-          })
-
-        result =
-          case AgentRunService.state(input.target_ref) do
-            {:ok, state} ->
-              Map.put(result, :agent_run_state, agent_run_state_payload(state, socket))
-
-            _ ->
-              result
-          end
-
-        LogEmit.emit(:channel, :author_action, :done, %{
-          action_type: "author_choice",
-          action_id: input.action_id,
-          target_ref: input.target_ref,
-          action_status: result.status,
-          duplicate: result.duplicate
-        })
-
-        broadcast!(socket, "action_result", result)
-        {:reply, {:ok, result}, socket}
-
-      {:error, reason} ->
-        {:reply,
-         {:error,
-          %{
-            status: "rejected",
-            reason_code:
-              if(is_atom(reason),
-                do: Atom.to_string(reason),
-                else: "author_question_delivery_failed"
-              ),
-            question_ref: input.payload["question_ref"],
-            submission_id: input.payload["submission_id"]
-          }}, socket}
-    end
-  end
-
-  def handle_in("author_action", %{"action" => action_params}, socket) do
-    ws_id = socket.assigns[:workspace_id] || "lobby"
-    source_turn_ref = action_params["source_turn_ref"] || ws_id
-    work_id = socket.assigns[:work_id] || ws_id
-    session_id = socket.assigns[:session_id]
-
-    LogContext.put_turn(ws_id, work_id, source_turn_ref, session_id)
-
-    action_input = %AuthorActionInput{
-      input_id: NovelFoundation.ID.unique("in"),
-      source_turn_ref: source_turn_ref,
-      action_id: action_params["action_id"],
-      action_type: action_params["action_type"],
-      target_ref: action_params["target_ref"],
-      behavior_ref: action_params["behavior_ref"],
-      candidate_set_ref: action_params["candidate_set_ref"],
-      candidate_ref: action_params["candidate_ref"],
-      # 客户端 payload 可能是显式 null；在边界统一收敛为 map，保证 AuthorActionInput
-      # 的 payload: map() 契约成立，下游 handler 无需重复 nil 兜底（dialyzer 上那些
-      # `payload || %{}` 是永不成功的 nil 比较）。
-      payload: Map.get(action_params, "payload") || %{},
-      idempotency_key: action_params["idempotency_key"]
-    }
-
-    LogEmit.emit(:channel, :author_action, :start, %{
-      work_id: work_id,
-      session_id: session_id,
-      turn_id: source_turn_ref,
-      action_id: action_input.action_id,
-      action_type: action_input.action_type,
-      target_ref: action_input.target_ref,
-      candidate_ref: action_input.candidate_ref,
-      candidate_set_ref: action_input.candidate_set_ref
-    })
-
-    case lookup_author_action_receipt(socket, action_input) do
-      {:conflict, _entry} ->
-        LogEmit.emit(:channel, :author_action, :error, %{
-          work_id: socket.assigns[:work_id],
-          session_id: socket.assigns[:session_id],
-          turn_id: action_input.source_turn_ref,
-          action_id: action_input.action_id,
-          action_type: action_input.action_type,
-          reason_code: :idempotency_payload_conflict
-        })
-
-        {:reply, {:error, %{reason: :idempotency_payload_conflict}}, socket}
-
-      {:error, reason} ->
-        LogEmit.emit(:channel, :author_action, :error, %{
-          work_id: socket.assigns[:work_id],
-          session_id: socket.assigns[:session_id],
-          turn_id: action_input.source_turn_ref,
-          action_id: action_input.action_id,
-          action_type: action_input.action_type,
-          reason_code: :author_action_receipt_invalid,
-          outcome_detail: inspect(reason)
-        })
-
-        {:reply, {:error, %{reason: reason_text(reason)}}, socket}
-
-      {:duplicate, entry} ->
-        replay_author_action(socket, action_input, entry)
-
-      :miss ->
-        handle_author_action(socket, action_input)
-    end
-  end
-
-  @doc """
-  E1（双向审核 P2）：按 run 补拉作者可见事件序列（断线重连后的 sequence gap）。
-
-  只读：校验 run 归属（workspace/session）后返回 `since_sequence` 之后的 author-visible
-  事件，形状与实时 `agent_event` 向当前连接推送一致；不重建运行时、不改状态。
-  """
-  def handle_in("agent_events_since", payload, socket) when is_map(payload) do
-    since =
-      case Map.get(payload, "since_sequence") do
-        value when is_integer(value) and value >= 0 -> value
-        _ -> 0
-      end
-
-    scope = %{
-      work_id: socket.assigns[:work_id],
-      session_id: socket.assigns[:session_id]
-    }
-
-    case AgentRunEventQuery.since(scope, Map.get(payload, "run_id"), since) do
-      {:ok, events} ->
-        events = Enum.map(events, &persisted_agent_event_payload(&1, socket))
-        {:reply, {:ok, %{events: events}}, socket}
-
-      {:error, reason} ->
-        {:reply, {:error, %{reason: error_reason(reason)}}, socket}
-    end
-  end
-
   def handle_in("ping", payload, socket) do
     {:reply, {:ok, %{event: "pong", echo: payload}}, socket}
   end
 
-  def handle_in(
-        "agent_command",
-        %{"command" => "steer", "turn_id" => id, "run_id" => run_id} = payload,
-        socket
-      )
-      when is_binary(run_id) do
-    work = socket.assigns[:work_id]
-    session = socket.assigns[:session_id]
-    expected_goal_version = Map.get(payload, "expected_goal_version")
+  def handle_in("user_message", payload, socket) when is_map(payload) do
+    work_id = effective_work_id(payload, socket)
+    session_id = Map.get(payload, "session_id") || socket.assigns[:session_id]
 
-    with :ok <- validate_submission_identity(payload, work, session, id),
-         {:ok, receipt} <-
-           AgentRunService.steer_submission(%{
-             work_id: work,
-             session_id: session,
-             run_id: run_id,
-             turn_id: id,
-             text: payload["text"],
-             expected_goal_version: expected_goal_version
-           }) do
-      runtime = if receipt.state, do: agent_run_state_payload(receipt.state, socket), else: nil
+    params =
+      payload
+      |> Map.put("work_id", work_id)
+      |> Map.put("session_id", session_id)
 
-      {:reply,
-       {:ok,
-        %{
+    case AuthoringAgent.start_turn(params) do
+      {:ok, res} ->
+        socket =
+          socket
+          |> assign(:work_id, work_id)
+          |> assign(:session_id, res.session_id)
+
+        reply = %{
           received: true,
-          command: "steer",
-          run_id: run_id,
-          turn_id: id,
-          source_turn_ref: receipt.input.turn_id,
-          # B31 CP1 Q05-ack：additive 绑定信息（不改既有字段语义）。
-          resolved_run_id: run_id,
-          binding_source: "explicit_steer",
-          agent_run_state: runtime,
-          runtime_live: if(runtime, do: runtime.runtime_live, else: false),
-          turn_results: receipt.turn_results,
-          goal_version: receipt.input.content["goal_version"]
-        }}, socket}
-    else
-      {:error, {:goal_version_conflict, current, expected}} ->
-        {:reply,
-         {:error,
-          %{
-            reason: "goal_version_conflict",
-            current_goal_version: current,
-            expected_goal_version: expected
-          }}, socket}
+          turn_id: res.turn_id,
+          run_id: res.run_id,
+          run_mode: "bounded",
+          agent_run_state: res.agent_run_state,
+          runtime_live: true
+        }
+
+        {:reply, {:ok, reply}, socket}
 
       {:error, reason} ->
-        {:reply, {:error, %{reason: reason_text(reason)}}, socket}
+        {:reply, {:error, %{reason: format_reason(reason)}}, socket}
     end
   end
 
-  def handle_in("agent_command", %{"run_id" => run_id, "command" => command}, socket) do
-    case dispatch_agent_command(socket, run_id, command) do
-      :ok ->
-        {:reply, {:ok, WorkspaceChannelCommandAck.build(run_id, command)}, socket}
+  def handle_in("author_action", payload, socket) when is_map(payload) do
+    action = Map.get(payload, "action") || payload
+    work_id = effective_work_id(action, socket)
+    session_id = Map.get(action, "session_id") || socket.assigns[:session_id]
 
-      {:ok, compaction} when is_map(compaction) ->
-        {:reply,
-         {:ok, WorkspaceChannelCommandAck.build(run_id, command, %{compaction: compaction})},
-         socket}
+    case Map.get(action, "action_type") do
+      "author_choice" ->
+        handle_author_choice(work_id, session_id, action, socket)
 
-      {:error, reason} ->
-        {:reply, {:error, agent_command_error_payload(reason)}, socket}
+      _ ->
+        case AdoptionService.handle_action(work_id || "", session_id, action) do
+          {:ok, receipt} ->
+            broadcast!(socket, "action_result", receipt)
+            {:reply, {:ok, receipt}, socket}
+
+          {:error, reason} ->
+            {:reply, {:error, %{reason: format_reason(reason)}}, socket}
+        end
     end
   end
 
-  def handle_in("agent_command", _payload, socket) do
-    {:reply, {:error, %{reason: "agent_command requires run_id and command"}}, socket}
+  def handle_in("agent_command", payload, socket) when is_map(payload) do
+    command = to_string(Map.get(payload, "command") || "")
+    run_id = Map.get(payload, "run_id")
+    work_id = effective_work_id(payload, socket)
+    session_id = Map.get(payload, "session_id") || socket.assigns[:session_id]
+
+    case command do
+      "cancel" ->
+        case run_id && AuthoringAgent.cancel(run_id) do
+          {:ok, _state} ->
+            {:reply, {:ok, %{received: true, run_id: run_id, command: "cancel"}}, socket}
+
+          {:error, reason} ->
+            {:reply, {:error, %{reason: format_reason(reason)}}, socket}
+
+          nil ->
+            {:reply, {:error, %{reason: "run_id_required"}}, socket}
+        end
+
+      "steer" ->
+        text = to_string(Map.get(payload, "text") || "")
+
+        case run_id && AuthoringAgent.steer(run_id, text, payload) do
+          {:ok, res} ->
+            {:reply,
+             {:ok,
+              %{
+                received: true,
+                turn_id: Map.get(payload, "turn_id"),
+                run_id: res.run_id,
+                resolved_run_id: res.run_id,
+                goal_version: res.goal_version,
+                agent_run_state: res.agent_run_state,
+                runtime_live: true
+              }}, socket}
+
+          {:error, reason} ->
+            {:reply, {:error, %{reason: format_reason(reason)}}, socket}
+
+          nil ->
+            {:reply, {:error, %{reason: "run_id_required"}}, socket}
+        end
+
+      "compact" ->
+        if is_binary(work_id) and is_binary(session_id) do
+          {:ok, res} = AuthoringAgent.compact_session(work_id, session_id)
+          {:reply, {:ok, Map.put(res, :received, true)}, socket}
+        else
+          {:reply, {:error, %{reason: "work_and_session_required"}}, socket}
+        end
+
+      other ->
+        {:reply, {:error, %{reason: "unsupported_command:#{other}"}}, socket}
+    end
   end
 
-  # --- Structure Panel / Reading Mode data handlers ---
+  def handle_in("agent_events_since", payload, socket) when is_map(payload) do
+    run_id = to_string(Map.get(payload, "run_id") || "")
+    since = parse_non_neg_int(Map.get(payload, "since_sequence"), 0)
+    events = if run_id == "", do: [], else: AuthoringAgent.events_since(run_id, since)
+    {:reply, {:ok, %{events: events}}, socket}
+  end
 
   def handle_in("get_toc", payload, socket) do
-    work_id = archive_work_id(payload, socket)
-    data = NovelApplication.ReadingProjectionService.toc_for_display(work_id)
+    with {:ok, work_id} <- require_work_id(payload, socket) do
+      {:reply, {:ok, ReadingProjectionService.toc_for_display(work_id)}, socket}
+    end
+  end
 
-    LogEmit.emit(:channel, :get_toc, :done, %{
-      work_id: work_id,
-      volume_count: length(data.volumes),
-      chapter_count: data.volumes |> Enum.flat_map(& &1.chapters) |> length(),
-      total_word_count: data.total_word_count,
-      short_chapter_count: data.audit.short_chapter_count,
-      empty_chapter_count: data.audit.empty_chapter_count,
-      meets_threshold: data.audit.meets_threshold
-    })
+  def handle_in("get_chapter_content", payload, socket) do
+    chapter_id = Map.get(payload, "chapter_id")
 
-    {:reply, {:ok, data}, socket}
+    with {:ok, work_id} <- require_work_id(payload, socket),
+         true <- is_binary(chapter_id) and chapter_id != "" do
+      case ReadingProjectionService.chapter_content(chapter_id, work_id) do
+        {:ok, content} -> {:reply, {:ok, content}, socket}
+        {:error, :not_found} -> {:reply, {:error, %{reason: "chapter_not_found"}}, socket}
+      end
+    else
+      {:reply, _, _} = err -> err
+      _ -> {:reply, {:error, %{reason: "chapter_id_required"}}, socket}
+    end
+  end
+
+  def handle_in("get_writing_coordinate", payload, socket) do
+    with {:ok, work_id} <- require_work_id(payload, socket) do
+      session_id = Map.get(payload, "session_id") || socket.assigns[:session_id]
+
+      turns =
+        if is_binary(session_id) and session_id != "" do
+          WorkSessionService.restore_channel_turn_results(work_id, session_id)
+        else
+          []
+        end
+
+      coord = ReadingProjectionService.current_writing_coordinate(work_id, turns)
+      {:reply, {:ok, %{coordinate: coord}}, socket}
+    end
   end
 
   def handle_in("get_work_profile", payload, socket) do
-    work_id = archive_work_id(payload, socket)
-    data = NovelApplication.WorkArchiveService.profile(work_id)
-
-    LogEmit.emit(:channel, :get_work_profile, :done, %{
-      workspace_id: "current_workspace",
-      work_id: "current_work",
-      field_count: map_size(data),
-      has_title: Map.has_key?(data, :title),
-      status: data[:status]
-    })
-
-    {:reply, {:ok, data}, socket}
-  end
-
-  def handle_in("export_work", payload, socket) do
-    work_id = socket.assigns[:work_id] || Map.get(payload, "work_id") || "lobby"
-    export_dir = Map.get(payload, "export_dir")
-    task_id = NovelFoundation.ID.unique("export")
-
-    emit_export_state = fn status, phase, progress, step ->
-      broadcast_task_state(socket, %{
-        id: task_id,
-        task_type: "export_work",
-        goal: "导出全书",
-        status: status,
-        phase: phase,
-        checkpoint_data: %{"progress" => progress, "step" => step},
-        updated_at: DateTime.utc_now()
-      })
-    end
-
-    emit_export_state.("RUNNING", "RUNNING", 10, "正在准备导出")
-
-    result =
-      try do
-        NovelApplication.ExportService.export(
-          work_id,
-          export_dir: export_dir,
-          on_progress: fn progress, step ->
-            emit_export_state.("RUNNING", "CHECKPOINT", progress, step)
-          end
-        )
-      rescue
-        error -> {:error, error}
-      catch
-        kind, reason -> {:error, {kind, reason}}
-      end
-
-    case result do
-      {:ok, result} ->
-        emit_export_state.("COMPLETED", "COMPLETED", 100, "导出完成")
-
-        LogEmit.emit(:channel, :export_work, :done, %{
-          work_id: work_id,
-          format: result.format,
-          chapter_count: result.chapter_count,
-          total_word_count: result.total_word_count,
-          export_path: result.path
-        })
-
-        {:reply, {:ok, result}, socket}
-
-      {:error, reason} ->
-        emit_export_state.("FAILED", "FAILED", 100, "导出失败")
-
-        LogEmit.emit(:channel, :export_work, :error, %{
-          work_id: work_id,
-          reason_code: reason
-        })
-
-        {:reply, {:error, %{reason: reason_text(reason)}}, socket}
-    end
-  end
-
-  @impl true
-  def handle_in("get_chapter_content", %{"chapter_id" => chapter_id}, socket) do
-    work_id = socket.assigns[:work_id] || "lobby"
-
-    case NovelApplication.ReadingProjectionService.chapter_content(chapter_id, work_id) do
-      {:ok, data} ->
-        LogEmit.emit(:channel, :get_chapter_content, :done, %{
-          work_id: work_id,
-          chapter_id: chapter_id,
-          scene_count: length(data.scenes),
-          content_chars:
-            data.scenes
-            |> Enum.map(&String.length(&1.content || ""))
-            |> Enum.sum()
-        })
-
-        scenes = Enum.map(data.scenes, &Map.take(&1, [:id, :title, :content]))
-        {:reply, {:ok, %{data | scenes: scenes}}, socket}
-
-      {:error, :not_found} ->
-        LogEmit.emit(:channel, :get_chapter_content, :error, %{
-          work_id: work_id,
-          chapter_id: chapter_id,
-          reason_code: :not_found
-        })
-
-        {:reply, {:error, %{reason: "chapter not found"}}, socket}
+    with {:ok, work_id} <- require_work_id(payload, socket) do
+      {:reply, {:ok, WorkArchiveService.profile(work_id)}, socket}
     end
   end
 
   def handle_in("get_characters", payload, socket) do
-    work_id = archive_work_id(payload, socket)
-    data = NovelApplication.WorkArchiveService.characters(work_id)
-
-    LogEmit.emit(:channel, :get_characters, :done, %{
-      work_id: work_id,
-      character_count: length(data)
-    })
-
-    {:reply, {:ok, data}, socket}
-  end
-
-  # VS-00G CP5d：「暂定设定」区读端口——AI 工作假定清单（tentative+AI_ASSUMPTION）。
-  def handle_in("get_assumptions", payload, socket) do
-    work_id = archive_work_id(payload, socket)
-    data = NovelApplication.AssumptionService.list(work_id)
-
-    LogEmit.emit(:channel, :get_assumptions, :done, %{
-      work_id: work_id,
-      assumption_count: length(data)
-    })
-
-    {:reply, {:ok, %{assumptions: data}}, socket}
+    with {:ok, work_id} <- require_work_id(payload, socket) do
+      {:reply, {:ok, WorkArchiveService.characters(work_id)}, socket}
+    end
   end
 
   def handle_in("get_foreshadowing", payload, socket) do
-    work_id = archive_work_id(payload, socket)
-    data = NovelApplication.WorkArchiveService.foreshadowing(work_id)
-
-    LogEmit.emit(:channel, :get_foreshadowing, :done, %{
-      work_id: work_id,
-      item_count: length(data)
-    })
-
-    {:reply, {:ok, data}, socket}
+    with {:ok, work_id} <- require_work_id(payload, socket) do
+      {:reply, {:ok, WorkArchiveService.foreshadowing(work_id)}, socket}
+    end
   end
 
   def handle_in("get_rules", payload, socket) do
-    work_id = archive_work_id(payload, socket)
-    data = NovelApplication.WorkArchiveService.rules(work_id)
-
-    LogEmit.emit(:channel, :get_rules, :done, %{
-      work_id: work_id,
-      rule_count: length(data)
-    })
-
-    {:reply, {:ok, data}, socket}
-  end
-
-  # CP4c（VS-00F / ui43 §5 模块 9「脉络」）：五账分组进度态（面板 L2 只读）。
-  def handle_in("get_ledger_threads", payload, socket) do
-    work_id = archive_work_id(payload, socket)
-    data = NovelApplication.LedgerViewService.threads(work_id)
-
-    LogEmit.emit(:channel, :get_ledger_threads, :done, %{
-      work_id: work_id,
-      entry_count: data |> Map.values() |> List.flatten() |> length()
-    })
-
-    {:reply, {:ok, data}, socket}
-  end
-
-  # 活跃报告属于当前作品；已裁决的修订来源只属于执行该动作的会话。
-  def handle_in("get_review_report", payload, socket) do
-    work_id = socket.assigns.work_id
-    session_id = socket.assigns[:session_id]
-
-    if Map.get(payload, "work_id", work_id) == work_id and
-         Map.get(payload, "session_id", session_id) == session_id do
-      %{report: report} =
-        data = NovelApplication.LedgerViewService.review_report(work_id, session_id)
-
-      LogEmit.emit(:channel, :get_review_report, :done, %{
-        work_id: work_id,
-        finding_count: (report && report.finding_count) || 0
-      })
-
-      {:reply, {:ok, data}, socket}
-    else
-      {:reply, {:error, %{reason: "review_scope_mismatch"}}, socket}
+    with {:ok, work_id} <- require_work_id(payload, socket) do
+      {:reply, {:ok, WorkArchiveService.rules(work_id)}, socket}
     end
-  end
-
-  # B13b §4.1 #11（WORKBENCH-CURRENT-VOLUME）：工作台头部当前写作坐标。
-  # 坐标优先取最近 TurnResult 的 writing_coordinate.volume_ref（与 app JSONL 同源），
-  # 规划态回退 TOC 末卷；无卷回 nil（UI 显示「全书」，不伪造「未定卷」）。
-  def handle_in("get_writing_coordinate", payload, socket) do
-    work_id = archive_work_id(payload, socket)
-
-    coordinate =
-      NovelApplication.ReadingProjectionService.current_writing_coordinate(
-        work_id,
-        socket.assigns[:turn_results_list] || []
-      )
-
-    LogEmit.emit(:channel, :get_writing_coordinate, :done, %{
-      work_id: work_id,
-      volume_ref: coordinate && coordinate[:volume_ref],
-      volume_title: coordinate && coordinate[:volume_title],
-      source: coordinate && coordinate[:source]
-    })
-
-    {:reply, {:ok, %{coordinate: coordinate}}, socket}
   end
 
   def handle_in("get_work_stats", payload, socket) do
-    work_id = archive_work_id(payload, socket)
-    data = NovelApplication.WorkArchiveService.stats(work_id)
-
-    LogEmit.emit(:channel, :get_work_stats, :done, %{
-      work_id: work_id,
-      volumes: data.volumes,
-      chapters: data.chapters,
-      characters: data.characters,
-      memory_items: data.memory_items,
-      drafts_total: data.drafts_total,
-      drafts_accepted: data.drafts_accepted
-    })
-
-    {:reply, {:ok, data}, socket}
-  end
-
-  defp activate_author_session(work_id, session_id) do
-    if valid_uuid?(work_id) and valid_uuid?(session_id) do
-      case WorkSessionService.activate(work_id, session_id) do
-        {:ok, %{id: id}} -> {:ok, id}
-        {:error, reason} -> {:error, reason}
-      end
-    else
-      {:ok, session_id}
+    with {:ok, work_id} <- require_work_id(payload, socket) do
+      {:reply, {:ok, WorkArchiveService.stats(work_id)}, socket}
     end
   end
 
-  defp error_reason(reason) when is_binary(reason), do: reason
-  defp error_reason(reason) when is_atom(reason), do: Atom.to_string(reason)
-  defp error_reason(reason), do: inspect(reason)
+  def handle_in("export_work", payload, socket) do
+    with {:ok, work_id} <- require_work_id(payload, socket) do
+      task_id = ID.unique("export")
+      export_dir = Map.get(payload, "export_dir")
 
-  @impl true
-  def handle_info(:recover_durable_agent_runs, socket) do
-    recover_durable_agent_runs(socket)
-    {:noreply, socket}
-  end
-
-  def handle_info({:agent_event, %AgentEvent{} = event}, socket) do
-    socket = maybe_push_agent_turn_result(socket, event)
-
-    cond do
-      AgentEvent.author_visible?(event) ->
-        push(socket, "agent_event", agent_event_payload(event, socket))
-
-      broadcastable_provider_progress?(event) ->
-        push(socket, "agent_event", redacted_provider_progress_payload(event, socket))
-
-      true ->
-        :ok
-    end
-
-    if agent_event_needs_state_snapshot?(event) do
-      request_agent_run_state_snapshot(event.run_ref)
-    end
-
-    {:noreply, socket}
-  end
-
-  def handle_info({:agent_run_state_snapshot, _run_ref, {:ok, state}}, socket) do
-    if agent_run_state_belongs_to_socket?(state, socket) do
-      # 快照来自成功的 live GenServer call——runtime 此刻在场。稳态向当前连接推送显式携带
-      # liveness，前端命令权限以此为真源而非历史 TurnResult（DS03）。
-      state = Map.put(state, :runtime_live?, true)
-      push(socket, "agent_run_state", agent_run_state_payload(state, socket))
-    end
-
-    {:noreply, socket}
-  end
-
-  def handle_info({:agent_run_state_snapshot, _run_ref, {:error, _reason}}, socket) do
-    {:noreply, socket}
-  end
-
-  defp request_agent_run_state_snapshot(run_ref) when is_binary(run_ref) do
-    channel_pid = self()
-
-    Task.Supervisor.start_child(NovelApplication.BackgroundTaskSupervisor, fn ->
-      result = AgentRunService.state(run_ref, @agent_run_state_snapshot_timeout)
-      send(channel_pid, {:agent_run_state_snapshot, run_ref, result})
-    end)
-
-    :ok
-  rescue
-    _error -> :ok
-  catch
-    _kind, _reason -> :ok
-  end
-
-  defp agent_event_needs_state_snapshot?(%AgentEvent{event_type: :provider_progress} = event) do
-    provider_progress_event_type(event) in ["started", "final_output", "error", "cancelled"]
-  end
-
-  defp agent_event_needs_state_snapshot?(%AgentEvent{event_type: event_type}) do
-    event_type in [
-      :run_started,
-      :plan_drafted,
-      :plan_revised,
-      :exploration_observed,
-      :evaluation_made,
-      :quality_review_started,
-      :interrupt_requested,
-      :run_resumed,
-      :run_cancelled,
-      :run_failed,
-      :run_completed,
-      :awaiting_author
-    ]
-  end
-
-  defp agent_run_state_belongs_to_socket?(%{run: run}, socket) do
-    session_id = socket.assigns[:session_id]
-
-    run.work_id == socket.assigns[:work_id] and
-      (is_nil(session_id) or run.session_id == session_id)
-  end
-
-  defp agent_run_state_belongs_to_socket?(_state, _socket), do: false
-
-  defp subscribe_agent_events(work_id, session_id) when is_binary(work_id) do
-    AgentRunService.subscribe_events(work_id, session_id)
-  end
-
-  defp subscribe_agent_events(_work_id, _session_id), do: :ok
-
-  defp recover_durable_agent_runs(socket) do
-    work_id = socket.assigns[:work_id]
-    session_id = socket.assigns[:session_id]
-
-    if is_binary(work_id) and is_binary(session_id) do
-      case AgentRunService.reconnect_bounded(work_id, session_id) do
-        {:ok, reconnected} ->
-          Enum.each(reconnected, &push_reconnected_bounded_agent_run(socket, &1))
-
-        {:error, reason} ->
-          log_run_recovery_error(:agent_run_reconnect, work_id, session_id, reason)
+      on_progress = fn progress, step ->
+        push(socket, "task_state", %{
+          task_id: task_id,
+          task_type: "export_work",
+          phase: "running",
+          status: "running",
+          progress: progress,
+          step: step
+        })
       end
 
-      case AgentRunService.recover_durable(
-             work_id,
-             session_id,
-             work_revision: current_work_revision(work_id)
-           ) do
-        {:ok, recovered} ->
-          Enum.each(recovered, &push_recovered_agent_run(socket, &1))
-
-        {:error, reason} ->
-          log_run_recovery_error(:agent_run_recover, work_id, session_id, reason)
-      end
-
-      case AgentRunService.list_dead_bounded(work_id, session_id) do
-        {:ok, dead_bounded} ->
-          Enum.each(dead_bounded, &push_dead_bounded_agent_run(socket, &1))
-
-        {:error, reason} ->
-          LogEmit.emit(:channel, :agent_run_expired, :error, %{
-            work_id: work_id,
-            session_id: session_id,
-            reason: inspect(reason)
+      case ExportService.export(work_id, export_dir: export_dir, on_progress: on_progress) do
+        {:ok, result} ->
+          push(socket, "task_state", %{
+            task_id: task_id,
+            task_type: "export_work",
+            phase: "completed",
+            status: "completed",
+            progress: 100,
+            step: "导出完成"
           })
+
+          {:reply, {:ok, result}, socket}
+
+        {:error, reason} ->
+          {:reply, {:error, %{reason: format_reason(reason)}}, socket}
       end
     end
   end
 
-  defp log_run_recovery_error(operation, work_id, session_id, reason) do
-    LogEmit.emit(:channel, operation, :error, %{
+  defp handle_author_choice(work_id, session_id, action, socket) do
+    payload = Map.get(action, "payload") || %{}
+    run_id = Map.get(payload, "run_id") || active_run_id(work_id, session_id)
+    turn_id = Map.get(payload, "submission_id") || ID.unique("turn")
+
+    answer = %{
+      turn_id: turn_id,
+      text: Map.get(payload, "text") || Map.get(action, "candidate_ref") || "",
+      candidate_ref: Map.get(action, "candidate_ref")
+    }
+
+    result =
+      if is_binary(run_id) do
+        case AuthoringAgent.answer_question(run_id, answer) do
+          {:ok, res} -> {:ok, res}
+          {:error, :not_found} -> fallback_start_turn(work_id, session_id, turn_id, answer.text)
+          error -> error
+        end
+      else
+        fallback_start_turn(work_id, session_id, turn_id, answer.text)
+      end
+
+    case result do
+      {:ok, res} ->
+        reply = %{
+          received: true,
+          action_status: "answered",
+          turn_id: turn_id,
+          run_id: res.run_id,
+          agent_run_state: res.agent_run_state,
+          runtime_live: true
+        }
+
+        {:reply, {:ok, reply}, socket}
+
+      {:error, reason} ->
+        {:reply, {:error, %{reason: format_reason(reason)}}, socket}
+    end
+  end
+
+  defp fallback_start_turn(work_id, session_id, turn_id, text) do
+    AuthoringAgent.start_turn(%{
       work_id: work_id,
       session_id: session_id,
-      reason: inspect(reason)
+      turn_id: turn_id,
+      text: text
     })
   end
 
-  defp push_reconnected_bounded_agent_run(socket, %{run: run} = state) do
-    push(socket, "agent_run_state", agent_run_state_payload(state, socket))
-
-    LogEmit.emit(:channel, :agent_run_reconnect, :done, %{
-      work_id: socket.assigns[:work_id],
-      session_id: socket.assigns[:session_id],
-      run_id: run.run_id,
-      run_mode: :bounded,
-      runtime_live: true
-    })
-  end
-
-  defp push_reconnected_bounded_agent_run(_socket, _state), do: :ok
-
-  # DS03：bounded runtime 已死但持久层仍非终态——向当前连接推送 runtime_live: false 的只读
-  # 快照，前端据此把历史任务降为「已失效」，不得再提供实时命令入口。
-  defp push_dead_bounded_agent_run(socket, %{run: run} = state) do
-    push(socket, "agent_run_state", agent_run_state_payload(state, socket))
-
-    LogEmit.emit(:channel, :agent_run_expired, :done, %{
-      work_id: socket.assigns[:work_id],
-      session_id: socket.assigns[:session_id],
-      run_id: run.run_id,
-      run_mode: :bounded,
-      runtime_live: false,
-      status: run.status
-    })
-  end
-
-  defp push_dead_bounded_agent_run(_socket, _state), do: :ok
-
-  defp push_recovered_agent_run(socket, %{recovery_event: %AgentEvent{} = event} = state) do
-    if AgentEvent.author_visible?(event) do
-      push(socket, "agent_event", agent_event_payload(event, socket, state.run.session_id))
-    end
-
-    push(socket, "agent_run_state", agent_run_state_payload(state, socket))
-
-    LogEmit.emit(:channel, :agent_run_recover, :done, %{
-      work_id: socket.assigns[:work_id],
-      session_id: socket.assigns[:session_id],
-      run_id: event.run_ref,
-      runtime_live: Map.get(state, :runtime_live?),
-      recovered: Map.get(state, :recovered?, false)
-    })
-  end
-
-  defp push_recovered_agent_run(_socket, _state), do: :ok
-
-  defp current_work_revision(work_id) do
-    if valid_uuid?(work_id) do
-      case NovelApplication.WorkService.get(work_id) do
-        %{revision: revision} when is_integer(revision) -> revision
-        _other -> nil
-      end
-    end
-  rescue
-    _error -> nil
-  catch
-    _kind, _reason -> nil
-  end
-
-  defp dispatch_agent_command(socket, run_id, command) when is_binary(run_id) do
-    with :ok <- ensure_run_belongs_to_socket(socket, run_id) do
-      case command do
-        "cancel" ->
-          AgentRunService.cancel(run_id)
-
-        # A 方案（作者零操作）下不暴露手动整理命令：compact_transcript 是应用层
-        # internal 能力（自动维护共用实现），见 VS-00L §16.16 二次修订。
-        _ ->
-          {:error, :unknown_command}
-      end
-    end
-  end
-
-  defp dispatch_agent_command(_socket, _run_id, _command), do: {:error, :unknown_command}
-
-  defp ensure_run_belongs_to_socket(socket, run_id) do
-    case AgentRunService.state(run_id) do
-      {:ok, %{run: run}} ->
-        session_id = socket.assigns[:session_id]
-
-        if run.work_id == socket.assigns[:work_id] and
-             (is_nil(session_id) or run.session_id == session_id) do
-          :ok
-        else
-          {:error, :run_scope_mismatch}
-        end
-
-      error ->
-        error
-    end
-  end
-
-  defp persisted_agent_event_payload(event, socket) do
-    %{
-      event_id: event.event_id,
-      run_ref: event.run_id,
-      run_id: event.run_id,
-      step_ref: event.step_ref,
-      sequence: event.sequence,
-      event_type: event.event_type,
-      visibility: event.visibility,
-      summary: event.summary,
-      reason_codes: event.reason_codes,
-      refs: event.refs,
-      payload: author_safe_agent_payload(event.payload),
-      workspace_id: socket.assigns[:workspace_id],
-      work_id: socket.assigns[:work_id],
-      session_id: socket.assigns[:session_id],
-      emitted_at: timestamp_iso(event.inserted_at)
-    }
-  end
-
-  defp agent_event_payload(%AgentEvent{} = event, socket) do
-    agent_event_payload(event, socket, socket.assigns[:session_id])
-  end
-
-  defp agent_event_payload(%AgentEvent{} = event, socket, session_id) do
-    %{
-      event_id: event.event_id,
-      run_ref: event.run_ref,
-      run_id: event.run_ref,
-      step_ref: event.step_ref,
-      sequence: event.sequence,
-      event_type: Atom.to_string(event.event_type),
-      visibility: Atom.to_string(event.visibility),
-      summary: event.summary,
-      reason_codes: event.reason_codes,
-      refs: event.refs,
-      payload: author_safe_agent_payload(event.payload),
-      workspace_id: socket.assigns[:workspace_id],
-      work_id: socket.assigns[:work_id],
-      session_id: session_id,
-      emitted_at: timestamp_iso(event.emitted_at)
-    }
-  end
-
-  # checkpoint_data 是 application 私有的 canonical envelope，不是作者可见事实。
-  # 只在此作者边界按明确键名剥离（含历史已持久事件），不改写其余作者正文。
-  @author_private_payload_keys [
-    :turn_result,
-    "turn_result",
-    :checkpoint_data,
-    "checkpoint_data"
-  ]
-
-  # Developer activity is a separate author-safe projection, not a general
-  # exception to visibility. Only the existing lifecycle and metric fields
-  # may cross this boundary; unknown future diagnostic payloads stay private.
-  @public_provider_activity_fields ~w(stage provider_lifecycle provider_event_type provider_run_ref
-    provider_call_ref purpose status output_type content_length chunk_index chunk_content_length
-    accumulated_content_length goal_version round_start_sequence)a
-  @public_provider_activity_keys @public_provider_activity_fields ++
-                                   Enum.map(@public_provider_activity_fields, &Atom.to_string/1)
-
-  defp broadcastable_provider_progress?(
-         %AgentEvent{event_type: :provider_progress, visibility: :developer} = event
-       ) do
-    provider_progress_event_type(event) in [
-      "started",
-      "chunk",
-      "final_output",
-      "error",
-      "cancelled"
-    ]
-  end
-
-  defp broadcastable_provider_progress?(_event), do: false
-
-  defp provider_progress_event_type(%AgentEvent{payload: payload}) when is_map(payload) do
-    case Map.get(payload, :provider_event_type) || Map.get(payload, "provider_event_type") do
-      value when is_atom(value) -> Atom.to_string(value)
-      value when is_binary(value) -> value
+  defp active_run_id(work_id, session_id) when is_binary(work_id) do
+    case AuthoringAgent.active_run_state(work_id, session_id) do
+      %{"run_id" => id} -> id
       _ -> nil
     end
   end
 
-  defp provider_progress_event_type(_event), do: nil
+  defp active_run_id(_, _), do: nil
 
-  defp redacted_provider_progress_payload(%AgentEvent{} = event, socket) do
-    type = provider_progress_event_type(event)
-    payload = Map.take(event.payload || %{}, @public_provider_activity_keys)
-
-    redacted_event = %{
-      event
-      | summary: "provider_event:#{type}",
-        reason_codes: ["provider_execution_stream", "provider_#{type}"],
-        refs: [],
-        payload: payload
-    }
-
-    agent_event_payload(redacted_event, socket)
-  end
-
-  defp author_safe_agent_payload(payload) when is_map(payload) do
-    payload
-    |> Map.drop(@author_private_payload_keys)
-    |> stringify_atom_values()
-  end
-
-  defp author_safe_agent_payload(_payload), do: %{}
-
-  defp stringify_atom_values(value) when is_map(value) do
-    Map.new(value, fn {key, item} -> {key, stringify_atom_values(item)} end)
-  end
-
-  defp stringify_atom_values(value) when is_list(value),
-    do: Enum.map(value, &stringify_atom_values/1)
-
-  defp stringify_atom_values(value) when is_boolean(value), do: value
-
-  # nil 是「无值」事实，不是 atom 枚举；转成字符串 "nil" 会让 wire 出现假值
-  # （GATE-ORDER-CLOSURE：first_blocking_gate=nil 曾被序列化成 "nil"）。保留 null。
-  defp stringify_atom_values(nil), do: nil
-  defp stringify_atom_values(value) when is_atom(value), do: Atom.to_string(value)
-  defp stringify_atom_values(value), do: value
-
-  defp agent_run_state_payload(%{run: run} = state, socket) do
-    run
-    |> AgentRunState.project(state.provider_usage)
-    |> Map.merge(%{
-      workspace_id: socket.assigns[:workspace_id],
-      current_task: Map.get(state, :current_task?),
-      remaining_steps: Map.get(state, :remaining_steps),
-      recovered: Map.get(state, :recovered?, false),
-      runtime_live: Map.get(state, :runtime_live?),
-      long_run_task: long_run_task_payload(Map.get(state, :long_run_task))
-    })
-  end
-
-  defp long_run_task_payload(nil), do: nil
-
-  defp long_run_task_payload(task) do
-    checkpoint_data = task.checkpoint_data || %{}
-
-    %{
-      task_id: task.id,
-      status: task.status,
-      phase: task.phase,
-      current_unit_ref: task.current_unit_ref,
-      completed_unit_refs: task.completed_unit_refs || [],
-      pending_artifact_refs: task.pending_artifact_refs || [],
-      progress: task_progress(task.phase, checkpoint_data),
-      step: task_step(task, checkpoint_data),
-      updated_at: timestamp_iso(task.updated_at)
-    }
-  end
-
-  defp maybe_push_agent_turn_result(socket, %AgentEvent{} = event) do
-    case Map.get(event.payload, :turn_result) || Map.get(event.payload, "turn_result") do
-      turn_result when is_map(turn_result) ->
-        turn_result = scope_turn_result(socket, turn_result)
-        push(socket, "turn_result", turn_result)
-        remember_turn_result(socket, turn_result)
-
-      _ ->
-        socket
-    end
-  end
-
-  defp broadcast_task_state(socket, task) do
-    payload = task_state_payload(task)
-    broadcast!(socket, "task_state", payload)
-
-    LogEmit.emit(:channel, :task_state, :done, %{
-      work_id: socket.assigns[:work_id],
-      session_id: socket.assigns[:session_id],
-      task_id: payload.task_id,
-      task_type: payload.task_type,
-      phase: payload.phase,
-      status: payload.status,
-      progress: payload.progress,
-      step: payload.step
-    })
-  end
-
-  defp task_state_payload(task) do
-    checkpoint_data = task.checkpoint_data || %{}
-    phase = task.phase || "RUNNING"
-
-    %{
-      task_id: task.id,
-      task_type: task.task_type,
-      phase: phase,
-      status: task.status,
-      progress: task_progress(phase, checkpoint_data),
-      step: task_step(task, checkpoint_data),
-      updated_at: timestamp_iso(task.updated_at)
-    }
-  end
-
-  defp task_progress("RUNNING", _checkpoint_data), do: 10
-  defp task_progress("COMPLETED", _checkpoint_data), do: 100
-  defp task_progress("FAILED", _checkpoint_data), do: 100
-
-  defp task_progress(_phase, checkpoint_data) do
-    case checkpoint_data["progress"] || checkpoint_data[:progress] do
-      value when is_number(value) -> value
-      _ -> 50
-    end
-  end
-
-  defp task_step(task, checkpoint_data) do
-    checkpoint_data["step"] || checkpoint_data[:step] || task.goal || task.task_type
-  end
-
-  defp timestamp_iso(%DateTime{} = timestamp), do: DateTime.to_iso8601(timestamp)
-  defp timestamp_iso(_), do: nil
-
-  defp agent_command_error_payload({:goal_version_conflict, current, expected}) do
-    %{
-      reason: "goal_version_conflict",
-      current_goal_version: current,
-      expected_goal_version: expected
-    }
-  end
-
-  defp agent_command_error_payload(reason), do: %{reason: reason_text(reason)}
-
-  defp reason_text(reason) when is_binary(reason), do: reason
-  defp reason_text(reason) when is_atom(reason), do: Atom.to_string(reason)
-  defp reason_text(%{__exception__: true} = reason), do: Exception.message(reason)
-  defp reason_text(reason), do: inspect(reason)
-
-  defp handle_author_action(socket, %AuthorActionInput{action_type: type} = input)
-       when type in ["accept", "discard", "edit_then_accept", "choose_candidate"] do
-    commit_short_author_action(socket, input, action_idempotency_scope(socket))
-  end
-
-  # 采纳高风险确认/取消走短事务 AuthorActionCommit（AdoptionConfirmation）。
-  defp handle_author_action(socket, %AuthorActionInput{action_type: type} = input)
-       when type in ["confirm_before_execute", "reject_or_cancel_confirmation"] do
-    commit_short_author_action(socket, input, action_idempotency_scope(socket))
-  end
-
-  defp handle_author_action(
-         socket,
-         %AuthorActionInput{action_type: "revise_from_findings"} = action_input
-       ) do
-    work_id = socket.assigns[:work_id]
-    session_id = socket.assigns[:session_id]
-
-    case NovelApplication.AuthorActionAdmission.source_turn_result(
-           work_id,
-           session_id,
-           action_input.source_turn_ref
-         ) do
-      {:ok, source_turn_result} ->
-        start_revision_agent_run(socket, action_input, source_turn_result)
-
-      {:error, reason} ->
-        LogEmit.emit(:channel, :author_action, :error, %{
-          work_id: work_id,
-          session_id: session_id,
-          turn_id: action_input.source_turn_ref,
-          action_id: action_input.action_id,
-          action_type: action_input.action_type,
-          reason_code: :author_action_source_rejected,
-          outcome_detail: inspect(reason)
-        })
-
-        {:reply, {:error, %{reason: reason_text(reason)}}, socket}
-    end
-  end
-
-  # CP4c（VS-00F §3.3 / AU-13）：审读报告逐项裁决。面板发起的作者动作，不依赖
-  # turn available_actions（报告是档案对象非 turn 产物）；幂等由 author_action
-  # receipt 机制承接。revise_* 返回 follow_up——前端据此回对话流发起修订意图
-  # （复用 correction intent 范式），本动作只记处置不生成内容。
-  defp handle_author_action(
-         socket,
-         %AuthorActionInput{action_type: "adjudicate_finding"} = action_input
-       ) do
-    payload = fact_inventory_action_payload(socket, action_input)
-
-    input = %{
-      work_id: socket.assigns[:work_id],
-      report_id: payload["report_id"],
-      finding_index: payload["finding_index"],
-      disposition: payload["disposition"],
-      actor_ref: "author",
-      note: payload["note"]
-    }
-
-    case NovelApplication.LedgerViewService.adjudicate_action(
-           input,
-           action_input,
-           action_idempotency_scope(socket)
-         ) do
-      {:ok, result} ->
-        broadcast!(socket, "action_result", result)
-        {:reply, {:ok, author_action_ack(result, [])}, socket}
-
-      {:duplicate, entry} ->
-        replay_author_action(socket, action_input, entry)
-
-      {:error, reason} ->
-        {:reply, {:error, %{reason: reason_text(reason)}}, socket}
-    end
-  end
-
-  # CP4c-2（VS-00F 契约 §3.2）：显式发起全书审读——ledger_reconciliation_v1
-  # AgentRun（readonly 纪律+恰一 tentative 审读报告；规则判定机械，模型只起草计划）。
-  # 面板作者动作，异步于 turn 主链。
-  defp handle_author_action(
-         socket,
-         %AuthorActionInput{action_type: "start_full_review"} = action_input
-       ) do
-    input = %{
-      text: "对全书做一次审读：对照设计核查五条脉络并产出审读报告，不改动任何设定或正文。",
-      workspace_id: socket.assigns[:workspace_id] || "lobby",
-      work_id: socket.assigns[:work_id] || socket.assigns[:workspace_id] || "lobby",
-      work_revision: current_work_revision(socket.assigns[:work_id]),
-      session_id: socket.assigns[:session_id],
-      turn_id: action_input.source_turn_ref
-    }
-
-    spec =
-      NovelApplication.DialoguePlanningService.run_spec_for_profile(
-        :ledger_reconciliation,
-        input,
-        nil
-      )
-
-    case start_agent_run(spec.run_attrs, spec) do
-      {:agent_run_started, run_id, attrs} ->
-        LogEmit.emit(:channel, :author_action, :done, %{
-          work_id: socket.assigns[:work_id],
-          session_id: socket.assigns[:session_id],
-          turn_id: action_input.source_turn_ref,
-          action_id: action_input.action_id,
-          action_type: action_input.action_type,
-          action_status: :running,
-          run_id: run_id
-        })
-
-        {:reply,
-         {:ok,
-          %{
-            received: true,
-            action_status: "running",
-            run_id: run_id,
-            turn_id: Map.get(attrs, :parent_turn_ref)
-          }}, socket}
-
-      other ->
-        {:reply, {:error, %{reason: inspect(other)}}, socket}
-    end
-  end
-
-  # VS-00G CP4b-2/CP4c：作品档案主动入口或主角未物化 finding 发起设定盘点——
-  # fact_inventory_v1 AgentRun。finding 路径由服务端反查报告条目后记录既有
-  # revise_design 处置，不信任客户端自报 rule；盘点仍只生成 tentative seed。
-  defp handle_author_action(
-         socket,
-         %AuthorActionInput{action_type: "start_fact_inventory"} = action_input
-       ) do
-    payload = fact_inventory_action_payload(socket, action_input)
-
-    case prepare_fact_inventory_trigger(socket, payload) do
-      {:ok, trigger} ->
-        input = %{
-          text: fact_inventory_prompt(trigger),
-          workspace_id: socket.assigns[:workspace_id] || "lobby",
-          work_id: socket.assigns[:work_id] || socket.assigns[:workspace_id] || "lobby",
-          work_revision: current_work_revision(socket.assigns[:work_id]),
-          session_id: socket.assigns[:session_id],
-          turn_id: action_input.source_turn_ref
-        }
-
-        spec =
-          NovelApplication.DialoguePlanningService.run_spec_for_profile(
-            :fact_inventory,
-            input,
-            nil
-          )
-
-        case start_agent_run(spec.run_attrs, spec) do
-          {:agent_run_started, run_id, attrs} ->
-            log_fields =
-              %{
-                work_id: socket.assigns[:work_id],
-                session_id: socket.assigns[:session_id],
-                turn_id: action_input.source_turn_ref,
-                action_id: action_input.action_id,
-                action_type: action_input.action_type,
-                action_status: :running,
-                run_id: run_id
-              }
-              |> Map.merge(fact_inventory_trigger_log_fields(trigger))
-
-            LogEmit.emit(:channel, :author_action, :done, log_fields)
-
-            reply =
-              %{
-                received: true,
-                action_status: "running",
-                run_id: run_id,
-                turn_id: Map.get(attrs, :parent_turn_ref)
-              }
-              |> Map.merge(fact_inventory_trigger_reply_fields(trigger))
-
-            {:reply, {:ok, reply}, socket}
-
-          other ->
-            {:reply, {:error, %{reason: inspect(other)}}, socket}
-        end
-
-      {:error, reason} ->
-        {:reply, {:error, %{reason: inspect(reason)}}, socket}
-    end
-  end
-
-  # VS-00G CP5d（§2.3 防护②）：「暂定设定」一键确认/否决——生命周期即既有
-  # AdoptionStatus 状态机（确认=就地 accepted 转正，否决=discarded 停注入）。
-  defp handle_author_action(
-         socket,
-         %AuthorActionInput{action_type: action_type} = action_input
-       )
-       when action_type in ["confirm_assumption", "discard_assumption"] do
-    work_id = socket.assigns[:work_id] || socket.assigns[:workspace_id] || ""
-    payload = action_input.payload
-    character_ref = to_string(payload["character_ref"] || payload[:character_ref] || "")
-
-    action_type
-    |> assumption_decision(work_id, character_ref)
-    |> reply_assumption_decision(socket, action_input, work_id, character_ref)
-  end
-
-  # WR01b（ADR-0024 S8）：本章使命裁决——档案大纲 tab 逐章 确认 / 改写 / 作废。
-  # 只改 chapters.plan_direction["chapter_mission"]（设计态），不碰作品事实。
-  defp handle_author_action(
-         socket,
-         %AuthorActionInput{action_type: action_type} = action_input
-       )
-       when action_type in [
-              "confirm_chapter_mission",
-              "rewrite_chapter_mission",
-              "discard_chapter_mission"
-            ] do
-    work_id = socket.assigns[:work_id] || socket.assigns[:workspace_id] || ""
-    payload = action_input.payload
-    chapter_ref = merge_payload_field(payload, :chapter_ref)
-
-    action_type
-    |> chapter_mission_decision(work_id, chapter_ref, payload)
-    |> reply_chapter_mission_decision(socket, action_input, work_id, chapter_ref)
-  end
-
-  # WR01c（ADR-0024 S9）：规划使命裁决——work 级确认/改写/作废，payload 无 chapter_ref。
-  defp handle_author_action(
-         socket,
-         %AuthorActionInput{action_type: action_type} = action_input
-       )
-       when action_type in [
-              "confirm_planning_mission",
-              "rewrite_planning_mission",
-              "discard_planning_mission"
-            ] do
-    work_id = socket.assigns[:work_id] || socket.assigns[:workspace_id] || ""
-    payload = action_input.payload
-
-    action_type
-    |> planning_mission_decision(work_id, payload)
-    |> reply_planning_mission_decision(socket, action_input, work_id)
-  end
-
-  # AU12：档案侧角色身份归并——name 不是身份主键，同名是同一人/别名/改名还是
-  # 真重名只能由作者裁决；作者从档案发起 merge_characters，把 source 行并入 target 行。
-  defp handle_author_action(
-         socket,
-         %AuthorActionInput{action_type: "merge_characters"} = action_input
-       ) do
-    work_id = socket.assigns[:work_id] || socket.assigns[:workspace_id] || ""
-    payload = action_input.payload
-    source_ref = merge_payload_field(payload, :source_ref)
-    target_ref = merge_payload_field(payload, :target_ref)
-    keep_name = merge_payload_field(payload, :keep_name, "target")
-
-    work_id
-    |> NovelApplication.CharacterIdentityService.merge(source_ref, target_ref, keep_name)
-    |> reply_character_merge(socket, action_input, work_id, source_ref, target_ref)
-  end
-
-  defp handle_author_action(socket, action_input) do
-    LogEmit.emit(:channel, :author_action, :error, %{
-      action_type: action_input.action_type,
-      reason_code: :unsupported_author_action
-    })
-
-    {:reply, {:error, %{reason: "unsupported_author_action"}}, socket}
-  end
-
-  defp merge_payload_field(payload, key, default \\ "") do
-    to_string(payload[to_string(key)] || payload[key] || default)
-  end
-
-  defp reply_character_merge({:ok, merged}, socket, action_input, work_id, source_ref, target_ref) do
-    LogEmit.emit(:channel, :author_action, :done, %{
-      work_id: work_id,
-      session_id: socket.assigns[:session_id],
-      action_id: action_input.action_id,
-      action_type: action_input.action_type,
-      action_status: :applied,
-      source_ref: source_ref,
-      target_ref: target_ref,
-      merged_name: merged.target.name,
-      merged_alias_count: length(merged.target.aliases)
-    })
-
-    {:reply,
-     {:ok,
-      %{
-        received: true,
-        action_status: "applied",
-        target: merged.target,
-        superseded_ref: merged.superseded_ref
-      }}, socket}
-  end
-
-  defp reply_character_merge({:error, reason}, socket, action_input, work_id, _source, _target) do
-    LogEmit.emit(:channel, :author_action, :error, %{
-      work_id: work_id,
-      action_id: action_input.action_id,
-      action_type: action_input.action_type,
-      reason_code: :character_merge_failed,
-      outcome_detail: inspect(reason)
-    })
-
-    {:reply, {:error, %{reason: reason_text(reason)}}, socket}
-  end
-
-  defp chapter_mission_decision("confirm_chapter_mission", work_id, chapter_ref, _payload),
-    do: NovelApplication.ChapterMissionDecisionService.confirm(work_id, chapter_ref)
-
-  defp chapter_mission_decision("discard_chapter_mission", work_id, chapter_ref, _payload),
-    do: NovelApplication.ChapterMissionDecisionService.discard(work_id, chapter_ref)
-
-  defp chapter_mission_decision("rewrite_chapter_mission", work_id, chapter_ref, payload),
-    do: NovelApplication.ChapterMissionDecisionService.rewrite(work_id, chapter_ref, payload)
-
-  defp planning_mission_decision("confirm_planning_mission", work_id, _payload),
-    do: NovelApplication.PlanningMissionDecisionService.confirm(work_id)
-
-  defp planning_mission_decision("discard_planning_mission", work_id, _payload),
-    do: NovelApplication.PlanningMissionDecisionService.discard(work_id)
-
-  defp planning_mission_decision("rewrite_planning_mission", work_id, payload),
-    do: NovelApplication.PlanningMissionDecisionService.rewrite(work_id, payload)
-
-  defp reply_chapter_mission_decision({:ok, decision}, socket, action_input, work_id, chapter_ref) do
-    LogEmit.emit(:channel, :author_action, :done, %{
-      work_id: work_id,
-      session_id: socket.assigns[:session_id],
-      action_id: action_input.action_id,
-      action_type: action_input.action_type,
-      action_status: :applied,
-      chapter_ref: chapter_ref,
-      chapter_seq: decision.chapter_seq,
-      mission_status: decision.mission_status
-    })
-
-    {:reply,
-     {:ok,
-      %{
-        received: true,
-        action_status: "applied",
-        chapter_ref: chapter_ref,
-        chapter_seq: decision.chapter_seq,
-        mission_status: decision.mission_status,
-        mission: decision.mission
-      }}, socket}
-  end
-
-  defp reply_chapter_mission_decision({:error, reason}, socket, action_input, work_id, _ref) do
-    LogEmit.emit(:channel, :author_action, :error, %{
-      work_id: work_id,
-      action_id: action_input.action_id,
-      action_type: action_input.action_type,
-      reason_code: :chapter_mission_decision_failed,
-      outcome_detail: inspect(reason)
-    })
-
-    {:reply, {:error, %{reason: reason_text(reason)}}, socket}
-  end
-
-  defp reply_planning_mission_decision({:ok, decision}, socket, action_input, work_id) do
-    LogEmit.emit(:channel, :author_action, :done, %{
-      work_id: work_id,
-      session_id: socket.assigns[:session_id],
-      action_id: action_input.action_id,
-      action_type: action_input.action_type,
-      action_status: :applied,
-      mission_status: decision.mission_status
-    })
-
-    {:reply,
-     {:ok,
-      %{
-        received: true,
-        action_status: "applied",
-        mission_status: decision.mission_status,
-        mission: decision.mission
-      }}, socket}
-  end
-
-  defp reply_planning_mission_decision({:error, reason}, socket, action_input, work_id) do
-    LogEmit.emit(:channel, :author_action, :error, %{
-      work_id: work_id,
-      action_id: action_input.action_id,
-      action_type: action_input.action_type,
-      reason_code: :planning_mission_decision_failed,
-      outcome_detail: inspect(reason)
-    })
-
-    {:reply, {:error, %{reason: reason_text(reason)}}, socket}
-  end
-
-  defp assumption_decision("confirm_assumption", work_id, character_ref),
-    do: NovelApplication.AssumptionService.confirm(work_id, character_ref)
-
-  defp assumption_decision("discard_assumption", work_id, character_ref),
-    do: NovelApplication.AssumptionService.discard(work_id, character_ref)
-
-  defp reply_assumption_decision({:ok, assumption}, socket, action_input, work_id, character_ref) do
-    LogEmit.emit(:channel, :author_action, :done, %{
-      work_id: work_id,
-      session_id: socket.assigns[:session_id],
-      action_id: action_input.action_id,
-      action_type: action_input.action_type,
-      action_status: :applied,
-      character_ref: character_ref,
-      assumption_status: assumption.status
-    })
-
-    {:reply,
-     {:ok,
-      %{
-        received: true,
-        action_status: "applied",
-        character_ref: character_ref,
-        assumption_status: assumption.status
-      }}, socket}
-  end
-
-  defp reply_assumption_decision({:error, reason}, socket, action_input, work_id, _character_ref) do
-    LogEmit.emit(:channel, :author_action, :error, %{
-      work_id: work_id,
-      action_id: action_input.action_id,
-      action_type: action_input.action_type,
-      reason_code: :assumption_decision_failed,
-      outcome_detail: inspect(reason)
-    })
-
-    {:reply, {:error, %{reason: reason_text(reason)}}, socket}
-  end
-
-  defp fact_inventory_action_payload(socket, %AuthorActionInput{} = action_input) do
-    payload =
-      if is_map(action_input.payload) and map_size(action_input.payload) > 0 do
-        action_input.payload
-      else
-        NovelApplication.FactInventoryProposal.author_payload(
-          action_input.action_type,
-          action_input.target_ref
-        ) || %{}
-      end
-
-    NovelApplication.FactInventoryProposal.rebind_author_payload(
-      socket.assigns[:work_id],
-      action_input.action_type,
-      payload
-    )
-  end
-
-  defp prepare_fact_inventory_trigger(_socket, %{"trigger_type" => nil}), do: {:ok, nil}
-
-  defp prepare_fact_inventory_trigger(_socket, payload) when map_size(payload) == 0,
-    do: {:ok, nil}
-
-  defp prepare_fact_inventory_trigger(socket, %{"trigger_type" => "finding"} = payload) do
-    binding = %{
-      work_id: socket.assigns[:work_id],
-      report_id: payload["report_id"],
-      finding_index: payload["finding_index"]
-    }
-
-    with {:ok, %{finding: finding}} <-
-           NovelApplication.LedgerViewService.active_finding(binding),
-         :ok <- ensure_fact_inventory_finding(payload["finding_rule"], finding),
-         {:follow_up, :revise_design, %{report: report}} <-
-           NovelApplication.LedgerViewService.adjudicate(
-             Map.merge(binding, %{
-               disposition: "revise_design",
-               actor_ref: "author",
-               note: "从审读 finding 发起设定盘点"
-             })
-           ) do
-      {:ok,
-       %{
-         type: "finding",
-         report_id: report.id,
-         report_status: report.adoption_status,
-         finding_index: payload["finding_index"],
-         rule: finding["rule"],
-         signal: finding["signal"]
-       }}
-    else
-      {:ok, _result} -> {:error, :finding_disposition_did_not_request_inventory}
-      {:follow_up, other, _result} -> {:error, {:unexpected_finding_follow_up, other}}
-      {:error, reason} -> {:error, reason}
-    end
-  end
-
-  defp prepare_fact_inventory_trigger(_socket, %{"trigger_type" => other}),
-    do: {:error, {:unsupported_fact_inventory_trigger, other}}
-
-  defp prepare_fact_inventory_trigger(_socket, %{}), do: {:ok, nil}
-
-  defp ensure_fact_inventory_finding(client_rule, finding) do
-    actual_rule = finding["rule"]
-
+  defp resolve_join_work_id(topic_id, params) do
     cond do
-      client_rule != actual_rule ->
-        {:error, {:finding_rule_mismatch, client_rule, actual_rule}}
-
-      actual_rule != "protagonist_undermaterialized" ->
-        {:error, {:finding_does_not_start_inventory, actual_rule}}
-
-      finding["proposed_disposition"] != "revise_design" ->
-        {:error,
-         {:finding_disposition_mismatch, finding["proposed_disposition"], "revise_design"}}
-
-      true ->
-        :ok
+      is_binary(params["work_id"]) and params["work_id"] != "" -> params["work_id"]
+      topic_id != "lobby" and topic_id != "" -> topic_id
+      true -> nil
     end
   end
 
-  defp fact_inventory_prompt(nil) do
-    "从当前作品已采纳正文与摘要中盘点事实上已经存在的角色、世界规则和伏笔，整理为待采纳提案；不要直接写入作品档案。"
-  end
-
-  defp fact_inventory_prompt(%{type: "finding", signal: signal}) do
-    "审读发现「#{signal}」。从当前作品已采纳正文与摘要中发起设定盘点，优先识别实际主角及主角团，同时整理世界规则和伏笔为待采纳提案；不要直接写入作品档案。"
-  end
-
-  defp fact_inventory_trigger_log_fields(nil), do: %{}
-
-  defp fact_inventory_trigger_log_fields(trigger) do
-    %{
-      trigger_type: trigger.type,
-      trigger_report_id: trigger.report_id,
-      trigger_finding_index: trigger.finding_index,
-      trigger_rule: trigger.rule
-    }
-  end
-
-  defp fact_inventory_trigger_reply_fields(nil), do: %{}
-
-  defp fact_inventory_trigger_reply_fields(trigger) do
-    %{
-      trigger_type: trigger.type,
-      trigger_report_id: trigger.report_id,
-      trigger_finding_index: trigger.finding_index,
-      trigger_rule: trigger.rule,
-      report_status: trigger.report_status
-    }
-  end
-
-  defp start_revision_agent_run(socket, action_input, source_turn_result) do
-    trigger = revision_agent_run_trigger(action_input)
-    work_id = socket.assigns[:work_id]
-    session_id = socket.assigns[:session_id]
-
-    input = %{
-      text: "按质量发现重写正文草稿",
-      workspace_id: socket.assigns[:workspace_id] || "lobby",
-      work_id: work_id,
-      work_revision: current_work_revision(work_id),
-      session_id: session_id,
-      turn_id: action_input.source_turn_ref,
-      source_turn_result: source_turn_result,
-      action_input: action_input,
-      memory_recorder: NovelApplication.persistence_interaction_recorder(),
-      trigger: trigger
-    }
-
-    spec =
-      NovelApplication.DialoguePlanningService.run_spec_for_profile(
-        :profile_routing,
-        input,
-        nil
-      )
-
-    admission = %{
-      action_input: action_input,
-      work_id: work_id,
-      session_id: session_id,
-      source_turn_ref: action_input.source_turn_ref,
-      source_turn_result: source_turn_result
-    }
-
-    runtime_opts = agent_run_runtime_opts(spec)
-
-    case AgentRunService.start_author_action(spec.run_attrs, runtime_opts, admission) do
-      {:ok, %{receipt: receipt, duplicate?: duplicate?}} ->
-        finish_admitted_revision(socket, action_input, receipt, duplicate?)
-
-      {:error, reason} ->
-        log_revision_admission_error(socket, action_input, reason)
-        {:reply, {:error, %{reason: reason_text(reason)}}, socket}
+  defp effective_work_id(payload, socket) do
+    case Map.get(payload, "work_id") do
+      id when is_binary(id) and id != "" -> id
+      _ -> socket.assigns[:work_id]
     end
   end
 
-  defp finish_admitted_revision(socket, action_input, receipt, duplicate?) do
-    scope = action_idempotency_scope(socket)
-
-    case NovelApplication.ActionIdempotencyService.project(receipt, action_input, scope) do
-      {:duplicate, entry} ->
-        result =
-          if duplicate?, do: Map.put(entry.result, :duplicate, true), else: entry.result
-
-        facts = author_action_run_facts(entry, socket)
-        payload = Map.merge(result, facts)
-
-        LogEmit.emit(:channel, :author_action, :done, %{
-          work_id: socket.assigns[:work_id],
-          session_id: socket.assigns[:session_id],
-          turn_id: action_input.source_turn_ref,
-          action_id: action_input.action_id,
-          action_type: action_input.action_type,
-          action_status: result.status,
-          run_id: result.run_id,
-          run_mode: result.run_mode,
-          duplicate: duplicate?,
-          candidate_ref: action_input.candidate_ref,
-          candidate_set_ref: action_input.candidate_set_ref
-        })
-
-        broadcast!(socket, "action_result", payload)
-        {:reply, {:ok, author_action_ack(result, duplicate: duplicate?, facts: facts)}, socket}
-
-      {:conflict, _entry} ->
-        {:reply, {:error, %{reason: :idempotency_payload_conflict}}, socket}
-
-      {:error, reason} ->
-        log_revision_admission_error(socket, action_input, reason)
-        {:reply, {:error, %{reason: reason_text(reason)}}, socket}
+  defp require_work_id(payload, socket) do
+    case effective_work_id(payload, socket) do
+      id when is_binary(id) and id != "" -> {:ok, id}
+      _ -> {:reply, {:error, %{reason: "work_id_required"}}, socket}
     end
   end
 
-  defp log_revision_admission_error(socket, action_input, reason) do
-    LogEmit.emit(:channel, :author_action, :error, %{
-      work_id: socket.assigns[:work_id],
-      session_id: socket.assigns[:session_id],
-      turn_id: action_input.source_turn_ref,
-      action_id: action_input.action_id,
-      action_type: action_input.action_type,
-      reason_code: :author_action_admission_failed,
-      outcome_detail: inspect(reason)
-    })
-  end
-
-  defp revision_agent_run_trigger(action_input) do
-    quality_finding_refs =
-      action_input
-      |> action_payload("quality_finding_refs")
-      |> case do
-        refs when is_list(refs) ->
-          refs
-          |> Enum.filter(&(is_binary(&1) and String.trim(&1) != ""))
-          |> Enum.uniq()
-
-        _other ->
-          []
-      end
-
-    %{
-      kind: "author_action",
-      action_id: action_input.action_id,
-      action_type: action_input.action_type,
-      source_turn_ref: action_input.source_turn_ref,
-      source_surface_ref: "quality_review:#{action_input.source_turn_ref}",
-      target_artifact_ref: action_input.target_ref,
-      quality_finding_refs: quality_finding_refs
-    }
-  end
-
-  defp replay_author_action(socket, action_input, entry) do
-    result = Map.put(entry.result, :duplicate, true)
-    facts = author_action_run_facts(entry, socket)
-    log_author_action_done(socket, action_input, result)
-    broadcast!(socket, "action_result", Map.merge(result, facts))
-    {:reply, {:ok, author_action_ack(result, duplicate: true, facts: facts)}, socket}
-  end
-
-  defp commit_short_author_action(socket, input, scope) do
-    case NovelApplication.AuthorActionCommit.execute(input, scope) do
-      {:ok, result, turn_result} -> publish_committed_action(socket, input, result, turn_result)
-      {:duplicate, entry} -> replay_author_action(socket, input, entry)
-      {:error, reason} -> finish_adoption_author_action(socket, input, {:error, reason})
-    end
-  end
-
-  defp publish_committed_action(socket, action_input, result, turn_result) do
-    notify_active_run_of_adoption(socket, action_input, result)
-    broadcast!(socket, "action_result", result)
-    broadcast!(socket, "turn_result", turn_result)
-    socket = remember_scoped_turn_result(socket, turn_result)
-    maybe_recompute_ledgers_after_renumber(result, socket)
-    log_author_action_done(socket, action_input, result)
-    {:reply, {:ok, author_action_ack(result, facts: %{turn_results: [turn_result]})}, socket}
-  end
-
-  defp author_action_ack(result, opts) do
-    result
-    |> Map.take([
-      :receipt_id,
-      :run_id,
-      :run_mode,
-      :long_run_task_ref,
-      :turn_id,
-      :source_turn_ref,
-      :source_surface_ref,
-      :target_artifact_ref,
-      :profile_ref,
-      :goal,
-      :trigger,
-      :report_status,
-      :follow_up
-    ])
-    |> Map.put(:received, true)
-    |> Map.put(:action_status, result.status)
-    |> maybe_put_duplicate(Keyword.get(opts, :duplicate, false))
-    |> Map.merge(Keyword.get(opts, :facts, %{}))
-  end
-
-  # 作者动作回执只投影既有 agent_run_state 与已提交 TurnResult；运行事实来自
-  # AgentRunService.receipt_run_facts/3，不在 Channel 另造运行状态。
-  defp author_action_run_facts(entry, socket) do
-    case Map.get(entry, :run_state) do
-      %{run: _run} = state ->
-        %{
-          agent_run_state: agent_run_state_payload(state, socket),
-          turn_results: Map.get(entry, :turn_results, [])
-        }
-
-      _missing ->
-        Map.take(entry, [:turn_results])
-    end
-  end
-
-  defp maybe_put_duplicate(ack, true), do: Map.put(ack, :duplicate, true)
-  defp maybe_put_duplicate(ack, false), do: ack
-
-  defp finish_adoption_author_action(socket, action_input, {:error, reason}) do
-    LogEmit.emit(:channel, :author_action, :error, %{
-      work_id: socket.assigns[:work_id],
-      session_id: socket.assigns[:session_id],
-      turn_id: action_input.source_turn_ref,
-      action_id: action_input.action_id,
-      action_type: action_input.action_type,
-      reason_code: :adoption_rejected,
-      outcome_detail: reason
-    })
-
-    {:reply, {:error, %{reason: reason}}, socket}
-  end
-
-  # M0 缺陷修复（2026-07-19）：accept 采纳成功后通知活跃 run（若有）——作者采纳
-  # 是单候选循环的收束信号。run 侧对非 pending 引用无害 no-op，此处不做精确归属判定。
-  defp notify_active_run_of_adoption(
-         socket,
-         %AuthorActionInput{action_type: type} = action_input,
-         action_result
-       )
-       when type in ["accept", "edit_then_accept"] do
-    run_id = socket.assigns[:active_agent_run_id]
-
-    if is_binary(run_id) and action_result.status == "accepted" and
-         is_binary(action_input.target_ref) do
-      _ = AgentRunService.notify_artifact_resolved(run_id, action_input.target_ref)
-    end
-
-    :ok
-  end
-
-  defp notify_active_run_of_adoption(_socket, _action_input, _action_result), do: :ok
-
-  defp action_payload(%AuthorActionInput{payload: payload}, key) when is_map(payload) do
-    Map.get(payload, key) || Map.get(payload, to_string(key))
-  end
-
-  defp log_author_action_done(socket, action_input, result) do
-    LogEmit.emit(:channel, :author_action, :done, %{
-      work_id: socket.assigns[:work_id],
-      session_id: socket.assigns[:session_id],
-      turn_id: action_input.source_turn_ref,
-      action_id: action_input.action_id,
-      action_type: action_input.action_type,
-      action_status: result.status,
-      candidate_ref: action_input.candidate_ref,
-      candidate_set_ref: action_input.candidate_set_ref
-    })
-  end
-
-  defp lookup_author_action_receipt(socket, action_input) do
-    type = action_input.action_type
-
-    # A receipt can replay an action owned by a current execution boundary,
-    # not turn an unknown or retired action into an executable operation.
-    if NovelApplication.ShortAuthorActionReceipt.supported?(type) or
-         NovelApplication.AdoptionConfirmation.action_type?(type) or
-         type in ["revise_from_findings", "adjudicate_finding"] do
-      NovelApplication.ActionIdempotencyService.lookup(
-        action_input,
-        action_idempotency_scope(socket)
-      )
-    else
-      :miss
-    end
-  end
-
-  defp action_idempotency_scope(socket) do
-    %{
-      work_id: socket.assigns[:work_id],
-      session_id: socket.assigns[:session_id]
-    }
-  end
-
-  defp archive_work_id(payload, socket) do
-    socket.assigns[:work_id] || Map.get(payload, "work_id") || "lobby"
-  end
-
-  # B67 CP2：章节结构采纳成功后重算机械账面；失败只记日志，不回滚作者已成功的采纳。
-  defp maybe_recompute_ledgers_after_renumber(action_result, socket) do
-    if get_in(action_result, [:adoption_effect, :mode]) == "renumber_chapters" do
-      work_id = socket.assigns[:work_id]
-
-      if is_binary(work_id) do
-        try do
-          case NovelApplication.recompute_ledgers_after_structure_change(work_id) do
-            {:ok, counts} ->
-              LogEmit.emit(:ledger, :recompute_after_renumber, :done, counts)
-
-            {:degraded, reason} ->
-              LogEmit.emit(:ledger, :recompute_after_renumber, :error, %{
-                reason_code: :ledger_recompute_failed,
-                outcome_detail: inspect(reason)
-              })
-          end
-        rescue
-          error ->
-            LogEmit.emit(:ledger, :recompute_after_renumber, :error, %{
-              reason_code: :ledger_recompute_failed,
-              outcome_detail: Exception.message(error)
-            })
-        end
-      end
-    end
-  end
-
-  defp route_user_submission(socket, params) do
-    case AgentRunService.received_user_run(params) do
-      {:ok, run_id} ->
-        handle_valid_user_message(socket, Map.put(params, :received_run_id, run_id))
-
-      :new ->
-        with {:ok, selection} <- validate_candidate_selection(socket, params.candidate_selection),
-             {:ok, session_id} <- activate_author_session(params.work_id, params.session_id) do
-          handle_valid_user_message(socket, %{
-            params
-            | candidate_selection: selection,
-              session_id: session_id
-          })
-        else
-          {:error, reason} -> {:reply, {:error, %{reason: error_reason(reason)}}, socket}
-        end
-
-      {:error, reason} ->
-        {:reply, {:error, %{reason: error_reason(reason)}}, socket}
-    end
-  end
-
-  defp handle_valid_user_message(socket, params) do
-    LogContext.put_turn(params.ws_id, params.work_id, params.turn_id, params.session_id)
-
-    input = %{
-      text: params.text,
-      workspace_id: params.ws_id,
-      work_id: params.work_id,
-      work_revision: current_work_revision(params.work_id),
-      session_id: params.session_id,
-      turn_id: params.turn_id,
-      candidate_selection: params.candidate_selection,
-      run_mode: params.run_mode,
-      draft_chapter_ref: Map.get(params, :draft_chapter_ref),
-      finding_receipt_ref: Map.get(params, :finding_receipt_ref),
-      author_limits: Map.get(params, :author_limits),
-      # B11A CP3：开新卷动作的机械规划范围（普通 user_message 无此键 → nil）。
-      volume_scope: Map.get(params, :volume_scope)
-    }
-
-    t0 = System.monotonic_time(:millisecond)
-
-    LogEmit.emit(:channel, :user_message, :start, %{
-      workspace_id: params.ws_id,
-      work_id: params.work_id,
-      session_id: params.session_id,
-      candidate_ref: candidate_ref(params.candidate_selection),
-      candidate_source_turn_ref: candidate_source_turn_ref(params.candidate_selection),
-      text_len: byte_size(params.text)
-    })
-
-    result =
-      case start_or_reuse_user_run(input, params[:received_run_id]) do
-        {:agent_run_started, run_id, attrs} -> {:agent_run_started, run_id, attrs, socket}
-        {:error, reason} -> {:error, reason, socket}
-      end
-
-    duration = System.monotonic_time(:millisecond) - t0
-
-    reply_user_message_result(result, params.session_id, duration)
-  end
-
-  defp start_or_reuse_user_run(input, nil), do: plan_agent_run(input)
-
-  defp start_or_reuse_user_run(input, run_id) do
-    {:agent_run_started, run_id, %{parent_turn_ref: input.turn_id, session_id: input.session_id}}
-  end
-
-  defp plan_agent_run(input) do
-    fetcher = NovelApplication.persistence_fetcher()
-    persister = NovelApplication.persistence_tracer()
-    recorder = NovelApplication.persistence_interaction_recorder()
-
-    input =
-      input
-      |> Map.put(:trace_persister, persister)
-      |> Map.put(:memory_recorder, recorder)
-
-    case DialoguePlanningService.plan_agent_run(input, fetcher) do
-      {:ok, %{decision: %{decision_type: :allow_agent_run}, run_attrs: attrs} = spec} ->
-        start_agent_run(attrs, spec)
-
-      {:error, reason} ->
-        {:error, reason}
-    end
-  end
-
-  defp start_agent_run(attrs, spec) when is_map(spec) do
-    run_mode = normalize_run_mode(Map.get(attrs, :run_mode) || Map.get(attrs, "run_mode"))
-    runtime_opts = agent_run_runtime_opts(spec)
-
-    start_fun =
-      if run_mode == :durable,
-        do: &AgentRunService.start_durable/2,
-        else: &AgentRunService.start_bounded/2
-
-    case start_fun.(Map.put(attrs, :run_mode, run_mode), runtime_opts) do
-      {:ok, run_id} ->
-        attrs =
-          attrs
-          |> Map.put(:run_mode, run_mode)
-          |> Map.put(:run_id, run_id)
-          |> put_runtime_agent_refs(run_id)
-
-        {:agent_run_started, run_id, attrs}
-
-      {:error, reason} ->
-        {:error, reason}
-    end
-  end
-
-  defp normalize_run_mode(:durable), do: :durable
-  defp normalize_run_mode("durable"), do: :durable
-  defp normalize_run_mode(_mode), do: :bounded
-
-  defp agent_run_runtime_opts(%{} = spec) do
-    [
-      next_step_planner: Map.get(spec, :next_step_planner),
-      provider_execution: Map.get(spec, :provider_execution),
-      interaction_store: Map.get(spec, :interaction_store),
-      interaction_input: Map.get(spec, :interaction_input, %{})
-    ]
-    |> Enum.reject(fn
-      {:next_step_planner, nil} -> true
-      {_key, _value} -> false
-    end)
-  end
-
-  defp put_runtime_agent_refs(attrs, run_id) do
-    case AgentRunService.state(run_id) do
-      {:ok, %{run: run}} ->
-        Map.put(attrs, :long_run_task_ref, run.long_run_task_ref)
-
-      {:error, _reason} ->
-        attrs
-    end
-  end
-
-  defp reply_user_message_result(
-         {:agent_run_started, run_id, attrs, socket},
-         session_id,
-         duration
-       ) do
-    case AgentRunService.message_receipt(
-           run_id,
-           socket.assigns.work_id,
-           Map.get(attrs, :session_id) || session_id
-         ) do
-      {:ok, receipt} ->
-        payload = message_receipt_payload(run_id, attrs, receipt, socket)
-        socket = receipt_active_run(socket, run_id, payload.agent_run_state)
-
-        LogEmit.emit(:channel, :user_message, :done, %{
-          duration_ms: duration,
-          session_id: session_id,
-          run_id: run_id,
-          run_mode: payload.run_mode
-        })
-
-        {:reply, {:ok, payload}, socket}
-
-      {:error, reason} ->
-        {:reply, {:error, %{reason: reason_text(reason)}}, socket}
-    end
-  end
-
-  defp reply_user_message_result({:error, reason, socket}, _session_id, duration) do
-    LogEmit.emit(:channel, :user_message, :error, %{
-      duration_ms: duration,
-      reason_code: reason
-    })
-
-    {:reply, {:error, %{reason: reason_text(reason)}}, socket}
-  end
-
-  defp message_receipt_payload(run_id, attrs, receipt, socket) do
-    runtime = if receipt.state, do: agent_run_state_payload(receipt.state, socket), else: nil
-
-    details =
-      if runtime do
-        Map.take(runtime, [:run_mode, :long_run_task_ref, :profile_ref, :goal])
-      else
-        %{
-          run_mode: run_mode_string(attrs),
-          goal: %{
-            text: receipt.input.content["text"],
-            version: receipt.input.content["goal_version"] || 1
-          }
-        }
-      end
-
-    Map.merge(details, %{
-      received: true,
-      run_id: run_id,
-      turn_id: receipt.input.content["submission_id"] || receipt.input.turn_id,
-      source_turn_ref: receipt.input.turn_id,
-      goal_version: receipt.input.content["goal_version"],
-      agent_run_state: runtime,
-      turn_results: receipt.turn_results,
-      runtime_live: Map.get(runtime || %{}, :runtime_live, false),
-      message_status: get_in(receipt.input.content, ["message_handling", "status"])
-    })
-  end
-
-  defp receipt_active_run(socket, run_id, %{runtime_live: true, status: status})
-       when status not in ["completed", "failed", "cancelled"],
-       do: assign(socket, :active_agent_run_id, run_id)
-
-  defp receipt_active_run(socket, run_id, _runtime) do
-    if socket.assigns[:active_agent_run_id] == run_id,
-      do: assign(socket, :active_agent_run_id, nil),
-      else: socket
-  end
-
-  defp run_mode_string(attrs) do
-    attrs
-    |> Map.get(:run_mode, :bounded)
-    |> normalize_run_mode()
-    |> Atom.to_string()
-  end
-
-  defp validate_submission_identity(msg, work_id, session_id, turn_id) do
-    cond do
-      not is_binary(turn_id) or byte_size(turn_id) == 0 or byte_size(turn_id) > 128 ->
-        {:error, :invalid_message_identity}
-
-      not valid_explicit_scope_identity?(msg, work_id, session_id) ->
-        {:error, :message_scope_mismatch}
-
-      Map.get(msg, "work_id") not in [nil, work_id] ->
-        {:error, :message_scope_mismatch}
-
-      Map.get(msg, "session_id") not in [nil, session_id] ->
-        {:error, :message_scope_mismatch}
-
-      true ->
-        :ok
-    end
-  end
-
-  defp valid_explicit_scope_identity?(msg, work_id, session_id) do
-    durable? = msg["run_mode"] in ["durable", :durable]
-
-    if not is_nil(msg["volume_scope"]) or durable? do
-      valid_uuid?(work_id) and valid_uuid?(session_id) and
-        msg["work_id"] == work_id and msg["session_id"] == session_id and
-        (not durable? or is_binary(msg["turn_id"]))
-    else
-      true
-    end
-  end
-
-  defp validate_candidate_selection(_socket, nil), do: {:ok, nil}
-
-  defp validate_candidate_selection(socket, %{} = selection) do
-    source_turn_ref = selection["source_turn_ref"]
-    candidate_ref = selection["candidate_ref"]
-
-    turn_result =
-      source_turn_ref && Map.get(socket.assigns[:turn_results_by_id] || %{}, source_turn_ref)
-
-    cond do
-      !is_binary(source_turn_ref) or !is_binary(candidate_ref) ->
-        {:error, "candidate selection missing source_turn_ref or candidate_ref"}
-
-      is_nil(turn_result) ->
-        {:error, "candidate source turn not found"}
-
-      candidate_direction?(turn_result, candidate_ref) ->
-        {:ok,
-         %{
-           source_turn_ref: source_turn_ref,
-           candidate_set_ref: selection["candidate_set_ref"],
-           candidate_ref: candidate_ref
-         }}
-
-      true ->
-        {:error, "candidate not found in source turn"}
-    end
-  end
-
-  defp validate_candidate_selection(_socket, _selection),
-    do: {:error, "candidate selection must be an object"}
-
-  defp candidate_direction?(turn_result, candidate_ref) do
-    turn_result
-    |> map_field(:candidate_directions)
-    |> List.wrap()
-    |> Enum.any?(&(map_field(&1, :direction_id) == candidate_ref))
-  end
-
-  defp candidate_ref(nil), do: nil
-  defp candidate_ref(selection), do: selection[:candidate_ref] || selection["candidate_ref"]
-
-  defp candidate_source_turn_ref(nil), do: nil
-
-  defp candidate_source_turn_ref(selection),
-    do: selection[:source_turn_ref] || selection["source_turn_ref"]
-
-  defp remember_turn_result(socket, turn_result) when is_map(turn_result) do
-    remember_scoped_turn_result(socket, scope_turn_result(socket, turn_result))
-  end
-
-  defp remember_turn_result(socket, _turn_result), do: socket
-
-  defp remember_scoped_turn_result(socket, turn_result) do
-    case turn_result[:turn_id] || turn_result["turn_id"] do
-      turn_id when is_binary(turn_id) ->
-        list = [turn_result | socket.assigns[:turn_results_list] || []]
-        turn_results = Map.put(socket.assigns[:turn_results_by_id] || %{}, turn_id, turn_result)
-
-        socket
-        |> assign(:turn_results_list, list)
-        |> assign(:turn_results_by_id, turn_results)
-
-      _ ->
-        socket
-    end
-  end
-
-  defp scope_turn_result(socket, turn_result) do
-    # A committed result already owns its persisted work/session. Do not stamp
-    # the subscriber's scope over a string-keyed receipt or create duplicate JSON keys.
-    scoped =
-      if is_binary(map_field(turn_result, :interaction_id)) do
-        turn_result
-      else
-        turn_result
-        |> Map.put_new(:workspace_id, socket.assigns[:workspace_id])
-        |> Map.put_new(:work_id, socket.assigns[:work_id])
-        |> Map.put_new(:session_id, socket.assigns[:session_id])
-      end
-
-    work_id = map_field(scoped, :work_id)
-
-    scoped
-    |> NovelApplication.FactInventoryProposal.revalidate(work_id)
-    |> NovelApplication.FactInventoryProposal.attach_if_adopted(work_id)
-  end
-
-  defp map_field(map, key) when is_map(map) do
-    Map.get(map, key) || Map.get(map, Atom.to_string(key))
-  end
-
-  defp map_field(_map, _key), do: nil
+  defp parse_non_neg_int(v, _default) when is_integer(v) and v >= 0, do: v
+  defp parse_non_neg_int(_, default), do: default
+
+  defp format_reason(reason) when is_atom(reason), do: Atom.to_string(reason)
+  defp format_reason(reason) when is_binary(reason), do: reason
+  defp format_reason(reason), do: inspect(reason)
 end

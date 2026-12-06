@@ -1,17 +1,10 @@
 defmodule NovelPersistence.Schemas.ChapterSummary do
-  @moduledoc """
-  章摘要持久化 schema（VS-00C CP2.1 / contract §5.2）。
-
-  写后内容压缩的连续性对象，anchor = chapter。状态走 artifact adoption 七态，
-  转换合法性在持久化边界按 ADR-0019 单一矩阵校验（同 `Schemas.Draft` 先例，
-  B44）：已有行的 status 变更须过 `NovelDomain.AdoptionStatus.transition_allowed?/2`。
-  """
+  @moduledoc "Ecto schema for `chapter_summaries` table."
 
   use Ecto.Schema
   import Ecto.Changeset
 
   alias NovelFoundation.Enums.AdoptionStatus
-  alias NovelPersistence.StatusTransition
 
   @primary_key {:id, :binary_id, autogenerate: true}
   @foreign_key_type :binary_id
@@ -40,9 +33,25 @@ defmodule NovelPersistence.Schemas.ChapterSummary do
     |> validate_required(@required_fields)
     |> validate_inclusion(:status, AdoptionStatus.values())
     |> validate_inclusion(:material_scope, NovelDomain.ChapterSummary.material_scopes())
-    |> StatusTransition.validate(:status, attrs,
-      allowed?: &NovelDomain.AdoptionStatus.transition_allowed?/2,
-      kind: "adoption"
-    )
+    |> validate_status_transition(attrs)
+  end
+
+  defp validate_status_transition(cs, attrs) do
+    from = cs.data.status
+    to = Map.get(attrs, :status) || Map.get(attrs, "status")
+
+    cond do
+      is_nil(to) or is_nil(from) ->
+        cs
+
+      to_string(from) == to_string(to) ->
+        cs
+
+      NovelDomain.AdoptionStatus.transition_allowed?(to_string(from), to_string(to)) ->
+        cs
+
+      true ->
+        add_error(cs, :status, "illegal adoption transition #{from} -> #{to}")
+    end
   end
 end

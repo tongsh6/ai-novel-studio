@@ -26,13 +26,7 @@ defmodule NovelWeb.Router do
     post("/works/ensure-initial", WorksController, :ensure_initial)
     patch("/works/:id", WorksController, :update)
     post("/works/:id/discard", WorksController, :discard)
-    get("/works/:work_id/memories", MemoriesController, :index)
-    get("/works/:work_id/memories/:id", MemoriesController, :show)
-    post("/works/:work_id/memories/:id/lock", MemoriesController, :lock)
-    post("/works/:work_id/memories/:id/unlock", MemoriesController, :unlock)
-    post("/works/:work_id/memories/:id/deprecate", MemoriesController, :deprecate)
-    post("/works/:work_id/memories/:id/archive", MemoriesController, :archive)
-    get("/works/:work_id/memories/:id/references", MemoriesController, :references)
+
     get("/works/:work_id/sessions/resume", WorkSessionsController, :resume)
     get("/works/:work_id/sessions", WorkSessionsController, :index)
     get("/works/:work_id/sessions/search_hits", WorkSessionsController, :search_hits)
@@ -43,24 +37,6 @@ defmodule NovelWeb.Router do
       "/works/:work_id/sessions/:session_id/transcript",
       WorkSessionsController,
       :transcript
-    )
-
-    get(
-      "/works/:work_id/sessions/:session_id/turns/:turn_id/replay",
-      TraceReplayController,
-      :show
-    )
-
-    get(
-      "/works/:work_id/sessions/:session_id/turns/:turn_id/provider-runs",
-      ProviderActivityController,
-      :show
-    )
-
-    get(
-      "/works/:work_id/sessions/:session_id/turns/:turn_id/agent-run-activity",
-      ProviderActivityController,
-      :show
     )
 
     get("/works/:work_id/sessions/:id", WorkSessionsController, :show)

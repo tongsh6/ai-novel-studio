@@ -11,7 +11,6 @@ defmodule NovelPersistence.Schemas.Character do
 
   alias NovelFoundation.Enums.AdoptionStatus
   alias NovelFoundation.Enums.NarrativeRole
-  alias NovelFoundation.Enums.ProvisionalSource
 
   @primary_key {:id, :binary_id, autogenerate: true}
   @foreign_key_type :binary_id
@@ -55,7 +54,6 @@ defmodule NovelPersistence.Schemas.Character do
     |> validate_required([:work_id, :name, :status])
     |> validate_inclusion(:status, AdoptionStatus.values())
     |> validate_inclusion(:narrative_role, NarrativeRole.values())
-    |> validate_inclusion(:provisional_source, ProvisionalSource.values())
   end
 
   @doc "Mark a tentative character as accepted（就地转正：假定停止注入，标注消失）."

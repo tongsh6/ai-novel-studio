@@ -11,7 +11,6 @@ defmodule NovelApplication.Application do
       {Registry, keys: :unique, name: NovelApplication.AgentRunRegistry},
       {Registry, keys: :duplicate, name: NovelApplication.AgentEventRegistry},
       {DynamicSupervisor, strategy: :one_for_one, name: NovelApplication.AgentRunSupervisor},
-      {Task.Supervisor, name: NovelApplication.AgentStepTaskSupervisor},
       {Task.Supervisor, name: NovelApplication.BackgroundTaskSupervisor}
     ]
 

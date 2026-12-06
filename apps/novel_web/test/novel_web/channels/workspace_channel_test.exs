@@ -1,490 +1,139 @@
 defmodule NovelWeb.WorkspaceChannelTest do
-  use NovelPersistence.DataCase, async: false
-
+  use ExUnit.Case, async: false
   import Phoenix.ChannelTest
 
-  alias NovelDomain.DialogueContext
-  alias NovelPersistence.MemoryLog
-  alias NovelPersistence.WorkspaceContext
-  alias NovelWeb.UserSocket
-  alias NovelWeb.WorkspaceChannel
-
   @endpoint NovelWeb.Endpoint
-  @agent_run_timeout 45_000
-  @agent_run_stopped_events ["run_completed", "awaiting_author", "run_failed", "run_cancelled"]
 
-  test "join workspace:lobby returns success" do
-    {:ok, _, socket} =
-      UserSocket
-      |> socket("user_id", %{})
-      |> subscribe_and_join(WorkspaceChannel, "workspace:lobby")
+  alias Ecto.Adapters.SQL.Sandbox
+  alias NovelAgent.Provider.Stub
+  alias NovelApplication.WorkService
+  alias NovelPersistence.Repo
 
-    NovelApplication.TestAgentRunCleanup.register_task_caller(socket.channel_pid)
-    assert socket.topic == "workspace:lobby"
-  end
+  setup do
+    pid = Sandbox.start_owner!(Repo, shared: true)
+    prev_provider = Application.get_env(:novel_agent, :provider)
+    prev_sync = Application.get_env(:novel_application, :sync_chapter_summary_maintenance)
+    Application.put_env(:novel_agent, :provider, default: :stub)
+    Application.put_env(:novel_application, :sync_chapter_summary_maintenance, true)
+    Stub.clear_handler()
 
-  test "join workspace with non-uuid id resolves to a persisted work UUID" do
-    {:ok, reply, socket} =
-      UserSocket
-      |> socket("user_id", %{})
-      |> subscribe_and_join(WorkspaceChannel, "workspace:01HJX-test")
+    on_exit(fn ->
+      Stub.clear_handler()
+      if prev_provider, do: Application.put_env(:novel_agent, :provider, prev_provider)
+      Application.put_env(:novel_application, :sync_chapter_summary_maintenance, prev_sync)
+      Sandbox.stop_owner(pid)
+    end)
 
-    NovelApplication.TestAgentRunCleanup.register_task_caller(socket.channel_pid)
-
-    assert reply.joined == true
-    assert {:ok, _} = Ecto.UUID.cast(reply.work_id)
-    assert NovelPersistence.WorkRepo.get(reply.work_id) != nil
-  end
-
-  test "消息作用域不匹配或身份非法时拒绝，不挪到当前作品执行" do
-    {:ok, _, channel} =
-      UserSocket
-      |> socket("user_id", %{})
-      |> subscribe_and_join(WorkspaceChannel, "workspace:identity-scope")
-
-    NovelApplication.TestAgentRunCleanup.register_task_caller(channel.channel_pid)
-
-    for {payload, reason} <- [
-          {%{"text" => "原文", "turn_id" => "stable-id", "work_id" => "other-work"},
-           "message_scope_mismatch"},
-          {%{"text" => "原文", "turn_id" => ""}, "invalid_message_identity"},
-          {%{"text" => "原文", "turn_id" => ["invalid"]}, "invalid_message_identity"}
-        ] do
-      ref = push(channel, "user_message", payload)
-      assert_reply(ref, :error, %{reason: ^reason})
-    end
-
-    refute_push("agent_run_state", _, 50)
-  end
-
-  test "已接收候选继续的重传不重新校验消失的候选，也不激活历史会话" do
-    {:ok, work} = NovelApplication.WorkService.create(%{title: "重复回执"})
-    {:ok, old} = NovelApplication.WorkSessionService.create(work.id)
-
-    attrs = %{
-      workspace_id: work.id,
-      session_id: old.id,
-      turn_id: "accepted-before",
-      run_id: "past-run",
-      text: "继续旧候选",
-      candidate_selection: %{
-        "source_turn_ref" => "removed",
-        "candidate_ref" => "old",
-        "candidate_set_ref" => "candidate_set:removed"
-      }
-    }
-
-    {:ok, _} = NovelPersistence.InteractionLifecycle.call(:receive, attrs)
-    {:ok, current} = NovelApplication.WorkSessionService.create(work.id)
-
-    {:ok, _, channel} =
-      UserSocket
-      |> socket("user_id", %{})
-      |> subscribe_and_join(WorkspaceChannel, "workspace:#{work.id}", %{
-        work_id: work.id,
-        session_id: old.id
-      })
-
-    NovelApplication.TestAgentRunCleanup.register_task_caller(channel.channel_pid)
-
-    ref =
-      push(channel, "user_message", %{
-        text: attrs.text,
-        turn_id: attrs.turn_id,
-        work_id: work.id,
-        session_id: old.id,
-        candidate_selection: attrs.candidate_selection
-      })
-
-    assert_reply(ref, :ok, %{received: true, run_id: "past-run", runtime_live: false})
-    {:ok, snapshot} = NovelApplication.WorkSessionService.resume(work.id)
-    assert snapshot.active_session.id == current.id
-
-    ref =
-      push(channel, "user_message", %{
-        text: "改变原文",
-        turn_id: attrs.turn_id,
-        work_id: work.id,
-        session_id: old.id
-      })
-
-    assert_reply(ref, :error, %{reason: "input_identity_conflict"})
-  end
-
-  test "B01 已受理的真实作者输入拥有可重放来源，frame hint 不成为入口" do
-    {:ok, work} = NovelApplication.WorkService.create(%{title: "真实来源验证"})
-    {:ok, session} = NovelApplication.WorkSessionService.create(work.id)
+    {:ok, work} = WorkService.create(%{title: "通道集成测试"})
 
     {:ok, _, socket} =
-      UserSocket
-      |> socket("user_id", %{})
-      |> subscribe_and_join(WorkspaceChannel, "workspace:#{work.id}", %{
-        work_id: work.id,
-        session_id: session.id
-      })
+      subscribe_and_join(
+        socket(NovelWeb.UserSocket, "user", %{}),
+        NovelWeb.WorkspaceChannel,
+        "workspace:#{work.id}",
+        %{}
+      )
 
-    NovelApplication.TestAgentRunCleanup.register_task_caller(socket.channel_pid)
-    turn_id = "actual-origin-turn"
-    raw = "  聊聊创作方向。\n保持原话  "
-
-    payload = %{
-      text: raw,
-      turn_id: turn_id,
-      work_id: work.id,
-      session_id: session.id,
-      origin_frame_ref: "frame-not-created"
-    }
-
-    ref = push(socket, "user_message", payload)
-    assert_reply(ref, :ok, %{received: true, run_id: run_id})
-    NovelApplication.TestAgentRunCleanup.register_run(run_id)
-
-    assert_push(
-      "agent_run_state",
-      %{run_id: ^run_id, origin_turn_ref: ^turn_id, origin_frame_ref: nil},
-      @agent_run_timeout
-    )
-
-    assert_agent_run_stopped(run_id)
-
-    record = NovelPersistence.AgentRunLog.get_run(run_id)
-    assert record.origin_turn_ref == turn_id
-    assert record.origin_frame_ref == nil
-
-    assert {:ok, %{turn_id: ^turn_id, content: %{"text" => ^raw}}} =
-             NovelPersistence.InteractionLifecycle.receipt_input(work.id, session.id, run_id)
-
-    ref = push(socket, "user_message", payload)
-    assert_reply(ref, :ok, %{received: true, run_id: ^run_id})
-    assert NovelPersistence.AgentRunLog.get_run(run_id).origin_turn_ref == turn_id
+    %{socket: socket, work: work}
   end
 
-  # UA-01 收口：user_message 主链统一先启动 AgentRun。问答 / 工具 / 写作分流都在
-  # conversation_turn_v1 run 内继续推进，不再由 channel 保留同步 TurnResult fallback。
-  test "user_message 返回 bounded AgentRun ack" do
-    {:ok, _, socket} =
-      UserSocket
-      |> socket("user_id", %{})
-      |> subscribe_and_join(WorkspaceChannel, "workspace:basic-agent-ack")
-
-    NovelApplication.TestAgentRunCleanup.register_task_caller(socket.channel_pid)
-
-    ref = push(socket, "user_message", %{"text" => "hello"})
-
-    assert_reply(
-      ref,
-      :ok,
-      %{received: true, run_id: run_id, run_mode: "bounded", turn_id: turn_id},
-      @agent_run_timeout
-    )
-
-    assert is_binary(run_id)
-    NovelApplication.TestAgentRunCleanup.register_run(run_id)
-
-    assert_push("turn_result", %{turn_id: ^turn_id, phase: "dialogue"}, @agent_run_timeout)
-
-    assert_push(
-      "agent_run_state",
-      %{run_id: ^run_id, status: "completed"},
-      @agent_run_timeout
-    )
-
-    assert_agent_run_stopped(run_id)
+  test "ping echoes payload", %{socket: socket} do
+    ref = push(socket, "ping", %{"hello" => "world"})
+    assert_reply(ref, :ok, %{event: "pong", echo: %{"hello" => "world"}})
   end
 
-  test "ordinary user_message broadcasts AgentRun state/events before turn_result" do
-    {:ok, _, socket} =
-      UserSocket
-      |> socket("user_id", %{})
-      |> subscribe_and_join(WorkspaceChannel, "workspace:basic-agent-events")
+  test "full dialogue -> tentative prose -> accept -> toc/chapter/export flow", %{
+    socket: socket,
+    work: work
+  } do
+    {:ok, step_counter} = Agent.start_link(fn -> 0 end)
 
-    NovelApplication.TestAgentRunCleanup.register_task_caller(socket.channel_pid)
+    Stub.set_handler(fn _ir ->
+      step = Agent.get_and_update(step_counter, fn n -> {n + 1, n + 1} end)
 
-    ref = push(socket, "user_message", %{"text" => "聊聊创作方向"})
+      case step do
+        1 ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 id: "call-ch-1",
+                 name: "propose_prose",
+                 arguments: %{
+                   "chapter_seq" => 1,
+                   "chapter_title" => "风起北境",
+                   "body" => "雪幕压低，哨塔上的铜铃发出一声闷响。"
+                 }
+               }
+             ]
+           }}
 
-    assert_reply(
-      ref,
-      :ok,
-      %{received: true, run_id: run_id, run_mode: "bounded", turn_id: turn_id},
-      @agent_run_timeout
-    )
+        2 ->
+          {:ok, %{content: "第一章正文候选已生成，请审阅。", tool_calls: []}}
 
-    NovelApplication.TestAgentRunCleanup.register_run(run_id)
+        _ ->
+          {:ok, %{content: "北境雪夜哨塔铜铃示警。", tool_calls: []}}
+      end
+    end)
 
-    assert_push(
-      "agent_event",
-      %{run_id: ^run_id, event_type: "run_started"},
-      @agent_run_timeout
-    )
-
-    assert_push(
-      "agent_run_state",
-      %{
-        run_id: ^run_id,
-        status: _status,
-        parent_turn_ref: ^turn_id,
-        origin_turn_ref: ^turn_id,
-        origin_frame_ref: nil
-      },
-      @agent_run_timeout
-    )
+    ref = push(socket, "user_message", %{"text" => "写第一章开篇", "turn_id" => "turn-ws-1"})
+    assert_reply(ref, :ok, %{received: true, turn_id: "turn-ws-1"})
 
     assert_push(
       "turn_result",
-      %{
-        phase: "dialogue",
-        turn_id: ^turn_id,
-        assistant_message: %{text: _}
-      },
-      @agent_run_timeout
+      %{"turn_id" => "turn-ws-1", "adoption_state" => %{"pending" => [art]}},
+      2_000
     )
 
-    assert_push(
-      "agent_run_state",
-      %{run_id: ^run_id, status: "completed"},
-      @agent_run_timeout
-    )
+    art_id = art["artifact_id"]
 
-    assert_agent_run_stopped(run_id)
-  end
+    # 未采纳前目录为空
+    toc_ref = push(socket, "get_toc", %{"work_id" => work.id})
+    assert_reply(toc_ref, :ok, %{volumes: []})
 
-  test "复合创作请求同样返回 AgentRun ack，不回落同步对话" do
-    {:ok, work} = NovelApplication.WorkService.create(%{title: "复合创作回执"})
-    {:ok, session} = NovelApplication.WorkSessionService.create(work.id)
-
-    {:ok, _, socket} =
-      UserSocket
-      |> socket("user_id", %{})
-      |> subscribe_and_join(WorkspaceChannel, "workspace:#{work.id}", %{
-        work_id: work.id,
-        session_id: session.id
-      })
-
-    NovelApplication.TestAgentRunCleanup.register_task_caller(socket.channel_pid)
-
-    ref = push(socket, "user_message", %{"text" => "先看看现有角色阵容，然后设计一个反派"})
-
-    assert_reply(
-      ref,
-      :ok,
-      %{received: true, run_id: run_id, run_mode: "bounded", profile_ref: profile_ref},
-      @agent_run_timeout
-    )
-
-    assert is_binary(run_id)
-    NovelApplication.TestAgentRunCleanup.register_run(run_id)
-    assert profile_ref == "judgment_loop_v1"
-
-    assert_push(
-      "turn_result",
-      %{
-        agent_run: %{run_id: ^run_id},
-        tool_result: %{tool_name: "character_design", status: :succeeded}
-      },
-      @agent_run_timeout
-    )
-
-    assert_push(
-      "agent_run_state",
-      %{run_id: ^run_id, profile_ref: "judgment_loop_v1", status: "completed"},
-      @agent_run_timeout
-    )
-
-    assert_agent_run_stopped(run_id)
-  end
-
-  test "普通正文请求返回 AgentRun ack，主 Agent 直接交付" do
-    {:ok, work} = NovelApplication.WorkService.create(%{title: "正文原生交付"})
-
-    {:ok, %{active_session: %{id: session_id}}} =
-      NovelApplication.WorkSessionService.resume(work.id)
-
-    {:ok, _, socket} =
-      UserSocket
-      |> socket("user_id", %{})
-      |> subscribe_and_join(WorkspaceChannel, "workspace:#{work.id}", %{
-        "work_id" => work.id,
-        "session_id" => session_id
-      })
-
-    NovelApplication.TestAgentRunCleanup.register_task_caller(socket.channel_pid)
-
-    ref = push(socket, "user_message", %{"text" => "写一段独立正文，不归入章节。"})
-
-    assert_reply(
-      ref,
-      :ok,
-      %{received: true, run_id: run_id, run_mode: "bounded", profile_ref: profile_ref},
-      @agent_run_timeout
-    )
-
-    assert is_binary(run_id)
-    NovelApplication.TestAgentRunCleanup.register_run(run_id)
-    assert profile_ref == "judgment_loop_v1"
-
-    assert_push(
-      "agent_run_state",
-      %{run_id: ^run_id, profile_ref: "judgment_loop_v1", status: "completed"},
-      @agent_run_timeout
-    )
-
-    assert_agent_run_stopped(run_id)
-  end
-
-  test "author confirmation without a persisted source returns error" do
-    {:ok, work} = NovelApplication.WorkService.create(%{title: "无持久确认来源"})
-
-    {:ok, %{active_session: %{id: session_id}}} =
-      NovelApplication.WorkSessionService.resume(work.id)
-
-    {:ok, _, socket} =
-      UserSocket
-      |> socket("user_id", %{})
-      |> subscribe_and_join(WorkspaceChannel, "workspace:#{work.id}", %{
-        "work_id" => work.id,
-        "session_id" => session_id
-      })
-
-    NovelApplication.TestAgentRunCleanup.register_task_caller(socket.channel_pid)
-
-    ref =
+    # 采纳候选
+    act_ref =
       push(socket, "author_action", %{
         "action" => %{
-          "source_turn_ref" => "missing-persisted-turn",
-          "action_id" => "act-confirm",
-          "action_type" => "confirm_before_execute",
-          "behavior_ref" => "bh-missing",
-          "target_ref" => "character_design",
-          "idempotency_key" => "missing-source-confirm"
+          "action_type" => "accept",
+          "source_turn_ref" => "turn-ws-1",
+          "target_ref" => art_id
         }
       })
 
-    assert_reply(ref, :error, %{reason: "pending artifact is no longer available"})
-    refute_broadcast("action_result", %{}, 50)
-    refute_broadcast("turn_result", %{}, 50)
-  end
+    assert_reply(act_ref, :ok, %{
+      received: true,
+      action_status: "adopted",
+      effect: %{chapter_id: ch_id}
+    })
 
-  test "持久行为恢复使用最后一处明确 behavior_state 供应模型 Base" do
-    {:ok, work} = NovelApplication.WorkService.create(%{title: "恢复行为一致"})
-    {:ok, session} = NovelApplication.WorkSessionService.create(work.id)
+    assert_broadcast("action_result", %{action_status: "adopted"})
 
-    record_channel_turn_result(work.id, session.id, open_behavior_turn("turn-open", "bh-open"))
-    Process.sleep(2)
-
-    record_channel_turn_result(
-      work.id,
-      session.id,
-      ordinary_turn("turn-ordinary", "不携带行为字段的普通回复。")
-    )
-
-    {:ok, _reply, socket} =
-      UserSocket
-      |> socket("user_id", %{})
-      |> subscribe_and_join(WorkspaceChannel, "workspace:#{work.id}", %{
-        "work_id" => work.id,
-        "session_id" => session.id
-      })
-
-    NovelApplication.TestAgentRunCleanup.register_task_caller(socket.channel_pid)
-
-    assert {:ok,
-            %DialogueContext{
-              memory_summary: nil,
-              open_behavior_summary: behavior_summary,
-              current_chapters: [],
-              structured_chapters: []
-            }} =
-             WorkspaceContext.context_fetcher_with_query().(work.id, "继续", session.id)
-
-    assert behavior_summary =~ "待作者确认"
-  end
-
-  defp record_channel_turn_result(work_id, session_id, turn_result) do
-    {:ok, _interaction} =
-      MemoryLog.record(%{
-        workspace_id: work_id,
-        session_id: session_id,
-        turn_id: turn_result["turn_id"],
-        role: "assistant",
-        content: %{
-          "text" => turn_result["assistant_message"]["text"],
-          "turn_result" => turn_result
+    # 重复采纳幂等
+    dup_ref =
+      push(socket, "author_action", %{
+        "action" => %{
+          "action_type" => "accept",
+          "source_turn_ref" => "turn-ws-1",
+          "target_ref" => art_id
         }
       })
 
-    :ok
-  end
+    assert_reply(dup_ref, :ok, %{action_status: "already_resolved", duplicate: true})
 
-  defp ordinary_turn(turn_id, text) do
-    %{"turn_id" => turn_id, "assistant_message" => %{"text" => text}}
-  end
+    # 采纳后阅读投影 & 导出可用
+    ch_ref = push(socket, "get_chapter_content", %{"work_id" => work.id, "chapter_id" => ch_id})
+    assert_reply(ch_ref, :ok, %{content: "雪幕压低，哨塔上的铜铃发出一声闷响。"})
 
-  defp open_behavior_turn(turn_id, behavior_id) do
-    %{
-      "turn_id" => turn_id,
-      "assistant_message" => %{"text" => "等待作者确认。"},
-      "behavior_state" => %{
-        "active" => %{
-          "behavior_id" => behavior_id,
-          "behavior_type" => "confirmation",
-          "status" => "WAITING_USER",
-          "lifecycle_status" => "awaiting_author",
-          "target_ref" => "prose_writing",
-          "required_next_action" => "confirm_before_execute"
-        },
-        "history" => []
-      }
-    }
-  end
+    stats_ref = push(socket, "get_work_stats", %{"work_id" => work.id})
+    assert_reply(stats_ref, :ok, %{chapters: 1, drafts_accepted: 1})
 
-  defp assert_agent_run_stopped(run_id) do
-    deadline = System.monotonic_time(:millisecond) + @agent_run_timeout
-    do_assert_agent_run_stopped(run_id, deadline)
-  end
-
-  defp do_assert_agent_run_stopped(run_id, deadline) do
-    remaining = max(deadline - System.monotonic_time(:millisecond), 0)
-
-    receive do
-      %Phoenix.Socket.Broadcast{
-        event: "agent_event",
-        payload: %{run_id: ^run_id, event_type: event_type}
-      }
-      when event_type in @agent_run_stopped_events ->
-        :ok
-
-      %Phoenix.Socket.Message{
-        event: "agent_event",
-        payload: %{run_id: ^run_id, event_type: event_type}
-      }
-      when event_type in @agent_run_stopped_events ->
-        :ok
-
-      %Phoenix.Socket.Broadcast{
-        event: "agent_run_state",
-        payload: %{run_id: ^run_id, status: status}
-      } ->
-        if status in ["completed", "awaiting_author", "failed", "cancelled"] do
-          :ok
-        else
-          do_assert_agent_run_stopped(run_id, deadline)
-        end
-
-      %Phoenix.Socket.Message{
-        event: "agent_run_state",
-        payload: %{run_id: ^run_id, status: status}
-      } ->
-        if status in ["completed", "awaiting_author", "failed", "cancelled"] do
-          :ok
-        else
-          do_assert_agent_run_stopped(run_id, deadline)
-        end
-
-      _other ->
-        do_assert_agent_run_stopped(run_id, deadline)
-    after
-      remaining ->
-        flunk("expected AgentRun #{run_id} to stop before the test exits")
-    end
+    export_dir = Path.join(System.tmp_dir!(), "ws_export_#{System.unique_integer([:positive])}")
+    exp_ref = push(socket, "export_work", %{"work_id" => work.id, "export_dir" => export_dir})
+    assert_reply(exp_ref, :ok, %{chapter_count: 1, path: export_path})
+    assert File.exists?(export_path)
+    File.rm_rf!(export_dir)
+    Agent.stop(step_counter)
   end
 end

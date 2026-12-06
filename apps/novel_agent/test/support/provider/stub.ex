@@ -1,906 +1,124 @@
 defmodule NovelAgent.Provider.Stub do
   @moduledoc """
-  仅测试支持：确定性离线 fixture provider（`NovelAgent.Provider.Stub`）。
-
-  本模块位于 test/support，不参与生产 runtime；这里的 `capabilities/1` 与
-  `projection_target/1` 只模拟测试链路需要的六项 AgentRun 传输形态，让测试
-  环境默认 `:stub` 能通过 Gateway 按真实 route 派生的能力门。它们不是真实
-  传输能力、真实供应商声明或实模/传输证据；Gateway 不识别 stub、不跳过能力门。
-  它根据 canonical Request IR 的 `role/provenance/blocks` 识别请求类型
-  （frame / plan / creative items），返回对应的最小合法 JSON；识别失败时回退为
-  echo 响应。
-
-  creative items prompt 的响应同时满足：
-  - **I3 种子贯通**：保留 user 输入文本中的随机标识符，让它们自然出现在 artifact
-  - **I2 输入差异**：`item_id` 从 user input 派生 fingerprint，保证不同输入产生
-    不同 id（两两不相交）
-
-  此处持有的 JSON 字面量是 schema 的最小契约样本（contract skeleton，
-  不是作品内容），属于 `docs/engineering/scenario-invariants.md` §4 允许
-  的字符串字面量。
+  测试环境专用的最小确定性 Provider 替身。
+  通过 `set_handler/1` 返回指定文本或原生 tool_calls，不内置业务启发式或验收脚本逻辑。
   """
 
   @behaviour NovelAgent.Provider
 
-  alias NovelAgent.Provider.AdapterExecution
-  alias NovelAgent.Provider.Result
-  alias NovelAgent.Provider.StubChapterSummary
-  alias NovelAgent.Test.Support.PendingDialogueInput
-  alias NovelAgent.Test.WireToolFacts
-  alias NovelTest.TestProviderPrompt
+  alias NovelAgent.Provider.{AdapterExecution, InferenceParams, Result, Usage}
 
-  defstruct []
+  defstruct model: nil
 
-  @type t :: %__MODULE__{}
-  @impl true
-  def execute(_state, _model, %NovelCommon.RequestIR{} = prompt, _params, ctx) do
-    if AdapterExecution.cancelled?(ctx) do
-      AdapterExecution.materialize_cancelled(ctx)
-    else
-      execute_uncancelled(prompt, ctx)
-    end
-  end
-
-  defp execute_uncancelled(prompt, ctx) do
-    result = infer_result(prompt)
-    content = result.content
-    initial_events = AdapterExecution.initial_events(ctx)
-    chunk_events = AdapterExecution.text_chunk_events(ctx, content, length(initial_events) + 1)
-
-    AdapterExecution.emit_events(ctx, initial_events, :running)
-    AdapterExecution.emit_events(ctx, chunk_events, :running)
-
-    if AdapterExecution.cancelled?(ctx) do
-      AdapterExecution.materialize_cancelled(ctx,
-        initial_events: initial_events ++ chunk_events,
-        emit: :terminal
-      )
-    else
-      {:ok, result}
-      |> AdapterExecution.materialize_result(
-        ctx,
-        initial_events: initial_events ++ chunk_events,
-        emit: :terminal
-      )
-    end
-  end
+  @table :novel_agent_provider_stub_handlers
 
   @impl true
   def name, do: "stub"
-
-  # 只模拟测试链路所需的六项传输形态，让测试环境默认 :stub 通过 Gateway 的
-  # 实际 route 能力门；不代表真实传输/供应商能力，也不用于签实模证据。
-  @impl true
-  def capabilities(_state) do
-    %{
-      native_multi_turn: true,
-      tool_calls: true,
-      tool_results: true,
-      streaming: true,
-      structured_output: true,
-      usage: true
-    }
-  end
 
   @impl true
   def projection_target(_state), do: "chat_completions"
 
   @impl true
+  def capabilities(_state) do
+    Map.new(NovelCommon.RequestIR.required_capabilities(), &{&1, true})
+  end
+
+  @impl true
   def health_check(_state), do: :ok
 
-  # ── prompt 识别 ──
+  @impl true
+  def list_models(_state), do: {:ok, [%{id: "stub-model", label: "Stub", owned_by: "stub"}]}
 
-  defp infer_result(prompt) do
-    text = prompt_text(prompt)
-
-    native_stage_result(
-      WireToolFacts.active_tool_name(prompt),
-      prompt
-    ) || judgment_family_result(prompt, text) ||
-      infer_non_judgment_result(prompt, text)
+  @doc "注册测试回调 `(request_ir) -> {:ok, map()} | {:error, term()}`。"
+  def set_handler(fun) when is_function(fun, 1) or is_function(fun, 2) do
+    ensure_table()
+    :ets.insert(@table, {:handler, fun})
+    :ok
   end
 
-  defp native_stage_result("submit_tentative_artifact", text),
-    do: native_tool_result("submit_tentative_artifact", creative_items_json(text))
-
-  defp native_stage_result("report_quality_findings", _text) do
-    Result.new("", nil,
-      tool_calls: [
-        %{
-          id: "native-report_quality_findings",
-          name: "report_quality_findings",
-          arguments: %{findings: []}
-        }
-      ]
-    )
+  def clear_handler do
+    ensure_table()
+    :ets.delete(@table, :handler)
+    :ok
   end
 
-  defp native_stage_result(tool, text) when tool in ["chapter_mission", "planning_mission"],
-    do: chapter_mission_result(tool, text)
-
-  defp native_stage_result(_tool, _text), do: nil
-
-  # 当前工具目录决定阶段；历史正文或工具描述里的名称不能改写本次路由。
-  defp judgment_family_result(prompt, text) do
-    names =
-      if WireToolFacts.tool_call?(prompt),
-        do: Enum.map(WireToolFacts.specs(prompt), & &1.name),
-        else: []
-
-    planning_tool = WireToolFacts.planning_tool(prompt)
-
-    cond do
-      planning_tool == "planning_mission" ->
-        chapter_mission_result("planning_mission", prompt)
-
-      planning_tool == "plot_outline" ->
-        native_tool_result("plot_outline", creative_items_json(prompt))
-
-      "judgment_decision" in names ->
-        judgment_decision_result(prompt, text)
-
-      true ->
-        nil
-    end
-  end
-
-  defp native_tool_result(name, content) do
-    case Jason.decode(content) do
-      {:ok, payload} ->
-        arguments = if is_list(payload), do: %{items: payload}, else: payload
-
-        Result.new("", nil,
-          tool_calls: [%{id: "native-#{name}", name: name, arguments: arguments}]
-        )
-
-      _ ->
-        Result.new("invalid native fixture", nil, tool_calls: [])
-    end
-  end
-
-  defp infer_non_judgment_result(_prompt, text) do
-    if StubChapterSummary.prompt?(text),
-      do: Result.new(StubChapterSummary.body(text)),
-      else: Result.new("echo: " <> text)
-  end
-
-  # ── 判断①（ADR-0025 方案 B 回复内联）契约样本 ──
-  # 按作者输入语义确定性判五选一形态，与真实 LLM 遵循同一契约：简单请求不开计划、
-  # 多步复杂任务开计划、缺作品事实先探索、意图不明等作者说清。
-
-  defp chapter_mission_result(tool, text) do
-    refs =
-      (get_in(TestProviderPrompt.scope_content(text) || %{}, [
-         "operation_materials",
-         "mission_inputs",
-         "items"
-       ]) || [])
-      |> Enum.map(& &1["ref"])
-      |> Enum.filter(&is_binary/1)
-      |> Enum.uniq()
-
-    foreshadow = Enum.find(refs, &String.contains?(&1, ":foreshadow_"))
-    arc = Enum.find(refs, &String.starts_with?(&1, "ledger:arc:"))
-    plan = Enum.find(refs, &String.starts_with?(&1, "plan:"))
-    secrecy = Enum.find(refs, &String.contains?(&1, ":plan_info_"))
-
-    must_advance = mission_must_advance(foreshadow, arc, plan)
-
-    must_avoid =
-      [secrecy && %{"text" => "不得提前揭示后续章的计划信息。", "basis_ref" => secrecy}]
-      |> Enum.reject(&(&1 in [nil, false]))
-
-    planning? = tool == "planning_mission"
-    reasoning = mission_reasoning(planning?, foreshadow, arc)
-    statement = mission_statement(planning?, foreshadow)
-
-    Result.new("", nil,
-      tool_calls: [
-        %{
-          "name" => tool,
-          "arguments" => %{
-            "author_reasoning" => reasoning,
-            "statement" => statement,
-            "must_advance" => must_advance,
-            "must_avoid" => must_avoid,
-            "confidence" => 0.9
-          }
-        }
-      ]
-    )
-  end
-
-  defp mission_must_advance(foreshadow, arc, plan) do
-    [
-      foreshadow && %{"text" => "推进这条到期伏笔的回收线，让线索在本章兑现。", "basis_ref" => foreshadow},
-      arc && %{"text" => "让停滞角色在本章重新入场并推动其弧光。", "basis_ref" => arc},
-      plan && %{"text" => "按本章计划完成既定情节推进。", "basis_ref" => plan}
-    ]
-    |> Enum.reject(&(&1 in [nil, false]))
-    |> Enum.take(3)
-  end
-
-  defp mission_reasoning(planning?, foreshadow, arc) do
-    "我核对了#{if planning?, do: "账面与全书进度", else: "本章计划与作品脉络"}：" <>
-      if(foreshadow, do: "有一条到期未回收的伏笔；", else: "没有到期的伏笔压力；") <>
-      if(arc, do: "有角色弧光停滞待回归；", else: "弧光无停滞；") <>
-      if(planning?,
-        do: "这批章先安排回收与回归，不提前收官。",
-        else: "本章只推进上述线索，不提前揭示后续计划。"
-      )
-  end
-
-  defp mission_statement(true, foreshadow) when not is_nil(foreshadow),
-    do: "接下来的章节必须给到期伏笔安排回收，并让停滞角色重新入场。"
-
-  defp mission_statement(true, _foreshadow),
-    do: "接下来的章节按既有计划推进，不引入新的主导冲突。"
-
-  defp mission_statement(false, foreshadow) when not is_nil(foreshadow),
-    do: "本章必须推进到期伏笔的回收，并让停滞角色回到情节中。"
-
-  defp mission_statement(false, _foreshadow),
-    do: "本章按计划推进，不引入新的主导冲突。"
-
-  defp judgment_narrative_content(action, text) do
-    cond do
-      action == "reply" and String.contains?(text, "## 探索观察") ->
-        judgment_narrative(action) <> "\n\n" <> exploration_cited_reply(text)
-
-      action == "reply" ->
-        judgment_narrative(action) <> "\n\n" <> judgment_reply_body()
-
-      true ->
-        judgment_narrative(action)
-    end
-  end
-
-  defp judgment_decision_result(prompt, text) do
-    cond do
-      args = PendingDialogueInput.quality_revision_args(prompt, &("修订后，" <> &1)) ->
-        Result.new("", nil,
-          tool_calls: [%{id: "native-revision", name: "revise_pending_artifact", arguments: args}]
-        )
-
-      reply = PendingDialogueInput.quality_feedback_reply(prompt) ->
-        Result.new(reply)
-
-      true ->
-        ordinary_judgment_decision_result(prompt, text)
-    end
-  end
-
-  defp ordinary_judgment_decision_result(prompt, text) do
-    {action, capability} = judgment_action(text)
-    {action, extra} = shape_judgment_action(action, text)
-
-    {content, calls} =
-      cond do
-        action == "explore" ->
-          {"",
-           [
-             %{
-               name: "judgment_decision",
-               arguments: %{action: "explore", explore_request: extra["explore_request"]}
-             }
-           ]}
-
-        stub_archive_write?(text) ->
-          {judgment_narrative_content(action, text),
-           [
-             %{
-               name: "register_author_content",
-               arguments: %{
-                 author_content_source_ref:
-                   get_in(TestProviderPrompt.scope_content(prompt) || %{}, [
-                     "goal",
-                     "source_input_ref"
-                   ]),
-                 dialogue_goal: stub_dialogue_goal(text)
-               }
-             }
-           ]}
-
-        action == "reply" ->
-          {judgment_narrative_content(action, text), []}
-
-        action == "plan" ->
-          packet = main_plan_response(prompt)
-
-          if get_in(TestProviderPrompt.scope_content(prompt), [
-               "operation_materials",
-               "current_plan"
-             ]) do
-            {"",
-             [
-               %{
-                 name: "agent_plan_revision",
-                 arguments: plan_tool_arguments(%{packet | reason_codes: ["agent_plan_revised"]})
-               }
-             ]}
-          else
-            {"", [%{name: "agent_plan_draft", arguments: plan_tool_arguments(packet)}]}
-          end
-
-        action == "await_author" ->
-          {"",
-           [
-             %{
-               name: "ask_author",
-               arguments: %{question: judgment_narrative_content(action, text), options: []}
-             }
-           ]}
-
-        true ->
-          fixture_execution_result(action, capability, prompt, text)
-      end
-
-    Result.new(content, nil, tool_calls: calls)
-  end
-
-  defp fixture_execution_result("execute", "world_building", prompt, text) do
-    if Enum.any?(WireToolFacts.specs(prompt), &(&1.name == "world_building")) do
-      items = Jason.decode!(creative_items_json(prompt))
-
-      {"",
-       [%{name: "world_building", arguments: %{artifact_type: "world_setting", items: items}}]}
-    else
-      {judgment_narrative_content("reply", text), []}
-    end
-  end
-
-  defp fixture_execution_result("execute", "character_design", prompt, text) do
-    cond do
-      PendingDialogueInput.character_directory_read_required?(prompt) ->
-        {"",
-         [
-           %{
-             name: "judgment_decision",
-             arguments: %{
-               action: "explore",
-               explore_request: %{tool: "archive_read", query: "characters"}
-             }
-           }
-         ]}
-
-      Enum.any?(WireToolFacts.specs(prompt), &(&1.name == "character_design")) ->
-        {brief, context} = extract_creative_parts(prompt)
-
-        {"",
-         [%{name: "character_design", arguments: %{items: [stub_character_item(brief, context)]}}]}
-
-      true ->
-        {judgment_narrative_content("reply", text), []}
-    end
-  end
-
-  defp fixture_execution_result("execute", "character_evolution", prompt, text) do
-    if Enum.any?(WireToolFacts.specs(prompt), &(&1.name == "character_evolution")) do
-      author = TestProviderPrompt.author_text(prompt)
-      fp = input_fingerprint(author)
-
-      subtype =
-        cond do
-          contains_any?(author, ["关系", "结盟", "反目"]) -> "RELATIONSHIP"
-          contains_any?(author, ["状态", "受伤", "伤势"]) -> "CURRENT_STATE"
-          true -> "CHARACTER_PROFILE"
+  @impl true
+  def execute(state, model, request_ir, %InferenceParams{} = _params, ctx) do
+    with :ok <- check_cancelled_stub(ctx),
+         {:ok, ctx} <- AdapterExecution.admit(ctx) do
+      response =
+        case current_handler() do
+          fun when is_function(fun, 2) -> fun.(request_ir, state)
+          fun when is_function(fun, 1) -> fun.(request_ir)
+          nil -> {:ok, %{content: default_echo(request_ir), tool_calls: []}}
         end
 
-      item = %{
-        item_id: "stub_evolution_" <> fp,
-        title: "角色演化记录",
-        body: author,
-        memory_subtype: subtype
-      }
+      case response do
+        {:ok, reply} when is_map(reply) ->
+          usage =
+            Map.get(reply, :usage) ||
+              Usage.new(120, 40, model || state.model || "stub-model", 1)
 
-      {"", [%{name: "character_evolution", arguments: %{items: [item]}}]}
-    else
-      {judgment_narrative_content("reply", text), []}
-    end
-  end
+          result =
+            Result.new(
+              Map.get(reply, :content, ""),
+              usage,
+              tool_calls: Map.get(reply, :tool_calls, []),
+              termination: %{reason: Map.get(reply, :finish_reason, "stop")}
+            )
 
-  defp fixture_execution_result("execute", "prose_writing", prompt, text) do
-    author = TestProviderPrompt.author_text(prompt)
-    author = if author == "", do: judgment_author_input(text), else: author
-    {intent, raw} = prose_authoring_coordinate(author)
+          initial =
+            AdapterExecution.initial_events(ctx) ++
+              AdapterExecution.text_chunk_events(ctx, result.content || "", 4)
 
-    if Enum.any?(WireToolFacts.specs(prompt), &(&1.name == "prose_writing")) and
-         is_nil(intent) and is_nil(raw) do
-      fp = input_fingerprint(author)
+          AdapterExecution.materialize_result({:ok, result}, ctx, initial_events: initial)
 
-      item = %{
-        item_id: "stub_item_" <> fp <> "_1",
-        title: "正文候选 " <> fp,
-        body: stub_prose_body(author, "")
-      }
-
-      {"", [%{name: "prose_writing", arguments: %{authoring_intent: "none", items: [item]}}]}
-    else
-      {"", [%{name: "ask_author", arguments: %{question: "请明确需要创作的章节。", options: []}}]}
-    end
-  end
-
-  defp fixture_execution_result(action, capability, _prompt, text) do
-    args = fixture_judgment_arguments(action, capability, text)
-    {judgment_narrative_content(action, text), [%{name: "judgment_decision", arguments: args}]}
-  end
-
-  defp fixture_judgment_arguments("execute", capability, text) do
-    %{action: "execute", capability: capability, dialogue_goal: stub_dialogue_goal(text)}
-    |> fixture_execution_parameters(capability, text)
-  end
-
-  defp fixture_judgment_arguments(action, _capability, _text), do: %{action: action}
-
-  defp fixture_execution_parameters(args, "world_building", _text),
-    do: Map.put(args, :artifact_type, "world_setting")
-
-  defp fixture_execution_parameters(args, "prose_writing", text) do
-    {intent, raw} = prose_authoring_coordinate(stub_dialogue_goal(text))
-    Map.merge(args, %{authoring_intent: intent, requested_chapter_raw: raw})
-  end
-
-  defp fixture_execution_parameters(args, _capability, _text), do: args
-
-  # CP5a 内部翼：explore 仅在判断 prompt 开放「先探索」形态时成立（协议 options
-  # 决定五选一/四选一；stub 尊重同一开关）；prompt 已带「探索观察」段则回环收束
-  # 为 reply。explore_request 点名 prose_search + 「」引用词（无引用词取查询短语尾）。
-  defp shape_judgment_action("explore", text) do
-    cond do
-      # 单调用判断 prompt 已带观察段 / 内嵌引用回复叙事（依据如下）→ 回环收束 reply
-      String.contains?(text, "## 探索观察") or String.contains?(text, "依据如下") ->
-        {"reply", %{}}
-
-      # 单调用判断 prompt 仍开放「先探索」形态 / 内嵌探索叙事回声 → explore 成立
-      String.contains?(text, "只读探索当前允许：true") or String.contains?(text, "我需要先检索作品事实") ->
-        {"explore",
-         %{"explore_request" => %{"tool" => explore_tool(text), "query" => explore_term(text)}}}
-
-      true ->
-        {"reply", %{}}
-    end
-  end
-
-  defp shape_judgment_action(action, _text), do: {action, %{}}
-
-  defp stub_dialogue_goal(text) do
-    text
-    |> judgment_author_input()
-    |> String.replace(~r/\s+/u, " ")
-    |> String.trim()
-    |> String.slice(0, 80)
-  end
-
-  # 设计态问句（按计划/大纲）→ chapter_read；账面问句 → archive_read(ledgers)
-  # （VS-00F CP1 探索面）；其余 → prose_search。
-  defp explore_tool(text) do
-    author_text = judgment_author_input(text)
-
-    cond do
-      contains_any?(author_text, ["账面", "账本", "进度账", "脉络", "审读"]) -> "archive_read"
-      contains_any?(author_text, ["按计划", "计划要写", "大纲里", "计划里"]) -> "chapter_read"
-      true -> "prose_search"
-    end
-  end
-
-  defp explore_term(text) do
-    author_text = judgment_author_input(text)
-
-    if contains_any?(author_text, ["账面", "账本", "进度账", "脉络", "审读"]) do
-      "ledgers"
-    else
-      case quoted_term(author_text) do
-        "" -> author_text |> String.replace(~r/[查一下交代过吗？?，。]/u, "") |> String.slice(0, 8)
-        term -> term
+        {:error, reason} ->
+          AdapterExecution.materialize_result({:error, reason}, ctx,
+            initial_events: AdapterExecution.initial_events(ctx)
+          )
       end
     end
   end
 
-  # 顺序即优先级：探索/计划判别在能力词之前（与真实模型的语义判断对齐——
-  # "梳理伏笔并重写"是多阶段任务而非世界观请求；"交代过吗"是检索而非演化）。
-  @judgment_rules [
-    {["交代过", "查一下"], [], {"explore", nil}},
-    {["梳理"], ["重写", "更新"], {"plan", "prose_writing"}},
-    {["聊聊", "只聊", "先聊", "随便聊"], [], {"reply", nil}},
-    {["正文草稿", "写下一章", "续写"], [], {"execute", "prose_writing"}},
-    {["章节大纲", "章节计划", "分章大纲", "卷纲"], [], {"execute", "plot_outline"}},
-    {["正文"], [], {"execute", "prose_writing"}},
-    {["角色演化", "角色成长", "当前状态", "关系变化", "受伤", "黑化"], [], {"execute", "character_evolution"}},
-    {["世界观", "世界设定", "世界规则", "伏笔", "写作规则", "风格规则"], [], {"execute", "world_building"}},
-    {["设计", "新增"], ["角色", "反派", "主角"], {"execute", "character_design"}},
-    {["角色阵容", "现有角色", "已有角色"], [], {"execute", "character_design"}}
-  ]
-
-  # Q3c：档案写入类措辞（与 slice_verify 替身、生产判别规则同语义）。
-  defp stub_archive_write?(text) do
-    author_text = text |> judgment_author_input() |> String.trim()
-    contains_any?(author_text, ["存档", "保存进档案", "写入档案", "登记进档案", "存进档案"])
-  end
-
-  defp judgment_action(text) do
-    author_text = text |> judgment_author_input() |> String.trim()
-
-    if stub_archive_write?(text) do
-      # Q3b/Q3c：存档意图无写入承接——诚实缺口回复（capability_gap 子型）。
-      {"reply", nil}
+  defp check_cancelled_stub(ctx) do
+    if AdapterExecution.cancelled?(ctx) do
+      AdapterExecution.materialize_cancelled(ctx)
     else
-      judgment_action_by_rules(author_text)
+      :ok
     end
   end
 
-  defp judgment_action_by_rules(author_text) do
-    Enum.find_value(@judgment_rules, judgment_default(author_text), fn {first, second, route} ->
-      if contains_any?(author_text, first) and
-           (second == [] or contains_any?(author_text, second)),
-         do: route
-    end)
-  end
+  defp default_echo(%{messages: messages}) when is_list(messages) do
+    text =
+      messages
+      |> Enum.reverse()
+      |> Enum.find_value(fn
+        %{role: "user", blocks: blocks} ->
+          blocks |> Enum.map_join("", &Map.get(&1, :text, "")) |> String.trim()
 
-  defp judgment_default(text) when text in ["hello", "hi", "你好"], do: {"reply", nil}
-
-  defp judgment_default(author_text) do
-    if String.length(author_text) <= 6, do: {"await_author", nil}, else: {"reply", nil}
-  end
-
-  defp judgment_author_input(text) do
-    case Regex.run(~r/##\s*作者输入\s*\n(.*?)(?:\n##|\z)/su, text) do
-      [_, author_text] -> String.trim(author_text)
-      _ -> text
-    end
-  end
-
-  defp judgment_narrative(action) do
-    case action do
-      "reply" -> "你想直接和我讨论这个话题；当前作品摘要里已经有回答需要的信息，我直接回复你。"
-      "execute" -> "你要的是一个明确的创作动作，一步就能完成；我准备直接执行，产出待采纳候选。"
-      "plan" -> "这件事涉及多个相互依赖的步骤，我需要先制定一份可预览的计划再逐步推进。"
-      "await_author" -> "你的意图我还不能确定，先停下来向你确认，避免做错方向。"
-    end
-  end
-
-  # 回环收束回复：字节透传观察段里含引用词的行（引用来自检索结果，桩不代答）。
-  defp exploration_cited_reply(text) do
-    term = quoted_term(judgment_author_input(text))
-
-    cited_line =
-      text
-      |> String.split("## 探索观察", parts: 2)
-      |> List.last()
-      |> String.split("\n")
-      |> cited_observation_line(term)
-
-    "我检索了正文中与「#{term}」相关的段落，依据如下：\n\n#{String.trim(cited_line)}"
-  end
-
-  defp quoted_term(author_text) do
-    case Regex.run(~r/「([^」]+)」/u, author_text) do
-      [_, quoted] -> quoted
-      _ -> ""
-    end
-  end
-
-  # 优先取带章名出处的命中行；段头（### 观察 N）含查询词但不是引用。
-  # 命中行连同后续至多 2 行非空行成块（chapter_read 的计划/摘要紧随标题行）。
-  defp cited_observation_line(_lines, ""), do: ""
-
-  defp cited_observation_line(lines, term) do
-    hit_line = fn line ->
-      String.contains?(line, term) and not String.starts_with?(line, "###")
-    end
-
-    index =
-      Enum.find_index(lines, fn line -> hit_line.(line) and line =~ ~r/「第[^」]*」/u end) ||
-        Enum.find_index(lines, hit_line)
-
-    case index do
-      nil ->
-        ""
-
-      index ->
-        lines
-        |> Enum.drop(index)
-        |> Enum.take(3)
-        |> Enum.take_while(fn line ->
-          trimmed = String.trim(line)
-          trimmed != "" and not String.starts_with?(trimmed, "###")
-        end)
-        |> Enum.join("\n")
-    end
-  end
-
-  defp judgment_reply_body do
-    "从当前作品状态看，这个问题可以直接回答：结构摘要里已经列出了章节与角色现状，" <>
-      "你可以基于它继续推进创作方向。"
-  end
-
-  defp main_plan_response(prompt) do
-    %{
-      reasoning: judgment_narrative("plan"),
-      steps: [
-        plan_step("archive_read", "explore", "先核对章节目录。", ["exploration_observation_created"])
-        |> Map.put("exploration_query", "chapters"),
-        prose_writing_plan_step(prompt)
-      ],
-      reason_codes: ["agent_plan_drafted"]
-    }
-  end
-
-  defp plan_tool_arguments(packet) do
-    %{
-      "author_reasoning" => Map.fetch!(packet, :reasoning),
-      "plan" => %{"steps" => Map.fetch!(packet, :steps)},
-      "reason_codes" => Map.get(packet, :reason_codes, ["agent_plan_drafted"]),
-      "confidence" => Map.get(packet, :confidence, 1.0)
-    }
-  end
-
-  defp plan_step(target_tool_ref, kind, description, success_criteria) do
-    %{
-      "step_id" => target_tool_ref,
-      "kind" => kind,
-      "description" => description,
-      "success_criteria" => success_criteria,
-      "depends_on" => [],
-      "target_tool_ref" => target_tool_ref,
-      "write_intent" => if(kind == "act", do: "tentative", else: "none"),
-      "risk_hint" => "low"
-    }
-    |> then(fn step ->
-      if target_tool_ref == "prose_writing",
-        do: Map.put(step, "authoring_intent", nil),
-        else: step
-    end)
-  end
-
-  defp prose_writing_plan_step(prompt_text) do
-    author_goal = agent_plan_author_goal(prompt_text)
-    {authoring_intent, requested_chapter_raw} = prose_authoring_coordinate(author_goal)
-    risk_hint = if prose_high_risk_goal?(author_goal), do: "high", else: "low"
-
-    "prose_writing"
-    |> plan_step("act", "基于已读取的正文上下文生成正文草稿并完成质量复核。", [
-      "tentative_prose_fragment_created",
-      "quality_review_completed"
-    ])
-    |> Map.merge(%{
-      "write_intent" => "tentative",
-      "risk_hint" => risk_hint,
-      "authoring_intent" => authoring_intent,
-      "target_chapter" => listed_chapter_title(prompt_text, requested_chapter_raw),
-      "requested_chapter_raw" => requested_chapter_raw
-    })
-  end
-
-  # target_chapter 契约（与生产 prompt 同语义）：作者点名的章按「作品章节」列表
-  # 精确复制全名；列表缺席或没有对应章时填 null。
-  defp listed_chapter_title(_prompt_text, nil), do: nil
-
-  defp listed_chapter_title(prompt, requested_chapter_raw) do
-    page =
-      prompt
-      |> NovelCommon.RequestIR.usable_observations()
-      |> Enum.filter(fn page ->
-        page.status == "ok" and page.content["tool"] == "archive_read" and
-          page.content["query"] == "chapters"
+        _ ->
+          nil
       end)
-      |> List.last()
 
-    titles =
-      for %{"title" => title} <- List.wrap(get_in(page, [:content, "facts", "chapters"])),
-          is_binary(title),
-          named_chapter_token(title) == requested_chapter_raw,
-          do: title
+    if is_binary(text) and text != "", do: "收到：#{text}", else: "好的，我来协助你继续创作。"
+  end
 
-    case titles do
-      [title] -> title
+  defp default_echo(_), do: "好的，我来协助你继续创作。"
+
+  defp current_handler do
+    ensure_table()
+
+    case :ets.lookup(@table, :handler) do
+      [{:handler, fun}] -> fun
       _ -> nil
     end
   end
 
-  defp agent_plan_author_goal(prompt) do
-    ref = get_in(TestProviderPrompt.scope_content(prompt), ["goal", "source_input_ref"])
-    TestProviderPrompt.author_text(prompt, ref)
-  end
-
-  defp prose_authoring_coordinate(author_goal) do
-    intent =
-      cond do
-        contains_any?(author_goal, ["推翻", "重写", "改写", "重新写"]) -> "rewrite"
-        contains_any?(author_goal, ["接着", "继续", "续写", "往下写", "再写", "补一段", "补写"]) -> "continuation"
-        true -> nil
-      end
-
-    {intent, named_chapter_token(author_goal)}
-  end
-
-  defp prose_high_risk_goal?(author_goal) do
-    contains_any?(author_goal, [
-      "高风险",
-      "需要确认",
-      "确认后",
-      "覆盖主线",
-      "推翻",
-      "重写",
-      "改写",
-      "生产写入"
-    ])
-  end
-
-  defp named_chapter_token(text) do
-    case Regex.run(~r/第\s*[0-9零一二三四五六七八九十百两]+\s*章/u, text) do
-      [token] -> String.replace(token, ~r/\s+/, "")
-      _ -> nil
+  defp ensure_table do
+    case :ets.whereis(@table) do
+      :undefined -> :ets.new(@table, [:named_table, :public, :set])
+      _ -> @table
     end
   end
-
-  defp creative_items_json(prompt_text) do
-    {brief, context} = extract_creative_parts(prompt_text)
-    user_excerpt = [brief, context] |> Enum.reject(&(&1 == "")) |> Enum.join("\n")
-    fp = input_fingerprint(user_excerpt)
-
-    item =
-      if character_seed_prompt?(prompt_text) do
-        stub_character_item(brief, context)
-      else
-        %{
-          "item_id" => "stub_item_" <> fp <> "_1",
-          "title" => stub_creative_title(prompt_text, brief, fp),
-          "body" => stub_creative_body(prompt_text, brief, context),
-          "rationale" => stub_creative_rationale(prompt_text)
-        }
-      end
-
-    Jason.encode!([item])
-  end
-
-  # 角色候选夹具由当前创作能力共享；不伪造独立 Writer 请求。
-  defp stub_character_item(brief, context) do
-    fp = [brief, context] |> Enum.reject(&(&1 == "")) |> Enum.join("\n") |> input_fingerprint()
-
-    item = %{
-      "item_id" => "stub_item_" <> fp <> "_1",
-      "title" => "沈砚 " <> String.slice(fp, 0, 4),
-      "body" => stub_character_body(brief, context),
-      "rationale" => "离线 fixture provider 生成的角色主档案草稿，未写入作品事实。"
-    }
-
-    case stub_narrative_role(brief) do
-      nil -> item
-      role -> Map.put(item, "narrative_role", role)
-    end
-  end
-
-  defp stub_narrative_role(brief) do
-    text = to_string(brief)
-
-    cond do
-      String.contains?(text, "反派") -> "ANTAGONIST"
-      String.contains?(text, "配角") -> "SUPPORTING"
-      String.contains?(text, "次要") or String.contains?(text, "龙套") -> "MINOR"
-      String.contains?(text, "群像") -> "ENSEMBLE_POV"
-      String.contains?(text, "主角") or String.contains?(text, "主人公") -> "PROTAGONIST"
-      true -> nil
-    end
-  end
-
-  defp input_fingerprint(text) do
-    text |> :erlang.phash2() |> Integer.to_string(36)
-  end
-
-  defp extract_creative_parts(prompt) do
-    scope = TestProviderPrompt.scope_content(prompt) || %{}
-    operation = Map.get(scope, "operation") || %{}
-
-    goal_ref =
-      case get_in(scope, ["authoring_task", "author_goal"]) do
-        %{"source_input_ref" => ref} -> ref
-        _ -> get_in(scope, ["goal", "source_input_ref"])
-      end
-
-    author =
-      if is_binary(goal_ref) and goal_ref != "",
-        do: TestProviderPrompt.author_text(prompt, goal_ref),
-        else: TestProviderPrompt.author_text(prompt)
-
-    brief =
-      [author, Map.get(operation, "creative_brief", "")]
-      |> Enum.reject(&(&1 in [nil, ""]))
-      |> Enum.uniq()
-      |> Enum.join("\n")
-
-    {brief, Map.get(operation, "context_text", "")}
-  end
-
-  defp character_seed_prompt?(prompt),
-    do:
-      get_in(TestProviderPrompt.scope_content(prompt) || %{}, ["operation", "artifact_type"]) ==
-        "character_seed"
-
-  defp stub_creative_title(prompt_text, brief, fp) do
-    if character_seed_prompt?(prompt_text) do
-      "沈砚 " <> String.slice(fp, 0, 4)
-    else
-      case Regex.run(~r/第\d+章[：:]\s*([^。\n]+?)(?:正文草稿|$)/u, brief) do
-        [_, chapter_title] -> String.trim(chapter_title) <> " 草稿"
-        _ -> "离线待确认素材 " <> fp
-      end
-    end
-  end
-
-  defp stub_creative_body(prompt_text, brief, context) do
-    if character_seed_prompt?(prompt_text) do
-      stub_character_body(brief, context)
-    else
-      stub_prose_body(brief, context)
-    end
-  end
-
-  defp stub_prose_body(brief, context) do
-    nonce_text =
-      [brief, context]
-      |> Enum.join("\n")
-      |> random_identifier_tokens()
-      |> Enum.take(3)
-      |> Enum.join("、")
-
-    nonce_sentence = if nonce_text == "", do: "", else: "校验标识 #{nonce_text} 被刻在旧终端的边框上。"
-
-    [
-      "离线草稿从作者请求出发：#{String.slice(brief, 0, 80)}。",
-      "主角站在灵气账单闪烁的巷口，意识到这次欠费不是普通催缴，而是有人借系统规则逼他现身。",
-      nonce_sentence,
-      "他收起最后一张护身符，沿着停电的楼梯向下走，准备在巡检车抵达前找到账单背后的漏洞。"
-    ]
-    |> Enum.reject(&(&1 == ""))
-    |> Enum.join("\n")
-  end
-
-  defp stub_character_body(brief, context) do
-    nonce_text =
-      [brief, context]
-      |> Enum.join("\n")
-      |> random_identifier_tokens()
-      |> Enum.take(3)
-      |> Enum.join("、")
-
-    nonce_line =
-      if nonce_text == "",
-        do: "校验标识：（无）",
-        else: "校验标识：#{nonce_text}"
-
-    [
-      "定位：灵气交易所稽查官，负责追查灵气账单异常。",
-      "动机：查清公司黑账，保护被规则压迫的底层修士。",
-      "背景：出身账务区，左腕旧阵芯记录着一次未公开事故。",
-      "关系：可与现有角色形成调查、互信或对抗关系，避免重名与设定冲突。",
-      "弧光：从只相信账面证据，转向理解人的选择与牺牲。",
-      "外貌：瘦削、深色旧制服、左腕阵芯微光。",
-      "语言风格：短句、克制、审计式追问。",
-      "能力体系绑定：读取灵气流水、识别伪造功法凭证、追踪阵纹残留。",
-      nonce_line,
-      "作品专属维度：可继续补足境界、功法、社会关系和关键弱点。请求摘要：#{String.slice(brief, 0, 80)}"
-    ]
-    |> Enum.join("\n")
-  end
-
-  defp stub_creative_rationale(prompt_text) do
-    if character_seed_prompt?(prompt_text) do
-      "离线 fixture provider 生成的角色主档案草稿，未写入作品事实。"
-    else
-      "离线 fixture provider 生成的待保存草稿，未写入作品事实。"
-    end
-  end
-
-  defp random_identifier_tokens(text) do
-    ~r/\b(?=[A-Za-z0-9]*\d)(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{6,}\b/u
-    |> Regex.scan(text)
-    |> Enum.map(fn [token] -> token end)
-    |> Enum.uniq()
-  end
-
-  defp contains_any?(text, terms), do: Enum.any?(terms, &String.contains?(text, &1))
-
-  # ── prompt 归一化 ──
-
-  defp prompt_text(prompt), do: TestProviderPrompt.text(prompt)
 end

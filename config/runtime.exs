@@ -20,14 +20,21 @@ end
 # NOVEL_AUTO_MAINTENANCE_ENABLED：true/false/1/0 显式开启或关闭安全点自动维护
 # （关 = 回滚开关）；缺省/非法值保持 config 值（生产默认开、test 默认关）。
 # 纯运行策略配置，不识别验收/场景信息。
-case NovelApplication.AutoMaintenanceConfig.enabled_override(
-       System.get_env("NOVEL_AUTO_MAINTENANCE_ENABLED")
-     ) do
-  :keep ->
-    :ok
+case System.get_env("NOVEL_AUTO_MAINTENANCE_ENABLED") do
+  val when is_binary(val) ->
+    case String.downcase(String.trim(val)) do
+      v when v in ["true", "1"] ->
+        config :novel_application, :auto_maintenance, enabled: true, keep_recent_items: 4
 
-  enabled ->
-    config :novel_application, :auto_maintenance, enabled: enabled, keep_recent_items: 4
+      v when v in ["false", "0"] ->
+        config :novel_application, :auto_maintenance, enabled: false, keep_recent_items: 4
+
+      _ ->
+        :ok
+    end
+
+  _ ->
+    :ok
 end
 
 # ── 打包桌面 release（Tauri sidecar）运行时配置 ─────────────────────────────

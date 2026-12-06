@@ -5,15 +5,9 @@ defmodule NovelApplication.ContextPressureTest do
 
   use ExUnit.Case, async: false
 
-  alias Ecto.Adapters.SQL.Sandbox
   alias NovelApplication.ContextPressure
-  alias NovelPersistence.Repo
-  alias NovelPersistence.Schemas.{ProviderOutputRecord, ProviderRunRecord}
 
   setup do
-    :ok = Sandbox.checkout(Repo)
-    Sandbox.mode(Repo, {:shared, self()})
-
     on_exit(fn ->
       Application.delete_env(:novel_application, :context_window_overrides)
       Application.delete_env(:novel_application, :context_pressure)
@@ -189,14 +183,6 @@ defmodule NovelApplication.ContextPressureTest do
       assert {:ok, ^no_facts} = ContextPressure.admit_prepared(no_facts)
     end
 
-    test "unknown current count does not borrow a previous real usage" do
-      insert_provider_usage("same-run", 59_381, "splash", "fixture")
-      run = prepared_run(%{input_tokens: nil, quality: :unknown, assessment: :unknown})
-      assert {:ok, policy} = ContextPressure.prepared(run)
-      assert policy.decision == :unverified
-      assert policy.maintenance_due? == nil
-    end
-
     test "invalid W is not silently replaced; hard proof remains independent" do
       Application.put_env(:novel_application, :context_window_overrides, %{"splash" => 0})
       assert {:ok, policy} = ContextPressure.prepared(prepared_run(%{input_tokens: 10_000}))
@@ -237,36 +223,5 @@ defmodule NovelApplication.ContextPressureTest do
       status: :initialized,
       metadata: %{request_capacity: facts}
     }
-  end
-
-  defp insert_provider_usage(run_id, tokens, provider, model) do
-    run_ref = "prun_#{System.unique_integer([:positive, :monotonic])}"
-    call_ref = "pcall_#{System.unique_integer([:positive, :monotonic])}"
-    now = DateTime.utc_now()
-
-    Repo.insert!(%ProviderRunRecord{
-      id: run_ref,
-      provider_call_ref: call_ref,
-      agent_run_id: run_id,
-      purpose: "writer",
-      owner_refs: %{},
-      execution_mode: "event_stream",
-      status: "completed",
-      provider_id: provider,
-      model: model,
-      started_at: now,
-      completed_at: now
-    })
-
-    Repo.insert!(%ProviderOutputRecord{
-      provider_run_id: run_ref,
-      provider_call_ref: call_ref,
-      agent_run_id: run_id,
-      status: "ok",
-      output_type: "text",
-      usage: %{"input_tokens" => tokens, "output_tokens" => 120}
-    })
-
-    :ok
   end
 end
