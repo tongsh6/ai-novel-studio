@@ -117,45 +117,6 @@ defmodule NovelApplication.AuthorVisible.Presenter do
   @spec tool_label(term()) :: String.t()
   def tool_label(code), do: operation_label_text(code)
 
-  @doc "Orchestrator decision_type → 作者可读名。"
-  @spec decision_label(term()) :: String.t()
-  def decision_label(decision_type),
-    do: Text.text(Text.from_display(:decision, decision_type))
-
-  @doc "计划步骤被系统裁决阻止时的作者摘要（工作过程面板）。"
-  @spec blocked_summary(term(), term()) :: String.t()
-  def blocked_summary(tool_code, decision_type) do
-    "系统未允许执行「#{tool_label(tool_code)}」：#{decision_label(decision_type)}。"
-  end
-
-  @doc "工具执行失败后的作者摘要。"
-  @spec tool_failure_summary(term()) :: String.t()
-  def tool_failure_summary(tool_code) do
-    "「#{tool_label(tool_code)}」执行失败，先修订计划再决定后续动作。"
-  end
-
-  @doc "被阻止步骤的作者目标说明。"
-  @spec blocked_step_goal(term()) :: String.t()
-  def blocked_step_goal(tool_code), do: "系统裁决未允许执行「#{tool_label(tool_code)}」"
-
-  @doc "计划步骤开始时的作者摘要。"
-  @spec plan_step_summary(term()) :: String.t()
-  def plan_step_summary(tool_code), do: "正在执行计划步骤：#{tool_label(tool_code)}。"
-
-  @doc """
-  错误码 → 作者可读提示（SSOT error_code 域；未登记码走兜底，不回显内部 code）。
-  """
-  @spec error_label(term()) :: String.t()
-  def error_label(error_code), do: Text.text(Text.from_display(:error_code, error_code))
-
-  @doc "reason code → 作者可读的一行（Why 面板）。"
-  @spec why_line(term()) :: String.t()
-  def why_line(reason_code), do: Text.text(Text.from_display(:reason_code, reason_code))
-
-  @doc "frame_type / decision 等枚举 → 作者可读标签。"
-  @spec frame_label(term()) :: String.t()
-  def frame_label(frame_type), do: Text.text(Text.from_display(:frame_type, frame_type))
-
   @doc "同批已绑定角色事实 → 候选卡标题与中文差异；不改写采纳 payload。"
   @spec character_profile_candidate(map(), map(), [map()]) ::
           {:ok, %{title: String.t(), body: String.t()}} | {:error, atom()}

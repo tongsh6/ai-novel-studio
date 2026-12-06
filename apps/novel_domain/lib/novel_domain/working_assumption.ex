@@ -43,40 +43,6 @@ defmodule NovelDomain.WorkingAssumption do
   def active?(_object), do: false
 
   @doc """
-  OQ2 分级放行：required 事实的假定自动激活（+即时通知作者）；recommended 等作者放行。
-  tier 取 CapabilityFactManifest 的 :required / :recommended。
-  """
-  @spec auto_activate?(atom()) :: boolean()
-  def auto_activate?(:required), do: true
-  def auto_activate?(_tier), do: false
-
-  @doc """
-  激活门禁：只有「tentative + AI 来源 + 不与既有 canon 冲突」的对象可置
-  provisional_active（canon 优先，契约一致性硬性）。`canon_conflict?` 由调用方
-  按对象类型判定（如同名 accepted 角色已存在）。
-  """
-  @spec can_activate?(map(), boolean()) :: boolean()
-  def can_activate?(object, canon_conflict?) when is_map(object) do
-    assumption?(object) and canon_conflict? == false
-  end
-
-  def can_activate?(_object, _canon_conflict?), do: false
-
-  @doc """
-  同批一致性机械校验（盘点产出时）：同名（去空白后精确相等）候选互相矛盾，
-  返回冲突名列表；空列表=互不矛盾。语义类矛盾归模型判断，此处只做机械维。
-  """
-  @spec batch_name_conflicts([map()]) :: [String.t()]
-  def batch_name_conflicts(candidates) when is_list(candidates) do
-    candidates
-    |> Enum.map(&(&1 |> field(:name) |> to_string() |> String.trim()))
-    |> Enum.reject(&(&1 == ""))
-    |> Enum.frequencies()
-    |> Enum.filter(fn {_name, count} -> count > 1 end)
-    |> Enum.map(fn {name, _count} -> name end)
-  end
-
-  @doc """
   寿命追踪（防护③）：激活至今已推进章数达到阈值仍未决 → 应出负债 finding 催办。
   """
   @spec expired?(non_neg_integer(), pos_integer()) :: boolean()

@@ -19,7 +19,7 @@ defmodule NovelApplication.AgentRunOrchestratorTest do
            ]
   end
 
-  test "agent_run_start does not bypass multi-step gate" do
+  test "multi-step plan is not dispatched and downgrades to dialogue" do
     plan = %{
       agent_plan()
       | proposed_actions:
@@ -39,7 +39,7 @@ defmodule NovelApplication.AgentRunOrchestratorTest do
     {decision, _behavior} = ExecutionOrchestrator.decide(frame(), plan)
 
     assert decision.decision_type == :downgrade_to_dialogue
-    assert decision.first_blocking_gate == "action_scope"
+    assert decision.first_blocking_gate == nil
   end
 
   defp frame do

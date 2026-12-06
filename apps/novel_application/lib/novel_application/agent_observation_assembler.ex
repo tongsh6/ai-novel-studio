@@ -36,16 +36,6 @@ defmodule NovelApplication.AgentObservationAssembler do
     |> Enum.map(&attach_main_delivery(&1, turn_result, binding))
   end
 
-  # Cursor is navigation only. A current goal needs a delivered primary result for
-  # every creative step; a revised plan can retain a matching completed prefix.
-  def completion_evidence(run, snapshot) do
-    observations = run |> delivery_matches(snapshot) |> Enum.map(&elem(&1, 1))
-
-    if Enum.all?(observations, &match?(%AgentObservation{}, &1)),
-      do: Enum.map(observations, & &1.observation_id),
-      else: []
-  end
-
   def delivery_matches(run, snapshot) do
     observations =
       if field(run.plan, :goal_version) == run.goal.version and

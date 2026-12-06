@@ -2314,9 +2314,6 @@ defmodule NovelApplication.TurnExecutionService do
     end
   end
 
-  @doc false
-  def prose_progress_text(entries), do: elem(prose_progress_projection(entries), 0)
-
   defp prose_progress_projection(entries) do
     arc =
       entries
@@ -2416,9 +2413,6 @@ defmodule NovelApplication.TurnExecutionService do
   end
 
   # CP4a：规划消费账面——弧光/主线/承诺/情绪的机械摘要 + 延续性要求。
-  @doc false
-  def planning_ledger_digest(entries), do: elem(planning_ledger_projection(entries), 0)
-
   defp planning_ledger_projection(entries) do
     {arc_lines, arc} = arc_digest_lines(entries)
     {conflict_lines, conflicts} = conflict_digest_lines(entries)

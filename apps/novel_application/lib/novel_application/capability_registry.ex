@@ -75,7 +75,4 @@ defmodule NovelApplication.CapabilityRegistry do
           Enum.all?(write_grants, &(&1 in entry.write_scopes))
     end
   end
-
-  @doc "B30：章节结构维护能力的本地目录条目（判断/计划 prompt 目录使用）。"
-  def maintenance_capability_entries, do: @local_entries
 end

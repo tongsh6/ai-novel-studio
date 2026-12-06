@@ -7,7 +7,6 @@ defmodule NovelApplication.ExecutionOrchestrator do
 
   alias NovelApplication.CapabilityRegistry
   alias NovelApplication.GateOrder
-  alias NovelApplication.PlannerBoundary
   alias NovelDomain.BehaviorState
   alias NovelDomain.ConfirmationBinding
   alias NovelDomain.DialogueFrame
@@ -17,23 +16,13 @@ defmodule NovelApplication.ExecutionOrchestrator do
 
   @author_action_ttl_seconds 900
 
-  # gate → decision_type 翻译表（ADR-0005 §Gate 与 decision 的映射）。
-  # GATE-ORDER-CLOSURE 补齐 12 门后按 ADR 映射表收口；未知 gate 仍走保守
-  # require_confirmation（ADR-0005 gate 顺序是开放集合）。
+  # gate → decision_type 翻译表；未知 gate 走保守 require_confirmation。
   @gate_decision_types %{
-    correlation: :fail_with_recovery,
-    envelope_validation: :fail_with_recovery,
     behavior_compatibility: :require_clarification,
-    action_scope: :downgrade_to_dialogue,
-    slot_contract_validation: :require_clarification,
     authority: :require_confirmation,
-    policy_safety: :downgrade_to_dialogue,
     budget: :fail_with_recovery,
     toolbox_availability: :fail_with_recovery,
-    missing_policy: :require_clarification,
-    write_boundary: :require_confirmation,
-    trace_readiness: :fail_with_recovery,
-    turn_result_compat: :fail_with_recovery
+    missing_policy: :require_clarification
   }
   @default_gate_decision_type :require_confirmation
 
@@ -66,10 +55,10 @@ defmodule NovelApplication.ExecutionOrchestrator do
   opts 可带：
 
   - `:confirmation_binding`（ADR-0009 确认 re-gate）：作者确认后重新裁决时传入有效
-    ConfirmationBinding，authority / write_boundary gate 视确认已满足；其余 gate 照常
-    评估，确认不等于裁决一定放行（VS-03 §6）。
-  - `:gate_context`（ADR-0005 GATE-ORDER-CLOSURE）：可选运行期事实——`:frame`、
-    `:behavior_snapshot`、`:read_behavior_snapshot`、`:budget`、`:trace_ready?`、`:idempotency`。
+    ConfirmationBinding，匹配当前行为的 behavior_compatibility 与高风险 authority 视确认已满足；
+    其余 gate 照常评估，确认不等于裁决一定放行（VS-03 §6）。
+  - `:gate_context`：可选运行期事实——`:behavior_snapshot`、`:read_behavior_snapshot`、
+    `:run_allowed_tools`、`:budget`、`:prepare_execution`、`:missing_policy`。
     真实调用点按需接线；缺席的 gate 走「未接线」保守语义，不伪造已检查事实。
   """
   @spec decide(DialogueFrame.t(), MicroPlan.t(), keyword()) ::
@@ -84,26 +73,17 @@ defmodule NovelApplication.ExecutionOrchestrator do
   @doc "Same single decision with the execution facts prepared within the gate chain."
   def decide_with_context(%DialogueFrame{} = frame, %MicroPlan{} = plan, opts) do
     binding = Keyword.get(opts, :confirmation_binding)
-    gate_context = build_gate_context(frame, opts)
+    gate_context = build_gate_context(opts)
     decision_id = NovelFoundation.ID.unique("decision")
     t0 = System.monotonic_time(:millisecond)
     LogEmit.emit(:orchestrator, :decide, :start, %{})
 
-    {decision, behavior, facts} =
-      case PlannerBoundary.validate(frame, plan) do
-        {:error, reason} ->
-          {build_planner_boundary_decision(decision_id, frame, plan, reason), nil, gate_context}
+    {result, facts} = GateOrder.evaluate_with_context(plan, binding, gate_context)
 
-        :ok ->
-          {result, facts} = GateOrder.evaluate_with_context(plan, binding, gate_context)
-
-          {decision, behavior} =
-            result
-            |> decision_from_gate_result(decision_id, frame, plan, binding)
-            |> mark_confirmed_by(binding)
-
-          {decision, behavior, facts}
-      end
+    {decision, behavior} =
+      result
+      |> decision_from_gate_result(decision_id, frame, plan, binding)
+      |> mark_confirmed_by(binding)
 
     LogContext.put_decision(decision_id)
 
@@ -125,12 +105,10 @@ defmodule NovelApplication.ExecutionOrchestrator do
     {decision, behavior, facts}
   end
 
-  # 运行期 gate 事实：frame 恒注入；其余由真实调用点显式提供（见各 flow）。
-  defp build_gate_context(frame, opts) do
+  defp build_gate_context(opts) do
     opts
     |> Keyword.get(:gate_context, %{})
     |> Map.new()
-    |> Map.put(:frame, frame)
   end
 
   @doc """
@@ -143,7 +121,7 @@ defmodule NovelApplication.ExecutionOrchestrator do
     budget = Map.get(run, :budget) || %{}
     consumed = Map.get(run, :consumed_budget) || %{}
 
-    context = %{
+    %{
       run_allowed_tools: NovelDomain.AgentRun.allowed_tools(run),
       budget: %{
         remaining: %{
@@ -153,10 +131,7 @@ defmodule NovelApplication.ExecutionOrchestrator do
         }
       }
     }
-
-    context
     |> attach_behavior_reader(run)
-    |> attach_trace_readiness()
   end
 
   defp attach_behavior_reader(context, run) do
@@ -169,11 +144,6 @@ defmodule NovelApplication.ExecutionOrchestrator do
       _ ->
         context
     end
-  end
-
-  # gate 11 trace readiness 接线：统一持久化 tracer 始终可用，标记本轮 trace 可落库回放。
-  defp attach_trace_readiness(context) do
-    Map.put(context, :trace_ready?, true)
   end
 
   defp remaining_budget(budget, consumed, max_key, consumed_key) do
@@ -252,19 +222,6 @@ defmodule NovelApplication.ExecutionOrchestrator do
     {decision, behavior}
   end
 
-  # 幂等 lineage 命中：不再执行新动作，decision 保留复用的 decision ref。
-  # 真实 replay 复用由 Channel 的 ActionIdempotencyService receipt 承担；gate 层
-  # 只在显式注入 replay 证据时短路（ADR-0005 gate 0 replay_existing）。
-  defp decision_from_gate_result(
-         {:replay_existing, _gate_name, decision_ref, results},
-         decision_id,
-         frame,
-         plan,
-         _binding
-       ) do
-    {build_replay_decision(decision_id, frame, plan, decision_ref, results), nil}
-  end
-
   # ── behavior lifecycle ────────────────────────
 
   defp open_behavior(decision_id, frame, plan, reason) do
@@ -334,16 +291,14 @@ defmodule NovelApplication.ExecutionOrchestrator do
   defp allow_tool_dispatch?(%MicroPlan{} = plan, binding) do
     actions = plan.proposed_actions
 
-    not MicroPlan.multi_step?(plan) and
-      (not MicroPlan.high_risk?(plan) or confirmed?(binding)) and
+    (not MicroPlan.high_risk?(plan) or confirmed?(binding)) and
       length(actions) == 1 and tool_dispatchable?(hd(actions))
   end
 
   defp allow_agent_run_start?(%MicroPlan{} = plan, binding) do
     actions = plan.proposed_actions
 
-    not MicroPlan.multi_step?(plan) and
-      (not MicroPlan.high_risk?(plan) or confirmed?(binding)) and
+    (not MicroPlan.high_risk?(plan) or confirmed?(binding)) and
       length(actions) == 1 and agent_run_start?(hd(actions))
   end
 
@@ -460,63 +415,6 @@ defmodule NovelApplication.ExecutionOrchestrator do
       first_blocking_gate: to_string(gate_name),
       reason_codes: [to_string(decision_type), reason],
       turn_result_policy: %{truthfulness_constraints: truthfulness_constraints_for(decision_type)},
-      gate_order_version: GateOrder.gate_order_version(),
-      gate_results: results
-    }
-  end
-
-  # PlannerBoundary 在 gate 之前失败：仍写入 envelope_validation 的结构化 GateResult，
-  # 保证「validation failure 必须进入 DecisionTrace」（VS-01 §3）不因前置短路丢失。
-  defp build_planner_boundary_decision(decision_id, frame, plan, reason) do
-    result =
-      NovelDomain.GateResult.block(
-        :envelope_validation,
-        1,
-        :hard_block,
-        "planner_boundary_violation",
-        reason,
-        input_refs: %{plan_id: plan.plan_id, frame_ref: plan.frame_ref}
-      )
-
-    %OrchestratorDecision{
-      decision_id: decision_id,
-      turn_id: frame.turn_id,
-      frame_ref: frame.frame_id,
-      plan_ref: plan.plan_id,
-      decision_type: :fail_with_recovery,
-      decision_status: :decided,
-      approved_actions: [],
-      rejected_actions: action_refs(plan.proposed_actions),
-      downgraded_actions: action_refs(plan.proposed_actions),
-      required_author_action: author_action_for(:fail_with_recovery, reason),
-      first_blocking_gate: "planner_boundary",
-      reason_codes: ["fail_with_recovery", reason],
-      turn_result_policy: %{
-        truthfulness_constraints: truthfulness_constraints_for(:fail_with_recovery)
-      },
-      gate_order_version: GateOrder.gate_order_version(),
-      gate_results: [result]
-    }
-  end
-
-  # 幂等 lineage 命中：不再执行新动作，记录复用的已有 decision ref。
-  defp build_replay_decision(decision_id, frame, plan, existing_decision_ref, results) do
-    %OrchestratorDecision{
-      decision_id: decision_id,
-      turn_id: frame.turn_id,
-      frame_ref: frame.frame_id,
-      plan_ref: plan.plan_id,
-      decision_type: :replay_existing,
-      decision_status: :decided,
-      approved_actions: [],
-      rejected_actions: [],
-      downgraded_actions: action_refs(plan.proposed_actions),
-      required_author_action: nil,
-      first_blocking_gate: nil,
-      reason_codes: ["replay_existing", "replay_decision_ref:#{existing_decision_ref}"],
-      turn_result_policy: %{
-        truthfulness_constraints: ["no_action_executed", "reuse_recorded_decision"]
-      },
       gate_order_version: GateOrder.gate_order_version(),
       gate_results: results
     }

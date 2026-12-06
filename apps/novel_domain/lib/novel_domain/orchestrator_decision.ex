@@ -16,7 +16,6 @@ defmodule NovelDomain.OrchestratorDecision do
           | :reply_only
           | :exploration
           | :capability_gap
-          | :replay_existing
   @type decision_status :: :decided | :failed | :emitted
 
   @type action_ref :: %{
@@ -80,9 +79,6 @@ defmodule NovelDomain.OrchestratorDecision do
   def blocks_execution?(%__MODULE__{decision_type: :require_clarification}), do: true
   def blocks_execution?(%__MODULE__{decision_type: :reject}), do: true
   def blocks_execution?(%__MODULE__{decision_type: :fail_with_recovery}), do: true
-
-  # 幂等 replay 不执行新动作（复用已有 decision）；对「本轮是否可执行新动作」而言等价阻断。
-  def blocks_execution?(%__MODULE__{decision_type: :replay_existing}), do: true
   def blocks_execution?(_), do: false
 
   @truthfulness_by_type %{
@@ -99,8 +95,7 @@ defmodule NovelDomain.OrchestratorDecision do
     allow_agent_run: ["agent_run_created", "internal_steps_require_regate"],
     reply_only: ["no_action_executed", "no_behavior_opened", "no_write"],
     exploration: ["no_action_executed", "no_write", "read_only_evidence_preserved"],
-    capability_gap: ["no_action_executed", "no_write", "goal_unfulfilled"],
-    replay_existing: ["no_action_executed", "reuse_recorded_decision"]
+    capability_gap: ["no_action_executed", "no_write", "goal_unfulfilled"]
   }
 
   @doc """

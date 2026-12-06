@@ -89,19 +89,6 @@ defmodule NovelDomain.AgentNextStepDecision do
     |> Map.reject(fn {_key, value} -> is_nil(value) end)
   end
 
-  @doc "机械消费已接收计划步，保留其业务参数、探索参数和风险，不重新解释目标。"
-  @spec from_plan_step(map(), map()) :: {:ok, t()} | {:error, [String.t()]}
-  def from_plan_step(step, attrs) do
-    attrs
-    |> Map.merge(execution_parameters(step))
-    |> Map.put(
-      :exploration_query,
-      Map.get(step, :exploration_query, Map.get(step, "exploration_query"))
-    )
-    |> Map.put(:risk_hint, Map.get(step, :risk_hint, Map.get(step, "risk_hint")) || :low)
-    |> new()
-  end
-
   @spec new(map() | keyword()) :: {:ok, t()} | {:error, [String.t()]}
   def new(attrs) do
     decision = struct(__MODULE__, normalize(attrs))

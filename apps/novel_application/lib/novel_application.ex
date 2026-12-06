@@ -305,10 +305,6 @@ defmodule NovelApplication do
 
   def run_chapter_summary_repair(_work_id), do: :ok
 
-  @doc "返回章节标题读端口：`(work_id) -> 当前作品章节全名列表`（供规划期 target_chapter 精确匹配）。"
-  def persistence_chapter_titles_reader,
-    do: NovelPersistence.WorkspaceContext.chapter_titles_reader()
-
   @doc "返回章索引读端口（B24 CP2）：`(work_id) -> [%{id, seq, title, has_prose}]`。"
   @spec persistence_chapter_index_reader() :: (String.t() -> [map()])
   def persistence_chapter_index_reader,

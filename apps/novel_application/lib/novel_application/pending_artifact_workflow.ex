@@ -1093,8 +1093,7 @@ defmodule NovelApplication.PendingArtifactWorkflow do
           write_intent: :tentative,
           risk_hint: :low
         }
-      ],
-      stop_after_next_action: true
+      ]
     }
   end
 
@@ -2127,8 +2126,6 @@ defmodule NovelApplication.PendingArtifactWorkflow do
     tool = revision_tool(entry)
     frame = frame(judgment, input, run, :execution_candidate, ref)
 
-    # 注意：action_id 会被 MicroPlan.check_forbidden/1 的 inspect 扫描，禁用词表含
-    # "adopted"；用 accepted 命名（本动作修订的是已采纳内容）。
     plan =
       revision_plan(
         frame,

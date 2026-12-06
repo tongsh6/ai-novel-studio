@@ -12,9 +12,8 @@ defmodule NovelDomain.GateResult do
   - `:pass` 通过；
   - `:pass_with_note` 通过但留下风险/降级/trace note；
   - `:soft_block` 不能执行，但可经 clarification / confirmation / dialogue 继续；
-  - `:hard_block` 权限、策略、schema 或不可恢复约束阻断；
-  - `:replay_existing` 幂等命中，复用已有 decision / TurnResult；
-  - `:recoverable_failure` 系统、工具、预算、trace 或状态冲突可恢复。
+  - `:hard_block` 权限、策略或不可恢复约束阻断；
+  - `:recoverable_failure` 工具或预算不足可恢复。
   """
 
   @type outcome ::
@@ -22,7 +21,6 @@ defmodule NovelDomain.GateResult do
           | :pass_with_note
           | :soft_block
           | :hard_block
-          | :replay_existing
           | :recoverable_failure
 
   @type t :: %__MODULE__{
@@ -41,7 +39,6 @@ defmodule NovelDomain.GateResult do
     :pass_with_note,
     :soft_block,
     :hard_block,
-    :replay_existing,
     :recoverable_failure
   ]
 
@@ -76,30 +73,10 @@ defmodule NovelDomain.GateResult do
     build(gate, order, outcome, Keyword.merge(opts, reason_code: reason_code, reason: reason))
   end
 
-  @doc "Build a replay-existing gate result (idempotent lineage hit)."
-  @spec replay_existing(atom(), non_neg_integer(), String.t(), keyword()) :: t()
-  def replay_existing(gate, order, decision_ref, opts \\ []) when is_binary(decision_ref) do
-    build(
-      gate,
-      order,
-      :replay_existing,
-      Keyword.merge(opts, reason_code: "replay_existing_decision", reason: decision_ref)
-    )
-  end
-
   @doc "Whether this gate result stops the gate chain."
   @spec blocking?(t()) :: boolean()
   def blocking?(%__MODULE__{outcome: outcome}),
     do: outcome in [:soft_block, :hard_block, :recoverable_failure]
-
-  @doc "Whether this gate result is a terminal (non-continuing) outcome."
-  @spec terminal?(t()) :: boolean()
-  def terminal?(%__MODULE__{} = result), do: blocking?(result) or replay?(result)
-
-  @doc "Whether this gate result is an idempotent replay hit."
-  @spec replay?(t()) :: boolean()
-  def replay?(%__MODULE__{outcome: :replay_existing}), do: true
-  def replay?(%__MODULE__{}), do: false
 
   @doc """
   JSON-safe projection for DecisionTrace / TurnResult trace summaries / logs.

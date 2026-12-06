@@ -1439,7 +1439,7 @@ defmodule NovelApplication.DialoguePlanningService do
         )
 
       {:blocked, decision, _behavior} ->
-        NovelApplication.BlockedDecisionTrace.record(
+        NovelApplication.TraceWriter.record_blocked_decision(
           frame,
           plan,
           decision,

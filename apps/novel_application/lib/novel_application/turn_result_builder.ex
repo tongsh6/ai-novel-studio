@@ -219,11 +219,6 @@ defmodule NovelApplication.TurnResultBuilder do
     })
   end
 
-  defp maybe_put_orchestrator_decision(result, decision) when is_map(decision),
-    do: Map.put(result, :orchestrator_decision, decision)
-
-  defp maybe_put_orchestrator_decision(result, _decision), do: result
-
   defp maybe_add_tool_result(r, nil), do: r
 
   defp maybe_add_tool_result(r, tr) do
@@ -287,55 +282,6 @@ defmodule NovelApplication.TurnResultBuilder do
     |> Map.put(:adoption_state, adoption_state)
     |> Map.update(:available_actions, actions, &(&1 ++ actions))
     |> Map.update(:ui_cards, [candidate_set_card], fn cards -> cards ++ [candidate_set_card] end)
-  end
-
-  @doc """
-  VS-00E CP3：为“按质量发现重写”产出的修订草稿构建 TurnResult。
-
-  修订草稿与普通待采纳草稿走同一套采纳卡 + available_actions（accept/discard/edit），
-  作者照常逐项采纳；同时携带 revision provenance 供前端标注“这是针对质量问题的修订草稿”，
-  并明确原草稿保留、未写入作品事实（ADR-0020）。
-  """
-  @spec revision_turn_result(String.t(), TentativeArtifactSet.t(), ToolResult.t(), keyword()) ::
-          map()
-  def revision_turn_result(
-        parent_turn_ref,
-        %TentativeArtifactSet{} = artifact_set,
-        %ToolResult{} = tool_result,
-        opts \\ []
-      ) do
-    turn_id = artifact_set.source_turn_ref
-
-    base = %{
-      schema_version: "3.0-draft",
-      turn_id: turn_id,
-      parent_turn_id: parent_turn_ref,
-      frame_ref: "frame_#{turn_id}",
-      assistant_message: %{
-        text:
-          opts[:message] ||
-            "已根据所选质量问题生成修订草稿，供你对比后再决定是否采纳；原草稿保留，未写入作品事实。"
-      },
-      ui_cards: [],
-      frame_summary: %{frame_type: :revision},
-      trace_summary: opts[:trace_summary] || %{},
-      phase: "completed",
-      status: "conversational",
-      available_actions: [],
-      truthfulness: %{
-        tool_called: true,
-        tool_status: :succeeded,
-        tool_name: "prose_writing",
-        artifact_adopted: false,
-        production_write_performed: false,
-        durable_behavior_opened: false
-      }
-    }
-
-    base
-    |> maybe_put_orchestrator_decision(opts[:orchestrator_decision])
-    |> maybe_add_tool_result(tool_result)
-    |> maybe_add_artifacts(artifact_set)
   end
 
   defp artifact_card_title(%TentativeArtifactSet{} = as) do

@@ -11,7 +11,6 @@ defmodule NovelApplication.AuthorActionCommit do
     AdoptionConfirmation,
     AdoptionWorkflow,
     AuthorActionAdmission,
-    AuthorActionTrace,
     FactInventoryProposal,
     ShortAuthorActionReceipt,
     WorkDirectionAdoption
@@ -71,7 +70,7 @@ defmodule NovelApplication.AuthorActionCommit do
     with {:ok, source} <- current_source(input, scope),
          {:ok, action_result, turn_result} <- apply_action(input, source, scope),
          turn_result = scope_result(turn_result, scope),
-         {:ok, trace} <- AuthorActionTrace.attrs(scope, turn_result),
+         {:ok, trace} <- author_action_trace_attrs(scope, turn_result),
          {:ok, :recorded} <- persist_result(scope, turn_result, trace),
          {:ok, result} <-
            ShortAuthorActionReceipt.record(input, scope, action_result, turn_result) do
@@ -180,4 +179,76 @@ defmodule NovelApplication.AuthorActionCommit do
     do: {:error, reason}
 
   defp finish({:error, _reason}, _input, _scope), do: {:error, :author_action_commit_failed}
+
+  # Project existing author-action TurnResult evidence into its formal DecisionTrace.
+  defp author_action_trace_attrs(scope, turn_result) do
+    trace_summary = trace_map_field(turn_result, :trace_summary)
+    trace_ref = trace_map_field(trace_summary, :trace_ref)
+
+    if is_binary(trace_ref) and trace_ref != "" do
+      turn_id = trace_map_field(turn_result, :turn_id)
+
+      {:ok,
+       %{
+         workspace_id: scope.work_id,
+         session_id: scope.session_id,
+         trace_id: trace_ref,
+         turn_id: turn_id,
+         frame_ref:
+           trace_map_field(turn_result, :frame_ref) ||
+             trace_map_field(trace_summary, :frame_ref) ||
+             "author_action:#{turn_id}",
+         plan_ref:
+           trace_map_field(turn_result, :plan_ref) ||
+             trace_map_field(trace_summary, :plan_ref),
+         decision_type: trace_string_field(trace_summary, :decision_type, "author_action"),
+         no_tool_reason:
+           trace_string_field(
+             trace_summary,
+             :no_tool_reason,
+             "author_action_does_not_call_tool"
+           ),
+         no_behavior_reason:
+           trace_string_field(trace_summary, :no_behavior_reason, "author_action_resolved"),
+         no_write_reason:
+           trace_string_field(trace_summary, :no_write_reason, "no production write"),
+         turn_result_ref: turn_id,
+         replay_policy:
+           trace_map_field(trace_summary, :replay_policy) ||
+             %{use_recorded_frame: true, recall_provider: false},
+         redaction_level: "author_safe",
+         tool_trace_refs: trace_ref_list(trace_summary, :tool_trace_refs),
+         behavior_trace_refs: trace_ref_list(trace_summary, :behavior_trace_refs),
+         state_trace_refs: trace_ref_list(trace_summary, :state_trace_refs),
+         event_order: trace_event_order(trace_summary)
+       }}
+    else
+      :skip
+    end
+  end
+
+  defp trace_ref_list(trace_summary, key) do
+    trace_summary |> trace_map_field(key) |> List.wrap() |> Enum.filter(&is_map/1)
+  end
+
+  defp trace_event_order(trace_summary) do
+    case trace_map_field(trace_summary, :event_order) do
+      [_ | _] = events -> Enum.map(events, &to_string/1)
+      _ -> ["author_action_received", "turn_result_emitted"]
+    end
+  end
+
+  defp trace_string_field(map, key, default) do
+    case trace_map_field(map, key) do
+      value when is_binary(value) and value != "" -> value
+      value when is_atom(value) -> Atom.to_string(value)
+      value when not is_nil(value) -> to_string(value)
+      _ -> default
+    end
+  end
+
+  defp trace_map_field(map, key) when is_map(map),
+    do: Map.get(map, key) || Map.get(map, Atom.to_string(key))
+
+  defp trace_map_field(_, _), do: nil
 end

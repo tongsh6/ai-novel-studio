@@ -9,7 +9,6 @@ defmodule NovelApplication.TraceWriter do
   alias NovelApplication.TraceSummaryProjection
   alias NovelCommon.Contracts.ToolRequest
   alias NovelCommon.Contracts.ToolResult
-  alias NovelDomain.BehaviorState
   alias NovelDomain.ContextSourceRef
   alias NovelDomain.DecisionTrace
   alias NovelDomain.DialogueContext
@@ -360,16 +359,39 @@ defmodule NovelApplication.TraceWriter do
     {Map.update(result, :trace_summary, summary, &Map.merge(&1 || %{}, summary)), trace}
   end
 
-  @doc "Attach a behavior lifecycle ref to an already allocated DecisionTrace."
-  @spec attach_behavior(DecisionTrace.t(), BehaviorState.t(), atom()) :: DecisionTrace.t()
-  def attach_behavior(%DecisionTrace{} = trace, %BehaviorState{} = behavior, event_type \\ :open) do
-    ref = behavior_trace_ref(behavior, event_type)
+  @doc """
+  持久化被 gate 阻断的决策 DecisionTrace（不宣称已交付 TurnResult）。
+  """
+  @spec record_blocked_decision(
+          DialogueFrame.t(),
+          MicroPlan.t(),
+          OrchestratorDecision.t(),
+          map(),
+          term()
+        ) :: :ok
+  def record_blocked_decision(
+        %DialogueFrame{} = frame,
+        %MicroPlan{} = plan,
+        %OrchestratorDecision{} = decision,
+        run,
+        trace_persister
+      )
+      when is_map(run) do
+    {trace, _summary} =
+      record_with_decision(frame, plan, decision, %{turn_id: frame.turn_id}, nil)
 
-    %{
+    diagnostic = %{
       trace
-      | behavior_trace_refs: trace.behavior_trace_refs ++ [ref],
-        event_order: append_once(trace.event_order, :behavior_trace_recorded)
+      | turn_result_ref: nil,
+        event_order: Enum.reject(trace.event_order, &(&1 == :turn_result_emitted))
     }
+
+    NovelApplication.TurnInteractionService.persist_trace(
+      diagnostic,
+      Map.get(run, :workspace_id) || Map.get(run, "workspace_id"),
+      Map.get(run, :session_id) || Map.get(run, "session_id"),
+      trace_persister
+    )
   end
 
   # B64：记忆有效窗按目标章的适用性留痕（Why 面板据此说明事实段是否按目标章过滤）。
@@ -418,43 +440,6 @@ defmodule NovelApplication.TraceWriter do
 
   defp maybe_put_reply_record(summary, _), do: summary
 
-  @doc "Record recovery trace when plan generation fails."
-  @spec record_recovery(DialogueFrame.t(), map(), DialogueContext.t() | nil) ::
-          {DecisionTrace.t(), map()}
-  def record_recovery(%DialogueFrame{} = frame, turn_result, _context) do
-    trace_id = allocate_trace_id()
-
-    trace = %DecisionTrace{
-      trace_id: trace_id,
-      turn_id: frame.turn_id,
-      frame_ref: frame.frame_id,
-      decision_type: :fail_with_recovery,
-      no_tool_reason: "micro_plan_generation_failed",
-      no_behavior_reason: "recovery mode: reverted to reply-only",
-      no_write_reason: "plan generation failed, no execution attempted",
-      turn_result_ref: turn_result[:turn_id] || frame.turn_id,
-      replay_policy: %{use_recorded_frame: true, recall_provider: false},
-      redaction_level: :author_safe,
-      event_order: [
-        :author_input_received,
-        :dialogue_frame_validated,
-        :micro_plan_generation_failed,
-        :recovery_fallback,
-        :turn_result_emitted
-      ]
-    }
-
-    summary = %{
-      trace_ref: trace_id,
-      decision_type: :fail_with_recovery,
-      frame_type: frame.frame_type,
-      dialogue_goal: frame.dialogue_goal.summary,
-      recovery: "plan generation failed, reverted to reply_only"
-    }
-
-    {trace, TraceRedactor.author_safe(summary)}
-  end
-
   # ── helpers ───────────────────────────────────
 
   defp decision_type(:creative_exploration), do: :exploration
@@ -471,7 +456,6 @@ defmodule NovelApplication.TraceWriter do
   defp decision_type_for(:reply_only), do: :reply_only
   defp decision_type_for(:exploration), do: :exploration
   defp decision_type_for(:capability_gap), do: :capability_gap
-  defp decision_type_for(:replay_existing), do: :replay_existing
 
   defp no_behavior_reason(:creative_exploration), do: "exploration stays conversational"
 
@@ -683,22 +667,4 @@ defmodule NovelApplication.TraceWriter do
   defp type_name(value) when is_number(value), do: :number
   defp type_name(value) when is_boolean(value), do: :boolean
   defp type_name(_value), do: :term
-
-  defp behavior_trace_ref(%BehaviorState{} = behavior, event_type) do
-    %{
-      trace_status: :summary_level,
-      behavior_ref: behavior.behavior_id,
-      behavior_type: behavior.behavior_type,
-      event_type: event_type,
-      event_turn_ref: behavior.closed_at_turn_ref || behavior.opened_at_turn_ref,
-      decision_ref: behavior.opened_by_decision_ref,
-      target_ref: behavior.target_ref,
-      next_status: behavior.lifecycle_status,
-      required_next_action: behavior.required_next_action
-    }
-  end
-
-  defp append_once(values, value) do
-    if value in values, do: values, else: values ++ [value]
-  end
 end
