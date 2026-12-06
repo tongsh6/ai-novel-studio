@@ -309,53 +309,6 @@ defmodule NovelApplication.AgentRunFlows.ChapterMissionStep do
     )
   end
 
-  def mission_author_success(run, sequence, turn_id, chapter, mission) do
-    mission_ref = ChapterMission.ref(mission) || "mission:#{turn_id}"
-
-    LogEmit.emit(:chapter_mission, :derived, :done, %{
-      turn_id: turn_id,
-      run_id: run.run_id,
-      mission_ref: mission_ref,
-      source: "author",
-      mission_status: mission.status,
-      chapter_seq: Map.get(chapter, :seq),
-      must_advance_count: length(mission.must_advance),
-      must_avoid_count: length(mission.must_avoid),
-      dropped_unbound_count: 0,
-      basis_refs: [],
-      input_ref_count: 0,
-      provider_call_count: 0,
-      narrative_bound: false,
-      persisted: "author_version"
-    })
-
-    {:ok, observation} =
-      AgentObservation.new(%{
-        observation_id: mission_observation_id(run, sequence),
-        run_ref: run.run_id,
-        step_ref: current_step_ref(run, sequence),
-        observation_type: :custom,
-        source_ref: mission_ref,
-        summary: "本章使命采用作者已定版（#{mission.status}），未调用模型推导。",
-        structured_payload: %{
-          stage: :mission_author_version,
-          mission_ref: mission_ref,
-          mission_status: mission.status
-        },
-        evidence_refs: [mission_ref],
-        confidence: 1.0
-      })
-
-    {:ok,
-     %{
-       step: mission_step(run, sequence, "写前推理：采用作者已定使命"),
-       observations: [observation],
-       stage_state: %{chapter_mission: ChapterMission.to_map(mission)},
-       provider_call_count: 0,
-       progress_signature: "#{run.run_id}:chapter_mission:#{turn_id}"
-     }}
-  end
-
   def mission_inputs(run, spec, context, chapter, sources \\ nil) do
     build_inputs(run, spec, context, %{chapter: chapter}, sources, "prose_writing")
   end
@@ -566,7 +519,7 @@ defmodule NovelApplication.AgentRunFlows.ChapterMissionStep do
     observation
   end
 
-  defp mission_step(run, sequence, goal, key \\ :chapter_mission) do
+  defp mission_step(run, sequence, goal, key) do
     {:ok, step} =
       AgentStep.new(%{
         step_id: current_step_ref(run, sequence),
@@ -582,7 +535,7 @@ defmodule NovelApplication.AgentRunFlows.ChapterMissionStep do
     step
   end
 
-  defp mission_observation_id(run, sequence, key \\ :chapter_mission),
+  defp mission_observation_id(run, sequence, key),
     do: "obs_#{run.run_id}_#{sequence}_#{key}"
 
   defp mission_key(:planning), do: :planning_mission

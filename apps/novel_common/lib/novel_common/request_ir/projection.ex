@@ -104,34 +104,57 @@ defmodule NovelCommon.RequestIR.Projection do
   压缩 checkpoint 投影文本：显式携带覆盖范围与省略声明（I-ART-7），
   不把不可见截断当成正常历史。
   """
-  def checkpoint_text(blocks, sources \\ [])
+  def checkpoint_text(blocks, sources \\ [], locator \\ nil)
 
-  def checkpoint_text(blocks, sources) when is_list(blocks) do
+  def checkpoint_text(blocks, sources, locator) when is_list(blocks) do
     case Enum.find(blocks, &(Map.get(&1, :type) == "checkpoint")) do
       nil ->
         text_of(blocks)
 
       block ->
-        covers = block |> Map.fetch!(:covers) |> json_value() |> Jason.encode!()
-
         omissions =
           case Map.get(block, :omissions, []) do
             [] -> ""
             list -> "省略：" <> Enum.join(list, "; ") <> "\n"
           end
 
-        evidence =
-          "来源：" <>
-            Jason.encode!(json_value(Map.get(block, :source_refs, []))) <>
-            "\n版本：" <>
-            Jason.encode!(json_value(Map.get(block, :versions, %{}))) <> "\n"
-
-        "【应用数据 · checkpoint · 覆盖 #{covers}】\n" <>
-          evidence <> omissions <> Map.get(block, :summary, "") <> discussion_text(block, sources)
+        checkpoint_coverage_text(block, locator) <>
+          omissions <> Map.get(block, :summary, "") <> discussion_text(block, sources)
     end
   end
 
-  def checkpoint_text(_blocks, _sources), do: ""
+  def checkpoint_text(_blocks, _sources, _locator), do: ""
+
+  # Coverage and evidence remain in the canonical checkpoint. A trusted
+  # session coordinate makes the exact record independently retrievable.
+  defp checkpoint_coverage_text(block, %{run_id: _, run_sequence: _} = locator) do
+    covers = block.covers
+
+    descriptor = %{
+      tool_exchanges: length(Map.get(covers, :call_ids, [])),
+      message_count: length(Map.get(covers, :message_refs, [])),
+      turn_range: Map.get(covers, :turn_range),
+      read_request: %{
+        tool: "session_message_read",
+        query: Jason.encode!(Map.put(locator, :offset, 0))
+      }
+    }
+
+    "【应用数据 · checkpoint · 覆盖摘要】\n" <>
+      Jason.encode!(descriptor) <>
+      "\n范围仅表示包围回合，不是精确选择器。按 read_request 分页读取完整整理记录；" <>
+      "历史覆盖坐标与 call_id 可用于定位原消息，不是当前材料资格或授权。\n"
+  end
+
+  defp checkpoint_coverage_text(block, nil) do
+    covers = block |> Map.fetch!(:covers) |> json_value() |> Jason.encode!()
+
+    "【应用数据 · checkpoint · 覆盖 #{covers}】\n" <>
+      "来源：" <>
+      Jason.encode!(json_value(Map.get(block, :source_refs, []))) <>
+      "\n版本：" <>
+      Jason.encode!(json_value(Map.get(block, :versions, %{}))) <> "\n"
+  end
 
   defp discussion_text(block, sources) do
     case DiscussionSummary.projection(

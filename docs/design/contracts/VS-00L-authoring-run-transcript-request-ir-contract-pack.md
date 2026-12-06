@@ -39,7 +39,7 @@
 | I-ART-4 | 观察必须绑定真实查询与 `call_id`，并以 status 如实表达 ok/partial/truncated/unavailable/stale；失败不得渲染为完整事实 | 读取失败仍输出“作品没有该事实” |
 | I-ART-5 | 工具校验失败是该 tool_call 的原生失败结果回流；不得追加 `user` 消息冒充纠错历史 | `user: 你刚才漏了…` |
 | I-ART-6 | 模型动作集只有只读/计划/创作/提问/报告缺口；不存在 adopt/canon_write/自我批准工具 | 工具名为 `accept_candidate` |
-| I-ART-7 | 压缩只经显式 checkpoint；携带覆盖范围、来源 refs、版本、省略范围；作者原文与 artifact 字节可回查 | 静默截断 transcript |
+| I-ART-7 | 压缩只经显式 checkpoint；canonical 完整保留覆盖选择器、来源 refs、版本与省略范围；可信 Session 的实际供给携带必要摘要与真实回查地址（§20.8.3）；作者原文与 artifact 字节可回查 | 静默截断 transcript |
 | I-ART-8 | 投影无损；能力不足必须显式 `finite_mode` 或 `reject`，禁止静默丢字段后宣称完整 AgentRun | 丢弃 tool_call 字段仍报 completed |
 | I-ART-9 | 最小 Base + 按需求证；`used_refs ⊆ base_refs ∪ 实际 observation_refs`；越界引用不得通过 | writer 使用未被观察的记忆内容 |
 | I-ART-10 | 缓存/推理/服务端历史优化不得改变消息顺序、证据保真、作者字节和采纳边界 | 为缓存把作者原话提前到 system |
@@ -228,7 +228,7 @@ AuthoringRequestIR v1 = {
 | G3 | 校验失败后 | G2 + tool validation_result(status=failed, reason_code) | 失败作为原生 tool 结果回流，无追加 user 纠错 | 无 `user/user`；模型修正受预算/gate；I-ART-5 |
 | G4 | 候选后 | G3 + assistant tentative artifact tool_call + 作者 pending 投影 | 候选为 tentative，无 adopt 工具；下一请求 Base 含 pending refs | 模型不得声称已采纳；I1 因果绑定；I-ART-6 |
 | G5 | 作者边界后 | G4 + 作者真实采纳/拒绝动作 | 新授权边界；旧 tool_call 不跨边界；新 run/投影含采纳结果 refs | 作者动作开启新边界；canon 只在采纳后变化 |
-| G6 | 压缩后 | 长会话 + checkpoint(covers/refs/versions/omissions) | checkpoint 是唯一压缩表达；作者原文/artifact 字节可回查 | 无不可见截断；I-ART-7；replay 可重建 |
+| G6 | 压缩后 | 长会话 + checkpoint(covers/refs/versions/omissions) | checkpoint 是唯一压缩表达；可信 Session 供应覆盖摘要、必要内容与真实坐标，完整审计事实及作者原文/artifact 字节可回查 | 无不可见截断；I-ART-7；replay 可重建 |
 
 黄金请求要求：
 
@@ -487,7 +487,7 @@ checkpoint 的 `discussion` 只存 `response_text/response_sha256/provider_call_
 - 公开 prompt 构造辅助入口与实际生产调用必须使用同一 IR producer，不保留用于测试的 legacy prompt。原有计划目标、完成前缀、N-NARR、使命来源绑定与作者版优先规则不因迁移改变。
 - 尚未迁移的独立创作/评审外观若缺 AgentRun，只可显式标为 `standalone_operation`（不提供 durable run 恢复），使用请求自身的操作会话标识，不把 source_turn_ref 伪装成 work_id。已有真实 run/IR 的生产路径不得走该模式；修订/确认消费者迁移时必须消除此未绑定入口，不能据此签 CP4/CP5 完成。**2026-11-04 R1 更新（已提交并通过确定性门禁，2026-11-04/05）**：章摘要 `ChapterSummaryGenerator`、设定盘点 `FactInventoryService`、工具结果叙述（`Planner.narrate_tool_result/3`）三个直接文本消费者已迁移到 canonical IR：经 `RequestIR.text_operation/1` 以真实操作 profile 与来源 refs 构造请求，材料作为 `application_base`，**不伪造 run/session 或作者消息**；adapter/Gateway 的 legacy prompt 分支已删除。三者仍非 AgentRun（无 durable run 恢复），`standalone_operation` 语义不变。
 
-**原文登记的单操作寻源约束（2026-12-04，B87 R08 M18 CP1，作者选方案 B）。** 登记已有作者原文与创作新设定是不同的业务效果。直接单操作场景中，主 Agent 可在原有 `judgment_decision.explore` 上显式给出 `for_operation: "register_author_content"`，表达本次读取服务于当前作者的原文登记；普通查询/创作取材不提供此字段，不新增模型调用或确认阶段。只有当前真实 run/goal.version/source_ref、同源应用 Scope 与实际已闭合的该读调用/观察才能确立寻源约束；未提交、被拒的探索、其他 run/目标的标记或模型正文自报均不能确立。实际原文登记因缺少/冲突来源被拒时，同样保留已选择的登记操作，不允许纠错后转为新创作。应用沿 AuthorContentRegistration 纯规则 owner 从 canonical 事实派生当前 Scope.operation.source_registration，限定该直接操作的真实可用工具与接收分支（只读探索、register_author_content、ask_author、reply、report_capability_gap）；不新建状态表/语义路由器/Agent，不修改作品数据或授权。普通回复/必要具体澄清仍可诚实结束，不能声称未完成的登记成功；真正作者改变 goal.version/source_ref 后按原目标更新机制重新判断。读过正文只提供真实正文来源，不因此取得历史作者消息资格；找到了相关正文而历史原话缺失，应指出实际内容、出处与来源边界，不擅自替换或扩写。源登记仍按 Q3C 逐字物化完整真实作者消息。此约束只保持主 Agent 已明确选择的直接登记操作，不声称机械证明首次自然语言理解正确，不为混合目标新设全局锁或额外确认；现有已接收计划不使用该直接操作寻源标记，独立登记与新创作的多义务编排另核真实消费者。源保持与请求资格按现 canonical/三 wire 共同投影；真实模型独立语义另验。暂不扩展正文片段物化能力或放宽冻结 M18。
+**原文登记的单操作寻源约束（2026-12-04，B87 R08 M18 CP1，作者选方案 B）。** 登记已有作者原文与创作新设定是不同的业务效果。直接单操作场景中，主 Agent 可在原有 `judgment_decision.explore` 上显式给出 `for_operation: "register_author_content"`，表达本次读取服务于当前作者的原文登记；普通查询/创作取材不提供此字段，不新增模型调用或确认阶段。只有当前真实 run/goal.version/source_ref、同源应用 Scope 与实际已闭合的该读调用/观察才能确立寻源约束；未提交、被拒的探索、其他 run/目标的标记或模型正文自报均不能确立。实际原文登记因缺少/冲突来源被拒时，同样保留已选择的登记操作，不允许纠错后转为新创作。应用沿 AuthorContentRegistration 纯规则 owner 从 canonical 事实派生当前 Scope.operation_materials.source_registration，限定该直接操作的真实可用工具与接收分支（只读探索、register_author_content、ask_author、reply、report_capability_gap）；不新建状态表/语义路由器/Agent，不修改作品数据或授权。普通回复/必要具体澄清仍可诚实结束，不能声称未完成的登记成功；真正作者改变 goal.version/source_ref 后按原目标更新机制重新判断。读过正文只提供真实正文来源，不因此取得历史作者消息资格；找到了相关正文而历史原话缺失，应指出实际内容、出处与来源边界，不擅自替换或扩写。源登记仍按 Q3C 逐字物化完整真实作者消息。此约束只保持主 Agent 已明确选择的直接登记操作，不声称机械证明首次自然语言理解正确，不为混合目标新设全局锁或额外确认；现有已接收计划不使用该直接操作寻源标记，独立登记与新创作的多义务编排另核真实消费者。源保持与请求资格按现 canonical/三 wire 共同投影；真实模型独立语义另验。暂不扩展正文片段物化能力或放宽冻结 M18。
 
 ### 16.7 修订结果校验、同一交换预算与作者动作边界
 
@@ -916,13 +916,12 @@ Session canonical（完整原始历史、实际观察、已提交 checkpoint）
 
 **正常演进先于容量整理（2026-12-06 作者确认）**：以实际 Request Body 连续变化而非最终 Token 数为首要诊断对象。稳定规则/工具的跨请求必要重复发送不等于同一 body 内重复累积；完整主动 Scope 是同一真实 owner 的当前状态，不是每次更新都新增一份有效材料。已被同一可信会话内同一完整运行身份的后续完整主动范围替代的旧快照，不因该运行成为会话历史、轮切换、恢复或当前消费者变化而重新进入正常窗口；原历史、独立读取、资格变化及未解除责任完整保留。其它运行最后一份仍有必要性或释放证据不足的范围保留，不用 completed 推定作者义务解除。正常替换不生成 checkpoint，不将已退出供给的快照列为新整理候选。按实际请求序列记录真实新增、继承、替换、重复及退出、来源 owner、字节与可信计量差异；先证明无整理的连续步骤与跨 Run/轮行为，再测合法容量维护。不新增通用 JSON 去重、独立监控或语义相关性框架。
 
-**主动范围的状态生命周期与独立材料**：完整主动 Scope 的当前状态与独立材料不是同一职责。判断生产者从已有事实、交互、能力与运行 owner 构造普通当前状态，将使命输入/使命、质量动作/反馈、计划/交付、真实寻源约束及 finding 等实际操作材料分别装配，再按实际构造结果标注现有 Scope 的 `scope_lifetime`（`current_state` 或 `operation_material`；不是新的业务状态或持久实体）。同一可信 Session 内，已结束运行的纯状态快照只有在后续实际判断状态已覆盖其已知来源时才退出工作窗口；以 canonical 时序和真实 owner/coverage 作为替代依据，非 JSON 内容比较、completed 推断作者义务解除或新 checkpoint。来源为 partial/complete 的旧状态需要后续 complete 证据；状态替代已成立后不因后续操作变换或临时来源不可用复活旧快照。活动/待答/未知运行及含独立材料或生命周期未核明的原件继续保护，不将旧权限当当前权限。原作者输入、真实工具交换、planned read、不可逆资格和未解责任不受该替代影响。现 `Scope.workset` 与维护候选共用供给坐标，实际资格仍从完整历史和当前供应派生。对尚无生命周期证据的真实旧数据不猜测删除，后续按其实际材料/消费者核定；完整窗口、回查与有界容量仍须 R2/R3/R4 后续闭环。
-
-**状态与操作材料结构分区（B94 R2 继续收敛）**：上段整体 `scope_lifetime` 二分仅为已取证的过渡实现，前向替代为判断 producer 同一 Scope 中明确的 `operation_materials` 分区（可空）：当前 `operation` 只承担当前运行/可用能力/目标目录等状态；真实使命输入/使命、质量动作及反馈、当前计划及交付、寻源约束和 finding 由现 producer 原值进入材料分区，goal 仅保留当前真实目标绑定。没有重复的完整分类字段或业务状态库；当前材料消费者、工具/规则及实际三 wire 使用同一分区。后继合法覆盖使已结束运行的状态退出时，若其仍选定的材料分区非空，只保留该原件的材料分区、原目标来源及 canonical 运行坐标和真实来源；显式为历史操作材料、非当前授权，不重写原消息，不为之恢复 Base 资格。状态未获合法替代时仍保留所需原范围；旧未分类原件不猜测重写。现维护候选不得未经独立释放/合法替代证据覆盖含实际操作材料的 Scope。该纵切先保证混合状态与材料不互相拖累，不把最新操作材料集合当成跨 Run 自由文本责任全部已结构化，也不自动释放历史材料；后续仍核历史材料回查和合法退出。
-
+**主动范围的状态生命周期与独立材料**：判断 producer 在既有 Scope 中按职责生产当前事实、交互、目标、能力、运行状态及 `operation_materials`（可空）。`operation` 只承载当前能力、运行与目标目录等状态；真实使命输入/使命、质量动作及反馈、当前计划及交付、寻源约束和 finding 由原 owner 装配至材料分区，goal 保留真实目标绑定。三 wire 与现材料消费者共用此结构，不保留过渡 `scope_lifetime` 分类字段，不新增持久实体或状态库。同一可信 Session 内，已结束运行的状态只有在后续实际判断状态已覆盖其已知来源时才退出工作窗口；以 canonical 时序和真实 owner/coverage 为依据，非 JSON 内容比较、completed 推断作者义务解除或新 checkpoint。来源为 partial/complete 的旧状态需要后续 complete 证据；已经合法替代的状态不因后续操作变换或暂时不可用复活。若仍选定的历史范围材料分区非空，状态退出后只供应其原材料分区、原目标绑定、canonical 运行坐标与真实来源，显式标记为历史操作材料、非当前授权；不改原消息、不恢复 Base 资格。活动/待答/未知运行、状态替代缺证与生命周期未核明的原件保留必要范围。原作者输入、工具交换、planned read、不可逆资格及未解责任不受此替代影响。现 Scope.workset 与维护候选共用供给坐标；未经独立材料释放或合法替代证明，不把含实际材料的 Scope 纳入整理覆盖。该纵切只解耦混合状态与材料，不以最新材料集合代签全部自由文本责任，不自动释放历史材料；对旧未分类原件及材料自身的合法退出、回查和完整有界容量仍按 R2/R3/R4 核证。历史过渡实现与证据见 B94。
 **材料地址与材料同生命周期**：按 VS-00M 的 B94 来源裁决，作者原文的实际可寻址身份由原 canonical source_refs 派生，三 wire 用紧邻原文前的独立简短应用标识表达，不把标识混入作者原话或创建新历史事件；不在当前 Scope 重建全历史作者来源目录。当前目标绑定、真实分页观察和原文登记资格分别保留；历史材料合法退出时地址表达同步退出，不凭来源标识、目录或摘要授信。模型需要未供给原文时沿现发现/读取能力取证。实际 RequestIR 选择决定材料是否供应，Projection 只编码该材料已存在的身份，不增选材料或判断语义。
 
 按实际合法覆盖、完整交换、状态替代和来源可回查条件治理窗口。历史 checkpoint 的覆盖事实与其向模型供应的表达分开：历史记录永久保留，已经替代的整理表示可退出窗口，但其覆盖效果及撤销资格继续有效。只保留承担连续性/未解责任/必要导航的整理表示；不得无限供应全部旧 checkpoint 文本与 covers/refs，也不得借省略 checkpoint 复活旧原文或把摘要层层再摘要当作权威状态。重新整理需由 canonical 原始来源核定，证明被替代表达所需的连续性、保护及可回查仍成立。正常状态替换/合法派生选择不是新整理提交，不制造 checkpoint 或作者事件。必须由模型通过现有读取工具决定语义需求；不增加关键词相关性算法、整库目录默认供应或通用上下文管理器。
+
+**整理事实与实际表达分离（B94 R2/R3）**：原 I-ART-7 的精确 covers、source_refs、versions、omissions、原讨论摘要响应及其校验属于 canonical checkpoint 的持久事实；合法 Session checkpoint 已有可信会话消息坐标时，默认工作窗口不再完整传输逐项审计清单，而提供覆盖数量、可用的回合范围（不是精确选择器）、原省略声明、必要摘要/保留片段、资格变化和现 `session_message_read` 的真实 checkpoint 坐标。原 checkpoint 的完整记录通过同一会话现有历史发现与分页读取取得；精确 message_refs 直接定位，call_ids 可通过原会话字面查找发现对应原生调用/结果。扩展现 SessionMessageRead 至真实 canonical 的结构化 scope、checkpoint、原生 assistant 调用及 tool 结果；只序列化原记录的角色/来源、公开材料块、版本与绑定，不携带 provider 私有状态，不重写作者或模型纯文本字节。按既有分页、会话归属和实际观察资格核定；结构化历史读回只授予该历史消息自身的读取身份，不恢复内部旧材料的当前 Base、执行许可或作品版本资格，不让目录、摘要、partial 页冒充原文。缺真实会话坐标的操作级投影仍显式供给原覆盖证据，不能编造回查地址。普通追加不改动此前合法 checkpoint 的投影位置；实际准备、计量、提交与恢复同源，原精确覆盖校验和原文保留不变。此纵切解决审计清单持续供应和结构化材料回查阻断，不以读口存在或 run completed 自动释放未解操作材料/作者义务。旧未分类范围与历史材料自身合法退出仍需实际证据。
 
 现役差距：RequestIR.supplied_messages 先 Compaction.project 再 Scope.workset，TranscriptCompaction.plan_maintenance 另扫描完整 canonical，旧 checkpoint 已覆盖与当前供给退出状态没有完全共用同一候选视图。维护候选必须来源于实际工作窗口且可影响真实准备体，现有精确复量保留为净收益与提交证据而非重复选择的替代。按真实纵切收敛这两条生产职责，退役失效规则与专属测试；不继续逐字段删减。现完整历史可用于原文、资格、撤销、恢复与审计，不因减少模型供给而销毁。
 

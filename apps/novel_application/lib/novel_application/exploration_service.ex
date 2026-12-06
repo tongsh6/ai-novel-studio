@@ -126,7 +126,7 @@ defmodule NovelApplication.ExplorationService do
       query_help:
         ~s(JSON {"run_id":"<来源 run_id>","run_sequence":<来源消息序号>,"offset":0}；续读采用 next_offset，offset 单位为 Unicode grapheme),
       description:
-        "按实际供应的 source/locator 回查当前会话的作者原话或模型纯文本答复；run_id/run_sequence 必须来自真实消息坐标，不能把 turn_id 或摘要当定位；保留原文、来源与分页范围"
+        "按实际 source/locator 回查当前会话作者原话、模型回复、原生调用/结果、Scope 或整理记录；run_id/run_sequence 来自真实消息坐标。结构化历史只表示原记录，不是新读取作品、当前授权或当前版本；完整整理记录可提供精确覆盖坐标，call_id 可继续用 session_message_search 查找原交换。保留来源与分页范围"
     },
     %{
       tool: "memory_recall",
@@ -1280,6 +1280,19 @@ defmodule NovelApplication.ExplorationService do
 
   defp observation_coverage_note("session_message_search", _coverage, _note),
     do: "本次只提供字面匹配或目录中的定位与有限预览；按 read_request 回查实际原文，未命中不能证明相关内容不存在。"
+
+  defp observation_coverage_note(
+         "session_message_read",
+         %{
+           "material_format" => "canonical_json",
+           "range" => %{"start" => first, "end_exclusive" => last},
+           "total_graphemes" => total
+         },
+         _note
+       ) do
+    "覆盖事实：历史结构化原记录的 JSON 表达 Unicode grapheme [#{first}, #{last}) / #{total}；" <>
+      "仅为该历史消息的实际读取，不恢复其内部旧材料资格、当前作品版本或执行授权。"
+  end
 
   defp observation_coverage_note(
          "session_message_read",

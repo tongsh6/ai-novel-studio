@@ -4,7 +4,8 @@ defmodule NovelApplication.SessionMessageRead do
 
   发现按字面词或目录提供有限预览及真实读取坐标，不授予原文来源资格；原文读取
   仍须明确 run/段内序号与 Unicode grapheme offset。作品与会话作用域来自调用方，
-  身份、版本和顺序由 AuthoringSessionLog 校验；不读取摘要或改写 canonical 内容。
+  身份、版本和顺序由 AuthoringSessionLog 校验；作者与模型纯文本逐字读取，实际
+  scope/checkpoint 与原生工具交换按原记录结构读取，不以历史内容授予当前授权。
   """
 
   alias NovelApplication.AuthoringTranscript.Codec
@@ -21,9 +22,9 @@ defmodule NovelApplication.SessionMessageRead do
          {:ok, %{rows: rows}} <- AuthoringSessionLog.fetch_session(session_id),
          {:ok, row, index} <- find_message(rows, work_id, session_id, locator),
          {:ok, validation} <- response_validation(rows, index),
-         {:ok, text} <- visible_text(row),
+         {:ok, text, format} <- visible_text(row),
          :ok <- validate_offset(locator.offset, text) do
-      {:ok, observation(row, text, query, locator.offset, validation)}
+      {:ok, observation(row, text, query, locator.offset, validation) |> describe_format(format)}
     end
   end
 
@@ -83,8 +84,10 @@ defmodule NovelApplication.SessionMessageRead do
 
   defp search_match({row, index}, needle) do
     case visible_text(row) do
-      {:ok, text} ->
-        if needle == "" or String.contains?(text, needle), do: [{row, index, text}], else: []
+      {:ok, text, format} ->
+        if needle == "" or String.contains?(text, needle),
+          do: [{row, index, text, format}],
+          else: []
 
       {:error, :session_message_not_readable} ->
         []
@@ -94,10 +97,17 @@ defmodule NovelApplication.SessionMessageRead do
   defp discovery_items(rows, page, needle) do
     messages = validation_messages(rows)
 
-    Enum.reduce_while(page, {:ok, []}, fn {row, index, text}, {:ok, items} ->
+    Enum.reduce_while(page, {:ok, []}, fn {row, index, text, format}, {:ok, items} ->
       case MessageCoverage.response_validation(messages, index) do
         {:ok, validation} ->
-          {:cont, {:ok, [discovery_item(row, text, needle, validation) | items]}}
+          item = discovery_item(row, text, needle, validation)
+
+          item =
+            if format == :canonical_json,
+              do: Map.put(item, :material_format, "canonical_json"),
+              else: item
+
+          {:cont, {:ok, [item | items]}}
 
         error ->
           {:halt, error}
@@ -236,21 +246,53 @@ defmodule NovelApplication.SessionMessageRead do
     end)
   end
 
-  defp visible_text(%{
-         role: role,
-         message: %{"role" => role, "provenance" => provenance, "blocks" => blocks}
-       })
+  defp visible_text(
+         %{
+           role: role,
+           message: %{"role" => role, "provenance" => provenance, "blocks" => [_ | _] = blocks}
+         } = row
+       )
        when (role == "user" and provenance == "author") or
               (role == "assistant" and provenance == "model") do
-    if is_list(blocks) and blocks != [] and
-         Enum.all?(blocks, &match?(%{"type" => "text", "text" => text} when is_binary(text), &1)) do
-      {:ok, Enum.map_join(blocks, "", &Map.fetch!(&1, "text"))}
-    else
-      {:error, :session_message_not_readable}
+    cond do
+      Enum.all?(blocks, &match?(%{"type" => "text", "text" => text} when is_binary(text), &1)) ->
+        {:ok, Enum.map_join(blocks, "", &Map.fetch!(&1, "text")), :original_text}
+
+      role == "assistant" and Enum.any?(blocks, &match?(%{"type" => "tool_call"}, &1)) ->
+        structured_text(row)
+
+      true ->
+        {:error, :session_message_not_readable}
     end
   end
 
+  defp visible_text(
+         %{
+           role: role,
+           message: %{"role" => role, "provenance" => provenance, "blocks" => [_ | _]}
+         } = row
+       )
+       when (role in ["scope_update", "checkpoint"] and provenance == "application") or
+              (role == "tool" and provenance == "tool_result"),
+       do: structured_text(row)
+
   defp visible_text(_row), do: {:error, :session_message_not_readable}
+
+  # Only the public canonical message contract is read. Provider-private
+  # continuation state is not history material for another model request.
+  defp structured_text(%{message: message}) do
+    fields = Map.take(message, ~w(role provenance blocks source_refs versions base_refs))
+    {:ok, Jason.encode!(fields), :canonical_json}
+  end
+
+  defp describe_format(observation, :original_text), do: observation
+
+  defp describe_format(observation, :canonical_json) do
+    observation
+    |> put_in([:coverage, :material_format], "canonical_json")
+    |> put_in([:facts, :material_format], "canonical_json")
+    |> put_in([:facts, :authority], "historical_only")
+  end
 
   defp validate_offset(offset, text) do
     if offset <= String.length(text),

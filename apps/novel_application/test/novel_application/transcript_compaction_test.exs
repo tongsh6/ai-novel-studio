@@ -148,13 +148,56 @@ defmodule NovelApplication.TranscriptCompactionTest do
     assert Enum.count(compacted.messages, &(&1.role == "checkpoint")) == 1
     assert {:ok, ir} = AuthoringTranscript.to_request_ir(compacted)
     assert :ok = Compaction.validate(ir.messages)
-    assert {:ok, body} = Projection.project(ir, "chat_completions")
+    # The checkpoint remains an exact canonical fact. Its selected expression
+    # supplies the real read address and summary rather than every audit selector.
+    [saved] = Enum.filter(ir.messages, &(&1.role == "checkpoint"))
+    assert [block] = saved.blocks
+    assert block.covers == plan.covers
+    assert block.source_refs == plan.source_refs
+    assert block.versions == plan.versions
 
-    # checkpoint 是唯一压缩表达：模型可见覆盖范围，但被覆盖的工具往返不再出现。
-    refute Enum.any?(body.messages, &(&1.role == "tool"))
-    assert inspect(body) =~ "checkpoint"
-    assert inspect(body) =~ "call-1"
-    assert inspect(body) =~ "2 项已完成操作"
+    for target <- ~w(chat_completions anthropic_messages responses_api) do
+      assert {:ok, body} = Projection.project(ir, target)
+      messages = Map.get(body, :messages) || Map.fetch!(body, :input)
+
+      texts =
+        Enum.flat_map(messages, fn
+          %{role: "user", content: text} when is_binary(text) ->
+            [text]
+
+          %{role: "user", content: blocks} when is_list(blocks) ->
+            for %{text: text} <- blocks, do: text
+
+          _ ->
+            []
+        end)
+
+      assert [checkpoint] =
+               Enum.filter(texts, &String.contains?(&1, "【应用数据 · checkpoint · 覆盖摘要】"))
+
+      assert checkpoint =~ "2 项已完成操作"
+      assert checkpoint =~ "turn-1"
+      assert checkpoint =~ "session_message_read"
+      refute checkpoint =~ "call-1"
+      refute checkpoint =~ "character:1"
+      refute Jason.encode!(body) =~ "call-1"
+      refute Jason.encode!(body) =~ "call-2"
+
+      [_prefix, descriptor | _] =
+        String.split(checkpoint, "\n")
+        |> Enum.drop_while(&(&1 != "【应用数据 · checkpoint · 覆盖摘要】"))
+
+      facts = Jason.decode!(descriptor)
+      assert facts["tool_exchanges"] == 2
+      assert facts["message_count"] == 0
+      assert facts["read_request"]["tool"] == "session_message_read"
+
+      assert Jason.decode!(facts["read_request"]["query"]) == %{
+               "run_id" => saved.canonical_ref.run_id,
+               "run_sequence" => saved.canonical_ref.run_sequence,
+               "offset" => 0
+             }
+    end
   end
 
   test "计划聚合的完整父交换进入 checkpoint 时，版本与来源来自各叶" do

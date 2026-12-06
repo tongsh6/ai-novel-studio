@@ -89,7 +89,12 @@ defmodule NovelCommon.RequestIR.Compaction do
         %{type: "checkpoint"} = block ->
           history = Enum.reverse(previous)
           {:ok, sources} = discussion_sources(history, block.covers)
-          text = Projection.checkpoint_text([block], sources)
+
+          locator =
+            if RequestIR.session_scope(Map.get(message, :canonical_ref, %{})) == :session,
+              do: MessageCoverage.identity(message)
+
+          text = Projection.checkpoint_text([block], sources, locator)
           # This checkpoint's qualification is derived strictly as of its own
           # prefix, not from future scopes or future tool responses.
           qualification = checkpoint_qualification(history ++ [message], effective)
