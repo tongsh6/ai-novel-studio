@@ -894,7 +894,12 @@ defmodule NovelApplication.DialoguePlanningService do
         else: TurnInteractionService.author_input(input, run)
 
     author_text = author_input.text
-    scope = judgment_scope(context, source_input_ref: author_input.turn_id)
+
+    scope =
+      context
+      |> judgment_scope(source_input_ref: author_input.turn_id)
+      |> supply_open_questions(run)
+
     finding = if run.goal.version == 1, do: Map.get(input, :finding_source)
 
     materials = context_materials(context, scope)
@@ -949,6 +954,30 @@ defmodule NovelApplication.DialoguePlanningService do
 
     emit_judgment_prompt_diagnostics(protocol_input)
     protocol_input
+  end
+
+  # Questions are live responsibilities, not historical context snapshots.
+  # Read at actual judgment preparation; a new author input does not answer
+  # an independent run's question or grant its execution rights.
+  defp supply_open_questions(scope, run) do
+    case NovelApplication.persistence_author_question_context_reader() do
+      nil ->
+        scope
+
+      reader ->
+        case reader.(run.work_id, run.session_id) do
+          {:ok, questions} ->
+            scope
+            |> put_in([:context, :open_author_questions], questions)
+            |> put_in([:coverage, :author_questions], %{
+              status: "complete",
+              count: length(questions)
+            })
+
+          {:error, _reason} ->
+            put_in(scope, [:coverage, :author_questions], %{status: "unavailable"})
+        end
+    end
   end
 
   defp restrict_chapter_draft(protocol_input, nil, _spec), do: protocol_input

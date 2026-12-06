@@ -21,30 +21,24 @@ defmodule NovelApplication.AuthorContentRegistration do
   # selection. The actual response consumer uses the current supplied state,
   # not a replay of now-omitted authority snapshots.
   def source_resolution(%RequestIR{supply: %{}} = request) do
-    case RequestIR.Scope.active_supply(request) do
-      %{blocks: [%{type: "scope", content: content}]} ->
-        case get_in(content, ["operation", "source_registration"]) do
-          %{
-            "state" => "resolving",
-            "operation" => "register_author_content",
-            "goal_version" => version,
-            "source_input_ref" => source_ref,
-            "initiated_by_call_ref" => call_ref,
-            "cause" => cause
-          } ->
-            %{
-              goal_version: version,
-              source_input_ref: source_ref,
-              initiated_by_call_ref: call_ref,
-              cause: cause
-            }
-
-          _ ->
-            nil
-        end
-
-      _ ->
-        nil
+    with %{blocks: [%{type: "scope", content: content}]} <-
+           RequestIR.Scope.active_supply(request),
+         %{
+           "state" => "resolving",
+           "operation" => "register_author_content",
+           "goal_version" => version,
+           "source_input_ref" => source_ref,
+           "initiated_by_call_ref" => call_ref,
+           "cause" => cause
+         } <- get_in(content, ["operation", "source_registration"]) do
+      %{
+        goal_version: version,
+        source_input_ref: source_ref,
+        initiated_by_call_ref: call_ref,
+        cause: cause
+      }
+    else
+      _ -> nil
     end
   end
 

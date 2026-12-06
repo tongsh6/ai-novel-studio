@@ -484,7 +484,7 @@ defmodule NovelApplication.TranscriptCompactionTest do
     assert plan.retained_items == 2
   end
 
-  test "当前初始 Scope 在无完整项或只有待完成调用时仍整回合保留" do
+  test "当前范围受保护，已被替代的范围不再成为后续整理候选" do
     transcript =
       base_transcript(run(),
         initial_scope: %{
@@ -507,13 +507,24 @@ defmodule NovelApplication.TranscriptCompactionTest do
                TranscriptCompaction.plan_maintenance(current, keep_recent_items: 0)
     end
 
-    assert {:ok, plan} =
-             transcript
-             |> begin_next_turn()
-             |> TranscriptCompaction.plan_maintenance(keep_recent_items: 0)
+    next = begin_next_turn(transcript)
+    assert {:ok, source} = AuthoringTranscript.to_request_ir(next)
+    assert {:ok, selected} = RequestIR.select_supply(source)
 
-    assert plan.covers.call_ids == []
-    assert [%{run_sequence: 2, role: "scope_update"}] = plan.covers.message_refs
+    assert [1, 2] ==
+             for(
+               %{role: "scope_update", versions: versions} <- source.messages,
+               do: versions["scope_revision"]
+             )
+
+    assert [2] ==
+             for(
+               %{role: "scope_update", versions: versions} <- selected.messages,
+               do: versions["scope_revision"]
+             )
+
+    assert {:ok, :nothing_to_compact} =
+             TranscriptCompaction.plan_maintenance(next, keep_recent_items: 0)
   end
 
   test "只有当前工作回合时维护派生出幂等空结果（不整理）" do

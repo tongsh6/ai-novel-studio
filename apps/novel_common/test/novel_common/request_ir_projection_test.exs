@@ -683,6 +683,76 @@ defmodule NovelCommon.RequestIRProjectionTest do
       end
     end
 
+    test "进入后继运行不复活前一运行已替代的主动状态" do
+      obsolete =
+        runtime_scope(1, "initial_scope")
+        |> put_in([:blocks, Access.at(0), :content, "goal", "text"], "retired-run-state")
+
+      first = session_ir([obsolete | g2_messages()] ++ [runtime_scope(2), runtime_scope(3)])
+      assert {:ok, first_selected} = RequestIR.select_supply(first)
+
+      history =
+        first.messages
+        |> Enum.reject(&(&1.role == "application_base"))
+        |> Enum.map(&put_in(&1.canonical_ref[:run_status], "completed"))
+
+      current_run = %{first.run | run_id: "run-g2", parent_turn_ref: "turn-2"}
+
+      current_author =
+        message(:user, :author, [RequestIR.text_block("继续检查角色。")], %{
+          source_refs: [%{ref: "author_turn:turn-2"}]
+        })
+
+      messages =
+        [hd(g1_messages()) | history] ++ [runtime_scope(1, "initial_scope"), current_author]
+
+      source = %{
+        first
+        | run: current_run,
+          messages: RequestIR.MessageCoverage.annotate(messages, current_run)
+      }
+
+      assert :ok = RequestIR.validate(source)
+      assert {:ok, selected} = RequestIR.select_supply(source)
+
+      for request <- [first_selected, selected] do
+        refute Enum.any?(request.messages, &(&1.role == "checkpoint"))
+      end
+
+      assert [{first.run.run_id, 3}] ==
+               for(
+                 %{role: "scope_update", canonical_ref: ref, versions: versions} <-
+                   first_selected.messages,
+                 do: {ref.run_id, versions["scope_revision"]}
+               )
+
+      assert [{first.run.run_id, 3}, {current_run.run_id, 1}] ==
+               for(
+                 %{role: "scope_update", canonical_ref: ref, versions: versions} <-
+                   selected.messages,
+                 do: {ref.run_id, versions["scope_revision"]}
+               )
+
+      assert length(Enum.filter(source.messages, &(&1.role == "scope_update"))) == 4
+
+      assert Enum.filter(history, &(&1.role in ["user", "assistant", "tool"])) ==
+               Enum.filter(selected.messages, fn msg ->
+                 msg.role in ["user", "assistant", "tool"] and
+                   get_in(msg, [:canonical_ref, :run_id]) == first.run.run_id
+               end)
+
+      assert RequestIR.Scope.active_supply(selected).canonical_ref.run_id == current_run.run_id
+
+      for target <- ["chat_completions", "anthropic_messages", "responses_api"] do
+        assert {:ok, body} = Projection.project(source, target)
+        wire = Jason.encode!(body)
+        assert wire =~ @author_text
+        assert wire =~ "继续检查角色。"
+        assert wire =~ "call-1"
+        refute wire =~ "retired-run-state"
+      end
+    end
+
     test "资格更新在三种真实 wire 中只供给资格，不重复主动 Scope 或改变历史前缀" do
       content = %{
         work_id: "work-1",

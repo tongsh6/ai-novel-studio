@@ -9,6 +9,9 @@ defmodule NovelApplication.AuthorQuestionRoundtripTest do
   }
 
   alias NovelApplication.AgentRunService
+  alias NovelApplication.DialoguePlanningService
+  alias NovelApplication.TestAgenticLoopFixtures, as: Loop
+  alias NovelCommon.RequestIR
 
   alias NovelDomain.{AgentNextStepDecision, AuthorActionInput}
 
@@ -354,6 +357,89 @@ defmodule NovelApplication.AuthorQuestionRoundtripTest do
     assert q["run_id"] == durable
     assert q.status == "open"
     assert Enum.all?(actions, &(&1.enabled == false))
+  end
+
+  test "后续判断供应独立运行的真实待答责任，只解除实际答复的问题", scope do
+    {first, first_source} = start_question(scope)
+    {second, second_source} = start_question(scope)
+
+    request = captured_judgment(scope)
+    assert %RequestIR{supply: %{}} = request
+    content = NovelTest.TestProviderPrompt.scope_content(request)
+    assert content["coverage"]["author_questions"] == %{"status" => "complete", "count" => 2}
+
+    questions = content["context"]["open_author_questions"]
+
+    for {id, source} <- [{first, first_source}, {second, second_source}] do
+      original = source["author_question"]
+      assert question = Enum.find(questions, &(&1["run_id"] == id))
+      assert question["question_ref"] == original["question_ref"]
+      assert question["source_turn_ref"] == original["source_turn_ref"]
+      assert question["goal_version"] == original["goal_version"]
+      assert question["question"] == original["question"]
+      assert question["options"] == original["options"]
+      assert question["answer_available"] == true
+      assert {:error, _} = RequestIR.validate_used_refs(request, [question["question_ref"]])
+    end
+
+    # A new discussion is not an answer to either independent question.
+    assert length(AuthorQuestionService.open_results(scope.work, scope.session)) == 2
+
+    assert {:ok, %{status: "accepted"}} =
+             AuthorQuestionService.reply(scope.work, scope.session, input(first_source, "保留悬念"))
+
+    assert_receive {:continued, %{version: 2}, _}, 2000
+    next = captured_judgment(scope)
+    content = NovelTest.TestProviderPrompt.scope_content(next)
+    assert content["coverage"]["author_questions"] == %{"status" => "complete", "count" => 1}
+
+    assert [%{"run_id" => ^second, "question_ref" => ref}] =
+             content["context"]["open_author_questions"]
+
+    assert ref == second_source["author_question"]["question_ref"]
+
+    assert Enum.any?(AuthorQuestionRepo.results(scope.work, scope.session), fn result ->
+             question = result["author_question"]
+
+             question["run_id"] == first and question["status"] == "answered" and
+               question["question"] == first_source["author_question"]["question"]
+           end)
+
+    assert :ok = AgentRunService.cancel(second)
+    assert_receive {:question_event, :run_cancelled, _}, 2000
+    final = scope |> captured_judgment() |> NovelTest.TestProviderPrompt.scope_content()
+    assert final["coverage"]["author_questions"] == %{"status" => "complete", "count" => 0}
+    assert final["context"]["open_author_questions"] == []
+  end
+
+  defp captured_judgment(scope) do
+    parent = self()
+
+    input = %{
+      work_id: scope.work,
+      workspace_id: scope.work,
+      session_id: scope.session,
+      turn_id: "author-question-context-#{System.unique_integer([:positive])}",
+      text: "讨论当前创作进度。"
+    }
+
+    execution =
+      Loop.scripted_judgment_execution(fn request ->
+        send(parent, {:question_context_request, request})
+        {:narrative, "我们先讨论当前进度。"}
+      end)
+
+    assert {:ok, spec} =
+             DialoguePlanningService.plan_agent_run(
+               input,
+               NovelPersistence.WorkspaceContext.context_fetcher_with_query(),
+               execution
+             )
+
+    assert {:ok, run} = NovelDomain.AgentRun.new(spec.run_attrs)
+    {_context, _result} = Loop.drive_judgment(spec, run, fn _ -> :ok end, session_history: true)
+    assert_receive {:question_context_request, request}
+    request
   end
 
   test "缺失或伪造动作身份诚实拒绝，不使 Channel 查询崩溃", scope do

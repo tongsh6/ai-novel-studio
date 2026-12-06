@@ -294,6 +294,9 @@ defmodule NovelApplication.TurnInteractionService do
     候选目录只提供定位与状态；需要候选正文时用 session_adoptions 读取，不从标题猜测内容。
     已采纳段数、字数与章状态不等于整章或全书叙事完成；完成度与矛盾结论需要对应正文证据。
     author_inputs 和 recent_results 只提供处置与真实采纳元数据；原话来自 canonical 会话消息。
+    open_author_questions 是当前会话中仍待作者处理的真实问题，按 run_id、goal_version 与来源分别绑定。
+    只有原问题的真实答复或关闭事实解除该项责任；新的讨论不自动答复旧问题。answer_available 只说明原作者动作是否可用，
+    不授权模型替作者回答或推进另一运行。未提供该目录或 author_questions coverage 不完整时，不能断言没有待答问题。
     引用保存时系统按 turn_ref 读取完整原文，不把状态元数据当成原文或创作目标已经完成。
     registration 是按原文来源及修订关系计算的实际登记计数：pending_count 或 accepted_count
     大于零时不要重复登记；只有已放弃且没有其它有效版本时才能重新提出。

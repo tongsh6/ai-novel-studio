@@ -11,9 +11,47 @@ defmodule NovelApplication.AuthorQuestionService do
   alias NovelPersistence.{AgentRunLog, AuthorQuestionRepo, WorkSessionRepo}
 
   def open_results(work, session) do
-    AuthorQuestionRepo.results(work, session)
+    AuthorQuestionRepo.results(work, session, :unresolved)
     |> Enum.map(&project(&1, work, session))
     |> Enum.filter(&(field(field(&1, :author_question), :status) == "open"))
+  end
+
+  @doc "Current, read-only question responsibilities for the actual active session."
+  def open_context(work, session) when is_binary(work) and is_binary(session) do
+    case WorkSessionRepo.get_by_work(work, session) do
+      %{status: "ACTIVE"} ->
+        {:ok, Enum.map(open_results(work, session), &context_question/1)}
+
+      _ ->
+        {:error, :author_question_context_unavailable}
+    end
+  rescue
+    _error -> {:error, :author_question_context_unavailable}
+  catch
+    :exit, _reason -> {:error, :author_question_context_unavailable}
+  end
+
+  def open_context(_work, _session), do: {:error, :author_question_context_unavailable}
+
+  defp context_question(result) do
+    question = field(result, :author_question)
+
+    fields = [
+      :question_ref,
+      :run_id,
+      :goal_version,
+      :source_turn_ref,
+      :question,
+      :options,
+      :status
+    ]
+
+    question
+    |> then(fn source -> Map.new(fields, &{&1, field(source, &1)}) end)
+    |> Map.put(
+      :answer_available,
+      Enum.any?(field(result, :available_actions) || [], &(field(&1, :enabled) == true))
+    )
   end
 
   def project(result, work, session) do

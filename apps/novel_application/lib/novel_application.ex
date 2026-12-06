@@ -97,6 +97,11 @@ defmodule NovelApplication do
     if inject_persistence?(), do: NovelPersistence.WorkspaceContext.context_fetcher_with_query()
   end
 
+  @doc "Current unresolved author questions from their existing lifecycle owner."
+  def persistence_author_question_context_reader do
+    if inject_persistence?(), do: &NovelApplication.AuthorQuestionService.open_context/2
+  end
+
   @doc "当前作品/会话的明确行为快照，与作者动作受理共用现有持久读取契约。"
   def persistence_behavior_snapshot_reader do
     if inject_persistence?(), do: &NovelPersistence.WorkSessionRepo.latest_behavior_snapshot/2

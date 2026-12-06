@@ -61,6 +61,13 @@ defmodule NovelApplication.TranscriptCompaction do
     messages = ir.messages
     owner = field(ir.run, :run_id)
     {covered_calls, covered_messages} = covered(messages)
+
+    supplied =
+      MapSet.new(
+        RequestIR.supplied_messages(ir),
+        &MessageCoverage.key(MessageCoverage.identity(&1))
+      )
+
     groups = item_groups(messages, covered_calls, covered_messages)
     {earlier, current} = Enum.split_with(groups, &(&1.index < current_start))
     {kept, older} = split_groups(earlier, max(keep_recent_items(opts) - item_count(current), 0))
@@ -76,7 +83,7 @@ defmodule NovelApplication.TranscriptCompaction do
          {:ok, scopes} <-
            select_scopes(
              messages,
-             covered_messages,
+             supplied,
              owner,
              current_start,
              MapSet.put(protected_turns, current_start)
@@ -147,13 +154,13 @@ defmodule NovelApplication.TranscriptCompaction do
   defp compactable?(group, _messages, owner),
     do: Compaction.exchange_eligible?(group.message, owner)
 
-  defp select_scopes(messages, covered, owner, current_start, protected_turns) do
+  defp select_scopes(messages, supplied, owner, current_start, protected_turns) do
     messages
     |> Enum.with_index()
     |> Enum.map(fn {message, index} -> %{message: message, index: index} end)
     |> Enum.filter(fn %{message: message, index: index} = candidate ->
       message.role == "scope_update" and index < current_start and
-        not MapSet.member?(covered, MessageCoverage.key(MessageCoverage.identity(message))) and
+        MapSet.member?(supplied, MessageCoverage.key(MessageCoverage.identity(message))) and
         MessageCoverage.eligible?(candidate, messages, owner)
     end)
     |> Enum.reduce_while({:ok, []}, fn candidate, {:ok, scopes} ->

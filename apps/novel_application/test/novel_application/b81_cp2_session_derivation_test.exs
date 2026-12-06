@@ -230,8 +230,13 @@ defmodule NovelApplication.B81Cp2SessionDerivationTest do
       scope = assert_history_request!(request, run, "planning_mission")
       assert [initial_scope] = Enum.filter(first.messages, &(&1.role == "scope_update"))
 
-      assert [^initial_scope, %{blocks: [%{content: ^scope}]}] =
+      assert [%{blocks: [%{content: ^scope}]}] =
                Enum.filter(request.messages, &(&1.role == "scope_update"))
+
+      assert Enum.any?(result.stage_state.judgment_transcript.messages, fn message ->
+               RequestIR.MessageCoverage.strip(message) ==
+                 RequestIR.MessageCoverage.strip(initial_scope)
+             end)
 
       refute Map.has_key?(hd(initial_scope.blocks).content["operation"], "mission_inputs")
       assert scope["operation"]["mission_inputs"]["mode"] == "planning"
@@ -418,8 +423,8 @@ defmodule NovelApplication.B81Cp2SessionDerivationTest do
 
   defp message_text(%{blocks: blocks}) do
     Enum.map_join(blocks, "", fn block ->
-      Map.get(block, :text) || get_in(block, [:content, "text"]) ||
-        get_in(block, [:content, :text]) || ""
+      Map.get(block, :text) || get_in(block, [:content, "summary"]) ||
+        get_in(block, [:content, "text"]) || get_in(block, [:content, :text]) || ""
     end)
   end
 

@@ -14,6 +14,10 @@ defmodule NovelApplication.TurnInteractionServiceTest do
   }
 
   alias NovelApplication.AgentRunService
+  alias NovelApplication.AgentRunFlows.AuthoringSession
+  alias NovelApplication.DialoguePlanningService
+  alias NovelApplication.TestAgenticLoopFixtures, as: Loop
+  alias NovelTest.TestProviderPrompt
 
   alias NovelDomain.{AgentNextStepDecision, AgentStep, DecisionTrace, DialogueContext}
 
@@ -62,6 +66,112 @@ defmodule NovelApplication.TurnInteractionServiceTest do
     end)
 
     %{attrs: attrs, store: &InteractionLifecycle.call/2}
+  end
+
+  test "准备之后的采纳处置由同一当前状态供应给实际判断与目标目录", %{attrs: attrs} do
+    previous = Application.get_env(:novel_web, :persistence, [])
+
+    Application.put_env(
+      :novel_web,
+      :persistence,
+      Keyword.put(previous, :inject_real_persistence, true)
+    )
+
+    on_exit(fn -> Application.put_env(:novel_web, :persistence, previous) end)
+
+    old = registration_candidate("old-artifact", "old-author")
+    new = registration_candidate("new-artifact", "new-author")
+    record_adoption_state(attrs, "old-result", [old], [])
+
+    author_text = "  继续讨论人物动机。\n保留前文。  "
+
+    input =
+      Map.merge(Map.take(attrs, [:workspace_id, :work_id, :session_id]), %{
+        text: author_text,
+        turn_id: attrs.parent_turn_ref
+      })
+
+    parent = self()
+
+    execution =
+      Loop.scripted_judgment_execution(fn request ->
+        send(parent, {:responsibility_request, request})
+        {:narrative, "继续讨论。"}
+      end)
+
+    assert {:ok, spec} =
+             DialoguePlanningService.plan_agent_run(
+               input,
+               NovelPersistence.WorkspaceContext.context_fetcher_with_query(),
+               execution
+             )
+
+    assert {:ok, run} = NovelDomain.AgentRun.new(spec.run_attrs)
+    empty = %{stage_state: %{}, observations: [], events: [], stage_sink: fn _ -> :ok end}
+    assert {:execute, prepare, _, _} = spec.next_step_planner.(run, 1, empty)
+    assert {:ok, prepared} = prepare.(run, 1, empty)
+    assert [old_entry] = prepared.stage_state.judgment_context.interaction_state.pending_adoptions
+    assert old_entry["artifact_id"] == "old-artifact"
+
+    # An independent author disposition arrives after mechanical preparation.
+    # Persist the actual lifecycle receipt shape used by the adoption owner.
+    record_adoption_state(attrs, "author-discard", [], [%{old | adoption_status: "DISCARDED"}])
+    record_adoption_state(attrs, "new-result", [new], [])
+
+    snapshot = %{
+      stage_state: prepared.stage_state,
+      observations: prepared.observations,
+      events: [],
+      stage_sink: fn _ -> :ok end,
+      run: run
+    }
+
+    assert {:execute, judge, _, _} = spec.next_step_planner.(run, 2, snapshot)
+    assert {:ok, result} = AuthoringSession.with_request_view(snapshot, &judge.(run, 2, &1))
+    assert result.provider_call_count == 1
+    assert_receive {:responsibility_request, request}
+
+    scope = TestProviderPrompt.scope_content(request)
+    state = scope["context"]["interaction_state"]
+    assert state["pending_adoption_count"] == 1
+    assert [%{"artifact_ref" => "new-artifact"}] = state["pending_adoptions"]
+
+    assert [%{"artifact_ref" => "old-artifact", "adoption_status" => "DISCARDED"}] =
+             state["resolved_adoptions"]
+
+    assert Map.keys(scope["operation"]["pending_artifact_targets"]) == ["new-artifact"]
+    assert scope["operation"]["registered_sources"] == ["new-author"]
+    assert scope["coverage"]["interaction"]["status"] == "complete"
+    assert TestProviderPrompt.author_text(request) == author_text
+  end
+
+  defp registration_candidate(id, author_ref) do
+    %{
+      artifact_id: id,
+      artifact_type: "world_setting",
+      adoption_status: "TENTATIVE",
+      payload: %{
+        registration_source_ref: "author_input:#{author_ref}",
+        items: [%{title: "作者资料", body: "原始创作资料"}]
+      }
+    }
+  end
+
+  defp record_adoption_state(attrs, turn, pending, resolved) do
+    assert {:ok, _} =
+             MemoryLog.record(%{
+               workspace_id: attrs.work_id,
+               session_id: attrs.session_id,
+               role: "assistant",
+               turn_id: turn,
+               content: %{
+                 text: "候选处置。",
+                 turn_result: %{
+                   turn_id: turn,
+                   adoption_state: %{pending: pending, resolved: resolved}
+                 }
+               }
+             })
   end
 
   test "当前作者输入缺失或空白时拒绝，不用应用 goal 合成作者消息", %{attrs: attrs, store: store} do

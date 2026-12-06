@@ -283,12 +283,23 @@ defmodule NovelCommon.RequestIR.Scope do
 
     if RequestIR.session_scope(run) == :session and active_scope?(active) and
          same_owner?(active, run) and active in projected do
-      # The application produces complete active scopes. Older snapshots of
-      # this owner are history, not additional active state. Other runs and
-      # unknown owners retain their evidence until their responsibility is resolved.
+      # Complete state snapshots replace their own earlier versions for the
+      # whole session, not only while their originating run is current.
+      # The latest snapshot of another owner remains protected.
+      latest =
+        Enum.reduce(canonical, %{}, fn message, owners ->
+          case active_scope_owner(message, run) do
+            nil -> owners
+            owner -> Map.put(owners, owner, MessageCoverage.identity(message))
+          end
+        end)
+
       selected =
         Enum.filter(projected, fn message ->
-          message == active or not (active_scope?(message) and same_owner?(message, run))
+          case active_scope_owner(message, run) do
+            nil -> true
+            owner -> Map.fetch!(latest, owner) == MessageCoverage.identity(message)
+          end
         end)
 
       current_qualification(selected, canonical)
@@ -335,6 +346,20 @@ defmodule NovelCommon.RequestIR.Scope do
 
     not is_nil(MessageCoverage.identity(message)) and
       Map.take(message.canonical_ref, keys) == Map.take(run, keys)
+  end
+
+  defp active_scope_owner(message, run) do
+    session_keys = [:work_id, :workspace_id, :session_id]
+
+    with true <- active_scope?(message),
+         %{} <- MessageCoverage.identity(message),
+         %{canonical_ref: ref} <- message,
+         :session <- RequestIR.session_scope(ref),
+         true <- Map.take(ref, session_keys) == Map.take(run, session_keys) do
+      Map.take(ref, session_keys ++ [:run_id, :parent_turn_ref])
+    else
+      _ -> nil
+    end
   end
 
   defp active_scope?(

@@ -4,18 +4,37 @@ defmodule NovelPersistence.AuthorQuestionRepo do
   alias NovelPersistence.{AgentRunLog, AuthorActionReceiptRepo, InteractionLifecycle, Repo}
   alias NovelPersistence.Schemas.{Interaction, WorkSession}
 
-  def results(work, session) do
-    from(i in Interaction,
-      where: i.workspace_id == ^work and i.session_id == ^session and i.role == "assistant",
-      where:
-        fragment(
-          "json_extract(?, '$.turn_result.author_question.question_ref') IS NOT NULL",
-          i.content
-        ),
-      order_by: [asc: i.inserted_at, asc: i.id]
-    )
+  def results(work, session, selection \\ :all) when selection in [:all, :unresolved] do
+    query =
+      from(i in Interaction,
+        where: i.workspace_id == ^work and i.session_id == ^session and i.role == "assistant",
+        where:
+          fragment(
+            "json_extract(?, '$.turn_result.author_question.question_ref') IS NOT NULL",
+            i.content
+          ),
+        order_by: [asc: i.inserted_at, asc: i.id]
+      )
+
+    query
+    |> select_question_history(selection)
     |> Repo.all()
     |> Enum.map(&InteractionLifecycle.project_result/1)
+  end
+
+  # Persisted answers and closures cannot become open again. The application
+  # owner still qualifies every unresolved candidate against its actual run.
+  defp select_question_history(query, :all), do: query
+
+  defp select_question_history(query, :unresolved) do
+    where(
+      query,
+      [i],
+      fragment(
+        "COALESCE(json_extract(?, '$.turn_result.author_question.status'), '') NOT IN ('answered', 'closed')",
+        i.content
+      )
+    )
   end
 
   def source(work, session, turn) do
