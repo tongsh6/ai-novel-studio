@@ -325,63 +325,24 @@ defmodule NovelAgent.CreativeProvider.RealCreativeRoleTaskTest do
     refute rules =~ ~s(- "body"：该章的结构化方向，必须)
   end
 
-  test "plot_outline creation prompt keeps outline domain schema and shared semantics" do
-    task = AuthoringTaskFixtures.task(:outline)
-    ir = captured_prompt(request("plot_outline", :outline_draft, task))
-    prompt = AuthoringTaskFixtures.prompt_text(ir)
+  test "大纲、角色设计及修订统一保留实际操作类型和作者材料" do
+    for {kind, capability, artifact_type} <- [
+          {:outline, "plot_outline", :outline_draft},
+          {:character_design, "character_design", :character_seed}
+        ],
+        operation <- [kind, :revision] do
+      task =
+        AuthoringTaskFixtures.task(operation, %{
+          output_contract: AuthoringTaskFixtures.contract_for(kind),
+          preserve: ["未要求修改的内容逐字保留"]
+        })
 
-    assert_task_prompt(ir, task, "本轮为结构规划")
-    assert prompt =~ "章功能定位："
-    assert prompt =~ "场次：场名｜目标："
-    assert prompt =~ "本次你承担小说大纲规划助手的角色"
-    assert prompt =~ ~s("chapter_ref"（可选）)
-    assert prompt =~ "逐字复制"
-    assert prompt =~ "新规划的章省略该字段"
-    assert prompt =~ "不得自行编造、改写 ref"
-    assert prompt =~ "不得把 ref 拼进 title 或 body"
-  end
-
-  test "plot_outline revision prompt uses revision operation and preserve" do
-    task =
-      AuthoringTaskFixtures.task(:revision, %{
-        output_contract: AuthoringTaskFixtures.contract_for(:outline),
-        preserve: ["未要求修改的内容逐字保留"]
-      })
-
-    ir = captured_prompt(request("plot_outline", :outline_draft, task))
-    prompt = AuthoringTaskFixtures.prompt_text(ir)
-
-    assert_task_prompt(ir, task, "本轮为修订")
-
-    assert TestProviderPrompt.scope_content(ir)["authoring_task"]["preserve"] ==
-             ["未要求修改的内容逐字保留"]
-
-    assert prompt =~ "本次你承担小说大纲修订助手的角色"
-  end
-
-  test "character_design creation prompt keeps narrative_role/domain schema" do
-    task = AuthoringTaskFixtures.task(:character_design)
-    ir = captured_prompt(request("character_design", :character_seed, task))
-    prompt = AuthoringTaskFixtures.prompt_text(ir)
-
-    assert_task_prompt(ir, task, "本轮为角色设计")
-    assert prompt =~ "narrative_role"
-    assert prompt =~ "PROTAGONIST"
-    assert prompt =~ "本次你承担小说角色设计助手的角色"
-  end
-
-  test "character_design revision prompt keeps role schema with revision semantics" do
-    task =
-      AuthoringTaskFixtures.task(:revision, %{
-        output_contract: AuthoringTaskFixtures.contract_for(:character_design)
-      })
-
-    ir = captured_prompt(request("character_design", :character_seed, task))
-    prompt = AuthoringTaskFixtures.prompt_text(ir)
-
-    assert_task_prompt(ir, task, "本轮为修订")
-    assert prompt =~ "narrative_role"
-    assert prompt =~ "本次你承担小说角色设定修订助手的角色"
+      ir = captured_prompt(request(capability, artifact_type, task))
+      scope = TestProviderPrompt.scope_content(ir)
+      assert scope["operation"]["capability"] == capability
+      assert scope["operation"]["artifact_type"] == Atom.to_string(artifact_type)
+      assert scope["authoring_task"]["kind"] == Atom.to_string(operation)
+    end
   end
 
   @tag :s4_d3
@@ -456,15 +417,12 @@ defmodule NovelAgent.CreativeProvider.RealCreativeRoleTaskTest do
     end
   end
 
-  test "character_evolution prompt keeps memory_subtype schema" do
+  test "角色演化出站工具保留独立事件类型" do
     task = AuthoringTaskFixtures.task(:character_evolution)
     ir = captured_prompt(request("character_evolution", :character_evolution_seed, task))
-    prompt = AuthoringTaskFixtures.prompt_text(ir)
-
-    assert_task_prompt(ir, task, "本轮为角色演化记录")
-    assert prompt =~ "memory_subtype"
-    assert prompt =~ "CHARACTER_PROFILE"
-    assert prompt =~ "只记录演化事件，不重建主档案"
+    scope = TestProviderPrompt.scope_content(ir)
+    assert scope["operation"]["capability"] == "character_evolution"
+    assert scope["operation"]["artifact_type"] == "character_evolution_seed"
   end
 
   @tag :r08_world_body
@@ -611,24 +569,6 @@ defmodule NovelAgent.CreativeProvider.RealCreativeRoleTaskTest do
            end)
   end
 
-  test "world_building revision prompt does not reuse new-create template columns" do
-    task =
-      AuthoringTaskFixtures.task(:revision, %{
-        output_contract:
-          AuthoringTaskFixtures.task(:revision).output_contract
-          |> Map.put(:artifact_type, :world_setting)
-      })
-
-    ir = captured_prompt(request("world_building", "world_setting", task))
-    prompt = AuthoringTaskFixtures.prompt_text(ir)
-
-    assert_task_prompt(ir, task, "本轮为修订")
-    assert prompt =~ "本次修订类型：world_setting"
-    refute prompt =~ "逐行包含：设定内容"
-    refute prompt =~ "待作者确认处"
-    assert prompt =~ "本次你承担小说设定修订助手的角色"
-  end
-
   test "unsupported creative tool fails explicitly" do
     request = request("creative_generation", :world_setting, AuthoringTaskFixtures.prose_task())
 
@@ -658,114 +598,33 @@ defmodule NovelAgent.CreativeProvider.RealCreativeRoleTaskTest do
     end
   end
 
-  test "B28: format_only chapter revision renders ordered coverage + no continuation" do
-    task =
-      AuthoringTaskFixtures.task(:revision, %{
-        scope: %{
-          refs: ["draft:d1", "draft:d2"],
-          coverage: :complete,
-          target_chapter_ref: "chapter:ch01",
-          object_kind: :chapter_prose,
-          modification_scope: :format_only,
-          expected_base_versions: [%{ref: "draft:d1", version: 2}]
-        }
-      })
+  test "不同章级修订范围只消费原任务范围与有序版本" do
+    for {modification_scope, author_brief, refs} <- [
+          {:format_only, "只调整第一章的换行，不改文字。", ["draft:d1", "draft:d2"]},
+          {:whole_chapter, "重写第一章全文，保留原有线索。", ["draft:d1", "draft:d2"]},
+          {:target_segments, "把第一章正文第一段改得更紧张，其他段落别动。", ["draft:d1"]}
+        ] do
+      task =
+        AuthoringTaskFixtures.task(:revision, %{
+          scope: %{
+            refs: refs,
+            coverage: :complete,
+            target_chapter_ref: "chapter:ch01",
+            object_kind: :chapter_prose,
+            modification_scope: modification_scope,
+            expected_base_versions: Enum.map(refs, &%{ref: &1, version: 2})
+          }
+        })
 
-    ir = captured_prompt(request("prose_writing", :prose_fragment, task))
-    prompt = AuthoringTaskFixtures.prompt_text(ir)
+      base_request = request("prose_writing", :prose_fragment, task)
+      ir = captured_prompt(%{base_request | creative_brief: author_brief})
+      scope = TestProviderPrompt.scope_content(ir)
+      assert scope["authoring_task"]["scope"]["refs"] == refs
 
-    assert prompt =~ "## 整章仅排版修订（format_only）"
-    scope = TestProviderPrompt.scope_content(ir)["authoring_task"]["scope"]
-    assert scope["refs"] == ["draft:d1", "draft:d2"]
-    assert scope["target_chapter_ref"] == "chapter:ch01"
-    assert scope["modification_scope"] == "format_only"
-    assert prompt =~ "按任务给出的覆盖顺序完整输出"
-    assert prompt =~ "只允许调整分段、标点、排版与空白；不改变任何字句"
-    assert prompt =~ "不得写成续写或“继续往后写”"
-    refute prompt =~ "系统当前没有保证字句不变的独立排版能力"
-    refute prompt =~ ~r/(请|可以)继续往后写/
-  end
+      assert scope["authoring_task"]["scope"]["modification_scope"] ==
+               Atom.to_string(modification_scope)
 
-  test "B28: whole_chapter content revision renders full replacement + preserve others" do
-    task =
-      AuthoringTaskFixtures.task(:revision, %{
-        scope: %{
-          refs: ["draft:d1", "draft:d2"],
-          coverage: :complete,
-          target_chapter_ref: "chapter:ch01",
-          object_kind: :chapter_prose,
-          modification_scope: :whole_chapter,
-          expected_base_versions: [%{ref: "draft:d1", version: 1}]
-        }
-      })
-
-    ir = captured_prompt(request("prose_writing", :prose_fragment, task))
-    prompt = AuthoringTaskFixtures.prompt_text(ir)
-
-    assert prompt =~ "## 整章内容修订"
-    assert prompt =~ "按任务给出的覆盖顺序输出整章的完整替换稿"
-    assert prompt =~ "不得只返回修改片段、摘要或旧稿对照"
-    assert prompt =~ "其余段落/片段逐字保留"
-    assert prompt =~ "不得写成续写或“继续往后写”"
-
-    assert TestProviderPrompt.scope_content(ir)["authoring_task"]["scope"]["modification_scope"] ==
-             "whole_chapter"
-
-    refute prompt =~ ~r/(请|可以)继续往后写/
-  end
-
-  test "B28/B36: target_segments revision only asks for target replacement text (replacement-only)" do
-    task =
-      AuthoringTaskFixtures.task(:revision, %{
-        scope: %{
-          refs: ["draft:d1"],
-          coverage: :complete,
-          target_chapter_ref: "chapter:ch01",
-          object_kind: :chapter_prose,
-          modification_scope: :target_segments
-        }
-      })
-
-    ir = captured_prompt(request("prose_writing", :prose_fragment, task))
-    prompt = AuthoringTaskFixtures.prompt_text(ir)
-
-    assert prompt =~ "## 指定修订片段内容修订（target_segments）"
-    assert prompt =~ "body 是这些来源块的完整替换文本"
-    assert prompt =~ "不输出未选片段"
-    assert prompt =~ "只做要求的修改，不续写"
-    assert prompt =~ "未指定片段由系统逐字保留"
-    assert prompt =~ "每个 item 必须含 target_segment_ids"
-    refute prompt =~ "不得只返回修改片段"
-    refute prompt =~ "按任务给出的覆盖顺序输出指定片段/段落的完整替换稿"
-    # 整章/format_only 的旧语义不应出现在 target_segments guidance 中。
-    refute prompt =~ "## 整章内容修订"
-    refute prompt =~ "## 整章仅排版修订（format_only）"
-  end
-
-  test "B36 CP3 real wording: target_segments prompt carries 改第一段/其余段落别动 and replacement-only contract" do
-    cp3_wording =
-      "把第03章：黑市调频师的正文第一段改得更紧张，只改这一段，其他段落别动。"
-
-    task =
-      AuthoringTaskFixtures.task(:revision, %{
-        scope: %{
-          refs: ["draft:d1"],
-          coverage: :complete,
-          target_chapter_ref: "chapter:ch01",
-          object_kind: :chapter_prose,
-          modification_scope: :target_segments
-        }
-      })
-
-    base_request = request("prose_writing", :prose_fragment, task)
-    ir = captured_prompt(%{base_request | creative_brief: cp3_wording})
-    prompt = AuthoringTaskFixtures.prompt_text(ir)
-
-    assert TestProviderPrompt.scope_content(ir)["operation"]["creative_brief"] == cp3_wording
-    assert prompt =~ "body 是这些来源块的完整替换文本"
-    assert prompt =~ "不输出未选片段"
-    assert prompt =~ "只做要求的修改，不续写"
-    refute prompt =~ "不得只返回修改片段"
-    refute prompt =~ "输出整章完整替换稿"
+      assert scope["operation"]["creative_brief"] == author_brief
+    end
   end
 end

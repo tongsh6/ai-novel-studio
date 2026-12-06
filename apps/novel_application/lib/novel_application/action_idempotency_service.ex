@@ -1,10 +1,9 @@
 defmodule NovelApplication.ActionIdempotencyService do
   @moduledoc """
-  Application boundary for author action idempotency.
+  Application boundary for persisted author-action receipts.
 
-  It combines the pure key rules with the persistence receipt repository when
-  real persistence is enabled. Callers still keep an in-process ledger for fast
-  duplicate suppression inside the same Channel process.
+  Actual durable receipts are the single replay authority. Current semantic identity
+  and the committed execution or business effect must qualify before replay.
   """
 
   alias NovelApplication.ActionIdempotencyLedger
@@ -25,8 +24,7 @@ defmodule NovelApplication.ActionIdempotencyService do
   end
 
   defp lookup_other(input, scope) do
-    with true <- input.action_type == "adjudicate_finding" or inject_persistence?(),
-         {:ok, attrs} <- ActionIdempotencyLedger.key_attrs(input, scope),
+    with {:ok, attrs} <- ActionIdempotencyLedger.key_attrs(input, scope),
          true <- is_binary(attrs.work_id) do
       case NovelPersistence.AuthorActionReceiptRepo.get(attrs) do
         nil -> :miss
@@ -140,8 +138,7 @@ defmodule NovelApplication.ActionIdempotencyService do
   end
 
   @doc """
-  把已持久 receipt 投影为调用方可见回执；新记录按真实 run/child 结果读取，
-  旧记录保留 payload-only 历史边界。
+  把当前完整语义 receipt 投影为调用方可见回执；缺少当前版本的历史记录不授权重放。
   """
   @spec project(struct(), AuthorActionInput.t(), scope()) ::
           {:duplicate, map()} | {:conflict, map()} | {:error, term()}
@@ -152,36 +149,11 @@ defmodule NovelApplication.ActionIdempotencyService do
     result = receipt.result || %{}
 
     case ActionIdempotencyLedger.admission_version(result) do
-      :legacy ->
-        legacy_receipt(receipt, input)
-
       {:supported, _version} ->
         project_admitted_receipt(receipt, input, scope)
 
       {:unsupported, version} ->
         {:error, {:unsupported_admission_version, version}}
-    end
-  end
-
-  # 旧记录只有 payload-only 摘要：保留历史回放边界，不投影/补造运行事实。
-  defp legacy_receipt(_receipt, %{action_type: "choose_candidate"}),
-    do: {:error, :legacy_direction_receipt_missing_semantic_evidence}
-
-  defp legacy_receipt(_receipt, %{action_type: "adjudicate_finding"}),
-    do: {:error, :legacy_finding_receipt_missing_semantic_evidence}
-
-  defp legacy_receipt(receipt, input) do
-    result = receipt.result || %{}
-
-    entry =
-      receipt |> NovelPersistence.AuthorActionReceiptRepo.entry_from_record() |> sanitize_entry()
-
-    stored_digest = result["payload_digest"] || result[:payload_digest]
-
-    cond do
-      is_nil(stored_digest) -> {:duplicate, entry}
-      stored_digest == ActionIdempotencyLedger.payload_digest(input) -> {:duplicate, entry}
-      true -> {:conflict, entry}
     end
   end
 
@@ -473,29 +445,5 @@ defmodule NovelApplication.ActionIdempotencyService do
     String.to_existing_atom(key)
   rescue
     ArgumentError -> key
-  end
-
-  @spec record(AuthorActionInput.t(), scope(), map()) :: :ok | {:error, term()}
-  def record(%AuthorActionInput{} = input, scope, result) when is_map(result) do
-    persisted_result =
-      result
-      |> Map.put(:payload_digest, ActionIdempotencyLedger.payload_digest(input))
-      |> then(&NovelApplication.ApprovalAudit.enrich(input, &1))
-
-    with true <- inject_persistence?(),
-         {:ok, attrs} <- ActionIdempotencyLedger.key_attrs(input, scope),
-         {:ok, _receipt} <-
-           NovelPersistence.AuthorActionReceiptRepo.record(attrs, persisted_result) do
-      :ok
-    else
-      false -> :ok
-      :skip -> :ok
-      {:error, reason} -> {:error, reason}
-    end
-  end
-
-  defp inject_persistence? do
-    Application.get_env(:novel_web, :persistence, [])
-    |> Keyword.get(:inject_real_persistence, false)
   end
 end

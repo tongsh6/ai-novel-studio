@@ -57,6 +57,20 @@ defmodule NovelApplication.ProviderActivityProjector do
   # 仅真实 Gateway dependency 有物理身份和 dispatch 边界。普通业务 step 由当前 Server
   # 核 grant；维护的来源资格仍由其现有专用 admission 合并同一资源事务。
   defp bind_admission(
+         %Execution{gateway_opts: opts} = dependency,
+         %{maintenance_only: true} = snapshot,
+         _opts
+       )
+       when is_list(opts) do
+    {:ok, bound} =
+      dependency
+      |> bind_maintenance(snapshot)
+      |> Execution.with_admission(fn _ -> {:error, :maintenance_only} end)
+
+    bound
+  end
+
+  defp bind_admission(
          %Execution{gateway_opts: gateway_opts} = dependency,
          %{run: %AgentRun{current_step_ref: step} = run, provider_admission: admit} = snapshot,
          opts
@@ -64,18 +78,26 @@ defmodule NovelApplication.ProviderActivityProjector do
        when is_list(gateway_opts) and is_binary(step) and is_function(admit, 3) do
     context = provider_run_context(snapshot, opts)
     owners = Map.merge(context, %{goal_version: run.goal.version, runtime_admission: "agent_run"})
-    snapshot = Map.put(snapshot, :maintenance_dependency, dependency)
 
     {:ok, bound} =
       dependency
       |> Execution.with_owner_refs(owners)
-      |> Execution.with_request_preflight(&AgentRunMaintenance.preflight(&1, &2, &3, snapshot))
+      |> bind_maintenance(snapshot)
       |> Execution.with_admission(&admit.(&1, context, nil))
 
     bound
   end
 
   defp bind_admission(dependency, _snapshot, _opts), do: dependency
+
+  defp bind_maintenance(dependency, snapshot) do
+    snapshot = Map.put(snapshot, :maintenance_dependency, dependency)
+
+    Execution.with_request_preparation(
+      dependency,
+      &AgentRunMaintenance.prepare_execution(&1, &2, snapshot)
+    )
+  end
 
   # VS-00L §16.12：同一批 run/event/output 先由唯一持久边界提交，成功后才发布
   # 对应 stage 进展。失败保留真实模型结果，只记录不含原文的安全诊断，不重发

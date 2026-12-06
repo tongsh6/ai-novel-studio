@@ -51,8 +51,8 @@ defmodule NovelPersistence.AuthorActionReceiptRepo do
   @doc """
   原子受理的严格插入：唯一冲突不返回既有 receipt，而是明确 `:duplicate`。
 
-  调用方必须自行区分同语义回放与异语义冲突；该接口不更新既有行，也不把
-  异 payload 吞成成功。普通作者动作仍沿用 `record/2` 的兼容语义。
+  调用方必须自行区分同语义回放与异语义冲突；不更新既有行，不把异 payload 吞成成功。
+  当前短动作、确认、运行受理及预算使用严格插入；独立作者问题回复事务仍消费 record/2。
   """
   @spec insert_strict(map(), map()) ::
           {:ok, AuthorActionReceipt.t()}

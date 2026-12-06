@@ -2,7 +2,7 @@ defmodule NovelApplication.AU09WorkDirectionTest do
   use ExUnit.Case, async: false
 
   alias Ecto.Adapters.SQL.Sandbox
-  alias NovelApplication.{AuthorActionCommit, DialogueGateway, WorkService}
+  alias NovelApplication.{AuthorActionCommit, WorkDirectionAdoption, WorkService}
   alias NovelDomain.AuthorActionInput
   alias NovelFoundation.Enums.MemoryType
   alias NovelPersistence.{MemoryLog, MemoryRecallRepo, Repo, WorkSessionRepo}
@@ -107,9 +107,9 @@ defmodule NovelApplication.AU09WorkDirectionTest do
     assert direction_memories(other_work.id) == []
   end
 
-  test "a direct production gateway invocation cannot bypass formal action commit", %{work: work} do
+  test "direct direction adoption cannot bypass the formal action transaction", %{work: work} do
     assert {:error, :direction_requires_author_action_commit} =
-             DialogueGateway.handle_action(direction_input(), direction_source(work.id))
+             WorkDirectionAdoption.apply(direction_input(), direction_source(work.id))
 
     assert direction_memories(work.id) == []
   end

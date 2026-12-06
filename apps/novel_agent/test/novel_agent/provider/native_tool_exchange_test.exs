@@ -1,6 +1,7 @@
 defmodule NovelAgent.Provider.NativeToolExchangeTest do
   use ExUnit.Case, async: true
 
+  alias NovelAgent.Provider.Execution
   alias NovelAgent.Provider.NativeToolExchange
   alias NovelCommon.RequestIR
 
@@ -18,6 +19,46 @@ defmodule NovelAgent.Provider.NativeToolExchangeTest do
     assert RequestIR.Tools.tool_choice(prompt) == @tool
     assert {:ok, ["first"]} = RequestIR.pending_call_ids(session.request_ir)
     assert session.provider_result.tool_calls |> hd() |> Map.get(:id) == "first"
+  end
+
+  test "选定请求只用于解析，完整历史仍以新增响应追加" do
+    initial = request_ir()
+
+    history = [
+      RequestIR.message(:user, :author, [RequestIR.text_block("先讨论旧人物。")]),
+      RequestIR.message(:assistant, :model, [RequestIR.text_block("已完成旧人物的讨论。")])
+    ]
+
+    source = %{initial | messages: history ++ initial.messages}
+
+    # The execution dependency returns its adopted request, not the canonical
+    # source. This verifies the real exchange consumer, not the selection policy.
+    provider = %Execution{
+      execute_fn: fn request ->
+        selected = %{request | messages: initial.messages}
+
+        {:ok,
+         %{
+           result: native_result("new-call", %{plan: "继续当前目标"}),
+           actual_request: selected,
+           committed_messages: []
+         }}
+      end
+    }
+
+    parser = fn response, 1, actual ->
+      assert actual.messages == initial.messages
+      parse_plan(response)
+    end
+
+    assert {%{status: :ok, value: "继续当前目标"}, session} =
+             NativeToolExchange.run(source, provider, @tool, parser, &error_result/2)
+
+    assert Enum.take(session.request_ir.messages, length(source.messages)) == source.messages
+    assert length(session.request_ir.messages) == length(source.messages) + 1
+    assert session.request_ir.tools == source.tools
+    assert session.request_ir.refs == source.refs
+    assert {:ok, ["new-call"]} = RequestIR.pending_call_ids(session.request_ir)
   end
 
   test "发送前校验失败不消耗 Provider 调用，也不发重试通知" do

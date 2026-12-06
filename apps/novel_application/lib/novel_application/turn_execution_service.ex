@@ -2,7 +2,7 @@ defmodule NovelApplication.TurnExecutionService do
   @moduledoc """
   Application service for the tool execution portion of a v3 turn.
 
-  DialogueGateway delegates approved tool execution here. The service constructs
+  The AgentRun execution flow delegates approved tool execution here. The service constructs
   ToolRequest, invokes the agent toolbox, assembles tentative artifacts, records
   trace, and builds the final TurnResult.
   """

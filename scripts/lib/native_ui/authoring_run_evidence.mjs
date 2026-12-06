@@ -12,7 +12,6 @@ import {
   assertCommonEvidence,
   assertProviderAndWire,
   axText,
-  behaviorAssertions,
   broadcastFrames,
   checkProductionFingerprint,
   evidenceBoundary,
@@ -23,8 +22,7 @@ import {
   sha256,
   turnFacts,
   withDb,
-  write,
-  writeNativeFrames,
+  assertNativeFrames,
   writeNativeSummary,
 } from "./scenario_evidence.mjs";
 import { authoringScope, readAuthoringHistory } from "./authoring_history_evidence.mjs";
@@ -215,14 +213,11 @@ export function explorationFacts(wire, scope) {
   return explorationResult(events);
 }
 
-export function verificationExtra({ checks, common, turnId, turnIds, behavior }) {
+export function verificationExtra({ common, turnId, turnIds, behavior }) {
   return {
     turn_id: turnId,
     turn_ids: turnIds,
-    behavior: {
-      assertions: behaviorAssertions(checks),
-      ...behavior,
-    },
+    behavior,
     evidence_boundary: evidenceBoundary(),
     wait_ledger: common.ledger,
     screenshots: common.ui.screenshots,
@@ -234,8 +229,7 @@ export function finishVerification(
   { checks, measured, sliceId, label, successPrefix = null, extra },
 ) {
   assertAllChecks(checks, label);
-  writeNativeFrames(dir);
-  write(dir, "native-b71-checks.json", { checks, failed: [], measured });
+  assertNativeFrames(dir);
   writeNativeSummary(dir, { sliceId, checks, measured, extra });
   if (successPrefix) {
     console.log(`${successPrefix}: ${Object.keys(checks).length}/${Object.keys(checks).length}`);
@@ -467,14 +461,6 @@ export function g2UsageReport({ config, pages, candidate, refs }) {
 }
 
 // 修订批次只读 DB 读取：按明确 run/receipt/turn/trace 身份读取，不按“最新”猜。
-export function readRunRecord(dir, runId) {
-  return withDb(dir, (db) => {
-    const rows = all(db, "SELECT * FROM agent_runs WHERE id = ?", [runId]);
-    assert.equal(rows.length, 1, `run 读取: ${runId} 必须恰好一行`);
-    return rows[0];
-  });
-}
-
 export function readActionReceipt(dir, { receiptId, workId, sessionId }) {
   return withDb(dir, (db) => {
     const rows = all(

@@ -1,24 +1,30 @@
+Code.require_file(Path.expand("../support/transcript_compaction_helper.exs", __DIR__))
+
 defmodule NovelApplication.AutoMaintenanceTest do
   @moduledoc """
-  B71 安全点自动维护（VS-00L §16.16 第 2 类入口；§18 a–h）。
-
-  覆盖：真实 usage 压力下安全点自动整理更早的已完成交换（事件 + checkpoint 同边界，
-  原文保留）；阈值未到/usage 未知/当前工作回合/配置关闭 不触发；保留最近 K 项；
-  未完成交换不压缩；幂等；失败保留原文且同源不重发；事件 payload 无技术词。
+  B94 请求前统一维护（VS-00L §20）：真实 runtime、实际准备体及隔离持久事务。
+  历史 usage 不是触发源。原文、当前/未闭合交换、最近项、幂等、取消、
+  作者安全事件、恢复与业务结果发布顺序保持独立断言。
   """
 
   use ExUnit.Case, async: false
 
   alias Ecto.Adapters.SQL
   alias Ecto.Adapters.SQL.Sandbox
-  alias NovelAgent.Provider.{Execution, RuntimeConfig}
-  alias NovelApplication.AgentRunFlows.AuthoringSession
-  alias NovelApplication.AgentRunService
-  alias NovelApplication.AuthoringTranscript
-  alias NovelApplication.TestAuthoringSessionFixtures
-  alias NovelApplication.WorkSessionService
+  alias NovelAgent.Provider.Execution
+
+  alias NovelApplication.{
+    AgentRunService,
+    AuthoringSessionHistory,
+    AuthoringTranscript,
+    ProviderActivityProjector,
+    TestAuthoringSessionFixtures,
+    TestTranscriptCompaction,
+    TranscriptCompaction,
+    WorkSessionService
+  }
+
   alias NovelCommon.RequestIR
-  alias NovelCommon.RequestIR.Projection
   alias NovelDomain.AgentNextStepDecision
   alias NovelPersistence.AgentRunLog
   alias NovelPersistence.InteractionLifecycle
@@ -30,10 +36,12 @@ defmodule NovelApplication.AutoMaintenanceTest do
   alias NovelPersistence.WorkSessionRepo
 
   @provider "stub"
-  # 测试替身不是供应商事实，不在窗口表内；未知 provider 用保守窗口 32k 兜底。
-  # 24k tokens = 75%，越过维护线（0.70）。
+  # Independent deterministic transport counts; not vendor tokenizer evidence.
   @due_tokens 24_000
   @low_tokens 5_000
+  @early_detail "早期讨论提出从三个次要人物的行动切入，但这只是可概括的备选方向。"
+  @retained_obligation "稍后我会确认动机。"
+  @early_discussion @early_detail <> "\n" <> @retained_obligation
 
   setup do
     :ok = Sandbox.checkout(Repo)
@@ -48,12 +56,14 @@ defmodule NovelApplication.AutoMaintenanceTest do
     :ok
   end
 
-  test "T1：真实压力下安全点自动整理更早交换并投影作者安全记录" do
+  test "T1：本次真实准备体触发整理，发送前原子提交作者安全记录" do
     run_id = unique_run_id()
     transcript = multi_turn_transcript(run_id, earlier: 5, current: 1)
 
-    insert_provider_usage(run_id, @due_tokens)
-    assert {:ok, ^run_id} = start_run(run_id, [step_with_transcript(transcript)])
+    assert {:ok, ^run_id} = start_measured_run(transcript)
+    assert_receive {:business_dispatched, body, events}, 2_000
+    assert [_] = events
+    assert tool_ids(body) == ["call-3", "call-4", "call-5", "call-6"]
     wait_until(fn -> terminal_run?(run_id) end, 5_000)
 
     assert [record] = checkpoint_events(run_id)
@@ -62,26 +72,21 @@ defmodule NovelApplication.AutoMaintenanceTest do
     assert record.payload["retained_items"] == 4
     assert record.payload["scope"] == "earlier_work_turns"
     assert record.payload["sources"] == []
-
     payload_text = inspect(record.payload)
     refute payload_text =~ "token"
     refute payload_text =~ "call-"
     refute Enum.any?(Map.values(record.payload), &(is_binary(&1) and &1 =~ "%"))
 
-    run = AgentRunLog.get_run(run_id)
-    restored = TestAuthoringSessionFixtures.persisted_transcript(run)
-    assert Enum.any?(restored.messages, &(&1.role == "checkpoint"))
-    # 原文保留：被整理 exchange 的 observation 仍在 canonical 记录中。
-    assert inspect(restored.messages) =~ "call-1"
-    assert {:ok, _state} = AgentRunService.state(run_id)
+    restored = TestAuthoringSessionFixtures.persisted_transcript(run_id)
+    assert Enum.reject(restored.messages, &(&1.role == "checkpoint")) == transcript.messages
+    assert Enum.count(restored.messages, &(&1.role == "checkpoint")) == 1
+    assert {:ok, %{run: %{status: :completed}}} = AgentRunService.state(run_id)
   end
 
-  test "T2b：跨 run 会话历史在安全点被维护（checkpoint covers 更早 run 的交换）" do
-    # 更早 run 的 canonical 历史直接播种到会话存储（不启动执行）。
+  test "T2b：跨 run 历史整理进入实际请求，原段字节不变" do
     prior_id = unique_run_id()
     prior = multi_turn_transcript(prior_id, earlier: 5, current: 0, second_turn: false)
     assert :ok = TestAuthoringSessionFixtures.append_segment!(prior, status: "completed")
-
     run_id = unique_run_id()
 
     transcript =
@@ -92,166 +97,154 @@ defmodule NovelApplication.AutoMaintenanceTest do
       )
       |> AuthoringTranscript.append_author_turn("继续。", "author_turn:turn-2b")
 
-    insert_provider_usage(run_id, @due_tokens)
-    parent = self()
-
-    next_step = fn _run, _sequence, snapshot ->
-      request = AuthoringSession.request_ir(snapshot)
-      send(parent, {:professional_request, Projection.project(request, "chat_completions")})
-      {:ok, %{stage_state: AuthoringSession.provider_metadata(%{request_ir: request})}}
-    end
-
-    assert {:ok, ^run_id} = start_run(run_id, [step_with_transcript(transcript), next_step])
-    assert_receive {:professional_request, {:ok, %{messages: wire_messages}}}, 2_000
-
-    assert Enum.any?(wire_messages, &(Map.get(&1, :content) == "第一回合"))
-    assert Enum.any?(wire_messages, &(&1.role == "tool" and &1.tool_call_id == "call-2"))
-    refute Enum.any?(wire_messages, &(&1.role == "tool" and &1.tool_call_id == "call-1"))
+    assert {:ok, ^run_id} = start_measured_run(transcript)
+    assert_receive {:business_dispatched, body, [_]}, 2_000
+    assert Enum.any?(body.messages, &(Map.get(&1, :content) == "第一回合"))
+    assert tool_ids(body) == ["call-2", "call-3", "call-4", "call-5"]
     wait_until(fn -> terminal_run?(run_id) end, 5_000)
-
     assert [record] = checkpoint_events(run_id)
-
-    # 会话视图：prior 5 个已完成交换在更早回合，keep=4 → 只整理最早 1 个。
     assert record.payload["covered_counts"]["tool_exchanges"] == 1
 
     persisted = TestAuthoringSessionFixtures.persisted_transcript(run_id)
     checkpoint = Enum.find(persisted.messages, &(&1.role == "checkpoint"))
-    assert checkpoint
-    assert checkpoint.blocks |> hd() |> Map.get(:covers) |> Map.get(:call_ids) == ["call-1"]
+    assert hd(checkpoint.blocks).covers.call_ids == ["call-1"]
     assert Enum.reject(persisted.messages, &(&1.role == "checkpoint")) == transcript.messages
     assert persisted.call_ids == []
+    assert TestAuthoringSessionFixtures.persisted_transcript(prior_id).messages == prior.messages
   end
 
-  test "T3：压力未到维护线时不触发" do
+  test "T3：当前低压不触发，即使上一调用 usage 高" do
     run_id = unique_run_id()
     transcript = multi_turn_transcript(run_id, earlier: 5, current: 1)
+    insert_provider_usage(run_id, @due_tokens)
 
-    insert_provider_usage(run_id, @low_tokens)
-    assert {:ok, ^run_id} = start_run(run_id, [step_with_transcript(transcript)])
+    assert {:ok, ^run_id} = start_measured_run(transcript, count: fn _ -> @low_tokens end)
+    assert_receive {:business_dispatched, body, []}, 2_000
+    assert length(tool_ids(body)) == 6
     wait_until(fn -> terminal_run?(run_id) end, 5_000)
-
     assert checkpoint_events(run_id) == []
     assert_no_checkpoint(run_id)
   end
 
-  test "T4：usage 未知时不猜测、不触发" do
+  test "T4：当前计量未知不猜测、不新增整理调用" do
     run_id = unique_run_id()
     transcript = multi_turn_transcript(run_id, earlier: 5, current: 1)
+    insert_provider_usage(run_id, @due_tokens)
 
-    assert {:ok, ^run_id} = start_run(run_id, [step_with_transcript(transcript)])
+    assert {:ok, ^run_id} = start_measured_run(transcript, count: fn _ -> nil end)
+    assert_receive {:business_dispatched, body, []}, 2_000
+    assert length(tool_ids(body)) == 6
     wait_until(fn -> terminal_run?(run_id) end, 5_000)
-
     assert checkpoint_events(run_id) == []
+    assert_no_checkpoint(run_id)
   end
 
-  test "T5：只有当前工作回合时不整理" do
+  test "T5：只有当前工作回合，即使达到软线也不整理" do
     run_id = unique_run_id()
     transcript = multi_turn_transcript(run_id, earlier: 1, current: 1, second_turn: false)
 
-    insert_provider_usage(run_id, @due_tokens)
-    assert {:ok, ^run_id} = start_run(run_id, [step_with_transcript(transcript)])
+    assert {:ok, ^run_id} = start_measured_run(transcript, count: fn _ -> @due_tokens end)
+    assert_receive {:business_dispatched, body, []}, 2_000
+    assert tool_ids(body) == ["call-1"]
     wait_until(fn -> terminal_run?(run_id) end, 5_000)
-
     assert checkpoint_events(run_id) == []
   end
 
   test "T6：保留最近 K 项（K=2），只整理更早的已完成交换" do
-    Application.put_env(:novel_application, :auto_maintenance, %{
-      enabled: true,
-      keep_recent_items: 2
-    })
-
+    enable_auto_maintenance(keep_recent_items: 2)
     run_id = unique_run_id()
     transcript = multi_turn_transcript(run_id, earlier: 5, current: 1)
 
-    insert_provider_usage(run_id, @due_tokens)
-    assert {:ok, ^run_id} = start_run(run_id, [step_with_transcript(transcript)])
+    assert {:ok, ^run_id} = start_measured_run(transcript)
+    assert_receive {:business_dispatched, body, [_]}, 2_000
+    assert tool_ids(body) == ["call-5", "call-6"]
     wait_until(fn -> terminal_run?(run_id) end, 5_000)
-
     assert [record] = checkpoint_events(run_id)
     assert record.payload["covered_counts"]["tool_exchanges"] == 4
     assert record.payload["retained_items"] == 2
   end
 
-  test "T7：未完成交换不计入整理范围" do
+  test "T7：未完成交换不计入整理范围，也不能获得未配对请求的执行权" do
     run_id = unique_run_id()
     transcript = multi_turn_transcript(run_id, earlier: 5, current: 1, pending_exchange: true)
+    assert {:ok, plan} = TranscriptCompaction.plan_maintenance(transcript)
+    assert plan.covers.call_ids == ["call-1", "call-2"]
+    assert {:ok, ir} = AuthoringTranscript.to_request_ir(transcript)
+    assert {:error, {:pending_tool_calls, ["call-pending"]}} = RequestIR.prepare_request(ir)
 
-    insert_provider_usage(run_id, @due_tokens)
-    assert {:ok, ^run_id} = start_run(run_id, [step_with_transcript(transcript)])
+    assert {:ok, ^run_id} = start_measured_run(transcript)
     wait_until(fn -> terminal_run?(run_id) end, 5_000)
-
-    assert [record] = checkpoint_events(run_id)
-
-    # 当前完整交换计入全会话最近 4 项；更早 5 项整理最旧 2 项，未完成交换不选。
-    assert record.payload["covered_counts"]["tool_exchanges"] == 2
-
-    run = AgentRunLog.get_run(run_id)
-    restored = TestAuthoringSessionFixtures.persisted_transcript(run)
-
-    assert Enum.any?(restored.messages, fn message ->
-             Enum.any?(message.blocks, &(Map.get(&1, :call_id) == "call-pending"))
-           end)
+    assert {:ok, %{run: %{status: :failed}}} = AgentRunService.state(run_id)
+    refute_received {:business_dispatched, _, _}
+    assert checkpoint_events(run_id) == []
+    restored = TestAuthoringSessionFixtures.persisted_transcript(run_id)
+    assert restored.messages == transcript.messages
+    assert {:ok, restored_ir} = AuthoringTranscript.to_request_ir(restored)
+    assert {:ok, ["call-pending"]} = RequestIR.pending_call_ids(restored_ir)
   end
 
-  test "T8：test 环境默认关闭时不触发（即使压力已到）" do
+  test "T8：关闭自动维护，即使当前实际准备体达到软线也不整理" do
     Application.put_env(:novel_application, :auto_maintenance, %{enabled: false})
     run_id = unique_run_id()
     transcript = multi_turn_transcript(run_id, earlier: 5, current: 1)
 
-    insert_provider_usage(run_id, @due_tokens)
-    assert {:ok, ^run_id} = start_run(run_id, [step_with_transcript(transcript)])
+    assert {:ok, ^run_id} = start_measured_run(transcript)
+    assert_receive {:business_dispatched, body, []}, 2_000
+    assert length(tool_ids(body)) == 6
     wait_until(fn -> terminal_run?(run_id) end, 5_000)
-
     assert checkpoint_events(run_id) == []
   end
 
-  test "T9：同批交换幂等，后续安全点不重复插入" do
+  test "T9：同一历史后继真实请求不重复整理" do
     run_id = unique_run_id()
     transcript = multi_turn_transcript(run_id, earlier: 5, current: 1)
+    assert {:ok, ^run_id} = start_measured_run(transcript, requests: 2)
 
-    insert_provider_usage(run_id, @due_tokens)
-
-    assert {:ok, ^run_id} =
-             start_run(run_id, [step_with_transcript(transcript), plain_step()])
-
+    assert_receive {:business_dispatched, first, [_]}, 2_000
+    assert_receive {:business_dispatched, second, [_]}, 2_000
+    assert tool_ids(first) == ["call-3", "call-4", "call-5", "call-6"]
+    assert tool_ids(second) == tool_ids(first)
+    refute first == second
     wait_until(fn -> terminal_run?(run_id) end, 5_000)
-
     assert [record] = checkpoint_events(run_id)
     assert record.payload["covered_counts"]["tool_exchanges"] == 2
-    run = AgentRunLog.get_run(run_id)
-    restored = TestAuthoringSessionFixtures.persisted_transcript(run)
+    restored = TestAuthoringSessionFixtures.persisted_transcript(run_id)
     assert Enum.count(restored.messages, &(&1.role == "checkpoint")) == 1
   end
 
-  test "T10：持久失败静默、不推进内存，下一安全点重试成功" do
+  test "T10：持久失败保留原请求，下一合法请求重新计量并提交" do
     run_id = unique_run_id()
     transcript = multi_turn_transcript(run_id, earlier: 5, current: 1)
     parent = self()
 
-    insert_provider_usage(run_id, @due_tokens)
-
-    # 只让整理记录事件写入失败（维护提交含 agent_events INSERT）；普通 step delivery
-    # 不写事件/不写会话 canonical，保持成功，从而隔离出维护失败路径。
     SQL.query!(Repo, """
     CREATE TEMP TRIGGER reject_b71_auto_maintenance BEFORE INSERT ON agent_events
     WHEN NEW.event_type = 'checkpoint_created'
     BEGIN SELECT RAISE(ABORT, 'maintenance unavailable'); END
     """)
 
-    try do
-      assert {:ok, ^run_id} =
-               start_run(run_id, [step_with_transcript(transcript), gated_step(parent)])
+    barrier = fn ->
+      send(parent, {__MODULE__, :step_two_waiting, self()})
 
-      # 第一步完成后的安全点维护失败：静默、无事件、run 继续进入第二步。
+      receive do
+        :continue -> :ok
+      after
+        5_000 -> flunk("next request barrier was not released")
+      end
+    end
+
+    try do
+      assert {:ok, ^run_id} = start_measured_run(transcript, requests: 2, between: barrier)
+      assert_receive {:business_dispatched, first, []}, 5_000
+      assert length(tool_ids(first)) == 6
       assert_receive {__MODULE__, :step_two_waiting, step_two_pid}, 5_000
       assert checkpoint_events(run_id) == []
       assert {:ok, %{run: %{status: :running}}} = AgentRunService.state(run_id)
 
       SQL.query!(Repo, "DROP TRIGGER reject_b71_auto_maintenance")
       send(step_two_pid, :continue)
-
-      # 第二步完成后的下一安全点重试成功。
+      assert_receive {:business_dispatched, second, [_]}, 5_000
+      assert tool_ids(second) == ["call-3", "call-4", "call-5", "call-6"]
       wait_until(fn -> terminal_run?(run_id) end, 5_000)
       assert [record] = checkpoint_events(run_id)
       assert record.payload["covered_counts"]["tool_exchanges"] == 2
@@ -263,9 +256,7 @@ defmodule NovelApplication.AutoMaintenanceTest do
   test "T11：整理记录 payload 只含作者安全事实" do
     run_id = unique_run_id()
     transcript = multi_turn_transcript(run_id, earlier: 5, current: 1)
-
-    insert_provider_usage(run_id, @due_tokens)
-    assert {:ok, ^run_id} = start_run(run_id, [step_with_transcript(transcript)])
+    assert {:ok, ^run_id} = start_measured_run(transcript)
     wait_until(fn -> terminal_run?(run_id) end, 5_000)
 
     assert [record] = checkpoint_events(run_id)
@@ -282,24 +273,31 @@ defmodule NovelApplication.AutoMaintenanceTest do
     assert record.summary == "较早的 2 项创作过程已整理"
   end
 
+  test "无真实请求时旧 usage 不触发维护" do
+    run_id = unique_run_id()
+    transcript = multi_turn_transcript(run_id, earlier: 5, current: 1)
+    insert_provider_usage(run_id, @due_tokens)
+    assert {:ok, ^run_id} = start_run(run_id, [step_with_transcript(transcript)])
+    wait_until(fn -> terminal_run?(run_id) end, 5_000)
+    assert checkpoint_events(run_id) == []
+    assert_no_checkpoint(run_id)
+  end
+
   test "T12：取消请求后的迟到结果不触发维护" do
     run_id = unique_run_id()
     parent = self()
-
     insert_provider_usage(run_id, @due_tokens)
     assert {:ok, ^run_id} = start_run(run_id, [gated_step(parent)])
-
     assert_receive {__MODULE__, :step_two_waiting, step_pid}, 5_000
     assert :ok = AgentRunService.cancel(run_id)
     send(step_pid, :continue)
-
     wait_until(fn -> terminal_run?(run_id) end, 5_000)
     assert checkpoint_events(run_id) == []
   end
 
   for action <- [:complete, :cancel] do
     @finish_action action
-    test "业务回应已交付而摘要在途，运行仍可取消；随后 #{@finish_action} 才进入真实终态" do
+    test "业务请求前摘要在途可取消；随后 #{@finish_action} 才进入真实终态" do
       parent = self()
       dependency = gated_reply_execution(parent)
       input = reply_input()
@@ -315,7 +313,7 @@ defmodule NovelApplication.AutoMaintenanceTest do
           author_text: "先讨论方向。",
           author_turn_ref: "turn-prior"
         )
-        |> AuthoringTranscript.append_assistant("早期建议。稍后我会确认动机。", [])
+        |> AuthoringTranscript.append_assistant(@early_discussion, [])
 
       :ok = TestAuthoringSessionFixtures.append_segment!(prior, status: "completed")
 
@@ -337,26 +335,16 @@ defmodule NovelApplication.AutoMaintenanceTest do
                )
 
       NovelApplication.TestAgentRunCleanup.register_run(run_id)
-
-      assert_receive {:reply_event,
-                      %{event_type: :turn_result_ready, payload: %{turn_result: reply}} = event,
-                      rows, persisted},
-                     2_000
-
-      assert NovelApplication.ContextPressure.maintenance_due?(run_id),
-             inspect(NovelPersistence.ProviderRunLog.list_usage_summaries(run_id))
-
       assert_receive {:summary_waiting, worker}, 2_000
 
       try do
-        assert {:ok, %{run: active, current_task?: true}} = AgentRunService.state(run_id)
-        assert active.status == :running
-        assert persisted.status == "running"
-        assert reply.assistant_message.text == "业务回应已经生成，未决动机仍保留。"
-        assert reply.agent_run.status == :running
-        assert Atom.to_string(reply.agent_run.phase) == persisted.phase
-        assistant = Enum.find(rows, &(&1.role == "assistant"))
-        assert assistant.content["turn_result"]["agent_run"]["status"] == "running"
+        assert {:ok, %{run: %{status: :running}, current_task?: true}} =
+                 AgentRunService.state(run_id)
+
+        assert AgentRunLog.get_run(run_id).status == "running"
+        refute_received {:reply_event, %{event_type: :turn_result_ready}, _, _}
+        refute_received {:business_reply_dispatched, _}
+        assert checkpoint_events(run_id) == []
 
         if @finish_action == :cancel do
           assert :ok = AgentRunService.cancel(run_id)
@@ -368,15 +356,37 @@ defmodule NovelApplication.AutoMaintenanceTest do
         send(worker, :release_summary)
         expected = if @finish_action == :cancel, do: :cancelled, else: :completed
         terminal_event = if @finish_action == :cancel, do: :run_cancelled, else: :run_completed
-        assert_receive {:reply_event, %{event_type: ^terminal_event}, _, _}, 2_000
-        assert {:ok, %{run: %{status: ^expected}} = settled} = AgentRunService.state(run_id)
-        assert Enum.find(settled.events, &(&1.event_id == event.event_id)) == event
-        assert settled.final_turn_result == reply
-        historical = Enum.find(MemoryLog.transcript(input.session_id), &(&1.id == assistant.id))
-        assert historical.content["turn_result"]["agent_run"]["status"] == "running"
-        assert {:ok, page} = WorkSessionService.transcript_page(input.work_id, input.session_id)
-        restored = Enum.find(page.transcript, &(&1.role == "assistant"))
-        assert restored.turn_result.agent_run.status == Atom.to_string(expected)
+
+        if @finish_action == :complete do
+          assert_receive {:business_reply_dispatched, body}, 2_000
+          refute Jason.encode!(body.messages) =~ @early_detail
+          assert Jason.encode!(body.messages) =~ @retained_obligation
+          assert [_] = checkpoint_events(run_id)
+
+          assert_receive {:reply_event,
+                          %{event_type: :turn_result_ready, payload: %{turn_result: reply}} =
+                            event, rows, persisted},
+                         2_000
+
+          assert reply.assistant_message.text == "业务回应已经生成，未决动机仍保留。"
+          assert Atom.to_string(reply.agent_run.status) == persisted.status
+          assistant = Enum.find(rows, &(&1.role == "assistant"))
+          assert assistant.content["turn_result"]["agent_run"]["status"] == persisted.status
+          assert_receive {:reply_event, %{event_type: ^terminal_event}, _, _}, 2_000
+          assert {:ok, %{run: %{status: ^expected}} = settled} = AgentRunService.state(run_id)
+          assert Enum.find(settled.events, &(&1.event_id == event.event_id)) == event
+          assert settled.final_turn_result == reply
+          assert {:ok, page} = WorkSessionService.transcript_page(input.work_id, input.session_id)
+          restored = Enum.find(page.transcript, &(&1.role == "assistant"))
+          assert restored.turn_result.agent_run.status == "completed"
+          assert [_] = checkpoint_events(run_id)
+        else
+          assert_receive {:reply_event, %{event_type: ^terminal_event}, _, _}, 2_000
+          assert {:ok, %{run: %{status: ^expected}}} = AgentRunService.state(run_id)
+          refute_received {:business_reply_dispatched, _}
+          refute_received {:reply_event, %{event_type: :turn_result_ready}, _, _}
+          assert checkpoint_events(run_id) == []
+        end
 
         assert TestAuthoringSessionFixtures.persisted_transcript(prior.run.run_id).messages ==
                  prior.messages
@@ -463,6 +473,111 @@ defmodule NovelApplication.AutoMaintenanceTest do
 
   # ── run 构造 ───────────────────────────────────────────────────────────
 
+  # The ordinary planner consumes the shared runtime-owned execution dependency.
+  # The test fixture never calls the maintenance implementation directly.
+  defp start_measured_run(transcript, opts \\ []) do
+    run_id = transcript.run.run_id
+    parent = self()
+    count = Keyword.get(opts, :count, fn body -> max(1, length(tool_ids(body)) * 4_800) end)
+
+    dependency =
+      TestTranscriptCompaction.measured_dependency(count, fn _, body, _, emit ->
+        send(parent, {:business_dispatched, body, checkpoint_events(run_id)})
+
+        emit.(
+          "data: " <>
+            Jason.encode!(%{
+              model: body.model,
+              choices: [%{delta: %{content: "继续讨论。"}, finish_reason: "stop"}],
+              usage: %{prompt_tokens: count.(body) || 5_000, completion_tokens: 20}
+            }) <> "\n\n"
+        )
+
+        emit.("data: [DONE]\n\n")
+        {:ok, 200, ""}
+      end)
+
+    planner = fn run, sequence, snapshot ->
+      view =
+        AuthoringSessionHistory.compose(transcript, Map.get(snapshot, :initial_session_history))
+
+      {:ok, source} = AuthoringTranscript.to_request_ir(view)
+
+      execution =
+        ProviderActivityProjector.with_stage_sink(dependency, snapshot, purpose: :planner)
+
+      result = measured_requests(execution, source, run.work_id, opts)
+
+      case result do
+        {:ok, actual} ->
+          {:ok, restored} = AuthoringTranscript.from_request_ir(actual)
+          {:complete, complete_decision(run, sequence), %{judgment_transcript: restored}}
+
+        {:error, reason, actual} ->
+          {:ok, restored} = AuthoringTranscript.from_request_ir(actual)
+          {:error, reason, %{judgment_transcript: restored}}
+      end
+    end
+
+    assert {:ok, ^run_id} =
+             AgentRunService.start_bounded(
+               NovelApplication.TestAgentEventRelay.observe(
+                 base_run(run_id),
+                 event_forward(parent)
+               ),
+               next_step_planner: planner,
+               provider_execution: dependency
+             )
+
+    NovelApplication.TestAgentRunCleanup.register_run(run_id)
+    {:ok, run_id}
+  end
+
+  defp measured_requests(execution, source, work_id, opts) do
+    Enum.reduce_while(1..Keyword.get(opts, :requests, 1), {:ok, source}, fn index, {:ok, ir} ->
+      ir = continuation_request(ir, work_id, index)
+
+      case RequestIR.prepare_request(ir) do
+        {:ok, prepared} ->
+          execution
+          |> Execution.execute(ir, prepared)
+          |> measured_request_result(ir, index, opts)
+
+        {:error, reason} ->
+          {:halt, {:error, reason, ir}}
+      end
+    end)
+  end
+
+  defp continuation_request(ir, _work_id, 1), do: ir
+
+  defp continuation_request(ir, work_id, _index) do
+    RequestIR.append_scope_update(
+      ir,
+      %{work_id: work_id, operation: %{role: "continuation"}},
+      %{"scope_revision" => RequestIR.next_scope_revision(ir)},
+      [],
+      []
+    )
+  end
+
+  defp measured_request_result({:ok, facts}, ir, index, opts) do
+    if index == 1 and Keyword.get(opts, :requests, 1) > 1,
+      do: Keyword.get(opts, :between, fn -> :ok end).()
+
+    {:cont, {:ok, RequestIR.append_committed_messages(ir, facts.committed_messages)}}
+  end
+
+  defp measured_request_result({:error, facts}, ir, _index, _opts),
+    do:
+      {:halt,
+       {:error, facts.error,
+        RequestIR.append_committed_messages(ir, Map.get(facts, :committed_messages, []))}}
+
+  defp tool_ids(body) do
+    for %{role: "tool", tool_call_id: id} <- body.messages, do: id
+  end
+
   defp start_run(run_id, steps) do
     planner = fn run, sequence, _snapshot ->
       case Enum.at(steps, sequence - 1) do
@@ -489,10 +604,6 @@ defmodule NovelApplication.AutoMaintenanceTest do
 
   defp step_with_transcript(transcript) do
     fn _run, _sequence -> {:ok, %{stage_state: %{judgment_transcript: transcript}}} end
-  end
-
-  defp plain_step do
-    fn _run, _sequence -> {:ok, %{}} end
   end
 
   defp gated_step(parent) do
@@ -715,18 +826,23 @@ defmodule NovelApplication.AutoMaintenanceTest do
   end
 
   defp gated_reply_execution(parent) do
-    prior = RuntimeConfig.provider_config(:strata)
-    on_exit(fn -> RuntimeConfig.put_provider_config(:strata, prior) end)
-
     summary =
       Jason.encode!(%{
         version: "authoring-discussion-summary/v2",
-        entries: [
-          %{source_index: 0, summary: "早期AI提出建议，动机待确认。", retained_fragment_indices: [0]}
-        ]
+        entries: [%{source_index: 0, summary: "早期AI提出建议，动机待确认。", retained_fragment_indices: [1]}]
       })
 
-    stream = fn _url, body, _options, emit ->
+    count = fn body ->
+      encoded = Jason.encode!(body.messages)
+
+      cond do
+        encoded =~ "quoted_discussion_sources" -> 2_000
+        encoded =~ @early_detail -> @due_tokens
+        true -> @low_tokens
+      end
+    end
+
+    TestTranscriptCompaction.measured_dependency(count, fn _, body, _, emit ->
       text =
         if Jason.encode!(body.messages) =~ "quoted_discussion_sources" do
           send(parent, {:summary_waiting, self()})
@@ -737,6 +853,7 @@ defmodule NovelApplication.AutoMaintenanceTest do
             5_000 -> flunk("summary barrier was not released")
           end
         else
+          send(parent, {:business_reply_dispatched, body})
           "业务回应已经生成，未决动机仍保留。"
         end
 
@@ -744,23 +861,14 @@ defmodule NovelApplication.AutoMaintenanceTest do
         "data: " <>
           Jason.encode!(%{
             model: body.model,
-            choices: [%{delta: %{content: text}}],
-            usage: %{prompt_tokens: @due_tokens, completion_tokens: 20}
+            choices: [%{delta: %{content: text}, finish_reason: "stop"}],
+            usage: %{prompt_tokens: count.(body), completion_tokens: 20}
           }) <> "\n\n"
       )
 
       emit.("data: [DONE]\n\n")
       {:ok, 200, ""}
-    end
-
-    RuntimeConfig.put_provider_config(:strata,
-      endpoint: "http://summary-state.test/v1",
-      model: "reply-state-test",
-      eventsource_fn: stream,
-      log_fn: nil
-    )
-
-    Execution.dependency(provider: :strata)
+    end)
   end
 
   defp unique_run_id do

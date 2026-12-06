@@ -29,26 +29,11 @@ import { auditCanonicalCoverage } from "./authoring_checkpoint_coverage.mjs";
 
 export const LIVE_REFS_SCHEMA = "b71-live-refs/v1";
 
-const CORE_REF = "(?:chapter|plan|artifact|scene|volume|character|memory|observation)";
-// 完整 ref（可带 execution_brief:/supplied: 等包装）整个 token 比较；不拆 wrapper。
-const REF_TOKEN = new RegExp(
-  `(?<![A-Za-z0-9_:-])(?:[a-z][a-z0-9_]*:)*${CORE_REF}:[A-Za-z0-9_-]+(?::[A-Za-z0-9_-]+)*(?![A-Za-z0-9_:-])`,
-  "gu",
-);
-const ARTIFACT_TOKEN = /(?<![A-Za-z0-9_])as_[A-Za-z0-9_]+(?![A-Za-z0-9_])/gu;
 const OBSERVATION_PREFIX = "observation:";
 
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const nonBlank = (value) => typeof value === "string" && value.trim() !== "";
 const uniqueStrings = (values) => [...new Set(values.filter(nonBlank))].sort();
-
-export function extractRefTokens(text) {
-  const value = String(text ?? "");
-  const refs = new Set();
-  for (const match of value.matchAll(REF_TOKEN)) refs.add(match[0]);
-  for (const match of value.matchAll(ARTIFACT_TOKEN)) refs.add(match[0]);
-  return refs;
-}
 
 function refValues(values) {
   return (Array.isArray(values) ? values : []).flatMap((value) => {

@@ -1,12 +1,13 @@
 defmodule NovelApplication.AgentRunMaintenance do
   @moduledoc """
-  AgentRun 安全点的维护任务编排。复用既有 task supervisor、会话选择器、
-  Provider 执行和 checkpoint 提交；只负责何时开始、迟到结果判定及提交。
-  Server 持有 task 身份与命令顺序，本模块不拥有进程或第二个 compactor。
+  统一请求前维护：由当前实际准备请求触发，复用真实容量、来源准入与
+  checkpoint 原子事务。手动应用命令也通过同一准备/复量流程，只不派发业务模型。
+  Server 持有 task 身份与命令顺序；不另建 Agent loop。
   """
 
   require NovelTelemetry.LogEmit, as: LogEmit
 
+  alias NovelAgent.Provider.Execution
   alias NovelApplication.AgentRunFlows.AuthoringSession
 
   alias NovelApplication.{
@@ -15,6 +16,7 @@ defmodule NovelApplication.AgentRunMaintenance do
     AuthoringTranscript,
     CompactionRecord,
     ContextPressure,
+    ProviderActivityProjector,
     TranscriptCompaction,
     TranscriptCompactionSummary
   }
@@ -23,24 +25,35 @@ defmodule NovelApplication.AgentRunMaintenance do
   alias NovelCommon.RequestIR
   alias NovelPersistence.ProviderRunLog
 
-  @terminal_statuses [:completed, :cancelled, :failed]
-
   @doc """
-  Runtime-owned preflight of the actual prepared request. Independent operations
-  share capacity governance but never acquire session-maintenance ownership.
+  Prepare actual supply from the application-owned source and bind its measured
+  continuation. The canonical source does not become a Gateway parameter.
   """
-  def preflight(%ProviderRun{} = initialized, %RequestIR{} = ir, %RequestIR{} = source, snapshot) do
-    with :ok <- require_context_owner(source, snapshot) do
-      case ContextPressure.prepared(initialized) do
-        :unavailable ->
-          {:ok, %{}}
+  def prepare_execution(%RequestIR{} = source, %RequestIR{} = template, snapshot) do
+    with :ok <- require_context_owner(source, snapshot),
+         {source, template} = align_source(source, template),
+         {:ok, request} <- RequestIR.select_supply(template) do
+      {:ok, request, fn initialized -> preflight(initialized, template, source, snapshot) end}
+    end
+  end
 
-        {:ok, policy} ->
-          preflight_context(initialized, policy, ir, source, snapshot)
+  defp align_source(%RequestIR{context_scope: :session} = source, template) do
+    messages = RequestIR.MessageCoverage.annotate(source.messages, source.run)
+    {%{source | messages: messages}, %{template | messages: messages}}
+  end
 
-        {:error, _reason} = error ->
-          error
-      end
+  defp align_source(source, template), do: {source, template}
+
+  defp preflight(%ProviderRun{} = initialized, ir, source, snapshot) do
+    case ContextPressure.prepared(initialized) do
+      :unavailable ->
+        {:ok, %{}}
+
+      {:ok, policy} ->
+        preflight_context(initialized, policy, ir, source, snapshot)
+
+      {:error, _reason} = error ->
+        error
     end
   end
 
@@ -67,51 +80,89 @@ defmodule NovelApplication.AgentRunMaintenance do
        ),
        do: {:ok, preflight_metadata(initialized, policy, %{status: :not_applicable})}
 
-  defp preflight_context(initialized, policy, ir, source, snapshot) do
-    receipt = request_candidate(initialized, policy, ir, snapshot)
+  defp preflight_context(initialized, policy, ir, source, snapshot),
+    do:
+      maintain_request(initialized, policy, ir, %{
+        source: source,
+        snapshot: snapshot,
+        progress: nil
+      })
 
-    case {receipt, Map.get(snapshot, :maintenance_commit)} do
+  # One maintenance loop owns selection, strict measured progress and commit.
+  # A resumed request is already below neither its low target nor its hard
+  # limit, even when its input has crossed back below the initial trigger.
+  defp maintain_request(initialized, policy, ir, context) do
+    selection_policy =
+      if not is_nil(context.progress) or context.snapshot[:maintenance_only] == true,
+        do: %{policy | decision: :maintenance_due},
+        else: policy
+
+    receipt = request_candidate(initialized, selection_policy, ir, context.snapshot)
+
+    case {receipt, Map.get(context.snapshot, :maintenance_commit)} do
       {{:error, _reason} = error, _commit} ->
         error
 
       {%{plan: _}, commit} when is_function(commit, 3) ->
-        with {:ok, transcript} <- AuthoringTranscript.from_request_ir(source) do
-          prepare_candidate(initialized, policy, receipt, ir, transcript, commit)
+        with {:ok, transcript} <- AuthoringTranscript.from_request_ir(context.source) do
+          prepare_candidate(initialized, policy, receipt, ir, transcript, context)
         end
 
       {%{plan: _}, _} ->
-        {:ok, preflight_metadata(initialized, policy, %{status: :owner_unavailable})}
+        {:ok, stopped_metadata(initialized, policy, context.progress, :owner_unavailable)}
 
-      _ ->
-        {:ok, preflight_metadata(initialized, policy, receipt)}
+      {%{status: status} = receipt, _} ->
+        if context.progress,
+          do: {:ok, stopped_metadata(initialized, policy, context.progress, status)},
+          else: {:ok, preflight_metadata(initialized, policy, receipt)}
     end
   end
 
-  # Pending immutable responses take precedence over any new summary execution.
-  # Only a real current owner with comparable measurements may attempt either.
   defp request_candidate(
-         %{metadata: %{request_capacity: %{quality: :exact}}},
+         %{metadata: %{request_capacity: %{quality: :exact} = facts}},
          policy,
          ir,
          snapshot
        ) do
-    if enabled?() and is_function(Map.get(snapshot, :maintenance_commit), 3) do
-      case TranscriptCompactionSummary.pending_plan(snapshot.run, :request_preflight) do
-        {:ok, %{discussion: _} = plan} ->
-          summary_receipt(plan, :recovered)
+    cond do
+      not maintenance_enabled?(snapshot) ->
+        %{status: :disabled}
 
-        {:ok, nil} ->
-          new_candidate(policy, ir, snapshot)
+      not is_function(Map.get(snapshot, :maintenance_commit), 3) ->
+        preflight_candidate(policy, ir)
 
-        {:error, reason} ->
-          summary_failure(reason)
-      end
-    else
-      preflight_candidate(policy, ir)
+      not reducible_capacity?(policy, facts) ->
+        %{status: :unverified_reduction}
+
+      true ->
+        case TranscriptCompactionSummary.pending_plan(snapshot.run) do
+          {:ok, %{discussion: _} = plan} ->
+            summary_receipt(plan, :recovered)
+
+          {:ok, nil} ->
+            new_candidate(policy, ir, snapshot)
+
+          {:error, reason} ->
+            summary_failure(reason)
+        end
     end
   end
 
-  defp request_candidate(_initialized, policy, ir, _snapshot), do: preflight_candidate(policy, ir)
+  defp request_candidate(_initialized, policy, ir, snapshot) do
+    if maintenance_enabled?(snapshot),
+      do: preflight_candidate(policy, ir),
+      else: %{status: :disabled}
+  end
+
+  # Reducing input cannot repair an invalid output reservation. A beneficial
+  # intermediate candidate may still exceed the input limit, but may not dispatch.
+  defp reducible_capacity?(%{hard_input_limit: limit}, facts)
+       when is_integer(limit) and limit > 0 do
+    is_integer(facts.output_reserve) and
+      (is_nil(facts.output_limit) or facts.output_reserve <= facts.output_limit)
+  end
+
+  defp reducible_capacity?(_policy, _facts), do: false
 
   defp new_candidate(policy, ir, snapshot) do
     case preflight_candidate(policy, ir) do
@@ -123,7 +174,7 @@ defmodule NovelApplication.AgentRunMaintenance do
   defp necessary_summary(ir, snapshot) do
     with {:ok, %{discussion_sources: [_ | _]} = plan} <-
            plan_sources(ir, maintenance_options(), snapshot.run),
-         :ok <- require_preflight_capacity(snapshot.run),
+         :ok <- require_preflight_capacity(snapshot),
          {:ok, prepared} <-
            TranscriptCompactionSummary.prepare(plan, snapshot, snapshot.maintenance_dependency) do
       summary_receipt(prepared, :summary)
@@ -134,9 +185,11 @@ defmodule NovelApplication.AgentRunMaintenance do
     end
   end
 
-  defp require_preflight_capacity(run) do
+  defp require_preflight_capacity(%{run: run} = snapshot) do
+    reserve = if snapshot[:maintenance_only], do: 0, else: 1
+
     case AgentRunBudget.provider_usage(run.run_id, run.budget) do
-      {:ok, %{available: available}} when is_integer(available) and available > 1 -> :ok
+      {:ok, %{available: available}} when is_integer(available) and available > reserve -> :ok
       {:ok, _usage} -> {:error, :maintenance_provider_budget_exhausted}
       {:error, reason} -> {:error, reason}
     end
@@ -172,54 +225,54 @@ defmodule NovelApplication.AgentRunMaintenance do
          policy,
          %{plan: _},
          _ir,
-         transcript,
-         commit
+         _transcript,
+         context
        )
-       when quality != :exact and is_map(transcript) and is_function(commit, 3),
-       do: {:ok, preflight_metadata(initialized, policy, %{status: :unverified_reduction})}
+       when quality != :exact,
+       do: {:ok, stopped_metadata(initialized, policy, context.progress, :unverified_reduction)}
 
-  defp prepare_candidate(initialized, policy, %{plan: plan} = receipt, ir, transcript, commit)
-       when is_map(transcript) and is_function(commit, 3) do
+  defp prepare_candidate(initialized, policy, %{plan: plan} = receipt, ir, transcript, context) do
     with {:ok, compacted} <- AuthoringSession.compact(transcript, plan),
          {:ok, view} <- AuthoringTranscript.to_request_ir(compacted),
          true <- Enum.drop(view.messages, -1) == ir.messages,
          candidate = %{ir | messages: view.messages},
-         :ok <- RequestIR.validate(candidate) do
-      {:reprepare, candidate,
+         {:ok, request} <- RequestIR.select_supply(candidate) do
+      {:reprepare, request,
        fn measured ->
-         select_candidate(initialized, measured, policy, receipt, transcript, candidate, commit)
+         select_candidate(initialized, measured, policy, receipt, transcript, candidate, context)
        end}
     else
-      _ -> {:ok, preflight_metadata(initialized, policy, %{status: :candidate_unavailable})}
+      _ -> {:ok, stopped_metadata(initialized, policy, context.progress, :candidate_unavailable)}
     end
   end
 
-  defp select_candidate(original, measured, policy, receipt, transcript, candidate, commit) do
+  defp select_candidate(original, measured, policy, receipt, transcript, candidate, context) do
     before = original.metadata.request_capacity
     after_count = measured.metadata.request_capacity
 
     case reduction(before, after_count) do
       :reduced ->
-        case ContextPressure.prepared(measured) do
-          {:ok, %{hard_status: :within_reported_limit} = next_policy} ->
-            commit_candidate(
-              original,
-              measured,
-              policy,
-              next_policy,
-              receipt,
-              transcript,
-              candidate,
-              commit
-            )
-
+        with {:ok, %{hard_status: status} = next_policy} <- ContextPressure.prepared(measured),
+             true <- status in [:within_reported_limit, :exceeded],
+             true <- reducible_capacity?(next_policy, after_count) do
+          commit_candidate(
+            original,
+            measured,
+            policy,
+            next_policy,
+            receipt,
+            transcript,
+            candidate,
+            context
+          )
+        else
           _ ->
             {:use_original,
-             preflight_metadata(original, policy, %{status: :insufficient_reduction})}
+             stopped_metadata(original, policy, context.progress, :insufficient_reduction)}
         end
 
       reason ->
-        {:use_original, preflight_metadata(original, policy, %{status: reason})}
+        {:use_original, stopped_metadata(original, policy, context.progress, reason)}
     end
   end
 
@@ -259,35 +312,83 @@ defmodule NovelApplication.AgentRunMaintenance do
          receipt,
          transcript,
          candidate,
-         commit
+         context
        ) do
-    case commit.(transcript, receipt.plan, candidate) do
-      {:ok, _} ->
-        before = original.metadata.request_capacity
-        after_count = measured.metadata.request_capacity
+    case context.snapshot.maintenance_commit.(transcript, receipt.plan, candidate) do
+      {:ok, committed_messages} ->
+        progress = committed_progress(original, measured, next_policy, receipt, context.progress)
+        metadata = preflight_metadata(measured, next_policy, progress)
 
-        status =
-          if is_integer(next_policy.maintenance_target) and
-               after_count.input_tokens <= next_policy.maintenance_target,
-             do: :compacted,
-             else: :partially_compacted
-
-        committed =
-          receipt
-          |> Map.put(:status, status)
-          |> Map.put(:before_input_tokens, before.input_tokens)
-          |> Map.put(:after_input_tokens, after_count.input_tokens)
-          |> Map.put(:before_body_sha256, before.body_sha256)
-
-        {:use_candidate, preflight_metadata(measured, next_policy, committed)}
+        continue_after_commit(
+          candidate,
+          next_policy,
+          progress,
+          metadata,
+          context,
+          committed_messages
+        )
 
       {:error, :checkpoint_persistence_failed} ->
-        {:use_original, preflight_metadata(original, policy, %{status: :commit_failed})}
+        {:use_original, stopped_metadata(original, policy, context.progress, :commit_failed)}
 
       {:error, reason} ->
         {:error, reason}
     end
   end
+
+  defp committed_progress(original, measured, policy, receipt, previous) do
+    before = original.metadata.request_capacity
+    after_count = measured.metadata.request_capacity
+    previous = previous || %{}
+
+    reached? =
+      policy.hard_status == :within_reported_limit and
+        (not is_integer(policy.maintenance_target) or
+           after_count.input_tokens <= policy.maintenance_target)
+
+    counts =
+      Map.merge(Map.get(previous, :covered_counts, %{}), receipt.covered_counts, fn _, a, b ->
+        a + b
+      end)
+
+    receipt
+    |> Map.delete(:plan)
+    |> Map.merge(%{
+      status: if(reached?, do: :compacted, else: :partially_compacted),
+      before_input_tokens: Map.get(previous, :before_input_tokens, before.input_tokens),
+      before_body_sha256: Map.get(previous, :before_body_sha256, before.body_sha256),
+      after_input_tokens: after_count.input_tokens,
+      covered_counts: counts,
+      iterations: Map.get(previous, :iterations, 0) + 1
+    })
+  end
+
+  defp continue_after_commit(
+         _candidate,
+         _policy,
+         %{status: :compacted},
+         metadata,
+         _context,
+         committed_messages
+       ),
+       do: {:use_candidate, metadata, committed_messages}
+
+  defp continue_after_commit(candidate, policy, progress, metadata, context, committed_messages) do
+    next = %{
+      context
+      | progress: progress,
+        source: RequestIR.append_committed_messages(context.source, committed_messages)
+    }
+
+    {:continue_candidate, metadata, committed_messages,
+     fn initialized -> maintain_request(initialized, policy, candidate, next) end}
+  end
+
+  defp stopped_metadata(initialized, policy, nil, reason),
+    do: preflight_metadata(initialized, policy, %{status: reason})
+
+  defp stopped_metadata(initialized, policy, progress, reason),
+    do: preflight_metadata(initialized, policy, Map.put(progress, :stop_reason, reason))
 
   defp preflight_metadata(initialized, policy, receipt) do
     facts = initialized.metadata.request_capacity
@@ -301,9 +402,6 @@ defmodule NovelApplication.AgentRunMaintenance do
 
   defp preflight_candidate(policy, ir) do
     cond do
-      not enabled?() ->
-        %{status: :disabled}
-
       policy.decision == :unverified ->
         %{status: :unverified}
 
@@ -341,13 +439,14 @@ defmodule NovelApplication.AgentRunMaintenance do
 
   @doc "Commit only the measured candidate of the current worker, under the existing snapshot transaction."
   def commit_prepared(state, caller, expected, transcript, plan, %RequestIR{} = candidate) do
-    with :ok <- AgentRunBudget.require_execution_owner(state, caller, expected),
-         true <- enabled?() and state.run.phase == :executing,
+    with :ok <- AgentRunBudget.require_maintenance_owner(state, caller, expected),
+         true <- state.current_task_kind.type == :transcript_maintenance or enabled?(),
          {:ok, ir} <- AuthoringTranscript.to_request_ir(transcript),
          :ok <- verify_prepared_plan(ir, plan, state.run),
          {:ok, compacted} <- AuthoringSession.compact(transcript, plan),
          {:ok, view} <- AuthoringTranscript.to_request_ir(compacted),
          true <- view.messages == candidate.messages and view.refs == candidate.refs,
+         [%{role: "checkpoint"} = checkpoint] <- Enum.drop(view.messages, length(ir.messages)),
          {:ok, run, _usage} <- AgentRunBudget.reconcile_provider_usage(state.run),
          segment = AuthoringSessionHistory.strip_request_history(compacted),
          next = %{
@@ -355,8 +454,8 @@ defmodule NovelApplication.AgentRunMaintenance do
            | run: run,
              stage_state: Map.merge(state.stage_state, AuthoringSession.transcript_state(segment))
          },
-         {:ok, receipt, committed} <- CompactionRecord.commit(next, plan, segment, candidate) do
-      {{:ok, receipt}, committed}
+         {:ok, _receipt, committed} <- CompactionRecord.commit(next, plan, segment, candidate) do
+      {{:ok, [checkpoint]}, committed}
     else
       {:error, reason} -> {{:error, reason}, state}
       _ -> {{:error, :maintenance_stale}, state}
@@ -366,7 +465,7 @@ defmodule NovelApplication.AgentRunMaintenance do
   # Discussion plans have already obtained a verified immutable response.
   # The same response/plan must still be the eligible pending owner at commit.
   defp verify_prepared_plan(_ir, %{discussion: _} = plan, run) do
-    case TranscriptCompactionSummary.pending_plan(run, :request_preflight) do
+    case TranscriptCompactionSummary.pending_plan(run) do
       {:ok, %{} = pending} ->
         if RequestIR.json_value(plan) == RequestIR.json_value(pending),
           do: :ok,
@@ -388,54 +487,16 @@ defmodule NovelApplication.AgentRunMaintenance do
     end
   end
 
-  @spec maybe_start(map()) :: map()
-  def maybe_start(state) do
-    if enabled?() and state.run.status not in @terminal_statuses and safe_point(state) == :ok and
-         not is_nil(Map.get(state.stage_state, :judgment_transcript)) do
-      case start(state, nil, :automatic) do
-        {:noreply, next} ->
-          next
-
-        {:reply, {:ok, _receipt}, next} ->
-          next
-
-        {:reply, {:error, reason}, next} ->
-          log_failure(next, reason)
-          next
-      end
-    else
-      state
-    end
-  end
-
-  @spec start(map(), GenServer.from() | nil, :explicit | :automatic) ::
-          {:noreply, map()} | {:reply, {:ok, map()} | {:error, term()}, map()}
-  def start(state, from, mode) do
+  @doc "Internal explicit maintenance uses the same measured request and stops before business dispatch."
+  def start(state, from, :explicit) do
     with :ok <- safe_point(state),
-         {:ok, pending} <- TranscriptCompactionSummary.pending_plan(state.run) do
-      if pending do
-        {reply, next} = compact_and_commit(state, pending)
-        {:reply, reply, next}
-      else
-        start_new(state, from, mode)
-      end
+         {:ok, %{} = transcript} <- session_view(state),
+         {:ok, ir} <- AuthoringTranscript.to_request_ir(transcript),
+         %Execution{gateway_opts: opts} when is_list(opts) <- state.provider_execution do
+      launch(state, from, ir)
     else
       {:error, reason} -> {:reply, {:error, reason}, state}
-    end
-  end
-
-  defp start_new(state, from, mode) do
-    with {:ok, view} <- session_view(state),
-         {:ok, plan} <- plan(view, mode, state.run) do
-      case plan do
-        :nothing_to_compact ->
-          {:reply, {:ok, TranscriptCompaction.receipt(:nothing_to_compact)}, state}
-
-        %{} ->
-          start_plan(state, from, plan)
-      end
-    else
-      {:error, reason} -> {:reply, {:error, reason}, state}
+      _ -> {:reply, {:error, :maintenance_capacity_unverified}, state}
     end
   end
 
@@ -446,33 +507,23 @@ defmodule NovelApplication.AgentRunMaintenance do
     if interrupted?(state), do: {:error, :maintenance_interrupted}, else: :ok
   end
 
-  defp start_plan(state, from, plan) do
-    case require_discussion_capacity(state.run, plan) do
-      :ok -> launch(state, from, plan)
-      {:error, reason} -> {:reply, {:error, reason}, state}
-    end
-  end
-
-  defp require_discussion_capacity(run, plan) do
-    if Map.get(plan, :discussion_sources, []) == [] do
-      :ok
-    else
-      case AgentRunBudget.provider_usage(run.run_id, run.budget) do
-        {:ok, %{available: available}} when is_integer(available) and available > 0 -> :ok
-        {:ok, _} -> {:error, :maintenance_provider_budget_exhausted}
-        {:error, reason} -> {:error, reason}
-      end
-    end
-  end
-
-  defp launch(state, from, plan) do
+  defp launch(state, from, ir) do
     server = self()
-    # 维护属于同一 run，但不是上一业务 step 的继续执行。
+    expected = state.run
+
     snapshot = %{
-      run: %{state.run | current_step_ref: nil},
+      run: %{expected | current_step_ref: nil},
       events: state.events,
       provider_cancellation_token: state.provider_cancellation_token,
-      provider_admission: NovelApplication.AgentRunBudget.admission_callback(server, state.run)
+      provider_admission: AgentRunBudget.admission_callback(server, expected),
+      maintenance_only: true,
+      maintenance_commit: fn transcript, plan, candidate ->
+        GenServer.call(
+          server,
+          {:commit_request_maintenance, expected, transcript, plan, candidate},
+          :infinity
+        )
+      end
     }
 
     dependency = state.provider_execution
@@ -490,37 +541,69 @@ defmodule NovelApplication.AgentRunMaintenance do
 
         sink = NovelApplication.AgentEventPublisher.stage_sink(server, run, snapshot.events)
 
-        TranscriptCompactionSummary.prepare(
-          plan,
-          Map.put(snapshot, :stage_sink, sink),
-          dependency
+        dependency
+        |> ProviderActivityProjector.with_stage_sink(Map.put(snapshot, :stage_sink, sink),
+          purpose: :other
         )
+        |> Execution.execute(ir)
+        |> explicit_receipt(ir)
       end)
 
     owner = %{
       type: :transcript_maintenance,
       from: from,
-      goal_version: state.run.goal.version,
-      status: state.run.status
+      goal_version: expected.goal.version,
+      status: expected.status
     }
 
     {:noreply,
-     %{
-       state
-       | current_task_ref: task.ref,
-         current_task_pid: task.pid,
-         current_task_kind: owner
-     }}
+     %{state | current_task_ref: task.ref, current_task_pid: task.pid, current_task_kind: owner}}
   end
 
-  @spec finish(map(), map(), term()) :: {{:ok, map()} | {:error, term()}, map()}
-  def finish(state, owner, {:ok, plan}) do
-    if interrupted?(state) or state.run.goal.version != owner.goal_version or
-         (state.run.status in @terminal_statuses and state.run.status != owner.status) do
-      {{:error, :maintenance_stale}, state}
-    else
-      compact_and_commit(state, plan)
+  defp explicit_receipt(
+         {:error, %{error: %{reason: reason}, provider_run: run}} = execution,
+         source
+       )
+       when reason in [:maintenance_only, :context_capacity_exceeded] do
+    case Map.get(run.metadata, :maintenance_preflight) do
+      %{iterations: iterations, covered_counts: counts} when iterations > 0 ->
+        messages = Execution.committed_messages(execution)
+        committed = RequestIR.append_committed_messages(source, messages)
+
+        with {:ok, transcript} <- AuthoringTranscript.from_request_ir(committed),
+             %{blocks: [block]} <- List.last(messages) do
+          {:ok, Map.put(CompactionRecord.receipt(block, transcript), :covered_counts, counts)}
+        else
+          _ -> {:error, :maintenance_receipt_unavailable}
+        end
+
+      %{status: :no_deterministic_candidate} ->
+        {:ok, TranscriptCompaction.receipt(:nothing_to_compact)}
+
+      %{status: :no_benefit} ->
+        {:ok, %{compacted: false, reason: :no_benefit}}
+
+      %{status: :commit_failed} ->
+        {:error, :checkpoint_persistence_failed}
+
+      %{status: :maintenance_provider_budget_exhausted} ->
+        {:error, :maintenance_provider_budget_exhausted}
+
+      _ ->
+        {:error, :maintenance_capacity_unverified}
     end
+  end
+
+  defp explicit_receipt({:error, %{error: %{reason: reason}}}, _source), do: {:error, reason}
+  defp explicit_receipt({:error, %{error: error}}, _source), do: {:error, error}
+  defp explicit_receipt(_result, _source), do: {:error, :invalid_maintenance_result}
+
+  @spec finish(map(), map(), term()) :: {{:ok, map()} | {:error, term()}, map()}
+  def finish(state, owner, {:ok, receipt}) do
+    if interrupted?(state) or state.run.goal.version != owner.goal_version or
+         state.run.status != owner.status,
+       do: {{:error, :maintenance_stale}, state},
+       else: {{:ok, receipt}, state}
   end
 
   def finish(state, _owner, {:error, reason}) do
@@ -531,24 +614,6 @@ defmodule NovelApplication.AgentRunMaintenance do
   def finish(state, _owner, _result) do
     log_failure(state, :invalid_maintenance_result)
     {{:error, :invalid_maintenance_result}, state}
-  end
-
-  defp compact_and_commit(state, plan) do
-    transcript = Map.get(state.stage_state, :judgment_transcript)
-
-    with {:ok, compacted} <- AuthoringSession.compact(transcript, plan),
-         next = %{
-           state
-           | stage_state:
-               Map.merge(state.stage_state, AuthoringSession.transcript_state(compacted))
-         },
-         {:ok, receipt, committed} <- CompactionRecord.commit(next, plan, compacted) do
-      {{:ok, receipt}, committed}
-    else
-      {:error, reason} ->
-        log_failure(state, reason)
-        {{:error, reason}, state}
-    end
   end
 
   defp session_view(state) do
@@ -562,14 +627,6 @@ defmodule NovelApplication.AgentRunMaintenance do
         end
     end
   end
-
-  defp plan(view, :automatic, run) do
-    if ContextPressure.maintenance_due?(run.run_id),
-      do: plan_sources(view, maintenance_options(), run),
-      else: {:ok, :nothing_to_compact}
-  end
-
-  defp plan(view, :explicit, run), do: plan_sources(view, [], run)
 
   defp plan_sources(view, opts, run) do
     with {:ok, owned} <-
@@ -587,6 +644,8 @@ defmodule NovelApplication.AgentRunMaintenance do
       _ -> []
     end
   end
+
+  defp maintenance_enabled?(snapshot), do: snapshot[:maintenance_only] == true or enabled?()
 
   defp enabled?, do: Map.get(config(), :enabled, true) == true
 

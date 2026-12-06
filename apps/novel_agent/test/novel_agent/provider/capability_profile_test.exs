@@ -225,7 +225,12 @@ defmodule NovelCommon.CapabilityProfileTest do
       prepared = prepared_ir()
 
       assert {:error, %{error: error}} =
-               Gateway.execute(prepared, nil, %InferenceParams{}, [])
+               Gateway.execute(
+                 NovelTest.TestRequestIR.selected(prepared),
+                 nil,
+                 %InferenceParams{},
+                 []
+               )
 
       assert error.type == :invalid_request
       assert error.retryable == false
@@ -241,7 +246,12 @@ defmodule NovelCommon.CapabilityProfileTest do
       prepared = prepared_ir()
 
       assert {:ok, %{result: %Result{content: "text"}}} =
-               Gateway.execute(prepared, nil, %InferenceParams{}, provider: :complete)
+               Gateway.execute(
+                 NovelTest.TestRequestIR.selected(prepared),
+                 nil,
+                 %InferenceParams{},
+                 provider: :complete
+               )
 
       assert_received :complete_adapter_called
     end
@@ -262,7 +272,12 @@ defmodule NovelCommon.CapabilityProfileTest do
       }
 
       assert {:error, %{error: %{details: %{missing_capabilities: missing}}}} =
-               Gateway.execute(forged, nil, %InferenceParams{}, [])
+               Gateway.execute(
+                 NovelTest.TestRequestIR.selected(forged),
+                 nil,
+                 %InferenceParams{},
+                 []
+               )
 
       assert :tool_calls in missing
       refute_received :text_only_adapter_called
@@ -281,7 +296,12 @@ defmodule NovelCommon.CapabilityProfileTest do
         prepared = prepared_ir(finite_mode: finite_mode)
 
         assert {:error, %{error: error}} =
-                 Gateway.execute(prepared, nil, %InferenceParams{}, [])
+                 Gateway.execute(
+                   NovelTest.TestRequestIR.selected(prepared),
+                   nil,
+                   %InferenceParams{},
+                   []
+                 )
 
         assert :tool_results in error.details.missing_capabilities
         assert :structured_output in error.details.missing_capabilities
@@ -300,7 +320,12 @@ defmodule NovelCommon.CapabilityProfileTest do
       prepared = prepared_ir(finite_mode: finite_mode)
 
       assert {:ok, %{result: %Result{content: "text"}}} =
-               Gateway.execute(prepared, nil, %InferenceParams{}, [])
+               Gateway.execute(
+                 NovelTest.TestRequestIR.selected(prepared),
+                 nil,
+                 %InferenceParams{},
+                 []
+               )
 
       assert_received :text_only_adapter_called
     end
@@ -323,7 +348,12 @@ defmodule NovelCommon.CapabilityProfileTest do
       assert Enum.map(prepared.tools, & &1.name) == ["agent_plan_draft"]
 
       assert {:error, %{error: %{details: %{missing_capabilities: missing}}}} =
-               Gateway.execute(prepared, nil, %InferenceParams{}, [])
+               Gateway.execute(
+                 NovelTest.TestRequestIR.selected(prepared),
+                 nil,
+                 %InferenceParams{},
+                 []
+               )
 
       assert :tool_calls in missing
       refute_received :text_only_adapter_called

@@ -176,6 +176,7 @@ defmodule NovelAgent.Provider.Gateway do
   @type result :: {:ok, Result.t()} | {:error, map()}
   @type execution_success :: %{
           optional(:actual_request) => RequestIR.t(),
+          optional(:committed_messages) => [map()],
           provider_run: ProviderRun.t(),
           events: [ProviderEvent.t()],
           output: ProviderOutput.t(),
@@ -183,6 +184,7 @@ defmodule NovelAgent.Provider.Gateway do
         }
   @type execution_error :: %{
           optional(:actual_request) => RequestIR.t(),
+          optional(:committed_messages) => [map()],
           provider_run: ProviderRun.t(),
           events: [ProviderEvent.t()],
           output: ProviderOutput.t() | nil,
@@ -214,7 +216,12 @@ defmodule NovelAgent.Provider.Gateway do
   # 曾经真实跑到 36000+ token 未停）。
   @spec execute(Provider.request_ir(), String.t() | nil, InferenceParams.t(), keyword()) ::
           execution_result()
-  def execute(%RequestIR{} = ir, model \\ nil, params \\ InferenceParams.new(), opts \\ []) do
+  def execute(
+        %RequestIR{supply: %{}} = ir,
+        model \\ nil,
+        params \\ InferenceParams.new(),
+        opts \\ []
+      ) do
     system_identity_ref = SystemIdentity.identity_ref()
 
     provider_name = Keyword.get(opts, :provider, default_provider())
@@ -240,7 +247,7 @@ defmodule NovelAgent.Provider.Gateway do
     started = System.monotonic_time(:millisecond)
 
     execution =
-      LogContext.with_provider_call(provider_call_ref, provider_run_id, ir.refs, fn ->
+      LogContext.with_provider_call(provider_call_ref, provider_run_id, nil, fn ->
         LogEmit.emit(:provider_gateway, :complete, :start, %{
           provider: provider_name,
           model: model_name,
@@ -262,7 +269,7 @@ defmodule NovelAgent.Provider.Gateway do
           finite_mode: Map.get(ir.projection, :finite_mode)
         }
 
-        ctx = bind_request_preflight(ctx, ir, opts)
+        ctx = bind_request_preflight(ctx, opts)
 
         execution = execute_admitted(route, ir, params, ctx, opts)
 
@@ -274,11 +281,11 @@ defmodule NovelAgent.Provider.Gateway do
   end
 
   @doc """
-  便捷入口：用当前默认 provider 执行一次 canonical IR，只返回 final `%Result{}`。
+  便捷入口：执行已选定的 RequestIR，只返回 final `%Result{}`。
 
   这是 `execute/4` 的便利投影——仍走同一 provider execution stream、同一实际 route
   能力门与同一 `CallRef/RunRef` 绑定，不是第二条执行路径。需要 ProviderRun / 事件
-  事实的调用方应直接消费 `execute/4`。`prompt` 必须是 canonical `%RequestIR{}`。
+  事实的调用方应直接消费 `execute/4`。`prompt` 必须是已选定的 `%RequestIR{}`。
   LLM 不可用时返回 `{:error, error}`——不切换到替代执行路径，让上层告知用户。
   """
   @spec complete(Provider.request_ir(), String.t() | nil, InferenceParams.t()) :: result()
@@ -470,15 +477,10 @@ defmodule NovelAgent.Provider.Gateway do
     end
   end
 
-  defp bind_request_preflight(ctx, ir, opts) do
+  defp bind_request_preflight(ctx, opts) do
     case Keyword.get(opts, :request_preflight) do
-      preflight when is_function(preflight, 3) ->
-        source = Keyword.get(opts, :request_source, ir)
-
-        Map.put(ctx, :request_preflight, fn initialized -> preflight.(initialized, ir, source) end)
-
-      _ ->
-        ctx
+      preflight when is_function(preflight, 1) -> Map.put(ctx, :request_preflight, preflight)
+      nil -> ctx
     end
   end
 
@@ -498,36 +500,92 @@ defmodule NovelAgent.Provider.Gateway do
   defp execute_admitted(route, ir, params, ctx, opts) do
     ctx = Map.put(ctx, :execution_admission, Keyword.get(opts, :execution_admission))
 
+    execution = execute_selected(route, ir, params, ctx)
+    resolve_preflight(execution, route, params, {ir, []})
+  end
+
+  defp execute_selected(route, request, params, ctx) do
     if prepared_request_admission?(route) do
-      execute_provider(route, ir, params, ctx)
-      |> resolve_preflight(route, params)
+      execute_provider(route, request, params, ctx)
     else
       with {:ok, ctx} <- AdapterExecution.admit(ctx),
-           do: execute_provider(route, ir, params, ctx)
+           do: execute_provider(route, request, params, ctx)
     end
   end
 
-  # Only an adapter-owned prepared continuation may dispatch the selected body.
-  # A candidate is measured on the frozen route and parameters, never admitted.
-  defp resolve_preflight({:reprepare, original, candidate, select, dispatch}, route, params) do
+  # Only adapter-owned prepared continuations may dispatch. Every candidate
+  # uses the frozen route/parameters and the same ungranted physical identity.
+
+  defp resolve_preflight(
+         {:reprepare, original, candidate, select, dispatch},
+         route,
+         params,
+         adopted
+       ) do
     ctx =
       original
       |> Map.drop([:request_capacity, :preflight_metadata])
       |> Map.put(:prepare_only, true)
 
-    with :ok <- AdapterExecution.check_cancelled(original),
-         {:prepared, measured, send_candidate} <- execute_provider(route, candidate, params, ctx),
-         :ok <- AdapterExecution.check_cancelled(measured) do
-      choice = select.(AdapterExecution.initialized_run(measured))
-      finish_reprepare(choice, {original, dispatch}, {measured, send_candidate}, candidate)
-    end
+    next =
+      with :ok <- AdapterExecution.check_cancelled(original),
+           {:prepared, measured, send_candidate} <-
+             execute_provider(route, candidate, params, ctx),
+           :ok <- AdapterExecution.check_cancelled(measured) do
+        choice = select.(AdapterExecution.initialized_run(measured))
+        finish_reprepare(choice, {original, dispatch}, {measured, send_candidate}, candidate)
+      end
+
+    resolve_preflight(next, route, params, adopted)
   end
 
-  defp resolve_preflight(result, _route, _params), do: result
+  defp resolve_preflight(
+         {:continue_preflight, ctx, dispatch, request, messages, continuation},
+         route,
+         params,
+         {_adopted, committed}
+       ) do
+    next =
+      with :ok <- AdapterExecution.check_cancelled(ctx) do
+        ctx
+        |> Map.put(:request_preflight, continuation)
+        |> AdapterExecution.preflight()
+        |> resume_preflight(dispatch)
+      end
 
-  defp finish_reprepare({:use_candidate, metadata}, _original, {ctx, dispatch}, request) do
+    # The accepted checkpoint is canonical even if the next preparation is
+    # cancelled, stale, fails, or cannot reduce the input further.
+    resolve_preflight(next, route, params, {request, committed ++ messages})
+  end
+
+  defp resolve_preflight({status, facts}, _route, _params, {adopted, committed})
+       when status in [:ok, :error] and is_map(facts) do
+    facts = if adopted, do: Map.put_new(facts, :actual_request, adopted), else: facts
+    {status, Map.update(facts, :committed_messages, committed, &(committed ++ &1))}
+  end
+
+  defp resolve_preflight(result, _route, _params, _adopted), do: result
+
+  defp resume_preflight({:ok, ctx}, dispatch), do: dispatch.(ctx)
+
+  defp resume_preflight({:reprepare, ctx, candidate, select}, dispatch),
+    do: {:reprepare, ctx, candidate, select, dispatch}
+
+  defp resume_preflight(error, _dispatch), do: error
+
+  defp finish_reprepare(
+         {:continue_candidate, metadata, messages, continuation},
+         _original,
+         {ctx, dispatch},
+         request
+       ),
+       do:
+         {:continue_preflight, Map.put(ctx, :preflight_metadata, metadata), dispatch, request,
+          messages, continuation}
+
+  defp finish_reprepare({:use_candidate, metadata, messages}, _original, {ctx, dispatch}, request) do
     {status, facts} = dispatch.(Map.put(ctx, :preflight_metadata, metadata))
-    {status, Map.put(facts, :actual_request, request)}
+    {status, Map.merge(facts, %{actual_request: request, committed_messages: messages})}
   end
 
   defp finish_reprepare({:use_original, metadata}, {ctx, dispatch}, _candidate, _request),
@@ -547,7 +605,13 @@ defmodule NovelAgent.Provider.Gateway do
     case ir_capability_gate(route, ir) do
       :ok ->
         ctx = Map.put(ctx, :timeout_policy, route.timeout_policy)
-        execute_adapter(route.module, route.state, route.model_name, ir, params, ctx)
+
+        result =
+          with_request_scope(ctx, ir.refs, fn ->
+            execute_adapter(route.module, route.state, route.model_name, ir, params, ctx)
+          end)
+
+        bind_prepared_dispatch(result, ir.refs)
 
       {:error, error} ->
         AdapterExecution.materialize_not_dispatched({:error, error}, ctx)
@@ -559,6 +623,22 @@ defmodule NovelAgent.Provider.Gateway do
     |> UpstreamError.to_error_tuple()
     |> AdapterExecution.materialize_not_dispatched(ctx)
   end
+
+  # The same request scope owns immediate execution and delayed prepared
+  # dispatch. A replacement candidate never inherits the initial refs.
+  defp bind_prepared_dispatch({:prepared, ctx, dispatch}, refs),
+    do: {:prepared, ctx, scoped_dispatch(dispatch, refs)}
+
+  defp bind_prepared_dispatch({:reprepare, ctx, candidate, select, dispatch}, refs),
+    do: {:reprepare, ctx, candidate, select, scoped_dispatch(dispatch, refs)}
+
+  defp bind_prepared_dispatch(result, _refs), do: result
+
+  defp scoped_dispatch(dispatch, refs),
+    do: fn ctx -> with_request_scope(ctx, refs, fn -> dispatch.(ctx) end) end
+
+  defp with_request_scope(ctx, refs, fun),
+    do: LogContext.with_provider_call(ctx.provider_call_ref, ctx.provider_run_id, refs, fun)
 
   # 能力只按本次实际 route 的 module/state 派生一次；请求自带的 capability_profile
   # 不参与判定。finite_mode 只对实际缺失项生效，不能伪装完整 AgentRun。

@@ -72,24 +72,4 @@ defmodule NovelApplication.AgentRunStartupTest do
     refute inspect(startup) =~ "run_parent"
   end
 
-  test "authority_scope 缺省：payload 用空默认，不伪造 profile_selection" do
-    run = %AgentRun{
-      run_id: "run_minimal",
-      workspace_id: "ws-1",
-      work_id: "work-1",
-      session_id: "session-1",
-      profile_ref: nil,
-      current_step_ref: nil,
-      trigger: nil,
-      authority_scope: nil
-    }
-
-    startup = AgentRunStartup.new(run)
-    assert [event] = startup.events
-
-    assert event.payload[:profile_ref] == nil
-    assert event.payload[:trigger] == %{}
-    assert event.payload[:allowed_tools] == []
-    assert event.payload[:profile_selection] == %{}
-  end
 end

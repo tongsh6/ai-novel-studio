@@ -175,13 +175,12 @@ defmodule NovelAgent.Provider.GatewayExecutionRefsTest do
 
   test "真实 Execution.dependency 自动引用经 NativeToolExchange 与 LLMLog 配对逐次一致，协议失败重试保留两次",
        %{dir: dir} do
-    result_fn = Execution.result_fn(dependency())
-    assert is_function(result_fn, 1)
+    execution = dependency()
 
     assert {%{status: :ok, value: %{attempt: 2}}, session} =
              NativeToolExchange.run(
                ir("创作判断器\n## 作者输入\n请先给出创作判断。"),
-               result_fn,
+               execution,
                @tool,
                &parse_judgment/2,
                &exchange_error/2
@@ -229,7 +228,7 @@ defmodule NovelAgent.Provider.GatewayExecutionRefsTest do
     assert {%{status: :ok}, success_session} =
              NativeToolExchange.run(
                ir("创作判断器\n## 作者输入\nUA01FIXTUREOK"),
-               Execution.result_fn(dependency()),
+               dependency(),
                @tool,
                &parse_judgment/2,
                &exchange_error/2
@@ -240,7 +239,7 @@ defmodule NovelAgent.Provider.GatewayExecutionRefsTest do
     assert {%{status: :error, error: %{code: "provider_error"}}, failed_session} =
              NativeToolExchange.run(
                ir("创作判断器\n## 作者输入\nUA01FIXTUREFAIL"),
-               Execution.result_fn(dependency()),
+               dependency(),
                @tool,
                &parse_judgment/2,
                &exchange_error/2
@@ -273,7 +272,7 @@ defmodule NovelAgent.Provider.GatewayExecutionRefsTest do
     refute llm_refs(failed_record) == execution_refs(success_execution)
   end
 
-  # 只经生产 Execution.dependency → Execution.result_fn 进入 NativeToolExchange；
+  # 只经生产 Execution.dependency 进入 NativeToolExchange，保留完整执行结果；
   # 仅用真实 event_sink 抓 terminal facts 作期望值，不在测试里重放 Gateway 结果或
   # 手工构造 pcall/prun 引用。
   defp dependency do
@@ -396,7 +395,7 @@ defmodule NovelAgent.Provider.GatewayExecutionRefsTest do
       )
 
       assert {:ok, %{provider_run: run, output: output, events: events}} =
-               Gateway.execute(tool_ir(), nil, %InferenceParams{},
+               Gateway.execute(TestRequestIR.selected(tool_ir()), nil, %InferenceParams{},
                  provider: :strata,
                  provider_call_ref: "pcall-log-success",
                  provider_run_id: "prun-log-success"
@@ -435,7 +434,7 @@ defmodule NovelAgent.Provider.GatewayExecutionRefsTest do
       )
 
       assert {:error, %{provider_run: run, output: output, error: error}} =
-               Gateway.execute(tool_ir(), nil, %InferenceParams{},
+               Gateway.execute(TestRequestIR.selected(tool_ir()), nil, %InferenceParams{},
                  provider: :strata,
                  provider_call_ref: "pcall-log-error",
                  provider_run_id: "prun-log-error"
@@ -491,15 +490,18 @@ defmodule NovelAgent.Provider.GatewayExecutionRefsTest do
       )
 
       first_refs = %{
-        base_refs: [%{ref: "work:log-a", version: 3}],
-        observation_refs: [%{ref: "character:observed-a", version: "actual-fingerprint-a"}],
+        base_refs: [%{ref: "work:log-a", version: 3}, %{ref: "work:unsupplied"}],
+        observation_refs: [
+          %{ref: "character:observed-a", version: "actual-fingerprint-a"},
+          %{ref: "character:unsupplied"}
+        ],
         used_refs: []
       }
 
       first =
         TestRequestIR.ir(
           [
-            TestRequestIR.base("作品 A 的身份。"),
+            %{TestRequestIR.base("作品 A 的身份。") | base_refs: [%{ref: "work:log-a", version: 3}]},
             TestRequestIR.author("依据刚才取得的角色事实回答。"),
             TestRequestIR.assistant("", [
               TestRequestIR.tool_call("read_work", %{}, "call-observed-a")
@@ -507,7 +509,7 @@ defmodule NovelAgent.Provider.GatewayExecutionRefsTest do
             TestRequestIR.observation("call-observed-a", %{
               status: "ok",
               source_refs: [%{ref: "character:observed-a", version: "actual-fingerprint-a"}],
-              content: %{narrative_role: "SUPPORTING"}
+              content: %{facts: %{narrative_role: "SUPPORTING"}}
             })
           ],
           tools: [TestRequestIR.tool("read_work")],
@@ -516,7 +518,10 @@ defmodule NovelAgent.Provider.GatewayExecutionRefsTest do
 
       second =
         TestRequestIR.ir(
-          [TestRequestIR.base("作品 B 的身份。"), TestRequestIR.author("只讨论本次新问题。")],
+          [
+            %{TestRequestIR.base("作品 B 的身份。") | base_refs: [%{ref: "work:log-b", version: 8}]},
+            TestRequestIR.author("只讨论本次新问题。")
+          ],
           refs: %{
             base_refs: [%{ref: "work:log-b", version: 8}],
             observation_refs: [],
@@ -526,7 +531,7 @@ defmodule NovelAgent.Provider.GatewayExecutionRefsTest do
 
       for {request, index} <- [{first, 1}, {second, 2}] do
         assert {:ok, _execution} =
-                 Gateway.execute(request, nil, InferenceParams.new(),
+                 Gateway.execute(TestRequestIR.selected(request), nil, InferenceParams.new(),
                    provider: :strata,
                    provider_call_ref: "pcall-material-#{index}",
                    provider_run_id: "prun-material-#{index}"

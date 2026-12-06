@@ -47,9 +47,7 @@ config :novel_application, :auto_maintenance,
   enabled: true,
   keep_recent_items: 4
 
-config :novel_application, :context_pressure,
-  maintenance_ratio: 0.70,
-  hard_ratio: 0.90
+config :novel_application, :context_pressure, maintenance_ratio: 0.70
 
 # ── Provider 通用配置 ──────────────────────────
 # 各环境可通过 import_config "#{config_env()}.exs" 覆盖。

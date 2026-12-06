@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync, databasePathForEvidence } from "../database_resource.mjs";
 import { analyzeRequestCost } from "./request_cost_evidence.mjs";
+import { requestSettingsFacts } from "./authoring_request_facts.mjs";
 import { compareAuthoringCanonSnapshots } from "./authoring_canon_evidence.mjs";
 import {
   assertRunInventoryMatches,
@@ -37,7 +38,6 @@ import {
   LENGTHS,
   PREREGISTERED_SOURCE_KIND,
   validateAuthorInputs,
-  tokenAggregate,
   validateManifest,
   validateSuccessorObservation,
 } from "./request_cost_manifest.mjs";
@@ -74,7 +74,6 @@ import {
 
 export const CONFIG_SCHEMA = "b87-r01-request-cost-native-config/v3";
 const RUNTIME_FACTS_FILE = "runtime-facts.json";
-export const BEFORE_SCHEMA = "b87-request-cost-before/v1";
 const CHECKPOINTS = new Set(["start", "final"]);
 
 const list = (value) => (Array.isArray(value) ? value : []);
@@ -230,178 +229,6 @@ export function loadSourceAuthors(manifest) {
   assert(fs.existsSync(appFile), `source app_log 不存在: ${manifest.source.app_log}`);
   assert.equal(shaFile(appFile), manifest.source.app_sha256, "source app_log sha256 不符合，拒绝比较");
   return { authors, llmFile, appFile };
-}
-
-function eventTurnKey(event) {
-  const turn = event.turn_id;
-  const session = event.session_id;
-  return turn && session ? `${session}|${turn}` : null;
-}
-
-function appEventsByTurn(appFile) {
-  const byTurn = new Map();
-  for (const event of jsonl(appFile)) {
-    const key = eventTurnKey(event);
-    if (key === null) continue;
-    if (!byTurn.has(key)) byTurn.set(key, []);
-    byTurn.get(key).push(event);
-  }
-  return byTurn;
-}
-
-function appJoinFor(byTurn, author) {
-  const events = byTurn.get(`${author.sessionId}|${author.turnId}`) ?? [];
-  return {
-    status: events.length > 0 ? "joined" : "missing",
-    event_count: events.length,
-    event_names: [...new Set(events.map((event) => event.event).filter(nonBlank))].sort(),
-  };
-}
-
-function callReport(author, analysis, appJoin) {
-  return {
-    author_id: author.id,
-    source_line: author.line,
-    author_message_index: author.messageIndex,
-    author_sha256: author.sha256,
-    turn_id: author.turnId,
-    session_id: author.sessionId,
-    provider_call_ref: author.providerCallRef,
-    provider_run_ref: author.providerRunRef,
-    ok: analysis.ok,
-    status: analysis.status,
-    reason: analysis.reason,
-    format: analysis.format,
-    category_bytes: analysis.category_bytes,
-    totals: analysis.totals,
-    cross: analysis.cross,
-    usage: analysis.usage,
-    response: analysis.response,
-    provenance: analysis.provenance,
-    request: analysis.request,
-    app_join: appJoin,
-  };
-}
-
-function checksForCalls(calls) {
-  return {
-    source_hash_ok: true,
-    author_hash_ok: calls.every((call) => call.provenance.trusted),
-    conservation_ok: calls.every((call) => call.request.conservation),
-    no_unclassified: calls.every((call) => call.cross.unclassified_messages === 0),
-    all_calls_valid: calls.every((call) => call.ok === true),
-    usage_present: calls.every((call) => call.usage.present === true),
-    cached_within_input: calls.every((call) => call.usage.cached_within_input === true),
-    no_cached_double_add: calls.every(
-      (call) => call.usage.cost_input_tokens === call.usage.input_tokens,
-    ),
-  };
-}
-
-function statusFromChecks(checks) {
-  return Object.values(checks).every(Boolean) ? "pass" : "fail";
-}
-
-
-
-export function analyzeHistory({ manifestPath, outDir }) {
-  const loaded = readManifest(manifestPath);
-  const source = loadSourceAuthors(loaded.manifest);
-  const byTurn = appEventsByTurn(source.appFile);
-  const calls = source.authors.map((author) => {
-    const analysis = analyzeRequestCost(author.record, {
-      authorBinding: {
-        messageIndex: author.messageIndex,
-        text: author.text,
-        sha256: author.sha256,
-      },
-    });
-    return callReport(author, analysis, appJoinFor(byTurn, author));
-  });
-  const checks = checksForCalls(calls);
-  const report = {
-    schema: BEFORE_SCHEMA,
-    generated_at: new Date().toISOString(),
-    manifest: { path: loaded.manifestPath, sha256: loaded.manifestSha256, id: loaded.manifest.id },
-    source: {
-      llm_log: loaded.manifest.source.llm_log,
-      sha256: loaded.manifest.source.sha256,
-      app_log: loaded.manifest.source.app_log,
-      app_sha256: loaded.manifest.source.app_sha256,
-    },
-    checks,
-    status: statusFromChecks(checks),
-    summary: {
-      calls: calls.length,
-      app_joined: calls.filter((call) => call.app_join.status === "joined").length,
-      input_tokens: tokenAggregate(calls, "input_tokens"),
-      cached_tokens: tokenAggregate(calls, "cached_tokens"),
-      output_tokens: tokenAggregate(calls, "output_tokens"),
-      raw_http_bytes: "not_collected",
-      raw_sse: "not_collected",
-      per_category_tokens: "not_collected",
-    },
-    calls,
-  };
-  writeDerivedJson(path.join(outDir, "request-cost-before.json"), report);
-  writeDerivedText(
-    path.join(outDir, "request-cost-before.md"),
-    [
-      "# B87 R01 历史请求成本（可重算）",
-      "",
-      `- status: **${report.status}**`,
-      `- source sha256: \`${report.source.sha256}\``,
-      `- app sha256: \`${report.source.app_sha256}\``,
-      "- 原始 HTTP body / SSE: not_collected（日志只保存对象/解码体）",
-      "",
-      markdownTable(
-        calls.map((call) => [
-          call.author_id,
-          call.source_line,
-          call.turn_id,
-          call.category_bytes.system,
-          call.category_bytes.tools,
-          call.category_bytes.scope,
-          call.category_bytes.history,
-          call.category_bytes.observation,
-          call.category_bytes.validation,
-          call.category_bytes.tool_unknown,
-          call.category_bytes.current_author,
-          call.totals.stable_json_bytes,
-          call.totals.envelope_bytes,
-          call.usage.input_tokens ?? "not_collected",
-          call.usage.cached_tokens ?? "not_collected",
-          call.usage.output_tokens ?? "not_collected",
-          call.usage.ttft_ms ?? "not_collected",
-          call.ok,
-        ]),
-        [
-          "author",
-          "line",
-          "turn",
-          "system",
-          "tools",
-          "scope",
-          "history",
-          "observation",
-          "validation",
-          "tool_unknown",
-          "current_author",
-          "stable_json",
-          "envelope",
-          "input",
-          "cached",
-          "output",
-          "ttft",
-          "ok",
-        ],
-      ),
-      "",
-      `checks: \`${JSON.stringify(checks)}\``,
-      "",
-    ].join("\n"),
-  );
-  return report;
 }
 
 function readSeed(batchDir) {
@@ -1101,46 +928,6 @@ function wireMatches(wire, config, providerRuns) {
   );
 }
 
-function uniqueValues(values) {
-  return [...new Set(values)].sort();
-}
-
-function requestStep(record) {
-  return typeof record.step === "string" && record.step !== "" ? record.step : "unknown";
-}
-
-function settingValues(wire, key) {
-  return uniqueValues(wire.map((record) => record.request.body[key] ?? null));
-}
-
-function temperatureByStep(wire) {
-  const byStep = {};
-  for (const record of wire) {
-    const value = record.request.body.temperature;
-    if (typeof value !== "number") continue;
-    const step = requestStep(record);
-    byStep[step] = uniqueValues([...(byStep[step] ?? []), value]);
-  }
-  return Object.fromEntries(
-    Object.entries(byStep).sort(([left], [right]) => left.localeCompare(right)),
-  );
-}
-
-// 请求观察只来自 llm-calls 的 request.body（应用日志 JSON），不是 raw HTTP/SSE
-// 字节，也不代表模型内部思考。temperature 按 step 区分，不能统一断言同一温度。
-export function requestSettingsFacts(records) {
-  const wire = list(records).filter((record) => record?.request?.body);
-  return {
-    source: "llm_calls_request_body",
-    raw_http_or_sse: "not_collected",
-    model: settingValues(wire, "model"),
-    reasoning_effort: settingValues(wire, "reasoning_effort"),
-    max_tokens: settingValues(wire, "max_tokens"),
-    temperature_by_step: temperatureByStep(wire),
-    temperature_note: "temperature 按请求 step 不同（如 judgment 与 tool.* 不同），不得统一断言同一温度",
-  };
-}
-
 function verifyObservedRuntime({ batchDir, config, records, checks, fail, notCollected }) {
   const file = path.join(batchDir, RUNTIME_FACTS_FILE);
 
@@ -1273,7 +1060,7 @@ function writeNativeReport({ batchDir, report, common, outDir = batchDir }) {
     scope: report.scope,
     extra: {
       schema: NATIVE_REPORT_SCHEMA,
-      surface: "tauri-native",
+      surface: "tauri",
       failures: report.failures,
       not_collected: report.not_collected,
       signed: report.signed,

@@ -55,7 +55,8 @@ defmodule NovelApplication.ObservationQualification do
       get_in(observation, [:content, "facts", "session_id"]) == session_id
   end
 
-  defp current_read_scope?("session_adoptions", observation, work_id, session_id) do
+  defp current_read_scope?(tool, observation, work_id, session_id)
+       when tool in ["session_adoptions", "session_message_search"] do
     is_binary(session_id) and get_in(observation, [:coverage, "work_id"]) == work_id and
       get_in(observation, [:coverage, "session_id"]) == session_id
   end

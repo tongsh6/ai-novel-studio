@@ -21,6 +21,7 @@ defmodule NovelApplication.AuthoringTranscript do
   alias NovelCommon.RequestIR.Compaction
   alias NovelCommon.RequestIR.MessageCoverage
   alias NovelCommon.RequestIR.Projection
+  alias NovelCommon.RequestIR.Scope
 
   @type t :: %{
           run: map(),
@@ -206,27 +207,27 @@ defmodule NovelApplication.AuthoringTranscript do
     })
   end
 
-  @doc "当前生效的 scope；旧 scope 仍保留在消息序列中供审计。"
-  @spec current_scope(t()) ::
-          %{content: map() | nil, versions: map(), source_refs: [map()], base_refs: [map()]} | nil
-  def current_scope(transcript) do
-    transcript.messages
-    |> Enum.reverse()
-    |> Enum.find_value(fn message ->
-      if message.role == "scope_update" do
-        %{
-          content:
-            Enum.find_value(message.blocks, fn
-              %{type: "scope", content: content} -> content
-              _ -> nil
-            end),
-          versions: Map.get(message, :versions, %{}),
-          source_refs: Map.get(message, :source_refs, []),
-          base_refs: Map.get(message, :base_refs, [])
-        }
-      end
-    end)
+  @doc "当前生效的主动 scope；观察资格/计划读取不是主动范围。"
+  @spec current_scope(t() | RequestIR.t()) ::
+          %{content: map(), versions: map(), source_refs: [map()], base_refs: [map()]} | nil
+  def current_scope(%RequestIR{supply: %{}} = request),
+    do: scope_content(Scope.active_supply(request))
+
+  def current_scope(%{messages: messages, run: run}),
+    do: scope_content(Scope.current_base_supply(messages, run[:run_id]))
+
+  defp scope_content(
+         %{role: "scope_update", blocks: [%{type: "scope", content: content}]} = message
+       ) do
+    %{
+      content: content,
+      versions: Map.get(message, :versions, %{}),
+      source_refs: Map.get(message, :source_refs, []),
+      base_refs: Map.get(message, :base_refs, [])
+    }
   end
+
+  defp scope_content(_message), do: nil
 
   defp author_ref(message) do
     case Map.get(message, :source_refs, []) do

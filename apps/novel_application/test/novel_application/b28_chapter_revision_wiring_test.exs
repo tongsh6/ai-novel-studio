@@ -457,7 +457,7 @@ defmodule NovelApplication.B28ChapterRevisionWiringTest do
   test "slice_verify fixture：format_only 仅验证计划传递机制", c do
     provider = %Execution{
       result_fn: fn prompt ->
-        SliceVerify.complete(nil, nil, prompt, %{})
+        SliceVerify.fixture_result(nil, nil, prompt, %{}, nil)
       end
     }
 
@@ -495,7 +495,7 @@ defmodule NovelApplication.B28ChapterRevisionWiringTest do
 
     provider = %Execution{
       result_fn: fn prompt ->
-        SliceVerify.complete(nil, nil, prompt, %{})
+        SliceVerify.fixture_result(nil, nil, prompt, %{}, nil)
       end
     }
 

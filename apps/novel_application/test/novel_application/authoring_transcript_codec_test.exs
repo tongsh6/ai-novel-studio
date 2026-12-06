@@ -399,7 +399,8 @@ defmodule NovelApplication.AuthoringTranscriptCodecTest do
     assert Enum.at(blocks, 2).provider_call_id == "native-dup"
 
     assert {:ok, ir} = AuthoringTranscript.to_request_ir(transcript)
-    assert {:ok, body} = Projection.project(ir, "chat_completions")
+    ids = Enum.map(blocks, & &1.call_id)
+    assert {:error, {:pending_tool_calls, ^ids}} = Projection.project(ir, "chat_completions")
 
     assert {:ok, restored} =
              transcript
@@ -416,11 +417,26 @@ defmodule NovelApplication.AuthoringTranscriptCodecTest do
 
     assert restored_blocks == blocks
     assert {:ok, restored_ir} = AuthoringTranscript.to_request_ir(restored)
-    assert Projection.project(restored_ir, "chat_completions") == {:ok, body}
+
+    # Restoration must preserve pending exchanges, not send an invalid group.
+    for target <- ["chat_completions", "anthropic_messages", "responses_api"] do
+      assert {:error, {:pending_tool_calls, ^ids}} = Projection.project(restored_ir, target)
+    end
+
+    close = fn source ->
+      Enum.reduce(ids, source, fn id, acc ->
+        AuthoringTranscript.append_validation(acc, id, "failed", "invalid_tool_arguments", %{
+          message: "工具参数未获接受"
+        })
+      end)
+    end
+
+    assert {:ok, closed} = transcript |> close.() |> AuthoringTranscript.to_request_ir()
+    assert {:ok, recovered} = restored |> close.() |> AuthoringTranscript.to_request_ir()
 
     for target <- ["chat_completions", "anthropic_messages", "responses_api"] do
-      assert {:ok, projected_ir} = AuthoringTranscript.to_request_ir(restored)
-      assert {:ok, projected} = Projection.project(projected_ir, target)
+      assert {:ok, projected} = Projection.project(closed, target)
+      assert Projection.project(recovered, target) == {:ok, projected}
       refute Jason.encode!(projected) =~ "provider_call_id"
     end
   end

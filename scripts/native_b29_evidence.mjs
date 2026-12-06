@@ -1387,7 +1387,7 @@ function verifyR03Candidate(dir, config) {
   write(dir, "b29-native-checks.json", report);
   writeNativeSummary(dir, { sliceId: SLICE_ID, driver: common.ui.driver, scope: common.ui.scope,
     provider: config.provider, checks, measured: report.measured, status: report.status, extra: {
-      surface: "tauri-native", scenario_scope: config.scope, model: config.model, runtime: config.runtime,
+      surface: "tauri", scenario_scope: config.scope, model: config.model, runtime: config.runtime,
       run_ref: common.ready.run_ref, ready_at: common.ready.ready_at, screenshots: common.ui.screenshots,
       wait_ledger: common.ledger, not_signed: report.not_signed,
     } }, write);

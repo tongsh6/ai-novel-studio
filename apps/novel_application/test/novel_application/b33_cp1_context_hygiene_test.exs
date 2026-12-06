@@ -529,8 +529,27 @@ defmodule NovelApplication.B33CP1ContextHygieneTest do
 
     assert reply.reply_record.exploration_call_count == 0
 
-    assert NovelTest.TestProviderPrompt.scope_content(after_request)["coverage"][identity] ==
-             %{"status" => "stale"}
+    assert RequestIR.Scope.observation_coverage(after_request.messages)[identity] == "stale"
+
+    qualifier =
+      Enum.find(Enum.reverse(after_request.messages), fn message ->
+        message.versions["change_reason"] == "observation_qualification_changed"
+      end)
+
+    assert [
+             %{
+               content:
+                 %{"work_id" => work_id, "coverage" => %{^identity => %{"status" => "stale"}}} =
+                   delta
+             }
+           ] =
+             qualifier.blocks
+
+    assert work_id == work.id
+    assert Map.keys(delta) |> Enum.sort() == ["coverage", "work_id"]
+    assert qualifier.base_refs == []
+    assert {:ok, selected} = RequestIR.select_supply(after_request)
+    assert selected.supply.observation_coverage[identity] == "stale"
 
     assert {:error, _reason} =
              CharacterProfile.observed_target(work.id, ref, [effective])

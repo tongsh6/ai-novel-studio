@@ -1,6 +1,6 @@
 defmodule NovelApplication.AutoMaintenanceConfig do
   @moduledoc """
-  安全点自动维护的运维开关解析（VS-00L §16.16 第 2 类入口）。
+  请求前自动维护的运维开关解析（VS-00L §20，B94）。
 
   产品默认：生产开启（`config/config.exs`）、测试关闭（`config/test.exs`）。
   批次/运维可用环境变量 `NOVEL_AUTO_MAINTENANCE_ENABLED`（`true/false/1/0`）显式

@@ -29,6 +29,39 @@ defmodule NovelApplication.AgentRunBudget do
     end
   end
 
+  @doc "Measured maintenance shares the actual current worker and its frozen direction."
+  def require_maintenance_owner(
+        %{current_task_kind: %{type: :step}, run: %{phase: :executing}} = state,
+        caller,
+        expected
+      ),
+      do: require_execution_owner(state, caller, expected)
+
+  def require_maintenance_owner(
+        %{current_task_kind: %{type: :transcript_maintenance} = owner} = state,
+        caller,
+        expected
+      ) do
+    run = state.run
+
+    cond do
+      state.current_task_pid != caller or is_nil(state.current_task_ref) ->
+        {:error, :execution_task_not_current}
+
+      not same_run_scope?(run, expected) or run.status != owner.status ->
+        {:error, :execution_scope_stale}
+
+      run.interrupt_state.status in [:pause_requested, :cancel_requested] ->
+        {:error, :execution_run_interrupted}
+
+      true ->
+        :ok
+    end
+  end
+
+  def require_maintenance_owner(_state, _caller, _expected),
+    do: {:error, :execution_task_not_current}
+
   @doc "新执行单位只由当前 task 的真实入场决定。"
   def admit_execution_unit(state, caller, %AgentRun{} = expected) do
     with :ok <- require_execution_owner(state, caller, expected) do

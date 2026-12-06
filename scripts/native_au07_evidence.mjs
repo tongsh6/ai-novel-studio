@@ -1,6 +1,5 @@
 import { databasePathForEvidence } from "./lib/database_resource.mjs";
-// B61 CP2：AU07×3（au07-tooltrace-registry-redacted-io、e2e-01-readonly-tool-trace、
-// e2e-01-replay-report）原生验收证据核验。
+// AU07 原生只读工具、Trace registry/redaction 与 ReplayReport 六问统一验收。
 //
 // 测量动作由外部 macOS AX/CGEvent 驱动真实 Tauri 窗口完成（scripts/native_au07_drive.mjs）：
 // 在 seed 作品发送「先看看当前已有角色阵容，然后设计一个与主角形成镜像冲突的主要反派。」，
@@ -35,30 +34,12 @@ import {
   rewrite,
   sentUserMessages,
   write,
-  writeNativeFrames,
+  assertNativeFrames,
   writeNativeSummary,
 } from "./lib/native_ui/scenario_evidence.mjs";
 
 const REQUEST_TEXT = "先看看当前已有角色阵容，然后设计一个与主角形成镜像冲突的主要反派。";
 const SLICES = Object.freeze({
-  "e2e-01-readonly-tool-trace": {
-    expected: [
-      "orchestrator_allowed_low_risk_character_roster_tool",
-      "trace_repository_list_by_turn_returned_tool_trace_ref",
-    ],
-    replay: false,
-    registry: false,
-    captures: ["01-workbench", "02-roster-step", "03-final"],
-  },
-  "e2e-01-replay-report": {
-    expected: [
-      "replay_report_answered_vs06_six_required_questions",
-      "replay_report_built_from_persisted_trace_without_provider_call",
-    ],
-    replay: true,
-    registry: false,
-    captures: ["01-workbench", "02-roster-step", "03-final"],
-  },
   "au07-tooltrace-registry-redacted-io": {
     expected: [
       "tool_trace_recorded_registry_snapshot_name_version_status_layer",
@@ -67,9 +48,10 @@ const SLICES = Object.freeze({
       "tool_trace_recorded_redacted_request_result_summaries_without_raw_payload",
       "replay_report_tool_trace_chain_preserved_registry_and_redaction_boundary",
       "replay_report_built_from_persisted_trace_without_provider_call",
+      "orchestrator_allowed_low_risk_character_roster_tool",
+      "trace_repository_list_by_turn_returned_tool_trace_ref",
+      "replay_report_answered_vs06_six_required_questions",
     ],
-    replay: true,
-    registry: true,
     captures: ["01-workbench", "02-roster-step", "03-final"],
   },
 });
@@ -357,7 +339,7 @@ export function verify(dir, sliceIdArg) {
     minProviderStarts: 1,
   });
   const { appRecords, wire } = provider;
-  writeNativeFrames(dir);
+  assertNativeFrames(dir);
   for (const name of slice.captures) assertRecordFresh(dir, name, ready.ready_at);
 
   // ── 真实工作台输入 + 内部只读 character_roster 步 ─────────────────────────────
@@ -506,8 +488,7 @@ export function verify(dir, sliceIdArg) {
     ...replay.checks,
     deterministic_provider_mechanism_only: ready.provider === "slice_verify",
   };
-  // E2E 聚合器按 artifactSpecs.assertions 逐个核对 summary.behavior.assertions；
-  // 清单里的名字必须是本次真实核验产生的检查项，不得凭空补 true。
+  // 期望断言必须由本次真实核验产生；不再维护旧 E2E 聚合结果副本。
   for (const name of slice.expected) {
     assert(Object.hasOwn(baseChecks, name), `缺少 E2E/manifest 期望断言检查项: ${name}`);
   }

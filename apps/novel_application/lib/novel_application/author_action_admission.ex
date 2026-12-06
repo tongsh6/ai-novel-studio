@@ -559,22 +559,11 @@ defmodule NovelApplication.AuthorActionAdmission do
     result = receipt.result || %{}
 
     case ActionIdempotencyLedger.admission_version(result) do
-      :legacy ->
-        {:ok, legacy_payload_matches?(result, plan.action_input)}
-
       {:supported, _version} ->
         {:ok, result["semantic_digest"] == plan.semantic_digest}
 
       {:unsupported, version} ->
         {:error, {:unsupported_admission_version, version}}
-    end
-  end
-
-  # 旧记录只有 payload-only 摘要：保留其历史边界，不追加完整动作语义证据。
-  defp legacy_payload_matches?(result, input) do
-    case result["payload_digest"] do
-      nil -> true
-      digest -> digest == ActionIdempotencyLedger.payload_digest(input)
     end
   end
 

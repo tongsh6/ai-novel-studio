@@ -8,7 +8,7 @@
 // 换成真实原生窗口，断言语义不降级；各场景 manifest 的 ui/network/data 断言逐项有 native 等价物。
 //
 // 场景：
-//   au01-ordinary-chat-two-turn-roundtrip / pr-smoke-core-reply  普通聊天两轮 + 无计划/工具/卡片
+//   pr-smoke-core-reply  普通聊天两轮 + 无计划/工具/卡片
 //   au01-empty-message-guard                                     空输入发送不可用 → 恢复轮完成
 //   au01-frame-validation-friendly-error                         协议损坏安全失败 → 恢复轮完成
 //   au02-natural-exploration-no-slot-form                        creative_exploration 候选卡、无 slot 表单
@@ -40,7 +40,7 @@ import {
   turnFacts,
   withDb,
   write,
-  writeNativeFrames,
+  assertNativeFrames,
   writeNativeSummary,
 } from "./lib/native_ui/scenario_evidence.mjs";
 
@@ -56,22 +56,6 @@ const EXPLORATION_MESSAGE = "我想写一个赛博修仙故事，但还没想好
 const AGENT_MESSAGE = "先看看当前已有角色阵容，然后设计一个与主角形成镜像冲突的主要反派。";
 
 const SLICES = Object.freeze({
-  "au01-ordinary-chat-two-turn-roundtrip": {
-    scenario: "ordinary_chat_two_turn",
-    work: "seed_or_default",
-    messages: ORDINARY_MESSAGES,
-    captures: ["01-workbench", "02-turn1", "03-turn2", "04-final"],
-    minScreenshots: 4,
-    minimumWaits: 10,
-    minUserMessages: 2,
-    minTurnResults: 2,
-    expected: [
-      "two_user_turns_completed",
-      "real_workbench_rendered_two_user_and_two_assistant_turns_in_order",
-      "micro_plan_not_requested",
-      "deterministic_provider_judgment_called_per_turn",
-    ],
-  },
   "pr-smoke-core-reply": {
     scenario: "ordinary_chat_two_turn",
     work: "seed_or_default",
@@ -483,7 +467,7 @@ function verifyOrdinaryChat({ dir, slice, config }) {
     minProviderStarts: 1,
   });
   const { appRecords, wire } = provider;
-  writeNativeFrames(dir);
+  assertNativeFrames(dir);
   for (const name of slice.captures) assertRecordFresh(dir, name, ready.ready_at);
 
   const finalText = axText(dir, "04-final");
@@ -697,7 +681,7 @@ function verifyEmptyMessageGuard({ dir, slice, config }) {
     minProviderStarts: 1,
   });
   const { appRecords, wire } = provider;
-  writeNativeFrames(dir);
+  assertNativeFrames(dir);
   for (const name of slice.captures) assertRecordFresh(dir, name, ready.ready_at);
 
   const workbenchText = axText(dir, "01-workbench");
@@ -833,7 +817,7 @@ function verifyFrameValidation({ dir, slice, config }) {
     minProviderStarts: 1,
   });
   const { appRecords, wire } = provider;
-  writeNativeFrames(dir);
+  assertNativeFrames(dir);
   for (const name of slice.captures) assertRecordFresh(dir, name, ready.ready_at);
 
   const fallbackText = axText(dir, "02-fallback");
@@ -974,7 +958,7 @@ function verifyNaturalExploration({ dir, slice, config }) {
     minProviderStarts: 1,
   });
   const { appRecords, wire } = provider;
-  writeNativeFrames(dir);
+  assertNativeFrames(dir);
   for (const name of slice.captures) assertRecordFresh(dir, name, ready.ready_at);
 
   const candidateText = axText(dir, "02-candidates");
@@ -1098,7 +1082,7 @@ function verifyAgentStepRegate({ dir, slice, config }) {
     minProviderStarts: 1,
   });
   const { appRecords, wire } = provider;
-  writeNativeFrames(dir);
+  assertNativeFrames(dir);
   for (const name of slice.captures) assertRecordFresh(dir, name, ready.ready_at);
 
   const sent = sentUserMessages(wire, config.message);

@@ -7,7 +7,8 @@ defmodule NovelApplication.ChapterMissionService do
   alias NovelApplication.{AgentNarrativeSource, AuthoringReadMaterials}
   alias NovelCommon.AuthorVisible.Text
   alias NovelCommon.Contracts.ToolArgumentSchema
-  alias NovelCommon.RequestIR.Compaction
+  alias NovelCommon.RequestIR
+  alias NovelCommon.RequestIR.Scope
   alias NovelDomain.ChapterMission
 
   @tool_names %{prose: "chapter_mission", planning: "planning_mission"}
@@ -73,15 +74,10 @@ defmodule NovelApplication.ChapterMissionService do
   end
 
   defp initial_materials(actual_request) do
-    scope =
-      actual_request.messages
-      |> Compaction.project()
-      |> Enum.reverse()
-      |> Enum.find(&(&1.role == "scope_update" and &1.provenance == "application"))
-
-    case scope do
+    case Scope.active_supply(actual_request) do
       %{blocks: [%{type: "scope", content: content}], base_refs: base_refs} ->
-        refs = MapSet.new(base_refs, &map_get(&1, :ref))
+        qualified = MapSet.new(RequestIR.usable_base_refs(actual_request), &map_get(&1, :ref))
+        refs = base_refs |> MapSet.new(&map_get(&1, :ref)) |> MapSet.intersection(qualified)
         items = get_in(content, ["operation", "mission_inputs", "items"]) || []
 
         for item <- items, MapSet.member?(refs, item["ref"]) do

@@ -300,12 +300,27 @@ defmodule NovelApplication.AuthoringCheckpoint do
   defp validate_measured_view(_ir, nil), do: :ok
 
   defp validate_measured_view(ir, %RequestIR{} = expected) do
-    # Prepared tool selection is narrower than the canonical transcript catalog;
-    # only the actual material/refs must match the measured session view.
-    actual = RequestIR.json_value(%{messages: ir.messages, refs: ir.refs})
-    measured = RequestIR.json_value(%{messages: expected.messages, refs: expected.refs})
+    # The Server independently checks the current owner and lifecycle. Its
+    # newly committed rows acquire durable status without changing material;
+    # foreign status is still part of the historical eligibility proof.
+    if measured_material(ir) == measured_material(expected),
+      do: :ok,
+      else: {:error, :maintenance_view_changed}
+  end
 
-    if actual == measured, do: :ok, else: {:error, :maintenance_view_changed}
+  defp measured_material(ir) do
+    owner = ir.run[:run_id]
+
+    messages =
+      Enum.map(ir.messages, fn
+        %{canonical_ref: %{run_id: ^owner} = ref} = message ->
+          %{message | canonical_ref: Map.delete(ref, :run_status)}
+
+        message ->
+          message
+      end)
+
+    RequestIR.json_value(%{messages: messages, refs: ir.refs})
   end
 
   # 键集合由持久层契约单一来源提供；新增 data 键只改 AuthoringSessionLog。

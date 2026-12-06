@@ -1,26 +1,34 @@
+Code.require_file(Path.expand("../support/transcript_compaction_helper.exs", __DIR__))
+
 defmodule NovelApplication.TranscriptCompactionRecoveryTest do
   use ExUnit.Case, async: false
 
   alias Ecto.Adapters.SQL
   alias Ecto.Adapters.SQL.Sandbox
+  alias NovelAgent.Provider.Execution
   alias NovelApplication.AgentRunFlows.AuthoringSession
 
   alias NovelApplication.{
     AgentRunService,
+    AuthoringSessionHistory,
     CompactionRecord,
+    ProviderActivityProjector,
     TestAgentRunCleanup,
+    TestTranscriptCompaction,
     TranscriptCompactionSummary
   }
 
-  alias NovelApplication.{AgentRunMaintenance, AuthoringTranscript, TestAuthoringSessionFixtures}
+  alias NovelApplication.{AuthoringTranscript, TestAuthoringSessionFixtures}
   alias NovelCommon.Contracts.{ProviderOutput, ProviderRun}
+  alias NovelCommon.RequestIR
   alias NovelDomain.{AgentNextStepDecision, AgentRun}
   alias NovelPersistence.{AgentRunLog, ProviderRunLog, Repo}
 
   @author "  先比较，不要执行；风险表还没完成。\r\n"
-  @discussion "早期建议仍是暂定方案。稍后我会逐项比较风险。"
+  @early_detail String.duplicate("早期建议仍是暂定方案。", 120)
+  @discussion @early_detail <> "\n稍后我会逐项比较风险。"
   @response " \n" <>
-              ~s({"version":"authoring-discussion-summary/v2","entries":[{"source_index":0,"summary":"早期 AI 提出暂定方案，比较风险尚未完成。","retained_fragment_indices":[0]}]}) <>
+              ~s({"version":"authoring-discussion-summary/v2","entries":[{"source_index":0,"summary":"早期 AI 提出暂定方案，比较风险尚未完成。","retained_fragment_indices":[1]}]}) <>
               "\r\n"
 
   setup tags do
@@ -57,8 +65,8 @@ defmodule NovelApplication.TranscriptCompactionRecoveryTest do
     assert {:ok, plan} = TranscriptCompactionSummary.pending_plan(facts.state.run)
     assert plan.discussion.response_text == original.operation_checkpoint["response_text"]
 
-    assert {:reply, {:ok, %{compacted: true}}, recovered} =
-             AgentRunMaintenance.start(facts.state, nil, :automatic)
+    id = start_live(facts.state)
+    assert {:ok, %{compacted: true}} = AgentRunService.compact_transcript(id)
 
     restored = TestAuthoringSessionFixtures.persisted_transcript("owner")
     checkpoint = Enum.find(restored.messages, &(&1.role == "checkpoint"))
@@ -66,8 +74,7 @@ defmodule NovelApplication.TranscriptCompactionRecoveryTest do
     assert hd(checkpoint.blocks).discussion.response_text ==
              original.operation_checkpoint["response_text"]
 
-    assert {:reply, {:ok, %{compacted: false}}, _} =
-             AgentRunMaintenance.start(recovered, nil, :explicit)
+    assert {:ok, %{compacted: false}} = AgentRunService.compact_transcript(id)
 
     assert ProviderRunLog.get_run("prun-recovery").operation_checkpoint == nil
     assert length(ProviderRunLog.list_runs("owner")) == 1
@@ -80,28 +87,34 @@ defmodule NovelApplication.TranscriptCompactionRecoveryTest do
     assert {:ok, nil} = TranscriptCompactionSummary.pending_plan(facts.state.run)
     assert ProviderRunLog.get_run("prun-recovery") == original
 
-    assert {:reply, {:ok, %{compacted: false}}, _} =
-             AgentRunMaintenance.start(facts.state, nil, :automatic)
+    id = start_live(facts.state)
+    assert {:ok, %{compacted: false}} = AgentRunService.compact_transcript(id)
 
     assert length(ProviderRunLog.list_runs("owner")) == 1
   end
 
   @tag response:
-         ~s({"version":"authoring-discussion-summary/v2","entries":[{"source_index":0,"summary":"早期讨论","retained_fragment_indices":[1]}]})
+         ~s({"version":"authoring-discussion-summary/v2","entries":[{"source_index":0,"summary":"早期讨论","retained_fragment_indices":[2]}]})
   test "a verified invalid response preserves source ownership but does not block later recovery",
        facts do
     original = ProviderRunLog.get_run("prun-recovery")
 
-    for _ <- 1..2 do
-      assert {:reply, {:ok, %{compacted: false}}, unchanged} =
-               AgentRunMaintenance.start(facts.state, nil, :automatic)
+    # The original owner is a persisted-only fixture; end it before starting
+    # a real consumer. Never rewrite a live server's authoritative run state.
+    assert {:ok, _} = AgentRunLog.upsert_run(%{id: "owner", status: "failed", phase: "stopped"})
+    consumer = state("initial-consumer")
+    id = start_live(consumer)
+    before = live_state(id)
 
-      assert unchanged == facts.state
-      assert checkpoints("owner") == []
+    for _ <- 1..2 do
+      assert {:ok, %{compacted: false}} = AgentRunService.compact_transcript(id)
+      assert live_state(id).stage_state == before.stage_state
+      assert checkpoints(id) == []
+      assert ProviderRunLog.list_runs(id) == []
       assert length(ProviderRunLog.list_runs("owner")) == 1
     end
 
-    assert {:ok, nil} = TranscriptCompactionSummary.pending_plan(facts.state.run)
+    assert {:ok, nil} = TranscriptCompactionSummary.pending_plan(consumer.run)
     assert ProviderRunLog.get_run("prun-recovery") == original
 
     assert TestAuthoringSessionFixtures.persisted_transcript("history").messages ==
@@ -113,7 +126,6 @@ defmodule NovelApplication.TranscriptCompactionRecoveryTest do
     :ok = TestAuthoringSessionFixtures.append_segment!(later_history, status: "completed")
     target = state("later-owner")
     received_response(target.run, history: "history-later", suffix: "-later")
-    assert {:ok, _} = AgentRunLog.upsert_run(%{id: "owner", status: "failed", phase: "stopped"})
 
     valid_checkpoint = ProviderRunLog.get_run("prun-recovery-later").operation_checkpoint
     tampered = Map.update!(valid_checkpoint, "response_text", &(&1 <> " "))
@@ -134,10 +146,11 @@ defmodule NovelApplication.TranscriptCompactionRecoveryTest do
     assert {:ok, plan} = TranscriptCompactionSummary.pending_plan(target.run)
     assert plan.discussion.provider_run_ref == "prun-recovery-later"
 
-    assert {:reply, {:ok, %{compacted: true}}, recovered} =
-             AgentRunMaintenance.start(target, nil, :explicit)
-
-    assert recovered.run.consumed_budget.provider_calls == 0
+    id = start_live(target)
+    before_calls = ProviderRunLog.list_runs(id)
+    assert {:ok, %{compacted: true}} = AgentRunService.compact_transcript(id)
+    assert Enum.map(ProviderRunLog.list_runs(id), & &1.id) == Enum.map(before_calls, & &1.id)
+    assert live_state(id).run.consumed_budget.provider_calls == 1
     assert ProviderRunLog.get_run("prun-recovery") == original
     assert ProviderRunLog.get_run("prun-recovery-later").operation_checkpoint == nil
     assert length(ProviderRunLog.list_runs("owner")) == 1
@@ -172,8 +185,8 @@ defmodule NovelApplication.TranscriptCompactionRecoveryTest do
     original = ProviderRunLog.get_run("prun-recovery")
     assert {:ok, nil} = TranscriptCompactionSummary.pending_plan(facts.state.run)
 
-    assert {:reply, {:ok, %{compacted: false}}, _} =
-             AgentRunMaintenance.start(facts.state, nil, :automatic)
+    id = start_live(facts.state)
+    assert {:ok, %{compacted: false}} = AgentRunService.compact_transcript(id)
 
     assert ProviderRunLog.get_run("prun-recovery") == original
     assert length(ProviderRunLog.list_runs("owner")) == 1
@@ -181,6 +194,9 @@ defmodule NovelApplication.TranscriptCompactionRecoveryTest do
 
   test "failed canonical commit retains the original response; retry submits without a provider",
        facts do
+    id = start_live(facts.state)
+    before = live_state(id)
+
     SQL.query!(Repo, """
     CREATE TEMP TRIGGER reject_recovery_checkpoint BEFORE INSERT ON authoring_session_messages
     WHEN NEW.role = 'checkpoint'
@@ -188,20 +204,16 @@ defmodule NovelApplication.TranscriptCompactionRecoveryTest do
     """)
 
     try do
-      assert {:reply, {:error, :checkpoint_persistence_failed}, unchanged} =
-               AgentRunMaintenance.start(facts.state, nil, :explicit)
-
-      assert unchanged == facts.state
+      assert {:error, :checkpoint_persistence_failed} = AgentRunService.compact_transcript(id)
+      assert live_state(id).stage_state == before.stage_state
       assert checkpoints(facts.state.run.run_id) == []
       assert pending_text() == @response
     after
       SQL.query!(Repo, "DROP TRIGGER reject_recovery_checkpoint")
     end
 
-    assert {:reply, {:ok, %{compacted: true}}, recovered} =
-             AgentRunMaintenance.start(facts.state, nil, :explicit)
-
-    assert recovered.run.consumed_budget.provider_calls == 0
+    assert {:ok, %{compacted: true}} = AgentRunService.compact_transcript(id)
+    assert live_state(id).run.consumed_budget.provider_calls == 1
     assert [event] = checkpoints(facts.state.run.run_id)
     assert event.payload["covered_counts"]["discussion_messages"] == 1
     refute inspect(event) =~ @response
@@ -216,8 +228,7 @@ defmodule NovelApplication.TranscriptCompactionRecoveryTest do
     assert :ok = ProviderRunLog.record_execution(facts.execution, facts.context)
     assert ProviderRunLog.get_run("prun-recovery").operation_checkpoint == nil
 
-    assert {:reply, {:ok, %{compacted: false}}, _} =
-             AgentRunMaintenance.start(recovered, nil, :explicit)
+    assert {:ok, %{compacted: false}} = AgentRunService.compact_transcript(id)
 
     assert length(checkpoints(facts.state.run.run_id)) == 1
     assert length(ProviderRunLog.list_runs(facts.state.run.run_id)) == 1
@@ -227,22 +238,27 @@ defmodule NovelApplication.TranscriptCompactionRecoveryTest do
        facts do
     assert {:ok, _} = AgentRunLog.upsert_run(%{id: "owner", status: "failed", phase: "stopped"})
     target = state("later")
+    target = put_in(target.run.budget.max_provider_calls, 1)
+    # A distinct, genuinely settled prior operation exhausts the consumer's
+    # budget. It must not be mistaken for a new grant or for the recovered call.
+    budget_history =
+      transcript("budget-history", @author) |> AuthoringTranscript.append_assistant(@discussion)
 
-    target = %{
-      target
-      | run: %{
-          target.run
-          | consumed_budget: %{
-              target.run.consumed_budget
-              | provider_calls: target.run.budget.max_provider_calls
-            }
-        }
-    }
+    :ok = TestAuthoringSessionFixtures.append_segment!(budget_history, status: "completed")
 
-    recovered = AgentRunMaintenance.maybe_start(target)
+    received_response(target.run,
+      history: "budget-history",
+      suffix: "-budget",
+      response: "{invalid response"
+    )
+
+    id = start_live(target)
+    assert live_state(id).provider_usage.available == 0
+    before_calls = ProviderRunLog.list_runs(id)
+    assert {:ok, %{compacted: true}} = AgentRunService.compact_transcript(id)
     assert [_] = checkpoints("later")
-    assert recovered.run.consumed_budget == target.run.consumed_budget
-    assert ProviderRunLog.list_runs("later") == []
+    assert live_state(id).provider_usage.available == 0
+    assert ProviderRunLog.list_runs(id) == before_calls
     restored = TestAuthoringSessionFixtures.persisted_transcript("later")
     checkpoint = Enum.find(restored.messages, &(&1.role == "checkpoint"))
     assert hd(checkpoint.blocks).discussion.provider_run_ref == "prun-recovery"
@@ -253,9 +269,11 @@ defmodule NovelApplication.TranscriptCompactionRecoveryTest do
   end
 
   test "another active run, cancellation and changed direction never acquire a pending response",
-       facts do
+       _facts do
     other = state("other")
-    assert AgentRunMaintenance.maybe_start(other) == other
+    id = start_live(other)
+    assert {:ok, nil} = TranscriptCompactionSummary.pending_plan(other.run)
+    assert {:ok, %{compacted: false}} = AgentRunService.compact_transcript(id)
 
     for attrs <- [
           %{status: "cancelled", phase: "stopped"},
@@ -263,16 +281,22 @@ defmodule NovelApplication.TranscriptCompactionRecoveryTest do
           %{status: "failed", phase: "stopped", goal_version: 2}
         ] do
       assert {:ok, _} = AgentRunLog.upsert_run(Map.put(attrs, :id, "owner"))
-      assert AgentRunMaintenance.maybe_start(other) == other
+      assert {:ok, nil} = TranscriptCompactionSummary.pending_plan(other.run)
+      assert {:ok, %{compacted: false}} = AgentRunService.compact_transcript(id)
       assert pending_text() == @response
       assert checkpoints("other") == []
     end
 
     assert ProviderRunLog.list_runs("other") == []
-    assert facts.state.provider_execution == nil
+
+    assert ProviderRunLog.get_run("prun-recovery").operation_checkpoint["response_text"] ==
+             @response
   end
 
   test "private transfer failure rolls back the checkpoint and author event together", facts do
+    id = start_live(facts.state)
+    before = live_state(id)
+
     SQL.query!(Repo, """
     CREATE TEMP TRIGGER reject_private_transfer BEFORE UPDATE OF operation_checkpoint ON provider_runs
     WHEN json_type(OLD.operation_checkpoint) = 'object'
@@ -281,10 +305,8 @@ defmodule NovelApplication.TranscriptCompactionRecoveryTest do
     """)
 
     try do
-      assert {:reply, {:error, :checkpoint_persistence_failed}, unchanged} =
-               AgentRunMaintenance.start(facts.state, nil, :explicit)
-
-      assert unchanged == facts.state
+      assert {:error, :checkpoint_persistence_failed} = AgentRunService.compact_transcript(id)
+      assert live_state(id).stage_state == before.stage_state
       assert checkpoints("owner") == []
 
       refute Enum.any?(
@@ -299,6 +321,8 @@ defmodule NovelApplication.TranscriptCompactionRecoveryTest do
   end
 
   test "corrupt response, source coordinates and unknown selection fields fail closed", facts do
+    id = start_live(facts.state)
+    before = live_state(id)
     original = ProviderRunLog.get_run("prun-recovery").operation_checkpoint
 
     changes = [
@@ -313,10 +337,8 @@ defmodule NovelApplication.TranscriptCompactionRecoveryTest do
         "prun-recovery"
       ])
 
-      assert {:reply, {:error, _}, unchanged} =
-               AgentRunMaintenance.start(facts.state, nil, :explicit)
-
-      assert unchanged == facts.state
+      assert {:error, _} = AgentRunService.compact_transcript(id)
+      assert live_state(id).stage_state == before.stage_state
       assert checkpoints("owner") == []
     end
 
@@ -325,11 +347,10 @@ defmodule NovelApplication.TranscriptCompactionRecoveryTest do
 
   test "a cancelled consumer cannot apply a different run's pending response", _facts do
     assert {:ok, _} = AgentRunLog.upsert_run(%{id: "owner", status: "failed", phase: "stopped"})
-    target = state("cancelled-consumer")
-    target = %{target | run: %{target.run | status: :cancelled}}
-
-    assert {:reply, {:ok, %{compacted: false}}, _} =
-             AgentRunMaintenance.start(target, nil, :explicit)
+    id = start_live(state("cancelled-consumer"))
+    assert :ok = AgentRunService.cancel(id)
+    assert live_state(id).run.status == :cancelled
+    assert {:error, :maintenance_interrupted} = AgentRunService.compact_transcript(id)
 
     assert checkpoints("cancelled-consumer") == []
     assert pending_text() == @response
@@ -340,19 +361,13 @@ defmodule NovelApplication.TranscriptCompactionRecoveryTest do
     assert {:ok, plan} =
              TranscriptCompactionSummary.pending_plan(facts.state.run)
 
+    {proposed, compacted, candidate} = prepared_candidate(facts.state, plan)
+
     assert {:ok, _} =
              AgentRunLog.upsert_run(%{id: "owner", goal_version: 2, goal_text: "作者已改变方向"})
 
-    assert {:ok, compacted} =
-             AuthoringSession.compact(
-               facts.state.stage_state.judgment_transcript,
-               plan
-             )
-
-    proposed = put_in(facts.state.stage_state.judgment_transcript, compacted)
-
-    assert {:error, :checkpoint_persistence_failed} =
-             CompactionRecord.commit(proposed, plan, compacted)
+    assert {:error, :provider_operation_checkpoint_mismatch} =
+             CompactionRecord.commit(proposed, plan, compacted, candidate)
 
     assert AgentRunLog.get_run("owner").goal_version == 2
     assert checkpoints("owner") == []
@@ -369,15 +384,11 @@ defmodule NovelApplication.TranscriptCompactionRecoveryTest do
         ] do
       target = state(id)
       assert {:ok, plan} = TranscriptCompactionSummary.pending_plan(target.run)
+      {proposed, compacted, candidate} = prepared_candidate(target, plan)
       assert {:ok, persisted} = AgentRunLog.upsert_run(Map.put(attrs, :id, id))
 
-      assert {:ok, compacted} =
-               AuthoringSession.compact(target.stage_state.judgment_transcript, plan)
-
-      proposed = put_in(target.stage_state.judgment_transcript, compacted)
-
-      assert {:error, :checkpoint_persistence_failed} =
-               CompactionRecord.commit(proposed, plan, compacted)
+      assert {:error, :provider_operation_checkpoint_mismatch} =
+               CompactionRecord.commit(proposed, plan, compacted, candidate)
 
       assert AgentRunLog.get_run(id) == persisted
       assert checkpoints(id) == []
@@ -396,34 +407,113 @@ defmodule NovelApplication.TranscriptCompactionRecoveryTest do
 
     assert plan == same_plan
 
-    assert {:reply, {:ok, %{compacted: true}}, _} =
-             AgentRunMaintenance.start(first, nil, :explicit)
+    {proposed, compacted, candidate} = prepared_candidate(second, same_plan)
+    id = start_live(first)
+    assert {:ok, %{compacted: true}} = AgentRunService.compact_transcript(id)
 
-    assert {:ok, compacted} =
-             AuthoringSession.compact(
-               second.stage_state.judgment_transcript,
-               same_plan
-             )
-
-    proposed = put_in(second.stage_state.judgment_transcript, compacted)
-
-    assert {:error, :checkpoint_persistence_failed} =
-             CompactionRecord.commit(proposed, same_plan, compacted)
+    assert {:error, :checkpoint_protected_or_repeated_message} =
+             CompactionRecord.commit(proposed, same_plan, compacted, candidate)
 
     assert checkpoints("second-consumer") == []
     assert length(checkpoints("first-consumer")) == 1
     assert ProviderRunLog.get_run("prun-recovery").operation_checkpoint == nil
   end
 
-  test "the real bounded runtime applies a persisted response at its next safe point", _facts do
+  test "the real bounded runtime recovers before a low-pressure business request, without a new summary",
+       _facts do
     assert {:ok, _} = AgentRunLog.upsert_run(%{id: "owner", status: "failed", phase: "stopped"})
-    transcript = transcript("runtime-consumer", "继续之前的待办。")
+    target = state("runtime-consumer")
     parent = self()
 
-    planner = fn run, sequence, _snapshot ->
+    dependency =
+      TestTranscriptCompaction.measured_dependency(
+        fn body -> max(1, div(byte_size(Jason.encode!(body)), 4)) end,
+        fn _, body, options, emit ->
+          send(
+            parent,
+            {:business_dispatched, body, checkpoints(target.run.run_id),
+             ProviderRunLog.get_run("prun-recovery").operation_checkpoint}
+          )
+
+          Keyword.fetch!(options, :on_request_attempt).()
+
+          emit.(
+            "data: " <>
+              Jason.encode!(%{
+                model: body.model,
+                choices: [%{delta: %{content: "继续讨论。"}, finish_reason: "stop"}],
+                usage: %{prompt_tokens: 1_000, completion_tokens: 10}
+              }) <> "\n\n"
+          )
+
+          emit.("data: [DONE]\n\n")
+          {:ok, 200, ""}
+        end
+      )
+
+    id = start_live(target, dependency: dependency, business: true)
+    assert_receive {:business_dispatched, body, [_], nil}, 2_000
+    refute Jason.encode!(body.messages) =~ @early_detail
+    assert Jason.encode!(body.messages) =~ "稍后我会逐项比较风险。"
+    assert [record] = ProviderRunLog.list_runs(id)
+    assert record.owner_refs["operation"] != "transcript_compaction"
+    assert live_state(id).run.consumed_budget.provider_calls == 1
+    assert ProviderRunLog.get_run("prun-recovery").operation_checkpoint == nil
+    assert length(checkpoints(id)) == 1
+  end
+
+  # Persistence-level race probe: freeze the complete candidate before the
+  # competing write. The ordinary runtime tests separately prove measurement.
+  defp prepared_candidate(state, plan) do
+    assert {:ok, history} = AuthoringSessionHistory.fetch(state.run)
+
+    assert {:ok, compacted} =
+             AuthoringSession.compact(state.stage_state.judgment_transcript, plan)
+
+    assert {:ok, candidate} =
+             compacted
+             |> AuthoringSessionHistory.compose(history)
+             |> AuthoringTranscript.to_request_ir()
+
+    {put_in(state.stage_state.judgment_transcript, compacted), compacted, candidate}
+  end
+
+  # Real runtime command ownership; the historical rows are isolated fixtures,
+  # never an alternate maintenance execution path.
+  defp start_live(state, opts \\ []) do
+    parent = self()
+    transcript = state.stage_state.judgment_transcript
+
+    dependency =
+      Keyword.get_lazy(opts, :dependency, fn ->
+        TestTranscriptCompaction.deterministic_maintenance_dependency()
+      end)
+
+    planner = fn run, sequence, snapshot ->
+      current =
+        if opts[:business] do
+          view =
+            AuthoringSessionHistory.compose(
+              transcript,
+              Map.get(snapshot, :initial_session_history)
+            )
+
+          {:ok, source} = AuthoringTranscript.to_request_ir(view)
+
+          execution =
+            ProviderActivityProjector.with_stage_sink(dependency, snapshot, purpose: :planner)
+
+          {:ok, facts} = Execution.execute(execution, source)
+          canonical = RequestIR.append_committed_messages(source, facts.committed_messages)
+          {:ok, updated} = AuthoringTranscript.from_request_ir(canonical)
+          updated
+        else
+          transcript
+        end
+
       {:ok, decision} =
         AgentNextStepDecision.new(%{
-          decision_id: "wait-recovery",
+          decision_id: "wait-" <> run.run_id,
           run_ref: run.run_id,
           sequence: sequence,
           decision_type: :await_author,
@@ -431,36 +521,37 @@ defmodule NovelApplication.TranscriptCompactionRecoveryTest do
           reason_codes: ["wait"]
         })
 
-      send(parent, :business_planned)
-      {:await_author, decision, %{provider_call_count: 0, judgment_transcript: transcript}}
+      send(parent, {:recovery_planned, run.run_id})
+      {:await_author, decision, %{judgment_transcript: current}}
     end
 
-    attrs =
-      Map.merge(transcript.run, %{
-        origin_frame_ref: "frame-runtime",
-        profile_ref: "conversation_turn_v1",
-        goal: %{text: "继续讨论", version: 1},
-        authority_scope: %{production_write: false, allowed_tools: ["read_character"]}
-      })
+    run = %{state.run | status: :running, phase: :executing}
 
     assert {:ok, id} =
-             AgentRunService.start_bounded(attrs, next_step_planner: planner)
+             AgentRunService.start_bounded(Map.from_struct(run),
+               next_step_planner: planner,
+               provider_execution: dependency
+             )
 
     TestAgentRunCleanup.register_run(id)
-    assert_receive :business_planned
-    await_checkpoint(id, 100)
-    assert ProviderRunLog.list_runs(id) == []
-    assert ProviderRunLog.get_run("prun-recovery").operation_checkpoint == nil
+    assert_receive {:recovery_planned, ^id}, 2_000
+    await_author(id, 200)
+    id
   end
 
-  defp await_checkpoint(_id, 0), do: flunk("runtime recovery did not commit")
+  defp live_state(id) do
+    assert {:ok, state} = AgentRunService.state(id)
+    state
+  end
 
-  defp await_checkpoint(id, remaining) do
-    if checkpoints(id) == [] do
+  defp await_author(_id, 0), do: flunk("recovery runtime did not settle")
+
+  defp await_author(id, remaining) do
+    state = live_state(id)
+
+    if state.run.status != :awaiting_author or state.current_task? do
       Process.sleep(10)
-      await_checkpoint(id, remaining - 1)
-    else
-      :ok
+      await_author(id, remaining - 1)
     end
   end
 

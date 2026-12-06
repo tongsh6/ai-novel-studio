@@ -10,10 +10,7 @@ defmodule NovelCommon.RequestIR.Projection do
   """
 
   alias NovelCommon.RequestIR
-  alias NovelCommon.RequestIR.Compaction
   alias NovelCommon.RequestIR.DiscussionSummary
-  alias NovelCommon.RequestIR.MessageCoverage
-  alias NovelCommon.RequestIR.Scope
   alias NovelCommon.RequestIR.SystemEnvelope
 
   @targets %{
@@ -32,16 +29,13 @@ defmodule NovelCommon.RequestIR.Projection do
   def project(%RequestIR{} = ir, target, opts) do
     module = Map.fetch!(@targets, target)
 
-    with :ok <- MessageCoverage.validate_execution_history(ir.messages) do
-      case module.project(ir, opts) do
+    with {:ok, request} <- RequestIR.select_supply(ir) do
+      case module.project(request, opts) do
         {:error, _reason} = error -> error
         body when is_map(body) -> {:ok, body}
       end
     end
   end
-
-  @doc "Shared actual wire supply; qualification and checkpoint validation still use the full canonical history."
-  def messages(ir), do: ir.messages |> Compaction.project() |> Scope.wire_supply(ir)
 
   # ── 投影公共语义（三个 provider 共用，不改变字节/顺序）────────────────────────
 
@@ -75,7 +69,8 @@ defmodule NovelCommon.RequestIR.Projection do
 
   @doc "所有 Provider 共用的版本化 scope 供给；资格更新不重复主动 Base。"
   def scope_update_text(message) do
-    {header, body} = scope_supply(message)
+    header = scope_header(message)
+    body = content_of(Map.get(message, :blocks, []))
 
     header <>
       "版本：" <>
@@ -85,21 +80,11 @@ defmodule NovelCommon.RequestIR.Projection do
       "\n" <> body
   end
 
-  # Qualification changes carry a copy of the preceding scope in canonical
-  # history but are not an active Base supply (Scope.current_base_supply/2).
-  defp scope_supply(%{
-         versions: %{"change_reason" => "observation_qualification_changed"},
-         blocks: [%{type: "scope", content: content}]
-       }) do
-    {
-      "【应用数据 · scope_update · 仅更新观察资格，不替换当前主动范围或授权；版本号不跨运行排序】\n",
-      Jason.encode!(Map.take(content, ["work_id", "coverage"]))
-    }
-  end
+  defp scope_header(%{versions: %{"change_reason" => "observation_qualification_changed"}}),
+    do: "【应用数据 · scope_update · 仅更新观察资格，不替换当前主动范围或授权；版本号不跨运行排序】\n"
 
-  defp scope_supply(message) do
-    {"【应用数据 · scope_update · 后续范围更新优先；版本号不跨运行排序】\n", content_of(Map.get(message, :blocks, []))}
-  end
+  defp scope_header(_message),
+    do: "【应用数据 · scope_update · 后续范围更新优先；版本号不跨运行排序】\n"
 
   @doc """
   压缩 checkpoint 投影文本：显式携带覆盖范围与省略声明（I-ART-7），

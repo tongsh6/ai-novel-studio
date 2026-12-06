@@ -5,7 +5,7 @@
 // - 真实点击选项「保留悬念」→ author_choice 回答 → 同一 run 继续（run_resumed + plan_adjusted）；
 // - 验证同 run 第二作者回合、run 继续执行、全类别无技术词、消息流问题记录只读、资源清理。
 //
-// 产出：native-b71-checks.json + summary.json + verdict.json（quality-verdict/v2，与既有 72 个同格式）。
+// 唯一结果写入 summary.json，原始日志、截图及实际运行事实留存。
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -13,14 +13,14 @@ import { execFileSync } from "node:child_process";
 import {
   all,
   assertCommonEvidence,
-  writeNativeFrames,
+  assertNativeFrames,
+  writeNativeSummary,
   withDb,
 } from "./scenario_evidence.mjs";
 import { readConfig } from "./authoring_capture_evidence.mjs";
 import { scanAuthorVisibleFiles } from "./authoring_auto_maintenance_evidence.mjs";
 
 export const ANSWER_MODE_SCHEMA = "b71-answer-mode-checks/v1";
-export const ANSWER_MODE_VERDICT_SCHEMA = "quality-verdict/v2";
 export const ANSWER_MODE_CHECKPOINTS = Object.freeze(["start", "final"]);
 
 const list = (value) => (Array.isArray(value) ? value : []);
@@ -121,13 +121,6 @@ function readJsonIfExists(file) {
   return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : null;
 }
 
-function gitHead() {
-  try {
-    return execFileSync("git", ["rev-parse", "HEAD"], { cwd: process.cwd(), encoding: "utf8" }).trim();
-  } catch {
-    return null;
-  }
-}
 
 export function evaluateAnswerMode({ dbFacts, driverLog = null, cleanup = null, runtime = null, scan, llmCalls = 0, dir = null }) {
   const runs = list(dbFacts?.agent_runs);
@@ -246,54 +239,7 @@ export function evaluateAnswerMode({ dbFacts, driverLog = null, cleanup = null, 
   };
 }
 
-function buildVerdict({ dir, config, result, startedAt, finishedAt, gitHeadValue }) {
-  const passed = result.failed.length === 0;
-  const artifactDir = path.relative(process.cwd(), dir);
-  return {
-    schema_version: ANSWER_MODE_VERDICT_SCHEMA,
-    scenario_id: "b71-answer-mode-gate",
-    tier: "local",
-    surface: "native",
-    status: passed ? "pass" : "fail",
-    reason: passed ? null : `${result.failed[0]} failed`,
-    reason_codes: passed ? ["quality_accept_pass"] : result.failed.map((key) => `${key.toLowerCase()}_failed`),
-    driver: "scripts/native_b71_auto_maintenance_drive.mjs",
-    provider: config.provider,
-    model: "deterministic",
-    actual_model: null,
-    attempt: 1,
-    timeouts: 0,
-    started_at: startedAt,
-    finished_at: finishedAt,
-    duration_ms: Math.max(0, Date.parse(finishedAt) - Date.parse(startedAt)),
-    artifact_dir: artifactDir,
-    artifact_links: [
-      { kind: "summary_json", path: `${artifactDir}/summary.json`, role: "required" },
-      { kind: "checks_json", path: `${artifactDir}/native-b71-checks.json`, role: "required" },
-    ],
-    evidence_required: ["screenshot", "backend_log", "summary_json", "persistence_snapshot"],
-    evidence_present: ["screenshot", "backend_log", "summary_json", "persistence_snapshot"],
-    evidence_missing: [],
-    mechanism: {
-      status: passed ? "pass" : "fail",
-      evidence_refs: [`${artifactDir}/native-b71-checks.json`],
-    },
-    model_behavior: {
-      status: "not_signed",
-      reason_codes: ["l4b_real_model_behavior_not_covered"],
-      evidence_refs: [],
-    },
-    final_refs: [`${artifactDir}/summary.json`],
-    failure_refs: passed ? [] : [`${artifactDir}/native-b71-checks.json`],
-    scoped_refs: [],
-    generated_at: new Date().toISOString(),
-    git_head: gitHeadValue,
-    not_signed: result.not_signed,
-  };
-}
-
 export function verifyAnswerModeBatch(dir) {
-  const startedAt = new Date().toISOString();
   const config = readConfig(dir);
   assert.equal(config.journey, "answer-mode", "answer-mode verifier 只接受 journey=answer-mode");
   assert.equal(config.provider, "slice_verify", "answer-mode verifier 只接受确定性 slice_verify");
@@ -310,42 +256,31 @@ export function verifyAnswerModeBatch(dir) {
   const scan = scanAuthorVisibleFiles(dir);
   const llmCalls = countLlmCalls(dir);
   const result = evaluateAnswerMode({ dbFacts, driverLog, cleanup, runtime, scan, llmCalls, dir });
-  writeNativeFrames(dir);
-  const finishedAt = new Date().toISOString();
-  const summary = {
-    schema: "b71-answer-mode-summary/v1",
-    scenario: "answer-mode-gate",
-    slice_id: config.slice_id,
+  assertNativeFrames(dir);
+  const summary = writeNativeSummary(dir, {
+    sliceId: config.slice_id,
     provider: config.provider,
-    verified_at: finishedAt,
-    request: driverLog?.answer_mode?.request ?? null,
-    choice: driverLog?.answer_mode?.choice ?? null,
+    driver: common.ui.driver,
+    scope: common.ui.scope,
     checks: Object.fromEntries(Object.entries(result.checks).map(([key, value]) => [key, value.ok])),
-    checks_detail: result.checks,
-    failed: result.failed,
     measured: result.measured,
-    not_signed: result.not_signed,
-    wait_ledger: common.ledger,
-    screenshots: common.ui.screenshots,
-    verdict: {
-      mechanism: result.failed.length === 0 ? "pass" : "fail",
-      l4b_signed: false,
+    status: result.failed.length === 0 ? "pass" : "fail",
+    extra: {
+      schema: "b71-answer-mode-summary/v1",
+      scenario: "answer-mode-gate",
+      request: driverLog?.answer_mode?.request ?? null,
+      choice: driverLog?.answer_mode?.choice ?? null,
+      checks_detail: result.checks,
+      failed: result.failed,
+      not_signed: result.not_signed,
+      wait_ledger: common.ledger,
+      screenshots: common.ui.screenshots,
+      verdict: { mechanism: result.failed.length === 0 ? "pass" : "fail", l4b_signed: false },
     },
-  };
-  fs.writeFileSync(path.join(dir, "native-b71-checks.json"), JSON.stringify(result, null, 2));
-  fs.writeFileSync(path.join(dir, "summary.json"), JSON.stringify(summary, null, 2));
-  const verdict = buildVerdict({
-    dir,
-    config,
-    result,
-    startedAt,
-    finishedAt,
-    gitHeadValue: gitHead(),
   });
-  fs.writeFileSync(path.join(dir, "verdict.json"), JSON.stringify(verdict, null, 2));
   assert.equal(result.failed.length, 0, `B71 answer-mode 判据失败: ${result.failed.join(", ")}`);
   console.log(
     `B71 answer-mode 判据通过: user_turns=${result.measured.user_turns} runs=${result.measured.run_count} provider_runs=${result.measured.provider_runs} scan_hits=${result.measured.scan_hits}`,
   );
-  return { result, summary, verdict };
+  return { result, summary };
 }

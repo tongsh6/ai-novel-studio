@@ -187,6 +187,10 @@ defmodule AdrTrace do
 
   defp extract_ref(entry) do
     cond do
+      # Explicitly declared open obligations are not implementation references.
+      String.starts_with?(entry, "pending:") ->
+        nil
+
       # Mix task whitelist: "mix codegen.enums"
       String.starts_with?(entry, "mix ") ->
         entry

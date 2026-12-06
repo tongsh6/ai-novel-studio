@@ -7,7 +7,6 @@ defmodule NovelCommon.RequestIR.Scope do
   """
 
   alias NovelCommon.RequestIR
-  alias NovelCommon.RequestIR.Compaction
   alias NovelCommon.RequestIR.MessageCoverage
   alias NovelCommon.RequestIR.Observation
   alias NovelCommon.RequestIR.Projection
@@ -212,10 +211,13 @@ defmodule NovelCommon.RequestIR.Scope do
 
   @doc "本次可见材料消息的显式 Base 绑定；累计目录只用于核对登记，不恢复隐藏材料。"
   @spec usable_refs(RequestIR.t()) :: [map() | String.t()]
-  def usable_refs(%{messages: messages, refs: refs, run: run}) do
-    registered = refs |> Map.get(:base_refs, []) |> MapSet.new(&ref_key/1)
+  def usable_refs(%{supply: %{base_refs: refs}}), do: refs
 
-    projected = Compaction.project(messages)
+  def usable_refs(%{messages: _} = source),
+    do: usable_refs(source, RequestIR.supplied_messages(source))
+
+  def usable_refs(%{messages: messages, refs: refs, run: run}, projected) do
+    registered = refs |> Map.get(:base_refs, []) |> MapSet.new(&ref_key/1)
     qualifications = observation_coverage(messages)
 
     # Active Base is a complete supply for the current operation, not the union
@@ -234,6 +236,31 @@ defmodule NovelCommon.RequestIR.Scope do
     |> Enum.uniq()
   end
 
+  @doc "Qualification updates supply only their actual changes, not the preceding Base."
+  def supply_message(
+        %{
+          versions: %{"change_reason" => "observation_qualification_changed"},
+          blocks: [%{type: "scope", content: content} = block]
+        } = message
+      ) do
+    message
+    |> Map.put(:blocks, [%{block | content: Map.take(content, ["work_id", "coverage"])}])
+    |> Map.delete(:base_refs)
+  end
+
+  def supply_message(message), do: message
+
+  @doc "The authoritative active Base, only when actually present in the selected request."
+  def active_supply(%{supply: %{active_base_index: nil}}), do: nil
+
+  def active_supply(%{supply: %{active_base_index: index}, messages: messages}),
+    do: Enum.at(messages, index)
+
+  def active_supply(%{messages: messages, run: run} = source) do
+    active = current_base_supply(messages, field(run, :run_id))
+    if active in RequestIR.supplied_messages(source), do: active
+  end
+
   @doc false
   def current_base_supply(messages, run_id) do
     current =
@@ -250,95 +277,58 @@ defmodule NovelCommon.RequestIR.Scope do
       Enum.find(current, &match?(%{role: "application_base", provenance: "application"}, &1))
   end
 
-  @doc "Only superseded runtime refreshes leave the wire; canonical qualification and history remain intact."
-  def wire_supply(projected, %{context_scope: :session, run: run, messages: canonical}) do
+  @doc "Select the current authoritative state and independent evidence, never infer state from old snapshots."
+  def workset(projected, %{context_scope: :session, run: run, messages: canonical}) do
     active = current_base_supply(canonical, run[:run_id])
 
-    with :session <- RequestIR.session_scope(run),
-         {:ok, signature, revision} <- refresh_signature(active, run),
-         {newer, [^active | older]} <- Enum.split_while(Enum.reverse(projected), &(&1 != active)) do
-      Enum.reverse(newer ++ [active | omit_refreshes(older, run, signature, revision)])
+    if RequestIR.session_scope(run) == :session and active_scope?(active) and
+         same_owner?(active, run) and active in projected do
+      # The application produces complete active scopes. Older snapshots of
+      # this owner are history, not additional active state. Other runs and
+      # unknown owners retain their evidence until their responsibility is resolved.
+      selected =
+        Enum.filter(projected, fn message ->
+          message == active or not (active_scope?(message) and same_owner?(message, run))
+        end)
+
+      current_qualification(selected, canonical)
     else
-      _ -> projected
+      projected
     end
   end
 
-  def wire_supply(projected, _request), do: projected
+  def workset(projected, _request), do: projected
 
-  # The active scope is fully supplied. Only a consecutive, semantically
-  # identical series of prior refreshes can be omitted. Material changes and
-  # new author turns stop the selection; qualification messages stay in place.
-  defp omit_refreshes([], _run, _signature, _revision), do: []
+  # A state snapshot may also have recorded an observation revocation. Derive
+  # the missing effective qualification from the authoritative history, rather
+  # than retaining its old permissions, goal or budget for that reason.
+  defp current_qualification(selected, canonical) do
+    declared = observation_coverage(selected, :declared)
+    supplied = Observation.supplied_identities(selected)
 
-  defp omit_refreshes([message | rest] = remaining, run, signature, revision) do
-    case refresh_signature(message, run) do
-      {:ok, ^signature, earlier} when earlier < revision ->
-        omit_refreshes(rest, run, signature, earlier)
+    effective =
+      canonical
+      |> observation_coverage()
+      |> Map.take(MapSet.to_list(supplied))
+      |> Map.reject(fn {ref, status} -> declared[ref] == status end)
 
-      _ ->
-        if refresh_boundary?(message, run),
-          do: remaining,
-          else: [message | omit_refreshes(rest, run, signature, revision)]
+    case qualification_text(effective, []) do
+      "" ->
+        selected
+
+      text ->
+        selected ++
+          [RequestIR.message(:application_notice, :application, [RequestIR.text_block(text)])]
     end
   end
 
-  defp refresh_boundary?(%{role: "user", provenance: "author"}, _run), do: true
+  @doc false
+  def qualification_text(delta, []) when map_size(delta) == 0, do: ""
 
-  defp refresh_boundary?(%{role: "scope_update"} = message, run) do
-    get_in(message, [:versions, "change_reason"]) != "observation_qualification_changed" or
-      not same_owner?(message, run)
+  def qualification_text(delta, omitted_base) do
+    "\n当前材料资格（由对应 canonical 记录派生；旧材料不因供给变化或后续正向声明恢复资格；不是新读取。active_base_omitted_run_ids 表示该范围内最近主动供给已省略，旧 Base 不得恢复资格，后续实际供给仍可用）：\n" <>
+      Jason.encode!(%{observation_coverage: delta, active_base_omitted_run_ids: omitted_base})
   end
-
-  defp refresh_boundary?(message, run) do
-    Map.has_key?(message, :canonical_ref) and not same_owner?(message, run)
-  end
-
-  defp refresh_signature(
-         %{
-           role: "scope_update",
-           provenance: "application",
-           versions: %{"change_reason" => "run_scope_refreshed", "scope_revision" => revision},
-           blocks: [
-             %{
-               type: "scope",
-               content:
-                 %{
-                   "coverage" => coverage,
-                   "operation" => %{
-                     "runtime" => %{"consumed_budget" => consumed},
-                     "exploration" => %{"budget" => budget}
-                   }
-                 } = content
-             } = block
-           ]
-         } = message,
-         run
-       )
-       when is_integer(revision) and revision > 0 and is_map(coverage) and is_map(consumed) and
-              is_map(budget) do
-    if same_owner?(message, run) and active_scope?(message) and
-         not Enum.any?(Map.keys(coverage), &String.starts_with?(&1, "observation:")) do
-      stable =
-        content
-        |> update_in(["operation", "runtime"], &Map.delete(&1, "consumed_budget"))
-        |> update_in(
-          ["operation", "exploration", "budget"],
-          &Map.drop(&1, ~w(remaining_tool_calls total continuation continuation_open?))
-        )
-
-      signature =
-        message
-        |> Map.delete(:canonical_ref)
-        |> update_in([:versions], &Map.delete(&1, "scope_revision"))
-        |> Map.put(:blocks, [%{block | content: stable}])
-
-      {:ok, signature, revision}
-    else
-      :not_equivalent
-    end
-  end
-
-  defp refresh_signature(_message, _run), do: :not_equivalent
 
   defp same_owner?(message, run) do
     keys = [:run_id, :work_id, :workspace_id, :session_id, :parent_turn_ref]

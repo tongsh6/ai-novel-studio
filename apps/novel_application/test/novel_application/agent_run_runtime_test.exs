@@ -1,3 +1,5 @@
+Code.require_file(Path.expand("../support/transcript_compaction_helper.exs", __DIR__))
+
 defmodule NovelApplication.AgentRunRuntimeTest do
   use ExUnit.Case, async: false
   alias NovelCommon.RequestIR.Projection
@@ -11,6 +13,7 @@ defmodule NovelApplication.AgentRunRuntimeTest do
   alias NovelApplication.DialoguePlanningService
   alias NovelApplication.TestAgenticLoopFixtures
   alias NovelApplication.TestAuthoringSessionFixtures
+  alias NovelApplication.TestTranscriptCompaction
   alias NovelCommon.Contracts.ProviderEvent
   alias NovelCommon.Contracts.ProviderOutput
   alias NovelCommon.Contracts.ProviderRun
@@ -334,7 +337,7 @@ defmodule NovelApplication.AgentRunRuntimeTest do
         status: "ok",
         source_refs: [%{ref: "work:work_1", version: 1}],
         versions: %{"work:work_1" => 1},
-        content: %{role: "主角"}
+        content: %{role: "主角", notes: String.duplicate("角色原始资料。", 400)}
       })
       |> with_recent_compaction_turn(run_id)
 
@@ -348,7 +351,8 @@ defmodule NovelApplication.AgentRunRuntimeTest do
                  base_run(run_id),
                  event_forward(self())
                ),
-               next_step_planner: planner
+               next_step_planner: planner,
+               provider_execution: TestTranscriptCompaction.deterministic_maintenance_dependency()
              )
 
     _run_pid = NovelApplication.TestAgentRunCleanup.register_run(run_id)
@@ -412,7 +416,7 @@ defmodule NovelApplication.AgentRunRuntimeTest do
         |> AuthoringTranscript.append_observation(failure_call_id, %{
           status: "ok",
           source_refs: [],
-          content: %{summary: "已读取角色"}
+          content: %{summary: String.duplicate("已读取角色资料。", 400)}
         })
         |> with_recent_compaction_turn(run_id)
 
@@ -426,7 +430,9 @@ defmodule NovelApplication.AgentRunRuntimeTest do
                    base_run(run_id),
                    event_forward(self())
                  ),
-                 next_step_planner: planner
+                 next_step_planner: planner,
+                 provider_execution:
+                   TestTranscriptCompaction.deterministic_maintenance_dependency()
                )
 
       _run_pid = NovelApplication.TestAgentRunCleanup.register_run(run_id)
@@ -450,8 +456,12 @@ defmodule NovelApplication.AgentRunRuntimeTest do
       before_segment = TestAuthoringSessionFixtures.persisted_segment(run_id)
 
       try do
-        assert {:error, :checkpoint_persistence_failed} =
-                 AgentRunService.compact_transcript(run_id)
+        reason =
+          if failure == :missing_task,
+            do: :checkpoint_task_missing,
+            else: :checkpoint_persistence_failed
+
+        assert {:error, ^reason} = AgentRunService.compact_transcript(run_id)
 
         assert {:ok, after_state} = AgentRunService.state(run_id)
         assert after_state.stage_state == before_state.stage_state
@@ -2944,7 +2954,7 @@ defmodule NovelApplication.AgentRunRuntimeTest do
       |> AuthoringTranscript.append_observation("bounded-compact-call", %{
         status: "ok",
         source_refs: [],
-        content: %{summary: "已读取角色"}
+        content: %{summary: String.duplicate("已读取角色资料。", 400)}
       })
       |> with_recent_compaction_turn(run_id)
 
@@ -2958,7 +2968,8 @@ defmodule NovelApplication.AgentRunRuntimeTest do
                  base_run(run_id),
                  event_forward(self())
                ),
-               next_step_planner: planner
+               next_step_planner: planner,
+               provider_execution: TestTranscriptCompaction.deterministic_maintenance_dependency()
              )
 
     _run_pid = NovelApplication.TestAgentRunCleanup.register_run(run_id)

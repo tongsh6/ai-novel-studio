@@ -207,9 +207,7 @@ if [[ "$AUTO_MAINTENANCE" == "1" ]]; then
 fi
 
 # 回答模式 gate（等待即回答，确定性 slice_verify + ask_author fixture）。
-# 变量在使用前定义：ANSWER_MODE 的互斥检查引用 MEMORY_DETAIL（set -u 下未定义会 unbound）。
 ANSWER_MODE="${B71_ANSWER_MODE:-}"
-MEMORY_DETAIL="${B71_MEMORY_DETAIL:-}"
 if [[ -n "$ANSWER_MODE" ]]; then
   if [[ "$ANSWER_MODE" != "1" ]]; then
     echo "B71_ANSWER_MODE 只能是 1，实测: $ANSWER_MODE" >&2
@@ -223,28 +221,8 @@ if [[ -n "$ANSWER_MODE" ]]; then
     echo "answer-mode batch 只接受 B71_SLICE=b71-first-consumer，实测: $SLICE" >&2
     exit 64
   fi
-  if [[ "$CONFIRMATION" == "1" || "$BEHAVIOR" == "1" || "$AUTO_MAINTENANCE" == "1" || "$MEMORY_DETAIL" == "1" ]]; then
-    echo "B71_ANSWER_MODE 与其它 journey 不能同时设置" >&2
-    exit 64
-  fi
-fi
-
-# 记忆详情/列表 P0 泄漏回归（确定性 slice_verify；需真实记忆数据 seed）。
-if [[ -n "$MEMORY_DETAIL" ]]; then
-  if [[ "$MEMORY_DETAIL" != "1" ]]; then
-    echo "B71_MEMORY_DETAIL 只能是 1，实测: $MEMORY_DETAIL" >&2
-    exit 64
-  fi
-  if [[ "$B71_PROVIDER" != "slice_verify" ]]; then
-    echo "memory-detail batch 只接受 B71_PROVIDER=slice_verify，实测: $B71_PROVIDER" >&2
-    exit 64
-  fi
-  if [[ "$SLICE" != "b71-first-consumer" ]]; then
-    echo "memory-detail batch 只接受 B71_SLICE=b71-first-consumer，实测: $SLICE" >&2
-    exit 64
-  fi
   if [[ "$CONFIRMATION" == "1" || "$BEHAVIOR" == "1" || "$AUTO_MAINTENANCE" == "1" ]]; then
-    echo "B71_MEMORY_DETAIL 与 confirmation/behavior/auto-maintenance 不能同时设置" >&2
+    echo "B71_ANSWER_MODE 与其它 journey 不能同时设置" >&2
     exit 64
   fi
 fi
@@ -261,13 +239,6 @@ if [[ "$ANSWER_MODE" == "1" ]]; then
   DIR="${B71_ANSWER_MODE_ARTIFACT_DIR:-$ROOT/artifacts/slice-verify/b71-answer-mode-ax-$TAG}"
   if [[ "$DIR" != "$ROOT/artifacts/"* ]]; then
     echo "B71_ANSWER_MODE_ARTIFACT_DIR 必须位于 $ROOT/artifacts/ 下: $DIR" >&2
-    exit 64
-  fi
-elif [[ "$MEMORY_DETAIL" == "1" ]]; then
-  # 记忆详情回归批次目录与预注册一致；仍必须位于 artifacts/ 且不存在。
-  DIR="${B71_MEMORY_DETAIL_ARTIFACT_DIR:-$ROOT/artifacts/slice-verify/b71-memory-detail-ax-$TAG}"
-  if [[ "$DIR" != "$ROOT/artifacts/"* ]]; then
-    echo "B71_MEMORY_DETAIL_ARTIFACT_DIR 必须位于 $ROOT/artifacts/ 下: $DIR" >&2
     exit 64
   fi
 elif [[ "$AUTO_MAINTENANCE" == "1" ]]; then
@@ -354,8 +325,8 @@ if [[ -n "$LIVE_PREREGISTRATION" ]]; then
     echo "B71_LIVE_PREREGISTRATION 只用于已登记真实 live 批次" >&2
     exit 64
   fi
-  if [[ "$AUTO_MAINTENANCE" == "1" || "$CONFIRMATION" == "1" || "$ANSWER_MODE" == "1" || "$MEMORY_DETAIL" == "1" ]]; then
-    echo "B71_LIVE_PREREGISTRATION 不能与 auto-maintenance/confirmation/answer-mode/memory-detail 混用" >&2
+  if [[ "$AUTO_MAINTENANCE" == "1" || "$CONFIRMATION" == "1" || "$ANSWER_MODE" == "1" ]]; then
+    echo "B71_LIVE_PREREGISTRATION 不能与 auto-maintenance/confirmation/answer-mode 混用" >&2
     exit 64
   fi
   if [[ ! -f "$LIVE_PREREGISTRATION" ]]; then
@@ -433,14 +404,6 @@ if [[ "$ANSWER_MODE" == "1" ]]; then
   export TAURI_NATIVE_SEED_SCRIPT="scripts/seed_p1_chapter_draft_generation.exs"
 fi
 
-if [[ "$MEMORY_DETAIL" == "1" ]]; then
-  # 记忆详情回归：seed 用 B70 S1 记忆夹具（真实记忆条目），驱动只导航不输入。
-  export B71_MEMORY_DETAIL=1
-  export TAURI_NATIVE_ARTIFACT_DIR="$DIR"
-  export TAURI_NATIVE_SEED_SCRIPT="scripts/seed_author_behavior_states.exs"
-  export B70_AUTHOR_BEHAVIOR_STATE="S1-partial-multichapter"
-fi
-
 if [[ "$AUTO_MAINTENANCE" == "1" || ( "$LIVE" == "1" && "$B71_PROVIDER" == "splash" ) ]]; then
   if [[ "$AUTO_MAINTENANCE" == "1" ]]; then export B71_AUTO_MAINTENANCE=1; fi
   export TAURI_NATIVE_ARTIFACT_DIR="$DIR"
@@ -509,8 +472,6 @@ if [[ "$CONFIRMATION" == "1" ]]; then
   node "$ROOT/scripts/native_b71_confirmation_drive.mjs" "$DIR" >"$DRIVER_LOG" 2>&1
 elif [[ "$AUTO_MAINTENANCE" == "1" ]]; then
   node "$ROOT/scripts/native_b71_auto_maintenance_drive.mjs" "$DIR" >"$DRIVER_LOG" 2>&1
-elif [[ "$MEMORY_DETAIL" == "1" ]]; then
-  node "$ROOT/scripts/native_b71_memory_detail_drive.mjs" "$DIR" >"$DRIVER_LOG" 2>&1
 elif [[ "$ANSWER_MODE" == "1" ]]; then
   node "$ROOT/scripts/native_b71_auto_maintenance_drive.mjs" "$DIR" >"$DRIVER_LOG" 2>&1
 elif [[ "$BEHAVIOR" == "1" ]]; then

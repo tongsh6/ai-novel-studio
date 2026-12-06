@@ -479,7 +479,7 @@ defmodule I1CausalDriver do
 
     #{summary.line}
 
-    每个 case 跑完整主链（DialogueGateway.handle_input → Planner → Toolbox），driver 注入 traced result_fn 包裹 `Gateway.complete/1`。对每个 artifact item 做 forall-exists 精确字节判定：
+    每个 case 通过实际工具执行与候选组装边界，driver 注入 traced result_fn 记录真实请求/响应。对每个 artifact item 做 forall-exists 精确字节判定：
 
     - `item.provider_call_ref` 必须非 nil 且能在 traced calls 中找到对应 raw_response
     - 该 raw_response 解析得到的同 item_id 的 raw_item 在 `title/body/rationale` 三字段上必须 **精确字节相等**

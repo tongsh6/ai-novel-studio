@@ -15,12 +15,13 @@ provider =
   System.get_env("SLICE_VERIFY_PROVIDER", "slice_verify")
   |> String.to_atom()
 
-Application.put_env(:novel_agent, :extra_providers,
-  slice_verify: NovelAgent.Test.Provider.SliceVerify,
-  # B71 R2 预览页面证据：确定性替身经真实 OpenAI-compatible SSE 发送写作正文，
-  # 仅由本测试服务器脚本显式注册，不进生产 registry。
-  streaming_slice_verify: NovelAgent.Test.Provider.StreamingSliceVerify
-)
+if Mix.env() == :test do
+  Application.put_env(:novel_agent, :extra_providers,
+    slice_verify: NovelAgent.Test.Provider.SliceVerify,
+    # 仅在测试环境显式注入替身；开发库验收使用实际 provider。
+    streaming_slice_verify: NovelAgent.Test.Provider.StreamingSliceVerify
+  )
+end
 
 Application.put_env(:novel_agent, :provider, default: provider)
 Application.put_env(:novel_web, :persistence, inject_real_persistence: true)

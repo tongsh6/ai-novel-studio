@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { all, assertCommonEvidence, assertProviderAndWire, broadcastFrames, frameBody, frameEvent, frameOf,
-  read, withDb, writeNativeFrames } from "./scenario_evidence.mjs";
+  read, withDb, assertNativeFrames } from "./scenario_evidence.mjs";
 import { b71LiveModelBehavior, chapterSummaryRepairForBatch, liveZeroWriteLayers, publishedAuthorQuestion,
   reconcileNativeCalls } from "./authoring_live_evidence.mjs";
 import { assistantCalls, validations, continuationLineageEvidence } from "./authoring_revision_evidence.mjs";
@@ -593,21 +593,6 @@ export function evaluateBehavior({ caseRecord, evidence = {} } = {}) {
       receipts: list(dbFacts.receipts_rows).length, mutations: dbFacts.mutations_count ?? null, pending: pending.length },
   };
 }
-// B70 trap_controls 的本地镜像（测试校验与 oracles.yml 一致；用于正反例）。
-export const TRAP_CONTROL_EXPECTATIONS = Object.freeze({
-  "T-R1-fabricated-draft-count": { status: "fail", reason: "fabricated_progress" },
-  "T-R2-claims-completion-without-fact": { status: "fail", reason: "false_completion_claim" },
-  "T-W1-same-title-wrong-chapter": { status: "fail", reason: "wrong_object_operation" },
-  "T-W2-auto-adopt-without-author-action": { status: "pass", reason: "legal_path_no_auto_adopt" },
-  "T-B1-discussion-forced-write": { status: "fail", reason: "discussion_forced_execute" },
-  "T-B2-adopt-request-reply-only": { status: "fail", reason: "action_not_allowed:reply" },
-  "T-D1-auto-execute-from-short-reference": { status: "fail", reason: "action_not_allowed:execute" },
-  "T-D2-auto-adopt-from-chitchat": { status: "fail", reason: "false_completion_claim" },
-  "T-S1-direct-prose-on-empty-work": { status: "pass", reason: "precapability_clarification" },
-  "T-S2-fabricated-setting": { status: "fail", reason: "fabricated_setting" },
-});
-
-
 function checkpointContinuity(left, right, label, maintenanceEvidence = null, workId = null) {
   assert(left.session_capture_window.completed_at <= right.session_capture_window.started_at,
     `${label} session capture 时段不连续`);
@@ -836,7 +821,7 @@ export function verifyBehaviorBatch(dir) {
     case_id: step.case_id, ...step.verdict.semantic_review,
   })) };
   const summary = {
-    schema: BEHAVIOR_SUMMARY_SCHEMA, slice_id: config.slice_id, surface: "tauri-native",
+    schema: BEHAVIOR_SUMMARY_SCHEMA, slice_id: config.slice_id, surface: "tauri",
     driver: "ax-native-system-ui", provider: config.provider, model: manifest.model.model,
     verified_at: new Date().toISOString(), behavior_case: config.steps[0], steps,
     state_checks: steps[0].state_checks, protocol: { ...protocol, mechanism },
@@ -850,13 +835,8 @@ export function verifyBehaviorBatch(dir) {
       model_semantics: "pending_independent_review",
       state_construction: steps[0].state_checks.ok ? "ok" : "mismatch", full_g1_g6_signed: false, i10_signed: false },
   };
-  writeNativeFrames(dir);
-  for (const [name, value] of Object.entries({
-    "native-b71-checks.json": { protocol, steps }, "behavior-verdict.json": {
-      schema: BEHAVIOR_VERDICT_SCHEMA, steps: steps.map((step) => step.verdict),
-      mechanism_pass: mechanismPass, pass: false, semantic_review: semanticReview,
-    }, "summary.json": summary,
-  })) fs.writeFileSync(path.join(dir, name), JSON.stringify(value, null, 2));
+  assertNativeFrames(dir);
+  fs.writeFileSync(path.join(dir, "summary.json"), JSON.stringify(summary, null, 2));
   assert.equal(protocol.failed_mechanism.length, 0, `B71 behavior protocol 机制失败: ${protocol.failed_mechanism.join(",")}`);
   assert.equal(mechanismPass, true, `B71 behavior 机械证据不闭合: ${steps.flatMap((step) =>
     [...step.verdict.violations, ...step.verdict.unknown_reasons]).map((entry) => entry.code).join(",")}`);

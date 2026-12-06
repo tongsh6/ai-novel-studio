@@ -243,20 +243,13 @@ defmodule NovelCommon.Contracts.CreativeProviderResult do
   # Omission only removes the repeated parameter requirement, not the exact enum.
   defp explicit_draft_scope?(request, "chapter:" <> _ = ref) do
     operation =
-      request.messages
-      |> RequestIR.Compaction.project()
-      |> Enum.reverse()
-      |> Enum.find_value(fn
-        %{
-          role: "scope_update",
-          provenance: "application",
-          blocks: [%{type: "scope", content: content}]
-        } ->
-          content["operation"] || %{}
+      case RequestIR.Scope.active_supply(request) do
+        %{role: "scope_update", blocks: [%{type: "scope", content: content}]} ->
+          content["operation"]
 
         _ ->
           nil
-      end)
+      end
 
     get_in(operation || %{}, ["runtime", "authority_scope", "draft_chapter_ref"]) == ref and
       map_get(request.run[:goal], :version) == 1

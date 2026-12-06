@@ -6,7 +6,7 @@ defmodule NovelApplication.AuthorContentRegistration do
 
   alias NovelApplication.SessionMessageRead
   alias NovelCommon.RequestIR
-  alias NovelCommon.RequestIR.{Compaction, MessageCoverage}
+  alias NovelCommon.RequestIR.MessageCoverage
 
   @resolution_tools ~w(judgment_decision register_author_content ask_author report_capability_gap)
   @source_rejection_codes ~w(source_required source_not_available source_identity_conflict)
@@ -17,6 +17,37 @@ defmodule NovelApplication.AuthorContentRegistration do
   不随读页是否有效或投影是否省略而改变已经选择的操作。
   """
   @spec source_resolution(RequestIR.t()) :: map() | nil
+  # The application derived this obligation from canonical history before
+  # selection. The actual response consumer uses the current supplied state,
+  # not a replay of now-omitted authority snapshots.
+  def source_resolution(%RequestIR{supply: %{}} = request) do
+    case RequestIR.Scope.active_supply(request) do
+      %{blocks: [%{type: "scope", content: content}]} ->
+        case get_in(content, ["operation", "source_registration"]) do
+          %{
+            "state" => "resolving",
+            "operation" => "register_author_content",
+            "goal_version" => version,
+            "source_input_ref" => source_ref,
+            "initiated_by_call_ref" => call_ref,
+            "cause" => cause
+          } ->
+            %{
+              goal_version: version,
+              source_input_ref: source_ref,
+              initiated_by_call_ref: call_ref,
+              cause: cause
+            }
+
+          _ ->
+            nil
+        end
+
+      _ ->
+        nil
+    end
+  end
+
   def source_resolution(%RequestIR{} = request) do
     case resolution_goal(request.run) do
       nil ->
@@ -227,8 +258,8 @@ defmodule NovelApplication.AuthorContentRegistration do
   defp selected_ref(_ref), do: {:error, :source_required}
 
   defp canonical_sources(request) do
-    request.messages
-    |> Compaction.project()
+    request
+    |> RequestIR.supplied_messages()
     |> Enum.flat_map(fn message ->
       case canonical_source(message, request.run) do
         nil -> []

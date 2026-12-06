@@ -2,7 +2,7 @@ defmodule NovelApplication do
   require NovelTelemetry.LogEmit
 
   @moduledoc """
-  Application 层根模块。v3 VS-00 阶段提供 DialogueGateway 作为对话入口。
+  Application 层根模块，提供现役 AgentRun 与作品持久化的业务接线。
 
   依赖：novel_agent、novel_domain、novel_persistence；不依赖 novel_web。
   """
@@ -91,7 +91,7 @@ defmodule NovelApplication do
   end
 
   @doc """
-  返回 context_fetcher 用于注入 DialogueGateway。启用真实持久化时返回 DB fetcher。
+  返回 AgentRun 的 context_fetcher。启用真实持久化时返回 DB fetcher。
   """
   def persistence_fetcher do
     if inject_persistence?(), do: NovelPersistence.WorkspaceContext.context_fetcher_with_query()
@@ -103,14 +103,14 @@ defmodule NovelApplication do
   end
 
   @doc """
-  返回 trace_persister 用于注入 DialogueGateway。启用真实持久化时返回 DB persister。
+  返回现役 trace 持久化端口。启用真实持久化时返回 DB persister。
   """
   def persistence_tracer do
     if inject_persistence?(), do: NovelPersistence.WorkspaceContext.trace_persister()
   end
 
   @doc """
-  返回 interaction recorder 用于注入 DialogueGateway。启用真实持久化时写入 episodic memory。
+  返回作者消息与结果登记所需的 interaction recorder。
   """
   def persistence_interaction_recorder do
     if inject_persistence?(), do: NovelPersistence.WorkspaceContext.interaction_recorder()

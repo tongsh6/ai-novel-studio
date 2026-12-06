@@ -88,6 +88,12 @@ defmodule NovelTest.TestRequestIR do
     })
   end
 
+  @doc "为直接测试真实传输边界准备已选定请求；无效来源不伪造可用输入。"
+  def selected(source) do
+    {:ok, request} = RequestIR.select_supply(source)
+    request
+  end
+
   @doc "在指定消息的文本块追加内容，保留其余 canonical 字段。"
   @spec append_message_text(RequestIR.t(), non_neg_integer(), String.t()) :: RequestIR.t()
   def append_message_text(%RequestIR{messages: messages} = ir, index, suffix)

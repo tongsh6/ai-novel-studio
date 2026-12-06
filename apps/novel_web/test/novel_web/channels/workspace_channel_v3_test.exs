@@ -298,7 +298,7 @@ defmodule NovelWeb.WorkspaceChannelContractTest do
 
       assert {:reply,
               {:ok, %{received: true, run_id: run_id, run_mode: "bounded", turn_id: turn_id}},
-              socket} =
+              _socket} =
                WorkspaceChannel.handle_in(
                  "user_message",
                  %{
@@ -317,7 +317,7 @@ defmodule NovelWeb.WorkspaceChannelContractTest do
       assert_push("turn_result", %{turn_id: ^turn_id} = result, @agent_run_timeout)
       assert result.truthfulness.artifact_adopted == false
       assert result.truthfulness.production_write_performed == false
-      assert :sys.get_state(socket.channel_pid).assigns.current_turn_id != "turn-candidates-1"
+      refute turn_id == "turn-candidates-1"
       assert_agent_run_stopped(run_id)
     end
 
@@ -695,7 +695,6 @@ defmodule NovelWeb.WorkspaceChannelContractTest do
       turn_id = payload[:turn_id] || payload["turn_id"]
       assert turn_id
       refute_receive %Phoenix.Socket.Broadcast{event: "task_state"}, 20
-      assert socket.assigns.current_turn_id == turn_id
       assert Map.has_key?(socket.assigns.turn_results_by_id, turn_id)
     end
 
@@ -714,12 +713,12 @@ defmodule NovelWeb.WorkspaceChannelContractTest do
       payload = receive_turn_result()
       first_dispatch_turn_id = payload[:turn_id] || payload["turn_id"]
 
-      assert {:reply, {:ok, %{received: true, duplicate: true}}, socket} =
+      assert {:reply, {:ok, %{received: true, duplicate: true}}, _socket} =
                WorkspaceChannel.handle_in("author_action", %{"action" => action}, socket)
 
       assert_broadcast("action_result", %{duplicate: true, idempotency_key: "ik-confirm"})
       assert Repo.aggregate(AuthorActionReceipt, :count, :behavior_ref) == 1
-      assert socket.assigns.current_turn_id == first_dispatch_turn_id
+      assert receipt.result["turn_id"] == first_dispatch_turn_id
     end
 
     test "stale source_turn_ref rejected" do
@@ -794,263 +793,26 @@ defmodule NovelWeb.WorkspaceChannelContractTest do
       refute_push("turn_result", %{}, 50)
     end
 
-    test "candidate adoption action goes through adoption boundary and broadcasts decision turn_result" do
-      {:ok, _, socket} =
-        UserSocket
-        |> socket("user_id", %{})
-        |> subscribe_and_join(WorkspaceChannel, "workspace:lobby")
-
-      NovelApplication.TestAgentRunCleanup.register_task_caller(socket.channel_pid)
-
+    test "an in-memory direction offer cannot authorize a persisted action" do
+      enable_real_persistence()
+      {work, session, socket} = create_work_and_socket("Cached direction is not authority")
       socket = assign_server_turn(socket, @candidate_turn_result)
+      before = WorkSessionService.show(work.id, session)
+      receipts = Repo.aggregate(AuthorActionReceipt, :count)
 
-      assert {:reply, {:ok, %{received: true, action_status: "accepted"}}, socket} =
-               WorkspaceChannel.handle_in(
-                 "author_action",
-                 %{
-                   "action" => %{
-                     "source_turn_ref" => "turn-candidates-1",
-                     "action_id" => "choose_candidate:dir-1",
-                     "action_type" => "choose_candidate",
-                     "target_ref" => "dir-1",
-                     "candidate_set_ref" => "candidate_set:turn-candidates-1",
-                     "candidate_ref" => "dir-1",
-                     "idempotency_key" => "idem:turn-candidates-1:choose_candidate:dir-1"
-                   }
-                 },
-                 socket
-               )
+      action =
+        @candidate_turn_result.available_actions
+        |> hd()
+        |> Map.new(fn {key, value} -> {to_string(key), value} end)
+        |> Map.put("source_turn_ref", @candidate_turn_result.turn_id)
 
-      assert_broadcast("action_result", %{
-        action_type: "choose_candidate",
-        candidate_ref: "dir-1",
-        adoption_decision: %{decision_type: :adopt_tentative}
-      })
+      assert {:reply, {:error, _}, _} =
+               WorkspaceChannel.handle_in("author_action", %{"action" => action}, socket)
 
-      assert_broadcast("turn_result", result)
-      assert result.parent_turn_id == "turn-candidates-1"
-      assert result.truthfulness.candidate_selected == true
-      assert result.truthfulness.candidate_adopted == true
-      assert result.truthfulness.production_write_performed == false
-      assert result.adoption_decision.decision_type == :adopt_tentative
-      assert [%{card_type: "result_card", title: "已设为后续方向"}] = result.ui_cards
-      assert socket.assigns.current_turn_id == result.turn_id
-      assert Map.has_key?(socket.assigns.turn_results_by_id, result.turn_id)
-    end
-
-    test "high risk candidate adoption broadcasts confirmation result without production write" do
-      {:ok, _, socket} =
-        UserSocket
-        |> socket("user_id", %{})
-        |> subscribe_and_join(WorkspaceChannel, "workspace:lobby")
-
-      NovelApplication.TestAgentRunCleanup.register_task_caller(socket.channel_pid)
-
-      high_risk_turn_result =
-        put_in(@candidate_turn_result, [:candidate_directions, Access.at(0), :risk_hint], :high)
-
-      socket = assign_server_turn(socket, high_risk_turn_result)
-
-      assert {:reply, {:ok, %{received: true, action_status: "needs_confirmation"}}, socket} =
-               WorkspaceChannel.handle_in(
-                 "author_action",
-                 %{
-                   "action" => %{
-                     "source_turn_ref" => "turn-candidates-1",
-                     "action_id" => "choose_candidate:dir-1",
-                     "action_type" => "choose_candidate",
-                     "target_ref" => "dir-1",
-                     "candidate_set_ref" => "candidate_set:turn-candidates-1",
-                     "candidate_ref" => "dir-1",
-                     "idempotency_key" => "idem:turn-candidates-1:choose_candidate:dir-1"
-                   }
-                 },
-                 socket
-               )
-
-      assert_broadcast("action_result", %{
-        action_type: "choose_candidate",
-        candidate_ref: "dir-1",
-        status: "needs_confirmation",
-        adoption_decision: %{decision_type: :require_confirmation}
-      })
-
-      assert_broadcast("turn_result", result)
-      assert result.parent_turn_id == "turn-candidates-1"
-      assert result.status == "needs_confirmation"
-      assert result.truthfulness.candidate_selected == true
-      assert result.truthfulness.candidate_adopted == false
-      assert result.truthfulness.production_write_performed == false
-      assert "high_risk_candidate" in result.truthfulness.reason_codes
-      assert [%{card_type: "result_card", title: "后续方向待确认"}] = result.ui_cards
-      assert socket.assigns.current_turn_id == result.turn_id
-    end
-
-    test "stale candidate adoption broadcasts rejection result without production write" do
-      {:ok, _, socket} =
-        UserSocket
-        |> socket("user_id", %{})
-        |> subscribe_and_join(WorkspaceChannel, "workspace:lobby")
-
-      NovelApplication.TestAgentRunCleanup.register_task_caller(socket.channel_pid)
-
-      stale_turn_result =
-        @candidate_turn_result
-        |> put_in([:candidate_directions, Access.at(0), :risk_hint], :low)
-        |> Map.put(:candidate_set_stability, "stale")
-
-      socket = assign_server_turn(socket, stale_turn_result)
-
-      assert {:reply, {:ok, %{received: true, action_status: "rejected"}}, socket} =
-               WorkspaceChannel.handle_in(
-                 "author_action",
-                 %{
-                   "action" => %{
-                     "source_turn_ref" => "turn-candidates-1",
-                     "action_id" => "choose_candidate:dir-1",
-                     "action_type" => "choose_candidate",
-                     "target_ref" => "dir-1",
-                     "candidate_set_ref" => "candidate_set:turn-candidates-1",
-                     "candidate_ref" => "dir-1",
-                     "idempotency_key" => "idem:turn-candidates-1:choose_candidate:dir-1"
-                   }
-                 },
-                 socket
-               )
-
-      assert_broadcast("action_result", %{
-        action_type: "choose_candidate",
-        candidate_ref: "dir-1",
-        status: "rejected",
-        adoption_decision: %{decision_type: :reject}
-      })
-
-      assert_broadcast("turn_result", result)
-      assert result.parent_turn_id == "turn-candidates-1"
-      assert result.status == "cancelled"
-      assert result.truthfulness.candidate_selected == true
-      assert result.truthfulness.candidate_adopted == false
-      assert result.truthfulness.production_write_performed == false
-      assert "source_turn_stale" in result.truthfulness.reason_codes
-      assert [%{card_type: "result_card", title: "后续方向未设置"}] = result.ui_cards
-      assert socket.assigns.current_turn_id == result.turn_id
-    end
-
-    test "cross-work candidate adoption broadcasts recovery failure without production write" do
-      {:ok, _, socket} =
-        UserSocket
-        |> socket("user_id", %{})
-        |> subscribe_and_join(WorkspaceChannel, "workspace:lobby")
-
-      NovelApplication.TestAgentRunCleanup.register_task_caller(socket.channel_pid)
-
-      cross_work_turn_result =
-        @candidate_turn_result
-        |> put_in([:candidate_directions, Access.at(0), :risk_hint], :low)
-        |> put_in([:candidate_directions, Access.at(0), :work_id], "foreign-work")
-        |> Map.put(:work_id, "foreign-work")
-
-      socket = assign_server_turn(socket, cross_work_turn_result)
-
-      assert {:reply, {:ok, %{received: true, action_status: "failed"}}, socket} =
-               WorkspaceChannel.handle_in(
-                 "author_action",
-                 %{
-                   "action" => %{
-                     "source_turn_ref" => "turn-candidates-1",
-                     "action_id" => "choose_candidate:dir-1",
-                     "action_type" => "choose_candidate",
-                     "target_ref" => "dir-1",
-                     "candidate_set_ref" => "candidate_set:turn-candidates-1",
-                     "candidate_ref" => "dir-1",
-                     "idempotency_key" => "idem:turn-candidates-1:choose_candidate:dir-1"
-                   }
-                 },
-                 socket
-               )
-
-      assert_broadcast("action_result", %{
-        action_type: "choose_candidate",
-        candidate_ref: "dir-1",
-        status: "failed",
-        adoption_decision: %{decision_type: :fail_with_recovery}
-      })
-
-      assert_broadcast("turn_result", result)
-      assert result.parent_turn_id == "turn-candidates-1"
-      # B13b BB-4（ADR-0006 #2）：fail_with_recovery = 失败但可恢复；phase 仍 failed。
-      assert result.status == "failed_recoverable"
-      assert result.phase == "failed"
-      assert result.truthfulness.candidate_selected == true
-      assert result.truthfulness.candidate_adopted == false
-      assert result.truthfulness.production_write_performed == false
-      assert "work_id_mismatch" in result.truthfulness.reason_codes
-      assert [%{card_type: "result_card", title: "后续方向设置失败"}] = result.ui_cards
-      assert socket.assigns.current_turn_id == result.turn_id
-    end
-
-    test "canon conflict candidate adoption broadcasts recovery failure without production write" do
-      {:ok, _, socket} =
-        UserSocket
-        |> socket("user_id", %{})
-        |> subscribe_and_join(WorkspaceChannel, "workspace:lobby")
-
-      NovelApplication.TestAgentRunCleanup.register_task_caller(socket.channel_pid)
-
-      canon_conflict_turn_result =
-        @candidate_turn_result
-        |> put_in([:candidate_directions, Access.at(0), :risk_hint], :low)
-        |> put_in(
-          [:candidate_directions, Access.at(0), :adoption_target_ref],
-          "canon:role:lin-jin:age"
-        )
-        |> put_in([:candidate_directions, Access.at(0), :canon_conflicts], [
-          %{
-            target_ref: "canon:role:lin-jin:age",
-            current_value: "林烬十七岁",
-            proposed_value: "林烬三十二岁",
-            canon_revision: 7
-          }
-        ])
-
-      socket = assign_server_turn(socket, canon_conflict_turn_result)
-
-      assert {:reply, {:ok, %{received: true, action_status: "failed"}}, socket} =
-               WorkspaceChannel.handle_in(
-                 "author_action",
-                 %{
-                   "action" => %{
-                     "source_turn_ref" => "turn-candidates-1",
-                     "action_id" => "choose_candidate:dir-1",
-                     "action_type" => "choose_candidate",
-                     "target_ref" => "dir-1",
-                     "candidate_set_ref" => "candidate_set:turn-candidates-1",
-                     "candidate_ref" => "dir-1",
-                     "idempotency_key" => "idem:turn-candidates-1:choose_candidate:dir-1"
-                   }
-                 },
-                 socket
-               )
-
-      assert_broadcast("action_result", %{
-        action_type: "choose_candidate",
-        candidate_ref: "dir-1",
-        status: "failed",
-        adoption_decision: %{decision_type: :fail_with_recovery}
-      })
-
-      assert_broadcast("turn_result", result)
-      assert result.parent_turn_id == "turn-candidates-1"
-      # B13b BB-4（ADR-0006 #2）：fail_with_recovery = 失败但可恢复；phase 仍 failed。
-      assert result.status == "failed_recoverable"
-      assert result.phase == "failed"
-      assert result.truthfulness.candidate_selected == true
-      assert result.truthfulness.candidate_adopted == false
-      assert result.truthfulness.production_write_performed == false
-      assert "canon_conflict_detected" in result.truthfulness.reason_codes
-      assert "conflict_recovery_required" in result.truthfulness.reason_codes
-      assert [%{card_type: "result_card", title: "后续方向设置失败"}] = result.ui_cards
-      assert socket.assigns.current_turn_id == result.turn_id
+      assert WorkSessionService.show(work.id, session) == before
+      assert Repo.aggregate(AuthorActionReceipt, :count) == receipts
+      refute_broadcast("action_result", %{}, 50)
+      refute_broadcast("turn_result", %{}, 50)
     end
   end
 
@@ -1087,546 +849,40 @@ defmodule NovelWeb.WorkspaceChannelContractTest do
     end
   end
 
-  describe "artifact adoption roundtrip" do
-    test "accept author_action routes through adoption boundary and broadcasts resolved turn_result" do
-      {:ok, _, socket} =
-        UserSocket
-        |> socket("user_id", %{})
-        |> subscribe_and_join(WorkspaceChannel, "workspace:lobby")
+  describe "artifact adoption authority" do
+    test "an in-memory pending offer cannot authorize accept, edit or discard" do
+      enable_real_persistence()
+      {work, session, socket} = create_work_and_socket("Cached artifact is not authority")
+      before = WorkSessionService.show(work.id, session)
+      receipts = Repo.aggregate(AuthorActionReceipt, :count)
 
-      NovelApplication.TestAgentRunCleanup.register_task_caller(socket.channel_pid)
-
-      source_turn =
-        Map.put(@pending_adoption_turn_result, :available_actions, [
-          %{
-            action_id: "accept:as-adopt-1",
-            action_type: "accept",
-            target_ref: "as-adopt-1",
-            enabled: true
-          }
-        ])
-
-      socket = assign_server_turn(socket, source_turn)
-
-      assert {:reply, {:ok, %{received: true, action_status: "accepted"}}, _socket} =
-               WorkspaceChannel.handle_in(
-                 "author_action",
-                 %{
-                   "action" => %{
-                     "action_id" => "accept:as-adopt-1",
-                     "action_type" => "accept",
-                     "target_ref" => "as-adopt-1",
-                     "source_turn_ref" => "turn-adopt-source"
-                   }
-                 },
-                 socket
-               )
-
-      assert_broadcast("action_result", %{
-        action_type: "adopt",
-        status: "accepted",
-        artifact_id: "as-adopt-1",
-        decision: %{decision_type: :adopt_tentative}
-      })
-
-      assert_broadcast("turn_result", %{
-        parent_turn_id: "turn-adopt-source",
-        adoption_state: %{
-          pending: [],
-          resolved: [%{artifact_id: "as-adopt-1", adoption_status: "ACCEPTED"}]
-        },
-        truthfulness: %{artifact_adopted: true, production_write_performed: false}
-      })
-    end
-
-    test "accept author_action rejects an invented action not in available actions" do
-      {:ok, _, socket} =
-        UserSocket
-        |> socket("user_id", %{})
-        |> subscribe_and_join(WorkspaceChannel, "workspace:lobby")
-
-      NovelApplication.TestAgentRunCleanup.register_task_caller(socket.channel_pid)
-
-      # @pending_adoption_turn_result has available_actions: [] → accept is invented here
-      socket = assign_server_turn(socket, @pending_adoption_turn_result)
-
-      assert {:reply, {:error, %{reason: reason}}, _socket} =
-               WorkspaceChannel.handle_in(
-                 "author_action",
-                 %{
-                   "action" => %{
-                     "action_id" => "accept:as-adopt-1",
-                     "action_type" => "accept",
-                     "target_ref" => "as-adopt-1",
-                     "source_turn_ref" => "turn-adopt-source"
-                   }
-                 },
-                 socket
-               )
-
-      assert String.contains?(reason, "invented action")
-    end
-
-    test "edit_then_accept author_action adopts the author-edited content" do
-      {:ok, _, socket} =
-        UserSocket
-        |> socket("user_id", %{})
-        |> subscribe_and_join(WorkspaceChannel, "workspace:lobby")
-
-      NovelApplication.TestAgentRunCleanup.register_task_caller(socket.channel_pid)
-
-      source_turn =
-        Map.put(@pending_adoption_turn_result, :available_actions, [
-          %{
-            action_id: "edit:as-adopt-1",
-            action_type: "edit_then_accept",
-            target_ref: "as-adopt-1",
-            enabled: true
-          }
-        ])
-
-      socket = assign_server_turn(socket, source_turn)
-      edited_body = "  作者改写后的正文。\r\n\r\n保留尾部。\t "
-
-      assert {:reply, {:ok, %{received: true, action_status: "accepted"}}, _socket} =
-               WorkspaceChannel.handle_in(
-                 "author_action",
-                 %{
-                   "action" => %{
-                     "action_id" => "edit:as-adopt-1",
-                     "action_type" => "edit_then_accept",
-                     "target_ref" => "as-adopt-1",
-                     "source_turn_ref" => "turn-adopt-source",
-                     "payload" => %{"edited_content" => edited_body}
-                   }
-                 },
-                 socket
-               )
-
-      assert_broadcast("turn_result", %{
-        parent_turn_id: "turn-adopt-source",
-        adoption_state: %{
-          resolved: [
-            %{
-              artifact_id: "as-adopt-1",
-              adoption_status: "EDITED_ACCEPTED",
-              payload: %{content: ^edited_body}
-            }
-          ]
-        },
-        truthfulness: %{artifact_adopted: true}
-      })
-    end
-
-    test "edit_then_accept preserves structured bodies and original bindings when opening confirmation through the action payload" do
-      {:ok, _, socket} =
-        UserSocket
-        |> socket("user_id", %{})
-        |> subscribe_and_join(WorkspaceChannel, "workspace:lobby")
-
-      NovelApplication.TestAgentRunCleanup.register_task_caller(socket.channel_pid)
-      ids = ["seg_0_source", "seg_2_source"]
-
-      items = [
-        %{item_id: "first", title: "开篇", body: "原开篇。", target_segment_ids: [hd(ids)]},
-        %{item_id: "last", title: "结尾", body: "原结尾。", target_segment_ids: [List.last(ids)]}
-      ]
-
-      payload = %{
-        items: items,
-        modification_scope: "target_segments",
-        target_chapter_ref: "chapter:00000000-0000-0000-0000-000000000001",
-        scope: %{"kind" => "target_segments", "target_segment_ids" => ids},
-        adoption_effect: %{"mode" => "replace_segments", "target_segment_ids" => ids}
-      }
-
-      action = %{
-        action_id: "edit:as-adopt-1",
-        action_type: "edit_then_accept",
-        target_ref: "as-adopt-1",
-        enabled: true
-      }
-
-      source =
-        @pending_adoption_turn_result
-        |> Map.put(:available_actions, [action])
-        |> update_in([:adoption_state, :pending], fn [entry] ->
-          [
-            entry
-            |> Map.put(:artifact_type, :prose_fragment)
-            |> Map.put(:target_chapter_ref, payload.target_chapter_ref)
-            |> Map.put(:payload, payload)
-          ]
-        end)
-
-      socket = assign_server_turn(socket, source)
-      first = "  作者开篇。\r\n\r\n另起一段。\t "
-      last = "\r\n作者结尾。🌧️ "
-      edits = [%{"item_id" => "last", "body" => last}, %{"item_id" => "first", "body" => first}]
-
-      assert {:reply, {:ok, %{action_status: "needs_confirmation"}}, _socket} =
-               WorkspaceChannel.handle_in(
-                 "author_action",
-                 %{
-                   "action" => %{
-                     "action_id" => action.action_id,
-                     "action_type" => action.action_type,
-                     "target_ref" => action.target_ref,
-                     "source_turn_ref" => "turn-adopt-source",
-                     "payload" => %{"edited_items" => edits}
-                   }
-                 },
-                 socket
-               )
-
-      assert_broadcast("turn_result", opened)
-      refute opened.truthfulness.production_write_performed
-      assert "overwrite_existing_canon" in opened.adoption_decision.reason_codes
-      assert [pending] = opened.adoption_state.pending
-
-      expected =
-        Jason.decode!(
-          Jason.encode!([%{hd(items) | body: first}, %{List.last(items) | body: last}])
-        )
-
-      assert pending["payload"]["items"] == expected
-      assert pending["payload"]["scope"] == payload.scope
-      assert pending["payload"]["adoption_effect"] == payload.adoption_effect
-      refute Map.has_key?(pending["payload"], "content")
-
-      assert Enum.any?(opened.available_actions, &(&1.action_type == "confirm_before_execute"))
-    end
-
-    test "confirm_before_execute on a pending artifact re-gates adoption and adopts" do
-      {:ok, _, socket} =
-        UserSocket
-        |> socket("user_id", %{})
-        |> subscribe_and_join(WorkspaceChannel, "workspace:lobby")
-
-      NovelApplication.TestAgentRunCleanup.register_task_caller(socket.channel_pid)
-
-      source_turn =
-        Map.put(@pending_adoption_turn_result, :available_actions, [
-          %{
-            action_id: "confirm:as-adopt-1",
-            action_type: "confirm_before_execute",
-            target_ref: "as-adopt-1",
-            behavior_ref: "bh_confirm_as-adopt-1",
-            enabled: true
-          }
-        ])
-
-      socket = assign_server_turn(socket, source_turn)
-
-      assert {:reply, {:ok, %{received: true, action_status: "accepted"}}, _socket} =
-               WorkspaceChannel.handle_in(
-                 "author_action",
-                 %{
-                   "action" => %{
-                     "action_id" => "confirm:as-adopt-1",
-                     "action_type" => "confirm_before_execute",
-                     "target_ref" => "as-adopt-1",
-                     "source_turn_ref" => "turn-adopt-source",
-                     "behavior_ref" => "bh_confirm_as-adopt-1"
-                   }
-                 },
-                 socket
-               )
-
-      assert_broadcast("turn_result", %{
-        adoption_state: %{resolved: [%{artifact_id: "as-adopt-1", adoption_status: "ACCEPTED"}]},
-        behavior_state: %{
-          active: nil,
-          history: [
-            %{
-              behavior_id: "bh_confirm_as-adopt-1",
-              status: "RESOLVED",
-              closed_at_turn_ref: closed_turn_ref,
-              resolution_ref: resolution_ref
-            }
-          ]
-        },
-        truthfulness: %{artifact_adopted: true}
-      })
-
-      assert closed_turn_ref != nil
-      assert resolution_ref == "behavior_resolution:#{closed_turn_ref}"
-    end
-
-    test "reject_or_cancel_confirmation closes the confirmation without writing" do
-      {:ok, _, socket} =
-        UserSocket
-        |> socket("user_id", %{})
-        |> subscribe_and_join(WorkspaceChannel, "workspace:lobby")
-
-      NovelApplication.TestAgentRunCleanup.register_task_caller(socket.channel_pid)
-
-      source_turn =
-        Map.put(@pending_adoption_turn_result, :available_actions, [
-          %{
-            action_id: "reject:as-adopt-1",
-            action_type: "reject_or_cancel_confirmation",
-            target_ref: "as-adopt-1",
-            behavior_ref: "bh_confirm_as-adopt-1",
-            enabled: true
-          }
-        ])
-
-      socket = assign_server_turn(socket, source_turn)
-
-      assert {:reply, {:ok, %{received: true, action_status: "cancelled"}}, _socket} =
-               WorkspaceChannel.handle_in(
-                 "author_action",
-                 %{
-                   "action" => %{
-                     "action_id" => "reject:as-adopt-1",
-                     "action_type" => "reject_or_cancel_confirmation",
-                     "target_ref" => "as-adopt-1",
-                     "source_turn_ref" => "turn-adopt-source",
-                     "behavior_ref" => "bh_confirm_as-adopt-1"
-                   }
-                 },
-                 socket
-               )
-
-      assert_broadcast("turn_result", %{
-        phase: "cancelled",
-        behavior_state: %{
-          active: nil,
-          history: [
-            %{
-              behavior_id: "bh_confirm_as-adopt-1",
-              status: "CANCELLED",
-              closed_at_turn_ref: closed_turn_ref,
-              resolution_ref: resolution_ref
-            }
-          ]
-        },
-        truthfulness: %{artifact_adopted: false, production_write_performed: false}
-      })
-
-      assert closed_turn_ref != nil
-      assert resolution_ref == "behavior_resolution:#{closed_turn_ref}"
-    end
-
-    test "accept author_action rejects a target that is not pending on server turn" do
-      {:ok, _, socket} =
-        UserSocket
-        |> socket("user_id", %{})
-        |> subscribe_and_join(WorkspaceChannel, "workspace:lobby")
-
-      NovelApplication.TestAgentRunCleanup.register_task_caller(socket.channel_pid)
-
-      source_turn =
-        Map.put(@pending_adoption_turn_result, :available_actions, [
-          %{
-            action_id: "accept:invented-artifact",
-            action_type: "accept",
-            target_ref: "invented-artifact",
-            enabled: true
-          }
-        ])
-
-      socket = assign_server_turn(socket, source_turn)
-
-      assert {:reply, {:error, %{reason: reason}}, _socket} =
-               WorkspaceChannel.handle_in(
-                 "author_action",
-                 %{
-                   "action" => %{
-                     "action_id" => "accept:invented-artifact",
-                     "action_type" => "accept",
-                     "target_ref" => "invented-artifact",
-                     "source_turn_ref" => "turn-adopt-source"
-                   }
-                 },
-                 socket
-               )
-
-      assert String.contains?(reason, "pending artifact not found")
-    end
-
-    test "accept author_action rejects a pending artifact from another work" do
-      {:ok, _, socket} =
-        UserSocket
-        |> socket("user_id", %{})
-        |> subscribe_and_join(WorkspaceChannel, "workspace:work-b")
-
-      NovelApplication.TestAgentRunCleanup.register_task_caller(socket.channel_pid)
-
-      source_turn =
-        @pending_adoption_turn_result
-        |> Map.put(:work_id, "work-a")
-        |> put_in([:adoption_state, :pending], [
-          %{
-            artifact_id: "as-adopt-1",
-            artifact_type: :character_seed,
-            adoption_status: "TENTATIVE",
-            requires_adoption: true,
-            source_tool_result_ref: "tr-adopt-1",
-            work_id: "work-a",
-            payload: %{title: "角色设定", content: "主角更果断"}
-          }
-        ])
-        |> Map.put(:available_actions, [
-          %{
-            action_id: "accept:as-adopt-1",
-            action_type: "accept",
-            target_ref: "as-adopt-1",
-            enabled: true
-          }
-        ])
-
-      socket = assign_server_turn(socket, source_turn)
-
-      assert {:reply, {:error, %{reason: reason}}, _socket} =
-               WorkspaceChannel.handle_in(
-                 "author_action",
-                 %{
-                   "action" => %{
-                     "action_id" => "accept:as-adopt-1",
-                     "action_type" => "accept",
-                     "target_ref" => "as-adopt-1",
-                     "source_turn_ref" => "turn-adopt-source"
-                   }
-                 },
-                 socket
-               )
-
-      assert String.contains?(reason, "cross-work")
-    end
-
-    test "accept author_action finds restored pending artifact when current turn is an action turn" do
-      {:ok, _, socket} =
-        UserSocket
-        |> socket("user_id", %{})
-        |> subscribe_and_join(WorkspaceChannel, "workspace:lobby")
-
-      NovelApplication.TestAgentRunCleanup.register_task_caller(socket.channel_pid)
-
-      socket =
-        socket
-        |> assign_server_turn(
-          Map.put(@pending_adoption_turn_result, :available_actions, [
-            %{
-              action_id: "accept:as-adopt-1",
-              action_type: "accept",
-              target_ref: "as-adopt-1",
-              enabled: true
-            },
-            %{
-              action_id: "discard:as-adopt-1",
-              action_type: "discard",
-              target_ref: "as-adopt-1",
-              enabled: true
-            }
-          ])
-        )
-        |> assign_server_turn(%{
-          turn_id: "turn_adopt_21",
-          adoption_state: %{
-            pending: [],
-            resolved: [
-              %{
-                artifact_id: "other-artifact",
-                artifact_type: "character_seed",
-                adoption_status: "ACCEPTED",
-                requires_adoption: false
-              }
-            ]
-          }
-        })
-
-      assert socket.assigns.current_turn_id == "turn_adopt_21"
-
-      assert {:reply, {:ok, %{received: true, action_status: "accepted"}}, _socket} =
-               WorkspaceChannel.handle_in(
-                 "author_action",
-                 %{
-                   "action" => %{
-                     "action_id" => "accept:as-adopt-1",
-                     "action_type" => "accept",
-                     "target_ref" => "as-adopt-1",
-                     "source_turn_ref" => "turn-adopt-source"
-                   }
-                 },
-                 socket
-               )
-
-      assert_broadcast("turn_result", %{
-        parent_turn_id: "turn-adopt-source",
-        adoption_state: %{
-          resolved: [
-            %{
-              artifact_id: "as-adopt-1",
-              adoption_status: "ACCEPTED"
-            }
-          ]
+      for type <- ["accept", "edit_then_accept", "discard"] do
+        offer = %{
+          action_id: "cached-#{type}",
+          action_type: type,
+          target_ref: "as-adopt-1",
+          source_turn_ref: @pending_adoption_turn_result.turn_id,
+          idempotency_key: "cached-idem-#{type}",
+          enabled: true
         }
-      })
-    end
 
-    test "discard author_action resolves pending artifact without crashing channel" do
-      {:ok, _, socket} =
-        UserSocket
-        |> socket("user_id", %{})
-        |> subscribe_and_join(WorkspaceChannel, "workspace:lobby")
+        source = Map.put(@pending_adoption_turn_result, :available_actions, [offer])
+        cached_socket = assign_server_turn(socket, source)
+        action = Map.new(offer, fn {key, value} -> {to_string(key), value} end)
 
-      NovelApplication.TestAgentRunCleanup.register_task_caller(socket.channel_pid)
+        action =
+          if type == "edit_then_accept",
+            do: Map.put(action, "payload", %{"edited_content" => "作者编辑"}),
+            else: action
 
-      socket =
-        assign_server_turn(
-          socket,
-          Map.put(@pending_adoption_turn_result, :available_actions, [
-            %{
-              action_id: "accept:as-adopt-1",
-              action_type: "accept",
-              target_ref: "as-adopt-1",
-              enabled: true
-            },
-            %{
-              action_id: "discard:as-adopt-1",
-              action_type: "discard",
-              target_ref: "as-adopt-1",
-              enabled: true
-            }
-          ])
-        )
+        assert {:reply, {:error, _}, _} =
+                 WorkspaceChannel.handle_in("author_action", %{"action" => action}, cached_socket)
+      end
 
-      assert {:reply, {:ok, %{received: true, action_status: "discarded"}}, _socket} =
-               WorkspaceChannel.handle_in(
-                 "author_action",
-                 %{
-                   "action" => %{
-                     "action_id" => "discard:as-adopt-1",
-                     "action_type" => "discard",
-                     "target_ref" => "as-adopt-1",
-                     "source_turn_ref" => "turn-adopt-source"
-                   }
-                 },
-                 socket
-               )
-
-      assert_broadcast("action_result", %{
-        status: "discarded",
-        artifact_id: "as-adopt-1"
-      })
-
-      assert_broadcast("turn_result", %{
-        parent_turn_id: "turn-adopt-source",
-        adoption_state: %{
-          pending: [],
-          resolved: [
-            %{
-              artifact_id: "as-adopt-1",
-              adoption_status: "DISCARDED",
-              requires_adoption: false
-            }
-          ]
-        },
-        projection_refs: [],
-        truthfulness: %{artifact_adopted: false, production_write_performed: false}
-      })
+      assert WorkSessionService.show(work.id, session) == before
+      assert Repo.aggregate(AuthorActionReceipt, :count) == receipts
+      refute_broadcast("action_result", %{}, 50)
+      refute_broadcast("turn_result", %{}, 50)
     end
   end
 
@@ -1848,7 +1104,6 @@ defmodule NovelWeb.WorkspaceChannelContractTest do
     turn_results = Map.put(socket.assigns[:turn_results_by_id] || %{}, turn_id, turn_result)
 
     socket
-    |> Phoenix.Socket.assign(:current_turn_id, turn_id)
     |> Phoenix.Socket.assign(:turn_results_by_id, turn_results)
   end
 

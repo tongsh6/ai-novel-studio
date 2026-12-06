@@ -107,7 +107,7 @@ defmodule NovelCommon.RequestIR.Compaction do
       |> Map.take(Map.keys(declared))
       |> Map.reject(fn {ref, status} -> declared[ref] == status end)
 
-    case qualification_text(correction, []) do
+    case Scope.qualification_text(correction, []) do
       "" ->
         [rendered]
 
@@ -131,14 +131,7 @@ defmodule NovelCommon.RequestIR.Compaction do
       end)
 
     omitted_base = omitted_active_base_runs(history, visible, references)
-    qualification_text(delta, omitted_base)
-  end
-
-  defp qualification_text(delta, []) when map_size(delta) == 0, do: ""
-
-  defp qualification_text(delta, omitted_base) do
-    "\n当前材料资格（截至本事件的 canonical 记录；旧材料不因压缩或后续正向声明恢复资格；不是新读取。active_base_omitted_run_ids 表示当时最近主动供给已省略，旧 Base 不得恢复资格，后续实际供给仍可用）：\n" <>
-      Jason.encode!(%{observation_coverage: delta, active_base_omitted_run_ids: omitted_base})
+    Scope.qualification_text(delta, omitted_base)
   end
 
   defp omitted_active_base_runs(messages, visible, references) do

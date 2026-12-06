@@ -318,6 +318,50 @@ defmodule NovelApplication.AuthoringSessionHistoryTest do
              segment.messages
   end
 
+  test "本段已提交消息和未提交尾部的派生身份在 IR 往返中一致，外段状态仍保真" do
+    seed_run!("run-completed", author_text: "已完成外段原话")
+
+    active = transcript("run-awaiting", author_text: "尚未结束的外段原话")
+    :ok = TestAuthoringSessionFixtures.append_segment!(active, status: "awaiting_author")
+
+    segment = transcript("run-current", author_text: "当前作者原话")
+    :ok = TestAuthoringSessionFixtures.append_segment!(segment, status: "awaiting_author")
+    segment = AuthoringTranscript.append_author_turn(segment, "当前未提交原话", "turn-next")
+    history = fetch!("run-current")
+
+    assert Enum.map(history.rows, &{&1.run_id, &1.run_status}) == [
+             {"run-completed", "completed"},
+             {"run-awaiting", "awaiting_author"},
+             {"run-current", "awaiting_author"}
+           ]
+
+    assert {:ok, ir} =
+             segment
+             |> AuthoringSessionHistory.compose(history)
+             |> AuthoringTranscript.to_request_ir()
+
+    assert {:ok, restored} = AuthoringTranscript.from_request_ir(ir)
+    assert {:ok, roundtrip} = AuthoringTranscript.to_request_ir(restored)
+    assert roundtrip == ir
+
+    assert Enum.map(ir.messages, fn msg ->
+             {msg.canonical_ref.run_id, msg.canonical_ref.run_sequence}
+           end) == [
+             {"run-current", 1},
+             {"run-completed", 2},
+             {"run-awaiting", 2},
+             {"run-current", 2},
+             {"run-current", 3}
+           ]
+
+    assert Enum.map(
+             Enum.filter(ir.messages, &AuthoringSessionHistory.session_history_run_id/1),
+             & &1.canonical_ref.run_status
+           ) == ["completed", "awaiting_author"]
+
+    assert AuthoringSessionHistory.strip_request_history(restored).messages == segment.messages
+  end
+
   test "合法 A 历史不能供应给错绑 A session 的未提交 B run" do
     seed_run!("run-scope-a", author_text: "仅属于作品 A 的原文")
     foreign_work = identity("run-scope-b", %{work_id: "work-other"})

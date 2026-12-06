@@ -34,15 +34,6 @@ defmodule NovelApplication.CreativeArtifactTest do
       refute CapabilityRegistry.dispatchable?(removed_capability)
     end
 
-    test "DialogueGateway source does not contain creative keyword classifier functions" do
-      source =
-        File.read!(Path.expand("../../lib/novel_application/dialogue_gateway.ex", __DIR__))
-
-      refute String.contains?(source, "creative_direction")
-      refute String.contains?(source, "contains_any")
-      refute String.contains?(source, "creative_tool?")
-    end
-
     test "keeps concrete creative capabilities dispatchable" do
       for tool <- ~w(character_design plot_outline prose_writing world_building) do
         entry = CapabilityRegistry.get(tool)

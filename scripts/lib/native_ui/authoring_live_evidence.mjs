@@ -34,7 +34,7 @@ import {
   sha256,
   shaFile,
   withDb,
-  writeNativeFrames,
+  assertNativeFrames,
   writeNativeSummary,
 } from "./scenario_evidence.mjs";
 import { authorVisibleScenario, readConfig } from "./authoring_capture_evidence.mjs";
@@ -52,6 +52,7 @@ import {
   NATIVE_CHAT_WIRE,
   requestFactsFromBody,
   requestFactsFromRecord,
+  requestMessagesKeepPrefix,
 } from "./authoring_request_facts.mjs";
 import {
   notSignedSlices,
@@ -186,33 +187,9 @@ function runSequences(records) {
   return byRun;
 }
 
-function samePrefix(previous, next) {
-  if (!Array.isArray(previous) || !Array.isArray(next)) return false;
-  if (next.length < previous.length) return false;
-  for (let index = 0; index < previous.length; index += 1) {
-    if (JSON.stringify(previous[index]) !== JSON.stringify(next[index])) return false;
-  }
-  return true;
-}
-
 function canonSnapshotOf(checkpoint) {
   assert(isObject(checkpoint?.authoring_canon), `live checkpoint 缺 authoring_canon 快照：${checkpoint?.checkpoint ?? "unknown"}`);
   return checkpoint.authoring_canon;
-}
-
-function canonTablesEqual(left, right) {
-  const leftTables = left?.tables ?? {};
-  const rightTables = right?.tables ?? {};
-  const names = new Set([...Object.keys(leftTables), ...Object.keys(rightTables)]);
-  for (const name of names) {
-    const a = leftTables[name];
-    const b = rightTables[name];
-    if (!a || !b) return { equal: false, changed: [name] };
-    if (a.row_count !== b.row_count || a.canon_sha256 !== b.canon_sha256) {
-      return { equal: false, changed: [name] };
-    }
-  }
-  return { equal: true, changed: [] };
 }
 
 function countOf(table, checkpoint) {
@@ -447,7 +424,7 @@ export function b71LiveModelBehavior({ dir, config, llmRecords, wire, startCheck
   for (const [runKey, ordered] of runs) {
     const messagesList = ordered.map((record) => messagesOf(record));
     for (let index = 1; index < messagesList.length; index += 1) {
-      if (!samePrefix(messagesList[index - 1], messagesList[index])) {
+      if (!requestMessagesKeepPrefix(messagesList[index - 1], messagesList[index])) {
         l4Failures.push({ run_key: runKey, index });
       }
     }
@@ -762,7 +739,7 @@ function verifyAuthorVisibleBatch(dir, config, mode) {
     measured: {
       provider: config.provider,
       model,
-      surface: "tauri-native",
+      surface: "tauri",
       driver: common.ui.driver,
       scenario_mode: mode,
       screenshots: common.ui.screenshots,
@@ -773,7 +750,6 @@ function verifyAuthorVisibleBatch(dir, config, mode) {
     not_signed: ["mechanism", "I10_literary_quality_not_signed",
       ...(mode === "read_only" ? ["g3_validation_result_not_signed"] : [])],
   };
-  fs.writeFileSync(path.join(dir, "native-b71-checks.json"), JSON.stringify(checks, null, 2));
   const summary = writeNativeSummary(dir, {
     sliceId: common.ready.slice_id,
     provider: config.provider,
@@ -784,7 +760,7 @@ function verifyAuthorVisibleBatch(dir, config, mode) {
     status: visible.ok ? "pass" : "fail",
     extra: {
       scenario_id: config.scenario_id,
-      surface: "tauri-native",
+      surface: "tauri",
       model,
       checkpoints: Object.fromEntries(LIVE_CHECKPOINTS.map((name) => [
         name, readJsonIfExists(path.join(dir, `b71-${name}.json`))?.at ?? null,
@@ -1145,12 +1121,12 @@ export function verifyMissionBatch(dir) {
     checks, source, canon, maintenance, read_only: readOnly, exchange, writer_material: material, views, scan,
     semantic_review: "pending_independent_review_of_raw_narrative_and_captured_page",
     not_signed: ["R08_literary_quality_and_capability_exam"] };
-  fs.writeFileSync(path.join(dir, "native-b71-checks.json"), JSON.stringify(report, null, 2));
   const summary = writeNativeSummary(dir, { sliceId: config.slice_id, provider: config.provider,
     driver: common.ui.driver, scope: common.ui.scope, checks, measured: { mission: source.measured,
       provider_calls: calls.measured, auxiliary_maintenance: maintenance, read_only: readOnly,
       screenshots: common.ui.screenshots, wait_ledger: common.ledger },
     status: report.ok ? "pass" : "fail", extra: { scenario_id: config.scenario_id,
+      source, canon, exchange, writer_material: material, views, scan,
       semantic_review: report.semantic_review, not_signed: report.not_signed } });
   assert(report.ok, `使命原生证据未成立: ${JSON.stringify(checks)}`);
   return { checks: report, summary };
@@ -1233,10 +1209,10 @@ export function verifyLiveBatch(dir) {
     0,
     `B71 live mechanism 断言失败: ${checks.failed_mechanism.join(", ")}`,
   );
-  writeNativeFrames(dir);
+  assertNativeFrames(dir);
   const summary = {
     slice_id: config.slice_id,
-    surface: "tauri-native",
+    surface: "tauri",
     driver: "ax-native-system-ui",
     provider: "strata",
     model: checks.model,
@@ -1262,7 +1238,6 @@ export function verifyLiveBatch(dir) {
       full_g1_g6_signed: false,
     },
   };
-  fs.writeFileSync(path.join(dir, "native-b71-checks.json"), JSON.stringify(checks, null, 2));
   fs.writeFileSync(path.join(dir, "summary.json"), JSON.stringify(summary, null, 2));
   console.log(`B71 CP3b 实模机制判据通过: ${checks.required_mechanism.length}/${checks.required_mechanism.length}`);
   return { checks, summary };
@@ -1357,14 +1332,16 @@ export function auditR05Batch(dir) {
 
 function verifyR05Batch(dir) {
   const report = auditR05Batch(dir);
-  fs.writeFileSync(path.join(dir, "native-b71-checks.json"), JSON.stringify(report, null, 2));
   const config = readConfig(dir);
   const summary = writeNativeSummary(dir, {
     sliceId: config.slice_id, provider: config.provider, driver: "ax-native-system-ui",
     scope: "b87-r05-materials", checks: report.checks, measured: { cost: report.cost.summary },
     status: report.ok ? "pass" : "fail",
     extra: { scenario_id: config.scenario_id, author_visible: report.visible,
-      goal: report.goal, semantic_review: report.semantic_review, not_signed: report.not_signed,
+      goal: report.goal, refs: report.refs, source: report.source, native_call: report.native_call,
+      zero_write: report.zero_write, canon: report.canon, cost: report.cost,
+      screenshots: report.screenshots, wait_ledger: report.wait_ledger,
+      semantic_review: report.semantic_review, not_signed: report.not_signed,
       verdict: { mechanism: report.ok ? "pass" : "fail", model_semantics: "pending_independent_review" } },
   });
   assert(report.ok, `R05 独立材料/范围判据失败: ${JSON.stringify(report.checks)}`);

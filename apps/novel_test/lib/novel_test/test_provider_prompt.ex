@@ -14,6 +14,7 @@ defmodule NovelTest.TestProviderPrompt do
   """
 
   alias NovelCommon.RequestIR
+  alias NovelCommon.RequestIR.Scope
   alias NovelCommon.RequestIR.SystemEnvelope
   alias NovelCommon.SystemIdentity
 
@@ -40,8 +41,8 @@ defmodule NovelTest.TestProviderPrompt do
   @spec operation_text(prompt()) :: String.t()
   def operation_text(prompt) when is_binary(prompt), do: prompt
 
-  def operation_text(%RequestIR{messages: messages}) do
-    case last_index(messages, &canonical_scope?/1) do
+  def operation_text(%RequestIR{messages: messages} = prompt) do
+    case active_scope_index(prompt) do
       nil ->
         canonical_text(messages)
 
@@ -62,8 +63,8 @@ defmodule NovelTest.TestProviderPrompt do
 
   @doc "最新 canonical Scope 的通用文本视图；结构字段以实际 JSON 表示，不重建旧段落协议。"
   @spec latest_scope(prompt()) :: String.t() | nil
-  def latest_scope(%RequestIR{messages: messages}) do
-    case last_index(messages, &canonical_scope?/1) do
+  def latest_scope(%RequestIR{messages: messages} = prompt) do
+    case active_scope_index(prompt) do
       nil -> nil
       index -> messages |> Enum.at(index) |> canonical_text_of()
     end
@@ -73,8 +74,8 @@ defmodule NovelTest.TestProviderPrompt do
 
   @doc "读取最新 canonical Scope 的原生内容；历史文本和非 IR 请求不升级为结构事实。"
   @spec scope_content(prompt()) :: map() | nil
-  def scope_content(%RequestIR{messages: messages}) do
-    case messages |> Enum.filter(&canonical_scope?/1) |> List.last() do
+  def scope_content(%RequestIR{} = prompt) do
+    case Scope.active_supply(prompt) do
       %{blocks: [%{type: "scope", content: content}]} when is_map(content) -> content
       _ -> nil
     end
@@ -127,8 +128,8 @@ defmodule NovelTest.TestProviderPrompt do
 
   @doc "最新 canonical scope 之后的实际消息；非 IR 请求没有 canonical 历史，返回空列表。"
   @spec current_operation_messages(prompt()) :: [map()]
-  def current_operation_messages(%RequestIR{messages: messages}) do
-    case last_index(messages, &canonical_scope?/1) do
+  def current_operation_messages(%RequestIR{messages: messages} = prompt) do
+    case active_scope_index(prompt) do
       nil -> []
       index -> Enum.drop(messages, index + 1)
     end
@@ -250,8 +251,12 @@ defmodule NovelTest.TestProviderPrompt do
   defp canonical_author?(%{role: "user", provenance: "author"}), do: true
   defp canonical_author?(_message), do: false
 
-  defp canonical_scope?(%{role: "scope_update", provenance: "application"}), do: true
-  defp canonical_scope?(_message), do: false
+  defp active_scope_index(%RequestIR{messages: messages} = prompt) do
+    case Scope.active_supply(prompt) do
+      %{role: "scope_update"} = scope -> Enum.find_index(messages, &(&1 == scope))
+      _ -> nil
+    end
+  end
 
   # ── 真实非 IR 文本分支（只读实际 role/content）─────────────────────────────
 

@@ -691,15 +691,10 @@ defmodule NovelApplication.AgentRunService do
   def cancel(run_id), do: command(run_id, :cancel)
 
   @doc """
-  作者显式压缩 canonical 会话（VS-00L §16.2/§16.4/§16.16）。
-
-  只表达整理意图：覆盖范围、来源证据、摘要与省略说明由 `TranscriptCompaction`
-  从 canonical 事实派生，调用方不能传入或伪造压缩内容。只在没有执行中任务的
-  安全点受理；durable/bounded 同一提交边界先持久化、成功后才推进内存。
-  回执只含作者可见的整理项数/摘要/省略/来源显示名。
-
-  属于 §16.16 应用层 internal 能力（VS-00L §16.16 2026-11-04 修订：作者命令入口
-  未产品化、已从 Channel 撤销）；产品唯一触发是应用安全点自动维护。
+  应用内部显式整理 canonical 会话（VS-00L §20，B94）。
+  只在没有执行中任务时受理；与自动维护复用同一请求准备、复量、预算及提交机制，
+  不派发业务生成，不接收调用方构造的压缩内容。回执仅含作者安全整理事实。
+  当前没有作者手动整理 Channel 入口；产品自动维护由真实请求准备触发。
   """
   @spec compact_transcript(String.t()) :: {:ok, map()} | {:error, term()}
   def compact_transcript(run_id) when is_binary(run_id) do

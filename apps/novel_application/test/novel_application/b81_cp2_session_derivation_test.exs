@@ -68,7 +68,7 @@ defmodule NovelApplication.B81Cp2SessionDerivationTest do
     |> AuthoringTranscript.append_observation("call-read", %{
       status: :ok,
       source_refs: [%{ref: "chapter:01"}],
-      content: %{"text" => "第01章正文（真实观察）"}
+      content: %{"summary" => "第01章正文（真实观察）"}
     })
   end
 
@@ -357,7 +357,11 @@ defmodule NovelApplication.B81Cp2SessionDerivationTest do
     assert %{
              role: "tool",
              blocks: [
-               %{type: "observation", call_id: "call-read", content: %{"text" => "第01章正文（真实观察）"}}
+               %{
+                 type: "observation",
+                 call_id: "call-read",
+                 content: %{"summary" => "第01章正文（真实观察）"}
+               }
              ]
            } = tool
 
@@ -370,7 +374,8 @@ defmodule NovelApplication.B81Cp2SessionDerivationTest do
     assert scope["goal"]["source_input_ref"] == run.parent_turn_ref
     assert Enum.any?(request.tools, &(&1.name == tool_name))
     assert Enum.any?(refs.observation_refs, &(&1.ref == "chapter:01"))
-    assert Enum.any?(refs.base_refs, &(&1.ref == "ctx:base-1"))
+    refute Enum.any?(refs.base_refs, &(&1.ref == "ctx:base-1"))
+    assert {:error, _} = RequestIR.validate_used_refs(request, ["ctx:base-1"])
     scope
   end
 

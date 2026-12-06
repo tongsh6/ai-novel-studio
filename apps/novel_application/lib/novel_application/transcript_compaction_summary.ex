@@ -21,12 +21,6 @@ defmodule NovelApplication.TranscriptCompactionSummary do
   @spec operation() :: String.t()
   def operation, do: @operation
 
-  @doc "The physical origin identifies responses that still require prepared-request benefit proof."
-  def request_preflight?(%{owner_refs: refs}) when is_map(refs),
-    do: map_get(refs, :maintenance_origin) == "request_preflight"
-
-  def request_preflight?(_execution), do: false
-
   @spec coverage_key(map(), AgentRun.t()) :: String.t()
   def coverage_key(plan, run, protocol_version \\ Compaction.discussion_version()) do
     sources = Map.get(plan, :discussion_sources, [])
@@ -81,7 +75,7 @@ defmodule NovelApplication.TranscriptCompactionSummary do
          %{run: %AgentRun{current_step_ref: step} = run} = snapshot,
          %Execution{gateway_opts: opts}
        )
-       when is_binary(step) and is_list(opts) do
+       when is_list(opts) and (is_binary(step) or is_map_key(snapshot, :maintenance_only)) do
     dependency =
       opts
       |> Keyword.drop([
@@ -89,15 +83,14 @@ defmodule NovelApplication.TranscriptCompactionSummary do
         :provider_run_id,
         :provider_call_ref,
         :execution_admission,
-        :request_preflight,
-        :request_source,
+        :request_preparation,
         :event_sink,
         :route_hint
       ])
       |> Execution.dependency()
 
-    {%{snapshot | run: %{run | current_step_ref: nil}}, dependency,
-     %{maintenance_origin: "request_preflight"}}
+    snapshot = %{snapshot | run: %{run | current_step_ref: nil}} |> Map.delete(:maintenance_only)
+    {snapshot, dependency, %{maintenance_origin: "request_preflight"}}
   end
 
   defp operation_execution(snapshot, dependency), do: {snapshot, dependency, %{}}
@@ -145,17 +138,10 @@ defmodule NovelApplication.TranscriptCompactionSummary do
     end
   end
 
-  @doc """
-  Read a verified pending response without another model call.
-  Safe-point recovery must not consume a request-preflight response whose net
-  benefit still needs to be proved against the actual business request.
-  """
-  def pending_plan(run, mode \\ :safe_point)
-
-  def pending_plan(%AgentRun{} = run, mode) when mode in [:safe_point, :request_preflight] do
+  @doc "Read the verified pending original response; all consumers must remeasure before commit."
+  def pending_plan(%AgentRun{} = run) do
     run
     |> ProviderRunLog.pending_operations(@operation)
-    |> Stream.filter(&(mode == :request_preflight or not request_preflight?(&1)))
     |> Stream.filter(fn execution ->
       ProviderFactMerge.recoverable_operation?(
         execution,

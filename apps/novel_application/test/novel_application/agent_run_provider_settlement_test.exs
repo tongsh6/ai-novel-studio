@@ -138,7 +138,13 @@ defmodule NovelApplication.AgentRunProviderSettlementTest do
                |> Execution.execute(ir)
 
       assert facts.provider_run.metadata.maintenance_preflight.status == :no_benefit
-      assert facts.actual_request == ir
+      assert facts.committed_messages == []
+      assert facts.actual_request.messages == ir.messages
+      assert facts.actual_request.tools == ir.tools
+      assert facts.actual_request.run == ir.run
+      assert facts.actual_request.system == ir.system
+      assert facts.actual_request.supply != nil
+      assert {:error, :selected_request_not_history} = RequestIR.validate(facts.actual_request)
       {:complete, complete_decision(active, sequence), %{}}
     end)
 

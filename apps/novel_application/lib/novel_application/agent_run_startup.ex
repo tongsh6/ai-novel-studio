@@ -54,15 +54,13 @@ defmodule NovelApplication.AgentRunStartup do
   end
 
   defp run_started_payload(%AgentRun{} = run) do
-    authority_scope = run.authority_scope || %{}
+    authority_scope = run.authority_scope
 
     %{
       profile_ref: run.profile_ref,
       trigger: run.trigger || %{},
-      allowed_tools: Map.get(authority_scope, :allowed_tools, []),
-      profile_selection:
-        Map.get(authority_scope, :profile_selection) ||
-          Map.get(authority_scope, "profile_selection") || %{}
+      allowed_tools: authority_scope.allowed_tools,
+      profile_selection: Map.get(authority_scope, :profile_selection, %{})
     }
   end
 end

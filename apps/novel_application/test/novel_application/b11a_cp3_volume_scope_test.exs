@@ -9,18 +9,12 @@ defmodule NovelApplication.B11ACp3VolumeScopeTest do
   """
   use ExUnit.Case, async: true
 
-  alias NovelAgent.CreativeProvider.Real
   alias NovelAgent.Provider.Execution
-  alias NovelAgent.Provider.InferenceParams
-  alias NovelAgent.Test.Provider.SliceVerify
-  alias NovelAgent.TestSupport.AuthoringTaskFixtures
   alias NovelApplication.TurnExecutionService
-  alias NovelCommon.Contracts.CreativeRequest
   alias NovelDomain.AssemblyPolicy
   alias NovelDomain.DialogueContext
   alias NovelDomain.DialogueFrame
   alias NovelDomain.MicroPlan
-  alias NovelPersistence.ChapterPlanParser
   alias NovelTest.TestProviderPrompt
 
   @work "work-b11a-cp3"
@@ -105,112 +99,6 @@ defmodule NovelApplication.B11ACp3VolumeScopeTest do
   end
 
   # 测试替身消费真实 creative Operation；材料由当前 native Scope 提供。
-  describe "测试替身 scope 行为（真实产品请求驱动）" do
-    test "判断单调用 auto：真实作者文本「请规划下一卷…」→ execute plot_outline" do
-      # 生产请求入口已统一为 canonical IR；替身直接消费 IR（含真实 tools/projection）。
-      prompt =
-        NovelTest.TestRequestIR.ir(
-          [
-            NovelTest.TestRequestIR.base("你是创作判断器，只输出判断 JSON。"),
-            NovelTest.TestRequestIR.author("## 作者输入\n请规划下一卷（第3卷）的卷蓝图与该卷开篇章节大纲。")
-          ],
-          tools: [NovelTest.TestRequestIR.tool("judgment_decision")],
-          projection: %{tool_choice: "auto"}
-        )
-
-      assert {:ok, result} =
-               SliceVerify.complete(%SliceVerify{}, nil, prompt, %InferenceParams{})
-
-      assert [%{"arguments" => arguments}] = result.tool_calls
-      assert arguments["action"] == "execute"
-      assert arguments["capability"] == "plot_outline"
-    end
-
-    test "scoped outline 产出：1 条卷蓝图 + 3 章；production parser 可解析（章号续排/所属卷）" do
-      scope = %{@valid_scope | existing_chapter_count: 4, next_chapter_seq: 5}
-
-      prompt =
-        outline_request(
-          "请规划下一卷（第3卷）的卷蓝图与该卷开篇章节大纲。",
-          @scope.render_section(scope)
-        )
-
-      assert {:ok, result} =
-               SliceVerify.complete(%SliceVerify{}, nil, prompt, %InferenceParams{})
-
-      assert [%{name: "submit_tentative_artifact", arguments: %{items: items}}] =
-               result.tool_calls
-
-      assert length(items) == 3
-      assert Enum.map(items, & &1["title"]) == ["第05章：觉醒", "第06章：试炼", "第07章：盟约"]
-
-      parsed = items |> stub_items_to_content() |> ChapterPlanParser.parse_with_volumes()
-
-      assert [blueprint] = parsed.volume_blueprints
-      assert blueprint.seq == 3
-      assert blueprint.title == "第三卷·归墟"
-      assert blueprint.blueprint["goal_conflict"] == "推进第3卷的核心冲突"
-
-      assert length(parsed.chapters) == 3
-
-      assert Enum.map(parsed.chapters, & &1.title) == ["第05章：觉醒", "第06章：试炼", "第07章：盟约"]
-
-      assert Enum.map(parsed.chapters, & &1.volume_title) ==
-               ["第三卷·归墟", "第三卷·归墟", "第三卷·归墟"]
-    end
-
-    test "无规划范围 → 全量产出（12 章、无卷蓝图行），且两次工具参数逐字节一致" do
-      prompt =
-        outline_request("规划接下来十二章章节大纲。", "## 已采纳章节\n- 第01章：起点")
-
-      assert {:ok, first} =
-               SliceVerify.complete(%SliceVerify{}, nil, prompt, %InferenceParams{})
-
-      assert {:ok, second} =
-               SliceVerify.complete(%SliceVerify{}, nil, prompt, %InferenceParams{})
-
-      assert Jason.encode!(second.tool_calls) == Jason.encode!(first.tool_calls)
-
-      assert [%{name: "submit_tentative_artifact", arguments: %{items: items}}] = first.tool_calls
-
-      assert length(items) == 12
-
-      parsed = items |> stub_items_to_content() |> ChapterPlanParser.parse_with_volumes()
-      assert parsed.volume_blueprints == []
-      assert length(parsed.chapters) == 12
-      # 无 scope 时不产「本轮规划范围」相关的额外行为。
-      refute stub_items_to_content(items) =~ "卷蓝图"
-    end
-  end
-
-  # 复刻生产 `adoption_workflow.items_to_content/2` 的非正文类拼接：`title: body` 换行连接。
-  defp stub_items_to_content(items) do
-    Enum.map_join(items, "\n", fn item -> "#{item["title"]}: #{item["body"]}" end)
-  end
-
-  defp outline_request(brief, context_text) do
-    source_ref = "turn:turn-b11a-cp3"
-
-    request = %CreativeRequest{
-      request_id: "request-b11a-cp3",
-      tool_name: "plot_outline",
-      artifact_type: "outline_draft",
-      creative_brief: brief,
-      context_text: context_text,
-      source_turn_ref: source_ref,
-      source_input_ref: source_ref,
-      task:
-        AuthoringTaskFixtures.task(:outline, %{
-          author_goal: brief,
-          author_words: brief,
-          source: %{kind: :author_action, ref: source_ref}
-        })
-    }
-
-    assert {:ok, ir} = Real.request_ir(request)
-    ir
-  end
-
   defp run(target_ref, overrides) do
     {:ok, agent} = Agent.start_link(fn -> [] end)
 

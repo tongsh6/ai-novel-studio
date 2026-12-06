@@ -39,8 +39,7 @@ defmodule RequestCostRuntimeFacts do
       "context_pressure" => %{
         "provider" => to_string(provider),
         "window" => NovelApplication.ContextPressure.window(to_string(provider)),
-        "maintenance_ratio" => context_ratio(:maintenance_ratio, 0.70),
-        "hard_ratio" => context_ratio(:hard_ratio, 0.90)
+        "maintenance_ratio" => context_ratio(:maintenance_ratio, 0.70)
       },
       "auto_maintenance" => %{
         "enabled" => Map.get(auto, :enabled),

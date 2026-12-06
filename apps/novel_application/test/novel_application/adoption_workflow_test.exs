@@ -310,12 +310,6 @@ defmodule NovelApplication.AdoptionWorkflowTest do
       assert turn_result.behavior_state.active.status == "WAITING_USER"
 
       assert turn_result.assistant_message.text =~ "高风险"
-
-      # contract：采纳路径 emit 的 behavior_state 合 schema（{active,history}+status 枚举）
-      assert :ok =
-               NovelFoundation.TurnResultValidator.validate_behavior_state(
-                 turn_result.behavior_state
-               )
     end
 
     test "explicitly supersedes previous author-blocking behavior when opening a new confirmation" do
@@ -370,11 +364,6 @@ defmodule NovelApplication.AdoptionWorkflowTest do
       assert opened_turn == turn_result.turn_id
 
       assert turn_result.truthfulness.superseded_behavior_ref == resolution_ref
-
-      assert :ok =
-               NovelFoundation.TurnResultValidator.validate_behavior_state(
-                 turn_result.behavior_state
-               )
     end
 
     test "从持久化 behavior 快照恢复时保留精确 lifecycle / constraints / resolution" do

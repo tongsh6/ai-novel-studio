@@ -26,26 +26,24 @@ defmodule NovelApplication.CompactionRecord do
   alias NovelDomain.AgentRun
 
   @doc """
-  提交压缩结果并投影作者回执。
+  提交已复量的压缩候选并投影作者回执。
 
-  `state` 是已合并压缩后 transcript 的 AgentRunServer 状态 map。成功返回
-  `{:ok, receipt, committed_state}`（committed 的 event_sequence/events 已含新事件）；
-  失败返回 `{:error, :checkpoint_persistence_failed}`，不发布、不推进内存。
+  `state` 是已合并压缩后 transcript 的 AgentRunServer 状态 map；
+  `expected_request` 必须是本次复量候选，事务内重新核对会话事实。
+  成功才发布事件并推进内存；存储失败与候选/身份失效分别报告。
   """
-  @spec commit(map(), map(), map(), RequestIR.t() | nil) ::
+  @spec commit(map(), map(), map(), RequestIR.t()) ::
           {:ok, map(), map()} | {:error, atom()}
-  def commit(state, plan, compacted, expected_request \\ nil)
-
-  def commit(%{run: %AgentRun{} = run} = state, plan, compacted, expected_request) do
+  def commit(%{run: %AgentRun{} = run} = state, plan, compacted, %RequestIR{} = expected_request) do
     with {:ok, event} <- event(state, plan, compacted),
          :ok <- persist(run, state, [event], expected_request) do
       {:ok, receipt(plan, compacted), publish(state, event)}
     else
-      {:error, reason} -> commit_error(reason, expected_request)
+      {:error, reason} -> commit_error(reason)
     end
   end
 
-  def commit(_state, _plan, _compacted, _expected), do: {:error, :checkpoint_persistence_failed}
+  def commit(_state, _plan, _compacted, _expected), do: {:error, :maintenance_candidate_invalid}
 
   @doc "作者可见回执：整理项数 + 摘要/省略说明/来源显示名（AuthoringReplay 投影）。"
   @spec receipt(map(), map()) :: map()
@@ -69,7 +67,7 @@ defmodule NovelApplication.CompactionRecord do
          {:ok, _run} <- AgentRunPersistence.commit(snapshot) do
       :ok
     else
-      {:error, reason} -> commit_error(reason, expected_request)
+      {:error, reason} -> commit_error(reason)
     end
   rescue
     error ->
@@ -85,20 +83,14 @@ defmodule NovelApplication.CompactionRecord do
 
   # ── 发布（commit 成功后）────────────────────────────────────────────────
 
-  # A prepared request that failed semantic/prefix validation is no longer an
-  # admissible fallback. Storage exceptions still use the established failure
-  # receipt; explicit/safe-point compaction keeps its original public contract.
-  defp commit_error(%module{}, _expected)
+  # A candidate or identity rejection cannot authorize fallback to an obsolete
+  # request. Genuine storage failure retains the established failure receipt.
+  defp commit_error(%module{})
        when module in [Exqlite.Error, DBConnection.ConnectionError, DBConnection.OwnershipError],
        do: {:error, :checkpoint_persistence_failed}
 
-  defp commit_error(reason, %RequestIR{}) when is_atom(reason),
-    do: {:error, reason}
-
-  defp commit_error(_reason, %RequestIR{}),
-    do: {:error, :maintenance_candidate_invalid}
-
-  defp commit_error(_reason, nil), do: {:error, :checkpoint_persistence_failed}
+  defp commit_error(reason) when is_atom(reason), do: {:error, reason}
+  defp commit_error(_reason), do: {:error, :maintenance_candidate_invalid}
 
   defp publish(state, event) do
     committed = %{state | event_sequence: event.sequence, events: state.events ++ [event]}

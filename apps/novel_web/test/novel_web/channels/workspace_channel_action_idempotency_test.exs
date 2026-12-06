@@ -35,7 +35,7 @@ defmodule NovelWeb.WorkspaceChannelActionIdempotencyTest do
     end)
   end
 
-  test "persisted idempotency receipt suppresses duplicate dispatch after channel memory is empty" do
+  test "persisted receipt suppresses duplicate dispatch without a socket-local ledger" do
     {work, session_id, socket} = create_work_and_socket("B71 idempotent duplicate")
     source = seed_confirmation_source(work.id, session_id)
     action = action_params(source, source.confirm)
@@ -57,7 +57,6 @@ defmodule NovelWeb.WorkspaceChannelActionIdempotencyTest do
     assert decision_turn_id == receipt.result["turn_id"]
     refute decision_turn_id == source.turn_id
 
-    socket = Phoenix.Socket.assign(socket, :action_idempotency_ledger, %{})
     subscriptions_before = subscription_count(work.id, session_id)
 
     assert {:reply, {:ok, %{received: true, duplicate: true} = duplicate_ack}, _socket} =
@@ -475,7 +474,6 @@ defmodule NovelWeb.WorkspaceChannelActionIdempotencyTest do
     turn_results = Map.put(socket.assigns[:turn_results_by_id] || %{}, turn_id, turn_result)
 
     socket
-    |> Phoenix.Socket.assign(:current_turn_id, turn_id)
     |> Phoenix.Socket.assign(:turn_results_by_id, turn_results)
   end
 

@@ -15,8 +15,6 @@ defmodule NovelApplication.JudgmentProtocolTest do
     only: [assert_bound_narrative: 3, assert_bound_narrative: 4]
 
   alias NovelAgent.Provider.Execution
-  alias NovelAgent.Provider.Stub
-  alias NovelAgent.Test.Provider.SliceVerify
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.Projection
   alias NovelDomain.AgentRun
@@ -27,7 +25,6 @@ defmodule NovelApplication.JudgmentProtocolTest do
     AuthoringCheckpoint,
     AuthoringTaskPolicy,
     AuthoringTranscript,
-    DialoguePlanningService,
     JudgmentProtocol,
     JudgmentToolContract
   }
@@ -966,82 +963,6 @@ defmodule NovelApplication.JudgmentProtocolTest do
     end
   end
 
-  test "页面替身方向字段不因 atom/string 转换丢失，显式只聊不生成方向" do
-    # 生产请求入口已统一为 canonical IR；替身直接消费带真实 tools 的 IR。
-    direction_prompt =
-      NovelTest.TestRequestIR.ir(
-        [
-          NovelTest.TestRequestIR.base("创作判断器\n## 决策与输出契约\n"),
-          NovelTest.TestRequestIR.author("给我两个小说创作方向。")
-        ],
-        tools: JudgmentToolContract.tools(:judgment),
-        projection: %{tool_choice: "auto"}
-      )
-
-    {:ok, directions} =
-      SliceVerify.complete(nil, nil, direction_prompt, %{})
-
-    assert [%{"name" => "propose_creative_directions", "arguments" => args}] =
-             directions.tool_calls
-
-    assert Enum.all?(
-             args.candidate_directions,
-             &(is_binary(&1["title"]) and is_binary(&1["pitch"]))
-           )
-
-    assert :ok = JudgmentToolContract.validate(directions.tool_calls, :judgment)
-
-    plain_prompt =
-      NovelTest.TestRequestIR.ir(
-        [
-          NovelTest.TestRequestIR.base("创作判断器\n## 决策与输出契约\n"),
-          NovelTest.TestRequestIR.author("只聊节奏，不生成草稿。")
-        ],
-        tools: JudgmentToolContract.tools(:judgment),
-        projection: %{tool_choice: "auto"}
-      )
-
-    {:ok, plain} = SliceVerify.complete(nil, nil, plain_prompt, %{})
-    assert plain.tool_calls == []
-    assert is_binary(plain.content) and plain.content != ""
-  end
-
-  test "页面替身只按被引用的资料判断已采纳，其他来源的状态不能串入" do
-    source = %{turn_ref: "history-source", text: "先只记录这份资料：旧书铺"}
-    unrelated = %{source_ref: "author_input:another-source", status: "ACCEPTED"}
-
-    for {pending, expected} <- [
-          {[], "生成待采纳候选"},
-          {[%{source_ref: "author_input:history-source", status: "TENTATIVE"}], "尚未采纳"}
-        ] do
-      facts = %{
-        author_inputs: [source],
-        pending_adoptions: pending,
-        resolved_adoptions: [unrelated]
-      }
-
-      # 处置状态只来自当前结构化 Scope，构造与生产判断请求同形的 IR：
-      # application scope 携带处置事实，作者原话保持独立 author 消息。
-      prompt =
-        NovelTest.TestRequestIR.ir(
-          [
-            NovelTest.TestRequestIR.base("创作判断器"),
-            NovelTest.TestRequestIR.scope(%{context: %{interaction_state: facts}}),
-            NovelTest.TestRequestIR.author("把上一条资料原文保存为作品设定。")
-          ],
-          tools: JudgmentToolContract.tools(:judgment),
-          projection: %{tool_choice: "auto"}
-        )
-
-      {:ok, result} = SliceVerify.complete(nil, nil, prompt, %{})
-
-      narrative = result.content
-
-      assert narrative =~ expected
-      refute narrative =~ "已经采纳入档"
-    end
-  end
-
   test "判断入口拒绝缺失输入配对或运行身份，已有历史与父回合也不能补来源" do
     run = %{run_id: "run-explicit-judgment", parent_turn_ref: "turn:old-parent"}
     valid = %{judgment_input() | options: [plan_run: run]}
@@ -1088,7 +1009,7 @@ defmodule NovelApplication.JudgmentProtocolTest do
              JudgmentProtocol.request_judgment(provider, %{}, input)
   end
 
-  test "已有 transcript 续行严格前缀不变，重复构造与 JSON restore 三类投影一致" do
+  test "续行保留完整 canonical，三 wire 仅供给当前状态与全部作者原文" do
     author_a =
       "接着第02章往下写一段正文\n" <>
         "资料标识：0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef；source_hash 是作者原文中的词。"
@@ -1178,7 +1099,6 @@ defmodule NovelApplication.JudgmentProtocolTest do
             do: Jason.decode!(json)
 
       assert Enum.map(scopes, &get_in(&1, ["operation", "author_content_sources"])) == [
-               [%{"ref" => "author-turn-a"}],
                expected_sources
              ]
 
@@ -2730,90 +2650,12 @@ defmodule NovelApplication.JudgmentProtocolTest do
 
   # B71：判断请求直接消费 canonical IR；不再保留旧 prompt/prompt_ir 旁路。
   describe "B71：IR 生产探针" do
-    test "IR 判断请求保留任务上下文，确定性 provider 仍进入计划协议" do
-      input =
-        judgment_input()
-        |> Map.put(:author_text, "请按另行起草计划设计一个角色，再设计相关世界设定。")
-
-      prompt = JudgmentProtocol.request_for_production(input)
-
-      assert prompt.ir_version == RequestIR.ir_version()
-      assert {:ok, result} = SliceVerify.complete(nil, nil, prompt, %{})
-      assert [%{"name" => "agent_plan_draft", "arguments" => arguments}] = result.tool_calls
-      assert is_list(arguments.plan.steps)
-      assert arguments.author_reasoning != ""
-      assert result.content in [nil, ""]
-      refute Map.has_key?(arguments, :dialogue_goal)
-    end
-
     test "IR 判断请求的角色候选工具受真实运行权限约束" do
       prompt =
         judgment_input(capabilities: ["character_design"])
         |> JudgmentProtocol.request_for_production()
 
       refute Enum.any?(prompt.tools, &(&1.name == "character_design"))
-    end
-
-    test "IR 判断请求由原生正文工具直接提交首稿，未绑定章不猜目标" do
-      prompt =
-        judgment_input()
-        |> Map.put(:author_text, "写一段独立正文，不归入章节。")
-        |> JudgmentProtocol.request_for_production()
-
-      assert {:ok, result} = SliceVerify.complete(nil, nil, prompt, %{})
-      assert [%{"name" => "prose_writing", "arguments" => args}] = result.tool_calls
-      assert args.authoring_intent == "none"
-      refute Map.has_key?(args, :target_chapter_ref)
-      assert [%{body: body}] = args.items
-      assert body != ""
-      assert result.content in [nil, ""]
-    end
-
-    test "真实 protocol_input 的 IR 请求直接提交角色候选" do
-      author_text = "设计一个反派，作为下一阶段的冲突来源"
-
-      {:ok, run} =
-        AgentRun.new(%{
-          run_id: "run-ir-probe",
-          workspace_id: "workspace-ir-probe",
-          origin_frame_ref: "frame-ir-probe",
-          profile_ref: "judgment_loop_v1",
-          parent_turn_ref: "turn-ir-probe",
-          work_id: "work-ir-probe",
-          session_id: "session-ir-probe",
-          goal: %{text: author_text, version: 1},
-          authority_scope: %{
-            production_write: false,
-            allowed_tools: ["judgment", "character_design"]
-          }
-        })
-
-      protocol_input =
-        DialoguePlanningService.judgment_protocol_input_for_test(
-          %{text: author_text},
-          run,
-          %NovelDomain.DialogueContext{work_id: "work-ir-probe"},
-          []
-        )
-
-      prompt = JudgmentProtocol.request_for_production(protocol_input)
-
-      assert prompt.ir_version == RequestIR.ir_version()
-      assert {:ok, result} = SliceVerify.complete(nil, nil, prompt, %{})
-
-      assert [%{"name" => "character_design", "arguments" => %{items: [item]}}] =
-               result.tool_calls
-
-      assert item.narrative_role == "ANTAGONIST"
-      assert result.content in [nil, ""]
-
-      assert {:ok, stub_result} = Stub.complete(nil, nil, prompt, %{})
-
-      assert [%{name: "character_design", arguments: %{items: [stub_item]}}] =
-               stub_result.tool_calls
-
-      assert stub_item["narrative_role"] == "ANTAGONIST"
-      assert stub_result.content in [nil, ""]
     end
   end
 

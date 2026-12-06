@@ -7,7 +7,6 @@ defmodule NovelCommon.RequestIR.Observation do
   """
 
   alias NovelCommon.RequestIR
-  alias NovelCommon.RequestIR.Compaction
   alias NovelCommon.RequestIR.Scope
 
   @doc "只读观察块（I-ART-4：status 必须如实）。"
@@ -73,24 +72,23 @@ defmodule NovelCommon.RequestIR.Observation do
   end
 
   @doc "Current author turn only; keep the full projected qualification history."
-  def current_turn_observations(%{messages: messages}) do
-    projected = Compaction.project(messages)
-
+  def current_turn_observations(%{messages: messages} = request) do
     current =
       messages |> Enum.reverse() |> Enum.take_while(&(&1.role != "user")) |> MapSet.new()
 
-    # Intersect with the actual projection so hidden raw blocks cannot grant evidence.
     project_visible(
-      Enum.filter(projected, &MapSet.member?(current, &1)),
-      Scope.observation_coverage(messages),
+      Enum.filter(RequestIR.supplied_messages(request), &MapSet.member?(current, &1)),
+      qualifications(request),
       :all
     )
   end
 
-  defp project_observations(%{messages: messages}, statuses) do
-    projected = Compaction.project(messages)
-    project_visible(projected, Scope.observation_coverage(messages), statuses)
+  defp project_observations(request, statuses) do
+    project_visible(RequestIR.supplied_messages(request), qualifications(request), statuses)
   end
+
+  defp qualifications(%{supply: %{observation_coverage: coverage}}), do: coverage
+  defp qualifications(%{messages: messages}), do: Scope.observation_coverage(messages)
 
   @doc false
   def supplied_identities(messages) do

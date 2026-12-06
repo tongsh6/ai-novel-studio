@@ -351,7 +351,8 @@ defmodule ICachePrefixDriver do
     Application.put_env(:novel_agent, :icache_capture_target, target)
 
     try do
-      assert_ok(Gateway.execute(ir, "capture-model", purpose: :planner), label)
+      {:ok, selected} = RequestIR.select_supply(ir)
+      assert_ok(Gateway.execute(selected, "capture-model", purpose: :planner), label)
     after
       if previous,
         do: Application.put_env(:novel_agent, :icache_capture_target, previous),
@@ -998,7 +999,8 @@ defmodule ICachePrefixDriver do
   # ── 捕获与序列化 ───────────────────────────────────────
 
   defp capture(%RequestIR{} = ir, label) do
-    assert_ok(Gateway.execute(ir, "capture-model", purpose: :planner), label)
+    {:ok, selected} = RequestIR.select_supply(ir)
+    assert_ok(Gateway.execute(selected, "capture-model", purpose: :planner), label)
 
     receive do
       {:icache_prompt, body, _params} ->

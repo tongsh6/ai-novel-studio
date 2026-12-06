@@ -3,8 +3,6 @@ defmodule NovelWeb.WorkspaceChannelTest do
 
   import Phoenix.ChannelTest
 
-  alias NovelCommon.Contracts.AgentEvent
-  alias NovelDomain.BehaviorState
   alias NovelDomain.DialogueContext
   alias NovelPersistence.MemoryLog
   alias NovelPersistence.WorkspaceContext
@@ -394,7 +392,7 @@ defmodule NovelWeb.WorkspaceChannelTest do
     refute_broadcast("turn_result", %{}, 50)
   end
 
-  test "join 恢复使用最后一处明确 behavior_state，并与模型 Base 摘要一致" do
+  test "持久行为恢复使用最后一处明确 behavior_state 供应模型 Base" do
     {:ok, work} = NovelApplication.WorkService.create(%{title: "恢复行为一致"})
     {:ok, session} = NovelApplication.WorkSessionService.create(work.id)
 
@@ -417,8 +415,6 @@ defmodule NovelWeb.WorkspaceChannelTest do
 
     NovelApplication.TestAgentRunCleanup.register_task_caller(socket.channel_pid)
 
-    assert %BehaviorState{behavior_id: "bh-open"} = socket.assigns.active_behavior
-
     assert {:ok,
             %DialogueContext{
               memory_summary: nil,
@@ -429,96 +425,6 @@ defmodule NovelWeb.WorkspaceChannelTest do
              WorkspaceContext.context_fetcher_with_query().(work.id, "继续", session.id)
 
     assert behavior_summary =~ "待作者确认"
-  end
-
-  test "live turn_result 复用同一投影：缺字段保持、显式清空清空" do
-    {:ok, work} = NovelApplication.WorkService.create(%{title: "live 行为投影"})
-    {:ok, session} = NovelApplication.WorkSessionService.create(work.id)
-
-    record_channel_turn_result(work.id, session.id, open_behavior_turn("turn-open", "bh-live"))
-
-    {:ok, _reply, socket} =
-      UserSocket
-      |> socket("user_id", %{})
-      |> subscribe_and_join(WorkspaceChannel, "workspace:#{work.id}", %{
-        "work_id" => work.id,
-        "session_id" => session.id
-      })
-
-    NovelApplication.TestAgentRunCleanup.register_task_caller(socket.channel_pid)
-
-    assert %BehaviorState{behavior_id: "bh-live"} = socket.assigns.active_behavior
-
-    push_live_turn_result(socket, ordinary_turn("turn-live-ordinary", "普通回复"))
-
-    assert %BehaviorState{behavior_id: "bh-live"} =
-             wait_live_active_behavior(
-               socket,
-               &match?(%BehaviorState{behavior_id: "bh-live"}, &1)
-             )
-
-    push_live_turn_result(socket, %{
-      "turn_id" => "turn-live-clear",
-      "assistant_message" => %{"text" => "已关闭。"},
-      "behavior_state" => %{"active" => nil, "history" => []}
-    })
-
-    assert wait_live_active_behavior(socket, &is_nil/1) == nil
-
-    push_live_turn_result(socket, open_behavior_turn("turn-live-open", "bh-live-2"))
-
-    assert %BehaviorState{behavior_id: "bh-live-2"} =
-             wait_live_active_behavior(
-               socket,
-               &match?(%BehaviorState{behavior_id: "bh-live-2"}, &1)
-             )
-  end
-
-  defp push_live_turn_result(socket, turn_result) do
-    turn_result =
-      Map.new(turn_result, fn {key, value} -> {live_turn_result_key(key), value} end)
-
-    {:ok, event} =
-      AgentEvent.new(%{
-        event_id: "evt-behavior-#{System.unique_integer([:positive, :monotonic])}",
-        run_ref: "run-behavior-read",
-        sequence: 1,
-        event_type: :artifact_created,
-        summary: "behavior read test",
-        payload: %{turn_result: turn_result}
-      })
-
-    send(socket.channel_pid, {:agent_event, event})
-    :ok
-  end
-
-  defp live_turn_result_key("turn_id"), do: :turn_id
-  defp live_turn_result_key("assistant_message"), do: :assistant_message
-  defp live_turn_result_key("behavior_state"), do: :behavior_state
-  defp live_turn_result_key(key), do: key
-
-  defp live_active_behavior(socket) do
-    socket.channel_pid
-    |> :sys.get_state()
-    |> Map.fetch!(:assigns)
-    |> Map.get(:active_behavior)
-  end
-
-  defp wait_live_active_behavior(socket, predicate, deadline \\ nil) do
-    deadline = deadline || System.monotonic_time(:millisecond) + 1_000
-    active_behavior = live_active_behavior(socket)
-
-    cond do
-      predicate.(active_behavior) ->
-        active_behavior
-
-      System.monotonic_time(:millisecond) < deadline ->
-        Process.sleep(5)
-        wait_live_active_behavior(socket, predicate, deadline)
-
-      true ->
-        flunk("live active_behavior did not settle, last value: #{inspect(active_behavior)}")
-    end
   end
 
   defp prior_persistence({:ok, value}), do: value

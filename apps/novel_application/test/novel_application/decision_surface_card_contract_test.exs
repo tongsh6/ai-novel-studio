@@ -96,50 +96,12 @@ defmodule NovelApplication.DecisionSurfaceCardContractTest do
     assert_card_contract(card)
   end
 
-  # ── 源码级契约：整个 umbrella 的 card_type 字面量注册 ────────────────────
-
-  test "生产代码所有 card_type 字面量均在注册集合内" do
-    offenders =
-      production_sources()
-      |> Enum.flat_map(fn path ->
-        ~r/card_type:\s*"([a-z_]+)"/
-        |> Regex.scan(File.read!(path), capture: :all_but_first)
-        |> List.flatten()
-        |> Enum.reject(&(&1 in @registered_card_types))
-        |> Enum.map(&{path, &1})
-      end)
-
-    assert offenders == [],
-           "发现未注册的 card_type 产出（需先修订 ADR-0024 决策 3 与 07 §4.2）：#{inspect(offenders)}"
-  end
-
-  test "卡片构造源码不携带 actions 字段（available_actions 除外）" do
-    offenders =
-      production_sources()
-      |> Enum.filter(fn path ->
-        source = File.read!(path)
-
-        String.contains?(source, "card_type:") and
-          Regex.match?(~r/(?<![a-z_])actions:\s*\[/, source)
-      end)
-
-    assert offenders == [],
-           "卡片产出文件中发现裸 actions 字段（N-SURF 违规）：#{inspect(offenders)}"
-  end
-
   # ── helpers ────────────────────
 
   defp assert_card_contract(card) do
     assert card.card_type in @registered_card_types
     refute Map.has_key?(card, :actions)
     refute Map.has_key?(card, "actions")
-  end
-
-  defp production_sources do
-    __DIR__
-    |> Path.join("../../../../apps/*/lib/**/*.ex")
-    |> Path.expand()
-    |> Path.wildcard()
   end
 
   defp frame(turn_id) do

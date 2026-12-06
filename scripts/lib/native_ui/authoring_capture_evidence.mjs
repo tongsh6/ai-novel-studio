@@ -82,10 +82,6 @@ const RUN_CHECKPOINTS = Object.freeze(["start", "before-revision", "final"]);
 const ANSWER_MODE_CHECKPOINTS = Object.freeze(["start", "final"]);
 const ANSWER_MODE_REQUEST = "第01章结尾有两个方向，先让我选择。";
 
-// 记忆详情/列表 P0 泄漏回归（与 authoring_memory_detail_evidence 的 checkpoint 名保持同源）。
-const MEMORY_DETAIL_CHECKPOINTS = Object.freeze(["start", "memory-list", "memory-detail", "final"]);
-const MEMORY_DETAIL_MESSAGE = "打开记忆管理并查看记忆详情（作者可见文案回归）。";
-
 // A3 安全点自动维护（与 authoring_auto_maintenance_evidence 的 checkpoint 名保持同源）。
 const AUTO_MAINTENANCE_CHECKPOINTS = Object.freeze([
   "start",
@@ -599,31 +595,24 @@ function readyFor(dir) {
   }
   const confirmationMode = process.env.B71_CONFIRMATION_ACTION ?? null;
   const autoMaintenance = process.env.B71_AUTO_MAINTENANCE === "1";
-  const memoryDetail = process.env.B71_MEMORY_DETAIL === "1";
   const answerMode = process.env.B71_ANSWER_MODE === "1";
   let journey;
   if (registeredMission) {
     assert(["slice_verify", "splash"].includes(ready.provider), "使命原生场景只接受 slice_verify 或 Splash");
-    assert(!answerMode && !memoryDetail && !autoMaintenance && !confirmationMode && !behaviorCaseId,
+    assert(!answerMode && !autoMaintenance && !confirmationMode && !behaviorCaseId,
       "使命场景不能混用其它 journey 开关");
     journey = "mission";
   } else if (ready.slice_id === "b71-authoring-pending" && ["strata", "splash"].includes(ready.provider)) {
     assert.equal(ready.provider, "splash", "pending 实模场景只接受 Splash");
-    assert(!answerMode && !memoryDetail && !autoMaintenance && !confirmationMode && !behaviorCaseId,
+    assert(!answerMode && !autoMaintenance && !confirmationMode && !behaviorCaseId,
       "pending 场景不能混用其它 journey 开关");
     journey = "pending";
   } else if (answerMode) {
     assert.equal(ready.provider, "slice_verify", "answer-mode journey 只接受确定性 slice_verify");
-    if (confirmationMode || behaviorCaseId || autoMaintenance || memoryDetail) {
-      throw new Error("B71_ANSWER_MODE 与 confirmation/behavior/auto-maintenance/memory-detail 不能同时设置");
+    if (confirmationMode || behaviorCaseId || autoMaintenance) {
+      throw new Error("B71_ANSWER_MODE 与 confirmation/behavior/auto-maintenance 不能同时设置");
     }
     journey = "answer-mode";
-  } else if (memoryDetail) {
-    assert.equal(ready.provider, "slice_verify", "memory-detail journey 只接受确定性 slice_verify");
-    if (confirmationMode || behaviorCaseId || autoMaintenance) {
-      throw new Error("B71_MEMORY_DETAIL 与 confirmation/behavior/auto-maintenance 不能同时设置");
-    }
-    journey = "memory-detail";
   } else if (autoMaintenance) {
     assert.equal(ready.provider, "splash", "auto-maintenance journey 只接受现役 Splash runtime profile");
     journey = "auto-maintenance";
@@ -638,7 +627,7 @@ function readyFor(dir) {
   } else {
     journey = SLICE_JOURNEYS[ready.slice_id];
   }
-  if (journey === "live" || journey === "behavior" || journey === "confirmation" || journey === "auto-maintenance" || journey === "memory-detail" || journey === "answer-mode") {
+  if (journey === "live" || journey === "behavior" || journey === "confirmation" || journey === "auto-maintenance" || journey === "answer-mode") {
     assert.equal(ready.slice_id, "b71-first-consumer", `${journey} journey 只用于 b71-first-consumer`);
   }
   return {
@@ -675,7 +664,6 @@ export function prepare(dir) {
   const behavior = ready.journey === "behavior";
   const confirmation = ready.journey === "confirmation";
   const autoMaintenance = ready.journey === "auto-maintenance";
-  const memoryDetail = ready.journey === "memory-detail";
   const answerMode = ready.journey === "answer-mode";
   const mission = ready.journey === "mission";
   const missionSpec = mission ? authorVisibleScenarioSpec(ready.slice_id) : null;
@@ -770,8 +758,6 @@ export function prepare(dir) {
           ? behaviorSteps[0].expression
           : answerMode
             ? ANSWER_MODE_REQUEST
-            : memoryDetail
-              ? MEMORY_DETAIL_MESSAGE
               : autoMaintenance
               ? inputs.discussions[0].text
               : confirmation
@@ -975,7 +961,6 @@ export function capture(dir, checkpoint, { sessionCapture = null, sessionCapture
   // live/behavior/confirmation 实模需要未采纳零写入的 canon 内容快照。
   const confirmation = journey === "confirmation";
   const autoMaintenance = journey === "auto-maintenance";
-  const memoryDetail = journey === "memory-detail";
   const answerMode = journey === "answer-mode";
   const behavior = journey === "behavior";
   const live = journey === "live" || behavior;
@@ -986,8 +971,6 @@ export function capture(dir, checkpoint, { sessionCapture = null, sessionCapture
     ? CONFIRMATION_CHECKPOINTS
     : autoMaintenance
       ? AUTO_MAINTENANCE_CHECKPOINTS
-      : memoryDetail
-        ? MEMORY_DETAIL_CHECKPOINTS
         : answerMode
           ? ANSWER_MODE_CHECKPOINTS
           : behavior

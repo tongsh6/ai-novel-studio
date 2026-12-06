@@ -43,11 +43,19 @@ defmodule NovelCommon.RequestIR.MessageCoverage do
   def strip(message) when is_map(message), do: Map.delete(message, :canonical_ref)
   def strip(message), do: message
 
-  @doc "当前段坐标按原序重建；有效外 run 坐标仅在同一步请求视图中保留。"
+  @doc "保留已提交坐标与真实状态（含本段）；仅重建本段未提交消息坐标，写入执行段前统一 strip/1。"
   def strip(message, current_run_id) do
     case identity(message) do
-      %{run_id: id} when id != current_run_id -> message
-      _ -> strip(message)
+      %{run_id: id} when id != current_run_id ->
+        message
+
+      %{run_id: ^current_run_id} ->
+        if is_binary(get_in(message, [:canonical_ref, :run_status])),
+          do: message,
+          else: strip(message)
+
+      _ ->
+        strip(message)
     end
   end
 

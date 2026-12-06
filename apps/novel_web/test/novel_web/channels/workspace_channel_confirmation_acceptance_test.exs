@@ -1,10 +1,9 @@
 defmodule NovelWeb.WorkspaceChannelConfirmationAcceptanceTest do
   @moduledoc """
-  B71 P3：VS-00L §16.14 非采纳确认交接的 Channel 级验收补齐。
+  B71 非采纳确认交接：真实 Channel、持久化及 Application 接管边界。
 
-  只从当前真实入口 `WorkspaceChannel.handle_in("author_action", ...)` 进入，
-  使用独立持久库/Sandbox；覆盖竞争、写失败、离线来源、re-gate、恢复/Why、
-  源子身份、作者字节与调用/预算。不启动 GUI、不注册生产验收 provider。
+  通过实际作者动作与独立接管入口核验竞争、写失败、来源/子运行身份、事件发布、
+  回执恢复、Why 与预算；复用同一已持久化来源前态，不启动 GUI 或真实模型。
   """
 
   use NovelPersistence.DataCase, async: false
@@ -12,9 +11,12 @@ defmodule NovelWeb.WorkspaceChannelConfirmationAcceptanceTest do
   import Phoenix.ChannelTest
   import NovelApplication.TestProviderFactFixtures, only: [record_source_attempt!: 2]
 
+  alias NovelAgent.Provider.Execution
+
   alias NovelApplication.{
     AgentRunService,
     WorkService,
+    AuthorActionConfirmation,
     WorkSessionService
   }
 
@@ -158,15 +160,12 @@ defmodule NovelWeb.WorkspaceChannelConfirmationAcceptanceTest do
                      event: "turn_result",
                      payload: %{"turn_id" => ^decision_turn_id}
                    },
-                   10_000
+                   # Retry against the actual durable receipt. Concurrent admission is covered separately.
 
-    # 模拟「channel 级 receipt 预查 miss → admission 判 duplicate」的真实竞态窗口：
-    # 关闭 web persistence 注入后，重传不再命中首次的持久预查，而是真实走到
-    # `AuthorActionAdmission.admit_handoff/3` 的 duplicate 分类。
-    Application.put_env(:novel_web, :persistence, inject_real_persistence: false)
-
-    assert {:reply, {:ok, %{received: true, duplicate: true} = duplicate_ack}, _socket} =
-             WorkspaceChannel.handle_in("author_action", %{"action" => action}, socket)
+                   assert(
+                     {:reply, {:ok, %{received: true, duplicate: true} = duplicate_ack}, _socket} =
+                       WorkspaceChannel.handle_in("author_action", %{"action" => action}, socket)
+                   )
 
     # 重传回执仍回查同一 receipt/run：run 状态投影与已提交结果都在 ack facts 里。
     assert duplicate_ack.run_id == receipt.result["run_id"]
@@ -460,7 +459,6 @@ defmodule NovelWeb.WorkspaceChannelConfirmationAcceptanceTest do
     assert trace.replay_policy == %{"use_recorded_frame" => true, "recall_provider" => false}
 
     # 重传回执反映真实运行状态（同一 receipt/run），不重放 Provider。
-    socket = Phoenix.Socket.assign(socket, :action_idempotency_ledger, %{})
 
     assert {:reply, {:ok, %{received: true, duplicate: true} = duplicate_ack}, _socket} =
              WorkspaceChannel.handle_in(
@@ -473,6 +471,20 @@ defmodule NovelWeb.WorkspaceChannelConfirmationAcceptanceTest do
     assert duplicate_ack.run_id == child_run_id
     assert Enum.any?(duplicate_ack.turn_results, &(payload_turn_id(&1) == decision_turn_id))
     assert ProviderRunLog.list_runs(child_run_id) == []
+
+    refute child_run_id == source.run_id
+
+    assert {:reply, {:error, %{reason: :author_action_behavior_already_consumed}}, _socket} =
+             WorkspaceChannel.handle_in(
+               "author_action",
+               %{"action" => action_params(source, "confirm_before_execute")},
+               socket
+             )
+
+    assert Repo.aggregate(AuthorActionReceipt, :count, :behavior_ref) == 1
+
+    assert length(AgentRunLog.list_by_parent_turn(ctx.work.id, ctx.session_id, source.turn_id)) ==
+             1
   end
 
   test "confirm decision records Why with zero provider call; creative result keeps real calls and independent budget",
@@ -587,6 +599,14 @@ defmodule NovelWeb.WorkspaceChannelConfirmationAcceptanceTest do
     assert child_run.origin_turn_ref == source.turn_id
     assert child_run.origin_frame_ref == nil
     assert child_run.trigger["source_turn_ref"] == source.turn_id
+    assert child_run.profile_ref == "tool_confirmation_v1"
+    assert child_run.status == "completed"
+
+    decision = WorkSessionRepo.turn_result(ctx.work.id, decision_turn_id)
+    refute decision["turn_id"] == source.turn_id
+    assert decision["parent_turn_id"] == source.turn_id
+    assert decision["behavior_state"]["active"] == nil
+    assert [%{"status" => "RESOLVED"}] = decision["behavior_state"]["history"]
 
     source_run = AgentRunLog.get_run(source.run_id)
     assert get_in(source_run.trigger, ["handoff", "successor_run_id"]) == child_run_id
@@ -732,6 +752,252 @@ defmodule NovelWeb.WorkspaceChannelConfirmationAcceptanceTest do
 
     pushes = collect_turn_result_pushes(500)
     assert Enum.count(pushes, &(payload_turn_id(&1) == creative["turn_id"])) == 1
+  end
+
+  test "handoff refuses a foreign source run and rolls back its own admission", ctx do
+    alias NovelApplication.AgentRunFlows.ToolConfirmationRun
+    alias NovelApplication.{AgentRunPersistence, AuthorActionAdmission}
+    alias NovelDomain.AgentRun
+
+    source = seed_source(ctx.work.id, ctx.session_id, "wrong-run-origin")
+    input = author_action_input(source)
+
+    assert {:ok, source_result} =
+             AuthorActionAdmission.source_turn_result(ctx.work.id, ctx.session_id, source.turn_id)
+
+    attrs =
+      ToolConfirmationRun.run_attrs(%{
+        work_id: ctx.work.id,
+        workspace_id: ctx.work.id,
+        session_id: ctx.session_id,
+        turn_id: source.turn_id,
+        origin_frame_ref: source_result["frame_ref"],
+        text: "确认原动作"
+      })
+
+    {:ok, child} = AgentRun.new(attrs)
+
+    {:ok, plan} =
+      AuthorActionAdmission.prepare(child, %{
+        action_input: input,
+        work_id: ctx.work.id,
+        session_id: ctx.session_id,
+        source_turn_ref: source.turn_id,
+        source_turn_result: source_result
+      })
+
+    # A different owner in the same scope is still not the source run.
+    {:ok, wrong_owner} =
+      AgentRun.new(
+        ToolConfirmationRun.run_attrs(%{
+          work_id: ctx.work.id,
+          workspace_id: ctx.work.id,
+          session_id: ctx.session_id,
+          turn_id: source.turn_id,
+          origin_frame_ref: source_result["frame_ref"],
+          text: "另一运行"
+        })
+      )
+
+    assert {:error, :author_action_scope_mismatch} =
+             AuthorActionAdmission.admit_handoff(plan, %{run: wrong_owner},
+               interaction_store: &InteractionLifecycle.call/2
+             )
+
+    assert AgentRunLog.get_run(child.run_id) == nil
+    assert Repo.get_by(AuthorActionReceipt, behavior_ref: source.behavior_id) == nil
+    assert AgentRunLog.get_run(source.run_id).status == "awaiting_author"
+
+    {:ok, other_work} = WorkService.create(%{title: "外部运行"})
+    {:ok, other_session} = WorkSessionService.create(other_work.id)
+
+    foreign_source = seed_source(other_work.id, other_session.id, "foreign-owner")
+
+    {:ok, foreign_result} =
+      AuthorActionAdmission.source_turn_result(
+        other_work.id,
+        other_session.id,
+        foreign_source.turn_id
+      )
+
+    {:ok, foreign} =
+      AgentRun.new(
+        ToolConfirmationRun.run_attrs(%{
+          work_id: other_work.id,
+          workspace_id: other_work.id,
+          session_id: other_session.id,
+          turn_id: foreign_source.turn_id,
+          origin_frame_ref: foreign_result["frame_ref"],
+          text: "外部任务"
+        })
+      )
+
+    {:ok, snapshot} =
+      AgentRunPersistence.snapshot(
+        foreign,
+        %{events: [], event_sequence: 0, stage_state: %{}},
+        :status_snapshot
+      )
+
+    assert {:ok, _} = AgentRunPersistence.commit(snapshot)
+    foreign_before = AgentRunLog.get_run(foreign.run_id)
+    assert foreign_before.status == "created"
+
+    # Isolated inconsistent persisted result: valid source turn in this
+    # session must not authorize the run record from another work.
+    assert {:ok, _} =
+             InteractionLifecycle.call(:result, %{
+               workspace_id: ctx.work.id,
+               session_id: ctx.session_id,
+               run_id: foreign.run_id,
+               turn_result: source_result
+             })
+
+    assert {:error, :author_action_scope_mismatch} =
+             AuthorActionAdmission.admit_handoff(plan, nil,
+               interaction_store: &InteractionLifecycle.call/2
+             )
+
+    assert AgentRunLog.get_run(child.run_id) == nil
+    assert Repo.get_by(AuthorActionReceipt, behavior_ref: source.behavior_id) == nil
+    assert AgentRunLog.get_run(source.run_id).status == "awaiting_author"
+    assert AgentRunLog.get_run(foreign.run_id) == foreign_before
+  end
+
+  test "confirm child publishes persisted startup and tool_started before first provider response",
+       ctx do
+    source = seed_source(ctx.work.id, ctx.session_id, "startup-order")
+    parent = self()
+    default_execution = Execution.dependency(purpose: :tool)
+
+    provider_execution = %Execution{
+      purpose: :tool,
+      result_fn: fn prompt ->
+        send(parent, {:confirmed_provider_called, self()})
+
+        receive do
+          :release_confirmed_provider ->
+            Execution.result_fn(default_execution).(prompt)
+        after
+          10_000 -> Execution.result_fn(default_execution).(prompt)
+        end
+      end
+    }
+
+    NovelApplication.TestAgentEventRelay.subscribe(
+      ctx.work.id,
+      ctx.session_id,
+      nil,
+      fn event -> send(parent, {:confirmed_agent_event, event}) end
+    )
+
+    assert {:ok, result} =
+             AuthorActionConfirmation.handle(
+               ctx.work.id,
+               ctx.session_id,
+               author_action_input(source),
+               provider_execution: provider_execution
+             )
+
+    child_run_id = result.child_run.run_id
+    NovelApplication.TestAgentRunCleanup.register_run(child_run_id)
+
+    assert child_run_id != source.run_id
+    assert AgentRunLog.list_events(source.run_id) == []
+
+    assert_receive {:confirmed_agent_event, %{event_type: :run_started} = startup_event}, 5_000
+    assert startup_event.run_ref == child_run_id
+    assert_receive {:confirmed_agent_event, %{event_type: :tool_started} = tool_event}, 5_000
+    assert_receive {:confirmed_provider_called, provider_pid}, 5_000
+    on_exit(fn -> send(provider_pid, :release_confirmed_provider) end)
+
+    [persisted_startup] =
+      child_run_id
+      |> AgentRunLog.list_events()
+      |> Enum.filter(&(&1.event_type == "run_started"))
+
+    assert persisted_startup.id == startup_event.event_id
+    assert persisted_startup.sequence == startup_event.sequence
+    assert persisted_startup.sequence == 1
+
+    assert {:ok, %{events: events}} = NovelApplication.AgentRunService.state(child_run_id)
+
+    assert Enum.find(events, &(&1.event_type == :run_started)) == startup_event
+    assert Enum.count(events, &(&1.event_type == :run_started)) == 1
+
+    send(provider_pid, :release_confirmed_provider)
+
+    state = await_terminal(child_run_id)
+    assert state.run.status == :completed
+
+    persisted = AgentRunLog.list_events(child_run_id)
+    assert Enum.count(persisted, &(&1.event_type == "run_started")) == 1
+    assert Enum.count(state.events, &(&1.event_type == :run_started)) == 1
+    refute_receive {:confirmed_agent_event, %{event_type: :run_started}}, 100
+
+    assert Enum.any?(
+             persisted,
+             &(&1.id == tool_event.event_id and &1.sequence == tool_event.sequence and
+                 &1.event_type == "tool_started")
+           )
+
+    persisted_non_stream =
+      persisted
+      |> Enum.reject(&(&1.event_type == "provider_progress"))
+      |> Enum.map(&{&1.id, &1.event_type, &1.sequence})
+
+    memory_non_stream =
+      state.events
+      |> Enum.reject(&(&1.event_type == :provider_progress))
+      |> Enum.map(&{&1.event_id, Atom.to_string(&1.event_type), &1.sequence})
+
+    assert memory_non_stream == persisted_non_stream
+  end
+
+  test "confirm child run_started and tool_started reach the real channel consumer once", ctx do
+    socket = join_socket(ctx.work.id, ctx.session_id)
+    source = seed_source(ctx.work.id, ctx.session_id, "channel-startup")
+
+    ref =
+      push(
+        socket,
+        "author_action",
+        %{"action" => action_params(source, "confirm_before_execute")}
+      )
+
+    assert_reply(ref, :ok, %{received: true})
+
+    assert_receive %Phoenix.Socket.Message{
+                     event: "agent_event",
+                     payload: %{event_type: "run_started"} = startup
+                   },
+                   5_000
+
+    child_run_id = startup.run_id
+    NovelApplication.TestAgentRunCleanup.register_run(child_run_id)
+    assert startup.sequence == 1
+
+    assert_receive %Phoenix.Socket.Message{
+                     event: "agent_event",
+                     payload: %{event_type: "tool_started", run_id: ^child_run_id} = tool
+                   },
+                   5_000
+
+    assert tool.sequence > startup.sequence
+
+    _ = await_terminal(child_run_id)
+
+    persisted = AgentRunLog.list_events(child_run_id)
+    startup_row = Enum.find(persisted, &(&1.event_type == "run_started"))
+    tool_row = Enum.find(persisted, &(&1.event_type == "tool_started"))
+
+    assert startup_row.id == startup.event_id
+    assert startup_row.sequence == startup.sequence
+    assert tool_row.id == tool.event_id
+    assert tool_row.sequence == tool.sequence
+
+    sequences = Enum.map(persisted, & &1.sequence)
+    assert sequences == Enum.uniq(sequences)
   end
 
   # ── helpers ────────────────────────────────────────────────────────────────
@@ -912,6 +1178,18 @@ defmodule NovelWeb.WorkspaceChannelConfirmationAcceptanceTest do
 
   defp action_params(source, "reject_or_cancel_confirmation"),
     do: Map.put(source.reject, "source_turn_ref", source.turn_id)
+
+  defp author_action_input(source) do
+    %AuthorActionInput{
+      input_id: source.confirm["action_id"],
+      source_turn_ref: source.turn_id,
+      action_id: source.confirm["action_id"],
+      action_type: "confirm_before_execute",
+      target_ref: source.confirm["target_ref"],
+      behavior_ref: source.behavior_id,
+      idempotency_key: source.confirm["idempotency_key"]
+    }
+  end
 
   defp payload_turn_id(payload), do: payload[:turn_id] || payload["turn_id"]
 

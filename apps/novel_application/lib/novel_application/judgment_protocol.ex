@@ -207,28 +207,21 @@ defmodule NovelApplication.JudgmentProtocol do
   defp refresh_transcript(input, transcript, profile, scope, scope_refs, base_refs) do
     transcript = ensure_profile_tools(transcript, profile)
     previous = AuthoringTranscript.current_scope(transcript)
-    versions = scope_versions(input, previous)
+    versions = scope_versions(input, previous, RequestIR.Scope.next_revision(transcript))
 
-    if current_scope_owner?(transcript) and same_scope?(previous, scope, scope_refs, versions) and
-         Enum.all?(base_refs, &(&1 in previous.base_refs)) do
+    if same_scope?(previous, scope, scope_refs, base_refs, versions) do
       transcript
     else
       AuthoringTranscript.append_scope_update(transcript, scope, versions, scope_refs, base_refs)
     end
   end
 
-  defp current_scope_owner?(transcript) do
-    message = Enum.find(Enum.reverse(transcript.messages), &(&1.role == "scope_update"))
-    owner = get_in(message || %{}, [:canonical_ref, :run_id])
-    history_owner = AuthoringSessionHistory.session_history_run_id(message)
-    (owner || history_owner || transcript.run.run_id) == transcript.run.run_id
-  end
+  defp same_scope?(nil, _scope, _refs, _bases, _versions), do: false
 
-  defp same_scope?(nil, _scope, _refs, _versions), do: false
-
-  defp same_scope?(previous, scope, refs, versions) do
+  defp same_scope?(previous, scope, refs, bases, versions) do
     previous.content == RequestIR.scope_block(scope).content and
       RequestIR.json_value(previous.source_refs) == RequestIR.json_value(refs) and
+      RequestIR.json_value(previous.base_refs) == RequestIR.json_value(bases) and
       Map.drop(previous.versions, ["scope_revision", "change_reason"]) ==
         Map.drop(versions, ["scope_revision", "change_reason"])
   end
@@ -249,9 +242,7 @@ defmodule NovelApplication.JudgmentProtocol do
     %{transcript | tools: ir.tools}
   end
 
-  defp scope_versions(input, previous) do
-    revision = if previous, do: Map.get(previous.versions, "scope_revision", 0) + 1, else: 1
-
+  defp scope_versions(input, previous, revision \\ 1) do
     reason =
       if previous,
         do: Map.get(input, :scope_change_reason) || "run_scope_changed",
@@ -492,7 +483,10 @@ defmodule NovelApplication.JudgmentProtocol do
   defp invoke_prompt(exchange, source, request, transcript, input, profile, attempt) do
     execution = Execution.execute(exchange.execution, source, request)
     actual = Execution.actual_request(execution, request)
-    transcript = inherit_execution_history(transcript, source, request, actual)
+
+    transcript =
+      append_committed_history(transcript, source, Execution.committed_messages(execution))
+
     request = actual
     input = input_for_request(input, request)
 
@@ -530,12 +524,12 @@ defmodule NovelApplication.JudgmentProtocol do
     end
   end
 
-  defp inherit_execution_history(transcript, _source, request, request), do: transcript
+  defp append_committed_history(transcript, _source, []), do: transcript
 
-  defp inherit_execution_history(_transcript, source, _request, actual) do
+  defp append_committed_history(_transcript, source, messages) do
     {:ok, transcript} =
       source
-      |> RequestIR.inherit_execution_view(actual)
+      |> RequestIR.append_committed_messages(messages)
       |> AuthoringTranscript.from_request_ir()
 
     transcript

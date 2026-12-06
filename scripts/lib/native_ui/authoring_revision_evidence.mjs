@@ -24,6 +24,7 @@ import {
 import {
   AUTHORING_REQUEST_IR,
   requestFactsFromRecord,
+  requestMessagesKeepPrefix,
   observationFacts, usableObservationFact, observationRefOf, completeProsePage, currentChapterReadRefs,
 } from "./authoring_request_facts.mjs";
 const isObject = (value) =>
@@ -525,12 +526,8 @@ function rejectedResponse(call, argumentsValue, validation, expectedArguments) {
   );
 }
 export function strictPrefix(firstRequest, secondRequest) {
-  return allTrue(
-    firstRequest !== null,
-    secondRequest !== null,
-    secondRequest?.length === firstRequest?.length + 2,
-    same(secondRequest?.slice(0, firstRequest?.length), firstRequest),
-  );
+  return requestMessagesKeepPrefix(firstRequest, secondRequest) &&
+    secondRequest.length === firstRequest.length + 2;
 }
 
 function stableValue(value) {

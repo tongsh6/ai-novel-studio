@@ -372,12 +372,51 @@ function bindNative(artifactDir) {
   return target;
 }
 
+// The development resource is borrowed, not allocated. Only this fixed path
+// may be bound, and only while the owning process scope is alive.
+function developmentDatabasePath() {
+  return regularExisting(path.resolve(path.dirname(fileURLToPath(import.meta.url)),
+    "../../priv/ai_novel_studio_dev.db"));
+}
+
+function bindDevelopment(artifactDir) {
+  const owner = ownerAt(process.env[RUN_DIR_ENV]);
+  const dir = fs.realpathSync(artifactDir);
+  const target = developmentDatabasePath();
+  const busy = spawnSync("lsof", ["-t", target], { encoding: "utf8", timeout: 5000 });
+  if (busy.error || busy.status !== 1 || busy.stdout.trim() || busy.stderr.trim()) {
+    fail("development database is not demonstrably idle");
+  }
+  const value = {
+    kind: "ai-novel-db-binding/v1", role: "development",
+    runId: owner.marker.runId, artifact: dir, path: target,
+    identity: allocationIdentity(target)
+  };
+  const payload = JSON.stringify(value);
+  fs.writeFileSync(path.join(owner.root, DB_BINDING), payload, { flag: "wx", mode: 0o600 });
+  fs.writeFileSync(path.join(dir, DB_BINDING), payload, { flag: "wx", mode: 0o600 });
+  return target;
+}
+
 export function databasePathForEvidence(dir) {
   const binding = path.join(dir, DB_BINDING);
   if (fs.existsSync(binding)) {
-    const owner = approvedOwner();
     const artifact = fs.realpathSync(dir);
     const value = readJson(binding);
+    if (value.role === "development") {
+      const owner = ownerAt(process.env[RUN_DIR_ENV]);
+      const expected = developmentDatabasePath();
+      const ownerRecord = path.join(owner.root, DB_BINDING);
+      if (value.kind !== "ai-novel-db-binding/v1" || value.runId !== owner.marker.runId ||
+          value.artifact !== artifact || value.path !== expected ||
+          JSON.stringify(value.identity) !== JSON.stringify(allocationIdentity(expected)) ||
+          !fs.existsSync(ownerRecord) ||
+          fs.readFileSync(binding, "utf8") !== fs.readFileSync(ownerRecord, "utf8")) {
+        fail("retired or mismatched development database binding");
+      }
+      return expected;
+    }
+    const owner = approvedOwner();
     const expected = ownedTarget(owner, nativeDatabasePath(owner.root, artifact));
     const ownerRecord = path.join(path.dirname(path.dirname(expected)), DB_BINDING);
     if (value.kind !== "ai-novel-db-binding/v1" ||
@@ -412,6 +451,7 @@ function main(args) {
     case "assert-existing": return assertExistingDatabase(target);
     case "provision": return provisionDatabase(target);
     case "bind-native": return bindNative(target);
+    case "bind-development": return bindDevelopment(target);
     case "prepare-native": return provisionDatabase(databasePathForEvidence(target));
     default: fail("unknown database resource action");
   }

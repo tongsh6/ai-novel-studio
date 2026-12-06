@@ -47,7 +47,8 @@ defmodule NovelCommon.RequestIR do
             messages: [],
             tools: [],
             projection: %{},
-            refs: %{}
+            refs: %{},
+            supply: nil
 
   @type t :: %__MODULE__{
           ir_version: String.t(),
@@ -57,7 +58,14 @@ defmodule NovelCommon.RequestIR do
           messages: [map()],
           tools: [map()],
           projection: map(),
-          refs: map()
+          refs: map(),
+          supply:
+            nil
+            | %{
+                base_refs: [map() | String.t()],
+                observation_coverage: map(),
+                active_base_index: non_neg_integer() | nil
+              }
         }
 
   def ir_version, do: @ir_version
@@ -85,15 +93,66 @@ defmodule NovelCommon.RequestIR do
   end
 
   @doc "Bind a prepared request to its complete source; only tool selection may differ."
-  def prepared_from?(%__MODULE__{} = source, %__MODULE__{} = prepared) do
+  def prepared_from?(%__MODULE__{supply: nil} = source, %__MODULE__{supply: nil} = prepared) do
     source == %{prepared | tools: source.tools, projection: source.projection} and
       Map.drop(source.projection, [:tool_choice]) == Map.drop(prepared.projection, [:tool_choice]) and
       Enum.all?(prepared.tools, &(&1 in source.tools))
   end
 
-  @doc "Inherit the actual execution history, without narrowing the canonical tool catalog."
-  def inherit_execution_view(%__MODULE__{} = source, %__MODULE__{} = actual),
-    do: %{source | messages: actual.messages, refs: actual.refs}
+  def prepared_from?(%__MODULE__{}, %__MODULE__{}), do: false
+
+  @doc "Materialize the selected request once, before transport preparation. The source stays canonical."
+  def select_supply(%__MODULE__{supply: %{}} = request), do: {:ok, request}
+
+  def select_supply(%__MODULE__{supply: nil} = source) do
+    with :ok <- validate(source),
+         :ok <- MessageCoverage.validate_execution_history(source.messages),
+         :ok <- validate_request_ready(source.messages) do
+      selected = supplied_messages(source)
+      active = Scope.current_base_supply(source.messages, source.run[:run_id])
+      active_base_index = Enum.find_index(selected, &(&1 == active))
+      base_refs = Scope.usable_refs(source, selected)
+
+      coverage =
+        source.messages
+        |> Scope.observation_coverage()
+        |> Map.take(MapSet.to_list(Observation.supplied_identities(selected)))
+
+      messages = Enum.map(selected, &Scope.supply_message/1)
+
+      registered_bases = messages |> Enum.flat_map(&Map.get(&1, :base_refs, [])) |> Enum.uniq()
+
+      request = %{
+        source
+        | messages: messages,
+          supply: %{
+            base_refs: base_refs,
+            observation_coverage: coverage,
+            active_base_index: active_base_index
+          },
+          refs: %{
+            base_refs: registered_bases,
+            observation_refs: Map.get(source.refs, :observation_refs, []),
+            used_refs: []
+          }
+      }
+
+      {:ok, put_in(request.refs.observation_refs, Observation.usable_refs(request))}
+    end
+  end
+
+  @doc "The actual selected messages, or the same pure selection from an unmaterialized source."
+  def supplied_messages(%{supply: %{}, messages: messages}), do: messages
+
+  def supplied_messages(%{messages: messages} = source),
+    do: messages |> Compaction.project() |> Scope.workset(source)
+
+  @doc "Apply only new canonical messages committed by the execution owner, never its selected request."
+  def append_committed_messages(%__MODULE__{} = source, []), do: source
+
+  def append_committed_messages(%__MODULE__{} = source, messages) when is_list(messages) do
+    %{source | messages: MessageCoverage.annotate(source.messages, source.run) ++ messages}
+  end
 
   @doc """
   canonical system envelope（VS-00L §3.2/§4）。
@@ -279,7 +338,7 @@ defmodule NovelCommon.RequestIR do
   @doc "校验当前返回的引用声明；历史完整性与本次实际供应资格保持分立。"
   @spec validate_used_refs(t(), [String.t()]) :: :ok | {:error, term()}
   def validate_used_refs(%__MODULE__{} = request, used_refs) when is_list(used_refs) do
-    with :ok <- validate(request) do
+    with :ok <- validate_request(request) do
       current_refs = %{
         base_refs: usable_base_refs(request),
         observation_refs: usable_observation_refs(request),
@@ -346,7 +405,7 @@ defmodule NovelCommon.RequestIR do
   call_id 唯一与关联、禁止工具、checkpoint 覆盖字段、used_refs ⊆ base∪观察。
   """
   @spec validate(t()) :: :ok | {:error, term()}
-  def validate(%__MODULE__{} = ir) do
+  def validate(%__MODULE__{supply: nil} = ir) do
     cond do
       ir.ir_version != @ir_version ->
         {:error, {:unsupported_ir_version, ir.ir_version}}
@@ -376,7 +435,20 @@ defmodule NovelCommon.RequestIR do
     end
   end
 
+  # A selected request has rendered checkpoint/application material, not
+  # canonical coverage facts. Never accept it as a history source.
+  def validate(%__MODULE__{supply: %{}}), do: {:error, :selected_request_not_history}
   def validate(_other), do: {:error, :invalid_ir}
+
+  defp validate_request(%__MODULE__{supply: nil} = request), do: validate(request)
+
+  defp validate_request(%__MODULE__{supply: %{}} = request) do
+    with :ok <- SystemEnvelope.validate(request.system),
+         :ok <- validate_tools(request.tools),
+         :ok <- validate_call_bindings(request.messages) do
+      validate_refs(request.refs, request.messages)
+    end
+  end
 
   defp validate_messages([]), do: {:error, :missing_messages}
 
@@ -562,7 +634,7 @@ defmodule NovelCommon.RequestIR do
   @doc "查询 canonical 历史中尚未收到应用结果的调用，供唯一业务组装点闭合。"
   @spec pending_call_ids(t()) :: {:ok, [String.t()]} | {:error, term()}
   def pending_call_ids(%__MODULE__{} = ir) do
-    with :ok <- validate(ir), do: pending_calls(ir.messages)
+    with :ok <- validate_request(ir), do: pending_calls(ir.messages)
   end
 
   defp advance_exchange(%{role: "tool"} = message, pending) do

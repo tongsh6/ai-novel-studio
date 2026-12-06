@@ -70,7 +70,7 @@ defmodule NovelAgent.Provider.AdapterExecution do
              Map.take(metadata, [:context_pressure, :maintenance_preflight])
            )}
 
-        {:reprepare, %RequestIR{} = request, select} when is_function(select, 1) ->
+        {:reprepare, %RequestIR{supply: %{}} = request, select} when is_function(select, 1) ->
           {:reprepare, ctx, request, select}
 
         {:error, reason} ->

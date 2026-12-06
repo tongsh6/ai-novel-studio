@@ -6,7 +6,7 @@ defmodule NovelPersistence.ProseSearchRepo do
     采纳写路径零耦合；删索引不失任何真源数据。
   - 正文选取语义与阅读投影一致（每 scene 取最高 revision 的 accepted draft，
     tentative 候选绝不进索引），按章聚合为一行。
-  - 查询整形（选型证据 `spikes/fts_chinese_search/`）：≥3 字走 MATCH（bm25
+  - 查询整形（选型见 UA01 CP5a）：≥3 字走 MATCH（bm25
     排序 + snippet 引用片段）；<3 字回退 LIKE（2 字仍走 trigram 索引）。
   """
 

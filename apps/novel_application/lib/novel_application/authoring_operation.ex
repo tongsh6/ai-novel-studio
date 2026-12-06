@@ -67,45 +67,27 @@ defmodule NovelApplication.AuthoringOperation do
   defp apply_qualification_changes(ir, changes) when map_size(changes) == 0, do: {:ok, ir}
 
   defp apply_qualification_changes(ir, changes) do
-    with {:ok, transcript} <- AuthoringTranscript.from_request_ir(ir) do
-      scope = AuthoringTranscript.current_scope(transcript)
-      {content, versions, sources, bases} = qualification_scope(scope, ir.run[:work_id])
+    # Qualification is a read fact, not a new active scope. Persist the
+    # actual observation identities and their changed qualification only.
+    updated =
+      RequestIR.append_scope_update(
+        ir,
+        %{"work_id" => ir.run[:work_id], "coverage" => changes},
+        %{
+          "scope_revision" => RequestIR.next_scope_revision(ir),
+          "change_reason" => "observation_qualification_changed"
+        },
+        Enum.map(Enum.sort(Map.keys(changes)), &%{ref: &1}),
+        []
+      )
 
-      updated =
-        RequestIR.append_scope_update(
-          ir,
-          Map.update(content, "coverage", changes, &Map.merge(&1, changes)),
-          Map.merge(versions, %{
-            "scope_revision" => RequestIR.next_scope_revision(ir),
-            "change_reason" => "observation_qualification_changed"
-          }),
-          sources,
-          bases
-        )
+    updated = %{
+      updated
+      | messages: RequestIR.MessageCoverage.annotate(updated.messages, updated.run)
+    }
 
-      updated = %{
-        updated
-        | messages: RequestIR.MessageCoverage.annotate(updated.messages, updated.run)
-      }
-
-      with :ok <- RequestIR.validate(updated), do: {:ok, updated}
-    end
+    with :ok <- RequestIR.validate(updated), do: {:ok, updated}
   end
-
-  # Do not duplicate the original planned read leaf by copying its operation Scope.
-  defp qualification_scope(
-         %{content: %{"operation" => %{"role" => "planned_exploration"}}},
-         work_id
-       ),
-       do: {%{"work_id" => work_id}, %{}, [], []}
-
-  defp qualification_scope(
-         %{content: %{} = content, versions: versions, source_refs: sources, base_refs: bases},
-         _work_id
-       ),
-       do: {content, versions, sources, bases}
-
-  defp qualification_scope(_scope, work_id), do: {%{"work_id" => work_id}, %{}, [], []}
 
   defp explicit_author_input(%{author_text: text, source_input_ref: ref})
        when is_binary(text) and text != "" and is_binary(ref) and ref != "",

@@ -15,6 +15,7 @@ import {
   observationRefOf,
   requestFactsFromBody,
   requestFactsFromRecord,
+  requestMessagesKeepPrefix,
 } from "./authoring_request_facts.mjs";
 
 const same = (left, right) => JSON.stringify(left) === JSON.stringify(right);
@@ -39,13 +40,6 @@ export function requestFacts(records, turnId) {
 
 export function requestFactsOf(records) {
   return list(records).map((record) => requestFactsFromRecord(record));
-}
-
-// 原始 body 只作为事实的只读快照交给既有纯判据；调用方需要可读性时用 requestFactsOf。
-export function requestBodies(records, turnId) {
-  return requestFacts(records, turnId)
-    .filter((facts) => facts.ok)
-    .map((facts) => facts.rawBody);
 }
 
 export function requestBodiesOf(records) {
@@ -264,11 +258,7 @@ function strictRequestPrefix(factsList) {
   return factsList.slice(1).every((facts, index) => {
     const previous = factsList[index];
     if (!facts?.ok || !previous?.ok) return false;
-    const previousMessages = list(previous.messages);
-    return (
-      same(list(facts.messages).slice(0, previousMessages.length), previousMessages) &&
-      same(facts.tools, previous.tools)
-    );
+    return requestMessagesKeepPrefix(previous.messages, facts.messages) && same(facts.tools, previous.tools);
   });
 }
 

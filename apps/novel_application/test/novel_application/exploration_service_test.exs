@@ -31,7 +31,7 @@ defmodule NovelApplication.ExplorationServiceTest do
     names = ExplorationService.tool_names()
 
     assert names ==
-             ~w(prose_search chapter_read archive_read session_adoptions session_message_read memory_recall)
+             ~w(prose_search chapter_read archive_read session_adoptions session_message_search session_message_read memory_recall)
 
     section = ExplorationService.catalog_section()
     assert section =~ "## 探索目录"

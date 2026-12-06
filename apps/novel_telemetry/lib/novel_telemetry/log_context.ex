@@ -12,7 +12,7 @@ defmodule NovelTelemetry.LogContext do
 
   @doc """
   Entry-point call — set workspace & work correlation keys (before Planner
-  produces a turn_id).  Called once at the top of `DialogueGateway.handle_input`
+  produces a turn_id).  Called once at the top of the author-message entrypoint
   and again at `WorkspaceChannel.handle_in("user_message", …)`.
 
   The gateway should pass an already allocated `turn_id` so every downstream

@@ -2,7 +2,7 @@ defmodule NovelApplication.DialoguePlanningService do
   @moduledoc """
   user_message 入口的 AgentRun 启动边界。
 
-  UA-01 收口后，作者输入不再先走同步 `DialogueGateway` 再按裁决决定是否起 run。
+  作者输入统一进入 AgentRun，不再维护同步对话执行支路。
   本服务只负责把非空输入固化为 AgentRun 启动载体（run_attrs + runtime spec），
   后续 frame / plan / decision / tool / reply 都在 AgentRun lifecycle 内发生，并通过
   author-safe agent_event / agent_run_state 投影给 UI。
@@ -455,7 +455,7 @@ defmodule NovelApplication.DialoguePlanningService do
          _explorations,
          %{continuation: %{tool: tool} = continuation}
        )
-       when tool in ["session_adoptions", "memory_recall"] do
+       when tool in ["session_adoptions", "memory_recall", "session_message_search"] do
     query =
       continuation
       |> Map.take([:query, :artifact_ref, :memory_ref])

@@ -15,7 +15,7 @@ defmodule NovelCommon.RequestIR.Projection.ResponsesAPI do
   def project(ir, _opts \\ []) do
     %{
       instructions: Projection.system_text(ir.system),
-      input: Enum.flat_map(Projection.messages(ir), &project_message/1),
+      input: Enum.flat_map(ir.messages, &project_message/1),
       stream: Projection.usage_streaming?(ir)
     }
     |> put_tools(Enum.map(ir.tools, &tool_schema/1))

@@ -20,9 +20,11 @@ defmodule NovelApplication.PreparedMaintenanceTest do
   }
 
   alias NovelCommon.RequestIR
+  alias NovelCommon.RequestIR.MessageCoverage
   alias NovelPersistence.{AgentRunLog, ProviderRunLog, Repo}
 
   @old_material String.duplicate("旧章节原始材料不可直接丢弃。", 400)
+  @discussion_material String.duplicate("旧讨论细节须可回查。", 500)
   @reply "我建议先讨论人物动机，不生成候选。"
 
   setup tags do
@@ -39,7 +41,100 @@ defmodule NovelApplication.PreparedMaintenanceTest do
       do: seed_discussion(context.run),
       else: seed_history(context.run)
 
+    if tags[:history] == :mixed,
+      do: seed_discussion(context.run, "run-old-discussion", @discussion_material)
+
     context
+  end
+
+  test "explicit maintenance uses the same prepared route, without dispatching business generation",
+       %{run: run} do
+    dependency = capacity_dependency(run, 25_000, 12_000)
+    start_waiting_with_history(run, dependency)
+
+    assert {:ok, %{compacted: true, covered_counts: %{tool_exchanges: 1}}} =
+             AgentRunService.compact_transcript(run.run_id)
+
+    assert_receive {:counted, original}
+    assert_receive {:counted, candidate}
+    assert Jason.encode!(original) =~ @old_material
+    refute Jason.encode!(candidate) =~ @old_material
+    refute_received {:dispatched, _, _}
+    assert_usage(run, 0, 0)
+    assert length(checkpoints(run)) == 1
+
+    assert {:ok, %{compacted: false, reason: :nothing_to_compact}} =
+             AgentRunService.compact_transcript(run.run_id)
+
+    assert length(checkpoints(run)) == 1
+  end
+
+  @tag history: :discussion
+  test "explicit maintenance uses the same source grant and does not reserve a nonexistent business call",
+       %{run: run} do
+    run = put_in(run.budget.max_provider_calls, 1)
+    dependency = capacity_dependency(run, 25_000, 12_000)
+    start_waiting_with_history(run, dependency)
+
+    assert {:ok, %{compacted: true, covered_counts: %{discussion_messages: 1}}} =
+             AgentRunService.compact_transcript(run.run_id)
+
+    assert_receive {:counted, _original}
+    assert_receive {:summary_counted, summary}
+    assert_receive {:summary_dispatched, ^summary}
+    assert_receive {:counted, _candidate}
+    refute_received {:dispatched, _, _}
+    assert_usage(run, 1, 0)
+    assert length(checkpoints(run)) == 1
+    assert [record] = ProviderRunLog.list_runs(run.run_id)
+    assert record.operation_checkpoint == nil
+  end
+
+  defp start_waiting_with_history(run, dependency) do
+    parent = self()
+
+    planner = fn active, sequence, _snapshot ->
+      transcript =
+        AuthoringTranscript.new(active,
+          base_text: "保留当前任务",
+          author_text: active.goal.text,
+          author_turn_ref: active.parent_turn_ref
+        )
+
+      {:ok, decision} =
+        NovelDomain.AgentNextStepDecision.new(%{
+          decision_id: "wait-" <> active.run_id,
+          run_ref: active.run_id,
+          sequence: sequence,
+          decision_type: :await_author,
+          summary: "等待作者",
+          reason_codes: ["wait"]
+        })
+
+      send(parent, :awaiting_planned)
+      {:await_author, decision, %{judgment_transcript: transcript}}
+    end
+
+    {:ok, id} =
+      AgentRunService.start_bounded(Map.from_struct(run),
+        next_step_planner: planner,
+        provider_execution: dependency
+      )
+
+    NovelApplication.TestAgentRunCleanup.register_run(id)
+    assert_receive :awaiting_planned
+    wait_awaiting(id, 200)
+  end
+
+  defp wait_awaiting(_id, 0), do: flunk("awaiting author run did not settle")
+
+  defp wait_awaiting(id, remaining) do
+    {:ok, state} = AgentRunService.state(id)
+
+    if state.run.status != :awaiting_author or state.current_task? do
+      Process.sleep(10)
+      wait_awaiting(id, remaining - 1)
+    end
   end
 
   test "real judgment consumes the committed and remeasured request, with exactly one dispatch",
@@ -74,11 +169,30 @@ defmodule NovelApplication.PreparedMaintenanceTest do
   end
 
   test "the initial physical overflow can be reduced before any provider admission", %{run: run} do
-    dependency = capacity_dependency(run, 70_000, 12_000)
+    parent = self()
+
+    dependency =
+      capacity_dependency(run, 70_000, 12_000,
+        log_fn: fn _, _, body, _, _ ->
+          send(parent, {:logged_request, body, NovelTelemetry.LogContext.provider_request_refs()})
+          :ok
+        end
+      )
+
     execute_once(run, dependency)
     assert_receive {:terminal, :run_completed}, 3_000
-    assert_receive {:request_result, {:ok, _}, _actual, transcript}
+    assert_receive {:request_result, {:ok, _}, actual, transcript}
+    assert_receive {:logged_request, logged_body, logged_refs}
+    assert logged_refs == actual.refs
+    refute Enum.any?(logged_refs.observation_refs, &(&1.ref == "character:1"))
+    assert {:ok, projected} = RequestIR.Projection.project(actual, "chat_completions")
+    assert logged_body.messages == projected.messages
+    assert_receive {:committed_history, [%{role: "checkpoint"} = committed]}
     assert Enum.count(transcript.messages, &(&1.role == "checkpoint")) == 1
+
+    assert MessageCoverage.strip(committed) ==
+             MessageCoverage.strip(List.last(transcript.messages))
+
     assert_compacted_request(run)
   end
 
@@ -87,6 +201,7 @@ defmodule NovelApplication.PreparedMaintenanceTest do
     execute_once(run, dependency)
     assert_receive {:terminal, :run_completed}, 3_000
     assert_receive {:request_result, {:ok, _}, actual, transcript}
+    assert_receive {:committed_history, []}
     assert Enum.all?(transcript.messages, &(&1.role != "checkpoint"))
     assert_fallback(run, actual, "no_benefit")
   end
@@ -132,10 +247,128 @@ defmodule NovelApplication.PreparedMaintenanceTest do
     assert_receive {:counted, _original}
     assert_receive {:counted, _candidate}
     refute_received {:dispatched, _, _}
-    assert Enum.all?(actual.messages, &(&1.role != "checkpoint"))
-    assert Enum.all?(transcript.messages, &(&1.role != "checkpoint"))
+    # A proven useful intermediate checkpoint remains canonical, but it
+    # does not authorize a request which still exceeds the actual hard limit.
+    assert Enum.count(actual.messages, &(&1.role == "checkpoint")) == 1
+    assert Enum.count(transcript.messages, &(&1.role == "checkpoint")) == 1
     assert_usage(run, 0, 0)
-    assert checkpoints(run) == []
+    assert length(checkpoints(run)) == 1
+    refute_received {:counted, _}
+    refute_received {:summary_dispatched, _}
+  end
+
+  @tag history: :mixed
+  test "deterministic progress above the low target continues to a necessary summary without a new business attempt",
+       %{run: run} do
+    count = fn body ->
+      json = Jason.encode!(body)
+
+      cond do
+        String.contains?(json, @old_material) -> 25_000
+        String.contains?(json, @discussion_material) -> 21_000
+        true -> 12_000
+      end
+    end
+
+    execute_once(run, capacity_dependency(run, 25_000, count, business_count: count))
+    assert_receive {:terminal, :run_completed}, 3_000
+    assert_receive {:request_result, {:ok, _}, actual, transcript}
+    assert_receive {:counted, original}
+    assert_receive {:counted, deterministic}
+    assert_receive {:summary_counted, summary}
+    assert_receive {:summary_dispatched, ^summary}
+    assert_receive {:counted, final}
+    assert_receive {:dispatched, ^final, _}
+    assert Jason.encode!(original) =~ @old_material
+    refute Jason.encode!(deterministic) =~ @old_material
+    assert Jason.encode!(deterministic) =~ @discussion_material
+    refute Jason.encode!(final) =~ @discussion_material
+    assert Jason.encode!(final) =~ run.goal.text
+    assert Enum.count(actual.messages, &(&1.role == "checkpoint")) == 2
+    assert Enum.count(transcript.messages, &(&1.role == "checkpoint")) == 2
+    assert length(checkpoints(run)) == 2
+    assert_usage(run, 2, 0)
+    refute_received {:dispatched, _, _}
+    refute_received {:summary_dispatched, _}
+    refute_received {:counted, _}
+
+    business =
+      Enum.find(
+        ProviderRunLog.list_runs(run.run_id),
+        &(&1.owner_refs["runtime_admission"] == "agent_run")
+      )
+
+    assert business.metadata["maintenance_preflight"]["before_input_tokens"] == 25_000
+    assert business.metadata["maintenance_preflight"]["after_input_tokens"] == 12_000
+    assert business.metadata["maintenance_preflight"]["status"] == "compacted"
+  end
+
+  @tag history: :mixed
+  test "a strictly smaller but still overflowing intermediate request can be reduced again before any business grant",
+       %{run: run} do
+    count = fn body ->
+      json = Jason.encode!(body)
+
+      cond do
+        String.contains?(json, @old_material) -> 72_000
+        String.contains?(json, @discussion_material) -> 68_000
+        true -> 12_000
+      end
+    end
+
+    execute_once(run, capacity_dependency(run, 72_000, count, business_count: count))
+    assert_receive {:terminal, :run_completed}, 3_000
+    assert_receive {:request_result, {:ok, _}, actual, _}
+    assert_receive {:counted, _original}
+    assert_receive {:counted, _deterministic}
+    assert_receive {:summary_counted, summary}
+    assert_receive {:summary_dispatched, ^summary}
+    assert_receive {:counted, final}
+    assert_receive {:dispatched, ^final, _}
+    assert Enum.count(actual.messages, &(&1.role == "checkpoint")) == 2
+    assert_receive {:committed_history, [%{role: "checkpoint"}, %{role: "checkpoint"}] = commits}
+    assert Enum.all?(commits, &match?([%{type: "checkpoint"}], &1.blocks))
+
+    assert Enum.all?(
+             Enum.filter(actual.messages, &(&1.role == "checkpoint")),
+             &match?([%{type: "text"}], &1.blocks)
+           )
+
+    assert length(checkpoints(run)) == 2
+    assert_usage(run, 2, 0)
+    refute_received {:dispatched, _, _}
+  end
+
+  @tag history: :mixed
+  test "a nonbeneficial second candidate keeps the last committed request and stops",
+       %{run: run} do
+    count = fn body -> if Jason.encode!(body) =~ @old_material, do: 25_000, else: 21_000 end
+
+    execute_once(run, capacity_dependency(run, 25_000, count, business_count: count))
+    assert_receive {:terminal, :run_completed}, 3_000
+    assert_receive {:request_result, {:ok, _}, actual, _}
+    assert_receive {:counted, _original}
+    assert_receive {:counted, deterministic}
+    assert_receive {:summary_counted, summary}
+    assert_receive {:summary_dispatched, ^summary}
+    assert_receive {:counted, _rejected}
+    assert_receive {:dispatched, ^deterministic, true}
+    assert Enum.count(actual.messages, &(&1.role == "checkpoint")) == 1
+    assert length(checkpoints(run)) == 1
+    assert_usage(run, 2, 0)
+    refute_received {:counted, _}
+    refute_received {:summary_dispatched, _}
+
+    business =
+      Enum.find(
+        ProviderRunLog.list_runs(run.run_id),
+        &(&1.owner_refs["runtime_admission"] == "agent_run")
+      )
+
+    assert business.metadata["maintenance_preflight"]["status"] == "partially_compacted"
+    assert business.metadata["maintenance_preflight"]["stop_reason"] == "no_benefit"
+    assert business.metadata["maintenance_preflight"]["before_input_tokens"] == 25_000
+    assert business.metadata["maintenance_preflight"]["after_input_tokens"] == 21_000
   end
 
   test "a concurrent session append invalidates the measured candidate inside the write transaction",
@@ -209,6 +442,7 @@ defmodule NovelApplication.PreparedMaintenanceTest do
     assert Jason.encode!(original) =~ @old_material
     refute Jason.encode!(candidate) =~ @old_material
     assert Enum.count(actual.messages, &(&1.role == "checkpoint")) == 1
+    assert_receive {:committed_history, [%{role: "checkpoint"}]}
     assert Enum.count(transcript.messages, &(&1.role == "checkpoint")) == 1
     assert length(checkpoints(run)) == 1
 
@@ -416,11 +650,7 @@ defmodule NovelApplication.PreparedMaintenanceTest do
     assert checkpoints(run) == []
     assert_usage(run, 2, 0)
 
-    assert {:ok, nil} = NovelApplication.TranscriptCompactionSummary.pending_plan(run)
-
-    assert {:ok, pending} =
-             NovelApplication.TranscriptCompactionSummary.pending_plan(run, :request_preflight)
-
+    assert {:ok, pending} = NovelApplication.TranscriptCompactionSummary.pending_plan(run)
     assert pending.discussion.response_text == summary_response()
 
     assert ProviderRunLog.get_run(pending.discussion.provider_run_ref).operation_checkpoint[
@@ -458,23 +688,20 @@ defmodule NovelApplication.PreparedMaintenanceTest do
       assert {:ok, first} = Execution.execute(execution, ir)
       assert first.provider_run.metadata.maintenance_preflight.status == :no_benefit
 
-      assert {:ok, pending} =
-               NovelApplication.TranscriptCompactionSummary.pending_plan(
-                 active,
-                 :request_preflight
-               )
-
+      assert {:ok, pending} = NovelApplication.TranscriptCompactionSummary.pending_plan(active)
       ref = pending.discussion.provider_run_ref
 
       assert ProviderRunLog.get_run(ref).operation_checkpoint["response_text"] ==
                summary_response()
 
+      first_source = RequestIR.append_committed_messages(ir, first.committed_messages)
+
       second_source =
         RequestIR.append_scope_update(
-          first.actual_request,
+          first_source,
           %{work_id: active.work_id, operation: %{role: "continuation", note: marker}},
           %{
-            "scope_revision" => RequestIR.next_scope_revision(first.actual_request),
+            "scope_revision" => RequestIR.next_scope_revision(first_source),
             "change_reason" => "continuation"
           },
           [],
@@ -485,7 +712,8 @@ defmodule NovelApplication.PreparedMaintenanceTest do
       assert second.provider_run.metadata.maintenance_preflight.kind == :recovered
       assert second.provider_run.metadata.maintenance_preflight.status == :compacted
       assert ProviderRunLog.get_run(ref).operation_checkpoint == nil
-      {:ok, updated} = AuthoringTranscript.from_request_ir(second.actual_request)
+      canonical = RequestIR.append_committed_messages(second_source, second.committed_messages)
+      {:ok, updated} = AuthoringTranscript.from_request_ir(canonical)
       checkpoint = Enum.find(updated.messages, &(&1.role == "checkpoint"))
       assert hd(checkpoint.blocks).discussion.provider_run_ref == ref
       assert hd(checkpoint.blocks).discussion.response_text == summary_response()
@@ -566,9 +794,15 @@ defmodule NovelApplication.PreparedMaintenanceTest do
       execution =
         ProviderActivityProjector.with_stage_sink(dependency, snapshot, purpose: :planner)
 
-      {status, facts} = Execution.execute(execution, ir)
-      actual = Map.get(facts, :actual_request, ir)
-      {:ok, updated} = AuthoringTranscript.from_request_ir(actual)
+      {status, facts} = result = Execution.execute(execution, ir)
+      committed_messages = Execution.committed_messages(result)
+      send(parent, {:committed_history, facts.committed_messages})
+      actual = Execution.actual_request(result, ir)
+      canonical = RequestIR.append_committed_messages(ir, committed_messages)
+      assert Enum.take(canonical.messages, length(ir.messages)) == ir.messages
+      assert canonical.refs == ir.refs
+      assert canonical.tools == ir.tools
+      {:ok, updated} = AuthoringTranscript.from_request_ir(canonical)
       result = if status == :ok, do: {:ok, facts.result}, else: {:error, facts.error}
 
       send(parent, {:request_result, result, actual, updated})
@@ -659,15 +893,15 @@ defmodule NovelApplication.PreparedMaintenanceTest do
     TestAuthoringSessionFixtures.append_segment!(transcript, status: "completed")
   end
 
-  defp seed_discussion(run) do
-    previous = %{run | run_id: "run-old-maintenance", parent_turn_ref: "turn-old-maintenance"}
+  defp seed_discussion(run, id \\ "run-old-maintenance", text \\ @old_material) do
+    previous = %{run | run_id: id, parent_turn_ref: "turn-" <> id}
 
     AuthoringTranscript.new(previous,
       base_text: "旧轮任务",
       author_text: "旧作者原话",
       author_turn_ref: previous.parent_turn_ref
     )
-    |> AuthoringTranscript.append_assistant(@old_material, [])
+    |> AuthoringTranscript.append_assistant(text, [])
     |> TestAuthoringSessionFixtures.append_segment!(status: "completed")
   end
 
@@ -720,7 +954,7 @@ defmodule NovelApplication.PreparedMaintenanceTest do
       model: "fixture",
       timeout: 1000,
       max_tokens: 100,
-      log_fn: nil,
+      log_fn: Keyword.get(opts, :log_fn),
       get_fn: fn _, _ ->
         {:ok, 200, %{"data" => [%{"id" => "fixture", "context_length" => 65_536}]}}
       end,
@@ -733,11 +967,15 @@ defmodule NovelApplication.PreparedMaintenanceTest do
           send(parent, {:counted, body})
 
           count =
-            if String.contains?(Jason.encode!(body), @old_material) do
-              before
+            if is_function(opts[:business_count], 1) do
+              opts[:business_count].(body)
             else
-              Keyword.get(opts, :candidate_probe, fn -> :ok end).()
-              fixture_count(after_count, body)
+              if String.contains?(Jason.encode!(body), @old_material) do
+                before
+              else
+                Keyword.get(opts, :candidate_probe, fn -> :ok end).()
+                fixture_count(after_count, body)
+              end
             end
 
           {:ok, 200, %{"input_tokens" => count}}
@@ -771,10 +1009,14 @@ defmodule NovelApplication.PreparedMaintenanceTest do
                 "model" => "fixture",
                 "usage" => %{
                   "prompt_tokens" =>
-                    if(String.contains?(Jason.encode!(body), @old_material),
-                      do: before,
-                      else: fixture_count(after_count, body)
-                    ),
+                    if is_function(opts[:business_count], 1) do
+                      opts[:business_count].(body)
+                    else
+                      if(String.contains?(Jason.encode!(body), @old_material),
+                        do: before,
+                        else: fixture_count(after_count, body)
+                      )
+                    end,
                   "completion_tokens" => 10
                 }
               }) <> "\n\n"

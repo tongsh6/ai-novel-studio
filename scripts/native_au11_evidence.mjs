@@ -32,7 +32,7 @@ import {
   turnFacts,
   withDb,
   write,
-  writeNativeFrames,
+  assertNativeFrames,
   writeNativeSummary,
 } from "./lib/native_ui/scenario_evidence.mjs";
 
@@ -182,7 +182,7 @@ export function verify(dir, sliceIdArg) {
     minProviderStarts: 1,
   });
   const { appRecords, llmRecords, wire } = provider;
-  writeNativeFrames(dir);
+  assertNativeFrames(dir);
   for (const name of config.captures) assertRecordFresh(dir, name, ready.ready_at);
 
   const target = config.target;

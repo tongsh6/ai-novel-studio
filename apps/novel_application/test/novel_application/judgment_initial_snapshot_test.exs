@@ -754,7 +754,10 @@ defmodule NovelApplication.JudgmentInitialSnapshotTest do
 
   defp capture(request) do
     assert {:ok, _} =
-             Gateway.execute(request, "capture-model", InferenceParams.new(),
+             Gateway.execute(
+               NovelTest.TestRequestIR.selected(request),
+               "capture-model",
+               InferenceParams.new(),
                provider: :initial_snapshot_capture,
                purpose: :planner
              )

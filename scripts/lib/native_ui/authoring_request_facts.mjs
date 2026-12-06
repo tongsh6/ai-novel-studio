@@ -1019,4 +1019,33 @@ export function currentProseExcerptEvidence(request, baseline, workId, requiredT
   return result;
 }
 
+// 逐消息 JSON 序列保持不变；长度与额外工具/结果义务由实际场景判定。
+export function requestMessagesKeepPrefix(previous, next) {
+  return Array.isArray(previous) && Array.isArray(next) &&
+    JSON.stringify(previous) === JSON.stringify(next.slice(0, previous.length));
+}
+
+// 只读取应用日志中的实际 request.body，不冒充 raw HTTP/SSE 或模型内部思考。
+export function requestSettingsFacts(records) {
+  const wire = list(records).filter((record) => record?.request?.body);
+  const unique = (values) => [...new Set(values)].sort();
+  const values = (key) => unique(wire.map((record) => record.request.body[key] ?? null));
+  const temperatures = {};
+  for (const record of wire) {
+    const value = record.request.body.temperature;
+    if (typeof value !== "number") continue;
+    const step = nonBlank(record.step) ? record.step : "unknown";
+    temperatures[step] = unique([...(temperatures[step] ?? []), value]);
+  }
+  return {
+    source: "llm_calls_request_body",
+    raw_http_or_sse: "not_collected",
+    model: values("model"),
+    reasoning_effort: values("reasoning_effort"),
+    max_tokens: values("max_tokens"),
+    temperature_by_step: Object.fromEntries(Object.entries(temperatures).sort(([left], [right]) => left.localeCompare(right))),
+    temperature_note: "temperature 按请求 step 不同（如 judgment 与 tool.* 不同），不得统一断言同一温度",
+  };
+}
+
 export { isRecord, list, nonBlank };

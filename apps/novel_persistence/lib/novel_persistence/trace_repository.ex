@@ -57,7 +57,7 @@ defmodule NovelPersistence.TraceRepository do
   end
 
   @doc """
-  Build a persister callback suitable for injection into DialogueGateway.
+  Build a callback for DecisionTrace persistence.
 
   Returns a function `(attrs -> :ok | {:error, term})` that can be passed
   as the trace_persister callback.

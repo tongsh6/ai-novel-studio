@@ -30,7 +30,6 @@ import { auditG2Batch, auditR05Batch, verifyLiveBatch, verifyMissionBatch } from
 import { verifyBehaviorBatch } from "./lib/native_ui/authoring_behavior_evidence.mjs";
 import { verifyConfirmationBatch } from "./lib/native_ui/authoring_confirmation_evidence.mjs";
 import { verifyAutoMaintenanceBatch } from "./lib/native_ui/authoring_auto_maintenance_evidence.mjs";
-import { verifyMemoryDetailBatch } from "./lib/native_ui/authoring_memory_detail_evidence.mjs";
 import { verifyAnswerModeBatch } from "./lib/native_ui/authoring_answer_mode_evidence.mjs";
 import {
   characterRequestChecks,
@@ -221,7 +220,6 @@ export function verifyContinuation(dir) {
     label: failureLabel("B71 CP4a 原生续行创作", gap),
     successPrefix: "B71 CP4a 原生验收通过",
     extra: verificationExtra({
-      checks,
       common: run.common,
       turnId: run.completed.turn_id,
       turnIds: [run.facts.turnId, run.completed.turn_id],
@@ -269,7 +267,6 @@ export function verifyCharacterDesign(dir) {
     label: failureLabel("B71 CP4b 原生角色创作", gap),
     successPrefix: "B71 CP4b 原生角色创作验收通过",
     extra: verificationExtra({
-      checks,
       common: run.common,
       turnId: run.completed.turn_id,
       turnIds: [run.facts.turnId, run.completed.turn_id],
@@ -362,7 +359,7 @@ export function verifyCharacterEvolution(dir) {
     successPrefix: "AU09 原生角色演化验收通过",
     measured: { run_id: run.runId, artifact_id: artifact.artifact_id, memory_type: memory?.type,
       memory_id: memory?.id, native_call: run.calls.measured },
-    extra: verificationExtra({ checks, common: run.common, turnId: run.completed.turn_id,
+    extra: verificationExtra({ common: run.common, turnId: run.completed.turn_id,
       turnIds: [run.facts.turnId, run.completed.turn_id, actionTurn.turn_id],
       behavior: { native_call: run.calls.measured } }),
   });
@@ -600,7 +597,6 @@ export function verifyPlanning(dir) {
     sliceId: "b71-authoring-planning",
     label: failureLabel("B71 计划与重规划原生消费链", gap),
     extra: verificationExtra({
-      checks,
       common: run.common,
       turnId: run.completed.turn_id,
       turnIds: [...new Set([run.facts.turnId, ...run.results.map((result) => result.turn_id)])],
@@ -655,7 +651,6 @@ function verifyFullRead(dir) {
     label: failureLabel("B71 原生全章核对", gap),
     successPrefix: "B71 原生验收通过",
     extra: verificationExtra({
-      checks,
       common: run.common,
       turnId: run.completed.turn_id,
       turnIds: [...new Set([run.facts.turnId, run.completed.turn_id])],
@@ -680,7 +675,6 @@ const JOURNEY_VERIFIERS = Object.freeze({
   behavior: verifyBehaviorBatch,
   confirmation: verifyConfirmationBatch,
   "auto-maintenance": verifyAutoMaintenanceBatch,
-  "memory-detail": verifyMemoryDetailBatch,
   "answer-mode": verifyAnswerModeBatch,
 });
 
@@ -903,7 +897,7 @@ function verifyStreamPreview(dir) {
 
   const summary = {
     slice_id: config.slice_id,
-    surface: "tauri-native",
+    surface: "tauri",
     driver: "ax-native-system-ui",
     provider: "streaming_slice_verify",
     model: null,

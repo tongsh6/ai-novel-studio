@@ -17,7 +17,7 @@ import {
   read,
   frameBody, requestIdentity, requestReplies,
   withDb,
-  writeNativeFrames,
+  assertNativeFrames,
   writeNativeSummary,
 } from "./scenario_evidence.mjs";
 import { readAutoMaintenanceInputs, readConfig } from "./authoring_capture_evidence.mjs";
@@ -94,9 +94,27 @@ export function scanAuthorVisibleFiles(dir) {
 }
 
 // ── DB facts（只读）───────────────────────────────────────────────────────────
-export function readAutoMaintenanceDbFacts(dir) {
+export function readAutoMaintenanceDbFacts(dir, scope = null) {
   return withDb(dir, (db) => {
-    const rows = (table) => all(db, `SELECT * FROM ${table}`).map((row) => ({ ...row }));
+    const rows = (table, where = "", params = []) =>
+      all(db, `SELECT * FROM ${table}${where ? " WHERE " + where : ""}`, params).map((row) => ({ ...row }));
+    if (scope) {
+      const ids = [scope.workId, scope.sessionId];
+      const scoped = "work_id=? AND session_id=?";
+      const runIds = `SELECT id FROM agent_runs WHERE ${scoped}`;
+      const providerIds = `SELECT id FROM provider_runs WHERE ${scoped}`;
+      return {
+        agent_events: rows("agent_events", `run_id IN (${runIds})`, ids),
+        agent_runs: rows("agent_runs", scoped, ids),
+        authoring_session_messages: rows("authoring_session_messages", scoped, ids),
+        provider_runs: rows("provider_runs", scoped, ids),
+        provider_outputs: rows("provider_outputs", `provider_run_id IN (${providerIds})`, ids),
+        provider_events: rows("provider_events", `provider_run_id IN (${providerIds})`, ids),
+        interactions: rows("interactions", "workspace_id=? AND session_id=?", ids),
+        mutations: rows("mutations", "target_scope=?", ["work:" + scope.workId]),
+        all_mutation_count: all(db, "SELECT count(*) AS total FROM mutations")[0].total,
+      };
+    }
     return {
       agent_events: rows("agent_events"),
       agent_runs: rows("agent_runs"),
@@ -1141,7 +1159,7 @@ export function verifyAutoMaintenanceBatch(dir, { observeRuntime = runtimeAfterB
     result.required.push(key);
     if (result[name].ok !== true) result.failed.push(key);
   }
-  writeNativeFrames(dir);
+  assertNativeFrames(dir);
   const summary = writeNativeSummary(dir, {
     sliceId: common.ui.scope,
     driver: common.ui.driver,
@@ -1151,7 +1169,7 @@ export function verifyAutoMaintenanceBatch(dir, { observeRuntime = runtimeAfterB
     measured: result.measured,
     extra: {
       schema: "b71-auto-maintenance-summary/v1",
-      surface: "tauri-native",
+      surface: "tauri",
       journey: "auto-maintenance",
       scenario: "r03-interleaved-cancel-recovery",
       ...(result.interleaved_resume ? { interleaved_resume: result.interleaved_resume } : {}),
@@ -1176,7 +1194,6 @@ export function verifyAutoMaintenanceBatch(dir, { observeRuntime = runtimeAfterB
       },
     },
   });
-  fs.writeFileSync(path.join(dir, "native-b71-checks.json"), JSON.stringify(result, null, 2));
   assert.equal(result.failed.length, 0, `B71 auto-maintenance 判据失败: ${result.failed.join(", ")}`);
   console.log(
     `B71 auto-maintenance 判据通过: checkpoint_events=${result.measured.checkpoint_events} covered=${result.measured.covered_call_ids}`,

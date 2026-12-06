@@ -29,7 +29,8 @@ import {
   all,
   assertCommonEvidence,
   assertProviderAndWire,
-  writeNativeFrames,
+  assertNativeFrames,
+  writeNativeSummary,
   withDb,
 } from "./scenario_evidence.mjs";
 import { readConfig } from "./authoring_capture_evidence.mjs";
@@ -386,51 +387,51 @@ function evaluateConfirmationBatch(dir, batch, inputs) {
   // AX 断言层（作者可见泄漏验证）：全类别命中即失败（含中文内部术语）。
   const authorVisible = scanAuthorVisibleBatch(dir);
   appendAuthorVisibleCheck(result, authorVisible);
-  writeNativeFrames(dir);
+  assertNativeFrames(dir);
   return { result, authorVisible };
 }
 
-function buildConfirmationSummary(batch, result, authorVisible) {
-  return {
-    schema: "b71-confirmation-summary/v1",
-    slice_id: batch.config.slice_id,
-    surface: "tauri-native",
-    driver: "ax-native-system-ui",
+function writeConfirmationSummary(dir, batch, result, authorVisible) {
+  return writeNativeSummary(dir, {
+    sliceId: batch.config.slice_id,
     provider: batch.config.provider,
-    mode: batch.mode,
-    request: batch.config.message,
-    verified_at: new Date().toISOString(),
-    all_checks_passed: result.failed.length === 0,
+    driver: batch.common.ui.driver,
+    scope: batch.common.ui.scope,
     checks: Object.fromEntries(Object.entries(result.checks).map(([key, value]) => [key, value.ok])),
-    checks_detail: result.checks,
-    required: result.required,
-    failed: result.failed,
+    status: result.failed.length === 0 ? "pass" : "fail",
     measured: result.measured,
-    model_behavior: result.model_behavior,
-    author_visible: authorVisible,
-    not_signed: result.not_signed,
-    wait_ledger: batch.common.ledger,
-    screenshots: batch.common.ui.screenshots,
-    verdict: {
-      mechanism: result.failed.length === 0 ? "pass" : "fail",
+    extra: {
+      schema: "b71-confirmation-summary/v1",
+      mode: batch.mode,
+      request: batch.config.message,
+      source_turn_id: result.source_turn_id,
+      source_run_id: result.source_run_id,
+      child_run_id: result.child_run_id,
+      click_at: result.click_at,
+      action: result.action,
+      checks_detail: result.checks,
+      required: result.required,
+      failed: result.failed,
       model_behavior: result.model_behavior,
-      full_g1_g6_signed: false,
-      i10_signed: false,
+      author_visible: authorVisible,
+      not_signed: result.not_signed,
+      wait_ledger: batch.common.ledger,
+      screenshots: batch.common.ui.screenshots,
+      verdict: {
+        mechanism: result.failed.length === 0 ? "pass" : "fail",
+        model_behavior: result.model_behavior,
+        full_g1_g6_signed: false,
+        i10_signed: false,
+      },
     },
-  };
-}
-
-function writeConfirmationOutputs(dir, result, summary) {
-  fs.writeFileSync(path.join(dir, "native-b71-checks.json"), JSON.stringify(result, null, 2));
-  fs.writeFileSync(path.join(dir, "summary.json"), JSON.stringify(summary, null, 2));
+  });
 }
 
 export function verifyConfirmationBatch(dir) {
   const batch = readConfirmationBatch(dir);
   const inputs = readConfirmationInputs(dir, batch);
   const { result, authorVisible } = evaluateConfirmationBatch(dir, batch, inputs);
-  const summary = buildConfirmationSummary(batch, result, authorVisible);
-  writeConfirmationOutputs(dir, result, summary);
+  const summary = writeConfirmationSummary(dir, batch, result, authorVisible);
   assert.equal(result.failed.length, 0, `B71 confirmation 判据失败: ${result.failed.join(", ")}`);
   console.log(
     `B71 confirmation 判据通过: mode=${batch.mode} source_turn=${result.source_turn_id} executed=${result.measured.executed_tool ?? "-"} why_delta=${result.measured.why_delta}`,

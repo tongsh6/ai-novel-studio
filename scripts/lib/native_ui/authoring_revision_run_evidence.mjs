@@ -595,7 +595,6 @@ export function verifyRevisionBatch(dir) {
     label: "B71 质量发现局部修订原生链",
     successPrefix: "B71 质量发现局部修订原生验收通过",
     extra: verificationExtra({
-      checks,
       common,
       turnId: child.childTurnId,
       turnIds: [...new Set([source.sourceUserTurnId, source.sourceTurnId, child.childTurnId])],

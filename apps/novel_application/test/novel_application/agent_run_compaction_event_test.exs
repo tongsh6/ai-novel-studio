@@ -1,3 +1,5 @@
+Code.require_file(Path.expand("../support/transcript_compaction_helper.exs", __DIR__))
+
 defmodule NovelApplication.AgentRunCompactionEventTest do
   @moduledoc """
   B71 阶段 4：压缩整理记录（`checkpoint_created`）的持久化与失败静默。
@@ -14,6 +16,7 @@ defmodule NovelApplication.AgentRunCompactionEventTest do
   alias NovelApplication.AgentRunService
   alias NovelApplication.AuthoringTranscript
   alias NovelApplication.CompactionRecord
+  alias NovelApplication.TestTranscriptCompaction
   alias NovelApplication.TranscriptCompaction
   alias NovelCommon.RequestIR
   alias NovelPersistence.AgentRunLog
@@ -100,7 +103,11 @@ defmodule NovelApplication.AgentRunCompactionEventTest do
         author_turn_ref: "input:scope:#{run_id}"
       )
       |> AuthoringTranscript.append_scope_update(
-        %{work_id: "work_1", operation: %{exploration: %{allowed: true}}},
+        %{
+          work_id: "work_1",
+          operation: %{exploration: %{allowed: true}},
+          notes: String.duplicate("早先的探索范围材料。", 400)
+        },
         %{"scope_revision" => 1},
         [],
         []
@@ -166,13 +173,19 @@ defmodule NovelApplication.AgentRunCompactionEventTest do
                plan.summary
              )
 
-    invalid_event_state =
-      before_state
-      |> Map.put(:event_sequence, -1)
-      |> Map.put(:stage_state, Map.put(before_state.stage_state, :judgment_transcript, compacted))
+    assert {:ok, expected_request} = AuthoringTranscript.to_request_ir(compacted)
 
-    assert {:error, :checkpoint_persistence_failed} =
-             CompactionRecord.commit(invalid_event_state, plan, compacted)
+    candidate_state =
+      put_in(before_state.stage_state.judgment_transcript, compacted)
+
+    # Without the current request, even a legitimate plan cannot be committed.
+    assert {:error, :maintenance_candidate_invalid} =
+             CompactionRecord.commit(candidate_state, plan, compacted, nil)
+
+    invalid_event_state = Map.put(candidate_state, :event_sequence, -1)
+
+    assert {:error, :maintenance_candidate_invalid} =
+             CompactionRecord.commit(invalid_event_state, plan, compacted, expected_request)
 
     assert AuthoringSessionLog.fetch_run_segment(run_id) == {:ok, before_segment}
     assert {:ok, ^before_state} = AgentRunService.state(run_id)
@@ -232,7 +245,7 @@ defmodule NovelApplication.AgentRunCompactionEventTest do
     |> AuthoringTranscript.append_observation(call_id, %{
       status: "ok",
       source_refs: [],
-      content: %{summary: "已读取角色"}
+      content: %{summary: String.duplicate("已读取角色材料。", 400)}
     })
   end
 
@@ -252,7 +265,8 @@ defmodule NovelApplication.AgentRunCompactionEventTest do
                  base_run(run_id),
                  event_forward(self())
                ),
-               next_step_planner: planner
+               next_step_planner: planner,
+               provider_execution: TestTranscriptCompaction.deterministic_maintenance_dependency()
              )
 
     _run_pid = NovelApplication.TestAgentRunCleanup.register_run(run_id)

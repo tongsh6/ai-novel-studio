@@ -51,8 +51,7 @@ import {
 } from "./lib/native_ui/scenario_evidence.mjs";
 import { RUNTIME_PROFILE_ID, assertRuntimeFacts, getRuntimeProfile } from "./lib/native_ui/request_cost_runtime_recipe.mjs";
 import { providerOperation, providerTurnMatchesParent, readProviderRuns } from "./lib/native_ui/authoring_call_evidence.mjs";
-import { requestSettingsFacts } from "./lib/native_ui/request_cost_capture.mjs";
-import { NATIVE_CHAT_WIRE, requestFactsFromRecord } from "./lib/native_ui/authoring_request_facts.mjs";
+import { NATIVE_CHAT_WIRE, requestFactsFromRecord, requestSettingsFacts } from "./lib/native_ui/authoring_request_facts.mjs";
 import { DEFAULT_STRATA_ENDPOINT } from "./lib/native_ui/strata_lifecycle.mjs";
 import { referenceLogRows } from "./lib/native_ui/reference_log_evidence.mjs";
 import { CANON_TABLES, buildAuthoringCanonSnapshot, compareAuthoringCanonSnapshots, uuidFromHex } from "./lib/native_ui/authoring_canon_evidence.mjs";

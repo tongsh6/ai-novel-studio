@@ -121,7 +121,11 @@ defmodule NovelAgent.Provider.NativeToolExchange do
 
         next = %{
           state
-          | ir: RequestIR.inherit_execution_view(state.ir, actual),
+          | ir:
+              RequestIR.append_committed_messages(
+                state.ir,
+                Execution.committed_messages(execution)
+              ),
             count: state.count + 1,
             result: nil
         }

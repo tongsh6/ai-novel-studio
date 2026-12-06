@@ -164,7 +164,7 @@ defmodule NovelApplication.ExplorationPolicy do
   end
 
   defp continuation_coordinate(
-         "session_adoptions",
+         tool,
          offset,
          %{
            "kind" => "directory",
@@ -175,9 +175,10 @@ defmodule NovelApplication.ExplorationPolicy do
          },
          _facts
        )
-       when offset == start + returned and offset > start and offset < total do
+       when tool in ["session_adoptions", "session_message_search"] and
+              offset == start + returned and offset > start and offset < total do
     %{
-      tool: "session_adoptions",
+      tool: tool,
       kind: "directory",
       query: query,
       next_offset: offset,
@@ -287,8 +288,9 @@ defmodule NovelApplication.ExplorationPolicy do
   def continuation_offset?("archive_read", query),
     do: positive_offset?(ExplorationService.selector("archive_read", String.trim(query)))
 
-  def continuation_offset?("session_adoptions", query),
-    do: positive_offset?(ExplorationService.selector("session_adoptions", query))
+  def continuation_offset?(tool, query)
+      when tool in ["session_adoptions", "session_message_search"],
+      do: positive_offset?(ExplorationService.selector(tool, query))
 
   def continuation_offset?("memory_recall", query),
     do: positive_offset?(ExplorationService.selector("memory_recall", query))
@@ -336,14 +338,15 @@ defmodule NovelApplication.ExplorationPolicy do
       {:ok, %{facet: facet, ref: ref, offset: offset}}
   end
 
-  def continuation_request?("session_adoptions", query, %{
-        tool: "session_adoptions",
+  def continuation_request?(tool, query, %{
+        tool: tool,
         kind: "directory",
         query: search,
         next_offset: offset
       })
-      when is_integer(offset) and offset > 0 do
-    ExplorationService.selector("session_adoptions", query) ==
+      when tool in ["session_adoptions", "session_message_search"] and is_integer(offset) and
+             offset > 0 do
+    ExplorationService.selector(tool, query) ==
       {:ok, %{kind: "directory", query: search, offset: offset}}
   end
 

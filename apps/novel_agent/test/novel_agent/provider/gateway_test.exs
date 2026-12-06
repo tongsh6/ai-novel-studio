@@ -2,6 +2,7 @@ defmodule NovelAgent.Provider.GatewayTest do
   use ExUnit.Case, async: false
 
   alias NovelAgent.CreativeProvider.Real
+  alias NovelAgent.Provider.Execution
   alias NovelAgent.Provider.Gateway
   alias NovelAgent.Provider.InferenceParams
   alias NovelAgent.Provider.RuntimeConfig
@@ -73,8 +74,7 @@ defmodule NovelAgent.Provider.GatewayTest do
   alias NovelTest.TestProviderPrompt
   alias NovelTest.TestRequestIR
 
-  # 生产 Gateway 只接受 canonical RequestIR；旧测试的文本/messages 参数在这里
-  # 转成等价 canonical 消息（文字内容保持原字节），不改任何产品行为。
+  # 先构造 canonical 来源；直接传输测试在调用 Gateway 前显式选择实际请求。
   defp op_ir(text) when is_binary(text), do: TestRequestIR.ir([TestRequestIR.author(text)])
 
   defp op_ir(messages) when is_list(messages) do
@@ -149,7 +149,8 @@ defmodule NovelAgent.Provider.GatewayTest do
       Application.put_env(:novel_agent, :provider, default: :capturing)
 
       try do
-        assert {:ok, %{provider_run: run}} = Gateway.execute(op_ir("hello"))
+        assert {:ok, %{provider_run: run}} =
+                 Gateway.execute(TestRequestIR.selected(op_ir("hello")))
 
         assert_receive {:captured_prompt, %RequestIR{} = captured}
         assert captured.system.identity_ref == SystemIdentity.identity_ref()
@@ -176,9 +177,8 @@ defmodule NovelAgent.Provider.GatewayTest do
       Application.put_env(:novel_agent, :provider, default: :capturing)
 
       try do
-        assert {:ok, _} = Gateway.execute(op_ir("第一次判断调用"))
-        assert {:ok, _} = Gateway.execute(op_ir("第二次判断调用"))
-
+        assert {:ok, _} = Gateway.execute(TestRequestIR.selected(op_ir("第一次判断调用")))
+        assert {:ok, _} = Gateway.execute(TestRequestIR.selected(op_ir("第二次判断调用")))
         assert_receive {:captured_prompt, %RequestIR{} = first}
         assert_receive {:captured_prompt, %RequestIR{} = second}
 
@@ -367,7 +367,10 @@ defmodule NovelAgent.Provider.GatewayTest do
       capture_strata_wire(model: "global-model", purpose_models: %{writer: "writer-model"})
 
       assert {:ok, %{provider_run: run}} =
-               Gateway.execute(routing_tool_ir(), nil, InferenceParams.new(),
+               Gateway.execute(
+                 TestRequestIR.selected(routing_tool_ir()),
+                 nil,
+                 InferenceParams.new(),
                  provider: :strata,
                  purpose: :writer
                )
@@ -381,7 +384,10 @@ defmodule NovelAgent.Provider.GatewayTest do
       capture_strata_wire(model: "global-model", purpose_models: %{writer: "writer-model"})
 
       assert {:ok, %{provider_run: run}} =
-               Gateway.execute(routing_tool_ir(), "explicit-model", InferenceParams.new(),
+               Gateway.execute(
+                 TestRequestIR.selected(routing_tool_ir()),
+                 "explicit-model",
+                 InferenceParams.new(),
                  provider: :strata,
                  purpose: :writer
                )
@@ -398,7 +404,10 @@ defmodule NovelAgent.Provider.GatewayTest do
       )
 
       assert {:ok, %{provider_run: run}} =
-               Gateway.execute(routing_tool_ir(), nil, InferenceParams.new(),
+               Gateway.execute(
+                 TestRequestIR.selected(routing_tool_ir()),
+                 nil,
+                 InferenceParams.new(),
                  provider: :strata,
                  purpose: :writer,
                  route_hint: :fact_inventory
@@ -413,7 +422,10 @@ defmodule NovelAgent.Provider.GatewayTest do
       capture_strata_wire(model: nil)
 
       assert {:ok, _execution} =
-               Gateway.execute(routing_tool_ir(), nil, InferenceParams.new(),
+               Gateway.execute(
+                 TestRequestIR.selected(routing_tool_ir()),
+                 nil,
+                 InferenceParams.new(),
                  provider: :strata,
                  purpose: :writer
                )
@@ -426,13 +438,19 @@ defmodule NovelAgent.Provider.GatewayTest do
       RuntimeConfig.put_provider_config(:stub, purpose_models: %{writer: "m-d6-writer"})
 
       assert {:ok, %{provider_run: %{model: "m-d6-writer"}}} =
-               Gateway.execute(op_ir("d6 route"), nil, InferenceParams.new(),
+               Gateway.execute(
+                 TestRequestIR.selected(op_ir("d6 route")),
+                 nil,
+                 InferenceParams.new(),
                  provider: :stub,
                  purpose: :writer
                )
 
       assert {:ok, %{provider_run: %{model: model}}} =
-               Gateway.execute(op_ir("d6 route"), nil, InferenceParams.new(),
+               Gateway.execute(
+                 TestRequestIR.selected(op_ir("d6 route")),
+                 nil,
+                 InferenceParams.new(),
                  provider: :stub,
                  purpose: :conversation
                )
@@ -446,7 +464,10 @@ defmodule NovelAgent.Provider.GatewayTest do
       )
 
       assert {:ok, %{provider_run: %{model: "m-d6-inventory"}}} =
-               Gateway.execute(op_ir("d6 route"), nil, InferenceParams.new(),
+               Gateway.execute(
+                 TestRequestIR.selected(op_ir("d6 route")),
+                 nil,
+                 InferenceParams.new(),
                  provider: :stub,
                  purpose: :tool,
                  route_hint: :fact_inventory
@@ -457,7 +478,10 @@ defmodule NovelAgent.Provider.GatewayTest do
       RuntimeConfig.put_provider_config(:stub, purpose_models: %{writer: "m-d6-writer"})
 
       assert {:ok, %{provider_run: %{model: "m-explicit"}}} =
-               Gateway.execute(op_ir("d6 route"), "m-explicit", InferenceParams.new(),
+               Gateway.execute(
+                 TestRequestIR.selected(op_ir("d6 route")),
+                 "m-explicit",
+                 InferenceParams.new(),
                  provider: :stub,
                  purpose: :writer
                )
@@ -465,7 +489,10 @@ defmodule NovelAgent.Provider.GatewayTest do
 
     test "empty table and unrouted purposes follow the global default untouched" do
       assert {:ok, %{provider_run: %{model: unrouted}}} =
-               Gateway.execute(op_ir("d6 route"), nil, InferenceParams.new(),
+               Gateway.execute(
+                 TestRequestIR.selected(op_ir("d6 route")),
+                 nil,
+                 InferenceParams.new(),
                  provider: :stub,
                  purpose: :writer
                )
@@ -473,7 +500,10 @@ defmodule NovelAgent.Provider.GatewayTest do
       RuntimeConfig.put_provider_config(:stub, purpose_models: %{evaluator: "m-d6-eval"})
 
       assert {:ok, %{provider_run: %{model: ^unrouted}}} =
-               Gateway.execute(op_ir("d6 route"), nil, InferenceParams.new(),
+               Gateway.execute(
+                 TestRequestIR.selected(op_ir("d6 route")),
+                 nil,
+                 InferenceParams.new(),
                  provider: :stub,
                  purpose: :writer
                )
@@ -531,7 +561,10 @@ defmodule NovelAgent.Provider.GatewayTest do
                  })
 
         assert Gateway.provider_metadata() == %{provider: :deepseek, model: "deepseek-v4-pro"}
-        assert {:ok, %{content: "runtime deepseek"}} = Gateway.complete(op_ir("hello"))
+
+        assert {:ok, %{content: "runtime deepseek"}} =
+                 Gateway.complete(TestRequestIR.selected(op_ir("hello")))
+
         assert_receive {:body, body}
         assert body.model == "deepseek-v4-pro"
         assert body.stream == true
@@ -829,7 +862,10 @@ defmodule NovelAgent.Provider.GatewayTest do
                 output: output,
                 result: result
               }} =
-               Gateway.execute(op_ir("hello novel"), nil, %InferenceParams{},
+               Gateway.execute(
+                 TestRequestIR.selected(op_ir("hello novel")),
+                 nil,
+                 %InferenceParams{},
                  purpose: :writer,
                  provider_call_ref: "pcall_gateway_test",
                  owner_refs: %{"run_ref" => "run_gateway_test", "step_ref" => "step_gateway_test"}
@@ -878,7 +914,10 @@ defmodule NovelAgent.Provider.GatewayTest do
                 output: output,
                 error: error
               }} =
-               Gateway.execute(op_ir("hello novel"), nil, %InferenceParams{},
+               Gateway.execute(
+                 TestRequestIR.selected(op_ir("hello novel")),
+                 nil,
+                 %InferenceParams{},
                  provider: :missing_provider,
                  provider_call_ref: "pcall_gateway_error"
                )
@@ -910,7 +949,10 @@ defmodule NovelAgent.Provider.GatewayTest do
                 output: output,
                 result: result
               }} =
-               Gateway.execute(op_ir("adapter boundary"), nil, %InferenceParams{},
+               Gateway.execute(
+                 TestRequestIR.selected(op_ir("adapter boundary")),
+                 nil,
+                 %InferenceParams{},
                  provider: :execute_only,
                  purpose: :tool,
                  provider_call_ref: "pcall_execute_only"
@@ -937,7 +979,9 @@ defmodule NovelAgent.Provider.GatewayTest do
     end
 
     test "returns echo content from stub" do
-      assert {:ok, %{content: content}} = Gateway.complete(op_ir("hello novel"))
+      assert {:ok, %{content: content}} =
+               Gateway.complete(TestRequestIR.selected(op_ir("hello novel")))
+
       assert content =~ "hello novel"
       refute content =~ "[stub]"
     end
@@ -955,7 +999,9 @@ defmodule NovelAgent.Provider.GatewayTest do
       try do
         prompt = "hello novel secret-marker"
 
-        assert {:ok, %{content: content}} = Gateway.complete(op_ir(prompt))
+        assert {:ok, %{content: content}} =
+                 Gateway.complete(TestRequestIR.selected(op_ir(prompt)))
+
         assert content != ""
         refute content =~ "[stub]"
 
@@ -981,79 +1027,10 @@ defmodule NovelAgent.Provider.GatewayTest do
       end
     end
 
-    test "works with empty prompt" do
-      assert {:ok, %{content: content}} = Gateway.complete(op_ir(""))
-      assert content != ""
-      refute content =~ "[stub]"
-    end
-
-    test "stub creative items preserve nonce without leaking prompt headings" do
-      author = "请生成第01章：底层灵气账单正文草稿"
-
-      assert {:ok, ir} =
-               Real.request_ir(%CreativeRequest{
-                 request_id: "gateway-stub-prose",
-                 tool_name: "prose_writing",
-                 artifact_type: :prose_fragment,
-                 creative_brief: author,
-                 source_turn_ref: "turn:gateway-prose",
-                 source_input_ref: "turn:gateway-prose",
-                 context_text: "## 当前作品上下文\n- id: 8cde8315-0208-4308-8422-6a1a75a1234d",
-                 task:
-                   AuthoringTaskFixtures.prose_task(%{
-                     author_words: author,
-                     source: %{kind: :author_action, ref: "turn:gateway-prose"},
-                     source_refs: ["turn:gateway-prose"]
-                   })
-               })
-
-      assert {:ok,
-              %{
-                content: "",
-                tool_calls: [
-                  %{name: "submit_tentative_artifact", arguments: %{items: [item]}}
-                ]
-              }} = Gateway.complete(ir)
-
-      assert item["body"] =~ "8cde8315"
-      assert item["body"] =~ "灵气账单"
-      refute item["body"] =~ "## 当前作品上下文"
-      refute item["body"] =~ "用户创作简述"
-    end
-
-    test "stub character_seed returns a role dossier instead of prose-shaped filler" do
-      author = "请设计一个稽查官 CHAR9X7"
-
-      assert {:ok, ir} =
-               Real.request_ir(%CreativeRequest{
-                 request_id: "gateway-stub-character",
-                 tool_name: "character_design",
-                 artifact_type: :character_seed,
-                 creative_brief: author,
-                 source_turn_ref: "turn:gateway-character",
-                 source_input_ref: "turn:gateway-character",
-                 context_text: "## 现有角色\n- 白露：黑市掮客",
-                 task:
-                   AuthoringTaskFixtures.task(:character_design, %{
-                     author_words: author,
-                     source: %{kind: :author_action, ref: "turn:gateway-character"},
-                     source_refs: ["turn:gateway-character"]
-                   })
-               })
-
-      assert {:ok,
-              %{
-                content: "",
-                tool_calls: [
-                  %{name: "submit_tentative_artifact", arguments: %{items: [item]}}
-                ]
-              }} = Gateway.complete(ir)
-
-      assert item["title"] =~ "沈砚"
-      assert item["body"] =~ "定位："
-      assert item["body"] =~ "语言风格："
-      assert item["body"] =~ "CHAR9X7"
-      refute item["body"] =~ "夜色压在"
+    test "empty author input is rejected at source preparation before execution" do
+      assert {:error,
+              %{error: %{type: :provider_execution_not_admitted, reason: :invalid_text_block}}} =
+               Execution.execute(op_ir(""))
     end
   end
 
@@ -1086,7 +1063,9 @@ defmodule NovelAgent.Provider.GatewayTest do
       )
 
       try do
-        assert {:ok, %{content: "deepseek ok"}} = Gateway.complete(op_ir("hello"))
+        assert {:ok, %{content: "deepseek ok"}} =
+                 Gateway.complete(TestRequestIR.selected(op_ir("hello")))
+
         assert_receive {:deepseek_body, body}
         assert body.model == "deepseek-v4-flash"
         assert body.stream == true
@@ -1120,7 +1099,9 @@ defmodule NovelAgent.Provider.GatewayTest do
       """
 
       try do
-        assert {:ok, %{content: content}} = Gateway.complete(op_ir(prompt))
+        assert {:ok, %{content: content}} =
+                 Gateway.complete(TestRequestIR.selected(op_ir(prompt)))
+
         assert content =~ "已生成角色设定草案"
         refute content =~ "\"frame_type\""
         refute content =~ "\"candidate_directions\""
@@ -1164,7 +1145,7 @@ defmodule NovelAgent.Provider.GatewayTest do
                       arguments: %{"items" => [item], "self_report" => self_report}
                     }
                   ]
-                }} = Gateway.complete(ir)
+                }} = Gateway.complete(TestRequestIR.selected(ir))
 
         assert item["title"] =~ "底层灵气账单"
         assert item["body"] =~ "灵气账单"
@@ -1186,7 +1167,7 @@ defmodule NovelAgent.Provider.GatewayTest do
       old = Application.get_env(:novel_agent, :provider)
       Application.put_env(:novel_agent, :provider, default: :nonexistent)
 
-      result = Gateway.complete(op_ir("test"))
+      result = Gateway.complete(TestRequestIR.selected(op_ir("test")))
       assert {:error, error} = result
       assert is_map(error)
       assert error.type == :provider_internal

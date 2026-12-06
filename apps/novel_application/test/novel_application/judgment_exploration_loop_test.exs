@@ -121,8 +121,13 @@ defmodule NovelApplication.JudgmentExplorationLoopTest do
 
     assert observed_prompt
 
-    assert Enum.take(observed_prompt.messages, length(first_prompt_map.messages)) ==
-             first_prompt_map.messages
+    first_evidence = Enum.reject(first_prompt_map.messages, &(&1.role == "scope_update"))
+    observed_evidence = Enum.reject(observed_prompt.messages, &(&1.role == "scope_update"))
+    assert Enum.take(observed_evidence, length(first_evidence)) == first_evidence
+    assert observed_prompt.system == first_prompt_map.system
+
+    assert RequestIR.Scope.active_supply(observed_prompt).versions["scope_revision"] >
+             RequestIR.Scope.active_supply(first_prompt_map).versions["scope_revision"]
 
     [observation_block] = observation_blocks(observed_prompt)
 
@@ -804,25 +809,35 @@ defmodule NovelApplication.JudgmentExplorationLoopTest do
     refs = third_prompt_map.refs.observation_refs
     assert Enum.all?([page1_observation_ref, page2_observation_ref], &(&1 in refs))
 
-    assert Enum.take(third_prompt_map.messages, length(second_prompt_map.messages)) ==
-             second_prompt_map.messages
+    # Actual supply can replace superseded runtime scopes; author bytes,
+    # native exchanges and the stable system remain a strict prefix.
+    stable = fn prompt -> Enum.reject(prompt.messages, &(&1.role == "scope_update")) end
+    assert third_prompt_map.system == second_prompt_map.system
 
-    # G7：scope 只追加、旧版本仅作历史证据；「最新 scope」必须取最后一条，
-    # 不能取首条（首条是探索开放时的历史版本，目录仍在文本里）。
-    latest_scope =
-      third_prompt_map.messages
-      |> Enum.filter(&(&1.role == "scope_update"))
-      |> List.last()
+    assert Enum.take(stable.(third_prompt_map), length(stable.(second_prompt_map))) ==
+             stable.(second_prompt_map)
 
-    assert latest_scope
+    latest_scope = RequestIR.Scope.active_supply(third_prompt_map)
+    prior_scope = RequestIR.Scope.active_supply(second_prompt_map)
+    assert latest_scope.versions["scope_revision"] > prior_scope.versions["scope_revision"]
 
     revisions =
       for %{role: "scope_update", versions: versions} <- third_prompt_map.messages,
           do: versions["scope_revision"]
 
-    assert revisions == Enum.to_list(1..length(revisions))
-    assert latest_scope.versions["scope_revision"] == List.last(revisions)
+    assert revisions == Enum.sort(Enum.uniq(revisions))
     assert latest_scope.versions["scope_revision"] >= 3
+
+    # Selection never deletes the source's previously committed scope history.
+    canonical = reply_result.stage_state.judgment_transcript
+
+    canonical_revisions =
+      for %{role: "scope_update", versions: versions} <- canonical.messages,
+          do: versions["scope_revision"]
+
+    for %{role: "scope_update", versions: versions} <- second_prompt_map.messages do
+      assert versions["scope_revision"] in canonical_revisions
+    end
 
     latest_content = TestProviderPrompt.scope_content(third_prompt_map)
     exploration = latest_content["operation"]["exploration"]

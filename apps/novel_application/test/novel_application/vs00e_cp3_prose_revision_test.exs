@@ -2,14 +2,12 @@ defmodule NovelApplication.VS00ECP3ProseRevisionTest do
   @moduledoc """
   VS-00E CP3：按质量发现重写（revise_from_findings）。
 
-  覆盖：本轮有发现 + 待采纳正文 → 暴露 revise_from_findings 动作；动作经 DialogueGateway
-  产出一个新的 tentative 修订草稿（原草稿保留、不自动采纳、不自我递归评估）；修订请求保留
-  原生 Scope 材料与角色规则；反“凭空发明动作”。
+  覆盖真实正文交付的质量发现、待采纳候选与 revise_from_findings 动作绑定。
+  持久受理和修订执行由现役 AgentRun 产品测试验证。
   """
   use ExUnit.Case, async: true
 
   alias NovelAgent.Provider.Execution
-  alias NovelApplication.DialogueGateway
   alias NovelApplication.TestAgenticLoopFixtures
   alias NovelApplication.TurnExecutionService
   alias NovelDomain.AssemblyPolicy
@@ -187,26 +185,6 @@ defmodule NovelApplication.VS00ECP3ProseRevisionTest do
     assert revise.enabled == true
     # 携带本轮发现引用，供前端/服务知道要处理哪些问题
     assert "qf_cp3_uniform" in revise.quality_finding_refs
-  end
-
-  test "quality revision has no synchronous model execution bypass" do
-    source = run_prose_turn()
-    action = revise_action(source)
-
-    input = %AuthorActionInput{
-      input_id: "retired-sync",
-      source_turn_ref: source.turn_id,
-      action_id: action.action_id,
-      action_type: action.action_type,
-      target_ref: action.target_ref,
-      idempotency_key: action.idempotency_key,
-      payload: %{"quality_finding_refs" => action.quality_finding_refs}
-    }
-
-    assert {:error, :retired_synchronous_revision} =
-             DialogueGateway.handle_action(input, source, %Execution{
-               result_fn: fn _ -> flunk("must use committed author action") end
-             })
   end
 
   defp revise_action(turn_result) do

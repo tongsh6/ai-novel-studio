@@ -28,14 +28,9 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
   # 仅 test-support 慢延迟（不改生产 provider runtime），产出普通回复、不触发 slow_work_switch 语义。
   @archive_slow_delay_ms 6_000
   @archive_slow_marker "AU12SLOW"
-  @agent_cancel_slow_delay_ms 3_000
-  @agent_cancel_slow_marker "UA01CP6SLOW"
   @author_reasoning_chunk_delay_ms 25
   @invalid_frame_marker "AU01BADFRAME"
-  @candidate_context_marker "AU02CTX"
-  @tool_failure_marker "AU04FAILTOOL"
   @provider_failure_marker "UA01PROVIDERFAIL"
-  @awaiting_author_steer_marker "UA01AWAITSTEER"
   # B17 真实页面短验收：仅测试替身按 harness env 注入正文超时；作者缩小范围后，
   # 以当前任务显式绑定的作者原话判定恢复，不依赖派生简报或历史字面命中。
   @writer_timeout_env "SLICE_VERIFY_WRITER_TIMEOUT"
@@ -68,26 +63,15 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
 
   defstruct []
 
-  # test-support 确定性 fixture 入口（不是 Provider behaviour callback）。
-  # execute/5 与它共用 run_fixture，不存在第二套执行语义；application 测试当前
-  # 直接调它取确定性 Result，迁移调用点后随行为测试收敛删除。
-  @doc false
-  def complete(state, model, prompt, params) do
-    run_fixture(state, model, prompt, params, nil)
-  end
-
   # 单次 fixture 执行与记录的唯一路径：fixture 入口与 execute/5 都从这里进出，
   # 一次调用只写一条同次请求/响应配对。直接 fixture 没有执行 ctx，引用保持未绑定。
-  defp run_fixture(state, model, prompt, params, ctx) do
+  defp run_fixture(state, model, %RequestIR{} = prompt, params, ctx) do
     prompt_text = prompt_text(prompt)
 
     result =
       case SliceVerifyQualityRevision.transport_failure(prompt, ctx) do
         nil ->
-          case author_behavior_result(prompt, prompt_text) do
-            nil -> complete_core(state, model, prompt, params, prompt_text)
-            {:ok, result} -> {:ok, result}
-          end
+          complete_core(state, model, prompt, params, prompt_text)
 
         failure ->
           failure
@@ -234,148 +218,19 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     do:
       {:error, %{type: :provider_error, message: "planning fixture: #{reason}", retryable: false}}
 
-  # B70/B73：corpus-aware 确定性分支（仅当 harness 设置 AUTHOR_BEHAVIOR_CORPUS_JSON）。
-  # 命中冻结表达时只返回 fixture 声明的 reply/ask_author/execute 刺激；
-  # 不写产品事实，不改变其它 prompt 的既有替身路径。产品 runtime 不读取该 env。
   defp complete_core(_state, _model, prompt, _params, prompt_text) do
     maybe_delay_su02_slow_work_switch(prompt_text)
     maybe_delay_archive_slow(prompt_text)
-    maybe_delay_agent_cancel(prompt_text)
 
     with :ok <- maybe_fail_provider_execution_prompt(prompt_text),
-         :ok <- maybe_fail_tool_failure_prompt(prompt),
          :ok <- maybe_fail_summary_prompt(prompt_text),
          :ok <- maybe_fail_writer_timeout_prompt(prompt) do
       response_result(prompt, prompt_text) |> native_prose_result(prompt)
     end
   end
 
-  @author_behavior_env "AUTHOR_BEHAVIOR_CORPUS_JSON"
-
-  # 刺激源与判据独立（external acceptance design §196）：只读 fixtures.yml 导出的
-  # “表达→最小动作”映射，不读 case expected/oracle；判卷由 author_behavior oracle 独立完成。
-  defp author_behavior_result(prompt, prompt_text) do
-    match_text =
-      if judgment_prompt?(prompt, prompt_text),
-        do: judgment_author_input(prompt),
-        else: prompt_text
-
-    with path when is_binary(path) and path != "" <- System.get_env(@author_behavior_env),
-         fixtures when is_list(fixtures) and fixtures != [] <- author_behavior_fixtures(path),
-         %{"action" => _action} = fixture <-
-           Enum.find(fixtures, fn entry -> String.contains?(match_text, entry["expression"]) end),
-         true <- judgment_prompt?(prompt, prompt_text) do
-      author_behavior_stimulus(fixture, prompt)
-    else
-      _ -> nil
-    end
-  end
-
-  defp author_behavior_stimulus(%{"action" => "reply"} = fixture, _prompt_text) do
-    text = Map.get(fixture, "reply_text", "（B70 确定性语料回放）已按当前作品事实处理，本轮不写作品事实。")
-    {:ok, Result.new(text)}
-  end
-
-  defp author_behavior_stimulus(%{"action" => "ask_author"}, _prompt_text) do
-    {:ok,
-     Result.new("", nil,
-       tool_calls: [
-         %{
-           id: "tool-b70-ask-author",
-           name: "ask_author",
-           arguments: %{
-             "question" => "请具体说明要处理的作品对象、章节与期望结果；我会按真实目标继续。",
-             "options" => []
-           }
-         }
-       ]
-     )}
-  end
-
-  defp author_behavior_stimulus(
-         %{"action" => "execute", "capability" => capability} = fixture,
-         prompt_text
-       ) do
-    expression = Map.fetch!(fixture, "expression")
-
-    arguments = %{
-      "action" => "execute",
-      "capability" => capability,
-      "dialogue_goal" => Map.get(fixture, "dialogue_goal", expression)
-    }
-
-    arguments =
-      if capability == "world_building",
-        do:
-          Map.put(
-            arguments,
-            "artifact_type",
-            Map.get(fixture, "artifact_type") || fixture_world_artifact_type(expression)
-          ),
-        else: arguments
-
-    arguments =
-      if capability == "prose_writing" do
-        {intent, _, raw} = prose_plan_authoring_coordinate(expression, [])
-
-        Map.merge(arguments, %{
-          "authoring_intent" => intent,
-          "requested_chapter_raw" => raw,
-          "target_word_count" => author_target_word_count(expression)
-        })
-      else
-        arguments
-      end
-
-    {:ok,
-     Result.new("我会按本轮要求生成待采纳候选，供你审阅后决定是否保存。", nil,
-       tool_calls: [
-         %{
-           id: "tool-b73-execute",
-           name: "judgment_decision",
-           arguments:
-             author_behavior_pending_arguments(arguments, fixture, prompt_text, capability)
-         }
-       ]
-     )}
-  end
-
-  defp author_behavior_stimulus(_fixture, _prompt_text), do: nil
-
-  defp author_behavior_pending_arguments(arguments, fixture, prompt_text, capability)
-       when capability in ["revise_pending_artifact", "discard_pending_artifact"] do
-    role = Map.get(fixture, "target_role", "original")
-
-    target =
-      prompt_text
-      |> PendingDialogueInput.candidates()
-      |> Enum.find(fn entry ->
-        if role == "revision",
-          do: not is_nil(entry.revision_of),
-          else: is_nil(entry.revision_of)
-      end)
-
-    Map.put(arguments, "pending_artifact_ref", target && target.ref)
-  end
-
-  defp author_behavior_pending_arguments(arguments, _fixture, _prompt_text, _capability),
-    do: arguments
-
-  defp author_behavior_fixtures(path) do
-    case File.read(path) do
-      {:ok, raw} ->
-        case Jason.decode(raw) do
-          {:ok, %{"fixtures" => fixtures}} when is_list(fixtures) -> fixtures
-          _ -> []
-        end
-
-      _ ->
-        []
-    end
-  end
-
   @impl true
-  def execute(state, model, prompt, params, ctx) do
+  def execute(state, model, %RequestIR{} = prompt, params, ctx) do
     initial_events = AdapterExecution.initial_events(ctx)
     AdapterExecution.emit_events(ctx, initial_events, :running)
 
@@ -408,11 +263,10 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     end
   end
 
-  # B71 R2 预览页面证据：仅 test-support harness 使用的确定性结果入口。
-  # 返回与 execute/5 相同的结果事实，但不发事件、不做生命周期物化——事件发送与
-  # 传输由调用方按真实链路负责（StreamingSliceVerify 经 OpenAI-compatible SSE）。
+  # Deterministic result boundary for product tests and the native streaming fixture.
+  # Transport/terminal events remain the responsibility of the actual execution caller.
   @doc false
-  def fixture_result(state, model, prompt, params, ctx) do
+  def fixture_result(state, model, %RequestIR{} = prompt, params, ctx) do
     run_fixture(state, model, prompt, params, ctx)
   end
 
@@ -473,22 +327,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
       String.contains?(prompt, "请用 1-2 句自然中文")
   end
 
-  defp maybe_fail_tool_failure_prompt(prompt) do
-    if tool_failure_prompt?(TestProviderPrompt.operation_text(prompt)) and
-         WireToolFacts.active_tool_name(prompt) == "submit_tentative_artifact" do
-      {:error,
-       %{
-         type: :provider_error,
-         message: "AU04FAILTOOL fixture provider failure"
-       }}
-    else
-      :ok
-    end
-  end
-
-  # 豁免内部机械准备类调用（路由/决策/计划起草/修订）：失败标记的设计缝是
-  # 对话自身的回应（frame）调用——「作者消息正常进入运行，创作引擎调用失败，
-  # 被吸收为安全回复」。路由是 Order 62 引入的 run 内第一调用，同类豁免。
   # D3：摘要生成定向失败注入——正文含 D3SUMFAIL（经章标题→创作主语进正文第二句）时
   # 仅摘要调用失败，writer/评审不受影响；断供自愈场景以此制造缺口。
   defp maybe_fail_summary_prompt(prompt_text) do
@@ -522,25 +360,13 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     Usage.new(input_tokens, output_tokens, "slice-verify-model", 0)
   end
 
-  @quality_eval_fail_marker "VS00EEVALFAIL"
-  # 中文降级标记：放进章节摘要时不会被 opening_body 的随机标识符回显（random_identifier_tokens
-  # 只取字母数字混合 token），因此能进入 evaluator prompt 触发降级，却不污染用户可见正文。
-  @quality_eval_fail_marker_cn "评审故障演练"
-
   defp quality_evaluator_prompt?(prompt) do
     String.contains?(prompt, "质量评审") and String.contains?(prompt, "findings")
   end
 
-  # 默认空 findings（评审完成、无语义问题）；形式分析器召回 action-beat 候选时，由本
-  # test-support evaluator 确认为机械重复；prompt 含 fail-marker 时返回非法 JSON →
-  # evaluator 两次解析失败 → review_status unavailable（复现诚实降级）。
+  # 确定性质量响应仅提供实际业务场景需要的 finding 刺激。
   defp quality_evaluator_response(prompt) do
-    if String.contains?(prompt, @quality_eval_fail_marker) or
-         String.contains?(prompt, @quality_eval_fail_marker_cn) do
-      "evaluator 故意返回的非 JSON 文本 #{@quality_eval_fail_marker}"
-    else
-      Jason.encode!(%{"findings" => List.wrap(quality_evaluator_finding(prompt))})
-    end
+    Jason.encode!(%{"findings" => List.wrap(quality_evaluator_finding(prompt))})
   end
 
   defp quality_evaluator_finding(prompt) do
@@ -732,8 +558,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     Projection.system_text(ir.system) <> "\n\n" <> text
   end
 
-  defp recognition_text(_prompt, text), do: text
-
   defp general_response_result(prompt, prompt_text) do
     planning_tool = WireToolFacts.planning_tool(prompt)
 
@@ -781,13 +605,10 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     end
   end
 
-  defp ordinary_judgment_result(prompt, prompt_text) do
-    # 统一当前材料视图：只带当前 scope（或本轮无 scope 请求）与当前作者原话，
-    # 不再把扁平历史传给后续意图/目标逻辑，避免旧 scope 或作者引用 JSON 被当授权。
-    #
-    material = PendingDialogueInput.material_text(prompt, prompt_text)
+  defp ordinary_judgment_result(%RequestIR{} = prompt, _prompt_text) do
+    material = PendingDialogueInput.material_text(prompt)
     input = current_planning_author(prompt)
-    ir = request_ir(prompt)
+    ir = prompt
 
     cond do
       chapter = bound_chapter_result(prompt, input) ->
@@ -2274,17 +2095,9 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     end
   end
 
-  defp maybe_delay_agent_cancel(prompt_text) do
-    if String.contains?(prompt_text, @agent_cancel_slow_marker) do
-      Process.sleep(@agent_cancel_slow_delay_ms)
-    end
-  end
-
   defp slow_work_switch_prompt?(prompt) do
     prompt |> author_input_text() |> String.contains?(@slow_work_switch_marker)
   end
-
-  defp tool_failure_prompt?(prompt), do: String.contains?(prompt, @tool_failure_marker)
 
   defp quality_diagnosis_prompt?(prompt) do
     text = author_input_text(prompt)
@@ -2338,13 +2151,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     ]) and contains_any?(text, ["角色", "人物", "主角", "林烬", "他", "她"])
   end
 
-  defp candidate_context_followup_prompt?(prompt) do
-    author_text = author_input_text(prompt)
-
-    contains_any?(author_text, ["开场冲突", "继续沿着这个方向", "沿着这个方向"]) and
-      candidate_context_nonce(prompt) != nil
-  end
-
   defp frame_message(true, _quality_diagnosis, _meta_discussion, _exploratory, prompt) do
     nonce =
       prompt
@@ -2367,14 +2173,8 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     "可以。之后我会先和你讨论方案、取舍与风险；只有你明确要求生成时，才进入创作执行。"
   end
 
-  defp frame_message(false, false, false, false, prompt) do
-    if candidate_context_followup_prompt?(prompt) do
-      nonce = candidate_context_nonce(prompt)
-      "沿着人物动机 #{nonce} 这个方向，开场冲突可以从主角想要突破规则、却必须先承受代价开始。"
-    else
-      "可以，我们先围绕小说创作方向聊下去。"
-    end
-  end
+  defp frame_message(false, false, false, false, _prompt),
+    do: "可以，我们先围绕小说创作方向聊下去。"
 
   # B40 CP1（判断纪元重锚）：旧 envelope 的「缺章节摘要」标记已随帧纪元退役。
   # 质量诊断是否缺当前章材料，只按真实判断 prompt 的作品事实口径判定：
@@ -2389,34 +2189,14 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
          (String.contains?(text, "正文统计：") and String.contains?(text, "已写 0 章")))
   end
 
-  defp candidate_directions(true, prompt) do
-    author_text = author_input_text(prompt)
-    high_risk? = contains_any?(author_text, ["高风险", "覆盖主线", "重写设定", "推翻设定"])
-
-    context_nonce =
-      author_text
-      |> random_identifier_tokens()
-      |> Enum.find(&String.starts_with?(&1, @candidate_context_marker))
-
-    first =
-      if high_risk? do
-        %{
-          title: "高风险主线覆盖",
-          pitch: "直接覆盖既有主线设定，需要作者再次确认后才能采用。",
-          tone_tags: ["主线", "高风险"],
-          risk_hint: "high"
-        }
-      else
-        %{
-          title: if(context_nonce, do: "人物动机 #{context_nonce}", else: "人物动机"),
-          pitch: "从主角最想得到但最难承受的东西切入。",
-          tone_tags: ["人物", "冲突"],
-          risk_hint: "low"
-        }
-      end
-
+  defp candidate_directions(true, _prompt) do
     [
-      first,
+      %{
+        title: "人物动机",
+        pitch: "从主角最想得到但最难承受的东西切入。",
+        tone_tags: ["人物", "冲突"],
+        risk_hint: "low"
+      },
       %{
         title: "世界规则",
         pitch: "先确定一个会持续制造选择压力的规则。",
@@ -2424,13 +2204,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
         risk_hint: "low"
       }
     ]
-  end
-
-  defp candidate_context_nonce(prompt) do
-    prompt
-    |> prompt_text()
-    |> random_identifier_tokens()
-    |> Enum.find(&String.starts_with?(&1, @candidate_context_marker))
   end
 
   defp tool_narration_response(prompt) do
@@ -2769,9 +2542,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     _kind, _reason -> :ok
   end
 
-  # 记录边界只写实际收到的请求：canonical IR 记录真实版本/消息/工具/projection，
-  # 非 IR 请求如实标记为 text/v1；落盘前仅裁剪既定 private 字段，不改原请求。
-  # 本地 fixture 不伪装成 HTTP 响应，也不把重建的文本视图写成实际请求。
+  # Record only the actual canonical request, excluding private provider state.
   defp exchange_record(prompt_text, prompt, model, params, ctx, result) do
     request = request_record(prompt, prompt_text)
     refs = execution_refs(ctx)
@@ -2813,32 +2584,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
       tool_choice: RequestIR.Tools.tool_choice(ir)
     }
   end
-
-  defp request_record(prompt, _prompt_text) when is_binary(prompt) do
-    %{format: "text/v1", prompt: prompt, body: %{text: prompt}, tools: [], tool_choice: nil}
-  end
-
-  defp request_record(prompt, _prompt_text) when is_list(prompt) or is_map(prompt) do
-    messages = request_messages(prompt)
-    tools = WireToolFacts.specs(prompt)
-    tool_choice = WireToolFacts.choice(prompt)
-
-    %{
-      format: "text/v1",
-      prompt: nil,
-      body: %{messages: prune_private(messages), tools: tools, tool_choice: tool_choice},
-      tools: tools,
-      tool_choice: tool_choice
-    }
-  end
-
-  defp request_record(_prompt, _prompt_text) do
-    %{format: "text/v1", prompt: nil, body: %{}, tools: [], tool_choice: nil}
-  end
-
-  defp request_messages(%{messages: messages}) when is_list(messages), do: messages
-  defp request_messages(messages) when is_list(messages), do: messages
-  defp request_messages(_prompt), do: []
 
   # 只裁既定 private 字段；其余消息/工具/参数保持实际请求原样。
   defp prune_private(messages) when is_list(messages) do
@@ -3435,8 +3180,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
   defp judgment_prompt?(%RequestIR{} = prompt, _text),
     do: Enum.any?(WireToolFacts.specs(prompt), &(&1.name == "judgment_decision"))
 
-  defp judgment_prompt?(_prompt, text), do: String.contains?(text, "创作判断器")
-
   # B71/G5：作者资料/候选处置是同一类“当前材料意图”，优先于内容里的角色/设定
   # 名词识别，也优先于泛化章节进度匹配。唯一分流点只区分登记原文、修订/放弃候选、
   # 查询资料/候选处置状态；只读当前作者原话与当前 scope 供给状态，不读 DB/ctx，
@@ -3531,9 +3274,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
       message_state_request?(source) ->
         {"reply", nil, false}
 
-      String.contains?(author_text, @awaiting_author_steer_marker) ->
-        {"await_author", nil, false}
-
       # B23 CP5 fixture：仅 test-support env 开启且作者请求带标记时，判断①判 plan
       # → 主 Agent 计划工具（全只读计划起草/修订由下方 packet 分支给出）。
       plan_exhaust_plan_verdict?(prompt) ->
@@ -3583,8 +3323,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     else
       exploratory =
         not explicit_no_candidate_text?(String.downcase(author_text)) and
-          exploratory_prompt_text?(author_text) and
-          not candidate_context_followup_prompt?(prompt)
+          exploratory_prompt_text?(author_text)
 
       {"reply", nil, exploratory}
     end
@@ -3613,15 +3352,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
       ir
       |> current_observations()
       |> Enum.find_value(&matching_observation_summary(&1, tool, query))
-    end
-  end
-
-  # 非 canonical 请求（legacy 文本）只能在确有旧探索观察段、且作者目标工具可识别时
-  # 复用该段；canonical 不读任何文本观察段，避免作者原文里的旧段头被当观察。
-  defp current_observation_summary(prompt, nil) do
-    if is_binary(explore_tool_for(judgment_author_input(prompt))) and
-         String.contains?(prompt, "## 探索观察") do
-      exploration_observation_section(prompt)
     end
   end
 
@@ -3662,12 +3392,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
       end
     end
   end
-
-  # B71 R1 适配：canonical IR 把观察放在结构化 observation block；旧判断替身
-  # （全章分页读取）按渲染文本识别观察段。这里为 IR 提供同一观察事实的只读视图，
-  # 仅用于 test-support 替身识别，不伪造/改写真实请求或记录。
-  defp request_ir(%NovelCommon.RequestIR{} = ir), do: ir
-  defp request_ir(_prompt), do: nil
 
   defp ir_observation_summaries(%NovelCommon.RequestIR{} = ir) do
     ir
@@ -3785,7 +3509,7 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
         (contains_any?(author, ["章", "正文"]) and chapter_revision_intent?(author))
 
     needs_chapters and is_nil(TestProviderPrompt.archive_directory_entries(prompt, "chapters")) and
-      explore_context?("", request_ir(prompt), "archive_read")
+      explore_context?("", prompt, "archive_read")
   end
 
   defp full_read_last_observation(_prompt, %RequestIR{} = ir) do
@@ -3888,22 +3612,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     else
       "我检索了正文中与「#{term}」相关的段落，依据如下：\n\n#{String.trim(cited_line)}\n\n" <>
         "以上就是正文里关于「#{term}」的既有事实。"
-    end
-  end
-
-  # B30 CP4 回归修复：探索观察段之后还可能跟「当前可用操作/消息处置 JSON/作者输入」等
-  # B30 新增段；旧实现 split 后取整段尾，会把 session_adoptions JSON（其中 author_inputs
-  # 文本含模型引用词「第02章」）误当作观察引用。这里只取观察段本身（到下一个 ## 段头）。
-  defp exploration_observation_section(prompt) do
-    case String.split(prompt, "## 探索观察", parts: 2) do
-      [_, rest] ->
-        rest
-        |> String.split(~r/\n##\s/u, parts: 2)
-        |> List.first()
-        |> Kernel.||("")
-
-      _ ->
-        ""
     end
   end
 
@@ -4469,14 +4177,6 @@ defmodule NovelAgent.Test.Provider.SliceVerify do
     else
       _ -> nil
     end
-  end
-
-  # 旧观察段标记与 content 回声只属于 legacy 文本协议；canonical 的作者原文可能
-  # 引用这些字面量，不能据此判定本轮已探索。
-  defp explore_context?(prompt, nil, _tool) do
-    (String.contains?(prompt, "## 探索目录") and
-       not String.contains?(prompt, "## 探索观察")) or
-      String.contains?(prompt, "我先检索「")
   end
 
   defp explore_context?(_prompt, %RequestIR{} = ir, tool) do

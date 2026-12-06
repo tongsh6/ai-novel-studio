@@ -1,8 +1,6 @@
 defmodule NovelApplication.ContextPressureTest do
   @moduledoc """
-  B71 上下文压力只读派生（阶段 4 基础设施；自动触发门控于 VS-00L §18 评审）。
-
-  只验证「真实 usage → 保守窗口 → 压力线」的只读派生；不验证也不触发任何压缩。
+  当前准备请求的容量、维护窗口与可信判定；历史 usage 不构成本次发送前证据。
   """
 
   use ExUnit.Case, async: false
@@ -75,74 +73,6 @@ defmodule NovelApplication.ContextPressureTest do
 
     assert ContextPressure.parse_window_overrides("strata:0,openai:-3,bad,tool:abc,:4096") == %{}
     assert ContextPressure.parse_window_overrides("strata:4096,bad") == %{"strata" => 4096}
-  end
-
-  test "没有真实 usage 时压力未知，不按消息数猜测" do
-    pressure = ContextPressure.pressure("run_no_usage")
-
-    assert pressure.available == false
-    assert pressure.input_tokens == nil
-    assert pressure.ratio == nil
-    refute pressure.maintenance_due?
-    refute pressure.hard_due?
-
-    assert ContextPressure.latest_usage("run_no_usage") == :unavailable
-    refute ContextPressure.maintenance_due?("run_no_usage")
-  end
-
-  test "真实 usage 驱动维护线与硬线（只读派生，不执行压缩）" do
-    run_id = unique_run_id()
-    insert_provider_usage(run_id, 48_000, "deepseek", "deepseek-chat")
-
-    pressure = ContextPressure.pressure(run_id)
-
-    assert pressure.available
-    assert pressure.input_tokens == 48_000
-    assert pressure.provider == "deepseek"
-    assert pressure.window == 64_000
-    assert_in_delta pressure.ratio, 0.75, 0.0001
-    assert pressure.maintenance_due?
-    refute pressure.hard_due?
-
-    assert {:ok, %{input_tokens: 48_000, provider: "deepseek"}} =
-             ContextPressure.latest_usage(run_id)
-  end
-
-  test "低压力不触发维护线；最近一次 usage 优先" do
-    run_id = unique_run_id()
-    insert_provider_usage(run_id, 10_000, "openai", "gpt-x")
-    insert_provider_usage(run_id, 20_000, "openai", "gpt-x")
-
-    pressure = ContextPressure.pressure(run_id)
-
-    assert pressure.input_tokens == 20_000
-    refute pressure.maintenance_due?
-
-    assert 20_000 / 128_000 < 0.70
-  end
-
-  test "usage 为 0 或缺 input_tokens 时按未知处理" do
-    run_id = unique_run_id()
-    insert_provider_usage(run_id, 0, "stub", "stub")
-
-    assert ContextPressure.latest_usage(run_id) == :unavailable
-    refute ContextPressure.pressure(run_id).available
-  end
-
-  test "discussion maintenance usage cannot replace the conversation pressure signal" do
-    run_id = unique_run_id()
-    insert_provider_usage(run_id, 48_000, "deepseek", "deepseek-chat")
-
-    insert_provider_usage(run_id, 900, "deepseek", "deepseek-chat",
-      purpose: "other",
-      operation: "transcript_compaction"
-    )
-
-    assert {:ok, %{input_tokens: 48_000}} = ContextPressure.latest_usage(run_id)
-    assert ContextPressure.maintenance_due?(run_id)
-
-    insert_provider_usage(run_id, 12_000, "deepseek", "deepseek-chat", purpose: "narration")
-    assert {:ok, %{input_tokens: 12_000}} = ContextPressure.latest_usage(run_id)
   end
 
   describe "prepared request pressure (B94)" do
@@ -309,11 +239,7 @@ defmodule NovelApplication.ContextPressureTest do
     }
   end
 
-  defp unique_run_id do
-    "run_pressure_#{System.unique_integer([:positive, :monotonic])}"
-  end
-
-  defp insert_provider_usage(run_id, tokens, provider, model, opts \\ []) do
+  defp insert_provider_usage(run_id, tokens, provider, model) do
     run_ref = "prun_#{System.unique_integer([:positive, :monotonic])}"
     call_ref = "pcall_#{System.unique_integer([:positive, :monotonic])}"
     now = DateTime.utc_now()
@@ -322,8 +248,8 @@ defmodule NovelApplication.ContextPressureTest do
       id: run_ref,
       provider_call_ref: call_ref,
       agent_run_id: run_id,
-      purpose: Keyword.get(opts, :purpose, "writer"),
-      owner_refs: Map.new(Keyword.take(opts, [:operation])),
+      purpose: "writer",
+      owner_refs: %{},
       execution_mode: "event_stream",
       status: "completed",
       provider_id: provider,

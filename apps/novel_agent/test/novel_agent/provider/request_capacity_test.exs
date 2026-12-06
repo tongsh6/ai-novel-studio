@@ -148,7 +148,10 @@ defmodule NovelAgent.Provider.RequestCapacityTest do
     )
 
     assert {:ok, facts} =
-             Gateway.execute(ir(), "fixture-gpt", InferenceParams.new(max_tokens: 345),
+             Gateway.execute(
+               TestRequestIR.selected(ir()),
+               "fixture-gpt",
+               InferenceParams.new(max_tokens: 345),
                provider: :openai,
                execution_admission: admission(parent)
              )
@@ -166,7 +169,7 @@ defmodule NovelAgent.Provider.RequestCapacityTest do
 
   defp execute(model, output, opts \\ []) do
     Gateway.execute(
-      ir(),
+      TestRequestIR.selected(ir()),
       model,
       InferenceParams.new(max_tokens: output),
       Keyword.merge([provider: :splash, execution_admission: admission(self())], opts)

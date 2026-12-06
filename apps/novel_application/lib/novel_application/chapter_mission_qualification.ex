@@ -7,7 +7,7 @@ defmodule NovelApplication.ChapterMissionQualification do
   """
 
   alias NovelCommon.RequestIR
-  alias NovelCommon.RequestIR.Compaction
+  alias NovelCommon.RequestIR.Scope
   alias NovelDomain.ChapterMission
   alias NovelDomain.ChapterMissionInputs
   alias NovelDomain.ChapterPlanDirection
@@ -168,20 +168,13 @@ defmodule NovelApplication.ChapterMissionQualification do
   end
 
   defp mission_input_scope(request) do
-    request.messages
-    |> Compaction.project()
-    |> Enum.reverse()
-    |> Enum.find_value(fn
-      %{
-        role: "scope_update",
-        provenance: "application",
-        blocks: [%{type: "scope", content: content}]
-      } ->
+    case Scope.active_supply(request) do
+      %{role: "scope_update", blocks: [%{type: "scope", content: content}]} ->
         get_in(content, ["operation", "mission_inputs"])
 
       _ ->
         nil
-    end)
+    end
   end
 
   defp observations_current?(sent, current),

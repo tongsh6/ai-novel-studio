@@ -636,6 +636,21 @@ defmodule NovelCommon.RequestIR.CompactionTest do
       assert {:error, _} = RequestIR.validate_used_refs(request, ["memory:native"])
       assert {:error, _} = RequestIR.validate_used_refs(request, ["memory:planned"])
       assert Enum.at(request.messages, 2).blocks == [original]
+
+      assert {:ok, selected} = RequestIR.select_supply(request)
+
+      assert Enum.map(RequestIR.visible_observations(selected), & &1.status) == [
+               "stale",
+               "unavailable"
+             ]
+
+      assert RequestIR.usable_observations(selected) == []
+      assert RequestIR.usable_base_refs(selected) == []
+      assert RequestIR.usable_observation_refs(selected) == []
+      assert {:error, _} = RequestIR.validate_used_refs(selected, ["memory:native"])
+      assert {:error, _} = RequestIR.validate_used_refs(selected, ["memory:planned"])
+      assert {:error, :selected_request_not_history} = RequestIR.validate(selected)
+      if messages == compacted, do: refute(revoke in selected.messages)
     end
 
     for target <- @targets do

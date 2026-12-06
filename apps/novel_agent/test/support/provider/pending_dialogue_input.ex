@@ -11,20 +11,16 @@ defmodule NovelAgent.Test.Support.PendingDialogueInput do
   alias NovelTest.TestProviderPrompt
 
   @type candidate_state :: :parsed | :explicit_empty | :missing | :bad_format
-  @type prompt :: String.t() | map() | [map()]
+  @type prompt :: NovelCommon.RequestIR.t() | String.t()
 
-  @spec normalize(prompt()) :: map()
-  def normalize(prompt) do
+  defp normalize(prompt) do
     scope = TestProviderPrompt.scope_content(prompt)
     facts = get_in(scope || %{}, ["context", "interaction_state"])
     targets = get_in(scope || %{}, ["operation", "pending_artifact_targets"])
     {state, candidates} = candidates_from_facts(facts, targets)
 
     %{
-      author_text: author_text(prompt),
       candidates: candidates,
-      request_scope: if(is_map(scope), do: :native, else: :none),
-      candidate_source: if(candidates == [], do: :none, else: :interaction_state),
       candidate_state: state,
       message_state_facts: if(is_map(facts), do: facts, else: %{})
     }
@@ -141,17 +137,12 @@ defmodule NovelAgent.Test.Support.PendingDialogueInput do
   end
 
   @doc "通用文本观测仅展示实际 Scope JSON 和独立作者原字节；不重建旧中文材料协议。"
-  @spec material_text(prompt(), String.t() | nil) :: String.t()
-  def material_text(prompt, fallback \\ nil)
-  def material_text(prompt, _fallback) when is_binary(prompt), do: prompt
-
-  def material_text(prompt, _fallback) when is_map(prompt) or is_list(prompt) do
+  @spec material_text(NovelCommon.RequestIR.t()) :: String.t()
+  def material_text(%NovelCommon.RequestIR{} = prompt) do
     scope = TestProviderPrompt.latest_scope(prompt) || ""
     author = author_text(prompt)
     if author == "", do: scope, else: scope <> "\n## 作者输入\n" <> author
   end
-
-  def material_text(_prompt, fallback), do: fallback || ""
 
   @spec author_text(prompt()) :: String.t()
   def author_text(prompt) when is_binary(prompt) do
@@ -169,9 +160,6 @@ defmodule NovelAgent.Test.Support.PendingDialogueInput do
 
   @spec message_state_facts(prompt()) :: map()
   def message_state_facts(prompt), do: normalize(prompt).message_state_facts
-
-  @spec request_scope(prompt()) :: :native | :none
-  def request_scope(prompt), do: normalize(prompt).request_scope
 
   @spec candidate_state(prompt()) :: candidate_state()
   def candidate_state(prompt), do: normalize(prompt).candidate_state

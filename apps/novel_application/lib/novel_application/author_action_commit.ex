@@ -68,7 +68,8 @@ defmodule NovelApplication.AuthorActionCommit do
   end
 
   defp commit(input, scope) do
-    with {:ok, source} <- current_source(input, scope),
+    with true <- is_function(NovelApplication.persistence_adoption_writer(), 1),
+         {:ok, source} <- current_source(input, scope),
          {:ok, action_result, turn_result} <- apply_action(input, source, scope),
          turn_result = scope_result(turn_result, scope),
          {:ok, trace} <- AuthorActionTrace.attrs(scope, turn_result),
@@ -77,6 +78,7 @@ defmodule NovelApplication.AuthorActionCommit do
            ShortAuthorActionReceipt.record(input, scope, action_result, turn_result) do
       {:ok, {:committed, source, result, turn_result}}
     else
+      false -> {:error, :author_action_persistence_unavailable}
       :skip -> {:error, :author_action_trace_missing}
       {:error, _} = error -> error
     end

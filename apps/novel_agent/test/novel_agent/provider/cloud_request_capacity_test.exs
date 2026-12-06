@@ -181,7 +181,7 @@ defmodule NovelAgent.Provider.CloudRequestCapacityTest do
       )
 
     Gateway.execute(
-      ir,
+      TestRequestIR.selected(ir),
       model,
       InferenceParams.new(max_tokens: output),
       [

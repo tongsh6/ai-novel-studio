@@ -16,7 +16,7 @@ defmodule NovelCommon.RequestIR.Projection.ChatCompletions do
     %{
       messages:
         [%{role: "system", content: Projection.system_text(ir.system)}] ++
-          Enum.flat_map(Projection.messages(ir), fn message ->
+          Enum.flat_map(ir.messages, fn message ->
             message
             |> project_message()
             |> preserve_provider_state(message, Keyword.get(opts, :include_provider_state, false))

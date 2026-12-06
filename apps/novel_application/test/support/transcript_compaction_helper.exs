@@ -105,6 +105,36 @@ defmodule NovelApplication.TestTranscriptCompaction do
     }
   end
 
+  def deterministic_maintenance_dependency do
+    measured_dependency(
+      fn body -> max(1, div(byte_size(Jason.encode!(body)), 4)) end,
+      fn _, _, _, _ -> ExUnit.Assertions.flunk("deterministic maintenance must not dispatch") end
+    )
+  end
+
+  @doc "Use the actual prepared Splash route with a deterministic transport fixture."
+  def measured_dependency(count_fn, eventsource_fn) when is_function(count_fn, 1) do
+    alias NovelAgent.Provider.{InferenceParams, RuntimeConfig}
+
+    prior = RuntimeConfig.provider_config(:splash)
+    on_exit(fn -> RuntimeConfig.put_provider_config(:splash, prior) end)
+
+    RuntimeConfig.put_provider_config(:splash,
+      endpoint: "http://fixture.invalid/v1",
+      model: "fixture",
+      timeout: 1000,
+      max_tokens: 100,
+      log_fn: nil,
+      get_fn: fn _, _ ->
+        {:ok, 200, %{"data" => [%{"id" => "fixture", "context_length" => 65_536}]}}
+      end,
+      http_fn: fn _, body, _ -> {:ok, 200, %{"input_tokens" => count_fn.(body)}} end,
+      eventsource_fn: eventsource_fn
+    )
+
+    Execution.dependency(provider: :splash, params: InferenceParams.new(max_tokens: 100))
+  end
+
   defp restore_env(app, key, nil), do: Application.delete_env(app, key)
   defp restore_env(app, key, value), do: Application.put_env(app, key, value)
 end

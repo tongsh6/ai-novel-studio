@@ -8,11 +8,11 @@ defmodule NovelApplication.BlockedDecisionTrace do
 
   本模块在 agent run 的 tool step 被 gate 阻断时，把同一份
   `OrchestratorDecision`（含 `gate_order_version` 与逐门 `GateResult`）投影成
-  DecisionTrace 并走既有 `DialogueGateway.persist_turn_trace/4` 通道落库，不改变
+  DecisionTrace 并走既有 `TurnInteractionService.persist_trace/4` 通道落库，不改变
   AgentRun 的失败/停等语义。
   """
 
-  alias NovelApplication.DialogueGateway
+  alias NovelApplication.TurnInteractionService
   alias NovelApplication.TraceWriter
   alias NovelDomain.DialogueFrame
   alias NovelDomain.MicroPlan
@@ -48,8 +48,8 @@ defmodule NovelApplication.BlockedDecisionTrace do
         event_order: Enum.reject(trace.event_order, &(&1 == :turn_result_emitted))
     }
 
-    DialogueGateway.persist_turn_trace(
-      {:ok, nil, diagnostic, [], nil},
+    TurnInteractionService.persist_trace(
+      diagnostic,
       workspace_id(run),
       session_id(run),
       trace_persister

@@ -4,8 +4,7 @@ defmodule NovelApplication.ExplorationService do
 
   原子工具按**数据面**组织（组合归模型，app 不预制用途）：
 
-  - `prose_search`  已采纳正文全文检索（唯一新建，FTS5 trigram；选型证据
-    `spikes/fts_chinese_search/`）
+  - `prose_search`  已采纳正文全文检索（FTS5 trigram；选型结论见 UA01 CP5a）
   - `chapter_read`  按章名读已采纳正文（阅读投影同源）
   - `archive_read`  作品档案面读取（profile/characters/foreshadowing/rules/stats）
   - `memory_recall` 治理记忆检索
@@ -118,6 +117,11 @@ defmodule NovelApplication.ExplorationService do
       description: "查询当前会话完整待采纳/已处置候选，返回实际数量、来源和下一页，不受聊天窗口限制"
     },
     %{
+      tool: "session_message_search",
+      query_help: ~s(JSON {"query":"字面检索词，空串为目录","offset":0}；目录续页按 next_offset),
+      description: "在当前会话发现原始历史消息的有界定位线索；预览和命中不是全文或事实结论，未命中不证明不存在。按真实 read_request 读取原文。"
+    },
+    %{
       tool: "session_message_read",
       query_help:
         ~s(JSON {"run_id":"<来源 run_id>","run_sequence":<来源消息序号>,"offset":0}；续读采用 next_offset，offset 单位为 Unicode grapheme),
@@ -172,6 +176,9 @@ defmodule NovelApplication.ExplorationService do
 
   def selector("session_adoptions", query),
     do: normalize_selector(adoption_query(query))
+
+  def selector("session_message_search", query),
+    do: normalize_selector(SessionMessageRead.parse_search_query(query))
 
   def selector("session_message_read", query),
     do: normalize_selector(SessionMessageRead.parse_query(query))
@@ -237,6 +244,9 @@ defmodule NovelApplication.ExplorationService do
 
   def run(_work_id, "session_adoptions", _query, _session_id),
     do: {:error, :active_session_not_found}
+
+  def run(work_id, "session_message_search", query, session_id),
+    do: SessionMessageRead.search(work_id, query, session_id)
 
   def run(work_id, "session_message_read", query, session_id),
     do: SessionMessageRead.run(work_id, query, session_id)
@@ -1165,6 +1175,7 @@ defmodule NovelApplication.ExplorationService do
   @doc "探索工具失败时给作者的诚实人话（不含内部工具 id / inspect 结构）。"
   @spec activity_failure_summary(String.t() | nil) :: String.t()
   def activity_failure_summary("chapter_read"), do: "章节检索未完成，可换个章名再试。"
+  def activity_failure_summary("session_message_search"), do: "会话历史查找未完成，请核对检索条件后重试。"
   def activity_failure_summary("session_message_read"), do: "会话原文回查未完成，请核对消息来源后重试。"
   def activity_failure_summary(_tool), do: "作品检索未完成，可换个检索词再试。"
 
@@ -1266,6 +1277,9 @@ defmodule NovelApplication.ExplorationService do
 
     "覆盖事实：本页供应 #{first}–#{last}/#{total} 字符；" <> boundary
   end
+
+  defp observation_coverage_note("session_message_search", _coverage, _note),
+    do: "本次只提供字面匹配或目录中的定位与有限预览；按 read_request 回查实际原文，未命中不能证明相关内容不存在。"
 
   defp observation_coverage_note(
          "session_message_read",

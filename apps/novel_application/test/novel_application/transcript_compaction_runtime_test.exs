@@ -23,13 +23,14 @@ defmodule NovelApplication.TranscriptCompactionRuntimeTest do
 
   setup do: TestTranscriptCompaction.setup()
 
-  test "automatic discussion maintenance commits one author event and keeps canonical sources",
+  test "explicit discussion maintenance commits one author event and keeps canonical sources",
        %{run: run, dependency: dependency} do
     prior = seed_discussions(run, 5)
-    run = seed_pressure(run, dependency)
+    run = seed_prior_usage(run, dependency)
     Application.put_env(:novel_application, :auto_maintenance, %{enabled: true})
-    capture_material_summary(:complete)
-    start_waiting_run(run, dependency)
+    start_waiting_run(run, measured_summary_dependency(run, :complete))
+    wait_for_state(run.run_id, &(&1.run.status == :awaiting_author and not &1.current_task?))
+    assert {:ok, %{compacted: true}} = AgentRunService.compact_transcript(run.run_id)
 
     assert_receive {:runtime_summary_started, _worker, ctx}, 2_000
 
@@ -80,10 +81,9 @@ defmodule NovelApplication.TranscriptCompactionRuntimeTest do
   end
 
   test "runtime remains cancellable and rejects a late successful summary without losing call usage",
-       %{run: run, dependency: dependency} do
+       %{run: run} do
     prior = seed_discussions(run, 5)
-    capture_material_summary(:gated)
-    start_waiting_run(run, dependency)
+    start_waiting_run(run, measured_summary_dependency(run, :after_response))
     wait_for_state(run.run_id, &(&1.run.status == :awaiting_author and not &1.current_task?))
 
     caller = Task.async(fn -> AgentRunService.compact_transcript(run.run_id) end)
@@ -96,7 +96,7 @@ defmodule NovelApplication.TranscriptCompactionRuntimeTest do
 
     send(worker, :finish_summary)
 
-    assert {:error, :maintenance_stale} = Task.await(caller)
+    assert {:error, :provider_run_interrupted} = Task.await(caller)
     assert {:ok, state} = AgentRunService.state(run.run_id)
     assert state.run.status == :cancelled
     assert state.run.consumed_budget.provider_calls == 1
@@ -111,10 +111,9 @@ defmodule NovelApplication.TranscriptCompactionRuntimeTest do
   end
 
   test "author steering during maintenance rejects stale output and resumes the new direction",
-       %{run: run, dependency: dependency} do
+       %{run: run} do
     _prior = seed_discussions(run, 5)
-    capture_material_summary(:gated)
-    start_waiting_run(run, dependency)
+    start_waiting_run(run, measured_summary_dependency(run, :after_response))
     wait_for_state(run.run_id, &(&1.run.status == :awaiting_author and not &1.current_task?))
     caller = Task.async(fn -> AgentRunService.compact_transcript(run.run_id) end)
     assert_receive {:runtime_summary_started, worker, _ctx}, 2_000
@@ -127,7 +126,7 @@ defmodule NovelApplication.TranscriptCompactionRuntimeTest do
 
     refute_received {:summary_new_direction, 2, _text}
     send(worker, :finish_summary)
-    assert {:error, :maintenance_stale} = Task.await(caller)
+    assert {:error, :execution_scope_stale} = Task.await(caller)
     assert_receive {:summary_new_direction, 2, "保留原设定，先比较两种动机。"}, 2_000
 
     state =
@@ -143,9 +142,8 @@ defmodule NovelApplication.TranscriptCompactionRuntimeTest do
   test "provider task death retains unknown attempt and forbids automatic or explicit redispatch",
        %{run: run, dependency: dependency} do
     prior = seed_discussions(run, 5)
-    run = seed_pressure(run, dependency)
-    capture_material_summary(:crash)
-    start_waiting_run(run, dependency)
+    run = seed_prior_usage(run, dependency)
+    start_waiting_run(run, measured_summary_dependency(run, :crash))
     wait_for_state(run.run_id, &(&1.run.status == :awaiting_author and not &1.current_task?))
 
     assert {:error, :maintenance_task_down} = AgentRunService.compact_transcript(run.run_id)
@@ -170,21 +168,24 @@ defmodule NovelApplication.TranscriptCompactionRuntimeTest do
   test "unavailable accounting after task death stops execution without inventing zero calls",
        %{run: run, dependency: dependency} do
     _prior = seed_discussions(run, 5)
-    run = seed_pressure(run, dependency)
-    capture_material_summary(:gated)
-    start_waiting_run(run, dependency)
+    run = seed_prior_usage(run, dependency)
+    start_waiting_run(run, measured_summary_dependency(run, :inflight))
     wait_for_state(run.run_id, &(&1.run.status == :awaiting_author and not &1.current_task?))
 
     caller = Task.async(fn -> AgentRunService.compact_transcript(run.run_id) end)
     assert_receive {:runtime_summary_started, worker, ctx}, 2_000
-    SQL.query!(Repo, "ALTER TABLE provider_runs RENAME TO unavailable_provider_runs")
+    # Shadow the read target on this Sandbox connection only; never rename the
+    # borrowed development database's actual accounting table.
+    SQL.query!(Repo, """
+    CREATE TEMP VIEW provider_runs AS SELECT * FROM temp.unavailable_provider_runs
+    """)
 
     try do
       Process.exit(worker, :kill)
       assert {:error, :provider_accounting_unavailable} = Task.await(caller)
       assert {:error, :provider_accounting_unavailable} = AgentRunService.state(run.run_id)
     after
-      SQL.query!(Repo, "ALTER TABLE unavailable_provider_runs RENAME TO provider_runs")
+      SQL.query!(Repo, "DROP VIEW temp.provider_runs")
     end
 
     assert {:ok, state} = AgentRunService.state(run.run_id)
@@ -203,15 +204,16 @@ defmodule NovelApplication.TranscriptCompactionRuntimeTest do
   test "a failed old source stays original while a newly eligible source can still be summarized",
        %{run: run, dependency: dependency} do
     prior = seed_discussions(run, 6)
-    run = seed_pressure(run, dependency)
+    run = seed_prior_usage(run, dependency)
 
     Application.put_env(:novel_application, :auto_maintenance, %{
       enabled: true,
       keep_recent_items: 5
     })
 
-    capture_material_summary(:crash)
-    start_waiting_run(run, dependency)
+    start_waiting_run(run, measured_summary_dependency(run, :crash))
+    wait_for_state(run.run_id, &(&1.run.status == :awaiting_author and not &1.current_task?))
+    assert {:error, :maintenance_task_down} = AgentRunService.compact_transcript(run.run_id)
     assert_receive {:runtime_summary_started, _worker, first_ctx}, 2_000
 
     wait_for_state(
@@ -221,7 +223,19 @@ defmodule NovelApplication.TranscriptCompactionRuntimeTest do
 
     assert checkpoint_events(run.run_id) == []
 
-    capture_material_summary(:complete)
+    # A new completed foreign run advances the recency boundary; the unknown
+    # attempt still owns its original source, which must not be retried.
+    newer =
+      AuthoringTranscript.new(
+        Map.from_struct(%{run | run_id: run.run_id <> "-newer", parent_turn_ref: "turn-newer"}),
+        base_text: "作者保留最终裁决",
+        author_text: "补充一个方向。",
+        author_turn_ref: "turn-newer"
+      )
+      |> AuthoringTranscript.append_assistant("新增讨论，尚待作者确认。", [])
+
+    :ok = TestAuthoringSessionFixtures.append_segment!(newer, status: "completed")
+    measured_summary_dependency(run, :complete)
 
     assert {:ok, %{covered_counts: %{discussion_messages: 1}}} =
              AgentRunService.compact_transcript(run.run_id)
@@ -250,11 +264,12 @@ defmodule NovelApplication.TranscriptCompactionRuntimeTest do
   test "maintenance obeys the same run provider budget before a second eligible summary batch",
        %{run: run, dependency: dependency} do
     _prior = seed_discussions(run, 9)
-    run = seed_pressure(run, dependency)
+    run = seed_prior_usage(run, dependency)
     run = %{run | budget: %{run.budget | max_provider_calls: 2}}
     Application.put_env(:novel_application, :auto_maintenance, %{enabled: true})
-    capture_material_summary(:complete)
-    start_waiting_run(run, dependency)
+    start_waiting_run(run, measured_summary_dependency(run, :complete))
+    wait_for_state(run.run_id, &(&1.run.status == :awaiting_author and not &1.current_task?))
+    assert {:ok, %{compacted: true}} = AgentRunService.compact_transcript(run.run_id)
 
     assert_receive {:runtime_summary_started, _worker, _ctx}, 2_000
 
@@ -275,7 +290,7 @@ defmodule NovelApplication.TranscriptCompactionRuntimeTest do
   end
 
   test "confirmed non-dispatch releases the last slot for the live run and maintenance",
-       %{run: run, dependency: dependency} do
+       %{run: run} do
     _prior = seed_discussions(run, 5)
     run = %{run | budget: %{run.budget | max_provider_calls: 1}}
 
@@ -328,8 +343,7 @@ defmodule NovelApplication.TranscriptCompactionRuntimeTest do
 
     assert ProviderRunLog.budget_usage(run.run_id) == %{consumed: 0, reserved: 0}
 
-    capture_material_summary(:complete)
-    start_waiting_run(run, dependency)
+    start_waiting_run(run, measured_summary_dependency(run, :complete))
     assert_receive {:summary_planner_called, 1}, 2_000
 
     state =
@@ -357,20 +371,20 @@ defmodule NovelApplication.TranscriptCompactionRuntimeTest do
         author_text: "先讨论第 1 个方向。",
         author_turn_ref: "turn-prior-1"
       )
-      |> AuthoringTranscript.append_assistant("第 1 项建议仅供讨论。稍后我会确认动机。", [])
+      |> AuthoringTranscript.append_assistant("第 1 项建议仅供讨论。\n稍后我会确认动机。", [])
 
     prior =
       Enum.reduce(2..count, initial, fn index, transcript ->
         transcript
         |> AuthoringTranscript.append_author_turn("先讨论第 #{index} 个方向。", "turn-prior-#{index}")
-        |> AuthoringTranscript.append_assistant("第 #{index} 项建议仅供讨论。稍后我会确认动机。", [])
+        |> AuthoringTranscript.append_assistant("第 #{index} 项建议仅供讨论。\n稍后我会确认动机。", [])
       end)
 
     :ok = TestAuthoringSessionFixtures.append_segment!(prior, status: "completed")
     prior
   end
 
-  defp seed_pressure(run, dependency) do
+  defp seed_prior_usage(run, dependency) do
     Application.put_env(:novel_application, :compaction_summary_test_provider, fn _ir,
                                                                                   _params,
                                                                                   ctx ->
@@ -385,7 +399,7 @@ defmodule NovelApplication.TranscriptCompactionRuntimeTest do
       Operation.text_operation(%{
         profile_ref: "conversation_turn_v1",
         run: RequestIR.run_envelope(run),
-        text: "测试压力事实"
+        text: "已发生的前序调用，仅用于预算结算"
       })
 
     context =
@@ -441,53 +455,112 @@ defmodule NovelApplication.TranscriptCompactionRuntimeTest do
     TestAgentRunCleanup.register_run(run_id)
   end
 
-  defp capture_material_summary(mode) do
+  # Real Gateway/Splash preparation and SSE. Count fixtures deliberately
+  # distinguish expendable historical detail from retained obligations.
+  defp measured_summary_dependency(run, mode) do
     parent = self()
 
-    Application.put_env(:novel_application, :compaction_summary_test_provider, fn ir,
-                                                                                  _params,
-                                                                                  ctx ->
-      assert %{status: "initialized"} = ProviderRunLog.get_run(ctx.provider_run_id)
-      material = ir.messages |> hd() |> Map.fetch!(:blocks) |> hd() |> Map.fetch!(:text)
-      sources = Jason.decode!(material)["sources"]
+    TestTranscriptCompaction.measured_dependency(
+      fn body -> measured_summary_count(body, run, mode, parent) end,
+      fn _, body, options, emit -> summary_stream(body, options, emit, mode, parent) end
+    )
+  end
 
-      response =
+  defp measured_summary_count(body, run, mode, parent) do
+    text = Jason.encode!(body.messages)
+
+    if text =~ "quoted_discussion_sources" do
+      2_000
+    else
+      await_pending_summary(run, mode, parent)
+      remaining = Regex.scan(~r/第 \d+ 项建议仅供讨论。/, text) |> length()
+      5_000 + remaining * 4_500
+    end
+  end
+
+  defp await_pending_summary(run, :after_response, parent) do
+    pending =
+      Enum.find(ProviderRunLog.list_runs(run.run_id), fn record ->
+        record.owner_refs["operation"] == "transcript_compaction" and
+          record.status == "completed" and not is_nil(record.operation_checkpoint)
+      end)
+
+    if pending do
+      send(parent, {:runtime_summary_started, self(), summary_ref(pending)})
+      await_summary_release()
+    end
+  end
+
+  defp await_pending_summary(_run, _mode, _parent), do: :ok
+
+  defp summary_stream(body, options, emit, mode, parent) do
+    assert %{"sources" => [_ | _] = sources} = summary_material(body)
+    Keyword.fetch!(options, :on_request_attempt).()
+
+    # The Gateway's active physical identity, not any older unresolved run.
+    ref = Keyword.fetch!(Logger.metadata(), :provider_run_ref)
+    record = ProviderRunLog.get_run(ref)
+    assert record.owner_refs["operation"] == "transcript_compaction"
+    assert record.status in ["initialized", "running"]
+    assert record.provider_call_ref == Keyword.fetch!(Logger.metadata(), :provider_call_ref)
+
+    if mode != :after_response,
+      do: send(parent, {:runtime_summary_started, self(), summary_ref(record)})
+
+    case mode do
+      :inflight -> await_summary_release()
+      :crash -> Process.exit(self(), :kill)
+      _ -> :ok
+    end
+
+    emit.(
+      "data: " <>
         Jason.encode!(%{
-          version: Compaction.discussion_version(),
-          entries:
-            Enum.map(sources, fn source ->
-              %{
-                source_index: source["source_index"],
-                summary: "早期 AI 提出讨论建议，动机尚待确认。",
-                retained_fragment_indices: [0]
-              }
-            end)
-        })
+          model: body.model,
+          choices: [%{delta: %{content: summary_response(sources)}, finish_reason: "stop"}],
+          usage: %{prompt_tokens: 2_000, completion_tokens: 40}
+        }) <> "\n\n"
+    )
 
-      initial = AdapterExecution.initial_events(ctx)
-      AdapterExecution.emit_events(ctx, initial, :running)
-      send(parent, {:runtime_summary_started, self(), ctx})
+    emit.("data: [DONE]\n\n")
+    {:ok, 200, ""}
+  end
 
-      case mode do
-        :gated ->
-          receive do
-            :finish_summary -> :ok
-          after
-            5_000 -> flunk("summary was not released")
-          end
+  defp summary_material(body) do
+    Enum.find_value(body.messages, fn message ->
+      content = Map.get(message, :content, "")
+      header = RequestIR.Projection.provenance_header("application_base")
 
-        :crash ->
-          exit(:summary_transport_outcome_unknown)
-
-        :complete ->
-          :ok
+      case Jason.decode(String.replace_prefix(content, header, "")) do
+        {:ok, %{"material_kind" => "quoted_discussion_sources"} = value} -> value
+        _ -> nil
       end
-
-      AdapterExecution.materialize_result({:ok, Result.new(response)}, ctx,
-        initial_events: initial,
-        emit: :terminal
-      )
     end)
+  end
+
+  defp summary_response(sources) do
+    Jason.encode!(%{
+      version: Compaction.discussion_version(),
+      entries:
+        Enum.map(sources, fn source ->
+          %{
+            source_index: source["source_index"],
+            summary: "早期 AI 提出讨论建议，动机尚待确认。",
+            retained_fragment_indices: [1]
+          }
+        end)
+    })
+  end
+
+  defp summary_ref(record),
+    do: %{provider_run_id: record.id, provider_call_ref: record.provider_call_ref}
+
+  defp await_summary_release do
+    receive do
+      :finish_summary -> :ok
+    after
+      5_000 -> flunk("summary barrier was not released")
+    end
   end
 
   defp checkpoint_events(run_id) do

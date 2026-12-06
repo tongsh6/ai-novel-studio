@@ -13,8 +13,7 @@ defmodule NovelCommon.RequestIR.Projection.AnthropicMessages do
   @spec project(struct(), keyword()) :: map() | {:error, term()}
   def project(ir, _opts \\ []) do
     {system_messages, messages} =
-      ir
-      |> Projection.messages()
+      ir.messages
       |> Enum.split_with(&(&1.role == "system"))
 
     with {:ok, messages} <- prepare_messages(messages) do

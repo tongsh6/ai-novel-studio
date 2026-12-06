@@ -672,7 +672,7 @@ defmodule NovelWeb.WorkspaceChannelAuthorActionAdmissionTest do
     refute_receive :evaluator_executed, 100
   end
 
-  test "缺少 admission_version 的旧 receipt 仍按历史边界回放" do
+  test "缺少 admission_version 的旧 receipt 不授权重放或重新执行" do
     ctx = completed_action!("legacy-version")
     receipt = Repo.get!(AuthorActionReceipt, ctx.receipt_id)
 
@@ -684,13 +684,13 @@ defmodule NovelWeb.WorkspaceChannelAuthorActionAdmissionTest do
         "payload_digest"
       ])
 
-    receipt |> Ecto.Changeset.change(result: result) |> Repo.update!()
+    historical = receipt |> Ecto.Changeset.change(result: result) |> Repo.update!()
 
-    assert {:reply, {:ok, ack}, _socket} =
+    assert {:reply, {:error, %{reason: reason}}, _socket} =
              WorkspaceChannel.handle_in("author_action", ctx.params, ctx.socket)
 
-    assert ack.duplicate
-    assert_author_safe(ack)
+    assert reason =~ "unsupported_admission_version"
+    assert Repo.get!(AuthorActionReceipt, ctx.receipt_id) == historical
     assert run_count(ctx.work) == 1
     assert receipt_count(ctx.work) == 1
     refute_receive :provider_executed, 100

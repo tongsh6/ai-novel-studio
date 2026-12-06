@@ -15,7 +15,6 @@ defmodule NovelAgent.Provider.Execution do
   alias NovelAgent.Provider.Result
   alias NovelCommon.Contracts.{ProviderEvent, ProviderOutput, ProviderRun}
   alias NovelCommon.RequestIR
-  alias NovelCommon.RequestIR.MessageCoverage
 
   defstruct [
     :result_fn,
@@ -62,22 +61,8 @@ defmodule NovelAgent.Provider.Execution do
     do: {:error, %{error: %{type: :provider_execution_missing}}}
 
   # 默认参数由实际 route 补齐；有界操作必须通过 with_params/2 显式给出输出预算。
-  def execute(%RequestIR{} = prompt, opts) when is_list(opts) do
-    model = Keyword.get(opts, :model)
-    params = Keyword.get(opts, :params, InferenceParams.new())
-    source = Keyword.get(opts, :request_source, prompt)
-
-    if RequestIR.prepared_from?(source, prompt) do
-      {source, prompt} = align_session(source, prompt, opts)
-
-      gateway_opts =
-        opts |> Keyword.drop([:model, :params]) |> Keyword.put(:request_source, source)
-
-      execute_attempt(prompt, model, params, gateway_opts, MapSet.new())
-    else
-      source_mismatch()
-    end
-  end
+  def execute(%RequestIR{} = source, opts) when is_list(opts),
+    do: execute_gateway(source, source, opts)
 
   @doc "Execute one selected request from its complete canonical source, retaining the actual adopted IR."
   def execute(
@@ -86,24 +71,52 @@ defmodule NovelAgent.Provider.Execution do
         %RequestIR{} = prepared
       )
       when is_list(opts) and is_function(fun, 1),
-      do: execute(prepared, Keyword.put(opts, :request_source, source))
+      do: execute_gateway(source, prepared, opts)
 
   def execute(%__MODULE__{} = dependency, %RequestIR{} = source, %RequestIR{} = prepared) do
-    if RequestIR.prepared_from?(source, prepared),
-      do: invoke_injected(dependency, prepared),
-      else: source_mismatch()
-  end
+    if RequestIR.prepared_from?(source, prepared) do
+      case RequestIR.select_supply(prepared) do
+        {:ok, actual} ->
+          invoke_injected(dependency, actual)
 
-  defp align_session(%RequestIR{context_scope: :session} = source, prompt, opts) do
-    if is_function(Keyword.get(opts, :request_preflight), 3) do
-      messages = MessageCoverage.annotate(source.messages, source.run)
-      {%{source | messages: messages}, %{prompt | messages: messages}}
+        {:error, reason} ->
+          {:error, %{error: %{type: :provider_execution_not_admitted, reason: reason}}}
+      end
     else
-      {source, prompt}
+      source_mismatch()
     end
   end
 
-  defp align_session(source, prompt, _opts), do: {source, prompt}
+  defp execute_gateway(source, prepared, opts) do
+    if RequestIR.prepared_from?(source, prepared) do
+      model = Keyword.get(opts, :model)
+      params = Keyword.get(opts, :params, InferenceParams.new())
+
+      case prepare_execution(source, prepared, Keyword.get(opts, :request_preparation)) do
+        {:ok, request, preflight} ->
+          gateway_opts =
+            opts
+            |> Keyword.drop([:model, :params, :request_preparation])
+            |> Keyword.put(:request_preflight, preflight)
+
+          execute_attempt(request, model, params, gateway_opts, MapSet.new())
+
+        {:error, reason} ->
+          {:error, %{error: %{type: :provider_execution_not_admitted, reason: reason}}}
+      end
+    else
+      source_mismatch()
+    end
+  end
+
+  # Only the application preparation callback captures the canonical source.
+  # The transport receives the selected value and one measured continuation.
+  defp prepare_execution(source, prepared, prepare) when is_function(prepare, 2),
+    do: prepare.(source, prepared)
+
+  defp prepare_execution(_source, prepared, nil) do
+    with {:ok, request} <- RequestIR.select_supply(prepared), do: {:ok, request, nil}
+  end
 
   defp source_mismatch,
     do:
@@ -138,9 +151,11 @@ defmodule NovelAgent.Provider.Execution do
   defp invoke_injected(_dependency, _request),
     do: {:error, %{error: %{type: :provider_execution_missing}}}
 
-  defp execute_attempt(prompt, model, params, opts, seen, maintained \\ nil) do
+  defp execute_attempt(prompt, model, params, opts, seen, progress \\ {nil, []}) do
     {status, facts} = execution = Gateway.execute(prompt, model, params, opts)
-    maintained = Map.get(facts, :actual_request, maintained)
+    {previous, committed} = progress
+    maintained = Map.get(facts, :actual_request, previous)
+    messages = committed ++ committed_messages(execution)
 
     case retry_candidate(execution, opts, seen) do
       {:retry, owner_refs, evidence} ->
@@ -160,11 +175,12 @@ defmodule NovelAgent.Provider.Execution do
           params,
           next_opts,
           MapSet.put(seen, evidence),
-          maintained
+          {maintained, messages}
         )
 
       :stop ->
-        {status, Map.put(facts, :actual_request, maintained || prompt)}
+        {status,
+         Map.merge(facts, %{actual_request: maintained || prompt, committed_messages: messages})}
     end
   end
 
@@ -327,13 +343,13 @@ defmodule NovelAgent.Provider.Execution do
 
   def with_admission(_dependency, _admission), do: {:error, :provider_admission_unavailable}
 
-  @doc "Bind application maintenance inspection to the actual prepared request, before any physical grant."
-  def with_request_preflight(%__MODULE__{gateway_opts: opts} = dependency, preflight)
-      when is_list(opts) and is_function(preflight, 3) do
-    rebuild_gateway_execution(dependency, Keyword.put(opts, :request_preflight, preflight))
+  @doc "Bind application-owned request selection and its measured maintenance continuation."
+  def with_request_preparation(%__MODULE__{gateway_opts: opts} = dependency, prepare)
+      when is_list(opts) and is_function(prepare, 2) do
+    rebuild_gateway_execution(dependency, Keyword.put(opts, :request_preparation, prepare))
   end
 
-  def with_request_preflight(dependency, _preflight), do: dependency
+  def with_request_preparation(dependency, _prepare), do: dependency
 
   @doc "Only an actual Gateway admission dependency may defer exchange limits to its owner."
   @spec admission_bound?(dependency() | term()) :: boolean()
@@ -376,9 +392,13 @@ defmodule NovelAgent.Provider.Execution do
 
   def result_fn(_dependency), do: nil
 
-  @doc "The actual selected request, including a committed maintenance change on failure."
+  @doc "The adopted request for this execution; adoption alone does not prove physical dispatch."
   def actual_request({_status, %{actual_request: %RequestIR{} = request}}, _original), do: request
   def actual_request(_execution, original), do: original
+
+  @doc "Canonical history additions committed by the runtime owner during this logical execution."
+  def committed_messages({_status, %{committed_messages: messages}}), do: messages
+  def committed_messages(_execution), do: []
 
   @doc "Project the final value only after the caller has consumed the full execution facts."
   def result({:ok, %{result: %Result{} = result} = execution}),

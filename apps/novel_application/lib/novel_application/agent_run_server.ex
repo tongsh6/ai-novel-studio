@@ -281,7 +281,6 @@ defmodule NovelApplication.AgentRunServer do
 
   @impl true
   def handle_continue(:run_next_step, state), do: run_next_step(state)
-  def handle_continue(:run_after_maintenance, state), do: run_next_step(state, false)
 
   @impl true
   def handle_call({:command, :compact_transcript}, from, state),
@@ -936,9 +935,7 @@ defmodule NovelApplication.AgentRunServer do
         {:noreply, finish_interrupt(state)}
 
       state.run.status == :awaiting_author ->
-        # VS-00L §16.16 第 2 类入口：进入等待作者前是无执行中任务的安全点，
-        # 按真实上下文压力自动维护（只整理更早工作回合；失败静默）。
-        {:noreply, AgentRunMaintenance.maybe_start(state)}
+        {:noreply, state}
 
       terminal?(state) ->
         {:noreply, state}
@@ -988,7 +985,7 @@ defmodule NovelApplication.AgentRunServer do
       end
 
     # 成功路径的 checkpoint 事务已提交本次计费；失败仍须保存实调用预算。
-    next = if match?({:ok, _}, reply), do: next, else: persist_run_state(next)
+    next = if next.run == received.run, do: next, else: persist_run_state(next)
 
     next = finish_interrupt(next)
 
@@ -997,12 +994,10 @@ defmodule NovelApplication.AgentRunServer do
 
     if next.run.status in [:awaiting_author, :paused, :completed, :cancelled, :failed],
       do: {:noreply, next},
-      else: {:noreply, next, {:continue, :run_after_maintenance}}
+      else: {:noreply, next, {:continue, :run_next_step}}
   end
 
-  defp run_next_step(state), do: run_next_step(state, true)
-
-  defp run_next_step(state, maintenance?) do
+  defp run_next_step(state) do
     cond do
       not is_nil(state.current_task_ref) ->
         {:noreply, state}
@@ -1019,16 +1014,8 @@ defmodule NovelApplication.AgentRunServer do
         {:noreply, state}
 
       true ->
-        # 已持久接收的响应先完成零调用恢复；新摘要仍在维护 owner 内检查预算。
-        state = if maintenance?, do: AgentRunMaintenance.maybe_start(state), else: state
-        continue_after_maintenance(state)
+        start_dynamic_next_step(state)
     end
-  end
-
-  defp continue_after_maintenance(state) do
-    if state.current_task_ref != nil,
-      do: {:noreply, state},
-      else: start_dynamic_next_step(state)
   end
 
   defp start_dynamic_next_step(state) do
@@ -1646,7 +1633,7 @@ defmodule NovelApplication.AgentRunServer do
          decision_trace:
            if(trace,
              do:
-               NovelApplication.DialogueGateway.trace_to_attrs(
+               NovelApplication.TurnInteractionService.trace_to_attrs(
                  trace,
                  next.run.work_id,
                  next.run.session_id

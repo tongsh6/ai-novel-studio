@@ -1,7 +1,6 @@
 defmodule NovelApplication.ActionRoundtripTest do
   use ExUnit.Case, async: true
 
-  alias NovelAgent.Provider.Execution
   alias NovelApplication.ActionValidator
   alias NovelDomain.AuthorActionInput
 
@@ -250,103 +249,9 @@ defmodule NovelApplication.ActionRoundtripTest do
     end
   end
 
-  describe "action idempotency ledger" do
-    alias NovelApplication.ActionIdempotencyLedger
+  describe "actual author decision and direction boundary" do
+    alias NovelApplication.WorkDirectionAdoption
 
-    test "records successful actions by work/session/source/action/idempotency key" do
-      input = %AuthorActionInput{
-        input_id: "in-ledger-1",
-        source_turn_ref: "turn-1",
-        action_id: "act-confirm",
-        action_type: "confirm_before_execute",
-        idempotency_key: "ik-confirm"
-      }
-
-      result = %{status: "accepted", action_id: "act-confirm"}
-      scope = %{work_id: "work-1", session_id: "session-1"}
-
-      ledger = ActionIdempotencyLedger.record(%{}, input, scope, result)
-
-      assert {:duplicate, entry} = ActionIdempotencyLedger.lookup(ledger, input, scope)
-      assert entry.result == result
-      assert entry.idempotency_key == "ik-confirm"
-    end
-
-    test "same key different payload is a conflict, same payload is duplicate" do
-      input = %AuthorActionInput{
-        input_id: "in-ledger-payload-1",
-        source_turn_ref: "turn-1",
-        action_id: "act-edit",
-        action_type: "edit_then_accept",
-        idempotency_key: "ik-edit-payload",
-        payload: %{"edited_content" => "原始内容"}
-      }
-
-      scope = %{work_id: "work-1", session_id: "session-1"}
-      ledger = ActionIdempotencyLedger.record(%{}, input, scope, %{status: "accepted"})
-
-      assert {:duplicate, _} = ActionIdempotencyLedger.lookup(ledger, input, scope)
-
-      changed = %{input | payload: %{"edited_content" => "被改过的内容"}}
-      assert {:conflict, _} = ActionIdempotencyLedger.lookup(ledger, changed, scope)
-    end
-
-    test "does not deduplicate actions without an idempotency key" do
-      input = %AuthorActionInput{
-        input_id: "in-ledger-2",
-        source_turn_ref: "turn-1",
-        action_id: "act-confirm",
-        action_type: "confirm_before_execute"
-      }
-
-      ledger = ActionIdempotencyLedger.record(%{}, input, %{}, %{status: "accepted"})
-
-      assert :miss = ActionIdempotencyLedger.lookup(ledger, input, %{})
-    end
-
-    test "keeps duplicate detection scoped to work and session" do
-      input = %AuthorActionInput{
-        input_id: "in-ledger-3",
-        source_turn_ref: "turn-1",
-        action_id: "act-confirm",
-        action_type: "confirm_before_execute",
-        idempotency_key: "ik-confirm"
-      }
-
-      ledger =
-        ActionIdempotencyLedger.record(
-          %{},
-          input,
-          %{work_id: "work-1", session_id: "session-1"},
-          %{status: "accepted"}
-        )
-
-      assert :miss =
-               ActionIdempotencyLedger.lookup(
-                 ledger,
-                 input,
-                 %{work_id: "work-2", session_id: "session-1"}
-               )
-    end
-  end
-
-  describe "DialogueGateway handle_action" do
-    alias NovelApplication.DialogueGateway
-
-    @source_with_plan Map.put(@valid_source, :plan, %NovelDomain.MicroPlan{
-                        plan_id: "plan-1",
-                        turn_id: "turn-1",
-                        frame_ref: "frame-1",
-                        plan_goal: %{summary: "test"},
-                        risk_hint: :low,
-                        requires_confirmation_hint: false,
-                        proposed_actions: [
-                          %{action_type: :capability_invocation, target_ref: "text_analysis"}
-                        ],
-                        state_changes_requested: [],
-                        required_capabilities: [],
-                        fallback_strategy: %{downgrade_message: "fallback"}
-                      })
 
     @candidate_source %{
       turn_id: "turn-candidates-1",
@@ -375,36 +280,6 @@ defmodule NovelApplication.ActionRoundtripTest do
         }
       ]
     }
-
-    test "confirm_before_execute is not executed by the retired synchronous gateway boundary" do
-      input = %AuthorActionInput{
-        input_id: "in-gw",
-        source_turn_ref: "turn-1",
-        action_id: "act-confirm",
-        action_type: "confirm_before_execute",
-        target_ref: "text_analysis",
-        behavior_ref: "bh-1",
-        idempotency_key: "ik1"
-      }
-
-      assert {:error, :retired_synchronous_confirmation} =
-               DialogueGateway.handle_action(input, @valid_source)
-    end
-
-    test "confirm_before_execute with plan still requires persistent admission" do
-      input = %AuthorActionInput{
-        input_id: "in-gw-plan",
-        source_turn_ref: "turn-1",
-        action_id: "act-confirm",
-        action_type: "confirm_before_execute",
-        target_ref: "text_analysis",
-        behavior_ref: "bh-1",
-        idempotency_key: "ik1"
-      }
-
-      assert {:error, :retired_synchronous_confirmation} =
-               DialogueGateway.handle_action(input, @source_with_plan)
-    end
 
     test "reject_or_cancel_confirmation closes waiting behavior without tool or write" do
       source =
@@ -472,89 +347,52 @@ defmodule NovelApplication.ActionRoundtripTest do
       assert turn_result.truthfulness.tool_called == false
       assert turn_result.truthfulness.artifact_adopted == false
       assert turn_result.truthfulness.production_write_performed == false
+      assert turn_result.trace_summary.trace_ref == "trace:#{turn_result.turn_id}"
+      assert [%{behavior_ref: "bh-1", event_type: :close, event_turn_ref: ^closed_turn_ref, next_status: "CANCELLED", resolution_ref: ^resolution_ref}] =
+               turn_result.trace_summary.behavior_trace_refs
+      assert :behavior_trace_recorded in turn_result.trace_summary.event_order
+      assert :behavior_resolution_recorded in turn_result.trace_summary.event_order
     end
 
-    test "high-risk confirmation re-gates to execution with persisted (string-keyed) source" do
-      # 回归（发现2）：resume 后 source_turn_result 经持久化往返为 string-keyed、
-      # plan 为 JSON 安全 map；确认必须仍能 rehydrate plan 并 re-gate 放行执行。
+    test "result registration preserves domain plan and JSON-native scalars" do
+      # 回归：require_confirmation 的 turn_result 内嵌 MicroPlan 等无 Encoder 的 struct，
+      # 持久化（Ecto :map）/广播（Jason）若不规范化会崩。jsonable 只展开无 Encoder 的
+      # struct；DateTime/Date 等 Jason 原生可编码的标量 struct 必须原样保留（展开会把
+      # ISO8601 编码丢成 raw map）。
       plan = %NovelDomain.MicroPlan{
-        plan_id: "plan-persist-1",
-        turn_id: "turn-persist-1",
-        frame_ref: "frame-persist-1",
+        plan_id: "p",
+        turn_id: "t",
+        frame_ref: "f",
         plan_goal: %{summary: "重写第一章"},
         risk_hint: :high,
-        proposed_actions: [
-          %{
-            action_id: "a1",
-            action_type: :capability_invocation,
-            summary: "重写第一章正文",
-            target_ref: "prose_writing",
-            write_intent: :production_candidate,
-            risk_hint: :high
-          }
-        ]
+        proposed_actions: [%{action_id: "a", target_chapter: "第01章"}]
       }
 
-      source =
-        %{
-          turn_id: "turn-persist-1",
-          frame_ref: "frame-persist-1",
-          workspace_id: "ws-persist",
-          available_actions: [
-            %{
-              action_id: "act-confirm-p",
-              action_type: "confirm_before_execute",
-              behavior_ref: "bh-p1",
-              target_ref: "prose_writing",
-              enabled: true,
-              idempotency_key: "ik-p"
-            }
-          ],
-          plan: DialogueGateway.jsonable(plan)
+      input = %{
+        text: "记住这轮",
+        turn_result: %{
+          status: "needs_confirmation",
+          plan: plan,
+          created_at: ~U[2024-01-01 00:00:00Z],
+          actions: [%{at: ~D[2024-01-02], note: "x"}]
         }
-        |> Jason.encode!()
-        |> Jason.decode!()
-
-      input = %AuthorActionInput{
-        input_id: "in-p",
-        source_turn_ref: "turn-persist-1",
-        action_id: "act-confirm-p",
-        action_type: "confirm_before_execute",
-        target_ref: "prose_writing",
-        behavior_ref: "bh-p1",
-        idempotency_key: "ik-p"
       }
 
-      result_fn = fn _prompt ->
-        flunk("retired synchronous confirmation must not call provider")
-      end
+      run = %{work_id: "work-1", session_id: "session-1", run_id: "run-1", status: :awaiting_author, goal: %{version: 1}}
+      out = NovelApplication.TurnInteractionService.result_attrs(run, input.turn_result)
 
-      assert {:error, :retired_synchronous_confirmation} =
-               DialogueGateway.handle_action(input, source, %Execution{result_fn: result_fn})
-    end
-
-    test "invented action rejected by gateway" do
-      input = %AuthorActionInput{
-        input_id: "in-gw-fake",
-        source_turn_ref: "turn-1",
-        action_id: "act-fake",
-        action_type: "nonexistent"
-      }
-
-      assert {:error, reason} = DialogueGateway.handle_action(input, @valid_source)
-      assert String.contains?(reason, "invented")
-    end
-
-    test "stale action rejected by gateway" do
-      input = %AuthorActionInput{
-        input_id: "in-gw-stale",
-        source_turn_ref: "turn-old",
-        action_id: "act-confirm",
-        action_type: "confirm_before_execute"
-      }
-
-      assert {:error, :retired_synchronous_confirmation} =
-               DialogueGateway.handle_action(input, @valid_source)
+      assert out.workspace_id == run.work_id
+      assert out.run_id == run.run_id
+      # 整体可被 Jason 编码（broadcast/persist 都安全）。
+      assert {:ok, _json} = Jason.encode(out)
+      # 无 Encoder 的 MicroPlan 被深度展开为纯 map，内容保留。
+      refute is_struct(out.turn_result.plan)
+      assert out.turn_result.plan.risk_hint == :high
+      assert hd(out.turn_result.plan.proposed_actions).target_chapter == "第01章"
+      # Jason 原生可编码的标量 struct 原样保留（不丢 ISO8601 编码）。
+      assert out.turn_result.created_at == ~U[2024-01-01 00:00:00Z]
+      assert hd(out.turn_result.actions).at == ~D[2024-01-02]
+      assert out.turn_result.status == "needs_confirmation"
     end
 
     test "high risk candidate adoption requires confirmation and does not write production state" do
@@ -569,7 +407,7 @@ defmodule NovelApplication.ActionRoundtripTest do
       }
 
       assert {:ok, ack, turn_result} =
-               DialogueGateway.handle_action(
+               WorkDirectionAdoption.apply(
                  input,
                  Map.put(@candidate_source, :current_work_id, "work-1")
                )
@@ -599,7 +437,7 @@ defmodule NovelApplication.ActionRoundtripTest do
         |> Map.put(:current_work_id, "work-2")
         |> put_in([:candidate_directions, Access.at(0), :risk_hint], :low)
 
-      assert {:ok, ack, turn_result} = DialogueGateway.handle_action(input, source)
+      assert {:ok, ack, turn_result} = WorkDirectionAdoption.apply(input, source)
       assert ack.status == "failed"
       assert ack.adoption_decision.decision_type == :fail_with_recovery
       assert "work_id_mismatch" in ack.adoption_decision.reason_codes
@@ -629,7 +467,7 @@ defmodule NovelApplication.ActionRoundtripTest do
 
       for source <- [legacy, workflow, Jason.decode!(Jason.encode!(legacy))] do
         assert {:error, "candidate purpose is not a verified creative direction"} =
-                 DialogueGateway.handle_action(input, source)
+                 WorkDirectionAdoption.apply(input, source)
       end
     end
 
@@ -661,7 +499,7 @@ defmodule NovelApplication.ActionRoundtripTest do
           }
         ])
 
-      assert {:ok, ack, turn_result} = DialogueGateway.handle_action(input, source)
+      assert {:ok, ack, turn_result} = WorkDirectionAdoption.apply(input, source)
       assert ack.status == "failed"
       assert ack.adoption_decision.decision_type == :fail_with_recovery
       assert "canon_conflict_detected" in ack.adoption_decision.reason_codes
@@ -691,7 +529,7 @@ defmodule NovelApplication.ActionRoundtripTest do
         |> Map.put(:candidate_set_stability, "stale")
         |> put_in([:candidate_directions, Access.at(0), :risk_hint], :low)
 
-      assert {:ok, ack, turn_result} = DialogueGateway.handle_action(input, source)
+      assert {:ok, ack, turn_result} = WorkDirectionAdoption.apply(input, source)
       assert ack.status == "rejected"
       assert ack.adoption_decision.decision_type == :reject
       assert "source_turn_stale" in ack.adoption_decision.reason_codes

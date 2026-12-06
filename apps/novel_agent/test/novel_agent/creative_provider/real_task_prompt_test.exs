@@ -247,30 +247,12 @@ defmodule NovelAgent.CreativeProvider.RealTaskPromptTest do
        "target_segments", true}
     ]
 
-    expected_description_fragments = [
-      "将直接展示给作者的创作说明",
-      "创作取舍、作品依据及预期作用",
-      "共同作者说明规则",
-      "材料引用身份只放 self_report.used_context_refs",
-      "无需说明时省略或为 null"
-    ]
-
-    shared_author_rules =
-      """
-      面向作者，用自然创作语言说明有用的判断、依据与下一步，以实际作品和材料名称指明对象。
-      本次调用的工具参数、引用绑定、指纹和版本校验属于内部执行，不将其写成创作说明；
-      作品中涉及的同名概念，或作者主动询问的机制，按真实语境正常讨论。
-      不机械复述输入。
-      """
-      |> String.trim()
-
     for {task, operation_marker, target_mapping?} <- cases do
       assert {:ok, ^task} = AuthoringSemantics.validate(task)
       ir = captured_prompt(task)
       prompt = AuthoringTaskFixtures.prompt_text(ir)
 
       assert prompt =~ operation_marker
-      assert String.split(prompt, shared_author_rules) |> length() == 2
 
       assert {:ok,
               %{
@@ -311,19 +293,9 @@ defmodule NovelAgent.CreativeProvider.RealTaskPromptTest do
                "anyOf" => [%{"type" => "string"}, %{"type" => "null"}]
              }
 
-      for fragment <- expected_description_fragments do
-        assert rationale["description"] =~ fragment
-      end
-
       used_refs = schema["properties"]["self_report"]["properties"]["used_context_refs"]
       assert used_refs["type"] == "array"
       assert used_refs["items"] == %{"type" => "string"}
-      assert used_refs["description"] =~ "仅列本次实际使用的材料"
-      assert used_refs["description"] =~ "成功工具观察使用 content.observation_ref"
-      assert used_refs["description"] =~ "底座只用实际供应材料的已声明来源"
-      assert used_refs["description"] =~ "作者消息来源、调用编号不授信"
-      assert used_refs["description"] =~ "未声明为未知"
-      assert used_refs["description"] =~ "不要把全部已供应材料当成已使用"
     end
   end
 

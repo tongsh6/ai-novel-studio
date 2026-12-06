@@ -21,7 +21,6 @@ defmodule NovelApplication.PendingArtifactWorkflow do
     ChapterRevisionScope,
     ChapterStructureMaintenance,
     CharacterProfile,
-    DialogueGateway,
     ExecutionOrchestrator,
     ProseQualityDelivery,
     ProseRevisionService,
@@ -354,8 +353,8 @@ defmodule NovelApplication.PendingArtifactWorkflow do
         session_id: run.session_id
       })
 
-    DialogueGateway.persist_turn_trace(
-      {:ok, turn_result, trace, [], context},
+    TurnInteractionService.persist_trace(
+      trace,
       run.workspace_id,
       run.session_id,
       field(input, :trace_persister)
@@ -454,11 +453,11 @@ defmodule NovelApplication.PendingArtifactWorkflow do
         ]
     }
 
-    DialogueGateway.persist_turn_trace(
-      {:ok, result, trace, [], context},
+    TurnInteractionService.persist_trace(
+      trace,
       run.workspace_id,
       run.session_id,
-      field(%{}, :trace_persister)
+      nil
     )
 
     refs = Enum.map(get_in(result, [:adoption_state, :pending]) || [], &field(&1, :artifact_id))
@@ -616,7 +615,7 @@ defmodule NovelApplication.PendingArtifactWorkflow do
       }
 
       # B29 CP4：完整 DecisionTrace（与 maintain 分支同修法）——两键 trace 会触发
-      # DialogueGateway.trace_to_attrs badkey（frame_ref 等）。
+      # TurnInteractionService.trace_to_attrs 需要完整 trace 字段（frame_ref 等）。
       {trace, summary} = TraceWriter.record(frame, %{turn_id: frame.turn_id}, context)
 
       result =
@@ -2238,11 +2237,11 @@ defmodule NovelApplication.PendingArtifactWorkflow do
     end
   end
 
-  defp failed_revision(trace, context, input, run, tool, session, snapshot) do
+  defp failed_revision(trace, _context, input, run, tool, session, snapshot) do
     trace = %{trace | no_write_reason: "tool_result_not_adoptable"}
 
-    DialogueGateway.persist_turn_trace(
-      {:ok, %{turn_id: trace.turn_id}, trace, [], context},
+    TurnInteractionService.persist_trace(
+      trace,
       run.workspace_id,
       run.session_id,
       field(input, :trace_persister)
@@ -2447,7 +2446,7 @@ defmodule NovelApplication.PendingArtifactWorkflow do
 
   # 作者 TurnResult 只保留作者 DTO；内部 canonical/IR/provider 会话语义只随外层
   # :stage_state 交给 runtime，不进入持久化或广播的 TurnResult。
-  defp finish(result, trace, context, input, run, operation, target, metadata) do
+  defp finish(result, trace, _context, input, run, operation, target, metadata) do
     stage_state = if is_map(metadata), do: Map.get(metadata, :stage_state, %{}), else: %{}
     counts = normalize_counts(metadata)
 
@@ -2463,8 +2462,8 @@ defmodule NovelApplication.PendingArtifactWorkflow do
     guard = Map.get(metadata || %{}, :quality_revision_guard)
 
     unless guard do
-      DialogueGateway.persist_turn_trace(
-        {:ok, result, trace, [], context},
+      TurnInteractionService.persist_trace(
+        trace,
         run.workspace_id,
         run.session_id,
         field(input, :trace_persister)

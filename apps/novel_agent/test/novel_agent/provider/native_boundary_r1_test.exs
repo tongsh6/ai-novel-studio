@@ -12,6 +12,7 @@ defmodule NovelAgent.Provider.NativeBoundaryR1Test do
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.Operation
   alias NovelCommon.SystemIdentity
+  alias NovelTest.TestRequestIR
 
   @author_text "作者原话：沈砚\n\t\"引号\" \\ 反斜杠"
   @raw_arguments ~s({
@@ -113,14 +114,18 @@ defmodule NovelAgent.Provider.NativeBoundaryR1Test do
       refute_received {:route_state_resolved, _model}
 
       assert {:ok, %{provider_run: run}} =
-               Gateway.execute(prepared, nil, InferenceParams.new(),
+               Gateway.execute(
+                 NovelTest.TestRequestIR.selected(prepared),
+                 nil,
+                 InferenceParams.new(),
                  provider: :model_caps,
                  purpose: :writer
                )
 
       assert run.model == "writer-model"
       assert_receive {:route_state_resolved, "writer-model"}
-      assert_receive {:adapter_ir, ^prepared, "writer-model"}
+      selected = TestRequestIR.selected(prepared)
+      assert_receive {:adapter_ir, ^selected, "writer-model"}
       refute_receive {:route_state_resolved, _other}
     end
 
@@ -135,7 +140,10 @@ defmodule NovelAgent.Provider.NativeBoundaryR1Test do
       assert {:ok, prepared} = RequestIR.prepare_request(ir)
 
       assert {:error, %{error: error}} =
-               Gateway.execute(prepared, nil, InferenceParams.new(),
+               Gateway.execute(
+                 NovelTest.TestRequestIR.selected(prepared),
+                 nil,
+                 InferenceParams.new(),
                  provider: :model_caps,
                  purpose: :writer
                )
@@ -157,7 +165,10 @@ defmodule NovelAgent.Provider.NativeBoundaryR1Test do
       assert {:ok, prepared} = RequestIR.prepare_request(ir)
 
       assert {:ok, %{provider_run: run}} =
-               Gateway.execute(prepared, nil, InferenceParams.new(),
+               Gateway.execute(
+                 NovelTest.TestRequestIR.selected(prepared),
+                 nil,
+                 InferenceParams.new(),
                  provider: :model_caps,
                  purpose: :writer,
                  route_hint: :fact_inventory
@@ -165,7 +176,8 @@ defmodule NovelAgent.Provider.NativeBoundaryR1Test do
 
       assert run.model == "inventory-model"
       assert_receive {:route_state_resolved, "inventory-model"}
-      assert_receive {:adapter_ir, ^prepared, "inventory-model"}
+      selected = TestRequestIR.selected(prepared)
+      assert_receive {:adapter_ir, ^selected, "inventory-model"}
       refute_receive {:route_state_resolved, _model}
     end
 
@@ -177,7 +189,10 @@ defmodule NovelAgent.Provider.NativeBoundaryR1Test do
       finite = %{prepared | projection: Map.put(prepared.projection, :finite_mode, mode)}
 
       assert {:ok, %{provider_run: run}} =
-               Gateway.execute(finite, nil, InferenceParams.new(),
+               Gateway.execute(
+                 NovelTest.TestRequestIR.selected(finite),
+                 nil,
+                 InferenceParams.new(),
                  provider: :model_caps,
                  purpose: :writer
                )
@@ -185,7 +200,10 @@ defmodule NovelAgent.Provider.NativeBoundaryR1Test do
       assert run.metadata.finite_mode == mode
 
       assert {:ok, %{provider_run: full_run}} =
-               Gateway.execute(prepared, nil, InferenceParams.new(),
+               Gateway.execute(
+                 NovelTest.TestRequestIR.selected(prepared),
+                 nil,
+                 InferenceParams.new(),
                  provider: :model_caps,
                  purpose: :writer
                )
@@ -219,7 +237,10 @@ defmodule NovelAgent.Provider.NativeBoundaryR1Test do
       refute Enum.any?(prepared.messages, &(&1.role == "system"))
 
       assert {:ok, %{provider_run: run}} =
-               Gateway.execute(prepared, nil, InferenceParams.new(),
+               Gateway.execute(
+                 NovelTest.TestRequestIR.selected(prepared),
+                 nil,
+                 InferenceParams.new(),
                  provider: :openai,
                  purpose: :writer
                )
@@ -281,7 +302,10 @@ defmodule NovelAgent.Provider.NativeBoundaryR1Test do
       assert {:ok, prepared} = RequestIR.prepare_request(ir, tool_choice: "auto")
 
       assert {:ok, %{provider_run: run}} =
-               Gateway.execute(prepared, nil, InferenceParams.new(),
+               Gateway.execute(
+                 NovelTest.TestRequestIR.selected(prepared),
+                 nil,
+                 InferenceParams.new(),
                  provider: :anthropic,
                  purpose: :writer
                )
@@ -367,7 +391,10 @@ defmodule NovelAgent.Provider.NativeBoundaryR1Test do
       assert {:ok, prepared} = RequestIR.prepare_request(ir, tool_choice: "auto")
 
       assert {:ok, %{provider_run: _run}} =
-               Gateway.execute(prepared, nil, InferenceParams.new(),
+               Gateway.execute(
+                 NovelTest.TestRequestIR.selected(prepared),
+                 nil,
+                 InferenceParams.new(),
                  provider: :anthropic,
                  purpose: :writer
                )
@@ -423,7 +450,10 @@ defmodule NovelAgent.Provider.NativeBoundaryR1Test do
                )
 
       assert {:ok, %{provider_run: run}} =
-               Gateway.execute(prepared, nil, InferenceParams.new(),
+               Gateway.execute(
+                 NovelTest.TestRequestIR.selected(prepared),
+                 nil,
+                 InferenceParams.new(),
                  provider: :openai,
                  purpose: :writer
                )
@@ -462,7 +492,12 @@ defmodule NovelAgent.Provider.NativeBoundaryR1Test do
       assert {:ok, prepared} = RequestIR.prepare_request(ir)
 
       assert {:error, %{error: error}} =
-               Gateway.execute(prepared, nil, InferenceParams.new(), provider: :model_caps)
+               Gateway.execute(
+                 NovelTest.TestRequestIR.selected(prepared),
+                 nil,
+                 InferenceParams.new(),
+                 provider: :model_caps
+               )
 
       # default route 只声明 native_multi_turn/usage：完整 AgentRun 必备能力缺失，
       # R2 的 streaming 实现不改变「adapter 未声明即不可证」的 fail-closed 语义。
@@ -491,7 +526,10 @@ defmodule NovelAgent.Provider.NativeBoundaryR1Test do
       assert {:ok, prepared} = RequestIR.prepare_request(ir, tool_choice: "auto")
 
       assert {:error, %{error: error}} =
-               Gateway.execute(prepared, nil, InferenceParams.new(),
+               Gateway.execute(
+                 NovelTest.TestRequestIR.selected(prepared),
+                 nil,
+                 InferenceParams.new(),
                  provider: :anthropic,
                  purpose: :writer
                )

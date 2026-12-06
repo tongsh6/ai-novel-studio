@@ -585,112 +585,101 @@ defmodule NovelCommon.RequestIRProjectionTest do
   end
 
   describe "G7 动态 scope（VS-00L §14）" do
-    test "会话运行仅退出被完整最新 Scope 替代的中间运行状态，三 wire 保留实际材料与调用配对" do
+    test "同一运行只供给当前完整状态，保留作者原话、工具组和不可逆观察撤销" do
       initial = runtime_scope(1, "initial_scope")
-      old = runtime_scope(2)
-      latest = runtime_scope(4)
 
-      qualifier =
-        message(
-          :scope_update,
-          :application,
+      old =
+        runtime_scope(2)
+        |> update_in([:blocks], fn [block] ->
           [
-            RequestIR.scope_block(%{
-              work_id: "work-1",
-              coverage: %{"observation:old" => %{status: "stale"}}
-            })
-          ],
-          %{
-            versions: %{
-              "change_reason" => "observation_qualification_changed",
-              "scope_revision" => 3
-            }
-          }
-        )
-
-      request = session_ir([initial | g2_messages()] ++ [old, qualifier, latest])
-      expected = session_ir([initial | g2_messages()] ++ [qualifier, latest])
-      assert :ok = RequestIR.validate(request)
-      assert RequestIR.Scope.observation_coverage(request.messages)["observation:old"] == "stale"
-
-      assert RequestIR.Scope.current_base_supply(request.messages, "run-g1") ==
-               List.last(request.messages)
-
-      for target <- ["chat_completions", "anthropic_messages", "responses_api"] do
-        assert {:ok, actual_body} = Projection.project(request, target)
-        assert {:ok, expected_body} = Projection.project(expected, target)
-        assert actual_body == expected_body
-      end
-
-      assert length(request.messages) == length(expected.messages) + 1
-      assert Enum.any?(request.messages, &(&1.versions["scope_revision"] == 2))
-    end
-
-    test "范围身份、权限、目标、资格、实际来源或作者输入变化不能用运行消耗等价替代" do
-      old = runtime_scope(2)
-      latest = runtime_scope(4)
-      prefix = [runtime_scope(1, "initial_scope") | g2_messages()]
-
-      boundaries = [
-        update_in(old.blocks, fn [block] ->
-          [
-            put_in(
-              block,
+            block
+            |> put_in([:content, "goal", "text"], "superseded-goal")
+            |> put_in(
               [:content, "operation", "runtime", "authority_scope", "production_write"],
               true
             )
+            |> put_in([:content, "coverage", "observation:old"], %{"status" => "stale"})
           ]
-        end),
-        update_in(old.blocks, fn [block] ->
-          [put_in(block, [:content, "goal", "text"], "另一个目标")]
-        end),
-        update_in(old.blocks, fn [block] ->
-          [put_in(block, [:content, "coverage"], %{"observation:old" => %{"status" => "stale"}})]
-        end),
-        put_in(old.versions["work"], 2),
-        %{old | base_refs: []},
-        message(:user, :author, [RequestIR.text_block("改为先讨论人物动机。")], %{
-          source_refs: [%{ref: "author_turn:turn-2"}]
-        })
-      ]
+        end)
 
-      for boundary <- boundaries do
-        messages =
-          if boundary.role == "user",
-            do: prefix ++ [old, boundary, latest],
-            else: prefix ++ [boundary, latest]
+      latest = runtime_scope(3)
 
-        request = session_ir(messages)
-        unsimplified = %{request | context_scope: :operation}
+      exchange =
+        List.update_at(g2_messages(), -1, fn message ->
+          update_in(message.blocks, fn [block] ->
+            [
+              %{
+                block
+                | content: %{
+                    "observation_ref" => "observation:old",
+                    "facts" => %{"narrative_role" => "ENSEMBLE_POV"}
+                  }
+              }
+            ]
+          end)
+        end)
 
-        for target <- ["chat_completions", "anthropic_messages", "responses_api"] do
-          assert {:ok, actual} = Projection.project(request, target)
-          assert {:ok, complete} = Projection.project(unsimplified, target)
-          assert actual == complete
-        end
+      request = session_ir([initial | exchange] ++ [old, latest])
+      assert :ok = RequestIR.validate(request)
+      assert {:ok, selected} = RequestIR.select_supply(request)
+      assert %{versions: %{"scope_revision" => 3}} = RequestIR.Scope.active_supply(selected)
+
+      assert [%{versions: %{"scope_revision" => 3}}] =
+               Enum.filter(selected.messages, &(&1.role == "scope_update"))
+
+      # Neither history nor the native assistant/observation exchange is rewritten.
+      assert Enum.map(
+               Enum.slice(request.messages, 1, length(exchange)),
+               &RequestIR.MessageCoverage.strip/1
+             ) == exchange
+
+      assert Enum.map(
+               Enum.take(selected.messages, length(exchange)),
+               &RequestIR.MessageCoverage.strip/1
+             ) == exchange
+
+      assert Enum.map(RequestIR.visible_observations(selected), & &1.status) == ["stale"]
+      assert {:error, _} = RequestIR.validate_used_refs(selected, ["character:1"])
+
+      assert Enum.map(
+               Enum.filter(request.messages, &(&1.role == "scope_update")),
+               & &1.versions["scope_revision"]
+             ) == [1, 2, 3]
+
+      for target <- ["chat_completions", "anthropic_messages", "responses_api"] do
+        assert {:ok, body} = Projection.project(request, target)
+        wire = Jason.encode!(body)
+        assert wire =~ @author_text
+        assert wire =~ "call-1"
+        assert wire =~ "observation:old"
+        assert wire =~ "当前材料资格"
+        refute wire =~ "superseded-goal"
+        refute wire =~ ~s(\\"production_write\\":true)
       end
+    end
 
-      request = session_ir(prefix ++ [old, latest])
-      older_index = length(request.messages) - 2
+    test "未知及其它运行的范围证据不随当前运行状态替换而消失" do
+      initial = runtime_scope(1, "initial_scope")
+      old = runtime_scope(2)
+      latest = runtime_scope(3)
+      request = session_ir([initial | g2_messages()] ++ [old, latest])
+      index = length(request.messages) - 2
 
       for owner <- [nil, "another-run"] do
-        changed =
-          List.update_at(request.messages, older_index, fn message ->
+        messages =
+          List.update_at(request.messages, index, fn message ->
             if owner,
               do: put_in(message.canonical_ref.run_id, owner),
               else: Map.delete(message, :canonical_ref)
           end)
 
-        request = %{request | messages: changed}
-
-        for target <- ["chat_completions", "anthropic_messages", "responses_api"] do
-          assert {:ok, actual} = Projection.project(request, target)
-
-          assert {:ok, complete} =
-                   Projection.project(%{request | context_scope: :operation}, target)
-
-          assert actual == complete
-        end
+        source = %{request | messages: messages}
+        historical = Enum.at(messages, index)
+        assert {:ok, selected} = RequestIR.select_supply(source)
+        assert historical in selected.messages
+        assert List.last(messages) in selected.messages
+        refute hd(messages) in selected.messages
+        assert RequestIR.Scope.active_supply(selected) == List.last(messages)
       end
     end
 

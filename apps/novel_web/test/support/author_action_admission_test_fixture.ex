@@ -2,7 +2,7 @@ defmodule NovelWeb.AuthorActionAdmissionTestProvider do
   @moduledoc false
   @behaviour NovelAgent.Provider
 
-  alias NovelAgent.Provider.Stub
+  alias NovelAgent.Provider.{AdapterExecution, Stub}
   alias NovelCommon.RequestIR
 
   defstruct []
@@ -44,7 +44,10 @@ defmodule NovelWeb.AuthorActionAdmissionTestProvider do
     end
 
     if Application.get_env(:novel_agent, :author_action_admission_fail_provider, false) do
-      {:error, :injected_provider_failure}
+      AdapterExecution.materialize_not_dispatched(
+        {:error, %{type: :injected_provider_failure}},
+        ctx
+      )
     else
       Stub.execute(%Stub{}, nil, prompt, params, ctx)
     end

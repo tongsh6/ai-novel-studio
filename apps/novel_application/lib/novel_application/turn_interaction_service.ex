@@ -8,7 +8,6 @@ defmodule NovelApplication.TurnInteractionService do
 
   alias NovelApplication.AgentRunPersistence
   alias NovelApplication.AuthorContentRegistration
-  alias NovelApplication.DialogueGateway
   alias NovelFoundation.Enums.AdoptionStatus, as: Status
   alias NovelPersistence.AgentRunLog
 
@@ -127,16 +126,75 @@ defmodule NovelApplication.TurnInteractionService do
   构造结果登记 attrs；供统一事务编排在持久化裁决前复用，不自行打开事务。
   """
   def result_attrs(run, result, trace \\ nil) when is_map(result) do
-    attrs = Map.put(scope(run), :turn_result, DialogueGateway.jsonable(result))
+    attrs = Map.put(scope(run), :turn_result, jsonable(result))
 
     if trace,
       do:
         Map.put(
           attrs,
           :decision_trace,
-          DialogueGateway.trace_to_attrs(trace, run.work_id, run.session_id)
+          trace_to_attrs(trace, run.work_id, run.session_id)
         ),
       else: attrs
+  end
+
+  @doc "Persist a diagnostic or standalone trace through the existing persistence port."
+  def persist_trace(trace, workspace_id, session_id, trace_persister) do
+    persister = trace_persister || NovelApplication.persistence_tracer()
+
+    if persister do
+      case persister.(workspace_id, trace_to_attrs(trace, workspace_id, session_id)) do
+        :ok ->
+          :ok
+
+        {:error, reason} ->
+          LogEmit.emit(:turn_interaction, :persist_trace, :error, %{
+            reason_code: :persistence_failed,
+            outcome_detail: inspect(reason)
+          })
+
+          :ok
+      end
+    else
+      :ok
+    end
+  end
+
+  # Preserve native JSON scalar encoders while expanding domain structs in the result.
+  defp jsonable(value) when is_struct(value) do
+    case Jason.Encoder.impl_for(value) do
+      Jason.Encoder.Any -> value |> Map.from_struct() |> jsonable()
+      _native_encoder -> value
+    end
+  end
+
+  defp jsonable(value) when is_map(value), do: Map.new(value, fn {k, v} -> {k, jsonable(v)} end)
+  defp jsonable(value) when is_list(value), do: Enum.map(value, &jsonable/1)
+  defp jsonable(value), do: value
+
+  @doc "Project the actual DecisionTrace into persistence attributes."
+  def trace_to_attrs(trace, ws_id, session_id) do
+    %{
+      workspace_id: ws_id,
+      session_id: session_id,
+      trace_id: trace.trace_id,
+      turn_id: trace.turn_id,
+      frame_ref: trace.frame_ref,
+      plan_ref: trace.plan_ref,
+      decision_type: to_string(trace.decision_type),
+      no_tool_reason: trace.no_tool_reason,
+      no_behavior_reason: trace.no_behavior_reason,
+      no_write_reason: trace.no_write_reason,
+      turn_result_ref: trace.turn_result_ref,
+      replay_policy: trace.replay_policy,
+      redaction_level: to_string(trace.redaction_level),
+      gate_order_version: trace.gate_order_version,
+      gate_result_refs: jsonable(trace.gate_result_refs),
+      tool_trace_refs: jsonable(trace.tool_trace_refs),
+      behavior_trace_refs: jsonable(trace.behavior_trace_refs),
+      state_trace_refs: jsonable(trace.state_trace_refs),
+      event_order: Enum.map(trace.event_order, &to_string/1)
+    }
   end
 
   @doc """
@@ -179,7 +237,7 @@ defmodule NovelApplication.TurnInteractionService do
         :ok
 
       {:error, reason} ->
-        LogEmit.emit(:dialogue_gateway, :persist_interaction, :error, %{
+        LogEmit.emit(:turn_interaction, :persist_interaction, :error, %{
           run_id: run.run_id,
           reason_code: :message_status_persistence_failed
         })

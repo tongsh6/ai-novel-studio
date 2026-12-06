@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 
 export const RUNTIME_PROFILE_ID = "b87-r01-controlled-splash-high";
 export const COMPACTION_RUNTIME_PROFILE_ID = "b87-r03-splash-product-maintenance-budget";
+export const PREPARED_MAINTENANCE_PROFILE_ID = "b94-cp2d2-splash-prepared";
 
 export const RUNTIME_PROFILES = Object.freeze({
   [RUNTIME_PROFILE_ID]: Object.freeze({
@@ -18,6 +19,15 @@ export const RUNTIME_PROFILES = Object.freeze({
     context_window: 262_144,
     maintenance_window: 262_144,
     context_window_key: "splash",
+    auto_maintenance: Object.freeze({ enabled: true, keep_recent_items: 4 }),
+    sync_summary_maintenance: false,
+  }),
+  [PREPARED_MAINTENANCE_PROFILE_ID]: Object.freeze({
+    id: PREPARED_MAINTENANCE_PROFILE_ID,
+    mix_env: "dev",
+    provider: "splash", model: "local/Q4-PLE4", thinking: "disabled", reasoning_effort: "low",
+    max_tokens: 2_048, timeout_ms: 300_000,
+    context_window: 262_144, maintenance_window: 32_000, context_window_key: "splash",
     auto_maintenance: Object.freeze({ enabled: true, keep_recent_items: 4 }),
     sync_summary_maintenance: false,
   }),
@@ -121,7 +131,7 @@ export function assertManifestRuntime(manifest) {
 export function expectedRuntimeFacts(profileId = RUNTIME_PROFILE_ID) {
   const profile = getRuntimeProfile(profileId);
   return {
-    mix_env: "test",
+    mix_env: profile.mix_env ?? "test",
     // 只声明 Gateway 只读 options/metadata 实际可消费的字段；module/thinking/
     // max_tokens/timeout 不是 Gateway 公开观察，不能在这里冒充实际路由事实。
     provider: {

@@ -37,6 +37,171 @@ defmodule NovelApplication.SessionMessageReadTest do
     %{work: work, session: session}
   end
 
+  describe "CP3a 会话历史发现" do
+    test "未知坐标的字面检索只给有界定位，原文须经读取取得", context do
+      original = "  " <> String.duplicate("早", 6000) <> "冷月旧钟。\r\n"
+      source = transcript(context, "hidden-coordinate", original)
+      :ok = TestAuthoringSessionFixtures.append_segment!(source, status: "completed")
+      query = Jason.encode!(%{query: "冷月旧钟", offset: 0})
+
+      assert {:ok, found} =
+               ExplorationService.run(
+                 context.work.id,
+                 "session_message_search",
+                 query,
+                 context.session.id
+               )
+
+      assert found.outcome == :partial
+      assert found.refs == []
+      assert found.versions == %{}
+      assert found.coverage.exhaustive == false
+      assert found.coverage.total_items == 1
+      assert [item] = found.facts.items
+      assert item.read_request.tool == "session_message_read"
+
+      assert Jason.decode!(item.read_request.query) == %{
+               "run_id" => "hidden-coordinate",
+               "run_sequence" => 2,
+               "offset" => 0
+             }
+
+      refute found.summary == original
+      assert byte_size(item.preview) <= 1024
+
+      assert {:ok, first} =
+               ExplorationService.run(
+                 context.work.id,
+                 item.read_request.tool,
+                 item.read_request.query,
+                 context.session.id
+               )
+
+      assert first.next_offset == 6000
+      assert {:ok, second} = read(context, "hidden-coordinate", 2, first.next_offset)
+      assert first.summary <> second.summary == original
+      assert first.source_hash == sha256(original)
+      assert second.source_hash == first.source_hash
+
+      leaf =
+        RequestIR.observation_block(
+          "history-search",
+          ExplorationService.request_observation(
+            Map.put(found, :observation_ref, "observation:discovery")
+          )
+        )
+
+      assert ObservationQualification.coverage(context.work.id, [leaf], context.session.id) ==
+               %{"observation:discovery" => %{"status" => "partial"}}
+
+      {:ok, other} = WorkSessionRepo.create(%{work_id: context.work.id, title: "隔离会话"})
+
+      assert ObservationQualification.coverage(context.work.id, [leaf], other.id) ==
+               %{"observation:discovery" => %{"status" => "stale"}}
+
+      assert {:ok, empty} =
+               ExplorationService.run(context.work.id, "session_message_search", query, other.id)
+
+      assert empty.facts.items == []
+      assert empty.coverage.exhaustive == false
+      assert empty.outcome == :partial
+    end
+
+    test "实际判断回环从检索观察取得 locator 再逐页读取", %{work: work, session: session} = context do
+      original = String.duplicate("旧", 6000) <> "银铃未解的承诺。"
+
+      context
+      |> transcript("discovery-loop-source", original)
+      |> TestAuthoringSessionFixtures.append_segment!(status: "completed")
+
+      test_pid = self()
+
+      execution =
+        scripted_judgment_execution(fn prompt ->
+          send(test_pid, {:prompt_map, prompt})
+          decide_discovery_step(prompt)
+        end)
+
+      {:ok, spec} =
+        DialoguePlanningService.plan_agent_run(
+          %{
+            text: "找出银铃相关的旧承诺并读取原话。",
+            workspace_id: work.id,
+            work_id: work.id,
+            session_id: session.id,
+            turn_id: "discovery-loop-turn"
+          },
+          NovelPersistence.WorkspaceContext.context_fetcher_with_query(),
+          execution
+        )
+
+      {:ok, run} = AgentRun.new(spec.run_attrs)
+      {_snapshot, result} = run_until_turn_result(spec, run, 8)
+      assert result.turn_result.assistant_message.text == "已读取相关历史原文。"
+
+      prompts = drain_prompt_maps([])
+      initial = Enum.find(prompts, &(observation_blocks(&1) == []))
+      assert initial
+      final = Enum.find(prompts, &(length(observation_blocks(&1)) == 3))
+      assert final
+      [discovery, first, second] = observation_blocks(final)
+      assert discovery.content["tool"] == "session_message_search"
+      assert discovery.source_refs == []
+      assert discovery.coverage["exhaustive"] == false
+      assert first.content["summary"] <> second.content["summary"] == original
+      assert first.content["source_hash"] == sha256(original)
+      assert second.content["source_hash"] == first.content["source_hash"]
+      assert first.source_refs == ["session_message:discovery-loop-source:2"]
+      assert second.source_refs == first.source_refs
+    end
+
+    test "目录按页返回，不供应工具私有内容且拒绝越权坐标", context do
+      for index <- 1..10 do
+        context
+        |> transcript("directory-#{index}", "目录原话 #{index}")
+        |> TestAuthoringSessionFixtures.append_segment!(status: "completed")
+      end
+
+      search = fn query, offset ->
+        ExplorationService.run(
+          context.work.id,
+          "session_message_search",
+          Jason.encode!(%{query: query, offset: offset}),
+          context.session.id
+        )
+      end
+
+      assert {:ok, first} = search.("", 0)
+      assert length(first.facts.items) == 8
+      assert first.next_offset == 8
+      assert {:ok, last} = search.("", first.next_offset)
+      assert length(last.facts.items) == 2
+      assert last.next_offset == nil
+      assert last.coverage.total_items == 10
+      assert Enum.all?(first.facts.items ++ last.facts.items, &(&1.role == "user"))
+
+      assert {:error, :session_message_offset_out_of_range} = search.("", 11)
+
+      assert {:error, :invalid_session_message_search_query} =
+               ExplorationService.run(
+                 context.work.id,
+                 "session_message_search",
+                 Jason.encode!(%{query: "", offset: 0, session_id: context.session.id}),
+                 context.session.id
+               )
+
+      {:ok, other_work} = WorkService.create(%{title: "别的作品"})
+
+      assert {:error, :session_message_session_not_found} =
+               ExplorationService.run(
+                 other_work.id,
+                 "session_message_search",
+                 Jason.encode!(%{query: "", offset: 0}),
+                 context.session.id
+               )
+    end
+  end
+
   test "作者原话逐字节保留，来源指向真实消息而非采纳作品", context do
     original = "  未答问题：她为什么还没离开？\r\n不要替我决定。 e\u0301 👩‍💻  "
     transcript = transcript(context, "author-source", original)
@@ -788,6 +953,46 @@ defmodule NovelApplication.SessionMessageReadTest do
 
   defp registration(ref),
     do: %{action: "author_content_registration", author_content_source_ref: ref}
+
+  defp decide_discovery_step(prompt) do
+    case List.last(observation_blocks(prompt)) do
+      nil ->
+        discovery_decision(
+          "session_message_search",
+          Jason.encode!(%{query: "银铃未解的承诺", offset: 0})
+        )
+
+      %{content: %{"tool" => "session_message_search", "facts" => %{"items" => [item]}}} ->
+        request = item["read_request"]
+        discovery_decision(request["tool"], request["query"])
+
+      %{next_offset: nil} ->
+        {:narrative, "已读取相关历史原文。"}
+
+      _page ->
+        continuation =
+          get_in(TestProviderPrompt.scope_content(prompt), [
+            "operation",
+            "exploration",
+            "budget",
+            "continuation"
+          ])
+
+        discovery_decision(
+          continuation["tool"],
+          Jason.encode!(%{
+            run_id: continuation["run_id"],
+            run_sequence: continuation["run_sequence"],
+            offset: continuation["next_offset"]
+          })
+        )
+    end
+  end
+
+  defp discovery_decision(tool, query) do
+    {:decision,
+     %{"action" => "explore", "explore_request" => %{"tool" => tool, "query" => query}}}
+  end
 
   defp transcript(%{work: work, session: session}, run_id, author_text) do
     AuthoringTranscript.new(

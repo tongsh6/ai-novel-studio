@@ -23,7 +23,7 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
 
     provider = %Execution{
       result_fn: fn ir ->
-        assert {:ok, response} = SliceVerify.complete(nil, nil, ir, %{})
+        assert {:ok, response} = SliceVerify.fixture_result(nil, nil, ir, %{}, nil)
         ref = TestAgenticLoopFixtures.unique_provider_call_id("pc-budget")
 
         {:ok,
@@ -440,51 +440,6 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
     end
   end
 
-  test "旧任务的计划耗尽标记不能改写当前问题回复的单产物目标" do
-    previous = System.get_env("SLICE_VERIFY_PLAN_EXHAUST")
-    System.put_env("SLICE_VERIFY_PLAN_EXHAUST", "1")
-
-    on_exit(fn ->
-      if previous,
-        do: System.put_env("SLICE_VERIFY_PLAN_EXHAUST", previous),
-        else: System.delete_env("SLICE_VERIFY_PLAN_EXHAUST")
-    end)
-
-    author_text =
-      "确认第一卷；当前还没有章节，请先为第一卷生成12章的待采纳章节计划，供后续结构维护使用，暂不采纳。"
-
-    prompt =
-      NovelTest.TestRequestIR.ir(
-        [
-          NovelTest.TestRequestIR.base("另一个任务仍在等待：先核对正文再调整大纲，UA01PLANEXHAUST-older-run。"),
-          NovelTest.TestRequestIR.scope(%{
-            operation: %{available_operations: ["plot_outline"]}
-          }),
-          NovelTest.TestRequestIR.author(author_text)
-        ],
-        system: RequestIR.system_envelope(instructions: "本次你承担创作判断器的角色。"),
-        tools: NovelApplication.JudgmentToolContract.tools(:judgment)
-      )
-
-    assert {:ok, result} = SliceVerify.complete(nil, nil, prompt, %{})
-    assert [%{"name" => "judgment_decision", "arguments" => args}] = result.tool_calls
-    assert args["action"] == "execute"
-    assert args["capability"] == "plot_outline"
-
-    own_prompt =
-      NovelTest.TestRequestIR.put_message_text(
-        prompt,
-        2,
-        author_text <> "UA01PLANEXHAUST-current-run"
-      )
-
-    assert {:ok, own} = SliceVerify.complete(nil, nil, own_prompt, %{})
-
-    assert [%{"name" => "agent_plan_draft", "arguments" => own_args}] = own.tool_calls
-    assert own_args.plan.steps != []
-    assert own.content == ""
-  end
-
   test "B31 原生前提原话经真实只读计划取证后诚实停等，不重复读取或声称已产出" do
     previous = System.get_env("SLICE_VERIFY_PLAN_EXHAUST")
     System.put_env("SLICE_VERIFY_PLAN_EXHAUST", "1")
@@ -502,7 +457,7 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
     execution = %Execution{
       result_fn: fn prompt ->
         ref = "b31-plan-call-#{System.unique_integer([:positive])}"
-        assert {:ok, result} = SliceVerify.complete(nil, nil, prompt, %{})
+        assert {:ok, result} = SliceVerify.fixture_result(nil, nil, prompt, %{}, nil)
 
         output = %ProviderOutput{
           provider_run_ref: ref,
@@ -586,7 +541,7 @@ defmodule NovelApplication.AgentRunJudgmentPlanFlowTest do
       execution = %Execution{
         result_fn: fn prompt ->
           ref = "plan-call-#{System.unique_integer([:positive])}"
-          {:ok, result} = SliceVerify.complete(nil, nil, prompt, %{})
+          {:ok, result} = SliceVerify.fixture_result(nil, nil, prompt, %{}, nil)
           send(parent, {:plan_request, prompt, ref, result.tool_calls})
 
           output = %ProviderOutput{

@@ -359,20 +359,10 @@ export const frameOf = (record) => (isFrame(record) ? record.frame : null);
 export const frameEvent = (record) => frameOf(record)?.[3] ?? null;
 export const frameBody = (record) => frameOf(record)?.[4] ?? null;
 
-// 浏览器 canonical driver 的 WS 证据落盘为 ui-frames.json；原生批次没有 Chromium，
-// 这里把外部代理采到的真实 WS 帧单独落成 native-ws-frames.json（同一产品帧，不伪造）。
-export function writeNativeFrames(dir) {
-  const frames = transport(dir)
-    .filter((record) => record.direction !== "http" && isFrame(record))
-    .map((record) => ({
-      at: record.at,
-      direction: record.direction,
-      event: frameEvent(record),
-      body: frameBody(record),
-    }));
-  assert(frames.length > 0, "原生传输代理未采到任何 WS 帧");
-  rewrite(dir, "native-ws-frames.json", frames);
-  return frames;
+// 原始 native-transport.jsonl 是唯一 WS 证据；只核本次确有真实帧。
+export function assertNativeFrames(dir) {
+  assert(transport(dir).some((record) => record.direction !== "http" && isFrame(record)),
+    "原生传输代理未采到任何 WS 帧");
 }
 
 const isSentUserMessage = (record, text) =>
@@ -713,12 +703,7 @@ export function assertAllChecks(checks, label) {
   return failed;
 }
 
-export function behaviorAssertions(checks) {
-  return Object.keys(checks).filter((key) => checks[key]);
-}
-
-// 原生 summary 同时携带 behavior.assertions（E2E 聚合器读这里）与顶层 assertions
-// （B26 原生 summary 的既有读法），两者是同一次核验的事实视图。
+// 原生 summary 记录唯一一份实际判据；不为退役聚合器复制 behavior.assertions。
 export function writeNativeSummary(
   dir,
   {
@@ -734,7 +719,7 @@ export function writeNativeSummary(
   },
   persist = rewrite,
 ) {
-  const assertions = behaviorAssertions(checks);
+  const assertions = Object.keys(checks).filter((key) => checks[key] === true);
   const summary = {
     slice_id: sliceId,
     surface: "tauri",
@@ -746,7 +731,6 @@ export function writeNativeSummary(
     checks,
     checks_passed: assertions.length,
     checks_total: Object.keys(checks).length,
-    behavior: { assertions },
     assertions,
     measured,
     ...(boundary ? { evidence_boundary: boundary } : {}),
