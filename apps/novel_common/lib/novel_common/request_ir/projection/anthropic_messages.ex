@@ -8,14 +8,13 @@ defmodule NovelCommon.RequestIR.Projection.AnthropicMessages do
   """
 
   alias NovelCommon.RequestIR
-  alias NovelCommon.RequestIR.Compaction
   alias NovelCommon.RequestIR.Projection
 
   @spec project(struct(), keyword()) :: map() | {:error, term()}
   def project(ir, _opts \\ []) do
     {system_messages, messages} =
-      ir.messages
-      |> Compaction.project()
+      ir
+      |> Projection.messages()
       |> Enum.split_with(&(&1.role == "system"))
 
     with {:ok, messages} <- prepare_messages(messages) do

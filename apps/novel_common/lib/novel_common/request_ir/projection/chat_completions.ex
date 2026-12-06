@@ -9,7 +9,6 @@ defmodule NovelCommon.RequestIR.Projection.ChatCompletions do
   """
 
   alias NovelCommon.RequestIR
-  alias NovelCommon.RequestIR.Compaction
   alias NovelCommon.RequestIR.Projection
 
   @spec project(struct(), keyword()) :: map()
@@ -17,7 +16,7 @@ defmodule NovelCommon.RequestIR.Projection.ChatCompletions do
     %{
       messages:
         [%{role: "system", content: Projection.system_text(ir.system)}] ++
-          Enum.flat_map(Compaction.project(ir.messages), fn message ->
+          Enum.flat_map(Projection.messages(ir), fn message ->
             message
             |> project_message()
             |> preserve_provider_state(message, Keyword.get(opts, :include_provider_state, false))

@@ -9,14 +9,13 @@ defmodule NovelCommon.RequestIR.Projection.ResponsesAPI do
   """
 
   alias NovelCommon.RequestIR
-  alias NovelCommon.RequestIR.Compaction
   alias NovelCommon.RequestIR.Projection
 
   @spec project(struct(), keyword()) :: map()
   def project(ir, _opts \\ []) do
     %{
       instructions: Projection.system_text(ir.system),
-      input: Enum.flat_map(Compaction.project(ir.messages), &project_message/1),
+      input: Enum.flat_map(Projection.messages(ir), &project_message/1),
       stream: Projection.usage_streaming?(ir)
     }
     |> put_tools(Enum.map(ir.tools, &tool_schema/1))

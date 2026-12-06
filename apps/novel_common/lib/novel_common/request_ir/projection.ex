@@ -10,8 +10,10 @@ defmodule NovelCommon.RequestIR.Projection do
   """
 
   alias NovelCommon.RequestIR
+  alias NovelCommon.RequestIR.Compaction
   alias NovelCommon.RequestIR.DiscussionSummary
   alias NovelCommon.RequestIR.MessageCoverage
+  alias NovelCommon.RequestIR.Scope
   alias NovelCommon.RequestIR.SystemEnvelope
 
   @targets %{
@@ -37,6 +39,9 @@ defmodule NovelCommon.RequestIR.Projection do
       end
     end
   end
+
+  @doc "Shared actual wire supply; qualification and checkpoint validation still use the full canonical history."
+  def messages(ir), do: ir.messages |> Compaction.project() |> Scope.wire_supply(ir)
 
   # ── 投影公共语义（三个 provider 共用，不改变字节/顺序）────────────────────────
 

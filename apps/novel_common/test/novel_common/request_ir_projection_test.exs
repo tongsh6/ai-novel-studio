@@ -75,6 +75,60 @@ defmodule NovelCommon.RequestIRProjectionTest do
       ]
   end
 
+  defp session_ir(messages) do
+    request = ir(messages, refs: observed_refs())
+
+    run =
+      Map.merge(request.run, %{
+        workspace_id: "work-1",
+        session_id: "session-1",
+        parent_turn_ref: "turn-1"
+      })
+
+    %{
+      request
+      | run: run,
+        context_scope: :session,
+        messages: RequestIR.MessageCoverage.annotate(messages, run)
+    }
+  end
+
+  defp runtime_scope(revision, reason \\ "run_scope_refreshed") do
+    content = %{
+      work_id: "work-1",
+      facts: %{work: %{ref: "work:work-1", work_id: "work-1", version: 3}},
+      context: %{state: "当前讨论范围"},
+      goal: %{text: "只读讨论"},
+      operation: %{
+        available_operations: ["judgment"],
+        runtime: %{
+          authority_scope: %{production_write: false},
+          budget: %{max_tool_calls: 8},
+          consumed_budget: %{tool_calls: revision - 1}
+        },
+        exploration: %{
+          allowed: true,
+          tools: ["chapter_read"],
+          budget: %{
+            open?: true,
+            remaining_tool_calls: 9 - revision,
+            total: revision - 1,
+            continuation:
+              if(revision == 2, do: %{tool: "chapter_read", next_offset: 120}, else: nil),
+            continuation_open?: revision == 2
+          }
+        }
+      },
+      coverage: %{"chapters" => %{status: "not_read"}}
+    }
+
+    message(:scope_update, :application, [RequestIR.scope_block(content)], %{
+      versions: %{"change_reason" => reason, "scope_revision" => revision, "work" => 3},
+      source_refs: base_refs(),
+      base_refs: base_refs()
+    })
+  end
+
   defp observed_refs do
     %{
       base_refs: base_refs(),
@@ -531,6 +585,115 @@ defmodule NovelCommon.RequestIRProjectionTest do
   end
 
   describe "G7 动态 scope（VS-00L §14）" do
+    test "会话运行仅退出被完整最新 Scope 替代的中间运行状态，三 wire 保留实际材料与调用配对" do
+      initial = runtime_scope(1, "initial_scope")
+      old = runtime_scope(2)
+      latest = runtime_scope(4)
+
+      qualifier =
+        message(
+          :scope_update,
+          :application,
+          [
+            RequestIR.scope_block(%{
+              work_id: "work-1",
+              coverage: %{"observation:old" => %{status: "stale"}}
+            })
+          ],
+          %{
+            versions: %{
+              "change_reason" => "observation_qualification_changed",
+              "scope_revision" => 3
+            }
+          }
+        )
+
+      request = session_ir([initial | g2_messages()] ++ [old, qualifier, latest])
+      expected = session_ir([initial | g2_messages()] ++ [qualifier, latest])
+      assert :ok = RequestIR.validate(request)
+      assert RequestIR.Scope.observation_coverage(request.messages)["observation:old"] == "stale"
+
+      assert RequestIR.Scope.current_base_supply(request.messages, "run-g1") ==
+               List.last(request.messages)
+
+      for target <- ["chat_completions", "anthropic_messages", "responses_api"] do
+        assert {:ok, actual_body} = Projection.project(request, target)
+        assert {:ok, expected_body} = Projection.project(expected, target)
+        assert actual_body == expected_body
+      end
+
+      assert length(request.messages) == length(expected.messages) + 1
+      assert Enum.any?(request.messages, &(&1.versions["scope_revision"] == 2))
+    end
+
+    test "范围身份、权限、目标、资格、实际来源或作者输入变化不能用运行消耗等价替代" do
+      old = runtime_scope(2)
+      latest = runtime_scope(4)
+      prefix = [runtime_scope(1, "initial_scope") | g2_messages()]
+
+      boundaries = [
+        update_in(old.blocks, fn [block] ->
+          [
+            put_in(
+              block,
+              [:content, "operation", "runtime", "authority_scope", "production_write"],
+              true
+            )
+          ]
+        end),
+        update_in(old.blocks, fn [block] ->
+          [put_in(block, [:content, "goal", "text"], "另一个目标")]
+        end),
+        update_in(old.blocks, fn [block] ->
+          [put_in(block, [:content, "coverage"], %{"observation:old" => %{"status" => "stale"}})]
+        end),
+        put_in(old.versions["work"], 2),
+        %{old | base_refs: []},
+        message(:user, :author, [RequestIR.text_block("改为先讨论人物动机。")], %{
+          source_refs: [%{ref: "author_turn:turn-2"}]
+        })
+      ]
+
+      for boundary <- boundaries do
+        messages =
+          if boundary.role == "user",
+            do: prefix ++ [old, boundary, latest],
+            else: prefix ++ [boundary, latest]
+
+        request = session_ir(messages)
+        unsimplified = %{request | context_scope: :operation}
+
+        for target <- ["chat_completions", "anthropic_messages", "responses_api"] do
+          assert {:ok, actual} = Projection.project(request, target)
+          assert {:ok, complete} = Projection.project(unsimplified, target)
+          assert actual == complete
+        end
+      end
+
+      request = session_ir(prefix ++ [old, latest])
+      older_index = length(request.messages) - 2
+
+      for owner <- [nil, "another-run"] do
+        changed =
+          List.update_at(request.messages, older_index, fn message ->
+            if owner,
+              do: put_in(message.canonical_ref.run_id, owner),
+              else: Map.delete(message, :canonical_ref)
+          end)
+
+        request = %{request | messages: changed}
+
+        for target <- ["chat_completions", "anthropic_messages", "responses_api"] do
+          assert {:ok, actual} = Projection.project(request, target)
+
+          assert {:ok, complete} =
+                   Projection.project(%{request | context_scope: :operation}, target)
+
+          assert actual == complete
+        end
+      end
+    end
+
     test "资格更新在三种真实 wire 中只供给资格，不重复主动 Scope 或改变历史前缀" do
       content = %{
         work_id: "work-1",
