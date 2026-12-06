@@ -22,43 +22,6 @@ defmodule NovelApplication.TestAgenticLoopFixtures do
     end
   end
 
-  @doc "Submit an actual offered author action, not a naked runtime mode."
-  def budget_input(result, mode) do
-    {type, payload} =
-      case mode do
-        :next_step -> {"agent_run_budget_next_step", %{}}
-        :remaining_plan -> {"agent_run_budget_remaining_plan", %{}}
-        {:steps, count} -> {"agent_run_budget_next_steps_#{count}", %{}}
-        {:single_step, index} -> {"agent_run_budget_single_step_#{index}", %{}}
-        {:selected_steps, refs} -> {"agent_run_budget_selected_steps", %{"step_refs" => refs}}
-      end
-
-    actions = result[:available_actions] || result["available_actions"]
-
-    assert action = Enum.find(actions, &((&1[:action_type] || &1["action_type"]) == type)),
-           "action #{type} must be offered by the actual budget decision"
-
-    fields = [:action_id, :action_type, :target_ref, :source_turn_ref, :idempotency_key]
-    attrs = Map.new(fields, fn key -> {key, action[key] || action[to_string(key)]} end)
-
-    struct!(
-      NovelDomain.AuthorActionInput,
-      Map.merge(attrs, %{input_id: NovelFoundation.ID.unique("in"), payload: payload})
-    )
-  end
-
-  def continue_budget(run, mode) do
-    assert {:ok, state} = NovelApplication.AgentRunService.state(run.run_id)
-    input = budget_input(state.final_turn_result, mode)
-
-    NovelApplication.AgentRunService.author_budget_action(
-      run.run_id,
-      run.work_id,
-      run.session_id,
-      input
-    )
-  end
-
   # 驱动判断循环前两步：机械准备 context（0 调用）→ 判断①。
   def drive_judgment(spec, run, sink, opts \\ []) do
     {context, result} = drive_judgment_result(spec, run, sink, opts)

@@ -4,31 +4,28 @@ defmodule NovelWeb.WorkspaceChannelActionIdempotencyTest do
   import Phoenix.ChannelTest
 
   alias NovelApplication.{WorkService, WorkSessionService}
-  alias NovelPersistence.{AgentRunLog, InteractionLifecycle, WorkSessionRepo}
   alias NovelPersistence.Schemas.AuthorActionReceipt
-  alias NovelPersistence.TraceRepository
+  alias NovelPersistence.{TraceRepository, WorkSessionRepo}
   alias NovelWeb.{UserSocket, WorkspaceChannel}
 
   @endpoint NovelWeb.Endpoint
 
-  @author_text "把陆沉舟的人物设定改得更像一个底层散修，保持为待采纳草稿。"
-
   test "persisted receipt suppresses duplicate dispatch without a socket-local ledger" do
     {work, session_id, socket} = create_work_and_socket("B71 idempotent duplicate")
-    source = seed_confirmation_source(work.id, session_id)
+    {source, socket} = seed_adoption_confirmation_source(work.id, session_id, socket)
     action = action_params(source, source.confirm)
 
-    assert {:reply, {:ok, %{received: true}}, socket} =
+    assert {:reply, {:ok, %{received: true, action_status: "accepted"}}, socket} =
              WorkspaceChannel.handle_in("author_action", %{"action" => action}, socket)
 
     receipt = Repo.get_by!(AuthorActionReceipt, behavior_ref: source.behavior_id)
-    NovelApplication.TestAgentRunCleanup.register_run(receipt.result["run_id"])
-    # B58 CP2：确认动作的 approval 投影随 receipt 持久化；缺失字段不伪造。
-    assert receipt.result["approval_policy_ref"] == "approval_policy.long_run_budget_gate"
+
+    # B58 CP2：确认动作的 approval 投影随 receipt 持久化；真实采纳确认对应 canon 变更策略。
+    assert receipt.result["approval_policy_ref"] == "approval_policy.high_risk_canon_change"
     assert receipt.result["risk_class"] == "HIGH"
     assert receipt.result["decision"] == "CONFIRMED"
     assert receipt.result["decided_by"] == "author"
-    assert receipt.result["target_type"] == nil
+    assert receipt.result["target_type"] == "prose_fragment"
 
     # VS-00L §16.14：首次受理必须向 topic 广播本次已提交的作者决定结果（新事实）。
     decision_turn_id = receive_broadcast("turn_result", 10_000) |> payload_turn_id()
@@ -36,93 +33,50 @@ defmodule NovelWeb.WorkspaceChannelActionIdempotencyTest do
     refute decision_turn_id == source.turn_id
 
     subscriptions_before = subscription_count(work.id, session_id)
+    receipts_before = Repo.aggregate(AuthorActionReceipt, :count, :id)
 
     assert {:reply, {:ok, %{received: true, duplicate: true} = duplicate_ack}, _socket} =
              WorkspaceChannel.handle_in("author_action", %{"action" => action}, socket)
 
     assert subscription_count(work.id, session_id) == subscriptions_before
 
-    expected_key = source.confirm["idempotency_key"]
+    expected_action_id = source.confirm["action_id"]
+    expected_receipt_id = receipt.id
 
     assert_broadcast("action_result", %{
       duplicate: true,
-      idempotency_key: ^expected_key
+      action_id: ^expected_action_id,
+      receipt_id: ^expected_receipt_id,
+      turn_id: ^decision_turn_id
     })
 
-    # 重传只回查同一 receipt/run：不新增 topic turn_result 广播，已提交结果只经
+    # 重传只回查同一 receipt：不新增 topic turn_result 广播，已提交结果只经
     # 回执 facts 回放（前端重连回放另有 join 路径）。
     refute_broadcast("turn_result", %{}, 50)
 
-    assert duplicate_ack.run_id == receipt.result["run_id"]
     assert Enum.any?(duplicate_ack.turn_results, &(payload_turn_id(&1) == decision_turn_id))
-
     assert Repo.aggregate(AuthorActionReceipt, :count, :behavior_ref) == 1
-
-    assert length(AgentRunLog.list_by_parent_turn(work.id, session_id, source.turn_id)) == 1
+    assert Repo.aggregate(AuthorActionReceipt, :count, :id) == receipts_before
   end
 
   test "persisted same key different payload is rejected without second dispatch" do
     {work, session_id, socket} = create_work_and_socket("B71 idempotent conflict")
-    source = seed_confirmation_source(work.id, session_id)
+    {source, socket} = seed_adoption_confirmation_source(work.id, session_id, socket)
 
     action =
       Map.put(action_params(source, source.confirm), "payload", %{"edited_content" => "第一次提交"})
 
-    assert {:reply, {:ok, %{received: true}}, socket} =
+    assert {:reply, {:ok, %{received: true, action_status: "accepted"}}, socket} =
              WorkspaceChannel.handle_in("author_action", %{"action" => action}, socket)
 
-    receipt = Repo.get_by!(AuthorActionReceipt, behavior_ref: source.behavior_id)
-    NovelApplication.TestAgentRunCleanup.register_run(receipt.result["run_id"])
-
+    receipts_before = Repo.aggregate(AuthorActionReceipt, :count, :id)
     changed = Map.put(action, "payload", %{"edited_content" => "同键异内容"})
 
     assert {:reply, {:error, %{reason: :idempotency_payload_conflict}}, _socket} =
              WorkspaceChannel.handle_in("author_action", %{"action" => changed}, socket)
 
     assert Repo.aggregate(AuthorActionReceipt, :count, :behavior_ref) == 1
-  end
-
-  test "confirmation re-gate consumes latest work snapshot after work rename" do
-    {work, session_id, socket} = create_work_and_socket("B71 latest context source")
-    source = seed_confirmation_source(work.id, session_id)
-    action = action_params(source, source.confirm)
-
-    renamed_title = "B71 latest context renamed"
-
-    assert {:ok, renamed_work} =
-             WorkService.rename(work.id, %{
-               "title" => renamed_title,
-               "revision" => work.revision
-             })
-
-    assert renamed_work.revision > work.revision
-
-    assert {:reply, {:ok, %{received: true}}, _socket} =
-             WorkspaceChannel.handle_in("author_action", %{"action" => action}, socket)
-
-    # 第一个 turn_result 是受理时提交的作者决定；第二个是 child 重新组装上下文并
-    # 执行 writer 后提交的真实结果。
-    decision_turn_id = receive_broadcast("turn_result", 10_000) |> payload_turn_id()
-    receipt = Repo.get_by!(AuthorActionReceipt, behavior_ref: source.behavior_id)
-    NovelApplication.TestAgentRunCleanup.register_run(receipt.result["run_id"])
-    creative = await_creative_result(receipt.result["run_id"], work.id, session_id)
-
-    assert creative["turn_id"] != decision_turn_id
-
-    assert Enum.any?(
-             creative["trace_summary"]["context_refs"],
-             &(&1["source_type"] == "current_work" and
-                 String.contains?(&1["summary"], renamed_title))
-           )
-
-    binding = creative["trace_summary"]["confirmation_binding"]
-    assert binding["behavior_ref"] == source.behavior_id
-    assert binding["rebased_state_snapshot_ref"] =~ "state_snapshot"
-
-    assert Enum.any?(
-             creative["truthfulness"]["reason_codes"],
-             &String.starts_with?(&1, "rebased_state_snapshot:")
-           )
+    assert Repo.aggregate(AuthorActionReceipt, :count, :id) == receipts_before
   end
 
   test "persisted adoption action records state trace refs for replay" do
@@ -235,28 +189,26 @@ defmodule NovelWeb.WorkspaceChannelActionIdempotencyTest do
   end
 
   test "persisted cancel waiting action records terminal behavior trace refs for replay" do
-    {_work, _session_id, socket} = create_work_and_socket("AU07 behavior trace work")
-    work_id = socket.assigns[:work_id]
-    session_id = socket.assigns[:session_id]
-    source = seed_confirmation_source(work_id, session_id)
+    {work, session_id, socket} = create_work_and_socket("AU07 behavior trace work")
+    {source, socket} = seed_adoption_confirmation_source(work.id, session_id, socket)
     reject = action_params(source, source.reject)
 
-    assert {:reply, {:ok, %{received: true}}, _socket} =
+    assert {:reply, {:ok, %{received: true, action_status: "cancelled"}}, _socket} =
              WorkspaceChannel.handle_in("author_action", %{"action" => reject}, socket)
 
     receipt = Repo.get_by!(AuthorActionReceipt, behavior_ref: source.behavior_id)
     cancel_turn_id = receipt.result["turn_id"]
 
-    turn_result = WorkSessionRepo.turn_result(work_id, cancel_turn_id)
+    turn_result = WorkSessionRepo.turn_result(work.id, cancel_turn_id)
     assert turn_result["trace_summary"]["trace_ref"] == "trace:#{cancel_turn_id}"
 
     assert [
              %{
                "behavior_ref" => behavior_ref,
-               "event_type" => "close",
+               "event_type" => "cancelled",
                "event_turn_ref" => ^cancel_turn_id,
                "resolution_ref" => resolution_ref,
-               "next_status" => "CANCELLED"
+               "next_status" => "cancelled"
              }
            ] = turn_result["trace_summary"]["behavior_trace_refs"]
 
@@ -265,7 +217,7 @@ defmodule NovelWeb.WorkspaceChannelActionIdempotencyTest do
 
     assert [trace_record] = TraceRepository.list_by_turn(cancel_turn_id)
     assert trace_record.trace_id == "trace:#{cancel_turn_id}"
-    assert trace_record.decision_type == "cancel_waiting"
+    assert trace_record.decision_type == "cancel_confirmation"
   end
 
   defp create_work_and_socket(title) do
@@ -290,115 +242,97 @@ defmodule NovelWeb.WorkspaceChannelActionIdempotencyTest do
     {work, session_id, socket}
   end
 
-  defp seed_confirmation_source(work_id, session_id) do
+  defp seed_adoption_confirmation_source(work_id, session_id, socket) do
     unique = System.unique_integer([:positive])
-    user_turn_id = "message_source_idem_#{unique}"
-    turn_id = "#{user_turn_id}:agent:1"
-    behavior_id = "bh_source_idem_#{unique}"
-    run_id = "run_source_idem_#{unique}"
+    draft_turn_id = "turn_draft_idem_#{unique}"
+    artifact_id = "as_confirm_idem_#{unique}"
+    accept_key = "idem:#{draft_turn_id}:accept:#{artifact_id}"
 
-    plan = %{
-      "plan_id" => "mp_source_idem_#{unique}",
-      "turn_id" => turn_id,
-      "frame_ref" => "frame_source_idem_#{unique}",
-      "plan_goal" => %{"summary" => "生成角色设定"},
-      "risk_hint" => "high",
-      "requires_confirmation_hint" => false,
-      "proposed_actions" => [
+    draft_turn = %{
+      turn_id: draft_turn_id,
+      frame_ref: "frame_draft_idem_#{unique}",
+      work_id: work_id,
+      trace_summary: %{trace_ref: "trace:#{draft_turn_id}"},
+      available_actions: [
         %{
-          "action_id" => "act_creative_idem_#{unique}",
-          "action_type" => "capability_invocation",
-          "summary" => "生成角色设定",
-          "target_ref" => "character_design",
-          "write_intent" => "tentative",
-          "risk_hint" => "low"
+          action_id: "accept:#{artifact_id}",
+          action_type: "accept",
+          target_ref: artifact_id,
+          idempotency_key: accept_key,
+          enabled: true
         }
       ],
-      "state_changes_requested" => [],
-      "required_capabilities" => ["character_design"],
-      "fallback_strategy" => %{"downgrade_message" => "fallback"},
-      "stop_after_next_action" => true,
-      "primary" => true,
-      "schema_version" => "3.0-draft"
-    }
-
-    confirm = %{
-      "action_id" => "act_confirm_idem_#{unique}",
-      "action_type" => "confirm_before_execute",
-      "behavior_ref" => behavior_id,
-      "target_ref" => "character_design",
-      "idempotency_key" => "confirm_idem_#{unique}",
-      "trace_ref" => "decision_trace:#{turn_id}"
-    }
-
-    reject = %{
-      "action_id" => "act_reject_idem_#{unique}",
-      "action_type" => "reject_or_cancel_confirmation",
-      "behavior_ref" => behavior_id,
-      "target_ref" => "character_design",
-      "idempotency_key" => "reject_idem_#{unique}",
-      "trace_ref" => "decision_trace:#{turn_id}"
-    }
-
-    active = %{
-      "behavior_id" => behavior_id,
-      "behavior_type" => "confirmation",
-      "blocking_actor" => "author",
-      "opened_at_turn_ref" => turn_id,
-      "opened_by_decision_ref" => "decision_source_idem_#{unique}",
-      "frame_ref" => "frame_source_idem_#{unique}",
-      "plan_ref" => plan["plan_id"],
-      "target_ref" => "character_design",
-      "required_next_action" => "confirm_before_execute",
-      "available_actions" => [confirm, reject],
-      "prompt_contract" => %{"question" => "确认生成角色设定？"},
-      "constraints" => %{"risk" => "high"},
-      "lifecycle_status" => "awaiting_author",
-      "status" => "WAITING_USER"
-    }
-
-    turn_result = %{
-      "schema_version" => "3.0-draft",
-      "turn_id" => turn_id,
-      "frame_ref" => "frame_source_idem_#{unique}",
-      "status" => "needs_confirmation",
-      "phase" => "awaiting_author",
-      "assistant_message" => %{"text" => "需要作者确认后才能生成角色设定。"},
-      "available_actions" => [confirm, reject],
-      "behavior_state" => %{"active" => active, "history" => []},
-      "plan" => plan,
-      "ui_cards" => [],
-      "trace_summary" => %{
-        "trace_ref" => "trace:#{turn_id}",
-        "source_turn_ref" => user_turn_id,
-        "decision_type" => "confirmation_required"
+      adoption_state: %{
+        pending: [
+          %{
+            artifact_id: artifact_id,
+            artifact_type: :prose_fragment,
+            adoption_status: "TENTATIVE",
+            requires_adoption: true,
+            risk_hint: :high,
+            source_tool_result_ref: "tool_result_idem_#{unique}",
+            work_id: work_id,
+            payload: %{
+              title: "第01章：雪夜试剑",
+              items: [
+                %{
+                  title: "第01章：雪夜试剑",
+                  body: "陆沉舟提着半截断剑站在山门雪地里。"
+                }
+              ]
+            }
+          }
+        ],
+        resolved: []
       }
     }
 
     {:ok, _} =
-      InteractionLifecycle.call(:receive, %{
+      NovelPersistence.MemoryLog.record(%{
         workspace_id: work_id,
         session_id: session_id,
-        run_id: run_id,
-        turn_id: user_turn_id,
-        text: @author_text
+        turn_id: draft_turn_id,
+        role: "assistant",
+        content: %{text: "高风险待采纳正文", turn_result: draft_turn},
+        source_ref: draft_turn_id,
+        scope_ref: work_id
       })
 
-    {:ok, _} =
-      InteractionLifecycle.call(:result, %{
-        workspace_id: work_id,
-        session_id: session_id,
-        run_id: run_id,
-        turn_result: turn_result
-      })
+    socket = assign_server_turn(socket, draft_turn)
 
-    %{
-      run_id: run_id,
-      turn_id: turn_id,
-      behavior_id: behavior_id,
-      confirm: confirm,
-      reject: reject
-    }
+    assert {:reply, {:ok, %{received: true, action_status: "needs_confirmation"}}, socket} =
+             WorkspaceChannel.handle_in(
+               "author_action",
+               %{
+                 "action" => %{
+                   "action_id" => "accept:#{artifact_id}",
+                   "action_type" => "accept",
+                   "target_ref" => artifact_id,
+                   "source_turn_ref" => draft_turn_id,
+                   "idempotency_key" => accept_key
+                 }
+               },
+               socket
+             )
+
+    _ = receive_broadcast("action_result", 5_000)
+    confirm_turn = receive_broadcast("turn_result", 5_000)
+    confirm_turn_id = payload_turn_id(confirm_turn)
+    persisted = WorkSessionRepo.turn_result(work_id, confirm_turn_id)
+    behavior_id = get_in(persisted, ["behavior_state", "active", "behavior_id"])
+    actions = persisted["available_actions"] || []
+
+    confirm = Enum.find(actions, &(&1["action_type"] == "confirm_before_execute"))
+    reject = Enum.find(actions, &(&1["action_type"] == "reject_or_cancel_confirmation"))
+    assert is_map(confirm) and is_map(reject)
+
+    {%{
+       turn_id: confirm_turn_id,
+       behavior_id: behavior_id,
+       artifact_id: artifact_id,
+       confirm: confirm,
+       reject: reject
+     }, socket}
   end
 
   defp action_params(source, action) do
@@ -406,24 +340,6 @@ defmodule NovelWeb.WorkspaceChannelActionIdempotencyTest do
   end
 
   defp payload_turn_id(payload), do: payload[:turn_id] || payload["turn_id"]
-
-  defp await_creative_result(run_id, work_id, session_id, attempts \\ 100)
-  defp await_creative_result(_run_id, _work_id, _session_id, 0), do: flunk("child result missing")
-
-  defp await_creative_result(run_id, work_id, session_id, attempts) do
-    result =
-      run_id
-      |> then(&WorkSessionRepo.assistant_entries_by_run(work_id, session_id, &1))
-      |> Enum.map(& &1.content["turn_result"])
-      |> Enum.find(&get_in(&1, ["trace_summary", "confirmation_binding"]))
-
-    if result do
-      result
-    else
-      Process.sleep(50)
-      await_creative_result(run_id, work_id, session_id, attempts - 1)
-    end
-  end
 
   # 只消费 topic 广播（`%Phoenix.Socket.Broadcast{}`），与 `assert_broadcast/3`、
   # `refute_broadcast/3` 的匹配语义保持一致。

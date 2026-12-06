@@ -791,11 +791,11 @@ defmodule NovelApplication.AuthorQuestionRoundtripTest do
     assert AgentRunLog.get_run(id).goal_version == 1
   end
 
-  test "仍活着但正在运行或暂停时，问题保持原身份但动作不可用", scope do
+  test "仍活着但正在运行或取消时，问题保持原身份但动作不可用", scope do
     {id, source} = start_question(scope)
     {:ok, %{run: run}} = AgentRunService.state(id)
 
-    for status <- [:running, :paused, :pausing, :cancelling] do
+    for status <- [:running, :cancelling] do
       projected = AuthorQuestion.project(source, %{run | status: status}, true)
       assert projected.author_question.status == "open"
       assert Enum.all?(projected.available_actions, &(!&1.enabled))

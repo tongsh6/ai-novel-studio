@@ -136,7 +136,7 @@ defmodule NovelApplication.AgentRunPersistence do
   defp delivery_event_attrs(_events), do: []
 
   defp persist_events_snapshot?(%AgentRun{status: status}),
-    do: status in [:completed, :cancelled, :failed, :awaiting_author, :paused]
+    do: status in [:completed, :cancelled, :failed, :awaiting_author]
 
   defp persist_events_snapshot?(_run), do: false
 
@@ -206,7 +206,7 @@ defmodule NovelApplication.AgentRunPersistence do
   defp long_run_status_phase(:cancelled), do: {Status.cancelled(), TaskPhase.cancelled()}
   defp long_run_status_phase(:failed), do: {Status.error(), TaskPhase.failed()}
 
-  defp long_run_status_phase(status) when status in [:paused, :awaiting_author],
+  defp long_run_status_phase(:awaiting_author),
     do: {Status.paused(), TaskPhase.checkpoint()}
 
   defp long_run_status_phase(_status), do: {Status.running(), TaskPhase.running()}

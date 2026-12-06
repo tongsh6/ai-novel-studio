@@ -19,18 +19,6 @@ defmodule NovelApplication.AuthorActionCommit do
   alias NovelDomain.BehaviorState
   alias NovelPersistence.{AgentRunLog, InteractionLifecycle, WorkSessionRepo}
 
-  @doc "Distinguish adoption confirmation from a tool/AgentRun confirmation by persisted source."
-  def adoption_confirmation?(input, scope) do
-    case AuthorActionAdmission.source_turn_result(
-           scope.work_id,
-           scope.session_id,
-           input.source_turn_ref
-         ) do
-      {:ok, source} -> AdoptionConfirmation.source?(source, input)
-      _ -> false
-    end
-  end
-
   @doc "Commit a currently offered deterministic author action, or replay its original receipt."
   def execute(input, scope) do
     outcome = AgentRunLog.transaction(fn -> admit(input, scope) end)

@@ -152,7 +152,7 @@ defmodule NovelApplication.AgentRunPersistenceTest do
         long_run_task_ref: "task-restore",
         origin_turn_ref: "original-author-turn",
         goal: %{text: "按作者修改后的目标继续", version: 2, source_ref: "turn-steer-2"},
-        status: :paused,
+        status: :awaiting_author,
         phase: :stopped,
         authority_scope: scope,
         budget: budget,
@@ -187,7 +187,7 @@ defmodule NovelApplication.AgentRunPersistenceTest do
     assert restored.plan_version == 2
     assert restored.completed_step_refs == ["step-1"]
     assert restored.pending_artifact_refs == ["candidate-1"]
-    assert restored.status == :paused
+    assert restored.status == :awaiting_author
     refute Map.has_key?(restored, :policy)
 
     assert {:error, ["authority_scope.allowed_tools must not be empty"]} =

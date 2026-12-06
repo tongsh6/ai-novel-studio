@@ -1,7 +1,7 @@
 defmodule NovelApplication.GateOrderClosureTest do
   @moduledoc """
   Execution Gate Order（5 道真实运行门禁）与 Orchestrator/DecisionTrace 集成测试：
-  覆盖行为兼容、运行工具授权与高风险确认、预算余量、能力可用性、延迟材料准备与确认 re-gate。
+  覆盖行为兼容、运行工具授权、预算余量、能力可用性、延迟材料准备。
   """
 
   use ExUnit.Case, async: true
@@ -9,7 +9,6 @@ defmodule NovelApplication.GateOrderClosureTest do
   alias NovelApplication.ExecutionOrchestrator
   alias NovelApplication.GateOrder
   alias NovelApplication.TraceWriter
-  alias NovelDomain.ConfirmationBinding
   alias NovelDomain.DialogueFrame
   alias NovelDomain.GateResult
   alias NovelDomain.MicroPlan
@@ -123,37 +122,14 @@ defmodule NovelApplication.GateOrderClosureTest do
       behavior = Enum.find(results, &(&1.gate == :behavior_compatibility))
       assert behavior.outcome == :pass
     end
-
-    test "only a confirmation bound to the active behavior satisfies the behavior gate" do
-      context = %{behavior_snapshot: {:ok, open_behavior()}}
-
-      {:ok, binding} =
-        ConfirmationBinding.build(%{
-          behavior_ref: "bh-1",
-          target_ref: "prose_writing",
-          author_input_ref: "in-1",
-          answer_type: :confirm,
-          idempotency_key: "ik-bh-1",
-          rebased_state_snapshot_ref: "state_snapshot:bh-1",
-          gate_result_refs: ["gate_result:bh-1"],
-          trace_ref: "decision_trace:bh-1"
-        })
-
-      assert {:pass, results} = GateOrder.evaluate(build_plan(), binding, context)
-      behavior = Enum.find(results, &(&1.gate == :behavior_compatibility))
-      assert behavior.notes == ["behavior_resolved_by_confirmation_binding"]
-
-      assert {:block, :behavior_compatibility, _, _} =
-               GateOrder.evaluate(build_plan(), %{binding | behavior_ref: "other"}, context)
-    end
   end
 
   describe "gate 3 budget" do
     test "provider exhaustion is not authority to block a tool-only action" do
       plan =
         build_plan(
-          proposed_actions: [build_action(target_ref: "character_roster", write_intent: :none)],
-          required_capabilities: ["character_roster"]
+          proposed_actions: [build_action(target_ref: "character_design", write_intent: :none)],
+          required_capabilities: ["character_design"]
         )
 
       context = %{budget: %{remaining: %{steps: 1, tool_calls: 1, provider_calls: 0}}}
@@ -299,54 +275,6 @@ defmodule NovelApplication.GateOrderClosureTest do
       assert Enum.map(decision.gate_results, & &1.gate) == GateOrder.gate_names()
     end
 
-    test "high-risk plan blocks at authority and opens confirmation behavior" do
-      plan = build_plan(risk_hint: :high, proposed_actions: [build_action(risk_hint: :high)])
-      {decision, behavior} = ExecutionOrchestrator.decide(build_frame(), plan)
-
-      assert decision.decision_type == :require_confirmation
-      assert decision.first_blocking_gate == "authority"
-      assert behavior.behavior_id
-      authority = Enum.find(decision.gate_results, &(&1.gate == :authority))
-      assert authority.outcome == :soft_block
-      assert authority.reason_code == "high_risk_requires_author_confirmation"
-    end
-
-    test "confirmation re-gate resolves risk but cannot bypass run tool authority" do
-      frame = build_frame()
-      plan = build_plan(risk_hint: :high, proposed_actions: [build_action(risk_hint: :high)])
-
-      {:ok, binding} =
-        ConfirmationBinding.build(%{
-          behavior_ref: "bh-1",
-          target_ref: "prose_writing",
-          author_input_ref: "in-1",
-          answer_type: :confirm,
-          idempotency_key: "ik-gate",
-          rebased_state_snapshot_ref: "state_snapshot:work-1:turn-1:plan-1",
-          gate_result_refs: ["gate_result:turn-1:plan-1:confirm"],
-          trace_ref: "decision_trace:turn-1"
-        })
-
-      {decision, _behavior} =
-        ExecutionOrchestrator.decide(frame, plan, confirmation_binding: binding)
-
-      assert decision.decision_type == :allow_tool
-      authority = Enum.find(decision.gate_results, &(&1.gate == :authority))
-      assert authority.outcome == :pass_with_note
-
-      restricted = %NovelDomain.AgentRun{authority_scope: %{allowed_tools: ["world_building"]}}
-
-      {denied, nil} =
-        ExecutionOrchestrator.decide(frame, plan,
-          confirmation_binding: binding,
-          gate_context: ExecutionOrchestrator.gate_context_for_run(restricted)
-        )
-
-      assert denied.decision_type == :reject
-      assert denied.first_blocking_gate == "authority"
-      assert denied.approved_actions == []
-    end
-
     test "registered business tool outside current run is rejected before budget and toolbox" do
       run = %NovelDomain.AgentRun{
         run_id: "run-gate",
@@ -448,13 +376,17 @@ defmodule NovelApplication.GateOrderClosureTest do
       assert summary.gate_order_version == GateOrder.gate_order_version()
       assert length(summary.gate_results) == 5
 
-      high_plan = build_plan(risk_hint: :high, proposed_actions: [build_action(risk_hint: :high)])
-      {blocked, _} = ExecutionOrchestrator.decide(frame, high_plan)
+      restricted = %NovelDomain.AgentRun{authority_scope: %{allowed_tools: ["world_building"]}}
+
+      {blocked, _} =
+        ExecutionOrchestrator.decide(frame, plan,
+          gate_context: ExecutionOrchestrator.gate_context_for_run(restricted)
+        )
 
       {blocked_trace, blocked_summary} =
         TraceWriter.record_with_decision(
           frame,
-          high_plan,
+          plan,
           blocked,
           %{turn_id: frame.turn_id},
           nil

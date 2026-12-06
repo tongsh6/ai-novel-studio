@@ -1,6 +1,6 @@
 defmodule NovelApplication.AgentRunBudget do
   @moduledoc """
-  唯一 run 入场资源政策与显式作者扩额。
+  唯一 run 入场资源政策与 steer 重试扩额。
 
   入场 grant 不由模型计划、局部交换次数或路由切换重新授予。
   既有实际入口数值见 UA-01 §6.1 / B91 §10.3。
@@ -21,7 +21,7 @@ defmodule NovelApplication.AgentRunBudget do
       not same_execution_scope?(state.run, expected) ->
         {:error, :execution_scope_stale}
 
-      not execution_run_active?(state.run) ->
+      not execution_run_active?(state) ->
         {:error, :execution_run_interrupted}
 
       true ->
@@ -51,7 +51,8 @@ defmodule NovelApplication.AgentRunBudget do
       not same_run_scope?(run, expected) or run.status != owner.status ->
         {:error, :execution_scope_stale}
 
-      run.interrupt_state.status in [:pause_requested, :cancel_requested] ->
+      run.interrupt_state.status == :cancel_requested or
+          not is_nil(Map.get(state, :recovery_hold)) ->
         {:error, :execution_run_interrupted}
 
       true ->
@@ -171,10 +172,11 @@ defmodule NovelApplication.AgentRunBudget do
   defp same_execution_scope?(run, expected),
     do: same_run_scope?(run, expected) and expected.current_step_ref == run.current_step_ref
 
-  defp execution_run_active?(run),
+  defp execution_run_active?(state),
     do:
-      run.status == :running and
-        run.interrupt_state.status not in [:pause_requested, :cancel_requested]
+      state.run.status == :running and
+        state.run.interrupt_state.status != :cancel_requested and
+        is_nil(Map.get(state, :recovery_hold))
 
   @doc "当前 task 的真实 Provider 准入由所属 AgentRunServer 同步裁决。"
   def admission_callback(server, %AgentRun{} = expected) do
@@ -205,7 +207,8 @@ defmodule NovelApplication.AgentRunBudget do
       not same_run_goal?(run, expected, context) ->
         {:error, :provider_scope_stale}
 
-      run.interrupt_state.status in [:pause_requested, :cancel_requested] ->
+      run.interrupt_state.status == :cancel_requested or
+          not is_nil(Map.get(state, :recovery_hold)) ->
         {:error, :provider_run_interrupted}
 
       true ->
@@ -369,8 +372,6 @@ defmodule NovelApplication.AgentRunBudget do
   # tuple: {execution units, tools, providers, replans, pending artifacts}
   @entry_grants %{
     profile_routing: {28, 6, 33, 1, 3},
-    tool_confirmation: {4, 1, 15, 0, 3},
-    tool_confirmation_action: {4, 1, 14, 0, 3},
     ledger_reconciliation: {4, 4, 6, 1, 1},
     fact_inventory: {4, 2, 7, 1, 60}
   }
@@ -419,108 +420,6 @@ defmodule NovelApplication.AgentRunBudget do
     if within_hard_caps?(target),
       do: {:ok, target, added},
       else: {:error, :hard_cap_reached}
-  end
-
-  @doc "扩额以现根授权及持久物理占用为事实，不把未知占用写成已消费。"
-  @spec authorized_expand(AgentRun.t(), [map()], term(), non_neg_integer()) ::
-          {:ok, map()} | {:error, term()}
-  def authorized_expand(%AgentRun{} = run, plan_steps, mode, required_tools \\ 0) do
-    with {:ok, usage} <- provider_usage(run.run_id, run.budget) do
-      authorized_expand(run.budget, run.consumed_budget, usage, plan_steps, mode, required_tools)
-    end
-  end
-
-  defguardp non_negative_count(value) when is_integer(value) and value >= 0
-
-  @doc """
-  Expand a run budget after an explicit author recovery action.
-
-  Recovery modes retain the existing grant policy for execution and closure.
-  The actual blocked batch demand is the minimum tool grant. All grants are
-  absolute-hard-cap checked and leave `max_replans` unchanged. The returned budget carries an override marker so a later plan
-  patch does not re-apply an older author step cap.
-  """
-  @spec authorized_expand(
-          map(),
-          map(),
-          map(),
-          [map()],
-          :next_step
-          | :remaining_plan
-          | {:steps, pos_integer()}
-          | {:single_step, pos_integer()},
-          non_neg_integer()
-        ) ::
-          {:ok, map()} | {:error, :hard_cap_reached | :invalid_recovery_mode}
-  def authorized_expand(
-        existing,
-        consumed,
-        %{consumed: actual, reserved: reserved},
-        plan_steps,
-        mode,
-        required_tools \\ 0
-      )
-      when is_map(existing) and is_map(consumed) and is_list(plan_steps) and
-             non_negative_count(actual) and non_negative_count(reserved) and
-             non_negative_count(required_tools) do
-    with {:ok, {step_delta, tool_delta, provider_delta}} <- recovery_delta(plan_steps, mode) do
-      steps = consumed_value(consumed, :execution_steps)
-      tools = consumed_value(consumed, :tool_calls)
-      providers = actual + reserved
-
-      target =
-        expanded_grant(
-          existing,
-          mode,
-          {steps + step_delta, tools + max(tool_delta, required_tools),
-           providers + provider_delta}
-        )
-
-      if within_hard_caps?(target) do
-        {:ok, Map.merge(existing, target)}
-      else
-        {:error, :hard_cap_reached}
-      end
-    end
-  end
-
-  defp expanded_grant(existing, mode, {steps, tools, providers}) do
-    %{
-      max_steps: max(map_get(existing, :max_steps) || 0, steps),
-      max_tool_calls: max(map_get(existing, :max_tool_calls) || 0, tools),
-      max_provider_calls: max(map_get(existing, :max_provider_calls) || 0, providers),
-      max_replans: map_get(existing, :max_replans) || @default_hard_caps.max_replans,
-      author_budget_override: true,
-      author_budget_override_mode: NovelApplication.AgentRunRecoveryPolicy.mode_label(mode)
-    }
-  end
-
-  # step delta 额外 +1：执行完选中步骤后还要一次收束/完成判断。
-  defp recovery_delta(_plan_steps, :next_step), do: {:ok, {2, 2, 3}}
-  defp recovery_delta([], _mode), do: {:error, :invalid_recovery_mode}
-
-  defp recovery_delta(_plan_steps, {:steps, count})
-       when is_integer(count) and count > 0 do
-    {:ok, {count + 1, count + 1, count * 2 + 1}}
-  end
-
-  defp recovery_delta(_plan_steps, {:single_step, count})
-       when is_integer(count) and count > 0 do
-    {:ok, {2, 1, 2}}
-  end
-
-  defp recovery_delta(plan_steps, :remaining_plan) do
-    count = length(plan_steps)
-    {:ok, {count + 1, count + 1, count * 2 + 1}}
-  end
-
-  defp recovery_delta(_plan_steps, _mode), do: {:error, :invalid_recovery_mode}
-
-  defp consumed_value(map, key) do
-    case map_get(map, key) do
-      value when is_integer(value) and value >= 0 -> value
-      _ -> 0
-    end
   end
 
   defp within_hard_caps?(budget) do

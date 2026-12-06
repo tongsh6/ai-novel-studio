@@ -18,8 +18,6 @@ defmodule NovelApplication.DialoguePlanningService do
   alias NovelApplication.AgentRunFlows.ChapterMissionStep
   alias NovelApplication.AgentRunFlows.FactInventory
   alias NovelApplication.AgentRunFlows.LedgerReconciliation
-  alias NovelApplication.AgentRunFlows.ToolConfirmation
-  alias NovelApplication.AgentRunFlows.ToolConfirmationRun
   alias NovelApplication.AgentRunFlows.TurnBinding
   alias NovelApplication.AuthorActionAdmission
   alias NovelApplication.AuthorContentRegistration
@@ -60,7 +58,6 @@ defmodule NovelApplication.DialoguePlanningService do
   @ledger_reconciliation_allowed_tools ["ledger_reconcile"]
   @fact_inventory_profile_ref FactInventory.profile_ref()
   @fact_inventory_allowed_tools ["fact_inventory"]
-  @tool_confirmation_profile_ref ToolConfirmationRun.profile_ref()
 
   @spec agent_run_candidate?(String.t()) :: boolean()
   def agent_run_candidate?(text) when is_binary(text) do
@@ -168,7 +165,6 @@ defmodule NovelApplication.DialoguePlanningService do
   @typedoc "普通作者输入使用主 Agent；显式维护、确认和计划入口使用各自的运行规格。"
   @type profile ::
           :profile_routing
-          | :tool_confirmation
           | :ledger_reconciliation
           | :fact_inventory
 
@@ -238,9 +234,6 @@ defmodule NovelApplication.DialoguePlanningService do
   # 计划形状复用 pending_model_plan（与创作 profile"计划待模型产生"同一语义）。
   defp agent_run_agent_plan(run_id, :profile_routing),
     do: {:ok, pending_model_plan(run_id)}
-
-  defp agent_run_agent_plan(run_id, :tool_confirmation),
-    do: {:ok, ToolConfirmationRun.pending_plan(run_id)}
 
   defp agent_run_agent_plan(run_id, :ledger_reconciliation) do
     {:ok, pending_model_plan(run_id)}
@@ -667,10 +660,6 @@ defmodule NovelApplication.DialoguePlanningService do
           |> Keyword.put(:quality_action_ref, action_ref)
           |> Keyword.put(:quality_revision, revision)
           |> Keyword.put(:quality_feedback, feedback)
-          |> Keyword.put(
-            :budget_selection,
-            NovelApplication.AgentObservationAssembler.budget_selection(run, snapshot.stage_state)
-          )
           |> Keyword.put(:runtime_observations, snapshot.observations)
         )
 
@@ -920,7 +909,6 @@ defmodule NovelApplication.DialoguePlanningService do
       options: [
         plan_run: run,
         plan_proposal: {run.profile_ref, NovelDomain.AgentRun.allowed_tools(run)},
-        budget_selection: Keyword.get(opts, :budget_selection),
         runtime_observations: Keyword.get(opts, :runtime_observations, []),
         capabilities: AuthoringTaskPolicy.judgment_capabilities(),
         pending_artifact_targets: NovelApplication.PendingArtifactWorkflow.targets(context),
@@ -2456,25 +2444,6 @@ defmodule NovelApplication.DialoguePlanningService do
   end
 
   defp agent_next_step_planner(
-         :tool_confirmation,
-         _text,
-         _context,
-         _context_fetcher,
-         provider_execution,
-         input
-       ) do
-    ToolConfirmation.next_step_planner(%{
-      source_turn_result: map_get(input, :source_turn_result),
-      action_input: map_get(input, :action_input),
-      author_message: map_get(input, :author_message),
-      behavior_ref: map_get(input, :behavior_ref),
-      receipt_id: map_get(input, :receipt_id),
-      context_fetcher: map_get(input, :context_fetcher),
-      provider_execution: provider_execution
-    })
-  end
-
-  defp agent_next_step_planner(
          :ledger_reconciliation,
          _text,
          _context,
@@ -2519,13 +2488,10 @@ defmodule NovelApplication.DialoguePlanningService do
        do: nil
 
   defp profile_ref(:profile_routing), do: @profile_routing_profile_ref
-  defp profile_ref(:tool_confirmation), do: @tool_confirmation_profile_ref
   defp profile_ref(:ledger_reconciliation), do: @ledger_reconciliation_profile_ref
   defp profile_ref(:fact_inventory), do: @fact_inventory_profile_ref
 
   defp allowed_tools(:profile_routing), do: @profile_routing_allowed_tools
-
-  defp allowed_tools(:tool_confirmation), do: ToolConfirmationRun.allowed_tools()
   defp allowed_tools(:ledger_reconciliation), do: @ledger_reconciliation_allowed_tools
   defp allowed_tools(:fact_inventory), do: @fact_inventory_allowed_tools
 

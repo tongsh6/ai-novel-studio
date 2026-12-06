@@ -10,15 +10,13 @@ defmodule NovelDomain.AgentRun do
   @type status ::
           :created
           | :running
-          | :pausing
           | :cancelling
-          | :paused
           | :awaiting_author
           | :completed
           | :cancelled
           | :failed
   @type phase :: :planning | :executing | :finalizing | :stopped
-  @type interrupt_status :: :none | :pause_requested | :cancel_requested | :steer_requested
+  @type interrupt_status :: :none | :cancel_requested | :steer_requested
 
   @type goal :: %{
           required(:text) => String.t(),
@@ -296,9 +294,7 @@ defmodule NovelDomain.AgentRun do
        when value in [
               :created,
               :running,
-              :pausing,
               :cancelling,
-              :paused,
               :awaiting_author,
               :completed,
               :cancelled,
@@ -307,9 +303,7 @@ defmodule NovelDomain.AgentRun do
        do: value
 
   defp normalize_status("running"), do: :running
-  defp normalize_status("pausing"), do: :pausing
   defp normalize_status("cancelling"), do: :cancelling
-  defp normalize_status("paused"), do: :paused
   defp normalize_status("awaiting_author"), do: :awaiting_author
   defp normalize_status("completed"), do: :completed
   defp normalize_status("cancelled"), do: :cancelled
@@ -511,9 +505,8 @@ defmodule NovelDomain.AgentRun do
   defp normalize_interrupt(_), do: %{status: :none, requested_at: nil}
 
   defp normalize_interrupt_status(status)
-       when status in [:none, :pause_requested, :cancel_requested, :steer_requested], do: status
+       when status in [:none, :cancel_requested, :steer_requested], do: status
 
-  defp normalize_interrupt_status("pause_requested"), do: :pause_requested
   defp normalize_interrupt_status("cancel_requested"), do: :cancel_requested
   defp normalize_interrupt_status("steer_requested"), do: :steer_requested
   defp normalize_interrupt_status(_), do: :none
@@ -550,9 +543,7 @@ defmodule NovelDomain.AgentRun do
        when status in [
               :created,
               :running,
-              :pausing,
               :cancelling,
-              :paused,
               :awaiting_author,
               :completed,
               :cancelled,

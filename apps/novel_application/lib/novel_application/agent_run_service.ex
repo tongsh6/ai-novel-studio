@@ -98,30 +98,6 @@ defmodule NovelApplication.AgentRunService do
     end
   end
 
-  @doc """
-  启动已在受理事务中提交 receipt/初始 run/作者决定结果的 child owner。
-
-  不再次 admit、不重新生成初始事件；提交后的 child 只接管自己的执行状态。
-  启动事实（run/events/event_sequence/stage_state）由受理事务原样交给 owner。
-  """
-  @spec start_committed_author_action(map(), keyword(), struct()) ::
-          {:ok, pid()} | {:error, term()}
-  def start_committed_author_action(%{run: %AgentRun{}} = startup, opts, receipt) do
-    store = Keyword.get(opts, :interaction_store) || TurnInteractionService.store()
-
-    DynamicSupervisor.start_child(
-      NovelApplication.AgentRunSupervisor,
-      {AgentRunServer,
-       [
-         run: startup.run,
-         next_step_planner: Keyword.get(opts, :next_step_planner),
-         provider_execution: Keyword.get(opts, :provider_execution),
-         interaction_store: store,
-         author_action_admission: {:committed, receipt, startup}
-       ]}
-    )
-  end
-
   defp reuse_admitted_run(receipt) do
     case receipt_run_id(receipt) do
       run_id when is_binary(run_id) and run_id != "" ->
@@ -666,27 +642,6 @@ defmodule NovelApplication.AgentRunService do
 
   defp maybe_close_lost_bounded(record, _runtime_live), do: {:ok, record}
 
-  @spec pause(String.t()) :: :ok | {:error, :not_found}
-  def pause(run_id), do: command(run_id, :pause)
-
-  @doc """
-  resume 是同步命令（DS03）：拒绝必须对调用方可见。仅 paused 可原地恢复；
-  awaiting_author 返回 :awaiting_author_requires_input，引导非空 steer / 绑定 action。
-  """
-  @spec resume(String.t()) ::
-          :ok
-          | {:error,
-             :not_found | :awaiting_author_requires_input | :not_resumable | :resume_timeout}
-  def resume(run_id) do
-    case lookup(run_id) do
-      {:ok, pid} -> AgentRunServer.resume(pid)
-      error -> error
-    end
-  catch
-    :exit, {:timeout, _call} -> {:error, :resume_timeout}
-    :exit, reason -> {:error, {:resume_call_exit, reason}}
-  end
-
   @spec cancel(String.t()) :: :ok | {:error, :not_found}
   def cancel(run_id), do: command(run_id, :cancel)
 
@@ -732,52 +687,6 @@ defmodule NovelApplication.AgentRunService do
   catch
     :exit, {:timeout, _call} -> {:error, :steer_timeout}
     :exit, reason -> {:error, {:steer_call_exit, reason}}
-  end
-
-  @doc """
-  作者显式选择预算恢复动作：只执行下一步，或授权执行剩余计划。
-  仅 live、同 work/session、处于 awaiting_author 的 run 可执行；动作本身只扩预算，
-  不绕过绝对硬上限，也不自动重规划。
-  """
-  @spec author_budget_action(
-          String.t(),
-          String.t(),
-          String.t(),
-          NovelDomain.AuthorActionInput.t()
-        ) ::
-          {:ok, map()} | {:error, term()}
-  def author_budget_action(run_id, work_id, session_id, %NovelDomain.AuthorActionInput{} = input) do
-    scope = %{work_id: work_id, session_id: session_id}
-
-    if input.target_ref == run_id and
-         NovelApplication.AgentRunRecoveryPolicy.budget_action_type?(input.action_type) do
-      case budget_action_receipt(input, scope) do
-        :miss -> do_author_budget_action(run_id, input, scope)
-        other -> other
-      end
-    else
-      {:error, :invalid_recovery_mode}
-    end
-  end
-
-  defp budget_action_receipt(input, scope) do
-    case NovelApplication.ActionIdempotencyService.lookup(input, scope) do
-      {:duplicate, entry} -> {:ok, Map.put(entry.result, :duplicate, true)}
-      {:conflict, _} -> {:error, :idempotency_payload_conflict}
-      other -> other
-    end
-  end
-
-  defp do_author_budget_action(run_id, input, scope) do
-    with {:ok, pid} <- lookup(run_id) do
-      case AgentRunServer.author_budget_action(pid, input, scope) do
-        {:ok, %{duplicate: true}} -> budget_action_receipt(input, scope)
-        other -> other
-      end
-    end
-  catch
-    :exit, {:timeout, _call} -> {:error, :budget_action_timeout}
-    :exit, reason -> {:error, {:budget_action_call_exit, reason}}
   end
 
   @doc """

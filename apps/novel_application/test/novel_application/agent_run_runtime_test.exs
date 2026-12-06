@@ -1225,109 +1225,8 @@ defmodule NovelApplication.AgentRunRuntimeTest do
     assert {:ok, %{run: %{status: :failed}}} = AgentRunService.state(run_id)
   end
 
-  test "pause is cooperative and stops before next step" do
-    parent = self()
-    run_id = unique_run_id()
-
-    slow_step = fn _run, sequence ->
-      send(parent, {:step_started, sequence})
-      Process.sleep(80)
-
-      {:ok, %{step: step_struct(run_id, sequence, "step_#{sequence}"), observations: []}}
-    end
-
-    fast_step = fn _run, sequence ->
-      send(parent, {:step_started, sequence})
-      {:ok, %{step: step_struct(run_id, sequence, "step_#{sequence}"), observations: []}}
-    end
-
-    assert {:ok, ^run_id} =
-             AgentRunService.start_bounded(
-               NovelApplication.TestAgentEventRelay.observe(
-                 base_run(run_id),
-                 event_forward(parent)
-               ),
-               next_step_planner: sequential_steps([slow_step, fast_step])
-             )
-
-    _run_pid = NovelApplication.TestAgentRunCleanup.register_run(run_id)
-
-    assert_receive {:step_started, 1}
-    assert :ok = AgentRunService.pause(run_id)
-
-    assert_receive {:agent_event, :interrupt_requested, "正在请求暂停。"}
-    assert_receive {:agent_event, :run_paused, "AgentRun 已暂停。"}, 500
-    refute_receive {:step_started, 2}, 120
-
-    assert {:ok, %{run: run}} = AgentRunService.state(run_id)
-    assert run.status == :paused
-    assert run.phase == :stopped
-    assert run.completed_step_refs == ["step_1"]
-  end
-
-  test "resume from paused continues the same run in place" do
-    parent = self()
-    run_id = unique_run_id()
-
-    slow_step = fn _run, sequence ->
-      send(parent, {:step_started, sequence})
-      Process.sleep(80)
-      {:ok, %{step: step_struct(run_id, sequence, "step_#{sequence}"), observations: []}}
-    end
-
-    fast_step = fn _run, sequence ->
-      send(parent, {:step_started, sequence})
-      {:ok, %{step: step_struct(run_id, sequence, "step_#{sequence}"), observations: []}}
-    end
-
-    assert {:ok, ^run_id} =
-             AgentRunService.start_bounded(
-               NovelApplication.TestAgentEventRelay.observe(
-                 base_run(run_id),
-                 event_forward(parent)
-               ),
-               next_step_planner: sequential_steps([slow_step, fast_step])
-             )
-
-    _run_pid = NovelApplication.TestAgentRunCleanup.register_run(run_id)
-
-    assert_receive {:step_started, 1}
-    assert :ok = AgentRunService.pause(run_id)
-    assert_receive {:agent_event, :run_paused, "AgentRun 已暂停。"}, 500
-    assert {:ok, before} = AgentRunService.state(run_id)
-    events = AgentRunLog.list_events(run_id)
-
-    Repo.query!("""
-    CREATE TRIGGER reject_resume_commit BEFORE INSERT ON agent_events
-    WHEN NEW.event_type = 'run_resumed'
-    BEGIN SELECT RAISE(ABORT, 'resume unavailable'); END
-    """)
-
-    try do
-      assert {:error, :checkpoint_persistence_failed} = AgentRunService.resume(run_id)
-      assert {:ok, ^before} = AgentRunService.state(run_id)
-      assert AgentRunLog.get_run(run_id).status == "paused"
-      assert AgentRunLog.list_events(run_id) == events
-      refute_receive {:step_started, 2}, 30
-      refute_receive {:agent_event, :run_resumed, _}, 30
-    after
-      Repo.query!("DROP TRIGGER reject_resume_commit")
-    end
-
-    assert :ok = AgentRunService.resume(run_id)
-
-    assert_receive {:agent_event, :run_resumed, "AgentRun 已恢复。"}, 500
-    assert_receive {:step_started, 2}, 500
-    assert_receive {:agent_event, :run_completed, "AgentRun 已完成。"}, 500
-
-    assert {:ok, %{run: run}} = AgentRunService.state(run_id)
-    assert run.status == :completed
-    assert run.completed_step_refs == ["step_1", "step_2"]
-  end
-
-  # DS03：awaiting_author 是缺作者输入的决策点。裸 resume 必须被结构化拒绝且
-  # 不重放旧 settled 判断；空白 steer 同样不得进入判断循环。
-  test "awaiting-author run refuses bare resume and blank steer with structured reasons" do
+  # DS03：awaiting_author 是缺作者输入的决策点。空白 steer 不得进入判断循环。
+  test "awaiting-author run refuses blank steer with structured reason" do
     parent = self()
     run_id = unique_run_id()
 
@@ -1362,7 +1261,6 @@ defmodule NovelApplication.AgentRunRuntimeTest do
 
     assert_receive {:agent_event, :awaiting_author, "请补充具体扩写方向。"}, 500
 
-    assert {:error, :awaiting_author_requires_input} = AgentRunService.resume(run_id)
     assert {:error, :steer_requires_text} = AgentRunService.steer(run_id, "   ")
 
     refute_receive {:agent_event, :run_resumed, _}, 120
@@ -1492,8 +1390,8 @@ defmodule NovelApplication.AgentRunRuntimeTest do
            plan_ref: plan.plan_id,
            plan_version: 2,
            allowed_tools: ["judgment"],
-           profile_ref: "tool_confirmation_v1",
-           budget_profile: :tool_confirmation,
+           profile_ref: "fact_inventory_v1",
+           budget_profile: :fact_inventory,
            authority_scope: %{production_write: true, allowed_tools: ["character_design"]}
          }
        }}
@@ -2840,50 +2738,6 @@ defmodule NovelApplication.AgentRunRuntimeTest do
     refute_received {:agent_event_full, :artifact_created, _}
   end
 
-  test "主 Agent 预算停等由作者授权下一步后恢复同一运行并交付候选" do
-    run_id = start_native_roster_case("budget-recovery-antagonist", %{max_steps: 1})
-    assert_receive {:native_roster_provider, :read}, 5_000
-    assert_receive {:agent_event_full, :awaiting_author, awaiting}, 5_000
-    turn_result = awaiting.payload.turn_result
-    assert to_string(turn_result.status) == "awaiting_author"
-    assert "budget_exhausted" in awaiting.reason_codes
-
-    action_types =
-      Enum.map(turn_result.available_actions, fn action ->
-        Map.get(action, :action_type) || Map.get(action, "action_type")
-      end)
-
-    assert "agent_run_budget_next_step" in action_types
-
-    assert {:ok, %{run: budget_run}} = AgentRunService.state(run_id)
-    assert budget_run.consumed_budget.execution_steps == 1
-    assert budget_run.consumed_budget.steps >= budget_run.consumed_budget.execution_steps
-    assert budget_run.pending_artifact_refs == []
-    assert budget_run.consumed_budget.tool_calls == 1
-    assert budget_run.consumed_budget.provider_calls == 2
-    assert_receive {:native_roster_provider, :design}
-    refute_received {:native_roster_provider, _}
-    refute_received {:agent_event_full, :artifact_created, _}
-
-    assert {:ok, %{run_id: ^run_id, status: "running"}} =
-             TestAgenticLoopFixtures.continue_budget(budget_run, :next_step)
-
-    assert_receive {:agent_event_full, :budget_expanded, expanded}, 5_000
-    assert to_string(expanded.payload.mode) == "next_step"
-    assert_receive {:native_roster_provider, :design}, 5_000
-    assert_receive {:agent_event_full, :run_completed, _}, 5_000
-
-    assert {:ok, %{run: completed_run}} = AgentRunService.state(run_id)
-    assert completed_run.status == :completed
-    assert completed_run.budget.author_budget_override == true
-    assert completed_run.budget.max_steps >= 2
-    assert completed_run.consumed_budget.execution_steps == 2
-    assert completed_run.consumed_budget.provider_calls == 3
-    assert completed_run.consumed_budget.tool_calls == 2
-    assert [_] = completed_run.pending_artifact_refs
-    refute_received {:native_roster_provider, _}
-  end
-
   test "bounded terminal run keeps real canonical history in the session store only" do
     run_id = unique_run_id()
 
@@ -3242,7 +3096,7 @@ defmodule NovelApplication.AgentRunRuntimeTest do
         observation_id: "obs_#{sequence}",
         run_ref: run_id,
         step_ref: "step_#{sequence}",
-        observation_type: :character_roster,
+        observation_type: :tool_fact,
         source_ref: "tr_#{sequence}",
         summary: "第 #{sequence} 步观察。",
         evidence_refs: ["tool_result:tr_#{sequence}"]

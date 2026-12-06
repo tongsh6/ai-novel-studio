@@ -93,16 +93,7 @@ defmodule NovelApplication.AgentRunRecovery do
   defp prepare_live(state, task, nil), do: {state, :run_resumed, task}
 
   defp prepare_live(%{current_task_ref: ref} = state, task, reason) when not is_nil(ref) do
-    run = %{
-      state.run
-      | status: :pausing,
-        interrupt_state: %{
-          status: :pause_requested,
-          requested_at: DateTime.utc_now() |> DateTime.to_iso8601()
-        }
-    }
-
-    {%{state | run: run, recovery_hold: reason}, :interrupt_requested, task}
+    {%{state | recovery_hold: reason}, :interrupt_requested, task}
   end
 
   defp prepare_live(state, task, reason) do

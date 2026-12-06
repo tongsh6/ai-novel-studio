@@ -20,11 +20,6 @@ defmodule NovelWeb.WorkspaceChannel do
   alias NovelTelemetry.LogContext
   alias NovelWeb.WorkspaceChannelCommandAck
 
-  @agent_run_budget_action_types [
-    "agent_run_budget_next_step",
-    "agent_run_budget_remaining_plan",
-    "agent_run_budget_selected_steps"
-  ]
   @agent_run_state_snapshot_timeout 5_000
 
   @impl true
@@ -809,9 +804,7 @@ defmodule NovelWeb.WorkspaceChannel do
       :evaluation_made,
       :quality_review_started,
       :interrupt_requested,
-      :run_paused,
       :run_resumed,
-      :budget_expanded,
       :run_cancelled,
       :run_failed,
       :run_completed,
@@ -946,12 +939,6 @@ defmodule NovelWeb.WorkspaceChannel do
   defp dispatch_agent_command(socket, run_id, command) when is_binary(run_id) do
     with :ok <- ensure_run_belongs_to_socket(socket, run_id) do
       case command do
-        "pause" ->
-          AgentRunService.pause(run_id)
-
-        "resume" ->
-          AgentRunService.resume(run_id)
-
         "cancel" ->
           AgentRunService.cancel(run_id)
 
@@ -1218,16 +1205,10 @@ defmodule NovelWeb.WorkspaceChannel do
     commit_short_author_action(socket, input, action_idempotency_scope(socket))
   end
 
-  # Both confirmation families obtain authority from the persisted source.
+  # 采纳高风险确认/取消走短事务 AuthorActionCommit（AdoptionConfirmation）。
   defp handle_author_action(socket, %AuthorActionInput{action_type: type} = input)
        when type in ["confirm_before_execute", "reject_or_cancel_confirmation"] do
-    scope = action_idempotency_scope(socket)
-
-    if NovelApplication.AuthorActionCommit.adoption_confirmation?(input, scope) do
-      commit_short_author_action(socket, input, scope)
-    else
-      handle_confirmation_author_action(socket, input)
-    end
+    commit_short_author_action(socket, input, action_idempotency_scope(socket))
   end
 
   defp handle_author_action(
@@ -1258,30 +1239,6 @@ defmodule NovelWeb.WorkspaceChannel do
 
         {:reply, {:error, %{reason: reason_text(reason)}}, socket}
     end
-  end
-
-  # B20 CP3：预算缺口决策面。动作来自 awaiting_author TurnResult 的
-  # available_actions；只对同一 run 做显式预算授权，不自动扩预算。
-  defp handle_author_action(
-         socket,
-         %AuthorActionInput{action_type: action_type} = action_input
-       )
-       when action_type in @agent_run_budget_action_types do
-    handle_author_budget_action(socket, action_input)
-  end
-
-  defp handle_author_action(
-         socket,
-         %AuthorActionInput{action_type: "agent_run_budget_next_steps_" <> _} = action_input
-       ) do
-    handle_author_budget_action(socket, action_input)
-  end
-
-  defp handle_author_action(
-         socket,
-         %AuthorActionInput{action_type: "agent_run_budget_single_step_" <> _} = action_input
-       ) do
-    handle_author_budget_action(socket, action_input)
   end
 
   # CP4c（VS-00F §3.3 / AU-13）：审读报告逐项裁决。面板发起的作者动作，不依赖
@@ -1510,35 +1467,6 @@ defmodule NovelWeb.WorkspaceChannel do
     })
 
     {:reply, {:error, %{reason: "unsupported_author_action"}}, socket}
-  end
-
-  defp handle_author_budget_action(socket, action_input) do
-    case AgentRunService.author_budget_action(
-           action_input.target_ref,
-           socket.assigns[:work_id],
-           socket.assigns[:session_id],
-           action_input
-         ) do
-      {:ok, result} ->
-        broadcast!(socket, "action_result", result)
-        log_author_action_done(socket, action_input, result)
-
-        {:reply, {:ok, author_action_ack(result, duplicate: Map.get(result, :duplicate, false))},
-         socket}
-
-      {:error, reason} ->
-        LogEmit.emit(:channel, :author_action, :error, %{
-          work_id: socket.assigns[:work_id],
-          session_id: socket.assigns[:session_id],
-          turn_id: action_input.source_turn_ref,
-          action_id: action_input.action_id,
-          action_type: action_input.action_type,
-          reason_code: :agent_run_budget_action_rejected,
-          outcome_detail: error_reason(reason)
-        })
-
-        {:reply, {:error, %{reason: error_reason(reason)}}, socket}
-    end
   end
 
   defp merge_payload_field(payload, key, default \\ "") do
@@ -1817,103 +1745,6 @@ defmodule NovelWeb.WorkspaceChannel do
     }
   end
 
-  # 非采纳工具确认/拒绝：统一作者动作受理。source 一律从持久 Interaction 读取，
-  # receipt/child run/作者决定结果/行为关闭同事务提交；旧同步执行已退役。
-  defp handle_confirmation_author_action(socket, action_input) do
-    case NovelApplication.AuthorActionConfirmation.handle(
-           socket.assigns[:work_id],
-           socket.assigns[:session_id],
-           action_input,
-           []
-         ) do
-      {:ok, %{receipt: receipt}} ->
-        finish_confirmation_author_action(socket, action_input, receipt, false)
-
-      {:duplicate, receipt} ->
-        finish_confirmation_author_action(socket, action_input, receipt, true)
-
-      {:conflict, _receipt} ->
-        LogEmit.emit(:channel, :author_action, :error, %{
-          work_id: socket.assigns[:work_id],
-          session_id: socket.assigns[:session_id],
-          turn_id: action_input.source_turn_ref,
-          action_id: action_input.action_id,
-          action_type: action_input.action_type,
-          reason_code: :idempotency_payload_conflict
-        })
-
-        {:reply, {:error, %{reason: :idempotency_payload_conflict}}, socket}
-
-      {:behavior_consumed, _receipt} ->
-        LogEmit.emit(:channel, :author_action, :error, %{
-          work_id: socket.assigns[:work_id],
-          session_id: socket.assigns[:session_id],
-          turn_id: action_input.source_turn_ref,
-          action_id: action_input.action_id,
-          action_type: action_input.action_type,
-          reason_code: :author_action_behavior_already_consumed
-        })
-
-        {:reply, {:error, %{reason: :author_action_behavior_already_consumed}}, socket}
-
-      {:error, reason} ->
-        LogEmit.emit(:channel, :author_action, :error, %{
-          work_id: socket.assigns[:work_id],
-          session_id: socket.assigns[:session_id],
-          turn_id: action_input.source_turn_ref,
-          action_id: action_input.action_id,
-          action_type: action_input.action_type,
-          reason_code: :author_action_admission_failed,
-          outcome_detail: inspect(reason)
-        })
-
-        {:reply, {:error, %{reason: reason_text(reason)}}, socket}
-    end
-  end
-
-  defp finish_confirmation_author_action(socket, action_input, receipt, duplicate?) do
-    scope = action_idempotency_scope(socket)
-
-    case NovelApplication.ActionIdempotencyService.project(receipt, action_input, scope) do
-      {:duplicate, entry} ->
-        result =
-          if duplicate?, do: Map.put(entry.result, :duplicate, true), else: entry.result
-
-        facts = author_action_run_facts(entry, socket)
-        payload = Map.merge(result, facts)
-
-        broadcast!(socket, "action_result", payload)
-
-        socket =
-          broadcast_committed_confirmation_results(socket, entry.turn_results, duplicate?)
-
-        log_author_action_done(socket, action_input, result)
-
-        {:reply, {:ok, author_action_ack(result, duplicate: duplicate?, facts: facts)}, socket}
-
-      {:conflict, _entry} ->
-        {:reply, {:error, %{reason: :idempotency_payload_conflict}}, socket}
-
-      {:error, reason} ->
-        log_revision_admission_error(socket, action_input, reason)
-        {:reply, {:error, %{reason: reason_text(reason)}}, socket}
-    end
-  end
-
-  # 首次受理（duplicate?=false）向 topic 广播本次事务提交的作者决定结果，供前端
-  # 首次渲染；重传只回查同一 receipt/run（VS-00L §16.14），已提交结果随回执 facts
-  # 返回并 remember，不再次向 topic 广播，也不重复通知其他订阅者。作者重连回放由
-  # join 的持久恢复路径承担，不靠重传补发。
-  defp broadcast_committed_confirmation_results(socket, turn_results, duplicate?) do
-    turn_results
-    |> List.wrap()
-    |> Enum.reduce(socket, fn turn_result, acc ->
-      turn_result = scope_turn_result(acc, turn_result)
-      if duplicate?, do: :ok, else: broadcast!(acc, "turn_result", turn_result)
-      remember_turn_result(acc, turn_result)
-    end)
-  end
-
   defp start_revision_agent_run(socket, action_input, source_turn_result) do
     trigger = revision_agent_run_trigger(action_input)
     work_id = socket.assigns[:work_id]
@@ -2158,7 +1989,6 @@ defmodule NovelWeb.WorkspaceChannel do
     # not turn an unknown or retired action into an executable operation.
     if NovelApplication.ShortAuthorActionReceipt.supported?(type) or
          NovelApplication.AdoptionConfirmation.action_type?(type) or
-         NovelApplication.AgentRunRecoveryPolicy.budget_action_type?(type) or
          type in ["revise_from_findings", "adjudicate_finding"] do
       NovelApplication.ActionIdempotencyService.lookup(
         action_input,

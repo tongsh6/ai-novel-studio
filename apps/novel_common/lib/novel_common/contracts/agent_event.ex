@@ -30,8 +30,6 @@ defmodule NovelCommon.Contracts.AgentEvent do
           | :quality_finding_created
           | :provider_progress
           | :interrupt_requested
-          | :run_pausing
-          | :run_paused
           | :awaiting_author
           | :budget_expanded
           | :checkpoint_created
@@ -81,8 +79,6 @@ defmodule NovelCommon.Contracts.AgentEvent do
     :quality_finding_created,
     :provider_progress,
     :interrupt_requested,
-    :run_pausing,
-    :run_paused,
     :awaiting_author,
     :budget_expanded,
     :checkpoint_created,
@@ -117,8 +113,8 @@ defmodule NovelCommon.Contracts.AgentEvent do
     end
   end
 
-  @round_start_events [:run_started, :run_resumed, :budget_expanded]
-  @round_stop_events [:awaiting_author, :run_paused, :run_completed, :run_cancelled, :run_failed]
+  @round_start_events [:run_started, :run_resumed]
+  @round_stop_events [:awaiting_author, :run_completed, :run_cancelled, :run_failed]
   @round_start_kinds @round_start_events ++ Enum.map(@round_start_events, &Atom.to_string/1)
   @round_stop_kinds @round_stop_events ++ Enum.map(@round_stop_events, &Atom.to_string/1)
 
@@ -164,12 +160,7 @@ defmodule NovelCommon.Contracts.AgentEvent do
         put_round_boundary(payload, "started", sequence, version)
 
       {:run_resumed, {"stopped", _}} ->
-        if Enum.any?(reasons, &(&1 in ["resume_requested", "resume_after_steer"])),
-          do: put_round_boundary(payload, "started", sequence, version),
-          else: payload
-
-      {:budget_expanded, {"stopped", _}} ->
-        if "author_budget_expanded" in reasons,
+        if "resume_after_steer" in reasons,
           do: put_round_boundary(payload, "started", sequence, version),
           else: payload
 

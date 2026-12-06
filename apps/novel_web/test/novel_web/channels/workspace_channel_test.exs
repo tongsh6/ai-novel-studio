@@ -359,7 +359,7 @@ defmodule NovelWeb.WorkspaceChannelTest do
         }
       })
 
-    assert_reply(ref, :error, %{reason: "source_turn_result_missing"})
+    assert_reply(ref, :error, %{reason: "pending artifact is no longer available"})
     refute_broadcast("action_result", %{}, 50)
     refute_broadcast("turn_result", %{}, 50)
   end

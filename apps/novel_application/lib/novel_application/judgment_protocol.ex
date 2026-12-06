@@ -337,7 +337,7 @@ defmodule NovelApplication.JudgmentProtocol do
       JudgmentToolContract.tools(profile)
       |> Enum.map(& &1.name)
       |> Enum.filter(
-        &(selection_tool_available?(&1, input) and profile_tool_available?(&1, input) and
+        &(profile_tool_available?(&1, input) and
             feedback_tool_available?(&1, input) and
             chapter_draft_tool_available?(&1, input) and quality_action_tool_available?(&1, input) and
             AuthorContentRegistration.resolution_tool_available?(&1, resolution))
@@ -345,21 +345,6 @@ defmodule NovelApplication.JudgmentProtocol do
 
     [tool_names: names, tool_choice: "auto"]
   end
-
-  defp selection_tool_available?(name, input) do
-    case get_in(input, [:options, :budget_selection]) do
-      nil ->
-        true
-
-      selected ->
-        name in ~w(judgment_decision ask_author report_capability_gap) or
-          Enum.any?(selected, &(name in selection_tools(&1.target_tool_ref)))
-    end
-  end
-
-  defp selection_tools("plot_outline"), do: ["planning_mission", "plot_outline"]
-  defp selection_tools("prose_writing"), do: ["chapter_mission", "prose_writing"]
-  defp selection_tools(tool), do: [tool]
 
   defp quality_action_tool_available?(name, input) do
     case get_in(input, [:options, :quality_action_ref]) do
@@ -578,7 +563,6 @@ defmodule NovelApplication.JudgmentProtocol do
            AuthorContentRegistration.validate_resolution(provider_result, request, current_plan?),
          :ok <- validate_feedback_tools(provider_result, input, request),
          {:ok, judgment} <- decode_current_response(provider_result, profile, input, request),
-         :ok <- validate_budget_selection(judgment, input),
          :ok <- validate_plan_completion(judgment, input),
          :ok <- validate_feedback_action(judgment, input),
          :ok <- validate_quality_action(judgment, input),
@@ -642,80 +626,19 @@ defmodule NovelApplication.JudgmentProtocol do
     feedback = get_in(input, [:options, :quality_feedback])
     draft = get_in(input, [:options, :chapter_draft])
 
-    selected = get_in(input, [:options, :budget_selection])
-
-    if feedback || draft || selected || get_in(input, [:options, :quality_action_ref]) do
+    if feedback || draft || get_in(input, [:options, :quality_action_ref]) do
       names = Enum.map(request.tools, & &1.name)
 
       if Enum.all?(field(result, :tool_calls) || [], &(field(&1, :name) in names)),
         do: :ok,
-        else: {:error, unavailable_tool_reason(feedback, selected)}
+        else: {:error, unavailable_tool_reason(feedback)}
     else
       :ok
     end
   end
 
-  defp unavailable_tool_reason(_feedback, selected) when is_list(selected),
-    do: :budget_selection_scope_conflict
-
-  defp unavailable_tool_reason(nil, _), do: :capability_not_available
-  defp unavailable_tool_reason(_, _), do: :quality_feedback_scope_conflict
-
-  defp validate_budget_selection(judgment, input) do
-    case get_in(input, [:options, :budget_selection]) do
-      nil ->
-        :ok
-
-      selected ->
-        if selected_action?(judgment, selected),
-          do: :ok,
-          else: {:error, :budget_selection_scope_conflict}
-    end
-  end
-
-  defp selected_action?(%{action: action}, _)
-       when action in ~w(explore await_author capability_gap), do: true
-
-  defp selected_action?(%{action: "reply"}, selected), do: selected == []
-
-  defp selected_action?(%{action: "execute", capability: "plot_outline"}, selected),
-    do: Enum.any?(selected, &(&1.target_tool_ref == "plot_outline"))
-
-  defp selected_action?(%{action: action}, _)
-       when action in ~w(derive_planning_mission derive_chapter_mission), do: true
-
-  defp selected_action?(
-         %{
-           action: "submit_candidate",
-           native_candidate: %{plan_step_ref: ref, task: task},
-           capability: capability
-         } = judgment,
-         selected
-       ) do
-    Enum.any?(selected, fn step ->
-      step.step_id == ref and step.target_tool_ref == capability and
-        selected_prose_parameters?(step, judgment, task)
-    end)
-  end
-
-  defp selected_action?(_, _), do: false
-
-  defp selected_prose_parameters?(%{target_tool_ref: "prose_writing"} = step, judgment, task) do
-    Enum.all?([:target_chapter_ref, :authoring_intent, :target_word_count], fn key ->
-      expected = Map.get(step, key)
-
-      actual =
-        case key do
-          :target_chapter_ref -> task.scope[:target_chapter_ref]
-          :target_word_count -> task.output_contract[:target_word_count]
-          :authoring_intent -> Map.get(judgment, :authoring_intent)
-        end
-
-      is_nil(expected) or to_string(actual) == to_string(expected)
-    end)
-  end
-
-  defp selected_prose_parameters?(_, _, _), do: true
+  defp unavailable_tool_reason(nil), do: :capability_not_available
+  defp unavailable_tool_reason(_), do: :quality_feedback_scope_conflict
 
   defp validate_plan_completion(%{action: "reply"}, input) do
     run = get_in(input, [:options, :plan_run])
@@ -805,8 +728,6 @@ defmodule NovelApplication.JudgmentProtocol do
     :quality_revision_scope_conflict =>
       "必须使用当前已受理质量动作的精确候选、所选发现、授权修改范围与段 ID；self_report.used_context_refs 只引用本次实际使用的原候选和所选发现。不要扩大范围、改写其他候选、生成伴生内容或用普通文本冒充已完成修订。",
     :quality_feedback_scope_conflict => "质量反馈只允许当前作者目标内的真实候选修订、读取、回复或询问；不得转向其它候选、设定或正式作品。",
-    :budget_selection_scope_conflict =>
-      "该操作不在作者本轮选定的计划步骤内。按当前 Scope 的 selected_plan_step_refs 交付对应目标，必要时读取材料或询问作者。",
     :plan_step_ref_invalid => "计划引用必须来自当前计划中相同产物类型、尚未交付的真实步骤；不要重复交付已完成步骤，需新增义务时修订计划。",
     :plan_step_ref_required => "当前计划存在多个同类型未交付义务，请明确填写本次候选对应的 plan_step_ref。",
     :plan_delivery_incomplete => "当前计划仍有未交付的创作义务。依据已提交的结果和当前计划继续执行、修订计划或如实询问作者，不得把未生成的候选说成已完成。",
@@ -1319,7 +1240,6 @@ defmodule NovelApplication.JudgmentProtocol do
     )
     |> put_quality_feedback_scope(Keyword.get(options, :quality_feedback))
     |> put_current_plan_scope(run)
-    |> put_selected_plan_scope(Keyword.get(options, :budget_selection))
     |> put_delivery_feedback(run, Keyword.get(options, :runtime_observations, []))
   end
 
@@ -1330,11 +1250,6 @@ defmodule NovelApplication.JudgmentProtocol do
       source_input_ref: source_input_ref
     }
   end
-
-  defp put_selected_plan_scope(scope, nil), do: scope
-
-  defp put_selected_plan_scope(scope, selected),
-    do: Map.put(scope, :selected_plan_step_refs, Enum.map(selected, & &1.step_id))
 
   defp put_current_plan_scope(scope, run) do
     case NovelApplication.AgenticPlanDraftPlanner.current_goal_plan(run) do

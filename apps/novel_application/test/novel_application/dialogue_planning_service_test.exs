@@ -511,7 +511,6 @@ defmodule NovelApplication.DialoguePlanningServiceTest do
     # CP0 已封存的实际入场数值；独立期望不由 AgentRunBudget 反推。
     grants = [
       {:profile_routing, {28, 6, 33, 1, 3}},
-      {:tool_confirmation, {4, 1, 15, 0, 3}},
       {:ledger_reconciliation, {4, 4, 6, 1, 1}},
       {:fact_inventory, {4, 2, 7, 1, 60}}
     ]

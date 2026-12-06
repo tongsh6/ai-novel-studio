@@ -4,21 +4,15 @@ defmodule NovelApplication.GateOrder do
 
   顺序固定：
 
-     1 behavior_compatibility 当前 open behavior 是否匹配本轮输入
-     2 authority              运行工具许可与高风险确认
+     1 behavior_compatibility 当前 open behavior 未关闭时阻断新动作
+     2 authority              当前运行工具许可
      3 budget                 run 工具预算余量（真实 run budget）
      4 toolbox_availability   capability 是否已注册可派发
      5 missing_policy         实际执行材料资格（前置门禁通过后延迟准备）
-
-  确认 re-gate（ADR-0009 / VS-03 §5）：作者确认后必须重新跑全部 gate；携带有效
-  ConfirmationBinding（answer_type=confirm）时，匹配当前行为的 behavior_compatibility
-  与高风险 authority 视为确认已满足而放行，其余 gate（工具许可、预算、能力可用性、
-  材料资格等）照常评估。
   """
 
   alias NovelApplication.CapabilityRegistry
   alias NovelDomain.BehaviorState
-  alias NovelDomain.ConfirmationBinding
   alias NovelDomain.GateResult
   alias NovelDomain.MicroPlan
   alias NovelDomain.MissingPolicyResult
@@ -69,28 +63,28 @@ defmodule NovelApplication.GateOrder do
   @type eval_result ::
           {:pass, gate_results()}
           | {:block, atom(), String.t(), gate_results()}
-  @spec evaluate(MicroPlan.t(), ConfirmationBinding.t() | nil, map()) :: eval_result()
-  def evaluate(%MicroPlan{} = plan, binding \\ nil, context \\ %{}) do
-    {result, _context} = evaluate_with_context(plan, binding, context)
+  @spec evaluate(MicroPlan.t(), term(), map()) :: eval_result()
+  def evaluate(%MicroPlan{} = plan, _binding \\ nil, context \\ %{}) do
+    {result, _context} = evaluate_with_context(plan, nil, context)
     result
   end
 
   @doc "Evaluate one gate chain and return the actual execution facts prepared inside it."
-  def evaluate_with_context(%MicroPlan{} = plan, binding, context) do
-    run_gates(@gates, plan, binding, normalize_context(context), [])
+  def evaluate_with_context(%MicroPlan{} = plan, _binding, context) do
+    run_gates(@gates, plan, normalize_context(context), [])
   end
 
-  defp run_gates([], _plan, _binding, context, results),
+  defp run_gates([], _plan, context, results),
     do: {{:pass, Enum.reverse(results)}, context}
 
-  defp run_gates([{order, gate} | rest], plan, binding, context, results) do
+  defp run_gates([{order, gate} | rest], plan, context, results) do
     context = prepare_gate_context(gate, context)
-    result = evaluate_gate(gate, order, plan, binding, context)
+    result = evaluate_gate(gate, order, plan, context)
 
     if GateResult.blocking?(result) do
       {{:block, gate, result.reason, Enum.reverse([result | results])}, context}
     else
-      run_gates(rest, plan, binding, context, [result | results])
+      run_gates(rest, plan, context, [result | results])
     end
   end
 
@@ -115,12 +109,21 @@ defmodule NovelApplication.GateOrder do
 
   # ── gate 1: behavior compatibility ──────────────
 
-  defp evaluate_gate(:behavior_compatibility, order, _plan, binding, context) do
+  defp evaluate_gate(:behavior_compatibility, order, _plan, context) do
     case Map.fetch(context, :behavior_snapshot) do
       {:ok, {:ok, %BehaviorState{} = behavior}} ->
-        if BehaviorState.open?(behavior),
-          do: behavior_compatibility_resolution(order, behavior, binding),
-          else: GateResult.pass(:behavior_compatibility, order)
+        if BehaviorState.open?(behavior) do
+          GateResult.block(
+            :behavior_compatibility,
+            order,
+            :soft_block,
+            "open_behavior_requires_resolution",
+            "an open author-blocking behavior must be resolved before a new action scope",
+            input_refs: %{behavior_ref: behavior.behavior_id}
+          )
+        else
+          GateResult.pass(:behavior_compatibility, order)
+        end
 
       {:ok, {:ok, nil}} ->
         GateResult.pass(:behavior_compatibility, order)
@@ -139,7 +142,7 @@ defmodule NovelApplication.GateOrder do
 
   # ── gate 2: authority ───────────────────────────
 
-  defp evaluate_gate(:authority, order, plan, binding, context) do
+  defp evaluate_gate(:authority, order, plan, context) do
     capabilities = capability_names(plan)
     allowed = Map.get(context, :run_allowed_tools)
     attached? = Map.has_key?(context, :run_allowed_tools)
@@ -148,24 +151,31 @@ defmodule NovelApplication.GateOrder do
     refs = %{capabilities: capabilities, risk_hint: plan.risk_hint}
     refs = if attached?, do: Map.put(refs, :allowed_tools, grants), else: refs
 
-    if denied != [] do
-      GateResult.block(
-        :authority,
-        order,
-        :hard_block,
-        "run_tool_not_allowed",
-        "当前运行未获得工具授权：#{Enum.join(denied, ", ")}",
-        input_refs: Map.put(refs, :denied_tools, denied),
-        author_visible: true
-      )
-    else
-      evaluate_risk_authority(order, plan, binding, attached?, refs)
+    cond do
+      denied != [] ->
+        GateResult.block(
+          :authority,
+          order,
+          :hard_block,
+          "run_tool_not_allowed",
+          "当前运行未获得工具授权：#{Enum.join(denied, ", ")}",
+          input_refs: Map.put(refs, :denied_tools, denied),
+          author_visible: true
+        )
+
+      attached? ->
+        GateResult.pass(:authority, order, input_refs: refs)
+
+      true ->
+        GateResult.pass_with_note(:authority, order, "run_authority_not_attached",
+          input_refs: refs
+        )
     end
   end
 
   # ── gate 3: budget ──────────────────────────────
 
-  defp evaluate_gate(:budget, order, plan, _binding, context) do
+  defp evaluate_gate(:budget, order, plan, context) do
     case Map.get(context, :budget) do
       nil ->
         GateResult.pass_with_note(:budget, order, "run_budget_not_attached")
@@ -177,7 +187,7 @@ defmodule NovelApplication.GateOrder do
 
   # ── gate 4: toolbox availability ────────────────
 
-  defp evaluate_gate(:toolbox_availability, order, plan, _binding, context) do
+  defp evaluate_gate(:toolbox_availability, order, plan, context) do
     resolver = Map.get(context, :capability_resolver) || (&CapabilityRegistry.dispatchable?/1)
 
     capability_names = capability_names(plan)
@@ -199,7 +209,7 @@ defmodule NovelApplication.GateOrder do
 
   # ── gate 5: actual missing material ────────────
 
-  defp evaluate_gate(:missing_policy, order, _plan, _binding, context) do
+  defp evaluate_gate(:missing_policy, order, _plan, context) do
     case Map.get(context, :missing_policy) do
       %MissingPolicyResult{severity: :block, missing: [%{what: what, reason: reason} | _]} =
           missing ->
@@ -233,58 +243,6 @@ defmodule NovelApplication.GateOrder do
   end
 
   # ── helpers ─────────────────────────────────────
-
-  defp behavior_compatibility_resolution(order, behavior, binding) do
-    behavior_ref = behavior.behavior_id
-
-    if confirmed?(binding) and binding.behavior_ref == behavior_ref do
-      GateResult.pass_with_note(
-        :behavior_compatibility,
-        order,
-        "behavior_resolved_by_confirmation_binding",
-        input_refs: %{behavior_ref: behavior_ref}
-      )
-    else
-      GateResult.block(
-        :behavior_compatibility,
-        order,
-        :soft_block,
-        "open_behavior_requires_resolution",
-        "an open author-blocking behavior must be resolved before a new action scope",
-        input_refs: %{behavior_ref: behavior_ref}
-      )
-    end
-  end
-
-  defp evaluate_risk_authority(order, plan, binding, attached?, refs) do
-    cond do
-      not MicroPlan.high_risk?(plan) and attached? ->
-        GateResult.pass(:authority, order, input_refs: refs)
-
-      not MicroPlan.high_risk?(plan) ->
-        GateResult.pass_with_note(:authority, order, "run_authority_not_attached",
-          input_refs: refs
-        )
-
-      confirmed?(binding) ->
-        GateResult.pass_with_note(:authority, order, "high_risk_resolved_by_confirmation_binding",
-          input_refs: refs
-        )
-
-      true ->
-        action_summaries = Enum.map_join(plan.proposed_actions, "；", & &1.summary)
-
-        GateResult.block(
-          :authority,
-          order,
-          :soft_block,
-          "high_risk_requires_author_confirmation",
-          "检测到高风险行动，需作者确认：#{action_summaries}",
-          input_refs: refs,
-          author_visible: true
-        )
-    end
-  end
 
   defp capability_names(plan) do
     plan.proposed_actions
@@ -321,9 +279,6 @@ defmodule NovelApplication.GateOrder do
       )
     end
   end
-
-  defp confirmed?(%ConfirmationBinding{} = binding), do: ConfirmationBinding.confirm?(binding)
-  defp confirmed?(_binding), do: false
 
   defp normalize_context(context) when is_map(context), do: context
   defp normalize_context(_context), do: %{}

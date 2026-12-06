@@ -6,7 +6,6 @@ defmodule NovelDomain.AgentRunContractTest do
   alias NovelDomain.AgentPlan
   alias NovelDomain.AgentRun
   alias NovelDomain.AgentStep
-  alias NovelDomain.MicroPlan
   alias NovelDomain.OrchestratorDecision
 
   test "AgentRun 保留作者输入来源标记（回答 vs 普通请求）" do
@@ -353,28 +352,7 @@ defmodule NovelDomain.AgentRunContractTest do
     refute Map.has_key?(plan, :tool_requests)
   end
 
-  test "agent_run_start and allow_agent_run are first-class execution contracts" do
-    plan =
-      MicroPlan.from_map(%{
-        "plan_id" => "mp_agent",
-        "turn_id" => "turn_1",
-        "frame_ref" => "frame_1",
-        "plan_goal" => %{"summary" => "启动 AgentRun"},
-        "risk_hint" => "low",
-        "proposed_actions" => [
-          %{
-            "action_id" => "act_agent",
-            "action_type" => "agent_run_start",
-            "summary" => "启动角色设计 AgentRun",
-            "target_ref" => "judgment_loop_v1",
-            "write_intent" => "tentative",
-            "risk_hint" => "low"
-          }
-        ]
-      })
-
-    assert hd(plan.proposed_actions).action_type == :agent_run_start
-
+  test "allow_agent_run is a non-blocking execution contract" do
     decision = %OrchestratorDecision{
       decision_id: "decision_agent",
       turn_id: "turn_1",
@@ -417,7 +395,7 @@ defmodule NovelDomain.AgentRunContractTest do
         observation_id: "obs_1",
         run_ref: "run_1",
         step_ref: "step_1",
-        observation_type: :character_roster,
+        observation_type: :tool_fact,
         source_ref: "tr_1",
         summary: "当前已有 3 个角色。",
         structured_payload: %{character_count: 3},
@@ -432,7 +410,7 @@ defmodule NovelDomain.AgentRunContractTest do
                observation_id: "obs_2",
                run_ref: "run_1",
                step_ref: "step_1",
-               observation_type: :character_roster,
+               observation_type: :tool_fact,
                source_ref: "tr_1",
                summary: "缺证据"
              })

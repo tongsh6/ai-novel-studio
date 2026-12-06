@@ -7,23 +7,16 @@ defmodule NovelApplication.ActionIdempotencyService do
   """
 
   alias NovelApplication.ActionIdempotencyLedger
-  alias NovelApplication.AgentRunRecoveryPolicy
   alias NovelApplication.AgentRunService
   alias NovelApplication.ShortAuthorActionReceipt
   alias NovelDomain.AuthorActionInput
-  alias NovelPersistence.{AgentRunLog, AuthorActionReceiptRepo, ReconciliationReportRepo}
+  alias NovelPersistence.{AuthorActionReceiptRepo, ReconciliationReportRepo}
 
   @type scope :: ActionIdempotencyLedger.scope()
 
   @spec lookup(AuthorActionInput.t(), scope()) ::
           {:duplicate, map()} | {:conflict, map()} | {:error, term()} | :miss
   def lookup(%AuthorActionInput{} = input, scope) do
-    if AgentRunRecoveryPolicy.budget_action_type?(input.action_type),
-      do: lookup_budget(input, scope),
-      else: lookup_other(input, scope)
-  end
-
-  defp lookup_other(input, scope) do
     with {:ok, attrs} <- ActionIdempotencyLedger.key_attrs(input, scope),
          true <- is_binary(attrs.work_id) do
       case NovelPersistence.AuthorActionReceiptRepo.get(attrs) do
@@ -32,92 +25,6 @@ defmodule NovelApplication.ActionIdempotencyService do
       end
     else
       _ -> :miss
-    end
-  end
-
-  @doc "Read same-run authorization receipts without consulting the live owner (also used inside it)."
-  def budget_receipt(%AuthorActionInput{} = input, scope) do
-    with {:ok, attrs} <- ActionIdempotencyLedger.key_attrs(input, scope),
-         receipt when not is_nil(receipt) <- AuthorActionReceiptRepo.get(attrs) do
-      validate_budget_receipt(receipt, input)
-    else
-      _ -> :miss
-    end
-  end
-
-  defp validate_budget_receipt(receipt, input) do
-    result = receipt.result || %{}
-
-    cond do
-      ActionIdempotencyLedger.admission_version(result) !=
-          {:supported, ActionIdempotencyLedger.action_semantic_version()} ->
-        {:error, :invalid_budget_receipt}
-
-      result["semantic_digest"] != ActionIdempotencyLedger.action_semantic_digest(input) ->
-        {:error, :idempotency_payload_conflict}
-
-      not is_binary(input.target_ref) or result["run_id"] != input.target_ref or
-          not committed_budget_event?(receipt) ->
-        {:error, :invalid_budget_receipt}
-
-      true ->
-        {:ok, receipt}
-    end
-  end
-
-  defp committed_budget_event?(receipt) do
-    result = receipt.result
-
-    Enum.any?(AgentRunLog.list_events(result["run_id"]), fn event ->
-      event.event_type == "budget_expanded" and receipt.id in event.refs and
-        event.sequence == result["round_start_sequence"] and
-        event.payload["round_boundary"] == "started" and
-        event.payload["source_round_start_sequence"] == result["source_round_start_sequence"] and
-        event.payload["author_action_ref"] == receipt.action_id
-    end)
-  end
-
-  defp lookup_budget(input, scope) do
-    case budget_receipt(input, scope) do
-      {:ok, receipt} -> project_budget_receipt(receipt, input, scope)
-      other -> other
-    end
-  end
-
-  defp project_budget_receipt(receipt, input, scope) do
-    with {:ok, state} <-
-           AgentRunService.receipt_run_facts(input.target_ref, scope.work_id, scope.session_id),
-         :ok <- ensure_run_scope(state.run, scope, input) do
-      entry = receipt |> AuthorActionReceiptRepo.entry_from_record() |> sanitize_entry()
-
-      result =
-        Map.merge(atomize_map(entry.result), %{
-          status: to_string(state.run.status),
-          receipt_id: receipt.id
-        })
-
-      {:duplicate, Map.merge(entry, %{result: result, run_state: state})}
-    end
-  end
-
-  @doc "Insert a same-run author grant receipt inside the existing author transition transaction."
-  def record_budget_receipt(input, run, result) do
-    scope = %{work_id: run.work_id, session_id: run.session_id}
-
-    case ActionIdempotencyLedger.key_attrs(input, scope) do
-      {:ok, attrs} ->
-        attrs = Map.put(attrs, :id, result.receipt_id)
-
-        result =
-          Map.merge(result, %{
-            admission_version: ActionIdempotencyLedger.action_semantic_version(),
-            semantic_digest: ActionIdempotencyLedger.action_semantic_digest(input)
-          })
-
-        AuthorActionReceiptRepo.insert_strict(attrs, result)
-
-      :skip ->
-        {:error, :invalid_budget_action}
     end
   end
 

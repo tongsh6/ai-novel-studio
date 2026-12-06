@@ -7,62 +7,37 @@ defmodule NovelApplication.ExecutionOrchestrator do
 
   alias NovelApplication.CapabilityRegistry
   alias NovelApplication.GateOrder
-  alias NovelDomain.BehaviorState
-  alias NovelDomain.ConfirmationBinding
   alias NovelDomain.DialogueFrame
   alias NovelDomain.MicroPlan
   alias NovelDomain.OrchestratorDecision
   alias NovelTelemetry.LogContext
 
-  @author_action_ttl_seconds 900
-
-  # gate → decision_type 翻译表；未知 gate 走保守 require_confirmation。
   @gate_decision_types %{
     behavior_compatibility: :require_clarification,
-    authority: :require_confirmation,
+    authority: :reject,
     budget: :fail_with_recovery,
     toolbox_availability: :fail_with_recovery,
     missing_policy: :require_clarification
   }
-  @default_gate_decision_type :require_confirmation
+  @default_gate_decision_type :reject
 
   # decision_type → TurnResult 真实性约束。
   @truthfulness_constraints %{
     downgrade_to_dialogue: ["no_action_executed", "downgraded_to_conversation"],
-    require_confirmation: ["no_action_executed", "author_confirmation_required"],
     require_clarification: ["no_action_executed", "author_clarification_required"],
     reject: ["no_action_executed", "blocked_by_policy"],
     fail_with_recovery: ["no_action_executed", "system_recovery_needed"]
   }
   @default_truthfulness_constraints ["no_action_executed"]
 
-  @behavior_next_actions %{
-    confirmation: "confirm_before_execute"
-  }
-  @default_behavior_next_action "continue_dialogue"
-
-  # {action_id 前缀, action_type, idempotency_key 前缀}
-  @behavior_action_templates %{
-    confirmation: [
-      {"act_confirm_", "confirm_before_execute", "confirm_"},
-      {"act_reject_", "reject_or_cancel_confirmation", "reject_"}
-    ]
-  }
-
   @doc """
-  裁决 MicroPlan。返回 {decision, behavior}。
+  裁决 MicroPlan。返回 `{decision, nil}`。
 
-  opts 可带：
-
-  - `:confirmation_binding`（ADR-0009 确认 re-gate）：作者确认后重新裁决时传入有效
-    ConfirmationBinding，匹配当前行为的 behavior_compatibility 与高风险 authority 视确认已满足；
-    其余 gate 照常评估，确认不等于裁决一定放行（VS-03 §6）。
-  - `:gate_context`：可选运行期事实——`:behavior_snapshot`、`:read_behavior_snapshot`、
-    `:run_allowed_tools`、`:budget`、`:prepare_execution`、`:missing_policy`。
-    真实调用点按需接线；缺席的 gate 走「未接线」保守语义，不伪造已检查事实。
+  opts 可带 `:gate_context`（`:behavior_snapshot`、`:read_behavior_snapshot`、
+  `:run_allowed_tools`、`:budget`、`:prepare_execution`、`:missing_policy`）。
   """
   @spec decide(DialogueFrame.t(), MicroPlan.t(), keyword()) ::
-          {OrchestratorDecision.t(), BehaviorState.t() | nil}
+          {OrchestratorDecision.t(), nil}
   def decide(frame, plan, opts \\ [])
 
   def decide(%DialogueFrame{} = frame, %MicroPlan{} = plan, opts) do
@@ -72,18 +47,13 @@ defmodule NovelApplication.ExecutionOrchestrator do
 
   @doc "Same single decision with the execution facts prepared within the gate chain."
   def decide_with_context(%DialogueFrame{} = frame, %MicroPlan{} = plan, opts) do
-    binding = Keyword.get(opts, :confirmation_binding)
     gate_context = build_gate_context(opts)
     decision_id = NovelFoundation.ID.unique("decision")
     t0 = System.monotonic_time(:millisecond)
     LogEmit.emit(:orchestrator, :decide, :start, %{})
 
-    {result, facts} = GateOrder.evaluate_with_context(plan, binding, gate_context)
-
-    {decision, behavior} =
-      result
-      |> decision_from_gate_result(decision_id, frame, plan, binding)
-      |> mark_confirmed_by(binding)
+    {result, facts} = GateOrder.evaluate_with_context(plan, nil, gate_context)
+    decision = decision_from_gate_result(result, decision_id, frame, plan)
 
     LogContext.put_decision(decision_id)
 
@@ -92,7 +62,7 @@ defmodule NovelApplication.ExecutionOrchestrator do
     LogEmit.emit(:orchestrator, :decide, :done, %{
       decision_type: decision.decision_type,
       decision_id: decision_id,
-      has_behavior: behavior != nil,
+      has_behavior: false,
       first_blocking_gate: decision.first_blocking_gate,
       gate_order_version: decision.gate_order_version,
       gate_count: length(decision.gate_results),
@@ -102,7 +72,7 @@ defmodule NovelApplication.ExecutionOrchestrator do
       duration_ms: duration
     })
 
-    {decision, behavior, facts}
+    {decision, nil, facts}
   end
 
   defp build_gate_context(opts) do
@@ -164,38 +134,11 @@ defmodule NovelApplication.ExecutionOrchestrator do
 
   # ── gate result handling ──────────────────────
 
-  # 确认 re-gate 的裁决在 reason_codes 留下绑定证明（VS-03 §5：gate result 与
-  # binding 可经 trace 追溯），只标记携带了有效确认的裁决。
-  defp mark_confirmed_by({decision, behavior}, %ConfirmationBinding{} = binding) do
-    if ConfirmationBinding.confirm?(binding) do
-      reason_codes =
-        decision.reason_codes ++
-          [
-            "confirmed_by:#{binding.binding_id}",
-            "rebased_state_snapshot:#{binding.rebased_state_snapshot_ref}"
-          ] ++
-          Enum.map(binding.gate_result_refs, &"gate_result_ref:#{&1}")
-
-      {%{decision | reason_codes: reason_codes}, behavior}
+  defp decision_from_gate_result({:pass, results}, decision_id, frame, plan) do
+    if allow_tool_dispatch?(plan) do
+      build_allow_decision(decision_id, frame, plan, results)
     else
-      {decision, behavior}
-    end
-  end
-
-  defp mark_confirmed_by(result, _binding), do: result
-
-  defp decision_from_gate_result({:pass, results}, decision_id, frame, plan, binding) do
-    cond do
-      allow_tool_dispatch?(plan, binding) ->
-        {build_allow_decision(decision_id, frame, plan, results), nil}
-
-      allow_agent_run_start?(plan, binding) ->
-        {build_allow_agent_run_decision(decision_id, frame, plan, results), nil}
-
-      true ->
-        # 12 门全 pass 但没有可分发动作：这是 decision 级降级（不是 gate 阻断），
-        # first_blocking_gate 必须为 nil，否则 gate 序列与 first blocking gate 自相矛盾。
-        {build_gate_passed_downgrade(decision_id, frame, plan, results), nil}
+      build_gate_passed_downgrade(decision_id, frame, plan, results)
     end
   end
 
@@ -203,8 +146,7 @@ defmodule NovelApplication.ExecutionOrchestrator do
          {:block, gate_name, reason, results},
          decision_id,
          frame,
-         plan,
-         _binding
+         plan
        ) do
     decision_type =
       case List.last(results) do
@@ -212,98 +154,16 @@ defmodule NovelApplication.ExecutionOrchestrator do
         _ -> gate_to_decision_type(gate_name)
       end
 
-    decision = build_decision(decision_type, decision_id, frame, plan, reason, gate_name, results)
-
-    behavior =
-      if decision_type == :require_confirmation do
-        open_behavior(decision_id, frame, plan, reason)
-      end
-
-    {decision, behavior}
+    build_decision(decision_type, decision_id, frame, plan, reason, gate_name, results)
   end
 
-  # ── behavior lifecycle ────────────────────────
+  # ── tool dispatch ─────────────────────────────
 
-  defp open_behavior(decision_id, frame, plan, reason) do
-    action = hd(plan.proposed_actions)
-    target = action[:target_ref]
-    behavior_id = NovelFoundation.ID.unique("bh")
-
-    # 只有 require_confirmation 会打开 behavior（见 decision_from_gate_result）；
-    # legacy :clarification 行为已退役（B26 author_question 承担澄清停等）。
-    behavior_type = :confirmation
-
-    %BehaviorState{
-      behavior_id: behavior_id,
-      behavior_type: behavior_type,
-      lifecycle_status: :awaiting_author,
-      blocking_actor: :author,
-      opened_at_turn_ref: frame.turn_id,
-      opened_by_decision_ref: decision_id,
-      frame_ref: frame.frame_id,
-      plan_ref: plan.plan_id,
-      target_ref: target,
-      required_next_action: behavior_next_action(behavior_type),
-      available_actions:
-        behavior_actions(behavior_type, decision_id, behavior_id, target, frame.turn_id),
-      prompt_contract: %{question: reason},
-      constraints: %{risk: plan.risk_hint}
-    }
+  defp allow_tool_dispatch?(%MicroPlan{proposed_actions: [action]}) do
+    tool_dispatchable?(action)
   end
 
-  defp behavior_next_action(behavior_type),
-    do: Map.get(@behavior_next_actions, behavior_type, @default_behavior_next_action)
-
-  # behavior_ref 必须指向 behavior 自身（ADR-0009 / VS-03），前端按
-  # action.behavior_ref == behavior_state.active.behavior_id 门控确认动作显隐。
-  # action_id / idempotency_key 仍以 decision_id 为键（一次决定一组动作）；
-  # 未知 behavior_type 走空动作集（与 GateOrder 未知 gate 的保守降级同构）。
-  # ADR-0007 #3：动作必须携带可追溯 ref——与 candidate 动作同一约定
-  # （`decision_trace:<turn_id>`），前端/trace 据此把作者动作关联回本轮决策。
-  defp behavior_actions(behavior_type, d_id, behavior_id, target, turn_id) do
-    expires_at = author_action_expires_at()
-
-    @behavior_action_templates
-    |> Map.get(behavior_type, [])
-    |> Enum.map(fn {action_id_prefix, action_type, idempotency_key_prefix} ->
-      %{
-        action_id: "#{action_id_prefix}#{d_id}",
-        action_type: action_type,
-        behavior_ref: behavior_id,
-        target_ref: target,
-        idempotency_key: "#{idempotency_key_prefix}#{d_id}",
-        trace_ref: "decision_trace:#{turn_id}",
-        expires_at: expires_at
-      }
-    end)
-  end
-
-  defp author_action_expires_at do
-    DateTime.utc_now()
-    |> DateTime.add(@author_action_ttl_seconds, :second)
-    |> DateTime.to_iso8601()
-  end
-
-  # ── VS-02 tool dispatch ───────────────────────
-
-  # 高风险 plan 在携带有效确认绑定（re-gate）时不再因风险被降级；
-  # 单步、可分发等其余条件照常要求。
-  defp allow_tool_dispatch?(%MicroPlan{} = plan, binding) do
-    actions = plan.proposed_actions
-
-    (not MicroPlan.high_risk?(plan) or confirmed?(binding)) and
-      length(actions) == 1 and tool_dispatchable?(hd(actions))
-  end
-
-  defp allow_agent_run_start?(%MicroPlan{} = plan, binding) do
-    actions = plan.proposed_actions
-
-    (not MicroPlan.high_risk?(plan) or confirmed?(binding)) and
-      length(actions) == 1 and agent_run_start?(hd(actions))
-  end
-
-  defp confirmed?(%ConfirmationBinding{} = binding), do: ConfirmationBinding.confirm?(binding)
-  defp confirmed?(_binding), do: false
+  defp allow_tool_dispatch?(_plan), do: false
 
   defp tool_dispatchable?(action) do
     tool_name = tool_name_from_action(action)
@@ -315,9 +175,6 @@ defmodule NovelApplication.ExecutionOrchestrator do
   end
 
   defp tool_name_from_action(_), do: nil
-
-  defp agent_run_start?(%{action_type: :agent_run_start}), do: true
-  defp agent_run_start?(_action), do: false
 
   # ── decision builders ─────────────────────────
 
@@ -365,36 +222,6 @@ defmodule NovelApplication.ExecutionOrchestrator do
       first_blocking_gate: nil,
       reason_codes: ["gates_passed", "single_step_low_risk", "tool:#{tool_name}"],
       turn_result_policy: %{truthfulness_constraints: ["tool_dispatched", "result_not_adoption"]},
-      gate_order_version: GateOrder.gate_order_version(),
-      gate_results: results
-    }
-  end
-
-  defp build_allow_agent_run_decision(decision_id, frame, plan, results) do
-    action = hd(plan.proposed_actions)
-    profile_ref = action[:target_ref] || action[:profile_ref]
-
-    %OrchestratorDecision{
-      decision_id: decision_id,
-      turn_id: frame.turn_id,
-      frame_ref: frame.frame_id,
-      plan_ref: plan.plan_id,
-      decision_type: :allow_agent_run,
-      decision_status: :decided,
-      approved_actions: action_refs(plan.proposed_actions),
-      rejected_actions: [],
-      downgraded_actions: [],
-      required_author_action: nil,
-      first_blocking_gate: nil,
-      reason_codes: [
-        "gates_passed",
-        "agent_run_start",
-        "profile:#{profile_ref}",
-        "internal_steps_require_regate"
-      ],
-      turn_result_policy: %{
-        truthfulness_constraints: ["agent_run_created", "internal_steps_require_regate"]
-      },
       gate_order_version: GateOrder.gate_order_version(),
       gate_results: results
     }
