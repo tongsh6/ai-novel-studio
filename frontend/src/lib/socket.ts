@@ -117,7 +117,7 @@ export async function acknowledgeUserMessage(
 export function submissionIsSettled(response: SendMessageResult): boolean {
   return (
     response.runtime_live === false ||
-    ["completed", "failed", "cancelled", "awaiting_author", "paused"].includes(
+    ["completed", "failed", "cancelled", "awaiting_author"].includes(
       response.agent_run_state?.status ?? "",
     )
   );
@@ -272,7 +272,7 @@ export type AgentRunStateData = AgentRunState & {
   } | null;
 };
 
-export type AgentCommand = "pause" | "resume" | "cancel";
+export type AgentCommand = "cancel";
 
 export function onAgentEvent(channel: Channel, callback: (event: AgentEventData) => void): void {
   channel.on("agent_event", (payload: AgentEventData) => callback(payload));

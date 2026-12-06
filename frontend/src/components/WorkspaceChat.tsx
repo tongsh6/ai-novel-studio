@@ -36,7 +36,6 @@ import {
   CircleHelp,
   Loader2,
   MessageCircle,
-  Pause,
   Pencil,
   Play,
   Plus,
@@ -270,23 +269,6 @@ export type QualityFindingView = QualityReview["findings"][number];
 export type AvailableAction = NonNullable<WireTurnResult["available_actions"]>[number] &
   AvailableActionLike;
 
-type PlanStepSelectionItem = {
-  step_ref: string;
-  description: string;
-};
-
-function planStepSelection(turnResult: TurnResult): PlanStepSelectionItem[] {
-  const raw = (turnResult as TurnResult & { plan_step_selection?: unknown }).plan_step_selection;
-  if (!Array.isArray(raw)) return [];
-  return raw.filter(
-    (item): item is PlanStepSelectionItem =>
-      typeof item === "object" &&
-      item !== null &&
-      typeof (item as { step_ref?: unknown }).step_ref === "string" &&
-      typeof (item as { description?: unknown }).description === "string",
-  );
-}
-
 export type CandidateDirection = CandidateDirectionContract;
 
 // DS02：采纳条目和状态复用线契约，恢复关联只补充已有的来源字段。
@@ -431,7 +413,7 @@ function canCancelRun(run: AgentRunStateData | null): boolean {
     !TERMINAL_AGENT_RUN_STATUSES.has(run.status)
   );
 }
-const MOTION_AGENT_RUN_STATUSES = new Set(["created", "running", "pausing", "cancelling"]);
+const MOTION_AGENT_RUN_STATUSES = new Set(["created", "running", "cancelling"]);
 // 46 §9.5（第 4 条）执行中标识必须全程连续：慢模型下用真实墙钟时长证明"仍在执行"。
 // 5 秒内不显示，避免短任务闪烁；只报已发生的时间，不做合成进度/百分比。
 const AGENT_RUN_ELAPSED_MIN_SECONDS = 5;
@@ -517,11 +499,6 @@ function latestAwaitingAuthorEvent(events: AgentEventData[]): AgentEventData | n
 function awaitingAuthorWriterTimeout(events: AgentEventData[]): boolean {
   const reasons = latestAwaitingAuthorEvent(events)?.reason_codes;
   return Array.isArray(reasons) && reasons.includes("writer_timeout");
-}
-
-function awaitingAuthorBudgetShortfall(events: AgentEventData[]): boolean {
-  const reasons = latestAwaitingAuthorEvent(events)?.reason_codes;
-  return Array.isArray(reasons) && reasons.includes("plan_budget_shortfall");
 }
 
 function awaitingAuthorActivityText(events: AgentEventData[]): string {
@@ -653,7 +630,6 @@ export function AgentRunDialogueFlow({
       : null,
   ].filter((part): part is string => part !== null);
   const runIsTerminal = run !== null && TERMINAL_AGENT_RUN_STATUSES.has(run.status);
-  const runIsPaused = run?.status === "paused";
   const runIsAwaitingAuthor = run?.status === "awaiting_author";
   const activityKind = runIsTerminal || settledDelivery ? null : activeToolActivity(statusEvents);
   const isQualityRevisionRun =
@@ -661,23 +637,19 @@ export function AgentRunDialogueFlow({
   const activityText =
     runIsTerminal || settledDelivery
       ? null
-      : runIsPaused
-        ? isQualityRevisionRun
-          ? WORKBENCH.qualityRevisionPausedActivity
-          : WORKBENCH.agentRunPausedActivity
-        : runIsAwaitingAuthor
-          ? awaitingAuthorActivityText(statusEvents)
-          : activityKind === "reviewing"
-            ? WORKBENCH.agenticLoopActivityReviewing
-            : isQualityRevisionRun
-              ? WORKBENCH.qualityRevisionActivity
-              : activityKind === "reading"
-                ? WORKBENCH.agenticLoopActivityReading
-                : activityKind === "drafting"
-                  ? WORKBENCH.agenticLoopActivityDrafting
-                  : activityKind === "reasoning"
-                    ? WORKBENCH.agenticLoopActivityReasoning
-                    : activityKind === "working"
+      : runIsAwaitingAuthor
+        ? awaitingAuthorActivityText(statusEvents)
+        : activityKind === "reviewing"
+          ? WORKBENCH.agenticLoopActivityReviewing
+          : isQualityRevisionRun
+            ? WORKBENCH.qualityRevisionActivity
+            : activityKind === "reading"
+              ? WORKBENCH.agenticLoopActivityReading
+              : activityKind === "drafting"
+                ? WORKBENCH.agenticLoopActivityDrafting
+                : activityKind === "reasoning"
+                  ? WORKBENCH.agenticLoopActivityReasoning
+                  : activityKind === "working"
                       ? WORKBENCH.agenticLoopActivityWorking
                       : null;
   // 非终态的状态、结构进度和控制统一由底部控制坞承担；对话工作回合只讲
@@ -831,8 +803,6 @@ function AuthorActionReceipt({ run }: { run: AgentRunStateData }) {
 interface AgentRunControlDockProps {
   run: AgentRunStateData;
   events: AgentEventData[];
-  canPause: boolean;
-  canResume: boolean;
   canCancel: boolean;
   // DS03 状态矩阵：live=可实时命令；dead=已失活（bounded 走重新发起、durable 走
   // 检查点口径）；unknown=liveness 尚未确认，不给可提交动作。
@@ -840,9 +810,7 @@ interface AgentRunControlDockProps {
   awaitingInput: boolean;
   commandInFlight: boolean;
   noticeText?: string | null;
-  hasSteerInput?: boolean;
   modelQuestionInputMode?: AgentRunInputMode;
-  onCommand: (command: AgentCommand) => void;
   onRequestCancel: () => void;
   onRestartTask: () => void;
   onWriterTimeoutRetry?: () => void;
@@ -853,16 +821,12 @@ interface AgentRunControlDockProps {
 export function AgentRunControlDock({
   run,
   events,
-  canPause,
-  canResume,
   canCancel,
   runtimeAuthority,
   awaitingInput,
   commandInFlight,
   noticeText = null,
-  hasSteerInput = false,
   modelQuestionInputMode,
-  onCommand,
   onRequestCancel,
   onRestartTask,
   onWriterTimeoutRetry,
@@ -898,28 +862,13 @@ export function AgentRunControlDock({
       : isQualityRevisionRun
         ? WORKBENCH.agentRunDockBoundToRevision
         : WORKBENCH.agentRunStatus(statusLabel);
-  const isPausing = run.status === "pausing";
   const isCancelling = run.status === "cancelling";
   const runtimeDead = runtimeAuthority === "dead";
   const runtimeUnknown = runtimeAuthority === "unknown";
   const writerTimeoutAwaiting = awaitingInput && awaitingAuthorWriterTimeout(events);
-  const budgetShortfallAwaiting = awaitingInput && awaitingAuthorBudgetShortfall(events);
   const writerTimeoutRetryDisabled = runtimeAuthority !== "live" || commandInFlight;
   const isExpiredBounded = runtimeDead && run.run_mode !== "durable";
   const isDeadDurableCheckpoint = runtimeDead && run.run_mode === "durable";
-  const primaryCommand: AgentCommand = canResume ? "resume" : "pause";
-  const primaryLabel = isCancelling
-    ? WORKBENCH.agentRunCommandProcessing
-    : isPausing
-      ? WORKBENCH.agentRunPausing
-      : canResume
-        ? WORKBENCH.agentRunResume
-        : WORKBENCH.agentRunPause;
-  const primaryDisabled = isPausing || isCancelling || commandInFlight || (!canPause && !canResume);
-  const primaryActionClassName = [
-    styles.agentRunDockPrimaryAction,
-    canResume && !hasSteerInput ? styles.agentRunDockPrimaryActionEmphasis : "",
-  ].join(" ");
   const pulseIsAnimated = !runtimeDead && MOTION_AGENT_RUN_STATUSES.has(run.status);
   const dockTitle = isExpiredBounded
     ? WORKBENCH.agentRunExpiredTitle
@@ -1012,13 +961,11 @@ export function AgentRunControlDock({
           <>
             {modelQuestionInputMode !== "answer_question" && (
               <span className={styles.agentRunDockAwaitingHint}>
-                {budgetShortfallAwaiting
-                  ? WORKBENCH.agentRunBudgetShortfallHint
-                  : writerTimeoutAwaiting
-                    ? WORKBENCH.agentRunWriterTimeoutHint
-                    : modelQuestionInputMode === "new_discussion"
-                      ? WORKBENCH.authorQuestionUseSourceHint
-                      : WORKBENCH.agentRunAwaitingInputHint}
+                {writerTimeoutAwaiting
+                  ? WORKBENCH.agentRunWriterTimeoutHint
+                  : modelQuestionInputMode === "new_discussion"
+                    ? WORKBENCH.authorQuestionUseSourceHint
+                    : WORKBENCH.agentRunAwaitingInputHint}
               </span>
             )}
             {writerTimeoutAwaiting && onWriterTimeoutRetry && (
@@ -1047,33 +994,22 @@ export function AgentRunControlDock({
             </button>
           </>
         ) : (
-          <>
-            <button
-              type="button"
-              className={primaryActionClassName}
-              disabled={primaryDisabled}
-              onClick={() => onCommand(primaryCommand)}
-            >
-              {isPausing || isCancelling ? (
-                <Loader2 className={styles.spinnerIcon} size={15} aria-hidden="true" />
-              ) : canResume ? (
-                <Play size={15} aria-hidden="true" />
-              ) : (
-                <Pause size={15} aria-hidden="true" />
-              )}
-              <span>{primaryLabel}</span>
-            </button>
-            <button
-              type="button"
-              className={styles.agentRunDockTerminateAction}
-              title={WORKBENCH.agentRunTerminateTitle}
-              disabled={!canCancel || isCancelling || commandInFlight}
-              onClick={onRequestCancel}
-            >
+          <button
+            type="button"
+            className={styles.agentRunDockTerminateAction}
+            title={WORKBENCH.agentRunTerminateTitle}
+            disabled={!canCancel || isCancelling || commandInFlight}
+            onClick={onRequestCancel}
+          >
+            {isCancelling ? (
+              <Loader2 className={styles.spinnerIcon} size={15} aria-hidden="true" />
+            ) : (
               <CircleX size={15} aria-hidden="true" />
-              <span>{WORKBENCH.agentRunTerminate}</span>
-            </button>
-          </>
+            )}
+            <span>
+              {isCancelling ? WORKBENCH.agentRunCommandProcessing : WORKBENCH.agentRunTerminate}
+            </span>
+          </button>
         )}
       </div>
     </section>
@@ -1241,7 +1177,6 @@ async function resolveInitialWorkBootstrap(): Promise<InitialWorkBootstrap> {
 export function WorkspaceChat() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [composerDrafts, setComposerDrafts] = useState<ComposerDrafts>({});
-  const [selectedPlanSteps, setSelectedPlanSteps] = useState<Record<string, string[]>>({});
   const [loading, setLoading] = useState(false);
   const [isPanelOpen, setIsPanelOpen] = useState(false);
   // CP4c rail：审读报告待处置数（TENTATIVE 报告的未处置偏离项；无报告为 0）
@@ -1951,9 +1886,7 @@ export function WorkspaceChat() {
         ...prev,
         [state.run_id]: mergeAgentRunRuntimeState(prev[state.run_id], state),
       }));
-      if (
-        ["completed", "failed", "cancelled", "paused", "awaiting_author"].includes(state.status)
-      ) {
+      if (["completed", "failed", "cancelled", "awaiting_author"].includes(state.status)) {
         setLoading(false);
       }
     });
@@ -2277,15 +2210,10 @@ export function WorkspaceChat() {
   }, [latestAgentRun, messages, isReadOnlySessionView, context.workId]);
   // DS03 状态矩阵：命令权限唯一真源是服务端 agent_run_state 的 runtime_live；
   // 历史 TurnResult 快照（authority=unknown）与已失活 runtime（dead）都不授予
-  // 实时命令。paused 才可 resume；awaiting_author 只能提交非空补充。
+  // 实时命令。awaiting_author 只能提交非空补充。
   const latestAgentRunAuthority = agentRunRuntimeAuthority(latestAgentRun);
-  const latestAgentRunIsLive = latestAgentRunAuthority === "live";
-  const canPauseAgentRun = latestAgentRun?.status === "running" && latestAgentRunIsLive;
-  const canResumeAgentRun = latestAgentRun?.status === "paused" && latestAgentRunIsLive;
   const awaitingAuthorInputRequired =
     latestAgentRun?.status === "awaiting_author" && steerGoalVersion(latestAgentRun) !== null;
-  const budgetShortfallAwaiting =
-    awaitingAuthorInputRequired && awaitingAuthorBudgetShortfall(latestAgentRunEvents);
   const canCancelAgentRun = canCancelRun(latestAgentRun);
   const terminationTarget = terminationTargetId
     ? (visibleAgentRunMap.get(terminationTargetId) ?? null)
@@ -2348,7 +2276,6 @@ export function WorkspaceChat() {
   // 46 §9.7：输入区语义由同一个派生函数给出，显式新目标不更改 run 状态。
   const inputMode = deriveAgentRunInputMode(agentRunInputDecision, agentRunInputPresentation, {
     explicitNewDiscussion,
-    blocked: budgetShortfallAwaiting,
   });
   // 等待起点：最后一个 awaiting_author 事件时间（提示条据此显示「已等待 X」）。
   // 事件数组本身是浅层派生，直接计算（避免 useMemo 依赖不稳定触发 exhaustive-deps 警告）。
@@ -3071,17 +2998,6 @@ export function WorkspaceChat() {
   };
 
   const actionLabel = (turnResult: TurnResult, action: AvailableActionLike) => {
-    if (action.action_type === "agent_run_budget_next_step")
-      return WORKBENCH.agentRunBudgetNextStep;
-
-    const nextStepsMatch = /^agent_run_budget_next_steps_(\d+)$/.exec(action.action_type);
-    if (nextStepsMatch) return WORKBENCH.agentRunBudgetNextSteps(Number(nextStepsMatch[1]));
-
-    const singleStepMatch = /^agent_run_budget_single_step_(\d+)$/.exec(action.action_type);
-    if (singleStepMatch) return WORKBENCH.agentRunBudgetSingleStep(Number(singleStepMatch[1]));
-
-    if (action.action_type === "agent_run_budget_remaining_plan")
-      return WORKBENCH.agentRunBudgetRemainingPlan;
     if (action.action_type === "confirm_before_execute") return WORKBENCH.actionConfirm;
     if (action.action_type === "reject_or_cancel_confirmation") return WORKBENCH.actionReject;
     if (action.action_type === "choose_candidate") return WORKBENCH.candidateAdoptLabel;
@@ -3344,11 +3260,7 @@ export function WorkspaceChat() {
     )
       .filter((action) => isCurrentPendingOffer(turnResult, action))
       .filter((action) => !isPerItemAdoptionAction(turnResult, action))
-      .filter(
-        (action) =>
-          action.action_type !== "agent_run_budget_selected_steps" &&
-          action.action_type !== "author_choice",
-      );
+      .filter((action) => action.action_type !== "author_choice");
 
   const actionTitle = (turnResult: TurnResult, action: AvailableActionLike) => {
     if (action.disabled_reason) return action.disabled_reason;
@@ -4182,9 +4094,7 @@ export function WorkspaceChat() {
   );
   const singleActiveRun = liveNonTerminalRuns.length === 1 ? liveNonTerminalRuns[0] : null;
   const AGENT_RUN_STATUS_LABELS: Record<string, string> = {
-    paused: WORKBENCH.taskAgentRunPausedLabel,
     awaiting_author: WORKBENCH.taskAgentRunAwaitingLabel,
-    pausing: WORKBENCH.taskAgentRunPausingLabel,
     cancelling: WORKBENCH.taskAgentRunCancellingLabel,
   };
   const activeAgentRunTaskLabel =
@@ -4244,18 +4154,12 @@ export function WorkspaceChat() {
       <AgentRunControlDock
         run={latestAgentRun}
         events={latestAgentRunEvents}
-        canPause={canPauseAgentRun}
-        canResume={canResumeAgentRun}
         canCancel={canCancelAgentRun}
         runtimeAuthority={latestAgentRunAuthority}
         awaitingInput={awaitingAuthorInputRequired}
         commandInFlight={agentCommandInFlight}
         noticeText={agentCommandNoticeText}
-        hasSteerInput={hasSteerInput}
         modelQuestionInputMode={answeringRun !== null ? inputMode.mode : undefined}
-        onCommand={(command) => {
-          void handleAgentCommand(command);
-        }}
         onRequestCancel={() => setTerminationTargetId(latestAgentRun.run_id)}
         onRestartTask={() => handleRestartDeadAgentRunTask(latestAgentRun)}
         onWriterTimeoutRetry={() => {
@@ -5365,59 +5269,6 @@ export function WorkspaceChat() {
 
                     {!isReadOnlySessionView &&
                       msg.turnResult &&
-                      planStepSelection(msg.turnResult).length > 0 &&
-                      (() => {
-                        const turnResult = msg.turnResult;
-                        const steps = planStepSelection(turnResult);
-                        const action = (turnResult.available_actions ?? []).find(
-                          (candidate) =>
-                            candidate.action_type === "agent_run_budget_selected_steps",
-                        );
-                        if (!action) return null;
-                        const selected = selectedPlanSteps[turnResult.turn_id] ?? [];
-                        const toggle = (stepRef: string) => {
-                          setSelectedPlanSteps((prev) => {
-                            const current = prev[turnResult.turn_id] ?? [];
-                            const next = current.includes(stepRef)
-                              ? current.filter((ref) => ref !== stepRef)
-                              : [...current, stepRef];
-                            return { ...prev, [turnResult.turn_id]: next };
-                          });
-                        };
-                        return (
-                          <div className={styles.cardActions}>
-                            <div>
-                              <div>{WORKBENCH.planStepSelectionTitle}</div>
-                              <div>{WORKBENCH.planStepSelectionHint}</div>
-                              {steps.map((step, index) => (
-                                <label key={step.step_ref}>
-                                  <input
-                                    type="checkbox"
-                                    checked={selected.includes(step.step_ref)}
-                                    onChange={() => toggle(step.step_ref)}
-                                  />
-                                  {` ${index + 1}. ${step.description}`}
-                                </label>
-                              ))}
-                              <button
-                                type="button"
-                                className={styles.btnSecondary}
-                                disabled={selected.length === 0 || loading || !socketConnected}
-                                onClick={() => {
-                                  void handleAvailableAction(turnResult, action, {
-                                    step_refs: selected,
-                                  });
-                                }}
-                              >
-                                {WORKBENCH.planStepSelectionExecute(selected.length)}
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })()}
-
-                    {!isReadOnlySessionView &&
-                      msg.turnResult &&
                       visibleAvailableActions(msg.turnResult).length > 0 &&
                       (() => {
                         const pending = msg.turnResult.adoption_state?.pending ?? [];
@@ -6041,15 +5892,13 @@ export function WorkspaceChat() {
                     }}
                     onKeyDown={handleKeyDown}
                     placeholder={
-                      budgetShortfallAwaiting
-                        ? WORKBENCH.agentRunBudgetShortfallPlaceholder
-                        : inputMode.mode === "answer_question"
-                          ? WORKBENCH.authorQuestionAnswerPlaceholder
-                          : inputMode.mode === "steer"
-                            ? awaitingAuthorInputRequired
-                              ? WORKBENCH.agentRunAwaitingInputPlaceholder
-                              : WORKBENCH.agentRunMainInputSteerPlaceholder
-                            : WORKBENCH.inputPlaceholder
+                      inputMode.mode === "answer_question"
+                        ? WORKBENCH.authorQuestionAnswerPlaceholder
+                        : inputMode.mode === "steer"
+                          ? awaitingAuthorInputRequired
+                            ? WORKBENCH.agentRunAwaitingInputPlaceholder
+                            : WORKBENCH.agentRunMainInputSteerPlaceholder
+                          : WORKBENCH.inputPlaceholder
                     }
                     disabled={!socketConnected || isPanelOpen || isReadOnlySessionView}
                   />

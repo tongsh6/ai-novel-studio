@@ -541,11 +541,11 @@ describe("agent run socket helpers", () => {
   it("pushes agent_command with run id and command", () => {
     const ch = mockChannel();
 
-    sendAgentCommand(ch, "run-1", "pause");
+    sendAgentCommand(ch, "run-1", "cancel");
 
     expect(ch.push).toHaveBeenCalledWith("agent_command", {
       run_id: "run-1",
-      command: "pause",
+      command: "cancel",
     });
   });
 });

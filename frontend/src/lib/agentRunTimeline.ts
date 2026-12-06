@@ -227,7 +227,6 @@ export function agentRunReasoningFlow(
 const READING_TOOL_NAMES = new Set([
   "archive_read",
   "chapter_read",
-  "character_roster",
   "context_assemble",
   "explore",
   "fact_inventory",
@@ -237,7 +236,6 @@ const READING_TOOL_NAMES = new Set([
   "read_character",
   "session_adoptions",
   "session_transcript",
-  "text_analysis",
   "work_profile",
 ]);
 

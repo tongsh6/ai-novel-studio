@@ -193,12 +193,7 @@ export function filterVisibleAvailableActions<T extends AvailableActionLike>(
     // The generic message action row owns only current, executable action surfaces.
     // Direction choice, review revisions and author questions have dedicated owners.
     return (
-      action.action_type === "start_fact_inventory" ||
-      action.action_type === "adjudicate_finding" ||
-      action.action_type === "agent_run_budget_next_step" ||
-      action.action_type === "agent_run_budget_remaining_plan" ||
-      action.action_type === "agent_run_budget_selected_steps" ||
-      /^agent_run_budget_(?:next_steps|single_step)_\d+$/.test(action.action_type)
+      action.action_type === "start_fact_inventory" || action.action_type === "adjudicate_finding"
     );
   });
 }

@@ -121,8 +121,6 @@ describe("filterVisibleAvailableActions", () => {
     expect(filterVisibleAvailableActions(actions, [], "bh-2").map((a) => a.action_id)).toEqual([
       "inventory",
       "dismiss",
-      "budget",
-      "budget-n",
     ]);
   });
 

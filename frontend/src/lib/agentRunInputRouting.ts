@@ -2,7 +2,7 @@ import type { AgentRunStateData, AuthorLimits, RunMode, VolumeScope } from "./so
 import { agentRunRuntimeAuthority } from "./agentRunStateWire.ts";
 
 const TERMINAL_AGENT_RUN_STATUSES = new Set(["completed", "cancelled", "failed"]);
-const STEERABLE_AGENT_RUN_STATUSES = new Set(["running", "pausing", "paused", "awaiting_author"]);
+const STEERABLE_AGENT_RUN_STATUSES = new Set(["running", "awaiting_author"]);
 
 export type AgentRunSelectionSource =
   | "open_question"
