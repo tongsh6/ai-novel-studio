@@ -1,7 +1,6 @@
 import { apiBaseUrl } from "./env";
-import type { CandidateSelectionPayload } from "./socket";
 import { parseIncomingTurnResult, type WireTurnResult } from "./turnResultWire";
-import { sameMessageIdentity } from "./messageRenderKey.ts";
+import { sameMessageIdentity } from "./messageRenderKey";
 
 export interface WorkSessionDto {
   id: string;
@@ -23,8 +22,6 @@ export interface SessionTranscriptEntry {
   role: "user" | "assistant" | "system";
   text: string;
   submission_id?: string | null;
-  candidate_selection?: CandidateSelectionPayload | null;
-  // DS03：steer 作者补充恢复时携带来源 run，前端据此把消息锚回同一 AgentRun。
   agent_run_id?: string | null;
   turn_result: Record<string, unknown> | null;
   inserted_at?: string | null;
@@ -40,7 +37,6 @@ export interface SessionTranscriptPageInfo {
   after_id: string | null;
 }
 
-// AU03-SEARCH：work 内 turn 级只读搜索命中（用于定位历史消息）。
 export interface SessionSearchHit {
   session_id: string;
   session_title: string | null;
@@ -67,11 +63,9 @@ export interface WorkspaceResumeSnapshot {
   pending_adoption_turn_results?: WireTurnResult[];
   open_author_question_turn_results?: WireTurnResult[];
   resolved_adoptions: Record<string, unknown>[];
-  // B46：work-wide adoption inbox（可缺省，旧快照按 session 字段回退）。
   inbox_pending_adoptions?: Record<string, unknown>[];
   inbox_pending_adoption_turn_results?: WireTurnResult[];
   inbox_resolved_adoptions?: Record<string, unknown>[];
-  resume_trace_refs: string[];
 }
 
 export interface WorkspaceSessionSnapshot {
@@ -84,11 +78,9 @@ export interface WorkspaceSessionSnapshot {
   pending_adoption_turn_results?: WireTurnResult[];
   open_author_question_turn_results?: WireTurnResult[];
   resolved_adoptions: Record<string, unknown>[];
-  // B46：work-wide adoption inbox（可缺省，旧快照按 session 字段回退）。
   inbox_pending_adoptions?: Record<string, unknown>[];
   inbox_pending_adoption_turn_results?: WireTurnResult[];
   inbox_resolved_adoptions?: Record<string, unknown>[];
-  resume_trace_refs: string[];
 }
 
 export interface WorkspaceSessionTranscriptPage {
@@ -106,31 +98,8 @@ export interface ChatMessageFromTranscript {
   role: "user" | "assistant";
   text: string;
   turnId?: string | null;
-  candidateSelection?: CandidateSelectionPayload | null;
   agentRunId?: string | null;
   turnResult?: WireTurnResult;
-}
-
-export interface TurnReplaySnapshot {
-  work_id: string;
-  session_id: string;
-  turn_id: string;
-  trace_summary: Record<string, unknown>;
-  replay_report: Record<string, unknown>;
-}
-
-export interface ProviderRunActivitySnapshot {
-  work_id: string;
-  session_id: string;
-  turn_id: string;
-  provider_runs: Record<string, unknown>[];
-  agent_runs: Record<string, unknown>[];
-  totals: {
-    provider_run_count?: number;
-    provider_call_refs?: string[];
-    total_tokens?: number | null;
-    content_length?: number;
-  };
 }
 
 export interface CreateWorkSessionInput {
@@ -187,21 +156,6 @@ export function archiveSessionPath(workId: string, sessionId: string): string {
   return `/api/works/${encodeURIComponent(workId)}/sessions/${encodeURIComponent(sessionId)}/archive`;
 }
 
-export function turnReplayPath(workId: string, sessionId: string, turnId: string): string {
-  return `/api/works/${encodeURIComponent(workId)}/sessions/${encodeURIComponent(sessionId)}/turns/${encodeURIComponent(turnId)}/replay`;
-}
-
-export function turnAgentRunActivityPath(
-  workId: string,
-  sessionId: string,
-  turnId: string,
-): string {
-  return `/api/works/${encodeURIComponent(workId)}/sessions/${encodeURIComponent(sessionId)}/turns/${encodeURIComponent(turnId)}/agent-run-activity`;
-}
-
-// Design: docs/design/adr/ADR-0027-author-obligation-state-v3.md D3
-// 待办操作凭据独立于聊天分页，仍经统一 TurnResult 契约入口校验。
-// B46：优先 work-wide inbox（跨会话待处理）；旧服务端无 inbox 字段时回退 session-scoped。
 export function pendingAdoptionTurnResults(
   snapshot: Pick<
     WorkspaceResumeSnapshot,
@@ -231,14 +185,6 @@ export function openAuthorQuestionTurnResults(
   return (snapshot.open_author_question_turn_results ?? []).map(parseIncomingTurnResult);
 }
 
-export function authorQuestionQueryKey(workId: string | null, sessionId: string | null) {
-  return ["session-author-questions", workId, sessionId] as const;
-}
-
-export function pendingAdoptionQueryKey(workId: string | null, sessionId: string | null) {
-  return ["session-pending-adoption-turns", workId, sessionId] as const;
-}
-
 export async function resumeWorkspace(workId: string): Promise<WorkspaceResumeSnapshot> {
   const res = await fetch(url(resumeSessionPath(workId)));
   if (!res.ok) throw new Error(`resumeWorkspace failed: HTTP ${res.status}`);
@@ -264,21 +210,21 @@ export async function getSessionTranscriptPage(
   return (await res.json()) as WorkspaceSessionTranscriptPage;
 }
 
+export async function searchSessions(workId: string, query: string): Promise<WorkSessionDto[]> {
+  const res = await fetch(url(searchSessionsPath(workId, query)));
+  if (!res.ok) throw new Error(`searchSessions failed: HTTP ${res.status}`);
+  const data = (await res.json()) as { sessions: WorkSessionDto[] };
+  return data.sessions ?? [];
+}
+
 export async function searchSessionHits(
   workId: string,
   query: string,
 ): Promise<SessionSearchHit[]> {
   const res = await fetch(url(searchSessionHitsPath(workId, query)));
   if (!res.ok) throw new Error(`searchSessionHits failed: HTTP ${res.status}`);
-  const body = (await res.json()) as { hits: SessionSearchHit[] };
-  return body.hits;
-}
-
-export async function searchSessions(workId: string, query: string): Promise<WorkSessionDto[]> {
-  const res = await fetch(url(searchSessionsPath(workId, query)));
-  if (!res.ok) throw new Error(`searchSessions failed: HTTP ${res.status}`);
-  const body = (await res.json()) as { sessions: WorkSessionDto[] };
-  return body.sessions;
+  const data = (await res.json()) as { hits: SessionSearchHit[] };
+  return data.hits ?? [];
 }
 
 export async function createWorkSession(
@@ -291,8 +237,8 @@ export async function createWorkSession(
     body: JSON.stringify(input),
   });
   if (!res.ok) throw new Error(`createWorkSession failed: HTTP ${res.status}`);
-  const body = (await res.json()) as { session: WorkSessionDto };
-  return body.session;
+  const data = (await res.json()) as { session: WorkSessionDto };
+  return data.session;
 }
 
 export async function archiveWorkSession(
@@ -301,91 +247,34 @@ export async function archiveWorkSession(
 ): Promise<WorkSessionDto> {
   const res = await fetch(url(archiveSessionPath(workId, sessionId)), {
     method: "POST",
+    headers: { "Content-Type": "application/json" },
   });
   if (!res.ok) throw new Error(`archiveWorkSession failed: HTTP ${res.status}`);
-  const body = (await res.json()) as { session: WorkSessionDto };
-  return body.session;
+  const data = (await res.json()) as { session: WorkSessionDto };
+  return data.session;
 }
 
-export async function getTurnReplay(
-  workId: string,
-  sessionId: string,
-  turnId: string,
-): Promise<TurnReplaySnapshot> {
-  const res = await fetch(url(turnReplayPath(workId, sessionId, turnId)));
-  if (!res.ok) throw new Error(`getTurnReplay failed: HTTP ${res.status}`);
-  return (await res.json()) as TurnReplaySnapshot;
-}
-
-export async function getTurnAgentRunActivity(
-  workId: string,
-  sessionId: string,
-  turnId: string,
-): Promise<ProviderRunActivitySnapshot> {
-  const res = await fetch(url(turnAgentRunActivityPath(workId, sessionId, turnId)));
-  if (!res.ok) throw new Error(`getTurnAgentRunActivity failed: HTTP ${res.status}`);
-  return (await res.json()) as ProviderRunActivitySnapshot;
-}
-
-export function transcriptToMessages(
-  transcript: SessionTranscriptEntry[],
+export function transcriptToChatMessages(
+  entries: SessionTranscriptEntry[],
 ): ChatMessageFromTranscript[] {
-  return transcript
-    .filter(
-      (entry): entry is SessionTranscriptEntry & { role: "user" | "assistant" } =>
-        entry.role === "user" || entry.role === "assistant",
-    )
+  return entries
+    .filter((entry) => entry.role === "user" || entry.role === "assistant")
     .map((entry) => ({
-      role: entry.role,
+      interactionId: entry.id,
+      sessionId: entry.session_id ?? null,
+      clientMessageId: entry.submission_id ?? undefined,
+      role: entry.role as "user" | "assistant",
       text: entry.text,
       turnId: entry.turn_id,
-      ...(entry.id ? { interactionId: entry.id } : {}),
-      ...(entry.session_id ? { sessionId: entry.session_id } : {}),
-      ...(entry.submission_id ? { clientMessageId: entry.submission_id } : {}),
-      ...(entry.candidate_selection ? { candidateSelection: entry.candidate_selection } : {}),
-      ...(entry.agent_run_id ? { agentRunId: entry.agent_run_id } : {}),
-      // 恢复的历史 turn_result 与 Channel 广播走同一契约校验入口（漂移告警、容错透传）。
-      ...(entry.turn_result ? { turnResult: parseIncomingTurnResult(entry.turn_result) } : {}),
+      agentRunId: entry.agent_run_id ?? null,
+      turnResult: entry.turn_result ? parseIncomingTurnResult(entry.turn_result) : undefined,
     }));
 }
 
-// 历史页是有序快照：缺失的旧消息插回相邻记录之间，不追加到当前对话末尾。
-export function mergeResumedTranscript<Message extends ChatMessageFromTranscript>(
-  current: Message[],
-  restored: Message[],
-): Message[] {
-  const same = sameMessageIdentity;
-  const merged = [...current];
-  for (let i = 0; i < restored.length; i++) {
-    const message = restored[i];
-    const existing = merged.findIndex((entry) => same(entry, message));
-    if (existing >= 0) {
-      merged[existing] = { ...merged[existing], ...message };
-      continue;
-    }
-    const next = restored.slice(i + 1).find((entry) => merged.some((item) => same(entry, item)));
-    if (next) {
-      merged.splice(
-        merged.findIndex((entry) => same(entry, next)),
-        0,
-        message,
-      );
-    } else {
-      const previous = restored
-        .slice(0, i)
-        .findLast((entry) => merged.some((item) => same(entry, item)));
-      const position = previous
-        ? merged.findLastIndex((entry) => same(entry, previous)) + 1
-        : merged.length;
-      merged.splice(position, 0, message);
-    }
-  }
-  return merged;
-}
-
-export function shouldInsertWorkspaceWelcome(
-  restoredTranscriptHasMessages: boolean,
-  currentMessageCount: number,
-): boolean {
-  return !restoredTranscriptHasMessages && currentMessageCount === 0;
+export function prependTranscriptMessages(
+  older: ChatMessageFromTranscript[],
+  current: ChatMessageFromTranscript[],
+): ChatMessageFromTranscript[] {
+  const deduped = older.filter((item) => !current.some((cur) => sameMessageIdentity(item, cur)));
+  return [...deduped, ...current];
 }

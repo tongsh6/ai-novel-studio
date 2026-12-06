@@ -1,30 +1,29 @@
 import { Socket, Channel } from "phoenix";
-import { wsBaseUrl } from "./env";
+import { isTauri, wsBaseUrl } from "./env";
 import {
   UserMessageSubmissionSchema,
   type AgentRunState,
   type AuthorActionResult,
   type UserMessageSubmission,
 } from "./schemas";
+import { parseAgentRunState } from "./agentRunStateWire";
+
 export type { AuthorActionResult, UserMessageSubmission } from "./schemas";
-export type VolumeScope = NonNullable<UserMessageSubmission["volume_scope"]>;
 export type RunMode = NonNullable<UserMessageSubmission["run_mode"]>;
 export type AuthorLimits = NonNullable<UserMessageSubmission["author_limits"]>;
 
 const DEFAULT_ENDPOINT: string = wsBaseUrl;
-export const LLM_TURN_TIMEOUT_MS = 300000;
+export const LLM_TURN_TIMEOUT_MS = 300_000;
 
-// TODO(Phase 1): params 收窄为具体业务类型
 export interface ConnectOptions {
   endpoint?: string;
   params?: Record<string, unknown>;
 }
 
 export function createSocket(opts: ConnectOptions = {}): Socket {
-  const socket = new Socket(opts.endpoint ?? DEFAULT_ENDPOINT, {
+  return new Socket(opts.endpoint ?? DEFAULT_ENDPOINT, {
     params: opts.params ?? {},
   });
-  return socket;
 }
 
 export function joinWorkspace(
@@ -32,11 +31,9 @@ export function joinWorkspace(
   topic = "workspace:lobby",
   params: Record<string, unknown> = {},
 ): Channel {
-  const channel = socket.channel(topic, params);
-  return channel;
+  return socket.channel(topic, params);
 }
 
-// TODO(Phase 1): echo 和 payload 收窄为具体协议类型
 export interface PingResult {
   event: "pong";
   echo: Record<string, unknown>;
@@ -56,20 +53,12 @@ export interface SendMessageResult {
   received: boolean;
   agent_run_state?: AgentRunStateData | null;
   runtime_live?: boolean | null;
-  message_status?: string;
-  source_turn_ref?: string;
-  goal_version?: number;
-  // B31 CP1 additive（无 schema/codegen 变更，后端 task-42 提供；CP3 文档同步项）：
-  // 服务端裁决后的实际目标 run 与绑定来源，供作者可见回执/回归断言。
-  resolved_run_id?: string;
-  binding_source?: string;
-  turn_results?: Record<string, unknown>[];
+  turn_id?: string;
   run_id?: string;
   run_mode?: string;
-  long_run_task_ref?: string | null;
-  turn_id?: string;
-  profile_ref?: string;
-  goal?: { text?: string; version?: number };
+  goal_version?: number;
+  resolved_run_id?: string;
+  turn_results?: Record<string, unknown>[];
 }
 
 export class MessageDeliveryError extends Error {
@@ -85,6 +74,7 @@ export function newUserMessageId(): string {
 }
 
 export async function saveUserMessage(message: UserMessageSubmission): Promise<void> {
+  if (!isTauri) return;
   try {
     const { invoke } = await import("@tauri-apps/api/core");
     await invoke("save_user_message", { message });
@@ -97,6 +87,7 @@ export async function pendingUserMessages(
   workId: string,
   sessionId: string,
 ): Promise<UserMessageSubmission[]> {
+  if (!isTauri) return [];
   const { invoke } = await import("@tauri-apps/api/core");
   const entries = await invoke<unknown[]>("list_user_messages", { workId, sessionId });
   return entries
@@ -110,6 +101,7 @@ export async function acknowledgeUserMessage(
   sessionId: string,
   turnId: string,
 ): Promise<void> {
+  if (!isTauri) return;
   const { invoke } = await import("@tauri-apps/api/core");
   await invoke("remove_user_message", { workId, sessionId, turnId });
 }
@@ -123,7 +115,6 @@ export function submissionIsSettled(response: SendMessageResult): boolean {
   );
 }
 
-// 重传使用同一份不可变 submission。保留到结果/终态回执，覆盖 ack 已到但结果掉线的窗口。
 export function transmitUserMessage(
   channel: Channel,
   message: UserMessageSubmission,
@@ -134,16 +125,16 @@ export function transmitUserMessage(
     );
   }
   return new Promise((resolve, reject) => {
+    const event =
+      message.command === "author_choice"
+        ? "author_action"
+        : message.command === "steer"
+          ? "agent_command"
+          : "user_message";
+    const payload =
+      message.command === "author_choice" ? { action: message.author_action } : message;
     channel
-      .push(
-        message.command === "author_choice"
-          ? "author_action"
-          : message.command === "steer"
-            ? "agent_command"
-            : "user_message",
-        message.command === "author_choice" ? { action: message.author_action } : message,
-        message.command === "steer" ? undefined : LLM_TURN_TIMEOUT_MS,
-      )
+      .push(event, payload, message.command === "steer" ? undefined : LLM_TURN_TIMEOUT_MS)
       .receive("ok", (response: SendMessageResult) => {
         if (!response.received || response.turn_id !== message.turn_id) {
           reject(new MessageDeliveryError("transport", "message receipt identity mismatch"));
@@ -175,15 +166,10 @@ export function transmitUserMessage(
 export async function sendMessage(
   channel: Channel,
   text: string,
-  workId?: string | null,
-  sessionId?: string | null,
-  candidateSelection?: CandidateSelectionPayload | null,
+  workId: string,
+  sessionId: string,
   turnId = newUserMessageId(),
   authorLimits: AuthorLimits | null = null,
-  draftChapterRef?: string,
-  findingReceiptRef?: string,
-  volumeScope?: VolumeScope,
-  runMode: RunMode = "bounded",
 ): Promise<SendMessageResult> {
   const message = UserMessageSubmissionSchema.parse({
     text,
@@ -191,12 +177,8 @@ export async function sendMessage(
     session_id: sessionId,
     turn_id: turnId,
     created_at: new Date().toISOString(),
-    ...(candidateSelection ? { candidate_selection: candidateSelection } : {}),
     ...(authorLimits ? { author_limits: authorLimits } : {}),
-    ...(draftChapterRef ? { draft_chapter_ref: draftChapterRef } : {}),
-    ...(findingReceiptRef ? { finding_receipt_ref: findingReceiptRef } : {}),
-    ...(volumeScope ? { volume_scope: volumeScope } : {}),
-    run_mode: runMode,
+    run_mode: "bounded",
   });
   await saveUserMessage(message);
   return transmitUserMessage(channel, message);
@@ -240,47 +222,16 @@ export interface AgentEventData {
   emitted_at?: string | null;
 }
 
-export interface AgentRunTriggerData {
-  kind?: string | null;
-  receipt_id?: string | null;
-  action_id?: string | null;
-  action_type?: string | null;
-  source_turn_ref?: string | null;
-  source_surface_ref?: string | null;
-  target_artifact_ref?: string | null;
-  quality_finding_refs?: string[];
-}
-
-import { parseAgentRunState } from "./agentRunStateWire";
-
-// DS01：wire 类型由 codegen 派生；trigger/goal/long_run_task 的局部 client 投影
-// 在此收窄（schema 侧是 open record），不是第二份手写 wire。
 export type AgentRunStateData = AgentRunState & {
-  trigger?: AgentRunTriggerData | null;
   goal?: { text?: string; version?: number };
-  long_run_task?: {
-    task_id?: string;
-    status?: string;
-    phase?: string;
-    current_unit_ref?: string | null;
-    completed_unit_refs?: string[];
-    pending_artifact_refs?: string[];
-    progress?: number;
-    step?: string;
-    updated_at?: string | null;
-  } | null;
 };
 
-export type AgentCommand = "cancel";
+export type AgentCommand = "cancel" | "compact";
 
-export function onAgentEvent(channel: Channel, callback: (event: AgentEventData) => void): void {
-  channel.on("agent_event", (payload: AgentEventData) => callback(payload));
+export function onAgentEvent(channel: Channel, callback: (event: AgentEventData) => void): number {
+  return channel.on("agent_event", (payload: AgentEventData) => callback(payload));
 }
 
-/**
- * E1（双向审核 P2）：断线重连后按 run 补拉作者可见事件序列（sequence gap）。
- * 后端只读返回 `sinceSequence` 之后的事件，形状与实时 `agent_event` 广播一致。
- */
 export function fetchAgentEventsSince(
   channel: Channel,
   runId: string,
@@ -298,19 +249,15 @@ export function fetchAgentEventsSince(
 export function onAgentRunState(
   channel: Channel,
   callback: (state: AgentRunStateData) => void,
-): void {
-  channel.on("agent_run_state", (payload: unknown) => {
+): number {
+  return channel.on("agent_run_state", (payload: unknown) => {
     const parsed = parseAgentRunState(payload);
     if (parsed) callback(parsed);
   });
 }
 
-// 服务端 agent_command 拒绝携带结构化 reason（not_found /
-// awaiting_author_requires_input / steer_requires_text / run_scope_mismatch …）。
-// 保留原样供 UI 分支文案，不塌缩成笼统 Error 文本。
 export class AgentCommandError extends Error {
   readonly reason: string;
-
   constructor(reason: string) {
     super(reason);
     this.name = "AgentCommandError";
@@ -341,14 +288,17 @@ function commandErrorReasonFromPayload(payload: unknown): string {
 
 export function sendAgentCommand(
   channel: Channel,
-  runId: string,
+  runId: string | null,
   command: AgentCommand,
-): Promise<{ received: boolean; run_id: string; command: string }> {
+  extra: Record<string, unknown> = {},
+): Promise<{ received: boolean; run_id?: string; command?: string; compacted?: boolean }> {
   return new Promise((resolve, reject) => {
     channel
-      .push("agent_command", { run_id: runId, command })
+      .push("agent_command", { ...(runId ? { run_id: runId } : {}), command, ...extra })
       .receive("ok", (response) =>
-        resolve(response as { received: boolean; run_id: string; command: string }),
+        resolve(
+          response as { received: boolean; run_id?: string; command?: string; compacted?: boolean },
+        ),
       )
       .receive("error", (error) =>
         reject(new AgentCommandError(commandErrorReasonFromPayload(error))),
@@ -357,27 +307,16 @@ export function sendAgentCommand(
   });
 }
 
-export interface CandidateSelectionPayload {
-  source_turn_ref: string;
-  candidate_set_ref?: string;
-  candidate_ref: string;
-}
-
 export interface AuthorActionPayload {
   source_turn_ref: string;
   action_id: string;
   action_type: string;
   target_ref?: string;
-  behavior_ref?: string;
-  candidate_set_ref?: string;
   candidate_ref?: string;
   idempotency_key?: string;
-  // 作者补充输入（如 edit_then_accept 的 edited_content）。VS-04 §3 AuthorActionInput.payload。
   payload?: Record<string, unknown>;
 }
 
-// VS-00L §16.10：公开 wire 类型由 foundation schema/codegen 派生；
-// run/source/receipt 字段与可选 agent_run_state/turn_results 不在前端另写一份。
 export function sendAuthorAction(
   channel: Channel,
   action: AuthorActionPayload,
@@ -391,15 +330,11 @@ export function sendAuthorAction(
   });
 }
 
-/**
- * 作者动作受理回执（VS-00L §16.10）：后端在受理/裁决/预算动作成功后广播；
- * 多窗口场景下其他窗口据此同步回执与 turn_results（与 turn_result 广播幂等去重）。
- */
 export function onActionResult(
   channel: Channel,
   callback: (result: AuthorActionResult) => void,
-): void {
-  channel.on("action_result", (payload: AuthorActionResult) => callback(payload));
+): number {
+  return channel.on("action_result", (payload: AuthorActionResult) => callback(payload));
 }
 
 export interface TaskStateData {
@@ -412,8 +347,8 @@ export interface TaskStateData {
   updated_at?: string;
 }
 
-export function onTaskState(channel: Channel, callback: (state: TaskStateData) => void): void {
-  channel.on("task_state", (payload: TaskStateData) => callback(payload));
+export function onTaskState(channel: Channel, callback: (state: TaskStateData) => void): number {
+  return channel.on("task_state", (payload: TaskStateData) => callback(payload));
 }
 
 export type ChapterAuditStatus = "empty" | "short" | "ok";
@@ -428,43 +363,12 @@ export interface WorkAudit {
   short_chapter_count?: number;
   empty_chapter_count?: number;
   meets_threshold?: boolean;
-  // P1 checkpoint B/C（只读审计，不改变 P1 门槛）
   planned_chapter_count?: number;
   missing_chapter_count?: number;
   missing_chapter_rate?: number;
-  missing_chapter_seqs?: number[];
   missing_not_applicable?: boolean;
   duplicate_paragraph_count?: number;
   duplicate_chapter_count?: number;
-}
-
-// WR01b：落章计划的本章使命（plan_direction.chapter_mission，VS-00E §16.8）。
-export interface ChapterMissionDto {
-  mission_id?: string;
-  statement?: string;
-  must_advance?: { text: string; basis_label?: string }[];
-  must_avoid?: { text: string; basis_label?: string }[];
-  status?: string;
-  source?: string;
-}
-
-// B11C（VS-00E §1 / slice §3.1-3.2）：章计划逐场场级结构，与既有三槽同居
-// `plan_direction.scene_plans`（设计态 map 数据，零 migration）。`title` 必填，
-// 其余场级槽均可缺席；缺字段 = 键不存在，前端不得补空串/占位。
-export interface ScenePlanDto {
-  title: string;
-  goal?: string;
-  agendas?: string;
-  emotion?: string;
-  opposition?: string;
-  turn?: string;
-  consequence?: string;
-  reader_learns?: string;
-  protagonist_learns?: string;
-  remains_hidden?: string;
-  surface_topic?: string;
-  hidden_conflict?: string;
-  sensory?: string;
 }
 
 export interface TocChapter {
@@ -474,49 +378,19 @@ export interface TocChapter {
   word_count?: number;
   audit_status?: ChapterAuditStatus;
   summary?: string | null;
-  plan_direction?: {
-    chapter_mission?: ChapterMissionDto | null;
-    // NEM04 落库、B11C CP2 只读展示（43 §5.0.5）；无场次标注时键不存在。
-    scene_plans?: ScenePlanDto[];
-  } | null;
-}
-
-// B11A（VS-00J §2.1）：卷级蓝图随 TOC 卷节点暴露（volumes.blueprint map 列，nil/缺失 =
-// 未立蓝图）。全部内容字段均可不出现；缺字段 = 键不存在，前端不得补空串/占位。
-// status/source_ref 是元数据（三态 + 采纳来源），消费面按需只读展示。
-export interface VolumeBlueprintDto {
-  status?: string;
-  source_ref?: string;
-  goal_conflict?: string;
-  arc_stage?: string;
-  map_boundary?: string;
-  subplots_start?: string;
-  subplots_advance?: string;
-  subplots_close?: string;
-  climaxes?: string;
-  payoff_density?: string;
-  buffers?: string;
-  new_characters?: string;
-  new_settings?: string;
-  new_maps?: string;
 }
 
 export interface TocVolume {
   id: string;
   title: string;
   seq: number;
-  // B11A CP4-lite（43 §5.0.6）：设计态卷蓝图；nil/缺失时档案大纲卷蓝图块整块不渲染。
-  blueprint?: VolumeBlueprintDto | null;
   chapters: TocChapter[];
 }
 
 export interface TocData {
   work_id?: string;
-  next_volume_scope?: VolumeScope | null;
   total_word_count?: number;
-  audit?: WorkAudit;
-  // WR01c：工作级规划使命（works.planning_direction，档案「大纲与结构」顶部裁决块）。
-  planning_direction?: { planning_mission?: ChapterMissionDto | null } | null;
+  audit?: WorkAudit | null;
   volumes: TocVolume[];
 }
 
@@ -530,9 +404,6 @@ export function getToc(channel: Channel, workId: string): Promise<TocData> {
   });
 }
 
-// B13b §4.1 #11（WORKBENCH-CURRENT-VOLUME）：工作台头部当前写作坐标。
-// 服务端优先取最近 TurnResult 的 writing_coordinate.volume_ref（与 app JSONL 同源），
-// 规划态回退 TOC 末卷；无卷时 coordinate=null（UI 显示「全书」，不伪造「未定卷」）。
 export interface WritingCoordinate {
   volume_ref: string | null;
   volume_title: string | null;
@@ -593,15 +464,10 @@ export function exportWork(
     };
 
     const ref = channel.on("task_state", handleTaskState);
-
-    const cleanup = () => {
-      channel.off("task_state", ref);
-    };
+    const cleanup = () => channel.off("task_state", ref);
 
     const payload: Record<string, unknown> = { work_id: workId };
-    if (exportDir) {
-      payload.export_dir = exportDir;
-    }
+    if (exportDir) payload.export_dir = exportDir;
 
     channel
       .push("export_work", payload)
@@ -641,7 +507,6 @@ export interface CharacterData {
   name: string;
   aliases: string[];
   role: string | null;
-  /** 结构化叙事角色分类（PROTAGONIST/ANTAGONIST/SUPPORTING/MINOR/ENSEMBLE_POV）；null 表示尚未标注 */
   narrative_role: string | null;
   summary: string | null;
   status?: string;
@@ -664,20 +529,9 @@ export interface MemoryItemData {
   type: string;
   scope?: string;
   status?: string;
-  source_type?: string;
   summary?: string | null;
   tags: string[];
-  weight?: number;
-  confidence?: number;
-  source_confidence?: number;
-  locked?: boolean;
-  recallable?: boolean;
-  reference_count?: number;
   version?: number;
-  supersedes_ref?: string | null;
-  superseded_by_ref?: string | null;
-  last_referenced_at?: string | null;
-  created_at?: string | null;
   updated_at?: string | null;
 }
 
@@ -701,116 +555,18 @@ export function getRules(channel: Channel, workId: string): Promise<MemoryItemDa
   });
 }
 
-// CP4c（VS-00F / ui43 §5 模块 9「脉络」）：五账进度态 + 审读报告（只读投影）
-import { parseLedgerThreads, type LedgerThreads as LedgerThreadsWire } from "./ledgerThreadsWire";
-
-export type { LedgerThreadEntry } from "./ledgerThreadsWire";
-export type LedgerThreads = LedgerThreadsWire;
-
-export interface ReviewFinding {
-  rule: string;
-  ledger: string;
-  severity?: string;
-  signal: string;
-  source_refs?: string[];
-  proposed_disposition?: string;
-  disposition?: string | null;
-}
-
-export interface ReviewReport {
-  id: string;
-  findings: ReviewFinding[];
-  finding_count: number;
-  scanned_at_seq: number | null;
-  adoption_status: string;
-  inserted_at?: string;
-}
-
-export function getLedgerThreads(channel: Channel, workId: string): Promise<LedgerThreads> {
-  return new Promise((resolve, reject) => {
-    channel
-      .push("get_ledger_threads", { work_id: workId })
-      .receive("ok", (response) => {
-        try {
-          resolve(parseLedgerThreads(response));
-        } catch (error) {
-          reject(error instanceof Error ? error : new Error(String(error)));
-        }
-      })
-      .receive("error", (error) => reject(new Error(String(error))))
-      .receive("timeout", () => reject(new Error("get_ledger_threads timeout")));
-  });
-}
-
-export interface RevisionFollowUp {
-  receipt_id: string;
-  report_id: string;
-  finding_index: number;
-  disposition: "revise_design" | "revise_prose";
-  signal: string;
-}
-
-export interface ReviewReportView {
-  report: ReviewReport | null;
-  revision_follow_ups: RevisionFollowUp[];
-}
-
-export function getReviewReport(
-  channel: Channel,
-  workId: string,
-  sessionId?: string | null,
-): Promise<ReviewReportView> {
-  return new Promise((resolve, reject) => {
-    channel
-      .push("get_review_report", {
-        work_id: workId,
-        ...(sessionId ? { session_id: sessionId } : {}),
-      })
-      .receive("ok", (response: ReviewReportView) => resolve(response))
-      .receive("error", (error) => reject(new Error(String(error))))
-      .receive("timeout", () => reject(new Error("get_review_report timeout")));
-  });
-}
-
 export interface WorkProfile {
   title?: string;
   genre?: string;
-  // AU12：NEM-GAP-01 创作向顶层锚，档案概览与模型上下文同源消费。
   premise?: string | null;
   theme?: string | null;
   main_goal?: string | null;
   core_selling_point?: string;
   target_reader?: string;
   tone_preference?: string;
-  // VS-00G CP4d：全书规划三字段（采纳全书规划建议或立项时写入）
-  target_length?: number | null;
-  planned_volumes?: number | null;
-  serial_form?: string | null;
   status?: string;
   revision?: number;
   updated_at?: string | null;
-}
-
-// VS-00G CP5d：「暂定设定」——AI 工作假定（tentative + AI_ASSUMPTION）的读端口。
-export interface AssumptionDto {
-  id: string;
-  name: string;
-  summary?: string | null;
-  narrative_role?: string | null;
-  provisional_active?: boolean;
-  status?: string;
-}
-
-export function getAssumptions(channel: Channel, workId: string): Promise<AssumptionDto[]> {
-  return new Promise((resolve, reject) => {
-    channel
-      .push("get_assumptions", { work_id: workId })
-      .receive("ok", (response) =>
-        resolve((response as { assumptions?: AssumptionDto[] }).assumptions ?? []),
-      )
-      .receive("error", (error) => reject(new Error(String(error))))
-      .receive("timeout", () => reject(new Error("get_assumptions timeout")));
-  });
 }
 
 export function getWorkProfile(channel: Channel, workId: string): Promise<WorkProfile> {
