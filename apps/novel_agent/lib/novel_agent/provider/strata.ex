@@ -67,13 +67,4 @@ defmodule NovelAgent.Provider.Strata do
 
     super(state, model, prompt, params, ctx)
   end
-
-  @doc """
-  Strata App 统一推理后台的 OpenAI 兼容 base URL。
-
-  产品侧唯一连接入口；远端/测试可用 `NOVEL_STRATA_ENDPOINT` 覆盖（见
-  `NovelAgent.Provider.Strata.from_config/1`）。
-  """
-  @spec unified_base_url() :: String.t()
-  def unified_base_url, do: "http://127.0.0.1:47831/v1"
 end

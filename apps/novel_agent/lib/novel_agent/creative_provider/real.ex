@@ -7,8 +7,6 @@ defmodule NovelAgent.CreativeProvider.Real do
   through a second JSON-text parser or supply adoption facts.
   """
 
-  @behaviour NovelAgent.CreativeProvider
-
   alias NovelAgent.Provider.Execution
   alias NovelAgent.Provider.NativeToolExchange
   alias NovelCommon.AuthoringSemantics
@@ -32,7 +30,6 @@ defmodule NovelAgent.CreativeProvider.Real do
   - 正文只写故事本身：不得出现"第N章"这类章节编号自指或对后文章节的预告，不得出现"待采纳""草稿""审校"等工作流程词，不要写解释正文的元评论。章节坐标与计划信息只是给你的背景，不是剧情事实。
   """
 
-  @impl true
   def generate(%CreativeRequest{} = request, provider_execution) do
     request |> generate_with_session(provider_execution) |> elem(0)
   end

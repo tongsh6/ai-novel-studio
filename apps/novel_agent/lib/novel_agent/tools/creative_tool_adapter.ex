@@ -177,24 +177,6 @@ defmodule NovelAgent.Tools.CreativeToolAdapter do
 
   defp tool_error_detail(error), do: %{code: "unknown_error", message: inspect(error)}
 
-  @spec execute(ToolRequest.t(), atom(), Execution.dependency(), module()) ::
-          ToolResult.t()
-  def execute(%ToolRequest{} = req, artifact_type, provider_execution, provider_module) do
-    result_id = NovelFoundation.ID.unique("tr")
-    now = DateTime.utc_now()
-
-    with {:ok, task} <- authoring_task(req.input),
-         {:ok, normalized_type} <- ToolOutputContract.normalize_artifact_type(artifact_type) do
-      req
-      |> build_request(normalized_type, task)
-      |> provider_module.generate(provider_execution)
-      |> provider_result_to_tool_result(req, result_id, now, normalized_type)
-    else
-      {:error, %{code: code, message: message}} ->
-        failed_tool_result(req, result_id, now, [%{code: code, message: message}])
-    end
-  end
-
   defp build_request(%ToolRequest{} = req, artifact_type, task) do
     %CreativeRequest{
       request_id: "cr_#{req.tool_request_id}",
