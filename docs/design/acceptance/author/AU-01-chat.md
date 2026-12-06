@@ -56,7 +56,7 @@
 | `WorkspaceChat.tsx` | 当前主工作台：输入、loading、消息渲染、socket 调用 | 普通聊天两轮真实 Tauri 可见 checkpoint 已补；异常矩阵仍缺 |
 | `frontend/src/lib/socket.ts` `sendMessage` | 当前主工作台发送 `user_message` | 现行协议无强制规划标记；两轮真实消息的执行选择由主 Agent 决定 |
 | `WorkspaceChannel.handle_in("user_message")` | Channel 接收前端消息并广播 `turn_result` | 有 Channel roundtrip 测试 |
-| `DialogueGateway.handle_input/5` | v3 对话主链入口 | reply-only、truthfulness、empty text、interaction recorder 有测试 |
+| `DialoguePlanningService.plan_agent_run/1..3` | 现役对话主链入口：user_message 规划为 AgentRun | `dialogue_planning_service_test.exs` 覆盖 reply-only、判断 reply 与空文本拒绝 |
 | `Planner.form_frame/3` | 调 LLM 形成 DialogueFrame，异常时 fallback | broken provider / garbage JSON 在 E2E 和 planner 测试中覆盖 |
 | `TurnResultBuilder` / TurnResult schema | 前端消费 canonical 输出 | application / e2e / schema 测试覆盖 |
 | `ReplayService` / `TraceReplayService` | replay 不重新调用 provider；旧 turn 可按 work/session/turn 查询持久 trace | E2E reply-only replay 有测试；`au07-trace-why-entry` 已回填当前 turn author-safe why/no-provider/no-write 真实 Tauri cross evidence；`au07-persisted-trace-query` 已回填普通旧 turn scoped query / no-provider replay 子证据；`au07-trace-query-scope-negative-matrix` 已回填跨 work/session/turn 负向查询不泄露 trace 子证据 |
@@ -105,7 +105,7 @@
 - 前端渲染 `assistant_message.text`；
 - loading 结束，输入框可继续使用。
 
-**当前证据**：`WorkspaceChat.handleSend` 追加 user message 并调用 `sendMessage`；`WorkspaceChannelContractTest` 覆盖 `user_message -> turn_result`；`DialogueGatewayTest` 和 `FullChainTest` 覆盖 reply-only 主链；`au01-ordinary-chat-two-turn-roundtrip` 证明真实 UI 中用户消息、assistant reply 和 thinking 清退可见。
+**当前证据**：`WorkspaceChat.handleSend` 追加 user message 并调用 `sendMessage`；`WorkspaceChannelContractTest` 覆盖 `user_message -> turn_result`；`dialogue_planning_service_test.exs` 覆盖 reply-only 主链（原 `DialogueGatewayTest`、`FullChainTest` 已退役）；`au01-ordinary-chat-two-turn-roundtrip` 证明真实 UI 中用户消息、assistant reply 和 thinking 清退可见。
 
 **当前状态**：最小真实 Tauri checkpoint 已补；异常态和更多输入矩阵仍待后续。
 
@@ -126,7 +126,7 @@
 - `assistant_message.text` 是自然中文，不是 JSON 或错误堆栈；
 - 前端只显示普通 AI 回复，不显示无关执行卡片。
 
-**当前证据**：`dialogue_gateway_test.exs` “produces primary DialogueFrame”；`v3_full_chain_test.exs` “full chain: input -> frame -> turn_result -> trace”；`workspace_channel_v3_test.exs` broadcast turn_result；`au01-ordinary-chat-two-turn-roundtrip` 校验每轮 `channel.user_message.start -> dialogue_gateway.handle_input.done -> channel.user_message.done`，且真实 UI 渲染 assistant reply。
+**当前证据**：`dialogue_planning_service_test.exs`「判断 reply 内联终结：简单对话恰 1 次调用产出 casual_reply TurnResult」「判断 reply 的非探索 frame 语义机械进入 TurnResult」；`workspace_channel_v3_test.exs`「broadcasts turn_result after user_message」「turn_result has required v3 fields」；`au01-ordinary-chat-two-turn-roundtrip` 校验每轮真实 `user_message` 进入 AgentRun 后产出 assistant reply，且真实 UI 渲染回复。原 `dialogue_gateway_test.exs`、`v3_full_chain_test.exs` 已随 DialogueGateway 与帧纪元退役，不再构成现役证据。
 
 **当前状态**：最小真实 Tauri checkpoint 已补；完整 trace/replay 仍属 AU-07/AU-01 后续矩阵。
 
@@ -144,7 +144,7 @@
 - 后一轮不会覆盖前一轮；
 - 如果使用同一 workspace，后续轮可读取合法上下文，但不编造不存在事实。
 
-**当前证据**：`dialogue_gateway_test.exs` “every turn produces frame ref”；`dialogue_gateway_real_loop_test` / E2E-01 E12 覆盖真实两轮 persistence 方向；`scripts/tauri_slice_verify.sh au01-ordinary-chat-two-turn-roundtrip` 从真实 Tauri 输入框/发送按钮发起两轮普通聊天，并在 `artifacts/slice-verify/au01-ordinary-chat-two-turn-roundtrip-tauri/` 输出两个 `turn_id` 的 JSONL evidence、UI message role order、thinking 状态和截图。
+**当前证据**：`turn_interaction_service_test.exs`「重发只起一个运行，结果落库早于发布，候选选择元数据保留」「订阅进程断开后运行仍完成，结果已提交不重启或重复执行，重发仍读取同一结果」覆盖多轮独立 turn 与持久化；`scripts/tauri_slice_verify.sh au01-ordinary-chat-two-turn-roundtrip` 从真实 Tauri 输入框/发送按钮发起两轮普通聊天，并在 `artifacts/slice-verify/au01-ordinary-chat-two-turn-roundtrip-tauri/` 输出两个 `turn_id` 的 JSONL evidence、UI message role order、thinking 状态和截图。
 
 **当前状态**：最小真实 Tauri checkpoint 已补，含 DOM 可见消息顺序和 loading/thinking 清退断言；三轮及更长对话仍待后续矩阵。
 
@@ -162,7 +162,7 @@
 - 后端即使收到空 text，也返回明确 error；
 - UI 不崩溃、不追加空消息。
 
-**当前证据**：`WorkspaceChat.handleSend` `trim()` 后空文本直接 return；`DialogueGatewayTest` 覆盖 empty text error；`scripts/tauri_slice_verify.sh au01-empty-message-guard` 从真实 Tauri 输入框填空格并点击发送，验证无 `user_message` frame、DOM 消息数不变、thinking 不出现、输入仍可用，随后有效普通聊天完成。
+**当前证据**：`WorkspaceChat.handleSend` `trim()` 后空文本直接 return；`workspace_channel_v3_test.exs`「rejects invalid user_message without synthetic fallback turn_result」断言 `empty_text` 拒绝；`dialogue_planning_service_test.exs`「空文本被拒绝，不走非 agent 回退」；`turn_interaction_service_test.exs`「当前作者输入缺失或空白时拒绝，不用应用 goal 合成作者消息」；`scripts/tauri_slice_verify.sh au01-empty-message-guard` 从真实 Tauri 输入框填空格并点击发送，验证无 `user_message` frame、DOM 消息数不变、thinking 不出现、输入仍可用，随后有效普通聊天完成。
 
 **当前状态**：已验收。真实页面已证明空白输入不会创建业务 turn；Channel 直收空 text 的 fallback 仍作为局部防御测试保留。
 
@@ -180,7 +180,7 @@
 - 前端渲染的文本来自 `turn_result.assistant_message.text`；
 - replay / trace 可还原这轮输出。
 
-**当前证据**：`dialogue_gateway_test.exs` interaction recorder 断言；`v3_full_chain_test.exs` replay from reply-only trace never calls provider；`au01-ordinary-chat-two-turn-roundtrip` 验证真实 UI 展示的是 `turn_result.assistant_message.text`；`au01-turnresult-recorder-ui-consistency` 证明同一 `turn_id` 下 websocket `turn_result.assistant_message.text`、assistant transcript row `text`、assistant transcript row 内嵌 `turn_result.assistant_message.text` 与 reload 后恢复 UI 文本一致。
+**当前证据**：`turn_interaction_service_test.exs`「结果与 trace 同事务提交，trace 保存失败不会留下候选或完成输入」「回放保留普通回复来源与未提供认知，不把展示默认升级成模型判断」；`au01-ordinary-chat-two-turn-roundtrip` 验证真实 UI 展示的是 `turn_result.assistant_message.text`；`au01-turnresult-recorder-ui-consistency` 证明同一 `turn_id` 下 websocket `turn_result.assistant_message.text`、assistant transcript row `text`、assistant transcript row 内嵌 `turn_result.assistant_message.text` 与 reload 后恢复 UI 文本一致。
 
 **当前状态**：已验收。B4 的 TurnResult / recorder / 恢复 UI 同源对账已由真实 Tauri checkpoint 闭环；完整 replay/trace 作者视图仍属 AU-07 cross-reference。
 
@@ -201,7 +201,7 @@
 - 不出现确认卡、执行卡、工具结果卡；
 - truthfulness 显示未调用工具、未写入。
 
-**历史证据（旧传输契约，不代签现役）**：`DialogueGatewayTest` 覆盖 `generate_micro_plan = false` 时不产生 MicroPlan；`scripts/tauri_slice_verify.sh au10-ordinary-chat-no-micro-plan` 从原生 Tauri 输入框/发送按钮触发普通消息并断言 `channel.user_message.start.generate_micro_plan=false`；`scripts/tauri_slice_verify.sh au01-ordinary-chat-two-turn-roundtrip` 进一步验证两轮普通聊天均为 `generate_micro_plan=false`、同 turn 中不存在 `planner.form_micro_plan.*` 事件，并且真实 UI 无执行/采纳/候选卡。
+**历史证据（旧传输契约，不代签现役）**：`DialogueGatewayTest`（已随 DialogueGateway 退役）覆盖 `generate_micro_plan = false` 时不产生 MicroPlan；`scripts/tauri_slice_verify.sh au10-ordinary-chat-no-micro-plan` 从原生 Tauri 输入框/发送按钮触发普通消息并断言 `channel.user_message.start.generate_micro_plan=false`；`scripts/tauri_slice_verify.sh au01-ordinary-chat-two-turn-roundtrip` 进一步验证两轮普通聊天均为 `generate_micro_plan=false`、同 turn 中不存在 `planner.form_micro_plan.*` 事件，并且真实 UI 无执行/采纳/候选卡。
 
 **当前状态**：最小真实 Tauri checkpoint 已补，含“不出现 action/candidate/adoption 卡”可见 UI 断言。
 
@@ -221,7 +221,7 @@
 - 文本不包含“已写入”“已修改”“已采纳”等虚假完成语义；
 - 前端不显示 artifact/adoption/progress 相关卡片。
 
-**当前证据**：`dialogue_gateway_test.exs` “does not claim tool/adoption/write/behavior”；`workspace_channel_v3_test.exs` truthfulness no false claims；`au01-ordinary-chat-two-turn-roundtrip` 验证普通聊天不渲染 action/candidate/adoption UI。
+**当前证据**：`workspace_channel_v3_test.exs`「turn_result truthfulness — no false claims」；`au01-ordinary-chat-two-turn-roundtrip` 验证普通聊天不渲染 action/candidate/adoption UI。原 `dialogue_gateway_test.exs` 已退役。
 
 **当前状态**：后端/Channel 已测试，普通聊天可见 no-action/no-adoption checkpoint 已补；完整 truthfulness UI 文案矩阵仍待后续。
 
@@ -239,7 +239,7 @@
 - AI 回复是自然探索式语言；
 - 如果需要追问，也应是对话式追问。
 
-**当前证据**：`dialogue_gateway_test.exs` “does not open mechanical slot form”；`workspace_channel_v3_test.exs` “does not contain forbidden form fields”。
+**当前证据**：`workspace_channel_v3_test.exs`「does not contain forbidden form fields」。原 `dialogue_gateway_test.exs` 已退役。
 
 **当前状态**：后端/Channel 已测试，缺真实 UI 验收。
 
@@ -259,7 +259,7 @@
 - 回放使用记录结果，不产生新 AI 回复；
 - 作者视角不暴露敏感 provider 原文。
 
-**当前证据**：`dialogue_gateway_test.exs` DecisionTrace assertions；`v3_full_chain_test.exs` “replay from reply-only trace never calls provider”；`quality_accept au07-trace-why-entry --surface tauri` 从真实 Tauri 工作台完成一轮普通聊天后点击“为什么”，证明当前 turn 有 author-safe trace summary、raw prompt/provider/debug/trace id 不可见，且 why/replay 解释不调 provider、不写状态；`quality_accept au07-persisted-trace-query --surface tauri` 证明 reload 后旧 turn “为什么”会按 work/session/turn scope 查询持久 trace 并渲染 no-provider replay；`quality_accept au07-trace-query-scope-negative-matrix --surface tauri` 证明跨 work/session/turn 负向 replay 查询返回 404 且不泄露 trace；`quality_accept au07-gate-reason-why --surface tauri --provider lmstudio` 证明降级 gate 也可在 why 面板显示作者安全中文解释。
+**当前证据**：`turn_interaction_service_test.exs`「结果与 trace 同事务提交，trace 保存失败不会留下候选或完成输入」「回放保留普通回复来源与未提供认知，不把展示默认升级成模型判断」；`trace_replay_service_test.exs` 断言 replay report `provider_called == false`；`quality_accept au07-trace-why-entry --surface tauri` 从真实 Tauri 工作台完成一轮普通聊天后点击“为什么”，证明当前 turn 有 author-safe trace summary、raw prompt/provider/debug/trace id 不可见，且 why/replay 解释不调 provider、不写状态；`quality_accept au07-persisted-trace-query --surface tauri` 证明 reload 后旧 turn “为什么”会按 work/session/turn scope 查询持久 trace 并渲染 no-provider replay；`quality_accept au07-trace-query-scope-negative-matrix --surface tauri` 证明跨 work/session/turn 负向 replay 查询返回 404 且不泄露 trace；`quality_accept au07-gate-reason-why --surface tauri --provider lmstudio` 证明降级 gate 也可在 why 面板显示作者安全中文解释。
 
 **当前状态**：后端已测试；当前 turn why/no-provider、普通旧 turn 最小 scoped query、partial replay 和 scoped negative matrix 子路径已有 AU-07 真实 Tauri cross evidence；完整 replay、developer view、多类型 UI 仍属于 AU-07 P1，AU-01 不重复造入口。
 
@@ -281,7 +281,7 @@
 - 前端正常显示降级消息，loading 结束；
 - 下一轮仍可继续发送。
 
-**当前证据**：`v3_full_chain_test.exs` “broken provider -> fallback frame -> recovery trace”；`planner_real_llm_test.exs` “handle_input never crashes with broken provider”；`au10-workbench-recovery-disconnect-timeout-tauri` 已从真实工作台证明不可达 provider 后显示诚实 no-write fallback、loading 结束、恢复 provider 后下一轮可继续。
+**当前证据**：`planner_provider_failure_message_test.exs` 覆盖 timeout / 连接中断（connection_stall）/ 流中断（stream_interrupted）的作者可见降级文案且不暴露原始载荷；`au10-workbench-recovery-disconnect-timeout-tauri` 已从真实工作台证明不可达 provider 后显示诚实 no-write fallback、loading 结束、恢复 provider 后下一轮可继续。原 `v3_full_chain_test.exs`、`planner_real_llm_test.exs` 已退役。
 
 **当前状态**：provider 不可用和真实 timeout 恢复已由 AU-10 recovery checkpoint 闭环；乱码 UI 降级已由 `au01-garbage-json-recovery` 闭环。
 
@@ -300,7 +300,7 @@
 - 不暴露 raw LLM 输出；
 - Channel 不断开。
 
-**当前证据**：`Planner.parse_json_retry/3`；`v3_full_chain_test.exs` “garbage JSON -> fallback frame -> never crashes”；`planner_real_llm_test.exs` “Planner falls back when provider returns garbage”；`scripts/tauri_slice_verify.sh au01-garbage-json-recovery` 从真实 Tauri 工作台触发 malformed provider frame JSON，证明作者看到友好 fallback、raw provider payload 不可见、输入/Channel 可恢复并能继续普通聊天。
+**当前证据**：`scripts/tauri_slice_verify.sh au01-garbage-json-recovery` 从真实 Tauri 工作台触发 malformed provider frame JSON，证明作者看到友好 fallback、raw provider payload 不可见、输入/Channel 可恢复并能继续普通聊天。原 `Planner.parse_json_retry/3`、`v3_full_chain_test.exs`、`planner_real_llm_test.exs` 已随解析重试与帧纪元退役，不再构成现役证据。
 
 **当前状态**：已验收。
 
@@ -319,7 +319,7 @@
 - 内部 reason 进入 trace/log，不直接暴露给作者；
 - 后续消息不受影响。
 
-**当前证据**：`dialogue_gateway_test.exs` 覆盖 DialogueFrame validation rejects forbidden semantics；旧文档已记录 error reason 暴露风险。
+**当前证据**：`DialogueFrame.validate/1` 拦截禁止语义；真实页面友好提示由 `au01-frame-validation-friendly-error` 原生 checkpoint 承担。原 `dialogue_gateway_test.exs` 已退役。
 
 **当前状态**：已验收。`au01-frame-validation-friendly-error` 证明真实工作台会拦截 forbidden semantics frame，作者看到通用友好 fallback，UI 和 websocket `turn_result` 不暴露内部 validation reason，下一轮可继续。
 
@@ -332,18 +332,18 @@
 | 场景 ID / 名称 | 设计期望 | Contract / invariant | 相关实现入口 | 局部测试证据 | 真实页面外部自动化验收证据 | 当前状态 | 设计偏差 | 缺口类型 | 优先级 | 建议 checkpoint / slice |
 |---|---|---|---|---|---|---|---|---|---|---|
 | SC-AU01-A1 打开工作台并看到可聊天状态 | 工作台可见作品、服务状态、聊天输入和已有上下文 | WorkSession / Channel join；Tauri desktop-first | `WorkspaceChat.tsx`、`WorkspaceChannel`、`WorkSession` | `workspace_channel_v3_test.exs` | `au01-ordinary-chat-two-turn-roundtrip-tauri/summary.json` | 已验收 | 无 | closed | P0 | `AU01-ordinary-chat-two-turn-roundtrip.md` |
-| SC-AU01-A2 作者输入创作想法并看到回复 | 作者输入后看到 user/assistant 回复，loading 清退 | `TurnResult.assistant_message`；message order | `WorkspaceChat.handleSend`、`workspaceApi.sendUserMessage`、`DialogueGateway.handle_input/3` | `dialogue_gateway_test.exs` | `au01-ordinary-chat-two-turn-roundtrip-tauri/summary.json`；`au01-ordinary-chat-two-turn-roundtrip-tauri-lmstudio/summary.json` | 已验收 | 无 | closed | P0 | `AU01-ordinary-chat-two-turn-roundtrip.md` |
-| SC-AU01-B1 普通创作聊天产生有效 TurnResult | reply-only TurnResult 有 assistant message、truthfulness、frame ref | `TurnResult` / `DialogueFrame` / truthfulness | `Planner.form_frame/2`、`DialogueGateway`、`WorkspaceChannel.user_message` | `dialogue_gateway_test.exs`、`workspace_channel_v3_test.exs` | `au01-ordinary-chat-two-turn-roundtrip-tauri/summary.json` | 已验收 | 无 | closed | P0 | `AU01-ordinary-chat-two-turn-roundtrip.md` |
-| SC-AU01-B2 连续多轮不覆盖、不串话 | 两轮在同一会话追加，不覆盖、不复用 turn id | session transcript / turn id | `ContextAssembler`、`WorkspaceContext`、`InteractionRecorder` | `dialogue_gateway_test.exs` | `au01-ordinary-chat-two-turn-roundtrip-tauri/summary.json` | 已验收 | 无 | closed | P0 | `AU01-ordinary-chat-two-turn-roundtrip.md` |
+| SC-AU01-A2 作者输入创作想法并看到回复 | 作者输入后看到 user/assistant 回复，loading 清退 | `TurnResult.assistant_message`；message order | `WorkspaceChat.handleSend`、`workspaceApi.sendUserMessage`、`DialoguePlanningService` | `workspace_channel_v3_test.exs` | `au01-ordinary-chat-two-turn-roundtrip-tauri/summary.json`；`au01-ordinary-chat-two-turn-roundtrip-tauri-lmstudio/summary.json` | 已验收 | 无 | closed | P0 | `AU01-ordinary-chat-two-turn-roundtrip.md` |
+| SC-AU01-B1 普通创作聊天产生有效 TurnResult | reply-only TurnResult 有 assistant message、truthfulness、frame ref | `TurnResult` / `DialogueFrame` / truthfulness | `Planner.form_frame/2`、`DialoguePlanningService`、`WorkspaceChannel.user_message` | `workspace_channel_v3_test.exs`、`dialogue_planning_service_test.exs` | `au01-ordinary-chat-two-turn-roundtrip-tauri/summary.json` | 已验收 | 无 | closed | P0 | `AU01-ordinary-chat-two-turn-roundtrip.md` |
+| SC-AU01-B2 连续多轮不覆盖、不串话 | 两轮在同一会话追加，不覆盖、不复用 turn id | session transcript / turn id | `ContextAssembler`、`WorkspaceContext`、`InteractionRecorder` | `turn_interaction_service_test.exs` | `au01-ordinary-chat-two-turn-roundtrip-tauri/summary.json` | 已验收 | 无 | closed | P0 | `AU01-ordinary-chat-two-turn-roundtrip.md` |
 | SC-AU01-B3 空消息不会发送 | 空白输入不产生 user_message、不追加 DOM 消息，输入仍可用 | blank input guard；no empty business turn | `WorkspaceChat.handleSend`、`WorkspaceChannel.user_message` | Channel 空文本 fallback 局部测试 | `au01-empty-message-guard-tauri/summary.json` | 已验收 | 无 | closed | P0 | `AU01-empty-message-guard.md` |
-| SC-AU01-B4 AI 说的和系统记录一致 | UI 文本、TurnResult、recorder/replay 记录一致 | interaction recorder / replay record | `InteractionRecorder`、`ReplayService`、`WorkspaceChat`、`WorkSessionService.show/resume` | `dialogue_gateway_test.exs`、`native-tauri-verifier.test.mjs` | `au01-turnresult-recorder-ui-consistency-tauri/summary.json`；`quality_accept au01-turnresult-recorder-ui-consistency` | 已验收 | replay/trace 作者视图仍归 AU-07 | cross-reference | P1 | `AU01-turnresult-recorder-ui-consistency.md` |
-| SC-AU01-C1 纯聊天不应默认生成执行计划 | 普通聊天不触发 MicroPlan、确认卡、执行卡 | 普通作者消息无强制规划字段；纯讨论实际 reply-only、无计划执行 | `WorkspaceChat.handleSend`、`WorkspaceChannel.user_message`、`Planner.form_micro_plan/2` | `DialogueGatewayTest` no MicroPlan | `au01-ordinary-chat-two-turn-roundtrip-tauri/summary.json`；`au10-ordinary-chat-no-micro-plan-tauri/summary.json` | 已验收 | 无 | closed | P0 | `AU01-ordinary-chat-two-turn-roundtrip.md` |
-| SC-AU01-C2 纯聊天不调用工具、不写入、不采纳 | truthfulness no tool/write/adoption，UI 无工具/采纳卡 | truthfulness / no production write | `DialogueGateway`、`WorkspaceChannel`、`WorkspaceChat` cards | `dialogue_gateway_test.exs`、`workspace_channel_v3_test.exs` | `au01-ordinary-chat-two-turn-roundtrip-tauri/summary.json` | 已验收 | 无 | closed | P0 | `AU01-ordinary-chat-two-turn-roundtrip.md` |
-| SC-AU01-C3 讨论请求不变成表单化追问 | 不出现 slot form / required_slots；语言自然 | no mechanical slot form | `Planner` frame contract、`DialogueFrame.validate/1` | `dialogue_gateway_test.exs`、`workspace_channel_v3_test.exs` | 无 | 已测试 | 缺真实 UI 反证矩阵 | evidence gap | P2 | `AU01-freeform-no-slot-form-ui` |
-| SC-AU01-D1 普通聊天可追溯且 replay 不调 LLM | trace 有 frame/order；replay 不重新调用 provider | DecisionTrace / ReplayService / TraceReplayService | `DecisionTrace`、`ReplayService`、`TraceReplayService`、why/replay UI | `dialogue_gateway_test.exs`、`v3_full_chain_test.exs`、AU-07 scoped query tests | `au07-trace-why-entry-tauri/summary.json` 作为当前 turn author-safe why/no-provider/no-write cross evidence；`au07-persisted-trace-query-tauri/summary.json` 作为普通旧 turn scoped query / no-provider replay cross evidence；`au07-partial-replay-ui-tauri/summary.json` 作为 partial replay 诚实提示 cross evidence；`au07-trace-query-scope-negative-matrix-tauri/summary.json` 作为 scoped negative matrix cross evidence；`au07-gate-reason-why-tauri-lmstudio/summary.json` 作为降级 gate why 中文解释 cross evidence | 部分实现 | 完整 replay、developer view、多类型 UI 仍归 AU-07 | cross-reference | P1 | `AU07-trace-replay-chat-readonly` |
-| SC-AU01-E1 provider 不可用时优雅降级 | fallback frame 可读、loading 结束、下一轮可继续 | provider error fallback / no crash | `Planner.fallback_frame/2`、`Provider.Gateway`、`WorkspaceChat` | `v3_full_chain_test.exs`、`planner_real_llm_test.exs` | `au10-workbench-recovery-disconnect-timeout-tauri/summary.json`；`au10-workbench-recovery-provider-timeout-tauri/summary.json` | 已验收 | 证据 owner 在 AU-10 recovery，AU-01 只引用 cross-file 证据 | cross-reference | P1 | `AU10-workbench-recovery-disconnect-timeout.md` / provider timeout |
-| SC-AU01-E2 LLM 乱码 JSON 时优雅降级 | parse/retry/fallback；UI 友好提示；raw LLM 不可见；Channel 不断 | Planner parse retry / fallback frame / raw output redaction | `Planner.parse_json_retry/3`、`Planner.fallback_frame/2`、`SliceVerify` test provider、external driver | `v3_full_chain_test.exs`、`planner_real_llm_test.exs`、`native-tauri-verifier.test.mjs` | `au01-garbage-json-recovery-tauri/summary.json`；`quality_accept au01-garbage-json-recovery` | 已验收 | 无 | closed | P0 | `AU01-garbage-json-recovery.md` |
-| SC-AU01-E3 frame 校验失败时作者友好提示 | 禁止语义被拦截，作者看到友好提示，内部 reason 只进 trace/log | `DialogueFrame.validate/1` / Channel fallback payload redaction | `DialogueFrame`、`DialogueGateway`、`WorkspaceChannel`、external driver | `dialogue_gateway_test.exs`、`workspace_channel_v3_test.exs`、`native-tauri-verifier.test.mjs` | `au01-frame-validation-friendly-error-tauri/summary.json`；`quality_accept au01-frame-validation-friendly-error` | 已验收 | 无 | closed | P1 | `AU01-frame-validation-friendly-error.md` |
+| SC-AU01-B4 AI 说的和系统记录一致 | UI 文本、TurnResult、recorder/replay 记录一致 | interaction recorder / replay record | `InteractionRecorder`、`ReplayService`、`WorkspaceChat`、`WorkSessionService.show/resume` | `turn_interaction_service_test.exs` | `au01-turnresult-recorder-ui-consistency-tauri/summary.json`；`quality_accept au01-turnresult-recorder-ui-consistency` | 已验收 | replay/trace 作者视图仍归 AU-07 | cross-reference | P1 | `AU01-turnresult-recorder-ui-consistency.md` |
+| SC-AU01-C1 纯聊天不应默认生成执行计划 | 普通聊天不触发 MicroPlan、确认卡、执行卡 | 普通作者消息无强制规划字段；纯讨论实际 reply-only、无计划执行 | `WorkspaceChat.handleSend`、`WorkspaceChannel.user_message`、`Planner.form_micro_plan/2` | `dialogue_planning_service_test.exs` 无 MicroPlan | `au01-ordinary-chat-two-turn-roundtrip-tauri/summary.json`；`au10-ordinary-chat-no-micro-plan-tauri/summary.json` | 已验收 | 无 | closed | P0 | `AU01-ordinary-chat-two-turn-roundtrip.md` |
+| SC-AU01-C2 纯聊天不调用工具、不写入、不采纳 | truthfulness no tool/write/adoption，UI 无工具/采纳卡 | truthfulness / no production write | `DialoguePlanningService`、`WorkspaceChannel`、`WorkspaceChat` cards | `workspace_channel_v3_test.exs` | `au01-ordinary-chat-two-turn-roundtrip-tauri/summary.json` | 已验收 | 无 | closed | P0 | `AU01-ordinary-chat-two-turn-roundtrip.md` |
+| SC-AU01-C3 讨论请求不变成表单化追问 | 不出现 slot form / required_slots；语言自然 | no mechanical slot form | `Planner` frame contract、`DialogueFrame.validate/1` | `workspace_channel_v3_test.exs` | 无 | 已测试 | 缺真实 UI 反证矩阵 | evidence gap | P2 | `AU01-freeform-no-slot-form-ui` |
+| SC-AU01-D1 普通聊天可追溯且 replay 不调 LLM | trace 有 frame/order；replay 不重新调用 provider | DecisionTrace / ReplayService / TraceReplayService | `DecisionTrace`、`ReplayService`、`TraceReplayService`、why/replay UI | `turn_interaction_service_test.exs`、`trace_replay_service_test.exs`、AU-07 scoped query tests | `au07-trace-why-entry-tauri/summary.json` 作为当前 turn author-safe why/no-provider/no-write cross evidence；`au07-persisted-trace-query-tauri/summary.json` 作为普通旧 turn scoped query / no-provider replay cross evidence；`au07-partial-replay-ui-tauri/summary.json` 作为 partial replay 诚实提示 cross evidence；`au07-trace-query-scope-negative-matrix-tauri/summary.json` 作为 scoped negative matrix cross evidence；`au07-gate-reason-why-tauri-lmstudio/summary.json` 作为降级 gate why 中文解释 cross evidence | 部分实现 | 完整 replay、developer view、多类型 UI 仍归 AU-07 | cross-reference | P1 | `AU07-trace-replay-chat-readonly` |
+| SC-AU01-E1 provider 不可用时优雅降级 | fallback frame 可读、loading 结束、下一轮可继续 | provider error fallback / no crash | `Planner.fallback_frame/2`、`Provider.Gateway`、`WorkspaceChat` | `planner_provider_failure_message_test.exs` | `au10-workbench-recovery-disconnect-timeout-tauri/summary.json`；`au10-workbench-recovery-provider-timeout-tauri/summary.json` | 已验收 | 证据 owner 在 AU-10 recovery，AU-01 只引用 cross-file 证据 | cross-reference | P1 | `AU10-workbench-recovery-disconnect-timeout.md` / provider timeout |
+| SC-AU01-E2 LLM 乱码 JSON 时优雅降级 | parse/retry/fallback；UI 友好提示；raw LLM 不可见；Channel 不断 | Planner parse retry / fallback frame / raw output redaction | `Planner.fallback_frame/2`、external driver | —（原 `parse_json_retry/3` 与三个已退役测试不再构成现役证据） | `au01-garbage-json-recovery-tauri/summary.json`；`quality_accept au01-garbage-json-recovery` | 已验收 | 无 | closed | P0 | `AU01-garbage-json-recovery.md` |
+| SC-AU01-E3 frame 校验失败时作者友好提示 | 禁止语义被拦截，作者看到友好提示，内部 reason 只进 trace/log | `DialogueFrame.validate/1` / Channel fallback payload redaction | `DialogueFrame`、`WorkspaceChannel`、external driver | `workspace_channel_v3_test.exs` | `au01-frame-validation-friendly-error-tauri/summary.json`；`quality_accept au01-frame-validation-friendly-error` | 已验收 | 无 | closed | P1 | `AU01-frame-validation-friendly-error.md` |
 
 **覆盖结论：13 个用户场景；11/13 已有完整真实页面外部自动化证据（其中 SC-AU01-E1 的证据 owner 为 AU-10 recovery）；SC-AU01-D1 已有 AU-07 当前 turn why/no-provider、普通旧 turn scoped query、partial replay 和 scoped negative matrix cross evidence，但未达完整 replay、developer view、多类型 UI 验收；SC-AU01-C3 已测试但缺真实 UI 反证。当前新增 `au01-turnresult-recorder-ui-consistency` 后已关闭 SC-AU01-B4 的 P1 缺口；AU-01 文件级退出标准已满足，可以进入 AU-02。剩余 P1 为 D1 完整 trace/replay UI cross-reference（owner：AU-07），P2 为 C3 自由讨论 no-slot-form UI 反证。**
 
@@ -366,10 +366,10 @@
 
 | 证据 | 证明了什么 | 不能证明什么 |
 |---|---|---|
-| `dialogue_gateway_test.exs` | reply-only、truthfulness、empty text、interaction recorder、frame validation | 真实前端入口、DOM 渲染、loading、用户体验 |
+| `dialogue_planning_service_test.exs` | 普通输入先规划为 AgentRun、reply-only 内联终结、空文本拒绝、无 MicroPlan | 真实前端入口、DOM 渲染、loading、用户体验 |
 | `workspace_channel_v3_test.exs` | Channel 可接收 user_message 并广播 turn_result，truthfulness 字段存在 | Tauri 桌面 UI 是否正确发送/展示 |
-| `v3_full_chain_test.exs` | stub LLM 下 reply-only、replay、error recovery 等主链可跑 | 真实 LM Studio 质量、前端视觉和交互 |
-| `planner_real_llm_test.exs` | LM Studio 可用时 Planner 能解析真实 LLM，异常 complete_fn 不崩溃 | 用户完整工作台体验 |
+| `turn_interaction_service_test.exs` | 结果与 trace 同事务提交、重发只起一个运行、回放不升级展示 | 真实 provider 质量、前端视觉和交互 |
+| `planner_provider_failure_message_test.exs` | provider 超时/连接中断/流中断的作者可见降级文案 | 用户完整工作台体验 |
 | `WorkspaceChat.tsx` | 真实入口有输入/消息/状态渲染代码 | 不单独证明异常矩阵或完整 replay/trace |
 | `scripts/tauri_slice_verify.sh au01-ordinary-chat-two-turn-roundtrip` | 原生 Tauri 输入框/发送按钮可连续发起两轮普通聊天，验证 DOM 消息顺序、thinking 清退、无 MicroPlan、无 action/candidate/adoption UI；`--real-lmstudio` 验证真实 provider 两轮 form_frame 请求 | 不证明乱码 JSON、frame validation 错误提示、完整 replay/trace UI |
 | `scripts/tauri_slice_verify.sh au01-empty-message-guard` | 原生 Tauri 输入框空白发送不会产生 websocket `user_message`、不会追加可见消息，且后续有效普通聊天可完成 | 不证明乱码 JSON、frame validation 错误提示、完整 replay/trace UI |
@@ -388,12 +388,9 @@
 
 ```bash
 # 后端 / Channel 局部证据
-mix test apps/novel_application/test/novel_application/dialogue_gateway_test.exs
+mix test apps/novel_application/test/novel_application/dialogue_planning_service_test.exs
+mix test apps/novel_application/test/novel_application/turn_interaction_service_test.exs
 mix test apps/novel_web/test/novel_web/channels/workspace_channel_v3_test.exs
-mix test --include integration apps/novel_e2e/test/novel_e2e/v3_full_chain_test.exs
-
-# 真实 LM Studio 证据（本地 LM Studio 启动后）
-mix test --include real_llm apps/novel_application/test/novel_application/planner_real_llm_test.exs
 
 # 原生 Tauri 主链证据
 bash scripts/tauri_slice_verify.sh au01-ordinary-chat-two-turn-roundtrip

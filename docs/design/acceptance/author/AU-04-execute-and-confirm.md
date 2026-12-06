@@ -8,7 +8,7 @@
 >
 > 2026-06-19 对账更新：`au04-confirm-before-execute` 已成为质量场景，证明真实 Tauri 工作台从自然语言高风险重写请求进入 `needs_confirmation`，确认前无工具调用/无生产写入，点击“确认执行”发送服务端授权的 `author_action.confirm_before_execute`，确认后重新 gate 并只产出待采纳 `prose_fragment`。AU-04 不能再沿用旧覆盖率口径；后续重复确认、当前-turn stale、expired、history-readonly 和 cross-work confirmation 均已补真实页面验收，持久 ConfirmationBinding snapshot、context-change/replay 仍未闭环；确认后工具失败主路径已由 2026-06-20 `au04-confirmation-tool-failure-recovery` 补齐。
 >
-> 2026-06-20 对账更新：`AU04-confirmation-binding-rebase-proof` 已把 `ConfirmationBinding` 的 `rebased_state_snapshot_ref` / `gate_result_refs` 从文档要求推进为 domain 强契约，并在 `DialogueGateway.handle_action/3` 确认 ack 与 `ExecutionOrchestrator.reason_codes` 中留下 re-gate 证明。该 checkpoint 只有局部后端/Channel 证据，不冒充真实页面 context-change 矩阵；B6 当前从“部分实现”推进到“已测试”。
+> 2026-06-20 对账更新：`AU04-confirmation-binding-rebase-proof` 已把 `ConfirmationBinding` 的 `rebased_state_snapshot_ref` / `gate_result_refs` 从文档要求推进为 domain 强契约，并在 `DialogueGateway.handle_action/3`（已退役，现役为 `AuthorActionConfirmation.handle/4`）确认 ack 与 `ExecutionOrchestrator.reason_codes` 中留下 re-gate 证明。该 checkpoint 只有局部后端/Channel 证据，不冒充真实页面 context-change 矩阵；B6 当前从“部分实现”推进到“已测试”。
 >
 > 2026-06-20 对账更新：`au04-confirm-idempotency-ui` 已补真实 Tauri 工作台重复确认验收：外部自动化在可见确认卡上快速点击“确认执行”两次，真实 websocket 发送 2 个 confirm action，Channel 将第二个识别为 `duplicate=true`，最终只有 1 次非 duplicate receipt、1 次 `prose_writing` dispatch、1 份 pending `prose_fragment`。该 checkpoint 关闭 B4 的“重复确认不重复执行”用户场景；持久 ConfirmationBinding snapshot 仍归后续缺口。
 >
@@ -81,7 +81,7 @@
 | `docs/design/adr/ADR-0009-confirmation-binding-v3.md` | confirmation 绑定对象、状态快照和重新 gate |
 | `apps/novel_application/lib/novel_application/execution_orchestrator.ex` | 后端门禁与 BehaviorState 打开 |
 | `apps/novel_application/lib/novel_application/action_validator.ex` | 拒绝 stale / invented / disabled / expired action |
-| `apps/novel_application/lib/novel_application/dialogue_gateway.ex` | `handle_action/3` 执行确认后的 re-gate / tool dispatch |
+| `apps/novel_application/lib/novel_application/author_action_confirmation.ex` | 非采纳工具确认/拒绝的统一受理编排与 dispatch |
 | `apps/novel_web/lib/novel_web/channels/workspace_channel.ex` | `author_action` Channel 入口 |
 | `frontend/src/components/WorkspaceChat.tsx` | 当前真实 App 入口使用的工作台 |
 | `frontend/src/components/WorkspaceChat.tsx` + `frontend/src/lib/socket.ts` | 当前真实 App 入口使用的 action/task_state 前端实现 |
@@ -101,7 +101,7 @@
 | 前置条件 | 已连接 LM Studio 或 stub provider；已打开某个作品 |
 | 触发 | 输入高风险写入请求 |
 | 期望结果 | AI 不直接声称已替换；系统进入 `needs_confirmation`；作者看到确认对象和影响范围 |
-| 当前证据 | `execution_authority_test.exs` 覆盖 high-risk / production_candidate -> `require_confirmation`；`v3_full_chain_test.exs` 覆盖 stub confirmation chain；`au04-confirm-before-execute` 真实 Tauri 验收证明 `needs_confirmation` 从真实 websocket 到达、确认前无 tool/no-write |
+| 当前证据 | `execution_authority_test.exs` 覆盖 high-risk / production_candidate -> `require_confirmation`；`au04-confirm-before-execute` 真实 Tauri 验收证明 `needs_confirmation` 从真实 websocket 到达、确认前无 tool/no-write |
 | 当前状态 | 已验收 |
 | 当前缺口 | 主路径已闭环；完整 context-change / 持久 snapshot / replay 矩阵仍归 B6/E 组后续 checkpoint |
 | 优先级 | P0 |
@@ -113,7 +113,7 @@
 | 字段 | 内容 |
 |---|---|
 | 期望结果 | 单步低风险工具通过 gate，返回执行结果；如果产出创作内容，应进入待采纳草稿，不直接写成作品事实 |
-| 当前证据 | `ExecutionOrchestrator.allow_tool`、`DialogueGateway.execute_tool`、`TurnResultBuilder.build_artifact_set/2`；`workspace_channel_v3_test.exs` 覆盖 task_state RUNNING/COMPLETED；AU-10 已有真实 task_state/export checkpoint，但不是本场景的低风险工具草稿矩阵 |
+| 当前证据 | `ExecutionOrchestrator.allow_tool`、`AgentRunFlows.ToolConfirmation`、`TurnResultBuilder.build_artifact_set/2`；`workspace_channel_v3_test.exs` 覆盖 task_state RUNNING/COMPLETED；AU-10 已有真实 task_state/export checkpoint，但不是本场景的低风险工具草稿矩阵 |
 | 当前状态 | 已测试 |
 | 当前缺口 | 低风险工具结果、task 状态和 pending adoption 在本场景真实入口的完整体验未验收 |
 | 优先级 | P1 |
@@ -175,7 +175,7 @@
 | 字段 | 内容 |
 |---|---|
 | 期望结果 | 只取消该 pending confirmation；不会执行工具；输入框恢复自然对话 |
-| 当前证据 | `BehaviorState` / `AvailableAction` 设计包含 `reject_or_cancel_confirmation`、`cancel_pending_behavior`；`ActionValidator` 能验证 cancel 类 action；`DialogueGateway.handle_action/3` 对通用取消/拒绝返回 `cancelled` TurnResult，并把关闭的 behavior 写入 `behavior_state.history`；`AdoptionWorkflow` 对采纳确认 confirm/reject 也输出 `RESOLVED` / `CANCELLED` history；`workspace_channel_v3_test.exs` 和 `au10-workbench-recovery-cancel-waiting` 真实 Tauri 验收覆盖无写入取消路径 |
+| 当前证据 | `BehaviorState` / `AvailableAction` 设计包含 `reject_or_cancel_confirmation`、`cancel_pending_behavior`；`ActionValidator` 能验证 cancel 类 action；`AuthorActionConfirmation.handle/4` 对通用取消/拒绝返回 `cancelled` TurnResult，并把关闭的 behavior 写入 `behavior_state.history`；`AdoptionWorkflow` 对采纳确认 confirm/reject 也输出 `RESOLVED` / `CANCELLED` history；`workspace_channel_v3_test.exs` 和 `au10-workbench-recovery-cancel-waiting` 真实 Tauri 验收覆盖无写入取消路径 |
 | 当前状态 | 已验收 |
 | 当前缺口 | 过期确认、跨作品切换和历史只读确认已闭环；持久化 ConfirmationBinding、完整 trace/replay 矩阵仍未闭环 |
 | 优先级 | P0 |
@@ -211,7 +211,7 @@
 | 字段 | 内容 |
 |---|---|
 | 期望结果 | 系统基于最新作品背景和状态快照重新 gate；若目标已变化，要求重新确认 |
-| 当前证据 | `ADR-0009` 与 VS-03 contract 要求 `rebased_state_snapshot_ref` 和 `gate_result_refs`；`ConfirmationBinding.build/1` 强制要求这两个字段；`DialogueGateway.handle_action/3` 确认 ack 返回 `confirmation_binding` 视图；`ExecutionOrchestrator` 在确认 re-gate 后写入 `confirmed_by:*`、`rebased_state_snapshot:*`、`gate_result_ref:*` reason code；`action_roundtrip_test.exs` 覆盖 string-keyed source turn 的 re-gate refs；`workspace_channel_action_idempotency_test.exs` 覆盖确认等待期间 Work 被 rename 后，ack binding 和 confirmed turn trace 均消费最新 revision/title；`au04-latest-context-rebase-confirmation` 证明真实 Tauri 工作台从恢复出的确认卡出发，通过真实作品菜单改名后再确认，`rebased_state_snapshot_ref` 包含 `revision:2`，trace current_work summary 包含改名标题，确认后只产生 pending `character_seed` |
+| 当前证据 | `ADR-0009` 与 VS-03 contract 要求 `rebased_state_snapshot_ref` 和 `gate_result_refs`；`ConfirmationBinding.build/1` 强制要求这两个字段；`AuthorActionConfirmation.handle/4` 确认 ack 返回 `confirmation_binding` 视图；`ExecutionOrchestrator` 在确认 re-gate 后写入 `confirmed_by:*`、`rebased_state_snapshot:*`、`gate_result_ref:*` reason code；`action_roundtrip_test.exs` 覆盖 string-keyed source turn 的 re-gate refs；`workspace_channel_action_idempotency_test.exs` 覆盖确认等待期间 Work 被 rename 后，ack binding 和 confirmed turn trace 均消费最新 revision/title；`au04-latest-context-rebase-confirmation` 证明真实 Tauri 工作台从恢复出的确认卡出发，通过真实作品菜单改名后再确认，`rebased_state_snapshot_ref` 包含 `revision:2`，trace current_work summary 包含改名标题，确认后只产生 pending `character_seed` |
 | 当前状态 | 已验收 |
 | 当前缺口 | 持久 ConfirmationBinding snapshot 实体、replay 解释和失败恢复仍未闭环；“目标已变化必须重新确认”的更复杂冲突矩阵可作为后续 P1/P2 |
 | 优先级 | P0 |
@@ -354,7 +354,7 @@
 | AU04-GAP-01 — 真实入口确认动作未接入 `author_action` | **主路径已关闭（2026-06-19）**：`au04-confirm-before-execute` 证明真实入口通过 `available_actions` + `author_action.confirm_before_execute` 提交；剩余重复点击/stale/expired 归 GAP-03/GAP-06 | 补验收 | closed |
 | AU04-GAP-02 — 确认卡/动作在真实入口不可见或不可点 | **主路径关闭（2026-06-21）**：真实入口已渲染确认说明、确认对象、确认前 no-tool/no-write、确认后 re-gate 说明，并可点击“确认执行/拒绝”；重复确认、当前 turn 推进后的旧确认 stale 拒绝、expired rejection 和 disabled confirm 不可提交均已有真实 UI 验收；replay 视图和持久 binding 解释仍缺，归 B6/E 组 P1/P2 后续 | 补验收 | closed |
 | AU04-GAP-03 — 确认幂等未完整闭环 | **主路径关闭（2026-06-20）**：`ActionValidator` 要求 `idempotency_key` 与服务端 action 精确一致，持久 `author_action_receipts` 以 `work_id/session_id/source_turn/action/idempotency_key` 去重；`au04-confirm-idempotency-ui` 证明真实页面快速重复确认时第二个 confirm 被 `duplicate=true` 处理，且只产生 1 次工具 dispatch / 1 份 pending artifact | 补验收 | closed |
-| AU04-GAP-04 — ConfirmationBinding 未完整实现 | **latest-context 主路径已补**：`ActionValidator` 已要求 `behavior_ref`、`target_ref`、`candidate_*`、`idempotency_key` 与服务端 action 精确一致，并拒绝 expired action；`ConfirmationBinding.build/1` 已强制 `rebased_state_snapshot_ref` / `gate_result_refs`，`DialogueGateway` 确认 ack 与 `ExecutionOrchestrator.reason_codes` 已留下 re-gate proof；`au04-latest-context-rebase-confirmation` 证明真实页面确认前改名后 binding/trace 消费最新 Work revision/title；仍缺持久 snapshot 实体和 replay 解释 | 补实现/补集成/补验收 | P0/P1 |
+| AU04-GAP-04 — ConfirmationBinding 未完整实现 | **latest-context 主路径已补**：`ActionValidator` 已要求 `behavior_ref`、`target_ref`、`candidate_*`、`idempotency_key` 与服务端 action 精确一致，并拒绝 expired action；`ConfirmationBinding.build/1` 已强制 `rebased_state_snapshot_ref` / `gate_result_refs`，`AuthorActionConfirmation` 确认 ack 与 `ExecutionOrchestrator.reason_codes` 已留下 re-gate proof；`au04-latest-context-rebase-confirmation` 证明真实页面确认前改名后 binding/trace 消费最新 Work revision/title；仍缺持久 snapshot 实体和 replay 解释 | 补实现/补集成/补验收 | P0/P1 |
 | AU04-GAP-05 — 取消/拒绝 lifecycle 未闭环 | **主路径已补**：`au10-workbench-recovery-cancel-waiting` 证明真实页面取消等待 no-write、active behavior 关闭和下一轮恢复；trace/replay 和完整 action result matrix 仍缺 | 补集成/补验收 | P0 |
 | AU04-GAP-06 — 过期/跨作品/历史确认验证不足 | **大部分关闭（2026-06-20）**：`au04-stale-confirmation-ui` 已证明当前 turn 推进后的旧确认被 stale 拒绝且 no-tool/no-draft；`au04-confirmation-ttl-ui` 已证明 expired confirmation 被拒绝且 no-tool/no-draft；`au04-history-confirmation-readonly` 已证明历史只读 confirmation 不可执行且 no-action/no-tool/no-draft；`au04-cross-work-confirmation-guard` 已证明源作品 confirmation 切到目标作品后不泄漏、不发送 action、不触发工具、不产生草稿；latest-context rebase 已由 B6 关闭；仍缺持久 ConfirmationBinding snapshot / replay 解释 | 补实现/补验收 | P1 |
 | AU04-GAP-07 — task_state 真实入口完整展示不足 | Channel 可广播，`WorkspaceChat` 已订阅并映射到 longRun store；仍缺长跑全过程 UI 验收 | 补验收 | P1 |
@@ -369,7 +369,7 @@
 |---|---|---|
 | `ExecutionOrchestrator.decide/2` | 已能根据 GateOrder 产生 allow/downgrade/confirm/recovery | 不等于真实 UI 确认闭环 |
 | `ActionValidator.validate/2` | 能拒绝 missing/stale/invented/disabled/expired action，并校验 `target_ref` / `behavior_ref` / `candidate_*` / `idempotency_key` 与服务端 action 精确一致 | 不等于 rebased snapshot 或完整持久 ConfirmationBinding |
-| `DialogueGateway.handle_action/3` | `confirm_before_execute` 可在确认时重新组装当前 context、构造 binding，并在 allow_tool 时 dispatch；确认 ack 带 `confirmation_binding` 视图，reason code 留下 snapshot / gate ref proof | 不等于持久 ConfirmationBinding snapshot 或 replay 已完成 |
+| `AuthorActionConfirmation.handle/4` | `confirm_before_execute` 可在确认时重新组装当前 context、构造 binding，并在 allow_tool 时 dispatch；确认 ack 带 `confirmation_binding` 视图，reason code 留下 snapshot / gate ref proof | 不等于持久 ConfirmationBinding snapshot 或 replay 已完成 |
 | `WorkspaceChannel.handle_in("author_action")` | Channel 层 action roundtrip 已有测试，`au04-confirm-before-execute` 已证明当前 App 入口使用 `author_action`；`au04-confirm-idempotency-ui` 已证明真实重复确认不会重复 dispatch；`au04-confirmation-ttl-ui` 已证明 expired action 真实拒绝；`au04-history-confirmation-readonly` 已证明历史只读 transcript 不发送 `author_action`；`au04-cross-work-confirmation-guard` 已证明跨作品切换不会发送源 action；`au04-latest-context-rebase-confirmation` 已证明真实页面确认前改名后 binding/trace 消费最新 Work snapshot；`au04-confirmation-tool-failure-recovery` 已证明确认后 provider/toolbox failure 会回到 failed TurnResult 且 no-draft/no-write | 不等于持久 ConfirmationBinding snapshot 或 replay 已完成 |
 | `WorkspaceChat` + `socket.ts` | 当前真实入口已接 `available_actions` / `author_action` / `task_state`；真实导出 task_state checkpoint 已补 | 缺完整 action_result、完整异步 LongRunner、断线/超时恢复 UI 验收 |
 | `workspace_channel_v3_test.exs` | 覆盖 task_state、stale/invented action 等局部链路 | 不等于 Playwright/真人工作台验收 |

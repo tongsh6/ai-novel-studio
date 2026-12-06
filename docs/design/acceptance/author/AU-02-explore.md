@@ -75,7 +75,7 @@
 - 前端显示自然回复；
 - 不出现执行、确认、工具结果卡。
 
-**当前证据**：`dialogue_gateway_test.exs` fuzzy creative idea / natural exploration tests；`creative_exploration_loop_test.exs` partner-like exploration；`au02-natural-exploration-no-slot-form` 证明真实工作台发送模糊创意后，`planner.form_frame.done frame_type=creative_exploration`，自然 assistant 回复和候选卡可见。
+**当前证据**：`dialogue_planning_service_test.exs`「判断 reply 可携带候选方向（S2 候选随判断结构携带）」「判断 reply 的非探索 frame 语义机械进入 TurnResult」；`au02-natural-exploration-no-slot-form` 证明真实工作台发送模糊创意后，主 Agent 产出自然 assistant 回复和候选卡可见。原 `dialogue_gateway_test.exs`、`creative_exploration_loop_test.exs` 已退役，不再构成现役证据。
 
 **当前状态**：Tauri 已验收。
 
@@ -93,7 +93,7 @@
 - 前端不渲染机械表单；
 - 输入框保持可用。
 
-**当前证据**：`dialogue_gateway_test.exs` “does not open mechanical slot form”；`workspace_channel_v3_test.exs` “does not contain forbidden form fields”；`au02-natural-exploration-no-slot-form` 证明真实工作台 UI 不渲染机械 slot form，TurnResult 无 `required_slots` / `missing_slots` / `slot_schema` / `slot_form`，且没有 durable clarification、MicroPlan、工具/确认/采纳卡或 production write。
+**当前证据**：`workspace_channel_v3_test.exs`“does not contain forbidden form fields”；`au02-natural-exploration-no-slot-form` 证明真实工作台 UI 不渲染机械 slot form，TurnResult 无 `required_slots` / `missing_slots` / `slot_schema` / `slot_form`，且没有 durable clarification、MicroPlan、工具/确认/采纳卡或 production write。原 `dialogue_gateway_test.exs` 已退役。
 
 **当前状态**：Tauri 已验收。
 
@@ -134,7 +134,7 @@
 - 阅读模式 / 作品事实中看不到未采纳候选；
 - 前端文案不暗示“已采用”。
 
-**当前证据**：`dialogue_gateway_test.exs` candidate directions marked not_adopted；`au02-candidate-continuation` 证明点击继续讨论后 `candidate_adopted=false`、`production_write_performed=false` 且没有 adoption/action_result；`au02-unadopted-candidate-no-reading-fact` 证明未点击候选动作时阅读模式读取空 TOC（0 章 / 0 字），候选标题和简介不出现在阅读内容，且没有 `author_action` / `action_result` / adoption decision / projection / production write；ledger 记录 GAP-WT-01 后端闭环。
+**当前证据**：`au02-candidate-continuation` 证明点击继续讨论后 `candidate_adopted=false`、`production_write_performed=false` 且没有 adoption/action_result；`au02-unadopted-candidate-no-reading-fact` 证明未点击候选动作时阅读模式读取空 TOC（0 章 / 0 字），候选标题和简介不出现在阅读内容，且没有 `author_action` / `action_result` / adoption decision / projection / production write；ledger 记录 GAP-WT-01 后端闭环。
 
 **当前状态**：Tauri 已验收。AU-02 范围内的“未采纳候选不进入阅读/事实”反证已闭环；高风险、stale/conflict/cross-work 与 adopted projection 的完整矩阵归 AU-05/AU-08。
 
@@ -152,7 +152,7 @@
 - adoption_status 仍为 `not_adopted`；
 - 前端能正常渲染这些候选。
 
-**当前证据**：`dialogue_gateway_test.exs` 覆盖 casual reply 归一化、missing candidates fallback、malformed candidates fallback；`au02-candidate-fallback-ui` 证明真实工作台发送坏候选 exploration 后，`planner.form_frame.done` 为 `creative_exploration` 且 `candidate_count=3`，TurnResult 候选为 Planner fallback 标题 `矛盾切入` / `人物切入` / `世界规则切入`，字段非空、`adoption_status=not_adopted`，候选卡可见，且没有 MicroPlan、author_action、action_result、tool_result、adoption decision 或 production write。
+**当前证据**：`au02-candidate-fallback-ui` 证明真实工作台发送坏候选 exploration 后，主 Agent 产出被归一化的 exploration 结果且 `candidate_count=3`，TurnResult 候选为 Planner fallback 标题 `矛盾切入` / `人物切入` / `世界规则切入`，字段非空、`adoption_status=not_adopted`，候选卡可见，且没有 MicroPlan、author_action、action_result、tool_result、adoption decision 或 production write。
 
 **当前状态**：Tauri 已验收。
 
@@ -211,7 +211,7 @@
 - 不打开 durable behavior；
 - 不强迫我点击 action。
 
-**当前证据**：`au02-candidate-continuation` 已覆盖“候选卡 -> 点击继续讨论 -> 下一轮自然回复”的一轮真实工作台 checkpoint；`au02-candidate-multiturn-context` 进一步证明三回合真实工作台链路：source candidate title 带 `AU02CTX` nonce，点击继续讨论后再发送不带 nonce 的普通追问，follow-up `context.assemble.done` 同时有 conversation 和 session summary，assistant reply 反映 prior candidate nonce，且无 MicroPlan、author_action、action_result、tool_result、adoption decision 或 production write；`dialogue_gateway_test.exs` 覆盖多输入每轮有 frame。
+**当前证据**：`au02-candidate-continuation` 已覆盖“候选卡 -> 点击继续讨论 -> 下一轮自然回复”的一轮真实工作台 checkpoint；`au02-candidate-multiturn-context` 进一步证明三回合真实工作台链路：source candidate title 带 `AU02CTX` nonce，点击继续讨论后再发送不带 nonce 的普通追问，follow-up `context.assemble.done` 同时有 conversation 和 session summary，assistant reply 反映 prior candidate nonce，且无 MicroPlan、author_action、action_result、tool_result、adoption decision 或 production write；`turn_interaction_service_test.exs` 覆盖多轮结果独立落库（原 `dialogue_gateway_test.exs` 已退役）。
 
 **当前状态**：Tauri 已验收；真实 LLM 中文质量已由 D1 provider 变体复验。
 
@@ -229,7 +229,7 @@
 - 候选卡不是强制选择；
 - 不选择候选也能继续对话。
 
-**当前证据**：`creative_exploration_loop_test.exs` 断言探索阶段不需要强制 action；`WorkspaceCandidatePanel` 测试证明没有 matching `available_action` 时仍可继续讨论；`au02-freeform-followup-after-candidate` 证明真实工作台候选卡出现后输入框仍可用，作者不点击候选按钮时发送的是无 `candidate_selection` 的普通 `user_message`，没有 `author_action` / `action_result` / adoption / production write。
+**当前证据**：`candidateActionGroups.test.ts` 与 `UICards.candidateArtifactActions.test.tsx` 覆盖候选动作分组及无匹配动作时自由输入；`au02-freeform-followup-after-candidate` 证明真实工作台候选卡出现后输入框仍可用，作者不点击候选按钮时发送的是无 `candidate_selection` 的普通 `user_message`，没有 `author_action` / `action_result` / adoption / production write。原 `creative_exploration_loop_test.exs` 已退役。
 
 **当前状态**：Tauri 已验收；真实 LLM 中文探索质量已由 D1 provider 变体复验。
 
@@ -267,7 +267,7 @@
 - 不输出 JSON 代码块；
 - 候选语义与输入相关。
 
-**当前证据**：`planner_real_llm_test.exs` 覆盖 creative exploration real LLM；ledger 记录 LM Studio real_llm 13 tests / 0 failures；`artifacts/slice-verify/au02-natural-exploration-no-slot-form-tauri-lmstudio/summary.json` 记录 `provider=lmstudio`、`request_count=1`、`status_codes=[200]`、`candidate_count=3`、`lmstudio_quality_checks_required=true`、`natural_reply_chinese=true`、`natural_reply_no_json_code=true`、`candidates_no_json_code=true`、`candidate_semantically_relevant=true`，且同一真实页面链路没有 slot form、MicroPlan、author_action、action_result、adoption decision 或 production write。
+**当前证据**：`artifacts/slice-verify/au02-natural-exploration-no-slot-form-tauri-lmstudio/summary.json` 记录 `provider=lmstudio`、`request_count=1`、`status_codes=[200]`、`candidate_count=3`、`lmstudio_quality_checks_required=true`、`natural_reply_chinese=true`、`natural_reply_no_json_code=true`、`candidates_no_json_code=true`、`candidate_semantically_relevant=true`，且同一真实页面链路没有 slot form、MicroPlan、author_action、action_result、adoption decision 或 production write。原 `planner_real_llm_test.exs` 已退役，真实 provider 质量以该原生 summary 与 ledger 记录为准。
 
 **当前状态**：Tauri 已验收。
 
@@ -285,7 +285,7 @@
 - 前端卡片按这些字段渲染；
 - 测试样例不能使用与业务语义冲突的状态。
 
-**当前证据**：后端 `NovelDomain.CandidateDirection` / `TurnResultBuilder.format_candidates/1` 构造 `adoption_status: :not_adopted`；`docs/design/schemas/foundation/candidate_direction.json` 固化候选字段；现 generated `CandidateDirection` 由 WorkspaceChat 消费。`turnResultWire.test.ts` 通过真实 wire 校验入口核当前候选状态、缺失与误用 artifact adoption 状态的 issue，以及完整 payload 透传；`WorkspaceChat.availableActions.test.tsx` 区分 continuation 与 adoption 按钮。2026-12-06 前向退役旧独立 schema/候选数组测试，不变更产品协议或历史证据。
+**当前证据**：后端 `NovelDomain.CandidateDirection` / `TurnResultBuilder.format_candidates/1` 构造 `adoption_status: :not_adopted`；`docs/design/schemas/foundation/candidate_direction.json` 固化候选字段；现 generated `CandidateDirection` 由 WorkspaceChat 消费。`turnResultWire.test.ts` 通过真实 wire 校验入口核当前候选状态、缺失与误用 artifact adoption 状态的 issue，以及完整 payload 透传；`candidateActionGroups.test.ts` / `UICards.candidateArtifactActions.test.tsx` 覆盖候选动作分组与卡内动作（原 `WorkspaceChat.availableActions.test.tsx` 已退役）。2026-12-06 前向退役旧独立 schema/候选数组测试，不变更产品协议或历史证据。
 
 **当前状态**：已测试。
 
@@ -321,11 +321,11 @@
 | AU02-GAP-03 — 真实入口默认 `generate_micro_plan: true` | 已修正：普通探索默认 no-MicroPlan，候选继续路径也不请求 MicroPlan | 证据：`socket.test.ts`、`artifacts/slice-verify/au02-candidate-continuation-tauri/summary.json` |
 | AU02-GAP-04 — 缺真实 UI walkthrough | 已闭环：真实工作台可见自然探索回复和候选卡、无机械表单、可点击继续讨论、可直接手输自由追问、可点击明确采纳 | 证据：`au02-natural-exploration-no-slot-form`、`au02-candidate-continuation`、`au02-freeform-followup-after-candidate`、`au02-candidate-adoption-bridge` |
 | AU02-GAP-05 — 多轮追问缺验收 | 已闭环：真实工作台从候选 source turn 点击继续讨论，再发送普通后续追问，context 仍带 session conversation，assistant reply 反映 prior candidate context，且无 action/adoption/write | 证据：`artifacts/slice-verify/au02-candidate-multiturn-context-tauri/summary.json`；真实 LMStudio 中文质量仍归 D1 |
-| AU02-GAP-06 — 候选状态契约测试样例偏差 | 已修正：候选状态为 `not_adopted`，继续/采纳按钮语义分离 | 现役：`turnResultWire.test.ts`、`WorkspaceChat.availableActions.test.tsx` |
+| AU02-GAP-06 — 候选状态契约测试样例偏差 | 已修正：候选状态为 `not_adopted`，继续/采纳按钮语义分离 | 现役：`turnResultWire.test.ts`、`candidateActionGroups.test.ts` |
 | AU02-GAP-07 — 未采纳候选不进入阅读/事实缺反证 | 已闭环：真实工作台生成候选后不点击候选动作，打开阅读模式读取空 TOC，候选标题/简介不可见，且无 action/adoption/projection/write | 证据：`artifacts/slice-verify/au02-unadopted-candidate-no-reading-fact-tauri/summary.json`；AU-05/AU-08 后续继续覆盖已采纳投影和高风险/stale/conflict/cross-work |
 | AU02-GAP-08 — candidate fallback UI 反证 | 已闭环：真实工作台触发 malformed provider candidate payload 后，Planner fallback 候选以候选卡渲染，字段非空、`not_adopted`、无 action/adoption/write | 证据：`artifacts/slice-verify/au02-candidate-fallback-ui-tauri/summary.json` |
 | AU02-GAP-09 — 真实 LM Studio 中文质量复验 | 已闭环：同一真实工作台自然探索 driver 在 `--real-lmstudio` provider 模式下验证中文自然回复、无 JSON/代码块形态、候选语义相关，且不触发执行/采纳/写入 | 证据：`artifacts/slice-verify/au02-natural-exploration-no-slot-form-tauri-lmstudio/summary.json` |
-| AU02-GAP-10 — D2 schema/codegen 统一回归 | 历史已闭环；现役候选 wire 直接验证而非另测生成物样例 | `docs/design/schemas/foundation/candidate_direction.json`、`frontend/src/generated/foundation/candidate_direction.ts`、`turnResultWire.test.ts`、`WorkspaceChat.availableActions.test.tsx` |
+| AU02-GAP-10 — D2 schema/codegen 统一回归 | 历史已闭环；现役候选 wire 直接验证而非另测生成物样例 | `docs/design/schemas/foundation/candidate_direction.json`、`frontend/src/generated/foundation/candidate_direction.ts`、`turnResultWire.test.ts`、`candidateActionGroups.test.ts` |
 
 ---
 
@@ -333,10 +333,8 @@
 
 | 证据 | 证明了什么 | 不能证明什么 |
 |---|---|---|
-| `dialogue_gateway_test.exs` | exploration、candidate fallback、not_adopted、无表单 | 真实工作台是否可见/可点/可继续 |
+| `dialogue_planning_service_test.exs` | reply 携带候选方向、非探索 frame 机械进入 TurnResult、空文本拒绝 | 真实工作台是否可见/可点/可继续 |
 | `au02-candidate-fallback-ui` | 真实工作台遇到坏候选 payload 时渲染 Planner fallback 候选卡，字段非空、`not_adopted`、无 action/adoption/write | 真实 LLM 中文体验 |
-| `creative_exploration_loop_test.exs` | partner-like exploration、available_actions 空 | 前端输入框和候选卡交互 |
-| `planner_real_llm_test.exs` | LM Studio 下可解析 exploration | 真实页面 UI 渲染和作者可见质量 |
 | `WorkspaceChat.tsx` | 候选卡渲染、继续讨论、授权采纳入口存在 | 多轮质量和异常恢复 |
 | `turnResultWire.test.ts` | 实际候选及结果线格式接收、明确漂移 issue、原始 payload 透传 | 真实工作台渲染、操作及模型语义 |
 | `AdoptionBoundaryTest` | 候选采纳规则 | AU-02 候选卡是否能进入采纳边界 |
@@ -354,12 +352,11 @@
 
 ```bash
 # 后端探索与候选证据
-mix test apps/novel_application/test/novel_application/dialogue_gateway_test.exs
-mix test apps/novel_application/test/novel_application/creative_exploration_loop_test.exs
+mix test apps/novel_application/test/novel_application/dialogue_planning_service_test.exs
 
 # 前端候选字段契约
 pnpm --dir frontend exec vitest run src/lib/__tests__/turnResultWire.test.ts
-cd frontend && pnpm test -- socket WorkspaceChat.availableActions native-tauri-verifier
+cd frontend && pnpm test -- socket candidateActionGroups turnResultWire
 
 # 真实 Tauri 外部验收
 bash scripts/tauri_slice_verify.sh au02-natural-exploration-no-slot-form
@@ -381,13 +378,10 @@ bash scripts/quality_accept.sh au02-unadopted-candidate-no-reading-fact --surfac
 bash scripts/quality_accept.sh au02-candidate-adoption-bridge --surface tauri
 bash scripts/quality_accept.sh au02-natural-exploration-no-slot-form --surface tauri --provider lmstudio
 
-# 真实 LM Studio 局部证据
-mix test --include real_llm apps/novel_application/test/novel_application/planner_real_llm_test.exs
-
 # schema/codegen 契约回归
 pnpm --dir frontend codegen:schemas
 pnpm --dir frontend typecheck
-pnpm --dir frontend exec vitest run src/lib/__tests__/turnResultWire.test.ts src/lib/__tests__/candidateSelection.test.ts src/components/WorkspaceChat.availableActions.test.tsx
+pnpm --dir frontend exec vitest run src/lib/__tests__/turnResultWire.test.ts src/lib/__tests__/candidateSelection.test.ts src/lib/candidateActionGroups.test.ts
 mix codegen.enums --check
 ```
 

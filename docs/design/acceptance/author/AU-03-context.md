@@ -77,7 +77,7 @@
 - trace 标记 `current_work` 来源；
 - 若作品背景更新，下一轮使用最新背景。
 
-**当前证据**：`WorkspaceContext.fetch_workspace_info/1` 从 `works` 读取 title / genre / core_selling_point / target_reader / tone_preference；`dialogue_gateway_real_loop_test.exs` 覆盖最新 Work snapshot 与 active session transcript 分层；`bash scripts/tauri_slice_verify.sh au03-current-work-context-ssot` 与 `bash scripts/tauri_slice_verify.sh --real-lmstudio au03-current-work-context-ssot` 证明真实工作台打开历史只读会话后返回 active session，下一轮 provider prompt 使用最新 Work 背景和当前 active session transcript，未带入历史旧设定。
+**当前证据**：`WorkspaceContext.fetch_workspace_info/1` 从 `works` 读取 title / genre / core_selling_point / target_reader / tone_preference；`workspace_context_test.exs` 覆盖最新 Work snapshot 读取与 active session transcript 分层（原 `dialogue_gateway_real_loop_test.exs` 已退役）；`bash scripts/tauri_slice_verify.sh au03-current-work-context-ssot` 与 `bash scripts/tauri_slice_verify.sh --real-lmstudio au03-current-work-context-ssot` 证明真实工作台打开历史只读会话后返回 active session，下一轮 provider prompt 使用最新 Work 背景和当前 active session transcript，未带入历史旧设定。
 
 **当前状态**：已验收。剩余仅是作品档案侧栏展示更细粒度最新背景的 AU-12/档案视图联动，不阻塞本场景的上下文主链。
 
@@ -96,7 +96,7 @@
 - AI 回复可引用最近对话；
 - 这只作用于当前 active session 或明确选定的上下文范围。
 
-**当前证据**：`WorkspaceContext.interaction_recorder/0` 写入 `interactions`；`WorkspaceContext.context_fetcher_with_query/0` 按 active `session_id` 读取最近 transcript；`dialogue_gateway_real_loop_test.exs` 覆盖同 session 第二轮 prompt 历史 messages、跨 session transcript 不串、长会话最近窗口；`au03-current-work-context-ssot` 真实 Tauri/LMStudio 证明 active session transcript 进入 provider request 且历史 session transcript 未泄漏。
+**当前证据**：`WorkspaceContext.interaction_recorder/0` 写入 `interactions`；`WorkspaceContext.context_fetcher_with_query/0` 按 active `session_id` 读取最近 transcript；`workspace_context_test.exs` 覆盖 active session transcript 隔离与跨 session 不串（原 `dialogue_gateway_real_loop_test.exs` 已退役）；`au03-current-work-context-ssot` 真实 Tauri/LMStudio 证明 active session transcript 进入 provider request 且历史 session transcript 未泄漏。
 
 **当前状态**：已验收。搜索命中 turn 定位不属于本场景，仍登记在 SC-AU03-C3。
 
@@ -115,7 +115,7 @@
 - AI 回复引用来源，而不是编造；
 - 已归档/不可召回记忆默认不进入普通上下文。
 
-**当前证据**：`WorkspaceContext.context_fetcher_with_query/0` 调用 `MemoryRecallRepo.recall/3` 并写 `MemoryReferenceLog`；`workspace_context_test.exs` / `dialogue_gateway_real_loop_test.exs` 覆盖 confirmed recallable memory 进入 prompt 和 trace；`au03-context-source-ui` 证明真实工作台 why 面板展示 memory 来源；跨 AU-09 的 `au09-au03-session-memory-layering` 证明 active session / historical session / governed memory 分层且历史 transcript 不伪装成 memory。
+**当前证据**：`WorkspaceContext.context_fetcher_with_query/0` 调用 `MemoryRecallRepo.recall/3` 并写 `MemoryReferenceLog`；`workspace_context_test.exs` 覆盖 confirmed recallable memory 进入 context；`au03-context-source-ui` 证明真实工作台 why 面板展示 memory 来源；跨 AU-09 的 `au09-au03-session-memory-layering` 证明 active session / historical session / governed memory 分层且历史 transcript 不伪装成 memory。
 
 **当前状态**：已验收（AU-03 视角的 recall-to-context 与来源可见）。完整记忆生命周期、状态机和 developer replay 归 AU-09/AU-07 继续闭环。
 
@@ -444,8 +444,8 @@
 
 | 场景 ID / 名称 | 设计期望 | contract / invariant | 相关实现入口 | 局部测试证据 | 真实页面外部自动化验收证据 | 当前状态 | 设计偏差 | 缺口类型 | 优先级 | 建议 checkpoint / slice |
 |---|---|---|---|---|---|---|---|---|---|---|
-| SC-AU03-A1 最新基础背景 | 使用当前 Work 最新 title/genre/设定，不用旧 Workspace | `WorkService`；`WorkspaceContext`；AU03-I4 | `WorkspaceContext.fetch_workspace_info/1` | `dialogue_gateway_real_loop_test.exs` | `au03-current-work-context-ssot`；`--real-lmstudio` 同 slice | 已验收 | 无 | 无 | closed | `AU03-current-work-archive-evidence-entry` |
-| SC-AU03-A2 当前会话最近对话 | active session 第二轮可引用第一轮 | `interactions`；`session_id` transcript；AU03-I4 | `context_fetcher_with_query/0` | `dialogue_gateway_real_loop_test.exs` | `au03-current-work-context-ssot` | 已验收 | 无 | 无 | closed | 同上 |
+| SC-AU03-A1 最新基础背景 | 使用当前 Work 最新 title/genre/设定，不用旧 Workspace | `WorkService`；`WorkspaceContext`；AU03-I4 | `WorkspaceContext.fetch_workspace_info/1` | `workspace_context_test.exs` | `au03-current-work-context-ssot`；`--real-lmstudio` 同 slice | 已验收 | 无 | 无 | closed | `AU03-current-work-archive-evidence-entry` |
+| SC-AU03-A2 当前会话最近对话 | active session 第二轮可引用第一轮 | `interactions`；`session_id` transcript；AU03-I4 | `context_fetcher_with_query/0` | `workspace_context_test.exs` | `au03-current-work-context-ssot` | 已验收 | 无 | 无 | closed | 同上 |
 | SC-AU03-A3 已确认记忆/伏笔 | confirmed memory 进入 prompt/trace，历史 transcript 不伪装成 memory | `MemoryRecallRepo`；`ContextSourceRef`；AU03-I3 | `WorkspaceContext.context_fetcher_with_query/0` | `workspace_context_test.exs` | `au03-context-source-ui`；`au09-au03-session-memory-layering` | 已验收 | 无 | 无 | closed | AU-09 lifecycle 继续覆盖完整记忆状态机 |
 | SC-AU03-A4 当前开放行为 | open behavior / pending confirmation 进入上下文 | `behavior_summary`；AU03-I4 | `WorkspaceContext.fetch_behavior_summary/2`；`DialogueContext.to_prompt_text/1` | `workspace_context_test.exs`；`context_grounding_test.exs` | `au06-single-active-confirmation` | 已验收 | 完整 terminal replay/ledger 归 AU-06/AU-07 | closed / cross-reference | closed | 保持 AU-06 回归；terminal replay 走 AU-07 owner |
 | SC-AU03-B1 空作品诚实不知道 | 无 context 时不编造事实 | AU03-I2 | `ContextAssembler` / prompt builder | `context_grounding_test.exs` | `au11-missing-workstate-policy` 作为 missing WorkState cross evidence | 已测试 | 完整 empty/no-facts 真实 UI/LLM 反证仍不足 | 补验收（完整矩阵） | P1 | 空作品真实 LLM 反证 |
@@ -457,7 +457,7 @@
 | SC-AU03-C4 历史只读回看 | 退出会话只读，不恢复 loading/action/confirmation | `show/2` read_only；AU03-I5 | `WorkSessionService.show/2`；`WorkspaceChat` 只读视图 | service/controller/component tests | `au03-session-history-readonly` | 已验收 | 无 | 无 | closed | `AU03-session-history-readonly.md` |
 | SC-AU03-C5 归档会话 | archived 默认隐藏，不删 transcript，可搜索回看 | `archive/2`；AU03-I6 | `WorkSessionService.archive/2`；会话列表归档按钮 | `workspace_context_test.exs` 覆盖 archived context filter | `au03-archive-session-filter` | 已验收 | 无 | 无 | closed | `AU03-current-work-archive-evidence-entry` |
 | SC-AU03-C6 从历史继续 | 创建新 active branch，记录 source refs，不改旧 transcript | `source_session_ref` / `source_turn_ref`；AU03-I7 | `handleBranchFromReadOnlySession` | service/controller/component tests | `au03-branch-from-history` | 已验收 | 无 | 无 | closed | `AU03-branch-from-history.md` |
-| SC-AU03-D1 历史 transcript 冻结，背景最新 | 历史内容不被重写，当前背景仍取最新 Work | AU03-I4/I5 | read-only session + context fetcher | `dialogue_gateway_real_loop_test.exs` | `au03-session-history-readonly`；`au03-current-work-context-ssot` | 部分实现 | 同屏作品背景面板/完整 replay 未闭环 | 补验收 | P2 | AU-12 profile + AU-07 replay 联动 |
+| SC-AU03-D1 历史 transcript 冻结，背景最新 | 历史内容不被重写，当前背景仍取最新 Work | AU03-I4/I5 | read-only session + context fetcher | `workspace_context_test.exs` | `au03-session-history-readonly`；`au03-current-work-context-ssot` | 部分实现 | 同屏作品背景面板/完整 replay 未闭环 | 补验收 | P2 | AU-12 profile + AU-07 replay 联动 |
 | SC-AU03-D2 archived 不默认进 context | archived transcript 不进普通 prompt，显式引用另行标明 | AU03-I6 | `context_fetcher_with_query/0` | `workspace_context_test.exs` | `au03-archive-session-filter` | 已验收 | 显式引用 archived source 还缺产品路径 | 补实现 | P1 | AU-07/AU-09 source reference checkpoint |
 | SC-AU03-D3 切换作品不串上下文 | work/session/context 均按当前 Work 隔离 | SU-02 isolation；AU03-I4 | work switch runtime + `WorkspaceContext` | SU-02/AU-09 tests | SU-02 隔离 slices；`au09-cross-work-memory-isolation`；`au09-au03-session-memory-layering` | 已验收 | AU-03 会话列表专属矩阵可细化 | 补验收 | P2 | 会话列表 cross-work matrix |
 | SC-AU03-E1 作者可见来源 | why 中区分 Work/session/memory/archived/behavior 来源 | `ContextSourceRef`；AU03-I3 | `TraceWriter` / `TraceSummaryView` | trace summary tests | `au03-context-source-ui` | 已验收 | archived/behavior 来源未覆盖 | 补实现 | P1 | AU-07 source detail |
@@ -526,7 +526,7 @@ bash scripts/tauri_slice_verify.sh au09-au03-session-memory-layering
 | `context_grounding_test.exs` | ContextAssembler 可组装 snapshot/conversation/memory stub；空 context 不编造 stub 事实 | 真实 UI/LLM 空作品文案 |
 | `au11-missing-workstate-policy` | 真实 Tauri 工作台在仅有标题、缺章节/正文/人物状态的 work 下显式记录 WorkState missing，assistant 要求补材料且不声称已读当前章，why 可见 missing，no tool/adoption/write | 完整 empty/no-facts、work-only 和 fetcher failure UI/LLM 矩阵 |
 | `workspace_context_test.exs` | interactions 可形成 conversation_summary；active session transcript 隔离；archived session transcript 默认不进 ordinary context；memory recall 可进入 context | 显式引用 archived source 的产品路径 |
-| `dialogue_gateway_real_loop_test.exs` | 最新 Work snapshot、同 session 最近对话和跨 session transcript 隔离进入 provider prompt | 会话级 replay UI |
+| `au03_context_turn_matrix_test.exs` | context 读取故障/非 ok/部分失败的真实 unavailable 语义、跨作品切换与恢复、真实空集合不推导零章 | 真实页面 provider prompt 组装 |
 | `ReplayService` / E2E replay | replay 可不调 provider | 会话级 UI 和 trace 页面 |
 | `au03-current-work-context-ssot` | 真实工作台历史只读返回 active 后，最新 Work snapshot 与 active transcript 进入下一轮 prompt，历史 transcript 不替代当前事实；real LMStudio 变体验证真实 provider 请求 | 同屏作品背景面板和完整 replay |
 | `au03-archive-session-filter` | 真实工作台可归档历史会话、默认列表隐藏 archived、显式搜索找回并只读打开，普通 context 默认排除 archived transcript 有局部测试 | 显式引用 archived source 进入 prompt 和 trace |
@@ -556,8 +556,7 @@ bash scripts/tauri_slice_verify.sh au09-au03-session-memory-layering
 # 局部证据
 mix test apps/novel_application/test/novel_application/context_grounding_test.exs
 mix test apps/novel_persistence/test/novel_persistence/workspace_context_test.exs
-mix test --include integration apps/novel_application/test/novel_application/dialogue_gateway_real_loop_test.exs
-pnpm --dir frontend test -- native-tauri-verifier.test.mjs
+mix test apps/novel_application/test/novel_application/au03_context_turn_matrix_test.exs
 
 # 文件级质量入口
 bash scripts/quality_accept.sh au03-session-new-active --surface tauri

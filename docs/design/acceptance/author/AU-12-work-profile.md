@@ -154,7 +154,7 @@
 
 ```bash
 mix test apps/novel_application/test/novel_application/work_archive_service_test.exs apps/novel_web/test/novel_web/channels/workspace_channel_work_profile_test.exs
-pnpm --dir frontend test -- native-tauri-verifier.test.mjs socket.test.ts structure_panel.test.ts
+pnpm --dir frontend test -- socket.test.ts structure_panel.test.ts
 bash scripts/tauri_slice_verify.sh au12-work-profile-overview
 bash scripts/tauri_slice_verify.sh au12-work-profile-status-isolation
 bash scripts/tauri_slice_verify.sh au12-correction-intent-roundtrip

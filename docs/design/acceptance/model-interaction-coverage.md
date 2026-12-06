@@ -143,7 +143,7 @@
 
 现役 20 条冻结讨论原文继续复用 `scripts/lib/native_ui/fixtures/r03-discussion-author-inputs.json`，原文件不改。新增 `r03-interleaved-author-inputs.json` 只存该链实际需要的 A/B/回答/后继核对/取消 5 条作者原文、哈希和观察目标，复用同一 `b87-author-inputs/v1` 结构及纯校验 owner 的显式条数参数，不增加模型或协议。capture 在窗口操作前封存两份输入并验证逐字哈希；driver 只消费封存副本，失败后不得换材料、加轮次或改维护阈值。
 
-**后端换代的存在性审计**：`tauri_slice_verify.sh` 已独占 BEAM 启动/进程树回收，`native_ui_wait.mjs` 已独占分型等待、owned PID 与健康监督，但均没有后端重启入口。只在这两个 owner 增加一次受控换代：ready 增 `backend_owner`（真实 runner/backend PID 与本批 DB realpath）；请求/准入/监督确认/完成四份 `native-backend-restart/v1` 事实复用现有批次文件边界，逐份绑定 run_ref、request_id、活动 restore wait_id 与旧 PID。driver 只能请求，不能 spawn/kill BEAM；runner 在监督已确认的唯一恢复窗口内复用同一启动函数、同 env/同隔离 DB，既不重跑外层 seed，也不覆盖首次 runtime facts。只有新真实 PID、实际 health 200、同 DB 文件身份和新进程白名单 runtime facts 一致时才产生完成事实；其它进程继续监督，普通 restore 不获得后端健康豁免。`native_ui_wait.readBackendRestartReceipt(dir)` 统一核四份记录、原等待账、实际 runtime 文件哈希和 DB 身份，driver 与事后 oracle 共同消费；事后核验不要求 cleanup 后 PID 仍活，也不声称当前健康。测试放现役 `native_ui_wait.test.mjs`；协议只属外部验收，不新增产品状态或恢复框架。
+**后端换代的存在性审计**：`tauri_slice_verify.sh` 已独占 BEAM 启动/进程树回收，`native_ui_wait.mjs` 已独占分型等待、owned PID 与健康监督，但均没有后端重启入口。只在这两个 owner 增加一次受控换代：ready 增 `backend_owner`（真实 runner/backend PID 与本批 DB realpath）；请求/准入/监督确认/完成四份 `native-backend-restart/v1` 事实复用现有批次文件边界，逐份绑定 run_ref、request_id、活动 restore wait_id 与旧 PID。driver 只能请求，不能 spawn/kill BEAM；runner 在监督已确认的唯一恢复窗口内复用同一启动函数、同 env/同隔离 DB，既不重跑外层 seed，也不覆盖首次 runtime facts。只有新真实 PID、实际 health 200、同 DB 文件身份和新进程白名单 runtime facts 一致时才产生完成事实；其它进程继续监督，普通 restore 不获得后端健康豁免。`native_ui_wait.readBackendRestartReceipt(dir)` 统一核四份记录、原等待账、实际 runtime 文件哈希和 DB 身份，driver 与事后 oracle 共同消费；事后核验不要求 cleanup 后 PID 仍活，也不声称当前健康。该等待/监督协议不另建专属测试入口，由实际 driver 与事后 oracle 直接消费；协议只属外部验收，不新增产品状态或恢复框架。
 
 ### 5.2 冻结动作顺序与独立预期
 
@@ -206,7 +206,7 @@ C 发送前开启只读 registry 窗口，所有业务请求正常透传。drive
 
 B71 live 的 provider 参数、预检和清理由现有 batch/tauri runner 负责，消费已有 request_cost_runtime_recipe 的真实 Splash 配置及运行时事实，不能仅把 Strata 标签改名，不对外部 Splash 发 load/unload/stop。已有同请求 IR.refs.base_refs 与实际 Observation 来源是唯一 Base/探索证据；若日志尚未保留本字段，应在现役日志投影 owner 补真实值，缺证不得从 Scope.source_refs、累计会话 refs 或模型自报反推。真实模型和原生工作统一串行，由本批原 owner 管理，任何失败均保留首份证据。
 
-B29 与 G2 的参数冻结共同复用 validatePreregistrationFile、assertManifestRuntime 和唯一 splashRuntime 读口；每个实际 caller 显式固定自身 scenarioId（G2 为 b82-g2，B29 为 b29-r03-candidate），不能由外来文件放宽。B29 的 B29_NATIVE_PREREGISTRATION 经原 runner 校验后复制至既有 preregistration.json，与 B29_NATIVE_MODE=r03-candidate 一起形成事实边界。新增的 authoring_character_candidate_evidence 是纯目标判据 owner：旧 B29 的 candidateFacts/stateChecks/zeroWriteBetween/候选字段规则整体迁入，新旧入口共用，IO 仍在原 owner；新 native_b29_evidence.test.mjs 核既定正反例，无新 reader/框架。人物 source 指纹由同一已有 SQL 读口补齐 updated_at 原字段后，以真实 before 行的八字段规范独立核对，不以候选或观察指纹生成预期；正文/权威角色的 before/after 完整事实同样独立核对。
+B29 与 G2 的参数冻结共同复用 validatePreregistrationFile、assertManifestRuntime 和唯一 splashRuntime 读口；每个实际 caller 显式固定自身 scenarioId（G2 为 b82-g2，B29 为 b29-r03-candidate），不能由外来文件放宽。B29 的 B29_NATIVE_PREREGISTRATION 经原 runner 校验后复制至既有 preregistration.json，与 B29_NATIVE_MODE=r03-candidate 一起形成事实边界。新增的 authoring_character_candidate_evidence 是纯目标判据 owner：旧 B29 的 candidateFacts/stateChecks/zeroWriteBetween/候选字段规则整体迁入，新旧入口共用，IO 仍在原 owner；既定正反例由真实 B29 原生验收与独立核对承担，不另建测试入口，无新 reader/框架。人物 source 指纹由同一已有 SQL 读口补齐 updated_at 原字段后，以真实 before 行的八字段规范独立核对，不以候选或观察指纹生成预期；正文/权威角色的 before/after 完整事实同样独立核对。
 
 G2 已有真实观察→下一次请求的核验从其私有 pageCheck 整体迁入既有 authoring_call_evidence.observationNextRequestEvidence，保留原 call/output/canonical/request 身份、顺序、完整 Observation 与 refs 判据；G2 和 B29 同用此唯一纯规则。原私有实现与 helper 退役，不新增 reader/解析器或第二份匹配。沿原 G2 反例及 B29 独立来源反例验证，不从候选结果构造读取预期。
 

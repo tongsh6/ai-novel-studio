@@ -173,7 +173,6 @@ mix test apps/novel_application/test/novel_application/memory_management_service
 mix test apps/novel_web/test/novel_web/controllers/memories_controller_test.exs
 mix test apps/novel_application/test/novel_application/context_grounding_test.exs
 mix test apps/novel_persistence/test/novel_persistence/workspace_context_test.exs
-pnpm --dir frontend test -- --run frontend/slice-verify/native-tauri-verifier.test.mjs
 ```
 
 本轮只改外部验收 driver/verifier、quality manifest 和 docs/tasks，不改 TurnResult / tool / artifact / adoption / production 主链代码；因此 I1/I2/I3 scenario invariants 不新增为本 checkpoint 必跑项。若后续 AU-09 P1 改主链，再按项目规则补跑。

@@ -167,8 +167,70 @@ Web：两套非采纳确认接管测试前态、setup、授权来源、等待辅
 
 基线 94359878，开工已有 585 个变化路径，保护 B94 CP3-R1 并行迁移。项目画像为未发布研发阶段，内部无兼容承诺，作者内容必须保留。实际 producer/consumer 核查：dev/prod 均开启真实 persistence；短动作已有 AuthorActionCommit，工具确认及质量修订已有 AuthorActionAdmission，预算与报告裁决已有真实回执 owner。原 WorkspaceChannel 仍为无持久化测试保留采纳/编辑/放弃/方向/采纳确认的第二执行路径，并维护内存幂等账本、current_turn_id/active_behavior 镜像、缓存 source 查找、执行后 best-effort 回执写入。这些状态在真实持久事务之外不能作为授权事实。
 
-整族删除 Channel 非持久动作分流、缓存授权、当前行为/轮次镜像、内存账本及其 lookup/record/key helper、ActionIdempotencyService.record 事后写回执、payload-only digest 和 legacy 受理/回放分支。当前短动作经 AuthorActionCommit，持久写端口不可用时明确失败而非模拟成功；实际回执 lookup 不因测试配置关闭，缺失/不支持的受理版本不能授权重放或重执行。保留现有真实语义摘要、DB 唯一约束、事务内来源/权限/业务效果/回执验证、AgentRun 运行与实际投影、只读候选继续讨论及其会话结果缓存。AuthorQuestionRepo 独立回复事务仍实际使用 AuthorActionReceiptRepo.record，故保留该仓储入口。历史原始记录与作者内容不改写、不删除、不猜测其存在量；旧版本动作被重传时返回明确错误。这是当前运行边界前向收敛，不是历史数据迁移。未处理 DialogueGateway 的其他直接调用路径、BehaviorState codec、其余全局 persistence 注入或 B94 供给机制。
+整族删除 Channel 非持久动作分流、缓存授权、当前行为/轮次镜像、内存账本及其 lookup/record/key helper、ActionIdempotencyService.record 事后写回执、payload-only digest 和 legacy 受理/回放分支。当前短动作经 AuthorActionCommit，持久写端口不可用时明确失败而非模拟成功；实际回执 lookup 不因测试配置关闭，缺失/不支持的受理版本不能授权重放或重执行。保留现有真实语义摘要、DB 唯一约束、事务内来源/权限/业务效果/回执验证、AgentRun 运行与实际投影、只读候选继续讨论及其会话结果缓存。AuthorQuestionRepo 独立回复事务仍实际使用 AuthorActionReceiptRepo.record，故保留该仓储入口。历史原始记录与作者内容不改写、不删除、不猜测其存在量；旧版本动作被重传时返回明确错误。这是当前运行边界前向收敛，不是历史数据迁移。未处理 BehaviorState codec、其余全局 persistence 注入或 B94 供给机制（DialogueGateway 其余直接调用路径已于 W4 第二批整族退役，见下节）。
 
 测试同步删除旧 socket 模拟采纳/方向矩阵、内存幂等账本测试和无消费者的行为镜像自证；真实持久化 adoption/confirmation/direction commit 的独立正负例保留。既有 v3 测试改为实际持久会话中仅缓存候选/方向不得授权；旧回执缺版本测试改为明确拒绝且原记录不变、不新增 run；重传使用实际 receipt，保留真实并发竞态测试，不再通过关闭持久化来制造 precheck miss。五个生产代码模块（不计仓储文档注释）净减约 528 行，六份测试文件相对本轮开工净减 925 行（其中 confirmation_acceptance 相对开工 1350 行净减 4，不能把上一轮归并重复计入）。本批净减约 1453 行，不新增文件、机制或兼容层。
 
 验证：开发及测试环境增量 mix compile --warnings-as-errors 通过；现役 ActionRoundtrip 24/24 实际无启动执行通过，五个受影响 Web 测试模块仅在 ExUnit autorun=false、Repo 未启动状态编译加载；修复旧 socket 变量的编译警告。正式持久动作的集成与桌面效果未实际执行，不代签验收。无新增数据库、worktree、实模调用或混合提交。下一批 W4 审查同样从现役持久化 owner 与实际作者消费出发，优先彻底退役独立旧执行/状态镜像族；保护真实读写、失败恢复和历史证据，不回到逐测试字面量清理。
+
+### W4 第二批：DialogueGateway 退役与执行/持久化职责统一（2026-12-06）
+
+**代码层已落地**：`NovelApplication.DialogueGateway` 整模块删除（165 行），与 B94 请求供给主链同提交 `32e26fb1`（"退役 DialogueGateway、NovelDomain ToolRequest/ToolResult 及无现役消费者的守卫与替身"）。核对职责迁移：对话执行入口统一为 `DialoguePlanningService.plan_agent_run/1..3` + AgentRun 生命周期（`WorkspaceChannel` 仅路由）；结果持久化统一为 `TurnInteractionService.persist_trace/4`、`record_result/4`、`trace_to_attrs/3`，经 `InteractionLifecycle` 归一 jsonable、状态与回执；同步删除 `dialogue_gateway_test.exs`（176 行）。全仓现役源码零 `DialogueGateway` 引用，`MIX_ENV=test mix compile --warnings-as-errors` 通过。保留真实业务边界：`confirm_before_execute` 只是动作类型字符串、由 `AuthorActionConfirmation` → `AuthorActionCommit`/`AuthorActionDecision` 受理；`DialogueFrame.validate/1`、`TurnExecutionService` 工具执行、`AuthorQuestionRepo` 回复事务不变。
+
+**外层收口（本批实际执行）**：删除实现后同步修正验收与运维文档中指向已删模块/测试的证据引用，避免把已退役测试当作现役"当前证据"：
+- `quality/invariants/README.md`：I3 主链入口由 `DialogueGateway.handle_input` 改为现役 `WorkspaceChannel → DialoguePlanningService → AgentRun`。
+- 验收文档 13 份：AU-01/02/03/04/05/06/07/09/12、SU-02/03、acceptance README、E2E-01、model-interaction-coverage。逐处把"当前证据"中的 `dialogue_gateway_test.exs`、`v3_full_chain_test.exs`、`dialogue_gateway_real_loop_test.exs`、`planner_real_llm_test.exs`、`creative_exploration_loop_test.exs`、`slice_verify_test.exs`、`native-tauri-verifier.test.mjs`、`WorkspaceChat.availableActions.test.tsx` 替换为已核实的现役承担者（`dialogue_planning_service_test.exs`、`turn_interaction_service_test.exs`、`trace_replay_service_test.exs`、`planner_provider_failure_message_test.exs`、`au03_context_turn_matrix_test.exs`、`workspace_context_test.exs`、`candidateActionGroups.test.ts`、`UICards.candidateArtifactActions.test.tsx`、`traceSummaryView.test.ts`、`assistantDisplayName.test.ts`）；无可证明替代处明确标注"已退役、不再构成现役证据"；删除会直接失败的 `mix test`/`pnpm test` 命令及不存在的 `novel_e2e` 应用路径；`Planner.parse_json_retry/3` 等已删符号同步清理。
+- 历史保留：`docs/design/adr/`、`docs/design/contracts/`、`docs/project-ledger.md`、`docs/product/user-journeys.md` 中的 `DialogueGateway` 历史决策/交付记录不改写；E2E-01 头部新增 2026-12-06 证据锚点，统一声明已退役应用与测试仅作历史记录。
+
+**验证边界**：本轮只做文档/证据一致性收口，未改产品实现。实际执行：验收文档失效引用盘点（`_test.exs`/`.test.mjs`/`.test.ts` 三类）复跑，剩余命中均为显式"已退役"标注或被头部统一声明覆盖；涉及路径 `git diff --check` 通过。**未执行**：数据库集成测试与桌面原生验收——`config/test.exs` 要求外层 `test_env` 显式分配 `NOVEL_DB_PATH`，且工作树存在并行执行者在 `author_question` 链路的未提交改动（`author_question_repo.ex`、`author_question_service.ex`、`dialogue_planning_service.ex`、`turn_interaction_service.ex` 等），当前不构成干净候选。上述由后续干净候选单独承担，不据此宣称 W4 第二批验收通过。本轮无新增数据库、工作树或外部模型调用，未触碰、未 stage 并行执行者的改动。
+
+### 2026-12-06 文档与实现一致性：schema codegen 章节收口
+
+`docs/design/tech-stack/09-schema-codegen.md` §6「Contract test」声明了两个 CI 必跑测试（`schema_consistency_test.exs`、`schema.test.ts`），实际全仓不存在；现役一致性与跨端字段约束由 codegen 漂移检查直接保证（`mix codegen.enums --check`、`pnpm codegen:schemas` + `git diff src/generated`，见 `.github/workflows/ci.yml`）。按「不再为已由生成机制保证的约束建第二层验证」删除契约测试示例，§7 改为现役 CI 实况，§8 演化纪律与 §9 历史 TBD 同步标注。验证：章节表格列数、涉及路径 `git diff --check` 通过，CI 中确无 schema contract test 任务。
+
+### W4 第三批候选：测试专用 persistence 注入族（已盘点，被并行 WIP 阻塞）
+
+盘点结论：产品代码有一套只可能在 test 配置下触发的执行路径，构成「为测试方便保留额外路径」的残余：
+
+- `config/dev.exs` / `config/prod.exs` 均为 `inject_real_persistence: true`，`config/test.exs` 为 `false`；`NovelApplication.inject_persistence?/0` 与 `WorkspaceChannel.real_persistence_enabled?/0` 读取同一开关。
+- 25 个 `NovelApplication.persistence_*` 注入函数在开关为 false 时返回 nil；`TurnInteractionService.call(nil, :receive, attrs)` 会**伪造成功回执**（`source_turn_ref: attrs.turn_id`），其余操作返回 `{:ok, :not_configured}` 静默成功——真实环境不可达，只在测试关闭注入时可达。
+- 影响面：17 个测试文件使用 `Application.put_env(:novel_web, :persistence, ...)`。
+
+裁撤方向（整族，不拆）：删除开关与 nil 分支，产品恒用真实 persistence；测试改为真实 Sandbox 持久化，删除「未配置即成功」语义。前置条件：需在干净候选上实施并可跑数据库测试；当前 `novel_application.ex`、`turn_interaction_service.ex` 正被并行执行者的 `author_question` 链路改动占用，本批不动。
+
+同期核实保留项：`BehaviorState.from_map/1` 的 legacy lifecycle/resolution 兼容读的是已持久化历史 `turn_result`（`adoption_confirmation` 从 source turn 的 `behavior_state.active` 恢复），有真实作者数据消费者，按数据保护红线保留；`MemoryLog` 是现役 transcript 核心；`AuthorActionReceiptRepo` 已无 legacy/compat 分支。
+
+跨任务发现（不在 B80 实施）：`docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md` 仍写「测试归现 `native_b33_evidence.test.mjs`」，该文件已随退役递归测试删除，属 B87 现役契约，由 B87 责任域修正。全仓 `native-tauri-verifier.test.mjs` 等历史引用集中在 `tasks/slices/*`、`docs/project-ledger.md` 等历史任务与台账，按历史证据不改写。
+
+### 2026-12-06 W4 验收前置核查：干净候选被暂停会话 WIP 阻塞
+
+为取得 W4 第二批（DialogueGateway 退役）的验收基线，先验证工作树中暂停会话的 `author_question` WIP 是否可提交。使用现役 `scripts/lib/test_env.sh` 的 `novel_test_db_prepare` 在授权临时库中实际运行三个受影响文件：
+
+- 命令：`bash -c 'source scripts/lib/test_env.sh && novel_test_db_prepare --quiet && MIX_ENV=test mix test author_question_roundtrip_test.exs turn_interaction_service_test.exs b81_cp2_session_derivation_test.exs'`
+- 结果：**50 tests / 1 failure**（run `860f1a7678355c4e`，证据 `artifacts/w4-wip-verify-20261206-3/`，`scope_removed=true`、`database_claims=1`，临时库及其 sidecar 已回收）。
+
+唯一失败是暂停会话**新增**的断言「准备之后的采纳处置由同一当前状态供应给实际判断与目标目录」（`turn_interaction_service_test.exs:135-150`）：测试期望判断阶段消费最新持久化的 `pending_adoptions`（new-artifact）与已处置项，实际仍返回准备阶段快照（old-artifact）。核对 `dialogue_planning_service.ex` 的 `judgment_scope/2` 与 `TurnInteractionService.context_payload/2`，二者均从准备阶段 `context.interaction_state` 派生，没有从持久化重读 adoption 状态的实现；`InteractionLifecycle` 也没有 adoption 读取操作。属**测试先行、实现未做**。
+
+该缺口属 B94 有界上下文供给语义，不是 B80 裁撤范围；且其自然实现路径会新增一个 `persistence_*` 注入函数（与 W4 第三批要裁撤的 `inject_persistence?` 族方向相反）。因此：暂停会话 WIP 不可提交，工作树不构成 W4 验收所需的干净候选，W4 第二批数据库集成与桌面原生验收继续挂账。本轮未修改该 WIP 的任何文件、未 stage/提交，未在干净基线外制造验收证据。
+
+### 2026-12-06 大族普查结论：便宜删除阶段已结束
+
+在 W4 验收被暂停会话 WIP 阻塞后，按「扇出优先」重新普查可整族裁撤对象，用确定性判据逐项验证，结论如下。
+
+| 判据 | 扫描范围 | 结果 |
+|---|---|---|
+| 零外部引用生产模块 | 全部 `apps/*/lib`（全限定名+短名双匹配，排除 Mirage） | 仅 12 个 `NovelFoundation.Enums.*` 枚举，且其中 11 个有 JSON SSOT、1 个（`projection_refresh_status`）连 SSOT 都没有；后端零引用、前端 generated 零消费 |
+| 孤儿验收入口 | 47 个 `scripts/native_*.mjs` 对 34 个现役场景 + 脚本/文档引用 | 0 个孤儿；每个入口至少 1 处真实引用 |
+| 纯自证测试（不触及任何生产模块） | 全部 `*_test.exs` | 0 个 |
+| evidence 模块重复 | 15 个 `authoring_*_evidence.mjs` | 251 个导出函数几乎无重名，各有独立业务判据，非复制粘贴 |
+| 重复层间测试 | 全仓测试标题归一化比对 | 20 组跨文件重复；最大族为 provider conformance 矩阵（Splash/Strata 约 300 行结构重复，Anthropic/DeepSeek/LM Studio 同类），可收敛约 1,000 行 |
+| 同一事实多权威来源 | 采纳状态写入/读取链 | 单一读取 owner `WorkSessionRepo.adoption_state` + `InteractionLifecycle` 归一，结构已收敛 |
+| 巨型模块职责 | `agent_run_server` 3684、`turn_execution_service` 3402、`adoption_repository` 2900、`adoption_workflow` 2840、`workspace_channel` 2569、`dialogue_planning_service` 2547、`pending_artifact_workflow` 2516 | 属 B78 登记的存量职责债务，受 B87 R17 约束，非 B80 可直接删除对象 |
+
+**结论**：B80 已完成的大族收敛后，剩余项都不再是「明确冗余、删了就有确定收益」的对象。当前剩余可收敛项分三类：
+
+1. **需设计授权**：12 个零引用枚举镜像（删 `docs/design/schemas/foundation/enums/*.json` 或改 codegen 范围，涉及设计 SSOT）。
+2. **需测试重构**：provider conformance 矩阵合并（约 1,000 行，属 W3「同一义务归最合适 owner」方向，需真实跑测试验证）。
+3. **受主线约束**：B78 巨型模块职责债务（B87 R17 后）。
+
+这意味着继续在 B80 内寻找「大族」的边际收益已经很低；更有价值的推进是：完成已删机制的验收闭环（W4）、或取得上面第 1/2 类之一的授权。本轮只做只读普查与结论登记，未改产品代码、未删测试、未新建数据库或工作树。

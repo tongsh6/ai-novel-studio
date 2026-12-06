@@ -191,11 +191,11 @@
 | 场景 ID / 名称 | 设计期望 | Contract / invariant | 相关实现入口 | 局部测试证据 | 真实页面外部自动化验收证据 | 当前状态 | 设计偏差 | 缺口类型 | 优先级 | 建议 checkpoint / slice |
 |---|---|---|---|---|---|---|---|---|---|---|
 | SC-SU03-A1 默认显示名 | 未设置时 AI 消息、欢迎消息和 thinking 使用稳定默认名 `AI` | SU03-I4 | `assistantDisplayName.ts`、`WorkspaceChat.tsx` | `assistantDisplayName.test.ts` | `su03-assistant-display-name` summary | 已验收 | 无 | 无 | P0 | 保持回归 |
-| SC-SU03-A2 所有 AI 展示面统一使用显示名 | 主工作台、历史消息、thinking 同步使用同一显示名；canonical role 不变 | SU03-I2 | `assistantRoleLabel`、`WorkspaceChat` message/thinking render | `assistantDisplayName.test.ts`、`native-tauri-verifier.test.mjs` | `su03-assistant-display-name` summary | 已验收 | 无 | 无 | P0 | 保持回归 |
+| SC-SU03-A2 所有 AI 展示面统一使用显示名 | 主工作台、历史消息、thinking 同步使用同一显示名；canonical role 不变 | SU03-I2 | `assistantRoleLabel`、`WorkspaceChat` message/thinking render | `assistantDisplayName.test.ts` | `su03-assistant-display-name` summary | 已验收 | 无 | 无 | P0 | 保持回归 |
 | SC-SU03-B1 设置显示名并即时生效 | 从真实入口保存显示名后当前工作台立即更新，刷新/切换后恢复 | SU03-I3/I4 | `WorkspaceChat` Radix Dialog、Tauri preferences command | `assistantDisplayName.test.ts` | `su03-assistant-display-name` summary | 已验收 | 无 | 无 | P0 | 保持回归 |
 | SC-SU03-B2 名称校验、空白回退和重置默认 | trim、空白回默认、20 字符上限、reset 不污染其它作品 | SU03-I4 | `normalizeAssistantDisplayName`、`set/resetAssistantDisplayName`、Tauri/browser preference | `assistantDisplayName.test.ts` | `su03-assistant-display-name` 通过真实设置/切换验证默认回退 | 已验收 | 无 | 无 | P1 | 保持回归 |
 | SC-SU03-C1 按作品隔离显示名 | A/B 作品各自有显示名；切换作品时显示名跟随 work_id | SU03-I3 | `assistant_display_names` work_id map、`get/setAssistantDisplayName`、`WorkspaceChat.openWork` | `assistantDisplayName.test.ts` | `su03-assistant-display-name` summary | 已验收 | 无 | 无 | P0 | 保持回归 |
-| SC-SU03-C2 只影响 UI，不影响 LLM 请求和 TurnResult | UI label 可变，但 websocket payload、canonical role、TurnResult、LM Studio request body 不带显示名 | SU03-I1/I2 | UI preference/helper；不改 provider/gateway/planner/TurnResult schema | `native-tauri-verifier.test.mjs` | `su03-assistant-display-name`、`su03-assistant-display-name --real-lmstudio` summary 与 `lmstudio-log.json` | 已验收 | 无 | 无 | P0 | `SU03-assistant-display-name-boundary` |
+| SC-SU03-C2 只影响 UI，不影响 LLM 请求和 TurnResult | UI label 可变，但 websocket payload、canonical role、TurnResult、LM Studio request body 不带显示名 | SU03-I1/I2 | UI preference/helper；不改 provider/gateway/planner/TurnResult schema | 原 `native-tauri-verifier.test.mjs` 已退役；当前证据以原生 summary 为准 | `su03-assistant-display-name`、`su03-assistant-display-name --real-lmstudio` summary 与 `lmstudio-log.json` | 已验收 | 无 | 无 | P0 | `SU03-assistant-display-name-boundary` |
 
 ---
 
@@ -219,7 +219,7 @@
 | `frontend/src/lib/assistantDisplayName.ts` | 已新增 | 默认值、校验、持久化 helper、role label helper |
 | `frontend/src/components/WorkspaceChat.tsx` | 已接入 | 设置入口 + 消息/思考态 label |
 | Work preference/API | 已接入 Tauri/browser preference | 不写后端 Work schema，保持 UI-only 边界 |
-| 测试 | 已新增 | `assistantDisplayName.test.ts` + `native-tauri-verifier.test.mjs` + 原生 Tauri 验证 |
+| 测试 | 已新增 | `assistantDisplayName.test.ts` + 原生 Tauri 验证 |
 
 ---
 

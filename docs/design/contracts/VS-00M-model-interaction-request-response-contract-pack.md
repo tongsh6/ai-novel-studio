@@ -818,7 +818,8 @@ R00 的历史存在性审计继续保留；B89 A03/A05/A06 按“现存表/列/�
 
 作者确认方案 B，详细契约统一见 [VS-00L §20](VS-00L-authoring-run-transcript-request-ir-contract-pack.md#20-有界会话工作上下文2026-12-05作者确认方案-b前向重构契约) 与 [ADR-0035 前向裁决](../adr/ADR-0035-session-scoped-canonical-authoring-context-v3.md#2026-12-05-有界上下文前向裁决)，本节不另造工作上下文协议或事实源。与旧完整历史默认供给冲突处前向迁移，不改签既有实现。
 
-- **请求身份**：容量校验绑定实际 route/model/最终 wire/有效参数与输出预留；准备计量不是 dispatch/计费，实际 body/目标/版本/取消变化重新核定。application 复用 AgentRunMaintenance 编排，Gateway/adapter 拥有实际准备与发送，common 拥有纯规则，不反向依赖、不造第二 loop。
+- **请求身份**：容量校验绑定实际 route/model/最终 wire/有效参数与输出预留；准备计量不是 dispatch/计费，实际 body/目标/版本/取消变化重新核定。Session 级窗口与整理的生命周期按 VS-00L §20.8 统一；application 复用 AgentRunMaintenance 作为现请求前触发/协调入口，不将窗口所有权归 Run。Gateway/adapter 拥有实际准备与发送，common 拥有纯规则，不反向依赖、不造第二 loop。
 - **统一执行结果**：按 [VS-00L §20.8](VS-00L-authoring-run-transcript-request-ir-contract-pack.md#208-统一工作集供给结构2026-12-06)，CP2c 的统一运行时维护继续适用全部真实 session 请求。完整执行来源由 application 持有，实际 RequestIR 只表达本次工作集和工具；执行边界保留同源实际准备、采用请求及新增真实执行事实。共享原生交换/判断链按实际供应核响应，原 canonical 只追加新增事实，不用缩减请求替换历史。不得以业务模块主动调用维护或 final-only 返回代替；独立操作不递归维护会话，身份失效不得重用旧请求。三类 wire 只转码，不再次选择工作材料；此为前向迁移目标，现产品状态见 B94。
+- **会话与执行归属**：按 [VS-00L §20.8](VS-00L-authoring-run-transcript-request-ir-contract-pack.md#208-统一工作集供给结构2026-12-06)，Session 工作窗口连续演进，合法整理可独立于 Run 的存续；Run/Round/逻辑 Step/Attempt 仍按 UA-01 §6.1 归属。实际触发及模型费用必须有真实执行 owner/预算；不虚构创作 Run、不要求空闲自动整理。已确认的 Run 内准备路径不代表已实现无活动 Run 的独立提交。整理不重置目标、权限、资源或历史效果，正常供给与维护候选共用窗口语义。
 - **资格独立于供给**：canonical 合法/撤销/已采纳事实不因未发送改变；used_refs 必须绑定本次实际供应/观察。S2 主动 Base、R08 ref/版本/coverage、旧 Scope 资格、章使命/Writer/作者注册消费者同源；未读/partial/过期/跨作品不授信，不复活旧权限。三 wire 按 §6.1 对实际请求核来源/字节/工具配对与保留责任。
 - **证据**：复用 R01 request_cost/ProviderRun/Trace，记录真实使用、估算、unknown、同源净收益与业务/摘要成本；不另造评测。真实 Tauri 与实模分层，实施和原 G6 交接见 [B94](../../../tasks/slices/B94-bounded-authoring-context.md)，B87 原 R19/Issue #4 其它责任保持，历史失败不销账。

@@ -381,117 +381,58 @@ export type TurnResult = z.infer<typeof TurnResultSchema>;
 
 ---
 
-## 6. Contract test
+## 6. 一致性保障机制
 
-CI 必跑：
+一致性由 codegen 漂移检查直接保证，不维护独立的契约测试：SSOT 变更若未被 codegen 反映，生成物 diff 非空，CI 直接失败。为已被生成机制保证的字段一致性再建第二层 contract test 属于重复验证，不再保留。
 
-### 6.1 后端
-
-```elixir
-# apps/novel_persistence/test/contract/schema_consistency_test.exs
-defmodule SchemaConsistencyTest do
-  use ExUnit.Case
-  
-  test "Ecto schemas match JSON Schema SSOT" do
-    schemas = Path.wildcard("docs/design/schemas/*.json")
-    
-    for schema_file <- schemas do
-      json = File.read!(schema_file) |> Jason.decode!()
-      module = file_to_module(schema_file)
-      
-      ecto_fields = module.__schema__(:fields)
-      json_required = json["required"]
-      
-      for field <- json_required do
-        assert String.to_atom(field) in ecto_fields,
-          "JSON Schema requires #{field} but Ecto schema #{module} doesn't have it"
-      end
-    end
-  end
-end
-```
-
-### 6.2 前端
-
-```ts
-// frontend/tests/contract/schema.test.ts
-import { TurnResultSchema } from "@/generated/schemas/turn_result";
-import sampleTurnResult from "../../docs/design/schemas/examples/turn_result_minimal.json";
-
-test("Zod schema accepts valid TurnResult fixture", () => {
-  expect(() => TurnResultSchema.parse(sampleTurnResult)).not.toThrow();
-});
-
-test("Zod schema rejects missing required field", () => {
-  const { turn_id, ...invalid } = sampleTurnResult;
-  expect(() => TurnResultSchema.parse(invalid)).toThrow();
-});
-```
-
-### 6.3 跨端一致性
-
-最严格的 contract test：序列化 + 反序列化跨端不丢字段。
-
-```elixir
-test "round trip via JSON 同 frontend" do
-  result = %TurnResult{...}
-  json = Jason.encode!(result)
-  
-  # 通过 ex_json_schema 验证
-  schema = ExJsonSchema.Schema.resolve(File.read!("docs/design/schemas/turn_result.json"))
-  assert :ok = ExJsonSchema.Validator.validate(schema, Jason.decode!(json))
-end
-```
-
-```ts
-test("round trip via JSON 同 backend", async () => {
-  const validJson = await fetch("/test/turn_result_fixture").then(r => r.json());
-  const parsed = TurnResultSchema.parse(validJson);
-  expect(parsed).toEqual(validJson);
-});
-```
+| 层 | 现役命令 | 失败含义 |
+|---|---|---|
+| 后端 enum | `mix codegen.enums --check` | enum 生成物与 SSOT 不一致 |
+| 前端 schema | `pnpm codegen:schemas` 后检查 `git diff src/generated` | schema 生成物漂移，需本地重跑并提交 |
 
 ---
 
 ## 7. CI 集成
 
+现役 CI 步骤（摘自 `.github/workflows/ci.yml`，不复制完整 workflow）：
+
 ```yaml
-# .github/workflows/ci.yml
-jobs:
-  schema-consistency:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Re-run codegen
-        run: |
-          pnpm --filter frontend codegen:schemas
-      - name: Verify no diff
-        run: |
-          git diff --exit-code frontend/src/generated/schemas/
-        # 如果 codegen 输出与已有不一致, CI 失败
-      - name: Run contract tests
-        run: |
-          mix test --only contract
-          pnpm --filter frontend test:contract
+# backend job
+- name: Enum codegen drift
+  run: mix codegen.enums --check
 ```
+
+```yaml
+# frontend job
+- name: Schema codegen + drift check
+  run: |
+    pnpm codegen:schemas
+    if ! git diff --quiet src/generated; then
+      echo "::error::frontend codegen drift — run 'pnpm codegen:schemas' locally and commit the result"
+      git --no-pager diff src/generated
+      exit 1
+    fi
+```
+
+不设独立 `contract` 测试任务：生成物 diff 已覆盖跨端字段一致性，第二层契约测试会重复同一事实。
 
 ---
 
 ## 8. 演化纪律
 
-- 改 JSON Schema → 立 ADR（Foundation 硬骨）→ re-run codegen → commit codegen 输出 → contract test pass
+- 改 JSON Schema → 立 ADR（Foundation 硬骨）→ re-run codegen → commit codegen 输出 → CI codegen drift 检查无差异
 - 不允许手工编辑 `apps/novel_persistence/lib/persistence/schemas/*.ex`
 - 不允许手工编辑 `frontend/src/generated/schemas/*.ts`
 - 业务字段（如人物表的 `personality`）属于 Domain 自有，不走 SSOT codegen，可以手写
 
 ---
 
-## 9. 当前 TBD
+## 9. 历史 TBD（Phase 0 早期规划）
 
-- 具体 codegen 工具实现（是否已有现成 Elixir 库 vs 自实现）
+以下条目是 Phase 0 早期规划来源，部分已由现役 codegen 与 CI 回答；现役状态以代码和 CI 为准，本节不再作为待办清单维护。
+
+- 具体 codegen 工具实现
 - Custom validation rules（JSON Schema draft-07 不能表达所有 ADR-0001 的约束，比如"phase=COMPLETED 必须有 next_action=null"）
 - Migration 自动生成（schema 改动 → 自动生成 Ecto migration 草稿）
 - Schema versioning（schema_version 字段如何向前兼容）
 - Domain 扩展字段（domain_ext.*）的类型保证
-
-以上 TBD 在 Phase 0 中期处理，不阻塞早期开发（早期可手写少量 schema 验证流程）。

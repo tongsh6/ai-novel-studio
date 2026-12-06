@@ -8,6 +8,8 @@
 
 > 2026-12-03 R08 U3-B/C：本文 E4/E5 的旧 `generate_micro_plan` 请求参数和 Planner/Orchestrator 路径仅保留历史验收记录，不构成现役协议。当前执行与计划决定由统一主 Agent 承接；验证实际计划/权限/交付及确认边界，不从旧参数推断通过。
 
+> 2026-12-06 B80 证据锚点：`novel_e2e` 应用及 `v3_full_chain_test.exs`、`dialogue_gateway_real_loop_test.exs`、`planner_real_llm_test.exs`、`native-tauri-verifier.test.mjs` 均已退役（分别随空壳应用清理、帧纪元退役、浏览器验收体系退役）。本文引用的这些测试与其结果仅作历史记录，不再可复跑、不构成现役证据；现役局部证据见 `workspace_channel_v3_test.exs`、`dialogue_planning_service_test.exs`、`turn_interaction_service_test.exs`、`replay_service_test.exs`、`trace_repository_test.exs` 与注册原生场景。
+
 ## 1. 什么是端到端验收
 
 与 AU 文档的区别：
@@ -25,8 +27,9 @@
 ## 2. 全链路路径
 
 ```text
+（历史路径，对应已退役 novel_e2e；现役主链为 WorkspaceChannel → DialoguePlanningService → AgentRun）
 novel_web (Phoenix.ChannelTest)
-  → novel_application (DialogueGateway + real LMStudio complete_fn)
+  → novel_application (DialoguePlanningService + real LMStudio complete_fn)
     → novel_agent (LMStudio HTTP POST → parse JSON response)
     → novel_domain (DialogueFrame.validate, MicroPlan.check_forbidden, etc.)
     → novel_persistence (SQLite3 Sandbox: trace write + context read)
@@ -279,10 +282,7 @@ novel_web (Phoenix.ChannelTest)
 
 ```bash
 bash scripts/tauri_slice_verify.sh --list
-mix test --include integration apps/novel_e2e/test/novel_e2e/v3_full_chain_test.exs
-mix test --include integration apps/novel_application/test/novel_application/dialogue_gateway_real_loop_test.exs
 mix test apps/novel_web/test/novel_web/channels/workspace_channel_v3_test.exs apps/novel_application/test/novel_application/replay_service_test.exs apps/novel_persistence/test/novel_persistence/trace_repository_test.exs
-mix test --include real_llm apps/novel_application/test/novel_application/planner_real_llm_test.exs
 bash scripts/quality_accept.sh e2e-01-full-chain --provider lmstudio
 bash scripts/quality_accept.sh e2e-01-downgrade-real-page --surface tauri --provider lmstudio
 bash scripts/quality_accept.sh e2e-01-readonly-tool-trace --surface tauri --provider lmstudio
@@ -290,7 +290,7 @@ bash scripts/quality_accept.sh e2e-01-replay-report --surface tauri --provider l
 bash scripts/quality_accept.sh e2e-01-channel-action-security --surface tauri
 ```
 
-2026-06-21 结果：`v3_full_chain_test.exs` 10 tests / 0 failures；`dialogue_gateway_real_loop_test.exs` 8 tests / 0 failures；Channel + ReplayService + TraceRepository 合计 60 tests / 0 failures；`planner_real_llm_test.exs` 13 tests / 0 failures；`quality_accept e2e-01-downgrade-real-page --surface tauri --provider lmstudio` 通过并写入 `artifacts/slice-verify/e2e-01-downgrade-real-page-tauri-lmstudio/summary.json`；`quality_accept e2e-01-readonly-tool-trace --surface tauri --provider lmstudio` 通过并写入 `artifacts/slice-verify/e2e-01-readonly-tool-trace-tauri-lmstudio/summary.json`；`quality_accept e2e-01-replay-report --surface tauri --provider lmstudio` 通过并写入 `artifacts/slice-verify/e2e-01-replay-report-tauri-lmstudio/summary.json`；`quality_accept e2e-01-full-chain --provider lmstudio` 通过并写入 `artifacts/slice-verify/e2e-01-full-chain/summary.json`，其中聚合矩阵为 10/13 已验收、2/13 已测试、1/13 部分实现。
+2026-06-21 结果（历史记录：其中 `v3_full_chain_test.exs`、`dialogue_gateway_real_loop_test.exs`、`planner_real_llm_test.exs` 均已退役）；Channel + ReplayService + TraceRepository 合计 60 tests / 0 failures；`quality_accept e2e-01-downgrade-real-page --surface tauri --provider lmstudio` 通过并写入 `artifacts/slice-verify/e2e-01-downgrade-real-page-tauri-lmstudio/summary.json`；`quality_accept e2e-01-readonly-tool-trace --surface tauri --provider lmstudio` 通过并写入 `artifacts/slice-verify/e2e-01-readonly-tool-trace-tauri-lmstudio/summary.json`；`quality_accept e2e-01-replay-report --surface tauri --provider lmstudio` 通过并写入 `artifacts/slice-verify/e2e-01-replay-report-tauri-lmstudio/summary.json`；`quality_accept e2e-01-full-chain --provider lmstudio` 通过并写入 `artifacts/slice-verify/e2e-01-full-chain/summary.json`，其中聚合矩阵为 10/13 已验收、2/13 已测试、1/13 部分实现。
 
 2026-06-22 二轮结果：三条真实 Tauri + LM Studio checkpoint 与 `e2e-01-full-chain` 聚合 runner 均重新通过，当前 summary 写入时间为 2026-06-22 03:49-03:55 +0800。聚合 runner 复跑后 `artifacts/slice-verify/e2e-01-full-chain/summary.json` 的 `scenario_status_counts` 保持 `10/13 已验收、2/13 已测试、1/13 部分实现`，`remaining_gaps` 分别列出 E8 invented action negative 和 E13 forged `source_turn_result` negative，优先级均为 P2。
 
@@ -328,17 +328,11 @@ Tag: @moduletag :integration
 ## 6. 验收命令
 
 ```bash
-# E2E 集成测试（stub LLM + SQLite3 sandbox）
-mix test --include integration apps/novel_e2e/test/novel_e2e/v3_full_chain_test.exs
-
-# 仅 real loop 测试
-mix test --include integration apps/novel_application/test/novel_application/dialogue_gateway_real_loop_test.exs
-
-# 真实 LLM Planner / Gateway 解析测试（需 LM Studio）
-mix test --include real_llm apps/novel_application/test/novel_application/planner_real_llm_test.exs
-
-# Action 来源校验（不依赖 LM Studio）
+# 现役局部证据（原 E2E stub 集成、real loop 与 real_llm 测试已退役，见头部证据锚点）
 mix test apps/novel_web/test/novel_web/channels/workspace_channel_v3_test.exs
+mix test apps/novel_application/test/novel_application/dialogue_planning_service_test.exs
+mix test apps/novel_application/test/novel_application/replay_service_test.exs
+mix test apps/novel_persistence/test/novel_persistence/trace_repository_test.exs
 ```
 
 ## 7. CI 回退策略
