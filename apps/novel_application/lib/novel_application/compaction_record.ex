@@ -17,7 +17,7 @@ defmodule NovelApplication.CompactionRecord do
     AgentEventPublisher,
     AgentRunPersistence,
     AuthoringCheckpoint,
-    AuthoringReplay,
+    TraceReplayService,
     TranscriptCompaction
   }
 
@@ -143,7 +143,7 @@ defmodule NovelApplication.CompactionRecord do
   # 作者可见面只经既有 AuthoringReplay 边界投影：摘要、省略说明与来源显示名，
   # 不含 call_id、ref 原值、版本或 canonical 内容。
   defp author_view(compacted) do
-    case compacted |> AuthoringReplay.checkpoint_summaries() |> List.last() do
+    case compacted |> TraceReplayService.checkpoint_summaries() |> List.last() do
       %{} = summary ->
         %{
           summary: Map.get(summary, :summary),

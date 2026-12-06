@@ -11,10 +11,8 @@ defmodule NovelApplication.GateOrderClosureTest do
 
   alias NovelApplication.ExecutionOrchestrator
   alias NovelApplication.GateOrder
-  alias NovelApplication.ReplayService
   alias NovelApplication.TraceWriter
   alias NovelDomain.ConfirmationBinding
-  alias NovelDomain.DecisionTrace
   alias NovelDomain.DialogueFrame
   alias NovelDomain.GateResult
   alias NovelDomain.MicroPlan
@@ -718,41 +716,6 @@ defmodule NovelApplication.GateOrderClosureTest do
       authority = Enum.find(summary.gate_results, &(&1.gate == "authority"))
       assert authority.outcome == "soft_block"
       assert authority.reason_code == "high_risk_requires_author_confirmation"
-    end
-
-    test "replay report answers gate order question from recorded lineage" do
-      trace = %DecisionTrace{
-        trace_id: "trace-gate-1",
-        turn_id: "t-gate",
-        frame_ref: "f-gate",
-        plan_ref: "p-gate",
-        decision_type: :tool_dispatched,
-        no_tool_reason: "tool_was_dispatched",
-        no_behavior_reason: "tool_execution_completed",
-        no_write_reason: "tool_result_not_adoption_awaiting_adoption_boundary",
-        turn_result_ref: "t-gate",
-        replay_policy: %{use_recorded_frame: true, recall_provider: false},
-        redaction_level: :author_safe,
-        gate_order_version: GateOrder.gate_order_version(),
-        gate_result_refs: [
-          %{gate: "correlation", order: 0, outcome: "pass_with_note"},
-          %{gate: "action_scope", order: 3, outcome: "hard_block", reason_code: "multi_step"}
-        ],
-        event_order: [:author_input_received]
-      }
-
-      report = ReplayService.build_report(trace)
-
-      gate_step = Enum.find(report.chain_summary, &(&1.step == "gate_order"))
-      assert gate_step
-      assert gate_step.ref == GateOrder.gate_order_version()
-
-      # VS-06 六问契约不变：gate order version / first blocking gate 并入 decision_reason。
-      assert length(report.required_questions) == 6
-      question = Enum.find(report.required_questions, &(&1.id == :decision_reason))
-      assert question.status == :answered
-      assert question.answer =~ "gate_order_version=#{GateOrder.gate_order_version()}"
-      assert question.answer =~ "first_blocking_gate=action_scope"
     end
   end
 

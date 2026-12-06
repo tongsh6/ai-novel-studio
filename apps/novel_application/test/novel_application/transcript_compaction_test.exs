@@ -9,7 +9,7 @@ defmodule NovelApplication.TranscriptCompactionTest do
   use ExUnit.Case, async: true
 
   alias NovelApplication.AuthoringCheckpoint
-  alias NovelApplication.AuthoringReplay
+  alias NovelApplication.TraceReplayService
   alias NovelApplication.AuthoringTranscript
   alias NovelApplication.TranscriptCompaction
   alias NovelCommon.RequestIR
@@ -379,7 +379,7 @@ defmodule NovelApplication.TranscriptCompactionTest do
              )
 
     # 作者可见面由既有 AuthoringReplay 统一投影（AgentRunServer 回执同源）。
-    assert [author_view] = AuthoringReplay.checkpoint_summaries(compacted)
+    assert [author_view] = TraceReplayService.checkpoint_summaries(compacted)
 
     assert author_view.summary =~ "2 项已完成操作"
     assert author_view.omissions != []

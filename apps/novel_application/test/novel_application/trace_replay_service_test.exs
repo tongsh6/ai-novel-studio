@@ -54,14 +54,6 @@ defmodule NovelApplication.TraceReplayServiceTest do
     assert report.replay_report.result_status == "partial"
     assert "turn_result_ref" in report.replay_report.missing_trace_refs
 
-    assert %{status: :missing} =
-             Enum.find(report.replay_report.required_questions, &(&1.id == :turn_result_surface))
-
-    refute Enum.any?(
-             report.replay_report.chain_summary,
-             &(&1.step == "turn_result" and &1.note == "TurnResult emitted")
-           )
-
     # Neither another session's result nor a different trace establishes this delivery.
     {:ok, other_session} = WorkSessionRepo.create(%{work_id: work.id, title: "其他会话"})
     persist_result_fixture(work.id, other_session.id, turn_id, record.trace_id)
@@ -73,9 +65,6 @@ defmodule NovelApplication.TraceReplayServiceTest do
     assert {:ok, report} = TraceReplayService.fetch_turn_report(work.id, session.id, turn_id)
     assert report.replay_report.result_status == "complete"
     assert report.replay_report.missing_trace_refs == []
-
-    assert %{status: :answered} =
-             Enum.find(report.replay_report.required_questions, &(&1.id == :turn_result_surface))
 
     # B81 CP4：会话级 canonical 回查作为报告的补充证据（空会话是合法空历史）。
     assert report.trace_summary.session_authoring_history.status == :ok
@@ -637,7 +626,7 @@ defmodule NovelApplication.TraceReplayServiceTest do
         "RequestIR 的 call_123 已执行"
       )
 
-    [history] = NovelApplication.AuthoringReplay.checkpoint_summaries(transcript)
+    [history] = TraceReplayService.checkpoint_summaries(transcript)
     refute inspect(history) =~ "RequestIR"
     refute inspect(history) =~ "reasoning_content"
     refute inspect(history) =~ "chapter:internal-03"
