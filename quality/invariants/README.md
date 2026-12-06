@@ -33,5 +33,5 @@ MIX_ENV=test mix run scripts/scenario_invariants/run_i2_variation.exs
 scripts/scenario_invariants/run_i3_main_chain.exs
 ```
 
-目标是通过 `DialogueGateway.handle_input` 主链进入；如果主链产生 user-facing artifact，则 artifact item 的 title/body/rationale 中必须出现 nonce。该 driver 不应替代现有 I3，也不应削弱 I1 / I2 / I3。
+目标是通过现役 `user_message` 主链（`WorkspaceChannel` → `DialoguePlanningService` → AgentRun）进入；如果主链产生 user-facing artifact，则 artifact item 的 title/body/rationale 中必须出现 nonce。该 driver 不应替代现有 I3，也不应削弱 I1 / I2 / I3。
 
