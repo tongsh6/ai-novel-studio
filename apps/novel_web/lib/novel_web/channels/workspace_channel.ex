@@ -14,7 +14,6 @@ defmodule NovelWeb.WorkspaceChannel do
   alias NovelApplication.AgentRunService
   alias NovelApplication.AgentRunState
   alias NovelApplication.DialoguePlanningService
-  alias NovelApplication.TaskRunner
   alias NovelApplication.WorkSessionService
   alias NovelCommon.Contracts.AgentEvent
   alias NovelDomain.AuthorActionInput
@@ -516,38 +515,41 @@ defmodule NovelWeb.WorkspaceChannel do
   def handle_in("export_work", payload, socket) do
     work_id = socket.assigns[:work_id] || Map.get(payload, "work_id") || "lobby"
     export_dir = Map.get(payload, "export_dir")
+    task_id = NovelFoundation.ID.unique("export")
 
-    task_attrs = %{
-      workspace_id: work_id,
-      task_type: "export_work",
-      status: "READY",
-      phase: "PLANNED",
-      goal: "导出全书"
-    }
+    emit_export_state = fn status, phase, progress, step ->
+      broadcast_task_state(socket, %{
+        id: task_id,
+        task_type: "export_work",
+        goal: "导出全书",
+        status: status,
+        phase: phase,
+        checkpoint_data: %{"progress" => progress, "step" => step},
+        updated_at: DateTime.utc_now()
+      })
+    end
+
+    emit_export_state.("RUNNING", "RUNNING", 10, "正在准备导出")
 
     result =
-      TaskRunner.track(
-        task_attrs,
-        [
-          checkpoint_data: %{"progress" => 10, "step" => "正在准备导出"},
-          on_state_change: fn task -> broadcast_task_state(socket, task) end
-        ],
-        fn task ->
-          NovelApplication.ExportService.export(
-            work_id,
-            export_dir: export_dir,
-            on_progress: fn progress, step ->
-              case TaskRunner.checkpoint(task, %{"progress" => progress, "step" => step}) do
-                {:ok, updated_task} -> broadcast_task_state(socket, updated_task)
-                _ -> :ok
-              end
-            end
-          )
-        end
-      )
+      try do
+        NovelApplication.ExportService.export(
+          work_id,
+          export_dir: export_dir,
+          on_progress: fn progress, step ->
+            emit_export_state.("RUNNING", "CHECKPOINT", progress, step)
+          end
+        )
+      rescue
+        error -> {:error, error}
+      catch
+        kind, reason -> {:error, {kind, reason}}
+      end
 
     case result do
       {:ok, result} ->
+        emit_export_state.("COMPLETED", "COMPLETED", 100, "导出完成")
+
         LogEmit.emit(:channel, :export_work, :done, %{
           work_id: work_id,
           format: result.format,
@@ -559,6 +561,8 @@ defmodule NovelWeb.WorkspaceChannel do
         {:reply, {:ok, result}, socket}
 
       {:error, reason} ->
+        emit_export_state.("FAILED", "FAILED", 100, "导出失败")
+
         LogEmit.emit(:channel, :export_work, :error, %{
           work_id: work_id,
           reason_code: reason
