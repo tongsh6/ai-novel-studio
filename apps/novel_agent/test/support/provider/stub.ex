@@ -171,7 +171,7 @@ defmodule NovelAgent.Provider.Stub do
   defp chapter_mission_result(tool, text) do
     refs =
       (get_in(TestProviderPrompt.scope_content(text) || %{}, [
-         "operation",
+         "operation_materials",
          "mission_inputs",
          "items"
        ]) || [])
@@ -307,7 +307,10 @@ defmodule NovelAgent.Provider.Stub do
         action == "plan" ->
           packet = main_plan_response(prompt)
 
-          if get_in(TestProviderPrompt.scope_content(prompt), ["operation", "current_plan"]) do
+          if get_in(TestProviderPrompt.scope_content(prompt), [
+               "operation_materials",
+               "current_plan"
+             ]) do
             {"",
              [
                %{

@@ -91,7 +91,7 @@ defmodule NovelApplication.ChapterMissionServiceTest do
     material_refs =
       prompt
       |> NovelTest.TestProviderPrompt.scope_content()
-      |> get_in(["operation", "mission_inputs", "items"])
+      |> get_in(["operation_materials", "mission_inputs", "items"])
       |> Enum.map(& &1["ref"])
 
     assert "ledger:information:foreshadow_a" in material_refs
@@ -288,7 +288,7 @@ defmodule NovelApplication.ChapterMissionServiceTest do
     assert system_text =~ "chapter_mission"
     assert material.provenance == "application"
     assert [%{type: "scope", content: scope}] = material.blocks
-    mission_inputs = scope["operation"]["mission_inputs"]
+    mission_inputs = scope["operation_materials"]["mission_inputs"]
     assert mission_inputs["mode"] == "prose"
 
     assert mission_inputs["chapter"]["chapter_ref"] == "chapter:" <> @chapter_id

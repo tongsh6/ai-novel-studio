@@ -149,7 +149,7 @@ defmodule NovelApplication.AgentRunFlows.ChapterMissionStep do
         sent = NovelApplication.AuthoringTranscript.current_scope(request)
 
         sent_skeleton =
-          sent |> map_get(:content) |> map_get(:operation) |> map_get(:work_skeleton)
+          sent |> map_get(:content) |> map_get(:operation_materials) |> map_get(:work_skeleton)
 
         fresh.work_skeleton == sent_skeleton and
           ChapterMission.to_map(current) == ChapterMission.to_map(ChapterMission.from_map(staged))

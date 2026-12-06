@@ -17,9 +17,18 @@ defmodule NovelCommon.RequestIR.Projection.ChatCompletions do
       messages:
         [%{role: "system", content: Projection.system_text(ir.system)}] ++
           Enum.flat_map(ir.messages, fn message ->
-            message
-            |> project_message()
-            |> preserve_provider_state(message, Keyword.get(opts, :include_provider_state, false))
+            projected =
+              message
+              |> project_message()
+              |> preserve_provider_state(
+                message,
+                Keyword.get(opts, :include_provider_state, false)
+              )
+
+            case Projection.author_source_text(message, ir) do
+              nil -> projected
+              text -> [%{role: "user", content: text} | projected]
+            end
           end),
       stream: Projection.usage_streaming?(ir)
     }

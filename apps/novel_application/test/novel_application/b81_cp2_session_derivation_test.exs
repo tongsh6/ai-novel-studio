@@ -155,10 +155,7 @@ defmodule NovelApplication.B81Cp2SessionDerivationTest do
     current_hash =
       :crypto.hash(:sha256, @second_author_text) |> Base.encode16(case: :lower)
 
-    assert Enum.sort_by(scope["operation"]["author_content_sources"], & &1["ref"]) == [
-             %{"ref" => "author-turn-2"},
-             %{"ref" => "turn-run-cp2-1"}
-           ]
+    refute Map.has_key?(scope["operation"], "author_content_sources")
 
     assert {:ok, internal_sources} = AuthorContentRegistration.author_sources(request)
 
@@ -238,8 +235,12 @@ defmodule NovelApplication.B81Cp2SessionDerivationTest do
                  RequestIR.MessageCoverage.strip(initial_scope)
              end)
 
-      refute Map.has_key?(hd(initial_scope.blocks).content["operation"], "mission_inputs")
-      assert scope["operation"]["mission_inputs"]["mode"] == "planning"
+      refute Map.has_key?(
+               hd(initial_scope.blocks).content["operation_materials"],
+               "mission_inputs"
+             )
+
+      assert scope["operation_materials"]["mission_inputs"]["mode"] == "planning"
 
       assert [
                %{
@@ -247,7 +248,7 @@ defmodule NovelApplication.B81Cp2SessionDerivationTest do
                  "group" => "foreshadow",
                  "text" => "伏笔：旧账牌（预期第2章回收）"
                }
-             ] == scope["operation"]["mission_inputs"]["items"]
+             ] == scope["operation_materials"]["mission_inputs"]["items"]
 
       assert Enum.any?(request.refs.base_refs, &(&1.ref == @mission_ref))
       assert_segment_only!(result, "planning_mission", "planning_mission_validated")

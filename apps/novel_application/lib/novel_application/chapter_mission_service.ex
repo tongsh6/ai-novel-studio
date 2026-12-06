@@ -78,7 +78,7 @@ defmodule NovelApplication.ChapterMissionService do
       %{blocks: [%{type: "scope", content: content}], base_refs: base_refs} ->
         qualified = MapSet.new(RequestIR.usable_base_refs(actual_request), &map_get(&1, :ref))
         refs = base_refs |> MapSet.new(&map_get(&1, :ref)) |> MapSet.intersection(qualified)
-        items = get_in(content, ["operation", "mission_inputs", "items"]) || []
+        items = get_in(content, ["operation_materials", "mission_inputs", "items"]) || []
 
         for item <- items, MapSet.member?(refs, item["ref"]) do
           %{ref: item["ref"], basis_label: item["text"]}

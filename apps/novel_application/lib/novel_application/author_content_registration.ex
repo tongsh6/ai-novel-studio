@@ -30,7 +30,7 @@ defmodule NovelApplication.AuthorContentRegistration do
            "source_input_ref" => source_ref,
            "initiated_by_call_ref" => call_ref,
            "cause" => cause
-         } <- get_in(content, ["operation", "source_registration"]) do
+         } <- get_in(content, ["operation_materials", "source_registration"]) do
       %{
         goal_version: version,
         source_input_ref: source_ref,
@@ -93,7 +93,7 @@ defmodule NovelApplication.AuthorContentRegistration do
           value(supplied, :provenance) == "application" and
             value(supplied, :source_input_ref) == goal.source_input_ref and
             value(supplied, :version) == goal.goal_version and
-            is_nil(value(value(content, :operation), :current_plan))
+            is_nil(value(value(content, :operation_materials), :current_plan))
 
         if active?,
           do: %{state | active?: true},
@@ -176,7 +176,7 @@ defmodule NovelApplication.AuthorContentRegistration do
     scope
     |> put_in(["operation", "available_operations"], [])
     |> put_in(
-      ["operation", "source_registration"],
+      ["operation_materials", "source_registration"],
       RequestIR.json_value(
         Map.merge(resolution, %{state: "resolving", operation: "register_author_content"})
       )
@@ -255,36 +255,12 @@ defmodule NovelApplication.AuthorContentRegistration do
     request
     |> RequestIR.supplied_messages()
     |> Enum.flat_map(fn message ->
-      case canonical_source(message, request.run) do
+      case MessageCoverage.author_source(message, request.run) do
+        %{ref: ref, text: text} -> [%{ref: ref, source_hash: source_hash(text)}]
         nil -> []
-        source -> [source]
       end
     end)
   end
-
-  defp canonical_source(%{role: "user", provenance: "author"} = message, run) do
-    with true <- same_scope?(value(message, :canonical_ref), run),
-         %{} <- MessageCoverage.identity(message),
-         ref when is_binary(ref) <- single_ref(value(message, :source_refs)),
-         {:ok, text} <- original_text(value(message, :blocks)) do
-      %{ref: ref, source_hash: source_hash(text)}
-    else
-      _ -> nil
-    end
-  end
-
-  defp canonical_source(_message, _run), do: nil
-
-  defp original_text([_ | _] = blocks) do
-    if Enum.all?(blocks, &match?(%{type: "text", text: text} when is_binary(text), &1)) do
-      text = Enum.map_join(blocks, "", & &1.text)
-      if nonblank?(text) and String.valid?(text), do: {:ok, text}, else: :unavailable
-    else
-      :unavailable
-    end
-  end
-
-  defp original_text(_blocks), do: :unavailable
 
   defp same_scope?(source, run) do
     Enum.all?([:workspace_id, :work_id, :session_id], fn key ->
@@ -485,7 +461,7 @@ defmodule NovelApplication.AuthorContentRegistration do
       目录、摘要、同名提及或模型答复不能替代该原文，也不能将本轮保存指令冒充历史资料。
       直接登记已有资料而来源尚未确定时，在 judgment_decision.explore 提供 for_operation=register_author_content，沿真实坐标查找；
       普通创作取材及已有计划不使用该寻源标记。需要补足历史作者来源时用 session_message_read，部分页继续读取直到原文完整。
-      Scope.operation.source_registration 表示已选择的登记操作仍在寻源，只继续探索、登记真实作者原话、如实回复、必要澄清或报告能力缺口。
+      Scope.operation_materials.source_registration 表示已选择的登记操作仍在寻源，只继续探索、登记真实作者原话、如实回复、必要澄清或报告能力缺口。
       若已找到相关已采纳正文但缺少真实历史作者消息，指出实际原文和出处、说明来源不同；不能擅自将正文替换为作者原话，也不能改用创作工具扩写设定。
       只有确实无法消解来源且影响原任务时，才用 ask_author 具体澄清，不猜来源。
     - 同一来源已有待采纳候选时，引导作者采纳；已经采纳时据实际事实回答，不重复生成。

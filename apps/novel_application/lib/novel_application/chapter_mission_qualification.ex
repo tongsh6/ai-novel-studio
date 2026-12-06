@@ -170,7 +170,7 @@ defmodule NovelApplication.ChapterMissionQualification do
   defp mission_input_scope(request) do
     case Scope.active_supply(request) do
       %{role: "scope_update", blocks: [%{type: "scope", content: content}]} ->
-        get_in(content, ["operation", "mission_inputs"])
+        get_in(content, ["operation_materials", "mission_inputs"])
 
       _ ->
         nil

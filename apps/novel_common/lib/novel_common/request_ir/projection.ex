@@ -11,6 +11,7 @@ defmodule NovelCommon.RequestIR.Projection do
 
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.DiscussionSummary
+  alias NovelCommon.RequestIR.MessageCoverage
   alias NovelCommon.RequestIR.SystemEnvelope
 
   @targets %{
@@ -45,6 +46,16 @@ defmodule NovelCommon.RequestIR.Projection do
   wire 投影只消费 canonical system 事实，不在投影层重写身份、规则或版本。
   """
   defdelegate system_text(system), to: SystemEnvelope
+
+  @doc "Serialize the address already attached to a supplied session author message."
+  def author_source_text(message, %{context_scope: :session, run: run}) do
+    case MessageCoverage.author_source(message, run) do
+      %{ref: ref} -> "【应用数据·作者原文来源】" <> Jason.encode!(ref)
+      nil -> nil
+    end
+  end
+
+  def author_source_text(_message, _request), do: nil
 
   @doc "拼接消息中的文本块（作者消息保持原字节；不插入分隔符）。"
   def text_of(blocks) when is_list(blocks) do
@@ -82,6 +93,9 @@ defmodule NovelCommon.RequestIR.Projection do
 
   defp scope_header(%{versions: %{"change_reason" => "observation_qualification_changed"}}),
     do: "【应用数据 · scope_update · 仅更新观察资格，不替换当前主动范围或授权；版本号不跨运行排序】\n"
+
+  defp scope_header(%{blocks: [%{content: %{"historical_origin" => _}}]}),
+    do: "【应用数据 · scope_update · 历史操作材料 · 非当前授权】\n"
 
   defp scope_header(_message),
     do: "【应用数据 · scope_update · 后续范围更新优先；版本号不跨运行排序】\n"

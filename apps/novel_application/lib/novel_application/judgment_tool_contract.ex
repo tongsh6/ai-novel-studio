@@ -7,7 +7,7 @@ defmodule NovelApplication.JudgmentToolContract do
   alias NovelCommon.Contracts.ToolArgumentSchema
   alias NovelCommon.Contracts.ToolOutputContract
 
-  @version "b26-tools-v27"
+  @version "b26-tools-v29"
   def version, do: @version
 
   # 判断调用唯一合法工具组合的文案真源：产品 prompt 与 invalid_tool_combination
@@ -160,7 +160,7 @@ defmodule NovelApplication.JudgmentToolContract do
           Map.put(
             @text,
             :description,
-            "原样使用 Scope.operation.author_content_sources 中作者消息的 ref；目录包含当前及已完整提供的历史原文，本轮消息由 Scope.goal.source_input_ref 标识。"
+            "原样使用紧邻独立作者原话之前的【应用数据·作者原文来源】标识中的 JSON ref，或实际完整读取 session_message_read 的 facts.source_refs 中的作者来源 ref。本轮来源另由 Scope.goal.source_input_ref 绑定；摘要、目录命中及未完整读取的原文不能登记。"
           ),
         dialogue_goal: @text
       },

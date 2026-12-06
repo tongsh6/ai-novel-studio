@@ -19,10 +19,16 @@ defmodule NovelCommon.RequestIR.Projection.AnthropicMessages do
     with {:ok, messages} <- prepare_messages(messages) do
       %{
         system: system_blocks(system_messages, ir.system),
-        # 1:1 投影：不做相邻 role 合并。连续 user 是 Anthropic 官方允许的请求形态，
-        # 由服务端按其文档语义合并为单个 turn；客户端合并会压平 I-ART-2 的作者独立
-        # 消息与 §14.3 G7 的严格前缀（2026-11-06 作者裁决 A）。
-        messages: Enum.flat_map(messages, &project_message/1),
+        # 不合并相邻 role；来源标识仅编码已选作者消息的既有地址，原文仍独立。
+        messages:
+          Enum.flat_map(messages, fn message ->
+            projected = project_message(message)
+
+            case Projection.author_source_text(message, ir) do
+              nil -> projected
+              text -> [%{role: "user", content: [%{type: "text", text: text}]} | projected]
+            end
+          end),
         stream: Projection.usage_streaming?(ir)
       }
       |> put_tools(Enum.map(ir.tools, &tool_schema/1))

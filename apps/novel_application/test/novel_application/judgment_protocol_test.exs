@@ -1009,6 +1009,185 @@ defmodule NovelApplication.JudgmentProtocolTest do
              JudgmentProtocol.request_judgment(provider, %{}, input)
   end
 
+  test "后继判断只继承有效状态与真实材料，不复制已替代的结束运行状态" do
+    old_input =
+      judgment_input()
+      |> put_in([:scope, :facts, :work, :title], "旧作品状态")
+      |> put_in([:scope, :coverage], %{work: %{status: "complete"}})
+      |> Map.put(:author_text, "保留渡口伏笔，只讨论人物动机。")
+
+    {:ok, old_segment} = JudgmentProtocol.transcript_for_production(old_input)
+
+    old_segment =
+      old_segment
+      |> AuthoringTranscript.append_assistant("先核对第一章。", [
+        RequestIR.tool_call_block(
+          "judgment_decision",
+          %{
+            action: "explore",
+            explore_request: %{tool: "chapter_read", query: "第01章"}
+          },
+          "old-read"
+        )
+      ])
+      |> AuthoringTranscript.append_observation("old-read", %{
+        status: "ok",
+        source_refs: [%{ref: "chapter:01"}],
+        content: %{summary: "真实材料：铜铃尚未揭晓。"}
+      })
+
+    old_run = Keyword.fetch!(old_input.options, :plan_run)
+    current_run = %{old_run | run_id: "run-next-state", parent_turn_ref: "turn-next-state"}
+
+    next_input =
+      judgment_input(plan_run: current_run)
+      |> put_in([:scope, :facts, :work, :title], "当前作品状态")
+      |> put_in([:scope, :coverage], %{work: %{status: "complete"}})
+      |> Map.put(:author_text, "继续核对伏笔，不修改正文。")
+
+    history_for = fn segment, status ->
+      rows =
+        segment.messages
+        |> Enum.reject(&(&1.role == "application_base"))
+        |> Enum.with_index(2)
+        |> Enum.map(fn {message, sequence} ->
+          Map.merge(segment.run, %{
+            sequence: sequence - 1,
+            run_sequence: sequence,
+            run_status: status,
+            format_version: "authoring-session-message/v1",
+            role: message.role,
+            message: message
+          })
+        end)
+
+      %{
+        rows: rows,
+        refs: %{
+          base_refs: segment.base_refs,
+          observation_refs: segment.observation_refs,
+          used_refs: []
+        }
+      }
+    end
+
+    request_for = fn segment, status, input ->
+      JudgmentProtocol.request_for_production(
+        Map.put(input, :session_history, history_for.(segment, status))
+      )
+    end
+
+    source = request_for.(old_segment, "completed", next_input)
+    assert Enum.count(source.messages, &(&1.role == "scope_update")) == 2
+    assert {:ok, selected} = RequestIR.select_supply(source)
+
+    assert [%{canonical_ref: %{run_id: "run-next-state"}}] =
+             Enum.filter(selected.messages, &(&1.role == "scope_update"))
+
+    for target <- ~w(chat_completions anthropic_messages responses_api) do
+      assert {:ok, body} = Projection.project(source, target)
+      wire = Jason.encode!(body)
+      assert wire =~ "保留渡口伏笔，只讨论人物动机。"
+      assert wire =~ "继续核对伏笔，不修改正文。"
+      assert wire =~ "铜铃尚未揭晓。"
+      assert wire =~ "old-read"
+      assert wire =~ "当前作品状态"
+      refute wire =~ "旧作品状态"
+    end
+
+    # The closed tool group may still be maintained; the retired scope may not.
+    assert {:ok, %{covers: %{message_refs: [], call_ids: ["old-read"]}}} =
+             NovelApplication.TranscriptCompaction.plan_maintenance(source,
+               keep_recent_items: 0,
+               deterministic_only: true
+             )
+
+    for {status, input} <- [
+          {"awaiting_author", next_input},
+          {"completed", put_in(next_input.scope.coverage, %{work: %{status: "unavailable"}})}
+        ] do
+      request = request_for.(old_segment, status, input)
+      assert {:ok, selected} = RequestIR.select_supply(request)
+      assert Enum.count(selected.messages, &(&1.role == "scope_update")) == 2
+    end
+
+    # Once a newer authoritative state has actually replaced the old one,
+    # a later unavailable read is not a reason to restore a stale snapshot.
+    assert {:ok, continued} = AuthoringTranscript.from_request_ir(source)
+
+    unavailable =
+      next_input
+      |> Map.put(:transcript, continued)
+      |> put_in([:scope, :facts], %{})
+      |> put_in([:scope, :coverage], %{work: %{status: "unavailable"}})
+      |> JudgmentProtocol.request_for_production()
+
+    assert Enum.count(unavailable.messages, &(&1.role == "scope_update")) == 3
+    assert {:ok, selected} = RequestIR.select_supply(unavailable)
+
+    assert [%{canonical_ref: %{run_id: "run-next-state"}} = active] =
+             Enum.filter(selected.messages, &(&1.role == "scope_update"))
+
+    assert hd(active.blocks).content["coverage"]["work"]["status"] == "unavailable"
+    assert {:ok, body} = Projection.project(unavailable, "chat_completions")
+    refute Jason.encode!(body) =~ "旧作品状态"
+
+    # A real operation-local finding is not a replaceable runtime state.
+    material_input =
+      Map.put(old_input, :finding_source, %{receipt_id: "finding-receipt", text: "独立改写依据"})
+
+    material_input =
+      material_input
+      |> Map.put(:scope_source_refs, ["finding-receipt"])
+      |> Map.update!(:supplied_context_refs, &(&1 ++ ["finding-receipt"]))
+
+    assert {:ok, material} = JudgmentProtocol.transcript_for_production(material_input)
+    material_request = request_for.(material, "completed", next_input)
+    assert {:ok, selected} = RequestIR.select_supply(material_request)
+
+    assert [historical, active] = Enum.filter(selected.messages, &(&1.role == "scope_update"))
+    assert active.canonical_ref.run_id == current_run.run_id
+    assert historical.canonical_ref.run_id == old_run.run_id
+    assert [%{content: historical_content}] = historical.blocks
+    refute Map.has_key?(historical_content, "facts")
+    refute Map.has_key?(historical_content, "operation")
+    refute Map.has_key?(historical_content, "context")
+
+    assert historical_content["operation_materials"]["finding_source"] ==
+             %{"receipt_id" => "finding-receipt", "text" => "独立改写依据"}
+
+    assert historical_content["goal"]["source_input_ref"] == old_run.parent_turn_ref
+
+    original_scope =
+      Enum.find(material_request.messages, fn message ->
+        message.role == "scope_update" and message.canonical_ref.run_id == old_run.run_id
+      end)
+
+    assert historical.source_refs == original_scope.source_refs
+    assert Enum.any?(historical.source_refs, &(&1.ref == "finding-receipt"))
+    assert historical_content["historical_origin"]["run_id"] == old_run.run_id
+
+    assert historical_content["operation_materials"] ==
+             hd(original_scope.blocks).content["operation_materials"]
+
+    assert {:error, _} = RequestIR.validate_used_refs(selected, ["finding-receipt"])
+
+    for target <- ~w(chat_completions anthropic_messages responses_api) do
+      assert {:ok, body} = Projection.project(material_request, target)
+      wire = Jason.encode!(body)
+      assert wire =~ "独立改写依据"
+      assert wire =~ "历史操作材料"
+      assert wire =~ "非当前授权"
+      refute wire =~ "旧作品状态"
+    end
+
+    assert {:ok, :nothing_to_compact} =
+             NovelApplication.TranscriptCompaction.plan_maintenance(material_request,
+               keep_recent_items: 0,
+               deterministic_only: true
+             )
+  end
+
   test "续行保留完整 canonical，三 wire 仅供给当前状态与全部作者原文" do
     author_a =
       "接着第02章往下写一段正文\n" <>
@@ -1054,10 +1233,7 @@ defmodule NovelApplication.JudgmentProtocolTest do
     assert scope.versions["change_reason"] == "run_scope_changed"
     assert scope.source_refs == [%{ref: "work:work-judgment-fixture"}]
 
-    expected_sources = [%{"ref" => "author-turn-a"}, %{"ref" => "author-turn-b"}]
-
-    assert Enum.sort_by(scope.content["operation"]["author_content_sources"], & &1["ref"]) ==
-             expected_sources
+    refute Map.has_key?(scope.content["operation"], "author_content_sources")
 
     assert {:ok, internal_sources} = AuthorContentRegistration.author_sources(next_request)
 
@@ -1078,10 +1254,30 @@ defmodule NovelApplication.JudgmentProtocolTest do
     restored_request = JudgmentProtocol.request_for_production(restored_input)
     assert restored_transcript.messages == next_transcript.messages
 
+    # Historical canonical snapshots produced by the old directory contract
+    # remain immutable; their retired derived directory must not be supplied.
+    archived_messages =
+      Enum.map(next_request.messages, fn
+        %{role: "scope_update", versions: %{"scope_revision" => revision}, blocks: [block]} =
+            message ->
+          refs = Enum.take([%{"ref" => "author-turn-a"}, %{"ref" => "author-turn-b"}], revision)
+          block = put_in(block.content["operation"]["author_content_sources"], refs)
+          %{message | blocks: [block]}
+
+        message ->
+          message
+      end)
+
+    archived = %{next_request | messages: archived_messages}
+    assert :ok = RequestIR.validate(archived)
+    assert archived.messages != next_request.messages
+    assert {:ok, ^internal_sources} = AuthorContentRegistration.author_sources(archived)
+
     Enum.each(~w(chat_completions anthropic_messages responses_api), fn target ->
       assert {:ok, projected} = expected = Projection.project(next_request, target)
       assert Projection.project(duplicate_request, target) == expected
       assert Projection.project(restored_request, target) == expected
+      assert Projection.project(archived, target) == expected
 
       messages = Map.get(projected, :messages) || Map.fetch!(projected, :input)
 
@@ -1098,12 +1294,22 @@ defmodule NovelApplication.JudgmentProtocolTest do
             [_header, _version, _sources, json] = String.split(text, "\n", parts: 4),
             do: Jason.decode!(json)
 
-      assert Enum.map(scopes, &get_in(&1, ["operation", "author_content_sources"])) == [
-               expected_sources
+      assert Enum.all?(scopes, &(not Map.has_key?(&1["operation"], "author_content_sources")))
+
+      source_pairs =
+        texts
+        |> Enum.chunk_every(2, 1, :discard)
+        |> Enum.filter(fn [label, _text] ->
+          String.starts_with?(label, "【应用数据·作者原文来源】")
+        end)
+
+      assert source_pairs == [
+               ["【应用数据·作者原文来源】" <> Jason.encode!("author-turn-a"), author_a],
+               ["【应用数据·作者原文来源】" <> Jason.encode!("author-turn-b"), author_b]
              ]
 
-      assert author_a in texts
-      assert author_b in texts
+      assert Enum.count(texts, &(&1 == author_a)) == 1
+      assert Enum.count(texts, &(&1 == author_b)) == 1
     end)
   end
 

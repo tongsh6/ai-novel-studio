@@ -41,7 +41,10 @@ defmodule NovelAgent.Test.Support.PendingDialogueInput do
 
   @doc "Deterministic fixture decision to disclose unresolved review, without writing or asking an unrelated question."
   def quality_feedback_reply(prompt) do
-    case get_in(TestProviderPrompt.scope_content(prompt) || %{}, ["operation", "quality_feedback"]) do
+    case get_in(TestProviderPrompt.scope_content(prompt) || %{}, [
+           "operation_materials",
+           "quality_feedback"
+         ]) do
       %{"candidate_available" => false} ->
         "原候选已不在当前待处理集合，不能继续修订。"
 
@@ -59,7 +62,7 @@ defmodule NovelAgent.Test.Support.PendingDialogueInput do
   @doc "Build a native revision fixture exclusively from the action's actual supplied scope."
   def quality_revision_args(prompt, transform) when is_function(transform, 1) do
     scope = TestProviderPrompt.scope_content(prompt) || %{}
-    grant = get_in(scope, ["operation", "quality_revision"])
+    grant = get_in(scope, ["operation_materials", "quality_revision"])
 
     if is_map(grant) and
          Enum.any?(WireToolFacts.specs(prompt), &(&1.name == "revise_pending_artifact")) do

@@ -228,8 +228,8 @@ defmodule NovelApplication.JudgmentProtocol do
 
   defp profile_scope(input, :judgment, transcript) do
     with {:ok, request} <- AuthoringTranscript.to_request_ir(transcript),
-         {:ok, author_sources} <- AuthorContentRegistration.author_sources(request),
-         do: {:ok, judgment_scope(input, author_sources, request)}
+         {:ok, _sources} <- AuthorContentRegistration.author_sources(request),
+         do: {:ok, judgment_scope(input, request)}
   end
 
   defp ensure_profile_tools(transcript, profile) do
@@ -797,24 +797,49 @@ defmodule NovelApplication.JudgmentProtocol do
     })
   end
 
+  @static_corrections %{
+    {:author_content_registration_invalid, :operation_conflict} =>
+      "当前作者目标下已选择原文登记并正在寻找真实来源，本次创作或改写操作未执行。继续实际只读探索、登记已完整核实的作者原文，或如实指出找到的材料、来源差异及缺口；确有歧义才具体澄清。不要转换为创作候选。",
+    {:author_content_registration_invalid, :source_seek_scope_unavailable} =>
+      "直接登记寻源标记需要真实当前作者目标且无已接收计划。当前计划按原有规划与只读能力推进；不猜目标版本或来源。",
+    :quality_revision_scope_conflict =>
+      "必须使用当前已受理质量动作的精确候选、所选发现、授权修改范围与段 ID；self_report.used_context_refs 只引用本次实际使用的原候选和所选发现。不要扩大范围、改写其他候选、生成伴生内容或用普通文本冒充已完成修订。",
+    :quality_feedback_scope_conflict => "质量反馈只允许当前作者目标内的真实候选修订、读取、回复或询问；不得转向其它候选、设定或正式作品。",
+    :budget_selection_scope_conflict =>
+      "该操作不在作者本轮选定的计划步骤内。按当前 Scope 的 selected_plan_step_refs 交付对应目标，必要时读取材料或询问作者。",
+    :plan_step_ref_invalid => "计划引用必须来自当前计划中相同产物类型、尚未交付的真实步骤；不要重复交付已完成步骤，需新增义务时修订计划。",
+    :plan_step_ref_required => "当前计划存在多个同类型未交付义务，请明确填写本次候选对应的 plan_step_ref。",
+    :plan_delivery_incomplete => "当前计划仍有未交付的创作义务。依据已提交的结果和当前计划继续执行、修订计划或如实询问作者，不得把未生成的候选说成已完成。",
+    :completed_plan_delivery_changed => "计划修订不能移除或改写当前目标中已真实交付的步骤。保留其身份与内容，只调整剩余计划。",
+    :plan_already_drafted =>
+      "当前目标已有已接收计划，请依据实际观察选择下一行动，需调整时使用已开放的 agent_plan_revision，而不是重复起草计划。",
+    :planning_prepared => "当前规划材料已准备。使用本轮开放的 planning_mission 或 plot_outline，不重复请求执行准备。",
+    :author_draft_target_mismatch => "作者已明确选章。保持该章节目标，不得另选章节；如需改目标请询问作者。",
+    :direct_candidate_required =>
+      "世界设定、新角色、角色演化或普通正文首稿/续写使用本轮开放的 world_building、character_design、character_evolution 或 prose_writing 原生候选工具，不再调用 judgment_decision.execute；保持作者实际目标及范围。",
+    :native_prose_baseline_unavailable =>
+      "正文候选未绑定当前作品的真实材料。章首稿须读取真实空章，续写须取得目标章当前完整已采纳正文及实际章设计；未读、错章、旧版本或错误意图不能提交。按需读取或明确缺口，不改变作者目标。",
+    :direct_pending_revision_required =>
+      "普通待采纳正文直接用 revise_pending_artifact 提交目标、真实读页范围及替换内容；不再用 judgment_decision.execute 交给 Writer。",
+    :author_visible_narrative_invalid =>
+      "作者叙述包含内部协议字段、对象/调用标识或基线指纹。请用作者能理解的名称和自然语言重新说明，结构化引用仍留在对应参数；不要复述非法叙述，不改变任务、来源、目标、范围或权限。",
+    :exploration_continuation_mismatch =>
+      "本次响应未通过契约校验：exploration_continuation_mismatch。剩余额度只允许最新 Scope 中 continuation 指定来源的精确下一页；保持同一工具、对象和档案面并使用 next_offset，不得重复或跳页。也可按已有证据收束并说明未读范围。",
+    :exploration_budget_exceeded =>
+      "本次响应未通过契约校验：exploration_budget_exceeded。计划中的实际读取超过当前 Scope 的剩余额度。请保留任务目标，将计划缩减为当前允许的读取；续页只能使用上一真实观察已经给出的 next_offset，不能预排依赖未来观察的页。也可依据已有材料说明结论边界和未读范围。",
+    :exploration_not_available =>
+      "本次响应未通过契约校验：exploration_not_available（本轮只读探索预算已用尽/不可用）。不得再请求 explore 或通过 agent_plan_draft 内联读取；请基于已有观察与覆盖事实给作者最终答复（说明已覆盖范围与未读缺口/下一步），或用 ask_author 做必要澄清；覆盖已充分则直接给结论。不得以过程语或空内容收束。",
+    {:pending_artifact_invalid, :target_not_available} =>
+      "本次响应未通过契约校验：target_not_available（引用的对象 ref 不在本轮可见目录）。只能引用当前上下文/观察中真实列出的 pending_artifact_ref/adopted_content_ref；没有真实 ref 时先 explore（session_adoptions 查候选、chapter_read/archive_read 查版本），或 ask_author 具体澄清，不得编造 ref、不得用标题/记忆猜 ref。保留同一作者输入、来源、目标、范围与权限，只纠正目标选择。",
+    :tool_call_in_content =>
+      "本次响应未通过契约校验：tool_call_in_content（工具调用写入了正文，而不是原生工具通道）。如需执行工具，请使用当前 tools 目录中的原生 tool_calls；只读探索使用 judgment_decision.explore。如无需工具，请在 content 中直接给出自然语言答复。保留同一作者输入、目标、来源、范围与权限，不要在正文中复述工具调用标记或扩大操作。"
+  }
+
+  @keep_scope_prefix "保留同一作者输入、来源、目标、范围与权限，"
+
   defp correction_content(reason)
        when reason in [:author_question_content_conflict, :question_option_labels_invalid],
        do: JudgmentToolContract.question_response_guidance()
-
-  defp correction_content({:author_content_registration_invalid, :operation_conflict}),
-    do:
-      "当前作者目标下已选择原文登记并正在寻找真实来源，本次创作或改写操作未执行。" <>
-        "继续实际只读探索、登记已完整核实的作者原文，或如实指出找到的材料、来源差异及缺口；确有歧义才具体澄清。不要转换为创作候选。"
-
-  defp correction_content({:author_content_registration_invalid, :source_seek_scope_unavailable}),
-    do: "直接登记寻源标记需要真实当前作者目标且无已接收计划。当前计划按原有规划与只读能力推进；不猜目标版本或来源。"
-
-  defp correction_content(:quality_revision_scope_conflict),
-    do:
-      "必须使用当前已受理质量动作的精确候选、所选发现、授权修改范围与段 ID；self_report.used_context_refs 只引用本次实际使用的原候选和所选发现。不要扩大范围、改写其他候选、生成伴生内容或用普通文本冒充已完成修订。"
-
-  defp correction_content(:quality_feedback_scope_conflict),
-    do: "质量反馈只允许当前作者目标内的真实候选修订、读取、回复或询问；不得转向其它候选、设定或正式作品。"
 
   defp correction_content({:chapter_mission_invalid, reason}),
     do:
@@ -824,52 +849,11 @@ defmodule NovelApplication.JudgmentProtocol do
     do:
       "规划使命未通过校验（#{inspect(reason)}）。只引用当前 mission_inputs 的真实依据，使用 planning_mission 的 author_reasoning，不另写 content。"
 
-  defp correction_content(:budget_selection_scope_conflict),
-    do: "该操作不在作者本轮选定的计划步骤内。按当前 Scope 的 selected_plan_step_refs 交付对应目标，必要时读取材料或询问作者。"
-
-  defp correction_content(:plan_step_ref_invalid),
-    do: "计划引用必须来自当前计划中相同产物类型、尚未交付的真实步骤；不要重复交付已完成步骤，需新增义务时修订计划。"
-
-  defp correction_content(:plan_step_ref_required),
-    do: "当前计划存在多个同类型未交付义务，请明确填写本次候选对应的 plan_step_ref。"
-
-  defp correction_content(:plan_delivery_incomplete),
-    do: "当前计划仍有未交付的创作义务。依据已提交的结果和当前计划继续执行、修订计划或如实询问作者，不得把未生成的候选说成已完成。"
-
-  defp correction_content(:completed_plan_delivery_changed),
-    do: "计划修订不能移除或改写当前目标中已真实交付的步骤。保留其身份与内容，只调整剩余计划。"
-
-  defp correction_content(:plan_already_drafted),
-    do: "当前目标已有已接收计划，请依据实际观察选择下一行动，需调整时使用已开放的 agent_plan_revision，而不是重复起草计划。"
-
-  defp correction_content(:planning_prepared),
-    do: "当前规划材料已准备。使用本轮开放的 planning_mission 或 plot_outline，不重复请求执行准备。"
-
-  defp correction_content(:author_draft_target_mismatch),
-    do: "作者已明确选章。保持该章节目标，不得另选章节；如需改目标请询问作者。"
-
-  defp correction_content(:direct_candidate_required),
-    do:
-      "世界设定、新角色、角色演化或普通正文首稿/续写使用本轮开放的 world_building、character_design、character_evolution 或 prose_writing 原生候选工具，不再调用 judgment_decision.execute；保持作者实际目标及范围。"
-
-  defp correction_content(:native_prose_baseline_unavailable),
-    do:
-      "正文候选未绑定当前作品的真实材料。章首稿须读取真实空章，续写须取得目标章当前完整已采纳正文及实际章设计；未读、错章、旧版本或错误意图不能提交。按需读取或明确缺口，不改变作者目标。"
-
-  defp correction_content(:direct_pending_revision_required),
-    do:
-      "普通待采纳正文直接用 revise_pending_artifact 提交目标、真实读页范围及替换内容；不再用 judgment_decision.execute 交给 Writer。"
-
   defp correction_content({:native_candidate_invalid, errors}),
     do: Enum.map_join(errors, "\n", & &1.message)
 
   defp correction_content(:author_narrative_content_conflict),
     do: JudgmentToolContract.legal_combination_guidance()
-
-  defp correction_content(:author_visible_narrative_invalid) do
-    "作者叙述包含内部协议字段、对象/调用标识或基线指纹。请用作者能理解的名称和自然语言重新说明，" <>
-      "结构化引用仍留在对应参数；不要复述非法叙述，不改变任务、来源、目标、范围或权限。"
-  end
 
   defp correction_content({:character_profile_invalid, reason}) do
     "本次角色主档案修订未通过真实来源绑定：#{inspect(reason)}。" <>
@@ -880,56 +864,23 @@ defmodule NovelApplication.JudgmentProtocol do
       "对象不存在、越界或仍有歧义时具体澄清，不新建角色或以演化记忆冒充主档案修订。"
   end
 
-  defp correction_content(:invalid_character_role) do
-    "本次响应未通过契约校验：invalid_character_role（无法确定要改成的叙事角色）。" <>
-      JudgmentDecisionToolContract.target_fields_guidance()
-  end
+  defp correction_content(:invalid_character_role),
+    do:
+      "本次响应未通过契约校验：invalid_character_role（无法确定要改成的叙事角色）。" <>
+        JudgmentDecisionToolContract.target_fields_guidance()
 
-  defp correction_content(:exploration_continuation_mismatch) do
-    "本次响应未通过契约校验：exploration_continuation_mismatch。剩余额度只允许最新 Scope 中 continuation 指定来源的精确下一页；" <>
-      "保持同一工具、对象和档案面并使用 next_offset，不得重复或跳页。也可按已有证据收束并说明未读范围。"
-  end
-
-  defp correction_content(:exploration_budget_exceeded) do
-    "本次响应未通过契约校验：exploration_budget_exceeded。计划中的实际读取超过当前 Scope 的剩余额度。" <>
-      "请保留任务目标，将计划缩减为当前允许的读取；续页只能使用上一真实观察已经给出的 next_offset，" <>
-      "不能预排依赖未来观察的页。也可依据已有材料说明结论边界和未读范围。"
-  end
-
-  defp correction_content(:exploration_not_available) do
-    "本次响应未通过契约校验：exploration_not_available（本轮只读探索预算已用尽/不可用）。" <>
-      "不得再请求 explore 或通过 agent_plan_draft 内联读取；请基于已有观察与覆盖事实给作者最终答复（说明已覆盖范围与未读缺口/下一步），" <>
-      "或用 ask_author 做必要澄清；覆盖已充分则直接给结论。不得以过程语或空内容收束。"
-  end
-
-  # 对象/版本证据纪律：ref 不在可见集合时，纠错必须给出“用真实 ref 或先取证/澄清”的路径。
-  defp correction_content({:pending_artifact_invalid, :target_not_available}) do
-    "本次响应未通过契约校验：target_not_available（引用的对象 ref 不在本轮可见目录）。" <>
-      "只能引用当前上下文/观察中真实列出的 pending_artifact_ref/adopted_content_ref；" <>
-      "没有真实 ref 时先 explore（session_adoptions 查候选、chapter_read/archive_read 查版本），或 ask_author 具体澄清，" <>
-      "不得编造 ref、不得用标题/记忆猜 ref。" <>
-      "保留同一作者输入、来源、目标、范围与权限，只纠正目标选择。"
-  end
-
-  defp correction_content(:target_ref_field_conflict) do
-    "本次响应未通过契约校验：target_ref_field_conflict（目标 ref 字段不合法）。" <>
-      JudgmentDecisionToolContract.target_fields_guidance() <>
-      "保留同一作者输入、来源、目标、范围与权限，只纠正字段与目标选择。"
-  end
+  defp correction_content(:target_ref_field_conflict),
+    do:
+      "本次响应未通过契约校验：target_ref_field_conflict（目标 ref 字段不合法）。" <>
+        JudgmentDecisionToolContract.target_fields_guidance() <>
+        @keep_scope_prefix <> "只纠正字段与目标选择。"
 
   defp correction_content({:invalid_alternative_operation_refs, detail}) do
     "本次响应未通过契约校验：invalid_alternative_operation_refs（替代操作不在本轮可用集合）。" <>
       "本次无效引用：#{Jason.encode!(detail.unavailable_refs)}；" <>
       "当前允许的操作 ID：#{Jason.encode!(detail.allowed_operation_refs)}。" <>
       "alternative_operation_refs 只提交实际 ID，不拼接描述；没有可建议操作时可留空。" <>
-      "保留同一作者输入、来源、目标、范围与权限，依据真实目录重新判断；不得以近似操作冒充缺失效果。"
-  end
-
-  defp correction_content(:tool_call_in_content) do
-    "本次响应未通过契约校验：tool_call_in_content（工具调用写入了正文，而不是原生工具通道）。" <>
-      "如需执行工具，请使用当前 tools 目录中的原生 tool_calls；只读探索使用 judgment_decision.explore。" <>
-      "如无需工具，请在 content 中直接给出自然语言答复。保留同一作者输入、目标、来源、范围与权限，" <>
-      "不要在正文中复述工具调用标记或扩大操作。"
+      @keep_scope_prefix <> "依据真实目录重新判断；不得以近似操作冒充缺失效果。"
   end
 
   # 缺失作者正文时只补当前操作所属的唯一正文，不引入第二来源。
@@ -937,22 +888,20 @@ defmodule NovelApplication.JudgmentProtocol do
     "本次响应未通过契约校验：judgment_narrative_required（缺少作者可见内容）。" <>
       "纯文本回复必须给出非空 content；只输出思考、占位词或仅标点不算回复。" <>
       JudgmentToolContract.legal_combination_guidance() <>
-      "保留同一作者输入、来源、目标、范围与权限，只补足实际回复。"
+      @keep_scope_prefix <> "只补足实际回复。"
   end
 
   # invalid_tool_combination 是模型最容易重复的协议错误：纠错回执必须给出可执行的
   # 合法组合指引（同源 helper），让一次纠错可修复；其它 reason 文案保持不变。
-  defp correction_content(:invalid_tool_combination) do
+  defp correction_content(reason)
+       when reason == :invalid_tool_combination or
+              (is_tuple(reason) and elem(reason, 0) == :invalid_tool_combination) do
     "本次响应未通过契约校验：invalid_tool_combination（工具组合非法）。" <>
       JudgmentToolContract.legal_combination_guidance() <>
-      "保留同一作者输入、来源、目标、范围与权限，只纠正工具组合；不要扩大操作或复述失败响应。"
+      @keep_scope_prefix <> "只纠正工具组合；不要扩大操作或复述失败响应。"
   end
 
-  defp correction_content({:invalid_tool_combination, _detail}),
-    do: correction_content(:invalid_tool_combination)
-
-  defp correction_content({:invalid_native_tool_arguments, feedback}),
-    do: feedback.message
+  defp correction_content({:invalid_native_tool_arguments, feedback}), do: feedback.message
 
   defp correction_content({:invalid_tool_arguments, detail}),
     do: JudgmentToolContract.invalid_arguments_guidance(detail)
@@ -966,7 +915,7 @@ defmodule NovelApplication.JudgmentProtocol do
         action: "execute",
         capability: capability
       }) <>
-      "保留同一作者输入、来源、目标、范围与权限，只纠正不适用字段。"
+      @keep_scope_prefix <> "只纠正不适用字段。"
   end
 
   defp correction_content(reason)
@@ -986,10 +935,8 @@ defmodule NovelApplication.JudgmentProtocol do
     schema_field = if scope_field == :target_segments, do: :target_segment_ids, else: scope_field
 
     "本次响应未通过契约校验：#{scope_field}（#{inspect(reason)}）。" <>
-      JudgmentDecisionToolContract.schema_for_action("execute").properties[
-        schema_field
-      ].description <>
-      "保留同一作者输入、来源、目标、范围与权限，只纠正目标选择。"
+      JudgmentDecisionToolContract.schema_for_action("execute").properties[schema_field].description <>
+      @keep_scope_prefix <> "只纠正目标选择。"
   end
 
   defp correction_content(reason)
@@ -997,8 +944,10 @@ defmodule NovelApplication.JudgmentProtocol do
        do: ChapterMissionQualification.wait_message(reason)
 
   defp correction_content(reason) do
-    "本次响应未通过契约校验：#{inspect(reason) |> String.slice(0, @error_excerpt_chars)}。" <>
-      "保留同一作者输入、来源、目标、范围与权限，只纠正不合法结构；不要扩大操作或复述失败响应。"
+    Map.get_lazy(@static_corrections, reason, fn ->
+      "本次响应未通过契约校验：#{inspect(reason) |> String.slice(0, @error_excerpt_chars)}。" <>
+        @keep_scope_prefix <> "只纠正不合法结构；不要扩大操作或复述失败响应。"
+    end)
   end
 
   # Same feedback decision as NativeToolExchange. Judgment retains its own response
@@ -1319,15 +1268,18 @@ defmodule NovelApplication.JudgmentProtocol do
     """
   end
 
-  defp judgment_scope(input, author_sources, request) do
+  defp judgment_scope(input, request) do
     options = Map.get(input, :options, [])
     run = Keyword.get(options, :plan_run, %{})
     goal = Map.get(run, :goal, %{})
     source_input_ref = Map.get(input, :source_input_ref)
+    finding = Map.get(input, :finding_source)
+    materials = judgment_operation_materials(options, run)
+    materials = if finding, do: Map.put(materials, :finding_source, finding), else: materials
 
     input
     |> Map.fetch!(:scope)
-    |> Map.put(:goal, goal_scope(goal, source_input_ref, Map.get(input, :finding_source)))
+    |> Map.put(:goal, goal_scope(goal, source_input_ref))
     |> Map.put(:operation, %{
       available_operations:
         Enum.reject(
@@ -1343,24 +1295,24 @@ defmodule NovelApplication.JudgmentProtocol do
         ),
       adopted_content_targets: Keyword.get(options, :adopted_content_targets, %{}),
       registered_sources: Keyword.get(options, :registered_sources, []),
-      author_content_sources: Enum.map(author_sources, &Map.take(&1, [:ref])),
       exploration: %{
         allowed: Keyword.get(options, :explore, false),
         tools: Keyword.get(options, :explore_tools, []),
         budget: ExplorationPolicy.request_budget(options, request)
       }
     })
-    |> update_in(
-      [:operation],
-      &Map.merge(
-        &1,
-        ChapterMissionStep.scope_fields(Keyword.get(options, :chapter_draft))
-      )
+    |> Map.put(:operation_materials, materials)
+    |> AuthoringOperation.runtime_scope(run)
+    |> AuthorContentRegistration.project_resolution(
+      AuthorContentRegistration.source_resolution(request)
     )
-    |> update_in(
-      [:operation],
-      &Map.merge(&1, ChapterMissionStep.scope_fields(Keyword.get(options, :planning_draft)))
-    )
+  end
+
+  # Unlike current authority and work/interaction state, these values bind
+  # actual operation-local material or unfinished execution responsibility.
+  defp judgment_operation_materials(options, run) do
+    ChapterMissionStep.scope_fields(Keyword.get(options, :chapter_draft))
+    |> Map.merge(ChapterMissionStep.scope_fields(Keyword.get(options, :planning_draft)))
     |> put_quality_action_scope(
       Keyword.get(options, :quality_action_ref),
       Keyword.get(options, :quality_revision)
@@ -1369,38 +1321,32 @@ defmodule NovelApplication.JudgmentProtocol do
     |> put_current_plan_scope(run)
     |> put_selected_plan_scope(Keyword.get(options, :budget_selection))
     |> put_delivery_feedback(run, Keyword.get(options, :runtime_observations, []))
-    |> AuthoringOperation.runtime_scope(run)
-    |> AuthorContentRegistration.project_resolution(
-      AuthorContentRegistration.source_resolution(request)
-    )
   end
 
-  defp goal_scope(goal, source_input_ref, finding) do
-    scope = %{
+  defp goal_scope(goal, source_input_ref) do
+    %{
       provenance: "application",
       version: field(goal, :version),
       source_input_ref: source_input_ref
     }
-
-    if finding, do: Map.put(scope, :finding_source, finding), else: scope
   end
 
   defp put_selected_plan_scope(scope, nil), do: scope
 
   defp put_selected_plan_scope(scope, selected),
-    do: put_in(scope, [:operation, :selected_plan_step_refs], Enum.map(selected, & &1.step_id))
+    do: Map.put(scope, :selected_plan_step_refs, Enum.map(selected, & &1.step_id))
 
   defp put_current_plan_scope(scope, run) do
     case NovelApplication.AgenticPlanDraftPlanner.current_goal_plan(run) do
       nil -> scope
-      plan -> put_in(scope, [:operation, :current_plan], plan)
+      plan -> Map.put(scope, :current_plan, plan)
     end
   end
 
   defp put_delivery_feedback(scope, run, observations) do
     case NovelApplication.AgentObservationAssembler.current_deliveries(run, observations) do
       [] -> scope
-      deliveries -> put_in(scope, [:operation, :delivered_candidates], deliveries)
+      deliveries -> Map.put(scope, :delivered_candidates, deliveries)
     end
   end
 
@@ -1408,14 +1354,14 @@ defmodule NovelApplication.JudgmentProtocol do
 
   defp put_quality_action_scope(scope, ref, grant) do
     scope
-    |> put_in([:operation, :author_action], %{kind: "revise_from_findings", ref: ref})
-    |> put_in([:operation, :quality_revision], ProseRevisionService.scope_fields(grant))
+    |> Map.put(:author_action, %{kind: "revise_from_findings", ref: ref})
+    |> Map.put(:quality_revision, ProseRevisionService.scope_fields(grant))
   end
 
   defp put_quality_feedback_scope(scope, nil), do: scope
 
   defp put_quality_feedback_scope(scope, feedback),
-    do: put_in(scope, [:operation, :quality_feedback], feedback)
+    do: Map.put(scope, :quality_feedback, feedback)
 
   defp judgment_output_text do
     """
@@ -1424,7 +1370,7 @@ defmodule NovelApplication.JudgmentProtocol do
     禁止用“-”“—”“…”或仅标点/空白的占位内容作为最终答复。
     #{JudgmentToolContract.legal_combination_guidance()}
     读取请求使用 judgment_decision.explore + explore_request{tool,query}，不能直接调用探索目录里的 native tool。
-    作者明确选章写作时，operation 中的使命材料与正文目标同属真实选章。若已有 chapter_mission，直接使用该使命；否则使用本轮开放的 chapter_mission 工具依据真实 mission_inputs 推导，等待校验后再写。正文须通过实际 chapter_read 确认目标及已有正文，不得更换作者所选章节。
+    operation_materials 承载当前操作材料；标为历史操作材料的数据不是当前授权。作者明确选章写作时，当前 operation_materials 中的使命材料与正文目标同属真实选章。若已有 chapter_mission，直接使用该使命；否则使用本轮开放的 chapter_mission 工具依据真实 mission_inputs 推导，等待校验后再写。正文须通过实际 chapter_read 确认目标及已有正文，不得更换作者所选章节。
     需要大纲规划时先用 judgment_decision.execute(plot_outline) 选择规划材料准备，不表示已生成大纲，不切换角色。准备后若开放 planning_mission，依据真实 mission_inputs 推导；若 Scope 已提供 planning_mission，按该使命和作者目标直接调用开放的 plot_outline，严格遵守 volume_scope（如有），只生成要求的卷/章层级和数量。未读对象不得猜 ref。可继续求证或询问，不重复准备。
     普通待采纳正文修订直接使用本轮开放的 revise_pending_artifact 工具；若当前 Scope 的 quality_revision 提供已受理质量动作、完整基线与授权区间，直接消费其材料引用和段 ID（不是额外读页），严格保持未授权字节，不另选对象或发现。一次作者质量动作只交付一个独立候选；复核反馈不授予再次修订。其他内容修订遵循 judgment_decision 工具契约。计划由 agent_plan_draft/revision 的独立参数契约承载。当前计划是工作组织，不是执行授权；真实结果返回后自主选择下一行动，不机械走游标。当前计划有未交付义务时不得声称完成。
     #{JudgmentToolContract.question_response_guidance()}

@@ -79,7 +79,7 @@ defmodule NovelApplication.ProseRevisionService do
     with {:ok, ^supplied} <- current_grant(run, action),
          %{content: content} <- AuthoringTranscript.current_scope(request),
          true <-
-           get_in(content, ["operation", "quality_revision"]) ==
+           get_in(content, ["operation_materials", "quality_revision"]) ==
              scope_fields(supplied),
          :ok <- RequestIR.validate_used_refs(request, scope_refs(supplied)),
          true <-

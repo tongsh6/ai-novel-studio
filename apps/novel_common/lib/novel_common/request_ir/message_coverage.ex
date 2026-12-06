@@ -65,6 +65,32 @@ defmodule NovelCommon.RequestIR.MessageCoverage do
 
   def identity(_message), do: nil
 
+  @doc "真实作者原文及其来源身份；不从目录、目标或消息顺序猜测。"
+  def author_source(%{role: "user", provenance: "author"} = message, run) do
+    with %{} <- identity(message),
+         true <- same_author_session?(field(message, :canonical_ref), run),
+         [source] <- field(message, :source_refs),
+         ref when is_binary(ref) <- field(source, :ref),
+         true <- String.trim(ref) != "",
+         [_ | _] = blocks <- field(message, :blocks),
+         true <- Enum.all?(blocks, &match?(%{type: "text", text: text} when is_binary(text), &1)) do
+      text = Enum.map_join(blocks, "", & &1.text)
+
+      if String.valid?(text) and String.trim(text) != "", do: %{ref: ref, text: text}
+    else
+      _ -> nil
+    end
+  end
+
+  def author_source(_message, _run), do: nil
+
+  defp same_author_session?(source, run) do
+    Enum.all?([:workspace_id, :work_id, :session_id], fn key ->
+      actual = field(source, key)
+      is_binary(actual) and String.trim(actual) != "" and actual == field(run, key)
+    end)
+  end
+
   def key(%{run_id: id, run_sequence: sequence}), do: {id, sequence}
   def key(_reference), do: nil
 
@@ -109,6 +135,20 @@ defmodule NovelCommon.RequestIR.MessageCoverage do
       end
     end)
   end
+
+  # Scope replacement does not prove release of independent operation material.
+  def eligible?(
+        %{
+          message: %{
+            role: "scope_update",
+            blocks: [%{content: %{"operation_materials" => materials}}]
+          }
+        },
+        _messages,
+        _owner
+      )
+      when is_map(materials) and map_size(materials) > 0,
+      do: false
 
   def eligible?(%{message: %{role: "scope_update"} = message, index: index}, messages, owner) do
     source_run = get_in(message, [:canonical_ref, :run_id])

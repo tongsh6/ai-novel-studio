@@ -28,13 +28,13 @@ defmodule NovelAgent.Test.WireToolFacts do
   @doc "Fixture planning phase must be selected by the current operation scope and advertised tool."
   def planning_tool(prompt) do
     names = if tool_call?(prompt), do: Enum.map(specs(prompt), & &1.name), else: []
-    operation = NovelTest.TestProviderPrompt.scope_content(prompt)["operation"] || %{}
+    materials = NovelTest.TestProviderPrompt.scope_content(prompt)["operation_materials"] || %{}
 
     cond do
-      "planning_mission" in names and get_in(operation, ["mission_inputs", "mode"]) == "planning" ->
+      "planning_mission" in names and get_in(materials, ["mission_inputs", "mode"]) == "planning" ->
         "planning_mission"
 
-      "plot_outline" in names and is_map(operation["planning_mission"]) ->
+      "plot_outline" in names and is_map(materials["planning_mission"]) ->
         "plot_outline"
 
       true ->

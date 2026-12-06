@@ -106,7 +106,7 @@ defmodule NovelCommon.RequestIR.Scope do
   defp scope_json?(value), do: is_nil(value) or is_boolean(value) or is_number(value)
 
   defp scope_sections?(content) do
-    map_keys = ~w(facts goal context authoring_task operation)
+    map_keys = ~w(facts goal context authoring_task operation operation_materials)
 
     Enum.all?(map_keys, &(not Map.has_key?(content, &1) or is_map(content[&1]))) and
       optional_scope_work_id?(Map.get(content, "work_id")) and
@@ -248,6 +248,24 @@ defmodule NovelCommon.RequestIR.Scope do
     |> Map.delete(:base_refs)
   end
 
+  # The retired derived directory is archive evidence only; actual author
+  # material carries its original source identity. Do not rewrite canonical.
+  def supply_message(
+        %{
+          role: "scope_update",
+          blocks: [
+            %{
+              type: "scope",
+              content: %{"operation" => %{"author_content_sources" => _}} = content
+            } =
+              block
+          ]
+        } = message
+      ) do
+    content = update_in(content["operation"], &Map.delete(&1, "author_content_sources"))
+    %{message | blocks: [%{block | content: content}]}
+  end
+
   def supply_message(message), do: message
 
   @doc "The authoritative active Base, only when actually present in the selected request."
@@ -283,22 +301,24 @@ defmodule NovelCommon.RequestIR.Scope do
 
     if RequestIR.session_scope(run) == :session and active_scope?(active) and
          same_owner?(active, run) and active in projected do
-      # Complete state snapshots replace their own earlier versions for the
-      # whole session, not only while their originating run is current.
-      # The latest snapshot of another owner remains protected.
-      latest =
-        Enum.reduce(canonical, %{}, fn message, owners ->
-          case active_scope_owner(message, run) do
-            nil -> owners
-            owner -> Map.put(owners, owner, MessageCoverage.identity(message))
-          end
-        end)
+      # State replacement follows the canonical chronology, including across
+      # ended runs; independent operation materials keep their own lifetime.
+      latest = active_scope_choices(canonical, run)
 
       selected =
-        Enum.filter(projected, fn message ->
+        Enum.flat_map(projected, fn message ->
           case active_scope_owner(message, run) do
-            nil -> true
-            owner -> Map.fetch!(latest, owner) == MessageCoverage.identity(message)
+            nil ->
+              [message]
+
+            owner ->
+              identity = MessageCoverage.identity(message)
+
+              case Map.fetch!(latest, owner) do
+                {^identity, :full} -> [message]
+                {^identity, :materials} -> historical_materials(message)
+                _ -> []
+              end
           end
         end)
 
@@ -309,6 +329,85 @@ defmodule NovelCommon.RequestIR.Scope do
   end
 
   def workset(projected, _request), do: projected
+
+  defp active_scope_choices(messages, run) do
+    {choices, _later_sources} =
+      Enum.reduce(Enum.reverse(messages), {%{}, nil}, fn message, {owners, later} ->
+        case active_scope_owner(message, run) do
+          nil ->
+            {owners, later}
+
+          owner ->
+            owners =
+              Map.put_new_lazy(owners, owner, fn ->
+                identity = MessageCoverage.identity(message)
+
+                if retired_state?(message, owner, run, later),
+                  do: {identity, :materials},
+                  else: {identity, :full}
+              end)
+
+            {owners, later_state_sources(message, later)}
+        end
+      end)
+
+    choices
+  end
+
+  # The producer's explicit material partition permits state replacement
+  # without retiring operation evidence. End of execution is not author fulfillment.
+  defp retired_state?(
+         %{
+           canonical_ref: %{run_status: status},
+           blocks: [%{content: %{"operation_materials" => materials} = content}]
+         },
+         owner,
+         run,
+         %MapSet{} = later
+       )
+       when status in ["completed", "cancelled", "failed"] and is_map(materials) do
+    owner.run_id != run.run_id and
+      MapSet.subset?(state_sources(content, ["complete", "partial"]), later)
+  end
+
+  defp retired_state?(_message, _owner, _run, _later), do: false
+
+  defp later_state_sources(
+         %{blocks: [%{content: %{"operation_materials" => materials} = content}]},
+         later
+       )
+       when is_map(materials) do
+    MapSet.union(later || MapSet.new(), state_sources(content, ["complete"]))
+  end
+
+  defp later_state_sources(_message, later), do: later
+
+  defp historical_materials(
+         %{blocks: [%{content: %{"operation_materials" => materials} = content} = block]} =
+           message
+       )
+       when map_size(materials) > 0 do
+    origin =
+      message.canonical_ref
+      |> Map.take([:run_id, :parent_turn_ref, :run_sequence, :run_status])
+      |> RequestIR.json_value()
+
+    material =
+      content
+      |> Map.take(["work_id", "goal", "operation_materials"])
+      |> Map.put("historical_origin", origin)
+
+    [message |> Map.put(:blocks, [%{block | content: material}]) |> Map.delete(:base_refs)]
+  end
+
+  defp historical_materials(_message), do: []
+
+  defp state_sources(content, statuses) do
+    for {source, %{"status" => status}} <- Map.get(content, "coverage", %{}),
+        status in statuses,
+        into: MapSet.new(),
+        do: source
+  end
 
   # A state snapshot may also have recorded an observation revocation. Derive
   # the missing effective qualification from the authoritative history, rather
