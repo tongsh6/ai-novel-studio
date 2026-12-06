@@ -85,7 +85,8 @@
 | [B91-agent-turn-step-execution.md](B91-agent-turn-step-execution.md) | Agent 多轮多步、持续反馈纠错与统一预算；核轮/步/尝试及现运行实体映射，处理固定两次和相关局部限制；优先于 B90，执行状态只见原任务。 |
 | [B92-creative-capability-effectiveness-audit.md](B92-creative-capability-effectiveness-audit.md) | 基于 E01–E37 与四消费面，审计已有创作能力的真实可达、有效消费、维护及创作价值；逐项归责、有限实验与作者裁决，不反向扩大 B87；状态见原任务。 |
 | [B93-nonlinear-authoring-coordinate.md](B93-nonlinear-authoring-coordinate.md) | 章节结构与非线性创作位置感知：连续正式目录、自由创作顺序、真实实现状态、模型与作者同源感知；复用现结构维护/写作坐标/材料与连续性机制，独立真实桌面验收，不反向扩大 B87；状态见原任务。 |
-| [B94-bounded-authoring-context.md](B94-bounded-authoring-context.md) | 有界会话工作上下文：真实请求计量、确定性优先、供给/资格分离、历史发现回查、摘要执行与恢复；承接旧 G6 随机串行路径退役与独立证据，B87 其他责任保持；契约 VS-00L §20，执行见原任务。 |
+| [B94-bounded-authoring-context.md](B94-bounded-authoring-context.md) | 会话工作上下文基础：真实请求计量/硬安全、统一维护、供给/资格分离、原文发现回查、摘要执行与恢复、原 G6 同源证据；长历史合法退出与有界供给独立移交 B95。契约 VS-00L §20，执行见原任务。 |
+| [B95-long-history-bounded-supply.md](B95-long-history-bounded-supply.md) | 长历史合法退出与有界工作上下文：承接 B94 未闭合的旧作者原话安全替代、长期规模及100/500同源验收，复用现窗口/回查/容量与恢复机制，保留有效要求和未知责任；独立排期，不反向阻塞 B94/R19，执行状态见原任务。 |
 | [bidirectional-gaps-optimization.md](bidirectional-gaps-optimization.md) | 双向沟通历史计划（2026-11-04 审核）；E2 双 Channel 重复已源头重构（05340350），剩余验收与状态以原计划为准。 |
 | [B30-chapter-structure-maintenance.md](B30-chapter-structure-maintenance.md) | **done（2026-10-27，CP0–CP5 + 完成审计后原生补验收口）**：既有章节重编号/结构维护与卷章类型边界；`maintain_chapter_structure`、old→new 变更计划、两阶段原子 seq 事务、采纳 renumber effect、蓝图 object_kind 防护、ref-first 消费者迁移；原生确定性矩阵（场景1 36/36、场景2 12/12）+ strata/iq3_s scoped 真实模型原生 26/26（T1 采纳全链/T2 越界澄清零写入，不冒充全矩阵）；档案类型边界缺陷修复（`e83c06c5`）+ 原生 T8 6/6；失败批次只读保留；stage 存量清理需授权。 |
 | [B31-author-reply-run-binding.md](B31-author-reply-run-binding.md) | 作者补充输入与待回复任务的稳定绑定；包含原生五场景、问题源动作、目标版本、持久化与三次恢复证据，以及历史失败批次和已登记限制。执行状态见原任务。 |

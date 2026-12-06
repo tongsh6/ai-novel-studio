@@ -6,7 +6,7 @@
 
 | 任务 | 说明 | 状态来源 |
 |---|---|---|
-| B94 | CP2d2 正式原生未签，CP3a/b 局部证据保留；按 B94 §3.1 结构重构，R0 设计完成，R1 结构与专项保留；R2 当前运行有效 Scope、独立资格及真实待答责任供给已实现，65/65、276/276、63/63 专项通过，作者确认 Session 工作窗口生命周期修订；R4 基线已测（100/500作者输入，55003→25591/232743→78848，均未达19200低目标）；R2 正常演进已修跨 Run 已替代 Scope 复活与无效整理候选，115/115 专项及同源6步计量（Run B每步少3002 bytes）；R2 来源随实际原文绑定、集中目录退役，169/169 专项与100/500、六步真实准备体计量（目录0）；当前纯状态跨 Run 退出已取证；混合 Scope 分区、checkpoint 紧凑表达及结构化回查已取证；既有 dev 库物理哈希异常，停止该库验证，见 B94 §3.1；继续纯准备体分析、旧未分类范围及独立材料/讨论/原话合法退出与容量复验，不横向扩展业务责任；完整运行门禁、原生未签；任何新库需作者明确同意，完整 DoD 后恢复 R19。 | [B94](slices/B94-bounded-authoring-context.md) |
+| B94 | **收尾中（doing）**。真实桌面连续创作/重开/主动原文查读及后继消费/整理导航/C8 原响应恢复/实际取消与 A/B 交错续行已验；不可裁底座296205>257495，零非法派发/原文保护/容量不足反馈已验。直接回归129/129、容量反馈受影响104/104、前端284/284及既有静态门禁通过。作者裁决长历史合法退出及100/500有界供给转 B95；本地实模即可，云端实测不再阻塞，保留跨模型确定性证据与真实 unknown。只核现役机制直接证据/退役、项目通用后端门禁（作者追问全量必要性，未修改通用规则）与分组提交，不重复已验桌面、不新增DB/worktree。剩余完整DoD后恢复R19。 | [B94](slices/B94-bounded-authoring-context.md) |
 
 ## 后续候选
 
@@ -16,6 +16,7 @@
 | B90 | 应用侧排版能力的后续完善：CP0 复用 ADR-0029/B28 核工具易用性和交付链，完整排版产品验收独立承接；优先级低于 B91，不反向阻塞 B87。 | [B90](slices/B90-application-formatting-capability.md) |
 | B92 | 创作能力有效性审计：先 CP0 复用 08 的 E01–E37、现有差距与证据，核生产/作者入口/模型消费/维护及创作价值；按作者独立排期，不阻塞 B87，不在登记时启动。 | [B92](slices/B92-creative-capability-effectiveness-audit.md) |
 | B93 | 章节结构与非线性创作位置感知：CP0 核连续章号、稳定 ref、实际实现进度、同源目标位置、作者/模型消费及既有 B30/B64/B67 边界；按作者独立排期，不阻塞 B87，登记不等于开工。 | [B93](slices/B93-nonlinear-authoring-coordinate.md) |
+| B95 | 长历史合法退出与有界工作上下文：独立承接 B94 未闭合的旧作者原话合法替代、100/500有界终验及真实回查消费；CP0 先核现有权威事实与最小设计，原冻结证据/保护不降级。依 B94 基础，建议主线 B87/R19 后独立排期；不反向阻塞 B94/R19，登记不启动。 | [B95](slices/B95-long-history-bounded-supply.md) |
 | B71-CP4b | 承接 B82 的 G3/G5 补证与 Responses/Anthropic 实模证据（[B82](slices/B82-b71-golden-slice-evidence.md)）；B81 CP5 的 G6 证据已于 2026-11-11 复核（[B81 §12](slices/B81-session-canonical-authoring-history.md#12-2026-11-11-完成度复核)）；**实模窗口已由 Splash 解除（2026-11-13 全局授权，预注册 `scenario-preregistration-splash-20261113.json` 已冻结）**；B71 的 CP5 最终收口含契约/索引/台账回写。 | [B71](slices/B71-provider-message-fidelity.md) |
 | B85 | 模型上下文窗口用户设置（UI 入口）：作者反馈「窗口不应写死、要开放给用户配置」；初始能力已落（`preferences.json` 的 `context_windows` + Tauri 启动注入 sidecar env，`044092df`），现设置 UI、局部验证与待验收范围见原任务；暂停其后续原生验收，优先 B87 主线，不由本排期代签完成。 | [B85](slices/B85-model-context-window-settings.md) |
 | B88 | sidecar 端口可配置（产品功能）：默认 4658，支持冲突回退/显式配置；前端 API/WS/CSP 与 OriginPolicy 跟随；受益 B65 release Origin 采集与多实例调试，不是验收钩子。 | [B88](slices/B88-configurable-sidecar-port.md) |
@@ -23,11 +24,11 @@
 | B78 | 存量模块职责债务（P1：WorkspaceChat / dialogue_planning_service / agent_run_server / turn_execution_service / adoption_repository）；自动规模治理已退役，原职责债务仍待按实际消费者复核治理，**B87 R17 后**独立推进 | [B78](slices/B78-module-size-debt.md) |
 | B79 | 存量书稿导入 + 导入后分析建档；**待作者确认启动**，且 **B87 R02/R05 后**（材料/来源结构化稳定）按 [B79](slices/B79-work-import-and-analysis.md) CP0 契约冻结 → CP1 确定性导入链推进；B80 前置梳理已完成（2026-11-08）。 | [B79](slices/B79-work-import-and-analysis.md) |
 
-依赖排序：B87 按原任务 §4、§20.2、§34 与 §36 最新裁决及共享 README 推进；B91 不等待 R17 整体签收才开工，R17/R08 的实质缺证须闭合；R18 原前置不变，R19 新增 B94 完整 DoD 前置（无反向依赖）。其余层次保持：B81、B71 机制、VS-00L/ADR-0035为基础；B42/B64在R05/R06后；B28根因在R06后；Q1C/B48/B27独立完整矩阵/B57/B38在R07/R08后（B27原A6五案及独立复核按最新裁决为R08必要前置）；B82/B71实模在R04/R17后；I10在R18/R19后。B85/B88/B72/AU08可按原条件并行，B78/B79在B87后；B83凭证阻塞，B50/B68不重开。
+依赖排序：B87 按原任务 §4、§20.2、§34 与 §36 最新裁决及共享 README 推进；B91 不等待 R17 整体签收才开工，R17/R08 的实质缺证须闭合；R18 原前置不变，R19 仍依 B94 最新范围完整 DoD（无反向依赖），B95 承接长历史有界性、独立排期，不反向阻塞 B94/R19。其余层次保持：B81、B71 机制、VS-00L/ADR-0035为基础；B42/B64在R05/R06后；B28根因在R06后；Q1C/B48/B27独立完整矩阵/B57/B38在R07/R08后（B27原A6五案及独立复核按最新裁决为R08必要前置）；B82/B71实模在R04/R17后；I10在R18/R19后。B85/B88/B72/AU08可按原条件并行，B78/B79在B87后；B83凭证阻塞，B50/B68不重开。
 
 ## 阻塞
 
-- **B87 R19（未通过）**：待 B94 完整 DoD 与 G6 同源证据、C9/ref/stale、历史 A/B；详见 [R19](slices/B87-model-interaction-request-projection/R19.md)。
+- **B87 R19（未通过）**：待 B94 最新范围完整 DoD 与 G6 同源证据、C9/ref/stale、历史 A/B；B95 不构成新增前置；详见 [R19](slices/B87-model-interaction-request-projection/R19.md)。
 
 - **B89（deferred）**：原 R09–R16 独立承接，不阻塞 B87；作者重新排期后恢复，见 [B89](slices/B89-author-controlled-execution.md)。
 
