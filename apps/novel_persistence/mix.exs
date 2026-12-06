@@ -30,7 +30,9 @@ defmodule NovelPersistence.MixProject do
   end
 
   defp reject_storage_mutation(_args) do
-    Mix.raise("Database creation/reset is not a Mix default. Use an explicitly approved resource owner.")
+    Mix.raise(
+      "Database creation/reset is not a Mix default. Use an explicitly approved resource owner."
+    )
   end
 
   def application do

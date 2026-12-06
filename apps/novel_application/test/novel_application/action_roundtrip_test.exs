@@ -252,7 +252,6 @@ defmodule NovelApplication.ActionRoundtripTest do
   describe "actual author decision and direction boundary" do
     alias NovelApplication.WorkDirectionAdoption
 
-
     @candidate_source %{
       turn_id: "turn-candidates-1",
       frame_ref: "frame-candidates-1",
@@ -348,8 +347,18 @@ defmodule NovelApplication.ActionRoundtripTest do
       assert turn_result.truthfulness.artifact_adopted == false
       assert turn_result.truthfulness.production_write_performed == false
       assert turn_result.trace_summary.trace_ref == "trace:#{turn_result.turn_id}"
-      assert [%{behavior_ref: "bh-1", event_type: :close, event_turn_ref: ^closed_turn_ref, next_status: "CANCELLED", resolution_ref: ^resolution_ref}] =
+
+      assert [
+               %{
+                 behavior_ref: "bh-1",
+                 event_type: :close,
+                 event_turn_ref: ^closed_turn_ref,
+                 next_status: "CANCELLED",
+                 resolution_ref: ^resolution_ref
+               }
+             ] =
                turn_result.trace_summary.behavior_trace_refs
+
       assert :behavior_trace_recorded in turn_result.trace_summary.event_order
       assert :behavior_resolution_recorded in turn_result.trace_summary.event_order
     end
@@ -378,7 +387,14 @@ defmodule NovelApplication.ActionRoundtripTest do
         }
       }
 
-      run = %{work_id: "work-1", session_id: "session-1", run_id: "run-1", status: :awaiting_author, goal: %{version: 1}}
+      run = %{
+        work_id: "work-1",
+        session_id: "session-1",
+        run_id: "run-1",
+        status: :awaiting_author,
+        goal: %{version: 1}
+      }
+
       out = NovelApplication.TurnInteractionService.result_attrs(run, input.turn_result)
 
       assert out.workspace_id == run.work_id

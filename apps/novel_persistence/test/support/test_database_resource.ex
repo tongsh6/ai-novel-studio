@@ -9,8 +9,12 @@ defmodule NovelPersistence.TestDatabaseResource do
 
   def selected_path do
     case System.get_env("NOVEL_DB_PATH") do
-      path when is_binary(path) and byte_size(path) > 0 -> Path.expand(path)
-      _ -> raise ArgumentError, "NOVEL_DB_PATH must be explicitly set to an approved temporary SQLite file"
+      path when is_binary(path) and byte_size(path) > 0 ->
+        Path.expand(path)
+
+      _ ->
+        raise ArgumentError,
+              "NOVEL_DB_PATH must be explicitly set to an approved temporary SQLite file"
     end
   end
 
@@ -24,7 +28,8 @@ defmodule NovelPersistence.TestDatabaseResource do
         raise ArgumentError, "refusing to open protected persistent database in test: #{expanded}"
 
       not File.regular?(expanded) ->
-        raise ArgumentError, "unapproved test database resource (missing regular file): #{expanded}"
+        raise ArgumentError,
+              "unapproved test database resource (missing regular file): #{expanded}"
 
       true ->
         :ok

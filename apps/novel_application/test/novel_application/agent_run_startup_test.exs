@@ -71,5 +71,4 @@ defmodule NovelApplication.AgentRunStartupTest do
     assert parent.run_id == "run_parent"
     refute inspect(startup) =~ "run_parent"
   end
-
 end

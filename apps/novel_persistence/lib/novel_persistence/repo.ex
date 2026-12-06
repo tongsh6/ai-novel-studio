@@ -8,6 +8,7 @@ defmodule NovelPersistence.Repo do
   use Ecto.Repo,
     otp_app: :novel_persistence,
     adapter: Ecto.Adapters.SQLite3
+
   @impl true
   def init(_context, config) do
     {:ok, NovelPersistence.DatabaseResource.bind!(config)}
