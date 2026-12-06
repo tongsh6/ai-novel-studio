@@ -579,7 +579,8 @@ defmodule NovelApplication.JudgmentProtocol do
         )
       )
 
-    with :ok <-
+    with :ok <- validate_content_transport(provider_result),
+         :ok <-
            AuthorContentRegistration.validate_resolution(provider_result, request, current_plan?),
          :ok <- validate_feedback_tools(provider_result, input, request),
          {:ok, judgment} <- decode_current_response(provider_result, profile, input, request),
@@ -928,6 +929,13 @@ defmodule NovelApplication.JudgmentProtocol do
       "当前允许的操作 ID：#{Jason.encode!(detail.allowed_operation_refs)}。" <>
       "alternative_operation_refs 只提交实际 ID，不拼接描述；没有可建议操作时可留空。" <>
       "保留同一作者输入、来源、目标、范围与权限，依据真实目录重新判断；不得以近似操作冒充缺失效果。"
+  end
+
+  defp correction_content(:tool_call_in_content) do
+    "本次响应未通过契约校验：tool_call_in_content（工具调用写入了正文，而不是原生工具通道）。" <>
+      "如需执行工具，请使用当前 tools 目录中的原生 tool_calls；只读探索使用 judgment_decision.explore。" <>
+      "如无需工具，请在 content 中直接给出自然语言答复。保留同一作者输入、目标、来源、范围与权限，" <>
+      "不要在正文中复述工具调用标记或扩大操作。"
   end
 
   # 缺失作者正文时只补当前操作所属的唯一正文，不引入第二来源。
@@ -2061,7 +2069,7 @@ defmodule NovelApplication.JudgmentProtocol do
 
   defp control_content_narrative(result, text) do
     valid? =
-      nonblank?(text) and not contentless?(text) and not raw_tool_markup?(text) and
+      nonblank?(text) and not contentless?(text) and
         not Enum.any?(String.split(text, "\n"), &provider_placeholder_line?/1)
 
     if valid? do
@@ -2093,20 +2101,18 @@ defmodule NovelApplication.JudgmentProtocol do
     "[assistant reasoning internal]"
   ]
 
-  defp sanitize_visible_content(text) when is_binary(text) do
-    # 模型把工具调用写成 XML/函数字面量塞进 content（而非原生 tool_calls）时，
-    # 它不是作者可见答复；不能展示，进入有界纠错要求用原生工具调用或给出真实答复。
-    if raw_tool_markup?(text) do
-      nil
-    else
-      sanitize_visible_lines(text)
-    end
-  end
-
+  defp sanitize_visible_content(text) when is_binary(text), do: sanitize_visible_lines(text)
   defp sanitize_visible_content(_text), do: nil
 
-  defp raw_tool_markup?(text) do
-    Regex.match?(~r/<\/?tool_call\b|<function=|parameter\s*=/iu, text)
+  # 在正文解释前拒收伪工具传输；不将原始文本解析或升级为实际调用。
+  defp validate_content_transport(result) do
+    text = field(result, :content)
+
+    if is_binary(text) and Regex.match?(~r/<\/?tool_call\b|<function=|parameter\s*=/iu, text) do
+      {:error, :tool_call_in_content}
+    else
+      :ok
+    end
   end
 
   defp sanitize_visible_lines(text) do

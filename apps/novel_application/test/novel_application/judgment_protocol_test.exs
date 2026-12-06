@@ -1870,7 +1870,7 @@ defmodule NovelApplication.JudgmentProtocolTest do
              )
   end
 
-  test "content 为原始工具调用 XML 标记时视为空响应，纠错后可修复" do
+  test "content 中的伪工具调用按真实传输违规拒收，纠正后绑定合法原文" do
     markup =
       judgment_response(
         "<tool_call>\n<function=chapter_read>\n<parameter=query>第02章：井底回声</parameter>\n</function>\n</tool_call>",
@@ -1889,9 +1889,14 @@ defmodule NovelApplication.JudgmentProtocolTest do
 
     assert_receive {:provider_request, _first}
     assert_receive {:provider_request, corrected}
-    assert validation_text(List.last(corrected.messages)) =~ "judgment_narrative_required"
+    feedback = validation_text(List.last(corrected.messages))
+    assert feedback =~ "tool_call_in_content"
+    assert feedback =~ "tool_calls"
+    assert feedback =~ "judgment_decision.explore"
+    refute feedback =~ "judgment_narrative_required"
+    assert judgment.narrative_source.provider_call_ref == "xml-good"
 
-    assert {:error, {:judgment_protocol_violation, :judgment_narrative_required}, _state} =
+    assert {:error, {:judgment_protocol_violation, :tool_call_in_content}, _state} =
              JudgmentProtocol.request_judgment(
                execution([markup, response_with_execution_refs(markup, "xml-last")]),
                %{},
@@ -1951,7 +1956,7 @@ defmodule NovelApplication.JudgmentProtocolTest do
       )
       |> response_with_execution_refs("pseudo-first")
 
-    assert {:error, {:judgment_protocol_violation, :judgment_narrative_required}, _state} =
+    assert {:error, {:judgment_protocol_violation, :tool_call_in_content}, _state} =
              JudgmentProtocol.request_judgment(
                execution([pseudo, response_with_execution_refs(pseudo, "pseudo-last")]),
                %{},
