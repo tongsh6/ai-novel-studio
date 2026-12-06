@@ -6,7 +6,7 @@
 
 | 任务 | 说明 | 状态来源 |
 |---|---|---|
-| B94 | CP2d2 未签，CP3a 专项通过；恢复主线，任何新库需作者明确同意；完整 DoD 后恢复 R19。 | [B94](slices/B94-bounded-authoring-context.md) |
+| B94 | CP2d2 正式原生未签，CP3a/b 局部证据保留；按 B94 §3.1 结构重构，R0 设计完成，推进 R1 来源与实际 RequestIR 分离；任何新库需作者明确同意，完整 DoD 后恢复 R19。 | [B94](slices/B94-bounded-authoring-context.md) |
 
 ## 后续候选
 

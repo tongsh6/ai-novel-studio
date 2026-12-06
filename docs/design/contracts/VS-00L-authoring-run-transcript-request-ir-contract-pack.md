@@ -808,7 +808,7 @@ checkpoint 的 `discussion` 只存 `response_text/response_sha256/provider_call_
 
 ## 20. 有界会话工作上下文（2026-12-05，作者确认方案 B；前向重构契约）
 
-> 作者已确认方向，生产迁移未实施；执行与证据仅见 [B94](../../../tasks/slices/B94-bounded-authoring-context.md)。本节前向替代 §3.6、§16.2/16.2.1、§16.16、§18 中与「完整历史默认随请求、所有旧作者原话永远随请求、固定 K 决定容量、上一调用 usage 决定下一次维护、已准入来源永久不可再整理」冲突的旧策略。原历史设计、失败证据按当时契约解释；未迁移消费者不得声称已满足新契约，也不能先删旧保护断言。原 §3.4/3.5、I-ART-9、授权/采纳、来源版本、当前任务保护及三 wire 执行边界不降级。上位 [ADR-0035 前向裁决](../adr/ADR-0035-session-scoped-canonical-authoring-context-v3.md#2026-12-05-有界上下文前向裁决)，模型交互衔接 [VS-00M §13](VS-00M-model-interaction-request-response-contract-pack.md#13-有界会话工作上下文的模型交互边界2026-12-05)。
+> 作者已确认方向；生产迁移的执行与证据仅见 [B94](../../../tasks/slices/B94-bounded-authoring-context.md)。本节前向替代 §3.6、§16.2/16.2.1、§16.16、§18 中与「完整历史默认随请求、所有旧作者原话永远随请求、固定 K 决定容量、上一调用 usage 决定下一次维护、已准入来源永久不可再整理」冲突的旧策略。原历史设计、失败证据按当时契约解释；未迁移消费者不得声称已满足新契约，也不能先删旧保护断言。原 §3.4/3.5、I-ART-9、授权/采纳、来源版本、当前任务保护及三 wire 执行边界不降级。上位 [ADR-0035 前向裁决](../adr/ADR-0035-session-scoped-canonical-authoring-context-v3.md#2026-12-05-有界上下文前向裁决)，模型交互衔接 [VS-00M §13](VS-00M-model-interaction-request-response-contract-pack.md#13-有界会话工作上下文的模型交互边界2026-12-05)。
 
 ### 20.1 三个职责与目标
 
@@ -865,3 +865,73 @@ SessionMessageRead 现按 work/session/run/sequence/offset 分页取原文，仅
 - 独立核原历史、作者动作、实际来源资格/撤销、当前 Scope、工具配对、原文发现读取、三 wire；并发/取消/原响应持久失败恢复零重复调用，迟到结果/旧权威不复活。不能以模型答对或 checkpoint 数代签。
 - 复用 R01 request_cost，绑定同一历史/当前输入/route/输出配置下整理前后准备体与实际 usage，分开记录业务/摘要 input/output/cached/unknown、TTFT/延迟、总成本与信息保真；不同轮 token 差不是同源缩减率。
 - 现役确定性测试、真实隔离 DB/Provider 替身承担机制与反例；承重作者场景保留真实 Tauri 外部验收、独立明确前态的 BEAM 重启/原响应恢复、真实交错/取消/原文回查与必要实模摘要及后继。旧 G6 随机串行路径须迁完真实共享消费者和独立义务才退役，不删有效保护或改写历史 FAIL。B94 按原任务验证，B87 只接受对应当前同源 G6 证据，不自动 PASS。
+
+### 20.8 统一工作集供给结构（2026-12-06）
+
+> 作者批准前向重构。以下是 §20.1–20.7 的目标结构细化；与 §20.2 CP2c 的「完整 source 仍以 RequestIR 表达」、§20.4 的「先装配完整历史再维护」及 §20.5 两个过渡裁剪纵切冲突时，以本节为实施目标。原证据按原实现解释。不是新增另一套上下文系统，不降低保护、执行或验收义务。
+
+#### 20.8.1 权威边界与实际消费者
+
+| 职责 | 复用当前 owner | 目标边界 |
+|---|---|---|
+| 完整会话历史 | AuthoringSessionLog / AuthoringSessionHistory / AuthoringTranscript / AuthoringCheckpoint | 原作者字节、原生调用与结果、接收/拒收、原响应、run/turn、checkpoint 与来源完整保留；恢复与 Why/Replay 从原历史派生，不从模型请求逆向恢复。 |
+| 当前任务及操作事实 | AgentRun / AgentRunBudget / AgenticPlanDraftPlanner.current_goal_plan / AgentObservationAssembler 的计划交付绑定；ContextAssembler / CarryRegistry / AuthoringOperation / JudgmentProtocol 的实际业务操作构造 | 由当前有效 goal、计划、工具 grant、预算、工作/章节版本、操作所需实际材料产生唯一当前范围。ContextAssembler 仍组装已有 DialogueContext，不增全局状态 owner；业务协议描述所需操作及工具，不决定历史截取。 |
+| 作者尚未解除的责任 | AuthorQuestionService.open_results、现 AgentRun/计划交付、WorkSessionService 的待采纳资格、作者动作/采纳/已确认作品事实及 Memory owner | 按各权威领域的真实状态和来源保存未解责任；不能以 run completed、assistant 自报、摘要或时间久远证明履约。未证明可释放的自由文本原文仍保留；先查实际 D8 类跨轮消费者与显式解除证据。 |
+| 资格 | Scope / Observation / ObservationQualification / MessageCoverage、领域版本/采纳规则 | 依据完整历史、实际 owner 和当前读资格派生；材料未供应不等于撤销，曾供应也不等于本次供应。不可逆撤销不因省略旧声明而复活。 |
+| 本次供给决策 | AgentRunMaintenance 单一运行时边界，复用 AuthoringOperation/AuthoringTranscript 的现有材料构造及 Compaction/Scope 的纯规则 | 以当前任务主动构造工作集；独立操作继续现独立执行入口，不递归维护会话。不增加背景 Agent、工作集持久表、摘要树、通用规则引擎、第二预算/执行 owner。 |
+| 实际执行及交付 | RequestIR / Provider.Execution / Gateway / AdapterExecution / ContextPressure / AgentRunBudget；三类 Projection；AuthorContentRegistration / ChapterMissionQualification / ChapterReadEvidence / CreativeProviderResult / TraceSummaryProjection | RequestIR 表示实际选择；统一准备、计量、准入和发送绑定同一个请求。响应验证与引用资格消费实际选择，持久化消费独立新增事实，Projection 只转码，不再决定业务供给。 |
+
+目标数据流：
+
+```text
+原会话历史 + 当前权威状态 + 当前操作材料（application）
+  -> 单一供给选择（AgentRunMaintenance）
+  -> 本次 RequestIR（common，选定消息、材料、范围和工具）
+  -> Gateway/AdapterExecution 真实 route/参数与 wire 准备/计量
+  -> 同一 run 的准入与实际发送
+  -> 实际请求 + Provider 执行事实 / 响应
+  -> 响应接受、实际引用校验、业务门禁
+  -> 原 canonical 仅追加真实新事实；权威 owner 更新其状态
+  -> 下一步重新派生工作集
+```
+
+不要求把上图每个节点拆成模块；新增值对象、字段或函数须有现役直接消费者，先复用现结构。完整历史 source 与实际 RequestIR 从职责上不可互换；历史不需要进入 agent 层成为另一份 RequestIR。application 持有可信来源、当前执行快照与供给决定，通过既有 runtime preflight/execution 依赖绑定；agent 不引用 application/domain，不接管领域状态，也不复制供给算法。
+
+#### 20.8.2 供给的正向选择与生命周期
+
+| 输入职责 | 供应方式与保留依据 |
+|---|---|
+| 稳定 system、产品/创作规则、工具协议 | 按当前真实运行能力及已有工具选择构造一次；不重复携带动态快照，稳定前缀不因普通追加改写。 |
+| 当前作者意图、有效目标/Scope、运行状态与授权 | 供给当前原话及来自实际 owner 的完整有效范围；旧权限、旧预算、旧计划不再是默认材料。历史 Scope 留档，无须比较若干 JSON 字段猜等价。不同活动 run/待答问题不因另一个 run 完成被覆盖。 |
+| 当前义务、尚未闭合交换与不能替代的材料 | 必须在工作集中。原生 assistant 调用与对应结果/校验以完整组为选择单位，未闭合组不能任意移除或合并；并行组保留完整对应。原文、来源、版本、页及缺失边界不可改写。当前回合责任仍受保护；不把整段历史一律归为当前任务材料。 |
+| 已读取的作品/历史材料 | 保留继续当前任务实际需要的已供应材料；复用现观察身份、真实 read owner 和版本/coverage。已完成且不再承担当前责任的交换才可退出默认供给；对不能证明可退出的当前观察仍保留。已覆盖、撤销、错误、partial、目录命中不能成为完整有效事实；重新使用须经实际读取获得新观察身份。 |
+| 近期讨论与较早连续性材料 | 优先复用最近完整工作单元及仍需承担责任的真实讨论/来源；不是固定 K 决定容量。较早作者原话退出需满足 §20.3 的责任释放和可发现/真实读回条件，未知保留；不得用词表预测作者意图。普通历史仅作为按需读取来源，不预装全部 locator 或已读正文目录。 |
+| 历史 checkpoint / 必要摘要 | canonical 仍保留覆盖、原响应、来源与审计；仅在其内容仍承担连续性、责任或可发现性时选入工作集，不把历次 checkpoint 文本和全部覆盖清单默认累加。摘要非权威、非作者原话、非执行结果；不重新激活覆盖的旧资格。 |
+
+每次初始/后继调用首先由当前 owner 派生必要底座和合法候选。复用已获得的实际工作材料与最近完整单元，优先供给当前任务和连续性，不以每次从空窗口重读为目标，也不让 APP 通过关键字判断小说语义相关性。可替代的近期材料按实际时序、任务归属和容量选择，保持原组顺序；没有当前责任或保留依据的旧内容不进入初始候选。不得用任意字符截断、单独删工具结果、将旧摘要当权威、增加每类消息的排除规则替代该选择。旧作者自由文本责任若现役 owner 尚不能完整表达，保留原文或明确补查/询问；必要时如实停等，不预造通用承诺系统。历史发现/分页由现 SessionMessageRead / ExplorationService 在同一 AgentRun 中完成，真正读回后的观察再进入后继请求。
+
+供给状态是一次请求的派生事实，不是新的长期记忆或持久工作集 owner。普通调用间工作集可复用现历史与实际观察；进程恢复后以同一可信来源、当前状态及现有持久执行证据重建下一请求。仅在原响应提交/重试/审计确有需要时通过既有 ProviderRun / ProviderOutput / operation_checkpoint 记录最小的请求身份与供给证据，不新增平行日志或表，不把未实际 dispatch 的准备体冒充已供应。
+
+#### 20.8.3 实际请求、绑定与历史追加
+
+三个逻辑值有明确不同用途：**完整执行来源**（canonical 坐标/已提交前缀、当前 run/goal/Scope/版本/权限与实际材料）、**实际采用的 RequestIR**（有序选定语义、当前范围、实际工具及材料引用）、**新增执行事实**（真实响应、调用/观察/拒收、已提交 checkpoint 与持久化位置）。沿已有 Execution 完整结果和 application 持有的原 source 迁移，禁止以增加一个完整历史 RequestIR 副本或新的会话状态机收尾。
+
+- 选择由实际 application owner 执行，绑定同一 work/session/run/turn、当前 goal 和已提交历史前缀及当前授权；实际消息/观察引用以既有 canonical 坐标、来源版本与实际字节为依据，当前范围由权威 owner 生成。独立 operation 不取得 session 供给权。复用现 owner 事务与版本/取消校验；不把可构造结构的自报 hash 当授权，不在每层重复领域校验。
+- 现 `RequestIR.prepared_from?/2` 只容许工具选择差异，不能靠放宽为任意子集使来源绑定失效。将「来源是否合法、实际选择由谁决定」放到选择边界；执行/adapter 校验真实准备对象及 route/body 身份。tool catalog 权威保留，选定工具不回写为全量目录。RequestIR 的实际 messages/refs 必须反映此次选择；历史 refs 留在历史 owner。实际 wire 变换只有协议表示和可明确追溯的同一材料表达，不再二次选择。
+- 现 `RequestIR.inherit_execution_view/2`、`JudgmentProtocol.inherit_execution_history`、`NativeToolExchange.exchange`、维护候选继承路径不能再用实际 request.messages/refs 替换原 source。统一 Execution 完整结果沿现 append/commit 入口记录实际新增事实，以已提交事实去重；失败、拒绝、取消、合法未派发重试和原响应恢复保持相同身份语义。没发生发送的候选/测量不增加模型调用、实际供应或 author 事实。已成功提交 checkpoint 的真实历史仍存在，即使后续发送失败；不得将覆盖投影复制为持久事实。
+- 模型响应的材料资格来自**当前合法资格 ∩ 实际发送所供应的原材料**；以前的观察、目录 locator、未发送但有效的引用、摘要提及均不能替代。Scope/Observation 先消费完整事实派生资格，再以实际 RequestIR 选择绑定；AuthorContentRegistration、ChapterMissionQualification/Service、ChapterReadEvidence、AuthoringReadMaterials、CreativeProviderResult、TurnExecutionService、ProseRevisionService、TraceSummaryProjection 与实际回查/续读消费者同一语义迁移。接受与采纳仍经现领域 owner 对当前状态重新核定，不把发送时快照当写权限。原始响应与已实际供应的绑定留作审计；没有完整实际请求证据不能将缺失 fallback 当已供应。
+- 三类 Projection 仅从已选 RequestIR 序列化；Provider 私有回放仅随已选且同源的实际工具/assistant 交换，不能恢复已退出供给的旧历史。Compaction 保留真实 checkpoint 覆盖资格及原子提交所需纯规则，不同时承担默认工作集选择/响应资格/渲染。前向迁移中按真实消费者退役 `Scope.wire_supply/2` 的字段等价删除、`Projection.scope_update_text/1` 的资格快照裁剪分支（保留资格更新语义）、三 wire 内 `Compaction.project` 式业务选择及 `inherit_execution_view` 整段覆盖式用法。现 §20.5 两个已验证过渡方案不是永久实现标准。稳定 system/工具定义/作者原话及未替代的普通追加仍满足缓存和协议不变量；显式工作集选择替换的动态部分不要求旧完整 body 是新 body 的严格前缀。
+
+#### 20.8.4 容量控制与退出
+
+先构造工作集再测量，不以完整历史作为正常测量/压缩输入。Gateway 负责实际路由/参数、完整 wire 及可信计量；AgentRunMaintenance 通过现准备回调在同一权威快照上选择或调整请求。按 §20.2 实际 C/I/O/R/S/H 和 W，保留现 B85 设置及 70%/60% 初始策略，不增加另一预算表。必要底座、实际当前工具/输出约束也计入容量；维护窗口不是物理限制，固定 K 不证明适格。
+
+达到主动线时先减少合法可替代材料，再精确复量；可达低目标则零摘要，不为了长度反复生成。仅当真实未解连续性材料确需摘要、有合法来源、必要预算、可证明净收益时，沿现 TranscriptCompactionSummary/CompactionRecord/ProviderRun owner 执行；复量及事务提交仍按 §20.4/20.6。停止条件：目标达到、候选耗尽、无净收益、预算/身份变化或取消。低目标未达且可信在硬界内可如实 partial；明确超硬界、保护底座装不下时停等/协商分解，不能删责任或冒称全部有界。未知计量/容量依现 §20.2 的有限未知政策，不宣称硬容量保证。安全重试沿现 CP4 执行身份，不自动重放 unknown 或再次生成已持久原响应。
+
+#### 20.8.5 独立判据
+
+- 正例：同一作品连续多步判断与真实工具读取、改目标/预算/权限后续行，当前有效范围供给一次；所有当前必要材料、原作者字节、真实工具对应保留，旧运行快照只在完整历史。实际选定请求与三 wire、响应 used_refs、Trace 相符；已知但未供应的有效 ref 不授信，历史仍能读回并以新实际观察授信。恢复后再走同一供给入口；旧历史行和原响应不被选定请求覆盖。
+- 责任反例：作者早期明确限制后来仍有效、未答问题、未完成计划交付、另一个活动 run、未闭合工具组及未解除的自由文本要求不能因时间、完成标记、摘要或容量压力消失；明确已解除的义务不继续作为当前授权。无命中、跨会话、旧版本、partial/撤销或来源未供应时不能授信。
+- 容量：冻结相同当前任务、模型 route/参数、输出预留、有效保护集和实际历史样本；在保护集可容纳的 100/500 轮正例上，以真实完整准备体计量证明供给不随可回查历史线性增加，合法可替代候选充足时达到有效低目标。32K/0.70 例仍为 22400/19200；保护集超限反例明确停等，不能为通过设置另一个阈值或模拟实际 usage。可用内存 canonical 样例及开发库事务复用，不另建数据库。记录历史读取/选择耗时、实际输入和计量成本，禁止把合成重复填充或 100/500 轮测量冒充 100/500 轮模型生成。
+- 原生作者纵切：同一真实会话无预给 locator 的早期材料发现→逐页真实读取→后继实际请求→作者可观察的正常回复/必要候选与合法采纳；展开/回查保持原文，正常、等待、失败/取消、重开在现状态/消息/恢复投影中一致。原生不以 checkpoint 数、旧固定文案、请求必须等于某一长度或某模型必然生成某个调用为判据。必要实模摘要及原响应恢复仍按 B94 CP4/5 独立义务取证。
+- 成本和创作价值：R01 同源前后实际准备/计量/usage，完整任务的业务/摘要调用、input/output/cache/unknown、耗时、读取次数及可核信息保真一起比较；单次省 token 不等于质量或总成本改善。历史原始 FAIL 保留，未验证义务继续 B94，不能由本结构裁决代签 CP2d2/R19。

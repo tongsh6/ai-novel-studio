@@ -1,6 +1,6 @@
 # B94 · 有界会话工作上下文与压缩治理
 
-**状态**：**doing（2026-12-05，CP0 设计完成；CP1 核心机制已实现，实测缺证保留；CP2a/b/c 已验，CP2d1 必要摘要及原响应复用纵切已验；待确定性部分有效后的统一续行、恢复与旧触发退役）**。排期见 [NEXT](../NEXT.md)。本文件只负责执行/证据，不复制产品契约；B87/R19 保持 doing / NOT PASS，B94 不等待 B87 整体关闭。
+**状态**：**doing（2026-12-06，CP0 设计完成；CP1 核心机制已实现，实测缺证保留；CP2a/b/c/d1 已验；CP2d2 已取得真实 partial-stop、后继回复、155/155 专项及工程证据，dev-03 正式原生复验仍 FAIL；CP3a/CP3b 已取得局部证据；作者批准工作集结构重构，CP3-R0 设计/规划完成，下一步 R1 来源与实际请求分离）**。排期见 [NEXT](../NEXT.md)。本文件只负责执行/证据，不复制产品契约；B87/R19 保持 doing / NOT PASS，B94 不等待 B87 整体关闭。
 ## 1. 来源与裁决
 
 作者确认方案 B：完整历史永久保存、当前上下文有界供给、模型按需读取、应用负责容量和事实治理；先正式设计与实施规划，不另建长期记忆系统/第二 Agent loop。上位 [愿景 §2.1/2.4](../../docs/design/00-vision-and-engineering-roadmap.md)、[ADR-0035 前向裁决](../../docs/design/adr/ADR-0035-session-scoped-canonical-authoring-context-v3.md#2026-12-05-有界上下文前向裁决)，唯一详细契约 [VS-00L §20](../../docs/design/contracts/VS-00L-authoring-run-transcript-request-ir-contract-pack.md#20-有界会话工作上下文2026-12-05作者确认方案-b前向重构契约)，[VS-00M §13](../../docs/design/contracts/VS-00M-model-interaction-request-response-contract-pack.md#13-有界会话工作上下文的模型交互边界2026-12-05)。
@@ -30,11 +30,28 @@
 | CP0 设计/排期 | **done（仅设计）** | 作者确认方向，既有权威契约/ADR、任务及独立反例可达，原 FAIL/B87 责任不变；无生产实现。 |
 | CP1 真实容量与计量 | **doing（核心机制已实现，实测待补）** | 已有实际准备体/计量/硬界及维护策略（§6、CP1a/b1/b2a）；Splash 真实计数与原 usage 对照成立，三云端适配为确定性证据。OpenAI 窗口来源、动态模型身份、云端校准及远端取消缺证保留；未知不冒充硬保证。 |
 | CP2 请求前维护 | **doing（CP2a/b/c/d1 已验，统一续行/恢复与旧触发退役待完成）** | CP1 可消费后迁移旧触发及无效 hard_due；优先恢复原响应→测量当前准备体→确定性整理→复量→必要有界摘要。超硬界/无材料/无收益/预算/取消/steer/未知各明确，保护底座超限安全停等；摘要不递归，同源实际预算、原子提交，低压零额外调用；旧触发消费者迁完退役。此批不代签长历史容量目标。 |
-| CP3 有界历史供给 | todo | 先证明无预给 locator 的历史发现/分页原文/真实观察回流；收敛供给与资格、checkpoint/旧 Scope/较早作者原话。保留原历史、当前原话、活动/未闭合责任、撤销/版本及实际 used_refs；100/500轮合成历史有界、超保护底座停等、早期细节可回查、旧决定不复活、三 wire 真请求/受影响桌面。同源净收益，不用跨轮 token 差；迁完现资格/章使命/作者注册/R01 消费者再删旧投影。不先删保护再补发现。 |
+| CP3 有界历史供给 | **doing（CP3a/b 局部证据保留；按 §3.1 R0–R5 结构重构，R0 设计完成）** | 先证明无预给 locator 的历史发现/分页原文/真实观察回流；收敛供给与资格、checkpoint/旧 Scope/较早作者原话。保留原历史、当前原话、活动/未闭合责任、撤销/版本及实际 used_refs；100/500轮合成历史有界、超保护底座停等、早期细节可回查、旧决定不复活、三 wire 真请求/受影响桌面。同源净收益，不用跨轮 token 差；迁完现资格/章使命/作者注册/R01 消费者再删旧投影。不先删保护再补发现。 |
 | CP4 执行权/原响应恢复 | todo | 现 ProviderRun/来源/事务 owner 中区分原调用与未来合法整理；零新模型原响应恢复、明确终止与 unknown 区分、并发/取消/迟到/重复/跨会话/错版本/已覆盖负例，合法新计划有准入/预算才选；保留真实审计。复用真实 DB/运行时测试，补必要独立进程重启，不留双轨、不把未知当确定终止。 |
 | CP5 集成、退役 | todo | 按 §4 独立义务替换旧 G6 串行入口与无消费者资产；真实 Tauri 主链、受控实模摘要及后继、发现原文回流、真实交错/取消/重开、独立 BEAM 重启恢复、长历史容量及成本/语义保真；适用工程门禁/三 wire/源码/资源收尾。向 R19 回交必要 G6 同源证据，不代签 A/B 或其它任务。 |
 
 各 CP 冻结实际契约细节、源码与反例，实施、验收、分组 commit；不得用兼容双轨延后必要消费者迁移。真实模型/桌面仅在必要场景/明确前态/有界预算预注册后执行，不新 worktree、不触碰真实作者数据，不假定 provider 能力。
+
+### 3.1 CP3 结构重构的执行顺序（2026-12-06）
+
+作者审查发现 CP3b 有逐项裁剪倾向，批准按 [ADR-0035 工作集供给结构裁决](../../docs/design/adr/ADR-0035-session-scoped-canonical-authoring-context-v3.md#2026-12-06-工作集供给结构裁决) 与 [VS-00L §20.8](../../docs/design/contracts/VS-00L-authoring-run-transcript-request-ir-contract-pack.md#208-统一工作集供给结构2026-12-06) 前向实施。以下是同一 CP3 内的执行 checkpoint，不新增独立 slice，不取消 CP1/2/4/5 义务。CP3a/CP3b 原始已验证事实保留；不再围绕工具大观察、checkpoint、Scope 的 JSON 逐项编写删除规则。CP2d2 正式原生仍未签，等关联结构收敛后按新实际源码独立复验。
+
+| Checkpoint | 实施范围与第一真实消费者 | 独立退出判据 |
+|---|---|---|
+| CP3-R0 结构设计 | ADR-0035、VS-00L §20.8、VS-00M §13、本任务；核源/执行/资格/责任/恢复真实 owner | 目标职责、归属、独立反例、容量与迁移顺序明确；自由文本责任覆盖缺证登记为 R2/R3 退出条件，不宣称已实现。 |
+| CP3-R1 来源与实际请求分离 | AuthoringTranscript/History、AuthoringOperation、AgentRunMaintenance→Provider.Execution/Gateway、JudgmentProtocol 和 NativeToolExchange；核现 prepared_from?/inherit_execution_view/实际结果及 checkpoint append | 第一个真实判断→实际读取→后继调用纵切上，完整 source 不被 request 替换、actual_request 与真实 wire 同源，接受/拒收/失败只追加真实事实，工具选择不缩窄原目录；实际供给的响应资格消费者同批贯通。先用现有材料选择验证边界，不提前移出旧作者责任。共享生产入口不得新增长期双轨，尚未迁完的消费者不得签 PASS。 |
+| CP3-R2 正向供给与当前状态 | 在现 application owner 从 AgentRun/ContextAssembler/CarryRegistry/AuthoringOperation、作者问题、计划交付/采纳及可信观察构建工作集；统一 AgentRunMaintenance 决策 | 同一当前有效范围只供应一次，旧预算/权限/快照默认不进实际请求；当前必要材料、未闭合组、活动/待答及未解责任保留。先查 D8 类自由文本承诺当前表达和实际解除证据；缺证原文保留，不建假想通用责任库。现有资格快照和 Scope 字段裁剪的生产职责被整体替代后删除相应分支/专属测试。 |
+| CP3-R3 实际材料资格及回查 | Scope/Observation/ObservationQualification、AuthorContentRegistration、ChapterMissionQualification/Service、ChapterReadEvidence、AuthoringReadMaterials、CreativeProviderResult、TurnExecutionService、ProseRevisionService、TraceSummaryProjection；SessionMessageRead/ExplorationService | 核每个真实引用消费者使用实际供应∩有效资格，无未读/撤销/旧版本/跨会话授信；早期未知 locator 自主发现、真实分页读回、后继实际请求与有效来源。证明可安全退出的旧作者/讨论及摘要的责任、原文和导航；否则保留。迁完后删除 Compaction.project 的旧 wire/资格混用及旧双轨。 |
+| CP3-R4 统一容量与维护 | 现 AgentRunMaintenance、ContextPressure、Gateway/adapter、原摘要恢复/预算 owner，复用 R01 | 冻结相同保护集和当前任务的 100/500 轮产品样例、实际完整 wire count-only、可替代候选足够时达低目标；保护集过大停等、未知诚实、真实净收益/调用预算、必要摘要独立证据。量化读取/供给开销及总任务成本，不以单请求省 token 或构造填充达标代签。 |
+| CP3-R5 退役及真实纵切 | 当前三 wire、真实 Tauri/WS/AX、状态/Why/Replay/原文导航、原 R03/G6/R19 依赖，复用现 native/request_cost 入口 | 不再有全历史默认供给、wire 特判筛选或请求回写历史的兼容路径；现作者可观察连续创作、回查、保留责任、真实模型与必要原生证据；完整产品和工程门禁。CP2d2、CP4/5 独立义务仍按 §3–5，不用 CP3 R5 代签 B94/R19。 |
+
+各 checkpoint 是可 review 的实现顺序，不允许只完成横向 helper/新增结构后宣称产品交付。R1 红测以真实判断与原生工具回流、完整历史追加和实际请求资格的独立预期为准；随后实现与验证共享入口、必要直接消费者，分组提交。R2/R3 的依赖可交错，但不得先省略责任/材料再补读取或实际资格。对当前工作区已存在的 2dc0987e、29191d84：保留验证原件与设计价值，迁移时收敛到正向供给 owner，退役字段比较/投影裁剪，而非盲目 revert 或长期兼容。58b939c3 独立协议纠错、CP1/CP2 实际计量与原子恢复、CP3a 实际发现读取能力继续复用。未发现需要新数据库、工作树、索引、长期记忆或通用上下文管理器；如真实消费者证明缺口，先核责任及存在性，再按上位契约更新。
+
+**本轮 R0 设计核证（2026-12-06）**：本机 HEAD 29191d84，主工作树约 517 个变更且未逐一审计其它 WIP。现 `RequestIR.prepared_from?` 仅允许工具选择差异，`inherit_execution_view` 在 NativeToolExchange/JudgmentProtocol/AgentRunMaintenance 有真实消费者；Scope/Observation 以及作者注册、章使命、creative result 仍调用 Compaction.project，三 wire 另消费 Projection.messages/Scope.wire_supply。AuthorQuestionService.open_results 已有真实待答 owner；AgentObservationAssembler 按真实交付绑定当前 plan obligation，未证明覆盖所有自由文本跨轮义务。由此确定第一条重构纵切及消费者范围。R0 是设计/规划通过，不是代码、全量测试或原生验收；原 dev-02/03 FAIL 与既有 45891→38081 count-only 均原样保留。未执行生成模型、数据库或产品变更。
 
 ## 4. 原 G6 义务交接及退役计划
 
