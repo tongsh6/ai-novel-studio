@@ -78,15 +78,11 @@ defmodule ArchCheck do
   # 实现，不能迁 novel_test（会形成 compile 环），只允许已登记的精确模块，禁止扩散。
   # 依据 AGENTS.md 场景化验收红线：替身只位于 test/support，且只能测试/脚本环境显式注入。
   @cross_app_test_support %{
-    "novel_application" => [
-      "NovelAgent.Test.Provider.SliceVerify",
-      "NovelAgent.Provider.Stub"
-    ],
+    "novel_application" => ["NovelAgent.Provider.Stub"],
     "novel_web" => ["NovelAgent.Provider.Stub"]
   }
 
   @test_support_markers [
-    "NovelAgent.Test.Provider.SliceVerify",
     "NovelAgent.Provider.StubChapterSummary",
     "NovelAgent.Provider.Stub",
     "NovelAgent.Provider.PendingDialogueInput",

@@ -1,19 +1,33 @@
 defmodule NovelPersistence.TestDatabaseResource do
   @moduledoc false
 
-  # Only test configuration selects this adapter. The product release neither
-  # compiles it nor depends on a Node executable or an engineering script.
-  @resource_script Path.expand("../../../../scripts/lib/database_resource.mjs", __DIR__)
+  # Fail-closed test database admission in pure Elixir: tests only open an
+  # explicitly provided existing temporary file and never touch priv/ dev/stage DBs.
+  @project_root Path.expand("../../../..", __DIR__)
+  @protected_dir Path.join(@project_root, "priv")
+  @protected_names MapSet.new(["ai_novel_studio_dev.db", "ai_novel_studio_stage.db"])
 
-  def selected_path, do: System.get_env("NOVEL_DB_PATH")
+  def selected_path do
+    case System.get_env("NOVEL_DB_PATH") do
+      path when is_binary(path) and byte_size(path) > 0 -> Path.expand(path)
+      _ -> raise ArgumentError, "NOVEL_DB_PATH must be explicitly set to an approved temporary SQLite file"
+    end
+  end
 
-  def assert_existing!(path) do
-    case System.cmd("node", [@resource_script, "assert-existing", path], stderr_to_stdout: true) do
-      {_, 0} ->
+  def assert_existing!(path) when is_binary(path) do
+    expanded = Path.expand(path)
+    basename = Path.basename(expanded)
+
+    cond do
+      MapSet.member?(@protected_names, basename) or
+          String.starts_with?(expanded, @protected_dir <> "/") ->
+        raise ArgumentError, "refusing to open protected persistent database in test: #{expanded}"
+
+      not File.regular?(expanded) ->
+        raise ArgumentError, "unapproved test database resource (missing regular file): #{expanded}"
+
+      true ->
         :ok
-
-      {message, _} ->
-        raise ArgumentError, "unapproved test database resource: #{String.trim(message)}"
     end
   end
 end

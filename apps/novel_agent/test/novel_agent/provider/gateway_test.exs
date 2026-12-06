@@ -1,14 +1,11 @@
 defmodule NovelAgent.Provider.GatewayTest do
   use ExUnit.Case, async: false
 
-  alias NovelAgent.CreativeProvider.Real
   alias NovelAgent.Provider.Execution
   alias NovelAgent.Provider.Gateway
   alias NovelAgent.Provider.InferenceParams
   alias NovelAgent.Provider.RuntimeConfig
   alias NovelAgent.Provider.Strata
-  alias NovelAgent.TestSupport.AuthoringTaskFixtures
-  alias NovelCommon.Contracts.CreativeRequest
   alias NovelCommon.Contracts.ProviderEvent
   alias NovelCommon.SystemIdentity
 
@@ -101,7 +98,6 @@ defmodule NovelAgent.Provider.GatewayTest do
       :novel_agent,
       :extra_providers,
       Map.merge(Map.new(old_extra || []), %{
-        slice_verify: NovelAgent.Test.Provider.SliceVerify,
         capturing: CapturingProvider
       })
     )
@@ -126,7 +122,7 @@ defmodule NovelAgent.Provider.GatewayTest do
   describe "registered_providers/0" do
     test "returns production and explicitly test-registered providers" do
       providers = Gateway.registered_providers()
-      assert :slice_verify in providers
+      assert :capturing in providers
       assert :lmstudio in providers
       assert :strata in providers
       assert :splash in providers
@@ -262,7 +258,6 @@ defmodule NovelAgent.Provider.GatewayTest do
         options = Gateway.provider_options()
         deepseek = Enum.find(options.providers, &(&1.id == :deepseek))
         anthropic = Enum.find(options.providers, &(&1.id == :anthropic))
-        slice_verify = Enum.find(options.providers, &(&1.id == :slice_verify))
 
         assert options.current_provider == :stub
         assert anthropic.label == "Anthropic"
@@ -272,9 +267,6 @@ defmodule NovelAgent.Provider.GatewayTest do
         assert deepseek.supports_streaming == true
         assert deepseek.api_key_configured == true
         refute Map.has_key?(deepseek, :api_key)
-        assert slice_verify.label == "slice_verify"
-        assert slice_verify.requires_api_key == false
-        assert slice_verify.supports_endpoint == false
       after
         Application.put_env(:novel_agent, NovelAgent.Provider.DeepSeek, old_deepseek)
       end
@@ -938,8 +930,7 @@ defmodule NovelAgent.Provider.GatewayTest do
 
     test "execute uses adapter execute/5 as the provider execution boundary when available" do
       Application.put_env(:novel_agent, :extra_providers,
-        execute_only: __MODULE__.ExecuteOnlyProvider,
-        slice_verify: NovelAgent.Test.Provider.SliceVerify
+        execute_only: __MODULE__.ExecuteOnlyProvider
       )
 
       assert {:ok,
@@ -1080,82 +1071,6 @@ defmodule NovelAgent.Provider.GatewayTest do
       after
         Application.put_env(:novel_agent, :provider, old_provider)
         Application.put_env(:novel_agent, NovelAgent.Provider.DeepSeek, old_deepseek)
-      end
-    end
-  end
-
-  describe "complete/2 with slice verify provider" do
-    test "returns author-facing text for tool narration prompts" do
-      old = Application.get_env(:novel_agent, :provider)
-      Application.put_env(:novel_agent, :provider, default: :slice_verify)
-
-      prompt = """
-      ## 工具执行结果
-      - 工具: character_design
-      - 状态: succeeded
-
-      ## 要求
-      请用 1-2 句自然中文告诉作者你完成了什么。
-      """
-
-      try do
-        assert {:ok, %{content: content}} =
-                 Gateway.complete(TestRequestIR.selected(op_ir(prompt)))
-
-        assert content =~ "已生成角色设定草案"
-        refute content =~ "\"frame_type\""
-        refute content =~ "\"candidate_directions\""
-      after
-        Application.put_env(:novel_agent, :provider, old)
-      end
-    end
-
-    test "returns product-shaped creative items without leaking prompt headings" do
-      old = Application.get_env(:novel_agent, :provider)
-      Application.put_env(:novel_agent, :provider, default: :slice_verify)
-      author = "请根据已采纳章节计划生成第01章：底层灵气账单正文草稿"
-
-      assert {:ok, ir} =
-               Real.request_ir(%CreativeRequest{
-                 request_id: "gateway-slice-prose",
-                 tool_name: "prose_writing",
-                 artifact_type: :prose_fragment,
-                 creative_brief: author,
-                 source_turn_ref: "turn:gateway-slice-prose",
-                 source_input_ref: "turn:gateway-slice-prose",
-                 context_text:
-                   "## 当前作品上下文\n" <>
-                     "- id: 8cde8315-0208-4308-8422-6a1a75a1234d\n" <>
-                     "- title: P1 单章正文草稿验证作品",
-                 task:
-                   AuthoringTaskFixtures.prose_task(%{
-                     author_words: author,
-                     source: %{kind: :author_action, ref: "turn:gateway-slice-prose"},
-                     source_refs: ["turn:gateway-slice-prose"]
-                   })
-               })
-
-      try do
-        assert {:ok,
-                %{
-                  content: "",
-                  tool_calls: [
-                    %{
-                      name: "submit_tentative_artifact",
-                      arguments: %{"items" => [item], "self_report" => self_report}
-                    }
-                  ]
-                }} = Gateway.complete(TestRequestIR.selected(ir))
-
-        assert item["title"] =~ "底层灵气账单"
-        assert item["body"] =~ "灵气账单"
-        assert item["body"] =~ "8cde8315"
-        refute item["body"] =~ "## 当前作品上下文"
-        refute item["body"] =~ "用户创作简述"
-        refute item["title"] =~ "候选内容"
-        assert self_report["used_context_refs"] == ["target_structure:test"]
-      after
-        Application.put_env(:novel_agent, :provider, old)
       end
     end
   end
