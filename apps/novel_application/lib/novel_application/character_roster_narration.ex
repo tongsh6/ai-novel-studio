@@ -10,11 +10,11 @@ defmodule NovelApplication.CharacterRosterNarration do
   - 有 1 位主角 → 直接回答主角姓名。
   - 有多位主角（群像）→ 列出全部主角。
 
-  纯函数，只读，不写作品事实。叙事角色判定复用 `NovelDomain.Character.protagonist?/1`，
+  纯函数，只读，不写作品事实。叙事角色判定直接比对 `NarrativeRole.protagonist()`，
   保证"主角"是结构化可校验事实而非自由文本猜测。
   """
 
-  alias NovelDomain.Character
+  alias NovelFoundation.Enums.NarrativeRole
 
   @spec message([map()]) :: String.t()
   def message([]) do
@@ -45,7 +45,7 @@ defmodule NovelApplication.CharacterRosterNarration do
   @doc "该花名册条目是否被标记为主角（叙事角色 = PROTAGONIST）。无标记不默认为主角。"
   @spec protagonist?(map()) :: boolean()
   def protagonist?(character) when is_map(character),
-    do: Character.protagonist?(narrative_role_value(character))
+    do: narrative_role_value(character) == NarrativeRole.protagonist()
 
   def protagonist?(_character), do: false
 
