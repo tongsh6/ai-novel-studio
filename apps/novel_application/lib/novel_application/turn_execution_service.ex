@@ -24,7 +24,6 @@ defmodule NovelApplication.TurnExecutionService do
   alias NovelApplication.ChapterDisplay
   alias NovelApplication.ChapterMissionQualification
   alias NovelApplication.ChapterMissionService
-  alias NovelApplication.CharacterRosterNarration
   alias NovelApplication.ContextAssembler
   alias NovelApplication.CreativeDecisionPacketBuilder
   alias NovelApplication.Planner
@@ -757,9 +756,6 @@ defmodule NovelApplication.TurnExecutionService do
     character_roster =
       existing_characters_section(frame, action, ContextAssembler.list_source_rows(roster))
 
-    characters =
-      read_character_roster(frame, action, ContextAssembler.list_source_rows(roster))
-
     # VS-00F CP1（ADR-0026）：progress_state_packet 账面投影（VS-00C §3.0 既有槽）。
     # 仅 prose_writing 注入弧光账相关条目；无账面数据时诚实缺席（06 §5.0，不伪造）。
     {progress_state, progress_coverage} = progress_state_section(frame, action, ledger)
@@ -863,7 +859,6 @@ defmodule NovelApplication.TurnExecutionService do
       [
         {:target_structure, target_structure},
         {:character_roster, character_roster},
-        {:roster_payload, characters},
         {:prior_summaries, prior_summaries},
         {:prior_prose, prior_prose},
         {:creative_facts, creative_facts},
@@ -886,7 +881,6 @@ defmodule NovelApplication.TurnExecutionService do
       prior_prose: prior_prose,
       prior_summaries: prior_summaries,
       character_roster: character_roster,
-      characters: characters,
       execution_brief: execution_brief_text,
       decision_packet: decision_packet_data,
       progress_state: progress_state,
@@ -1060,7 +1054,7 @@ defmodule NovelApplication.TurnExecutionService do
          action,
          sections
        ) do
-    tool_name = action[:target_ref] || action[:capability_name] || "text_analysis"
+    tool_name = capability_name(action)
     entry = CapabilityRegistry.get(tool_name)
 
     %ToolRequest{
@@ -1133,7 +1127,6 @@ defmodule NovelApplication.TurnExecutionService do
       "context_text" => context_text,
       "source_input_ref" => input[:source_input_ref]
     }
-    |> maybe_put_characters(action, sections.characters)
     |> Map.put("material_coverage", sections.material_coverage)
     |> maybe_put_execution_brief(sections)
     |> maybe_put_decision_packet(sections)
@@ -1256,7 +1249,6 @@ defmodule NovelApplication.TurnExecutionService do
     end
   end
 
-  # 非 creative 工具（text_analysis / character_roster 等）不进入 creative provider，不需要 task。
   defp creative_authoring_task(%{
          input: %{native_candidate: %{task: %AuthoringTask{} = task}} = input,
          action: action,
@@ -1366,14 +1358,6 @@ defmodule NovelApplication.TurnExecutionService do
   end
 
   defp maybe_put_decision_packet(input, _sections), do: input
-
-  defp maybe_put_characters(input, action, characters) do
-    if (action[:target_ref] || action[:capability_name]) == "character_roster" do
-      Map.put(input, "characters", characters)
-    else
-      input
-    end
-  end
 
   # 作者明确篇幅诉求时，把目标字数并入创作简述（走 brief 通道：brief 本就被创作
   # provider 与 stub/slice_verify 的三锚点正则捕获，无需在 prompt 另加行、也不破坏锚点）。
@@ -2629,20 +2613,6 @@ defmodule NovelApplication.TurnExecutionService do
     })
   end
 
-  defp read_character_roster(frame, action, characters) do
-    if CarryRegistry.carries?(:roster_payload, capability_name(action)) do
-      LogEmit.emit(:context, :characters, :done, %{
-        turn_id: frame.turn_id,
-        source_type: "character_dossier",
-        character_count: length(characters)
-      })
-
-      characters
-    else
-      []
-    end
-  end
-
   # CA01（Order 7 刀二·ⓐ）：plot_outline 纳入角色阵容注入——M2 扩章批凭空发明
   # 接管主角团新角色的机制原因就是规划工具看不见现有 cast。
   defp build_characters_section([], _frame), do: ""
@@ -3324,15 +3294,6 @@ defmodule NovelApplication.TurnExecutionService do
        )
        when type in [:prose_fragment, "prose_fragment"] and is_binary(chapter) and chapter != "" do
     "已生成#{chapter}正文草稿。请先审阅，保存后会写入章节正文；未保存前不会进入阅读模式或作品事实。"
-  end
-
-  defp narrate(
-         %ToolResult{status: :succeeded, tool_name: "character_roster"} = tool_result,
-         nil,
-         _result_fn,
-         _task
-       ) do
-    CharacterRosterNarration.message(get_in(tool_result.output, [:characters]) || [])
   end
 
   defp narrate(%ToolResult{status: :succeeded}, %{artifact_type: type}, _result_fn, _task) do

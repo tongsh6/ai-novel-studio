@@ -7,20 +7,6 @@ defmodule NovelAgent.AgentTaskProfileRegistry do
   completion, interruption, recovery mode or budget; those are runtime facts.
   """
 
-  # 非采纳工具确认子运行（VS-00L §16.14）：只执行源动作已授权的创作能力，
-  # 不继承源 run 的剩余预算；实际范围仍由本次操作 authority_scope 给出。
-  @tool_confirmation_profile %{
-    profile_id: "tool_confirmation_v1",
-    allowed_tools: [
-      "prose_writing",
-      "plot_outline",
-      "character_design",
-      "character_evolution",
-      "world_building",
-      "text_analysis"
-    ]
-  }
-
   # 全书审读 profile（VS-00F CP4c-2）：readonly 只读纪律 + 恰一 tentative 审读报告
   # （repo 物化）；规则判定机械（I-L4），模型只起草计划。
   @ledger_reconciliation_profile %{
@@ -50,7 +36,6 @@ defmodule NovelAgent.AgentTaskProfileRegistry do
 
   @spec get(String.t()) :: map() | nil
   def get("judgment_loop_v1"), do: @judgment_loop_profile
-  def get("tool_confirmation_v1"), do: @tool_confirmation_profile
   def get("ledger_reconciliation_v1"), do: @ledger_reconciliation_profile
   def get("fact_inventory_v1"), do: @fact_inventory_profile
   def get(_profile_id), do: nil

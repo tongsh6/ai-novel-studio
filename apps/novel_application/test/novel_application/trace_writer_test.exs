@@ -135,7 +135,7 @@ defmodule NovelApplication.TraceWriterTest do
         frame_ref: "frame-redact",
         plan_ref: "plan-redact",
         decision_ref: "decision-redact",
-        tool_name: "character_roster",
+        tool_name: "character_design",
         tool_version: "1.0.0",
         input: %{
           "characters" => [
@@ -151,14 +151,14 @@ defmodule NovelApplication.TraceWriterTest do
       result = %ToolResult{
         tool_result_id: "tr-redacted",
         tool_request_ref: "tq-redacted",
-        tool_name: "character_roster",
+        tool_name: "character_design",
         status: :succeeded,
         output: %{
           "character_count" => 1,
           "characters" => [%{"name" => "林澈"}],
           "tool_output" => "provider raw response"
         },
-        usage: %{duration_ms: 12, tool: "character_roster", version: "1.0.0"}
+        usage: %{duration_ms: 12, tool: "character_design", version: "1.0.0"}
       }
 
       {trace, summary} =
@@ -174,11 +174,11 @@ defmodule NovelApplication.TraceWriterTest do
 
       assert [tool_ref] = trace.tool_trace_refs
       assert tool_ref.trace_status == :registry_snapshot
-      assert tool_ref.registry_snapshot.tool_name == "character_roster"
-      assert tool_ref.registry_snapshot.tool_layer == :memory
+      assert tool_ref.registry_snapshot.tool_name == "character_design"
+      assert tool_ref.registry_snapshot.tool_layer == :creative
       assert tool_ref.registry_snapshot.status == :active
-      assert tool_ref.contract_refs.input_contract_ref == "character_roster_query_v1"
-      assert tool_ref.contract_refs.output_contract_ref == "character_roster_result_v1"
+      assert tool_ref.contract_refs.input_contract_ref == "character_design_v1"
+      assert tool_ref.contract_refs.output_contract_ref == "tentative_artifact_v2"
       assert tool_ref.grant_summary.requested_read_scopes == ["character_list"]
       assert tool_ref.grant_summary.requested_write_scopes == []
       assert tool_ref.grant_summary.grants_within_registry == true

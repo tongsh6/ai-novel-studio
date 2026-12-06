@@ -38,7 +38,6 @@ defmodule NovelApplication.CarryRegistry do
         "world_building"
       ]
     },
-    %{id: :roster_payload, state: :design, actions: ["character_roster"], kind: :data},
     %{id: :prior_summaries, state: :realized, actions: ["prose_writing", "plot_outline"]},
     %{id: :prior_prose, state: :realized, actions: ["prose_writing"]},
     # CA04 G2：规划与写作对「已确认事实/风格」同源同段（扩章计划不与设定冲突）。
@@ -110,8 +109,7 @@ defmodule NovelApplication.CarryRegistry do
       entries,
       %{carried: [], gated: [], empty: [], unavailable: [], not_read: []},
       fn {id, value}, acc ->
-        source = if id == :roster_payload, do: "character_roster", else: to_string(id)
-        status = get_in(coverage, [source, "status"])
+        status = get_in(coverage, [to_string(id), "status"])
 
         bucket =
           cond do

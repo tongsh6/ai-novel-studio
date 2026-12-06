@@ -6,8 +6,7 @@ defmodule NovelDomain.AgentObservation do
   facts and must retain evidence refs.
   """
 
-  @type observation_type ::
-          :character_roster | :tool_fact | :artifact_created | :quality_review | :custom
+  @type observation_type :: :tool_fact | :artifact_created | :quality_review | :custom
 
   @type t :: %__MODULE__{
           observation_id: String.t(),
@@ -105,10 +104,9 @@ defmodule NovelDomain.AgentObservation do
   defp known_key(key), do: key
 
   defp normalize_type(value)
-       when value in [:character_roster, :tool_fact, :artifact_created, :quality_review, :custom],
+       when value in [:tool_fact, :artifact_created, :quality_review, :custom],
        do: value
 
-  defp normalize_type("character_roster"), do: :character_roster
   defp normalize_type("tool_fact"), do: :tool_fact
   defp normalize_type("artifact_created"), do: :artifact_created
   defp normalize_type("quality_review"), do: :quality_review
@@ -134,7 +132,7 @@ defmodule NovelDomain.AgentObservation do
   defp require_present(errors, field, _value), do: ["#{field} is required" | errors]
 
   defp validate_type(errors, type)
-       when type in [:character_roster, :tool_fact, :artifact_created, :quality_review, :custom],
+       when type in [:tool_fact, :artifact_created, :quality_review, :custom],
        do: errors
 
   defp validate_type(errors, _type), do: ["observation_type is invalid" | errors]

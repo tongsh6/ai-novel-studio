@@ -3,7 +3,7 @@ defmodule NovelAgent.Toolbox do
   Agent-side toolbox runtime.
 
   The toolbox validates registry/grants/options, runs runtime tool admission, and
-  dispatches directly to creative or read-only tool adapters through one internal
+  dispatches directly to creative tool adapters through one internal
   `{ToolResult, session}` pipeline. `execute/1,2` projects only the ToolResult,
   while `execute_with_session/2,3` returns the complete tuple for application
   orchestration. Artifact assembly, UI cards, available actions, and adoption
@@ -15,9 +15,7 @@ defmodule NovelAgent.Toolbox do
   alias NovelAgent.CreativeProvider.Real
   alias NovelAgent.Provider.Execution
   alias NovelAgent.Provider.NativeToolExchange
-  alias NovelAgent.Tools.CharacterRosterAdapter
   alias NovelAgent.Tools.CreativeToolAdapter
-  alias NovelAgent.Tools.TextAnalysisAdapter
   alias NovelCommon.CapabilityRegistry
   alias NovelCommon.Contracts.AuthoringTask
   alias NovelCommon.Contracts.ToolOutputContract
@@ -26,10 +24,6 @@ defmodule NovelAgent.Toolbox do
   alias NovelTelemetry.LogContext
 
   @creative_tools ~w(character_design character_evolution plot_outline prose_writing world_building)
-  @non_creative_adapters %{
-    "text_analysis" => TextAnalysisAdapter,
-    "character_roster" => CharacterRosterAdapter
-  }
 
   @spec execute(ToolRequest.t()) :: ToolResult.t()
   def execute(%ToolRequest{} = req), do: req |> execute_with_session(nil) |> elem(0)
@@ -79,30 +73,23 @@ defmodule NovelAgent.Toolbox do
   end
 
   defp dispatch(%ToolRequest{tool_name: tool_name} = req, provider_execution, opts) do
-    cond do
-      tool_name in @creative_tools ->
-        run_admitted(req, true, opts, fn clean_opts ->
-          CreativeToolAdapter.execute_with_session(
-            req,
-            creative_artifact_type(tool_name, req),
-            provider_execution,
-            Real,
-            clean_opts
-          )
-        end)
-
-      adapter = Map.get(@non_creative_adapters, tool_name) ->
-        run_admitted(req, false, opts, fn _clean_opts ->
-          {adapter.execute(req, provider_execution), %{}}
-        end)
-
-      true ->
-        {failed(req, "no_handler", "no adapter registered for tool"), %{tool_call_count: 0}}
+    if tool_name in @creative_tools do
+      run_admitted(req, opts, fn clean_opts ->
+        CreativeToolAdapter.execute_with_session(
+          req,
+          creative_artifact_type(tool_name, req),
+          provider_execution,
+          Real,
+          clean_opts
+        )
+      end)
+    else
+      {failed(req, "no_handler", "no adapter registered for tool"), %{tool_call_count: 0}}
     end
   end
 
-  defp run_admitted(req, creative?, opts, invoke) do
-    with :ok <- validate_options(creative?, opts),
+  defp run_admitted(req, opts, invoke) do
+    with {:ok, _max_provider_calls} <- NativeToolExchange.validate_options(opts),
          :ok <- admit_dispatch(req, opts) do
       opts
       |> Keyword.delete(:tool_admission)
@@ -142,32 +129,6 @@ defmodule NovelAgent.Toolbox do
 
       _ ->
         {:error, "invalid_tool_admission", "invalid runtime tool admission callback"}
-    end
-  end
-
-  # 统一选项边界：validate_result 只能是 nil 或 arity 1；max_provider_calls 必须是
-  # 非负整数。非 creative 工具不支持这两类限制时在派发前明确拒绝，不静默忽略。
-  defp validate_options(creative?, opts) do
-    with {:ok, _max_provider_calls} <- NativeToolExchange.validate_options(opts) do
-      cond do
-        creative? ->
-          :ok
-
-        Keyword.has_key?(opts, :native_candidate) ->
-          {:error, "native_candidate_tool_not_supported",
-           "native candidate is not supported by this adapter"}
-
-        Keyword.get(opts, :validate_result) != nil ->
-          {:error, "unsupported_validator_option",
-           "validate_result is only supported for creative tools"}
-
-        Keyword.has_key?(opts, :max_provider_calls) ->
-          {:error, "unsupported_provider_call_option",
-           "max_provider_calls is only supported for creative tools"}
-
-        true ->
-          :ok
-      end
     end
   end
 

@@ -10,9 +10,6 @@ defmodule NovelApplication.AgentObservationAssembler do
   def from_turn_result(turn_result, %{run_id: run_id, step_id: step_id} = binding)
       when is_map(turn_result) do
     case tool_name(turn_result) do
-      "character_roster" ->
-        [character_roster_observation(turn_result, run_id, step_id)]
-
       "character_design" ->
         [artifact_observation(turn_result, run_id, step_id, "角色草稿")]
 
@@ -51,31 +48,6 @@ defmodule NovelApplication.AgentObservationAssembler do
       {step, Enum.find(observations, &delivered_step?(&1, run, step))}
     end)
   end
-
-  @doc "当前主 Agent 的预算选择只绑定原目标及原计划版本，已执行义务以真实回执为准。"
-  def budget_selection(
-        %{
-          profile_ref: "judgment_loop_v1",
-          goal: %{version: goal},
-          plan_ref: ref,
-          plan_version: version
-        } = run,
-        %{
-          selection_scope: %{
-            goal_version: goal,
-            plan_ref: ref,
-            plan_version: version,
-            selected_step_refs: selected
-          }
-        }
-      ) do
-    case NovelApplication.AgenticPlanDraftPlanner.current_goal_plan(run) do
-      %{steps: steps} -> Enum.filter(steps, &(&1.step_id in selected and &1.status != "done"))
-      nil -> nil
-    end
-  end
-
-  def budget_selection(_, _), do: nil
 
   @doc "Current plan obligations are settled only by real committed delivery observations."
   def incomplete_plan_delivery?(run, observations) do
@@ -193,14 +165,13 @@ defmodule NovelApplication.AgentObservationAssembler do
   end
 
   @doc "一次真实读取至多履行一个当前计划项；绑定随观察一起提交。"
-  def bind_plan_reads(observations, run, stage_state) do
+  def bind_plan_reads(observations, run, _stage_state \\ %{}) do
     case NovelApplication.AgenticPlanDraftPlanner.current_goal_plan(run) do
       nil ->
         observations
 
       plan ->
-        pending =
-          budget_selection(run, stage_state) || Enum.reject(plan.steps, &(&1.status == "done"))
+        pending = Enum.reject(plan.steps, &(&1.status == "done"))
 
         {bound, _remaining} = Enum.map_reduce(observations, pending, &bind_plan_read(&1, &2, run))
         bound
@@ -605,37 +576,6 @@ defmodule NovelApplication.AgentObservationAssembler do
   defp field(map, key) when is_map(map), do: Map.get(map, key, Map.get(map, Atom.to_string(key)))
   defp field(_, _), do: nil
 
-  defp character_roster_observation(turn_result, run_id, step_id) do
-    output = tool_output(turn_result)
-    characters = Map.get(output, :characters) || Map.get(output, "characters") || []
-
-    count =
-      Map.get(output, :character_count) || Map.get(output, "character_count") ||
-        length(characters)
-
-    names = characters |> Enum.map(&character_name/1) |> Enum.reject(&(&1 == "")) |> Enum.take(4)
-
-    summary =
-      case names do
-        [] -> "当前作品暂未读取到已确认角色。"
-        _ -> "已读取当前角色阵容：#{Enum.join(names, "、")}。"
-      end
-
-    new_observation(%{
-      observation_id: "obs_#{step_id}_roster",
-      run_ref: run_id,
-      step_ref: step_id,
-      observation_type: :character_roster,
-      source_ref: tool_result_id(turn_result),
-      summary: summary,
-      structured_payload: %{
-        character_count: count,
-        existing_names: names
-      },
-      evidence_refs: ["tool_result:#{tool_result_id(turn_result)}"]
-    })
-  end
-
   defp artifact_observation(turn_result, run_id, step_id, artifact_label) do
     refs = artifact_refs(turn_result)
 
@@ -665,7 +605,6 @@ defmodule NovelApplication.AgentObservationAssembler do
   end
 
   defp tool_name(turn_result), do: get_in(turn_result, [:tool_result, :tool_name])
-  defp tool_output(turn_result), do: get_in(turn_result, [:tool_result, :output]) || %{}
 
   defp tool_result_id(turn_result),
     do: get_in(turn_result, [:tool_result, :tool_result_id]) || "unknown"
@@ -677,13 +616,4 @@ defmodule NovelApplication.AgentObservationAssembler do
     |> Enum.map(&(Map.get(&1, :artifact_id) || Map.get(&1, "artifact_id")))
     |> Enum.reject(&is_nil/1)
   end
-
-  defp character_name(character) when is_map(character) do
-    character
-    |> Map.get(:name, Map.get(character, "name", ""))
-    |> to_string()
-    |> String.trim()
-  end
-
-  defp character_name(_), do: ""
 end

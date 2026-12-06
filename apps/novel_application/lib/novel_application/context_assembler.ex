@@ -103,8 +103,7 @@ defmodule NovelApplication.ContextAssembler do
     registry = NovelApplication.CarryRegistry
 
     specs = [
-      {:character_roster, [:character_roster, :roster_payload, :absence_directives],
-       :character_reader},
+      {:character_roster, [:character_roster, :absence_directives], :character_reader},
       {:progress_state, [:progress_state], :ledger_reader}
     ]
 

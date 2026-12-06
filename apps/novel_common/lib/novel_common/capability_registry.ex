@@ -38,36 +38,6 @@ defmodule NovelCommon.CapabilityRegistry do
 
   defp all do
     %{
-      "text_analysis" => %CapabilityRegistryEntry{
-        tool_name: "text_analysis",
-        tool_version: "1.0.0",
-        tool_layer: :cognitive,
-        input_contract_ref: "text_analysis_input_v1",
-        output_contract_ref: "text_analysis_output_v1",
-        read_scopes: ["author_text", "genre_tags"],
-        write_scopes: [],
-        risk_class: :low,
-        status: :active,
-        trace_level: :standard,
-        provider_dependency: :none,
-        supports_retry: false,
-        supports_cancellation: false
-      },
-      "character_roster" => %CapabilityRegistryEntry{
-        tool_name: "character_roster",
-        tool_version: "1.0.0",
-        tool_layer: :memory,
-        input_contract_ref: "character_roster_query_v1",
-        output_contract_ref: "character_roster_result_v1",
-        read_scopes: ["character_list"],
-        write_scopes: [],
-        risk_class: :low,
-        status: :active,
-        trace_level: :standard,
-        provider_dependency: :none,
-        supports_retry: false,
-        supports_cancellation: false
-      },
       "world_building" => %CapabilityRegistryEntry{
         tool_name: "world_building",
         effect_summary: "生成世界观、设定、规则或伏笔的待采纳候选，不直接入档。",

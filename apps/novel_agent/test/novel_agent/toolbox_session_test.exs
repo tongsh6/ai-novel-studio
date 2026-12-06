@@ -40,7 +40,7 @@ defmodule NovelAgent.ToolboxSessionTest do
 
     req =
       request(
-        tool_name: "text_analysis",
+        tool_name: "prose_writing",
         read_scope_grants: ["admin_access"]
       )
 
@@ -382,28 +382,6 @@ defmodule NovelAgent.ToolboxSessionTest do
     end
   end
 
-  test "非 creative 工具传 validate_result 明确失败且不派发" do
-    parent = self()
-    {execution, calls, _prompts} = scripted_execution([native_success("unused", "unused")])
-
-    validator = fn %ToolResult{} = result ->
-      send(parent, {:validated, result})
-      :ok
-    end
-
-    assert {%ToolResult{status: :failed, errors: [%{code: "unsupported_validator_option"}]},
-            session} =
-             AuthorizedToolExecutor.execute_with_session(
-               request(tool_name: "text_analysis"),
-               execution,
-               validate_result: validator
-             )
-
-    assert session == %{tool_call_count: 0}
-    assert calls.() == 0
-    refute_receive {:validated, _}, 10
-  end
-
   test "未授权/未知/grant 拒绝在带选项时仍零 provider 且不调用校验" do
     parent = self()
 
@@ -414,7 +392,7 @@ defmodule NovelAgent.ToolboxSessionTest do
 
     cases = [
       {request(tool_name: "nonexistent"), "unknown_tool"},
-      {request(tool_name: "text_analysis", read_scope_grants: ["admin_access"]),
+      {request(tool_name: "prose_writing", read_scope_grants: ["admin_access"]),
        "grant_scope_violation"},
       {request(decision_ref: nil), "missing_orchestrator_authorization"}
     ]
@@ -497,51 +475,6 @@ defmodule NovelAgent.ToolboxSessionTest do
     refute detail["message"] =~ "#Function"
     refute Map.has_key?(detail, "returned")
     refute contains_function?(session)
-  end
-
-  test "非 creative 工具成功只记录一次真实 adapter 派发且不消耗 Provider" do
-    {execution, calls, _prompts} = scripted_execution([])
-
-    assert {%ToolResult{status: :succeeded, tool_name: "text_analysis"},
-            %{tool_call_count: 1} = session} =
-             AuthorizedToolExecutor.execute_with_session(
-               request(tool_name: "text_analysis"),
-               execution
-             )
-
-    assert calls.() == 0
-    refute Map.has_key?(session, :provider_call_count)
-  end
-
-  test "非 creative 工具显式 max_provider_calls 在派发前拒绝且零调用" do
-    for value <- [0, 1, 2] do
-      {execution, calls, _prompts} = scripted_execution([])
-
-      assert {%ToolResult{
-                status: :failed,
-                errors: [%{code: "unsupported_provider_call_option"}]
-              }, %{tool_call_count: 0}} =
-               AuthorizedToolExecutor.execute_with_session(
-                 request(tool_name: "text_analysis"),
-                 execution,
-                 max_provider_calls: value
-               )
-
-      assert calls.() == 0
-    end
-  end
-
-  test "非 creative 工具显式 validate_result: nil 不构成限制并正常派发" do
-    {execution, calls, _prompts} = scripted_execution([])
-
-    assert {%ToolResult{status: :succeeded}, %{tool_call_count: 1}} =
-             AuthorizedToolExecutor.execute_with_session(
-               request(tool_name: "text_analysis"),
-               execution,
-               validate_result: nil
-             )
-
-    assert calls.() == 0
   end
 
   defp request(overrides \\ []) do

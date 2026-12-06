@@ -10,7 +10,7 @@ defmodule NovelApplication.ExplorationPolicy do
   alias NovelApplication.ExplorationService
   alias NovelCommon.RequestIR
 
-  @read_only_plan_targets ~w(context_assemble character_roster prose_search chapter_read archive_read memory_recall)
+  @read_only_plan_targets ~w(context_assemble prose_search chapter_read archive_read memory_recall)
   @exploration_plan_targets ~w(prose_search chapter_read archive_read memory_recall)
 
   @doc """

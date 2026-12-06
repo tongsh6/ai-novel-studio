@@ -13,7 +13,7 @@ defmodule NovelApplication.ActionRoundtripTest do
         # 生产 turn_result 的确认 action 始终带 behavior_ref/target_ref（指向 open
         # confirmation，VS-03 §5），fixture 与之对齐。
         behavior_ref: "bh-1",
-        target_ref: "text_analysis",
+        target_ref: "character_design",
         enabled: true,
         idempotency_key: "ik1"
       },
@@ -43,7 +43,7 @@ defmodule NovelApplication.ActionRoundtripTest do
         source_turn_ref: "turn-1",
         action_id: "act-confirm",
         action_type: "confirm_before_execute",
-        target_ref: "text_analysis",
+        target_ref: "character_design",
         behavior_ref: "bh-1",
         idempotency_key: "ik1"
       }
@@ -57,7 +57,7 @@ defmodule NovelApplication.ActionRoundtripTest do
         source_turn_ref: "turn-1",
         action_id: "act-confirm",
         action_type: "confirm_before_execute",
-        target_ref: "text_analysis",
+        target_ref: "character_design",
         behavior_ref: "bh-1",
         idempotency_key: "ik1"
       }
@@ -80,7 +80,7 @@ defmodule NovelApplication.ActionRoundtripTest do
         source_turn_ref: "turn-1",
         action_id: "act-confirm",
         action_type: "confirm_before_execute",
-        target_ref: "text_analysis",
+        target_ref: "character_design",
         behavior_ref: "bh-1",
         idempotency_key: "ik1"
       }
@@ -170,7 +170,7 @@ defmodule NovelApplication.ActionRoundtripTest do
         source_turn_ref: "turn-1",
         action_id: "act-confirm",
         action_type: "confirm_before_execute",
-        target_ref: "text_analysis",
+        target_ref: "character_design",
         idempotency_key: "ik1"
       }
 
@@ -184,7 +184,7 @@ defmodule NovelApplication.ActionRoundtripTest do
         source_turn_ref: "turn-1",
         action_id: "act-confirm",
         action_type: "confirm_before_execute",
-        target_ref: "text_analysis",
+        target_ref: "character_design",
         behavior_ref: "bh-1",
         idempotency_key: "other-key"
       }
@@ -279,89 +279,6 @@ defmodule NovelApplication.ActionRoundtripTest do
         }
       ]
     }
-
-    test "reject_or_cancel_confirmation closes waiting behavior without tool or write" do
-      source =
-        Map.put(@valid_source, :available_actions, [
-          %{
-            action_id: "act-reject",
-            action_type: "reject_or_cancel_confirmation",
-            target_ref: "text_analysis",
-            behavior_ref: "bh-1",
-            enabled: true,
-            idempotency_key: "ik-reject"
-          }
-        ])
-
-      input = %AuthorActionInput{
-        input_id: "in-gw-reject",
-        source_turn_ref: "turn-1",
-        action_id: "act-reject",
-        action_type: "reject_or_cancel_confirmation",
-        target_ref: "text_analysis",
-        behavior_ref: "bh-1",
-        idempotency_key: "ik-reject"
-      }
-
-      behavior =
-        NovelDomain.BehaviorState.from_map(%{
-          "behavior_id" => "bh-1",
-          "behavior_type" => "confirmation",
-          "lifecycle_status" => "awaiting_author",
-          "opened_at_turn_ref" => "turn-1",
-          "opened_by_decision_ref" => "decision-1",
-          "frame_ref" => "frame-1",
-          "target_ref" => "text_analysis",
-          "required_next_action" => "confirm_before_execute"
-        })
-
-      decision =
-        NovelApplication.AuthorActionDecision.build(:reject, %{
-          receipt_id: "receipt-reject",
-          action_input: input,
-          source_turn_result: source,
-          behavior: behavior,
-          author_turn_ref: "author-turn-1",
-          author_text: "取消"
-        })
-
-      turn_result = decision.turn_result
-      assert turn_result.status == "cancelled"
-      assert turn_result.phase == "cancelled"
-      assert turn_result.behavior_state.active == nil
-
-      assert [
-               %{
-                 behavior_id: "bh-1",
-                 behavior_type: "confirmation",
-                 status: "CANCELLED",
-                 target_ref: "text_analysis",
-                 closed_at_turn_ref: closed_turn_ref,
-                 resolution_ref: resolution_ref
-               }
-             ] = turn_result.behavior_state.history
-
-      assert closed_turn_ref == turn_result.turn_id
-      assert resolution_ref == "behavior_resolution:#{turn_result.turn_id}"
-      assert turn_result.truthfulness.tool_called == false
-      assert turn_result.truthfulness.artifact_adopted == false
-      assert turn_result.truthfulness.production_write_performed == false
-      assert turn_result.trace_summary.trace_ref == "trace:#{turn_result.turn_id}"
-
-      assert [
-               %{
-                 behavior_ref: "bh-1",
-                 event_type: :close,
-                 event_turn_ref: ^closed_turn_ref,
-                 next_status: "CANCELLED",
-                 resolution_ref: ^resolution_ref
-               }
-             ] =
-               turn_result.trace_summary.behavior_trace_refs
-
-      assert :behavior_trace_recorded in turn_result.trace_summary.event_order
-      assert :behavior_resolution_recorded in turn_result.trace_summary.event_order
-    end
 
     test "result registration preserves domain plan and JSON-native scalars" do
       # 回归：require_confirmation 的 turn_result 内嵌 MicroPlan 等无 Encoder 的 struct，
