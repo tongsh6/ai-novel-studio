@@ -38,24 +38,6 @@ defmodule NovelWeb.WorkspaceChannelConfirmationAcceptanceTest do
   @author_text "给陆沉舟设计一个底层散修人物设定，保持为待采纳草稿。"
 
   setup do
-    previous_persistence = Application.fetch_env(:novel_web, :persistence)
-
-    previous_facts =
-      Application.fetch_env(:novel_application, :agent_run_fact_persistence_enabled)
-
-    Application.put_env(
-      :novel_web,
-      :persistence,
-      Keyword.put(prior_persistence(previous_persistence), :inject_real_persistence, true)
-    )
-
-    Application.put_env(:novel_application, :agent_run_fact_persistence_enabled, true)
-
-    on_exit(fn ->
-      restore_persistence(previous_persistence)
-      restore_fact_persistence(previous_facts)
-    end)
-
     {:ok, work} =
       WorkService.create(%{
         "title" => "B71 confirmation acceptance",
@@ -160,12 +142,11 @@ defmodule NovelWeb.WorkspaceChannelConfirmationAcceptanceTest do
                      event: "turn_result",
                      payload: %{"turn_id" => ^decision_turn_id}
                    },
-                   # Retry against the actual durable receipt. Concurrent admission is covered separately.
+                   10_000
 
-                   assert(
-                     {:reply, {:ok, %{received: true, duplicate: true} = duplicate_ack}, _socket} =
-                       WorkspaceChannel.handle_in("author_action", %{"action" => action}, socket)
-                   )
+    # Retry against the actual durable receipt. Concurrent admission is covered separately.
+    assert {:reply, {:ok, %{received: true, duplicate: true} = duplicate_ack}, _socket} =
+             WorkspaceChannel.handle_in("author_action", %{"action" => action}, socket)
 
     # 重传回执仍回查同一 receipt/run：run 状态投影与已提交结果都在 ack facts 里。
     assert duplicate_ack.run_id == receipt.result["run_id"]
@@ -1001,20 +982,6 @@ defmodule NovelWeb.WorkspaceChannelConfirmationAcceptanceTest do
   end
 
   # ── helpers ────────────────────────────────────────────────────────────────
-
-  defp prior_persistence({:ok, value}), do: value
-  defp prior_persistence(:error), do: []
-
-  defp restore_persistence({:ok, value}),
-    do: Application.put_env(:novel_web, :persistence, value)
-
-  defp restore_persistence(:error), do: Application.delete_env(:novel_web, :persistence)
-
-  defp restore_fact_persistence(:error),
-    do: Application.delete_env(:novel_application, :agent_run_fact_persistence_enabled)
-
-  defp restore_fact_persistence({:ok, value}),
-    do: Application.put_env(:novel_application, :agent_run_fact_persistence_enabled, value)
 
   defp join_socket(work_id, session_id) do
     {:ok, _, socket} =

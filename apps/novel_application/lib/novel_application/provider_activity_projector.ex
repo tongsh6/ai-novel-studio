@@ -119,30 +119,11 @@ defmodule NovelApplication.ProviderActivityProjector do
   end
 
   defp record_provider_execution(snapshot, execution_result, opts) do
-    cond do
-      not runtime_fact_persistence_enabled?() and not admitted_runtime?(execution_result) ->
-        {:skip, :disabled}
-
-      not recordable_provider_execution?(execution_result) ->
-        {:skip, :no_facts}
-
-      true ->
-        ProviderRunLog.record_execution(execution_result, provider_run_context(snapshot, opts))
+    if recordable_provider_execution?(execution_result) do
+      ProviderRunLog.record_execution(execution_result, provider_run_context(snapshot, opts))
+    else
+      {:skip, :no_facts}
     end
-  end
-
-  defp admitted_runtime?(execution_result) do
-    case execution_facts(execution_result) do
-      %{provider_run: %ProviderRun{owner_refs: refs}} ->
-        map_get(refs, :runtime_admission) == "agent_run"
-
-      _ ->
-        false
-    end
-  end
-
-  defp runtime_fact_persistence_enabled? do
-    Application.get_env(:novel_application, :agent_run_fact_persistence_enabled, true)
   end
 
   defp recordable_provider_execution?(execution_result) do

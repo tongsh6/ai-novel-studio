@@ -28,15 +28,6 @@ defmodule NovelApplication.AuthorQuestionRoundtripTest do
   setup do
     owner = Sandbox.start_owner!(Repo, shared: true)
     on_exit(fn -> Sandbox.stop_owner(owner) end)
-    prior = Application.get_env(:novel_web, :persistence, [])
-
-    Application.put_env(
-      :novel_web,
-      :persistence,
-      Keyword.put(prior, :inject_real_persistence, true)
-    )
-
-    on_exit(fn -> Application.put_env(:novel_web, :persistence, prior) end)
     {:ok, work} = WorkRepo.create(%{title: "提问回传验证"})
     {:ok, session} = WorkSessionRepo.create(%{work_id: work.id})
     %{work: work.id, session: session.id}

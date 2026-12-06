@@ -23,29 +23,6 @@ defmodule NovelWeb.WorkspaceChannelAdoptionCommitTest do
   @base "初始正文。"
   @addition "  唯一一次追加。\n"
 
-  setup do
-    previous = Application.fetch_env(:novel_web, :persistence)
-
-    Application.put_env(
-      :novel_web,
-      :persistence,
-      Keyword.put(
-        Application.get_env(:novel_web, :persistence, []),
-        :inject_real_persistence,
-        true
-      )
-    )
-
-    on_exit(fn ->
-      case previous do
-        {:ok, value} -> Application.put_env(:novel_web, :persistence, value)
-        :error -> Application.delete_env(:novel_web, :persistence)
-      end
-    end)
-
-    :ok
-  end
-
   for {table, predicate} <- [
         {"author_action_receipts", "NEW.action_type = 'accept'"},
         {"interactions", "NEW.turn_id LIKE 'turn_adopt_%'"},

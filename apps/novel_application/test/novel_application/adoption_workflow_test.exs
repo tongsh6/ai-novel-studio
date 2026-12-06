@@ -9,28 +9,32 @@ defmodule NovelApplication.AdoptionWorkflowTest do
       source_turn = source_turn_result()
 
       assert {:ok, action_result, turn_result} =
-               AdoptionWorkflow.handle_adopt(source_turn, %{
-                 "artifact_id" => "as-1",
-                 "artifact_type" => "character_seed",
-                 "payload" => %{"title" => "角色方向"}
-               })
+               AdoptionWorkflow.handle_adopt(
+                 source_turn,
+                 %{
+                   "artifact_id" => "as-1",
+                   "artifact_type" => "character_seed",
+                   "payload" => %{"title" => "角色方向"}
+                 },
+                 stub_writer()
+               )
 
       assert action_result.status == "accepted"
       assert action_result.action_type == "adopt"
       assert action_result.decision.decision_type == :adopt_tentative
       assert "candidate_adopted_as_tentative" in action_result.decision.reason_codes
-      assert action_result.persistence.persisted == false
+      assert action_result.persistence.persisted == true
 
       assert turn_result.parent_turn_id == "turn-source"
       assert turn_result.truthfulness.artifact_adopted == true
-      assert turn_result.truthfulness.production_write_performed == false
+      assert turn_result.truthfulness.production_write_performed == true
       assert turn_result.adoption_state.pending == []
 
       assert [%{adoption_status: "ACCEPTED", requires_adoption: false}] =
                turn_result.adoption_state.resolved
 
-      assert turn_result.trace_summary.state_trace_refs == []
-      assert turn_result.trace_summary.state_trace_ref == nil
+      assert [%{mutation_ref: "mutation-stub"}] = turn_result.trace_summary.state_trace_refs
+      assert is_binary(turn_result.trace_summary.state_trace_ref)
       assert turn_result.projection_refs == []
     end
 
@@ -262,9 +266,11 @@ defmodule NovelApplication.AdoptionWorkflowTest do
 
     test "accepts restored JSON turn_result with string keys" do
       assert {:ok, action_result, turn_result} =
-               AdoptionWorkflow.handle_adopt(string_key_source_turn_result(), %{
-                 "artifact_id" => "as-1"
-               })
+               AdoptionWorkflow.handle_adopt(
+                 string_key_source_turn_result(),
+                 %{"artifact_id" => "as-1"},
+                 stub_writer()
+               )
 
       assert action_result.status == "accepted"
       assert turn_result.parent_turn_id == "turn-source"
@@ -275,7 +281,11 @@ defmodule NovelApplication.AdoptionWorkflowTest do
 
     test "carries canonical trace_ref from source turn into adoption decision" do
       assert {:ok, _action_result, turn_result} =
-               AdoptionWorkflow.handle_adopt(source_turn_result(), %{"artifact_id" => "as-1"})
+               AdoptionWorkflow.handle_adopt(
+                 source_turn_result(),
+                 %{"artifact_id" => "as-1"},
+                 stub_writer()
+               )
 
       assert turn_result.trace_summary.decision_trace_ref == "trace-source"
       assert [%{decision_trace_ref: "trace-source"}] = turn_result.adoption_state.resolved
@@ -980,5 +990,19 @@ defmodule NovelApplication.AdoptionWorkflowTest do
       },
       "trace_summary" => %{"trace_id" => "trace-source"}
     }
+  end
+
+  defp stub_writer do
+    fn _attrs ->
+      {:ok,
+       %{
+         mutation_id: "mutation-stub",
+         mutation_status: "APPLIED",
+         memory_item_id: "memory-stub",
+         memory_status: "CONFIRMED",
+         source_revision_ref: "mutation:mutation-stub",
+         reading_projection: nil
+       }}
+    end
   end
 end

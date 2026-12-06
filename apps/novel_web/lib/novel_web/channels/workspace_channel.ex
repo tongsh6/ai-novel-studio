@@ -163,17 +163,7 @@ defmodule NovelWeb.WorkspaceChannel do
 
   defp resolve_join_work_id(suffix, payload) do
     requested = (is_map(payload) && Map.get(payload, "work_id")) || suffix
-
-    cond do
-      valid_uuid?(requested) ->
-        requested
-
-      real_persistence_enabled?() ->
-        reuse_or_create_work_id(requested)
-
-      true ->
-        requested
-    end
+    if valid_uuid?(requested), do: requested, else: reuse_or_create_work_id(requested)
   end
 
   defp reuse_or_create_work_id(fallback) do
@@ -197,12 +187,6 @@ defmodule NovelWeb.WorkspaceChannel do
   end
 
   defp valid_uuid?(_), do: false
-
-  defp real_persistence_enabled? do
-    :novel_web
-    |> Application.get_env(:persistence, [])
-    |> Keyword.get(:inject_real_persistence, false)
-  end
 
   @impl true
   def handle_in("user_message", %{"text" => text} = msg, socket) do

@@ -23,7 +23,7 @@ defmodule NovelWeb.WorkspaceChannelTest do
     assert socket.topic == "workspace:lobby"
   end
 
-  test "join workspace with arbitrary id" do
+  test "join workspace with non-uuid id resolves to a persisted work UUID" do
     {:ok, reply, socket} =
       UserSocket
       |> socket("user_id", %{})
@@ -31,10 +31,9 @@ defmodule NovelWeb.WorkspaceChannelTest do
 
     NovelApplication.TestAgentRunCleanup.register_task_caller(socket.channel_pid)
 
-    # VS-09: join now reports the work_id resolved from payload (or, by
-    # default, the workspace id). Old clients still see {joined: true} +.
     assert reply.joined == true
-    assert reply.work_id == "01HJX-test"
+    assert {:ok, _} = Ecto.UUID.cast(reply.work_id)
+    assert NovelPersistence.WorkRepo.get(reply.work_id) != nil
   end
 
   test "消息作用域不匹配或身份非法时拒绝，不挪到当前作品执行" do
@@ -59,16 +58,6 @@ defmodule NovelWeb.WorkspaceChannelTest do
   end
 
   test "已接收候选继续的重传不重新校验消失的候选，也不激活历史会话" do
-    prior = Application.fetch_env(:novel_web, :persistence)
-
-    Application.put_env(
-      :novel_web,
-      :persistence,
-      Keyword.put(prior_persistence(prior), :inject_real_persistence, true)
-    )
-
-    on_exit(fn -> restore_persistence(prior) end)
-
     {:ok, work} = NovelApplication.WorkService.create(%{title: "重复回执"})
     {:ok, old} = NovelApplication.WorkSessionService.create(work.id)
 
@@ -123,16 +112,6 @@ defmodule NovelWeb.WorkspaceChannelTest do
   end
 
   test "B01 已受理的真实作者输入拥有可重放来源，frame hint 不成为入口" do
-    prior = Application.fetch_env(:novel_web, :persistence)
-
-    Application.put_env(
-      :novel_web,
-      :persistence,
-      Keyword.put(prior_persistence(prior), :inject_real_persistence, true)
-    )
-
-    on_exit(fn -> restore_persistence(prior) end)
-
     {:ok, work} = NovelApplication.WorkService.create(%{title: "真实来源验证"})
     {:ok, session} = NovelApplication.WorkSessionService.create(work.id)
 
@@ -203,6 +182,13 @@ defmodule NovelWeb.WorkspaceChannelTest do
     NovelApplication.TestAgentRunCleanup.register_run(run_id)
 
     assert_push("turn_result", %{turn_id: ^turn_id, phase: "dialogue"}, @agent_run_timeout)
+
+    assert_push(
+      "agent_run_state",
+      %{run_id: ^run_id, status: "completed"},
+      @agent_run_timeout
+    )
+
     assert_agent_run_stopped(run_id)
   end
 
@@ -253,20 +239,16 @@ defmodule NovelWeb.WorkspaceChannelTest do
       @agent_run_timeout
     )
 
+    assert_push(
+      "agent_run_state",
+      %{run_id: ^run_id, status: "completed"},
+      @agent_run_timeout
+    )
+
     assert_agent_run_stopped(run_id)
   end
 
   test "复合创作请求同样返回 AgentRun ack，不回落同步对话" do
-    prior = Application.fetch_env(:novel_web, :persistence)
-
-    Application.put_env(
-      :novel_web,
-      :persistence,
-      Keyword.put(prior_persistence(prior), :inject_real_persistence, true)
-    )
-
-    on_exit(fn -> restore_persistence(prior) end)
-
     {:ok, work} = NovelApplication.WorkService.create(%{title: "复合创作回执"})
     {:ok, session} = NovelApplication.WorkSessionService.create(work.id)
 
@@ -312,16 +294,6 @@ defmodule NovelWeb.WorkspaceChannelTest do
   end
 
   test "普通正文请求返回 AgentRun ack，主 Agent 直接交付" do
-    prior = Application.fetch_env(:novel_web, :persistence)
-
-    Application.put_env(
-      :novel_web,
-      :persistence,
-      Keyword.put(prior_persistence(prior), :inject_real_persistence, true)
-    )
-
-    on_exit(fn -> restore_persistence(prior) end)
-
     {:ok, work} = NovelApplication.WorkService.create(%{title: "正文原生交付"})
 
     {:ok, %{active_session: %{id: session_id}}} =
@@ -426,14 +398,6 @@ defmodule NovelWeb.WorkspaceChannelTest do
 
     assert behavior_summary =~ "待作者确认"
   end
-
-  defp prior_persistence({:ok, value}), do: value
-  defp prior_persistence(:error), do: []
-
-  defp restore_persistence({:ok, value}),
-    do: Application.put_env(:novel_web, :persistence, value)
-
-  defp restore_persistence(:error), do: Application.delete_env(:novel_web, :persistence)
 
   defp record_channel_turn_result(work_id, session_id, turn_result) do
     {:ok, _interaction} =

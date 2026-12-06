@@ -68,25 +68,15 @@ defmodule NovelApplication.ContextAssembler do
   @doc """
   Bind a fresh context to an actual run operation. An injected live source always
   wins; a failed source is not permission to restore an earlier stage snapshot.
-  Explicit same-work context without a live port is a non-persistent source.
   """
   def current_for_run(spec, run, turn_id) do
     NovelTelemetry.LogContext.put_turn(run.workspace_id, run.work_id, turn_id, run.session_id)
     fetcher = Map.get(spec, :context_fetcher) || NovelApplication.persistence_fetcher()
 
-    case {fetcher, Map.get(spec, :context)} do
-      {nil, %DialogueContext{work_id: work_id} = context} when work_id == run.work_id ->
-        context
-
-      {nil, %DialogueContext{}} ->
-        unavailable_context(run.work_id, "invalid_context_source")
-
-      {source, _} ->
-        assemble_for_input(run.work_id, run.goal.text, source,
-          session_id: run.session_id,
-          assembly_policy: NovelApplication.current_assembly_policy()
-        )
-    end
+    assemble_for_input(run.work_id, run.goal.text, fetcher,
+      session_id: run.session_id,
+      assembly_policy: NovelApplication.current_assembly_policy()
+    )
   end
 
   @doc """

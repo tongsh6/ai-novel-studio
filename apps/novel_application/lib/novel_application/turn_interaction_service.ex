@@ -142,21 +142,17 @@ defmodule NovelApplication.TurnInteractionService do
   def persist_trace(trace, workspace_id, session_id, trace_persister) do
     persister = trace_persister || NovelApplication.persistence_tracer()
 
-    if persister do
-      case persister.(workspace_id, trace_to_attrs(trace, workspace_id, session_id)) do
-        :ok ->
-          :ok
+    case persister.(workspace_id, trace_to_attrs(trace, workspace_id, session_id)) do
+      :ok ->
+        :ok
 
-        {:error, reason} ->
-          LogEmit.emit(:turn_interaction, :persist_trace, :error, %{
-            reason_code: :persistence_failed,
-            outcome_detail: inspect(reason)
-          })
+      {:error, reason} ->
+        LogEmit.emit(:turn_interaction, :persist_trace, :error, %{
+          reason_code: :persistence_failed,
+          outcome_detail: inspect(reason)
+        })
 
-          :ok
-      end
-    else
-      :ok
+        :ok
     end
   end
 
@@ -462,11 +458,6 @@ defmodule NovelApplication.TurnInteractionService do
     }
   end
 
-  defp call(nil, :receive, attrs),
-    do: {:ok, %{run_id: attrs.run_id, source_turn_ref: attrs.turn_id, duplicate?: false}}
-
-  defp call(nil, _operation, _attrs), do: {:ok, :not_configured}
-
   defp call(store, operation, attrs) when is_function(store, 2) do
     store.(operation, attrs)
   rescue
@@ -474,6 +465,8 @@ defmodule NovelApplication.TurnInteractionService do
   catch
     _, _ -> {:error, :interaction_store_unavailable}
   end
+
+  defp call(_store, _operation, _attrs), do: {:error, :interaction_store_unavailable}
 
   defp value(map, key), do: Map.get(map, key) || Map.get(map, Atom.to_string(key))
 end

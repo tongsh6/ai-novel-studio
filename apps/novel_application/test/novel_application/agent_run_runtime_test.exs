@@ -34,7 +34,6 @@ defmodule NovelApplication.AgentRunRuntimeTest do
   end
 
   test "同一用户输入并发重传只启动一个运行，完成后回执不重新执行" do
-    enable_delivery_persistence()
     attrs = delivery_run_attrs()
     parent = self()
 
@@ -480,8 +479,6 @@ defmodule NovelApplication.AgentRunRuntimeTest do
   end
 
   test "失败或进程失活后的重传只返回旧事实，不重建 bounded run" do
-    enable_delivery_persistence()
-
     for outcome <- [:failed, :dead] do
       attrs = delivery_run_attrs()
       parent = self()
@@ -542,7 +539,6 @@ defmodule NovelApplication.AgentRunRuntimeTest do
   end
 
   test "引导输入的并发重传只推进一次目标版本，失活后仍返回原引导回执" do
-    enable_delivery_persistence()
     attrs = delivery_run_attrs()
     parent = self()
 
@@ -627,7 +623,6 @@ defmodule NovelApplication.AgentRunRuntimeTest do
 
   # B31 CP1 Q03：expected_goal_version 冲突 → 可解释错误，不推进 goal、不写 steer。
   test "steer 必须绑定目标版本，版本冲突不推进，合法重传只读原回执" do
-    enable_delivery_persistence()
     attrs = delivery_run_attrs()
     parent = self()
 
@@ -700,18 +695,6 @@ defmodule NovelApplication.AgentRunRuntimeTest do
     assert {:ok, %{run: %{goal: %{version: 2}}}} = AgentRunService.state(id)
     [{pid, _}] = Registry.lookup(NovelApplication.AgentRunRegistry, id)
     DynamicSupervisor.terminate_child(NovelApplication.AgentRunSupervisor, pid)
-  end
-
-  defp enable_delivery_persistence do
-    prior = Application.get_env(:novel_web, :persistence, [])
-
-    Application.put_env(
-      :novel_web,
-      :persistence,
-      Keyword.put(prior, :inject_real_persistence, true)
-    )
-
-    on_exit(fn -> Application.put_env(:novel_web, :persistence, prior) end)
   end
 
   defp delivery_run_attrs do
@@ -1011,14 +994,16 @@ defmodule NovelApplication.AgentRunRuntimeTest do
       execute_fn: fn _prompt -> provider_activity_error_result() end
     }
 
+    {work_id, session_id} = create_work_session("路由失败作者安全")
+
     spec =
       DialoguePlanningService.run_spec_for_profile(
         :profile_routing,
         %{
           text: "路由期 provider 失败也必须作者安全",
-          workspace_id: "ws-route-error",
-          work_id: "work-route-error",
-          session_id: "session-route-error",
+          workspace_id: work_id,
+          work_id: work_id,
+          session_id: session_id,
           turn_id: "turn-route-error"
         },
         nil,
@@ -1104,14 +1089,16 @@ defmodule NovelApplication.AgentRunRuntimeTest do
       execute_fn: fn _prompt -> provider_activity_error_result() end
     }
 
+    {work_id, session_id} = create_work_session("失败日志关联源输入")
+
     spec =
       DialoguePlanningService.run_spec_for_profile(
         :profile_routing,
         %{
           text: "失败日志必须关联源输入",
-          workspace_id: "ws-run-failed-join",
-          work_id: "work-run-failed-join",
-          session_id: "session-run-failed-join",
+          workspace_id: work_id,
+          work_id: work_id,
+          session_id: session_id,
           turn_id: "turn-run-failed-join"
         },
         nil,
@@ -1150,9 +1137,9 @@ defmodule NovelApplication.AgentRunRuntimeTest do
       end)
 
     failed_log = Enum.find(records, &(&1["event"] == "agent_run.run_failed.error"))
-    assert failed_log["workspace_id"] == "ws-run-failed-join"
-    assert failed_log["work_id"] == "work-run-failed-join"
-    assert failed_log["session_id"] == "session-run-failed-join"
+    assert failed_log["workspace_id"] == work_id
+    assert failed_log["work_id"] == work_id
+    assert failed_log["session_id"] == session_id
     assert failed_log["turn_id"] == "turn-run-failed-join"
     assert failed_log["run_id"] == failed.payload.turn_result.agent_run.run_id
   end
@@ -1165,14 +1152,16 @@ defmodule NovelApplication.AgentRunRuntimeTest do
       execute_fn: fn _prompt -> provider_activity_timeout_result(:stream_interrupted) end
     }
 
+    {work_id, session_id} = create_work_session("超时兜底作者安全")
+
     spec =
       DialoguePlanningService.run_spec_for_profile(
         :profile_routing,
         %{
           text: "长调用输出中断也必须作者安全",
-          workspace_id: "ws-timeout-error",
-          work_id: "work-timeout-error",
-          session_id: "session-timeout-error",
+          workspace_id: work_id,
+          work_id: work_id,
+          session_id: session_id,
           turn_id: "turn-timeout-error"
         },
         nil,
@@ -1676,7 +1665,7 @@ defmodule NovelApplication.AgentRunRuntimeTest do
     assert task.checkpoint_data["agent_run"]["target_revision_ref"] == "draft:target:1"
     assert task.checkpoint_data["agent_run"]["target_revision"] == 3
 
-    assert {:ok, [recovered]} = AgentRunService.recover_durable("work_1", "sess_1")
+    assert {:ok, [recovered]} = AgentRunService.recover_durable(attrs.work_id, attrs.session_id)
     assert recovered.runtime_live? == true
     assert recovered.run.long_run_task_ref == task.id
     assert "runtime_live" in recovered.recovery_event.reason_codes
@@ -1786,7 +1775,7 @@ defmodule NovelApplication.AgentRunRuntimeTest do
 
     assert :ok = DynamicSupervisor.terminate_child(NovelApplication.AgentRunSupervisor, pid)
 
-    assert {:ok, [recovered]} = AgentRunService.recover_durable("work_1", "sess_1")
+    assert {:ok, [recovered]} = AgentRunService.recover_durable(attrs.work_id, attrs.session_id)
     assert recovered.runtime_live? == false
     assert recovered.authoring_transcript
 
@@ -1796,9 +1785,11 @@ defmodule NovelApplication.AgentRunRuntimeTest do
     assert Projection.project(restored_ir, "chat_completions") ==
              {:ok, original_body}
 
+    expected_work_id = attrs.work_id
+
     assert %{
              content: %{
-               "work_id" => "work_1",
+               "work_id" => ^expected_work_id,
                "operation" => %{"exploration" => %{"allowed" => false}}
              },
              versions: %{"scope_revision" => 2},
@@ -1914,10 +1905,13 @@ defmodule NovelApplication.AgentRunRuntimeTest do
        %{step: step_struct(run_id, sequence, "step_#{run_id}_#{sequence}"), observations: []}}
     end
 
+    {work_id, session_id} = create_work_session("目标版本过期恢复")
+
     attrs =
       base_run(run_id)
-      |> Map.put(:work_id, "work_goal_version_stale")
-      |> Map.put(:session_id, "session_goal_version_stale")
+      |> Map.put(:workspace_id, work_id)
+      |> Map.put(:work_id, work_id)
+      |> Map.put(:session_id, session_id)
       |> Map.put(:parent_turn_ref, "turn_goal_version_stale")
       |> Map.put(:origin_frame_ref, "frame_goal_version_stale")
       |> Map.put(:budget, %{
@@ -1940,8 +1934,8 @@ defmodule NovelApplication.AgentRunRuntimeTest do
 
     assert {:ok, [recovered]} =
              AgentRunService.recover_durable(
-               "work_goal_version_stale",
-               "session_goal_version_stale",
+               work_id,
+               session_id,
                goal_version: 2
              )
 
@@ -1968,10 +1962,13 @@ defmodule NovelApplication.AgentRunRuntimeTest do
        %{step: step_struct(run_id, sequence, "step_#{run_id}_#{sequence}"), observations: []}}
     end
 
+    {work_id, session_id} = create_work_session("会话变化恢复")
+
     attrs =
       base_run(run_id)
-      |> Map.put(:work_id, "work_live_session_stale")
-      |> Map.put(:session_id, "session_live_original")
+      |> Map.put(:workspace_id, work_id)
+      |> Map.put(:work_id, work_id)
+      |> Map.put(:session_id, session_id)
       |> Map.put(:parent_turn_ref, "turn_live_session_stale")
       |> Map.put(:origin_frame_ref, "frame_live_session_stale")
       |> Map.put(:budget, %{
@@ -1994,13 +1991,13 @@ defmodule NovelApplication.AgentRunRuntimeTest do
 
     assert {:ok, [recovered]} =
              AgentRunService.recover_durable(
-               "work_live_session_stale",
+               work_id,
                "session_live_after_reload"
              )
 
     assert recovered.runtime_live? == true
     assert recovered.run.status == :awaiting_author
-    assert recovered.run.session_id == "session_live_original"
+    assert recovered.run.session_id == session_id
     assert recovered.long_run_task.checkpoint_data["stale_resume"] == true
     assert recovered.long_run_task.checkpoint_data["stale_reason"] == "session_ref_mismatch"
     assert recovered.long_run_task.checkpoint_data["step"] == "恢复目标会话与运行记录不一致，等待作者确认"
@@ -3172,22 +3169,44 @@ defmodule NovelApplication.AgentRunRuntimeTest do
     end)
   end
 
+  defp create_work_session(title) do
+    {:ok, work} = NovelPersistence.WorkRepo.create(%{title: title})
+    {:ok, session} = NovelPersistence.WorkSessionRepo.create(%{work_id: work.id})
+    {work.id, session.id}
+  end
+
+  defp default_scope do
+    case Process.get(:test_default_work_session) do
+      {work_id, session_id} ->
+        {work_id, session_id}
+
+      nil ->
+        scope = create_work_session("运行时默认作品")
+        Process.put(:test_default_work_session, scope)
+        scope
+    end
+  end
+
   defp transcript_identity(run_id) do
+    {work_id, session_id} = default_scope()
+
     %{
       run_id: run_id,
-      workspace_id: "ws_1",
-      work_id: "work_1",
-      session_id: "sess_1",
+      workspace_id: work_id,
+      work_id: work_id,
+      session_id: session_id,
       parent_turn_ref: "turn_1"
     }
   end
 
   defp base_run(run_id) do
+    {work_id, session_id} = default_scope()
+
     %{
       run_id: run_id,
-      workspace_id: "ws_1",
-      work_id: "work_1",
-      session_id: "sess_1",
+      workspace_id: work_id,
+      work_id: work_id,
+      session_id: session_id,
       parent_turn_ref: "turn_1",
       origin_frame_ref: "frame_1",
       profile_ref: "judgment_loop_v1",

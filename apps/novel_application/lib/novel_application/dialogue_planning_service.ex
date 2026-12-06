@@ -960,23 +960,19 @@ defmodule NovelApplication.DialoguePlanningService do
   # Read at actual judgment preparation; a new author input does not answer
   # an independent run's question or grant its execution rights.
   defp supply_open_questions(scope, run) do
-    case NovelApplication.persistence_author_question_context_reader() do
-      nil ->
+    reader = NovelApplication.persistence_author_question_context_reader()
+
+    case reader.(run.work_id, run.session_id) do
+      {:ok, questions} ->
         scope
+        |> put_in([:context, :open_author_questions], questions)
+        |> put_in([:coverage, :author_questions], %{
+          status: "complete",
+          count: length(questions)
+        })
 
-      reader ->
-        case reader.(run.work_id, run.session_id) do
-          {:ok, questions} ->
-            scope
-            |> put_in([:context, :open_author_questions], questions)
-            |> put_in([:coverage, :author_questions], %{
-              status: "complete",
-              count: length(questions)
-            })
-
-          {:error, _reason} ->
-            put_in(scope, [:coverage, :author_questions], %{status: "unavailable"})
-        end
+      {:error, _reason} ->
+        put_in(scope, [:coverage, :author_questions], %{status: "unavailable"})
     end
   end
 
@@ -1073,10 +1069,6 @@ defmodule NovelApplication.DialoguePlanningService do
   @doc false
   def judgment_protocol_input_for_test(input, run, context, explorations),
     do: judgment_protocol_input(input, run, context, explorations)
-
-  @doc false
-  def judgment_prompt_diagnostics_for_test(protocol_input),
-    do: judgment_prompt_diagnostics(protocol_input)
 
   defp emit_judgment_prompt_diagnostics(protocol_input) do
     LogEmit.emit(

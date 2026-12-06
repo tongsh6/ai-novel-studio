@@ -160,11 +160,10 @@ defmodule NovelApplication.ExecutionOrchestrator do
   end
 
   defp attach_behavior_reader(context, run) do
-    case {NovelApplication.persistence_behavior_snapshot_reader(), Map.get(run, :work_id),
-          Map.get(run, :session_id)} do
-      {reader, work_id, session_id}
-      when is_function(reader, 2) and is_binary(work_id) and work_id != "" and
-             is_binary(session_id) and session_id != "" ->
+    case {Map.get(run, :work_id), Map.get(run, :session_id)} do
+      {work_id, session_id}
+      when is_binary(work_id) and work_id != "" and is_binary(session_id) and session_id != "" ->
+        reader = NovelApplication.persistence_behavior_snapshot_reader()
         Map.put(context, :read_behavior_snapshot, fn -> reader.(work_id, session_id) end)
 
       _ ->
@@ -172,14 +171,9 @@ defmodule NovelApplication.ExecutionOrchestrator do
     end
   end
 
-  # gate 11 trace readiness 的真实接线：持久化 tracer 存在 = 本轮 trace 可落库回放；
-  # 内存 trace 路径（测试/无持久化注入）缺席时不伪造可写事实，gate 走未接线语义。
+  # gate 11 trace readiness 接线：统一持久化 tracer 始终可用，标记本轮 trace 可落库回放。
   defp attach_trace_readiness(context) do
-    if NovelApplication.persistence_tracer() do
-      Map.put(context, :trace_ready?, true)
-    else
-      context
-    end
+    Map.put(context, :trace_ready?, true)
   end
 
   defp remaining_budget(budget, consumed, max_key, consumed_key) do

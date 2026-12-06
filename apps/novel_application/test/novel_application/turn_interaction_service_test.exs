@@ -69,16 +69,6 @@ defmodule NovelApplication.TurnInteractionServiceTest do
   end
 
   test "准备之后的采纳处置由同一当前状态供应给实际判断与目标目录", %{attrs: attrs} do
-    previous = Application.get_env(:novel_web, :persistence, [])
-
-    Application.put_env(
-      :novel_web,
-      :persistence,
-      Keyword.put(previous, :inject_real_persistence, true)
-    )
-
-    on_exit(fn -> Application.put_env(:novel_web, :persistence, previous) end)
-
     old = registration_candidate("old-artifact", "old-author")
     new = registration_candidate("new-artifact", "new-author")
     record_adoption_state(attrs, "old-result", [old], [])
@@ -186,15 +176,6 @@ defmodule NovelApplication.TurnInteractionServiceTest do
   end
 
   test "steer 使用当前 receipt 原字节，旧 context 与 planner 闭包不能覆盖来源", %{attrs: attrs, store: store} do
-    old_persistence = Application.get_env(:novel_web, :persistence, [])
-
-    Application.put_env(
-      :novel_web,
-      :persistence,
-      Keyword.put(old_persistence, :inject_real_persistence, true)
-    )
-
-    on_exit(fn -> Application.put_env(:novel_web, :persistence, old_persistence) end)
     raw_initial = "  初始作者原文 Ω\n第二行  "
     raw_steer = "\t 改为只讨论 é 与雪。\n 保留空白。  "
     {:ok, run} = NovelDomain.AgentRun.new(%{attrs | profile_ref: "judgment_loop_v1"})

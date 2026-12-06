@@ -16,6 +16,4 @@ Code.require_file(
   Path.expand("../../novel_application/test/support/provider_fact_fixtures.exs", __DIR__)
 )
 
-Application.put_env(:novel_application, :agent_run_fact_persistence_enabled, false)
-
 {:ok, _} = Application.ensure_all_started(:novel_web)

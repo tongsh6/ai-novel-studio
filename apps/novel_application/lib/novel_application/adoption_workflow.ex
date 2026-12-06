@@ -19,7 +19,6 @@ defmodule NovelApplication.AdoptionWorkflow do
   alias NovelDomain.CandidateSet
   alias NovelDomain.CanonFreshness
   alias NovelFoundation.Enums.AdoptionStatus
-  alias NovelFoundation.Enums.MemoryStatus
   alias NovelFoundation.Enums.MutationStatus
   alias NovelFoundation.Enums.NarrativeRole
 
@@ -87,7 +86,7 @@ defmodule NovelApplication.AdoptionWorkflow do
   @spec handle_adopt(
           map() | nil,
           map(),
-          function() | nil,
+          function(),
           function() | nil,
           function() | nil,
           (String.t(), String.t() -> boolean()) | nil,
@@ -963,19 +962,6 @@ defmodule NovelApplication.AdoptionWorkflow do
     {index, line}
   end
 
-  defp persist_adoption(nil, _source_turn_result, decision, _artifact, _params) do
-    {:ok,
-     %{
-       mutation_id: decision.adoption_decision_id,
-       mutation_status: MutationStatus.applied(),
-       memory_item_id: decision.adopted_state_ref,
-       memory_status: MemoryStatus.confirmed(),
-       source_revision_ref: "decision:#{decision.adoption_decision_id}",
-       persisted: false,
-       persistence_status: "not_configured"
-     }}
-  end
-
   defp persist_adoption(writer, source_turn_result, decision, artifact, params)
        when is_function(writer, 1) do
     payload = artifact_field(artifact, :payload) || %{}
@@ -1251,44 +1237,35 @@ defmodule NovelApplication.AdoptionWorkflow do
 
   # B47 CP2：持久层事务内重 gate 的拒绝映射为具体、稳定的 reason code；未知错误仍泛化，
   # 原始细节只进 developer 日志/action_result.persistence（作者可见文案不带原文）。
-  defp classify_persistence_failure({:illegal_adoption_transition, detail}),
-    do: {:illegal_adoption_transition, detail}
+  @persistence_failure_reasons %{
+    :stale_base_version => {:stale_base_version, :stale},
+    "stale_base_version" => {:stale_base_version, :stale},
+    :stale_base => {:stale_base, :stale},
+    "stale_base" => {:stale_base, :stale},
+    :segment_mismatch => {:canon_conflict_detected, :segment_hash_mismatch},
+    :incomplete_scope => {:incomplete_scope, :scope},
+    "incomplete_scope" => {:incomplete_scope, :scope},
+    :out_of_scope_changes => {:out_of_scope_changes, :scope},
+    :format_only_violation => {:format_only_violation, :format},
+    :target_missing => {:target_missing, :target},
+    :target_ambiguous => {:target_ambiguous, :target},
+    :unsupported_field => {:unsupported_field, :contract},
+    :unsupported_effect => {:unsupported_effect, :contract},
+    :invalid_character_role => {:invalid_character_role, :contract},
+    :invalid_adoption_effect => {:invalid_adoption_effect, :contract},
+    :no_target => {:no_target, :contract},
+    :duplicate_apply => {:duplicate_apply, :idempotent}
+  }
 
-  defp classify_persistence_failure({:format_only_violation, detail}),
-    do: {:format_only_violation, detail}
+  defp classify_persistence_failure({tag, detail})
+       when tag in [:illegal_adoption_transition, :format_only_violation],
+       do: {tag, detail}
 
-  defp classify_persistence_failure(:stale_base_version), do: {:stale_base_version, :stale}
-  defp classify_persistence_failure("stale_base_version"), do: {:stale_base_version, :stale}
-  defp classify_persistence_failure(:stale_base), do: {:stale_base, :stale}
-  defp classify_persistence_failure("stale_base"), do: {:stale_base, :stale}
-
-  defp classify_persistence_failure(:segment_mismatch),
-    do: {:canon_conflict_detected, :segment_hash_mismatch}
-
-  defp classify_persistence_failure(:incomplete_scope), do: {:incomplete_scope, :scope}
-  defp classify_persistence_failure("incomplete_scope"), do: {:incomplete_scope, :scope}
-  defp classify_persistence_failure(:out_of_scope_changes), do: {:out_of_scope_changes, :scope}
-
-  defp classify_persistence_failure(:format_only_violation),
-    do: {:format_only_violation, :format}
-
-  defp classify_persistence_failure(:target_missing), do: {:target_missing, :target}
-  defp classify_persistence_failure(:target_ambiguous), do: {:target_ambiguous, :target}
-
-  defp classify_persistence_failure(:unsupported_field), do: {:unsupported_field, :contract}
-  defp classify_persistence_failure(:unsupported_effect), do: {:unsupported_effect, :contract}
-
-  defp classify_persistence_failure(:invalid_character_role),
-    do: {:invalid_character_role, :contract}
-
-  defp classify_persistence_failure(:invalid_adoption_effect),
-    do: {:invalid_adoption_effect, :contract}
-
-  defp classify_persistence_failure(:no_target), do: {:no_target, :contract}
-  defp classify_persistence_failure(:duplicate_apply), do: {:duplicate_apply, :idempotent}
-
-  defp classify_persistence_failure(reason),
-    do: {:adoption_persistence_failed, inspect(reason)}
+  defp classify_persistence_failure(reason) do
+    Map.get_lazy(@persistence_failure_reasons, reason, fn ->
+      {:adoption_persistence_failed, inspect(reason)}
+    end)
+  end
 
   # BB-7：持久化失败 = 失败 action_result（status 仍 failed，ADR 口径）+ 可恢复
   # TurnResult。作者可见文案只说结构事实（未保存/候选保留/作品事实未改），
@@ -1336,64 +1313,33 @@ defmodule NovelApplication.AdoptionWorkflow do
          artifact,
          reason_code,
          decision_opts
-       )
-       when is_atom(reason_code) do
-    build_persistence_failure_turn_result(
-      source_turn_result,
-      decision,
-      artifact,
-      Atom.to_string(reason_code),
-      decision_opts
-    )
-  end
-
-  defp build_persistence_failure_turn_result(
-         source_turn_result,
-         %AdoptionDecision{} = decision,
-         artifact,
-         reason_code,
-         decision_opts
-       )
-       when is_binary(reason_code) do
+       ) do
+    reason_code = to_string(reason_code)
     source_turn_id = turn_id(source_turn_result)
     artifact_id = artifact_field(artifact, :artifact_id)
     reason_codes = [reason_code, "author_action_retryable"]
 
-    %{
-      schema_version: "3.0-draft",
-      turn_id: NovelFoundation.ID.unique("turn_adopt"),
-      parent_turn_id: source_turn_id,
-      assistant_message: %{
-        text: persistence_failure_message(reason_code)
-      },
-      ui_cards: [],
-      trace_summary:
-        %{
-          decision_type: "adopt_persistence_failed",
-          reason_codes: reason_codes,
-          source_turn_ref: source_turn_id,
-          artifact_ref: "artifact:#{artifact_id}",
-          decision_trace_ref: decision.decision_trace_ref,
-          state_trace_ref: nil
-        }
-        |> put_trace_canon_freshness(decision_opts),
-      phase: "failed",
-      status: "failed_recoverable",
-      available_actions: [],
-      projection_refs: [],
-      adoption_decision: decision_payload(decision),
-      truthfulness: %{
-        tool_called: false,
-        artifact_adopted: false,
-        production_write_performed: false,
-        state_persisted: false,
-        mutation_ref: nil,
-        adopted_state_ref: nil,
-        durable_behavior_opened: false,
-        decision_type: :adopt_persistence_failed,
-        reason_codes: reason_codes
+    adoption_turn_result(
+      NovelFoundation.ID.unique("turn_adopt"),
+      source_turn_id,
+      persistence_failure_message(reason_code),
+      %{
+        phase: "failed",
+        status: "failed_recoverable",
+        adoption_decision: decision_payload(decision),
+        trace_summary:
+          %{
+            decision_type: "adopt_persistence_failed",
+            reason_codes: reason_codes,
+            source_turn_ref: source_turn_id,
+            artifact_ref: "artifact:#{artifact_id}",
+            decision_trace_ref: decision.decision_trace_ref,
+            state_trace_ref: nil
+          }
+          |> put_trace_canon_freshness(decision_opts),
+        truthfulness: adoption_truthfulness(:adopt_persistence_failed, reason_codes)
       }
-    }
+    )
   end
 
   # 作者可见文案只说结构事实，不带持久化异常原文。
@@ -1402,13 +1348,8 @@ defmodule NovelApplication.AdoptionWorkflow do
   end
 
   defp persistence_failure_message(reason_code) do
-    case freshness_rejection_message(reason_code) do
-      nil ->
-        "这次采纳没有保存成功：作品档案写入失败，原候选仍保留为待采纳，作品事实没有被修改。"
-
-      message ->
-        message
-    end
+    freshness_rejection_message(reason_code) ||
+      "这次采纳没有保存成功：作品档案写入失败，原候选仍保留为待采纳，作品事实没有被修改。"
   end
 
   defp build_cancel_confirmation_action_result(artifact) do
@@ -1424,45 +1365,33 @@ defmodule NovelApplication.AdoptionWorkflow do
 
   # 取消确认：关闭 confirmation behavior（active: nil），artifact 仍 pending，不写库。
   defp build_cancel_confirmation_turn_result(source_turn_result, artifact, params) do
-    source_turn_id = turn_id(source_turn_result)
     turn_id = NovelFoundation.ID.unique("turn_adopt")
 
-    %{
-      schema_version: "3.0-draft",
-      turn_id: turn_id,
-      parent_turn_id: source_turn_id,
-      assistant_message: %{text: "已取消采纳；未覆盖正文，草稿仍保留为待采纳。"},
-      ui_cards: [],
-      trace_summary: %{
-        decision_type: "cancel_confirmation",
-        reason_codes: ["author_cancelled_confirmation"],
-        decision_trace_ref: nil,
-        state_trace_ref: nil
-      },
-      phase: "cancelled",
-      status: "cancelled",
-      available_actions: [],
-      behavior_state:
-        terminal_confirmation_behavior_state(
-          source_turn_result,
-          artifact,
-          params,
-          :cancelled,
-          turn_id
-        ),
-      projection_refs: [],
-      truthfulness: %{
-        tool_called: false,
-        artifact_adopted: false,
-        production_write_performed: false,
-        state_persisted: false,
-        mutation_ref: nil,
-        adopted_state_ref: nil,
-        durable_behavior_opened: false,
-        decision_type: :cancel_confirmation,
-        reason_codes: ["author_cancelled_confirmation"]
+    adoption_turn_result(
+      turn_id,
+      turn_id(source_turn_result),
+      "已取消采纳；未覆盖正文，草稿仍保留为待采纳。",
+      %{
+        phase: "cancelled",
+        status: "cancelled",
+        trace_summary: %{
+          decision_type: "cancel_confirmation",
+          reason_codes: ["author_cancelled_confirmation"],
+          decision_trace_ref: nil,
+          state_trace_ref: nil
+        },
+        behavior_state:
+          terminal_confirmation_behavior_state(
+            source_turn_result,
+            artifact,
+            params,
+            :cancelled,
+            turn_id
+          ),
+        truthfulness:
+          adoption_truthfulness(:cancel_confirmation, ["author_cancelled_confirmation"])
       }
-    }
+    )
   end
 
   defp build_discard_action_result(artifact) do
@@ -1503,76 +1432,149 @@ defmodule NovelApplication.AdoptionWorkflow do
     state_trace_refs = state_trace_refs(decision, artifact, persisted, turn_id, source_turn_id)
     state_trace_ref = primary_state_trace_ref(state_trace_refs)
 
-    %{
-      schema_version: "3.0-draft",
-      turn_id: turn_id,
-      parent_turn_id: source_turn_id,
-      assistant_message: %{text: "已通过采纳边界，采纳内容已进入已决状态。"},
-      ui_cards: [],
-      trace_summary:
-        %{
-          trace_ref: action_trace_ref(turn_id),
-          decision_type: to_string(decision.decision_type),
-          reason_codes: decision.reason_codes,
-          source_turn_ref: source_turn_id,
-          source_trace_ref: trace_ref(source_turn_result),
-          decision_trace_ref: decision.decision_trace_ref,
-          state_trace_ref: state_trace_ref,
-          state_trace_refs: state_trace_refs,
-          no_tool_reason: "author_action_does_not_call_tool",
-          no_behavior_reason: "adoption action resolved through boundary",
-          no_write_reason: adoption_no_write_reason(persisted),
-          replay_policy: %{use_recorded_frame: true, recall_provider: false},
-          event_order: adoption_event_order(state_trace_refs, persisted)
-        }
-        |> put_trace_canon_freshness(decision_opts),
-      phase: "completed",
-      status: "conversational",
-      available_actions: [],
-      # 关闭任何 open confirmation behavior（确认后采纳完成）。
-      behavior_state:
-        if truthy?(Map.get(params, "confirmation_satisfied")) do
-          terminal_confirmation_behavior_state(
-            source_turn_result,
-            artifact,
-            params,
-            :resolved,
+    adoption_turn_result(
+      turn_id,
+      source_turn_id,
+      "已通过采纳边界，采纳内容已进入已决状态。",
+      %{
+        trace_summary:
+          adoption_trace_summary(
             turn_id,
-            decision
+            source_turn_result,
+            decision,
+            persisted,
+            state_trace_ref,
+            state_trace_refs,
+            to_string(decision.decision_type),
+            decision.reason_codes,
+            "adoption action resolved through boundary"
           )
-        else
-          BehaviorState.snapshot(nil)
-        end,
-      adoption_state: %{
-        pending: [],
-        resolved: [
-          %{
-            artifact_id: artifact_id,
-            artifact_type: artifact_field(artifact, :artifact_type),
-            adoption_status: AdoptionStatus.accepted(),
-            requires_adoption: false,
-            source_artifact_ref: artifact_id,
-            adopted_state_ref: adopted_state_ref,
-            state_trace_ref: state_trace_ref,
-            decision_trace_ref: decision.decision_trace_ref,
+          |> put_trace_canon_freshness(decision_opts),
+        # 关闭任何 open confirmation behavior（确认后采纳完成）。
+        behavior_state:
+          if truthy?(Map.get(params, "confirmation_satisfied")) do
+            terminal_confirmation_behavior_state(
+              source_turn_result,
+              artifact,
+              params,
+              :resolved,
+              turn_id,
+              decision
+            )
+          else
+            BehaviorState.snapshot(nil)
+          end,
+        adoption_state:
+          resolved_adoption_state(
+            artifact,
+            AdoptionStatus.accepted(),
+            adopted_state_ref,
+            state_trace_ref,
+            decision.decision_trace_ref,
+            persisted[:mutation_id]
+          ),
+        projection_refs:
+          projection_refs(decision, persisted, source_turn_id, artifact_id, state_trace_ref),
+        truthfulness:
+          adoption_truthfulness(decision.decision_type, decision.reason_codes, %{
+            artifact_adopted: true,
+            production_write_performed: persisted[:persisted] == true,
+            state_persisted: persisted[:persisted] == true,
             mutation_ref: persisted[:mutation_id],
-            payload: artifact_field(artifact, :payload) || %{}
-          }
-        ]
-      },
-      projection_refs:
-        projection_refs(decision, persisted, source_turn_id, artifact_id, state_trace_ref),
-      truthfulness: %{
-        tool_called: false,
-        artifact_adopted: true,
-        production_write_performed: persisted[:persisted] == true,
-        state_persisted: persisted[:persisted] == true,
-        mutation_ref: persisted[:mutation_id],
-        adopted_state_ref: adopted_state_ref,
-        durable_behavior_opened: false,
-        decision_type: decision.decision_type,
-        reason_codes: decision.reason_codes
+            adopted_state_ref: adopted_state_ref
+          })
       }
+    )
+  end
+
+  defp adoption_turn_result(turn_id, parent_turn_id, message_text, overrides) do
+    Map.merge(
+      %{
+        schema_version: "3.0-draft",
+        turn_id: turn_id,
+        parent_turn_id: parent_turn_id,
+        assistant_message: %{text: message_text},
+        ui_cards: [],
+        phase: "completed",
+        status: "conversational",
+        available_actions: [],
+        projection_refs: []
+      },
+      overrides
+    )
+  end
+
+  defp adoption_truthfulness(decision_type, reason_codes, overrides \\ %{}) do
+    Map.merge(
+      %{
+        tool_called: false,
+        artifact_adopted: false,
+        production_write_performed: false,
+        state_persisted: false,
+        mutation_ref: nil,
+        adopted_state_ref: nil,
+        durable_behavior_opened: false,
+        decision_type: decision_type,
+        reason_codes: reason_codes
+      },
+      overrides
+    )
+  end
+
+  defp adoption_trace_summary(
+         turn_id,
+         source_turn_result,
+         decision,
+         persisted,
+         state_trace_ref,
+         state_trace_refs,
+         decision_type,
+         reason_codes,
+         no_behavior_reason
+       ) do
+    %{
+      trace_ref: action_trace_ref(turn_id),
+      decision_type: decision_type,
+      reason_codes: reason_codes,
+      source_turn_ref: turn_id(source_turn_result),
+      source_trace_ref: trace_ref(source_turn_result),
+      decision_trace_ref: decision.decision_trace_ref,
+      state_trace_ref: state_trace_ref,
+      state_trace_refs: state_trace_refs,
+      no_tool_reason: "author_action_does_not_call_tool",
+      no_behavior_reason: no_behavior_reason,
+      no_write_reason: adoption_no_write_reason(persisted),
+      replay_policy: %{use_recorded_frame: true, recall_provider: false},
+      event_order: adoption_event_order(state_trace_refs, persisted)
+    }
+  end
+
+  defp resolved_adoption_state(
+         artifact,
+         status,
+         adopted_state_ref,
+         state_trace_ref,
+         decision_trace_ref,
+         mutation_ref
+       ) do
+    artifact_id = artifact_field(artifact, :artifact_id)
+
+    %{
+      pending: [],
+      resolved: [
+        %{
+          artifact_id: artifact_id,
+          artifact_type: artifact_field(artifact, :artifact_type),
+          adoption_status: status,
+          requires_adoption: false,
+          source_artifact_ref: artifact_id,
+          adopted_state_ref: adopted_state_ref,
+          state_trace_ref: state_trace_ref,
+          decision_trace_ref: decision_trace_ref,
+          mutation_ref: mutation_ref,
+          payload: artifact_field(artifact, :payload) || %{}
+        }
+      ]
     }
   end
 
@@ -1663,50 +1665,36 @@ defmodule NovelApplication.AdoptionWorkflow do
   defp adoption_decision_trace_ref(_), do: nil
 
   defp build_discard_turn_result(source_turn_result, artifact) do
-    source_turn_id = turn_id(source_turn_result)
     artifact_id = artifact_field(artifact, :artifact_id)
 
-    %{
-      schema_version: "3.0-draft",
-      turn_id: NovelFoundation.ID.unique("turn_discard"),
-      parent_turn_id: source_turn_id,
-      assistant_message: %{text: "已放弃该待采纳内容。"},
-      ui_cards: [],
-      trace_summary: %{
-        decision_type: "discard_artifact",
-        reason_codes: ["author_discarded_pending_artifact"],
-        decision_trace_ref: nil,
-        state_trace_ref: nil
-      },
-      phase: "completed",
-      status: "conversational",
-      available_actions: [],
-      adoption_state: %{
-        pending: [],
-        resolved: [
-          %{
-            artifact_id: artifact_id,
-            artifact_type: artifact_field(artifact, :artifact_type),
-            adoption_status: AdoptionStatus.discarded(),
-            requires_adoption: false,
-            source_artifact_ref: artifact_id,
-            payload: artifact_field(artifact, :payload) || %{}
-          }
-        ]
-      },
-      projection_refs: [],
-      truthfulness: %{
-        tool_called: false,
-        artifact_adopted: false,
-        production_write_performed: false,
-        state_persisted: false,
-        mutation_ref: nil,
-        adopted_state_ref: nil,
-        durable_behavior_opened: false,
-        decision_type: :discard_artifact,
-        reason_codes: ["author_discarded_pending_artifact"]
+    adoption_turn_result(
+      NovelFoundation.ID.unique("turn_discard"),
+      turn_id(source_turn_result),
+      "已放弃该待采纳内容。",
+      %{
+        trace_summary: %{
+          decision_type: "discard_artifact",
+          reason_codes: ["author_discarded_pending_artifact"],
+          decision_trace_ref: nil,
+          state_trace_ref: nil
+        },
+        adoption_state: %{
+          pending: [],
+          resolved: [
+            %{
+              artifact_id: artifact_id,
+              artifact_type: artifact_field(artifact, :artifact_type),
+              adoption_status: AdoptionStatus.discarded(),
+              requires_adoption: false,
+              source_artifact_ref: artifact_id,
+              payload: artifact_field(artifact, :payload) || %{}
+            }
+          ]
+        },
+        truthfulness:
+          adoption_truthfulness(:discard_artifact, ["author_discarded_pending_artifact"])
       }
-    }
+    )
   end
 
   # 非采纳决定的 TurnResult：不写 production fact、不发 projection_refs。
@@ -1736,41 +1724,36 @@ defmodule NovelApplication.AdoptionWorkflow do
         decision_opts
       )
 
-    %{
-      schema_version: "3.0-draft",
-      turn_id: decision_turn_id,
-      parent_turn_id: source_turn_id,
-      assistant_message: %{text: decision_message(decision, artifact, decision_opts)},
-      ui_cards: [],
-      trace_summary:
-        %{
-          decision_type: to_string(decision.decision_type),
-          reason_codes: decision.reason_codes,
-          decision_trace_ref: decision.decision_trace_ref,
-          state_trace_ref: decision.state_trace_ref
-        }
-        |> maybe_put_behavior_supersede(supersede_ref, decision_turn_id)
-        |> put_trace_canon_freshness(decision_opts),
-      phase: decision_phase(decision),
-      status: decision_status(decision),
-      available_actions:
-        if(confirmation?, do: confirmation_available_actions(artifact_id, behavior_id), else: []),
-      behavior_state: behavior_state,
-      projection_refs: [],
-      adoption_decision: decision_payload(decision),
-      truthfulness: %{
-        tool_called: false,
-        artifact_adopted: false,
-        production_write_performed: false,
-        state_persisted: false,
-        mutation_ref: nil,
-        adopted_state_ref: nil,
-        durable_behavior_opened: confirmation?,
-        superseded_behavior_ref: supersede_ref,
-        decision_type: decision.decision_type,
-        reason_codes: decision.reason_codes
+    adoption_turn_result(
+      decision_turn_id,
+      source_turn_id,
+      decision_message(decision, artifact, decision_opts),
+      %{
+        phase: decision_phase(decision),
+        status: decision_status(decision),
+        available_actions:
+          if(confirmation?,
+            do: confirmation_available_actions(artifact_id, behavior_id),
+            else: []
+          ),
+        behavior_state: behavior_state,
+        adoption_decision: decision_payload(decision),
+        trace_summary:
+          %{
+            decision_type: to_string(decision.decision_type),
+            reason_codes: decision.reason_codes,
+            decision_trace_ref: decision.decision_trace_ref,
+            state_trace_ref: decision.state_trace_ref
+          }
+          |> maybe_put_behavior_supersede(supersede_ref, decision_turn_id)
+          |> put_trace_canon_freshness(decision_opts),
+        truthfulness:
+          adoption_truthfulness(decision.decision_type, decision.reason_codes, %{
+            durable_behavior_opened: confirmation?,
+            superseded_behavior_ref: supersede_ref
+          })
       }
-    }
+    )
     |> maybe_attach_confirmation_material(confirmation?, artifact)
   end
 
@@ -2274,6 +2257,7 @@ defmodule NovelApplication.AdoptionWorkflow do
     artifact_id = artifact_field(artifact, :artifact_id)
     adopted_state_ref = adopted_state_ref(persisted, decision)
     turn_id = NovelFoundation.ID.unique("turn_edit_accept")
+    reason_codes = ["author_edited_pending_artifact", "candidate_adopted_as_tentative"]
 
     state_trace_refs =
       state_trace_refs(
@@ -2287,61 +2271,44 @@ defmodule NovelApplication.AdoptionWorkflow do
 
     state_trace_ref = primary_state_trace_ref(state_trace_refs)
 
-    %{
-      schema_version: "3.0-draft",
-      turn_id: turn_id,
-      parent_turn_id: source_turn_id,
-      assistant_message: %{text: "已按修改意见采纳该内容。"},
-      ui_cards: [],
-      trace_summary: %{
-        trace_ref: action_trace_ref(turn_id),
-        decision_type: "edit_then_accept",
-        reason_codes: ["author_edited_pending_artifact", "candidate_adopted_as_tentative"],
-        source_turn_ref: source_turn_id,
-        source_trace_ref: trace_ref(source_turn_result),
-        decision_trace_ref: decision.decision_trace_ref,
-        state_trace_ref: state_trace_ref,
-        state_trace_refs: state_trace_refs,
-        no_tool_reason: "author_action_does_not_call_tool",
-        no_behavior_reason: "edit_then_accept action resolved through boundary",
-        no_write_reason: adoption_no_write_reason(persisted),
-        replay_policy: %{use_recorded_frame: true, recall_provider: false},
-        event_order: adoption_event_order(state_trace_refs, persisted)
-      },
-      phase: "completed",
-      status: "conversational",
-      available_actions: [],
-      adoption_state: %{
-        pending: [],
-        resolved: [
-          %{
-            artifact_id: artifact_id,
-            artifact_type: artifact_field(artifact, :artifact_type),
-            adoption_status: AdoptionStatus.edited_accepted(),
-            requires_adoption: false,
-            source_artifact_ref: artifact_id,
-            adopted_state_ref: adopted_state_ref,
-            state_trace_ref: state_trace_ref,
-            decision_trace_ref: decision.decision_trace_ref,
+    adoption_turn_result(
+      turn_id,
+      source_turn_id,
+      "已按修改意见采纳该内容。",
+      %{
+        trace_summary:
+          adoption_trace_summary(
+            turn_id,
+            source_turn_result,
+            decision,
+            persisted,
+            state_trace_ref,
+            state_trace_refs,
+            "edit_then_accept",
+            reason_codes,
+            "edit_then_accept action resolved through boundary"
+          ),
+        adoption_state:
+          resolved_adoption_state(
+            artifact,
+            AdoptionStatus.edited_accepted(),
+            adopted_state_ref,
+            state_trace_ref,
+            decision.decision_trace_ref,
+            persisted[:mutation_id]
+          ),
+        projection_refs:
+          projection_refs(decision, persisted, source_turn_id, artifact_id, state_trace_ref),
+        truthfulness:
+          adoption_truthfulness(:edit_then_accept, reason_codes, %{
+            artifact_adopted: true,
+            production_write_performed: persisted[:persisted] == true,
+            state_persisted: persisted[:persisted] == true,
             mutation_ref: persisted[:mutation_id],
-            payload: artifact_field(artifact, :payload) || %{}
-          }
-        ]
-      },
-      projection_refs:
-        projection_refs(decision, persisted, source_turn_id, artifact_id, state_trace_ref),
-      truthfulness: %{
-        tool_called: false,
-        artifact_adopted: true,
-        production_write_performed: persisted[:persisted] == true,
-        state_persisted: persisted[:persisted] == true,
-        mutation_ref: persisted[:mutation_id],
-        adopted_state_ref: adopted_state_ref,
-        durable_behavior_opened: false,
-        decision_type: :edit_then_accept,
-        reason_codes: ["author_edited_pending_artifact", "candidate_adopted_as_tentative"]
+            adopted_state_ref: adopted_state_ref
+          })
       }
-    }
+    )
   end
 
   defp projection_refs(
@@ -2780,24 +2747,21 @@ defmodule NovelApplication.AdoptionWorkflow do
 
   defp normalized_base_revision(_), do: 1
 
-  defp candidate_type(:plot_direction), do: :direction
-  defp candidate_type("plot_direction"), do: :direction
-  defp candidate_type(:character_seed), do: :setting
-  defp candidate_type("character_seed"), do: :setting
-  defp candidate_type(:world_setting), do: :setting
-  defp candidate_type("world_setting"), do: :setting
-  defp candidate_type(:foreshadowing_seed), do: :setting
-  defp candidate_type("foreshadowing_seed"), do: :setting
-  defp candidate_type(:world_rule_seed), do: :setting
-  defp candidate_type("world_rule_seed"), do: :setting
-  defp candidate_type(:style_rule_seed), do: :setting
-  defp candidate_type("style_rule_seed"), do: :setting
-  defp candidate_type(:constraint_seed), do: :setting
-  defp candidate_type("constraint_seed"), do: :setting
-  defp candidate_type(:work_skeleton_suggestion), do: :setting
-  defp candidate_type("work_skeleton_suggestion"), do: :setting
-  defp candidate_type(:outline_draft), do: :outline
-  defp candidate_type("outline_draft"), do: :outline
+  @candidate_types %{
+    "plot_direction" => :direction,
+    "character_seed" => :setting,
+    "world_setting" => :setting,
+    "foreshadowing_seed" => :setting,
+    "world_rule_seed" => :setting,
+    "style_rule_seed" => :setting,
+    "constraint_seed" => :setting,
+    "work_skeleton_suggestion" => :setting,
+    "outline_draft" => :outline
+  }
+
+  defp candidate_type(type) when is_atom(type) or is_binary(type),
+    do: Map.get(@candidate_types, to_string(type), :draft_fragment)
+
   defp candidate_type(_), do: :draft_fragment
 
   defp trace_ref(source_turn_result), do: TraceSummaryRef.from_turn_result(source_turn_result)

@@ -557,10 +557,7 @@ defmodule NovelApplication.AgentRunFlows.FactInventory do
 
   defp material_reader(%{material_reader: reader}) when is_function(reader, 1), do: reader
 
-  defp material_reader(_spec) do
-    NovelApplication.persistence_fact_inventory_material_reader() ||
-      fn _work_id -> nil end
-  end
+  defp material_reader(_spec), do: NovelApplication.persistence_fact_inventory_material_reader()
 
   # VS-00G CP4d：全书规划缺位读端口（可注入）。默认读 works 立项字段；只对缺位
   # 字段请求建议，作者已立值不重复建议。读取失败降级为 []（骨架建议诚实缺席，

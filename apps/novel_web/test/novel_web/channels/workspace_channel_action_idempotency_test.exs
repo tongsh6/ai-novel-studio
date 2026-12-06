@@ -13,28 +13,6 @@ defmodule NovelWeb.WorkspaceChannelActionIdempotencyTest do
 
   @author_text "把陆沉舟的人物设定改得更像一个底层散修，保持为待采纳草稿。"
 
-  setup do
-    previous = Application.fetch_env(:novel_web, :persistence)
-
-    previous_facts =
-      Application.fetch_env(:novel_application, :agent_run_fact_persistence_enabled)
-
-    Application.put_env(
-      :novel_web,
-      :persistence,
-      Keyword.put(prior_persistence(previous), :inject_real_persistence, true)
-    )
-
-    Application.put_env(:novel_application, :agent_run_fact_persistence_enabled, true)
-
-    # 确认交接会启动真实 child AgentRun；每个成功 ACK/receipt 在用例内立即登记，
-    # 其 on_exit 晚执行，先收口 run/caller 再恢复配置与 Sandbox owner。
-    on_exit(fn ->
-      restore_persistence(previous)
-      restore_fact_persistence(previous_facts)
-    end)
-  end
-
   test "persisted receipt suppresses duplicate dispatch without a socket-local ledger" do
     {work, session_id, socket} = create_work_and_socket("B71 idempotent duplicate")
     source = seed_confirmation_source(work.id, session_id)
@@ -476,20 +454,6 @@ defmodule NovelWeb.WorkspaceChannelActionIdempotencyTest do
     socket
     |> Phoenix.Socket.assign(:turn_results_by_id, turn_results)
   end
-
-  defp prior_persistence({:ok, value}), do: value
-  defp prior_persistence(:error), do: []
-
-  defp restore_persistence({:ok, value}),
-    do: Application.put_env(:novel_web, :persistence, value)
-
-  defp restore_persistence(:error), do: Application.delete_env(:novel_web, :persistence)
-
-  defp restore_fact_persistence(:error),
-    do: Application.delete_env(:novel_application, :agent_run_fact_persistence_enabled)
-
-  defp restore_fact_persistence({:ok, value}),
-    do: Application.put_env(:novel_application, :agent_run_fact_persistence_enabled, value)
 
   defp subscription_count(work_id, session_id) do
     NovelApplication.AgentEventRegistry
