@@ -107,7 +107,7 @@ defmodule NovelApplication.AuthoringSessionHistory do
            {:ok, _turns} <- MessageCoverage.turn_positions(messages, selected),
            true <-
              Enum.all?(selected, &MessageCoverage.eligible?(&1, messages, field(run, :run_id))) do
-        {:ok, MessageCoverage.discussion_sources(messages, selected)}
+        MessageCoverage.work_unit_sources(messages, selected)
       else
         _ -> {:error, :discussion_summary_source_mismatch}
       end

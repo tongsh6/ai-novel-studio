@@ -329,7 +329,7 @@ defmodule NovelPersistence.ProviderRunLog do
         not is_nil(existing) ->
           {:error, :provider_operation_identity_conflict}
 
-        not ProviderFactMerge.valid_new_operation_checkpoint?(attrs.operation_checkpoint) ->
+        ProviderFactMerge.validate_operation_checkpoint(attrs.operation_checkpoint) != :ok ->
           {:error, :provider_operation_checkpoint_invalid}
 
         true ->

@@ -128,6 +128,9 @@ defmodule NovelApplication.AgentRunMaintenance do
       not maintenance_enabled?(snapshot) ->
         %{status: :disabled}
 
+      policy.decision not in [:maintenance_due, :blocked] ->
+        preflight_candidate(policy, ir)
+
       not is_function(Map.get(snapshot, :maintenance_commit), 3) ->
         preflight_candidate(policy, ir)
 
@@ -135,7 +138,9 @@ defmodule NovelApplication.AgentRunMaintenance do
         %{status: :unverified_reduction}
 
       true ->
-        case TranscriptCompactionSummary.pending_plan(snapshot.run) do
+        case TranscriptCompactionSummary.pending_plan(snapshot.run,
+               accept?: &summary_worthwhile?(&1, policy, snapshot)
+             ) do
           {:ok, %{discussion: _} = plan} ->
             summary_receipt(plan, :recovered)
 
@@ -166,24 +171,52 @@ defmodule NovelApplication.AgentRunMaintenance do
 
   defp new_candidate(policy, ir, snapshot) do
     case preflight_candidate(policy, ir) do
-      %{status: :no_deterministic_candidate} -> necessary_summary(ir, snapshot)
+      %{status: :no_deterministic_candidate} -> necessary_summary(policy, ir, snapshot)
       receipt -> receipt
     end
   end
 
-  defp necessary_summary(ir, snapshot) do
+  defp necessary_summary(policy, ir, snapshot) do
     with {:ok, %{discussion_sources: [_ | _]} = plan} <-
            plan_sources(ir, maintenance_options(), snapshot.run),
+         true <- summary_worthwhile?(plan, policy, snapshot),
          :ok <- require_preflight_capacity(snapshot),
          {:ok, prepared} <-
            TranscriptCompactionSummary.prepare(plan, snapshot, snapshot.maintenance_dependency) do
       summary_receipt(prepared, :summary)
     else
+      false -> %{status: :summary_not_worthwhile}
       {:ok, :nothing_to_compact} -> %{status: :no_deterministic_candidate}
       {:ok, _plan} -> %{status: :no_deterministic_candidate}
       {:error, reason} -> summary_failure(reason)
     end
   end
+
+  # Soft pressure is optional maintenance, not a physical admission failure.
+  # Compare only replaceable source text with mandatory checkpoint prose; the
+  # complete work unit is summary input, not removable supply. This is a cheap
+  # byte-based value screen, never a token bound or a hard-pressure prohibition.
+  defp summary_worthwhile?(plan, %{hard_status: :within_reported_limit}, snapshot) do
+    case {snapshot[:maintenance_only], TranscriptCompaction.counts(plan.covers)} do
+      {explicit, %{tool_exchanges: 0, scope_updates: 0}} when explicit != true ->
+        source_bytes =
+          plan.discussion_sources
+          |> RequestIR.Compaction.discussion_source_records()
+          |> Enum.reduce(0, fn source, total -> total + byte_size(source.text) end)
+
+        required_bytes =
+          Enum.reduce(plan.omissions, byte_size(plan.summary), fn text, total ->
+            total + byte_size(text)
+          end)
+
+        source_bytes > required_bytes
+
+      _ ->
+        true
+    end
+  end
+
+  defp summary_worthwhile?(_plan, _policy, _snapshot), do: true
 
   defp require_preflight_capacity(%{run: run} = snapshot) do
     reserve = if snapshot[:maintenance_only], do: 0, else: 1
@@ -199,6 +232,7 @@ defmodule NovelApplication.AgentRunMaintenance do
        when reason in [
               :discussion_summary_source_mismatch,
               :discussion_summary_recovery_mismatch,
+              :unsupported_discussion_protocol,
               :provider_scope_stale,
               :provider_task_not_current,
               :provider_run_interrupted,
@@ -464,8 +498,8 @@ defmodule NovelApplication.AgentRunMaintenance do
 
   # Discussion plans have already obtained a verified immutable response.
   # The same response/plan must still be the eligible pending owner at commit.
-  defp verify_prepared_plan(_ir, %{discussion: _} = plan, run) do
-    case TranscriptCompactionSummary.pending_plan(run) do
+  defp verify_prepared_plan(_ir, %{discussion: %{provider_run_ref: ref}} = plan, run) do
+    case TranscriptCompactionSummary.pending_plan(run, provider_run_ref: ref) do
       {:ok, %{} = pending} ->
         if RequestIR.json_value(plan) == RequestIR.json_value(pending),
           do: :ok,
@@ -658,7 +692,9 @@ defmodule NovelApplication.AgentRunMaintenance do
   end
 
   defp interrupted?(state),
-    do: state.run.interrupt_state.status in [:pause_requested, :cancel_requested]
+    do:
+      state.run.interrupt_state.status == :cancel_requested or
+        not is_nil(Map.get(state, :recovery_hold))
 
   defp log_failure(state, reason) do
     LogEmit.emit(:agent_run, :auto_maintenance, :error, %{

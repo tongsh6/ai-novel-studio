@@ -37,9 +37,19 @@ defmodule NovelApplication.PreparedMaintenanceTest do
       keep_recent_items: 0
     })
 
-    if tags[:history] == :discussion,
-      do: seed_discussion(context.run),
-      else: seed_history(context.run)
+    case tags[:history] do
+      :discussion ->
+        seed_discussion(context.run)
+
+      :protected_only ->
+        :ok
+
+      :short_discussion ->
+        seed_discussion(context.run, "run-old-maintenance", "已核对第03章正文及张小葵、韩岳勋的角色资料，暂不修改设定。")
+
+      _ ->
+        seed_history(context.run)
+    end
 
     if tags[:history] == :mixed,
       do: seed_discussion(context.run, "run-old-discussion", @discussion_material)
@@ -234,6 +244,63 @@ defmodule NovelApplication.PreparedMaintenanceTest do
     refute_received {:counted, _}
     assert_usage(run, 1, 0)
     assert checkpoints(run) == []
+  end
+
+  @tag history: :protected_only
+  test "protected input over the physical limit stops without generation and explains the capacity boundary",
+       %{run: fixture} do
+    parent = self()
+    author_text = "保留全部作者原话，只讨论人物动机。"
+    {:ok, work} = NovelPersistence.WorkRepo.create(%{title: "容量边界验收"})
+    {:ok, session} = NovelPersistence.WorkSessionRepo.create(%{work_id: work.id})
+    dependency = capacity_dependency(fixture, 70_000, 70_000)
+
+    assert {:ok, spec} =
+             NovelApplication.DialoguePlanningService.plan_agent_run(
+               %{
+                 text: author_text,
+                 workspace_id: work.id,
+                 work_id: work.id,
+                 session_id: session.id,
+                 turn_id: "capacity-protected-turn"
+               },
+               nil,
+               dependency
+             )
+
+    attrs =
+      NovelApplication.TestAgentEventRelay.observe(spec.run_attrs, fn event ->
+        if event.event_type == :run_failed, do: send(parent, {:capacity_failure_event, event})
+      end)
+
+    assert {:ok, run_id} =
+             AgentRunService.start_bounded(attrs,
+               next_step_planner: spec.next_step_planner,
+               interaction_input: spec.interaction_input
+             )
+
+    NovelApplication.TestAgentRunCleanup.register_run(run_id)
+
+    assert_receive {:counted, original}
+    assert Jason.encode!(original) =~ author_text
+    assert_receive {:capacity_failure_event, delivered}, 3_000
+    assert "context_capacity_exceeded" in delivered.reason_codes
+    assert delivered.summary =~ "容量不足"
+    text = get_in(delivered.payload, [:turn_result, :assistant_message, :text])
+    assert text =~ "本次请求未发送"
+    assert text =~ "历史记录仍保留"
+    refute text =~ "无法连接"
+
+    assert Enum.any?(NovelPersistence.WorkSessionRepo.transcript(session.id), fn entry ->
+             entry.role == "user" and entry.content["text"] == author_text
+           end)
+
+    refute_received {:dispatched, _, _}
+    refute_received {:summary_counted, _}
+    refute_received {:summary_dispatched, _}
+    refute_received {:counted, _}
+    assert_usage(%{run_id: run_id}, 0, 0)
+    assert checkpoints(%{run_id: run_id}) == []
   end
 
   test "a smaller but still over-limit candidate cannot acquire a grant", %{run: run} do
@@ -636,6 +703,80 @@ defmodule NovelApplication.PreparedMaintenanceTest do
     assert checkpoints(run) == []
   end
 
+  @tag history: :short_discussion
+  test "soft pressure retains a short old discussion rather than spending a summary call", %{
+    run: run
+  } do
+    short = "已核对第03章正文及张小葵、韩岳勋的角色资料，暂不修改设定。"
+
+    dependency =
+      capacity_dependency(run, 34_164, 34_806,
+        business_count: fn body ->
+          if Jason.encode!(body) =~ short, do: 34_164, else: 34_806
+        end
+      )
+
+    execute_once(run, dependency)
+    assert_receive {:terminal, :run_completed}, 3_000
+    assert_receive {:counted, original}
+    assert_receive {:dispatched, ^original, false}
+    assert Jason.encode!(original) =~ "已核对第03章正文及张小葵、韩岳勋的角色资料，暂不修改设定。"
+    refute_received {:summary_counted, _}
+    refute_received {:summary_dispatched, _}
+    refute_received {:counted, _}
+    assert_usage(run, 1, 0)
+    assert checkpoints(run) == []
+  end
+
+  @tag history: :short_discussion
+  test "an older low-value pending response does not block a new beneficial summary", %{run: run} do
+    previous = %{run | run_id: "run-short-maintenance", parent_turn_ref: "turn-short-maintenance"}
+
+    execute_once(previous, capacity_dependency(previous, 70_000, 70_000))
+    assert_receive {:terminal, :run_failed}, 3_000
+    assert_receive {:request_result, {:error, %{reason: :context_capacity_exceeded}}, _, _}
+    assert_receive {:counted, _}
+    assert_receive {:summary_counted, summary}
+    assert_receive {:summary_dispatched, ^summary}
+    assert_receive {:counted, _}
+    refute_received {:dispatched, _, _}
+    assert checkpoints(previous) == []
+
+    assert [%{id: previous_ref, operation_checkpoint: %{} = original_response}] =
+             ProviderRunLog.list_runs(previous.run_id)
+
+    seed_discussion(run, "run-later-discussion", @discussion_material)
+
+    dependency =
+      capacity_dependency(run, 25_000, 12_000,
+        business_count: fn body ->
+          if Jason.encode!(body) =~ @discussion_material, do: 25_000, else: 12_000
+        end
+      )
+
+    execute_once(run, dependency)
+    assert_receive {:terminal, :run_completed}, 3_000
+    assert_receive {:request_result, {:ok, _}, _, transcript}
+    assert_receive {:counted, original}
+    assert_receive {:summary_counted, next_summary}
+    assert_receive {:summary_dispatched, ^next_summary}
+    assert_receive {:counted, candidate}
+    assert_receive {:dispatched, ^candidate, true}
+    assert Jason.encode!(original) =~ @discussion_material
+    refute Jason.encode!(candidate) =~ @discussion_material
+    assert Jason.encode!(candidate) =~ "已核对第03章正文及张小葵、韩岳勋的角色资料，暂不修改设定。"
+
+    assert [%{blocks: [%{discussion: discussion}]}] =
+             Enum.filter(transcript.messages, &(&1.role == "checkpoint"))
+
+    refute discussion.provider_run_ref == previous_ref
+    assert ProviderRunLog.get_run(discussion.provider_run_ref).operation_checkpoint == nil
+    assert ProviderRunLog.get_run(previous_ref).operation_checkpoint == original_response
+    assert_usage(run, 2, 0)
+    refute_received {:summary_dispatched, _}
+    refute_received {:counted, _}
+  end
+
   @tag history: :discussion
   test "a measured nonbeneficial summary cannot be committed by the old safe point", %{run: run} do
     execute_once(run, capacity_dependency(run, 25_000, 25_000))
@@ -908,15 +1049,14 @@ defmodule NovelApplication.PreparedMaintenanceTest do
   defp summary_request?(body),
     do:
       Enum.any?(body.messages, fn msg ->
-        msg.role == "system" and String.contains?(msg.content, "你正在整理本作品会话中较早的 AI 讨论原文。")
+        msg.role == "system" and String.contains?(msg.content, "你正在整理本作品会话中较早的历史工作单元。")
       end)
 
   defp summary_response do
     Jason.encode!(%{
-      version: "authoring-discussion-summary/v2",
-      entries: [
-        %{source_index: 0, summary: "旧讨论摘要，原材料仍可回查", retained_fragment_indices: []}
-      ]
+      version: "authoring-discussion-summary/v3",
+      summary: "旧讨论摘要，原材料仍可回查",
+      entries: [%{source_index: 0, retained_fragment_indices: []}]
     })
   end
 

@@ -13,7 +13,6 @@ defmodule NovelApplication.TranscriptCompaction do
 
   @result_types ["observation", "validation_result"]
   @default_keep_recent_items 4
-  @max_discussion_sources 4
   @omissions [
     "已整理的较早操作、旧范围与讨论正文不再逐字进入后续请求；完整原文仍保留在会话历史，可按来源回查。",
     "历史讨论摘要属于模型派生内容；整理不代表新的阅读、事实确认、采纳、授权或承诺已经履行。"
@@ -60,33 +59,39 @@ defmodule NovelApplication.TranscriptCompaction do
   defp select_plan(ir, opts, current_start) do
     messages = ir.messages
     owner = field(ir.run, :run_id)
-    {covered_calls, covered_messages} = covered(messages)
 
     supplied =
-      MapSet.new(
-        RequestIR.supplied_messages(ir),
-        &MessageCoverage.key(MessageCoverage.identity(&1))
-      )
+      ir
+      |> RequestIR.supplied_messages()
+      |> MapSet.new(&MessageCoverage.key(MessageCoverage.identity(&1)))
+      |> MapSet.delete(nil)
 
-    groups = item_groups(messages, covered_calls, covered_messages)
+    visible =
+      for {message, index} <- Enum.with_index(messages),
+          MapSet.member?(supplied, MessageCoverage.key(MessageCoverage.identity(message))),
+          do: %{message: message, index: index}
+
+    groups = item_groups(messages, visible)
     {earlier, current} = Enum.split_with(groups, &(&1.index < current_start))
     {kept, older} = split_groups(earlier, max(keep_recent_items(opts) - item_count(current), 0))
     owned = opts |> Keyword.get(:owned_source_keys, []) |> MapSet.new()
 
-    selected =
+    candidates =
       older
       |> Enum.filter(&compactable?(&1, messages, owner))
       |> deterministic_selection(opts)
-      |> bound_discussions(messages, ir.run, owned)
 
     with {:ok, protected_turns} <- turn_indices(messages, kept ++ current),
+         protected_turns = MapSet.put(protected_turns, current_start),
+         {:ok, selected} <-
+           bound_discussions(candidates, messages, ir.run, owned, protected_turns),
          {:ok, scopes} <-
            select_scopes(
              messages,
-             supplied,
+             visible,
              owner,
              current_start,
-             MapSet.put(protected_turns, current_start)
+             protected_turns
            ) do
       build_plan(messages, selected, scopes, item_count(groups) - item_count(selected))
     end
@@ -114,31 +119,23 @@ defmodule NovelApplication.TranscriptCompaction do
     }
   end
 
-  defp item_groups(messages, covered_calls, covered_messages) do
+  # Only the actual working window supplies candidates and completed exchanges.
+  # Keep the original canonical position for turn protection and source evidence.
+  defp item_groups(messages, visible) do
     completed =
-      messages
-      |> Enum.flat_map(&call_ids_of(&1, @result_types))
+      visible
+      |> Enum.flat_map(&call_ids_of(&1.message, @result_types))
       |> Enum.frequencies()
 
-    messages
-    |> Enum.with_index()
-    |> Enum.flat_map(fn {message, index} ->
+    Enum.flat_map(visible, fn %{message: message, index: index} = candidate ->
       ids = call_ids_of(message, ["tool_call"])
-      candidate = %{message: message, index: index, call_ids: ids}
+      candidate = Map.put(candidate, :call_ids, ids)
 
       cond do
-        ids != [] and
-            Enum.all?(
-              ids,
-              &(Map.get(completed, &1) == 1 and not MapSet.member?(covered_calls, &1))
-            ) ->
+        ids != [] and Enum.all?(ids, &(Map.get(completed, &1) == 1)) ->
           [candidate]
 
-        MessageCoverage.discussion?(message, messages, index) and
-            not MapSet.member?(
-              covered_messages,
-              MessageCoverage.key(MessageCoverage.identity(message))
-            ) ->
+        MessageCoverage.discussion?(message, messages, index) ->
           [candidate]
 
         true ->
@@ -154,13 +151,10 @@ defmodule NovelApplication.TranscriptCompaction do
   defp compactable?(group, _messages, owner),
     do: Compaction.exchange_eligible?(group.message, owner)
 
-  defp select_scopes(messages, supplied, owner, current_start, protected_turns) do
-    messages
-    |> Enum.with_index()
-    |> Enum.map(fn {message, index} -> %{message: message, index: index} end)
+  defp select_scopes(messages, visible, owner, current_start, protected_turns) do
+    visible
     |> Enum.filter(fn %{message: message, index: index} = candidate ->
       message.role == "scope_update" and index < current_start and
-        MapSet.member?(supplied, MessageCoverage.key(MessageCoverage.identity(message))) and
         MessageCoverage.eligible?(candidate, messages, owner)
     end)
     |> Enum.reduce_while({:ok, []}, fn candidate, {:ok, scopes} ->
@@ -184,42 +178,40 @@ defmodule NovelApplication.TranscriptCompaction do
     end)
   end
 
-  defp bound_discussions(groups, messages, scope, owned) do
-    owned_messages =
-      messages
-      |> MessageCoverage.discussion_sources(groups)
-      |> Enum.filter(&MapSet.member?(owned, Compaction.discussion_source_key(&1, scope)))
-      |> MapSet.new(&MessageCoverage.key(&1.source))
-
-    {selected, _count} =
-      Enum.reduce(groups, {[], 0}, fn group, {selected, count} ->
-        cond do
-          group.call_ids != [] ->
-            {[group | selected], count}
-
-          MapSet.member?(
-            owned_messages,
-            MessageCoverage.key(MessageCoverage.identity(group.message))
-          ) ->
-            {selected, count}
-
-          count >= @max_discussion_sources ->
-            {selected, count}
-
-          discussion_fits?(messages, [group | selected]) ->
-            {[group | selected], count + 1}
-
-          true ->
-            {selected, count}
-        end
+  defp bound_discussions(groups, messages, scope, owned, protected_turns) do
+    protected =
+      MapSet.new(protected_turns, fn index ->
+        messages |> Enum.at(index) |> MessageCoverage.identity() |> MessageCoverage.key()
       end)
 
-    Enum.reverse(selected)
-  end
+    with {:ok, units} <- MessageCoverage.work_unit_sources(messages, groups) do
+      {_chosen, keys} =
+        Enum.reduce(units, {[], MapSet.new()}, fn unit, {chosen, keys} ->
+          records = Compaction.discussion_source_records([unit])
 
-  defp discussion_fits?(messages, reversed) do
-    sources = MessageCoverage.discussion_sources(messages, Enum.reverse(reversed))
-    match?({:ok, _material}, Compaction.discussion_material(sources))
+          occupied? =
+            Enum.any?(
+              records,
+              &MapSet.member?(owned, Compaction.discussion_source_key(&1, scope))
+            )
+
+          candidate = Enum.reverse([unit | chosen])
+
+          if not MapSet.member?(protected, MessageCoverage.key(unit.author.source)) and
+               not occupied? and match?({:ok, _}, Compaction.discussion_material(candidate)) do
+            identities = MapSet.new(records, &MessageCoverage.key(&1.source))
+            {[unit | chosen], MapSet.union(keys, identities)}
+          else
+            {chosen, keys}
+          end
+        end)
+
+      {:ok,
+       Enum.filter(groups, fn group ->
+         group.call_ids != [] or
+           MapSet.member?(keys, MessageCoverage.key(MessageCoverage.identity(group.message)))
+       end)}
+    end
   end
 
   defp item_count(groups),
@@ -229,24 +221,6 @@ defmodule NovelApplication.TranscriptCompaction do
     with {:ok, turns} <- MessageCoverage.turn_positions(messages, groups) do
       {:ok, MapSet.new(turns, &elem(&1, 0))}
     end
-  end
-
-  defp covered(messages) do
-    blocks =
-      for message <- messages,
-          message.role == "checkpoint",
-          block <- message.blocks,
-          block.type == "checkpoint",
-          do: block
-
-    calls = MapSet.new(Enum.flat_map(blocks, &Map.get(&1.covers, :call_ids, [])))
-
-    refs =
-      blocks
-      |> Enum.flat_map(&Map.get(&1.covers, :message_refs, []))
-      |> MapSet.new(&MessageCoverage.key/1)
-
-    {calls, refs}
   end
 
   defp call_ids_of(message, types) do

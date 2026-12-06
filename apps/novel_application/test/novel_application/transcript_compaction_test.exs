@@ -6,7 +6,7 @@ defmodule NovelApplication.TranscriptCompactionTest do
   真实 Channel/页面消费者见 `workspace_channel_compaction_test.exs`。
   """
 
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: false
 
   alias NovelApplication.AuthoringCheckpoint
   alias NovelApplication.TraceReplayService
@@ -68,6 +68,115 @@ defmodule NovelApplication.TranscriptCompactionTest do
     transcript
     |> AuthoringTranscript.append_assistant("读取角色。", [tool_call(call_id)])
     |> AuthoringTranscript.append_observation(call_id, payload)
+  end
+
+  test "摘要准入和恢复只认可同一当前胶囊协议，不把旧胶囊当作空历史" do
+    capsule = %{
+      "version" => "provider-operation-checkpoint/v2",
+      "discussion_protocol_version" => "authoring-discussion-summary/v3",
+      "goal_version" => 1,
+      "plan" => %{
+        "covers" => %{},
+        "source_refs" => [],
+        "versions" => %{},
+        "omissions" => [],
+        "summary" => "整理"
+      }
+    }
+
+    assert :ok = NovelPersistence.ProviderFactMerge.validate_operation_checkpoint(capsule)
+
+    assert {:error, :unsupported_discussion_protocol} =
+             NovelPersistence.ProviderFactMerge.validate_operation_checkpoint(%{
+               capsule
+               | "discussion_protocol_version" => "authoring-discussion-summary/v2"
+             })
+
+    assert {:error, :unsupported_discussion_protocol} =
+             NovelPersistence.ProviderFactMerge.validate_operation_checkpoint(
+               capsule
+               |> Map.delete("discussion_protocol_version")
+               |> Map.put("version", "provider-operation-checkpoint/v1")
+             )
+
+    assert {:error, :discussion_summary_recovery_mismatch} =
+             NovelPersistence.ProviderFactMerge.validate_operation_checkpoint(
+               Map.delete(capsule, "discussion_protocol_version")
+             )
+  end
+
+  test "普通低压请求不启动待恢复整理，完整作者原话自然保留" do
+    prior = Application.fetch_env(:novel_application, :auto_maintenance)
+
+    on_exit(fn ->
+      case prior do
+        {:ok, value} -> Application.put_env(:novel_application, :auto_maintenance, value)
+        :error -> Application.delete_env(:novel_application, :auto_maintenance)
+      end
+    end)
+
+    Application.put_env(:novel_application, :auto_maintenance, %{enabled: true})
+
+    {:ok, runtime} =
+      NovelDomain.AgentRun.new(
+        Map.merge(run(), %{
+          origin_frame_ref: "frame-compaction-low-pressure",
+          profile_ref: "judgment_loop_v1",
+          goal: %{text: @author_text, version: 1},
+          authority_scope: %{production_write: false, allowed_tools: ["read_character"]}
+        })
+      )
+
+    transcript =
+      base_transcript(runtime) |> append_exchange("old-low-pressure") |> begin_next_turn()
+
+    assert {:ok, source} = AuthoringTranscript.to_request_ir(transcript)
+
+    assert {:ok, request, preflight} =
+             NovelApplication.AgentRunMaintenance.prepare_execution(source, source, %{
+               run: runtime,
+               maintenance_commit: fn _, _, _ ->
+                 flunk("ordinary low-pressure request must not commit maintenance")
+               end
+             })
+
+    facts = %{
+      provider: "splash",
+      model: "fixture",
+      wire: "chat_completions",
+      body_sha256: String.duplicate("a", 64),
+      endpoint_sha256: String.duplicate("b", 64),
+      quality: :exact,
+      assessment: :within_reported_limit,
+      context_window: 262_144,
+      input_tokens: 1000,
+      output_reserve: 2048,
+      input_limit: nil,
+      output_limit: nil
+    }
+
+    prepared = %NovelCommon.Contracts.ProviderRun{
+      provider_run_id: "fixture-low-pressure",
+      provider_call_ref: "fixture-low-pressure-call",
+      purpose: :planner,
+      execution_mode: :event_stream,
+      provider_id: "splash",
+      model: "fixture",
+      metadata: %{request_capacity: facts}
+    }
+
+    assert is_nil(Process.whereis(NovelPersistence.Repo))
+
+    assert {:ok,
+            %{context_pressure: %{decision: :admit}, maintenance_preflight: %{status: :not_due}}} =
+             preflight.(prepared)
+
+    authors = Enum.filter(source.messages, &(&1.role == "user"))
+
+    assert Enum.map(Enum.filter(request.messages, &(&1.role == "user")), & &1.blocks) ==
+             Enum.map(authors, & &1.blocks)
+
+    refute Enum.any?(request.messages, &(&1.role == "checkpoint"))
   end
 
   test "prepared deterministic planning uses the exact IR and keeps all recent/current material" do

@@ -162,42 +162,39 @@ defmodule NovelPersistence.ProviderFactMerge do
   def valid_operation_sources?(_sources, _scope), do: false
 
   @operation_checkpoint_version "provider-operation-checkpoint/v2"
-  @historical_checkpoint_version "provider-operation-checkpoint/v1"
   @plan_fields ~w(covers source_refs versions omissions summary retained_items scope history_target)
   @required_plan_fields ~w(covers source_refs versions omissions summary)
 
   def operation_checkpoint_version, do: @operation_checkpoint_version
 
-  def valid_operation_checkpoint?(checkpoint),
-    do: match?({:ok, _}, operation_protocol_version(checkpoint))
-
-  def valid_new_operation_checkpoint?(%{"version" => @operation_checkpoint_version} = checkpoint),
-    do: valid_operation_checkpoint?(checkpoint)
-
-  def valid_new_operation_checkpoint?(_checkpoint), do: false
-
-  def operation_protocol_version(
-        %{"version" => encoding, "goal_version" => version, "plan" => plan} = checkpoint
+  @doc "Admission and recovery use the same single current protocol; unsupported records are not empty history."
+  def validate_operation_checkpoint(
+        %{
+          "version" => @operation_checkpoint_version,
+          "discussion_protocol_version" => protocol,
+          "goal_version" => version,
+          "plan" => plan
+        } = checkpoint
       ) do
-    protocol =
-      case {encoding, Enum.sort(Map.keys(checkpoint))} do
-        {@historical_checkpoint_version, ~w(goal_version plan version)} ->
-          "authoring-discussion-summary/v1"
+    cond do
+      protocol != Compaction.discussion_version() ->
+        {:error, :unsupported_discussion_protocol}
 
-        {@operation_checkpoint_version, ~w(discussion_protocol_version goal_version plan version)} ->
-          if checkpoint["discussion_protocol_version"] == Compaction.discussion_version(),
-            do: checkpoint["discussion_protocol_version"]
+      Enum.sort(Map.keys(checkpoint)) == ~w(discussion_protocol_version goal_version plan version) and
+          valid_frozen_plan?(version, plan) ->
+        :ok
 
-        _ ->
-          nil
-      end
-
-    if is_binary(protocol) and valid_frozen_plan?(version, plan),
-      do: {:ok, protocol},
-      else: {:error, :discussion_summary_recovery_mismatch}
+      true ->
+        {:error, :discussion_summary_recovery_mismatch}
+    end
   end
 
-  def operation_protocol_version(_checkpoint), do: {:error, :discussion_summary_recovery_mismatch}
+  def validate_operation_checkpoint(%{"version" => version})
+      when is_binary(version) and version != @operation_checkpoint_version,
+      do: {:error, :unsupported_discussion_protocol}
+
+  def validate_operation_checkpoint(_checkpoint),
+    do: {:error, :discussion_summary_recovery_mismatch}
 
   defp valid_frozen_plan?(version, plan)
        when is_integer(version) and version > 0 and is_map(plan),
@@ -236,7 +233,6 @@ defmodule NovelPersistence.ProviderFactMerge do
     target_version = field(target, :goal_version) || field(field(target, :goal), :version)
 
     is_map(checkpoint) and
-      checkpoint["version"] in [@operation_checkpoint_version, @historical_checkpoint_version] and
       operation_scope_matches?(record, origin, target) and
       operation_direction_matches?(checkpoint, origin, target_id, target_version) and
       operation_states_allow?(origin, target, target_id)
@@ -291,6 +287,7 @@ defmodule NovelPersistence.ProviderFactMerge do
     plan = if is_map(checkpoint), do: checkpoint["plan"], else: nil
 
     is_map(discussion) and is_map(plan) and
+      validate_operation_checkpoint(Map.delete(checkpoint, "response_text")) == :ok and
       record.id == field(discussion, :provider_run_ref) and
       record.provider_call_ref == field(discussion, :provider_call_ref) and
       checkpoint["response_text"] == field(discussion, :response_text) and

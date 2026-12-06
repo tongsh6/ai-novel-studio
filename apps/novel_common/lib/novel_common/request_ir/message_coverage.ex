@@ -441,21 +441,85 @@ defmodule NovelCommon.RequestIR.MessageCoverage do
 
   defp valid_identity?(_value), do: false
 
-  def discussion_sources(messages, selected) do
-    selected
-    |> Enum.filter(&discussion?(&1.message, messages, &1.index))
-    |> Enum.with_index()
-    |> Enum.map(fn {%{message: message, index: index}, source_index} ->
-      author = author_for(messages, message, index)
+  @doc "Group selected discussion sources by their real author turn; other interaction facts are context, not additional coverage."
+  def work_unit_sources(messages, selected) do
+    discussions = Enum.filter(selected, &discussion?(&1.message, messages, &1.index))
 
-      %{
-        source_index: source_index,
-        source: identity(message),
-        text: Projection.text_of(message.blocks),
-        author_text: if(author, do: Projection.text_of(elem(author, 0).blocks), else: "")
-      }
-    end)
+    with {:ok, positions} <- turn_positions(messages, discussions) do
+      discussions
+      |> Enum.zip(positions)
+      |> Enum.with_index()
+      |> Enum.group_by(fn {{_source, {author_index, _ref}}, _index} -> author_index end)
+      |> Enum.sort_by(&elem(&1, 0))
+      |> Enum.reduce_while({:ok, []}, fn {author_index, entries}, {:ok, units} ->
+        indices = Map.new(entries, fn {{source, _turn}, index} -> {source.index, index} end)
+
+        case work_unit(messages, author_index, indices) do
+          {:ok, unit} -> {:cont, {:ok, [unit | units]}}
+          error -> {:halt, error}
+        end
+      end)
+      |> case do
+        {:ok, units} -> {:ok, Enum.reverse(units)}
+        error -> error
+      end
+    end
   end
+
+  defp work_unit(messages, author_index, selected) do
+    author = Enum.at(messages, author_index)
+    owner = Map.take(author.canonical_ref, @identity_keys)
+
+    same_owner? = fn message ->
+      Map.take(Map.get(message, :canonical_ref, %{}), @identity_keys) == owner
+    end
+
+    records =
+      messages
+      |> Enum.with_index()
+      |> Enum.drop(author_index + 1)
+      |> Enum.take_while(fn {message, _} ->
+        not (same_owner?.(message) and message.role == "user" and message.provenance == "author")
+      end)
+      |> Enum.filter(fn {message, _} -> same_owner?.(message) and work_material?(message) end)
+      |> Enum.map(fn {message, index} ->
+        record =
+          message
+          |> Map.take([:role, :provenance, :blocks, :source_refs, :versions])
+          |> Map.put(:source, identity(message))
+
+        case Map.fetch(selected, index) do
+          {:ok, source_index} -> Map.put(record, :source_index, source_index)
+          :error -> record
+        end
+      end)
+
+    with %{ref: ref, text: text} <- author_source(author, author.canonical_ref),
+         true <- Enum.all?(records, &is_map(&1.source)),
+         true <- Enum.count(records, &Map.has_key?(&1, :source_index)) == map_size(selected) do
+      {:ok, %{author: %{source: identity(author), ref: ref, text: text}, messages: records}}
+    else
+      _ -> {:error, :discussion_work_unit_source_unavailable}
+    end
+  end
+
+  defp work_material?(%{role: role})
+       when role in [
+              "assistant",
+              "tool",
+              "application_notice",
+              "tentative_artifact",
+              "author_exit"
+            ],
+       do: true
+
+  defp work_material?(%{
+         role: "scope_update",
+         blocks: [%{content: %{"operation_materials" => materials}}]
+       })
+       when is_map(materials) and map_size(materials) > 0, do: true
+
+  defp work_material?(_message), do: false
 
   @doc "在调用方给定历史时点定位本 run 当前作者回合；不能借后续消息追溯授权。"
   def current_turn_position(messages, owner) do
@@ -472,6 +536,7 @@ defmodule NovelCommon.RequestIR.MessageCoverage do
     end
   end
 
+  @doc "Resolve author positions in the same order as the selected sources."
   def turn_positions(messages, selected) do
     Enum.reduce_while(selected, {:ok, []}, fn %{message: message, index: index}, {:ok, turns} ->
       case messages |> author_for(message, index) |> author_position() do
@@ -479,6 +544,10 @@ defmodule NovelCommon.RequestIR.MessageCoverage do
         {:error, _} = error -> {:halt, error}
       end
     end)
+    |> case do
+      {:ok, turns} -> {:ok, Enum.reverse(turns)}
+      error -> error
+    end
   end
 
   defp author_position({%{source_refs: [ref]} = author, index}) do

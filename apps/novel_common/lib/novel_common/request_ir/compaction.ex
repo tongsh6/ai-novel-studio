@@ -16,6 +16,7 @@ defmodule NovelCommon.RequestIR.Compaction do
 
   defdelegate discussion_version(), to: DiscussionSummary, as: :version
   defdelegate discussion_material(sources), to: DiscussionSummary, as: :material
+  defdelegate discussion_source_records(sources), to: DiscussionSummary, as: :source_records
   defdelegate discussion_source_key(source, scope), to: DiscussionSummary, as: :source_key
 
   defdelegate valid_discussion_source_key?(key, scope),
@@ -23,10 +24,6 @@ defmodule NovelCommon.RequestIR.Compaction do
     as: :valid_source_key?
 
   defdelegate validate_discussion(discussion, sources), to: DiscussionSummary, as: :validate
-
-  defdelegate validate_discussion(discussion, sources, version),
-    to: DiscussionSummary,
-    as: :validate
 
   @doc "核对已通过 RequestIR 形状校验的消息所声明的压缩事实。"
   @spec validate([map()]) :: :ok | {:error, atom()}
@@ -192,7 +189,7 @@ defmodule NovelCommon.RequestIR.Compaction do
   @doc "由真实选中源生成单次摘要输入；不读取存储，也不运行模型。"
   def discussion_sources(messages, covers) do
     with {:ok, selected} <- MessageCoverage.resolve(messages, Map.get(covers, :message_refs, [])) do
-      {:ok, MessageCoverage.discussion_sources(messages, selected)}
+      MessageCoverage.work_unit_sources(messages, selected)
     end
   end
 
@@ -288,11 +285,8 @@ defmodule NovelCommon.RequestIR.Compaction do
          true <- Enum.all?(selected, &MessageCoverage.eligible?(&1, messages, owner)),
          :ok <- validate_omissions(block),
          :ok <- validate_evidence(block, messages),
-         :ok <-
-           DiscussionSummary.validate(
-             Map.get(block, :discussion),
-             MessageCoverage.discussion_sources(messages, selected)
-           ) do
+         {:ok, sources} <- MessageCoverage.work_unit_sources(messages, selected),
+         :ok <- DiscussionSummary.validate(Map.get(block, :discussion), sources) do
       {:ok, MapSet.union(covered_calls, MapSet.new(ids)), MapSet.union(covered_messages, keys)}
     else
       false -> {:error, :checkpoint_protected_or_repeated_message}

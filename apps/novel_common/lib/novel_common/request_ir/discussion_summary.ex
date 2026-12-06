@@ -5,11 +5,9 @@ defmodule NovelCommon.RequestIR.DiscussionSummary do
   """
   alias NovelCommon.RequestIR.MessageCoverage
 
-  @version "authoring-discussion-summary/v2"
-  @historical_version "authoring-discussion-summary/v1"
+  @version "authoring-discussion-summary/v3"
   @source_key_prefix "authoring-session-source/v1:"
   @discussion_keys ~w(response_text response_sha256 provider_call_ref provider_run_ref)a
-  @entry_keys ~w(source_index summary retained_obligations)
   @max_response_bytes 131_072
   @max_input_bytes 131_072
 
@@ -46,27 +44,45 @@ defmodule NovelCommon.RequestIR.DiscussionSummary do
   def valid_source_key?(_key, _scope), do: false
 
   @doc "规划与执行共用完整来源的实际 JSON 字节边界；绝不截原文以满足预算。"
-  def material(sources) when is_list(sources) do
-    inputs =
-      Enum.map(sources, fn source ->
-        source
-        |> Map.delete(:text)
-        |> Map.put(
-          :fragments,
-          source.text
-          |> fragments()
-          |> Enum.with_index()
-          |> Enum.map(fn {text, index} ->
-            %{fragment_index: index, text: text}
-          end)
-        )
-      end)
+  def material(units) when is_list(units) do
+    if Enum.all?(units, &match?(%{author: %{}, messages: [_ | _]}, &1)) do
+      inputs =
+        Enum.map(units, fn unit ->
+          %{unit | messages: Enum.map(unit.messages, &encode_message/1)}
+        end)
 
-    case Jason.encode(%{material_kind: "quoted_discussion_sources", sources: inputs}) do
-      {:ok, text} when byte_size(text) <= @max_input_bytes -> {:ok, text}
-      {:ok, _text} -> {:error, :discussion_summary_input_budget_exceeded}
-      {:error, _reason} -> {:error, :discussion_summary_input_invalid}
+      case Jason.encode(%{material_kind: "quoted_work_units", units: inputs}) do
+        {:ok, text} when byte_size(text) <= @max_input_bytes -> {:ok, text}
+        {:ok, _text} -> {:error, :discussion_summary_input_budget_exceeded}
+        {:error, _reason} -> {:error, :discussion_summary_input_invalid}
+      end
+    else
+      {:error, :discussion_summary_input_invalid}
     end
+  end
+
+  defp encode_message(%{source_index: _} = message) do
+    numbered =
+      message.blocks
+      |> Enum.map_join("", & &1.text)
+      |> fragments()
+      |> Enum.with_index()
+      |> Enum.map(fn {text, index} -> %{fragment_index: index, text: text} end)
+
+    message |> Map.delete(:blocks) |> Map.put(:fragments, numbered)
+  end
+
+  defp encode_message(message), do: message
+
+  @doc "The same exact original message claims survive grouping; no claim is acquired for context."
+  def source_records(units) when is_list(units) do
+    units
+    |> Enum.flat_map(fn %{messages: messages} ->
+      for %{source_index: index, source: source, blocks: blocks} <- messages do
+        %{source_index: index, source: source, text: Enum.map_join(blocks, "", & &1.text)}
+      end
+    end)
+    |> Enum.sort_by(& &1.source_index)
   end
 
   def validate(nil, []), do: :ok
@@ -74,42 +90,52 @@ defmodule NovelCommon.RequestIR.DiscussionSummary do
 
   def validate(discussion, [_ | _] = sources) when is_map(discussion) do
     with :ok <- validate_source(discussion),
-         {:ok, version, entries} <- decode(discussion.response_text),
-         true <- length(entries) == length(sources),
-         true <- Enum.all?(Enum.zip(entries, sources), &valid_entry?(&1, version)) do
+         {:ok, data} <- decode(discussion.response_text),
+         true <- Enum.all?(sources, &match?(%{author: %{}, messages: [_ | _]}, &1)),
+         records = source_records(sources),
+         entries = data["entries"],
+         true <- length(entries) == length(records),
+         true <- Enum.all?(Enum.zip(entries, records), &valid_entry?/1) do
       :ok
     else
+      {:error, :unsupported_discussion_protocol} = error -> error
       _ -> {:error, :checkpoint_invalid_discussion}
     end
   end
 
   def validate(_discussion, _sources), do: {:error, :checkpoint_discussion_required}
 
-  def entries(%{response_text: text}) do
-    {:ok, _version, entries} = decode(text)
-    entries
-  end
-
   def projection(nil, _references), do: nil
 
   def projection(discussion, sources) do
     :ok = validate(discussion, sources)
-    {:ok, version} = response_version(discussion)
+    {:ok, data} = decode(discussion.response_text)
 
-    projected =
-      discussion
-      |> entries()
-      |> Enum.zip(sources)
-      |> Enum.map(fn {entry, source} ->
-        %{
-          source: MessageCoverage.source_ref(source.source),
-          locator: Map.take(source.source, [:run_id, :run_sequence]),
-          summary: entry["summary"],
-          retained_source_fragments: source_fragments(entry, source, version)
-        }
+    retained =
+      data["entries"]
+      |> Enum.zip(source_records(sources))
+      |> Enum.flat_map(fn {entry, source} ->
+        case source_fragments(entry, source) do
+          [] ->
+            []
+
+          fragments ->
+            [
+              %{
+                source: MessageCoverage.source_ref(source.source),
+                locator: Map.take(source.source, [:run_id, :run_sequence]),
+                retained_source_fragments: fragments
+              }
+            ]
+        end
       end)
 
-    %{provenance: "model_derived_history", authority: "none", entries: projected}
+    %{
+      provenance: "model_derived_history",
+      authority: "none",
+      summary: data["summary"],
+      retained_sources: retained
+    }
   end
 
   defp validate_source(discussion) do
@@ -124,31 +150,27 @@ defmodule NovelCommon.RequestIR.DiscussionSummary do
 
   defp decode(text) do
     case Jason.decode(text) do
-      {:ok, %{"version" => version, "entries" => [_ | _] = entries} = value}
-      when map_size(value) == 2 and version in [@version, @historical_version] ->
-        {:ok, version, entries}
+      {:ok, %{"version" => @version, "summary" => summary, "entries" => [_ | _]} = value}
+      when map_size(value) == 3 ->
+        if nonblank?(summary),
+          do: {:ok, value},
+          else: {:error, :invalid_discussion_output}
+
+      {:ok, %{"version" => version}} when version != @version ->
+        {:error, :unsupported_discussion_protocol}
 
       _ ->
         {:error, :invalid_discussion_output}
     end
   end
 
-  defp valid_entry?({entry, source}, @historical_version) when is_map(entry) do
-    Enum.sort(Map.keys(entry)) == Enum.sort(@entry_keys) and
-      Map.get(entry, "source_index") == source.source_index and
-      nonblank?(Map.get(entry, "summary")) and
-      valid_obligations?(Map.get(entry, "retained_obligations"), source.text)
+  defp valid_entry?({entry, source}) when is_map(entry) do
+    Enum.sort(Map.keys(entry)) == ~w(retained_fragment_indices source_index) and
+      entry["source_index"] === source.source_index and
+      valid_indices?(entry["retained_fragment_indices"], fragments(source.text))
   end
 
-  defp valid_entry?({entry, source}, @version) when is_map(entry) do
-    indices = Map.get(entry, "retained_fragment_indices")
-
-    Enum.sort(Map.keys(entry)) == ~w(retained_fragment_indices source_index summary) and
-      Map.get(entry, "source_index") == source.source_index and
-      nonblank?(Map.get(entry, "summary")) and valid_indices?(indices, fragments(source.text))
-  end
-
-  defp valid_entry?(_entry, _version), do: false
+  defp valid_entry?(_entry), do: false
 
   defp valid_indices?(indices, fragments) when is_list(indices) do
     indices == Enum.sort(Enum.uniq(indices)) and
@@ -157,27 +179,10 @@ defmodule NovelCommon.RequestIR.DiscussionSummary do
 
   defp valid_indices?(_, _), do: false
 
-  def validate(discussion, sources, expected_version) do
-    with :ok <- validate(discussion, sources),
-         {:ok, ^expected_version} <- response_version(discussion) do
-      :ok
-    else
-      _ -> {:error, :checkpoint_invalid_discussion}
-    end
-  end
-
-  def response_version(%{response_text: text} = discussion) do
-    with :ok <- validate_source(discussion),
-         {:ok, version, _entries} <- decode(text),
-         do: {:ok, version}
-  end
-
   # Split only at complete line boundaries, never between CR and LF.
   defp fragments(text), do: Regex.split(~r/(?<=\n)|(?<=\r)(?!\n)/, text, trim: true)
 
-  defp source_fragments(entry, _source, @historical_version), do: entry["retained_obligations"]
-
-  defp source_fragments(entry, source, @version) do
+  defp source_fragments(entry, source) do
     lines = fragments(source.text)
 
     entry["retained_fragment_indices"]
@@ -193,13 +198,6 @@ defmodule NovelCommon.RequestIR.DiscussionSummary do
     |> Enum.reverse()
     |> Enum.map(&elem(&1, 1))
   end
-
-  defp valid_obligations?(quotes, text) when is_list(quotes) do
-    length(Enum.uniq(quotes)) == length(quotes) and
-      Enum.all?(quotes, &(nonblank?(&1) and String.contains?(text, &1)))
-  end
-
-  defp valid_obligations?(_quotes, _text), do: false
 
   defp nonblank?(value) when is_binary(value),
     do: String.valid?(value) and String.trim(value) != ""
