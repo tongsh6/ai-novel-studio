@@ -2,14 +2,14 @@ import { Socket, Channel } from "phoenix";
 import { wsBaseUrl } from "./env";
 import {
   UserMessageSubmissionSchema,
+  type AgentRunState,
+  type AuthorActionResult,
   type UserMessageSubmission,
-} from "../generated/foundation/user_message_submission";
-import type { AuthorActionResult } from "../generated/foundation/author_action_result";
-export type { UserMessageSubmission } from "../generated/foundation/user_message_submission";
+} from "./schemas";
+export type { AuthorActionResult, UserMessageSubmission } from "./schemas";
 export type VolumeScope = NonNullable<UserMessageSubmission["volume_scope"]>;
 export type RunMode = NonNullable<UserMessageSubmission["run_mode"]>;
 export type AuthorLimits = NonNullable<UserMessageSubmission["author_limits"]>;
-export type { AuthorActionResult } from "../generated/foundation/author_action_result";
 
 const DEFAULT_ENDPOINT: string = wsBaseUrl;
 export const LLM_TURN_TIMEOUT_MS = 300000;
@@ -251,7 +251,6 @@ export interface AgentRunTriggerData {
   quality_finding_refs?: string[];
 }
 
-import type { AgentRunState } from "../generated/foundation/agent_run_state";
 import { parseAgentRunState } from "./agentRunStateWire";
 
 // DS01：wire 类型由 codegen 派生；trigger/goal/long_run_task 的局部 client 投影

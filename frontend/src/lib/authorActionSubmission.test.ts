@@ -2,7 +2,7 @@
 // Design: docs/design/ui/46-state-and-feedback.md §9.8
 import { describe, expect, it } from "vitest";
 
-import type { AuthorActionResult } from "../generated/foundation/author_action_result";
+import type { AuthorActionResult } from "./schemas";
 import { upsertAssistantTurnResultMessage, mergeAgentRunRuntimeState } from "./agentRunAnchoring";
 import type { AgentRunStateData } from "./socket";
 import {

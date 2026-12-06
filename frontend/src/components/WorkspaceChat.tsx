@@ -11,7 +11,7 @@ import {
   TranscriptCompactionNotice,
   type TranscriptCompactionCopy,
 } from "./TranscriptCompactionNotice";
-import { UserMessageSubmissionSchema } from "../generated/foundation/user_message_submission";
+import { UserMessageSubmissionSchema } from "../lib/schemas";
 import {
   Fragment,
   useCallback,

@@ -1,14 +1,12 @@
-// Design: docs/design/schemas/author_visible/display_names.json（作者可见展示名 SSOT）
 // 作者可见文本的唯一转换入口：内部 code 必须经 displayName/presentAuthorVisible 转成作者可读文本。
-// 未登记的 code 使用 SSOT domain 兜底文案（绝不展示内部 code 本身）。
+// 未登记的 code 使用 domain 兜底文案（绝不展示内部 code 本身）。
 
 import {
   DISPLAY_NAMES,
   FALLBACKS,
   FORBIDDEN_TOKENS,
-  SOURCE_HASH,
   type DisplayKind,
-} from "../generated/author_visible/displayNames";
+} from "./displayNames";
 
 /** 品牌类型：只有本模块的转换函数能产出，防止裸 string 冒充作者可见文本。 */
 export type AuthorVisibleText = string & { readonly __authorVisible: unique symbol };
@@ -48,9 +46,4 @@ export function presentAuthorVisible(
 /** 作者可见规则分类（协议 code / 内部术语 / 内部标识 / ref 模式）。 */
 export function authorVisibleForbiddenTokens() {
   return FORBIDDEN_TOKENS;
-}
-
-/** SSOT 内容哈希；前后端生成物必须一致。 */
-export function authorVisibleSourceHash(): string {
-  return SOURCE_HASH;
 }

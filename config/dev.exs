@@ -39,7 +39,7 @@ config :novel_agent, :provider,
     System.get_env("NOVEL_PROVIDER_DEFAULT", "strata")
     |> String.to_atom()
 
-# 本地推理默认模型与端点必须可被 env 覆盖：MBC 探针 / 狗粮 / slice_verify 都经
+# 本地推理默认模型与端点支持通过环境变量覆盖，便于本机开发与调试。
 # `mix run` 走 dev 配置，硬编码会让脚本显式传入的 NOVEL_LMSTUDIO_MODEL 失效，
 # 请求落到未加载的模型（2026-10-21 实锤：探针实际加载 qwen/qwen3.8-27b 而非
 # 本地已用的 qwen3.8-flash-next@q2_k）。默认值与当前本地 LM Studio 运行模型对齐。

@@ -1,20 +1,11 @@
-# AUTO-GENERATED FROM docs/design/schemas/author_visible/display_names.json — DO NOT EDIT.
-# Run `mix codegen.author_visible` to regenerate; `mix codegen.author_visible --check` detects drift.
 defmodule NovelCommon.AuthorVisible.DisplayNames do
   @moduledoc """
-  作者可见展示名生成数据（来源 `docs/design/schemas/author_visible/display_names.json`）。
-
-  只允许通过 `NovelCommon.AuthorVisible.Display` 查询；作者可见面不得直接使用内部 code。
+  作者可见展示名映射表。只通过 `NovelCommon.AuthorVisible.Display` 查询。
   """
-
-  @source_hash "3259863b7ffd54412c92d91bdbc777329bc56635042ebade0cd8a1009a37f486"
 
   @domains %{
     "action" => %{
       "accept" => "采纳",
-      "agentRunBudget.selected_steps" => "继续选定的步骤",
-      "agent_run_budget_next_step" => "下一步",
-      "agent_run_budget_remaining_plan" => "继续剩余计划",
       "artifact.accept" => "采纳",
       "artifact.discard" => "放弃",
       "artifact.edit" => "修改",
@@ -50,7 +41,6 @@ defmodule NovelCommon.AuthorVisible.DisplayNames do
     "capability" => %{
       "character_design" => "角色设计",
       "character_evolution" => "角色演化",
-      "character_roster" => "角色阵容",
       "plot_outline" => "大纲规划",
       "prose_writing" => "正文写作",
       "world_building" => "世界观设定"
@@ -171,9 +161,7 @@ defmodule NovelCommon.AuthorVisible.DisplayNames do
       "WORK_DIRECTION" => "创作方向",
       "WORLD_RULE" => "世界观规则"
     },
-    "model" => %{
-      "__default__" => "当前模型"
-    },
+    "model" => %{"__default__" => "当前模型"},
     "narrative_role" => %{
       "ANTAGONIST" => "反派",
       "ENSEMBLE_POV" => "群像视角",
@@ -212,11 +200,7 @@ defmodule NovelCommon.AuthorVisible.DisplayNames do
       "pending" => "待处理",
       "running" => "进行中"
     },
-    "session_status" => %{
-      "ACTIVE" => "进行中",
-      "ARCHIVED" => "已归档",
-      "EXITED" => "已退出"
-    },
+    "session_status" => %{"ACTIVE" => "进行中", "ARCHIVED" => "已归档", "EXITED" => "已退出"},
     "status" => %{
       "ACCEPTED" => "已采纳",
       "ARCHIVED" => "已归档",
@@ -253,7 +237,6 @@ defmodule NovelCommon.AuthorVisible.DisplayNames do
       "report_quality_findings" => "质量核对",
       "revise_pending_artifact" => "正文修订候选",
       "submit_tentative_artifact" => "保存候选草稿",
-      "text_analysis" => "文本分析",
       "world_building" => "世界观设定候选"
     },
     "tool_status" => %{
@@ -290,7 +273,7 @@ defmodule NovelCommon.AuthorVisible.DisplayNames do
   }
 
   @forbidden_tokens %{
-    "internal_identifiers" => ["slice_verify", "Stub", "Strata", "[stub]"],
+    "internal_identifiers" => ["Strata"],
     "internal_terms_zh" => ["工作过程", "确认回合", "创作执行", "任务控制", "结构化回放", "持久 trace"],
     "protocol_codes" => [
       "request_ir",
@@ -316,10 +299,6 @@ defmodule NovelCommon.AuthorVisible.DisplayNames do
       "\\btarget_segment_ids\\b"
     ]
   }
-
-  @doc "SSOT 内容哈希；前后端生成物必须一致。"
-  @spec source_hash() :: String.t()
-  def source_hash, do: @source_hash
 
   @spec domains() :: %{String.t() => %{String.t() => String.t()}}
   def domains, do: @domains

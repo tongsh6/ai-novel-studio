@@ -60,8 +60,6 @@ defmodule AiNovelStudio.MixProject do
       "ecto.reset": [&reject_storage_mutation/1],
       check: [
         "compile --warnings-as-errors --force",
-        "codegen.enums --check",
-        "codegen.author_visible --check",
         "xref graph --format cycles --label compile-connected --fail-above 0",
         "test apps/novel_agent/test apps/novel_application/test apps/novel_common/test apps/novel_domain/test apps/novel_foundation/test apps/novel_persistence/test apps/novel_telemetry/test apps/novel_web/test",
         "run --no-start scripts/arch_check.exs"

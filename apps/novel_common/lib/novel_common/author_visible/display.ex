@@ -76,10 +76,6 @@ defmodule NovelCommon.AuthorVisible.Display do
   @spec forbidden_tokens() :: %{String.t() => [String.t()]}
   def forbidden_tokens, do: DisplayNames.forbidden_tokens()
 
-  @doc "SSOT 内容哈希；前后端生成物必须一致。"
-  @spec source_hash() :: String.t()
-  def source_hash, do: DisplayNames.source_hash()
-
   defp normalize_kind(kind) when is_atom(kind), do: Atom.to_string(kind)
   defp normalize_kind(kind) when is_binary(kind), do: kind
   defp normalize_kind(_kind), do: "unknown"

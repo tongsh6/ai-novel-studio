@@ -1,6 +1,6 @@
 // Design: docs/design/contracts/VS-00L-authoring-run-transcript-request-ir-contract-pack.md §16.10
 // Design: docs/design/ui/46-state-and-feedback.md §9.8
-import type { AuthorActionResult } from "../generated/foundation/author_action_result";
+import type { AuthorActionResult } from "./schemas";
 import type { AuthorActionPayload } from "./socket";
 import { readAuthorActionReceipt } from "./authorActionReceipt";
 import type {

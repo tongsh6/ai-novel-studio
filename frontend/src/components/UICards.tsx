@@ -5,7 +5,7 @@
 // Prototype: novel-studio.pen → 42§4-adoption-card-exclusive-choice (IIPsi), 46§9.8-quality-revision-ready (AH4WW)
 import type { ReactNode } from "react";
 
-import type { TurnResultV3 } from "../generated/foundation/turn_result_v3";
+import type { TurnResultV3 } from "../lib/schemas";
 import { CARD } from "../lib/copy";
 import type { UiCard } from "../lib/schemas";
 import { selectableQualityFindingIds } from "../lib/workbenchActions";

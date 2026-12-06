@@ -5,7 +5,7 @@ import type { Channel, Push } from "phoenix";
 import {
   UserMessageSubmissionSchema,
   type UserMessageSubmission,
-} from "../../generated/foundation/user_message_submission";
+} from "../schemas";
 
 const tauriOutboxState = vi.hoisted(() => ({
   store: new Map<string, string>(),

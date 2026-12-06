@@ -11,8 +11,8 @@
 import {
   AuthorActionResultSchema,
   type AuthorActionResult,
-} from "../generated/foundation/author_action_result";
-import type { TurnResult } from "./schemas";
+  type TurnResult,
+} from "./schemas";
 import { parseAgentRunState, type AgentRunStateData } from "./agentRunStateWire";
 import { parseIncomingTurnResult } from "./turnResultWire";
 
