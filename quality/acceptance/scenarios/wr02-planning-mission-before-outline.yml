@@ -2,6 +2,7 @@ id: wr02-planning-mission-before-outline
 title: 同一主 Agent 原生推导规划使命并交付后续三章大纲
 tier: nightly
 surface: tauri
+status: active
 entrypoint: scripts/quality_accept.sh wr02-planning-mission-before-outline --surface tauri
 
 contract:

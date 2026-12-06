@@ -2,6 +2,7 @@ id: au11-missing-workstate-policy
 title: AI 引导式创作缺 WorkState 不编造（判断纪元覆盖如实）
 tier: nightly
 surface: tauri
+status: active
 entrypoint: scripts/quality_accept.sh au11-missing-workstate-policy --surface tauri
 
 contract:

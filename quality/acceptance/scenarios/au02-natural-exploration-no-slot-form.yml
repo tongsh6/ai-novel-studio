@@ -2,6 +2,7 @@ id: au02-natural-exploration-no-slot-form
 title: 模糊想法自然探索且不弹机械表单
 tier: nightly
 surface: tauri
+status: active
 entrypoint: scripts/quality_accept.sh au02-natural-exploration-no-slot-form --surface tauri
 real_lmstudio_entrypoint: scripts/tauri_slice_verify.sh --real-lmstudio au02-natural-exploration-no-slot-form
 

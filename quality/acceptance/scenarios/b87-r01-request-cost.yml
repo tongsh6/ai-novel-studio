@@ -2,6 +2,7 @@ id: b87-r01-request-cost
 title: B87 R01：历史交互结构诊断与可重算请求成本测量（3/10/20）
 tier: nightly
 surface: tauri
+status: draft
 # Draft registration excludes automatic execution. Fresh measurement requires an explicit owner.
 status_note: >-
   旧作品与原三轮循环只保留历史结构/成本诊断资格，不是业务验收、强制复跑或签收前置。

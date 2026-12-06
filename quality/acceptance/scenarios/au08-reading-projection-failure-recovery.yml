@@ -2,6 +2,7 @@ id: au08-reading-projection-failure-recovery
 title: 阅读投影读取失败与手动重试恢复
 tier: nightly
 surface: tauri
+status: active
 entrypoint: scripts/quality_accept.sh au08-reading-projection-failure-recovery --surface tauri
 
 contract:

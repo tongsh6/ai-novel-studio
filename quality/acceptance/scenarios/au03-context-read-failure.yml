@@ -2,6 +2,7 @@ id: au03-context-read-failure
 title: "AU03-CONTEXT：读取失败/未知 vs 真实空（原生故障注入 + 真实模型）"
 tier: nightly
 surface: tauri
+status: active
 default_provider: strata
 status_note: >-
   active（2026-10-30 CP3 注册）：外部原生 Tauri 驱动 + 真实模型（strata 单槽）验证

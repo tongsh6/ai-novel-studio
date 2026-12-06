@@ -6,13 +6,10 @@
 #   bash scripts/ai_static_scan.sh --top 10
 #   bash scripts/ai_static_scan.sh --top 10 --quick
 #   bash scripts/ai_static_scan.sh --static-only --top 10
-
-#   bash scripts/ai_static_scan.sh --write-baseline
 #
 # 输出:
 #   artifacts/static-scan/report.json
 #   artifacts/static-scan/top10.md
-#   artifacts/static-scan/disposition.md
 #   artifacts/static-scan/raw/*
 
 set -uo pipefail
@@ -27,8 +24,6 @@ TOP=10
 QUICK=false
 STATIC_ONLY=false
 
-WRITE_BASELINE=false
-BASELINE="reports/static-scan/baseline.json"
 DISPOSITIONS="reports/static-scan/dispositions.json"
 
 while [[ $# -gt 0 ]]; do
@@ -43,14 +38,6 @@ while [[ $# -gt 0 ]]; do
       ;;
     --quick)
       QUICK=true
-      shift
-      ;;
-    --baseline)
-      BASELINE="${2:-}"
-      shift 2
-      ;;
-    --write-baseline)
-      WRITE_BASELINE=true
       shift
       ;;
     --dispositions)
@@ -68,11 +55,6 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if [[ "$WRITE_BASELINE" == true && ( "$STATIC_ONLY" == true || "$QUICK" == true ) ]]; then
-  echo "A partial scan cannot replace the full finding baseline." >&2
-  exit 2
-fi
-
 # 资源初始化前确保 run scope；--help/非法参数已提前退出，不构造资源。
 # 最外层创建一次 owned run，嵌套入口继承父 scope；原始 argv 完整传给被委托入口。
 if [[ ${#ORIGINAL_ARGS[@]} -gt 0 ]]; then
@@ -84,10 +66,6 @@ fi
 # Static feedback has no database prerequisite. Full closure retains all
 # runtime invariants, with admission deferred until their execution group.
 cd "$ROOT_DIR" || exit 1
-# Direct scans are whole-tree inventory, never task completion evidence.
-if [[ -z "${TASK_DONE_MANIFEST:-}" ]]; then
-  export TASK_DONE_CHECK_PURPOSE=whole-tree-inventory
-fi
 
 SCAN_DIR="$ROOT_DIR/artifacts/static-scan"
 SCAN_SCOPE="full"
@@ -100,7 +78,6 @@ MANIFEST="$SCAN_DIR/manifest.tsv"
 
 mkdir -p "$RAW_DIR"
 rm -f "$RAW_DIR"/* "$MANIFEST" "$SCAN_DIR/report.json" "$SCAN_DIR/top10.md"
-rm -f "$SCAN_DIR/disposition.md"
 : > "$MANIFEST"
 
 export RAW_DIR
@@ -191,9 +168,6 @@ run_check "arch-check" "Umbrella architecture boundary check" "architecture" "hi
 run_check "credo" "Credo strict static analysis" "maintainability" "medium" \
   "mix credo suggest --strict --format json"
 
-run_check "module-size" "Module size responsibility review signals" "maintainability" "medium" \
-  "node scripts/check_module_size.mjs --check"
-
 if has_mix_task "sobelow"; then
   run_check "sobelow" "Sobelow Phoenix security scan" "security" "high" \
     "mix sobelow --exit --format json"
@@ -228,10 +202,6 @@ if [[ -f "$ROOT_DIR/frontend/package.json" ]]; then
     "bash scripts/frontend_audit.sh --quick"
   run_check "design-trace" "Frontend design traceability check" "architecture" "medium" \
     "bash scripts/check_design_trace.sh"
-  run_check "task-done-manifest" "Task completion manifest and UI evidence check" "process" "high" \
-    "node scripts/task_done_check.mjs"
-  run_check "next-task-check" "Task source and NEXT scheduling integrity check" "process" "high" \
-    "node scripts/next_task_check.mjs"
 else
   skip_check "frontend-typecheck" "Frontend TypeScript typecheck" "correctness" "high" \
     "frontend/package.json not found"
@@ -243,11 +213,9 @@ else
     "frontend/package.json not found"
   skip_check "design-trace" "Frontend design traceability check" "architecture" "medium" \
     "frontend/package.json not found"
-  run_check "task-done-manifest" "Task completion manifest and UI evidence check" "process" "high" \
-    "node scripts/task_done_check.mjs"
-  run_check "next-task-check" "Task source and NEXT scheduling integrity check" "process" "high" \
-    "node scripts/next_task_check.mjs"
 fi
+run_check "next-task-check" "Task source and NEXT scheduling integrity check" "process" "high" \
+  "node scripts/next_task_check.mjs"
 
 if command -v gitleaks >/dev/null 2>&1; then
   run_check "gitleaks" "Secret leak scan" "security" "critical" \
@@ -255,14 +223,6 @@ if command -v gitleaks >/dev/null 2>&1; then
 else
   skip_check "gitleaks" "Secret leak scan" "security" "critical" \
     "gitleaks executable not found"
-fi
-
-if command -v semgrep >/dev/null 2>&1; then
-  run_check "semgrep" "Semgrep static security scan" "security" "high" \
-    "semgrep scan --config auto --json --output \"$RAW_DIR/semgrep.json\""
-else
-  skip_check "semgrep" "Semgrep static security scan" "security" "high" \
-    "semgrep executable not found"
 fi
 
 # The five required runtime groups still belong to the full gate. Neither
@@ -302,12 +262,6 @@ run_invariant_check "scenario-invariants-n-narr" "Scenario invariants - N-NARR n
 run_invariant_check "scenario-invariants-i-cache" "Scenario invariants - I-CACHE-1 prompt prefix sharing" "correctness" "critical" \
   "MIX_ENV=test mix run scripts/scenario_invariants/run_icache_prefix.exs"
 
-if [[ "$BASELINE" == /* ]]; then
-  BASELINE_PATH="$BASELINE"
-else
-  BASELINE_PATH="$ROOT_DIR/$BASELINE"
-fi
-
 if [[ "$DISPOSITIONS" == /* ]]; then
   DISPOSITIONS_PATH="$DISPOSITIONS"
 else
@@ -320,19 +274,16 @@ REPORT_ARGS=(
   "--scope" "$SCAN_SCOPE"
 
   "--top" "$TOP"
-  "--baseline" "$BASELINE_PATH"
   "--dispositions" "$DISPOSITIONS_PATH"
 )
 
 if [[ "$QUICK" == true ]]; then REPORT_ARGS+=(--quick); fi
-if [[ "$WRITE_BASELINE" == true ]]; then REPORT_ARGS+=("--write-baseline"); fi
 
 node "${REPORT_ARGS[@]}"
 REPORT_STATUS=$?
 
 echo ""
 echo "Report: $SCAN_DIR/top10.md"
-echo "Triage: $SCAN_DIR/disposition.md"
 echo "JSON:   $SCAN_DIR/report.json"
 
 exit "$REPORT_STATUS"

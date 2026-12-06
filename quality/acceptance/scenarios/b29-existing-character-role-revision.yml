@@ -2,6 +2,7 @@ id: b29-existing-character-role-revision
 title: "B29：已有角色叙事身份修订（真实工作台 roundtrip + 多主角/同名/负例）"
 tier: nightly
 surface: tauri
+status: active
 default_provider: slice_verify
 status_note: >-
   active（2026-10-25 CP4 注册）：外部 Tauri runner 驱动真实工作台复验已有角色

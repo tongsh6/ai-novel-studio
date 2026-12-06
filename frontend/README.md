@@ -27,7 +27,7 @@ pnpm tauri build
 
 ```bash
 bash ../scripts/quality_accept.sh --list
-bash ../scripts/quality_accept.sh --tier pr-smoke
+bash ../scripts/quality_accept.sh pr-smoke-core-reply --surface tauri
 bash ../scripts/quality_accept.sh au03-context-source-ui --surface tauri
 ```
 

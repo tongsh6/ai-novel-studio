@@ -2,6 +2,7 @@ id: au01-frame-validation-friendly-error
 title: frame 校验失败时作者友好提示
 tier: nightly
 surface: tauri
+status: active
 entrypoint: scripts/quality_accept.sh au01-frame-validation-friendly-error --surface tauri
 
 contract:

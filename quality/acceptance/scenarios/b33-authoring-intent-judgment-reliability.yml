@@ -2,6 +2,7 @@ id: b33-authoring-intent-judgment-reliability
 title: "B33：模型意图判断与客观协议边界（真实模型条件性 no-op/讨论/执行）"
 tier: nightly
 surface: tauri
+status: active
 default_provider: strata
 status_note: >-
   active（2026-11-22 按 R08 收束现役消费者）：外部原生 Tauri 驱动 + 真实模型复验

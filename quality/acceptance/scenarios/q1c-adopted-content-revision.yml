@@ -2,6 +2,7 @@ id: q1c-adopted-content-revision
 title: 已采纳内容修订、覆盖确认与后续上下文
 tier: nightly
 surface: tauri
+status: active
 default_provider: slice_verify
 entrypoint: scripts/quality_accept.sh q1c-adopted-content-revision --surface tauri
 

@@ -1,11 +1,5 @@
-// B41 CP1：质量验收 manifest 的唯一语义校验/查询实现。
-//
-// 设计约束（见 tasks/slices/B41-quality-evidence-foundation.md §6.2）：
-// - YAML 语法与重复键由标准解析器（PyYAML，经 scripts/lib/quality/yaml_bridge.py）负责，
-//   本模块绝不使用正则重新实现 YAML 解析。
-// - quality_manifest_check.sh（门禁）与 quality_accept.sh（执行入口）都只经本模块/CLI
-//   读取 scenarios.yml，避免出现第二份 registry 解析。
-// - 任何非法 YAML、未注册文件、词表漂移、状态/层不合法都必须硬失败，不能静默放行。
+// 场景 manifest 是唯一事实来源；YAML 语法及重复键由 PyYAML 负责。
+// 门禁核对实际原生执行入口，不再维护第二份场景注册表。
 
 import fs from "node:fs";
 import path from "node:path";
@@ -16,13 +10,9 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_PROJECT_ROOT = path.resolve(HERE, "../../..");
 const YAML_BRIDGE = path.join(HERE, "yaml_bridge.py");
 
-export const INDEX_PATH = "quality/acceptance/scenarios.yml";
 export const SCENARIOS_DIR = "quality/acceptance/scenarios";
 export const TIERS = Object.freeze(["pr-smoke", "nightly", "known-gap", "release", "release-real-llm"]);
-export const SURFACES = Object.freeze(["tauri"]);
-export const RUNNERS = Object.freeze(["tauri_slice_verify"]);
-export const MANIFEST_STATUSES = Object.freeze(["active", "blocked"]);
-export const RESULT_STATUSES = Object.freeze(["pass", "fail", "skipped", "not_run", "evidence_missing"]);
+export const MANIFEST_STATUSES = Object.freeze(["active", "blocked", "draft"]);
 
 // CP0 §6.2 item 6 冻结的 canonical evidence kinds（闭集）。
 export const EVIDENCE_KINDS = Object.freeze([
@@ -49,21 +39,6 @@ export const EVIDENCE_KINDS = Object.freeze([
   "audit_report",
 ]);
 
-// 旧 token → canonical kind 的迁移提示（迁移已在 CP1 完成；这里保留用于可读报错）。
-export const EVIDENCE_ALIASES = Object.freeze({
-  llm_calls: "llm_http_log",
-  llm_calls_jsonl: "llm_http_log",
-  llm_call_jsonl: "llm_http_log",
-  llm_http: "llm_http_log",
-  live_provider_http_jsonl_when_provider_variant: "llm_http_log（用 evidence.conditional_required）",
-  exported_markdown: "export_artifact",
-  exported_manuscript: "export_artifact",
-  "audit-report.json": "audit_report",
-  "summary.json": "summary_json",
-  replay_api_response_matrix: "replay_api_response",
-  native_screenshots: "native_screenshots",
-});
-
 const REQUIRED_MANIFEST_KEYS = Object.freeze([
   "id",
   "title",
@@ -86,24 +61,9 @@ const ANTI_HOOK_KEYS = Object.freeze([
   "product_autorun_required",
 ]);
 
-const SCENARIO_REQUIRED_FIELDS = Object.freeze([
-  "id",
-  "title",
-  "tier",
-  "surface",
-  "manifest",
-  "driver",
-  "entrypoint",
-]);
-
-// runner → 必须的 surface 与对应报错措辞（桌面优先，仅允许 tauri）。
-const RUNNER_SURFACE_RULES = Object.freeze({
-  tauri_slice_verify: { surface: "tauri", message: "runner tauri_slice_verify 要求 surface=tauri" },
-});
-
 const REQUIRED_TAURI_IDS = Object.freeze([
   "pr-smoke-core-reply",
-  "p1-chapter-draft-generation",
+  "wr01-chapter-mission-before-prose",
   "au02-candidate-adoption-bridge",
   "b26-author-question-roundtrip",
   "q3d-message-delivery-recovery",
@@ -123,10 +83,6 @@ function isPlainObject(value) {
 
 function nonEmptyString(value) {
   return typeof value === "string" && value.trim() !== "";
-}
-
-function normalizeList(value) {
-  return Array.isArray(value) ? value : [];
 }
 
 /**
@@ -168,160 +124,45 @@ export function parseYamlFiles(projectRoot, relativePaths, options = {}) {
   return bundle;
 }
 
-function isParsedRecord(record) {
-  return Boolean(record) && record.ok === true;
-}
-
-function isRegistryData(data) {
-  return isPlainObject(data) && Array.isArray(data.scenarios);
-}
-
-function recordLocation(record) {
-  return record?.line ? `:${record.line}:${record.column ?? 0}` : "";
-}
-
-function registryParseError(record) {
-  return `${INDEX_PATH}${recordLocation(record)}: YAML 解析失败：${record?.error ?? "unknown error"}`;
-}
-
-function requireRegistryData(record) {
-  if (!isParsedRecord(record)) throw new ManifestLoadError(registryParseError(record));
-  if (!isRegistryData(record.data)) {
-    throw new ManifestLoadError(`${INDEX_PATH}: 顶层必须是包含 scenarios 数组的 mapping`);
-  }
-  return record.data;
-}
-
-/** 解析 scenarios.yml；返回 {data, record, bundle}，解析失败抛出可读错误。 */
-export function loadRegistry(projectRoot = DEFAULT_PROJECT_ROOT) {
-  const bundle = parseYamlFiles(projectRoot, [INDEX_PATH]);
-  const record = bundle.files[0];
-  return { data: requireRegistryData(record), record, bundle };
-}
-
-/** scenarios/ 目录下所有 yml 文件（repo-relative）。 */
-export function collectScenarioManifestFiles(projectRoot = DEFAULT_PROJECT_ROOT) {
-  const dir = path.join(projectRoot, SCENARIOS_DIR);
-  if (!fs.existsSync(dir)) return [];
-  return fs
-    .readdirSync(dir)
+/** 直接发现目录中的场景，文件名与显式 id/status 决定身份及执行资格。 */
+export function loadProject(projectRoot = DEFAULT_PROJECT_ROOT) {
+  const paths = fs.readdirSync(path.join(projectRoot, SCENARIOS_DIR))
     .filter((name) => name.endsWith(".yml"))
     .sort()
     .map((name) => `${SCENARIOS_DIR}/${name}`);
-}
-
-/** 只解析 scenarios.yml（查询命令用；不做 manifest 全文校验，保证 CLI 查询轻量）。 */
-export function loadRegistryScenarios(projectRoot = DEFAULT_PROJECT_ROOT) {
-  const { data } = loadRegistry(projectRoot);
-  return {
-    projectRoot,
-    registry: data,
-    scenarios: normalizeList(data.scenarios),
-    drafts: normalizeList(data.drafts),
-  };
-}
-
-function declaredManifestPaths(data, manifestFiles) {
-  const declared = [...normalizeList(data.scenarios), ...normalizeList(data.drafts)]
-    .map((entry) => entry?.manifest)
-    .filter(nonEmptyString);
-  return Array.from(new Set([...manifestFiles, ...declared])).sort();
-}
-
-function readManifestRecords(projectRoot, manifestPaths) {
-  const files = new Map();
-  if (manifestPaths.length === 0) return files;
-  const manifestBundle = parseYamlFiles(projectRoot, manifestPaths);
-  for (const record of manifestBundle.files) {
-    files.set(record.path, record);
-  }
-  return files;
-}
-
-// 实际目录枚举与 driver 存在性由唯一 reader 观察；validateProject 只消费事实。
-function collectExistingDrivers(projectRoot, scenarios) {
-  const existingDrivers = new Set();
-  for (const scenario of scenarios) {
-    const driver = scenario?.driver;
-    if (nonEmptyString(driver) && fs.existsSync(path.join(projectRoot, driver))) {
-      existingDrivers.add(driver);
+  const bundle = parseYamlFiles(projectRoot, paths);
+  const scenarios = [];
+  const drafts = [];
+  for (const record of bundle.files) {
+    const file = record.path;
+    if (!record.ok) {
+      const where = record.line ? `:${record.line}:${record.column ?? 0}` : "";
+      throw new ManifestLoadError(`${file}${where}: YAML 解析失败：${record.error}`);
     }
+    const data = record.data;
+    if (!isPlainObject(data)) throw new ManifestLoadError(`${file}: manifest 必须是 mapping`);
+    if (!/^[a-z0-9][a-z0-9-]+$/u.test(data.id ?? "") || data.id !== path.basename(file, ".yml")) {
+      throw new ManifestLoadError(`${file}: id 必须与文件名一致且为小写 kebab-case`);
+    }
+    if (!MANIFEST_STATUSES.includes(data.status)) {
+      throw new ManifestLoadError(`${file}: status 必须显式声明 active、blocked 或 draft`);
+    }
+    const scenario = { ...data, manifest: file };
+    (data.status === "draft" ? drafts : scenarios).push(scenario);
   }
-  return existingDrivers;
-}
-
-/** 一次性加载 registry + 所有 manifest 文件（含未被引用的 stray 文件）及 IO 事实。 */
-export function loadProject(projectRoot = DEFAULT_PROJECT_ROOT) {
-  const { data, bundle } = loadRegistry(projectRoot);
-  const scenarios = normalizeList(data.scenarios);
-  const manifestFiles = collectScenarioManifestFiles(projectRoot);
-  return {
-    projectRoot,
-    registry: data,
-    scenarios,
-    drafts: normalizeList(data.drafts),
-    files: readManifestRecords(projectRoot, declaredManifestPaths(data, manifestFiles)),
-    manifestFiles,
-    existingDrivers: collectExistingDrivers(projectRoot, scenarios),
-    python: bundle.python,
-    pyyaml: bundle.pyyaml,
-  };
+  return { projectRoot, scenarios, drafts, pyyaml: bundle.pyyaml };
 }
 
 export function scenarioRunner(scenario) {
-  if (nonEmptyString(scenario.runner)) return scenario.runner;
-  if (scenario.surface === "tauri") return "tauri_slice_verify";
-  return null;
-}
-
-export function scenarioStatus(scenario) {
-  return nonEmptyString(scenario.status) ? scenario.status : "active";
-}
-
-export function isExecutable(scenario) {
-  return scenarioStatus(scenario) === "active";
+  return scenario.surface === "tauri" ? "tauri_slice_verify" : null;
 }
 
 export function scenarioById(project, id) {
-  return normalizeList(project.scenarios).find((scenario) => scenario.id === id) ?? null;
-}
-
-export function activeScenarios(project) {
-  return normalizeList(project.scenarios).filter(isExecutable);
-}
-
-export function idsByTier(project, tier, surface = null) {
-  return activeScenarios(project)
-    .filter((scenario) => scenario.tier === tier)
-    .filter((scenario) => !surface || scenario.surface === surface)
-    .map((scenario) => scenario.id);
-}
-
-/**
- * registry-status：给执行入口/聚合器使用的稳定接口（JSON）。
- * 未知 scenario 返回 status=null。
- */
-export function registryStatus(project, id) {
-  const scenario = scenarioById(project, id);
-  if (!scenario) return { id, status: null, blocked_reason: null, tier: null, surface: null };
-  return {
-    id: scenario.id,
-    status: scenarioStatus(scenario),
-    blocked_reason: nonEmptyString(scenario.blocked_reason) ? scenario.blocked_reason : null,
-    tier: scenario.tier ?? null,
-    surface: scenario.surface ?? null,
-  };
+  return project.scenarios.find((scenario) => scenario.id === id) ?? null;
 }
 
 function evidenceTokenProblem(token) {
-  const alias = EVIDENCE_ALIASES[token];
-  if (alias) {
-    return `evidence.required token "${token}" 不在 canonical 词表中；请迁移为 "${alias}"`;
-  }
-  return (
-    `evidence.required token "${token}" 不在 canonical 词表中；` +
-    `允许值：${EVIDENCE_KINDS.join(", ")}`
-  );
+  return `证据 token "${token}" 不在 canonical 词表中；允许值：${EVIDENCE_KINDS.join(", ")}`;
 }
 
 function checkEvidence(manifestFile, evidence, errors) {
@@ -457,303 +298,54 @@ function checkEvidence(manifestFile, evidence, errors) {
   }
 }
 
-function checkManifestConsistency(manifestFile, manifest, scenario, runner, errors) {
+function checkManifest(scenario, errors) {
+  const file = scenario.manifest;
   for (const key of REQUIRED_MANIFEST_KEYS) {
-    if (!(key in manifest)) {
-      errors.push(`${manifestFile}: 缺少必需键 ${key}`);
+    if (!(key in scenario)) errors.push(`${file}: 缺少必需键 ${key}`);
+  }
+  for (const key of ["title", "entrypoint"]) {
+    if (!nonEmptyString(scenario[key])) errors.push(`${file}: ${key} 必须是非空字符串`);
+  }
+  if (!TIERS.includes(scenario.tier)) errors.push(`${file}: 未知 tier ${scenario.tier}`);
+  if (scenario.surface !== "tauri") errors.push(`${file}: surface 必须为 tauri`);
+  if (scenario.runner !== undefined && scenario.runner !== scenarioRunner(scenario)) {
+    errors.push(`${file}: 不支持的 runner ${scenario.runner}`);
+  }
+  if (scenario.status === "blocked" && !nonEmptyString(scenario.blocked_reason)) {
+    errors.push(`${file}: status=blocked 但缺少 blocked_reason`);
+  }
+  if (nonEmptyString(scenario.entrypoint)) {
+    if (/scripts\/slice_verify\.sh\b/u.test(scenario.entrypoint)) {
+      errors.push(`${file}: tauri 场景不能路由到已退役的 browser slice_verify.sh`);
+    }
+    if (!scenario.entrypoint.includes("--surface tauri")) {
+      errors.push(`${file}: entrypoint 未包含 --surface tauri`);
     }
   }
-
-  const evidence = manifest.evidence;
-  if (isPlainObject(evidence) && !Array.isArray(evidence.required)) {
-    errors.push(`${manifestFile}: 缺少必需键 evidence.required`);
-  }
-
-  const antiHooks = manifest.anti_hooks;
   for (const key of ANTI_HOOK_KEYS) {
-    if (!isPlainObject(antiHooks) || antiHooks[key] !== false) {
-      errors.push(`${manifestFile}: anti_hooks.${key} 必须为 false`);
+    if (!isPlainObject(scenario.anti_hooks) || scenario.anti_hooks[key] !== false) {
+      errors.push(`${file}: anti_hooks.${key} 必须为 false`);
     }
   }
-
-  for (const [field, expected] of [
-    ["id", scenario.id],
-    ["tier", scenario.tier],
-    ["surface", scenario.surface],
-  ]) {
-    if (manifest[field] !== undefined && String(manifest[field]) !== String(expected)) {
-      errors.push(`${manifestFile}: ${field} ${manifest[field]} 与 scenarios.yml 的 ${expected} 不一致`);
-    }
-  }
-
-  if (manifest.runner !== undefined && manifest.runner !== runner) {
-    errors.push(`${manifestFile}: runner ${manifest.runner} 与 scenarios.yml 的 ${runner} 不一致`);
-  }
-  if (manifest.entrypoint !== undefined && manifest.entrypoint !== scenario.entrypoint) {
-    errors.push(`${manifestFile}: entrypoint 与 scenarios.yml 的 entrypoint 不一致`);
-  }
-  if (manifest.status !== undefined && scenarioStatus(scenario) !== "active" && manifest.status !== scenario.status) {
-    errors.push(`${manifestFile}: status ${manifest.status} 与 scenarios.yml 的 ${scenario.status} 不一致`);
-  }
-
-  checkEvidence(manifestFile, manifest.evidence, errors);
+  checkEvidence(file, scenario.evidence, errors);
 }
 
-function checkDrafts(project, errors, drafts, scenariosById, referencedManifestPaths) {
-  const draftIds = new Set();
-  for (const draft of drafts) {
-    if (!isPlainObject(draft)) {
-      errors.push(`${INDEX_PATH}: drafts 项必须是 mapping`);
-      continue;
-    }
-    const { id, manifest: manifestPath, reason } = draft;
-    if (!nonEmptyString(id)) {
-      errors.push(`${INDEX_PATH}: drafts 项缺少 id`);
-      continue;
-    }
-    if (!/^[a-z0-9][a-z0-9-]+$/u.test(id)) {
-      errors.push(`${INDEX_PATH}: draft id "${id}" 必须是小写 kebab-case`);
-    }
-    if (draftIds.has(id)) errors.push(`${INDEX_PATH}: draft id 重复 ${id}`);
-    draftIds.add(id);
-    if (!nonEmptyString(reason)) errors.push(`${INDEX_PATH}: draft ${id} 缺少 reason`);
-    if (scenariosById.has(id)) {
-      errors.push(`${INDEX_PATH}: draft ${id} 同时出现在 scenarios 中`);
-    }
-    if (!nonEmptyString(manifestPath)) {
-      errors.push(`${INDEX_PATH}: draft ${id} 缺少 manifest`);
-      continue;
-    }
-    referencedManifestPaths.add(manifestPath);
-    if (!manifestPath.startsWith(`${SCENARIOS_DIR}/`)) {
-      errors.push(`${INDEX_PATH}: draft ${id} 的 manifest 必须位于 ${SCENARIOS_DIR}/（实际 ${manifestPath}）`);
-      continue;
-    }
-    const record = project.files.get(manifestPath);
-    if (!record) {
-      errors.push(`${INDEX_PATH}: draft ${id} manifest 缺失：${manifestPath}`);
-      continue;
-    }
-    if (record.ok !== true) {
-      errors.push(`${manifestPath}: YAML 解析失败：${record.error}`);
-      continue;
-    }
-    const manifest = record.data;
-    if (!isPlainObject(manifest)) {
-      errors.push(`${manifestPath}: draft manifest 必须是 mapping`);
-      continue;
-    }
-    if (manifest.id !== id) {
-      errors.push(`${manifestPath}: id ${manifest.id} 与 draft 注册 id ${id} 不一致`);
-    }
-    if (!nonEmptyString(manifest.status_note)) {
-      errors.push(`${manifestPath}: draft manifest 必须声明 status_note 说明未注册原因`);
-    }
-    const antiHooks = manifest.anti_hooks;
-    if (antiHooks !== undefined) {
-      if (!isPlainObject(antiHooks)) {
-        errors.push(`${manifestPath}: anti_hooks 必须是 mapping`);
-      } else {
-        for (const key of ANTI_HOOK_KEYS) {
-          if (antiHooks[key] !== undefined && antiHooks[key] !== false) {
-            errors.push(`${manifestPath}: anti_hooks.${key} 必须为 false`);
-          }
+export function validateProject(project) {
+  const errors = [];
+  for (const scenario of project.scenarios) checkManifest(scenario, errors);
+  for (const draft of project.drafts) {
+    if (!nonEmptyString(draft.status_note)) errors.push(`${draft.manifest}: draft 必须声明 status_note`);
+    const hooks = draft.anti_hooks;
+    if (hooks !== undefined) {
+      if (!isPlainObject(hooks)) errors.push(`${draft.manifest}: anti_hooks 必须是 mapping`);
+      else for (const key of ANTI_HOOK_KEYS) {
+        if (hooks[key] !== undefined && hooks[key] !== false) {
+          errors.push(`${draft.manifest}: anti_hooks.${key} 必须为 false`);
         }
       }
     }
   }
-}
-
-/**
- * 校验 registry + manifests。只消费 loadProject 已读取的 Project 事实，不再做
- * 文件/子进程读取；外部 driver/tauri --list/ci.md 检查由 validate() 编排。
- *
- * @param {object} project loadProject 的返回值
- * @returns {{errors: string[], warnings: string[]}}
- */
-function collectScenarioIndex(scenarios, errors) {
-  const entries = [];
-  const byId = new Map();
-  for (const scenario of scenarios) {
-    if (!isPlainObject(scenario)) {
-      errors.push(`${INDEX_PATH}: scenario 项必须是 mapping`);
-      continue;
-    }
-    const id = scenario.id;
-    if (!nonEmptyString(id)) {
-      errors.push(`${INDEX_PATH}: scenario 缺少 id`);
-      continue;
-    }
-    if (!/^[a-z0-9][a-z0-9-]+$/u.test(id)) {
-      errors.push(`${INDEX_PATH}: ${id} id 必须是小写 kebab-case`);
-    }
-    if (byId.has(id)) errors.push(`${INDEX_PATH}: scenario id 重复 ${id}`);
-    byId.set(id, scenario);
-    entries.push(scenario);
-  }
-  return { entries, byId };
-}
-
-function checkScenarioStatus(scenario, id, errors) {
-  if (scenario.status === undefined) return;
-  if (!MANIFEST_STATUSES.includes(scenario.status)) {
-    errors.push(
-      `${INDEX_PATH}: ${id} 未知 status ${scenario.status}（manifest 只允许 active|blocked；draft 走 drafts 注册）`,
-    );
-  }
-  if (scenario.status === "blocked" && !nonEmptyString(scenario.blocked_reason)) {
-    errors.push(`${INDEX_PATH}: ${id} status=blocked 但缺少 blocked_reason`);
-  }
-}
-
-function checkScenarioShape(scenario, id, errors) {
-  for (const field of SCENARIO_REQUIRED_FIELDS) {
-    if (!nonEmptyString(scenario[field])) errors.push(`${INDEX_PATH}: ${id} 缺少 ${field}`);
-  }
-  if (nonEmptyString(scenario.tier) && !TIERS.includes(scenario.tier)) {
-    errors.push(`${INDEX_PATH}: ${id} 未知 tier ${scenario.tier}`);
-  }
-  if (nonEmptyString(scenario.surface) && !SURFACES.includes(scenario.surface)) {
-    errors.push(`${INDEX_PATH}: ${id} 未知 surface ${scenario.surface}`);
-  }
-  checkScenarioStatus(scenario, id, errors);
-}
-
-function checkRunnerSurface(runner, scenario, id, errors) {
-  const rule = RUNNER_SURFACE_RULES[runner];
-  if (rule && scenario.surface !== rule.surface) {
-    errors.push(`${INDEX_PATH}: ${id} ${rule.message}`);
-  }
-}
-
-function checkSliceEntrypoint(runner, scenario, id, errors) {
-  const entrypoint = scenario.entrypoint ?? "";
-  if (/scripts\/slice_verify\.sh\b/u.test(entrypoint)) {
-    errors.push(`${INDEX_PATH}: ${id} tauri 场景不能路由到已退役的 browser slice_verify.sh`);
-  }
-  if (
-    nonEmptyString(scenario.surface) &&
-    nonEmptyString(entrypoint) &&
-    !entrypoint.includes(`--surface ${scenario.surface}`)
-  ) {
-    errors.push(`${INDEX_PATH}: ${id} entrypoint 未包含 --surface ${scenario.surface}`);
-  }
-}
-
-function checkRunnerEntrypoint(runner, scenario, id, errors) {
-  if (runner === "tauri_slice_verify") {
-    return checkSliceEntrypoint(runner, scenario, id, errors);
-  }
-  return undefined;
-}
-
-function checkRunnerRules(scenario, id, errors) {
-  const runner = scenarioRunner(scenario);
-  if (!RUNNERS.includes(runner)) {
-    errors.push(`${INDEX_PATH}: ${id} 不支持的 runner ${runner}`);
-  }
-  checkRunnerSurface(runner, scenario, id, errors);
-  checkRunnerEntrypoint(runner, scenario, id, errors);
-  return runner;
-}
-
-function checkScenarioManifest(scenario, project, context) {
-  if (!nonEmptyString(scenario.manifest)) return;
-  const { errors, manifestPathOwner, referencedManifestPaths } = context;
-  const manifestPath = scenario.manifest;
-  referencedManifestPaths.add(manifestPath);
-  if (!manifestPath.startsWith(`${SCENARIOS_DIR}/`)) {
-    errors.push(
-      `${INDEX_PATH}: ${scenario.id} 的 manifest 必须位于 ${SCENARIOS_DIR}/（实际 ${manifestPath}）`,
-    );
-    return;
-  }
-  if (manifestPathOwner.has(manifestPath)) {
-    errors.push(
-      `${INDEX_PATH}: ${scenario.id} 与 ${manifestPathOwner.get(manifestPath)} 复用同一 manifest（${manifestPath}）`,
-    );
-  } else {
-    manifestPathOwner.set(manifestPath, scenario.id);
-  }
-  const record = project.files.get(manifestPath);
-  if (!record) {
-    errors.push(`${INDEX_PATH}: ${scenario.id} manifest 缺失：${manifestPath}`);
-    return;
-  }
-  if (record.ok !== true) {
-    const where = record.line ? `:${record.line}:${record.column ?? 0}` : "";
-    errors.push(`${manifestPath}${where}: YAML 解析失败：${record.error}`);
-    return;
-  }
-  if (!isPlainObject(record.data)) {
-    errors.push(`${manifestPath}: manifest 顶层必须是 mapping`);
-    return;
-  }
-  checkManifestConsistency(manifestPath, record.data, scenario, context.runner, errors);
-}
-
-function checkScenario(scenario, project, context) {
-  const { errors } = context;
-  const id = scenario.id;
-  checkScenarioShape(scenario, id, errors);
-  context.runner = checkRunnerRules(scenario, id, errors);
-  if (nonEmptyString(scenario.driver) && !project.existingDrivers.has(scenario.driver)) {
-    errors.push(`${INDEX_PATH}: ${id} driver 缺失：${scenario.driver}`);
-  }
-  checkScenarioManifest(scenario, project, context);
-}
-
-function reportMissingMembers(members, knownMembers, messageFor, errors) {
-  for (const member of members) {
-    if (!knownMembers.has(member)) errors.push(messageFor(member));
-  }
-}
-
-function checkStrayManifests(manifestFiles, referencedManifestPaths, errors) {
-  reportMissingMembers(
-    manifestFiles,
-    referencedManifestPaths,
-    (manifestPath) =>
-      `${manifestPath}: manifest 未注册（必须出现在 ${INDEX_PATH} 的 scenarios 或 drafts 中）`,
-    errors,
-  );
-}
-
-/**
- * 校验 registry + manifests。只消费 loadProject 已读取的 Project 事实，不再做
- * 文件/子进程读取；外部 driver/tauri --list/ci.md 检查由 validate() 编排。
- *
- * @param {object} project loadProject 的返回值
- * @returns {{errors: string[], warnings: string[]}}
- */
-export function validateProject(project) {
-  const { scenarios, drafts, manifestFiles } = project;
-  const errors = [];
-  const warnings = [];
-
-  if (scenarios.length < 5) {
-    errors.push(`${INDEX_PATH}: 至少应有 5 个 scenario，当前 ${scenarios.length}`);
-  }
-
-  const index = collectScenarioIndex(scenarios, errors);
-  const context = {
-    errors,
-    manifestPathOwner: new Map(),
-    referencedManifestPaths: new Set(),
-    runner: "",
-  };
-  for (const scenario of index.entries) checkScenario(scenario, project, context);
-  checkDrafts(project, errors, drafts, index.byId, context.referencedManifestPaths);
-  checkStrayManifests(manifestFiles, context.referencedManifestPaths, errors);
-  return { errors, warnings };
-}
-
-function indexScenariosById(scenarios) {
-  const scenariosById = new Map();
-  for (const scenario of scenarios) {
-    if (isPlainObject(scenario) && nonEmptyString(scenario.id)) scenariosById.set(scenario.id, scenario);
-  }
-  return scenariosById;
+  return { errors };
 }
 
 function parseTauriImplementedIds(output) {
@@ -772,51 +364,6 @@ function parseTauriImplementedIds(output) {
   return tauriIds;
 }
 
-function checkTauriScenarioSurface(scenario, id, errors) {
-  if (scenario.surface !== "tauri") {
-    errors.push(`${INDEX_PATH}: ${id} 由 tauri_slice_verify 实现但 surface=${scenario.surface}`);
-  }
-}
-
-function checkTauriScenarioRegistered(scenariosById, id, errors) {
-  const scenario = scenariosById.get(id);
-  if (!scenario) {
-    errors.push(`${INDEX_PATH}: 缺少 tauri_slice_verify 已实现场景 ${id} 的登记`);
-    return;
-  }
-  checkTauriScenarioSurface(scenario, id, errors);
-}
-
-function checkRequiredTauriIds(tauriIds, scenariosById, errors) {
-  reportMissingMembers(
-    REQUIRED_TAURI_IDS,
-    tauriIds,
-    (id) => `scripts/tauri_slice_verify.sh --list: 缺少必需已实现场景 ${id}`,
-    errors,
-  );
-  for (const id of REQUIRED_TAURI_IDS) {
-    checkTauriScenarioRegistered(scenariosById, id, errors);
-  }
-}
-
-function checkExtraTauriIds(tauriIds, scenariosById, errors, warnings) {
-  for (const id of tauriIds) {
-    if (
-      id === "r17-auxiliary-inventory" ||
-      id === "r17-auxiliary-summary" ||
-      id === "b87-r01-request-cost"
-    ) {
-      continue;
-    }
-    const scenario = scenariosById.get(id);
-    if (!scenario) {
-      warnings.push(`scripts/tauri_slice_verify.sh --list: ${id} 没有质量验收 manifest`);
-    } else if (scenario.surface !== "tauri") {
-      errors.push(`${INDEX_PATH}: ${id} surface=${scenario.surface}，应为 tauri`);
-    }
-  }
-}
-
 function readTauriImplementedIds(projectRoot, errors) {
   try {
     const output = execFileSync("bash", ["scripts/tauri_slice_verify.sh", "--list"], {
@@ -831,45 +378,26 @@ function readTauriImplementedIds(projectRoot, errors) {
   }
 }
 
-function checkTauriDrivers(projectRoot, scenariosById, errors, warnings) {
+function validateExternalChecks(projectRoot, scenarios, errors) {
+  const ids = new Set(scenarios.map((scenario) => scenario.id));
+  for (const id of REQUIRED_TAURI_IDS) {
+    if (!ids.has(id)) errors.push(`${SCENARIOS_DIR}: 缺少必需原生场景 ${id}`);
+  }
   const tauriIds = readTauriImplementedIds(projectRoot, errors);
   if (!tauriIds) return;
-  checkRequiredTauriIds(tauriIds, scenariosById, errors);
-  checkExtraTauriIds(tauriIds, scenariosById, errors, warnings);
-}
-
-function readCiDoc(projectRoot, errors) {
-  const ciDocPath = path.join(projectRoot, "quality/gates/ci.md");
-  if (!fs.existsSync(ciDocPath)) {
-    errors.push("quality/gates/ci.md 缺失");
-    return "";
+  const requiredIds = new Set(REQUIRED_TAURI_IDS);
+  for (const scenario of scenarios) {
+    if (scenario.status === "active") requiredIds.add(scenario.id);
   }
-  return fs.readFileSync(ciDocPath, "utf8");
-}
-
-function checkReleaseTiers(ciDoc, scenariosById, errors) {
-  if (!ciDoc) return;
-  const releasePlanned = /## Release Candidate[\s\S]*?Status:\s*planned,\s*not yet enforced\./u.test(ciDoc);
-  const targetOnly = /target commands[\s\S]*?until release-tier scenarios are registered/u.test(ciDoc);
-  const declaredScenarios = Array.from(scenariosById.values());
-  for (const tier of ["release", "release-real-llm"]) {
-    const hasTier = declaredScenarios.some((scenario) => scenario.tier === tier);
-    if (!hasTier && !(releasePlanned && targetOnly)) {
-      errors.push(`quality/gates/ci.md 把 ${tier} 命令声明为当前门禁但 scenarios.yml 无该 tier 场景`);
-    }
+  for (const id of requiredIds) {
+    if (!tauriIds.has(id)) errors.push(`scripts/tauri_slice_verify.sh --list: 缺少必需或 active 原生场景 ${id}`);
   }
 }
 
-function validateExternalChecks(projectRoot, scenarios, errors, warnings) {
-  const scenariosById = indexScenariosById(scenarios);
-  checkTauriDrivers(projectRoot, scenariosById, errors, warnings);
-  checkReleaseTiers(readCiDoc(projectRoot, errors), scenariosById, errors);
-}
-
-/** 便捷入口：加载并校验（含真实外部 driver/tauri/ci.md 检查），供 CLI/测试使用。 */
+/** 加载并校验场景事实与真实原生执行入口。 */
 export function validate(projectRoot = DEFAULT_PROJECT_ROOT) {
   const project = loadProject(projectRoot);
-  const { errors, warnings } = validateProject(project);
-  validateExternalChecks(project.projectRoot, project.scenarios, errors, warnings);
-  return { project, errors, warnings };
+  const { errors } = validateProject(project);
+  validateExternalChecks(project.projectRoot, project.scenarios, errors);
+  return { project, errors };
 }

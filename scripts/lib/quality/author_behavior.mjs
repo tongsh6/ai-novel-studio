@@ -1,8 +1,7 @@
-// B70 CP0：author-behavior 冻结语料/状态/oracle/覆盖报告格式的加载与校验。
+// B70 冻结语料、状态与判据的现役读取和校验。
 //
 // 本模块只做验证工具语义校验：YAML 语法与重复键交给既有标准解析桥
 // （scripts/lib/quality/yaml_bridge.py，单一 YAML 解析源），不另写 regex YAML。
-import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
@@ -19,7 +18,6 @@ export const CORPUS_PATHS = Object.freeze({
   oracles: `${CORPUS_DIR}/oracles.yml`,
   fixtures: `${CORPUS_DIR}/fixtures.yml`,
 });
-export const COVERAGE_REPORT_SCHEMA = "author-behavior-coverage-report/v1";
 
 export const SCHEMAS = Object.freeze({
   targets: "author-behavior-targets/v1",
@@ -414,115 +412,4 @@ export function validateAuthorBehaviorCorpus(corpus) {
   };
 
   return { ok: errors.length === 0, errors, warnings, stats };
-}
-
-export function validateCoverageReport(report, corpus, corpusValidation) {
-  const errors = [];
-  const addError = (code, detail) => errors.push({ code, detail });
-
-  if (!isPlainObject(report)) return { ok: false, errors: [{ code: "report_not_object", detail: "" }] };
-
-  if (report.schema !== COVERAGE_REPORT_SCHEMA) {
-    addError("report_schema_mismatch", String(report.schema));
-  }
-  if (!hasText(report.generated_at)) addError("report_generated_at_missing", "");
-  if (!isPlainObject(report.corpus)) {
-    addError("report_corpus_missing", "");
-  } else {
-    if (report.corpus.targets !== corpusValidation.stats.targets) addError("report_target_count_mismatch", "");
-    if (report.corpus.states !== corpusValidation.stats.states) addError("report_state_count_mismatch", "");
-    if (report.corpus.cases !== corpusValidation.stats.cases) addError("report_case_count_mismatch", "");
-    if (report.corpus.corpus_sha !== corpusValidation.stats.corpus_sha) {
-      addError("report_corpus_sha_mismatch", String(report.corpus.corpus_sha));
-    }
-  }
-  if (!isPlainObject(report.coverage)) {
-    addError("report_coverage_missing", "");
-  } else {
-    if (!Array.isArray(report.coverage.targets) || report.coverage.targets.length === 0) {
-      addError("report_coverage_targets_missing", "");
-    }
-    for (const field of [
-      "negative_traps_declared",
-      "negative_traps_evaluated",
-      "oracles_declared",
-      "oracles_executed",
-      "oracles_evaluated"
-    ]) {
-      if (!Array.isArray(report.coverage[field])) addError("report_coverage_field_missing", field);
-    }
-    if (!Array.isArray(report.coverage.gaps)) addError("report_gaps_missing", "");
-  }
-  if (!isPlainObject(report.runs)) {
-    addError("report_runs_missing", "");
-  } else {
-    for (const key of ["tier", "provider", "total", "pass", "fail", "unknown", "blocked"]) {
-      if (!(key in report.runs)) addError("report_runs_field_missing", key);
-    }
-    const counts = ["total", "pass", "fail", "unknown", "blocked"].map((key) => report.runs[key]);
-    if (counts.every((value) => Number.isInteger(value) && value >= 0)) {
-      if (report.runs.pass + report.runs.fail + report.runs.unknown + report.runs.blocked > report.runs.total) {
-        addError("report_runs_overcount", "");
-      }
-    } else {
-      addError("report_runs_counts_invalid", "");
-    }
-  }
-  if (!isPlainObject(report.evidence) || !Array.isArray(report.evidence.batch_refs) || !Array.isArray(report.evidence.verdict_refs)) {
-    addError("report_evidence_invalid", "");
-  }
-  if (!hasText(report.unknown_policy)) addError("report_unknown_policy_missing", "");
-
-  if (isPlainObject(corpus) && Array.isArray(corpus.targets?.targets)) {
-    const targetIds = new Set(corpus.targets.targets.map((target) => target.id));
-    for (const row of Array.isArray(report.coverage?.targets) ? report.coverage.targets : []) {
-      if (!targetIds.has(row?.target_id)) addError("report_unknown_target", String(row?.target_id));
-    }
-  }
-
-  return { ok: errors.length === 0, errors };
-}
-
-export function coverageReportExample(corpus, corpusValidation) {
-  const cases = Array.isArray(corpus.cases?.cases) ? corpus.cases.cases : [];
-  const targetIds = (corpus.targets?.targets ?? []).map((target) => target.id);
-  return {
-    schema: COVERAGE_REPORT_SCHEMA,
-    generated_at: new Date().toISOString(),
-    corpus: {
-      targets: corpusValidation.stats.targets,
-      states: corpusValidation.stats.states,
-      cases: corpusValidation.stats.cases,
-      splits: corpusValidation.stats.splits,
-      corpus_sha: corpusValidation.stats.corpus_sha,
-    },
-    coverage: {
-      targets: targetIds.map((targetId) => ({
-        target_id: targetId,
-        cases: cases.filter((testCase) => testCase.target_id === targetId).length,
-        states: [...new Set(cases.filter((testCase) => testCase.target_id === targetId).map((testCase) => testCase.state_id))],
-        splits: [...new Set(cases.filter((testCase) => testCase.target_id === targetId).map((testCase) => testCase.split))],
-      })),
-      // 示例报告区分 declared/executed/evaluated；未运行 → executed/evaluated 为空，
-      // 不得把声明复制成执行结果。
-      negative_traps_declared: (corpus.oracles?.target_oracles ?? []).flatMap((oracle) =>
-        (oracle.negative_traps ?? []).map((trap) => trap.id),
-      ),
-      negative_traps_executed: [],
-      negative_traps_evaluated: [],
-      negative_trap_results: [],
-      oracles_declared: [...new Set(cases.flatMap((testCase) => testCase.expected?.oracle_refs ?? []))],
-      oracles_executed: [],
-      oracles_evaluated: [],
-      gaps: ["not_run:example_report_only"],
-    },
-    runs: { tier: "not_run", provider: "none", total: 0, pass: 0, fail: 0, unknown: 0, blocked: 0 },
-    evidence: { batch_refs: [], verdict_refs: [] },
-    unknown_policy: "未知/未触发允许集记 unknown，不判 PASS；文学质量 I10 由作者/独立流程评价。",
-  };
-}
-
-export function readCoverageReport(filePath) {
-  const raw = fs.readFileSync(filePath, "utf8");
-  return JSON.parse(raw);
 }

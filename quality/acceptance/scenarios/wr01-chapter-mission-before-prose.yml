@@ -2,6 +2,7 @@ id: wr01-chapter-mission-before-prose
 title: 主 Agent 依据所选章使命生成待采纳正文并完成质量复核
 tier: nightly
 surface: tauri
+status: active
 entrypoint: scripts/quality_accept.sh wr01-chapter-mission-before-prose --surface tauri
 
 contract:

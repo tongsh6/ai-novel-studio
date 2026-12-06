@@ -9,7 +9,7 @@ rules while YAML syntax/duplicate-key semantics come from a real parser.
 
 Protocol
 --------
-stdin  : {"root": "<project root>", "paths": ["quality/acceptance/scenarios.yml", ...]}
+stdin  : {"root": "<project root>", "paths": ["quality/acceptance/scenarios/pr-smoke-core-reply.yml", ...]}
 stdout : {"ok": bool, "python": "3.x", "pyyaml": "6.0.3", "files": [
             {"path": "...", "ok": true, "sha256": "...", "data": <JSON value>},
             {"path": "...", "ok": false, "sha256": "...", "error": "...", "line": 12, "column": 5}

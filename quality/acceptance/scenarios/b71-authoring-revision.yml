@@ -2,6 +2,7 @@ id: b71-authoring-revision
 title: B71：质量发现卡片触发局部修订的真实原生验收
 tier: nightly
 surface: tauri
+status: active
 entrypoint: scripts/quality_accept.sh b71-authoring-revision --surface tauri
 
 contract:

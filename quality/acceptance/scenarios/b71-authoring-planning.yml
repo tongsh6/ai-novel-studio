@@ -2,6 +2,7 @@ id: b71-authoring-planning
 title: B71 CP4b：主 Agent 的计划、暂停恢复、多候选交付、目标调整与运行进程丢失
 tier: nightly
 surface: tauri
+status: active
 entrypoint: scripts/quality_accept.sh b71-authoring-planning --surface tauri
 
 contract:

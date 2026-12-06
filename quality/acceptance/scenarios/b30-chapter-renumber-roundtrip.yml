@@ -2,6 +2,7 @@ id: b30-chapter-renumber-roundtrip
 title: "B30：章节重编号 roundtrip（维护意图→可审阅映射→原子 seq 更新→刷新/消费者）"
 tier: nightly
 surface: tauri
+status: active
 default_provider: slice_verify
 status_note: >-
   active（2026-10-25 CP4 注册；2026-10-27 补原生外部系统 UI 证据）：外部 Tauri runner 驱动真实工作台（原生窗口 + 真实

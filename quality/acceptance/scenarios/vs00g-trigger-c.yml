@@ -2,7 +2,7 @@ id: vs00g-trigger-c
 title: R5 对话流盘点提议去重关闭与作者显式启动
 tier: nightly
 surface: tauri
-default_provider: slice_verify
+status: active
 entrypoint: scripts/quality_accept.sh vs00g-trigger-c --surface tauri
 
 contract:

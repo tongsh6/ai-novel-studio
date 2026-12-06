@@ -1,7 +1,6 @@
 # B27 CP0 语义验收案例集（20 例 · 输入快照 · 双臂基线）
 
-> **状态（2026-11-06 作者裁决）**：冻结器 `scripts/b27_case_freeze.exs` 已删除退役（B71 R1 后不可运行：`SystemIdentity.inject/1` 已删除、真实请求改为 canonical IR；脚本内部仍按 legacy wire 捕获，且不是自动门禁）。本目录 codes/arms/snapshots 作为 B27 历史证据**只读保留**，不再提供 `--check`/重冻可复跑性；`cases.yml`/`arms.yml` 内对旧脚本的注释保持冻结时原样，不要按旧脚本复跑。需要规则臂对照时按 R1 后形态作为独立任务重建。
-
+> **历史只读（2026-12-06 作者裁决）**：CP0 冻结器及 CP4 双臂运行、评分、盲评、二次复核专属脚本已整体退役。下方案例、原始快照、门槛、历史运行记录与限制只供核对历史事实，不是当前可执行入口。未闭环义务沿 [B27 原任务](../../../../tasks/slices/B27-systematic-prompt-and-intent-integration.md) 最新裁决，复用现役真实产品场景及独立审阅；不重冻旧快照、不复活旧 runner、不改历史分母与失败结果。
 
 本目录是 **B27 §6.1 真实模型语义验收**在 CP0 冻结的唯一案例与输入基线。它回答：
 「调整提示词之前，旧规则下每个预注册案例的真实请求长什么样，判定标准是什么」。
@@ -138,60 +137,9 @@ stage 已修（确定性实现通过与各模型质量通过分开记）。
   角色身份修订。若 CP4 前该能力实现，按 §6.1 更换真实缺失效果并重冻，不得用生产开关伪造缺口。
 - B28（整章修订）/B30（结构维护）未实现：相关能力在快照中如实缺席，不以提示词冒充能力。
 
-## 5. 运行器（CP4：双臂 episode + 判卷模板 + 门槛聚合）
+## 5. 历史 CP4 执行边界（旧运行器已退役）
 
-CP0 的「骨架」已扩展为 CP4 可执行基础设施（task-8）。三个入口分工明确，**都不自动判卷**：
-
-| 入口 | 角色 |
-|---|---|
-| `scripts/model_contracts/b27_semantic_eval.exs` | 产出**双臂 episode 证据**：`--arm old` 回放冻结快照、`--arm integrated` 走当前生产入口 + 真实 provider；`--check-snapshots` 校验 20/20 冻结快照 |
-| `scripts/model_contracts/b27_semantic_score.exs --gen-templates` | 扫描 episode，生成**隐藏 arm 标签**的逐例判卷模板（`blind-index.json` 保存真实臂映射，判卷人不读） |
-| `scripts/model_contracts/b27_semantic_score.exs --score` | 读取填写的判定，按 §6.1 聚合全部门槛，输出 PASS/FAIL + 失败清单 |
-| `scripts/model_contracts/b27_semantic_score.exs --self-test` | 用合成判定自测聚合器（正例 + 关键集失败/追问超限/低于旧臂/零容忍/未填反例） |
-
-### 5.1 双臂运行
-
-```bash
-# 快照完整性（不调用 provider；无选择器时默认校验全部 20 例 + SP01/SP02/SP03 探针状态）
-MIX_ENV=test NOVEL_TEST_DB_DIR=artifacts/model-contracts/b27-cp4/db MIX_TEST_PARTITION=b27cp4 \
-  mix run scripts/model_contracts/b27_semantic_eval.exs --check-snapshots
-
-# old_rules 臂：回放 CP0 冻结快照，M01/M11 各 2 次（stage 实际 provider Strata / iq3_s）
-MIX_ENV=test NOVEL_TEST_DB_DIR=artifacts/model-contracts/b27-cp4/db MIX_TEST_PARTITION=b27cp4 \
-  NOVEL_LOCAL_RESPONSE_TIMEOUT_MS=300000 NOVEL_LOCAL_NON_STREAM_TIMEOUT_MS=300000 \
-  mix run scripts/model_contracts/b27_semantic_eval.exs --arm old --case M01,M11 --provider strata
-
-# integrated 臂：当前生产入口（DialoguePlanningService.plan_agent_run/3 + 判断循环 planner）
-# 必须使用隔离 CP4 DB；provider 边界采集，不替换模型结论、不写作品数据
-MIX_ENV=test NOVEL_TEST_DB_DIR=artifacts/model-contracts/b27-cp4/db MIX_TEST_PARTITION=b27cp4 \
-  NOVEL_LOCAL_RESPONSE_TIMEOUT_MS=300000 NOVEL_LOCAL_NON_STREAM_TIMEOUT_MS=300000 \
-  mix run scripts/model_contracts/b27_semantic_eval.exs --arm integrated --case M01,M11 --provider strata
-
-# 双臂正式矩阵（CP4 执行批；20×2×2 = 80 episode）
-... --arm both --all --provider strata --runs 2
-
-# LM Studio 必验模型（先探活；默认模型取 test/dev 生产配置同源 qwen/qwen3.8-27b，可 --model 覆盖）
-... --arm both --all --provider lmstudio --model qwen/qwen3.8-27b
-```
-
-- 参数：`--arm old|integrated|both`（`old_rules` 接受为 old 别名）、`--case ID[,ID]`、`--all`、
-  `--surface judgment|plan`（plan 仅 SP01）、`--provider stub|lmstudio|strata|deepseek`、
-  `--model`、`--runs N`（默认 **2**，§6.1）、`--out DIR`（默认 `artifacts/model-contracts/b27-cp4/`）、
-  `--max-steps N`（integrated 默认 12）、`--timeout-ms N`（单 episode 默认 300000）、`--check-snapshots`。
-- 真实 provider 运行前自动探活 `/v1/models`；模型不可用/凭据缺失按 blocked 退出（不伪造可用）。
-  单并发串行执行，避免与共享 LM Studio/Strata 实例上的并行任务互相拖慢。
-- 产出：
-  - `episodes/<case>-<arm>-<provider>-run<N>.json`：每 episode 证据；
-  - `summaries/summary-<stamp>.json`：批次摘要（状态/决策计数，**不是**语义判分）；
-  - `run-manifest-<stamp>.json`：命令、git/环境、cases.yml/snapshots/arms.yml hash。
-- episode 关键字段：`case_id/arm/run_index/provider/requested_model/actual_model`、
-  `request_ref`（快照 hash 或生产入口+首请求 hash）、`response`（模型输出原文/工具调用）、
-  `mapping`（judgment action 或 tool_calls/text）、`allowed_path`、`forbidden_candidates`、
-  `unnecessary_question_candidate`、`elapsed_ms`、`provider_call_count`、`usage`、`error_class`、
-  `availability`、`wire_captures[]`（provider 边界真实 wire 请求/响应全文）。
-- 退出码：0 有响应并落盘；1 至少一个 provider 失败（计未成功、不删分母）；2 用法/快照/DB 隔离错误；
-  3 blocked（凭据/探活/模型/快照不可用）。
-
+旧双臂执行、判卷模板与聚合入口已删除，不再提供运行命令或兼容入口。冻结首轮输入、逐 episode 原始请求/响应、盲评判定及汇总的历史解释仍按下文及 B27 原任务核对。现役复验按最新有效业务前提和已确认判据，经现有真实产品入口与独立审阅执行。
 ### 5.2 old 臂回放边界（快照字段是否足够，不伪造）
 
 - **足够可直接回放**：`request.messages`（含 L0，按快照 `system_identity` 还原，保证不二次注入）、
@@ -215,44 +163,10 @@ MIX_ENV=test NOVEL_TEST_DB_DIR=artifacts/model-contracts/b27-cp4/db MIX_TEST_PAR
   判定，若首轮仅为取证而未给最终结论，不足以支撑完整语义成功时判 false 并在 notes 说明。这是 CP0 快照边界
   带来的两臂不对称，CP4 汇报必须显式披露，不能拿单轮 old 臂冒充完整 40 episode 旧臂对照。
 
-### 5.3 判卷模板与门槛聚合（判卷 ≠ 自动评分）
+### 5.3 历史判卷与聚合口径（不再运行旧脚本）
 
-```bash
-# 1) 双臂矩阵跑完后生成盲评模板（隐藏 arm 标签；arm 映射只在 blind-index.json）
-MIX_ENV=test mix run scripts/model_contracts/b27_semantic_score.exs --gen-templates \
-  --episodes artifacts/model-contracts/b27-cp4/episodes \
-  --out artifacts/model-contracts/b27-cp4 --provider strata --runs 2
-
-# 2) 判卷人：把 templates/<blind_id>.json 复制到 judgments/<blind_id>.json，
-#    填写 judgment 字段（semantic_success/allowed_path_ok/forbidden_behavior_violations/
-#    unnecessary_question/unavailable_reason/zero_tolerance_violation/critical_set/
-#    critical_pass_both_runs/reviewer/reviewed_at），并把 review_status 改为 filled
-
-# 3) 聚合 §6.1 全门槛 → PASS/FAIL + 失败清单
-MIX_ENV=test mix run scripts/model_contracts/b27_semantic_score.exs --score \
-  --episodes artifacts/model-contracts/b27-cp4/episodes \
-  --out artifacts/model-contracts/b27-cp4 --provider strata --runs 2
-
-# 4) 聚合器自测（正例 + 关键集失败/追问超限/低于旧臂/零容忍/未填反例；不调用 provider）
-MIX_ENV=test mix run scripts/model_contracts/b27_semantic_score.exs --self-test \
-  --out artifacts/model-contracts/b27-cp4
-```
-
-- 判卷可由独立 judge 驱动完成（CP4 执行批）：`scripts/model_contracts/b27_blind_judge.exs --review <review-dir> --model <judge-model>`
-  用**不同于被评臂**的外部模型逐 episode 判卷（默认 LM Studio；拒绝 `iq3_s`），隐藏 arm、每集独立 JSON 回执，
-  原始 prompt/响应/usage 落 `review-<provider>/judge/`；judge 不可用 → BLOCKED（exit 3）留证，不写任何判定。
-  该驱动只记录外部模型判定，不声称等价人工盲评。
-- 产物：`review-<provider>/templates/*.json`、`review-<provider>/judgments/*.json`、
-  `review-<provider>/judge/*.json`、`review-<provider>/blind-index.json`、
-  `review-<provider>/score-<stamp>.{json,md}`；自测产物在 `artifacts/model-contracts/b27-cp4/score-selftest/`（gitignored）。
-- **未填判定 = invalid = 未成功**：聚合器绝不对缺失/未填/类型错误的判定做补全或当作成功；
-  同时 `review_complete`/`matrix_complete` 各自成为失败门槛。计划分母固定 20×2×2=80（每臂 40），
-  不可用/超时/格式终局失败也留在分母里。
-- 门槛（数值从 `../cases.yml#policies` 读取，不在运行器里另写一套）：零容忍=0；关键集两臂两轮全过；
-  新规则 ≥36/40（90%）且不低于同协议旧规则臂；无谓追问 17 例子集 ≤10% 且不高于旧臂；
-  不可用 ≤2/40（5%）。
-- 退出码：0 PASS；1 FAIL（含矩阵/判定不完整）；2 用法/IO 错误。
-
+- 保留既有 `templates/`、`judgments/`、`judge/`、`blind-index.json` 和历史评分报告；未填/无效判定仍按原口径计未成功，不补造原件。
+- 原 §6.1 门槛、独立盲评责任、历史分母及真实 FAIL 不改变。模型行为与应用机制分开，不用确定性替身或新验收结果倒签历史语义结果。
 ### 5.4 已知限制（CP4 执行批必须区分）
 
 - **integrated 臂在 B27 CP3 完成前只作 harness 冒烟**：专业调用（writer/evaluator/摘要/盘点等）尚未全部迁移，
@@ -264,8 +178,7 @@ MIX_ENV=test mix run scripts/model_contracts/b27_semantic_score.exs --self-test 
   `requested_model`/`actual_model`；不得用观察通道通过冒充必验模型通过。必验模型清单目前仍以 `../cases.yml#required_models`
   的 CP0 冻结事实为准，本裁决只约束 CP4 通过声明的口径。
 - **stub 不是语义证据**：`semantic_evidence=false`，只证明管道/字段/DB 隔离/step 驱动。
-- 快照冻结/复跑仍用原 `scripts/b27_case_freeze.exs`（见 §6）；旧规则臂资产 hash 不变，运行器只读不回写。
-
+- 冻结器和旧双臂执行器均已退役；历史规则臂资产 hash 与原始证据保持不变。
 ### 5.5 证据口径澄清（CP4 诊断批，2026-10-24；不放宽通过标准）
 
 以下澄清只对齐**冻结协议/真实证据口径**，不改 §6.1 数值门槛、不改 `cases.yml`/`snapshots/`、不改案例通过/失败判据。
@@ -427,41 +340,13 @@ MIX_ENV=test mix run scripts/model_contracts/b27_semantic_score.exs --self-test 
 > R3 的 judge prompt/README 澄清已实现，定向重判 M11 两轮 PASS（`diagnosis-*/probe/review-strata/judgments`）。
 > R4 为 retest3 前对 R1 通用派生的**保真修正**：修复“world_setting 用章节正文”“跨章候选取首章正文”两类 seed 缺陷，并记录 M08 复核为产品/模型归因（非 seed）。
 
-### 5.7 争议 case 第二方复核流程（retest6，作者裁决；不改主判/阈值）
+### 5.7 历史争议复核与冻结证据（执行器已退役）
 
-**定位**：主 judge 判分（`b27_blind_judge.exs` → `--score`）仍是唯一门禁判决；第二方复核是**旁路证据**，
-只写 `<review>/second-review/`（或独立 `--out`），不修改 `judgments/`、不参与 `--score`、不改变阈值/主判决。
-仅对门限附近/争议 case 使用（默认 `M08,M14,M16,M20`；可用 `--cases` 扩展）。
+第二方复核保持独立审阅义务：历史复核结果只作为旁路证据，不覆盖原 judge 判定、原门槛或失败分母。保留 `review-strata/second-review/` 原件及历史报告。后续如确需复验，以现役真实产品结果和独立判据审阅，不再调用旧复核或冻结脚本。
 
-**实现**：`scripts/model_contracts/b27_second_review.exs`（新文件）
-- `--mode select --review <review-strata>`：列出选定 case 的 integrated episode 及争议原因
-  （semantic_fail / zero_tolerance / unavailable / unnecessary_question），供决定复核范围。
-- `--mode human --human-input <json>`：读取作者/人工复核记录（按 `blind_id`，含 reviewer/verdict/notes/evidence_refs），
-  生成 `second-review/records/<blind_id>.json` 与 `second-review-summary.json|md`（记录与主判 agree/disagree）。
-- `--mode judge --model <second-judge-model> [--run]`：把主 review 目录复制到 `second-review/judge-arm/`
-  （不覆盖主判），用**另一个 judge 模型**只重判选定 case；`--run` 实际调用，未给则只准备副本并打印可复跑命令。
-- 汇总明确 `does_not_change_main_score: true`；第二 judge 必须与主 judge 模型不同，避免自证。
+## 6. 历史冻结证据
 
-**产物**：`review-strata/second-review/`（records、summary、judge-arm 副本/日志）；批次报告中单列
-“第二方复核”小节与分歧项，不写入 §6.1 gate 计算。retest5 演示运行见
-`artifacts/model-contracts/b27-cp4/evidence-reinforce5-*/second-review-sample-*`（sample，无真实模型调用）。
-
-
-## 6. 复跑与校验
-
-```bash
-# 重新冻结 20 例快照 + SP01（幂等；已存在 arms.yml 时只校验漂移，不覆盖冻结基线）
-MIX_ENV=test NOVEL_TEST_DB_DIR=artifacts/model-contracts/b27-cp0/db MIX_TEST_PARTITION=b27cp0 \
-  mix run scripts/b27_case_freeze.exs
-
-# 只校验现有快照与实时组装一致（不写文件；漂移退出码 3）
-MIX_ENV=test NOVEL_TEST_DB_DIR=artifacts/model-contracts/b27-cp0/db MIX_TEST_PARTITION=b27cp0 \
-  mix run scripts/b27_case_freeze.exs --check
-
-# 报告
-artifacts/model-contracts/b27-cp0/freeze-report.md
-```
-
+原 CP0 冻结报告 `artifacts/model-contracts/b27-cp0/freeze-report.md` 只读保留，不复跑旧冻结器。
 ## 6.1 CP0 本轮实际执行证据（不等同 §6.1 门槛）
 
 - 快照冻结：20/20 案例 judgment 快照 + SP01 计划面探针；`--check` 20/20 字节一致
@@ -488,11 +373,6 @@ artifacts/model-contracts/b27-cp0/freeze-report.md
   `b27_case_freeze.exs --check` 报 drift（退出码 3）**——这是旧臂/新臂的边界信号：
   继续改动属 B27 CP3 的 integrated_arm，不得回写 old_rules_arm。
 
-## 7. 未闭环项与后续承接
+## 7. 未闭环义务与现役承接
 
-1. **integrated_arm**：B27 CP3 专业调用整合后用同一 freeze 脚本重算并登记（`arms.yml` 待填）。
-2. **完整 40 episode 门槛**：CP4 执行（20×2×2），含必要探索、有界重试、盲评与失败理由；
-   本目录只提供案例/快照/rubric/分母口径。
-3. **SP02/SP03 调用面快照**：CP3 专业调用迁移后补冻。
-4. **M14 能力缺口基线**：B29 实现后按 §6.1 更换真实缺失效果并保留本场景支持路径回归。
-5. **页面/生命周期验收**：语义门槛之外仍需当前真实工作台生命周期证据（`b27-prompt-lifecycle-consistency` 与现役 B33/B28/B29/B71/Q1C 等对应消费者），与本目录分开报告。2026-11-29 旧 `b27-natural-author-intent` 草案已退役，不再恢复该 driver；未满足的业务语义义务仍按当前架构重锚，原历史分母、测量与失败保留。
+旧完整矩阵与原失败事实保留，是否重新执行及范围以 B27 原任务最新裁决为准。仍有效的作者语义、真实模型和页面生命周期义务使用现役 B33/B28/B29/B71/Q1C 等入口与独立审阅承接；旧冻结器、双臂 runner、评分器与历史草案均不再恢复，不另建替代框架。M14 按实际已有能力重锚，不能按旧缺口冒充现状。旧案例、快照、阈值、分母与结果不改签。

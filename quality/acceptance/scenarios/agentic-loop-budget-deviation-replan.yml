@@ -2,6 +2,7 @@ id: agentic-loop-budget-deviation-replan
 title: ADR-0023 D5 预算缺口步骤选择
 tier: nightly
 surface: tauri
+status: active
 entrypoint: scripts/quality_accept.sh agentic-loop-budget-deviation-replan --surface tauri
 
 contract:

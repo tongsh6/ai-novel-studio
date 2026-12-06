@@ -2,6 +2,7 @@ id: au02-candidate-adoption-bridge
 title: 候选方向选择与采纳边界
 tier: nightly
 surface: tauri
+status: active
 entrypoint: scripts/quality_accept.sh au02-candidate-adoption-bridge --surface tauri
 
 contract:

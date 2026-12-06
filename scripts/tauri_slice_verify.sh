@@ -8,7 +8,6 @@
 #   bash scripts/tauri_slice_verify.sh au02-candidate-adoption-bridge
 #   bash scripts/tauri_slice_verify.sh b26-author-question-roundtrip
 #   bash scripts/tauri_slice_verify.sh q3d-message-delivery-recovery
-#   bash scripts/tauri_slice_verify.sh p1-chapter-draft-generation --provider strata
 #   bash scripts/tauri_slice_verify.sh b33-authoring-intent-judgment-reliability --provider splash
 #
 # Starts an isolated slice backend and a real Tauri macOS desktop application.
@@ -56,7 +55,6 @@ is_r17_auxiliary_slice() {
 
 is_b40_family_native_slice() {
   case "$1" in
-    au01-ordinary-chat-two-turn-roundtrip | \
       au01-empty-message-guard | \
       au01-frame-validation-friendly-error | \
       pr-smoke-core-reply | \
@@ -80,12 +78,9 @@ is_registered_native_slice() {
       su01-keychain-webview-capability | \
       au02-candidate-adoption-bridge | \
       b26-author-question-roundtrip | \
-      b26-business-output-roundtrip | \
       b31-author-reply-run-binding | \
       q3d-message-delivery-recovery | \
       au07-tooltrace-registry-redacted-io | \
-      e2e-01-readonly-tool-trace | \
-      e2e-01-replay-report | \
       au08-reading-projection-failure-recovery | \
       au11-quality-diagnosis-message-envelope | \
       au11-missing-workstate-policy | \
@@ -94,17 +89,12 @@ is_registered_native_slice() {
       ua01-agent-run-failed-log-join | \
       vs00g-trigger-c | \
       agentic-loop-budget-deviation-replan | \
-      p1-chapter-draft-generation | \
-      b28-whole-chapter-revision | \
       b29-existing-character-role-revision | \
       b30-chapter-renumber-roundtrip | \
       b30-volume-blueprint-kind-boundary | \
       b33-authoring-intent-judgment-reliability | \
       au03-context-read-failure | \
-      b27-request-source-native | \
-      au15-evidence-seeking-native | \
-      author-behavior-real-llm-subset | \
-      b87-r01-request-cost)
+      b87-r01-request-cost | b94-prepared-maintenance)
       return 0
       ;;
     *)
@@ -156,7 +146,6 @@ Usage:
 
 Implemented external UI driver slice ids:
   pr-smoke-core-reply
-  au01-ordinary-chat-two-turn-roundtrip
   au01-empty-message-guard
   au01-frame-validation-friendly-error
   au02-natural-exploration-no-slot-form
@@ -164,7 +153,6 @@ Implemented external UI driver slice ids:
   su01-local-secret-file-roundtrip
   au02-candidate-adoption-bridge
   b26-author-question-roundtrip
-  b26-business-output-roundtrip
   b31-author-reply-run-binding
   q3d-message-delivery-recovery
   b71-first-consumer
@@ -177,8 +165,6 @@ Implemented external UI driver slice ids:
   wr01-chapter-mission-before-prose
   wr02-planning-mission-before-outline
   au07-tooltrace-registry-redacted-io
-  e2e-01-readonly-tool-trace
-  e2e-01-replay-report
   au08-reading-projection-failure-recovery
   au11-quality-diagnosis-message-envelope
   au11-missing-workstate-policy
@@ -187,19 +173,15 @@ Implemented external UI driver slice ids:
   ua01-agent-run-failed-log-join
   vs00g-trigger-c
   agentic-loop-budget-deviation-replan
-  p1-chapter-draft-generation
-  b28-whole-chapter-revision
   b29-existing-character-role-revision
   b30-chapter-renumber-roundtrip
   b30-volume-blueprint-kind-boundary
   b33-authoring-intent-judgment-reliability
   au03-context-read-failure
-  b27-request-source-native
-  au15-evidence-seeking-native
-  author-behavior-real-llm-subset
   r17-auxiliary-inventory
   r17-auxiliary-summary
   b87-r01-request-cost
+  b94-prepared-maintenance
 
 Native capability probes:
   su01-keychain-webview-capability
@@ -267,6 +249,20 @@ if is_r17_auxiliary_slice "$SLICE_ID"; then
   fi
 fi
 
+if [[ "$SLICE_ID" == "b94-prepared-maintenance" ]]; then
+  if [[ "$SLICE_VERIFY_PROVIDER" != "splash" ]]; then
+    echo "B94 prepared maintenance requires an isolated live Splash route" >&2
+    exit 64
+  fi
+  B94_RUNTIME_ENV="$(node --input-type=module - "$PROJECT_ROOT/scripts/lib/native_ui/request_cost_runtime_recipe.mjs" <<'RECIPE'
+import { pathToFileURL } from "node:url";
+const { PREPARED_MAINTENANCE_PROFILE_ID, runtimeEnvLines } = await import(pathToFileURL(process.argv[2]).href);
+console.log(runtimeEnvLines(PREPARED_MAINTENANCE_PROFILE_ID).join("\n"));
+RECIPE
+)" || exit 1
+  while IFS= read -r assignment; do export "$assignment"; done <<<"$B94_RUNTIME_ENV"
+fi
+
 # R03 B29 候选正例沿既有 runtime recipe；mode 只属于外部 driver，产品不读取。
 if [[ -n "${B29_NATIVE_MODE:-}" ]]; then
   if [[ "$B29_NATIVE_MODE" != "r03-candidate" || "$SLICE_ID" != "b29-existing-character-role-revision" ||
@@ -313,9 +309,12 @@ if [[ "$SLICE_ID" != "su01-keychain-webview-capability" ]]; then
   fi
 fi
 
-# Fail before artifact allocation if a database-dependent scenario lacks
-# a live, human-approved run. Pure keychain capability needs no database.
-if [[ "$SLICE_ID" != "su01-keychain-webview-capability" ]]; then
+# B94 borrows the fixed existing development DB. Other scenarios remain
+# on their current explicitly approved resource path pending actual migration.
+NATIVE_DB_ENV=test
+if [[ "$SLICE_ID" == "b94-prepared-maintenance" ]]; then
+  NATIVE_DB_ENV=dev
+elif [[ "$SLICE_ID" != "su01-keychain-webview-capability" ]]; then
   novel_test_db_path >/dev/null || exit $?
 fi
 
@@ -360,7 +359,11 @@ LLM_LOG_DIR="$ARTIFACT_DIR/llm-calls"
 TAURI_SLICE_HOME="$ARTIFACT_DIR/tauri-home"
 mkdir -p "$APP_LOG_DIR" "$LLM_LOG_DIR" "$TAURI_SLICE_HOME"
 if [[ "$SLICE_ID" != "su01-keychain-webview-capability" ]]; then
-  NOVEL_DB_PATH="$(node "$PROJECT_ROOT/scripts/lib/database_resource.mjs" bind-native "$ARTIFACT_DIR")" || exit $?
+  if [[ "$NATIVE_DB_ENV" == "dev" ]]; then
+    NOVEL_DB_PATH="$(node "$PROJECT_ROOT/scripts/lib/database_resource.mjs" bind-development "$ARTIFACT_DIR")" || exit $?
+  else
+    NOVEL_DB_PATH="$(node "$PROJECT_ROOT/scripts/lib/database_resource.mjs" bind-native "$ARTIFACT_DIR")" || exit $?
+  fi
   export NOVEL_DB_PATH
 fi
 
@@ -504,7 +507,13 @@ TAURI_CONFIG_OVERRIDE=""
 
 prepare_test_db() {
   cd "$PROJECT_ROOT"
-  novel_test_db_prepare --quiet --root "$PROJECT_ROOT" --artifact "$ARTIFACT_DIR"
+  # Normal development, not the native runner, owns the borrowed DB's schema
+  # and lifetime. Do not migrate, allocate, copy or reset it here.
+  if [[ "$NATIVE_DB_ENV" == "dev" ]]; then
+    [[ -f "$NOVEL_DB_PATH" ]] || return 64
+  else
+    novel_test_db_prepare --quiet --root "$PROJECT_ROOT" --artifact "$ARTIFACT_DIR"
+  fi
 }
 
 cleanup() {
@@ -655,7 +664,7 @@ spawn_managed_native_driver() {
       node "$PROJECT_ROOT/scripts/native_au11_drive.mjs" "$ARTIFACT_DIR" >"$ARTIFACT_DIR/native-driver.log" 2>&1 &
       NATIVE_CUA_PID=$!
       ;;
-    au07-tooltrace-registry-redacted-io | e2e-01-readonly-tool-trace | e2e-01-replay-report)
+    au07-tooltrace-registry-redacted-io)
       node "$PROJECT_ROOT/scripts/native_au07_drive.mjs" "$ARTIFACT_DIR" >"$ARTIFACT_DIR/native-driver.log" 2>&1 &
       NATIVE_CUA_PID=$!
       ;;
@@ -683,10 +692,6 @@ spawn_managed_native_driver() {
       node "$PROJECT_ROOT/scripts/native_agent_budget_drive.mjs" "$ARTIFACT_DIR" >"$ARTIFACT_DIR/native-driver.log" 2>&1 &
       NATIVE_CUA_PID=$!
       ;;
-    p1-chapter-draft-generation)
-      node "$PROJECT_ROOT/scripts/native_p1_drive.mjs" "$ARTIFACT_DIR" >"$ARTIFACT_DIR/native-driver.log" 2>&1 &
-      NATIVE_CUA_PID=$!
-      ;;
     b29-existing-character-role-revision)
       node "$PROJECT_ROOT/scripts/native_b29_drive.mjs" "$ARTIFACT_DIR" >"$ARTIFACT_DIR/native-driver.log" 2>&1 &
       NATIVE_CUA_PID=$!
@@ -703,16 +708,8 @@ spawn_managed_native_driver() {
       node "$PROJECT_ROOT/scripts/native_au03_drive.mjs" "$ARTIFACT_DIR" >"$ARTIFACT_DIR/native-driver.log" 2>&1 &
       NATIVE_CUA_PID=$!
       ;;
-    b27-request-source-native)
-      node "$PROJECT_ROOT/scripts/native_b27_request_source_drive.mjs" "$ARTIFACT_DIR" >"$ARTIFACT_DIR/native-driver.log" 2>&1 &
-      NATIVE_CUA_PID=$!
-      ;;
-    au15-evidence-seeking-native)
-      node "$PROJECT_ROOT/scripts/native_au15_evidence_seeking_drive.mjs" "$ARTIFACT_DIR" >"$ARTIFACT_DIR/native-driver.log" 2>&1 &
-      NATIVE_CUA_PID=$!
-      ;;
-    author-behavior-real-llm-subset)
-      node "$PROJECT_ROOT/scripts/native_b71_behavior_drive.mjs" "$ARTIFACT_DIR" >"$ARTIFACT_DIR/native-driver.log" 2>&1 &
+    b94-prepared-maintenance)
+      node "$PROJECT_ROOT/scripts/native_b94_prepared_maintenance.mjs" drive "$ARTIFACT_DIR" >"$ARTIFACT_DIR/native-driver.log" 2>&1 &
       NATIVE_CUA_PID=$!
       ;;
     r17-auxiliary-inventory | r17-auxiliary-summary)
@@ -726,6 +723,9 @@ spawn_managed_native_driver() {
       elif is_b71_family_slice "$SLICE_ID"; then
         node "$PROJECT_ROOT/scripts/native_b71_drive.mjs" "$ARTIFACT_DIR" >"$ARTIFACT_DIR/native-driver.log" 2>&1 &
         NATIVE_CUA_PID=$!
+      else
+        echo "[tauri-slice-verify] $SLICE_ID requires a task-owned external driver; no managed driver" >&2
+        return 64
       fi
       ;;
   esac
@@ -891,16 +891,12 @@ fs.writeFileSync(
   ),
 );
 SECRET_VERIFY
-  elif [[ "$SLICE_ID" == "b26-business-output-roundtrip" ]]; then
-    node "$PROJECT_ROOT/scripts/native_business_evidence_check.mjs" "$ARTIFACT_DIR" "$APP_LOG_DIR"
   elif [[ "$SLICE_ID" == "au02-candidate-adoption-bridge" ]]; then
     node "$PROJECT_ROOT/scripts/native_au02_direction.mjs" verify "$ARTIFACT_DIR"
   elif [[ "$SLICE_ID" == "q3d-message-delivery-recovery" ]]; then
     node "$PROJECT_ROOT/scripts/native_q3d_delivery.mjs" verify "$ARTIFACT_DIR"
   elif [[ "$SLICE_ID" == "b31-author-reply-run-binding" ]]; then
     node "$PROJECT_ROOT/scripts/native_b31_evidence.mjs" verify "$ARTIFACT_DIR"
-  elif [[ "$SLICE_ID" == "b28-whole-chapter-revision" ]]; then
-    node "$PROJECT_ROOT/scripts/native_b28_evidence.mjs" verify "$ARTIFACT_DIR"
   elif [[ "$SLICE_ID" == "b30-chapter-renumber-roundtrip" || "$SLICE_ID" == "b30-volume-blueprint-kind-boundary" ]]; then
     node "$PROJECT_ROOT/scripts/native_b30_evidence.mjs" verify "$ARTIFACT_DIR"
   elif [[ "$SLICE_ID" == "b29-existing-character-role-revision" ]]; then
@@ -909,15 +905,9 @@ SECRET_VERIFY
     node "$PROJECT_ROOT/scripts/native_b33_evidence.mjs" verify "$ARTIFACT_DIR"
   elif [[ "$SLICE_ID" == "au03-context-read-failure" ]]; then
     node "$PROJECT_ROOT/scripts/native_au03_evidence.mjs" verify "$ARTIFACT_DIR"
-  elif [[ "$SLICE_ID" == "b27-request-source-native" ]]; then
-    node "$PROJECT_ROOT/scripts/native_b27_request_source_evidence.mjs" verify "$ARTIFACT_DIR"
-  elif [[ "$SLICE_ID" == "au15-evidence-seeking-native" ]]; then
-    node "$PROJECT_ROOT/scripts/native_au15_evidence_seeking_evidence.mjs" verify "$ARTIFACT_DIR"
-  elif [[ "$SLICE_ID" == "p1-chapter-draft-generation" ]]; then
-    node "$PROJECT_ROOT/scripts/native_p1_evidence.mjs" verify "$ARTIFACT_DIR"
   elif [[ "$SLICE_ID" == "au11-quality-diagnosis-message-envelope" || "$SLICE_ID" == "au11-missing-workstate-policy" ]]; then
     node "$PROJECT_ROOT/scripts/native_au11_evidence.mjs" verify "$ARTIFACT_DIR" "$SLICE_ID"
-  elif [[ "$SLICE_ID" == "au07-tooltrace-registry-redacted-io" || "$SLICE_ID" == "e2e-01-readonly-tool-trace" || "$SLICE_ID" == "e2e-01-replay-report" ]]; then
+  elif [[ "$SLICE_ID" == "au07-tooltrace-registry-redacted-io" ]]; then
     node "$PROJECT_ROOT/scripts/native_au07_evidence.mjs" verify "$ARTIFACT_DIR" "$SLICE_ID"
   elif [[ "$SLICE_ID" == "au12-correction-intent-roundtrip" ]]; then
     node "$PROJECT_ROOT/scripts/native_au12_evidence.mjs" verify "$ARTIFACT_DIR"
@@ -931,12 +921,14 @@ SECRET_VERIFY
     node "$PROJECT_ROOT/scripts/native_agent_budget_evidence.mjs" "$ARTIFACT_DIR"
   elif [[ "$SLICE_ID" == "q1c-adopted-content-revision" ]]; then
     node "$PROJECT_ROOT/scripts/native_q1c_evidence.mjs" verify "$ARTIFACT_DIR"
+  elif [[ "$SLICE_ID" == "b94-prepared-maintenance" ]]; then
+    node "$PROJECT_ROOT/scripts/native_b94_prepared_maintenance.mjs" verify "$ARTIFACT_DIR"
   elif is_r17_auxiliary_slice "$SLICE_ID"; then
     node "$PROJECT_ROOT/scripts/native_r17_auxiliary.mjs" verify "$ARTIFACT_DIR" "$SLICE_ID"
   elif [[ "$SLICE_ID" == "b87-r01-request-cost" ]]; then
     node "$PROJECT_ROOT/scripts/model_contracts/request_cost_baseline.mjs" verify "$ARTIFACT_DIR"
-  elif is_b71_family_slice "$SLICE_ID" || [[ "$SLICE_ID" == "author-behavior-real-llm-subset" ]]; then
-    if node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.exit(["confirmation","memory-detail","auto-maintenance","answer-mode"].includes(j.journey)?0:1)' "$ARTIFACT_DIR/native-b71-config.json" 2>/dev/null; then
+  elif is_b71_family_slice "$SLICE_ID"; then
+    if node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.exit(["confirmation","auto-maintenance","answer-mode"].includes(j.journey)?0:1)' "$ARTIFACT_DIR/native-b71-config.json" 2>/dev/null; then
       stop_owned_runtime || return $?
       sleep 1
     fi
@@ -1007,24 +999,21 @@ write_tauri_dev_config \
 case "$SLICE_ID" in
   b87-r01-request-cost) SEED_SCRIPT="scripts/seed_request_cost_work.exs" ;;
   au12-correction-intent-roundtrip) SEED_SCRIPT="scripts/seed_ca04_carry_gaps.exs" ;;
-  q1c-adopted-content-revision | b31-author-reply-run-binding | q3d-message-delivery-recovery | au11-missing-workstate-policy | au01-ordinary-chat-two-turn-roundtrip | agent-step-regate | agentic-loop-budget-deviation-replan)
+  q1c-adopted-content-revision | b31-author-reply-run-binding | q3d-message-delivery-recovery | au11-missing-workstate-policy | pr-smoke-core-reply | agent-step-regate | agentic-loop-budget-deviation-replan)
     SEED_SCRIPT=""
     ;;
+  b94-prepared-maintenance) SEED_SCRIPT="scripts/seed_b94_prepared_maintenance.exs" ;;
   r17-auxiliary-inventory) SEED_SCRIPT="scripts/seed_au14_fact_inventory.exs" ;;
   r17-auxiliary-summary) SEED_SCRIPT="scripts/seed_r17_auxiliary_summary.exs" ;;
   vs00g-trigger-c) SEED_SCRIPT="scripts/seed_vs00g_trigger_c.exs" ;;
-  p1-chapter-draft-generation | b26-business-output-roundtrip | ua01-agent-run-failed-log-join | au08-reading-projection-failure-recovery)
+  ua01-agent-run-failed-log-join | au08-reading-projection-failure-recovery)
     SEED_SCRIPT="scripts/seed_p1_chapter_draft_generation.exs"
     ;;
-  b27-request-source-native) SEED_SCRIPT="scripts/seed_b27_request_source.exs" ;;
-  au15-evidence-seeking-native) SEED_SCRIPT="scripts/seed_au15_evidence_seeking.exs" ;;
-  author-behavior-real-llm-subset) SEED_SCRIPT="scripts/seed_author_behavior_states.exs" ;;
-  b28-whole-chapter-revision) SEED_SCRIPT="scripts/seed_b28_whole_chapter_revision.exs" ;;
   b33-authoring-intent-judgment-reliability) SEED_SCRIPT="scripts/seed_b33_authoring_intent.exs" ;;
   au03-context-read-failure) SEED_SCRIPT="scripts/seed_au03_context_status.exs" ;;
   b30-chapter-renumber-roundtrip | b30-volume-blueprint-kind-boundary) SEED_SCRIPT="scripts/seed_b30_chapter_structure.exs" ;;
   b29-existing-character-role-revision) SEED_SCRIPT="scripts/seed_b29_character_role_revision.exs" ;;
-  e2e-01-readonly-tool-trace | e2e-01-replay-report | au07-tooltrace-registry-redacted-io)
+  au07-tooltrace-registry-redacted-io)
     SEED_SCRIPT="scripts/seed_e2e_01_readonly_tool_trace.exs"
     ;;
   au11-quality-diagnosis-message-envelope) SEED_SCRIPT="scripts/seed_au11_quality_diagnosis_message_envelope.exs" ;;
@@ -1042,7 +1031,7 @@ if [[ -n "${TAURI_NATIVE_SEED_SCRIPT:-}" ]]; then
 fi
 
 if [[ -n "$SEED_SCRIPT" ]]; then
-  MIX_ENV=test \
+  MIX_ENV="$NATIVE_DB_ENV" \
     P1_SCENE_PLAN_SEED=0 \
     mix run --eval ':ok = :io.setopts(:standard_io, encoding: :unicode)' \
       --require "$SEED_SCRIPT" >"$ARTIFACT_DIR/seed.log" 2>&1
@@ -1054,8 +1043,11 @@ LMSTUDIO_TIMEOUT_MS="${NOVEL_LMSTUDIO_TIMEOUT_MS:-300000}"
 
 # C8 只临时路由隔离后端；上游 Splash 不属于本 runner，绝不停止或改配置。
 start_owned_provider_stream_proxy() {
-  local mode="gate"
-  if [[ "$SLICE_ID" == "b87-r01-request-cost" && ( "${REQUEST_COST_LENGTH:-}" == "10" || "${REQUEST_COST_LENGTH:-}" == "20" ) ]]; then
+  local mode="gate" proxy_budget=()
+  if [[ "$SLICE_ID" == "b94-prepared-maintenance" ]]; then
+    mode="observe"
+    proxy_budget=(--max-upstream-requests 32)
+  elif [[ "$SLICE_ID" == "b87-r01-request-cost" && ( "${REQUEST_COST_LENGTH:-}" == "10" || "${REQUEST_COST_LENGTH:-}" == "20" ) ]]; then
     if [[ "${B71_AUTO_MAINTENANCE:-0}" == "1" ]]; then return 1; fi
     mode="observe"
   elif [[ "${B71_AUTO_MAINTENANCE:-0}" != "1" ]]; then return 0
@@ -1071,7 +1063,7 @@ start_owned_provider_stream_proxy() {
     echo "[tauri-slice-verify] refusing stale provider stream ready" >&2
     return 1
   fi
-  node "$PROJECT_ROOT/scripts/native_provider_stream_proxy.mjs" "$upstream" "$ARTIFACT_DIR" "$mode" >"$ARTIFACT_DIR/provider-stream-proxy.log" 2>&1 &
+  node "$PROJECT_ROOT/scripts/native_provider_stream_proxy.mjs" "$upstream" "$ARTIFACT_DIR" "$mode" ${proxy_budget[@]+"${proxy_budget[@]}"} >"$ARTIFACT_DIR/provider-stream-proxy.log" 2>&1 &
   PROVIDER_STREAM_PID=$!
   local deadline=$((SECONDS + 10))
   while (( SECONDS < deadline )); do
@@ -1120,7 +1112,7 @@ start_owned_backend() {
     else
       unset B71_PLANNING_CONTROL_DIR
     fi
-    MIX_ENV=test \
+    MIX_ENV="$NATIVE_DB_ENV" \
       PHOENIX_TEST_PORT="$PHOENIX_PORT" \
       PHOENIX_PORT="$PHOENIX_PORT" \
       LLM_LOG_DIR="$LLM_LOG_DIR" \
@@ -1128,7 +1120,7 @@ start_owned_backend() {
       SLICE_VERIFY_LLM_LOG_DIR="$LLM_LOG_DIR" \
       SLICE_VERIFY_PROVIDER="$SLICE_VERIFY_PROVIDER" \
       SLICE_VERIFY_RUNTIME_FACTS_PATH="$runtime_facts" \
-      SLICE_VERIFY_PROVIDER_LATENCY_MS="$([[ "$SLICE_ID" == "au01-ordinary-chat-two-turn-roundtrip" || "$SLICE_ID" == "pr-smoke-core-reply" ]] && echo 2500 || echo 0)" \
+      SLICE_VERIFY_PROVIDER_LATENCY_MS="$([[ "$SLICE_ID" == "pr-smoke-core-reply" ]] && echo 2500 || echo 0)" \
       SLICE_VERIFY_QUALITY_REVISION_RETRY="$B71_QUALITY_REVISION_RETRY" \
       SLICE_VERIFY_DEEPSEEK_HTTP_FIXTURE="$([[ "$SLICE_ID" == "su01-local-secret-file-roundtrip" ]] && echo 1 || echo 0)" \
       SLICE_VERIFY_WRITER_TIMEOUT="$([[ "$SLICE_ID" == "b71-authoring-transcript" && "$SLICE_VERIFY_PROVIDER" != "streaming_slice_verify" ]] && echo 1 || echo 0)" \
@@ -1151,7 +1143,7 @@ restart_owned_backend() {
 }
 
 RUNTIME_FACTS_PATH=""
-if [[ "$SLICE_ID" == "b87-r01-request-cost" || "$SLICE_ID" == "q3d-message-delivery-recovery" || "${B29_NATIVE_MODE:-}" == "r03-candidate" ]] ||
+if [[ "$SLICE_ID" == "b94-prepared-maintenance" || "$SLICE_ID" == "b87-r01-request-cost" || "$SLICE_ID" == "q3d-message-delivery-recovery" || "${B29_NATIVE_MODE:-}" == "r03-candidate" ]] ||
    [[ "$SLICE_ID" == "b71-authoring-planning" && "$SLICE_VERIFY_PROVIDER" == "slice_verify" ]] ||
    [[ ( "$SLICE_ID" == "b33-authoring-intent-judgment-reliability" || "$SLICE_ID" == "r17-auxiliary-inventory" ) && "$SLICE_VERIFY_PROVIDER" == "splash" ]] ||
    { [[ "$SLICE_VERIFY_PROVIDER" == "splash" ]] && is_b71_family_slice "$SLICE_ID"; }; then

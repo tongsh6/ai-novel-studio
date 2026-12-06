@@ -35,17 +35,4 @@ bash scripts/ai_static_scan.sh --static-only --top 10
 
 ## quality/（B41 证据基建）
 
-契约文件位于 `quality/acceptance/verdict-schema.json`（quality-verdict/v2）。本目录 verdict 相关文件：
-
-| 文件 | 角色 |
-|---|---|
-| `quality/verdict.mjs` | verdict v2 唯一生成/读取/校验实现：`buildVerdict`/`writeVerdict`/`readVerdict`/`validateVerdict`。缺 verdict.json、缺 status 或结构无效一律 evidence_missing，绝不默认 PASS；旧 summary.json 只算 artifact（legacy_summary=true）；拒绝用失败 verdict 静默覆盖已有 PASS。无外部依赖。 |
-| `quality/verdict_cli.mjs` | verdict v2 的 bash runner CLI：`read <artifact_dir>`（JSON，退出码 0 pass / 1 fail / 65 skipped / 67 evidence_missing / 69 not_run）、`write <artifact_dir> <json>`、`validate <file>`。 |
-## quality/（B42 模型行为与求证证据分层，2026-10-27）
-
-| 文件 | 角色 |
-|---|---|
-| `quality/evidence_chain.mjs` | B42 CP2 + §12：`quality-evidence-chain/v1`——Base refs、observations（outcome/source_revision/coverage）、observation→后续 provider call 顺序、used/unbound/unknown、preparation_outcome/stale_on_restore/replay 三态（`replay_status`）的归一化与集合校验；`quality-evidence-requirements/v1` 必需证据声明的归一化/校验与 `evaluateEvidenceCompleteness`；绑定/完整性判定与 artifact 记录读取；被 `release_layer.mjs`/CLI 消费。 |
-| `quality/native_run_manifest.mjs` + `quality/native_run_manifest_cli.mjs` | B42 CP3：`quality-native-run/v1`——原生 artifact 目录统一 run manifest（run/final/failure/scoped/checks/termination/native-transport/AX/DB snapshot/生产指纹）；final+failure 并存必须 fail，scoped 不外推全矩阵；CLI `scan <artifact-dir>`。 |
-| `quality/release_layer.mjs` + `quality/release_layer_cli.mjs` | B42 CP1 + §12：`quality-release-layer/v1`——release/release-real-llm 分层结果层（机制/模型行为分离、真实 provider PASS 反假绿、重复/保留措辞/失败分母、空 tier=not_run）；证据链一律重算、必需证据按声明逐维度判定（缺必需→evidence_missing，硬违规→fail）；CLI 读 artifact 记录的 evidence-chain/evidence-requirements 或 `--evidence-requirements`；被 `scripts/quality_accept.sh` 的 release tier 批次消费。 |
-
+参见 [quality/README](quality/README.md)。现役 manifest 校验、真实场景运行与原始证据完整性直接接线；结果以原生 `summary.json` 和实际执行退出码为准，通用 Verdict 生成/校验/归档体系已退役。

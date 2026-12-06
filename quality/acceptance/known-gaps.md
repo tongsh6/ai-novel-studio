@@ -4,17 +4,17 @@
 
 > 2026-10-31 C06 执行更新：作者已选择退役 APP 固定补候选目标；`au02-candidate-fallback-ui` 已从 registry/manifest 移除并进入下方 retired 表，替代证据为有效候选链 `au02-candidate-continuation`、坏协议友好失败链 `au01-frame-validation-friendly-error` 及 JudgmentProtocol 有界纠错单测。唯一执行来源见 [B40 §13](../../tasks/slices/B40-judgment-era-acceptance-reanchor.md#13-候选失败策略裁决材料)。
 
-本文件登记已经进入 manifest、但当前不能作为质量 gate 执行的场景。Known gap 不是通过状态，也不能进入 `pr-smoke`。
+本文件记录当前未闭合及历史退役的质量验收义务。当前注册与状态以场景 YAML 为准，业务责任以原任务为准。Known gap 不是通过状态。
 
-## 当前 blocked 场景（2026-10-27 B40 复核后）
+## 当前缺证义务（2026-12-06 W2）
 
-> 本表只列 registry 中 `status: blocked` 且仍需 gate 的场景；已正式退役对象见下方 `retired` 表，不在此重复。B40 目标场景的逐份结论见 [B40](../../tasks/slices/B40-judgment-era-acceptance-reanchor.md) §7–§10。
+当前 33 active、0 blocked、1 draft；旧三个实模 blocked 入口整族退役，不代表下列义务消失。
 
-| 场景 | 类型 | blocked 原因 | 触发 re-anchor |
+| 责任 | 类型 | 当前边界 | 恢复条件 |
 |---|---|---|---|
-| `author-behavior-real-llm-subset` | `credential_blocked` + 预注册窗口 | registry `status: blocked`：需要作者授权资源窗口 + B42 预注册/单槽卸载/model_behavior 证据链；未预注册不运行真实模型，stub 不代签语义 | 作者授权窗口 + B42 预注册后复跑；保持 release-real-llm gate 未启用 |
-| `b27-request-source-native` | `credential_blocked` + 复跑窗口 | registry `status: blocked`：真实模型 scoped evidence 已 PASS（cp3c），复跑依赖 Strata 单槽资源窗口/预注册；语义仅覆盖本批 M1/M2，不进入 nightly | 单槽窗口 + 预注册后按 B27 文档复跑 |
-| `au15-evidence-seeking-native` | `credential_blocked` + 人工复核 | registry `status: blocked`：scoped 机制/模型行为证据已执行（au15cp1a）；正式 A1/A2 须 D6-A setup（真实模型创作 + 外部页面采纳前置章节）与作者/指定评审语义裁决，复跑依赖单槽窗口/预注册 | D6-A setup + 单槽窗口 + 人工复核 |
+| B70 holdout | `reanchor_pending` + 资源授权 | 旧 Strata holdout 生成器/manifest 退役；冻结 corpus 与历史未执行分母保留 | 按 B70 原 holdout 选择与独立语义判据，复用现役 Splash/B71 预注册，实际批准资源后执行 |
+| B27 §9 M1/M2 | `reanchor_pending` | cp3c 历史 scoped evidence 保留；现请求结构、真实 memory 观察和来源不得以旧报告代签 | 现 B27/B94 供给与资格边界；按必要性核适格真实 B71 输入与 Why/零写证据 |
+| B39 AU15 A0/A1/A2 / D6-A | `evidence_missing` | au15cp1a 历史结果与 D6-A 第二章未完成事实保留；不恢复旧 Strata 专属脚手架 | 依 B39/B42 原判据、当前真实创作/采纳与观察回流入口，取得真实前置、冻结自然输入、独立评审及失败分母 |
 | `b26-author-question-roundtrip` 扩展故障/作用域义务 | `reanchor_pending` | 当前主输入三种回答、空白、显式新讨论、多问题分页恢复及相互隔离，标准原生批次已 PASS；原扩展 author_choice 丢回执、跨 run/跨作品/只读历史负例需按当前真实机制核定，不把旧固定 provider 调用数当准则。 | B87 R08/Q3D 关联恢复及后续消息身份/结果范围收口，复用当前原生入口，不重复本次已通过核心。 |
 
 登记批次：`tasks/slices/VS00D-G-GAP-RECONCILIATION.md`（2026-10-24）、B27 CP3c/CP3d-B 退役批次（2026-10-24）与 B40 复核批次（2026-10-27）；下一批开工前重扫差距台账时复核本表。
@@ -49,7 +49,7 @@
 | `e2e-01-full-chain` E4 `e2e-01-downgrade-real-page` | ~~`implementation_missing` + `reanchor_pending`~~ → **B40 CP3 已 retired** | 判断纪元后无 multi-step MicroPlan 生产者，action_scope 阈值静态不可达（B13B D7）；B40 正式退役并重指 E4 替代证据 `agent-step-regate`。 | 已关闭（替代证据 = `agent-step-regate` 当前 PASS + `gate_order_closure_test` 单测） |
 | E10 持久化闭环（e2e-01-full-chain 内） | `evidence_missing` | 无独立真实页面 artifact，只有局部 mix 证据；B41 CP3 按 evidence_missing 处理。 | AU-07 cross-reference 补真实页面证据；补前 aggregate 不 PASS |
 | `b27-natural-author-intent` / `b34-author-intent-corpus-fixtures` | 原 draft → **retired（2026-11-29，B87 现役验收收敛）** | B27 草案以已实现的角色主档案身份修订为能力缺口，复合场景/入口未实现且结构过时；B34 草案重复描述现有 ExUnit fixture，无独立 driver。均删除 manifest/registry，不再等待旧入口。 | B27 原自然语言义务及五个 known-gap 保留，按现 B33/B28/B29/B71/Q1C 等真实消费者及当前契约重锚；B34 现有确定性测试保留，不代实模。历史测量不改签，未证义务不销账。 |
-| 真实模型 pass verdict（所有 provider≠slice_verify） | `evidence_missing` | B41 CP4：真实 provider 的 pass 需 B42 模型行为证据；B41 不写 PASS verdict（读方 evidence_missing）。 | B42 CP1/CP2 |
+| 真实模型独立行为证据（所有 provider≠slice_verify） | `evidence_missing` | 现役 quality_accept 在实际运行后仍返回 67，不自动签收真实模型行为；按 B42 和实际原生证据独立审读，旧 Verdict 体系退役。 | B42 CP1/CP2 |
 
 ### 2026-10-27 B40 CP1 重锚结果（AU11）
 
@@ -157,3 +157,4 @@
 | 对象 | 类型 | 原因 | 替代/交接 |
 |---|---|---|---|
 | `au05-adoption-safety-freshness` | **retired** | 判断纪元 `propose_creative_directions` 工具 schema 只含 `title/pitch/tone_tags`（`apps/novel_application/lib/novel_application/judgment_tool_contract.ex`），`CandidateDirection` 由 `judgment_candidates/2` 恒置 `risk_hint: :low`（`dialogue_planning_service.ex`）；「高风险候选→require_confirmation」**无当前可达生产者**（2026-10-29 current-HEAD 实跑只得到 risk_hint=low 候选）。属产品契约漂移，不是稳定可复验链。 | 采纳安全仍由 `au04-*` 确认链、`au05-stale-conflict-cross-work-freshness`（stale/freshness）、`p1-chapter-overwrite-confirm` 覆盖；若产品需要「候选方向风险分级→确认」，需新 slice 由作者裁决（B40 只做验收重锚，不新造产品风险分类）。证据：`artifacts/b40-reanchor/logs/au05-adoption-safety-freshness.log`、`artifacts/slice-verify/au05-adoption-safety-freshness-tauri/`（failure 保留只读）。 |
+| `p1-chapter-draft-generation` | **retired（2026-12-06）** | 原专属真实模型驱动及二次证据设施过度独立、与现役创作主链漂移。 | WR01/B71/B28/Q3D 及现有直接产品测试承接相应独立义务；原生阅读前后态及目录选择/导出文件最新实证仍待实际验证，不冒充全覆盖，不复活旧 driver。共享 seed 和历史原件保留。 |

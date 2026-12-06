@@ -2,6 +2,7 @@ id: b71-authoring-transcript
 title: B71 CP4a：续行、原生创作与质量复核共享 canonical transcript
 tier: nightly
 surface: tauri
+status: active
 entrypoint: scripts/quality_accept.sh b71-authoring-transcript --surface tauri
 
 contract:

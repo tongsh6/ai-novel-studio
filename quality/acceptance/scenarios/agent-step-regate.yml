@@ -2,6 +2,7 @@ id: agent-step-regate
 title: 每个 AgentStep 重新经过 Orchestrator gate
 tier: nightly
 surface: tauri
+status: active
 entrypoint: scripts/quality_accept.sh agent-step-regate --surface tauri
 canonical_driver: ua01-agent-bounded-roster-to-character-design
 

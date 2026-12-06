@@ -2,6 +2,7 @@ id: b31-author-reply-run-binding
 title: B31 原生任务选择与不可变 steer 提交及桌面重传
 tier: nightly
 surface: tauri
+status: active
 default_provider: slice_verify
 entrypoint: bash scripts/quality_accept.sh b31-author-reply-run-binding --surface tauri
 contract:

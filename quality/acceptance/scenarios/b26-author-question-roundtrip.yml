@@ -2,6 +2,7 @@ id: b26-author-question-roundtrip
 title: B26 原生主输入问题回答与多问题分页恢复
 tier: nightly
 surface: tauri
+status: active
 default_provider: slice_verify
 entrypoint: scripts/quality_accept.sh b26-author-question-roundtrip --surface tauri
 contract:

@@ -2,6 +2,7 @@ id: au11-quality-diagnosis-message-envelope
 title: AI 引导式创作质量诊断（判断纪元普通回复来源/覆盖）
 tier: nightly
 surface: tauri
+status: active
 entrypoint: scripts/quality_accept.sh au11-quality-diagnosis-message-envelope --surface tauri
 
 contract:

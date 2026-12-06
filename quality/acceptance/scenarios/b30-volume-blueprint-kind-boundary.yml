@@ -2,6 +2,7 @@ id: b30-volume-blueprint-kind-boundary
 title: "B30：卷蓝图/卷章类型边界（Volume 设计态 vs Chapter 行）"
 tier: nightly
 surface: tauri
+status: active
 default_provider: slice_verify
 status_note: >-
   active（2026-10-25 CP4 注册；2026-10-27 补原生外部系统 UI 证据）：外部 Tauri runner 在真实工作台规划卷章/规划下一卷并

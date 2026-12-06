@@ -2,6 +2,7 @@ id: q3d-message-delivery-recovery
 title: Q3D 原生桌面消息重传身份与事实回执
 tier: nightly
 surface: tauri
+status: active
 default_provider: slice_verify
 entrypoint: scripts/quality_accept.sh q3d-message-delivery-recovery --surface tauri
 contract:

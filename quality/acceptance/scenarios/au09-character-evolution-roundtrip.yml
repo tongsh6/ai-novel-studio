@@ -2,6 +2,7 @@ id: au09-character-evolution-roundtrip
 title: 角色演化单事件原生交付与真实作者采纳
 tier: nightly
 surface: tauri
+status: active
 entrypoint: scripts/quality_accept.sh au09-character-evolution-roundtrip --surface tauri
 
 contract:

@@ -2,6 +2,7 @@ id: b71-authoring-profiles
 title: B71 CP4b：角色设计与前序判断共享 canonical transcript
 tier: nightly
 surface: tauri
+status: active
 entrypoint: scripts/quality_accept.sh b71-authoring-profiles --surface tauri
 
 contract:

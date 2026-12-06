@@ -1,7 +1,8 @@
 id: au07-tooltrace-registry-redacted-io
-title: ToolTrace registry snapshot 与 redacted I/O（判断纪元只读工具步）
+title: 只读工具、ToolTrace registry、redacted I/O 与 ReplayReport 六问
 tier: nightly
 surface: tauri
+status: active
 entrypoint: scripts/quality_accept.sh au07-tooltrace-registry-redacted-io --surface tauri
 
 contract:
@@ -10,6 +11,7 @@ contract:
   - docs/design/contracts/VS-02-tool-provenance-contract-pack.md
   - docs/design/contracts/VS-06-replay-surface-contract-pack.md
   - docs/design/adr/ADR-0014-trace-redaction-v3.md
+  - docs/design/adr/ADR-0013-decision-trace-v3.md
   - docs/design/adr/ADR-0017-replay-report-v3.md
   - tasks/slices/B40-judgment-era-acceptance-reanchor.md
 
@@ -19,6 +21,9 @@ invariants:
   - replay-report-built-from-persisted-trace-without-provider-call
   - readonly-tool-step-does-not-write-production-state
   - product-code-carries-no-acceptance-hook
+  - readonly-tool-step-runs-through-orchestrator-and-toolbox
+  - tool-trace-queryable-by-turn
+  - replay-report-answers-vs06-required-questions
 
 setup:
   seed: scripts/seed_e2e_01_readonly_tool_trace.exs
@@ -39,12 +44,7 @@ evidence:
     - websocket_frames
     - replay_api_response
     - screenshot
-  required_artifacts:
-    - artifacts/slice-verify/au07-tooltrace-registry-redacted-io-tauri/summary.json
-    - artifacts/slice-verify/au07-tooltrace-registry-redacted-io-tauri/app-log.json
-    - artifacts/slice-verify/au07-tooltrace-registry-redacted-io-tauri/ui-frames.json
-    - artifacts/slice-verify/au07-tooltrace-registry-redacted-io-tauri/trace-query.json
-    - artifacts/slice-verify/au07-tooltrace-registry-redacted-io-tauri/au07-tooltrace-registry-redacted-io-external-ui.png
+  artifact_dir: artifacts/slice-verify/au07-tooltrace-registry-redacted-io-tauri
 
 assertions:
   ui:
@@ -63,6 +63,12 @@ assertions:
     - readonly_roster_step_has_no_state_delta_or_artifact_refs
     - no_author_action_or_adoption_event
     - no_production_write
+    - orchestrator_allowed_low_risk_character_roster_tool
+    - context_characters_loaded_from_character_dossier
+    - toolbox_execute_character_roster_succeeded
+    - trace_repository_list_by_turn_returned_tool_trace_ref
+    - replay_report_answered_vs06_six_required_questions
+    - replay_report_chain_includes_frame_plan_decision_tool_and_turn_result
 
 anti_hooks:
   product_acceptance_logic_added: false

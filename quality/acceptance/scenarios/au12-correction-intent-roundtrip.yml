@@ -2,6 +2,7 @@ id: au12-correction-intent-roundtrip
 title: 作品档案立项修订与审读裁决回到对话及采纳边界
 tier: nightly
 surface: tauri
+status: active
 entrypoint: scripts/quality_accept.sh au12-correction-intent-roundtrip --surface tauri
 
 contract:

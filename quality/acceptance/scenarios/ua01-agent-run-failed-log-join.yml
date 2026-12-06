@@ -2,6 +2,7 @@ id: ua01-agent-run-failed-log-join
 title: 最终 run_failed 的 wire/app-log/DB 三源关联
 tier: nightly
 surface: tauri
+status: active
 entrypoint: scripts/quality_accept.sh ua01-agent-run-failed-log-join --surface tauri
 
 contract:

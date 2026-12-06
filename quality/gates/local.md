@@ -25,15 +25,13 @@ bash scripts/check_design_trace.sh
 
 ## Runtime Invariants
 
-完整集成门禁在批准的 owner 内执行 `bash scripts/ai_static_scan.sh --top 10` 或既有 task_done 完整模式；保留 I3/I1/I2/N-NARR/I-CACHE 五组运行时不变量。pre-commit 只执行 staged diff/快速前端合规检查，commit 成功不代签完整集成门禁。未批准时完整扫描仍完成无库检查并报告 DB 组 blocked，非零退出。
+完整集成门禁在批准的 owner 内执行 `bash scripts/ai_static_scan.sh --top 10`；保留 I3/I1/I2/N-NARR/I-CACHE 五组运行时不变量。pre-commit 只执行 staged diff/快速前端合规检查，commit 成功不代签完整集成门禁。未批准时完整扫描仍完成无库检查并报告 DB 组 blocked，非零退出。
 
 ## Scenario Acceptance
 
 ```bash
 bash scripts/quality_accept.sh --list
-bash scripts/quality_accept.sh --tier pr-smoke --surface tauri
-# 批次语义（B41 CP2）：仅桌面原生（surface=tauri），active-only；blocked 记 skipped+reason 不中止；汇总在
-# artifacts/quality-accept/batches/<...>/batch.json；退出码 0/1/65/66/67/69。
+# 依据当前任务选择具体场景；不运行通用 tier 批次。
 bash scripts/quality_accept.sh pr-smoke-core-reply --surface tauri
 ```
 

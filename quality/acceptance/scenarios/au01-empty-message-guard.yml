@@ -2,6 +2,7 @@ id: au01-empty-message-guard
 title: 空消息不会创建聊天 turn
 tier: nightly
 surface: tauri
+status: active
 entrypoint: scripts/quality_accept.sh au01-empty-message-guard --surface tauri
 
 contract:

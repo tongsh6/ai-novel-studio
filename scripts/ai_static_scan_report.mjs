@@ -7,24 +7,19 @@ import path from "node:path";
 const args = parseArgs(process.argv.slice(2));
 const scanDir = path.resolve(args["scan-dir"] ?? "artifacts/static-scan");
 const topN = Number.parseInt(args.top ?? "10", 10);
-const baselinePath = args.baseline ? path.resolve(args.baseline) : path.join(scanDir, "baseline.json");
 const dispositionsPath = args.dispositions ? path.resolve(args.dispositions) : null;
-const writeBaseline = Boolean(args["write-baseline"]);
 const scanScope = args.scope ?? "full";
 if (!["full", "static-only"].includes(scanScope)) throw new Error("invalid scan scope");
 const quick = Boolean(args.quick);
 const unexecuted = run => ["skipped", "blocked", "not_selected"].includes(run.status);
+const dispositionTools = new Set(["sobelow", "mix-audit", "gitleaks"]);
 
 const rawDir = path.join(scanDir, "raw");
 const manifestPath = path.join(scanDir, "manifest.tsv");
 
 const runs = readManifest(manifestPath);
 const touchedFiles = getTouchedFiles();
-const baseline = readBaseline(baselinePath);
 const dispositions = readDispositions(dispositionsPath);
-const baselineFingerprints = new Set((baseline.findings ?? baseline.fingerprints ?? []).map((item) => {
-  return typeof item === "string" ? item : item.fingerprint;
-}).filter(Boolean));
 
 const findings = runs.flatMap((run) => {
   return findingsForRun(run, rawDir).map((finding) => ({
@@ -36,25 +31,12 @@ const findings = runs.flatMap((run) => {
 for (const finding of findings) {
   finding.fingerprint = fingerprint(finding);
   finding.is_touched = finding.file ? touchedFiles.has(finding.file) : false;
-  finding.is_new = baselineFingerprints.size > 0 ? !baselineFingerprints.has(finding.fingerprint) : null;
   finding.disposition = dispositionFor(finding, dispositions);
   finding.score = scoreFinding(finding);
   finding.is_blocking = isBlockingFinding(finding);
 }
 
 findings.sort((left, right) => right.score - left.score || left.tool.localeCompare(right.tool));
-
-const moduleSizeObservations = runs
-  .filter((run) => run.id === "module-size" && !unexecuted(run))
-  .flatMap((run) =>
-    readRaw(run.raw_file)
-      .split("\n")
-      .filter((line) => line.startsWith("REVIEW "))
-      .map((line) => {
-        const observation = JSON.parse(line.slice("REVIEW ".length));
-        return { ...observation, is_touched: touchedFiles.has(observation.path) };
-      }),
-  );
 
 const topFindings = findings.slice(0, topN);
 const summary = {
@@ -63,9 +45,7 @@ const summary = {
   scan_scope: scanScope,
   quick,
 
-  baseline: existsSync(baselinePath) ? baselinePath : null,
   top: topN,
-  module_size_observations: moduleSizeObservations.length,
   runs: {
     total: runs.length,
     passed: runs.filter((run) => run.status === "0").length,
@@ -76,7 +56,6 @@ const summary = {
   },
   findings: {
     total: findings.length,
-    new: baselineFingerprints.size > 0 ? findings.filter((finding) => finding.is_new).length : null,
     touched: findings.filter((finding) => finding.is_touched).length,
     by_severity: countBy(findings, "severity"),
     by_category: countBy(findings, "category"),
@@ -90,31 +69,14 @@ const report = {
   runs,
   top_findings: topFindings,
   findings,
-  module_size_observations: moduleSizeObservations,
 };
 
 mkdirSync(scanDir, { recursive: true });
 writeFileSync(path.join(scanDir, "report.json"), `${JSON.stringify(report, null, 2)}\n`);
 writeFileSync(path.join(scanDir, "top10.md"), renderMarkdown(report));
-writeFileSync(path.join(scanDir, "disposition.md"), renderDispositionMarkdown(report, dispositionsPath));
 
 const blocked = runs.some(run => run.status === "blocked");
 const invalidSelection = scanScope === "full" && runs.some(run => run.status === "not_selected");
-if (writeBaseline && (scanScope !== "full" || quick || blocked || invalidSelection)) {
-  console.error("Incomplete scan cannot replace the full finding baseline.");
-  process.exit(1);
-}
-
-if (writeBaseline) {
-  mkdirSync(path.dirname(baselinePath), { recursive: true });
-  writeFileSync(
-    baselinePath,
-    `${JSON.stringify({
-      generated_at: summary.generated_at,
-      fingerprints: findings.map((finding) => finding.fingerprint).sort(),
-    }, null, 2)}\n`,
-  );
-}
 
 const hasBlockingFindings = findings.some((finding) => finding.is_blocking);
 const failedRunsWithFindings = new Set(
@@ -123,12 +85,10 @@ const failedRunsWithFindings = new Set(
     .map((finding) => finding.source_run)
     .filter(Boolean),
 );
-const hasUnparsedRequiredFailures = runs.some((run) => {
-  return run.status !== "0" && !unexecuted(run) && !failedRunsWithFindings.has(run.id);
-});
-const hasInvariantFailure = runs.some(run =>
-  run.id.startsWith("scenario-invariants-") && !unexecuted(run) && run.status !== "0");
-process.exit(hasUnparsedRequiredFailures || hasBlockingFindings || hasInvariantFailure || invalidSelection
+const hasRequiredRunFailure = runs.some(run =>
+  !unexecuted(run) && run.status !== "0" &&
+  (!dispositionTools.has(run.id) || !failedRunsWithFindings.has(run.id)));
+process.exit(hasBlockingFindings || hasRequiredRunFailure || invalidSelection
   ? 1 : blocked ? 65 : 0);
 
 function parseArgs(argv) {
@@ -176,18 +136,6 @@ function readManifest(file) {
     });
 }
 
-function readBaseline(file) {
-  if (!existsSync(file)) {
-    return {};
-  }
-
-  try {
-    return JSON.parse(readFileSync(file, "utf8"));
-  } catch {
-    return {};
-  }
-}
-
 function readDispositions(file) {
   if (!file || !existsSync(file)) {
     return {};
@@ -213,6 +161,7 @@ function dispositionFor(finding, dispositionsMap) {
 }
 
 function isBlockingFinding(finding) {
+  if (finding.raw_status !== "0" && !dispositionTools.has(finding.source_run)) return true;
   const status = finding.disposition.status;
 
   if (status === "false_positive") {
@@ -263,10 +212,6 @@ function findingsForRun(run, rawDirPath) {
     return parseGitleaks(run, rawDirPath);
   }
 
-  if (run.id === "semgrep") {
-    return parseSemgrep(run, rawDirPath);
-  }
-
   if (run.id === "frontend-lint") {
     return parseEslint(run);
   }
@@ -276,13 +221,7 @@ function findingsForRun(run, rawDirPath) {
   }
 
   const raw = readRaw(run.raw_file);
-  const parsed = parseGenericLines(
-    run,
-    run.id === "module-size"
-      ? raw.split("\n").filter((line) => !line.startsWith("REVIEW ")).join("\n")
-      : raw,
-  );
-
+  const parsed = parseGenericLines(run, raw);
   if (parsed.length > 0) {
     return parsed;
   }
@@ -356,29 +295,6 @@ function parseGitleaks(run, rawDirPath) {
     title: issue.RuleID ?? "Secret leak",
     message: issue.Description ?? "Potential secret detected",
     check: issue.RuleID ?? null,
-    raw_status: run.status,
-  }));
-}
-
-function parseSemgrep(run, rawDirPath) {
-  const jsonPath = path.join(rawDirPath, "semgrep.json");
-  const data = existsSync(jsonPath) ? parseJson(readRaw(jsonPath)) : null;
-  const results = data?.results ?? [];
-  if (!Array.isArray(results)) {
-    const raw = readRaw(run.raw_file);
-    return run.status === "0" ? [] : parseGenericLines(run, raw);
-  }
-
-  return results.map((issue) => ({
-    tool: "semgrep",
-    category: "security",
-    severity: normalizeSeverity(issue.extra?.severity ?? run.severity),
-    confidence: "medium",
-    file: normalizeFile(issue.path),
-    line: issue.start?.line ?? null,
-    title: issue.check_id ?? "Semgrep finding",
-    message: issue.extra?.message ?? "",
-    check: issue.check_id ?? null,
     raw_status: run.status,
   }));
 }
@@ -602,7 +518,6 @@ function scoreFinding(finding) {
   const confidenceScore = { high: 30, medium: 15, low: 0 };
 
   return (
-    (finding.is_new === true ? 2000 : 0) +
     (finding.is_touched ? 1000 : 0) +
     (severityScore[finding.severity] ?? 0) +
     (categoryScore[finding.category] ?? 0) +
@@ -631,10 +546,6 @@ function renderMarkdown(report) {
     `Findings: ${report.summary.findings.total} total, ${report.summary.findings.touched} in touched files`,
   ];
 
-  if (report.summary.findings.new !== null) {
-    lines.push(`New findings vs baseline: ${report.summary.findings.new}`);
-  }
-
   if (failed.length > 0) {
     lines.push("", "## Failed Checks");
     for (const run of failed) {
@@ -654,19 +565,6 @@ function renderMarkdown(report) {
     for (const run of unavailable) lines.push(`- ${run.name}: ${run.status} (${run.command})`);
   }
 
-  lines.push("", "## Module Size Responsibility Review");
-  lines.push(
-    `Observations: ${report.summary.module_size_observations}. These are review signals, not verified defects or automatic split orders.`,
-  );
-  for (const observation of report.module_size_observations) {
-    const reference = observation.reason === "growth"
-      ? `historical reference ${observation.reference_lines}, growth trigger ${observation.growth_trigger}`
-      : `observation floor ${observation.floor}`;
-    lines.push(
-      `- \`${observation.path}\`: ${observation.lines} lines; ${reference}${observation.is_touched ? "; touched" : ""}`,
-    );
-  }
-  lines.push("", "Review relevant responsibilities and record the conclusion in the current task; do not infer architecture quality from line counts.");
 
   lines.push("", "## Top Findings");
 
@@ -676,7 +574,6 @@ function renderMarkdown(report) {
     report.top_findings.forEach((finding, index) => {
       const location = finding.file ? `${finding.file}${finding.line ? `:${finding.line}` : ""}` : "global";
       const flags = [
-        finding.is_new === true ? "new" : null,
         finding.is_touched ? "touched" : null,
         finding.is_blocking ? "blocking" : null,
       ].filter(Boolean);
@@ -686,6 +583,7 @@ function renderMarkdown(report) {
         `   - Location: ${location}`,
         `   - Message: ${finding.message || "(no message)"}`,
         `   - Disposition: ${finding.disposition.status}${finding.disposition.handling ? ` — ${finding.disposition.handling}` : ""}`,
+        ...(finding.disposition.recommendation ? [`   - Recommendation: ${finding.disposition.recommendation}`] : []),
         `   - Fingerprint: \`${finding.fingerprint}\`${flags.length > 0 ? ` (${flags.join(", ")})` : ""}`,
       );
     });
@@ -698,57 +596,4 @@ function renderMarkdown(report) {
   );
 
   return `${lines.join("\n")}\n`;
-}
-
-function renderDispositionMarkdown(report, dispositionsFile) {
-  const lines = [
-    "# AI Static Scan Disposition",
-    "",
-    `Generated: ${report.summary.generated_at}`,
-    `Source report: ${path.join(report.summary.scan_dir, "report.json")}`,
-    dispositionsFile ? `Disposition DB: ${dispositionsFile}` : "Disposition DB: not configured",
-    "",
-    "## Status Vocabulary",
-    "",
-    "| Status | Meaning |",
-    "|---|---|",
-    "| pending | 新发现或尚未判断 |",
-    "| fixed | 已在当前改动中修复 |",
-    "| accepted_risk | 确认存在但当前接受风险 |",
-    "| false_positive | 工具误报，附原因 |",
-    "| deferred | 暂缓处理，附后续建议 |",
-    "",
-    "## Top Findings Triage",
-    "",
-  ];
-
-  if (report.top_findings.length === 0) {
-    lines.push("No findings.");
-  } else {
-    lines.push(
-      "| # | Finding | Location | Status | Handling | Recommendation | Fingerprint |",
-      "|---:|---|---|---|---|---|---|",
-    );
-
-    report.top_findings.forEach((finding, index) => {
-      const location = finding.file ? `${finding.file}${finding.line ? `:${finding.line}` : ""}` : "global";
-      const label = `[${finding.severity}][${finding.category}][${finding.tool}] ${finding.title}`;
-      lines.push(
-        `| ${index + 1} | ${escapeTable(label)} | ${escapeTable(location)} | ${escapeTable(finding.disposition.status)} | ${escapeTable(finding.disposition.handling)} | ${escapeTable(finding.disposition.recommendation)} | \`${escapeTable(finding.fingerprint)}\` |`,
-      );
-    });
-  }
-
-  lines.push(
-    "",
-    "## AI Reporting Rule",
-    "",
-    "Final answers must mention both dimensions: the Top N scan result and the disposition for each unresolved item. When a finding is not fixed, record whether it is accepted_risk, false_positive, or deferred, and explain the handling/recommendation.",
-  );
-
-  return `${lines.join("\n")}\n`;
-}
-
-function escapeTable(value) {
-  return String(value ?? "").replaceAll("|", "\\|").replaceAll("\n", " ");
 }

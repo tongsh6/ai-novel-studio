@@ -2,6 +2,7 @@ id: b71-authoring-pending
 title: "B71 CP4b：对话候选修订→作者采纳/放弃→恢复→新请求"
 tier: nightly
 surface: tauri
+status: active
 entrypoint: scripts/quality_accept.sh b71-authoring-pending --surface tauri
 
 contract:
