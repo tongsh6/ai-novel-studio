@@ -7,7 +7,6 @@
 # 固定原文在执行前声明；实际 ProviderOutput 与全部运行事件原样收集。
 # 输入 chunk 故意带 author 标记和叙述 delta，挑战真实生产投影的接受边界；
 # driver 不清洗它。接受前必须 developer，接受后的固定原文必须恰好交付一次。
-# 坏来源样本只挑战本 driver 的证据审计，不冒称生产 JP 执行过这些拒绝路径。
 # 本入口不覆盖 Planner/Writer、UI 来源交接或真实模型的自然语言质量。
 #
 # 报告：artifacts/scenario-invariants/n_narr.{md,json}
@@ -20,7 +19,6 @@ defmodule NNarrDriver do
   alias NovelCommon.Contracts.{ProviderEvent, ProviderOutput, ProviderRun}
 
   @narrative "先明确本章主角必须完成的目标，再检查冲突是否迫使他作出选择。\n对照标记：青石-NNARR-7C42。"
-  @template "系统已经自动整理了创作过程，请继续下一步。"
 
   def run do
     File.mkdir_p!("artifacts/scenario-invariants")
@@ -181,7 +179,6 @@ defmodule NNarrDriver do
     checked = Enum.map(narratives, &check_event(&1, run_id, provider_outputs))
     progress = Enum.filter(events, &(&1.event_type == :provider_progress))
     chunks = Enum.filter(progress, &(&1.payload[:provider_event_type] == :chunk))
-    counterexamples = check_counterexamples(run_id, provider_outputs)
 
     accepted_once? =
       case narratives do
@@ -219,8 +216,7 @@ defmodule NNarrDriver do
       provider_chunk_identity: chunk_identity?,
       chunks_precede_accepted_narrative: chunks_before_acceptance?,
       accepted_fixed_narrative_once: accepted_once?,
-      accepted_source_bound: checked != [] and Enum.all?(checked, &(&1.outcome == :pass)),
-      bad_evidence_rejected: Enum.all?(counterexamples, &(&1.outcome == :pass))
+      accepted_source_bound: checked != [] and Enum.all?(checked, &(&1.outcome == :pass))
     }
 
     failed = for {name, false} <- checks, do: name
@@ -236,8 +232,6 @@ defmodule NNarrDriver do
       expected_narrative: @narrative,
       checks: checks,
       checked: checked,
-      evidence_counterexamples: counterexamples,
-      counterexample_scope: "evidence audit only; not production JP rejection-path coverage",
       coverage: "profile_routing → judgment_loop_v1; not Planner/Writer or UI ownership",
       provider_output_count: map_size(provider_outputs),
       provider_outputs: provider_outputs,
@@ -288,76 +282,6 @@ defmodule NNarrDriver do
     }
   end
 
-  # 反例基线由事先声明的固定原文和注入边界捕获的原件独立建立，
-  # 不从实际 accepted 事件或被测 source constructor 生成期望。
-  defp check_counterexamples(run_id, provider_outputs) when map_size(provider_outputs) == 1 do
-    [{output_ref, output}] = Map.to_list(provider_outputs)
-    hash = :crypto.hash(:sha256, @narrative) |> Base.encode16(case: :lower)
-
-    source = %{
-      source_type: "provider_output",
-      provider_run_ref: output.provider_run_ref,
-      provider_call_ref: output.provider_call_ref,
-      provider_output_ref: output_ref,
-      source_hash: hash,
-      narrative_hash: hash,
-      source_byte_range: %{start: 0, length: byte_size(@narrative)}
-    }
-
-    evidence = %{
-      run_ref: run_id,
-      event_type: :judgment_decided,
-      sequence: 1,
-      payload: %{author_narrative: @narrative, author_narrative_source: source}
-    }
-
-    # 先确认独立合法样本能够通过，避免“一律拒绝”让全部反例虚假通过。
-    control = check_event(evidence, run_id, provider_outputs)
-
-    bad_sources = [
-      {:agent_observation, %{source | source_type: "agent_observation"}},
-      {:wrong_provider_run, %{source | provider_run_ref: "prun-nnarr-foreign"}},
-      {:wrong_provider_call, %{source | provider_call_ref: "pcall-nnarr-foreign"}},
-      {:missing_provider_output, %{source | provider_output_ref: "prun-nnarr-missing"}},
-      {:wrong_source_hash, %{source | source_hash: String.duplicate("0", 64)}},
-      {:wrong_narrative_hash, %{source | narrative_hash: String.duplicate("0", 64)}},
-      {:wrong_range, %{source | source_byte_range: %{start: 1, length: byte_size(@narrative)}}}
-    ]
-
-    bad_evidence =
-      Enum.map(bad_sources, fn {name, bad_source} ->
-        {name, put_in(evidence, [:payload, :author_narrative_source], bad_source)}
-      end) ++
-        [
-          {:wrong_agent_run, %{evidence | run_ref: "run-nnarr-foreign"}},
-          {:template_substitution, put_in(evidence, [:payload, :author_narrative], @template)}
-        ]
-
-    [
-      %{
-        name: :independent_valid_evidence,
-        expected: :accepted,
-        actual: control.outcome,
-        outcome: control.outcome,
-        reason: control.reason
-      }
-      | Enum.map(bad_evidence, fn {name, sample} ->
-          result = check_event(sample, run_id, provider_outputs)
-
-          %{
-            name: name,
-            expected: :rejected,
-            actual: result.outcome,
-            outcome: if(result.outcome == :fail, do: :pass, else: :fail),
-            reason: result.reason
-          }
-        end)
-    ]
-  end
-
-  defp check_counterexamples(_run_id, _provider_outputs),
-    do: [%{name: :captured_provider_output_required, outcome: :fail}]
-
   defp wait_until_terminal(events) do
     receive do
       {:agent_event, %{event_type: :run_completed} = event} ->
@@ -383,11 +307,6 @@ defmodule NNarrDriver do
       |> Enum.sort()
       |> Enum.map(fn {name, passed} -> "- #{name}: #{passed}" end)
 
-    counterexamples =
-      result
-      |> Map.get(:evidence_counterexamples, [])
-      |> Enum.map(fn item -> "- #{item.name}: #{item.outcome}" end)
-
     File.write!(
       path,
       Enum.join(
@@ -398,12 +317,11 @@ defmodule NNarrDriver do
           "- detail: #{result.detail}",
           "- provider_output_count: #{Map.get(result, :provider_output_count, 0)}",
           "- scope: profile_routing → judgment_loop_v1",
-          "- bad evidence cases audit evidence only; they do not prove production JP rejection paths",
           "- Planner/Writer, UI ownership and real-model language quality are not covered",
           "",
           "## Runtime Checks",
           ""
-        ] ++ checks ++ ["", "## Evidence Counterexamples", ""] ++ counterexamples,
+        ] ++ checks,
         "\n"
       ) <> "\n"
     )

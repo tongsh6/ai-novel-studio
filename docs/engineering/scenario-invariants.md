@@ -215,7 +215,7 @@ artifacts/scenario-invariants/
 ### 5.3 强制力
 
 - 五个 driver 由 `scripts/ai_static_scan.sh` 逐条执行（命令与顺序见该脚本）；任一非 0 退出即阻断
-- 仓库 `lefthook.yml` 的 pre-commit 跑 I3 和前端快速审计；I3 复用 `test_env.mjs` 与 `novel_test_db_prepare` 创建本次 owned 独立测试库，不借用作者数据或调用外部模型。安装好 Lefthook 的本地 Git hook 才会执行；CI 全量门禁不依赖本地 hook，也不据 hook 通过代签正式场景。
+- 仓库 `lefthook.yml` 的 pre-commit 执行 staged diff 与前端快速审计，五项运行时不变量仍是提交及完整门禁的独立义务，不能以 hook 通过代签。优先在已有开发库中使用 Sandbox 单连接回滚事务，按实际作品/会话隔离；场景 driver 只核已迁移 schema，不分配、迁移或回收借用库。确需独立库时由既有 `test_env` 在作者明确批准后分配/迁移，执行结束回收。N-NARR 只验证真实主链叙述、接受与来源绑定；不再构造伪验收证据测试 driver 自身。产品来源负例由现役 `AgentNarrativeSource` 直接测试承担。
 - CI 跑 I1+I2+I3 全量
 - I-CACHE-1（§8）由 `run_icache_prefix.exs` 在 CI 与静态扫描中强制，失败即阻断
 - 禁止用 `--no-verify`、`@scenario-invariant-disable` 注释或类似手段绕过
