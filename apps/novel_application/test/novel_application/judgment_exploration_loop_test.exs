@@ -1,6 +1,8 @@
 defmodule NovelApplication.JudgmentExplorationLoopTest do
   use ExUnit.Case, async: false
 
+  import Ecto.Query, only: [from: 2]
+
   alias Ecto.Adapters.SQL.Sandbox
   alias NovelAgent.Provider.Execution
   alias NovelApplication.AgentRunService
@@ -956,8 +958,8 @@ defmodule NovelApplication.JudgmentExplorationLoopTest do
     assert run.pending_artifact_refs == []
     refute Enum.any?(all_events, &(&1.event_type == :artifact_created))
     refute Enum.any?(all_events, &(&1.event_type == :run_completed))
-    assert Repo.aggregate(NovelPersistence.Schemas.Chapter, :count, :id) == 0
-    assert Repo.aggregate(NovelPersistence.Schemas.Draft, :count, :id) == 0
+    assert Repo.aggregate(from(c in Chapter, where: c.work_id == ^work.id), :count, :id) == 0
+    assert Repo.aggregate(from(d in Draft, where: d.work_id == ^work.id), :count, :id) == 0
   end
 
   # 判断循环替身：首轮读取作者点名的章，后续只沿真实观察的 ref/next_offset 续读。
