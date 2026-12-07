@@ -144,6 +144,33 @@ defmodule NovelCommon.RequestIR.Compaction do
     Enum.concat(groups)
   end
 
+  @doc "从该 checkpoint 的历史前缀派生原始消息目录；复用窗口的覆盖选择，不供应原文。"
+  def covered_sources(history, checkpoint) do
+    selection = selection([checkpoint])
+    covered = Enum.reject(history, &visible?(&1, selection))
+
+    calls =
+      for message <- covered,
+          %{type: "tool_call"} = block <- message.blocks,
+          into: %{},
+          do: {block.call_id, Map.take(block, [:call_id, :name])}
+
+    Enum.map(covered, fn message ->
+      observation_refs =
+        for %{type: "observation"} = block <- message.blocks,
+            payload <- RequestIR.observation_payloads(block),
+            ref <- Map.get(payload, :source_refs, []),
+            do: ref
+
+      %{
+        role: message.role,
+        locator: MessageCoverage.identity(message),
+        calls: Enum.map(exchange_ids(message), &Map.fetch!(calls, &1)),
+        source_refs: Enum.uniq(message.source_refs ++ observation_refs)
+      }
+    end)
+  end
+
   defp selection(messages) do
     blocks = Enum.flat_map(messages, &checkpoint_blocks/1)
     calls = MapSet.new(Enum.flat_map(blocks, &Map.get(&1.covers, :call_ids, [])))

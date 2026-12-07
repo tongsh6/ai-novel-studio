@@ -142,8 +142,8 @@ defmodule NovelCommon.RequestIR.Projection do
 
     "【应用数据 · checkpoint · 覆盖摘要】\n" <>
       Jason.encode!(descriptor) <>
-      "\n范围仅表示包围回合，不是精确选择器。按 read_request 分页读取完整整理记录；" <>
-      "历史覆盖坐标与 call_id 可用于定位原消息，不是当前材料资格或授权。\n"
+      "\n范围仅表示包围回合，不是精确选择器。按 read_request 分页读取原整理记录及 covered_sources；" <>
+      "目录 locator 定位原消息，不是已读原文、当前材料资格或授权。\n"
   end
 
   defp checkpoint_coverage_text(block, nil) do

@@ -247,40 +247,12 @@ defmodule NovelApplication.SessionHistory do
       when is_binary(run_id) and is_integer(sequence) and sequence > 0 do
     offset = Map.get(args, "offset", 0)
 
-    with true <- (is_integer(offset) and offset >= 0) || {:error, :invalid_history_offset},
-         %{} = row <-
-           Enum.find(
-             AuthoringSessionLog.fetch_session_messages(work_id, session_id),
-             fn message ->
-               ref = message.canonical_ref
-               ref.run_id == run_id and ref.run_sequence == sequence
-             end
-           ) || {:error, :history_message_not_found} do
-      text = public_history_text(row)
-      total = String.length(text)
-
-      if offset < total do
-        slice = String.slice(text, offset, @history_page_chars)
-        next = offset + String.length(slice)
-        next_offset = if next < total, do: next, else: nil
-
-        {:ok,
-         %{
-           status: if(next_offset, do: "partial", else: "ok"),
-           source_refs: [MessageCoverage.source_ref(row.canonical_ref)],
-           next_offset: next_offset,
-           content: %{
-             "tool" => "session_message_read",
-             "run_id" => run_id,
-             "run_sequence" => sequence,
-             "offset" => offset,
-             "total_chars" => total,
-             "summary" => slice
-           }
-         }}
-      else
-        {:error, :invalid_history_offset}
-      end
+    if is_integer(offset) and offset >= 0 do
+      work_id
+      |> AuthoringSessionLog.fetch_session_messages(session_id)
+      |> history_page(%{run_id: run_id, run_sequence: sequence}, offset)
+    else
+      {:error, :invalid_history_offset}
     end
   end
 
@@ -329,11 +301,54 @@ defmodule NovelApplication.SessionHistory do
 
   def read_history(_work_id, _session_id, _args), do: {:error, :invalid_history_query}
 
-  defp public_history_text(row) do
-    row
-    |> Map.take(~w(role provenance blocks source_refs base_refs versions))
-    |> Jason.encode!()
+  @doc "从已按会话顺序读取的存储行派生精确历史页；会话授权仍归 read_history/3。"
+  def history_page(rows, locator, offset) do
+    case Enum.split_while(rows, &(MessageCoverage.identity(&1) != locator)) do
+      {_prefix, []} ->
+        {:error, :history_message_not_found}
+
+      {prefix, [row | _]} ->
+        text = history_read_text(prefix, row)
+        total = String.length(text)
+
+        if offset < total do
+          slice = String.slice(text, offset, @history_page_chars)
+          next = offset + String.length(slice)
+          next_offset = if next < total, do: next, else: nil
+
+          {:ok,
+           %{
+             status: if(next_offset, do: "partial", else: "ok"),
+             source_refs: [MessageCoverage.source_ref(row.canonical_ref)],
+             next_offset: next_offset,
+             content: %{
+               "tool" => "session_message_read",
+               "run_id" => locator.run_id,
+               "run_sequence" => locator.run_sequence,
+               "offset" => offset,
+               "total_chars" => total,
+               "summary" => slice
+             }
+           }}
+        else
+          {:error, :invalid_history_offset}
+        end
+    end
   end
+
+  defp history_read_text(prefix, %{"role" => "checkpoint"} = row) do
+    sources =
+      Compaction.covered_sources(Enum.map(prefix, &hydrate_message/1), hydrate_message(row))
+
+    Jason.encode!(%{record: public_history_record(row), covered_sources: sources})
+  end
+
+  defp history_read_text(_prefix, row), do: public_history_text(row)
+
+  defp public_history_text(row), do: Jason.encode!(public_history_record(row))
+
+  defp public_history_record(row),
+    do: Map.take(row, ~w(role provenance blocks source_refs base_refs versions))
 
   # Stored JSON uses string keys. Restore only the structural keys consumed by
   # RequestIR; nested facts retain their original JSON values and bytes.

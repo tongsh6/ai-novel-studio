@@ -66,7 +66,8 @@ defmodule NovelApplication.AgentTools do
       },
       %{
         name: "session_message_read",
-        description: "在当前会话按 query 查找历史消息坐标，或用 run_id、run_sequence、offset 分页读取确切原文。目录命中不是已读原文。",
+        description:
+          "在当前会话按 query 查找历史消息坐标，或用 run_id、run_sequence、offset 分页读取确切原文。读取 checkpoint 返回原记录及 covered_sources 原始消息目录，locator 是精确读取坐标；目录不是已读原文。",
         input_schema: %{
           "type" => "object",
           "properties" => %{

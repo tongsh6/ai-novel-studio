@@ -484,16 +484,40 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert {:ok, %{transcript: ^transcript}} =
              NovelApplication.WorkSessionService.show(work_id, sid)
 
+    context = %{work_id: work_id, session_id: sid}
+
+    assert %{observation: directory, artifact: nil, question: nil} =
+             NovelApplication.AgentTools.execute(
+               "session_message_read",
+               %{"run_id" => id, "run_sequence" => 1},
+               "read-compaction-directory",
+               context
+             )
+
+    assert directory.status == "ok"
+    assert directory.source_refs == [%{ref: "session_message:#{id}:1", version: 1}]
+    refute directory.content["summary"] =~ marker
+
+    assert %{"covered_sources" => sources} = Jason.decode!(directory.content["summary"])
     old_observation = Enum.find(original, &(&1.role == "tool"))
     ref = old_observation.canonical_ref
 
-    assert {:ok, page} =
-             SessionHistory.read_history(work_id, sid, %{
-               "run_id" => ref.run_id,
-               "run_sequence" => ref.run_sequence
-             })
+    assert %{"locator" => locator} = Enum.find(sources, &(&1["role"] == "tool"))
+    assert locator == %{"run_id" => ref.run_id, "run_sequence" => ref.run_sequence}
+
+    assert %{observation: page, artifact: nil, question: nil} =
+             NovelApplication.AgentTools.execute(
+               "session_message_read",
+               locator,
+               "read-original",
+               context
+             )
 
     assert page.content["summary"] =~ marker
+
+    assert page.source_refs == [
+             %{ref: "session_message:#{ref.run_id}:#{ref.run_sequence}", version: 1}
+           ]
 
     assert "no_change" == compact_and_wait(scope)
     refute_received {:measured_original, _}
@@ -505,6 +529,7 @@ defmodule NovelApplication.AuthoringAgentTest do
       encoded = Jason.encode!(ir.messages)
       refute encoded =~ marker
       assert encoded =~ "查一下人物档案"
+      refute encoded =~ "\"covered_sources\":"
       assert encoded =~ "继续讨论"
       {:ok, %{content: "已继续创作。", tool_calls: []}}
     end)
