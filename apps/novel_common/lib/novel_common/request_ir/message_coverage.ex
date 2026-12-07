@@ -522,9 +522,21 @@ defmodule NovelCommon.RequestIR.MessageCoverage do
   defp work_material?(_message), do: false
 
   @doc "在调用方给定历史时点定位本 run 当前作者回合；不能借后续消息追溯授权。"
-  def current_turn_position(messages, owner) do
+  def current_turn_position(messages, %{operation_kind: "compaction", parent_turn_ref: nil}) do
+    messages
+    |> Enum.with_index()
+    |> Enum.filter(fn {message, _} ->
+      message.role == "user" and message.provenance == "author"
+    end)
+    |> List.last()
+    |> author_position()
+  end
+
+  def current_turn_position(messages, %{run_id: owner}) do
     messages |> authors_for(owner) |> List.last() |> author_position()
   end
+
+  def current_turn_position(_messages, _owner), do: {:error, :checkpoint_turn_range_unavailable}
 
   @doc "所有选中来源必须有真实作者归属，且不能属于 checkpoint 当时的当前回合。"
   def validate_turn_coverage(messages, selected, owner) do

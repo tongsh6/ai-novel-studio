@@ -32,7 +32,7 @@ defmodule NovelCommon.RequestIR.Compaction do
   作者输入、最近作者回合、活动/失败/待答 Run、混合文本或提案交换继续保留。
   """
   def readonly_checkpoint(
-        %RequestIR{messages: history, run: run},
+        %RequestIR{messages: history},
         %RequestIR{messages: supplied},
         keep_recent
       ) do
@@ -56,8 +56,7 @@ defmodule NovelCommon.RequestIR.Compaction do
               canonical_ref: %{run_id: owner, run_status: "completed"}
             } = message,
             %{role: "tool", canonical_ref: %{run_id: owner}}
-          ] <- Enum.chunk_every(supplied, 2, 1, :discard),
-          owner != run.run_id do
+          ] <- Enum.chunk_every(supplied, 2, 1, :discard) do
         %{message: message, index: Map.fetch!(positions, MessageCoverage.identity(message))}
       end
 
@@ -330,7 +329,7 @@ defmodule NovelCommon.RequestIR.Compaction do
   defp author_turn_ref(_message), do: nil
 
   defp validate_message(message, {history, covered_calls, covered_messages}) do
-    owner = get_in(message, [:canonical_ref, :run_id])
+    owner = Map.get(message, :canonical_ref)
 
     result =
       Enum.reduce_while(
@@ -350,7 +349,8 @@ defmodule NovelCommon.RequestIR.Compaction do
     end
   end
 
-  defp validate_checkpoint(block, messages, owner, covered_calls, covered_messages) do
+  defp validate_checkpoint(block, messages, reference, covered_calls, covered_messages) do
+    owner = if reference, do: reference.run_id
     covers = block.covers
     ids = Map.get(covers, :call_ids, [])
     references = Map.get(covers, :message_refs, [])
@@ -364,7 +364,7 @@ defmodule NovelCommon.RequestIR.Compaction do
            MessageCoverage.validate_turn_coverage(
              messages,
              selected ++ selected_exchange_sources(messages, ids),
-             owner
+             reference
            ),
          true <- Enum.all?(selected, &MessageCoverage.eligible?(&1, messages, owner)),
          :ok <- validate_omissions(block),

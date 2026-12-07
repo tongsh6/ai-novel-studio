@@ -119,6 +119,59 @@ defmodule NovelAgent.Provider.GatewayTest do
     end)
   end
 
+  test "count-only comparison freezes the real Splash route and never dispatches generation" do
+    provider = NovelAgent.Provider.Splash
+    old = Application.get_env(:novel_agent, provider)
+    original = TestRequestIR.selected(op_ir("原始较长窗口"))
+    candidate = TestRequestIR.selected(op_ir("精简窗口"))
+    test_pid = self()
+
+    Application.put_env(:novel_agent, provider,
+      endpoint: "http://localhost:9999/v1",
+      model: "count-model",
+      get_fn: fn url, _opts ->
+        assert url == "http://localhost:9999/v1/models"
+        {:ok, 200, %{"data" => [%{"id" => "count-model", "context_length" => 32_000}]}}
+      end,
+      http_fn: fn url, body, _opts ->
+        assert url == "http://localhost:9999/v1/chat/completions/count_tokens"
+        assert body.model == "count-model"
+        send(test_pid, {:count_body, body})
+        count = if Jason.encode!(body) =~ "原始较长窗口", do: 100, else: 60
+        {:ok, 200, %{"input_tokens" => count}}
+      end,
+      eventsource_fn: fn _, _, _, _ -> flunk("count-only must not dispatch generation") end
+    )
+
+    try do
+      assert {:ok, before, after_count} =
+               Gateway.measure_pair(original, candidate,
+                 provider: :splash,
+                 purpose: :conversation
+               )
+
+      assert before.status == :initialized
+      assert after_count.status == :initialized
+      assert before.metadata.request_capacity.input_tokens == 100
+      assert after_count.metadata.request_capacity.input_tokens == 60
+      assert before.model == after_count.model
+      assert_receive {:count_body, first}
+      assert_receive {:count_body, second}
+      assert first.model == second.model
+      assert first != second
+      refute_receive {:count_body, _}
+
+      assert {:error, :count_unavailable} =
+               Gateway.measure_pair(original, candidate, provider: :capturing)
+
+      refute_received {:captured_prompt, _}
+    after
+      if old,
+        do: Application.put_env(:novel_agent, provider, old),
+        else: Application.delete_env(:novel_agent, provider)
+    end
+  end
+
   describe "registered_providers/0" do
     test "returns production and explicitly test-registered providers" do
       providers = Gateway.registered_providers()

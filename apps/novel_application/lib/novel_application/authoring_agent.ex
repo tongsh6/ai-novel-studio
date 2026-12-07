@@ -33,6 +33,8 @@ defmodule NovelApplication.AuthoringAgent do
     :max_steps,
     :execution,
     :open_question,
+    :operation_kind,
+    :operation_result,
     :last_turn_result,
     goal_version: 1,
     status: "running",
@@ -78,22 +80,32 @@ defmodule NovelApplication.AuthoringAgent do
         max_steps: max_steps
       }
 
-      case DynamicSupervisor.start_child(
-             NovelApplication.AgentRunSupervisor,
-             {__MODULE__, init_args}
-           ) do
-        {:ok, pid} ->
-          state = GenServer.call(pid, :begin)
-
-          {:ok,
-           %{run_id: run_id, turn_id: turn_id, session_id: session_id, agent_run_state: state}}
-
-        {:error, {:already_started, _pid}} ->
-          {:error, :session_busy}
-
-        {:error, reason} ->
-          {:error, reason}
+      with {:ok, _pid, state} <- start_owner(init_args) do
+        {:ok, %{run_id: run_id, turn_id: turn_id, session_id: session_id, agent_run_state: state}}
       end
+    end
+  end
+
+  @doc "Start a count-only session operation using the same exclusive owner as authoring."
+  def start_compaction(work_id, session_id) do
+    with {:ok, session_id} <- resolve_session_id(work_id, session_id),
+         operation_id = ID.unique("compact"),
+         {:ok, pid, state} <-
+           start_owner(%{
+             run_id: operation_id,
+             work_id: work_id,
+             session_id: session_id,
+             operation_kind: :compaction
+           }) do
+      {:ok, %{operation_id: operation_id, pid: pid, state: state}}
+    end
+  end
+
+  defp start_owner(args) do
+    case DynamicSupervisor.start_child(NovelApplication.AgentRunSupervisor, {__MODULE__, args}) do
+      {:ok, pid} -> {:ok, pid, GenServer.call(pid, :begin)}
+      {:error, {:already_started, _pid}} -> {:error, :session_busy}
+      {:error, reason} -> {:error, reason}
     end
   end
 
@@ -199,10 +211,14 @@ defmodule NovelApplication.AuthoringAgent do
       reason: "author_cancelled"
     })
 
+    next = %{state | phase: "cancelling"}
+
     next =
-      %{state | phase: "cancelling"}
-      |> emit_event(:interrupt_requested, "正在停止本轮创作。", %{reason: "author_cancelled"})
-      |> broadcast_run_state()
+      if state.operation_kind == :compaction,
+        do: next,
+        else: emit_event(next, :interrupt_requested, "正在停止本轮创作。", %{reason: "author_cancelled"})
+
+    next = broadcast_run_state(next)
 
     {:reply, {:ok, run_state_dto(next)}, next}
   end
@@ -211,6 +227,9 @@ defmodule NovelApplication.AuthoringAgent do
     next = finalize_cancelled(state, :author_cancelled)
     {:stop, :normal, {:ok, run_state_dto(next)}, next}
   end
+
+  def handle_call({:steer, _text, _opts}, _from, %{operation_kind: :compaction} = state),
+    do: {:reply, {:error, :session_busy}, state}
 
   def handle_call({:steer, text, opts}, _from, %{status: "running", phase: phase} = state)
       when phase != "cancelling" do
@@ -297,6 +316,15 @@ defmodule NovelApplication.AuthoringAgent do
   # Only the run owner receives control commands and adopts results.
   # The linked Task owns physical execution; its monitor is the exit authority.
   @impl true
+  def handle_info(:execute_step, %{operation_kind: :compaction, execution: nil} = state) do
+    scope = run_scope(state)
+
+    {:noreply,
+     start_task(state, "compacting", fn token ->
+       SessionHistory.prepare_compaction(scope, AgentTools.specs(), token)
+     end)}
+  end
+
   def handle_info(:execute_step, %{status: "running", execution: nil} = state) do
     if state.step_count >= state.max_steps do
       {:stop, :normal, finalize_completed(state, "本轮先处理到这里。你可以继续提出创作要求。")}
@@ -372,6 +400,18 @@ defmodule NovelApplication.AuthoringAgent do
 
   # ── Core Native Tool-Calling Loop ─────────────────────────────
 
+  defp build_initial_state(%{operation_kind: :compaction} = args) do
+    {:ok,
+     %__MODULE__{
+       run_id: args.run_id,
+       work_id: args.work_id,
+       session_id: args.session_id,
+       operation_kind: :compaction,
+       phase: "compacting"
+     }
+     |> broadcast_run_state()}
+  end
+
   defp build_initial_state(args) do
     state = %__MODULE__{
       run_id: args.run_id,
@@ -397,21 +437,19 @@ defmodule NovelApplication.AuthoringAgent do
   defp start_execution(state) do
     owner = self()
     scope = run_scope(state)
+
+    start_task(%{state | step_count: state.step_count + 1}, "calling_model", fn token ->
+      messages = SessionHistory.load_messages(scope.work_id, scope.session_id)
+      ir = SessionHistory.build_request_ir(scope, messages, AgentTools.specs())
+      call_provider(ir, scope, token, owner)
+    end)
+  end
+
+  defp start_task(state, phase, fun) do
     {:ok, token} = CancellationToken.start_link(%{run_id: state.run_id})
+    task = Task.Supervisor.async(NovelApplication.BackgroundTaskSupervisor, fn -> fun.(token) end)
 
-    task =
-      Task.Supervisor.async(NovelApplication.BackgroundTaskSupervisor, fn ->
-        messages = SessionHistory.load_messages(scope.work_id, scope.session_id)
-        ir = SessionHistory.build_request_ir(scope, messages, AgentTools.specs())
-        call_provider(ir, scope, token, owner)
-      end)
-
-    %{
-      state
-      | execution: %{task: task, token: token, result: nil},
-        step_count: state.step_count + 1,
-        phase: "calling_model"
-    }
+    %{state | execution: %{task: task, token: token, result: nil}, phase: phase}
     |> broadcast_run_state()
   end
 
@@ -440,6 +478,36 @@ defmodule NovelApplication.AuthoringAgent do
     })
     |> broadcast_run_state()
   end
+
+  defp consume_execution(%{operation_kind: :compaction, phase: "cancelling"} = state, _result),
+    do: {:done, finish_compaction(state, "cancelled", "cancelled")}
+
+  defp consume_execution(%{operation_kind: :compaction} = state, {:ok, candidate}) do
+    scope = Map.put(run_scope(state), :expected_sequence, candidate.tail)
+
+    header = %{
+      status: "completed",
+      before_tokens: candidate.before_tokens,
+      after_tokens: candidate.after_tokens
+    }
+
+    case SessionHistory.persist_messages(scope, [candidate.message], header) do
+      {:ok, 1} -> {:done, finish_compaction(state, "completed", "compacted")}
+      {:error, reason} -> {:done, finalize_failed(state, reason)}
+    end
+  end
+
+  defp consume_execution(%{operation_kind: :compaction} = state, :none),
+    do: {:done, finish_compaction(state, "completed", "no_change")}
+
+  defp consume_execution(%{operation_kind: :compaction} = state, :unavailable),
+    do: {:done, finish_compaction(state, "completed", "count_unavailable")}
+
+  defp consume_execution(%{operation_kind: :compaction} = state, {:error, :count_unavailable}),
+    do: {:done, finish_compaction(state, "completed", "count_unavailable")}
+
+  defp consume_execution(%{operation_kind: :compaction} = state, {:error, reason}),
+    do: {:done, finalize_failed(state, reason)}
 
   defp consume_execution(%{phase: "cancelling"} = state, _result),
     do: {:done, finalize_cancelled(state, :author_cancelled)}
@@ -617,6 +685,9 @@ defmodule NovelApplication.AuthoringAgent do
     persist_transition(state, turn_result, messages, :run_completed, "本轮创作已结束。")
   end
 
+  defp finalize_cancelled(%{operation_kind: :compaction} = state, _reason),
+    do: finish_compaction(state, "cancelled", "cancelled")
+
   defp finalize_cancelled(state, reason) do
     text = Presenter.error_message(reason)
 
@@ -630,6 +701,16 @@ defmodule NovelApplication.AuthoringAgent do
       })
 
     persist_transition(state, turn_result, [], :run_cancelled, text)
+  end
+
+  defp finalize_failed(%{operation_kind: :compaction} = state, reason) do
+    LogEmit.emit(:authoring_agent, :compaction, :error, %{
+      operation_ref: state.run_id,
+      reason: inspect(reason)
+    })
+
+    result = if reason == :session_read_only, do: "session_read_only", else: "failed"
+    finish_compaction(state, "failed", result)
   end
 
   defp finalize_failed(state, reason) do
@@ -654,6 +735,22 @@ defmodule NovelApplication.AuthoringAgent do
   end
 
   # ── Helpers ───────────────────────────────────────────────────
+
+  defp finish_compaction(state, status, result) do
+    %{state | status: status, phase: status, operation_result: result}
+    |> broadcast_run_state()
+  end
+
+  defp run_scope(%{operation_kind: :compaction} = state) do
+    %{
+      work_id: state.work_id,
+      workspace_id: state.work_id,
+      session_id: state.session_id,
+      run_id: state.run_id,
+      parent_turn_ref: nil,
+      operation_kind: "compaction"
+    }
+  end
 
   defp run_scope(state) do
     %{
@@ -933,6 +1030,22 @@ defmodule NovelApplication.AuthoringAgent do
     Registry.dispatch(NovelApplication.AgentEventRegistry, {:workspace, work_id}, fn entries ->
       for {pid, _} <- entries, do: send(pid, message)
     end)
+  end
+
+  # run_id is the existing physical owner cursor. This state is an operation,
+  # never a creative run: there is no turn, goal, step or TurnResult.
+  defp run_state_dto(%{operation_kind: :compaction} = state) do
+    %{
+      "run_id" => state.run_id,
+      "operation_kind" => "compaction",
+      "state_sequence" => state.state_sequence,
+      "status" => state.status,
+      "phase" => state.phase,
+      "work_id" => state.work_id,
+      "session_id" => state.session_id,
+      "runtime_live" => state.status == "running",
+      "operation_result" => state.operation_result
+    }
   end
 
   defp run_state_dto(state) do

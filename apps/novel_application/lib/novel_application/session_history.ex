@@ -4,6 +4,7 @@ defmodule NovelApplication.SessionHistory do
   负责加载历史、构造最小可信底座（元原则 §2.4）、显式有界压缩与追加落库。
   """
 
+  alias NovelAgent.Provider.Gateway
   alias NovelApplication.{ContextPressure, ReadingProjectionService, WorkArchiveService}
   alias NovelCommon.RequestIR
   alias NovelCommon.RequestIR.{Compaction, MessageCoverage}
@@ -108,6 +109,52 @@ defmodule NovelApplication.SessionHistory do
     end
   end
 
+  @doc "Prepare a real idle-session compaction. No author turn or generation is dispatched."
+  def prepare_compaction(scope, tools, token) do
+    messages = load_messages(scope.work_id, scope.session_id)
+
+    # At idle the last actual author scope anchors the measured window only.
+    # It grants no execution: the new checkpoint belongs to this operation.
+    case Enum.find(Enum.reverse(messages), &(&1.role == "user" and &1.provenance == "author")) do
+      nil ->
+        :none
+
+      author ->
+        source = build_request_ir(author.canonical_ref, messages, tools)
+        tail = List.last(messages).canonical_ref
+
+        ref =
+          Map.merge(scope, %{
+            run_sequence: 1,
+            sequence: tail.sequence + 1,
+            run_status: "completed"
+          })
+
+        with {:ok, selected} <- RequestIR.select_supply(source),
+             {:ok, block} <- readonly_checkpoint(source, selected),
+             {:ok, message, candidate} <- replacement(source, block, ref),
+             {:ok, original, measured} <-
+               Gateway.measure_pair(selected, candidate,
+                 cancellation_token: token,
+                 purpose: :conversation,
+                 owner_refs:
+                   Map.take(scope, [:work_id, :session_id])
+                   |> Map.put(:operation_ref, scope.run_id)
+               ),
+             {:ok, _policy} <- ContextPressure.prepared(original),
+             {:ok, before} <- exact_count(original),
+             {:ok, _policy, after_count} <- replacement_policy(before, measured) do
+          {:ok,
+           %{
+             tail: tail.sequence,
+             message: message,
+             before_tokens: before,
+             after_tokens: after_count
+           }}
+        end
+    end
+  end
+
   defp preflight(source, selected, run, adopt) do
     case ContextPressure.prepared(run) do
       :unavailable ->
@@ -119,68 +166,73 @@ defmodule NovelApplication.SessionHistory do
       {:ok, policy} ->
         config = Application.get_env(:novel_application, :auto_maintenance)
 
-        if config[:enabled] and
-             (policy.maintenance_due? == true or policy.hard_status == :exceeded) and
-             match?(
-               %{quality: :exact, input_tokens: count} when is_integer(count),
-               run.metadata.request_capacity
-             ) do
-          case Compaction.readonly_checkpoint(source, selected, config[:keep_recent_turns]) do
-            {:ok, block} -> prepare_replacement(source, block, run, policy, adopt)
+        with true <-
+               config[:enabled] and
+                 (policy.maintenance_due? == true or policy.hard_status == :exceeded),
+             {:ok, before} <- exact_count(run) do
+          case readonly_checkpoint(source, selected) do
+            {:ok, block} -> prepare_replacement(source, block, before, policy, adopt)
             :none -> use_current(policy)
             {:error, reason} -> {:error, reason}
           end
         else
-          use_current(policy)
+          _ -> use_current(policy)
         end
     end
+  end
+
+  defp readonly_checkpoint(source, selected) do
+    config = Application.get_env(:novel_application, :auto_maintenance)
+    Compaction.readonly_checkpoint(source, selected, config[:keep_recent_turns])
   end
 
   defp use_current(%{hard_status: :exceeded}), do: {:error, :context_capacity_exceeded}
   defp use_current(policy), do: {:ok, %{context_pressure: policy}}
 
-  defp prepare_replacement(source, block, run, policy, adopt) do
+  defp prepare_replacement(source, block, before, policy, adopt) do
+    # The active owner already persisted its author input. Its snapshot tail
+    # belongs to that run, so no repeated owner lookup is necessary.
     tail = List.last(source.messages).canonical_ref
+    ref = %{tail | sequence: tail.sequence + 1, run_sequence: tail.run_sequence + 1}
 
-    owner =
-      source.messages
-      |> Enum.reverse()
-      |> Enum.find(&(&1.canonical_ref.run_id == source.run.run_id))
-      |> Map.fetch!(:canonical_ref)
-
-    ref = %{owner | sequence: tail.sequence + 1, run_sequence: owner.run_sequence + 1}
-    message = RequestIR.message(:checkpoint, :application, [block], %{canonical_ref: ref})
-    candidate_source = %{source | messages: source.messages ++ [message]}
-
-    with {:ok, candidate} <- RequestIR.select_supply(candidate_source) do
+    with {:ok, message, candidate} <- replacement(source, block, ref) do
       {:reprepare, candidate,
        fn measured ->
-         adopt_replacement(tail.sequence, message, run, measured, policy, adopt)
+         case replacement_policy(before, measured) do
+           {:ok, next_policy, _count} ->
+             with {:ok, 1} <- adopt.(tail.sequence, message) do
+               {:use_candidate, %{context_pressure: next_policy}, [message]}
+             end
+
+           {:error, reason} ->
+             {:error, reason}
+
+           _ ->
+             retain_original(policy)
+         end
        end}
     end
   end
 
-  defp adopt_replacement(tail, message, original, measured, policy, adopt) do
-    before = original.metadata.request_capacity.input_tokens
+  defp replacement(source, block, ref) do
+    message = RequestIR.message(:checkpoint, :application, [block], %{canonical_ref: ref})
+    candidate_source = %{source | messages: source.messages ++ [message]}
 
-    case ContextPressure.prepared(measured) do
-      {:ok, %{hard_status: hard} = next_policy} when hard != :exceeded ->
-        case measured.metadata.request_capacity do
-          %{quality: :exact, input_tokens: count} when is_integer(count) and count < before ->
-            # The run owner serializes adoption with author input and interruption.
-            with {:ok, 1} <- adopt.(tail, message) do
-              {:use_candidate, %{context_pressure: next_policy}, [message]}
-            end
+    with {:ok, candidate} <- RequestIR.select_supply(candidate_source),
+         do: {:ok, message, candidate}
+  end
 
-          _ ->
-            retain_original(policy)
-        end
+  defp exact_count(%{metadata: %{request_capacity: %{quality: :exact, input_tokens: count}}})
+       when is_integer(count), do: {:ok, count}
 
-      {:error, reason} ->
-        {:error, reason}
+  defp exact_count(_), do: :unavailable
 
-      _ ->
-        retain_original(policy)
+  defp replacement_policy(before, measured) do
+    with {:ok, policy} <- ContextPressure.prepared(measured),
+         {:ok, count} <- exact_count(measured) do
+      if policy.hard_status != :exceeded and count < before,
+        do: {:ok, policy, count},
+        else: :none
     end
   end
 

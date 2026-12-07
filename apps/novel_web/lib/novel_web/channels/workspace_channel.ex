@@ -214,7 +214,18 @@ defmodule NovelWeb.WorkspaceChannel do
           end
 
         "compact" ->
-          {:reply, {:error, %{reason: "上下文整理随实际创作请求执行；独立整理入口尚未启用。"}}, socket}
+          {work_id, session_id} = scope
+
+          case AuthoringAgent.start_compaction(work_id, session_id) do
+            {:ok, %{operation_id: id, pid: pid, state: state}} ->
+              # The initiating socket already has the authoritative start
+              # snapshot; bind it before queued terminal notifications arrive.
+              socket = socket |> watch_runtime(pid, id) |> deliver_snapshot(state, [])
+              {:reply, {:ok, %{received: true, operation_id: id}}, socket}
+
+            {:error, reason} ->
+              {:reply, {:error, %{reason: format_reason(reason)}}, socket}
+          end
 
         other ->
           {:reply, {:error, %{reason: "unsupported_command:#{other}"}}, socket}
@@ -363,28 +374,11 @@ defmodule NovelWeb.WorkspaceChannel do
   defp attach_runtime(socket, expected_run \\ nil, keep_terminal \\ false) do
     case AuthoringAgent.runtime_owner(scope(socket)) do
       {pid, run_id} when is_nil(expected_run) or expected_run == run_id ->
-        socket = clear_runtime_watch(socket)
-
-        cursor = %{
-          run_id: run_id,
-          monitor: Process.monitor(pid),
-          state_sequence: nil,
-          event_sequence: 0,
-          live: nil
-        }
-
-        socket = assign(socket, :runtime_cursor, cursor)
+        socket = watch_runtime(socket, pid, run_id)
 
         case AuthoringAgent.runtime_snapshot(pid) do
           %{state: state, events: events} ->
-            push(socket, "agent_runtime", %{kind: "snapshot", state: state, events: events})
-
-            assign(socket, :runtime_cursor, %{
-              cursor
-              | state_sequence: state["state_sequence"],
-                event_sequence: (List.last(events) || %{sequence: 0}).sequence,
-                live: state["runtime_live"]
-            })
+            deliver_snapshot(socket, state, events)
 
           {:error, reason} ->
             push(socket, "agent_control_error", %{reason: format_reason(reason)})
@@ -404,6 +398,29 @@ defmodule NovelWeb.WorkspaceChannel do
         # A notification from a previous owner cannot take over the current one.
         socket
     end
+  end
+
+  defp watch_runtime(socket, pid, run_id) do
+    socket
+    |> clear_runtime_watch()
+    |> assign(:runtime_cursor, %{
+      run_id: run_id,
+      monitor: Process.monitor(pid),
+      state_sequence: nil,
+      event_sequence: 0,
+      live: nil
+    })
+  end
+
+  defp deliver_snapshot(socket, state, events) do
+    push(socket, "agent_runtime", %{kind: "snapshot", state: state, events: events})
+
+    assign(socket, :runtime_cursor, %{
+      socket.assigns.runtime_cursor
+      | state_sequence: state["state_sequence"],
+        event_sequence: (List.last(events) || %{sequence: 0}).sequence,
+        live: state["runtime_live"]
+    })
   end
 
   defp clear_runtime_watch(socket) do

@@ -44,6 +44,40 @@ defmodule NovelWeb.WorkspaceChannelTest do
     assert_reply(ref, :ok, %{event: "pong", echo: %{"hello" => "world"}})
   end
 
+  test "empty manual compaction is a real owner operation, not an author turn or success receipt",
+       %{
+         socket: socket,
+         work: work,
+         session_id: session_id
+       } do
+    assert_push("agent_runtime", %{kind: "snapshot", state: nil, events: []})
+    ref = push(socket, "agent_command", %{"command" => "compact"})
+    assert_reply(ref, :ok, %{received: true, operation_id: id})
+
+    assert_push("agent_runtime", %{
+      kind: "snapshot",
+      state: %{"run_id" => ^id, "operation_kind" => "compaction", "runtime_live" => true},
+      events: []
+    })
+
+    assert_push(
+      "agent_runtime",
+      %{
+        kind: "state",
+        state: %{
+          "run_id" => ^id,
+          "operation_kind" => "compaction",
+          "runtime_live" => false,
+          "operation_result" => "no_change"
+        }
+      },
+      2_000
+    )
+
+    assert {:ok, %{transcript: []}} = WorkSessionService.show(work.id, session_id)
+    assert NovelPersistence.AuthoringSessionLog.fetch_segment(id) == nil
+  end
+
   test "commands cannot retarget a subscribed session", %{
     socket: socket,
     work: work,

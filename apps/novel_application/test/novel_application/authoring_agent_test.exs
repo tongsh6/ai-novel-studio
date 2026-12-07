@@ -439,6 +439,226 @@ defmodule NovelApplication.AuthoringAgentTest do
     assert AuthoringSessionLog.fetch_segment(started.run_id).header["status"] == "failed"
   end
 
+  test "manual compaction commits only a measured checkpoint and continues from the reduced window",
+       %{work: work} do
+    {scope, original, marker} = compaction_history(work)
+    {work_id, sid} = scope
+    {:ok, %{transcript: transcript}} = NovelApplication.WorkSessionService.show(work_id, sid)
+
+    # A provider without a count-only boundary must not generate instead.
+    assert "count_unavailable" == compact_and_wait(scope)
+    assert SessionHistory.load_messages(work_id, sid) == original
+
+    count_provider(fn _body -> {:ok, 200, %{"input_tokens" => 1000}} end)
+    assert "no_change" == compact_and_wait(scope)
+    assert SessionHistory.load_messages(work_id, sid) == original
+
+    test_pid = self()
+
+    count_provider(fn body ->
+      contains_original = Jason.encode!(body) =~ marker
+      send(test_pid, {:measured_original, contains_original})
+      {:ok, 200, %{"input_tokens" => if(contains_original, do: 2000, else: 1000)}}
+    end)
+
+    assert {:ok, %{operation_id: id, pid: pid}} = AuthoringAgent.start_compaction(work_id, sid)
+    assert "compacted" == await_compaction(id, pid)
+    assert_receive {:measured_original, true}
+    assert_receive {:measured_original, false}
+
+    committed = SessionHistory.load_messages(work_id, sid)
+    assert Enum.drop(committed, -1) == original
+
+    assert %{
+             role: "checkpoint",
+             canonical_ref: %{run_id: ^id, parent_turn_ref: nil, operation_kind: "compaction"}
+           } =
+             List.last(committed)
+
+    segment = AuthoringSessionLog.fetch_segment(id)
+    assert segment.parent_turn_ref == nil
+    assert segment.header["before_tokens"] == 2000
+    assert segment.header["after_tokens"] == 1000
+    assert segment.message_count == 1
+
+    assert {:ok, %{transcript: ^transcript}} =
+             NovelApplication.WorkSessionService.show(work_id, sid)
+
+    old_observation = Enum.find(original, &(&1.role == "tool"))
+    ref = old_observation.canonical_ref
+
+    assert {:ok, page} =
+             SessionHistory.read_history(work_id, sid, %{
+               "run_id" => ref.run_id,
+               "run_sequence" => ref.run_sequence
+             })
+
+    assert page.content["summary"] =~ marker
+
+    assert "no_change" == compact_and_wait(scope)
+    refute_received {:measured_original, _}
+    assert SessionHistory.load_messages(work_id, sid) == committed
+
+    Application.put_env(:novel_agent, :provider, default: :stub)
+
+    Stub.set_handler(fn ir ->
+      encoded = Jason.encode!(ir.messages)
+      refute encoded =~ marker
+      assert encoded =~ "查一下人物档案"
+      assert encoded =~ "继续讨论"
+      {:ok, %{content: "已继续创作。", tool_calls: []}}
+    end)
+
+    assert {:ok, next} = run_turn(%{work_id: work_id, session_id: sid, text: "继续创作"})
+    assert next.turn_result["status"] == "completed"
+  end
+
+  test "manual compaction releases ownership after cancellation and cannot commit into an exited session",
+       %{work: work} do
+    {scope, original, marker} = compaction_history(work)
+    {work_id, sid} = scope
+    test_pid = self()
+
+    count_provider(fn body ->
+      if Jason.encode!(body) =~ marker do
+        send(test_pid, {:count_waiting, self()})
+
+        receive do
+          :finish_count -> {:ok, 200, %{"input_tokens" => 2000}}
+        after
+          5000 -> flunk("count-only test did not release its request")
+        end
+      else
+        {:ok, 200, %{"input_tokens" => 1000}}
+      end
+    end)
+
+    assert {:ok, %{operation_id: id, pid: pid}} = AuthoringAgent.start_compaction(work_id, sid)
+    assert_receive {:count_waiting, counter}, 2000
+    counter_ref = Process.monitor(counter)
+    assert {:error, :session_busy} = AuthoringAgent.start_compaction(work_id, sid)
+
+    assert {:error, :session_busy} =
+             AuthoringAgent.start_turn(%{work_id: work_id, session_id: sid, text: "继续"})
+
+    assert {:ok, _} = AuthoringAgent.cancel(id, scope)
+    assert "cancelled" == await_compaction(id, pid)
+    assert_receive {:DOWN, ^counter_ref, :process, ^counter, _}, 2000
+    assert AuthoringAgent.runtime_owner(scope) == nil
+    assert AuthoringSessionLog.fetch_segment(id) == nil
+    assert SessionHistory.load_messages(work_id, sid) == original
+
+    assert {:ok, %{operation_id: next_id, pid: next_pid}} =
+             AuthoringAgent.start_compaction(work_id, sid)
+
+    assert_receive {:count_waiting, next_counter}, 2000
+    assert {:ok, _} = NovelApplication.WorkSessionService.create(work_id, %{title: "新的创作会话"})
+    send(next_counter, :finish_count)
+    assert "session_read_only" == await_compaction(next_id, next_pid)
+    assert AuthoringSessionLog.fetch_segment(next_id) == nil
+    assert SessionHistory.load_messages(work_id, sid) == original
+    assert {:error, :session_read_only} = AuthoringAgent.start_compaction(work_id, sid)
+  end
+
+  defp compaction_history(work) do
+    old = Application.get_env(:novel_application, :auto_maintenance)
+    old_splash = Application.get_env(:novel_agent, NovelAgent.Provider.Splash)
+
+    on_exit(fn ->
+      Application.put_env(:novel_application, :auto_maintenance, old)
+
+      if old_splash,
+        do: Application.put_env(:novel_agent, NovelAgent.Provider.Splash, old_splash),
+        else: Application.delete_env(:novel_agent, NovelAgent.Provider.Splash)
+    end)
+
+    Application.put_env(:novel_application, :auto_maintenance,
+      enabled: false,
+      keep_recent_turns: 1
+    )
+
+    marker = "只有旧人物查阅才能取得的完整材料"
+
+    {:ok, _} =
+      adopt_fixture(work.id, %{
+        artifact_type: "character_seed",
+        payload: %{"name" => "沈砚", "summary" => marker}
+      })
+
+    Stub.set_handler(fn ir ->
+      if "compact-old-read" in NovelCommon.RequestIR.call_ids(ir.messages) do
+        {:ok, %{content: "人物档案已查阅。", tool_calls: []}}
+      else
+        {:ok,
+         %{
+           content: "",
+           tool_calls: [
+             %{
+               id: "compact-old-read",
+               name: "read_archive",
+               arguments: %{"facet" => "characters"}
+             }
+           ]
+         }}
+      end
+    end)
+
+    assert {:ok, first} = run_turn(%{work_id: work.id, text: "查一下人物档案"})
+    scope = {work.id, first.session_id}
+    await_idle(scope)
+
+    Stub.set_handler(fn _ir -> {:ok, %{content: "继续讨论。", tool_calls: []}} end)
+    assert {:ok, _} = run_turn(%{work_id: work.id, session_id: first.session_id, text: "继续讨论"})
+    await_idle(scope)
+
+    messages = SessionHistory.load_messages(work.id, first.session_id)
+    assert Enum.any?(messages, &(&1.role == "tool" and Jason.encode!(&1) =~ marker))
+    {scope, messages, marker}
+  end
+
+  defp count_provider(count) do
+    Application.put_env(:novel_agent, :provider, default: :splash)
+
+    Application.put_env(:novel_agent, NovelAgent.Provider.Splash,
+      endpoint: "http://localhost:9999/v1",
+      model: "count-model",
+      get_fn: fn "http://localhost:9999/v1/models", _ ->
+        {:ok, 200, %{"data" => [%{"id" => "count-model", "context_length" => 32_000}]}}
+      end,
+      http_fn: fn "http://localhost:9999/v1/chat/completions/count_tokens", body, _ ->
+        count.(body)
+      end,
+      eventsource_fn: fn _, _, _, _ -> flunk("manual compaction must not generate") end
+    )
+  end
+
+  defp compact_and_wait({work_id, sid}) do
+    assert {:ok, %{operation_id: id, pid: pid}} = AuthoringAgent.start_compaction(work_id, sid)
+    await_compaction(id, pid)
+  end
+
+  defp await_compaction(id, pid) do
+    monitor = Process.monitor(pid)
+
+    assert_receive {:agent_run_state,
+                    %{"run_id" => ^id, "runtime_live" => false, "operation_result" => result}},
+                   5000
+
+    assert_receive {:DOWN, ^monitor, :process, ^pid, _}, 2000
+    result
+  end
+
+  defp await_idle(scope) do
+    case AuthoringAgent.runtime_owner(scope) do
+      nil ->
+        :ok
+
+      {pid, _} ->
+        ref = Process.monitor(pid)
+        assert_receive {:DOWN, ^ref, :process, ^pid, _}, 2000
+    end
+  end
+
   defp run_turn(params) do
     assert {:ok, started} = AuthoringAgent.start_turn(params)
     turn_id = started.turn_id

@@ -38,7 +38,6 @@ defmodule NovelPersistence.Schemas.AuthoringRunSegment do
     :workspace_id,
     :work_id,
     :session_id,
-    :parent_turn_ref,
     :header,
     :message_count,
     :format_version
@@ -47,7 +46,7 @@ defmodule NovelPersistence.Schemas.AuthoringRunSegment do
   @doc false
   def changeset(row, attrs) do
     row
-    |> cast(attrs, @required_fields ++ [:first_sequence, :last_sequence])
+    |> cast(attrs, @required_fields ++ [:parent_turn_ref, :first_sequence, :last_sequence])
     |> validate_required(@required_fields)
     |> validate_length(:run_id, min: 1)
     |> validate_length(:workspace_id, min: 1)
@@ -59,8 +58,14 @@ defmodule NovelPersistence.Schemas.AuthoringRunSegment do
 
   defp validate_header_map(changeset) do
     case get_field(changeset, :header) do
-      header when is_map(header) -> changeset
-      _ -> add_error(changeset, :header, "must be a map")
+      %{"operation_kind" => "compaction"} ->
+        changeset
+
+      header when is_map(header) ->
+        validate_required(changeset, [:parent_turn_ref])
+
+      _ ->
+        add_error(changeset, :header, "must be a map")
     end
   end
 end

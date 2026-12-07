@@ -77,6 +77,91 @@ defmodule NovelCommon.RequestIR.CompactionTest do
     assert :none = Compaction.readonly_checkpoint(next_source, after_fold, 1)
   end
 
+  test "idle compaction has its own operation identity and protects the last actual author turn" do
+    exchange = fn owner ->
+      id = owner <> "-read"
+
+      [
+        RequestIR.message(
+          :assistant,
+          :model,
+          [RequestIR.tool_call_block("read_chapter", %{}, id)],
+          %{
+            canonical_ref: coordinate(owner, 3, "completed")
+          }
+        ),
+        RequestIR.message(
+          :tool,
+          :tool_result,
+          [
+            RequestIR.observation_block(id, %{
+              source_refs: ["chapter:real"],
+              content: %{"text" => "原章"}
+            })
+          ],
+          %{canonical_ref: coordinate(owner, 4, "completed")}
+        )
+      ]
+    end
+
+    messages =
+      [
+        scope("old", 1, "completed", 1, "旧范围"),
+        text_message("old", 2, "user", "author", @author, "completed", [%{ref: "turn-old"}])
+      ] ++
+        exchange.("old") ++
+        [
+          scope("latest", 1, "completed", 1, "最后真实范围"),
+          text_message("latest", 2, "user", "author", "继续原来的创作。", "completed", [
+            %{ref: "turn-latest"}
+          ])
+        ] ++ exchange.("latest")
+
+    source = %{
+      ir(messages)
+      | context_scope: :session,
+        run: RequestIR.run_envelope(coordinate("latest", 2, "completed"))
+    }
+
+    assert {:ok, selected} = RequestIR.select_supply(source)
+    assert {:ok, block} = Compaction.readonly_checkpoint(source, selected, 1)
+    assert block.covers.call_ids == ["old-read"]
+
+    operation =
+      %{coordinate("compact-op", 1, "completed") | parent_turn_ref: nil}
+      |> Map.put(:operation_kind, "compaction")
+
+    assert RequestIR.session_scope(operation) == :session
+
+    checkpoint =
+      RequestIR.message(:checkpoint, :application, [block], %{canonical_ref: operation})
+
+    next = %{source | messages: messages ++ [checkpoint]}
+
+    assert {:ok, reduced} = RequestIR.select_supply(next)
+    assert RequestIR.call_ids(reduced.messages) == ["latest-read"]
+
+    assert Enum.filter(reduced.messages, &(&1.role == "user")) ==
+             Enum.filter(messages, &(&1.role == "user"))
+
+    assert :none = Compaction.readonly_checkpoint(next, reduced, 1)
+
+    covers = %{call_ids: ["latest-read"], message_refs: [], turn_range: "turn-latest"}
+    {refs, versions} = Compaction.evidence(messages, covers)
+    forbidden = RequestIR.checkpoint_block(covers, Enum.uniq(refs), versions, ["原文可回查"], "整理")
+
+    invalid =
+      RequestIR.message(:checkpoint, :application, [forbidden], %{canonical_ref: operation})
+
+    assert {:error, :checkpoint_current_turn_protected} =
+             RequestIR.select_supply(%{source | messages: messages ++ [invalid]})
+
+    fake = %{checkpoint | canonical_ref: Map.delete(operation, :operation_kind)}
+
+    assert {:error, :checkpoint_turn_range_unavailable} =
+             RequestIR.select_supply(%{source | messages: messages ++ [fake]})
+  end
+
   test "退役摘要协议不参与合法覆盖或三 wire，原作者及历史字节不变" do
     for raw <- [
           ~s({"version":"authoring-discussion-summary/v1","entries":[{"source_index":0,"summary":"旧讨论","retained_obligations":[]}]}),

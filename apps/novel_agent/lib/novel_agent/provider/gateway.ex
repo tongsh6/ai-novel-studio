@@ -222,16 +222,48 @@ defmodule NovelAgent.Provider.Gateway do
         params \\ InferenceParams.new(),
         opts \\ []
       ) do
-    system_identity_ref = SystemIdentity.identity_ref()
-
     provider_name = Keyword.get(opts, :provider, default_provider())
-
     route = execution_route(provider_name, model, opts)
-    model_name = route_model_name(route)
+    ctx = request_context(provider_name, route, ir, opts)
+    started = System.monotonic_time(:millisecond)
 
+    LogContext.with_provider_call(ctx.provider_call_ref, ctx.provider_run_id, nil, fn ->
+      LogEmit.emit(:provider_gateway, :complete, :start, %{
+        provider: provider_name,
+        model: ctx.model_name,
+        purpose: ctx.purpose,
+        route_hint: Keyword.get(opts, :route_hint)
+      })
+
+      execution = execute_admitted(route, ir, params, bind_request_preflight(ctx, opts), opts)
+      emit_provider_execution_result(provider_name, ctx.model_name, execution, started)
+      execution
+    end)
+  end
+
+  @doc "Measure two selected windows on one frozen route without dispatching generation."
+  def measure_pair(
+        %RequestIR{supply: %{}} = original,
+        %RequestIR{supply: %{}} = candidate,
+        opts \\ []
+      ) do
+    provider_name = Keyword.get(opts, :provider, default_provider())
+    route = execution_route(provider_name, Keyword.get(opts, :model), opts)
+    params = Keyword.get(opts, :params, InferenceParams.new())
+    ctx = request_context(provider_name, route, original, opts)
+
+    # Only adapters with the existing prepared continuation can measure without
+    # dispatch. An extension's ordinary execution is not a count-only fallback.
+    with true <- prepared_request_admission?(route) || {:error, :count_unavailable},
+         {:prepared, before, _} <- prepare_request(route, original, params, ctx),
+         {:prepared, after_count, _} <- prepare_request(route, candidate, params, ctx) do
+      {:ok, AdapterExecution.initialized_run(before),
+       AdapterExecution.initialized_run(after_count)}
+    end
+  end
+
+  defp request_context(provider_name, route, ir, opts) do
     provider_call_ref = Keyword.get(opts, :provider_call_ref) || provider_call_ref()
-    provider_run_id = Keyword.get(opts, :provider_run_id) || provider_run_id()
-    purpose = Keyword.get(opts, :purpose, :conversation)
     owner_refs = Keyword.get(opts, :owner_refs, %{})
 
     owner_refs =
@@ -242,42 +274,19 @@ defmodule NovelAgent.Provider.Gateway do
           |> Map.put_new(:attempt_index, 1),
         else: owner_refs
 
-    event_sink = Keyword.get(opts, :event_sink)
-    cancellation_token = Keyword.get(opts, :cancellation_token)
-    started = System.monotonic_time(:millisecond)
-
-    execution =
-      LogContext.with_provider_call(provider_call_ref, provider_run_id, nil, fn ->
-        LogEmit.emit(:provider_gateway, :complete, :start, %{
-          provider: provider_name,
-          model: model_name,
-          purpose: purpose,
-          route_hint: Keyword.get(opts, :route_hint)
-        })
-
-        ctx = %{
-          provider_name: provider_name,
-          model_name: model_name,
-          provider_call_ref: provider_call_ref,
-          provider_run_id: provider_run_id,
-          purpose: purpose,
-          content_visibility: Keyword.get(opts, :content_visibility, :developer),
-          owner_refs: owner_refs,
-          event_sink: event_sink,
-          cancellation_token: cancellation_token,
-          system_identity_ref: system_identity_ref,
-          finite_mode: Map.get(ir.projection, :finite_mode)
-        }
-
-        ctx = bind_request_preflight(ctx, opts)
-
-        execution = execute_admitted(route, ir, params, ctx, opts)
-
-        emit_provider_execution_result(provider_name, model_name, execution, started)
-        execution
-      end)
-
-    execution
+    %{
+      provider_name: provider_name,
+      model_name: route_model_name(route),
+      provider_call_ref: provider_call_ref,
+      provider_run_id: Keyword.get(opts, :provider_run_id) || provider_run_id(),
+      purpose: Keyword.get(opts, :purpose, :conversation),
+      content_visibility: Keyword.get(opts, :content_visibility, :developer),
+      owner_refs: owner_refs,
+      event_sink: Keyword.get(opts, :event_sink),
+      cancellation_token: Keyword.get(opts, :cancellation_token),
+      system_identity_ref: SystemIdentity.identity_ref(),
+      finite_mode: Map.get(ir.projection, :finite_mode)
+    }
   end
 
   @doc """
@@ -522,16 +531,9 @@ defmodule NovelAgent.Provider.Gateway do
          params,
          adopted
        ) do
-    ctx =
-      original
-      |> Map.drop([:request_capacity, :preflight_metadata])
-      |> Map.put(:prepare_only, true)
-
     next =
-      with :ok <- AdapterExecution.check_cancelled(original),
-           {:prepared, measured, send_candidate} <-
-             execute_provider(route, candidate, params, ctx),
-           :ok <- AdapterExecution.check_cancelled(measured) do
+      with {:prepared, measured, send_candidate} <-
+             prepare_request(route, candidate, params, original) do
         choice = select.(AdapterExecution.initialized_run(measured))
         finish_reprepare(choice, {original, dispatch}, {measured, send_candidate}, candidate)
       end
@@ -593,6 +595,19 @@ defmodule NovelAgent.Provider.Gateway do
 
   defp finish_reprepare({:error, reason}, {ctx, _dispatch}, _candidate, _request),
     do: AdapterExecution.reject_admission(AdapterExecution.initialized_run(ctx), reason)
+
+  defp prepare_request(route, request, params, original) do
+    ctx =
+      original
+      |> Map.drop([:request_capacity, :preflight_metadata])
+      |> Map.put(:prepare_only, true)
+
+    with :ok <- AdapterExecution.check_cancelled(original),
+         {:prepared, measured, dispatch} <- execute_provider(route, request, params, ctx),
+         :ok <- AdapterExecution.check_cancelled(measured) do
+      {:prepared, measured, dispatch}
+    end
+  end
 
   defp prepared_request_admission?({:ok, %{module: module}}),
     do:

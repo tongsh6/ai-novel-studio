@@ -26,7 +26,7 @@ defmodule NovelCommon.RequestIR do
   @provenances ~w(product application author model tool_result)
   @block_types ~w(text scope tool_call observation validation_result tentative_artifact author_exit checkpoint)
   @forbidden_tool_names ~w(adopt canon_write accept_candidate confirm_candidate self_approve)
-  @run_fields ~w(run_id work_id workspace_id session_id parent_turn_ref profile_ref goal)a
+  @run_fields ~w(run_id work_id workspace_id session_id parent_turn_ref profile_ref goal operation_kind)a
   @goal_fields ~w(text source_ref version)a
   @response_rejection_fact "本次响应未通过接收，未作为作者回复发布；仍在处理原作者输入。\n"
   @application_response_rejection_fact "本次响应未通过接收，未作为任务回复发布；仍在处理原任务。\n"
@@ -85,9 +85,15 @@ defmodule NovelCommon.RequestIR do
   @doc "Context ownership comes from the authoring constructor, not a model purpose or a run_id alone."
   def session_scope(run) do
     envelope = run_envelope(run)
-    keys = [:workspace_id, :work_id, :session_id, :run_id, :parent_turn_ref]
+    keys = [:workspace_id, :work_id, :session_id, :run_id]
+    parent = envelope[:parent_turn_ref]
 
-    if Enum.all?(keys, &(is_binary(envelope[&1]) and envelope[&1] != "")),
+    valid_trigger =
+      if envelope[:operation_kind] == "compaction",
+        do: is_nil(parent),
+        else: is_binary(parent) and parent != ""
+
+    if valid_trigger and Enum.all?(keys, &(is_binary(envelope[&1]) and envelope[&1] != "")),
       do: :session,
       else: :operation
   end

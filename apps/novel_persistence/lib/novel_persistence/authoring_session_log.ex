@@ -6,7 +6,7 @@ defmodule NovelPersistence.AuthoringSessionLog do
   import Ecto.Query
 
   alias NovelPersistence.{InteractionRepo, Repo}
-  alias NovelPersistence.Schemas.{AuthoringRunSegment, AuthoringSessionMessage}
+  alias NovelPersistence.Schemas.{AuthoringRunSegment, AuthoringSessionMessage, WorkSession}
 
   @message_format_version "authoring-session-message/v1"
   @segment_format_version "authoring-run-segment/v1"
@@ -18,8 +18,20 @@ defmodule NovelPersistence.AuthoringSessionLog do
     %{work_id: work_id, session_id: session_id, run_id: run_id, parent_turn_ref: parent_turn_ref} =
       scope
 
+    manual? = scope[:operation_kind] == "compaction"
+    header = if manual?, do: Map.put(header, :operation_kind, "compaction"), else: header
+
     Repo.transaction(
       fn ->
+        # The session may have been exited while the owner was measuring.
+        # Recheck only at the actual write boundary, in the same transaction.
+        if manual? do
+          case Repo.get(WorkSession, session_id) do
+            %WorkSession{status: "ACTIVE"} -> :ok
+            _ -> Repo.rollback(:session_read_only)
+          end
+        end
+
         existing_max =
           AuthoringSessionMessage
           |> where([m], m.session_id == ^session_id)
@@ -114,7 +126,7 @@ defmodule NovelPersistence.AuthoringSessionLog do
     |> select([m, s], {m, s})
     |> Repo.all()
     |> Enum.map(fn {row, %AuthoringRunSegment{} = segment} ->
-      Map.put(row.message, :canonical_ref, %{
+      ref = %{
         workspace_id: row.workspace_id,
         work_id: row.work_id,
         session_id: row.session_id,
@@ -123,7 +135,15 @@ defmodule NovelPersistence.AuthoringSessionLog do
         sequence: row.sequence,
         parent_turn_ref: segment.parent_turn_ref,
         run_status: segment.header["status"]
-      })
+      }
+
+      ref =
+        case segment.header["operation_kind"] do
+          "compaction" -> Map.put(ref, :operation_kind, "compaction")
+          nil -> ref
+        end
+
+      Map.put(row.message, :canonical_ref, ref)
     end)
   end
 
