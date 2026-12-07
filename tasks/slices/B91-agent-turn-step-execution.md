@@ -405,3 +405,82 @@ CP1a 限定机制验收通过：root-native-02 原生 16/16、driver/runner/bind
 
 - B87 §36.4 原 WR01 真实原生14/14，11/33实际 Provider消耗与终态checkpoint一致、reserved0，Why与重开只读；外部验收等待依据真实进展而非固定360s，生产未改变。R17 原范围独立签收，B91 整项/CP2/CP3 不代签。
 - 原件 `artifacts/slice-verify/b87-r17-progress-wait-20261126/independent-author-surface-review-01.json` SHA256 `3635da6059129a8b56ee10729f7c5ef4138a93aaea6dbf0edb8b10e0f3f96ea8`。真实序号286/293分别归属两个不同 Writer ProviderCall，均返回同一正文689字符；初次完成页面预览拼接两份、生成中标签仍在，另有单份正确候选；重开后只见单份候选。源 `frontend/src/lib/agentRunTimeline.ts` agentRunProseStream 将全部 author_content_delta按序join，终态仅控制active；`WorkspaceChat.tsx` 按非空文本保留预览。适用现 CP2 运行事实与 UI/Why/Replay 消费迁移，待用真实调用/attempt/goal/round与最终交付事实核定预览身份、重试/重规划切换及终态退场，不以正文文本判重、不删除审计原件、不重造状态源；独立先行反例、真实入口回验，未修、未扩大本轮。
+
+### 13.9 收敛后运行控制承重链复验（2026-12-07，作者同意开工；局部通过）
+
+来源：R19 第10轮真实取消 FAIL，Git `e16f0584` 引入的同步 GenServer 模型执行与控制命令共用处理循环。底层取消能力已有，设计归 [VS-00L §20.8.7](../../docs/design/contracts/VS-00L-authoring-run-transcript-request-ir-contract-pack.md)，实际证据见 [R19](B87-model-interaction-request-projection/R19.md) 最新记录。不改原 B91 DoD、历史 FAIL 与预算政策。
+
+已实现唯一 AuthoringAgent owner、单 linked/monitored Task、每次执行专属 token、真实退出后才决策终态/续行；取消与 steer 共享 owner 命令序，steer 先持久作者新输入后中断旧执行、同 Run 续行；整理采用由 owner 与真实命令排序，复用现前缀事务。复用已有事件序号/回拉，移除独立同步测试路径。短本地工具组暂留 owner，不新建通用工具调度器。
+
+独立判据：长模型执行期间控制/查询/回放可受理；取消闭合才为 cancelled；旧目标未接纳工具不执行、已发生真实交换及整理保留；steer 不换 Run；异常退出真实失败并释放资源，正常连续创作不回归。现实际 Tauri Splash 已证明取消、取消后同会话续行、运行中 steer 同 Run 续行。Provider HTTP/Execution 42/42、前端80/80、strict compile/架构通过；已写受控异步入口测试，但无获准测试 DB，未执行应用集成。运行中重连、Task 异常退出/竞态等仍欠独立实证，B91 整项仍 doing。
+
+**2026-12-07 续验：** R19 最新记录已经补足真实 Provider `connection_refused` → failed（保留原输入、无虚假结果）→ 正常端点冷重启后同一会话真实续行的独立证据。运行中重订阅尚未完成，不以普通冷恢复代签。新发现外层启动 Job 超时后 Phoenix/Tauri 进程组孤儿的实际反例（已回收），与 BEAM 内 Task 生命周期区分，不新增 B91 产品调度框架。具体 run/时间/收尾证据见 R19；应用集成、Task 异常/owner 退出及竞态仍待验证，B91 整体 doing。
+
+**2026-12-07 执行中关闭 App 续验：** R19 最新实窗证据：真实长模型调用中直接关窗，现正常启动脚本自然 exit0、产品所属资源及连接释放；真实 Task DOWN reason=shutdown，Run `run_mxd22jes_5h8` 实际持久 failed、runtime_live=false，作者原话及已完成交换/原15条整理保留，正常冷重启后同一会话新指令 completed。新发现退出原因语义缺陷：将实际 App 关闭误显示成模型连接故障；应核定真实退出原因、终态与呈现边界，不通过兼容/冗余兜底修复，不修改既有历史。此次有序关窗证据补足一个实际 Task shutdown 路径，不代签任意 owner 异常、强杀、重订阅、控制/整理竞争、完整 DB 集成或 B91 整体；未改生产代码。
+
+**2026-12-07 退出原因表达修复：** 按作者确认的创作语境要求，复用现 Presenter 及 WORKBENCH，以实际终止原因派生系统文案，区别主动停止、真实中断、模型服务故障、超时、等待结束；不把 shutdown 强行定性为作者关窗，不新建状态或终止框架。系统失败/停止记录标为「创作提示」，控制未确认送达不冒充已成功。规范归 [47 §7.10](../../docs/design/ui/47-ui-copy-guidelines.md)，具体实现与证据见 R19 最新记录。后端5项定向纯测试与前端84项通过，真实连接失败新文案及标签实窗通过；新 shutdown 文案尚未命中实窗活动中退出，不代签。继续保留 B91 独立目标与原未验收范围，不扩大为全产品文案重做。
+
+### 13.10 前后端业务事实交付与消费收敛
+
+**2026-12-07 作者同意方案 C，并要求方案规划与实施同步删除旧逻辑。** 来源为 R19 运行中重订阅核查：历史读取早于加入订阅时可能错过完成提交；同 scope 重新打开清空局部运行态但 effect 不重订阅；旧 WorkspaceRuntimeState 与当前工作台消费者分裂。设计权威见 [07 §2.6](../../docs/design/07-workbench-ui-contract.md#26-业务事实的交付与消费2026-12-07作者同意方案-c)、[04 §3.3](../../docs/design/tech-stack/04-frontend.md#33-server-state-vs-ui-state-分离)；依据 ADR-0037 的当前单主 Agent，拒绝恢复旧叠层。此段是唯一执行落点，R19 仅引用验收，不新增批次或并行台账。
+
+开工 7 问：
+1. **Contract**：当前 WorkSessionService snapshot/transcript、已提交 Interaction / adoption、AgentRunState/AgentEvent 及真实 work/session/run/submission/artifact 身份；统一订阅成立后读取、提交通知失效与实时 owner 消费。既有 TanStack Query + Zustand。
+2. **Invariant**：作者无论何时进入、离开、返回或发生重连，都能观察到当前 scope 已提交事实与真实活跃状态；不漏/不重复/不串台，不错误授予可控制或采纳能力，不自动重放创作。
+3. **Boundary**：WorkspaceChat、sessions/socket/query 缓存、WorkspaceChannel、现 WorkSessionService 与必要 AuthoringAgent 状态发布、UICards/StructurePanel/ReadingMode 真消费者。保持 RequestIR、Provider、业务采纳事务及数据库结构，不重做视觉 UI、不复活旧体系。
+4. **Consumer**：真实 Tauri 的创作工作台、作品档案及阅读模式；现有有效只读历史及作者动作入口。
+5. **Proof**：独立验证提交在订阅前、读期间、读后和断线期间的真实结果；分页/重复通知/同 scope 打开/切换时不丢、不重、不串；进行中恢复、steer/停止和终态交接；作品级采纳刷新和阅读正确性。定向纯测试验证真实消费者与 Query/Channel 边界；完整验收需真实桌面证据。无 DB 创建授权不运行建库测试。
+6. **Acceptance Driver**：当前 App.tsx→WorkspaceChat/ReadingMode 原生窗口，经已存在 WebCodex 原生控制或人工操作，不新增验收专用产品逻辑；截图与实际持久/运行事实关联，不用浏览器验收代签。
+7. **Exploration**：不物化新的作品要素，不修改模型材料/工具目录，不适用。
+
+| Checkpoint | 交付与必须同步退役的现实现 | 完成判据 |
+|---|---|---|
+| S0 旧状态资产收敛 | 把现役阅读标题/可用状态的必要派生放回 readingProjection / ReadingMode；删除 workspaceRuntimeState.ts、无消费者 LongRunState/setLongRun、专属旧展示键与现役引用；保留真实原文及阅读空/失败区分 | 无旧模块或长任务状态消费者，现阅读有效测试/构建通过 |
+| S1 持久事实纵切 | 以当前作用域订阅为入口，使用现 session 快照和分页 Query；作品待采纳从同源投影派生；提交通知失效读取。删 WorkspaceChat 的 messages/transcriptPage/pendingAdoptions 服务端局部副本、mergeTurnResult 双写、旧预读后覆盖及翻页拼接副本；本地作者草稿/Outbox 仍是真实未提交输入，正式历史只读持久事实 | 初次打开/同会话返回/断线期间完成、读期间提交及分页更新无遗漏；重复通知不重放或复制造作；记录/待采纳一致 |
+| S2 实时状态与作用域 | 统一 work/session 选择与连接就绪、owner 快照和当前实时状态/事件消费；复用已有 sequence/owner 查询，明确 nil 与未知、迟到与终态。删除旧 run 清空/重订阅旁路、失效事件 replay 分支、重复 activeWork/session 等服务端 DTO 状态与无用 store 字段；无凭据的旧送达/恢复语义一并退役 | 真实运行中离开/回来、重连、停止/补充、已完成无 owner、旧 scope 迟到及重复事件不出错；连接未完成时不误发新 Run |
+| S3 全部真实消费者迁移 | 作品列表、搜索、目录/档案/阅读同一选定作品和 Query key；采纳/放弃以持久裁决和可用动作消费，通知只刷新实际所属事实；删除已替代查询/旧 action 合并、重复选择、已失效 helper、专属测试及当前文档引用。核当前工作台结构与文案，不新做无关功能 | 采纳/放弃、查历史/搜索、切换作品、阅读均使用同一真实归属和当前裁决；旧路径没有生产消费者 |
+| S4 真实桌面验收/收尾 | 以所有上述不变量为终验，不按删行数/测试数验收；审查新旧逻辑无双轨、更新设计索引、直接测试与原 R19/B91 证据；按可 review 粒度提交经验证的变更 | S0–S3 业务目标与原 B91/R19 待证边界分别签收；明确未证项和资源归属，不宣称全部通过 |
+
+S0 是前置退役检查点，不代替 S1–S4。不得为兼容旧测试保留旧路径；已确认仍需的业务能力必须迁移，不能通过删除验收而取消义务。上一轮实际长分析意外产生一个待采纳候选，未采纳，保留真实结果；不为本次治理删除原测试历史或正式作品。当前状态：doing，实施证据追加于本节。
+
+**S0 实施记录：** 退役旧 416 行 workspaceRuntimeState.ts、LongRunState/setLongRun 和 WORKSPACE_RUNTIME 专属展示键；实际阅读消费者迁移至现有 readingProjection/ReadingMode Query，不从作者书名推断系统状态，读取失败/未读到与真实空作品明确区分。局部证据：前端 typecheck、lint、11 文件 85/85、build 通过（仍有原有 Vite 体积/动态导入/插件耗时警告）；生产代码引用查重无旧状态模块/长任务字段。旧实窗证据保留历史性质，不代签当前完整业务验收。S1–S4 仍待实施/验收；不新增 DB/worktree，不修改作者历史。
+
+**S0 正常路径实窗补证：** 当前源码 Tauri 启动，进入真实 B94 验收作品阅读模式，原生 AX 树可见作品标题、目录及第03章正文入口，截图 SHA256 `db088b94ab3baf95e6d1fef30371566db583d04f65ea6d848d5d8e6e5dfba587`。无模型请求；主动 TERM 已核实的 launcher47795 后三组及临时配置、WAL/SHM 收回，原 Splash 保留。正常阅读实窗通过；离线/失败态仍待核，不代签 S4。
+
+**S1 实施记录（2026-12-07，代码及局部机制通过，真实发送/刷新与分页入口已验）：**
+
+- 后端：原 `resume` HTTP 路径仅返回 active_session 选择（退役 WorkSessionService.resume 及重复全量快照序列化）；现 `show` 提供选定会话的分页首屏、历史搜索坐标与当前待采纳事实。WorkSessionRepo.session_view 使用同一读事务读取当前会话页及采纳投影。旧历史定位的前端独立覆盖路径删除。作品级订阅收到实际已提交 author input/result/adoption 后发 `session_facts_changed`（kind、适用 session_id），不再向前端推送 `turn_result` / `action_result` 作为独立历史写入来源；内部应用层 TurnResult 仍承载真实持久结果并通知 Channel。未落盘失败沿实际 AgentEvent 系统提示表达，不假装历史已提交。
+- 前端：现 sessions.ts 的 scoped Infinite Query 是历史与待采纳的唯一服务端缓存消费入口。注册订阅先于读取；join 后将旧查询失效再开放当前 scope 读取；通知取消正在进行的旧读取并重新读取，分页沿实际 before_id 重算。以真实 interaction 行身份展示。删除 messages、transcriptPage、pendingAdoptions 的局部服务端副本及 mergeTurnResult、prependTranscriptMessages、snapshotPendingAdoptions、messageRenderKey.ts 和旧 helper 专属断言；不保留实时/HTTP 双轨拼接。会话/搜索选择只改变查询 scope；作品/会话各自保留未发送草稿，匹配已提交输入回执后才清空对应原草稿和已确认送达的 Outbox 项，不因模型未完成保留已确认发送的 Outbox。未确认输入不写入正式历史，不自动重派。
+- S1 所需 S2 前置：joined connection 绑定 work/session；未知运行状态不授予发送新创作的权限，现 AgentRunState 帧明确 state=null 与查询失败不同；同一 owner 的实际状态变更采用 state_sequence（独立于只在 emit_event 时分配的事件序号，因为 start_execution 等真实状态发布没有新 AgentEvent），不以时间戳/前端到达顺序倒推。运行中重订阅完整时序、迟到旧 replay、active owner 唯一性及命令竞态仍归 S2 核定，不能因基础接线完成而签 PASS。作品列表/activeWork 与 context、采纳动作授权和跨 scope 消费仍归 S3，不声称全部状态源已迁移。
+- 验证：后端 strict compile、xref 零循环、arch_check、git diff --check 通过。前端 typecheck、lint、11 文件86/86、build 通过；以现真实 TanStack Query observer 测未订阅不读取、重入读取已完成事实、初次 fetch 中收到提交通知取消并重读、分页随刷新重算（非新的测试框架）。旧 Channel/Service/Controller 测试迁移至现接口和已提交结果核对，但无另行建库授权未运行，不代签。Vite 原体积/动态导入/插件耗时警告保留。
+- 实窗：`run_mxd7tq06_3`，同一 B94 会话，seq226–229。真实原生发送只读短请求，11:57:11.566944Z 权威 show（作者输入已提交），11:57:11.584070Z Provider 开始，11:57:27.497422Z 完成（15.914s），11:57:27.558104Z 再次 show。停机前只读核对该 run completed，真实 Interaction 恰为一条作者原话及一条正式回复，pending=0，作品既有待采纳数仍1。AX 树观测完成后回复和停止按钮消失；该回复文字在既有历史也出现过，因此以本轮实际 show/持久行联合核对，不凭相同文字证明消息身份。截图 SHA256 `28d36c6ad25ed008b61208a959ceac9a73908e174c411938b8804f5cfcb19b3c`。真实点击加载更早消息，11:58:21.531198Z transcript_page 成功返回30条、有更早页，证明实际入口与分页请求；长历史 AX 截断，未独立验证界面60条完整顺序/去重。初始读与提交竞争、真实离开期间完成、运行中切换/重连仍须 S2/S4 实窗补证。
+- 收尾：核 launcher52318 及直属组52332、52362、cwd 后主动 TERM；Job `wc_job_N6XncNjJldHfjlcW` exit143 属主动清理，不是产品失败或自然关窗证据。三个组无残留、4657/5768释放、临时配置已删、WAL/SHM回收，仅原 Splash PID89914/8000 保持。未建库/worktree、未修改原故障会话（52条）或采纳候选；本轮无新增候选。未 commit/push。B91/R19 doing；S1 局部实现与证据成立，不代签整体。
+
+**S2 具体实施判据（2026-12-07，沿已获准方案 C）：** 当前 Registry 按 run_id 注册，允许同 scope 并存 owner，active_run_state 扫描后选任一；真实 Channel join 的状态快照与后续 fetchAgentEventsSince 分属两次读取，存在 owner 已退出/切换及旧帧接管的间隙；user_message 可改写 socket scope，过期 author_choice 会 fallback_start_turn，均违反现作者目标。07 §2.6 规定按 scope 唯一 owner、同源快照与接续、准确终态与命令归属。Contract=现 AgentRunState/AgentEvent/author_question/已提交 Interaction；Invariant=重复启动只可能有一个 owner、回复同一当前问题、离开/重新进入只重订阅不新建 run、完成回复只出现于正式历史、未知不当 idle；Boundary=AuthoringAgent/Registry→WorkspaceChannel→现 WorkspaceChat/状态 wire，保持 RequestIR、Provider、DB schema；Consumer=原生创作、控制、问题回复和活动提示。Proof=现直接测试核唯一 owner 与实际问题版本、同源 snapshot、水位及终态消费；实际桌面长短请求、同会话离开/回来与真实停止/终态，不以组件或脚本专用入口代签。Acceptance Driver=现 Tauri 外部原生操作，不新增验收感知逻辑；Exploration=不物化模型材料，不适用。同步退役按 run_id 扫描、独立事件补拉、前端 runId/replayedRunId 与两份运行缓存、问题 fallback、新旧 wire 双轨和专属测试；只保留真实业务能力。
+
+**S2 实施记录（2026-12-07，代码/局部机制及正常创作实窗通过，活动中切换尚未验）：**
+
+- 所有权：原按 run_id 注册并扫描列表的 active_run_state 已退役。唯一 Registry 键为 {work_id, session_id}，值为 run_id；重复启动在现 DynamicSupervisor/Registry 边界返回 session_busy，不另建锁或索引。控制按真实 scope/run 绑定，新创作拒绝只读会话；过期问题按当前 question_ref、source_turn_ref、目标版本、真实 action_id/候选核定，删除 fallback_start_turn，不把旧回复变成新创作。
+- 实时交付：当前 AuthoringAgent 单次 mailbox snapshot 同时取得 state 与已发有序事件；Channel 注册在前、读取在后，通过当前真实 owner 和 state/event 水位接续，monitor 与 owner 生命周期同边界，旧 owner 不接管；无 owner 以明确空 snapshot 表达，未取得状态不当空闲，正常终态保留已发生活动但退出临时生成。删除独立 events_since / agent_events_since 及旧前端补拉和 parse 兼容路径。前端单一 agent_runtime(snapshot/state/event) 视图与当前连接绑定；正式历史仍由 S1 权威读取，不另建实时事件账。异常 owner 退出仅作诚实系统提示及刷新，不伪造完成或重派，具体异常恢复仍待实证。
+- 作用域：Channel join 核 work/session 真实归属，后续命令不改写 scope。前端删除 activeWork 独立 DTO 副本，依据当前选择与列表读取；重命名目标独立于导航，输入发送状态绑定原讨论，迟到反馈不覆盖已切换页面。问题提示消费真实 question_ref 而非 run_id 的 target。S3 仍需完成作品列表/共享 context、采纳可操作性及全部事实消费者收敛，不以 S2 局部迁移代签。
+- 工程：strict compile、xref 零循环、arch_check、git diff --check 通过；前端 typecheck、lint、11 文件88/88、build 通过（原 Vite 大 chunk/动态导入/插件耗时警告仍在）；现测试验证未知与无 owner 区分、同源快照/增量/终态/下一轮替换及真实问题引用。后端现 Channel/AuthoringAgent 直接集成测试已同步迁移到唯一 owner、过期问题拒绝及 scope 不可重定向，无建库授权未执行，不代签并发/异常完整矩阵。旧生产路径 grep 无消费者。
+- 实窗：同一 B94 既有测试会话，真实 Tauri 启动并发送只读讨论；`run_mxd8xch4_3` seq230–234，12:28:00.277885Z 权威读取已提交作者输入，12:28:00.298176Z Provider 开始，12:28:48.477967Z 实际完成（48.181s），12:28:48.555040Z 再次 show。两条真实 Interaction（作者输入78字、正式回复3905字），段及结果 completed、pending=0；原作品待采纳数1保持，实际回复显示、临时生成/停止入口退出、输入框可见。原始屏幕截图 SHA256 `24662449a74697cba7ca175783e931d1b7ed4825d883af44312daa4122d319f6`；对外截图仅裁剪实际 App 窗口，未改写内容。操作与观察间隔超过本轮真实执行时间，未完成活动中切换及返回，不能签重订阅 PASS；未重发长任务凑证据。
+- 收尾：核实 launcher56642、直属组56656/56686 及 cwd 后主动 TERM，`wc_job_X7vr-lDfq4oTBiTV` exit143 为主动清理，不是自然关窗或产品失败；全部所属进程、4657/5768、临时配置与 WAL/SHM 已回收，仅原 Splash89914/8000 保留。原故障会话仍52条，未新建 DB/worktree、未采纳或修改正式作品、未 commit/push。累计34个新增测试 Run：30 completed/1 cancelled/3 failed。S2 核心实现及正常链路证据成立；活动中重订阅、断线期间完成、真实问题回复/停止/补充及异常 owner 出口等须 S2/S4 补证。B91/R19 doing，不缩小验收义务。
+
+**S3 具体实施判据（2026-12-07，已授权方案 C）：** S2 证据已在本节，不重复回写。实际代码复核：局部 works 与 store.workTitle 重复；目录被档案、阅读分别读取，档案点击章并未被阅读消费；作品级刷新逐键拼接，首读可能丢刷新；卡片以 pending 自行授权，AdoptionService 原作品写入和 Interaction 裁决两个提交，且 source_turn 未命中时回退其他 artifact 行，等待/终态可有同一候选重复交付。Contract=现作品 DTO、目录/正文/档案接口、Interaction 采纳事实及 available_actions，07 §2.6；Invariant=作品身份唯一、同一目录读取和候选裁决权、实际可编辑字段、采纳作品与裁决同事务、跨会话查看不改运行归属；Boundary=现 Work/Interaction/AdoptionRepository→Service/Channel→Query/WorkspaceChat/StructurePanel/ReadingMode/UICards，保持数据库 schema、RequestIR 和模型循环；Consumer=作者真实工作台与阅读。Proof=直接 Query observer/真实组件输入验证共享缓存、不同 scope、当前动作和退役旧入口，现有后端事务/采纳测试迁移，真实原生只读导航与候选显示；没有授权处置既有候选，不以页面点击模拟采纳验收，不建库。Acceptance Driver=真实 Tauri 外部操作，无验收专用产品逻辑；Exploration=不新建作品要素，不适用。同步退役旧 works 状态/书名副本、旧目录查询、失效导航字段、按 pending 自动制造动作、重复会话采纳快照及被替代旧测试；无无关视觉重做。
+
+**S3 实施记录（2026-12-07，核心实现及局部验证通过；原生只读首屏已验，完整采纳未验）：**
+
+- 作品消费：`worksQuery`、`workFactsKey/workFactQuery` 提供按实际身份共享的 Query；store 只保留作品选择与阅读章节身份，移除旧作品列表/书名副本、`SystemContext` 和重复导航字段。档案与阅读共用 `workTocQuery`，正文仍按真实已采纳章节读取。提交/重新订阅统一使相关查询失效并取消过时读取；坐标保留会话级身份。读取失败、未知、真实空态分别呈现，最后补充了离线/旧缓存为空时的诚实显示。
+- 采纳权威：`AdoptionRepository.decide` 在同一 immediate 事务内按实际作品、候选、来源与可用动作读取当前裁决、写入作品事实并更新 Interaction；已裁决结果不再次写作品。重复交付以真实当前裁决投影为准。仅正文 body、世界设定 content、人物 summary 提供实际文本编辑，退役无对应写入语义的结构化文本编辑；保留采纳/舍弃。作品收件箱与历史使用同一投影及 `AdoptionCards`，动作来自服务端，不由 pending 自行生成。删除旧双提交服务链、独立会话采纳投影、重复快照字段、回执中的整份结果、旧来源回退查询；最后删除仅测试仍消费的直接写入 `adopt/3`，测试准备数据迁移为真实候选及 `decide`。
+- 退役桌面无消费者的上次作品偏好 IPC 与字段，对应测试迁移至真实上下文窗口配置，保留偏好并发读改写及隔离不变量；未改动实际偏好文件。生产引用查重未发现上述已退役状态/入口。
+- 工程证据：前端 11 文件 82/82，typecheck/lint/build 通过（最终 job `wc_job_YXZojHpssDcMwct8` exit0；原 Vite 体积/动态导入/插件耗时告警保留）；后端严格编译、xref 零循环、arch_check 通过；Rust 两个偏好定向测试通过（`wc_job__14vxv4lhSFWD14A` exit0）。DB 集成测试已迁移但没有建库授权，未执行；仅加载定义时因未加载 Stub 支持出现提示，不能代签实际事务提交、回滚及并发裁决。
+- 原生只读：真实 B94 既有作品首屏显示正确书名、目录、人物及待采纳 1 项；13:01:20.003384Z resume、13:01:20.095112Z show（pending=1，transcript=30），截图 SHA256 `b060f2709e79e0e3346bfdc3f8c03e83b897394acf89c92ff2bdfc3717a94d57`。此证据在最后小范围退役及旧缓存空态修正之前，不能代签最终版本完整实窗。未请求模型，未操作既有候选；AX 树截断，章节跳转与操作按钮完整检查未取得。
+- 收尾：外部启动 job `wc_job_-lXljA79c3qElL8c` timeout/exit-1，launcher61960 消失但 Phoenix61974、Tauri/Vite62004 仍存（组长 PPID=1）。核实精确组及 cwd，沿现 process_tree.sh 回收自有两组、删除本次临时配置，4657/5768 已释放，dev WAL/SHM 回收，原 Splash89914/8000 保留。原故障会话 52 条、B94 对照会话 234 条 canonical 均保持；未新增 DB/worktree、未采纳/舍弃已有候选、未改正式作品、未 commit/push。S3 核心代码及局部证据成立，不代签 S4；实际采纳/舍弃、章节跳转、活动中重订阅和相关控制/异常终态仍需真实验收。外层远程超时反例仍独立记录，不扩大为产品正常关闭失败。
+
+**S4 工程收尾（2026-12-07，作者要求收尾；实现收敛，完整业务验收未签 PASS）：**
+
+- 现役代码查重：旧 WorkspaceRuntimeState/LongRunState、历史双写与事件补拉、问题 fallback、独立作品/书名状态、旧采纳直写、旧桌面作品偏好等无生产引用。已退役 next_task_check.mjs 不恢复；现任务排期直接核原文和 Git diff。修正 AdoptionRepository.decide_current 中缺失候选错误元组可能被通用二元组模式当作正常 Interaction 的实际边界，匹配真实 Interaction 与候选 map，补入现集成测试的缺失候选反例（未执行 DB 测试）。不为收尾扩大范围。手动整理按钮原产品取舍仍待作者裁决，不能擅自恢复旧伪 Run 路径或宣布该入口完成。
+- 最终验证：后端 strict compile、xref 零循环、arch_check、git diff --check 均通过；不建库的 RequestIR compaction/projection 50/50、Provider HTTP/execution 42/42、Presenter 5/5（job wc_job_rjJSyCd18NxEcLkM exit0）。前端最终 82/82、typecheck/lint/build、Rust 两项真实偏好并发/文件形状测试为 S3 已核证结果，后端缺失候选修正未改变其合同。原 Vite 构建警告仍在。不把测试数当业务验收。
+- 最终原生只读：真实 Tauri 正常打开 B94 既有作品，在线、当前会话及档案可见；实际点击阅读模式，AX 树确认书名 B94 验收：天龙长章、返回工作台及第01/03/05/07章目录/正文标题；截图 SHA256 db088b94ab3baf95e6d1fef30371566db583d04f65ea6d848d5d8e6e5dfba587。未调用模型、未改候选。正常工作台→阅读路径通过，不代签从档案点击指定章的定位、故障态或完整采纳。核实 launcher68853、直属组68870/68901 与 cwd 后主动 TERM；wc_job_NNvFUwE44yXJnLYf exit143 是主动清理；三个组无残留，4657/5768/4658释放，临时配置删除，dev WAL/SHM收回，原 Splash89914/8000保留。停机只读记录原故障会话52条、B94对照234条，作品5章/4场景/4稿/9人物/10记忆，原待采纳 art_mxd4k04j_w 仍 TENTATIVE；计数非全库内容哈希。未新增 DB/worktree、不处置作者数据、未推送。
+- 完整验收剩余的最小边界：(1) 现采纳事务、当前动作/来源、唯一 owner 和错误提交路径的现役 DB 集成测试需另获明确一次性测试数据库授权，现常驻 dev 库不作可变测试沙箱；(2) 原生运行中离开/回来及离开期间完成、实际停止/补充/问题回复、终态交接与采纳/舍弃/指定章节跳转等按现契约补证，不反复执行长任务尝试赶时序；(3) R19 原 T7/T8 处置及预检整理净收益、独立手动入口等仍依原任务裁决和证据。当前 S0–S3 核心实现收敛，S4 工程收尾；B91/R19 仍 doing / NOT PASS，剩余验收不因提交或任务停手而销账。

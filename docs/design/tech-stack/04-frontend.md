@@ -130,9 +130,12 @@ const turnResult = TurnResultSchema.parse(rawResponse);
 
 ### 3.3 server state vs UI state 分离
 
-- server state（TurnResult / Cards / Projection）→ TanStack Query
-- UI state（drawer / modal / focused card）→ Zustand
-- 不在 React state 里持有 server data 拷贝
+以 [07 §2.6](../07-workbench-ui-contract.md#26-业务事实的交付与消费2026-12-07作者同意方案-c) 为权威交付契约。
+
+- 服务端业务事实（作品、会话、历史、采纳、阅读投影）归 TanStack Query，使用真实业务身份的 query key 与现有接口；订阅生效后读取权威快照、真实提交通知触发失效读取。读取中的通知必须对应后续有效读取，取消过时请求并消费 AbortSignal，不并行维护旧快照副本。
+- 当前运行状态/生成片段来自唯一 Agent owner；实时缓存按当前 work/session/run 归属及真实时序消费，终态和持久事实的交接不能产生第二份消息、第二个任务或虚假恢复。只在确有现消费者时保留实时缓存，不能写成持久业务真源。
+- Zustand 仅承载导航选择、当前连接和本地 UI 状态；组件局部 state 仅用于真实交互草稿和展示。不能把 API/WS 的同一业务事实分别写入多个 React state 或全局 store。
+- 收敛过程按承重纵切替换真实消费者，同批删除旧写入路径、冗余派生、无消费者状态、旧测试与现役引用。禁止新增兼容层、全局事件总线或通用恢复框架。
 
 ### 3.4 Reading View 只读 Projection
 
@@ -141,22 +144,7 @@ const turnResult = TurnResultSchema.parse(rawResponse);
 
 ### 3.5 流式输出
 
-LLM 流式响应通过 Phoenix Channel push 到前端：
-
-```ts
-channel.on("turn:streaming", (payload) => {
-  const event = StreamingEventSchema.parse(payload);
-  // append to streaming buffer
-});
-
-channel.on("turn:streaming_done", (payload) => {
-  const result = TurnResultSchema.parse(payload);
-  // commit to TanStack Query cache
-  queryClient.setQueryData(["turn", turnId], result);
-});
-```
-
----
+当前 Phoenix Channel 统一交付 `agent_runtime`（snapshot/state/event）与已提交事实通知 `session_facts_changed`，遵循 [07 §2.6](../07-workbench-ui-contract.md#26-业务事实的交付与消费2026-12-07作者同意方案-c)。实时快照和有序活动来自同一会话唯一 owner，Channel 负责顺序/生命周期交接；前端只消费当前连接的单一实时视图。临时生成内容不写入正式历史，已提交事实沿 scoped Query 权威读取。退役独立状态/事件补拉、旧 `turn:streaming` / `turn:streaming_done` 及 `turn_result` / `action_result` 前端写入路径，不保留兼容监听。内部真实业务结果及动作回执保留原职责。---
 
 ## 4. 目录结构
 

@@ -1,19 +1,17 @@
 # NEXT
 
-> 本文件只维护排期；执行状态与决策以原任务为准，规则见 [tasks/README](README.md)。每次完成或受阻后运行 `node scripts/next_task_check.mjs --open` 复核并补位；队列扩展依据见 [全量对账 §17](2026-10-27-design-to-execution-reconciliation.md#17-2026-10-30-元原则整改任务与排期梳理)。
-
+> 本文件只维护排期；执行状态与决策以原任务为准，规则见 [tasks/README](README.md)。每次完成或受阻后直接核对原任务、当前队列与依赖并补位；队列扩展依据见 [全量对账 §17](2026-10-27-design-to-execution-reconciliation.md#17-2026-10-30-元原则整改任务与排期梳理)。
 ## 当前任务
 
 | 任务 | 说明 | 状态来源 |
 |---|---|---|
 | 架构收敛后实窗/实模重锚 | **2026-11-29 ~ 2026-12-07 已完成从 63.4 万行到 6.0 万行（-90.5%）的序幕 + 5 轮代码必要性收敛**（全程前因后果、节点实测与退役清单见 [ADR-0037](../docs/design/adr/ADR-0037-codebase-necessity-convergence-and-unified-agent.md) 与 [project-ledger.md](../docs/project-ledger.md)）：退役静态契约快照/codegen、外层验收与递归测试、未证重型业务与审计子系统及 Gen1/Gen2 叠层，收敛为统一单主 Agent 原生循环（`AuthoringAgent` + `AgentTools` + `SessionHistory` + `AdoptionService`）与精简前端工作台。当前机制层验证全绿（后端 8 app 409/409、前端 11 files 80/80、`tsc`/`eslint`/`vite build`/`arch_check`/`xref` 零告警零循环），历史 `artifacts/` 证据原样保留；**原 B87/R19 等历史验收项在收敛后架构上均未签 PASS，需按收敛后的真实 Tauri 桌面窗口与实模重新定锚验证**。 | [ADR-0037](../docs/design/adr/ADR-0037-codebase-necessity-convergence-and-unified-agent.md) / [00f](../docs/design/00f-capability-atlas.md) |
 | B87 R19 | **doing / NOT PASS（需按 2026-12-06 收敛后源码重锚）**。原基于 Gen2 多层编排的核定项不再代签；下一步针对收敛后的 `RequestIR` + `AuthoringAgent` 主链重新核定实模与桌面证据，不自动建库、不代签历史结果。 | [B87 / R19](slices/B87-model-interaction-request-projection/R19.md) |
-
+| B91 §13.10 | 方案 C 的 S0–S3 核心实现与旧逻辑退役已收敛；S4 工程收尾，尚待明确授权的 DB 集成与最小真实桌面补证（不新建库、不重复长任务凑证据）。保留原任务验收义务，不代签 R19。 | [B91](slices/B91-agent-turn-step-execution.md#1310-前后端业务事实交付与消费收敛) |
 ## 后续候选
 
 | 任务 | 承接结果 / 依赖 | 状态来源 |
 |---|---|---|
-| B91 | **CP2 doing，CP1a/b/c 已验，跨轮预算原生 D5 已验**：§13.7–13.8 保留适用 durable 继续、真实逐轮统计与 UI/Why/Replay 消费迁移（含 WR01 正文预览重复拼接及终态残留的已观察缺口）、CP2/CP3 原生及实模完整验收；R17原范围已签，非直接依赖不反向阻塞R08。 | [B91](slices/B91-agent-turn-step-execution.md) |
 | B90 | 应用侧排版能力的后续完善：CP0 复用 ADR-0029/B28 核工具易用性和交付链，完整排版产品验收独立承接；优先级低于 B91，不反向阻塞 B87。 | [B90](slices/B90-application-formatting-capability.md) |
 | B92 | 创作能力有效性审计：先 CP0 复用 08 的 E01–E37、现有差距与证据，核生产/作者入口/模型消费/维护及创作价值；按作者独立排期，不阻塞 B87，不在登记时启动。 | [B92](slices/B92-creative-capability-effectiveness-audit.md) |
 | B93 | 章节结构与非线性创作位置感知：CP0 核连续章号、稳定 ref、实际实现进度、同源目标位置、作者/模型消费及既有 B30/B64/B67 边界；按作者独立排期，不阻塞 B87，登记不等于开工。 | [B93](slices/B93-nonlinear-authoring-coordinate.md) |
@@ -60,4 +58,3 @@
 - **B42 AU-15（2026-11-13 作者选 A；B87 R05 后）**：用 Splash 补 AU-15 预注册/driver，先跑 A0/A1/A2（每场景至少 2 次独立重复）；预注册 `artifacts/model-contracts/b42-au15/preregistration-splash-20261113.json` 已冻结。见 [B42](slices/B42-model-behavior-evidence-tier.md)。
 - **B38 世界规则保存意图（2026-11-13；B87 请求材料与工具协议稳定后）**：允许用 Splash/真实页面主动复现一次；缺陷观察放到请求体重构后，不据此关闭；保持 deferred。见 [B38](slices/B38-world-rule-save-intent.md)。
 - **延期/条件**：多 Agent/24x7 [B50](slices/B50-multi-agent-current-boundary.md#61-延期实施与重新开放)；I10 盲评 [安排](slices/VS00D-G-GAP-RECONCILIATION.md#i10-人工盲评安排)（B87 R18/R19 后）；B68 Experience [B68](slices/B68-experience-rule-governance.md)（2026-11-13 确认保持 deferred）。
-

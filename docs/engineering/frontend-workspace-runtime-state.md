@@ -1,56 +1,29 @@
 # Workspace Runtime State
 
-## Raw Sources
+本工程说明服从 [07 §2.6 业务事实的交付与消费](../design/07-workbench-ui-contract.md#26-业务事实的交付与消费2026-12-07作者同意方案-c) 与 [04 §3.3](../design/tech-stack/04-frontend.md#33-server-state-vs-ui-state-分离)。执行状态只见 [B91 §13.10](../../tasks/slices/B91-agent-turn-step-execution.md#1310-前后端业务事实交付与消费收敛)，不另设进度台账。
 
-| Source | Current Usage | Risk |
-|---|---|---|
-| resume snapshot | Restores active work/session, transcript, pending and resolved adoptions. | Components can race against restored transcript and insert a welcome message before resume is reflected. |
-| channel join response | Confirms the socket joined the requested work/session. | Socket connection can be mistaken for work readiness, or a mismatched join can look connected. |
-| transcript | Drives message rendering and historical `turn_result` adoption state. | Pending and resolved artifacts can be counted multiple times when transcript and resume snapshot overlap. |
-| `turn_result.adoption_state` | Renders adoption cards and decision records. | Old cards can keep pending actions after the same artifact is resolved later. |
-| reading projection TOC | Drives Reading Mode chapter list and active chapter. | Empty projections can be confused with fake or internal projection titles. |
-| task state | Updates long-run summary in the workbench header. | Long-run state is UI runtime state, not work/session readiness. |
-| Zustand work/session context | Supplies work title, active ids, channel reference, and socket flag. | Title fallback and connection labels were previously computed separately by components. |
+## 当前责任边界
 
-## Runtime State Model
-
-`frontend/src/lib/workspaceRuntimeState.ts` is the frontend normalization boundary for the current workbench runtime. It accepts raw, loosely typed inputs from API responses, socket state, transcript messages, adoption snapshots, and reading projection data, then derives one `WorkspaceRuntimeState`.
-
-The model separates:
-
-- `connection`: socket/API connectivity only.
-- `work`: active work id/title/readiness only.
-- `session`: active session/resume/welcome eligibility only.
-- `adoption`: deduplicated pending/resolved artifact ids and preserved artifact payloads.
-- `readingProjection`: projection availability and active chapter only.
-- `task`: long-run task runtime status.
-- `ui`: author-facing labels derived from the normalized state.
-
-## Invariants
-
-1. `work.status = ready` must not render author-facing "未连接".
-2. Restored transcript or non-empty transcript must suppress the workspace welcome message.
-3. Resolved artifacts take precedence over pending artifacts.
-4. Pending adoption count is derived from unresolved unique artifact ids.
-5. Resolved adoption cards render as decision records, not pending operation cards.
-6. Empty reading projection renders an empty state, not fake chapters.
-7. Work and Reading Mode title fallback is always "当前作品" when raw title is empty, placeholder, failed, or internal.
-8. Connection, work, and session state remain separate and are never inferred from each other.
-
-## Unified Derivation Points
-
-| Derived Value | Selector |
+| 层 | 责任 |
 |---|---|
-| Visible work title | `getVisibleWorkTitle(state)` |
-| Welcome eligibility | `shouldShowWelcomeMessage(state)` |
-| Pending adoption count | `getPendingAdoptionCount(state)` |
-| Artifact resolved state | `isArtifactResolved(state, artifactId)` |
-| Disconnected badge visibility | `shouldShowDisconnectedBadge(state)` |
-| Reading projection status | `getReadingProjectionStatus(state)` |
+| Backend | 唯一业务事实、真实运行状态、先提交后发布；通过已有 session snapshot/transcript、作品投影及 Agent 状态/事件接口交付 |
+| TanStack Query | 按作品/会话事实身份存放唯一服务端缓存；订阅成功后读取，提交变化失效刷新；分页使用实际记录坐标 |
+| 实时消费者 | 当前作用域的同源 owner 状态及按序事件；临时生成内容不进入正式历史，不把断线/未知当无活跃任务 |
+| Zustand / React local UI | 导航身份、连接句柄、抽屉、表单、未发送文字等本地交互事实；不复制已提交历史、采纳、作品状态 |
 
-## Current Consumers
+## 现状核查与退役方向
 
-- `WorkspaceChat`: top work title, welcome injection, pending count, resolved-card gating, slice verifier UI probe.
-- `AdoptionCard`: receives resolved decision data derived from runtime adoption state.
-- `StructurePanel`: receives the runtime-filtered unresolved pending artifacts.
-- `ReadingMode`: derives title, projection empty/ready/failed state, and active chapter from runtime state.
+2026-12-07 审查：Wave 4（b8bcd659）移除了旧工作台的复杂协调，但 WorkspaceChat 又用多个局部 state 承担服务端数据和实时事实消费，产生快照与订阅交接空档、同会话重复打开清空状态、跨 scope 异步返回和采纳双写风险。旧 workspaceRuntimeState.ts 仅剩 ReadingMode 的标题和阅读状态实际消费，不能用恢复该聚合解决传递顺序；旧 LongRunState 无消费者。
+
+按现役消费者先迁移必要阅读派生，再直接退役旧聚合、长任务预算状态及专属展示键；后续替换工作台本地业务副本、按 turnId 追加/替换结果、独立 pendingAdoptions 合并及未绑定 scope 的旧读写路径。已提交作者内容、真实 Outbox 原话、作品事实和有效证据保留。不得新建平行状态模型、通用同步框架或恢复旧 codegen 体系；只有产品真实能力需要的输入/状态约束才进入当前契约。
+
+## 独立不变量
+
+1. 同一业务事实只有一个权威来源；缓存和纯视图不生成业务裁决。
+2. 作品/会话/运行身份及订阅生命周期决定消费范围；迟到的数据不得串入另一个 scope。
+3. 从订阅成立到权威读取，再到后续提交通知，事实不存在交接空档；状态未知不等于没有任务。
+4. 已采纳正文、历史卡片与当前待采纳对象以真实裁决一致展示；分页、重连和重复通知不重复内容。
+5. 不主动重派有可能已经受理的创作请求；不凭临时流片段或连接成功宣称任务完成。
+6. 真实空作品和历史、暂未读取/失效/失败不同；阅读只展示已采纳的作品内容。
+
+实施/验收路径及退役清单见 B91 对应 checkpoint。本文不是独立运行状态对象定义。

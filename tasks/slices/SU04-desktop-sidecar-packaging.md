@@ -147,3 +147,13 @@ curl -s http://127.0.0.1:4658/api/provider/health    # → {"connected":...}
   1. 失败分类的**外部核验渠道**仍待改进：分类由 Tauri `SidecarStatus` 内存状态 + 前端恢复文案承载，外部 AX 文本读取未成功（记录渠道限制，不再以 sidecar 崩溃转储为判据——修复后清理更早，转储不保证产生）；
   2. 外部 `SIGTERM` 强杀不触发 Tauri 退出清理（侧车孤儿），真实作者关窗无孤儿；系统注销/崩溃清理是否加信号处理待作者决策，不擅自加 watchdog；
   3. 跨平台（Intel/Windows/Linux CI 真实验证）、签名/公证、真实模型语义、I10 均未代签。
+
+### 2026-12-07 开发态正常关窗实证与打包态边界（沿当前收敛后基线）
+
+基线 `61c38334` + B87/R19 工作区改动。debug App 由现 `scripts/dev.sh` 启动，不运行 release sidecar。前一轮启动已核实 launcher PID18976 / Phoenix PGID18988 / Tauri+Vite PGID19018、4657/5768 正常监听。真实 macOS 屏幕点击窗口关闭按钮（非命令行 TERM）；16:04:14.281/285 本地日志记录 Phoenix SIGTERM，启动 Job `wc_job_gh0rwyG605chnec6` 自然 completed、exit_code=0。退出后上述三个进程组均无成员、4657/5768 不监听、本次临时配置 `ai-novel-tauri-dev-conf.XXXXXX.json.cfXJVavCpo` 不存在、唯一 dev DB 的 WAL/SHM 正常收回、原 Splash PID89914/8000 保留。正常空闲关窗回收 PASS。
+
+随后按同一主工作树和原有数据库重新启动，launcher PID20076 / Phoenix PGID20090 / Tauri+Vite PGID20125，后端 /health=ok、4657/5768 就绪、真实原生窗口存在，重新启动 PASS。第二次尚未实施关窗操作时，远程 Job `wc_job_HLQ_UejY2E0ikyAa` 已超过600秒执行时限（实际观察子进程已运行42分钟）；launcher 消失但两个组仍活、根进程 PPID=1、临时配置和 WAL/SHM 均存。是先前900秒外层超时泄露的重复实证，不计第二次正常关窗 FAIL/PASS。核实本轮进程组、cwd 及配置身份后复用原 process_tree.sh 精确回收并删除唯一残留临时配置；组内无成员、端口释放、WAL/SHM 收回、原 Splash 保留。不推断执行器具体终止信号，不以更长超时作为结构修复。工程启动所有权问题独立登记，不扩大产品运行控制范围。
+
+打包态已有 SU04 2026-10-31 cold-start/exit-no-orphan 实窗 PASS 记录，但属于旧构建。当前 lib.rs 正常 CloseRequested→app.exit→RunEvent::Exit→shutdown_sidecar，实际使用 process_owner.rs OwnedProcess::spawn_parent_watched（Unix 父生命周期管道 + 整组回收；Windows Job Object）；这与 debug 启动脚本责任边界不同。当前版本的正式包未重新构建或启动，父生命周期异常路径与生成中退出未在本轮实窗复验，不代签。未改生产代码、未新建 DB/worktree、未发送模型任务、未修改作者内容；证据关联 R19 最新记录。
+
+**2026-12-07 续验（执行中正常关窗）：** 现 debug App + dev.sh，真实 Provider 尚在执行时直接点击原生关闭按钮，未先取消。启动 Job `wc_job_XRwx0zWxnVJiszVD` 自然 exit0，三个所属进程组、4657/5768、临时配置及 WAL/SHM 均释放，原独立 Splash 仍监听8000且停机核对无该端口其他连接。真实 interrupted bounded Run `run_mxd22jes_5h8` 收到 execution_exit/shutdown，实际提交 failed、runtime_live=false，已闭合事实保留；正常重启后同会话新指令完成。证据详见 [R19](B87-model-interaction-request-projection/R19.md) 最新记录。当前作者可见错误误称模型连接问题，归 B91 运行事实表达独立核定，不改正常 App 资源退出机制。未验证强杀、当前 release 或任意关闭竞态，不以正常关窗代签。

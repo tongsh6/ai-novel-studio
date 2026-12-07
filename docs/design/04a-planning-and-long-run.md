@@ -121,17 +121,11 @@ LongRunTask plan、AgentPlan 与 MicroPlan 仍是不同层：LongRunTask 管跨�
 
 ---
 
-## 6. 作者体验（task_state，AU-10 SC-AU10-D2）
+## 6. 作者体验
 
-- 长任务运行时，工作台顶部任务条 / 状态从 `RUNNING → CHECKPOINT → COMPLETED / FAILED` **实时变化**，
-  且**不阻塞**作者继续对话（AU-10 SC-AU10-D2 / AU10-I5：真实入口必须消费 `task_state`）。
-- 不变量：后台已 `RUNNING` 时不得显示"待机"（AU-10 §不变量）。
-- 长跑产物监控台见 `ui/43-structure-panel.md` §5.7。
-- 取消：作者可取消等待态 / 长跑任务（`05` §取消；`02` `cancel_task_or_behavior`）。
+当前作者可见运行状态以统一主 Agent 的 AgentRunState/AgentEvent 与正式 TurnResult 为依据，见 [07 §2.6](07-workbench-ui-contract.md#26-业务事实的交付与消费2026-12-07作者同意方案-c)。旧独立 `task_state` 顶部任务条、长任务预算 store 与前端聚合派生在 ADR-0037 收敛后不作为现役消费契约。导出沿实际导出请求及作者可见进度反馈，不建第二套创作任务状态。
 
-实现侧：`WorkspaceChannel` 广播 `"task_state"`（RUNNING/CHECKPOINT/COMPLETED/FAILED）；前端
-`workspaceRuntimeState.deriveTaskState` 消费。导出动作的同步 task_state 生命周期已闭环
-（`AU10-workbench-recovery-taskstate`）。
+历史 AU10 已有验收原件保留，当前运行与退出、重订阅、前后端事实交接沿 [B91 §13.9–13.10](../../tasks/slices/B91-agent-turn-step-execution.md) 核定，不代签旧任务或断点续跑机制。
 
 ---
 
