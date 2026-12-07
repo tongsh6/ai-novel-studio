@@ -190,7 +190,7 @@ export function ModelContextWindowSettings({ provider }: { provider: ProviderId 
       <div className={styles.dialogActions}>
         <button
           type="button"
-          className={styles.btnSecondary}
+          className={styles.btnGhost}
           disabled={view.loading || view.saving}
           onClick={() => {
             void save(null, true);
@@ -200,7 +200,7 @@ export function ModelContextWindowSettings({ provider }: { provider: ProviderId 
         </button>
         <button
           type="button"
-          className={styles.sendBtn}
+          className={styles.btnSecondary}
           disabled={view.loading || view.saving}
           onClick={() => {
             void save(parsedDraft(view.draft));

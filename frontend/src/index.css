@@ -2,38 +2,89 @@
 @source "../node_modules/streamdown/dist/*.js";
 
 :root {
-  --text: #666666;
-  --text-h: #000000;
+  --text: #57534e;
+  --text-h: #1c1917;
   --bg: #fcfaf7;
-  --border: #eeeeee;
-  --accent: #ff9800;
-  --accent-bg: rgba(255, 152, 0, 0.1);
-  --accent-border: rgba(255, 152, 0, 0.5);
+  --border: #e7e0d6;
+  --accent: #c26d0a;
+  --accent-hover: #a85c07;
+  --accent-bg: rgba(194, 109, 10, 0.1);
+  --accent-border: rgba(194, 109, 10, 0.34);
 
   --surface-primary: #fcfaf7;
+  --surface-panel: #f6f2eb;
   --surface-secondary: #ffffff;
-  --surface-inverse: #000000;
+  --surface-hover: #efeae1;
+  --surface-inverse: #1c1917;
 
-  --foreground-primary: #000000;
-  --foreground-secondary: #666666;
-  --foreground-inverse: #ffffff;
+  --foreground-primary: #1c1917;
+  --foreground-secondary: #57534e;
+  --foreground-muted: #78716c;
+  --foreground-inverse: #fcfaf7;
 
-  --border-subtle: #eeeeee;
+  --border-subtle: #e7e0d6;
+  --border-strong: #d4cabd;
 
-  --rounded-sm: 4px;
+  --status-ok: #2f6f44;
+  --status-ok-bg: #eef6f0;
+  --status-ok-border: #c9e1cf;
+  --status-danger: #b42318;
+  --status-danger-bg: #fef3f2;
+  --status-danger-border: #f5c6c2;
 
-  --sans: "Geist", system-ui, "Segoe UI", Roboto, sans-serif;
-  --heading: "Newsreader", system-ui, "Segoe UI", Roboto, sans-serif;
-  --mono: "Geist Mono", ui-monospace, Consolas, monospace;
+  --rounded-sm: 6px;
+  --rounded-md: 10px;
+  --rounded-lg: 14px;
+
+  --sans:
+    "Geist", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Segoe UI",
+    Roboto, sans-serif;
+  --heading: "Newsreader", "Songti SC", Georgia, serif;
+  --mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   font: 14px/1.5 var(--sans);
   color-scheme: light;
   color: var(--foreground-primary);
   background: var(--surface-primary);
+  caret-color: var(--accent);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+::selection {
+  background-color: rgba(194, 109, 10, 0.18);
+  color: var(--foreground-primary);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(87, 83, 78, 0.2);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(87, 83, 78, 0.36);
 }
 
 body {
@@ -41,6 +92,7 @@ body {
   padding: 0;
   height: 100vh;
   overflow: hidden;
+  background-color: var(--surface-primary);
 }
 
 #root {

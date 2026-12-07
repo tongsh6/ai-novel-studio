@@ -26,6 +26,16 @@ const STATUS_LABELS: Record<string, string> = {
   ARCHIVED: "已归档",
 };
 
+const WORK_PROFILE_FIELDS: Array<[string, string]> = [
+  ["genre", "题材"],
+  ["core_selling_point", "核心卖点"],
+  ["premise", "前提"],
+  ["theme", "主题"],
+  ["main_goal", "主线目标"],
+  ["target_reader", "目标读者"],
+  ["tone_preference", "基调"],
+];
+
 interface AdoptionCardCallbacks {
   pendingActionKey?: string | null;
   readOnly?: boolean;
@@ -74,9 +84,24 @@ function candidateBody(entry: AdoptionInboxEntry): string {
       })
       .join("\n");
   }
+  if (entry.artifact_type === "work_profile") {
+    const lines = WORK_PROFILE_FIELDS.flatMap(([key, label]) => {
+      const value: unknown = payload[key];
+      return typeof value === "string" && value.trim() !== ""
+        ? [`**${label}**：${value.trim()}`]
+        : [];
+    });
+    if (lines.length > 0) return lines.join("\n\n");
+  }
   return Object.values(payload)
     .filter((value): value is string => typeof value === "string")
     .join("\n");
+}
+
+function statusTone(status: string): "tentative" | "accepted" | "muted" {
+  if (status === "TENTATIVE") return "tentative";
+  if (status === "ACCEPTED" || status === "EDITED_ACCEPTED") return "accepted";
+  return "muted";
 }
 
 function AdoptionCard({
@@ -100,12 +125,20 @@ function AdoptionCard({
   const discard = actions.find((action) => action.action_type === "discard");
   const typeLabel = TYPE_LABELS[entry.artifact_type] ?? "创作候选";
   const statusLabel = STATUS_LABELS[entry.adoption_status] ?? "创作候选";
+  const tone = statusTone(entry.adoption_status);
 
   return (
-    <div className={`${styles.card} ${styles.resultCard}`}>
+    <div className={styles.card} data-tone={tone}>
       <div className={styles.header}>
-        <div className={styles.title}>{entry.title || typeLabel}</div>
-        <span className={styles.adoptionDecisionStatus}>{statusLabel}</span>
+        <div className={styles.titleRow}>
+          <span className={styles.title}>{entry.title || typeLabel}</span>
+          {entry.title && entry.title !== typeLabel && (
+            <span className={styles.typeTag}>{typeLabel}</span>
+          )}
+        </div>
+        <span className={styles.adoptionDecisionStatus} data-tone={tone}>
+          {statusLabel}
+        </span>
       </div>
       {editing && edit ? (
         <div className={styles.body}>

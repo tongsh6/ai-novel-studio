@@ -16,6 +16,7 @@ import {
 } from "../lib/socket";
 import type { AdoptionInboxEntry, AdoptionAction } from "../lib/schemas";
 import { AdoptionCards } from "./UICards";
+import { MarkdownText } from "./MarkdownText";
 import { useAppStore } from "../lib/store";
 import { workTocQuery } from "../lib/readingProjectionQuery";
 import { workFactQuery, worksQuery } from "../lib/works";
@@ -118,7 +119,7 @@ export function StructurePanel({
                       onClick={() => openReading(ch.id)}
                     >
                       <div className={styles.cardTitle}>{ch.title}</div>
-                      {ch.summary && <div className={styles.cardDesc}>{ch.summary}</div>}
+                      {ch.summary && <div className={styles.cardSummaryClamp}>{ch.summary}</div>}
                       <div className={styles.cardMeta}>
                         <span>{ch.word_count ? `${ch.word_count} 字` : "暂无已采纳正文"}</span>
                       </div>
@@ -267,7 +268,9 @@ export function StructurePanel({
                 {profileQuery.data.theme && (
                   <div className={styles.profileRow}>
                     <dt>主题</dt>
-                    <dd>{profileQuery.data.theme}</dd>
+                    <dd>
+                      <MarkdownText text={profileQuery.data.theme} />
+                    </dd>
                   </div>
                 )}
                 {profileQuery.data.main_goal && (

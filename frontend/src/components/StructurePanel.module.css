@@ -1,9 +1,10 @@
 .panel {
   display: flex;
   flex-direction: column;
-  width: 500px;
+  width: 368px;
   height: 100%;
-  background-color: var(--surface-primary);
+  background-color: var(--surface-panel);
+  border-left: 1px solid var(--border-subtle);
   flex-shrink: 0;
   font-family: var(--sans);
 }
@@ -12,38 +13,49 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 24px;
+  padding: 14px 18px 12px;
   border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
 }
 
 .titleGroup {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
+  min-width: 0;
 }
 
 .headerTitle {
-  font-family: var(--mono);
-  font-size: 14px;
+  font-family: var(--sans);
+  font-size: 13px;
+  font-weight: 600;
   color: var(--foreground-primary);
-  letter-spacing: 1.5px;
 }
 
 .headerSub {
-  font-size: 10px;
-  color: var(--foreground-secondary);
+  font-size: 11px;
+  color: var(--foreground-muted);
 }
 
 .closeBtn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
-  background: none;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--rounded-sm);
+  background: transparent;
   border: none;
   cursor: pointer;
   color: var(--foreground-secondary);
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.closeBtn:hover {
+  background-color: var(--surface-hover);
+  color: var(--foreground-primary);
 }
 
 .tabsRoot {
@@ -55,21 +67,32 @@
 
 .tabs {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px 16px;
-  padding: 16px 24px 0 24px;
+  align-items: center;
+  gap: 14px;
+  padding: 0 18px;
   border-bottom: 1px solid var(--border-subtle);
+  overflow-x: auto;
+  flex-shrink: 0;
 }
 
 .tabBtn {
   background: none;
   border: none;
-  padding: 0 0 16px 0;
-  font-size: 14px;
+  padding: 10px 0;
+  font-size: 13px;
+  font-weight: 500;
   color: var(--foreground-secondary);
   font-family: var(--sans);
+  white-space: nowrap;
   cursor: pointer;
   border-bottom: 2px solid transparent;
+  transition:
+    color 140ms ease,
+    border-color 140ms ease;
+}
+
+.tabBtn:hover {
+  color: var(--foreground-primary);
 }
 
 .tabBtn[data-state="active"] {
@@ -79,25 +102,26 @@
 
 .tabTextAccent {
   color: var(--accent);
+  font-weight: 600;
 }
 
 .content {
   flex: 1;
-  padding: 24px;
+  padding: 16px 18px 24px;
   overflow-y: auto;
 }
 
 .tabContent {
   display: flex;
   flex-direction: column;
-  gap: 32px;
+  gap: 18px;
   outline: none;
 }
 
 .section {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 10px;
 }
 
 .secHeader {
@@ -107,374 +131,146 @@
 }
 
 .secTitle {
-  font-family: var(--mono);
-  font-size: 10px;
-  letter-spacing: 1.5px;
-  color: var(--foreground-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--foreground-muted);
 }
 
-.secTitleAccent {
-  font-size: 10px;
-  letter-spacing: 1.5px;
-  color: var(--accent);
-}
-
-/* AU08 CP3：多卷书的卷分组表头。单卷不渲染（见 StructurePanel 条件），避免给单卷书
-   加一层无信息量的层级。 */
 .volumeHeader {
-  font-family: var(--mono);
-  font-size: 10px;
-  letter-spacing: 1.5px;
-  color: var(--foreground);
-  padding: 10px 0 4px;
-  border-bottom: 1px solid var(--border);
-}
-
-/* B11A CP4-lite（43 §5.0.6）：大纲 tab 卷蓝图只读块（get_toc.volumes[].blueprint）。
-   视觉层级低于章卡片：不做卡片边框/底色，只用左侧细线 + 次要色，位于卷头之后、
-   该卷章列表之前。 */
-.volumeBlueprintBlock {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  margin: 8px 0 4px;
-  padding: 2px 0 2px 10px;
-  border-left: 2px solid var(--border);
-}
-
-.volumeBlueprintHeader {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  color: var(--foreground-secondary);
-  font-family: var(--mono);
-  font-size: 10px;
-  letter-spacing: 1.5px;
-}
-
-.volumeBlueprintStatus {
-  color: var(--foreground-secondary);
-}
-
-.volumeBlueprintRow {
-  color: var(--foreground);
-  font-size: 12px;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-
-.volumeBlueprintRowLabel {
-  color: var(--foreground-secondary);
-}
-
-.cardAccent {
-  padding: 16px;
-  border: 1px solid var(--accent);
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  border-radius: 0;
-}
-
-.cardNormal {
-  padding: 16px;
-  border: 1px solid var(--border-subtle);
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  border-radius: 0;
-}
-
-.cardLabel {
-  align-self: flex-start;
-  background-color: var(--accent);
-  color: var(--surface-primary);
-  font-size: 10px;
-  padding: 4px 8px;
-  border-radius: var(--rounded-sm);
-}
-
-.cardLabelInline {
-  margin-left: 8px;
-  color: var(--foreground-secondary);
-  font-size: 12px;
-}
-
-.cardLabelInverse {
-  align-self: flex-start;
-  background-color: var(--surface-inverse);
-  color: var(--surface-primary);
-  font-size: 10px;
-  padding: 4px 8px;
-  border-radius: var(--rounded-sm);
-}
-
-.cardTitle {
-  font-size: 16px;
-  color: var(--foreground-primary);
-}
-
-.cardDesc {
-  font-size: 14px;
-  color: var(--foreground-secondary);
-  line-height: 1.5;
-  overflow-wrap: break-word;
-  white-space: pre-wrap;
-}
-
-.cardActions,
-.cardMeta {
-  display: flex;
-  gap: 12px;
-  padding-top: 8px;
-}
-
-.btnPrimary,
-.btnSecondary,
-.btnGhost {
-  padding: 10px 16px;
-  border-radius: var(--rounded-sm);
-  font-size: 12px;
-  cursor: pointer;
-  font-family: var(--sans);
-  border: 1px solid transparent;
-  white-space: nowrap;
-}
-
-.btnPrimary {
-  background-color: var(--accent);
-  color: var(--surface-primary);
-}
-
-.btnSecondary {
-  background-color: transparent;
-  border-color: var(--border-subtle);
-  color: var(--foreground-primary);
-}
-
-.btnGhost {
-  background-color: transparent;
-  color: var(--foreground-secondary);
-  padding: 4px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--foreground-muted);
+  padding: 4px 0 4px;
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .cardItem {
-  padding: 16px;
+  width: 100%;
+  text-align: left;
+  padding: 12px 14px;
   border: 1px solid var(--border-subtle);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.cardItem[data-selected="true"] {
-  border-color: var(--accent);
-}
-
-.detailPanel {
-  padding: 16px;
-  border: 1px solid var(--border-subtle);
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
+  border-radius: var(--rounded-md);
   background-color: var(--surface-secondary);
-}
-
-.detailTitle {
-  font-size: 16px;
-  color: var(--foreground-primary);
-  font-weight: 600;
-  line-height: 1.4;
-  white-space: pre-wrap;
-}
-
-.detailRows {
-  display: grid;
-  grid-template-columns: 96px 1fr;
-  gap: 8px 12px;
-  margin: 0;
-}
-
-.detailRow {
-  display: contents;
-}
-
-.detailRow dt {
-  font-size: 12px;
-  color: var(--foreground-secondary);
-}
-
-.detailRow dd {
-  margin: 0;
-  min-width: 0;
-  color: var(--foreground-primary);
-  font-size: 12px;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
-
-.detailHint {
-  color: var(--foreground-secondary);
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-/* 档案读取状态条：模型执行/并发读取期间显示加载或读取失败，但保留上次快照不空白 */
-.archiveStatusBanner {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 24px;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--foreground-secondary);
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-.archiveStatusBannerError {
-  color: var(--foreground);
-}
-
-.archiveStatusRetry {
-  flex-shrink: 0;
-  padding: 2px 10px;
-  font-size: 12px;
-  color: var(--foreground);
-  background: transparent;
-  border: 1px solid var(--border-subtle);
-  border-radius: 6px;
+  flex-direction: column;
+  gap: 6px;
   cursor: pointer;
+  font-family: var(--sans);
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease;
 }
 
-.footerActions {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  gap: 16px;
-  padding: 24px;
-  border-top: 1px solid var(--border-subtle);
-  flex-shrink: 0;
+.cardItem:hover {
+  border-color: var(--border-strong);
+  background-color: #ffffff;
 }
 
-.footerActionButtons {
+.cardNormal {
+  width: 100%;
+  text-align: left;
+  padding: 12px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--rounded-md);
+  background-color: var(--surface-secondary);
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  flex-direction: column;
+  gap: 6px;
 }
 
-.footerActionError {
-  grid-column: 1 / -1;
-  color: var(--foreground);
-  font-size: 12px;
+.cardTitle {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--foreground-primary);
+  line-height: 1.4;
 }
 
-.actionsHint {
+.cardLabelInline {
+  margin-left: 6px;
+  color: var(--foreground-muted);
   font-size: 12px;
+  font-weight: 400;
+}
+
+.cardDesc {
+  font-size: 13px;
   color: var(--foreground-secondary);
-  text-align: right;
-  line-height: 1.5;
+  line-height: 1.55;
+  overflow-wrap: break-word;
+  white-space: pre-wrap;
+}
+
+.cardSummaryClamp {
+  font-size: 12.5px;
+  color: var(--foreground-secondary);
+  line-height: 1.55;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
   overflow-wrap: break-word;
 }
 
-/* VS-00G CP5d：「暂定设定」区（AI 工作假定裁决面，OQ7） */
-.assumptionSection {
-  margin-top: 16px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
+.cardMeta {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.assumptionRow {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background-color: var(--surface);
-}
-
-.assumptionBody {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 6px;
-  font-size: 13px;
-  line-height: 1.5;
-}
-
-.assumptionBadge {
-  color: var(--foreground-secondary);
-  font-weight: 600;
-}
-
-.assumptionName {
-  color: var(--foreground);
-  font-weight: 600;
-}
-
-.assumptionSummary {
-  color: var(--foreground-secondary);
+  align-items: center;
+  gap: 10px;
+  padding-top: 2px;
   font-size: 12px;
-  overflow-wrap: anywhere;
+  color: var(--foreground-muted);
+  font-variant-numeric: tabular-nums;
 }
 
-/* L1 Overview */
+/* Overview */
 .overview {
-  display: flex;
-  gap: 24px;
-  padding: 16px 24px;
-  border-bottom: 1px solid var(--border-subtle);
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--rounded-md);
+  background-color: var(--surface-secondary);
 }
 
 .overviewItem {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
 }
 
 .overviewLabel {
-  font-size: 10px;
-  font-family: var(--mono);
-  color: var(--foreground-secondary);
-  letter-spacing: 0.5px;
+  font-size: 11px;
+  color: var(--foreground-muted);
+  white-space: nowrap;
+}
+
+.overviewValue,
+.overviewValueAccent {
+  font-size: 16px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .overviewValue {
-  font-size: 16px;
   color: var(--foreground-primary);
-  font-weight: 600;
 }
 
 .overviewValueAccent {
-  font-size: 16px;
   color: var(--accent);
-  font-weight: 600;
-}
-
-.profileTitle {
-  color: var(--foreground-primary);
-  font-size: 18px;
-  font-weight: 600;
-  line-height: 1.4;
-}
-
-.profileStatusBadge {
-  align-self: flex-start;
-  border: 1px solid var(--border-subtle);
-  color: var(--foreground-secondary);
-  font-size: 10px;
-  padding: 4px 8px;
-  border-radius: var(--rounded-sm);
 }
 
 .profileRows {
   display: grid;
-  grid-template-columns: 96px 1fr;
-  gap: 10px 12px;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 12px 12px;
   margin: 0;
+  padding: 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--rounded-md);
+  background-color: var(--surface-secondary);
 }
 
 .profileRow {
@@ -482,8 +278,9 @@
 }
 
 .profileRow dt {
-  color: var(--foreground-secondary);
+  color: var(--foreground-muted);
   font-size: 12px;
+  line-height: 1.6;
 }
 
 .profileRow dd {
@@ -491,7 +288,7 @@
   min-width: 0;
   color: var(--foreground-primary);
   font-size: 13px;
-  line-height: 1.5;
+  line-height: 1.6;
   overflow-wrap: anywhere;
 }
 
@@ -501,301 +298,25 @@
   flex-direction: column;
   align-items: center;
   text-align: center;
-  padding: 48px 24px;
-  gap: 12px;
+  padding: 40px 16px;
+  gap: 8px;
 }
 
 .emptyIcon {
-  font-size: 32px;
-  margin-bottom: 8px;
+  color: var(--foreground-muted);
+  margin-bottom: 4px;
 }
 
 .emptyTitle {
-  font-size: 16px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--foreground-primary);
 }
 
 .emptyDesc {
-  font-size: 14px;
-  color: var(--foreground-secondary);
+  font-size: 12.5px;
+  color: var(--foreground-muted);
   line-height: 1.6;
-  max-width: 380px;
+  max-width: 280px;
   overflow-wrap: break-word;
-}
-
-/* CP4c 模块 9「脉络」：进度行与状态 chip（ui43 §5.0.1；状态带文字不只靠颜色） */
-.ledgerRow {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-.ledgerRow:last-of-type {
-  border-bottom: none;
-}
-
-.ledgerRowMain {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.ledgerChip {
-  border: 1px solid var(--border-subtle);
-  color: var(--foreground-secondary);
-  font-size: 11px;
-  padding: 2px 8px;
-  border-radius: var(--rounded-sm);
-  white-space: nowrap;
-}
-
-.ledgerChipAccent {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-/* AU12 角色身份归并弹窗（43 §5.0.2；token 体系与导出弹窗一致） */
-.dialogOverlay {
-  position: fixed;
-  inset: 0;
-  background-color: rgba(0, 0, 0, 0.4);
-}
-
-.dialogContent {
-  position: fixed;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  width: 440px;
-  max-width: calc(100vw - 48px);
-  background-color: var(--surface-primary);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--rounded-md);
-  padding: 24px;
-  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.15);
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.dialogTitle {
-  color: var(--foreground-primary);
-  font-family: var(--sans);
-  font-size: 16px;
-  font-weight: bold;
-  margin: 0;
-}
-
-.dialogDescription {
-  color: var(--foreground-secondary);
-  font-family: var(--sans);
-  font-size: 13px;
-  line-height: 1.6;
-  margin: 0;
-}
-
-.dialogField {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  font-size: 13px;
-  color: var(--foreground-primary);
-}
-
-.dialogSelect {
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--rounded-sm);
-  background-color: var(--surface-primary);
-  color: var(--foreground-primary);
-  font-family: var(--sans);
-  font-size: 13px;
-  padding: 6px 8px;
-}
-
-.dialogRadioRow {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  font-size: 13px;
-  color: var(--foreground-primary);
-}
-
-.dialogConsequence {
-  color: var(--foreground-secondary);
-  font-size: 12px;
-  line-height: 1.6;
-  border-left: 2px solid var(--border-subtle);
-  padding-left: 10px;
-}
-
-.dialogError {
-  color: var(--danger, #b3261e);
-  font-size: 12px;
-}
-
-.dialogActions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 4px;
-}
-
-/* WR01b（43 §5.0.3）：大纲 tab 逐章「本章使命」块与就地改写编辑器 */
-.missionBlock {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: 6px;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background-color: var(--surface);
-}
-
-.missionLabel {
-  color: var(--foreground);
-  font-weight: 600;
-}
-
-.missionStatement {
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--foreground);
-}
-
-.missionItem {
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--foreground-secondary);
-}
-
-.missionEditor {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.missionEditorLabel {
-  font-size: 12px;
-  color: var(--foreground-secondary);
-}
-
-.missionTextarea {
-  width: 100%;
-  min-height: 48px;
-  padding: 6px 8px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background-color: var(--bg);
-  color: var(--foreground);
-  font: inherit;
-  font-size: 13px;
-  line-height: 1.5;
-  resize: vertical;
-}
-
-/* B11C（43 §5.0.5）：大纲 tab 逐章「场次计划」只读块（数据来自 get_toc
-   plan_direction.scene_plans；只读展示，不新增 author_action）。 */
-.scenePlansBlock {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 6px;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background-color: var(--surface);
-}
-
-.scenePlansHeader {
-  color: var(--foreground);
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.scenePlanItem {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.scenePlanTitle {
-  color: var(--foreground);
-  font-size: 13px;
-  line-height: 1.5;
-}
-
-.scenePlanRow {
-  color: var(--foreground);
-  font-size: 12px;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-
-.scenePlanRowLabel {
-  color: var(--foreground-secondary);
-}
-
-/* 43 §5.0.8：记忆治理收口——筛选栏、版本关系与引用记录 */
-.memoryFilterBar {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-
-.memorySearchInput {
-  flex: 1;
-  min-width: 0;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--rounded-sm);
-  background-color: var(--surface-primary);
-  color: var(--foreground-primary);
-  font-family: var(--sans);
-  font-size: 13px;
-  padding: 6px 8px;
-}
-
-.memoryStatusSelect {
-  flex-shrink: 0;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--rounded-sm);
-  background-color: var(--surface-primary);
-  color: var(--foreground-primary);
-  font-family: var(--sans);
-  font-size: 13px;
-  padding: 6px 8px;
-}
-
-.memoryTraceSection {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--border-subtle);
-}
-
-.memoryTraceList {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.memoryTraceItem {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--foreground-primary);
-}
-
-.memoryTraceMeta {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  color: var(--foreground-secondary);
 }

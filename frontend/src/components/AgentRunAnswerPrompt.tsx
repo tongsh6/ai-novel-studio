@@ -72,20 +72,24 @@ export function AgentRunAnswerPrompt({
       aria-label={WORKBENCH.authorQuestionAnswerModeLabel}
     >
       <div className={styles.answerPromptHead}>
-        <span className={styles.answerPromptLabel}>{WORKBENCH.authorQuestionDecisionNeeded}</span>
-        {waitingLabel !== null && (
-          <span className={styles.answerPromptWaiting}>{waitingLabel}</span>
-        )}
-        <button
-          type="button"
-          className={styles.answerPromptNewDiscussion}
-          onClick={onStartNewDiscussion}
-        >
-          {WORKBENCH.authorQuestionAnswerModeNewDiscussion}
-        </button>
-        <button type="button" className={styles.answerPromptNewDiscussion} onClick={onAbandon}>
-          {WORKBENCH.authorQuestionAbandon}
-        </button>
+        <div className={styles.answerPromptHeadMeta}>
+          <span className={styles.answerPromptLabel}>{WORKBENCH.authorQuestionDecisionNeeded}</span>
+          {waitingLabel !== null && (
+            <span className={styles.answerPromptWaiting}>{waitingLabel}</span>
+          )}
+        </div>
+        <div className={styles.answerPromptHeadActions}>
+          <button
+            type="button"
+            className={styles.answerPromptNewDiscussion}
+            onClick={onStartNewDiscussion}
+          >
+            {WORKBENCH.authorQuestionAnswerModeNewDiscussion}
+          </button>
+          <button type="button" className={styles.answerPromptNewDiscussion} onClick={onAbandon}>
+            {WORKBENCH.authorQuestionAbandon}
+          </button>
+        </div>
       </div>
       {/* 全文由消息流问题记录拥有；操作区不按长度复制问题，短问题也不复述。 */}
       <p className={styles.answerPromptQuestionBrief}>{WORKBENCH.authorQuestionAnswerModeLabel}</p>
