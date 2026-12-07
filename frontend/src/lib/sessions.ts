@@ -295,6 +295,9 @@ export function sessionFactsView(
     entries.push(entry);
     adoptionsByInteraction.set(entry.source_interaction_id, entries);
   }
+  for (const entries of adoptionsByInteraction.values()) {
+    entries.sort((a, b) => a.artifact_id.localeCompare(b.artifact_id));
+  }
   return {
     snapshot,
     messages: transcriptToChatMessages([...pages].reverse().flatMap((page) => page.transcript)),
