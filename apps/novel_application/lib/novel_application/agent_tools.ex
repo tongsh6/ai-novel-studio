@@ -388,7 +388,7 @@ defmodule NovelApplication.AgentTools do
           "tool" => "propose_#{artifact_type}",
           "artifact_id" => artifact_id,
           "status" => "tentative_created",
-          "summary" => "已生成待采纳候选「#{title}」（#{artifact_id}），等待作者在界面中决定采纳、修改后采纳或舍弃。"
+          "summary" => "已生成待采纳候选「#{title}」，等待作者在界面中决定采纳、修改后采纳或舍弃。"
         }
       },
       artifact: artifact,
