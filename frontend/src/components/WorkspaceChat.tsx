@@ -11,7 +11,6 @@ import {
   Download,
   FolderOpen,
   Loader2,
-  Minimize2,
   Pencil,
   Plus,
   RefreshCw,
@@ -19,6 +18,7 @@ import {
   Settings,
   Square,
   Trash2,
+  X,
 } from "lucide-react";
 import {
   agentCommandErrorReason,
@@ -86,6 +86,21 @@ import styles from "./WorkspaceChat.module.css";
 
 const NO_ACTIVITY: AgentEventData[] = [];
 
+const STARTER_PROMPTS = [
+  {
+    label: "设定故事前提与基调",
+    prompt: "帮我构思这部小说的题材、核心前提、主题与整体基调，并用作品概况候选提交给我确认。",
+  },
+  {
+    label: "创建核心主角档案",
+    prompt: "帮我设计主角的人物设定（身份、性格、核心动机与弱点），提交人物档案候选供我审阅。",
+  },
+  {
+    label: "规划第一章大纲",
+    prompt: "帮我规划第 1 章的开篇场景与核心冲突，提交章节大纲候选给我确认。",
+  },
+];
+
 export function WorkspaceChat() {
   const queryClient = useQueryClient();
   const { workId, selectWork, openReading, setConnection, connection } = useAppStore();
@@ -98,7 +113,10 @@ export function WorkspaceChat() {
   } | null>(null);
   const navigation = useRef(0);
   const [sessionSearch, setSessionSearch] = useState("");
+  const [sessionPopoverOpen, setSessionPopoverOpen] = useState(false);
   const [creatingSession, setCreatingSession] = useState(false);
+  const sessionPopoverRef = useRef<HTMLDivElement | null>(null);
+
   const activeWork = works.find((work) => work.id === workId) ?? null;
   const sessionId = selection?.workId === workId ? (selection?.sessionId ?? null) : null;
   const aroundTurnId = sessionId ? (selection?.aroundTurnId ?? null) : null;
@@ -148,7 +166,10 @@ export function WorkspaceChat() {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const draftKey = JSON.stringify([workId, sessionId]);
   const inputText = drafts[draftKey] ?? "";
-  const setInputText = (text: string) => setDrafts((prev) => ({ ...prev, [draftKey]: text }));
+  const setInputText = useCallback(
+    (text: string) => setDrafts((prev) => ({ ...prev, [draftKey]: text })),
+    [draftKey],
+  );
   const [sendingScopes, setSendingScopes] = useState<string[]>([]);
   const sending = sendingScopes.includes(draftKey);
   const [pendingActions, setPendingActions] = useState<Record<string, string>>({});
@@ -161,10 +182,11 @@ export function WorkspaceChat() {
   const [drawerOpen, setDrawerOpen] = useState(true);
   const [compactionExpanded, setCompactionExpanded] = useState(false);
 
-  // Work Rename / Create Dialog
+  // Work Rename / Create / Confirm Discard Dialogs
   const [workDialogMode, setWorkDialogMode] = useState<"create" | "rename" | null>(null);
   const [workTitleInput, setWorkTitleInput] = useState("");
   const [renameWorkId, setRenameWorkId] = useState<string | null>(null);
+  const [confirmDiscardWork, setConfirmDiscardWork] = useState<WorkDto | null>(null);
 
   // Provider Health & Settings Dialog
   const [providerHealth, setProviderHealth] = useState<ProviderHealth | null>(null);
@@ -179,6 +201,7 @@ export function WorkspaceChat() {
   const [providerBusy, setProviderBusy] = useState(false);
 
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
 
   const isRunning = agentRunState?.status === "running" && agentRunState?.runtime_live === true;
   const isCancelling = isRunning && agentRunState?.phase === "cancelling";
@@ -241,6 +264,7 @@ export function WorkspaceChat() {
       const request = ++navigation.current;
       selectWork(id);
       setStatusNotice(null);
+      setSessionPopoverOpen(false);
 
       try {
         // Navigation only: the server does not read or send a transcript here.
@@ -256,6 +280,25 @@ export function WorkspaceChat() {
     },
     [queryClient, selectWork],
   );
+
+  // Close session popover on outside click or Escape
+  useEffect(() => {
+    if (!sessionPopoverOpen) return;
+    const onMouseDown = (event: MouseEvent) => {
+      if (sessionPopoverRef.current && !sessionPopoverRef.current.contains(event.target as Node)) {
+        setSessionPopoverOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setSessionPopoverOpen(false);
+    };
+    document.addEventListener("mousedown", onMouseDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onMouseDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [sessionPopoverOpen]);
 
   // Initial Boot: hydrate provider config & ensure initial work
   useEffect(() => {
@@ -441,20 +484,6 @@ export function WorkspaceChat() {
     }
   };
 
-  const handleCompact = async () => {
-    const ch = channel;
-    if (!ch || !activeWork || !activeSession) return;
-    try {
-      const res = await sendAgentCommand(ch, null, "compact", {
-        work_id: activeWork.id,
-        session_id: activeSession.id,
-      });
-      setStatusNotice(res.compacted ? "已整理较早会话上下文。" : "当前上下文尚无需整理。");
-    } catch (err) {
-      setStatusNotice(`整理上下文失败：${err instanceof Error ? err.message : String(err)}`);
-    }
-  };
-
   const handleAdoption = async (action: AdoptionAction, editedContent?: string) => {
     const ch = channel;
     if (!ch || !workId || !factsReady || pendingActionKey !== null) return;
@@ -513,6 +542,7 @@ export function WorkspaceChat() {
 
   const handleDiscardWork = async (work: WorkDto) => {
     const request = navigation.current;
+    setConfirmDiscardWork(null);
     try {
       await discardWork(work.id, { revision: work.revision });
       let remaining = await reloadWorks(queryClient);
@@ -538,6 +568,7 @@ export function WorkspaceChat() {
     navigation.current += 1;
     setSelection({ workId, sessionId: session.id, aroundTurnId: null });
     setStatusNotice(null);
+    setSessionPopoverOpen(false);
     void refreshSessionFacts(queryClient, workId);
   };
 
@@ -546,9 +577,10 @@ export function WorkspaceChat() {
     navigation.current += 1;
     setSelection({ workId, sessionId: hit.session_id, aroundTurnId: hit.turn_id });
     setStatusNotice(null);
+    setSessionPopoverOpen(false);
   };
 
-  const handleCreateSession = async () => {
+  const handleCreateSession = useCallback(async () => {
     if (!workId || creatingSession) return;
     const request = ++navigation.current;
     setCreatingSession(true);
@@ -559,13 +591,14 @@ export function WorkspaceChat() {
       if (navigation.current === request) {
         setSelection({ workId, sessionId: created.id, aroundTurnId: null });
         setSessionSearch("");
+        setSessionPopoverOpen(false);
       }
     } catch {
       if (navigation.current === request) setStatusNotice(WORKBENCH.discussionCreateFailed);
     } finally {
       setCreatingSession(false);
     }
-  };
+  }, [workId, creatingSession, queryClient]);
 
   const handleArchiveSession = async (session: WorkSessionDto) => {
     if (!workId || session.work_id !== workId) return;
@@ -583,20 +616,21 @@ export function WorkspaceChat() {
   };
 
   // Export handler
-  const handleExport = async () => {
+  const handleExport = useCallback(async () => {
     const ch = channel;
     if (!ch || !activeWork) return;
     try {
       const exportDir = await pickExportDirectory();
+      if (exportDir === null) return;
       const res = await exportBook(ch, activeWork.id, { exportDir });
       setStatusNotice(`已导出《${res.work_title}》（${res.chapter_count} 章）至 ${res.path}`);
     } catch (err) {
       setStatusNotice(`导出失败：${err instanceof Error ? err.message : String(err)}`);
     }
-  };
+  }, [channel, activeWork]);
 
   // Provider Settings dialog helpers
-  const openProviderDialog = async () => {
+  const openProviderDialog = useCallback(async () => {
     setProviderDialogOpen(true);
     setProviderMsg(null);
     try {
@@ -612,7 +646,38 @@ export function WorkspaceChat() {
     } catch (err) {
       setProviderMsg(`加载模型配置失败：${err instanceof Error ? err.message : String(err)}`);
     }
-  };
+  }, []);
+
+  // Desktop App Keyboard Shortcuts (macOS Cmd / Win-Linux Ctrl)
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (useAppStore.getState().mode !== "workbench") return;
+      const mod = event.metaKey || event.ctrlKey;
+      if (!mod) return;
+      const key = event.key.toLowerCase();
+      if (key === ",") {
+        event.preventDefault();
+        void openProviderDialog();
+      } else if (key === "\\") {
+        event.preventDefault();
+        setDrawerOpen((open) => !open);
+      } else if (event.shiftKey && key === "r") {
+        event.preventDefault();
+        openReading();
+      } else if (!event.shiftKey && key === "n") {
+        event.preventDefault();
+        void handleCreateSession();
+      } else if (!event.shiftKey && key === "e") {
+        const tag = (event.target as HTMLElement | null)?.tagName;
+        if (tag !== "INPUT" && tag !== "TEXTAREA") {
+          event.preventDefault();
+          void handleExport();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [openProviderDialog, openReading, handleCreateSession, handleExport]);
 
   const activeProviderOption = providerOptions?.providers.find((p) => p.id === selectedProvider);
 
@@ -669,16 +734,24 @@ export function WorkspaceChat() {
     }
   };
 
+  const showEmptyWelcome =
+    Boolean(activeWork && sessionId) &&
+    messages.length === 0 &&
+    !isRunning &&
+    streamingText === "" &&
+    !facts.isFetching &&
+    !facts.isError;
+
   return (
     <div className={styles.workbench}>
-      {/* Top Bar */}
+      {/* Top Desktop Toolbar */}
       <header className={styles.topBar}>
         <div className={styles.contextGroup}>
           <DropdownMenu.Root>
             <DropdownMenu.Trigger asChild>
-              <button type="button" className={styles.workSwitcherButton}>
+              <button type="button" className={styles.workSwitcherButton} title="切换或管理作品">
                 <span className={styles.titleText}>{activeWork?.title ?? "加载作品中..."}</span>
-                <ChevronDown size={14} />
+                <ChevronDown size={14} aria-hidden="true" />
               </button>
             </DropdownMenu.Trigger>
             <DropdownMenu.Portal>
@@ -697,21 +770,23 @@ export function WorkspaceChat() {
                       type="button"
                       className={styles.workMenuIconButton}
                       aria-label={`重命名 ${w.title}`}
+                      title={`重命名 ${w.title}`}
                       onClick={() => {
                         setRenameWorkId(w.id);
                         setWorkTitleInput(w.title);
                         setWorkDialogMode("rename");
                       }}
                     >
-                      <Pencil size={12} />
+                      <Pencil size={13} />
                     </button>
                     <button
                       type="button"
-                      className={styles.workMenuIconButton}
+                      className={styles.workMenuIconDanger}
                       aria-label={`移除 ${w.title}`}
-                      onClick={() => void handleDiscardWork(w)}
+                      title={`移除 ${w.title}`}
+                      onClick={() => setConfirmDiscardWork(w)}
                     >
-                      <Trash2 size={12} />
+                      <Trash2 size={13} />
                     </button>
                   </div>
                 ))}
@@ -729,38 +804,58 @@ export function WorkspaceChat() {
             </DropdownMenu.Portal>
           </DropdownMenu.Root>
 
-          <span className={styles.divider1} />
+          <span className={styles.divider1} aria-hidden="true">
+            /
+          </span>
           <span className={styles.volText}>{coordinate?.volume_title ?? "全书"}</span>
 
-          <details className={styles.sessionTopbarDetails}>
-            <summary className={styles.sessionTopbarSummary}>
-              {activeSession?.title ?? "会话"}
-            </summary>
-            <div className={styles.sessionTopbarPopover}>
-              <WorkspaceSessionList
-                sessions={sessions}
-                activeSessionId={activeSession?.id ?? null}
-                sessionSearch={sessionSearch}
-                searchHits={searchHits}
-                canCreateSession={Boolean(activeWork)}
-                creatingSession={creatingSession}
-                onSessionSearch={(q) => void handleSessionSearch(q)}
-                onOpenSearchHit={(hit) => void handleOpenSearchHit(hit)}
-                onOpenSession={(s) => void handleOpenSession(s)}
-                onCreateSession={() => void handleCreateSession()}
-                onArchiveSession={(s) => void handleArchiveSession(s)}
-              />
-            </div>
-          </details>
+          <div className={styles.sessionPopoverWrap} ref={sessionPopoverRef}>
+            <button
+              type="button"
+              className={styles.sessionTopbarTrigger}
+              aria-expanded={sessionPopoverOpen}
+              aria-haspopup="dialog"
+              title="切换或新建会话 (⌘N)"
+              onClick={() => setSessionPopoverOpen((open) => !open)}
+            >
+              <span className={styles.sessionTopbarTriggerText}>
+                {activeSession?.title ?? "会话"}
+              </span>
+              <ChevronDown size={13} aria-hidden="true" />
+            </button>
+            {sessionPopoverOpen && (
+              <div className={styles.sessionTopbarPopover}>
+                <WorkspaceSessionList
+                  sessions={sessions}
+                  activeSessionId={activeSession?.id ?? null}
+                  sessionSearch={sessionSearch}
+                  searchHits={searchHits}
+                  canCreateSession={Boolean(activeWork)}
+                  creatingSession={creatingSession}
+                  onSessionSearch={(q) => void handleSessionSearch(q)}
+                  onOpenSearchHit={(hit) => void handleOpenSearchHit(hit)}
+                  onOpenSession={(s) => void handleOpenSession(s)}
+                  onCreateSession={() => void handleCreateSession()}
+                  onArchiveSession={(s) => void handleArchiveSession(s)}
+                />
+              </div>
+            )}
+          </div>
         </div>
 
         <div className={styles.statusGroup}>
           <button
             type="button"
             className={styles.modelStatusButton}
+            title="模型服务设置 (⌘,)"
             onClick={() => void openProviderDialog()}
           >
-            <Settings size={14} />
+            <span
+              className={styles.modelStatusDot}
+              data-connected={providerHealth?.connected ? "true" : "false"}
+              aria-hidden="true"
+            />
+            <Settings size={13} aria-hidden="true" />
             <span className={styles.modelStatusValue}>
               {providerHealth?.provider_display_name ?? "模型设置"}
               {providerHealth?.connected ? " · 已连接" : " · 未连接"}
@@ -769,214 +864,276 @@ export function WorkspaceChat() {
 
           <button
             type="button"
-            className={styles.readingModeButton}
-            onClick={() => void handleCompact()}
-            title="整理较早会话上下文"
-          >
-            <Minimize2 size={14} /> 整理上下文
-          </button>
-
-          <button
-            type="button"
-            className={styles.readingModeButton}
+            className={styles.toolbarBtn}
+            title="导出全书 (⌘E)"
             onClick={() => void handleExport()}
           >
-            <Download size={14} /> 导出
-          </button>
-
-          <button type="button" className={styles.readingModeButton} onClick={() => openReading()}>
-            <BookOpen size={14} /> 阅读模式
+            <Download size={14} aria-hidden="true" />
+            <span>导出</span>
           </button>
 
           <button
             type="button"
-            className={styles.openArchiveEntry}
+            className={styles.toolbarBtn}
+            title="阅读模式 (⌘⇧R)"
+            onClick={() => openReading()}
+          >
+            <BookOpen size={14} aria-hidden="true" />
+            <span>阅读模式</span>
+          </button>
+
+          <button
+            type="button"
+            className={drawerOpen ? styles.toolbarBtnActive : styles.toolbarBtn}
+            aria-pressed={drawerOpen}
+            title="切换作品档案 (⌘\)"
             onClick={() => setDrawerOpen((v) => !v)}
           >
-            <FolderOpen size={14} /> 档案
+            <FolderOpen size={14} aria-hidden="true" />
+            <span>档案</span>
             {pendingAdoptions.length > 0 && (
               <span className={styles.archivePendingBadge}>{pendingAdoptions.length}</span>
             )}
           </button>
 
           <span className={styles.syncStatus} data-connected={socketConnected ? "true" : "false"}>
-            <span className={styles.syncStatusDot} />
-            {socketConnected ? "在线" : "连接中"}
+            <span className={styles.syncStatusDot} aria-hidden="true" />
+            <span>{socketConnected ? "在线" : "连接中"}</span>
           </span>
         </div>
       </header>
 
-      {/* Main Content */}
+      {/* Main Split Area */}
       <div className={styles.mainArea}>
         <section className={styles.leftColumn}>
           <div className={styles.chatArea}>
-            {readOnlySession && (
-              <div className={styles.readOnlySessionBanner}>
-                <div className={styles.readOnlySessionTitle}>
-                  {aroundTurnId ? WORKBENCH.discussionEarlierReadOnly : "正在查看历史会话（只读）"}
+            <div className={styles.chatTrack}>
+              {readOnlySession && (
+                <div className={styles.readOnlySessionBanner}>
+                  <div className={styles.readOnlySessionTitle}>
+                    {aroundTurnId
+                      ? WORKBENCH.discussionEarlierReadOnly
+                      : "正在查看历史会话（只读）"}
+                  </div>
+                  <div className={styles.readOnlySessionActions}>
+                    <button
+                      type="button"
+                      className={styles.btnSecondary}
+                      onClick={() => {
+                        if (aroundTurnId && workId && sessionId) {
+                          setSelection({ workId, sessionId, aroundTurnId: null });
+                        } else if (activeWork) void loadWork(activeWork.id);
+                      }}
+                    >
+                      {aroundTurnId ? WORKBENCH.discussionReturnLatest : "返回当前活跃会话"}
+                    </button>
+                  </div>
                 </div>
-                <div className={styles.readOnlySessionActions}>
+              )}
+
+              {facts.hasNextPage && (
+                <div className={styles.transcriptHistoryLoader}>
                   <button
                     type="button"
                     className={styles.btnSecondary}
-                    onClick={() => {
-                      if (aroundTurnId && workId && sessionId) {
-                        setSelection({ workId, sessionId, aroundTurnId: null });
-                      } else if (activeWork) void loadWork(activeWork.id);
-                    }}
+                    disabled={facts.isFetching}
+                    onClick={() => void handleLoadOlder()}
                   >
-                    {aroundTurnId ? WORKBENCH.discussionReturnLatest : "返回当前活跃会话"}
+                    {facts.isFetchingNextPage ? WORKBENCH.discussionLoading : "加载更早消息"}
                   </button>
                 </div>
-              </div>
-            )}
+              )}
 
-            {facts.hasNextPage && (
-              <div className={styles.transcriptHistoryLoader}>
-                <button
-                  type="button"
-                  className={styles.btnSecondary}
-                  disabled={facts.isFetching}
-                  onClick={() => void handleLoadOlder()}
+              {sessionId && facts.isError && (
+                <div className={styles.statusBanner}>{WORKBENCH.discussionReadFailed}</div>
+              )}
+              {sessionId && !facts.data && !facts.isError && (
+                <div className={styles.statusBanner}>{WORKBENCH.discussionLoading}</div>
+              )}
+
+              {showEmptyWelcome && (
+                <div className={styles.emptyWorkbench}>
+                  <h2 className={styles.emptyWorkbenchTitle}>开始《{activeWork?.title}》的创作</h2>
+                  <p className={styles.emptyWorkbenchDesc}>
+                    你可以直接用自然语言和助手讨论设定、人物、大纲或起草章节。所有生成内容都会先以待采纳候选呈现，经你确认后才会写入右侧作品档案。
+                  </p>
+                  <div className={styles.starterPrompts}>
+                    {STARTER_PROMPTS.map((item) => (
+                      <button
+                        key={item.label}
+                        type="button"
+                        className={styles.starterPromptBtn}
+                        onClick={() => {
+                          setInputText(item.prompt);
+                          composerRef.current?.focus();
+                        }}
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {messages.map((msg) => (
+                <div
+                  key={msg.interactionId}
+                  id={`discussion-${msg.interactionId}`}
+                  className={msg.role === "user" ? styles.userMsg : styles.assistantMsg}
                 >
-                  {facts.isFetchingNextPage ? WORKBENCH.discussionLoading : "加载更早消息"}
-                </button>
-              </div>
-            )}
-
-            {sessionId && facts.isError && (
-              <div className={styles.dialogStatus}>{WORKBENCH.discussionReadFailed}</div>
-            )}
-            {sessionId && !facts.data && !facts.isError && (
-              <div className={styles.dialogStatus}>{WORKBENCH.discussionLoading}</div>
-            )}
-
-            {messages.map((msg) => (
-              <div
-                key={msg.interactionId}
-                id={`discussion-${msg.interactionId}`}
-                className={msg.role === "user" ? styles.userMsg : styles.assistantMsg}
-              >
-                <div className={styles.role}>
-                  {msg.role === "user"
-                    ? "作者"
-                    : msg.turnResult?.status === "failed" || msg.turnResult?.status === "cancelled"
-                      ? WORKBENCH.creationSystemNotice
-                      : WORKBENCH.creationAssistantLabel}
-                </div>
-                <div className={styles.text}>
-                  <MarkdownText text={msg.text} />
-                </div>
-                <AdoptionCards
-                  entries={adoptionsByInteraction.get(msg.interactionId) ?? []}
-                  pendingActionKey={pendingActionKey}
-                  readOnly={readOnlySession || !factsReady}
-                  onAction={(action, body) => void handleAdoption(action, body)}
-                />
-              </div>
-            ))}
-
-            {!readOnlySession && (isRunning || streamingText !== "") && (
-              <div className={styles.assistantMsg}>
-                <div className={styles.role}>{WORKBENCH.creationWorkingLabel}</div>
-                {latestActivity && (
-                  <div className={styles.agenticLoopActivityLine}>
-                    <Loader2 size={14} className={styles.spinnerIcon} />
-                    <span>{latestActivity.summary}</span>
+                  <div className={styles.role}>
+                    {msg.role === "user"
+                      ? "作者"
+                      : msg.turnResult?.status === "failed" ||
+                          msg.turnResult?.status === "cancelled"
+                        ? WORKBENCH.creationSystemNotice
+                        : WORKBENCH.creationAssistantLabel}
                   </div>
-                )}
-                {streamingText && (
                   <div className={styles.text}>
-                    <MarkdownText text={streamingText} />
+                    <MarkdownText text={msg.text} />
                   </div>
-                )}
-              </div>
-            )}
+                  <AdoptionCards
+                    entries={adoptionsByInteraction.get(msg.interactionId) ?? []}
+                    pendingActionKey={pendingActionKey}
+                    readOnly={readOnlySession || !factsReady}
+                    onAction={(action, body) => void handleAdoption(action, body)}
+                  />
+                </div>
+              ))}
 
-            {compactionView && (
-              <TranscriptCompactionNotice
-                view={compactionView}
-                expanded={compactionExpanded}
-                copy={{
-                  summary: WORKBENCH.transcriptCompactionSummary,
-                  expandLabel: WORKBENCH.transcriptCompactionExpandLabel,
-                  title: WORKBENCH.transcriptCompactionTitle,
-                  reason: WORKBENCH.transcriptCompactionReason,
-                  kept: WORKBENCH.transcriptCompactionKept,
-                  sources: WORKBENCH.transcriptCompactionSources,
-                  openHistory: WORKBENCH.transcriptCompactionOpenHistory,
-                }}
-                onToggle={() => setCompactionExpanded((v) => !v)}
-              />
-            )}
+              {!readOnlySession && (isRunning || streamingText !== "") && (
+                <div className={styles.assistantMsg}>
+                  <div className={styles.role}>{WORKBENCH.creationWorkingLabel}</div>
+                  {latestActivity && (
+                    <div className={styles.agenticLoopActivityLine}>
+                      <Loader2 size={14} className={styles.spinnerIcon} />
+                      <span>{latestActivity.summary}</span>
+                    </div>
+                  )}
+                  {streamingText && (
+                    <div className={styles.text}>
+                      <MarkdownText text={streamingText} />
+                    </div>
+                  )}
+                </div>
+              )}
 
-            {(statusNotice ?? runtimeNotice) && (
-              <div className={styles.dialogStatus}>{statusNotice ?? runtimeNotice}</div>
-            )}
-            <div ref={chatEndRef} />
+              {compactionView && (
+                <TranscriptCompactionNotice
+                  view={compactionView}
+                  expanded={compactionExpanded}
+                  copy={{
+                    summary: WORKBENCH.transcriptCompactionSummary,
+                    expandLabel: WORKBENCH.transcriptCompactionExpandLabel,
+                    title: WORKBENCH.transcriptCompactionTitle,
+                    reason: WORKBENCH.transcriptCompactionReason,
+                    kept: WORKBENCH.transcriptCompactionKept,
+                    sources: WORKBENCH.transcriptCompactionSources,
+                    openHistory: WORKBENCH.transcriptCompactionOpenHistory,
+                  }}
+                  onToggle={() => setCompactionExpanded((v) => !v)}
+                />
+              )}
+
+              <div ref={chatEndRef} />
+            </div>
           </div>
 
-          {/* Open Author Question Prompt */}
-          {openQuestionTurn && !readOnlySession && (
-            <AgentRunAnswerPrompt
-              result={openQuestionTurn}
-              disabled={sending || !canSend}
-              onAnswer={(action, text) =>
-                void handleSend({
-                  actionId: action.action_id,
-                  candidateRef: action.candidate_ref,
-                  text,
-                })
-              }
-              onStartNewDiscussion={() => void handleCreateSession()}
-              onAbandon={() => void handleCancel()}
-            />
-          )}
+          {/* Unified Centered Bottom Dock */}
+          <div className={styles.bottomDock}>
+            <div className={styles.bottomDockInner}>
+              {(statusNotice ?? runtimeNotice) && (
+                <div className={styles.statusBanner} role="status">
+                  <span>{statusNotice ?? runtimeNotice}</span>
+                  {statusNotice && (
+                    <button
+                      type="button"
+                      className={styles.statusDismissBtn}
+                      aria-label="关闭提示"
+                      onClick={() => setStatusNotice(null)}
+                    >
+                      <X size={13} aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+              )}
 
-          {/* Composer */}
-          <div className={styles.inputArea}>
-            <div className={styles.standardComposerRow}>
-              <textarea
-                className={styles.inputBox}
-                rows={3}
-                disabled={readOnlySession || !socketConnected || isCancelling}
-                value={inputText}
-                placeholder={
-                  openQuestionTurn
-                    ? "回复上方问题以继续创作..."
-                    : isRunning
-                      ? WORKBENCH.creationSupplementHint
-                      : "告诉助手接下来要规划、起草、修改或查证什么（Enter 发送，Shift+Enter 换行）"
-                }
-                onChange={(e) => setInputText(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
-                    e.preventDefault();
-                    void handleSend();
+              {openQuestionTurn && !readOnlySession && (
+                <AgentRunAnswerPrompt
+                  result={openQuestionTurn}
+                  disabled={sending || !canSend}
+                  onAnswer={(action, text) =>
+                    void handleSend({
+                      actionId: action.action_id,
+                      candidateRef: action.candidate_ref,
+                      text,
+                    })
                   }
-                }}
-              />
-              {!readOnlySession && isRunning ? (
-                <button
-                  type="button"
-                  className={styles.btnDanger}
-                  onClick={() => void handleCancel()}
-                  aria-label={WORKBENCH.creationStopLabel}
-                  disabled={isCancelling}
-                >
-                  <Square size={14} />{" "}
-                  {isCancelling ? WORKBENCH.creationStopping : WORKBENCH.creationStop}
-                </button>
-              ) : null}
-              <button
-                type="button"
-                className={styles.sendBtn}
-                disabled={!canSend || sending || isCancelling || inputText.trim() === ""}
-                onClick={() => void handleSend()}
-              >
-                <Send size={14} />{" "}
-                {isRunning ? WORKBENCH.creationSupplement : WORKBENCH.creationSend}
-              </button>
+                  onStartNewDiscussion={() => void handleCreateSession()}
+                  onAbandon={() => void handleCancel()}
+                />
+              )}
+
+              <div className={styles.composerDock}>
+                <textarea
+                  ref={composerRef}
+                  className={styles.inputBox}
+                  rows={2}
+                  disabled={readOnlySession || !socketConnected || isCancelling}
+                  value={inputText}
+                  placeholder={
+                    openQuestionTurn
+                      ? "回复上方问题以继续创作..."
+                      : isRunning
+                        ? WORKBENCH.creationSupplementHint
+                        : "告诉助手接下来要规划、起草、修改或查证什么..."
+                  }
+                  onChange={(e) => setInputText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (
+                      e.key === "Enter" &&
+                      !e.shiftKey &&
+                      !e.nativeEvent.isComposing &&
+                      e.keyCode !== 229
+                    ) {
+                      e.preventDefault();
+                      void handleSend();
+                    }
+                  }}
+                />
+                <div className={styles.composerFooter}>
+                  <span className={styles.composerHint}>
+                    Enter 发送 · Shift+Enter 换行 · ⌘\ 档案 · ⌘⇧R 阅读
+                  </span>
+                  <div className={styles.composerActions}>
+                    {!readOnlySession && isRunning ? (
+                      <button
+                        type="button"
+                        className={styles.btnDanger}
+                        onClick={() => void handleCancel()}
+                        aria-label={WORKBENCH.creationStopLabel}
+                        disabled={isCancelling}
+                      >
+                        <Square size={13} aria-hidden="true" />
+                        <span>
+                          {isCancelling ? WORKBENCH.creationStopping : WORKBENCH.creationStop}
+                        </span>
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className={styles.sendBtn}
+                      disabled={!canSend || sending || isCancelling || inputText.trim() === ""}
+                      onClick={() => void handleSend()}
+                    >
+                      <Send size={13} aria-hidden="true" />
+                      <span>
+                        {isRunning ? WORKBENCH.creationSupplement : WORKBENCH.creationSend}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </section>
@@ -1002,144 +1159,220 @@ export function WorkspaceChat() {
         <Dialog.Portal>
           <Dialog.Overlay className={styles.dialogOverlay} />
           <Dialog.Content className={styles.dialogContent}>
-            <Dialog.Title className={styles.dialogTitle}>
-              {workDialogMode === "create" ? "新建作品" : "重命名作品"}
-            </Dialog.Title>
-            <input
-              className={styles.dialogInput}
-              value={workTitleInput}
-              onChange={(e) => setWorkTitleInput(e.target.value)}
-              placeholder="输入作品书名"
-              autoFocus
-            />
-            <div className={styles.dialogActions}>
-              <button
-                type="button"
-                className={styles.btnSecondary}
-                onClick={() => setWorkDialogMode(null)}
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                className={styles.btnPrimary}
-                disabled={workTitleInput.trim() === ""}
-                onClick={() => void handleSubmitWorkDialog()}
-              >
-                确认
-              </button>
+            <div className={styles.dialogHeader}>
+              <Dialog.Title className={styles.dialogTitle}>
+                {workDialogMode === "create" ? "新建作品" : "重命名作品"}
+              </Dialog.Title>
+            </div>
+            <div className={styles.dialogBody}>
+              <label className={styles.dialogLabel}>
+                作品书名
+                <input
+                  className={styles.dialogInput}
+                  value={workTitleInput}
+                  onChange={(e) => setWorkTitleInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (
+                      e.key === "Enter" &&
+                      !e.nativeEvent.isComposing &&
+                      e.keyCode !== 229 &&
+                      workTitleInput.trim() !== ""
+                    ) {
+                      e.preventDefault();
+                      void handleSubmitWorkDialog();
+                    }
+                  }}
+                  placeholder="输入作品书名"
+                  autoFocus
+                />
+              </label>
+            </div>
+            <div className={styles.dialogFooter}>
+              <div className={styles.dialogActions}>
+                <button
+                  type="button"
+                  className={styles.btnSecondary}
+                  onClick={() => setWorkDialogMode(null)}
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  className={styles.btnPrimary}
+                  disabled={workTitleInput.trim() === ""}
+                  onClick={() => void handleSubmitWorkDialog()}
+                >
+                  确认
+                </button>
+              </div>
             </div>
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
 
-      {/* Provider Settings Dialog */}
+      {/* Confirm Discard Work Dialog */}
+      <Dialog.Root
+        open={confirmDiscardWork !== null}
+        onOpenChange={(open) => !open && setConfirmDiscardWork(null)}
+      >
+        <Dialog.Portal>
+          <Dialog.Overlay className={styles.dialogOverlay} />
+          <Dialog.Content className={styles.dialogContent}>
+            <div className={styles.dialogHeader}>
+              <Dialog.Title className={styles.dialogTitle}>移除作品</Dialog.Title>
+            </div>
+            <div className={styles.dialogBody}>
+              <p className={styles.dialogDesc}>
+                确定要从作品列表中移除《{confirmDiscardWork?.title}
+                》吗？移除后该作品将不再显示在工作台中。
+              </p>
+            </div>
+            <div className={styles.dialogFooter}>
+              <div className={styles.dialogActions}>
+                <button
+                  type="button"
+                  className={styles.btnSecondary}
+                  onClick={() => setConfirmDiscardWork(null)}
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  className={styles.btnDanger}
+                  onClick={() => confirmDiscardWork && void handleDiscardWork(confirmDiscardWork)}
+                >
+                  确认移除
+                </button>
+              </div>
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+
+      {/* Provider Settings Dialog (3-part fixed header/scroll body/pinned footer) */}
       <Dialog.Root open={providerDialogOpen} onOpenChange={setProviderDialogOpen}>
         <Dialog.Portal>
           <Dialog.Overlay className={styles.dialogOverlay} />
           <Dialog.Content className={`${styles.dialogContent} ${styles.providerDialogContent}`}>
-            <Dialog.Title className={styles.dialogTitle}>模型服务设置</Dialog.Title>
-            <label className={styles.dialogLabel}>
-              服务商
-              <select
-                className={styles.dialogInput}
-                value={selectedProvider}
-                onChange={(e) => {
-                  const id = e.target.value as ProviderId;
-                  setSelectedProvider(id);
-                  const opt = providerOptions?.providers.find((p) => p.id === id);
-                  setProviderModel(opt?.model ?? "");
-                  setProviderEndpoint(opt?.endpoint ?? "");
-                  setProviderModels([]);
-                }}
-              >
-                {(providerOptions?.providers ?? []).map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.display_name || p.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <div className={styles.dialogHeader}>
+              <Dialog.Title className={styles.dialogTitle}>模型服务设置</Dialog.Title>
+            </div>
 
-            {activeProviderOption?.supports_endpoint && (
+            <div className={styles.dialogBody}>
               <label className={styles.dialogLabel}>
-                端点地址
-                <input
+                服务商
+                <select
                   className={styles.dialogInput}
-                  value={providerEndpoint}
-                  onChange={(e) => setProviderEndpoint(e.target.value)}
-                  placeholder="例如 http://localhost:1234/v1"
-                />
-              </label>
-            )}
-
-            {activeProviderOption?.supports_api_key && (
-              <label className={styles.dialogLabel}>
-                API Key {activeProviderOption.api_key_configured ? "（已配置，留空保持不变）" : ""}
-                <input
-                  type="password"
-                  className={styles.dialogInput}
-                  value={providerApiKey}
-                  onChange={(e) => setProviderApiKey(e.target.value)}
-                  placeholder="输入 API Key"
-                />
-              </label>
-            )}
-
-            <label className={styles.dialogLabel}>
-              模型
-              <div className={styles.modelSelectRow}>
-                <input
-                  className={styles.dialogInput}
-                  list="provider-models-list"
-                  value={providerModel}
-                  onChange={(e) => setProviderModel(e.target.value)}
-                  placeholder="输入或拉取模型名"
-                />
-                <datalist id="provider-models-list">
-                  {providerModels.map((m) => (
-                    <option key={m.id} value={m.id} />
+                  value={selectedProvider}
+                  onChange={(e) => {
+                    const id = e.target.value as ProviderId;
+                    setSelectedProvider(id);
+                    const opt = providerOptions?.providers.find((p) => p.id === id);
+                    setProviderModel(opt?.model ?? "");
+                    setProviderEndpoint(opt?.endpoint ?? "");
+                    setProviderModels([]);
+                  }}
+                >
+                  {(providerOptions?.providers ?? []).map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.display_name || p.label}
+                    </option>
                   ))}
-                </datalist>
+                </select>
+              </label>
+
+              {activeProviderOption?.supports_endpoint && (
+                <label className={styles.dialogLabel}>
+                  端点地址
+                  <input
+                    className={styles.dialogInput}
+                    value={providerEndpoint}
+                    onChange={(e) => setProviderEndpoint(e.target.value)}
+                    placeholder="例如 http://127.0.0.1:8000/v1"
+                  />
+                </label>
+              )}
+
+              {activeProviderOption?.supports_api_key && (
+                <label className={styles.dialogLabel}>
+                  API Key{" "}
+                  {activeProviderOption.api_key_configured ? "（已配置，留空保持不变）" : ""}
+                  <input
+                    type="password"
+                    className={styles.dialogInput}
+                    value={providerApiKey}
+                    onChange={(e) => setProviderApiKey(e.target.value)}
+                    placeholder="输入 API Key"
+                  />
+                </label>
+              )}
+
+              <label className={styles.dialogLabel}>
+                模型
+                <div className={styles.modelSelectRow}>
+                  <input
+                    className={styles.dialogInput}
+                    list="provider-models-list"
+                    value={providerModel}
+                    onChange={(e) => setProviderModel(e.target.value)}
+                    placeholder="输入或拉取模型名"
+                  />
+                  <datalist id="provider-models-list">
+                    {providerModels.map((m) => (
+                      <option key={m.id} value={m.id} />
+                    ))}
+                  </datalist>
+                  <button
+                    type="button"
+                    className={styles.modelRefreshButton}
+                    disabled={providerBusy}
+                    onClick={() => void handleRefreshModels()}
+                  >
+                    <RefreshCw size={13} aria-hidden="true" />
+                    <span>拉取</span>
+                  </button>
+                </div>
+              </label>
+
+              <details className={styles.advancedSection}>
+                <summary className={styles.advancedSummary}>高级设置：上下文窗口</summary>
+                <ModelContextWindowSettings provider={selectedProvider} />
+              </details>
+            </div>
+
+            <div className={styles.dialogFooter}>
+              {providerMsg && (
+                <div className={styles.dialogStatus} role="status">
+                  {providerMsg}
+                </div>
+              )}
+              <div className={styles.dialogFooterRow}>
                 <button
                   type="button"
-                  className={styles.modelRefreshButton}
+                  className={styles.btnSecondary}
                   disabled={providerBusy}
-                  onClick={() => void handleRefreshModels()}
+                  onClick={() => void handleTestProvider()}
                 >
-                  <RefreshCw size={14} /> 拉取
+                  测试连接
                 </button>
+                <div className={styles.dialogFooterGroup}>
+                  <button
+                    type="button"
+                    className={styles.btnGhost}
+                    onClick={() => setProviderDialogOpen(false)}
+                  >
+                    关闭
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.btnPrimary}
+                    disabled={providerBusy}
+                    onClick={() => void handleSaveProvider()}
+                  >
+                    保存
+                  </button>
+                </div>
               </div>
-            </label>
-
-            <ModelContextWindowSettings provider={selectedProvider} />
-
-            {providerMsg && <div className={styles.dialogStatus}>{providerMsg}</div>}
-
-            <div className={styles.dialogActions}>
-              <button
-                type="button"
-                className={styles.btnSecondary}
-                disabled={providerBusy}
-                onClick={() => void handleTestProvider()}
-              >
-                测试连接
-              </button>
-              <button
-                type="button"
-                className={styles.btnSecondary}
-                onClick={() => setProviderDialogOpen(false)}
-              >
-                关闭
-              </button>
-              <button
-                type="button"
-                className={styles.btnPrimary}
-                disabled={providerBusy}
-                onClick={() => void handleSaveProvider()}
-              >
-                保存
-              </button>
             </div>
           </Dialog.Content>
         </Dialog.Portal>

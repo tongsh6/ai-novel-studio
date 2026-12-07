@@ -2,6 +2,7 @@
 // Prototype: novel-studio.pen → 44§3-reading-mode-stale (hEGz0)
 import { useState, useRef, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { ArrowLeft, Download } from "lucide-react";
 import { readingContentQuery, workTocQuery } from "../lib/readingProjectionQuery";
 import { worksQuery } from "../lib/works";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -67,6 +68,21 @@ export function ReadingMode() {
     !contentQuery.data ||
     (chapters.length === 0 && (!channel || tocQuery.isStale || contentQuery.isStale));
   const empty = !unavailable && chapters.length === 0;
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (exportDialogOpen) return;
+      if (
+        event.key === "Escape" ||
+        ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === "r")
+      ) {
+        event.preventDefault();
+        setMode("workbench");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [exportDialogOpen, setMode]);
 
   useEffect(() => {
     if (!hasContent || !initialChapter.current) return;
@@ -197,15 +213,27 @@ export function ReadingMode() {
         </div>
       )}
 
-      {/* Top bar */}
-      <div className={styles.topBar}>
+      {/* Top bar — unified 52px desktop toolbar: Back on far left, actions on far right */}
+      <header className={styles.topBar}>
         <div className={styles.contextGroup}>
-          <span className={styles.modeText}>{READING.modeTitle}</span>
-          <span className={styles.divider}>/</span>
+          <button
+            type="button"
+            className={styles.backBtn}
+            onClick={() => setMode("workbench")}
+            title="返回工作台 (Esc / ⌘⇧R)"
+          >
+            <ArrowLeft size={14} aria-hidden="true" />
+            <span>{READING.backToWorkbench}</span>
+          </button>
+          <span className={styles.divider} aria-hidden="true">
+            /
+          </span>
           <span className={styles.titleText}>{readingWorkTitle(title)}</span>
           {hasContent && totalWordCount > 0 && (
             <>
-              <span className={styles.divider}>/</span>
+              <span className={styles.divider} aria-hidden="true">
+                /
+              </span>
               <span className={styles.totalWords}>
                 {READING.totalWordsLabel} {formatWordCount(totalWordCount)}
               </span>
@@ -213,7 +241,9 @@ export function ReadingMode() {
           )}
           {hasContent && audit && audit.chapterCount > 0 && (
             <>
-              <span className={styles.divider}>/</span>
+              <span className={styles.divider} aria-hidden="true">
+                /
+              </span>
               {audit.meetsThreshold ? (
                 <span className={styles.milestoneMet}>{READING.milestoneMetLabel}</span>
               ) : (
@@ -226,39 +256,39 @@ export function ReadingMode() {
             </>
           )}
         </div>
-        {hasContent && audit && (
-          <span className={styles.auditSummary}>
-            {audit.missingNotApplicable
-              ? READING.auditClean
-              : [
-                  READING.auditMissingChapters(
-                    audit.missingChapterCount,
-                    audit.plannedChapterCount,
-                  ),
-                  audit.duplicateParagraphCount > 0
-                    ? READING.auditDuplicateParagraphs(audit.duplicateParagraphCount)
-                    : null,
-                  audit.duplicateChapterCount > 0
-                    ? READING.auditDuplicateChapters(audit.duplicateChapterCount)
-                    : null,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-          </span>
-        )}
-        {hasContent && (
+        <div className={styles.actionsGroup}>
+          {hasContent && audit && (
+            <span className={styles.auditSummary}>
+              {audit.missingNotApplicable
+                ? READING.auditClean
+                : [
+                    READING.auditMissingChapters(
+                      audit.missingChapterCount,
+                      audit.plannedChapterCount,
+                    ),
+                    audit.duplicateParagraphCount > 0
+                      ? READING.auditDuplicateParagraphs(audit.duplicateParagraphCount)
+                      : null,
+                    audit.duplicateChapterCount > 0
+                      ? READING.auditDuplicateChapters(audit.duplicateChapterCount)
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+            </span>
+          )}
           <button
+            type="button"
             className={styles.exportBtn}
             onClick={() => void handleExport()}
-            disabled={exportDialogOpen}
+            disabled={!hasContent || exportDialogOpen}
+            title="导出全书"
           >
-            {exportDialogOpen ? READING.exportInProgress : READING.exportLabel}
+            <Download size={14} aria-hidden="true" />
+            <span>{exportDialogOpen ? READING.exportInProgress : "导出"}</span>
           </button>
-        )}
-        <button className={styles.backBtn} onClick={() => setMode("workbench")}>
-          {READING.backToWorkbench}
-        </button>
-      </div>
+        </div>
+      </header>
 
       <Dialog.Root
         open={exportDialogOpen}
@@ -345,11 +375,13 @@ export function ReadingMode() {
                 <div key={vol.id}>
                   <div className={styles.tocVolume}>{vol.title}</div>
                   {vol.chapters.map((ch) => (
-                    <div
+                    <button
+                      type="button"
                       key={ch.id}
                       className={
                         ch.id === activeChapterId ? styles.tocChapterActive : styles.tocChapter
                       }
+                      aria-current={ch.id === activeChapterId ? "location" : undefined}
                       onClick={() => handleChapterClick(ch.id)}
                     >
                       <span className={styles.tocChapterTitle}>{ch.title}</span>
@@ -364,7 +396,7 @@ export function ReadingMode() {
                           {formatWordCount(ch.wordCount)}
                         </span>
                       )}
-                    </div>
+                    </button>
                   ))}
                 </div>
               ))}
