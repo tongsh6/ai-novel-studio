@@ -149,16 +149,7 @@ function AdoptionCard({
             rows={8}
             aria-label="编辑候选内容"
           />
-          <div className={styles.actions}>
-            <button
-              type="button"
-              className={styles.btnPrimary}
-              disabled={actionInProgress || draftText.trim() === ""}
-              onClick={() => onAction?.(edit, draftText)}
-            >
-              {busy ? <Loader2 size={14} className={styles.spinner} /> : <Check size={14} />}
-              保存修改并采纳
-            </button>
+          <div className={styles.editActions}>
             <button
               type="button"
               className={styles.btnSecondary}
@@ -169,6 +160,15 @@ function AdoptionCard({
               }}
             >
               取消编辑
+            </button>
+            <button
+              type="button"
+              className={styles.btnPrimary}
+              disabled={actionInProgress || draftText.trim() === ""}
+              onClick={() => onAction?.(edit, draftText)}
+            >
+              {busy ? <Loader2 size={14} className={styles.spinner} /> : <Check size={14} />}
+              保存修改并采纳
             </button>
           </div>
         </div>

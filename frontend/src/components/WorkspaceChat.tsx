@@ -15,7 +15,6 @@ import {
   Plus,
   RefreshCw,
   Send,
-  Settings,
   Square,
   Trash2,
   X,
@@ -183,6 +182,7 @@ export function WorkspaceChat() {
   const [compactionExpanded, setCompactionExpanded] = useState(false);
 
   // Work Rename / Create / Confirm Discard Dialogs
+  const [workMenuOpen, setWorkMenuOpen] = useState(false);
   const [workDialogMode, setWorkDialogMode] = useState<"create" | "rename" | null>(null);
   const [workTitleInput, setWorkTitleInput] = useState("");
   const [renameWorkId, setRenameWorkId] = useState<string | null>(null);
@@ -747,7 +747,7 @@ export function WorkspaceChat() {
       {/* Top Desktop Toolbar */}
       <header className={styles.topBar}>
         <div className={styles.contextGroup}>
-          <DropdownMenu.Root>
+          <DropdownMenu.Root open={workMenuOpen} onOpenChange={setWorkMenuOpen}>
             <DropdownMenu.Trigger asChild>
               <button type="button" className={styles.workSwitcherButton} title="切换或管理作品">
                 <span className={styles.titleText}>{activeWork?.title ?? "加载作品中..."}</span>
@@ -772,6 +772,7 @@ export function WorkspaceChat() {
                       aria-label={`重命名 ${w.title}`}
                       title={`重命名 ${w.title}`}
                       onClick={() => {
+                        setWorkMenuOpen(false);
                         setRenameWorkId(w.id);
                         setWorkTitleInput(w.title);
                         setWorkDialogMode("rename");
@@ -784,7 +785,10 @@ export function WorkspaceChat() {
                       className={styles.workMenuIconDanger}
                       aria-label={`移除 ${w.title}`}
                       title={`移除 ${w.title}`}
-                      onClick={() => setConfirmDiscardWork(w)}
+                      onClick={() => {
+                        setWorkMenuOpen(false);
+                        setConfirmDiscardWork(w);
+                      }}
                     >
                       <Trash2 size={13} />
                     </button>
@@ -846,20 +850,12 @@ export function WorkspaceChat() {
         <div className={styles.statusGroup}>
           <button
             type="button"
-            className={styles.modelStatusButton}
-            title="模型服务设置 (⌘,)"
-            onClick={() => void openProviderDialog()}
+            className={styles.toolbarBtn}
+            title="阅读模式 (⌘⇧R)"
+            onClick={() => openReading()}
           >
-            <span
-              className={styles.modelStatusDot}
-              data-connected={providerHealth?.connected ? "true" : "false"}
-              aria-hidden="true"
-            />
-            <Settings size={13} aria-hidden="true" />
-            <span className={styles.modelStatusValue}>
-              {providerHealth?.provider_display_name ?? "模型设置"}
-              {providerHealth?.connected ? " · 已连接" : " · 未连接"}
-            </span>
+            <BookOpen size={14} aria-hidden="true" />
+            <span>阅读模式</span>
           </button>
 
           <button
@@ -872,14 +868,34 @@ export function WorkspaceChat() {
             <span>导出</span>
           </button>
 
+          <span className={styles.toolbarDivider} aria-hidden="true" />
+
+          {!socketConnected && (
+            <span className={styles.syncStatus} data-connected="false" role="status">
+              <span className={styles.syncStatusDot} aria-hidden="true" />
+              <span>连接中</span>
+            </span>
+          )}
+
           <button
             type="button"
-            className={styles.toolbarBtn}
-            title="阅读模式 (⌘⇧R)"
-            onClick={() => openReading()}
+            className={styles.modelStatusButton}
+            title={
+              providerHealth?.connected
+                ? "模型服务已连接，点击打开设置 (⌘,)"
+                : "模型服务未连接，点击打开设置 (⌘,)"
+            }
+            onClick={() => void openProviderDialog()}
           >
-            <BookOpen size={14} aria-hidden="true" />
-            <span>阅读模式</span>
+            <span
+              className={styles.modelStatusDot}
+              data-connected={providerHealth?.connected ? "true" : "false"}
+              aria-hidden="true"
+            />
+            <span className={styles.modelStatusValue}>
+              {providerHealth?.provider_display_name ?? "模型设置"}
+              {providerHealth?.connected === false ? " · 未连接" : ""}
+            </span>
           </button>
 
           <button
@@ -891,15 +907,10 @@ export function WorkspaceChat() {
           >
             <FolderOpen size={14} aria-hidden="true" />
             <span>档案</span>
-            {pendingAdoptions.length > 0 && (
+            {!drawerOpen && pendingAdoptions.length > 0 && (
               <span className={styles.archivePendingBadge}>{pendingAdoptions.length}</span>
             )}
           </button>
-
-          <span className={styles.syncStatus} data-connected={socketConnected ? "true" : "false"}>
-            <span className={styles.syncStatusDot} aria-hidden="true" />
-            <span>{socketConnected ? "在线" : "连接中"}</span>
-          </span>
         </div>
       </header>
 
@@ -1102,9 +1113,7 @@ export function WorkspaceChat() {
                   }}
                 />
                 <div className={styles.composerFooter}>
-                  <span className={styles.composerHint}>
-                    Enter 发送 · Shift+Enter 换行 · ⌘\ 档案 · ⌘⇧R 阅读
-                  </span>
+                  <span className={styles.composerHint}>Enter 发送 · Shift+Enter 换行</span>
                   <div className={styles.composerActions}>
                     {!readOnlySession && isRunning ? (
                       <button
@@ -1145,7 +1154,6 @@ export function WorkspaceChat() {
             pendingAdoptions={pendingAdoptions}
             adoptionReady={factsReady}
             pendingActionKey={pendingActionKey}
-            onClose={() => setDrawerOpen(false)}
             onAdoption={(action, body) => void handleAdoption(action, body)}
           />
         )}
@@ -1335,7 +1343,7 @@ export function WorkspaceChat() {
               </label>
 
               <details className={styles.advancedSection}>
-                <summary className={styles.advancedSummary}>高级设置：上下文窗口</summary>
+                <summary className={styles.advancedSummary}>高级设置</summary>
                 <ModelContextWindowSettings provider={selectedProvider} />
               </details>
             </div>

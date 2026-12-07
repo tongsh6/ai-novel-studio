@@ -74,6 +74,10 @@ export function AgentRunAnswerPrompt({
       <div className={styles.answerPromptHead}>
         <div className={styles.answerPromptHeadMeta}>
           <span className={styles.answerPromptLabel}>{WORKBENCH.authorQuestionDecisionNeeded}</span>
+          {/* 全文由消息流问题记录拥有；操作区不按长度复制问题，短问题也不复述。 */}
+          <span className={styles.answerPromptQuestionBrief}>
+            {WORKBENCH.authorQuestionAnswerModeLabel}
+          </span>
           {waitingLabel !== null && (
             <span className={styles.answerPromptWaiting}>{waitingLabel}</span>
           )}
@@ -91,8 +95,6 @@ export function AgentRunAnswerPrompt({
           </button>
         </div>
       </div>
-      {/* 全文由消息流问题记录拥有；操作区不按长度复制问题，短问题也不复述。 */}
-      <p className={styles.answerPromptQuestionBrief}>{WORKBENCH.authorQuestionAnswerModeLabel}</p>
       {choices.length > 0 && (
         <div className={styles.answerPromptChoices}>
           {choices.map((action) => (

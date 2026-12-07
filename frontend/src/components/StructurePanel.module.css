@@ -9,55 +9,6 @@
   font-family: var(--sans);
 }
 
-.header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 14px 18px 12px;
-  border-bottom: 1px solid var(--border-subtle);
-  flex-shrink: 0;
-}
-
-.titleGroup {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.headerTitle {
-  font-family: var(--sans);
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--foreground-primary);
-}
-
-.headerSub {
-  font-size: 11px;
-  color: var(--foreground-muted);
-}
-
-.closeBtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--rounded-sm);
-  background: transparent;
-  border: none;
-  cursor: pointer;
-  color: var(--foreground-secondary);
-  transition:
-    background-color 140ms ease,
-    color 140ms ease;
-}
-
-.closeBtn:hover {
-  background-color: var(--surface-hover);
-  color: var(--foreground-primary);
-}
-
 .tabsRoot {
   display: flex;
   flex: 1;
@@ -69,7 +20,7 @@
   display: flex;
   align-items: center;
   gap: 14px;
-  padding: 0 18px;
+  padding: 4px 18px 0;
   border-bottom: 1px solid var(--border-subtle);
   overflow-x: auto;
   flex-shrink: 0;

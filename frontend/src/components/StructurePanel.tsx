@@ -3,7 +3,7 @@
 import { useState } from "react";
 import * as Tabs from "@radix-ui/react-tabs";
 import { useQuery } from "@tanstack/react-query";
-import { BookOpen, Users, X } from "lucide-react";
+import { BookOpen, Users } from "lucide-react";
 import type { Channel } from "phoenix";
 import {
   getCharacters,
@@ -28,7 +28,6 @@ export interface StructurePanelProps {
   pendingAdoptions: AdoptionInboxEntry[];
   adoptionReady: boolean;
   pendingActionKey: string | null;
-  onClose?: () => void;
   onAdoption?: (action: AdoptionAction, editedContent?: string) => void;
 }
 
@@ -46,7 +45,6 @@ export function StructurePanel({
   pendingAdoptions,
   adoptionReady,
   pendingActionKey,
-  onClose,
   onAdoption,
 }: StructurePanelProps) {
   const [tab, setTab] = useState("toc");
@@ -63,20 +61,11 @@ export function StructurePanel({
 
   return (
     <aside className={styles.panel} aria-label="作品档案">
-      <div className={styles.header}>
-        <div className={styles.titleGroup}>
-          <div className={styles.headerTitle}>作品档案</div>
-          <div className={styles.headerSub}>仅展示作者已采纳的作品事实</div>
-        </div>
-        {onClose && (
-          <button type="button" className={styles.closeBtn} onClick={onClose} aria-label="收起档案">
-            <X size={16} />
-          </button>
-        )}
-      </div>
-
       <Tabs.Root value={tab} onValueChange={setTab} className={styles.tabsRoot}>
         <Tabs.List className={styles.tabs}>
+          <Tabs.Trigger value="overview" className={styles.tabBtn}>
+            概览
+          </Tabs.Trigger>
           <Tabs.Trigger value="toc" className={styles.tabBtn}>
             目录
           </Tabs.Trigger>
@@ -88,9 +77,6 @@ export function StructurePanel({
           </Tabs.Trigger>
           <Tabs.Trigger value="settings" className={styles.tabBtn}>
             设定与伏笔
-          </Tabs.Trigger>
-          <Tabs.Trigger value="overview" className={styles.tabBtn}>
-            概览
           </Tabs.Trigger>
           <Tabs.Trigger value="pending" className={styles.tabBtn}>
             <span className={pendingAdoptions.length > 0 ? styles.tabTextAccent : undefined}>
