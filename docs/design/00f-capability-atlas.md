@@ -1,6 +1,6 @@
 # 00f · 实现态能力图谱（System Capability Atlas）
 
-> 状态：**living 文档**（2026-12-06 代码必要性收敛 Wave 1–5 同步更新）
+> 状态：**living 文档**（2026-12-07 全仓多轮代码必要性收敛同步更新；63.4 万→6.0 万行全程记录与架构裁决见 [ADR-0037](adr/ADR-0037-codebase-necessity-convergence-and-unified-agent.md) 与 [project-ledger.md](../project-ledger.md)）
 >
 > 定位：本文是**实现态**能力图谱——从真实入口反查「功能域 → 后端实现 → 前端消费 → 验证证据 → 缺口」。
 > 没有当前源码的真实桌面/实模证据的能力一律标 **M2（机制层）**，不以单测代签真实桌面与实模验收。

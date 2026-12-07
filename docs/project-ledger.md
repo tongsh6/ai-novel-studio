@@ -1,5 +1,14 @@
 # Project Ledger / 项目事实台账
 
+> 2026-12-07 **全仓多轮代码必要性收敛结案（63.4 万行 → 6.0 万行，-90.5%）**：2026-11-29 至 2026-12-07 期间，围绕“外层验收/递归测试膨胀 3.6 倍于产品本体 + 三代 Agent 架构叠层未退役前代 + 未证重型业务子系统过早铺设”三大根因，依作者确立的四条最高工程约束（桌面原生优先、工作树最小化、数据库最小化、禁止测试的测试/过度防御与必要性收敛）及十条原则，完成**序幕 + 5 轮系统性收敛**，代码+测试+工程契约设施从 `389c9ce0~1` 绝对峰值 **633,974 行（2,156 文件；全仓非 artifacts 文本 836,713 行）** 降至 `ace966e8` **60,451 行（342 文件；全仓非 artifacts 文本 165,294 行）**：
+> - **序幕（11-29 ~ 12-04，`389c9ce0`→`4476f23e`）**：移除浏览器验收体系（`2c34c706` -119,831 行）与前端浏览器兼容/独立记忆页，专职执行链向主 Agent 初收口；因旧底座未清拆，12-05 基线（`1a294f28`）仍为 **611,082 行**。
+> - **第 1 轮（12-06，`accde257`→`1a4f2417`）**：确立数据库最小化与适度验证原则、收口数据库生命周期、退役递归测试（`63c83f27` -81,619 行）→ **529,420 行**。
+> - **第 2 轮（12-06，`08ec90a0`→`d48af6ad`）**：退役模型交互黄金契约（`00f7f8d9` -74,846 行）、离线评分与批量验收（`d48af6ad` -19,325 行）、TurnResult v2 兼容与 ExCoveralls → **435,264 行**。
+> - **第 3 轮（12-06，`a9d63a58`→`85e60040`）**：退役外层验收驱动与质量运行体系（`2103d862` -98,396 行），收敛后端测试（`a713b7cb` -91,319 行）与前端测试（`59e10491` -7,214 行）及最小 CI 门禁 → **238,135 行**。
+> - **第 4 轮（12-06 ~ 07，`b2bc8922`→`92f1132a`）**：产品内层初刀，退役测试注入分流、旧 Replay/CreativeProvider/TaskRunner/旧执行纪元边界与 child-run 暂停/预算步裁决 → **228,709 行**（生产代码仍有 12.6 万行，作者判定仍不正常，要求按「愿景→元原则→设计契约→实现→验收证据」彻底收敛）。
+> - **第 5 轮（12-07，`6ca95232`→`ace966e8`，Wave 1–5）**：Wave 1 退役静态契约快照与双端 codegen（→ 203,866 行）；Wave 2–3 退役五本账/盘点/使命/场级简述/独立正文质检与排版/治理记忆/DecisionTrace/Why/Replay/LongRunTask 与 Gen1/Gen2 叠层，重构为统一单主 Agent 原生循环（`AuthoringAgent` + `AgentTools` + `SessionHistory` + `AdoptionService` + 异步 `ChapterSummaryMaintenance`，保留 `RequestIR` 三 wire 投影、`Provider.Gateway`、`NovelTelemetry` 与 44 个 SQLite migrations，→ 79,151 行）；Wave 4 解臃前端工作台（`WorkspaceChat` 6,047→614、`StructurePanel` 2,392→264、`copy.ts` 1,364→120，→ 60,457 行）；Wave 5 + `ace966e8` 清理门禁/测试依赖并修 channel ref 订阅 → **60,451 行**（生产 35,105 / 测试 14,596 / 设施契约 10,750）。
+> - **当前证据与边界**：机制层门禁全绿（`compile --warnings-as-errors`、`format`、`xref`、`arch_check`、后端 8 app 409/409、前端 `tsc`/`eslint`/`vitest` 80/80/`vite build`），授权临时库 `/tmp/ai_novel_studio_reduce_test.db` 已回收，`priv/ai_novel_studio_dev.db` 与 `artifacts/` 原样保留；**真实 Tauri 原生桌面窗口截图、打包与真实模型端到端验收尚未在收敛后架构上重跑，不代签 PASS**。完整决策、节点实测表与取代关系见 [ADR-0037](design/adr/ADR-0037-codebase-necessity-convergence-and-unified-agent.md)。
+
 > 2026-12-05 **G6 实模失败与有界上下文裁决**：`deac48aa` 原20+5 Tauri/Splash 批16/25发送、16 ACK、15完成/1取消、11 checkpoint，业务 input16382→59381（32K维护预算，非模型硬限），第16轮 checkpoint 持久化故障后无新摘要，`failure_summary_admission_missing` exit1，未执行 BEAM 重启恢复；原 FAIL 保留。作者确认方案 B：完整历史、有界本次供给、真实容量计量、确定性优先、原文按需发现/回查；契约 [VS-00L §20](design/contracts/VS-00L-authoring-run-transcript-request-ir-contract-pack.md#20-有界会话工作上下文2026-12-05作者确认方案-b前向重构契约)，实施/验收归 [B94](../tasks/slices/B94-bounded-authoring-context.md)，原 R19 不改签。仅设计裁决，未实现。
 
 
