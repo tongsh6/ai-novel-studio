@@ -18,7 +18,7 @@
 
 ### 1.2 WorkspaceChannel 真实消息（`apps/novel_web/lib/novel_web/channels/workspace_channel.ex`）
 
-- **前端 → 后端**：`user_message`、`author_action`、`agent_command`（`cancel` / `steer` / `compact`；手动整理已接入，隔离库迁移、后端集成、真实 Splash 计量已证，原生操作闭环待验）、`export_work`、`get_toc`、`get_work_profile`、`get_chapter_content`、`get_characters`、`get_foreshadowing`、`get_rules`、`get_writing_coordinate`、`get_work_stats`、`ping`。
+- **前端 → 后端**：`user_message`、`author_action`、`agent_command`（`cancel` / `steer` / `compact`；手动整理真实 Tauri 点击至实模计量/事务提交已证，终态界面及重开续行待验）、`export_work`、`get_toc`、`get_work_profile`、`get_chapter_content`、`get_characters`、`get_foreshadowing`、`get_rules`、`get_writing_coordinate`、`get_work_stats`、`ping`。
 - **后端 → 前端**：`agent_runtime`（`snapshot` / `state` / `event`）、`session_facts_changed`、`agent_control_error`、`task_state`（导出）。`turn_result` 等仍可作为内部已提交结果的通知，不再作为前端历史写入协议。会话历史及采纳投影由 `sessions.ts` 的 scoped Infinite Query 消费持久事实；通知仅触发重新读取，运行活动由同 scope 唯一 owner 提供。见 [B91 §13.10](../../tasks/slices/B91-agent-turn-step-execution.md#1310-前后端业务事实交付与消费收敛)。
 
 ### 1.3 HTTP API（`apps/novel_web/lib/novel_web/router.ex`）
@@ -37,7 +37,7 @@
 
 | # | 功能域 | 后端核心实现 | 前端核心实现 | 当前验证状态 |
 |---|---|---|---|---|
-| 1 | 统一单主 Agent 原生循环 | `NovelApplication.AuthoringAgent`、`AgentTools`、`SessionHistory`、`NovelCommon.RequestIR`（含 3 wire 投影与显式压缩） | `WorkbenchScreen`、`ComposerDock`、`useAgentRuntime`、`AgentRunAnswerPrompt`、`TranscriptCompactionNotice` | M2；12-07 已有真实 Tauri/实模等待作者、离开返回与同一运行续行等定向证据；12-08 手动整理后端 425/425、隔离迁移与真实 Splash 双计量已证（4761→2403）；B96 前端已收敛，原生手动触发至重开/续行、物理生成期间重订阅及控制仍待验，见 B91/R19，不签整体 PASS |
+| 1 | 统一单主 Agent 原生循环 | `NovelApplication.AuthoringAgent`、`AgentTools`、`SessionHistory`、`NovelCommon.RequestIR`（含 3 wire 投影与显式压缩） | `WorkbenchScreen`、`ComposerDock`、`useAgentRuntime`、`AgentRunAnswerPrompt`、`TranscriptCompactionNotice` | M2；12-07 已有真实 Tauri/实模等待作者、离开返回与同一运行续行等定向证据；12-08 后端425/425、隔离迁移及 B96 后真实 Tauri 点击→Splash 计量6050→3413→唯一 checkpoint 提交已证；整理终态显示/重开续行、物理生成期间重订阅及控制仍待验，见 B91/R19，不签整体 PASS |
 | 2 | 采纳门禁（Tentative-First） | `NovelApplication.AdoptionService`、`NovelPersistence.AdoptionRepository`、`InteractionRepo` | `shared/AdoptionCards`、`archive/ArchiveDrawer` 待采纳页签 | M2；B91 已取得真实 SQLite 单连接竞争唯一裁决、提交及回滚证据；当前实窗实际采纳/舍弃待验 |
 | 3 | 按需只读探索与正文检索 | `AgentTools`（`read_archive`/`read_chapter`/`search_prose`/`session_message_read`）、`WorkArchiveService`、`ProseSearchRepo`、`SessionHistory` | `archive/ArchiveDrawer`（目录/人物/设定与伏笔/概览） | M2（含 `work_id` 隔离测试；实模原文回查及引用消费按 R19 原判据核定） |
 | 4 | 章摘要异步维护 | `NovelApplication.ChapterSummaryMaintenance`、`ChapterSummaryRepo` | 供主 Agent `read_chapter` 消费 | M2（采纳正文后触发，失败容忍） |
