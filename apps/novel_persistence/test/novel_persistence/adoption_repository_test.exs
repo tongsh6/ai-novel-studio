@@ -125,3 +125,108 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
            end)
   end
 end
+
+# A real transaction must commit or roll back outside the enclosing SQL
+# Sandbox transaction. Reuse the explicitly admitted test database and its
+# production-equivalent single physical connection.
+defmodule NovelPersistence.AdoptionTransactionTest do
+  use ExUnit.Case, async: false
+
+  import Ecto.Query
+  import NovelPersistence.DataCase, only: [propose_fixture: 2]
+
+  alias Ecto.Adapters.SQL.Sandbox
+  alias NovelPersistence.{AdoptionRepository, Repo, WorkRepo}
+  alias NovelPersistence.Schemas.{Chapter, Draft, Interaction, Scene, Volume, WorkSession}
+
+  test "a failed decision rolls back the already written prose; competing decisions commit it only once" do
+    owner = Sandbox.start_owner!(Repo, shared: true, sandbox: false)
+    on_exit(fn -> Sandbox.stop_owner(owner) end)
+
+    {:ok, work} = WorkRepo.create(%{title: "采纳事务合成验收"})
+    work_id = work.id
+    body = "只写入一次。"
+
+    try do
+      {row, action} =
+        propose_fixture(work_id, %{
+          artifact_type: "prose_fragment",
+          payload: %{
+            "chapter_seq" => 1,
+            "chapter_title" => "雨夜",
+            "body" => body,
+            "mode" => "append"
+          }
+        })
+
+      # Real SQLite rejects the interaction update only after verifying the
+      # draft is present in that very transaction. No replacement Repo or
+      # mocked transaction/receipt is involved.
+      Repo.query!("""
+      CREATE TEMP TRIGGER reject_candidate_decision
+      BEFORE UPDATE OF content ON interactions
+      WHEN OLD.id = '#{row.id}'
+      BEGIN
+        SELECT CASE
+          WHEN EXISTS(SELECT 1 FROM drafts WHERE work_id = '#{work_id}' AND content = '#{body}')
+          THEN RAISE(ABORT, 'candidate_decision_rejected_after_effect')
+          ELSE RAISE(ABORT, 'expected_prose_effect_missing')
+        END;
+      END;
+      """)
+
+      assert_raise Exqlite.Error, ~r/candidate_decision_rejected_after_effect/, fn ->
+        AdoptionRepository.decide(work_id, action)
+      end
+
+      # The surrounding test does not own a rollback transaction: these are
+      # actual subsequent database reads after the failed transaction ended.
+      for schema <- [Draft, Scene, Chapter, Volume] do
+        assert Repo.aggregate(from(x in schema, where: x.work_id == ^work_id), :count) == 0
+      end
+
+      assert [%{"artifact_id" => artifact_id}] =
+               AdoptionRepository.inbox(work_id).pending_adoptions
+
+      assert artifact_id == action["target_ref"]
+      assert AdoptionRepository.inbox(work_id).resolved_adoptions == []
+
+      Repo.query!("DROP TRIGGER reject_candidate_decision")
+
+      # Two independent callers submit the same real available action. SQLite
+      # serializes them through the existing single-connection Repo.
+      tasks =
+        for _ <- 1..2 do
+          Task.async(fn ->
+            receive do
+              :decide -> AdoptionRepository.decide(work_id, action)
+            end
+          end)
+        end
+
+      Enum.each(tasks, &send(&1.pid, :decide))
+      receipts = Task.await_many(tasks, 5_000)
+
+      assert Enum.sort(Enum.map(receipts, fn {:ok, receipt} -> receipt.action_status end)) ==
+               ["adopted", "already_resolved"]
+
+      assert [%Draft{content: ^body}] =
+               Repo.all(from(d in Draft, where: d.work_id == ^work_id))
+
+      inbox = AdoptionRepository.inbox(work_id)
+      assert inbox.pending_adoptions == []
+
+      assert [%{"artifact_id" => ^artifact_id, "adoption_status" => "ACCEPTED"}] =
+               inbox.resolved_adoptions
+    after
+      Repo.query!("DROP TRIGGER IF EXISTS reject_candidate_decision")
+      Repo.delete_all(from(i in Interaction, where: i.workspace_id == ^work_id))
+
+      for schema <- [Draft, Scene, Chapter, Volume, WorkSession] do
+        Repo.delete_all(from(x in schema, where: x.work_id == ^work_id))
+      end
+
+      Repo.delete!(work)
+    end
+  end
+end

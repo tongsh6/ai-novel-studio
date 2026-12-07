@@ -28,6 +28,15 @@ defmodule NovelPersistence.DataCase do
   # A fixture supplies an actual proposed candidate and uses the production
   # decision boundary; no test-only path writes canon in production code.
   def adopt_fixture(work_id, artifact) do
+    {_row, action} = propose_fixture(work_id, artifact)
+
+    case AdoptionRepository.decide(work_id, action) do
+      {:ok, %{action_status: "adopted", effect: effect}} -> {:ok, effect}
+      error -> error
+    end
+  end
+
+  def propose_fixture(work_id, artifact) do
     {:ok, session} = WorkSessionRepo.ensure_active_for_work(work_id)
     turn_id = ID.unique("turn")
     artifact_id = ID.unique("art")
@@ -50,7 +59,7 @@ defmodule NovelPersistence.DataCase do
       "enabled" => true
     }
 
-    {:ok, _} =
+    {:ok, row} =
       InteractionRepo.record_turn_result(%{
         work_id: work_id,
         session_id: session.id,
@@ -65,10 +74,7 @@ defmodule NovelPersistence.DataCase do
         }
       })
 
-    case AdoptionRepository.decide(work_id, action) do
-      {:ok, %{action_status: "adopted", effect: effect}} -> {:ok, effect}
-      error -> error
-    end
+    {row, action}
   end
 
   def setup_sandbox(tags) do
