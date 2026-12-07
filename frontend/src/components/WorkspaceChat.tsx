@@ -88,7 +88,8 @@ import styles from "./WorkspaceChat.module.css";
 
 export function WorkspaceChat() {
   const queryClient = useQueryClient();
-  const { setMode, setContext, setChannel, setSocketConnected, socketConnected } = useAppStore();
+  const { setMode, setContext, setChannel, setSocketConnected, socketConnected, channel } =
+    useAppStore();
 
   // Works & Sessions
   const [works, setWorks] = useState<WorkDto[]>([]);
@@ -937,7 +938,7 @@ export function WorkspaceChat() {
 
         {drawerOpen && (
           <StructurePanel
-            channel={channelRef.current}
+            channel={channel}
             workId={activeWork?.id ?? null}
             pendingAdoptions={pendingAdoptions}
             onClose={() => setDrawerOpen(false)}
