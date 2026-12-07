@@ -94,6 +94,7 @@ export type AuthorChoiceAction = z.infer<typeof AuthorChoiceActionSchema>;
 export const AgentRunStateSchema = z
   .object({
     run_id: z.string().min(1),
+    operation_kind: z.undefined().optional(),
     run_mode: z.enum(["bounded", "durable"]),
     state_sequence: z.number().int().nonnegative(),
     status: z.string(),
@@ -109,6 +110,29 @@ export const AgentRunStateSchema = z
   })
   .catchall(z.any());
 export type AgentRunState = z.infer<typeof AgentRunStateSchema>;
+
+export const SessionCompactionStateSchema = z.object({
+  run_id: z.string().min(1),
+  operation_kind: z.literal("compaction"),
+  state_sequence: z.number().int().nonnegative(),
+  status: z.enum(["running", "completed", "cancelled", "failed"]),
+  phase: z.string(),
+  work_id: z.string().min(1),
+  session_id: z.string().min(1),
+  runtime_live: z.boolean(),
+  operation_result: z
+    .enum([
+      "compacted",
+      "no_change",
+      "count_unavailable",
+      "cancelled",
+      "session_read_only",
+      "failed",
+    ])
+    .nullable(),
+});
+export const AgentRuntimeStateSchema = z.union([SessionCompactionStateSchema, AgentRunStateSchema]);
+export type AgentRuntimeState = z.infer<typeof AgentRuntimeStateSchema>;
 
 export const TurnResultV3Schema = z
   .object({

@@ -1,0 +1,63 @@
+/* Design: docs/design/ui/46-state-and-feedback.md §9.7, 48-design-system-and-tokens.md §3–§4 */
+
+.prompt {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2-5);
+  padding: var(--space-3) var(--space-3-5);
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-md);
+  background-color: var(--accent-surface);
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.headMeta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.brief {
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--fg-primary);
+}
+
+.waiting {
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.headActions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex-shrink: 0;
+}
+
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+}
+
+.hint {
+  font-size: var(--text-xs);
+  color: var(--fg-secondary);
+  line-height: var(--leading-snug);
+}

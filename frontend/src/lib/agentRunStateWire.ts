@@ -1,7 +1,7 @@
 // Design: docs/design/07-workbench-ui-contract.md §2.6
 // One channel-owned runtime stream: a mailbox-consistent snapshot, followed by
 // deltas already ordered by the channel's owner and delivery cursors.
-import { AgentRunStateSchema, type AgentRunState } from "./schemas";
+import { AgentRuntimeStateSchema, type AgentRuntimeState } from "./schemas";
 import type { AgentEventData } from "./socket";
 
 export type AgentRuntimeFrame =
@@ -10,7 +10,7 @@ export type AgentRuntimeFrame =
   | { kind: "event"; event: AgentEventData };
 
 export interface AgentRuntimeView {
-  state: AgentRunState | null;
+  state: AgentRuntimeState | null;
   events: AgentEventData[];
 }
 
@@ -23,12 +23,12 @@ export function applyAgentRuntimeFrame(
   switch (frame.kind) {
     case "snapshot": {
       if (frame.state === null) return { state: null, events: [] };
-      const parsed = AgentRunStateSchema.safeParse(frame.state);
+      const parsed = AgentRuntimeStateSchema.safeParse(frame.state);
       return parsed.success ? { state: parsed.data, events: frame.events } : null;
     }
     case "state": {
       if (!view) return null;
-      const parsed = AgentRunStateSchema.safeParse(frame.state);
+      const parsed = AgentRuntimeStateSchema.safeParse(frame.state);
       return parsed.success ? { state: parsed.data, events: view.events } : null;
     }
     case "event":

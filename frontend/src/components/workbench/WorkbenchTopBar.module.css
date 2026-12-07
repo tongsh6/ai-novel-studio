@@ -1,0 +1,125 @@
+/* Design: docs/design/ui/41-workbench-layout.md §4.1, 48-design-system-and-tokens.md §3–§5 */
+
+.topBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: var(--size-topbar);
+  gap: var(--space-3);
+  padding: 0 var(--space-4);
+  background-color: var(--surface-panel);
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+  z-index: var(--z-topbar);
+}
+
+.contextGroup {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.statusGroup {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1-5);
+  flex-shrink: 0;
+}
+
+.workSwitcher {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  height: var(--control-md);
+  min-width: 120px;
+  max-width: 240px;
+  padding: 0 var(--space-2-5);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background-color: var(--surface-elevated);
+  color: var(--fg-primary);
+  cursor: pointer;
+  flex-shrink: 1;
+  transition:
+    border-color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard);
+}
+
+.workSwitcher:hover {
+  border-color: var(--border-strong);
+  background-color: var(--surface-hover);
+}
+
+.workTitle {
+  font-size: var(--text-base);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workMenuRow {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.workMenuItem {
+  flex: 1;
+  min-width: 0;
+}
+
+.workMenuItemTitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.slash {
+  color: var(--border-strong);
+  font-size: var(--text-sm);
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.coordinate {
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex-shrink: 1;
+}
+
+.toolbarDivider {
+  width: 1px;
+  height: 18px;
+  background-color: var(--border-strong);
+  margin: 0 var(--space-1);
+  flex-shrink: 0;
+}
+
+.syncStatus {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  padding: 0 var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--status-warn-fg);
+  white-space: nowrap;
+}
+
+.modelButton {
+  max-width: 184px;
+}
+
+.modelLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

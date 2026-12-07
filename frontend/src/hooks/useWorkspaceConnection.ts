@@ -1,0 +1,104 @@
+import { useEffect } from "react";
+import type { QueryClient } from "@tanstack/react-query";
+import type { Channel } from "phoenix";
+import type { AgentRuntimeFrame } from "../lib/agentRunStateWire";
+import { WORKBENCH } from "../lib/copy";
+import { refreshSessionFacts, sessionFactsKey } from "../lib/sessions";
+import { createSocket, joinWorkspace, onAgentRuntime, onSessionFactsChanged } from "../lib/socket";
+import { useAppStore } from "../lib/store";
+import { refreshWorkFacts } from "../lib/works";
+
+export interface WorkspaceConnectionParams {
+  workId: string | null;
+  sessionId: string | null;
+  queryClient: QueryClient;
+  onRuntimeFrame: (ch: Channel, frame: AgentRuntimeFrame) => void;
+  onRuntimeClear: () => void;
+  onStatusNotice: (notice: string) => void;
+}
+
+/**
+ * Manages the scoped Phoenix Socket/Channel lifecycle for (workId, sessionId).
+ * Registers all listeners prior to join and invalidates authoritative queries on
+ * committed notifications (07 §2.6 Scheme C).
+ */
+export function useWorkspaceConnection({
+  workId,
+  sessionId,
+  queryClient,
+  onRuntimeFrame,
+  onRuntimeClear,
+  onStatusNotice,
+}: WorkspaceConnectionParams) {
+  const setConnection = useAppStore((state) => state.setConnection);
+
+  useEffect(() => {
+    if (!workId || !sessionId) return;
+    let current = true;
+    const socket = createSocket();
+    const ch = joinWorkspace(socket, `workspace:${workId}`, {
+      work_id: workId,
+      session_id: sessionId,
+    });
+
+    const clearChannel = () => {
+      if (!current) return;
+      setConnection(null);
+      onRuntimeClear();
+    };
+    ch.onClose(clearChannel);
+    ch.onError(clearChannel);
+
+    onAgentRuntime(ch, (frame) => {
+      if (!current) return;
+      onRuntimeFrame(ch, frame);
+    });
+
+    ch.on("agent_control_error", (payload: { reason: string }) => {
+      if (!current) return;
+      onRuntimeClear();
+      onStatusNotice(WORKBENCH.creationControlNotice(payload.reason, "restore"));
+      if (payload.reason === "runtime_lost") void refreshSessionFacts(queryClient, workId);
+    });
+
+    onSessionFactsChanged(ch, (change) => {
+      if (!current) return;
+      void refreshSessionFacts(queryClient, workId);
+      if (change.kind === "adoption") {
+        void refreshWorkFacts(queryClient, workId);
+      } else if (change.kind === "result" && change.session_id === sessionId) {
+        const filter = { queryKey: ["work-facts", workId, "writing-coordinate", sessionId] };
+        void queryClient.cancelQueries(filter).then(() => queryClient.invalidateQueries(filter));
+      }
+    });
+
+    socket.connect();
+    ch.join()
+      .receive("ok", async (joined: { work_id: string; session_id: string }) => {
+        if (!current || joined.work_id !== workId || joined.session_id !== sessionId) return;
+        const filter = { queryKey: sessionFactsKey(workId) };
+        await queryClient.cancelQueries(filter);
+        await queryClient.invalidateQueries({ ...filter, refetchType: "none" });
+        if (!current || ch.state !== "joined") return;
+        setConnection({ channel: ch, workId, sessionId });
+        void refreshWorkFacts(queryClient, workId);
+      })
+      .receive("error", clearChannel)
+      .receive("timeout", clearChannel);
+
+    return () => {
+      current = false;
+      setConnection(null);
+      ch.leave();
+      socket.disconnect();
+    };
+  }, [
+    workId,
+    sessionId,
+    queryClient,
+    setConnection,
+    onRuntimeFrame,
+    onRuntimeClear,
+    onStatusNotice,
+  ]);
+}

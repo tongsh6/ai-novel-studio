@@ -1,7 +1,6 @@
-import { WorkspaceChat } from "./components/WorkspaceChat";
-import { ReadingMode } from "./components/ReadingMode";
+import { WorkbenchScreen } from "./components/workbench/WorkbenchScreen";
+import { ReadingScreen } from "./components/reading/ReadingScreen";
 import { useAppStore } from "./lib/store";
-import "./App.css";
 
 function App() {
   const mode = useAppStore((state) => state.mode);
@@ -9,9 +8,9 @@ function App() {
   return (
     <>
       <div hidden={mode !== "workbench"}>
-        <WorkspaceChat />
+        <WorkbenchScreen />
       </div>
-      {mode === "reading" && <ReadingMode />}
+      {mode === "reading" && <ReadingScreen />}
     </>
   );
 }

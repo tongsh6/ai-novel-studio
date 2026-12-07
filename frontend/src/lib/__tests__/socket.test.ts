@@ -88,12 +88,12 @@ describe("socket client", () => {
       payload: { run_id: "run-1", command: "cancel" },
     });
 
-    const compactMock = mockChannel("ok", { received: true, compacted: true });
+    const compactMock = mockChannel("ok", { received: true, operation_id: "compact-1" });
     const res = await sendAgentCommand(compactMock.channel, null, "compact", {
       work_id: "w1",
       session_id: "s1",
     });
-    expect(res.compacted).toBe(true);
+    expect(res).toEqual({ received: true, operation_id: "compact-1" });
   });
 
   it("sendAuthorAction wraps payload under action key", async () => {
@@ -170,6 +170,41 @@ describe("创作控制的作者反馈", () => {
     expect(view).toBeNull();
     listeners.get("agent_runtime")?.({ kind: "snapshot", state: null, events: [] });
     expect(view).toEqual({ state: null, events: [] });
+  });
+
+  it("手动整理使用独立操作事实，只有终态才确认整理结果", () => {
+    const state = {
+      run_id: "compact-1",
+      operation_kind: "compaction",
+      state_sequence: 1,
+      work_id: "w1",
+      session_id: "s1",
+      status: "running",
+      phase: "compacting",
+      runtime_live: true,
+      operation_result: null,
+    };
+    const view = applyAgentRuntimeFrame(null, { kind: "snapshot", state, events: [] });
+    expect(view).toEqual({ state, events: [] });
+    const terminal = {
+      ...state,
+      state_sequence: 2,
+      status: "completed",
+      phase: "completed",
+      runtime_live: false,
+      operation_result: "no_change",
+    };
+    expect(applyAgentRuntimeFrame(view, { kind: "state", state: terminal })).toEqual({
+      state: terminal,
+      events: [],
+    });
+    expect(
+      applyAgentRuntimeFrame(null, {
+        kind: "snapshot",
+        state: { ...state, operation_result: "unknown" },
+        events: [],
+      }),
+    ).toBeNull();
   });
 
   it("同源快照、后续活动与终态进入同一个视图，下一轮替换旧活动", () => {

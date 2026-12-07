@@ -2,8 +2,8 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
-import { WORKBENCH } from "../lib/copy";
-import type { TranscriptCompactionView } from "../lib/transcriptCompactionView";
+import { WORKBENCH } from "../../lib/copy";
+import type { TranscriptCompactionView } from "../../lib/transcriptCompactionView";
 import {
   TranscriptCompactionNotice,
   type TranscriptCompactionCopy,

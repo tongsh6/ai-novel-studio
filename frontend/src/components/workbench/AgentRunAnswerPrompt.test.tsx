@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { AgentRunAnswerPrompt } from "./AgentRunAnswerPrompt";
-import type { WireTurnResult } from "../lib/turnResultWire";
+import type { WireTurnResult } from "../../lib/turnResultWire";
 
 function questionResult(withFreeText = true): WireTurnResult {
   const actions: unknown[] = [

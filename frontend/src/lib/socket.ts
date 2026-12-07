@@ -254,13 +254,18 @@ export function sendAgentCommand(
   runId: string | null,
   command: AgentCommand,
   extra: Record<string, unknown> = {},
-): Promise<{ received: boolean; run_id?: string; command?: string; compacted?: boolean }> {
+): Promise<{ received: boolean; run_id?: string; command?: string; operation_id?: string }> {
   return new Promise((resolve, reject) => {
     channel
       .push("agent_command", { ...(runId ? { run_id: runId } : {}), command, ...extra })
       .receive("ok", (response) =>
         resolve(
-          response as { received: boolean; run_id?: string; command?: string; compacted?: boolean },
+          response as {
+            received: boolean;
+            run_id?: string;
+            command?: string;
+            operation_id?: string;
+          },
         ),
       )
       .receive("error", (error) =>

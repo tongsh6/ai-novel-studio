@@ -1,0 +1,611 @@
+// Design: docs/design/ui/41-workbench-layout.md §3, 48-design-system-and-tokens.md §5
+// Prototype: novel-studio.pen → 41§3-main-workbench (ZOwOi)
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  agentCommandErrorReason,
+  getWritingCoordinate,
+  newUserMessageId,
+  sendAgentCommand,
+  sendAuthorAction,
+  sendMessage,
+  sendSteerMessage,
+} from "../../lib/socket";
+import {
+  archiveWorkSession,
+  createWorkSession,
+  refreshSessionFacts,
+  resolveActiveSession,
+  searchSessionHits,
+  searchSessions,
+  sessionFactsQuery,
+  sessionFactsView,
+  type SessionSearchHit,
+  type WorkSessionDto,
+} from "../../lib/sessions";
+import {
+  createWork,
+  discardWork,
+  ensureInitialWork,
+  refreshWorkFacts,
+  reloadWorks,
+  renameWork,
+  workFactQuery,
+  worksQuery,
+  type WorkDto,
+} from "../../lib/works";
+import { loadAndSyncModelProviderState } from "../../lib/modelProvider";
+import { getProviderHealth, type ProviderHealth } from "../../lib/providerHealth";
+import type { AdoptionAction } from "../../lib/schemas";
+import { useAppStore } from "../../lib/store";
+import { COMMON, SETTINGS, WORKBENCH } from "../../lib/copy";
+import { useAgentRuntime } from "../../hooks/useAgentRuntime";
+import { useBookExport } from "../../hooks/useBookExport";
+import { useWorkbenchShortcuts } from "../../hooks/useWorkbenchShortcuts";
+import { useWorkspaceConnection } from "../../hooks/useWorkspaceConnection";
+import { ArchiveDrawer } from "../archive/ArchiveDrawer";
+import { ProviderSettingsDialog } from "../settings/ProviderSettingsDialog";
+import { ExportBookDialog } from "../shared/ExportBookDialog";
+import { ComposerDock } from "./ComposerDock";
+import { ConversationTimeline } from "./ConversationTimeline";
+import { WorkbenchTopBar } from "./WorkbenchTopBar";
+import { WorkManageDialogs } from "./WorkManageDialogs";
+import styles from "./WorkbenchScreen.module.css";
+
+export function WorkbenchScreen() {
+  const queryClient = useQueryClient();
+  const { workId, selectWork, openReading, connection } = useAppStore();
+  const works = useQuery(worksQuery()).data ?? [];
+
+  // Navigation is a selection, not another mutable session snapshot (07 §2.6).
+  const [selection, setSelection] = useState<{
+    workId: string;
+    sessionId: string;
+    aroundTurnId: string | null;
+  } | null>(null);
+  const navigation = useRef(0);
+
+  const [sessionSearch, setSessionSearch] = useState("");
+  const [sessionPopoverOpen, setSessionPopoverOpen] = useState(false);
+  const [creatingSession, setCreatingSession] = useState(false);
+
+  // Per 40-ui-overview.md §7.1 and 48 §5: archive drawer starts collapsed so conversation leads.
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [compactionExpanded, setCompactionExpanded] = useState(false);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
+
+  // Work management dialogs
+  const [workDialogMode, setWorkDialogMode] = useState<"create" | "rename" | null>(null);
+  const [workTitleInput, setWorkTitleInput] = useState("");
+  const [renameWorkId, setRenameWorkId] = useState<string | null>(null);
+  const [confirmDiscardWork, setConfirmDiscardWork] = useState<WorkDto | null>(null);
+
+  // Provider health & settings dialog
+  const [providerHealth, setProviderHealth] = useState<ProviderHealth | null>(null);
+  const [providerDialogOpen, setProviderDialogOpen] = useState(false);
+
+  // Scoped drafts & submission state
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [sendingScopes, setSendingScopes] = useState<string[]>([]);
+  const [pendingActions, setPendingActions] = useState<Record<string, string>>({});
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const activeWork = works.find((work) => work.id === workId) ?? null;
+  const sessionId = selection?.workId === workId ? (selection?.sessionId ?? null) : null;
+  const aroundTurnId = sessionId ? (selection?.aroundTurnId ?? null) : null;
+  const channel =
+    connection && connection.workId === workId && connection.sessionId === sessionId
+      ? connection.channel
+      : null;
+  const socketConnected = channel !== null;
+
+  const runtime = useAgentRuntime(channel);
+  useWorkspaceConnection({
+    workId,
+    sessionId,
+    queryClient,
+    onRuntimeFrame: runtime.handleFrame,
+    onRuntimeClear: runtime.clearRuntime,
+    onStatusNotice: setStatusNotice,
+  });
+
+  const exportState = useBookExport(channel, activeWork?.id ?? null);
+
+  const facts = useInfiniteQuery(
+    sessionFactsQuery(workId, sessionId, aroundTurnId, socketConnected),
+  );
+  const { snapshot, messages, pendingAdoptions, adoptionsByInteraction } = useMemo(
+    () => sessionFactsView(facts.data?.pages),
+    [facts.data],
+  );
+  const sessionList = useQuery({
+    queryKey: ["work-sessions", workId, sessionSearch],
+    queryFn: ({ signal }) => searchSessions(workId!, sessionSearch, signal),
+    enabled: Boolean(workId),
+    retry: false,
+  });
+  const search = useQuery({
+    queryKey: ["session-search-hits", workId, sessionSearch],
+    queryFn: ({ signal }) => searchSessionHits(workId!, sessionSearch, signal),
+    enabled: Boolean(workId && sessionSearch.trim()),
+    retry: false,
+  });
+  const coordinate =
+    useQuery(
+      workFactQuery(channel, workId, ["writing-coordinate", sessionId], getWritingCoordinate),
+    ).data ?? null;
+
+  const sessions = sessionList.data ?? [];
+  const searchHits = sessionSearch.trim() ? (search.data ?? []) : [];
+  const activeSession = snapshot?.session ?? sessions.find((item) => item.id === sessionId) ?? null;
+  const readOnlySession = Boolean(snapshot?.read_only || aroundTurnId);
+  const factsReady =
+    socketConnected && facts.isSuccess && !facts.isFetching && !facts.isStale && snapshot !== null;
+
+  const draftKey = JSON.stringify([workId, sessionId]);
+  const inputText = drafts[draftKey] ?? "";
+  const setInputText = useCallback(
+    (text: string) => setDrafts((prev) => ({ ...prev, [draftKey]: text })),
+    [draftKey],
+  );
+  const sending = sendingScopes.includes(draftKey);
+  const pendingActionKey = workId ? (pendingActions[workId] ?? null) : null;
+
+  const openQuestionTurn = useMemo(() => {
+    if (
+      readOnlySession ||
+      runtime.agentRunState?.status !== "awaiting_author" ||
+      runtime.agentRunState.runtime_live !== true
+    ) {
+      return null;
+    }
+    return (
+      snapshot?.open_author_question_turn_results?.find(
+        (result) =>
+          result.author_question?.status === "open" &&
+          result.author_question.run_id === runtime.agentRunState?.run_id &&
+          result.author_question.goal_version === runtime.agentRunState?.goal?.version,
+      ) ?? null
+    );
+  }, [snapshot, runtime.agentRunState, readOnlySession]);
+
+  const canSend =
+    factsReady &&
+    runtime.runtimeKnown &&
+    !readOnlySession &&
+    !runtime.isCompacting &&
+    (runtime.agentRunState?.status !== "awaiting_author" || openQuestionTurn !== null);
+  const canCompact =
+    factsReady &&
+    runtime.runtimeKnown &&
+    !readOnlySession &&
+    !sending &&
+    runtime.runtimeState?.runtime_live !== true;
+
+  const refreshProviderHealth = useCallback(async () => {
+    try {
+      const health = await getProviderHealth();
+      setProviderHealth(health);
+    } catch {
+      setProviderHealth({ connected: false, message: SETTINGS.serviceDisconnected });
+    }
+  }, []);
+
+  const loadWork = useCallback(
+    async (id: string) => {
+      const request = ++navigation.current;
+      selectWork(id);
+      setStatusNotice(null);
+      setSessionPopoverOpen(false);
+      try {
+        const session = await resolveActiveSession(id);
+        if (navigation.current !== request) return;
+        setSelection({ workId: id, sessionId: session.id, aroundTurnId: null });
+        void queryClient.invalidateQueries({ queryKey: ["work-sessions", id] });
+        void refreshSessionFacts(queryClient, id);
+      } catch {
+        if (navigation.current === request) setStatusNotice(WORKBENCH.discussionReadFailed);
+      }
+    },
+    [queryClient, selectWork],
+  );
+
+  // Initial boot: hydrate model provider config & open initial work
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      await loadAndSyncModelProviderState().catch(() => undefined);
+      await refreshProviderHealth();
+      try {
+        let all = await queryClient.fetchQuery(worksQuery());
+        if (cancelled) return;
+        if (all.length === 0) {
+          await ensureInitialWork({ title: COMMON.untitledWork });
+          all = await reloadWorks(queryClient);
+        }
+        if (!cancelled && all[0]) await loadWork(all[0].id);
+      } catch {
+        if (!cancelled) setStatusNotice(WORKBENCH.workOpenFailed);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [loadWork, refreshProviderHealth, queryClient]);
+
+  const handleCreateSession = useCallback(async () => {
+    if (!workId || creatingSession) return;
+    const request = ++navigation.current;
+    setCreatingSession(true);
+    try {
+      const created = await createWorkSession(workId, { title: WORKBENCH.sessionNewTitle });
+      void queryClient.invalidateQueries({ queryKey: ["work-sessions", workId] });
+      void refreshSessionFacts(queryClient, workId);
+      if (navigation.current === request) {
+        setSelection({ workId, sessionId: created.id, aroundTurnId: null });
+        setSessionSearch("");
+        setSessionPopoverOpen(false);
+      }
+    } catch {
+      if (navigation.current === request) setStatusNotice(WORKBENCH.discussionCreateFailed);
+    } finally {
+      setCreatingSession(false);
+    }
+  }, [workId, creatingSession, queryClient]);
+
+  useWorkbenchShortcuts({
+    onOpenSettings: useCallback(() => setProviderDialogOpen(true), []),
+    onToggleArchive: useCallback(() => setDrawerOpen((open) => !open), []),
+    onOpenReading: useCallback(() => openReading(), [openReading]),
+    onCreateSession: useCallback(() => void handleCreateSession(), [handleCreateSession]),
+    onExportBook: useCallback(() => void exportState.startExport(), [exportState]),
+  });
+
+  const handleSend = async (answer?: {
+    actionId: string;
+    candidateRef?: string | null;
+    text: string;
+  }) => {
+    const text = answer?.text ?? inputText;
+    if (
+      (!text.trim() && !answer?.candidateRef) ||
+      !channel ||
+      !workId ||
+      !sessionId ||
+      !canSend ||
+      sending ||
+      runtime.isCancelling ||
+      (answer && !openQuestionTurn)
+    ) {
+      return;
+    }
+
+    const request = navigation.current;
+    setSendingScopes((prev) => [...prev, draftKey]);
+    setStatusNotice(null);
+    const turnId = newUserMessageId();
+
+    try {
+      if (openQuestionTurn?.author_question) {
+        const q = openQuestionTurn.author_question;
+        const receipt = await sendAuthorAction(channel, {
+          source_turn_ref: q.source_turn_ref,
+          action_id: answer?.actionId ?? `reply:${q.question_ref}`,
+          action_type: "author_choice",
+          target_ref: q.question_ref,
+          ...(answer?.candidateRef ? { candidate_ref: answer.candidateRef } : {}),
+          payload: {
+            submission_id: turnId,
+            question_ref: q.question_ref,
+            expected_goal_version: q.goal_version,
+            run_id: q.run_id,
+            text,
+          },
+        });
+        if (!receipt.received || receipt.turn_id !== turnId)
+          throw new Error("unconfirmed author input");
+      } else if (runtime.isRunning && runtime.agentRunState?.run_id) {
+        await sendSteerMessage(
+          channel,
+          runtime.agentRunState.run_id,
+          text,
+          workId,
+          sessionId,
+          turnId,
+          runtime.agentRunState.goal.version,
+        );
+      } else {
+        await sendMessage(channel, text, workId, sessionId, turnId);
+      }
+
+      if (!answer) {
+        setDrafts((prev) => (prev[draftKey] === text ? { ...prev, [draftKey]: "" } : prev));
+      }
+    } catch (err) {
+      if (navigation.current === request) {
+        setStatusNotice(WORKBENCH.creationControlNotice(agentCommandErrorReason(err), "send"));
+      }
+    } finally {
+      setSendingScopes((prev) => prev.filter((key) => key !== draftKey));
+    }
+  };
+
+  const handleCompact = async () => {
+    if (!channel || !workId || !sessionId || !canCompact) return;
+    const request = navigation.current;
+    setSendingScopes((prev) => [...prev, draftKey]);
+    setStatusNotice(null);
+    try {
+      await sendAgentCommand(channel, null, "compact", { work_id: workId, session_id: sessionId });
+    } catch (err) {
+      if (navigation.current === request) {
+        const reason = agentCommandErrorReason(err);
+        setStatusNotice(
+          reason === "session_busy" || reason === "session_read_only" || reason === "scope_mismatch"
+            ? WORKBENCH.creationControlNotice(reason, "restore")
+            : WORKBENCH.compactSessionUnknown,
+        );
+      }
+    } finally {
+      setSendingScopes((prev) => prev.filter((key) => key !== draftKey));
+    }
+  };
+
+  const handleCancel = async () => {
+    if (
+      !channel ||
+      !runtime.runtimeState?.run_id ||
+      runtime.runtimeState.runtime_live !== true ||
+      runtime.isCancelling
+    ) {
+      return;
+    }
+    const request = navigation.current;
+    try {
+      await sendAgentCommand(channel, runtime.runtimeState.run_id, "cancel");
+    } catch (err) {
+      if (navigation.current === request) {
+        setStatusNotice(
+          runtime.isCompacting
+            ? WORKBENCH.compactSessionUnknown
+            : WORKBENCH.creationControlNotice(agentCommandErrorReason(err), "stop"),
+        );
+      }
+    }
+  };
+
+  const handleAdoption = async (action: AdoptionAction, editedContent?: string) => {
+    if (!channel || !workId || !factsReady || pendingActionKey !== null) return;
+    const request = navigation.current;
+    setPendingActions((prev) => ({ ...prev, [workId]: action.target_ref }));
+    setStatusNotice(null);
+    try {
+      const receipt = await sendAuthorAction(channel, {
+        action_id: action.action_id,
+        action_type: action.action_type,
+        source_turn_ref: action.source_turn_ref,
+        target_ref: action.target_ref,
+        idempotency_key: action.idempotency_key,
+        ...(editedContent !== undefined ? { payload: { edited_content: editedContent } } : {}),
+      });
+      if (navigation.current !== request) return;
+      if (receipt.action_status === "adopted") setStatusNotice(WORKBENCH.adoptionAdoptedNotice);
+      else if (receipt.action_status === "discarded")
+        setStatusNotice(WORKBENCH.adoptionDiscardedNotice);
+      else if (receipt.action_status === "already_resolved")
+        setStatusNotice(WORKBENCH.adoptionAlreadyResolvedNotice);
+    } catch {
+      if (navigation.current === request) setStatusNotice(WORKBENCH.adoptionUnknownNotice);
+    } finally {
+      setPendingActions((prev) => {
+        const next = { ...prev };
+        delete next[workId];
+        return next;
+      });
+    }
+  };
+
+  const handleSubmitWorkDialog = async () => {
+    const trimmed = workTitleInput.trim();
+    if (!trimmed) return;
+    const request = navigation.current;
+    try {
+      if (workDialogMode === "create") {
+        const created = await createWork({ title: trimmed });
+        await reloadWorks(queryClient);
+        if (navigation.current === request) await loadWork(created.id);
+      } else if (workDialogMode === "rename") {
+        const target = works.find((work) => work.id === renameWorkId);
+        if (!target) return;
+        await renameWork(target.id, { title: trimmed, revision: target.revision });
+        await refreshWorkFacts(queryClient, target.id);
+      }
+      setWorkDialogMode(null);
+      setRenameWorkId(null);
+      setWorkTitleInput("");
+    } catch {
+      if (navigation.current === request) setStatusNotice(WORKBENCH.workOperationFailed);
+    }
+  };
+
+  const handleDiscardWork = async (work: WorkDto) => {
+    const request = navigation.current;
+    setConfirmDiscardWork(null);
+    try {
+      await discardWork(work.id, { revision: work.revision });
+      let remaining = await reloadWorks(queryClient);
+      if (remaining.length === 0) {
+        await ensureInitialWork({ title: COMMON.untitledWork });
+        remaining = await reloadWorks(queryClient);
+      }
+      if (navigation.current === request && useAppStore.getState().workId === work.id) {
+        if (remaining[0]) await loadWork(remaining[0].id);
+        else selectWork(null);
+      }
+    } catch {
+      if (navigation.current === request) setStatusNotice(WORKBENCH.workDiscardFailed);
+    }
+  };
+
+  const handleOpenSession = (session: WorkSessionDto) => {
+    if (!workId || session.work_id !== workId) return;
+    navigation.current += 1;
+    setSelection({ workId, sessionId: session.id, aroundTurnId: null });
+    setStatusNotice(null);
+    setSessionPopoverOpen(false);
+    void refreshSessionFacts(queryClient, workId);
+  };
+
+  const handleOpenSearchHit = (hit: SessionSearchHit) => {
+    if (!workId) return;
+    navigation.current += 1;
+    setSelection({ workId, sessionId: hit.session_id, aroundTurnId: hit.turn_id });
+    setStatusNotice(null);
+    setSessionPopoverOpen(false);
+  };
+
+  const handleArchiveSession = async (session: WorkSessionDto) => {
+    if (!workId || session.work_id !== workId) return;
+    try {
+      await archiveWorkSession(workId, session.id);
+      void queryClient.invalidateQueries({ queryKey: ["work-sessions", workId] });
+      void refreshSessionFacts(queryClient, workId);
+    } catch {
+      setStatusNotice(WORKBENCH.discussionArchiveFailed);
+    }
+  };
+
+  return (
+    <div className={styles.workbench}>
+      <WorkbenchTopBar
+        works={works}
+        activeWork={activeWork}
+        volumeTitle={coordinate?.volume_title ?? null}
+        socketConnected={socketConnected}
+        providerHealth={providerHealth}
+        drawerOpen={drawerOpen}
+        pendingCount={pendingAdoptions.length}
+        exportBusy={exportState.open}
+        sessionPopoverOpen={sessionPopoverOpen}
+        onSessionPopoverOpenChange={setSessionPopoverOpen}
+        activeSession={activeSession}
+        sessions={sessions}
+        sessionSearch={sessionSearch}
+        searchHits={searchHits}
+        creatingSession={creatingSession}
+        onSelectWork={(id) => void loadWork(id)}
+        onRequestCreateWork={() => {
+          setWorkTitleInput("");
+          setWorkDialogMode("create");
+        }}
+        onRequestRenameWork={(work) => {
+          setRenameWorkId(work.id);
+          setWorkTitleInput(work.title);
+          setWorkDialogMode("rename");
+        }}
+        onRequestDiscardWork={(work) => setConfirmDiscardWork(work)}
+        onSessionSearch={setSessionSearch}
+        onOpenSearchHit={handleOpenSearchHit}
+        onOpenSession={handleOpenSession}
+        onCreateSession={() => void handleCreateSession()}
+        onArchiveSession={(session) => void handleArchiveSession(session)}
+        onOpenReading={() => openReading()}
+        onExportBook={() => void exportState.startExport()}
+        onOpenProviderSettings={() => setProviderDialogOpen(true)}
+        onToggleDrawer={() => setDrawerOpen((open) => !open)}
+      />
+
+      <div className={styles.mainArea}>
+        <section className={styles.leftColumn}>
+          <ConversationTimeline
+            workTitle={activeWork?.title ?? null}
+            sessionId={sessionId}
+            aroundTurnId={aroundTurnId}
+            readOnlySession={readOnlySession}
+            factsReady={factsReady}
+            factsLoading={facts.isFetching || (!facts.data && !facts.isError)}
+            factsError={facts.isError}
+            hasOlderPages={Boolean(facts.hasNextPage)}
+            fetchingOlder={facts.isFetchingNextPage}
+            messages={messages}
+            adoptionsByInteraction={adoptionsByInteraction}
+            pendingActionKey={pendingActionKey}
+            isRunning={runtime.isRunning}
+            streamingText={runtime.streamingText}
+            latestActivity={runtime.latestActivity}
+            compactionView={runtime.compactionView}
+            compactionExpanded={compactionExpanded}
+            onToggleCompaction={() => setCompactionExpanded((v) => !v)}
+            onReturnLatest={() => {
+              if (aroundTurnId && workId && sessionId) {
+                setSelection({ workId, sessionId, aroundTurnId: null });
+              } else if (activeWork) {
+                void loadWork(activeWork.id);
+              }
+            }}
+            onLoadOlder={() => {
+              if (facts.hasNextPage && !facts.isFetching) void facts.fetchNextPage();
+            }}
+            onSelectStarterPrompt={(prompt) => {
+              setInputText(prompt);
+              composerRef.current?.focus();
+            }}
+            onAdoption={(action, body) => void handleAdoption(action, body)}
+          />
+
+          <ComposerDock
+            composerRef={composerRef}
+            inputText={inputText}
+            onInputChange={setInputText}
+            statusNotice={statusNotice}
+            runtimeNotice={runtime.runtimeNotice}
+            onDismissStatusNotice={() => setStatusNotice(null)}
+            openQuestionTurn={openQuestionTurn}
+            readOnlySession={readOnlySession}
+            socketConnected={socketConnected}
+            isRunning={runtime.isRunning}
+            isCancelling={runtime.isCancelling}
+            sending={sending}
+            canSend={canSend}
+            compactionState={runtime.compactionState}
+            canCompact={canCompact}
+            onCompact={() => void handleCompact()}
+            onSend={(answer) => void handleSend(answer)}
+            onCancel={() => void handleCancel()}
+            onStartNewDiscussion={() => void handleCreateSession()}
+          />
+        </section>
+
+        {drawerOpen && (
+          <ArchiveDrawer
+            channel={channel}
+            workId={activeWork?.id ?? null}
+            pendingAdoptions={pendingAdoptions}
+            adoptionReady={factsReady}
+            pendingActionKey={pendingActionKey}
+            onAdoption={(action, body) => void handleAdoption(action, body)}
+          />
+        )}
+      </div>
+
+      <WorkManageDialogs
+        mode={workDialogMode}
+        titleInput={workTitleInput}
+        onTitleChange={setWorkTitleInput}
+        onCloseEdit={() => setWorkDialogMode(null)}
+        onSubmitEdit={() => void handleSubmitWorkDialog()}
+        confirmDiscardWork={confirmDiscardWork}
+        onCloseDiscard={() => setConfirmDiscardWork(null)}
+        onConfirmDiscard={(work) => void handleDiscardWork(work)}
+      />
+
+      <ProviderSettingsDialog
+        open={providerDialogOpen}
+        onOpenChange={setProviderDialogOpen}
+        onSaved={refreshProviderHealth}
+      />
+
+      <ExportBookDialog state={exportState} />
+    </div>
+  );
+}
