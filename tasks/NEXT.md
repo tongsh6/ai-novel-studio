@@ -6,8 +6,8 @@
 | 任务 | 说明 | 状态来源 |
 |---|---|---|
 | 架构收敛后实窗/实模重锚 | **2026-11-29 ~ 2026-12-07 已完成从 63.4 万行到 6.0 万行（-90.5%）的序幕 + 5 轮代码必要性收敛**（全程前因后果、节点实测与退役清单见 [ADR-0037](../docs/design/adr/ADR-0037-codebase-necessity-convergence-and-unified-agent.md) 与 [project-ledger.md](../docs/project-ledger.md)）：退役静态契约快照/codegen、外层验收与递归测试、未证重型业务与审计子系统及 Gen1/Gen2 叠层，收敛为统一单主 Agent 原生循环（`AuthoringAgent` + `AgentTools` + `SessionHistory` + `AdoptionService`）与精简前端工作台。当前机制层验证全绿（后端 8 app 409/409、前端 11 files 80/80、`tsc`/`eslint`/`vite build`/`arch_check`/`xref` 零告警零循环），历史 `artifacts/` 证据原样保留；**原 B87/R19 等历史验收项在收敛后架构上均未签 PASS，需按收敛后的真实 Tauri 桌面窗口与实模重新定锚验证**。 | [ADR-0037](../docs/design/adr/ADR-0037-codebase-necessity-convergence-and-unified-agent.md) / [00f](../docs/design/00f-capability-atlas.md) |
-| B87 R19 | doing / NOT PASS。T7/T8 已授权精确处置，修复后原真实历史只读重建校验及三 wire 投影6/6通过；原 EXITED 会话真实续行仍待证。手动整理后端425/425、隔离迁移、真实 Tauri 点击→Splash 6050→3413→唯一 checkpoint 提交已证。整理终态界面、重开/续行及原 C9/ref/历史 A/B 等独立义务保持。最新一次性库已回收，不重复已证提交链。 | [B87 / R19](slices/B87-model-interaction-request-projection/R19.md) |
-| B91 §13.10 | S0–S3 核心实现与旧逻辑退役收敛；S4 真实阅读定位、历史只读切换与等待作者期间重订阅/同一轮续行已补证；真实 DB 单连接竞争/回滚通过，后端425/425。与 R19 合并原生验收取得手动整理真实提交证据，但内部截止后已回收资源；物理生成中切换、离开期间完成、停止/补充、实际采纳/舍弃及持久事实交接仍待验。 | [B91](slices/B91-agent-turn-step-execution.md#1310-前后端业务事实交付与消费收敛) |
+| B87 R19 | doing / NOT PASS。原 T7/T8 修复后历史三 wire 6/6通过，原 EXITED 会话续行仍待证。后端425/425、隔离迁移、真实 Tauri 整理点击→Splash 6050→3413→唯一 checkpoint 提交、整理后重进/真实后继生成均已证；精确回查旧 observation 的实模语义未通过（读取 checkpoint 与当前 profile，非历史原文）。优先核材料发现/坐标交付责任，整理终态/重复整理及 C9/ref/历史 A/B 独立义务保持。 | [B87 / R19](slices/B87-model-interaction-request-projection/R19.md) |
+| B91 §13.10 | S0–S3 核心收敛；S4 DB竞争/回滚、后端425/425、真实阅读定位及采纳/舍弃、等待作者与物理生成期间重订阅同 run、实际停止/补充、停止后续行均已证。离开期间完成、完整分页顺序和连接故障原生补证仍待核；本轮唯一合成库和任务进程已收回，不重复通过项。 | [B91](slices/B91-agent-turn-step-execution.md#1310-前后端业务事实交付与消费收敛) |
 
 ## 后续候选
 
