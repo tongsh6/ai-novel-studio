@@ -66,13 +66,13 @@ testing:         ExUnit + Mox + StreamData (property-based)
 observability:   telemetry + LogEmit/JSONL（当前；OTel 历史方案）
 
 # Frontend (independent SPA, shared between Tauri shell and Web)
-language:        TypeScript 5.x
+language:        TypeScript 6.x
 framework:       React 19+
-build:           Vite 6+
+build:           Vite 8+
 state:           TanStack Query + Zustand
-schema:          Zod 4 (runtime validation, generated from JSON Schema)
+schema:          Zod 4 (frontend/src/lib/schemas.ts; JSON Schema codegen retired in ADR-0037)
 ws_client:       phoenix npm package (Phoenix Channels client)
-ui_kit:          Radix UI primitives + Tailwind CSS
+ui_kit:          Radix UI primitives + Design Tokens (CSS Variables) + CSS Modules (2026-12-08 校准，退役零消费 Tailwind)
 
 # Desktop shell (Stage 1 only)
 shell:           Tauri 2 (Rust webview, ~5MB)

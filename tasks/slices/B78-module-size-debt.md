@@ -37,7 +37,7 @@
 | P4 | `frontend/src/lib/socket.ts` | 968 | 16 | 连接/重连、事件编解码、回执关联拆分 |
 
 - `frontend/src/lib/copy.ts`（1432 行、40 次改动）与 `provider/stub.ex`（1429 行）曾作为本质聚合示例；是否保留按当前真实职责判断，不维护行数豁免。
-- 以上清单为 2026-11-03 历史采样。开工时核对当前路径、实际消费者、职责与剩余问题；需要规模数据时用 `wc -l <file>`、`git log --since=90.days --format=%H -- <file>` 按需取得。
+- 以上清单为 2026-11-03 历史采样（其中后端多层编排模块已在 [ADR-0037](../../docs/design/adr/ADR-0037-codebase-necessity-convergence-and-unified-agent.md) 中整体退役）。**前端存量组件职责混杂与跨文件样式寄生（`WorkspaceChat.tsx`、`StructurePanel.tsx`、`ReadingMode.tsx` 等）统一转由 [B96 · 前端设计系统、编码规范与组件化重构](B96-frontend-design-system-and-componentization.md) 承接并维护执行状态**，本任务不再重复跟踪前端组件拆分。开工其余后端存量文件时核对当前路径、实际消费者、职责与剩余问题；需要规模数据时用 `wc -l <file>`、`git log --since=90.days --format=%H -- <file>` 按需取得。
 
 ## 4. 开工七问（首批拆分前必须填写）
 

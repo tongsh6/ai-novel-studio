@@ -42,8 +42,8 @@
 | `adr/` | 当前唯一 ADR 目录 | implementation plan、代码注释、contract pack |
 | `contracts/` | 当前唯一 contract pack 目录 | backend/application/domain/frontend contract 对齐 |
 | `acceptance/` | 当前唯一验收设计目录 | scenario acceptance、slice 验收、质量台账 |
-| `ui/` | 当前唯一 UI 设计、Pencil 原型与追溯目录 | 前端组件头部追溯、`scripts/check_design_trace.sh` |
-| `schemas/` | 当前 JSON Schema / enum SSOT | codegen、schema 漂移检查、兼容层 |
+| `ui/` | 当前唯一 UI 设计、Design Tokens（`48`）、Pencil 原型与追溯目录 | 前端组件头部追溯、设计系统规范 |
+| `schemas/` | （已随 ADR-0037 Wave 1 退役静态 JSON Schema codegen，现役边界见 `enums.ex` 与 `frontend/src/lib/schemas.ts`） | 历史参考 |
 | `tech-stack/` | 当前技术栈、Tauri、前端、数据库、部署与开发约束 | AGENTS、审计脚本、开发者 |
 | `domain/` | 小说领域模型、上下文组装、阅读投影、创作生命周期 | application/domain/frontend 消费者 |
 | `quality/` | 小说质量门禁、人审与 adoption 原则 | 质量体系、验收 manifest、UI action/adoption |
@@ -131,7 +131,7 @@
 
 1. 当前设计引用必须使用 `docs/design/...`。
 2. ADR 必须落在 `docs/design/adr/`，contract pack 必须落在 `docs/design/contracts/`。
-3. UI 组件追溯必须指向 `docs/design/ui/...`，并通过 `bash scripts/check_design_trace.sh`。
-4. JSON Schema / enum SSOT 必须指向 `docs/design/schemas/...`。
+3. UI 组件追溯必须指向 `docs/design/ui/...`（视觉令牌与基础原语指向 `docs/design/ui/48-design-system-and-tokens.md`）。
+4. 前后端枚举与 wire 边界分别以 `apps/novel_common` / `enums.ex` 与 `frontend/src/lib/schemas.ts`（Zod 4）为现役真源（静态 JSON Schema codegen 已由 ADR-0037 Wave 1 退役）。
 5. 若材料只剩考古价值，不放回主阅读路径；除非当前设计明确引用，否则删除。
 6. 任何会改变产品、contract、验收或代码边界的文档调整，都要同步 `docs/project-ledger.md`、`tasks/NEXT.md` 或 `quality/` 中相关事实入口。

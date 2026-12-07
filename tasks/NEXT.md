@@ -21,8 +21,10 @@
 | B85 | 模型上下文窗口用户设置（UI 入口）：作者反馈「窗口不应写死、要开放给用户配置」；初始能力已落（`preferences.json` 的 `context_windows` + Tauri 启动注入 sidecar env，`044092df`），现设置 UI、局部验证与待验收范围见原任务；暂停其后续原生验收，优先 B87 主线，不由本排期代签完成。 | [B85](slices/B85-model-context-window-settings.md) |
 | B88 | sidecar 端口可配置（产品功能）：默认 4658，支持冲突回退/显式配置；前端 API/WS/CSP 与 OriginPolicy 跟随；受益 B65 release Origin 采集与多实例调试，不是验收钩子。 | [B88](slices/B88-configurable-sidecar-port.md) |
 | B82 | B71 G2/G3/G5 黄金切片证据补证 + Responses/Anthropic 实模（G6 移交 B81 CP5，不在本任务）；G2 done；**2026-11-13 作者选 A：Splash 补 G3/G5 Chat wire**；Responses/Anthropic 待官方凭证；**B87 R04 后执行**（请求体稳定后再测请求字节）。 | [B82](slices/B82-b71-golden-slice-evidence.md) |
-| B78 | 存量模块职责债务（P1：WorkspaceChat / dialogue_planning_service / agent_run_server / turn_execution_service / adoption_repository）；自动规模治理已退役，原职责债务仍待按实际消费者复核治理，**B87 R17 后**独立推进 | [B78](slices/B78-module-size-debt.md) |
+| B78 | 存量模块职责债务复核：旧 `dialogue_planning_service` / `agent_run_server` / `turn_execution_service` 已随 ADR-0037 退役，不恢复；前端组件职责解耦与样式去寄生转由 [B96](slices/B96-frontend-design-system-and-componentization.md) 唯一承接；其余后端现役模块（如 AdoptionRepository 等）按实际消费者核必要性，**B87 主线收尾后**独立核定是否仍需推进。 | [B78](slices/B78-module-size-debt.md) |
 | B79 | 存量书稿导入 + 导入后分析建档；**待作者确认启动**，且 **B87 R02/R05 后**（材料/来源结构化稳定）按 [B79](slices/B79-work-import-and-analysis.md) CP0 契约冻结 → CP1 确定性导入链推进；B80 前置梳理已完成（2026-11-08）。 | [B79](slices/B79-work-import-and-analysis.md) |
+
+**收敛后推进原则（作者同意 2026-12-07）**：先闭合 R19/B91 当前产品目标，再核存量任务的真实必要性；原任务的历史证据与尚有效的产品判据保留，已被 ADR-0037 取代的实现名、旧驱动/门禁不能再作为新增实现义务。完成当前闭环后优先使用真实桌面产品连续创作 10–20 章，结合情节、人物、作者文风与采纳修订体验确定 B95/B90/B92/B93 等独立任务的实际优先级，逐步推进既有 P1 10 万字目标（[产出阶段目标](../docs/product/novel-output-milestones.md)）。不新增独立验收框架、按测试数或字数代签，不改变原任务状态或授权边界。
 
 依赖排序：B87 按原任务 §4、§20.2、§34 与 §36 最新裁决及共享 README 推进；B91 不等待 R17 整体签收才开工，R17/R08 的实质缺证须闭合；R18 原前置不变，B94 最新范围已结案，R19 继续核其 G6 对应证据及原整体门禁（含未执行的当前全仓后端测试）；B95 承接长历史有界性、独立排期，不反向阻塞 B94/R19。其余层次保持：B81、B71 机制、VS-00L/ADR-0035为基础；B42/B64在R05/R06后；B28根因在R06后；Q1C/B48/B27独立完整矩阵/B57/B38在R07/R08后（B27原A6五案及独立复核按最新裁决为R08必要前置）；B82/B71实模在R04/R17后；I10在R18/R19后。B85/B88/B72/AU08可按原条件并行，B78/B79在B87后；B83凭证阻塞，B50/B68不重开。
 

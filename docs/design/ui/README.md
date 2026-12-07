@@ -12,9 +12,9 @@
 
 它负责承载：
 
-- `40`-`47` UI 设计文档
-- `pencil` 原型 source file
-- 原型导出图 / PDF
+- `40`-`48` UI 设计与设计系统/视觉令牌（Design System & Tokens）文档
+- `pencil` 原型 source file（按需维护核心画面）
+- 原型导出图 / PDF（历史与核心画面静态参考）
 - UI 文档与原型之间的追溯说明
 
 它不负责：
@@ -24,7 +24,9 @@
 - 替代 `../README.md`、`../07-workbench-ui-contract.md` 或当前 ADR / contract pack
 
 如果 UI 设计发现新语义需求，必须回到 `../README.md` §6 的 ADR 流程。
-**现行设计资格（作者 2026-11-29 明确）**：UI 文档、原型与追溯材料应随当前有效领域/交互契约和主线真实消费者同步演进，不因旧页面或旧验收存在而保留已退役交互。主线实施时核定作者操作、运行状态、动作资格、消息/候选与恢复反馈等真实界面职责；更新仍有效但滞后的设计，清除已替代且无独立职责的旧设计及相应实现/验收引用，历史原件仅作历史证据。B87 当前执行边界见 [R08](../../../tasks/slices/B87-model-interaction-request-projection/R08.md)，本目录仍不另立执行状态或新领域语义。
+**现行设计资格与真源裁决（作者 2026-11-29 / 2026-12-08 明确）**：
+1. UI 文档、Token 规范、原型与追溯材料应随当前有效领域/交互契约（[ADR-0037](../adr/ADR-0037-codebase-necessity-convergence-and-unified-agent.md) 统一单主 Agent 与 [07 §2.6](../07-workbench-ui-contract.md#26-业务事实的交付与消费2026-12-07作者同意方案-c)）同步演进，不因旧页面或旧验收存在而保留已退役交互。
+2. **主真源与验收闭环（2026-12-08 确认）**：本目录下的 UI 设计文档（`40`–`48`，其中 [`48-design-system-and-tokens.md`](48-design-system-and-tokens.md) 为视觉令牌与基础 UI 原语唯一真源）是前端实现的**主设计真源**；界面改动的正式交付与视觉审查以**当前源码构建的真实 Tauri 窗口截图**为准；`novel-studio.pen` 仅对核心画面发生信息架构或主布局调整时按需同步更新，基础原语和常规细节对齐无需先阻塞于画板导出。
 
 ---
 
@@ -42,7 +44,9 @@ docs/design/ui/
   45-guided-conversation-flows.md
   46-state-and-feedback.md
   47-ui-copy-guidelines.md
+  48-design-system-and-tokens.md
 
+  pre-implementation-checklist.md
   freeze-review.md
 
   novel-studio.pen
@@ -59,7 +63,7 @@ docs/design/ui/
 
 说明：
 
-1. `40`-`47` 仍保留编号，表示它们属于 design 第三阶段 UI 文档。
+1. `40`-`47` 保留原有语义层编号，`48-design-system-and-tokens.md` 定义全局 Design Tokens、基础 UI 原语契约与收敛后单主 Agent 现役界面映射；`pre-implementation-checklist.md` 为 UI 编码前后的执行自查清单。
 2. `freeze-review.md` 记录冻结前评审状态、PNG 评审包和暂缓项。
 3. `.pen` 文件与 UI 文档放在同一工作区，避免文档和原型分离。
 4. `exports/` 只放从 `.pen` 导出的阅读产物，不作为 source of truth。
@@ -80,7 +84,8 @@ docs/design/ui/
   -> 45-guided-conversation-flows
   -> 46-state-and-feedback
   -> 47-ui-copy-guidelines
-  -> novel-studio.pen
+  -> 48-design-system-and-tokens
+  -> novel-studio.pen（核心画面按需同步）
 ```
 
 原则：

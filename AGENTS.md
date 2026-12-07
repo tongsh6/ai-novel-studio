@@ -194,33 +194,31 @@ novel_agent / novel_application / novel_web ──(only: :test)──> novel_tes
 
 ### UI 设计驱动（Design-Driven）
 
-UI 实现必须严格遵循 `docs/design/ui/` 中的设计文档和 Pencil 原型。
+UI 实现遵循 `docs/design/ui/`（`40`–`48`）设计体系；视觉令牌与基础原语以 [`docs/design/ui/48-design-system-and-tokens.md`](docs/design/ui/48-design-system-and-tokens.md) 为唯一真源（2026-12-08 作者确认）。
 
-- **写 UI 代码前**：必须先查看对应的 Pencil 原型 screen frame（`docs/design/ui/novel-studio.pen`）和设计文档章节。
+- **设计真源与原型策略（2026-12-08 明确）**：写 UI 代码前必须先查阅对应的 `docs/design/ui/` 文档章节与 `48-design-system-and-tokens.md` Token/原语规范；`docs/design/ui/novel-studio.pen` 仅在核心画面发生信息架构或关键布局变更时按需查看与同步更新，基础原语和常规样式收敛以设计文档与真实 Tauri 窗口渲染为准。
 - **UI/UX 修改完成后向作者展示截图（作者 2026-12-03 明确）**：每个可 review 的 UI/UX 改动检查点均须在当次交付汇报中直接展示变更后的关键界面截图（必要时附改前/改后对照和关键交互状态），让作者无需另行索取或自行打开仓库查找。修改 Pencil 原型时使用 Pencil 实际渲染截图，修改产品界面或交互时使用当前源码构建的真实 Tauri 窗口截图；两者均改则分别展示并注明来源。交互变化须覆盖受影响的实际可见状态，而非仅截静态默认页。复用现有原生验收截图与 artifacts 路径，截图绑定当前改动/证据，不新建独立验收框架，不用浏览器模拟图或生成效果图冒充实际实现。截图或原生运行受阻时说明具体原因和未验证范围；截图用于作者 review，不替代真实交互及业务验收，不要求为每次细小中间编辑单独出图或额外等待作者确认。
-- **组件必须可追溯**：每个组件文件头部必须有注释，标注对应的设计文档章节和原型 screen frame ID。格式：
-  ```
-  // Design: docs/design/ui/42-card-system.md §3
+- **组件必须可追溯**：每个组件文件头部必须有注释，标注对应的设计文档章节（业务画面存在对应原型帧时一并标注，基础 UI 原语指向 `48-design-system-and-tokens.md`）。格式：
+  ```ts
+  // Design: docs/design/ui/42-card-system.md §3, 48-design-system-and-tokens.md §5
   // Prototype: novel-studio.pen → 42§4-adoption-card-states (PZAVY)
   ```
-- **卡片类型必须来自当前 UI contract**：`card_type` 必须使用 `docs/design/07-workbench-ui-contract.md` §4 与 `docs/design/contracts/VS-05-ui-roundtrip-contract-pack.md` §4 的当前集合，不允许前端自行发明新卡片类型。
-- **文案必须集中管理**：所有用户可见文案必须放在 `frontend/src/lib/copy.ts`，不允许在组件中硬编码。参考 `docs/design/ui/47-ui-copy-guidelines.md`。
-- **禁止内联样式**：不允许 `style={{...}}`，使用 Tailwind CSS 4 或 CSS Modules（优先 Tailwind）。
-- **设计 token 必须对齐**：颜色、间距、字体必须与 `docs/design/ui/40-ui-overview.md` 中的设计 token 一致。
+- **卡片与动作必须来自当前 UI contract**：候选与问题交互必须消费 `docs/design/07-workbench-ui-contract.md` §2.6 及服务端交付的 `available_actions`，不允许前端自行发明卡片类型或伪造可执行动作。
+- **文案必须集中管理**：所有用户可见文案必须放在 `frontend/src/lib/copy.ts`，不允许在组件 JSX 中散落硬编码中文或暴露内部英文枚举。参考 `docs/design/ui/47-ui-copy-guidelines.md`。
+- **样式与原语纪律**：使用 **Design Tokens（`styles/tokens.css` CSS 变量）+ 组件自有 CSS Modules**；禁止内联 `style={{...}}`、禁止在组件 CSS 硬编码裸色值、**禁止跨组件寄生导入其他业务组件的 `.module.css`**；通用交互原语统一复用 `frontend/src/components/ui/`。
 
 ### 前端技术栈（强制）
 
-以下技术栈由 `docs/design/tech-stack/04-frontend.md` 锁定，不允许自行替换：
+以下技术栈由 [`docs/design/tech-stack/04-frontend.md`](docs/design/tech-stack/04-frontend.md) 与 [`docs/coding-standards/07-frontend.md`](docs/coding-standards/07-frontend.md) 锁定，不允许自行替换：
 
 | 类别 | 强制使用 | 禁止使用 |
 |------|---------|----------|
-| 样式 | Tailwind CSS 4 | styled-components, CSS-in-JS |
-| UI 原语 | Radix UI (headless) | 裸写 div/button 实现 Dialog/Tabs/Tooltip |
-| Server state | TanStack Query | 在 React state 中持有 server 数据拷贝 |
-| UI state | Zustand | Redux, Jotai |
-| 表单 | React Hook Form + Zod resolver | 裸写 form state |
-| 图标 | Lucide | 其他图标库 |
-| Schema | Zod 4 + codegen | 手写 TypeScript type |
+| 样式 | Design Tokens (CSS 变量) + CSS Modules | Tailwind 混用、styled-components、CSS-in-JS、跨组件 CSS 寄生 |
+| UI 原语 | `components/ui/`（基于 Radix UI headless 封装） | 业务组件裸拼 Dialog/Tabs Portal 或裸写 div 假弹窗 |
+| Server state | TanStack Query（遵循 07 §2.6 方案 C） | 在 React state 或全局 store 中持有服务端业务数据副本 |
+| UI state | Zustand（跨空间最小导航/连接）+ 局部 state | Redux, Jotai |
+| 图标 | Lucide (`lucide-react`) | 其他图标库 |
+| Schema & 类型 | Zod 4（`frontend/src/lib/schemas.ts`）+ strict TS | `any`、在业务组件重复手写未校验 wire 断言 |
 
 - **禁止引入非 spec 库**：未经 ADR 流程，不允许安装 spec 之外的状态管理/样式/UI 库。
 

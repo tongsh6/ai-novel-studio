@@ -1,293 +1,165 @@
 # Frontend 前端栈
 
-> 状态：草案
+> 状态：现行基线（2026-12-08 按 ADR-0037 与前端设计系统裁决校准）
 >
-> 目的：定义 React/TS 前端栈、关键组件、与后端 contract 的投影方式。本文档不展开具体 UI 设计（那些在 `../ui/` 目录），只回答"前端用什么技术实现"。
+> 目的：定义 React/TypeScript 前端技术栈、分层目录、与后端契约的消费边界及依赖治理原则。具体视觉令牌与原语设计规范见 [`../ui/48-design-system-and-tokens.md`](../ui/48-design-system-and-tokens.md)，编码细则见 [`../../coding-standards/07-frontend.md`](../../coding-standards/07-frontend.md)。
 
 ---
 
-## 1. 总览
+## 1. 现役技术栈总览
 
 ```yaml
-language:        TypeScript 5.x
-framework:       React 19+
-build:           Vite 6+
-state_server:    TanStack Query (server state)
-state_client:    Zustand (UI state)
-schema:          Zod 4 (runtime + compile-time)
-ws_client:       phoenix npm package (Phoenix Channels)
-ui_primitives:   Radix UI (headless)
-styling:         Tailwind CSS 4
-icons:           Lucide
-forms:           React Hook Form + Zod resolver
-testing:         Vitest + React Testing Library + Playwright
-formatter:       Prettier
-package:         pnpm (workspace)
+language:        TypeScript 6.x (strict)
+framework:       React 19.x
+build:           Vite 8.x
+desktop_shell:   Tauri 2.x (@tauri-apps/api, @tauri-apps/plugin-dialog)
+state_server:    TanStack Query 5.x (server persistent facts)
+state_client:    Zustand 5.x (navigation & active connection ref)
+schema:          Zod 4.x (frontend/src/lib/schemas.ts wire validation)
+ws_client:       phoenix 1.8.x (Phoenix Channels client)
+ui_primitives:   Radix UI (headless Dialog / DropdownMenu / Tabs)
+styling:         Design Tokens (CSS Custom Properties) + CSS Modules
+markdown:        Streamdown 2.7.1 + @streamdown/cjk 1.0.4 (ADR-0036)
+icons:           Lucide React
+testing:         Vitest 4.x
+lint_format:     ESLint 10 + typescript-eslint + Prettier 3
+package:         pnpm
 ```
 
----
-
-## 2. 选型理由
-
-### 2.1 React 19+
-
-| 优势 | 备注 |
-|---|---|
-| 生态厚度 | UI 组件库选择最多，Radix UI / shadcn/ui 等成熟 |
-| Suspense / Concurrent | 流式 LLM 输出、streaming card 投影顺手 |
-| Server Components（可选） | 阶段 2 web 形态可考虑 Next.js / Remix，但本栈先不绑定 |
-| 招人池 | 顶配 |
-| Tauri 支持 | Tauri 2 对 React 一等公民 |
-
-为什么不选别的：
-
-- **Vue 3**：生态不如 React，Tauri 模板较少
-- **Svelte 5**：runes 表达 state 顺手，但社区 < React
-- **SolidJS**：性能优秀但生态小
-- **Compose Web**（Kotlin）：alpha，不适合长期形态
-
-### 2.2 TypeScript 5.x
-
-- Strict mode 必开
-- `Literal` + `discriminated union` 表达 ADR-0001 14+5 字段足够
-- 与 Zod 形成"编译期 + 运行时双重保证"
-
-### 2.3 Vite 6+
-
-| 优势 | 备注 |
-|---|---|
-| 启动快 | 单机 alpha 期开发体验金牌 |
-| HMR 干净 | React Fast Refresh 支持完整 |
-| 生态成熟 | 各类插件（Tauri / SVG / WASM）都有 |
-
-### 2.4 TanStack Query（server state）
-
-- 自动 caching + revalidation
-- 与 Phoenix Channels 配合做"server push + query invalidation"
-- 处理 ADR-0011 reading projection refresh 的 stale 状态自然
-
-### 2.5 Zustand（UI state）
-
-- 用于纯 UI 状态（drawer 打开/关闭、focused card 等）
-- 不用 Redux：本项目 server state 主要走 TanStack Query，本地 UI state 用 Redux 太重
-- 不用 Jotai/Recoil：Zustand 更直接
-
-### 2.6 Zod 4
-
-- 运行时校验 + TypeScript type 自动推断
-- ADR-0001 schema 的前端 SSOT
-- React Hook Form 用 `@hookform/resolvers/zod` 直接接入
-
-### 2.7 Radix UI + Tailwind CSS
-
-- Radix 提供 unstyled accessible primitives（Dialog / Dropdown / Tabs / Tooltip 等）
-- Tailwind 提供 utility class
-- shadcn/ui 是 Radix + Tailwind 的预制组件集合，可作为起步参考
-
-### 2.8 Phoenix JS client（npm package `phoenix`）
-
-Phoenix Channels 官方 JS 客户端，npm 包名是 `phoenix`，提供：
-
-- 自动重连
-- Channel 抽象（topic + event + payload）
-- Presence 跨用户在线状态（阶段 2 多作者协作有用）
-
-### 2.9 Prettier
-
-- 只负责前端 TypeScript / JavaScript / CSS / JSON / Markdown 等文本格式化。
-- 不替代 TypeScript、ESLint、Vitest、设计追溯或场景化验收。
-- 生成目录与依赖目录必须通过 `.prettierignore` 排除，避免格式化 codegen / build 产物。
+> **2026-12-08 依赖收敛裁决**：
+> 1. **样式统一为 Design Tokens（CSS 变量）+ CSS Modules**：退役早期预装但全项目零消费的 `tailwindcss` 与 `@tailwindcss/vite`，不维持双套样式体系。
+> 2. **轻量受控表单 + Zod 校验**：本项目以对话主输入坞与轻量设置弹窗为主，无重型多步表格表单；退役零消费的 `react-hook-form`、`@hookform/resolvers` 及未使用的 `@radix-ui/react-tooltip`。
+> 3. **退役静态 JSON Schema codegen**：按 [`ADR-0037`](../adr/ADR-0037-codebase-necessity-convergence-and-unified-agent.md) Wave 1，已退役 `docs/design/schemas/`、`frontend/src/generated/` 及 `json-schema-to-zod` 构建管线，wire 边界统一由 `frontend/src/lib/schemas.ts`（Zod 4）承载。
 
 ---
 
-## 2.10 只读 Markdown 展示（2026-11-17）
+## 2. 核心选型与职责边界
 
-依据 [ADR-0036](../adr/ADR-0036-streaming-markdown-presentation.md)，助手讨论和作者可见过程叙事统一使用 Streamdown 2.7.1 + @streamdown/cjk 1.0.4；只在真实生成时解析不完整语法，历史/交付静态渲染。组件不持有业务状态，不改原始文本，作者输入/小说正文不自动 Markdown 化。禁用 HTML 执行、自动外图及库内复制/下载/全屏；链接只读呈现，不能导航当前 Tauri WebView。不增加 AI SDK、富文本编辑器或无消费者插件。当前元数据来自 npm，具体版本由 package/lock 锁定。
+### 2.1 React 19 + TypeScript 6 + Vite 8
+- Tauri 2 WebView 一等公民支持，单页桌面应用秒级启动与干净 HMR。
+- TypeScript `strict` 模式配合 Zod 4 的 `z.infer`，在 Channel / REST 边界实现编译期与运行时同源类型安全。
+
+### 2.2 Radix UI（无头可访问原语）+ Design Tokens + CSS Modules
+- **Radix UI** 提供经过无障碍与焦点陷阱验证的无样式交互原语（`Dialog`、`DropdownMenu`、`Tabs`），由 `frontend/src/components/ui/` 统一封装为带项目视觉样式的基础组件，解决 `overflow: hidden` 容器内浮层裁切、键盘 Esc 关闭与 ARIA 语义一致性问题。
+- **Design Tokens（`styles/tokens.css`）+ CSS Modules** 提供零运行时开销、强作用域隔离、适合「暖纸编辑驾驶舱」精细排版控制的样式体系，杜绝跨组件样式类名冲突与超长原子类噪音。
+
+### 2.3 TanStack Query + Zustand + Channel 实时流（状态三分）
+以 [`../07-workbench-ui-contract.md`](../07-workbench-ui-contract.md) §2.6（方案 C）为权威契约：
+- **TanStack Query**：唯一管理服务端持久业务事实（作品列表、会话快照与历史分页、待采纳收件箱、作品档案各对象、阅读投影目录与章节正文）。Channel 推送 `session_facts_changed` 时仅触发对应 scoped Query 失效重读，请求消费 `AbortSignal`，不在本地维护第二套历史或候选可变副本。
+- **Channel 绑定实时视图（`agent_runtime`）**：当前会话唯一 `AuthoringAgent` owner 的实时状态、作者安全活动摘要与流式生成片段直接归属当前已 join 的 `Channel` 实例；终态落库后由持久事实无缝接替，不跨连接残留虚假运行态。
+- **Zustand（`lib/store.ts`）**：仅保留跨顶层空间（Workbench ↔ ReadingMode）的最小界面选择（`mode`、`workId`、`readingChapterId`）与活跃 `connection` 引用。
+
+### 2.4 只读流式 Markdown 展示（ADR-0036）
+依据 [`../adr/ADR-0036-streaming-markdown-presentation.md`](../adr/ADR-0036-streaming-markdown-presentation.md)，助手讨论回复与流式生成统一经 `MarkdownText` 封装 `streamdown` + `@streamdown/cjk` 渲染：仅在真实流式生成期开启未闭合语法容错，历史消息静态渲染；作者输入原话与阅读模式小说正文保持纯文本段落语义，不自动 Markdown 化；禁用内联 HTML 执行与当前 WebView 外链导航。
+
+---
 
 ## 3. 关键架构纪律
 
-### 3.1 UI 不发明语义
+### 3.1 UI 不发明业务语义
+- 候选采纳动作（`accept` / `edit_then_accept` / `discard`）与待回答问题选项（`author_choice`）严格消费服务端交付的 `available_actions` 与契约身份（`artifact_id`、`question_ref`、`expected_goal_version`），前端不从中文文案或 `pending` 状态自行拼造可执行权限。
+- 阅读模式（`ReadingMode`）与全书导出只消费已采纳权威投影（`reading_projection`），未采纳草稿（`TENTATIVE`）永不混入成品阅读面。
 
-[`../00d-runtime-architecture.md`](../00d-runtime-architecture.md) 的运行时边界与 [`../07-workbench-ui-contract.md`](../07-workbench-ui-contract.md) §2 共同约束：UI 不能发明语义。具体到前端代码：
+### 3.2 桌面优先（Desktop-First）平台抽象
+前端代码在阶段 1（Tauri 2 桌面应用 + Elixir Mix Release sidecar）与未来阶段 2（Web）之间共享，所有平台相关能力必须收口于 `frontend/src/lib/`：
 
-- 卡片类型必须从 `../contracts/VS-05-ui-roundtrip-contract-pack.md` §4 当前集合中选（`candidate_set` / `clarification_prompt` / `confirmation_request` / `recovery_prompt` / `trace_summary` / `projection_notice` / `capability_notice`）。
-- 可提交动作必须来自同一 TurnResultViewModel 的 `available_actions`，`action_type` 使用 `../07-workbench-ui-contract.md` §5 当前集合。
-- `card.status` 不作为前端自造状态；卡片状态必须从 TurnResult、behavior、task、adoption 或 projection state 投影。
-- 不能在前端造新 intent，必须由 planner / orchestrator 决策。
+| 能力域 | 封装模块 | 约束 |
+| --- | --- | --- |
+| 环境与端点探测 | `src/lib/env.ts` | 统一通过 `isTauri` 解析 HTTP / WebSocket 基础地址，禁止在组件硬编码 `localhost` 端口 |
+| 导出与系统目录选择 | `src/lib/export.ts` | Tauri 环境走 `@tauri-apps/plugin-dialog` 选择原生目录并由 sidecar 落盘 |
+| 模型上下文窗口与桌面偏好 | `src/lib/modelContextWindow.ts`、`src/lib/desktopSidecar.ts` | 区分桌面持久化偏好（下次启动注入 sidecar）与当前运行时生效事实 |
 
-### 3.2 schema codegen，不手写
+---
 
-后端 `docs/design/schemas/*.json` 是 SSOT，前端用 codegen 生成 Zod schema + TS type。详见 [`09-schema-codegen.md`](./09-schema-codegen.md)。
+## 4. 目标目录结构（对齐组件化分层蓝图）
 
-```ts
-// 不允许手写：
-// type TurnResult = { turn_id: string; ... }
-
-// 必须 codegen：
-import { TurnResult, TurnResultSchema } from "@/generated/schemas/turn_result";
-const turnResult = TurnResultSchema.parse(rawResponse);
-```
-
-### 3.3 server state vs UI state 分离
-
-以 [07 §2.6](../07-workbench-ui-contract.md#26-业务事实的交付与消费2026-12-07作者同意方案-c) 为权威交付契约。
-
-- 服务端业务事实（作品、会话、历史、采纳、阅读投影）归 TanStack Query，使用真实业务身份的 query key 与现有接口；订阅生效后读取权威快照、真实提交通知触发失效读取。读取中的通知必须对应后续有效读取，取消过时请求并消费 AbortSignal，不并行维护旧快照副本。
-- 当前运行状态/生成片段来自唯一 Agent owner；实时缓存按当前 work/session/run 归属及真实时序消费，终态和持久事实的交接不能产生第二份消息、第二个任务或虚假恢复。只在确有现消费者时保留实时缓存，不能写成持久业务真源。
-- Zustand 仅承载导航选择、当前连接和本地 UI 状态；组件局部 state 仅用于真实交互草稿和展示。不能把 API/WS 的同一业务事实分别写入多个 React state 或全局 store。
-- 收敛过程按承重纵切替换真实消费者，同批删除旧写入路径、冗余派生、无消费者状态、旧测试与现役引用。禁止新增兼容层、全局事件总线或通用恢复框架。
-
-### 3.4 Reading View 只读 Projection
-
-`../00d-runtime-architecture.md` 的运行时边界：UI 不能直接读 Domain Stores。
-前端读取 `reading_projection_*` 表（通过 API），**不读** `domain_object` / `continuity_object` / `style_object`。
-
-### 3.5 流式输出
-
-当前 Phoenix Channel 统一交付 `agent_runtime`（snapshot/state/event）与已提交事实通知 `session_facts_changed`，遵循 [07 §2.6](../07-workbench-ui-contract.md#26-业务事实的交付与消费2026-12-07作者同意方案-c)。实时快照和有序活动来自同一会话唯一 owner，Channel 负责顺序/生命周期交接；前端只消费当前连接的单一实时视图。临时生成内容不写入正式历史，已提交事实沿 scoped Query 权威读取。退役独立状态/事件补拉、旧 `turn:streaming` / `turn:streaming_done` 及 `turn_result` / `action_result` 前端写入路径，不保留兼容监听。内部真实业务结果及动作回执保留原职责。---
-
-## 4. 目录结构
-
-```
+```text
 frontend/
 ├── package.json
 ├── vite.config.ts
 ├── tsconfig.json
-├── tailwind.config.ts
-├── src/
-│   ├── api/
-│   │   ├── client.ts                    # phoenix npm client + fetch wrapper
-│   │   ├── socket.ts                    # Phoenix Socket
-│   │   └── channels/
-│   │       ├── workspace.ts
-│   │       ├── turn.ts
-│   │       └── projection.ts
-│   ├── generated/
-│   │   ├── schemas/                     # codegen from docs/design/schemas/
-│   │   │   ├── turn_result.ts
-│   │   │   ├── card.ts
-│   │   │   ├── adoption_state.ts
-│   │   │   └── ...
-│   │   └── types/
-│   │       └── api.ts                   # OpenAPI codegen
-│   ├── components/
-│   │   ├── cards/                       # docs/design/ui/42 + VS-05 card system
-│   │   │   ├── ClarificationCard.tsx
-│   │   │   ├── ConfirmationCard.tsx
-│   │   │   ├── CheckpointCard.tsx
-│   │   │   ├── AdoptionCard.tsx
-│   │   │   └── LongRunProgressCard.tsx
-│   │   ├── workbench/                   # ../ui/41
-│   │   │   ├── ConversationStream.tsx
-│   │   │   ├── CardStream.tsx
-│   │   │   └── TopBar.tsx
-│   │   ├── reading/                     # ../ui/44
-│   │   │   ├── ReadingView.tsx
-│   │   │   ├── TocNavigation.tsx
-│   │   │   └── ChapterContent.tsx
-│   │   ├── structure_panel/             # ../ui/43
-│   │   │   ├── WorkPanel.tsx
-│   │   │   ├── VolumeTreePanel.tsx
-│   │   │   ├── CharacterPanel.tsx
-│   │   │   ├── ForeshadowingPanel.tsx
-│   │   │   └── TimelinePanel.tsx
-│   │   └── primitives/                  # Radix + Tailwind 包装
-│   ├── stores/
-│   │   ├── ui.ts                        # Zustand UI state
-│   │   ├── workspace.ts                 # Current workspace/work/volume context
-│   │   └── settings.ts                  # User preferences (theme, etc.)
-│   ├── hooks/
-│   │   ├── useTurn.ts                   # TanStack Query
-│   │   ├── useProjection.ts
-│   │   ├── useChannel.ts                # Phoenix Channel hook
-│   │   └── useStreaming.ts
-│   ├── lib/
-│   │   ├── auth.ts                      # device key (Stage 1) / OAuth (Stage 2)
-│   │   ├── env.ts                       # API base URL detection (Tauri vs Web)
-│   │   └── format.ts
-│   └── routes/                          # TanStack Router or React Router
-│       ├── workbench.tsx
-│       ├── reading.tsx
-│       └── settings.tsx
-├── public/
-└── tests/
-    ├── unit/
-    └── e2e/
+├── src-tauri/                           # Tauri 2 Rust 外壳与 sidecar 生命周期管理
+└── src/
+    ├── main.tsx                         # React 根挂载与 QueryClientProvider
+    ├── App.tsx                          # 顶层空间切换（Workbench / ReadingMode）
+    ├── styles/
+    │   ├── tokens.css                   # 全局 Design Tokens（色彩/排版/尺度/阴影/动效）
+    │   └── base.css                     # 全局 Reset、焦点环、滚动条、reduced-motion
+    ├── components/
+    │   ├── ui/                          # 无业务语义的基础 UI 原语（各自配 .module.css）
+    │   │   ├── Button.tsx
+    │   │   ├── IconButton.tsx
+    │   │   ├── Dialog.tsx
+    │   │   ├── DropdownMenu.tsx
+    │   │   ├── Field.tsx                # Field / Input / Textarea / Select + IME 守卫
+    │   │   ├── Tabs.tsx
+    │   │   ├── Badge.tsx                # Badge & StatusDot
+    │   │   ├── Banner.tsx
+    │   │   └── EmptyState.tsx
+    │   ├── shared/                      # 跨空间共享业务组件
+    │   │   ├── MarkdownText.tsx
+    │   │   └── ExportBookDialog.tsx     # 工作台与阅读模式共用的全书导出弹窗
+    │   ├── workbench/                   # 主工作台域（../ui/41, 42, 46, 48）
+    │   │   ├── WorkbenchScreen.tsx      # 工作台顶层布局组装（原 WorkspaceChat 解耦后容器）
+    │   │   ├── WorkbenchTopBar.tsx      # 52px 顶栏（作品菜单、坐标、会话触发器、状态与工具组）
+    │   │   ├── SessionPopover.tsx       # 会话列表、新建/归档与全文检索命中跳转
+    │   │   ├── WorkManageDialogs.tsx    # 新建/重命名/确认移除作品弹窗
+    │   │   ├── ConversationTimeline.tsx # 消息流、历史加载、空态欢迎、流式工作态、压缩通知
+    │   │   ├── AdoptionCards.tsx        # 待采纳/已裁决候选卡片与内联编辑采纳
+    │   │   ├── AgentRunAnswerPrompt.tsx # 等待作者回答上下文条与结构化选项
+    │   │   ├── TranscriptCompactionNotice.tsx
+    │   │   └── ComposerDock.tsx         # 底部居中操控坞与多行输入区
+    │   ├── archive/                     # 作品档案抽屉域（../ui/43, 48）
+    │   │   └── ArchiveDrawer.tsx        # 默认折叠的 368px 五栏作品档案面板
+    │   ├── reading/                     # 阅读模式域（../ui/44, 48）
+    │   │   ├── ReadingScreen.tsx        # 阅读模式主容器与投影四态横幅
+    │   │   ├── ReadingTocSidebar.tsx    # 272px 卷章目录与字数/审计摘要
+    │   │   └── ReadingCanvas.tsx        # 700px 正文阅读画布
+    │   └── settings/                    # 模型服务设置域（../ui/46 §9.10, 48）
+    │       ├── ProviderSettingsDialog.tsx
+    │       └── ModelContextWindowSettings.tsx
+    ├── hooks/
+    │   ├── useWorkspaceConnection.ts    # Socket/Channel 订阅切换与初始会话恢复
+    │   ├── useAgentRuntime.ts           # 单一 Channel 作用域下的实时运行态投影
+    │   ├── useWorkbenchShortcuts.ts     # 桌面全局快捷键（⌘, / ⌘\ / ⌘⇧R / ⌘N / ⌘E）
+    │   └── useBookExport.ts             # 全书导出目录选择与进度状态机
+    └── lib/
+        ├── env.ts
+        ├── store.ts
+        ├── schemas.ts                   # Zod 4 wire schemas & types
+        ├── copy.ts                      # 中文网文界面文案唯一真源
+        ├── socket.ts
+        ├── sessions.ts
+        ├── works.ts
+        ├── readingProjection.ts
+        ├── readingProjectionQuery.ts
+        ├── modelProvider.ts
+        ├── modelContextWindow.ts
+        └── export.ts
 ```
 
 ---
 
-## 5. 阶段 1（Tauri）vs 阶段 2（Web）的差异
+## 5. 与 `docs/design/ui/` 文档的映射关系
 
-前端代码 100% 共享，**只换部署形态 + 几个环境变量**：
-
-| 维度 | 阶段 1 (Tauri) | 阶段 2 (Web) |
-|---|---|---|
-| 入口 | `vite build --base ./` + Tauri 嵌入 | `vite build` + 部署到 CDN |
-| API base URL | `http://localhost:4000` (sidecar) | `https://api.example.com` |
-| WebSocket URL | `ws://localhost:4000/socket` | `wss://api.example.com/socket` |
-| 认证 | Device key（Tauri Secure Storage 取） | OAuth/SSO 或 JWT |
-| 文件系统访问 | Tauri `@tauri-apps/api/fs` | 浏览器原生（受限）|
-| 通知 | Tauri 系统通知 | Web Notifications API |
-| 多窗口 | Tauri WebviewWindow | 浏览器多 tab |
-
-环境检测：
-
-```ts
-// src/lib/env.ts
-export const isTauri = "__TAURI__" in window;
-
-export const apiBaseUrl = isTauri
-  ? "http://localhost:4000"   // Tauri sidecar
-  : import.meta.env.VITE_API_BASE_URL;
-
-export const wsBaseUrl = isTauri
-  ? "ws://localhost:4000/socket"
-  : import.meta.env.VITE_WS_BASE_URL;
-```
+| UI 设计文档 | 前端实现落点 |
+| --- | --- |
+| [`40-ui-overview.md`](../ui/40-ui-overview.md) | `App.tsx`、三大空间顶层职责与默认折叠边界 |
+| [`41-workbench-layout.md`](../ui/41-workbench-layout.md) | `components/workbench/`（`WorkbenchScreen`、`WorkbenchTopBar`、`ConversationTimeline`、`ComposerDock`） |
+| [`42-card-system.md`](../ui/42-card-system.md) | `components/workbench/AdoptionCards.tsx` |
+| [`43-structure-panel.md`](../ui/43-structure-panel.md) | `components/archive/ArchiveDrawer.tsx` |
+| [`44-reading-mode.md`](../ui/44-reading-mode.md) | `components/reading/*` |
+| [`46-state-and-feedback.md`](../ui/46-state-and-feedback.md) | `hooks/useAgentRuntime.ts`、`AgentRunAnswerPrompt.tsx`、`TranscriptCompactionNotice.tsx`、`settings/*` |
+| [`47-ui-copy-guidelines.md`](../ui/47-ui-copy-guidelines.md) | `lib/copy.ts` |
+| [`48-design-system-and-tokens.md`](../ui/48-design-system-and-tokens.md) | `styles/tokens.css`、`styles/base.css`、`components/ui/*`、`components/shared/*` |
 
 ---
 
-## 6. 与 docs/design/ui/ 文档的关系
+## 6. 验证与门禁策略
 
-`docs/design/ui/40-47.md` 是 **UI 语义层**（设计契约）。
-本目录 `04-frontend.md` 是 **UI 实现层**（技术栈）。
-
-| UI 设计文档 | 本前端栈对应组件 |
-|---|---|
-| `40-ui-overview.md` | `App.tsx`、`routes/` |
-| `41-workbench-layout.md` | `components/workbench/` |
-| `42-card-system.md` | `components/cards/` |
-| `43-structure-panel.md` | `components/structure_panel/` |
-| `44-reading-mode.md` | `components/reading/` |
-| `45-guided-conversation-flows.md` | 跨多个 components 的引导流 |
-| `46-state-and-feedback.md` | `hooks/useStreaming.ts` + 各组件 loading state |
-| `47-ui-copy-guidelines.md` | `lib/copy.ts` 文案常量 |
-
----
-
-## 7. 测试策略
-
-| 层 | 工具 | 范围 |
-|---|---|---|
-| 单元 | Vitest | utility 函数、纯组件 |
-| 组件 | React Testing Library | UI 组件交互、accessibility |
-| Schema | Zod parse 测试 | codegen 产出与后端 schema 一致 |
-| E2E | Playwright | 关键用户流（建立 work、写章、阅读） |
-
-E2E 测试在两形态下都跑：
-
-- 阶段 1：Tauri build + Playwright Tauri driver
-- 阶段 2：常规 web Playwright
-
----
-
-## 8. 当前 TBD
-
-- 具体路由库选型（TanStack Router vs React Router）
-- 主题切换策略（CSS variables vs Tailwind theme switch）
-- 国际化（i18next vs Tauri 原生 locale）
-- 富文本编辑器选型（小说正文编辑用 Lexical / TipTap / ProseMirror？）
-- 设计系统具体落地（shadcn/ui 直接用 vs 自建）
-
-以上 TBD 在 UI 实现阶段开始时确定，不阻塞后端 contract 与当前设计真源维护。
+| 层级 | 工具 / 方式 | 保护目标 |
+| --- | --- | --- |
+| 静态格式与规范 | Prettier + ESLint + TypeScript `tsc -b --noEmit` | 零格式漂移、零类型错误、零未使用变量与 Hook 依赖隐患 |
+| 单元与组件交互 | Vitest（`lib/__tests__` + 关键交互组件测试） | wire Zod 解析、会话/阅读投影纯转换、待回答/设置/采纳交互状态因果 |
+| 构建验证 | `vite build` & `pnpm tauri build` | 静态资源打包与桌面原生外壳集成无断裂 |
+| 真实桌面验收 | `pnpm tauri dev` 真实 Tauri 窗口走查与截图 | 真实 WebView 字体排版、原生对话框桥接、Channel 实时交互与视觉还原 |
