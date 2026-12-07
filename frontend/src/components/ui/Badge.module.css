@@ -1,0 +1,74 @@
+/* Design: docs/design/ui/48-design-system-and-tokens.md §4 */
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--surface-panel);
+  color: var(--fg-secondary);
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  line-height: var(--leading-tight);
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.tentative {
+  background-color: var(--accent-bg);
+  border-color: var(--accent-border);
+  color: var(--fg-accent);
+}
+
+.accepted {
+  background-color: var(--status-ok-bg);
+  border-color: var(--status-ok-border);
+  color: var(--status-ok-fg);
+}
+
+.warning {
+  background-color: var(--status-warn-bg);
+  border-color: var(--status-warn-border);
+  color: var(--status-warn-fg);
+}
+
+.danger {
+  background-color: var(--status-danger-bg);
+  border-color: var(--status-danger-border);
+  color: var(--status-danger-fg);
+}
+
+.neutral {
+  background-color: var(--surface-panel);
+  border-color: var(--border-subtle);
+  color: var(--fg-secondary);
+}
+
+.dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-pill);
+  flex-shrink: 0;
+  background-color: var(--fg-muted);
+}
+
+.dotOk {
+  background-color: var(--status-ok-fg);
+}
+
+.dotWarn {
+  background-color: var(--accent-primary);
+}
+
+.dotDanger {
+  background-color: var(--status-danger-fg);
+}
+
+.dotMuted {
+  background-color: var(--fg-muted);
+}

@@ -1,0 +1,88 @@
+/* Design: docs/design/ui/48-design-system-and-tokens.md §4 */
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  width: 100%;
+}
+
+.label {
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--fg-primary);
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1-5);
+}
+
+.control {
+  width: 100%;
+  min-width: 0;
+  padding: 0 var(--space-3);
+  height: var(--control-lg);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background-color: var(--surface-elevated);
+  color: var(--fg-primary);
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  line-height: var(--leading-normal);
+  transition:
+    border-color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard);
+}
+
+.control::placeholder {
+  color: var(--fg-muted);
+}
+
+.control:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+
+.control:focus {
+  outline: none;
+  border-color: var(--border-focus);
+}
+
+.control:disabled {
+  background-color: var(--surface-subtle);
+  color: var(--fg-disabled);
+  cursor: not-allowed;
+}
+
+.control[data-invalid="true"] {
+  border-color: var(--status-danger-border);
+}
+
+.control[data-invalid="true"]:focus {
+  border-color: var(--status-danger-fg);
+}
+
+.compact {
+  height: var(--control-md);
+  padding: 0 var(--space-2-5);
+  font-size: var(--text-sm);
+}
+
+.textarea {
+  height: auto;
+  min-height: 84px;
+  padding: var(--space-2-5) var(--space-3);
+  resize: vertical;
+}
+
+.hint {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: var(--leading-snug);
+  color: var(--fg-muted);
+}
+
+.error {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: var(--leading-snug);
+  color: var(--status-danger-fg);
+}

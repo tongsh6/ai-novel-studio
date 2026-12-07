@@ -1,0 +1,157 @@
+/* Design: docs/design/ui/48-design-system-and-tokens.md §4 */
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1-5);
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  font-family: var(--font-sans);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard),
+    opacity var(--duration-fast) var(--ease-standard);
+}
+
+.button:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+/* ── Sizes ────────────────────────────────────────────────────────────────── */
+
+.sm {
+  height: var(--control-sm);
+  padding: 0 var(--space-2-5);
+  font-size: var(--text-sm);
+}
+
+.md {
+  height: var(--control-md);
+  padding: 0 var(--space-3);
+  font-size: var(--text-sm);
+}
+
+.lg {
+  height: var(--control-lg);
+  padding: 0 var(--space-4);
+  font-size: var(--text-base);
+}
+
+/* ── Variants ─────────────────────────────────────────────────────────────── */
+
+.primary {
+  background-color: var(--surface-inverse);
+  border-color: var(--surface-inverse);
+  color: var(--fg-inverse);
+}
+
+.primary:hover:not(:disabled) {
+  background-color: var(--surface-inverse-hover);
+  border-color: var(--surface-inverse-hover);
+}
+
+.primary:active:not(:disabled) {
+  background-color: var(--fg-primary);
+}
+
+.accent {
+  background-color: var(--accent-primary);
+  border-color: var(--accent-primary);
+  color: var(--fg-inverse);
+}
+
+.accent:hover:not(:disabled) {
+  background-color: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
+.accent:active:not(:disabled) {
+  background-color: var(--fg-accent);
+}
+
+.secondary {
+  background-color: var(--surface-elevated);
+  border-color: var(--border-default);
+  color: var(--fg-primary);
+}
+
+.secondary:hover:not(:disabled) {
+  background-color: var(--surface-hover);
+  border-color: var(--border-strong);
+}
+
+.secondary:active:not(:disabled) {
+  background-color: var(--surface-active);
+}
+
+.ghost {
+  background-color: transparent;
+  border-color: transparent;
+  color: var(--fg-secondary);
+}
+
+.ghost:hover:not(:disabled) {
+  background-color: var(--surface-hover);
+  color: var(--fg-primary);
+}
+
+.ghost:active:not(:disabled) {
+  background-color: var(--surface-active);
+}
+
+.ghost[data-active="true"] {
+  background-color: var(--surface-elevated);
+  border-color: var(--border-strong);
+  color: var(--fg-primary);
+}
+
+.danger {
+  background-color: var(--status-danger-bg);
+  border-color: var(--status-danger-border);
+  color: var(--status-danger-fg);
+}
+
+.danger:hover:not(:disabled) {
+  background-color: var(--status-danger-fg);
+  border-color: var(--status-danger-fg);
+  color: var(--fg-inverse);
+}
+
+.danger:active:not(:disabled) {
+  background-color: var(--status-danger-hover);
+  border-color: var(--status-danger-hover);
+  color: var(--fg-inverse);
+}
+
+.dangerSolid {
+  background-color: var(--status-danger-fg);
+  border-color: var(--status-danger-fg);
+  color: var(--fg-inverse);
+}
+
+.dangerSolid:hover:not(:disabled) {
+  background-color: var(--status-danger-hover);
+  border-color: var(--status-danger-hover);
+}
+
+.spinner {
+  animation: uiButtonSpin 900ms linear infinite;
+}
+
+@keyframes uiButtonSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}

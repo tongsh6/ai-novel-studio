@@ -1,0 +1,124 @@
+/* Design: docs/design/ui/48-design-system-and-tokens.md §3 */
+
+:root {
+  /* ── Surface Colors ─────────────────────────────────────────────────────── */
+  --surface-canvas: #fcfaf7;
+  --surface-panel: #f6f2eb;
+  --surface-elevated: #ffffff;
+  --surface-subtle: #f9f6f0;
+  --surface-hover: #efeae1;
+  --surface-active: #e6dfd3;
+  --surface-inverse: #1c1917;
+  --surface-inverse-hover: #2f2a27;
+  --surface-overlay: rgba(28, 25, 23, 0.42);
+
+  /* ── Foreground Colors (WCAG AA on warm canvas) ─────────────────────────── */
+  --fg-primary: #1c1917;
+  --fg-secondary: #57534e;
+  --fg-muted: #78716c;
+  --fg-disabled: #a8a29e;
+  --fg-inverse: #fcfaf7;
+  --fg-accent: #b45309;
+
+  /* ── Border Colors ──────────────────────────────────────────────────────── */
+  --border-subtle: #e7e0d6;
+  --border-default: #dcd3c6;
+  --border-strong: #c7bba9;
+  --border-focus: #c26d0a;
+
+  /* ── Brand Accent & Tentative State ─────────────────────────────────────── */
+  --accent-primary: #c26d0a;
+  --accent-hover: #a85c07;
+  --accent-bg: rgba(194, 109, 10, 0.1);
+  --accent-surface: #fffdf8;
+  --accent-border: rgba(194, 109, 10, 0.34);
+
+  /* ── Semantic Status Colors ─────────────────────────────────────────────── */
+  --status-ok-fg: #28613b;
+  --status-ok-bg: #eef6f0;
+  --status-ok-surface: #fafcfa;
+  --status-ok-border: #c9e1cf;
+
+  --status-warn-fg: #9a5b06;
+  --status-warn-bg: #fdf6e7;
+  --status-warn-border: #ebd09e;
+
+  --status-danger-fg: #b42318;
+  --status-danger-hover: #912018;
+  --status-danger-bg: #fef3f2;
+  --status-danger-border: #f5c6c2;
+
+  --status-info-fg: #44403c;
+  --status-info-bg: #f3efe8;
+  --status-info-border: #ddd5c8;
+
+  /* ── Typography ─────────────────────────────────────────────────────────── */
+  --font-sans:
+    -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI",
+    "Segoe UI", Roboto, sans-serif;
+  --font-serif: "Songti SC", "STSong", "Noto Serif CJK SC", "SimSun", Georgia, serif;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --text-xs: 11px;
+  --text-sm: 12.5px;
+  --text-base: 14px;
+  --text-md: 15px;
+  --text-lg: 17px;
+  --text-xl: 20px;
+  --text-2xl: 24px;
+
+  --leading-tight: 1.35;
+  --leading-snug: 1.45;
+  --leading-normal: 1.55;
+  --leading-prose: 1.85;
+
+  --measure-chat: 740px;
+  --measure-action: 840px;
+  --measure-prose: 700px;
+
+  /* ── Spacing Scale (4px grid) ───────────────────────────────────────────── */
+  --space-1: 4px;
+  --space-1-5: 6px;
+  --space-2: 8px;
+  --space-2-5: 10px;
+  --space-3: 12px;
+  --space-3-5: 14px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+
+  /* ── Layout & Control Sizing ────────────────────────────────────────────── */
+  --size-topbar: 52px;
+  --size-panel-archive: 368px;
+  --size-panel-toc: 272px;
+
+  --control-sm: 28px;
+  --control-md: 32px;
+  --control-lg: 36px;
+
+  --dialog-sm: 420px;
+  --dialog-md: 520px;
+
+  /* ── Radius, Elevation, Z-Index & Motion ────────────────────────────────── */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 9999px;
+
+  --shadow-sm: 0 1px 2px rgba(28, 25, 23, 0.05);
+  --shadow-md: 0 8px 24px -4px rgba(28, 25, 23, 0.1), 0 2px 6px -1px rgba(28, 25, 23, 0.05);
+  --shadow-lg: 0 20px 44px -8px rgba(28, 25, 23, 0.16), 0 4px 12px -2px rgba(28, 25, 23, 0.06);
+
+  --z-sticky: 10;
+  --z-topbar: 20;
+  --z-popover: 40;
+  --z-overlay: 90;
+  --z-dialog: 100;
+
+  --duration-fast: 120ms;
+  --duration-normal: 180ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+}

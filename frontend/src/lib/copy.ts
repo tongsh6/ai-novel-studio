@@ -1,7 +1,19 @@
-// 作者可见文案统一真源（仅保留现役界面文案）。
+// 作者可见文案统一真源（按 COMMON / WORKBENCH / ARCHIVE / READING / SETTINGS 分域，遵循 docs/design/ui/47-ui-copy-guidelines.md）。
+
+export const COMMON = {
+  cancel: "取消",
+  confirm: "确认",
+  close: "关闭",
+  save: "保存",
+  loading: "加载中…",
+  dismissNotice: "关闭提示",
+  untitledWork: "未命名作品",
+  fullBookScope: "全书",
+} as const;
 
 export const WORKBENCH = {
   userDisplayName: "你",
+  authorRoleLabel: "作者",
   assistantDisplayNameDefault: "AI 助手",
   creationSystemNotice: "创作提示",
   discussionLoading: "正在读取创作记录…",
@@ -9,15 +21,127 @@ export const WORKBENCH = {
   discussionCreateFailed: "未能开启新会话，请稍后再试。",
   discussionArchiveFailed: "未能归档这段讨论，请稍后再试。",
   discussionEarlierReadOnly: "正在查看较早的讨论记录（只读）",
+  discussionHistoryReadOnly: "正在查看历史会话（只读）",
   discussionReturnLatest: "返回本会话最新讨论",
+  discussionReturnActive: "返回当前活跃会话",
+  discussionLoadOlder: "加载更早消息",
+  discussionRegionLabel: "会话消息",
   creationAssistantLabel: "创作助手",
   creationWorkingLabel: "创作助手 · 处理中",
   creationStop: "停止",
   creationStopping: "正在停止",
   creationStopLabel: "停止生成",
+  compactSession: "整理上下文",
+  compactSessionHint: "整理较早的只读资料，保留原始讨论和最近创作要求。",
+  compactSessionRunning: "正在整理上下文…",
+  compactSessionStopping: "正在停止整理…",
+  compactSessionStop: "停止整理",
+  compactSessionResults: {
+    compacted: "上下文已整理，原始讨论记录仍然保留。",
+    no_change: "没有可安全整理且能节省上下文空间的内容。",
+    count_unavailable: "当前模型无法提供可靠的上下文计量，本次未整理。",
+    cancelled: "已停止整理，原始讨论记录仍然保留。",
+    session_read_only: "当前会话已不再可写，本次未整理。",
+    failed: "本次整理未能完成，请查看当前会话。",
+  },
+  compactSessionUnknown: "暂时无法确认整理操作的状态，请查看当前会话。",
+
   creationSupplement: "补充",
   creationSend: "发送",
   creationSupplementHint: "补充你的创作要求，调整这轮创作…",
+  composerAnswerPlaceholder: "回复上方问题以继续创作…",
+  composerDefaultPlaceholder: "告诉助手接下来要规划、起草、修改或查证什么…",
+  composerShortcutHint: "Enter 发送 · Shift+Enter 换行",
+
+  // Top bar & Work management
+  workLoading: "加载作品中…",
+  workSwitcherTitle: "切换或管理作品",
+  workCreate: "新建作品",
+  workRename: "重命名作品",
+  workRenameItem: (title: string) => `重命名 ${title}`,
+  workDiscardItem: (title: string) => `移除 ${title}`,
+  workTitleLabel: "作品书名",
+  workTitlePlaceholder: "输入作品书名",
+  workDiscardTitle: "移除作品",
+  workDiscardConfirm: "确认移除",
+  workDiscardDesc: (title: string) =>
+    `确定要从作品列表中移除《${title}》吗？移除后该作品将不再显示在工作台中。`,
+  workOpenFailed: "暂时无法打开作品，请重新打开创作工作台。",
+  workOperationFailed: "未能完成作品操作，请查看最新作品列表。",
+  workDiscardFailed: "未能移除作品，请查看最新作品列表。",
+
+  topBarReadingMode: "阅读模式",
+  topBarReadingModeTitle: "阅读模式 (⌘⇧R)",
+  topBarExport: "导出",
+  topBarExportTitle: "导出全书 (⌘E)",
+  topBarConnecting: "连接中",
+  topBarArchive: "档案",
+  topBarArchiveTitle: "切换作品档案 (⌘\\)",
+  topBarSessionFallback: "会话",
+  topBarSessionTitle: "切换或新建会话 (⌘N)",
+  topBarModelSettings: "模型设置",
+  topBarModelDisconnectedSuffix: " · 未连接",
+  topBarModelConnectedTitle: "模型服务已连接，点击打开设置 (⌘,)",
+  topBarModelDisconnectedTitle: "模型服务未连接，点击打开设置 (⌘,)",
+
+  // Empty welcome & starter prompts
+  welcomeTitle: (workTitle: string) => `开始《${workTitle}》的创作`,
+  welcomeDescription:
+    "你可以直接用自然语言和助手讨论设定、人物、大纲或起草章节。所有生成内容都会先以待采纳候选呈现，经你确认后才会写入右侧作品档案。",
+  starterPrompts: [
+    {
+      label: "设定故事前提与基调",
+      prompt: "帮我构思这部小说的题材、核心前提、主题与整体基调，并用作品概况候选提交给我确认。",
+    },
+    {
+      label: "创建核心主角档案",
+      prompt: "帮我设计主角的人物设定（身份、性格、核心动机与弱点），提交人物档案候选供我审阅。",
+    },
+    {
+      label: "规划第一章大纲",
+      prompt: "帮我规划第 1 章的开篇场景与核心冲突，提交章节大纲候选给我确认。",
+    },
+  ],
+
+  // Adoption feedback & card labels
+  adoptionAdoptedNotice: "已采纳并写入作品档案。",
+  adoptionDiscardedNotice: "已舍弃该候选。",
+  adoptionAlreadyResolvedNotice: "该候选已经处理，请查看最新记录。",
+  adoptionUnknownNotice: "暂时无法确认候选是否已处理，请查看最新记录。",
+  adoptionDefaultType: "创作候选",
+  adoptionEditAriaLabel: "编辑候选内容",
+  adoptionCancelEdit: "取消编辑",
+  adoptionSaveAndAccept: "保存修改并采纳",
+  adoptionAccept: "采纳",
+  adoptionEditThenAccept: "修改后采纳",
+  adoptionDiscard: "舍弃",
+  adoptionTypeLabels: {
+    prose_fragment: "正文候选",
+    outline: "大纲规划候选",
+    chapter_plan: "章节计划候选",
+    character_seed: "人物档案候选",
+    world_setting: "世界观与设定候选",
+    work_profile: "作品概况候选",
+  } as Record<string, string>,
+  adoptionStatusLabels: {
+    TENTATIVE: "待采纳",
+    ACCEPTED: "已采纳",
+    EDITED_ACCEPTED: "修改后已采纳",
+    DISCARDED: "已舍弃",
+    SUPERSEDED: "已替代",
+    INVALIDATED: "已失效",
+    ARCHIVED: "已归档",
+  } as Record<string, string>,
+  workProfileFields: [
+    ["genre", "题材"],
+    ["core_selling_point", "核心卖点"],
+    ["premise", "前提"],
+    ["theme", "主题"],
+    ["main_goal", "主线目标"],
+    ["target_reader", "目标读者"],
+    ["tone_preference", "基调"],
+  ] as ReadonlyArray<readonly [string, string]>,
+
   creationControlNotice: (reason: string, operation: "send" | "stop" | "restore") => {
     switch (reason) {
       case "storage":
@@ -96,7 +220,7 @@ export const WORKBENCH = {
   transcriptCompactionSources: (list: string) => `涉及：${list}`,
   transcriptCompactionOpenHistory: "查看完整记录",
 
-  // Context Window Settings
+  // Context Window Settings (preserved on WORKBENCH for existing consumers/tests)
   contextWindowTitle: "上下文窗口",
   contextWindowCurrent: (value: number) => `当前生效：${value.toLocaleString("en-US")} tokens`,
   contextWindowRuntimeUnknown: "当前生效：暂时无法读取",
@@ -125,6 +249,81 @@ export const WORKBENCH = {
   sessionArchive: "归档会话",
 } as const;
 
+export const ARCHIVE = {
+  panelLabel: "作品档案",
+  tabOverview: "概览",
+  tabToc: "目录",
+  tabCharacters: "人物",
+  tabSettings: "设定与伏笔",
+  tabPending: "待采纳",
+
+  tocLoading: "正在读取目录…",
+  tocUnavailable: "暂时无法读取目录。",
+  tocNoAcceptedProse: "暂无已采纳正文",
+  tocWordsSuffix: (count: number) => `${count.toLocaleString()} 字`,
+  tocEmptyTitle: "暂无已采纳目录",
+  tocEmptyDesc: "在对话中规划大纲或撰写正文并采纳后，将显示在这里。",
+
+  charactersLoading: "正在读取人物档案…",
+  charactersUnavailable: "暂时无法读取人物档案。",
+  charactersEmptyTitle: "暂无已采纳人物",
+  charactersEmptyDesc: "对话中提出人物设定并采纳后，会收录至人物档案。",
+  narrativeRoleLabels: {
+    PROTAGONIST: "主角",
+    ANTAGONIST: "反派",
+    SUPPORTING: "配角",
+    MINOR: "次要",
+    ENSEMBLE_POV: "群像视角",
+  } as Record<string, string>,
+
+  foreshadowingHeading: "伏笔与剧情事实",
+  foreshadowingLoading: "正在读取伏笔…",
+  foreshadowingUnavailable: "暂时无法读取伏笔。",
+  foreshadowingEmpty: "暂无已确认伏笔或剧情事实。",
+
+  rulesHeading: "世界观规则与风格约束",
+  rulesLoading: "正在读取作品设定…",
+  rulesUnavailable: "暂时无法读取作品设定。",
+  rulesEmpty: "暂无已确认规则或风格约束。",
+
+  overviewUnavailable: "暂未取得完整作品概况。",
+  statTotalWords: "已采纳总字数",
+  statChapters: "章节数",
+  statCharacters: "人物数",
+  statConfirmedSettings: "确认设定",
+  profileTitle: "书名",
+  profileGenre: "题材",
+  profilePremise: "前提",
+  profileTheme: "主题",
+  profileMainGoal: "主线目标",
+  profileTone: "基调",
+
+  pendingNotReady: "尚未确认最新待采纳内容，请查看当前讨论。",
+  pendingEmptyTitle: "暂无待采纳候选",
+} as const;
+
+export const SETTINGS = {
+  dialogTitle: "模型服务设置",
+  providerLabel: "服务商",
+  endpointLabel: "端点地址",
+  endpointPlaceholder: "例如 http://127.0.0.1:8000/v1",
+  apiKeyLabel: "API Key",
+  apiKeyConfiguredHint: "（已配置，留空保持不变）",
+  apiKeyPlaceholder: "输入 API Key",
+  modelLabel: "模型",
+  modelPlaceholder: "输入或拉取模型名",
+  fetchModels: "拉取",
+  advancedHeading: "高级设置",
+  testConnection: "测试连接",
+  serviceDisconnected: "服务未连接",
+  loadFailed: (reason: string) => `加载模型配置失败：${reason}`,
+  fetchModelsFailed: "模型列表拉取失败",
+  connectionOk: "连接测试通过",
+  connectionFailed: "连接失败",
+  savedNotice: "配置已保存",
+  saveFailed: (reason: string) => `保存失败：${reason}`,
+} as const;
+
 export const READING = {
   currentWorkTitle: "当前作品",
   projectionUnavailable: "暂时无法读取已采纳的章节，请返回创作工作台或刷新后再试。",
@@ -132,6 +331,8 @@ export const READING = {
   noAcceptedChaptersHint: "返回工作台，在对话中生成并采纳草稿后，即可在此阅读。",
   modeTitle: "阅读模式",
   backToWorkbench: "返回工作台",
+  backToWorkbenchTitle: "返回工作台 (Esc / ⌘⇧R)",
+  tocHeading: "目录",
   connectionRequired: "连接作品后才能读取正文。",
   projectionStale: "尚未确认最新章节",
   projectionStaleDescription: "当前阅读的内容可能不是最新版本。",
@@ -156,8 +357,11 @@ export const READING = {
   emptyChapterBody: "本章尚无已采纳正文，待补足。",
   sceneEmptyBody: "（该场景暂无已采纳正文）",
   exportLabel: "导出全书",
+  exportButtonShort: "导出",
   exportInProgress: "导出中…",
   exportSuccessPrefix: "已导出到",
+  exportSuccessSummary: (title: string, chapterCount: number, path: string) =>
+    `已导出《${title}》（${chapterCount} 章）至 ${path}`,
   exportFailurePrefix: "导出失败：",
   exportDialogTitle: "导出全书",
   exportSelectDirectoryLabel: "选择导出目录",

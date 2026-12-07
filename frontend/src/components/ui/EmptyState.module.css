@@ -1,0 +1,60 @@
+/* Design: docs/design/ui/48-design-system-and-tokens.md §4 */
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: var(--space-2-5);
+  padding: var(--space-10) var(--space-6);
+  max-width: 560px;
+  margin: auto;
+}
+
+.compact {
+  padding: var(--space-8) var(--space-4);
+  gap: var(--space-2);
+  max-width: none;
+  margin: 0;
+}
+
+.icon {
+  color: var(--fg-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.title {
+  margin: 0;
+  font-size: var(--text-xl);
+  font-weight: 600;
+  font-family: var(--font-serif);
+  color: var(--fg-primary);
+  line-height: var(--leading-tight);
+}
+
+.compact .title {
+  font-size: var(--text-base);
+  font-family: var(--font-sans);
+}
+
+.description {
+  margin: 0;
+  font-size: var(--text-base);
+  line-height: var(--leading-normal);
+  color: var(--fg-secondary);
+}
+
+.compact .description {
+  font-size: var(--text-sm);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
