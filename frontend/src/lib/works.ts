@@ -3,6 +3,8 @@
 //
 // 作品 API 客户端：list / create / rename / discard / lastOpened（Tauri preference command）。
 
+import { queryOptions, type QueryClient } from "@tanstack/react-query";
+import type { Channel } from "phoenix";
 import { apiBaseUrl } from "./env";
 
 export interface WorkDto {
@@ -19,8 +21,8 @@ function url(path: string): string {
   return `${apiBaseUrl}${path}`;
 }
 
-export async function listWorks(): Promise<WorkDto[]> {
-  const res = await fetch(url("/api/works"));
+async function listWorks(signal?: AbortSignal): Promise<WorkDto[]> {
+  const res = await fetch(url("/api/works"), { signal });
   if (!res.ok) throw new Error(`listWorks failed: HTTP ${res.status}`);
   const body = (await res.json()) as { works: WorkDto[] };
   return body.works;
@@ -76,69 +78,51 @@ export async function discardWork(id: string, input: { revision?: number } = {})
   return body.work;
 }
 
-export function normalizeWorkTitle(title: string): string {
-  return title.trim();
+export const worksQuery = () =>
+  queryOptions({
+    queryKey: ["works"] as const,
+    queryFn: ({ signal }) => listWorks(signal),
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    retry: false,
+  });
+
+export async function reloadWorks(client: QueryClient): Promise<WorkDto[]> {
+  const filter = { queryKey: worksQuery().queryKey };
+  await client.cancelQueries(filter);
+  await client.invalidateQueries({ ...filter, refetchType: "none" });
+  return client.fetchQuery(worksQuery());
 }
 
-export function isValidWorkTitle(title: string): boolean {
-  const normalized = normalizeWorkTitle(title);
-  return normalized.length > 0 && normalized.length <= 120;
+// Each real work fact has its own cache entry, shared across consumers.
+export const workFactsKey = (workId: string | null) => ["work-facts", workId] as const;
+
+export function workFactQuery<T>(
+  channel: Channel | null,
+  workId: string | null,
+  facet: string | readonly (string | null)[],
+  read: (channel: Channel, workId: string) => Promise<T>,
+) {
+  return queryOptions({
+    queryKey: [...workFactsKey(workId), ...(typeof facet === "string" ? [facet] : facet)],
+    enabled: Boolean(channel && workId),
+    staleTime: Infinity,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    queryFn: async ({ signal }) => {
+      if (!channel || !workId) throw new Error("missing work scope");
+      const data = await read(channel, workId);
+      signal.throwIfAborted();
+      return data;
+    },
+  });
 }
 
-export interface WorkConnectionIdentity {
-  token: number;
-  workId: string | null;
-}
-
-async function invokeTauri<T>(command: string, args?: Record<string, unknown>): Promise<T> {
-  const { invoke } = await import("@tauri-apps/api/core");
-  return invoke<T>(command, args);
-}
-
-export async function getLastOpenedWorkId(): Promise<string | null> {
-  try {
-    return await invokeTauri<string | null>("get_last_opened_work_id");
-  } catch {
-    return null;
-  }
-}
-
-export async function setLastOpenedWorkId(id: string): Promise<void> {
-  try {
-    if (!shouldPersistLastOpenedWorkId(id)) return;
-    await invokeTauri<void>("set_last_opened_work_id", { id });
-  } catch {
-    /* Preference persistence unavailable — ignore. */
-  }
-}
-
-/**
- * Pick the work id to open at app start: prefer the last opened one if it's
- * still present in `works`, otherwise fall back to the newest work, otherwise
- * null. Pure — easy to unit-test.
- */
-export function pickInitialWorkId(works: WorkDto[], lastOpened: string | null): string | null {
-  if (works.length === 0) return null;
-  if (lastOpened && works.some((w) => w.id === lastOpened)) return lastOpened;
-  return works[0].id;
-}
-
-export function duplicateWorkTitleIndex(work: WorkDto, works: WorkDto[]): number | null {
-  const title = normalizeWorkTitle(work.title);
-  const sameTitleWorks = works.filter((item) => normalizeWorkTitle(item.title) === title);
-  if (sameTitleWorks.length <= 1) return null;
-
-  const index = sameTitleWorks.findIndex((item) => item.id === work.id);
-  return index === -1 ? null : index + 1;
-}
-
-export function shouldPersistLastOpenedWorkId(id: string | null): id is string {
-  return typeof id === "string" && id.trim().length > 0 && id !== "lobby";
-}
-
-export function isCurrentWorkConnection(
-  active: WorkConnectionIdentity,
-  incoming: WorkConnectionIdentity,
-): boolean {
-  return active.token === incoming.token && active.workId === incoming.workId;
+export async function refreshWorkFacts(client: QueryClient, workId: string) {
+  const facts = { queryKey: workFactsKey(workId) };
+  const works = { queryKey: worksQuery().queryKey };
+  await Promise.all([client.cancelQueries(facts), client.cancelQueries(works)]);
+  await Promise.all([client.invalidateQueries(facts), client.invalidateQueries(works)]);
 }

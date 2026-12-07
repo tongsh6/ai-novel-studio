@@ -1,57 +1,37 @@
-// Design: docs/design/schemas/foundation/agent_run_state.json
-// DS01 §9：agent_run_state 帧/恢复快照的唯一前端校验入口。
-//
-// 策略：校验告警、容错透传；任何校验失败都强制 runtime_live=null（unknown），
-// 绝不能让漂移字段或历史快照被当作 live 授予实时命令。历史快照缺 runtime_live
-// 是合法 optional，仍按 unknown 处理（由 agentRunRuntimeAuthority 决定）。
-
+// Design: docs/design/07-workbench-ui-contract.md §2.6
+// One channel-owned runtime stream: a mailbox-consistent snapshot, followed by
+// deltas already ordered by the channel's owner and delivery cursors.
 import { AgentRunStateSchema, type AgentRunState } from "./schemas";
+import type { AgentEventData } from "./socket";
 
-export type AgentRunStateData = AgentRunState;
+export type AgentRuntimeFrame =
+  | { kind: "snapshot"; state: unknown; events: AgentEventData[] }
+  | { kind: "state"; state: unknown }
+  | { kind: "event"; event: AgentEventData };
 
-export type AgentRunRuntimeAuthority = "live" | "dead" | "unknown";
-
-// A history snapshot never authorizes a live command.
-export function agentRunRuntimeAuthority(
-  run: { runtime_live?: boolean | null } | null | undefined,
-): AgentRunRuntimeAuthority {
-  if (run?.runtime_live === true) return "live";
-  if (run?.runtime_live === false) return "dead";
-  return "unknown";
+export interface AgentRuntimeView {
+  state: AgentRunState | null;
+  events: AgentEventData[];
 }
 
-const warnedRunIds = new Set<string>();
-
-export interface AgentRunStateParseIssue {
-  path: string;
-  message: string;
-}
-
-export function validateAgentRunStatePayload(payload: unknown): AgentRunStateParseIssue[] {
-  const parsed = AgentRunStateSchema.safeParse(payload);
-  if (parsed.success) return [];
-  return parsed.error.issues.slice(0, 10).map((issue) => ({
-    path: issue.path.join("."),
-    message: issue.message,
-  }));
-}
-
-export function parseAgentRunState(payload: unknown): AgentRunStateData | null {
-  if (typeof payload !== "object" || payload === null) return null;
-
-  const issues = validateAgentRunStatePayload(payload);
-
-  if (issues.length > 0) {
-    const runId = "run_id" in payload ? String(payload.run_id) : "(missing run_id)";
-    if (!warnedRunIds.has(runId)) {
-      warnedRunIds.add(runId);
-      console.warn(
-        "[agent_run_state contract drift] 与 docs/design/schemas/foundation/agent_run_state.json 不一致（容错透传，runtime_live 降为 unknown）",
-        { run_id: runId, issues },
-      );
+// null view = unknown; a view with state:null = confirmed absence of an owner.
+// The channel has already filtered duplicate and superseded deliveries.
+export function applyAgentRuntimeFrame(
+  view: AgentRuntimeView | null,
+  frame: AgentRuntimeFrame,
+): AgentRuntimeView | null {
+  switch (frame.kind) {
+    case "snapshot": {
+      if (frame.state === null) return { state: null, events: [] };
+      const parsed = AgentRunStateSchema.safeParse(frame.state);
+      return parsed.success ? { state: parsed.data, events: frame.events } : null;
     }
-    return { ...payload, runtime_live: null } as AgentRunStateData;
+    case "state": {
+      if (!view) return null;
+      const parsed = AgentRunStateSchema.safeParse(frame.state);
+      return parsed.success ? { state: parsed.data, events: view.events } : null;
+    }
+    case "event":
+      return view ? { ...view, events: [...view.events, frame.event] } : null;
   }
-
-  return payload as AgentRunStateData;
 }

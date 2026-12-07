@@ -1,6 +1,7 @@
 import { apiBaseUrl } from "./env";
 import { parseIncomingTurnResult, type WireTurnResult } from "./turnResultWire";
-import { sameMessageIdentity } from "./messageRenderKey";
+import { infiniteQueryOptions, type QueryClient } from "@tanstack/react-query";
+import { AdoptionInboxEntrySchema, type AdoptionInboxEntry } from "./schemas";
 
 export interface WorkSessionDto {
   id: string;
@@ -16,7 +17,7 @@ export interface WorkSessionDto {
 }
 
 export interface SessionTranscriptEntry {
-  id?: string;
+  id: string;
   session_id?: string;
   turn_id: string;
   role: "user" | "assistant" | "system";
@@ -46,41 +47,10 @@ export interface SessionSearchHit {
   inserted_at: string | null;
 }
 
-export interface WorkspaceResumeSnapshot {
-  work: {
-    id: string;
-    title: string;
-    genre: string | null;
-    status: string;
-    updated_at: string | null;
-    inserted_at: string | null;
-  };
-  active_session: WorkSessionDto;
-  sessions: WorkSessionDto[];
-  transcript: SessionTranscriptEntry[];
-  transcript_page: SessionTranscriptPageInfo;
-  pending_adoptions: Record<string, unknown>[];
-  pending_adoption_turn_results?: WireTurnResult[];
-  open_author_question_turn_results?: WireTurnResult[];
-  resolved_adoptions: Record<string, unknown>[];
-  inbox_pending_adoptions?: Record<string, unknown>[];
-  inbox_pending_adoption_turn_results?: WireTurnResult[];
-  inbox_resolved_adoptions?: Record<string, unknown>[];
-}
-
-export interface WorkspaceSessionSnapshot {
-  work: WorkspaceResumeSnapshot["work"];
-  session: WorkSessionDto;
-  read_only: boolean;
-  transcript: SessionTranscriptEntry[];
-  transcript_page: SessionTranscriptPageInfo;
-  pending_adoptions: Record<string, unknown>[];
-  pending_adoption_turn_results?: WireTurnResult[];
-  open_author_question_turn_results?: WireTurnResult[];
-  resolved_adoptions: Record<string, unknown>[];
-  inbox_pending_adoptions?: Record<string, unknown>[];
-  inbox_pending_adoption_turn_results?: WireTurnResult[];
-  inbox_resolved_adoptions?: Record<string, unknown>[];
+export interface WorkspaceSessionSnapshot extends WorkspaceSessionTranscriptPage {
+  open_author_question_turn_results: WireTurnResult[];
+  inbox_pending_adoptions: AdoptionInboxEntry[];
+  inbox_resolved_adoptions: AdoptionInboxEntry[];
 }
 
 export interface WorkspaceSessionTranscriptPage {
@@ -92,7 +62,7 @@ export interface WorkspaceSessionTranscriptPage {
 }
 
 export interface ChatMessageFromTranscript {
-  interactionId?: string;
+  interactionId: string;
   sessionId?: string | null;
   clientMessageId?: string;
   role: "user" | "assistant";
@@ -131,18 +101,22 @@ export function searchSessionsPath(workId: string, query: string): string {
   return `/api/works/${encodeURIComponent(workId)}/sessions${suffix ? `?${suffix}` : ""}`;
 }
 
-export function sessionSnapshotPath(workId: string, sessionId: string): string {
-  return `/api/works/${encodeURIComponent(workId)}/sessions/${encodeURIComponent(sessionId)}`;
+export function sessionSnapshotPath(
+  workId: string,
+  sessionId: string,
+  aroundTurnId?: string | null,
+): string {
+  const path = `/api/works/${encodeURIComponent(workId)}/sessions/${encodeURIComponent(sessionId)}`;
+  return aroundTurnId ? `${path}?around_turn_id=${encodeURIComponent(aroundTurnId)}` : path;
 }
 
 export function sessionTranscriptPagePath(
   workId: string,
   sessionId: string,
-  options: { beforeId?: string | null; aroundTurnId?: string | null; limit?: number } = {},
+  options: { beforeId?: string | null; limit?: number } = {},
 ): string {
   const params = new URLSearchParams();
   if (options.beforeId) params.set("before_id", options.beforeId);
-  if (options.aroundTurnId) params.set("around_turn_id", options.aroundTurnId);
   if (options.limit) params.set("limit", String(options.limit));
   const suffix = params.toString();
   return `/api/works/${encodeURIComponent(workId)}/sessions/${encodeURIComponent(sessionId)}/transcript${suffix ? `?${suffix}` : ""}`;
@@ -156,62 +130,49 @@ export function archiveSessionPath(workId: string, sessionId: string): string {
   return `/api/works/${encodeURIComponent(workId)}/sessions/${encodeURIComponent(sessionId)}/archive`;
 }
 
-export function pendingAdoptionTurnResults(
-  snapshot: Pick<
-    WorkspaceResumeSnapshot,
-    "pending_adoption_turn_results" | "inbox_pending_adoption_turn_results"
-  >,
-): WireTurnResult[] {
-  const selected =
-    snapshot.inbox_pending_adoption_turn_results ?? snapshot.pending_adoption_turn_results;
-  return (selected ?? []).map(parseIncomingTurnResult);
-}
-
-export function snapshotPendingAdoptions<T = Record<string, unknown>>(
-  snapshot: Pick<WorkspaceResumeSnapshot, "pending_adoptions" | "inbox_pending_adoptions">,
-): T[] {
-  return (snapshot.inbox_pending_adoptions ?? snapshot.pending_adoptions ?? []) as T[];
-}
-
-export function snapshotResolvedAdoptions<T = Record<string, unknown>>(
-  snapshot: Pick<WorkspaceResumeSnapshot, "resolved_adoptions" | "inbox_resolved_adoptions">,
-): T[] {
-  return (snapshot.inbox_resolved_adoptions ?? snapshot.resolved_adoptions ?? []) as T[];
-}
-
-export function openAuthorQuestionTurnResults(
-  snapshot: Pick<WorkspaceResumeSnapshot, "open_author_question_turn_results">,
-): WireTurnResult[] {
-  return (snapshot.open_author_question_turn_results ?? []).map(parseIncomingTurnResult);
-}
-
-export async function resumeWorkspace(workId: string): Promise<WorkspaceResumeSnapshot> {
+export async function resolveActiveSession(workId: string): Promise<WorkSessionDto> {
   const res = await fetch(url(resumeSessionPath(workId)));
-  if (!res.ok) throw new Error(`resumeWorkspace failed: HTTP ${res.status}`);
-  return (await res.json()) as WorkspaceResumeSnapshot;
+  if (!res.ok) throw new Error(`resolveActiveSession failed: HTTP ${res.status}`);
+  return ((await res.json()) as { active_session: WorkSessionDto }).active_session;
 }
 
 export async function getSessionSnapshot(
   workId: string,
   sessionId: string,
+  aroundTurnId?: string | null,
+  signal?: AbortSignal,
 ): Promise<WorkspaceSessionSnapshot> {
-  const res = await fetch(url(sessionSnapshotPath(workId, sessionId)));
+  const res = await fetch(url(sessionSnapshotPath(workId, sessionId, aroundTurnId)), { signal });
   if (!res.ok) throw new Error(`getSessionSnapshot failed: HTTP ${res.status}`);
-  return (await res.json()) as WorkspaceSessionSnapshot;
+  const snapshot = (await res.json()) as WorkspaceSessionSnapshot;
+  return {
+    ...snapshot,
+    inbox_pending_adoptions: snapshot.inbox_pending_adoptions.map((entry) =>
+      AdoptionInboxEntrySchema.parse(entry),
+    ),
+    inbox_resolved_adoptions: snapshot.inbox_resolved_adoptions.map((entry) =>
+      AdoptionInboxEntrySchema.parse(entry),
+    ),
+  };
 }
 
 export async function getSessionTranscriptPage(
   workId: string,
   sessionId: string,
-  options: { beforeId?: string | null; aroundTurnId?: string | null; limit?: number } = {},
+  options: { beforeId?: string | null; limit?: number } = {},
+  signal?: AbortSignal,
 ): Promise<WorkspaceSessionTranscriptPage> {
-  const res = await fetch(url(sessionTranscriptPagePath(workId, sessionId, options)));
+  const res = await fetch(url(sessionTranscriptPagePath(workId, sessionId, options)), { signal });
   if (!res.ok) throw new Error(`getSessionTranscriptPage failed: HTTP ${res.status}`);
   return (await res.json()) as WorkspaceSessionTranscriptPage;
 }
 
-export async function searchSessions(workId: string, query: string): Promise<WorkSessionDto[]> {
-  const res = await fetch(url(searchSessionsPath(workId, query)));
+export async function searchSessions(
+  workId: string,
+  query: string,
+  signal?: AbortSignal,
+): Promise<WorkSessionDto[]> {
+  const res = await fetch(url(searchSessionsPath(workId, query)), { signal });
   if (!res.ok) throw new Error(`searchSessions failed: HTTP ${res.status}`);
   const data = (await res.json()) as { sessions: WorkSessionDto[] };
   return data.sessions ?? [];
@@ -220,8 +181,9 @@ export async function searchSessions(workId: string, query: string): Promise<Wor
 export async function searchSessionHits(
   workId: string,
   query: string,
+  signal?: AbortSignal,
 ): Promise<SessionSearchHit[]> {
-  const res = await fetch(url(searchSessionHitsPath(workId, query)));
+  const res = await fetch(url(searchSessionHitsPath(workId, query)), { signal });
   if (!res.ok) throw new Error(`searchSessionHits failed: HTTP ${res.status}`);
   const data = (await res.json()) as { hits: SessionSearchHit[] };
   return data.hits ?? [];
@@ -271,10 +233,72 @@ export function transcriptToChatMessages(
     }));
 }
 
-export function prependTranscriptMessages(
-  older: ChatMessageFromTranscript[],
-  current: ChatMessageFromTranscript[],
-): ChatMessageFromTranscript[] {
-  const deduped = older.filter((item) => !current.some((cur) => sameMessageIdentity(item, cur)));
-  return [...deduped, ...current];
+// The newest (or explicitly searched) page carries the current session and
+// work-wide adoption facts. Older pages are the same ordered record projection,
+// not a second mutable history. Infinite Query recomputes the cursor chain.
+export function sessionFactsKey(workId: string | null, sessionId?: string | null) {
+  return sessionId === undefined
+    ? (["session-facts", workId] as const)
+    : (["session-facts", workId, sessionId] as const);
+}
+
+export function sessionFactsQuery(
+  workId: string | null,
+  sessionId: string | null,
+  aroundTurnId: string | null,
+  subscribed: boolean,
+) {
+  return infiniteQueryOptions({
+    queryKey: [...sessionFactsKey(workId, sessionId), aroundTurnId],
+    enabled: subscribed && Boolean(workId && sessionId),
+    initialPageParam: null as string | null,
+    queryFn: ({
+      pageParam,
+      signal,
+    }): Promise<WorkspaceSessionSnapshot | WorkspaceSessionTranscriptPage> => {
+      if (!workId || !sessionId) throw new Error("missing session scope");
+      return pageParam === null
+        ? getSessionSnapshot(workId, sessionId, aroundTurnId, signal)
+        : getSessionTranscriptPage(workId, sessionId, { beforeId: pageParam }, signal);
+    },
+    getNextPageParam: (page) =>
+      page.transcript_page.has_more_before
+        ? (page.transcript_page.before_id ?? undefined)
+        : undefined,
+    staleTime: Infinity,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
+}
+
+// invalidateQueries alone may keep an initial fetch that has no cached data.
+// Explicit cancellation makes a notification during a read start a new read
+// after the actual commit, including the very first page.
+export async function refreshSessionFacts(client: QueryClient, workId: string): Promise<void> {
+  const filter = { queryKey: sessionFactsKey(workId) };
+  await client.cancelQueries(filter);
+  await client.invalidateQueries(filter);
+}
+
+export function sessionFactsView(
+  pages: (WorkspaceSessionSnapshot | WorkspaceSessionTranscriptPage)[] = [],
+) {
+  const head = pages[0];
+  const snapshot = head && "inbox_pending_adoptions" in head ? head : null;
+  const adoptionsByInteraction = new Map<string, AdoptionInboxEntry[]>();
+  for (const entry of [
+    ...(snapshot?.inbox_pending_adoptions ?? []),
+    ...(snapshot?.inbox_resolved_adoptions ?? []),
+  ]) {
+    const entries = adoptionsByInteraction.get(entry.source_interaction_id) ?? [];
+    entries.push(entry);
+    adoptionsByInteraction.set(entry.source_interaction_id, entries);
+  }
+  return {
+    snapshot,
+    messages: transcriptToChatMessages([...pages].reverse().flatMap((page) => page.transcript)),
+    pendingAdoptions: snapshot?.inbox_pending_adoptions ?? [],
+    adoptionsByInteraction,
+  };
 }

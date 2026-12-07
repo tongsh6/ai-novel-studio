@@ -1,7 +1,6 @@
 // Design: docs/design/ui/44-reading-mode.md §3 (accepted projection display)
 // Prototype: novel-studio.pen → 44§3-reading-mode-stale (hEGz0)
 import type { TocData, WorkAudit, ChapterContent } from "./socket";
-import { normalizeVisibleWorkTitle } from "./workspaceRuntimeState";
 import { READING } from "./copy";
 
 export type ReadingChapterStatus = "empty" | "short" | "ok";
@@ -44,7 +43,8 @@ export interface ReadingTocView {
 }
 
 export function readingWorkTitle(title: string | null): string {
-  return normalizeVisibleWorkTitle(title);
+  // The selected work title is an author fact, not an internal state label.
+  return title?.trim() ? title : READING.currentWorkTitle;
 }
 
 export function normalizeReadingToc(toc: TocData | null): ReadingTocView | null {

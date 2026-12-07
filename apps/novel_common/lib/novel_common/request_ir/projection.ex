@@ -136,7 +136,7 @@ defmodule NovelCommon.RequestIR.Projection do
       turn_range: Map.get(covers, :turn_range),
       read_request: %{
         tool: "session_message_read",
-        query: Jason.encode!(Map.put(locator, :offset, 0))
+        arguments: Map.put(locator, :offset, 0)
       }
     }
 

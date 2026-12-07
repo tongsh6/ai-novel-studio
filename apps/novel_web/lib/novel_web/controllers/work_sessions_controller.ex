@@ -12,17 +12,15 @@ defmodule NovelWeb.WorkSessionsController do
   def resume(conn, %{"work_id" => work_id}) do
     t0 = System.monotonic_time(:millisecond)
 
-    case WorkSessionService.resume(work_id) do
-      {:ok, snapshot} ->
+    case WorkSessionService.ensure_active(work_id) do
+      {:ok, session} ->
         LogEmit.emit(:work_session, :resume, :done, %{
           duration_ms: System.monotonic_time(:millisecond) - t0,
           work_id: work_id,
-          session_id: snapshot.active_session.id,
-          transcript_count: length(snapshot.transcript),
-          pending_adoption_count: length(snapshot.pending_adoptions)
+          session_id: session.id
         })
 
-        json(conn, serialize_snapshot(snapshot))
+        json(conn, %{active_session: serialize_session(session)})
 
       {:error, :work_not_found} ->
         LogEmit.emit(:work_session, :resume, :error, %{
@@ -76,10 +74,16 @@ defmodule NovelWeb.WorkSessionsController do
     })
   end
 
-  def show(conn, %{"work_id" => work_id, "id" => session_id}) do
+  def show(conn, %{"work_id" => work_id, "id" => session_id} = params) do
     t0 = System.monotonic_time(:millisecond)
 
-    case WorkSessionService.show(work_id, session_id) do
+    opts =
+      case Map.get(params, "around_turn_id") do
+        id when is_binary(id) and id != "" -> [around_turn_id: id]
+        _ -> []
+      end
+
+    case WorkSessionService.show(work_id, session_id, opts) do
       {:ok, snapshot} ->
         LogEmit.emit(:work_session, :show, :done, %{
           duration_ms: System.monotonic_time(:millisecond) - t0,
@@ -87,12 +91,12 @@ defmodule NovelWeb.WorkSessionsController do
           session_id: session_id,
           read_only: snapshot.read_only,
           transcript_count: length(snapshot.transcript),
-          pending_adoption_count: length(snapshot.pending_adoptions)
+          pending_adoption_count: length(snapshot.inbox_pending_adoptions)
         })
 
         json(conn, serialize_session_snapshot(snapshot))
 
-      {:error, reason} when reason in [:work_not_found, :session_not_found] ->
+      {:error, reason} when reason in [:work_not_found, :session_not_found, :turn_not_found] ->
         LogEmit.emit(:work_session, :show, :error, %{
           duration_ms: System.monotonic_time(:millisecond) - t0,
           work_id: work_id,
@@ -112,7 +116,6 @@ defmodule NovelWeb.WorkSessionsController do
     opts =
       [
         before_id: Map.get(params, "before_id"),
-        around_turn_id: Map.get(params, "around_turn_id"),
         limit: Map.get(params, "limit")
       ]
       |> Enum.reject(fn {_key, value} -> is_nil(value) or value == "" end)
@@ -232,47 +235,22 @@ defmodule NovelWeb.WorkSessionsController do
     end
   end
 
-  defp serialize_snapshot(snapshot) do
-    %{
-      work: serialize_work(snapshot.work),
-      active_session: serialize_session(snapshot.active_session),
-      sessions: Enum.map(snapshot.sessions, &serialize_session/1),
-      transcript: Enum.map(snapshot.transcript, &serialize_interaction/1),
-      transcript_page: serialize_transcript_page(snapshot.transcript_page),
-      pending_adoptions: snapshot.pending_adoptions,
-      pending_adoption_turn_results: snapshot.pending_adoption_turn_results,
-      open_author_question_turn_results: snapshot.open_author_question_turn_results,
-      resolved_adoptions: snapshot.resolved_adoptions,
-      inbox_pending_adoptions: Map.get(snapshot, :inbox_pending_adoptions, []),
-      inbox_pending_adoption_turn_results:
-        Map.get(snapshot, :inbox_pending_adoption_turn_results, []),
-      inbox_resolved_adoptions: Map.get(snapshot, :inbox_resolved_adoptions, []),
-      resume_trace_refs: snapshot.resume_trace_refs
-    }
-  end
-
   defp serialize_session_snapshot(snapshot) do
     %{
-      work: serialize_work(snapshot.work),
+      work_id: snapshot.work_id,
       session: serialize_session(snapshot.session),
       read_only: snapshot.read_only,
       transcript: Enum.map(snapshot.transcript, &serialize_interaction/1),
       transcript_page: serialize_transcript_page(snapshot.transcript_page),
-      pending_adoptions: snapshot.pending_adoptions,
-      pending_adoption_turn_results: snapshot.pending_adoption_turn_results,
       open_author_question_turn_results: snapshot.open_author_question_turn_results,
-      resolved_adoptions: snapshot.resolved_adoptions,
-      inbox_pending_adoptions: Map.get(snapshot, :inbox_pending_adoptions, []),
-      inbox_pending_adoption_turn_results:
-        Map.get(snapshot, :inbox_pending_adoption_turn_results, []),
-      inbox_resolved_adoptions: Map.get(snapshot, :inbox_resolved_adoptions, []),
-      resume_trace_refs: snapshot.resume_trace_refs
+      inbox_pending_adoptions: snapshot.inbox_pending_adoptions,
+      inbox_resolved_adoptions: snapshot.inbox_resolved_adoptions
     }
   end
 
   defp serialize_transcript_page_snapshot(snapshot) do
     %{
-      work_id: snapshot.work.id,
+      work_id: snapshot.work_id,
       session: serialize_session(snapshot.session),
       read_only: snapshot.read_only,
       transcript: Enum.map(snapshot.transcript, &serialize_interaction/1),
@@ -289,17 +267,6 @@ defmodule NovelWeb.WorkSessionsController do
       around_turn_id: Map.get(page, :around_turn_id),
       before_id: page.before_id,
       after_id: page.after_id
-    }
-  end
-
-  defp serialize_work(work) do
-    %{
-      id: work.id,
-      title: work.title,
-      genre: work.genre,
-      status: work.status,
-      updated_at: iso(work.updated_at),
-      inserted_at: iso(work.inserted_at)
     }
   end
 

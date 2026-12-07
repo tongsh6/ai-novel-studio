@@ -24,10 +24,10 @@ case System.get_env("NOVEL_AUTO_MAINTENANCE_ENABLED") do
   val when is_binary(val) ->
     case String.downcase(String.trim(val)) do
       v when v in ["true", "1"] ->
-        config :novel_application, :auto_maintenance, enabled: true, keep_recent_items: 4
+        config :novel_application, :auto_maintenance, enabled: true, keep_recent_turns: 4
 
       v when v in ["false", "0"] ->
-        config :novel_application, :auto_maintenance, enabled: false, keep_recent_items: 4
+        config :novel_application, :auto_maintenance, enabled: false, keep_recent_turns: 4
 
       _ ->
         :ok

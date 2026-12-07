@@ -9,7 +9,7 @@ defmodule NovelApplication.AgentTools do
   - 绝不向模型暴露任何采纳或直接写 canon 的工具。
   """
 
-  alias NovelApplication.{ReadingProjectionService, WorkArchiveService}
+  alias NovelApplication.{ReadingProjectionService, SessionHistory, WorkArchiveService}
   alias NovelFoundation.Enums.AdoptionStatus
   alias NovelFoundation.ID
   alias NovelPersistence.ProseSearchRepo
@@ -62,6 +62,19 @@ defmodule NovelApplication.AgentTools do
             "limit" => %{"type" => "integer", "minimum" => 1, "maximum" => 10}
           },
           "required" => ["query"]
+        }
+      },
+      %{
+        name: "session_message_read",
+        description: "在当前会话按 query 查找历史消息坐标，或用 run_id、run_sequence、offset 分页读取确切原文。目录命中不是已读原文。",
+        input_schema: %{
+          "type" => "object",
+          "properties" => %{
+            "query" => %{"type" => "string", "description" => "发现历史材料的关键词"},
+            "run_id" => %{"type" => "string"},
+            "run_sequence" => %{"type" => "integer", "minimum" => 1},
+            "offset" => %{"type" => "integer", "minimum" => 0}
+          }
         }
       },
       %{
@@ -216,6 +229,7 @@ defmodule NovelApplication.AgentTools do
       "read_archive" -> exec_read_archive(work_id, args, call_id)
       "read_chapter" -> exec_read_chapter(work_id, args, call_id)
       "search_prose" -> exec_search_prose(work_id, args, call_id)
+      "session_message_read" -> exec_history_read(context, args, call_id)
       "propose_prose" -> exec_propose("prose_fragment", args, call_id, context)
       "propose_outline" -> exec_propose("outline", args, call_id, context)
       "propose_character" -> exec_propose("character_seed", args, call_id, context)
@@ -224,6 +238,16 @@ defmodule NovelApplication.AgentTools do
       "register_author_content" -> exec_register_author_content(args, call_id, context)
       "ask_author" -> exec_ask_author(args, call_id)
       other -> error_result(call_id, "未知工具：#{other}")
+    end
+  end
+
+  defp exec_history_read(context, args, call_id) do
+    case SessionHistory.read_history(context.work_id, context.session_id, args) do
+      {:ok, page} ->
+        %{observation: Map.put(page, :call_id, call_id), artifact: nil, question: nil}
+
+      {:error, _reason} ->
+        error_result(call_id, "无法读取指定会话历史，请核对消息坐标或检索条件。")
     end
   end
 

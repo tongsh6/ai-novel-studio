@@ -1,8 +1,9 @@
 // Design: docs/design/ui/44-reading-mode.md §3
 // Prototype: novel-studio.pen → 44§3-reading-mode-stale (hEGz0)
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { readingProjectionQuery } from "../lib/readingProjectionQuery";
+import { readingContentQuery, workTocQuery } from "../lib/readingProjectionQuery";
+import { worksQuery } from "../lib/works";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useAppStore } from "../lib/store";
 import type { ExportResult, ExportProgress } from "../lib/socket";
@@ -11,31 +12,36 @@ import {
   formatWordCount,
   normalizeChapterContentTitle,
   normalizeReadingToc,
+  readingWorkTitle,
 } from "../lib/readingProjection";
 import { READING } from "../lib/copy";
-import {
-  deriveWorkspaceRuntimeState,
-  getReadingProjectionStatus,
-  getVisibleWorkTitle,
-} from "../lib/workspaceRuntimeState";
 import styles from "./ReadingMode.module.css";
 
 export function ReadingMode() {
-  const { setMode, context, channel } = useAppStore();
-  const projection = useQuery(readingProjectionQuery(channel, context.workId));
-  const toc = projection.data?.toc ?? null;
-  const chaptersContent = projection.data?.chaptersContent ?? {};
-  const tocError = projection.error?.message ?? null;
-  const projectionStatus = projection.isError
+  const { setMode, workId, readingChapterId, connection } = useAppStore();
+  const channel = connection?.workId === workId ? connection.channel : null;
+  const works = useQuery(worksQuery()).data;
+  const title = works?.find((work) => work.id === workId)?.title ?? null;
+  const tocQuery = useQuery(workTocQuery(channel, workId));
+  const toc = tocQuery.data ?? null;
+  const chapterIds = toc
+    ? toc.volumes.flatMap((volume) => volume.chapters.map((chapter) => chapter.id))
+    : null;
+  const contentQuery = useQuery(readingContentQuery(channel, workId, chapterIds));
+  const chaptersContent = contentQuery.data ?? {};
+  const failed = tocQuery.isError || contentQuery.isError;
+  const fetching = tocQuery.isFetching || contentQuery.isFetching;
+  const projectionStatus = failed
     ? "FAILED"
-    : projection.isFetching
+    : fetching
       ? "REBUILDING"
-      : projection.isStale && projection.data
+      : !channel || tocQuery.isStale || contentQuery.isStale
         ? "STALE"
-        : projection.data
+        : toc && contentQuery.data
           ? "FRESH"
           : null;
-  const [selectedChapterId, setActiveChapterId] = useState<string | null>(null);
+  const [selectedChapterId, setActiveChapterId] = useState<string | null>(readingChapterId);
+  const initialChapter = useRef(readingChapterId);
   const [isManualScrolling, setIsManualScrolling] = useState(false);
   const contentAreaRef = useRef<HTMLDivElement>(null);
 
@@ -52,19 +58,22 @@ export function ReadingMode() {
   const chapters = tocView?.volumes.flatMap((volume) => volume.chapters) ?? [];
   const activeChapterId =
     chapters.find((chapter) => chapter.id === selectedChapterId)?.id ?? chapters[0]?.id ?? null;
-  const runtimeState = deriveWorkspaceRuntimeState({
-    connection: { connected: Boolean(channel) },
-    work: { id: context.workId, title: context.workTitle },
-    readingProjection: {
-      chapters: tocView ? chapters : null,
-      activeChapterId,
-      refreshStatus: projectionStatus,
-      error: tocError,
-    },
-  });
-  const readingStatus = getReadingProjectionStatus(runtimeState);
-  const hasContent = readingStatus === "ready" || readingStatus === "stale";
-  const contentLoading = projection.isPending && projection.isFetching;
+  // Only a successfully read projection can establish that a work is empty.
+  const hasContent = Boolean(tocView && contentQuery.data) && chapters.length > 0 && !failed;
+  const contentLoading = fetching && (!tocView || !contentQuery.data);
+  const unavailable =
+    failed ||
+    !tocView ||
+    !contentQuery.data ||
+    (chapters.length === 0 && (!channel || tocQuery.isStale || contentQuery.isStale));
+  const empty = !unavailable && chapters.length === 0;
+
+  useEffect(() => {
+    if (!hasContent || !initialChapter.current) return;
+    const element = document.getElementById(`chapter-${initialChapter.current}`);
+    if (element) element.scrollIntoView({ block: "start" });
+    initialChapter.current = null;
+  }, [hasContent]);
 
   const handleChapterClick = (chapterId: string) => {
     setActiveChapterId(chapterId);
@@ -104,7 +113,8 @@ export function ReadingMode() {
   };
 
   const handleRefreshProjection = () => {
-    void projection.refetch();
+    void tocQuery.refetch();
+    if (chapterIds) void contentQuery.refetch();
   };
 
   const resetExportDialog = () => {
@@ -121,7 +131,7 @@ export function ReadingMode() {
 
   // 导出全书：先让用户选择保存目录（桌面系统目录选择器），再显示进度弹窗，最后展示结果。
   const handleExport = async () => {
-    if (!channel || !context.workId || exportDialogOpen) return;
+    if (!channel || !workId || exportDialogOpen) return;
 
     resetExportDialog();
     const exportDir = await pickExportDirectory();
@@ -133,7 +143,7 @@ export function ReadingMode() {
     setExportDialogOpen(true);
 
     try {
-      const result = await exportBook(channel, context.workId, {
+      const result = await exportBook(channel, workId, {
         exportDir,
         onProgress: handleExportProgress,
       });
@@ -149,7 +159,8 @@ export function ReadingMode() {
   };
 
   const handleRetryProjection = () => {
-    void projection.refetch();
+    void tocQuery.refetch();
+    if (chapterIds) void contentQuery.refetch();
   };
 
   return (
@@ -191,7 +202,7 @@ export function ReadingMode() {
         <div className={styles.contextGroup}>
           <span className={styles.modeText}>{READING.modeTitle}</span>
           <span className={styles.divider}>/</span>
-          <span className={styles.titleText}>{getVisibleWorkTitle(runtimeState)}</span>
+          <span className={styles.titleText}>{readingWorkTitle(title)}</span>
           {hasContent && totalWordCount > 0 && (
             <>
               <span className={styles.divider}>/</span>
@@ -320,10 +331,14 @@ export function ReadingMode() {
         {/* TOC sidebar */}
         <div className={styles.tocSidebar}>
           <div className={styles.tocTitle}>目录</div>
-          {runtimeState.ui.shouldShowReadingEmptyState ||
-          readingStatus === "unknown" ||
-          readingStatus === "failed" ? (
-            <div className={styles.tocEmpty}>暂无已采纳的章节内容</div>
+          {unavailable || empty ? (
+            <div className={styles.tocEmpty}>
+              {contentLoading
+                ? READING.projectionRebuildingDescription
+                : unavailable
+                  ? READING.projectionUnavailable
+                  : READING.noAcceptedChapters}
+            </div>
           ) : (
             <div className={styles.tocList}>
               {tocView?.volumes.map((vol) => (
@@ -363,10 +378,10 @@ export function ReadingMode() {
             <div className={styles.contentBlock}>
               <p>加载中…</p>
             </div>
-          ) : !hasContent || chapters.length === 0 ? (
-            <div className={styles.contentBlock}>
-              返回工作台，在对话中生成并采纳草稿后，即可在此阅读。
-            </div>
+          ) : unavailable ? (
+            <div className={styles.contentBlock}>{READING.projectionUnavailable}</div>
+          ) : empty ? (
+            <div className={styles.contentBlock}>{READING.noAcceptedChaptersHint}</div>
           ) : (
             <div className={styles.contentBlock}>
               {chapters.map((ch) => {

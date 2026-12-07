@@ -4,7 +4,7 @@ defmodule NovelPersistence.WorkSessionRepo do
   import Ecto.Query
 
   alias NovelFoundation.Enums.StructureStatus
-  alias NovelPersistence.Repo
+  alias NovelPersistence.{AdoptionRepository, Repo}
   alias NovelPersistence.Schemas.{Interaction, WorkSession}
 
   @default_page_limit 30
@@ -205,25 +205,21 @@ defmodule NovelPersistence.WorkSessionRepo do
     end
   end
 
-  @spec adoption_state(String.t(), String.t()) :: map()
-  def adoption_state(work_id, session_id) do
-    Interaction
-    |> where(
-      [i],
-      i.workspace_id == ^work_id and i.session_id == ^session_id and i.role == "assistant"
-    )
-    |> order_by([i], desc: i.updated_at, desc: i.inserted_at, desc: i.id)
-    |> Repo.all()
-    |> build_adoption_projection()
-  end
-
-  @spec adoption_inbox(String.t()) :: map()
-  def adoption_inbox(work_id) do
-    Interaction
-    |> where([i], i.workspace_id == ^work_id and i.role == "assistant")
-    |> order_by([i], desc: i.updated_at, desc: i.inserted_at, desc: i.id)
-    |> Repo.all()
-    |> build_adoption_projection()
+  @doc "Read the visible discussion page and its adoption facts in one SQLite read transaction."
+  def session_view(work_id, session_id, opts) do
+    Repo.transaction(fn ->
+      with %WorkSession{} = session <-
+             get_by_work(work_id, session_id) || {:error, :session_not_found},
+           {:ok, page} <- transcript_page(session.id, opts) do
+        %{
+          session: session,
+          page: page,
+          inbox: AdoptionRepository.inbox(work_id)
+        }
+      else
+        {:error, reason} -> Repo.rollback(reason)
+      end
+    end)
   end
 
   @spec turn_result(String.t(), String.t()) :: map() | nil
@@ -248,52 +244,6 @@ defmodule NovelPersistence.WorkSessionRepo do
   @spec archive(WorkSession.t()) :: {:ok, WorkSession.t()} | {:error, Ecto.Changeset.t()}
   def archive(%WorkSession{} = session) do
     session |> Ecto.Changeset.change(status: @archived_status) |> Repo.update()
-  end
-
-  defp build_adoption_projection(rows) do
-    resolved = adoption_entries(rows, "resolved")
-    resolved_ids = MapSet.new(resolved, & &1["artifact_id"])
-
-    pending =
-      rows
-      |> adoption_entries("pending")
-      |> Enum.reject(&MapSet.member?(resolved_ids, &1["artifact_id"]))
-
-    source_turns = MapSet.new(pending, & &1["source_turn_ref"])
-
-    %{
-      pending_adoptions: pending,
-      resolved_adoptions: resolved,
-      pending_adoption_turn_results:
-        rows
-        |> Enum.map(&get_in(&1.content || %{}, ["turn_result"]))
-        |> Enum.filter(&(is_map(&1) and MapSet.member?(source_turns, &1["turn_id"])))
-        |> Enum.uniq_by(& &1["turn_id"])
-    }
-  end
-
-  defp adoption_entries(rows, key) do
-    rows
-    |> Enum.flat_map(fn row ->
-      case get_in(row.content || %{}, ["turn_result"]) do
-        %{} = result ->
-          result
-          |> get_in(["adoption_state", key])
-          |> List.wrap()
-          |> Enum.map(fn entry ->
-            entry
-            |> Map.put(
-              "source_turn_ref",
-              entry["source_turn_ref"] || result["turn_id"] || row.turn_id
-            )
-            |> Map.put("source_session_id", row.session_id)
-          end)
-
-        _ ->
-          []
-      end
-    end)
-    |> Enum.uniq_by(& &1["artifact_id"])
   end
 
   defp interaction_text(%Interaction{content: %{"text" => text}}) when is_binary(text), do: text

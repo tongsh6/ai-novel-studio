@@ -45,7 +45,7 @@ config :logger, :default_formatter,
 # test 环境默认关闭（见 config/test.exs），专测用 Application.put_env 局部开启。
 config :novel_application, :auto_maintenance,
   enabled: true,
-  keep_recent_items: 4
+  keep_recent_turns: 4
 
 config :novel_application, :context_pressure, maintenance_ratio: 0.70
 

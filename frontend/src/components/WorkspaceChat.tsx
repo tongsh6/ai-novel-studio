@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { Channel } from "phoenix";
 import {
   BookOpen,
   ChevronDown,
@@ -19,44 +20,41 @@ import {
   Square,
   Trash2,
 } from "lucide-react";
-import type { Channel } from "phoenix";
 import {
+  agentCommandErrorReason,
   createSocket,
   getWritingCoordinate,
   joinWorkspace,
   newUserMessageId,
-  onActionResult,
-  onAgentEvent,
-  onAgentRunState,
+  onSessionFactsChanged,
+  onAgentRuntime,
   sendAgentCommand,
   sendAuthorAction,
   sendMessage,
   sendSteerMessage,
   type AgentEventData,
-  type AgentRunStateData,
-  type WritingCoordinate,
 } from "../lib/socket";
 import {
   archiveWorkSession,
   createWorkSession,
-  getSessionSnapshot,
-  getSessionTranscriptPage,
-  prependTranscriptMessages,
-  resumeWorkspace,
+  sessionFactsQuery,
+  sessionFactsView,
+  refreshSessionFacts,
+  resolveActiveSession,
+  sessionFactsKey,
   searchSessionHits,
   searchSessions,
-  snapshotPendingAdoptions,
-  transcriptToChatMessages,
-  type ChatMessageFromTranscript,
   type SessionSearchHit,
-  type SessionTranscriptPageInfo,
   type WorkSessionDto,
 } from "../lib/sessions";
 import {
   createWork,
   discardWork,
   ensureInitialWork,
-  listWorks,
+  worksQuery,
+  reloadWorks,
+  refreshWorkFacts,
+  workFactQuery,
   renameWork,
   type WorkDto,
 } from "../lib/works";
@@ -72,13 +70,13 @@ import {
 } from "../lib/modelProvider";
 import { getProviderHealth, type ProviderHealth } from "../lib/providerHealth";
 import { transcriptCompactionView } from "../lib/transcriptCompactionView";
+import { applyAgentRuntimeFrame, type AgentRuntimeView } from "../lib/agentRunStateWire";
 import { exportBook, pickExportDirectory } from "../lib/export";
-import { parseIncomingTurnResult, type WireTurnResult } from "../lib/turnResultWire";
-import type { ArtifactAdoptionEntry } from "../lib/schemas";
+import type { AdoptionAction } from "../lib/schemas";
 import { useAppStore } from "../lib/store";
 import { WORKBENCH } from "../lib/copy";
 import { MarkdownText } from "./MarkdownText";
-import { TurnAdoptionCards } from "./UICards";
+import { AdoptionCards } from "./UICards";
 import { StructurePanel } from "./StructurePanel";
 import { WorkspaceSessionList } from "./WorkspaceSessionList";
 import { AgentRunAnswerPrompt } from "./AgentRunAnswerPrompt";
@@ -86,40 +84,87 @@ import { TranscriptCompactionNotice } from "./TranscriptCompactionNotice";
 import { ModelContextWindowSettings } from "./ModelContextWindowSettings";
 import styles from "./WorkspaceChat.module.css";
 
+const NO_ACTIVITY: AgentEventData[] = [];
+
 export function WorkspaceChat() {
   const queryClient = useQueryClient();
-  const { setMode, setContext, setChannel, setSocketConnected, socketConnected, channel } =
-    useAppStore();
-
-  // Works & Sessions
-  const [works, setWorks] = useState<WorkDto[]>([]);
-  const [activeWork, setActiveWork] = useState<WorkDto | null>(null);
-  const [sessions, setSessions] = useState<WorkSessionDto[]>([]);
-  const [activeSession, setActiveSession] = useState<WorkSessionDto | null>(null);
-  const [readOnlySession, setReadOnlySession] = useState(false);
+  const { workId, selectWork, openReading, setConnection, connection } = useAppStore();
+  const works = useQuery(worksQuery()).data ?? [];
+  // Navigation is a selection, not another mutable session snapshot.
+  const [selection, setSelection] = useState<{
+    workId: string;
+    sessionId: string;
+    aroundTurnId: string | null;
+  } | null>(null);
+  const navigation = useRef(0);
   const [sessionSearch, setSessionSearch] = useState("");
-  const [searchHits, setSearchHits] = useState<SessionSearchHit[]>([]);
   const [creatingSession, setCreatingSession] = useState(false);
+  const activeWork = works.find((work) => work.id === workId) ?? null;
+  const sessionId = selection?.workId === workId ? (selection?.sessionId ?? null) : null;
+  const aroundTurnId = sessionId ? (selection?.aroundTurnId ?? null) : null;
+  const channel =
+    connection && connection.workId === workId && connection.sessionId === sessionId
+      ? connection.channel
+      : null;
+  const socketConnected = channel !== null;
 
-  // Chat & Streaming State
-  const [messages, setMessages] = useState<ChatMessageFromTranscript[]>([]);
-  const [transcriptPage, setTranscriptPage] = useState<SessionTranscriptPageInfo | null>(null);
-  const [loadingOlder, setLoadingOlder] = useState(false);
-  const [pendingAdoptions, setPendingAdoptions] = useState<ArtifactAdoptionEntry[]>([]);
-  const [agentRunState, setAgentRunState] = useState<AgentRunStateData | null>(null);
-  const [agentEvents, setAgentEvents] = useState<AgentEventData[]>([]);
-  const [streamingText, setStreamingText] = useState("");
-  const [inputText, setInputText] = useState("");
-  const [sending, setSending] = useState(false);
-  const [pendingActionKey, setPendingActionKey] = useState<string | null>(null);
+  const facts = useInfiniteQuery(
+    sessionFactsQuery(workId, sessionId, aroundTurnId, socketConnected),
+  );
+  const { snapshot, messages, pendingAdoptions, adoptionsByInteraction } = useMemo(
+    () => sessionFactsView(facts.data?.pages),
+    [facts.data],
+  );
+  const sessionList = useQuery({
+    queryKey: ["work-sessions", workId, sessionSearch],
+    queryFn: ({ signal }) => searchSessions(workId!, sessionSearch, signal),
+    enabled: Boolean(workId),
+    retry: false,
+  });
+  const search = useQuery({
+    queryKey: ["session-search-hits", workId, sessionSearch],
+    queryFn: ({ signal }) => searchSessionHits(workId!, sessionSearch, signal),
+    enabled: Boolean(workId && sessionSearch.trim()),
+    retry: false,
+  });
+  const sessions = sessionList.data ?? [];
+  const searchHits = sessionSearch.trim() ? (search.data ?? []) : [];
+  const activeSession = snapshot?.session ?? sessions.find((item) => item.id === sessionId) ?? null;
+  const readOnlySession = Boolean(snapshot?.read_only || aroundTurnId);
+  const factsReady =
+    socketConnected && facts.isSuccess && !facts.isFetching && !facts.isStale && snapshot !== null;
+
+  // A single view belongs to the joined channel. No independently recovered
+  // run identity, status or event buffer can grant author control.
+  const [runtime, setRuntime] = useState<{ channel: Channel; view: AgentRuntimeView } | null>(null);
+  const currentRuntime = runtime?.channel === channel ? runtime.view : null;
+  const agentRunState = currentRuntime?.state;
+  const runtimeKnown = currentRuntime !== null;
+  const agentEvents = currentRuntime?.events ?? NO_ACTIVITY;
+  const runtimeNotice =
+    agentEvents.findLast(
+      (event) => event.event_type === "run_failed" && event.payload?.uncommitted === true,
+    )?.summary ?? null;
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const draftKey = JSON.stringify([workId, sessionId]);
+  const inputText = drafts[draftKey] ?? "";
+  const setInputText = (text: string) => setDrafts((prev) => ({ ...prev, [draftKey]: text }));
+  const [sendingScopes, setSendingScopes] = useState<string[]>([]);
+  const sending = sendingScopes.includes(draftKey);
+  const [pendingActions, setPendingActions] = useState<Record<string, string>>({});
+  const pendingActionKey = workId ? (pendingActions[workId] ?? null) : null;
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
-  const [coordinate, setCoordinate] = useState<WritingCoordinate | null>(null);
+  const coordinate =
+    useQuery(
+      workFactQuery(channel, workId, ["writing-coordinate", sessionId], getWritingCoordinate),
+    ).data ?? null;
   const [drawerOpen, setDrawerOpen] = useState(true);
   const [compactionExpanded, setCompactionExpanded] = useState(false);
 
   // Work Rename / Create Dialog
   const [workDialogMode, setWorkDialogMode] = useState<"create" | "rename" | null>(null);
   const [workTitleInput, setWorkTitleInput] = useState("");
+  const [renameWorkId, setRenameWorkId] = useState<string | null>(null);
 
   // Provider Health & Settings Dialog
   const [providerHealth, setProviderHealth] = useState<ProviderHealth | null>(null);
@@ -133,33 +178,54 @@ export function WorkspaceChat() {
   const [providerMsg, setProviderMsg] = useState<string | null>(null);
   const [providerBusy, setProviderBusy] = useState(false);
 
-  const channelRef = useRef<Channel | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
 
   const isRunning = agentRunState?.status === "running" && agentRunState?.runtime_live === true;
-  const openQuestionTurn = useMemo(() => {
-    for (let i = messages.length - 1; i >= 0; i -= 1) {
-      const tr = messages[i].turnResult;
-      if (tr?.author_question?.status === "open") return tr;
+  const isCancelling = isRunning && agentRunState?.phase === "cancelling";
+  const streamingText = useMemo(() => {
+    if (!isRunning) return "";
+    const chunks: string[] = [];
+    for (const evt of agentEvents) {
+      if (
+        [
+          "interrupt_requested",
+          "run_completed",
+          "run_cancelled",
+          "run_failed",
+          "awaiting_author",
+        ].includes(evt.event_type)
+      ) {
+        chunks.length = 0;
+      } else if (evt.event_type === "provider_progress" && typeof evt.payload?.delta === "string") {
+        chunks.push(evt.payload.delta);
+      }
     }
-    return null;
-  }, [messages]);
+    return chunks.join("");
+  }, [agentEvents, isRunning]);
+  const latestActivity = agentEvents.findLast((evt) => evt.event_type !== "provider_progress");
+  const openQuestionTurn = useMemo(() => {
+    if (
+      readOnlySession ||
+      agentRunState?.status !== "awaiting_author" ||
+      agentRunState.runtime_live !== true
+    )
+      return null;
+    return (
+      snapshot?.open_author_question_turn_results?.find(
+        (result) =>
+          result.author_question?.status === "open" &&
+          result.author_question.run_id === agentRunState.run_id &&
+          result.author_question.goal_version === agentRunState.goal?.version,
+      ) ?? null
+    );
+  }, [snapshot, agentRunState, readOnlySession]);
+  const canSend =
+    factsReady &&
+    runtimeKnown &&
+    !readOnlySession &&
+    (agentRunState?.status !== "awaiting_author" || openQuestionTurn !== null);
 
   const compactionView = useMemo(() => transcriptCompactionView(agentEvents), [agentEvents]);
-
-  const invalidateWorkQueries = useCallback(
-    (workId: string | null) => {
-      if (!workId) return;
-      void queryClient.invalidateQueries({ queryKey: ["work-toc", workId] });
-      void queryClient.invalidateQueries({ queryKey: ["work-profile", workId] });
-      void queryClient.invalidateQueries({ queryKey: ["work-stats", workId] });
-      void queryClient.invalidateQueries({ queryKey: ["work-characters", workId] });
-      void queryClient.invalidateQueries({ queryKey: ["work-foreshadowing", workId] });
-      void queryClient.invalidateQueries({ queryKey: ["work-rules", workId] });
-      void queryClient.invalidateQueries({ queryKey: ["reading-projection", workId] });
-    },
-    [queryClient],
-  );
 
   const refreshProviderHealth = useCallback(async () => {
     try {
@@ -171,27 +237,24 @@ export function WorkspaceChat() {
   }, []);
 
   const loadWork = useCallback(
-    async (work: WorkDto) => {
-      setActiveWork(work);
-      setContext({ workId: work.id, workTitle: work.title });
-      setAgentRunState(null);
-      setAgentEvents([]);
-      setStreamingText("");
+    async (id: string) => {
+      const request = ++navigation.current;
+      selectWork(id);
       setStatusNotice(null);
 
       try {
-        const snap = await resumeWorkspace(work.id);
-        setSessions(snap.sessions);
-        setActiveSession(snap.active_session);
-        setReadOnlySession(false);
-        setMessages(transcriptToChatMessages(snap.transcript));
-        setTranscriptPage(snap.transcript_page);
-        setPendingAdoptions(snapshotPendingAdoptions<ArtifactAdoptionEntry>(snap));
-      } catch (err) {
-        setStatusNotice(`恢复会话失败：${err instanceof Error ? err.message : String(err)}`);
+        // Navigation only: the server does not read or send a transcript here.
+        const session = await resolveActiveSession(id);
+        if (navigation.current !== request) return;
+        setSelection({ workId: id, sessionId: session.id, aroundTurnId: null });
+        void queryClient.invalidateQueries({ queryKey: ["work-sessions", id] });
+        // Reopening the same scope must not erase its live state.
+        void refreshSessionFacts(queryClient, id);
+      } catch {
+        if (navigation.current === request) setStatusNotice(WORKBENCH.discussionReadFailed);
       }
     },
-    [setContext],
+    [queryClient, selectWork],
   );
 
   // Initial Boot: hydrate provider config & ensure initial work
@@ -201,144 +264,135 @@ export function WorkspaceChat() {
       await loadAndSyncModelProviderState().catch(() => undefined);
       await refreshProviderHealth();
       try {
-        const initial = await ensureInitialWork({ title: "未命名作品" });
-        const all = await listWorks();
+        let all = await queryClient.fetchQuery(worksQuery());
         if (cancelled) return;
-        setWorks(all.length > 0 ? all : [initial]);
-        const target = all[0] ?? initial;
-        await loadWork(target);
-      } catch (err) {
-        if (!cancelled) {
-          setStatusNotice(`初始化作品失败：${err instanceof Error ? err.message : String(err)}`);
+        if (all.length === 0) {
+          await ensureInitialWork({ title: "未命名作品" });
+          all = await reloadWorks(queryClient);
         }
+        if (!cancelled && all[0]) await loadWork(all[0].id);
+      } catch {
+        if (!cancelled) setStatusNotice("暂时无法打开作品，请重新打开创作工作台。");
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [loadWork, refreshProviderHealth]);
+  }, [loadWork, refreshProviderHealth, queryClient]);
 
-  // Connect Phoenix Socket & WorkspaceChannel when activeWork changes
+  // Register consumers before joining. The join is the boundary before the
+  // authoritative read; later committed notifications invalidate that same query.
   useEffect(() => {
-    if (!activeWork) return;
+    if (!workId || !sessionId) return;
+    let current = true;
     const socket = createSocket();
-    socket.onOpen(() => setSocketConnected(true));
-    socket.onClose(() => setSocketConnected(false));
-    socket.onError(() => setSocketConnected(false));
-    socket.connect();
-
-    const ch = joinWorkspace(socket, `workspace:${activeWork.id}`, {
-      work_id: activeWork.id,
-      ...(activeSession?.id ? { session_id: activeSession.id } : {}),
+    const ch = joinWorkspace(socket, `workspace:${workId}`, {
+      work_id: workId,
+      session_id: sessionId,
     });
-
-    const mergeTurnResult = (incoming: WireTurnResult) => {
-      setStreamingText("");
-      setMessages((prev) => {
-        const idx = prev.findIndex(
-          (m) => m.role === "assistant" && m.turnId === incoming.turn_id,
-        );
-        const entry: ChatMessageFromTranscript = {
-          role: "assistant",
-          text: incoming.assistant_message.text,
-          turnId: incoming.turn_id,
-          agentRunId: incoming.agent_run?.run_id ?? null,
-          turnResult: incoming,
-        };
-        if (idx >= 0) {
-          const next = [...prev];
-          next[idx] = entry;
-          return next;
-        }
-        return [...prev, entry];
-      });
-
-      const pending = (incoming.adoption_state?.pending ?? []) as ArtifactAdoptionEntry[];
-      const resolvedIds = new Set(
-        ((incoming.adoption_state?.resolved ?? []) as ArtifactAdoptionEntry[]).map(
-          (e) => e.artifact_id,
-        ),
-      );
-      setPendingAdoptions((prev) => {
-        const kept = prev.filter(
-          (item) =>
-            !resolvedIds.has(item.artifact_id) &&
-            !pending.some((p) => p.artifact_id === item.artifact_id),
-        );
-        return [...kept, ...pending];
-      });
+    const clearChannel = () => {
+      if (!current) return;
+      setConnection(null);
+      setRuntime(null);
     };
+    ch.onClose(clearChannel);
+    ch.onError(clearChannel);
 
-    onAgentEvent(ch, (evt) => {
-      if (evt.event_type === "provider_progress" && typeof evt.payload?.delta === "string") {
-        const delta = evt.payload.delta;
-        setStreamingText((prev) => prev + delta);
-      } else {
-        setAgentEvents((prev) => [...prev.slice(-30), evt]);
-      }
-    });
-
-    onAgentRunState(ch, (state) => {
-      setAgentRunState(state);
-    });
-
-    ch.on("turn_result", (raw: unknown) => {
-      mergeTurnResult(parseIncomingTurnResult(raw));
-    });
-
-    onActionResult(ch, (receipt) => {
-      for (const tr of receipt.turn_results ?? []) {
-        mergeTurnResult(parseIncomingTurnResult(tr));
-      }
-      invalidateWorkQueries(activeWork.id);
-    });
-
-    ch.join()
-      .receive("ok", () => {
-        channelRef.current = ch;
-        setChannel(ch);
-        setSocketConnected(true);
-        void getWritingCoordinate(ch, activeWork.id)
-          .then(setCoordinate)
-          .catch(() => undefined);
-      })
-      .receive("error", () => {
-        setSocketConnected(false);
+    onAgentRuntime(ch, (frame) => {
+      if (!current) return;
+      setRuntime((previous) => {
+        const view = applyAgentRuntimeFrame(previous?.channel === ch ? previous.view : null, frame);
+        return view ? { channel: ch, view } : null;
       });
+    });
+
+    ch.on("agent_control_error", (payload: { reason: string }) => {
+      if (current) {
+        setRuntime(null);
+        setStatusNotice(WORKBENCH.creationControlNotice(payload.reason, "restore"));
+        if (payload.reason === "runtime_lost") void refreshSessionFacts(queryClient, workId);
+      }
+    });
+
+    onSessionFactsChanged(ch, (change) => {
+      if (!current) return;
+      void refreshSessionFacts(queryClient, workId);
+      if (change.kind === "adoption") {
+        void refreshWorkFacts(queryClient, workId);
+      } else if (change.kind === "result" && change.session_id === sessionId) {
+        const filter = { queryKey: ["work-facts", workId, "writing-coordinate", sessionId] };
+        void queryClient.cancelQueries(filter).then(() => queryClient.invalidateQueries(filter));
+      }
+    });
+
+    socket.connect();
+    ch.join()
+      .receive("ok", async (joined: { work_id: string; session_id: string }) => {
+        if (!current || joined.work_id !== workId || joined.session_id !== sessionId) return;
+        const filter = { queryKey: sessionFactsKey(workId) };
+        await queryClient.cancelQueries(filter);
+        await queryClient.invalidateQueries({ ...filter, refetchType: "none" });
+        if (!current || ch.state !== "joined") return;
+        setConnection({ channel: ch, workId, sessionId });
+        void refreshWorkFacts(queryClient, workId);
+      })
+      .receive("error", clearChannel)
+      .receive("timeout", clearChannel);
 
     return () => {
+      current = false;
+      setConnection(null);
       ch.leave();
       socket.disconnect();
-      channelRef.current = null;
-      setChannel(null);
-      setSocketConnected(false);
     };
-  }, [activeWork, activeSession?.id, invalidateWorkQueries, setChannel, setSocketConnected]);
+  }, [workId, sessionId, queryClient, setConnection]);
 
+  const lastMessageId = messages.at(-1)?.interactionId;
+  const searchMessageId = aroundTurnId
+    ? messages.find((message) => message.turnId === aroundTurnId)?.interactionId
+    : undefined;
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages.length, streamingText]);
+    if (searchMessageId) {
+      document.getElementById(`discussion-${searchMessageId}`)?.scrollIntoView({ block: "center" });
+    } else if (!aroundTurnId) {
+      chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [lastMessageId, searchMessageId, aroundTurnId, streamingText]);
 
   // Send / Steer / Answer
-  const handleSend = async () => {
-    const text = inputText.trim();
-    const ch = channelRef.current;
-    if (!text || !ch || !activeWork || !activeSession || readOnlySession || sending) return;
+  const handleSend = async (answer?: {
+    actionId: string;
+    candidateRef?: string | null;
+    text: string;
+  }) => {
+    const text = answer?.text ?? inputText;
+    const ch = channel;
+    if (
+      (!text.trim() && !answer?.candidateRef) ||
+      !ch ||
+      !workId ||
+      !sessionId ||
+      !canSend ||
+      sending ||
+      isCancelling ||
+      (answer && !openQuestionTurn)
+    )
+      return;
 
-    setSending(true);
+    const request = navigation.current;
+    setSendingScopes((prev) => [...prev, draftKey]);
     setStatusNotice(null);
     const turnId = newUserMessageId();
-    setInputText("");
 
     try {
       if (openQuestionTurn?.author_question) {
         const q = openQuestionTurn.author_question;
-        setMessages((prev) => [...prev, { role: "user", text, turnId }]);
-        await sendAuthorAction(ch, {
+        const receipt = await sendAuthorAction(ch, {
           source_turn_ref: q.source_turn_ref,
-          action_id: `reply:${q.question_ref}`,
+          action_id: answer?.actionId ?? `reply:${q.question_ref}`,
           action_type: "author_choice",
           target_ref: q.question_ref,
+          ...(answer?.candidateRef ? { candidate_ref: answer.candidateRef } : {}),
           payload: {
             submission_id: turnId,
             question_ref: q.question_ref,
@@ -347,42 +401,48 @@ export function WorkspaceChat() {
             text,
           },
         });
+        if (!receipt.received || receipt.turn_id !== turnId)
+          throw new Error("unconfirmed author input");
       } else if (isRunning && agentRunState?.run_id) {
-        setMessages((prev) => [...prev, { role: "user", text, turnId }]);
         await sendSteerMessage(
           ch,
           agentRunState.run_id,
           text,
-          activeWork.id,
-          activeSession.id,
+          workId,
+          sessionId,
           turnId,
-          Number(agentRunState.goal?.version ?? 1),
+          agentRunState.goal.version,
         );
       } else {
-        setAgentEvents([]);
-        setStreamingText("");
-        setMessages((prev) => [...prev, { role: "user", text, turnId }]);
-        await sendMessage(ch, text, activeWork.id, activeSession.id, turnId);
+        await sendMessage(ch, text, workId, sessionId, turnId);
       }
+
+      // Do not invent a committed message or discard a draft edited meanwhile.
+      if (!answer)
+        setDrafts((prev) => (prev[draftKey] === text ? { ...prev, [draftKey]: "" } : prev));
     } catch (err) {
-      setStatusNotice(`发送失败：${err instanceof Error ? err.message : String(err)}`);
+      if (navigation.current === request)
+        setStatusNotice(WORKBENCH.creationControlNotice(agentCommandErrorReason(err), "send"));
     } finally {
-      setSending(false);
+      setSendingScopes((prev) => prev.filter((key) => key !== draftKey));
     }
   };
 
   const handleCancel = async () => {
-    const ch = channelRef.current;
-    if (!ch || !agentRunState?.run_id) return;
+    const ch = channel;
+    if (!ch || !agentRunState?.run_id || agentRunState.runtime_live !== true || isCancelling)
+      return;
+    const request = navigation.current;
     try {
       await sendAgentCommand(ch, agentRunState.run_id, "cancel");
     } catch (err) {
-      setStatusNotice(`取消失败：${err instanceof Error ? err.message : String(err)}`);
+      if (navigation.current === request)
+        setStatusNotice(WORKBENCH.creationControlNotice(agentCommandErrorReason(err), "stop"));
     }
   };
 
   const handleCompact = async () => {
-    const ch = channelRef.current;
+    const ch = channel;
     if (!ch || !activeWork || !activeSession) return;
     try {
       const res = await sendAgentCommand(ch, null, "compact", {
@@ -395,154 +455,136 @@ export function WorkspaceChat() {
     }
   };
 
-  const handleAdoption = async (
-    actionType: "accept" | "edit_then_accept" | "discard",
-    turnId: string,
-    artifact: ArtifactAdoptionEntry,
-    editedContent?: string,
-  ) => {
-    const ch = channelRef.current;
-    if (!ch || !activeWork) return;
-    setPendingActionKey(artifact.artifact_id);
+  const handleAdoption = async (action: AdoptionAction, editedContent?: string) => {
+    const ch = channel;
+    if (!ch || !workId || !factsReady || pendingActionKey !== null) return;
+    const request = navigation.current;
+    setPendingActions((prev) => ({ ...prev, [workId]: action.target_ref }));
     setStatusNotice(null);
     try {
       const receipt = await sendAuthorAction(ch, {
-        source_turn_ref: turnId || artifact.source_turn_ref || "",
-        action_id: `${actionType}:${artifact.artifact_id}`,
-        action_type: actionType,
-        target_ref: artifact.artifact_id,
-        ...(editedContent ? { payload: { edited_content: editedContent } } : {}),
+        action_id: action.action_id,
+        action_type: action.action_type,
+        source_turn_ref: action.source_turn_ref,
+        target_ref: action.target_ref,
+        idempotency_key: action.idempotency_key,
+        ...(editedContent !== undefined ? { payload: { edited_content: editedContent } } : {}),
       });
-      if (receipt.action_status === "adopted") {
-        setStatusNotice("已采纳并写入作品档案。");
-        invalidateWorkQueries(activeWork.id);
-        void getWritingCoordinate(ch, activeWork.id).then(setCoordinate).catch(() => undefined);
-      } else if (receipt.action_status === "discarded") {
-        setStatusNotice("已舍弃该候选。");
-      }
-    } catch (err) {
-      setStatusNotice(`操作失败：${err instanceof Error ? err.message : String(err)}`);
+      if (navigation.current !== request) return;
+      if (receipt.action_status === "adopted") setStatusNotice("已采纳并写入作品档案。");
+      else if (receipt.action_status === "discarded") setStatusNotice("已舍弃该候选。");
+      else if (receipt.action_status === "already_resolved")
+        setStatusNotice("该候选已经处理，请查看最新记录。");
+    } catch {
+      if (navigation.current === request)
+        setStatusNotice("暂时无法确认候选是否已处理，请查看最新记录。");
     } finally {
-      setPendingActionKey(null);
+      setPendingActions((prev) => {
+        const next = { ...prev };
+        delete next[workId];
+        return next;
+      });
     }
   };
 
-  // Work CRUD handlers
+  // Work CRUD changes committed facts, then reloads the one works query.
   const handleSubmitWorkDialog = async () => {
     const trimmed = workTitleInput.trim();
     if (!trimmed) return;
+    const request = navigation.current;
     try {
       if (workDialogMode === "create") {
         const created = await createWork({ title: trimmed });
-        const all = await listWorks();
-        setWorks(all);
-        await loadWork(created);
-      } else if (workDialogMode === "rename" && activeWork) {
-        const updated = await renameWork(activeWork.id, {
-          title: trimmed,
-          revision: activeWork.revision,
-        });
-        setActiveWork(updated);
-        setContext({ workTitle: updated.title });
-        setWorks(await listWorks());
+        await reloadWorks(queryClient);
+        if (navigation.current === request) await loadWork(created.id);
+      } else if (workDialogMode === "rename") {
+        const target = works.find((work) => work.id === renameWorkId);
+        if (!target) return;
+        await renameWork(target.id, { title: trimmed, revision: target.revision });
+        await refreshWorkFacts(queryClient, target.id);
       }
       setWorkDialogMode(null);
+      setRenameWorkId(null);
       setWorkTitleInput("");
-    } catch (err) {
-      setStatusNotice(`作品操作失败：${err instanceof Error ? err.message : String(err)}`);
+    } catch {
+      if (navigation.current === request) setStatusNotice("未能完成作品操作，请查看最新作品列表。");
     }
   };
 
   const handleDiscardWork = async (work: WorkDto) => {
+    const request = navigation.current;
     try {
       await discardWork(work.id, { revision: work.revision });
-      const remaining = await listWorks();
+      let remaining = await reloadWorks(queryClient);
       if (remaining.length === 0) {
-        const initial = await ensureInitialWork({ title: "未命名作品" });
-        setWorks([initial]);
-        await loadWork(initial);
-      } else {
-        setWorks(remaining);
-        if (activeWork?.id === work.id) await loadWork(remaining[0]);
+        await ensureInitialWork({ title: "未命名作品" });
+        remaining = await reloadWorks(queryClient);
       }
-    } catch (err) {
-      setStatusNotice(`移除作品失败：${err instanceof Error ? err.message : String(err)}`);
-    }
-  };
-
-  // Session handlers
-  const handleSessionSearch = async (query: string) => {
-    setSessionSearch(query);
-    if (!activeWork) return;
-    try {
-      setSessions(await searchSessions(activeWork.id, query));
-      setSearchHits(query.trim() ? await searchSessionHits(activeWork.id, query) : []);
+      if (navigation.current === request && useAppStore.getState().workId === work.id) {
+        if (remaining[0]) await loadWork(remaining[0].id);
+        else selectWork(null);
+      }
     } catch {
-      // ignore search error
+      if (navigation.current === request) setStatusNotice("未能移除作品，请查看最新作品列表。");
     }
   };
 
-  const handleOpenSession = async (session: WorkSessionDto) => {
-    if (!activeWork) return;
-    const snap = await getSessionSnapshot(activeWork.id, session.id);
-    setActiveSession(snap.session);
-    setReadOnlySession(snap.read_only);
-    setMessages(transcriptToChatMessages(snap.transcript));
-    setTranscriptPage(snap.transcript_page);
-    setPendingAdoptions(snapshotPendingAdoptions<ArtifactAdoptionEntry>(snap));
+  // Session navigation changes selection only. Queries own the corresponding
+  // server data, so a late response cannot overwrite a different selection.
+  const handleSessionSearch = (query: string) => setSessionSearch(query);
+
+  const handleOpenSession = (session: WorkSessionDto) => {
+    if (!workId || session.work_id !== workId) return;
+    navigation.current += 1;
+    setSelection({ workId, sessionId: session.id, aroundTurnId: null });
+    setStatusNotice(null);
+    void refreshSessionFacts(queryClient, workId);
   };
 
-  const handleOpenSearchHit = async (hit: SessionSearchHit) => {
-    if (!activeWork) return;
-    const page = await getSessionTranscriptPage(activeWork.id, hit.session_id, {
-      aroundTurnId: hit.turn_id,
-    });
-    setActiveSession(page.session);
-    setReadOnlySession(page.read_only);
-    setMessages(transcriptToChatMessages(page.transcript));
-    setTranscriptPage(page.transcript_page);
+  const handleOpenSearchHit = (hit: SessionSearchHit) => {
+    if (!workId) return;
+    navigation.current += 1;
+    setSelection({ workId, sessionId: hit.session_id, aroundTurnId: hit.turn_id });
+    setStatusNotice(null);
   };
 
   const handleCreateSession = async () => {
-    if (!activeWork || creatingSession) return;
+    if (!workId || creatingSession) return;
+    const request = ++navigation.current;
     setCreatingSession(true);
     try {
-      const created = await createWorkSession(activeWork.id, { title: WORKBENCH.sessionNewTitle });
-      setActiveSession(created);
-      setReadOnlySession(false);
-      setMessages([]);
-      setTranscriptPage(null);
-      setSessions(await searchSessions(activeWork.id, ""));
+      const created = await createWorkSession(workId, { title: WORKBENCH.sessionNewTitle });
+      void queryClient.invalidateQueries({ queryKey: ["work-sessions", workId] });
+      void refreshSessionFacts(queryClient, workId);
+      if (navigation.current === request) {
+        setSelection({ workId, sessionId: created.id, aroundTurnId: null });
+        setSessionSearch("");
+      }
+    } catch {
+      if (navigation.current === request) setStatusNotice(WORKBENCH.discussionCreateFailed);
     } finally {
       setCreatingSession(false);
     }
   };
 
   const handleArchiveSession = async (session: WorkSessionDto) => {
-    if (!activeWork) return;
-    await archiveWorkSession(activeWork.id, session.id);
-    setSessions(await searchSessions(activeWork.id, sessionSearch));
+    if (!workId || session.work_id !== workId) return;
+    try {
+      await archiveWorkSession(workId, session.id);
+      void queryClient.invalidateQueries({ queryKey: ["work-sessions", workId] });
+      void refreshSessionFacts(queryClient, workId);
+    } catch {
+      setStatusNotice(WORKBENCH.discussionArchiveFailed);
+    }
   };
 
   const handleLoadOlder = async () => {
-    if (!activeWork || !activeSession || !transcriptPage?.before_id || loadingOlder) return;
-    setLoadingOlder(true);
-    try {
-      const older = await getSessionTranscriptPage(activeWork.id, activeSession.id, {
-        beforeId: transcriptPage.before_id,
-      });
-      setMessages((cur) =>
-        prependTranscriptMessages(transcriptToChatMessages(older.transcript), cur),
-      );
-      setTranscriptPage(older.transcript_page);
-    } finally {
-      setLoadingOlder(false);
-    }
+    if (facts.hasNextPage && !facts.isFetching) await facts.fetchNextPage();
   };
 
   // Export handler
   const handleExport = async () => {
-    const ch = channelRef.current;
+    const ch = channel;
     if (!ch || !activeWork) return;
     try {
       const exportDir = await pickExportDirectory();
@@ -647,7 +689,7 @@ export function WorkspaceChat() {
                       className={
                         w.id === activeWork?.id ? styles.workMenuItemActive : styles.workMenuItem
                       }
-                      onSelect={() => void loadWork(w)}
+                      onSelect={() => void loadWork(w.id)}
                     >
                       <span className={styles.workMenuItemTitle}>{w.title}</span>
                     </DropdownMenu.Item>
@@ -656,7 +698,7 @@ export function WorkspaceChat() {
                       className={styles.workMenuIconButton}
                       aria-label={`重命名 ${w.title}`}
                       onClick={() => {
-                        setActiveWork(w);
+                        setRenameWorkId(w.id);
                         setWorkTitleInput(w.title);
                         setWorkDialogMode("rename");
                       }}
@@ -742,11 +784,7 @@ export function WorkspaceChat() {
             <Download size={14} /> 导出
           </button>
 
-          <button
-            type="button"
-            className={styles.readingModeButton}
-            onClick={() => setMode("reading")}
-          >
+          <button type="button" className={styles.readingModeButton} onClick={() => openReading()}>
             <BookOpen size={14} /> 阅读模式
           </button>
 
@@ -774,63 +812,77 @@ export function WorkspaceChat() {
           <div className={styles.chatArea}>
             {readOnlySession && (
               <div className={styles.readOnlySessionBanner}>
-                <div className={styles.readOnlySessionTitle}>正在查看历史会话（只读）</div>
+                <div className={styles.readOnlySessionTitle}>
+                  {aroundTurnId ? WORKBENCH.discussionEarlierReadOnly : "正在查看历史会话（只读）"}
+                </div>
                 <div className={styles.readOnlySessionActions}>
                   <button
                     type="button"
                     className={styles.btnSecondary}
-                    onClick={() => activeWork && void loadWork(activeWork)}
+                    onClick={() => {
+                      if (aroundTurnId && workId && sessionId) {
+                        setSelection({ workId, sessionId, aroundTurnId: null });
+                      } else if (activeWork) void loadWork(activeWork.id);
+                    }}
                   >
-                    返回当前活跃会话
+                    {aroundTurnId ? WORKBENCH.discussionReturnLatest : "返回当前活跃会话"}
                   </button>
                 </div>
               </div>
             )}
 
-            {transcriptPage?.has_more_before && (
+            {facts.hasNextPage && (
               <div className={styles.transcriptHistoryLoader}>
                 <button
                   type="button"
                   className={styles.btnSecondary}
-                  disabled={loadingOlder}
+                  disabled={facts.isFetching}
                   onClick={() => void handleLoadOlder()}
                 >
-                  {loadingOlder ? "加载中..." : "加载更早消息"}
+                  {facts.isFetchingNextPage ? WORKBENCH.discussionLoading : "加载更早消息"}
                 </button>
               </div>
             )}
 
-            {messages.map((msg, idx) => (
+            {sessionId && facts.isError && (
+              <div className={styles.dialogStatus}>{WORKBENCH.discussionReadFailed}</div>
+            )}
+            {sessionId && !facts.data && !facts.isError && (
+              <div className={styles.dialogStatus}>{WORKBENCH.discussionLoading}</div>
+            )}
+
+            {messages.map((msg) => (
               <div
-                key={msg.interactionId ?? `${msg.role}:${msg.turnId ?? idx}`}
+                key={msg.interactionId}
+                id={`discussion-${msg.interactionId}`}
                 className={msg.role === "user" ? styles.userMsg : styles.assistantMsg}
               >
-                <div className={styles.role}>{msg.role === "user" ? "作者" : "创作助手"}</div>
+                <div className={styles.role}>
+                  {msg.role === "user"
+                    ? "作者"
+                    : msg.turnResult?.status === "failed" || msg.turnResult?.status === "cancelled"
+                      ? WORKBENCH.creationSystemNotice
+                      : WORKBENCH.creationAssistantLabel}
+                </div>
                 <div className={styles.text}>
                   <MarkdownText text={msg.text} />
                 </div>
-                {msg.turnResult && (
-                  <TurnAdoptionCards
-                    turnResult={msg.turnResult}
-                    pendingActionKey={pendingActionKey}
-                    readOnly={readOnlySession}
-                    onAccept={(tid, art) => void handleAdoption("accept", tid, art)}
-                    onEditThenAccept={(tid, art, body) =>
-                      void handleAdoption("edit_then_accept", tid, art, body)
-                    }
-                    onDiscard={(tid, art) => void handleAdoption("discard", tid, art)}
-                  />
-                )}
+                <AdoptionCards
+                  entries={adoptionsByInteraction.get(msg.interactionId) ?? []}
+                  pendingActionKey={pendingActionKey}
+                  readOnly={readOnlySession || !factsReady}
+                  onAction={(action, body) => void handleAdoption(action, body)}
+                />
               </div>
             ))}
 
-            {(isRunning || streamingText !== "") && (
+            {!readOnlySession && (isRunning || streamingText !== "") && (
               <div className={styles.assistantMsg}>
-                <div className={styles.role}>创作助手 · 处理中</div>
-                {agentEvents.length > 0 && (
+                <div className={styles.role}>{WORKBENCH.creationWorkingLabel}</div>
+                {latestActivity && (
                   <div className={styles.agenticLoopActivityLine}>
                     <Loader2 size={14} className={styles.spinnerIcon} />
-                    <span>{agentEvents[agentEvents.length - 1]?.summary}</span>
+                    <span>{latestActivity.summary}</span>
                   </div>
                 )}
                 {streamingText && (
@@ -858,7 +910,9 @@ export function WorkspaceChat() {
               />
             )}
 
-            {statusNotice && <div className={styles.dialogStatus}>{statusNotice}</div>}
+            {(statusNotice ?? runtimeNotice) && (
+              <div className={styles.dialogStatus}>{statusNotice ?? runtimeNotice}</div>
+            )}
             <div ref={chatEndRef} />
           </div>
 
@@ -866,26 +920,14 @@ export function WorkspaceChat() {
           {openQuestionTurn && !readOnlySession && (
             <AgentRunAnswerPrompt
               result={openQuestionTurn}
-              disabled={sending}
-              onAnswer={(action, text) => {
-                const ch = channelRef.current;
-                const q = openQuestionTurn.author_question;
-                if (!ch || !q) return;
-                void sendAuthorAction(ch, {
-                  source_turn_ref: q.source_turn_ref,
-                  action_id: action.action_id,
-                  action_type: "author_choice",
-                  target_ref: q.question_ref,
-                  candidate_ref: action.candidate_ref,
-                  payload: {
-                    submission_id: newUserMessageId(),
-                    question_ref: q.question_ref,
-                    expected_goal_version: q.goal_version,
-                    run_id: q.run_id,
-                    text,
-                  },
-                });
-              }}
+              disabled={sending || !canSend}
+              onAnswer={(action, text) =>
+                void handleSend({
+                  actionId: action.action_id,
+                  candidateRef: action.candidate_ref,
+                  text,
+                })
+              }
               onStartNewDiscussion={() => void handleCreateSession()}
               onAbandon={() => void handleCancel()}
             />
@@ -897,13 +939,13 @@ export function WorkspaceChat() {
               <textarea
                 className={styles.inputBox}
                 rows={3}
-                disabled={readOnlySession || !socketConnected}
+                disabled={readOnlySession || !socketConnected || isCancelling}
                 value={inputText}
                 placeholder={
                   openQuestionTurn
                     ? "回复上方问题以继续创作..."
                     : isRunning
-                      ? "输入补充要求以引导当前创作..."
+                      ? WORKBENCH.creationSupplementHint
                       : "告诉助手接下来要规划、起草、修改或查证什么（Enter 发送，Shift+Enter 换行）"
                 }
                 onChange={(e) => setInputText(e.target.value)}
@@ -914,23 +956,26 @@ export function WorkspaceChat() {
                   }
                 }}
               />
-              {isRunning ? (
+              {!readOnlySession && isRunning ? (
                 <button
                   type="button"
                   className={styles.btnDanger}
                   onClick={() => void handleCancel()}
-                  aria-label="停止生成"
+                  aria-label={WORKBENCH.creationStopLabel}
+                  disabled={isCancelling}
                 >
-                  <Square size={14} /> 停止
+                  <Square size={14} />{" "}
+                  {isCancelling ? WORKBENCH.creationStopping : WORKBENCH.creationStop}
                 </button>
               ) : null}
               <button
                 type="button"
                 className={styles.sendBtn}
-                disabled={readOnlySession || !socketConnected || sending || inputText.trim() === ""}
+                disabled={!canSend || sending || isCancelling || inputText.trim() === ""}
                 onClick={() => void handleSend()}
               >
-                <Send size={14} /> {isRunning ? "补充" : "发送"}
+                <Send size={14} />{" "}
+                {isRunning ? WORKBENCH.creationSupplement : WORKBENCH.creationSend}
               </button>
             </div>
           </div>
@@ -941,9 +986,10 @@ export function WorkspaceChat() {
             channel={channel}
             workId={activeWork?.id ?? null}
             pendingAdoptions={pendingAdoptions}
+            adoptionReady={factsReady}
+            pendingActionKey={pendingActionKey}
             onClose={() => setDrawerOpen(false)}
-            onAcceptArtifact={(tid, art) => void handleAdoption("accept", tid, art)}
-            onDiscardArtifact={(tid, art) => void handleAdoption("discard", tid, art)}
+            onAdoption={(action, body) => void handleAdoption(action, body)}
           />
         )}
       </div>

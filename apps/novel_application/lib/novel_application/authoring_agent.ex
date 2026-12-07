@@ -4,23 +4,22 @@ defmodule NovelApplication.AuthoringAgent do
 
   每轮对话启动一个受 `NovelApplication.AgentRunSupervisor` 监督的 GenServer：
   1. 从 `SessionHistory` 加载会话级 canonical 历史 + 最小可信底座 + 本轮作者原话；
-  2. 在有界步数内循环调用 `NovelAgent.Provider.Gateway.execute/4`；
+  2. 在有界步数内派发单个受监督、与本运行链接的 Provider Task，控制进程不等待 I/O；
   3. 原生执行模型返回的 tool_calls（只读探索 / 暂定提案 / 向作者提问）；
   4. 实时通过 `AgentEventRegistry` 推送 `%AgentEvent{}` 与 `agent_run_state`；
-  5. 终态或等待作者时落库 canonical 历史与 `TurnResult` 并广播给前端。
+  5. 在真实输入、闭合工具交换、等待作者及终态边界提交事实；提交后广播。
   """
 
   use GenServer, restart: :temporary
 
   require NovelTelemetry.LogEmit, as: LogEmit
 
-  alias NovelAgent.Provider.{CancellationToken, Gateway, InferenceParams}
+  alias NovelAgent.Provider.{CancellationToken, Execution, InferenceParams}
   alias NovelApplication.AuthorVisible.Presenter
   alias NovelApplication.{AgentTools, SessionHistory, WorkSessionService}
   alias NovelCommon.Contracts.AgentEvent
   alias NovelCommon.RequestIR
   alias NovelFoundation.ID
-  alias NovelPersistence.InteractionRepo
 
   @default_max_steps 8
   @awaiting_author_timeout_ms 30 * 60 * 1_000
@@ -32,7 +31,7 @@ defmodule NovelApplication.AuthoringAgent do
     :turn_id,
     :goal_text,
     :max_steps,
-    :cancel_token,
+    :execution,
     :open_question,
     :last_turn_result,
     goal_version: 1,
@@ -40,16 +39,14 @@ defmodule NovelApplication.AuthoringAgent do
     phase: "thinking",
     step_count: 0,
     event_seq: 0,
+    state_sequence: 0,
     events: [],
-    history_messages: [],
-    new_messages: [],
-    artifacts: [],
-    steer_queue: []
+    artifacts: []
   ]
 
   # ── Public API ────────────────────────────────────────────────
 
-  @doc "订阅指定作品的实时运行事件（`:agent_event` / `:agent_run_state` / `:turn_result`）。"
+  @doc "订阅指定作品的实时运行事件与已提交事实变化（`:agent_event` / `:agent_run_state` / `:turn_result` / `:session_facts_changed`）。"
   @spec subscribe(String.t()) :: {:ok, pid()} | {:error, term()}
   def subscribe(work_id) when is_binary(work_id) do
     Registry.register(NovelApplication.AgentEventRegistry, {:workspace, work_id}, [])
@@ -59,22 +56,12 @@ defmodule NovelApplication.AuthoringAgent do
   @spec start_turn(map()) :: {:ok, map()} | {:error, term()}
   def start_turn(params) when is_map(params) do
     work_id = field(params, :work_id)
-    text = String.trim(to_string(field(params, :text) || ""))
+    text = to_string(field(params, :text) || "")
     turn_id = field(params, :turn_id) || ID.unique("turn")
-    sync? = field(params, :sync) == true
 
     with true <- (is_binary(work_id) and work_id != "") || {:error, :work_id_required},
-         true <- text != "" || {:error, :empty_message},
+         true <- String.trim(text) != "" || {:error, :empty_message},
          {:ok, session_id} <- resolve_session_id(work_id, field(params, :session_id)) do
-      {:ok, _} =
-        InteractionRepo.record_user_message(%{
-          work_id: work_id,
-          session_id: session_id,
-          turn_id: turn_id,
-          text: text,
-          metadata: %{}
-        })
-
       run_id = ID.unique("run")
 
       max_steps =
@@ -91,126 +78,71 @@ defmodule NovelApplication.AuthoringAgent do
         max_steps: max_steps
       }
 
-      if sync? do
-        run_synchronously(init_args)
-      else
-        case DynamicSupervisor.start_child(
-               NovelApplication.AgentRunSupervisor,
-               {__MODULE__, init_args}
-             ) do
-          {:ok, pid} ->
-            state = GenServer.call(pid, :begin)
+      case DynamicSupervisor.start_child(
+             NovelApplication.AgentRunSupervisor,
+             {__MODULE__, init_args}
+           ) do
+        {:ok, pid} ->
+          state = GenServer.call(pid, :begin)
 
-            {:ok,
-             %{run_id: run_id, turn_id: turn_id, session_id: session_id, agent_run_state: state}}
+          {:ok,
+           %{run_id: run_id, turn_id: turn_id, session_id: session_id, agent_run_state: state}}
 
-          {:error, reason} ->
-            {:error, reason}
-        end
+        {:error, {:already_started, _pid}} ->
+          {:error, :session_busy}
+
+        {:error, reason} ->
+          {:error, reason}
       end
     end
   end
 
   @doc "回复处于 awaiting_author 状态的提问。"
-  @spec answer_question(String.t(), map()) :: {:ok, map()} | {:error, term()}
-  def answer_question(run_id, answer) when is_binary(run_id) and is_map(answer) do
-    case lookup_pid(run_id) do
-      {:ok, pid} -> GenServer.call(pid, {:answer_question, answer}, 30_000)
-      :error -> {:error, :not_found}
-    end
-  end
+  def answer_question(run_id, answer, scope) when is_binary(run_id) and is_map(answer),
+    do: command(run_id, scope, {:answer_question, answer}, 30_000)
 
   @doc "向运行中的 Agent 注入作者补充引导。"
-  @spec steer(String.t(), String.t(), map()) :: {:ok, map()} | {:error, term()}
-  def steer(run_id, text, opts \\ %{}) when is_binary(run_id) and is_binary(text) do
-    trimmed = String.trim(text)
+  def steer(run_id, text, opts, scope) when is_binary(run_id) and is_binary(text) do
+    if String.trim(text) == "",
+      do: {:error, :steer_requires_text},
+      else: command(run_id, scope, {:steer, text, opts}, 10_000)
+  end
 
-    if trimmed == "" do
-      {:error, :steer_requires_text}
-    else
-      case lookup_pid(run_id) do
-        {:ok, pid} -> GenServer.call(pid, {:steer, trimmed, opts}, 10_000)
-        :error -> {:error, :not_found}
-      end
+  @doc "接受取消意图，不把接收命令冒充已经退出。"
+  def cancel(run_id, scope) when is_binary(run_id),
+    do: command(run_id, scope, :cancel, 10_000)
+
+  @doc "唯一会话所有者；以现 Registry 注册事实确定身份，不扫描运行列表。"
+  def runtime_owner({work_id, session_id} = scope)
+      when is_binary(work_id) and is_binary(session_id) do
+    case Registry.lookup(NovelApplication.AgentRunRegistry, scope) do
+      [{pid, run_id}] -> if Process.alive?(pid), do: {pid, run_id}
+      [] -> nil
     end
   end
 
-  @doc "取消正在运行的 Agent。"
-  @spec cancel(String.t()) :: {:ok, map()} | {:error, term()}
-  def cancel(run_id) when is_binary(run_id) do
-    case lookup_pid(run_id) do
-      {:ok, pid} -> GenServer.call(pid, :cancel, 10_000)
-      :error -> {:error, :not_found}
-    end
-  end
-
-  @doc "显式压缩当前会话的 canonical 历史。"
-  @spec compact_session(String.t(), String.t()) :: {:ok, map()}
-  def compact_session(work_id, session_id) when is_binary(work_id) and is_binary(session_id) do
-    existing = SessionHistory.load_messages(work_id, session_id)
-    {compacted?, _all, added} = SessionHistory.maybe_compact(existing, force: true)
-
-    if compacted? and added != [] do
-      run_id = ID.unique("compact")
-
-      {:ok, _} =
-        SessionHistory.persist_messages(
-          %{work_id: work_id, session_id: session_id, run_id: run_id, parent_turn_ref: run_id},
-          added,
-          %{kind: "manual_compaction"}
-        )
-    end
-
-    {:ok, %{compacted: compacted?, added_checkpoints: length(added)}}
-  end
-
-  @doc "查询指定作品/会话下当前活跃的 Agent 运行状态。"
-  @spec active_run_state(String.t(), String.t() | nil) :: map() | nil
-  def active_run_state(work_id, session_id \\ nil) when is_binary(work_id) do
-    NovelApplication.AgentRunRegistry
-    |> Registry.select([{{:"$1", :"$2", :"$3"}, [], [{{:"$1", :"$2", :"$3"}}]}])
-    |> Enum.find_value(fn {_run_id, pid, meta} ->
-      if is_map(meta) and meta[:work_id] == work_id and
-           (is_nil(session_id) or meta[:session_id] == session_id) and Process.alive?(pid) do
-        try do
-          GenServer.call(pid, :snapshot, 2_000)
-        catch
-          :exit, _ -> nil
-        end
-      end
-    end)
-  end
-
-  @doc "断线补拉某 run 指定 sequence 之后的作者可见事件。"
-  @spec events_since(String.t(), non_neg_integer()) :: [map()]
-  def events_since(run_id, since_seq) when is_binary(run_id) do
-    case lookup_pid(run_id) do
-      {:ok, pid} ->
-        try do
-          GenServer.call(pid, {:events_since, since_seq}, 2_000)
-        catch
-          :exit, _ -> []
-        end
-
-      :error ->
-        []
-    end
-  end
+  @doc "对已定位的所有者，在同一处理边界读取状态与已发生的有序活动。"
+  def runtime_snapshot(pid) when is_pid(pid), do: call_owner(pid, :runtime_snapshot, 2_000)
 
   # ── GenServer Lifecycle ───────────────────────────────────────
 
   def start_link(init_args) do
     via =
       {:via, Registry,
-       {NovelApplication.AgentRunRegistry, init_args.run_id,
-        %{work_id: init_args.work_id, session_id: init_args.session_id}}}
+       {NovelApplication.AgentRunRegistry, {init_args.work_id, init_args.session_id},
+        init_args.run_id}}
 
     GenServer.start_link(__MODULE__, init_args, name: via)
   end
 
   @impl true
   def init(args) do
-    {:ok, build_initial_state(args)}
+    Process.flag(:trap_exit, true)
+
+    case build_initial_state(args) do
+      {:ok, state} -> {:ok, state}
+      {:error, reason} -> {:stop, reason}
+    end
   end
 
   @impl true
@@ -219,37 +151,96 @@ defmodule NovelApplication.AuthoringAgent do
     {:reply, run_state_dto(state), state}
   end
 
-  def handle_call(:snapshot, _from, state), do: {:reply, run_state_dto(state), state}
+  def handle_call(:runtime_snapshot, _from, state) do
+    events = state.events |> Enum.reverse() |> Enum.map(&serialize_event(&1, state))
+    {:reply, %{state: run_state_dto(state), events: events}, state}
+  end
 
-  def handle_call({:events_since, since_seq}, _from, state) do
-    filtered =
-      state.events
-      |> Enum.filter(&(&1.sequence > since_seq))
-      |> Enum.map(&serialize_event/1)
+  # An actually selected replacement is committed in the same owner mailbox
+  # as author input/cancellation, never by a stale worker snapshot.
+  def handle_call(
+        {:adopt_checkpoint, tail, message},
+        {pid, _},
+        %{phase: "calling_model", execution: %{task: %Task{pid: pid}}} = state
+      ) do
+    scope = Map.put(run_scope(state), :expected_sequence, tail)
 
-    {:reply, filtered, state}
+    case SessionHistory.persist_messages(scope, [message], %{status: state.status}) do
+      {:ok, 1} = result ->
+        [block] = message.blocks
+
+        payload = %{
+          covered_counts: %{
+            tool_exchanges: length(block.covers.call_ids),
+            scope_updates: 0,
+            discussion_messages: 0
+          },
+          sources: ["已查阅的创作资料"]
+        }
+
+        {:reply, result, emit_event(state, :checkpoint_created, "已整理较早的创作记录。", payload)}
+
+      {:error, reason} ->
+        {:reply, {:error, reason}, state}
+    end
+  end
+
+  def handle_call({:adopt_checkpoint, _tail, _message}, _from, state),
+    do: {:reply, {:error, :cancelled}, state}
+
+  def handle_call(:cancel, _from, %{phase: "cancelling"} = state),
+    do: {:reply, {:ok, run_state_dto(state)}, state}
+
+  def handle_call(:cancel, _from, %{execution: %{token: token}} = state) do
+    :ok = CancellationToken.cancel(token, :author_cancelled)
+
+    LogEmit.emit(:authoring_agent, :interrupt, :done, %{
+      run_id: state.run_id,
+      reason: "author_cancelled"
+    })
+
+    next =
+      %{state | phase: "cancelling"}
+      |> emit_event(:interrupt_requested, "正在停止本轮创作。", %{reason: "author_cancelled"})
+      |> broadcast_run_state()
+
+    {:reply, {:ok, run_state_dto(next)}, next}
   end
 
   def handle_call(:cancel, _from, state) do
-    CancellationToken.cancel(state.cancel_token, :author_cancelled)
-    state = finalize_cancelled(state)
-    {:stop, :normal, {:ok, run_state_dto(state)}, state}
+    next = finalize_cancelled(state, :author_cancelled)
+    {:stop, :normal, {:ok, run_state_dto(next)}, next}
   end
 
-  def handle_call({:steer, text, _opts}, _from, %{status: "running"} = state) do
-    state = %{
-      state
-      | steer_queue: state.steer_queue ++ [text],
-        goal_version: state.goal_version + 1
-    }
+  def handle_call({:steer, text, opts}, _from, %{status: "running", phase: phase} = state)
+      when phase != "cancelling" do
+    turn_id = field(opts, :turn_id) || ID.unique("turn")
 
-    {:reply,
-     {:ok,
-      %{
-        run_id: state.run_id,
-        goal_version: state.goal_version,
-        agent_run_state: run_state_dto(state)
-      }}, state}
+    # A submitted version describes the target the author was looking at.
+    # Persist the actual new input before interrupting that target.
+    case field(opts, :expected_goal_version) do
+      version when version == state.goal_version ->
+        next = %{state | goal_text: text, goal_version: state.goal_version + 1}
+
+        case persist_author(next, [author_message(text, turn_id)], turn_id, text) do
+          {:ok, _} ->
+            next = steer_execution(next)
+
+            {:reply,
+             {:ok,
+              %{
+                run_id: next.run_id,
+                goal_version: next.goal_version,
+                agent_run_state: run_state_dto(next)
+              }}, next}
+
+          {:error, reason} ->
+            {:reply, {:error, reason}, state}
+        end
+
+      _ ->
+        {:reply, {:error, :goal_version_changed}, state}
+    end
   end
 
   def handle_call({:steer, _text, _opts}, _from, state) do
@@ -258,49 +249,44 @@ defmodule NovelApplication.AuthoringAgent do
 
   def handle_call({:answer_question, answer}, _from, %{status: "awaiting_author"} = state) do
     reply_text =
-      String.trim(
-        to_string(
-          field(answer, :text) ||
-            field(answer, :candidate_ref) ||
-            get_in(answer, ["payload", "text"]) ||
-            ""
-        )
+      to_string(
+        field(answer, :text) ||
+          field(answer, :candidate_ref) ||
+          get_in(answer, ["payload", "text"]) ||
+          ""
       )
 
-    if reply_text == "" do
-      {:reply, {:error, :answer_text_required}, state}
-    else
-      reply_turn_id = field(answer, :turn_id) || ID.unique("turn")
+    cond do
+      not valid_question_answer?(state, answer) ->
+        {:reply, {:error, :question_changed}, state}
 
-      {:ok, _} =
-        InteractionRepo.record_user_message(%{
-          work_id: state.work_id,
-          session_id: state.session_id,
-          turn_id: reply_turn_id,
-          text: reply_text,
-          metadata: %{"agent_run_id" => state.run_id}
-        })
+      String.trim(reply_text) == "" ->
+        {:reply, {:error, :answer_text_required}, state}
 
-      user_msg =
-        RequestIR.message(:user, :author, [RequestIR.text_block(reply_text)], %{
-          source_refs: [%{ref: "author_answer:#{reply_turn_id}"}]
-        })
+      true ->
+        turn_id = field(answer, :turn_id) || ID.unique("turn")
 
-      state =
-        %{
+        next = %{
           state
           | status: "running",
             phase: "thinking",
             open_question: nil,
-            goal_version: state.goal_version + 1,
-            history_messages: state.history_messages ++ [user_msg],
-            new_messages: state.new_messages ++ [user_msg]
+            goal_version: state.goal_version + 1
         }
-        |> emit_event(:run_resumed, "已收到作者答复，继续创作。")
-        |> broadcast_run_state()
 
-      send(self(), :execute_step)
-      {:reply, {:ok, %{run_id: state.run_id, agent_run_state: run_state_dto(state)}}, state}
+        case persist_author(next, [author_message(reply_text, turn_id)], turn_id, reply_text) do
+          {:ok, _} ->
+            next =
+              next
+              |> emit_event(:run_resumed, "已收到作者答复，继续创作。")
+              |> broadcast_run_state()
+
+            send(self(), :execute_step)
+            {:reply, {:ok, %{run_id: next.run_id, agent_run_state: run_state_dto(next)}}, next}
+
+          {:error, reason} ->
+            {:reply, {:error, reason}, state}
+        end
     end
   end
 
@@ -308,172 +294,214 @@ defmodule NovelApplication.AuthoringAgent do
     {:reply, {:error, :not_awaiting_author}, state}
   end
 
+  # Only the run owner receives control commands and adopts results.
+  # The linked Task owns physical execution; its monitor is the exit authority.
   @impl true
-  def handle_info(:execute_step, %{status: "running"} = state) do
-    case step_once(state) do
-      {:continue, next_state} ->
-        send(self(), :execute_step)
-        {:noreply, next_state}
-
-      {:awaiting_author, next_state} ->
-        {:noreply, next_state, @awaiting_author_timeout_ms}
-
-      {:done, next_state} ->
-        {:stop, :normal, next_state}
+  def handle_info(:execute_step, %{status: "running", execution: nil} = state) do
+    if state.step_count >= state.max_steps do
+      {:stop, :normal, finalize_completed(state, "本轮先处理到这里。你可以继续提出创作要求。")}
+    else
+      {:noreply, start_execution(state)}
     end
   end
 
   def handle_info(:execute_step, state), do: {:noreply, state}
 
+  def handle_info(
+        {:provider_progress, pid, delta},
+        %{execution: %{task: %Task{pid: pid}}, phase: "calling_model"} = state
+      ) do
+    {:noreply, emit_event(state, :provider_progress, "正在生成回复", %{delta: delta})}
+  end
+
+  # A previously dispatched chunk may arrive after the author interrupted its execution.
+  def handle_info({:provider_progress, _pid, _delta}, state), do: {:noreply, state}
+
+  def handle_info({ref, result}, %{execution: %{task: %Task{ref: ref}} = execution} = state) do
+    {:noreply, %{state | execution: %{execution | result: result}}}
+  end
+
+  def handle_info(
+        {:DOWN, ref, :process, pid, reason},
+        %{execution: %{task: %Task{ref: ref, pid: pid}, token: token, result: result}} = state
+      ) do
+    GenServer.stop(token)
+    next = %{state | execution: nil}
+
+    if reason == :normal and result != nil do
+      next |> consume_execution(result) |> continue_run()
+    else
+      {:stop, :normal, finalize_failed(next, {:execution_exit, reason})}
+    end
+  end
+
+  # Task EXIT and DOWN refer to the same process. Only DOWN resolves execution.
+  # The linked token is distinct: losing it while a request is live is a real failure.
+  def handle_info({:EXIT, token, reason}, %{execution: %{token: token, task: task}} = state) do
+    Task.shutdown(task, :brutal_kill)
+
+    {:stop, :normal,
+     finalize_failed(%{state | execution: nil}, {:cancellation_token_exit, reason})}
+  end
+
+  def handle_info({:EXIT, _pid, _reason}, state), do: {:noreply, state}
+
   def handle_info(:timeout, %{status: "awaiting_author"} = state) do
-    {:stop, :normal, finalize_cancelled(state)}
+    {:stop, :normal, finalize_cancelled(state, :awaiting_author_timeout)}
   end
 
-  # ── Synchronous Execution Path (Tests) ────────────────────────
-
-  defp run_synchronously(args) do
-    state = build_initial_state(args)
-
-    final_state =
-      Stream.iterate({:continue, state}, fn
-        {:continue, s} -> step_once(s)
-        other -> other
-      end)
-      |> Enum.find(fn {tag, _} -> tag != :continue end)
-      |> elem(1)
-
-    {:ok,
-     %{
-       run_id: final_state.run_id,
-       turn_id: final_state.turn_id,
-       session_id: final_state.session_id,
-       agent_run_state: run_state_dto(final_state),
-       turn_result: final_state.last_turn_result
-     }}
+  @impl true
+  def terminate(_reason, %{execution: %{task: task, token: token}}) do
+    CancellationToken.cancel(token, :owner_stopped)
+    Task.shutdown(task, :brutal_kill)
+    if Process.alive?(token), do: GenServer.stop(token)
+    :ok
   end
+
+  def terminate(_reason, _state), do: :ok
+
+  defp continue_run({:continue, state}) do
+    send(self(), :execute_step)
+    {:noreply, state}
+  end
+
+  defp continue_run({:awaiting_author, state}),
+    do: {:noreply, state, @awaiting_author_timeout_ms}
+
+  defp continue_run({:done, state}), do: {:stop, :normal, state}
 
   # ── Core Native Tool-Calling Loop ─────────────────────────────
 
   defp build_initial_state(args) do
-    existing = SessionHistory.load_messages(args.work_id, args.session_id)
-    base_msgs = SessionHistory.minimal_base_messages(args.work_id, args.turn_id)
-
-    user_msg =
-      RequestIR.message(:user, :author, [RequestIR.text_block(args.text)], %{
-        source_refs: [%{ref: "author_input:#{args.turn_id}"}]
-      })
-
-    initial_new = base_msgs ++ [user_msg]
-    all_messages = existing ++ initial_new
-
-    {:ok, cancel_token} = CancellationToken.start_link(%{run_id: args.run_id})
-
-    %__MODULE__{
+    state = %__MODULE__{
       run_id: args.run_id,
       work_id: args.work_id,
       session_id: args.session_id,
       turn_id: args.turn_id,
       goal_text: args.text,
-      max_steps: args.max_steps,
-      cancel_token: cancel_token,
-      history_messages: all_messages,
-      new_messages: initial_new
+      max_steps: args.max_steps
     }
-    |> emit_event(:run_started, "开始处理本轮创作请求。")
+
+    messages =
+      SessionHistory.minimal_base_messages(args.work_id, args.turn_id) ++
+        [author_message(args.text, args.turn_id)]
+
+    with {:ok, _} <- persist_author(state, messages, args.turn_id, args.text) do
+      {:ok,
+       state
+       |> emit_event(:run_started, "正在根据你的要求开展本轮创作。")
+       |> broadcast_run_state()}
+    end
+  end
+
+  defp start_execution(state) do
+    owner = self()
+    scope = run_scope(state)
+    {:ok, token} = CancellationToken.start_link(%{run_id: state.run_id})
+
+    task =
+      Task.Supervisor.async(NovelApplication.BackgroundTaskSupervisor, fn ->
+        messages = SessionHistory.load_messages(scope.work_id, scope.session_id)
+        ir = SessionHistory.build_request_ir(scope, messages, AgentTools.specs())
+        call_provider(ir, scope, token, owner)
+      end)
+
+    %{
+      state
+      | execution: %{task: task, token: token, result: nil},
+        step_count: state.step_count + 1,
+        phase: "calling_model"
+    }
     |> broadcast_run_state()
   end
 
-  defp step_once(state) do
-    cond do
-      cancelled?(state) ->
-        {:done, finalize_cancelled(state)}
+  defp steer_execution(%{execution: %{token: token}, phase: phase} = state) do
+    if phase != "steering", do: CancellationToken.cancel(token, :author_steer)
 
-      state.step_count >= state.max_steps ->
-        {:done, finalize_completed(state, "已达到本轮最大工具步数，以上为当前阶段的全部候选与进展。")}
+    LogEmit.emit(:authoring_agent, :interrupt, :done, %{
+      run_id: state.run_id,
+      reason: "author_steer",
+      goal_version: state.goal_version
+    })
 
-      true ->
-        state = drain_steer_queue(state)
-        state = maybe_auto_compact(state)
-        state = %{state | step_count: state.step_count + 1, phase: "calling_model"}
-
-        run_scope = %{
-          run_id: state.run_id,
-          workspace_id: state.work_id,
-          work_id: state.work_id,
-          session_id: state.session_id,
-          parent_turn_ref: state.turn_id
-        }
-
-        ir =
-          SessionHistory.build_request_ir(run_scope, state.history_messages, AgentTools.specs())
-
-        with {:ok, prepared} <- RequestIR.select_supply(ir),
-             {:ok, %{result: result, provider_run: provider_run}} <-
-               call_provider(prepared, state) do
-          handle_model_result(state, result, provider_run)
-        else
-          {:error, %{error: err}} ->
-            {:done, finalize_failed(state, err)}
-
-          {:error, reason} ->
-            {:done, finalize_failed(state, reason)}
-        end
-    end
+    %{state | phase: "steering"}
+    |> emit_event(:interrupt_requested, "已收到你的补充要求，正在调整这轮创作。", %{
+      reason: "author_steer",
+      goal_version: state.goal_version
+    })
+    |> broadcast_run_state()
   end
 
-  defp call_provider(prepared_ir, state) do
-    run_id = state.run_id
-    work_id = state.work_id
+  defp steer_execution(state) do
+    %{state | phase: "thinking"}
+    |> emit_event(:interrupt_requested, "已收到你的补充要求，将按新的要求继续。", %{
+      reason: "author_steer",
+      goal_version: state.goal_version
+    })
+    |> broadcast_run_state()
+  end
 
-    event_sink = fn provider_event ->
-      case provider_event do
-        %{event_type: :content_delta, payload: %{delta: delta}}
-        when is_binary(delta) and delta != "" ->
-          broadcast(
-            work_id,
-            {:agent_event,
-             %{
-               event_id: ID.unique("evt"),
-               run_id: run_id,
-               run_ref: run_id,
-               sequence: state.event_seq + 1,
-               event_type: "provider_progress",
-               visibility: "author",
-               summary: "正在生成回复",
-               payload: %{delta: delta}
-             }}
-          )
+  defp consume_execution(%{phase: "cancelling"} = state, _result),
+    do: {:done, finalize_cancelled(state, :author_cancelled)}
 
-        _ ->
-          :ok
-      end
+  defp consume_execution(%{phase: "steering"} = state, _result) do
+    {:continue,
+     %{state | phase: "thinking"}
+     |> emit_event(:run_resumed, "正在按你补充的要求继续创作。")
+     |> broadcast_run_state()}
+  end
+
+  defp consume_execution(state, {:ok, %{result: result, provider_run: provider_run}}),
+    do: handle_model_result(state, result, provider_run)
+
+  defp consume_execution(state, {:error, %{provider_run: %{status: :cancelled}}}),
+    do: {:done, finalize_cancelled(state, :cancelled)}
+
+  defp consume_execution(state, {:error, %{error: reason}}),
+    do: {:done, finalize_failed(state, reason)}
+
+  defp call_provider(ir, scope, token, owner) do
+    worker = self()
+
+    event_sink = fn
+      %{event_type: :content_delta, payload: %{delta: delta}}
+      when is_binary(delta) and delta != "" ->
+        send(owner, {:provider_progress, worker, delta})
+
+      _ ->
+        :ok
     end
 
-    Gateway.execute(
-      prepared_ir,
-      nil,
-      InferenceParams.new(),
+    adopt = fn tail, message ->
+      GenServer.call(owner, {:adopt_checkpoint, tail, message}, :infinity)
+    end
+
+    Execution.execute(
+      ir,
+      params: InferenceParams.new(),
+      request_preparation: fn source, prepared ->
+        SessionHistory.prepare_execution(source, prepared, adopt)
+      end,
       purpose: :conversation,
-      owner_refs: %{work_id: work_id, session_id: state.session_id, run_id: run_id},
+      owner_refs: Map.take(scope, [:work_id, :session_id, :run_id]),
       event_sink: event_sink,
-      cancellation_token: state.cancel_token
+      cancellation_token: token
     )
   end
 
   defp handle_model_result(state, result, provider_run) do
-    content = String.trim(to_string(result.content || ""))
+    content = to_string(result.content || "")
     tool_calls = List.wrap(result.tool_calls)
 
     if tool_calls == [] do
       assistant_msg =
-        if content == "" do
+        if String.trim(content) == "" do
           nil
         else
           RequestIR.message(:assistant, :model, [RequestIR.text_block(content)])
         end
 
-      state = append_canonical(state, List.wrap(assistant_msg))
-      {:done, finalize_completed(state, content)}
+      {:done, finalize_completed(state, content, List.wrap(assistant_msg))}
     else
       execute_tool_calls(state, content, tool_calls, provider_run)
     end
@@ -519,19 +547,21 @@ defmodule NovelApplication.AuthoringAgent do
 
     tool_msg = RequestIR.message(:tool, :tool_result, obs_blocks)
 
-    state =
-      state
-      |> append_canonical([assistant_msg, tool_msg])
-      |> Map.update!(:artifacts, &(&1 ++ artifacts))
+    next = %{state | artifacts: state.artifacts ++ artifacts}
+    messages = [assistant_msg, tool_msg]
 
     if question do
-      {:awaiting_author, pause_for_author_question(state, question, provider_run)}
+      paused = pause_for_author_question(next, question, provider_run, messages)
+      if paused.status == "awaiting_author", do: {:awaiting_author, paused}, else: {:done, paused}
     else
-      {:continue, broadcast_run_state(%{state | phase: "thinking"})}
+      case persist_facts(next, messages) do
+        {:ok, _} -> {:continue, broadcast_run_state(%{next | phase: "thinking"})}
+        {:error, reason} -> {:done, persistence_failed(state, reason)}
+      end
     end
   end
 
-  defp pause_for_author_question(state, question, provider_run) do
+  defp pause_for_author_question(state, question, provider_run, messages) do
     question_ref = ID.unique("q")
     provider_call_ref = (provider_run && provider_run.provider_call_ref) || ID.unique("call")
 
@@ -558,25 +588,19 @@ defmodule NovelApplication.AuthoringAgent do
         runtime_live: true
       })
 
-    persist_progress(state, turn_result)
-
-    %{
-      state
-      | status: "awaiting_author",
-        phase: "awaiting_author",
-        open_question: author_question,
-        last_turn_result: turn_result,
-        new_messages: []
-    }
-    |> emit_event(:awaiting_author, "等待作者确认方向。")
-    |> broadcast_turn_result(turn_result)
-    |> broadcast_run_state()
+    persist_transition(
+      %{state | open_question: author_question},
+      turn_result,
+      messages,
+      :awaiting_author,
+      "等待作者确认方向。"
+    )
   end
 
-  defp finalize_completed(state, assistant_text) do
+  defp finalize_completed(state, assistant_text, messages \\ []) do
     text =
       cond do
-        assistant_text != "" -> assistant_text
+        String.trim(assistant_text) != "" -> assistant_text
         state.artifacts != [] -> "已生成 #{length(state.artifacts)} 项待采纳候选，请查看并决定是否采纳。"
         true -> "本轮处理已完成。"
       end
@@ -590,42 +614,22 @@ defmodule NovelApplication.AuthoringAgent do
         runtime_live: false
       })
 
-    persist_progress(state, turn_result)
-
-    %{
-      state
-      | status: "completed",
-        phase: "completed",
-        last_turn_result: turn_result,
-        new_messages: []
-    }
-    |> emit_event(:run_completed, "本轮创作已完成。")
-    |> broadcast_turn_result(turn_result)
-    |> broadcast_run_state()
+    persist_transition(state, turn_result, messages, :run_completed, "本轮创作已结束。")
   end
 
-  defp finalize_cancelled(state) do
+  defp finalize_cancelled(state, reason) do
+    text = Presenter.error_message(reason)
+
     turn_result =
       build_turn_result(state, %{
         status: "cancelled",
         phase: "cancelled",
-        assistant_text: "本轮创作已取消。",
+        assistant_text: text,
         available_actions: build_adoption_actions(state),
         runtime_live: false
       })
 
-    persist_progress(state, turn_result)
-
-    %{
-      state
-      | status: "cancelled",
-        phase: "cancelled",
-        last_turn_result: turn_result,
-        new_messages: []
-    }
-    |> emit_event(:run_cancelled, "本轮创作已取消。")
-    |> broadcast_turn_result(turn_result)
-    |> broadcast_run_state()
+    persist_transition(state, turn_result, [], :run_cancelled, text)
   end
 
   defp finalize_failed(state, reason) do
@@ -635,49 +639,121 @@ defmodule NovelApplication.AuthoringAgent do
       reason: inspect(reason)
     })
 
+    text = Presenter.error_message(reason)
+
     turn_result =
       build_turn_result(state, %{
         status: "failed",
         phase: "failed",
-        assistant_text: Presenter.error_message(reason),
+        assistant_text: text,
         available_actions: build_adoption_actions(state),
         runtime_live: false
       })
 
-    persist_progress(state, turn_result)
-
-    %{state | status: "failed", phase: "failed", last_turn_result: turn_result, new_messages: []}
-    |> emit_event(:run_failed, Presenter.error_message(reason))
-    |> broadcast_turn_result(turn_result)
-    |> broadcast_run_state()
+    persist_transition(state, turn_result, [], :run_failed, text)
   end
 
   # ── Helpers ───────────────────────────────────────────────────
 
-  defp persist_progress(state, turn_result) do
-    if state.new_messages != [] do
-      _ =
-        SessionHistory.persist_messages(
-          %{
-            work_id: state.work_id,
-            session_id: state.session_id,
-            run_id: state.run_id,
-            parent_turn_ref: state.turn_id
-          },
-          state.new_messages,
-          %{status: state.status}
-        )
-    end
+  defp run_scope(state) do
+    %{
+      work_id: state.work_id,
+      workspace_id: state.work_id,
+      session_id: state.session_id,
+      run_id: state.run_id,
+      parent_turn_ref: state.turn_id
+    }
+  end
 
-    {:ok, _} =
-      InteractionRepo.record_turn_result(%{
-        work_id: state.work_id,
-        session_id: state.session_id,
-        turn_id: state.turn_id,
-        turn_result: turn_result
+  defp author_message(text, turn_id) do
+    RequestIR.message(:user, :author, [RequestIR.text_block(text)], %{
+      source_refs: [%{ref: "author_input:#{turn_id}"}]
+    })
+  end
+
+  defp persist_author(state, messages, turn_id, text) do
+    case persist_facts(
+           state,
+           messages,
+           {:author,
+            %{
+              work_id: state.work_id,
+              session_id: state.session_id,
+              turn_id: turn_id,
+              text: text,
+              metadata: %{"agent_run_id" => state.run_id}
+            }}
+         ) do
+      {:ok, _} = committed ->
+        broadcast(state.work_id, {:session_facts_changed, state.session_id})
+        committed
+
+      error ->
+        error
+    end
+  end
+
+  defp persist_facts(state, messages, interaction \\ nil) do
+    SessionHistory.persist_messages(
+      run_scope(state),
+      messages,
+      %{status: state.status},
+      interaction
+    )
+  end
+
+  defp persist_transition(state, turn_result, messages, event, summary) do
+    next = %{
+      state
+      | status: turn_result["status"],
+        phase: turn_result["phase"],
+        last_turn_result: turn_result
+    }
+
+    interaction =
+      {:result,
+       %{
+         work_id: state.work_id,
+         session_id: state.session_id,
+         turn_id: state.turn_id,
+         turn_result: turn_result
+       }}
+
+    case persist_facts(next, messages, interaction) do
+      {:ok, _} ->
+        next
+        |> emit_event(event, summary)
+        |> broadcast_turn_result(turn_result)
+        |> broadcast_run_state()
+
+      {:error, reason} ->
+        persistence_failed(state, reason)
+    end
+  end
+
+  # Storage errors must not publish an uncommitted success or author action.
+  defp persistence_failed(state, reason) do
+    LogEmit.emit(:authoring_agent, :persist, :error, %{
+      run_id: state.run_id,
+      work_id: state.work_id,
+      reason: inspect(reason)
+    })
+
+    text = "这次创作记录未能保存，请确认工作台能够正常保存记录后再继续。"
+    state = %{state | status: "failed", phase: "failed", artifacts: []}
+
+    result =
+      build_turn_result(state, %{
+        status: state.status,
+        phase: state.phase,
+        assistant_text: text,
+        available_actions: [],
+        runtime_live: false
       })
 
-    :ok
+    %{state | last_turn_result: result}
+    |> emit_event(:run_failed, text, %{uncommitted: true})
+    |> broadcast_run_state()
   end
 
   defp build_turn_result(state, opts) do
@@ -701,6 +777,7 @@ defmodule NovelApplication.AuthoringAgent do
         "status" => opts.status,
         "phase" => opts.phase,
         "parent_turn_ref" => state.turn_id,
+        "session_id" => state.session_id,
         "runtime_live" => opts.runtime_live
       },
       "truthfulness" => %{
@@ -764,7 +841,23 @@ defmodule NovelApplication.AuthoringAgent do
           "idempotency_key" => "discard:#{state.turn_id}:#{art_id}"
         }
       ]
+      |> Enum.reject(fn action ->
+        action["action_type"] == "edit_then_accept" and
+          NovelPersistence.AdoptionRepository.editable_field(art["artifact_type"]) == nil
+      end)
     end)
+  end
+
+  defp valid_question_answer?(%{open_question: question} = state, answer) do
+    field(answer, :question_ref) == question["question_ref"] and
+      field(answer, :expected_goal_version) == question["goal_version"] and
+      field(answer, :target_ref) == question["question_ref"] and
+      field(answer, :source_turn_ref) == question["source_turn_ref"] and
+      Enum.any?(build_question_actions(state, question), fn action ->
+        action["action_id"] == field(answer, :action_id) and
+          (action["response_kind"] == "free_text" or
+             action["candidate_ref"] == field(answer, :candidate_ref))
+      end)
   end
 
   defp build_question_actions(state, question) do
@@ -806,38 +899,6 @@ defmodule NovelApplication.AuthoringAgent do
     option_actions ++ [reply_action]
   end
 
-  defp drain_steer_queue(%{steer_queue: []} = state), do: state
-
-  defp drain_steer_queue(%{steer_queue: notes} = state) do
-    msgs =
-      Enum.map(notes, fn note ->
-        RequestIR.message(:user, :author, [RequestIR.text_block(note)], %{
-          source_refs: [%{ref: "author_steer:#{ID.unique("steer")}"}]
-        })
-      end)
-
-    %{state | steer_queue: []} |> append_canonical(msgs)
-  end
-
-  defp maybe_auto_compact(state) do
-    case SessionHistory.maybe_compact(state.history_messages) do
-      {true, all, added} ->
-        %{state | history_messages: all, new_messages: state.new_messages ++ added}
-        |> emit_event(:checkpoint_created, "已自动整理较早会话上下文。")
-
-      _ ->
-        state
-    end
-  end
-
-  defp append_canonical(state, msgs) do
-    %{
-      state
-      | history_messages: state.history_messages ++ msgs,
-        new_messages: state.new_messages ++ msgs
-    }
-  end
-
   defp emit_event(state, event_type, summary, payload \\ %{}) do
     seq = state.event_seq + 1
 
@@ -853,13 +914,14 @@ defmodule NovelApplication.AuthoringAgent do
         emitted_at: DateTime.utc_now()
       })
 
-    broadcast(state.work_id, {:agent_event, serialize_event(event)})
-    %{state | event_seq: seq, events: state.events ++ [event]}
+    broadcast(state.work_id, {:agent_event, serialize_event(event, state)})
+    %{state | event_seq: seq, events: [event | state.events]}
   end
 
   defp broadcast_run_state(state) do
-    broadcast(state.work_id, {:agent_run_state, run_state_dto(state)})
-    state
+    next = %{state | state_sequence: state.state_sequence + 1}
+    broadcast(next.work_id, {:agent_run_state, run_state_dto(next)})
+    next
   end
 
   defp broadcast_turn_result(state, turn_result) do
@@ -877,6 +939,7 @@ defmodule NovelApplication.AuthoringAgent do
     %{
       "run_id" => state.run_id,
       "run_mode" => "bounded",
+      "state_sequence" => state.state_sequence,
       "status" => state.status,
       "phase" => state.phase,
       "workspace_id" => state.work_id,
@@ -890,11 +953,12 @@ defmodule NovelApplication.AuthoringAgent do
     }
   end
 
-  defp serialize_event(%AgentEvent{} = e) do
+  defp serialize_event(%AgentEvent{} = e, state) do
     %{
       event_id: e.event_id,
       run_id: e.run_ref,
       run_ref: e.run_ref,
+      session_id: state.session_id,
       sequence: e.sequence,
       event_type: Atom.to_string(e.event_type),
       visibility: Atom.to_string(e.visibility),
@@ -904,16 +968,34 @@ defmodule NovelApplication.AuthoringAgent do
     }
   end
 
-  defp cancelled?(state), do: CancellationToken.cancelled?(state.cancel_token)
-
-  defp lookup_pid(run_id) do
-    case Registry.lookup(NovelApplication.AgentRunRegistry, run_id) do
-      [{pid, _meta}] when is_pid(pid) -> {:ok, pid}
-      _ -> :error
+  # Registry is the existing authority for the run's work/session ownership.
+  defp command(run_id, scope, request, timeout) do
+    case runtime_owner(scope) do
+      {pid, ^run_id} -> call_owner(pid, request, timeout)
+      _ -> {:error, :not_found}
     end
   end
 
-  defp resolve_session_id(_work_id, sid) when is_binary(sid) and sid != "", do: {:ok, sid}
+  defp call_owner(pid, request, timeout) do
+    GenServer.call(pid, request, timeout)
+  catch
+    :exit, {reason, {GenServer, :call, _}} when reason in [:noproc, :normal, :shutdown] ->
+      {:error, :not_found}
+
+    :exit, {:timeout, {GenServer, :call, _}} ->
+      {:error, :control_timeout}
+
+    :exit, {_reason, {GenServer, :call, _}} ->
+      {:error, :runtime_unavailable}
+  end
+
+  defp resolve_session_id(work_id, sid) when is_binary(sid) and sid != "" do
+    case WorkSessionService.get(work_id, sid) do
+      nil -> {:error, :session_not_found}
+      %{status: "ACTIVE"} = session -> {:ok, session.id}
+      _ -> {:error, :session_read_only}
+    end
+  end
 
   defp resolve_session_id(work_id, _sid) do
     case WorkSessionService.ensure_active(work_id) do

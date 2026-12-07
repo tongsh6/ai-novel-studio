@@ -1,9 +1,7 @@
-// Design: docs/design/ui/42-card-system.md §3
-// Prototype: novel-studio.pen → 42§4-adoption-card-states (PZAVY)
+// Design: docs/design/ui/42-card-system.md §3 and 07 §2.6.
 import { useState } from "react";
 import { Check, Loader2, Pencil, X } from "lucide-react";
-import type { ArtifactAdoptionEntry, UiCard } from "../lib/schemas";
-import type { WireTurnResult } from "../lib/turnResultWire";
+import type { AdoptionAction, AdoptionInboxEntry, UiCard } from "../lib/schemas";
 import { MarkdownText } from "./MarkdownText";
 import styles from "./UICards.module.css";
 
@@ -24,51 +22,44 @@ const STATUS_LABELS: Record<string, string> = {
   EDITED_ACCEPTED: "修改后已采纳",
   DISCARDED: "已舍弃",
   SUPERSEDED: "已替代",
+  INVALIDATED: "已失效",
+  ARCHIVED: "已归档",
 };
 
-export interface AdoptionCardCallbacks {
+interface AdoptionCardCallbacks {
   pendingActionKey?: string | null;
   readOnly?: boolean;
-  onAccept?: (turnId: string, artifact: ArtifactAdoptionEntry) => void;
-  onEditThenAccept?: (turnId: string, artifact: ArtifactAdoptionEntry, editedContent: string) => void;
-  onDiscard?: (turnId: string, artifact: ArtifactAdoptionEntry) => void;
+  compact?: boolean;
+  onAction?: (action: AdoptionAction, editedContent?: string) => void;
 }
 
-export function TurnAdoptionCards({
-  turnResult,
+// Both discussion and archive consume the same current candidate projection.
+export function AdoptionCards({
+  entries,
   pendingActionKey = null,
-  readOnly = false,
-  onAccept,
-  onEditThenAccept,
-  onDiscard,
+  ...props
 }: {
-  turnResult: WireTurnResult;
+  entries: AdoptionInboxEntry[];
 } & AdoptionCardCallbacks) {
-  const pending = (turnResult.adoption_state?.pending ?? []) as ArtifactAdoptionEntry[];
-  const resolved = (turnResult.adoption_state?.resolved ?? []) as ArtifactAdoptionEntry[];
-  const allEntries = [...pending, ...resolved];
-
-  if (allEntries.length === 0) return null;
-
+  if (entries.length === 0) return null;
   return (
     <div className={styles.cardsStack}>
-      {allEntries.map((entry) => (
+      {entries.map((entry) => (
         <AdoptionCard
           key={entry.artifact_id}
-          turnId={turnResult.turn_id}
           entry={entry}
           busy={pendingActionKey === entry.artifact_id}
-          readOnly={readOnly}
-          onAccept={onAccept}
-          onEditThenAccept={onEditThenAccept}
-          onDiscard={onDiscard}
+          actionInProgress={pendingActionKey !== null}
+          {...props}
         />
       ))}
     </div>
   );
 }
 
-function extractEditableBody(entry: ArtifactAdoptionEntry): string {
+function candidateBody(entry: AdoptionInboxEntry): string {
+  if (entry.adoption_status === "EDITED_ACCEPTED" && entry.edited_content !== undefined)
+    return entry.edited_content;
   const payload = entry.payload ?? {};
   if (typeof payload.body === "string") return payload.body;
   if (typeof payload.content === "string") return payload.content;
@@ -83,32 +74,32 @@ function extractEditableBody(entry: ArtifactAdoptionEntry): string {
       })
       .join("\n");
   }
-  return JSON.stringify(payload, null, 2);
+  return Object.values(payload)
+    .filter((value): value is string => typeof value === "string")
+    .join("\n");
 }
 
 function AdoptionCard({
-  turnId,
   entry,
   busy,
-  readOnly,
-  onAccept,
-  onEditThenAccept,
-  onDiscard,
+  actionInProgress,
+  readOnly = false,
+  compact = false,
+  onAction,
 }: {
-  turnId: string;
-  entry: ArtifactAdoptionEntry;
+  entry: AdoptionInboxEntry;
   busy: boolean;
-  readOnly: boolean;
-  onAccept?: (turnId: string, artifact: ArtifactAdoptionEntry) => void;
-  onEditThenAccept?: (turnId: string, artifact: ArtifactAdoptionEntry, editedContent: string) => void;
-  onDiscard?: (turnId: string, artifact: ArtifactAdoptionEntry) => void;
-}) {
-  const initialBody = extractEditableBody(entry);
+  actionInProgress: boolean;
+} & AdoptionCardCallbacks) {
+  const body = candidateBody(entry);
   const [editing, setEditing] = useState(false);
-  const [draftText, setDraftText] = useState(initialBody);
-  const isPending = entry.adoption_status === "TENTATIVE";
+  const [draftText, setDraftText] = useState(body);
+  const actions = !readOnly && onAction ? entry.available_actions : [];
+  const accept = actions.find((action) => action.action_type === "accept");
+  const edit = actions.find((action) => action.action_type === "edit_then_accept");
+  const discard = actions.find((action) => action.action_type === "discard");
   const typeLabel = TYPE_LABELS[entry.artifact_type] ?? "创作候选";
-  const statusLabel = STATUS_LABELS[entry.adoption_status] ?? entry.adoption_status;
+  const statusLabel = STATUS_LABELS[entry.adoption_status] ?? "创作候选";
 
   return (
     <div className={`${styles.card} ${styles.resultCard}`}>
@@ -116,8 +107,7 @@ function AdoptionCard({
         <div className={styles.title}>{entry.title || typeLabel}</div>
         <span className={styles.adoptionDecisionStatus}>{statusLabel}</span>
       </div>
-
-      {editing ? (
+      {editing && edit ? (
         <div className={styles.body}>
           <textarea
             className={styles.editTextarea}
@@ -130,11 +120,8 @@ function AdoptionCard({
             <button
               type="button"
               className={styles.btnPrimary}
-              disabled={busy || draftText.trim() === ""}
-              onClick={() => {
-                onEditThenAccept?.(turnId, entry, draftText);
-                setEditing(false);
-              }}
+              disabled={actionInProgress || draftText.trim() === ""}
+              onClick={() => onAction?.(edit, draftText)}
             >
               {busy ? <Loader2 size={14} className={styles.spinner} /> : <Check size={14} />}
               保存修改并采纳
@@ -142,9 +129,9 @@ function AdoptionCard({
             <button
               type="button"
               className={styles.btnSecondary}
-              disabled={busy}
+              disabled={actionInProgress}
               onClick={() => {
-                setDraftText(initialBody);
+                setDraftText(body);
                 setEditing(false);
               }}
             >
@@ -155,40 +142,44 @@ function AdoptionCard({
       ) : (
         <>
           <div className={styles.body}>
-            <MarkdownText text={initialBody} />
+            <MarkdownText text={compact && body.length > 180 ? body.slice(0, 180) + "…" : body} />
           </div>
-          {isPending && !readOnly && (
+          {(accept || edit || discard) && (
             <div className={styles.actions}>
-              <button
-                type="button"
-                className={styles.btnPrimary}
-                disabled={busy}
-                onClick={() => onAccept?.(turnId, entry)}
-              >
-                {busy ? <Loader2 size={14} className={styles.spinner} /> : <Check size={14} />}
-                采纳
-              </button>
-              <button
-                type="button"
-                className={styles.btnSecondary}
-                disabled={busy}
-                onClick={() => {
-                  setDraftText(initialBody);
-                  setEditing(true);
-                }}
-              >
-                <Pencil size={14} />
-                修改后采纳
-              </button>
-              <button
-                type="button"
-                className={styles.btnGhost}
-                disabled={busy}
-                onClick={() => onDiscard?.(turnId, entry)}
-              >
-                <X size={14} />
-                舍弃
-              </button>
+              {accept && (
+                <button
+                  type="button"
+                  className={styles.btnPrimary}
+                  disabled={actionInProgress}
+                  onClick={() => onAction?.(accept)}
+                >
+                  {busy ? <Loader2 size={14} className={styles.spinner} /> : <Check size={14} />}{" "}
+                  采纳
+                </button>
+              )}
+              {edit && (
+                <button
+                  type="button"
+                  className={styles.btnSecondary}
+                  disabled={actionInProgress}
+                  onClick={() => {
+                    setDraftText(body);
+                    setEditing(true);
+                  }}
+                >
+                  <Pencil size={14} /> 修改后采纳
+                </button>
+              )}
+              {discard && (
+                <button
+                  type="button"
+                  className={styles.btnGhost}
+                  disabled={actionInProgress}
+                  onClick={() => onAction?.(discard)}
+                >
+                  <X size={14} /> 舍弃
+                </button>
+              )}
             </div>
           )}
         </>

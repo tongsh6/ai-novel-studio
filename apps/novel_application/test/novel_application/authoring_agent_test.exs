@@ -7,11 +7,13 @@ defmodule NovelApplication.AuthoringAgentTest do
   alias NovelApplication.{
     AuthoringAgent,
     ReadingProjectionService,
+    SessionHistory,
     WorkArchiveService,
     WorkService
   }
 
-  alias NovelPersistence.{AdoptionRepository, Repo}
+  alias NovelPersistence.{AuthoringSessionLog, Repo}
+  import NovelPersistence.DataCase, only: [adopt_fixture: 2]
 
   setup do
     pid = Sandbox.start_owner!(Repo, shared: true)
@@ -26,6 +28,7 @@ defmodule NovelApplication.AuthoringAgentTest do
     end)
 
     {:ok, work} = WorkService.create(%{title: "青冥纪", genre: "仙侠"})
+    {:ok, _} = AuthoringAgent.subscribe(work.id)
     %{work: work}
   end
 
@@ -35,15 +38,29 @@ defmodule NovelApplication.AuthoringAgentTest do
     end)
 
     assert {:ok, res} =
-             AuthoringAgent.start_turn(%{
+             run_turn(%{
                work_id: work.id,
-               text: "帮我构思开篇",
-               sync: true
+               text: "  帮我构思开篇  "
              })
 
     assert res.turn_result["status"] == "completed"
     assert res.turn_result["assistant_message"]["text"] == "我们可以先定下主角的处境。"
     assert res.turn_result["adoption_state"]["pending"] == []
+
+    history = SessionHistory.load_messages(work.id, res.session_id)
+    assert Enum.map(history, & &1.canonical_ref.run_sequence) == [1, 2, 3, 4]
+
+    assert Enum.all?(
+             history,
+             &(&1.canonical_ref.run_id == res.run_id and
+                 &1.canonical_ref.run_status == "completed")
+           )
+
+    assert Enum.find(history, &(&1.role == "user")).blocks == [
+             %{type: "text", text: "  帮我构思开篇  "}
+           ]
+
+    assert AuthoringSessionLog.fetch_segment(res.run_id).header["status"] == "completed"
   end
 
   test "executes native read_archive & propose_prose loop while enforcing tentative-first gate",
@@ -53,13 +70,13 @@ defmodule NovelApplication.AuthoringAgentTest do
     {:ok, other_work} = WorkService.create(%{title: "隔壁作品"})
 
     {:ok, _} =
-      AdoptionRepository.adopt(other_work.id, %{
+      adopt_fixture(other_work.id, %{
         artifact_type: "character_seed",
         payload: %{"name" => "他作机密人物", "summary" => "不可跨作品读取"}
       })
 
     {:ok, _} =
-      AdoptionRepository.adopt(work.id, %{
+      adopt_fixture(work.id, %{
         artifact_type: "character_seed",
         payload: %{"name" => "沈砚", "role" => "账房学徒", "summary" => "熟知旧账"}
       })
@@ -106,10 +123,9 @@ defmodule NovelApplication.AuthoringAgentTest do
     end)
 
     assert {:ok, res} =
-             AuthoringAgent.start_turn(%{
+             run_turn(%{
                work_id: work.id,
-               text: "结合已有角色写第一章开头",
-               sync: true
+               text: "结合已有角色写第一章开头"
              })
 
     Agent.stop(step_counter)
@@ -158,26 +174,51 @@ defmodule NovelApplication.AuthoringAgentTest do
       end
     end)
 
-    {:ok, _} = AuthoringAgent.subscribe(work.id)
-
     assert {:ok, started} =
              AuthoringAgent.start_turn(%{work_id: work.id, text: "准备开篇"})
 
     assert_receive {:turn_result, %{"status" => "awaiting_author", "author_question" => q}}, 2_000
     assert q["question"] == "第一章希望以什么基调切入？"
     assert length(q["options"]) == 2
+    assert AuthoringSessionLog.fetch_segment(started.run_id).header["status"] == "awaiting_author"
 
-    assert {:ok, _} = AuthoringAgent.answer_question(started.run_id, %{text: "冷峻悬疑"})
+    answer = %{
+      text: "冷峻悬疑",
+      turn_id: "reply-question-1",
+      question_ref: q["question_ref"],
+      target_ref: q["question_ref"],
+      source_turn_ref: q["source_turn_ref"],
+      action_id: "reply:#{q["question_ref"]}",
+      expected_goal_version: q["goal_version"]
+    }
+
+    scope = {work.id, started.session_id}
+
+    assert {:error, :question_changed} =
+             AuthoringAgent.answer_question(
+               started.run_id,
+               %{answer | expected_goal_version: 2},
+               scope
+             )
+
+    assert {:ok, _} = AuthoringAgent.answer_question(started.run_id, answer, scope)
 
     assert_receive {:turn_result,
                     %{"status" => "completed", "assistant_message" => %{"text" => text}}},
                    2_000
 
     assert text =~ "冷峻悬疑"
+    assert AuthoringSessionLog.fetch_segment(started.run_id).header["status"] == "completed"
+
+    assert Enum.count(
+             SessionHistory.load_messages(work.id, started.session_id),
+             &(&1.role == "user")
+           ) == 2
+
     Agent.stop(step_counter)
   end
 
-  test "compacts older tool exchanges into explicit checkpoint", %{work: work} do
+  test "a failed run retains its real tool exchange and the next turn can continue", %{work: work} do
     {:ok, step_counter} = Agent.start_link(fn -> 0 end)
 
     Stub.set_handler(fn _ir ->
@@ -188,31 +229,220 @@ defmodule NovelApplication.AuthoringAgentTest do
          %{
            content: "",
            tool_calls: [
-             %{id: "call-compact-1", name: "read_archive", arguments: %{"facet" => "profile"}}
+             %{id: "call-history-1", name: "read_archive", arguments: %{"facet" => "profile"}}
            ]
          }}
       else
-        {:ok, %{content: "完成。", tool_calls: []}}
+        {:error, %{type: :provider_internal, message: "本地模型临时失败"}}
       end
     end)
 
-    assert {:ok, res} = AuthoringAgent.start_turn(%{work_id: work.id, text: "查一下概况", sync: true})
+    assert {:ok, first} =
+             run_turn(%{work_id: work.id, text: "查一下概况"})
+
     Agent.stop(step_counter)
+    assert first.turn_result["status"] == "failed"
 
-    # 追加后续轮次使较早工具交换超出保留窗口
-    Stub.set_handler(fn _ir -> {:ok, %{content: "继续。", tool_calls: []}} end)
+    Stub.set_handler(fn ir ->
+      assert "call-history-1" in NovelCommon.RequestIR.call_ids(ir.messages)
+      assert Enum.any?(ir.messages, &(&1.role == "tool"))
+      {:ok, %{content: "继续。", tool_calls: []}}
+    end)
 
-    for i <- 1..3 do
-      {:ok, _} =
-        AuthoringAgent.start_turn(%{
-          work_id: work.id,
-          session_id: res.session_id,
-          text: "后续问题 #{i}",
-          sync: true
-        })
-    end
+    assert {:ok, next} =
+             run_turn(%{
+               work_id: work.id,
+               session_id: first.session_id,
+               text: "后续问题"
+             })
 
-    assert {:ok, %{compacted: true, added_checkpoints: 1}} =
-             AuthoringAgent.compact_session(work.id, res.session_id)
+    assert next.turn_result["status"] == "completed"
+    assert AuthoringSessionLog.fetch_segment(first.run_id).header["status"] == "failed"
+    assert AuthoringSessionLog.fetch_segment(next.run_id).header["status"] == "completed"
+
+    assert {:ok, %{source_refs: [], content: %{"matches" => [_ | _]}}} =
+             SessionHistory.read_history(work.id, first.session_id, %{"query" => "查一下概况"})
+
+    assert {:ok, %{status: "ok", source_refs: [%{ref: ref}], content: %{"summary" => text}}} =
+             SessionHistory.read_history(work.id, first.session_id, %{
+               "run_id" => first.run_id,
+               "run_sequence" => 3
+             })
+
+    assert ref == "session_message:#{first.run_id}:3"
+    assert text =~ "查一下概况"
+  end
+
+  test "control remains responsive while provider is blocked and late cancelled result cannot execute tools",
+       %{work: work} do
+    author = self()
+
+    Stub.set_handler(fn _ir ->
+      send(author, {:provider_waiting, self()})
+
+      receive do
+        :release_provider ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 id: "late-proposal",
+                 name: "propose_prose",
+                 arguments: %{"chapter_seq" => 1, "body" => "不能执行的旧候选"}
+               }
+             ]
+           }}
+      end
+    end)
+
+    assert {:ok, started} = AuthoringAgent.start_turn(%{work_id: work.id, text: "先生成，再取消"})
+    assert_receive {:provider_waiting, worker}, 2_000
+    worker_ref = Process.monitor(worker)
+    scope = {work.id, started.session_id}
+
+    assert {owner, run_id} = AuthoringAgent.runtime_owner(scope)
+    assert run_id == started.run_id
+    owner_ref = Process.monitor(owner)
+
+    assert %{state: %{"phase" => "calling_model", "runtime_live" => true}, events: events} =
+             AuthoringAgent.runtime_snapshot(owner)
+
+    assert Enum.any?(events, &(&1.event_type == "run_started"))
+
+    assert {:error, :session_busy} =
+             AuthoringAgent.start_turn(%{
+               work_id: work.id,
+               session_id: started.session_id,
+               text: "重复发起"
+             })
+
+    assert AuthoringAgent.runtime_owner(scope) == {owner, started.run_id}
+
+    assert Enum.count(
+             SessionHistory.load_messages(work.id, started.session_id),
+             &(&1.role == "user")
+           ) == 1
+
+    assert {:ok, %{"phase" => "cancelling", "status" => "running"}} =
+             AuthoringAgent.cancel(started.run_id, scope)
+
+    assert Process.alive?(worker)
+    assert AuthoringSessionLog.fetch_segment(started.run_id).header["status"] == "running"
+    refute_receive {:turn_result, %{"status" => "cancelled"}}, 50
+
+    send(worker, :release_provider)
+    assert_receive {:DOWN, ^worker_ref, :process, ^worker, :normal}, 2_000
+
+    assert_receive {:turn_result,
+                    %{"status" => "cancelled", "adoption_state" => %{"pending" => []}}},
+                   2_000
+
+    assert AuthoringSessionLog.fetch_segment(started.run_id).header["status"] == "cancelled"
+
+    refute Enum.any?(
+             SessionHistory.load_messages(work.id, started.session_id),
+             &(&1.role == "tool")
+           )
+
+    assert_receive {:DOWN, ^owner_ref, :process, ^owner, :normal}, 2_000
+    assert AuthoringAgent.runtime_owner(scope) == nil
+    Stub.set_handler(fn _ir -> {:ok, %{content: "原会话继续", tool_calls: []}} end)
+    assert {:ok, next} = run_turn(%{work_id: work.id, session_id: started.session_id, text: "继续"})
+    assert next.turn_result["status"] == "completed"
+  end
+
+  test "steer persists author input before ending the old execution and resumes the same run", %{
+    work: work
+  } do
+    author = self()
+
+    Stub.set_handler(fn ir ->
+      if Jason.encode!(ir.messages) =~ "不用打斗，改用对话" do
+        send(author, {:new_execution, self()})
+        {:ok, %{content: "以对话解决冲突。", tool_calls: []}}
+      else
+        send(author, {:old_execution, self()})
+
+        receive do
+          :release_old ->
+            {:ok,
+             %{
+               content: "旧目标不应采用",
+               tool_calls: [
+                 %{
+                   id: "stale-call",
+                   name: "propose_prose",
+                   arguments: %{"chapter_seq" => 1, "body" => "旧目标"}
+                 }
+               ]
+             }}
+        end
+      end
+    end)
+
+    assert {:ok, started} = AuthoringAgent.start_turn(%{work_id: work.id, text: "写打斗"})
+    assert_receive {:old_execution, worker}, 2_000
+    ref = Process.monitor(worker)
+    scope = {work.id, started.session_id}
+
+    assert {:ok, %{run_id: run_id, goal_version: 2, agent_run_state: %{"phase" => "steering"}}} =
+             AuthoringAgent.steer(
+               started.run_id,
+               "不用打斗，改用对话",
+               %{expected_goal_version: 1, turn_id: "steer-input"},
+               scope
+             )
+
+    assert run_id == started.run_id
+
+    assert Enum.any?(SessionHistory.load_messages(work.id, started.session_id), fn m ->
+             m.role == "user" and m.blocks == [%{type: "text", text: "不用打斗，改用对话"}]
+           end)
+
+    refute_receive {:new_execution, _}, 50
+
+    send(worker, :release_old)
+    assert_receive {:DOWN, ^ref, :process, ^worker, :normal}, 2_000
+    assert_receive {:new_execution, next_worker}, 2_000
+    refute next_worker == worker
+
+    assert_receive {:turn_result,
+                    %{
+                      "status" => "completed",
+                      "assistant_message" => %{"text" => "以对话解决冲突。"},
+                      "adoption_state" => %{"pending" => []}
+                    }},
+                   2_000
+
+    assert AuthoringSessionLog.fetch_segment(run_id).header["status"] == "completed"
+  end
+
+  test "an actual execution process exit records a failed run and does not kill the run owner before closure",
+       %{work: work} do
+    author = self()
+
+    Stub.set_handler(fn _ir ->
+      send(author, {:worker_ready, self()})
+
+      receive do
+        :exit_worker -> exit(:provider_worker_failed)
+      end
+    end)
+
+    assert {:ok, started} = AuthoringAgent.start_turn(%{work_id: work.id, text: "异常退出"})
+    assert_receive {:worker_ready, worker}, 2_000
+    ref = Process.monitor(worker)
+    send(worker, :exit_worker)
+    assert_receive {:DOWN, ^ref, :process, ^worker, :provider_worker_failed}, 2_000
+    assert_receive {:turn_result, %{"status" => "failed"}}, 2_000
+    assert AuthoringSessionLog.fetch_segment(started.run_id).header["status"] == "failed"
+  end
+
+  defp run_turn(params) do
+    assert {:ok, started} = AuthoringAgent.start_turn(params)
+    turn_id = started.turn_id
+    assert_receive {:turn_result, %{"turn_id" => ^turn_id} = result}, 5_000
+    {:ok, Map.put(started, :turn_result, result)}
   end
 end

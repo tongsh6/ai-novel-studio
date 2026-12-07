@@ -25,6 +25,90 @@ defmodule NovelCommon.RequestIR.Compaction do
 
   defdelegate validate_discussion(discussion, sources), to: DiscussionSummary, as: :validate
 
+  @readonly_tools ~w(read_archive read_chapter search_prose session_message_read)
+
+  @doc """
+  从已选择的工作窗口直接派生旧只读完整交换的整理表达。
+  作者输入、最近作者回合、活动/失败/待答 Run、混合文本或提案交换继续保留。
+  """
+  def readonly_checkpoint(
+        %RequestIR{messages: history, run: run},
+        %RequestIR{messages: supplied},
+        keep_recent
+      ) do
+    indexed = Enum.with_index(history)
+
+    positions =
+      Map.new(indexed, fn {message, index} -> {MessageCoverage.identity(message), index} end)
+
+    recent =
+      indexed
+      |> Enum.filter(fn {message, _index} ->
+        message.role == "user" and message.provenance == "author"
+      end)
+      |> Enum.take(-keep_recent)
+      |> MapSet.new(&elem(&1, 1))
+
+    sources =
+      for [
+            %{
+              role: "assistant",
+              canonical_ref: %{run_id: owner, run_status: "completed"}
+            } = message,
+            %{role: "tool", canonical_ref: %{run_id: owner}}
+          ] <- Enum.chunk_every(supplied, 2, 1, :discard),
+          owner != run.run_id do
+        %{message: message, index: Map.fetch!(positions, MessageCoverage.identity(message))}
+      end
+
+    with {:ok, turns} <- MessageCoverage.turn_positions(history, sources) do
+      units =
+        sources
+        |> Enum.zip(turns)
+        |> Enum.group_by(fn {_source, {index, _ref}} -> index end)
+        |> Enum.sort_by(&elem(&1, 0))
+        |> Enum.flat_map(fn {index, exchanges} ->
+          if not MapSet.member?(recent, index) and
+               Enum.all?(exchanges, fn {%{message: message}, _turn} ->
+                 Enum.all?(message.blocks, fn
+                   %{type: "tool_call", name: name} -> name in @readonly_tools
+                   _ -> false
+                 end)
+               end) do
+            exchanges
+          else
+            []
+          end
+        end)
+
+      case units do
+        [] ->
+          :none
+
+        _ ->
+          ids =
+            Enum.flat_map(units, fn {%{message: message}, _turn} ->
+              RequestIR.call_ids([message])
+            end)
+
+          {_, {_, first}} = Enum.min_by(units, fn {_, {index, _}} -> index end)
+          {_, {_, last}} = Enum.max_by(units, fn {_, {index, _}} -> index end)
+          range = if first == last, do: first, else: first <> ".." <> last
+          covers = %{call_ids: ids, message_refs: [], turn_range: range}
+          {refs, versions} = evidence(history, covers)
+
+          {:ok,
+           RequestIR.checkpoint_block(
+             covers,
+             Enum.uniq(refs),
+             versions,
+             ["较早只读工具的详细输出已退出当前窗口，原文可通过会话历史工具回查。"],
+             "已整理较早的 #{length(ids)} 次只读查阅；作者原话和其它创作交互保留。"
+           )}
+      end
+    end
+  end
+
   @doc "核对已通过 RequestIR 形状校验的消息所声明的压缩事实。"
   @spec validate([map()]) :: :ok | {:error, atom()}
   def validate(messages) do

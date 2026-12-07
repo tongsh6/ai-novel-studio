@@ -4,8 +4,6 @@ defmodule NovelPersistence.InteractionRepo do
   保持与既有 SQLite `interactions.content`（JSON map）格式完全兼容。
   """
 
-  import Ecto.Query
-
   alias NovelFoundation.ID
   alias NovelPersistence.Repo
   alias NovelPersistence.Schemas.Interaction
@@ -46,30 +44,6 @@ defmodule NovelPersistence.InteractionRepo do
       }
     })
     |> Repo.insert()
-  end
-
-  @spec find_turn_interaction(String.t(), String.t()) :: Interaction.t() | nil
-  def find_turn_interaction(work_id, turn_id) when is_binary(work_id) and is_binary(turn_id) do
-    Interaction
-    |> where([i], i.workspace_id == ^work_id and i.turn_id == ^turn_id and i.role == "assistant")
-    |> order_by([i], desc: i.inserted_at, desc: i.id)
-    |> limit(1)
-    |> Repo.one()
-  end
-
-  @spec find_interaction_for_artifact(String.t(), String.t()) :: Interaction.t() | nil
-  def find_interaction_for_artifact(work_id, artifact_id)
-      when is_binary(work_id) and is_binary(artifact_id) do
-    Interaction
-    |> where([i], i.workspace_id == ^work_id and i.role == "assistant")
-    |> order_by([i], desc: i.inserted_at, desc: i.id)
-    |> Repo.all()
-    |> Enum.find(fn row ->
-      tr = get_in(row.content || %{}, ["turn_result"]) || %{}
-      adoption = Map.get(tr, "adoption_state") || %{}
-      all_entries = Map.get(adoption, "pending", []) ++ Map.get(adoption, "resolved", [])
-      Enum.any?(all_entries, &(Map.get(&1, "artifact_id") == artifact_id))
-    end)
   end
 
   @spec update_artifact_status(Interaction.t(), String.t(), String.t(), map()) ::

@@ -25,6 +25,26 @@ export const ArtifactAdoptionEntrySchema = z
   .catchall(z.any());
 export type ArtifactAdoptionEntry = z.infer<typeof ArtifactAdoptionEntrySchema>;
 
+// Work-wide projection of actual author decisions, not historical card state.
+export const AdoptionActionSchema = z.object({
+  action_id: z.string().min(1),
+  action_type: z.enum(["accept", "edit_then_accept", "discard"]),
+  source_turn_ref: z.string().min(1),
+  target_ref: z.string().min(1),
+  enabled: z.literal(true),
+  idempotency_key: z.string().optional(),
+});
+export type AdoptionAction = z.infer<typeof AdoptionActionSchema>;
+
+export const AdoptionInboxEntrySchema = ArtifactAdoptionEntrySchema.extend({
+  source_interaction_id: z.string().min(1),
+  source_session_id: z.string().min(1),
+  source_turn_ref: z.string().min(1),
+  available_actions: z.array(AdoptionActionSchema),
+  edited_content: z.string().optional(),
+});
+export type AdoptionInboxEntry = z.infer<typeof AdoptionInboxEntrySchema>;
+
 export const UiCardSchema = z
   .object({
     card_type: z.enum(["result_card", "confirmation_card"]),
@@ -75,16 +95,17 @@ export const AgentRunStateSchema = z
   .object({
     run_id: z.string().min(1),
     run_mode: z.enum(["bounded", "durable"]),
+    state_sequence: z.number().int().nonnegative(),
     status: z.string(),
     phase: z.string(),
     workspace_id: z.string().nullable().optional(),
-    work_id: z.string().nullable().optional(),
-    session_id: z.string().nullable().optional(),
+    work_id: z.string().min(1),
+    session_id: z.string().min(1),
     parent_turn_ref: z.string().nullable().optional(),
-    goal: z.record(z.string(), z.any()).optional(),
+    goal: z.object({ text: z.string(), version: z.number().int().positive() }),
     pending_artifact_refs: z.array(z.string()).optional(),
     remaining_steps: z.number().int().optional(),
-    runtime_live: z.boolean().nullable().optional(),
+    runtime_live: z.boolean(),
   })
   .catchall(z.any());
 export type AgentRunState = z.infer<typeof AgentRunStateSchema>;
@@ -207,7 +228,6 @@ export const AuthorActionResultSchema = z
     source_turn_ref: z.string().min(1).optional(),
     target_artifact_ref: z.string().optional(),
     agent_run_state: AgentRunStateSchema.nullable().optional(),
-    turn_results: z.array(TurnResultV3Schema).optional(),
   })
   .catchall(z.any());
 export type AuthorActionResult = z.infer<typeof AuthorActionResultSchema>;
@@ -225,7 +245,10 @@ export const UserMessageSubmissionSchema = z
     expected_goal_version: z.number().int().gte(1).optional(),
     delivery_status: z.literal("rejected").optional(),
     rejection_reason: z.string().optional(),
-    author_limits: z.object({ max_steps: z.number().int().gte(1) }).strict().optional(),
+    author_limits: z
+      .object({ max_steps: z.number().int().gte(1) })
+      .strict()
+      .optional(),
     author_action: z
       .object({
         source_turn_ref: z.string().min(1),

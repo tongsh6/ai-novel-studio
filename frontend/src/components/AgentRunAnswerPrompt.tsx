@@ -51,7 +51,8 @@ export function AgentRunAnswerPrompt({
     (action) =>
       action.action_type === "author_choice" &&
       action.question_ref === question.question_ref &&
-      action.target_ref === question.run_id &&
+      action.target_ref === question.question_ref &&
+      action.source_turn_ref === question.source_turn_ref &&
       action.expected_goal_version === question.goal_version,
   );
   const choices = actions.filter(

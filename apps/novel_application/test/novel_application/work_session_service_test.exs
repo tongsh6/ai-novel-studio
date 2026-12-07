@@ -12,27 +12,28 @@ defmodule NovelApplication.WorkSessionServiceTest do
     %{work: work}
   end
 
-  test "resume ensures an active session and pages transcript", %{work: work} do
-    assert {:ok, snap} = WorkSessionService.resume(work.id)
-    assert snap.active_session.status == "ACTIVE"
-    assert snap.transcript == []
+  test "active selection and authoritative discussion page", %{work: work} do
+    assert {:ok, session} = WorkSessionService.ensure_active(work.id)
+    assert session.status == "ACTIVE"
+    assert {:ok, empty} = WorkSessionService.show(work.id, session.id)
+    assert empty.transcript == []
 
     for i <- 1..35 do
       {:ok, _} =
         InteractionRepo.record_user_message(%{
           work_id: work.id,
-          session_id: snap.active_session.id,
+          session_id: session.id,
           turn_id: "turn-#{i}",
           text: "第#{i}条消息"
         })
     end
 
-    assert {:ok, paged} = WorkSessionService.resume(work.id)
+    assert {:ok, paged} = WorkSessionService.show(work.id, session.id)
     assert length(paged.transcript) == 30
     assert paged.transcript_page.has_more_before == true
 
     assert {:ok, around} =
-             WorkSessionService.transcript_page(work.id, snap.active_session.id,
+             WorkSessionService.show(work.id, session.id,
                around_turn_id: "turn-18",
                limit: 10
              )

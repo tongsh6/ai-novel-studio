@@ -6,7 +6,7 @@ defmodule NovelWeb.WorkspaceChannelTest do
 
   alias Ecto.Adapters.SQL.Sandbox
   alias NovelAgent.Provider.Stub
-  alias NovelApplication.WorkService
+  alias NovelApplication.{WorkService, WorkSessionService}
   alias NovelPersistence.Repo
 
   setup do
@@ -25,26 +25,53 @@ defmodule NovelWeb.WorkspaceChannelTest do
     end)
 
     {:ok, work} = WorkService.create(%{title: "通道集成测试"})
+    {:ok, session} = WorkSessionService.ensure_active(work.id)
 
-    {:ok, _, socket} =
+    {:ok, %{session_id: session_id}, socket} =
       subscribe_and_join(
         socket(NovelWeb.UserSocket, "user", %{}),
         NovelWeb.WorkspaceChannel,
         "workspace:#{work.id}",
-        %{}
+        %{"work_id" => work.id, "session_id" => session.id}
       )
 
-    %{socket: socket, work: work}
+    %{socket: socket, work: work, session_id: session_id}
   end
 
   test "ping echoes payload", %{socket: socket} do
+    assert_push("agent_runtime", %{kind: "snapshot", state: nil, events: []})
     ref = push(socket, "ping", %{"hello" => "world"})
     assert_reply(ref, :ok, %{event: "pong", echo: %{"hello" => "world"}})
   end
 
+  test "commands cannot retarget a subscribed session", %{
+    socket: socket,
+    work: work,
+    session_id: sid
+  } do
+    wrong = push(socket, "user_message", %{"session_id" => "other-session", "text" => "不属于当前讨论"})
+    assert_reply(wrong, :error, %{reason: "scope_mismatch"})
+
+    stale =
+      push(socket, "author_action", %{
+        "action" => %{
+          "action_type" => "author_choice",
+          "payload" => %{
+            "run_id" => "ended-run",
+            "submission_id" => "stale-answer",
+            "text" => "过期回复"
+          }
+        }
+      })
+
+    assert_reply(stale, :error, %{reason: "not_found"})
+    assert {:ok, %{transcript: []}} = WorkSessionService.show(work.id, sid)
+  end
+
   test "full dialogue -> tentative prose -> accept -> toc/chapter/export flow", %{
     socket: socket,
-    work: work
+    work: work,
+    session_id: session_id
   } do
     {:ok, step_counter} = Agent.start_link(fn -> 0 end)
 
@@ -80,13 +107,16 @@ defmodule NovelWeb.WorkspaceChannelTest do
     ref = push(socket, "user_message", %{"text" => "写第一章开篇", "turn_id" => "turn-ws-1"})
     assert_reply(ref, :ok, %{received: true, turn_id: "turn-ws-1"})
 
-    assert_push(
-      "turn_result",
-      %{"turn_id" => "turn-ws-1", "adoption_state" => %{"pending" => [art]}},
-      2_000
-    )
+    assert_push("session_facts_changed", %{kind: "author_input", session_id: ^session_id})
+    assert_push("session_facts_changed", %{kind: "result", session_id: ^session_id}, 2_000)
 
-    art_id = art["artifact_id"]
+    assert {:ok, snapshot} = WorkSessionService.show(work.id, session_id)
+
+    assert [%{text: "写第一章开篇"}, %{turn_result: %{"adoption_state" => %{"pending" => [art]}}}] =
+             snapshot.transcript
+
+    assert [%{"artifact_id" => art_id}] = snapshot.inbox_pending_adoptions
+    assert art["artifact_id"] == art_id
 
     # 未采纳前目录为空
     toc_ref = push(socket, "get_toc", %{"work_id" => work.id})
@@ -97,6 +127,7 @@ defmodule NovelWeb.WorkspaceChannelTest do
       push(socket, "author_action", %{
         "action" => %{
           "action_type" => "accept",
+          "action_id" => "accept:#{art_id}",
           "source_turn_ref" => "turn-ws-1",
           "target_ref" => art_id
         }
@@ -108,13 +139,17 @@ defmodule NovelWeb.WorkspaceChannelTest do
       effect: %{chapter_id: ch_id}
     })
 
-    assert_broadcast("action_result", %{action_status: "adopted"})
+    assert_broadcast("session_facts_changed", %{kind: "adoption"})
+    assert {:ok, adopted} = WorkSessionService.show(work.id, session_id)
+    assert adopted.inbox_pending_adoptions == []
+    assert [%{"artifact_id" => ^art_id}] = adopted.inbox_resolved_adoptions
 
     # 重复采纳幂等
     dup_ref =
       push(socket, "author_action", %{
         "action" => %{
           "action_type" => "accept",
+          "action_id" => "accept:#{art_id}",
           "source_turn_ref" => "turn-ws-1",
           "target_ref" => art_id
         }

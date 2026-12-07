@@ -6,7 +6,7 @@ import {
   type AuthorActionResult,
   type UserMessageSubmission,
 } from "./schemas";
-import { parseAgentRunState } from "./agentRunStateWire";
+import type { AgentRuntimeFrame } from "./agentRunStateWire";
 
 export type { AuthorActionResult, UserMessageSubmission } from "./schemas";
 export type RunMode = NonNullable<UserMessageSubmission["run_mode"]>;
@@ -28,8 +28,8 @@ export function createSocket(opts: ConnectOptions = {}): Socket {
 
 export function joinWorkspace(
   socket: Socket,
-  topic = "workspace:lobby",
-  params: Record<string, unknown> = {},
+  topic: string,
+  params: { work_id: string; session_id: string },
 ): Channel {
   return socket.channel(topic, params);
 }
@@ -51,7 +51,7 @@ export function ping(channel: Channel, payload: Record<string, unknown>): Promis
 
 export interface SendMessageResult {
   received: boolean;
-  agent_run_state?: AgentRunStateData | null;
+  agent_run_state?: AgentRunState | null;
   runtime_live?: boolean | null;
   turn_id?: string;
   run_id?: string;
@@ -106,15 +106,6 @@ export async function acknowledgeUserMessage(
   await invoke("remove_user_message", { workId, sessionId, turnId });
 }
 
-export function submissionIsSettled(response: SendMessageResult): boolean {
-  return (
-    response.runtime_live === false ||
-    ["completed", "failed", "cancelled", "awaiting_author"].includes(
-      response.agent_run_state?.status ?? "",
-    )
-  );
-}
-
 export function transmitUserMessage(
   channel: Channel,
   message: UserMessageSubmission,
@@ -140,15 +131,11 @@ export function transmitUserMessage(
           reject(new MessageDeliveryError("transport", "message receipt identity mismatch"));
           return;
         }
-        if (
-          message.command === "steer" ||
-          message.command === "author_choice" ||
-          submissionIsSettled(response)
-        ) {
-          void acknowledgeUserMessage(message.work_id, message.session_id, message.turn_id).catch(
-            console.warn,
-          );
-        }
+        // The matching receipt follows the actual committed author input.
+        // Outbox delivery is settled here, independent of model completion.
+        void acknowledgeUserMessage(message.work_id, message.session_id, message.turn_id).catch(
+          console.warn,
+        );
         resolve(response);
       })
       .receive("error", (error) => {
@@ -222,38 +209,13 @@ export interface AgentEventData {
   emitted_at?: string | null;
 }
 
-export type AgentRunStateData = AgentRunState & {
-  goal?: { text?: string; version?: number };
-};
-
 export type AgentCommand = "cancel" | "compact";
 
-export function onAgentEvent(channel: Channel, callback: (event: AgentEventData) => void): number {
-  return channel.on("agent_event", (payload: AgentEventData) => callback(payload));
-}
-
-export function fetchAgentEventsSince(
+export function onAgentRuntime(
   channel: Channel,
-  runId: string,
-  sinceSequence: number,
-): Promise<AgentEventData[]> {
-  return new Promise((resolve, reject) => {
-    channel
-      .push("agent_events_since", { run_id: runId, since_sequence: sinceSequence })
-      .receive("ok", (response: { events?: AgentEventData[] }) => resolve(response.events ?? []))
-      .receive("error", (error) => reject(new Error(String(error))))
-      .receive("timeout", () => reject(new Error("agent_events_since timeout")));
-  });
-}
-
-export function onAgentRunState(
-  channel: Channel,
-  callback: (state: AgentRunStateData) => void,
+  callback: (frame: AgentRuntimeFrame) => void,
 ): number {
-  return channel.on("agent_run_state", (payload: unknown) => {
-    const parsed = parseAgentRunState(payload);
-    if (parsed) callback(parsed);
-  });
+  return channel.on("agent_runtime", callback);
 }
 
 export class AgentCommandError extends Error {
@@ -268,6 +230,7 @@ export class AgentCommandError extends Error {
 export function agentCommandErrorReason(error: unknown): string {
   if (error instanceof MessageDeliveryError) {
     if (error.kind === "transport") return "timeout";
+    if (error.kind === "storage") return "storage";
     try {
       return commandErrorReasonFromPayload(JSON.parse(error.message));
     } catch {
@@ -325,16 +288,23 @@ export function sendAuthorAction(
     channel
       .push("author_action", { action }, LLM_TURN_TIMEOUT_MS)
       .receive("ok", (response) => resolve(response as AuthorActionResult))
-      .receive("error", (error) => reject(new Error(String(error))))
-      .receive("timeout", () => reject(new Error("author_action timeout")));
+      .receive("error", (error) =>
+        reject(new AgentCommandError(commandErrorReasonFromPayload(error))),
+      )
+      .receive("timeout", () => reject(new AgentCommandError("timeout")));
   });
 }
 
-export function onActionResult(
+export interface SessionFactsChanged {
+  kind: "author_input" | "result" | "adoption";
+  session_id?: string;
+}
+
+export function onSessionFactsChanged(
   channel: Channel,
-  callback: (result: AuthorActionResult) => void,
+  callback: (change: SessionFactsChanged) => void,
 ): number {
-  return channel.on("action_result", (payload: AuthorActionResult) => callback(payload));
+  return channel.on("session_facts_changed", callback);
 }
 
 export interface TaskStateData {

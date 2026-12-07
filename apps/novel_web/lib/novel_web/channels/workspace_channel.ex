@@ -18,67 +18,96 @@ defmodule NovelWeb.WorkspaceChannel do
   alias NovelFoundation.ID
 
   @impl true
-  def join("workspace:" <> topic_id, params, socket) do
-    work_id = resolve_join_work_id(topic_id, params)
-    session_id = Map.get(params, "session_id")
-
-    {effective_work_id, effective_session_id} =
-      if is_binary(work_id) and work_id != "" do
+  def join("workspace:" <> work_id, %{"work_id" => work_id, "session_id" => session_id}, socket)
+      when is_binary(session_id) and session_id != "" and work_id != "" do
+    case WorkSessionService.get(work_id, session_id) do
+      %{} ->
         _ = WorkService.mark_opened(work_id)
-        _ = AuthoringAgent.subscribe(work_id)
+        {:ok, _} = AuthoringAgent.subscribe(work_id)
 
-        resolved_session =
-          case session_id do
-            sid when is_binary(sid) and sid != "" ->
-              sid
+        socket =
+          socket
+          |> assign(:work_id, work_id)
+          |> assign(:session_id, session_id)
+          |> assign(:runtime_cursor, nil)
 
-            _ ->
-              case WorkSessionService.ensure_active(work_id) do
-                {:ok, session} -> session.id
-                _ -> nil
-              end
-          end
+        send(self(), :after_join)
+        {:ok, %{work_id: work_id, session_id: session_id}, socket}
 
-        {work_id, resolved_session}
-      else
-        {nil, nil}
-      end
-
-    socket =
-      socket
-      |> assign(:work_id, effective_work_id)
-      |> assign(:session_id, effective_session_id)
-
-    send(self(), :after_join)
-    {:ok, %{work_id: effective_work_id, session_id: effective_session_id}, socket}
+      nil ->
+        {:error, %{reason: "session_not_found"}}
+    end
   end
 
-  def join(_topic, _params, _socket), do: {:error, %{reason: "unauthorized"}}
+  def join(_topic, _params, _socket), do: {:error, %{reason: "scope_mismatch"}}
 
   @impl true
-  def handle_info(:after_join, socket) do
-    if is_binary(socket.assigns[:work_id]) do
-      case AuthoringAgent.active_run_state(socket.assigns.work_id, socket.assigns[:session_id]) do
-        %{} = state -> push(socket, "agent_run_state", state)
-        nil -> :ok
-      end
+  def handle_info(:after_join, socket), do: {:noreply, attach_runtime(socket)}
+
+  def handle_info(
+        {:agent_event, %{session_id: sid, run_ref: run_id} = event},
+        %{assigns: %{session_id: sid}} = socket
+      ) do
+    case socket.assigns.runtime_cursor do
+      %{run_id: ^run_id, state_sequence: seq, event_sequence: delivered} = cursor
+      when is_integer(seq) and event.sequence > delivered ->
+        push(socket, "agent_runtime", %{kind: "event", event: event})
+        {:noreply, assign(socket, :runtime_cursor, %{cursor | event_sequence: event.sequence})}
+
+      %{run_id: ^run_id} ->
+        {:noreply, socket}
+
+      _ ->
+        {:noreply, attach_runtime(socket, run_id)}
+    end
+  end
+
+  def handle_info(
+        {:agent_run_state, %{"session_id" => sid, "run_id" => run_id} = state},
+        %{assigns: %{session_id: sid}} = socket
+      ) do
+    case socket.assigns.runtime_cursor do
+      %{run_id: ^run_id, state_sequence: delivered} = cursor when is_integer(delivered) ->
+        if state["state_sequence"] > delivered do
+          push(socket, "agent_runtime", %{kind: "state", state: state})
+
+          {:noreply,
+           assign(socket, :runtime_cursor, %{
+             cursor
+             | state_sequence: state["state_sequence"],
+               live: state["runtime_live"]
+           })}
+        else
+          {:noreply, socket}
+        end
+
+      _ ->
+        {:noreply, attach_runtime(socket, run_id)}
+    end
+  end
+
+  def handle_info(
+        {:DOWN, ref, :process, _pid, _reason},
+        %{assigns: %{runtime_cursor: %{monitor: ref, live: live}}} = socket
+      ) do
+    # A terminal result remains reviewable until a new owner takes over.
+    # Losing an owner without a delivered terminal is not proof of completion.
+    if live != false do
+      push(socket, "agent_control_error", %{reason: "runtime_lost"})
     end
 
+    {:noreply, socket |> assign(:runtime_cursor, nil) |> attach_runtime(nil, live == false)}
+  end
+
+  # The committed row is the authority, not its realtime delivery. The work-wide
+  # inbox may change even when the author is browsing a different session.
+  def handle_info({:turn_result, %{"agent_run" => %{"session_id" => sid}}}, socket) do
+    push(socket, "session_facts_changed", %{kind: "result", session_id: sid})
     {:noreply, socket}
   end
 
-  def handle_info({:agent_event, event}, socket) do
-    push(socket, "agent_event", event)
-    {:noreply, socket}
-  end
-
-  def handle_info({:agent_run_state, state}, socket) do
-    push(socket, "agent_run_state", state)
-    {:noreply, socket}
-  end
-
-  def handle_info({:turn_result, turn_result}, socket) do
-    push(socket, "turn_result", turn_result)
+  def handle_info({:session_facts_changed, sid}, socket) do
+    push(socket, "session_facts_changed", %{kind: "author_input", session_id: sid})
     {:noreply, socket}
   end
 
@@ -90,119 +119,107 @@ defmodule NovelWeb.WorkspaceChannel do
   end
 
   def handle_in("user_message", payload, socket) when is_map(payload) do
-    work_id = effective_work_id(payload, socket)
-    session_id = Map.get(payload, "session_id") || socket.assigns[:session_id]
+    {work_id, session_id} = scope(socket)
 
-    params =
-      payload
-      |> Map.put("work_id", work_id)
-      |> Map.put("session_id", session_id)
-
-    case AuthoringAgent.start_turn(params) do
-      {:ok, res} ->
-        socket =
-          socket
-          |> assign(:work_id, work_id)
-          |> assign(:session_id, res.session_id)
-
-        reply = %{
+    with true <- scope_matches?(payload, socket) || {:error, :scope_mismatch},
+         {:ok, res} <-
+           AuthoringAgent.start_turn(
+             Map.merge(payload, %{
+               "work_id" => work_id,
+               "session_id" => session_id
+             })
+           ) do
+      {:reply,
+       {:ok,
+        %{
           received: true,
           turn_id: res.turn_id,
           run_id: res.run_id,
           run_mode: "bounded",
           agent_run_state: res.agent_run_state,
           runtime_live: true
-        }
-
-        {:reply, {:ok, reply}, socket}
-
-      {:error, reason} ->
-        {:reply, {:error, %{reason: format_reason(reason)}}, socket}
+        }}, socket}
+    else
+      {:error, reason} -> {:reply, {:error, %{reason: format_reason(reason)}}, socket}
     end
   end
 
   def handle_in("author_action", payload, socket) when is_map(payload) do
     action = Map.get(payload, "action") || payload
-    work_id = effective_work_id(action, socket)
-    session_id = Map.get(action, "session_id") || socket.assigns[:session_id]
+    {work_id, session_id} = scope(socket)
 
-    case Map.get(action, "action_type") do
-      "author_choice" ->
-        handle_author_choice(work_id, session_id, action, socket)
+    if scope_matches?(action, socket) do
+      case Map.get(action, "action_type") do
+        "author_choice" ->
+          handle_author_choice(work_id, session_id, action, socket)
 
-      _ ->
-        case AdoptionService.handle_action(work_id || "", session_id, action) do
-          {:ok, receipt} ->
-            broadcast!(socket, "action_result", receipt)
-            {:reply, {:ok, receipt}, socket}
+        _ ->
+          case AdoptionService.handle_action(work_id, session_id, action) do
+            {:ok, receipt} ->
+              broadcast!(socket, "session_facts_changed", %{kind: "adoption"})
+              {:reply, {:ok, receipt}, socket}
 
-          {:error, reason} ->
-            {:reply, {:error, %{reason: format_reason(reason)}}, socket}
-        end
+            {:error, reason} ->
+              {:reply, {:error, %{reason: format_reason(reason)}}, socket}
+          end
+      end
+    else
+      {:reply, {:error, %{reason: "scope_mismatch"}}, socket}
     end
   end
 
   def handle_in("agent_command", payload, socket) when is_map(payload) do
     command = to_string(Map.get(payload, "command") || "")
     run_id = Map.get(payload, "run_id")
-    work_id = effective_work_id(payload, socket)
-    session_id = Map.get(payload, "session_id") || socket.assigns[:session_id]
+    scope = scope(socket)
 
-    case command do
-      "cancel" ->
-        case run_id && AuthoringAgent.cancel(run_id) do
-          {:ok, _state} ->
-            {:reply, {:ok, %{received: true, run_id: run_id, command: "cancel"}}, socket}
+    if not scope_matches?(payload, socket) do
+      {:reply, {:error, %{reason: "scope_mismatch"}}, socket}
+    else
+      case command do
+        "cancel" ->
+          case run_id && AuthoringAgent.cancel(run_id, scope) do
+            {:ok, _state} ->
+              {:reply, {:ok, %{received: true, run_id: run_id, command: "cancel"}}, socket}
 
-          {:error, reason} ->
-            {:reply, {:error, %{reason: format_reason(reason)}}, socket}
+            {:error, reason} ->
+              {:reply, {:error, %{reason: format_reason(reason)}}, socket}
 
-          nil ->
-            {:reply, {:error, %{reason: "run_id_required"}}, socket}
-        end
+            nil ->
+              {:reply, {:error, %{reason: "run_id_required"}}, socket}
+          end
 
-      "steer" ->
-        text = to_string(Map.get(payload, "text") || "")
+        "steer" ->
+          text = to_string(Map.get(payload, "text") || "")
 
-        case run_id && AuthoringAgent.steer(run_id, text, payload) do
-          {:ok, res} ->
-            {:reply,
-             {:ok,
-              %{
-                received: true,
-                turn_id: Map.get(payload, "turn_id"),
-                run_id: res.run_id,
-                resolved_run_id: res.run_id,
-                goal_version: res.goal_version,
-                agent_run_state: res.agent_run_state,
-                runtime_live: true
-              }}, socket}
+          case run_id && AuthoringAgent.steer(run_id, text, payload, scope) do
+            {:ok, res} ->
+              {:reply,
+               {:ok,
+                %{
+                  received: true,
+                  turn_id: Map.get(payload, "turn_id"),
+                  run_id: res.run_id,
+                  resolved_run_id: res.run_id,
+                  goal_version: res.goal_version,
+                  agent_run_state: res.agent_run_state,
+                  runtime_live: true
+                }}, socket}
 
-          {:error, reason} ->
-            {:reply, {:error, %{reason: format_reason(reason)}}, socket}
+            {:error, reason} ->
+              {:reply, {:error, %{reason: format_reason(reason)}}, socket}
 
-          nil ->
-            {:reply, {:error, %{reason: "run_id_required"}}, socket}
-        end
+            nil ->
+              {:reply, {:error, %{reason: "run_id_required"}}, socket}
+          end
 
-      "compact" ->
-        if is_binary(work_id) and is_binary(session_id) do
-          {:ok, res} = AuthoringAgent.compact_session(work_id, session_id)
-          {:reply, {:ok, Map.put(res, :received, true)}, socket}
-        else
-          {:reply, {:error, %{reason: "work_and_session_required"}}, socket}
-        end
+        "compact" ->
+          {:reply, {:error, %{reason: "上下文整理随实际创作请求执行；独立整理入口尚未启用。"}}, socket}
 
-      other ->
-        {:reply, {:error, %{reason: "unsupported_command:#{other}"}}, socket}
+        other ->
+          {:reply, {:error, %{reason: "unsupported_command:#{other}"}}, socket}
+      end
     end
-  end
-
-  def handle_in("agent_events_since", payload, socket) when is_map(payload) do
-    run_id = to_string(Map.get(payload, "run_id") || "")
-    since = parse_non_neg_int(Map.get(payload, "since_sequence"), 0)
-    events = if run_id == "", do: [], else: AuthoringAgent.events_since(run_id, since)
-    {:reply, {:ok, %{events: events}}, socket}
   end
 
   def handle_in("get_toc", payload, socket) do
@@ -228,7 +245,7 @@ defmodule NovelWeb.WorkspaceChannel do
 
   def handle_in("get_writing_coordinate", payload, socket) do
     with {:ok, work_id} <- require_work_id(payload, socket) do
-      session_id = Map.get(payload, "session_id") || socket.assigns[:session_id]
+      session_id = socket.assigns.session_id
 
       turns =
         if is_binary(session_id) and session_id != "" do
@@ -309,86 +326,108 @@ defmodule NovelWeb.WorkspaceChannel do
 
   defp handle_author_choice(work_id, session_id, action, socket) do
     payload = Map.get(action, "payload") || %{}
-    run_id = Map.get(payload, "run_id") || active_run_id(work_id, session_id)
-    turn_id = Map.get(payload, "submission_id") || ID.unique("turn")
+    run_id = Map.get(payload, "run_id")
+    turn_id = Map.get(payload, "submission_id")
 
     answer = %{
       turn_id: turn_id,
       text: Map.get(payload, "text") || Map.get(action, "candidate_ref") || "",
-      candidate_ref: Map.get(action, "candidate_ref")
+      candidate_ref: Map.get(action, "candidate_ref"),
+      action_id: Map.get(action, "action_id"),
+      question_ref: Map.get(payload, "question_ref"),
+      expected_goal_version: Map.get(payload, "expected_goal_version"),
+      source_turn_ref: Map.get(action, "source_turn_ref"),
+      target_ref: Map.get(action, "target_ref")
     }
 
-    result =
-      if is_binary(run_id) do
-        case AuthoringAgent.answer_question(run_id, answer) do
-          {:ok, res} -> {:ok, res}
-          {:error, :not_found} -> fallback_start_turn(work_id, session_id, turn_id, answer.text)
-          error -> error
-        end
-      else
-        fallback_start_turn(work_id, session_id, turn_id, answer.text)
-      end
-
-    case result do
-      {:ok, res} ->
-        reply = %{
+    with true <- (is_binary(run_id) and is_binary(turn_id)) || {:error, :question_changed},
+         {:ok, res} <- AuthoringAgent.answer_question(run_id, answer, {work_id, session_id}) do
+      {:reply,
+       {:ok,
+        %{
           received: true,
           action_status: "answered",
           turn_id: turn_id,
           run_id: res.run_id,
           agent_run_state: res.agent_run_state,
           runtime_live: true
+        }}, socket}
+    else
+      {:error, reason} -> {:reply, {:error, %{reason: format_reason(reason)}}, socket}
+    end
+  end
+
+  # The channel owns delivery, not creation state. Initial and replacement
+  # snapshots come from the actual registered process. Its mailbox orders both
+  # cursors against the activities already included in that snapshot.
+  defp attach_runtime(socket, expected_run \\ nil, keep_terminal \\ false) do
+    case AuthoringAgent.runtime_owner(scope(socket)) do
+      {pid, run_id} when is_nil(expected_run) or expected_run == run_id ->
+        socket = clear_runtime_watch(socket)
+
+        cursor = %{
+          run_id: run_id,
+          monitor: Process.monitor(pid),
+          state_sequence: nil,
+          event_sequence: 0,
+          live: nil
         }
 
-        {:reply, {:ok, reply}, socket}
+        socket = assign(socket, :runtime_cursor, cursor)
 
-      {:error, reason} ->
-        {:reply, {:error, %{reason: format_reason(reason)}}, socket}
+        case AuthoringAgent.runtime_snapshot(pid) do
+          %{state: state, events: events} ->
+            push(socket, "agent_runtime", %{kind: "snapshot", state: state, events: events})
+
+            assign(socket, :runtime_cursor, %{
+              cursor
+              | state_sequence: state["state_sequence"],
+                event_sequence: (List.last(events) || %{sequence: 0}).sequence,
+                live: state["runtime_live"]
+            })
+
+          {:error, reason} ->
+            push(socket, "agent_control_error", %{reason: format_reason(reason)})
+            socket
+        end
+
+      nil when is_nil(expected_run) ->
+        socket = clear_runtime_watch(socket)
+
+        unless keep_terminal do
+          push(socket, "agent_runtime", %{kind: "snapshot", state: nil, events: []})
+        end
+
+        socket
+
+      _ ->
+        # A notification from a previous owner cannot take over the current one.
+        socket
     end
   end
 
-  defp fallback_start_turn(work_id, session_id, turn_id, text) do
-    AuthoringAgent.start_turn(%{
-      work_id: work_id,
-      session_id: session_id,
-      turn_id: turn_id,
-      text: text
-    })
+  defp clear_runtime_watch(socket) do
+    if socket.assigns.runtime_cursor do
+      Process.demonitor(socket.assigns.runtime_cursor.monitor, [:flush])
+    end
+
+    assign(socket, :runtime_cursor, nil)
   end
 
-  defp active_run_id(work_id, session_id) when is_binary(work_id) do
-    case AuthoringAgent.active_run_state(work_id, session_id) do
-      %{"run_id" => id} -> id
-      _ -> nil
-    end
-  end
+  defp scope(socket), do: {socket.assigns.work_id, socket.assigns.session_id}
 
-  defp active_run_id(_, _), do: nil
+  defp scope_matches?(payload, socket) do
+    {work_id, session_id} = scope(socket)
 
-  defp resolve_join_work_id(topic_id, params) do
-    cond do
-      is_binary(params["work_id"]) and params["work_id"] != "" -> params["work_id"]
-      topic_id != "lobby" and topic_id != "" -> topic_id
-      true -> nil
-    end
-  end
-
-  defp effective_work_id(payload, socket) do
-    case Map.get(payload, "work_id") do
-      id when is_binary(id) and id != "" -> id
-      _ -> socket.assigns[:work_id]
-    end
+    Map.get(payload, "work_id", work_id) == work_id and
+      Map.get(payload, "session_id", session_id) == session_id
   end
 
   defp require_work_id(payload, socket) do
-    case effective_work_id(payload, socket) do
-      id when is_binary(id) and id != "" -> {:ok, id}
-      _ -> {:reply, {:error, %{reason: "work_id_required"}}, socket}
-    end
+    if scope_matches?(payload, socket),
+      do: {:ok, socket.assigns.work_id},
+      else: {:reply, {:error, %{reason: "scope_mismatch"}}, socket}
   end
-
-  defp parse_non_neg_int(v, _default) when is_integer(v) and v >= 0, do: v
-  defp parse_non_neg_int(_, default), do: default
 
   defp format_reason(reason) when is_atom(reason), do: Atom.to_string(reason)
   defp format_reason(reason) when is_binary(reason), do: reason

@@ -16,60 +16,31 @@ defmodule NovelApplication.WorkSessionService do
     end
   end
 
-  @spec resume(String.t()) :: {:ok, map()} | {:error, term()}
-  def resume(work_id) when is_binary(work_id) do
-    with %{} = work <- WorkService.get(work_id) || {:error, :work_not_found},
-         {:ok, active} <- WorkSessionRepo.ensure_active_for_work(work_id),
-         {:ok, page} <- WorkSessionRepo.transcript_page(active.id, limit: @default_limit) do
-      sessions = WorkSessionRepo.list_by_work(work_id)
-      session_adoptions = WorkSessionRepo.adoption_state(work_id, active.id)
-      inbox = WorkSessionRepo.adoption_inbox(work_id)
+  @doc "Read a session identity within its work, without loading discussion history."
+  def get(work_id, session_id), do: WorkSessionRepo.get_by_work(work_id, session_id)
+
+  @spec show(String.t(), String.t(), keyword()) :: {:ok, map()} | {:error, term()}
+  def show(work_id, session_id, opts \\ []) when is_binary(work_id) and is_binary(session_id) do
+    with %{} <- WorkService.get(work_id) || {:error, :work_not_found},
+         {:ok, %{session: session, page: page, inbox: inbox}} <-
+           WorkSessionRepo.session_view(work_id, session_id, opts) do
       entries = Enum.map(page.entries, &serialize_entry/1)
 
       {:ok,
        %{
-         work: work,
-         active_session: active,
-         sessions: sessions,
-         transcript: entries,
-         transcript_page: page_dto(page, @default_limit, nil),
-         pending_adoptions: session_adoptions.pending_adoptions,
-         pending_adoption_turn_results: session_adoptions.pending_adoption_turn_results,
-         open_author_question_turn_results: open_author_questions(entries),
-         resolved_adoptions: session_adoptions.resolved_adoptions,
-         inbox_pending_adoptions: inbox.pending_adoptions,
-         inbox_pending_adoption_turn_results: inbox.pending_adoption_turn_results,
-         inbox_resolved_adoptions: inbox.resolved_adoptions,
-         resume_trace_refs: []
-       }}
-    end
-  end
-
-  @spec show(String.t(), String.t()) :: {:ok, map()} | {:error, term()}
-  def show(work_id, session_id) when is_binary(work_id) and is_binary(session_id) do
-    with %{} = work <- WorkService.get(work_id) || {:error, :work_not_found},
-         %{} = session <-
-           WorkSessionRepo.get_by_work(work_id, session_id) || {:error, :session_not_found},
-         {:ok, page} <- WorkSessionRepo.transcript_page(session.id, limit: @default_limit) do
-      session_adoptions = WorkSessionRepo.adoption_state(work_id, session.id)
-      inbox = WorkSessionRepo.adoption_inbox(work_id)
-      entries = Enum.map(page.entries, &serialize_entry/1)
-
-      {:ok,
-       %{
-         work: work,
+         work_id: work_id,
          session: session,
          read_only: session.status != "ACTIVE",
          transcript: entries,
-         transcript_page: page_dto(page, @default_limit, nil),
-         pending_adoptions: session_adoptions.pending_adoptions,
-         pending_adoption_turn_results: session_adoptions.pending_adoption_turn_results,
+         transcript_page:
+           page_dto(
+             page,
+             parse_limit(Keyword.get(opts, :limit)),
+             Keyword.get(opts, :around_turn_id)
+           ),
          open_author_question_turn_results: open_author_questions(entries),
-         resolved_adoptions: session_adoptions.resolved_adoptions,
          inbox_pending_adoptions: inbox.pending_adoptions,
-         inbox_pending_adoption_turn_results: inbox.pending_adoption_turn_results,
-         inbox_resolved_adoptions: inbox.resolved_adoptions,
-         resume_trace_refs: []
+         inbox_resolved_adoptions: inbox.resolved_adoptions
        }}
     end
   end
@@ -77,7 +48,7 @@ defmodule NovelApplication.WorkSessionService do
   @spec transcript_page(String.t(), String.t(), keyword()) :: {:ok, map()} | {:error, term()}
   def transcript_page(work_id, session_id, opts \\ [])
       when is_binary(work_id) and is_binary(session_id) do
-    with %{} = work <- WorkService.get(work_id) || {:error, :work_not_found},
+    with %{} <- WorkService.get(work_id) || {:error, :work_not_found},
          %{} = session <-
            WorkSessionRepo.get_by_work(work_id, session_id) || {:error, :session_not_found},
          {:ok, page} <- WorkSessionRepo.transcript_page(session.id, opts) do
@@ -86,7 +57,7 @@ defmodule NovelApplication.WorkSessionService do
 
       {:ok,
        %{
-         work: work,
+         work_id: work_id,
          session: session,
          read_only: session.status != "ACTIVE",
          transcript: entries,

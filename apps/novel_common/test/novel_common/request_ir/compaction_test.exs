@@ -12,6 +12,71 @@ defmodule NovelCommon.RequestIR.CompactionTest do
   @old_text "这段早期长答的逐字论证不再常驻请求。\n" <> @promise
   @targets ~w(chat_completions anthropic_messages responses_api)
 
+  test "从实际工作窗口派生旧只读完整组，保留作者、当前回合与非只读交换" do
+    pair = fn owner, sequence, names, status ->
+      calls =
+        Enum.with_index(names, fn name, index ->
+          RequestIR.tool_call_block(name, %{}, "#{owner}-#{sequence}-#{index}")
+        end)
+
+      results =
+        Enum.map(calls, fn call ->
+          RequestIR.observation_block(call.call_id, %{
+            source_refs: ["chapter:real"],
+            content: %{"summary" => "原文"}
+          })
+        end)
+
+      [
+        RequestIR.message(:assistant, :model, calls, %{
+          canonical_ref: coordinate(owner, sequence, status)
+        }),
+        RequestIR.message(:tool, :tool_result, results, %{
+          canonical_ref: coordinate(owner, sequence + 1, status)
+        })
+      ]
+    end
+
+    messages =
+      history()
+      |> List.insert_at(4, pair.("old", 5, ["read_archive", "read_chapter"], "completed"))
+      |> List.flatten()
+      |> List.insert_at(6, [
+        text_message("proposal", 1, "user", "author", "先给候选，不要替我采纳。", "completed", [
+          %{ref: "turn-proposal"}
+        ]),
+        pair.("proposal", 2, ["read_chapter"], "completed"),
+        pair.("proposal", 4, ["propose_prose"], "completed")
+      ])
+      |> List.flatten()
+      |> then(&(&1 ++ pair.("current", 5, ["read_chapter"], "running")))
+
+    source = %{ir(messages) | context_scope: :session}
+    assert {:ok, actual} = RequestIR.select_supply(source)
+    assert {:ok, block} = Compaction.readonly_checkpoint(source, actual, 1)
+    assert block.covers.call_ids == ["old-5-0", "old-5-1"]
+    assert block.covers.turn_range == "turn-old"
+
+    message =
+      RequestIR.message(:checkpoint, :application, [block], %{
+        canonical_ref: coordinate("current", 7, "running")
+      })
+
+    next_source = %{source | messages: messages ++ [message]}
+    assert {:ok, after_fold} = RequestIR.select_supply(next_source)
+
+    assert RequestIR.call_ids(after_fold.messages) == [
+             "proposal-2-0",
+             "proposal-4-0",
+             "current-5-0"
+           ]
+
+    assert Enum.filter(after_fold.messages, &(&1.role == "user")) ==
+             Enum.filter(messages, &(&1.role == "user"))
+
+    assert :none = Compaction.readonly_checkpoint(next_source, after_fold, 1)
+  end
+
   test "退役摘要协议不参与合法覆盖或三 wire，原作者及历史字节不变" do
     for raw <- [
           ~s({"version":"authoring-discussion-summary/v1","entries":[{"source_index":0,"summary":"旧讨论","retained_obligations":[]}]}),

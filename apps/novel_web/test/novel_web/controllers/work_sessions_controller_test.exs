@@ -11,7 +11,7 @@ defmodule NovelWeb.WorkSessionsControllerTest do
     %{work: work}
   end
 
-  test "GET /api/works/:work_id/sessions/resume returns active session and paged transcript", %{
+  test "active session selection does not send history; show reads the current page", %{
     conn: conn,
     work: work
   } do
@@ -27,17 +27,19 @@ defmodule NovelWeb.WorkSessionsControllerTest do
         })
     end
 
-    conn = get(conn, "/api/works/#{work.id}/sessions/resume")
-    body = json_response(conn, 200)
+    selected = get(conn, "/api/works/#{work.id}/sessions/resume") |> json_response(200)
+    assert selected["active_session"]["id"] == session.id
+    refute Map.has_key?(selected, "transcript")
 
-    assert body["work"]["id"] == work.id
-    assert body["active_session"]["id"] == session.id
+    body = get(conn, "/api/works/#{work.id}/sessions/#{session.id}") |> json_response(200)
+    assert body["work_id"] == work.id
+    assert body["session"]["id"] == session.id
     assert length(body["transcript"]) == 30
     assert Enum.map(body["transcript"], & &1["text"]) == Enum.map(6..35, &"第#{&1}句")
     assert body["transcript_page"]["has_more_before"] == true
   end
 
-  test "GET transcript around_turn_id locates target turn and returns 404 when missing", %{
+  test "GET session around_turn_id locates target turn and returns 404 when missing", %{
     conn: conn,
     work: work
   } do
@@ -54,7 +56,7 @@ defmodule NovelWeb.WorkSessionsControllerTest do
     end
 
     conn_ok =
-      get(conn, "/api/works/#{work.id}/sessions/#{session.id}/transcript", %{
+      get(conn, "/api/works/#{work.id}/sessions/#{session.id}", %{
         "around_turn_id" => "turn-around-18"
       })
 
@@ -64,7 +66,7 @@ defmodule NovelWeb.WorkSessionsControllerTest do
     assert body["transcript_page"]["has_more_after"] == true
 
     conn_404 =
-      get(conn, "/api/works/#{work.id}/sessions/#{session.id}/transcript", %{
+      get(conn, "/api/works/#{work.id}/sessions/#{session.id}", %{
         "around_turn_id" => "turn-missing"
       })
 

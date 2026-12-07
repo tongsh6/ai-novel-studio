@@ -3,6 +3,60 @@
 export const WORKBENCH = {
   userDisplayName: "你",
   assistantDisplayNameDefault: "AI 助手",
+  creationSystemNotice: "创作提示",
+  discussionLoading: "正在读取创作记录…",
+  discussionReadFailed: "暂时无法读取最新讨论记录，请重新打开当前会话。",
+  discussionCreateFailed: "未能开启新会话，请稍后再试。",
+  discussionArchiveFailed: "未能归档这段讨论，请稍后再试。",
+  discussionEarlierReadOnly: "正在查看较早的讨论记录（只读）",
+  discussionReturnLatest: "返回本会话最新讨论",
+  creationAssistantLabel: "创作助手",
+  creationWorkingLabel: "创作助手 · 处理中",
+  creationStop: "停止",
+  creationStopping: "正在停止",
+  creationStopLabel: "停止生成",
+  creationSupplement: "补充",
+  creationSend: "发送",
+  creationSupplementHint: "补充你的创作要求，调整这轮创作…",
+  creationControlNotice: (reason: string, operation: "send" | "stop" | "restore") => {
+    switch (reason) {
+      case "storage":
+        return "这条创作要求未能保存，尚未发送。请确认工作台能够正常保存记录后再试。";
+      case "goal_version_changed":
+        return "这轮创作的要求已经变化，请根据最新讨论继续提出要求。";
+      case "question_changed":
+        return "这道创作问题已经变化，请根据当前讨论中的问题回复。";
+      case "session_busy":
+        return "这段讨论还有一轮创作正在进行或收尾，请查看当前创作进度。";
+      case "session_read_only":
+        return "当前查看的是历史讨论，请返回正在进行的会话继续创作。";
+      case "scope_mismatch":
+        return "当前作品或讨论已切换，请确认创作要求的归属后再提交。";
+      case "runtime_lost":
+        return "这轮创作的实时进度已结束，请查看最新讨论记录。";
+
+      case "not_found":
+        return "暂时找不到这轮创作，请查看最新讨论记录。";
+      case "run_not_running":
+        return "这轮创作暂时不能接收补充要求，请查看最新讨论记录。";
+      case "not_awaiting_author":
+        return "这轮讨论已不再等待回复，请根据最新讨论继续提出要求。";
+      case "empty_message":
+      case "steer_requires_text":
+      case "answer_text_required":
+        return "请填写创作要求或回复后再发送。";
+      case "session_not_found":
+        return "这段讨论暂时无法找到，请重新打开作品中的会话。";
+      case "work_id_required":
+        return "请先打开要创作的作品。";
+      default:
+        // A timed-out command may already have taken effect. Do not encourage
+        // another submission or display internal reason strings as copy.
+        if (operation === "stop") return "暂时无法确认本轮创作是否已经停止，请查看当前创作状态。";
+        if (operation === "restore") return "暂时无法恢复创作进度，请重新打开当前会话查看。";
+        return "暂时无法确认这条消息是否已送达，请先查看当前讨论。";
+    }
+  },
   desktopSidecarStarting: "桌面后端仍在启动，请稍候后重试。",
   desktopSidecarFailed:
     "桌面后端未启动成功；请重启应用。若持续失败，查看数据目录下 log/sidecar.out。",
@@ -71,26 +125,21 @@ export const WORKBENCH = {
   sessionArchive: "归档会话",
 } as const;
 
-export const WORKSPACE_RUNTIME = {
-  currentWorkTitle: "当前作品",
-  connectionBooting: "启动中",
-  connectionConnecting: "正在连接",
-  connectionConnected: "已连接",
-  connectionDegraded: "连接不稳定",
-  connectionFailed: "离线",
-} as const;
-
 export const READING = {
+  currentWorkTitle: "当前作品",
+  projectionUnavailable: "暂时无法读取已采纳的章节，请返回创作工作台或刷新后再试。",
+  noAcceptedChapters: "暂无已采纳的章节内容",
+  noAcceptedChaptersHint: "返回工作台，在对话中生成并采纳草稿后，即可在此阅读。",
   modeTitle: "阅读模式",
   backToWorkbench: "返回工作台",
   connectionRequired: "连接作品后才能读取正文。",
-  projectionStale: "投影状态：已过期",
-  projectionStaleDescription: "底层设定已有变更，当前阅读的可能不是最新版本。",
-  refreshProjection: "刷新投影",
-  projectionRebuilding: "投影状态：重建中",
+  projectionStale: "尚未确认最新章节",
+  projectionStaleDescription: "当前阅读的内容可能不是最新版本。",
+  refreshProjection: "刷新正文",
+  projectionRebuilding: "正在更新正文",
   projectionRebuildingDescription: "正在读取最新章节，请稍候。",
-  projectionFailed: "投影状态：重建失败",
-  projectionFailedDescription: "未能完整读取最新章节，请重试。正文没有被改动。",
+  projectionFailed: "暂时无法读取正文",
+  projectionFailedDescription: "未能完整读取最新章节，请重试。已采纳正文没有被改动。",
   retryProjection: "重试",
   totalWordsLabel: "全书有效字数",
   chapterWordsLabel: "本章有效字数",

@@ -6,7 +6,7 @@ defmodule NovelApplication.SessionHistory do
 
   alias NovelApplication.{ContextPressure, ReadingProjectionService, WorkArchiveService}
   alias NovelCommon.RequestIR
-  alias NovelCommon.RequestIR.MessageCoverage
+  alias NovelCommon.RequestIR.{Compaction, MessageCoverage}
   alias NovelPersistence.AuthoringSessionLog
 
   @main_agent_instructions """
@@ -28,10 +28,11 @@ defmodule NovelApplication.SessionHistory do
   end
 
   @doc "持久化本轮新增的 canonical 消息（只追加，不改写历史）。"
-  @spec persist_messages(map(), [map()], map()) :: {:ok, non_neg_integer()} | {:error, term()}
-  def persist_messages(scope, messages, header \\ %{}) do
+  @spec persist_messages(map(), [map()], map(), term()) ::
+          {:ok, non_neg_integer()} | {:error, term()}
+  def persist_messages(scope, messages, header, interaction \\ nil) do
     stripped = Enum.map(messages, &MessageCoverage.strip/1)
-    AuthoringSessionLog.append_messages(scope, stripped, header)
+    AuthoringSessionLog.append_messages(scope, stripped, header, interaction)
   end
 
   @doc "构造最小可信底座的 scope_update 消息（仅作品标识、书名、章节数与当前坐标）。"
@@ -66,7 +67,9 @@ defmodule NovelApplication.SessionHistory do
           RequestIR.scope_block(%{
             "work_id" => work_id,
             "turn_id" => turn_id,
-            "facts" => facts
+            "facts" => facts,
+            "operation_materials" => %{},
+            "coverage" => %{work_ref => %{"status" => "complete"}}
           })
         ],
         %{
@@ -98,204 +101,246 @@ defmodule NovelApplication.SessionHistory do
     })
   end
 
-  @doc """
-  基于当前消息估算决定是否追加显式压缩 checkpoint（保留最近 `keep_recent` 条消息及全部作者原话，
-  将较早的完整工具交换压缩为一条 checkpoint 块，原文永久保留）。
-  """
-  @spec maybe_compact([map()], keyword()) :: {boolean(), [map()], [map()]}
-  def maybe_compact(messages, opts \\ []) when is_list(messages) do
-    force? = Keyword.get(opts, :force, false)
-    auto_cfg = Application.get_env(:novel_application, :auto_maintenance, [])
-    enabled? = Keyword.get(auto_cfg, :enabled, false)
-    keep_recent = Keyword.get(opts, :keep_recent, Keyword.get(auto_cfg, :keep_recent_items, 6))
-    provider = Keyword.get(opts, :provider)
-
-    if force? or (enabled? and over_maintenance_threshold?(messages, provider)) do
-      compact_tool_exchanges(messages, keep_recent)
-    else
-      {false, messages, []}
+  @doc "通过实际 Provider 准备事实选择本次会话窗口；候选不属于持久历史。"
+  def prepare_execution(source, prepared, adopt) do
+    with {:ok, selected} <- RequestIR.select_supply(prepared) do
+      {:ok, selected, fn run -> preflight(source, selected, run, adopt) end}
     end
   end
 
-  defp over_maintenance_threshold?(messages, provider) do
-    window = ContextPressure.window(provider && to_string(provider))
-    approx_tokens = messages |> Jason.encode!() |> byte_size() |> div(3)
-    approx_tokens >= trunc(window * 0.70)
-  end
+  defp preflight(source, selected, run, adopt) do
+    case ContextPressure.prepared(run) do
+      :unavailable ->
+        {:ok, %{}}
 
-  defp compact_tool_exchanges(messages, keep_recent) do
-    cutoff = max(length(messages) - keep_recent, 0)
-    older = Enum.take(messages, cutoff)
+      {:error, reason} ->
+        {:error, reason}
 
-    already_covered =
-      messages
-      |> Enum.flat_map(fn msg ->
-        for %{type: "checkpoint", covers: %{call_ids: ids}} <- Map.get(msg, :blocks, []),
-            id <- ids,
-            do: id
-      end)
-      |> MapSet.new()
+      {:ok, policy} ->
+        config = Application.get_env(:novel_application, :auto_maintenance)
 
-    completed_older_calls =
-      older
-      |> RequestIR.call_ids()
-      |> Enum.filter(fn cid ->
-        not MapSet.member?(already_covered, cid) and
-          has_result_for?(older, cid)
-      end)
-      |> Enum.uniq()
-
-    if completed_older_calls == [] do
-      {false, messages, []}
-    else
-      refs =
-        older
-        |> Enum.flat_map(fn msg ->
-          for %{type: "observation", call_id: cid, source_refs: srefs} <-
-                Map.get(msg, :blocks, []),
-              cid in completed_older_calls,
-              ref <- srefs,
-              do: ref
-        end)
-        |> Enum.uniq()
-
-      summary =
-        "已整理较早的 #{length(completed_older_calls)} 次只读查阅与提案工具交换（涉及 #{length(refs)} 处引用），原文仍保留在会话记录中。"
-
-      checkpoint_msg =
-        RequestIR.message(:checkpoint, :application, [
-          RequestIR.checkpoint_block(
-            %{call_ids: completed_older_calls, message_refs: []},
-            refs,
-            %{},
-            ["较早工具详细输出已折叠，如需核实可再次调用只读工具查阅。"],
-            summary
-          )
-        ])
-
-      {true, messages ++ [checkpoint_msg], [checkpoint_msg]}
+        if config[:enabled] and
+             (policy.maintenance_due? == true or policy.hard_status == :exceeded) and
+             match?(
+               %{quality: :exact, input_tokens: count} when is_integer(count),
+               run.metadata.request_capacity
+             ) do
+          case Compaction.readonly_checkpoint(source, selected, config[:keep_recent_turns]) do
+            {:ok, block} -> prepare_replacement(source, block, run, policy, adopt)
+            :none -> use_current(policy)
+            {:error, reason} -> {:error, reason}
+          end
+        else
+          use_current(policy)
+        end
     end
   end
 
-  defp has_result_for?(messages, call_id) do
-    Enum.any?(messages, fn
-      %{role: "tool", blocks: blocks} ->
-        Enum.any?(blocks, &(Map.get(&1, :call_id) == call_id))
+  defp use_current(%{hard_status: :exceeded}), do: {:error, :context_capacity_exceeded}
+  defp use_current(policy), do: {:ok, %{context_pressure: policy}}
+
+  defp prepare_replacement(source, block, run, policy, adopt) do
+    tail = List.last(source.messages).canonical_ref
+
+    owner =
+      source.messages
+      |> Enum.reverse()
+      |> Enum.find(&(&1.canonical_ref.run_id == source.run.run_id))
+      |> Map.fetch!(:canonical_ref)
+
+    ref = %{owner | sequence: tail.sequence + 1, run_sequence: owner.run_sequence + 1}
+    message = RequestIR.message(:checkpoint, :application, [block], %{canonical_ref: ref})
+    candidate_source = %{source | messages: source.messages ++ [message]}
+
+    with {:ok, candidate} <- RequestIR.select_supply(candidate_source) do
+      {:reprepare, candidate,
+       fn measured ->
+         adopt_replacement(tail.sequence, message, run, measured, policy, adopt)
+       end}
+    end
+  end
+
+  defp adopt_replacement(tail, message, original, measured, policy, adopt) do
+    before = original.metadata.request_capacity.input_tokens
+
+    case ContextPressure.prepared(measured) do
+      {:ok, %{hard_status: hard} = next_policy} when hard != :exceeded ->
+        case measured.metadata.request_capacity do
+          %{quality: :exact, input_tokens: count} when is_integer(count) and count < before ->
+            # The run owner serializes adoption with author input and interruption.
+            with {:ok, 1} <- adopt.(tail, message) do
+              {:use_candidate, %{context_pressure: next_policy}, [message]}
+            end
+
+          _ ->
+            retain_original(policy)
+        end
+
+      {:error, reason} ->
+        {:error, reason}
 
       _ ->
-        false
+        retain_original(policy)
+    end
+  end
+
+  defp retain_original(%{hard_status: :exceeded}), do: {:error, :context_capacity_exceeded}
+  defp retain_original(policy), do: {:use_original, %{context_pressure: policy}}
+
+  @history_page_chars 6_000
+  @history_search_limit 10
+
+  @doc "同一真实会话内的历史发现和原文分页；命中目录不授予原文读取资格。"
+  def read_history(work_id, session_id, %{"run_id" => run_id, "run_sequence" => sequence} = args)
+      when is_binary(run_id) and is_integer(sequence) and sequence > 0 do
+    offset = Map.get(args, "offset", 0)
+
+    with true <- (is_integer(offset) and offset >= 0) || {:error, :invalid_history_offset},
+         %{} = row <-
+           Enum.find(
+             AuthoringSessionLog.fetch_session_messages(work_id, session_id),
+             fn message ->
+               ref = message.canonical_ref
+               ref.run_id == run_id and ref.run_sequence == sequence
+             end
+           ) || {:error, :history_message_not_found} do
+      text = public_history_text(row)
+      total = String.length(text)
+
+      if offset < total do
+        slice = String.slice(text, offset, @history_page_chars)
+        next = offset + String.length(slice)
+        next_offset = if next < total, do: next, else: nil
+
+        {:ok,
+         %{
+           status: if(next_offset, do: "partial", else: "ok"),
+           source_refs: [MessageCoverage.source_ref(row.canonical_ref)],
+           next_offset: next_offset,
+           content: %{
+             "tool" => "session_message_read",
+             "run_id" => run_id,
+             "run_sequence" => sequence,
+             "offset" => offset,
+             "total_chars" => total,
+             "summary" => slice
+           }
+         }}
+      else
+        {:error, :invalid_history_offset}
+      end
+    end
+  end
+
+  def read_history(work_id, session_id, %{"query" => query} = args) when is_binary(query) do
+    offset = Map.get(args, "offset", 0)
+
+    if String.trim(query) != "" and is_integer(offset) and offset >= 0 do
+      matches =
+        AuthoringSessionLog.fetch_session_messages(work_id, session_id)
+        |> Stream.flat_map(fn row ->
+          case String.split(public_history_text(row), query, parts: 2) do
+            [before, after_match] ->
+              snippet =
+                String.slice(before, max(String.length(before) - 60, 0), 60) <>
+                  query <> String.slice(after_match, 0, 100)
+
+              [Map.merge(MessageCoverage.identity(row), %{role: row["role"], snippet: snippet})]
+
+            _ ->
+              []
+          end
+        end)
+        |> Stream.drop(offset)
+        |> Enum.take(@history_search_limit + 1)
+
+      page = Enum.take(matches, @history_search_limit)
+
+      next_offset =
+        if length(matches) > @history_search_limit, do: offset + length(page), else: nil
+
+      {:ok,
+       %{
+         status: if(next_offset, do: "partial", else: "ok"),
+         source_refs: [],
+         next_offset: next_offset,
+         content: %{
+           "tool" => "session_message_read",
+           "matches" => page,
+           "summary" => "历史目录命中（不是已读原文）；需要核实请使用 run_id/run_sequence 分页读取。"
+         }
+       }}
+    else
+      {:error, :invalid_history_query}
+    end
+  end
+
+  def read_history(_work_id, _session_id, _args), do: {:error, :invalid_history_query}
+
+  defp public_history_text(row) do
+    row
+    |> Map.take(~w(role provenance blocks source_refs base_refs versions))
+    |> Jason.encode!()
+  end
+
+  # Stored JSON uses string keys. Restore only the structural keys consumed by
+  # RequestIR; nested facts retain their original JSON values and bytes.
+  defp hydrate_message(row) do
+    row
+    |> stored_fields(
+      ~w(role provenance blocks source_refs base_refs versions provider_state provider_call_ref provider_run_ref author_turn)a
+    )
+    |> Map.put(:canonical_ref, row.canonical_ref)
+    |> Map.update!(:blocks, &Enum.map(&1, fn block -> hydrate_block(block) end))
+  end
+
+  defp hydrate_block(%{"type" => "checkpoint"} = block) do
+    block
+    |> stored_fields(~w(type covers source_refs versions omissions summary discussion)a)
+    |> Map.update!(:covers, fn covers ->
+      covers
+      |> stored_fields(~w(call_ids message_refs turn_range)a)
+      |> Map.update!(:message_refs, fn refs ->
+        Enum.map(refs, &stored_fields(&1, ~w(run_id run_sequence role source_refs versions)a))
+      end)
     end)
   end
 
-  # ── Hydration from JSON storage ───────────────────────────────
+  defp hydrate_block(%{"type" => type} = block) do
+    fields =
+      case type do
+        "text" ->
+          ~w(text)a
 
-  defp hydrate_message(msg) when is_map(msg) do
-    %{
-      role: to_string(fetch(msg, :role) || "user"),
-      provenance: to_string(fetch(msg, :provenance) || "author"),
-      blocks: msg |> fetch(:blocks) |> List.wrap() |> Enum.map(&hydrate_block/1),
-      source_refs: msg |> fetch(:source_refs) |> List.wrap() |> Enum.map(&hydrate_ref/1),
-      base_refs: msg |> fetch(:base_refs) |> List.wrap() |> Enum.map(&hydrate_ref/1),
-      versions: fetch(msg, :versions) || %{}
-    }
-    |> maybe_put(:provider_state, fetch(msg, :provider_state))
+        "scope" ->
+          ~w(content)a
+
+        "tool_call" ->
+          ~w(call_id name arguments raw_arguments schema_version)a
+
+        "observation" ->
+          ~w(call_id status source_refs versions coverage omissions next_offset content retryable budget_after)a
+
+        "validation_result" ->
+          ~w(call_id status reason_code detail retryable budget_after)a
+
+        "tentative_artifact" ->
+          ~w(artifact_type items adoption_required)a
+
+        "author_exit" ->
+          ~w(kind refs)a
+
+        _ ->
+          []
+      end
+
+    stored_fields(block, [:type | fields])
   end
 
-  defp hydrate_block(block) when is_map(block) do
-    case to_string(fetch(block, :type) || "") do
-      "text" ->
-        %{type: "text", text: to_string(fetch(block, :text) || "")}
-
-      "scope" ->
-        %{type: "scope", content: fetch(block, :content) || %{}}
-
-      "tool_call" ->
-        %{
-          type: "tool_call",
-          call_id: to_string(fetch(block, :call_id) || ""),
-          name: to_string(fetch(block, :name) || ""),
-          arguments: fetch(block, :arguments) || %{},
-          schema_version: to_string(fetch(block, :schema_version) || "tools/v1")
-        }
-
-      "observation" ->
-        %{
-          type: "observation",
-          call_id: to_string(fetch(block, :call_id) || ""),
-          status: to_string(fetch(block, :status) || "ok"),
-          source_refs: block |> fetch(:source_refs) |> List.wrap() |> Enum.map(&hydrate_ref/1),
-          versions: fetch(block, :versions) || %{},
-          coverage: fetch(block, :coverage) || %{},
-          omissions: block |> fetch(:omissions) |> List.wrap(),
-          next_offset: fetch(block, :next_offset),
-          content: fetch(block, :content) || %{},
-          retryable: fetch(block, :retryable),
-          budget_after: fetch(block, :budget_after)
-        }
-
-      "validation_result" ->
-        %{
-          type: "validation_result",
-          call_id: to_string(fetch(block, :call_id) || ""),
-          status: to_string(fetch(block, :status) || "passed"),
-          reason_code: to_string(fetch(block, :reason_code) || "ok"),
-          detail: fetch(block, :detail) || %{},
-          retryable: fetch(block, :retryable),
-          budget_after: fetch(block, :budget_after)
-        }
-
-      "tentative_artifact" ->
-        %{
-          type: "tentative_artifact",
-          artifact_type: to_string(fetch(block, :artifact_type) || ""),
-          items: block |> fetch(:items) |> List.wrap(),
-          adoption_required: true
-        }
-
-      "author_exit" ->
-        %{
-          type: "author_exit",
-          kind: to_string(fetch(block, :kind) || ""),
-          refs: fetch(block, :refs) || %{}
-        }
-
-      "checkpoint" ->
-        covers = fetch(block, :covers) || %{}
-
-        %{
-          type: "checkpoint",
-          covers: %{
-            call_ids: covers |> fetch(:call_ids) |> List.wrap(),
-            message_refs:
-              covers |> fetch(:message_refs) |> List.wrap() |> Enum.map(&hydrate_selector/1)
-          },
-          source_refs: block |> fetch(:source_refs) |> List.wrap() |> Enum.map(&hydrate_ref/1),
-          versions: fetch(block, :versions) || %{},
-          omissions: block |> fetch(:omissions) |> List.wrap(),
-          summary: to_string(fetch(block, :summary) || "")
-        }
-
-      other ->
-        %{type: other}
-    end
+  defp stored_fields(map, keys) do
+    for key <- keys,
+        {:ok, value} <- [Map.fetch(map, Atom.to_string(key))],
+        into: %{},
+        do: {key, value}
   end
-
-  defp hydrate_selector(sel) when is_map(sel) do
-    %{
-      run_id: fetch(sel, :run_id),
-      run_sequence: fetch(sel, :run_sequence),
-      role: fetch(sel, :role),
-      source_refs: sel |> fetch(:source_refs) |> List.wrap(),
-      versions: fetch(sel, :versions) || %{}
-    }
-  end
-
-  defp hydrate_ref(%{"ref" => ref} = map), do: Map.put(map, :ref, ref)
-  defp hydrate_ref(ref), do: ref
-
-  defp maybe_put(map, _key, nil), do: map
-  defp maybe_put(map, key, val), do: Map.put(map, key, val)
-
-  defp fetch(map, key) when is_map(map),
-    do: Map.get(map, key) || Map.get(map, Atom.to_string(key))
 end

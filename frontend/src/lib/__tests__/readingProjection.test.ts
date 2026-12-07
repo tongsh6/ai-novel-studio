@@ -4,6 +4,7 @@ import {
   formatWordCount,
   normalizeChapterContentTitle,
   normalizeReadingToc,
+  readingWorkTitle,
 } from "../readingProjection";
 import type { ChapterContent, TocData } from "../socket";
 
@@ -244,5 +245,15 @@ describe("normalizeReadingToc audit (P1)", () => {
 
     expect(view?.audit).toBeNull();
     expect(view?.volumes[0].chapters[0].status).toBeNull();
+  });
+});
+
+describe("作品书名的作者事实", () => {
+  it("保留作者真实书名，不从书名内容推断连接或内部状态", () => {
+    expect(readingWorkTitle("未连接")).toBe("未连接");
+    expect(readingWorkTitle("artifact_id")).toBe("artifact_id");
+    expect(readingWorkTitle("长夜  无声")).toBe("长夜  无声");
+    expect(readingWorkTitle(null)).toBe("当前作品");
+    expect(readingWorkTitle("   ")).toBe("当前作品");
   });
 });

@@ -16,36 +16,190 @@ defmodule NovelPersistence.AdoptionRepository do
     StructureStatus
   }
 
-  alias NovelPersistence.Repo
-  alias NovelPersistence.Schemas.{Chapter, Character, Draft, MemoryItem, Scene, Volume, Work}
+  alias NovelPersistence.{InteractionRepo, Repo}
+
+  alias NovelPersistence.Schemas.{
+    Chapter,
+    Character,
+    Draft,
+    Interaction,
+    MemoryItem,
+    Scene,
+    Volume,
+    Work
+  }
 
   @accepted_statuses [AdoptionStatus.accepted(), AdoptionStatus.edited_accepted()]
 
-  @spec adopt(String.t(), map(), keyword()) :: {:ok, map()} | {:error, term()}
-  def adopt(work_id, artifact, opts \\ []) when is_binary(work_id) and is_map(artifact) do
-    with {:ok, work_uuid} <- cast_uuid(work_id),
-         %Work{} = work <- Repo.get(Work, work_uuid) do
-      artifact_type = to_string(field(artifact, :artifact_type) || "")
-      payload = field(artifact, :payload) || %{}
-      status = Keyword.get(opts, :adoption_status, AdoptionStatus.accepted())
+  @decision_actions ["accept", "edit_then_accept", "discard"]
 
-      Repo.transaction(fn ->
-        result =
-          case artifact_type do
-            "prose_fragment" -> adopt_prose(work, payload, status)
-            "outline" -> adopt_outline(work, payload)
-            "chapter_plan" -> adopt_outline(work, payload)
-            "character_seed" -> adopt_character(work, payload, status)
-            "world_setting" -> adopt_world_setting(work, payload)
-            "work_profile" -> adopt_work_profile(work, payload)
-            other -> {:error, {:unsupported_artifact_type, other}}
-          end
+  @doc "The actual text field consumed by the adopter, if the candidate supports text editing."
+  def editable_field("prose_fragment"), do: "body"
+  def editable_field("world_setting"), do: "content"
+  def editable_field("character_seed"), do: "summary"
+  def editable_field(_), do: nil
 
-        case result do
-          {:ok, effect} -> effect
+  @doc "The work-wide current candidate decisions; history is not a second decision authority."
+  def inbox(work_id) do
+    {pending, resolved} =
+      work_id
+      |> adoption_records()
+      |> Enum.map(fn {_row, entry} -> entry end)
+      |> Enum.split_with(&(&1["adoption_status"] == "TENTATIVE"))
+
+    %{pending_adoptions: pending, resolved_adoptions: resolved}
+  end
+
+  @doc "Commit the actual available author decision and its work effect together."
+  def decide(work_id, action) when is_binary(work_id) and is_map(action) do
+    Repo.transaction(
+      fn ->
+        case decide_current(work_id, action) do
+          {:ok, receipt} -> receipt
           {:error, reason} -> Repo.rollback(reason)
         end
+      end,
+      mode: :immediate
+    )
+  end
+
+  defp decide_current(work_id, action) do
+    artifact_id = field(action, :target_ref)
+    source_turn_ref = field(action, :source_turn_ref)
+    action_id = field(action, :action_id)
+    action_type = field(action, :action_type)
+
+    with true <- action_type in @decision_actions || {:error, :unsupported_action_type},
+         true <-
+           (is_binary(artifact_id) and is_binary(source_turn_ref) and is_binary(action_id)) ||
+             {:error, :adoption_source_required},
+         {%Interaction{} = row, %{} = entry} <-
+           Enum.find(adoption_records(work_id), fn {_row, entry} ->
+             entry["artifact_id"] == artifact_id
+           end) || {:error, :artifact_not_found},
+         true <- row.turn_id == source_turn_ref || {:error, :adoption_source_changed} do
+      receipt = %{source_turn_ref: row.turn_id, target_artifact_ref: artifact_id}
+
+      cond do
+        entry["adoption_status"] != "TENTATIVE" ->
+          {:ok, Map.merge(receipt, %{action_status: "already_resolved", duplicate: true})}
+
+        not Enum.any?(entry["available_actions"], fn available ->
+          available["action_id"] == action_id and available["action_type"] == action_type
+        end) ->
+          {:error, :adoption_action_unavailable}
+
+        action_type == "discard" ->
+          with {:ok, _, _} <-
+                 InteractionRepo.update_artifact_status(
+                   row,
+                   artifact_id,
+                   AdoptionStatus.discarded()
+                 ) do
+            {:ok, Map.merge(receipt, %{action_status: "discarded", duplicate: false})}
+          end
+
+        true ->
+          with {:ok, effective, status, extra} <- adoption_input(entry, action),
+               {:ok, effect} <- adopt_effect(work_id, effective, status),
+               {:ok, _, _} <-
+                 InteractionRepo.update_artifact_status(
+                   row,
+                   artifact_id,
+                   status,
+                   Map.put(extra, "adopted_effect", effect)
+                 ) do
+            {:ok,
+             Map.merge(receipt, %{action_status: "adopted", duplicate: false, effect: effect})}
+          end
+      end
+    else
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp adoption_input(entry, action) do
+    if field(action, :action_type) == "edit_then_accept" do
+      text = field(field(action, :payload), :edited_content)
+
+      with key when is_binary(key) <- editable_field(entry["artifact_type"]),
+           true <- is_binary(text) and String.trim(text) != "" do
+        payload = Map.put(entry["payload"] || %{}, key, text)
+
+        {:ok, Map.put(entry, "payload", payload), AdoptionStatus.edited_accepted(),
+         %{"edited_content" => text}}
+      else
+        _ -> {:error, :adoption_edit_unavailable}
+      end
+    else
+      {:ok, entry, AdoptionStatus.accepted(), %{}}
+    end
+  end
+
+  # A candidate may appear in more than one interaction of the same run.
+  # The recorded resolution wins, otherwise its latest actual delivery wins.
+  # Both the inbox and the transaction use this single projection.
+  defp adoption_records(work_id) do
+    rows =
+      Interaction
+      |> where([i], i.workspace_id == ^work_id and i.role == "assistant")
+      |> order_by([i], desc: i.inserted_at, desc: i.id)
+      |> Repo.all()
+
+    ["resolved", "pending"]
+    |> Enum.flat_map(fn kind ->
+      Enum.flat_map(rows, fn row ->
+        result = get_in(row.content || %{}, ["turn_result"]) || %{}
+
+        result
+        |> get_in(["adoption_state", kind])
+        |> List.wrap()
+        |> Enum.map(fn entry ->
+          projected =
+            entry
+            |> Map.put("source_interaction_id", row.id)
+            |> Map.put("source_session_id", row.session_id)
+            |> Map.put("source_turn_ref", row.turn_id)
+            |> Map.put("available_actions", available_actions(result, entry, row.turn_id))
+
+          {row, projected}
+        end)
       end)
+    end)
+    |> Enum.uniq_by(fn {_row, entry} -> entry["artifact_id"] end)
+  end
+
+  defp available_actions(
+         result,
+         %{"adoption_status" => "TENTATIVE", "requires_adoption" => true} = entry,
+         turn_id
+       ) do
+    Enum.filter(result["available_actions"] || [], fn action ->
+      action["enabled"] == true and
+        action["source_turn_ref"] == turn_id and
+        action["target_ref"] == entry["artifact_id"] and
+        action["action_type"] in @decision_actions and
+        (action["action_type"] != "edit_then_accept" or
+           editable_field(entry["artifact_type"]) != nil)
+    end)
+  end
+
+  defp available_actions(_, _, _), do: []
+
+  defp adopt_effect(work_id, artifact, status) do
+    with {:ok, work_uuid} <- cast_uuid(work_id),
+         %Work{} = work <- Repo.get(Work, work_uuid) do
+      payload = field(artifact, :payload) || %{}
+
+      case field(artifact, :artifact_type) do
+        "prose_fragment" -> adopt_prose(work, payload, status)
+        "outline" -> adopt_outline(work, payload)
+        "chapter_plan" -> adopt_outline(work, payload)
+        "character_seed" -> adopt_character(work, payload, status)
+        "world_setting" -> adopt_world_setting(work, payload)
+        "work_profile" -> adopt_work_profile(work, payload)
+        other -> {:error, {:unsupported_artifact_type, other}}
+      end
     else
       nil -> {:error, :work_not_found}
       error -> error

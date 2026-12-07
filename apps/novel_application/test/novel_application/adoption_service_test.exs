@@ -29,6 +29,7 @@ defmodule NovelApplication.AdoptionServiceTest do
     end)
 
     {:ok, work} = WorkService.create(%{title: "采纳门禁验证"})
+    {:ok, _} = AuthoringAgent.subscribe(work.id)
     %{work: work}
   end
 
@@ -66,13 +67,38 @@ defmodule NovelApplication.AdoptionServiceTest do
       end
     end)
 
-    {:ok, turn} = AuthoringAgent.start_turn(%{work_id: work.id, text: "写第一章", sync: true})
+    {:ok, turn} = run_turn(%{work_id: work.id, text: "写第一章"})
     [pending] = turn.turn_result["adoption_state"]["pending"]
     art_id = pending["artifact_id"]
+
+    assert {:error, :artifact_not_found} =
+             AdoptionService.handle_action(work.id, turn.session_id, %{
+               "action_type" => "accept",
+               "action_id" => "accept:missing",
+               "target_ref" => "missing",
+               "source_turn_ref" => turn.turn_id
+             })
+
+    assert {:error, :adoption_source_changed} =
+             AdoptionService.handle_action(work.id, turn.session_id, %{
+               "action_type" => "accept",
+               "action_id" => "accept:#{art_id}",
+               "target_ref" => art_id,
+               "source_turn_ref" => "another-discussion"
+             })
+
+    assert {:error, :adoption_action_unavailable} =
+             AdoptionService.handle_action(work.id, turn.session_id, %{
+               "action_type" => "accept",
+               "action_id" => "not-offered",
+               "target_ref" => art_id,
+               "source_turn_ref" => turn.turn_id
+             })
 
     assert {:ok, receipt} =
              AdoptionService.handle_action(work.id, turn.session_id, %{
                "action_type" => "accept",
+               "action_id" => "accept:#{art_id}",
                "target_ref" => art_id,
                "source_turn_ref" => turn.turn_id
              })
@@ -92,6 +118,7 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert {:ok, replay} =
              AdoptionService.handle_action(work.id, turn.session_id, %{
                "action_type" => "accept",
+               "action_id" => "accept:#{art_id}",
                "target_ref" => art_id,
                "source_turn_ref" => turn.turn_id
              })
@@ -136,12 +163,13 @@ defmodule NovelApplication.AdoptionServiceTest do
       end
     end)
 
-    {:ok, turn} = AuthoringAgent.start_turn(%{work_id: work.id, text: "起草并建人物", sync: true})
+    {:ok, turn} = run_turn(%{work_id: work.id, text: "起草并建人物"})
     [prose_art, char_art] = turn.turn_result["adoption_state"]["pending"]
 
     assert {:ok, edited} =
              AdoptionService.handle_action(work.id, turn.session_id, %{
                "action_type" => "edit_then_accept",
+               "action_id" => "edit_then_accept:#{prose_art["artifact_id"]}",
                "target_ref" => prose_art["artifact_id"],
                "source_turn_ref" => turn.turn_id,
                "payload" => %{"edited_content" => "作者亲手改写的定稿正文。"}
@@ -153,6 +181,7 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert {:ok, discarded} =
              AdoptionService.handle_action(work.id, turn.session_id, %{
                "action_type" => "discard",
+               "action_id" => "discard:#{char_art["artifact_id"]}",
                "target_ref" => char_art["artifact_id"],
                "source_turn_ref" => turn.turn_id
              })
@@ -160,5 +189,12 @@ defmodule NovelApplication.AdoptionServiceTest do
     assert discarded.action_status == "discarded"
     assert NovelApplication.WorkArchiveService.characters(work.id) == []
     Agent.stop(step_counter)
+  end
+
+  defp run_turn(params) do
+    assert {:ok, started} = AuthoringAgent.start_turn(params)
+    turn_id = started.turn_id
+    assert_receive {:turn_result, %{"turn_id" => ^turn_id} = result}, 5_000
+    {:ok, Map.put(started, :turn_result, result)}
   end
 end

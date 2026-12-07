@@ -5,19 +5,18 @@ defmodule NovelPersistence.AuthoringSessionLog do
 
   import Ecto.Query
 
-  alias NovelPersistence.Repo
+  alias NovelPersistence.{InteractionRepo, Repo}
   alias NovelPersistence.Schemas.{AuthoringRunSegment, AuthoringSessionMessage}
 
   @message_format_version "authoring-session-message/v1"
   @segment_format_version "authoring-run-segment/v1"
 
-  @doc "追加本次运行新增的 canonical 消息到会话流并更新段头。"
-  @spec append_messages(map(), [map()], map()) :: {:ok, non_neg_integer()} | {:error, term()}
-  def append_messages(scope, messages, header \\ %{}) when is_map(scope) and is_list(messages) do
-    work_id = scope.work_id
-    session_id = scope.session_id
-    run_id = scope.run_id
-    parent_turn_ref = Map.get(scope, :parent_turn_ref) || scope[:turn_id] || run_id
+  @doc "真实消息、执行段状态及本次作者可见交互在同一短事务中提交。"
+  @spec append_messages(map(), [map()], map(), term()) ::
+          {:ok, non_neg_integer()} | {:error, term()}
+  def append_messages(scope, messages, header, interaction \\ nil) do
+    %{work_id: work_id, session_id: session_id, run_id: run_id, parent_turn_ref: parent_turn_ref} =
+      scope
 
     Repo.transaction(
       fn ->
@@ -26,6 +25,12 @@ defmodule NovelPersistence.AuthoringSessionLog do
           |> where([m], m.session_id == ^session_id)
           |> select([m], max(m.sequence))
           |> Repo.one() || 0
+
+        # Only an adopted, premeasured replacement depends on the exact session prefix.
+        case Map.fetch(scope, :expected_sequence) do
+          {:ok, expected} when expected != existing_max -> Repo.rollback(:session_history_changed)
+          _ -> :ok
+        end
 
         run_existing =
           AuthoringSessionMessage
@@ -37,26 +42,20 @@ defmodule NovelPersistence.AuthoringSessionLog do
           messages
           |> Enum.with_index(1)
           |> Enum.map(fn {msg, offset} ->
-            seq = existing_max + offset
-            run_seq = run_existing + offset
-            role = Map.get(msg, "role") || Map.get(msg, :role) || "user"
-
-            {:ok, row} =
-              %AuthoringSessionMessage{}
-              |> AuthoringSessionMessage.changeset(%{
-                workspace_id: work_id,
-                work_id: work_id,
-                session_id: session_id,
-                run_id: run_id,
-                sequence: seq,
-                run_sequence: run_seq,
-                role: to_string(role),
-                message: stringify_map(msg),
-                format_version: @message_format_version
-              })
-              |> Repo.insert()
-
-            row
+            %AuthoringSessionMessage{}
+            |> AuthoringSessionMessage.changeset(%{
+              workspace_id: work_id,
+              work_id: work_id,
+              session_id: session_id,
+              run_id: run_id,
+              sequence: existing_max + offset,
+              run_sequence: run_existing + offset,
+              role: msg.role,
+              message: stringify_map(msg),
+              format_version: @message_format_version
+            })
+            |> Repo.insert()
+            |> written()
           end)
 
         total_count = run_existing + length(inserted)
@@ -65,32 +64,38 @@ defmodule NovelPersistence.AuthoringSessionLog do
 
         case Repo.get(AuthoringRunSegment, run_id) do
           nil ->
-            {:ok, _} =
-              %AuthoringRunSegment{}
-              |> AuthoringRunSegment.changeset(%{
-                run_id: run_id,
-                workspace_id: work_id,
-                work_id: work_id,
-                session_id: session_id,
-                parent_turn_ref: parent_turn_ref,
-                header: Map.put(stringify_map(header), "version", @segment_format_version),
-                message_count: total_count,
-                first_sequence: first_seq,
-                last_sequence: last_seq,
-                format_version: @segment_format_version
-              })
-              |> Repo.insert()
+            %AuthoringRunSegment{}
+            |> AuthoringRunSegment.changeset(%{
+              run_id: run_id,
+              workspace_id: work_id,
+              work_id: work_id,
+              session_id: session_id,
+              parent_turn_ref: parent_turn_ref,
+              header: Map.put(stringify_map(header), "version", @segment_format_version),
+              message_count: total_count,
+              first_sequence: first_seq,
+              last_sequence: last_seq,
+              format_version: @segment_format_version
+            })
+            |> Repo.insert()
+            |> written()
 
           %AuthoringRunSegment{} = seg ->
-            {:ok, _} =
-              seg
-              |> AuthoringRunSegment.changeset(%{
-                header: Map.merge(seg.header || %{}, stringify_map(header)),
-                message_count: total_count,
-                first_sequence: seg.first_sequence || first_seq,
-                last_sequence: last_seq || seg.last_sequence
-              })
-              |> Repo.update()
+            seg
+            |> AuthoringRunSegment.changeset(%{
+              header: Map.merge(seg.header, stringify_map(header)),
+              message_count: total_count,
+              first_sequence: seg.first_sequence || first_seq,
+              last_sequence: last_seq || seg.last_sequence
+            })
+            |> Repo.update()
+            |> written()
+        end
+
+        case interaction do
+          nil -> :ok
+          {:author, attrs} -> attrs |> InteractionRepo.record_user_message() |> written()
+          {:result, attrs} -> attrs |> InteractionRepo.record_turn_result() |> written()
         end
 
         length(inserted)
@@ -99,17 +104,31 @@ defmodule NovelPersistence.AuthoringSessionLog do
     )
   end
 
-  @doc "按时间与序列顺序读取整条会话的 canonical 消息列表。"
+  @doc "读取完整历史，并从已持久化的行与执行段恢复真实归属。"
   @spec fetch_session_messages(String.t(), String.t()) :: [map()]
-  def fetch_session_messages(work_id, session_id)
-      when is_binary(work_id) and is_binary(session_id) do
+  def fetch_session_messages(work_id, session_id) do
     AuthoringSessionMessage
     |> where([m], m.work_id == ^work_id and m.session_id == ^session_id)
+    |> join(:left, [m], s in AuthoringRunSegment, on: s.run_id == m.run_id)
     |> order_by([m], asc: m.sequence)
-    |> select([m], m.message)
+    |> select([m, s], {m, s})
     |> Repo.all()
+    |> Enum.map(fn {row, %AuthoringRunSegment{} = segment} ->
+      Map.put(row.message, :canonical_ref, %{
+        workspace_id: row.workspace_id,
+        work_id: row.work_id,
+        session_id: row.session_id,
+        run_id: row.run_id,
+        run_sequence: row.run_sequence,
+        sequence: row.sequence,
+        parent_turn_ref: segment.parent_turn_ref,
+        run_status: segment.header["status"]
+      })
+    end)
   end
 
+  defp written({:ok, row}), do: row
+  defp written({:error, reason}), do: Repo.rollback(reason)
   @spec fetch_segment(String.t()) :: AuthoringRunSegment.t() | nil
   def fetch_segment(run_id) when is_binary(run_id), do: Repo.get(AuthoringRunSegment, run_id)
 
