@@ -13,8 +13,6 @@ use tauri::Manager;
 #[derive(Debug, Default, Deserialize, Serialize)]
 struct Preferences {
     #[serde(default)]
-    last_opened_work_id: Option<String>,
-    #[serde(default)]
     assistant_display_names: HashMap<String, String>,
     #[serde(default)]
     model_provider: ModelProviderPreferences,
@@ -460,25 +458,6 @@ fn remove_user_message(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e.to_string()),
     }
-}
-
-#[tauri::command]
-fn get_last_opened_work_id(app: tauri::AppHandle) -> Result<Option<String>, String> {
-    read_preferences(&app).map(|preferences| preferences.last_opened_work_id)
-}
-
-#[tauri::command]
-fn set_last_opened_work_id(app: tauri::AppHandle, id: String) -> Result<(), String> {
-    let id = id.trim();
-    if id.is_empty() {
-        return Err("last opened work id cannot be empty".into());
-    }
-
-    update_preferences_at(&preferences_path(&app)?, |value| {
-        value["last_opened_work_id"] = serde_json::json!(id);
-        Ok(())
-    })?;
-    Ok(())
 }
 
 #[tauri::command]
@@ -1360,8 +1339,7 @@ mod tests {
             let mut patch_ran = false;
             let result = update_preferences_at(&path, |value| {
                 patch_ran = true;
-                value["last_opened_work_id"] = serde_json::json!("work");
-                Ok(())
+                value["context_windows"] = serde_json::json!({"splash": 64000});                Ok(())
             });
             assert!(result.is_err(), "updated non-object root: {invalid}");
             assert!(!patch_ran, "ran patch for non-object root: {invalid}");
@@ -1370,12 +1348,10 @@ mod tests {
 
         std::fs::write(&path, b"{}").unwrap();
         let updated = update_preferences_at(&path, |value| {
-            value["last_opened_work_id"] = serde_json::json!("work");
-            Ok(())
+            value["context_windows"] = serde_json::json!({"splash": 64000});            Ok(())
         })
         .unwrap();
-        assert_eq!(updated.last_opened_work_id.as_deref(), Some("work"));
-    }
+        assert_eq!(updated.context_windows["splash"], 64000);    }
 
     #[test]
     fn preferences_concurrent_writers_merge_latest_and_profiles_are_isolated() {
@@ -1392,12 +1368,8 @@ mod tests {
                     set_context_window_at(&path, "splash".into(), serde_json::json!(64000))
                         .unwrap();
                 } else if index == 1 {
-                    update_preferences_at(&path, |value| {
-                        value["last_opened_work_id"] = serde_json::json!("work");
-                        Ok(())
-                    })
-                    .unwrap();
-                } else {
+                    set_context_window_at(&path, "lmstudio".into(), serde_json::json!(8192))
+                        .unwrap();                } else {
                     set_provider_preferences_at(
                         &path,
                         "splash",
@@ -1416,8 +1388,7 @@ mod tests {
         }
         let saved = read_preferences_at(&path).unwrap();
         assert_eq!(saved.context_windows["splash"], 64000);
-        assert_eq!(saved.last_opened_work_id.as_deref(), Some("work"));
-        assert_eq!(
+        assert_eq!(saved.context_windows["lmstudio"], 8192);        assert_eq!(
             saved.model_provider.providers["splash"].endpoint.as_deref(),
             Some("http://local.invalid")
         );
@@ -1777,8 +1748,6 @@ pub fn run() {
             list_user_messages,
             remove_user_message,
             get_sidecar_startup_status,
-            get_last_opened_work_id,
-            set_last_opened_work_id,
             get_assistant_display_name,
             set_assistant_display_name,
             get_model_provider_settings,
