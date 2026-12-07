@@ -2,9 +2,9 @@ import { describe, it, expect, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement } from "react";
-import { StructurePanel } from "../../components/StructurePanel";
+import { ArchiveDrawer } from "../../components/archive/ArchiveDrawer";
 
-describe("StructurePanel", () => {
+describe("ArchiveDrawer", () => {
   it("renders archive tabs and pending adoption count badge", () => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
@@ -14,7 +14,7 @@ describe("StructurePanel", () => {
       createElement(
         QueryClientProvider,
         { client: queryClient },
-        createElement(StructurePanel, {
+        createElement(ArchiveDrawer, {
           channel: null,
           workId: "w1",
           pendingAdoptions: [

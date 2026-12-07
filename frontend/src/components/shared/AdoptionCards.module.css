@@ -1,0 +1,92 @@
+/* Design: docs/design/ui/42-card-system.md §3, 48-design-system-and-tokens.md §3–§4 */
+
+.cardsStack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2-5);
+  width: 100%;
+  margin-top: var(--space-1-5);
+}
+
+.card {
+  width: 100%;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: var(--space-3-5) var(--space-4);
+  background-color: var(--surface-elevated);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2-5);
+  transition:
+    border-color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard),
+    opacity var(--duration-fast) var(--ease-standard);
+}
+
+.card[data-tone="tentative"] {
+  border-color: var(--accent-border);
+  background-color: var(--accent-surface);
+}
+
+.card[data-tone="accepted"] {
+  border-color: var(--status-ok-border);
+  background-color: var(--status-ok-surface);
+}
+
+.card[data-tone="muted"] {
+  border-color: var(--border-subtle);
+  background-color: var(--surface-subtle);
+  opacity: 0.78;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2-5);
+}
+
+.titleRow {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.title {
+  font-family: var(--font-sans);
+  font-weight: 600;
+  font-size: var(--text-base);
+  color: var(--fg-primary);
+  line-height: var(--leading-snug);
+}
+
+.typeTag {
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2-5);
+  color: var(--fg-primary);
+  font-size: var(--text-base);
+  line-height: var(--leading-normal);
+  min-width: 0;
+}
+
+.actions,
+.editActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding-top: var(--space-1);
+}
+
+.editActions {
+  justify-content: flex-end;
+}

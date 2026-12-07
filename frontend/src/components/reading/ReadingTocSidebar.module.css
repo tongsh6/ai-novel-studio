@@ -1,0 +1,98 @@
+/* Design: docs/design/ui/44-reading-mode.md §3, 48-design-system-and-tokens.md §3–§5 */
+
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  width: var(--size-panel-toc);
+  padding: var(--space-6) var(--space-5);
+  background-color: var(--surface-panel);
+  border-right: 1px solid var(--border-subtle);
+  gap: var(--space-4);
+  flex-shrink: 0;
+  overflow-y: auto;
+}
+
+.heading {
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+}
+
+.empty {
+  color: var(--fg-secondary);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.volumeGroup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.volumeTitle {
+  color: var(--fg-primary);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  padding-bottom: var(--space-1);
+}
+
+.chapterBtn {
+  width: calc(100% + var(--space-4));
+  margin: 0 calc(var(--space-2) * -1);
+  padding: var(--space-1-5) var(--space-2);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  border: none;
+  border-radius: var(--radius-sm);
+  background-color: transparent;
+  color: var(--fg-secondary);
+  font-size: var(--text-base);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+.chapterBtn:hover {
+  background-color: var(--surface-hover);
+  color: var(--fg-primary);
+}
+
+.chapterBtn[data-active="true"] {
+  background-color: var(--accent-bg);
+  color: var(--fg-accent);
+  font-weight: 500;
+}
+
+.chapterTitle {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chapterMeta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  flex-shrink: 0;
+}
+
+.wordCount {
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}

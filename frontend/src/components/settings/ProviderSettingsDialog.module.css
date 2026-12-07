@@ -1,0 +1,46 @@
+/* Design: docs/design/ui/48-design-system-and-tokens.md §4–§5 */
+
+.modelRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.advancedSection {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: var(--space-3);
+}
+
+.advancedSummary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--fg-secondary);
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+}
+
+.advancedSummary::-webkit-details-marker {
+  display: none;
+}
+
+.advancedSummary:hover {
+  color: var(--fg-primary);
+}
+
+.advancedChevron {
+  transition: transform var(--duration-fast) var(--ease-standard);
+}
+
+.advancedSection[open] .advancedChevron {
+  transform: rotate(90deg);
+}
+
+.statusMessage {
+  font-size: var(--text-sm);
+  line-height: var(--leading-snug);
+  color: var(--fg-secondary);
+}
