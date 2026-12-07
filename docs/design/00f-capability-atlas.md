@@ -13,8 +13,8 @@
 
 | 视图 | 入口 | 说明 |
 |---|---|---|
-| 工作台 | `WorkspaceChat`（workbench mode） | 唯一主工作区：对话流、实时流式状态、待采纳候选卡（采纳/修改后采纳/舍弃）、向作者提问提示条、会话管理、作品切换、模型设置与上下文窗口、导出、档案面板（`StructurePanel`） |
-| 阅读模式 | `ReadingMode`（reading mode） | 作品阅读投影（仅已采纳目录与章节正文）与全书 Markdown 导出 |
+| 工作台 | `workbench/WorkbenchScreen`（workbench mode） | 唯一主工作区：`ConversationTimeline`、`ComposerDock`、`useAgentRuntime`/`useWorkspaceConnection`、待采纳候选卡、作者提问、会话管理、作品切换、模型设置、导出、`ArchiveDrawer` |
+| 阅读模式 | `reading/ReadingScreen`（reading mode） | 作品阅读投影（仅已采纳目录与章节正文）与全书 Markdown 导出 |
 
 ### 1.2 WorkspaceChannel 真实消息（`apps/novel_web/lib/novel_web/channels/workspace_channel.ex`）
 
@@ -37,13 +37,13 @@
 
 | # | 功能域 | 后端核心实现 | 前端核心实现 | 当前验证状态 |
 |---|---|---|---|---|
-| 1 | 统一单主 Agent 原生循环 | `NovelApplication.AuthoringAgent`、`AgentTools`、`SessionHistory`、`NovelCommon.RequestIR`（含 3 wire 投影与显式压缩） | `WorkspaceChat`、`AgentRunAnswerPrompt`、`TranscriptCompactionNotice` | M2；12-07 已有真实 Tauri/实模等待作者、离开返回与同一运行续行等定向证据；12-08 手动整理后端 425/425、隔离迁移与真实 Splash 双计量已证（4761→2403）；原生手动触发至重开/续行、物理生成期间重订阅及控制仍待验，见 B91/R19，不签整体 PASS |
-| 2 | 采纳门禁（Tentative-First） | `NovelApplication.AdoptionService`、`NovelPersistence.AdoptionRepository`、`InteractionRepo` | `UICards`（`AdoptionCards`）、`StructurePanel` 待采纳页签 | M2；B91 已取得真实 SQLite 单连接竞争唯一裁决、提交及回滚证据；当前实窗实际采纳/舍弃待验 |
-| 3 | 按需只读探索与正文检索 | `AgentTools`（`read_archive`/`read_chapter`/`search_prose`/`session_message_read`）、`WorkArchiveService`、`ProseSearchRepo`、`SessionHistory` | `StructurePanel`（目录/人物/设定与伏笔/概览） | M2（含 `work_id` 隔离测试；实模原文回查及引用消费按 R19 原判据核定） |
+| 1 | 统一单主 Agent 原生循环 | `NovelApplication.AuthoringAgent`、`AgentTools`、`SessionHistory`、`NovelCommon.RequestIR`（含 3 wire 投影与显式压缩） | `WorkbenchScreen`、`ComposerDock`、`useAgentRuntime`、`AgentRunAnswerPrompt`、`TranscriptCompactionNotice` | M2；12-07 已有真实 Tauri/实模等待作者、离开返回与同一运行续行等定向证据；12-08 手动整理后端 425/425、隔离迁移与真实 Splash 双计量已证（4761→2403）；B96 前端已收敛，原生手动触发至重开/续行、物理生成期间重订阅及控制仍待验，见 B91/R19，不签整体 PASS |
+| 2 | 采纳门禁（Tentative-First） | `NovelApplication.AdoptionService`、`NovelPersistence.AdoptionRepository`、`InteractionRepo` | `shared/AdoptionCards`、`archive/ArchiveDrawer` 待采纳页签 | M2；B91 已取得真实 SQLite 单连接竞争唯一裁决、提交及回滚证据；当前实窗实际采纳/舍弃待验 |
+| 3 | 按需只读探索与正文检索 | `AgentTools`（`read_archive`/`read_chapter`/`search_prose`/`session_message_read`）、`WorkArchiveService`、`ProseSearchRepo`、`SessionHistory` | `archive/ArchiveDrawer`（目录/人物/设定与伏笔/概览） | M2（含 `work_id` 隔离测试；实模原文回查及引用消费按 R19 原判据核定） |
 | 4 | 章摘要异步维护 | `NovelApplication.ChapterSummaryMaintenance`、`ChapterSummaryRepo` | 供主 Agent `read_chapter` 消费 | M2（采纳正文后触发，失败容忍） |
-| 5 | 阅读模式与导出 | `ReadingProjectionService`、`ReadingProjectionRepo`、`ExportService`、`NovelDomain.ExportDocument` | `ReadingMode`、`readingProjection.ts`、`export.ts` | M2；B91 已定向证明档案第05章进入真实阅读窗口并定位，不代签导出全链及最新 UI |
-| 6 | 作品与会话管理 | `WorkService`、`WorkSessionService`、`WorkRepo`、`WorkSessionRepo`、`AuthoringSessionLog` | `works.ts`、`sessions.ts`、`WorkspaceSessionList` | M2；B91 已有真实历史只读切换、首屏及分页请求、等待作者期间重订阅证据；物理生成期间切换及完整分页 UI 顺序仍需核验 |
-| 7 | 多 Provider 传输网关与日志 | `NovelAgent.Provider.Gateway`、全量 Adapter/SSE 族、`NovelTelemetry.LLMLog` / `LogEmit` | `modelProvider.ts`、`providerHealth.ts`、`ModelContextWindowSettings` | M2（148 项传输单测通过；官方云端凭证与实模另证） |
+| 5 | 阅读模式与导出 | `ReadingProjectionService`、`ReadingProjectionRepo`、`ExportService`、`NovelDomain.ExportDocument` | `reading/ReadingScreen`、`ReadingCanvas`、`readingProjection.ts`、`ExportBookDialog`/`useBookExport` | M2；B91 已定向证明档案第05章进入真实阅读窗口并定位；B96 新界面实窗走查通过，不代签导出全链 |
+| 6 | 作品与会话管理 | `WorkService`、`WorkSessionService`、`WorkRepo`、`WorkSessionRepo`、`AuthoringSessionLog` | `works.ts`、`sessions.ts`、`workbench/SessionPopover`、`useWorkspaceConnection` | M2；B91 已有真实历史只读切换、首屏及分页请求、等待作者期间重订阅证据；物理生成期间切换及完整分页 UI 顺序仍需核验 |
+| 7 | 多 Provider 传输网关与日志 | `NovelAgent.Provider.Gateway`、全量 Adapter/SSE 族、`NovelTelemetry.LLMLog` / `LogEmit` | `modelProvider.ts`、`providerHealth.ts`、`settings/ModelContextWindowSettings` | M2（149 项后端 Agent 测试通过；真实 Splash 计量已补证，官方云端凭证与实模另证） |
 | 8 | 桌面外壳与 Sidecar | `mix release sidecar`、`config/runtime.exs` | `frontend/src-tauri/`、`desktopSidecar.ts` | M2；R19 已有 dev 实窗正常关闭/重启、运行中关窗终态与资源释放定向证据；最新打包态及其他时序待验。外层远程 Job 超时孤儿进程单独处理 |
 
 ---

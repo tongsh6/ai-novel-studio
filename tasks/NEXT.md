@@ -6,8 +6,8 @@
 | 任务 | 说明 | 状态来源 |
 |---|---|---|
 | 架构收敛后实窗/实模重锚 | **2026-11-29 ~ 2026-12-07 已完成从 63.4 万行到 6.0 万行（-90.5%）的序幕 + 5 轮代码必要性收敛**（全程前因后果、节点实测与退役清单见 [ADR-0037](../docs/design/adr/ADR-0037-codebase-necessity-convergence-and-unified-agent.md) 与 [project-ledger.md](../docs/project-ledger.md)）：退役静态契约快照/codegen、外层验收与递归测试、未证重型业务与审计子系统及 Gen1/Gen2 叠层，收敛为统一单主 Agent 原生循环（`AuthoringAgent` + `AgentTools` + `SessionHistory` + `AdoptionService`）与精简前端工作台。当前机制层验证全绿（后端 8 app 409/409、前端 11 files 80/80、`tsc`/`eslint`/`vite build`/`arch_check`/`xref` 零告警零循环），历史 `artifacts/` 证据原样保留；**原 B87/R19 等历史验收项在收敛后架构上均未签 PASS，需按收敛后的真实 Tauri 桌面窗口与实模重新定锚验证**。 | [ADR-0037](../docs/design/adr/ADR-0037-codebase-necessity-convergence-and-unified-agent.md) / [00f](../docs/design/00f-capability-atlas.md) |
-| B87 R19 | doing / NOT PASS。T7/T8 已授权精确处置，原故障会话续行及原验收义务仍待证；作者明确保留手动整理，沿现 P0 合同实施真实会话操作并复用自动整理机制。 | [B87 / R19](slices/B87-model-interaction-request-projection/R19.md) |
-| B91 §13.10 | S0–S3 核心实现与旧逻辑退役收敛；S4 真实阅读定位、历史只读切换与等待作者期间重订阅/同一轮续行已补证；当前后端完整回归420/420及真实DB单连接竞争/回滚通过，唯一测试库已回收。剩余真实桌面控制、运行中重订阅和采纳操作按原任务核定，不代签 R19。 | [B91](slices/B91-agent-turn-step-execution.md#1310-前后端业务事实交付与消费收敛) |
+| B87 R19 | doing / NOT PASS。T7/T8 已授权精确处置；原故障会话续行仍待证。手动整理实现已提交，隔离迁移、完整后端425/425与真实 Splash 计量4761→2403已证。B96 已 done，当前前端基线收敛，下一步优先与 B91 共用一次获明确授权的真实 Tauri 业务验收；原 C9/ref/历史 A/B 等独立义务保持，不代签。 | [B87 / R19](slices/B87-model-interaction-request-projection/R19.md) |
+| B91 §13.10 | S0–S3 核心实现与旧逻辑退役收敛；S4 真实阅读定位、历史只读切换与等待作者期间重订阅/同一轮续行已补证；真实 DB 单连接竞争/回滚通过，后续 R19 完整后端425/425，隔离库均已回收。下一步与 R19 共用一次原生验收，核物理生成中切换、离开期间完成、停止/补充、实际采纳/舍弃及持久事实交接。 | [B91](slices/B91-agent-turn-step-execution.md#1310-前后端业务事实交付与消费收敛) |
 
 ## 后续候选
 
@@ -30,7 +30,7 @@
 
 ## 阻塞
 
-- **R19 独立资源/证据缺口**：B94 任务前置已解除；历史 A/B 等价前态与合法隔离执行方式、全仓后端测试资源、C9/ref/stale 及其余未通过证据仍由 [R19](slices/B87-model-interaction-request-projection/R19.md) 核定。只推进无依赖的可执行部分，不提前签 B87。
+- **R19 独立资源/证据缺口**：B94 与 B96 任务前置已解除，后端全量已验证；当前合成库已回收，原生可写验收须再获一次性明确授权。原故障 EXITED 会话续行须有合法作者操作边界，历史 A/B 等价前态与合法隔离执行方式、C9/ref/stale 及其余未通过证据仍由 [R19](slices/B87-model-interaction-request-projection/R19.md) 核定，不擅自恢复已退役机制、降低原判据或提前签 B87。
 
 - **B89（deferred）**：原 R09–R16 独立承接，不阻塞 B87；作者重新排期后恢复，见 [B89](slices/B89-author-controlled-execution.md)。
 
