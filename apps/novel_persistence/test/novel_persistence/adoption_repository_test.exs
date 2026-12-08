@@ -34,18 +34,32 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
                }
              })
 
+    assert {:ok, %{base_hash: empty_hash}} =
+             ReadingProjectionRepo.chapter_content(ch1_id, work.id)
+
     assert {:ok, %{kind: :prose, chapter_id: ^ch1_id}} =
              adopt_fixture(work.id, %{
                artifact_type: "prose_fragment",
-               payload: %{"chapter_id" => ch1_id, "body" => "第一版正文。"}
+               payload: %{
+                 "chapter_id" => ch1_id,
+                 "body" => "第一版正文。",
+                 "mode" => "create",
+                 "base_hash" => empty_hash
+               }
              })
 
-    assert {:ok, %{content: "第一版正文。"}} = ReadingProjectionRepo.chapter_content(ch1_id, work.id)
+    assert {:ok, %{content: "第一版正文。", base_hash: original_hash}} =
+             ReadingProjectionRepo.chapter_content(ch1_id, work.id)
 
     assert {:ok, %{kind: :prose}} =
              adopt_fixture(work.id, %{
                artifact_type: "prose_fragment",
-               payload: %{"chapter_id" => ch1_id, "body" => "修订后正文。", "mode" => "replace"}
+               payload: %{
+                 "chapter_id" => ch1_id,
+                 "body" => "修订后正文。",
+                 "mode" => "replace_scope",
+                 "base_hash" => original_hash
+               }
              })
 
     assert {:ok, %{content: "修订后正文。"}} = ReadingProjectionRepo.chapter_content(ch1_id, work.id)
@@ -77,7 +91,7 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
 
     assert adopt_fixture(work.id, %{
              artifact_type: "prose_fragment",
-             payload: %{"body" => "  "}
+             payload: %{"chapter_seq" => 3, "mode" => "create", "body" => "  "}
            }) ==
              {:error, :empty_prose}
 
@@ -91,6 +105,117 @@ defmodule NovelPersistence.AdoptionRepositoryTest do
 
     assert [%{"artifact_type" => "prose_fragment", "adoption_status" => "TENTATIVE"}] =
              inbox.pending_adoptions
+  end
+
+  test "local adoption preserves other source bytes and scenes; stale candidates and summaries cannot overwrite" do
+    alias NovelPersistence.{ChapterSummaryRepo, Repo}
+    alias NovelPersistence.Schemas.{Draft, Scene}
+
+    {:ok, work} = WorkRepo.create(%{title: "区间修订"})
+    original = "开篇。\r\n重复。\r\n重复。\r\n末尾。"
+    other = "另一个场景。\n重复。"
+
+    assert {:ok, %{chapter_id: chapter_id}} =
+             adopt_fixture(work.id, %{
+               artifact_type: "prose_fragment",
+               payload: %{"mode" => "create", "chapter_seq" => 1, "body" => original}
+             })
+
+    {:ok, scene} =
+      %Scene{}
+      |> Scene.changeset(%{work_id: work.id, chapter_id: chapter_id, seq: 2, title: "第二场"})
+      |> Repo.insert()
+
+    {:ok, other_draft} =
+      %Draft{}
+      |> Draft.changeset(%{
+        work_id: work.id,
+        scene_id: scene.id,
+        content: other,
+        status: AdoptionStatus.accepted()
+      })
+      |> Repo.insert()
+
+    assert {:ok, base} = ReadingProjectionRepo.chapter_content(chapter_id, work.id)
+    assert base.content == original <> "\n\n" <> other
+    [first, _second] = base.scenes
+
+    assert {:ok, _} =
+             ChapterSummaryRepo.replace_if_current(
+               work.id,
+               chapter_id,
+               base.source_hash,
+               "chapter:#{chapter_id}",
+               "旧摘要"
+             )
+
+    candidate = %{
+      artifact_type: "prose_fragment",
+      payload: %{
+        "mode" => "replace_segments",
+        "chapter_id" => chapter_id,
+        "base_hash" => base.base_hash,
+        "items" => [
+          %{"item_id" => "item-1", "target_segment_refs" => ["s3"], "body" => "新动作。\r\n"}
+        ]
+      }
+    }
+
+    {_row, action} = propose_fixture(work.id, candidate)
+    assert {:ok, %{content: content}} = ReadingProjectionRepo.chapter_content(chapter_id, work.id)
+    assert content == base.content
+    expected = "开篇。\r\n重复。\r\n新动作。\r\n末尾。\n\n" <> other
+
+    assert {:ok, %{action_status: "adopted", effect: %{prose_text: ^expected, draft_ids: [_]}}} =
+             AdoptionRepository.decide(work.id, action)
+
+    assert {:ok, revised} = ReadingProjectionRepo.chapter_content(chapter_id, work.id)
+    assert revised.content == expected
+    assert revised.chapter_summary == nil
+    assert revised.base_hash != base.base_hash
+    assert Repo.get!(Draft, first.draft_id).content == original
+    assert Repo.get!(Draft, first.draft_id).status == AdoptionStatus.superseded()
+    assert Repo.get!(Draft, other_draft.id) == other_draft
+    assert Enum.map(revised.scenes, & &1.id) == Enum.map(base.scenes, & &1.id)
+
+    assert {:error, :stale_prose_base} = adopt_fixture(work.id, candidate)
+
+    assert {:error, :stale_prose_base} =
+             ChapterSummaryRepo.replace_if_current(
+               work.id,
+               chapter_id,
+               base.source_hash,
+               "chapter:#{chapter_id}",
+               "迟到旧摘要"
+             )
+
+    assert {:ok, _} =
+             ChapterSummaryRepo.replace_if_current(
+               work.id,
+               chapter_id,
+               revised.source_hash,
+               "chapter:#{chapter_id}",
+               "新摘要"
+             )
+
+    assert {:ok, %{content: ^expected, chapter_summary: "新摘要"}} =
+             ReadingProjectionRepo.chapter_content(chapter_id, work.id)
+
+    assert {:ok, %{prose_text: appended}} =
+             adopt_fixture(work.id, %{
+               artifact_type: "prose_fragment",
+               payload: %{
+                 "mode" => "append",
+                 "chapter_id" => chapter_id,
+                 "base_hash" => revised.base_hash,
+                 "body" => "后续。"
+               }
+             })
+
+    assert appended == expected <> "\n\n后续。"
+
+    assert {:ok, %{content: ^appended, chapter_summary: nil}} =
+             ReadingProjectionRepo.chapter_content(chapter_id, work.id)
   end
 
   test "authoring session log appends canonical messages in session order" do
@@ -155,7 +280,7 @@ defmodule NovelPersistence.AdoptionTransactionTest do
             "chapter_seq" => 1,
             "chapter_title" => "雨夜",
             "body" => body,
-            "mode" => "append"
+            "mode" => "create"
           }
         })
 

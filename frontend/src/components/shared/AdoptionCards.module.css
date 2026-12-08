@@ -90,3 +90,24 @@
 .editActions {
   justify-content: flex-end;
 }
+
+.effect,
+.revisionLabel {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+
+.revisionItem {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-elevated);
+}
+
+.proseText {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

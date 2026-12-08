@@ -115,6 +115,18 @@ export const WORKBENCH = {
   adoptionAccept: "采纳",
   adoptionEditThenAccept: "修改后采纳",
   adoptionDiscard: "舍弃",
+  adoptionProseEffects: {
+    create: "创建本章正文。",
+    append: "追加到当前正文末尾，原正文保持不变。",
+    replace_scope: "采纳后替换整章正文，原稿保留在历史版本中。",
+    replace_segments: "只替换下列原文区间，其他正文保持不变。",
+  } as Record<string, string>,
+  adoptionInvalidProse: "该正文候选缺少有效修改范围，请舍弃后重新生成。",
+  adoptionRevisionItem: (index: number) => `修改内容 ${index}`,
+  adoptionRevisionBefore: "修改前",
+  adoptionRevisionAfter: "修改后",
+  adoptionStaleProse: "正文已经发生变化，本次未采纳。请重新读取并生成候选。",
+  adoptionEditRejected: "无法核定修改内容，本次未采纳。请核对候选后重试。",
   adoptionTypeLabels: {
     prose_fragment: "正文候选",
     outline: "大纲规划候选",

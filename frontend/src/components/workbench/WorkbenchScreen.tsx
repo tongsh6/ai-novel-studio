@@ -36,7 +36,7 @@ import {
 } from "../../lib/works";
 import { loadAndSyncModelProviderState } from "../../lib/modelProvider";
 import { getProviderHealth, type ProviderHealth } from "../../lib/providerHealth";
-import type { AdoptionAction } from "../../lib/schemas";
+import type { AdoptionAction, AdoptionEdit } from "../../lib/schemas";
 import { useAppStore } from "../../lib/store";
 import { COMMON, SETTINGS, WORKBENCH } from "../../lib/copy";
 import { useAgentRuntime } from "../../hooks/useAgentRuntime";
@@ -374,7 +374,7 @@ export function WorkbenchScreen() {
     }
   };
 
-  const handleAdoption = async (action: AdoptionAction, editedContent?: string) => {
+  const handleAdoption = async (action: AdoptionAction, editedContent?: AdoptionEdit) => {
     if (!channel || !workId || !factsReady || pendingActionKey !== null) return;
     const request = navigation.current;
     setPendingActions((prev) => ({ ...prev, [workId]: action.target_ref }));
@@ -386,7 +386,11 @@ export function WorkbenchScreen() {
         source_turn_ref: action.source_turn_ref,
         target_ref: action.target_ref,
         idempotency_key: action.idempotency_key,
-        ...(editedContent !== undefined ? { payload: { edited_content: editedContent } } : {}),
+        ...(editedContent === undefined
+          ? {}
+          : { payload: typeof editedContent === "string"
+              ? { edited_content: editedContent }
+              : { edited_items: editedContent } }),
       });
       if (navigation.current !== request) return;
       if (receipt.action_status === "adopted") setStatusNotice(WORKBENCH.adoptionAdoptedNotice);
@@ -394,8 +398,17 @@ export function WorkbenchScreen() {
         setStatusNotice(WORKBENCH.adoptionDiscardedNotice);
       else if (receipt.action_status === "already_resolved")
         setStatusNotice(WORKBENCH.adoptionAlreadyResolvedNotice);
-    } catch {
-      if (navigation.current === request) setStatusNotice(WORKBENCH.adoptionUnknownNotice);
+    } catch (err) {
+      if (navigation.current === request) {
+        const reason = agentCommandErrorReason(err);
+        setStatusNotice(
+          reason === "stale_prose_base" || reason === ":stale_prose_base"
+            ? WORKBENCH.adoptionStaleProse
+            : reason === "adoption_edit_unavailable" || reason === ":adoption_edit_unavailable"
+              ? WORKBENCH.adoptionEditRejected
+              : WORKBENCH.adoptionUnknownNotice,
+        );
+      }
     } finally {
       setPendingActions((prev) => {
         const next = { ...prev };

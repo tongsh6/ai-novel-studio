@@ -102,21 +102,26 @@ defmodule NovelPersistence.ReadingProjectionRepo do
           |> order_by([d], desc: d.revision, desc: d.updated_at, desc: d.id)
           |> Repo.all()
           |> Enum.uniq_by(& &1.scene_id)
-          |> Map.new(&{&1.scene_id, &1.content})
+          |> Map.new(&{&1.scene_id, &1})
         end
 
       scene_dtos =
         Enum.map(scenes, fn scene ->
+          draft = Map.get(latest_by_scene, scene.id)
+
           %{
             id: scene.id,
             title: scene.title,
             seq: scene.seq,
-            content: Map.get(latest_by_scene, scene.id, "")
+            draft_id: draft && draft.id,
+            revision: draft && draft.revision,
+            content: if(draft, do: draft.content, else: "")
           }
         end)
 
       full_content = chapter_prose_text(scene_dtos)
-      summary = current_summary_text(work_uuid, chapter.id)
+      source_hash = :crypto.hash(:sha256, full_content) |> Base.encode16(case: :lower)
+      summary = current_summary_text(work_uuid, chapter.id, source_hash)
 
       {:ok,
        %{
@@ -130,7 +135,15 @@ defmodule NovelPersistence.ReadingProjectionRepo do
          content: full_content,
          word_count: ProseWordCount.count(full_content),
          scenes: scene_dtos,
-         source_hash: :crypto.hash(:sha256, full_content) |> Base.encode16(case: :lower)
+         source_hash: source_hash,
+         base_hash:
+           :crypto.hash(
+             :sha256,
+             :erlang.term_to_binary(
+               {chapter.id, Enum.map(scene_dtos, &{&1.id, &1.draft_id, &1.revision, &1.content})}
+             )
+           )
+           |> Base.encode16(case: :lower)
        }}
     else
       _ -> {:error, :not_found}
@@ -226,11 +239,12 @@ defmodule NovelPersistence.ReadingProjectionRepo do
     }
   end
 
-  defp current_summary_text(work_uuid, chapter_id) do
+  defp current_summary_text(work_uuid, chapter_id, source_hash) do
     ChapterSummary
     |> where(
       [s],
-      s.work_id == ^work_uuid and s.chapter_id == ^chapter_id and s.status in ^@accepted_statuses
+      s.work_id == ^work_uuid and s.chapter_id == ^chapter_id and
+        s.status in ^@accepted_statuses and s.revision_base == ^source_hash
     )
     |> order_by([s], desc: s.inserted_at)
     |> limit(1)

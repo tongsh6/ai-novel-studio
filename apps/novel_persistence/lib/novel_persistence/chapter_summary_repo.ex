@@ -57,6 +57,34 @@ defmodule NovelPersistence.ChapterSummaryRepo do
     {:ok, count}
   end
 
+  @doc "仅在完整正文来源仍为实际当前版本时，原子替换派生章摘要。"
+  def replace_if_current(work_id, chapter_id, source_hash, source_ref, summary_text) do
+    Repo.transaction(
+      fn ->
+        with {:ok, %{source_hash: ^source_hash}} <-
+               NovelPersistence.ReadingProjectionRepo.chapter_content(chapter_id, work_id),
+             {:ok, _} <- supersede_prior_accepted(work_id, chapter_id),
+             {:ok, row} <-
+               insert(%{
+                 work_id: work_id,
+                 chapter_id: chapter_id,
+                 status: AdoptionStatus.tentative(),
+                 summary_text: summary_text,
+                 source_ref: source_ref,
+                 revision_base: source_hash,
+                 material_scope: "chapter"
+               }),
+             {:ok, accepted} <- update_status(row, AdoptionStatus.accepted()) do
+          accepted
+        else
+          {:ok, _changed} -> Repo.rollback(:stale_prose_base)
+          {:error, reason} -> Repo.rollback(reason)
+        end
+      end,
+      mode: :immediate
+    )
+  end
+
   @doc "某章当前 ACCEPTED 摘要（最近一条），无则 nil。"
   @spec current_accepted(String.t(), String.t()) :: ChapterSummary.t() | nil
   def current_accepted(work_id, chapter_id)

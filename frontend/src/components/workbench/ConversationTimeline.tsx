@@ -2,7 +2,7 @@
 // Prototype: novel-studio.pen → 41§3-main-workbench (ZOwOi)
 import { useEffect, useRef } from "react";
 import { Feather, Loader2 } from "lucide-react";
-import type { AdoptionAction, AdoptionInboxEntry } from "../../lib/schemas";
+import type { AdoptionAction, AdoptionEdit, AdoptionInboxEntry } from "../../lib/schemas";
 import type { AgentEventData } from "../../lib/socket";
 import type { TranscriptCompactionView } from "../../lib/transcriptCompactionView";
 import type { ChatMessageFromTranscript } from "../../lib/sessions";
@@ -35,7 +35,7 @@ export interface ConversationTimelineProps {
   onReturnLatest: () => void;
   onLoadOlder: () => void;
   onSelectStarterPrompt: (prompt: string) => void;
-  onAdoption: (action: AdoptionAction, editedContent?: string) => void;
+  onAdoption: (action: AdoptionAction, editedContent?: AdoptionEdit) => void;
 }
 
 export function ConversationTimeline({

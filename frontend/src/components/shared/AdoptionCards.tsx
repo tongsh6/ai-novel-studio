@@ -1,8 +1,8 @@
-// Design: docs/design/ui/42-card-system.md §3, 48-design-system-and-tokens.md §4–§5
+// Design: docs/design/ui/42-card-system.md §4.4, 48-design-system-and-tokens.md §4–§5
 // Prototype: novel-studio.pen → 42§4-adoption-card-states (PZAVY)
 import { useState } from "react";
 import { Check, Pencil, X } from "lucide-react";
-import type { AdoptionAction, AdoptionInboxEntry } from "../../lib/schemas";
+import { ProseRevisionItemsSchema, type AdoptionAction, type AdoptionEdit, type AdoptionInboxEntry } from "../../lib/schemas";
 import { WORKBENCH } from "../../lib/copy";
 import { Badge, Button, Textarea, type BadgeTone } from "../ui";
 import { MarkdownText } from "./MarkdownText";
@@ -12,7 +12,7 @@ interface AdoptionCardCallbacks {
   pendingActionKey?: string | null;
   readOnly?: boolean;
   compact?: boolean;
-  onAction?: (action: AdoptionAction, editedContent?: string) => void;
+  onAction?: (action: AdoptionAction, editedContent?: AdoptionEdit) => void;
 }
 
 // Both discussion timeline and archive drawer consume the same authoritative candidate projection.
@@ -44,6 +44,7 @@ function candidateBody(entry: AdoptionInboxEntry): string {
     return entry.edited_content;
   const payload = entry.payload ?? {};
   if (typeof payload.body === "string") return payload.body;
+  if (entry.artifact_type === "prose_fragment") return "";
   if (typeof payload.content === "string") return payload.content;
   if (typeof payload.summary === "string") return payload.summary;
   if (Array.isArray(payload.chapters)) {
@@ -93,8 +94,19 @@ function AdoptionCard({
   actionInProgress: boolean;
 } & AdoptionCardCallbacks) {
   const body = candidateBody(entry);
-  const [editing, setEditing] = useState(false);
-  const [draftText, setDraftText] = useState(body);
+  const proseMode = entry.artifact_type === "prose_fragment" && typeof entry.payload?.mode === "string"
+    ? entry.payload.mode : null;
+  const parsedItems = ProseRevisionItemsSchema.safeParse(entry.payload?.items);
+  const items = proseMode === "replace_segments" && parsedItems.success
+    ? parsedItems.data.map((item) => ({
+        ...item,
+        body: entry.adoption_status === "EDITED_ACCEPTED"
+          ? entry.edited_items?.find((edited) => edited.item_id === item.item_id)?.body ?? item.body
+          : item.body,
+      }))
+    : null;
+  const effect = proseMode ? WORKBENCH.adoptionProseEffects[proseMode] : undefined;
+  const [draft, setDraft] = useState<AdoptionEdit | null>(null);
   const actions = !readOnly && onAction ? entry.available_actions : [];
   const accept = actions.find((action) => action.action_type === "accept");
   const edit = actions.find((action) => action.action_type === "edit_then_accept");
@@ -116,23 +128,44 @@ function AdoptionCard({
         </div>
         <Badge tone={badgeTone(tone)}>{statusLabel}</Badge>
       </div>
-      {editing && edit ? (
+      {entry.artifact_type === "prose_fragment" && (
+        <div className={styles.effect}>
+          {effect ?? WORKBENCH.adoptionInvalidProse}
+        </div>
+      )}
+      {draft !== null && edit ? (
         <div className={styles.body}>
-          <Textarea
-            value={draftText}
-            onChange={(event) => setDraftText(event.target.value)}
-            rows={8}
-            aria-label={WORKBENCH.adoptionEditAriaLabel}
-          />
+          {Array.isArray(draft) ? draft.map((item, index) => (
+            <div key={item.item_id} className={styles.revisionItem}>
+              <span className={styles.revisionLabel}>{WORKBENCH.adoptionRevisionItem(index + 1)}</span>
+              <span className={styles.revisionLabel}>{WORKBENCH.adoptionRevisionBefore}</span>
+              <div className={styles.proseText}>{items?.find((original) => original.item_id === item.item_id)?.before}</div>
+              <Textarea
+                value={item.body}
+                onChange={(event) => {
+                  const text = event.target.value;
+                  setDraft((current) => Array.isArray(current)
+                    ? current.map((value) => value.item_id === item.item_id ? { ...value, body: text } : value)
+                    : current);
+                }}
+                rows={5}
+                aria-label={WORKBENCH.adoptionRevisionItem(index + 1)}
+              />
+            </div>
+          )) : (
+            <Textarea
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              rows={8}
+              aria-label={WORKBENCH.adoptionEditAriaLabel}
+            />
+          )}
           <div className={styles.editActions}>
             <Button
               variant="secondary"
               size="sm"
               disabled={actionInProgress}
-              onClick={() => {
-                setDraftText(body);
-                setEditing(false);
-              }}
+              onClick={() => setDraft(null)}
             >
               {WORKBENCH.adoptionCancelEdit}
             </Button>
@@ -140,9 +173,9 @@ function AdoptionCard({
               variant="accent"
               size="sm"
               loading={busy}
-              disabled={actionInProgress || draftText.trim() === ""}
+              disabled={actionInProgress || (typeof draft === "string" ? draft.trim() === "" : draft.some((item) => item.body.trim() === ""))}
               leadingIcon={<Check size={14} aria-hidden="true" />}
-              onClick={() => onAction?.(edit, draftText)}
+              onClick={() => onAction?.(edit, draft)}
             >
               {WORKBENCH.adoptionSaveAndAccept}
             </Button>
@@ -151,7 +184,19 @@ function AdoptionCard({
       ) : (
         <>
           <div className={styles.body}>
-            <MarkdownText text={compact && body.length > 180 ? body.slice(0, 180) + "…" : body} />
+            {items ? items.map((item, index) => (
+              <div key={item.item_id} className={styles.revisionItem}>
+                <span className={styles.revisionLabel}>{WORKBENCH.adoptionRevisionItem(index + 1)}</span>
+                <span className={styles.revisionLabel}>{WORKBENCH.adoptionRevisionBefore}</span>
+                <div className={styles.proseText}>{item.before}</div>
+                <span className={styles.revisionLabel}>{WORKBENCH.adoptionRevisionAfter}</span>
+                <div className={styles.proseText}>{item.body}</div>
+              </div>
+            )) : entry.artifact_type === "prose_fragment" ? (
+              <div className={styles.proseText}>{body}</div>
+            ) : (
+              <MarkdownText text={compact && body.length > 180 ? body.slice(0, 180) + "…" : body} />
+            )}
           </div>
           {(accept || edit || discard) && (
             <div className={styles.actions}>
@@ -173,10 +218,7 @@ function AdoptionCard({
                   size="sm"
                   disabled={actionInProgress}
                   leadingIcon={<Pencil size={14} aria-hidden="true" />}
-                  onClick={() => {
-                    setDraftText(body);
-                    setEditing(true);
-                  }}
+                  onClick={() => setDraft(items ? items.map(({ item_id, body }) => ({ item_id, body })) : body)}
                 >
                   {WORKBENCH.adoptionEditThenAccept}
                 </Button>

@@ -51,6 +51,7 @@ defmodule NovelApplication.AdoptionServiceTest do
                  id: "call-prose-1",
                  name: "propose_prose",
                  arguments: %{
+                   "mode" => "create",
                    "chapter_seq" => 1,
                    "chapter_title" => "初入雾港",
                    "body" => "浓雾吞没了石阶，陆沉提灯走向码头的钟楼。"
@@ -145,7 +146,12 @@ defmodule NovelApplication.AdoptionServiceTest do
                %{
                  id: "call-p1",
                  name: "propose_prose",
-                 arguments: %{"chapter_seq" => 1, "chapter_title" => "雨夜", "body" => "AI 原稿。"}
+                 arguments: %{
+                   "mode" => "create",
+                   "chapter_seq" => 1,
+                   "chapter_title" => "雨夜",
+                   "body" => "AI 原稿。"
+                 }
                },
                %{
                  id: "call-c1",

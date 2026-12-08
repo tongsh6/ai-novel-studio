@@ -519,8 +519,8 @@ defmodule NovelApplication.AuthoringAgent do
      |> broadcast_run_state()}
   end
 
-  defp consume_execution(state, {:ok, %{result: result, provider_run: provider_run}}),
-    do: handle_model_result(state, result, provider_run)
+  defp consume_execution(state, {:ok, %{result: result, provider_run: provider_run} = execution}),
+    do: handle_model_result(state, result, provider_run, Map.get(execution, :actual_request))
 
   defp consume_execution(state, {:error, %{provider_run: %{status: :cancelled}}}),
     do: {:done, finalize_cancelled(state, :cancelled)}
@@ -557,7 +557,7 @@ defmodule NovelApplication.AuthoringAgent do
     )
   end
 
-  defp handle_model_result(state, result, provider_run) do
+  defp handle_model_result(state, result, provider_run, actual_request) do
     content = to_string(result.content || "")
     tool_calls = List.wrap(result.tool_calls)
 
@@ -571,11 +571,11 @@ defmodule NovelApplication.AuthoringAgent do
 
       {:done, finalize_completed(state, content, List.wrap(assistant_msg))}
     else
-      execute_tool_calls(state, content, tool_calls, provider_run)
+      execute_tool_calls(state, content, tool_calls, provider_run, actual_request)
     end
   end
 
-  defp execute_tool_calls(state, content, tool_calls, provider_run) do
+  defp execute_tool_calls(state, content, tool_calls, provider_run, actual_request) do
     normalized_calls =
       Enum.map(tool_calls, fn tc ->
         %{
@@ -603,6 +603,7 @@ defmodule NovelApplication.AuthoringAgent do
           AgentTools.execute(tc.name, tc.arguments, tc.call_id, %{
             work_id: acc_state.work_id,
             session_id: acc_state.session_id,
+            actual_request: actual_request,
             turn_id: acc_state.turn_id
           })
 

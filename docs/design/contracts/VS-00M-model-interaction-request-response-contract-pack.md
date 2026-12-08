@@ -426,6 +426,11 @@ ask_author 保留 question 为唯一正文；直接 explore 仅有结构化读�
 
 ### 6.2 R05 章正文修订的来源区间与候选正文（实施前裁决）
 
+**2026-12-08 当前架构裁决（作者批准 C9 实施，前向覆盖本节历史结构）**：以现单主 Agent、Draft/Scene 阅读投影、候选及采纳事务为唯一机制。`propose_prose` 明确 `create / append / replace_scope / replace_segments`，删除缺省整章替换及隐式回退；`prose_fragment` 仍是一份候选、一项作者裁决。现有读取按真实当前章的 scene 顺序、选定 accepted draft 身份、revision 与原始字节派生 `base_hash`，正文内容 `source_hash` 保持其原义。`read_chapter` 以有界原文片段（物理行边界、长行分块与实际分页边界，保留所有字节）提供短 `segment_ref`；引用仅在该 chapter_id+base_hash 下有效，由应用确定性解析为真实 draft 的原始字节区间。分页仅供应实际完整可选区间，截断部分及跨场景阅读分隔符不是可编辑引用；同一读页不重复供应正文。无持久化 segment 表、无新工具、无第二正文模型。
+
+局部候选使用 `items[].target_segment_refs` 非空连续源区间数组与 `body`；一个 item 仅限同一 Draft，跨 Scene 或不连续修改用同一候选多个独立 items 原子采纳，不把场景间分隔符或多个 Scene 隐式合并为一个新稿。来源与作者意图独立：实际 Provider `actual_request` 中适格的 read_chapter 观察必须供应被选全部区间；完整读取不自动授权整章，整章替换须显式、完整 fresh 基线并在卡片展示真实覆盖效果。应用归一化/核定机器字段、标题、范围与 before 文本，拒绝重复、倒序、不连续、跨 Draft item、跨章/版本、未读材料；不猜重复原文位置。空白检查不改写作者/模型正文。保存时以当前章的实际 base_hash 与原 Draft 重验，按原始字节区间一次性合成各被改 Draft，目标外逐字节保持，非目标 Scene/Draft 不写入。作者编辑只修改各 item 的 replacement（`edited_items: [{item_id, body}]`），保留原机器绑定；创建/追加/整章亦须展示真实写入效果、过期/冲突零写入。现事务提交 candidate 决策及实际效果后派生维护消费提交后完整章节正文；异步章摘要提交时重核正文来源，不让旧摘要替代新版本。原 B36 保留有效业务不变量，旧模块名/双层执行流与历史字段不恢复。当前实施/证据唯一见 R19 C9 checkpoint；下文旧形状及历史裁决仅供追溯。
+
+
 本节依据 B87 §16.34 的真实反例，前向替代 B36 中“一个存储片段对应一个自然段”、空行猜测对应、整章等分块数与半长度门的现役约束；B36 的原实施结果和失败证据保留。复用现 `prose_fragment`、`items`、`payload.scope`、`adoption_effect`、`replace_segments/replace_scope` 和作者动作，不建立 `prose_segment_patch`、另一份 patch 正文、`region_changes`、新工具或第二修订平台。本节只规定当前候选的表达与闭合，不宣称模型已正确理解作者意图或 R05 已通过。
 
 **存在性与两个新字段。** `item_id/title/body/rationale`、章级 `target_segment_ids`、baseline refs/version/hash、action payload 和整体 prose 采纳均已存在，但没有“此 item 正文替换哪些源片段”的现役字段，也没有保留 item 归属的作者编辑输入。本次仅新增以下两个字段位置；同名已存的全局目标字段仍负责授权，不复制正文。

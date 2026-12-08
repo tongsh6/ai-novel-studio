@@ -16,7 +16,8 @@ defmodule NovelPersistence.AdoptionRepository do
     StructureStatus
   }
 
-  alias NovelPersistence.{InteractionRepo, Repo}
+  alias NovelDomain.ProseRevision
+  alias NovelPersistence.{InteractionRepo, ReadingProjectionRepo, Repo}
 
   alias NovelPersistence.Schemas.{
     Chapter,
@@ -118,6 +119,41 @@ defmodule NovelPersistence.AdoptionRepository do
     end
   end
 
+  defp adoption_input(
+         %{
+           "artifact_type" => "prose_fragment",
+           "payload" => %{"mode" => "replace_segments", "items" => items} = payload
+         } = entry,
+         action
+       ) do
+    if field(action, :action_type) == "edit_then_accept" do
+      edited = field(field(action, :payload), :edited_items)
+
+      with true <- is_nil(field(field(action, :payload), :edited_content)),
+           true <- is_list(edited) and length(edited) == length(items),
+           true <-
+             Enum.all?(edited, fn item ->
+               is_map(item) and
+                 Enum.sort(Enum.map(Map.keys(item), &to_string/1)) == ["body", "item_id"] and
+                 is_binary(field(item, :item_id)) and is_binary(field(item, :body)) and
+                 String.trim(field(item, :body)) != ""
+             end),
+           ids = Enum.map(edited, &field(&1, :item_id)),
+           true <- Enum.sort(ids) == Enum.sort(Enum.map(items, & &1["item_id"])),
+           bodies = Map.new(edited, &{field(&1, :item_id), field(&1, :body)}),
+           true <- map_size(bodies) == length(items) do
+        replacements = Enum.map(items, &Map.put(&1, "body", Map.fetch!(bodies, &1["item_id"])))
+        revised = Map.put(entry, "payload", Map.put(payload, "items", replacements))
+        edits = Enum.map(replacements, &Map.take(&1, ["item_id", "body"]))
+        {:ok, revised, AdoptionStatus.edited_accepted(), %{"edited_items" => edits}}
+      else
+        _ -> {:error, :adoption_edit_unavailable}
+      end
+    else
+      {:ok, entry, AdoptionStatus.accepted(), %{}}
+    end
+  end
+
   defp adoption_input(entry, action) do
     if field(action, :action_type) == "edit_then_accept" do
       text = field(field(action, :payload), :edited_content)
@@ -179,6 +215,13 @@ defmodule NovelPersistence.AdoptionRepository do
         action["source_turn_ref"] == turn_id and
         action["target_ref"] == entry["artifact_id"] and
         action["action_type"] in @decision_actions and
+        (action["action_type"] == "discard" or entry["artifact_type"] != "prose_fragment" or
+           get_in(entry, ["payload", "mode"]) in [
+             "create",
+             "append",
+             "replace_scope",
+             "replace_segments"
+           ]) and
         (action["action_type"] != "edit_then_accept" or
            editable_field(entry["artifact_type"]) != nil)
     end)
@@ -207,65 +250,134 @@ defmodule NovelPersistence.AdoptionRepository do
   end
 
   defp adopt_prose(%Work{} = work, payload, status) do
-    body = to_string(field(payload, :body) || field(payload, :content) || "") |> String.trim()
+    mode = field(payload, :mode)
 
-    if body == "" do
-      {:error, :empty_prose}
-    else
-      with {:ok, chapter} <- resolve_or_create_chapter(work.id, payload) do
-        mode = to_string(field(payload, :mode) || "replace")
-        scene = ensure_default_scene(work.id, chapter)
+    with true <-
+           mode in ["create", "append", "replace_scope", "replace_segments"] ||
+             {:error, :invalid_prose_mode},
+         {:ok, chapter} <- resolve_prose_chapter(work.id, payload, mode),
+         {:ok, before} <- ReadingProjectionRepo.chapter_content(chapter.id, work.id),
+         :ok <- validate_prose_base(payload, before, mode),
+         {:ok, drafts} <- commit_prose(work.id, chapter, before, payload, status, mode),
+         {:ok, _} <-
+           chapter |> Ecto.Changeset.change(status: StructureStatus.drafting()) |> Repo.update(),
+         {:ok, after_commit} <- ReadingProjectionRepo.chapter_content(chapter.id, work.id) do
+      {:ok,
+       %{
+         kind: :prose,
+         mode: mode,
+         chapter_id: chapter.id,
+         chapter_title: chapter.title,
+         draft_ids: Enum.map(drafts, & &1.id),
+         prose_text: after_commit.content,
+         source_hash: after_commit.source_hash
+       }}
+    end
+  end
 
-        if mode == "replace" do
-          scene_ids =
-            Scene
-            |> where([s], s.work_id == ^work.id and s.chapter_id == ^chapter.id)
-            |> select([s], s.id)
-            |> Repo.all()
+  defp validate_prose_base(payload, before, "create") do
+    cond do
+      Enum.any?(before.scenes, & &1.draft_id) -> {:error, :stale_prose_base}
+      is_nil(field(payload, :chapter_id)) -> :ok
+      field(payload, :base_hash) == before.base_hash -> :ok
+      true -> {:error, :stale_prose_base}
+    end
+  end
 
-          if scene_ids != [] do
+  defp validate_prose_base(payload, before, _mode) do
+    if field(payload, :base_hash) == before.base_hash and before.content != "",
+      do: :ok,
+      else: {:error, :stale_prose_base}
+  end
+
+  defp commit_prose(work_id, _chapter, before, payload, status, "replace_segments") do
+    with {:ok, changes} <- ProseRevision.apply(before, field(payload, :items)) do
+      before.scenes
+      |> Enum.filter(&Map.has_key?(changes, &1.draft_id))
+      |> Enum.reduce_while({:ok, []}, fn scene, {:ok, drafts} ->
+        revised = Map.fetch!(changes, scene.draft_id)
+
+        if revised == scene.content do
+          {:cont, {:ok, drafts}}
+        else
+          case replace_current_draft(work_id, scene, revised, status) do
+            {:ok, draft} -> {:cont, {:ok, drafts ++ [draft]}}
+            error -> {:halt, error}
+          end
+        end
+      end)
+    end
+  end
+
+  defp commit_prose(work_id, chapter, before, payload, status, mode) do
+    body = field(payload, :body)
+
+    if is_binary(body) and String.trim(body) != "" and is_nil(field(payload, :items)) do
+      case mode do
+        "create" ->
+          scene = ensure_default_scene(work_id, chapter)
+
+          with {:ok, draft} <- insert_prose(work_id, scene.id, body, status, 1),
+               do: {:ok, [draft]}
+
+        "append" ->
+          scene = before.scenes |> Enum.filter(&(String.trim(&1.content) != "")) |> List.last()
+
+          with {:ok, draft} <-
+                 replace_current_draft(work_id, scene, scene.content <> "\n\n" <> body, status),
+               do: {:ok, [draft]}
+
+        "replace_scope" ->
+          scene = ensure_default_scene(work_id, chapter)
+          scene_ids = Enum.map(before.scenes, & &1.id)
+
+          current =
             Draft
             |> where(
               [d],
-              d.work_id == ^work.id and d.scene_id in ^scene_ids and
+              d.work_id == ^work_id and d.scene_id in ^scene_ids and
                 d.status in ^@accepted_statuses
             )
             |> Repo.all()
-            |> Enum.each(fn d ->
-              {:ok, _} = d |> Draft.supersede_changeset() |> Repo.update()
-            end)
-          end
-        end
 
-        case %Draft{}
-             |> Draft.changeset(%{
-               work_id: work.id,
-               scene_id: scene.id,
-               content: body,
-               status: status
-             })
-             |> Repo.insert() do
-          {:ok, draft} ->
-            _ =
-              chapter
-              |> Ecto.Changeset.change(status: StructureStatus.drafting())
-              |> Repo.update()
-
-            {:ok,
-             %{
-               kind: :prose,
-               chapter_id: chapter.id,
-               chapter_title: chapter.title,
-               scene_id: scene.id,
-               draft_id: draft.id,
-               prose_text: body
-             }}
-
-          {:error, cs} ->
-            {:error, cs}
-        end
+          with :ok <- supersede_drafts(current),
+               {:ok, draft} <- insert_prose(work_id, scene.id, body, status, 1),
+               do: {:ok, [draft]}
       end
+    else
+      {:error, :empty_prose}
     end
+  end
+
+  defp replace_current_draft(work_id, scene, body, status) do
+    draft = Repo.get!(Draft, scene.draft_id)
+
+    with :ok <- supersede_drafts([draft]),
+         {:ok, replacement} <-
+           insert_prose(work_id, scene.id, body, status, scene.revision + 1) do
+      {:ok, replacement}
+    end
+  end
+
+  defp supersede_drafts(drafts) do
+    Enum.reduce_while(drafts, :ok, fn draft, :ok ->
+      case draft |> Draft.supersede_changeset() |> Repo.update() do
+        {:ok, _} -> {:cont, :ok}
+        error -> {:halt, error}
+      end
+    end)
+  end
+
+  defp insert_prose(work_id, scene_id, body, status, revision) do
+    %Draft{}
+    |> Draft.changeset(%{
+      work_id: work_id,
+      scene_id: scene_id,
+      content: body,
+      status: status,
+      revision: revision
+    })
+    |> Repo.insert()
   end
 
   defp adopt_outline(%Work{} = work, payload) do
@@ -410,37 +522,36 @@ defmodule NovelPersistence.AdoptionRepository do
     end
   end
 
-  defp resolve_or_create_chapter(work_id, payload) do
+  defp resolve_prose_chapter(work_id, payload, mode) do
     chapter_id = field(payload, :chapter_id)
-    seq = parse_pos_int(field(payload, :chapter_seq) || field(payload, :seq))
-    title = field(payload, :chapter_title) || field(payload, :title)
+    seq = parse_pos_int(field(payload, :chapter_seq))
+    title = field(payload, :chapter_title)
 
     cond do
       is_binary(chapter_id) ->
         with {:ok, uuid} <- cast_uuid(chapter_id),
-             %Chapter{} = ch <-
+             %Chapter{} = chapter <-
                Repo.one(from(c in Chapter, where: c.work_id == ^work_id and c.id == ^uuid)) do
-          {:ok, ch}
+          {:ok, chapter}
         else
           _ -> {:error, :chapter_not_found}
         end
 
-      is_integer(seq) ->
+      mode == "create" and is_nil(chapter_id) and is_integer(seq) and
+          is_nil(field(payload, :base_hash)) ->
         case Repo.one(
                from(c in Chapter, where: c.work_id == ^work_id and c.seq == ^seq, limit: 1)
              ) do
-          %Chapter{} = ch ->
-            {:ok, ch}
-
           nil ->
-            vol = ensure_default_volume(work_id, nil)
-            upsert_chapter(work_id, vol.id, seq, title || "第#{seq}章", nil)
+            volume = ensure_default_volume(work_id, nil)
+            upsert_chapter(work_id, volume.id, seq, title || "第#{seq}章", nil)
+
+          _ ->
+            {:error, :stale_prose_base}
         end
 
       true ->
-        next = next_chapter_seq(work_id)
-        vol = ensure_default_volume(work_id, nil)
-        upsert_chapter(work_id, vol.id, next, title || "第#{next}章", nil)
+        {:error, :chapter_not_found}
     end
   end
 

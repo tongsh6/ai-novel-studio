@@ -19,7 +19,7 @@ defmodule NovelApplication.AdoptionService do
 
   defp maybe_schedule_summary(
          work_id,
-         %{kind: :prose, chapter_id: ch_id, prose_text: text} = effect
+         %{kind: :prose, chapter_id: ch_id, prose_text: text, draft_ids: [_ | _]} = effect
        ) do
     ChapterSummaryMaintenance.schedule(%{
       work_id: work_id,

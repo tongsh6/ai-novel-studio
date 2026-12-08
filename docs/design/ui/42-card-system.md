@@ -146,6 +146,9 @@ UI 不得把 `next_action`、`action_type` 和按钮中文文案混成同一个�
 
 ### 4.4 具有明确修改范围的正文候选编辑
 
+**2026-12-08 当前收敛架构实施裁决**：正文候选消费 VS-00M §6.2 的实际 `payload.mode`；`replace_segments` 的 `items` 带服务端派生的 `before`、`scene_seq`、唯一 item_id、目标引用和 replacement body。复用现 AdoptionCards 内联编辑、共享工作台/档案动作，不恢复旧 Dialog/卡片类型；每项显示实际原文和替换文本，操作范围按 mode 明示，局部项目一次原子采纳。编辑仅提交 `edited_items` 的原 item_id/body，其他三种 mode 及普通候选沿 `edited_content`；机器范围与版本不可编辑。未声明合法操作的历史候选不允许采纳，保留原文和舍弃。原始段落/换行通过正文文本呈现，内部引用不出现在作者标签。旧设计形状以下保留历史依据，不要求恢复旧模块、布局或字段。
+
+
 本节适用于具有明确修改范围的正文候选：局部候选的 `modification_scope`、`scope.kind`、effect 必须一致表达 `target_segments` / `replace_segments`，每个 item 带原目标绑定；整章候选必须一致表达 `whole_chapter` / `replace_scope`，item 不得带局部目标绑定字段（包括 null 或空数组）。两者均复用已有 `edit_then_accept`、Workbench 编辑 Dialog、逐 item 正文和同一候选的 `available_actions`。范围、身份或绑定不完整时不得降级为平串编辑；无章级修改范围的其他候选仍沿原编辑合同，`prose_formatting_plan` 继续遵循文末只读预览边界。
 
 **修订来源与动作含义。** `revision_base` / 当前卡片 `revision_of` 表达来源，不自动表示原稿仍待处理。来源为已保存章节的 `chapter:` ref，或已有 `payload.revision_target_status=ACCEPTED` 时，沿用正文候选的保存/编辑后保存动作，不提示“原稿仍保持独立待处理”。现质量角色分类统一消费绑定到当前 artifact 的来源与该状态；显式已采纳/章节来源优先排除，不因 `revise_from_findings`、质量动作或 findings 回落重新判为原稿/修订稿。相反，待处理候选再次修订仍可保留章范围并使用真实原 artifact 来源，不能按 scope 有无排除。冲突来源不推测优先级，无关卡片不得影响当前目标；不增加新角色、状态、动作或 ID 解析平台。

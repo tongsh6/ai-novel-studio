@@ -36,12 +36,28 @@ export const AdoptionActionSchema = z.object({
 });
 export type AdoptionAction = z.infer<typeof AdoptionActionSchema>;
 
+export const EditedProseItemSchema = z.object({
+  item_id: z.string().min(1),
+  body: z.string(),
+});
+export type EditedProseItem = z.infer<typeof EditedProseItemSchema>;
+export type AdoptionEdit = string | EditedProseItem[];
+export const ProseRevisionItemsSchema = z.array(
+  EditedProseItemSchema.extend({
+    before: z.string(),
+    scene_seq: z.number().int().positive(),
+    target_segment_refs: z.array(z.string()).min(1),
+  }),
+).min(1);
+
+
 export const AdoptionInboxEntrySchema = ArtifactAdoptionEntrySchema.extend({
   source_interaction_id: z.string().min(1),
   source_session_id: z.string().min(1),
   source_turn_ref: z.string().min(1),
   available_actions: z.array(AdoptionActionSchema),
   edited_content: z.string().optional(),
+  edited_items: z.array(EditedProseItemSchema).optional(),
 });
 export type AdoptionInboxEntry = z.infer<typeof AdoptionInboxEntrySchema>;
 

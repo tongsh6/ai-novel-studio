@@ -13,7 +13,7 @@ import {
   type CharacterData,
   type MemoryItemData,
 } from "../../lib/socket";
-import type { AdoptionAction, AdoptionInboxEntry } from "../../lib/schemas";
+import type { AdoptionAction, AdoptionEdit, AdoptionInboxEntry } from "../../lib/schemas";
 import { ARCHIVE } from "../../lib/copy";
 import { useAppStore } from "../../lib/store";
 import { workTocQuery } from "../../lib/readingProjectionQuery";
@@ -29,7 +29,7 @@ export interface ArchiveDrawerProps {
   pendingAdoptions: AdoptionInboxEntry[];
   adoptionReady: boolean;
   pendingActionKey: string | null;
-  onAdoption?: (action: AdoptionAction, editedContent?: string) => void;
+  onAdoption?: (action: AdoptionAction, editedContent?: AdoptionEdit) => void;
 }
 
 export function ArchiveDrawer({

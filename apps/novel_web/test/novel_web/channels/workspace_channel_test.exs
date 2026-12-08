@@ -122,6 +122,7 @@ defmodule NovelWeb.WorkspaceChannelTest do
                  id: "call-ch-1",
                  name: "propose_prose",
                  arguments: %{
+                   "mode" => "create",
                    "chapter_seq" => 1,
                    "chapter_title" => "风起北境",
                    "body" => "雪幕压低，哨塔上的铜铃发出一声闷响。"

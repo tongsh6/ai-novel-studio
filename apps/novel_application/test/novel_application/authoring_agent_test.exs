@@ -109,6 +109,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                  id: "call-propose-1",
                  name: "propose_prose",
                  arguments: %{
+                   "mode" => "create",
                    "chapter_seq" => 1,
                    "chapter_title" => "寒夜清账",
                    "body" => "沈砚拨开油灯灯芯，在旧账册夹缝里摸到一张残页。"
@@ -289,7 +290,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                %{
                  id: "late-proposal",
                  name: "propose_prose",
-                 arguments: %{"chapter_seq" => 1, "body" => "不能执行的旧候选"}
+                 arguments: %{"mode" => "create", "chapter_seq" => 1, "body" => "不能执行的旧候选"}
                }
              ]
            }}
@@ -373,7 +374,7 @@ defmodule NovelApplication.AuthoringAgentTest do
                  %{
                    id: "stale-call",
                    name: "propose_prose",
-                   arguments: %{"chapter_seq" => 1, "body" => "旧目标"}
+                   arguments: %{"mode" => "create", "chapter_seq" => 1, "body" => "旧目标"}
                  }
                ]
              }}
@@ -682,6 +683,77 @@ defmodule NovelApplication.AuthoringAgentTest do
         ref = Process.monitor(pid)
         assert_receive {:DOWN, ^ref, :process, ^pid, _}, 2000
     end
+  end
+
+  test "local proposal uses source coordinates actually delivered to the model", %{work: work} do
+    original = "开篇。\n重复。\n末尾。"
+
+    assert {:ok, %{chapter_id: chapter_id}} =
+             adopt_fixture(work.id, %{
+               artifact_type: "prose_fragment",
+               payload: %{"mode" => "create", "chapter_seq" => 1, "body" => original}
+             })
+
+    Stub.set_handler(fn ir ->
+      ids = NovelCommon.RequestIR.call_ids(ir.messages)
+
+      cond do
+        "local-revision-propose" in ids ->
+          {:ok, %{content: "局部候选已准备，等待采纳。", tool_calls: []}}
+
+        "local-revision-read" in ids ->
+          observation =
+            Enum.find(
+              NovelCommon.RequestIR.Observation.current_turn_observations(ir),
+              &(&1.content["tool"] == "read_chapter")
+            )
+
+          assert observation.content["chapter_id"] == chapter_id
+          assert Enum.map_join(observation.content["segments"], & &1["text"]) == original
+
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 id: "local-revision-propose",
+                 name: "propose_prose",
+                 arguments: %{
+                   "mode" => "replace_segments",
+                   "chapter_id" => chapter_id,
+                   "base_hash" => observation.content["base_hash"],
+                   "items" => [%{"target_segment_refs" => ["s2"], "body" => "新句。\n"}]
+                 }
+               }
+             ]
+           }}
+
+        true ->
+          {:ok,
+           %{
+             content: "",
+             tool_calls: [
+               %{
+                 id: "local-revision-read",
+                 name: "read_chapter",
+                 arguments: %{"chapter_id" => chapter_id}
+               }
+             ]
+           }}
+      end
+    end)
+
+    assert {:ok, res} =
+             run_turn(%{work_id: work.id, text: "只修订第二行，不保存。"})
+
+    assert [%{"payload" => %{"mode" => "replace_segments", "items" => [item]}}] =
+             res.turn_result["adoption_state"]["pending"]
+
+    assert item["before"] == "重复。\n"
+    assert item["body"] == "新句。\n"
+
+    assert {:ok, %{content: ^original}} =
+             ReadingProjectionService.chapter_content(chapter_id, work.id)
   end
 
   defp run_turn(params) do

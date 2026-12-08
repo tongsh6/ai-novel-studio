@@ -8,7 +8,6 @@ defmodule NovelApplication.ChapterSummaryMaintenance do
 
   alias NovelAgent.Provider.{Gateway, InferenceParams}
   alias NovelCommon.RequestIR
-  alias NovelFoundation.Enums.AdoptionStatus
   alias NovelPersistence.ChapterSummaryRepo
 
   @instructions """
@@ -34,30 +33,26 @@ defmodule NovelApplication.ChapterSummaryMaintenance do
   @spec run(map(), keyword()) :: {:ok, map()} | {:error, term()}
   def run(%{work_id: work_id, chapter_id: chapter_id, prose_text: prose} = input, opts \\ [])
       when is_binary(work_id) and is_binary(chapter_id) and is_binary(prose) do
-    trimmed = String.trim(prose)
-
-    if trimmed == "" do
+    if String.trim(prose) == "" do
       {:error, :empty_prose}
     else
       generator = Keyword.get(opts, :generator, &generate_summary/1)
       chapter_title = Map.get(input, :chapter_title) || "当前章节"
       source_ref = Map.get(input, :source_ref) || "chapter:#{chapter_id}"
 
-      with {:ok, summary_text} <- generator.(%{chapter_title: chapter_title, prose_text: trimmed}),
+      source_hash = :crypto.hash(:sha256, prose) |> Base.encode16(case: :lower)
+
+      with {:ok, summary_text} <- generator.(%{chapter_title: chapter_title, prose_text: prose}),
            summary_text <- String.trim(summary_text),
            true <- summary_text != "" || {:error, :empty_summary},
-           {:ok, _} <- ChapterSummaryRepo.supersede_prior_accepted(work_id, chapter_id),
-           {:ok, row} <-
-             ChapterSummaryRepo.insert(%{
-               work_id: work_id,
-               chapter_id: chapter_id,
-               status: AdoptionStatus.tentative(),
-               summary_text: summary_text,
-               source_ref: source_ref,
-               revision_base: :crypto.hash(:sha256, trimmed) |> Base.encode16(case: :lower),
-               material_scope: "chapter"
-             }),
-           {:ok, accepted} <- ChapterSummaryRepo.update_status(row, AdoptionStatus.accepted()) do
+           {:ok, accepted} <-
+             ChapterSummaryRepo.replace_if_current(
+               work_id,
+               chapter_id,
+               source_hash,
+               source_ref,
+               summary_text
+             ) do
         LogEmit.emit(:chapter_summary, :maintain, :done, %{
           work_id: work_id,
           chapter_id: chapter_id,
