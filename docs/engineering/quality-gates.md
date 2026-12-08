@@ -12,7 +12,7 @@ v3 的质量门禁分三层：
 
 | 层级 | 目的 | 主要来源 |
 |---|---|---|
-| 工程门禁 | 代码能编译、边界没破、测试通过、静态扫描闭环 | `AGENTS.md`、`scripts/ai_static_scan.sh`、`docs/coding-standards/` |
+| 工程门禁 | 代码能编译、边界没破、测试通过、真实问题闭环 | `AGENTS.md`、现役 CI/lefthook、`scripts/arch_check.exs`、`docs/coding-standards/` |
 | slice 门禁 | 每个承重竖切面有契约、不变量、边界、消费者、证明 | `docs/engineering/vertical-slice.md`、`tasks/slices/v3/DAG.md` |
 | 小说质量门禁 | AI 产出的创作材料能被检查、警告、确认、采纳或阻断 | `docs/design/quality/31-novel-quality-gates.md`、`docs/design/quality/32-human-approval-policy.md`、v3 contract packs |
 
@@ -32,6 +32,7 @@ v3 的质量门禁分三层：
 
 ```bash
 mix compile --warnings-as-errors
+mix format --check-formatted
 mix xref graph --format cycles --label compile-connected --fail-above 0
 mix run --no-start scripts/arch_check.exs
 ```
@@ -58,9 +59,7 @@ mix run --no-start scripts/arch_check.exs
 所有涉及 frontend 的实现计划，必须列出并执行：
 
 ```bash
-cd frontend && pnpm typecheck && pnpm lint && pnpm test
-bash scripts/frontend_audit.sh
-bash scripts/check_design_trace.sh
+cd frontend && pnpm typecheck && pnpm lint && pnpm test && pnpm build
 ```
 
 要求：
@@ -71,33 +70,22 @@ bash scripts/check_design_trace.sh
 4. 组件文件头部有设计文档和原型追溯。
 5. Tauri-first 约束不破坏：不直接使用浏览器专用 API 替代 Tauri API。
 
-### 2.3 AI 静态扫描闭环
+### 2.3 直接工程检查与问题闭环（2026-12-08，收敛后）
 
-工程门禁按实际资源需求分层，不为无库检查启动 Repo 或准备数据库。保留唯一扫描/报告入口：
+按 ADR-0037 和 2103d862/c48d706d 的实际退役裁决，旧集中静态扫描、前端审计/追溯脚本和批量验收驱动均不再是执行入口。不恢复退役资产或再造包装检查器。运行事实以 `scripts/README.md`、`.github/workflows/ci.yml`、`lefthook.yml` 与实际产品测试为准；原质量要求、不变量、证据保留及失败阻断仍有效。
 
-- 本地 pre-commit 执行 staged diff 检查和现有快速前端合规审查，不创建数据库。I3 等完整运行时义务仍由集成门禁和任务完成验收承担，不能把 commit 成功解释为全量门禁完成。
-- 独立静态/无库检查：`bash scripts/ai_static_scan.sh --static-only --top 10`。该模式不申请 DB、明确标注未选择的运行时检查，报告独立落在 `artifacts/static-scan/static-only/`，不覆盖完整门禁报告。快速反馈可附加 `--quick`，仍不代签 full。
-- 完整工程检查：在已获作者具体批准的同一个 test_env run 内执行 `bash scripts/ai_static_scan.sh --top 10`。先执行不依赖数据库的检查；只有进入运行时不变量组才核对授权、分配/迁移并使用已分配的库。I3、I1、I2、N-NARR、I-CACHE 均保留，缺少授权/资源前置失败必须报告 blocked，完整扫描非零退出，不能被处置白名单、quick、静态报告或旧证据代签。真实执行失败仍按既有规则阻断。
-- CI 静态检查与数据库相关测试分开执行/报告。数据库相关自动化未取得真实具体批准时停止该组，明确缺证，不自授长期 CI 权限；不因静态 job 通过就宣布完整门禁通过。独立 Nightly workflow 已退役，全量产品测试沿既有任务授权入口执行；现有 Release 同样遵守数据库授权，不新增审批服务或并行报告体系。
+- 本地 pre-commit 仅检查 staged diff；它不建库，也不代表完整门禁。
+- 无库检查直接执行 §2.1 编译/格式/xref/架构、§2.2 前端检查、git diff --check 及受影响的纯测试，按实际消费者直接审查工程和设计约束。
+- 完整后端产品测试在明确批准且准备完毕的同一数据库 owner 内执行；不以旧扫描报告或历史 PASS 替代当前真实事务、运行、采纳、材料与来源等必要不变量。缺授权时标 blocked，不擅自创建数据库。
+- 桌面 Rust 变更按实际影响运行 `cargo test --locked`；场景化验收按当前 Tauri 真实窗口与实际模型/业务事实直接取证。
+- CI/Release 静态检查与数据库相关验证分别报告，数据库相关验证未经具体批准不得自动建库。CI 通过不代签文学/实模/原生验收。
 
 
 **验证层级（作者 2026-12-06 最高原则）**：遵循 AGENTS.md「禁止测试的测试」。产品与独立非测试工程能力直接验证；验收 driver、证据核验器、测试编排、夹具及替身不另设自测套件。CI 直接执行真实质量检查及产品测试，不在前面递归执行检查器自测。保留真实场景、系统不变量、资源准入、原始证据和失败阻断；测试工具通过设计 Review 与真实执行事实核定。移除套娃测试后不得新增另一层替代框架或为它申请数据库。
 
 **实际可达性与适度防御（作者 2026-12-06 最高原则）**：验证从真实调用关系、系统不变量及可信故障出发，拒绝仅由假设性 Mock、手工破坏内部契约或无消费者旧路径制造的边界矩阵。优先在权威输入/资源/状态边界一次保证，再由内部依赖其契约；无现实风险依据的重复 guard 和其专属测试一起退役。外部输入、真实并发与失败、资源所有权、作者内容与安全完整性保护不因低频而削弱。清理必须按实际消费者与影响，不以覆盖率、代码行数或测试能否通过替代设计判断。
 
-闭环规则：
-
-1. 优先处理 P0 / P1 问题。
-2. 本次改动文件里的 P2 问题必须处理或解释。
-3. 不能安全处理的问题必须进入处置说明，说明原因、影响范围、后续归属。
-4. 处理后必须复跑扫描。
-5. 最终汇报必须包含剩余 Top 10 的处置状态。
-
-现有处置来源：
-
-- `artifacts/static-scan/top10.md`（问题、处置理由与建议）
-- `artifacts/static-scan/report.json`（全量机器报告）
-- `reports/static-scan/dispositions.json`
+闭环规则：先处理真实 P0/P1 与影响本次目标的问题；同批核定其余已确认缺陷的责任、影响、必要性和处置。不为假想需求新增检查体系；修复后复跑受影响的实际产品/工程检查。未通过的实际门禁记录失败命令、证据、阻塞与下一步，不使用旧 Top 10 扫描报告作为现役状态源。历史扫描原件保留当时证据，不再要求产出已退役格式。
 
 ### 2.3.1 任务完成范围与实测身份（2026-12-06 减法收敛）
 
@@ -105,8 +93,8 @@ bash scripts/check_design_trace.sh
 
 - **开工**：在原任务记录分支、完整 HEAD、已有 WIP、目标与实际判据；用 Git 基线至候选的 diff 核对跨提交变更、共享依赖和实际影响，不把既有 WIP 冒充本次成果。缺失的历史基线不事后追造。
 - **正式实测**：以可回溯的干净 Git 候选提交为正式验证基线，执行前后核 `git rev-parse HEAD` 和 `git status --porcelain`，记录实际 SHA、命令、退出码及本次明确的证据路径。期间源码变化、并行 WIP 或无法证明同源时，只记录局部观察、保留缺证；重新核定候选后再验证，不把 clean 本身当作通过。后续仅回填任务事实的文档提交注明受测 SHA，不能把未受测产品变更混入。
-- **直接验证**：在获具体资源批准的现役 test_env owner 内执行完整 `bash scripts/ai_static_scan.sh --top 10` 和适用产品测试。按当前任务真实影响直接运行 `quality_accept.sh`、`tauri_slice_verify.sh` 或现役专项原生批次，核对真实 surface/driver、scope、summary、截图、传输和必要持久化/模型事实；不由路径分类猜测产品义务。无库专项静态结果不代签完整门禁。
-- **证据复核**：读取本次原始日志/summary，明确同源身份、实际场景与 scoped/full、运行前置、失败及未覆盖义务；对会覆盖的扫描输出在本次运行结束即保留所需原件到既有任务证据目录。复用旧证据须已有实际同源事实；核对相关产品、driver、配置、锁文件及实际运行依赖，无证据的生成产物或外部环境不能由 Git SHA 代签。不手补成功、伪造时间或借旁任务报告，不跟随外部秘密文件。
+- **直接验证**：执行 §2.1/§2.2/§2.3 现役直接检查，在获具体资源批准的唯一 owner 内执行适用数据库产品测试。按真实影响操作当前 Tauri 产品窗口，核对实际界面、真实业务事实、截图、传输与必要持久化/模型证据；不由路径分类猜测义务。无库专项结果不代签完整门禁。
+- **证据复核**：读取本次原始日志与实际执行结果，明确同源身份、实际场景与 scoped/full、运行前置、失败及未覆盖义务；按必要性在运行结束保留原件到既有任务证据位置。复用旧证据须已有实际同源事实；核对相关产品、driver、配置、锁文件及实际运行依赖，无证据的生成产物或外部环境不能由 Git SHA 代签。不手补成功、伪造时间或借旁任务报告，不跟随外部秘密文件。
 - **签收**：真实失败、资源未批准、身份/证据不明或完整判据未覆盖均不得 PASS。原任务记录实际命令与原件、状态、阻塞和恢复条件；工程通过不代签真实桌面、模型行为或整个 B87/R19。现有历史 scope、binding、manifest 与失败原件保留为当时事实，不转换为新通过结果，不保留旧执行器。
 
 
@@ -142,14 +130,14 @@ rg -n "VS-00"" 至 VS-06|VS-01"" 至 VS-06|VS-00 / VS-00A / VS-00B / VS-01"" 至
 
 | 现有 owner | 继续承担的职责 | 需要补齐的边界 |
 |---|---|---|
-| `scripts/lib/test_env.sh` | 目录/测试 DB 前置、迁移、HTTP 就绪、端口预检 | 从只有前置扩展为运行作用域的申请、嵌套借用和退出；按实际需要初始化，不给纯测试建库 |
+| 实际获批测试运行 owner、`config/test.exs`、`NovelPersistence.TestDatabaseResource` | 唯一明确授权 DB 的前置、路径准入、迁移、退出回收 | 不为纯测试建库，不恢复旧 test_env 脚本；记录 owner、资源及关闭证据 |
 | 根 `mix.exs`、各 app `test_helper.exs`、`NovelPersistence.DataCase` | 后端入口、事务与测试进程隔离 | 初始化归运行/worker，Case 只拿事务和所需数据；子进程先结束，Sandbox owner 后退出 |
 | 现有框架 hooks 与各域实际业务 fixture helper | Node 测试上下文绑定、领域合成数据 | 把已有机制提取为薄适配，迁移重复实现；不从测试文件导入而触发额外测试，不造 fixture DSL |
 | `frontend/vite.config.ts`、现有 Vitest hooks | 前端测试集合与 mock/store/timer 状态隔离 | 公共只读前置与每例状态复位分开，不为普通组件/纯函数测试启动后端或 Tauri |
-| `scripts/lib/process_tree.sh`、`native_app_ownership.mjs` | 子孙进程/进程组及原生实例归属 | 复用精确归属，不能仅凭同名进程或陈旧 PID 清理；把退出失败交回上层结果 |
-| `quality_accept.sh`、`tauri_slice_verify.sh`、各 native batch | 场景调度、真实页面与证据 | 外层批次拥有运行作用域，内层只借用；统一唯一证据批次，保留真实失败与恢复材料 |
+| `scripts/lib/process_tree.sh`、真实桌面运行 owner | 子孙进程/进程组及原生实例归属 | 复用精确归属，不能仅凭同名进程或陈旧 PID 清理；把退出失败交回上层结果 |
+| 按需外部操作真实 Tauri 窗口 | 真实桌面场景与原始证据 | 当前运行 owner 持有实际资源，外部操作借用；保留失败与恢复材料，不恢复旧批量验收脚本 |
 | 现役探针及受监督原生批次入口 | 探针参数、构建路径与真实 Provider 调度 | 接入同一作用域；共享的作者模型服务是借用资源，退出不得停止或改配置 |
-| `quality/` 与既有 gate/manifest | 检查集合、分层与证据要求 | 维护执行选择及资源要求；不再建立另一套任务状态或测试结果注册表 |
+| 本文、现役产品测试/CI 与任务原卡 | 检查集合、分层与证据要求 | 直接记录实际检查、资源要求及未覆盖义务；不再建立 gate/manifest 框架或另一套状态 |
 
 `novel_test` 已是只依赖 `novel_common` 的纯测试契约 app，不能把 Repo、文件、进程或资源调度塞进去。数据库生命周期继续归 persistence 的测试支撑；跨语言统一的是责任和协议，不是把所有实现堆进一个模块。
 
@@ -487,15 +475,15 @@ v3 implementation plan 如果复用或改造 v2 已实现代码，必须额外�
 
 ### 工程门禁
 - [ ] mix compile --warnings-as-errors
-- [ ] mix test
+- [ ] mix format --check-formatted
 - [ ] mix xref graph --format cycles --label compile-connected --fail-above 0
-- [ ] mix run scripts/arch_check.exs
-- [ ] bash scripts/ai_static_scan.sh --top 10
+- [ ] mix run --no-start scripts/arch_check.exs
+- [ ] 获明确数据库授权后执行 MIX_ENV=test mix test 或同库八 app 全量测试
+- [ ] git diff --check 与直接核查现役工程/设计边界
 
 ### 前端门禁（若涉及 frontend）
-- [ ] cd frontend && pnpm typecheck && pnpm lint && pnpm test
-- [ ] bash scripts/frontend_audit.sh
-- [ ] bash scripts/check_design_trace.sh
+- [ ] cd frontend && pnpm typecheck && pnpm lint && pnpm test && pnpm build
+- [ ] 直接核组件、文案、样式、设计追溯和 Tauri-first 约束；真实界面改动按 AGENTS.md 验收
 
 ### slice 门禁
 - [ ] Contract 已引用 ADR / contract pack / schema
