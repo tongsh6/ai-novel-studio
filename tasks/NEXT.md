@@ -6,7 +6,7 @@
 | 任务 | 说明 | 状态来源 |
 |---|---|---|
 | 架构收敛后实窗/实模重锚 | **2026-11-29 ~ 2026-12-07 已完成从 63.4 万行到 6.0 万行（-90.5%）的序幕 + 5 轮代码必要性收敛**（全程前因后果、节点实测与退役清单见 [ADR-0037](../docs/design/adr/ADR-0037-codebase-necessity-convergence-and-unified-agent.md) 与 [project-ledger.md](../docs/project-ledger.md)）：退役静态契约快照/codegen、外层验收与递归测试、未证重型业务与审计子系统及 Gen1/Gen2 叠层，收敛为统一单主 Agent 原生循环（`AuthoringAgent` + `AgentTools` + `SessionHistory` + `AdoptionService`）与精简前端工作台。当前机制层验证全绿（后端 8 app 409/409、前端 11 files 80/80、`tsc`/`eslint`/`vite build`/`arch_check`/`xref` 零告警零循环），历史 `artifacts/` 证据原样保留；**原 B87/R19 等历史验收项在收敛后架构上均未签 PASS，需按收敛后的真实 Tauri 桌面窗口与实模重新定锚验证**。 | [ADR-0037](../docs/design/adr/ADR-0037-codebase-necessity-convergence-and-unified-agent.md) / [00f](../docs/design/00f-capability-atlas.md) |
-| B87 R19 | doing / NOT PASS。历史 A/B 已退出；上轮全后端437/437。方案 C、C9、ref 核心能力限域结案，历史失败/表达 PARTIAL 保留。作者真实裁决同事务记录、按真实操作会话及精确可见提案来源供应新动作/既有裁决、失效原生观察实际工作视图退出已实现；2f1b0562 无库265/265，DB集成仅编译；下一步另获单库授权完成实际 SQLite、跨会话采纳/编辑后采纳及原生/实模闭环，之后核原 EXITED 续行、整理终态/重复整理和其余独立门禁。未建库。 | [B87 / R19](slices/B87-model-interaction-request-projection/R19.md) |
+| B87 R19 | doing / NOT PASS。历史 A/B 已退出；方案 C、C9、ref 核心能力限域结案，历史失败/表达 PARTIAL 保留。16ec3f30 作者真实裁决反馈 CP4 全后端444/444，CP5 真实跨会话采纳/舍弃持久化、4轮15请求、同会话旧观察退出及45岁新事实正确答复已证；首次跨会话语义未完成、原生实际编辑/舍弃后模型供给缺证（DB集成已过），PARTIAL。单库已回收；核剩余独立缺口（原EXITED续行、整理终态/重复整理及最终门禁），不机械重跑既证，不扩大B91。 | [B87 / R19](slices/B87-model-interaction-request-projection/R19.md) |
 | B91 §13.10 | 保留既证 S0–S4 真实事务/阅读/采纳舍弃、等待恢复/停止补充等证据。作者批准交互与运行生命周期分责：候选独立真实交付、必要等待条件、裁决后继续/直接完成、多个问题与资源终态另行核定，非 B87 全部前置。离开期间完成、完整分页顺序、连接故障等原生补证仍待核。 | [B91](slices/B91-agent-turn-step-execution.md#1310-前后端业务事实交付与消费收敛) |
 
 ## 后续候选
