@@ -9,9 +9,14 @@
 import { invoke } from "@tauri-apps/api/core";
 import { apiBaseUrl } from "./env";
 
-import { PROVIDER_IDS, type ProviderId } from "./modelProviderIdentity";
+import { isLocalProviderId, PROVIDER_IDS, type ProviderId } from "./modelProviderIdentity";
 import { normalizeContextWindow, type ContextWindowRuntime } from "./modelContextWindow";
-export { PROVIDER_IDS, type ProviderId } from "./modelProviderIdentity";
+export {
+  isLocalProviderId,
+  LOCAL_PROVIDER_IDS,
+  PROVIDER_IDS,
+  type ProviderId,
+} from "./modelProviderIdentity";
 
 export interface ProviderOption {
   context_window: ContextWindowRuntime | null;
@@ -257,6 +262,43 @@ export function providerOption(
 ): ProviderOption | undefined {
   if (!provider) return undefined;
   return options.providers.find((option) => option.id === provider);
+}
+
+/** 服务商下拉中代表整组本机推理的单一入口；具体后端由二级选择决定。 */
+export const LOCAL_PROVIDER_GROUP = "local" as const;
+
+export interface ProviderPickerEntry {
+  /** 一级「服务商」下拉的 value；本机推理组固定为 LOCAL_PROVIDER_GROUP。 */
+  value: ProviderId | typeof LOCAL_PROVIDER_GROUP;
+  /** 对应 provider；本机推理组为 null（具体后端在二级选择）。 */
+  provider: ProviderOption | null;
+}
+
+/**
+ * 一级「服务商」选项：沿后端 registry 顺序，把全部本机推理 provider 折叠成
+ * 唯一一个「本地模型」条目，避免作者看到多个同名选项。
+ */
+export function providerPickerEntries(options: ProviderOptionsResponse): ProviderPickerEntry[] {
+  const entries: ProviderPickerEntry[] = [];
+  let localGroupAdded = false;
+
+  for (const provider of options.providers) {
+    if (isLocalProviderId(provider.id)) {
+      if (localGroupAdded) continue;
+      localGroupAdded = true;
+      entries.push({ value: LOCAL_PROVIDER_GROUP, provider: null });
+      continue;
+    }
+
+    entries.push({ value: provider.id, provider });
+  }
+
+  return entries;
+}
+
+/** 本机推理服务选项（二级下拉）；顺序沿用后端 registry。 */
+export function localProviderOptions(options: ProviderOptionsResponse): ProviderOption[] {
+  return options.providers.filter((provider) => isLocalProviderId(provider.id));
 }
 
 /** 作者可见的 provider 名：只消费 display_name，不回退 label/model 内部值。 */

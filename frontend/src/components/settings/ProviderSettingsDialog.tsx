@@ -4,7 +4,11 @@ import { ChevronRight, RefreshCw, X } from "lucide-react";
 import {
   configureProvider,
   getProviderOptions,
+  isLocalProviderId,
   listProviderModels,
+  localProviderOptions,
+  LOCAL_PROVIDER_GROUP,
+  providerPickerEntries,
   testProviderConnection,
   type ProviderId,
   type ProviderModelOption,
@@ -33,6 +37,7 @@ export interface ProviderSettingsDialogProps {
 export function ProviderSettingsDialog({ onClose, onSaved }: ProviderSettingsDialogProps) {
   const [options, setOptions] = useState<ProviderOptionsResponse | null>(null);
   const [selectedProvider, setSelectedProvider] = useState<ProviderId>("lmstudio");
+  const [localBackend, setLocalBackend] = useState<ProviderId | null>(null);
   const [model, setModel] = useState("");
   const [endpoint, setEndpoint] = useState("");
   const [apiKey, setApiKey] = useState("");
@@ -51,6 +56,7 @@ export function ProviderSettingsDialog({ onClose, onSaved }: ProviderSettingsDia
           opts.providers[0];
         if (current) {
           setSelectedProvider(current.id);
+          if (isLocalProviderId(current.id)) setLocalBackend(current.id);
           setModel(current.model ?? "");
           setEndpoint(current.endpoint ?? "");
         }
@@ -64,11 +70,28 @@ export function ProviderSettingsDialog({ onClose, onSaved }: ProviderSettingsDia
     };
   }, []);
 
+  const localProviders = options ? localProviderOptions(options) : [];
+  const selectedIsLocal = isLocalProviderId(selectedProvider);
+
   const activeProviderOption = options?.providers.find(
     (provider) => provider.id === selectedProvider,
   );
 
   const ready = Boolean(activeProviderOption);
+
+  const applyProviderSelection = (id: ProviderId) => {
+    const opt = options?.providers.find((provider) => provider.id === id);
+    setSelectedProvider(id);
+    setModel(opt?.model ?? "");
+    setEndpoint(opt?.endpoint ?? "");
+    setApiKey("");
+    setModels([]);
+  };
+
+  const handleLocalBackendChange = (id: ProviderId) => {
+    setLocalBackend(id);
+    applyProviderSelection(id);
+  };
 
   const handleRefreshModels = async () => {
     if (!ready || busy) return;
@@ -149,24 +172,48 @@ export function ProviderSettingsDialog({ onClose, onSaved }: ProviderSettingsDia
             id="provider-select"
             autoFocus
             disabled={!ready || busy}
-            value={selectedProvider}
+            value={selectedIsLocal ? LOCAL_PROVIDER_GROUP : selectedProvider}
             onChange={(event) => {
-              const id = event.target.value as ProviderId;
-              setSelectedProvider(id);
-              const opt = options?.providers.find((provider) => provider.id === id);
-              setModel(opt?.model ?? "");
-              setEndpoint(opt?.endpoint ?? "");
-              setApiKey("");
-              setModels([]);
+              const value = event.target.value;
+              if (value === LOCAL_PROVIDER_GROUP) {
+                // 已在本地组内则保持当前本机服务；否则沿用本会话上次选择的，
+                // 没有则落到 registry 中第一个本机服务。
+                if (selectedIsLocal) return;
+                const target =
+                  localProviders.find((provider) => provider.id === localBackend)?.id ??
+                  localProviders[0]?.id;
+                if (target) handleLocalBackendChange(target);
+                return;
+              }
+              applyProviderSelection(value as ProviderId);
             }}
           >
-            {(options?.providers ?? []).map((provider) => (
-              <option key={provider.id} value={provider.id}>
-                {provider.display_name || provider.label}
+            {(options ? providerPickerEntries(options) : []).map((entry) => (
+              <option key={entry.value} value={entry.value}>
+                {entry.provider
+                  ? entry.provider.display_name || entry.provider.label
+                  : SETTINGS.localProviderGroup}
               </option>
             ))}
           </Select>
         </Field>
+
+        {selectedIsLocal && localProviders.length > 0 && (
+          <Field label={SETTINGS.localBackendLabel} htmlFor="local-backend-select">
+            <Select
+              id="local-backend-select"
+              disabled={!ready || busy}
+              value={selectedProvider}
+              onChange={(event) => handleLocalBackendChange(event.target.value as ProviderId)}
+            >
+              {localProviders.map((provider) => (
+                <option key={provider.id} value={provider.id}>
+                  {provider.label}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        )}
 
         {activeProviderOption?.supports_endpoint && (
           <Field label={SETTINGS.endpointLabel} htmlFor="provider-endpoint">

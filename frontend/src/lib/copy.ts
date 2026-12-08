@@ -317,6 +317,8 @@ export const ARCHIVE = {
 export const SETTINGS = {
   dialogTitle: "模型服务设置",
   providerLabel: "服务商",
+  localProviderGroup: "本地模型",
+  localBackendLabel: "本地推理服务",
   endpointLabel: "端点地址",
   endpointPlaceholder: "例如 http://127.0.0.1:8000/v1",
   apiKeyLabel: "API Key",

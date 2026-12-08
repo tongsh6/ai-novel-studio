@@ -36,7 +36,8 @@ vi.mock("@tauri-apps/api/core", () => ({
     if (command === "set_model_provider_settings") {
       const input = (args?.input ?? {}) as Record<string, unknown>;
       const provider = typeof input.provider === "string" ? input.provider : "";
-      const apiKey = typeof input.apiKey === "string" && input.apiKey.trim() ? input.apiKey.trim() : null;
+      const apiKey =
+        typeof input.apiKey === "string" && input.apiKey.trim() ? input.apiKey.trim() : null;
       if (input.clearApiKey) {
         delete desktopStore.apiKeys[provider];
       } else if (apiKey) {
@@ -74,11 +75,15 @@ import {
   isValidProviderEndpoint,
   listProviderModels,
   loadAndSyncModelProviderState,
+  localProviderOptions,
+  LOCAL_PROVIDER_GROUP,
+  providerPickerEntries,
   saveAndApplyModelProviderConfig,
   testProviderConnection,
   normalizePurposeModels,
   PROVIDER_IDS,
 } from "../modelProvider";
+import type { ProviderOption, ProviderOptionsResponse } from "../modelProvider";
 
 function providerOptionsBody(currentProvider = "lmstudio") {
   return {
@@ -571,6 +576,71 @@ describe("providerDisplayName", () => {
         model: "slice_verify",
       } as never),
     ).toBe("当前模型服务");
+  });
+});
+
+describe("provider picker grouping", () => {
+  function option(id: ProviderOption["id"], label: string, displayName?: string): ProviderOption {
+    return {
+      id,
+      label,
+      display_name: displayName,
+      current: false,
+      model: null,
+      endpoint: null,
+      requires_api_key: false,
+      supports_api_key: false,
+      supports_endpoint: false,
+      supports_thinking: false,
+      api_key_configured: false,
+      context_window: null,
+    };
+  }
+
+  // 与后端真实 registry 顺序一致：本地 provider 不连续，选择页不得并列同名项。
+  const options: ProviderOptionsResponse = {
+    current_provider: "deepseek",
+    providers: [
+      option("anthropic", "Anthropic", "Anthropic"),
+      option("deepseek", "DeepSeek", "DeepSeek"),
+      option("lmstudio", "LM Studio", "本地模型"),
+      option("minimax", "Minimax (国际版)", "Minimax"),
+      option("splash", "Splash", "本地模型"),
+      option("strata", "Strata", "本地模型"),
+      option("zhipu", "智谱", "智谱"),
+    ],
+  };
+
+  it("folds every local backend into one 本地模型 entry", () => {
+    const entries = providerPickerEntries(options);
+
+    expect(entries.map((entry) => entry.value)).toEqual([
+      "anthropic",
+      "deepseek",
+      LOCAL_PROVIDER_GROUP,
+      "minimax",
+      "zhipu",
+    ]);
+    expect(entries.filter((entry) => entry.value === LOCAL_PROVIDER_GROUP)).toHaveLength(1);
+    expect(entries.find((entry) => entry.value === LOCAL_PROVIDER_GROUP)?.provider).toBeNull();
+  });
+
+  it("keeps every local backend selectable in the second level", () => {
+    expect(localProviderOptions(options).map((provider) => provider.id)).toEqual([
+      "lmstudio",
+      "splash",
+      "strata",
+    ]);
+  });
+
+  it("adds no local group when the registry has no local backend", () => {
+    const entries = providerPickerEntries({
+      current_provider: "deepseek",
+      providers: [option("deepseek", "DeepSeek", "DeepSeek")],
+    });
+
+    expect(entries.map((entry) => entry.value)).toEqual(["deepseek"]);
+    expect(localProviderOptions({ current_provider: "deepseek", providers: [] })).toEqual([]);
   });
 });
 
