@@ -104,11 +104,10 @@ defmodule NovelPersistence.AuthoringSessionLog do
             |> written()
         end
 
-        case interaction do
-          nil -> :ok
+        Enum.each(List.wrap(interaction), fn
           {:author, attrs} -> attrs |> InteractionRepo.record_user_message() |> written()
           {:result, attrs} -> attrs |> InteractionRepo.record_turn_result() |> written()
-        end
+        end)
 
         length(inserted)
       end,

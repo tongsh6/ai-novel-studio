@@ -547,7 +547,8 @@ export function WorkbenchScreen() {
             adoptionsByInteraction={adoptionsByInteraction}
             pendingActionKey={pendingActionKey}
             isRunning={runtime.isRunning}
-            streamingText={runtime.streamingText}
+            runtimeRunId={runtime.agentRunState?.run_id ?? null}
+            runtimeEvents={runtime.agentEvents}
             latestActivity={runtime.latestActivity}
             compactionView={runtime.compactionView}
             compactionExpanded={compactionExpanded}

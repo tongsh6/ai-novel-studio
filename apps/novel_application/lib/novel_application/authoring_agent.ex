@@ -340,14 +340,18 @@ defmodule NovelApplication.AuthoringAgent do
   def handle_info(:execute_step, state), do: {:noreply, state}
 
   def handle_info(
-        {:provider_progress, pid, delta},
+        {:provider_progress, pid, call_ref, delta},
         %{execution: %{task: %Task{pid: pid}}, phase: "calling_model"} = state
       ) do
-    {:noreply, emit_event(state, :provider_progress, "正在生成回复", %{delta: delta})}
+    {:noreply,
+     emit_event(state, :provider_progress, "正在生成回复", %{
+       provider_call_ref: call_ref,
+       delta: delta
+     })}
   end
 
   # A previously dispatched chunk may arrive after the author interrupted its execution.
-  def handle_info({:provider_progress, _pid, _delta}, state), do: {:noreply, state}
+  def handle_info({:provider_progress, _pid, _call_ref, _delta}, state), do: {:noreply, state}
 
   def handle_info({ref, result}, %{execution: %{task: %Task{ref: ref}} = execution} = state) do
     {:noreply, %{state | execution: %{execution | result: result}}}
@@ -536,9 +540,21 @@ defmodule NovelApplication.AuthoringAgent do
     worker = self()
 
     event_sink = fn
-      %{event_type: :content_delta, payload: %{delta: delta}}
-      when is_binary(delta) and delta != "" ->
-        send(owner, {:provider_progress, worker, delta})
+      {:ok,
+       %{provider_run: %{provider_call_ref: call_ref, provider_run_id: run_ref}, events: events}} ->
+        Enum.each(events, fn
+          %{
+            event_type: :chunk,
+            visibility: :author,
+            provider_run_ref: ^run_ref,
+            payload: %{author_narrative_delta: delta}
+          }
+          when is_binary(call_ref) and call_ref != "" and is_binary(delta) and delta != "" ->
+            send(owner, {:provider_progress, worker, call_ref, delta})
+
+          _ ->
+            :ok
+        end)
 
       _ ->
         :ok
@@ -555,6 +571,7 @@ defmodule NovelApplication.AuthoringAgent do
         SessionHistory.prepare_execution(source, prepared, adopt)
       end,
       purpose: :conversation,
+      content_visibility: :author,
       owner_refs: Map.take(scope, [:work_id, :session_id, :run_id]),
       event_sink: event_sink,
       cancellation_token: token
@@ -573,7 +590,13 @@ defmodule NovelApplication.AuthoringAgent do
           RequestIR.message(:assistant, :model, [RequestIR.text_block(content)])
         end
 
-      {:done, finalize_completed(state, content, List.wrap(assistant_msg))}
+      {:done,
+       finalize_completed(
+         state,
+         content,
+         List.wrap(assistant_msg),
+         if(assistant_msg, do: provider_run.provider_call_ref)
+       )}
     else
       execute_tool_calls(state, content, tool_calls, provider_run, actual_request)
     end
@@ -623,18 +646,40 @@ defmodule NovelApplication.AuthoringAgent do
     next = %{state | artifacts: state.artifacts ++ artifacts}
     messages = [assistant_msg, tool_msg]
 
+    # A model may provide public narration alongside native tool calls.
+    # Commit that actual output with its tool exchange, not as a second run
+    # or another delivery of the accumulated candidates.
+    narration =
+      if String.trim(content) != "" do
+        build_turn_result(%{next | artifacts: []}, %{
+          status: "running",
+          phase: "thinking",
+          assistant_text: content,
+          provider_call_ref: provider_run.provider_call_ref,
+          available_actions: [],
+          runtime_live: true,
+          tool_called: true
+        })
+      end
+
     if question do
-      paused = pause_for_author_question(next, question, provider_run, messages)
+      paused = pause_for_author_question(next, question, provider_run, messages, narration)
       if paused.status == "awaiting_author", do: {:awaiting_author, paused}, else: {:done, paused}
     else
-      case persist_facts(next, messages) do
-        {:ok, _} -> {:continue, broadcast_run_state(%{next | phase: "thinking"})}
-        {:error, reason} -> {:done, persistence_failed(state, reason)}
+      interaction = if narration, do: result_interaction(next, narration)
+
+      case persist_facts(next, messages, interaction) do
+        {:ok, _} ->
+          next = if narration, do: publish_narration(next, narration), else: next
+          {:continue, broadcast_run_state(%{next | phase: "thinking"})}
+
+        {:error, reason} ->
+          {:done, persistence_failed(state, reason)}
       end
     end
   end
 
-  defp pause_for_author_question(state, question, provider_run, messages) do
+  defp pause_for_author_question(state, question, provider_run, messages, narration) do
     question_ref = ID.unique("q")
     provider_call_ref = (provider_run && provider_run.provider_call_ref) || ID.unique("call")
 
@@ -666,11 +711,12 @@ defmodule NovelApplication.AuthoringAgent do
       turn_result,
       messages,
       :awaiting_author,
-      "等待作者确认方向。"
+      "等待作者确认方向。",
+      List.wrap(narration)
     )
   end
 
-  defp finalize_completed(state, assistant_text, messages \\ []) do
+  defp finalize_completed(state, assistant_text, messages \\ [], provider_call_ref \\ nil) do
     text =
       cond do
         String.trim(assistant_text) != "" -> assistant_text
@@ -683,6 +729,7 @@ defmodule NovelApplication.AuthoringAgent do
         status: "completed",
         phase: "completed",
         assistant_text: text,
+        provider_call_ref: provider_call_ref,
         available_actions: build_adoption_actions(state),
         runtime_live: false
       })
@@ -795,7 +842,7 @@ defmodule NovelApplication.AuthoringAgent do
     end
   end
 
-  defp persist_facts(state, messages, interaction \\ nil) do
+  defp persist_facts(state, messages, interaction) do
     SessionHistory.persist_messages(
       run_scope(state),
       messages,
@@ -804,7 +851,33 @@ defmodule NovelApplication.AuthoringAgent do
     )
   end
 
-  defp persist_transition(state, turn_result, messages, event, summary) do
+  defp result_interaction(state, turn_result) do
+    {:result,
+     %{
+       work_id: state.work_id,
+       session_id: state.session_id,
+       turn_id: state.turn_id,
+       turn_result: turn_result
+     }}
+  end
+
+  defp publish_narration(state, turn_result) do
+    state
+    |> mark_narration_committed(turn_result)
+    |> broadcast_turn_result(turn_result)
+  end
+
+  defp mark_narration_committed(state, turn_result) do
+    case get_in(turn_result, ["assistant_message", "provider_call_ref"]) do
+      ref when is_binary(ref) and ref != "" ->
+        emit_event(state, :turn_result_ready, "回复已保存", %{provider_call_ref: ref})
+
+      _ ->
+        state
+    end
+  end
+
+  defp persist_transition(state, turn_result, messages, event, summary, preceding \\ []) do
     next = %{
       state
       | status: turn_result["status"],
@@ -812,18 +885,13 @@ defmodule NovelApplication.AuthoringAgent do
         last_turn_result: turn_result
     }
 
-    interaction =
-      {:result,
-       %{
-         work_id: state.work_id,
-         session_id: state.session_id,
-         turn_id: state.turn_id,
-         turn_result: turn_result
-       }}
+    interactions = Enum.map(preceding ++ [turn_result], &result_interaction(state, &1))
 
-    case persist_facts(next, messages, interaction) do
+    case persist_facts(next, messages, interactions) do
       {:ok, _} ->
         next
+        |> then(fn saved -> Enum.reduce(preceding, saved, &publish_narration(&2, &1)) end)
+        |> mark_narration_committed(turn_result)
         |> emit_event(event, summary)
         |> broadcast_turn_result(turn_result)
         |> broadcast_run_state()
@@ -866,7 +934,14 @@ defmodule NovelApplication.AuthoringAgent do
       "turn_id" => state.turn_id,
       "phase" => opts.phase,
       "status" => opts.status,
-      "assistant_message" => %{"text" => opts.assistant_text},
+      "assistant_message" =>
+        case Map.get(opts, :provider_call_ref) do
+          ref when is_binary(ref) and ref != "" ->
+            %{"text" => opts.assistant_text, "provider_call_ref" => ref}
+
+          _ ->
+            %{"text" => opts.assistant_text}
+        end,
       "ui_cards" => cards,
       "available_actions" => opts.available_actions,
       "adoption_state" => %{
@@ -883,7 +958,8 @@ defmodule NovelApplication.AuthoringAgent do
         "runtime_live" => opts.runtime_live
       },
       "truthfulness" => %{
-        "tool_called" => state.step_count > 1 or state.artifacts != [],
+        "tool_called" =>
+          Map.get(opts, :tool_called, state.step_count > 1 or state.artifacts != []),
         "artifact_adopted" => false,
         "production_write_performed" => false
       },

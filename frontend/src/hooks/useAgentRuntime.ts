@@ -39,27 +39,6 @@ export function useAgentRuntime(channel: Channel | null) {
   const isCompacting = compactionState?.runtime_live === true;
   const isCancelling = runtimeState?.runtime_live === true && runtimeState.phase === "cancelling";
 
-  const streamingText = useMemo(() => {
-    if (!isRunning) return "";
-    const chunks: string[] = [];
-    for (const evt of agentEvents) {
-      if (
-        [
-          "interrupt_requested",
-          "run_completed",
-          "run_cancelled",
-          "run_failed",
-          "awaiting_author",
-        ].includes(evt.event_type)
-      ) {
-        chunks.length = 0;
-      } else if (evt.event_type === "provider_progress" && typeof evt.payload?.delta === "string") {
-        chunks.push(evt.payload.delta);
-      }
-    }
-    return chunks.join("");
-  }, [agentEvents, isRunning]);
-
   const latestActivity = useMemo(
     () => agentEvents.findLast((evt) => evt.event_type !== "provider_progress"),
     [agentEvents],
@@ -84,7 +63,6 @@ export function useAgentRuntime(channel: Channel | null) {
     agentEvents,
     isRunning,
     isCancelling,
-    streamingText,
     latestActivity,
     runtimeNotice,
     compactionView,

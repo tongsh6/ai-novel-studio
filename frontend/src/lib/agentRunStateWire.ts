@@ -3,6 +3,7 @@
 // deltas already ordered by the channel's owner and delivery cursors.
 import { AgentRuntimeStateSchema, type AgentRuntimeState } from "./schemas";
 import type { AgentEventData } from "./socket";
+import type { ChatMessageFromTranscript } from "./sessions";
 
 export type AgentRuntimeFrame =
   | { kind: "snapshot"; state: unknown; events: AgentEventData[] }
@@ -12,6 +13,77 @@ export type AgentRuntimeFrame =
 export interface AgentRuntimeView {
   state: AgentRuntimeState | null;
   events: AgentEventData[];
+}
+
+interface NarrativePreview {
+  providerCallRef: string;
+  text: string;
+  committed: boolean;
+}
+
+// The runtime owns temporary bytes; the persisted transcript owns delivered
+// replies. Handoff is by physical call identity in the same session and run,
+// not by text equality, terminal timing, or the presence of a candidate.
+export function narrativePreviews(
+  sessionId: string | null,
+  runId: string | null,
+  isRunning: boolean,
+  events: AgentEventData[],
+  messages: ChatMessageFromTranscript[],
+): NarrativePreview[] {
+  if (!sessionId || !runId) return [];
+
+  const previews = new Map<string, NarrativePreview>();
+  for (const event of events) {
+    if (event.run_ref !== runId || event.visibility !== "author") continue;
+    const ref = event.payload?.provider_call_ref;
+    if (event.event_type === "provider_progress" && typeof ref === "string" && ref !== "") {
+      const delta = event.payload?.delta;
+      if (typeof delta !== "string" || delta === "") continue;
+      const preview = previews.get(ref);
+      if (!preview?.committed) {
+        previews.set(ref, {
+          providerCallRef: ref,
+          text: (preview?.text ?? "") + delta,
+          committed: false,
+        });
+      }
+    } else if (event.event_type === "turn_result_ready" && typeof ref === "string") {
+      const preview = previews.get(ref);
+      if (preview) preview.committed = true;
+    } else if (
+      [
+        "interrupt_requested",
+        "run_completed",
+        "run_cancelled",
+        "run_failed",
+        "awaiting_author",
+      ].includes(event.event_type)
+    ) {
+      // Earlier successful deliveries survive an interruption until their
+      // actual HTTP rows arrive. Uncommitted output is not a formal reply.
+      for (const [key, preview] of previews) {
+        if (!preview.committed) previews.delete(key);
+      }
+    }
+  }
+
+  const delivered = new Set(
+    messages.flatMap((message) => {
+      const result = message.turnResult;
+      const ref = result?.assistant_message?.provider_call_ref;
+      return message.role === "assistant" &&
+        message.sessionId === sessionId &&
+        result?.agent_run?.run_id === runId &&
+        typeof ref === "string"
+        ? [ref]
+        : [];
+    }),
+  );
+
+  return [...previews.values()].filter(
+    (preview) => (preview.committed || isRunning) && !delivered.has(preview.providerCallRef),
+  );
 }
 
 // null view = unknown; a view with state:null = confirmed absence of an owner.

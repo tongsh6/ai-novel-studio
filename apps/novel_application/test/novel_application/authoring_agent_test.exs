@@ -857,10 +857,138 @@ defmodule NovelApplication.AuthoringAgentTest do
              ReadingProjectionService.chapter_content(chapter_id, work.id)
   end
 
+  test "public narration and final reply own distinct actual provider calls, even with identical text",
+       %{work: work} do
+    text = "同一段公开叙事。\n\n    保留缩进。"
+
+    Stub.set_handler(fn ir ->
+      if "read-before-reply" in NovelCommon.RequestIR.call_ids(ir.messages) do
+        {:ok, %{content: text, tool_calls: []}}
+      else
+        {:ok,
+         %{
+           content: text,
+           tool_calls: [
+             %{id: "read-before-reply", name: "read_archive", arguments: %{"facet" => "profile"}}
+           ]
+         }}
+      end
+    end)
+
+    assert {:ok, started} = AuthoringAgent.start_turn(%{work_id: work.id, text: "先读后答"})
+    turn_id = started.turn_id
+
+    assert_receive {:turn_result,
+                    %{
+                      "turn_id" => ^turn_id,
+                      "status" => "running",
+                      "assistant_message" => %{"text" => ^text, "provider_call_ref" => first},
+                      "adoption_state" => %{"pending" => []},
+                      "available_actions" => []
+                    }},
+                   5_000
+
+    assert_receive {:turn_result,
+                    %{
+                      "turn_id" => ^turn_id,
+                      "status" => "completed",
+                      "assistant_message" => %{"text" => ^text, "provider_call_ref" => second}
+                    }},
+                   5_000
+
+    assert is_binary(first) and first != ""
+    assert is_binary(second) and second != first
+    assert receive_narration(first) == text
+    assert receive_narration(second) == text
+
+    assert {:ok, %{transcript: transcript}} =
+             NovelApplication.WorkSessionService.show(work.id, started.session_id)
+
+    assert [a, b] = Enum.filter(transcript, &(&1.role == "assistant"))
+    assert a.id != b.id
+    assert a.text == b.text and a.text == text
+    assert get_in(a.turn_result, ["assistant_message", "provider_call_ref"]) == first
+    assert get_in(b.turn_result, ["assistant_message", "provider_call_ref"]) == second
+
+    assert Enum.count(
+             SessionHistory.load_messages(work.id, started.session_id),
+             &(&1.role == "assistant")
+           ) == 2
+  end
+
+  test "public narrative and a structured author question commit as different records in one exchange",
+       %{work: work} do
+    text = "我先确认方向。"
+    question = "选择什么基调？"
+
+    Stub.set_handler(fn _ir ->
+      {:ok,
+       %{
+         content: text,
+         tool_calls: [
+           %{
+             id: "ask-after-narration",
+             name: "ask_author",
+             arguments: %{
+               "question" => question,
+               "options" => [%{"label" => "克制", "value" => "克制"}]
+             }
+           }
+         ]
+       }}
+    end)
+
+    assert {:ok, started} = AuthoringAgent.start_turn(%{work_id: work.id, text: "讨论基调"})
+
+    assert_receive {:turn_result,
+                    %{
+                      "status" => "running",
+                      "assistant_message" => %{"text" => ^text, "provider_call_ref" => ref}
+                    }},
+                   5_000
+
+    assert_receive {:turn_result,
+                    %{
+                      "status" => "awaiting_author",
+                      "assistant_message" => %{"text" => ^question} = message,
+                      "author_question" => %{"provider_call_ref" => ^ref}
+                    }},
+                   5_000
+
+    refute Map.has_key?(message, "provider_call_ref")
+    assert receive_narration(ref) == text
+
+    assert {:ok, %{transcript: transcript, open_author_question_turn_results: [open]}} =
+             NovelApplication.WorkSessionService.show(work.id, started.session_id)
+
+    assert [a, b] = Enum.filter(transcript, &(&1.role == "assistant"))
+    assert a.id != b.id
+    assert [a.text, b.text] == [text, question]
+    assert open["author_question"]["question"] == question
+    assert AuthoringSessionLog.fetch_segment(started.run_id).header["status"] == "awaiting_author"
+  end
+
+  defp receive_narration(ref, chunks \\ []) do
+    receive do
+      {:agent_event,
+       %{event_type: "provider_progress", payload: %{provider_call_ref: ^ref, delta: delta}}} ->
+        receive_narration(ref, [delta | chunks])
+
+      {:agent_event, %{event_type: "turn_result_ready", payload: %{provider_call_ref: ^ref}}} ->
+        chunks |> Enum.reverse() |> Enum.join()
+    after
+      2_000 -> flunk("missing committed narrative for actual provider call #{ref}")
+    end
+  end
+
   defp run_turn(params) do
     assert {:ok, started} = AuthoringAgent.start_turn(params)
     turn_id = started.turn_id
-    assert_receive {:turn_result, %{"turn_id" => ^turn_id} = result}, 5_000
+
+    assert_receive {:turn_result, %{"turn_id" => ^turn_id, "status" => status} = result}
+                   when status != "running",
+                   5_000
+
     {:ok, Map.put(started, :turn_result, result)}
   end
 end

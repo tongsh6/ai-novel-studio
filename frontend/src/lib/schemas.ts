@@ -158,7 +158,10 @@ export const TurnResultV3Schema = z
     interaction_id: z.string().min(1).optional(),
     phase: z.string(),
     status: z.string(),
-    assistant_message: z.object({ text: z.string() }),
+    assistant_message: z.object({
+      text: z.string(),
+      provider_call_ref: z.string().min(1).optional(),
+    }),
     ui_cards: z.array(UiCardSchema).optional(),
     available_actions: z
       .array(

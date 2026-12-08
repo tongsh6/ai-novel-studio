@@ -1,6 +1,7 @@
 // Design: docs/design/ui/41-workbench-layout.md §4.2, 48-design-system-and-tokens.md §5
 // Prototype: novel-studio.pen → 41§3-main-workbench (ZOwOi)
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
+import { narrativePreviews } from "../../lib/agentRunStateWire";
 import { Feather, Loader2 } from "lucide-react";
 import type { AdoptionAction, AdoptionEdit, AdoptionInboxEntry } from "../../lib/schemas";
 import type { AgentEventData } from "../../lib/socket";
@@ -27,7 +28,8 @@ export interface ConversationTimelineProps {
   adoptionsByInteraction: Map<string, AdoptionInboxEntry[]>;
   pendingActionKey: string | null;
   isRunning: boolean;
-  streamingText: string;
+  runtimeRunId: string | null;
+  runtimeEvents: AgentEventData[];
   latestActivity: AgentEventData | undefined;
   compactionView: TranscriptCompactionView | null;
   compactionExpanded: boolean;
@@ -52,7 +54,8 @@ export function ConversationTimeline({
   adoptionsByInteraction,
   pendingActionKey,
   isRunning,
-  streamingText,
+  runtimeRunId,
+  runtimeEvents,
   latestActivity,
   compactionView,
   compactionExpanded,
@@ -63,6 +66,13 @@ export function ConversationTimeline({
   onAdoption,
 }: ConversationTimelineProps) {
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const previews = useMemo(
+    () =>
+      readOnlySession
+        ? []
+        : narrativePreviews(sessionId, runtimeRunId, isRunning, runtimeEvents, messages),
+    [readOnlySession, sessionId, runtimeRunId, isRunning, runtimeEvents, messages],
+  );
 
   const lastMessageId = messages.at(-1)?.interactionId;
   const searchMessageId = aroundTurnId
@@ -75,13 +85,13 @@ export function ConversationTimeline({
     } else if (!aroundTurnId) {
       chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
     }
-  }, [lastMessageId, searchMessageId, aroundTurnId, streamingText]);
+  }, [lastMessageId, searchMessageId, aroundTurnId, previews]);
 
   const showEmptyWelcome =
     Boolean(workTitle && sessionId) &&
     messages.length === 0 &&
     !isRunning &&
-    streamingText === "" &&
+    previews.length === 0 &&
     !factsLoading &&
     !factsError;
 
@@ -160,18 +170,28 @@ export function ConversationTimeline({
           </div>
         ))}
 
-        {!readOnlySession && (isRunning || streamingText !== "") && (
+        {previews.map((preview) => (
+          <div key={preview.providerCallRef} className={styles.assistantMsg}>
+            <div className={styles.role}>
+              {preview.committed
+                ? WORKBENCH.creationAssistantLabel
+                : WORKBENCH.creationWorkingLabel}
+            </div>
+            <div className={styles.assistantBody}>
+              <MarkdownText text={preview.text} streaming={!preview.committed} />
+            </div>
+          </div>
+        ))}
+
+        {!readOnlySession && isRunning && (
           <div className={styles.assistantMsg}>
-            <div className={styles.role}>{WORKBENCH.creationWorkingLabel}</div>
+            {previews.length === 0 && (
+              <div className={styles.role}>{WORKBENCH.creationWorkingLabel}</div>
+            )}
             {latestActivity && (
               <div className={styles.activityLine}>
                 <Loader2 size={14} className={styles.spinner} aria-hidden="true" />
                 <span>{latestActivity.summary}</span>
-              </div>
-            )}
-            {streamingText && (
-              <div className={styles.assistantBody}>
-                <MarkdownText text={streamingText} streaming />
               </div>
             )}
           </div>

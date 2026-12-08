@@ -41,14 +41,14 @@ react-markdown + remark-gfm 能动态更新，但需另行承担不完整流式�
 
 ## enforced_by
 
-- `apps/novel_application/lib/novel_application/provider_activity_projector.ex`
-- `apps/novel_application/test/novel_application/provider_activity_projector_test.exs`
-- `frontend/src/lib/agentRunTimeline.ts`
-- `frontend/src/components/WorkspaceChat.tsx`
-- `frontend/src/components/WorkspaceChat.agentRunTimeline.test.tsx`
-- `frontend/src/components/MarkdownText.tsx`
-- `frontend/src/components/MarkdownText.test.tsx`
+- `apps/novel_agent/lib/novel_agent/provider/adapter_execution.ex` / `sse_stream.ex`
+- `apps/novel_application/lib/novel_application/authoring_agent.ex` / `session_history.ex`
+- `apps/novel_persistence/lib/novel_persistence/authoring_session_log.ex` / `interaction_repo.ex`
+- `frontend/src/lib/agentRunStateWire.ts` / `frontend/src/hooks/useAgentRuntime.ts`
+- `frontend/src/components/workbench/ConversationTimeline.tsx` / `frontend/src/components/shared/MarkdownText.tsx`
+
+**2026-12-09 现役实现承接（B87 既有能力回归修复）**：ADR-0037 收敛后的单主 Agent 不恢复 ProviderActivityProjector、旧 trace/timeline 或 WorkspaceChat。Provider 实际执行事实封装中的 :chunk / :author / author_narrative_delta，连同真实 ProviderRun.provider_call_ref，经现 owner 投影为 provider_progress；纯空白保持，不接入私有 reasoning、工具参数或 author_content_delta 作为普通回复。结构化工具成果仍由实际候选交付，非本次新增流式正文预览。实际公共叙事和正式回复复用 assistant_message.provider_call_ref；有真实公开叙事的工具交换及独立结构化问题在现 canonical/Interaction 事务内记录各自真实消息，不重复交付候选，不制造第二 Run。正式事务提交后才产生 turn_result_ready 的真实调用身份；前端临时展示按同 session/run/call 与当前实际持久回复接管，提交后 HTTP 尚未返回仍保留临时原文，不等待整个 Run 完成、不用文字去重或延时。中断/失败只退出未交付临时内容，已提交事实保留；历史只读不消费实时预览。既有事件游标/会话查询不新增真源。旧实现名称保留在历史 Git 与 B87 §14.10 的证据中，不再作为现役依赖。
 
 ## enforcement_gaps
 
-开工时本决策尚未实施、未验收；进度、证据与最终处置仅在 B87 §14.10 维护。Accepted 表示作者已批准目标与方案，不代表功能完成。
+Accepted 表示已批准目标与方案，不代表本次回归已完整验收。历史修复/证据见 B87 §14.10；现役回归执行与原生/事务缺证见 [R19](../../../tasks/slices/B87-model-interaction-request-projection/R19.md)。
