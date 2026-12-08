@@ -4,6 +4,230 @@ defmodule NovelApplication.SessionHistoryTest do
   alias NovelApplication.SessionHistory
   alias NovelCommon.RequestIR
 
+  test "archive pages grant only complete entries; a final page is still partial" do
+    alias NovelApplication.WorkArchiveService
+
+    entries = [
+      %{ref: "character:first", text: String.duplicate("甲", 5997) <> "\r"},
+      %{ref: "character:split", text: "沈砚\r\n末"},
+      %{ref: "character:last", text: "另一位"}
+    ]
+
+    assert {:ok, first} = WorkArchiveService.page(entries, 0)
+    assert first.refs == ["character:first"]
+    assert first.status == "partial"
+    assert first.returned_chars == 6000
+    assert first.next_offset == 6000
+    assert {:ok, last} = WorkArchiveService.page(entries, first.next_offset)
+    assert last.refs == ["character:last"]
+    assert last.status == "partial"
+    assert last.next_offset == nil
+    assert last.source_version == first.source_version
+    assert first.text <> last.text == Enum.map_join(entries, "\n", & &1.text)
+    assert first.returned_chars + last.returned_chars == first.total_chars
+
+    changed = List.update_at(entries, 2, &%{&1 | text: "另一位的新设定"})
+    assert {:ok, page} = WorkArchiveService.page(changed, 0)
+    assert page.text == first.text
+    refute page.source_version == first.source_version
+    assert {:error, :offset_out_of_range} = WorkArchiveService.page(entries, first.total_chars)
+
+    assert {:ok, whole} = WorkArchiveService.page([List.last(entries)], 0)
+    assert whole.status == "ok"
+    assert whole.refs == ["character:last"]
+    assert whole.next_offset == nil
+  end
+
+  test "chapter observation version includes supplied metadata, not just prose bytes" do
+    alias NovelApplication.AgentTools
+
+    chapter = %{
+      base_hash: "draft-v1",
+      seq: 1,
+      title: "旧账",
+      summary: "旧纲",
+      chapter_summary: "旧摘要",
+      scenes: [%{id: "scene1", seq: 1}]
+    }
+
+    baseline = AgentTools.chapter_material_version(chapter)
+
+    for {key, value} <- [
+          {:title, "新名"},
+          {:summary, "新纲"},
+          {:chapter_summary, "新摘要"},
+          {:seq, 2},
+          {:base_hash, "draft-v2"},
+          {:scenes, [%{id: "scene1", seq: 2}]}
+        ] do
+      refute AgentTools.chapter_material_version(Map.put(chapter, key, value)) == baseline
+    end
+  end
+
+  test "actual preparation commits only changes; version lookup is once per supplied source" do
+    run = %{
+      run_id: "run-1",
+      work_id: "work-1",
+      workspace_id: "work-1",
+      session_id: "session-1",
+      parent_turn_ref: "turn-1"
+    }
+
+    work_ref = %{ref: "work:work-1"}
+
+    author =
+      RequestIR.message(:user, :author, [RequestIR.text_block("继续讨论")], %{
+        source_refs: [%{ref: "author_input:turn-1"}]
+      })
+
+    base =
+      RequestIR.message(
+        :scope_update,
+        :application,
+        [
+          RequestIR.scope_block(%{
+            work_id: "work-1",
+            facts: %{work: %{ref: "work:work-1", work_id: "work-1"}},
+            operation_materials: %{},
+            coverage: %{"work:work-1" => %{status: "complete"}}
+          })
+        ],
+        %{source_refs: [work_ref], base_refs: [work_ref]}
+      )
+
+    reads = [
+      {"old", "read_archive", %{"facet" => "characters"}, "v1", "旧年龄35", "partial"},
+      {"fresh", "read_archive", %{"facet" => "characters"}, "v2", "当前年龄42", "ok"},
+      {"missing", "read_chapter", %{"chapter_id" => "chapter-1"}, nil, "无版本正文", "ok"},
+      {"search", "search_prose", %{"query" => "某人"}, "index-v1", "没有命中", "ok"},
+      {"history", "session_message_read", %{"run_id" => "older", "run_sequence" => 1}, nil,
+       "历史原文35", "ok"}
+    ]
+
+    pairs =
+      Enum.flat_map(reads, fn {id, tool, args, version, summary, status} ->
+        [
+          RequestIR.message(:assistant, :model, [RequestIR.tool_call_block(tool, args, id)]),
+          RequestIR.message(:tool, :tool_result, [
+            RequestIR.observation_block(id, %{
+              status: status,
+              source_refs: [],
+              versions: if(version, do: %{"observation:#{id}" => version}, else: %{}),
+              content: Map.merge(args, %{"tool" => tool, "summary" => summary})
+            })
+          ])
+        ]
+      end)
+
+    messages =
+      [
+        RequestIR.message(:application_base, :application, [
+          RequestIR.text_block(RequestIR.application_base_text())
+        ]),
+        base,
+        author
+      ] ++ pairs
+
+    messages =
+      messages
+      |> Enum.with_index(1)
+      |> Enum.map(fn {message, n} ->
+        Map.put(
+          message,
+          :canonical_ref,
+          Map.merge(run, %{run_sequence: n, sequence: n, run_status: "running"})
+        )
+      end)
+
+    source = SessionHistory.build_request_ir(run, messages, NovelApplication.AgentTools.specs())
+
+    {_refs, versions} =
+      RequestIR.Compaction.evidence(source.messages, %{
+        call_ids: ["old", "fresh", "search"],
+        message_refs: []
+      })
+
+    assert versions == %{
+             "observation:old" => "v1",
+             "observation:fresh" => "v2",
+             "observation:search" => "index-v1"
+           }
+
+    tail = length(messages)
+    parent = self()
+
+    resolve = fn "work-1", key ->
+      send(parent, {:resolve, key})
+
+      case key do
+        {:archive, "characters"} -> {:ok, "v2"}
+        :prose_search -> {:ok, "index-v2"}
+        other -> flunk("unexpected source lookup #{inspect(other)}")
+      end
+    end
+
+    commit = fn sequence, message ->
+      send(parent, {:commit, sequence, message})
+      {:ok, 1}
+    end
+
+    assert {:ok, actual, preflight} =
+             SessionHistory.prepare_execution(source, source, commit, resolve)
+
+    assert is_function(preflight, 1)
+    assert_receive {:resolve, {:archive, "characters"}}
+    assert_receive {:resolve, :prose_search}
+    refute_receive {:resolve, _}, 0
+    assert_receive {:commit, ^tail, qualifier}
+    assert qualifier.canonical_ref.sequence == tail + 1
+
+    assert hd(qualifier.blocks).content["coverage"] == %{
+             "observation:old" => %{"status" => "stale"},
+             "observation:missing" => %{"status" => "unavailable"},
+             "observation:search" => %{"status" => "stale"}
+           }
+
+    assert Enum.map(RequestIR.Observation.usable_observations(actual), & &1.call_id) == [
+             "fresh",
+             "history"
+           ]
+
+    assert source.messages == messages
+    refute Enum.any?(source.messages, &(&1 == qualifier))
+
+    for target <- ["chat_completions", "anthropic_messages", "responses_api"] do
+      assert {:ok, wire} = RequestIR.Projection.project(actual, target)
+      encoded = Jason.encode!(wire)
+      assert encoded =~ "observation:old"
+      assert encoded =~ "stale"
+      assert encoded =~ "旧年龄35"
+      assert encoded =~ "当前年龄42"
+    end
+
+    # On an unchanged subsequent request, revoked reads never re-enter the lookup set.
+    qualified = %{source | messages: source.messages ++ [qualifier]}
+
+    assert {:ok, again, _} =
+             SessionHistory.prepare_execution(qualified, qualified, commit, resolve)
+
+    assert_receive {:resolve, {:archive, "characters"}}
+    refute_receive {:resolve, _}, 0
+    refute_receive {:commit, _, _}, 0
+
+    assert Enum.map(RequestIR.Observation.usable_observations(again), & &1.call_id) == [
+             "fresh",
+             "history"
+           ]
+
+    assert {:error, :session_history_changed} =
+             SessionHistory.prepare_execution(
+               source,
+               source,
+               fn _, _ -> {:error, :session_history_changed} end,
+               resolve
+             )
+  end
+
   test "checkpoint read exposes the exact covered messages, not matches in surrounding text" do
     {rows, locator, observation} = history()
     assert {:ok, page} = SessionHistory.history_page(rows, locator, 0)

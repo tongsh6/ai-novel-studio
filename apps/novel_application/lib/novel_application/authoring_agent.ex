@@ -168,17 +168,18 @@ defmodule NovelApplication.AuthoringAgent do
     {:reply, %{state: run_state_dto(state), events: events}, state}
   end
 
-  # An actually selected replacement is committed in the same owner mailbox
-  # as author input/cancellation, never by a stale worker snapshot.
+  # Preparation facts and selected checkpoints share the owner mailbox,
+  # phase/worker admission and exact session-prefix commit boundary.
   def handle_call(
-        {:adopt_checkpoint, tail, message},
+        {:commit_preparation_message, tail, %{role: role} = message},
         {pid, _},
         %{phase: "calling_model", execution: %{task: %Task{pid: pid}}} = state
-      ) do
+      )
+      when role in ["checkpoint", "scope_update"] do
     scope = Map.put(run_scope(state), :expected_sequence, tail)
 
     case SessionHistory.persist_messages(scope, [message], %{status: state.status}) do
-      {:ok, 1} = result ->
+      {:ok, 1} = result when role == "checkpoint" ->
         [block] = message.blocks
 
         payload = %{
@@ -192,12 +193,15 @@ defmodule NovelApplication.AuthoringAgent do
 
         {:reply, result, emit_event(state, :checkpoint_created, "已整理较早的创作记录。", payload)}
 
+      {:ok, 1} = result ->
+        {:reply, result, state}
+
       {:error, reason} ->
         {:reply, {:error, reason}, state}
     end
   end
 
-  def handle_call({:adopt_checkpoint, _tail, _message}, _from, state),
+  def handle_call({:commit_preparation_message, _tail, _message}, _from, state),
     do: {:reply, {:error, :cancelled}, state}
 
   def handle_call(:cancel, _from, %{phase: "cancelling"} = state),
@@ -541,7 +545,7 @@ defmodule NovelApplication.AuthoringAgent do
     end
 
     adopt = fn tail, message ->
-      GenServer.call(owner, {:adopt_checkpoint, tail, message}, :infinity)
+      GenServer.call(owner, {:commit_preparation_message, tail, message}, :infinity)
     end
 
     Execution.execute(

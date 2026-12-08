@@ -34,7 +34,7 @@ defmodule NovelPersistence.ProseSearchRepo do
           literal_matches: [map()]
         }
 
-  @type result :: %{hits: [hit()], more_chapters: boolean()}
+  @type result :: %{hits: [hit()], more_chapters: boolean(), source_version: String.t()}
   @spec search(String.t(), String.t(), keyword()) :: {:ok, result()} | {:error, term()}
   def search(work_id, query, opts \\ []) do
     limit = Keyword.get(opts, :limit, @default_limit)
@@ -62,11 +62,18 @@ defmodule NovelPersistence.ProseSearchRepo do
 
       %{
         hits: Enum.map(selected, &with_navigation(&1, sources, query)),
-        more_chapters: length(hits) > length(selected)
+        more_chapters: length(hits) > length(selected),
+        source_version: fingerprint
       }
     else
       {:error, reason} -> Repo.rollback(reason)
     end
+  end
+
+  @doc "正文检索的权威来源版本；包含零命中的情况，不读取或刷新派生索引。"
+  def source_version(work_id) do
+    with {:ok, work_uuid} <- cast_work_id(work_id),
+         do: {:ok, work_uuid |> chapter_rows() |> fingerprint()}
   end
 
   defp cast_work_id(work_id) when is_binary(work_id) do

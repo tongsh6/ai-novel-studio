@@ -22,7 +22,7 @@ defmodule NovelApplication.AgentTools do
     [
       %{
         name: "read_archive",
-        description: "按需读取当前作品的已采纳档案面（profile/chapters/characters/foreshadowing/rules/stats）。",
+        description: "按需读取当前作品的已采纳档案面。按 next_offset 续读；版本相同的实际覆盖区间才可合并，最后一页不代表整份档案。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
@@ -43,7 +43,7 @@ defmodule NovelApplication.AgentTools do
       %{
         name: "read_chapter",
         description:
-          "读取当前作品指定章节的已采纳正文与章摘要；segments 按原文顺序供应精确片段，ref 仅在同一章节 base_hash 下可用于修订，ref 为空的片段只读。按 next_offset 续读。",
+          "读取当前作品指定章节的已采纳正文与章摘要；segments 按原文顺序供应精确片段，ref 仅在同一章节 base_hash 下可用于修订，ref 为空的片段只读。按 next_offset 续读；最后一页不代表整章，只有同版本的实际覆盖区间可合并。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
@@ -68,7 +68,7 @@ defmodule NovelApplication.AgentTools do
       %{
         name: "session_message_read",
         description:
-          "在当前会话按 query 查找历史消息坐标，或用 run_id、run_sequence、offset 分页读取确切原文。读取 checkpoint 返回原记录及 covered_sources 原始消息目录，locator 是精确读取坐标；目录不是已读原文。",
+          "在当前会话按 query 查找历史消息坐标，或用 run_id、run_sequence、offset 分页读取确切原文。读取 checkpoint 返回原记录及 covered_sources 原始消息目录，locator 是精确读取坐标；目录不是已读原文，历史原文也不自动成为当前作品事实。",
         input_schema: %{
           "type" => "object",
           "properties" => %{
@@ -262,7 +262,8 @@ defmodule NovelApplication.AgentTools do
   defp exec_history_read(context, args, call_id) do
     case SessionHistory.read_history(context.work_id, context.session_id, args) do
       {:ok, page} ->
-        %{observation: Map.put(page, :call_id, call_id), artifact: nil, question: nil}
+        observation = Map.update!(page, :content, &Map.put(&1, "material_kind", "historical"))
+        %{observation: Map.put(observation, :call_id, call_id), artifact: nil, question: nil}
 
       {:error, _reason} ->
         error_result(call_id, "无法读取指定会话历史，请核对消息坐标或检索条件。")
@@ -280,12 +281,16 @@ defmodule NovelApplication.AgentTools do
             call_id: call_id,
             status: page.status,
             source_refs: page.refs,
+            versions:
+              NovelCommon.RequestIR.Observation.version_binding(call_id, page.source_version),
+            coverage: page_coverage(page.offset, page.returned_chars, page.total_chars),
             next_offset: page.next_offset,
             content: %{
               "tool" => "read_archive",
               "facet" => page.facet,
               "summary" => page.text,
               "offset" => page.offset,
+              "returned_chars" => page.returned_chars,
               "total_chars" => page.total_chars
             }
           },
@@ -317,8 +322,19 @@ defmodule NovelApplication.AgentTools do
       %{
         observation: %{
           call_id: call_id,
-          status: if(page.next_offset, do: "partial", else: "ok"),
+          status: if(page.offset == 0 and is_nil(page.next_offset), do: "ok", else: "partial"),
           source_refs: ["chapter:#{ch.id}"],
+          versions:
+            NovelCommon.RequestIR.Observation.version_binding(
+              call_id,
+              chapter_material_version(ch)
+            ),
+          coverage:
+            page_coverage(
+              page.offset,
+              (page.next_offset || page.total_chars) - page.offset,
+              page.total_chars
+            ),
           next_offset: page.next_offset,
           content: %{
             "tool" => "read_chapter",
@@ -351,7 +367,7 @@ defmodule NovelApplication.AgentTools do
     limit = parse_pos_int(args["limit"], 5) |> min(10)
 
     case ProseSearchRepo.search(work_id, query, limit: limit) do
-      {:ok, %{hits: hits, more_chapters: more?}} ->
+      {:ok, %{hits: hits, more_chapters: more?, source_version: version}} ->
         summary =
           if hits == [] do
             "未在已采纳正文中检索到「#{query}」。"
@@ -366,6 +382,12 @@ defmodule NovelApplication.AgentTools do
             call_id: call_id,
             status: if(more?, do: "partial", else: "ok"),
             source_refs: Enum.map(hits, &"chapter:#{&1.chapter_id}"),
+            versions: NovelCommon.RequestIR.Observation.version_binding(call_id, version),
+            coverage: %{
+              "kind" => "search_snippets",
+              "returned" => length(hits),
+              "more_chapters" => more?
+            },
             content: %{
               "tool" => "search_prose",
               "query" => query,
@@ -381,6 +403,52 @@ defmodule NovelApplication.AgentTools do
         error_result(call_id, "正文检索失败：#{inspect(reason)}")
     end
   end
+
+  # Current source qualification uses the same owners as the actual read,
+  # never model-supplied refs or a second version registry.
+  @doc "可变观察的实际来源键；历史会话原文及候选回执不属于当前作品事实。"
+  def mutable_source(%{content: %{"tool" => "read_archive", "facet" => facet}}),
+    do: {:archive, facet}
+
+  def mutable_source(%{content: %{"tool" => "read_chapter", "chapter_id" => id}}),
+    do: {:chapter, id}
+
+  def mutable_source(%{content: %{"tool" => "search_prose"}}), do: :prose_search
+  def mutable_source(_), do: nil
+
+  @doc "按实际读口核定当前来源版本；搜索资格核定不触发派生索引写入。"
+  def source_version(work_id, {:archive, facet}),
+    do: WorkArchiveService.source_version(work_id, facet)
+
+  def source_version(work_id, {:chapter, id}) do
+    with {:ok, chapter} <- ReadingProjectionService.chapter_content(id, work_id),
+         do: {:ok, chapter_material_version(chapter)}
+  end
+
+  def source_version(work_id, :prose_search), do: ProseSearchRepo.source_version(work_id)
+
+  @doc "正文观察版本覆盖实际供应的正文、场序、标题、大纲及章摘要。"
+  def chapter_material_version(chapter) do
+    material = {
+      chapter.base_hash,
+      chapter.seq,
+      chapter.title,
+      chapter.summary,
+      chapter.chapter_summary,
+      Enum.map(chapter.scenes, &{&1.id, &1.seq})
+    }
+
+    :crypto.hash(:sha256, :erlang.term_to_binary(material, [:deterministic]))
+    |> Base.encode16(case: :lower)
+  end
+
+  defp page_coverage(offset, returned, total),
+    do: %{
+      "kind" => "character_range",
+      "offset" => offset,
+      "returned" => returned,
+      "total" => total
+    }
 
   defp exec_propose_prose(args, call_id, context, origin \\ nil) do
     with {:ok, chapter} <- prose_target(args, context.work_id),

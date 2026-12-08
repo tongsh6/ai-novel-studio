@@ -685,6 +685,106 @@ defmodule NovelApplication.AuthoringAgentTest do
     end
   end
 
+  test "actual owner revokes a previously read profile after author adoption and accepts a fresh read",
+       %{work: work} do
+    alias NovelCommon.RequestIR
+    alias NovelCommon.RequestIR.Observation
+
+    assert {:ok, _} =
+             adopt_fixture(work.id, %{
+               artifact_type: "work_profile",
+               payload: %{"premise" => "青松渡旧地图记载三条驿道。"}
+             })
+
+    Stub.set_handler(fn request ->
+      if "qualification-old" in RequestIR.call_ids(request.messages) do
+        assert [%{status: "ok"} = old] =
+                 Observation.usable_observations(request)
+
+        assert is_binary(Observation.source_version(old))
+        assert old.content["summary"] =~ "三条驿道"
+        {:ok, %{content: "已查阅旧概况。", tool_calls: []}}
+      else
+        {:ok,
+         %{
+           content: "",
+           tool_calls: [
+             %{id: "qualification-old", name: "read_archive", arguments: %{"facet" => "profile"}}
+           ]
+         }}
+      end
+    end)
+
+    assert {:ok, first} = run_turn(%{work_id: work.id, text: "查阅当前概况。"})
+    assert first.turn_result["status"] == "completed"
+    await_idle({work.id, first.session_id})
+
+    before = SessionHistory.load_messages(work.id, first.session_id)
+
+    [old_record] =
+      for %{role: "tool", blocks: blocks} <- before,
+          %{call_id: "qualification-old"} = block <- blocks,
+          do: block
+
+    old_version = Observation.source_version(old_record)
+    assert old_record.status == "ok"
+    assert is_binary(old_version)
+
+    assert {:ok, _} =
+             adopt_fixture(work.id, %{
+               artifact_type: "work_profile",
+               payload: %{"premise" => "青松渡现行地图记载两条驿道。"}
+             })
+
+    Stub.set_handler(fn request ->
+      observations = Observation.visible_observations(request)
+      old = Enum.find(observations, &(&1.call_id == "qualification-old"))
+      assert old.status == "stale"
+      assert old.content["summary"] =~ "三条驿道"
+      assert Observation.source_version(old) == old_version
+
+      if "qualification-new" in RequestIR.call_ids(request.messages) do
+        assert [%{call_id: "qualification-new", status: "ok"} = fresh] =
+                 Observation.usable_observations(request)
+
+        assert fresh.content["summary"] =~ "两条驿道"
+        refute Observation.source_version(fresh) == old_version
+        {:ok, %{content: "已核对现行概况。", tool_calls: []}}
+      else
+        assert Observation.usable_observations(request) == []
+
+        {:ok,
+         %{
+           content: "",
+           tool_calls: [
+             %{id: "qualification-new", name: "read_archive", arguments: %{"facet" => "profile"}}
+           ]
+         }}
+      end
+    end)
+
+    assert {:ok, second} =
+             run_turn(%{work_id: work.id, session_id: first.session_id, text: "核对现行概况。"})
+
+    assert second.turn_result["status"] == "completed"
+    await_idle({work.id, first.session_id})
+    after_turn = SessionHistory.load_messages(work.id, first.session_id)
+
+    assert Enum.take(after_turn, length(before)) == before
+
+    assert [qualifier] =
+             Enum.filter(after_turn, fn message ->
+               message.role == "scope_update" and
+                 get_in(message, [:versions, "change_reason"]) ==
+                   "observation_qualification_changed"
+             end)
+
+    assert qualifier.canonical_ref.run_id == second.run_id
+
+    assert hd(qualifier.blocks).content["coverage"] ==
+             %{"observation:qualification-old" => %{"status" => "stale"}}
+  end
+
   test "local proposal uses source coordinates actually delivered to the model", %{work: work} do
     original = "开篇。\n重复。\n末尾。"
 

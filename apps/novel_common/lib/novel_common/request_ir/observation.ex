@@ -107,6 +107,15 @@ defmodule NovelCommon.RequestIR.Observation do
     end
   end
 
+  @doc "来源版本绑定到确切观察，整理多个读取时不会互相覆盖。"
+  def version_binding(call_id, version) when is_binary(call_id) and is_binary(version) do
+    %{identity(%{type: "observation", call_id: call_id}) => version}
+  end
+
+  @doc "读取该观察自身记录的来源版本，不借用其他读取的版本。"
+  def source_version(observation),
+    do: Map.get(Map.get(observation, :versions, %{}), identity(observation))
+
   @doc false
   def supplied_identities(messages) do
     # Include the aggregate parent as well as its actual leaves. This pure

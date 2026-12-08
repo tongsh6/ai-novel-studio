@@ -164,9 +164,18 @@ defmodule NovelPersistence.ProseSearchRepoTest do
       %{chapter: chapter, draft: draft, scene: scene} = seed_chapter(work_id, "旧章名", @prose_01, 1)
       seed_chapter(work_id, "第二章", @prose_02, 2)
 
-      assert {:ok, %{hits: [old]}} = ProseSearchRepo.search(work_id, "灵气账单")
+      assert {:ok, %{hits: [old], source_version: old_version}} =
+               ProseSearchRepo.search(work_id, "灵气账单")
+
       assert old.chapter_title == "旧章名"
-      assert {:ok, %{hits: [^old]}} = ProseSearchRepo.search(work_id, "灵气账单", qualification: true)
+
+      assert {:ok, %{hits: [^old], source_version: ^old_version}} =
+               ProseSearchRepo.search(work_id, "灵气账单", qualification: true)
+
+      assert {:ok, %{hits: [], source_version: ^old_version}} =
+               ProseSearchRepo.search(work_id, "未出现的独立标记")
+
+      assert {:ok, ^old_version} = ProseSearchRepo.source_version(work_id)
 
       watermark = fn ->
         Repo.query!(
@@ -178,6 +187,10 @@ defmodule NovelPersistence.ProseSearchRepoTest do
       original = watermark.()
 
       chapter |> Ecto.Changeset.change(title: "新章名") |> Repo.update!()
+
+      assert {:ok, current_version} = ProseSearchRepo.source_version(work_id)
+      refute current_version == old_version
+      assert watermark.() == original
 
       assert {:error, :stale_search_index} =
                ProseSearchRepo.search(work_id, "灵气账单", qualification: true)

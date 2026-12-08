@@ -27,45 +27,75 @@ defmodule NovelApplication.WorkArchiveService do
   @spec stats(String.t()) :: map()
   def stats(work_id) when is_binary(work_id), do: WorkArchiveRepo.stats(work_id)
 
-  @doc "分页读取作品档案的单个 facet，返回有界正文与真实引用。"
+  @doc "分页读取同一档案快照；仅完整覆盖的条目授予对应引用。"
   @spec read(String.t(), String.t(), non_neg_integer()) :: {:ok, map()} | {:error, term()}
   def read(work_id, facet, offset \\ 0)
       when is_binary(work_id) and is_binary(facet) and is_integer(offset) and offset >= 0 do
-    case String.trim(facet) do
-      f when f in @facets ->
-        {text, refs} = render_facet(work_id, f)
-        total = String.length(text)
-
-        if offset > 0 and offset >= total do
-          {:error, :offset_out_of_range}
-        else
-          slice = String.slice(text, offset, @page_chars)
-          returned = String.length(slice)
-          next_offset = if offset + returned < total, do: offset + returned, else: nil
-
-          {:ok,
-           %{
-             facet: f,
-             work_id: work_id,
-             text: slice,
-             refs: refs,
-             offset: offset,
-             returned_chars: returned,
-             total_chars: total,
-             next_offset: next_offset,
-             status: if(next_offset, do: "partial", else: "ok")
-           }}
-        end
-
-      other ->
-        {:error, {:unknown_facet, other, @facets}}
+    with {:ok, entries} <- snapshot(work_id, facet),
+         {:ok, page} <- page(entries, offset) do
+      {:ok, Map.merge(page, %{facet: String.trim(facet), work_id: work_id})}
     end
   end
+
+  @doc "只读当前档案快照的确定性版本，与实际读取使用同一来源。"
+  def source_version(work_id, facet) do
+    with {:ok, entries} <- snapshot(work_id, facet), do: {:ok, version(entries)}
+  end
+
+  defp snapshot(work_id, facet) do
+    case String.trim(facet) do
+      f when f in @facets -> {:ok, render_facet(work_id, f)}
+      other -> {:error, {:unknown_facet, other, @facets}}
+    end
+  end
+
+  @doc "同一快照的实际字符页与完整条目引用，不将未供应的条目授予模型。"
+  def page(entries, offset) when is_integer(offset) and offset >= 0 do
+    text = Enum.map_join(entries, "\n", & &1.text)
+    total = String.length(text)
+
+    if offset > 0 and offset >= total do
+      {:error, :offset_out_of_range}
+    else
+      slice = String.slice(text, offset, @page_chars)
+      returned = String.length(slice)
+      stop = offset + returned
+      left_byte = byte_size(String.slice(text, 0, offset))
+      right_byte = left_byte + byte_size(slice)
+
+      {refs, _position} =
+        Enum.reduce(entries, {[], 0}, fn entry, {refs, start} ->
+          finish = start + byte_size(entry.text)
+          covered = start >= left_byte and finish <= right_byte
+          refs = if covered, do: [entry.ref | refs], else: refs
+          {refs, finish + 1}
+        end)
+
+      {:ok,
+       %{
+         text: slice,
+         refs: Enum.reverse(refs),
+         source_version: version(entries),
+         offset: offset,
+         returned_chars: returned,
+         total_chars: total,
+         next_offset: if(stop < total, do: stop),
+         status: if(offset == 0 and stop == total, do: "ok", else: "partial")
+       }}
+    end
+  end
+
+  defp version(entries),
+    do:
+      :crypto.hash(:sha256, :erlang.term_to_binary(entries, [:deterministic]))
+      |> Base.encode16(case: :lower)
+
+  defp entry(ref, text), do: %{ref: ref, text: text}
 
   defp render_facet(work_id, "profile") do
     p = profile(work_id)
 
-    lines =
+    text =
       [
         {"书名", p[:title]},
         {"类型", p[:genre]},
@@ -79,48 +109,43 @@ defmodule NovelApplication.WorkArchiveService do
       |> Enum.reject(fn {_, v} -> is_nil(v) or v == "" end)
       |> Enum.map_join("\n", fn {k, v} -> "#{k}：#{v}" end)
 
-    {if(lines == "", do: "作品概况尚未填写。", else: lines), ["archive:profile"]}
+    [entry("archive:profile", if(text == "", do: "作品概况尚未填写。", else: text))]
   end
 
   defp render_facet(work_id, "chapters") do
-    chapters = ReadingProjectionService.chapter_directory(work_id)
+    case ReadingProjectionService.chapter_directory(work_id) do
+      [] ->
+        [entry("archive:chapters", "当前尚无章节目录。")]
 
-    if chapters == [] do
-      {"当前尚无章节目录。", ["archive:chapters"]}
-    else
-      lines =
-        Enum.map_join(chapters, "\n", fn c ->
+      chapters ->
+        Enum.map(chapters, fn c ->
           summary = if is_binary(c.summary) and c.summary != "", do: " — #{c.summary}", else: ""
           prose = if c.has_prose, do: "（已采纳正文 #{c.word_count} 字）", else: "（暂无正文）"
-          "第#{c.seq}章 #{c.title} [id=#{c.id}] #{prose}#{summary}"
+          entry(c.ref, "第#{c.seq}章 #{c.title} [id=#{c.id}] #{prose}#{summary}")
         end)
-
-      {lines, Enum.map(chapters, & &1.ref)}
     end
   end
 
   defp render_facet(work_id, "characters") do
-    chars = characters(work_id)
+    case characters(work_id) do
+      [] ->
+        [entry("archive:characters", "当前尚无已采纳人物档案。")]
 
-    if chars == [] do
-      {"当前尚无已采纳人物档案。", ["archive:characters"]}
-    else
-      lines =
-        Enum.map_join(chars, "\n", fn c ->
+      chars ->
+        Enum.map(chars, fn c ->
           aliases = if c.aliases != [], do: "（别名：#{Enum.join(c.aliases, "、")}）", else: ""
           role = if c.role && c.role != "", do: " · #{c.role}", else: ""
           summary = if c.summary && c.summary != "", do: "：#{c.summary}", else: ""
-          "- #{c.name}#{aliases}#{role}#{summary}"
+          entry("character:#{c.id}", "- #{c.name}#{aliases}#{role}#{summary}")
         end)
-
-      {lines, Enum.map(chars, &"character:#{&1.id}")}
     end
   end
 
   defp render_facet(work_id, "foreshadowing"),
-    do: render_memories(foreshadowing(work_id), "当前尚无伏笔或关键剧情事实记录。")
+    do: render_memories(foreshadowing(work_id), "archive:foreshadowing", "当前尚无伏笔或关键剧情事实记录。")
 
-  defp render_facet(work_id, "rules"), do: render_memories(rules(work_id), "当前尚无世界规则或风格约束记录。")
+  defp render_facet(work_id, "rules"),
+    do: render_memories(rules(work_id), "archive:rules", "当前尚无世界规则或风格约束记录。")
 
   defp render_facet(work_id, "stats") do
     s = stats(work_id)
@@ -129,18 +154,15 @@ defmodule NovelApplication.WorkArchiveService do
       "已采纳正文总字数：#{s.words_total}；今日新增：#{s.words_today}；卷数：#{s.volumes}；章节数：#{s.chapters}；" <>
         "已采纳人物：#{s.characters}；已确认设定条目：#{s.memory_items}。"
 
-    {text, ["archive:stats"]}
+    [entry("archive:stats", text)]
   end
 
-  defp render_memories([], empty_text), do: {empty_text, []}
+  defp render_memories([], ref, empty_text), do: [entry(ref, empty_text)]
 
-  defp render_memories(items, _empty_text) do
-    lines =
-      Enum.map_join(items, "\n", fn item ->
-        prefix = if item.summary && item.summary != "", do: "#{item.summary}：", else: ""
-        "- [#{item.type}] #{prefix}#{item.content}"
-      end)
-
-    {lines, Enum.map(items, &"memory:#{&1.id}")}
+  defp render_memories(items, _ref, _empty_text) do
+    Enum.map(items, fn item ->
+      prefix = if item.summary && item.summary != "", do: "#{item.summary}：", else: ""
+      entry("memory:#{item.id}", "- [#{item.type}] #{prefix}#{item.content}")
+    end)
   end
 end

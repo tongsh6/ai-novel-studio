@@ -102,10 +102,73 @@ defmodule NovelApplication.SessionHistory do
     })
   end
 
-  @doc "通过实际 Provider 准备事实选择本次会话窗口；候选不属于持久历史。"
-  def prepare_execution(source, prepared, adopt) do
-    with {:ok, selected} <- RequestIR.select_supply(prepared) do
-      {:ok, selected, fn run -> preflight(source, selected, run, adopt) end}
+  @doc "选择本次窗口，在实际发送前核定可变材料；只追加真实资格变化。"
+  def prepare_execution(
+        source,
+        prepared,
+        commit,
+        resolve \\ &NovelApplication.AgentTools.source_version/2
+      ) do
+    with {:ok, selected} <- RequestIR.select_supply(prepared),
+         {:ok, source, selected} <- qualify_request(source, prepared, selected, commit, resolve) do
+      {:ok, selected, fn run -> preflight(source, selected, run, commit) end}
+    end
+  end
+
+  # Only actual supplied observations, once per mutable source.
+  defp qualification_message(%RequestIR{supply: %{}} = selected, resolve) do
+    coverage =
+      selected
+      |> RequestIR.Observation.usable_observations()
+      |> Enum.group_by(&NovelApplication.AgentTools.mutable_source/1)
+      |> Map.delete(nil)
+      |> Enum.reduce(%{}, fn {key, observations}, changes ->
+        versioned? =
+          Enum.any?(observations, &is_binary(RequestIR.Observation.source_version(&1)))
+
+        current = if versioned?, do: resolve.(selected.run.work_id, key), else: :unverified
+
+        Enum.reduce(observations, changes, fn observation, acc ->
+          recorded = RequestIR.Observation.source_version(observation)
+          ref = RequestIR.Observation.identity(observation)
+
+          status =
+            case {recorded, current} do
+              {version, {:ok, version}} when is_binary(version) -> nil
+              {version, {:ok, actual}} when is_binary(version) and is_binary(actual) -> "stale"
+              _ -> "unavailable"
+            end
+
+          if is_binary(ref) and status, do: Map.put(acc, ref, %{"status" => status}), else: acc
+        end)
+      end)
+
+    if map_size(coverage) > 0 do
+      RequestIR.message(
+        :scope_update,
+        :application,
+        [RequestIR.scope_block(%{"work_id" => selected.run.work_id, "coverage" => coverage})],
+        %{versions: %{"change_reason" => "observation_qualification_changed"}}
+      )
+    end
+  end
+
+  defp qualify_request(source, prepared, selected, commit, resolve) do
+    case qualification_message(selected, resolve) do
+      nil ->
+        {:ok, source, selected}
+
+      message ->
+        tail = List.last(source.messages).canonical_ref
+        ref = %{tail | sequence: tail.sequence + 1, run_sequence: tail.run_sequence + 1}
+        message = Map.put(message, :canonical_ref, ref)
+        qualified = %{source | messages: source.messages ++ [message]}
+
+        # Only a genuine new canonical fact requires a second selection.
+        with {:ok, actual} <- RequestIR.select_supply(%{prepared | messages: qualified.messages}),
+             {:ok, 1} <- commit.(tail.sequence, message) do
+          {:ok, qualified, actual}
+        end
     end
   end
 
